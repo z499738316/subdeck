@@ -1,16 +1,103 @@
 /* S4-23 C2：单地址拉取；所有 host/SSRF、deadline 与缓存依赖由根门面冻结注入。 */
 import { outboundFetch } from '../../../infra/outbound-http.js';
 import { safeHost } from '../../../shared/net-guard.js';
+import type { FetchedHolidayDocument, HolidayRecord } from '../parse/index.js';
+import type { HolidayCacheRow } from './state.js';
+
+/** 单地址拉取结果；失败只带固定 code 与 host，不含完整 URL/token。 */
+export interface HolidayFetchResult {
+  ok: boolean;
+  code?: string;
+  source?: string;
+  year?: number;
+  requestedYear?: number;
+  host?: string;
+  records?: HolidayRecord[];
+  papers?: string[];
+  httpStatus?: number;
+  durationMs?: number;
+  bytes?: number;
+  notModified?: boolean;
+  notPublished?: boolean;
+  etag?: string;
+  lastModified?: string;
+  primaryError?: HolidayFetchResult | null;
+  backupError?: HolidayFetchResult | null;
+}
+
+/** 统一出站传输签名（生产为 outboundFetch；测试可注入）。 */
+export type HolidayFetchImpl = (input: URL, init: RequestInit) => Promise<Response>;
+
+/** 拉取域依赖：常量、解析器与统一出站均为注入，禁止在模块内新建连接。 */
+export interface HolidayDocumentDeps {
+  fetchImpl?: HolidayFetchImpl | null;
+  HOLIDAY_UA: string;
+  HOLIDAY_MAX_REDIRECTS: number;
+  HOLIDAY_FETCH_TIMEOUT_MS: number;
+  HOLIDAY_MAX_BYTES: number;
+  HOLIDAY_PRIMARY_SOURCE: string;
+  HOLIDAY_PRIMARY_HOSTS: string[];
+  HOLIDAY_BACKUP_HOST: string;
+  truncateText: (value: unknown, max: number) => string;
+  assertSafeUrl: (value: unknown, options: { allowPrivate: boolean }) => Promise<URL>;
+  validateFetchedDocument: (
+    source: string,
+    rawText: string,
+    requestedYear: number,
+  ) => FetchedHolidayDocument;
+}
+
+export interface HolidayDocumentOptions {
+  deadline: number;
+  cacheRow?: HolidayCacheRow | null;
+}
+
+interface CheckedSourceUrl {
+  error?: string;
+  url?: URL;
+  host?: string;
+}
+
+interface LimitedResponse {
+  tooLarge: boolean;
+  buffer?: Buffer;
+}
+
+interface FetchOnceOutcome {
+  response?: Response;
+  failure?: HolidayFetchResult;
+}
+
+interface RedirectOutcome {
+  error?: HolidayFetchResult;
+  current?: URL;
+  currentHost?: string;
+}
 
 function allowedHosts(
-  source,
-  { HOLIDAY_PRIMARY_SOURCE, HOLIDAY_PRIMARY_HOSTS, HOLIDAY_BACKUP_HOST },
-) {
+  source: string,
+  {
+    HOLIDAY_PRIMARY_SOURCE,
+    HOLIDAY_PRIMARY_HOSTS,
+    HOLIDAY_BACKUP_HOST,
+  }: {
+    HOLIDAY_PRIMARY_SOURCE: string;
+    HOLIDAY_PRIMARY_HOSTS: string[];
+    HOLIDAY_BACKUP_HOST: string;
+  },
+): string[] {
   return source === HOLIDAY_PRIMARY_SOURCE ? HOLIDAY_PRIMARY_HOSTS : [HOLIDAY_BACKUP_HOST];
 }
 
-function checkSourceUrl(value, source, { redirected = false } = {}, deps) {
-  let parsed;
+// 默认参数在必填参数之前（TS1016）：deps 标记为可选仅是类型层适配，所有调用点都传入；
+// 运行期参数顺序/默认值/缺参行为与迁移前一致。
+function checkSourceUrl(
+  value: unknown,
+  source: string,
+  { redirected = false }: { redirected?: boolean } = {},
+  deps?: HolidayDocumentDeps,
+): CheckedSourceUrl {
+  let parsed: URL;
   try {
     parsed = new URL(String(value));
   } catch {
@@ -29,14 +116,17 @@ function checkSourceUrl(value, source, { redirected = false } = {}, deps) {
   return { url: parsed, host };
 }
 
-function classifySafeUrlFailure(err) {
+function classifySafeUrlFailure(err: { message?: unknown } | null): string {
   const message = String(err?.message || '');
   if (message.includes('内网') || message.includes('本地网络')) return 'blocked_private';
   if (message.includes('无法解析')) return 'dns';
   return 'invalid_url';
 }
 
-async function readResponseLimited(response, HOLIDAY_MAX_BYTES) {
+async function readResponseLimited(
+  response: Response,
+  HOLIDAY_MAX_BYTES: number,
+): Promise<LimitedResponse> {
   const declared = Number(response.headers.get('content-length') || 0);
   if (declared > HOLIDAY_MAX_BYTES) {
     if (response.body) await response.body.cancel().catch(() => {});
@@ -47,7 +137,7 @@ async function readResponseLimited(response, HOLIDAY_MAX_BYTES) {
     return { tooLarge: buffer.length > HOLIDAY_MAX_BYTES, buffer };
   }
   const reader = response.body.getReader();
-  const chunks = [];
+  const chunks: Buffer[] = [];
   let total = 0;
   try {
     while (true) {
@@ -68,13 +158,31 @@ async function readResponseLimited(response, HOLIDAY_MAX_BYTES) {
 }
 
 function failure(
-  code,
-  { httpStatus = 0, host = '', durationMs = 0, bytes = 0, notPublished = false } = {},
-) {
+  code: string,
+  {
+    httpStatus = 0,
+    host = '',
+    durationMs = 0,
+    bytes = 0,
+    notPublished = false,
+  }: {
+    httpStatus?: number;
+    host?: string;
+    durationMs?: number;
+    bytes?: number;
+    notPublished?: boolean;
+  } = {},
+): HolidayFetchResult {
   return { ok: false, code, httpStatus, host, durationMs, bytes, notPublished };
 }
 
-async function responseFailure(response, currentHost, started, code, options = {}) {
+async function responseFailure(
+  response: Response,
+  currentHost: string,
+  started: number,
+  code: string,
+  options: { httpStatus?: number; bytes?: number; notPublished?: boolean } = {},
+): Promise<HolidayFetchResult> {
   if (response.body) await response.body.cancel().catch(() => {});
   return failure(code, {
     httpStatus: response.status,
@@ -84,7 +192,13 @@ async function responseFailure(response, currentHost, started, code, options = {
   });
 }
 
-function documentFailure(response, currentHost, started, code, options = {}) {
+function documentFailure(
+  response: Response,
+  currentHost: string,
+  started: number,
+  code: string,
+  options: { bytes?: number; notPublished?: boolean } = {},
+): HolidayFetchResult {
   return failure(code, {
     httpStatus: response.status,
     host: currentHost,
@@ -93,7 +207,23 @@ function documentFailure(response, currentHost, started, code, options = {}) {
   });
 }
 
-function notModifiedResult(response, currentHost, { source, year, started, cacheRow, deps }) {
+function notModifiedResult(
+  response: Response,
+  currentHost: string,
+  {
+    source,
+    year,
+    started,
+    cacheRow,
+    deps,
+  }: {
+    source: string;
+    year: number;
+    started: number;
+    cacheRow: HolidayCacheRow;
+    deps: HolidayDocumentDeps;
+  },
+): HolidayFetchResult {
   return {
     ok: true,
     notModified: true,
@@ -114,8 +244,23 @@ function notModifiedResult(response, currentHost, { source, year, started, cache
   };
 }
 
-async function fetchOnce(current, currentHost, controller, { source, cacheRow, started, deps }) {
-  const conditionalHeaders = {};
+async function fetchOnce(
+  current: URL,
+  currentHost: string,
+  controller: AbortController,
+  {
+    source,
+    cacheRow,
+    started,
+    deps,
+  }: {
+    source: string;
+    cacheRow: HolidayCacheRow | null;
+    started: number;
+    deps: HolidayDocumentDeps;
+  },
+): Promise<FetchOnceOutcome> {
+  const conditionalHeaders: Record<string, string> = {};
   if (cacheRow && cacheRow.source === source) {
     if (cacheRow.etag) conditionalHeaders['if-none-match'] = cacheRow.etag;
     if (cacheRow.last_modified) {
@@ -123,7 +268,8 @@ async function fetchOnce(current, currentHost, controller, { source, cacheRow, s
     }
   }
   try {
-    const fetchImpl = typeof deps.fetchImpl === 'function' ? deps.fetchImpl : outboundFetch;
+    const fetchImpl: HolidayFetchImpl =
+      typeof deps.fetchImpl === 'function' ? deps.fetchImpl : outboundFetch;
     const response = await fetchImpl(current, {
       method: 'GET',
       redirect: 'manual',
@@ -141,7 +287,13 @@ async function fetchOnce(current, currentHost, controller, { source, cacheRow, s
   }
 }
 
-async function followRedirect(response, redirect, current, currentHost, { source, started, deps }) {
+async function followRedirect(
+  response: Response,
+  redirect: number,
+  current: URL,
+  currentHost: string,
+  { source, started, deps }: { source: string; started: number; deps: HolidayDocumentDeps },
+): Promise<RedirectOutcome> {
   if (response.body) await response.body.cancel().catch(() => {});
   if (redirect >= deps.HOLIDAY_MAX_REDIRECTS) {
     return {
@@ -156,7 +308,7 @@ async function followRedirect(response, redirect, current, currentHost, { source
   if (!location) {
     return { error: await responseFailure(response, currentHost, started, 'blocked_redirect') };
   }
-  let nextUrl;
+  let nextUrl: string;
   try {
     nextUrl = new URL(location, current).href;
   } catch {
@@ -180,7 +332,18 @@ async function followRedirect(response, redirect, current, currentHost, { source
   }
 }
 
-function successResult(response, document, currentHost, rawBytes, { source, year, started, deps }) {
+function successResult(
+  response: Response,
+  document: FetchedHolidayDocument,
+  currentHost: string,
+  rawBytes: number,
+  {
+    source,
+    year,
+    started,
+    deps,
+  }: { source: string; year: number; started: number; deps: HolidayDocumentDeps },
+): HolidayFetchResult {
   return {
     ok: true,
     code: '',
@@ -197,7 +360,17 @@ function successResult(response, document, currentHost, rawBytes, { source, year
   };
 }
 
-async function handleNotModified(response, currentHost, context) {
+async function handleNotModified(
+  response: Response,
+  currentHost: string,
+  context: {
+    source: string;
+    year: number;
+    started: number;
+    cacheRow: HolidayCacheRow | null;
+    deps: HolidayDocumentDeps;
+  },
+): Promise<HolidayFetchResult> {
   if (response.body) await response.body.cancel().catch(() => {});
   if (!context.cacheRow || context.cacheRow.source !== context.source) {
     return responseFailure(response, currentHost, context.started, 'http_error', {
@@ -207,7 +380,14 @@ async function handleNotModified(response, currentHost, context) {
   return notModifiedResult(response, currentHost, context);
 }
 
-async function parseResponse(response, source, year, currentHost, started, deps) {
+async function parseResponse(
+  response: Response,
+  source: string,
+  year: number,
+  currentHost: string,
+  started: number,
+  deps: HolidayDocumentDeps,
+): Promise<HolidayFetchResult> {
   const limited = await readResponseLimited(response, deps.HOLIDAY_MAX_BYTES);
   if (limited.tooLarge) {
     return documentFailure(response, currentHost, started, 'payload_too_large');
@@ -241,7 +421,14 @@ async function parseResponse(response, source, year, currentHost, started, deps)
   return successResult(response, document, currentHost, rawBytes, { source, year, started, deps });
 }
 
-async function fetchFromTarget(target, source, year, { deadline, cacheRow = null }, deps, started) {
+async function fetchFromTarget(
+  target: URL,
+  source: string,
+  year: number,
+  { deadline, cacheRow = null }: HolidayDocumentOptions,
+  deps: HolidayDocumentDeps,
+  started: number,
+): Promise<HolidayFetchResult> {
   let current = target;
   let currentHost = current.hostname.replace(/^\[|\]$/g, '').toLowerCase();
   const context = { source, year, started, cacheRow, deps };
@@ -292,9 +479,15 @@ async function fetchFromTarget(target, source, year, { deadline, cacheRow = null
   return failure('redirects', { host: currentHost, durationMs: Date.now() - started });
 }
 
-export async function fetchHolidayDocument(source, url, year, options, deps) {
+export async function fetchHolidayDocument(
+  source: string,
+  url: unknown,
+  year: number,
+  options: HolidayDocumentOptions,
+  deps: HolidayDocumentDeps,
+): Promise<HolidayFetchResult> {
   const started = Date.now();
-  let target;
+  let target: URL;
   try {
     // 先做 SSRF 校验（私网/协议/userinfo 的既有 code 保持不变），再校验固定 host
     // 白名单；生产调用方只构造白名单 URL，这里 fail-closed 防止未来调用方绕过。

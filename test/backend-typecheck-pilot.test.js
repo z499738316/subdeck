@@ -178,7 +178,24 @@ const PROFILE_FILES = [
   'src/modules/profile/normalize/settings.ts',
   'src/modules/profile/service.ts',
 ];
-MODULES_FILES.push(...LOGS_FILES, ...PROFILE_FILES);
+// 批次 4c：src/modules/holidays 14 已迁 .ts 并全部纳入检查（modules 基础域收口）。
+const HOLIDAY_FILES = [
+  'src/modules/holidays/constants.ts',
+  'src/modules/holidays/core/shared-deps.ts',
+  'src/modules/holidays/core/service.ts',
+  'src/modules/holidays/calendar.ts',
+  'src/modules/holidays/calendar-service.ts',
+  'src/modules/holidays/describe.ts',
+  'src/modules/holidays/remote-config.ts',
+  'src/modules/holidays/parse/index.ts',
+  'src/modules/holidays/fetch/index.ts',
+  'src/modules/holidays/fetch/state.ts',
+  'src/modules/holidays/fetch/document.ts',
+  'src/modules/holidays/window/index.ts',
+  'src/modules/holidays/window/snapshot.ts',
+  'src/modules/holidays/window/refresh.ts',
+];
+MODULES_FILES.push(...LOGS_FILES, ...PROFILE_FILES, ...HOLIDAY_FILES);
 // 批次 4b 06-decision-01：checkJs:false 后下列 JS 不再被检查，仅作为 TS 的模块依赖
 // 由 allowJs:true 载入 program（--listFiles 可见）；转型完成前不得给它们补注解。
 // 7 个 src/infra（含 4a 的 4 个 JSDoc 保留项，但不再作为 checkJs 依赖）+ 18 个 modules。
@@ -279,6 +296,7 @@ const listMigratedModuleSourceFiles = () =>
     ...listModuleSourceFiles('audit-detail'),
     ...listModuleSourceFiles('logs'),
     ...listModuleSourceFiles('profile'),
+    ...listModuleSourceFiles('holidays'),
   ].sort();
 const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
 const readText = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -314,7 +332,7 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   assert.ok(fs.existsSync(path.join(ROOT, 'scripts/typecheck-backend.mjs')));
 });
 
-test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared TS（3 试点 + 22 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 52 modules TS + 本地声明 + src/types 骨架 = 134', () => {
+test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared TS（3 试点 + 22 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 66 modules TS + 本地声明 + src/types 骨架 = 148', () => {
   const raw = readJson('tsconfig.backend.json');
   assert.equal(raw.extends, './tsconfig.base.json', '后端配置必须继承 tsconfig.base.json');
   const shown = runTsc(['-p', 'tsconfig.backend.json', '--showConfig']);
@@ -348,21 +366,22 @@ test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared 
   );
   assert.equal(
     raw.include.length,
-    134,
-    'include 必须恰为 134 = 129 受检 TS（62 shared + 15 platform + 52 modules）+ 4 src/types + 1 本地声明',
+    148,
+    'include 必须恰为 148 = 143 受检 TS（62 shared + 15 platform + 66 modules）+ 4 src/types + 1 本地声明',
   );
 });
 
-test('受检计数冻结：129 受检 TS = 62 shared + 15 platform + 52 modules；27 个 logs/profile 全在集合；25 个传递 JS 只载入不检查', () => {
+test('受检计数冻结：143 受检 TS = 62 shared + 15 platform + 66 modules；41 个 logs/profile/holidays 全在集合；25 个传递 JS 只载入不检查', () => {
   const raw = readJson('tsconfig.backend.json');
-  assert.equal(CHECKED_FILES.length, 129, '受检 TS 必须恰为 129（62 + 15 + 52）');
+  assert.equal(CHECKED_FILES.length, 143, '受检 TS 必须恰为 143（62 + 15 + 66）');
   assert.equal(
     MODULES_FILES.length,
-    52,
-    'modules 受检 TS 必须恰为 52（auth 10 + settings 9 + audit 6 + logs 13 + profile 14）',
+    66,
+    'modules 受检 TS 必须恰为 66（auth 10 + settings 9 + audit 6 + logs 13 + profile 14 + holidays 14）',
   );
   assert.equal(LOGS_FILES.length, 13, 'logs 受检 TS 必须恰为 13');
   assert.equal(PROFILE_FILES.length, 14, 'profile 受检 TS 必须恰为 14');
+  assert.equal(HOLIDAY_FILES.length, 14, 'holidays 受检 TS 必须恰为 14');
   assert.deepEqual(EXCLUDED_MODULE_FILES, [], 'modules 已全部纳入检查，排除清单必须为空');
   assert.equal(EXCLUDED_MODULE_FILE_COUNT, 0, 'modules 排除数必须为 0');
   assert.deepEqual(
@@ -513,12 +532,13 @@ test(`node:sqlite 本地声明：等价上游 ${DATABASE_SYNC}，并写明复核
   assert.match(text, /移除条件/);
 });
 
-test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 全部 .ts，递归 0 个 .js', () => {
+test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 全部 .ts，递归 0 个 .js', () => {
   assertTsOnly(listModuleSourceFiles('auth'), 10, 'src/modules/auth');
   assertTsOnly(listModuleSourceFiles('settings'), 9, 'src/modules/settings');
   assertTsOnly(listModuleSourceFiles('audit-detail'), 6, 'src/modules/audit-detail');
   assertTsOnly(listModuleSourceFiles('logs'), 13, 'src/modules/logs');
   assertTsOnly(listModuleSourceFiles('profile'), 14, 'src/modules/profile');
+  assertTsOnly(listModuleSourceFiles('holidays'), 14, 'src/modules/holidays');
   assert.deepEqual(
     listMigratedModuleSourceFiles().filter((rel) => rel.startsWith('__probe')),
     [],
@@ -527,11 +547,11 @@ test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 + l
   assert.equal(
     listMigratedModuleSourceFiles().filter((rel) => rel.endsWith('.js')).length,
     0,
-    'auth/settings/audit-detail/logs/profile 递归不得残留 .js（批次 4b 后 52/52 全 .ts）',
+    'auth/settings/audit-detail/logs/profile/holidays 递归不得残留 .js（批次 4c 后 66/66 全 .ts）',
   );
 });
 
-test('受检范围冻结：--listFiles = 129 受检 TS（62 shared + 15 platform + 52 modules）+ 4 个 src/types 骨架 + 本地声明 + 25 个传递加载 JS（7 infra + 18 modules，checkJs:false 不检查）= 159 项', () => {
+test('受检范围冻结：--listFiles = 143 受检 TS（62 shared + 15 platform + 66 modules）+ 4 个 src/types 骨架 + 本地声明 + 25 个传递加载 JS（7 infra + 18 modules，checkJs:false 不检查）= 173 项', () => {
   const result = runTsc(['-p', 'tsconfig.backend.json', '--noEmit', '--listFiles']);
   assert.equal(result.status, 0, `${result.stderr}${result.stdout}`);
   const repoFiles = result.stdout
@@ -547,8 +567,8 @@ test('受检范围冻结：--listFiles = 129 受检 TS（62 shared + 15 platform
   );
   assert.equal(
     repoFiles.length,
-    159,
-    '受检范围必须恰 159 项（129 受检 TS + 4 types + 1 声明 + 25 个传递加载 JS）',
+    173,
+    '受检范围必须恰 173 项（143 受检 TS + 4 types + 1 声明 + 25 个传递加载 JS）',
   );
   // checkJs:false 下 JS 只作为模块依赖载入，不进 include、不被检查（不得再为它们补注解）。
   for (const rel of TRANSITIVE_JS) {
@@ -559,7 +579,7 @@ test('受检范围冻结：--listFiles = 129 受检 TS（62 shared + 15 platform
   assert.deepEqual(EXCLUDED_SHARED_AI_FILES, [], 'ai 排除清单必须为空（0 个 ai .js）');
   assert.deepEqual(EXCLUDED_MODULE_FILES, [], 'modules 排除清单必须为空（0 个 modules .js）');
   for (const rel of MODULES_FILES) {
-    assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（modules 52/52 受检）`);
+    assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（modules 66/66 受检）`);
   }
   for (const rel of SHARED_AI_TOP_LEVEL_FILES) {
     assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（ai 顶层 6/6 受检）`);

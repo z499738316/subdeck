@@ -10,24 +10,36 @@ import {
   HOLIDAY_PRIMARY_HOSTS,
   HOLIDAY_PRIMARY_SOURCE,
 } from './constants.js';
+import type { HolidayCalendar, HolidayOverridesReadResult } from './calendar.js';
+import type { HolidayFetchState } from './fetch/state.js';
+import type { HolidayRemoteConfig } from './remote-config.js';
+import type { HolidayCacheRawRow } from './window/snapshot.js';
 
-function yearRangeText(years) {
+export interface HolidayDescriberDeps {
+  readHolidayOverrides: () => HolidayOverridesReadResult;
+  buildHolidayCalendar: (now?: number) => HolidayCalendar;
+  readHolidayRemoteConfig: () => HolidayRemoteConfig;
+  listHolidayFetchStates: () => HolidayFetchState[];
+  holidayWindowYears: (now: number) => number[];
+}
+
+function yearRangeText(years: number[]): string {
   if (!years.length) return '';
   return years.length === 1 ? String(years[0]) : `${years[0]}–${years[years.length - 1]}`;
 }
 
-function toTime(value) {
+function toTime(value: unknown): number {
   const at = Date.parse(String(value || ''));
   return Number.isFinite(at) ? at : 0;
 }
 
-function latestStateForYear(states, year) {
+function latestStateForYear(states: HolidayFetchState[], year: number): HolidayFetchState | null {
   const rows = states.filter((row) => Number(row.year) === Number(year));
   if (!rows.length) return null;
   return rows.sort((a, b) => toTime(b.lastAttemptAt) - toTime(a.lastAttemptAt))[0];
 }
 
-function latestErrorForYear(states, year) {
+function latestErrorForYear(states: HolidayFetchState[], year: number) {
   const rows = states
     .filter(
       (row) =>
@@ -48,7 +60,7 @@ function latestErrorForYear(states, year) {
   };
 }
 
-function sourceLabel(source, remoteSource) {
+function sourceLabel(source: string, remoteSource?: string): string {
   if (source === 'manual') return '手动覆盖';
   if (source === 'remote') {
     return remoteSource === HOLIDAY_BACKUP_SOURCE ? '远程 timor' : '远程 holiday-cn';
@@ -57,7 +69,12 @@ function sourceLabel(source, remoteSource) {
   return '工作日回退';
 }
 
-function yearFetchStatus(calendar, year, state, config) {
+function yearFetchStatus(
+  calendar: HolidayCalendar,
+  year: number,
+  state: HolidayFetchState | null,
+  config: HolidayRemoteConfig,
+): string {
   if (calendar.sources.get(year) === 'manual') return 'manual';
   if (!config.enabled) return calendar.years.has(year) ? 'builtin' : 'weekday';
   if (calendar.conflictYears.has(year)) return 'conflict';
@@ -76,7 +93,12 @@ function yearFetchStatus(calendar, year, state, config) {
   return calendar.years.has(year) ? 'builtin' : 'weekday';
 }
 
-function collectDescribeYears(deps, calendar, states, now) {
+function collectDescribeYears(
+  deps: HolidayDescriberDeps,
+  calendar: HolidayCalendar,
+  states: HolidayFetchState[],
+  now: number,
+): { windowYears: number[]; years: number[] } {
   const windowYears = deps.holidayWindowYears(now);
   const builtinYears = BUILTIN_HOLIDAY_YEARS;
   const overrideYears = calendar.overrides ? Object.keys(calendar.overrides.years).map(Number) : [];
@@ -94,15 +116,19 @@ function collectDescribeYears(deps, calendar, states, now) {
   return { windowYears, years };
 }
 
-function describeYearSource(calendar, year) {
+function describeYearSource(calendar: HolidayCalendar, year: number): string {
   return calendar.sources.get(year) || (calendar.years.has(year) ? 'builtin' : 'none');
 }
 
-function describeYearRemoteRow(calendar, year) {
+function describeYearRemoteRow(calendar: HolidayCalendar, year: number): HolidayCacheRawRow | null {
   return calendar.remoteSnapshot.rawRows.get(year) || calendar.remoteYears.get(year) || null;
 }
 
-function describeYearRemoteStatus(row, config, now) {
+function describeYearRemoteStatus(
+  row: HolidayCacheRawRow | null,
+  config: HolidayRemoteConfig,
+  now: number,
+): string {
   if (!row) return '';
   if (row.status === 'conflict') return 'conflict';
   const freshBase = Math.max(
@@ -112,7 +138,12 @@ function describeYearRemoteStatus(row, config, now) {
   return freshBase > 0 && now - freshBase <= config.refreshHours * 3600_000 ? 'fresh' : 'stale';
 }
 
-function describeYearWarnings(calendar, year, row, source) {
+function describeYearWarnings(
+  calendar: HolidayCalendar,
+  year: number,
+  row: HolidayCacheRawRow | null,
+  source: string,
+): string[] {
   const warnings = [];
   if (row?.status === 'conflict') {
     warnings.push('远程数据跨年冲突，已回退内置表');
@@ -126,7 +157,13 @@ function describeYearWarnings(calendar, year, row, source) {
   return warnings;
 }
 
-function describeYearRow(calendar, year, states, config, now) {
+function describeYearRow(
+  calendar: HolidayCalendar,
+  year: number,
+  states: HolidayFetchState[],
+  config: HolidayRemoteConfig,
+  now: number,
+) {
   const source = describeYearSource(calendar, year);
   const row = describeYearRemoteRow(calendar, year);
   const state = latestStateForYear(states, year);
@@ -154,7 +191,7 @@ function describeYearRow(calendar, year, states, config, now) {
   };
 }
 
-function describeSourceState(states, source) {
+function describeSourceState(states: HolidayFetchState[], source: string) {
   const rows = states.filter((row) => row.source === source);
   const latest = rows.sort((a, b) => toTime(b.lastAttemptAt) - toTime(a.lastAttemptAt))[0];
   const lastErrorRow = rows
@@ -184,26 +221,32 @@ function describeSourceState(states, source) {
   };
 }
 
-function describeSourceStates(states) {
+function describeSourceStates(states: HolidayFetchState[]) {
   return [HOLIDAY_PRIMARY_SOURCE, HOLIDAY_BACKUP_SOURCE].map((source) =>
     describeSourceState(states, source),
   );
 }
 
-function describeLastAttempt(states) {
+function describeLastAttempt(states: HolidayFetchState[]) {
   return states
     .map((row) => toTime(row.lastAttemptAt))
     .filter(Boolean)
     .sort((a, b) => b - a)[0];
 }
 
-function describeLastErrorState(states) {
+function describeLastErrorState(states: HolidayFetchState[]) {
   return states
     .filter((row) => row.lastErrorAt && row.lastErrorCode && row.lastErrorCode !== 'not_published')
     .sort((a, b) => toTime(b.lastErrorAt) - toTime(a.lastErrorAt))[0];
 }
 
-function nextRefreshAt(calendar, states, config, now, windowYears) {
+function nextRefreshAt(
+  calendar: HolidayCalendar,
+  states: HolidayFetchState[],
+  config: HolidayRemoteConfig,
+  now: number,
+  windowYears: number[],
+): string {
   const nextCandidates = [];
   if (config.enabled) {
     for (const year of windowYears) {
@@ -222,7 +265,13 @@ function nextRefreshAt(calendar, states, config, now, windowYears) {
   return nextCandidates.length ? new Date(Math.min(...nextCandidates)).toISOString() : '';
 }
 
-function describeRemoteBlock(deps, calendar, states, config, now) {
+function describeRemoteBlock(
+  deps: HolidayDescriberDeps,
+  calendar: HolidayCalendar,
+  states: HolidayFetchState[],
+  config: HolidayRemoteConfig,
+  now: number,
+) {
   const { windowYears, years } = collectDescribeYears(deps, calendar, states, now);
   const yearRows = years.map((year) => describeYearRow(calendar, year, states, config, now));
   const sourceStates = describeSourceStates(states);
@@ -268,7 +317,7 @@ function describeRemoteBlock(deps, calendar, states, config, now) {
 }
 
 /** 设置页/管理接口使用的完整日历描述；不含任何密钥或响应原文。 */
-export function createHolidayDescriber(deps) {
+export function createHolidayDescriber(deps: HolidayDescriberDeps) {
   const {
     readHolidayOverrides,
     buildHolidayCalendar,
@@ -276,7 +325,7 @@ export function createHolidayDescriber(deps) {
     listHolidayFetchStates,
   } = deps;
 
-  return function describeHolidayCalendar({ now = Date.now() } = {}) {
+  return function describeHolidayCalendar({ now = Date.now() }: { now?: number } = {}) {
     const stored = readHolidayOverrides();
     const calendar = buildHolidayCalendar(now);
     const overrideYears = stored.value
@@ -307,3 +356,7 @@ export function createHolidayDescriber(deps) {
     };
   };
 }
+
+/** 描述函数与返回结构由实现推导，保证与响应契约同源。 */
+export type HolidayDescriber = ReturnType<typeof createHolidayDescriber>;
+export type HolidayCalendarDescription = ReturnType<HolidayDescriber>;

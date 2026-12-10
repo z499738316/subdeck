@@ -3,7 +3,33 @@ export const MIN_YEAR = 2000;
 export const MAX_YEAR = 2100;
 export const MAX_ENTRIES_PER_KIND = 400;
 
-export function parseDateText(value) {
+/** 来源文档中的一条放假/补班记录。 */
+export interface HolidayRecord {
+  date: string;
+  year: number;
+  offDay: boolean;
+  name: string;
+}
+
+/** `parseDateText` 的严格结果：YYYY-MM-DD 且在 2000–2100 内。 */
+export interface HolidayDateParts {
+  year: number;
+  month: number;
+  day: number;
+  dateText: string;
+}
+
+/** CN/Timor 文档解析结果；未发布时只带 notPublished。 */
+export interface FetchedHolidayDocument {
+  notPublished: boolean;
+  records?: HolidayRecord[];
+  papers?: string[];
+}
+
+/** JSON.parse 结果在 object+非数组守卫之后按对象读取的边界形状。 */
+type JsonObject = Record<string, unknown>;
+
+export function parseDateText(value: unknown): HolidayDateParts | null {
   const text = String(value ?? '');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return null;
   const [year, month, day] = text.split('-').map(Number);
@@ -19,21 +45,30 @@ export function parseDateText(value) {
   return { year, month, day, dateText: text };
 }
 
-export function truncateText(value, max) {
+export function truncateText(value: unknown, max: number): string {
   return String(value ?? '').slice(0, max);
 }
 
-function invalidSchema(message) {
-  const error = new Error(message);
+function invalidSchema(message: string): Error {
+  // 边界：Error 扩展 code 字段是既有解析契约（document 层按 code 区分 invalid_schema）。
+  const error: Error & { code?: string } = new Error(message);
   error.code = 'invalid_schema';
   return error;
 }
 
-function validateCnEnvelope(parsed, requestedYear) {
+function validateCnEnvelope(
+  parsed: JsonObject,
+  requestedYear: number,
+): FetchedHolidayDocument | undefined {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw invalidSchema('顶层必须是 JSON 对象');
   }
-  if (!Number.isInteger(parsed.year) || parsed.year < MIN_YEAR || parsed.year > MAX_YEAR) {
+  // 边界：object+非数组守卫之后按 JSON 对象读取字段，字段仍逐个运行期校验。
+  if (
+    !Number.isInteger(parsed.year) ||
+    (parsed.year as number) < MIN_YEAR ||
+    (parsed.year as number) > MAX_YEAR
+  ) {
     throw invalidSchema('year 必须是 2000–2100 的整数');
   }
   if (parsed.year !== requestedYear) {
@@ -51,10 +86,11 @@ function validateCnEnvelope(parsed, requestedYear) {
   }
 }
 
-function parseCnRecords(days, requestedYear) {
-  const records = [];
-  const seen = new Map();
-  for (const item of days) {
+function parseCnRecords(days: unknown, requestedYear: number): HolidayRecord[] {
+  const records: HolidayRecord[] = [];
+  const seen = new Map<string, boolean>();
+  // 边界：调用方（validateCnEnvelope）已确认 days 是数组，这里按条目逐个运行期校验。
+  for (const item of days as JsonObject[]) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
       throw invalidSchema('days 条目必须是对象');
     }
@@ -86,8 +122,8 @@ function parseCnRecords(days, requestedYear) {
   return records;
 }
 
-function parseCnPapers(parsed) {
-  const papers = [];
+function parseCnPapers(parsed: JsonObject): string[] {
+  const papers: string[] = [];
   if (parsed.papers !== undefined) {
     if (!Array.isArray(parsed.papers)) {
       throw invalidSchema('papers 必须是数组');
@@ -108,7 +144,7 @@ function parseCnPapers(parsed) {
   return papers;
 }
 
-function parseHolidayCnDocument(parsed, requestedYear) {
+function parseHolidayCnDocument(parsed: JsonObject, requestedYear: number): FetchedHolidayDocument {
   const notPublished = validateCnEnvelope(parsed, requestedYear);
   if (notPublished) return notPublished;
   const records = parseCnRecords(parsed.days, requestedYear);
@@ -116,7 +152,7 @@ function parseHolidayCnDocument(parsed, requestedYear) {
   return { notPublished: false, records, papers };
 }
 
-function timorKeyToDate(key, requestedYear) {
+function timorKeyToDate(key: string, requestedYear: number): HolidayDateParts | null {
   const match = /^(\d{2})-(\d{2})$/.exec(String(key || ''));
   if (!match) return null;
   const month = Number(match[1]);
@@ -125,7 +161,7 @@ function timorKeyToDate(key, requestedYear) {
   return parseDateText(dateText);
 }
 
-function parseTimorDocument(parsed, requestedYear) {
+function parseTimorDocument(parsed: JsonObject, requestedYear: number): FetchedHolidayDocument {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw invalidSchema('顶层必须是 JSON 对象');
   }
@@ -141,10 +177,11 @@ function parseTimorDocument(parsed, requestedYear) {
   }
   const keys = Object.keys(parsed.holiday);
   if (keys.length === 0) return { notPublished: true };
-  const records = [];
-  const seen = new Map();
+  const records: HolidayRecord[] = [];
+  const seen = new Map<string, boolean>();
   for (const key of keys) {
-    const item = parsed.holiday[key];
+    // 边界：holiday 已在上面确认是对象，条目仍逐个运行期校验。
+    const item = (parsed.holiday as JsonObject)[key] as JsonObject;
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
       throw invalidSchema('holiday 条目必须是对象');
     }
@@ -179,14 +216,20 @@ function parseTimorDocument(parsed, requestedYear) {
   return { notPublished: false, records, papers: [] };
 }
 
-export function validateFetchedDocumentWithSource(primarySource, source, rawText, requestedYear) {
-  let parsed;
+export function validateFetchedDocumentWithSource(
+  primarySource: string,
+  source: string,
+  rawText: string,
+  requestedYear: number,
+): FetchedHolidayDocument {
+  let parsed: unknown;
   try {
     parsed = JSON.parse(rawText);
   } catch {
     throw invalidSchema('响应不是合法 JSON');
   }
+  // 边界：JSON.parse 结果按对象形状交给解析器，解析器内仍用原守卫逐字段校验。
   return source === primarySource
-    ? parseHolidayCnDocument(parsed, requestedYear)
-    : parseTimorDocument(parsed, requestedYear);
+    ? parseHolidayCnDocument(parsed as JsonObject, requestedYear)
+    : parseTimorDocument(parsed as JsonObject, requestedYear);
 }

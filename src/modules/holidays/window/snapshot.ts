@@ -1,15 +1,56 @@
 /* S4-23 C2：缓存快照（只读）；db 由调用方注入（B3a 参数化）。 */
+import type { PlatformDatabase } from '../../../types/db.js';
+import type { HolidayCacheRow } from '../fetch/state.js';
+import type { HolidayRemoteConfig } from '../remote-config.js';
 
-function parseJsonArray(value) {
+/** 缓存行的对外原貌（JSON 列已解析为数组）；rawRows 只读展示用。 */
+export interface HolidayCacheRawRow {
+  year: number;
+  source: string;
+  sourceYears: number[];
+  holidays: string[];
+  workdays: string[];
+  fetchedAt: string;
+  checkedAt: string;
+  etag: string;
+  lastModified: string;
+  entries: number;
+  payloadBytes: number;
+  papers: string[];
+  status: string;
+  warnings: string[];
+}
+
+/** 启用远程时的快照行：附带新鲜度与年龄（304 只更新 checked，不重置 age）。 */
+export interface HolidayCacheSnapshotRow extends HolidayCacheRawRow {
+  ageMs: number | null;
+}
+
+export interface HolidayCacheSnapshot {
+  enabled: boolean;
+  refreshHours: number;
+  lastManualRefreshAt: string;
+  rows: Map<number, HolidayCacheSnapshotRow>;
+  conflictYears: Set<number>;
+  rawRows: Map<number, HolidayCacheRawRow>;
+}
+
+export interface HolidaySnapshotDeps {
+  db: PlatformDatabase;
+  readHolidayRemoteConfig: () => HolidayRemoteConfig;
+}
+
+function parseJsonArray(value: unknown): string[] {
   try {
     const parsed = JSON.parse(String(value ?? '[]'));
+    // JSON 列按字符串数组读取；日期项仍由 calendar 的 dateFromString 逐项校验。
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
   }
 }
 
-function disabledRawRow(row) {
+function disabledRawRow(row: HolidayCacheRow): HolidayCacheRawRow {
   const year = Number(row.year);
   return {
     year,
@@ -29,9 +70,14 @@ function disabledRawRow(row) {
   };
 }
 
-function readDisabledSnapshot(db, snapshot) {
+function readDisabledSnapshot(
+  db: PlatformDatabase,
+  snapshot: HolidayCacheSnapshot,
+): HolidayCacheSnapshot {
   // 关闭远程拉取仍保留并展示缓存原貌（只读），但不参与求值。
-  const cached = db.prepare('SELECT * FROM holiday_cache ORDER BY year ASC').all();
+  const cached = db
+    .prepare('SELECT * FROM holiday_cache ORDER BY year ASC')
+    .all() as HolidayCacheRow[];
   for (const row of cached) {
     const year = Number(row.year);
     snapshot.rawRows.set(year, disabledRawRow(row));
@@ -40,9 +86,9 @@ function readDisabledSnapshot(db, snapshot) {
   return snapshot;
 }
 
-function rawRow(row) {
+function rawRow(row: HolidayCacheRow): HolidayCacheRawRow {
   const year = Number(row.year);
-  const raw = {
+  const raw: HolidayCacheRawRow = {
     year,
     source: String(row.source || ''),
     sourceYears: parseJsonArray(row.source_years).map(Number).filter(Number.isInteger),
@@ -61,8 +107,15 @@ function rawRow(row) {
   return raw;
 }
 
-function readEnabledSnapshot(db, snapshot, config, now) {
-  const rows = db.prepare('SELECT * FROM holiday_cache ORDER BY year ASC').all();
+function readEnabledSnapshot(
+  db: PlatformDatabase,
+  snapshot: HolidayCacheSnapshot,
+  config: HolidayRemoteConfig,
+  now: number,
+): HolidayCacheSnapshot {
+  const rows = db
+    .prepare('SELECT * FROM holiday_cache ORDER BY year ASC')
+    .all() as HolidayCacheRow[];
   for (const row of rows) {
     const raw = rawRow(row);
     snapshot.rawRows.set(Number(row.year), raw);
@@ -91,9 +144,12 @@ function readEnabledSnapshot(db, snapshot, config, now) {
  * 但不参与求值）。永远不发起网络。
  * 返回 rows: Map<year, {holidays:Set, workdays:Set, status, ...}>。
  */
-export function readHolidayCacheSnapshot(deps, { now = Date.now() } = {}) {
+export function readHolidayCacheSnapshot(
+  deps: HolidaySnapshotDeps,
+  { now = Date.now() }: { now?: number } = {},
+): HolidayCacheSnapshot {
   const config = deps.readHolidayRemoteConfig();
-  const snapshot = {
+  const snapshot: HolidayCacheSnapshot = {
     enabled: config.enabled,
     refreshHours: config.refreshHours,
     lastManualRefreshAt: config.lastManualRefreshAt,

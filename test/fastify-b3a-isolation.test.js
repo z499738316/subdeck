@@ -167,7 +167,7 @@ function listJsFiles(target) {
 const B3A_SERVICE_FILES = [
   'src/http/fastify',
   'src/composition/b3a-services.js',
-  // 批次 4a：auth/settings/audit-detail 9 个已迁 .ts 的装配入口必须仍被扫描。
+  // 批次 4a/4b/4c：auth/settings/audit-detail/logs/holidays 已迁 .ts 的装配入口必须仍被扫描。
   'src/modules/auth/core/service.ts',
   'src/modules/auth/core/sessions.ts',
   'src/modules/auth/core/attempts.ts',
@@ -179,11 +179,11 @@ const B3A_SERVICE_FILES = [
   'src/modules/logs/queries/service.ts',
   'src/modules/logs/audit/service.ts',
   'src/modules/logs/traffic-stats/service.ts',
-  'src/modules/holidays/calendar.js',
-  'src/modules/holidays/calendar-service.js',
-  'src/modules/holidays/describe.js',
-  'src/modules/holidays/core/service.js',
-  'src/modules/holidays/remote-config.js',
+  'src/modules/holidays/calendar.ts',
+  'src/modules/holidays/calendar-service.ts',
+  'src/modules/holidays/describe.ts',
+  'src/modules/holidays/core/service.ts',
+  'src/modules/holidays/remote-config.ts',
   'src/modules/ai-assistant/chat-client.js',
   'src/modules/ai-assistant/test-service.js',
   'src/modules/audit-detail/core/settings-only.ts',

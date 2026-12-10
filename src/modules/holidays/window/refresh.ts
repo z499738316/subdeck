@@ -1,10 +1,109 @@
 /* S4-23 C2：刷新主体（幂等/冷却/跨年冲突/缓存写入）；单例状态由根门面注入。 */
 import { HttpError } from '../../../infra/errors.js';
 import { moduleLogger, redactUrls } from '../../../infra/logger.js';
+import type { HolidayFetchResult } from '../fetch/document.js';
+import type { HolidayFetchForYearOptions } from '../fetch/index.js';
+import type { HolidayCacheRow, HolidayCacheRowInput, HolidayFetchState } from '../fetch/state.js';
+import type { HolidayRemoteConfig } from '../remote-config.js';
+import type { HolidaySnapshotDeps } from './snapshot.js';
 
-function collectConflict(fetched) {
-  const byDate = new Map();
-  const conflictYears = new Set();
+/** 注入的日志器：只使用 info/warn 两个方法（生产为 pino child logger）。 */
+export interface HolidayLogger {
+  info: (message: string, fields?: Record<string, unknown>) => void;
+  warn: (message: string, fields?: Record<string, unknown>) => void;
+}
+
+export interface HolidayRefreshResultItem {
+  year: number;
+  status: string;
+  source: string;
+  code: string;
+  host: string;
+  httpStatus: number;
+  durationMs: number;
+  bytes: number;
+  entries: number;
+  primaryError: { code: string; host: string; httpStatus: number } | null;
+}
+
+/** 刷新窗口入参：years/trigger 由调用方给出（缺省时既有运行期会抛错）。 */
+export interface HolidayRefreshOptions {
+  years?: number[];
+  trigger?: string;
+  now?: number;
+  logger?: HolidayLogger;
+}
+
+/** 刷新窗口结果：既有响应字段全部保留，skipped 只在并发自动刷新时出现。 */
+export interface HolidayRefreshResult {
+  ok?: boolean;
+  partial?: boolean;
+  incompleteYears?: number[];
+  results?: HolidayRefreshResultItem[];
+  years?: number[];
+  conflictYears?: number[];
+  refreshedAt?: string;
+  trigger?: string;
+  skipped?: boolean;
+}
+
+/** 刷新窗口依赖：只读配置/快照 + fetch 域方法与缓存写入。 */
+export interface HolidayWindowDeps extends HolidaySnapshotDeps {
+  refreshState: { running: boolean; lastManualAt: number };
+  readHolidayRemoteConfig: () => HolidayRemoteConfig;
+  listHolidayFetchStates: () => HolidayFetchState[];
+  holidayWindowYears: (now: number) => number[];
+  cacheRows: (year: number) => HolidayCacheRow;
+  setSetting: (key: string, value: string) => void;
+  nowIso: (now: number) => string;
+  fetchForYear: (year: number, options: HolidayFetchForYearOptions) => Promise<HolidayFetchResult>;
+  writeCacheRow: (input: HolidayCacheRowInput) => void;
+  touchCacheChecked: (year: number, now: number, result: HolidayFetchResult) => void;
+  refreshHolidayWindow: (options: HolidayRefreshOptions) => Promise<HolidayRefreshResult>;
+  HOLIDAY_MANUAL_COOLDOWN_MS: number;
+  HOLIDAY_REFRESH_TOTAL_MS: number;
+  HOLIDAY_LAST_MANUAL_SETTING: string;
+  // 既有运行期由 buildWindowDomain 注入；缺省时 1h 失败重试回退按既有语义不跳过。
+  HOLIDAY_RETRY_MS?: number;
+  MIN_YEAR: number;
+  MAX_YEAR: number;
+  MAX_ENTRIES_PER_KIND: number;
+  LOG_MODULE: string;
+  holidayLogger: HolidayLogger;
+}
+
+interface ConflictDoc {
+  source?: string;
+  year?: number;
+}
+
+interface ConflictEntry {
+  offDay: boolean;
+  year: number;
+  docs: ConflictDoc[];
+}
+
+interface YearEntries {
+  holidays: Set<string>;
+  workdays: Set<string>;
+  sourceYears: Set<number>;
+  papers: Set<string>;
+  entries: number;
+  payloadBytes: number;
+  etag: string;
+  lastModified: string;
+}
+
+/** prepareRefresh 的既有运行期形状：年份数组；并发跳过时返回对象（非数组）。 */
+type HolidayRefreshPreparation = number[] & {
+  skipped?: boolean;
+  results?: HolidayRefreshResultItem[];
+  years?: number[];
+};
+
+function collectConflict(fetched: HolidayFetchResult[]): Set<number> {
+  const byDate = new Map<string, ConflictEntry>();
+  const conflictYears = new Set<number>();
   for (const result of fetched) {
     if (!result.ok) continue;
     for (const record of result.records) {
@@ -24,7 +123,11 @@ function collectConflict(fetched) {
   return conflictYears;
 }
 
-function touchNotModified(fetched, now, deps) {
+function touchNotModified(
+  fetched: HolidayFetchResult[],
+  now: number,
+  deps: HolidayWindowDeps,
+): void {
   for (const result of fetched) {
     if (result.ok && result.notModified) {
       deps.touchCacheChecked(result.requestedYear, now, result);
@@ -32,11 +135,14 @@ function touchNotModified(fetched, now, deps) {
   }
 }
 
-function collectEntriesByYear(fetched, successful) {
-  const entriesByYear = new Map();
+function collectEntriesByYear(
+  fetched: HolidayFetchResult[],
+  successful: Map<number, HolidayFetchResult>,
+): Map<number, YearEntries> {
+  const entriesByYear = new Map<number, YearEntries>();
   for (const result of fetched) {
     if (!result.ok) continue;
-    const own = entriesByYear.get(result.requestedYear) || {
+    const own: YearEntries = entriesByYear.get(result.requestedYear) || {
       holidays: new Set(),
       workdays: new Set(),
       sourceYears: new Set(),
@@ -72,7 +178,13 @@ function collectEntriesByYear(fetched, successful) {
   return entriesByYear;
 }
 
-function writeSuccessfulYears(entriesByYear, conflictYears, successful, now, deps) {
+function writeSuccessfulYears(
+  entriesByYear: Map<number, YearEntries>,
+  conflictYears: Set<number>,
+  successful: Map<number, HolidayFetchResult>,
+  now: number,
+  deps: HolidayWindowDeps,
+): void {
   for (const [year, own] of entriesByYear) {
     if (conflictYears.has(year)) continue;
     const successfulResult = successful.get(year);
@@ -103,7 +215,14 @@ function writeSuccessfulYears(entriesByYear, conflictYears, successful, now, dep
   }
 }
 
-function writeConflictYears(conflictYears, requested, fetched, successful, now, deps) {
+function writeConflictYears(
+  conflictYears: Set<number>,
+  requested: number[],
+  fetched: HolidayFetchResult[],
+  successful: Map<number, HolidayFetchResult>,
+  now: number,
+  deps: HolidayWindowDeps,
+): void {
   for (const year of conflictYears) {
     if (!requested.includes(year) && !successful.has(year)) continue;
     const source =
@@ -129,7 +248,10 @@ function writeConflictYears(conflictYears, requested, fetched, successful, now, 
   }
 }
 
-function toRefreshResults(fetched, conflictYears) {
+function toRefreshResults(
+  fetched: HolidayFetchResult[],
+  conflictYears: Set<number>,
+): HolidayRefreshResultItem[] {
   return fetched.map((result) => {
     const status = conflictYears.has(result.requestedYear)
       ? 'conflict'
@@ -159,7 +281,11 @@ function toRefreshResults(fetched, conflictYears) {
   });
 }
 
-function logRefreshResult(result, logger, deps) {
+function logRefreshResult(
+  result: HolidayFetchResult,
+  logger: HolidayLogger,
+  deps: HolidayWindowDeps,
+): void {
   const status = result.ok ? 'ok' : result.notPublished ? 'not_published' : 'error';
   moduleLogger(deps.LOG_MODULE, logger).info('节假日刷新结果', {
     source: result.source || 'unknown',
@@ -174,11 +300,15 @@ function logRefreshResult(result, logger, deps) {
   });
 }
 
-export async function autoRefreshTick(deps, now = Date.now(), logger = deps.holidayLogger) {
+export async function autoRefreshTick(
+  deps: HolidayWindowDeps,
+  now = Date.now(),
+  logger: HolidayLogger = deps.holidayLogger,
+): Promise<void> {
   const config = deps.readHolidayRemoteConfig();
   if (!config.enabled || deps.refreshState.running) return;
   const states = deps.listHolidayFetchStates();
-  const latestAttemptByYear = new Map();
+  const latestAttemptByYear = new Map<number, { at: number; row: HolidayFetchState }>();
   for (const row of states) {
     const current = latestAttemptByYear.get(row.year);
     const at = Date.parse(row.lastAttemptAt) || 0;
@@ -219,7 +349,15 @@ export async function autoRefreshTick(deps, now = Date.now(), logger = deps.holi
   }
 }
 
-function prepareRefresh(deps, { years, trigger, now, config }) {
+function prepareRefresh(
+  deps: HolidayWindowDeps,
+  {
+    years,
+    trigger,
+    now,
+    config,
+  }: { years: number[]; trigger: string; now: number; config: HolidayRemoteConfig },
+): number[] | { skipped: true; results: never[]; years: number[] } {
   const requested = [...new Set(years.map(Number))]
     .filter((year) => Number.isInteger(year) && year >= deps.MIN_YEAR && year <= deps.MAX_YEAR)
     .sort((a, b) => a - b);
@@ -249,14 +387,20 @@ function prepareRefresh(deps, { years, trigger, now, config }) {
 }
 
 export async function refreshHolidayWindow(
-  deps,
-  { years, trigger, now = Date.now(), logger = deps.holidayLogger } = {},
-) {
+  deps: HolidayWindowDeps,
+  { years, trigger, now = Date.now(), logger = deps.holidayLogger }: HolidayRefreshOptions = {},
+): Promise<HolidayRefreshResult> {
   const config = deps.readHolidayRemoteConfig();
   if (!config.enabled) {
     throw new HttpError(409, '远程节假日拉取已关闭', { code: 'remote_disabled' });
   }
-  const prepared = prepareRefresh(deps, { years, trigger, now, config });
+  // 边界：并发跳过分支返回对象（非数组），类型层用交叉兼容两种既有运行期形状。
+  const prepared = prepareRefresh(deps, {
+    years,
+    trigger,
+    now,
+    config,
+  }) as HolidayRefreshPreparation;
   if (prepared.skipped) return prepared;
   const requested = prepared;
 
@@ -274,7 +418,9 @@ export async function refreshHolidayWindow(
     // 的远程数据整体作废；不做猜测、不静默纠正。
     const conflictYears = collectConflict(fetched);
     const successful = new Map(
-      fetched.filter((result) => result.ok).map((result) => [result.requestedYear, result]),
+      fetched
+        .filter((result) => result.ok)
+        .map((result): [number, HolidayFetchResult] => [result.requestedYear, result]),
     );
     touchNotModified(fetched, now, deps);
     const entriesByYear = collectEntriesByYear(fetched, successful);

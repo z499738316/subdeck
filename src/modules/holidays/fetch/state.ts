@@ -1,12 +1,81 @@
 /* S4-23 C2：拉取状态与缓存行写入；db 由调用方注入（B3a 参数化）。 */
+import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
+import type { HolidayFetchResult } from './document.js';
 
-export function cacheRows(db, year) {
-  return db.prepare('SELECT * FROM holiday_cache WHERE year = ?').get(Number(year));
+/** `holiday_cache` 行形状（SELECT * 列；值仍由 String/Number/JSON 解析归一）。 */
+export interface HolidayCacheRow extends SqlRow {
+  year: number;
+  source: string;
+  source_years: string;
+  holidays_json: string;
+  workdays_json: string;
+  fetched_at: string;
+  checked_at: string;
+  etag: string;
+  last_modified: string;
+  entries: number;
+  payload_bytes: number;
+  papers_json: string;
+  status: string;
+  warnings_json: string;
+}
+
+/** `holiday_fetch_state` 行形状（列名与 SQL 一致）。 */
+export interface HolidayFetchStateRow extends SqlRow {
+  source: string;
+  year: number;
+  last_attempt_at: string;
+  last_success_at: string;
+  last_error_at: string;
+  last_error_code: string;
+  last_error_host: string;
+  last_http_status: number;
+  next_retry_at: string;
+  consecutive_failures: number;
+}
+
+/** `listHolidayFetchStates` 对外行（camelCase，供 describe/refresh 读取）。 */
+export interface HolidayFetchState {
+  source: string;
+  year: number;
+  lastAttemptAt: string;
+  lastSuccessAt: string;
+  lastErrorAt: string;
+  lastErrorCode: string;
+  lastErrorHost: string;
+  lastHttpStatus: number;
+  nextRetryAt: string;
+  consecutiveFailures: number;
+}
+
+/** `writeCacheRow` 的写入输入（由 refresh 域按成功结果组装）。 */
+export interface HolidayCacheRowInput {
+  year: number;
+  source: string;
+  sourceYears: number[];
+  holidays: string[];
+  workdays: string[];
+  fetchedAt: string;
+  checkedAt: string;
+  etag?: string;
+  lastModified?: string;
+  entries?: number;
+  payloadBytes?: number;
+  papers?: string[];
+  status?: string;
+  warnings?: string[];
+}
+
+export function cacheRows(db: PlatformDatabase, year: unknown): HolidayCacheRow {
+  // 边界：SQL 列形状由本文件 SELECT * 决定。
+  return db
+    .prepare('SELECT * FROM holiday_cache WHERE year = ?')
+    .get(Number(year)) as HolidayCacheRow;
 }
 
 export function writeCacheRow(
-  db,
-  bumpCacheVersion,
+  db: PlatformDatabase,
+  bumpCacheVersion: () => void,
   {
     year,
     source,
@@ -22,8 +91,8 @@ export function writeCacheRow(
     papers = [],
     status = 'ok',
     warnings = [],
-  },
-) {
+  }: HolidayCacheRowInput,
+): void {
   db.prepare(
     `INSERT INTO holiday_cache
       (year, source, source_years, holidays_json, workdays_json, fetched_at,
@@ -64,7 +133,14 @@ export function writeCacheRow(
 }
 
 /** 304：只延长新鲜期，不重写放假/补班数据。 */
-export function touchCacheChecked(db, nowIso, bumpCacheVersion, year, now, result) {
+export function touchCacheChecked(
+  db: PlatformDatabase,
+  nowIso: (now: number) => string,
+  bumpCacheVersion: () => void,
+  year: number,
+  now: number,
+  result: HolidayFetchResult,
+): void {
   db.prepare(
     `UPDATE holiday_cache
         SET checked_at = ?, status = 'ok', etag = ?, last_modified = ?
@@ -73,12 +149,19 @@ export function touchCacheChecked(db, nowIso, bumpCacheVersion, year, now, resul
   bumpCacheVersion();
 }
 
-export function writeFetchState(db, nowIso, retryMs, source, year, { result, now, refreshHours }) {
+export function writeFetchState(
+  db: PlatformDatabase,
+  nowIso: (now: number) => string,
+  retryMs: number,
+  source: string,
+  year: number,
+  { result, now, refreshHours }: { result: HolidayFetchResult; now: number; refreshHours: number },
+): void {
   const row = db
     .prepare('SELECT * FROM holiday_fetch_state WHERE source = ? AND year = ?')
-    .get(source, year);
+    .get(source, year) as HolidayFetchStateRow;
   const consecutive = result.ok ? 0 : Number(row?.consecutive_failures || 0) + 1;
-  let nextRetryAt = null;
+  let nextRetryAt: string | null = null;
   if (!result.ok) {
     nextRetryAt = nowIso(result.notPublished ? now + refreshHours * 3600_000 : now + retryMs);
   }
@@ -111,8 +194,11 @@ export function writeFetchState(db, nowIso, retryMs, source, year, { result, now
   );
 }
 
-export function listHolidayFetchStates(db) {
-  const rows = db.prepare('SELECT * FROM holiday_fetch_state ORDER BY year ASC, source ASC').all();
+export function listHolidayFetchStates(db: PlatformDatabase): HolidayFetchState[] {
+  // 边界：SQL 列形状由本文件 SELECT * 决定；值仍按 Number/String 归一。
+  const rows = db
+    .prepare('SELECT * FROM holiday_fetch_state ORDER BY year ASC, source ASC')
+    .all() as HolidayFetchStateRow[];
   return rows.map((row) => ({
     source: row.source,
     year: Number(row.year),

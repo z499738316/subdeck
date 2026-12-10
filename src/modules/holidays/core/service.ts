@@ -6,6 +6,7 @@
 import { HttpError } from '../../../infra/errors.js';
 import { moduleLogger } from '../../../infra/logger.js';
 import { assertSafeUrl } from '../../tvbox/core/index.js';
+import type { PlatformDatabase } from '../../../types/db.js';
 import {
   MAX_ENTRIES_PER_KIND,
   MAX_YEAR,
@@ -32,19 +33,86 @@ import {
   HOLIDAY_WINDOW_AFTER,
   HOLIDAY_WINDOW_BEFORE,
 } from '../constants.js';
+import type { FetchedHolidayDocument } from '../parse/index.js';
 import { createHolidayRemoteConfig } from '../remote-config.js';
+import type {
+  HolidayRemoteConfig,
+  HolidayRemoteConfigApi,
+  HolidayRemoteConfigInput,
+} from '../remote-config.js';
+import type { HolidayFetchDomain, HolidayFetchForYearOptions } from '../fetch/index.js';
+import type { HolidayFetchImpl, HolidayFetchResult } from '../fetch/document.js';
+import type { HolidayFetchState } from '../fetch/state.js';
+import type { HolidayWindowDomain } from '../window/index.js';
+import type {
+  HolidayLogger,
+  HolidayRefreshOptions,
+  HolidayRefreshResult,
+} from '../window/refresh.js';
+import type { HolidayCacheSnapshot } from '../window/snapshot.js';
 
 export * from '../constants.js';
 
-function nowIso(now = Date.now()) {
+/** 实例刷新状态（单例；running 由 refresh 的 finally 复位）。 */
+export interface HolidayRefreshState {
+  running: boolean;
+  lastManualAt: number;
+  schedulerStarted: boolean;
+  initialTimer: ReturnType<typeof setTimeout> | null;
+  intervalTimer: ReturnType<typeof setInterval> | null;
+}
+
+export interface HolidayFetchServiceDeps {
+  db: PlatformDatabase;
+  getSetting: (key: string, fallback?: unknown) => unknown;
+  setSetting: (key: string, value: string) => void;
+  fetchForYear?:
+    ((year: number, options: HolidayFetchForYearOptions) => Promise<HolidayFetchResult>) | null;
+  fetchImpl?: HolidayFetchImpl | null;
+  maxSourceBytes?: number;
+}
+
+export interface HolidayFetchService {
+  getHolidayCacheVersion: () => number;
+  holidayWindowYears: (now?: number) => number[];
+  readHolidayRemoteConfig: () => HolidayRemoteConfig;
+  saveHolidayRemoteConfig: (input?: HolidayRemoteConfigInput) => HolidayRemoteConfig;
+  refreshHolidayWindow: (options?: HolidayRefreshOptions) => Promise<HolidayRefreshResult>;
+  refreshHolidayCalendar: (options?: {
+    year?: unknown;
+    now?: number;
+  }) => Promise<HolidayRefreshResult>;
+  listHolidayFetchStates: () => HolidayFetchState[];
+  readHolidayCacheSnapshot: (options?: { now?: number }) => HolidayCacheSnapshot;
+  clearHolidayRemoteCache: () => { clearedYears: number };
+  notifyCacheCleared: () => void;
+  autoRefreshTick: (now?: number, logger?: HolidayLogger) => Promise<void>;
+  resetRefreshState: () => void;
+  __test: {
+    parseDateText: typeof parseDateText;
+    validateFetchedDocument: typeof validateDocument;
+    sourceUrls: (source: string, year: number) => string[];
+  };
+}
+
+interface HolidayServiceContext {
+  db: PlatformDatabase;
+  getSetting: (key: string, fallback?: unknown) => unknown;
+  setSetting: (key: string, value: string) => void;
+  refreshState: HolidayRefreshState;
+  bumpCacheVersion: () => void;
+  windowDomain?: HolidayWindowDomain;
+}
+
+function nowIso(now = Date.now()): string {
   return new Date(now).toISOString();
 }
 
-function beijingYear(now = Date.now()) {
+function beijingYear(now = Date.now()): number {
   return new Date(Number(now) + 8 * 3600_000).getUTCFullYear();
 }
 
-export function holidayWindowYears(now = Date.now()) {
+export function holidayWindowYears(now = Date.now()): number[] {
   const year = beijingYear(now);
   const years = [];
   for (let value = year - HOLIDAY_WINDOW_BEFORE; value <= year + HOLIDAY_WINDOW_AFTER; value += 1) {
@@ -53,7 +121,7 @@ export function holidayWindowYears(now = Date.now()) {
   return years;
 }
 
-function clearCache(ctx) {
+function clearCache(ctx: HolidayServiceContext): { clearedYears: number } {
   const { count } = ctx.db.prepare('SELECT COUNT(*) AS count FROM holiday_cache').get();
   ctx.db.exec('DELETE FROM holiday_cache; DELETE FROM holiday_fetch_state;');
   ctx.setSetting(HOLIDAY_LAST_MANUAL_SETTING, '');
@@ -62,7 +130,10 @@ function clearCache(ctx) {
   return { clearedYears: Number(count) || 0 };
 }
 
-async function refreshCalendar(ctx, { year = null, now = Date.now() } = {}) {
+async function refreshCalendar(
+  ctx: HolidayServiceContext,
+  { year = null, now = Date.now() }: { year?: unknown; now?: number } = {},
+): Promise<HolidayRefreshResult> {
   const years =
     year === null || year === undefined || year === '' ? holidayWindowYears(now) : [Number(year)];
   if (years.some((value) => !Number.isInteger(value) || value < MIN_YEAR || value > MAX_YEAR)) {
@@ -71,11 +142,19 @@ async function refreshCalendar(ctx, { year = null, now = Date.now() } = {}) {
   return ctx.windowDomain.refreshHolidayWindow({ years, trigger: 'manual', now });
 }
 
-function validateDocument(source, rawText, requestedYear) {
+function validateDocument(
+  source: string,
+  rawText: string,
+  requestedYear: number,
+): FetchedHolidayDocument {
   return validateFetchedDocumentWithSource(HOLIDAY_PRIMARY_SOURCE, source, rawText, requestedYear);
 }
 
-function buildFetchDomain(ctx, maxSourceBytes = HOLIDAY_MAX_BYTES, fetchImpl = null) {
+function buildFetchDomain(
+  ctx: HolidayServiceContext,
+  maxSourceBytes = HOLIDAY_MAX_BYTES,
+  fetchImpl: HolidayFetchImpl | null = null,
+): HolidayFetchDomain {
   return createHolidayFetchDomain(
     Object.freeze({
       ...ctx,
@@ -97,7 +176,16 @@ function buildFetchDomain(ctx, maxSourceBytes = HOLIDAY_MAX_BYTES, fetchImpl = n
   );
 }
 
-function buildWindowDomain(ctx, fetchDomain, options) {
+function buildWindowDomain(
+  ctx: HolidayServiceContext,
+  fetchDomain: HolidayFetchDomain,
+  options: {
+    remoteConfig: HolidayRemoteConfigApi;
+    injectedFetchForYear:
+      ((year: number, options: HolidayFetchForYearOptions) => Promise<HolidayFetchResult>) | null;
+    holidayLogger: HolidayLogger;
+  },
+): HolidayWindowDomain {
   return createHolidayWindowDomain(
     Object.freeze({
       ...ctx,
@@ -117,14 +205,23 @@ function buildWindowDomain(ctx, fetchDomain, options) {
       touchCacheChecked: fetchDomain.touchCacheChecked,
       listHolidayFetchStates: fetchDomain.listHolidayFetchStates,
       cacheRows: fetchDomain.cacheRows,
-      refreshHolidayWindow: (opts) => ctx.windowDomain.refreshHolidayWindow(opts),
+      refreshHolidayWindow: (opts: HolidayRefreshOptions) =>
+        ctx.windowDomain.refreshHolidayWindow(opts),
     }),
   );
 }
 
-function createInstanceState({ db, getSetting, setSetting }) {
+function createInstanceState({
+  db,
+  getSetting,
+  setSetting,
+}: {
+  db: PlatformDatabase;
+  getSetting: (key: string, fallback?: unknown) => unknown;
+  setSetting: (key: string, value: string) => void;
+}) {
   let cacheVersion = 0;
-  const refreshState = {
+  const refreshState: HolidayRefreshState = {
     running: false,
     lastManualAt: 0,
     schedulerStarted: false,
@@ -138,11 +235,12 @@ function createInstanceState({ db, getSetting, setSetting }) {
     cacheVersion: () => cacheVersion,
     bumpCacheVersion,
     refreshState,
-    ctx: { db, getSetting, setSetting, refreshState, bumpCacheVersion },
+    // 边界：ctx 形状由本文件建立，windowDomain 在组装后回填。
+    ctx: { db, getSetting, setSetting, refreshState, bumpCacheVersion } as HolidayServiceContext,
   };
 }
 
-export function createHolidayFetchService(deps) {
+export function createHolidayFetchService(deps: HolidayFetchServiceDeps): HolidayFetchService {
   const {
     db,
     getSetting,

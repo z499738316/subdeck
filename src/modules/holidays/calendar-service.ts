@@ -12,8 +12,66 @@ import {
   resolveHolidayDay,
   validateHolidayOverrides,
 } from '../../shared/ai/holidays/index.js';
+import type { AiHolidayCalendar, AiHolidayDay, AiHolidayParts } from '../../types/ai.js';
+import type {
+  HolidayCalendar,
+  HolidayCalendarAccess,
+  HolidayOverridesReadResult,
+} from './calendar.js';
+import type { HolidayCalendarDescription, HolidayDescriber } from './describe.js';
 
-function loadMemo(state, buildHolidayCalendar) {
+type HolidayOverrideErrors = ReturnType<typeof validateHolidayOverrides>['errors'];
+
+interface MemoState {
+  memo: HolidayCalendar | null;
+  memoKey: string;
+  localVersion: number;
+  getHolidayCacheVersion: () => number;
+}
+
+interface HolidayCalendarServiceContext {
+  setSetting: (key: string, value: string) => void;
+  maxOverrideBytes?: number;
+  describe: () => HolidayCalendarDescription;
+  invalidate: () => void;
+}
+
+/** 覆盖保存结果：成功时带完整日历描述；失败时带校验错误或 tooLarge。 */
+export type HolidayOverrideSaveResult = Partial<HolidayCalendarDescription> & {
+  ok: boolean;
+  tooLarge?: boolean;
+  errors?: HolidayOverrideErrors;
+  warnings?: string[];
+};
+
+/** 按北京时间求值结果：请求时间 parts 与判定结果。 */
+export interface ResolvedRequestDay extends AiHolidayDay {
+  parts: AiHolidayParts;
+}
+
+export interface HolidayCalendarServiceDeps {
+  calendarAccess: HolidayCalendarAccess;
+  describer: HolidayDescriber;
+  getHolidayCacheVersion: () => number;
+  maxOverrideBytes?: number;
+  setSetting: (key: string, value: string) => void;
+}
+
+export interface HolidayCalendarService {
+  describeHolidayCalendar: HolidayDescriber;
+  loadHolidayCalendar: () => HolidayCalendar;
+  resolveRequestDay: (createdAt: unknown, calendar?: AiHolidayCalendar) => ResolvedRequestDay;
+  saveHolidayOverrides: (rawText: unknown) => HolidayOverrideSaveResult;
+  resetHolidayOverrides: () => HolidayCalendarDescription;
+  invalidateHolidayCalendarCache: () => void;
+  readHolidayOverrides: () => HolidayOverridesReadResult;
+  buildHolidayCalendar: (now?: number) => HolidayCalendar;
+}
+
+function loadMemo(
+  state: MemoState,
+  buildHolidayCalendar: (now?: number) => HolidayCalendar,
+): HolidayCalendar {
   const key = `${state.getHolidayCacheVersion()}:${state.localVersion}`;
   if (state.memo && state.memoKey === key) return state.memo;
   state.memo = buildHolidayCalendar();
@@ -21,7 +79,10 @@ function loadMemo(state, buildHolidayCalendar) {
   return state.memo;
 }
 
-function saveOverrides(ctx, rawText) {
+function saveOverrides(
+  ctx: HolidayCalendarServiceContext,
+  rawText: unknown,
+): HolidayOverrideSaveResult {
   const text = String(rawText == null ? '' : rawText).trim();
   if (!text) {
     ctx.setSetting(HOLIDAY_OVERRIDES_SETTING, '');
@@ -57,17 +118,19 @@ function saveOverrides(ctx, rawText) {
   return { ok: true, ...ctx.describe(), warnings: result.warnings };
 }
 
-function resetOverrides(ctx) {
+function resetOverrides(ctx: HolidayCalendarServiceContext): HolidayCalendarDescription {
   ctx.setSetting(HOLIDAY_OVERRIDES_SETTING, '');
   ctx.invalidate();
   return ctx.describe();
 }
 
-export function createHolidayCalendarService(deps) {
+export function createHolidayCalendarService(
+  deps: HolidayCalendarServiceDeps,
+): HolidayCalendarService {
   const { calendarAccess, describer, getHolidayCacheVersion, maxOverrideBytes, setSetting } = deps;
   const { buildHolidayCalendar } = calendarAccess;
-  const state = { memo: null, memoKey: '', localVersion: 0, getHolidayCacheVersion };
-  const ctx = {
+  const state: MemoState = { memo: null, memoKey: '', localVersion: 0, getHolidayCacheVersion };
+  const ctx: HolidayCalendarServiceContext = {
     setSetting,
     maxOverrideBytes,
     describe: () => describer(),

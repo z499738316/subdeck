@@ -192,6 +192,7 @@ function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFil
     ['audit-detail', 6],
     ['logs', 13],
     ['profile', 14],
+    ['holidays', 14],
   ]) {
     const allFiles = fs
       .readdirSync(path.join(root, 'src/modules', dir), { recursive: true })
@@ -233,17 +234,17 @@ function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFil
   return scanned;
 }
 
-test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 个 .ts 在运行时扫描集合，且只允许既有相对 import 与既有 node 内置（批次 4a/4b）', () => {
+test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 个 .ts 在运行时扫描集合，且只允许既有相对 import 与既有 node 内置（批次 4a/4b/4c）', () => {
   const runtime = new Set(
     listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
   );
-  // 52 文件只有 auth/settings 的 3 处读取 process.env（既有默认），其余一律禁止。
+  // 66 文件只有 auth/settings 的 3 处读取 process.env（既有默认），其余一律禁止。
   const processEnvAllowed = new Set([
     'src/modules/auth/core/service.ts',
     'src/modules/settings/core/read-service.ts',
     'src/modules/settings/core/service.ts',
   ]);
-  // 既有 node:* 导入逐文件冻结：52 文件之外（含负向探针）一律只允许相对 import。
+  // 既有 node:* 导入逐文件冻结：66 文件之外（含负向探针）一律只允许相对 import。
   const nodeImportsByFile = new Map([
     ['src/modules/auth/core/session-store.ts', ['node:crypto']],
     ['src/modules/auth/core/totp.ts', ['node:crypto']],
@@ -252,7 +253,7 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 �
     ['src/modules/auth/pat/format.ts', ['node:crypto']],
   ]);
   const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
-  assert.equal(scanned.length, 52, '批次 4a/4b 的 52 个 modules .ts 必须全部纳入运行时依赖扫描');
+  assert.equal(scanned.length, 66, '批次 4a/4b/4c 的 66 个 modules .ts 必须全部纳入运行时依赖扫描');
 });
 
 test('白名单 helper 反例：第三个运行时依赖必须失败', () => {

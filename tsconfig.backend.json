@@ -139,6 +139,20 @@
     "src/modules/profile/normalize/groups.ts",
     "src/modules/profile/normalize/parse.ts",
     "src/modules/profile/normalize/settings.ts",
-    "src/modules/profile/service.ts"
+    "src/modules/profile/service.ts",
+    "src/modules/holidays/constants.ts",
+    "src/modules/holidays/core/shared-deps.ts",
+    "src/modules/holidays/core/service.ts",
+    "src/modules/holidays/calendar.ts",
+    "src/modules/holidays/calendar-service.ts",
+    "src/modules/holidays/describe.ts",
+    "src/modules/holidays/remote-config.ts",
+    "src/modules/holidays/parse/index.ts",
+    "src/modules/holidays/fetch/index.ts",
+    "src/modules/holidays/fetch/state.ts",
+    "src/modules/holidays/fetch/document.ts",
+    "src/modules/holidays/window/index.ts",
+    "src/modules/holidays/window/snapshot.ts",
+    "src/modules/holidays/window/refresh.ts"
   ]
 }

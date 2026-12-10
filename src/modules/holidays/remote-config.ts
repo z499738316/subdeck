@@ -9,7 +9,32 @@ import {
   HOLIDAY_REMOTE_ENABLED_SETTING,
 } from './constants.js';
 
-export function readHolidayRemoteConfig(getSetting) {
+export interface HolidayRemoteConfig {
+  enabled: boolean;
+  refreshHours: number;
+  lastManualRefreshAt: string;
+}
+
+/** 管理端 PUT /ai-holidays/source 请求体：字段来源是 HTTP，进入后逐个运行期校验。 */
+export interface HolidayRemoteConfigInput {
+  enabled?: unknown;
+  refreshHours?: unknown;
+}
+
+export interface HolidayRemoteConfigContext {
+  getSetting: (key: string, fallback?: unknown) => unknown;
+  setSetting: (key: string, value: string) => void;
+  bumpCacheVersion: () => void;
+}
+
+export interface HolidayRemoteConfigApi {
+  read: () => HolidayRemoteConfig;
+  save: (input?: HolidayRemoteConfigInput) => HolidayRemoteConfig;
+}
+
+export function readHolidayRemoteConfig(
+  getSetting: (key: string, fallback?: unknown) => unknown,
+): HolidayRemoteConfig {
   const rawEnabled = String(getSetting(HOLIDAY_REMOTE_ENABLED_SETTING, '1') ?? '1');
   const enabled = rawEnabled !== '0';
   const rawHours = Number(getSetting(HOLIDAY_REFRESH_HOURS_SETTING, HOLIDAY_REFRESH_HOURS_DEFAULT));
@@ -26,7 +51,10 @@ export function readHolidayRemoteConfig(getSetting) {
   };
 }
 
-export function saveHolidayRemoteConfig(ctx, input = {}) {
+export function saveHolidayRemoteConfig(
+  ctx: HolidayRemoteConfigContext,
+  input: HolidayRemoteConfigInput = {},
+): HolidayRemoteConfig {
   const current = readHolidayRemoteConfig(ctx.getSetting);
   let enabled = current.enabled;
   if (input.enabled !== undefined) {
@@ -43,8 +71,8 @@ export function saveHolidayRemoteConfig(ctx, input = {}) {
     const value = input.refreshHours;
     if (
       !Number.isInteger(value) ||
-      value < HOLIDAY_REFRESH_HOURS_MIN ||
-      value > HOLIDAY_REFRESH_HOURS_MAX
+      (value as number) < HOLIDAY_REFRESH_HOURS_MIN ||
+      (value as number) > HOLIDAY_REFRESH_HOURS_MAX
     ) {
       throw new HttpError(
         400,
@@ -52,7 +80,7 @@ export function saveHolidayRemoteConfig(ctx, input = {}) {
         { code: 'invalid_holiday_source', field: 'refreshHours' },
       );
     }
-    refreshHours = value;
+    refreshHours = value as number;
   }
   ctx.setSetting(HOLIDAY_REMOTE_ENABLED_SETTING, enabled ? '1' : '0');
   ctx.setSetting(HOLIDAY_REFRESH_HOURS_SETTING, String(refreshHours));
@@ -60,7 +88,7 @@ export function saveHolidayRemoteConfig(ctx, input = {}) {
   return readHolidayRemoteConfig(ctx.getSetting);
 }
 
-export function createHolidayRemoteConfig(ctx) {
+export function createHolidayRemoteConfig(ctx: HolidayRemoteConfigContext): HolidayRemoteConfigApi {
   return {
     read: () => readHolidayRemoteConfig(ctx.getSetting),
     save: (input) => saveHolidayRemoteConfig(ctx, input),

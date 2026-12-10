@@ -1,5 +1,7 @@
 /* S4-23 C2：fetch 域组合点；deps 由根门面冻结注入，不反引根、不引用 parse/window。 */
+import type { PlatformDatabase } from '../../../types/db.js';
 import { fetchHolidayDocument } from './document.js';
+import type { HolidayDocumentDeps, HolidayFetchResult } from './document.js';
 import {
   cacheRows,
   listHolidayFetchStates,
@@ -7,8 +9,39 @@ import {
   writeCacheRow,
   writeFetchState,
 } from './state.js';
+import type { HolidayCacheRow, HolidayCacheRowInput, HolidayFetchState } from './state.js';
 
-function sourceUrls(source, year, { HOLIDAY_PRIMARY_SOURCE }) {
+/** 单年拉取选项：刷新窗口的 now/deadline 与配置的刷新间隔。 */
+export interface HolidayFetchForYearOptions {
+  now: number;
+  deadline: number;
+  refreshHours: number;
+}
+
+/** fetch 域依赖：文档拉取 + DB/版本/状态写入。 */
+export interface HolidayFetchDomainDeps extends HolidayDocumentDeps {
+  db: PlatformDatabase;
+  nowIso: (now: number) => string;
+  bumpCacheVersion: () => void;
+  HOLIDAY_RETRY_MS: number;
+  HOLIDAY_BACKUP_SOURCE: string;
+}
+
+/** fetch 域对外方法。 */
+export interface HolidayFetchDomain {
+  sourceUrls: (source: string, year: number) => string[];
+  fetchForYear: (year: number, options: HolidayFetchForYearOptions) => Promise<HolidayFetchResult>;
+  writeCacheRow: (input: HolidayCacheRowInput) => void;
+  touchCacheChecked: (year: number, now: number, result: HolidayFetchResult) => void;
+  cacheRows: (year: number) => HolidayCacheRow;
+  listHolidayFetchStates: () => HolidayFetchState[];
+}
+
+function sourceUrls(
+  source: string,
+  year: number,
+  { HOLIDAY_PRIMARY_SOURCE }: { HOLIDAY_PRIMARY_SOURCE: string },
+): string[] {
   if (source === HOLIDAY_PRIMARY_SOURCE) {
     return [
       `https://cdn.jsdelivr.net/gh/NateScarlet/holiday-cn@master/${year}.json`,
@@ -18,11 +51,19 @@ function sourceUrls(source, year, { HOLIDAY_PRIMARY_SOURCE }) {
   return [`https://timor.tech/api/holiday/year/${year}`];
 }
 
-async function fetchPrimaryForYear(deps, year, { deadline }) {
+async function fetchPrimaryForYear(
+  deps: HolidayFetchDomainDeps,
+  year: number,
+  { deadline }: HolidayFetchForYearOptions,
+): Promise<{
+  primaryResult: HolidayFetchResult | null;
+  primaryError: HolidayFetchResult | null;
+  conditional: HolidayCacheRow | null;
+}> {
   const cacheRow = cacheRows(deps.db, year);
   const conditional = cacheRow && cacheRow.status !== 'conflict' ? cacheRow : null;
-  let primaryError = null;
-  let primaryResult = null;
+  let primaryError: HolidayFetchResult | null = null;
+  let primaryResult: HolidayFetchResult | null = null;
   for (const url of sourceUrls(deps.HOLIDAY_PRIMARY_SOURCE, year, deps)) {
     const result = await fetchHolidayDocument(
       deps.HOLIDAY_PRIMARY_SOURCE,
@@ -41,13 +82,13 @@ async function fetchPrimaryForYear(deps, year, { deadline }) {
 }
 
 async function fetchBackupForYear(
-  deps,
-  year,
-  primaryError,
-  conditional,
-  { now, deadline, refreshHours },
-) {
-  let backupError = null;
+  deps: HolidayFetchDomainDeps,
+  year: number,
+  primaryError: HolidayFetchResult | null,
+  conditional: HolidayCacheRow | null,
+  { now, deadline, refreshHours }: HolidayFetchForYearOptions,
+): Promise<HolidayFetchResult> {
+  let backupError: HolidayFetchResult | null = null;
   for (const url of sourceUrls(deps.HOLIDAY_BACKUP_SOURCE, year, deps)) {
     const result = await fetchHolidayDocument(
       deps.HOLIDAY_BACKUP_SOURCE,
@@ -87,10 +128,15 @@ async function fetchBackupForYear(
   if (backupError?.notPublished && primaryError && !primaryError.notPublished) {
     return { ...primaryError, requestedYear: year, primaryError, backupError };
   }
-  return { ...backupError, requestedYear: year, primaryError };
+  // 边界：源地址列表至少一项，循环后 backupError 必为失败结果（ok:false）。
+  return { ...(backupError as HolidayFetchResult), requestedYear: year, primaryError };
 }
 
-async function fetchForYear(deps, year, { now, deadline, refreshHours }) {
+async function fetchForYear(
+  deps: HolidayFetchDomainDeps,
+  year: number,
+  { now, deadline, refreshHours }: HolidayFetchForYearOptions,
+): Promise<HolidayFetchResult> {
   const primary = await fetchPrimaryForYear(deps, year, { now, deadline, refreshHours });
   const { primaryResult, primaryError, conditional } = primary;
   if (primaryResult) {
@@ -116,7 +162,7 @@ async function fetchForYear(deps, year, { now, deadline, refreshHours }) {
   return fetchBackupForYear(deps, year, primaryError, conditional, { now, deadline, refreshHours });
 }
 
-export function createHolidayFetchDomain(deps) {
+export function createHolidayFetchDomain(deps: HolidayFetchDomainDeps): HolidayFetchDomain {
   return {
     sourceUrls: (source, year) => sourceUrls(source, year, deps),
     fetchForYear: (year, options) => fetchForYear(deps, year, options),

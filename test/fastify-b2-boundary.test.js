@@ -107,7 +107,24 @@ const MIGRATED_LOGS_PROFILE_TS = [
   'src/modules/profile/normalize/settings.ts',
   'src/modules/profile/service.ts',
 ];
-MIGRATED_MODULE_TS.push(...MIGRATED_LOGS_PROFILE_TS);
+// 批次 4c：holidays 14 必须仍在本测试的扫描集合内（66 个 modules .ts）。
+const MIGRATED_HOLIDAY_TS = [
+  'src/modules/holidays/constants.ts',
+  'src/modules/holidays/core/shared-deps.ts',
+  'src/modules/holidays/core/service.ts',
+  'src/modules/holidays/calendar.ts',
+  'src/modules/holidays/calendar-service.ts',
+  'src/modules/holidays/describe.ts',
+  'src/modules/holidays/remote-config.ts',
+  'src/modules/holidays/parse/index.ts',
+  'src/modules/holidays/fetch/index.ts',
+  'src/modules/holidays/fetch/state.ts',
+  'src/modules/holidays/fetch/document.ts',
+  'src/modules/holidays/window/index.ts',
+  'src/modules/holidays/window/snapshot.ts',
+  'src/modules/holidays/window/refresh.ts',
+];
+MIGRATED_MODULE_TS.push(...MIGRATED_LOGS_PROFILE_TS, ...MIGRATED_HOLIDAY_TS);
 
 test('B7：旧入口/旧 HTTP/旧 DB 文件全部不存在；server.js 只保留 Fastify 默认入口', () => {
   for (const rel of REMOVED_PATHS) {
@@ -133,8 +150,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    52,
-    '批次 4a/4b 的 52 个 modules .ts 必须全部被扫描',
+    66,
+    '批次 4a/4b/4c 的 66 个 modules .ts 必须全部被扫描',
   );
   for (const rel of scanned) {
     const file = path.join(REPO_ROOT, rel);

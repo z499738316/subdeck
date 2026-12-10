@@ -49,13 +49,14 @@ function assertAiTopLevelScanned(scannedRels) {
 }
 
 function assertModules4aScanned(scannedRels) {
-  // 批次 4a/4b：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 个 .ts 必须进入 800 行扫描集合。
+  // 批次 4a/4b/4c：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 个 .ts 必须进入 800 行扫描集合。
   for (const [dir, expected] of [
     ['auth', 10],
     ['settings', 9],
     ['audit-detail', 6],
     ['logs', 13],
     ['profile', 14],
+    ['holidays', 14],
   ]) {
     const moduleTs = [...scannedRels]
       .filter(
