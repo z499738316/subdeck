@@ -1,11 +1,24 @@
 import { aiEndpointInfo, aiEndpointSemantic } from './catalog-endpoint-info.js';
 import { normalizeAiModelType } from './catalog-model-info.js';
+import type { AiModelResource } from '../../../types/ai.js';
+
+interface AiCapabilityInfoEntry {
+  label: string;
+  group: string;
+}
+
+interface AiSceneInfoEntry {
+  label: string;
+  short: string;
+  modelTypes: string[];
+  endpoints: string[];
+}
 
 /*
  * 能力标签：输入模态、输出模态、通用能力三组。旧资源 capabilities 为空，
  * 表示“未声明”，不推断、不影响路由。
  */
-export const AI_CAPABILITY_INFO = {
+export const AI_CAPABILITY_INFO: Record<string, AiCapabilityInfoEntry> = {
   text: { label: '文本', group: 'input' },
   vision: { label: '图像', group: 'input' },
   audio_in: { label: '音频', group: 'input' },
@@ -22,7 +35,7 @@ export const AI_CAPABILITY_INFO = {
 };
 
 /** 「多模态」由这些输入/输出模态能力组合计算得出，不作为独立字段保存。 */
-export const AI_MULTIMODAL_CAPABILITIES = [
+export const AI_MULTIMODAL_CAPABILITIES: string[] = [
   'vision',
   'audio_in',
   'video_in',
@@ -35,7 +48,7 @@ export const AI_MULTIMODAL_CAPABILITIES = [
  * 聚合网关场景：一个场景只接受一组模型类型；语音场景同时接受 TTS 与 ASR，
  * 由入站路径决定命中哪种模型（/v1/audio/speech 只命中 TTS）。
  */
-export const AI_AGGREGATE_SCENES = [
+export const AI_AGGREGATE_SCENES: string[] = [
   'chat',
   'embedding',
   'rerank',
@@ -45,7 +58,7 @@ export const AI_AGGREGATE_SCENES = [
   'moderation',
 ];
 
-export const AI_SCENE_INFO = {
+export const AI_SCENE_INFO: Record<string, AiSceneInfoEntry> = {
   chat: {
     label: '对话网关',
     short: '对话',
@@ -91,12 +104,12 @@ export const AI_SCENE_INFO = {
 };
 
 /** 取能力标签信息；未知能力返回 null。 */
-export function aiCapabilityInfo(key) {
+export function aiCapabilityInfo(key: string) {
   return Object.hasOwn(AI_CAPABILITY_INFO, key) ? AI_CAPABILITY_INFO[key] : null;
 }
 
 /** 取聚合场景元数据；未知场景返回 null。 */
-export function aiSceneInfo(scene) {
+export function aiSceneInfo(scene: unknown) {
   const value = String(scene ?? '')
     .trim()
     .toLowerCase();
@@ -104,7 +117,7 @@ export function aiSceneInfo(scene) {
 }
 
 /** 归一聚合场景：旧聚合缺失/未知场景按 chat 处理。 */
-export function normalizeAiScene(value, fallback = 'chat') {
+export function normalizeAiScene(value: unknown, fallback = 'chat') {
   const scene = String(value ?? '')
     .trim()
     .toLowerCase();
@@ -112,7 +125,7 @@ export function normalizeAiScene(value, fallback = 'chat') {
 }
 
 /** 场景是否接受某个模型类型；语音场景同时接受 TTS 与 ASR。 */
-export function aiSceneAcceptsModelType(scene, modelType) {
+export function aiSceneAcceptsModelType(scene: unknown, modelType: unknown) {
   const info = aiSceneInfo(scene);
   if (!info) return false;
   return info.modelTypes.includes(normalizeAiModelType(modelType));
@@ -127,7 +140,7 @@ export function aiSceneAcceptsModelType(scene, modelType) {
  * 必须优先于模型名关键词；否则迁移后会被推断成 embedding，与保留的
  * 对话端点冲突而无法保存。只有完全没有对话端点时，模型名关键词才会生效。
  */
-export function inferAiModelType(ai = {}) {
+export function inferAiModelType(ai: AiModelResource = {}) {
   const endpoints = Array.isArray(ai.endpoints) ? ai.endpoints : [];
   let nonChatType = '';
   for (const endpoint of endpoints) {
@@ -153,7 +166,7 @@ export function inferAiModelType(ai = {}) {
  * 模型名关键词只用于旧数据推断：先判断更具体的形态（moderation / rerank），
  * 再判断 embedding / ASR / TTS / 图像 / 视频，避免 bge-reranker 被当成向量。
  */
-const AI_MODEL_NAME_HINTS = [
+const AI_MODEL_NAME_HINTS: [string, RegExp][] = [
   ['moderation', /moderation/],
   ['rerank', /rerank|re-rank/],
   ['embedding', /embed|bge|m3e|gte-|(^|[^a-z])e5-/],

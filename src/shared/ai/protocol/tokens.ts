@@ -1,6 +1,7 @@
+import type { AiAnthropicRequest } from '../../../types/ai.js';
 import { systemToText } from './shared.js';
 
-export function estimateTextTokens(text) {
+export function estimateTextTokens(text: unknown): number {
   const value = String(text || '');
   if (!value) return 0;
   let nonAscii = 0;
@@ -11,7 +12,7 @@ export function estimateTextTokens(text) {
   return Math.ceil(ascii / 4 + nonAscii);
 }
 
-function estimateContentTokens(content) {
+function estimateContentTokens(content: unknown): number {
   let total = 0;
   if (typeof content === 'string') {
     total += estimateTextTokens(content);
@@ -34,7 +35,7 @@ function estimateContentTokens(content) {
 }
 
 /** 本地估算输入 token；上游是 OpenAI 时无法使用 Anthropic count_tokens。 */
-export function estimateAnthropicTokens(body = {}) {
+export function estimateAnthropicTokens(body: AiAnthropicRequest = {}): number {
   let total = 0;
   total += estimateTextTokens(systemToText(body.system));
   if (Array.isArray(body.messages)) {

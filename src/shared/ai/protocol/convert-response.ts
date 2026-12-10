@@ -1,4 +1,13 @@
 import crypto from 'node:crypto';
+import type {
+  AiAnthropicMessage,
+  AiContentBlock,
+  AiOpenAiCompletion,
+  AiOpenAiMessage,
+  AiOpenAiToolCall,
+  AiOpenAiUsage,
+  AiTokenUsage,
+} from '../../../types/ai.js';
 import {
   newCompletionId,
   newMessageId,
@@ -7,7 +16,7 @@ import {
   usageToAnthropic,
 } from './shared.js';
 
-export function mapStopReason(reason) {
+export function mapStopReason(reason: unknown): string | null {
   switch (reason) {
     case 'stop':
       return 'end_turn';
@@ -25,14 +34,17 @@ export function mapStopReason(reason) {
   }
 }
 
-export function openAiResponseToAnthropic(data = {}, { model } = {}) {
+export function openAiResponseToAnthropic(
+  data: AiOpenAiCompletion = {},
+  { model }: { model?: unknown } = {},
+): AiAnthropicMessage {
   const choice = Array.isArray(data.choices) ? data.choices[0] : null;
   const message = choice?.message || {};
-  const content = [];
+  const content: AiContentBlock[] = [];
   const text = openAiPartsToText(message.content);
   if (text) content.push({ type: 'text', text });
 
-  const toolCalls = [];
+  const toolCalls: AiContentBlock[] = [];
   if (Array.isArray(message.tool_calls)) {
     for (const call of message.tool_calls) {
       if (!call) continue;
@@ -69,7 +81,7 @@ export function openAiResponseToAnthropic(data = {}, { model } = {}) {
   };
 }
 
-export function mapAnthropicStopReasonToOpenAi(stopReason, hasToolCalls = false) {
+export function mapAnthropicStopReasonToOpenAi(stopReason: unknown, hasToolCalls = false): string {
   switch (stopReason) {
     case 'max_tokens':
       return 'length';
@@ -86,13 +98,13 @@ export function mapAnthropicStopReasonToOpenAi(stopReason, hasToolCalls = false)
   }
 }
 
-function anthropicUsageToOpenAi(usage) {
+function anthropicUsageToOpenAi(usage: AiTokenUsage | null | undefined): AiOpenAiUsage {
   const input = Math.max(0, Number(usage?.input_tokens) || 0);
   const cacheRead = Math.max(0, Number(usage?.cache_read_input_tokens) || 0);
   const cacheCreation = Math.max(0, Number(usage?.cache_creation_input_tokens) || 0);
   const prompt = input + cacheRead + cacheCreation;
   const completion = Math.max(0, Number(usage?.output_tokens) || 0);
-  const out = {
+  const out: AiOpenAiUsage = {
     prompt_tokens: prompt,
     completion_tokens: completion,
     total_tokens: prompt + completion,
@@ -102,11 +114,14 @@ function anthropicUsageToOpenAi(usage) {
 }
 
 /** 把 Anthropic Messages 响应转换成 OpenAI Chat Completions 响应。 */
-export function anthropicResponseToOpenAi(data = {}, { model, created } = {}) {
+export function anthropicResponseToOpenAi(
+  data: AiAnthropicMessage = {},
+  { model, created }: { model?: unknown; created?: unknown } = {},
+): AiOpenAiCompletion {
   const content = Array.isArray(data.content) ? data.content : [];
   let text = '';
   let reasoning = '';
-  const toolCalls = [];
+  const toolCalls: AiOpenAiToolCall[] = [];
   for (const block of content) {
     if (!block || typeof block !== 'object') continue;
     if (block.type === 'text') {
@@ -124,7 +139,7 @@ export function anthropicResponseToOpenAi(data = {}, { model, created } = {}) {
       });
     }
   }
-  const message = {
+  const message: AiOpenAiMessage = {
     role: 'assistant',
     content: text || (toolCalls.length ? null : ''),
   };

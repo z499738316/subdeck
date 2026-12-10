@@ -198,6 +198,30 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
     25,
     'src/shared 顶层必须恰为 25 个 .ts',
   );
+  // 批次 3a：src/shared/ai/protocol 18 个文件全部迁 .ts，不得保留 .js 兼容文件/转出口（F-03）。
+  const protocolDir = path.join(root, 'src/shared/ai/protocol');
+  const protocolEntries = fs.readdirSync(protocolDir, { withFileTypes: true });
+  assert.deepEqual(
+    protocolEntries
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
+      .map((e) => e.name),
+    [],
+    'src/shared/ai/protocol 不得有 .js（无兼容文件/双轨）',
+  );
+  assert.equal(
+    protocolEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length,
+    18,
+    'src/shared/ai/protocol 必须恰为 18 个 .ts',
+  );
+  const aiJs = fs
+    .readdirSync(path.join(root, 'src/shared/ai'), { recursive: true })
+    .map((entry) => String(entry).split(path.sep).join('/'))
+    .filter((rel) => rel.endsWith('.js'));
+  assert.equal(
+    aiJs.length,
+    19,
+    'src/shared/ai 剩余 .js 必须恰为 19 个（holidays 4 + pricing 9 + 顶层 6）',
+  );
 });
 
 test('相对 import 目标真实存在，且不指向已删除路径（文件+行号）', () => {

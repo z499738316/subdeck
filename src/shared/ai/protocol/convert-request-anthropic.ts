@@ -1,7 +1,18 @@
 import crypto from 'node:crypto';
+import type {
+  AiAnthropicMessage,
+  AiAnthropicRequest,
+  AiAnthropicToolChoice,
+  AiContentBlock,
+  AiOpenAiMessage,
+  AiOpenAiPart,
+  AiOpenAiRequest,
+  AiOpenAiToolCall,
+  AiOpenAiToolDef,
+} from '../../../types/ai.js';
 import { systemToText } from './shared.js';
 
-function imageBlockToOpenAi(block) {
+function imageBlockToOpenAi(block: AiContentBlock): AiOpenAiPart | null {
   const source = block?.source;
   if (!source) return null;
   if (source.type === 'base64' && source.data) {
@@ -17,9 +28,9 @@ function imageBlockToOpenAi(block) {
   return null;
 }
 
-function toolResultText(block, pendingImages) {
+function toolResultText(block: AiContentBlock, pendingImages: AiOpenAiPart[]): string {
   const content = block?.content;
-  const parts = [];
+  const parts: string[] = [];
   if (typeof content === 'string') {
     parts.push(content);
   } else if (Array.isArray(content)) {
@@ -39,7 +50,7 @@ function toolResultText(block, pendingImages) {
   return text;
 }
 
-function userPartsToOpenAi(parts) {
+function userPartsToOpenAi(parts: AiOpenAiPart[]): string | AiOpenAiPart[] {
   const hasImage = parts.some((part) => part.type === 'image_url');
   if (!hasImage) {
     return parts
@@ -50,9 +61,12 @@ function userPartsToOpenAi(parts) {
   return parts;
 }
 
-function assistantContentToOpenAi(content) {
+function assistantContentToOpenAi(content: unknown): {
+  text: string;
+  toolCalls: AiOpenAiToolCall[];
+} {
   let text = '';
-  const toolCalls = [];
+  const toolCalls: AiOpenAiToolCall[] = [];
   if (typeof content === 'string') {
     text = content;
   } else if (Array.isArray(content)) {
@@ -76,9 +90,9 @@ function assistantContentToOpenAi(content) {
   return { text, toolCalls };
 }
 
-function normalizeOpenAiTools(tools) {
+function normalizeOpenAiTools(tools: unknown): AiOpenAiToolDef[] {
   if (!Array.isArray(tools)) return [];
-  const result = [];
+  const result: AiOpenAiToolDef[] = [];
   for (const tool of tools) {
     if (!tool || typeof tool !== 'object') continue;
     if (typeof tool.name !== 'string' || !tool.name) continue;
@@ -98,7 +112,12 @@ function normalizeOpenAiTools(tools) {
   return result;
 }
 
-function normalizeOpenAiToolChoice(choice) {
+type OpenAiToolChoiceMapping =
+  'auto' | 'required' | 'none' | { type: 'function'; function: { name: unknown } };
+
+function normalizeOpenAiToolChoice(
+  choice: AiAnthropicToolChoice | null | undefined,
+): OpenAiToolChoiceMapping | undefined {
   if (!choice || typeof choice !== 'object') return undefined;
   if (choice.type === 'auto') return 'auto';
   if (choice.type === 'any') return 'required';
@@ -109,14 +128,14 @@ function normalizeOpenAiToolChoice(choice) {
   return undefined;
 }
 
-function userMessageToOpenAi(message) {
+function userMessageToOpenAi(message: AiOpenAiMessage): AiOpenAiMessage[] {
   if (typeof message.content === 'string') {
     return message.content ? [{ role: 'user', content: message.content }] : [];
   }
   if (!Array.isArray(message.content)) return [];
 
-  const userParts = [];
-  const toolMessages = [];
+  const userParts: AiOpenAiPart[] = [];
+  const toolMessages: AiOpenAiMessage[] = [];
   for (const block of message.content) {
     if (!block || typeof block !== 'object') continue;
     if (block.type === 'text') {
@@ -126,7 +145,7 @@ function userMessageToOpenAi(message) {
       const image = imageBlockToOpenAi(block);
       if (image) userParts.push(image);
     } else if (block.type === 'tool_result') {
-      const images = [];
+      const images: AiOpenAiPart[] = [];
       const text = toolResultText(block, images);
       toolMessages.push({
         role: 'tool',
@@ -137,15 +156,15 @@ function userMessageToOpenAi(message) {
     }
     // document / search_result 等块暂不下发。
   }
-  const messages = [...toolMessages];
+  const messages: AiOpenAiMessage[] = [...toolMessages];
   if (userParts.length) {
     messages.push({ role: 'user', content: userPartsToOpenAi(userParts) });
   }
   return messages;
 }
 
-function anthropicMessagesToOpenAi(sourceMessages) {
-  const messages = [];
+function anthropicMessagesToOpenAi(sourceMessages: AiAnthropicMessage[]): AiOpenAiMessage[] {
+  const messages: AiOpenAiMessage[] = [];
   for (const message of sourceMessages) {
     if (!message || typeof message !== 'object') continue;
     const role = message.role === 'assistant' ? 'assistant' : 'user';
@@ -153,7 +172,10 @@ function anthropicMessagesToOpenAi(sourceMessages) {
     if (role === 'assistant') {
       const { text, toolCalls } = assistantContentToOpenAi(message.content);
       if (!text && !toolCalls.length) continue;
-      const out = { role: 'assistant', content: toolCalls.length ? text || null : text };
+      const out: AiOpenAiMessage = {
+        role: 'assistant',
+        content: toolCalls.length ? text || null : text,
+      };
       if (toolCalls.length) out.tool_calls = toolCalls;
       messages.push(out);
       continue;
@@ -164,8 +186,8 @@ function anthropicMessagesToOpenAi(sourceMessages) {
   return messages;
 }
 
-function anthropicRequestOptions(body) {
-  const out = {};
+function anthropicRequestOptions(body: AiAnthropicRequest): AiOpenAiRequest {
+  const out: AiOpenAiRequest = {};
   if (Number.isFinite(Number(body.max_tokens))) out.max_tokens = Number(body.max_tokens);
   if (Number.isFinite(Number(body.temperature))) out.temperature = Number(body.temperature);
   if (Number.isFinite(Number(body.top_p))) out.top_p = Number(body.top_p);
@@ -176,15 +198,18 @@ function anthropicRequestOptions(body) {
   return out;
 }
 
-export function anthropicToOpenAiRequest(body = {}, model) {
-  const messages = [];
+export function anthropicToOpenAiRequest(
+  body: AiAnthropicRequest = {},
+  model: unknown,
+): AiOpenAiRequest {
+  const messages: AiOpenAiMessage[] = [];
   const system = systemToText(body.system);
   if (system) messages.push({ role: 'system', content: system });
 
   const sourceMessages = Array.isArray(body.messages) ? body.messages : [];
   messages.push(...anthropicMessagesToOpenAi(sourceMessages));
 
-  const out = {
+  const out: AiOpenAiRequest = {
     model: String(model || body.model || ''),
     messages,
     ...anthropicRequestOptions(body),

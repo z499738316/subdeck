@@ -345,6 +345,11 @@ test('新代码 import 图无旧 db/crypto/paths/门面；旧 HTTP/旧 DB 路径
     checked.some((rel) => rel.startsWith('src/shared/') && rel.endsWith('.ts')),
     'B3b import 图必须到达 shared 顶层 .ts',
   );
+  // 批次 3a：B3b 闭包必须可达 protocol/index.ts（不伪造边，按实际 import 取证）。
+  assert.ok(
+    checked.includes('src/shared/ai/protocol/index.ts'),
+    'B3b import 图必须到达 src/shared/ai/protocol/index.ts',
+  );
   // 装配根静态 import 图同样不得携带旧 db/crypto/paths/门面；
   // B7 起 auth 只接受注入，不再有懒加载旧门面的动态 import。
   const composition = scanImportGraph([path.join(ROOT, 'src/composition/fastify-app.js')]);

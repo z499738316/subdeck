@@ -1,3 +1,5 @@
+import type { AiEndpointConfig } from '../../../types/ai.js';
+
 /*
  * 端点类型目录（叶子模块）：类型枚举、内置端点元数据与端点语义归一。
  *
@@ -5,7 +7,7 @@
  * 叶子模块，任何依赖方都不必反向 import catalog-endpoint，避免循环依赖。
  */
 
-export const AI_ENDPOINT_TYPES = [
+export const AI_ENDPOINT_TYPES: string[] = [
   'openai',
   'openai-response',
   'openai-response-compact',
@@ -19,7 +21,16 @@ export const AI_ENDPOINT_TYPES = [
   'moderation',
 ];
 
-export const AI_ENDPOINT_INFO = {
+interface AiEndpointInfoEntry {
+  label: string;
+  short: string;
+  protocol: string;
+  modelType: string;
+  defaultPath: string;
+  defaultMethod: string;
+}
+
+export const AI_ENDPOINT_INFO: Record<string, AiEndpointInfoEntry> = {
   openai: {
     label: 'OpenAI Chat Completions',
     short: 'Chat',
@@ -114,7 +125,7 @@ export const AI_ENDPOINT_INFO = {
  * 端点路径后缀 → 内置端点类型（长后缀优先）。
  * 与 aiEndpointSemantic 的路径识别保持一致，并补上 count_tokens 等可显式保存的路径。
  */
-const ENDPOINT_PATH_TYPES = [
+const ENDPOINT_PATH_TYPES: [string, string][] = [
   ['/responses/compact', 'openai-response-compact'],
   ['/messages/count_tokens', 'anthropic'],
   ['/audio/transcriptions', 'audio-transcription'],
@@ -133,7 +144,7 @@ const ENDPOINT_PATH_TYPES = [
  * 取内置端点信息。只认对象自身的键，避免自定义类型名恰好是
  * constructor / __proto__ 时命中原型属性。
  */
-export function aiEndpointInfo(type) {
+export function aiEndpointInfo(type: string) {
   return Object.hasOwn(AI_ENDPOINT_INFO, type) ? AI_ENDPOINT_INFO[type] : null;
 }
 
@@ -144,7 +155,7 @@ export function aiEndpointInfo(type) {
  * - 路径无法判断时，再按类型名关键词兜底（例如 my-claude-gateway）。
  * 返回 null 表示无法判断协议，保存时会被拒绝。
  */
-export function aiEndpointSemantic(endpoint) {
+export function aiEndpointSemantic(endpoint: AiEndpointConfig | null | undefined) {
   const type = String(endpoint?.type ?? '').trim();
   if (AI_ENDPOINT_TYPES.includes(type)) return type;
 
@@ -161,7 +172,7 @@ export function aiEndpointSemantic(endpoint) {
  * 任意自定义前缀均可；无法识别返回 null，由调用方提示在 JSON 中补 type。
  * 不区分大小写，忽略查询串/锚点后的纯路径比较。
  */
-export function aiEndpointTypeFromPath(value) {
+export function aiEndpointTypeFromPath(value: unknown) {
   const raw = String(value ?? '').trim();
   if (!raw) return null;
   const path = `/${raw.replace(/^\/+/, '').split(/[?#]/)[0].replace(/\/+$/, '')}`.toLowerCase();
@@ -171,7 +182,7 @@ export function aiEndpointTypeFromPath(value) {
   return null;
 }
 
-function semanticFromPath(path) {
+function semanticFromPath(path: string) {
   if (path.endsWith('/responses/compact')) return 'openai-response-compact';
   if (path.endsWith('/responses')) return 'openai-response';
   if (path.endsWith('/chat/completions')) return 'openai';
@@ -188,7 +199,7 @@ function semanticFromPath(path) {
   return null;
 }
 
-function semanticFromName(name) {
+function semanticFromName(name: string) {
   if (name.includes('compact')) return 'openai-response-compact';
   if (name.includes('response')) return 'openai-response';
   if (name.includes('anthropic') || name.includes('claude') || name.includes('messages')) {

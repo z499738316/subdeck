@@ -1,6 +1,22 @@
+import type {
+  AiAnthropicMessage,
+  AiAnthropicRequest,
+  AiAnthropicToolChoice,
+  AiAnthropicToolDef,
+  AiContentBlock,
+  AiOpenAiMessage,
+  AiOpenAiPart,
+  AiOpenAiRequest,
+  AiOpenAiToolChoiceBody,
+} from '../../../types/ai.js';
 import { parseToolInput } from './shared.js';
 
-function openAiContentText(content) {
+interface LegacyToolIds {
+  next: (name: unknown) => string;
+  take: (name: unknown) => string;
+}
+
+function openAiContentText(content: unknown): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
   return content
@@ -15,7 +31,7 @@ function openAiContentText(content) {
     .join('\n\n');
 }
 
-function openAiImageToAnthropic(part) {
+function openAiImageToAnthropic(part: AiOpenAiPart): AiContentBlock | null {
   const raw = part?.image_url?.url ?? part?.image_url ?? part?.url;
   const url = typeof raw === 'string' ? raw.trim() : '';
   if (!url) return null;
@@ -29,12 +45,12 @@ function openAiImageToAnthropic(part) {
   return { type: 'image', source: { type: 'url', url } };
 }
 
-function openAiPartsToAnthropic(content) {
+function openAiPartsToAnthropic(content: unknown): AiContentBlock[] {
   if (typeof content === 'string') {
     return content ? [{ type: 'text', text: content }] : [];
   }
   if (!Array.isArray(content)) return [];
-  const parts = [];
+  const parts: AiContentBlock[] = [];
   for (const part of content) {
     if (typeof part === 'string') {
       if (part) parts.push({ type: 'text', text: part });
@@ -53,9 +69,9 @@ function openAiPartsToAnthropic(content) {
   return parts;
 }
 
-function openAiToolsToAnthropic(tools) {
+function openAiToolsToAnthropic(tools: unknown): AiAnthropicToolDef[] {
   if (!Array.isArray(tools)) return [];
-  const result = [];
+  const result: AiAnthropicToolDef[] = [];
   for (const tool of tools) {
     if (!tool || typeof tool !== 'object') continue;
     if (tool.type && tool.type !== 'function') continue;
@@ -74,8 +90,11 @@ function openAiToolsToAnthropic(tools) {
   return result;
 }
 
-function openAiToolChoiceToAnthropic(choice, parallelToolCalls) {
-  let out = null;
+function openAiToolChoiceToAnthropic(
+  choice: AiOpenAiToolChoiceBody | string | null,
+  parallelToolCalls: unknown,
+): AiAnthropicToolChoice | null {
+  let out: AiAnthropicToolChoice | null = null;
   if (choice === 'auto') {
     out = { type: 'auto' };
   } else if (choice === 'required') {
@@ -91,7 +110,7 @@ function openAiToolChoiceToAnthropic(choice, parallelToolCalls) {
   return out;
 }
 
-function openAiSystemInstruction(body) {
+function openAiSystemInstruction(body: AiOpenAiRequest): string {
   const format = body?.response_format;
   if (!format || typeof format !== 'object') return '';
   if (format.type === 'json_object') {
@@ -104,12 +123,12 @@ function openAiSystemInstruction(body) {
   return '';
 }
 
-function createLegacyToolIds() {
+function createLegacyToolIds(): LegacyToolIds {
   let counter = 0;
-  const ids = new Map();
+  const ids = new Map<string, string[]>();
   // 旧版 functions 协议没有 call id：tool_use 生成确定性 id，
   // 后续 role=function 的消息按函数名取回同一个 id。
-  const next = (name) => {
+  const next = (name: unknown): string => {
     counter += 1;
     const safe =
       String(name)
@@ -121,14 +140,14 @@ function createLegacyToolIds() {
     ids.set(String(name), queue);
     return id;
   };
-  const take = (name) => {
+  const take = (name: unknown): string => {
     const queue = ids.get(String(name));
     return queue?.length ? queue.shift() : '';
   };
   return { next, take };
 }
 
-function openAiToolResultBlock(message, legacy) {
+function openAiToolResultBlock(message: AiOpenAiMessage, legacy: LegacyToolIds): AiContentBlock {
   const legacyName = String(message.name || '');
   const toolUseId = message.tool_call_id
     ? String(message.tool_call_id)
@@ -142,7 +161,7 @@ function openAiToolResultBlock(message, legacy) {
   };
 }
 
-function openAiAssistantBlocks(message, legacy) {
+function openAiAssistantBlocks(message: AiOpenAiMessage, legacy: LegacyToolIds): AiContentBlock[] {
   const blocks = openAiPartsToAnthropic(message.content);
   const calls = Array.isArray(message.tool_calls)
     ? message.tool_calls
@@ -164,11 +183,14 @@ function openAiAssistantBlocks(message, legacy) {
   return blocks;
 }
 
-function openAiMessagesToAnthropic(sourceMessages, system) {
+function openAiMessagesToAnthropic(
+  sourceMessages: AiOpenAiMessage[],
+  system: string[],
+): AiAnthropicMessage[] {
   const legacy = createLegacyToolIds();
-  const messages = [];
-  let pendingToolResults = [];
-  const flushToolResults = () => {
+  const messages: AiAnthropicMessage[] = [];
+  let pendingToolResults: AiContentBlock[] = [];
+  const flushToolResults = (): void => {
     if (!pendingToolResults.length) return;
     messages.push({ role: 'user', content: pendingToolResults });
     pendingToolResults = [];
@@ -204,12 +226,12 @@ function openAiMessagesToAnthropic(sourceMessages, system) {
   return messages;
 }
 
-function openAiRequestLimit(body) {
+function openAiRequestLimit(body: AiOpenAiRequest): number {
   const requestedMax = Number(body.max_tokens ?? body.max_completion_tokens);
   return Number.isFinite(requestedMax) && requestedMax > 0 ? Math.floor(requestedMax) : 4096;
 }
 
-function openAiRequestOptions(body, out) {
+function openAiRequestOptions(body: AiOpenAiRequest, out: AiAnthropicRequest): AiAnthropicRequest {
   if (body.temperature != null && Number.isFinite(Number(body.temperature))) {
     // OpenAI 允许 0–2，Anthropic 只接受 0–1，超出范围会被上游拒绝。
     out.temperature = Math.min(1, Math.max(0, Number(body.temperature)));
@@ -242,8 +264,11 @@ function openAiRequestOptions(body, out) {
  * 把 OpenAI Chat Completions 请求转换成 Anthropic Messages 请求。
  * 用于 OpenAI 客户端接入 Sub-Deck，而上游是 Anthropic 协议的情况。
  */
-export function openAiToAnthropicRequest(body = {}, model) {
-  const system = [];
+export function openAiToAnthropicRequest(
+  body: AiOpenAiRequest = {},
+  model: unknown,
+): AiAnthropicRequest {
+  const system: string[] = [];
   const sourceMessages = Array.isArray(body.messages) ? body.messages : [];
   const messages = openAiMessagesToAnthropic(sourceMessages, system);
 
@@ -258,7 +283,7 @@ export function openAiToAnthropicRequest(body = {}, model) {
     system.length = 0;
   }
 
-  const out = {
+  const out: AiAnthropicRequest = {
     model: String(model || body.model || ''),
     max_tokens: openAiRequestLimit(body),
     messages,

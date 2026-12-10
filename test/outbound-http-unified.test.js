@@ -101,7 +101,7 @@ test('私网/fake-IP 判定单一事实来源：统一入口复用 net-guard，�
   }
 });
 
-test('扫描集合覆盖 src/shared 顶层 25 个 .ts（批次 2 不得只扫 .js）', () => {
+test('扫描集合覆盖 src/shared 顶层 25 + protocol 18 个 .ts（批次 2/3a 不得只扫 .js）', () => {
   const scanned = new Set(
     runtimeFiles().map((file) => path.relative(ROOT, file).split(path.sep).join('/')),
   );
@@ -112,6 +112,17 @@ test('扫描集合覆盖 src/shared 顶层 25 个 .ts（批次 2 不得只扫 .j
   assert.equal(sharedTs.length, 25, 'src/shared 顶层必须 25 个 .ts');
   for (const name of sharedTs) {
     assert.ok(scanned.has(`src/shared/${name}`), `src/shared/${name} 必须进入出站扫描集合`);
+  }
+  const protocolTs = fs
+    .readdirSync(path.join(ROOT, 'src/shared/ai/protocol'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(protocolTs.length, 18, 'src/shared/ai/protocol 必须 18 个 .ts');
+  for (const name of protocolTs) {
+    assert.ok(
+      scanned.has(`src/shared/ai/protocol/${name}`),
+      `src/shared/ai/protocol/${name} 必须进入出站扫描集合`,
+    );
   }
 });
 

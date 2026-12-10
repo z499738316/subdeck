@@ -62,6 +62,17 @@ test('AC-01/AC-03：src 无 >800 行文件，size-exempt 与 layer-allowlist 均
     scanned.some((file) => file.endsWith('src/shared/opml.ts')),
     'src/shared 顶层 .ts 必须进入 800 行扫描集合',
   );
+  const protocolScanned = scanned
+    .map((file) => path.relative(ROOT, file).split(path.sep).join('/'))
+    .filter(
+      (rel) =>
+        rel.startsWith('src/shared/ai/protocol/') && !path.basename(rel).startsWith('__probe'),
+    );
+  assert.equal(
+    protocolScanned.length,
+    18,
+    'src/shared/ai/protocol 18 个 .ts 必须进入 800 行扫描集合',
+  );
   const oversized = scanned
     .map((file) => ({
       rel: path.relative(ROOT, file).split(path.sep).join('/'),

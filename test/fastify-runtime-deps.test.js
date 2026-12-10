@@ -78,6 +78,41 @@ test('运行时代码裸模块 import 只能是白名单或 node: 内置', () =>
   assert.deepEqual(violations, [], '运行时 import 白名单外模块');
 });
 
+test('src/shared/ai/protocol 18 个 .ts 在运行时扫描集合，且只允许相对 import 与 node:crypto（批次 3a）', () => {
+  const protocolDir = path.join(root, 'src/shared/ai/protocol');
+  const files = fs
+    .readdirSync(protocolDir)
+    .filter((name) => name.endsWith('.ts'))
+    .sort();
+  assert.equal(
+    files.filter((name) => !name.startsWith('__probe')).length,
+    18,
+    'src/shared/ai/protocol 必须恰为 18 个 .ts（负向探针除外）',
+  );
+  const runtime = new Set(
+    listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
+  );
+  for (const name of files) {
+    const rel = `src/shared/ai/protocol/${name}`;
+    assert.ok(runtime.has(rel), `${rel} 必须进入运行时依赖扫描集合`);
+    const source = fs.readFileSync(path.join(root, rel), 'utf8');
+    const specifiers = [...source.matchAll(/(?:from\s+|import\s*)['"]([^'"]+)['"]/g)].map(
+      (match) => match[1],
+    );
+    for (const specifier of specifiers) {
+      assert.ok(
+        specifier.startsWith('.') || specifier === 'node:crypto',
+        `${rel} 不得 import ${specifier}（只允许相对模块与 node:crypto）`,
+      );
+    }
+    assert.doesNotMatch(
+      source,
+      /console\.|process\.env|\bfetch\s*\(|undici|zod|typebox|node:(fs|net|http|https|child_process|sqlite)/,
+      `${rel} 不得出现 console/process.env/fetch/undici/白名单外内置模块`,
+    );
+  }
+});
+
 test('白名单 helper 反例：第三个运行时依赖必须失败', () => {
   assert.throws(
     () =>

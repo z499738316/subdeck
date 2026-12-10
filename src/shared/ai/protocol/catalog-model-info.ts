@@ -5,7 +5,7 @@
  * 单独下沉到叶子模块，避免三者互相 import 形成循环依赖。
  */
 
-export const AI_MODEL_TYPES = [
+export const AI_MODEL_TYPES: string[] = [
   'chat',
   'embedding',
   'rerank',
@@ -16,7 +16,7 @@ export const AI_MODEL_TYPES = [
   'moderation',
 ];
 
-export const AI_MODEL_CAPABILITIES = [
+export const AI_MODEL_CAPABILITIES: string[] = [
   'text',
   'vision',
   'audio_in',
@@ -32,11 +32,23 @@ export const AI_MODEL_CAPABILITIES = [
   'voice_clone',
 ];
 
+interface AiModelTypeInfoEntry {
+  label: string;
+  short: string;
+  description: string;
+  icon: string;
+  defaultEndpointType: string;
+  allowedEndpointTypes: string[];
+  allowedCapabilities: string[];
+  defaultPricingUnit: string;
+  scene: string;
+}
+
 /**
  * 模型任务类型的元数据：默认端点、允许能力、默认计费单位与聚合场景。
  * 非对话类型只允许一条端点；chat 保留四条对话端点并允许自定义类型。
  */
-export const AI_MODEL_TYPE_INFO = {
+export const AI_MODEL_TYPE_INFO: Record<string, AiModelTypeInfoEntry> = {
   chat: {
     label: '对话 / LLM',
     short: '对话',
@@ -128,7 +140,7 @@ export const AI_MODEL_TYPE_INFO = {
 };
 
 /** 取模型类型元数据；未知类型返回 null。 */
-export function aiModelTypeInfo(type) {
+export function aiModelTypeInfo(type: unknown) {
   const value = String(type ?? '')
     .trim()
     .toLowerCase();
@@ -136,7 +148,7 @@ export function aiModelTypeInfo(type) {
 }
 
 /** 归一模型类型：只接受 8 个枚举值，其余回退到 fallback（默认 chat）。 */
-export function normalizeAiModelType(value, fallback = 'chat') {
+export function normalizeAiModelType(value: unknown, fallback = 'chat') {
   const type = String(value ?? '')
     .trim()
     .toLowerCase();

@@ -40,6 +40,23 @@ test('运行时源码不再 import/register compress/sensible/under-pressure', (
   }
 });
 
+test('扫描集合覆盖 src/shared/ai/protocol 18 个 .ts（批次 3a 不得漏扫）', () => {
+  const scanned = new Set(
+    runtimeSources().map((file) => path.relative(root, file).split(path.sep).join('/')),
+  );
+  const protocolTs = fs
+    .readdirSync(path.join(root, 'src/shared/ai/protocol'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(protocolTs.length, 18, 'src/shared/ai/protocol 必须 18 个 .ts');
+  for (const name of protocolTs) {
+    assert.ok(
+      scanned.has(`src/shared/ai/protocol/${name}`),
+      `src/shared/ai/protocol/${name} 必须进入空转插件扫描集合`,
+    );
+  }
+});
+
 test('Accept-Encoding: gzip, br 不产生 content-encoding / vary: accept-encoding', async (t) => {
   const fixture = createStaticFixture('subdeck-no-plugin-');
   fs.writeFileSync(path.join(fixture.root, 'big.txt'), 'x'.repeat(4096));

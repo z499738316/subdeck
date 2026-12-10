@@ -1,9 +1,21 @@
+import type { AiDynamicValue, AiSseEvent } from '../../../types/ai.js';
+
+interface ReadSseEventsOptions {
+  withEvent?: boolean;
+  onDone?: () => void;
+  maxEventBytes?: number;
+}
+
+interface ReadSseRawBlocksOptions {
+  maxEventBytes?: number;
+}
+
 /**
  * 判断上游响应里的 error 字段是否真的表示错误。
  * 部分兼容上游会在正常 chunk / 正常响应里带 error:null/false/0/""/{} 或
  * {code:0}/{code:"0"} 这类占位值，不能据此中断流或改写正常数据。
  */
-export function hasMeaningfulUpstreamError(value) {
+export function hasMeaningfulUpstreamError(value: AiDynamicValue): boolean {
   if (typeof value === 'string') return value !== '';
   if (typeof value === 'number') return Number.isFinite(value) && value !== 0;
   // `error:true` 是非标准但含义明确的错误标记；`error:false` 是常见占位。
@@ -38,13 +50,13 @@ export function hasMeaningfulUpstreamError(value) {
   });
 }
 
-export function sseEvent(event, data) {
+export function sseEvent(event: string, data: unknown): string {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
-function parseSseFrame(block) {
+function parseSseFrame(block: string): { event: string; data: string } {
   let event = '';
-  const data = [];
+  const data: string[] = [];
   for (const line of block.split('\n')) {
     if (line.startsWith('event:')) event = line.slice(6).trim();
     else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
@@ -57,7 +69,7 @@ function parseSseFrame(block) {
  * 的 CRLF 前半段，先保留到下一个 chunk，避免把一次换行误拆成两次空行；
  * 若它前面已经是 CR/LF，则无论后面是否接 LF 都构成空行边界，可以直接归一化。
  */
-function normalizeSseNewlines(buffer) {
+function normalizeSseNewlines(buffer: string): string {
   const prev = buffer[buffer.length - 2];
   const holdCr = buffer.endsWith('\r') && prev !== '\r' && prev !== '\n';
   const body = holdCr ? buffer.slice(0, -1) : buffer;
@@ -65,7 +77,7 @@ function normalizeSseNewlines(buffer) {
   return holdCr ? `${normalized}\r` : normalized;
 }
 
-function doneFrame(event, data, withEvent) {
+function doneFrame(event: string, data: string, withEvent: boolean): boolean {
   const errorEvent = withEvent && event.trim().toLowerCase() === 'error';
   return data.trim() === '[DONE]' && !errorEvent;
 }
@@ -77,9 +89,9 @@ function doneFrame(event, data, withEvent) {
  * 同时兼容 Anthropic 上游（网关直接透传时会走另一条路径）。
  */
 export async function* readSseEvents(
-  stream,
-  { withEvent = false, onDone, maxEventBytes = MAX_SSE_EVENT_BYTES } = {},
-) {
+  stream: ReadableStream<Uint8Array> | null | undefined,
+  { withEvent = false, onDone, maxEventBytes = MAX_SSE_EVENT_BYTES }: ReadSseEventsOptions = {},
+): AsyncGenerator<string | AiSseEvent> {
   if (!stream) return;
   const reader = stream.getReader();
   const decoder = new TextDecoder();
@@ -137,7 +149,10 @@ export async function* readSseEvents(
 // 单事件缓冲上限：防御上游逐字节发送永不出现空行的 SSE 事件把内存打满。
 export const MAX_SSE_EVENT_BYTES = 8 * 1024 * 1024;
 
-export async function* readSseRawBlocks(stream, { maxEventBytes = MAX_SSE_EVENT_BYTES } = {}) {
+export async function* readSseRawBlocks(
+  stream: ReadableStream<Uint8Array> | null | undefined,
+  { maxEventBytes = MAX_SSE_EVENT_BYTES }: ReadSseRawBlocksOptions = {},
+): AsyncGenerator<string> {
   if (!stream) return;
   const reader = stream.getReader();
   const decoder = new TextDecoder();

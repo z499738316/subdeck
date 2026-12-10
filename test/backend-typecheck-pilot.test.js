@@ -39,7 +39,28 @@ const SHARED_TOP_LEVEL_FILES = [
   'src/shared/tool-registry.ts',
   'src/shared/webhook-body.ts',
 ];
-const SHARED_FILES = [...PILOT_FILES, ...SHARED_TOP_LEVEL_FILES];
+// 批次 3a：src/shared/ai/protocol 18 个文件已迁 .ts 并全部纳入检查。
+const SHARED_PROTOCOL_FILES = [
+  'src/shared/ai/protocol/catalog-billing.ts',
+  'src/shared/ai/protocol/catalog-endpoint-info.ts',
+  'src/shared/ai/protocol/catalog-endpoint.ts',
+  'src/shared/ai/protocol/catalog-model-info.ts',
+  'src/shared/ai/protocol/catalog-model.ts',
+  'src/shared/ai/protocol/catalog-url.ts',
+  'src/shared/ai/protocol/convert-request-anthropic.ts',
+  'src/shared/ai/protocol/convert-request-openai.ts',
+  'src/shared/ai/protocol/convert-request.ts',
+  'src/shared/ai/protocol/convert-response.ts',
+  'src/shared/ai/protocol/index.ts',
+  'src/shared/ai/protocol/resave.ts',
+  'src/shared/ai/protocol/shared.ts',
+  'src/shared/ai/protocol/sse.ts',
+  'src/shared/ai/protocol/streams-anthropic-to-openai.ts',
+  'src/shared/ai/protocol/streams-openai-to-anthropic.ts',
+  'src/shared/ai/protocol/streams.ts',
+  'src/shared/ai/protocol/tokens.ts',
+];
+const SHARED_FILES = [...PILOT_FILES, ...SHARED_TOP_LEVEL_FILES, ...SHARED_PROTOCOL_FILES];
 const PLATFORM_FILES = [
   'src/platform/db.ts',
   'src/platform/errors.ts',
@@ -70,9 +91,30 @@ const TYPE_SKELETON_FILES = [
 const DATABASE_SYNC = ['Database', 'Sync'].join('');
 // src/platform 已全部纳入检查：排除清单保留为空，并配合下方磁盘扫描断言防止新文件被静默漏检。
 const EXCLUDED_PLATFORM_FILES = [];
-// src/shared/ai/** 剩余文件未纳入：按前缀排除并用固定文件数锁定，新增/删除必须同步本任务的口径。
-const EXCLUDED_SHARED_AI_PREFIX = 'src/shared/ai/';
-const EXCLUDED_SHARED_AI_FILE_COUNT = 37;
+// 批次 3a：src/shared/ai/protocol 18 个 .ts 已纳入；剩余 19 个 ai .js 显式排除并锁定清单，
+// 不再用「ai 整体前缀排除」掩盖 protocol 覆盖（新增/删除必须同步本清单与总数 62）。
+const EXCLUDED_SHARED_AI_FILES = [
+  'src/shared/ai/aggregate-targets.js',
+  'src/shared/ai/billable-request.js',
+  'src/shared/ai/budget-config.js',
+  'src/shared/ai/budget-forecast.js',
+  'src/shared/ai/holidays/builtin.js',
+  'src/shared/ai/holidays/dates.js',
+  'src/shared/ai/holidays/index.js',
+  'src/shared/ai/holidays/validate.js',
+  'src/shared/ai/model-pricing.js',
+  'src/shared/ai/models.js',
+  'src/shared/ai/pricing/cost.js',
+  'src/shared/ai/pricing/evaluate.js',
+  'src/shared/ai/pricing/expression-core.js',
+  'src/shared/ai/pricing/expression.js',
+  'src/shared/ai/pricing/index.js',
+  'src/shared/ai/pricing/lexer.js',
+  'src/shared/ai/pricing/parser.js',
+  'src/shared/ai/pricing/validate.js',
+  'src/shared/ai/pricing/variables.js',
+];
+const EXCLUDED_SHARED_AI_FILE_COUNT = EXCLUDED_SHARED_AI_FILES.length;
 const listPlatformSourceFiles = () =>
   fs
     .readdirSync(path.join(ROOT, 'src/platform'), { recursive: true })
@@ -84,12 +126,14 @@ const listSharedSourceFiles = () =>
   fs
     .readdirSync(path.join(ROOT, 'src/shared'), { recursive: true })
     .map((entry) => String(entry).split(path.sep).join('/'))
-    // 批次 2 起顶层为 .ts；src/shared/ai/** 仍是 .js，两类都应被枚举以锁定 62 个源文件口径。
+    // 批次 3a 后顶层 25 + protocol 18 为 .ts，剩余 19 个 ai .js；两类都应被枚举以锁定 62 个源文件口径。
     .filter((rel) => rel.endsWith('.js') || rel.endsWith('.ts'))
     .map((rel) => `src/shared/${rel}`)
     .sort();
 const listSharedTopLevelFiles = () =>
-  listSharedSourceFiles().filter((rel) => !rel.startsWith(EXCLUDED_SHARED_AI_PREFIX));
+  listSharedSourceFiles().filter((rel) => !rel.startsWith('src/shared/ai/'));
+const listSharedProtocolFiles = () =>
+  listSharedSourceFiles().filter((rel) => rel.startsWith('src/shared/ai/protocol/'));
 const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
 const readText = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const runTsc = (args) => spawnSync(TSC, args, { cwd: ROOT, encoding: 'utf8' });
@@ -116,7 +160,7 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   assert.ok(fs.existsSync(path.join(ROOT, 'scripts/typecheck-backend.mjs')));
 });
 
-test('tsconfig.backend.json：extends base，选项冻结、include = 25 shared TS（3 试点 + 22 顶层）+ 15 platform TS + 本地声明 + src/types 骨架', () => {
+test('tsconfig.backend.json：extends base，选项冻结、include = 43 shared TS（3 试点 + 22 顶层 + 18 protocol）+ 15 platform TS + 本地声明 + src/types 骨架', () => {
   const raw = readJson('tsconfig.backend.json');
   assert.equal(raw.extends, './tsconfig.base.json', '后端配置必须继承 tsconfig.base.json');
   const shown = runTsc(['-p', 'tsconfig.backend.json', '--showConfig']);
@@ -154,32 +198,49 @@ test('tsconfig.backend.json：extends base，选项冻结、include = 25 shared 
   );
 });
 
-test('src/shared 范围冻结：顶层 25 个全部纳入、ai/** 37 个显式排除', () => {
+test('src/shared 范围冻结：顶层 25 + protocol 18 全部纳入，剩余 19 个 ai .js 显式排除', () => {
   const config = readJson('tsconfig.backend.json');
+  assert.equal(SHARED_FILES.length, 43, 'src/shared 已纳入 43 个 .ts（25 顶层 + 18 protocol）');
+  assert.equal(
+    EXCLUDED_SHARED_AI_FILE_COUNT,
+    19,
+    'src/shared/ai 剩余 19 个 .js（holidays 4 + pricing 9 + 顶层 6）',
+  );
   assert.deepEqual(
     [...SHARED_FILES].sort(),
-    listSharedTopLevelFiles(),
-    `src/shared 顶层 ${SHARED_FILES.length} 个 TS 必须全部纳入检查`,
+    [...listSharedTopLevelFiles(), ...listSharedProtocolFiles()].sort(),
+    `src/shared 已纳入的 43 个 TS 必须与磁盘一致（25 顶层 + 18 protocol）`,
   );
   for (const rel of SHARED_FILES) {
     assert.ok(config.include.includes(rel), `${rel} 必须在 include 内`);
   }
+  assert.equal(listSharedTopLevelFiles().length, 25, 'src/shared 顶层必须恰好 25 个 .ts');
   assert.equal(
-    listSharedSourceFiles().filter(
-      (rel) => !rel.startsWith(EXCLUDED_SHARED_AI_PREFIX) && rel.endsWith('.ts'),
-    ).length,
-    SHARED_FILES.length,
-    'src/shared 顶层必须恰好 25 个 .ts，不得残留 .js 双轨/兼容文件',
+    listSharedTopLevelFiles().filter((rel) => !rel.endsWith('.ts')).length,
+    0,
+    'src/shared 顶层不得残留 .js 双轨/兼容文件',
+  );
+  assert.deepEqual(
+    listSharedProtocolFiles(),
+    [...SHARED_PROTOCOL_FILES].sort(),
+    'src/shared/ai/protocol 必须恰好 18 个 .ts 且全部在 include 内',
   );
   assert.equal(
-    listSharedSourceFiles().filter((rel) => rel.startsWith(EXCLUDED_SHARED_AI_PREFIX)).length,
-    EXCLUDED_SHARED_AI_FILE_COUNT,
-    `src/shared/ai/** 剩余文件数应恒为 ${EXCLUDED_SHARED_AI_FILE_COUNT}；新增/删除时必须同步排除口径与基线`,
+    listSharedProtocolFiles().filter((rel) => !rel.endsWith('.ts')).length,
+    0,
+    'src/shared/ai/protocol 不得残留 .js 兼容文件/转出口',
+  );
+  assert.deepEqual(
+    listSharedSourceFiles().filter(
+      (rel) => rel.startsWith('src/shared/ai/') && !rel.startsWith('src/shared/ai/protocol/'),
+    ),
+    [...EXCLUDED_SHARED_AI_FILES].sort(),
+    `src/shared/ai 剩余文件必须与显式排除清单一致（${EXCLUDED_SHARED_AI_FILE_COUNT} 个 .js）`,
   );
   assert.equal(
     listSharedSourceFiles().length,
     SHARED_FILES.length + EXCLUDED_SHARED_AI_FILE_COUNT,
-    'src/shared 源文件必须等于「已纳入顶层 25 个 .ts + 排除 ai 37 个 .js」',
+    'src/shared 源文件必须等于「已纳入 43 个 .ts + 排除 19 个 ai .js」= 62',
   );
   assert.deepEqual(
     fs.readdirSync(path.join(ROOT, 'src/shared')).filter((name) => name.endsWith('.js')),
@@ -216,7 +277,7 @@ test(`node:sqlite 本地声明：等价上游 ${DATABASE_SYNC}，并写明复核
   assert.match(text, /移除条件/);
 });
 
-test('受检范围冻结：--listFiles = 25 shared TS + 15 platform TS + 本地声明 + 4 个 src/types 骨架，无 shared/ai 或 platform 文件在范围外', () => {
+test('受检范围冻结：--listFiles = 43 shared TS（25 顶层 + 18 protocol）+ 15 platform TS + 本地声明 + 4 个 src/types 骨架 = 63 项', () => {
   const result = runTsc(['-p', 'tsconfig.backend.json', '--noEmit', '--listFiles']);
   assert.equal(result.status, 0, `${result.stderr}${result.stdout}`);
   const repoFiles = result.stdout
@@ -227,11 +288,18 @@ test('受检范围冻结：--listFiles = 25 shared TS + 15 platform TS + 本地�
     .filter((rel) => !rel.startsWith('node_modules/'))
     .sort();
   assert.deepEqual(repoFiles, [...CHECKED_FILES, DECLARATION_FILE, ...TYPE_SKELETON_FILES].sort());
-  assert.deepEqual(EXCLUDED_PLATFORM_FILES, []);
-  assert.ok(
-    repoFiles.every((rel) => !rel.startsWith(EXCLUDED_SHARED_AI_PREFIX)),
-    'src/shared/ai/** 不得出现在受检范围（不通过传递导入扩围）',
+  assert.equal(
+    repoFiles.length,
+    63,
+    '受检范围必须恰 63 项（43 shared + 15 platform + 4 types + 1 声明）',
   );
+  assert.deepEqual(EXCLUDED_PLATFORM_FILES, []);
+  for (const rel of EXCLUDED_SHARED_AI_FILES) {
+    assert.equal(repoFiles.includes(rel), false, `${rel} 不得出现在受检范围`);
+  }
+  for (const rel of listSharedProtocolFiles()) {
+    assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（protocol 18/18 受检）`);
+  }
   for (const rel of listPlatformSourceFiles()) {
     assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内`);
   }

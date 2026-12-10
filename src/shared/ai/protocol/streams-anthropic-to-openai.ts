@@ -1,10 +1,29 @@
 import crypto from 'node:crypto';
+import type {
+  AiAnthropicMessage,
+  AiAnthropicSseDelta,
+  AiAnthropicSseEvent,
+  AiContentBlock,
+  AiOpenAiChoice,
+  AiOpenAiCompletion,
+  AiOpenAiFunctionCall,
+  AiOpenAiMessage,
+  AiOpenAiUsage,
+  AiTokenUsage,
+} from '../../../types/ai.js';
 import { mapAnthropicStopReasonToOpenAi } from './convert-response.js';
 import { newCompletionId, newMessageId, openAiPartsToText } from './shared.js';
 import { sseEvent } from './sse.js';
 
-function buildOpenAiChunk(id, created, model, delta, finishReason = null, usage = null) {
-  const chunk = {
+function buildOpenAiChunk(
+  id: unknown,
+  created: number,
+  model: string,
+  delta: unknown,
+  finishReason: unknown = null,
+  usage: unknown = null,
+): string {
+  const chunk: Record<string, unknown> = {
     id,
     object: 'chat.completion.chunk',
     created,
@@ -22,7 +41,7 @@ function buildOpenAiChunk(id, created, model, delta, finishReason = null, usage 
   return `data: ${JSON.stringify(chunk)}\n\n`;
 }
 
-function buildOpenAiUsage(id, created, model, usage) {
+function buildOpenAiUsage(id: unknown, created: number, model: string, usage: unknown): string {
   return `data: ${JSON.stringify({
     id,
     object: 'chat.completion.chunk',
@@ -33,7 +52,7 @@ function buildOpenAiUsage(id, created, model, usage) {
   })}\n\n`;
 }
 
-function toolCallChunk(block, toolIndex) {
+function toolCallChunk(block: AiContentBlock, toolIndex: number) {
   return {
     tool_calls: [
       {
@@ -49,7 +68,7 @@ function toolCallChunk(block, toolIndex) {
   };
 }
 
-function textDeltaChunk(delta) {
+function textDeltaChunk(delta: AiAnthropicSseDelta): string {
   const text = String(delta.text || '');
   if (!text) return '';
   return text;
@@ -57,7 +76,35 @@ function textDeltaChunk(delta) {
 
 /** 把 Anthropic SSE 事件转换成 OpenAI Chat Completions chunk。 */
 export class AnthropicToOpenAiStream {
-  constructor({ model = '', includeUsage = false, created, requestId, inputTokens = 0 } = {}) {
+  declare model: string;
+  declare id: string;
+  declare created: number;
+  declare includeUsage: boolean;
+  declare started: boolean;
+  declare finished: boolean;
+  declare stopReason: unknown;
+  declare hasToolCalls: boolean;
+  declare toolBlocks: Map<number, { index: number }>;
+  declare nextToolIndex: number;
+  declare inputTokens: number;
+  declare outputTokens: number;
+  declare cacheReadTokens: number;
+  declare cacheCreationTokens: number;
+  declare outputChars: number;
+
+  constructor({
+    model = '',
+    includeUsage = false,
+    created,
+    requestId,
+    inputTokens = 0,
+  }: {
+    model?: unknown;
+    includeUsage?: unknown;
+    created?: unknown;
+    requestId?: string;
+    inputTokens?: unknown;
+  } = {}) {
     this.model = String(model || '');
     this.id = requestId || newCompletionId();
     this.created = Number.isFinite(Number(created))
@@ -77,7 +124,7 @@ export class AnthropicToOpenAiStream {
     this.outputChars = 0;
   }
 
-  start() {
+  start(): string {
     if (this.started) return '';
     this.started = true;
     return buildOpenAiChunk(this.id, this.created, this.model, {
@@ -86,11 +133,11 @@ export class AnthropicToOpenAiStream {
     });
   }
 
-  chunk(delta, finishReason = null) {
+  chunk(delta: unknown, finishReason: unknown = null): string {
     return buildOpenAiChunk(this.id, this.created, this.model, delta, finishReason);
   }
 
-  captureUsage(usage) {
+  captureUsage(usage: AiTokenUsage | null): void {
     if (!usage || typeof usage !== 'object') return;
     // 上游给出 input_tokens 时以实际值为准；没有给出时保留调用方的估算兜底。
     if (usage.input_tokens != null) {
@@ -109,10 +156,10 @@ export class AnthropicToOpenAiStream {
     }
   }
 
-  usagePayload() {
+  usagePayload(): AiOpenAiUsage {
     const prompt = this.inputTokens + this.cacheReadTokens + this.cacheCreationTokens;
     const completion = this.outputTokens || Math.ceil(this.outputChars / 4);
-    const usage = {
+    const usage: AiOpenAiUsage = {
       prompt_tokens: prompt,
       completion_tokens: completion,
       total_tokens: prompt + completion,
@@ -123,7 +170,7 @@ export class AnthropicToOpenAiStream {
     return usage;
   }
 
-  pushBlockStart(event) {
+  pushBlockStart(event: AiAnthropicSseEvent): string {
     const block = event.content_block;
     if (block?.type !== 'tool_use') return '';
     const blockIndex = Number(event.index) || 0;
@@ -134,8 +181,8 @@ export class AnthropicToOpenAiStream {
     return this.start() + this.chunk(toolCallChunk(block, toolIndex));
   }
 
-  pushBlockDelta(event) {
-    const delta = event.delta || {};
+  pushBlockDelta(event: AiAnthropicSseEvent): string {
+    const delta: AiAnthropicSseDelta = event.delta || {};
     if (delta.type === 'text_delta') {
       const text = textDeltaChunk(delta);
       if (!text) return '';
@@ -162,7 +209,7 @@ export class AnthropicToOpenAiStream {
   }
 
   /** 处理一条 Anthropic SSE 事件（已 JSON.parse 的对象）。 */
-  pushEvent(event) {
+  pushEvent(event: AiAnthropicSseEvent): string {
     if (this.finished || !event || typeof event !== 'object') return '';
     switch (event.type) {
       case 'message_start':
@@ -185,7 +232,7 @@ export class AnthropicToOpenAiStream {
     }
   }
 
-  finish() {
+  finish(): string {
     if (this.finished) return '';
     this.finished = true;
     let out = this.start();
@@ -197,7 +244,7 @@ export class AnthropicToOpenAiStream {
     return out;
   }
 
-  error(message) {
+  error(message: unknown): string {
     if (this.finished) return '';
     this.finished = true;
     return `data: ${JSON.stringify({
@@ -207,14 +254,17 @@ export class AnthropicToOpenAiStream {
 }
 
 /** 把非流式 OpenAI Chat Completions 响应合成为标准 SSE。 */
-export function openAiCompletionToSse(data = {}, { includeUsage = false } = {}) {
+export function openAiCompletionToSse(
+  data: AiOpenAiCompletion = {},
+  { includeUsage = false }: { includeUsage?: unknown } = {},
+): string {
   const id = data.id || newCompletionId();
   const created = Number.isFinite(Number(data.created))
     ? Number(data.created)
     : Math.floor(Date.now() / 1000);
   const model = String(data.model || '');
-  const choice = Array.isArray(data.choices) ? data.choices[0] : null;
-  const message = choice?.message || {};
+  const choice: AiOpenAiChoice | null = Array.isArray(data.choices) ? data.choices[0] : null;
+  const message: AiOpenAiMessage = choice?.message || {};
   let out = buildOpenAiChunk(id, created, model, { role: 'assistant', content: '' });
   const text = openAiPartsToText(message.content);
   if (text) out += buildOpenAiChunk(id, created, model, { content: text });
@@ -223,7 +273,9 @@ export function openAiCompletionToSse(data = {}, { includeUsage = false } = {}) 
       reasoning_content: String(message.reasoning_content),
     });
   }
-  const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+  const toolCalls: AiOpenAiFunctionCall[] = Array.isArray(message.tool_calls)
+    ? message.tool_calls
+    : [];
   toolCalls.forEach((call, index) => {
     out += buildOpenAiChunk(id, created, model, {
       tool_calls: [
@@ -253,7 +305,7 @@ export function openAiCompletionToSse(data = {}, { includeUsage = false } = {}) 
   return out;
 }
 
-function messageStartSse(msg) {
+function messageStartSse(msg: AiAnthropicMessage): string {
   return sseEvent('message_start', {
     type: 'message_start',
     message: {
@@ -274,7 +326,7 @@ function messageStartSse(msg) {
   });
 }
 
-function textBlockSse(block, index) {
+function textBlockSse(block: AiContentBlock, index: number): string {
   let out = sseEvent('content_block_start', {
     type: 'content_block_start',
     index,
@@ -291,7 +343,7 @@ function textBlockSse(block, index) {
   return out;
 }
 
-function toolUseBlockSse(block, index) {
+function toolUseBlockSse(block: AiContentBlock, index: number): string {
   let out = sseEvent('content_block_start', {
     type: 'content_block_start',
     index,
@@ -314,7 +366,7 @@ function toolUseBlockSse(block, index) {
   return out;
 }
 
-function thinkingBlockSse(block, index) {
+function thinkingBlockSse(block: AiContentBlock, index: number): string {
   let out = sseEvent('content_block_start', {
     type: 'content_block_start',
     index,
@@ -340,7 +392,7 @@ function thinkingBlockSse(block, index) {
   return out;
 }
 
-function contentBlockSse(block, index) {
+function contentBlockSse(block: AiContentBlock, index: number): string {
   if (block?.type === 'text') return textBlockSse(block, index);
   if (block?.type === 'tool_use') return toolUseBlockSse(block, index);
   if (block?.type === 'thinking') return thinkingBlockSse(block, index);
@@ -354,8 +406,8 @@ function contentBlockSse(block, index) {
 }
 
 /** 把非流式的 Anthropic message 合成为标准 SSE，供客户端要求 stream 时使用。 */
-export function anthropicMessageToSse(message) {
-  const msg = message && typeof message === 'object' ? message : {};
+export function anthropicMessageToSse(message: AiAnthropicMessage): string {
+  const msg: AiAnthropicMessage = message && typeof message === 'object' ? message : {};
   const content = Array.isArray(msg.content) ? msg.content : [];
   let out = messageStartSse(msg);
   content.forEach((block, index) => {

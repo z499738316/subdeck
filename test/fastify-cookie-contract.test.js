@@ -70,6 +70,18 @@ test('生产代码只允许 reply.setCookie/clearCookie 写会话 Cookie（注�
     scanned.has('src/shared/access-path.ts'),
     'src/shared 顶层 .ts 必须进入 Cookie 扫描集合',
   );
+  // 批次 3a：protocol 18 个 .ts 必须全部进入扫描集合（负向探针不计入存量计数）。
+  const protocolTs = fs
+    .readdirSync(path.join(ROOT, 'src/shared/ai/protocol'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(protocolTs.length, 18, 'src/shared/ai/protocol 必须 18 个 .ts');
+  for (const name of protocolTs) {
+    assert.ok(
+      scanned.has(`src/shared/ai/protocol/${name}`),
+      `src/shared/ai/protocol/${name} 必须进入 Cookie 扫描集合`,
+    );
+  }
 });
 
 /* ---------- 行为断言 ---------- */

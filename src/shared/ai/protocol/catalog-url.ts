@@ -1,8 +1,9 @@
 import { AI_ENDPOINT_INFO } from './catalog-endpoint-info.js';
+import type { AiEndpointConfig } from '../../../types/ai.js';
 
 const ANTHROPIC_DEFAULT_VERSION = '2023-06-01';
 
-function trimTrailingSlash(value) {
+function trimTrailingSlash(value: string) {
   return String(value || '').replace(/\/+$/, '');
 }
 
@@ -14,7 +15,7 @@ function trimTrailingSlash(value) {
  * - https://api.deepseek.com/anthropic + /v1/messages
  * - https://api.anthropic.com/v1/messages（base 已是完整端点）
  */
-export function buildAiEndpointUrl(baseUrl, endpointPath) {
+export function buildAiEndpointUrl(baseUrl: unknown, endpointPath: unknown) {
   const url = new URL(String(baseUrl));
   const base = trimTrailingSlash(url.pathname || '');
   // 适配器可能把查询参数拼在端点路径里（例如 Azure 的 api-version）。
@@ -44,7 +45,9 @@ export function buildAiEndpointUrl(baseUrl, endpointPath) {
 }
 
 /** count_tokens 路径从 Anthropic Messages 端点路径派生。 */
-export function buildCountTokensEndpointPath(anthropicEndpoint) {
+export function buildCountTokensEndpointPath(
+  anthropicEndpoint: AiEndpointConfig | null | undefined,
+) {
   const raw = String(anthropicEndpoint?.path || AI_ENDPOINT_INFO.anthropic.defaultPath).replace(
     /\/+$/,
     '',
@@ -58,7 +61,7 @@ export function buildCountTokensEndpointPath(anthropicEndpoint) {
  * 根据用户填写的 base URL 生成真实上游地址。
  * 支持 base 已包含 /v1、/messages 或 /chat/completions 的情况。
  */
-export function buildAiEndpoint(baseUrl, protocol, endpoint = 'messages') {
+export function buildAiEndpoint(baseUrl: unknown, protocol: unknown, endpoint = 'messages') {
   const url = new URL(String(baseUrl));
   const path = trimTrailingSlash(url.pathname || '');
   const lower = path.toLowerCase();
@@ -119,7 +122,7 @@ export function buildAiEndpoint(baseUrl, protocol, endpoint = 'messages') {
   return url.toString();
 }
 
-export function defaultAnthropicVersion(value) {
+export function defaultAnthropicVersion(value: unknown) {
   const version = String(value || '').trim();
   return /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(version) ? version : ANTHROPIC_DEFAULT_VERSION;
 }

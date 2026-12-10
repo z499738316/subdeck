@@ -194,6 +194,11 @@ test('import 图：新组合根/路由/服务不命中旧 db/crypto/paths/门面
     [...seen].map(rel).some((file) => file.startsWith('src/shared/') && file.endsWith('.ts')),
     'B3c import 图必须到达 shared 顶层 .ts',
   );
+  // 批次 3a：B3c 闭包必须可达 protocol/index.ts（不伪造边，按实际 import 取证）。
+  assert.ok(
+    [...seen].map(rel).includes('src/shared/ai/protocol/index.ts'),
+    'B3c import 图必须到达 src/shared/ai/protocol/index.ts',
+  );
 });
 
 test('B7：旧 HTTP/旧 DB 路径不存在；package 依赖白名单不变', () => {

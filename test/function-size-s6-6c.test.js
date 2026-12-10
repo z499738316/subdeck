@@ -103,6 +103,19 @@ test('src 全域 >60 行函数为 0，且解析失败为 0（AC-01/AC-08）', ()
   for (const name of sharedTs) {
     assert.ok(scanned.has(`src/shared/${name}`), `${name} 必须进入 src 长函数扫描集合`);
   }
+  // 批次 3a：protocol 18 个 .ts 必须进入长函数扫描集合，不能因嵌套目录/rename 失去覆盖（F-04）。
+  // 负向探针（__probe_*）也进入 scanned 并参与 fn>60 判定，但不计入 18 个存量覆盖断言。
+  const protocolTs = fs
+    .readdirSync(path.join(ROOT, 'src/shared/ai/protocol'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(protocolTs.length, 18, 'src/shared/ai/protocol 必须 18 个 .ts');
+  for (const name of protocolTs) {
+    assert.ok(
+      scanned.has(`src/shared/ai/protocol/${name}`),
+      `src/shared/ai/protocol/${name} 必须进入 src 长函数扫描集合`,
+    );
+  }
   assert.deepEqual(findFunctionViolations(records), []);
 });
 

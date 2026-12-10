@@ -1,10 +1,37 @@
 import crypto from 'node:crypto';
+import type {
+  AiOpenAiChoice,
+  AiOpenAiChunk,
+  AiOpenAiMessage,
+  AiOpenAiUsage,
+} from '../../../types/ai.js';
 import { hasMeaningfulUpstreamError, sseEvent } from './sse.js';
 import { mapStopReason } from './convert-response.js';
 import { newMessageId, openAiPartsToText, usageToAnthropic } from './shared.js';
 
 export class OpenAiToAnthropicStream {
-  constructor({ model, requestId, inputTokens = 0 } = {}) {
+  declare model: string;
+  declare requestId: string;
+  declare inputTokens: number;
+  declare started: boolean;
+  declare finished: boolean;
+  declare nextBlockIndex: number;
+  declare textBlockIndex: number | null;
+  declare textBlockOpen: boolean;
+  declare outputChars: number;
+  declare toolCalls: Map<number, { id: string; name: string; arguments: string }>;
+  declare stopReason: unknown;
+  declare usage: AiOpenAiUsage | null;
+
+  constructor({
+    model,
+    requestId,
+    inputTokens = 0,
+  }: {
+    model?: unknown;
+    requestId?: string;
+    inputTokens?: unknown;
+  } = {}) {
     this.model = String(model || '');
     this.requestId = requestId || newMessageId();
     this.inputTokens = Math.max(0, Number(inputTokens) || 0);
@@ -19,7 +46,7 @@ export class OpenAiToAnthropicStream {
     this.usage = null;
   }
 
-  start() {
+  start(): string {
     if (this.started) return '';
     this.started = true;
     return sseEvent('message_start', {
@@ -42,7 +69,7 @@ export class OpenAiToAnthropicStream {
     });
   }
 
-  openText() {
+  openText(): string {
     if (this.textBlockOpen) return '';
     this.textBlockOpen = true;
     this.textBlockIndex = this.nextBlockIndex;
@@ -54,7 +81,7 @@ export class OpenAiToAnthropicStream {
     });
   }
 
-  pushText(text) {
+  pushText(text: unknown): string {
     const value = String(text || '');
     if (!value) return '';
     let out = this.start();
@@ -69,7 +96,7 @@ export class OpenAiToAnthropicStream {
   }
 
   /** 处理一条 OpenAI Chat Completions chunk（已 JSON.parse 的对象）。 */
-  pushChunk(chunk) {
+  pushChunk(chunk: AiOpenAiChunk): string {
     if (this.finished || !chunk || typeof chunk !== 'object') return '';
     // 部分兼容服务会在 200 的 SSE 流里推送 error 对象；
     // error:{} / {code:0} 等占位值不能中断正常流。
@@ -80,11 +107,11 @@ export class OpenAiToAnthropicStream {
           : chunk.error.message || '上游流式响应返回错误';
       return this.error(String(message));
     }
-    const choice = Array.isArray(chunk.choices) ? chunk.choices[0] : null;
+    const choice: AiOpenAiChoice | null = Array.isArray(chunk.choices) ? chunk.choices[0] : null;
     if (chunk.usage) this.usage = chunk.usage;
 
     let out = this.start();
-    const delta = choice?.delta || {};
+    const delta: AiOpenAiMessage = choice?.delta || {};
     if (typeof delta.content === 'string' && delta.content) {
       out += this.pushText(delta.content);
     } else if (Array.isArray(delta.content)) {
@@ -110,7 +137,7 @@ export class OpenAiToAnthropicStream {
     return out;
   }
 
-  finish() {
+  finish(): string {
     if (this.finished) return '';
     this.finished = true;
     let out = this.start();
@@ -163,7 +190,7 @@ export class OpenAiToAnthropicStream {
     return out;
   }
 
-  error(message, type = 'api_error') {
+  error(message: unknown, type: string = 'api_error'): string {
     if (this.finished) return '';
     this.finished = true;
     return sseEvent('error', {
