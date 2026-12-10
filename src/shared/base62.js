@@ -8,7 +8,11 @@ import crypto from 'node:crypto';
 const BASE62_ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
 const BASE62_MIN = Math.floor(256 / BASE62_ALPHABET.length) * BASE62_ALPHABET.length;
 
-/** 拒绝采样生成 base62；结果只含字母数字。 */
+/**
+ * 拒绝采样生成 base62；结果只含字母数字。
+ * @param {number} length 目标长度（正整数）
+ * @returns {string}
+ */
 export function randomBase62(length) {
   const size = Number(length);
   if (!Number.isSafeInteger(size) || size <= 0) throw new RangeError('length 必须是正整数');
@@ -24,11 +28,21 @@ export function randomBase62(length) {
   return out;
 }
 
+/**
+ * 字符串的 SHA-256 十六进制摘要。
+ * @param {unknown} value
+ * @returns {string}
+ */
 export function sha256Hex(value) {
   return crypto.createHash('sha256').update(String(value)).digest('hex');
 }
 
-/** 常量时间比较；长度不同直接 false。 */
+/**
+ * 常量时间比较；长度不同直接 false。
+ * @param {unknown} left
+ * @param {unknown} right
+ * @returns {boolean}
+ */
 export function safeEqualText(left, right) {
   const a = Buffer.from(String(left ?? ''));
   const b = Buffer.from(String(right ?? ''));

@@ -3,12 +3,21 @@
  * 纯函数：不读环境、不读写文件、不打日志。
  */
 
-/** JSON 字符串转义，用作 YAML 双引号标量。 */
+/**
+ * JSON 字符串转义，用作 YAML 双引号标量。
+ * @param {unknown} value
+ * @returns {string}
+ */
 export function quote(value) {
   return JSON.stringify(String(value ?? ''));
 }
 
-/** 把 {{BASE}} 占位符替换为实际公开地址（尾部斜杠归并）。 */
+/**
+ * 把 {{BASE}} 占位符替换为实际公开地址（尾部斜杠归并）。
+ * @param {unknown} content
+ * @param {unknown} baseUrl
+ * @returns {string}
+ */
 export function replaceBaseTemplate(content, baseUrl) {
   const base = String(baseUrl || '')
     .trim()
@@ -16,7 +25,12 @@ export function replaceBaseTemplate(content, baseUrl) {
   return String(content || '').replaceAll('{{BASE}}', () => base);
 }
 
-/** 清洗 C0/DEL 控制字符、trim 并截断到 max。 */
+/**
+ * 清洗 C0/DEL 控制字符、trim 并截断到 max。
+ * @param {unknown} value
+ * @param {number} [max]
+ * @returns {string}
+ */
 export function clampText(value, max = 200) {
   return (
     String(value ?? '')
@@ -27,7 +41,11 @@ export function clampText(value, max = 200) {
   );
 }
 
-/** 两位数补零。 */
+/**
+ * 两位数补零。
+ * @param {unknown} value
+ * @returns {string}
+ */
 export function pad2(value) {
   return String(value).padStart(2, '0');
 }

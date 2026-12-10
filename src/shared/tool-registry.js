@@ -38,8 +38,28 @@ export const TOOL_SCOPES = ['read', 'write'];
 const NAME_RE = /^[a-z][a-z0-9_]{1,63}$/;
 
 /**
+ * 工具记录：一条记录同时驱动声明、执行、时间线与 MCP 元数据。
+ * @typedef {object} ToolRecord
+ * @property {string} name 工具名（NAME_RE）
+ * @property {string} title 展示标题
+ * @property {string} description 发给模型的说明
+ * @property {(...args: unknown[]) => unknown} handler 执行入口
+ * @property {string} category TOOL_CATEGORIES 之一
+ * @property {string} risk TOOL_RISKS 之一
+ * @property {readonly string[]} scopes TOOL_SCOPES 子集
+ * @property {Record<string, unknown>} inputSchema OpenAI function 参数 schema
+ * @property {(...args: unknown[]) => string} label 时间线展示
+ * @property {(...args: unknown[]) => string} describe 时间线详情
+ * @property {(...args: unknown[]) => unknown} summarize 结果摘要
+ * @property {boolean} [defaultEnabled] 默认开关，缺省视为开启
+ * @property {boolean} [mcpExposed] 是否对 MCP 暴露，缺省视为暴露
+ */
+
+/**
  * 校验并冻结工具记录。任何字段缺失都在启动/测试阶段直接报错，
  * 避免出现“声明了但执行不到”或 MCP 展示与执行不一致。
+ * @param {ToolRecord[]} records
+ * @returns {readonly ToolRecord[]}
  */
 export function createToolRegistry(records) {
   const errors = validateToolRegistry(records);
@@ -58,6 +78,11 @@ export function createToolRegistry(records) {
   );
 }
 
+/**
+ * 校验工具记录集合；返回错误文案数组，空数组表示合法。
+ * @param {unknown} records
+ * @returns {string[]}
+ */
 export function validateToolRegistry(records) {
   const errors = [];
   if (!Array.isArray(records) || !records.length) {
@@ -86,7 +111,9 @@ export function validateToolRegistry(records) {
     if (!TOOL_RISKS.includes(record.risk)) errors.push(`${record.name} risk 不合法`);
     if (!Array.isArray(record.scopes) || !record.scopes.length) {
       errors.push(`${record.name} scopes 不能为空`);
-    } else if (record.scopes.some((scope) => !TOOL_SCOPES.includes(scope))) {
+    } else if (
+      /** @type {readonly string[]} */ (record.scopes).some((scope) => !TOOL_SCOPES.includes(scope))
+    ) {
       errors.push(`${record.name} scopes 含未知值`);
     }
     if (!record.inputSchema || typeof record.inputSchema !== 'object') {
@@ -101,7 +128,11 @@ export function validateToolRegistry(records) {
   return errors;
 }
 
-/** 生成 OpenAI Chat Completions 的 function 声明。 */
+/**
+ * 生成 OpenAI Chat Completions 的 function 声明。
+ * @param {ToolRecord} record
+ * @returns {Record<string, unknown>}
+ */
 export function toOpenAiSpec(record) {
   return {
     type: 'function',
@@ -117,7 +148,11 @@ export function toOpenAiSpec(record) {
   };
 }
 
-/** MCP tools/list 的声明（比 OpenAI 少 function 包装，多 annotations）。 */
+/**
+ * MCP tools/list 的声明（比 OpenAI 少 function 包装，多 annotations）。
+ * @param {ToolRecord} record
+ * @returns {Record<string, unknown>}
+ */
 export function toMcpTool(record) {
   return {
     name: record.name,

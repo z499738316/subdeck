@@ -22,7 +22,11 @@ const BASE62 = BASE62_ALPHABET.length;
 // 248 = 62 * 4：>= 248 的字节会让 256 不能均分 62 个字符，直接拒绝。
 const REJECTION_LIMIT = Math.floor(256 / BASE62) * BASE62;
 
-/** 生成 length 位 base62 随机串（拒绝采样，无取模偏差）。 */
+/**
+ * 生成 length 位 base62 随机串（拒绝采样，无取模偏差）。
+ * @param {number} length
+ * @returns {string}
+ */
 export function randomBase62(length) {
   const size = Number(length);
   if (!Number.isInteger(size) || size < 0) {

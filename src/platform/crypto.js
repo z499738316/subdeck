@@ -39,20 +39,40 @@ export const SETTINGS_CIPHERTEXT_KEYS = Object.freeze([
 
 const SAMPLE_LIMIT = 5;
 
+/** @typedef {{ table: string, column: string, values: string[] }} CiphertextSample */
+
+/**
+ * @param {string | Uint8Array} value 待摘要内容（字符串或 Buffer/TypedArray）
+ * @returns {string} 小写十六进制 SHA-256
+ */
 export function sha256Hex(value) {
   return crypto.createHash('sha256').update(value).digest('hex');
 }
 
+/**
+ * @param {string} filePath 文件路径
+ * @returns {string} 文件字节的小写十六进制 SHA-256
+ */
 export function sha256File(filePath) {
   return sha256Hex(fs.readFileSync(filePath));
 }
 
+/**
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @param {string} table 表名
+ * @returns {boolean}
+ */
 function tableExists(db, table) {
   return Boolean(
     db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?").get(table),
   );
 }
 
+/**
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @param {string} table 表名
+ * @returns {Set<NodeSqliteOutputValue>} 列名集合
+ */
 function tableColumns(db, table) {
   return new Set(
     db
@@ -62,27 +82,46 @@ function tableColumns(db, table) {
   );
 }
 
+/**
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @param {string} table 表名
+ * @param {string} column 列名
+ * @returns {string[]} 该列的非空字符串样本（最多 SAMPLE_LIMIT 条）
+ */
 function columnSamples(db, table, column) {
   const sql = `SELECT "${column}" AS value FROM "${table}" WHERE "${column}" IS NOT NULL AND "${column}" <> '' LIMIT ${SAMPLE_LIMIT}`;
-  return db
-    .prepare(sql)
-    .all()
-    .map((row) => row.value)
-    .filter((value) => typeof value === 'string' && value.length > 0);
+  // filter 已保证只剩非空字符串；SQLOutputValue[] 在此收窄为 string[]。
+  return /** @type {string[]} */ (
+    db
+      .prepare(sql)
+      .all()
+      .map((row) => row.value)
+      .filter((value) => typeof value === 'string' && value.length > 0)
+  );
 }
 
+/**
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @param {string} key settings 键名
+ * @returns {string[]} 该键的非空字符串值样本
+ */
 function settingsSamples(db, key) {
-  return db
-    .prepare("SELECT value FROM settings WHERE key = ? AND value <> '' LIMIT 1")
-    .all(key)
-    .map((row) => row.value)
-    .filter((value) => typeof value === 'string' && value.length > 0);
+  // filter 已保证只剩非空字符串；SQLOutputValue[] 在此收窄为 string[]。
+  return /** @type {string[]} */ (
+    db
+      .prepare("SELECT value FROM settings WHERE key = ? AND value <> '' LIMIT 1")
+      .all(key)
+      .map((row) => row.value)
+      .filter((value) => typeof value === 'string' && value.length > 0)
+  );
 }
 
 /**
  * 枚举“实际存在的密文样例”：只对非空值取样，settings 只认登记的密文键，
  * 不把整个 settings.value 当密文。
  * 返回 [{ table, column, values }]，values 最多 5 条。
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @returns {CiphertextSample[]}
  */
 export function collectCiphertextSamples(db) {
   const samples = [];
@@ -101,7 +140,12 @@ export function collectCiphertextSamples(db) {
   return samples;
 }
 
-/** AES-256-GCM 解密（v1 格式）；任何格式/密钥错误返回 null，不抛错。 */
+/**
+ * AES-256-GCM 解密（v1 格式）；任何格式/密钥错误返回 null，不抛错。
+ * @param {Buffer} key 32 字节密钥
+ * @param {string} payload `v1.<iv>.<tag>.<data>` 密文
+ * @returns {string | null} 明文；格式/密钥错误时为 null
+ */
 export function decryptCiphertext(key, payload) {
   try {
     const [version, ivB64, tagB64, dataB64] = String(payload).split('.');
@@ -118,7 +162,12 @@ export function decryptCiphertext(key, payload) {
   }
 }
 
-/** AES-256-GCM 加密（v1 格式）。仅供夹具/测试与未来平台写入复用，不读取/生成 key。 */
+/**
+ * AES-256-GCM 加密（v1 格式）。仅供夹具/测试与未来平台写入复用，不读取/生成 key。
+ * @param {Buffer} key 32 字节密钥
+ * @param {string} plain 明文
+ * @returns {string} `v1.<iv>.<tag>.<data>` 密文
+ */
 export function encryptCiphertext(key, plain) {
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
@@ -133,6 +182,8 @@ export function encryptCiphertext(key, plain) {
  * - { present: true, key, valid: true }
  * - { present: true, key, valid: false, length }
  * 符号链接/非普通文件视为 SECRET_KEY_UNREADABLE（不跟随读取目标）。
+ * @param {string} keyPath secret.key 绝对路径
+ * @returns {{ present: false } | { present: true, key: Buffer, valid: boolean, length: number }}
  */
 export function inspectSecretKeyFile(keyPath) {
   let stat;
@@ -157,12 +208,22 @@ export function inspectSecretKeyFile(keyPath) {
   return { present: true, key, valid: true, length: 32 };
 }
 
+/**
+ * @param {CiphertextSample[]} samples 密文样例
+ * @param {number} index 优先展示的样例下标
+ * @returns {{ table?: string, column?: string }}
+ */
 function firstLocation(samples, index) {
   const sample = samples[index] ?? samples[0];
   if (!sample) return {};
   return { table: sample.table, column: sample.column };
 }
 
+/**
+ * @param {CiphertextSample[]} samples 密文样例
+ * @param {number} index 优先展示的样例下标
+ * @returns {PlatformError}
+ */
 function missingKeyError(samples, index) {
   const location = firstLocation(samples, index);
   return new PlatformError(
@@ -172,6 +233,11 @@ function missingKeyError(samples, index) {
   );
 }
 
+/**
+ * @param {CiphertextSample[]} samples 密文样例
+ * @param {number} index 优先展示的样例下标
+ * @returns {PlatformError}
+ */
 function invalidKeyError(samples, index) {
   const location = firstLocation(samples, index);
   return new PlatformError(
@@ -181,6 +247,10 @@ function invalidKeyError(samples, index) {
   );
 }
 
+/**
+ * @param {CiphertextSample} sample 解密失败的密文样例
+ * @returns {PlatformError}
+ */
 function mismatchKeyError(sample) {
   return new PlatformError(
     'SECRET_KEY_MISMATCH',
@@ -189,7 +259,13 @@ function mismatchKeyError(sample) {
   );
 }
 
-/** 用显式 key 校验数据库密文样例；无密文时返回 { checked: false }。 */
+/**
+ * 用显式 key 校验数据库密文样例；无密文时返回 { checked: false }。
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @param {Buffer} key 32 字节密钥
+ * @param {CiphertextSample[]} [samples] 密文样例（缺省时现场枚举）
+ * @returns {{ checked: boolean, locations: number, samples: number }}
+ */
 export function assertKeyBufferMatchesDatabase(db, key, samples = collectCiphertextSamples(db)) {
   if (!samples.length) return { checked: false, locations: 0, samples: 0 };
   for (const sample of samples) {
@@ -208,6 +284,8 @@ export function assertKeyBufferMatchesDatabase(db, key, samples = collectCiphert
  * 初始化/恢复前的 fail-fast：
  * - 无密文：允许无 key（不生成 key）；
  * - 有密文：缺 key / 长度非 32 / 样例解密失败均抛 PlatformError（库不修改）。
+ * @param {{ db: NodeSqliteDatabase, keyPath: string }} params 打开的库与 secret.key 路径
+ * @returns {{ checked: boolean, locations: number, samples: number }}
  */
 export function assertSecretKeyMatchesDatabase({ db, keyPath }) {
   const samples = collectCiphertextSamples(db);
@@ -229,6 +307,8 @@ export function assertSecretKeyMatchesDatabase({ db, keyPath }) {
 /**
  * 显式生成 secret.key（0600）。不覆盖已有有效 key；已有异常长度 key 时拒绝。
  * 初始化路径不得调用本函数：空库无 key 必须保持无 key。
+ * @param {string} keyPath secret.key 绝对路径
+ * @returns {Buffer} 32 字节密钥
  */
 export function generateSecretKey(keyPath) {
   const state = inspectSecretKeyFile(keyPath);

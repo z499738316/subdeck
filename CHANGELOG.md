@@ -13,6 +13,33 @@ supersedes: []
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
 
+### 4.17.0（2026-12-10）
+
+platform 类型化收口 + shared 类型化第一批：`src/platform` 剩余 5 个文件（`backup.js`、`restore.js`、`migrator/etl.js`、`migrator/verify.js`、`migrator/migrator.js`，约 1,350 行）纳入 `checkJs + noImplicitAny`（217 → 0 error，4.16.0 同口径 219），`src/platform` 全部 15 个文件纳入检查；随后把 `src/shared` 非 ai 顶层 22 个文件（1,668 行）纳入同一检查，190 → 0 error，`src/shared` 顶层 25 个 JS 全部纳入。无运行期行为、契约、DB、前端、依赖与公开链接变化。**4.16.0 未单独发布，本版本一并包含其 platform 基线扩面与 `node:sqlite` 本地声明改动；发布版本以 `package.json` 4.17.0 为准，上一已发布版本为 4.15.0。**
+
+- **扩面范围**：`tsconfig.backend.json` 的 include 在 4.16.0 的 3 个 `src/shared` + 6 个 `src/platform` + 本地声明基础上，先纳入迁移 CLI 规划/映射/报告/预检 4 个文件（42 → 0 error），再纳入 platform 剩余 5 个文件（217 → 0 error），最后纳入 shared 非 ai 顶层 22 个文件（190 → 0 error）；最终为 3 shared 试点 + 22 shared 顶层 + 15 platform + 声明（共 41 项；`--listFiles` 实际检查 40 个仓库 JS + 1 个声明），`src/platform` 15/15 与 `src/shared` 顶层 25/25 全部在范围内，剩余 37 个 `src/shared/ai/**` 文件未纳入。`strict: false` 与 strict 家族选项、本地声明均不变。
+- **shared 第一批（非 ai 顶层 22 文件）**：基线 190 error（`opml.js` 56、`slug.js` 28、`resource-aggregate-links.js` 26、`redirect-headers.js` 21、`aggregate-node-drop.js` 10 等；分类 TS7006 134、TS7031 29、TS2339 9、TS7053 6、TS7005 6、TS7019 3、TS7018 2、TS7034 1）全部通过 JSDoc 修复到 0；仅新增注释（含少量 JSDoc 类型断言与局部 `@type` 收窄、`isPlainObject` 返回值 boolean 注释），未改运行期。剩余 37 个 `src/shared/ai/**` 文件基线 583 error / 5,786 行（holidays 4 文件/43、pricing 9/126、ai 顶层 6/202、protocol 18/212），下一批建议先 `ai/protocol`（叶子组，18 文件/212 错）再 `ai/holidays+pricing`（13 文件/1,837 行/169 直接错；pricing 传递依赖 protocol），最后 `ai` 顶层 6 文件/202 错；本版本不纳入。
+- **门禁变化（旧 → 新）**：`gate:dev` 的后端类型检查范围由 3 个 shared + 15 个 platform（实际 18 个仓库 JS）扩到 3 个 shared 试点 + 22 个 shared 顶层 + 15 个 platform（实际 40 个仓库 JS + 1 个声明）；单次 `typecheck:backend` 实测约 0.1–0.2 秒（目标 <1 秒、硬上限 5 秒）。修改任一 shared 顶层或 platform 文件出现新的隐式 any 会在提交前被阻断。`npm run typecheck` 保持 web-only。
+- **零运行期变更**：platform 5 文件与 shared 顶层 22 个新增文件中 20 个有 JSDoc 注释改动（2 个基线已 0 未改），均未改运行期（含 JSDoc 类型断言、局部 `@type` 收窄与 `isPlainObject` 返回值 boolean 注释）；去注释后 AST：shared 22/22 与开工快照一致、21 个未受前序波次影响文件与 base `899a8cc` 一致、`agent-version.js` 相对 base 仅 `AGENT_VERSION` `4.15.0 → 4.17.0`（前序版本位点）；platform 5 文件与 base 逐文件一致；无 `@ts-ignore`/`@ts-nocheck`/`@ts-expect-error`/`any` 压制；无 import/export、可执行语句、契约、DB schema/迁移 SQL、前端、环境变量变化。
+- **基线（任务产物 03-dev.md）**：platform 5 文件修复前 217 error（当前树；4.16.0 同口径 219），修复后 0；shared 22 文件逐文件 190 → 0；platform 15/15 与 shared 顶层 25/25 全部 0 error。契约测试 `test/backend-typecheck-pilot.test.js` 的受检集合同步为 3 shared 试点 + 22 shared 顶层 + 15 platform，并新增 `src/shared/ai/**` 前缀排除与 37 文件计数断言（`src/shared` 全部 JS = 25 已纳入 + 37 排除），保留「移除本地声明必须失败」负向探针。全量 `strict` 仍不启用。
+- **版本与文档**：`package.json`、`package-lock.json`、README、`README.en.md`、`src/modules/mcp-server/core/constants.js` 兜底与 `src/shared/agent-version.js` 统一 4.17.0；`contracts/openapi.json` 仅 `info.version` 变化。`AGENTS.md` 命令表、`docs/coding-standards.md` §24/§24.1 与 `scripts/lib/gate-steps.mjs` 注释同步为「25 个 shared 顶层（3 个试点 + 22 个本批）+ 15 个 platform（全部）」，并注明剩余 37 个 `src/shared/ai/**` 未纳入；契约测试锁定 include（41 项）、shared 顶层 25/25、platform 15/15、ai 前缀排除与 37 文件计数。4.16.0 段保留原样，未改写。
+- **不兼容变更（旧 → 新）**：无运行期、接口、链接、配置与数据变更；仅开发门禁的后端类型检查范围扩大（4.15.0 已发布基线：3 个 shared 试点，实际 3 个仓库 JS → 3 个 shared 试点 + 22 个 shared 顶层 + 15 个 platform，实际 40 个仓库 JS + 声明）；shared 纳入状态由 3/25 顶层扩到 25/25，剩余 37 个 `src/shared/ai/**` 未纳入并在契约测试中显式排除；修改这 25 个 shared 顶层文件需保持 `noImplicitAny` 0 error。
+- **回退**：把 `tsconfig.backend.json` 的 include 还原为 3 shared 试点 + 15 platform + 声明（19 项），移除 shared 22 个文件的 JSDoc 改动，并还原契约测试/文档/CHANGELOG 即可；保留 4.16.0 与 platform 收口改动；无数据迁移、无配置变更。若 4.17.0 已发布，生产回滚到上一已发布镜像 4.15.0（4.16.0 从未有生产镜像）。
+
+### 4.16.0（2026-12-09）
+
+platform 类型化扩面：新增仓库内 `node:sqlite` 本地类型声明补上 `@types/node` 缺失的 `Database`，把 `src/platform` 基线子集（`db.js`、`errors.js`、`database-file.js` 及其传递导入 `crypto.js`、`migrations/runner.js`、`migrations/sql-guard.js`，共 6 文件 / 1000 行）纳入 `checkJs + noImplicitAny`，6 文件从 124 error 修复到 0 error。无运行期行为、契约、DB、前端、依赖与公开链接变化。
+
+- **扩面范围**：`tsconfig.backend.json` 的 include 在 4.15.0 的 3 个 `src/shared` 试点文件之外新增 6 个 `src/platform` 文件与本地声明；`strict: false` 与 strict 家族选项保持 4.15.0 口径不变，仅 `noImplicitAny: true`。`src/platform` 其余 9 文件不在本批（基线见下）。
+- **本地声明（新增 `types/node-sqlite.d.ts`）**：Node 26 运行期 `node:sqlite` 导出 `Database` 且 `Database === DatabaseSync`，但 `@types/node@26.6.7` 只声明 `DatabaseSync`（TS2305）；声明以 `export { DatabaseSync as Database }` 等价复用上游类型，不复制签名、不改运行期 import，并附 3 个仅供 JSDoc 引用的全局类型别名（`NodeSqliteDatabase`/`NodeSqliteOutputValue`/`NodeFsDirent`，避免业务注释出现 `import(...)` 被导入图扫描误判）。维护口径：不用 `any`/压制指令；Node 或 `@types/node` 升级后按声明头复核（复核基线 Node v26.13.0、@types/node 26.6.7）；上游一旦声明 `Database` 即删除该文件与 include。
+- **门禁变化（旧 → 新）**：`gate:dev` 的后端类型检查范围由 3 个 `src/shared` 文件扩到 3 个 shared + 6 个 platform（含传递导入，实际检查 9 个仓库 JS 文件）；单次 `typecheck:backend` 实测约 0.22 秒（4.15.0 约 0.20 秒）。修改这 6 个 platform 文件出现新的隐式 any 会在提交前被阻断。`npm run typecheck` 保持 web-only。
+- **零运行期变更**：6 个 platform 文件只有 JSDoc 注释变化（3 处 JSDoc 类型断言 + 2 处局部 `@type` 变量注释，用于把 SQL `Record<string, SQLOutputValue>` 收窄为已知字符串列与 token 字面量联合）；去注释后 AST 与 4.15.0 逐文件一致，`src/**` 除版本位点外无可执行代码 diff；无 `@ts-ignore`/`@ts-nocheck`/`@ts-expect-error`/`any`。
+- **基线（任务产物 03-dev.md）**：platform 剩余 9 文件（`backup.js`、`restore.js`、`migrator/*.js`，2180 行）261 error，其中隐式 any 类 240（92.0%）、属性/签名 19、缺失声明 0、其他 2；本地声明同时消除了这些文件在无声明口径下的 29 处 `Database` 缺失声明错误（290 → 261：19 TS2304 + 4 TS2305 + 6 连带 TS7006）。下一批先闭合 platform 剩余 9 文件；全量 `strict` 仍不启用。
+- **版本与文档**：`package.json`、`package-lock.json`、README、`README.en.md`、`src/modules/mcp-server/core/constants.js` 兜底与 `src/shared/agent-version.js` 统一 4.16.0；`contracts/openapi.json` 仅 `info.version` 变化。`AGENTS.md` 命令表与 `docs/coding-standards.md` §24/§24.1 同步检查范围与本地声明维护口径；契约测试 `test/backend-typecheck-pilot.test.js` 锁定 include 范围、声明存在与「移除声明即失败」。
+- **不兼容变更（旧 → 新）**：无运行期、接口、链接、配置与数据变更；仅开发门禁的后端类型检查范围扩大（3 个 shared 文件 → 9 个文件），修改这 6 个 platform 文件需保持 `noImplicitAny` 0 error。
+- **回退**：删除 `types/node-sqlite.d.ts`、把 `tsconfig.backend.json` include 还原为 3 个 shared 文件，并还原 JSDoc/契约测试/文档/版本/CHANGELOG 即可；无数据迁移、无配置变更。也可整体 revert 到 4.15.0。
+
+
 ### 4.15.0（2026-12-09）
 
 后端 JSDoc + checkJs 试点：为 `src/shared/net-guard.js`、`safe-target.js`、`csv.js` 三个纯函数模块补 JSDoc 类型，新增独立 `npm run typecheck:backend`（`tsconfig.backend.json`，allowJs + checkJs + noEmit + `noImplicitAny`）并接入 `gate:dev`。无运行期行为、契约、DB、前端、依赖与公开链接变化。

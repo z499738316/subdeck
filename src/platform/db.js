@@ -27,11 +27,17 @@ export const DEFAULT_MIGRATIONS_DIR = path.join(PLATFORM_DIR, 'migrations', 'sql
 export const DB_FILE_NAME = 'subdeck.db';
 export const SECRET_KEY_FILE_NAME = 'secret.key';
 
+/** @param {string} dataDir 已解析的 dataDir 绝对路径 */
 function makeDataDir(dataDir) {
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   fs.chmodSync(dataDir, 0o700);
 }
 
+/**
+ * @param {string} dataDir 调用方传入的 dataDir 绝对路径
+ * @param {boolean} [allowDataRoot] 是否允许容器标准 DATA_DIR=/data
+ * @returns {string} realpath 解析后的 dataDir
+ */
 function resolveDataDir(dataDir, allowDataRoot) {
   const { literal, existed } = assertAllowedDataDirPath(dataDir, {
     label: 'dataDir',
@@ -42,6 +48,7 @@ function resolveDataDir(dataDir, allowDataRoot) {
   return fs.realpathSync(literal);
 }
 
+/** @param {string} keyPath secret.key 绝对路径 */
 function validateKeyPath(keyPath) {
   assertAbsolutePath(keyPath, 'keyPath');
 }
@@ -49,6 +56,14 @@ function validateKeyPath(keyPath) {
 /**
  * 初始化 3.0 数据库：校验参数与 key，应用基线/迁移，返回打开的连接。
  * 调用方负责关闭返回的 db。
+ * @param {{ dataDir?: string, migrationsDir?: string, busyTimeoutMs?: number, keyPath?: string, allowDataRoot?: boolean }} [options]
+ * @returns {{
+ *   db: NodeSqliteDatabase,
+ *   dbPath: string,
+ *   dataDir: string,
+ *   applied: Array<{ version: string, name: string }>,
+ *   skipped: Array<{ version: string, name: string }>,
+ * }}
  */
 export function initDb({
   dataDir,

@@ -11,25 +11,51 @@ import { PlatformError } from '../errors.js';
 import { CIPHERTEXT_COLUMNS, SETTINGS_CIPHERTEXT_KEYS, sha256Hex } from '../crypto.js';
 import { RESET_TABLES } from './plan.js';
 
+/** @typedef {{ name: string, type: string, pk: NodeSqliteOutputValue, notnull: NodeSqliteOutputValue, dflt_value: NodeSqliteOutputValue }} TableInfoColumn */
+
+/**
+ * @param {string} name 标识符（表名/列名）
+ * @returns {string} 双引号转义后的 SQL 标识符
+ */
 function quoteIdent(name) {
   return `"${String(name).replace(/"/g, '""')}"`;
 }
 
+/**
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @param {string} table 表名
+ * @returns {boolean} 表是否存在
+ */
 function tableExists(db, table) {
   return Boolean(
     db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?").get(table),
   );
 }
 
+/**
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @param {string} table 表名
+ * @returns {number} 行数（表不存在时为 0）
+ */
 export function countRows(db, table) {
   if (!tableExists(db, table)) return 0;
   return Number(db.prepare(`SELECT COUNT(*) AS count FROM ${quoteIdent(table)}`).get().count);
 }
 
+/**
+ * @param {string} code 稳定错误码
+ * @param {string} message 固定错误文案
+ * @param {{ table?: string, column?: string, detail?: unknown }} [extra] 诊断信息
+ * @returns {PlatformError} 迁移校验错误
+ */
 function fail(code, message, extra = {}) {
   return new PlatformError(code, message, extra);
 }
 
+/**
+ * @param {{ sourceDb: NodeSqliteDatabase, targetDb: NodeSqliteDatabase, copyCounts: Record<string, number>, settingsCopied: number }} params 计数校验参数
+ * @returns {void}
+ */
 export function verifyCounts({ sourceDb, targetDb, copyCounts, settingsCopied }) {
   for (const [table, expected] of Object.entries(copyCounts)) {
     const actual = countRows(targetDb, table);
@@ -51,6 +77,12 @@ export function verifyCounts({ sourceDb, targetDb, copyCounts, settingsCopied })
   }
 }
 
+/**
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @param {string} sql 单列查询
+ * @param {readonly NodeSqliteOutputValue[]} [params] 绑定参数
+ * @returns {string[]} 首列值的字符串形式
+ */
 function values(db, sql, params = []) {
   return db
     .prepare(sql)
@@ -58,6 +90,11 @@ function values(db, sql, params = []) {
     .map((row) => String(Object.values(row)[0]));
 }
 
+/**
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @param {string} sql 两列查询（first/second）
+ * @returns {string[]} `first:second` 形式的字符串
+ */
 function pairValues(db, sql) {
   return db
     .prepare(sql)
@@ -65,7 +102,12 @@ function pairValues(db, sql) {
     .map((row) => `${row.first}:${row.second}`);
 }
 
+/**
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @returns {string[]} 全部密文值
+ */
 function ciphertextValues(db) {
+  /** @type {string[]} */
   const out = [];
   for (const { table, column } of CIPHERTEXT_COLUMNS) {
     if (!tableExists(db, table)) continue;
@@ -84,6 +126,10 @@ function ciphertextValues(db) {
   return out;
 }
 
+/**
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @returns {Record<string, string[]>} 各集合的字符串值
+ */
 export function collectSets(db) {
   return {
     resource_slugs: values(db, 'SELECT slug FROM resources'),
@@ -110,13 +156,22 @@ export function collectSets(db) {
   };
 }
 
+/**
+ * @param {readonly string[]} list 集合值
+ * @returns {string[]} 排序后的副本
+ */
 function normalize(list) {
   return [...list].sort();
 }
 
+/**
+ * @param {{ sourceDb: NodeSqliteDatabase, targetDb: NodeSqliteDatabase }} params 源库与目标库连接
+ * @returns {Record<string, string | number>} 各集合 SHA256 与计数
+ */
 export function verifySets({ sourceDb, targetDb }) {
   const source = collectSets(sourceDb);
   const target = collectSets(targetDb);
+  /** @type {Record<string, string | number>} */
   const hashes = {};
   for (const name of Object.keys(source)) {
     const left = normalize(source[name]);
@@ -130,15 +185,26 @@ export function verifySets({ sourceDb, targetDb }) {
   return hashes;
 }
 
+/**
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @returns {string[]} 含 AUTOINCREMENT 的表名
+ */
 function autoincrementTables(db) {
-  return db
-    .prepare(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND sql LIKE '%AUTOINCREMENT%' ORDER BY name",
-    )
-    .all()
-    .map((row) => row.name);
+  // sqlite_master.name 是 TEXT 列；SQLOutputValue[] 在此收窄为 string[]。
+  return /** @type {string[]} */ (
+    db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND sql LIKE '%AUTOINCREMENT%' ORDER BY name",
+      )
+      .all()
+      .map((row) => row.name)
+  );
 }
 
+/**
+ * @param {NodeSqliteOutputValue} [createSql] 建表 SQL
+ * @returns {Set<string>} CHECK ... IN (0,1) 约束的列名
+ */
 function booleanColumns(createSql) {
   const names = new Set();
   const pattern = /CHECK\s*\(\s*"?([A-Za-z0-9_]+)"?\s+IN\s*\(\s*0\s*,\s*1\s*\)\s*\)/gi;
@@ -150,6 +216,11 @@ function booleanColumns(createSql) {
   return names;
 }
 
+/**
+ * @param {TableInfoColumn} column PRAGMA table_info 行
+ * @param {Set<string>} booleans 布尔列集合
+ * @returns {NodeSqliteOutputValue} 探针值
+ */
 function probeValue(column, booleans) {
   if (booleans.has(column.name)) return 1;
   const type = String(column.type || '').toUpperCase();
@@ -161,8 +232,16 @@ function probeValue(column, booleans) {
   return `__b2_probe_${crypto.randomBytes(6).toString('hex')}__`;
 }
 
+/**
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @param {string} table 表名
+ * @returns {void}
+ */
 function probeTable(db, table) {
-  const columns = db.prepare(`PRAGMA table_info(${quoteIdent(table)})`).all();
+  // PRAGMA table_info 的 name/type 是 TEXT 列；SQLOutputValue[] 在此收窄为行类型。
+  const columns = /** @type {TableInfoColumn[]} */ (
+    db.prepare(`PRAGMA table_info(${quoteIdent(table)})`).all()
+  );
   const createSql = db
     .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
     .get(table)?.sql;
@@ -188,12 +267,20 @@ function probeTable(db, table) {
   }
 }
 
+/**
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @returns {string[]} 已探针的 AUTOINCREMENT 表
+ */
 export function verifyAutoincrement(db) {
   const tables = autoincrementTables(db);
   for (const table of tables) probeTable(db, table);
   return tables;
 }
 
+/**
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @returns {{ integrity: string, foreign_keys: string }} 校验摘要
+ */
 export function verifyTargetIntegrity(db) {
   const integrity = db
     .prepare('PRAGMA integrity_check')

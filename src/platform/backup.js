@@ -24,6 +24,40 @@ import {
 export const BACKUP_MANIFEST_SCHEMA = 'subdeck.backup';
 export const BACKUP_MANIFEST_VERSION = 1;
 
+/** @typedef {{ code: string, message: string }} BackupWarning */
+/** @typedef {{ integrity: string, foreign_keys: string }} IntegrityReport */
+/** @typedef {{ file: string, size: number, mode: string, sha256: string }} ManifestFile */
+/** @typedef {{ version: NodeSqliteOutputValue, name: NodeSqliteOutputValue, checksum: NodeSqliteOutputValue }} MigrationRow */
+/**
+ * manifest.secret_key：present=true 时带文件校验信息，present=false 时带 warning。
+ * @typedef {object} ManifestSecretKey
+ * @property {boolean} present
+ * @property {string} [file]
+ * @property {number} [size]
+ * @property {string} [mode]
+ * @property {string} [sha256]
+ * @property {BackupWarning} [warning]
+ */
+/**
+ * @typedef {object} BackupManifest
+ * @property {string} schema
+ * @property {number} version
+ * @property {string} created_at
+ * @property {{ version: string }} app
+ * @property {ManifestFile} database
+ * @property {ManifestSecretKey} secret_key
+ * @property {IntegrityReport} integrity
+ * @property {number} table_count
+ * @property {Record<string, number>} row_counts
+ * @property {MigrationRow[]} schema_migrations
+ */
+/** @typedef {{ table: string, column: string, values: string[] }} CiphertextSample */
+/** @typedef {{ size: number, isFile: () => boolean, isSymbolicLink: () => boolean }} FileStat */
+
+/**
+ * @param {unknown} value SQL 字面量内容
+ * @returns {string} 单引号转义后的 SQL 字符串字面量
+ */
 function quoteSqlString(value) {
   return `'${String(value).replace(/'/g, "''")}'`;
 }
@@ -31,6 +65,9 @@ function quoteSqlString(value) {
 /**
  * 备份父目录只校验、不无条件收紧权限：仅对本次新建的目录 chmod 0700。
  * 已存在目录（可能是 / 或共享挂载）保持操作者既定权限。
+ * @param {string} dirPath 备份父目录绝对路径
+ * @param {string} label 错误文案中的参数名
+ * @returns {string} realpath 解析后的目录
  */
 function assertPrivateDirPath(dirPath, label) {
   assertAbsolutePath(dirPath, label);
@@ -54,6 +91,10 @@ function assertPrivateDirPath(dirPath, label) {
   return fs.realpathSync(dirPath);
 }
 
+/**
+ * @param {string} filePath 待检查路径
+ * @returns {boolean} 路径条目是否存在（lstat，不跟随符号链接）
+ */
 function pathEntryExists(filePath) {
   try {
     fs.lstatSync(filePath);
@@ -63,6 +104,12 @@ function pathEntryExists(filePath) {
   }
 }
 
+/**
+ * @param {string} filePath 待检查路径
+ * @param {string} code 稳定错误码
+ * @param {string} message 固定错误文案
+ * @returns {FileStat} 普通文件的 lstat 结果
+ */
 function assertRegularFile(filePath, code, message) {
   let stat;
   try {
@@ -75,16 +122,28 @@ function assertRegularFile(filePath, code, message) {
   return stat;
 }
 
+/**
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @returns {string[]} 用户表名（sqlite_master.name 为 TEXT）
+ */
 function listTables(db) {
-  return db
-    .prepare(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
-    )
-    .all()
-    .map((row) => row.name);
+  // sqlite_master.name 是 TEXT 列；SQLOutputValue[] 在此收窄为 string[]。
+  return /** @type {string[]} */ (
+    db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+      )
+      .all()
+      .map((row) => row.name)
+  );
 }
 
+/**
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @returns {Record<string, number>} 表名 → 行数
+ */
 function tableCounts(db) {
+  /** @type {Record<string, number>} */
   const counts = {};
   for (const table of listTables(db)) {
     counts[table] = Number(db.prepare(`SELECT COUNT(*) AS count FROM "${table}"`).get().count);
@@ -92,6 +151,10 @@ function tableCounts(db) {
   return counts;
 }
 
+/**
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @returns {IntegrityReport} integrity_check 与 foreign_key_check 摘要
+ */
 function integrityReport(db) {
   const integrity = db
     .prepare('PRAGMA integrity_check')
@@ -105,6 +168,10 @@ function integrityReport(db) {
   };
 }
 
+/**
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @returns {MigrationRow[]} schema_migrations 行（缺失时为空数组）
+ */
 function appliedMigrations(db) {
   try {
     return db
@@ -116,6 +183,10 @@ function appliedMigrations(db) {
   }
 }
 
+/**
+ * @param {string} snapshotPath 快照数据库绝对路径
+ * @returns {{ integrity: IntegrityReport, rowCounts: Record<string, number> }} 只读校验结果
+ */
 function inspectSnapshot(snapshotPath) {
   const db = new Database(snapshotPath, { readOnly: true });
   try {
@@ -126,6 +197,12 @@ function inspectSnapshot(snapshotPath) {
   }
 }
 
+/**
+ * @param {string} dbPath 源数据库绝对路径
+ * @param {string} snapshotPath 快照目标绝对路径
+ * @param {number} busyTimeoutMs busy_timeout 毫秒数
+ * @returns {string} 快照文件的 SHA256
+ */
 function vacuumInto(dbPath, snapshotPath, busyTimeoutMs) {
   const db = new Database(dbPath);
   try {
@@ -140,6 +217,11 @@ function vacuumInto(dbPath, snapshotPath, busyTimeoutMs) {
   return sha256File(snapshotPath);
 }
 
+/**
+ * @param {string} sourceKeyPath 源 secret.key 绝对路径
+ * @param {string} targetKeyPath 备份内 secret.key 绝对路径
+ * @returns {ManifestFile} 复制后的 key 文件校验信息
+ */
 function copySecretKey(sourceKeyPath, targetKeyPath) {
   fs.copyFileSync(sourceKeyPath, targetKeyPath);
   fs.chmodSync(targetKeyPath, 0o600);
@@ -152,11 +234,20 @@ function copySecretKey(sourceKeyPath, targetKeyPath) {
   };
 }
 
+/**
+ * @param {string} filePath 目标文件绝对路径
+ * @param {string | Buffer} content 文件内容
+ * @returns {void}
+ */
 function writePrivate(filePath, content) {
   fs.writeFileSync(filePath, content, { mode: 0o600 });
   fs.chmodSync(filePath, 0o600);
 }
 
+/**
+ * @param {{ appVersion: string, database: ManifestFile, secretKey: ManifestSecretKey, integrity: IntegrityReport, rowCounts: Record<string, number>, migrations: MigrationRow[] }} input 备份摘要
+ * @returns {BackupManifest} manifest 内容
+ */
 function buildManifest({ appVersion, database, secretKey, integrity, rowCounts, migrations }) {
   return {
     schema: BACKUP_MANIFEST_SCHEMA,
@@ -172,6 +263,11 @@ function buildManifest({ appVersion, database, secretKey, integrity, rowCounts, 
   };
 }
 
+/**
+ * @param {string} bundleDir 临时 bundle 目录绝对路径
+ * @param {{ manifest: BackupManifest }} options 已构建的 manifest
+ * @returns {void}
+ */
 function writeBundle(bundleDir, { manifest }) {
   const manifestPath = path.join(bundleDir, 'manifest.json');
   writePrivate(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
@@ -185,6 +281,10 @@ function writeBundle(bundleDir, { manifest }) {
   writePrivate(path.join(bundleDir, 'SHA256SUMS'), `${checksums.join('\n')}\n`);
 }
 
+/**
+ * @param {{ sourceDb: NodeSqliteDatabase, keyPath: string, hasCiphertext: boolean, bindSamples: CiphertextSample[] }} params 源库与 key 状态
+ * @returns {{ present: boolean, key?: Buffer, warning?: BackupWarning }} key 状态（含缺失 warning）
+ */
 function resolveKeyState({ sourceDb, keyPath, hasCiphertext, bindSamples }) {
   const state = inspectSecretKeyFile(keyPath);
   if (!state.present) {
@@ -209,6 +309,10 @@ function resolveKeyState({ sourceDb, keyPath, hasCiphertext, bindSamples }) {
   return { present: true, key: state.key };
 }
 
+/**
+ * @param {{ bundleDir: string, sourceDb: NodeSqliteDatabase, sourceDbPath: string, sourceKeyPath: string, appVersion: string, timeout: number, keyState: ReturnType<typeof resolveKeyState> }} params 快照与 manifest 参数
+ * @returns {BackupManifest} 已写入磁盘的 manifest
+ */
 function createManifestAndBundle({
   bundleDir,
   sourceDb,
@@ -240,6 +344,11 @@ function createManifestAndBundle({
   return manifest;
 }
 
+/**
+ * @param {string} bundleDir 临时 bundle 目录绝对路径
+ * @param {string} backupDir 最终备份目录绝对路径
+ * @returns {void}
+ */
 function publishBundle(bundleDir, backupDir) {
   if (pathEntryExists(backupDir)) {
     throw new PlatformError('BACKUP_TARGET_EXISTS', '备份目录已存在，拒绝覆盖');
@@ -251,6 +360,8 @@ function publishBundle(bundleDir, backupDir) {
 /**
  * 创建备份。sourceDb 默认 <dataDir>/subdeck.db，key 默认 <dataDir>/secret.key；
  * backupDir 必须是尚不存在的绝对路径（由 CLI 生成时间戳目录）。
+ * @param {{ dataDir?: string, backupDir?: string, dbPath?: string, keyPath?: string, appVersion?: string, busyTimeoutMs?: number }} [options] 备份参数（缺省时由平台参数校验拒绝）
+ * @returns {{ dir: string, database: ManifestFile, secret_key: ManifestSecretKey, integrity: IntegrityReport, row_counts: Record<string, number>, warnings: BackupWarning[] }} 备份摘要
  */
 export function createBackup({
   dataDir,
@@ -310,6 +421,10 @@ export function createBackup({
 }
 
 export { listTables, tableCounts, integrityReport, writePrivate, assertRegularFile };
+/**
+ * @param {string | Uint8Array} buffer 待摘要内容
+ * @returns {string} 小写十六进制 SHA-256
+ */
 export function sha256Buffer(buffer) {
   return crypto.createHash('sha256').update(buffer).digest('hex');
 }

@@ -30,10 +30,22 @@ const MIGRATIONS_TABLE_SQL = `CREATE TABLE IF NOT EXISTS schema_migrations (
   applied_at TEXT NOT NULL
 )`;
 
+/** @typedef {{ version: string, name: string }} MigrationEntry */
+/** @typedef {{ version: string, name: string, file: string, checksum: string, sql: string }} Migration */
+
+/**
+ * @param {string | undefined} version 迁移版本号
+ * @param {string} name 迁移名称
+ * @returns {string}
+ */
 function migrationLabel(version, name) {
   return version === undefined ? '迁移' : `${version}_${name}`;
 }
 
+/**
+ * @param {string} dir 迁移目录
+ * @returns {NodeFsDirent[]}
+ */
 function listDirEntries(dir) {
   try {
     return fs.readdirSync(dir, { withFileTypes: true });
@@ -42,6 +54,13 @@ function listDirEntries(dir) {
   }
 }
 
+/**
+ * @param {string} dir 迁移目录
+ * @param {string} fileName 迁移文件名
+ * @param {string} version 迁移版本号
+ * @param {string} name 迁移名称
+ * @returns {Buffer}
+ */
 function readFileBytes(dir, fileName, version, name) {
   try {
     return fs.readFileSync(path.join(dir, fileName));
@@ -54,6 +73,11 @@ function readFileBytes(dir, fileName, version, name) {
   }
 }
 
+/**
+ * @param {string} dir 迁移目录
+ * @param {NodeFsDirent} dirent 目录项
+ * @returns {Migration}
+ */
 function readMigrationEntry(dir, dirent) {
   const fileName = dirent.name;
   if (dirent.isSymbolicLink()) {
@@ -86,6 +110,10 @@ function readMigrationEntry(dir, dirent) {
   };
 }
 
+/**
+ * @param {Migration[]} migrations 已读取的迁移
+ * @returns {void}
+ */
 function assertUniqueVersions(migrations) {
   const seen = new Map();
   for (const migration of migrations) {
@@ -102,7 +130,11 @@ function assertUniqueVersions(migrations) {
   }
 }
 
-/** 读取并校验迁移目录；返回按版本升序的迁移元数据（含 SQL）。 */
+/**
+ * 读取并校验迁移目录；返回按版本升序的迁移元数据（含 SQL）。
+ * @param {string} dir 迁移目录
+ * @returns {Migration[]}
+ */
 export function readMigrations(dir) {
   if (typeof dir !== 'string' || dir.length === 0) {
     throw new PlatformError('INVALID_ARGUMENTS', 'readMigrations 需要迁移目录');
@@ -112,10 +144,18 @@ export function readMigrations(dir) {
   return migrations.sort((left, right) => Number(left.version) - Number(right.version));
 }
 
+/**
+ * @param {Migration} migration 迁移元数据
+ * @returns {MigrationEntry}
+ */
 function publicEntry(migration) {
   return { version: migration.version, name: migration.name };
 }
 
+/**
+ * @param {{ errcode?: number, message?: string } | null | undefined} err 捕获的错误
+ * @returns {boolean}
+ */
 function isBusyError(err) {
   const message = String(err?.message || '');
   return (
@@ -125,6 +165,11 @@ function isBusyError(err) {
   );
 }
 
+/**
+ * @param {number} busyTimeoutMs busy_timeout 毫秒数
+ * @param {unknown} cause 原始数据库错误
+ * @returns {PlatformError}
+ */
 function lockTimeoutError(busyTimeoutMs, cause) {
   return new PlatformError(
     'MIGRATION_LOCK_TIMEOUT',
@@ -133,6 +178,7 @@ function lockTimeoutError(busyTimeoutMs, cause) {
   );
 }
 
+/** @param {NodeSqliteDatabase} db 数据库连接 */
 function assertInitializableDatabase(db) {
   const tables = db
     .prepare(
@@ -148,6 +194,10 @@ function assertInitializableDatabase(db) {
   );
 }
 
+/**
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @param {number} busyTimeoutMs busy_timeout 毫秒数
+ */
 function ensureMigrationsTable(db, busyTimeoutMs) {
   try {
     db.exec(MIGRATIONS_TABLE_SQL);
@@ -159,9 +209,16 @@ function ensureMigrationsTable(db, busyTimeoutMs) {
   }
 }
 
+/**
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @returns {Array<{ version: string, name: string, checksum: string }>}
+ */
 function readAppliedRows(db) {
   try {
-    return db.prepare(`SELECT version, name, checksum FROM ${MIGRATIONS_TABLE}`).all();
+    // schema_migrations 的 version/name/checksum 均为 TEXT 列，按字符串语义读取。
+    return /** @type {Array<{ version: string, name: string, checksum: string }>} */ (
+      db.prepare(`SELECT version, name, checksum FROM ${MIGRATIONS_TABLE}`).all()
+    );
   } catch (err) {
     throw new PlatformError('MIGRATIONS_READ_FAILED', '读取 schema_migrations 失败', {
       cause: err,
@@ -169,6 +226,11 @@ function readAppliedRows(db) {
   }
 }
 
+/**
+ * @param {Array<{ version: string, name: string, checksum: string }>} appliedRows 已应用记录
+ * @param {Migration[]} migrations 磁盘上的迁移
+ * @returns {void}
+ */
 function validateAppliedMigrations(appliedRows, migrations) {
   const byVersion = new Map(migrations.map((migration) => [migration.version, migration]));
   for (const row of appliedRows) {
@@ -190,6 +252,7 @@ function validateAppliedMigrations(appliedRows, migrations) {
   }
 }
 
+/** @param {NodeSqliteDatabase} db 数据库连接 */
 function rollbackQuietly(db) {
   try {
     db.exec('ROLLBACK');
@@ -198,12 +261,20 @@ function rollbackQuietly(db) {
   }
 }
 
+/**
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @param {Migration} migration 迁移元数据
+ */
 function insertAppliedRow(db, migration) {
   db.prepare(
     `INSERT INTO ${MIGRATIONS_TABLE} (version, name, checksum, applied_at) VALUES (?, ?, ?, ?)`,
   ).run(migration.version, migration.name, migration.checksum, new Date().toISOString());
 }
 
+/**
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @param {number} busyTimeoutMs busy_timeout 毫秒数
+ */
 function beginImmediate(db, busyTimeoutMs) {
   try {
     db.exec('BEGIN IMMEDIATE');
@@ -215,7 +286,10 @@ function beginImmediate(db, busyTimeoutMs) {
 
 /**
  * 在写锁内重新读取已应用集合，再决定跳过或应用。
- * 返回 'applied' | 'skipped'。
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @param {Migration} migration 迁移元数据
+ * @param {number} busyTimeoutMs busy_timeout 毫秒数
+ * @returns {'applied' | 'skipped'}
  */
 function applyOrSkip(db, migration, busyTimeoutMs) {
   beginImmediate(db, busyTimeoutMs);
@@ -251,7 +325,8 @@ function applyOrSkip(db, migration, busyTimeoutMs) {
 
 /**
  * 应用迁移。调用方必须显式传入绝对 databasePath 与 migrationsDir。
- * 返回 { applied, skipped }，两者均为 { version, name } 列表。
+ * @param {{ databasePath?: string, migrationsDir?: string, busyTimeoutMs?: number }} [options]
+ * @returns {{ applied: MigrationEntry[], skipped: MigrationEntry[] }}
  */
 export function applyMigrations({ databasePath, migrationsDir, busyTimeoutMs } = {}) {
   const timeout = validateBusyTimeout(busyTimeoutMs);
@@ -261,6 +336,7 @@ export function applyMigrations({ databasePath, migrationsDir, busyTimeoutMs } =
     assertInitializableDatabase(db);
     ensureMigrationsTable(db, timeout);
     validateAppliedMigrations(readAppliedRows(db), migrations);
+    /** @type {{ applied: MigrationEntry[], skipped: MigrationEntry[] }} */
     const result = { applied: [], skipped: [] };
     for (const migration of migrations) {
       const outcome = applyOrSkip(db, migration, timeout);

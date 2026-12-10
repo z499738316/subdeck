@@ -10,6 +10,33 @@ import { assertAbsolutePath } from '../database-file.js';
 import { COPY_TABLES, SETTINGS_TABLE } from './mapping.js';
 import { LEGACY_SETTING_MARKERS, RESET_TABLES, SKIP_TABLES, SOURCE_TABLES } from './plan.js';
 
+/** @typedef {{ column: string, action: 'copy' }} MappingColumn */
+/**
+ * @typedef {{ mode: 'copy', columns: MappingColumn[], dropped_columns: readonly string[] }
+ *   | { mode: 'settings', columns: MappingColumn[], skipped_markers: readonly string[] }
+ *   | { mode: 'reset', reason: 'derived_or_history' }
+ *   | { mode: 'skip', reason: 'legacy_family' }
+ *   | { mode: 'unknown' }} MappingEntry
+ */
+/** @typedef {{ copied: number, skipped: number, unknownKeys: string[] }} SettingsSummary */
+/** @typedef {{ invalid: number, byTable: Record<string, number> }} DerivedJsonSummary */
+/**
+ * @typedef {object} BuildReportInput
+ * @property {string} status 迁移状态（migrated / already_migrated）
+ * @property {string} sourceSha256 源库主文件 SHA256
+ * @property {number} sourceSize 源库字节数
+ * @property {Record<string, number>} [counts] 复制表计数
+ * @property {Record<string, number>} [resetCounts] 重置表源行数
+ * @property {DerivedJsonSummary} [derivedJson] 派生 JSON 抽样计数
+ * @property {SettingsSummary} [settings] settings 复制摘要
+ * @property {Record<string, unknown>} [hashes] 集合 SHA256/计数
+ * @property {Record<string, unknown>} [checks] 迁移后校验结果
+ */
+
+/**
+ * @param {string} table 表名
+ * @returns {MappingEntry}
+ */
 function mappingEntry(table) {
   const spec = COPY_TABLES[table];
   if (spec) {
@@ -44,12 +71,17 @@ export const KNOWN_LIMITATIONS = Object.freeze([
   'hosts.last_sample_json 无效时置空并计数',
 ]);
 
+/** @returns {Record<string, MappingEntry>} 全表映射摘要 */
 export function buildMappingTable() {
+  /** @type {Record<string, MappingEntry>} */
   const table = {};
   for (const name of SOURCE_TABLES) table[name] = mappingEntry(name);
   return table;
 }
 
+/**
+ * @param {BuildReportInput} input 迁移结果摘要
+ */
 export function buildReport({
   status,
   sourceSha256,
@@ -90,6 +122,11 @@ export function buildReport({
   };
 }
 
+/**
+ * @param {string} reportPath 报告文件绝对路径
+ * @param {ReturnType<typeof buildReport>} report 报告内容
+ * @returns {string} 写入的报告路径
+ */
 export function writeReport(reportPath, report) {
   assertAbsolutePath(reportPath, 'reportPath');
   const parent = path.dirname(reportPath);

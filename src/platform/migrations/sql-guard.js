@@ -33,6 +33,12 @@ const WORD_FORBIDDEN = new Set(FORBIDDEN_SQL_KEYWORDS.filter((keyword) => keywor
 // 语句级禁止：仅当它是语句的第一个词（SQLite 的 COMMIT 别名）。
 const STATEMENT_FORBIDDEN = new Set(['END']);
 
+/**
+ * @param {string} sql 待扫描 SQL
+ * @param {number} start 起始引号下标
+ * @param {string} quote 引号字符（'、"、`）
+ * @returns {number} 引号段结束后的下标
+ */
 function skipQuoted(sql, start, quote) {
   let index = start + 1;
   while (index < sql.length) {
@@ -48,16 +54,31 @@ function skipQuoted(sql, start, quote) {
   return sql.length;
 }
 
+/**
+ * @param {string} sql 待扫描 SQL
+ * @param {number} start '[' 下标
+ * @returns {number} 方括号标识符结束后的下标
+ */
 function skipBracket(sql, start) {
   const end = sql.indexOf(']', start + 1);
   return end < 0 ? sql.length : end + 1;
 }
 
+/**
+ * @param {string} sql 待扫描 SQL
+ * @param {number} start '--' 起始下标
+ * @returns {number} 行注释结束后的下标
+ */
 function skipLineComment(sql, start) {
   const end = sql.indexOf('\n', start);
   return end < 0 ? sql.length : end + 1;
 }
 
+/**
+ * @param {string} sql 待扫描 SQL
+ * @param {number} start 块注释起始下标
+ * @returns {number} 块注释结束后的下标
+ */
 function skipBlockComment(sql, start) {
   const end = sql.indexOf('*/', start + 2);
   return end < 0 ? sql.length : end + 2;
@@ -69,9 +90,12 @@ const WORD_CHAR = /[A-Za-z0-9_$]/;
 /**
  * 词法 token：{ type: 'word', value } 或 { type: 'symbol', value: ';' }。
  * 注释/字符串/引号标识符被剥离；语句分隔符保留用于识别语句开头。
+ * @param {unknown} sql 待扫描 SQL
+ * @returns {Array<{ type: 'word' | 'symbol', value: string }>}
  */
 export function sqlTokens(sql) {
   const text = String(sql);
+  /** @type {Array<{ type: 'word' | 'symbol', value: string }>} */
   const tokens = [];
   let word = '';
   const flush = () => {
@@ -117,13 +141,23 @@ export function sqlTokens(sql) {
   return tokens;
 }
 
-/** 返回注释/字符串/引号标识符之外的裸词（大写）。 */
+/**
+ * 返回注释/字符串/引号标识符之外的裸词（大写）。
+ * @param {unknown} sql 待扫描 SQL
+ * @returns {string[]}
+ */
 export function sqlWords(sql) {
   return sqlTokens(sql)
     .filter((token) => token.type === 'word')
     .map((token) => token.value);
 }
 
+/**
+ * @param {string} keyword 触发的禁用词
+ * @param {string | undefined} version 迁移版本号
+ * @param {string | undefined} name 迁移名称
+ * @returns {PlatformError}
+ */
 function forbiddenError(keyword, version, name) {
   return new PlatformError(
     'MIGRATION_SQL_FORBIDDEN',
@@ -132,6 +166,11 @@ function forbiddenError(keyword, version, name) {
   );
 }
 
+/**
+ * @param {unknown} sql 待校验的迁移 SQL
+ * @param {{ version?: string, name?: string }} [options] 迁移版本与名称（用于错误文案）
+ * @returns {void}
+ */
 export function assertSafeMigrationSql(sql, { version, name } = {}) {
   let atStatementStart = true;
   for (const token of sqlTokens(sql)) {

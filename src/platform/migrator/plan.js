@@ -6,6 +6,15 @@
  * - SOURCE_TABLES / SOURCE_COLUMN_COUNTS：2.10.2 指纹（41 表 + 关键列数）。
  */
 
+/** @typedef {string} JsonColumnKind 期望的 JSON 形状：'array'、'object' 或 'any'（其余按任意合法 JSON） */
+/** @typedef {{ column: string, kind: JsonColumnKind, allowNull?: boolean, allowEmpty?: boolean }} JsonColumnSpec */
+
+/**
+ * @param {string} column 列名
+ * @param {JsonColumnKind} kind 期望的 JSON 形状
+ * @param {{ allowNull?: boolean, allowEmpty?: boolean }} [extra] 允许 NULL/空串
+ * @returns {Readonly<JsonColumnSpec>}
+ */
 const json = (column, kind, extra = {}) => Object.freeze({ column, kind, ...extra });
 export const RESET_TABLES = Object.freeze([
   'tvbox_cache',
@@ -36,7 +45,10 @@ export const LEGACY_SETTING_MARKERS = Object.freeze([
   'mcp_schema_version',
 ]);
 
-/** 派生 JSON 抽样扫描：失败只计数并重置（不阻断）。 */
+/**
+ * 派生 JSON 抽样扫描：失败只计数并重置（不阻断）。
+ * @type {Readonly<Record<string, readonly JsonColumnSpec[]>>}
+ */
 export const DERIVED_JSON_COLUMNS = Object.freeze({
   tvbox_cache: [json('content', 'any')],
   aggregate_tvbox_cache: [json('content', 'any')],

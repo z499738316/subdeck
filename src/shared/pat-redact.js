@@ -9,7 +9,11 @@
 export const PAT_TOKEN_PATTERN = /\bpat_[A-Za-z0-9]{48}\b/g;
 export const PAT_TOKEN_REPLACEMENT = 'pat_[REDACTED]';
 
-/** 替换文本中的完整 PAT；非字符串原样返回。 */
+/**
+ * 替换文本中的完整 PAT；非字符串原样返回。
+ * @param {unknown} value
+ * @returns {unknown}
+ */
 export function redactPatTokens(value) {
   if (typeof value !== 'string' || value.length === 0) return value;
   return value.replace(PAT_TOKEN_PATTERN, PAT_TOKEN_REPLACEMENT);

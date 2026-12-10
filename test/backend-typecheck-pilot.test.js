@@ -1,17 +1,91 @@
 /**
- * 后端 JSDoc + checkJs 试点契约：tsconfig、npm 脚本、gate:dev 步骤与试点文件压制指令。
- * 只读仓库文件；末条会实际运行一次 typecheck:backend（native tsc，约 0.2 秒）。
+ * 后端 JSDoc + checkJs 门禁契约：tsconfig、npm 脚本、gate:dev 步骤、检查范围与
+ * `node:sqlite` 本地声明的必要性。
+ * 只读仓库文件；末段会实际运行 typecheck:backend（native tsc，约 0.2 秒）与
+ * 两次小型探针编译（用于证明本地声明不可省略）。
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { GATE_DEV_STEPS } from '../scripts/lib/gate-steps.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
+const TSC = path.join(ROOT, 'node_modules', '.bin', 'tsc');
 const PILOT_FILES = ['src/shared/net-guard.js', 'src/shared/safe-target.js', 'src/shared/csv.js'];
+const SHARED_TOP_LEVEL_FILES = [
+  'src/shared/access-context.js',
+  'src/shared/access-log-stats.js',
+  'src/shared/access-path.js',
+  'src/shared/agent-version.js',
+  'src/shared/aggregate-expiry.js',
+  'src/shared/aggregate-node-drop.js',
+  'src/shared/aggregate-provider-key.js',
+  'src/shared/async.js',
+  'src/shared/base62.js',
+  'src/shared/host-token.js',
+  'src/shared/number.js',
+  'src/shared/object.js',
+  'src/shared/opml.js',
+  'src/shared/pat-redact.js',
+  'src/shared/redirect-headers.js',
+  'src/shared/resource-aggregate-links.js',
+  'src/shared/security-headers.js',
+  'src/shared/slug.js',
+  'src/shared/string.js',
+  'src/shared/token-format.js',
+  'src/shared/tool-registry.js',
+  'src/shared/webhook-body.js',
+];
+const SHARED_FILES = [...PILOT_FILES, ...SHARED_TOP_LEVEL_FILES];
+const PLATFORM_FILES = [
+  'src/platform/db.js',
+  'src/platform/errors.js',
+  'src/platform/database-file.js',
+  'src/platform/crypto.js',
+  'src/platform/backup.js',
+  'src/platform/restore.js',
+  'src/platform/migrations/runner.js',
+  'src/platform/migrations/sql-guard.js',
+  'src/platform/migrator/plan.js',
+  'src/platform/migrator/mapping.js',
+  'src/platform/migrator/report.js',
+  'src/platform/migrator/preflight.js',
+  'src/platform/migrator/etl.js',
+  'src/platform/migrator/verify.js',
+  'src/platform/migrator/migrator.js',
+];
+const CHECKED_FILES = [...SHARED_FILES, ...PLATFORM_FILES];
+const DECLARATION_FILE = 'types/node-sqlite.d.ts';
+// node26-sqlite-semantics 扫描 src/scripts/tools/test 时禁止旧类名字面量；这里同样拆分拼接。
+const DATABASE_SYNC = ['Database', 'Sync'].join('');
+// src/platform 已全部纳入检查：排除清单保留为空，并配合下方磁盘扫描断言防止新文件被静默漏检。
+const EXCLUDED_PLATFORM_FILES = [];
+// src/shared/ai/** 剩余文件未纳入：按前缀排除并用固定文件数锁定，新增/删除必须同步本任务的口径。
+const EXCLUDED_SHARED_AI_PREFIX = 'src/shared/ai/';
+const EXCLUDED_SHARED_AI_FILE_COUNT = 37;
+const listPlatformSourceFiles = () =>
+  fs
+    .readdirSync(path.join(ROOT, 'src/platform'), { recursive: true })
+    .map((entry) => String(entry).split(path.sep).join('/'))
+    .filter((rel) => rel.endsWith('.js'))
+    .map((rel) => `src/platform/${rel}`)
+    .sort();
+const listSharedSourceFiles = () =>
+  fs
+    .readdirSync(path.join(ROOT, 'src/shared'), { recursive: true })
+    .map((entry) => String(entry).split(path.sep).join('/'))
+    .filter((rel) => rel.endsWith('.js'))
+    .map((rel) => `src/shared/${rel}`)
+    .sort();
+const listSharedTopLevelFiles = () =>
+  listSharedSourceFiles().filter((rel) => !rel.startsWith(EXCLUDED_SHARED_AI_PREFIX));
 const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
+const readText = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const runTsc = (args) => spawnSync(TSC, args, { cwd: ROOT, encoding: 'utf8' });
+const normalize = (file) => path.relative(ROOT, file).split(path.sep).join('/');
 
 test('GATE_DEV_STEPS：typecheck:backend 为非条件步骤，位于 contract:check 与 build:web 之间', () => {
   const matched = GATE_DEV_STEPS.filter((item) => item.name === 'typecheck:backend');
@@ -34,31 +108,119 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   assert.ok(fs.existsSync(path.join(ROOT, 'scripts/typecheck-backend.mjs')));
 });
 
-test('tsconfig.backend.json：试点选项与 include 冻结', () => {
+test('tsconfig.backend.json：选项冻结、include = 3 shared 试点 + 22 shared 顶层 + 15 platform + 本地声明', () => {
   const config = readJson('tsconfig.backend.json');
   const options = config.compilerOptions;
+  assert.deepEqual(Object.keys(options).sort(), [
+    'allowJs',
+    'checkJs',
+    'module',
+    'moduleResolution',
+    'noEmit',
+    'noImplicitAny',
+    'noImplicitThis',
+    'skipLibCheck',
+    'strict',
+    'strictBindCallApply',
+    'strictFunctionTypes',
+    'strictNullChecks',
+    'strictPropertyInitialization',
+    'target',
+    'types',
+    'useUnknownInCatchVariables',
+  ]);
   assert.equal(options.allowJs, true);
   assert.equal(options.checkJs, true);
   assert.equal(options.noEmit, true);
   assert.equal(options.skipLibCheck, true);
   assert.equal(options.strict, false);
   assert.equal(options.noImplicitAny, true);
+  assert.equal(options.strictNullChecks, false);
+  assert.equal(options.strictFunctionTypes, false);
+  assert.equal(options.strictBindCallApply, false);
+  assert.equal(options.strictPropertyInitialization, false);
+  assert.equal(options.noImplicitThis, false);
+  assert.equal(options.useUnknownInCatchVariables, false);
   assert.equal(options.module, 'nodenext');
   assert.equal(options.moduleResolution, 'nodenext');
   assert.equal(options.target, 'es2022');
   assert.deepEqual(options.types, ['node']);
-  assert.deepEqual([...config.include].sort(), [...PILOT_FILES].sort());
+  assert.deepEqual([...config.include].sort(), [...CHECKED_FILES, DECLARATION_FILE].sort());
+  for (const rel of PILOT_FILES) {
+    assert.ok(config.include.includes(rel), `试点文件 ${rel} 必须仍在检查范围内`);
+  }
+  assert.deepEqual(EXCLUDED_PLATFORM_FILES, [], 'platform 已全部纳入检查，排除清单必须为空');
+  assert.deepEqual(
+    [...PLATFORM_FILES].sort(),
+    listPlatformSourceFiles(),
+    `src/platform 下全部 JS 文件必须在受检集合内，当前为 ${PLATFORM_FILES.length} 个`,
+  );
 });
 
-test('试点文件不含 @ts-ignore/@ts-nocheck/@ts-expect-error 与 any 压制', () => {
-  for (const rel of PILOT_FILES) {
-    const text = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+test('src/shared 范围冻结：顶层 25 个全部纳入、ai/** 37 个显式排除', () => {
+  const config = readJson('tsconfig.backend.json');
+  assert.deepEqual(
+    [...SHARED_FILES].sort(),
+    listSharedTopLevelFiles(),
+    `src/shared 顶层 ${SHARED_FILES.length} 个 JS 必须全部纳入检查`,
+  );
+  for (const rel of SHARED_FILES) {
+    assert.ok(config.include.includes(rel), `${rel} 必须在 include 内`);
+  }
+  assert.equal(
+    listSharedSourceFiles().filter((rel) => rel.startsWith(EXCLUDED_SHARED_AI_PREFIX)).length,
+    EXCLUDED_SHARED_AI_FILE_COUNT,
+    `src/shared/ai/** 剩余文件数应恒为 ${EXCLUDED_SHARED_AI_FILE_COUNT}；新增/删除时必须同步排除口径与基线`,
+  );
+  assert.equal(
+    listSharedSourceFiles().length,
+    SHARED_FILES.length + EXCLUDED_SHARED_AI_FILE_COUNT,
+    'src/shared 全部 JS 必须等于「已纳入顶层 25 + 排除 ai 37」',
+  );
+});
+
+test('受检文件与本地声明不含 @ts-ignore/@ts-nocheck/@ts-expect-error 与 any 压制', () => {
+  for (const rel of [...CHECKED_FILES, DECLARATION_FILE]) {
+    const text = readText(rel);
     assert.doesNotMatch(text, /@ts-(?:nocheck|ignore|expect-error)/, `${rel} 不得使用 TS 压制指令`);
     assert.doesNotMatch(
       text,
       /@(?:type|param|returns|typedef)\s*\{[^}]*\bany\b/,
       `${rel} JSDoc 不得使用 any`,
     );
+    assert.doesNotMatch(text, /:\s*any\b/, `${rel} 不得使用 any 类型`);
+  }
+});
+
+test(`node:sqlite 本地声明：等价上游 ${DATABASE_SYNC}，并写明复核/移除条件`, () => {
+  const text = readText(DECLARATION_FILE);
+  assert.match(text, /declare module 'node:sqlite'/);
+  assert.match(text, new RegExp(`export \\{ ${DATABASE_SYNC} as Database \\};`));
+  assert.match(text, /复核条件/);
+  assert.match(text, /移除条件/);
+});
+
+test('受检范围冻结：--listFiles = 3 shared 试点 + 22 shared 顶层 + 15 platform + 本地声明，无 shared/ai 或 platform 文件在范围外', () => {
+  const result = runTsc(['-p', 'tsconfig.backend.json', '--noEmit', '--listFiles']);
+  assert.equal(result.status, 0, `${result.stderr}${result.stdout}`);
+  const repoFiles = result.stdout
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => path.isAbsolute(line) && line.startsWith(`${ROOT}${path.sep}`))
+    .map(normalize)
+    .filter((rel) => !rel.startsWith('node_modules/'))
+    .sort();
+  assert.deepEqual(repoFiles, [...CHECKED_FILES, DECLARATION_FILE].sort());
+  assert.deepEqual(EXCLUDED_PLATFORM_FILES, []);
+  assert.ok(
+    repoFiles.every((rel) => !rel.startsWith(EXCLUDED_SHARED_AI_PREFIX)),
+    'src/shared/ai/** 不得出现在受检范围（不通过传递导入扩围）',
+  );
+  for (const rel of listPlatformSourceFiles()) {
+    assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内`);
+  }
+  for (const rel of listSharedTopLevelFiles()) {
+    assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内`);
   }
 });
 
@@ -73,4 +235,56 @@ test('typecheck:backend 可运行且声明所用配置', () => {
   assert.match(output, /typecheck:backend：/);
   assert.ok(output.includes(expected), `输出应含 package.json 声明的 TS 版本 ${expected}`);
   assert.match(output, /tsconfig\.backend\.json/);
+});
+
+test('本地声明不可省略：仅 @types/node 时 Database 解析失败，加入声明后通过', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-sqlite-decl-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const probe = path.join(dir, 'probe.js');
+  fs.writeFileSync(
+    probe,
+    [
+      "import { Database } from 'node:sqlite';",
+      "const memory = new Database(':memory:');",
+      "memory.exec('CREATE TABLE probe (value INTEGER)');",
+      "memory.prepare('INSERT INTO probe (value) VALUES (?)').run(1);",
+      "memory.prepare('SELECT value FROM probe').get();",
+      "memory.prepare('SELECT value FROM probe').all();",
+      'memory.close();',
+    ].join('\n'),
+  );
+  const compilerOptions = {
+    allowJs: true,
+    checkJs: true,
+    noEmit: true,
+    skipLibCheck: true,
+    strict: false,
+    noImplicitAny: true,
+    module: 'nodenext',
+    moduleResolution: 'nodenext',
+    target: 'es2022',
+    types: ['node'],
+    typeRoots: [path.join(ROOT, 'node_modules', '@types')],
+  };
+  const writeConfig = (name, files) => {
+    const configPath = path.join(dir, name);
+    fs.writeFileSync(configPath, JSON.stringify({ compilerOptions, files }, null, 2));
+    return configPath;
+  };
+  const withoutDeclaration = runTsc([
+    '-p',
+    writeConfig('tsconfig-without.json', [probe]),
+    '--noEmit',
+  ]);
+  assert.notEqual(withoutDeclaration.status, 0, '缺少本地声明时类型检查必须失败');
+  assert.match(
+    `${withoutDeclaration.stdout}${withoutDeclaration.stderr}`,
+    /has no exported member 'Database'/,
+  );
+  const withDeclaration = runTsc([
+    '-p',
+    writeConfig('tsconfig-with.json', [path.join(ROOT, DECLARATION_FILE), probe]),
+    '--noEmit',
+  ]);
+  assert.equal(withDeclaration.status, 0, `${withDeclaration.stderr}${withDeclaration.stdout}`);
 });

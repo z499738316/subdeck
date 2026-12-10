@@ -29,6 +29,34 @@ import {
   tableCounts,
 } from './backup.js';
 
+/** @typedef {{ file: string, size: number, sha256: string }} ManifestFile */
+/** @typedef {{ code: string, message: string }} BackupWarning */
+/**
+ * manifest.secret_key：present=true 时带文件校验信息，present=false 时带 warning。
+ * @typedef {object} ManifestSecretKey
+ * @property {boolean} present
+ * @property {string} [file]
+ * @property {number} [size]
+ * @property {string} [sha256]
+ * @property {BackupWarning} [warning]
+ */
+/**
+ * @typedef {object} BackupManifest
+ * @property {string} [schema]
+ * @property {number} [version]
+ * @property {ManifestFile} database
+ * @property {ManifestSecretKey} secret_key
+ * @property {Record<string, number>} [row_counts]
+ */
+/** @typedef {{ integrity: string, foreign_keys: string }} IntegrityReport */
+/** @typedef {{ present: boolean, filePath?: string }} VerifiedKey */
+/** @typedef {{ dbPath: string, integrity: IntegrityReport, rowCounts: Record<string, number>, key: VerifiedKey }} VerifiedBundle */
+/** @typedef {{ size: number, isFile: () => boolean, isSymbolicLink: () => boolean }} FileStat */
+
+/**
+ * @param {string} backupDir 备份目录绝对路径
+ * @returns {BackupManifest} 解析后的 manifest（schema/version 已校验）
+ */
 function readManifest(backupDir) {
   let text;
   try {
@@ -51,6 +79,11 @@ function readManifest(backupDir) {
   return manifest;
 }
 
+/**
+ * @param {unknown} value manifest 中的文件名字段
+ * @param {string} message 固定错误文案
+ * @returns {string} 校验通过的简单文件名
+ */
 function assertSimpleFileName(value, message) {
   if (
     typeof value !== 'string' ||
@@ -65,6 +98,12 @@ function assertSimpleFileName(value, message) {
   return value;
 }
 
+/**
+ * @param {string} filePath 待检查路径
+ * @param {string} code 稳定错误码
+ * @param {string} message 固定错误文案
+ * @returns {FileStat} 普通文件的 lstat 结果
+ */
 function assertRegular(filePath, code, message) {
   let stat;
   try {
@@ -77,6 +116,11 @@ function assertRegular(filePath, code, message) {
   return stat;
 }
 
+/**
+ * @param {string} backupDir 备份目录绝对路径
+ * @param {ManifestFile} database manifest 数据库条目
+ * @returns {string} 校验通过的数据库文件绝对路径
+ */
 function verifyDatabaseFile(backupDir, database) {
   const file = assertSimpleFileName(database?.file, 'manifest 数据库文件名非法');
   const dbPath = path.join(backupDir, file);
@@ -90,6 +134,13 @@ function verifyDatabaseFile(backupDir, database) {
   return dbPath;
 }
 
+/**
+ * 以只读连接执行回调，结束后关闭连接。
+ * @template T
+ * @param {string} dbPath 数据库文件绝对路径
+ * @param {(db: NodeSqliteDatabase) => T} fn 只读连接回调
+ * @returns {T} 回调返回值
+ */
 function withSnapshot(dbPath, fn) {
   const db = new Database(dbPath, { readOnly: true });
   try {
@@ -100,6 +151,12 @@ function withSnapshot(dbPath, fn) {
   }
 }
 
+/**
+ * @param {string} backupDir 备份目录绝对路径
+ * @param {BackupManifest} manifest 备份 manifest
+ * @param {NodeSqliteDatabase} snapshotDb 快照只读连接
+ * @returns {VerifiedKey} key 配对结果
+ */
 function verifyKeyPairing(backupDir, manifest, snapshotDb) {
   const info = manifest.secret_key;
   if (!info?.present) {
@@ -125,6 +182,11 @@ function verifyKeyPairing(backupDir, manifest, snapshotDb) {
   return { present: true, filePath: keyPath };
 }
 
+/**
+ * @param {string} backupDir 备份目录绝对路径
+ * @param {BackupManifest} manifest 备份 manifest
+ * @returns {VerifiedBundle} 校验通过的数据库路径与摘要
+ */
 function verifyBundle(backupDir, manifest) {
   const dbPath = verifyDatabaseFile(backupDir, manifest.database);
   const snapshot = withSnapshot(dbPath, (db) => {
@@ -141,6 +203,11 @@ function verifyBundle(backupDir, manifest) {
   return { dbPath, ...snapshot };
 }
 
+/**
+ * @param {Record<string, number>} left manifest 记录的表计数
+ * @param {Record<string, number>} right 实际表计数
+ * @returns {boolean} 表集合与计数是否一致
+ */
 function sameRowCounts(left, right) {
   const leftKeys = Object.keys(left).sort();
   const rightKeys = Object.keys(right).sort();
@@ -149,11 +216,20 @@ function sameRowCounts(left, right) {
   return leftKeys.every((key) => left[key] === right[key]);
 }
 
+/**
+ * @param {string} dirPath 目标目录绝对路径
+ * @returns {void}
+ */
 function makePrivateDir(dirPath) {
   fs.mkdirSync(dirPath, { recursive: true, mode: 0o700 });
   fs.chmodSync(dirPath, 0o700);
 }
 
+/**
+ * @param {string} dataDir 目标数据目录绝对路径
+ * @param {{ allowDataRoot?: boolean }} [options] 是否允许容器数据根 /data
+ * @returns {string} realpath 解析后的数据目录
+ */
 function resolveTargetDataDir(dataDir, { allowDataRoot = false } = {}) {
   const { literal, existed } = assertAllowedDataDirPath(dataDir, {
     label: 'dataDir',
@@ -164,10 +240,18 @@ function resolveTargetDataDir(dataDir, { allowDataRoot = false } = {}) {
   return fs.realpathSync(literal);
 }
 
+/**
+ * @param {string} dataDir 目标数据目录绝对路径
+ * @returns {boolean} 是否已有数据库或 secret.key
+ */
 function hasLiveData(dataDir) {
   return ['subdeck.db', 'secret.key'].some((name) => fs.existsSync(path.join(dataDir, name)));
 }
 
+/**
+ * @param {string} dbPath 目标数据库绝对路径
+ * @returns {void}
+ */
 function removeStaleSidecars(dbPath) {
   // -journal 与 -wal/-shm 同口径：旧库的 hot journal 不能被回放到恢复库。
   for (const suffix of ['-wal', '-shm', '-journal']) {
@@ -179,11 +263,20 @@ function removeStaleSidecars(dbPath) {
   }
 }
 
+/**
+ * @param {string} sourcePath 源文件绝对路径
+ * @param {string} targetPath 目标文件绝对路径
+ * @returns {void}
+ */
 function copyPrivate(sourcePath, targetPath) {
   fs.copyFileSync(sourcePath, targetPath);
   fs.chmodSync(targetPath, 0o600);
 }
 
+/**
+ * @param {{ dataDir: string, verified: VerifiedBundle }} params 目标目录与校验结果
+ * @returns {void}
+ */
 function placeBundle({ dataDir, verified }) {
   const dbPath = path.join(dataDir, 'subdeck.db');
   const keyPath = path.join(dataDir, 'secret.key');
@@ -208,6 +301,11 @@ function placeBundle({ dataDir, verified }) {
   }
 }
 
+/**
+ * @param {string} dataDir 目标数据目录绝对路径
+ * @param {BackupManifest} manifest 备份 manifest
+ * @returns {Record<string, number>} 恢复后表计数
+ */
 function verifyRestored(dataDir, manifest) {
   const dbPath = path.join(dataDir, 'subdeck.db');
   return withSnapshot(dbPath, (db) => {
@@ -235,6 +333,8 @@ function verifyRestored(dataDir, manifest) {
 
 /**
  * 从备份恢复。目标非空且 force=false 时抛 RESTORE_TARGET_NOT_EMPTY（CLI 退出 2）。
+ * @param {{ backupDir?: string, dataDir?: string, force?: boolean, appVersion?: string, busyTimeoutMs?: number, allowDataRoot?: boolean }} [options] 恢复参数（缺省时由平台参数校验拒绝）
+ * @returns {{ restored: boolean, pre_restore: string | null, integrity: string, row_counts: Record<string, number> }} 恢复摘要
  */
 export function restoreBackup({
   backupDir,

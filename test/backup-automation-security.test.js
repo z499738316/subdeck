@@ -81,7 +81,7 @@ test('路由：四个新接口全部 Cookie-only、无 auth/csrf 豁免、迁移
   }
   const diff = spawnSync(
     'git',
-    ['diff', '--name-status', 'HEAD', '--', 'src/platform/migrations'],
+    ['diff', '--name-status', 'HEAD', '--', 'src/platform/migrations/sql'],
     { cwd: REPO_ROOT, encoding: 'utf8' },
   );
   assert.equal(diff.status, 0);

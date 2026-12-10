@@ -17,6 +17,8 @@ const EXPIRY_INPUT_MAX_LENGTH = 64;
  * 把保存入参归一成可存 ISO 字符串；永久返回 null。返回 { value, error }。
  * 注意：空串/纯空白在这里表示「管理员清空字段 = 永久」，只用于写入；
  * 读取侧 isAggregateExpired 对空串按已到期（fail-closed），两者刻意不同。
+ * @param {unknown} value
+ * @returns {{ value: string | null, error: string }}
  */
 export function normalizeExpiryInput(value) {
   if (value === undefined || value === null || value === '') {
@@ -35,7 +37,12 @@ export function normalizeExpiryInput(value) {
   return { value: new Date(time).toISOString(), error: '' };
 }
 
-/** 已到期判定；只有 null/undefined 表示永久，其余非法值一律 fail-closed。 */
+/**
+ * 已到期判定；只有 null/undefined 表示永久，其余非法值一律 fail-closed。
+ * @param {unknown} expiresAt
+ * @param {number} [now]
+ * @returns {boolean}
+ */
 export function isAggregateExpired(expiresAt, now = Date.now()) {
   if (expiresAt === null || expiresAt === undefined) return false;
   if (typeof expiresAt !== 'string') return true;
@@ -47,7 +54,11 @@ export function isAggregateExpired(expiresAt, now = Date.now()) {
   return time <= Number(now);
 }
 
-/** 供审计/日志使用的脱敏到期值；非法值不回显原文。 */
+/**
+ * 供审计/日志使用的脱敏到期值；非法值不回显原文。
+ * @param {unknown} expiresAt
+ * @returns {string | null}
+ */
 export function expiryAuditValue(expiresAt) {
   if (expiresAt === null || expiresAt === undefined) return null;
   if (typeof expiresAt !== 'string') return 'invalid';

@@ -8,17 +8,32 @@ const PLACEHOLDER_NAMES = Object.freeze(['event', 'object', 'title', 'message', 
 const PLACEHOLDER_RE = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g;
 const PLACEHOLDER_FULL_RE = /\{\{([\s\S]*?)\}\}/g;
 
+/**
+ * 按 JSON 字符串规则转义（去掉首尾引号）。
+ * @param {unknown} value
+ * @returns {string}
+ */
 function escapeForJson(value) {
   return JSON.stringify(String(value ?? '')).slice(1, -1);
 }
 
+/**
+ * 替换模板中的白名单占位符；未知占位符原样保留。
+ * @param {unknown} template
+ * @param {Record<string, unknown>} values
+ * @returns {string}
+ */
 export function renderWebhookTemplate(template, values) {
   return String(template ?? '').replace(PLACEHOLDER_RE, (_, key) =>
     PLACEHOLDER_NAMES.includes(key) ? escapeForJson(values[key]) : `{{${key}}}`,
   );
 }
 
-/** 校验自定义模板：合法 JSON、占位符在白名单、渲染后仍是合法 JSON。 */
+/**
+ * 校验自定义模板：合法 JSON、占位符在白名单、渲染后仍是合法 JSON。
+ * @param {unknown} template
+ * @returns {{ error: string } | { value: string }}
+ */
 export function validateWebhookTemplate(template) {
   const text = String(template ?? '').trim();
   if (!text) return { error: '自定义模板不能为空' };
@@ -45,7 +60,14 @@ export function validateWebhookTemplate(template) {
   return { value: text };
 }
 
-/** 按配置生成 Webhook 请求体；未知/损坏配置回退标准 JSON，避免通知丢失。 */
+/**
+ * 按配置生成 Webhook 请求体；未知/损坏配置回退标准 JSON，避免通知丢失。
+ * @param {{ bodyFormat?: string, bodyTemplate?: string } | null} [config]
+ * @param {{ eventType?: string, objectName?: string } | null} [payload]
+ * @param {unknown} [title]
+ * @param {unknown} [message]
+ * @returns {Record<string, unknown>}
+ */
 export function buildWebhookBody(config, payload, title, message) {
   const format = WEBHOOK_BODY_FORMATS.includes(config?.bodyFormat) ? config.bodyFormat : 'standard';
   const timestamp = new Date().toISOString();

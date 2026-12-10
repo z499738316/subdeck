@@ -22,22 +22,41 @@ import { SOURCE_COLUMN_COUNTS, SOURCE_TABLES } from './plan.js';
 // -journal 与 -wal/-shm 同口径：源库可能处于未完成事务，immutable 只读会忽略回滚。
 const SOURCE_SIDECARS = Object.freeze(['-wal', '-shm', '-journal']);
 
+/**
+ * @param {NodeSqliteDatabase} db 源库连接
+ * @returns {string[]} 用户表名（sqlite_master.name 为 TEXT）
+ */
 function listTables(db) {
-  return db
-    .prepare(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
-    )
-    .all()
-    .map((row) => row.name);
+  // sqlite_master.name 是 TEXT 列；SQLOutputValue[] 在此收窄为 string[]。
+  return /** @type {string[]} */ (
+    db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+      )
+      .all()
+      .map((row) => row.name)
+  );
 }
 
+/**
+ * @param {NodeSqliteDatabase} db 数据库连接
+ * @param {string} table 表名
+ * @returns {string[]} 列名（PRAGMA table_info 的 name 为 TEXT）
+ */
 function tableColumns(db, table) {
-  return db
-    .prepare(`PRAGMA table_info("${table}")`)
-    .all()
-    .map((row) => row.name);
+  // table_info 的 name 列是 TEXT；SQLOutputValue[] 在此收窄为 string[]。
+  return /** @type {string[]} */ (
+    db
+      .prepare(`PRAGMA table_info("${table}")`)
+      .all()
+      .map((row) => row.name)
+  );
 }
 
+/**
+ * @param {string} filePath 源数据库绝对路径
+ * @returns {NodeSqliteDatabase} 只读连接（调用方负责 close）
+ */
 export function openImmutableReadOnly(filePath) {
   let db;
   try {
@@ -54,6 +73,7 @@ export function openImmutableReadOnly(filePath) {
   return db;
 }
 
+/** @param {string} sourceDb 源数据库路径 */
 function assertSourceFile(sourceDb) {
   let stat;
   try {
@@ -75,6 +95,10 @@ function assertSourceFile(sourceDb) {
   }
 }
 
+/**
+ * @param {string} keyFile secret.key 绝对路径
+ * @returns {Buffer} 32 字节密钥
+ */
 function readKeyFile(keyFile) {
   let stat;
   try {
@@ -92,6 +116,7 @@ function readKeyFile(keyFile) {
   return state.key;
 }
 
+/** @param {NodeSqliteDatabase} db 只读源库连接 */
 function assertTableFingerprint(db) {
   const actual = listTables(db);
   const expected = new Set(SOURCE_TABLES);
@@ -116,6 +141,7 @@ function assertTableFingerprint(db) {
   }
 }
 
+/** @param {NodeSqliteDatabase} db 只读源库连接 */
 function checkIntegrity(db) {
   const integrity = db
     .prepare('PRAGMA integrity_check')
@@ -127,7 +153,11 @@ function checkIntegrity(db) {
   }
 }
 
-/** 预检源库 + key；返回只读连接与主库 SHA256。连接由调用方关闭。 */
+/**
+ * 预检源库 + key；返回只读连接与主库 SHA256。连接由调用方关闭。
+ * @param {{ sourceDb: string, keyFile: string }} params 源库与 secret.key 绝对路径
+ * @returns {{ db: NodeSqliteDatabase, key: Buffer, sourceSha256: string, ciphertextLocations: number }}
+ */
 export function preflightSource({ sourceDb, keyFile }) {
   assertSourceFile(sourceDb);
   const key = readKeyFile(keyFile);
@@ -145,6 +175,10 @@ export function preflightSource({ sourceDb, keyFile }) {
   }
 }
 
+/**
+ * @param {string} targetDir 目标数据目录
+ * @returns {string | null} 已迁移目标记录的源 SHA256；不适用时为 null
+ */
 function migratedSourceSha(targetDir) {
   const dbPath = path.join(targetDir, 'subdeck.db');
   let db;
@@ -168,7 +202,8 @@ function migratedSourceSha(targetDir) {
 /**
  * 目标预检：新/空目录；若已有 subdeck.db 且是同一源的迁移结果，则幂等。
  * dataDir 先做字面 + realpath 策略检查（拒绝符号链接/根/`/data`/仓库 data）。
- * 返回 { targetDir, created, alreadyMigrated, previousSourceSha256 }。
+ * @param {{ dataDir: string, sourceSha256: string, allowDataRoot?: boolean }} params
+ * @returns {{ targetDir: string, created: boolean, alreadyMigrated: boolean, previousSourceSha256: string | null }}
  */
 export function preflightTarget({ dataDir, sourceSha256, allowDataRoot = false }) {
   let resolved;
@@ -210,7 +245,10 @@ export function preflightTarget({ dataDir, sourceSha256, allowDataRoot = false }
   return { targetDir, created, alreadyMigrated: true, previousSourceSha256 };
 }
 
-/** 迁移结束后确认源主库未被改动、且没有生成 -wal/-shm/-journal。 */
+/**
+ * 迁移结束后确认源主库未被改动、且没有生成 -wal/-shm/-journal。
+ * @param {{ sourceDb: string, sourceSha256: string }} params
+ */
 export function assertSourceUnchanged({ sourceDb, sourceSha256 }) {
   for (const suffix of SOURCE_SIDECARS) {
     if (fs.existsSync(`${sourceDb}${suffix}`)) {

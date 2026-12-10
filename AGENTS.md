@@ -18,7 +18,7 @@ npm run dev             # 后端开发服务（长驻，后台运行）
 npm run dev:web         # 前端开发服务（长驻，后台运行）
 npm run gate:dev        # 提交前门禁：diff/docs/lint/format/contract/typecheck:backend/build（含 typecheck）/size；改了 web/ 时加跑 ui:check
 npm run gate:test       # 全量门禁：gate:dev + 后端/前端/e2e
-npm run typecheck:backend # 后端 JSDoc 试点类型检查（tsc --noEmit，3 个 shared 文件）
+npm run typecheck:backend # 后端 JSDoc 类型检查（tsc --noEmit，25 个 shared 顶层（3 试点 + 22 本批）+ 15 个 platform 全部；共 40 个仓库 JS + 本地声明；剩余 37 个 src/shared/ai 未纳入）
 npm test                # 后端单测（node:test，自动发现 test/*.test.js）
 npm run test:web        # 前端单测（Vitest）
 npm run e2e             # Playwright（串行，调试单文件用）

@@ -24,20 +24,38 @@ export function generateHostToken() {
   return `${HOST_TOKEN_PREFIX}${randomBase62(HOST_TOKEN_BODY_LENGTH)}`;
 }
 
+/**
+ * 主机 token 的查找哈希（SHA-256 hex）。
+ * @param {unknown} token
+ * @returns {string}
+ */
 export function hashHostToken(token) {
   return sha256Hex(token);
 }
 
+/**
+ * 取 token 末 4 位作为展示提示。
+ * @param {unknown} token
+ * @returns {string}
+ */
 export function hostTokenHint(token) {
   return String(token).slice(-4);
 }
 
-/** 列表/卡片只展示 `hk_••••1a2b`，完整 token 不进列表响应。 */
+/**
+ * 列表/卡片只展示 `hk_••••1a2b`，完整 token 不进列表响应。
+ * @param {unknown} hint
+ * @returns {string}
+ */
 export function maskHostToken(hint) {
   return `${HOST_TOKEN_PREFIX}••••${String(hint || '')}`;
 }
 
-/** 只接受 `Authorization: Bearer hk_...`；Cookie/query/其他头一律不认。 */
+/**
+ * 只接受 `Authorization: Bearer hk_...`；Cookie/query/其他头一律不认。
+ * @param {{ headers?: { authorization?: string | string[] } }} [req]
+ * @returns {string | null}
+ */
 export function extractBearerHostToken(req) {
   const raw = req?.headers?.authorization;
   const header = Array.isArray(raw) ? raw[0] : raw;
