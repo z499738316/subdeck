@@ -21,8 +21,8 @@ const GRAPH_ENTRIES = [
   'src/http/fastify/routes/b5b-mcp-routes.js',
   'src/http/fastify/contracts/b5b-mcp-contracts.js',
   'src/modules/b5b/mcp/admin-service.ts',
-  'src/modules/b5b/mcp/gateway/index.js',
-  'src/modules/b5b/mcp/upstream/index.js',
+  'src/modules/b5b/mcp/gateway/index.ts',
+  'src/modules/b5b/mcp/upstream/index.ts',
 ];
 
 // 禁止清单：旧 2.x 单例/门面/基础设施实现与旧 HTTP 面。

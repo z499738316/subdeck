@@ -419,7 +419,7 @@ const B5A_FILES = [
   'src/modules/b5a/gateway/quota.ts',
   'src/modules/b5a/gateway/runtime.ts',
 ];
-// 批次 6b：b5b/mcp 顶层 23 个文件全部 .ts（gateway 13 + upstream 11 个 .js 留 6c）。
+// 批次 6c：b5b/mcp 递归 47 个文件全部 .ts（顶层 23 由 6b 迁移 + gateway 13 + upstream 11 由 6c 迁移）。
 const B5B_FILES = [
   'src/modules/b5b/mcp/admin-service.ts',
   'src/modules/b5b/mcp/aggregation-service.ts',
@@ -444,6 +444,30 @@ const B5B_FILES = [
   'src/modules/b5b/mcp/token-scope.ts',
   'src/modules/b5b/mcp/token-service.ts',
   'src/modules/b5b/mcp/tools-service.ts',
+  'src/modules/b5b/mcp/gateway/audit.ts',
+  'src/modules/b5b/mcp/gateway/handler.ts',
+  'src/modules/b5b/mcp/gateway/headers.ts',
+  'src/modules/b5b/mcp/gateway/index.ts',
+  'src/modules/b5b/mcp/gateway/messages.ts',
+  'src/modules/b5b/mcp/gateway/paths.ts',
+  'src/modules/b5b/mcp/gateway/plugin.ts',
+  'src/modules/b5b/mcp/gateway/rpc.ts',
+  'src/modules/b5b/mcp/gateway/state-rate-limit.ts',
+  'src/modules/b5b/mcp/gateway/state-streams.ts',
+  'src/modules/b5b/mcp/gateway/state.ts',
+  'src/modules/b5b/mcp/gateway/tools-call.ts',
+  'src/modules/b5b/mcp/gateway/tools-list.ts',
+  'src/modules/b5b/mcp/upstream/api.ts',
+  'src/modules/b5b/mcp/upstream/constants.ts',
+  'src/modules/b5b/mcp/upstream/index.ts',
+  'src/modules/b5b/mcp/upstream/messages.ts',
+  'src/modules/b5b/mcp/upstream/session-http.ts',
+  'src/modules/b5b/mcp/upstream/session-sse-stream.ts',
+  'src/modules/b5b/mcp/upstream/session-sse.ts',
+  'src/modules/b5b/mcp/upstream/session-stdio.ts',
+  'src/modules/b5b/mcp/upstream/session-ws.ts',
+  'src/modules/b5b/mcp/upstream/tools.ts',
+  'src/modules/b5b/mcp/upstream/upstream-http.ts',
 ];
 MODULES_FILES.push(
   ...LOGS_FILES,
@@ -734,13 +758,8 @@ const listB3bMigratedSourceFiles = () =>
 const listB3cMigratedSourceFiles = () => listModuleSourceFiles('b3c').sort();
 // 批次 6a：b5a 递归 10/10 全部 .ts（b5a 收口，无 .js 例外）。
 const listB5aMigratedSourceFiles = () => listModuleSourceFiles('b5a').sort();
-// 批次 6b：b5b/mcp 只迁移顶层 23 个 .ts；gateway/upstream 24 个 .js 留 6c。
-const listB5bTopLevelMigratedFiles = () =>
-  fs
-    .readdirSync(path.join(ROOT, 'src/modules/b5b/mcp'), { withFileTypes: true })
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.ts'))
-    .map((entry) => `src/modules/b5b/mcp/${entry.name}`)
-    .sort();
+// 批次 6c：b5b/mcp 递归 47/47 全部 .ts（顶层 23 + gateway 13 + upstream 11）。
+const listB5bMigratedFiles = () => listModuleSourceFiles('b5b').sort();
 const listMigratedModuleSourceFiles = () =>
   [
     ...listModuleSourceFiles('auth'),
@@ -753,7 +772,7 @@ const listMigratedModuleSourceFiles = () =>
     ...listB3bMigratedSourceFiles(),
     ...listB3cMigratedSourceFiles(),
     ...listB5aMigratedSourceFiles(),
-    ...listB5bTopLevelMigratedFiles(),
+    ...listB5bMigratedFiles(),
   ].sort();
 const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
 const readText = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -832,14 +851,14 @@ function assertB5aMigratedDirs() {
   );
 }
 
-// 批次 6b：b5b/mcp 顶层 23/23 全部 .ts、0 .js；gateway 13 .js/0 .ts、upstream 11 .js/0 .ts。
+// 批次 6c：b5b/mcp 递归 47/47 全部 .ts、0 .js（顶层 23 + gateway 13 + upstream 11）。
 function assertB5bMigratedDirs() {
   assert.deepEqual(
-    listB5bTopLevelMigratedFiles(),
+    listB5bMigratedFiles(),
     [...B5B_FILES].sort(),
-    'b5b/mcp 顶层 23 个 .ts 必须与受检集合一致',
+    'b5b/mcp 递归 47 个 .ts 必须与受检集合一致',
   );
-  assertTsOnly(listB5bTopLevelMigratedFiles(), 23, 'src/modules/b5b/mcp 顶层');
+  assertTsOnly(listB5bMigratedFiles(), 47, 'src/modules/b5b/mcp');
   const topLevel = fs.readdirSync(path.join(ROOT, 'src/modules/b5b/mcp'), { withFileTypes: true });
   assert.equal(
     topLevel.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length,
@@ -851,7 +870,7 @@ function assertB5bMigratedDirs() {
     0,
     'b5b/mcp 顶层不得残留 .js（批次 6b 后全 .ts）',
   );
-  for (const [dir, expectedJs] of [
+  for (const [dir, expectedTs] of [
     ['gateway', 13],
     ['upstream', 11],
   ]) {
@@ -859,16 +878,22 @@ function assertB5bMigratedDirs() {
       withFileTypes: true,
     });
     assert.equal(
-      files.filter((entry) => entry.isFile() && entry.name.endsWith('.js')).length,
-      expectedJs,
-      `b5b/mcp/${dir} 必须保持 ${expectedJs} 个 .js（留批次 6c）`,
+      files.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length,
+      expectedTs,
+      `b5b/mcp/${dir} 必须恰为 ${expectedTs} 个 .ts（批次 6c 后全 .ts）`,
     );
     assert.equal(
-      files.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length,
+      files.filter((entry) => entry.isFile() && entry.name.endsWith('.js')).length,
       0,
-      `b5b/mcp/${dir} 本批不得出现 .ts（留批次 6c）`,
+      `b5b/mcp/${dir} 不得残留 .js（批次 6c 后全 .ts）`,
     );
   }
+  const recursive = fs.readdirSync(path.join(ROOT, 'src/modules/b5b/mcp'), { recursive: true });
+  assert.equal(
+    recursive.filter((entry) => String(entry).endsWith('.js')).length,
+    0,
+    'b5b/mcp 递归不得残留 .js（批次 6c 后 47/47 全 .ts）',
+  );
 }
 
 test('GATE_DEV_STEPS：typecheck:backend 为非条件步骤，位于 contract:check 与 build:web 之间', () => {
@@ -892,7 +917,7 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   assert.ok(fs.existsSync(path.join(ROOT, 'scripts/typecheck-backend.mjs')));
 });
 
-test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared TS（3 试点 + 22 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 293 modules TS + 本地声明 + src/types 骨架 = 375', () => {
+test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared TS（3 试点 + 22 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 317 modules TS + 本地声明 + src/types 骨架 = 399', () => {
   const raw = readJson('tsconfig.backend.json');
   assert.equal(raw.extends, './tsconfig.base.json', '后端配置必须继承 tsconfig.base.json');
   const shown = runTsc(['-p', 'tsconfig.backend.json', '--showConfig']);
@@ -926,18 +951,18 @@ test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared 
   );
   assert.equal(
     raw.include.length,
-    375,
-    'include 必须恰为 375 = 370 受检 TS（62 shared + 15 platform + 293 modules）+ 4 src/types + 1 本地声明',
+    399,
+    'include 必须恰为 399 = 394 受检 TS（62 shared + 15 platform + 317 modules）+ 4 src/types + 1 本地声明',
   );
 });
 
-test('受检计数冻结：370 受检 TS = 62 shared + 15 platform + 293 modules；logs/profile/holidays/b4/b3b/b3c/b5a/b5b 全在集合；154 个传递 JS 只载入不检查', () => {
+test('受检计数冻结：394 受检 TS = 62 shared + 15 platform + 317 modules；logs/profile/holidays/b4/b3b/b3c/b5a/b5b 全在集合；154 个传递 JS 只载入不检查', () => {
   const raw = readJson('tsconfig.backend.json');
-  assert.equal(CHECKED_FILES.length, 370, '受检 TS 必须恰为 370（62 + 15 + 293）');
+  assert.equal(CHECKED_FILES.length, 394, '受检 TS 必须恰为 394（62 + 15 + 317）');
   assert.equal(
     MODULES_FILES.length,
-    293,
-    'modules 受检 TS 必须恰为 293（auth 10 + settings 9 + audit 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b 23）',
+    317,
+    'modules 受检 TS 必须恰为 317（auth 10 + settings 9 + audit 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b 47）',
   );
   assert.equal(LOGS_FILES.length, 13, 'logs 受检 TS 必须恰为 13');
   assert.equal(PROFILE_FILES.length, 14, 'profile 受检 TS 必须恰为 14');
@@ -956,8 +981,8 @@ test('受检计数冻结：370 受检 TS = 62 shared + 15 platform + 293 modules
   assert.equal(B5A_FILES.length, 10, 'b5a 受检 TS 必须恰为 10（ai-chat 2 + gateway 8）');
   assert.equal(
     B5B_FILES.length,
-    23,
-    'b5b/mcp 顶层受检 TS 必须恰为 23（gateway/upstream 24 个 .js 留 6c）',
+    47,
+    'b5b/mcp 递归受检 TS 必须恰为 47（顶层 23 + gateway 13 + upstream 11；批次 6c 收口）',
   );
   assert.deepEqual(EXCLUDED_MODULE_FILES, [], 'modules 已全部纳入检查，排除清单必须为空');
   assert.equal(EXCLUDED_MODULE_FILE_COUNT, 0, 'modules 排除数必须为 0');
@@ -973,7 +998,7 @@ test('受检计数冻结：370 受检 TS = 62 shared + 15 platform + 293 modules
   assert.equal(
     TRANSITIVE_JS.length,
     154,
-    '传递 JS 闭包必须恰为 154（8 infra + 146 modules；6b 的 b5b 顶层 23 个 .ts 新拉入 infra/config.js，modules 传递清单不变）',
+    '传递 JS 闭包必须恰为 154（8 infra + 146 modules；6b 的 b5b 顶层 23 个 .ts 拉入 infra/config.js，6c 的 24 个 .ts 不新增传递 JS，modules 传递清单不变）',
   );
   for (const rel of PILOT_FILES) {
     assert.ok(raw.include.includes(rel), `试点文件 ${rel} 必须仍在检查范围内`);
@@ -1113,7 +1138,7 @@ test(`node:sqlite 本地声明：等价上游 ${DATABASE_SYNC}，并写明复核
   assert.match(text, /移除条件/);
 });
 
-test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 全部 .ts，b3b 123、b3c 51、b5a 10、b5b/mcp 顶层 23 个 .ts（b3c/b5a 收口，b5b 仅顶层）', () => {
+test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 全部 .ts，b3b 123、b3c 51、b5a 10、b5b/mcp 递归 47 个 .ts（b3c/b5a/b5b 收口）', () => {
   assertTsOnly(listModuleSourceFiles('auth'), 10, 'src/modules/auth');
   assertTsOnly(listModuleSourceFiles('settings'), 9, 'src/modules/settings');
   assertTsOnly(listModuleSourceFiles('audit-detail'), 6, 'src/modules/audit-detail');
@@ -1162,7 +1187,7 @@ test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 + l
   );
 });
 
-test('受检范围冻结：--listFiles = 370 受检 TS（62 shared + 15 platform + 293 modules）+ 4 个 src/types 骨架 + 本地声明 + 154 个传递加载 JS（8 infra + 146 modules，checkJs:false 不检查）= 529 项', () => {
+test('受检范围冻结：--listFiles = 394 受检 TS（62 shared + 15 platform + 317 modules）+ 4 个 src/types 骨架 + 本地声明 + 154 个传递加载 JS（8 infra + 146 modules，checkJs:false 不检查）= 553 项', () => {
   const result = runTsc(['-p', 'tsconfig.backend.json', '--noEmit', '--listFiles']);
   assert.equal(result.status, 0, `${result.stderr}${result.stdout}`);
   const repoFiles = result.stdout
@@ -1178,8 +1203,8 @@ test('受检范围冻结：--listFiles = 370 受检 TS（62 shared + 15 platform
   );
   assert.equal(
     repoFiles.length,
-    529,
-    '受检范围必须恰 529 项（370 受检 TS + 4 types + 1 声明 + 154 个传递加载 JS）',
+    553,
+    '受检范围必须恰 553 项（394 受检 TS + 4 types + 1 声明 + 154 个传递加载 JS）',
   );
   // checkJs:false 下 JS 只作为模块依赖载入，不进 include、不被检查（不得再为它们补注解）。
   for (const rel of TRANSITIVE_JS) {
@@ -1190,7 +1215,7 @@ test('受检范围冻结：--listFiles = 370 受检 TS（62 shared + 15 platform
   assert.deepEqual(EXCLUDED_SHARED_AI_FILES, [], 'ai 排除清单必须为空（0 个 ai .js）');
   assert.deepEqual(EXCLUDED_MODULE_FILES, [], 'modules 排除清单必须为空（0 个 modules .js）');
   for (const rel of MODULES_FILES) {
-    assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（modules 293/293 受检）`);
+    assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（modules 317/317 受检）`);
   }
   for (const rel of SHARED_AI_TOP_LEVEL_FILES) {
     assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（ai 顶层 6/6 受检）`);

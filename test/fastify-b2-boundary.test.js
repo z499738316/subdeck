@@ -344,7 +344,7 @@ const MIGRATED_B5A_TS = [
   'src/modules/b5a/gateway/quota.ts',
   'src/modules/b5a/gateway/runtime.ts',
 ];
-// 批次 6b：b5b/mcp 顶层 23/23 全部 .ts 必须仍在本测试的扫描集合内（gateway/upstream 留 6c）。
+// 批次 6c：b5b/mcp 递归 47/47 全部 .ts 必须仍在本测试的扫描集合内（b5b 收口）。
 const MIGRATED_B5B_TS = [
   'src/modules/b5b/mcp/admin-service.ts',
   'src/modules/b5b/mcp/aggregation-service.ts',
@@ -369,6 +369,30 @@ const MIGRATED_B5B_TS = [
   'src/modules/b5b/mcp/token-scope.ts',
   'src/modules/b5b/mcp/token-service.ts',
   'src/modules/b5b/mcp/tools-service.ts',
+  'src/modules/b5b/mcp/gateway/audit.ts',
+  'src/modules/b5b/mcp/gateway/handler.ts',
+  'src/modules/b5b/mcp/gateway/headers.ts',
+  'src/modules/b5b/mcp/gateway/index.ts',
+  'src/modules/b5b/mcp/gateway/messages.ts',
+  'src/modules/b5b/mcp/gateway/paths.ts',
+  'src/modules/b5b/mcp/gateway/plugin.ts',
+  'src/modules/b5b/mcp/gateway/rpc.ts',
+  'src/modules/b5b/mcp/gateway/state-rate-limit.ts',
+  'src/modules/b5b/mcp/gateway/state-streams.ts',
+  'src/modules/b5b/mcp/gateway/state.ts',
+  'src/modules/b5b/mcp/gateway/tools-call.ts',
+  'src/modules/b5b/mcp/gateway/tools-list.ts',
+  'src/modules/b5b/mcp/upstream/api.ts',
+  'src/modules/b5b/mcp/upstream/constants.ts',
+  'src/modules/b5b/mcp/upstream/index.ts',
+  'src/modules/b5b/mcp/upstream/messages.ts',
+  'src/modules/b5b/mcp/upstream/session-http.ts',
+  'src/modules/b5b/mcp/upstream/session-sse-stream.ts',
+  'src/modules/b5b/mcp/upstream/session-sse.ts',
+  'src/modules/b5b/mcp/upstream/session-stdio.ts',
+  'src/modules/b5b/mcp/upstream/session-ws.ts',
+  'src/modules/b5b/mcp/upstream/tools.ts',
+  'src/modules/b5b/mcp/upstream/upstream-http.ts',
 ];
 MIGRATED_MODULE_TS.push(
   ...MIGRATED_LOGS_PROFILE_TS,
@@ -404,8 +428,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    293,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b 的 293 个 modules .ts 必须全部被扫描',
+    317,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c 的 317 个 modules .ts 必须全部被扫描',
   );
   for (const rel of scanned) {
     const file = path.join(REPO_ROOT, rel);

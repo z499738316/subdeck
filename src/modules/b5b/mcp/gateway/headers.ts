@@ -7,20 +7,32 @@ import { HSTS_VALUE, PERMISSIONS_POLICY } from '../../../../shared/security-head
 
 const REQUEST_ID_HEADER = 'x-request-id';
 
-function firstHeaderValue(value) {
+/** 原始请求 seam（Fastify request.raw；只声明安全头判断用到的成员）。 */
+export interface SecurityHeadersRawRequest {
+  socket?: { encrypted?: unknown } | null;
+  headers?: { [key: string]: string | string[] } | null;
+}
+
+/** 请求 seam（Fastify request；raw 由路由层注入）。 */
+export interface SecurityHeadersRequest {
+  id?: unknown;
+  raw?: SecurityHeadersRawRequest | null;
+}
+
+function firstHeaderValue(value: unknown) {
   if (typeof value !== 'string') return '';
   return value.split(',')[0].trim().toLowerCase();
 }
 
-function isHttpsRequest(rawRequest) {
+function isHttpsRequest(rawRequest: SecurityHeadersRawRequest | null | undefined) {
   if (!rawRequest) return false;
   if (rawRequest.socket?.encrypted) return true;
   if (!isTrustedProxyRequest(rawRequest)) return false;
   return firstHeaderValue(rawRequest.headers?.['x-forwarded-proto']) === 'https';
 }
 
-export function externalBaseHeaders(request) {
-  const headers = {
+export function externalBaseHeaders(request: SecurityHeadersRequest | null | undefined) {
+  const headers: { [key: string]: unknown } = {
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
     'X-Frame-Options': 'DENY',

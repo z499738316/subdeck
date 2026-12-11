@@ -8,6 +8,7 @@ import { upstreamRowOf } from '../config.js';
 import { sanitizeUpstreamMessage } from '../text.js';
 import { outboundFetch } from '../../../../infra/outbound-http.js';
 import { describeArgsForAudit } from './audit.js';
+import type { GatewayAuditService } from './audit.js';
 import {
   parseToolScope,
   rpcError,
@@ -15,16 +16,92 @@ import {
   truncateToolResult,
   validateToolArguments,
 } from './rpc.js';
+import type { RpcErrorPayload, ToolArguments, ToolResultLike } from './rpc.js';
+import type { AdminService } from '../admin-service.js';
+import type { McpToolEntry } from '../cache.js';
+import type { McpToolLike } from '../profiles.js';
+import type { GatewayRequestContext } from './handler.js';
+import type { McpAggregationRow, McpAggregationServerRow, McpServerRow } from '../repository.js';
+import type { GatewayState } from './state.js';
 
-function resolveCallTimeout(admin, args) {
+/** AI 工具端口（modules/ai-tools/core.js JS seam；只声明用到的两个入口）。 */
+export interface AiToolsPort {
+  executeAiTool(name: string, args: unknown, context: unknown): Promise<ToolResultLike>;
+  createAiToolContext(options: unknown): unknown;
+}
+
+/** tools/call 工厂依赖（组合根注入）。 */
+export interface ToolsCallDeps {
+  admin: AdminService;
+  audit: GatewayAuditService;
+  state: GatewayState;
+  aiTools: AiToolsPort;
+  toolData: unknown;
+  fetchImpl: unknown;
+  toolAssertSafeUrl: unknown;
+  clock: () => number;
+}
+
+/** 单次 tools/call 的完整上下文（工厂依赖 + 请求上下文）。 */
+export type ToolsCallContext = ToolsCallDeps & GatewayRequestContext;
+
+/** tools/call 返回（result 为裸结果，由 messages 包成 JSON-RPC 结果）。 */
+export interface ToolsCallResponse {
+  error?: RpcErrorPayload;
+  result?: unknown;
+  status?: number;
+  retryAfter?: number;
+}
+
+/** tools/call 服务（messages 注入）。 */
+export interface ToolsCallService {
+  executeBuiltinCall(
+    ctx: GatewayRequestContext,
+    name: string,
+    args: ToolArguments,
+  ): Promise<ToolsCallResponse>;
+  executeResourceCall(
+    ctx: GatewayRequestContext,
+    name: string,
+    args: ToolArguments,
+  ): Promise<ToolsCallResponse>;
+  executeAggregationCall(
+    ctx: GatewayRequestContext,
+    name: string,
+    args: ToolArguments,
+  ): Promise<ToolsCallResponse>;
+}
+
+/** 超时兜底结果（与上游结果同形，供既有判断读取）。 */
+type TimeoutResult = { ok: false; error_code: string; error: string };
+
+/** 上游调用选项（transport 只用于审计）。 */
+interface UpstreamCallOptions {
+  row: McpServerRow | McpAggregationServerRow | McpAggregationRow;
+  member: McpAggregationServerRow | null;
+  tool: { name?: unknown; originalName?: unknown };
+  finalName: string;
+  args: ToolArguments;
+  transport: unknown;
+}
+
+/** 上游调用守卫选项。 */
+interface UpstreamGuardOptions {
+  member: McpAggregationServerRow | null;
+  tool: { name?: unknown; originalName?: unknown };
+  finalName: string;
+  args: ToolArguments;
+}
+
+function resolveCallTimeout(admin: AdminService, args: ToolArguments) {
   const requested = Number(args?.timeout_ms);
   if (!Number.isFinite(requested) || requested <= 0) return 60_000;
   return Math.min(300_000, Math.max(1_000, Math.round(requested)));
 }
 
-function withTimeout(promise, timeoutMs) {
-  let timer;
-  const timeout = new Promise((resolve) => {
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | TimeoutResult> {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<TimeoutResult>((resolve) => {
     timer = setTimeout(
       () =>
         resolve({
@@ -38,7 +115,11 @@ function withTimeout(promise, timeoutMs) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
-function guardBuiltinCall(ctx, name, args) {
+function guardBuiltinCall(
+  ctx: ToolsCallContext,
+  name: string,
+  args: ToolArguments,
+): ToolsCallResponse & { tool?: McpToolLike } {
   const toolState = ctx.admin.builtin.getBuiltinToolState(name, {
     profile: ctx.token.profile,
     toolScope: parseToolScope(ctx.token),
@@ -92,12 +173,16 @@ function guardBuiltinCall(ctx, name, args) {
   return { tool };
 }
 
-async function executeBuiltinCall(ctx, name, args) {
+async function executeBuiltinCall(
+  ctx: ToolsCallContext,
+  name: string,
+  args: ToolArguments,
+): Promise<ToolsCallResponse> {
   const guarded = guardBuiltinCall(ctx, name, args);
   if (guarded.error) return guarded;
   const { tool } = guarded;
   const started = Number(ctx.clock());
-  let result;
+  let result: ToolResultLike;
   try {
     result = await withTimeout(
       ctx.aiTools.executeAiTool(
@@ -144,7 +229,10 @@ async function executeBuiltinCall(ctx, name, args) {
   };
 }
 
-function guardUpstreamCall(ctx, { member, tool, finalName, args }) {
+function guardUpstreamCall(
+  ctx: ToolsCallContext,
+  { member, tool, finalName, args }: UpstreamGuardOptions,
+): ToolsCallResponse | null {
   const scope = parseToolScope(ctx.token);
   if (!toolScopeAllows(scope, finalName)) {
     ctx.audit.denied(ctx, {
@@ -181,7 +269,9 @@ function guardUpstreamCall(ctx, { member, tool, finalName, args }) {
   return null;
 }
 
-async function callUpstreamAndAudit(ctx, { row, member, tool, finalName, args, transport }) {
+// 参数类型化后保持单行签名以维持函数 ≤60 行；格式指令不改变运行期与类型语义。
+// prettier-ignore
+async function callUpstreamAndAudit(ctx: ToolsCallContext, { row, member, tool, finalName, args, transport }: UpstreamCallOptions): Promise<ToolsCallResponse> {
   const denied = guardUpstreamCall(ctx, { member, tool, finalName, args });
   if (denied) return denied;
   const started = Number(ctx.clock());
@@ -192,7 +282,7 @@ async function callUpstreamAndAudit(ctx, { row, member, tool, finalName, args, t
       args,
       { timeoutMs: Number(ctx.timeoutSeconds || 60) * 1000 },
     );
-    const structured =
+    const structured: object =
       result && typeof result === 'object'
         ? result
         : { content: [{ type: 'text', text: JSON.stringify(result ?? null) }] };
@@ -240,7 +330,7 @@ async function callUpstreamAndAudit(ctx, { row, member, tool, finalName, args, t
   }
 }
 
-async function findResourceTool(ctx, name) {
+async function findResourceTool(ctx: ToolsCallContext, name: string): Promise<McpToolEntry | null> {
   let cache = ctx.admin.cache.getToolCache('resource', ctx.endpoint.id);
   let tool = (cache?.tools || []).find((item) => item.name === name);
   if (!tool && ctx.admin.cache.isToolCacheStale(cache)) {
@@ -252,7 +342,11 @@ async function findResourceTool(ctx, name) {
   return tool || null;
 }
 
-async function executeResourceCall(ctx, name, args) {
+async function executeResourceCall(
+  ctx: ToolsCallContext,
+  name: string,
+  args: ToolArguments,
+): Promise<ToolsCallResponse> {
   const tool = await findResourceTool(ctx, name);
   if (!tool) {
     ctx.audit.denied(ctx, {
@@ -263,10 +357,10 @@ async function executeResourceCall(ctx, name, args) {
     });
     return { error: rpcError(-32602, 'Tool not found', 'tool_not_found') };
   }
-  const prefs = new Map(
+  const prefs: Map<string, boolean> = new Map(
     ctx.admin.repo
       .listResourceToolPrefs(ctx.endpoint.id)
-      .map((row) => [row.tool_name, Boolean(row.enabled)]),
+      .map((row): [string, boolean] => [row.tool_name, Boolean(row.enabled)]),
   );
   if (!(prefs.get(tool.name) === true)) {
     ctx.audit.denied(ctx, {
@@ -289,7 +383,11 @@ async function executeResourceCall(ctx, name, args) {
   });
 }
 
-async function findAggregationTool(ctx, member, toolName) {
+async function findAggregationTool(
+  ctx: ToolsCallContext,
+  member: McpAggregationServerRow,
+  toolName: string,
+): Promise<McpToolEntry | null> {
   let cache = ctx.admin.cache.getToolCache('aggregation_server', member.id);
   let tool = (cache?.tools || []).find((item) => item.name === toolName);
   if (!tool && ctx.admin.cache.isToolCacheStale(cache)) {
@@ -301,7 +399,11 @@ async function findAggregationTool(ctx, member, toolName) {
   return tool || null;
 }
 
-async function executeAggregationCall(ctx, name, args) {
+async function executeAggregationCall(
+  ctx: ToolsCallContext,
+  name: string,
+  args: ToolArguments,
+): Promise<ToolsCallResponse> {
   const index = name.indexOf('__');
   if (index <= 0) {
     ctx.audit.denied(ctx, { tool: name, reason: 'unknown_tool', ...describeArgsForAudit(args) });
@@ -365,15 +467,36 @@ export function createToolsCall({
   fetchImpl = outboundFetch,
   toolAssertSafeUrl = null,
   clock = Date.now,
+}: {
+  admin?: AdminService;
+  audit?: GatewayAuditService;
+  state?: GatewayState;
+  aiTools?: AiToolsPort;
+  toolData?: unknown;
+  fetchImpl?: unknown;
+  toolAssertSafeUrl?: unknown;
+  clock?: () => number;
 } = {}) {
   if (!admin || !state) throw new Error('createToolsCall 需要 admin/state');
-  const ctx = { admin, audit, state, aiTools, toolData, fetchImpl, toolAssertSafeUrl, clock };
+  const ctx: ToolsCallDeps = {
+    admin,
+    audit,
+    state,
+    aiTools,
+    toolData,
+    fetchImpl,
+    toolAssertSafeUrl,
+    clock,
+  };
   return {
-    executeBuiltinCall: (requestCtx, name, args) =>
+    executeBuiltinCall: (requestCtx: GatewayRequestContext, name: string, args: ToolArguments) =>
       executeBuiltinCall({ ...ctx, ...requestCtx }, name, args),
-    executeResourceCall: (requestCtx, name, args) =>
+    executeResourceCall: (requestCtx: GatewayRequestContext, name: string, args: ToolArguments) =>
       executeResourceCall({ ...ctx, ...requestCtx }, name, args),
-    executeAggregationCall: (requestCtx, name, args) =>
-      executeAggregationCall({ ...ctx, ...requestCtx }, name, args),
+    executeAggregationCall: (
+      requestCtx: GatewayRequestContext,
+      name: string,
+      args: ToolArguments,
+    ) => executeAggregationCall({ ...ctx, ...requestCtx }, name, args),
   };
 }

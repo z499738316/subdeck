@@ -9,8 +9,38 @@ import {
   MCP_SERVER_VERSION,
 } from '../constants.js';
 import { pageTools, parseToolScope, toolScopeAllows } from './rpc.js';
+import type { AdminService } from '../admin-service.js';
+import type { McpToolEntry } from '../cache.js';
+import type { GatewayRequestContext } from './handler.js';
+import type { McpEndpoint } from './paths.js';
+import type { RpcErrorPayload } from './rpc.js';
 
-function initializeResult(endpoint) {
+/** 上游工具描述（tools/list 输出；name 为最终暴露名）。 */
+export interface McpToolDescriptor {
+  name: string;
+  title: unknown;
+  description: unknown;
+  inputSchema: unknown;
+  annotations: unknown;
+}
+
+/** 分页结果：`{ error }` 或 `{ result: { tools, nextCursor? } }`。 */
+export interface PaginateResult {
+  error?: RpcErrorPayload;
+  result?: { tools: unknown[]; nextCursor?: string };
+}
+
+/** tools/list 服务（messages 注入）。 */
+export interface ToolsListService {
+  initializeResult(endpoint: McpEndpoint): unknown;
+  resourceToolPrefs(serverId: unknown): Map<string, boolean>;
+  listBuiltinTools(ctx: GatewayRequestContext): Promise<PaginateResult>;
+  listResourceTools(ctx: GatewayRequestContext): Promise<PaginateResult>;
+  listAggregationTools(ctx: GatewayRequestContext): Promise<PaginateResult>;
+  paginate(tools: unknown[], cursor: unknown): PaginateResult;
+}
+
+function initializeResult(endpoint: McpEndpoint) {
   const name = endpoint.builtin
     ? 'subdeck'
     : endpoint.type === 'aggregation'
@@ -23,15 +53,15 @@ function initializeResult(endpoint) {
   };
 }
 
-function resourceToolPrefs(admin, serverId) {
-  const map = new Map();
+function resourceToolPrefs(admin: AdminService, serverId: unknown) {
+  const map = new Map<string, boolean>();
   for (const row of admin.repo.listResourceToolPrefs(serverId)) {
     map.set(row.tool_name, Boolean(row.enabled));
   }
   return map;
 }
 
-function upstreamToolDescriptor(tool) {
+function upstreamToolDescriptor(tool: McpToolEntry): McpToolDescriptor {
   return {
     name: tool.name,
     title: tool.title || tool.name,
@@ -44,7 +74,7 @@ function upstreamToolDescriptor(tool) {
   };
 }
 
-function paginate(tools, cursor) {
+function paginate(tools: unknown[], cursor: unknown): PaginateResult {
   const result = pageTools(tools, cursor);
   if (result.error) return { error: result.error };
   return {
@@ -54,7 +84,7 @@ function paginate(tools, cursor) {
   };
 }
 
-async function listBuiltinTools(admin, ctx) {
+async function listBuiltinTools(admin: AdminService, ctx: GatewayRequestContext) {
   const scope = parseToolScope(ctx.token);
   const tools = admin.builtin
     .getEffectiveTools({ profile: ctx.token.profile, toolScope: scope })
@@ -62,13 +92,13 @@ async function listBuiltinTools(admin, ctx) {
   return paginate(tools, ctx.params?.cursor);
 }
 
-async function listResourceTools(admin, ctx) {
+async function listResourceTools(admin: AdminService, ctx: GatewayRequestContext) {
   const cache = await admin.cache.ensureResourceTools(ctx.endpoint.id, {
     force: Boolean(ctx.forceRefresh),
   });
   const prefs = resourceToolPrefs(admin, ctx.endpoint.id);
   const scope = parseToolScope(ctx.token);
-  const tools = [];
+  const tools: McpToolDescriptor[] = [];
   for (const tool of cache?.tools || []) {
     if (!(prefs.get(tool.name) === true)) continue;
     if (!toolScopeAllows(scope, tool.name)) continue;
@@ -78,11 +108,15 @@ async function listResourceTools(admin, ctx) {
 }
 
 /** 有界并发 map：保持结果顺序，任意成员失败会拒绝整体（调用方按原语义处理）。 */
-export async function mapWithConcurrency(items, limit, worker) {
+export async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: unknown,
+  worker: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
   const list = Array.isArray(items) ? items : [];
   if (!list.length) return [];
   const size = Math.max(1, Math.min(Number(limit) || 1, list.length));
-  const results = new Array(list.length);
+  const results: R[] = new Array(list.length);
   let next = 0;
   async function run() {
     while (next < list.length) {
@@ -95,16 +129,16 @@ export async function mapWithConcurrency(items, limit, worker) {
   return results;
 }
 
-async function listAggregationTools(admin, ctx) {
+async function listAggregationTools(admin: AdminService, ctx: GatewayRequestContext) {
   const aggregationId = ctx.endpoint.id;
   const members = admin.repo
     .listMemberRows(aggregationId)
     .filter((member) => Number(member.enabled) === 1)
     .sort((left, right) => String(left.slug).localeCompare(String(right.slug)));
-  const prefs = new Map(
+  const prefs: Map<string, boolean> = new Map(
     admin.repo
       .listAggregationToolPrefs(aggregationId)
-      .map((row) => [`${row.server_id}:${row.tool_name}`, Boolean(row.enabled)]),
+      .map((row): [string, boolean] => [`${row.server_id}:${row.tool_name}`, Boolean(row.enabled)]),
   );
   const scope = parseToolScope(ctx.token);
   const groups = await mapWithConcurrency(
@@ -114,7 +148,7 @@ async function listAggregationTools(admin, ctx) {
       const cache = await admin.cache.ensureMemberTools(aggregationId, member.id, {
         force: Boolean(ctx.forceRefresh),
       });
-      const descriptors = [];
+      const descriptors: McpToolDescriptor[] = [];
       for (const tool of cache?.tools || []) {
         const key = `${member.id}:${tool.name}`;
         if (!(prefs.get(key) === true)) continue;
@@ -133,14 +167,14 @@ async function listAggregationTools(admin, ctx) {
   return paginate(tools, ctx.params?.cursor);
 }
 
-export function createToolsList({ admin } = {}) {
+export function createToolsList({ admin }: { admin?: AdminService } = {}) {
   if (!admin) throw new Error('createToolsList 需要 admin');
   return {
     initializeResult,
-    resourceToolPrefs: (serverId) => resourceToolPrefs(admin, serverId),
-    listBuiltinTools: (ctx) => listBuiltinTools(admin, ctx),
-    listResourceTools: (ctx) => listResourceTools(admin, ctx),
-    listAggregationTools: (ctx) => listAggregationTools(admin, ctx),
+    resourceToolPrefs: (serverId: unknown) => resourceToolPrefs(admin, serverId),
+    listBuiltinTools: (ctx: GatewayRequestContext) => listBuiltinTools(admin, ctx),
+    listResourceTools: (ctx: GatewayRequestContext) => listResourceTools(admin, ctx),
+    listAggregationTools: (ctx: GatewayRequestContext) => listAggregationTools(admin, ctx),
     paginate,
   };
 }

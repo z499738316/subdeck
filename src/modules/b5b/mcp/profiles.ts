@@ -25,7 +25,8 @@ export interface McpToolLike {
   risk: 'read' | 'network' | 'write';
   mcpExposed?: unknown;
   defaultEnabled?: unknown;
-  inputSchema?: { [key: string]: unknown };
+  // 批次 6c 类型层适配：网关参数校验只读取 properties/required（对象形状由既有守卫处理）。
+  inputSchema?: { properties?: object; required?: unknown };
   scopes?: unknown;
   [key: string]: unknown;
 }

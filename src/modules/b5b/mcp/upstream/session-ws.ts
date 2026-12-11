@@ -1,8 +1,35 @@
 import { assertSafeTarget, sanitizeMessage, UpstreamError } from './upstream-http.js';
+import type { SessionRequestOptions, UpstreamDeps } from './upstream-http.js';
 import { jsonRpcRequest, parseJsonMessage } from './messages.js';
+import type { RpcMessage } from './messages.js';
+import type { McpConfig } from '../config.js';
+
+/** WebSocket 实例 seam（只声明会话用到的成员）。 */
+export interface WsSocket {
+  readyState: number;
+  addEventListener(event: string, listener: (event: { data?: unknown }) => void): void;
+  send(data: string): void;
+  close(): void;
+}
+
+/** 在途 WS 请求等待者（按 JSON-RPC id 派发）。 */
+export interface WsPendingWaiter {
+  resolve: (message: RpcMessage) => void;
+  reject: (error: unknown) => void;
+}
 
 export class WsSession {
-  constructor(deps, target, config, timeoutMs) {
+  declare deps: UpstreamDeps;
+  declare target: string;
+  declare config: McpConfig;
+  declare timeoutMs: number;
+  declare socket: WsSocket | null;
+  declare nextId: number;
+  declare pending: Map<unknown, WsPendingWaiter>;
+  declare initialized: boolean;
+  declare closedError: UpstreamError | null;
+
+  constructor(deps: UpstreamDeps, target: string, config: McpConfig, timeoutMs: number) {
     this.deps = deps;
     this.target = target;
     this.config = config;
@@ -48,7 +75,7 @@ export class WsSession {
     this.socket.addEventListener('error', () => {
       this.fail(new UpstreamError('upstream_unavailable', '上游 WebSocket 连接失败'));
     });
-    await new Promise((resolve, reject) => {
+    await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(
         () => reject(new UpstreamError('upstream_timeout', '上游 WebSocket 连接超时')),
         timeoutMs,
@@ -68,19 +95,23 @@ export class WsSession {
     });
   }
 
-  fail(err) {
+  fail(err: UpstreamError) {
     if (!this.closedError) this.closedError = err;
     for (const waiter of this.pending.values()) waiter.reject(err);
     this.pending.clear();
   }
 
-  async request(method, params, { timeoutMs = this.timeoutMs } = {}) {
+  async request(
+    method: string,
+    params: unknown,
+    { timeoutMs = this.timeoutMs }: SessionRequestOptions = {},
+  ): Promise<RpcMessage> {
     if (!this.socket || this.socket.readyState !== 1)
       await this.connect(Math.min(timeoutMs, this.deps.MCP_INIT_TIMEOUT_MS));
     if (this.closedError) throw this.closedError;
     const id = this.nextId++;
     const message = jsonRpcRequest(id, method, params);
-    const response = new Promise((resolve, reject) => {
+    const response = new Promise<RpcMessage>((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
       const timer = setTimeout(() => {
         this.pending.delete(id);

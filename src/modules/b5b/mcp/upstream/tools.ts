@@ -4,6 +4,7 @@ import {
   toUpstreamError,
   UpstreamError,
 } from './upstream-http.js';
+import type { SessionRequestOptions, UpstreamDeps } from './upstream-http.js';
 import { HttpSession } from './session-http.js';
 import { SseSession } from './session-sse.js';
 import {
@@ -14,11 +15,79 @@ import {
   stdioUpstreamKey,
   withStdioLock,
 } from './session-stdio.js';
+import type { StdioState } from './session-stdio.js';
 import { WsSession } from './session-ws.js';
+import type { RpcMessage } from './messages.js';
+import type { McpConfig, McpUpstreamRow } from '../config.js';
 
 const MAX_TOOLS_PAGES = 100;
 
-async function openSession(deps, state, row, { timeoutMs = deps.MCP_INIT_TIMEOUT_MS } = {}) {
+/** 上游工具条目（被动输入；字段由既有归一化读取）。 */
+export interface UpstreamToolItem {
+  name?: unknown;
+  title?: unknown;
+  description?: unknown;
+  inputSchema?: unknown;
+  annotations?: { title?: unknown; [key: string]: unknown } | null;
+  [key: string]: unknown;
+}
+
+/** 归一化后的上游工具描述（name 已清洗）。 */
+export interface NormalizedUpstreamTool {
+  name: string;
+  originalName: string;
+  title: string;
+  description: string;
+  inputSchema: unknown;
+  annotations: unknown;
+}
+
+/** 名称清洗冲突记录（保留首名，不静默丢）。 */
+export interface UpstreamToolConflict {
+  name: string;
+  originalName: string;
+  keptOriginalName: string;
+}
+
+/** 工具发现结果（分页上限 100 页/1000 工具）。 */
+export interface CollectedTools {
+  tools: NormalizedUpstreamTool[];
+  conflicts: UpstreamToolConflict[];
+  truncated: boolean;
+}
+
+/** 四传输会话的共同 seam（request/initialize 由各传输实现）。 */
+export interface SessionLike {
+  deps: UpstreamDeps;
+  config: McpConfig;
+  timeoutMs: number;
+  initialized: boolean;
+  request(method: string, params: unknown, options?: SessionRequestOptions): Promise<RpcMessage>;
+  initialize(timeoutMs?: number): Promise<unknown>;
+  kill?: () => void;
+  close?: () => void;
+  shutdown?: () => Promise<unknown>;
+}
+
+/** 工具服务（api 注入）。 */
+export interface ToolsService {
+  openSession(row: McpUpstreamRow, options?: { timeoutMs?: number }): Promise<SessionLike>;
+  closeSession(session: SessionLike | null): void;
+  closeSessionAsync(session: SessionLike | null): Promise<void>;
+  collectTools(session: SessionLike, timeoutMs: number): Promise<CollectedTools>;
+  withStdioSerialization<T>(row: McpUpstreamRow | null, task: () => Promise<T>): Promise<T>;
+  normalizeUpstreamTools(list: unknown): {
+    tools: NormalizedUpstreamTool[];
+    conflicts: UpstreamToolConflict[];
+  };
+}
+
+async function openSession(
+  deps: UpstreamDeps,
+  state: StdioState,
+  row: McpUpstreamRow,
+  { timeoutMs = deps.MCP_INIT_TIMEOUT_MS }: { timeoutMs?: number } = {},
+): Promise<SessionLike> {
   const config = row.config;
   if (row.transport === 'stdio') {
     const key = stdioUpstreamKey(config);
@@ -62,7 +131,7 @@ async function openSession(deps, state, row, { timeoutMs = deps.MCP_INIT_TIMEOUT
   throw new UpstreamError('upstream_unavailable', '不支持的上游传输方式');
 }
 
-function closeSession(session) {
+function closeSession(session: SessionLike | null) {
   try {
     if (typeof session?.kill === 'function') session.kill();
     else session?.close?.();
@@ -71,7 +140,7 @@ function closeSession(session) {
   }
 }
 
-async function closeSessionAsync(session) {
+async function closeSessionAsync(session: SessionLike | null) {
   try {
     if (session && typeof session.shutdown === 'function') await session.shutdown();
     else closeSession(session);
@@ -80,14 +149,14 @@ async function closeSessionAsync(session) {
   }
 }
 
-function sanitizeToolName(name) {
+function sanitizeToolName(name: unknown) {
   return String(name || '')
     .replace(/[^A-Za-z0-9_-]/g, '_')
     .slice(0, 128);
 }
 
-export function normalizeUpstreamTools(list) {
-  const candidates = [];
+export function normalizeUpstreamTools(list: unknown) {
+  const candidates: Array<{ item: UpstreamToolItem; originalName: string }> = [];
   for (const item of Array.isArray(list) ? list : []) {
     if (!item || typeof item !== 'object') continue;
     const originalName = String(item.name || '');
@@ -97,9 +166,9 @@ export function normalizeUpstreamTools(list) {
   candidates.sort((left, right) =>
     left.originalName < right.originalName ? -1 : left.originalName > right.originalName ? 1 : 0,
   );
-  const tools = [];
-  const conflicts = [];
-  const keptOriginalBySanitized = new Map();
+  const tools: NormalizedUpstreamTool[] = [];
+  const conflicts: UpstreamToolConflict[] = [];
+  const keptOriginalBySanitized = new Map<string, string>();
   for (const { item, originalName } of candidates) {
     const name = sanitizeToolName(originalName);
     if (!name) continue;
@@ -124,7 +193,7 @@ export function normalizeUpstreamTools(list) {
   return { tools, conflicts };
 }
 
-async function requestToolsPage(session, cursor, timeoutMs) {
+async function requestToolsPage(session: SessionLike, cursor: unknown, timeoutMs: number) {
   const response = await session.request('tools/list', cursor ? { cursor } : {}, {
     timeoutMs,
     retry: true,
@@ -139,7 +208,7 @@ async function requestToolsPage(session, cursor, timeoutMs) {
 }
 
 /** 原始条目在 push 前按上限累计；返回是否因达到上限丢弃了本页剩余条目。 */
-function appendToolsCapped(raw, items, max) {
+function appendToolsCapped(raw: unknown[], items: unknown[], max: number) {
   for (const item of items) {
     if (raw.length >= max) return true;
     raw.push(item);
@@ -147,7 +216,7 @@ function appendToolsCapped(raw, items, max) {
   return false;
 }
 
-function cappedToolResult(deps, raw, truncated) {
+function cappedToolResult(deps: UpstreamDeps, raw: unknown[], truncated: unknown) {
   const result = normalizeUpstreamTools(raw);
   const max = deps.MCP_UPSTREAM_MAX_TOOLS;
   return {
@@ -157,10 +226,14 @@ function cappedToolResult(deps, raw, truncated) {
   };
 }
 
-async function collectTools(deps, session, timeoutMs) {
+async function collectTools(
+  deps: UpstreamDeps,
+  session: SessionLike,
+  timeoutMs: number,
+): Promise<CollectedTools> {
   const max = deps.MCP_UPSTREAM_MAX_TOOLS;
-  const raw = [];
-  let cursor;
+  const raw: unknown[] = [];
+  let cursor: unknown;
   for (let page = 0; page < MAX_TOOLS_PAGES; page += 1) {
     const response = await requestToolsPage(session, cursor, timeoutMs);
     const items = Array.isArray(response?.result?.tools) ? response.result.tools : [];
@@ -175,19 +248,26 @@ async function collectTools(deps, session, timeoutMs) {
   return cappedToolResult(deps, raw, Boolean(cursor));
 }
 
-function withStdioSerialization(state, row, task) {
+function withStdioSerialization<T>(
+  state: StdioState,
+  row: McpUpstreamRow | null,
+  task: () => Promise<T>,
+): Promise<T> {
   if (row?.transport !== 'stdio') return task();
   const key = stdioUpstreamKey(row?.config || {});
   return withStdioLock(state, key, task);
 }
 
-export function createTools(deps, state) {
+export function createTools(deps: UpstreamDeps, state: StdioState) {
   return {
-    openSession: (row, options) => openSession(deps, state, row, options),
+    openSession: (row: McpUpstreamRow, options?: { timeoutMs?: number }) =>
+      openSession(deps, state, row, options),
     closeSession,
     closeSessionAsync,
-    collectTools: (session, timeoutMs) => collectTools(deps, session, timeoutMs),
-    withStdioSerialization: (row, task) => withStdioSerialization(state, row, task),
+    collectTools: (session: SessionLike, timeoutMs: number) =>
+      collectTools(deps, session, timeoutMs),
+    withStdioSerialization: <T>(row: McpUpstreamRow | null, task: () => Promise<T>) =>
+      withStdioSerialization(state, row, task),
     normalizeUpstreamTools,
   };
 }

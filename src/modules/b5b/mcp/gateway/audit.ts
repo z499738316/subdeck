@@ -5,8 +5,49 @@
  * 服务工厂只绑定 auditWriter，记录构造在模块顶层复用。
  */
 import { auditName, clampText, sanitizeToolName, sanitizeUpstreamMessage } from '../text.js';
+import type { McpEndpoint } from './paths.js';
 
-export function describeArgsForAudit(args) {
+/** 审计请求上下文（Token 只读视图，绝不导出明文）。 */
+export interface AuditContext {
+  endpoint?: McpEndpoint | null;
+  token?: { id?: unknown; name?: unknown; token_prefix?: unknown } | null;
+  ip?: unknown;
+  userAgent?: unknown;
+  requestId?: unknown;
+}
+
+/** 审计 detail（只允许白名单键名，不记录参数值）。 */
+export interface AuditDetail {
+  keys?: string[];
+  error?: unknown;
+  mcp?: unknown;
+  memberSlug?: unknown;
+  tool?: unknown;
+  upstreamTool?: unknown;
+  reason?: unknown;
+  method?: unknown;
+  scope?: unknown;
+  retryAfter?: unknown;
+  transport?: unknown;
+  status?: unknown;
+  errorCode?: unknown;
+  durationMs?: unknown;
+  truncated?: unknown;
+}
+
+/** 注入的审计写入端口（组合根 auditWriter）。 */
+export interface AuditWriter {
+  write(record: unknown): void;
+}
+
+/** 网关审计服务（call/denied/rateLimited）。 */
+export interface GatewayAuditService {
+  call(ctx: AuditContext, detail?: AuditDetail): void;
+  denied(ctx: AuditContext, detail?: AuditDetail): void;
+  rateLimited(ctx: AuditContext, detail?: AuditDetail): void;
+}
+
+export function describeArgsForAudit(args: { [key: string]: unknown } | null) {
   const value = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
   return {
     keys: Object.keys(value)
@@ -15,7 +56,7 @@ export function describeArgsForAudit(args) {
   };
 }
 
-function baseDetail(ctx, extra = {}) {
+function baseDetail(ctx: AuditContext, extra: { [key: string]: unknown } = {}) {
   return {
     endpointType: ctx.endpoint?.type || '',
     endpointId: ctx.endpoint?.id ?? 0,
@@ -27,7 +68,7 @@ function baseDetail(ctx, extra = {}) {
   };
 }
 
-function writeAudit(auditWriter, record) {
+function writeAudit(auditWriter: AuditWriter | null, record: unknown) {
   if (!auditWriter || typeof auditWriter.write !== 'function') return;
   try {
     auditWriter.write(record);
@@ -36,7 +77,7 @@ function writeAudit(auditWriter, record) {
   }
 }
 
-function callRecord(ctx, detail = {}) {
+function callRecord(ctx: AuditContext, detail: AuditDetail = {}) {
   return {
     action: 'mcp.call',
     targetType: 'mcp',
@@ -57,7 +98,7 @@ function callRecord(ctx, detail = {}) {
   };
 }
 
-function deniedRecord(ctx, detail = {}) {
+function deniedRecord(ctx: AuditContext, detail: AuditDetail = {}) {
   return {
     action: 'mcp.denied',
     targetType: 'mcp',
@@ -79,7 +120,7 @@ function deniedRecord(ctx, detail = {}) {
   };
 }
 
-function rateLimitedRecord(ctx, detail = {}) {
+function rateLimitedRecord(ctx: AuditContext, detail: AuditDetail = {}) {
   return {
     action: 'mcp.rate_limited',
     targetType: 'mcp',
@@ -101,10 +142,15 @@ function rateLimitedRecord(ctx, detail = {}) {
   };
 }
 
-export function createGatewayAudit({ auditWriter = null } = {}) {
+export function createGatewayAudit({
+  auditWriter = null,
+}: { auditWriter?: AuditWriter | null } = {}) {
   return {
-    call: (ctx, detail = {}) => writeAudit(auditWriter, callRecord(ctx, detail)),
-    denied: (ctx, detail = {}) => writeAudit(auditWriter, deniedRecord(ctx, detail)),
-    rateLimited: (ctx, detail = {}) => writeAudit(auditWriter, rateLimitedRecord(ctx, detail)),
+    call: (ctx: AuditContext, detail: AuditDetail = {}) =>
+      writeAudit(auditWriter, callRecord(ctx, detail)),
+    denied: (ctx: AuditContext, detail: AuditDetail = {}) =>
+      writeAudit(auditWriter, deniedRecord(ctx, detail)),
+    rateLimited: (ctx: AuditContext, detail: AuditDetail = {}) =>
+      writeAudit(auditWriter, rateLimitedRecord(ctx, detail)),
   };
 }

@@ -7,20 +7,30 @@ import {
   UpstreamError,
   withTimeout,
 } from './upstream-http.js';
+import type { UpstreamStreamReader } from './upstream-http.js';
 import { parseJsonMessage, parseSseBlock, requestHeaders } from './messages.js';
+import type { SseEvent } from './messages.js';
+import type { SseSession } from './session-sse.js';
 
 /** 未闭合 SSE 缓冲在单事件上限之外允许的余量（容纳 data:/event:/id: 前缀与换行）。 */
 const SSE_BUFFER_SLACK = 64 * 1024;
 
-function createEndpointLatch(generation, controller) {
+/** endpoint latch 上下文（generation 用于关闭竞态判定）。 */
+interface EndpointLatchContext {
+  generation: number;
+  settleEndpoint: (err?: unknown) => void;
+  controller: AbortController;
+}
+
+function createEndpointLatch(generation: number, controller: AbortController) {
   let settled = false;
-  let resolveEndpoint;
-  let rejectEndpoint;
-  const endpointReady = new Promise((resolve, reject) => {
+  let resolveEndpoint: () => void;
+  let rejectEndpoint: (err: unknown) => void;
+  const endpointReady = new Promise<void>((resolve, reject) => {
     resolveEndpoint = resolve;
     rejectEndpoint = reject;
   });
-  const settleEndpoint = (err) => {
+  const settleEndpoint = (err?: unknown) => {
     if (settled) return;
     settled = true;
     if (err) rejectEndpoint(err);
@@ -30,7 +40,7 @@ function createEndpointLatch(generation, controller) {
   return { ctx: { generation, settleEndpoint, controller }, endpointReady, endpointAborted };
 }
 
-function dispatchResponseMessage(session, parsed) {
+function dispatchResponseMessage(session: SseSession, parsed: SseEvent) {
   const message = parseJsonMessage(parsed.data);
   if (!message) return;
   const waiter = session.pending.get(message.id);
@@ -41,7 +51,7 @@ function dispatchResponseMessage(session, parsed) {
   }
 }
 
-function failStream(session, ctx, error) {
+function failStream(session: SseSession, ctx: EndpointLatchContext, error: UpstreamError) {
   session.postUrl = '';
   session.streamFatal = { generation: ctx.generation, error };
   ctx.settleEndpoint(error);
@@ -54,7 +64,7 @@ function failStream(session, ctx, error) {
 }
 
 /** 拼接 \n\n 前的未闭合缓冲上限：超限按上游响应过大失败并中止事件流。 */
-function enforceSseBufferLimit(session, ctx, buffer) {
+function enforceSseBufferLimit(session: SseSession, ctx: EndpointLatchContext, buffer: string) {
   const limit = session.deps.MCP_UPSTREAM_SSE_EVENT_LIMIT + SSE_BUFFER_SLACK;
   if (buffer.length <= limit) return null;
   return failStream(
@@ -64,8 +74,12 @@ function enforceSseBufferLimit(session, ctx, buffer) {
   );
 }
 
-async function handleEndpointEvent(session, parsed, ctx) {
-  let endpointError = null;
+async function handleEndpointEvent(
+  session: SseSession,
+  parsed: SseEvent,
+  ctx: EndpointLatchContext,
+) {
+  let endpointError: UpstreamError | null = null;
   let nextUrl = '';
   try {
     nextUrl = new URL(parsed.data, session.target).toString();
@@ -87,7 +101,7 @@ async function handleEndpointEvent(session, parsed, ctx) {
   return null;
 }
 
-function handleOversizeEvent(session, parsed, ctx) {
+function handleOversizeEvent(session: SseSession, parsed: SseEvent, ctx: EndpointLatchContext) {
   if (parsed.data.length <= session.deps.MCP_UPSTREAM_SSE_EVENT_LIMIT) return null;
   session.postUrl = '';
   session.streamFatal = {
@@ -103,7 +117,7 @@ function handleOversizeEvent(session, parsed, ctx) {
   return { stop: true };
 }
 
-async function handleSseBlock(session, block, ctx) {
+async function handleSseBlock(session: SseSession, block: string, ctx: EndpointLatchContext) {
   const parsed = parseSseBlock(block);
   if (parsed.id) session.lastEventId = parsed.id;
   if (!parsed.data) return;
@@ -117,7 +131,11 @@ async function handleSseBlock(session, block, ctx) {
   dispatchResponseMessage(session, parsed);
 }
 
-function pumpSseStream(session, reader, ctx) {
+function pumpSseStream(
+  session: SseSession,
+  reader: UpstreamStreamReader,
+  ctx: EndpointLatchContext,
+): Promise<void> {
   return (async () => {
     const decoder = new TextDecoder();
     let buffer = '';
@@ -156,7 +174,7 @@ function pumpSseStream(session, reader, ctx) {
   })();
 }
 
-export async function openSseStream(session, timeoutMs, reconnecting) {
+export async function openSseStream(session: SseSession, timeoutMs: number, reconnecting: unknown) {
   if (session.closed) throw new UpstreamError('upstream_unavailable', '上游连接已关闭');
   const fetchImpl = session.deps.fetchImpl;
   if (typeof fetchImpl !== 'function') {

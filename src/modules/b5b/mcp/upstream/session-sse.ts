@@ -9,6 +9,7 @@ import {
   UpstreamError,
   withTimeout,
 } from './upstream-http.js';
+import type { SessionRequestOptions, UpstreamDeps } from './upstream-http.js';
 import {
   isResponseFor,
   jsonRpcRequest,
@@ -16,10 +17,37 @@ import {
   readBodyLimited,
   requestHeaders,
 } from './messages.js';
+import type { RpcMessage } from './messages.js';
 import { openSseStream } from './session-sse-stream.js';
+import type { McpConfig } from '../config.js';
+
+/** 在途请求等待者（事件流按 message.id 派发）。 */
+export interface PendingWaiter {
+  resolve: (message: RpcMessage) => void;
+  reject: (error: unknown) => void;
+}
 
 export class SseSession {
-  constructor(deps, target, config, timeoutMs) {
+  declare deps: UpstreamDeps;
+  declare target: string;
+  declare config: McpConfig;
+  declare timeoutMs: number;
+  declare postUrl: string;
+  declare nextId: number;
+  declare initialized: boolean;
+  declare pending: Map<unknown, PendingWaiter>;
+  declare streamController: AbortController | null;
+  declare streamGeneration: number;
+  declare streamActive: boolean;
+  declare streamFatal: { generation: number; error: UpstreamError } | null;
+  declare lastEventId: string;
+  declare closed: boolean;
+  declare reconnectUsed: number;
+  declare reconnectLoopRunning: boolean;
+  declare reconnectCompletion: Promise<void> | null;
+  declare pump?: Promise<void>;
+
+  constructor(deps: UpstreamDeps, target: string, config: McpConfig, timeoutMs: number) {
     this.deps = deps;
     this.target = target;
     this.config = config;
@@ -39,7 +67,7 @@ export class SseSession {
     this.reconnectCompletion = null;
   }
 
-  rejectPending(error) {
+  rejectPending(error: UpstreamError) {
     for (const waiter of this.pending.values()) waiter.reject(error);
     this.pending.clear();
   }
@@ -51,7 +79,7 @@ export class SseSession {
   }
 
   /** 事件流结束/断开后的统一处理：无 pending 清空 postUrl，有 pending 进入有界重连。 */
-  handleStreamFinished(generation) {
+  handleStreamFinished(generation: number) {
     if (generation !== this.streamGeneration) return;
     if (this.closed) {
       this.rejectPending(new UpstreamError('upstream_unavailable', '上游连接已关闭'));
@@ -73,10 +101,10 @@ export class SseSession {
       return;
     }
     const loop = this.runReconnectLoop();
-    if (loop && typeof loop.catch === 'function') loop.catch(() => null);
+    if (loop && typeof loop.catch === 'function') loop.catch((): null => null);
   }
 
-  runReconnectLoop() {
+  runReconnectLoop(): Promise<void> | null {
     if (this.reconnectLoopRunning || this.closed) return this.reconnectCompletion;
     this.reconnectLoopRunning = true;
     this.reconnectCompletion = (async () => {
@@ -112,7 +140,10 @@ export class SseSession {
     return this.reconnectCompletion;
   }
 
-  async openStream(timeoutMs = this.deps.MCP_INIT_TIMEOUT_MS, { reconnecting = false } = {}) {
+  async openStream(
+    timeoutMs = this.deps.MCP_INIT_TIMEOUT_MS,
+    { reconnecting = false }: { reconnecting?: boolean } = {},
+  ) {
     return openSseStream(this, timeoutMs, reconnecting);
   }
 
@@ -122,7 +153,7 @@ export class SseSession {
     if (this.reconnectLoopRunning && this.reconnectCompletion) {
       // 已有重连在进行：等它结束再决定是否复用新流（等待受调用超时约束）。
       await Promise.race([
-        this.reconnectCompletion.catch(() => null),
+        this.reconnectCompletion.catch((): null => null),
         new Promise((resolve) => {
           const timer = setTimeout(resolve, Math.max(1, timeoutMs));
           if (typeof timer.unref === 'function') timer.unref();
@@ -134,14 +165,18 @@ export class SseSession {
     await this.openStream(timeoutMs, { reconnecting: false });
   }
 
-  async request(method, params, { timeoutMs = this.timeoutMs } = {}) {
+  async request(
+    method: string,
+    params: unknown,
+    { timeoutMs = this.timeoutMs }: SessionRequestOptions = {},
+  ): Promise<RpcMessage> {
     if (this.closed) throw new UpstreamError('upstream_unavailable', '上游连接已关闭');
     if (!this.postUrl || !this.streamActive)
       await this.ensureStream(Math.min(timeoutMs, this.deps.MCP_INIT_TIMEOUT_MS));
     const id = this.nextId++;
     const message = jsonRpcRequest(id, method, params);
     const timer = withTimeout(timeoutMs);
-    const responsePromise = new Promise((resolve, reject) => {
+    const responsePromise = new Promise<RpcMessage>((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
       timer.controller.signal.addEventListener('abort', () => {
         if (!this.pending.has(id)) return;
@@ -150,7 +185,7 @@ export class SseSession {
       });
     });
     // POST 本身失败/超时时不会再 await 这个 Promise，标记已处理避免 unhandled rejection。
-    responsePromise.catch(() => null);
+    responsePromise.catch((): null => null);
     const postUrl = this.postUrl;
     try {
       const { response } = await fetchUpstream(this.deps, postUrl, {
@@ -206,7 +241,7 @@ export class SseSession {
   }
 
   /** endpoint 跨源时首跳剥离凭据/自定义头，后续重定向保持剥离。 */
-  postOptions(postUrl) {
+  postOptions(postUrl: string) {
     const crossOrigin = !isSameOrigin(this.target, postUrl);
     return {
       allowPrivate: this.config.allowPrivate,
@@ -223,7 +258,7 @@ export class SseSession {
     };
   }
 
-  async sendNotification(method, params) {
+  async sendNotification(method: string, params?: unknown) {
     if (!this.postUrl) return;
     const postUrl = this.postUrl;
     const timer = withTimeout(

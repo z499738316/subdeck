@@ -10,6 +10,21 @@ import { createGatewayState } from './state.js';
 import { createToolsCall } from './tools-call.js';
 import { outboundFetch } from '../../../../infra/outbound-http.js';
 import { createToolsList } from './tools-list.js';
+import type { AdminService } from '../admin-service.js';
+import type { AuditWriter } from './audit.js';
+import type { AiToolsPort } from './tools-call.js';
+
+/** createMcpGateway 入参（组合根以 JS 注入；toolData/fetchImpl 为透传端口）。 */
+export interface McpGatewayOptions {
+  admin?: AdminService;
+  aiTools?: AiToolsPort;
+  toolData?: unknown;
+  fetchImpl?: unknown;
+  toolAssertSafeUrl?: unknown;
+  auditWriter?: AuditWriter | null;
+  clock?: () => number;
+  heartbeatMs?: unknown;
+}
 
 export function createMcpGateway({
   admin,
@@ -20,7 +35,7 @@ export function createMcpGateway({
   auditWriter = null,
   clock = Date.now,
   heartbeatMs = undefined,
-} = {}) {
+}: McpGatewayOptions = {}) {
   if (!admin) throw new Error('createMcpGateway 需要 admin');
   const state = createGatewayState();
   const audit = createGatewayAudit({ auditWriter });
@@ -57,12 +72,15 @@ export function createMcpGateway({
     state,
     audit,
     toolsList,
-    closeForToken: (tokenId, reason) => state.closeForToken(tokenId, reason),
-    closeForEndpoint: (endpointType, endpointId, reason) =>
+    closeForToken: (tokenId: number, reason?: string) => state.closeForToken(tokenId, reason),
+    closeForEndpoint: (endpointType: string, endpointId: number, reason?: string) =>
       state.closeForEndpoint(endpointType, endpointId, reason),
-    broadcastToolsChanged: (endpointType, endpointId) =>
+    broadcastToolsChanged: (endpointType: string, endpointId: number) =>
       state.broadcastToolsChanged(endpointType, endpointId),
     broadcastAllToolsChanged: () => state.broadcastAllToolsChanged(),
     streamCount: () => state.streamCount(),
   };
 }
+
+/** 网关实例类型（路由层/组合根以 JS 消费）。 */
+export type McpGateway = ReturnType<typeof createMcpGateway>;

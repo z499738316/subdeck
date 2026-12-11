@@ -117,7 +117,9 @@ export function decodeMcpConfig(crypto: McpCryptoService, cipher: unknown): McpC
 /** 网关/外呼用的上游行：只暴露 transport + 解码后的配置。 */
 export function upstreamRowOf(
   crypto: McpCryptoService,
-  row: { transport: unknown; config_cipher: unknown },
+  // 批次 6c 类型层适配：gateway 端点行是 McpServerRow | McpAggregationRow 联合，
+  // 聚合行（无 transport/config_cipher 列）只参与端点/到期判断；SQL 行形状由 SqlRow 索引承接。
+  row: { transport: unknown; config_cipher: unknown } | { [key: string]: unknown },
 ): McpUpstreamRow {
   return { transport: row.transport, config: decodeMcpConfig(crypto, row.config_cipher) };
 }

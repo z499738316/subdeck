@@ -1,6 +1,35 @@
 import { systemHeaders, UpstreamError } from './upstream-http.js';
+import type { UpstreamDeps, UpstreamResponse } from './upstream-http.js';
+import type { McpConfig } from '../config.js';
 
-export async function readBodyLimited(deps, response, limit = deps.MCP_UPSTREAM_BODY_LIMIT) {
+/** 上游 JSON-RPC 结果载荷（被动输入；字段由既有守卫读取）。 */
+export interface RpcPayload {
+  [key: string]: unknown;
+}
+
+/** 上游 JSON-RPC 消息（请求响应/通知共用）。 */
+export interface RpcMessage {
+  jsonrpc?: unknown;
+  id?: unknown;
+  method?: unknown;
+  params?: unknown;
+  result?: RpcPayload | null;
+  error?: { code?: unknown; message?: unknown } | null;
+  [key: string]: unknown;
+}
+
+/** 单个 SSE 事件块（event/id/data 已按行解析）。 */
+export interface SseEvent {
+  event: string;
+  id: string;
+  data: string;
+}
+
+export async function readBodyLimited(
+  deps: UpstreamDeps,
+  response: UpstreamResponse,
+  limit = deps.MCP_UPSTREAM_BODY_LIMIT,
+) {
   if (!response.body) return '';
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -24,12 +53,12 @@ export async function readBodyLimited(deps, response, limit = deps.MCP_UPSTREAM_
   return text;
 }
 
-export function sseEvents(text) {
-  const events = [];
+export function sseEvents(text: unknown) {
+  const events: Array<{ event: string; data: string }> = [];
   for (const block of String(text || '').split(/\r?\n\r?\n/)) {
     if (!block.trim()) continue;
     let event = 'message';
-    const data = [];
+    const data: string[] = [];
     for (const line of block.split(/\r?\n/)) {
       if (line.startsWith('event:')) event = line.slice(6).trim();
       else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
@@ -39,7 +68,7 @@ export function sseEvents(text) {
   return events;
 }
 
-export function parseJsonMessage(text) {
+export function parseJsonMessage(text: string): RpcMessage | null {
   try {
     return JSON.parse(text);
   } catch {
@@ -48,10 +77,10 @@ export function parseJsonMessage(text) {
 }
 
 /** 解析单个 SSE 事件块（不含结尾空行）。 */
-export function parseSseBlock(block) {
+export function parseSseBlock(block: unknown): SseEvent {
   let event = 'message';
   let id = '';
-  const data = [];
+  const data: string[] = [];
   for (const line of String(block || '').split(/\r?\n/)) {
     if (line.startsWith('event:')) event = line.slice(6).trim();
     else if (line.startsWith('id:')) id = line.slice(3).trim();
@@ -60,17 +89,28 @@ export function parseSseBlock(block) {
   return { event, id, data: data.join('\n') };
 }
 
-export function jsonRpcRequest(id, method, params) {
-  const payload = { jsonrpc: '2.0', id, method };
+export function jsonRpcRequest(id: unknown, method: string, params?: unknown) {
+  const payload: { jsonrpc: string; id: unknown; method: string; params?: unknown } = {
+    jsonrpc: '2.0',
+    id,
+    method,
+  };
   if (params !== undefined) payload.params = params;
   return payload;
 }
 
-export function isResponseFor(message, id) {
+export function isResponseFor(
+  message: { id?: unknown } | null | undefined,
+  id: unknown,
+): message is RpcMessage {
   return message && typeof message === 'object' && !Array.isArray(message) && message.id === id;
 }
 
-export function requestHeaders(deps, config, extra = {}) {
+export function requestHeaders(
+  deps: UpstreamDeps,
+  config: McpConfig,
+  extra: { [key: string]: string } = {},
+): { [key: string]: string } {
   const headers = { ...systemHeaders(deps.MCP_PROTOCOL_VERSION), ...extra };
   for (const item of config.headers || []) headers[item.key] = item.value;
   return headers;

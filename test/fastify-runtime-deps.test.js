@@ -184,7 +184,7 @@ test('src/shared/ai 顶层 6 个 .ts 在运行时扫描集合，且只允许相�
   }
 });
 
-// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b：modules 迁移目录与总数（293）。
+// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c：modules 迁移目录与总数（317）。
 const MIGRATED_MODULE_DIRS = Object.freeze([
   ['auth', 10],
   ['settings', 9],
@@ -196,7 +196,7 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['b3b', 123],
   ['b3c', 51],
   ['b5a', 10],
-  ['b5b', 23],
+  ['b5b', 47],
 ]);
 
 function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile) {
@@ -251,7 +251,7 @@ function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFil
   return scanned;
 }
 
-test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b/mcp 顶层 23 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b）', () => {
+test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b/mcp 递归 47 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c）', () => {
   const runtime = new Set(
     listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
   );
@@ -263,6 +263,8 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     'src/modules/b3b/substore-client.ts',
     // 批次 6a：b5a 仅 runtime 的 thinking 两键（AI_THINKING_MODE / AI_THINKING_MIN_MAX_TOKENS）。
     'src/modules/b5a/gateway/runtime.ts',
+    // 批次 6c：b5b/mcp/upstream/session-stdio 的既有 TZ（1 处）。
+    'src/modules/b5b/mcp/upstream/session-stdio.ts',
   ]);
   // 既有 node:* 导入逐文件冻结：164 文件之外（含负向探针）一律只允许相对 import。
   // 批次 5a：b4 只有 agent/assets（crypto/fs/path）、hosts/service（fs）、
@@ -297,12 +299,15 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     // 批次 6b：b5b/mcp 顶层仅两处既有 node 内置（逐文件登记，不全局放行）。
     ['src/modules/b5b/mcp/token-service.ts', ['node:crypto']],
     ['src/modules/b5b/mcp/normalize-validation.ts', ['node:fs', 'node:net', 'node:path']],
+    // 批次 6c：gateway/upstream 仅两处既有 node 内置（逐文件登记，不全局放行）。
+    ['src/modules/b5b/mcp/upstream/index.ts', ['node:child_process']],
+    ['src/modules/b5b/mcp/upstream/session-stdio.ts', ['node:fs', 'node:path']],
   ]);
   const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
   assert.equal(
     scanned.length,
-    293,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b 的 293 个 modules .ts 必须全部纳入运行时依赖扫描',
+    317,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c 的 317 个 modules .ts 必须全部纳入运行时依赖扫描',
   );
 });
 

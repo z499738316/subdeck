@@ -41,7 +41,7 @@ supersedes: []
 - `src/modules/ai-tools/registry.js` 用 `AI_TOOL_SPEC_DEFINITIONS` + `TOOL_META` + `HANDLERS` 构造 `AI_TOOL_REGISTRY`，再由 `toOpenAiSpec` 派生 `AI_TOOL_SPECS`。
 - 每条注册记录同时声明：OpenAI schema、MCP schema（`toMcpTool`）、处理器、中文名、调用描述、结果摘要、分类、风险、Scope、是否对 MCP 暴露、默认开关。
 - 内置 MCP（`src/modules/b5b/mcp/builtin-config.ts` 与 `profiles.ts`）使用 `AI_TOOL_REGISTRY`，用 `getEffectiveTools`、Profile、工具开关与依赖状态生成 `tools/list`。
-- MCP 网关（`src/modules/b5b/mcp/gateway/tools-call.js`）的 `executeBuiltinCall` 在鉴权、Profile、工具开关、参数与限流校验通过后，调用同一个 `executeAiTool(name, args, createAiToolContext({ data }))`。
+- MCP 网关（`src/modules/b5b/mcp/gateway/tools-call.ts`）的 `executeBuiltinCall` 在鉴权、Profile、工具开关、参数与限流校验通过后，调用同一个 `executeAiTool(name, args, createAiToolContext({ data }))`。
 
 因此：
 
@@ -120,7 +120,7 @@ Subdeck 生成的 `sk-` 令牌用于访问 Subdeck 自身（MCP 端点 / 公开�
 限流常量与校验：
 
 - `src/modules/b5b/mcp/constants.ts`/`token-service.ts`：`MCP_TOKEN_RATE_DEFAULT = 60`、`MCP_TOKEN_RATE_MIN = 1`、`MCP_TOKEN_RATE_MAX = 600`，`normalizeMcpRateLimit` 对越界值返回 400 `invalid_rate_limit`。
-- `src/modules/b5b/mcp/gateway/state-rate-limit.js` 与 `constants.ts`：`MCP_IP_RATE_PER_MINUTE = 120`、`MCP_ENDPOINT_RATE_PER_MINUTE = 300`、`MCP_TOOL_RATE_PER_MINUTE = 60`、`MCP_NETWORK_TOOL_RATE_PER_MINUTE = 30`；Token 桶使用 `Math.min(600, Math.max(1, Number(token.rate_limit) || 60))`。
+- `src/modules/b5b/mcp/gateway/state-rate-limit.ts` 与 `constants.ts`：`MCP_IP_RATE_PER_MINUTE = 120`、`MCP_ENDPOINT_RATE_PER_MINUTE = 300`、`MCP_TOOL_RATE_PER_MINUTE = 60`、`MCP_NETWORK_TOOL_RATE_PER_MINUTE = 30`；Token 桶使用 `Math.min(600, Math.max(1, Number(token.rate_limit) || 60))`。
 
 ## 5. 计费口径
 
@@ -136,7 +136,7 @@ Subdeck 生成的 `sk-` 令牌用于访问 Subdeck 自身（MCP 端点 / 公开�
 
 ### 5.2 MCP 工具调用不计费
 
-- `src/modules/b5b/mcp/gateway/tools-call.js` 的执行路径没有引入 AI 计费/预算，也没有 `recordAiUsage`、`ai_usage_counters` 或费用计算。
+- `src/modules/b5b/mcp/gateway/tools-call.ts` 的执行路径没有引入 AI 计费/预算，也没有 `recordAiUsage`、`ai_usage_counters` 或费用计算。
 - MCP 侧只记录限流与审计（`mcp.call`、`mcp.rate_limited`、`mcp.denied`），不写 AI 计费 / 预算数据，不出现在「统计与日志 → AI 消耗」。
 - 联网工具访问第三方服务时，第三方可能按其自身规则计费（例如未来接入的搜索 Provider），但这不属于 Sub-Deck 的 AI 网关计费口径。
 

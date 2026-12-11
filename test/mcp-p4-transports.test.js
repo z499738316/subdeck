@@ -1299,7 +1299,7 @@ test('stdio 上游：连续 3 次启动失败后进入 30s 冷却，冷却期不
   assert.equal(starts.length, 3, '冷却期不得再 spawn');
   // 只读 3.0 上游常量源码确认冷却参数。
   const source = fs.readFileSync(
-    path.join(root, 'src/modules/b5b/mcp/upstream/constants.js'),
+    path.join(root, 'src/modules/b5b/mcp/upstream/constants.ts'),
     'utf8',
   );
   assert.match(source, /MCP_STDIO_MAX_RESTARTS\s*=\s*3\s*;/);

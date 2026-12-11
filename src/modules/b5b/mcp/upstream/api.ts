@@ -1,10 +1,18 @@
 import { sanitizeMessage, toUpstreamError, UpstreamError } from './upstream-http.js';
+import type { UpstreamDeps } from './upstream-http.js';
+import type { CollectedTools, SessionLike, ToolsService } from './tools.js';
+import type { McpUpstreamRow } from '../config.js';
 
-async function fetchUpstreamTools(deps, tools, row, { budgetMs = deps.MCP_INIT_TIMEOUT_MS } = {}) {
+async function fetchUpstreamTools(
+  deps: UpstreamDeps,
+  tools: ToolsService,
+  row: McpUpstreamRow,
+  { budgetMs = deps.MCP_INIT_TIMEOUT_MS }: { budgetMs?: number } = {},
+) {
   const deadline = deps.now() + budgetMs;
   try {
     return await tools.withStdioSerialization(row, async () => {
-      let session = null;
+      let session: SessionLike | null = null;
       try {
         session = await tools.openSession(row, {
           timeoutMs: Math.min(budgetMs, deps.MCP_INIT_TIMEOUT_MS),
@@ -21,14 +29,21 @@ async function fetchUpstreamTools(deps, tools, row, { budgetMs = deps.MCP_INIT_T
   }
 }
 
-async function callUpstreamTool(deps, tools, row, toolName, args, { timeoutMs } = {}) {
+async function callUpstreamTool(
+  deps: UpstreamDeps,
+  tools: ToolsService,
+  row: McpUpstreamRow,
+  toolName: unknown,
+  args: unknown,
+  { timeoutMs }: { timeoutMs?: unknown } = {},
+) {
   const callTimeout = Math.min(
     deps.MCP_CALL_TIMEOUT_MAX_MS,
     Math.max(1000, Number(timeoutMs) || deps.MCP_CALL_TIMEOUT_DEFAULT_MS),
   );
   try {
     return await tools.withStdioSerialization(row, async () => {
-      let session = null;
+      let session: SessionLike | null = null;
       try {
         session = await tools.openSession(row, { timeoutMs: deps.MCP_INIT_TIMEOUT_MS });
         const response = await session.request(
@@ -53,8 +68,11 @@ async function callUpstreamTool(deps, tools, row, toolName, args, { timeoutMs } 
   }
 }
 
-function summarizeToolList(deps, started, result) {
-  const summarize = (fields) => ({ durationMs: deps.now() - started, ...fields });
+function summarizeToolList(deps: UpstreamDeps, started: number, result: CollectedTools) {
+  const summarize = (fields: { [key: string]: unknown }) => ({
+    durationMs: deps.now() - started,
+    ...fields,
+  });
   const conflicts = result.conflicts || [];
   const base = {
     tools: result.tools,
@@ -81,13 +99,21 @@ function summarizeToolList(deps, started, result) {
   return summarize({ ...base, status: 'on', error: '', errorCode: '' });
 }
 
-async function checkUpstream(deps, tools, row, { budgetMs = deps.MCP_INIT_TIMEOUT_MS } = {}) {
+async function checkUpstream(
+  deps: UpstreamDeps,
+  tools: ToolsService,
+  row: McpUpstreamRow,
+  { budgetMs = deps.MCP_INIT_TIMEOUT_MS }: { budgetMs?: number } = {},
+) {
   const started = deps.now();
   const deadline = started + budgetMs;
-  const summarize = (fields) => ({ durationMs: deps.now() - started, ...fields });
+  const summarize = (fields: { [key: string]: unknown }) => ({
+    durationMs: deps.now() - started,
+    ...fields,
+  });
   try {
     return await tools.withStdioSerialization(row, async () => {
-      let session;
+      let session: SessionLike;
       try {
         session = await tools.openSession(row, {
           timeoutMs: Math.min(budgetMs, deps.MCP_INIT_TIMEOUT_MS),
@@ -131,15 +157,20 @@ async function checkUpstream(deps, tools, row, { budgetMs = deps.MCP_INIT_TIMEOU
   }
 }
 
-export function createApi(deps, tools) {
+export function createApi(deps: UpstreamDeps, tools: ToolsService) {
   return {
-    fetchUpstreamTools(row, options = {}) {
+    fetchUpstreamTools(row: McpUpstreamRow, options: { budgetMs?: number } = {}) {
       return fetchUpstreamTools(deps, tools, row, options);
     },
-    callUpstreamTool(row, toolName, args, options = {}) {
+    callUpstreamTool(
+      row: McpUpstreamRow,
+      toolName: unknown,
+      args: unknown,
+      options: { timeoutMs?: unknown } = {},
+    ) {
       return callUpstreamTool(deps, tools, row, toolName, args, options);
     },
-    checkUpstream(row, options = {}) {
+    checkUpstream(row: McpUpstreamRow, options: { budgetMs?: number } = {}) {
       return checkUpstream(deps, tools, row, options);
     },
   };

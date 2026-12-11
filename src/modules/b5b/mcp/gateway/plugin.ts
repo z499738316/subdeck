@@ -6,10 +6,30 @@
 import { resolveClientIp } from '../../../../infra/client-ip.js';
 import { externalBaseHeaders } from './headers.js';
 import { rpcError } from './rpc.js';
+import type { RawRequest, RawResponse } from './handler.js';
+import type { SecurityHeadersRequest } from './headers.js';
+import type { McpGateway } from './index.js';
 
 const MCP_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
 
-function sanitizeUserAgent(value) {
+/** Fastify 请求 seam（onRequest 注入；raw 为原始 IncomingMessage）。 */
+interface FastifyRequestLike extends SecurityHeadersRequest {
+  id?: unknown;
+  raw: RawRequest;
+}
+
+/** Fastify reply seam（hijack 后直接写原始 res）。 */
+interface FastifyReplyLike {
+  raw: RawResponse;
+  hijack(): void;
+}
+
+/** Fastify app seam（只声明 route 注册）。 */
+interface FastifyAppLike {
+  route(options: { [key: string]: unknown }): unknown;
+}
+
+function sanitizeUserAgent(value: unknown) {
   const text = String(value || '');
   let output = '';
   for (const ch of text) {
@@ -19,7 +39,7 @@ function sanitizeUserAgent(value) {
   return output;
 }
 
-function protocol500(request, raw) {
+function protocol500(request: FastifyRequestLike, raw: RawResponse) {
   if (raw.headersSent) {
     try {
       raw.destroy();
@@ -45,11 +65,14 @@ function protocol500(request, raw) {
  * 协议处理器适配：路由 onRequest 与 notFound 兜底共用，保证任意方法都返回
  * 旧协议 JSON（405/404），而不是外层 text/plain 404。
  */
-export function createMcpProtocolHandler(gateway) {
+export function createMcpProtocolHandler(gateway: McpGateway | null | undefined) {
   if (!gateway || typeof gateway.handler !== 'function') {
     throw new Error('createMcpProtocolHandler 需要 gateway.handler');
   }
-  return async function handleProtocolRequest(request, reply) {
+  return async function handleProtocolRequest(
+    request: FastifyRequestLike,
+    reply: FastifyReplyLike,
+  ) {
     reply.hijack();
     try {
       await gateway.handler(request.raw, reply.raw, {
@@ -64,7 +87,16 @@ export function createMcpProtocolHandler(gateway) {
   };
 }
 
-export function registerB5bMcpGateway(app, { gateway, handleProtocolRequest } = {}) {
+export function registerB5bMcpGateway(
+  app: FastifyAppLike,
+  {
+    gateway,
+    handleProtocolRequest,
+  }: {
+    gateway?: McpGateway;
+    handleProtocolRequest?: (request: FastifyRequestLike, reply: FastifyReplyLike) => Promise<void>;
+  } = {},
+) {
   const onRequest = handleProtocolRequest || createMcpProtocolHandler(gateway);
   const route = {
     config: { auth: false, external: true, accessLog: false },

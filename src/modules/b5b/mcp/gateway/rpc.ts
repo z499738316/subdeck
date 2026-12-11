@@ -8,18 +8,98 @@ import {
   MCP_TOOLS_PAGE_SIZE,
 } from '../constants.js';
 
-export function rpcError(code, message, errorCode, extra = {}) {
+/** JSON-RPC 错误载荷（键序冻结）。 */
+export interface RpcErrorPayload {
+  jsonrpc: string;
+  error: { code: number; message: string; data: { error_code: string; [key: string]: unknown } };
+}
+
+/** JSON-RPC 结果载荷。 */
+export interface RpcResultPayload {
+  jsonrpc: string;
+  id: unknown;
+  result: unknown;
+}
+
+/** 单次消息处理结果（messages 产出、handler 发送；result 已由 messages 包成 JSON-RPC 结果）。 */
+export interface RpcHandledResponse {
+  error?: RpcErrorPayload;
+  result?: unknown;
+  status?: number;
+  retryAfter?: number;
+  notification?: boolean;
+}
+
+/** 工具分页结果：page/nextCursor 或 error 二选一。 */
+export interface PageToolsResult<T = unknown> {
+  page?: T[];
+  nextCursor?: string;
+  error?: RpcErrorPayload;
+}
+
+/** 写入原始响应的最小 seam（Fastify 原始 res / node ServerResponse）。 */
+export interface RpcResponse {
+  writeHead(status: number, headers: { [key: string]: unknown }): unknown;
+  end(body?: unknown): unknown;
+}
+
+/**
+ * 工具参数值：HTTP 请求体属于外部输入，按宽松标量接收；
+ * 原有 typeof/Number.isInteger/Array.isArray 守卫逐字保留，min/max 比较按 JS 语义。
+ */
+export type ToolArgumentValue = string | number;
+/** 工具参数键值表（值只参与既有校验，键名用于审计）。 */
+export type ToolArguments = { [key: string]: ToolArgumentValue };
+
+/** 工具参数定义（工具注册表/上游描述，字段由既有校验读取）。 */
+export interface ToolPropertyDefinition {
+  type?: unknown;
+  enum?: unknown[];
+  minimum?: string | number;
+  maximum?: string | number;
+}
+
+/** 参数校验所需的工具视图（内置工具描述）。 */
+export interface ToolSchemaLike {
+  name?: unknown;
+  inputSchema?: { properties?: object; required?: unknown } | null;
+}
+
+/** 工具结果形状（上游/AI 工具结果，字段按既有判断读取）。 */
+export interface ToolResultLike {
+  content?: unknown;
+  ok?: unknown;
+  error?: unknown;
+  error_code?: unknown;
+  truncated?: unknown;
+  data?: unknown;
+  notice?: unknown;
+  isError?: unknown;
+  structuredContent?: unknown;
+}
+
+export function rpcError(
+  code: number,
+  message: string,
+  errorCode: string,
+  extra: { [key: string]: unknown } = {},
+) {
   return {
     jsonrpc: '2.0',
     error: { code, message, data: { error_code: errorCode, ...extra } },
   };
 }
 
-export function rpcResult(id, result) {
+export function rpcResult(id: unknown, result: unknown) {
   return { jsonrpc: '2.0', id, result };
 }
 
-export function sendRpc(res, status, payload, headers = {}) {
+export function sendRpc(
+  res: RpcResponse,
+  status: number,
+  payload: unknown,
+  headers: { [key: string]: unknown } = {},
+) {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -31,17 +111,20 @@ export function sendRpc(res, status, payload, headers = {}) {
 }
 
 export function sendRpcError(
-  res,
-  status,
-  code,
-  message,
-  errorCode,
-  { extra = {}, headers = {} } = {},
+  res: RpcResponse,
+  status: number,
+  code: number,
+  message: string,
+  errorCode: string,
+  {
+    extra = {},
+    headers = {},
+  }: { extra?: { [key: string]: unknown }; headers?: { [key: string]: unknown } } = {},
 ) {
   sendRpc(res, status, rpcError(code, message, errorCode, extra), headers);
 }
 
-export function pageTools(tools, cursor) {
+export function pageTools<T>(tools: T[], cursor: unknown): PageToolsResult<T> {
   let offset = 0;
   if (cursor !== undefined && cursor !== null && cursor !== '') {
     offset = Number(Buffer.from(String(cursor), 'base64url').toString('utf8'));
@@ -60,34 +143,41 @@ export function pageTools(tools, cursor) {
   return { page, nextCursor: next };
 }
 
-export function parseToolScope(row) {
+export function parseToolScope(row: { tool_scope?: string | null } | null) {
   try {
-    const parsed = JSON.parse(row?.tool_scope || '[]');
-    return Array.isArray(parsed) ? parsed.filter((item) => typeof item === 'string') : [];
+    const parsed: unknown = JSON.parse(row?.tool_scope || '[]');
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === 'string')
+      : [];
   } catch {
     return [];
   }
 }
 
-export function toolScopeAllows(scope, name) {
+export function toolScopeAllows(scope: string[], name: string) {
   return !scope.length || scope.includes(name);
 }
 
-function requiredArgumentsError(args, required) {
+function requiredArgumentsError(args: ToolArguments, required: string[]) {
   for (const key of required) {
     if (args[key] === undefined || args[key] === null || args[key] === '') return `缺少参数 ${key}`;
   }
   return '';
 }
 
-function unknownArgumentsError(args, properties) {
+function unknownArgumentsError(args: ToolArguments, properties: object) {
   for (const key of Object.keys(args)) {
     if (!(key in properties)) return `未知参数 ${key}`;
   }
   return '';
 }
 
-function argumentValueError(tool, key, value, definition) {
+function argumentValueError(
+  tool: ToolSchemaLike,
+  key: string,
+  value: ToolArgumentValue,
+  definition: ToolPropertyDefinition,
+) {
   if (definition.type === 'string' && typeof value !== 'string') return `参数 ${key} 必须是字符串`;
   if (definition.type === 'integer' && !Number.isInteger(value)) return `参数 ${key} 必须是整数`;
   if (definition.type === 'object' && (typeof value !== 'object' || Array.isArray(value))) {
@@ -109,10 +199,10 @@ function argumentValueError(tool, key, value, definition) {
   return '';
 }
 
-export function validateToolArguments(tool, args) {
+export function validateToolArguments(tool: ToolSchemaLike, args: ToolArguments | null) {
   const schema = tool.inputSchema || {};
   if (!args || typeof args !== 'object' || Array.isArray(args)) return 'arguments 必须是对象';
-  const properties = schema.properties || {};
+  const properties: object = schema.properties || {};
   const required = Array.isArray(schema.required) ? schema.required : [];
   const requiredError = requiredArgumentsError(args, required);
   if (requiredError) return requiredError;
@@ -127,7 +217,7 @@ export function validateToolArguments(tool, args) {
   return '';
 }
 
-export function truncateToolResult(tool, result) {
+export function truncateToolResult(tool: { name?: unknown }, result: ToolResultLike | null) {
   const limit =
     tool.name === 'fetch_raw' || tool.name === 'fetch_url'
       ? MCP_TOOL_RESULT_FETCH_CHARS

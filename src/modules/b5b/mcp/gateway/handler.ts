@@ -10,18 +10,104 @@ import { decodeMcpConfig } from '../config.js';
 import { isAggregateExpired } from '../../../../shared/aggregate-expiry.js';
 import { parseMcpPath, rawPathname } from './paths.js';
 import { rpcError, sendRpc, sendRpcError } from './rpc.js';
+import type { AdminService } from '../admin-service.js';
+import type { McpAggregationRow, McpAggregationServerRow, McpServerRow } from '../repository.js';
+import type { McpTokenRow } from '../repository.js';
+import type { GatewayAuditService } from './audit.js';
+import type { EndpointResolver, McpEndpoint, McpPath } from './paths.js';
+import type { RpcHandledResponse } from './rpc.js';
+import type { GatewayState } from './state.js';
+import type { StreamEntry, StreamHeartbeat } from './state-streams.js';
 
-function jsonBuffer(body) {
+/** Fastify 原始请求 seam（3.0 路由以 JS 注入；只声明网关用到的成员）。 */
+export interface RawRequest {
+  url?: unknown;
+  method?: unknown;
+  headers: { [key: string]: string | string[] };
+  readableEnded?: boolean;
+  socket?: { encrypted?: unknown } | null;
+  destroy(): void;
+  resume(): void;
+  [Symbol.asyncIterator](): AsyncIterator<Buffer>;
+}
+
+/** 原始响应 seam（writeHead/write/end 与 close 生命周期）。 */
+export interface RawResponse {
+  headersSent: boolean;
+  writeHead(status: number, headers: { [key: string]: unknown }): unknown;
+  write(chunk: unknown): unknown;
+  end(chunk?: unknown, callback?: () => void): unknown;
+  on(event: string, listener: () => void): unknown;
+  once(event: string, listener: () => void): unknown;
+  destroy?(): void;
+}
+
+/** 路由层传入的请求元信息（IP/UA/请求 ID/基础安全头）。 */
+export interface GatewayMeta {
+  ip?: unknown;
+  userAgent?: unknown;
+  requestId?: unknown;
+  baseHeaders?: { [key: string]: unknown };
+}
+
+/** 单次请求上下文（handler 构造，messages/tools-list/tools-call 共享）。 */
+export interface GatewayRequestContext {
+  endpoint: McpEndpoint;
+  token: McpTokenRow;
+  ip?: unknown;
+  userAgent?: unknown;
+  requestId?: unknown;
+  signal?: AbortSignal;
+  timeoutSeconds?: number;
+  params?: { [key: string]: unknown };
+  forceRefresh?: unknown;
+}
+
+/** JSON-RPC 消息处理器（messages 模块产物）。 */
+export type RpcMessageHandler = (
+  message: unknown,
+  ctx: GatewayRequestContext,
+) => Promise<RpcHandledResponse>;
+
+/** handler 依赖绑定。 */
+interface GatewayHandlerDeps {
+  admin: AdminService;
+  state: GatewayState;
+  audit: GatewayAuditService;
+  toolsList: unknown;
+  messages: RpcMessageHandler;
+  resolveEndpoint: EndpointResolver;
+  clock: () => number;
+  heartbeatMs: number;
+  isEndpointExpired: (endpoint: McpEndpoint) => boolean;
+}
+
+/** createGatewayHandler 入参（组合根注入）。 */
+export interface GatewayHandlerOptions {
+  admin?: AdminService;
+  state?: GatewayState;
+  audit?: GatewayAuditService;
+  toolsList?: unknown;
+  messages?: RpcMessageHandler;
+  resolveEndpoint?: EndpointResolver;
+  clock?: () => number;
+  heartbeatMs?: unknown;
+}
+
+function jsonBuffer(body: unknown) {
   return Buffer.from(JSON.stringify(body), 'utf8');
 }
 
 function finishEarly(
-  rawReq,
-  rawRes,
-  baseHeaders,
-  status,
-  body,
-  { headers = {}, destroy = false } = {},
+  rawReq: RawRequest,
+  rawRes: RawResponse,
+  baseHeaders: { [key: string]: unknown },
+  status: number,
+  body: unknown,
+  {
+    headers = {},
+    destroy = false,
+  }: { headers?: { [key: string]: unknown }; destroy?: boolean } = {},
 ) {
   const payload = jsonBuffer(body);
   rawRes.writeHead(status, {
@@ -41,7 +127,12 @@ function finishEarly(
   });
 }
 
-function denyEndpoint(rawReq, rawRes, baseHeaders, endpoint) {
+function denyEndpoint(
+  rawReq: RawRequest,
+  rawRes: RawResponse,
+  baseHeaders: { [key: string]: unknown },
+  endpoint: McpEndpoint,
+) {
   const builtin = Boolean(endpoint?.builtin);
   finishEarly(
     rawReq,
@@ -56,7 +147,12 @@ function denyEndpoint(rawReq, rawRes, baseHeaders, endpoint) {
   );
 }
 
-function closeExpiredStream(state, entry, rawRes, heartbeat) {
+function closeExpiredStream(
+  state: GatewayState,
+  entry: StreamEntry,
+  rawRes: RawResponse,
+  heartbeat: StreamHeartbeat,
+) {
   state.writeEvent(entry, 'message', {
     jsonrpc: '2.0',
     method: 'notifications/tools/list_changed',
@@ -71,7 +167,16 @@ function closeExpiredStream(state, entry, rawRes, heartbeat) {
   state.unregister(entry);
 }
 
-function openSse(rawRes, baseHeaders, { parsed, endpoint, token, deps }) {
+function openSse(
+  rawRes: RawResponse,
+  baseHeaders: { [key: string]: unknown },
+  {
+    parsed,
+    endpoint,
+    token,
+    deps,
+  }: { parsed: McpPath; endpoint: McpEndpoint; token: McpTokenRow; deps: GatewayHandlerDeps },
+) {
   rawRes.writeHead(200, {
     ...baseHeaders,
     'Content-Type': 'text/event-stream; charset=utf-8',
@@ -101,13 +206,13 @@ function openSse(rawRes, baseHeaders, { parsed, endpoint, token, deps }) {
   rawRes.on('close', () => clearInterval(heartbeat));
 }
 
-async function readBody(rawReq) {
-  const chunks = [];
+async function readBody(rawReq: RawRequest) {
+  const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of rawReq) {
     size += chunk.length;
     if (size > MCP_BODY_LIMIT) {
-      const err = new Error('payload_too_large');
+      const err: Error & { code?: string } = new Error('payload_too_large');
       err.code = 'payload_too_large';
       throw err;
     }
@@ -116,7 +221,11 @@ async function readBody(rawReq) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-function rejectUnsupportedType(rawReq, rawRes, baseHeaders) {
+function rejectUnsupportedType(
+  rawReq: RawRequest,
+  rawRes: RawResponse,
+  baseHeaders: { [key: string]: unknown },
+) {
   const contentType = String(rawReq.headers['content-type'] || '');
   if (/^application\/json\b/i.test(contentType)) return false;
   finishEarly(
@@ -129,7 +238,11 @@ function rejectUnsupportedType(rawReq, rawRes, baseHeaders) {
   return true;
 }
 
-function rejectDeclaredTooLarge(rawReq, rawRes, baseHeaders) {
+function rejectDeclaredTooLarge(
+  rawReq: RawRequest,
+  rawRes: RawResponse,
+  baseHeaders: { [key: string]: unknown },
+) {
   const declared = Number(rawReq.headers['content-length'] || 0);
   if (!(declared > MCP_BODY_LIMIT)) return false;
   finishEarly(
@@ -143,8 +256,12 @@ function rejectDeclaredTooLarge(rawReq, rawRes, baseHeaders) {
   return true;
 }
 
-async function readJsonMessage(rawReq, rawRes, baseHeaders) {
-  let raw;
+async function readJsonMessage(
+  rawReq: RawRequest,
+  rawRes: RawResponse,
+  baseHeaders: { [key: string]: unknown },
+): Promise<{ handled?: boolean; message?: unknown }> {
+  let raw: string;
   try {
     raw = await readBody(rawReq);
   } catch (err) {
@@ -169,8 +286,12 @@ async function readJsonMessage(rawReq, rawRes, baseHeaders) {
   }
 }
 
-function sendHandled(rawRes, baseHeaders, handled) {
-  const headers = {};
+function sendHandled(
+  rawRes: RawResponse,
+  baseHeaders: { [key: string]: unknown },
+  handled: RpcHandledResponse,
+) {
+  const headers: { [key: string]: unknown } = {};
   if (handled.retryAfter) headers['Retry-After'] = String(handled.retryAfter);
   sendRpc(rawRes, handled.status || 200, handled.error || handled.result, {
     ...baseHeaders,
@@ -178,7 +299,13 @@ function sendHandled(rawRes, baseHeaders, handled) {
   });
 }
 
-async function handlePost(context, rawReq, rawRes, baseHeaders, ctx) {
+async function handlePost(
+  context: { messages: RpcMessageHandler },
+  rawReq: RawRequest,
+  rawRes: RawResponse,
+  baseHeaders: { [key: string]: unknown },
+  ctx: GatewayRequestContext,
+) {
   if (rejectUnsupportedType(rawReq, rawRes, baseHeaders)) return;
   if (rejectDeclaredTooLarge(rawReq, rawRes, baseHeaders)) return;
   const body = await readJsonMessage(rawReq, rawRes, baseHeaders);
@@ -193,7 +320,7 @@ async function handlePost(context, rawReq, rawRes, baseHeaders, ctx) {
     );
     return;
   }
-  const handled = await context.messages(body.message, ctx).catch(() => ({
+  const handled = await context.messages(body.message, ctx).catch((): RpcHandledResponse => ({
     error: rpcError(-32603, 'Internal error', 'internal_error'),
   }));
   if (handled.notification) {
@@ -204,14 +331,18 @@ async function handlePost(context, rawReq, rawRes, baseHeaders, ctx) {
   sendHandled(rawRes, baseHeaders, handled);
 }
 
-function resolveRequestEndpoint(rawReq, resolveEndpoint) {
+function resolveRequestEndpoint(rawReq: RawRequest, resolveEndpoint: EndpointResolver) {
   const pathname = rawPathname(rawReq.url);
   const parsed = parseMcpPath(pathname);
   const resolved = parsed ? resolveEndpoint(parsed) : { endpoint: null };
   return { parsed, endpoint: resolved.endpoint || null };
 }
 
-function guardMethod(rawReq, rawRes, baseHeaders) {
+function guardMethod(
+  rawReq: RawRequest,
+  rawRes: RawResponse,
+  baseHeaders: { [key: string]: unknown },
+) {
   const method = String(rawReq.method || '').toUpperCase();
   if (method === 'GET' || method === 'POST') return method;
   finishEarly(
@@ -225,7 +356,20 @@ function guardMethod(rawReq, rawRes, baseHeaders) {
   return '';
 }
 
-function authenticateRequest(admin, audit, rawReq, rawRes, baseHeaders, { endpoint, meta }) {
+function authenticateRequest(
+  admin: AdminService,
+  audit: GatewayAuditService,
+  rawReq: RawRequest,
+  rawRes: RawResponse,
+  baseHeaders: { [key: string]: unknown },
+  {
+    endpoint,
+    meta,
+  }: {
+    endpoint: McpEndpoint;
+    meta: { ip?: unknown; userAgent?: unknown; requestId?: unknown };
+  },
+) {
   const { ip, userAgent, requestId } = meta;
   const method = String(rawReq.method || '').toUpperCase();
   const auth = admin.tokens.authenticate(rawReq.headers);
@@ -262,7 +406,13 @@ function authenticateRequest(admin, audit, rawReq, rawRes, baseHeaders, { endpoi
   return token;
 }
 
-function createRequestContext(admin, endpoint, token, meta, rawRes) {
+function createRequestContext(
+  admin: AdminService,
+  endpoint: McpEndpoint,
+  token: McpTokenRow,
+  meta: { ip?: unknown; userAgent?: unknown; requestId?: unknown },
+  rawRes: RawResponse,
+): GatewayRequestContext {
   const controller = new AbortController();
   rawRes.once('close', () => controller.abort());
   return {
@@ -278,7 +428,12 @@ function createRequestContext(admin, endpoint, token, meta, rawRes) {
   };
 }
 
-async function handleGateway(deps, rawReq, rawRes, meta) {
+async function handleGateway(
+  deps: GatewayHandlerDeps,
+  rawReq: RawRequest,
+  rawRes: RawResponse,
+  meta: GatewayMeta,
+) {
   const { ip = '', userAgent = '', requestId = '', baseHeaders = {} } = meta;
   const { parsed, endpoint } = resolveRequestEndpoint(rawReq, deps.resolveEndpoint);
   if (!endpoint) {
@@ -316,7 +471,10 @@ async function handleGateway(deps, rawReq, rawRes, meta) {
   await handlePost({ messages: deps.messages }, rawReq, rawRes, baseHeaders, ctx);
 }
 
-function decodeTimeout(admin, row) {
+function decodeTimeout(
+  admin: AdminService,
+  row: McpServerRow | McpAggregationRow | McpAggregationServerRow | null,
+) {
   try {
     return row ? Number(decodeMcpConfig(admin.crypto, row.config_cipher).timeout) || 60 : 60;
   } catch {
@@ -325,7 +483,7 @@ function decodeTimeout(admin, row) {
 }
 
 /** 聚合自然到期：按端点行判断，由 SSE 心跳周期触发关流（无后台巡检）。 */
-function endpointExpired(endpoint, clock) {
+function endpointExpired(endpoint: McpEndpoint | null | undefined, clock: () => number) {
   if (endpoint?.type !== 'aggregation') return false;
   return isAggregateExpired(endpoint.row?.expires_at, Number(clock()));
 }
@@ -339,9 +497,9 @@ export function createGatewayHandler({
   resolveEndpoint,
   clock = Date.now,
   heartbeatMs = MCP_SSE_HEARTBEAT_MS,
-} = {}) {
+}: GatewayHandlerOptions = {}) {
   if (!admin || !state || !resolveEndpoint) throw new Error('createGatewayHandler 缺少依赖');
-  const deps = {
+  const deps: GatewayHandlerDeps = {
     admin,
     state,
     audit,
@@ -350,9 +508,13 @@ export function createGatewayHandler({
     resolveEndpoint,
     clock,
     heartbeatMs: Number(heartbeatMs) > 0 ? Number(heartbeatMs) : MCP_SSE_HEARTBEAT_MS,
-    isEndpointExpired: (endpoint) => endpointExpired(endpoint, clock),
+    isEndpointExpired: (endpoint: McpEndpoint) => endpointExpired(endpoint, clock),
   };
-  return async function handleGatewayRequest(rawReq, rawRes, options = {}) {
+  return async function handleGatewayRequest(
+    rawReq: RawRequest,
+    rawRes: RawResponse,
+    options: GatewayMeta = {},
+  ) {
     await handleGateway(deps, rawReq, rawRes, options);
   };
 }

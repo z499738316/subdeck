@@ -1,11 +1,61 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { sanitizeMessage, UpstreamError } from './upstream-http.js';
+import type { SessionRequestOptions, UpstreamDeps } from './upstream-http.js';
 import { jsonRpcRequest, parseJsonMessage } from './messages.js';
+import type { RpcMessage } from './messages.js';
+import type { McpConfig } from '../config.js';
 
-export function stdioUpstreamKey(config = {}) {
+/** stdio 输出块（Buffer.toString('utf8')）。 */
+interface StdioChunk {
+  toString(encoding: string): string;
+}
+
+/** 子进程输出流（只订阅 data 事件）。 */
+export interface StdioDataStream {
+  on(event: string, listener: (chunk: StdioChunk) => void): unknown;
+}
+
+/** 子进程标准输入（写 JSON-RPC 行 + error 监听）。 */
+export interface StdioInputStream {
+  write(chunk: string): unknown;
+  on(event: string, listener: () => void): unknown;
+}
+
+/** 子进程 seam（spawnImpl 返回值；只声明 stdio 会话用到的成员）。 */
+export interface StdioChild {
+  pid?: number;
+  exitCode: number | null;
+  stdin: StdioInputStream;
+  stdout: StdioDataStream;
+  stderr: StdioDataStream;
+  on(event: string, listener: (...args: unknown[]) => void): unknown;
+  once(event: string, listener: (...args: unknown[]) => void): unknown;
+  kill(signal?: string): unknown;
+}
+
+/** stdio 连续失败计数与冷却时间。 */
+export interface StdioRestartEntry {
+  failures: number;
+  cooldownUntil: number;
+}
+
+/** 每实例 stdio 状态（并发槽、串行锁、重启计数）。 */
+export interface StdioState {
+  active: number;
+  locks: Map<string, Promise<void>>;
+  restarts: Map<string, StdioRestartEntry>;
+}
+
+/** 在途 stdio 请求等待者（按 JSON-RPC id 派发）。 */
+export interface StdioPendingWaiter {
+  resolve: (message: RpcMessage) => void;
+  reject: (error: unknown) => void;
+}
+
+export function stdioUpstreamKey(config: McpConfig | { [key: string]: unknown } = {}) {
   const env = (Array.isArray(config.env) ? config.env : [])
-    .map((item) => [String(item?.key || ''), String(item?.value ?? '')])
+    .map((item): [string, string] => [String(item?.key || ''), String(item?.value ?? '')])
     .sort((left, right) => (left[0] < right[0] ? -1 : left[0] > right[0] ? 1 : 0));
   return JSON.stringify({
     command: String(config.command || ''),
@@ -16,16 +66,20 @@ export function stdioUpstreamKey(config = {}) {
 }
 
 /** 串行锁按实例持有：state.locks 只属于一个 createMcpUpstream 实例。 */
-export function withStdioLock(state, key, task) {
+export function withStdioLock<T>(
+  state: StdioState,
+  key: string,
+  task: () => Promise<T>,
+): Promise<T> {
   const previous = state.locks.get(key) || Promise.resolve();
-  let release;
-  const hold = new Promise((resolve) => {
+  let release: () => void;
+  const hold = new Promise<void>((resolve) => {
     release = resolve;
   });
   const tail = previous.then(() => hold);
   state.locks.set(key, tail);
   const run = (async () => {
-    await previous.catch(() => null);
+    await previous.catch((): null => null);
     try {
       return await task();
     } finally {
@@ -36,7 +90,7 @@ export function withStdioLock(state, key, task) {
   return run;
 }
 
-function getStdioRestartState(state, key) {
+function getStdioRestartState(state: StdioState, key: string) {
   let entry = state.restarts.get(key);
   if (!entry) {
     entry = { failures: 0, cooldownUntil: 0 };
@@ -45,7 +99,7 @@ function getStdioRestartState(state, key) {
   return entry;
 }
 
-export function assertStdioRestartAllowed(deps, state, key) {
+export function assertStdioRestartAllowed(deps: UpstreamDeps, state: StdioState, key: string) {
   const entry = state.restarts.get(key);
   if (!entry) return;
   const current = deps.now();
@@ -61,7 +115,7 @@ export function assertStdioRestartAllowed(deps, state, key) {
   }
 }
 
-export function recordStdioFailure(deps, state, key) {
+export function recordStdioFailure(deps: UpstreamDeps, state: StdioState, key: string) {
   const entry = getStdioRestartState(state, key);
   entry.failures += 1;
   if (entry.failures >= deps.MCP_STDIO_MAX_RESTARTS) {
@@ -69,21 +123,21 @@ export function recordStdioFailure(deps, state, key) {
   }
 }
 
-export function recordStdioSuccess(state, key) {
+export function recordStdioSuccess(state: StdioState, key: string) {
   const entry = state.restarts.get(key);
   if (!entry) return;
   entry.failures = 0;
   entry.cooldownUntil = 0;
 }
 
-function resolveDataDir(deps) {
+function resolveDataDir(deps: UpstreamDeps) {
   const dataDir = String(deps.dataDir || '');
   if (!dataDir) throw new UpstreamError('upstream_unavailable', '缺少数据目录');
   return dataDir;
 }
 
-function stdioEnvironment(deps, config) {
-  const env = {
+function stdioEnvironment(deps: UpstreamDeps, config: McpConfig) {
+  const env: { [key: string]: string } = {
     PATH: '/usr/local/bin:/usr/bin:/bin',
     HOME: path.join(resolveDataDir(deps), 'mcp-home'),
     LANG: 'C.UTF-8',
@@ -98,7 +152,7 @@ function stdioEnvironment(deps, config) {
   return env;
 }
 
-function resolveStdioCwd(deps, config) {
+function resolveStdioCwd(deps: UpstreamDeps, config: McpConfig) {
   const dataDir = resolveDataDir(deps);
   const defaultDir = path.join(dataDir, 'mcp-work');
   const requested = String(config.cwd || '').trim();
@@ -108,7 +162,7 @@ function resolveStdioCwd(deps, config) {
     /* ignore */
   }
   if (!requested) return defaultDir;
-  let real;
+  let real: string;
   try {
     real = fs.realpathSync(requested);
   } catch {
@@ -126,7 +180,28 @@ function resolveStdioCwd(deps, config) {
 
 /** 按调用创建；调用结束立即 kill，不保留空闲子进程。 */
 export class StdioSession {
-  constructor(deps, config, timeoutMs, { onCrash, state } = {}) {
+  declare deps: UpstreamDeps;
+  declare config: McpConfig;
+  declare timeoutMs: number;
+  declare child: StdioChild | null;
+  declare nextId: number;
+  declare pending: Map<unknown, StdioPendingWaiter>;
+  declare buffer: string;
+  declare stderr: string;
+  declare initialized: boolean;
+  declare failed: UpstreamError | null;
+  declare closing: boolean;
+  declare crashReported: boolean;
+  declare slotHeld: boolean;
+  declare onCrash: (() => void) | null;
+  declare state: StdioState;
+
+  constructor(
+    deps: UpstreamDeps,
+    config: McpConfig,
+    timeoutMs: number,
+    { onCrash, state }: { onCrash?: () => void; state?: StdioState } = {},
+  ) {
     this.deps = deps;
     this.config = config;
     this.timeoutMs = timeoutMs;
@@ -186,7 +261,7 @@ export class StdioSession {
     this.wireOutputListeners();
   }
 
-  wireFailureListeners(reportCrash) {
+  wireFailureListeners(reportCrash: () => void) {
     this.child.on('error', () => {
       this.fail(new UpstreamError('upstream_unavailable', 'stdio 进程启动失败'));
       reportCrash();
@@ -232,18 +307,22 @@ export class StdioSession {
     });
   }
 
-  fail(err) {
+  fail(err: UpstreamError) {
     if (!this.failed) this.failed = err;
     for (const waiter of this.pending.values()) waiter.reject(err);
     this.pending.clear();
   }
 
-  async request(method, params, { timeoutMs = this.timeoutMs } = {}) {
+  async request(
+    method: string,
+    params: unknown,
+    { timeoutMs = this.timeoutMs }: SessionRequestOptions = {},
+  ): Promise<RpcMessage> {
     if (!this.child) await this.start();
     if (this.failed) throw this.failed;
     const id = this.nextId++;
     const message = jsonRpcRequest(id, method, params);
-    const response = new Promise((resolve, reject) => {
+    const response = new Promise<RpcMessage>((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
       const timer = setTimeout(() => {
         this.pending.delete(id);
@@ -323,7 +402,7 @@ export class StdioSession {
     const child = this.child;
     this.kill();
     if (!child || child.exitCode !== null) return;
-    await new Promise((resolve) => {
+    await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, 1500);
       if (typeof timer.unref === 'function') timer.unref();
       child.once('exit', () => {

@@ -497,8 +497,8 @@ const MIGRATED_B5A_JS = [
   'src/modules/b5a/gateway/runtime.js',
 ];
 
-// 批次 6b：b5b/mcp 顶层 23 个旧 .js 路径必须全部消失（同路径 .ts）；
-// gateway 13 .js / 0 .ts、upstream 11 .js / 0 .ts 原样留 6c，不对 b5b 整目录断言 0 .js。
+// 批次 6c：b5b/mcp 递归 47 个旧 .js 路径必须全部消失（同路径 .ts）；
+// 顶层 23（6b）+ gateway 13 + upstream 11（6c）收口，b5b 整目录递归 0 .js。
 const MIGRATED_B5B_JS = [
   'src/modules/b5b/mcp/admin-service.js',
   'src/modules/b5b/mcp/aggregation-service.js',
@@ -523,10 +523,34 @@ const MIGRATED_B5B_JS = [
   'src/modules/b5b/mcp/token-scope.js',
   'src/modules/b5b/mcp/token-service.js',
   'src/modules/b5b/mcp/tools-service.js',
+  'src/modules/b5b/mcp/gateway/audit.js',
+  'src/modules/b5b/mcp/gateway/handler.js',
+  'src/modules/b5b/mcp/gateway/headers.js',
+  'src/modules/b5b/mcp/gateway/index.js',
+  'src/modules/b5b/mcp/gateway/messages.js',
+  'src/modules/b5b/mcp/gateway/paths.js',
+  'src/modules/b5b/mcp/gateway/plugin.js',
+  'src/modules/b5b/mcp/gateway/rpc.js',
+  'src/modules/b5b/mcp/gateway/state-rate-limit.js',
+  'src/modules/b5b/mcp/gateway/state-streams.js',
+  'src/modules/b5b/mcp/gateway/state.js',
+  'src/modules/b5b/mcp/gateway/tools-call.js',
+  'src/modules/b5b/mcp/gateway/tools-list.js',
+  'src/modules/b5b/mcp/upstream/api.js',
+  'src/modules/b5b/mcp/upstream/constants.js',
+  'src/modules/b5b/mcp/upstream/index.js',
+  'src/modules/b5b/mcp/upstream/messages.js',
+  'src/modules/b5b/mcp/upstream/session-http.js',
+  'src/modules/b5b/mcp/upstream/session-sse-stream.js',
+  'src/modules/b5b/mcp/upstream/session-sse.js',
+  'src/modules/b5b/mcp/upstream/session-stdio.js',
+  'src/modules/b5b/mcp/upstream/session-ws.js',
+  'src/modules/b5b/mcp/upstream/tools.js',
+  'src/modules/b5b/mcp/upstream/upstream-http.js',
 ];
 
-// 批次 6b：b5b/mcp 顶层 23/23 .ts、0 .js；gateway/upstream 保持 24 个 .js。
-function assertB5bMcpTopLevelMigrated() {
+// 批次 6c：b5b/mcp 递归 47/47 .ts、0 .js；gateway 13 .ts/0 .js、upstream 11 .ts/0 .js。
+function assertB5bMcpMigratedDirs() {
   const dir = path.join(root, 'src/modules/b5b/mcp');
   const entries = fs.readdirSync(dir, { withFileTypes: true });
   const topJs = entries
@@ -534,7 +558,7 @@ function assertB5bMcpTopLevelMigrated() {
     .map((entry) => entry.name);
   const topTs = entries.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length;
   assert.deepEqual(topJs, [], 'b5b/mcp 顶层不得残留 .js（无兼容文件/双轨）');
-  assert.equal(topTs, 23, 'b5b/mcp 顶层必须恰为 23 个 .ts');
+  assert.equal(topTs, 23, 'b5b/mcp 顶层必须恰为 23 个 .ts（批次 6b 收口）');
   for (const [sub, expected] of [
     ['gateway', 13],
     ['upstream', 11],
@@ -542,9 +566,20 @@ function assertB5bMcpTopLevelMigrated() {
     const subEntries = fs.readdirSync(path.join(dir, sub), { withFileTypes: true });
     const js = subEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.js')).length;
     const ts = subEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length;
-    assert.equal(js, expected, `b5b/mcp/${sub} 必须保持 ${expected} 个 .js（留批次 6c）`);
-    assert.equal(ts, 0, `b5b/mcp/${sub} 本批不得出现 .ts（留批次 6c）`);
+    assert.equal(js, 0, `b5b/mcp/${sub} 不得残留 .js（批次 6c 后全 .ts）`);
+    assert.equal(ts, expected, `b5b/mcp/${sub} 必须恰为 ${expected} 个 .ts（批次 6c 收口）`);
   }
+  const recursive = fs.readdirSync(dir, { recursive: true });
+  assert.equal(
+    recursive.filter((entry) => String(entry).endsWith('.js')).length,
+    0,
+    'b5b/mcp 递归不得残留 .js（批次 6c 后 47/47 全 .ts）',
+  );
+  assert.equal(
+    recursive.filter((entry) => String(entry).endsWith('.ts')).length,
+    47,
+    'b5b/mcp 递归必须恰为 47 个 .ts（顶层 23 + gateway 13 + upstream 11）',
+  );
 }
 
 function assertModuleSubdirTsOnly(relDir, expectedTs) {
@@ -720,8 +755,8 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
   assertModuleSubdirTsOnly('src/modules/b3c', 51);
   // 批次 6a：b5a 递归 10/10 全部 .ts、0 .js（b5a 收口，不再允许任何 b5a .js）。
   assertModuleSubdirTsOnly('src/modules/b5a', 10);
-  // 批次 6b：b5b/mcp 顶层 23/23 .ts、0 .js；gateway/upstream 24 个 .js 原样。
-  assertB5bMcpTopLevelMigrated();
+  // 批次 6c：b5b/mcp 递归 47/47 .ts、0 .js；gateway 13/0、upstream 11/0。
+  assertB5bMcpMigratedDirs();
   assertMigratedJsPathsAbsent();
 });
 

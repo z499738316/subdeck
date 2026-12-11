@@ -7,6 +7,7 @@ import {
   UpstreamError,
   withTimeout,
 } from './upstream-http.js';
+import type { SessionRequestOptions, UpstreamDeps } from './upstream-http.js';
 import {
   isResponseFor,
   jsonRpcRequest,
@@ -15,9 +16,19 @@ import {
   requestHeaders,
   sseEvents,
 } from './messages.js';
+import type { RpcMessage } from './messages.js';
+import type { McpConfig } from '../config.js';
 
 export class HttpSession {
-  constructor(deps, target, config, timeoutMs) {
+  declare deps: UpstreamDeps;
+  declare target: string;
+  declare config: McpConfig;
+  declare timeoutMs: number;
+  declare sessionId: string;
+  declare initialized: boolean;
+  declare nextId: number;
+
+  constructor(deps: UpstreamDeps, target: string, config: McpConfig, timeoutMs: number) {
     this.deps = deps;
     this.target = target;
     this.config = config;
@@ -27,7 +38,7 @@ export class HttpSession {
     this.nextId = 1;
   }
 
-  async sendRaw(message, timeoutMs = this.timeoutMs) {
+  async sendRaw(message: RpcMessage, timeoutMs = this.timeoutMs): Promise<RpcMessage | null> {
     const body = JSON.stringify(message);
     const headers = requestHeaders(
       this.deps,
@@ -99,12 +110,16 @@ export class HttpSession {
     }
     this.initialized = true;
     await this.sendRaw({ jsonrpc: '2.0', method: 'notifications/initialized' }, timeoutMs).catch(
-      () => null,
+      (): null => null,
     );
     return response.result || {};
   }
 
-  async request(method, params, { timeoutMs = this.timeoutMs, retry = true } = {}) {
+  async request(
+    method: string,
+    params: unknown,
+    { timeoutMs = this.timeoutMs, retry = true }: SessionRequestOptions = {},
+  ): Promise<RpcMessage> {
     if (!this.initialized)
       await this.initialize(Math.min(timeoutMs, this.deps.MCP_INIT_TIMEOUT_MS));
     const id = this.nextId++;

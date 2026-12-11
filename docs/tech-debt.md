@@ -50,7 +50,7 @@ supersedes: []
 
 | 优先级 | 项 | 位置 | 下一步 |
 | --- | --- | --- | --- |
-| 高 | MCP WebSocket（ws/wss）上游握手仍可能 DNS rebinding：`assertSafeTarget` 后由 WebSocket 运行时自行解析域名 | `src/modules/b5b/mcp/upstream/session-ws.js` | 4.12.0 的 fetch 固定 IP 改造不覆盖 WebSocket（06-decision-01 裁决）；单独立项评估固定连接/禁用 ws/wss 或改经本机代理 |
+| 高 | MCP WebSocket（ws/wss）上游握手仍可能 DNS rebinding：`assertSafeTarget` 后由 WebSocket 运行时自行解析域名 | `src/modules/b5b/mcp/upstream/session-ws.ts` | 4.12.0 的 fetch 固定 IP 改造不覆盖 WebSocket（06-decision-01 裁决）；单独立项评估固定连接/禁用 ws/wss 或改经本机代理 |
 | 高 | 公开 profile 读路径逐成员写库并反复全表扫描 | `src/modules/b6a/public/content.js`、`src/modules/b3b/aggregates/{content,repository-data}.ts` | 请求内一次性加载链接/token 映射，仅在 token 变化时 UPDATE |
 | 高 | SQLite 未显式设置 `journal_mode`/`synchronous` | `src/platform/database-file.ts`、`src/platform/db.ts` | 评估 WAL + NORMAL，先补备份/恢复与并发测试 |
 | 高 | 访问日志逐请求同步 INSERT（文档已改为同步口径） | `src/modules/b6a/access-log.js`、`src/modules/b5a/gateway/access-log.ts` | 评估有界队列 + 复用 prepared statement + 关闭前 flush |

@@ -22,6 +22,8 @@ import {
 } from './constants.js';
 import { createApi } from './api.js';
 import { createTools, normalizeUpstreamTools } from './tools.js';
+import type { UpstreamDeps } from './upstream-http.js';
+import type { StdioState } from './session-stdio.js';
 
 const DEFAULT_DEPENDENCIES = Object.freeze({
   MCP_INIT_TIMEOUT_MS,
@@ -41,7 +43,7 @@ const DEFAULT_DEPENDENCIES = Object.freeze({
   MCP_SERVER_VERSION,
 });
 
-function resolveDeps(deps) {
+function resolveDeps(deps: UpstreamDeps): UpstreamDeps {
   if (typeof deps?.fetchImpl !== 'function') {
     throw new TypeError('createMcpUpstream 需要注入 fetchImpl');
   }
@@ -58,9 +60,9 @@ function resolveDeps(deps) {
   });
 }
 
-export function createMcpUpstream(deps = {}) {
+export function createMcpUpstream(deps: UpstreamDeps = {}) {
   const ctx = resolveDeps(deps);
-  const stdioState = { active: 0, locks: new Map(), restarts: new Map() };
+  const stdioState: StdioState = { active: 0, locks: new Map(), restarts: new Map() };
   const tools = createTools(ctx, stdioState);
   return { ...createApi(ctx, tools), normalizeUpstreamTools };
 }

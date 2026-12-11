@@ -12,7 +12,51 @@ import {
 
 const MAX_RATE_BUCKETS = 10_000;
 
-function pruneBuckets(rateBuckets, now) {
+/** 单桶计数与窗口重置时间。 */
+export interface RateBucket {
+  count: number;
+  resetAt: number;
+}
+
+/** 限流桶表（key 为 `ip:*`/`endpoint:*`/`token:*`/`tool:*`）。 */
+export type RateBuckets = Map<string, RateBucket>;
+
+/** 限流端点引用。 */
+export interface RateLimitEndpointRef {
+  type: unknown;
+  id: unknown;
+}
+
+/** 限流 Token 引用（rate_limit 为库列，使用前经既有夹取）。 */
+export interface RateLimitTokenRef {
+  id: unknown;
+  rate_limit: unknown;
+}
+
+/** 一次 tools/call 的四维限流入参。 */
+export interface RateLimitInput {
+  ip?: unknown;
+  endpoint: RateLimitEndpointRef;
+  token: RateLimitTokenRef;
+  toolName?: unknown;
+  network?: unknown;
+  now: number;
+}
+
+/** 限流结果：超限时为失败维度与向上取整的 Retry-After 秒数。 */
+export interface RateLimitResult {
+  ok: boolean;
+  scope?: string;
+  retryAfter?: number;
+}
+
+/** 单桶结果。 */
+export interface BucketResult {
+  ok: boolean;
+  retryAfter: number;
+}
+
+function pruneBuckets(rateBuckets: RateBuckets, now: number) {
   for (const [key, bucket] of rateBuckets) {
     if (bucket.resetAt <= now) rateBuckets.delete(key);
   }
@@ -23,7 +67,13 @@ function pruneBuckets(rateBuckets, now) {
   }
 }
 
-function consumeBucket(rateBuckets, key, limit, now, windowMs = 60_000) {
+function consumeBucket(
+  rateBuckets: RateBuckets,
+  key: string,
+  limit: number,
+  now: number,
+  windowMs = 60_000,
+): BucketResult {
   if (rateBuckets.size > MAX_RATE_BUCKETS) pruneBuckets(rateBuckets, now);
   let bucket = rateBuckets.get(key);
   if (!bucket || bucket.resetAt <= now) {
@@ -37,9 +87,12 @@ function consumeBucket(rateBuckets, key, limit, now, windowMs = 60_000) {
   return { ok: true, retryAfter: 0 };
 }
 
-function consumeRateLimit(rateBuckets, { ip, endpoint, token, toolName, network, now }) {
+function consumeRateLimit(
+  rateBuckets: RateBuckets,
+  { ip, endpoint, token, toolName, network, now }: RateLimitInput,
+): RateLimitResult {
   const tokenLimit = Math.min(600, Math.max(1, Number(token.rate_limit) || 60));
-  const checks = [
+  const checks: Array<{ key: string; limit: number; scope: string }> = [
     { key: `ip:${ip || 'unknown'}`, limit: MCP_IP_RATE_PER_MINUTE, scope: 'ip' },
     {
       key: `endpoint:${endpoint.type}:${endpoint.id}`,
@@ -60,8 +113,8 @@ function consumeRateLimit(rateBuckets, { ip, endpoint, token, toolName, network,
   return { ok: true };
 }
 
-export function createRateLimiter(rateBuckets) {
+export function createRateLimiter(rateBuckets: RateBuckets) {
   return {
-    consumeRateLimit: (options) => consumeRateLimit(rateBuckets, options),
+    consumeRateLimit: (options: RateLimitInput) => consumeRateLimit(rateBuckets, options),
   };
 }

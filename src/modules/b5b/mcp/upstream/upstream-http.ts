@@ -11,30 +11,112 @@ import { MCP_PROTOCOL_VERSION, MCP_REDIRECT_LIMIT } from './constants.js';
 
 export { MCP_REDIRECT_LIMIT };
 
+/** 上游响应头 seam（fetch 响应 headers.get）。 */
+export interface UpstreamHeaders {
+  get(name: string): string | null;
+}
+
+/** 上游响应体 reader（流式读取与取消）。 */
+export interface UpstreamStreamReader {
+  read(): Promise<{ done: boolean; value?: Uint8Array }>;
+  cancel(): Promise<unknown>;
+}
+
+/** 上游响应体（可取消；读取上限由调用方控制）。 */
+export interface UpstreamBody {
+  getReader(): UpstreamStreamReader;
+  cancel(): Promise<unknown>;
+}
+
+/** 注入 fetch 的响应形状（status/headers/body）。 */
+export interface UpstreamResponse {
+  status: number;
+  headers: UpstreamHeaders;
+  body?: UpstreamBody | null;
+}
+
+/** 注入 fetch 实现（组合根默认 outboundFetch；测试注入回环）。 */
+export type FetchImpl = (url: unknown, init?: unknown) => Promise<UpstreamResponse>;
+
+/** WebSocket 构造器 seam（缺省回退 globalThis.WebSocket）。 */
+export type WebSocketConstructor = new (url: unknown) => {
+  readyState: number;
+  addEventListener(event: string, listener: (event: { data?: unknown }) => void): void;
+  send(data: string): void;
+  close(): void;
+};
+
+/** 上游依赖（限额常量 + 注入 fetch/WebSocket/spawn/now/dataDir/dnsLookup）。 */
+export interface UpstreamDeps {
+  fetchImpl?: FetchImpl;
+  WebSocketImpl?: WebSocketConstructor;
+  spawnImpl?: unknown;
+  now?: () => number;
+  dataDir?: unknown;
+  dnsLookup?: unknown;
+  MCP_INIT_TIMEOUT_MS?: number;
+  MCP_CALL_TIMEOUT_DEFAULT_MS?: number;
+  MCP_CALL_TIMEOUT_MAX_MS?: number;
+  MCP_UPSTREAM_BODY_LIMIT?: number;
+  MCP_UPSTREAM_SSE_EVENT_LIMIT?: number;
+  MCP_UPSTREAM_MAX_TOOLS?: number;
+  MCP_STDIO_OUTPUT_LIMIT?: number;
+  MCP_STDIO_MAX_CONCURRENCY?: number;
+  MCP_STDIO_MAX_RESTARTS?: number;
+  MCP_STDIO_RESTART_COOLDOWN_MS?: number;
+  MCP_SSE_MAX_RECONNECTS?: number;
+  MCP_SSE_RECONNECT_BACKOFF_MS?: number;
+  MCP_SSE_ENDPOINT_WAIT_MS?: number;
+  MCP_PROTOCOL_VERSION?: string;
+  MCP_SERVER_VERSION?: string;
+  [key: string]: unknown;
+}
+
+/** 会话请求选项（retry 只在 http 传输使用）。 */
+export interface SessionRequestOptions {
+  timeoutMs?: number;
+  retry?: boolean;
+}
+
+/** 手动跟随重定向的请求选项。 */
+export interface FetchUpstreamOptions {
+  allowPrivate?: unknown;
+  method: string;
+  headers: { [key: string]: string };
+  body?: unknown;
+  signal?: AbortSignal;
+  crossOrigin?: boolean;
+}
+
 export class UpstreamError extends Error {
-  constructor(code, message) {
+  declare code: string;
+  declare sessionExpired?: boolean;
+  constructor(code: string, message: string) {
     super(message);
     this.name = 'UpstreamError';
     this.code = code;
   }
 }
 
-export function sanitizeMessage(value) {
+export function sanitizeMessage(value: unknown) {
   // 与 lastError/网关错误共用同一脱敏实现，覆盖裸 host/IP、authorization/api_key 等形态。
   return sanitizeUpstreamMessage(value, 200);
 }
 
-export function toUpstreamError(err, fallback = 'upstream_unavailable') {
+export function toUpstreamError(
+  err: { name?: unknown; code?: unknown; message?: unknown } | null | undefined,
+  fallback = 'upstream_unavailable',
+) {
   if (err instanceof UpstreamError) return err;
   const aborted = err?.name === 'AbortError' || err?.code === 'ABORT_ERR';
   return new UpstreamError(aborted ? 'upstream_timeout' : fallback, sanitizeMessage(err?.message));
 }
 
-export function isTimeout(err) {
+export function isTimeout(err: { name?: unknown; code?: unknown } | null | undefined) {
   return err?.name === 'AbortError' || err?.code === 'ABORT_ERR' || err?.code === 'ETIMEDOUT';
 }
 
-export function withTimeout(ms) {
+export function withTimeout(ms: number) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(1, ms));
   if (typeof timer.unref === 'function') timer.unref();
@@ -42,10 +124,14 @@ export function withTimeout(ms) {
 }
 
 export async function assertSafeTarget(
-  url,
-  { allowPrivate, protocols = ['http:', 'https:'], lookup } = {},
-) {
-  let parsed;
+  url: string,
+  {
+    allowPrivate,
+    protocols = ['http:', 'https:'],
+    lookup,
+  }: { allowPrivate?: unknown; protocols?: string[]; lookup?: unknown } = {},
+): Promise<URL> {
+  let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
@@ -65,7 +151,9 @@ export async function assertSafeTarget(
         : parsed.toString();
   try {
     // 返回携带本次解析结果的 URL：HTTP/SSE 出站直接用它建立连接。
-    const options = { allowPrivate: Boolean(allowPrivate) };
+    const options: { allowPrivate: boolean; lookup?: unknown } = {
+      allowPrivate: Boolean(allowPrivate),
+    };
     if (typeof lookup === 'function') options.lookup = lookup;
     return await assertSafeUrl(probe, options);
   } catch {
@@ -74,7 +162,9 @@ export async function assertSafeTarget(
 }
 
 /** 跨源后允许保留的系统默认头（白名单的值来源；不含用户配置值）。 */
-export function systemHeaders(protocolVersion = MCP_PROTOCOL_VERSION) {
+export function systemHeaders(protocolVersion: string = MCP_PROTOCOL_VERSION): {
+  [key: string]: string;
+} {
   return {
     'content-type': 'application/json',
     accept: 'application/json, text/event-stream',
@@ -83,7 +173,7 @@ export function systemHeaders(protocolVersion = MCP_PROTOCOL_VERSION) {
 }
 
 /** 等待 endpoint 的超时拒绝；预先标记已处理，事件流请求失败后 close() 不会产生未处理的拒绝。 */
-export function endpointTimeout(signal) {
+export function endpointTimeout(signal: AbortSignal) {
   const promise = new Promise((_, reject) => {
     signal.addEventListener(
       'abort',
@@ -91,11 +181,13 @@ export function endpointTimeout(signal) {
       { once: true },
     );
   });
-  promise.catch(() => null);
+  promise.catch((): null => null);
   return promise;
 }
 
-export async function discardBody(response) {
+export async function discardBody(
+  response: { body?: { cancel?: () => Promise<unknown> } | null } | null | undefined,
+) {
   try {
     await response.body?.cancel();
   } catch {
@@ -114,10 +206,10 @@ export async function discardBody(response) {
  * - 返回 { response, crossOrigin }：crossOrigin 表示全程是否离开过 url 的源（含首跳本身跨源）。
  */
 export async function fetchUpstream(
-  deps,
-  url,
-  { allowPrivate, method, headers, body, signal, crossOrigin = false },
-) {
+  deps: UpstreamDeps,
+  url: string,
+  { allowPrivate, method, headers, body, signal, crossOrigin = false }: FetchUpstreamOptions,
+): Promise<{ response: UpstreamResponse; crossOrigin: boolean }> {
   const fetchImpl = deps?.fetchImpl;
   if (typeof fetchImpl !== 'function') {
     throw new UpstreamError('upstream_unavailable', '缺少上游 fetch 实现');
@@ -142,7 +234,7 @@ export async function fetchUpstream(
     if (redirects >= MCP_REDIRECT_LIMIT) {
       throw new UpstreamError('upstream_protocol_error', '上游重定向次数过多');
     }
-    let nextUrl;
+    let nextUrl: string;
     try {
       nextUrl = new URL(location, request.url).toString();
     } catch {
