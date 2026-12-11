@@ -8,10 +8,25 @@ import {
 import { tvboxRunView } from '../check-run-view.js';
 import { buildTvboxUniverse } from './universe.js';
 import { latestCheckRows, latestRunRow } from './rows.js';
+import type { TvboxTiming } from './constants.js';
+import type { TvboxCheckRow } from './rows.js';
+import type { TvboxRunState } from './run.js';
+import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
 
-export function getTvboxCheckSummary(db, { runs, clock = Date.now, timing } = {}) {
+interface CountRow extends SqlRow {
+  n: number;
+}
+
+export function getTvboxCheckSummary(
+  db: PlatformDatabase,
+  {
+    runs,
+    clock = Date.now,
+    timing,
+  }: { runs?: { active(): TvboxRunState | null }; clock?: () => number; timing?: TvboxTiming } = {},
+) {
   const universe = buildTvboxUniverse(db, { scope: { mode: 'all' } });
-  const latest = new Map();
+  const latest = new Map<string, TvboxCheckRow>();
   for (const row of latestCheckRows(db, clock())) {
     latest.set(`${row.resource_id}:${row.target_hash}`, row);
   }
@@ -36,7 +51,7 @@ export function getTvboxCheckSummary(db, { runs, clock = Date.now, timing } = {}
        WHERE kind = 'tvbox_json' AND merged_into IS NULL AND enabled = 1
          AND (tvbox_epg_template <> '' OR tvbox_logo_template <> '')`,
     )
-    .get();
+    .get() as CountRow | undefined;
   const templateResources = Number(templateRows?.n) || 0;
   return {
     resources: universe.resources.length,

@@ -50,7 +50,7 @@ export interface BookSourceServices {
   activeRun(): BookSourceRunState | null;
   getRunRow(id: unknown): BookSourceCheckRunRow | null;
   exportRun(
-    run: { run_id?: unknown },
+    run: { run_id?: string | null },
     options?: { status?: string; state?: unknown },
   ): { csv: string; rows: number; truncated: boolean; disposition: string };
   getRunState(id: unknown): BookSourceRunState | null;

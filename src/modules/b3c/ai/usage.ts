@@ -17,13 +17,116 @@ import { paginationOf, readPagination } from '../../b3b/service.js';
 import { aiView } from '../../b3b/service.js';
 import { readAiBudgetEnforcement } from '../settings.js';
 import { listResourceRowsByKind } from '../repository.js';
+import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
 
-function finiteNonNegative(value) {
+/** 用量报表查询参数（GET 只读，宽度输入由 readPagination/白名单兜底）。 */
+export type UsageQuery = {
+  scope?: unknown;
+  period?: unknown;
+  page?: unknown;
+  pageSize?: unknown;
+};
+
+type BudgetValue = ReturnType<typeof normalizeAiBudget>['value'];
+type ReportItem = {
+  scope: string;
+  scopeId: number;
+  name: string;
+  period: string;
+  periodKey: string;
+  resetAt: string;
+  enabled: boolean;
+  active: boolean;
+  hardAction: string;
+  softPercent: number;
+  limits: { tokens: number | null; cost: number | null };
+  tokenBudgetApplicable: boolean;
+  tokensIn: number;
+  tokensOut: number;
+  tokens: number;
+  requests: number;
+  billableRequests: number;
+  characters: number;
+  audioSeconds: number;
+  images: number;
+  videoSeconds: number;
+  estimatedRequests: number;
+  cost: number;
+  costUnknown: number;
+  percent: number | null;
+  status: string;
+  lastAlertAt: string;
+  prediction: ReturnType<typeof computeBudgetPrediction>;
+};
+
+type ReportMeta = {
+  scope: string;
+  period: string;
+  periodKey: string;
+  resetAt: string;
+  enforcement: boolean;
+};
+
+export type UsageReportPage = {
+  items: ReportItem[];
+  pagination: {
+    page: number;
+    pageSize: number;
+    total: number;
+    totalPages: number;
+    hasMore: boolean;
+  };
+  meta: ReportMeta;
+};
+
+export interface AiUsageReportFn {
+  (query?: UsageQuery): UsageReportPage;
+  all(query?: UsageQuery): ReportItem[];
+}
+
+/** ai_usage_counters 行（数值列继续 Number() 归一）。 */
+interface AiUsageCounterRow extends SqlRow {
+  tokens_in?: number | null;
+  tokens_out?: number | null;
+  requests?: number | null;
+  billable_requests?: number | null;
+  cost?: number | null;
+  cost_unknown?: number | null;
+  characters?: number | null;
+  audio_seconds?: number | null;
+  images?: number | null;
+  video_seconds?: number | null;
+  estimated_requests?: number | null;
+  soft_alert_at?: string | null;
+  hard_alert_at?: string | null;
+  updated_at?: string | null;
+}
+
+/** aggregates（kind='ai'）行。 */
+interface AiAggregateRow extends SqlRow {
+  id: number;
+  name: string;
+  config: string | null;
+}
+
+interface ConfiguredItem {
+  scopeType: string;
+  scopeId: number;
+  name: string;
+  budget: BudgetValue;
+  tokenBudget: boolean;
+}
+
+interface TokenBudgetResource {
+  ai?: { modelType?: string; models?: unknown; model?: unknown } | null;
+}
+
+function finiteNonNegative(value: unknown): number {
   const number = Number(value);
   return Number.isFinite(number) && number > 0 ? number : 0;
 }
 
-function usageFromRow(row) {
+function usageFromRow(row: AiUsageCounterRow | null | undefined) {
   const tokensIn = finiteNonNegative(row?.tokens_in);
   const tokensOut = finiteNonNegative(row?.tokens_out);
   return {
@@ -45,17 +148,28 @@ function usageFromRow(row) {
   };
 }
 
-function counterRow(db, scopeType, scopeId, periodType, periodKey) {
+function counterRow(
+  db: PlatformDatabase,
+  scopeType: string,
+  scopeId: number,
+  periodType: string,
+  periodKey: string,
+): AiUsageCounterRow | undefined {
   return db
     .prepare(
       `SELECT * FROM ai_usage_counters
        WHERE scope_type = ? AND scope_id = ? AND period_type = ? AND period_key = ?`,
     )
-    .get(String(scopeType), Number(scopeId), String(periodType), String(periodKey));
+    .get(String(scopeType), Number(scopeId), String(periodType), String(periodKey)) as
+    AiUsageCounterRow | undefined;
 }
 
 /** 与旧 tokenBudgetAppliesToModel 同语义；resource 为 aiView 投影。 */
-function tokenBudgetAppliesToModel(resource, model = '', row = null) {
+function tokenBudgetAppliesToModel(
+  resource: TokenBudgetResource,
+  model = '',
+  row: ReturnType<typeof aiModelRows>[number] | null = null,
+): boolean {
   const ai = resource?.ai || {};
   const name = String(model ?? '').trim();
   const target =
@@ -76,11 +190,11 @@ function tokenBudgetAppliesToModel(resource, model = '', row = null) {
   return aiDefaultBillingUnit(modelType) === 'tokens';
 }
 
-function configuredAggregates(db) {
+function configuredAggregates(db: PlatformDatabase): ConfiguredItem[] {
   const rows = db
     .prepare("SELECT id, name, config FROM aggregates WHERE kind = 'ai' ORDER BY id ASC")
-    .all();
-  const list = [];
+    .all() as AiAggregateRow[];
+  const list: ConfiguredItem[] = [];
   for (const row of rows) {
     let config;
     try {
@@ -102,7 +216,7 @@ function configuredAggregates(db) {
   return list;
 }
 
-function configuredModels(db) {
+function configuredModels(db: PlatformDatabase): ConfiguredItem[] {
   return listResourceRowsByKind(db, 'ai_model')
     .map((row) => ({ row, view: aiView(row, { hasKey: false }) }))
     .filter(({ view }) => budgetHasConfig(view?.budget))
@@ -115,7 +229,10 @@ function configuredModels(db) {
     }));
 }
 
-function reportLimits(item, periodType) {
+function reportLimits(
+  item: ConfiguredItem,
+  periodType: string,
+): { tokens: number | null; cost: number | null } {
   if (periodType === 'month') {
     return {
       tokens: item.tokenBudget ? item.budget.monthlyTokens : null,
@@ -125,7 +242,13 @@ function reportLimits(item, periodType) {
   return { tokens: item.tokenBudget ? item.budget.dailyTokens : null, cost: item.budget.dailyCost };
 }
 
-function reportItem(db, item, periodType, now, enforcement) {
+function reportItem(
+  db: PlatformDatabase,
+  item: ConfiguredItem,
+  periodType: string,
+  now: number,
+  enforcement: boolean,
+): ReportItem {
   const range = budgetPeriodRange(periodType, now);
   const usage = usageFromRow(counterRow(db, item.scopeType, item.scopeId, periodType, range.key));
   const evaluated = evaluateBudgetUsage(
@@ -175,7 +298,11 @@ function reportItem(db, item, periodType, now, enforcement) {
 }
 
 /** 全量报表（导出用）：不分页，保持与分页响应同一排序与口径。 */
-function buildReport(db, query, now) {
+function buildReport(
+  db: PlatformDatabase,
+  query: UsageQuery,
+  now: number,
+): { items: ReportItem[]; meta: ReportMeta } {
   const scopeType = query.scope === 'model' ? 'model' : 'aggregate';
   const periodType = query.period === 'month' ? 'month' : 'day';
   const enforcement = readAiBudgetEnforcement(db);
@@ -195,9 +322,12 @@ function buildReport(db, query, now) {
   };
 }
 
-export function createAiUsageService({ db, clock = Date.now } = {}) {
+export function createAiUsageService({
+  db,
+  clock = Date.now,
+}: { db?: PlatformDatabase; clock?: () => number } = {}): AiUsageReportFn {
   if (!db) throw new Error('AI 用量服务需要 db');
-  function usageReport(query = {}) {
+  function usageReport(query: UsageQuery = {}): UsageReportPage {
     const now = clock();
     const report = buildReport(db, query, now);
     const { page, pageSize, offset } = readPagination(query);
@@ -207,7 +337,10 @@ export function createAiUsageService({ db, clock = Date.now } = {}) {
       meta: report.meta,
     };
   }
-  usageReport.all = function usageReportAll(query = {}) {
+  interface usageReport {
+    all: (query?: UsageQuery) => ReportItem[];
+  }
+  usageReport.all = function usageReportAll(query: UsageQuery = {}) {
     return buildReport(db, query, clock()).items;
   };
   return usageReport;

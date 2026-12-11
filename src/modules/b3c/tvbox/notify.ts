@@ -8,13 +8,26 @@ import { clampText } from './constants.js';
 const SUSPECT_MIN_RESOLVED = 5;
 const SUSPECT_RATIO = 0.3;
 
-export function shouldNotifyTvboxRun({ passed = 0, suspect = 0 } = {}) {
+export function shouldNotifyTvboxRun({
+  passed = 0,
+  suspect = 0,
+}: { passed?: unknown; suspect?: unknown } = {}): boolean {
   const resolved = Number(passed) + Number(suspect);
   if (resolved < SUSPECT_MIN_RESOLVED) return false;
   return Number(suspect) / resolved >= SUSPECT_RATIO;
 }
 
-export function buildTvboxNotification({ checked, passed, suspect, resourceNames = [] }) {
+export function buildTvboxNotification({
+  checked,
+  passed,
+  suspect,
+  resourceNames = [],
+}: {
+  checked?: unknown;
+  passed?: unknown;
+  suspect?: unknown;
+  resourceNames?: unknown[];
+}) {
   const resolved = Number(passed) + Number(suspect);
   const percent = resolved ? Math.round((Number(suspect) / resolved) * 100) : 0;
   const names = resourceNames
@@ -37,7 +50,15 @@ export function buildTvboxNotification({ checked, passed, suspect, resourceNames
 }
 
 /** 批次结束调用；未达阈值或未注入 dispatch 时静默跳过。 */
-export function notifyTvboxRun(state, dispatch) {
+export function notifyTvboxRun(
+  state: {
+    passed?: unknown;
+    suspect?: unknown;
+    checked?: unknown;
+    suspectNames?: unknown[];
+  } | null,
+  dispatch: unknown,
+): unknown {
   try {
     if (typeof dispatch !== 'function' || !shouldNotifyTvboxRun(state)) return null;
     return dispatch(

@@ -10,19 +10,78 @@ import {
   tvboxRunView,
 } from '../check-run-view.js';
 import { paginationOf, readPagination } from '../../b3b/service.js';
+import type { CheckRunView, RunRowLike, RunStateLike } from '../check-run-view.js';
 
-function typeError() {
+export interface CheckRunCreateInput {
+  type?: unknown;
+  scope?: unknown;
+}
+
+export interface CheckRunListQuery {
+  type?: unknown;
+  status?: unknown;
+  page?: unknown;
+  pageSize?: unknown;
+}
+
+export interface CheckRunExportQuery {
+  status?: string;
+}
+
+interface SubscriptionDomain {
+  startRun(input: { scope: unknown }): Promise<RunStateLike>;
+  getRun(id: unknown): CheckRunView | null;
+  listRuns(): RunStateLike[];
+  cancelRun(id: unknown): { state: RunStateLike; firstTime: boolean };
+}
+
+interface BookSourceDomain {
+  startRun(input: { scope: unknown }): {
+    state: RunStateLike;
+    remaining: number;
+    truncatedTargets?: number;
+  };
+  getRun(id: unknown): CheckRunView | null;
+  getRunRow(id: unknown): RunRowLike | null;
+  getRunState(id: unknown): RunStateLike | null;
+  listRuns(): Array<{ row: RunRowLike | null; state?: RunStateLike | null }>;
+  cancelRun(id: unknown): { view: CheckRunView | null; firstTime: boolean };
+  exportRun(
+    row: RunRowLike | null,
+    options: { status: string; state: RunStateLike | null },
+  ): unknown;
+}
+
+interface TvboxDomain {
+  startRun(input: { scope: unknown }): {
+    state: RunStateLike;
+    remaining: number;
+    truncatedTargets: number;
+  };
+  getRun(id: unknown): CheckRunView | null;
+  getRunRow(id: unknown): RunRowLike | null;
+  listRuns(): Array<{ row: RunRowLike; state: RunStateLike | null }>;
+  cancelRun(id: unknown): { view: CheckRunView | null; firstTime: boolean };
+}
+
+export interface CheckRunDomains {
+  subscription: SubscriptionDomain;
+  bookSource: BookSourceDomain;
+  tvbox: TvboxDomain;
+}
+
+function typeError(): HttpError {
   return new HttpError(422, '请求参数校验未通过', {
     code: 'validation_failed',
     fieldErrors: [{ path: 'body.type', message: 'type 必须是 subscription/book-source/tvbox' }],
   });
 }
 
-function unknownRun() {
+function unknownRun(): HttpError {
   return new HttpError(404, '体检作业不存在', { code: 'check_run_not_found' });
 }
 
-function validateStatus(status) {
+function validateStatus(status: unknown): string {
   if (status === undefined) return 'all';
   const value = String(status);
   if (!['all', 'queued', 'running', 'finished', 'failed', 'cancelled'].includes(value)) {
@@ -34,7 +93,11 @@ function validateStatus(status) {
   return value;
 }
 
-function createViewFor(domains, type, state) {
+function createViewFor(
+  domains: Partial<CheckRunDomains>,
+  type: string,
+  state: RunStateLike,
+): CheckRunView | null {
   if (type === 'subscription') return subscriptionRunView(state);
   const row =
     type === 'book-source'
@@ -43,7 +106,7 @@ function createViewFor(domains, type, state) {
   return runView(type, row, state);
 }
 
-async function createRun(domains, input = {}) {
+async function createRun(domains: Partial<CheckRunDomains>, input: CheckRunCreateInput = {}) {
   const type = String(input.type || '');
   if (!CHECK_RUN_TYPES.includes(type)) throw typeError();
   const scope = input.scope && typeof input.scope === 'object' ? input.scope : { mode: 'all' };
@@ -65,7 +128,7 @@ async function createRun(domains, input = {}) {
   };
 }
 
-function detectType(domains, id) {
+function detectType(domains: Partial<CheckRunDomains>, id: unknown): string | null {
   const prefixed = typeFromCheckRunId(id);
   if (prefixed) return prefixed;
   if (domains.bookSource.getRunRow(id)) return 'book-source';
@@ -73,7 +136,7 @@ function detectType(domains, id) {
   return null;
 }
 
-function getRun(domains, id) {
+function getRun(domains: Partial<CheckRunDomains>, id: unknown): CheckRunView | null {
   const type = detectType(domains, id);
   if (!type) throw unknownRun();
   if (type === 'subscription') return domains.subscription.getRun(id);
@@ -81,14 +144,14 @@ function getRun(domains, id) {
   return domains.tvbox.getRun(id);
 }
 
-function getRow(domains, id) {
+function getRow(domains: Partial<CheckRunDomains>, id: unknown): RunRowLike | null {
   const type = detectType(domains, id);
   if (!type) throw unknownRun();
   if (type === 'subscription') return null;
   return type === 'book-source' ? domains.bookSource.getRunRow(id) : domains.tvbox.getRunRow(id);
 }
 
-function collectViews(domains, typeFilter) {
+function collectViews(domains: Partial<CheckRunDomains>, typeFilter: string): CheckRunView[] {
   const views = [];
   if (!typeFilter || typeFilter === 'subscription') {
     for (const state of domains.subscription.listRuns()) {
@@ -108,7 +171,7 @@ function collectViews(domains, typeFilter) {
   return views;
 }
 
-function listRuns(domains, query = {}) {
+function listRuns(domains: Partial<CheckRunDomains>, query: CheckRunListQuery = {}) {
   const typeFilter = query.type === undefined ? '' : String(query.type);
   if (typeFilter && !CHECK_RUN_TYPES.includes(typeFilter)) {
     throw new HttpError(422, '请求参数校验未通过', {
@@ -127,7 +190,7 @@ function listRuns(domains, query = {}) {
   };
 }
 
-function cancelRun(domains, id) {
+function cancelRun(domains: Partial<CheckRunDomains>, id: unknown) {
   const type = detectType(domains, id);
   if (!type) throw unknownRun();
   if (type === 'subscription') {
@@ -139,7 +202,11 @@ function cancelRun(domains, id) {
   return { view: result.view, firstTime: result.firstTime, type };
 }
 
-function exportRun(domains, id, query = {}) {
+function exportRun(
+  domains: Partial<CheckRunDomains>,
+  id: unknown,
+  query: CheckRunExportQuery = {},
+) {
   const type = detectType(domains, id);
   if (!type) throw unknownRun();
   if (type === 'subscription') {
@@ -160,16 +227,16 @@ function exportRun(domains, id, query = {}) {
   });
 }
 
-export function createCheckRunService(domains = {}) {
+export function createCheckRunService(domains: Partial<CheckRunDomains> = {}) {
   return {
-    create: (input) => createRun(domains, input),
-    get: (id) => getRun(domains, id),
-    getRow: (id) => getRow(domains, id),
-    list: (query) => listRuns(domains, query),
-    cancel: (id) => cancelRun(domains, id),
-    exportRun: (id, query) => exportRun(domains, id, query),
-    statusOf: (id) => getRun(domains, id).status,
-    detectType: (id) => detectType(domains, id),
+    create: (input?: CheckRunCreateInput) => createRun(domains, input),
+    get: (id: unknown) => getRun(domains, id),
+    getRow: (id: unknown) => getRow(domains, id),
+    list: (query?: CheckRunListQuery) => listRuns(domains, query),
+    cancel: (id: unknown) => cancelRun(domains, id),
+    exportRun: (id: unknown, query?: CheckRunExportQuery) => exportRun(domains, id, query),
+    statusOf: (id: unknown) => getRun(domains, id).status,
+    detectType: (id: unknown) => detectType(domains, id),
     runViewForList,
   };
 }

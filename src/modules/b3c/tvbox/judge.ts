@@ -2,8 +2,23 @@
 import { parseTvboxJson } from '../../tvbox/core/index.js';
 import { detectBookSourceChallenge } from '../book-source/challenge.js';
 import { SNIFF_LIMIT } from './outcome.js';
+import type { TvboxLiveChannel, TvboxParsedLive } from './live-parse.js';
 
-function looksLikeHtml(text) {
+/** 响应分类结果（字段集合/键序由各分支字面量固定）。 */
+export interface TvboxJudgeResult {
+  status: string;
+  reasonCode: string;
+  parseStatus: string;
+  channels?: TvboxLiveChannel[];
+  groupCount?: number;
+  badLines?: number;
+}
+
+export interface JudgeLiveDeps {
+  parseTvboxLiveList(text: unknown): TvboxParsedLive;
+}
+
+function looksLikeHtml(text: unknown): boolean {
   const head = String(text || '')
     .trimStart()
     .slice(0, 64)
@@ -11,7 +26,7 @@ function looksLikeHtml(text) {
   return head.startsWith('<!doctype html') || head.startsWith('<html');
 }
 
-export function judgeJsonTarget(text) {
+export function judgeJsonTarget(text: unknown): TvboxJudgeResult {
   let config;
   try {
     config = parseTvboxJson(text, 'TVBox 接口');
@@ -29,7 +44,7 @@ export function judgeJsonTarget(text) {
   return { status: 'pass', reasonCode: '', parseStatus: 'ok' };
 }
 
-export function judgeLiveTarget(text, deps) {
+export function judgeLiveTarget(text: unknown, deps: JudgeLiveDeps): TvboxJudgeResult {
   if (looksLikeHtml(text)) {
     return {
       status: 'unknown',
@@ -61,7 +76,11 @@ export function judgeLiveTarget(text, deps) {
   };
 }
 
-export function judgeTvboxBody(target, { text, contentType, finalUrl }, deps) {
+export function judgeTvboxBody(
+  target: { type?: string },
+  { text, contentType, finalUrl }: { text: unknown; contentType?: string; finalUrl?: string },
+  deps: JudgeLiveDeps,
+): TvboxJudgeResult {
   if (!String(text || '').trim()) {
     return { status: 'unknown', reasonCode: 'empty_body', parseStatus: '' };
   }

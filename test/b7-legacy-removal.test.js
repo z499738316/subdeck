@@ -428,8 +428,7 @@ const MIGRATED_B3B_JS = [
   'src/modules/b3b/resources/versions/summary.js',
 ];
 
-// 批次 5g：b3c/book-source 14 + b3c/subscription 9 旧 .js 路径必须全部消失（同路径 .ts）；
-// b3c 其余 28 个 .js（5h）继续允许存在，不得断言整目录 0 .js。
+// 批次 5g/5h：b3c 51 个旧 .js 路径必须全部消失（同路径 .ts）；b3c 递归 51/51 全 .ts。
 const MIGRATED_B3C_JS = [
   'src/modules/b3c/book-source/challenge.js',
   'src/modules/b3c/book-source/constants.js',
@@ -454,6 +453,34 @@ const MIGRATED_B3C_JS = [
   'src/modules/b3c/subscription/run.js',
   'src/modules/b3c/subscription/service.js',
   'src/modules/b3c/subscription/views.js',
+  'src/modules/b3c/ai/models.js',
+  'src/modules/b3c/ai/service.js',
+  'src/modules/b3c/ai/usage-export.js',
+  'src/modules/b3c/ai/usage.js',
+  'src/modules/b3c/check-run-view.js',
+  'src/modules/b3c/check-runs/service.js',
+  'src/modules/b3c/hash.js',
+  'src/modules/b3c/ids.js',
+  'src/modules/b3c/repository.js',
+  'src/modules/b3c/safe-url.js',
+  'src/modules/b3c/settings.js',
+  'src/modules/b3c/tvbox/channel-sample.js',
+  'src/modules/b3c/tvbox/constants.js',
+  'src/modules/b3c/tvbox/execute.js',
+  'src/modules/b3c/tvbox/fetch-domain.js',
+  'src/modules/b3c/tvbox/fetch.js',
+  'src/modules/b3c/tvbox/judge.js',
+  'src/modules/b3c/tvbox/live-parse.js',
+  'src/modules/b3c/tvbox/notify.js',
+  'src/modules/b3c/tvbox/outcome.js',
+  'src/modules/b3c/tvbox/preview.js',
+  'src/modules/b3c/tvbox/probe.js',
+  'src/modules/b3c/tvbox/rows.js',
+  'src/modules/b3c/tvbox/run.js',
+  'src/modules/b3c/tvbox/service.js',
+  'src/modules/b3c/tvbox/summary.js',
+  'src/modules/b3c/tvbox/targets.js',
+  'src/modules/b3c/tvbox/universe.js',
 ];
 
 function assertModuleSubdirTsOnly(relDir, expectedTs) {
@@ -623,13 +650,8 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
   assertB3bAggregatesMigratedTsOnly();
   // 批次 5f：resources 递归 45/45 .ts、0 .js。
   assertB3bResourcesMigratedDirs();
-  // 批次 5g：b3c 两个子目录递归 14/0、9/0；b3c 顶层/tvbox/ai/check-runs 的 28 个 .js 属 5h。
-  assertModuleSubdirTsOnly('src/modules/b3c/book-source', 14);
-  assertModuleSubdirTsOnly('src/modules/b3c/subscription', 9);
-  const b3cJs = walk(path.join(root, 'src/modules/b3c'))
-    .map((file) => rel(file))
-    .filter((file) => file.endsWith('.js'));
-  assert.equal(b3cJs.length, 28, 'b3c 其余 28 个 .js 属批次 5h，必须原样保留');
+  // 批次 5g/5h：b3c 递归 51/51 全部 .ts、0 .js（b3c 收口，不再允许任何 b3c .js）。
+  assertModuleSubdirTsOnly('src/modules/b3c', 51);
   assertMigratedJsPathsAbsent();
 });
 

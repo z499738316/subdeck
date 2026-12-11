@@ -133,7 +133,7 @@ test('sqlite 调用点不显式传 undefined/void/可选链/布尔字面量', ()
   assert.deepEqual(offenders, []);
 });
 
-test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 23 个 .ts 进入 sqlite 语义扫描集合', () => {
+test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 个 .ts 进入 sqlite 语义扫描集合', () => {
   const scanned = new Set(collectSourceFiles());
   for (const [dir, expected] of [
     ['auth', 10],
@@ -144,7 +144,7 @@ test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g：auth 10 + settings 9 + audit-detail
     ['holidays', 14],
     ['b4', 20],
     ['b3b', 123],
-    ['b3c', 23],
+    ['b3c', 51],
   ]) {
     const files = fs
       .readdirSync(path.join(root, 'src/modules', dir), { recursive: true })

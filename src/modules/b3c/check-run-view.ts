@@ -5,7 +5,7 @@
  */
 import { CHECK_RUN_TYPES, typeFromCheckRunId } from './ids.js';
 
-export const CHECK_RUN_STATUSES = Object.freeze([
+export const CHECK_RUN_STATUSES: ReadonlyArray<string> = Object.freeze([
   'queued',
   'running',
   'finished',
@@ -13,13 +13,13 @@ export const CHECK_RUN_STATUSES = Object.freeze([
   'cancelled',
 ]);
 
-export const CHECK_RUN_ERRORS = Object.freeze({
+export const CHECK_RUN_ERRORS: Readonly<Record<string, string>> = Object.freeze({
   check_run_timeout: '体检批次超时',
   check_run_interrupted: '体检批次中断',
   internal_error: '体检批次失败',
 });
 
-export const SUBSCRIPTION_ITEM_STATUSES = Object.freeze([
+export const SUBSCRIPTION_ITEM_STATUSES: ReadonlyArray<string> = Object.freeze([
   'pending',
   'running',
   'ok',
@@ -28,7 +28,83 @@ export const SUBSCRIPTION_ITEM_STATUSES = Object.freeze([
   'incomplete',
 ]);
 
-export function progressOf(total, checked) {
+/** run/check DB 行的只读形状（5g 行接口与本批 tvbox 行接口按需满足）。 */
+export type RunRowLike = {
+  run_id?: string | null;
+  scope_mode?: string | null;
+  scope_resource_ids?: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+  created_at?: string | null;
+  cancelled?: number | null;
+  timed_out?: number | null;
+  interrupted?: number | null;
+  passed?: number | null;
+  suspect?: number | null;
+  unknown?: number | null;
+  request_count?: number | null;
+  duration_ms?: number | null;
+  total?: number | null;
+  checked?: number | null;
+  skipped_resources?: string | null;
+  sample_channels?: number | null;
+  live_lists?: number | null;
+  channels?: number | null;
+  bad_lines?: number | null;
+};
+
+/** 进程内 run state 的只读形状（三域 state 均满足）。 */
+export type RunStateLike = {
+  id?: string;
+  status?: string;
+  scope?: { mode?: unknown; resourceIds?: unknown };
+  createdAt?: string;
+  startedAt?: string;
+  finishedAt?: string;
+  cancelledAt?: string;
+  total?: number;
+  checked?: number;
+  summary?: { items?: unknown[] };
+  error?: { code: string; message: string } | null;
+  finished?: boolean;
+  cancelled?: boolean;
+  timedOut?: boolean;
+  requestCount?: number;
+  sampleChannels?: boolean;
+  liveLists?: number;
+  channels?: number;
+  badLines?: number;
+};
+
+export type RunScopeView = {
+  mode: string;
+  resourceIds: unknown[];
+  [key: string]: unknown;
+};
+
+export type ProgressView = {
+  total: number;
+  checked: number;
+  remaining: number;
+  percent: number;
+};
+
+export type CheckRunView = {
+  id: string;
+  type: string;
+  status: string;
+  scope: unknown;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  cancelledAt: string | null;
+  progress: ProgressView;
+  partial: boolean;
+  summary: { [key: string]: unknown };
+  error: { code: string; message: string } | null;
+};
+
+export function progressOf(total: unknown, checked: unknown): ProgressView {
   const safeTotal = Math.max(0, Number(total) || 0);
   const safeChecked = Math.min(safeTotal, Math.max(0, Number(checked) || 0));
   const percent = safeTotal > 0 ? Math.min(100, Math.floor((safeChecked / safeTotal) * 100)) : 0;
@@ -40,11 +116,11 @@ export function progressOf(total, checked) {
   };
 }
 
-function errorOf(code) {
+function errorOf(code: string): { code: string; message: string } | null {
   return code ? { code, message: CHECK_RUN_ERRORS[code] } : null;
 }
 
-function parseJsonArray(value) {
+function parseJsonArray(value: unknown): unknown[] {
   if (Array.isArray(value)) return value;
   try {
     const parsed = JSON.parse(String(value ?? '[]'));
@@ -54,11 +130,11 @@ function parseJsonArray(value) {
   }
 }
 
-function intOr(value, fallback = 0) {
+function intOr(value: unknown, fallback = 0): number {
   return Number(value ?? fallback) || 0;
 }
 
-function checkSummary(row, state, notStarted) {
+function checkSummary(row: RunRowLike | null, state: RunStateLike | null, notStarted: number) {
   const cancelled = intOr(row?.cancelled ?? (state?.cancelled ? 1 : 0));
   const timedOut = intOr(row?.timed_out ?? (state?.timedOut ? 1 : 0));
   const interrupted = intOr(row?.interrupted);
@@ -75,7 +151,10 @@ function checkSummary(row, state, notStarted) {
   };
 }
 
-export function subscriptionRunView(state, { includeItems = true } = {}) {
+export function subscriptionRunView(
+  state: RunStateLike | null,
+  { includeItems = true }: { includeItems?: boolean } = {},
+): CheckRunView | null {
   if (!state) return null;
   const items = includeItems ? state.summary.items : [];
   return {
@@ -94,7 +173,10 @@ export function subscriptionRunView(state, { includeItems = true } = {}) {
   };
 }
 
-function dbRowTerminal(row, state) {
+function dbRowTerminal(
+  row: RunRowLike | null,
+  state: RunStateLike | null,
+): { status: string; error: { code: string; message: string } | null } {
   if (state && !state.finished) return { status: 'running', error: null };
   if (!row?.finished_at && !state) {
     // 重启/异常后没有内存态的未完成行：只读派生为中断失败，不写库。
@@ -106,7 +188,21 @@ function dbRowTerminal(row, state) {
   return { status: 'finished', error: null };
 }
 
-function baseDbView(row, state, type) {
+type BaseDbView = {
+  id: string;
+  type: string;
+  status: string;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  cancelledAt: string | null;
+  progress: ProgressView;
+  partial: boolean;
+  error: { code: string; message: string } | null;
+  notStarted: number;
+};
+
+function baseDbView(row: RunRowLike | null, state: RunStateLike | null, type: string): BaseDbView {
   const terminal = dbRowTerminal(row, state);
   const total = intOr(row?.total ?? state?.total);
   const checked = intOr(row?.checked ?? state?.checked);
@@ -127,7 +223,11 @@ function baseDbView(row, state, type) {
   };
 }
 
-function scopeOfRow(row, state, extra = {}) {
+function scopeOfRow(
+  row: RunRowLike | null,
+  state: RunStateLike | null,
+  extra: { [key: string]: unknown } = {},
+): RunScopeView {
   if (!row && state?.scope) {
     return {
       mode: state.scope.mode === 'selected' ? 'selected' : 'all',
@@ -142,7 +242,19 @@ function scopeOfRow(row, state, extra = {}) {
   };
 }
 
-export function bookSourceRunView(row, state = null) {
+export function bookSourceRunView(
+  row: RunRowLike | null,
+  state?: RunStateLike | null,
+): CheckRunView | null;
+export function bookSourceRunView(
+  row: RunRowLike | null,
+  state?: RunStateLike | null,
+  options?: { includeItems?: boolean },
+): CheckRunView | null;
+export function bookSourceRunView(
+  row: RunRowLike | null,
+  state: RunStateLike | null = null,
+): CheckRunView | null {
   if (!row && !state) return null;
   const base = baseDbView(row, state, 'book-source');
   return {
@@ -164,7 +276,19 @@ export function bookSourceRunView(row, state = null) {
   };
 }
 
-export function tvboxRunView(row, state = null) {
+export function tvboxRunView(
+  row: RunRowLike | null,
+  state?: RunStateLike | null,
+): CheckRunView | null;
+export function tvboxRunView(
+  row: RunRowLike | null,
+  state?: RunStateLike | null,
+  options?: { includeItems?: boolean },
+): CheckRunView | null;
+export function tvboxRunView(
+  row: RunRowLike | null,
+  state: RunStateLike | null = null,
+): CheckRunView | null {
   if (!row && !state) return null;
   const base = baseDbView(row, state, 'tvbox');
   return {
@@ -193,27 +317,35 @@ export function tvboxRunView(row, state = null) {
 }
 
 /** 列表统一视图：剥离逐目标明细（subscription items / 书源与 TVBox 本就不含）。 */
-export function runViewForList(type, row, state) {
+export function runViewForList(
+  type: string,
+  row: RunRowLike | null,
+  state: RunStateLike | null,
+): CheckRunView | null {
   if (type === 'subscription') return subscriptionRunView(state, { includeItems: false });
   if (type === 'book-source') return bookSourceRunView(row, state);
   return tvboxRunView(row, state);
 }
 
-export function runView(type, row, state) {
+export function runView(
+  type: string,
+  row: RunRowLike | null,
+  state: RunStateLike | null,
+): CheckRunView | null {
   if (type === 'subscription') return subscriptionRunView(state);
   if (type === 'book-source') return bookSourceRunView(row, state);
   return tvboxRunView(row, state);
 }
 
 /** 排序键：startedAt 降序（queued 用 createdAt），同值 id 降序。 */
-export function runSortKey(view) {
+export function runSortKey(view: CheckRunView): { at: number; id: string } {
   return {
     at: Date.parse(view.startedAt || view.createdAt || '') || 0,
     id: String(view.id || ''),
   };
 }
 
-export function sortRunViews(list) {
+export function sortRunViews(list: CheckRunView[]): CheckRunView[] {
   return [...list].sort((a, b) => {
     const left = runSortKey(a);
     const right = runSortKey(b);
@@ -222,10 +354,10 @@ export function sortRunViews(list) {
   });
 }
 
-export function isCheckRunType(value) {
+export function isCheckRunType(value: string): boolean {
   return CHECK_RUN_TYPES.includes(value);
 }
 
-export function inferType(id, dbLookup) {
+export function inferType(id: unknown, dbLookup: (id: unknown) => string | null): string | null {
   return typeFromCheckRunId(id) || dbLookup(id);
 }

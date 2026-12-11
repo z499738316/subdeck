@@ -141,7 +141,7 @@ export function buildBookSourceUniverse(
   const allResources: BookSourceResourceView[] = listResourceRowsByKind(
     db,
     LEGADO_BOOK_SOURCE_KIND,
-  ).map((row: unknown) => toResourceView(row));
+  ).map((row) => toResourceView(row));
   const selected = selectUniverseResources(allResources, resourceIds, includeDisabledResources);
   const byHash = new Map<string, BookSourceEntry>();
   const collections: BookSourceCollectionSummary[] = [];

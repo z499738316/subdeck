@@ -49,7 +49,7 @@ function assertAiTopLevelScanned(scannedRels) {
 }
 
 function assertModules4aScanned(scannedRels) {
-  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 23 个 .ts 必须进入 800 行扫描集合。
+  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 个 .ts 必须进入 800 行扫描集合。
   for (const [dir, expected] of [
     ['auth', 10],
     ['settings', 9],
@@ -59,7 +59,7 @@ function assertModules4aScanned(scannedRels) {
     ['holidays', 14],
     ['b4', 20],
     ['b3b', 123],
-    ['b3c', 23],
+    ['b3c', 51],
   ]) {
     const moduleTs = [...scannedRels]
       .filter(

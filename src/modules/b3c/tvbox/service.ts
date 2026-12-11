@@ -13,7 +13,27 @@ import { probeTvboxTargetWithDeps } from './probe.js';
 import { createTvboxRuns } from './run.js';
 import { getTvboxCheckSummary } from './summary.js';
 import { previewTvboxAggregate } from './preview.js';
+import type { TvboxFetchDeps } from './fetch.js';
+import type { TvboxProbeDeps, TvboxProbeOptions } from './probe.js';
+import type { TvboxStartInput } from './run.js';
+import type { TvboxScopedTarget } from './universe.js';
+import type { PreviewOpts } from './preview.js';
+import type { TvboxTiming } from './constants.js';
+import type { PlatformDatabase } from '../../../types/db.js';
 
+export interface TvboxServiceOptions {
+  db?: PlatformDatabase;
+  fetchImpl?: TvboxFetchDeps['fetchImpl'];
+  assertSafeUrl?: TvboxFetchDeps['assertSafeUrl'];
+  dispatch?: ((payload: { [key: string]: unknown }) => unknown) | null;
+  clock?: () => number;
+  timing?: Partial<TvboxTiming> | null;
+  maxRequests?: number;
+  maxTargets?: number;
+}
+
+// 参数类型化后保持内部单行箭头以维持函数 ≤60 行；格式指令不改变运行期与类型语义。
+// prettier-ignore
 export function createTvboxServices({
   db,
   fetchImpl,
@@ -23,7 +43,7 @@ export function createTvboxServices({
   timing: timingOverride = null,
   maxRequests = TVBOX_CHECK_MAX_REQUESTS,
   maxTargets = TVBOX_CHECK_MAX_TARGETS,
-} = {}) {
+}: TvboxServiceOptions = {}) {
   if (!db) throw new Error('TVBox 体检服务需要 db');
   if (typeof fetchImpl !== 'function') throw new Error('TVBox 体检服务需要 fetchImpl');
   if (typeof assertSafeUrl !== 'function') throw new Error('TVBox 体检服务需要 assertSafeUrl');
@@ -38,7 +58,7 @@ export function createTvboxServices({
     clampText,
     DEFAULT_TVBOX_UA,
   });
-  const probeDeps = {
+  const probeDeps: TvboxProbeDeps = {
     DEFAULT_TVBOX_UA,
     getTiming,
     fetchImpl,
@@ -49,7 +69,7 @@ export function createTvboxServices({
     clampText,
     fetchWithRedirects,
   };
-  const probeTarget = (target, options) => probeTvboxTargetWithDeps(probeDeps, target, options);
+  const probeTarget = (target: TvboxScopedTarget, options?: TvboxProbeOptions) => probeTvboxTargetWithDeps(probeDeps, target, options);
   const runs = createTvboxRuns({
     db,
     probeTarget,
@@ -63,13 +83,13 @@ export function createTvboxServices({
   });
   return {
     summary: () => getTvboxCheckSummary(db, { runs, clock, timing }),
-    preview: (input, options) => previewTvboxAggregate(db, input, options),
-    startRun: (input) => runs.start(input),
-    getRun: (id) => runs.get(id),
-    cancelRun: (id) => runs.cancel(id),
+    preview: (input: unknown, options?: PreviewOpts) => previewTvboxAggregate(db, input, options),
+    startRun: (input?: TvboxStartInput) => runs.start(input),
+    getRun: (id: unknown) => runs.get(id),
+    cancelRun: (id: unknown) => runs.cancel(id),
     listRuns: () => runs.list(),
     activeRun: () => runs.active(),
-    getRunRow: (id) =>
+    getRunRow: (id: unknown) =>
       db.prepare('SELECT * FROM tvbox_check_runs WHERE run_id = ?').get(String(id)) || null,
     timing,
   };

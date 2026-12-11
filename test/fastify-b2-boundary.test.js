@@ -277,7 +277,7 @@ const MIGRATED_B3B_TS = [
   'src/modules/b3b/resources/versions/shared.ts',
   'src/modules/b3b/resources/versions/summary.ts',
 ];
-// 批次 5g：b3c/book-source 14 + b3c/subscription 9 必须仍在本测试的扫描集合内。
+// 批次 5g/5h：b3c 递归 51/51 全部 .ts 必须仍在本测试的扫描集合内（b3c 收口）。
 const MIGRATED_B3C_TS = [
   'src/modules/b3c/book-source/challenge.ts',
   'src/modules/b3c/book-source/constants.ts',
@@ -302,6 +302,34 @@ const MIGRATED_B3C_TS = [
   'src/modules/b3c/subscription/run.ts',
   'src/modules/b3c/subscription/service.ts',
   'src/modules/b3c/subscription/views.ts',
+  'src/modules/b3c/ai/models.ts',
+  'src/modules/b3c/ai/service.ts',
+  'src/modules/b3c/ai/usage-export.ts',
+  'src/modules/b3c/ai/usage.ts',
+  'src/modules/b3c/check-run-view.ts',
+  'src/modules/b3c/check-runs/service.ts',
+  'src/modules/b3c/hash.ts',
+  'src/modules/b3c/ids.ts',
+  'src/modules/b3c/repository.ts',
+  'src/modules/b3c/safe-url.ts',
+  'src/modules/b3c/settings.ts',
+  'src/modules/b3c/tvbox/channel-sample.ts',
+  'src/modules/b3c/tvbox/constants.ts',
+  'src/modules/b3c/tvbox/execute.ts',
+  'src/modules/b3c/tvbox/fetch-domain.ts',
+  'src/modules/b3c/tvbox/fetch.ts',
+  'src/modules/b3c/tvbox/judge.ts',
+  'src/modules/b3c/tvbox/live-parse.ts',
+  'src/modules/b3c/tvbox/notify.ts',
+  'src/modules/b3c/tvbox/outcome.ts',
+  'src/modules/b3c/tvbox/preview.ts',
+  'src/modules/b3c/tvbox/probe.ts',
+  'src/modules/b3c/tvbox/rows.ts',
+  'src/modules/b3c/tvbox/run.ts',
+  'src/modules/b3c/tvbox/service.ts',
+  'src/modules/b3c/tvbox/summary.ts',
+  'src/modules/b3c/tvbox/targets.ts',
+  'src/modules/b3c/tvbox/universe.ts',
 ];
 MIGRATED_MODULE_TS.push(
   ...MIGRATED_LOGS_PROFILE_TS,
@@ -335,8 +363,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    232,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g 的 232 个 modules .ts 必须全部被扫描',
+    260,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/5h 的 260 个 modules .ts 必须全部被扫描',
   );
   for (const rel of scanned) {
     const file = path.join(REPO_ROOT, rel);

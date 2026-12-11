@@ -1,12 +1,37 @@
 /* B3c TVBox 单目标探测重试（复制纯内核）。 */
 import { isRetryable } from './outcome.js';
 import { fetchTvboxWithRedirects, sleep } from './fetch.js';
+import type { TvboxFetchDeps, TvboxFetchOutcome, TvboxFetchState } from './fetch.js';
+import type { TvboxTarget } from './targets.js';
+
+export interface TvboxProbeOptions {
+  trigger?: string;
+  userAgent?: string;
+  deadlineAt?: number;
+  signal?: AbortSignal | null;
+  state?: TvboxFetchState | null;
+  pacing?: Map<string, number> | null;
+  isCancelled?: () => unknown;
+  isRunTimedOut?: () => unknown;
+  isTargetTimedOut?: () => unknown;
+}
+
+export interface TvboxProbeDeps extends TvboxFetchDeps {
+  DEFAULT_TVBOX_UA: string;
+  detectBookSourceChallenge?: unknown;
+  clampText?: unknown;
+  fetchWithRedirects?: unknown;
+}
 
 /**
  * 探测一个 TVBox 目标；网络/5xx 最多重试一次（间隔 2s）。
  * 返回结果不含完整 URL。
  */
-export async function probeTvboxTargetWithDeps(deps, target, options = {}) {
+export async function probeTvboxTargetWithDeps(
+  deps: TvboxProbeDeps,
+  target: TvboxTarget,
+  options: TvboxProbeOptions = {},
+): Promise<TvboxFetchOutcome> {
   const userAgent = options.userAgent || deps.DEFAULT_TVBOX_UA;
   const started = Date.now();
   const deadlineAt = options.deadlineAt || started + deps.getTiming().targetBudgetMs;
@@ -17,7 +42,7 @@ export async function probeTvboxTargetWithDeps(deps, target, options = {}) {
   const isTargetTimedOut = () => Boolean(options.isTargetTimedOut?.());
 
   let attempts = 0;
-  let last = null;
+  let last: TvboxFetchOutcome = null;
   while (attempts < 2) {
     attempts += 1;
     last = await fetchTvboxWithRedirects(

@@ -9,6 +9,8 @@ import {
   testAiUpstream,
 } from '../../ai-gateway/b3c-admin/service.js';
 import { findResourceRowById } from '../repository.js';
+import type { B3cResourceRow } from '../repository.js';
+import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
 
 const BASE_URL_MAX = 2048;
 const API_KEY_MAX = 4096;
@@ -20,19 +22,100 @@ const TEST_TOTAL_DEADLINE_MS = 180_000;
 const MAX_UPSTREAM_BYTES = 32 * 1024 * 1024;
 const EMPTY_MESSAGE = '上游没有返回模型。';
 
-function enabledKeyRow(db, resourceId) {
+/** ai_upstream_keys 行（key_cipher 原值传给 decryptSecret，保持 null/undefined 语义）。 */
+interface AiKeyRow extends SqlRow {
+  key_cipher: string | null;
+}
+
+/** 平台加密 seam：解密失败返回 null（固定 500 映射）。 */
+export interface AiDecryptor {
+  decryptSecret(payload: unknown): string | null;
+}
+
+/** 注入错误的最小只读形状（上游错误状态/重试标记）。 */
+interface UpstreamErrorLike {
+  message?: unknown;
+  status?: unknown;
+  upstreamStatus?: unknown;
+  retryable?: unknown;
+  extra?: { code?: unknown } | null;
+}
+
+/** infra/errors JS seam：HttpError.extra 的固定错误码读取（类型层收窄，运行期不变）。 */
+interface HttpErrorLike extends HttpError {
+  extra: { code?: unknown } | null;
+}
+
+/** ai-gateway/internal/upstream-fetch JS seam 的调用入参（signal 在 base 调用中缺省）。 */
+interface FetchAiUpstreamInput {
+  ai?: unknown;
+  apiKey?: unknown;
+  body?: unknown;
+  stream?: unknown;
+  signal?: unknown;
+  timeoutMs?: number;
+  method?: string;
+  endpointPath?: string;
+  fetchImpl?: unknown;
+  clientHeaders?: unknown;
+}
+
+/** ai-gateway/test-upstream JS seam 的调用入参（signal 在 base 调用中缺省）。 */
+interface TestUpstreamInput {
+  resource?: unknown;
+  ai?: unknown;
+  apiKey?: unknown;
+  signal?: unknown;
+  resolveKey?: (id: unknown) => unknown;
+  fetchImpl?: unknown;
+  endpointTimeoutMs?: number;
+  deadlineAt?: number;
+  now?: () => number;
+}
+
+export interface AiModelTestInput {
+  resourceId?: unknown;
+  ai?: unknown;
+}
+
+export interface AiFetchModelsInput {
+  resourceId?: unknown;
+  baseUrl?: unknown;
+  auth?: unknown;
+  apiKey?: unknown;
+}
+
+export interface AiModelServiceOptions {
+  db?: PlatformDatabase;
+  crypto?: AiDecryptor;
+  fetchImpl?: unknown;
+  clock?: () => number;
+  testDeadlineMs?: unknown;
+  testEndpointTimeoutMs?: unknown;
+}
+
+interface AiModelContext {
+  db: PlatformDatabase;
+  crypto: AiDecryptor;
+  fetchImpl: unknown;
+  clock: () => number;
+  testDeadlineMs: number;
+  testEndpointTimeoutMs: number;
+}
+
+function enabledKeyRow(db: PlatformDatabase, resourceId: unknown): AiKeyRow | null {
   return (
-    db
+    (db
       .prepare(
         `SELECT * FROM ai_upstream_keys
          WHERE resource_id = ? AND enabled = 1
          ORDER BY sort ASC, id ASC LIMIT 1`,
       )
-      .get(Number(resourceId)) || null
+      .get(Number(resourceId)) as AiKeyRow | undefined) || null
   );
 }
 
-function hasEnabledKey(db, resourceId) {
+function hasEnabledKey(db: PlatformDatabase, resourceId: unknown): boolean {
   return Boolean(
     db
       .prepare('SELECT 1 FROM ai_upstream_keys WHERE resource_id = ? AND enabled = 1 LIMIT 1')
@@ -40,7 +123,7 @@ function hasEnabledKey(db, resourceId) {
   );
 }
 
-function resolveKey(db, crypto, resourceId) {
+function resolveKey(db: PlatformDatabase, crypto: AiDecryptor, resourceId: unknown): string | null {
   const row = enabledKeyRow(db, resourceId);
   if (!row) return null;
   const key = crypto.decryptSecret(row.key_cipher);
@@ -48,7 +131,7 @@ function resolveKey(db, crypto, resourceId) {
   return key;
 }
 
-function requireAiResource(db, resourceId) {
+function requireAiResource(db: PlatformDatabase, resourceId: unknown): B3cResourceRow | null {
   if (resourceId === undefined || resourceId === null || resourceId === '') return null;
   const row = findResourceRowById(db, resourceId);
   if (!row) throw new HttpError(404, '资源不存在', { code: 'not_found' });
@@ -61,14 +144,21 @@ function requireAiResource(db, resourceId) {
   return row;
 }
 
-function testRequiresKey(aiInput, resource, db) {
+function testRequiresKey(
+  aiInput: { auth?: unknown; apiKey?: unknown },
+  resource: B3cResourceRow | null,
+  db: PlatformDatabase,
+): boolean {
   const auth = normalizeAiAuthMode(aiInput.auth ?? (resource ? aiView(resource)?.auth : undefined));
   if (auth === 'none') return false;
   if (String(aiInput.apiKey || '').trim()) return false;
   return !(resource?.id && hasEnabledKey(db, resource.id));
 }
 
-function validationError(errors, errorDetails = []) {
+function validationError(
+  errors: unknown[],
+  errorDetails: Array<{ field?: unknown }> = [],
+): HttpError {
   const fieldErrors = errors.slice(0, 20).map((message, index) => {
     const field = String(errorDetails[index]?.field || '');
     return {
@@ -79,7 +169,7 @@ function validationError(errors, errorDetails = []) {
   return new HttpError(422, '请求参数校验未通过', { code: 'validation_failed', fieldErrors });
 }
 
-function fixedUpstreamError(err) {
+function fixedUpstreamError(err: UpstreamErrorLike): HttpError {
   if (err instanceof HttpError && err.status === 422) return err;
   if (err instanceof HttpError && err.status === 400) {
     return new HttpError(422, String(err.message || '上游配置无效'), {
@@ -101,11 +191,11 @@ function fixedUpstreamError(err) {
   return new HttpError(502, '上游服务错误', { code: 'upstream_error' });
 }
 
-function timeoutError() {
+function timeoutError(): HttpError {
   return new HttpError(504, '上游服务超时', { code: 'timeout' });
 }
 
-function normalizeBaseUrl(value) {
+function normalizeBaseUrl(value: unknown): { error?: HttpError; value?: string } {
   const raw = String(value ?? '').trim();
   if (!raw) {
     return {
@@ -163,7 +253,7 @@ function normalizeBaseUrl(value) {
   return { value: parsed.toString() };
 }
 
-function parseModelIds(text) {
+function parseModelIds(text: string): string[] {
   let parsed;
   try {
     parsed = JSON.parse(text);
@@ -175,7 +265,7 @@ function parseModelIds(text) {
     throw new HttpError(502, '上游服务错误', { code: 'upstream_error' });
   }
   const ids = [];
-  const seen = new Set();
+  const seen = new Set<string>();
   for (const item of list) {
     const raw = typeof item === 'string' ? item : item?.id;
     const id = typeof raw === 'string' ? raw.trim() : '';
@@ -186,9 +276,9 @@ function parseModelIds(text) {
   return ids;
 }
 
-function classifyFetchError(err) {
+function classifyFetchError(err: UpstreamErrorLike): HttpError {
   if (err instanceof HttpError) {
-    if (err.extra?.code === 'upstream_error') {
+    if ((err as HttpErrorLike).extra?.code === 'upstream_error') {
       return new HttpError(502, '上游服务错误', {
         code: 'upstream_error',
         details: { reason: 'invalid_response' },
@@ -222,7 +312,11 @@ function classifyFetchError(err) {
   });
 }
 
-function normalizeTestConfig(ctx, row, aiInput) {
+function normalizeTestConfig(
+  ctx: AiModelContext,
+  row: B3cResourceRow | null,
+  aiInput: { auth?: unknown; apiKey?: unknown },
+) {
   const existing = row ? aiView(row, { hasKey: hasEnabledKey(ctx.db, row.id) }) : null;
   return normalizeAiModelConfig(
     aiInput,
@@ -232,9 +326,12 @@ function normalizeTestConfig(ctx, row, aiInput) {
   );
 }
 
-async function testModel(ctx, { resourceId, ai } = {}) {
+async function testModel(
+  ctx: AiModelContext,
+  { resourceId, ai }: AiModelTestInput = {},
+): Promise<{ result: unknown; warnings: string[] }> {
   const row = requireAiResource(ctx.db, resourceId);
-  const aiInput = ai && typeof ai === 'object' ? ai : {};
+  const aiInput: { auth?: unknown; apiKey?: unknown } = ai && typeof ai === 'object' ? ai : {};
   const { errors, errorDetails, warnings, value } = normalizeTestConfig(ctx, row, aiInput);
   if (errors.length) throw validationError(errors, errorDetails);
   if (value.apiKey && String(value.apiKey).length > API_KEY_MAX) {
@@ -254,12 +351,12 @@ async function testModel(ctx, { resourceId, ai } = {}) {
   );
   timer.unref?.();
   try {
-    const result = await testAiUpstream({
+    const result = await (testAiUpstream as (input: TestUpstreamInput) => Promise<unknown>)({
       resource: row ? { id: row.id } : null,
       ai: value,
       apiKey: value.apiKey,
       signal: controller.signal,
-      resolveKey: (id) => {
+      resolveKey: (id: unknown) => {
         const key = resolveKey(ctx.db, ctx.crypto, id);
         return key ? { key } : null;
       },
@@ -278,7 +375,12 @@ async function testModel(ctx, { resourceId, ai } = {}) {
   }
 }
 
-function resolveFetchKey(ctx, row, auth, apiKey) {
+function resolveFetchKey(
+  ctx: AiModelContext,
+  row: B3cResourceRow | null,
+  auth: unknown,
+  apiKey: unknown,
+): { normalizedAuth: string; key: string } {
   const normalizedAuth = normalizeAiAuthMode(auth);
   let key = String(apiKey || '').trim();
   if (key.length > API_KEY_MAX) {
@@ -296,10 +398,15 @@ function resolveFetchKey(ctx, row, auth, apiKey) {
   return { normalizedAuth, key };
 }
 
-async function requestModels(ctx, base, auth, key) {
+async function requestModels(
+  ctx: AiModelContext,
+  base: string,
+  auth: string,
+  key: string,
+): Promise<string> {
   const started = ctx.clock();
   try {
-    const response = await fetchAiUpstream({
+    const response = await (fetchAiUpstream as (input: FetchAiUpstreamInput) => Promise<unknown>)({
       ai: { baseUrl: base, auth, protocol: 'openai', allowPrivate: true },
       apiKey: key,
       body: null,
@@ -316,7 +423,7 @@ async function requestModels(ctx, base, auth, key) {
   }
 }
 
-function parseModelsOrThrow(text) {
+function parseModelsOrThrow(text: string): string[] {
   try {
     return parseModelIds(text);
   } catch {
@@ -327,7 +434,10 @@ function parseModelsOrThrow(text) {
   }
 }
 
-async function fetchModels(ctx, { resourceId, baseUrl, auth, apiKey } = {}) {
+async function fetchModels(
+  ctx: AiModelContext,
+  { resourceId, baseUrl, auth, apiKey }: AiFetchModelsInput = {},
+) {
   const row = requireAiResource(ctx.db, resourceId);
   const base = normalizeBaseUrl(baseUrl);
   if (base.error) throw base.error;
@@ -352,11 +462,21 @@ export function createAiModelServices({
   clock = Date.now,
   testDeadlineMs = TEST_TOTAL_DEADLINE_MS,
   testEndpointTimeoutMs = TEST_ENDPOINT_TIMEOUT_MS,
-} = {}) {
+}: AiModelServiceOptions = {}): {
+  test(input?: AiModelTestInput): Promise<{ result: unknown; warnings: string[] }>;
+  fetchModels(input?: AiFetchModelsInput): Promise<{
+    ok: boolean;
+    baseUrl: string;
+    models: Array<{ id: string }>;
+    count: number;
+    truncated: boolean;
+    emptyMessage: string;
+  }>;
+} {
   if (!db) throw new Error('AI 模型服务需要 db');
   if (!crypto) throw new Error('AI 模型服务需要 crypto');
   if (typeof fetchImpl !== 'function') throw new Error('AI 模型服务需要 fetchImpl');
-  const ctx = {
+  const ctx: AiModelContext = {
     db,
     crypto,
     fetchImpl,

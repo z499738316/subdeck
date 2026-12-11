@@ -8,11 +8,45 @@ import { sha1Hex } from '../hash.js';
 
 const MAX_URL_LENGTH = 2048;
 
-function hashOf(value) {
+/** 可探测目标（不含完整 URL 之外的任何响应内容）。 */
+export interface TvboxTarget {
+  type: string;
+  name: string;
+  targetName: string;
+  hash: string;
+  url: string;
+  host: string;
+}
+
+export interface TvboxTargetAnalysis {
+  ok: boolean;
+  reasonCode: string;
+  url: string;
+  host: string;
+}
+
+export interface TvboxTargetsResult {
+  targets: TvboxTarget[];
+  multiRepo: boolean;
+  parseError: string;
+}
+
+export interface TargetDeps {
+  clampText(value: unknown, max?: number): string;
+}
+
+/** 资源行最小只读形状（content/sourceUrl/name 来自资源视图）。 */
+export type TvboxResourceLike = {
+  content?: string | null;
+  sourceUrl?: string | null;
+  name?: string | null;
+};
+
+function hashOf(value: unknown): string {
   return sha1Hex(value);
 }
 
-export function analyzeTvboxTargetUrl(value) {
+export function analyzeTvboxTargetUrl(value: unknown): TvboxTargetAnalysis {
   const url = String(value ?? '').trim();
   const base = { ok: false, reasonCode: 'invalid_url', url: '', host: '' };
   if (!url || url.length > MAX_URL_LENGTH) return base;
@@ -30,7 +64,7 @@ export function analyzeTvboxTargetUrl(value) {
   return { ok: true, reasonCode: '', url, host: parsed.hostname.toLowerCase() };
 }
 
-function resolveTargetUrl(value, baseUrl) {
+function resolveTargetUrl(value: unknown, baseUrl: string | null | undefined): string {
   const raw = String(value ?? '').trim();
   if (!raw) return '';
   if (/^https?:\/\//i.test(raw)) return raw;
@@ -48,7 +82,10 @@ function resolveTargetUrl(value, baseUrl) {
  * - 多仓：索引 urls[].url（只探测子项 URL，不递归展开子仓内容）
  * 跳过 @js / 非 http(s) / 相对地址无法解析的条目。
  */
-export function extractTvboxTargets(resource, deps) {
+export function extractTvboxTargets(
+  resource: TvboxResourceLike | null | undefined,
+  deps: TargetDeps,
+): TvboxTargetsResult {
   const content = resource?.content || '';
   const baseUrl = /^https?:\/\//i.test(resource?.sourceUrl || '') ? resource.sourceUrl : '';
   let config;
@@ -60,9 +97,9 @@ export function extractTvboxTargets(resource, deps) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) {
     return { targets: [], multiRepo: false, parseError: 'resource_parse_error' };
   }
-  const targets = [];
+  const targets: TvboxTarget[] = [];
   const seen = new Set();
-  const push = (type, name, rawUrl) => {
+  const push = (type: string, name: unknown, rawUrl: unknown) => {
     const url = resolveTargetUrl(rawUrl, baseUrl);
     const analysis = analyzeTvboxTargetUrl(url);
     if (!analysis.ok) return;
@@ -80,7 +117,7 @@ export function extractTvboxTargets(resource, deps) {
   };
 
   if (isTvboxMultiRepo(config)) {
-    let children;
+    let children: Array<{ name?: unknown; url?: unknown }>;
     try {
       children = normalizeTvboxMultiRepoUrls(config.urls, {
         baseUrl,

@@ -10,10 +10,75 @@ import {
   validateTvboxConfig,
 } from '../../tvbox/core/index.js';
 import { findResourceById } from '../repository.js';
+import type { B3cResourceView } from '../repository.js';
+import type { PlatformDatabase } from '../../../types/db.js';
 
 const MASK = '?****';
 
-function maskUrl(value) {
+/** 预览条目元信息（资源来源；多仓子项/内联来源同形）。 */
+interface EntryMeta {
+  kind?: string;
+  resourceId?: number;
+  resourceName?: string;
+  multiRepo?: boolean;
+}
+
+interface PreviewEntry extends EntryMeta {
+  name: string;
+  url: string;
+}
+
+interface PreviewSourceRow {
+  name: unknown;
+  kind: string;
+  enabled: boolean;
+  multiRepo: boolean;
+  urls: number;
+  bytes: number;
+}
+
+interface PreviewIssue {
+  name: unknown;
+  message: unknown;
+}
+
+interface PreviewCounts {
+  selectedResources: number;
+  enabledResources: number;
+  singleResources: number;
+  multiRepoResources: number;
+  multiRepoChildren: number;
+}
+
+/** 预览配置值（外部 JSON 经 parse/normalize 后的只读字段，其余字段不读取）。 */
+interface PreviewSpecValue {
+  sources?: Array<{ name?: unknown; url?: unknown; enabled?: unknown }>;
+  customResourceIds?: unknown[];
+  custom?: unknown;
+}
+
+interface PreviewAggregateLike {
+  id?: unknown;
+  slug?: unknown;
+}
+
+/** 多仓预览选项（公开地址与聚合投影，路由层注入）。 */
+export type PreviewOpts = { publicBaseUrl?: unknown; aggregate?: PreviewAggregateLike | null };
+
+interface PreviewContext {
+  value: PreviewSpecValue;
+  warnings: string[];
+  sourceErrors: PreviewIssue[];
+  entries: PreviewEntry[];
+  sources: PreviewSourceRow[];
+  seenUrls: Set<string>;
+  counts: PreviewCounts;
+  resolveResource(id: unknown): B3cResourceView | null;
+  publicBaseUrl: unknown;
+  aggregate: PreviewAggregateLike | null;
+}
+
+function maskUrl(value: unknown): string {
   const text = String(value || '');
   const hashIndex = text.indexOf('#');
   const base = hashIndex >= 0 ? text.slice(0, hashIndex) : text;
@@ -21,7 +86,7 @@ function maskUrl(value) {
   return `${queryIndex >= 0 ? base.slice(0, queryIndex) : base}${MASK}`;
 }
 
-function sanitizeMessage(value) {
+function sanitizeMessage(value: unknown): string {
   return String(value ?? '')
     .replace(/(https?:\/\/[^\s?#]+)\?[^\s]*/gi, `$1${MASK}`)
     .replace(/[\u0000-\u001f\u007f]/g, ' ') // eslint-disable-line no-control-regex -- 剥离控制字符
@@ -29,7 +94,11 @@ function sanitizeMessage(value) {
     .slice(0, 200);
 }
 
-function aggregateResourceUrl(aggregate, resource, publicBaseUrl) {
+function aggregateResourceUrl(
+  aggregate: PreviewAggregateLike | null | undefined,
+  resource: B3cResourceView,
+  publicBaseUrl: unknown,
+): string {
   const base = String(publicBaseUrl || '').replace(/\/+$/, '');
   const scope = Number(aggregate?.id) > 0 ? Number(aggregate.id) : String(aggregate?.slug || '');
   const key = aggregateProviderKey(scope, 'resource', resource.id);
@@ -38,7 +107,7 @@ function aggregateResourceUrl(aggregate, resource, publicBaseUrl) {
   return url;
 }
 
-function normalizeEntryUrl(rawUrl, name) {
+function normalizeEntryUrl(rawUrl: unknown, name: unknown): string {
   let parsed;
   try {
     parsed = new URL(String(rawUrl || '').trim());
@@ -56,7 +125,12 @@ function normalizeEntryUrl(rawUrl, name) {
   return parsed.href;
 }
 
-function addEntry(ctx, name, rawUrl, meta = {}) {
+function addEntry(
+  ctx: PreviewContext,
+  name: unknown,
+  rawUrl: unknown,
+  meta: EntryMeta = {},
+): boolean {
   const safeName =
     String(name || '')
       .trim()
@@ -78,7 +152,10 @@ function addEntry(ctx, name, rawUrl, meta = {}) {
   return true;
 }
 
-function resolveIndexResource(ctx, id) {
+function resolveIndexResource(
+  ctx: PreviewContext,
+  id: unknown,
+): B3cResourceView | null | undefined {
   const resolved = ctx.resolveResource(id);
   if (!resolved) {
     ctx.sourceErrors.push({ name: `TVBox 源 #${id}`, message: '资源不存在' });
@@ -103,14 +180,22 @@ function resolveIndexResource(ctx, id) {
   return resolved;
 }
 
-function addMultiRepoResource(ctx, resource, parsed, bytes) {
+function addMultiRepoResource(
+  ctx: PreviewContext,
+  resource: B3cResourceView,
+  parsed: { urls?: unknown },
+  bytes: number,
+): void {
   ctx.counts.multiRepoResources += 1;
-  const childWarnings = [];
-  const children = normalizeTvboxMultiRepoUrls(parsed.urls, {
-    baseUrl: resource.sourceUrl || '',
-    label: `TVBox 源「${resource.name}」`,
-    warnings: childWarnings,
-  });
+  const childWarnings: string[] = [];
+  const children: Array<{ name?: unknown; url?: unknown }> = normalizeTvboxMultiRepoUrls(
+    parsed.urls,
+    {
+      baseUrl: resource.sourceUrl || '',
+      label: `TVBox 源「${resource.name}」`,
+      warnings: childWarnings,
+    },
+  );
   ctx.warnings.push(...childWarnings.map(sanitizeMessage));
   let added = 0;
   for (const child of children) {
@@ -139,7 +224,12 @@ function addMultiRepoResource(ctx, resource, parsed, bytes) {
   });
 }
 
-function addSingleResource(ctx, resource, parsed, bytes) {
+function addSingleResource(
+  ctx: PreviewContext,
+  resource: B3cResourceView,
+  parsed: unknown,
+  bytes: number,
+): void {
   try {
     validateTvboxConfig(parsed, `TVBox 源「${resource.name}」`);
   } catch (err) {
@@ -181,7 +271,7 @@ function addSingleResource(ctx, resource, parsed, bytes) {
   });
 }
 
-function addIndexResource(ctx, id) {
+function addIndexResource(ctx: PreviewContext, id: unknown): void {
   ctx.counts.selectedResources += 1;
   const resource = resolveIndexResource(ctx, id);
   if (!resource) return;
@@ -201,7 +291,7 @@ function addIndexResource(ctx, id) {
   else addSingleResource(ctx, resource, parsed, bytes);
 }
 
-function addLegacySources(ctx) {
+function addLegacySources(ctx: PreviewContext): void {
   for (const source of ctx.value.sources) {
     if (!source.enabled) continue;
     if (
@@ -223,7 +313,7 @@ function addLegacySources(ctx) {
   }
 }
 
-function finishIndex(ctx) {
+function finishIndex(ctx: PreviewContext) {
   if (!ctx.entries.length) {
     const message = ctx.sourceErrors.length ? '没有可用的 TVBox 多仓地址' : '没有启用中的 TVBox 源';
     throw new HttpError(422, '请求参数校验未通过', {
@@ -268,7 +358,14 @@ function finishIndex(ctx) {
   };
 }
 
-export function previewTvboxAggregate(db, input, { publicBaseUrl = '', aggregate = null } = {}) {
+export function previewTvboxAggregate(
+  db: PlatformDatabase,
+  input: unknown,
+  {
+    publicBaseUrl = '',
+    aggregate = null,
+  }: { publicBaseUrl?: unknown; aggregate?: PreviewAggregateLike | null } = {},
+) {
   let parsed;
   try {
     parsed =
@@ -285,7 +382,7 @@ export function previewTvboxAggregate(db, input, { publicBaseUrl = '', aggregate
       details: { reasons: parsed.errors.slice(0, 10).map(sanitizeMessage) },
     });
   }
-  const ctx = {
+  const ctx: PreviewContext = {
     value: parsed.value,
     warnings: [...parsed.warnings.map(sanitizeMessage)],
     sourceErrors: [],

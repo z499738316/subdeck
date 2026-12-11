@@ -7,8 +7,23 @@ import {
   setRunCounts,
 } from './rows.js';
 import { runChannelSampling } from './channel-sample.js';
+import type { TvboxFetchOutcome } from './fetch.js';
+import type { TvboxLiveChannel } from './live-parse.js';
+import type { TvboxCheckResult } from './rows.js';
+import type { TvboxRunState, TvboxRunsContext } from './run.js';
+import type { TvboxScopedTarget } from './universe.js';
 
-function targetResult(state, target, probe, startedAt) {
+/** 执行期结果行：检查列 + 本次解析出的直播频道（频道只写缓存，不含视图）。 */
+interface PersistedResult extends TvboxCheckResult {
+  channels?: TvboxLiveChannel[];
+}
+
+function targetResult(
+  state: TvboxRunState,
+  target: TvboxScopedTarget,
+  probe: TvboxFetchOutcome,
+  startedAt: number,
+): PersistedResult {
   const channels = Array.isArray(probe.channels) ? probe.channels : [];
   return {
     runId: state.id,
@@ -34,7 +49,12 @@ function targetResult(state, target, probe, startedAt) {
   };
 }
 
-function persistResult(ctx, state, target, result) {
+function persistResult(
+  ctx: TvboxRunsContext,
+  state: TvboxRunState,
+  target: TvboxScopedTarget,
+  result: PersistedResult,
+): void {
   if (state.finished) return;
   insertCheckRow(ctx.db, result, ctx.nowIso);
   state.checked += 1;
@@ -65,7 +85,7 @@ function persistResult(ctx, state, target, result) {
   setRunCounts(ctx.db, state);
 }
 
-function recordError(ctx, state, target) {
+function recordError(ctx: TvboxRunsContext, state: TvboxRunState, target: TvboxScopedTarget): void {
   if (state.finished) return;
   insertCheckRow(
     ctx.db,
@@ -89,7 +109,12 @@ function recordError(ctx, state, target) {
   setRunCounts(ctx.db, state);
 }
 
-function finalizeRun(ctx, state, now, { interrupted = false } = {}) {
+function finalizeRun(
+  ctx: TvboxRunsContext,
+  state: TvboxRunState,
+  now: number,
+  { interrupted = false }: { interrupted?: boolean } = {},
+): void {
   if (state.finished) return;
   state.finished = true;
   state.finishedAt = new Date(now).toISOString();
@@ -131,7 +156,9 @@ function finalizeRun(ctx, state, now, { interrupted = false } = {}) {
   purgeTvboxCheckData(ctx.db, now);
 }
 
-function createWorker(ctx, state, queue, runDeadlineAt) {
+// 参数类型化后保持单行签名以维持函数 ≤60 行；格式指令不改变运行期与类型语义。
+// prettier-ignore
+function createWorker(ctx: TvboxRunsContext, state: TvboxRunState, queue: TvboxScopedTarget[], runDeadlineAt: number): () => Promise<void> {
   return async () => {
     while (queue.length) {
       if (state.finished) return;
@@ -190,7 +217,7 @@ function createWorker(ctx, state, queue, runDeadlineAt) {
   };
 }
 
-async function executeRun(ctx, state) {
+async function executeRun(ctx: TvboxRunsContext, state: TvboxRunState): Promise<void> {
   const queue = state.queue.slice();
   const workers = Math.min(4, Math.max(1, queue.length));
   const startedAtMs = Date.parse(state.startedAt);

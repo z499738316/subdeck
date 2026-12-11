@@ -2,8 +2,45 @@
 import { listResourcesByKind } from '../repository.js';
 import { extractTvboxTargets } from './targets.js';
 import { TVBOX_CHECK_MAX_RESOURCES, TVBOX_CHECK_MAX_TARGETS, clampText } from './constants.js';
+import type { B3cResourceView } from '../repository.js';
+import type { TvboxTarget } from './targets.js';
+import type { PlatformDatabase } from '../../../types/db.js';
 
-export function normalizeScope(scope = {}) {
+export interface TvboxScopeInput {
+  mode?: unknown;
+  resourceIds?: unknown;
+  sampleChannels?: unknown;
+}
+
+export interface TvboxScope {
+  mode: string;
+  resourceIds: number[];
+  sampleChannels: boolean;
+}
+
+export interface TvboxScopedTarget extends TvboxTarget {
+  resourceId: number;
+  resourceName: string;
+}
+
+export interface TvboxParseError {
+  id: unknown;
+  name: unknown;
+  reason: string;
+}
+
+export interface TvboxUniverse {
+  scope: TvboxScope;
+  resources: B3cResourceView[];
+  targets: TvboxScopedTarget[];
+  totalResources: number;
+  truncatedResources: number;
+  truncatedTargets: number;
+  multiRepoResources: number;
+  parseErrors: TvboxParseError[];
+}
+
+export function normalizeScope(scope: TvboxScopeInput = {}): TvboxScope {
   const mode = scope.mode === 'selected' ? 'selected' : 'all';
   const resourceIds = Array.isArray(scope.resourceIds)
     ? [...new Set(scope.resourceIds.map(Number).filter((id) => Number.isInteger(id) && id > 0))]
@@ -15,7 +52,10 @@ export function normalizeScope(scope = {}) {
   };
 }
 
-export function buildTvboxUniverse(db, { scope = {} } = {}) {
+export function buildTvboxUniverse(
+  db: PlatformDatabase,
+  { scope = {} }: { scope?: TvboxScopeInput } = {},
+): TvboxUniverse {
   const normalized = normalizeScope(scope);
   const all = listResourcesByKind(db, 'tvbox_json').filter((resource) => resource.enabled);
   const wanted = new Set(normalized.resourceIds);
@@ -24,8 +64,8 @@ export function buildTvboxUniverse(db, { scope = {} } = {}) {
       ? all.filter((resource) => wanted.has(Number(resource.id)))
       : all;
   const selected = matched.slice(0, TVBOX_CHECK_MAX_RESOURCES);
-  const targets = [];
-  const parseErrors = [];
+  const targets: TvboxScopedTarget[] = [];
+  const parseErrors: TvboxParseError[] = [];
   let multiRepoResources = 0;
   for (const resource of selected) {
     const extracted = extractTvboxTargets(resource, { clampText });

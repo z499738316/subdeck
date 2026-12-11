@@ -8,13 +8,13 @@
 import dns from 'node:dns/promises';
 import { resolveSafeTarget } from '../../infra/outbound-http.js';
 
-function defaultLookup(host) {
+function defaultLookup(host: string) {
   return dns.lookup(host, { all: true, verbatim: true });
 }
 
-export function createSafeUrl({ lookup = defaultLookup } = {}) {
+export function createSafeUrl({ lookup = defaultLookup }: { lookup?: typeof defaultLookup } = {}) {
   if (typeof lookup !== 'function') throw new Error('createSafeUrl 需要 lookup');
-  return async function assertSafeUrl(value, { allowPrivate = false } = {}) {
+  return async function assertSafeUrl(value: unknown, { allowPrivate = false } = {}) {
     return resolveSafeTarget(value, { allowPrivate, lookup });
   };
 }

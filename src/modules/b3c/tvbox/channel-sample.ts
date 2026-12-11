@@ -1,7 +1,49 @@
 /* TVBox 频道抽检（复制旧实现，注入 fetchImpl/assertSafeUrl）。 */
 import { MAX_REDIRECTS, reserveHostSlot } from './fetch.js';
+import type { FetchResponseLike } from '../book-source/outcome.js';
+import type { TvboxLiveChannel } from './live-parse.js';
+import type { SafeUrlTarget } from './fetch.js';
+import type { TvboxTiming } from './constants.js';
+import type { PlatformDatabase } from '../../../types/db.js';
 
-async function fetchChannelHop(ctx, current, deadlineAt, signal) {
+/** 频道抽检注入上下文（组合根/作业 ctx 提供，逐跳安全校验与计数冻结）。 */
+export interface TvboxChannelSampleContext {
+  db: PlatformDatabase;
+  fetchImpl(
+    url: SafeUrlTarget,
+    init: {
+      method: string;
+      redirect: string;
+      headers: Record<string, string>;
+      signal: AbortSignal;
+    },
+  ): Promise<FetchResponseLike>;
+  assertSafeUrl(url: string, options: { allowPrivate: boolean }): Promise<SafeUrlTarget>;
+  DEFAULT_TVBOX_UA: string;
+  timing: TvboxTiming;
+  now(): number;
+  sampleMax: number;
+  samplePerList: number;
+}
+
+export interface TvboxChannelSampleState {
+  liveResults: Array<{ channels: Array<TvboxLiveChannel & { id?: number }> }>;
+  cancelled: boolean;
+  timedOut: boolean;
+  hostNext?: Map<string, number>;
+  requestCount: number;
+  requestLimit: number;
+  capReached: boolean;
+  startedAt: string;
+  controller: AbortController;
+}
+
+async function fetchChannelHop(
+  ctx: TvboxChannelSampleContext,
+  current: SafeUrlTarget,
+  deadlineAt: number,
+  signal: AbortSignal | null | undefined,
+): Promise<string | { redirect: string }> {
   const controller = new AbortController();
   const timer = setTimeout(
     () => controller.abort(),
@@ -39,7 +81,13 @@ async function fetchChannelHop(ctx, current, deadlineAt, signal) {
   }
 }
 
-async function probeChannel(ctx, url, state, signal, deadlineAt) {
+async function probeChannel(
+  ctx: TvboxChannelSampleContext,
+  url: string,
+  state: TvboxChannelSampleState,
+  signal: AbortSignal | null | undefined,
+  deadlineAt: number,
+): Promise<string> {
   let current = url;
   let redirects = 0;
   while (redirects <= MAX_REDIRECTS) {
@@ -66,13 +114,16 @@ async function probeChannel(ctx, url, state, signal, deadlineAt) {
       redirects += 1;
       continue;
     }
-    return hop;
+    return hop as string;
   }
   return 'unknown';
 }
 
-export async function runChannelSampling(ctx, state) {
-  const sampled = [];
+export async function runChannelSampling(
+  ctx: TvboxChannelSampleContext,
+  state: TvboxChannelSampleState,
+): Promise<void> {
+  const sampled: Array<{ id: number; url: string; reachable: string }> = [];
   let total = 0;
   for (const list of state.liveResults) {
     if (state.cancelled || state.timedOut) break;

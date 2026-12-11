@@ -14,7 +14,7 @@ import {
 
 export const EXPORT_ROW_LIMIT = 20_000;
 
-export const BUDGET_HEADERS = [
+export const BUDGET_HEADERS: ReadonlyArray<string> = [
   '作用域',
   '名称',
   '周期',
@@ -46,7 +46,7 @@ export const BUDGET_HEADERS = [
   '预测状态',
 ];
 
-export const CHANNEL_HEADERS = [
+export const CHANNEL_HEADERS: ReadonlyArray<string> = [
   '渠道',
   '模型',
   '模型类型',
@@ -67,19 +67,19 @@ export const CHANNEL_HEADERS = [
   '计费方式',
 ];
 
-export const BUDGET_STATUS_TEXT = {
+export const BUDGET_STATUS_TEXT: Readonly<Record<string, string>> = {
   ok: '正常',
   warn: '接近上限',
   limit: '已超限',
   paused: '已暂停',
 };
 
-export const HARD_ACTION_TEXT = {
+export const HARD_ACTION_TEXT: Readonly<Record<string, string>> = {
   reject: '超限拒绝',
   warn: '超限仅告警',
 };
 
-export const PREDICTION_STATUS_TEXT = {
+export const PREDICTION_STATUS_TEXT: Readonly<Record<string, string>> = {
   unavailable: '预测不可用',
   exhausted: '已耗尽',
   none: '无适用限额',
@@ -87,14 +87,14 @@ export const PREDICTION_STATUS_TEXT = {
   ok: '正常',
 };
 
-const COST_STATUS_TEXT = {
+const COST_STATUS_TEXT: Readonly<Record<string, string>> = {
   configured: '已配置',
   partial: '部分未知',
   error: '未知',
   unconfigured: '未配置',
 };
 
-const BILLING_MODE_TEXT = {
+const BILLING_MODE_TEXT: Readonly<Record<string, string>> = {
   usage: '按用量',
   per_request: '按请求',
   per_unit: '按单位',
@@ -103,12 +103,70 @@ const BILLING_MODE_TEXT = {
 
 const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
 
-function pad2(value) {
+/** 预测列输入（预算报表行内 prediction，字段只读）。 */
+type PredictionLike = {
+  projectedTokens?: unknown;
+  projectedCost?: unknown;
+  percent?: unknown;
+  limitAt?: unknown;
+  status?: string;
+} | null;
+
+/** 预算报表行（GET/导出共用的只读投影）。 */
+export type BudgetExportItem = {
+  scope?: unknown;
+  name?: unknown;
+  period?: unknown;
+  periodKey?: unknown;
+  resetAt?: unknown;
+  limits?: { tokens?: unknown; cost?: unknown } | null;
+  prediction?: PredictionLike;
+  tokensIn?: unknown;
+  tokensOut?: unknown;
+  tokens?: unknown;
+  cost?: unknown;
+  costUnknown?: unknown;
+  requests?: unknown;
+  billableRequests?: unknown;
+  characters?: unknown;
+  audioSeconds?: unknown;
+  images?: unknown;
+  videoSeconds?: unknown;
+  estimatedRequests?: unknown;
+  percent?: unknown;
+  status?: string;
+  hardAction?: string;
+  softPercent?: unknown;
+  lastAlertAt?: unknown;
+};
+
+/** 渠道报表行（只读投影）。 */
+export type ChannelExportItem = {
+  channel?: unknown;
+  model?: unknown;
+  modelType?: unknown;
+  requests?: number | null;
+  billableRequests?: unknown;
+  billableInputTokens?: unknown;
+  inputTokens?: unknown;
+  outputTokens?: unknown;
+  cacheReadTokens?: unknown;
+  cacheWriteTokens?: unknown;
+  estimatedCost?: unknown;
+  costStatus?: string;
+  costPartial?: unknown;
+  errors?: unknown;
+  avgFirstByteMs?: unknown;
+  streamRequests?: number | null;
+  billingMode?: string;
+};
+
+function pad2(value: unknown): string {
   return String(value).padStart(2, '0');
 }
 
 /** 北京时间 `YYYY-MM-DD HH:mm`；空值/非法值留空。 */
-export function beijingMinute(value) {
+export function beijingMinute(value: unknown): string {
   if (!value) return '';
   const ms = typeof value === 'number' ? value : Date.parse(String(value));
   if (!Number.isFinite(ms)) return '';
@@ -118,7 +176,7 @@ export function beijingMinute(value) {
   )} ${pad2(date.getUTCHours())}:${pad2(date.getUTCMinutes())}`;
 }
 
-function predictionColumns(prediction) {
+function predictionColumns(prediction: PredictionLike): unknown[] {
   if (!prediction || typeof prediction !== 'object') {
     return ['', '', '', '', ''];
   }
@@ -131,7 +189,7 @@ function predictionColumns(prediction) {
   ];
 }
 
-function budgetRow(item) {
+function budgetRow(item: BudgetExportItem): unknown[] {
   const limits = item.limits || {};
   const prediction = item.prediction;
   return [
@@ -163,12 +221,12 @@ function budgetRow(item) {
   ];
 }
 
-function channelRatio(channel) {
+function channelRatio(channel: ChannelExportItem): number {
   if (!channel.requests) return 0;
   return (channel.streamRequests / channel.requests) * 100;
 }
 
-function channelRow(channel) {
+function channelRow(channel: ChannelExportItem): unknown[] {
   return [
     channel.channel,
     channel.model,
@@ -193,7 +251,10 @@ function channelRow(channel) {
   ];
 }
 
-function limitRows(rows, headers) {
+function limitRows(
+  rows: unknown[][],
+  headers: ReadonlyArray<string>,
+): { headers: ReadonlyArray<string>; rows: unknown[][]; truncated: boolean } {
   const truncated = rows.length > EXPORT_ROW_LIMIT;
   return {
     headers,
@@ -202,12 +263,15 @@ function limitRows(rows, headers) {
   };
 }
 
-export function buildBudgetExport(items) {
+export function buildBudgetExport(items?: BudgetExportItem[] | null) {
   return limitRows((items || []).map(budgetRow), BUDGET_HEADERS);
 }
 
 /** 选择渠道·模型时只导出该组；未选择导出全部（不受页面前 12 组限制）。 */
-export function buildChannelsExport(channels, { channel = '', model = '' } = {}) {
+export function buildChannelsExport(
+  channels?: ChannelExportItem[] | null,
+  { channel = '', model = '' }: { channel?: string; model?: string } = {},
+) {
   const filtered =
     channel || model
       ? (channels || []).filter(
@@ -218,7 +282,13 @@ export function buildChannelsExport(channels, { channel = '', model = '' } = {})
 }
 
 /** 按行流式产出：BOM + 表头 + 每行 CRLF；不拼接整份字符串、不落临时文件。 */
-export async function* csvChunks({ headers, rows }) {
+export async function* csvChunks({
+  headers,
+  rows,
+}: {
+  headers: ReadonlyArray<unknown>;
+  rows: Iterable<unknown[]>;
+}) {
   yield `${CSV_BOM}${csvLine(headers)}\r\n`;
   for (const row of rows) {
     yield `${csvLine(row)}\r\n`;
@@ -226,7 +296,11 @@ export async function* csvChunks({ headers, rows }) {
 }
 
 /** 文件名只用枚举 + 服务器 UTC 时间戳；ASCII、无空格。 */
-export function exportFilename(section, params = {}, now = new Date()) {
+export function exportFilename(
+  section: string,
+  params: { scope?: unknown; period?: unknown; range?: string } = {},
+  now: Date = new Date(),
+): string {
   const stamp = now
     .toISOString()
     .replace(/[-:]/g, '')

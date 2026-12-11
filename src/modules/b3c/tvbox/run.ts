@@ -14,26 +14,126 @@ import {
 } from './constants.js';
 import { insertRunRow } from './rows.js';
 import { executeRun, finalizeRun } from './execute.js';
+import type { CheckRunView } from '../check-run-view.js';
+import type { TvboxFetchDeps, TvboxFetchOutcome } from './fetch.js';
+import type { TvboxLiveChannel } from './live-parse.js';
+import type { TvboxProbeOptions } from './probe.js';
+import type { TvboxCheckRunRow } from './rows.js';
+import type { TvboxScope, TvboxScopeInput, TvboxScopedTarget } from './universe.js';
+import type { TvboxTiming } from './constants.js';
+import type { PlatformDatabase } from '../../../types/db.js';
 
-function activeState(ctx) {
+export interface TvboxRunState {
+  id: string;
+  type: string;
+  status: string;
+  trigger: string;
+  scope: TvboxScope;
+  createdAt: string;
+  startedAt: string;
+  finishedAt: string;
+  finished: boolean;
+  cancelled: boolean;
+  timedOut: boolean;
+  capReached: boolean;
+  total: number;
+  checked: number;
+  passed: number;
+  suspect: number;
+  suspectNames: string[];
+  unknown: number;
+  requestCount: number;
+  requestLimit: number;
+  truncatedTargets: number;
+  sampleChannels: boolean;
+  liveLists: number;
+  channels: number;
+  badLines: number;
+  liveResults: Array<{ channels: Array<TvboxLiveChannel & { id?: number }> }>;
+  queue: TvboxScopedTarget[];
+  targetTimers: Map<string, NodeJS.Timeout>;
+  hostNext: Map<string, number>;
+  controller: AbortController;
+  runDeadlineAt?: number;
+  deadlineTimer?: NodeJS.Timeout;
+}
+
+export interface TvboxStartInput {
+  scope?: TvboxScopeInput;
+  trigger?: string;
+}
+
+export interface TvboxRunsContext {
+  db: PlatformDatabase;
+  probeTarget(target: TvboxScopedTarget, options: TvboxProbeOptions): Promise<TvboxFetchOutcome>;
+  notify: ((payload: { [key: string]: unknown }) => unknown) | null;
+  fetchImpl: TvboxFetchDeps['fetchImpl'];
+  assertSafeUrl: TvboxFetchDeps['assertSafeUrl'];
+  now: () => number;
+  clock: () => number;
+  nowIso: () => string;
+  timing: TvboxTiming;
+  DEFAULT_TVBOX_UA: string;
+  sampleMax: number;
+  samplePerList: number;
+  maxRequests: number;
+  maxTargets: number;
+  activeRuns: Map<string, TvboxRunState>;
+  activeRunId: string;
+  clearActive?: (state: TvboxRunState) => void;
+}
+
+export interface TvboxRuns {
+  start(input?: TvboxStartInput): {
+    state: TvboxRunState;
+    remaining: number;
+    truncatedTargets: number;
+  };
+  get(id: unknown): CheckRunView | null;
+  cancel(id: unknown): { view: CheckRunView | null; firstTime: boolean };
+  list(): Array<{ row: TvboxCheckRunRow; state: TvboxRunState | null }>;
+  active(): TvboxRunState | null;
+  activeRuns: Map<string, TvboxRunState>;
+  clearActive(state: TvboxRunState): void;
+}
+
+export interface TvboxRunsOptions {
+  db?: PlatformDatabase;
+  probeTarget?: (
+    target: TvboxScopedTarget,
+    options: TvboxProbeOptions,
+  ) => Promise<TvboxFetchOutcome>;
+  notify?: ((payload: { [key: string]: unknown }) => unknown) | null;
+  fetchImpl?: TvboxFetchDeps['fetchImpl'];
+  assertSafeUrl?: TvboxFetchDeps['assertSafeUrl'];
+  clock?: () => number;
+  timing?: TvboxTiming;
+  maxRequests?: number;
+  maxTargets?: number;
+}
+
+function activeState(ctx: TvboxRunsContext): TvboxRunState | null {
   return ctx.activeRunId ? ctx.activeRuns.get(ctx.activeRunId) || null : null;
 }
 
-function setActive(ctx, state) {
+function setActive(ctx: TvboxRunsContext, state: TvboxRunState): void {
   ctx.activeRuns.set(state.id, state);
   ctx.activeRunId = state.id;
 }
 
-function clearActive(ctx, state) {
+function clearActive(ctx: TvboxRunsContext, state: TvboxRunState): void {
   if (ctx.activeRunId === state.id) ctx.activeRunId = '';
   ctx.activeRuns.delete(state.id);
 }
 
-function requireRow(ctx, id) {
-  return ctx.db.prepare('SELECT * FROM tvbox_check_runs WHERE run_id = ?').get(String(id)) || null;
+function requireRow(ctx: TvboxRunsContext, id: unknown): TvboxCheckRunRow | null {
+  return (
+    (ctx.db.prepare('SELECT * FROM tvbox_check_runs WHERE run_id = ?').get(String(id)) as
+      TvboxCheckRunRow | undefined) || null
+  );
 }
 
-function assertSelectedResources(ctx, scope) {
+function assertSelectedResources(ctx: TvboxRunsContext, scope: TvboxScope): void {
   if (scope.mode !== 'selected') return;
   for (const [index, id] of scope.resourceIds.entries()) {
     const row = findResourceRowById(ctx.db, id);
@@ -48,7 +148,12 @@ function assertSelectedResources(ctx, scope) {
   }
 }
 
-function buildState(ctx, universe, trigger, now) {
+function buildState(
+  ctx: TvboxRunsContext,
+  universe: ReturnType<typeof buildTvboxUniverse>,
+  trigger: string,
+  now: number,
+): TvboxRunState {
   return {
     id: newCheckRunId('tvbox', now),
     type: 'tvbox',
@@ -84,7 +189,10 @@ function buildState(ctx, universe, trigger, now) {
   };
 }
 
-function startRun(ctx, { scope = {}, trigger = 'manual' } = {}) {
+function startRun(
+  ctx: TvboxRunsContext,
+  { scope = {}, trigger = 'manual' }: TvboxStartInput = {},
+): { state: TvboxRunState; remaining: number; truncatedTargets: number } {
   const current = activeState(ctx);
   if (current && !current.finished) {
     throw new HttpError(409, '已有 TVBox 体检作业在运行', {
@@ -118,14 +226,17 @@ function startRun(ctx, { scope = {}, trigger = 'manual' } = {}) {
   };
 }
 
-function getRun(ctx, id) {
+function getRun(ctx: TvboxRunsContext, id: unknown): CheckRunView | null {
   const state = ctx.activeRuns.get(String(id)) || null;
   const row = requireRow(ctx, id);
   if (!row) throw new HttpError(404, '体检作业不存在', { code: 'check_run_not_found' });
   return tvboxRunView(row, state);
 }
 
-function cancelRun(ctx, id) {
+function cancelRun(
+  ctx: TvboxRunsContext,
+  id: unknown,
+): { view: CheckRunView | null; firstTime: boolean } {
   const state = ctx.activeRuns.get(String(id)) || null;
   const row = requireRow(ctx, id);
   if (!row) throw new HttpError(404, '体检作业不存在', { code: 'check_run_not_found' });
@@ -144,11 +255,14 @@ function cancelRun(ctx, id) {
   });
 }
 
-function listRuns(ctx) {
-  return ctx.db
-    .prepare('SELECT * FROM tvbox_check_runs ORDER BY started_at DESC')
-    .all()
-    .map((row) => ({ row, state: ctx.activeRuns.get(row.run_id) || null }));
+function listRuns(
+  ctx: TvboxRunsContext,
+): Array<{ row: TvboxCheckRunRow; state: TvboxRunState | null }> {
+  return (
+    ctx.db
+      .prepare('SELECT * FROM tvbox_check_runs ORDER BY started_at DESC')
+      .all() as TvboxCheckRunRow[]
+  ).map((row) => ({ row, state: ctx.activeRuns.get(row.run_id) || null }));
 }
 
 export function createTvboxRuns({
@@ -161,10 +275,10 @@ export function createTvboxRuns({
   timing = DEFAULT_TIMING,
   maxRequests = TVBOX_CHECK_MAX_REQUESTS,
   maxTargets = TVBOX_CHECK_MAX_TARGETS,
-} = {}) {
+}: TvboxRunsOptions = {}): TvboxRuns {
   if (!db) throw new Error('TVBox 作业需要 db');
   if (typeof probeTarget !== 'function') throw new Error('TVBox 作业需要 probeTarget');
-  const ctx = {
+  const ctx: TvboxRunsContext = {
     db,
     probeTarget,
     notify: typeof notify === 'function' ? notify : null,

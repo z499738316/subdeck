@@ -98,7 +98,7 @@ export function exportBookSourceRun({
   db?: PlatformDatabase;
   clock?: () => number;
 } = {}): (
-  run: { run_id?: unknown },
+  run: { run_id?: string | null },
   options?: { status?: string; state?: unknown },
 ) => { csv: string; rows: number; truncated: boolean; disposition: string } {
   if (!db) throw new Error('导出需要 db');

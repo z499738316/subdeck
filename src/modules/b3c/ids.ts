@@ -5,24 +5,28 @@
  */
 import { secureToken } from './hash.js';
 
-export const CHECK_RUN_TYPES = Object.freeze(['subscription', 'book-source', 'tvbox']);
+export const CHECK_RUN_TYPES: ReadonlyArray<string> = Object.freeze([
+  'subscription',
+  'book-source',
+  'tvbox',
+]);
 export const CHECK_RUN_ID_PATTERN = /^[A-Za-z0-9._-]{1,64}$/;
 export const CHECK_RUN_ID_MAX = 64;
 
-const PREFIX_BY_TYPE = Object.freeze({
+const PREFIX_BY_TYPE: Readonly<Record<string, string>> = Object.freeze({
   subscription: 'sub-',
   'book-source': 'bs-',
   tvbox: 'tv-',
 });
 
-export function newCheckRunId(type, now = Date.now()) {
+export function newCheckRunId(type: string, now = Date.now()): string {
   const prefix = PREFIX_BY_TYPE[type];
   if (!prefix) throw new Error('unknown check-run type');
   return `${prefix}${now.toString(36)}-${secureToken(6)}`;
 }
 
 /** 只按前缀判断类型；未知前缀返回 null，由调用方查库/404。 */
-export function typeFromCheckRunId(id) {
+export function typeFromCheckRunId(id: unknown): string | null {
   const text = String(id ?? '');
   if (!CHECK_RUN_ID_PATTERN.test(text)) return null;
   for (const [type, prefix] of Object.entries(PREFIX_BY_TYPE)) {
@@ -31,6 +35,6 @@ export function typeFromCheckRunId(id) {
   return null;
 }
 
-export function isCheckRunId(id) {
+export function isCheckRunId(id: unknown): boolean {
   return CHECK_RUN_ID_PATTERN.test(String(id ?? ''));
 }

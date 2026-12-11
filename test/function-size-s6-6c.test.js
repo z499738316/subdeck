@@ -127,7 +127,7 @@ function assertScannedCollections(scanned) {
   );
   assertScannedRange(scanned, path.join(ROOT, 'src/shared/ai/pricing'), 9, 'src/shared/ai/pricing');
   assertScannedRange(scanned, path.join(ROOT, 'src/shared/ai'), 6, 'src/shared/ai 顶层');
-  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 23 个 .ts
+  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 个 .ts
   // 必须进入长函数扫描集合（normalizeProfileConfigCore/createHolidayCalendarAccess 等热点）。
   for (const [dir, expected] of [
     ['auth', 10],
@@ -138,7 +138,7 @@ function assertScannedCollections(scanned) {
     ['holidays', 14],
     ['b4', 20],
     ['b3b', 123],
-    ['b3c', 23],
+    ['b3c', 51],
   ]) {
     assertScannedRange(
       scanned,
