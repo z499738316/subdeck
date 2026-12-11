@@ -24,7 +24,7 @@ supersedes: []
 
 1. 浏览器调用管理 API `POST /api/v1/ai/chat`。
 2. 路由在 `src/http/fastify/routes/b5a-ai-chat-routes.js` 以 Fastify 插件注册，契约在 `src/http/fastify/contracts/b3c-contracts.js`；默认 `auth: true`，先经过会话 guard。
-3. `src/http/fastify/routes/b5a-ai-chat-routes.js` 的 `handleChat` 通过 `src/modules/b5a/ai-chat/service.js` 调用 `runAiChat`。
+3. `src/http/fastify/routes/b5a-ai-chat-routes.js` 的 `handleChat` 通过 `src/modules/b5a/ai-chat/service.ts` 调用 `runAiChat`。
 4. `src/modules/ai-assistant/chat.js` 的 `runAiChat` → `requestAgentResponse` 把 `AI_TOOL_SPECS` 作为 OpenAI `tools` 发给助手配置的上游模型；模型返回 `tool_calls` 后，循环调用 `executeAiTool(name, arguments, ctx)`。
 5. `src/modules/ai-tools/executor.js` 的 `executeAiTool` 直接在同进程内调用 `HANDLERS[name]`，把结果作为 `role: "tool"` 消息回填给模型。
 
@@ -126,7 +126,7 @@ Subdeck 生成的 `sk-` 令牌用于访问 Subdeck 自身（MCP 端点 / 公开�
 
 ### 5.1 AI 助手不计入 AI 网关计费 / 预算
 
-- 助手使用「AI 助手 → AI 设置」中单独保存的上游配置（`src/modules/b5a/ai-chat/service.js` 注入的 `readAiConfig`，请求构造在 `src/modules/ai-assistant/chat-client.js`），与「资源配置 → AI 模型」和 `/ai/<slug>` 网关是两套配置。
+- 助手使用「AI 助手 → AI 设置」中单独保存的上游配置（`src/modules/b5a/ai-chat/service.ts` 注入的 `readAiConfig`，请求构造在 `src/modules/ai-assistant/chat-client.js`），与「资源配置 → AI 模型」和 `/ai/<slug>` 网关是两套配置。
 - 助手调用不经过 AI 网关（`src/modules/ai-gateway/`），不会写入 `ai_usage_counters`（计费 / 预算计数由 `src/modules/ai-gateway/usage/counters-factory.js` 的 `recordAiUsage` 负责），也不受聚合 / 模型日 / 月预算拦截。
 - 助手只有任务级预算：`src/modules/ai-assistant/budgets.js` 的 `AI_TASK_BUDGETS`：
   - `chat`：6 轮 / 12 次工具调用 / 170s；

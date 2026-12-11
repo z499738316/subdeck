@@ -14,10 +14,12 @@ import {
   verifyVideoId as verifyVideoIdCore,
 } from '../../ai-gateway/core.js';
 import { findResourceRow, resourceView } from '../../b3b/service.js';
-import { createAccessKeyAuth } from '../../b3b/aggregates/access-keys/auth.js';
+import { createAccessKeyAuth, type AuthResolution } from '../../b3b/aggregates/access-keys/auth.js';
 import { createAccessKeyRepository } from '../../b3b/aggregates/access-keys/repository.js';
 import { HttpError } from '../../../infra/errors.js';
 import { outboundFetch } from '../../../infra/outbound-http.js';
+import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
+import type { QuotaLimits } from './quota.js';
 
 const AI_UPSTREAM_KEY_MAX_ATTEMPTS = 3;
 const UPSTREAM_KEY_COOLDOWNS = Object.freeze({
@@ -26,7 +28,88 @@ const UPSTREAM_KEY_COOLDOWNS = Object.freeze({
   unavailable: 15_000,
 });
 
-function cooldownFor(status) {
+/** settings 读取 seam：缺行返回 fallback（原值语义不变）。 */
+type SettingReader = (key: string, fallback?: unknown) => unknown;
+
+/** 注入 crypto seam：只声明网关用到的 decryptSecret（原件透传，失败返回 null）。 */
+interface SecretCrypto {
+  decryptSecret(payload: string | null): string | null;
+}
+
+/** aggregates 行（SQL 行 → 本地行接口，只在查询边界断言）。 */
+interface AggregateRow extends SqlRow {
+  id: number;
+  name: string;
+  slug: string;
+  kind: string;
+  enabled: number;
+  expires_at: string | null;
+  access_token: string | null;
+  access_keys_migrated: number;
+  hidden: number;
+  config: string;
+  revision: number | null;
+}
+
+/** ai_upstream_keys 行（含解密输入与冷却状态）。 */
+interface UpstreamKeyRow extends SqlRow {
+  id: number;
+  name: string;
+  key_cipher: string | null;
+  key_prefix: string | null;
+  cooldown_until: string | null;
+}
+
+interface KeyFailureRow extends SqlRow {
+  failure_count: number | null;
+}
+
+/** 交给网关 core 的上游密钥条目（内存，不含密文）。 */
+interface UpstreamKeyEntry {
+  id: number;
+  name: string;
+  key: string;
+  mask: string;
+  enabled: boolean;
+  cooldownUntil: number;
+}
+
+/** 上游 Key 查找入参：resource 行对象或资源 id。 */
+interface KeyResourceRef {
+  id?: unknown;
+}
+
+interface KeyEntryLike {
+  id?: unknown;
+}
+
+/** 聚合行 → 网关路由/预算读取的最小视图（运行期形状不变）。 */
+interface AggregateRecord {
+  id: number;
+  name: string;
+  slug: string;
+  kind: string;
+  enabled: boolean;
+  expiresAt: string | null;
+  accessToken: string;
+  accessKeysMigrated: boolean;
+  hidden: boolean;
+  config: Record<string, unknown>;
+  revision: number;
+}
+
+/** b3b access-keys 鉴权结果中的密钥标识：网关只读既有字段。 */
+interface GatewayAccessKey extends Record<string, unknown> {
+  id: number;
+  name: unknown;
+  quota: QuotaLimits | null;
+}
+
+interface GatewayAuthResolution extends AuthResolution {
+  key: GatewayAccessKey | null;
+}
+
+function cooldownFor(status: unknown) {
   const code = Number(status) || 0;
   if (code === 401 || code === 403) return UPSTREAM_KEY_COOLDOWNS.auth;
   if (code === 429) return UPSTREAM_KEY_COOLDOWNS.rateLimit;
@@ -34,16 +117,16 @@ function cooldownFor(status) {
   return 0;
 }
 
-function upstreamKeyErrorCode(status) {
+function upstreamKeyErrorCode(status: unknown) {
   const code = Number(status) || 0;
   return code === 0 ? 'network' : String(code);
 }
 
-function nowIso(now) {
+function nowIso(now: number) {
   return new Date(now).toISOString();
 }
 
-function parseThinkingThreshold(value) {
+function parseThinkingThreshold(value: unknown) {
   const text = String(value ?? '').trim();
   if (!/^\d+$/.test(text)) return null;
   const number = Number(text);
@@ -51,7 +134,7 @@ function parseThinkingThreshold(value) {
 }
 
 /** 与 settings 域 thinking 读取语义一致：DB > env > 默认。 */
-function readThinkingConfig(getSetting) {
+function readThinkingConfig(getSetting: SettingReader) {
   const overrideValue = String(getSetting('ai_thinking_override', 'none') || '').trim();
   const override = ['always', 'never', 'none'].includes(overrideValue) ? overrideValue : 'none';
   const storedMode = String(getSetting('ai_thinking_mode', '') || '').trim();
@@ -71,7 +154,7 @@ function readThinkingConfig(getSetting) {
   return { override, mode, minMaxTokens };
 }
 
-function parseConfig(value) {
+function parseConfig(value: string) {
   try {
     const parsed = JSON.parse(value || '{}');
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
@@ -80,11 +163,11 @@ function parseConfig(value) {
   }
 }
 
-function createAggregateLookup(db) {
-  return (slug, kind) => {
+function createAggregateLookup(db: PlatformDatabase) {
+  return (slug: unknown, kind: unknown): AggregateRecord | null => {
     const row = db
       .prepare('SELECT * FROM aggregates WHERE slug = ? AND kind = ?')
-      .get(String(slug), String(kind));
+      .get(String(slug), String(kind)) as AggregateRow | undefined;
     if (!row) return null;
     return {
       id: Number(row.id),
@@ -102,15 +185,15 @@ function createAggregateLookup(db) {
   };
 }
 
-function createResourceLookup(db) {
-  function hasEnabledKey(resourceId) {
+function createResourceLookup(db: PlatformDatabase) {
+  function hasEnabledKey(resourceId: unknown) {
     return Boolean(
       db
         .prepare('SELECT 1 FROM ai_upstream_keys WHERE resource_id = ? AND enabled = 1 LIMIT 1')
         .get(Number(resourceId)),
     );
   }
-  function lookupResource(id) {
+  function lookupResource(id: unknown) {
     const numeric = Number(id);
     if (!Number.isSafeInteger(numeric) || numeric <= 0) return null;
     const row = findResourceRow(db, numeric);
@@ -120,13 +203,19 @@ function createResourceLookup(db) {
   return { hasEnabledKey, lookupResource };
 }
 
-function markKeyFailure(db, now, resourceId, keyEntry, status) {
+function markKeyFailure(
+  db: PlatformDatabase,
+  now: () => number,
+  resourceId: unknown,
+  keyEntry: KeyEntryLike | null,
+  status: unknown,
+) {
   if (!keyEntry || keyEntry.id === undefined) return;
   const duration = cooldownFor(status);
   if (duration <= 0) return;
   const row = db
     .prepare('SELECT failure_count FROM ai_upstream_keys WHERE id = ? AND resource_id = ?')
-    .get(Number(keyEntry.id), Number(resourceId));
+    .get(Number(keyEntry.id), Number(resourceId)) as KeyFailureRow | undefined;
   if (!row) return;
   db.prepare(
     `UPDATE ai_upstream_keys SET
@@ -141,7 +230,12 @@ function markKeyFailure(db, now, resourceId, keyEntry, status) {
   );
 }
 
-function markKeySuccess(db, now, resourceId, keyEntry) {
+function markKeySuccess(
+  db: PlatformDatabase,
+  now: () => number,
+  resourceId: unknown,
+  keyEntry: KeyEntryLike | null,
+) {
   if (!keyEntry || keyEntry.id === undefined) return;
   db.prepare(
     `UPDATE ai_upstream_keys SET
@@ -150,7 +244,12 @@ function markKeySuccess(db, now, resourceId, keyEntry) {
   ).run(nowIso(now()), Number(keyEntry.id), Number(resourceId));
 }
 
-function readKeyEntries(db, crypto, now, resource) {
+function readKeyEntries(
+  db: PlatformDatabase,
+  crypto: SecretCrypto,
+  now: () => number,
+  resource: KeyResourceRef | number | null,
+) {
   const id = Number(resource && typeof resource === 'object' ? resource.id : resource);
   if (!Number.isSafeInteger(id) || id <= 0) return [];
   const rows = db
@@ -159,9 +258,9 @@ function readKeyEntries(db, crypto, now, resource) {
        WHERE resource_id = ? AND enabled = 1
        ORDER BY sort ASC, id ASC`,
     )
-    .all(id);
+    .all(id) as UpstreamKeyRow[];
   const current = now();
-  const entries = [];
+  const entries: UpstreamKeyEntry[] = [];
   for (const row of rows) {
     const key = crypto.decryptSecret(row.key_cipher);
     if (key == null) continue;
@@ -179,31 +278,65 @@ function readKeyEntries(db, crypto, now, resource) {
     .slice(0, AI_UPSTREAM_KEY_MAX_ATTEMPTS);
 }
 
-function createKeyStore({ db, crypto, now }) {
+function createKeyStore({
+  db,
+  crypto,
+  now,
+}: {
+  db: PlatformDatabase;
+  crypto: SecretCrypto;
+  now: () => number;
+}) {
   return {
-    selectUpstreamKeys: (resource) => readKeyEntries(db, crypto, now, resource),
-    firstEnabledKey: (resourceOrId) => readKeyEntries(db, crypto, now, resourceOrId)[0] || null,
-    markUpstreamKeyFailure: (resourceId, keyEntry, status) =>
+    selectUpstreamKeys: (resource: KeyResourceRef) => readKeyEntries(db, crypto, now, resource),
+    firstEnabledKey: (resourceOrId: KeyResourceRef | number) =>
+      readKeyEntries(db, crypto, now, resourceOrId)[0] || null,
+    markUpstreamKeyFailure: (resourceId: unknown, keyEntry: KeyEntryLike | null, status: unknown) =>
       markKeyFailure(db, now, resourceId, keyEntry, status),
-    markUpstreamKeySuccess: (resourceId, keyEntry) => markKeySuccess(db, now, resourceId, keyEntry),
+    markUpstreamKeySuccess: (resourceId: unknown, keyEntry: KeyEntryLike | null) =>
+      markKeySuccess(db, now, resourceId, keyEntry),
   };
 }
 
-function createVideoTools({ secretKey, lookupResource }) {
+function createVideoTools({
+  secretKey,
+  lookupResource,
+}: {
+  secretKey: string | null;
+  lookupResource: (id: unknown) => unknown;
+}) {
   const signingKey = secretKey ? deriveVideoSigningKey(secretKey) : null;
   return {
-    signVideoId: (resourceId, upstreamId, issuedAt, rowIndex, mapping) => {
+    signVideoId: (
+      resourceId: number,
+      upstreamId: string,
+      issuedAt: number,
+      rowIndex: number | null,
+      mapping: string,
+    ) => {
       if (!signingKey) throw new HttpError(503, '视频签名不可用');
       return signVideoIdCore(resourceId, upstreamId, issuedAt, rowIndex, mapping, signingKey);
     },
-    verifyVideoId: (token, aggregate) => {
+    verifyVideoId: (token: unknown, aggregate: unknown) => {
       if (!signingKey) return null;
       return verifyVideoIdCore(token, aggregate, { signingKey, lookupResource });
     },
   };
 }
 
-function createRuntimeData({ db, now, getSetting, notifyFailure, loadHolidayCalendar }) {
+function createRuntimeData({
+  db,
+  now,
+  getSetting,
+  notifyFailure,
+  loadHolidayCalendar,
+}: {
+  db: PlatformDatabase;
+  now: () => number;
+  getSetting: SettingReader;
+  notifyFailure: ((...args: unknown[]) => unknown) | null;
+  loadHolidayCalendar: unknown;
+}) {
   const state = createGatewayState({ now });
   const budget = createBudgetModule({
     db,
@@ -211,16 +344,30 @@ function createRuntimeData({ db, now, getSetting, notifyFailure, loadHolidayCale
     dispatchEvent: notifyFailure,
     now,
   });
-  const usage = createUsageCounters({ db, budget, now, loadHolidayCalendar });
+  const usage = createUsageCounters({
+    db,
+    budget,
+    now,
+    loadHolidayCalendar,
+  } as Parameters<typeof createUsageCounters>[0]);
   return { state, budget, usage };
 }
 
-function createAggregateAccess({ db, crypto, now }) {
+function createAggregateAccess({
+  db,
+  crypto,
+  now,
+}: {
+  db: PlatformDatabase;
+  crypto: SecretCrypto;
+  now: () => number;
+}) {
   const repository = createAccessKeyRepository(db);
   const auth = createAccessKeyAuth({ repository, crypto });
   return {
-    authenticateAggregate: (aggregate, credentials) => auth.resolve({ aggregate, credentials }),
-    recordAccessKeyUsage: (keyId) => {
+    authenticateAggregate: (aggregate: AggregateRecord | null, credentials: string[]) =>
+      auth.resolve({ aggregate, credentials }) as GatewayAuthResolution,
+    recordAccessKeyUsage: (keyId: number) => {
       try {
         repository.touchUsage(Number(keyId), now());
       } catch {
@@ -228,6 +375,17 @@ function createAggregateAccess({ db, crypto, now }) {
       }
     },
   };
+}
+
+interface RuntimeDeps {
+  db?: PlatformDatabase;
+  crypto?: SecretCrypto;
+  fetchImpl?: unknown;
+  now?: () => number;
+  getSetting?: SettingReader | null;
+  notifyFailure?: ((...args: unknown[]) => unknown) | null;
+  secretKey?: string | null;
+  loadHolidayCalendar?: unknown;
 }
 
 export function createB5aGatewayRuntime({
@@ -239,7 +397,7 @@ export function createB5aGatewayRuntime({
   notifyFailure = null,
   secretKey = null,
   loadHolidayCalendar = null,
-} = {}) {
+}: RuntimeDeps = {}) {
   if (!db || typeof db.prepare !== 'function') {
     throw new Error('B5a 网关需要 3.0 数据库连接');
   }
@@ -249,7 +407,7 @@ export function createB5aGatewayRuntime({
   const readSetting =
     typeof getSetting === 'function'
       ? getSetting
-      : (key, fallback = null) => {
+      : (key: string, fallback: unknown = null) => {
           const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
           return row ? row.value : fallback;
         };
@@ -272,13 +430,13 @@ export function createB5aGatewayRuntime({
     hasEnabledKey,
     ...createAggregateAccess({ db, crypto, now }),
     ...createKeyStore({ db, crypto, now }),
-    checkBudgetScope: (options = {}) =>
+    checkBudgetScope: (options: { current?: number; [key: string]: unknown } = {}) =>
       budget.checkBudgetScope({ ...options, current: options.current ?? now() }),
     budgetHttpError,
     assertAggregateBudget: budget.assertNonChatAggregateBudget,
     recordAiUsage: usage.recordAiUsage,
     pruneAiUsageCounters: usage.pruneAiUsageCounters,
-    recordGatewayFailure: (...args) => {
+    recordGatewayFailure: (...args: unknown[]) => {
       if (typeof notifyFailure !== 'function') return;
       try {
         notifyFailure(...args);

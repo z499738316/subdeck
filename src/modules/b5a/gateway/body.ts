@@ -1,16 +1,21 @@
-import { HttpError } from '../../../infra/errors.js';
-
 /*
  * `/ai` 请求体读取（B5a，外部协议面）：
  * - JSON 入口接受任意/缺失 Content-Type，空 body={}、非法 JSON 400、超限 413；
  * - ASR raw 读取带 60s 整体超时，超限 413，不落临时文件；
  * - 统一在触达上游前拒绝。
  */
+import { HttpError } from '../../../infra/errors.js';
 
-export async function readJsonBody(req, limit) {
+/** 请求体读取 seam：Node 请求流 + 声明长度头（不新增 Node 内置模块类型导入）。 */
+export interface BodyRequest extends AsyncIterable<Buffer> {
+  headers: Record<string, string | string[] | undefined>;
+  destroy(error?: Error): void;
+}
+
+export async function readJsonBody(req: BodyRequest, limit: number) {
   const declared = Number(req.headers['content-length'] || 0);
   if (declared > limit) throw new HttpError(413, '请求体过大');
-  const chunks = [];
+  const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
@@ -25,7 +30,11 @@ export async function readJsonBody(req, limit) {
   }
 }
 
-export async function readRawBody(req, limit, { timeoutMs = 0 } = {}) {
+export async function readRawBody(
+  req: BodyRequest,
+  limit: number,
+  { timeoutMs = 0 }: { timeoutMs?: number } = {},
+) {
   const declared = Number(req.headers['content-length'] || 0);
   if (declared > limit) throw new HttpError(413, '请求体过大');
   let timer = null;
@@ -47,7 +56,7 @@ export async function readRawBody(req, limit, { timeoutMs = 0 } = {}) {
       }
       return offset === declared ? buffer : buffer.subarray(0, offset);
     }
-    const chunks = [];
+    const chunks: Buffer[] = [];
     let size = 0;
     for await (const chunk of req) {
       size += chunk.length;

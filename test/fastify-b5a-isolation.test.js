@@ -14,15 +14,16 @@ import {
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
+// 批次 6a：8 个 b5a 源入口已迁 .ts（composition 与 http 路由仍为 .js，不在本批范围）。
 const ENTRY_POINTS = [
-  'src/modules/b5a/gateway/runtime.js',
-  'src/modules/b5a/gateway/dispatch.js',
-  'src/modules/b5a/gateway/dispatch-routes.js',
-  'src/modules/b5a/gateway/plugin.js',
-  'src/modules/b5a/gateway/access-log.js',
-  'src/modules/b5a/gateway/body.js',
-  'src/modules/b5a/ai-chat/service.js',
-  'src/modules/b5a/ai-chat/tool-data.js',
+  'src/modules/b5a/gateway/runtime.ts',
+  'src/modules/b5a/gateway/dispatch.ts',
+  'src/modules/b5a/gateway/dispatch-routes.ts',
+  'src/modules/b5a/gateway/plugin.ts',
+  'src/modules/b5a/gateway/access-log.ts',
+  'src/modules/b5a/gateway/body.ts',
+  'src/modules/b5a/ai-chat/service.ts',
+  'src/modules/b5a/ai-chat/tool-data.ts',
   'src/composition/b5a-services.js',
   'src/http/fastify/routes/b5a-ai-chat-routes.js',
 ];

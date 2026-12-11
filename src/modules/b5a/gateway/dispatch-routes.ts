@@ -31,29 +31,133 @@ import {
   validateAnthropicVersionHeader,
 } from '../../ai-gateway/core.js';
 import { readJsonBody } from './body.js';
+import type { NodeRequestLike, NodeResponseLike, RequestLog } from './access-log.js';
+import type { SendGatewayError } from './dispatch-errors.js';
+import type { createGatewayQuota } from './quota.js';
+import type { createB5aGatewayRuntime } from './runtime.js';
 
 const JSON_LIMIT = 32 * 1024 * 1024;
 
-function sampleUpstream(gw, upstream) {
+/** multipart part seam（@fastify/multipart 注入，运行期形状不变）。 */
+interface MultipartPart {
+  type: string;
+  fieldname: string;
+  filename?: string;
+  mimetype?: string;
+  value?: unknown;
+  toBuffer(): Promise<Buffer>;
+}
+
+/** ASR 具体路由使用的 Fastify multipart 请求 seam。 */
+export interface MultipartRequest {
+  parts(): AsyncIterable<MultipartPart>;
+}
+
+/** 网关请求 seam：Node 请求流 + 头 + resume（body.ts 复用同一结构）。 */
+export interface GatewayRequestLike extends NodeRequestLike, AsyncIterable<Buffer> {
+  method: string;
+  headers: Record<string, string | string[] | undefined>;
+  resume(): void;
+  destroy(error?: Error): void;
+}
+
+/** 采样 collector/hooks seam（由 ai-gateway sampling 服务注入）。 */
+export type SamplingCollector = {
+  setRequestBody(body: unknown): void;
+  setSampleFields(fields: Record<string, unknown>): void;
+  setUsage(usage: unknown): void;
+};
+
+export type SamplingHooks = { begin(input: Record<string, unknown>): SamplingCollector };
+
+export type GatewayRuntime = ReturnType<typeof createB5aGatewayRuntime>;
+export type GatewayAggregate = NonNullable<
+  ReturnType<GatewayRuntime['findAggregateBySlugAndKind']>
+>;
+export type QuotaStateApi = ReturnType<typeof createGatewayQuota>;
+type AccessKeyInfo = ReturnType<GatewayRuntime['authenticateAggregate']>['key'];
+
+export interface BuildContextInput {
+  req: GatewayRequestLike;
+  res: NodeResponseLike;
+  rawUrl: string;
+  pathname: string;
+  rest: string;
+  aggregate: GatewayAggregate | null;
+  requestId: string;
+  runtime: GatewayRuntime;
+  log: RequestLog;
+  fastifyRequest: MultipartRequest;
+  quotaState: QuotaStateApi;
+}
+
+export interface GatewayContext extends BuildContextInput {
+  accessKey: AccessKeyInfo;
+  quotaTokenRoute: boolean;
+  queryToken: string;
+  openAiInbound: boolean;
+  nonChatInbound: boolean;
+  sendGatewayError?: SendGatewayError;
+  sendGatewayFailure?: (err: unknown) => void;
+  methodNotAllowed?: (allow: string) => void;
+  tracker?: unknown;
+  sampling?: SamplingHooks | null;
+  samplingCollector?: SamplingCollector | null;
+}
+
+/** 上游/usage 回调的宽松输入（字段由网关 core 既有清洗写入访问日志）。 */
+type UpstreamInfo = {
+  resource?: { id?: unknown; name?: unknown; slug?: unknown } | null;
+  model?: unknown;
+  [key: string]: unknown;
+};
+
+type UsageInfo = {
+  inputTokens?: unknown;
+  outputTokens?: unknown;
+  quotaTokens?: unknown;
+  detail?: { stream_error?: unknown } | null;
+  [key: string]: unknown;
+};
+
+/** 路由 handler seam（网关 core 的 handle*Request，参数为注入上下文）。 */
+type RouteHandler = (input: object) => unknown;
+
+/** 请求体错误发送 seam（sendOpenAiError/sendAnthropicError）。 */
+type BodyErrorSender = (...args: unknown[]) => unknown;
+
+type AsrFile = { fieldname: string; filename?: string; mimetype?: string; buffer: Buffer };
+
+type AsrParts = { fields: Map<string, unknown>; file: AsrFile | null };
+
+type RouteOptions = {
+  body?: unknown;
+  fields?: Map<string, unknown>;
+  file?: AsrFile | null;
+  token?: string;
+  compact?: boolean;
+};
+
+function sampleUpstream(gw: GatewayContext, upstream: UpstreamInfo | null) {
   gw.samplingCollector?.setSampleFields({
     resourceId: upstream?.resource?.id || 0,
     resourceName: upstream?.resource?.name || '',
   });
 }
 
-function sampleUsage(gw, usage) {
+function sampleUsage(gw: GatewayContext, usage: UsageInfo | null) {
   gw.samplingCollector?.setUsage(usage);
 }
 
-export function notifyContext(gw) {
+export function notifyContext(gw: GatewayContext) {
   return {
-    applyUsage: (usage) => applyAiUsage(gw.res, usage, gw.log.setContext),
-    recordUsage: (args) =>
+    applyUsage: (usage: UsageInfo | null) => applyAiUsage(gw.res, usage, gw.log.setContext),
+    recordUsage: (args: Record<string, unknown>) =>
       recordGatewayUsage({
         ...args,
         setAccessContext: gw.log.setContext,
         recordUsage: gw.runtime.recordAiUsage,
-      }),
+      } as Parameters<typeof recordGatewayUsage>[0]),
   };
 }
 
@@ -61,12 +165,12 @@ export function notifyContext(gw) {
  * 客户端在响应完成前断开时，不写 ai_usage_counters、不补费用键。
  * 正常完成（writableFinished）后的 close 事件不算断开。
  */
-function clientAborted(controller, res) {
+function clientAborted(controller: AbortController, res: GatewayContext['res']) {
   return controller.signal.aborted && !res.writableFinished;
 }
 
 /** TPM 入账：只在 token 类型入口且该密钥启用 TPM 时累计输入+输出（结束时一次）。 */
-function recordQuotaUsage(gw, usage) {
+function recordQuotaUsage(gw: GatewayContext, usage: UsageInfo | null) {
   if (!gw.accessKey || !gw.quotaTokenRoute) return;
   const quota = gw.accessKey.quota;
   if (!quota?.enabled || !quota.tpm) return;
@@ -77,11 +181,15 @@ function recordQuotaUsage(gw, usage) {
   if (tokens > 0) gw.quotaState?.recordUsage(gw.accessKey.id, tokens);
 }
 
-export async function runNonChat(gw, handler, options = {}) {
+export async function runNonChat(
+  gw: GatewayContext,
+  handler: RouteHandler,
+  options: RouteOptions = {},
+) {
   const { req, res, aggregate, rest, requestId, runtime, log } = gw;
   const controller = new AbortController();
   res.on('close', () => controller.abort());
-  let upstreamInfo = null;
+  let upstreamInfo: UpstreamInfo | null = null;
   const notifyFailure = createAiGatewayFailureReporter({
     aggregate,
     body: options.body || null,
@@ -97,12 +205,12 @@ export async function runNonChat(gw, handler, options = {}) {
       clientHeaders: req.headers,
       signal: controller.signal,
       runtime,
-      onUpstream: (upstream) => {
+      onUpstream: (upstream: UpstreamInfo) => {
         upstreamInfo = upstream;
         setUpstreamContext(res, upstream, log.setContext);
         sampleUpstream(gw, upstream);
       },
-      onUsage: (usage) => {
+      onUsage: (usage: UsageInfo) => {
         sampleUsage(gw, usage);
         recordQuotaUsage(gw, usage);
         if (clientAborted(controller, res)) return;
@@ -126,7 +234,10 @@ export async function runNonChat(gw, handler, options = {}) {
   }
 }
 
-export async function readRequestBody(gw, fail) {
+export async function readRequestBody(
+  gw: GatewayContext,
+  fail: BodyErrorSender,
+): Promise<Record<string, unknown> | undefined> {
   try {
     return await readJsonBody(gw.req, JSON_LIMIT);
   } catch (err) {
@@ -140,7 +251,7 @@ export async function readRequestBody(gw, fail) {
   }
 }
 
-export async function runJsonRoute(gw, path, handler) {
+export async function runJsonRoute(gw: GatewayContext, path: string, handler: RouteHandler) {
   if (gw.rest !== path) return false;
   if (gw.req.method !== 'POST') {
     gw.methodNotAllowed('POST, OPTIONS');
@@ -154,7 +265,7 @@ export async function runJsonRoute(gw, path, handler) {
   return true;
 }
 
-function acquireTranscriptionCapacity(gw) {
+function acquireTranscriptionCapacity(gw: GatewayContext) {
   try {
     gw.runtime.assertAggregateBudget(gw.aggregate);
   } catch (err) {
@@ -179,9 +290,9 @@ function acquireTranscriptionCapacity(gw) {
   return { handled: false, releaseAsr };
 }
 
-async function readAsrParts(gw) {
-  const fields = new Map();
-  let file = null;
+async function readAsrParts(gw: GatewayContext) {
+  const fields = new Map<string, unknown>();
+  let file: AsrFile | null = null;
   for await (const part of gw.fastifyRequest.parts()) {
     if (part.type === 'file') {
       if (file) throw new HttpError(400, 'multipart 只允许一个文件');
@@ -201,7 +312,7 @@ async function readAsrParts(gw) {
   return { fields, file };
 }
 
-export async function runTranscriptionRoute(gw) {
+export async function runTranscriptionRoute(gw: GatewayContext) {
   const { req, res } = gw;
   if (gw.rest !== '/v1/audio/transcriptions') return false;
   if (req.method !== 'POST') {
@@ -217,7 +328,7 @@ export async function runTranscriptionRoute(gw) {
   const capacity = acquireTranscriptionCapacity(gw);
   if (capacity.handled) return true;
   try {
-    let parsed;
+    let parsed: AsrParts;
     try {
       parsed = await readAsrParts(gw);
     } catch (err) {
@@ -247,7 +358,11 @@ export async function runTranscriptionRoute(gw) {
   }
 }
 
-export async function runVideoTokenRoute(gw, pattern, handler) {
+export async function runVideoTokenRoute(
+  gw: GatewayContext,
+  pattern: RegExp,
+  handler: RouteHandler,
+) {
   const match = gw.rest.match(pattern);
   if (!match) return false;
   if (gw.req.method !== 'GET') {
@@ -264,7 +379,7 @@ export async function runVideoTokenRoute(gw, pattern, handler) {
   return true;
 }
 
-export async function handleNonChatRoutes(gw) {
+export async function handleNonChatRoutes(gw: GatewayContext) {
   if (await runJsonRoute(gw, '/v1/embeddings', handleEmbeddingsRequest)) return true;
   if (await runJsonRoute(gw, '/v1/rerank', handleRerankRequest)) return true;
   if (await runJsonRoute(gw, '/v1/audio/speech', handleAudioSpeechRequest)) return true;
@@ -278,15 +393,24 @@ export async function handleNonChatRoutes(gw) {
   return false;
 }
 
-function createOpenAiCallbacks(gw, { controller, notifyFailure }) {
+function createOpenAiCallbacks(
+  gw: GatewayContext,
+  {
+    controller,
+    notifyFailure,
+  }: {
+    controller: AbortController;
+    notifyFailure: ((fields: Record<string, unknown>) => unknown) | null;
+  },
+) {
   const { res, aggregate, rest, runtime, log } = gw;
-  let upstreamInfo = null;
-  const onUpstream = (upstream) => {
+  let upstreamInfo: UpstreamInfo | null = null;
+  const onUpstream = (upstream: UpstreamInfo) => {
     upstreamInfo = upstream;
     setUpstreamContext(res, upstream, log.setContext);
     sampleUpstream(gw, upstream);
   };
-  const onUsage = (usage) => {
+  const onUsage = (usage: UsageInfo) => {
     sampleUsage(gw, usage);
     recordQuotaUsage(gw, usage);
     if (clientAborted(controller, res)) return;
@@ -298,7 +422,7 @@ function createOpenAiCallbacks(gw, { controller, notifyFailure }) {
       path: rest,
       setAccessContext: log.setContext,
       recordUsage: runtime.recordAiUsage,
-    });
+    } as Parameters<typeof recordGatewayUsage>[0]);
     if (usage?.detail?.stream_error === true) {
       notifyFailure({ streamError: true, clientStatus: 200, upstreamStatus: 0 });
     }
@@ -306,7 +430,11 @@ function createOpenAiCallbacks(gw, { controller, notifyFailure }) {
   return { onUpstream, onUsage, signal: controller.signal };
 }
 
-export async function runOpenAiRoute(gw, handler, extra = {}) {
+export async function runOpenAiRoute(
+  gw: GatewayContext,
+  handler: RouteHandler,
+  extra: RouteOptions = {},
+) {
   const { req, res, aggregate, requestId, runtime, log } = gw;
   if (req.method !== 'POST') {
     sendOpenAiError(res, 405, 'Method Not Allowed', {
@@ -350,10 +478,21 @@ export async function runOpenAiRoute(gw, handler, extra = {}) {
   }
 }
 
-function createMessagesCallbacks(gw, { body, countTokensOnly, controller }) {
+function createMessagesCallbacks(
+  gw: GatewayContext,
+  {
+    body,
+    countTokensOnly,
+    controller,
+  }: {
+    body: Record<string, unknown> | undefined;
+    countTokensOnly: boolean;
+    controller: AbortController;
+  },
+) {
   const { res, aggregate, rest, requestId, runtime, log } = gw;
-  let upstreamInfo = null;
-  const onUpstream = (upstream) => {
+  let upstreamInfo: UpstreamInfo | null = null;
+  const onUpstream = (upstream: UpstreamInfo) => {
     upstreamInfo = upstream;
     setUpstreamContext(res, upstream, log.setContext, false);
     sampleUpstream(gw, upstream);
@@ -367,7 +506,7 @@ function createMessagesCallbacks(gw, { body, countTokensOnly, controller }) {
         res,
         notifyFailure: runtime.recordGatewayFailure,
       });
-  const onUsage = (usage) => {
+  const onUsage = (usage: UsageInfo) => {
     sampleUsage(gw, usage);
     recordQuotaUsage(gw, usage);
     if (clientAborted(controller, res)) return;
@@ -380,7 +519,7 @@ function createMessagesCallbacks(gw, { body, countTokensOnly, controller }) {
         path: rest,
         setAccessContext: log.setContext,
         recordUsage: runtime.recordAiUsage,
-      });
+      } as Parameters<typeof recordGatewayUsage>[0]);
     }
     if (notifyFailure && usage?.detail?.stream_error === true) {
       notifyFailure({ streamError: true, clientStatus: 200, upstreamStatus: 0 });
@@ -389,7 +528,7 @@ function createMessagesCallbacks(gw, { body, countTokensOnly, controller }) {
   return { onUpstream, onUsage, notifyFailure, signal: controller.signal };
 }
 
-export async function runMessagesRoute(gw) {
+export async function runMessagesRoute(gw: GatewayContext) {
   const { req, res, aggregate, rest, runtime } = gw;
   if (req.method !== 'POST') {
     sendAnthropicError(res, 405, 'Method Not Allowed', {
@@ -417,7 +556,9 @@ export async function runMessagesRoute(gw) {
   res.on('close', () => controller.abort());
   const callbacks = createMessagesCallbacks(gw, { body, countTokensOnly, controller });
   try {
-    const handler = countTokensOnly ? handleCountTokensRequest : handleMessagesRequest;
+    const handler: RouteHandler = countTokensOnly
+      ? handleCountTokensRequest
+      : handleMessagesRequest;
     await handler({
       res,
       aggregate,
@@ -436,7 +577,7 @@ export async function runMessagesRoute(gw) {
   }
 }
 
-export async function handleChatRoutes(gw) {
+export async function handleChatRoutes(gw: GatewayContext) {
   if (gw.rest === '/v1/chat/completions') {
     await runOpenAiRoute(gw, handleChatCompletionsRequest);
     return true;

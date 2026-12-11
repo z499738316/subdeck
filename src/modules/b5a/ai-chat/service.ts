@@ -6,8 +6,46 @@ import { HttpError } from '../../../infra/errors.js';
 import { createChatClient, runAiChat, AGENT_REQUEST_TIMEOUT_MS } from '../../ai-assistant/core.js';
 import { outboundFetch } from '../../../infra/outbound-http.js';
 import { createB5aToolData } from './tool-data.js';
+import type { SettingReader, SubscriptionsSource, ToolDataRuntime } from './tool-data.js';
+import type { PlatformDatabase } from '../../../types/db.js';
 
 const MAX_ASSISTANT_RESPONSE_BYTES = 8 * 1024 * 1024;
+
+interface AiChatSettingsService {
+  readAiConfig?: (...args: unknown[]) => unknown;
+}
+
+interface AiChatServiceOptions {
+  db?: PlatformDatabase;
+  runtime?: ToolDataRuntime;
+  settingsService?: AiChatSettingsService | null;
+  fetchImpl?: (input: string, init?: Record<string, unknown>) => Promise<unknown>;
+  clock?: () => number;
+  getSetting?: SettingReader | null;
+  subscriptions?: SubscriptionsSource;
+}
+
+interface AiChatRunInput {
+  messages?: unknown;
+  resource?: unknown;
+  content?: unknown;
+  desiredKind?: unknown;
+  task?: unknown;
+  signal?: unknown;
+}
+
+/** HttpError.extra 的局部视图：只在 instanceof 守卫后读取既有校验明细。 */
+interface HttpErrorExtra {
+  errors?: unknown[];
+}
+
+/** 助手错误入参的宽松视图：字段由既有映射分支读取，不做额外校验。 */
+interface AiChatErrorInput {
+  code?: unknown;
+  name?: unknown;
+  message?: string;
+  status?: number;
+}
 
 export function createB5aAiChatService({
   db,
@@ -17,7 +55,7 @@ export function createB5aAiChatService({
   clock = Date.now,
   getSetting = null,
   subscriptions = null,
-} = {}) {
+}: AiChatServiceOptions = {}) {
   if (!runtime) throw new Error('B5a AI 助手需要网关 runtime');
   if (!settingsService || typeof settingsService.readAiConfig !== 'function') {
     throw new Error('B5a AI 助手需要 settingsService.readAiConfig');
@@ -33,7 +71,7 @@ export function createB5aAiChatService({
 
   return {
     toolData,
-    run({ messages, resource, content, desiredKind, task, signal }) {
+    run({ messages, resource, content, desiredKind, task, signal }: AiChatRunInput) {
       return runAiChat({
         messages,
         resource,
@@ -53,7 +91,7 @@ export function createB5aAiChatService({
 }
 
 /** 对外固定错误映射：不带上游正文/URL/Key。 */
-export function mapAiChatError(err) {
+export function mapAiChatError(err: AiChatErrorInput) {
   if (err?.code === 'CLIENT_ABORTED') return err;
   if (err instanceof HttpError) {
     const message = String(err.message || '');
@@ -63,8 +101,8 @@ export function mapAiChatError(err) {
       }
       return new HttpError(422, '请求参数校验未通过', {
         code: 'validation_failed',
-        fieldErrors: err.extra?.errors
-          ? err.extra.errors.slice(0, 20).map((item) => ({
+        fieldErrors: (err.extra as HttpErrorExtra | null)?.errors
+          ? (err.extra as HttpErrorExtra).errors.slice(0, 20).map((item) => ({
               path: 'body.messages',
               message: String(item).slice(0, 200),
             }))

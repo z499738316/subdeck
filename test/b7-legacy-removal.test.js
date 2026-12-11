@@ -483,6 +483,20 @@ const MIGRATED_B3C_JS = [
   'src/modules/b3c/tvbox/universe.js',
 ];
 
+// 批次 6a：b5a 10 个旧 .js 路径必须全部消失（同路径 .ts）；b5a 递归 10/10 全 .ts。
+const MIGRATED_B5A_JS = [
+  'src/modules/b5a/ai-chat/service.js',
+  'src/modules/b5a/ai-chat/tool-data.js',
+  'src/modules/b5a/gateway/access-log.js',
+  'src/modules/b5a/gateway/body.js',
+  'src/modules/b5a/gateway/dispatch-errors.js',
+  'src/modules/b5a/gateway/dispatch-routes.js',
+  'src/modules/b5a/gateway/dispatch.js',
+  'src/modules/b5a/gateway/plugin.js',
+  'src/modules/b5a/gateway/quota.js',
+  'src/modules/b5a/gateway/runtime.js',
+];
+
 function assertModuleSubdirTsOnly(relDir, expectedTs) {
   const files = walk(path.join(root, relDir)).map((file) => rel(file));
   const js = files.filter((file) => file.endsWith('.js'));
@@ -596,6 +610,7 @@ function assertMigratedJsPathsAbsent() {
     ...MIGRATED_B4_JS,
     ...MIGRATED_B3B_JS,
     ...MIGRATED_B3C_JS,
+    ...MIGRATED_B5A_JS,
   ]) {
     assert.equal(fs.existsSync(path.join(root, old)), false, `${old} 必须不存在`);
   }
@@ -652,6 +667,8 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
   assertB3bResourcesMigratedDirs();
   // 批次 5g/5h：b3c 递归 51/51 全部 .ts、0 .js（b3c 收口，不再允许任何 b3c .js）。
   assertModuleSubdirTsOnly('src/modules/b3c', 51);
+  // 批次 6a：b5a 递归 10/10 全部 .ts、0 .js（b5a 收口，不再允许任何 b5a .js）。
+  assertModuleSubdirTsOnly('src/modules/b5a', 10);
   assertMigratedJsPathsAbsent();
 });
 

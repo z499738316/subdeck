@@ -7,9 +7,57 @@ import { sendOpenAiError, AI_CORS_HEADERS, MAX_ASR_BODY_BYTES } from '../../ai-g
 
 const AI_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
 
-export function registerB5aAiRoutes(app, { dispatcher } = {}) {
+/** Fastify 请求/响应 seam：只声明插件与 hijack 用到的成员（不新增 fastify 类型导入）。 */
+interface AiRouteRawRequest {
+  headers: Record<string, string | string[] | undefined>;
+  url: string;
+}
+
+interface AiRouteRawReply {
+  headersSent: boolean;
+  writableEnded: boolean;
+  writeHead(status: number, headers?: Record<string, string>): unknown;
+  end(): unknown;
+}
+
+interface AiRouteReply {
+  hijack(): void;
+  raw: AiRouteRawReply;
+}
+
+interface AiRouteRequest {
+  raw: AiRouteRawRequest;
+  headers: Record<string, string | string[] | undefined>;
+}
+
+type AiRouteHandler = (request: AiRouteRequest, reply: AiRouteReply) => unknown;
+
+interface AiRouteOptions {
+  method: string | string[];
+  url: string;
+  config?: unknown;
+  handler: AiRouteHandler;
+  onRequest?: AiRouteHandler;
+}
+
+interface AiRouteApp {
+  route(options: AiRouteOptions): unknown;
+}
+
+/** 分发器 seam：由组合根注入（`/ai` 的 runDispatch）。 */
+export type AiRouteDispatcher = (
+  req: unknown,
+  res: unknown,
+  rawUrl: string,
+  fastifyRequest: unknown,
+) => unknown;
+
+export function registerB5aAiRoutes(
+  app: AiRouteApp,
+  { dispatcher }: { dispatcher?: AiRouteDispatcher } = {},
+) {
   if (typeof dispatcher !== 'function') throw new Error('registerB5aAiRoutes 需要 dispatcher');
-  const send = async (request, reply) => {
+  const send = async (request: AiRouteRequest, reply: AiRouteReply) => {
     reply.hijack();
     try {
       await dispatcher(request.raw, reply.raw, request.raw.url, request);
@@ -27,7 +75,7 @@ export function registerB5aAiRoutes(app, { dispatcher } = {}) {
   const route = {
     config: { auth: false, external: true, accessLog: false },
     handler: async () => {},
-    onRequest: async (request, reply) => {
+    onRequest: async (request: AiRouteRequest, reply: AiRouteReply) => {
       await send(request, reply);
     },
   };
@@ -36,14 +84,14 @@ export function registerB5aAiRoutes(app, { dispatcher } = {}) {
     method: 'POST',
     url: '/ai/:slug/v1/audio/transcriptions',
     config: { auth: false, external: true, accessLog: false },
-    onRequest: async (request, reply) => {
+    onRequest: async (request: AiRouteRequest, reply: AiRouteReply) => {
       const declared = Number(request.headers['content-length']);
       if (Number.isFinite(declared) && declared > MAX_ASR_BODY_BYTES) {
         reply.hijack();
         sendOpenAiError(reply.raw, 413, '请求体过大', AI_CORS_HEADERS);
       }
     },
-    handler: async (request, reply) => {
+    handler: async (request: AiRouteRequest, reply: AiRouteReply) => {
       await send(request, reply);
     },
   });

@@ -1,8 +1,9 @@
 /*
  * 契约 registry 加载器：支持 index.js 与 index.ts 两种入口。
  * - 优先 index.ts（全量 TS 迁移批次 7 改名后仍可用），否则 index.js。
- * - .ts 入口用 Node 26 类型剥离 + 模块解析钩子把相对 .js 说明符映射到存在的 .ts；
- *   遇到不可剥离语法或其他无法解析的 TS import 时明确抛错，不静默跳过。
+ * - 用 Node 26 类型剥离 + 模块解析钩子把相对 .js 说明符映射到存在的 .ts；
+ *   入口是 .js 时其传递依赖也可能是已迁移的 .ts（批次 6a 起 b5a 契约 import quota.ts），
+ *   因此钩子始终注册；遇到不可剥离语法或其他无法解析的 TS import 时明确抛错，不静默跳过。
  * - 不读取环境变量、不写文件；只打印仓库相对路径由调用方负责。
  */
 import fs from 'node:fs';
@@ -49,8 +50,7 @@ function registerTypeScriptResolution() {
 export async function loadContractRegistry(root = process.cwd()) {
   const file = resolveRegistryFile(root);
   const relative = path.relative(root, file).split(path.sep).join('/');
-  const isTypeScript = file.endsWith('.ts');
-  if (isTypeScript) registerTypeScriptResolution();
+  registerTypeScriptResolution();
   let module;
   try {
     module = await import(pathToFileURL(file).href);

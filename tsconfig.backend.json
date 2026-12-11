@@ -347,6 +347,16 @@
     "src/modules/b3c/tvbox/service.ts",
     "src/modules/b3c/tvbox/summary.ts",
     "src/modules/b3c/tvbox/targets.ts",
-    "src/modules/b3c/tvbox/universe.ts"
+    "src/modules/b3c/tvbox/universe.ts",
+    "src/modules/b5a/ai-chat/service.ts",
+    "src/modules/b5a/ai-chat/tool-data.ts",
+    "src/modules/b5a/gateway/access-log.ts",
+    "src/modules/b5a/gateway/body.ts",
+    "src/modules/b5a/gateway/dispatch-errors.ts",
+    "src/modules/b5a/gateway/dispatch-routes.ts",
+    "src/modules/b5a/gateway/dispatch.ts",
+    "src/modules/b5a/gateway/plugin.ts",
+    "src/modules/b5a/gateway/quota.ts",
+    "src/modules/b5a/gateway/runtime.ts"
   ]
 }

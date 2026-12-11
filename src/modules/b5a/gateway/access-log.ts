@@ -16,6 +16,7 @@ import {
   sanitizeAccessPath as sanitizeAccessPathShared,
   sanitizeAccessVariant,
 } from '../../../shared/access-path.js';
+import type { PlatformDatabase } from '../../../types/db.js';
 
 const LOG_MODULE = 'ai-gateway';
 const logger = moduleLogger(LOG_MODULE);
@@ -38,36 +39,138 @@ const CONTEXT_KEYS = [
   'firstByteMs',
 ];
 
-function sanitizeAccessPath(url) {
+/** Node http 响应对象的结构性 seam：只声明 writer/包装用到的成员。 */
+export interface NodeResponseLike {
+  statusCode: number;
+  writableFinished: boolean;
+  writableEnded: boolean;
+  headersSent: boolean;
+  socket?: { bytesWritten?: number } | null;
+  once(event: string, listener: () => void): unknown;
+  on(event: string, listener: () => void): unknown;
+  setHeader(name: string, value: string): unknown;
+  writeHead?: (...args: unknown[]) => unknown;
+  write?: (...args: unknown[]) => unknown;
+  end?: (...args: unknown[]) => unknown;
+}
+
+/** Node http 请求对象的结构性 seam（method/url/headers 与 client-ip 读取）。 */
+export interface NodeRequestLike {
+  method?: string;
+  url?: string;
+  headers?: Record<string, string | string[] | undefined>;
+  socket?: { remoteAddress?: string } | null;
+  connection?: { remoteAddress?: string } | null;
+}
+
+interface LogContext {
+  kind: string;
+  targetType: string;
+  targetId: number | null;
+  targetName: string;
+  slug: string;
+  variant: string;
+  method: string;
+  path: string;
+  ip: string;
+  userAgent: string;
+  requestId: string;
+  model: string;
+  upstreamModel: string;
+  inputTokens: number;
+  outputTokens: number;
+  isStream: boolean;
+  firstByteMs: number;
+  detail: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+/** 访问上下文 patch（兼容旧 setAccessContext(res, patch) 的两参形态）。 */
+export interface LogContextPatch {
+  detail?: unknown;
+  requestId?: string;
+  [key: string]: unknown;
+}
+
+interface LogState {
+  startedAt: bigint;
+  firstByteAt: bigint | null;
+  bytesStart: number;
+  finalized: boolean;
+  lifecycle: unknown;
+  context: LogContext;
+}
+
+/** 落库行：22 列顺序即 INSERT 契约。 */
+export interface AccessLogEntry {
+  createdAt: string;
+  kind: string;
+  targetType: string;
+  targetId: number | null;
+  targetName: string;
+  slug: string;
+  variant: string;
+  method: string;
+  path: string;
+  status: number;
+  bytes: number;
+  durationMs: number;
+  ip: string;
+  userAgent: string;
+  detail: string;
+  model: string;
+  upstreamModel: string;
+  inputTokens: number;
+  outputTokens: number;
+  isStream: boolean;
+  firstByteMs: number;
+  requestId: string;
+}
+
+export interface AccessLogWriter {
+  write(entry: AccessLogEntry): void;
+}
+
+export interface RequestLog {
+  setContext(patchOrResponse: LogContextPatch, maybePatch?: LogContextPatch): void;
+  setLifecycle(tracker: unknown): void;
+  setRequestId(id: string): void;
+  finalize(): void;
+}
+
+function sanitizeAccessPath(url: unknown) {
   return sanitizeAccessPathShared(url, { maxLength: MAX_PATH_LENGTH });
 }
 
-function sanitizeUserAgent(value) {
+function sanitizeUserAgent(value: unknown) {
   if (typeof value !== 'string') return '';
   return value.replace(CONTROL_PATTERN, '').slice(0, MAX_USER_AGENT_LENGTH);
 }
 
-function firstByteOf(state) {
+function firstByteOf(state: LogState) {
   return state.firstByteAt === null
     ? 0
     : nonNegInt(Number(state.firstByteAt - state.startedAt) / 1e6);
 }
 
-function wrapFirstByte(res, state) {
-  for (const method of ['writeHead', 'write', 'end']) {
+function wrapFirstByte(res: NodeResponseLike, state: LogState) {
+  for (const method of ['writeHead', 'write', 'end'] as const) {
     const original = res[method];
     if (typeof original !== 'function') continue;
-    res[method] = function wrapped(...args) {
+    res[method] = function wrapped(...args: unknown[]) {
       if (state.firstByteAt === null) state.firstByteAt = process.hrtime.bigint();
       return original.apply(this, args);
     };
   }
 }
 
-export function createCcAccessLogWriter({ db, now = Date.now } = {}) {
+export function createCcAccessLogWriter({
+  db,
+  now = Date.now,
+}: { db?: PlatformDatabase; now?: () => number } = {}) {
   if (!db || typeof db.prepare !== 'function') throw new Error('访问日志 writer 需要数据库连接');
   return {
-    write(entry) {
+    write(entry: AccessLogEntry) {
       try {
         db.prepare(
           `INSERT INTO access_logs
@@ -107,7 +210,7 @@ export function createCcAccessLogWriter({ db, now = Date.now } = {}) {
   };
 }
 
-function createLogState(request, res) {
+function createLogState(request: NodeRequestLike, res: NodeResponseLike): LogState {
   return {
     startedAt: process.hrtime.bigint(),
     firstByteAt: null,
@@ -137,7 +240,11 @@ function createLogState(request, res) {
   };
 }
 
-function setLogContext(state, patchOrResponse, maybePatch) {
+function setLogContext(
+  state: LogState,
+  patchOrResponse: LogContextPatch,
+  maybePatch?: LogContextPatch,
+) {
   // 兼容旧 setAccessContext(res, patch) 与直接 patch 两种调用。
   const patch = maybePatch && typeof maybePatch === 'object' ? maybePatch : patchOrResponse;
   if (!patch || typeof patch !== 'object') return;
@@ -151,7 +258,7 @@ function setLogContext(state, patchOrResponse, maybePatch) {
   if (patch.requestId) context.requestId = patch.requestId;
 }
 
-function buildLogEntry(state, res, now) {
+function buildLogEntry(state: LogState, res: NodeResponseLike, now: () => number) {
   const aborted = !res.writableFinished && !res.writableEnded;
   const status = aborted ? 499 : Number(res.statusCode) || 0;
   const context = finalizeAiCostContext(
@@ -191,7 +298,17 @@ function buildLogEntry(state, res, now) {
   };
 }
 
-export function createRequestLog({ request, res, writer, now = Date.now }) {
+export function createRequestLog({
+  request,
+  res,
+  writer,
+  now = Date.now,
+}: {
+  request: NodeRequestLike;
+  res: NodeResponseLike;
+  writer: AccessLogWriter;
+  now?: () => number;
+}): RequestLog {
   const state = createLogState(request, res);
   wrapFirstByte(res, state);
   function finalize() {
@@ -202,11 +319,12 @@ export function createRequestLog({ request, res, writer, now = Date.now }) {
   res.once('finish', finalize);
   res.once('close', finalize);
   return {
-    setContext: (patchOrResponse, maybePatch) => setLogContext(state, patchOrResponse, maybePatch),
-    setLifecycle(tracker) {
+    setContext: (patchOrResponse: LogContextPatch, maybePatch?: LogContextPatch) =>
+      setLogContext(state, patchOrResponse, maybePatch),
+    setLifecycle(tracker: unknown) {
       state.lifecycle = tracker;
     },
-    setRequestId(id) {
+    setRequestId(id: string) {
       state.context.requestId = id;
     },
     finalize,

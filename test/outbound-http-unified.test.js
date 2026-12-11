@@ -150,13 +150,13 @@ test('扫描集合覆盖 src/shared 顶层 25 + protocol 18 + holidays 4 + prici
   for (const name of aiTopLevelTs) {
     assert.ok(scanned.has(`src/shared/ai/${name}`), `src/shared/ai/${name} 必须进入出站扫描集合`);
   }
-  // 批次 4a/4b/4c/5a/5b/5c/5d：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14
-  // + b4 20 + b3b 123 + b3c 51 个 .ts 必须全部进入出站扫描集合（holidays 仅 fetch/document 经统一出站）。
+  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14
+  // + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 个 .ts 必须全部进入出站扫描集合。
   assertModules4aScanned(scanned);
 });
 
 function assertModules4aScanned(scanned) {
-  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h：260 个 modules .ts 必须全部进入出站扫描集合（仅统一出站，不裸 fetch）。
+  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a：270 个 modules .ts 必须全部进入出站扫描集合（仅统一出站，不裸 fetch）。
   for (const [dir, expected] of [
     ['auth', 10],
     ['settings', 9],
@@ -167,6 +167,7 @@ function assertModules4aScanned(scanned) {
     ['b4', 20],
     ['b3b', 123],
     ['b3c', 51],
+    ['b5a', 10],
   ]) {
     const moduleTs = listFiles(path.join(ROOT, 'src/modules', dir))
       .filter((file) => file.endsWith('.ts') && !path.basename(file).startsWith('__probe'))
@@ -214,8 +215,8 @@ test('组合根与模块默认 fetch 均指向统一实现，不存在全局 fet
     'src/modules/vm-metrics/client.js',
     'src/modules/b5b/mcp/gateway/index.js',
     'src/modules/b5b/mcp/gateway/tools-call.js',
-    'src/modules/b5a/gateway/runtime.js',
-    'src/modules/b5a/ai-chat/service.js',
+    'src/modules/b5a/gateway/runtime.ts',
+    'src/modules/b5a/ai-chat/service.ts',
     'src/modules/b6a/notifications.js',
     'src/modules/b3b/notifications/delivery.ts',
     'src/modules/holidays/fetch/document.ts',

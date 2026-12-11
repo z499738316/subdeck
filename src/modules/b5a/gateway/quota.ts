@@ -11,6 +11,49 @@
 const WINDOW_MS = 60_000;
 const MAX_STATES = 10_000;
 
+/** 单个密钥的固定窗口状态（仅内存）。 */
+interface QuotaState {
+  windowStart: number;
+  requests: number;
+  tokens: number;
+  inflight: number;
+}
+
+/** 密钥配额配置：字段来自管理端写入，非法值由既有守卫（finiteLimit）处理。 */
+export interface QuotaLimits {
+  enabled?: unknown;
+  concurrency?: unknown;
+  rpm?: unknown;
+  tpm?: unknown;
+}
+
+/** 并发槽位：持有旧状态引用，释放只减旧状态。 */
+export interface QuotaSlot {
+  keyId: number;
+  state: QuotaState;
+  released: boolean;
+}
+
+interface AcquireOptions {
+  keyId: unknown;
+  quota: QuotaLimits | null;
+  checkTpm: boolean;
+  current: number;
+}
+
+interface AcquireInput {
+  keyId: unknown;
+  quota: QuotaLimits | null;
+  checkTpm?: boolean;
+}
+
+interface AcquireResult {
+  ok: boolean;
+  slot?: QuotaSlot | null;
+  code?: string;
+  retryAfter?: number;
+}
+
 // 三个公开错误码的唯一常量来源：执行层、契约与测试都从这里取，避免漂移。
 export const QUOTA_ERROR_CODES = Object.freeze({
   rpm: 'ai_rpm_exceeded',
@@ -19,17 +62,17 @@ export const QUOTA_ERROR_CODES = Object.freeze({
 });
 export const QUOTA_ERROR_CODE_LIST = Object.freeze(Object.values(QUOTA_ERROR_CODES));
 
-function remainingSeconds(windowStart, now) {
+function remainingSeconds(windowStart: number, now: number) {
   const left = Math.ceil((windowStart + WINDOW_MS - now) / 1000);
   return Math.min(60, Math.max(1, left));
 }
 
-function finiteLimit(value) {
+function finiteLimit(value: unknown) {
   const number = Number(value);
   return Number.isSafeInteger(number) && number > 0 ? number : null;
 }
 
-function prune(states) {
+function prune(states: Map<number, QuotaState>) {
   if (states.size <= MAX_STATES) return;
   for (const key of states.keys()) {
     if (states.size <= Math.floor(MAX_STATES * 0.9)) break;
@@ -37,7 +80,7 @@ function prune(states) {
   }
 }
 
-function resetWindow(state, current) {
+function resetWindow(state: QuotaState, current: number) {
   if (current - state.windowStart >= WINDOW_MS) {
     state.windowStart = current;
     state.requests = 0;
@@ -45,12 +88,15 @@ function resetWindow(state, current) {
   }
 }
 
-function validId(keyId) {
+function validId(keyId: unknown) {
   const id = Number(keyId);
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
-function acquire(states, { keyId, quota, checkTpm, current }) {
+function acquire(
+  states: Map<number, QuotaState>,
+  { keyId, quota, checkTpm, current }: AcquireOptions,
+): AcquireResult {
   const id = Number(keyId);
   if (!quota || !quota.enabled || !validId(id)) {
     if (validId(id)) states.delete(id);
@@ -87,14 +133,19 @@ function acquire(states, { keyId, quota, checkTpm, current }) {
   return { ok: true, slot };
 }
 
-function releaseState(slot) {
+function releaseState(slot: QuotaSlot | null) {
   if (!slot || slot.released) return;
   slot.released = true;
   const state = slot.state;
   if (state) state.inflight = Math.max(0, state.inflight - 1);
 }
 
-function recordTokens(states, keyId, tokens, current) {
+function recordTokens(
+  states: Map<number, QuotaState>,
+  keyId: unknown,
+  tokens: unknown,
+  current: number,
+) {
   const id = validId(keyId);
   const amount = Number(tokens);
   if (!id || !Number.isFinite(amount) || amount <= 0) return;
@@ -104,19 +155,19 @@ function recordTokens(states, keyId, tokens, current) {
   state.tokens += Math.round(amount);
 }
 
-export function createGatewayQuota({ now = Date.now } = {}) {
-  const states = new Map();
+export function createGatewayQuota({ now = Date.now }: { now?: () => number } = {}) {
+  const states = new Map<number, QuotaState>();
   const clock = () => Number(now());
   return {
-    checkAndAcquire: ({ keyId, quota, checkTpm = true }) =>
+    checkAndAcquire: ({ keyId, quota, checkTpm = true }: AcquireInput) =>
       acquire(states, { keyId, quota, checkTpm, current: clock() }),
-    release: (slot) => releaseState(slot),
-    recordUsage: (keyId, tokens) => recordTokens(states, keyId, tokens, clock()),
-    forget: (keyId) => {
+    release: (slot: QuotaSlot | null) => releaseState(slot),
+    recordUsage: (keyId: unknown, tokens: unknown) => recordTokens(states, keyId, tokens, clock()),
+    forget: (keyId: unknown) => {
       const id = validId(keyId);
       if (id) states.delete(id);
     },
-    snapshot: (keyId) => {
+    snapshot: (keyId: unknown) => {
       const state = states.get(Number(keyId));
       return state ? { ...state } : null;
     },

@@ -379,6 +379,15 @@ const B3A_SERVICE_FILES = [
   'src/modules/b3c/tvbox/summary.ts',
   'src/modules/b3c/tvbox/targets.ts',
   'src/modules/b3c/tvbox/universe.ts',
+  // 批次 6a：b5a 8 个运行期入口已迁 .ts，必须仍被扫描（只增不减）。
+  'src/modules/b5a/gateway/runtime.ts',
+  'src/modules/b5a/gateway/dispatch.ts',
+  'src/modules/b5a/gateway/dispatch-routes.ts',
+  'src/modules/b5a/gateway/plugin.ts',
+  'src/modules/b5a/gateway/access-log.ts',
+  'src/modules/b5a/gateway/body.ts',
+  'src/modules/b5a/ai-chat/service.ts',
+  'src/modules/b5a/ai-chat/tool-data.ts',
 ];
 
 test('3.0 路由与服务不 import 旧 src/db.js', () => {

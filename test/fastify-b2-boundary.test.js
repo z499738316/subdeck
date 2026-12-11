@@ -331,12 +331,26 @@ const MIGRATED_B3C_TS = [
   'src/modules/b3c/tvbox/targets.ts',
   'src/modules/b3c/tvbox/universe.ts',
 ];
+// 批次 6a：b5a 递归 10/10 全部 .ts 必须仍在本测试的扫描集合内（b5a 收口）。
+const MIGRATED_B5A_TS = [
+  'src/modules/b5a/ai-chat/service.ts',
+  'src/modules/b5a/ai-chat/tool-data.ts',
+  'src/modules/b5a/gateway/access-log.ts',
+  'src/modules/b5a/gateway/body.ts',
+  'src/modules/b5a/gateway/dispatch-errors.ts',
+  'src/modules/b5a/gateway/dispatch-routes.ts',
+  'src/modules/b5a/gateway/dispatch.ts',
+  'src/modules/b5a/gateway/plugin.ts',
+  'src/modules/b5a/gateway/quota.ts',
+  'src/modules/b5a/gateway/runtime.ts',
+];
 MIGRATED_MODULE_TS.push(
   ...MIGRATED_LOGS_PROFILE_TS,
   ...MIGRATED_HOLIDAY_TS,
   ...MIGRATED_B4_TS,
   ...MIGRATED_B3B_TS,
   ...MIGRATED_B3C_TS,
+  ...MIGRATED_B5A_TS,
 );
 
 test('B7：旧入口/旧 HTTP/旧 DB 文件全部不存在；server.js 只保留 Fastify 默认入口', () => {
@@ -363,8 +377,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    260,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/5h 的 260 个 modules .ts 必须全部被扫描',
+    270,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a 的 270 个 modules .ts 必须全部被扫描',
   );
   for (const rel of scanned) {
     const file = path.join(REPO_ROOT, rel);

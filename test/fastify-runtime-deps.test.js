@@ -184,7 +184,7 @@ test('src/shared/ai 顶层 6 个 .ts 在运行时扫描集合，且只允许相�
   }
 });
 
-// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h：modules 迁移目录与总数（260）。
+// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a：modules 迁移目录与总数（270）。
 const MIGRATED_MODULE_DIRS = Object.freeze([
   ['auth', 10],
   ['settings', 9],
@@ -195,6 +195,7 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['b4', 20],
   ['b3b', 123],
   ['b3c', 51],
+  ['b5a', 10],
 ]);
 
 function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile) {
@@ -249,7 +250,7 @@ function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFil
   return scanned;
 }
 
-test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h）', () => {
+test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a）', () => {
   const runtime = new Set(
     listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
   );
@@ -259,6 +260,8 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     'src/modules/settings/core/read-service.ts',
     'src/modules/settings/core/service.ts',
     'src/modules/b3b/substore-client.ts',
+    // 批次 6a：b5a 仅 runtime 的 thinking 两键（AI_THINKING_MODE / AI_THINKING_MIN_MAX_TOKENS）。
+    'src/modules/b5a/gateway/runtime.ts',
   ]);
   // 既有 node:* 导入逐文件冻结：164 文件之外（含负向探针）一律只允许相对 import。
   // 批次 5a：b4 只有 agent/assets（crypto/fs/path）、hosts/service（fs）、
@@ -288,12 +291,14 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     // 批次 5h：b3c 仅两处既有 node 内置（regex 把 node:dns/promises 截为 node:dns），逐文件登记。
     ['src/modules/b3c/hash.ts', ['node:crypto']],
     ['src/modules/b3c/safe-url.ts', ['node:dns/promises', 'node:dns']],
+    // 批次 6a：b5a 仅 dispatch 既有的随机 UUID 与常量时间比较（逐文件登记，不全局放行）。
+    ['src/modules/b5a/gateway/dispatch.ts', ['node:crypto']],
   ]);
   const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
   assert.equal(
     scanned.length,
-    260,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h 的 260 个 modules .ts 必须全部纳入运行时依赖扫描',
+    270,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a 的 270 个 modules .ts 必须全部纳入运行时依赖扫描',
   );
 });
 

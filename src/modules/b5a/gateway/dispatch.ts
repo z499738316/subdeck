@@ -20,13 +20,43 @@ import {
 import { cleanKeyName } from '../../b3b/aggregates/access-keys/model.js';
 import { QUOTA_ERROR_CODES, createGatewayQuota } from './quota.js';
 import { createRequestLog } from './access-log.js';
+import type { AccessLogWriter, NodeResponseLike } from './access-log.js';
 import { createSendFailure } from './dispatch-errors.js';
+import type { SendGatewayError } from './dispatch-errors.js';
 import { handleChatRoutes, handleNonChatRoutes } from './dispatch-routes.js';
+import type {
+  BuildContextInput,
+  GatewayContext,
+  GatewayRequestLike,
+  GatewayRuntime,
+  MultipartRequest,
+  QuotaStateApi,
+  SamplingHooks,
+} from './dispatch-routes.js';
 
 const PROBE_PATH = '/api/hello';
 
+type DispatchFunction = (
+  req: GatewayRequestLike,
+  res: NodeResponseLike,
+  rawUrl: string,
+  fastifyRequest: MultipartRequest,
+) => unknown;
+
+type RootRequestInput = Omit<BuildContextInput, 'rest' | 'aggregate'> & {
+  tracker: unknown;
+  sampling: SamplingHooks | null;
+};
+
+interface DispatchDeps {
+  runtime: GatewayRuntime;
+  accessLogWriter: AccessLogWriter;
+  quota: QuotaStateApi;
+  sampling: SamplingHooks | null;
+}
+
 // 计入 RPM/并发/密钥统计的 AI 路由；网关信息、/v1/models、视频查询/下载、探活与 OPTIONS 排除。
-function isQuotaCountedRoute(rest) {
+function isQuotaCountedRoute(rest: string) {
   if (!rest) return false;
   if (rest === '/v1/models' || rest.startsWith('/v1/models/')) return false;
   if (/^\/v1\/videos\/[^/]+$/.test(rest)) return false;
@@ -45,7 +75,7 @@ const TOKEN_QUOTA_ROUTES = new Set([
   '/v1/moderations',
 ]);
 
-function quotaError(code, retryAfter) {
+function quotaError(code: string, retryAfter: unknown) {
   const seconds = Math.min(60, Math.max(1, Number(retryAfter) || 1));
   const message =
     code === QUOTA_ERROR_CODES.rpm
@@ -60,7 +90,7 @@ function quotaError(code, retryAfter) {
   });
 }
 
-function enforceAccessQuota(gw) {
+function enforceAccessQuota(gw: GatewayContext) {
   const key = gw.accessKey;
   if (!key || !key.quota || !key.quota.enabled) {
     if (key) gw.quotaState.forget(key.id);
@@ -93,26 +123,26 @@ function enforceAccessQuota(gw) {
   return null;
 }
 
-function rawPathname(rawUrl) {
+function rawPathname(rawUrl: string) {
   const text = String(rawUrl ?? '');
   const index = text.indexOf('?');
   return index < 0 ? text : text.slice(0, index);
 }
 
-function rawQuery(rawUrl) {
+function rawQuery(rawUrl: string) {
   const text = String(rawUrl ?? '');
   const index = text.indexOf('?');
   return index < 0 ? '' : text.slice(index + 1);
 }
 
-function safeEqualText(expected, actual) {
+function safeEqualText(expected: unknown, actual: unknown) {
   const left = Buffer.from(String(expected ?? ''));
   const right = Buffer.from(String(actual ?? ''));
   if (left.length !== right.length || left.length === 0) return false;
   return timingSafeEqual(left, right);
 }
 
-function parseTarget(pathname) {
+function parseTarget(pathname: string) {
   const match = pathname.match(/^\/ai\/([A-Za-z0-9._-]+)(\/.*)?$/);
   if (!match) return null;
   const slug = match[1];
@@ -121,7 +151,7 @@ function parseTarget(pathname) {
   return { slug, rest };
 }
 
-export function isOpenAiInbound(rest) {
+export function isOpenAiInbound(rest: string) {
   return (
     rest === '/v1/chat/completions' ||
     rest === '/v1/responses' ||
@@ -137,18 +167,18 @@ export function isOpenAiInbound(rest) {
   );
 }
 
-function methodNotAllowed(gw, allow) {
+function methodNotAllowed(gw: GatewayContext, allow: string) {
   sendOpenAiError(gw.res, 405, 'Method Not Allowed', { ...AI_CORS_HEADERS, Allow: allow });
 }
 
-function sendModelsMethodNotAllowed(gw) {
+function sendModelsMethodNotAllowed(gw: GatewayContext) {
   sendAnthropicError(gw.res, 405, 'Method Not Allowed', {
     ...AI_CORS_HEADERS,
     Allow: 'GET, HEAD',
   });
 }
 
-function sendModelList(gw) {
+function sendModelList(gw: GatewayContext) {
   const { res, aggregate, runtime } = gw;
   const data = gatewayModelList(aggregate, runtime.lookupResource, runtime.hasEnabledKey);
   res.writeHead(200, {
@@ -166,7 +196,7 @@ function sendModelList(gw) {
   );
 }
 
-function sendSingleModel(gw) {
+function sendSingleModel(gw: GatewayContext) {
   const { res, rest, aggregate, runtime } = gw;
   let modelId;
   try {
@@ -189,12 +219,12 @@ function sendSingleModel(gw) {
   res.end(JSON.stringify(model));
 }
 
-function sendHeadJson(res) {
+function sendHeadJson(res: NodeResponseLike) {
   res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
   res.end();
 }
 
-function handleModelRoutes(gw) {
+function handleModelRoutes(gw: GatewayContext) {
   const { req, rest, aggregate, runtime } = gw;
   if (!rest) {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -241,9 +271,9 @@ function buildGatewayContext({
   log,
   fastifyRequest,
   quotaState,
-}) {
+}: BuildContextInput) {
   const queryToken = new URLSearchParams(rawQuery(rawUrl)).get('token') || '';
-  const sendGatewayError = (status, message, headers = {}, errorExtra = null) => {
+  const sendGatewayError: SendGatewayError = (status, message, headers = {}, errorExtra = null) => {
     const extra = { ...headers, 'request-id': requestId, 'x-request-id': requestId };
     if (isOpenAiInbound(restOf(pathname))) {
       sendOpenAiError(res, status, message, extra, errorExtra);
@@ -251,7 +281,7 @@ function buildGatewayContext({
       sendAnthropicError(res, status, message, extra, errorExtra);
     }
   };
-  const gw = {
+  const gw: GatewayContext = {
     req,
     res,
     fastifyRequest,
@@ -275,16 +305,16 @@ function buildGatewayContext({
   };
   gw.sendGatewayError = sendGatewayError;
   gw.sendGatewayFailure = createSendFailure(gw.nonChatInbound, sendGatewayError);
-  gw.methodNotAllowed = (allow) => methodNotAllowed(gw, allow);
+  gw.methodNotAllowed = (allow: string) => methodNotAllowed(gw, allow);
   return gw;
 }
 
-function restOf(pathname) {
+function restOf(pathname: string) {
   const target = parseTarget(pathname);
   return target ? target.rest : '';
 }
 
-function sendProbe(gw) {
+function sendProbe(gw: GatewayContext) {
   const { req, res, log } = gw;
   log.setContext({ variant: PROBE_PATH });
   res.writeHead(200, {
@@ -294,7 +324,7 @@ function sendProbe(gw) {
   res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ ok: true }));
 }
 
-function authorize(gw) {
+function authorize(gw: GatewayContext) {
   const credentials = collectGatewayTokens(gw.req.headers, gw.queryToken);
   if (typeof gw.runtime.authenticateAggregate === 'function') {
     const result = gw.runtime.authenticateAggregate(gw.aggregate, credentials);
@@ -304,7 +334,7 @@ function authorize(gw) {
   return { credentials, authorized, key: null };
 }
 
-function markAccessKey(gw) {
+function markAccessKey(gw: GatewayContext) {
   const key = gw.accessKey;
   if (!key) return;
   gw.log.setContext({
@@ -315,7 +345,7 @@ function markAccessKey(gw) {
   }
 }
 
-async function handleTargetRequest(gw) {
+async function handleTargetRequest(gw: GatewayContext) {
   const { req, rest } = gw;
   const { credentials, authorized, key } = authorize(gw);
   if (rest === PROBE_PATH && (req.method === 'GET' || req.method === 'HEAD')) {
@@ -366,7 +396,7 @@ async function handleTargetRequest(gw) {
   await dispatchAuthorized(gw);
 }
 
-function dispatchAuthorized(gw) {
+function dispatchAuthorized(gw: GatewayContext) {
   if (handleModelRoutes(gw)) return;
   return handleNonChatRoutes(gw).then((done) => {
     if (done) return;
@@ -376,7 +406,7 @@ function dispatchAuthorized(gw) {
   });
 }
 
-function sendFamilyNotFound(res, requestId, rest) {
+function sendFamilyNotFound(res: NodeResponseLike, requestId: string, rest: string) {
   const extra = {
     ...AI_CORS_HEADERS,
     'Cache-Control': 'no-store',
@@ -387,7 +417,7 @@ function sendFamilyNotFound(res, requestId, rest) {
   else sendAnthropicError(res, 404, 'Not Found', extra);
 }
 
-function sendRootNotFound(res, requestId) {
+function sendRootNotFound(res: NodeResponseLike, requestId: string) {
   sendAnthropicError(res, 404, 'Not Found', {
     'Cache-Control': 'no-store',
     'request-id': requestId,
@@ -407,7 +437,7 @@ async function handleRootRequest({
   quotaState,
   tracker,
   sampling,
-}) {
+}: RootRequestInput) {
   if (pathname === '/ai' || pathname === '/ai/') {
     sendRootNotFound(res, requestId);
     return;
@@ -449,7 +479,7 @@ async function handleRootRequest({
   await handleTargetRequest(gw);
 }
 
-function ccBaseHeaders(requestId) {
+function ccBaseHeaders(requestId: string) {
   return {
     ...AI_CORS_HEADERS,
     'request-id': requestId,
@@ -460,7 +490,13 @@ function ccBaseHeaders(requestId) {
   };
 }
 
-async function runDispatch(req, res, rawUrl, fastifyRequest, deps) {
+async function runDispatch(
+  req: GatewayRequestLike,
+  res: NodeResponseLike,
+  rawUrl: string,
+  fastifyRequest: MultipartRequest,
+  deps: DispatchDeps,
+) {
   const { runtime, accessLogWriter, quota, sampling } = deps;
   const requestId = randomUUID();
   for (const [key, value] of Object.entries(ccBaseHeaders(requestId))) {
@@ -481,8 +517,8 @@ async function runDispatch(req, res, rawUrl, fastifyRequest, deps) {
     detail: { request_id: requestId },
   });
   const tracker = createAbortTracker({
-    onCandidate: (candidate) => recordGatewayCandidate(res, candidate, log.setContext),
-    onUpstreamKey: (key) => recordGatewayUpstreamKey(res, key, log.setContext),
+    onCandidate: (candidate: unknown) => recordGatewayCandidate(res, candidate, log.setContext),
+    onUpstreamKey: (key: unknown) => recordGatewayUpstreamKey(res, key, log.setContext),
   });
   log.setLifecycle(tracker);
   tracker.enter();
@@ -519,6 +555,11 @@ export function createCcDispatcher({
   accessLogWriter,
   quotaState = null,
   sampling = null,
+}: {
+  runtime?: GatewayRuntime;
+  accessLogWriter: AccessLogWriter;
+  quotaState?: QuotaStateApi | null;
+  sampling?: SamplingHooks | null;
 }) {
   if (!runtime || typeof runtime.findAggregateBySlugAndKind !== 'function') {
     throw new Error('CC dispatcher 需要 B5a gateway runtime');
@@ -526,7 +567,7 @@ export function createCcDispatcher({
   // 配额状态由组合根注入（管理端删除密钥/关闭配额时共用同一实例）；
   // 未注入时按 dispatcher 实例持有（单进程内固定窗口）；重启/重建实例即清零。
   const quota = quotaState || createGatewayQuota({ now: runtime.now });
-  const dispatch = (req, res, rawUrl, fastifyRequest) =>
+  const dispatch: DispatchFunction = (req, res, rawUrl, fastifyRequest) =>
     runDispatch(req, res, rawUrl, fastifyRequest, { runtime, accessLogWriter, quota, sampling });
   return Object.assign(dispatch, { quotaState: quota });
 }
