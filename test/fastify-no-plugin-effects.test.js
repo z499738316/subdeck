@@ -60,6 +60,23 @@ function assertContractsScanned(scanned) {
       assert.equal(source.includes(plugin), false, `${rel} 不得 import ${plugin}`);
     }
   }
+  // 批次 7e：fastify 顶层 22 个 .ts 必须进入空转插件扫描集合（不得 import 已移除插件）。
+  const fastifyTopTs = fs
+    .readdirSync(path.join(root, 'src/http/fastify'), { withFileTypes: true })
+    .filter(
+      (entry) => entry.isFile() && entry.name.endsWith('.ts') && !entry.name.startsWith('__probe'),
+    )
+    .map((entry) => entry.name)
+    .sort();
+  assert.equal(fastifyTopTs.length, 22, 'fastify 顶层必须恰为 22 个 .ts（批次 7e 收口）');
+  for (const name of fastifyTopTs) {
+    const rel = `src/http/fastify/${name}`;
+    assert.ok(scanned.has(rel), `${rel} 必须进入空转插件扫描集合`);
+    const source = fs.readFileSync(path.join(root, rel), 'utf8');
+    for (const plugin of REMOVED_PLUGINS) {
+      assert.equal(source.includes(plugin), false, `${rel} 不得 import ${plugin}`);
+    }
+  }
 }
 
 function assertModules4aScanned(scanned) {

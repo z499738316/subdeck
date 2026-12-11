@@ -189,6 +189,25 @@ function assertContractsScanned(scanned) {
       `${rel} 不得出现裸 fetch/undici（routes 只经既有服务层出站）`,
     );
   }
+  // 批次 7e：fastify 顶层 22 个 .ts 必须进入出站扫描集合（0 裸 fetch/undici）。
+  const fastifyTopTs = fs
+    .readdirSync(path.join(ROOT, 'src/http/fastify'), { withFileTypes: true })
+    .filter(
+      (entry) => entry.isFile() && entry.name.endsWith('.ts') && !entry.name.startsWith('__probe'),
+    )
+    .map((entry) => entry.name)
+    .sort();
+  assert.equal(fastifyTopTs.length, 22, 'fastify 顶层必须恰为 22 个 .ts（批次 7e 收口）');
+  for (const name of fastifyTopTs) {
+    const rel = `src/http/fastify/${name}`;
+    assert.ok(scanned.has(rel), `${rel} 必须进入出站扫描集合`);
+    const source = read(rel);
+    assert.doesNotMatch(
+      source,
+      /\bfetch\s*\(|globalThis\.fetch|globalThis\s*\[['"]fetch['"]\]|undici/,
+      `${rel} 不得出现裸 fetch/undici（fastify 顶层只写响应）`,
+    );
+  }
 }
 
 function assertModules4aScanned(scanned) {

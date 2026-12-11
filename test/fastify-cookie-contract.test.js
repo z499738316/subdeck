@@ -110,6 +110,24 @@ function assertContractsScanned(scanned) {
     assert.ok(scanned.has(rel), `${rel} 必须进入 Cookie 扫描集合`);
     assert.doesNotMatch(fs.readFileSync(path.join(ROOT, rel), 'utf8'), /set-cookie/i);
   }
+  // 批次 7e：fastify 顶层 22 个 .ts 必须进入 Cookie 扫描集合（auth-routes 仅用 reply.setCookie/clearCookie）。
+  const fastifyTopTs = fs
+    .readdirSync(path.join(ROOT, 'src/http/fastify'), { withFileTypes: true })
+    .filter(
+      (entry) => entry.isFile() && entry.name.endsWith('.ts') && !entry.name.startsWith('__probe'),
+    )
+    .map((entry) => entry.name)
+    .sort();
+  assert.equal(fastifyTopTs.length, 22, 'fastify 顶层必须恰为 22 个 .ts（批次 7e 收口）');
+  for (const name of fastifyTopTs) {
+    const rel = `src/http/fastify/${name}`;
+    assert.ok(scanned.has(rel), `${rel} 必须进入 Cookie 扫描集合`);
+    // 与主用例同口径：注释里的安全 why（如「不 Set-Cookie」）不算写入。
+    assert.doesNotMatch(
+      stripComments(fs.readFileSync(path.join(ROOT, rel), 'utf8')),
+      /set-cookie/i,
+    );
+  }
 }
 
 test('生产代码只允许 reply.setCookie/clearCookie 写会话 Cookie（注释豁免）', () => {

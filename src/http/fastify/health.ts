@@ -3,7 +3,31 @@ import { VERSION } from '../../infra/config.js';
 
 const HEALTH_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
 
-export function registerHealth(app) {
+/** Fastify 请求/回复 seam：本文件只读取方法并使用链式响应成员（运行期由 Fastify 注入）。 */
+interface HealthRequest {
+  method: string;
+}
+
+interface HealthReply {
+  code(status: number): HealthReply;
+  header(name: string, value: string): HealthReply;
+  type(value: string): HealthReply;
+  send(payload?: unknown): unknown;
+}
+
+interface HealthRouteOptions {
+  method: string[];
+  url: string;
+  config: { auth: boolean };
+  handler: (request: HealthRequest, reply: HealthReply) => Promise<unknown>;
+}
+
+/** Fastify 实例 seam：只使用 route 注册。 */
+interface HealthApp {
+  route(options: HealthRouteOptions): unknown;
+}
+
+export function registerHealth(app: HealthApp) {
   app.route({
     method: HEALTH_METHODS,
     url: '/health',
@@ -24,6 +48,6 @@ export function registerHealth(app) {
   });
 }
 
-function isReadMethod(method) {
+function isReadMethod(method: string) {
   return method === 'GET' || method === 'HEAD';
 }

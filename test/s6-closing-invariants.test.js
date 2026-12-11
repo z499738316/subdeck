@@ -101,6 +101,19 @@ function assertContractsScanned(scannedRels) {
     const rel = `src/http/fastify/routes/${name}`;
     assert.ok(scannedRels.has(rel), `${rel} 必须进入 800 行扫描集合`);
   }
+  // 批次 7e：fastify 顶层 22 个 .ts 必须进入 800 行扫描集合（不计入 modules 339）。
+  const fastifyTopTs = fs
+    .readdirSync(path.join(ROOT, 'src/http/fastify'), { withFileTypes: true })
+    .filter(
+      (entry) => entry.isFile() && entry.name.endsWith('.ts') && !entry.name.startsWith('__probe'),
+    )
+    .map((entry) => entry.name)
+    .sort();
+  assert.equal(fastifyTopTs.length, 22, 'fastify 顶层必须恰为 22 个 .ts（批次 7e 收口）');
+  for (const name of fastifyTopTs) {
+    const rel = `src/http/fastify/${name}`;
+    assert.ok(scannedRels.has(rel), `${rel} 必须进入 800 行扫描集合`);
+  }
 }
 
 function listRootFacades() {

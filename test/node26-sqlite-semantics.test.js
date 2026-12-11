@@ -160,26 +160,7 @@ test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e：auth 10 + setting
       assert.ok(scanned.has(fullRel), `${fullRel} 必须进入 sqlite 语义扫描集合`);
     }
   }
-  // 批次 7a/7b：contracts 49 个 .ts 必须进入 sqlite 语义扫描集合（无 SQL/无显式 undefined 绑定）。
-  const contractsTs = fs
-    .readdirSync(path.join(root, 'src/http/fastify/contracts'))
-    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
-    .sort();
-  assert.equal(contractsTs.length, 49, 'contracts 必须恰为 49 个 .ts（批次 7b 收口）');
-  for (const name of contractsTs) {
-    const rel = `src/http/fastify/contracts/${name}`;
-    assert.ok(scanned.has(rel), `${rel} 必须进入 sqlite 语义扫描集合`);
-  }
-  // 批次 7c/7d：routes 41 个 .ts 必须进入 sqlite 语义扫描集合（无 SQL/无显式 undefined 绑定）。
-  const routesTs = fs
-    .readdirSync(path.join(root, 'src/http/fastify/routes'))
-    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
-    .sort();
-  assert.equal(routesTs.length, 41, 'routes 必须恰为 41 个 .ts（批次 7d 收口）');
-  for (const name of routesTs) {
-    const rel = `src/http/fastify/routes/${name}`;
-    assert.ok(scanned.has(rel), `${rel} 必须进入 sqlite 语义扫描集合`);
-  }
+  assertSqliteHttpFamiliesScanned(scanned);
 });
 
 test('构造默认值与读取类型：外键开启、返回对象、BLOB 为 Uint8Array', () => {
@@ -404,3 +385,37 @@ test('默认 timeout=0 写锁竞争立即失败，timeout 选项按毫秒等待'
     waiting.close();
   }
 });
+
+// contracts 49 + routes 41 + fastify 顶层 22 进入 sqlite 语义扫描集合（批次 7a/7b/7c/7d/7e）。
+function assertSqliteHttpFamiliesScanned(scanned) {
+  const contractsTs = fs
+    .readdirSync(path.join(root, 'src/http/fastify/contracts'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(contractsTs.length, 49, 'contracts 必须恰为 49 个 .ts（批次 7b 收口）');
+  for (const name of contractsTs) {
+    const rel = `src/http/fastify/contracts/${name}`;
+    assert.ok(scanned.has(rel), `${rel} 必须进入 sqlite 语义扫描集合`);
+  }
+  const routesTs = fs
+    .readdirSync(path.join(root, 'src/http/fastify/routes'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(routesTs.length, 41, 'routes 必须恰为 41 个 .ts（批次 7d 收口）');
+  for (const name of routesTs) {
+    const rel = `src/http/fastify/routes/${name}`;
+    assert.ok(scanned.has(rel), `${rel} 必须进入 sqlite 语义扫描集合`);
+  }
+  const fastifyTopTs = fs
+    .readdirSync(path.join(root, 'src/http/fastify'), { withFileTypes: true })
+    .filter(
+      (entry) => entry.isFile() && entry.name.endsWith('.ts') && !entry.name.startsWith('__probe'),
+    )
+    .map((entry) => entry.name)
+    .sort();
+  assert.equal(fastifyTopTs.length, 22, 'fastify 顶层必须恰为 22 个 .ts（批次 7e 收口）');
+  for (const name of fastifyTopTs) {
+    const rel = `src/http/fastify/${name}`;
+    assert.ok(scanned.has(rel), `${rel} 必须进入 sqlite 语义扫描集合`);
+  }
+}

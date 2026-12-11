@@ -678,6 +678,33 @@ const MIGRATED_ROUTES_JS = [
 // 批次 7d 后 routes 目录 41 文件全部 .ts、0 个 .js（routes 收口）。
 const ROUTES_REMAINING_JS = [];
 
+// 批次 7e：src/http/fastify 顶层 22 个旧 .js 路径必须全部消失（同路径 .ts）。
+const MIGRATED_FASTIFY_TOP_LEVEL_JS = [
+  'src/http/fastify/access-log.js',
+  'src/http/fastify/auth.js',
+  'src/http/fastify/auth-routes.js',
+  'src/http/fastify/csrf.js',
+  'src/http/fastify/error-details.js',
+  'src/http/fastify/errors.js',
+  'src/http/fastify/external-framework.js',
+  'src/http/fastify/health.js',
+  'src/http/fastify/json-parser.js',
+  'src/http/fastify/pat-audit.js',
+  'src/http/fastify/pat-auth.js',
+  'src/http/fastify/pat-rate-limit.js',
+  'src/http/fastify/query-parser.js',
+  'src/http/fastify/query-semantics.js',
+  'src/http/fastify/rate-limit.js',
+  'src/http/fastify/request-guards.js',
+  'src/http/fastify/request-id.js',
+  'src/http/fastify/route-path.js',
+  'src/http/fastify/security.js',
+  'src/http/fastify/static.js',
+  'src/http/fastify/surface.js',
+  'src/http/fastify/text.js',
+];
+const FASTIFY_TOP_REMAINING_JS = [];
+
 // 批次 7a/7b：contracts 顶层 49/49 .ts、0 .js（contracts 收口）；分项断言不得互相掩盖。
 function assertContractsMigratedDirs() {
   const dir = path.join(root, 'src/http/fastify/contracts');
@@ -711,6 +738,24 @@ function assertRoutesMigratedDirs() {
   assert.deepEqual(js, [...ROUTES_REMAINING_JS].sort(), 'routes 目录不得残留 .js');
   assert.equal(js.length, 0, 'routes 目录必须 0 个 .js');
   assert.equal(ts.length, 41, 'routes 目录必须恰为 41 个源文件（41 .ts + 0 .js）');
+}
+
+// 批次 7e：fastify 顶层 22/22 .ts、0 .js（fastify 顶层收口）；22 个旧 .js 均不存在。
+function assertFastifyTopMigratedDirs() {
+  const dir = path.join(root, 'src/http/fastify');
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  const ts = entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.ts'))
+    .map((entry) => entry.name)
+    .sort();
+  const js = entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
+    .map((entry) => entry.name)
+    .sort();
+  assert.equal(ts.length, 22, 'fastify 顶层必须恰为 22 个 .ts（批次 7e 收口）');
+  assert.deepEqual(js, [...FASTIFY_TOP_REMAINING_JS].sort(), 'fastify 顶层不得残留 .js');
+  assert.equal(js.length, 0, 'fastify 顶层必须 0 个 .js');
+  assert.equal(ts.length, 22, 'fastify 顶层必须恰为 22 个源文件（22 .ts + 0 .js）');
 }
 
 // 批次 6e：b6a 顶层 15/15 + public 7/7，递归 22/22 .ts、0 .js（b6a 收口）。
@@ -888,6 +933,8 @@ function assertMigratedSourceTrees() {
   assertContractsMigratedDirs();
   // 批次 7d：routes 41/41 .ts（收口），0 个 .js。
   assertRoutesMigratedDirs();
+  // 批次 7e：fastify 顶层 22/22 .ts（收口），0 个 .js。
+  assertFastifyTopMigratedDirs();
   assertMigratedJsPathsAbsent();
 }
 
@@ -906,6 +953,7 @@ function assertMigratedJsPathsAbsent() {
     ...MIGRATED_B6A_JS,
     ...MIGRATED_CONTRACTS_JS,
     ...MIGRATED_ROUTES_JS,
+    ...MIGRATED_FASTIFY_TOP_LEVEL_JS,
   ]) {
     assert.equal(fs.existsSync(path.join(root, old)), false, `${old} 必须不存在`);
   }

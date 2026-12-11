@@ -254,6 +254,68 @@ function assertRoutesRuntimeDeps(runtime) {
   }
 }
 
+// 批次 7e：fastify 顶层 22 个 .ts 进入运行时扫描集合；第三方/node 内置逐文件登记。
+function assertFastifyTopRuntimeDeps(runtime) {
+  const allowedByFile = new Map([
+    ['src/http/fastify/csrf.ts', ['@fastify/csrf-protection']],
+    ['src/http/fastify/rate-limit.ts', ['@fastify/rate-limit', 'node:crypto']],
+    ['src/http/fastify/request-id.ts', ['@fastify/request-context', 'node:crypto']],
+    ['src/http/fastify/security.ts', ['@fastify/helmet']],
+    ['src/http/fastify/static.ts', ['@fastify/static', 'node:fs', 'node:path']],
+    ['src/http/fastify/external-framework.ts', ['node:crypto']],
+    ['src/http/fastify/pat-rate-limit.ts', ['node:crypto']],
+    ['src/http/fastify/access-log.ts', []],
+    ['src/http/fastify/auth.ts', []],
+    ['src/http/fastify/auth-routes.ts', []],
+    ['src/http/fastify/error-details.ts', []],
+    ['src/http/fastify/errors.ts', []],
+    ['src/http/fastify/health.ts', []],
+    ['src/http/fastify/json-parser.ts', []],
+    ['src/http/fastify/pat-audit.ts', []],
+    ['src/http/fastify/pat-auth.ts', []],
+    ['src/http/fastify/query-parser.ts', []],
+    ['src/http/fastify/query-semantics.ts', []],
+    ['src/http/fastify/request-guards.ts', []],
+    ['src/http/fastify/route-path.ts', []],
+    ['src/http/fastify/surface.ts', []],
+    ['src/http/fastify/text.ts', []],
+  ]);
+  const topTs = fs
+    .readdirSync(path.join(root, 'src/http/fastify'), { withFileTypes: true })
+    .filter(
+      (entry) => entry.isFile() && entry.name.endsWith('.ts') && !entry.name.startsWith('__probe'),
+    )
+    .map((entry) => `src/http/fastify/${entry.name}`)
+    .sort();
+  assert.equal(topTs.length, 22, 'fastify 顶层必须恰为 22 个 .ts（批次 7e 收口）');
+  for (const rel of topTs) {
+    assert.ok(runtime.has(rel), `${rel} 必须进入运行时依赖扫描集合`);
+    const allowed = allowedByFile.get(rel) || [];
+    const source = fs.readFileSync(path.join(root, rel), 'utf8');
+    const specifiers = [...source.matchAll(/(?:from\s+|import\s*)['"]([^'"]+)['"]/g)].map(
+      (match) => match[1],
+    );
+    for (const specifier of specifiers) {
+      assert.ok(
+        specifier.startsWith('.') || allowed.includes(specifier),
+        `${rel} 不得 import ${specifier}（fastify 顶层只允许相对模块与逐文件登记的依赖）`,
+      );
+    }
+    const nodeSpecifiers = [...source.matchAll(/\bnode:[a-z_]+/g)].map((match) => match[0]);
+    for (const specifier of nodeSpecifiers) {
+      assert.ok(
+        allowed.includes(specifier),
+        `${rel} 不得 import ${specifier}（白名单外 node 内置）`,
+      );
+    }
+    assert.doesNotMatch(
+      source,
+      /process\.env|\bconsole\.|\bfetch\s*\(|globalThis\.fetch|undici|zod|typebox/,
+      `${rel} 不得出现 process.env/console/fetch/undici/zod/typebox`,
+    );
+  }
+}
+
 // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e：modules 迁移目录与总数（339）。
 const MIGRATED_MODULE_DIRS = Object.freeze([
   ['auth', 10],
@@ -323,6 +385,8 @@ function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFil
   assertContractsRuntimeDeps(runtime);
   // 批次 7c/7d：routes 41 个 .ts 同样进入扫描集合。
   assertRoutesRuntimeDeps(runtime);
+  // 批次 7e：fastify 顶层 22 个 .ts 同样进入扫描集合。
+  assertFastifyTopRuntimeDeps(runtime);
   return scanned;
 }
 

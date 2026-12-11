@@ -477,26 +477,7 @@ test('3.0 路由与服务不 import 旧 src/db.js', () => {
   const files = B3A_SERVICE_FILES.flatMap((target) => listJsFiles(target));
   assert.ok(files.length > 20, `扫描文件过少：${files.length}`);
   const scanned = files.map((file) => path.relative(ROOT, file).split(path.sep).join('/'));
-  // 批次 7a/7b：contracts 49 个 .ts 必须进入 src/http/fastify walker 的扫描集合（只增不减）。
-  const contractsTs = fs
-    .readdirSync(path.join(ROOT, 'src/http/fastify/contracts'))
-    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
-    .sort();
-  assert.equal(contractsTs.length, 49, 'contracts 必须恰为 49 个 .ts（批次 7b 收口）');
-  for (const name of contractsTs) {
-    const rel = `src/http/fastify/contracts/${name}`;
-    assert.ok(scanned.includes(rel), `${rel} 必须进入 3.0 隔离扫描集合（.ts walker 不得漏扫）`);
-  }
-  // 批次 7c/7d：routes 41 个 .ts 必须进入 src/http/fastify walker（不计入 modules 339）。
-  const routesTs = fs
-    .readdirSync(path.join(ROOT, 'src/http/fastify/routes'))
-    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
-    .sort();
-  assert.equal(routesTs.length, 41, 'routes 必须恰为 41 个 .ts（批次 7d 收口）');
-  for (const name of routesTs) {
-    const rel = `src/http/fastify/routes/${name}`;
-    assert.ok(scanned.includes(rel), `${rel} 必须进入 3.0 隔离扫描集合（.ts walker 不得漏扫）`);
-  }
+  assertScannedHttpFamilies(scanned);
   for (const rel of B3A_SERVICE_FILES.filter((target) => target.endsWith('.ts'))) {
     assert.ok(scanned.includes(rel), `${rel} 必须进入 3.0 隔离扫描集合（.ts walker 不得漏扫）`);
   }
@@ -514,3 +495,37 @@ test('3.0 路由与服务不 import 旧 src/db.js', () => {
     );
   }
 });
+
+// contracts 49 + routes 41 + fastify 顶层 22 进入 src/http/fastify walker（批次 7a/7b/7c/7d/7e）。
+function assertScannedHttpFamilies(scanned) {
+  const contractsTs = fs
+    .readdirSync(path.join(ROOT, 'src/http/fastify/contracts'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(contractsTs.length, 49, 'contracts 必须恰为 49 个 .ts（批次 7b 收口）');
+  for (const name of contractsTs) {
+    const rel = `src/http/fastify/contracts/${name}`;
+    assert.ok(scanned.includes(rel), `${rel} 必须进入 3.0 隔离扫描集合（.ts walker 不得漏扫）`);
+  }
+  const routesTs = fs
+    .readdirSync(path.join(ROOT, 'src/http/fastify/routes'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(routesTs.length, 41, 'routes 必须恰为 41 个 .ts（批次 7d 收口）');
+  for (const name of routesTs) {
+    const rel = `src/http/fastify/routes/${name}`;
+    assert.ok(scanned.includes(rel), `${rel} 必须进入 3.0 隔离扫描集合（.ts walker 不得漏扫）`);
+  }
+  const fastifyTopTs = fs
+    .readdirSync(path.join(ROOT, 'src/http/fastify'), { withFileTypes: true })
+    .filter(
+      (entry) => entry.isFile() && entry.name.endsWith('.ts') && !entry.name.startsWith('__probe'),
+    )
+    .map((entry) => entry.name)
+    .sort();
+  assert.equal(fastifyTopTs.length, 22, 'fastify 顶层必须恰为 22 个 .ts（批次 7e 收口）');
+  for (const name of fastifyTopTs) {
+    const rel = `src/http/fastify/${name}`;
+    assert.ok(scanned.includes(rel), `${rel} 必须进入 3.0 隔离扫描集合（.ts walker 不得漏扫）`);
+  }
+}

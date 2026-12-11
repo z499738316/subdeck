@@ -23,12 +23,55 @@ const PUBLIC_FAMILY_PREFIXES = [
   '/raw/',
 ];
 
-function isPublicFamilyPath(pathname) {
+/** Fastify 请求 seam：只读取 raw.url 与路由 url。 */
+interface StaticRequest {
+  raw: { url?: string };
+  routeOptions?: { url?: unknown } | null;
+}
+
+/** Fastify reply seam：静态命中/404 与统一错误出口。 */
+interface StaticReply {
+  sent?: unknown;
+  callNotFound(): unknown;
+  sendFile(filename: string): unknown;
+  code(status: number): StaticReply;
+  header(name: string, value: string): StaticReply;
+  type(value: string): StaticReply;
+  send(payload?: unknown): unknown;
+}
+
+/** @fastify/static 选项 seam：只声明本文件使用的 root/prefix/回调。 */
+interface StaticPluginOptions {
+  root: string;
+  prefix: string;
+  index: boolean;
+  serveDotFiles: boolean;
+  cacheControl: boolean;
+  allowedPath(pathname: string): boolean;
+  setHeaders(reply: { header(name: string, value: string): unknown }, filePath: string): void;
+}
+
+/** Fastify 实例 seam：hook、插件注册与根路由。 */
+interface StaticApp {
+  addHook(
+    name: 'onRequest',
+    handler: (request: StaticRequest, reply: StaticReply) => Promise<unknown>,
+  ): unknown;
+  register(plugin: unknown, options: StaticPluginOptions): Promise<unknown>;
+  route(options: {
+    method: string[];
+    url: string;
+    config: { auth: boolean };
+    handler: (request: StaticRequest, reply: StaticReply) => Promise<unknown>;
+  }): unknown;
+}
+
+function isPublicFamilyPath(pathname: string) {
   return PUBLIC_FAMILY_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 }
 
 /** 静态根 fail-fast：绝对路径、存在、是目录。 */
-function resolveStaticRoot(staticRoot) {
+function resolveStaticRoot(staticRoot: unknown) {
   if (typeof staticRoot !== 'string' || !path.isAbsolute(staticRoot)) {
     throw new Error('静态根目录必须是绝对路径');
   }
@@ -42,13 +85,13 @@ function resolveStaticRoot(staticRoot) {
   return path.resolve(staticRoot);
 }
 
-function relativePath(rawUrl) {
+function relativePath(rawUrl: unknown) {
   return String(rawUrl || '').split('?')[0] || '/';
 }
 
 /** 静态路径安全钩子：回收 agent、点段、反斜杠、符号链接与根外路径。 */
-function isSafeStaticPath(pathname, rootReal) {
-  let decoded;
+function isSafeStaticPath(pathname: unknown, rootReal: string) {
+  let decoded: string;
   try {
     decoded = decodeURIComponent(String(pathname || ''));
   } catch {
@@ -89,7 +132,7 @@ function isSafeStaticPath(pathname, rootReal) {
   }
 }
 
-export async function registerStatic(app, { staticRoot } = {}) {
+export async function registerStatic(app: StaticApp, { staticRoot }: { staticRoot?: string } = {}) {
   const root = resolveStaticRoot(staticRoot);
   const rootReal = fs.realpathSync(root);
   app.addHook('onRequest', async (request, reply) => {

@@ -26,10 +26,24 @@ export {
   rawPathname,
 } from './route-path.js';
 
+// infra/errors.js 仍为 JS（批次 7f 迁移）：以类型增强声明 HttpError.extra 的可读字段，
+// 运行期形状/构造器不变，只为错误出口提供本地 seam。
+declare module '../../infra/errors.js' {
+  interface HttpError {
+    extra?: {
+      code?: unknown;
+      fieldErrors?: unknown;
+      details?: Record<string, unknown>;
+      retryAfter?: unknown;
+      retryAfterSeconds?: unknown;
+    } | null;
+  }
+}
+
 const LOG_MODULE = 'http-errors';
 const CODE_PATTERN = /^[a-z][a-z0-9_]{1,63}$/;
 
-export const ERROR_MESSAGES = Object.freeze({
+export const ERROR_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
   invalid_json: '请求体不是合法 JSON',
   invalid_query: '查询参数不合法',
   unauthorized: '请先登录',
@@ -55,7 +69,7 @@ export const ERROR_MESSAGES = Object.freeze({
   vm_unavailable: '长期历史暂不可用',
   two_factor_unavailable: '两步验证暂不可用，请恢复 secret.key',
 });
-export const DEFAULT_CODE_BY_STATUS = Object.freeze({
+export const DEFAULT_CODE_BY_STATUS: Readonly<Record<number, string>> = Object.freeze({
   400: 'invalid_query',
   401: 'unauthorized',
   403: 'forbidden',
@@ -84,7 +98,7 @@ const SAFE_5XX_CODES = new Set([
   'two_factor_unavailable',
 ]);
 
-const BUILTIN_ERRORS = Object.freeze({
+const BUILTIN_ERRORS: Readonly<Record<string, [number, string]>> = Object.freeze({
   FST_ERR_CTP_BODY_TOO_LARGE: [413, 'payload_too_large'],
   FST_ERR_CTP_INVALID_MEDIA_TYPE: [415, 'unsupported_media_type'],
   FST_ERR_CTP_INVALID_JSON_BODY: [400, 'invalid_json'],
@@ -93,22 +107,147 @@ const BUILTIN_ERRORS = Object.freeze({
   FST_ERR_BAD_URL: [400, 'invalid_query'],
   FST_ERR_MAX_PARAM_LENGTH: [414, 'uri_too_long'],
 });
-export function createApiError(status, code, message, extra = {}) {
+
+/** 原始请求 seam：错误出口只读取 URL/headers/socket。 */
+interface RawRequestLike {
+  url?: string;
+  headers?: Record<string, string | string[] | undefined>;
+  socket?: { encrypted?: unknown; remoteAddress?: string; [key: symbol]: unknown };
+  connection?: { remoteAddress?: string };
+}
+
+/** Fastify 请求 seam。 */
+interface ErrorRequest {
+  id?: unknown;
+  method?: unknown;
+  raw: RawRequestLike;
+  routeOptions?: { url?: unknown; config?: Record<string, unknown> | null } | null;
+}
+
+/** Fastify reply seam（错误出口最小面：错误体/头的写入与 sent 判定）。 */
+interface SendErrorReply {
+  sent?: unknown;
+  code(status: number): SendErrorReply;
+  header(name: string, value: string): SendErrorReply;
+  type(value: string): SendErrorReply;
+  send(payload?: unknown): unknown;
+}
+
+/** Fastify reply seam（错误出口含 raw 兜底写响应）。 */
+interface ErrorReply extends SendErrorReply {
+  code(status: number): ErrorReply;
+  header(name: string, value: string): ErrorReply;
+  type(value: string): ErrorReply;
+  hijack(): unknown;
+  raw: {
+    headersSent?: boolean;
+    destroy(): unknown;
+    writeHead(status: number, headers: Record<string, unknown>): unknown;
+    end(payload?: unknown): unknown;
+  };
+}
+
+/** 错误对象 seam：Fastify/AJV/HttpError 的并集字段。 */
+interface ErrorLike {
+  validation?: ValidationEntry[] | null;
+  validationContext?: unknown;
+  status?: number;
+  statusCode?: unknown;
+  code?: string;
+  message?: unknown;
+  name?: unknown;
+  retryAfter?: unknown;
+  extra?: {
+    code?: unknown;
+    fieldErrors?: unknown;
+    details?: Record<string, unknown>;
+    retryAfter?: unknown;
+    retryAfterSeconds?: unknown;
+  } | null;
+}
+
+interface ValidationEntry {
+  instancePath?: unknown;
+  keyword?: unknown;
+  params?: { missingProperty?: unknown; additionalProperty?: unknown } | null;
+}
+
+interface FieldError {
+  path: string;
+  message: string;
+}
+
+interface NormalizedError {
+  status: number;
+  code: string;
+  message: string;
+  fieldErrors: FieldError[];
+  details?: Record<string, unknown>;
+  retryAfter?: unknown;
+  log?: boolean;
+}
+
+/** 路由清单条目 seam（onRoute 采集）；405/414 只读取 url/methods。 */
+interface RouteManifestEntry {
+  url?: string;
+  methods?: unknown[] | null;
+}
+
+/** sendApiError 选项 seam。 */
+interface SendApiErrorOptions {
+  status?: number;
+  code?: unknown;
+  message?: unknown;
+  fieldErrors?: unknown;
+  details?: Record<string, unknown>;
+  allow?: string;
+  retryAfter?: unknown;
+}
+
+/** registerErrorHandling 选项 seam。 */
+interface ErrorHandlingOptions {
+  internalErrorSink?: unknown;
+  routeManifest?: RouteManifestEntry[] | null;
+  mcpFallback?: ((request: ErrorRequest, reply: ErrorReply) => Promise<unknown>) | null;
+}
+
+/** Fastify 实例 seam：只使用错误处理器与 404 处理器注册。 */
+interface ErrorApp {
+  setErrorHandler(
+    handler: (error: ErrorLike, request: ErrorRequest, reply: ErrorReply) => unknown,
+  ): unknown;
+  setNotFoundHandler(
+    handler: (request: ErrorRequest, reply: ErrorReply) => Promise<unknown>,
+  ): unknown;
+}
+
+export function createApiError(
+  status: number,
+  code: string,
+  message?: unknown,
+  extra?: Record<string, unknown>,
+): HttpError;
+export function createApiError(
+  status: number,
+  code: string,
+  message?: string,
+  extra: Record<string, unknown> = {},
+) {
   return new HttpError(status, message, { code, ...extra });
 }
 
-function normalizeCode(code, status) {
+function normalizeCode(code: unknown, status: number) {
   const text = typeof code === 'string' ? code : '';
   if (CODE_PATTERN.test(text)) return text;
   return DEFAULT_CODE_BY_STATUS[status] || 'internal_error';
 }
 
-function sanitizePath(value) {
+function sanitizePath(value: unknown) {
   const text = sanitizeText(value, 128);
   return /^(?:body|query|params)(?:\.|$)/.test(text) ? text : 'body';
 }
 
-function sanitizeFieldErrors(list) {
+function sanitizeFieldErrors(list: unknown): FieldError[] {
   if (!Array.isArray(list)) return [];
   return list.slice(0, 20).map((item) => ({
     path: sanitizePath(item?.path),
@@ -116,18 +255,18 @@ function sanitizeFieldErrors(list) {
   }));
 }
 
-function validationContext(error) {
+function validationContext(error: ErrorLike) {
   const raw = error?.validationContext;
   if (raw === 'querystring') return 'query';
   if (raw === 'body' || raw === 'params') return raw;
   return 'body';
 }
 
-function decodePointer(segment) {
+function decodePointer(segment: unknown) {
   return String(segment).replaceAll('~1', '/').replaceAll('~0', '~');
 }
 
-function validationPath(entry, context) {
+function validationPath(entry: ValidationEntry, context: string) {
   const parts = String(entry?.instancePath || '')
     .split('/')
     .filter(Boolean)
@@ -141,7 +280,7 @@ function validationPath(entry, context) {
   return parts.length ? `${context}.${parts.join('.')}` : context;
 }
 
-function validationMessage(entry) {
+function validationMessage(entry: ValidationEntry) {
   switch (entry?.keyword) {
     case 'required':
       return '缺少必填字段';
@@ -161,7 +300,7 @@ function validationMessage(entry) {
   }
 }
 
-function validationFieldErrors(error) {
+function validationFieldErrors(error: ErrorLike) {
   return error.validation.map((entry) => {
     const context = validationContext(error);
     return {
@@ -171,7 +310,7 @@ function validationFieldErrors(error) {
   });
 }
 
-function logInternalError(sink, error, request) {
+function logInternalError(sink: unknown, error: ErrorLike, request: ErrorRequest) {
   const record = {
     name: sanitizeText(error?.name || 'Error', 64) || 'Error',
     code: sanitizeText(error?.code || '', 64),
@@ -185,7 +324,7 @@ function logInternalError(sink, error, request) {
   }
 }
 
-function normalizeError(error) {
+function normalizeError(error: ErrorLike): NormalizedError {
   if (Array.isArray(error?.validation) && error.validation.length > 0) {
     return {
       status: 422,
@@ -240,19 +379,34 @@ function normalizeError(error) {
   };
 }
 
-function normalizeRetryAfter(value) {
+function normalizeRetryAfter(value: unknown) {
   const seconds = Math.ceil(Number(value));
   return Number.isFinite(seconds) && seconds > 0 ? seconds : 60;
 }
 
+/** 错误体固定形状：details 只在白名单 code 下出现。 */
+interface ErrorBody {
+  error: {
+    code: string;
+    message: string;
+    fieldErrors: FieldError[];
+    requestId: string;
+    details?: Record<string, unknown>;
+  };
+}
+
 /** 统一错误输出；frameworkErrors 也走这里（内部会补 requestId 与安全头）。 */
-export function sendApiError(reply, request, options = {}) {
+export function sendApiError(
+  reply: SendErrorReply,
+  request: ErrorRequest,
+  options: SendApiErrorOptions = {},
+) {
   if (reply.sent) return reply;
   const status = Number.isInteger(options.status) ? options.status : 500;
   const code = normalizeCode(options.code, status);
   const message =
     sanitizeText(options.message, 200) || ERROR_MESSAGES[code] || ERROR_MESSAGES.internal_error;
-  const body = {
+  const body: ErrorBody = {
     error: {
       code,
       message,
@@ -270,7 +424,7 @@ export function sendApiError(reply, request, options = {}) {
   return reply.send(body);
 }
 
-function sendTextNotFound(reply) {
+function sendTextNotFound(reply: ErrorReply) {
   return reply
     .code(404)
     .header('Cache-Control', 'no-store')
@@ -279,8 +433,8 @@ function sendTextNotFound(reply) {
 }
 
 /** Fastify frameworkErrors 回调：不执行 onRequest/onSend，必须手动补齐安全出口。 */
-export function createFrameworkErrors({ internalErrorSink } = {}) {
-  return function frameworkErrors(error, request, reply) {
+export function createFrameworkErrors({ internalErrorSink }: { internalErrorSink?: unknown } = {}) {
+  return function frameworkErrors(error: ErrorLike, request: ErrorRequest, reply: ErrorReply) {
     const externalKind = externalFrameworkKind(request?.raw?.url);
     if (externalKind) {
       try {
@@ -319,7 +473,11 @@ export function createFrameworkErrors({ internalErrorSink } = {}) {
   };
 }
 
-function handleApiNotFound(request, reply, { routeManifest }) {
+function handleApiNotFound(
+  request: ErrorRequest,
+  reply: ErrorReply,
+  { routeManifest }: { routeManifest: RouteManifestEntry[] },
+) {
   const pathname = decodePathname(request.raw?.url);
   // B6a：/health 所有非 GET/HEAD（含 TRACE/PROPFIND 等未注册方法）兜底 405 + Allow。
   if (pathname === '/health') {
@@ -349,8 +507,8 @@ function handleApiNotFound(request, reply, { routeManifest }) {
 }
 
 export function registerErrorHandling(
-  app,
-  { internalErrorSink, routeManifest, mcpFallback = null } = {},
+  app: ErrorApp,
+  { internalErrorSink, routeManifest, mcpFallback = null }: ErrorHandlingOptions = {},
 ) {
   app.setErrorHandler((error, request, reply) => {
     if (reply.sent) return;

@@ -12,6 +12,25 @@ export const MAX_JSON_DEPTH = 32;
 export const MAX_JSON_NODES = 10_000;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
+/** 深度优先遍历栈帧：child 只在 typeof === 'object' 时入栈。 */
+interface JsonStackFrame {
+  value: object;
+  depth: number;
+}
+
+/** content-type parser 回调：done(error) 走统一错误出口。 */
+type ParserDone = (error: unknown, value?: unknown) => void;
+
+/** Fastify 实例 seam：只使用 content-type parser 注册/移除。 */
+interface JsonParserApp {
+  removeContentTypeParser(contentType: string): unknown;
+  addContentTypeParser(
+    contentType: string,
+    options: { parseAs: string },
+    parser: (request: unknown, body: unknown, done: ParserDone) => void,
+  ): unknown;
+}
+
 function forbiddenBodyError() {
   return createApiError(422, 'validation_failed', '请求体包含不允许的字段', {
     fieldErrors: [{ path: 'body', message: '请求体包含不允许的字段' }],
@@ -25,17 +44,17 @@ function nestedTooDeepError() {
 }
 
 /** 迭代遍历，避免深嵌套递归爆栈；发现危险键/超限立即抛 422。 */
-export function assertSafeJson(value) {
+export function assertSafeJson(value: unknown) {
   if (value === null || typeof value !== 'object') return;
-  const stack = [{ value, depth: 0 }];
+  const stack: JsonStackFrame[] = [{ value, depth: 0 }];
   let nodes = 0;
   while (stack.length > 0) {
     const current = stack.pop();
     if (current.depth > MAX_JSON_DEPTH) throw nestedTooDeepError();
     nodes += 1;
     if (nodes > MAX_JSON_NODES) throw forbiddenBodyError();
-    const entries = Array.isArray(current.value)
-      ? current.value.map((item) => [null, item])
+    const entries: Array<[string, unknown]> = Array.isArray(current.value)
+      ? current.value.map((item): [string, unknown] => [null, item])
       : Object.entries(current.value);
     for (const [key, child] of entries) {
       if (key !== null && FORBIDDEN_KEYS.has(key)) throw forbiddenBodyError();
@@ -46,10 +65,10 @@ export function assertSafeJson(value) {
   }
 }
 
-export function parseJsonBody(text) {
+export function parseJsonBody(text: unknown) {
   const source = String(text || '').trim();
   if (!source) return {};
-  let parsed;
+  let parsed: unknown;
   try {
     parsed = JSON.parse(source);
   } catch {
@@ -59,7 +78,7 @@ export function parseJsonBody(text) {
   return parsed;
 }
 
-export function registerJsonParser(app) {
+export function registerJsonParser(app: JsonParserApp) {
   app.removeContentTypeParser(JSON_CONTENT_TYPE);
   app.addContentTypeParser(JSON_CONTENT_TYPE, { parseAs: 'string' }, (request, body, done) => {
     try {

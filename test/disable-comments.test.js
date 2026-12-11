@@ -263,6 +263,30 @@ function assertContractsScanned(scanned) {
   assert.equal(contractFiles.length, 49, 'contracts 必须恰为 49 个 .ts（批次 7b 收口）');
 }
 
+function assertFastifyTopScanned(scanned) {
+  // 批次 7e：fastify 顶层 22 个 .ts 必须进入禁用注释扫描集合（不计入 modules 339）。
+  const topFiles = [];
+  for (const name of fs
+    .readdirSync(path.join(repoRoot, 'src/http/fastify'), { withFileTypes: true })
+    .filter(
+      (entry) => entry.isFile() && entry.name.endsWith('.ts') && !entry.name.startsWith('__probe'),
+    )
+    .map((entry) => entry.name)
+    .sort()) {
+    const rel = `src/http/fastify/${name}`;
+    topFiles.push(rel);
+    assert.ok(scanned.has(rel), `${rel} 必须进入禁用注释扫描集合`);
+  }
+  assert.equal(topFiles.length, 22, 'fastify 顶层必须恰为 22 个 .ts（批次 7e 收口）');
+  assert.equal(
+    fs
+      .readdirSync(path.join(repoRoot, 'src/http/fastify'), { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.js')).length,
+    0,
+    'fastify 顶层不得残留 .js（批次 7e 后 22/22 全 .ts）',
+  );
+}
+
 function assertRoutesScanned(scanned) {
   // 批次 7c/7d：routes 41 个 .ts 必须进入禁用注释扫描集合（不计入 modules 339）。
   const routeFiles = [];
@@ -283,37 +307,10 @@ test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e：339 个 modules .
       path.relative(repoRoot, file).split(path.sep).join('/'),
     ),
   );
-  const moduleFiles = [];
-  for (const dir of [
-    'auth',
-    'settings',
-    'audit-detail',
-    'logs',
-    'profile',
-    'holidays',
-    'b4',
-    'b3b',
-    'b3c',
-    'b5a',
-    'b5b',
-    'b6a',
-  ]) {
-    for (const entry of fs.readdirSync(path.join(repoRoot, 'src/modules', dir), {
-      recursive: true,
-    })) {
-      const rel = path.join('src/modules', dir, String(entry)).split(path.sep).join('/');
-      if (!rel.endsWith('.ts') || path.basename(rel).startsWith('__probe')) continue;
-      moduleFiles.push(rel);
-      assert.ok(scanned.has(rel), `${rel} 必须进入禁用注释扫描集合`);
-    }
-  }
-  assert.equal(
-    moduleFiles.length,
-    339,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e 的 339 个 modules .ts 必须全部被禁用注释扫描',
-  );
+  assertModulesScanned(scanned);
   assertContractsScanned(scanned);
   assertRoutesScanned(scanned);
+  assertFastifyTopScanned(scanned);
   const allowed = [
     'src/modules/auth/core/service.ts',
     'src/modules/auth/pat/service.ts',
@@ -325,6 +322,10 @@ test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e：339 个 modules .
     'src/modules/b3c/book-source/challenge.ts',
     'src/modules/b3c/tvbox/preview.ts',
     'src/modules/b3c/tvbox/targets.ts',
+    // 批次 7e：fastify 顶层 3 处既有 no-control-regex disable 原样保留。
+    'src/http/fastify/access-log.ts',
+    'src/http/fastify/csrf.ts',
+    'src/http/fastify/text.ts',
   ];
   for (const rel of allowed) {
     const source = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
@@ -366,3 +367,36 @@ test('仓库现状：src + web/src 0 违规，10 处 jsx-a11y 例外全部放行
     'web/src/pages/resources/list/new-resource-fields.tsx',
   ]);
 });
+
+// 339 个 modules .ts 进入禁用注释扫描集合（批次 4a–6e）。
+function assertModulesScanned(scanned) {
+  const moduleFiles = [];
+  for (const dir of [
+    'auth',
+    'settings',
+    'audit-detail',
+    'logs',
+    'profile',
+    'holidays',
+    'b4',
+    'b3b',
+    'b3c',
+    'b5a',
+    'b5b',
+    'b6a',
+  ]) {
+    for (const entry of fs.readdirSync(path.join(repoRoot, 'src/modules', dir), {
+      recursive: true,
+    })) {
+      const rel = path.join('src/modules', dir, String(entry)).split(path.sep).join('/');
+      if (!rel.endsWith('.ts') || path.basename(rel).startsWith('__probe')) continue;
+      moduleFiles.push(rel);
+      assert.ok(scanned.has(rel), `${rel} 必须进入禁用注释扫描集合`);
+    }
+  }
+  assert.equal(
+    moduleFiles.length,
+    339,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e 的 339 个 modules .ts 必须全部被禁用注释扫描',
+  );
+}

@@ -25,7 +25,161 @@ import {
 const COOKIE_DOMAIN_PATTERN = /^\.?[A-Za-z0-9.-]+$/;
 const SETUP_USERNAME_MESSAGE = '账号需要 3 到 32 个字符，且不能包含空格';
 
-function validDomain(domain) {
+/** 原始请求 seam：Cookie 安全属性按可信代理判定，只读取 socket/headers。 */
+interface RawRequestLike {
+  url?: string;
+  headers?: Record<string, string | string[] | undefined>;
+  socket?: { encrypted?: unknown; remoteAddress?: string; [key: symbol]: unknown };
+  connection?: { remoteAddress?: string };
+}
+
+/** 登录/2FA 尝试占位的动态方法名（限定为服务 seam 的键）。 */
+interface AttemptMethodNames {
+  begin: keyof AttemptService;
+  finish: keyof AttemptService;
+  abandon: keyof AttemptService;
+}
+
+/** 尝试计数方法 seam：begin 返回是否仍可尝试；finish/abandon 结算。 */
+type AttemptCallable = (ip: string, success?: unknown) => unknown;
+
+/** 服务 seam 中的尝试计数面（运行期按 ATTEMPT_METHODS 动态取方法）。 */
+interface AttemptService {
+  beginLoginAttempt?: AttemptCallable;
+  finishLoginAttempt?: AttemptCallable;
+  abandonLoginAttempt?: AttemptCallable;
+  beginTwoFactorAttempt?: AttemptCallable;
+  finishTwoFactorAttempt?: AttemptCallable;
+  abandonTwoFactorAttempt?: AttemptCallable;
+}
+
+/** auth 服务 seam：路由只读取这些成员（注入方为 3.0 服务）。 */
+interface AuthServiceLike extends AttemptService {
+  SESSION_COOKIE: string;
+  SESSION_MAX_AGE: number;
+  isInitialized(): boolean;
+  isValidAdminUsername(username: unknown): boolean;
+  initializeAdmin(username: string, password: string): Promise<unknown>;
+  clearLoginFailures?(ip: string): unknown;
+  createSession(): string;
+  getSession(token: string): unknown;
+  destroySession(token: string): unknown;
+  verifyAdminCredentials(username: string, password: string): Promise<boolean>;
+  getAdminUsername(): string;
+  twoFactorStatus?(): { required?: unknown; enabled?: unknown } | null;
+  twoFactorCreateChallenge?(): unknown;
+  twoFactorVerifyLogin?(
+    challenge: unknown,
+    code: unknown,
+  ): { ok?: unknown; recoveryUsed?: unknown } | null;
+}
+
+/** 登录占位（onRequest 在 body 解析前占用名额）。 */
+interface LoginAttempt {
+  service: AttemptService;
+  ip: string;
+  settled: boolean;
+  methods?: AttemptMethodNames;
+}
+
+/** 审计事件 seam：只记 action/username/requestId/ip。 */
+type AuditSink = (event: Record<string, unknown>) => unknown;
+
+/** Fastify 请求 seam。 */
+interface AuthRouteRequest {
+  id?: unknown;
+  method?: unknown;
+  raw: RawRequestLike;
+  cookies?: Record<string, unknown> | null;
+  body?: Record<string, unknown>;
+  loginAttempt?: LoginAttempt;
+}
+
+/** 会话 Cookie 属性（与 4.0 手写串语义一致）。 */
+interface SessionCookieOptions {
+  path: string;
+  httpOnly: boolean;
+  sameSite: string;
+  maxAge: number;
+  secure: boolean;
+  domain?: string;
+}
+
+/** Fastify reply seam（Cookie/CSRF/JSON 响应）。 */
+interface AuthRouteReply {
+  sent?: unknown;
+  header(name: string, value: string): AuthRouteReply;
+  code(status: number): AuthRouteReply;
+  type(value: string): AuthRouteReply;
+  send(payload?: unknown): unknown;
+  setCookie(name: string, value: string, options: SessionCookieOptions): AuthRouteReply;
+  clearCookie(name: string, options: SessionCookieOptions): AuthRouteReply;
+  generateCsrf(): string;
+}
+
+/** 会话 Cookie 所需的服务成员：settings 调用方只提供通用账号方法。 */
+interface SessionCookieService {
+  SESSION_COOKIE?: string;
+  SESSION_MAX_AGE?: number;
+  getAdminUsername?(): string;
+}
+
+/** 会话 Cookie 写入 seam：settings 等调用方只声明通用响应成员，Cookie 方法按可选声明。 */
+interface SessionCookieReply {
+  header(name: string, value: string): unknown;
+  code(status: number): unknown;
+  type(value: string): unknown;
+  send(payload?: unknown): unknown;
+  setCookie?(name: string, value: string, options: SessionCookieOptions): unknown;
+  clearCookie?(name: string, options: SessionCookieOptions): unknown;
+}
+
+/** 会话 Cookie 所需的请求 seam。 */
+interface SessionCookieRequest {
+  raw: RawRequestLike;
+}
+
+/** 路由 handler 与生命周期回调 seam。 */
+type RouteHandler = (request: AuthRouteRequest, reply: AuthRouteReply) => unknown;
+
+/** 路由选项 seam：schema 与登录占位生命周期回调。 */
+interface AuthRouteOptions {
+  config: { auth: boolean; rateLimit?: { max: number; windowMs: number; key: string } };
+  schema: Record<string, unknown>;
+  onRequest?: (request: AuthRouteRequest) => unknown;
+  onError?: (
+    request: AuthRouteRequest,
+    reply: AuthRouteReply,
+    error: unknown,
+    done: () => void,
+  ) => unknown;
+  onResponse?: (request: AuthRouteRequest, reply: AuthRouteReply, done: () => void) => unknown;
+  onRequestAbort?: (request: AuthRouteRequest) => unknown;
+}
+
+/** Fastify 实例 seam。 */
+interface AuthRouteApp {
+  get(path: string, options: AuthRouteOptions, handler: RouteHandler): unknown;
+  post(path: string, options: AuthRouteOptions, handler: RouteHandler): unknown;
+}
+
+/** 注册上下文（auditSink/getFilingNumbers 默认值在此归一）。 */
+interface AuthRouteContext {
+  getAuthService: () => Promise<AuthServiceLike>;
+  auditSink: AuditSink;
+  cookieDomain: string;
+  getFilingNumbers?: () => { icpNumber?: unknown; policeNumber?: unknown };
+}
+
+/** registerAuthRoutes 选项 seam。 */
+interface AuthRoutesOptions {
+  getAuthService?: () => Promise<AuthServiceLike>;
+  auditSink?: AuditSink;
+  cookieDomain?: string;
+  getFilingNumbers?: () => { icpNumber?: unknown; policeNumber?: unknown };
+}
+
+function validDomain(domain: unknown) {
   const text = String(domain || '').trim();
   return COOKIE_DOMAIN_PATTERN.test(text) ? text : '';
 }
@@ -35,8 +189,12 @@ function validDomain(domain) {
  * 不用 `secure:'auto'`/`request.protocol`（本项目 trustProxy:false，反代后恒为 http，
  * 会在 HTTPS 下丢 Secure）；只按可信代理的 X-Forwarded-Proto 判定。
  */
-function sessionCookieOptions(request, domain, maxAge) {
-  const options = {
+function sessionCookieOptions(
+  request: SessionCookieRequest,
+  domain: unknown,
+  maxAge: number,
+): SessionCookieOptions {
+  const options: SessionCookieOptions = {
     path: '/',
     httpOnly: true,
     sameSite: 'lax',
@@ -49,7 +207,13 @@ function sessionCookieOptions(request, domain, maxAge) {
 }
 
 /** 设置会话 Cookie；值由插件按 encodeURIComponent 编码一次（不预编码）。 */
-export function setSessionCookie(reply, request, service, token, domain) {
+export function setSessionCookie(
+  reply: SessionCookieReply,
+  request: SessionCookieRequest,
+  service: SessionCookieService,
+  token: string,
+  domain: unknown,
+) {
   reply.setCookie(
     service.SESSION_COOKIE,
     token,
@@ -58,11 +222,20 @@ export function setSessionCookie(reply, request, service, token, domain) {
 }
 
 /** 清除会话 Cookie（与设置相同 Path/Domain/Secure 语义）。 */
-export function clearSessionCookie(reply, request, service, domain) {
+export function clearSessionCookie(
+  reply: SessionCookieReply,
+  request: SessionCookieRequest,
+  service: SessionCookieService,
+  domain: unknown,
+) {
   reply.clearCookie(service.SESSION_COOKIE, sessionCookieOptions(request, domain, 0));
 }
 
-function emitAudit(sink, action, { username, request, ip }) {
+function emitAudit(
+  sink: AuditSink,
+  action: string,
+  { username, request, ip }: { username: unknown; request: AuthRouteRequest; ip: string },
+) {
   const event = {
     // 3.0 审计动作统一 auth.*（旧 HTTP 已是该命名），不出现两套 action。
     action: action.startsWith('auth.') ? action : `auth.${action}`,
@@ -77,7 +250,7 @@ function emitAudit(sink, action, { username, request, ip }) {
   }
 }
 
-function sessionToken(request, service) {
+function sessionToken(request: AuthRouteRequest, service: AuthServiceLike) {
   const value = request.cookies?.[service.SESSION_COOKIE];
   return typeof value === 'string' ? value : '';
 }
@@ -88,7 +261,11 @@ function usernameFieldError() {
   });
 }
 
-async function handleMe(request, reply, context) {
+async function handleMe(
+  request: AuthRouteRequest,
+  reply: AuthRouteReply,
+  context: AuthRouteContext,
+) {
   const service = await context.getAuthService();
   const token = sessionToken(request, service);
   const authenticated = Boolean(token && service.getSession(token));
@@ -106,7 +283,11 @@ async function handleMe(request, reply, context) {
   return reply.send({ data });
 }
 
-async function handleSetup(request, reply, context) {
+async function handleSetup(
+  request: AuthRouteRequest,
+  reply: AuthRouteReply,
+  context: AuthRouteContext,
+) {
   const service = await context.getAuthService();
   if (service.isInitialized()) throw createApiError(409, 'already_initialized');
   const body = request.body && typeof request.body === 'object' ? request.body : {};
@@ -132,7 +313,7 @@ async function handleSetup(request, reply, context) {
  * 登录限流占位前移到 onRequest（L6 返工）：在 body 解析/校验之前占用一次尝试名额，
  * 避免未限流就解析 8 MiB body。占位与 auth service 的 6 次/60s 语义共用同一计数。
  */
-const ATTEMPT_METHODS = {
+const ATTEMPT_METHODS: Record<'login' | 'twoFactor', AttemptMethodNames> = {
   login: {
     begin: 'beginLoginAttempt',
     finish: 'finishLoginAttempt',
@@ -145,7 +326,11 @@ const ATTEMPT_METHODS = {
   },
 };
 
-async function reserveLoginAttempt(request, context, kind = 'login') {
+async function reserveLoginAttempt(
+  request: AuthRouteRequest,
+  context: AuthRouteContext,
+  kind: 'login' | 'twoFactor' = 'login',
+) {
   const methods = ATTEMPT_METHODS[kind] || ATTEMPT_METHODS.login;
   const service = await context.getAuthService();
   if (typeof service[methods.begin] !== 'function') return;
@@ -156,7 +341,7 @@ async function reserveLoginAttempt(request, context, kind = 'login') {
 }
 
 /** body 解析/校验/CSRF 之后失败时释放占位，不把坏请求算成密码失败。 */
-function releaseLoginAttempt(request) {
+function releaseLoginAttempt(request: AuthRouteRequest) {
   const attempt = request.loginAttempt;
   if (!attempt || attempt.settled) return;
   attempt.settled = true;
@@ -167,7 +352,7 @@ function releaseLoginAttempt(request) {
   }
 }
 
-function settleLoginAttempt(request, success) {
+function settleLoginAttempt(request: AuthRouteRequest, success: unknown) {
   const attempt = request.loginAttempt;
   if (!attempt || attempt.settled) return;
   attempt.settled = true;
@@ -178,7 +363,11 @@ function settleLoginAttempt(request, success) {
   }
 }
 
-async function handleLogin(request, reply, context) {
+async function handleLogin(
+  request: AuthRouteRequest,
+  reply: AuthRouteReply,
+  context: AuthRouteContext,
+) {
   const service = await context.getAuthService();
   if (!service.isInitialized()) throw createApiError(409, 'not_initialized');
   const body = request.body && typeof request.body === 'object' ? request.body : {};
@@ -232,7 +421,11 @@ async function handleLogin(request, reply, context) {
 }
 
 /** 二阶段登录：挑战签名 + TOTP/恢复码；成功后才创建会话。 */
-async function handleTwoFactorLogin(request, reply, context) {
+async function handleTwoFactorLogin(
+  request: AuthRouteRequest,
+  reply: AuthRouteReply,
+  context: AuthRouteContext,
+) {
   const service = await context.getAuthService();
   if (!service.isInitialized()) throw createApiError(409, 'not_initialized');
   if (typeof service.twoFactorVerifyLogin !== 'function') {
@@ -279,7 +472,11 @@ async function handleTwoFactorLogin(request, reply, context) {
   return reply.code(200).send({ data: { user: { username: adminUsername } } });
 }
 
-async function handleLogout(request, reply, context) {
+async function handleLogout(
+  request: AuthRouteRequest,
+  reply: AuthRouteReply,
+  context: AuthRouteContext,
+) {
   const service = await context.getAuthService();
   const token = sessionToken(request, service);
   if (token) service.destroySession(token);
@@ -293,7 +490,7 @@ async function handleLogout(request, reply, context) {
   return reply.code(204).send();
 }
 
-function registerTwoFactorLoginRoute(app, context) {
+function registerTwoFactorLoginRoute(app: AuthRouteApp, context: AuthRouteContext) {
   app.post(
     '/api/v1/auth/login/2fa',
     {
@@ -321,8 +518,8 @@ function registerTwoFactorLoginRoute(app, context) {
   );
 }
 
-export function registerAuthRoutes(app, options = {}) {
-  const context = {
+export function registerAuthRoutes(app: AuthRouteApp, options: AuthRoutesOptions = {}) {
+  const context: AuthRouteContext = {
     getAuthService: options.getAuthService,
     auditSink: typeof options.auditSink === 'function' ? options.auditSink : () => {},
     cookieDomain: options.cookieDomain || '',

@@ -23,12 +23,40 @@ import {
   STATUS_PAGE_NOT_FOUND_HTML,
 } from '../../modules/monitor-services/public-status-page.js';
 
+/** 原始请求 seam：与外部面 helper 的 ExternalRequest 同形。 */
+interface FrameworkRawRequest {
+  url?: string;
+  headers?: Record<string, string | string[] | undefined>;
+  socket?: { remoteAddress?: string; [key: symbol]: unknown };
+  connection?: { remoteAddress?: string };
+}
+
+/** 框架级错误请求 seam。 */
+interface FrameworkRequest {
+  id?: unknown;
+  method?: unknown;
+  raw: FrameworkRawRequest;
+}
+
+/** 原始响应 seam：与外部面 helper 的 RawResponseLike 同形。 */
+interface FrameworkRawResponse {
+  headersSent?: boolean;
+  writeHead(status: number, headers: Record<string, unknown>): unknown;
+  end(payload?: unknown): unknown;
+  destroy(): unknown;
+}
+
+/** 框架级错误 reply seam。 */
+interface FrameworkReply {
+  raw: FrameworkRawResponse;
+}
+
 /** 由原始 URL 识别外部冻结面；非法百分号编码不影响字面前缀判断。 */
-export function externalFrameworkKind(rawUrl) {
+export function externalFrameworkKind(rawUrl: unknown) {
   return externalKindOfPathname(rawPathname(rawUrl));
 }
 
-function sendStatusPage404(request, raw) {
+function sendStatusPage404(request: FrameworkRequest, raw: FrameworkRawResponse) {
   const body = Buffer.from(STATUS_PAGE_NOT_FOUND_HTML, 'utf8');
   raw.writeHead(404, {
     ...externalBaseHeaders(request),
@@ -38,7 +66,7 @@ function sendStatusPage404(request, raw) {
   raw.end(body);
 }
 
-function isOpenAiAiRest(rest) {
+function isOpenAiAiRest(rest: string) {
   return (
     rest === '/v1/chat/completions' ||
     rest === '/v1/responses' ||
@@ -54,7 +82,12 @@ function isOpenAiAiRest(rest) {
   );
 }
 
-function writeAiJson(raw, status, headers, body) {
+function writeAiJson(
+  raw: FrameworkRawResponse,
+  status: number,
+  headers: Record<string, unknown>,
+  body: unknown,
+) {
   const payload = Buffer.from(JSON.stringify(body), 'utf8');
   raw.writeHead(status, {
     ...headers,
@@ -65,19 +98,29 @@ function writeAiJson(raw, status, headers, body) {
   raw.end(payload);
 }
 
-function aiRestOf(pathname) {
+function aiRestOf(pathname: string) {
   const match = pathname.match(/^\/ai\/([A-Za-z0-9._-]+)(\/.*)?$/);
   return match?.[2] ? match[2].replace(/\/+$/, '') : '';
 }
 
-function aiNotFoundBody(openAi) {
+/** AI 协议 404 错误体：OpenAI REST 与 Anthropic 两种形状。 */
+interface OpenAiNotFoundBody {
+  error: { message: string; type: string; param: null; code: null };
+}
+
+interface AnthropicNotFoundBody {
+  type: string;
+  error: { type: string; message: string };
+}
+
+function aiNotFoundBody(openAi: boolean): OpenAiNotFoundBody | AnthropicNotFoundBody {
   return openAi
     ? { error: { message: 'Not Found', type: 'invalid_request_error', param: null, code: null } }
     : { type: 'error', error: { type: 'not_found_error', message: 'Not Found' } };
 }
 
 /** `/ai` 框架级出口：CORS/request-id 必带；OPTIONS 204；其余协议 404。 */
-function sendAiFrameworkError(request, raw) {
+function sendAiFrameworkError(request: FrameworkRequest, raw: FrameworkRawResponse) {
   // 不采信入站 x-request-id：框架级错误同样生成新的 UUID。
   const requestId = randomUUID();
   const headers = {
@@ -103,7 +146,11 @@ function sendAiFrameworkError(request, raw) {
 }
 
 /** 外部面框架错误按旧协议原生响应输出（不套 3.0 JSON）；逐方法保持旧语义。 */
-export function sendExternalFrameworkError(kind, request, reply) {
+export function sendExternalFrameworkError(
+  kind: string,
+  request: FrameworkRequest,
+  reply: FrameworkReply,
+) {
   const raw = reply.raw;
   const method = String(request.method || '').toUpperCase();
   if (kind === 'ai') return sendAiFrameworkError(request, raw);

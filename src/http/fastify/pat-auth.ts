@@ -19,15 +19,75 @@ import { writePatDenied } from './pat-audit.js';
 const BEARER_PATTERN = /^Bearer[ \t]+(\S+)$/i;
 const MAX_AUTHORIZATION_LENGTH = 256;
 
+/** 原始请求 seam：只读取 headers/url/socket/connection（IP 解析与审计路径）。 */
+interface RawRequestLike {
+  url?: string;
+  headers?: Record<string, string | string[] | undefined>;
+  socket?: { remoteAddress?: string; [key: symbol]: unknown };
+  connection?: { remoteAddress?: string };
+}
+
+/** PAT 认证后的身份（写入 request.auth）。 */
+interface PatAuthRecord {
+  id: unknown;
+  name?: unknown;
+  permission?: unknown;
+}
+
+/** PAT 服务 seam：只要求 authenticate 与 touchLastUsed。 */
+interface PatServiceLike {
+  authenticate(token: string): PatAuthRecord | null;
+  touchLastUsed(id: unknown): unknown;
+}
+
+/** 失败/成功限流桶 seam（pat-rate-limit 的实际返回结构）。 */
+interface PatLimiterLike {
+  isFailureBlocked(ip: string): { count: number; retryAfterSeconds: number } | null;
+  recordFailure(ip: string): unknown;
+  checkSuccess(
+    tokenId: unknown,
+    ip: string,
+  ): { limited: boolean; retryAfterSeconds: number } | null;
+}
+
+/** handlePatRequest 选项 seam（auth guard 透传 pat 选项）。 */
+interface HandlePatOptions {
+  service?: PatServiceLike | null;
+  limiter?: PatLimiterLike | null;
+  auditWriter?: { write(entry: Record<string, unknown>): unknown } | null;
+  getAdminUsername?: unknown;
+  now?: (() => number) | number;
+}
+
+/** Fastify 请求 seam（request.auth / patAuthenticated 由 guard 装饰）。 */
+interface PatRequest {
+  headers?: Record<string, unknown>;
+  raw: RawRequestLike;
+  method?: unknown;
+  routeOptions?: { url?: unknown } | null;
+  auth?: { kind?: string; tokenId?: unknown; tokenName?: unknown; permission?: unknown } | null;
+  patAuthenticated?: boolean;
+  id?: unknown;
+}
+
+/** Fastify reply seam。 */
+interface PatReply {
+  sent?: unknown;
+  header(name: string, value: string): PatReply;
+  code(status: number): PatReply;
+  type(value: string): PatReply;
+  send(payload?: unknown): unknown;
+}
+
 /** 严格解析：scheme 大小写不敏感；token 不做 trim/解码/归一；多值/超长一律无效。 */
-export function parseBearerToken(value) {
+export function parseBearerToken(value: unknown) {
   if (typeof value !== 'string' || value.length > MAX_AUTHORIZATION_LENGTH) return null;
   const match = BEARER_PATTERN.exec(value);
   if (!match) return null;
   return isPatToken(match[1]) ? match[1] : null;
 }
 
-function patServiceOf(options) {
+function patServiceOf(options: HandlePatOptions): PatServiceLike {
   const service = options?.service;
   if (!service || typeof service.authenticate !== 'function') {
     // 装配缺陷必须 fail closed，不能降级为 401/匿名或回落 Cookie。
@@ -36,7 +96,7 @@ function patServiceOf(options) {
   return service;
 }
 
-function authenticate(service, token) {
+function authenticate(service: PatServiceLike, token: string) {
   try {
     return service.authenticate(token);
   } catch {
@@ -45,7 +105,7 @@ function authenticate(service, token) {
   }
 }
 
-function touchQuietly(service, id) {
+function touchQuietly(service: PatServiceLike, id: unknown) {
   try {
     service.touchLastUsed(id);
   } catch {
@@ -53,7 +113,14 @@ function touchQuietly(service, id) {
   }
 }
 
-function denyPat(request, reply, options, service, auth, reason) {
+function denyPat(
+  request: PatRequest,
+  reply: PatReply,
+  options: HandlePatOptions,
+  service: PatServiceLike,
+  auth: PatAuthRecord,
+  reason: unknown,
+) {
   request.auth = {
     kind: 'pat',
     tokenId: auth.id,
@@ -66,7 +133,7 @@ function denyPat(request, reply, options, service, auth, reason) {
   return reply;
 }
 
-function allowPat(request, service, auth) {
+function allowPat(request: PatRequest, service: PatServiceLike, auth: PatAuthRecord) {
   request.auth = {
     kind: 'pat',
     tokenId: auth.id,
@@ -78,10 +145,12 @@ function allowPat(request, service, auth) {
   touchQuietly(service, auth.id);
 }
 
-/**
- * @returns {Promise<object|undefined>} 已发送响应时返回 reply（调用方必须 return）。
- */
-export async function handlePatRequest(request, reply, options = {}) {
+/** 已发送响应时返回 reply（调用方必须 return）。 */
+export async function handlePatRequest(
+  request: PatRequest,
+  reply: PatReply,
+  options: HandlePatOptions = {},
+) {
   const service = patServiceOf(options);
   const limiter = options.limiter;
   const ip = resolveClientIp(request.raw);
@@ -115,7 +184,7 @@ export async function handlePatRequest(request, reply, options = {}) {
     });
     return reply;
   }
-  const verdict = evaluatePatAccess({
+  const verdict: { allowed: boolean; reason?: string } = evaluatePatAccess({
     permission: auth.permission,
     method: request.method,
     routeUrl: request.routeOptions?.url,

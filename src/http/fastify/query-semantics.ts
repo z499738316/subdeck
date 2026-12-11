@@ -8,26 +8,71 @@
 import { createApiError } from './errors.js';
 import { QUERY_META } from './query-parser.js';
 
-function isEmptyBody(request) {
+/** query 元数据 seam：只读取重复键集合（不可枚举 symbol 上）。 */
+interface QueryMetaLike {
+  repeated?: Record<string, string[]>;
+}
+
+/** 声明属性 seam：只读取 schema 的 type。 */
+interface QueryPropertyLike {
+  type?: unknown;
+}
+
+/** query 对象 seam：字符串键 + QUERY_META symbol 元数据。 */
+interface QueryObject {
+  [QUERY_META]?: QueryMetaLike;
+  [key: string]: unknown;
+}
+
+/** querystring schema seam：只读取 properties/additionalProperties。 */
+interface QuerySchemaLike {
+  additionalProperties?: unknown;
+  properties?: Record<string, QueryPropertyLike>;
+}
+
+/** Fastify 请求 seam（preValidation 阶段）。 */
+interface QuerySemanticsRequest {
+  body?: unknown;
+  query?: QueryObject | null;
+  routeOptions?: {
+    schema?: { querystring?: QuerySchemaLike | null } | null;
+    config?: { allowUnknownQuery?: unknown } | null;
+  } | null;
+}
+
+/** Fastify 实例 seam：只使用 preValidation hook。 */
+interface QuerySemanticsApp {
+  addHook(
+    name: 'preValidation',
+    handler: (request: QuerySemanticsRequest) => Promise<unknown>,
+  ): unknown;
+}
+
+function isEmptyBody(request: QuerySemanticsRequest) {
   const body = request.body;
   if (body === undefined) return true;
   return body === '';
 }
 
-function booleanParamError(key) {
+function booleanParamError(key: string) {
   return createApiError(422, 'validation_failed', '布尔参数只接受 true 或 false', {
     fieldErrors: [{ path: `query.${key}`, message: '只接受 true 或 false' }],
   });
 }
 
-function unknownParamError(key) {
+function unknownParamError(key: string) {
   return createApiError(422, 'unknown_query_parameter', '包含未知的查询参数', {
     fieldErrors: [{ path: `query.${key}`, message: '未知的查询参数' }],
     details: { parameter: key },
   });
 }
 
-function applyDeclaredValue(query, meta, key, property) {
+function applyDeclaredValue(
+  query: QueryObject,
+  meta: QueryMetaLike,
+  key: string,
+  property: QueryPropertyLike,
+) {
   if (!Object.hasOwn(query, key)) return;
   const value = query[key];
   if (property?.type === 'array') {
@@ -58,7 +103,11 @@ function applyDeclaredValue(query, meta, key, property) {
   }
 }
 
-function assertKnownParams(query, properties, config) {
+function assertKnownParams(
+  query: QueryObject,
+  properties: Record<string, QueryPropertyLike>,
+  config: { allowUnknownQuery?: unknown } | null,
+) {
   if (config?.allowUnknownQuery === true) return;
   for (const key of Object.keys(query)) {
     if (!Object.hasOwn(properties, key)) throw unknownParamError(key);
@@ -66,7 +115,11 @@ function assertKnownParams(query, properties, config) {
 }
 
 /** 例外路由若 schema 写了 additionalProperties:false，仍需让未知参数通过校验。 */
-function dropUnknownWhenAllowed(query, schema, config) {
+function dropUnknownWhenAllowed(
+  query: QueryObject,
+  schema: QuerySchemaLike,
+  config: { allowUnknownQuery?: unknown } | null,
+) {
   if (config?.allowUnknownQuery !== true || schema.additionalProperties !== false) return;
   const properties = schema.properties || {};
   for (const key of Object.keys(query)) {
@@ -74,7 +127,7 @@ function dropUnknownWhenAllowed(query, schema, config) {
   }
 }
 
-export function applyQuerySemantics(request) {
+export function applyQuerySemantics(request: QuerySemanticsRequest) {
   const schema = request.routeOptions?.schema?.querystring;
   if (!schema || typeof schema !== 'object') return;
   const query = request.query;
@@ -90,7 +143,7 @@ export function applyQuerySemantics(request) {
   dropUnknownWhenAllowed(query, schema, config);
 }
 
-export function registerQuerySemantics(app) {
+export function registerQuerySemantics(app: QuerySemanticsApp) {
   app.addHook('preValidation', async (request) => {
     if (isEmptyBody(request)) request.body = {};
     applyQuerySemantics(request);

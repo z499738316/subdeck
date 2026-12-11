@@ -14,9 +14,36 @@ const DENIED_AUDIT_WINDOW_MS = 60_000;
 const DENIED_AUDIT_MAX_KEYS = 2_048;
 
 /** 进程内节流状态：key = tokenId|method|去 query path|reason，value = 最近写入时刻。 */
-const deniedAuditSeen = new Map();
+const deniedAuditSeen = new Map<string, number>();
 
 export const PAT_DENIED_AUDIT_WINDOW_MS = DENIED_AUDIT_WINDOW_MS;
+
+/** 审计请求 seam：只读取 PAT 身份、方法与原始 URL（各调用方结构子集均可传入）。 */
+interface PatAuditRequest {
+  auth?: { kind?: unknown; tokenId?: unknown; tokenName?: unknown } | null;
+  raw?: {
+    url?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+  } | null;
+  method?: unknown;
+  id?: unknown;
+}
+
+/** 审计写入器 seam：组合根注入，失败吞掉。 */
+interface PatAuditWriter {
+  write(entry: Record<string, unknown>): unknown;
+}
+
+/** writePatDenied 选项 seam：与 pat-auth/cookie-only 调用方结构一致。 */
+interface PatDeniedOptions {
+  auditWriter?: PatAuditWriter | null;
+  getAdminUsername?: unknown;
+  request: PatAuditRequest;
+  reason: unknown;
+  now?: (() => number) | number;
+}
 
 /** 测试隔离用：清空进程内节流状态；产品代码不应调用。 */
 export function resetPatDeniedAuditThrottle() {
@@ -24,25 +51,29 @@ export function resetPatDeniedAuditThrottle() {
 }
 
 /** 业务写审计统一归属：仅 PAT 请求追加来源字段，Cookie 路径输出不变。 */
-export function withPatMeta(request, detail = {}) {
+export function withPatMeta(request: PatAuditRequest, detail?: unknown): Record<string, unknown>;
+export function withPatMeta(
+  request: PatAuditRequest,
+  detail: Record<string, unknown> = {},
+): Record<string, unknown> {
   const auth = request?.auth;
   if (!auth || auth.kind !== 'pat') return detail;
   return { ...detail, via: 'pat', tokenId: auth.tokenId, tokenName: auth.tokenName };
 }
 
-function requestPathOf(request) {
+function requestPathOf(request: PatAuditRequest) {
   const url = typeof request?.raw?.url === 'string' ? request.raw.url : '';
   const query = url.indexOf('?');
   return sanitizeText(query === -1 ? url : url.slice(0, query), 128);
 }
 
-function clockValue(now) {
+function clockValue(now: (() => number) | number) {
   if (typeof now === 'function') return Number(now());
   const value = Number(now);
   return Number.isFinite(value) ? value : Date.now();
 }
 
-function shouldWriteDenied(request, reason, now) {
+function shouldWriteDenied(request: PatAuditRequest, reason: unknown, now: number) {
   const key = [
     request?.auth?.tokenId ?? '',
     sanitizeText(String(request?.method || '').toUpperCase(), 16),
@@ -61,7 +92,13 @@ function shouldWriteDenied(request, reason, now) {
   return true;
 }
 
-export function writePatDenied({ auditWriter, getAdminUsername, request, reason, now = Date.now }) {
+export function writePatDenied({
+  auditWriter,
+  getAdminUsername,
+  request,
+  reason,
+  now = Date.now,
+}: PatDeniedOptions) {
   if (!auditWriter || typeof auditWriter.write !== 'function') return;
   if (!shouldWriteDenied(request, reason, clockValue(now))) return;
   try {

@@ -32,7 +32,7 @@ test('project-profile：riskPaths 覆盖当前高风险路径且不含已删旧�
     'server.js',
     'src/entry/fastify-entry.js',
     'src/composition/fastify-app.js',
-    'src/http/fastify/health.js',
+    'src/http/fastify/health.ts',
     'src/platform/db.ts',
     'src/modules/b6a/tasks.ts',
   ];

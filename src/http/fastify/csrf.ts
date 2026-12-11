@@ -18,13 +18,58 @@ const AUTHORITY_PATTERN = /^(?:\[[0-9a-fA-F:.]+\]|[A-Za-z0-9.-]+)(?::\d{1,5})?$/
 // eslint-disable-next-line no-control-regex -- 有意拒绝 Host/Origin 中的控制字符
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f\s]/;
 
-function firstHeaderValue(value) {
+/** 原始请求 seam：只读取 socket/headers 与原始 URL。 */
+interface RawRequestLike {
+  url?: string;
+  socket?: { encrypted?: unknown };
+  headers?: Record<string, string | string[] | undefined>;
+}
+
+/** CSRF 请求 seam。 */
+interface CsrfRequest {
+  method?: unknown;
+  raw: RawRequestLike;
+  headers?: Record<string, unknown>;
+  patAuthenticated?: unknown;
+  routeOptions?: { config?: { csrf?: unknown } | null } | null;
+}
+
+/** Fastify reply seam。 */
+interface CsrfReply {
+  sent?: unknown;
+  header(name: string, value: string): CsrfReply;
+  code(status: number): CsrfReply;
+  type(value: string): CsrfReply;
+  send(payload?: unknown): unknown;
+}
+
+/** Fastify 实例 seam：只使用 csrf 插件注册、decorator 调用与 onRequest hook。 */
+interface CsrfApp {
+  register(plugin: unknown, options: Record<string, unknown>): Promise<unknown>;
+  csrfProtection(request: CsrfRequest, reply: CsrfReply, done: (error?: unknown) => void): unknown;
+  addHook(
+    name: 'onRequest',
+    handler: (request: CsrfRequest, reply: CsrfReply) => Promise<unknown>,
+  ): unknown;
+}
+
+interface RequestAuthority {
+  protocol: string;
+  host: string;
+}
+
+interface FetchSiteState {
+  present: boolean;
+  value: string;
+}
+
+function firstHeaderValue(value: unknown) {
   if (typeof value !== 'string') return '';
   return value.split(',')[0].trim();
 }
 
 /** 解析可信请求的 scheme 与 Host；任何不确定都返回 null。 */
-function requestAuthority(rawRequest) {
+function requestAuthority(rawRequest: RawRequestLike): RequestAuthority | null {
   if (!rawRequest) return null;
   const trusted = isTrustedProxyRequest(rawRequest);
   const socketProtocol = rawRequest.socket?.encrypted ? 'https' : 'http';
@@ -47,7 +92,7 @@ function requestAuthority(rawRequest) {
 }
 
 /** Origin 严格解析：单值、无 userinfo/path/query/hash；null/多值/畸形返回 null。 */
-export function parseOriginHeader(value) {
+export function parseOriginHeader(value: unknown): RequestAuthority | null {
   if (typeof value !== 'string' || !value) return null;
   if (value.includes(',')) return null;
   const text = value.trim();
@@ -64,7 +109,7 @@ export function parseOriginHeader(value) {
   }
 }
 
-function secFetchSiteOf(rawRequest) {
+function secFetchSiteOf(rawRequest: RawRequestLike): FetchSiteState {
   const raw = rawRequest?.headers?.['sec-fetch-site'];
   if (raw === undefined) return { present: false, value: '' };
   if (typeof raw !== 'string' || raw.includes(',')) return { present: true, value: '' };
@@ -72,7 +117,7 @@ function secFetchSiteOf(rawRequest) {
 }
 
 /** 返回 true 表示同源校验通过。 */
-export function isSameOriginRequest(rawRequest) {
+export function isSameOriginRequest(rawRequest: RawRequestLike) {
   const origin = parseOriginHeader(rawRequest?.headers?.origin);
   const sfs = secFetchSiteOf(rawRequest);
   if (sfs.present && !ALLOWED_FETCH_SITES.has(sfs.value)) return false;
@@ -87,7 +132,7 @@ export function isSameOriginRequest(rawRequest) {
   return origin.protocol === authority.protocol && origin.host === authority.host;
 }
 
-export async function registerCsrf(app) {
+export async function registerCsrf(app: CsrfApp) {
   await app.register(csrf, {
     cookieOpts: { path: '/', sameSite: 'lax', httpOnly: true, signed: false },
   });
@@ -107,7 +152,7 @@ export async function registerCsrf(app) {
     // 非浏览器请求（无 Origin）不要求 token；浏览器同源写请求必须携带 x-csrf-token。
     if (request.headers.origin === undefined) return;
     try {
-      await new Promise((resolve, reject) => {
+      await new Promise<void>((resolve, reject) => {
         app.csrfProtection(request, reply, (error) => (error ? reject(error) : resolve()));
       });
     } catch {

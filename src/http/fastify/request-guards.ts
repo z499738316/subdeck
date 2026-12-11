@@ -8,17 +8,56 @@
 import { sendApiError } from './errors.js';
 import { QUERY_META } from './query-parser.js';
 
-function headerValue(value) {
+/** 原始请求 seam：只读取 headers/url 与方法相关的准入信息。 */
+interface RawRequestLike {
+  url?: string;
+  headers?: Record<string, string | string[] | undefined>;
+}
+
+/** query 元数据 seam：request-guards 只读取 QUERY_META 上的 invalid 列表。 */
+interface QueryMetaLike {
+  invalid: unknown[];
+}
+
+/** Fastify 请求 seam（本文件只读取这些成员）。 */
+interface GuardRequest {
+  method?: unknown;
+  raw: RawRequestLike;
+  query?: { [QUERY_META]?: QueryMetaLike } | null;
+  routeOptions?: {
+    url?: unknown;
+    config?: { external?: unknown } | null;
+  } | null;
+}
+
+/** Fastify reply seam。 */
+interface GuardReply {
+  code(status: number): GuardReply;
+  header(name: string, value: string): GuardReply;
+  type(value: string): GuardReply;
+  send(payload?: unknown): unknown;
+  sent?: unknown;
+}
+
+/** Fastify 实例 seam：只使用 onRequest hook。 */
+interface GuardApp {
+  addHook(
+    name: 'onRequest',
+    handler: (request: GuardRequest, reply: GuardReply) => Promise<unknown>,
+  ): unknown;
+}
+
+function headerValue(value: unknown) {
   return typeof value === 'string' ? value : '';
 }
 
-function contentTypeBase(value) {
+function contentTypeBase(value: unknown) {
   const raw = headerValue(value);
   if (!raw) return '';
   return raw.split(';')[0].trim().toLowerCase();
 }
 
-export function hasRequestBody(rawRequest) {
+export function hasRequestBody(rawRequest: RawRequestLike) {
   const headers = rawRequest?.headers || {};
   if (headers['transfer-encoding'] !== undefined) return true;
   const rawLength = headers['content-length'];
@@ -30,18 +69,21 @@ export function hasRequestBody(rawRequest) {
 
 const HEALTH_PATHS = new Set(['/health']);
 
-function rawPathname(rawUrl) {
+function rawPathname(rawUrl: unknown) {
   const value = typeof rawUrl === 'string' ? rawUrl : '';
   const query = value.indexOf('?');
   return query === -1 ? value : value.slice(0, query);
 }
 
-function isReadMethod(method) {
+function isReadMethod(method: unknown) {
   const value = String(method || '').toUpperCase();
   return value === 'GET' || value === 'HEAD';
 }
 
-export function registerRequestGuards(app, { contentTypes = [] } = {}) {
+export function registerRequestGuards(
+  app: GuardApp,
+  { contentTypes = [] }: { contentTypes?: unknown[] } = {},
+) {
   const allowed = new Set(contentTypes.map((item) => String(item).toLowerCase()));
   app.addHook('onRequest', async (request, reply) => {
     // 外部冻结面（report/agent/i/status-page/公开订阅）自行实现旧准入顺序与协议原生错误；
