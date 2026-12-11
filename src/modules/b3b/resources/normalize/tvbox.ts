@@ -9,13 +9,18 @@ import {
   parseTvboxJson,
   resolveRelativeTvboxUrls,
 } from '../../../tvbox/core/index.js';
+import type { NormalizeContext, NormalizeState } from './fields.js';
 
-function applyMultiRepo(state, parsed, { errors, warnings }) {
+function applyMultiRepo(
+  state: NormalizeState,
+  parsed: Record<string, unknown>,
+  { errors, warnings }: NormalizeContext,
+) {
   /*
    * 多仓索引可以直接保存为 TVBox 源；TVBox 聚合勾选该资源后，
    * 会把 urls 展开成多仓索引输出。相对子地址按来源链接解析。
    */
-  const childWarnings = [];
+  const childWarnings: string[] = [];
   const urls = normalizeTvboxMultiRepoUrls(parsed.urls, {
     baseUrl: state.sourceUrl,
     label: `TVBox 多仓「${state.name}」`,
@@ -31,7 +36,11 @@ function applyMultiRepo(state, parsed, { errors, warnings }) {
   }
 }
 
-function applySingleRepo(state, parsed, { errors, warnings }) {
+function applySingleRepo(
+  state: NormalizeState,
+  parsed: Record<string, unknown>,
+  { errors, warnings }: NormalizeContext,
+) {
   if (parsed.sites !== undefined && !Array.isArray(parsed.sites)) {
     errors.push('sites 字段必须是数组');
   }
@@ -56,7 +65,11 @@ function applySingleRepo(state, parsed, { errors, warnings }) {
   }
 }
 
-function checkTvboxConfig(state, parsed, ctx) {
+function checkTvboxConfig(
+  state: NormalizeState,
+  parsed: Record<string, unknown>,
+  ctx: NormalizeContext,
+) {
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
     ctx.errors.push('TVBox 配置必须是一个 JSON 对象');
   } else if (parsed.urls !== undefined && !Array.isArray(parsed.urls)) {
@@ -69,7 +82,7 @@ function checkTvboxConfig(state, parsed, ctx) {
 }
 
 /** 调用方已确认 kind 为 tvbox_json 且内容非空。 */
-export function applyTvbox(state, ctx) {
+export function applyTvbox(state: NormalizeState, ctx: NormalizeContext) {
   let parsed = null;
   let needsNormalize = false;
   try {

@@ -3,6 +3,7 @@ import { changedFieldKeys, payloadFieldValue } from './versions-service.js';
 import { buildLineDisplay, redactDeepWithFlag } from './versions-service.js';
 import { createDiffLinesForPayload } from './versions-service.js';
 import { splitLines } from './versions-service.js';
+import type { VersionPayload } from './versions/payload.js';
 
 export interface VersionMetaRow {
   id?: unknown;
@@ -67,7 +68,10 @@ function aiModelsSummary(value: unknown) {
     .join('、')}`;
 }
 
-export function buildFieldDiff(fromPayload: unknown, toPayload: unknown): FieldDiff[] {
+export function buildFieldDiff(
+  fromPayload: VersionPayload | null | undefined,
+  toPayload: VersionPayload | null | undefined,
+): FieldDiff[] {
   const fields = [];
   for (const key of changedFieldKeys(fromPayload, toPayload)) {
     const oldRaw = payloadFieldValue(fromPayload, key);

@@ -11,6 +11,12 @@ import {
   normalizeAiModelEndpoints,
 } from '../../../../shared/ai/models.js';
 import { stableStringify, VERSION_PAYLOAD_VERSION } from './shared.js';
+import type {
+  AiBudgetValue,
+  AiJsonObject,
+  AiModelEndpoint,
+  AiRowPricing,
+} from '../../../../types/ai.js';
 
 const AI_FIELD_KEYS = [
   'protocol',
@@ -29,16 +35,74 @@ const AI_FIELD_KEYS = [
 ];
 const RULE_FIELD_KEYS = ['behavior', 'format'];
 
-function sha256(text) {
+/** 快照里的 AI 连接配置（白名单字段；其余字段保持 unknown 由调用方守卫）。 */
+export type PayloadAi = {
+  protocol?: unknown;
+  endpoints?: unknown;
+  modelType?: unknown;
+  capabilities?: unknown;
+  typeConfig?: AiJsonObject;
+  limits?: Record<string, unknown>;
+  baseUrl?: unknown;
+  model?: unknown;
+  models?: unknown;
+  auth?: unknown;
+  thinkingPolicy?: unknown;
+  allowPrivate?: unknown;
+  pricing?: Record<string, unknown> | null;
+  [key: string]: unknown;
+};
+
+/** 快照 payload：只含 {v,kind} + AI 白名单或规则字段 + content，绝不含密钥/来源链接。 */
+export type VersionPayload = {
+  v?: number;
+  kind?: string;
+  ai?: PayloadAi | null;
+  content?: unknown;
+  ruleType?: string;
+  behavior?: string;
+  format?: string;
+  [key: string]: unknown;
+};
+
+/** payload 构造所需的资源视图/源（只读取白名单字段）。 */
+export type VersionResource = {
+  kind?: unknown;
+  ruleType?: unknown;
+  behavior?: unknown;
+  format?: unknown;
+  content?: unknown;
+  ai?: PayloadAi | null;
+  [key: string]: unknown;
+};
+
+/** 快照里的模型行（只含行字段 + 可选行 pricing/budget）。 */
+type PayloadModelRow = {
+  model: string;
+  mappings: string[];
+  enabled: boolean;
+  type: string;
+  endpoints: AiModelEndpoint[];
+  pricing?: AiRowPricing;
+  budget?: AiBudgetValue;
+};
+
+/** AI 快照标记：是否允许局域网与是否需要鉴权。 */
+export type AiPayloadFlags = {
+  allowPrivate: boolean;
+  requiresAuth: boolean;
+};
+
+function sha256(text: unknown) {
   return crypto.createHash('sha256').update(String(text), 'utf8').digest('hex');
 }
 
-export function normalizePayloadKind(resource) {
+export function normalizePayloadKind(resource: VersionResource | null | undefined) {
   return resource?.kind === 'mihomo_rules' ? 'rules' : String(resource?.kind || '');
 }
 
 /** 版本 payload 里的 JSON 对象字段：只保留可序列化的普通对象，其余按空对象处理。 */
-export function clonePlainObject(value) {
+export function clonePlainObject(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   try {
     const cloned = JSON.parse(JSON.stringify(value));
@@ -53,9 +117,9 @@ export function clonePlainObject(value) {
  * type、行端点、行 pricing），不含 effective* 派生值/回退端点/密钥。
  * 旧快照/旧资源没有 models 时按 ai.model 单条生成（mappings=[model]）。
  */
-function modelsForPayload(ai = {}) {
+function modelsForPayload(ai: PayloadAi = {}): PayloadModelRow[] {
   return aiModelRows(ai).map((row) => {
-    const entry = {
+    const entry: PayloadModelRow = {
       model: row.model,
       mappings: [...row.mappings],
       enabled: row.enabled,
@@ -73,9 +137,9 @@ function modelsForPayload(ai = {}) {
   });
 }
 
-function normalizeAiForPayload(ai = {}) {
+function normalizeAiForPayload(ai: PayloadAi = {}): PayloadAi {
   const pricing = ai.pricing || {};
-  const payloadPricing = {
+  const payloadPricing: Record<string, unknown> = {
     mode:
       pricing.mode === 'per_request' || pricing.mode === 'per_unit' || pricing.mode === 'expression'
         ? pricing.mode
@@ -127,9 +191,9 @@ function normalizeAiForPayload(ai = {}) {
 }
 
 /** 规范化版本 payload；只包含 §3.2 允许的字段，绝不包含密钥/访问密钥/来源 URL。 */
-export function buildVersionPayload(resource) {
+export function buildVersionPayload(resource: VersionResource): VersionPayload {
   const kind = normalizePayloadKind(resource);
-  const payload = { v: VERSION_PAYLOAD_VERSION, kind };
+  const payload: VersionPayload = { v: VERSION_PAYLOAD_VERSION, kind };
   if (kind === 'ai_model') {
     payload.ai = normalizeAiForPayload(resource.ai || {});
     return payload;
@@ -143,11 +207,11 @@ export function buildVersionPayload(resource) {
   return payload;
 }
 
-export function versionPayloadHash(payload) {
+export function versionPayloadHash(payload: VersionPayload | null | undefined): string {
   return sha256(stableStringify(payload));
 }
 
-export function versionContentBytes(payload) {
+export function versionContentBytes(payload: VersionPayload | null | undefined): number {
   if (!payload) return 0;
   if (payload.kind === 'ai_model') {
     return Buffer.byteLength(stableStringify(payload.ai || {}), 'utf8');
@@ -155,7 +219,9 @@ export function versionContentBytes(payload) {
   return Buffer.byteLength(String(payload.content ?? ''), 'utf8');
 }
 
-export function aiFlagsForPayload(payload) {
+export function aiFlagsForPayload(
+  payload: VersionPayload | null | undefined,
+): AiPayloadFlags | null {
   if (!payload || payload.kind !== 'ai_model') return null;
   const ai = payload.ai || {};
   return {
@@ -171,14 +237,14 @@ export function aiFlagsForPayload(payload) {
  * - 其余价格字段仍合成一行“计费”，保持 1.27 的展示习惯；
  * - 旧快照缺少 mode/expression 时按 usage/空串比较，避免无意义的默认值 diff。
  */
-function pricingRemainder(pricing) {
+function pricingRemainder(pricing: Record<string, unknown> | null | undefined) {
   if (!pricing || typeof pricing !== 'object') return {};
   const rest = { ...pricing };
   for (const key of ['mode', 'expression']) delete rest[key];
   return rest;
 }
 
-export function payloadFieldValue(payload, key) {
+export function payloadFieldValue(payload: VersionPayload | null | undefined, key: string) {
   if (payload?.kind !== 'ai_model') return payload?.[key];
   const ai = payload.ai || {};
   if (key === 'pricing') return pricingRemainder(ai.pricing);
@@ -205,7 +271,7 @@ export function payloadFieldValue(payload, key) {
 }
 
 /** 快照原始 ai.models 是否非空：新版快照才有 models 字段，旧快照没有。 */
-function payloadHasModelRows(payload) {
+function payloadHasModelRows(payload: VersionPayload | null | undefined) {
   const models = payload?.ai?.models;
   return Array.isArray(models) && models.length > 0;
 }
@@ -214,9 +280,12 @@ function payloadHasModelRows(payload) {
  * 模型名已是上游名、映射是对外名，改名有真实业务含义（客户端可见名变化），
  * 不再抑制「只改模型名」的 diff；单行多映射变化同样展示。
  */
-export function changedFieldKeys(fromPayload, toPayload) {
+export function changedFieldKeys(
+  fromPayload: VersionPayload | null | undefined,
+  toPayload: VersionPayload | null | undefined,
+) {
   if (!fromPayload || !toPayload || fromPayload.kind !== toPayload.kind) return [];
-  const keys =
+  const keys: string[] =
     toPayload.kind === 'ai_model'
       ? [
           ...AI_FIELD_KEYS.filter((key) => key !== 'pricing'),
@@ -230,7 +299,7 @@ export function changedFieldKeys(fromPayload, toPayload) {
   // 行端点是真源：两侧快照都有模型列表时，顶层 endpoints 只是兼容镜像，
   // 端点变化已由「模型列表」摘要（含端点类型）表达，不再重复输出「端点」行。
   const skipEndpointMirror = payloadHasModelRows(fromPayload) && payloadHasModelRows(toPayload);
-  const changed = [];
+  const changed: string[] = [];
   for (const key of keys) {
     if (key === 'endpoints' && skipEndpointMirror) continue;
     const from = payloadFieldValue(fromPayload, key);

@@ -379,7 +379,7 @@ const MIGRATED_B3B_JS = [
   'src/modules/b3b/aggregates/tvbox-index/build.js',
   'src/modules/b3b/aggregates/tvbox-index/entries.js',
   'src/modules/b3b/aggregates/tvbox-index/resources.js',
-  // 批次 5e：resources 顶层 23 个旧 .js 路径（子目录 ai-config/normalize/versions 22 个 .js 属 5f）。
+  // 批次 5e：resources 顶层 23 个旧 .js 路径；批次 5f：子目录 22 个旧 .js 路径。
   'src/modules/b3b/resources/ai.js',
   'src/modules/b3b/resources/availability.js',
   'src/modules/b3b/resources/constants.js',
@@ -403,6 +403,29 @@ const MIGRATED_B3B_JS = [
   'src/modules/b3b/resources/view.js',
   'src/modules/b3b/resources/window.js',
   'src/modules/b3b/resources/write.js',
+  // 批次 5f：resources 子目录 ai-config 10 + normalize 6 + versions 6 旧 .js 路径（b3b 全 .ts）。
+  'src/modules/b3b/resources/ai-config/common.js',
+  'src/modules/b3b/resources/ai-config/endpoint-fields.js',
+  'src/modules/b3b/resources/ai-config/endpoints.js',
+  'src/modules/b3b/resources/ai-config/model-config.js',
+  'src/modules/b3b/resources/ai-config/model-endpoints.js',
+  'src/modules/b3b/resources/ai-config/model-fields.js',
+  'src/modules/b3b/resources/ai-config/models.js',
+  'src/modules/b3b/resources/ai-config/pricing-number.js',
+  'src/modules/b3b/resources/ai-config/pricing.js',
+  'src/modules/b3b/resources/ai-config/type-config-specs.js',
+  'src/modules/b3b/resources/normalize/ai-model.js',
+  'src/modules/b3b/resources/normalize/checks.js',
+  'src/modules/b3b/resources/normalize/documents.js',
+  'src/modules/b3b/resources/normalize/fields.js',
+  'src/modules/b3b/resources/normalize/index.js',
+  'src/modules/b3b/resources/normalize/tvbox.js',
+  'src/modules/b3b/resources/versions/diff.js',
+  'src/modules/b3b/resources/versions/payload.js',
+  'src/modules/b3b/resources/versions/redact.js',
+  'src/modules/b3b/resources/versions/restore.js',
+  'src/modules/b3b/resources/versions/shared.js',
+  'src/modules/b3b/resources/versions/summary.js',
 ];
 
 function assertModuleSubdirTsOnly(relDir, expectedTs) {
@@ -435,22 +458,16 @@ function assertB3bAggregatesTopLevelTsOnly(expectedTs) {
 function assertB3bAggregatesMigratedTsOnly() {
   assertB3bAggregatesTopLevelTsOnly(13);
   // 批次 5d：aggregates 递归 54 个 .ts（13 + access-keys 6 + config-build 6 + 5d 29）、0 个 .js；
-  // resources/** 仍为 .js，不在该断言内。
+  // resources 见 assertB3bResourcesMigratedDirs（5f 起递归 45/45）。
   assertModuleDirTsOnly('b3b/aggregates', 54);
 }
 
-// 批次 5e：resources 只断言顶层 23 个 .ts / 0 个 .js；子目录 22 个 .js 是 5f 范围，
-// 不得递归断言整目录 0 .js（否则会把合法 5f 文件误报）。
+// 批次 5f：resources 递归 45/45 .ts、0 .js（顶层 23 + ai-config 10 + normalize 6 + versions 6）。
 function assertB3bResourcesTopLevelTsOnly(expectedTs) {
-  const entries = fs.readdirSync(path.join(root, 'src/modules/b3b/resources'), {
-    withFileTypes: true,
-  });
-  const js = entries
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
-    .map((entry) => entry.name);
-  const ts = entries.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length;
-  assert.deepEqual(js, [], 'src/modules/b3b/resources 顶层不得有 .js（子目录 22 个 .js 属 5f）');
-  assert.equal(ts, expectedTs, `src/modules/b3b/resources 顶层必须恰为 ${expectedTs} 个 .ts`);
+  const files = walk(path.join(root, 'src/modules/b3b/resources')).map((file) => rel(file));
+  const js = files.filter((file) => file.endsWith('.js'));
+  assert.deepEqual(js, [], 'src/modules/b3b/resources 递归不得有 .js');
+  assertModuleSubdirTsOnly('src/modules/b3b/resources', expectedTs);
 }
 
 function assertB3bTopLevelTsOnly(expectedTs) {
@@ -459,7 +476,7 @@ function assertB3bTopLevelTsOnly(expectedTs) {
     .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
     .map((entry) => entry.name);
   const ts = entries.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length;
-  assert.deepEqual(js, [], 'src/modules/b3b 顶层不得有 .js（aggregates/resources 目录仍是 .js）');
+  assert.deepEqual(js, [], 'src/modules/b3b 顶层不得有 .js');
   assert.equal(ts, expectedTs, `src/modules/b3b 顶层必须恰为 ${expectedTs} 个 .ts`);
 }
 
@@ -509,10 +526,9 @@ function assertMigratedAiDir(dir, expectedTs) {
   assert.equal(ts, expectedTs, `src/shared/ai/${dir} 必须恰为 ${expectedTs} 个 .ts`);
 }
 
-// 批次 5e：resources 只断言顶层 23 个 .ts / 0 个 .js；子目录 22 个 .js 属 5f，
-// 不递归、不按子目录计数（新增子目录 .js 由 check:no-new-js 拦截，不在本测试误报）。
+// 批次 5f：resources 递归 45/45 .ts、0 .js（顶层 23 + 子目录 22）。
 function assertB3bResourcesMigratedDirs() {
-  assertB3bResourcesTopLevelTsOnly(23);
+  assertB3bResourcesTopLevelTsOnly(45);
 }
 
 function assertMigratedJsPathsAbsent() {
@@ -571,12 +587,12 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
   assertModuleDirTsOnly('holidays', 14);
   // 批次 5a：b4 20 全部迁 .ts，递归 0 个 .js。
   assertModuleDirTsOnly('b4', 20);
-  // 批次 5b/5c/5d：b3b 只断言已迁移文件/子目录；resources 仍为 JS（5e/5f）。
+  // 批次 5b/5c/5d/5e/5f：b3b 只断言已迁移文件/子目录；resources 递归 45/45 .ts。
   assertModuleSubdirTsOnly('src/modules/b3b/notifications', 10);
   assertModuleSubdirTsOnly('src/modules/b3b/subscriptions', 6);
   assertB3bTopLevelTsOnly(8);
   assertB3bAggregatesMigratedTsOnly();
-  // 批次 5e：resources 顶层 23/0；子目录 ai-config 10 + normalize 6 + versions 6 仍为 .js。
+  // 批次 5f：resources 递归 45/45 .ts、0 .js。
   assertB3bResourcesMigratedDirs();
   assertMigratedJsPathsAbsent();
 });

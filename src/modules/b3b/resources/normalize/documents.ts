@@ -8,8 +8,9 @@ import { parseLegadoRuleDocument } from '../../../legado/rules/index.js';
 import { stringifyLegadoRules } from '../../../legado/rules/merge.js';
 import { normalizeOpmlContent } from '../../../../shared/opml.js';
 import { analyzeProxyRules, normalizeRuleProviderYaml } from '../../../proxy/service.js';
+import type { NormalizeContext, NormalizeExistingLike, NormalizeState } from './fields.js';
 
-export function applyBookSource(state, { errors, warnings }) {
+export function applyBookSource(state: NormalizeState, { errors, warnings }: NormalizeContext) {
   state.behavior = 'classical';
   state.format = 'text';
   state.interval = 86400;
@@ -26,7 +27,11 @@ export function applyBookSource(state, { errors, warnings }) {
   }
 }
 
-export function applyOpml(state, existing, { errors, errorDetails, warnings }) {
+export function applyOpml(
+  state: NormalizeState,
+  existing: NormalizeExistingLike | null | undefined,
+  { errors, errorDetails, warnings }: NormalizeContext,
+) {
   state.behavior = 'classical';
   state.format = 'text';
   state.interval = 86400;
@@ -43,7 +48,7 @@ export function applyOpml(state, existing, { errors, errorDetails, warnings }) {
   }
 }
 
-export function applyLegadoRules(state, { errors, warnings }) {
+export function applyLegadoRules(state: NormalizeState, { errors, warnings }: NormalizeContext) {
   state.behavior = 'classical';
   state.format = 'text';
   state.interval = 86400;
@@ -60,7 +65,7 @@ export function applyLegadoRules(state, { errors, warnings }) {
   }
 }
 
-export function applyProxyRules(state, { errors, warnings }) {
+export function applyProxyRules(state: NormalizeState, { errors, warnings }: NormalizeContext) {
   // 第三方 rule-provider 常直接给 YAML payload。编辑器统一保存逐行内容，
   // 输出时再按 format 生成 text / YAML，避免公开内容被二次包裹成非法 YAML。
   const yamlResult = normalizeRuleProviderYaml(state.content);

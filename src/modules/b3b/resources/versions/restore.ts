@@ -19,12 +19,81 @@ import {
   normalizeAiModelEndpoints,
   normalizeAiModelEntry,
 } from '../../../../shared/ai/models.js';
+import type { PlatformDatabase } from '../../../../types/db.js';
+import type { AiModelEntry, AiRowPricing } from '../../../../types/ai.js';
+import type { AiView, ResourceView } from '../view.js';
+import type { BuildVersionRowInput, VersionMeta } from '../versions.js';
+import type { AiPayloadFlags, PayloadAi, VersionPayload, VersionResource } from './payload.js';
 
-function restoreWarnings(targetPayload, currentResource, aiFlagsForPayload) {
-  const warnings = [];
+/** 恢复依赖：db 与根门面窄接线注入的共享 helper（运行期契约不变）。 */
+export type RestoreDeps = {
+  db: PlatformDatabase;
+  findResourceRowById: (id: unknown) => RestoreResourceRow | null;
+  rowToResource: (row: unknown) => ResourceView | null;
+  requireResource: (id: unknown) => ResourceView | null;
+  parsePositiveInt: (value: unknown, fallback?: number | null) => number | null;
+  versionError: (status: number, code: string, message: string) => Error;
+  decryptVersionPayload: (row: unknown) => VersionPayload | null;
+  normalizePayloadKind: (resource: VersionResource | null | undefined) => string;
+  VERSIONED_KINDS: Set<string>;
+  buildVersionPayload: (resource: VersionResource) => VersionPayload;
+  versionPayloadHash: (payload: VersionPayload | null | undefined) => string;
+  aiFlagsForPayload: (payload: VersionPayload | null | undefined) => AiPayloadFlags | null;
+  clonePlainObject: (value: unknown) => Record<string, unknown>;
+  latestVersionRow: (id: unknown) => RestoreVersionRow | null;
+  computeVersionSummary: (
+    from: VersionPayload | null | undefined,
+    to: VersionPayload | null | undefined,
+  ) => unknown;
+  buildVersionRow: (row: BuildVersionRowInput) => Record<string, unknown>;
+  insertVersionRow: (row: Record<string, unknown>) => number;
+  rowToVersionMeta: (row: Record<string, unknown>) => VersionMeta;
+  logVersionError: (action: string, resourceId: unknown, err: unknown) => void;
+  cleanupResourceVersions: (id: unknown) => unknown;
+};
+
+/** resources 行（restore 只读取 revision；事务内重查）。 */
+type RestoreResourceRow = {
+  revision?: unknown;
+  [key: string]: unknown;
+};
+
+/** resource_versions 行（restore 只读取 version_no）。 */
+type RestoreVersionRow = {
+  version_no?: unknown;
+  [key: string]: unknown;
+};
+
+/** 恢复参数（revision 用于 CAS；actor/now 记审计与行时间）。 */
+type RestoreOptions = {
+  revision?: unknown;
+  actor?: string;
+  now?: string;
+};
+
+/** prepareRestore 产物（资源视图、目标版本行、已校验 payload、revision）。 */
+type RestoreState = {
+  resource: ResourceView;
+  targetRow: RestoreVersionRow;
+  storedTargetPayload: VersionPayload;
+  revisionValue: number;
+};
+
+/** 物化行端点结果（旧快照无 models 时为 null）。 */
+type MaterializedTarget = {
+  models: AiModelEntry[];
+  mirrorEndpoints: unknown[];
+};
+
+function restoreWarnings(
+  targetPayload: VersionPayload | null,
+  currentResource: ResourceView | null,
+  aiFlagsForPayload: (payload: VersionPayload | null | undefined) => AiPayloadFlags | null,
+) {
+  const warnings: string[] = [];
   if (!targetPayload || targetPayload.kind !== 'ai_model') return warnings;
   const flags = aiFlagsForPayload(targetPayload);
-  const currentAi = currentResource?.ai || {};
+  const currentAi: Partial<AiView> = currentResource?.ai || {};
   if (flags.requiresAuth && !currentAi.hasKey) {
     warnings.push('当前没有 API Key，恢复后需重新填写才能调用');
   }
@@ -40,7 +109,12 @@ function restoreWarnings(targetPayload, currentResource, aiFlagsForPayload) {
   return warnings;
 }
 
-function restoreNonAiResource(db, resource, payload, now) {
+function restoreNonAiResource(
+  db: PlatformDatabase,
+  resource: ResourceView,
+  payload: VersionPayload,
+  now: string,
+) {
   if (payload.kind === 'rules') {
     db.prepare(
       `UPDATE resources
@@ -67,7 +141,7 @@ function restoreNonAiResource(db, resource, payload, now) {
  * 恢复旧快照时归一 AI 鉴权方式：旧值 / 缺失 / 空 / 未知值 → auto，none 保持。
  * 只作用于本次恢复写入的资源行与新建快照，不修改被恢复的旧版本行。
  */
-function normalizeRestorePayload(payload) {
+function normalizeRestorePayload(payload: VersionPayload) {
   if (!payload || payload.kind !== 'ai_model' || !payload.ai) return payload;
   const auth = normalizeAiAuthMode(payload.ai.auth);
   if (payload.ai.auth === auth) return payload;
@@ -79,7 +153,7 @@ function normalizeRestorePayload(payload) {
  * 避免恢复旧版本后残留当前的多模型列。行端点按「行端点 → 快照资源级兼容子集
  * → 该行类型默认端点」物化，保证恢复后每行都有实际生效端点。
  */
-function restoredRowEndpoints(ai, entry, resourceType) {
+function restoredRowEndpoints(ai: PayloadAi, entry: AiModelEntry, resourceType: string) {
   if (entry.endpoints.length) return entry;
   const rowType = normalizeAiModelType(entry.type || resourceType);
   return {
@@ -95,7 +169,7 @@ function restoredRowEndpoints(ai, entry, resourceType) {
 }
 
 /** 旧快照行没有行价时，把快照资源级 configured=true 的 pricing 复制到该行。 */
-function withLegacyPricing(entry, legacyPricing) {
+function withLegacyPricing(entry: AiModelEntry, legacyPricing: AiRowPricing | null) {
   if (!legacyPricing || entry.pricing?.configured === true) return entry;
   return { ...entry, pricing: { ...legacyPricing } };
 }
@@ -107,7 +181,7 @@ function withLegacyPricing(entry, legacyPricing) {
  * - 旧快照无 models：用快照 model 单条 `{model, mappings:[model]}`，同样复制旧价；
  * - 行端点按「行端点 → 快照资源级兼容子集 → 该行类型默认端点」物化。
  */
-function restoreAiModels(ai) {
+function restoreAiModels(ai: PayloadAi) {
   const modelType = normalizeAiModelType(ai.modelType);
   const legacyPricing = ai.pricing?.configured === true ? ai.pricing : null;
   const list = Array.isArray(ai.models) && ai.models.length ? ai.models : null;
@@ -123,7 +197,7 @@ function restoreAiModels(ai) {
   return [restoredRowEndpoints(ai, entry, modelType)];
 }
 
-function restoredBillingUnits(pricing, modelType) {
+function restoredBillingUnits(pricing: Record<string, unknown>, modelType: string) {
   const defaultUnit = aiDefaultBillingUnit(modelType);
   const restoredUnit = normalizeAiBillingUnit(pricing.unit, defaultUnit);
   const billingUnit = aiBillingUnitCompatible(modelType, restoredUnit) ? restoredUnit : defaultUnit;
@@ -137,7 +211,13 @@ function restoredBillingUnits(pricing, modelType) {
   };
 }
 
-function restoreAiResource(db, resource, payload, now, clonePlainObject) {
+function restoreAiResource(
+  db: PlatformDatabase,
+  resource: ResourceView,
+  payload: VersionPayload,
+  now: string,
+  clonePlainObject: (value: unknown) => Record<string, unknown>,
+) {
   const ai = payload.ai || {};
   const pricing = ai.pricing || {};
   const modelType = normalizeAiModelType(ai.modelType);
@@ -192,7 +272,12 @@ function restoreAiResource(db, resource, payload, now, clonePlainObject) {
   );
 }
 
-function prepareRestore(resourceId, versionId, revision, deps) {
+function prepareRestore(
+  resourceId: unknown,
+  versionId: unknown,
+  revision: unknown,
+  deps: RestoreDeps,
+): RestoreState {
   const {
     db,
     requireResource,
@@ -211,7 +296,7 @@ function prepareRestore(resourceId, versionId, revision, deps) {
 
   const targetRow = db
     .prepare('SELECT * FROM resource_versions WHERE id = ? AND resource_id = ?')
-    .get(versionValue, resource.id);
+    .get(versionValue, resource.id) as RestoreVersionRow | undefined;
   if (!targetRow) {
     throw versionError(404, 'version_not_found', '该版本不存在或已被保留策略清理');
   }
@@ -235,7 +320,10 @@ function prepareRestore(resourceId, versionId, revision, deps) {
  * 状态一致，避免「当前版本」标记与内容哈希因端点物化而失配。
  * 旧快照（无 models）保持原样，不改变历史 payload 形状。
  */
-function materializeRestoredPayload(targetPayload, { models, mirrorEndpoints }) {
+function materializeRestoredPayload(
+  targetPayload: VersionPayload,
+  { models, mirrorEndpoints }: MaterializedTarget,
+) {
   const ai = targetPayload?.ai || {};
   if (!Array.isArray(ai.models) || !ai.models.length) return targetPayload;
   return {
@@ -252,7 +340,7 @@ function materializeRestoredPayload(targetPayload, { models, mirrorEndpoints }) 
 }
 
 /* 快照行端点的物化结果；旧快照（无 models）返回 null，保持原始 payload 语义。 */
-function materializedTarget(targetPayload) {
+function materializedTarget(targetPayload: VersionPayload | null | undefined) {
   const ai = targetPayload?.ai || {};
   if (targetPayload?.kind !== 'ai_model' || !Array.isArray(ai.models) || !ai.models.length) {
     return null;
@@ -262,7 +350,13 @@ function materializedTarget(targetPayload) {
   return { models, mirrorEndpoints: aiModelMirrorEndpoints({ models, modelType }) };
 }
 
-function executeRestore(restore, revisionValue, actor, now, deps) {
+function executeRestore(
+  restore: RestoreState,
+  revisionValue: number,
+  actor: string,
+  now: string,
+  deps: RestoreDeps,
+) {
   const { resource, targetRow, storedTargetPayload } = restore;
   const { db, findResourceRowById, rowToResource } = deps;
   const targetPayload = normalizeRestorePayload(storedTargetPayload);
@@ -271,8 +365,6 @@ function executeRestore(restore, revisionValue, actor, now, deps) {
   const comparedPayload = targetMaterialized
     ? materializeRestoredPayload(storedTargetPayload, targetMaterialized)
     : storedTargetPayload;
-  let newVersion, updatedAt, warnings, newRevision;
-
   db.exec('BEGIN IMMEDIATE');
   const currentRow = findResourceRowById(resource.id);
   if (!currentRow) {
@@ -287,8 +379,7 @@ function executeRestore(restore, revisionValue, actor, now, deps) {
   if (deps.versionPayloadHash(currentPayload) === deps.versionPayloadHash(comparedPayload)) {
     throw deps.versionError(409, 'no_change', '该版本与当前内容一致，无需恢复');
   }
-  warnings = restoreWarnings(targetPayload, currentResource, deps.aiFlagsForPayload);
-
+  const warnings = restoreWarnings(targetPayload, currentResource, deps.aiFlagsForPayload);
   let restoredPayload = targetPayload;
   if (targetPayload.kind === 'ai_model') {
     restoreAiResource(db, currentResource, targetPayload, now, deps.clonePlainObject);
@@ -314,15 +405,21 @@ function executeRestore(restore, revisionValue, actor, now, deps) {
     restoredFromVersionNo: Number(targetRow.version_no),
   });
   const id = deps.insertVersionRow(row);
-  ({ newVersion, updatedAt, newRevision } = finishRestore(db, resource.id, row, id, deps));
+  const { newVersion, updatedAt, newRevision } = finishRestore(db, resource.id, row, id, deps);
   db.exec('COMMIT');
   return { newVersion, updatedAt, warnings, newRevision };
 }
 
-function finishRestore(db, resourceId, row, id, deps) {
+function finishRestore(
+  db: PlatformDatabase,
+  resourceId: number,
+  row: Record<string, unknown>,
+  id: number,
+  deps: RestoreDeps,
+) {
   const updatedRow = db
     .prepare('SELECT revision, updated_at FROM resources WHERE id = ?')
-    .get(resourceId);
+    .get(resourceId) as RestoreResourceRow;
   return {
     newVersion: deps.rowToVersionMeta({ ...row, id, is_current: true }),
     updatedAt: updatedRow.updated_at,
@@ -330,11 +427,11 @@ function finishRestore(db, resourceId, row, id, deps) {
   };
 }
 
-export function createRestoreResourceVersion(deps) {
+export function createRestoreResourceVersion(deps: RestoreDeps) {
   return function restoreResourceVersion(
-    resourceId,
-    versionId,
-    { revision, actor = 'admin', now = new Date().toISOString() } = {},
+    resourceId: unknown,
+    versionId: unknown,
+    { revision, actor = 'admin', now = new Date().toISOString() }: RestoreOptions = {},
   ) {
     const restore = prepareRestore(resourceId, versionId, revision, deps);
     /*

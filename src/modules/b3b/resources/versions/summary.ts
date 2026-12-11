@@ -5,8 +5,56 @@
 import { lcsOps } from './diff.js';
 import { changedFieldKeys, versionContentBytes } from './payload.js';
 import { splitLines, stableStringify } from './shared.js';
+import type { VersionPayload } from './payload.js';
 
-function identityOf(value, identityKeys) {
+/** 集合差异计数（added/removed/modified）。 */
+type MultisetDiff = {
+  added: number;
+  removed: number;
+  modified: number;
+};
+
+/** 集合类分支的统计（不支持时为 supported=false）。 */
+type ItemStats = MultisetDiff & {
+  supported: boolean;
+};
+
+/** 行数统计（LCS 结果）。 */
+type LineStats = {
+  addedLines: number;
+  removedLines: number;
+  truncated: boolean;
+};
+
+/** 快照入参：旧快照可能缺失。 */
+type Payload = VersionPayload | null | undefined;
+
+/** 版本摘要：只含计数/字段名，不含值或内容片段。 */
+export type Summary = {
+  mode: string;
+  changedFields?: string[];
+  added?: number;
+  removed?: number;
+  modified?: number;
+  addedLines?: number;
+  removedLines?: number;
+  charsDelta: number;
+  bytesDelta: number;
+  truncated: boolean;
+};
+
+/** linesSummary 的入参（分段统计与返回键序所需）。 */
+type LinesSummaryOptions = {
+  kind: string;
+  fields: string[];
+  lineStats: LineStats;
+  items: ItemStats;
+  collectionKind: boolean;
+  charsDelta: number;
+  bytesDelta: number;
+};
+
+function identityOf(value: Record<string, unknown> | null | undefined, identityKeys: string[]) {
   if (value && typeof value === 'object' && !Array.isArray(value)) {
     for (const key of identityKeys) {
       const item = value[key];
@@ -18,9 +66,13 @@ function identityOf(value, identityKeys) {
   return `v:${stableStringify(value)}`;
 }
 
-function multisetDiff(fromItems, toItems, identityKeys = []) {
-  const group = (items) => {
-    const map = new Map();
+function multisetDiff(
+  fromItems: Record<string, unknown>[],
+  toItems: Record<string, unknown>[],
+  identityKeys: string[] = [],
+): MultisetDiff {
+  const group = (items: Record<string, unknown>[]) => {
+    const map = new Map<string, Record<string, unknown>[]>();
     for (const item of items) {
       const identity = identityOf(item, identityKeys);
       if (!map.has(identity)) map.set(identity, []);
@@ -48,7 +100,7 @@ function multisetDiff(fromItems, toItems, identityKeys = []) {
   return { added, removed, modified };
 }
 
-function parseJsonSafe(text) {
+function parseJsonSafe(text: unknown) {
   try {
     return { ok: true, value: JSON.parse(String(text ?? '')) };
   } catch {
@@ -57,7 +109,7 @@ function parseJsonSafe(text) {
 }
 
 /* tvbox 分支整体下沉：原分支在 Prettier 折行后超过 60 行上限，按原分支边界切分。 */
-function tvboxItemStats(fromPayload, toPayload) {
+function tvboxItemStats(fromPayload: VersionPayload, toPayload: VersionPayload): ItemStats {
   const from = parseJsonSafe(fromPayload.content || '');
   const to = parseJsonSafe(toPayload.content || '');
   if (
@@ -72,7 +124,7 @@ function tvboxItemStats(fromPayload, toPayload) {
   }
   let supported = false;
   const totals = { added: 0, removed: 0, modified: 0 };
-  const addStats = (stats) => {
+  const addStats = (stats: MultisetDiff) => {
     totals.added += stats.added;
     totals.removed += stats.removed;
     totals.modified += stats.modified;
@@ -87,7 +139,7 @@ function tvboxItemStats(fromPayload, toPayload) {
     if (!Array.isArray(from.value[field]) && !Array.isArray(to.value[field])) continue;
     supported = true;
     const identity = field === 'sites' ? 'key' : 'name';
-    const mapList = (list) =>
+    const mapList = (list: Record<string, unknown>[]) =>
       list
         .filter((item) => item && typeof item === 'object')
         .map((item) => ({
@@ -99,7 +151,7 @@ function tvboxItemStats(fromPayload, toPayload) {
   return { supported, ...totals };
 }
 
-function itemStatsBetween(fromPayload, toPayload) {
+function itemStatsBetween(fromPayload: Payload, toPayload: Payload): ItemStats {
   if (!fromPayload || !toPayload) {
     return { supported: false, added: 0, removed: 0, modified: 0 };
   }
@@ -126,7 +178,7 @@ function itemStatsBetween(fromPayload, toPayload) {
   return { supported: false, added: 0, removed: 0, modified: 0 };
 }
 
-function lineStatsBetween(fromPayload, toPayload) {
+function lineStatsBetween(fromPayload: Payload, toPayload: Payload): LineStats {
   const fromLines = splitLines(fromPayload?.content || '');
   const toLines = splitLines(toPayload?.content || '');
   const diff = lcsOps(fromLines, toLines);
@@ -134,7 +186,12 @@ function lineStatsBetween(fromPayload, toPayload) {
 }
 
 /* 集合类分支的返回构造（D3 分段：键序与 truncated 语义与 base 一致）。 */
-function collectionSummary(fields, items, charsDelta, bytesDelta) {
+function collectionSummary(
+  fields: string[],
+  items: ItemStats,
+  charsDelta: number,
+  bytesDelta: number,
+): Summary {
   return {
     mode: fields.length ? 'mixed' : 'items',
     ...(fields.length ? { changedFields: fields } : {}),
@@ -148,7 +205,7 @@ function collectionSummary(fields, items, charsDelta, bytesDelta) {
 }
 
 /* 其余分支的 mode 判定与返回构造（D3 分段）。 */
-function linesSummary(options) {
+function linesSummary(options: LinesSummaryOptions): Summary {
   const { kind, fields, lineStats, items, collectionKind, charsDelta, bytesDelta } = options;
   const mode =
     kind === 'rules' && fields.length
@@ -169,7 +226,7 @@ function linesSummary(options) {
 }
 
 /** 计算版本摘要；只保存计数/字段名，不保存任何字段值或内容片段。 */
-export function computeVersionSummary(fromPayload, toPayload) {
+export function computeVersionSummary(fromPayload: Payload, toPayload: Payload): Summary {
   if (!toPayload) {
     return {
       mode: 'initial',

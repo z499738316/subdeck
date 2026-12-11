@@ -6,7 +6,9 @@ import { HttpError } from '../../../infra/errors.js';
 import { normalizeResourceFields } from './normalize/index.js';
 import { allocateResourceSlugV3, validateSubmittedSlug } from './repository.js';
 import type { PlatformDatabase } from '../../../types/db.js';
-import type { ResourceWriteAi, ResourceWriteValue } from './write.js';
+import type { NormalizeAiModelConfigFn } from './normalize/ai-model.js';
+import type { NormalizeExistingLike, NormalizeInputLike } from './normalize/fields.js';
+import type { ResourceWriteValue } from './write.js';
 
 /** 422 fieldErrors 明细（normalize 核心返回的动态结构）。 */
 export interface NormalizeDetail {
@@ -22,8 +24,15 @@ export interface NormalizeDeps {
   normalizeInterval: (value: unknown, fallback?: number) => number;
   normalizeSourceInterval: (value: unknown, fallback?: number) => number;
   SOURCE_SYNC_DEFAULT_INTERVAL: number;
-  normalizeAiModelConfig?: unknown;
-  resolveResourceSlugInput?: unknown;
+  normalizeAiModelConfig?: NormalizeAiModelConfigFn;
+  resolveResourceSlugInput?: (
+    input: NormalizeInputLike | null | undefined,
+    existing: NormalizeExistingLike | null | undefined,
+    kind: string,
+    ruleType: string,
+    errors: string[],
+    knownKinds: string[],
+  ) => string;
   [key: string]: unknown;
 }
 
@@ -36,12 +45,6 @@ export interface NormalizeConstants {
   SOURCE_SYNC_DEFAULT_INTERVAL: number;
 }
 
-export interface NormalizeInputLike {
-  slug?: string;
-  ai?: ResourceWriteAi | null;
-  [key: string]: unknown;
-}
-
 export interface NormalizeResult {
   errors: string[];
   errorDetails?: Array<NormalizeDetail | null | undefined>;
@@ -51,7 +54,7 @@ export interface NormalizeResult {
 
 export interface NormalizeDepsOptions {
   db: PlatformDatabase;
-  normalizeAiModelConfig?: unknown;
+  normalizeAiModelConfig?: NormalizeAiModelConfigFn;
   constants: NormalizeConstants;
 }
 
@@ -84,7 +87,7 @@ export function buildNormalizeDeps({
 }: NormalizeDepsOptions): NormalizeDeps {
   const resolveSlug = (
     input: NormalizeInputLike | null | undefined,
-    existing: NormalizeInputLike | null | undefined,
+    existing: NormalizeExistingLike | null | undefined,
     kind: string,
     ruleType: string,
     errors: string[],
@@ -103,8 +106,8 @@ export function buildNormalizeDeps({
 }
 
 export function normalizeInput(
-  input: unknown,
-  existing: unknown,
+  input: NormalizeInputLike,
+  existing: NormalizeExistingLike | null | undefined,
   deps: NormalizeDeps,
 ): NormalizeResult {
   return normalizeResourceFields(input, existing, deps);

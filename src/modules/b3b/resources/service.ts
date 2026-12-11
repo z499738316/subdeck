@@ -99,7 +99,7 @@ export interface ResourcesServices {
 }
 
 /** 3.0 管理端只做表达式可求值校验，不读取 holidays 库；缺省走内置样例日历。 */
-function normalizeAiModelConfig(input: unknown, existing: unknown, options: unknown): unknown {
+function normalizeAiModelConfig(input: unknown, existing: unknown, options: unknown) {
   return normalizeAiModelConfigBase(input, existing, options, {
     loadHolidayCalendar: (): undefined => undefined,
   });

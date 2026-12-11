@@ -6,14 +6,27 @@
  * 本模块只保留 baseUrl 与单条端点路径的语法归一，供按行校验复用。
  */
 
+/** baseUrl 归一结果：成功时 value 为归一地址、parsed 为 URL 对象；失败时只有 error。 */
+export type AiBaseUrlResult = {
+  error?: string;
+  value?: string;
+  parsed?: URL;
+};
+
+/** 端点路径归一结果：成功时 value 为安全路径。 */
+export type AiEndpointPathResult = {
+  error?: string;
+  value?: string;
+};
+
 /** 归一化 AI 上游接口地址；缺少协议时补 https://，去掉末尾斜杠与 hash。 */
-export function normalizeAiBaseUrl(value) {
+export function normalizeAiBaseUrl(value: unknown): AiBaseUrlResult {
   let raw = String(value ?? '').trim();
   if (!raw) return { error: '接口地址不能为空' };
   if (raw.length > 2048) return { error: '接口地址不能超过 2048 个字符' };
   if (!/^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(raw)) raw = `https://${raw}`;
 
-  let parsed;
+  let parsed: URL;
   try {
     parsed = new URL(raw);
   } catch {
@@ -39,7 +52,7 @@ export function normalizeAiBaseUrl(value) {
  * 不接受相对路径、完整 URL、协议相对地址、查询串或 .. 段；
  * 不要求标准端点后缀，任意安全的 `/...` 均可。
  */
-export function normalizeAiEndpointPath(value) {
+export function normalizeAiEndpointPath(value: unknown): AiEndpointPathResult {
   const path = String(value ?? '').trim();
   if (!path) return { error: '端点路径不能为空' };
   if (path.length > 512) return { error: '端点路径不能超过 512 个字符' };

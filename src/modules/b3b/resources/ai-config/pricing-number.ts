@@ -2,8 +2,25 @@
  * AI 计费数字与开关的解析（S4-4 从 src/resources.js 搬移，函数体未改）。
  */
 
+/** 计费数字解析选项：标签、上限与小数位、空白回落值。 */
+export type AiBillingNumberOptions = {
+  label: string;
+  max: number;
+  maxDecimals: number;
+  fallback: number;
+};
+
+/** 计费数字解析结果：空白返回 fallback 的 value，非法返回可读 error。 */
+export type AiBillingNumberResult = {
+  value?: number;
+  error?: string;
+};
+
 /** 校验单个计费数字；空白返回 fallback，非法返回可读错误。 */
-export function normalizeAiBillingNumber(raw, { label, max, maxDecimals, fallback }) {
+export function normalizeAiBillingNumber(
+  raw: unknown,
+  { label, max, maxDecimals, fallback }: AiBillingNumberOptions,
+): AiBillingNumberResult {
   if (raw === undefined || raw === null) return { value: fallback };
   const text = String(raw).trim();
   if (!text) return { value: fallback };
@@ -28,7 +45,7 @@ export function normalizeAiBillingNumber(raw, { label, max, maxDecimals, fallbac
   return { value };
 }
 
-export function aiBillingFlag(raw, fallback) {
+export function aiBillingFlag(raw: unknown, fallback: boolean) {
   if (raw === undefined || raw === null) return fallback;
   if (typeof raw === 'string') {
     const text = raw.trim().toLowerCase();

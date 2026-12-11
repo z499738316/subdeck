@@ -28,6 +28,7 @@ import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
 import type { ResourceRow } from './repository.js';
 import type { KeyChangeCrypto } from './key-change.js';
 import type { ResourceView } from './view.js';
+import type { PayloadAi, VersionPayload } from './versions/payload.js';
 
 /** resource_versions 行（payload_encrypted 只进 DB，不下发）。 */
 export interface VersionRow extends SqlRow {
@@ -61,13 +62,14 @@ export interface VersionContext {
 export interface VersionSource {
   id?: number;
   kind?: unknown;
+  ai?: PayloadAi | null;
   [key: string]: unknown;
 }
 
 export interface RecordOptions {
   source?: string;
   actor?: string;
-  previousResource?: unknown;
+  previousResource?: VersionSource | null;
   restoredFromVersionNo?: number | null;
   now?: string;
 }
@@ -83,7 +85,7 @@ export interface BuildVersionRowInput {
   createdAt?: string;
   actor?: string;
   source?: string;
-  payload: Record<string, unknown>;
+  payload: VersionPayload;
   summary?: unknown;
   restoredFromVersionNo?: number | null;
 }
@@ -130,10 +132,7 @@ function parseJson(
   value: string | null | undefined,
   fallback: Record<string, unknown>,
 ): Record<string, unknown>;
-function parseJson(
-  value: string | null | undefined,
-  fallback: null,
-): Record<string, unknown> | null;
+function parseJson(value: string | null | undefined, fallback: null): VersionPayload | null;
 function parseJson(value: string | null | undefined, fallback: unknown): unknown;
 function parseJson(value: string | null | undefined, fallback: unknown): unknown {
   try {

@@ -194,7 +194,7 @@ function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFil
     ['profile', 14],
     ['holidays', 14],
     ['b4', 20],
-    ['b3b', 101],
+    ['b3b', 123],
   ]) {
     const allFiles = fs
       .readdirSync(path.join(root, 'src/modules', dir), { recursive: true })
@@ -245,7 +245,7 @@ function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFil
   return scanned;
 }
 
-test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 101 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d）', () => {
+test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f）', () => {
   const runtime = new Set(
     listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
   );
@@ -279,12 +279,14 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     ['src/modules/b3b/aggregates/normalize.ts', ['node:crypto']],
     // 批次 5d：node-stats/sequence.ts 的成员序列指纹（sha256）既有 node:crypto。
     ['src/modules/b3b/aggregates/node-stats/sequence.ts', ['node:crypto']],
+    // 批次 5f：版本 payload 的 sha256（既有导入，逐文件登记，不全局放行）。
+    ['src/modules/b3b/resources/versions/payload.ts', ['node:crypto']],
   ]);
   const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
   assert.equal(
     scanned.length,
-    187,
-    '批次 4a/4b/4c/5a/5b/5c/5d 的 187 个 modules .ts 必须全部纳入运行时依赖扫描',
+    209,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f 的 209 个 modules .ts 必须全部纳入运行时依赖扫描',
   );
 });
 

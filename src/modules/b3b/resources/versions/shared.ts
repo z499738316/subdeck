@@ -28,20 +28,23 @@ export const VERSION_SOURCE_LABELS = {
 export const VERSION_NOTE =
   '版本只记录内容与 AI 连接配置；名称、启停、访问密钥、来源链接与自动更新设置不记录，恢复也不会改变它们。';
 
-export function stableStringify(value) {
+export function stableStringify(value: unknown): string {
   if (Array.isArray(value)) {
     return `[${value.map((item) => stableStringify(item)).join(',')}]`;
   }
   if (value && typeof value === 'object') {
     return `{${Object.keys(value)
       .sort()
-      .map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`)
+      .map(
+        (key) =>
+          `${JSON.stringify(key)}:${stableStringify((value as Record<string, unknown>)[key])}`,
+      )
       .join(',')}}`;
   }
   return JSON.stringify(value ?? null);
 }
 
-export function splitLines(text) {
+export function splitLines(text: unknown): string[] {
   const normalized = String(text ?? '').replace(/\r\n?/g, '\n');
   if (!normalized) return [];
   const lines = normalized.split('\n');
@@ -49,13 +52,18 @@ export function splitLines(text) {
   return lines;
 }
 
-export function versionError(status, code, message) {
+export function versionError(status: number, code: string, message: string): Error {
   return new HttpError(status, message, { code });
 }
 
 export { parsePositiveInt } from '../../../../shared/number.js';
 
-export function logVersionError(action, resourceId, err, logger = versionLogger) {
+export function logVersionError(
+  action: string,
+  resourceId: unknown,
+  err: { name?: string } | null | undefined,
+  logger: unknown = versionLogger,
+) {
   const ctx = { resourceId: Number(resourceId) || 0, action, error: err?.name || 'Error' };
   // module 始终以源码默认 versions 为准：注入 logger 自带其它 module 时也会被覆盖。
   moduleLogger('versions', logger).warn(

@@ -16,8 +16,50 @@ import { checkSourceUrl } from './checks.js';
 import { applyBookSource, applyLegadoRules, applyOpml, applyProxyRules } from './documents.js';
 import { resolveBehaviorFormat, resolveCommonFields, resolveKindAndRuleType } from './fields.js';
 import { applyTvbox } from './tvbox.js';
+import type { ResourceWriteAi } from '../write.js';
+import type { NormalizeDeps } from '../normalize.js';
+import type {
+  NormalizeContext,
+  NormalizeErrorDetail,
+  NormalizeExistingLike,
+  NormalizeInputLike,
+  NormalizeState,
+} from './fields.js';
 
-function applyKindBranches(state, input, existing, ctx, deps) {
+/** 归一化后的资源写入值（按原键序组装）。 */
+export type NormalizeValue = {
+  slug: string;
+  name: string;
+  kind: string;
+  ruleType: string;
+  behavior: string;
+  format: string;
+  interval: number;
+  description: string;
+  content: string;
+  sourceUrl: string;
+  sourceAutoUpdate: boolean;
+  sourceInterval: number;
+  accessToken: string;
+  enabled: boolean;
+  ai?: ResourceWriteAi | null;
+};
+
+/** 归一化并校验的返回形状（错误定位 + 可写入值）。 */
+export type NormalizeResult = {
+  errors: string[];
+  errorDetails: NormalizeErrorDetail[];
+  warnings: string[];
+  value: NormalizeValue;
+};
+
+function applyKindBranches(
+  state: NormalizeState,
+  input: NormalizeInputLike,
+  existing: NormalizeExistingLike | null | undefined,
+  ctx: NormalizeContext,
+  deps: NormalizeDeps,
+) {
   const { kind, ruleType } = state;
   if (kind === 'ai_model') applyAiModel(state, input, existing, ctx, deps);
   if (kind !== 'ai_model' && state.sourceUrl) checkSourceUrl(state.sourceUrl, ctx.errors);
@@ -33,7 +75,7 @@ function applyKindBranches(state, input, existing, ctx, deps) {
   }
 }
 
-function buildValue(slug, state) {
+function buildValue(slug: string, state: NormalizeState) {
   return {
     slug,
     name: state.name,
@@ -54,10 +96,14 @@ function buildValue(slug, state) {
 }
 
 /** 归一化并校验用户提交的资源字段；返回 { errors, errorDetails, warnings, value }。 */
-export function normalizeResourceFields(input, existing, deps) {
-  const errors = [];
-  const errorDetails = [];
-  const warnings = [];
+export function normalizeResourceFields(
+  input: NormalizeInputLike,
+  existing: NormalizeExistingLike | null | undefined,
+  deps: NormalizeDeps,
+): NormalizeResult {
+  const errors: string[] = [];
+  const errorDetails: NormalizeErrorDetail[] = [];
+  const warnings: string[] = [];
   const ctx = { errors, errorDetails, warnings };
 
   const name = String(input.name ?? existing?.name ?? '').trim();
@@ -73,7 +119,7 @@ export function normalizeResourceFields(input, existing, deps) {
   const slug = deps.resolveResourceSlugInput(input, existing, kind, ruleType, errors, deps.KINDS);
   if (!deps.KINDS.includes(kind)) errors.push('未知的资源类型');
 
-  const state = {
+  const state: NormalizeState = {
     name,
     kind,
     ruleType,

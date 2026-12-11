@@ -431,11 +431,34 @@ const B3B_TS = [
   'src/modules/b3b/resources/view.ts',
   'src/modules/b3b/resources/window.ts',
   'src/modules/b3b/resources/write.ts',
+  // 批次 5f：resources 子目录 ai-config 10 + normalize 6 + versions 6（全部可达）。
+  'src/modules/b3b/resources/ai-config/common.ts',
+  'src/modules/b3b/resources/ai-config/endpoint-fields.ts',
+  'src/modules/b3b/resources/ai-config/endpoints.ts',
+  'src/modules/b3b/resources/ai-config/model-config.ts',
+  'src/modules/b3b/resources/ai-config/model-endpoints.ts',
+  'src/modules/b3b/resources/ai-config/model-fields.ts',
+  'src/modules/b3b/resources/ai-config/models.ts',
+  'src/modules/b3b/resources/ai-config/pricing-number.ts',
+  'src/modules/b3b/resources/ai-config/pricing.ts',
+  'src/modules/b3b/resources/ai-config/type-config-specs.ts',
+  'src/modules/b3b/resources/normalize/ai-model.ts',
+  'src/modules/b3b/resources/normalize/checks.ts',
+  'src/modules/b3b/resources/normalize/documents.ts',
+  'src/modules/b3b/resources/normalize/fields.ts',
+  'src/modules/b3b/resources/normalize/index.ts',
+  'src/modules/b3b/resources/normalize/tvbox.ts',
+  'src/modules/b3b/resources/versions/diff.ts',
+  'src/modules/b3b/resources/versions/payload.ts',
+  'src/modules/b3b/resources/versions/redact.ts',
+  'src/modules/b3b/resources/versions/restore.ts',
+  'src/modules/b3b/resources/versions/shared.ts',
+  'src/modules/b3b/resources/versions/summary.ts',
 ];
 
 // 批次 5e（06-decision-01 第 2 项）：resources 顶层 23/23 已迁 .ts，但
 // context.ts（AI 助手 prompt 上下文）与 kind-info.ts 只被 ai-assistant/prompt.js 引用，
-// 不在 b3b composition/routes 导入图内；可达 99/101，两个文件单独登记、不伪造 import 边。
+// 不在 b3b composition/routes 导入图内；批次 5f 后可达 121/123，两个文件单独登记、不伪造 import 边。
 const B3B_TS_UNREACHABLE = [
   'src/modules/b3b/resources/context.ts',
   'src/modules/b3b/resources/kind-info.ts',
@@ -443,7 +466,7 @@ const B3B_TS_UNREACHABLE = [
 
 function assertB3bTsReachable(checked) {
   for (const rel of B3B_TS_UNREACHABLE) {
-    assert.ok(fs.existsSync(path.join(ROOT, rel)), `${rel} 必须存在（迁移总数 101 的一部分）`);
+    assert.ok(fs.existsSync(path.join(ROOT, rel)), `${rel} 必须存在（迁移总数 123 的一部分）`);
     assert.equal(
       checked.includes(rel),
       false,
@@ -496,8 +519,8 @@ test('新代码 import 图无旧 db/crypto/paths/门面；旧 HTTP/旧 DB 路径
   ]) {
     assert.ok(checked.includes(rel), `B3b import 图必须到达 ${rel}`);
   }
-  // 批次 5b/5c/5d/5e：b3b 99 个可达 .ts 必须在导入图中可达（清单见模块级 B3B_TS）；
-  // 其余 2 个（resources/context、kind-info）单独登记为不可达，迁移总数 101 由 pilot 守。
+  // 批次 5b/5c/5d/5e/5f：b3b 121 个可达 .ts 必须在导入图中可达（清单见模块级 B3B_TS）；
+  // 其余 2 个（resources/context、kind-info）单独登记为不可达，迁移总数 123 由 pilot 守。
   assertB3bTsReachable(checked);
   // 装配根静态 import 图同样不得携带旧 db/crypto/paths/门面；
   // B7 起 auth 只接受注入，不再有懒加载旧门面的动态 import。

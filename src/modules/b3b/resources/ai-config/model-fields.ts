@@ -7,8 +7,20 @@ import {
   aiModelTypeInfo,
 } from '../../../../shared/ai/protocol/index.js';
 import { isPlainObject } from './common.js';
+import type { AiAddError } from './endpoint-fields.js';
 
-export function normalizeAiLimits(rawLimits, existingAi, addError) {
+/** existing 侧只需 limits/capabilities 两个读取回退字段。 */
+type AiFieldsExisting = {
+  limits?: unknown;
+  capabilities?: unknown;
+  [key: string]: unknown;
+};
+
+export function normalizeAiLimits(
+  rawLimits: unknown,
+  existingAi: AiFieldsExisting | null | undefined,
+  addError: AiAddError,
+) {
   const field = 'ai.limits';
   const source = rawLimits === undefined ? existingAi?.limits : rawLimits;
   if (source === undefined || source === null) return {};
@@ -16,7 +28,7 @@ export function normalizeAiLimits(rawLimits, existingAi, addError) {
     addError('通用限制必须是 JSON 对象', field);
     return {};
   }
-  const out = {};
+  const out: Record<string, number> = {};
   for (const [key, value] of Object.entries(source)) {
     if (!/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(key)) {
       addError(`通用限制的字段名「${key}」不合法`, field);
@@ -33,7 +45,12 @@ export function normalizeAiLimits(rawLimits, existingAi, addError) {
   return out;
 }
 
-export function normalizeAiCapabilities(rawCapabilities, existingAi, modelType, addError) {
+export function normalizeAiCapabilities(
+  rawCapabilities: unknown,
+  existingAi: AiFieldsExisting | null | undefined,
+  modelType: string,
+  addError: AiAddError,
+) {
   const field = 'ai.capabilities';
   const source = rawCapabilities === undefined ? existingAi?.capabilities : rawCapabilities;
   if (source === undefined || source === null) return [];
@@ -41,8 +58,8 @@ export function normalizeAiCapabilities(rawCapabilities, existingAi, modelType, 
     addError('模型能力必须是数组', field);
     return [];
   }
-  const list = [];
-  const seen = new Set();
+  const list: string[] = [];
+  const seen = new Set<string>();
   for (const item of source) {
     const value = typeof item === 'string' ? item.trim() : '';
     if (!AI_MODEL_CAPABILITIES.includes(value)) {

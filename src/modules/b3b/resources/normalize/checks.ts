@@ -4,17 +4,17 @@
  * 只做同步的格式校验，不做私网/DNS 判断；外呼时的 SSRF 防线在 src/tvbox.js 的拉取侧校验。
  */
 
-export function checkAccessToken(accessToken, errors) {
+export function checkAccessToken(accessToken: string, errors: string[]) {
   if (accessToken && accessToken.length < 6) {
     errors.push('访问密钥至少需要 6 个字符');
   }
 }
 
-export function checkSourceUrl(sourceUrl, errors) {
+export function checkSourceUrl(sourceUrl: string, errors: string[]) {
   if (sourceUrl.length > 2048) {
     errors.push('来源链接不能超过 2048 个字符');
   } else {
-    let parsedSource = null;
+    let parsedSource: URL = null;
     try {
       parsedSource = new URL(sourceUrl);
     } catch {

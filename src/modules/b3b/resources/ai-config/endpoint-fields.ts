@@ -4,14 +4,34 @@
  */
 import { aiEndpointInfo, aiModelTypeInfo } from '../../../../shared/ai/protocol/index.js';
 
+/** 错误回调统一携带的可选附加信息（区间/重复项），字段随错误类型而定。 */
+export type AiErrorExtra = {
+  index?: number;
+  length?: number;
+  duplicateOf?: unknown;
+  [key: string]: unknown;
+};
+
+/** 归一化错误回调：message + 字段定位 + 可选附加信息。 */
+export type AiAddError = (message: string, field?: string, extra?: AiErrorExtra) => void;
+
+/** 归一化错误明细（field 定位 + message + 附加信息）。 */
+export type AiErrorDetail = {
+  field?: string;
+  message?: string;
+  index?: number;
+  length?: number;
+  [key: string]: unknown;
+};
+
 /** 行端点错误字段：ai.models.<i>.endpoints[.<j>[.<field>]]。 */
-export function rowEndpointField(index, endpointIndex, field) {
+export function rowEndpointField(index: number, endpointIndex?: number, field?: string) {
   const base = `ai.models.${index}.endpoints`;
   if (endpointIndex === undefined) return base;
   return field ? `${base}.${endpointIndex}.${field}` : `${base}.${endpointIndex}`;
 }
 
-export function expectedEndpointLabels(effectiveType) {
+export function expectedEndpointLabels(effectiveType: string) {
   return (aiModelTypeInfo(effectiveType)?.allowedEndpointTypes || [])
     .map((type) => {
       const info = aiEndpointInfo(type);
@@ -20,7 +40,7 @@ export function expectedEndpointLabels(effectiveType) {
     .join('、');
 }
 
-export function unsupportedEndpointMessage(effectiveType, semantic, type) {
+export function unsupportedEndpointMessage(effectiveType: string, semantic: string, type: string) {
   const rowLabel = aiModelTypeInfo(effectiveType)?.short || effectiveType;
   const endpointLabel = aiEndpointInfo(semantic)?.label || type;
   const expected = expectedEndpointLabels(effectiveType);

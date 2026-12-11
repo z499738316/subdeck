@@ -26,8 +26,102 @@ import {
   AI_UNIT_SIZE_MAX_DECIMALS,
 } from './common.js';
 import { aiBillingFlag, normalizeAiBillingNumber } from './pricing-number.js';
+import type { AiHolidayCalendar, AiRowPricing } from '../../../../types/ai.js';
+import type { AiAddError, AiErrorDetail, AiErrorExtra } from './endpoint-fields.js';
 
-function resolvePricingSource(rawAi) {
+/** 计费输入源：嵌套 pricing 或平铺键都从同一份对象读取（字段保持 unknown）。 */
+export type AiPricingSource = {
+  pricing?: Record<string, unknown> | null;
+  [key: string]: unknown;
+};
+
+/** existing 侧只需 pricing 回退对象。 */
+type AiPricingExisting = {
+  pricing?: Record<string, unknown> | null;
+  [key: string]: unknown;
+};
+
+/** 归一化选项：测试连接只关校验，不改默认值。 */
+export type AiPricingOptions = {
+  validate?: boolean;
+  modelType?: string;
+  fieldPrefix?: string;
+};
+
+/** deps 注入：节假日日历加载器（缺省走内置样例日历）。 */
+export type AiPricingDeps = {
+  loadHolidayCalendar?: () => AiHolidayCalendar | undefined;
+  [key: string]: unknown;
+};
+
+/** 资源级计费回退值（旧值缺失/非法时的默认）。 */
+export type AiPricingFallback = {
+  mode: unknown;
+  expression: string;
+  input: number;
+  output: number;
+  cacheWrite: number;
+  cacheRead: number;
+  request: number;
+  multiplier: number;
+  unit: string;
+  unitSize: number;
+  unitPrice: number;
+  configured: boolean;
+  [key: string]: unknown;
+};
+
+/** 归一化结果：错误/警告与 12 键计费值。 */
+export type AiPricingResult = {
+  errors: string[];
+  errorDetails: AiErrorDetail[];
+  warnings: string[];
+  value: Record<string, unknown>;
+};
+
+/** 行级 pricing 归一结果：value 为 12 键原始存储值（未计费时不写）。 */
+export type AiRowPricingResult = {
+  value?: AiRowPricing | null;
+  errors: string[];
+  errorDetails: AiErrorDetail[];
+  warnings?: string[];
+};
+
+/** createPricingContext 的共享状态（各段读写同一组数组）。 */
+type AiPricingContext = {
+  errors: string[];
+  errorDetails: AiErrorDetail[];
+  warnings: string[];
+  pick: (keys: string[], defaultValue: unknown) => unknown;
+  addError: AiAddError;
+  fieldPrefix: string;
+  loadHolidayCalendar: () => AiHolidayCalendar | undefined;
+};
+
+/** 按单位计费的兼容参数（单位/单位数量）。 */
+type AiPricingUnitOptions = {
+  fallback: AiPricingFallback;
+  defaultUnit: string;
+  modelType: string;
+  mode: unknown;
+};
+
+type AiPricingUnitSizeOptions = {
+  fallback: AiPricingFallback;
+  modelType: string;
+  unit: string;
+  rawUnit: unknown;
+};
+
+/** 行级 pricing 选项（fieldPrefix 决定错误定位）。 */
+export type AiRowPricingOptions = {
+  existingPricing?: unknown;
+  modelType?: string;
+  fieldPrefix?: string;
+  validate?: boolean;
+};
+
+function resolvePricingSource(rawAi: AiPricingSource | null | undefined) {
   const raw = rawAi && typeof rawAi === 'object' ? rawAi : {};
   const nested = raw.pricing && typeof raw.pricing === 'object' ? raw.pricing : null;
   const flatKeys = [
@@ -59,14 +153,14 @@ function resolvePricingSource(rawAi) {
   return nested || (hasFlat ? raw : null);
 }
 
-function buildPricingFallback(existingAi, modelType) {
+function buildPricingFallback(existingAi: AiPricingExisting | null | undefined, modelType: string) {
   const existing = existingAi?.pricing || {};
   const defaultUnit = aiDefaultBillingUnit(modelType);
   const existingUnit = normalizeAiBillingUnit(existing.unit, defaultUnit);
   const compatibleExistingUnit = aiBillingUnitCompatible(modelType, existingUnit)
     ? existingUnit
     : defaultUnit;
-  const fallback = {
+  const fallback: AiPricingFallback = {
     mode: isValidBillingMode(existing.mode) ? existing.mode : 'usage',
     expression: typeof existing.expression === 'string' ? existing.expression : '',
     input: Number(existing.input) || 0,
@@ -88,7 +182,7 @@ function buildPricingFallback(existingAi, modelType) {
   return { fallback, defaultUnit };
 }
 
-function mapPricingField(field, fieldPrefix) {
+function mapPricingField(field: string, fieldPrefix: string) {
   if (!fieldPrefix) return field;
   if (typeof field !== 'string' || !field) return fieldPrefix;
   if (field === 'ai.pricing') return fieldPrefix;
@@ -96,26 +190,34 @@ function mapPricingField(field, fieldPrefix) {
   return field;
 }
 
-function createPricingContext(source, fieldPrefix = '', deps = {}) {
-  const errors = [];
-  const errorDetails = [];
-  const warnings = [];
-  const loadHolidayCalendar =
+function createPricingContext(
+  source: Record<string, unknown>,
+  fieldPrefix = '',
+  deps: AiPricingDeps = {},
+): AiPricingContext {
+  const errors: string[] = [];
+  const errorDetails: AiErrorDetail[] = [];
+  const warnings: string[] = [];
+  const loadHolidayCalendar: () => AiHolidayCalendar | undefined =
     typeof deps.loadHolidayCalendar === 'function' ? deps.loadHolidayCalendar : () => undefined;
-  const pick = (keys, defaultValue) => {
+  const pick = (keys: string[], defaultValue: unknown) => {
     for (const key of keys) {
       if (source[key] !== undefined) return source[key];
     }
     return defaultValue;
   };
-  const addError = (message, field, extra = {}) => {
+  const addError = (message: string, field: string, extra: AiErrorExtra = {}) => {
     errors.push(message);
     errorDetails.push({ field: mapPricingField(field, fieldPrefix), message, ...extra });
   };
   return { errors, errorDetails, warnings, pick, addError, fieldPrefix, loadHolidayCalendar };
 }
 
-function resolvePricingMode({ pick, addError }, fallback, modelType) {
+function resolvePricingMode(
+  { pick, addError }: AiPricingContext,
+  fallback: AiPricingFallback,
+  modelType: string,
+) {
   const rawMode = pick(['mode', 'billingMode'], undefined);
   let mode = fallback.mode;
   if (rawMode !== undefined) {
@@ -134,7 +236,11 @@ function resolvePricingMode({ pick, addError }, fallback, modelType) {
   return mode;
 }
 
-function validatePricingExpression(addError, expression, loadHolidayCalendar) {
+function validatePricingExpression(
+  addError: AiAddError,
+  expression: string,
+  loadHolidayCalendar: () => AiHolidayCalendar | undefined,
+) {
   try {
     // 保存校验会跑 2026–2028 固定样例向量；这些样例只用于确认表达式可求值，
     // 不是本次配置实际使用的年份，样例产生的节假日缺失提示不能进入保存响应。
@@ -155,7 +261,10 @@ function validatePricingExpression(addError, expression, loadHolidayCalendar) {
   }
 }
 
-function resolvePricingExpression({ pick, addError, loadHolidayCalendar }, fallback) {
+function resolvePricingExpression(
+  { pick, addError, loadHolidayCalendar }: AiPricingContext,
+  fallback: AiPricingFallback,
+) {
   const rawExpression = pick(['expression', 'billingExpression'], undefined);
   let expression = fallback.expression;
   if (rawExpression !== undefined) {
@@ -179,7 +288,10 @@ function resolvePricingExpression({ pick, addError, loadHolidayCalendar }, fallb
   return expression;
 }
 
-function resolvePricingUnit({ pick, addError }, { fallback, defaultUnit, modelType, mode }) {
+function resolvePricingUnit(
+  { pick, addError }: AiPricingContext,
+  { fallback, defaultUnit, modelType, mode }: AiPricingUnitOptions,
+) {
   // 单位与模型类型必须兼容；只有按单位模式才强制校验并展示字段级错误。
   const rawUnit = pick(['unit', 'billingUnit'], undefined);
   let unit = fallback.unit;
@@ -201,7 +313,10 @@ function resolvePricingUnit({ pick, addError }, { fallback, defaultUnit, modelTy
   return { unit, rawUnit };
 }
 
-function resolvePricingUnitSize({ pick, addError }, { fallback, modelType, unit, rawUnit }) {
+function resolvePricingUnitSize(
+  { pick, addError }: AiPricingContext,
+  { fallback, modelType, unit, rawUnit }: AiPricingUnitSizeOptions,
+) {
   const rawUnitSize = pick(['unitSize', 'billingUnitSize'], undefined);
   let unitSize = fallback.unitSize;
   // 切换单位且未提交单位数量时，填入新单位的推荐值（与 UI 行为一致）。
@@ -227,8 +342,12 @@ function resolvePricingUnitSize({ pick, addError }, { fallback, modelType, unit,
   return unitSize;
 }
 
-function applyPricingNumbers({ errors, pick, addError, fieldPrefix }, fallback, pricing) {
-  const fields = [
+function applyPricingNumbers(
+  { errors, pick, addError, fieldPrefix }: AiPricingContext,
+  fallback: AiPricingFallback,
+  pricing: Record<string, unknown>,
+) {
+  const fields: Array<[string, string[], string, number, number]> = [
     ['input', ['inputPrice', 'input'], '输入价格', AI_PRICE_MAX, AI_PRICE_MAX_DECIMALS],
     ['output', ['outputPrice', 'output'], '输出价格', AI_PRICE_MAX, AI_PRICE_MAX_DECIMALS],
     [
@@ -278,7 +397,11 @@ function applyPricingNumbers({ errors, pick, addError, fieldPrefix }, fallback, 
   }
 }
 
-function finishPricing({ errors, errorDetails, warnings, pick, addError }, fallback, pricing) {
+function finishPricing(
+  { errors, errorDetails, warnings, pick, addError }: AiPricingContext,
+  fallback: AiPricingFallback,
+  pricing: Record<string, unknown>,
+): AiPricingResult {
   pricing.configured = aiBillingFlag(
     pick(['enabled', 'configured'], undefined),
     fallback.configured,
@@ -302,11 +425,17 @@ function finishPricing({ errors, errorDetails, warnings, pick, addError }, fallb
  * - enabled / configured 是显式开关，不因填写价格自动开启。
  */
 export function normalizeAiPricing(
-  rawAi,
-  existingAi,
-  { validate = true, modelType = 'chat', fieldPrefix = '' } = {},
-  deps = {},
-) {
+  rawAi?: unknown,
+  existingAi?: unknown,
+  options?: unknown,
+  deps?: unknown,
+): AiPricingResult;
+export function normalizeAiPricing(
+  rawAi: AiPricingSource,
+  existingAi: AiPricingExisting | null,
+  { validate = true, modelType = 'chat', fieldPrefix = '' }: AiPricingOptions = {},
+  deps: AiPricingDeps = {},
+): AiPricingResult {
   const source = resolvePricingSource(rawAi);
   const { fallback, defaultUnit } = buildPricingFallback(existingAi, modelType);
 
@@ -332,14 +461,14 @@ export function normalizeAiPricing(
  * 错误 field 为 `${fieldPrefix}.<field>`；validate=false（测试连接）不校验、不报错。
  */
 export function normalizeAiRowPricingInput(
-  rawPricing,
+  rawPricing: unknown,
   {
     existingPricing = undefined,
     modelType = 'chat',
     fieldPrefix = 'ai.pricing',
     validate = true,
-  } = {},
-) {
+  }: AiRowPricingOptions = {},
+): AiRowPricingResult {
   if (!validate) {
     const kept = aiStoredRowPricing(rawPricing) || aiStoredRowPricing(existingPricing);
     return { value: kept || undefined, errors: [], errorDetails: [], warnings: [] };
@@ -360,12 +489,12 @@ export function normalizeAiRowPricingInput(
   if (!Object.keys(rawPricing).length) {
     return { value: undefined, errors: [], errorDetails: [], warnings: [] };
   }
-  const result = normalizeAiPricing({ pricing: rawPricing }, null, {
+  const result = normalizeAiPricing({ pricing: rawPricing as Record<string, unknown> }, null, {
     validate: true,
     modelType,
     fieldPrefix,
   });
-  const value = {};
+  const value: Record<string, unknown> = {};
   for (const key of AI_ROW_PRICING_KEYS) {
     if (result.value[key] !== undefined) value[key] = result.value[key];
   }

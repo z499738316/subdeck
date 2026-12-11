@@ -19,13 +19,144 @@ import { normalizeAiLimits } from './model-fields.js';
 import { normalizeAiModels, resolveAiModelsInput } from './models.js';
 import { normalizeAiPricing } from './pricing.js';
 import { TTS_PROVIDER_BASE_URLS } from './type-config-specs.js';
+import type {
+  AiHolidayCalendar,
+  AiJsonObject,
+  AiModelEndpoint,
+  AiModelEntry,
+  AiModelResource,
+} from '../../../../types/ai.js';
+import type { AiAddError, AiErrorDetail } from './endpoint-fields.js';
+import type { AiModelsInput, NormalizedModelRow } from './models.js';
+
+/** 保存请求的 AI 配置输入：字段来自 HTTP body，读取前保留 unknown。 */
+export type AiConfigInput = {
+  modelType?: unknown;
+  protocol?: unknown;
+  models?: unknown;
+  model?: unknown;
+  endpoints?: unknown;
+  baseUrl?: unknown;
+  auth?: unknown;
+  thinkingPolicy?: unknown;
+  clearKey?: unknown;
+  apiKey?: unknown;
+  limits?: unknown;
+  pricing?: Record<string, unknown> | null;
+  capabilities?: unknown;
+  typeConfig?: unknown;
+  [key: string]: unknown;
+};
+
+/** existing 侧读取的 AI 配置（只读回退，不信任字段形状）。 */
+export type AiConfigExisting = {
+  modelType?: unknown;
+  protocol?: unknown;
+  models?: AiModelEntry[];
+  model?: unknown;
+  endpoints?: unknown;
+  baseUrl?: unknown;
+  auth?: string;
+  thinkingPolicy?: unknown;
+  hasKey?: unknown;
+  limits?: unknown;
+  capabilities?: unknown;
+  typeConfig?: AiJsonObject;
+  pricing?: Record<string, unknown> | null;
+  [key: string]: unknown;
+};
+
+/** 调用开关：测试连接可跳过计费校验与密钥必填。 */
+export type AiConfigOptions = {
+  requireKey?: boolean;
+  validatePricing?: boolean;
+};
+
+/** deps 注入：节假日日历加载器（3.0 管理端不读节假日库，缺省走内置样例）。 */
+export type AiConfigDeps = {
+  loadHolidayCalendar?: () => AiHolidayCalendar | undefined;
+  [key: string]: unknown;
+};
+
+/** 归一化后的可写入值（写入路径负责加密本次提交的 apiKey）。 */
+export type AiConfigValue = {
+  protocol: string;
+  endpoints: AiModelEndpoint[];
+  baseUrl: string;
+  model: string;
+  models: NormalizedModelRow[];
+  modelType: string;
+  capabilities: unknown[];
+  typeConfig: Record<string, unknown>;
+  limits: Record<string, unknown>;
+  auth: string;
+  thinkingPolicy: string;
+  allowPrivate: boolean;
+  apiKey?: string;
+  clearKey: boolean;
+  pricing: Record<string, unknown>;
+  [key: string]: unknown;
+};
+
+/** 归一化结果：错误/警告与可写入值。 */
+export type AiConfigResult = {
+  errors: string[];
+  errorDetails: AiErrorDetail[];
+  warnings: string[];
+  value: AiConfigValue;
+};
+
+/** shape 阶段累积错误的共享目标（端点错误提前，其余延后合并）。 */
+type AiShapeContext = {
+  errors: string[];
+  errorDetails: AiErrorDetail[];
+  validatePricing: boolean;
+};
+
+/** shape 阶段产物：模型行归一结果与资源级回退。 */
+type AiShapeResult = {
+  modelType: string;
+  modelsInput: AiModelsInput;
+  modelsResult: { models: NormalizedModelRow[]; model: string; endpoints: AiModelEndpoint[] };
+  modelErrors: AiErrorDetail[];
+  protocolFallback: string;
+  fallbackAi: AiModelResource;
+  capabilities: unknown[];
+  typeConfig: Record<string, unknown>;
+  limits: Record<string, unknown>;
+};
+
+/** 上游连接归一结果（端点/协议/鉴权/thinking/allowPrivate）。 */
+type AiConnectionResult = {
+  baseResult: ReturnType<typeof normalizeAiBaseUrl>;
+  models: NormalizedModelRow[];
+  model: string;
+  endpoints: AiModelEndpoint[];
+  protocol: string;
+  auth: string;
+  thinkingPolicy: string;
+  allowPrivate: boolean;
+};
+
+/** 密钥读取状态：本次提交/清除与既有密钥标记。 */
+type AiKeyInputState = {
+  auth: string;
+  clearKey: boolean;
+  submittedKey: string;
+  existingHasKey: boolean;
+  requireKey: boolean;
+};
 
 /*
  * 模型类型先于端点归一：端点留空时的默认值、兼容矩阵与能力白名单都依赖
  * 它。未提交时保留旧类型；新建/旧客户端未提交时默认 chat，保证 1.32.2
  * 的保存行为不变。
  */
-function resolveAiModelType(raw, existingAi, addTypeError) {
+function resolveAiModelType(
+  raw: AiConfigInput,
+  existingAi: AiConfigExisting,
+  addTypeError: AiAddError,
+) {
   const rawModelType = raw.modelType ?? existingAi?.modelType;
   let modelType = 'chat';
   if (rawModelType !== undefined && rawModelType !== null && rawModelType !== '') {
@@ -39,7 +170,17 @@ function resolveAiModelType(raw, existingAi, addTypeError) {
   return modelType;
 }
 
-function resolveAiModelShape(raw, existingAi, ctx, addTypeError) {
+/*
+ * 错误顺序保持：端点错误先于 baseUrl，模型名/类型等错误留在原位
+ * （baseUrl 之后）。因此这里一次归一，把端点类错误提前、其余延后合并。
+ * 旧客户端只提交单模型时，把资源级已配置价格复制到迁移行（01 §3.4）。
+ */
+function resolveAiModelShape(
+  raw: AiConfigInput,
+  existingAi: AiConfigExisting,
+  ctx: AiShapeContext,
+  addTypeError: AiAddError,
+): AiShapeResult {
   const { validatePricing } = ctx;
   const modelType = resolveAiModelType(raw, existingAi, addTypeError);
   const modelsInput = resolveAiModelsInput(raw, existingAi);
@@ -56,14 +197,9 @@ function resolveAiModelShape(raw, existingAi, ctx, addTypeError) {
   const capabilities = Array.isArray(existingAi?.capabilities) ? existingAi.capabilities : [];
   const typeConfig = isPlainObjectValue(existingAi?.typeConfig) ? existingAi.typeConfig : {};
   const limits = normalizeAiLimits(raw.limits, existingAi, addTypeError);
-  /*
-   * 错误顺序保持：端点错误先于 baseUrl，模型名/类型等错误留在原位
-   * （baseUrl 之后）。因此这里一次归一，把端点类错误提前、其余延后合并。
-   * 旧客户端只提交单模型时，把资源级已配置价格复制到迁移行（01 §3.4）。
-   */
   const legacyPricing =
     modelsInput.legacyInput && existingAi?.pricing?.configured === true ? existingAi.pricing : null;
-  const modelErrors = [];
+  const modelErrors: AiErrorDetail[] = [];
   const modelsResult = normalizeAiModels(
     modelsInput,
     {
@@ -97,7 +233,13 @@ function resolveAiModelShape(raw, existingAi, ctx, addTypeError) {
   };
 }
 
-function resolveAiBaseUrl(raw, existingAi, modelType, typeConfig, errors) {
+function resolveAiBaseUrl(
+  raw: AiConfigInput,
+  existingAi: AiConfigExisting,
+  modelType: string,
+  typeConfig: Record<string, unknown>,
+  errors: string[],
+) {
   // TTS 的 baseUrl 可按 provider 取默认值；azure 没有默认，必须填写资源域名。
   let baseUrlInput = raw.baseUrl ?? existingAi?.baseUrl ?? '';
   if (modelType === 'tts') {
@@ -113,7 +255,11 @@ function resolveAiBaseUrl(raw, existingAi, modelType, typeConfig, errors) {
   return baseResult;
 }
 
-function resolveAiThinkingPolicy(raw, existingAi, errors) {
+function resolveAiThinkingPolicy(
+  raw: AiConfigInput,
+  existingAi: AiConfigExisting,
+  errors: string[],
+) {
   let thinkingPolicy = String(raw.thinkingPolicy ?? existingAi?.thinkingPolicy ?? 'auto').trim();
   if (!AI_THINKING_POLICIES.includes(thinkingPolicy)) {
     errors.push('未知的 thinking 策略');
@@ -126,14 +272,19 @@ function resolveAiThinkingPolicy(raw, existingAi, errors) {
  * 资源级预算与 key 策略自 1a 起停止配置（01 §3.7）：请求里的 `budget`/`keyStrategy`
  * 被忽略，DB 层保留旧值（旧数据/回滚读取）；模型预算随 models.<i>.budget 保存。
  */
-function readAiKeyInput(raw, existingAi, auth, requireKey) {
+function readAiKeyInput(
+  raw: AiConfigInput,
+  existingAi: AiConfigExisting,
+  auth: string,
+  requireKey: boolean,
+): AiKeyInputState {
   const existingHasKey = Boolean(existingAi?.hasKey);
   const clearKey = Boolean(raw.clearKey);
   const submittedKey = String(raw.apiKey ?? '').trim();
   return { auth, clearKey, submittedKey, existingHasKey, requireKey };
 }
 
-function resolveAiApiKey(keyInput, errors, warnings) {
+function resolveAiApiKey(keyInput: AiKeyInputState, errors: string[], warnings: string[]) {
   const { auth, clearKey, submittedKey, existingHasKey, requireKey } = keyInput;
   if (clearKey && submittedKey) {
     errors.push('不能同时保存并清除 API Key');
@@ -144,7 +295,7 @@ function resolveAiApiKey(keyInput, errors, warnings) {
     errors.push('API Key 不能包含空白字符');
   }
 
-  let apiKey;
+  let apiKey: string;
   if (auth === 'none') {
     if (submittedKey && !clearKey) {
       warnings.push('当前选择「上游不需要鉴权」，填写的 API Key 不会被使用');
@@ -159,7 +310,13 @@ function resolveAiApiKey(keyInput, errors, warnings) {
   return apiKey;
 }
 
-function resolveAiConnection(raw, existingAi, shape, errors, errorDetails) {
+function resolveAiConnection(
+  raw: AiConfigInput,
+  existingAi: AiConfigExisting,
+  shape: AiShapeResult,
+  errors: string[],
+  errorDetails: AiErrorDetail[],
+): AiConnectionResult {
   const baseResult = resolveAiBaseUrl(raw, existingAi, shape.modelType, shape.typeConfig, errors);
   // 模型名/上游/类型等错误保持在 baseUrl 之后；端点类错误已在 shape 阶段提前。
   for (const item of shape.modelErrors) {
@@ -196,17 +353,23 @@ function resolveAiConnection(raw, existingAi, shape, errors, errorDetails) {
  * apiKey 为 undefined 表示“保留已保存的密钥”；clearKey 为 true 表示显式清除。
  */
 export function normalizeAiModelConfig(
-  input = {},
-  existingAi = null,
-  { requireKey = true, validatePricing = true } = {},
-  deps = {},
-) {
-  const errors = [];
-  const warnings = [];
-  const raw = input && typeof input === 'object' ? input : {};
-  const errorDetails = [];
-  const typeErrors = [];
-  const addTypeError = (message, field) => {
+  input?: unknown,
+  existingAi?: unknown,
+  options?: unknown,
+  deps?: unknown,
+): AiConfigResult;
+export function normalizeAiModelConfig(
+  input: AiConfigInput = {},
+  existingAi: AiConfigExisting = null,
+  { requireKey = true, validatePricing = true }: AiConfigOptions = {},
+  deps: AiConfigDeps = {},
+): AiConfigResult {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const raw: AiConfigInput = input && typeof input === 'object' ? input : {};
+  const errorDetails: AiErrorDetail[] = [];
+  const typeErrors: string[] = [];
+  const addTypeError: AiAddError = (message, field) => {
     typeErrors.push(message);
     errorDetails.push({ field, message });
   };

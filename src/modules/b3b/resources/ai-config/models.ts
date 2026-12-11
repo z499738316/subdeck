@@ -27,15 +27,72 @@ import { normalizeAiBudget, budgetHasConfig } from '../../../../shared/ai/budget
 import { isPlainObject } from './common.js';
 import { normalizeRowEndpoints } from './model-endpoints.js';
 import { normalizeAiRowPricingInput } from './pricing.js';
+import type {
+  AiBudgetValue,
+  AiModelEndpoint,
+  AiModelEntry,
+  AiRowPricing,
+} from '../../../../types/ai.js';
+import type { AiAddError } from './endpoint-fields.js';
+import type { AiEndpointFallbackShape } from './model-endpoints.js';
 
 const MODELS_FIELD = 'ai.models';
 
-function trimText(value) {
+/** 原始模型条目：字段来自用户 JSON/旧快照，校验前保留 unknown。 */
+export type RawModelEntry = {
+  model?: unknown;
+  upstream?: unknown;
+  mappings?: unknown;
+  enabled: boolean;
+  type?: unknown;
+  endpoints?: unknown;
+  pricing?: unknown;
+  budget?: unknown;
+};
+
+/** 解析后的提交列表（models 已转原始条目，标志位决定校验分支）。 */
+export type AiModelsInput = {
+  models: RawModelEntry[];
+  submitted: boolean;
+  legacyInput: boolean;
+  invalidFormat: boolean;
+};
+
+/** 归一后的模型行（写库值：只含 model/mappings/enabled/type/endpoints[+pricing/budget]）。 */
+export type NormalizedModelRow = {
+  model: string;
+  mappings: string[];
+  enabled: boolean;
+  type: string;
+  endpoints: AiModelEndpoint[];
+  pricing?: AiRowPricing;
+  budget?: AiBudgetValue;
+};
+
+/** 逐行归一所需的资源级上下文与开关。 */
+export type AiModelShape = AiEndpointFallbackShape & {
+  modelType: string;
+  typeConfig: Record<string, unknown>;
+  existingModels?: AiModelEntry[];
+  submitted?: boolean;
+  validatePricing?: boolean;
+  copyLegacyPricing?: boolean;
+  legacyPricing?: unknown;
+};
+
+/** existing 侧只需读取 models/model 两个回退字段。 */
+type ModelsSourceExisting = {
+  models?: unknown[];
+  model?: unknown;
+  [key: string]: unknown;
+};
+
+function trimText(value: unknown) {
   return typeof value === 'string' ? value.trim() : String(value ?? '').trim();
 }
 
 /** 保留原始字段供逐条校验；字符串/布尔归一放到 normalizeModelRow 内完成。 */
-function entryFromRaw(raw) {
+function entryFromRaw(raw: unknown): RawModelEntry {
   const source = isPlainObject(raw) ? raw : {};
   return {
     model: source.model,
@@ -57,7 +114,10 @@ function entryFromRaw(raw) {
  * - raw.model 显式提交（legacy 保存/连接测试）：转单条，legacy endpoints 写入该行；
  * - 两者都未提交（toggle/旧调用）：保留既有 ai.models；再否则用 existingAi.model。
  */
-export function resolveAiModelsInput(raw, existingAi) {
+export function resolveAiModelsInput(
+  raw: unknown,
+  existingAi: ModelsSourceExisting | null | undefined,
+): AiModelsInput {
   const source = isPlainObject(raw) ? raw : {};
   if (Array.isArray(source.models)) {
     return {
@@ -91,7 +151,7 @@ export function resolveAiModelsInput(raw, existingAi) {
 }
 
 /** 上游模型名：必填、trim、≤200、无控制字符。 */
-function rowModelText(input, field, addError) {
+function rowModelText(input: unknown, field: string, addError: AiAddError) {
   const model = trimText(input);
   if (!model) {
     addError('模型名称不能为空', field);
@@ -103,7 +163,7 @@ function rowModelText(input, field, addError) {
   return model;
 }
 
-function rowType(input, field, addError) {
+function rowType(input: unknown, field: string, addError: AiAddError) {
   const type = trimText(input).toLowerCase();
   if (!type) return '';
   if (!AI_MODEL_TYPES.includes(type)) {
@@ -117,8 +177,14 @@ function rowType(input, field, addError) {
  * 对外名：必填至少 1 个；每项 trim、非空、≤200、无控制字符；数组内去重。
  * mappings 缺省/为空（旧客户端）时默认 [model]；显式提交空数组拒绝。
  */
-function rowMappings(input, model, index, submitted, addError) {
-  const field = (j) => `ai.models.${index}.mappings.${j}`;
+function rowMappings(
+  input: unknown,
+  model: string,
+  index: number,
+  submitted: boolean,
+  addError: AiAddError,
+) {
+  const field = (j: number) => `ai.models.${index}.mappings.${j}`;
   if (input === undefined || input === null) {
     return model ? [model] : [];
   }
@@ -130,8 +196,8 @@ function rowMappings(input, model, index, submitted, addError) {
     if (submitted) addError('每个模型至少保留 1 个对外名', `ai.models.${index}.mappings`);
     return [];
   }
-  const out = [];
-  const seen = new Set();
+  const out: string[] = [];
+  const seen = new Set<string>();
   for (const item of input) {
     const j = out.length;
     const name = trimText(item);
@@ -159,7 +225,12 @@ function rowMappings(input, model, index, submitted, addError) {
  * - undefined 保留既有行预算；null/空对象显式清空；非对象报错；
  * - 归一后无启用且无限额（预算无配置）视为未配置，不写入行。
  */
-function normalizeRowBudget(raw, index, shape, addError) {
+function normalizeRowBudget(
+  raw: unknown,
+  index: number,
+  shape: AiModelShape,
+  addError: AiAddError,
+) {
   const field = `ai.models.${index}.budget`;
   if (raw === undefined) return normalizeAiModelBudgetValue(shape.existingModels?.[index]?.budget);
   if (raw === null || raw === '') return undefined;
@@ -174,8 +245,13 @@ function normalizeRowBudget(raw, index, shape, addError) {
   return budgetHasConfig(result.value) ? result.value : undefined;
 }
 
-function normalizeModelRow(raw, index, shape, addError) {
-  const field = (name) => `ai.models.${index}.${name}`;
+function normalizeModelRow(
+  raw: RawModelEntry,
+  index: number,
+  shape: AiModelShape,
+  addError: AiAddError,
+) {
+  const field = (name: string) => `ai.models.${index}.${name}`;
   const model = rowModelText(raw.model, field('model'), addError);
   const type = rowType(raw.type, field('type'), addError);
   const effectiveType = type || shape.modelType;
@@ -187,7 +263,7 @@ function normalizeModelRow(raw, index, shape, addError) {
     const legacy = aiStoredRowPricing(shape.legacyPricing);
     if (legacy?.configured === true) pricing = legacy;
   }
-  const row = {
+  const row: NormalizedModelRow = {
     model,
     mappings,
     enabled: raw.enabled !== false,
@@ -206,7 +282,13 @@ function normalizeModelRow(raw, index, shape, addError) {
  * - configured=true 时按行有效类型校验并补齐默认值；configured=false 带值原样保存不生效；
  * - 只保留 12 键；错误 field 为 ai.models.<i>.pricing.<field>。
  */
-function normalizeRowPricing(raw, index, effectiveType, shape, addError) {
+function normalizeRowPricing(
+  raw: RawModelEntry,
+  index: number,
+  effectiveType: string,
+  shape: AiModelShape,
+  addError: AiAddError,
+) {
   const result = normalizeAiRowPricingInput(raw.pricing, {
     existingPricing: shape.existingModels?.[index]?.pricing,
     modelType: effectiveType,
@@ -227,8 +309,8 @@ function normalizeRowPricing(raw, index, effectiveType, shape, addError) {
  * 资源内映射唯一性（跨全部模型，trim 后、区分大小写）。
  * 同一上游模型多映射、不同模型不同映射均合法；错误定位到 mappings.<j>。
  */
-function addMappingDuplicateErrors(models, addError) {
-  const seen = new Map();
+function addMappingDuplicateErrors(models: NormalizedModelRow[], addError: AiAddError) {
+  const seen = new Map<string, { index: number; j: number }>();
   models.forEach((entry, index) => {
     entry.mappings.forEach((name, j) => {
       const previous = seen.get(name);
@@ -255,7 +337,11 @@ function addMappingDuplicateErrors(models, addError) {
  * models 为原始条目数组（端点已归一/校验，空数组合法：新集群可先建连接、后补模型），
  * model 为兼容镜像 ai.model（首启用行首映射，空列表为 ''），endpoints 为兼容镜像 ai.endpoints（首启用行有效端点）。
  */
-export function normalizeAiModels(source, shape, addError) {
+export function normalizeAiModels(
+  source: AiModelsInput,
+  shape: AiModelShape,
+  addError: AiAddError,
+) {
   if (source.invalidFormat) {
     addError('模型列表格式不正确', MODELS_FIELD);
     return { models: [], model: '', endpoints: [] };
@@ -280,7 +366,7 @@ export function normalizeAiModels(source, shape, addError) {
 }
 
 /** 行的有效类型（供调用方复用与测试）；无效/空类型回退资源级类型。 */
-export function effectiveRowType(entryType, resourceType) {
+export function effectiveRowType(entryType: unknown, resourceType: unknown) {
   const type = trimText(entryType).toLowerCase();
   return AI_MODEL_TYPES.includes(type) ? type : normalizeAiModelType(resourceType);
 }

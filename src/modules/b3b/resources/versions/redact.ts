@@ -4,6 +4,7 @@
  * 本文件只 import 共享 leaf，不读 DB/文件/网络，也不反向 import 根门面。
  */
 import { splitLines, stableStringify } from './shared.js';
+import type { VersionPayload } from './payload.js';
 
 const SENSITIVE_JSON_KEYS = new Set(
   [
@@ -48,21 +49,33 @@ const SENSITIVE_URL_PARAMS = new Set(
   ].map((key) => key.toLowerCase().replace(/[-_]/g, '')),
 );
 
-function normalizeKey(key) {
+/** 逐行展示结果：text 已脱敏，sensitive 标记本行是否命中敏感信息。 */
+export type DisplayLine = {
+  text: string;
+  sensitive: boolean;
+};
+
+/** 敏感键收集结果：只返回键名与是否变化，绝不返回原值。 */
+export type SensitiveKeyChange = {
+  key: string;
+  changed: boolean;
+};
+
+function normalizeKey(key: unknown) {
   return String(key ?? '')
     .toLowerCase()
     .replace(/[-_]/g, '');
 }
 
-function isSensitiveJsonKey(key) {
+function isSensitiveJsonKey(key: unknown) {
   return SENSITIVE_JSON_KEYS.has(normalizeKey(key));
 }
 
-function isSensitiveUrlParam(key) {
+function isSensitiveUrlParam(key: unknown) {
   return SENSITIVE_URL_PARAMS.has(normalizeKey(key));
 }
 
-function replaceTrailingComma(value) {
+function replaceTrailingComma(value: string) {
   return value.endsWith(',') ? '••••,' : '••••';
 }
 
@@ -72,7 +85,7 @@ function replaceTrailingComma(value) {
  * 文本可能是整段 JSON 中的一行（前缀有空格、引号），也可能一行包含多个 URL，
  * 因此 userinfo 必须在每个 URL 内部处理，不能锚定字符串开头。
  */
-export function redactUrlsInText(text) {
+export function redactUrlsInText(text: unknown) {
   let changed = false;
   const source = String(text ?? '');
   const out = source.replace(/https?:\/\/[^\s"'<>]+/gi, (url) => {
@@ -107,7 +120,7 @@ export function redactUrlsInText(text) {
   return { text: out, changed };
 }
 
-function replaceJsonPairs(line, shouldMask) {
+function replaceJsonPairs(line: unknown, shouldMask: (key: string) => boolean) {
   let changed = false;
   const out = String(line ?? '').replace(
     /("((?:[^"\\]|\\.)*)"\s*:\s*)("(?:[^"\\]|\\.)*"|[^,}\r\n]+)/g,
@@ -120,7 +133,7 @@ function replaceJsonPairs(line, shouldMask) {
   return { text: out, changed };
 }
 
-function braceBalance(line) {
+function braceBalance(line: unknown) {
   let balance = 0;
   let quote = '';
   let escaped = false;
@@ -147,7 +160,7 @@ function braceBalance(line) {
   return balance;
 }
 
-function headerStart(line) {
+function headerStart(line: unknown) {
   const match = String(line ?? '').match(/"((?:[^"\\]|\\.)*)"\s*:\s*(\{|\[)/);
   if (!match || (normalizeKey(match[1]) !== 'header' && normalizeKey(match[1]) !== 'headers')) {
     return null;
@@ -160,13 +173,13 @@ function headerStart(line) {
 }
 
 /** 逐行生成展示文本与 sensitive 标记；header 对象内的所有值都隐藏。 */
-export function buildLineDisplay(text) {
+export function buildLineDisplay(text: unknown): DisplayLine[] {
   const lines = splitLines(text);
-  const out = [];
+  const out: DisplayLine[] = [];
   let headerDepth = 0;
 
   for (const line of lines) {
-    let display, sensitive;
+    let display: string, sensitive: boolean;
 
     if (headerDepth > 0) {
       sensitive = true;
@@ -201,16 +214,28 @@ export function buildLineDisplay(text) {
   return out;
 }
 
-function deepMaskHeaderValue(value) {
+/** header 叶值对象：任意 JSON 形状；递归只用于把对象/数组整体掩码。 */
+interface JsonRecord {
+  [key: string]: JsonValue;
+}
+
+type JsonValue = JsonRecord | JsonValue[] | string | number | boolean | null | undefined;
+
+function deepMaskHeaderValue(value: JsonValue): unknown {
   if (value === null || value === undefined) return '••••';
   if (typeof value !== 'object') return '••••';
   if (Array.isArray(value)) return value.map(() => '••••');
-  const out = {};
+  const out: Record<string, unknown> = {};
   for (const key of Object.keys(value)) out[key] = deepMaskHeaderValue(value[key]);
   return out;
 }
 
-export function redactDeepWithFlag(value, inHeader = false) {
+export type RedactResult = {
+  value: unknown;
+  changed: boolean;
+};
+
+export function redactDeepWithFlag(value: unknown, inHeader = false): RedactResult {
   if (typeof value === 'string') {
     const urls = redactUrlsInText(value);
     return { value: urls.text, changed: urls.changed };
@@ -226,7 +251,7 @@ export function redactDeepWithFlag(value, inHeader = false) {
   }
   if (value && typeof value === 'object') {
     let changed = false;
-    const out = {};
+    const out: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value)) {
       if (inHeader) {
         out[key] = deepMaskHeaderValue(item);
@@ -253,11 +278,13 @@ export function redactDeepWithFlag(value, inHeader = false) {
 }
 
 class SensitiveKeySink {
+  declare map: Map<string, { key: string; values: string[] }>;
+
   constructor() {
     this.map = new Map();
   }
 
-  record(key, value) {
+  record(key: unknown, value: unknown) {
     const normalized = normalizeKey(key);
     if (!normalized) return;
     if (!this.map.has(normalized)) {
@@ -269,7 +296,7 @@ class SensitiveKeySink {
   }
 }
 
-function collectUrlParamKeys(text, sink) {
+function collectUrlParamKeys(text: unknown, sink: SensitiveKeySink) {
   for (const match of String(text ?? '').matchAll(/https?:\/\/[^\s"'<>]+/gi)) {
     const url = match[0];
     const hashIndex = url.indexOf('#');
@@ -291,7 +318,7 @@ function collectUrlParamKeys(text, sink) {
   }
 }
 
-function collectSensitiveFromValue(value, sink) {
+function collectSensitiveFromValue(value: unknown, sink: SensitiveKeySink) {
   if (typeof value === 'string') {
     collectUrlParamKeys(value, sink);
     return;
@@ -314,7 +341,7 @@ function collectSensitiveFromValue(value, sink) {
   }
 }
 
-function collectSensitiveFromText(text, sink) {
+function collectSensitiveFromText(text: unknown, sink: SensitiveKeySink) {
   for (const line of splitLines(text)) {
     const pair = String(line).match(/"((?:[^"\\]|\\.)*)"\s*:\s*(.+)$/);
     if (pair && isSensitiveJsonKey(pair[1])) {
@@ -324,13 +351,16 @@ function collectSensitiveFromText(text, sink) {
   }
 }
 
-export function collectSensitiveKeys(fromPayload, toPayload) {
+export function collectSensitiveKeys(
+  fromPayload: VersionPayload | null | undefined,
+  toPayload: VersionPayload | null | undefined,
+): SensitiveKeyChange[] {
   const fromSink = new SensitiveKeySink();
   const toSink = new SensitiveKeySink();
   for (const [payload, sink] of [
     [fromPayload, fromSink],
     [toPayload, toSink],
-  ]) {
+  ] as const) {
     if (!payload) continue;
     if (payload.kind === 'ai_model') {
       collectSensitiveFromValue(payload.ai || {}, sink);
@@ -344,8 +374,8 @@ export function collectSensitiveKeys(fromPayload, toPayload) {
     }
   }
 
-  const keys = [];
-  const seen = new Set();
+  const keys: SensitiveKeyChange[] = [];
+  const seen = new Set<string>();
   for (const [normalized, entry] of fromSink.map) {
     seen.add(normalized);
     const other = toSink.map.get(normalized);

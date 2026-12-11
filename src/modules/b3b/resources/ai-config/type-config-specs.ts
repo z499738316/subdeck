@@ -104,7 +104,7 @@ export const TTS_PROVIDER_FORMATS = {
 };
 
 /** provider 明确后补齐该 provider 的默认值；字段已有值时保留用户值。 */
-const TTS_PROVIDER_DEFAULTS = {
+const TTS_PROVIDER_DEFAULTS: Record<string, Record<string, unknown>> = {
   openai: { format: 'mp3' },
   azure: { format: 'mp3', apiVersion: '2024-02-15-preview' },
   'volcengine-v1': { format: 'mp3', sampleRate: 24000, cluster: 'volcano_tts' },
@@ -120,7 +120,7 @@ const TTS_PROVIDER_DEFAULTS = {
 };
 
 /** 各 provider 的默认接口地址；azure 无默认，必须由用户填写资源域名。 */
-export const TTS_PROVIDER_BASE_URLS = {
+export const TTS_PROVIDER_BASE_URLS: Record<string, string> = {
   openai: 'https://api.openai.com',
   azure: '',
   'volcengine-v1': 'https://openspeech.bytedance.com',
@@ -136,7 +136,7 @@ export const TTS_LEGACY_TYPE_CONFIG_KEYS = [
   'speaker',
 ];
 
-export function ttsTypeConfigDefaults(source) {
+export function ttsTypeConfigDefaults(source: Record<string, unknown>) {
   const provider = typeof source.provider === 'string' ? source.provider.trim().toLowerCase() : '';
   return Object.hasOwn(TTS_PROVIDER_DEFAULTS, provider)
     ? { ...TTS_PROVIDER_DEFAULTS[provider] }
