@@ -1,16 +1,18 @@
 /* B3c check-runs 契约（纯常量）：请求/查询/统一作业视图。 */
 import { PAGINATION } from './common-contracts.js';
-const str = (extra = {}) => ({ type: 'string', ...extra });
-const int = (extra = {}) => ({ type: 'integer', ...extra });
-const bool = (extra = {}) => ({ type: 'boolean', ...extra });
-const arr = (items, extra = {}) => ({ type: 'array', items, ...extra });
-const obj = (properties, required = []) => ({
+type Schema = Record<string, unknown>;
+
+const str = (extra: Schema = {}): Schema => ({ type: 'string', ...extra });
+const int = (extra: Schema = {}): Schema => ({ type: 'integer', ...extra });
+const bool = (extra: Schema = {}): Schema => ({ type: 'boolean', ...extra });
+const arr = (items: Schema, extra: Schema = {}): Schema => ({ type: 'array', items, ...extra });
+const obj = (properties: Schema, required: string[] = []): Schema => ({
   type: 'object',
   additionalProperties: false,
   ...(required.length ? { required } : {}),
   properties,
 });
-const nullable = (schema) => ({ ...schema, type: [schema.type, 'null'] });
+const nullable = (schema: Schema): Schema => ({ ...schema, type: [schema.type, 'null'] });
 
 export const CHECK_RUN_STATUS = ['queued', 'running', 'finished', 'failed', 'cancelled'];
 export const CHECK_RUN_TYPE = ['subscription', 'book-source', 'tvbox'];

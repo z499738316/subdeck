@@ -87,6 +87,20 @@ const FORBIDDEN_SET_COOKIE = [
   [/['"`]set-cookie['"`]\s*:/i, '对象字面量 Set-Cookie 头'],
 ];
 
+function assertContractsScanned(scanned) {
+  // 批次 7a：contracts 第一批 25 个 .ts 必须进入 Cookie 扫描集合（纯常量、不写 Set-Cookie）。
+  const contractsTs = fs
+    .readdirSync(path.join(ROOT, 'src/http/fastify/contracts'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(contractsTs.length, 25, 'contracts 第一批必须恰为 25 个 .ts');
+  for (const name of contractsTs) {
+    const rel = `src/http/fastify/contracts/${name}`;
+    assert.ok(scanned.has(rel), `${rel} 必须进入 Cookie 扫描集合`);
+    assert.doesNotMatch(fs.readFileSync(path.join(ROOT, rel), 'utf8'), /set-cookie/i);
+  }
+}
+
 test('生产代码只允许 reply.setCookie/clearCookie 写会话 Cookie（注释豁免）', () => {
   const hits = [];
   let setCookieUses = 0;
@@ -143,6 +157,7 @@ test('生产代码只允许 reply.setCookie/clearCookie 写会话 Cookie（注�
   // 批次 3c：ai 顶层 6 个 .ts 必须全部进入扫描集合（6 文件不写 Cookie）。
   assertAiTopLevelScanned(scanned);
   assertModules4aScanned(scanned);
+  assertContractsScanned(scanned);
 });
 
 /* ---------- 行为断言 ---------- */

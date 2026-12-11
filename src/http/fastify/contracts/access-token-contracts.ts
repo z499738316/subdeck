@@ -6,14 +6,16 @@
  * - 创建响应是完整令牌唯一出现的位置；request 只接受 name/permission/expiresInDays；
  * - 三个操作都只允许管理员 Cookie 会话（PAT 访问一律 403，运行期策略）。
  */
-const str = (extra = {}) => ({ type: 'string', ...extra });
-const int = (extra = {}) => ({ type: 'integer', ...extra });
-const obj = (properties, required = []) => ({
+const str = (extra: Schema = {}): Schema => ({ type: 'string', ...extra });
+const int = (extra: Schema = {}): Schema => ({ type: 'integer', ...extra });
+const obj = (properties: Schema, required: string[] = []): Schema => ({
   type: 'object',
   additionalProperties: false,
   ...(required.length ? { required } : {}),
   properties,
 });
+
+type Schema = Record<string, unknown>;
 
 export const PAT_TOKEN_VIEW = obj(
   {

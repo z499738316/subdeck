@@ -203,6 +203,11 @@ test('B5b-AC-08：B5b 组合根/路由/契约递归 import 图 0 命中旧模块
   for (const entry of GRAPH_ENTRIES) {
     assert.ok(graph.files.includes(entry), `入口未进入 import 图：${entry}`);
   }
+  // 批次 7a：b5b 契约依赖的已迁移 .ts 必须进入 import 图（防 .js→.ts 解析静默截断）。
+  assert.ok(
+    graph.files.includes('src/http/fastify/contracts/b5b-mcp-base-schemas.ts'),
+    'b5b-mcp-base-schemas.ts 必须进入 B5b import 图',
+  );
 
   const hits = graph.files.filter(isForbidden);
   assert.deepEqual(hits, [], `import 图命中了禁止清单：${hits.join(', ')}`);

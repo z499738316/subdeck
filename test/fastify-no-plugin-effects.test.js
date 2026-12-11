@@ -31,6 +31,23 @@ function runtimeSources() {
   return files;
 }
 
+function assertContractsScanned(scanned) {
+  // 批次 7a：contracts 第一批 25 个 .ts 必须进入空转插件扫描集合（纯常量、不注册插件）。
+  const contractsTs = fs
+    .readdirSync(path.join(root, 'src/http/fastify/contracts'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(contractsTs.length, 25, 'contracts 第一批必须恰为 25 个 .ts');
+  for (const name of contractsTs) {
+    const rel = `src/http/fastify/contracts/${name}`;
+    assert.ok(scanned.has(rel), `${rel} 必须进入空转插件扫描集合`);
+    const source = fs.readFileSync(path.join(root, rel), 'utf8');
+    for (const plugin of REMOVED_PLUGINS) {
+      assert.equal(source.includes(plugin), false, `${rel} 不得 import ${plugin}`);
+    }
+  }
+}
+
 function assertModules4aScanned(scanned) {
   // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b/mcp 递归 47 + b6a 递归 22 个 .ts 必须全部进入扫描集合。
   for (const [dir, expected] of [
@@ -118,6 +135,7 @@ test('扫描集合覆盖 src/shared/ai protocol 18 + holidays 4 + pricing 9 个 
   }
   // 批次 4a：auth 10 + settings 9 + audit-detail 6 个 .ts 必须全部进入扫描集合。
   assertModules4aScanned(scanned);
+  assertContractsScanned(scanned);
 });
 
 test('Accept-Encoding: gzip, br 不产生 content-encoding / vary: accept-encoding', async (t) => {

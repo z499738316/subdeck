@@ -509,6 +509,62 @@ MODULES_FILES.push(
   ...B5B_FILES,
   ...B6A_FILES,
 );
+// 批次 7a：src/http/fastify/contracts 字典序前 25 个 .js 迁 .ts（25/49；7b 其余 24 个仍 JS）。
+// contracts 属 src/http，不并入 MODULES_FILES（modules 保持 339）。
+const CONTRACTS_FILES = [
+  'src/http/fastify/contracts/access-token-contracts.ts',
+  'src/http/fastify/contracts/aggregates-contracts.ts',
+  'src/http/fastify/contracts/aggregates-key-schemas.ts',
+  'src/http/fastify/contracts/aggregates-routes-contracts.ts',
+  'src/http/fastify/contracts/aggregates-schemas.ts',
+  'src/http/fastify/contracts/aggregates-version-schemas.ts',
+  'src/http/fastify/contracts/ai-sampling-contracts.ts',
+  'src/http/fastify/contracts/auth-contracts.ts',
+  'src/http/fastify/contracts/b3c-ai-schemas.ts',
+  'src/http/fastify/contracts/b3c-book-source-schemas.ts',
+  'src/http/fastify/contracts/b3c-check-schemas.ts',
+  'src/http/fastify/contracts/b3c-contracts.ts',
+  'src/http/fastify/contracts/b3c-subscription-schemas.ts',
+  'src/http/fastify/contracts/b3c-tvbox-schemas.ts',
+  'src/http/fastify/contracts/b3c-view-common.ts',
+  'src/http/fastify/contracts/b3c-view-schemas.ts',
+  'src/http/fastify/contracts/b4-common-contracts.ts',
+  'src/http/fastify/contracts/b4-hosts-contracts.ts',
+  'src/http/fastify/contracts/b4-hosts-routes-contracts.ts',
+  'src/http/fastify/contracts/b4-maintenance-contracts.ts',
+  'src/http/fastify/contracts/b4-monitors-contracts.ts',
+  'src/http/fastify/contracts/b4-status-events-contracts.ts',
+  'src/http/fastify/contracts/b4-status-pages-contracts.ts',
+  'src/http/fastify/contracts/b5a-ai-chat-contracts.ts',
+  'src/http/fastify/contracts/b5b-mcp-base-schemas.ts',
+];
+// 批次 7b 仍为 JS：本批零 diff，不得列为已删除或提前迁移。
+const CONTRACTS_REMAINING_JS = [
+  'b5b-mcp-common-schemas.js',
+  'b5b-mcp-contracts.js',
+  'b5b-mcp-entity-schemas.js',
+  'b5b-mcp-request-schemas.js',
+  'b5b-mcp-response-schemas.js',
+  'b5b-mcp-routes-registry.js',
+  'b5b-mcp-view-schemas.js',
+  'backup-auto-contracts.js',
+  'common-contracts.js',
+  'holiday-contracts.js',
+  'index.js',
+  'logs-contracts.js',
+  'notifications-contracts.js',
+  'resources-ai-schemas.js',
+  'resources-contracts.js',
+  'resources-routes-contracts.js',
+  'resources-schemas.js',
+  'runtime-params.js',
+  'settings-contracts.js',
+  'subscriptions-contracts.js',
+  'subscriptions-routes-contracts.js',
+  'subscriptions-schemas.js',
+  'traffic-contracts.js',
+  'two-factor-contracts.js',
+];
 // 批次 4b 06-decision-01：checkJs:false 后下列 JS 不再被检查，仅作为 TS 的模块依赖
 // 由 allowJs:true 载入 program（--listFiles 可见）；转型完成前不得给它们补注解。
 // 8 个 src/infra（含 4a 的 4 个 JSDoc 保留项，但不再作为 checkJs 依赖）+ 63 个 modules（5g 后）。
@@ -697,9 +753,14 @@ const TRANSITIVE_MODULE_JS = [
   'src/modules/ai-tools/tools/subscription.js',
   'src/modules/ai-tools/tools/system.js',
   'src/modules/ai-tools/tools/text.js',
+  // 批次 7a：contracts 25 个 .ts 新拉入的 3 个未迁移 contracts JS 逐名登记：
+  // 分页/公开地址视图、资源基础 schema、两步验证 schema（auth-contracts 的运行期依赖）。
+  'src/http/fastify/contracts/common-contracts.js',
+  'src/http/fastify/contracts/resources-schemas.js',
+  'src/http/fastify/contracts/two-factor-contracts.js',
 ];
 const TRANSITIVE_JS = [...TRANSITIVE_INFRA_JS, ...TRANSITIVE_MODULE_JS];
-const CHECKED_FILES = [...SHARED_FILES, ...PLATFORM_FILES, ...MODULES_FILES];
+const CHECKED_FILES = [...SHARED_FILES, ...PLATFORM_FILES, ...MODULES_FILES, ...CONTRACTS_FILES];
 const DECLARATION_FILE = 'types/node-sqlite.d.ts';
 // 批次 0：共享类型层骨架只含类型，纳入后端类型检查。
 const TYPE_SKELETON_FILES = [
@@ -821,6 +882,19 @@ const listB6aPublicFiles = () =>
     .map((entry) => `src/modules/b6a/public/${entry.name}`)
     .sort();
 const listB6aMigratedFiles = () => [...listB6aTopLevelFiles(), ...listB6aPublicFiles()].sort();
+// 批次 7a：contracts 顶层第一批 25 个 .ts；7b 其余 24 个 .js 仍存在且不在受检集合。
+const listContractsTsFiles = () =>
+  fs
+    .readdirSync(path.join(ROOT, 'src/http/fastify/contracts'), { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.ts'))
+    .map((entry) => `src/http/fastify/contracts/${entry.name}`)
+    .sort();
+const listContractsJsFiles = () =>
+  fs
+    .readdirSync(path.join(ROOT, 'src/http/fastify/contracts'), { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
+    .map((entry) => entry.name)
+    .sort();
 const listMigratedModuleSourceFiles = () =>
   [
     ...listModuleSourceFiles('auth'),
@@ -877,6 +951,43 @@ function assertB3bResourcesMigratedDirs() {
     topLevel.filter((entry) => entry.isFile() && entry.name.endsWith('.js')).length,
     0,
     'b3b resources 顶层不得残留 .js',
+  );
+}
+
+// 批次 7a：contracts 顶层 25/25 .ts、7b 24/24 .js；分项断言不得互相掩盖，
+// 也不得用单一递归计数把 7b 误列为已迁移。
+function assertContractsCoverage() {
+  assert.equal(
+    CONTRACTS_FILES.length,
+    25,
+    'contracts 受检 TS 必须恰为 25（批次 7a：access-token/aggregates 5/ai-sampling/auth/b3c 8/b4 7/b5a/b5b-mcp-base）',
+  );
+  assert.deepEqual(
+    [...CONTRACTS_FILES].sort(),
+    listContractsTsFiles(),
+    'contracts 25 个 .ts 必须与磁盘一致',
+  );
+  assertContractsMigratedDirs();
+}
+
+function assertContractsMigratedDirs() {
+  assert.deepEqual(
+    listContractsTsFiles(),
+    [...CONTRACTS_FILES].sort(),
+    'contracts 第一批 25 个 .ts 必须与受检集合一致',
+  );
+  assertTsOnly(listContractsTsFiles(), 25, 'src/http/fastify/contracts 第一批');
+  const jsFiles = listContractsJsFiles();
+  assert.deepEqual(jsFiles, [...CONTRACTS_REMAINING_JS].sort(), '7b 的 24 个 .js 必须原样保留');
+  assert.equal(jsFiles.length, 24, 'contracts 目录必须恰为 24 个 7b .js');
+  for (const rel of CONTRACTS_FILES) {
+    const oldJs = rel.replace(/\.ts$/, '.js');
+    assert.equal(fs.existsSync(path.join(ROOT, oldJs)), false, `${oldJs} 必须不存在（无兼容文件）`);
+  }
+  assert.equal(
+    listContractsTsFiles().length + jsFiles.length,
+    49,
+    'contracts 目录必须恰为 49 个文件（25 .ts + 24 .js）',
   );
 }
 
@@ -1013,7 +1124,7 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   assert.ok(fs.existsSync(path.join(ROOT, 'scripts/typecheck-backend.mjs')));
 });
 
-test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared TS（3 试点 + 22 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 339 modules TS + 本地声明 + src/types 骨架 = 421', () => {
+test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared TS（3 试点 + 22 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 339 modules TS + 25 contracts TS + 本地声明 + src/types 骨架 = 446', () => {
   const raw = readJson('tsconfig.backend.json');
   assert.equal(raw.extends, './tsconfig.base.json', '后端配置必须继承 tsconfig.base.json');
   const shown = runTsc(['-p', 'tsconfig.backend.json', '--showConfig']);
@@ -1047,14 +1158,14 @@ test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared 
   );
   assert.equal(
     raw.include.length,
-    421,
-    'include 必须恰为 421 = 416 受检 TS（62 shared + 15 platform + 339 modules）+ 4 src/types + 1 本地声明',
+    446,
+    'include 必须恰为 446 = 441 受检 TS（62 shared + 15 platform + 339 modules + 25 contracts）+ 4 src/types + 1 本地声明',
   );
 });
 
-test('受检计数冻结：416 受检 TS = 62 shared + 15 platform + 339 modules；logs/profile/holidays/b4/b3b/b3c/b5a/b5b/b6a 全在集合；167 个传递 JS 只载入不检查', () => {
+test('受检计数冻结：441 受检 TS = 62 shared + 15 platform + 339 modules + 25 contracts；logs/profile/holidays/b4/b3b/b3c/b5a/b5b/b6a 全在集合；170 个传递 JS 只载入不检查', () => {
   const raw = readJson('tsconfig.backend.json');
-  assert.equal(CHECKED_FILES.length, 416, '受检 TS 必须恰为 416（62 + 15 + 339）');
+  assert.equal(CHECKED_FILES.length, 441, '受检 TS 必须恰为 441（62 + 15 + 339 + 25）');
   assert.equal(
     MODULES_FILES.length,
     339,
@@ -1085,6 +1196,7 @@ test('受检计数冻结：416 受检 TS = 62 shared + 15 platform + 339 modules
     22,
     'b6a 受检 TS 必须恰为 22（批次 6e：顶层 15 + public 7，b6a 收口）',
   );
+  assertContractsCoverage();
   assert.deepEqual(EXCLUDED_MODULE_FILES, [], 'modules 已全部纳入检查，排除清单必须为空');
   assert.equal(EXCLUDED_MODULE_FILE_COUNT, 0, 'modules 排除数必须为 0');
   assert.deepEqual(
@@ -1098,8 +1210,8 @@ test('受检计数冻结：416 受检 TS = 62 shared + 15 platform + 339 modules
   }
   assert.equal(
     TRANSITIVE_JS.length,
-    167,
-    '传递 JS 闭包必须恰为 167（11 infra + 156 modules；批次 6d 的 b6a 15 个 .ts 新增 13 个传递 JS：infra 3 + notifications delivery 3 + monitor-services 3 + vm-metrics 4）',
+    170,
+    '传递 JS 闭包必须恰为 170（11 infra + 156 modules + 3 contracts；批次 7a 新增 common-contracts/resources-schemas/two-factor-contracts）',
   );
   for (const rel of PILOT_FILES) {
     assert.ok(raw.include.includes(rel), `试点文件 ${rel} 必须仍在检查范围内`);
@@ -1289,7 +1401,7 @@ test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 + l
   );
 });
 
-test('受检范围冻结：--listFiles = 416 受检 TS（62 shared + 15 platform + 339 modules）+ 4 个 src/types 骨架 + 本地声明 + 167 个传递加载 JS（11 infra + 156 modules，checkJs:false 不检查）= 588 项', () => {
+test('受检范围冻结：--listFiles = 441 受检 TS（62 shared + 15 platform + 339 modules + 25 contracts）+ 4 个 src/types 骨架 + 本地声明 + 170 个传递加载 JS（11 infra + 156 modules + 3 contracts，checkJs:false 不检查）= 616 项', () => {
   const result = runTsc(['-p', 'tsconfig.backend.json', '--noEmit', '--listFiles']);
   assert.equal(result.status, 0, `${result.stderr}${result.stdout}`);
   const repoFiles = result.stdout
@@ -1305,8 +1417,8 @@ test('受检范围冻结：--listFiles = 416 受检 TS（62 shared + 15 platform
   );
   assert.equal(
     repoFiles.length,
-    588,
-    '受检范围必须恰 588 项（416 受检 TS + 4 types + 1 声明 + 167 个传递加载 JS）',
+    616,
+    '受检范围必须恰 616 项（441 受检 TS + 4 types + 1 声明 + 170 个传递加载 JS）',
   );
   // checkJs:false 下 JS 只作为模块依赖载入，不进 include、不被检查（不得再为它们补注解）。
   for (const rel of TRANSITIVE_JS) {
@@ -1318,6 +1430,9 @@ test('受检范围冻结：--listFiles = 416 受检 TS（62 shared + 15 platform
   assert.deepEqual(EXCLUDED_MODULE_FILES, [], 'modules 排除清单必须为空（0 个 modules .js）');
   for (const rel of MODULES_FILES) {
     assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（modules 339/339 受检）`);
+  }
+  for (const rel of CONTRACTS_FILES) {
+    assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（contracts 25/25 受检）`);
   }
   for (const rel of SHARED_AI_TOP_LEVEL_FILES) {
     assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（ai 顶层 6/6 受检）`);

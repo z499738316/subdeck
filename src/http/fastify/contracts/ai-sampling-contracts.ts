@@ -19,12 +19,14 @@ export const AI_SAMPLING_ERROR_CATEGORIES = [
 export const AI_SAMPLING_TOTAL_LIMIT = 20_000;
 export const AI_SAMPLING_PAGE_SIZE = 50;
 
-const str = (extra = {}) => ({ type: 'string', ...extra });
-const int = (extra = {}) => ({ type: 'integer', ...extra });
-const num = (extra = {}) => ({ type: 'number', ...extra });
-const bool = (extra = {}) => ({ type: 'boolean', ...extra });
-const arr = (items, extra = {}) => ({ type: 'array', items, ...extra });
-const obj = (properties, required = []) => ({
+type Schema = Record<string, unknown>;
+
+const str = (extra: Schema = {}): Schema => ({ type: 'string', ...extra });
+const int = (extra: Schema = {}): Schema => ({ type: 'integer', ...extra });
+const num = (extra: Schema = {}): Schema => ({ type: 'number', ...extra });
+const bool = (extra: Schema = {}): Schema => ({ type: 'boolean', ...extra });
+const arr = (items: Schema, extra: Schema = {}): Schema => ({ type: 'array', items, ...extra });
+const obj = (properties: Schema, required: string[] = []): Schema => ({
   type: 'object',
   additionalProperties: false,
   ...(required.length ? { required } : {}),

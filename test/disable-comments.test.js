@@ -249,6 +249,20 @@ test('扫描范围可显式收窄：只传 src 时不扫 web/src', (t) => {
   );
 });
 
+function assertContractsScanned(scanned) {
+  // 批次 7a：contracts 第一批 25 个 .ts 必须进入禁用注释扫描集合（不计入 modules 339）。
+  const contractFiles = [];
+  for (const name of fs
+    .readdirSync(path.join(repoRoot, 'src/http/fastify/contracts'))
+    .filter((entry) => entry.endsWith('.ts') && !entry.startsWith('__probe'))
+    .sort()) {
+    const rel = `src/http/fastify/contracts/${name}`;
+    contractFiles.push(rel);
+    assert.ok(scanned.has(rel), `${rel} 必须进入禁用注释扫描集合`);
+  }
+  assert.equal(contractFiles.length, 25, 'contracts 第一批必须恰为 25 个 .ts');
+}
+
 test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e：339 个 modules .ts 进入禁用注释扫描集合；既有 no-control-regex 带理由保留', () => {
   const scanned = new Set(
     listSourceFiles(repoRoot, ['src']).map((file) =>
@@ -284,6 +298,7 @@ test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e：339 个 modules .
     339,
     '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e 的 339 个 modules .ts 必须全部被禁用注释扫描',
   );
+  assertContractsScanned(scanned);
   const allowed = [
     'src/modules/auth/core/service.ts',
     'src/modules/auth/pat/service.ts',

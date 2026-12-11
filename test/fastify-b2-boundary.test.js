@@ -457,6 +457,17 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
     339,
     '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e 的 339 个 modules .ts 必须全部被扫描',
   );
+  // 批次 7a：contracts 第一批 25 个 .ts 必须进入 src/http walker 的扫描集合；
+  // contracts 属 src/http，不计入 modules 339。
+  const contractsTs = fs
+    .readdirSync(path.join(REPO_ROOT, 'src/http/fastify/contracts'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(contractsTs.length, 25, 'contracts 第一批必须恰为 25 个 .ts');
+  for (const name of contractsTs) {
+    const rel = `src/http/fastify/contracts/${name}`;
+    assert.ok(scanned.includes(rel), `${rel} 必须进入 B2 边界扫描集合（.ts walker 不得漏扫）`);
+  }
   for (const rel of scanned) {
     const file = path.join(REPO_ROOT, rel);
     const text = fs.readFileSync(file, 'utf8');

@@ -12,10 +12,10 @@ const root = path.resolve(import.meta.dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 
 test('metrics 路由只有两个管理员 GET，注册表无写方法', () => {
-  const hostsContract = read('src/http/fastify/contracts/b4-hosts-routes-contracts.js');
+  const hostsContract = read('src/http/fastify/contracts/b4-hosts-routes-contracts.ts');
   assert.match(hostsContract, /method: 'GET',\s*path: `\/api\/v1\/hosts\$\{ID_PATH\}\/metrics`/);
   assert.match(hostsContract, /operationId: 'hostsMetrics'/);
-  const monitorsContract = read('src/http/fastify/contracts/b4-monitors-contracts.js');
+  const monitorsContract = read('src/http/fastify/contracts/b4-monitors-contracts.ts');
   assert.match(
     monitorsContract,
     /method: 'GET',\s*path: `\/api\/v1\/monitors\$\{ID_PATH\}\/metrics`/,

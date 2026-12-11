@@ -151,6 +151,13 @@ function assertScannedCollections(scanned) {
       true,
     );
   }
+  // 批次 7a：contracts 第一批 25 个 .ts 必须进入 src 长函数扫描集合（不计入 modules 339）。
+  assertScannedRange(
+    scanned,
+    path.join(ROOT, 'src/http/fastify/contracts'),
+    25,
+    'src/http/fastify/contracts 第一批',
+  );
 }
 
 test('src 全域 >60 行函数为 0，且解析失败为 0（AC-01/AC-08）', () => {

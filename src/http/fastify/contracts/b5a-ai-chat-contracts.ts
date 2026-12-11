@@ -2,7 +2,9 @@
 import { QUOTA_ERROR_CODE_LIST } from '../../../modules/b5a/gateway/quota.js';
 import { arr, bool, int, nullable, num, obj, str } from './b3c-view-common.js';
 
-const looseObj = (properties, required = []) => ({
+type Schema = Record<string, unknown>;
+
+const looseObj = (properties: Schema, required: string[] = []): Schema => ({
   type: 'object',
   additionalProperties: true,
   ...(required.length ? { required } : {}),

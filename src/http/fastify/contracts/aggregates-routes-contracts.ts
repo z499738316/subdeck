@@ -1,5 +1,5 @@
 /* B3b aggregates 路由 registry（纯常量，schema 名由 aggregates-schemas 导出）。 */
-const data = (schema, status = 200) => ({ status, schema });
+const data = (schema: string | null, status = 200) => ({ status, schema });
 
 export const ROUTES = Object.freeze([
   {

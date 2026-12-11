@@ -80,6 +80,19 @@ function assertModules4aScanned(scannedRels) {
   }
 }
 
+function assertContractsScanned(scannedRels) {
+  // 批次 7a：contracts 第一批 25 个 .ts 必须进入 800 行扫描集合（不计入 modules 339）。
+  const contractsTs = fs
+    .readdirSync(path.join(ROOT, 'src/http/fastify/contracts'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(contractsTs.length, 25, 'contracts 第一批必须恰为 25 个 .ts');
+  for (const name of contractsTs) {
+    const rel = `src/http/fastify/contracts/${name}`;
+    assert.ok(scannedRels.has(rel), `${rel} 必须进入 800 行扫描集合`);
+  }
+}
+
 function listRootFacades() {
   return fs
     .readdirSync(path.join(ROOT, 'src'))
@@ -142,6 +155,7 @@ test('AC-01/AC-03：src 无 >800 行文件，size-exempt 与 layer-allowlist 均
   // 批次 3c：ai 顶层 6 个 .ts 必须进入 800 行扫描集合。
   assertAiTopLevelScanned(scannedRels);
   assertModules4aScanned(scannedRels);
+  assertContractsScanned(scannedRels);
   const oversized = scanned
     .map((file) => ({
       rel: path.relative(ROOT, file).split(path.sep).join('/'),

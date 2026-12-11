@@ -4,7 +4,19 @@ const ID_PATH = '/:id';
 
 const COMMON_ERRORS = [401, 403, 405, 413, 415, 422, 500];
 
-export const ROUTES = [
+type RouteContract = {
+  method: string;
+  path: string;
+  operationId: string;
+  summary: string;
+  query?: string;
+  params?: string;
+  body?: string;
+  success: { status: number; schema?: string | null; contentType?: string };
+  errors: number[];
+};
+
+export const ROUTES: RouteContract[] = [
   {
     method: 'GET',
     path: '/api/v1/hosts',

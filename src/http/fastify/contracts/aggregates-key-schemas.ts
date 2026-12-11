@@ -1,15 +1,17 @@
 /* B3b 聚合访问密钥契约（纯常量）：列表/创建/编辑/启停/轮换/删除/复制链接。 */
-const str = (extra = {}) => ({ type: 'string', ...extra });
-const int = (extra = {}) => ({ type: 'integer', ...extra });
-const bool = (extra = {}) => ({ type: 'boolean', ...extra });
-const arr = (items, extra = {}) => ({ type: 'array', items, ...extra });
+const str = (extra: Schema = {}): Schema => ({ type: 'string', ...extra });
+const int = (extra: Schema = {}): Schema => ({ type: 'integer', ...extra });
+const bool = (extra: Schema = {}): Schema => ({ type: 'boolean', ...extra });
+const arr = (items: Schema, extra: Schema = {}): Schema => ({ type: 'array', items, ...extra });
 const nullableInt = { type: ['integer', 'null'] };
-const obj = (properties, required = []) => ({
+const obj = (properties: Schema, required: string[] = []): Schema => ({
   type: 'object',
   additionalProperties: false,
   ...(required.length ? { required } : {}),
   properties,
 });
+
+type Schema = Record<string, unknown>;
 
 const ID = str({ pattern: '^[1-9][0-9]{0,11}$' });
 const KEY_PARAMS = obj({ id: ID, keyId: ID }, ['id', 'keyId']);

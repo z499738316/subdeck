@@ -340,7 +340,7 @@ function b4Roots() {
   }
   for (const file of fs
     .readdirSync(path.join(ROOT, 'src/http/fastify/contracts'))
-    .filter((name) => name.startsWith('b4-') && name.endsWith('.js'))) {
+    .filter((name) => name.startsWith('b4-') && (name.endsWith('.js') || name.endsWith('.ts')))) {
     roots.push(path.join(ROOT, 'src/http/fastify/contracts', file));
   }
   roots.push(...listFiles(path.join(ROOT, 'src/modules/b4')));
@@ -407,9 +407,49 @@ function isForbidden(rel) {
   ].includes(rel);
 }
 
+function assertB4ContractRoots(roots) {
+  // 批次 7a：7 个 b4 contracts 迁 .ts 后必须仍作为根进入 import 图（不得缩水）。
+  const b4ContractRoots = roots
+    .map((file) => path.relative(ROOT, file).split(path.sep).join('/'))
+    .filter((rel) => rel.startsWith('src/http/fastify/contracts/b4-') && rel.endsWith('.ts'))
+    .sort();
+  assert.deepEqual(
+    b4ContractRoots,
+    [
+      'src/http/fastify/contracts/b4-common-contracts.ts',
+      'src/http/fastify/contracts/b4-hosts-contracts.ts',
+      'src/http/fastify/contracts/b4-hosts-routes-contracts.ts',
+      'src/http/fastify/contracts/b4-maintenance-contracts.ts',
+      'src/http/fastify/contracts/b4-monitors-contracts.ts',
+      'src/http/fastify/contracts/b4-status-events-contracts.ts',
+      'src/http/fastify/contracts/b4-status-pages-contracts.ts',
+    ],
+    '7 个 b4 contracts .ts 必须全部作为 import 图根',
+  );
+}
+
+function assertB4GraphSeen(seen) {
+  assert.ok(seen.size > 20, `扫描文件过少：${seen.size}`);
+  // 允许复用的纯规则必须在图中出现，证明没有复制第二套规则。
+  for (const allowed of [
+    'src/modules/monitor-hosts/validation.js',
+    'src/modules/monitor-hosts/install-command.js',
+    'src/modules/monitor-hosts/install-script.js',
+    'src/modules/monitor-hosts/offline-package.js',
+    'src/modules/monitor-services/validation.js',
+    'src/modules/monitor-services/public-status-page.js',
+    'src/modules/vm-metrics/query-range.js',
+    'src/modules/vm-metrics/cache.js',
+  ]) {
+    assert.ok(seen.has(allowed), `未复用纯规则 ${allowed}`);
+  }
+}
+
 test('B4 import 图 0 命中旧 db/crypto/paths/logs/auth/通知/旧 HTTP/旧监控单例', () => {
+  const roots = b4Roots();
+  assertB4ContractRoots(roots);
   const seen = new Set();
-  const queue = [...b4Roots()];
+  const queue = [...roots];
   const forbidden = [];
   const nodeHttp = [];
   const unresolved = [];
@@ -451,20 +491,7 @@ test('B4 import 图 0 命中旧 db/crypto/paths/logs/auth/通知/旧 HTTP/旧监
     false,
     'B4 不得加载旧 infra/public-url.js；公开 URL 由组合根注入 seam',
   );
-  assert.ok(seen.size > 20, `扫描文件过少：${seen.size}`);
-  // 允许复用的纯规则必须在图中出现，证明没有复制第二套规则。
-  for (const allowed of [
-    'src/modules/monitor-hosts/validation.js',
-    'src/modules/monitor-hosts/install-command.js',
-    'src/modules/monitor-hosts/install-script.js',
-    'src/modules/monitor-hosts/offline-package.js',
-    'src/modules/monitor-services/validation.js',
-    'src/modules/monitor-services/public-status-page.js',
-    'src/modules/vm-metrics/query-range.js',
-    'src/modules/vm-metrics/cache.js',
-  ]) {
-    assert.ok(seen.has(allowed), `未复用纯规则 ${allowed}`);
-  }
+  assertB4GraphSeen(seen);
 });
 
 test('公开 URL seam：upgrade 模块不 import 旧 infra/public-url.js（C5）', () => {

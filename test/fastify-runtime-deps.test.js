@@ -184,6 +184,35 @@ test('src/shared/ai 顶层 6 个 .ts 在运行时扫描集合，且只允许相�
   }
 });
 
+function assertContractsRuntimeDeps(runtime) {
+  // 批次 7a：contracts 第一批 25 个 .ts 进入运行时扫描集合；只允许相对 import，
+  // 无 process.env/console/裸 fetch(/undici/zod/typebox/node 内置；不计入 modules 339。
+  const contractsTs = fs
+    .readdirSync(path.join(root, 'src/http/fastify/contracts'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(contractsTs.length, 25, 'contracts 第一批必须恰为 25 个 .ts');
+  for (const name of contractsTs) {
+    const rel = `src/http/fastify/contracts/${name}`;
+    assert.ok(runtime.has(rel), `${rel} 必须进入运行时依赖扫描集合`);
+    const source = fs.readFileSync(path.join(root, rel), 'utf8');
+    const specifiers = [...source.matchAll(/(?:from\s+|import\s+)['"]([^'"]+)['"]/g)].map(
+      (match) => match[1],
+    );
+    for (const specifier of specifiers) {
+      assert.ok(
+        specifier.startsWith('.'),
+        `${rel} 不得 import ${specifier}（contracts 只允许相对模块）`,
+      );
+    }
+    assert.doesNotMatch(
+      source,
+      /process\.env|\bconsole\.|\bfetch\s*\(|globalThis\.fetch|undici|zod|typebox|node:/,
+      `${rel} 不得出现 process.env/console/fetch/undici/zod/typebox/node 内置`,
+    );
+  }
+}
+
 // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e：modules 迁移目录与总数（339）。
 const MIGRATED_MODULE_DIRS = Object.freeze([
   ['auth', 10],
@@ -249,6 +278,8 @@ function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFil
       }
     }
   }
+  // 批次 7a：contracts 25 个 .ts 与 modules 同属运行时扫描集合，随本 helper 一并断言。
+  assertContractsRuntimeDeps(runtime);
   return scanned;
 }
 

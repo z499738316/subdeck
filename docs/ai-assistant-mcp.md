@@ -23,7 +23,7 @@ supersedes: []
 网页 AI 助手走的是进程内 function calling，不是 MCP：
 
 1. 浏览器调用管理 API `POST /api/v1/ai/chat`。
-2. 路由在 `src/http/fastify/routes/b5a-ai-chat-routes.js` 以 Fastify 插件注册，契约在 `src/http/fastify/contracts/b3c-contracts.js`；默认 `auth: true`，先经过会话 guard。
+2. 路由在 `src/http/fastify/routes/b5a-ai-chat-routes.js` 以 Fastify 插件注册，契约在 `src/http/fastify/contracts/b3c-contracts.ts`；默认 `auth: true`，先经过会话 guard。
 3. `src/http/fastify/routes/b5a-ai-chat-routes.js` 的 `handleChat` 通过 `src/modules/b5a/ai-chat/service.ts` 调用 `runAiChat`。
 4. `src/modules/ai-assistant/chat.js` 的 `runAiChat` → `requestAgentResponse` 把 `AI_TOOL_SPECS` 作为 OpenAI `tools` 发给助手配置的上游模型；模型返回 `tool_calls` 后，循环调用 `executeAiTool(name, arguments, ctx)`。
 5. `src/modules/ai-tools/executor.js` 的 `executeAiTool` 直接在同进程内调用 `HANDLERS[name]`，把结果作为 `role: "tool"` 消息回填给模型。

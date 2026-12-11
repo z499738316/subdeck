@@ -153,7 +153,27 @@ test('扫描集合覆盖 src/shared 顶层 25 + protocol 18 + holidays 4 + prici
   // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14
   // + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 个 .ts 必须全部进入出站扫描集合。
   assertModules4aScanned(scanned);
+  assertContractsScanned(scanned);
 });
+
+function assertContractsScanned(scanned) {
+  // 批次 7a：contracts 第一批 25 个 .ts 必须进入出站扫描集合（纯常量、0 外呼、0 裸 fetch）。
+  const contractsTs = fs
+    .readdirSync(path.join(ROOT, 'src/http/fastify/contracts'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(contractsTs.length, 25, 'contracts 第一批必须恰为 25 个 .ts');
+  for (const name of contractsTs) {
+    const rel = `src/http/fastify/contracts/${name}`;
+    assert.ok(scanned.has(rel), `${rel} 必须进入出站扫描集合`);
+    const source = read(rel);
+    assert.doesNotMatch(
+      source,
+      /\bfetch\s*\(|globalThis\.fetch|globalThis\s*\[['"]fetch['"]\]|undici/,
+      `${rel} 不得出现裸 fetch/undici（contracts 是纯常量）`,
+    );
+  }
+}
 
 function assertModules4aScanned(scanned) {
   // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e：339 个 modules .ts 必须全部进入出站扫描集合（仅统一出站，不裸 fetch）。
