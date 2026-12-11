@@ -576,8 +576,7 @@ const MIGRATED_B6A_JS = [
   'src/modules/b6a/public/util.js',
 ];
 
-// 批次 7a：contracts 字典序前 25 个旧 .js 路径必须全部消失（同路径 .ts）；
-// 7b 其余 24 个 .js 仍存在，不得列为已删除或提前迁移（contracts 目录 25 .ts + 24 .js）。
+// 批次 7a/7b：contracts 49 个旧 .js 路径必须全部消失（同路径 .ts；批次 7b 后 49/49 收口）。
 const MIGRATED_CONTRACTS_JS = [
   'src/http/fastify/contracts/access-token-contracts.js',
   'src/http/fastify/contracts/aggregates-contracts.js',
@@ -604,37 +603,34 @@ const MIGRATED_CONTRACTS_JS = [
   'src/http/fastify/contracts/b4-status-pages-contracts.js',
   'src/http/fastify/contracts/b5a-ai-chat-contracts.js',
   'src/http/fastify/contracts/b5b-mcp-base-schemas.js',
+  // 批次 7b：contracts 其余 24 个旧 .js 路径（contracts 收口）。
+  'src/http/fastify/contracts/b5b-mcp-common-schemas.js',
+  'src/http/fastify/contracts/b5b-mcp-contracts.js',
+  'src/http/fastify/contracts/b5b-mcp-entity-schemas.js',
+  'src/http/fastify/contracts/b5b-mcp-request-schemas.js',
+  'src/http/fastify/contracts/b5b-mcp-response-schemas.js',
+  'src/http/fastify/contracts/b5b-mcp-routes-registry.js',
+  'src/http/fastify/contracts/b5b-mcp-view-schemas.js',
+  'src/http/fastify/contracts/backup-auto-contracts.js',
+  'src/http/fastify/contracts/common-contracts.js',
+  'src/http/fastify/contracts/holiday-contracts.js',
+  'src/http/fastify/contracts/index.js',
+  'src/http/fastify/contracts/logs-contracts.js',
+  'src/http/fastify/contracts/notifications-contracts.js',
+  'src/http/fastify/contracts/resources-ai-schemas.js',
+  'src/http/fastify/contracts/resources-contracts.js',
+  'src/http/fastify/contracts/resources-routes-contracts.js',
+  'src/http/fastify/contracts/resources-schemas.js',
+  'src/http/fastify/contracts/runtime-params.js',
+  'src/http/fastify/contracts/settings-contracts.js',
+  'src/http/fastify/contracts/subscriptions-contracts.js',
+  'src/http/fastify/contracts/subscriptions-routes-contracts.js',
+  'src/http/fastify/contracts/subscriptions-schemas.js',
+  'src/http/fastify/contracts/traffic-contracts.js',
+  'src/http/fastify/contracts/two-factor-contracts.js',
 ];
 
-// 批次 7b 仍为 JS 的 24 个 contracts 文件：逐名断言存在，不得被误列为已删除。
-const CONTRACTS_REMAINING_JS = [
-  'b5b-mcp-common-schemas.js',
-  'b5b-mcp-contracts.js',
-  'b5b-mcp-entity-schemas.js',
-  'b5b-mcp-request-schemas.js',
-  'b5b-mcp-response-schemas.js',
-  'b5b-mcp-routes-registry.js',
-  'b5b-mcp-view-schemas.js',
-  'backup-auto-contracts.js',
-  'common-contracts.js',
-  'holiday-contracts.js',
-  'index.js',
-  'logs-contracts.js',
-  'notifications-contracts.js',
-  'resources-ai-schemas.js',
-  'resources-contracts.js',
-  'resources-routes-contracts.js',
-  'resources-schemas.js',
-  'runtime-params.js',
-  'settings-contracts.js',
-  'subscriptions-contracts.js',
-  'subscriptions-routes-contracts.js',
-  'subscriptions-schemas.js',
-  'traffic-contracts.js',
-  'two-factor-contracts.js',
-];
-
-// 批次 7a：contracts 顶层 25/25 .ts + 7b 24/24 .js；分项断言不得互相掩盖。
+// 批次 7a/7b：contracts 顶层 49/49 .ts、0 .js（contracts 收口）；分项断言不得互相掩盖。
 function assertContractsMigratedDirs() {
   const dir = path.join(root, 'src/http/fastify/contracts');
   const entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -646,10 +642,9 @@ function assertContractsMigratedDirs() {
     .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
     .map((entry) => entry.name)
     .sort();
-  assert.equal(ts.length, 25, 'contracts 第一批必须恰为 25 个 .ts');
-  assert.equal(js.length, 24, 'contracts 7b 必须恰为 24 个 .js');
-  assert.deepEqual(js, [...CONTRACTS_REMAINING_JS].sort(), '7b 的 24 个 .js 必须原样保留');
-  assert.equal(ts.length + js.length, 49, 'contracts 目录必须恰为 49 个文件');
+  assert.equal(ts.length, 49, 'contracts 必须恰为 49 个 .ts（批次 7b 收口）');
+  assert.deepEqual(js, [], 'contracts 目录不得残留 .js（无兼容文件/双轨）');
+  assert.equal(ts.length, 49, 'contracts 目录必须恰为 49 个文件');
 }
 
 // 批次 6e：b6a 顶层 15/15 + public 7/7，递归 22/22 .ts、0 .js（b6a 收口）。

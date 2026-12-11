@@ -25,17 +25,19 @@ const EVENTS = [
   'subscription_nodes_dropped',
   'resource_changed',
 ];
-const str = (extra = {}) => ({ type: 'string', ...extra });
-const int = (extra = {}) => ({ type: 'integer', ...extra });
-const bool = (extra = {}) => ({ type: 'boolean', ...extra });
-const arr = (items, extra = {}) => ({ type: 'array', items, ...extra });
-const obj = (properties, required = []) => ({
+type Schema = Record<string, unknown>;
+
+const str = (extra: Schema = {}): Schema => ({ type: 'string', ...extra });
+const int = (extra: Schema = {}): Schema => ({ type: 'integer', ...extra });
+const bool = (extra: Schema = {}): Schema => ({ type: 'boolean', ...extra });
+const arr = (items: Schema, extra: Schema = {}): Schema => ({ type: 'array', items, ...extra });
+const obj = (properties: Schema, required: string[] = []): Schema => ({
   type: 'object',
   additionalProperties: false,
   ...(required.length ? { required } : {}),
   properties,
 });
-const dataOf = (data) => obj({ data }, ['data']);
+const dataOf = (data: Schema): Schema => obj({ data }, ['data']);
 
 const EMPTY_QUERY = obj({});
 const EMPTY_BODY = obj({});
@@ -212,7 +214,7 @@ export const SCHEMAS = Object.freeze({
   NotificationDeliveryListResponse: DELIVERY_LIST_RESPONSE,
 });
 
-const ok = (schema, status = 200) => ({ status, schema });
+const ok = (schema: string | null, status = 200) => ({ status, schema });
 const EMPTY = 'NotificationEmptyQuery';
 const BODY_EMPTY = 'NotificationEmptyBody';
 const PARAMS = 'NotificationIdParams';

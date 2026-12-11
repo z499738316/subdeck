@@ -3,17 +3,20 @@
  * 纯常量，不 import Fastify/db/service/环境；密钥与验证码只出现在请求/响应字段，
  * 不会进入 URL 或日志。
  */
-const str = (extra = {}) => ({ type: 'string', ...extra });
-const int = (extra = {}) => ({ type: 'integer', ...extra });
-const bool = (extra = {}) => ({ type: 'boolean', ...extra });
-const arr = (items, extra = {}) => ({ type: 'array', items, ...extra });
-const obj = (properties, required = []) => ({
+type Schema = Record<string, unknown>;
+
+const str = (extra: Schema = {}): Schema => ({ type: 'string', ...extra });
+const int = (extra: Schema = {}): Schema => ({ type: 'integer', ...extra });
+const bool = (extra: Schema = {}): Schema => ({ type: 'boolean', ...extra });
+const arr = (items: Schema, extra: Schema = {}): Schema => ({ type: 'array', items, ...extra });
+const obj = (properties: Schema, required: string[] = []): Schema => ({
   type: 'object',
   additionalProperties: false,
   ...(required.length ? { required } : {}),
   properties,
 });
-const dataOf = (properties, required = []) => obj({ data: obj(properties, required) }, ['data']);
+const dataOf = (properties: Schema, required: string[] = []): Schema =>
+  obj({ data: obj(properties, required) }, ['data']);
 
 const CODE = str({ minLength: 6, maxLength: 20 });
 

@@ -160,12 +160,12 @@ test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e：auth 10 + setting
       assert.ok(scanned.has(fullRel), `${fullRel} 必须进入 sqlite 语义扫描集合`);
     }
   }
-  // 批次 7a：contracts 第一批 25 个 .ts 必须进入 sqlite 语义扫描集合（无 SQL/无显式 undefined 绑定）。
+  // 批次 7a/7b：contracts 49 个 .ts 必须进入 sqlite 语义扫描集合（无 SQL/无显式 undefined 绑定）。
   const contractsTs = fs
     .readdirSync(path.join(root, 'src/http/fastify/contracts'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(contractsTs.length, 25, 'contracts 第一批必须恰为 25 个 .ts');
+  assert.equal(contractsTs.length, 49, 'contracts 必须恰为 49 个 .ts（批次 7b 收口）');
   for (const name of contractsTs) {
     const rel = `src/http/fastify/contracts/${name}`;
     assert.ok(scanned.has(rel), `${rel} 必须进入 sqlite 语义扫描集合`);

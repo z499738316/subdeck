@@ -81,12 +81,12 @@ function assertModules4aScanned(scannedRels) {
 }
 
 function assertContractsScanned(scannedRels) {
-  // 批次 7a：contracts 第一批 25 个 .ts 必须进入 800 行扫描集合（不计入 modules 339）。
+  // 批次 7a/7b：contracts 49 个 .ts 必须进入 800 行扫描集合（不计入 modules 339）。
   const contractsTs = fs
     .readdirSync(path.join(ROOT, 'src/http/fastify/contracts'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(contractsTs.length, 25, 'contracts 第一批必须恰为 25 个 .ts');
+  assert.equal(contractsTs.length, 49, 'contracts 必须恰为 49 个 .ts（批次 7b 收口）');
   for (const name of contractsTs) {
     const rel = `src/http/fastify/contracts/${name}`;
     assert.ok(scannedRels.has(rel), `${rel} 必须进入 800 行扫描集合`);

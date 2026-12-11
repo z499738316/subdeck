@@ -32,12 +32,12 @@ function runtimeSources() {
 }
 
 function assertContractsScanned(scanned) {
-  // 批次 7a：contracts 第一批 25 个 .ts 必须进入空转插件扫描集合（纯常量、不注册插件）。
+  // 批次 7a/7b：contracts 49 个 .ts 必须进入空转插件扫描集合（纯常量、不注册插件）。
   const contractsTs = fs
     .readdirSync(path.join(root, 'src/http/fastify/contracts'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(contractsTs.length, 25, 'contracts 第一批必须恰为 25 个 .ts');
+  assert.equal(contractsTs.length, 49, 'contracts 必须恰为 49 个 .ts（批次 7b 收口）');
   for (const name of contractsTs) {
     const rel = `src/http/fastify/contracts/${name}`;
     assert.ok(scanned.has(rel), `${rel} 必须进入空转插件扫描集合`);

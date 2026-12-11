@@ -185,13 +185,13 @@ test('src/shared/ai 顶层 6 个 .ts 在运行时扫描集合，且只允许相�
 });
 
 function assertContractsRuntimeDeps(runtime) {
-  // 批次 7a：contracts 第一批 25 个 .ts 进入运行时扫描集合；只允许相对 import，
+  // 批次 7a/7b：contracts 49 个 .ts 进入运行时扫描集合；只允许相对 import，
   // 无 process.env/console/裸 fetch(/undici/zod/typebox/node 内置；不计入 modules 339。
   const contractsTs = fs
     .readdirSync(path.join(root, 'src/http/fastify/contracts'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(contractsTs.length, 25, 'contracts 第一批必须恰为 25 个 .ts');
+  assert.equal(contractsTs.length, 49, 'contracts 必须恰为 49 个 .ts（批次 7b 收口）');
   for (const name of contractsTs) {
     const rel = `src/http/fastify/contracts/${name}`;
     assert.ok(runtime.has(rel), `${rel} 必须进入运行时依赖扫描集合`);
@@ -278,7 +278,7 @@ function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFil
       }
     }
   }
-  // 批次 7a：contracts 25 个 .ts 与 modules 同属运行时扫描集合，随本 helper 一并断言。
+  // 批次 7a/7b：contracts 49 个 .ts 与 modules 同属运行时扫描集合，随本 helper 一并断言。
   assertContractsRuntimeDeps(runtime);
   return scanned;
 }

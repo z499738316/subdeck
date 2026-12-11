@@ -3,11 +3,19 @@
  * 成功响应对象全部 additionalProperties:false；列表统一 {data,pagination}。
  */
 
-const str = (extra = {}) => ({ type: 'string', ...extra });
-const int = (extra = {}) => ({ type: 'integer', ...extra });
-const bool = (extra = {}) => ({ type: 'boolean', ...extra });
-const arr = (items, extra = {}) => ({ type: 'array', items, ...extra });
-const obj = (properties, required = []) => ({
+type Schema = Record<string, unknown>;
+type ObjectSchema = {
+  type: 'object';
+  additionalProperties: false;
+  required?: string[];
+  properties: Schema;
+};
+
+const str = (extra: Schema = {}): Schema => ({ type: 'string', ...extra });
+const int = (extra: Schema = {}): Schema => ({ type: 'integer', ...extra });
+const bool = (extra: Schema = {}): Schema => ({ type: 'boolean', ...extra });
+const arr = (items: Schema, extra: Schema = {}): Schema => ({ type: 'array', items, ...extra });
+const obj = (properties: Schema, required: string[] = []): ObjectSchema => ({
   type: 'object',
   additionalProperties: false,
   ...(required.length ? { required } : {}),
@@ -25,7 +33,7 @@ export const PAGINATION = obj(
   ['page', 'pageSize', 'total', 'totalPages', 'hasMore'],
 );
 
-const TEXT = (max) => str({ maxLength: max });
+const TEXT = (max: number): Schema => str({ maxLength: max });
 const TAG_LIST = arr(str({ maxLength: 200 }), { maxItems: 100 });
 const PROCESS_LIST = arr({}, { maxItems: 200 });
 

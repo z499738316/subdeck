@@ -22,8 +22,11 @@ import {
   str,
 } from './b5b-mcp-common-schemas.js';
 
-const dataOf = (properties, required = []) => obj({ data: obj(properties, required) }, ['data']);
-const dataOfSchema = (schema) => obj({ data: schema }, ['data']);
+type Schema = Record<string, unknown>;
+
+const dataOf = (properties: Schema, required: string[] = []): Schema =>
+  obj({ data: obj(properties, required) }, ['data']);
+const dataOfSchema = (schema: Schema): Schema => obj({ data: schema }, ['data']);
 
 const MCP_CATEGORY_VIEW = obj(
   {

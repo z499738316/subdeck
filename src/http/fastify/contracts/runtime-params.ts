@@ -18,7 +18,7 @@ const POSITIVE_ID_REGEX = new RegExp(POSITIVE_ID_PATTERN);
 const positiveId = () => ({ type: 'string', pattern: POSITIVE_ID_PATTERN });
 
 /** 是否为运行期接受的正整数 id 字面量（B4 metrics 404 优先的前置判断）。 */
-export function isPositiveIdLiteral(value) {
+export function isPositiveIdLiteral(value: unknown) {
   return typeof value === 'string' && POSITIVE_ID_REGEX.test(value);
 }
 

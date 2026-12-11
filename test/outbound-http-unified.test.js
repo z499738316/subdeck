@@ -157,12 +157,12 @@ test('扫描集合覆盖 src/shared 顶层 25 + protocol 18 + holidays 4 + prici
 });
 
 function assertContractsScanned(scanned) {
-  // 批次 7a：contracts 第一批 25 个 .ts 必须进入出站扫描集合（纯常量、0 外呼、0 裸 fetch）。
+  // 批次 7a/7b：contracts 49 个 .ts 必须进入出站扫描集合（纯常量、0 外呼、0 裸 fetch）。
   const contractsTs = fs
     .readdirSync(path.join(ROOT, 'src/http/fastify/contracts'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(contractsTs.length, 25, 'contracts 第一批必须恰为 25 个 .ts');
+  assert.equal(contractsTs.length, 49, 'contracts 必须恰为 49 个 .ts（批次 7b 收口）');
   for (const name of contractsTs) {
     const rel = `src/http/fastify/contracts/${name}`;
     assert.ok(scanned.has(rel), `${rel} 必须进入出站扫描集合`);
