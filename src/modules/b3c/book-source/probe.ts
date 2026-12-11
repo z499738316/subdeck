@@ -7,8 +7,82 @@
  * analyzeBookSourceTarget、parseBookSourceUserAgent、safeHost、DEFAULT_BOOK_SOURCE_UA
  * 与 timing 活引用由根门面经 deps 注入（fetch 域不与本目录互引）。
  */
+import type { BookSourceFetchOptions, BookSourceOutcome } from './fetch.js';
+import type { BookSourceItemLike, BookSourceTarget } from './challenge.js';
+import type { BookSourceCheckResult } from './rows.js';
+import type { BookSourceEntry } from './universe.js';
 
-function createProbeState({ requestLimit = 4, requestCount = 0 } = {}) {
+export interface BookSourceProbeState {
+  requestCount: number;
+  requestLimit: number;
+  hostNext: Map<string, number>;
+  capReached: boolean;
+}
+
+export interface BookSourceProbeTiming {
+  requestTimeoutMs: number;
+  sourceBudgetMs: number;
+  retryDelayMs: number;
+  hostIntervalMs: number;
+}
+
+export interface BookSourceProbeDeps {
+  fetchWithRedirects(url: string, options: BookSourceFetchOptions): Promise<BookSourceOutcome>;
+  isRetryable(result: BookSourceOutcome): boolean;
+  sleep(ms: number, signal?: AbortSignal | null): Promise<void>;
+  analyzeBookSourceTarget(item: BookSourceItemLike): BookSourceTarget;
+  parseBookSourceUserAgent(item: BookSourceItemLike): string;
+  safeHost(value: unknown): string;
+  DEFAULT_BOOK_SOURCE_UA: string;
+  getTiming(): BookSourceProbeTiming;
+}
+
+export interface BookSourceProbeOptions {
+  userAgent?: string;
+  deadlineAt?: number;
+  signal?: AbortSignal | null;
+  state?: BookSourceProbeState | null;
+  pacing?: Map<string, number> | null;
+  trigger?: string;
+  runId?: string;
+  probeState?: BookSourceProbeState;
+  isCancelled?(): unknown;
+  isRunTimedOut?(): unknown;
+  isSourceTimedOut?(): unknown;
+}
+
+/** 单地址探测返回（fetch 域 outcome 的宽松读取形状）。 */
+export interface BookSourceProbeAttempt {
+  kind?: string;
+  reasonCode?: string;
+  host?: string;
+  httpStatus?: number;
+  attempts?: number;
+  redirects?: number;
+  bodyBytes?: number;
+  truncated?: boolean;
+}
+
+export interface BookSourceCombinedProbe {
+  status: string;
+  reasonCode: string;
+  stage: string;
+  probeLevel: string;
+  httpStatusL1: number;
+  httpStatusL2: number;
+  attemptsL1: number;
+  attemptsL2: number;
+  redirects: number;
+  bodyBytes: number;
+  truncated: boolean;
+  host: string;
+  l2Host: string;
+}
+
+function createProbeState({
+  requestLimit = 4,
+  requestCount = 0,
+}: { requestLimit?: number; requestCount?: number } = {}): BookSourceProbeState {
   return {
     requestCount,
     requestLimit,
@@ -17,7 +91,14 @@ function createProbeState({ requestLimit = 4, requestCount = 0 } = {}) {
   };
 }
 
-function sourceItemResult(deps, entry, probe, elapsedMs, trigger, runId = '') {
+function sourceItemResult(
+  deps: BookSourceProbeDeps,
+  entry: BookSourceEntry,
+  probe: BookSourceCombinedProbe,
+  elapsedMs: number,
+  trigger: string,
+  runId = '',
+): BookSourceCheckResult {
   return {
     runId,
     hash: entry.hash,
@@ -45,7 +126,11 @@ function sourceItemResult(deps, entry, probe, elapsedMs, trigger, runId = '') {
  * 探测一条已构造的地址。失败按 §4.3 判定并最多重试 1 次。
  * 返回值不包含完整 URL。
  */
-async function probeBookSourceUrlWithDeps(deps, url, options = {}) {
+async function probeBookSourceUrlWithDeps(
+  deps: BookSourceProbeDeps,
+  url: string,
+  options: BookSourceProbeOptions = {},
+): Promise<BookSourceOutcome> {
   const userAgent = options.userAgent || deps.DEFAULT_BOOK_SOURCE_UA;
   const started = Date.now();
   const deadlineAt = options.deadlineAt || started + deps.getTiming().sourceBudgetMs;
@@ -57,7 +142,7 @@ async function probeBookSourceUrlWithDeps(deps, url, options = {}) {
   const isSourceTimedOut = () => Boolean(options.isSourceTimedOut?.());
 
   let attempts = 0;
-  let last = null;
+  let last: BookSourceOutcome = null;
   while (attempts < 2) {
     attempts += 1;
     last = await deps.fetchWithRedirects(url, {
@@ -88,8 +173,18 @@ async function probeBookSourceUrlWithDeps(deps, url, options = {}) {
 /**
  * L1 × L2 组合判定（§4.3.4）。传入 probeBookSourceUrl 的结果。
  */
-export function combineBookSourceProbes({ l1, l2, l2Applicable = false, l2Unbuildable = false }) {
-  const base = {
+export function combineBookSourceProbes({
+  l1,
+  l2,
+  l2Applicable = false,
+  l2Unbuildable = false,
+}: {
+  l1: BookSourceProbeAttempt | null;
+  l2?: BookSourceProbeAttempt | null;
+  l2Applicable?: boolean;
+  l2Unbuildable?: boolean;
+}): BookSourceCombinedProbe {
+  const base: BookSourceCombinedProbe = {
     status: 'unknown',
     reasonCode: 'no_probe_target',
     stage: 'l1',
@@ -108,7 +203,7 @@ export function combineBookSourceProbes({ l1, l2, l2Applicable = false, l2Unbuil
 
   const l1Host = l1.host || '';
   const level = l2Applicable || l2Unbuildable ? 'site_search' : 'site';
-  const merged = {
+  const merged: BookSourceCombinedProbe = {
     ...base,
     host: l1Host,
     probeLevel: level,
@@ -131,7 +226,13 @@ export function combineBookSourceProbes({ l1, l2, l2Applicable = false, l2Unbuil
   return { ...merged, status: 'unknown', reasonCode: l1.reasonCode || 'incomplete', stage: 'l1' };
 }
 
-function combinePassOutcome(merged, l1, l2, l2Applicable, l2Unbuildable) {
+function combinePassOutcome(
+  merged: BookSourceCombinedProbe,
+  l1: BookSourceProbeAttempt,
+  l2: BookSourceProbeAttempt | null,
+  l2Applicable: boolean,
+  l2Unbuildable: boolean,
+): BookSourceCombinedProbe {
   if (l2Unbuildable) {
     return { ...merged, status: 'unknown', reasonCode: 'l2_unbuildable', stage: 'l2' };
   }
@@ -155,7 +256,13 @@ function combinePassOutcome(merged, l1, l2, l2Applicable, l2Unbuildable) {
   };
 }
 
-function combineSuspectOutcome(merged, l1, l2, l2Applicable, l2Unbuildable) {
+function combineSuspectOutcome(
+  merged: BookSourceCombinedProbe,
+  l1: BookSourceProbeAttempt,
+  l2: BookSourceProbeAttempt | null,
+  l2Applicable: boolean,
+  l2Unbuildable: boolean,
+): BookSourceCombinedProbe {
   const hardHttp = ['http_404', 'http_410', 'http_5xx'].includes(l1.reasonCode);
   if (hardHttp && l2Unbuildable) {
     return {
@@ -207,7 +314,14 @@ function combineSuspectOutcome(merged, l1, l2, l2Applicable, l2Unbuildable) {
   return { ...merged, status: 'suspect', reasonCode: l1.reasonCode, stage: 'l1' };
 }
 
-function unprobeableOutcome(deps, entry, target, trigger, runId, started) {
+function unprobeableOutcome(
+  deps: BookSourceProbeDeps,
+  entry: BookSourceEntry,
+  target: BookSourceTarget,
+  trigger: string,
+  runId: string,
+  started: number,
+): BookSourceCheckResult {
   const combined = combineBookSourceProbes({
     l1: {
       kind: 'unknown',
@@ -227,7 +341,11 @@ function unprobeableOutcome(deps, entry, target, trigger, runId, started) {
 /**
  * 探测一条书源（L1 + 可选 L2）。不做限频/批次管理，供单条复检与批次共用。
  */
-async function probeBookSourceEntryWithDeps(deps, entry, options = {}) {
+async function probeBookSourceEntryWithDeps(
+  deps: BookSourceProbeDeps,
+  entry: BookSourceEntry,
+  options: BookSourceProbeOptions = {},
+): Promise<BookSourceCheckResult> {
   const started = Date.now();
   const trigger = options.trigger || 'single';
   const runId = options.runId || '';
@@ -235,14 +353,12 @@ async function probeBookSourceEntryWithDeps(deps, entry, options = {}) {
   const deadlineAt = options.deadlineAt || started + deps.getTiming().sourceBudgetMs;
   const isCancelled = () => Boolean(options.isCancelled?.());
   const isRunTimedOut = () => Boolean(options.isRunTimedOut?.());
-  let sourceTimedOut = false;
+  const sourceTimedOut = false;
   const probeState = options.probeState || createProbeState();
-
   const target = deps.analyzeBookSourceTarget(entry.item);
   if (!target.l1.ok) {
     return unprobeableOutcome(deps, entry, target, trigger, runId, started);
   }
-
   const userAgent = deps.parseBookSourceUserAgent(entry.item);
   const isSourceTimedOut = () => sourceTimedOut;
   const l1 = await probeBookSourceUrlWithDeps(deps, target.l1.url, {
@@ -258,14 +374,12 @@ async function probeBookSourceEntryWithDeps(deps, entry, options = {}) {
     const combined = combineBookSourceProbes({ l1, l2Applicable: false });
     return sourceItemResult(deps, entry, combined, Date.now() - started, trigger, runId);
   }
-
   const l2Configured = target.l2.applicable || target.l2.unbuildable;
   const shouldRunL2 =
     l2Configured &&
     (l1.kind === 'pass' ||
       (l1.kind === 'suspect' && ['http_404', 'http_410', 'http_5xx'].includes(l1.reasonCode)));
-
-  let l2 = null;
+  let l2: BookSourceOutcome = null;
   if (shouldRunL2 && !target.l2.unbuildable) {
     l2 = await probeBookSourceUrlWithDeps(deps, target.l2.url, {
       userAgent,
@@ -277,7 +391,6 @@ async function probeBookSourceEntryWithDeps(deps, entry, options = {}) {
       isSourceTimedOut,
     });
   }
-
   const combined = combineBookSourceProbes({
     l1,
     l2,
@@ -288,13 +401,13 @@ async function probeBookSourceEntryWithDeps(deps, entry, options = {}) {
 }
 
 function finalizeSourceTimeoutWithDeps(
-  deps,
-  entry,
-  stage,
-  elapsedMs,
-  trigger,
-  { runId, cancelled },
-) {
+  deps: BookSourceProbeDeps,
+  entry: BookSourceEntry,
+  stage: string | undefined,
+  elapsedMs: number,
+  trigger: string,
+  { runId, cancelled }: { runId: string; cancelled: boolean },
+): BookSourceCheckResult {
   return {
     runId,
     hash: entry.hash,

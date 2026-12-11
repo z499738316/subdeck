@@ -3,8 +3,25 @@ import { HttpError } from '../../../infra/errors.js';
 import { statusLabel } from './constants.js';
 import { buildBookSourceUniverse } from './universe.js';
 import { insertCheckRow, purgeBookSourceCheckData, rowToCheck, singleLimitState } from './rows.js';
+import type { PlatformDatabase } from '../../../types/db.js';
+import type { BookSourceTiming } from './constants.js';
+import type { BookSourceCheckResult, BookSourceCheckRow, BookSourceCheckView } from './rows.js';
+import type { BookSourceEntry } from './universe.js';
+import type { BookSourceProbeOptions } from './probe.js';
+import type { BookSourceRunState } from './run.js';
 
-function findEntry(db, hash) {
+interface BookSourceSingleDeps {
+  db: PlatformDatabase;
+  runs: { active(): BookSourceRunState | null };
+  probeEntry(
+    entry: BookSourceEntry,
+    options: BookSourceProbeOptions,
+  ): Promise<BookSourceCheckResult>;
+  clock(): number;
+  timing: BookSourceTiming;
+}
+
+function findEntry(db: PlatformDatabase, hash: unknown): BookSourceEntry | null {
   const universe = buildBookSourceUniverse(db, {
     resourceIds: null,
     includeDisabledResources: true,
@@ -12,7 +29,11 @@ function findEntry(db, hash) {
   return universe.sources.find((candidate) => candidate.hash === String(hash)) || null;
 }
 
-function assertCheckable({ db, runs, timing }, entry, now) {
+function assertCheckable(
+  { db, runs, timing }: BookSourceSingleDeps,
+  entry: BookSourceEntry,
+  now: number,
+): void {
   const active = runs.active();
   if (active && !active.finished) {
     throw new HttpError(409, '体检批次进行中，请稍后再试', {
@@ -36,7 +57,12 @@ function assertCheckable({ db, runs, timing }, entry, now) {
   }
 }
 
-async function probeSingle(deps, entry, now, sourceTimedOutRef) {
+async function probeSingle(
+  deps: BookSourceSingleDeps,
+  entry: BookSourceEntry,
+  now: number,
+  sourceTimedOutRef: { value: boolean },
+): Promise<BookSourceCheckResult> {
   const controller = new AbortController();
   const timer = setTimeout(
     () => {
@@ -66,7 +92,12 @@ async function probeSingle(deps, entry, now, sourceTimedOutRef) {
   }
 }
 
-export function createBookSourceSingle(deps) {
+export function createBookSourceSingle(
+  deps: BookSourceSingleDeps,
+): (
+  hash: unknown,
+  options?: { now?: number },
+) => Promise<{ check: BookSourceCheckView | null; statusLabel: string }> {
   const inFlight = new Set();
   return async function singleCheck(hash, { now = deps.clock() } = {}) {
     const entry = findEntry(deps.db, hash);
@@ -87,7 +118,7 @@ export function createBookSourceSingle(deps) {
       purgeBookSourceCheckData(deps.db, deps.clock());
       const row = deps.db
         .prepare('SELECT * FROM book_source_checks WHERE id = last_insert_rowid()')
-        .get();
+        .get() as BookSourceCheckRow | undefined;
       return { check: rowToCheck(row), statusLabel: statusLabel(result.status) };
     } finally {
       inFlight.delete(entry.hash);

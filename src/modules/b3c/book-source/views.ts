@@ -19,8 +19,83 @@ import {
   singleLimitStateOfRow,
   summarizeBookSourceHealthForUrls,
 } from './rows.js';
+import type { PlatformDatabase } from '../../../types/db.js';
+import type { BookSourceTiming } from './constants.js';
+import type { BookSourceTarget } from './challenge.js';
+import type { BookSourceCheckRow, BookSourceCheckRunRow } from './rows.js';
+import type { BookSourceCollection, BookSourceEntry, BookSourceUniverse } from './universe.js';
+import type { BookSourceRunState } from './run.js';
 
-function disabledItem(entry) {
+export interface BookSourceOverviewQuery {
+  status?: string;
+  q?: unknown;
+  collectionId?: unknown;
+  page?: unknown;
+  pageSize?: unknown;
+}
+
+export interface BookSourceAggregatePreviewInput {
+  mode?: string;
+  resourceIds?: number[];
+  healthFilter?: string;
+}
+
+export interface BookSourceViewItem {
+  hash: string;
+  name: string;
+  group: string;
+  host: string;
+  collections: BookSourceCollection[];
+  disabled: boolean;
+  status: string;
+  statusLabel: string;
+  reasonCode: string;
+  reasonLabel: string;
+  stage: string;
+  probeLevel: string;
+  httpStatusL1: number;
+  httpStatusL2: number;
+  attemptsL1: number;
+  attemptsL2: number;
+  redirects: number;
+  elapsedMs: number;
+  bodyBytes: number;
+  truncated: boolean;
+  checkedAt: string;
+  trigger: string;
+  expired: boolean;
+  probeable: boolean;
+  singleLimited: boolean;
+  singleCheckNextAllowedAt: string;
+  id?: number;
+  runId?: string;
+  l2Host?: string;
+}
+
+export interface BookSourceViews {
+  overview(query?: BookSourceOverviewQuery): unknown;
+  detail(hash: unknown): unknown;
+  aggregatePreview(input?: BookSourceAggregatePreviewInput): unknown;
+}
+
+interface BookSourceViewsDeps {
+  db: PlatformDatabase;
+  runs: {
+    active(): BookSourceRunState | null;
+    activeRuns: Map<string, BookSourceRunState>;
+  };
+  clock(): number;
+  timing: BookSourceTiming;
+  maxSources: number;
+}
+
+interface SingleLimitState {
+  limited: boolean;
+  retryAfterSeconds: number;
+  nextAllowedAt: string;
+}
+
+function disabledItem(entry: BookSourceEntry): BookSourceViewItem {
   return {
     hash: entry.hash,
     name: entry.name,
@@ -51,7 +126,11 @@ function disabledItem(entry) {
   };
 }
 
-function uncheckedItem(entry, target, singleLimit) {
+function uncheckedItem(
+  entry: BookSourceEntry,
+  target: BookSourceTarget,
+  singleLimit: SingleLimitState,
+): BookSourceViewItem {
   return {
     hash: entry.hash,
     name: entry.name,
@@ -82,7 +161,12 @@ function uncheckedItem(entry, target, singleLimit) {
   };
 }
 
-function checkedItem(entry, health, target, singleLimit) {
+function checkedItem(
+  entry: BookSourceEntry,
+  health: { row: BookSourceCheckRow; expired: boolean },
+  target: BookSourceTarget,
+  singleLimit: SingleLimitState,
+): BookSourceViewItem {
   const check = rowToCheck(health.row);
   return {
     ...check,
@@ -101,16 +185,23 @@ function checkedItem(entry, health, target, singleLimit) {
   };
 }
 
-export function itemFromEntry(entry, health, singleLimit) {
+export function itemFromEntry(
+  entry: BookSourceEntry,
+  health: { row: BookSourceCheckRow; expired: boolean } | null,
+  singleLimit: SingleLimitState,
+): BookSourceViewItem {
   if (entry.disabled) return disabledItem(entry);
   const target = analyzeBookSourceTarget(entry.item);
   if (!health) return uncheckedItem(entry, target, singleLimit);
   return checkedItem(entry, health, target, singleLimit);
 }
 
-function summaryOf(items, universe) {
+function summaryOf(
+  items: BookSourceViewItem[],
+  universe: BookSourceUniverse,
+): { [key: string]: unknown } {
   const active = items.filter((item) => !item.disabled);
-  const counts = { pass: 0, suspect: 0, unknown: 0, unchecked: 0 };
+  const counts: Record<string, number> = { pass: 0, suspect: 0, unknown: 0, unchecked: 0 };
   let expired = 0;
   let lastCheckedAt = '';
   for (const item of active) {
@@ -147,7 +238,10 @@ function summaryOf(items, universe) {
   };
 }
 
-function filterItems(items, query) {
+function filterItems(
+  items: BookSourceViewItem[],
+  query: { status?: string; q?: unknown },
+): BookSourceViewItem[] {
   const status = ['pass', 'suspect', 'unknown', 'unchecked'].includes(query.status)
     ? query.status
     : 'all';
@@ -167,7 +261,7 @@ function filterItems(items, query) {
   });
 }
 
-function sortItems(items) {
+function sortItems(items: BookSourceViewItem[]): BookSourceViewItem[] {
   return [...items].sort((a, b) => {
     const aAt = Date.parse(a.checkedAt || '') || 0;
     const bAt = Date.parse(b.checkedAt || '') || 0;
@@ -176,7 +270,12 @@ function sortItems(items) {
   });
 }
 
-function viewItems(db, universe, now, timing) {
+function viewItems(
+  db: PlatformDatabase,
+  universe: BookSourceUniverse,
+  now: number,
+  timing: BookSourceTiming,
+): BookSourceViewItem[] {
   const latest = latestMap(db);
   const singles = new Map();
   for (const row of latestSingleRows(db)) singles.set(row.source_hash, row);
@@ -188,28 +287,35 @@ function viewItems(db, universe, now, timing) {
   });
 }
 
-function allCollections(db) {
-  return listResourceRowsByKind(db, LEGADO_BOOK_SOURCE_KIND).map((row) => ({
-    id: Number(row.id),
-    name: row.name,
-    enabled: Boolean(row.enabled),
-  }));
+function allCollections(
+  db: PlatformDatabase,
+): Array<{ id: number; name: string; enabled: boolean }> {
+  return listResourceRowsByKind(db, LEGADO_BOOK_SOURCE_KIND).map(
+    (row: { id?: unknown; name?: string; enabled?: unknown }) => ({
+      id: Number(row.id),
+      name: row.name,
+      enabled: Boolean(row.enabled),
+    }),
+  );
 }
 
-function runViewFromRow(runs, row) {
+function runViewFromRow(
+  runs: BookSourceViewsDeps['runs'],
+  row: BookSourceCheckRunRow | null,
+): unknown {
   if (!row) return null;
   return bookSourceRunView(row, runs.activeRuns.get(row.run_id) || null);
 }
 
-function lastRunRow(db, finishedOnly = false) {
+function lastRunRow(db: PlatformDatabase, finishedOnly = false): BookSourceCheckRunRow | null {
   const sql = finishedOnly
     ? `SELECT * FROM book_source_check_runs WHERE finished_at IS NOT NULL
        ORDER BY started_at DESC LIMIT 1`
     : 'SELECT * FROM book_source_check_runs ORDER BY started_at DESC LIMIT 1';
-  return db.prepare(sql).get() || null;
+  return (db.prepare(sql).get() || null) as BookSourceCheckRunRow | null;
 }
 
-function overviewFor(deps, query = {}) {
+function overviewFor(deps: BookSourceViewsDeps, query: BookSourceOverviewQuery = {}): unknown {
   const now = deps.clock();
   const collectionId = Number(query.collectionId) || 0;
   const universe = buildBookSourceUniverse(deps.db, {
@@ -251,13 +357,13 @@ function overviewFor(deps, query = {}) {
   };
 }
 
-function detailRows(db, hash) {
+function detailRows(db: PlatformDatabase, hash: unknown): BookSourceCheckRow[] {
   return db
     .prepare('SELECT * FROM book_source_checks WHERE source_hash = ? ORDER BY id DESC LIMIT 10')
-    .all(String(hash));
+    .all(String(hash)) as BookSourceCheckRow[];
 }
 
-function historyOf(rows) {
+function historyOf(rows: BookSourceCheckRow[]): unknown[] {
   return rows.map((row) => {
     const check = rowToCheck(row);
     return {
@@ -276,7 +382,7 @@ function historyOf(rows) {
   });
 }
 
-function detailFor(deps, hash, now = deps.clock()) {
+function detailFor(deps: BookSourceViewsDeps, hash: unknown, now = deps.clock()): unknown {
   if (!/^[a-f0-9]{40}$/.test(String(hash))) {
     throw new HttpError(404, '书源不存在', { code: 'not_found' });
   }
@@ -298,8 +404,8 @@ function detailFor(deps, hash, now = deps.clock()) {
   return { item, history: historyOf(rows), singleRateLimit: singleLimit };
 }
 
-function mergedItems(db, mode, resourceIds) {
-  let resources;
+function mergedItems(db: PlatformDatabase, mode: string, resourceIds: unknown): unknown[] {
+  let resources: unknown[];
   if (mode === 'selected') {
     resources = [];
     const seen = new Set();
@@ -307,7 +413,8 @@ function mergedItems(db, mode, resourceIds) {
       const id = Number(raw);
       if (!Number.isInteger(id) || id <= 0 || seen.has(id)) continue;
       seen.add(id);
-      const row = db.prepare('SELECT * FROM resources WHERE id = ?').get(id);
+      const row = db.prepare('SELECT * FROM resources WHERE id = ?').get(id) as
+        { kind?: string } | undefined;
       if (row && row.kind === 'legado_book_source') resources.push(row);
     }
   } else {
@@ -322,7 +429,7 @@ function mergedItems(db, mode, resourceIds) {
   }
 }
 
-function emptyPreview(filter, warnings = []) {
+function emptyPreview(filter: string, warnings: string[] = []): unknown {
   return {
     healthFilter: filter,
     stats: {
@@ -338,7 +445,10 @@ function emptyPreview(filter, warnings = []) {
   };
 }
 
-function aggregatePreviewFor(deps, { mode = 'all', resourceIds = [], healthFilter = 'all' } = {}) {
+function aggregatePreviewFor(
+  deps: BookSourceViewsDeps,
+  { mode = 'all', resourceIds = [], healthFilter = 'all' }: BookSourceAggregatePreviewInput = {},
+): unknown {
   const filter = healthFilter === 'reachable' ? 'reachable' : 'all';
   try {
     if (mode === 'selected' && !resourceIds.length) {
@@ -350,7 +460,7 @@ function aggregatePreviewFor(deps, { mode = 'all', resourceIds = [], healthFilte
     });
     const items = mergedItems(deps.db, mode, resourceIds);
     const result = summarizeBookSourceHealthForUrls(deps.db, items);
-    const warnings = [];
+    const warnings: string[] = [];
     if (items.length - result.unchecked === 0) {
       warnings.push('尚无体检结果，链接会包含全部书源；建议先体检。');
     }
@@ -370,7 +480,7 @@ function aggregatePreviewFor(deps, { mode = 'all', resourceIds = [], healthFilte
   }
 }
 
-export function createBookSourceViews(deps) {
+export function createBookSourceViews(deps: BookSourceViewsDeps): BookSourceViews {
   return {
     overview: (query) => overviewFor(deps, query),
     detail: (hash) => detailFor(deps, hash),

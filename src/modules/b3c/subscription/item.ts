@@ -7,9 +7,47 @@ import {
   STATUS_LABELS,
   usedBytes,
 } from './helpers.js';
+import type { ExpireInfo } from './helpers.js';
+import type { SubscriptionCheckRow, SubscriptionCheckView } from './rows.js';
+import type { SubscriptionLike } from './directory.js';
 
-function evaluateThreshold(check, settings, now) {
-  const empty = { flowHit: false, expireHit: false, any: false, reasons: [] };
+export interface SubscriptionSettings {
+  flowThreshold: number;
+  expireDays: number;
+}
+
+export interface SubscriptionAttention {
+  flowHit: boolean;
+  expireHit: boolean;
+  any: boolean;
+  reasons: string[];
+}
+
+export interface SubscriptionItemInput {
+  subscription?: SubscriptionLike | null;
+  latest?: SubscriptionCheckRow | null;
+  lastOk?: SubscriptionCheckRow | null;
+  settings: SubscriptionSettings;
+  engineReady: boolean;
+  now: number;
+  running: boolean;
+  lastSuccessAt?: string;
+  subscriptionId: string;
+  rowToCheck(row: SubscriptionCheckRow | null): SubscriptionCheckView | null;
+  recentOkRows(name: string, limit?: number): Array<{ ttfb_ms?: unknown }>;
+}
+
+function evaluateThreshold(
+  check: SubscriptionCheckView | null,
+  settings: SubscriptionSettings,
+  now: number,
+): SubscriptionAttention {
+  const empty: SubscriptionAttention = {
+    flowHit: false,
+    expireHit: false,
+    any: false,
+    reasons: [],
+  };
   if (!check || check.status !== 'ok' || check.noFlow) return empty;
   const percent = flowPercent(check);
   const expire = expireInfo(check, now);
@@ -18,13 +56,23 @@ function evaluateThreshold(check, settings, now) {
     expire.known &&
     !expire.noExpiry &&
     (expire.expired || (expire.daysLeft !== null && expire.daysLeft <= settings.expireDays));
-  const reasons = [];
+  const reasons: string[] = [];
   if (flowHit) reasons.push(`流量已用 ${percent.toFixed(1)}%`);
   if (expireHit) reasons.push(expire.expired ? '订阅已到期' : `订阅剩余 ${expire.daysLeft} 天到期`);
   return { flowHit, expireHit, any: flowHit || expireHit, reasons };
 }
 
-function itemState({ local, latestCheck, running, configChanged }) {
+function itemState({
+  local,
+  latestCheck,
+  running,
+  configChanged,
+}: {
+  local: boolean;
+  latestCheck: SubscriptionCheckView | null;
+  running: boolean;
+  configChanged: boolean;
+}): { status: string; checkState: string } {
   let status = latestCheck?.status || 'unknown';
   if (local) status = 'local';
   else if (!latestCheck) status = 'unknown';
@@ -39,7 +87,25 @@ function itemState({ local, latestCheck, running, configChanged }) {
   return { status, checkState };
 }
 
-function trafficOf({ noFlow, latestCheck, lastOkCheck }) {
+function trafficOf({
+  noFlow,
+  latestCheck,
+  lastOkCheck,
+}: {
+  noFlow: boolean;
+  latestCheck: SubscriptionCheckView | null;
+  lastOkCheck: SubscriptionCheckView | null;
+}): {
+  noFlow: boolean;
+  present: boolean;
+  upload: number | null;
+  download: number | null;
+  used: number | null;
+  total: number | null;
+  percent: number | null;
+  stale: boolean;
+  sourceAt: string;
+} {
   return {
     noFlow,
     present: Boolean(lastOkCheck?.userinfoPresent),
@@ -53,7 +119,21 @@ function trafficOf({ noFlow, latestCheck, lastOkCheck }) {
   };
 }
 
-function ttfbOf({ latestCheck, lastOkCheck, ttfbRows }) {
+function ttfbOf({
+  latestCheck,
+  lastOkCheck,
+  ttfbRows,
+}: {
+  latestCheck: SubscriptionCheckView | null;
+  lastOkCheck: SubscriptionCheckView | null;
+  ttfbRows: Array<{ ttfb_ms?: unknown }>;
+}): {
+  recent: number | null;
+  median: number | null;
+  sampleCount: number;
+  sampleLimit: number;
+  medianAt: string;
+} {
   const values = ttfbRows.map((row) => Number(row.ttfb_ms)).filter((value) => value >= 0);
   const medianValue = median(values);
   const medianSource = lastOkCheck || latestCheck;
@@ -67,10 +147,27 @@ function ttfbOf({ latestCheck, lastOkCheck, ttfbRows }) {
   };
 }
 
+interface SubscriptionItemContext {
+  name: string;
+  displayName: string;
+  source: string;
+  local: boolean;
+  noFlow: boolean;
+  host: string;
+  configChanged: boolean;
+  currentSignature: string;
+  latestCheck: SubscriptionCheckView | null;
+  lastOkCheck: SubscriptionCheckView | null;
+  ttfbRows: Array<{ ttfb_ms?: unknown }>;
+  status: string;
+  checkState: string;
+  threshold: SubscriptionAttention;
+}
+
 /**
  * 组装一个订阅体检 item；所有键恒在，可空值为 null，未变更签名为 ''。
  */
-function itemContext(input) {
+function itemContext(input: SubscriptionItemInput): SubscriptionItemContext {
   const {
     subscription,
     latest,
@@ -98,7 +195,7 @@ function itemContext(input) {
   const lastOkCheck = rowToCheck(lastOk);
   const ttfbRows = recentOkRows(name, 10);
   const { status, checkState } = itemState({ local, latestCheck, running, configChanged });
-  const threshold =
+  const threshold: SubscriptionAttention =
     configChanged || local
       ? { flowHit: false, expireHit: false, any: false, reasons: [] }
       : evaluateThreshold(lastOkCheck, settings, now);
@@ -120,7 +217,32 @@ function itemContext(input) {
   };
 }
 
-export function buildSubscriptionItem(input) {
+export interface SubscriptionItem {
+  subscriptionId: string;
+  name: string;
+  displayName: string;
+  remark: string;
+  source: string;
+  host: string;
+  enabled: boolean;
+  multiAddress: boolean;
+  noFlow: boolean;
+  engineReady: boolean;
+  running: boolean;
+  status: string;
+  statusLabel: string;
+  checkState: string;
+  latest: SubscriptionCheckView | null;
+  lastSuccessAt: string;
+  configChanged: boolean;
+  currentSignature: string;
+  ttfb: ReturnType<typeof ttfbOf>;
+  traffic: ReturnType<typeof trafficOf>;
+  expire: ExpireInfo & { stale: boolean; sourceAt: string };
+  attention: SubscriptionAttention;
+}
+
+export function buildSubscriptionItem(input: SubscriptionItemInput): SubscriptionItem {
   const { subscription, engineReady, now, running, lastSuccessAt, subscriptionId } = input;
   const {
     name,

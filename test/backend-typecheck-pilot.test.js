@@ -352,10 +352,43 @@ const B3B_FILES = [
   'src/modules/b3b/resources/versions/shared.ts',
   'src/modules/b3b/resources/versions/summary.ts',
 ];
-MODULES_FILES.push(...LOGS_FILES, ...PROFILE_FILES, ...HOLIDAY_FILES, ...B4_FILES, ...B3B_FILES);
+// 批次 5g：b3c/book-source 14 + b3c/subscription 9 已迁 .ts（b3c 其余 28 个 .js 留给 5h）。
+const B3C_FILES = [
+  'src/modules/b3c/book-source/challenge.ts',
+  'src/modules/b3c/book-source/constants.ts',
+  'src/modules/b3c/book-source/execute.ts',
+  'src/modules/b3c/book-source/export.ts',
+  'src/modules/b3c/book-source/fetch.ts',
+  'src/modules/b3c/book-source/notify.ts',
+  'src/modules/b3c/book-source/outcome.ts',
+  'src/modules/b3c/book-source/probe.ts',
+  'src/modules/b3c/book-source/rows.ts',
+  'src/modules/b3c/book-source/run.ts',
+  'src/modules/b3c/book-source/service.ts',
+  'src/modules/b3c/book-source/single.ts',
+  'src/modules/b3c/book-source/universe.ts',
+  'src/modules/b3c/book-source/views.ts',
+  'src/modules/b3c/subscription/directory.ts',
+  'src/modules/b3c/subscription/helpers.ts',
+  'src/modules/b3c/subscription/item.ts',
+  'src/modules/b3c/subscription/notify.ts',
+  'src/modules/b3c/subscription/probe.ts',
+  'src/modules/b3c/subscription/rows.ts',
+  'src/modules/b3c/subscription/run.ts',
+  'src/modules/b3c/subscription/service.ts',
+  'src/modules/b3c/subscription/views.ts',
+];
+MODULES_FILES.push(
+  ...LOGS_FILES,
+  ...PROFILE_FILES,
+  ...HOLIDAY_FILES,
+  ...B4_FILES,
+  ...B3B_FILES,
+  ...B3C_FILES,
+);
 // 批次 4b 06-decision-01：checkJs:false 后下列 JS 不再被检查，仅作为 TS 的模块依赖
 // 由 allowJs:true 载入 program（--listFiles 可见）；转型完成前不得给它们补注解。
-// 7 个 src/infra（含 4a 的 4 个 JSDoc 保留项，但不再作为 checkJs 依赖）+ 32 个 modules。
+// 7 个 src/infra（含 4a 的 4 个 JSDoc 保留项，但不再作为 checkJs 依赖）+ 63 个 modules（5g 后）。
 // 批次 5a 新增 14 个：monitor-hosts 4 + monitor-services 5 + vm-metrics 5。
 const TRANSITIVE_INFRA_JS = [
   'src/infra/access-log-detail.js',
@@ -399,7 +432,8 @@ const TRANSITIVE_MODULE_JS = [
   'src/modules/vm-metrics/prometheus.js',
   'src/modules/vm-metrics/queries.js',
   'src/modules/vm-metrics/query-range.js',
-  // 批次 5f：resources 子目录 22 个 .js 全部迁 .ts 并移出传递清单（65 = 87 - 22，无新增）。
+  // 批次 5f：resources 子目录 22 个 .js 全部迁 .ts 并移出传递清单（65 = 87 - 22，无新增）；
+  // 批次 5g：b3c 23 个 .ts 新拉入 5 个顶层 JS seam（65 → 70）。
   // b3b/service 运行期再导出 resources 链 13 + legado 5 + notifications delivery 2 + proxy 1。
   'src/modules/legado/core/index.js',
   'src/modules/legado/core/merge.js',
@@ -428,6 +462,12 @@ const TRANSITIVE_MODULE_JS = [
   'src/modules/ai-gateway/test-upstream.js',
   'src/modules/ai-gateway/test/service.js',
   'src/modules/rule-formats/service.js',
+  // 批次 5g：b3c 23 个 .ts 新拉入 5 个 b3c 顶层 JS seam（只登记为传递，不加入 include）。
+  'src/modules/b3c/check-run-view.js',
+  'src/modules/b3c/hash.js',
+  'src/modules/b3c/ids.js',
+  'src/modules/b3c/repository.js',
+  'src/modules/b3c/settings.js',
 ];
 const TRANSITIVE_JS = [...TRANSITIVE_INFRA_JS, ...TRANSITIVE_MODULE_JS];
 const CHECKED_FILES = [...SHARED_FILES, ...PLATFORM_FILES, ...MODULES_FILES];
@@ -532,6 +572,12 @@ const listB3bMigratedSourceFiles = () =>
     ...listB3bAggregateMigratedFiles(),
     ...listB3bResourcesTs(),
   ].sort();
+// 批次 5g：b3c 只登记两个已迁移子目录（顶层 6 + tvbox 17 + ai 4 + check-runs 1 仍为 .js，属 5h）。
+const listB3cMigratedSourceFiles = () =>
+  [
+    ...listModuleSourceFiles('b3c/book-source'),
+    ...listModuleSourceFiles('b3c/subscription'),
+  ].sort();
 const listMigratedModuleSourceFiles = () =>
   [
     ...listModuleSourceFiles('auth'),
@@ -542,6 +588,7 @@ const listMigratedModuleSourceFiles = () =>
     ...listModuleSourceFiles('holidays'),
     ...listModuleSourceFiles('b4'),
     ...listB3bMigratedSourceFiles(),
+    ...listB3cMigratedSourceFiles(),
   ].sort();
 const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
 const readText = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -587,6 +634,24 @@ function assertB3bResourcesMigratedDirs() {
   );
 }
 
+// 批次 5g：b3c/book-source 递归 14/14、b3c/subscription 递归 9/9 全部 .ts；
+// b3c 其余 28 个 .js（5h）不得断言为 0。
+function assertB3cMigratedDirs() {
+  assert.deepEqual(
+    listB3cMigratedSourceFiles(),
+    [...B3C_FILES].sort(),
+    'b3c book-source/subscription 23 个 .ts 必须与受检集合一致',
+  );
+  assertTsOnly(listModuleSourceFiles('b3c/book-source'), 14, 'src/modules/b3c/book-source');
+  assertTsOnly(listModuleSourceFiles('b3c/subscription'), 9, 'src/modules/b3c/subscription');
+  const b3cEntries = fs.readdirSync(path.join(ROOT, 'src/modules/b3c'), { recursive: true });
+  assert.equal(
+    b3cEntries.filter((entry) => String(entry).endsWith('.js')).length,
+    28,
+    'b3c 其余 28 个 .js（顶层 6 + tvbox 17 + ai 4 + check-runs 1）属批次 5h，不得迁移',
+  );
+}
+
 test('GATE_DEV_STEPS：typecheck:backend 为非条件步骤，位于 contract:check 与 build:web 之间', () => {
   const matched = GATE_DEV_STEPS.filter((item) => item.name === 'typecheck:backend');
   assert.equal(matched.length, 1, 'gate:dev 应恰好包含一个 typecheck:backend');
@@ -608,7 +673,7 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   assert.ok(fs.existsSync(path.join(ROOT, 'scripts/typecheck-backend.mjs')));
 });
 
-test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared TS（3 试点 + 22 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 209 modules TS + 本地声明 + src/types 骨架 = 291', () => {
+test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared TS（3 试点 + 22 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 232 modules TS + 本地声明 + src/types 骨架 = 314', () => {
   const raw = readJson('tsconfig.backend.json');
   assert.equal(raw.extends, './tsconfig.base.json', '后端配置必须继承 tsconfig.base.json');
   const shown = runTsc(['-p', 'tsconfig.backend.json', '--showConfig']);
@@ -642,18 +707,18 @@ test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared 
   );
   assert.equal(
     raw.include.length,
-    291,
-    'include 必须恰为 291 = 286 受检 TS（62 shared + 15 platform + 209 modules）+ 4 src/types + 1 本地声明',
+    314,
+    'include 必须恰为 314 = 309 受检 TS（62 shared + 15 platform + 232 modules）+ 4 src/types + 1 本地声明',
   );
 });
 
-test('受检计数冻结：286 受检 TS = 62 shared + 15 platform + 209 modules；logs/profile/holidays/b4/b3b 全在集合；65 个传递 JS 只载入不检查', () => {
+test('受检计数冻结：309 受检 TS = 62 shared + 15 platform + 232 modules；logs/profile/holidays/b4/b3b/b3c 全在集合；70 个传递 JS 只载入不检查', () => {
   const raw = readJson('tsconfig.backend.json');
-  assert.equal(CHECKED_FILES.length, 286, '受检 TS 必须恰为 286（62 + 15 + 209）');
+  assert.equal(CHECKED_FILES.length, 309, '受检 TS 必须恰为 309（62 + 15 + 232）');
   assert.equal(
     MODULES_FILES.length,
-    209,
-    'modules 受检 TS 必须恰为 209（auth 10 + settings 9 + audit 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123）',
+    232,
+    'modules 受检 TS 必须恰为 232（auth 10 + settings 9 + audit 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 23）',
   );
   assert.equal(LOGS_FILES.length, 13, 'logs 受检 TS 必须恰为 13');
   assert.equal(PROFILE_FILES.length, 14, 'profile 受检 TS 必须恰为 14');
@@ -664,6 +729,7 @@ test('受检计数冻结：286 受检 TS = 62 shared + 15 platform + 209 modules
     123,
     'b3b 受检 TS 必须恰为 123（notifications 10 + subscriptions 6 + 顶层 8 + aggregates 54 + resources 45）',
   );
+  assert.equal(B3C_FILES.length, 23, 'b3c 受检 TS 必须恰为 23（book-source 14 + subscription 9）');
   assert.deepEqual(EXCLUDED_MODULE_FILES, [], 'modules 已全部纳入检查，排除清单必须为空');
   assert.equal(EXCLUDED_MODULE_FILE_COUNT, 0, 'modules 排除数必须为 0');
   assert.deepEqual(
@@ -677,8 +743,8 @@ test('受检计数冻结：286 受检 TS = 62 shared + 15 platform + 209 modules
   }
   assert.equal(
     TRANSITIVE_JS.length,
-    65,
-    '传递 JS 闭包必须恰为 65（7 infra + 58 modules；5f 将 resources 子目录 22 个移入 include，无新增）',
+    70,
+    '传递 JS 闭包必须恰为 70（7 infra + 63 modules；5g 新拉入 b3c 顶层 5 个 JS seam）',
   );
   for (const rel of PILOT_FILES) {
     assert.ok(raw.include.includes(rel), `试点文件 ${rel} 必须仍在检查范围内`);
@@ -818,7 +884,7 @@ test(`node:sqlite 本地声明：等价上游 ${DATABASE_SYNC}，并写明复核
   assert.match(text, /移除条件/);
 });
 
-test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 全部 .ts，b3b 123 个 .ts（aggregates 递归 54/54、resources 递归 45/45）', () => {
+test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 全部 .ts，b3b 123 个 .ts、b3c 23 个 .ts（b3c 其余 28 个 .js 属 5h）', () => {
   assertTsOnly(listModuleSourceFiles('auth'), 10, 'src/modules/auth');
   assertTsOnly(listModuleSourceFiles('settings'), 9, 'src/modules/settings');
   assertTsOnly(listModuleSourceFiles('audit-detail'), 6, 'src/modules/audit-detail');
@@ -834,6 +900,7 @@ test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 + l
   );
   // 批次 5f：resources 递归 45/45 .ts、0 .js。
   assertB3bResourcesMigratedDirs();
+  assertB3cMigratedDirs();
   assertTsOnly(listModuleSourceFiles('b3b/notifications'), 10, 'src/modules/b3b/notifications');
   assertTsOnly(listModuleSourceFiles('b3b/subscriptions'), 6, 'src/modules/b3b/subscriptions');
   assertB3bAggregateMigratedDirs();
@@ -864,7 +931,7 @@ test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 + l
   );
 });
 
-test('受检范围冻结：--listFiles = 286 受检 TS（62 shared + 15 platform + 209 modules）+ 4 个 src/types 骨架 + 本地声明 + 65 个传递加载 JS（7 infra + 58 modules，checkJs:false 不检查）= 356 项', () => {
+test('受检范围冻结：--listFiles = 309 受检 TS（62 shared + 15 platform + 232 modules）+ 4 个 src/types 骨架 + 本地声明 + 70 个传递加载 JS（7 infra + 63 modules，checkJs:false 不检查）= 384 项', () => {
   const result = runTsc(['-p', 'tsconfig.backend.json', '--noEmit', '--listFiles']);
   assert.equal(result.status, 0, `${result.stderr}${result.stdout}`);
   const repoFiles = result.stdout
@@ -880,8 +947,8 @@ test('受检范围冻结：--listFiles = 286 受检 TS（62 shared + 15 platform
   );
   assert.equal(
     repoFiles.length,
-    356,
-    '受检范围必须恰 356 项（286 受检 TS + 4 types + 1 声明 + 65 个传递加载 JS）',
+    384,
+    '受检范围必须恰 384 项（309 受检 TS + 4 types + 1 声明 + 70 个传递加载 JS）',
   );
   // checkJs:false 下 JS 只作为模块依赖载入，不进 include、不被检查（不得再为它们补注解）。
   for (const rel of TRANSITIVE_JS) {
@@ -892,7 +959,7 @@ test('受检范围冻结：--listFiles = 286 受检 TS（62 shared + 15 platform
   assert.deepEqual(EXCLUDED_SHARED_AI_FILES, [], 'ai 排除清单必须为空（0 个 ai .js）');
   assert.deepEqual(EXCLUDED_MODULE_FILES, [], 'modules 排除清单必须为空（0 个 modules .js）');
   for (const rel of MODULES_FILES) {
-    assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（modules 209/209 受检）`);
+    assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（modules 232/232 受检）`);
   }
   for (const rel of SHARED_AI_TOP_LEVEL_FILES) {
     assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（ai 顶层 6/6 受检）`);

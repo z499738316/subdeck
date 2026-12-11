@@ -1,8 +1,35 @@
 /* 书源体检批次执行器（DB 写 run/check 行；取消/超时冻结计数）。 */
 import { notifyBookSourceRun } from './notify.js';
 import { insertCheckRow, purgeBookSourceCheckData } from './rows.js';
+import type { PlatformDatabase } from '../../../types/db.js';
+import type { BookSourceTiming } from './constants.js';
+import type { BookSourceCheckResult } from './rows.js';
+import type { BookSourceEntry } from './universe.js';
+import type { BookSourceProbeOptions } from './probe.js';
+import type { BookSourceRunState } from './run.js';
 
-function insertRunRow(db, state, scope, resourceIds, scopeNames, skippedResources) {
+export interface BookSourceExecuteContext {
+  db: PlatformDatabase;
+  probeEntry(
+    entry: BookSourceEntry,
+    options: BookSourceProbeOptions,
+  ): Promise<BookSourceCheckResult>;
+  notify: ((payload: { [key: string]: unknown }) => unknown) | null;
+  clock(): number;
+  now(): number;
+  timing: BookSourceTiming;
+  runDeadlineAt?: number;
+  clearActive?(state: BookSourceRunState): void;
+}
+
+function insertRunRow(
+  db: PlatformDatabase,
+  state: BookSourceRunState,
+  scope: { mode: string; resourceIds: number[] },
+  resourceIds: number[],
+  scopeNames: string[],
+  skippedResources: Array<{ name: string; reason: string }>,
+): void {
   db.prepare(
     `INSERT INTO book_source_check_runs
       (run_id, trigger, scope_mode, scope_resource_ids, scope_names, started_at,
@@ -23,7 +50,7 @@ function insertRunRow(db, state, scope, resourceIds, scopeNames, skippedResource
   );
 }
 
-function updateCounts(db, state) {
+function updateCounts(db: PlatformDatabase, state: BookSourceRunState): void {
   if (state.finished) return;
   db.prepare(
     `UPDATE book_source_check_runs
@@ -40,7 +67,12 @@ function updateCounts(db, state) {
   );
 }
 
-function finalizeRun(db, state, now, { interrupted = false } = {}) {
+function finalizeRun(
+  db: PlatformDatabase,
+  state: BookSourceRunState,
+  now: number,
+  { interrupted = false }: { interrupted?: boolean } = {},
+): void {
   if (state.finished) return;
   state.finished = true;
   state.finishedAt = new Date(now).toISOString();
@@ -76,7 +108,12 @@ function finalizeRun(db, state, now, { interrupted = false } = {}) {
   state.active = false;
 }
 
-function recordResult(db, state, entry, result) {
+function recordResult(
+  db: PlatformDatabase,
+  state: BookSourceRunState,
+  entry: BookSourceEntry,
+  result: BookSourceCheckResult,
+): void {
   if (state.finished) return;
   insertCheckRow(db, result);
   state.checked += 1;
@@ -92,7 +129,11 @@ function recordResult(db, state, entry, result) {
   updateCounts(db, state);
 }
 
-function recordFailure(db, state, entry) {
+function recordFailure(
+  db: PlatformDatabase,
+  state: BookSourceRunState,
+  entry: BookSourceEntry,
+): void {
   if (state.finished) return;
   insertCheckRow(db, {
     runId: state.id,
@@ -111,7 +152,11 @@ function recordFailure(db, state, entry) {
   updateCounts(db, state);
 }
 
-function createWorker(ctx, state, queue) {
+function createWorker(
+  ctx: BookSourceExecuteContext,
+  state: BookSourceRunState,
+  queue: BookSourceEntry[],
+): () => Promise<void> {
   return async () => {
     while (queue.length) {
       if (state.finished) return;
@@ -166,7 +211,7 @@ function createWorker(ctx, state, queue) {
   };
 }
 
-async function executeRun(ctx, state) {
+async function executeRun(ctx: BookSourceExecuteContext, state: BookSourceRunState): Promise<void> {
   const queue = state.queue.slice();
   const workers = Math.min(4, Math.max(1, queue.length));
   const startedAtMs = Date.parse(state.startedAt);

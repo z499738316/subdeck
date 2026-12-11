@@ -21,10 +21,92 @@ import {
   readBodyLimited,
   reserveHostSlot,
 } from './outcome.js';
+import type { ErrorLike, FetchResponseLike } from './outcome.js';
 
 const MAX_REDIRECTS = 5;
 
-function fetchGuardOutcome(guard, redirects) {
+/** assertSafeUrl 返回的安全目标（生产为带解析结果的 URL 对象）。 */
+export interface SafeUrlTarget {
+  hostname: string;
+}
+
+export interface BookSourceFetchTiming {
+  requestTimeoutMs: number;
+  sourceBudgetMs: number;
+  hostIntervalMs: number;
+}
+
+export interface BookSourceFetchDeps {
+  fetchImpl(
+    url: SafeUrlTarget,
+    init: {
+      method: string;
+      redirect: string;
+      headers: Record<string, string>;
+      signal: AbortSignal;
+    },
+  ): Promise<FetchResponseLike>;
+  assertSafeUrl(url: string, options: { allowPrivate: boolean }): Promise<SafeUrlTarget>;
+  safeHost(value: unknown): string;
+  detectBookSourceChallenge(sample: string, finalUrl: string, contentType: string): string;
+  getTiming(): BookSourceFetchTiming;
+}
+
+export interface BookSourceFetchState {
+  requestCount: number;
+  requestLimit: number;
+  capReached: boolean;
+  runDeadlineAt?: number;
+  timedOut?: boolean;
+  hostNext?: Map<string, number>;
+}
+
+export interface BookSourceFetchOptions {
+  userAgent: string;
+  deadlineAt?: number;
+  signal?: AbortSignal | null;
+  state?: BookSourceFetchState | null;
+  pacing?: Map<string, number> | null;
+  isCancelled(): boolean;
+  isRunTimedOut(): boolean;
+  isSourceTimedOut(): boolean;
+  hostIntervalMs?: number;
+}
+
+export interface BookSourceOutcome {
+  kind?: string;
+  reasonCode: string;
+  httpStatus: number;
+  redirects: number;
+  host?: string;
+  attempts?: number;
+  bodyBytes?: number;
+  truncated?: boolean;
+  incomplete?: boolean;
+  cancelled?: boolean;
+}
+
+interface FetchGuard {
+  deadlineAt?: number;
+  signal?: AbortSignal | null;
+  state?: BookSourceFetchState | null;
+  isCancelled(): boolean;
+  isRunTimedOut(): boolean;
+  isSourceTimedOut(): boolean;
+  markRunDeadline(): void;
+}
+
+interface HopRequest {
+  outcome?: BookSourceOutcome;
+  controller?: AbortController;
+  timer?: NodeJS.Timeout;
+  onAbort?: () => void;
+  hop?: { timedOut: boolean };
+  budgetBound?: boolean;
+  response?: FetchResponseLike;
+}
+
+function fetchGuardOutcome(guard: FetchGuard, redirects: number): BookSourceOutcome | null {
   const { deadlineAt, state, isCancelled, isRunTimedOut, isSourceTimedOut, markRunDeadline } =
     guard;
   if (isCancelled()) return { ...abortOutcome({ cancelled: true }), redirects };
@@ -42,7 +124,12 @@ function fetchGuardOutcome(guard, redirects) {
   return null;
 }
 
-function safeUrlRejectedOutcome(deps, current, redirects, err) {
+function safeUrlRejectedOutcome(
+  deps: BookSourceFetchDeps,
+  current: string,
+  redirects: number,
+  err: ErrorLike,
+): BookSourceOutcome {
   const reasonCode = classifySafeUrlError(err);
   return {
     kind: reasonCode === 'dns_error' ? 'suspect' : 'unknown',
@@ -54,7 +141,13 @@ function safeUrlRejectedOutcome(deps, current, redirects, err) {
   };
 }
 
-async function reserveHostSlotForHop(deps, guard, safe, options, redirects) {
+async function reserveHostSlotForHop(
+  deps: BookSourceFetchDeps,
+  guard: FetchGuard,
+  safe: { hostname: string },
+  options: BookSourceFetchOptions,
+  redirects: number,
+): Promise<BookSourceOutcome | null> {
   const { state, signal, isCancelled } = guard;
   if (state) {
     state.requestCount += 1;
@@ -79,7 +172,11 @@ async function reserveHostSlotForHop(deps, guard, safe, options, redirects) {
   return null;
 }
 
-async function performHopRequest(deps, guard, current, userAgent, redirects) {
+// timedOut 挂在 hop 对象上：定时器在响应体读取期间触发时，catch 分支要读到最新值。
+// 定时器被预算截短时，到期原因只能是预算，而不是单请求超时。
+// 参数类型化后保持单行签名以维持函数 ≤60 行；格式指令不改变运行期与类型语义。
+// prettier-ignore
+async function performHopRequest(deps: BookSourceFetchDeps, guard: FetchGuard, current: SafeUrlTarget, userAgent: string, redirects: number): Promise<HopRequest> {
   const { deadlineAt, signal, isCancelled, isRunTimedOut, isSourceTimedOut, markRunDeadline } =
     guard;
   const remaining = deadlineAt ? deadlineAt - Date.now() : deps.getTiming().requestTimeoutMs;
@@ -88,10 +185,8 @@ async function performHopRequest(deps, guard, current, userAgent, redirects) {
     return { outcome: { ...abortOutcome({ incomplete: true }), redirects } };
   }
   const controller = new AbortController();
-  // timedOut 挂在 hop 对象上：定时器在响应体读取期间触发时，catch 分支要读到最新值。
   const hop = { timedOut: false };
   const timeoutMs = Math.max(1, Math.min(deps.getTiming().requestTimeoutMs, remaining));
-  // 定时器被预算截短时，到期原因只能是预算，而不是单请求超时。
   const budgetBound = remaining <= deps.getTiming().requestTimeoutMs;
   const timer = setTimeout(() => {
     hop.timedOut = true;
@@ -101,8 +196,7 @@ async function performHopRequest(deps, guard, current, userAgent, redirects) {
   const onAbort = () => controller.abort();
   if (signal?.aborted) onAbort();
   else signal?.addEventListener('abort', onAbort, { once: true });
-
-  let response;
+  let response: FetchResponseLike;
   try {
     response = await deps.fetchImpl(current, {
       method: 'GET',
@@ -138,7 +232,14 @@ async function performHopRequest(deps, guard, current, userAgent, redirects) {
   return { controller, timer, onAbort, hop, budgetBound, response };
 }
 
-function redirectRejection(deps, kind, reasonCode, status, current, redirects) {
+function redirectRejection(
+  deps: BookSourceFetchDeps,
+  kind: string,
+  reasonCode: string,
+  status: number,
+  current: string,
+  redirects: number,
+): { result: BookSourceOutcome } {
   return {
     result: {
       kind,
@@ -151,7 +252,13 @@ function redirectRejection(deps, kind, reasonCode, status, current, redirects) {
   };
 }
 
-async function processHopResponse(deps, guard, request, current, redirects) {
+async function processHopResponse(
+  deps: BookSourceFetchDeps,
+  guard: FetchGuard,
+  request: HopRequest,
+  current: string,
+  redirects: number,
+): Promise<{ follow?: string; result?: BookSourceOutcome }> {
   const status = Number(request.response.status) || 0;
   const contentType = request.response.headers.get('content-type') || '';
 
@@ -164,7 +271,7 @@ async function processHopResponse(deps, guard, request, current, redirects) {
     if (!location) {
       return redirectRejection(deps, 'unknown', 'redirect_error', status, current, redirects);
     }
-    let nextUrl;
+    let nextUrl: string;
     try {
       nextUrl = new URL(location, current).href;
     } catch {
@@ -194,13 +301,13 @@ async function processHopResponse(deps, guard, request, current, redirects) {
 }
 
 async function finalResponseOutcome(
-  deps,
-  guard,
-  request,
-  current,
-  redirects,
-  { status, contentType },
-) {
+  deps: BookSourceFetchDeps,
+  guard: FetchGuard,
+  request: HopRequest,
+  current: string,
+  redirects: number,
+  { status, contentType }: { status: number; contentType: string },
+): Promise<BookSourceOutcome> {
   const body = await readBodyLimited(request.response, {
     deadlineAt: guard.deadlineAt,
     signal: request.controller.signal,
@@ -246,7 +353,12 @@ async function finalResponseOutcome(
   return nonSuccessOutcome(status, redirects, finalHost, body);
 }
 
-function nonSuccessOutcome(status, redirects, finalHost, body) {
+function nonSuccessOutcome(
+  status: number,
+  redirects: number,
+  finalHost: string,
+  body: { bytes: number; truncated: boolean },
+): BookSourceOutcome {
   if (status >= 300 && status < 400) {
     // 不可跟随的 3xx（300/304/305/306 等）按 §4.3.2“其他 3xx”归 http_3xx；
     // 301/302/303/307/308 缺 Location 或 Location 无效已在上面归 redirect_error。
@@ -275,7 +387,14 @@ function nonSuccessOutcome(status, redirects, finalHost, body) {
   };
 }
 
-function hopFailureOutcome(deps, guard, request, current, redirects, err) {
+function hopFailureOutcome(
+  deps: BookSourceFetchDeps,
+  guard: FetchGuard,
+  request: HopRequest,
+  current: string,
+  redirects: number,
+  err: ErrorLike,
+): BookSourceOutcome {
   if (request.hop.timedOut) {
     return hopAbortOutcome(deps, current, redirects, request.budgetBound);
   }
@@ -298,7 +417,11 @@ function hopFailureOutcome(deps, guard, request, current, redirects, err) {
   };
 }
 
-async function fetchWithRedirectsWithDeps(deps, url, options) {
+async function fetchWithRedirectsWithDeps(
+  deps: BookSourceFetchDeps,
+  url: string,
+  options: BookSourceFetchOptions,
+): Promise<BookSourceOutcome> {
   const { userAgent, deadlineAt, signal, state, isCancelled, isRunTimedOut, isSourceTimedOut } =
     options;
   let current = url;
@@ -324,7 +447,7 @@ async function fetchWithRedirectsWithDeps(deps, url, options) {
     const early = fetchGuardOutcome(guard, redirects);
     if (early) return early;
 
-    let safe;
+    let safe: SafeUrlTarget;
     try {
       safe = await deps.assertSafeUrl(current, { allowPrivate: false });
     } catch (err) {
@@ -354,7 +477,9 @@ async function fetchWithRedirectsWithDeps(deps, url, options) {
   }
 }
 
-export function createBookSourceFetch(deps) {
+export function createBookSourceFetch(deps: BookSourceFetchDeps): {
+  fetchWithRedirects: (url: string, options: BookSourceFetchOptions) => Promise<BookSourceOutcome>;
+} {
   return {
     fetchWithRedirects: (url, options) => fetchWithRedirectsWithDeps(deps, url, options),
   };

@@ -4,20 +4,86 @@
  * 浏览器 UA 清洗；不写入完整 URL/正文。
  */
 import { firstUrlLine, hostOf, sanitizeUserAgent } from './helpers.js';
+import type { FetchResponseLike } from '../book-source/outcome.js';
 
 const MAX_REDIRECTS = 5;
 const DEFAULT_UA = 'clash.meta/v1.19.33';
 
-function parseNonNegativeInt(value) {
+export interface SubscriptionUserInfo {
+  upload: number | null;
+  download: number | null;
+  total: number | null;
+  expire: number | null;
+  userinfoPresent: boolean;
+}
+
+export interface SubscriptionProbeOutcome {
+  status: string;
+  kind: string;
+  errorCode: string;
+  httpStatus: number;
+  ttfbMs: number;
+  host: string;
+  contentType: string;
+  userinfo: SubscriptionUserInfo;
+  redirects: number;
+  noFlow?: boolean;
+}
+
+export interface SubscriptionProbeDeps {
+  fetchImpl(
+    url: URL,
+    init: {
+      method: string;
+      redirect: string;
+      headers: Record<string, string>;
+      signal: AbortSignal;
+    },
+  ): Promise<FetchResponseLike>;
+  assertSafeUrl(url: string, options: { allowPrivate: boolean }): Promise<URL>;
+  timeoutMs?: number;
+}
+
+/** 未迁移 JS seam 与注入错误的宽松形状（只读取固定 code/name，不改运行期）。 */
+interface ProbeErrorLike {
+  message?: unknown;
+  code?: unknown;
+  name?: unknown;
+  cause?: ProbeErrorLike;
+  errors?: ProbeErrorLike[];
+}
+
+interface HopContext {
+  current: URL;
+  host: string;
+  userAgent: string;
+  started: number;
+  deadline: number;
+  redirects: number;
+  fetchImpl: SubscriptionProbeDeps['fetchImpl'];
+  assertSafeUrl: SubscriptionProbeDeps['assertSafeUrl'];
+  signal: AbortSignal | null;
+  ttfbMs?: number;
+  contentType?: string;
+}
+
+interface HopResult {
+  outcome?: SubscriptionProbeOutcome;
+  response?: FetchResponseLike;
+  ttfbMs?: number;
+  contentType?: string;
+}
+
+function parseNonNegativeInt(value: unknown): number | null {
   const text = String(value ?? '').trim();
   if (!/^\d+$/.test(text)) return null;
   const parsed = Number.parseInt(text, 10);
   return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
-export function parseSubscriptionUserInfo(raw) {
+export function parseSubscriptionUserInfo(raw: unknown): SubscriptionUserInfo {
   const text = String(raw || '').trim();
-  const result = {
+  const result: SubscriptionUserInfo = {
     upload: null,
     download: null,
     total: null,
@@ -85,7 +151,7 @@ const NETWORK_CODES = new Set([
 ]);
 const STORED_CODES = new Set([...TLS_CODES, ...DNS_CODES, ...NETWORK_CODES]);
 
-function collectCodes(err, out = [], depth = 0) {
+function collectCodes(err: ProbeErrorLike, out: string[] = [], depth = 0): string[] {
   if (!err || depth > 4) return out;
   const code = String(err.code || '').toUpperCase();
   if (code) out.push(code);
@@ -96,17 +162,17 @@ function collectCodes(err, out = [], depth = 0) {
   return out;
 }
 
-function classifySafeUrlError(err) {
+function classifySafeUrlError(err: ProbeErrorLike): string {
   const message = String(err?.message || '');
   if (message.includes('内网') || message.includes('本地网络')) return 'blocked_private';
   if (message.includes('无法解析')) return 'dns';
   return 'invalid_url';
 }
 
-function classifyProbeError(err) {
+function classifyProbeError(err: ProbeErrorLike): { kind: string; errorCode: string } {
   const codes = collectCodes(err);
   const stored = codes.filter((code) => STORED_CODES.has(code));
-  const pick = (allow) => stored.find(allow) || '';
+  const pick = (allow: (code: string) => boolean) => stored.find(allow) || '';
   if (err?.name === 'AbortError' || err?.name === 'TimeoutError') {
     return { kind: 'timeout', errorCode: pick((code) => NETWORK_CODES.has(code)) };
   }
@@ -128,7 +194,16 @@ function makeOutcome({
   ttfbMs,
   contentType,
   userinfo,
-}) {
+}: {
+  host: string;
+  redirects: number;
+  kind: string;
+  errorCode: string;
+  httpStatus: number;
+  ttfbMs: number;
+  contentType: string;
+  userinfo: SubscriptionUserInfo;
+}): SubscriptionProbeOutcome {
   return {
     status: kind ? 'failed' : 'ok',
     kind,
@@ -142,7 +217,11 @@ function makeOutcome({
   };
 }
 
-function failedOutcome(context, kind, httpStatus = 0) {
+function failedOutcome(
+  context: { host: string; redirects: number },
+  kind: string,
+  httpStatus = 0,
+): SubscriptionProbeOutcome {
   return makeOutcome({
     host: context.host,
     redirects: context.redirects,
@@ -155,7 +234,7 @@ function failedOutcome(context, kind, httpStatus = 0) {
   });
 }
 
-async function requestHop(ctx) {
+async function requestHop(ctx: HopContext): Promise<HopResult> {
   const remaining = ctx.deadline - Date.now();
   if (remaining <= 0) return { outcome: failedOutcome(ctx, 'timeout') };
   const controller = new AbortController();
@@ -163,7 +242,7 @@ async function requestHop(ctx) {
   const onAbort = () => controller.abort();
   if (ctx.signal?.aborted) onAbort();
   else ctx.signal?.addEventListener('abort', onAbort, { once: true });
-  let response;
+  let response: FetchResponseLike;
   try {
     response = await ctx.fetchImpl(ctx.current, {
       method: 'GET',
@@ -198,7 +277,10 @@ async function requestHop(ctx) {
   };
 }
 
-async function followRedirect(response, ctx) {
+async function followRedirect(
+  response: FetchResponseLike,
+  ctx: HopContext,
+): Promise<{ outcome?: SubscriptionProbeOutcome; current?: URL }> {
   if (response.body) await response.body.cancel().catch(() => {});
   if (ctx.redirects >= MAX_REDIRECTS) {
     return { outcome: failedOutcome(ctx, 'redirects', response.status) };
@@ -215,7 +297,10 @@ async function followRedirect(response, ctx) {
   }
 }
 
-async function finalOutcome(response, ctx) {
+async function finalOutcome(
+  response: FetchResponseLike,
+  ctx: HopContext,
+): Promise<SubscriptionProbeOutcome> {
   if (response.body) await response.body.cancel().catch(() => {});
   const ok = response.status >= 200 && response.status < 300;
   return makeOutcome({
@@ -230,7 +315,16 @@ async function finalOutcome(response, ctx) {
   });
 }
 
-export function createSubscriptionProbe({ fetchImpl, assertSafeUrl, timeoutMs = 10_000 } = {}) {
+export type SubscriptionProbeFn = (
+  url: unknown,
+  options?: { ua?: unknown; timeoutMs?: unknown; signal?: AbortSignal | null },
+) => Promise<SubscriptionProbeOutcome>;
+
+export function createSubscriptionProbe({
+  fetchImpl,
+  assertSafeUrl,
+  timeoutMs = 10_000,
+}: Partial<SubscriptionProbeDeps> = {}): SubscriptionProbeFn {
   if (typeof fetchImpl !== 'function') throw new Error('订阅探测需要 fetchImpl');
   if (typeof assertSafeUrl !== 'function') throw new Error('订阅探测需要 assertSafeUrl');
   return async function probeSubscriptionUrl(
@@ -242,7 +336,7 @@ export function createSubscriptionProbe({ fetchImpl, assertSafeUrl, timeoutMs = 
     const deadline = started + Math.max(1, Number(override) || timeoutMs);
     const host = hostOf(initial);
     const userAgent = sanitizeUserAgent(ua) || DEFAULT_UA;
-    let current;
+    let current: URL;
     try {
       current = await assertSafeUrl(initial, { allowPrivate: false });
     } catch (err) {

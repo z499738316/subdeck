@@ -1,8 +1,80 @@
 /* 订阅体检 DB 行（注入 3.0 db；SQL 与旧实现一致，只写 subscription_checks）。 */
+import type { PlatformDatabase } from '../../../types/db.js';
+import type { SubscriptionUserInfo } from './probe.js';
+
 const HISTORY_LIMIT = 100;
 const HISTORY_DAYS = 90;
 
-export function rowToCheck(row, statusLabel, errorKindLabel) {
+/** DB 行形状（SQL 行 → 本地行接口，仅在查询边界断言）。 */
+export interface SubscriptionCheckRow {
+  id: number | bigint;
+  subscription_name: string;
+  display_name: string;
+  trigger: string;
+  status: string;
+  http_status: number;
+  ttfb_ms: number;
+  error_kind: string;
+  error_code: string;
+  host: string;
+  content_type: string;
+  upload: number | null;
+  download: number | null;
+  total: number | null;
+  expire: number | null;
+  userinfo_present: number;
+  no_flow: number;
+  config_signature: string;
+  checked_at: string;
+  created_at: string;
+  [key: string]: unknown;
+}
+
+export interface SubscriptionCheckView {
+  id: number;
+  name: string;
+  displayName: string;
+  trigger: string;
+  status: string;
+  statusLabel: string;
+  httpStatus: number;
+  ttfbMs: number;
+  errorKind: string;
+  errorLabel: string;
+  errorCode: string;
+  host: string;
+  contentType: string;
+  upload: number | null;
+  download: number | null;
+  total: number | null;
+  expire: number | null;
+  userinfoPresent: boolean;
+  noFlow: boolean;
+  configSignature: string;
+  checkedAt: string;
+}
+
+export interface SubscriptionCheckInsert {
+  name: string;
+  displayName?: string;
+  trigger?: string;
+  status: string;
+  httpStatus?: number;
+  ttfbMs?: number;
+  errorKind?: string;
+  errorCode?: string;
+  host?: string;
+  contentType?: string;
+  userinfo: SubscriptionUserInfo;
+  noFlow?: boolean;
+  signature?: string;
+}
+
+export function rowToCheck(
+  row: SubscriptionCheckRow | null | undefined,
+  statusLabel: (status: string) => string,
+  errorKindLabel: (kind: string) => string,
+): SubscriptionCheckView | null {
   if (!row) return null;
   return {
     id: Number(row.id),
@@ -29,7 +101,7 @@ export function rowToCheck(row, statusLabel, errorKindLabel) {
   };
 }
 
-function pruneHistory(db, name, now) {
+function pruneHistory(db: PlatformDatabase, name: string, now: number): void {
   const cutoff = new Date(now - HISTORY_DAYS * 86400_000).toISOString();
   db.prepare(
     `DELETE FROM subscription_checks
@@ -50,7 +122,11 @@ function pruneHistory(db, name, now) {
   ).run(String(name), cutoff, String(name));
 }
 
-export function insertCheckRow(db, result, { now = Date.now() } = {}) {
+export function insertCheckRow(
+  db: PlatformDatabase,
+  result: SubscriptionCheckInsert,
+  { now = Date.now() }: { now?: number } = {},
+): number {
   const at = new Date(now).toISOString();
   const info = db
     .prepare(
@@ -85,39 +161,39 @@ export function insertCheckRow(db, result, { now = Date.now() } = {}) {
   return Number(info.lastInsertRowid);
 }
 
-export function latestRow(db, name) {
-  return (
-    db
-      .prepare(
-        'SELECT * FROM subscription_checks WHERE subscription_name = ? ORDER BY id DESC LIMIT 1',
-      )
-      .get(String(name)) || null
-  );
+export function latestRow(db: PlatformDatabase, name: unknown): SubscriptionCheckRow | null {
+  return (db
+    .prepare(
+      'SELECT * FROM subscription_checks WHERE subscription_name = ? ORDER BY id DESC LIMIT 1',
+    )
+    .get(String(name)) || null) as SubscriptionCheckRow | null;
 }
 
-export function latestOkRow(db, name) {
-  return (
-    db
-      .prepare(
-        `SELECT * FROM subscription_checks
+export function latestOkRow(db: PlatformDatabase, name: unknown): SubscriptionCheckRow | null {
+  return (db
+    .prepare(
+      `SELECT * FROM subscription_checks
           WHERE subscription_name = ? AND status = 'ok'
           ORDER BY id DESC LIMIT 1`,
-      )
-      .get(String(name)) || null
-  );
+    )
+    .get(String(name)) || null) as SubscriptionCheckRow | null;
 }
 
-export function recentOkRows(db, name, limit = 10) {
+export function recentOkRows(
+  db: PlatformDatabase,
+  name: unknown,
+  limit = 10,
+): Array<{ ttfb_ms?: unknown }> {
   return db
     .prepare(
       `SELECT ttfb_ms FROM subscription_checks
         WHERE subscription_name = ? AND status = 'ok'
         ORDER BY id DESC LIMIT ?`,
     )
-    .all(String(name), limit);
+    .all(String(name), limit) as Array<{ ttfb_ms?: unknown }>;
 }
 
-export function latestRowsByName(db) {
+export function latestRowsByName(db: PlatformDatabase): SubscriptionCheckRow[] {
   return db
     .prepare(
       `SELECT c.* FROM subscription_checks c
@@ -128,10 +204,10 @@ export function latestRowsByName(db) {
         ) latest ON latest.max_id = c.id
        ORDER BY c.subscription_name COLLATE NOCASE ASC`,
     )
-    .all();
+    .all() as SubscriptionCheckRow[];
 }
 
-export function latestOkRowsByName(db) {
+export function latestOkRowsByName(db: PlatformDatabase): Map<string, SubscriptionCheckRow> {
   const rows = db
     .prepare(
       `SELECT c.* FROM subscription_checks c
@@ -142,24 +218,29 @@ export function latestOkRowsByName(db) {
            GROUP BY subscription_name
         ) latest ON latest.max_id = c.id`,
     )
-    .all();
+    .all() as SubscriptionCheckRow[];
   return new Map(rows.map((row) => [row.subscription_name, row]));
 }
 
-export function latestAnyCheckAt(db) {
+export function latestAnyCheckAt(db: PlatformDatabase): string {
   const row = db
     .prepare('SELECT checked_at FROM subscription_checks ORDER BY id DESC LIMIT 1')
-    .get();
+    .get() as { checked_at: string } | undefined;
   return row?.checked_at || '';
 }
 
-export function recentCheckRows(db, name, limit = 10) {
-  return db
-    .prepare(
-      `SELECT * FROM subscription_checks
+export function recentCheckRows(
+  db: PlatformDatabase,
+  name: unknown,
+  limit = 10,
+): SubscriptionCheckRow[] {
+  return (
+    db
+      .prepare(
+        `SELECT * FROM subscription_checks
         WHERE subscription_name = ?
         ORDER BY id DESC LIMIT ?`,
-    )
-    .all(String(name), limit)
-    .slice(0, limit);
+      )
+      .all(String(name), limit) as SubscriptionCheckRow[]
+  ).slice(0, limit);
 }

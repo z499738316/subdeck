@@ -3,6 +3,8 @@ import { HttpError } from '../../../infra/errors.js';
 import { bookSourceRunView } from '../check-run-view.js';
 import { reasonLabel, statusLabel } from './constants.js';
 import { buildBookSourceUniverse } from './universe.js';
+import type { PlatformDatabase } from '../../../types/db.js';
+import type { BookSourceCheckRow } from './rows.js';
 
 const COLUMNS = [
   '合集',
@@ -20,7 +22,7 @@ const COLUMNS = [
 const MAX_ROWS = 200;
 const STATUS_VALUES = new Set(['all', 'pass', 'suspect', 'unknown']);
 
-function cleanHost(value) {
+function cleanHost(value: unknown): string {
   const text = String(value ?? '').trim();
   if (!text) return '';
   const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `http://${text}`;
@@ -31,31 +33,31 @@ function cleanHost(value) {
   }
 }
 
-function csvCell(value) {
+function csvCell(value: unknown): string {
   let text = String(value ?? '');
   if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
   return `"${text.replaceAll('"', '""')}"`;
 }
 
-function csvLine(values) {
+function csvLine(values: unknown[]): string {
   return `${values.map(csvCell).join(',')}\r\n`;
 }
 
-function safeRunId(value) {
+function safeRunId(value: unknown): string {
   const cleaned = String(value ?? '').replace(/[^A-Za-z0-9._-]/g, '');
   return cleaned || 'run';
 }
 
-function filenameFor(runId, now) {
+function filenameFor(runId: unknown, now: number): string {
   const beijing = new Date(now + 8 * 3600 * 1000);
-  const pad = (value) => String(value).padStart(2, '0');
+  const pad = (value: number) => String(value).padStart(2, '0');
   const stamp = `${beijing.getUTCFullYear()}${pad(beijing.getUTCMonth() + 1)}${pad(
     beijing.getUTCDate(),
   )}-${pad(beijing.getUTCHours())}${pad(beijing.getUTCMinutes())}`;
   return `book-source-checks-${safeRunId(runId)}-${stamp}.csv`;
 }
 
-function collectionNamesFor(db) {
+function collectionNamesFor(db: PlatformDatabase): Map<string, string> {
   const universe = buildBookSourceUniverse(db, {
     resourceIds: null,
     includeDisabledResources: true,
@@ -73,7 +75,7 @@ function collectionNamesFor(db) {
   return map;
 }
 
-function rowValues(row, collections) {
+function rowValues(row: BookSourceCheckRow, collections: Map<string, string>): string[] {
   return [
     collections.get(row.source_hash) || row.source_group || '',
     row.source_name || '',
@@ -89,7 +91,16 @@ function rowValues(row, collections) {
   ];
 }
 
-export function exportBookSourceRun({ db, clock = Date.now } = {}) {
+export function exportBookSourceRun({
+  db,
+  clock = Date.now,
+}: {
+  db?: PlatformDatabase;
+  clock?: () => number;
+} = {}): (
+  run: { run_id?: unknown },
+  options?: { status?: string; state?: unknown },
+) => { csv: string; rows: number; truncated: boolean; disposition: string } {
   if (!db) throw new Error('导出需要 db');
   return function exportRun(run, { status = 'all', state = null } = {}) {
     const view = bookSourceRunView(run, state);
@@ -105,7 +116,7 @@ export function exportBookSourceRun({ db, clock = Date.now } = {}) {
         fieldErrors: [{ path: 'query.status', message: '必须是 all/pass/suspect/unknown' }],
       });
     }
-    const params = [];
+    const params: string[] = [];
     const where = ['run_id = ?'];
     params.push(String(run.run_id));
     if (status !== 'all') {
@@ -117,7 +128,7 @@ export function exportBookSourceRun({ db, clock = Date.now } = {}) {
         `SELECT * FROM book_source_checks WHERE ${where.join(' AND ')}
          ORDER BY checked_at ASC, id ASC LIMIT ?`,
       )
-      .all(...params, MAX_ROWS + 1);
+      .all(...params, MAX_ROWS + 1) as BookSourceCheckRow[];
     if (!rows.length) {
       throw new HttpError(409, '没有可导出的体检结果', { code: 'export_empty' });
     }

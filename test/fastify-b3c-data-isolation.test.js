@@ -18,6 +18,31 @@ const AI_TOP_LEVEL_FILES = [
   'src/shared/ai/aggregate-targets.ts',
   'src/shared/ai/billable-request.ts',
 ];
+const B3C_MIGRATED_FILES = [
+  'src/modules/b3c/book-source/challenge.ts',
+  'src/modules/b3c/book-source/constants.ts',
+  'src/modules/b3c/book-source/execute.ts',
+  'src/modules/b3c/book-source/export.ts',
+  'src/modules/b3c/book-source/fetch.ts',
+  'src/modules/b3c/book-source/notify.ts',
+  'src/modules/b3c/book-source/outcome.ts',
+  'src/modules/b3c/book-source/probe.ts',
+  'src/modules/b3c/book-source/rows.ts',
+  'src/modules/b3c/book-source/run.ts',
+  'src/modules/b3c/book-source/service.ts',
+  'src/modules/b3c/book-source/single.ts',
+  'src/modules/b3c/book-source/universe.ts',
+  'src/modules/b3c/book-source/views.ts',
+  'src/modules/b3c/subscription/directory.ts',
+  'src/modules/b3c/subscription/helpers.ts',
+  'src/modules/b3c/subscription/item.ts',
+  'src/modules/b3c/subscription/notify.ts',
+  'src/modules/b3c/subscription/probe.ts',
+  'src/modules/b3c/subscription/rows.ts',
+  'src/modules/b3c/subscription/run.ts',
+  'src/modules/b3c/subscription/service.ts',
+  'src/modules/b3c/subscription/views.ts',
+];
 const CHECK_TABLES = [
   'subscription_checks',
   'book_source_check_runs',
@@ -165,6 +190,13 @@ test('GET /ai/usage 只读：不删不改计数、不写 aggregates/resources/se
   assert.deepEqual(ctx.db.prepare('SELECT * FROM resources ORDER BY id').all(), resources);
 });
 
+// 批次 5g：23 个 b3c 子目录 .ts 必须全部可达（roots 收 .ts，不静默缩水）。
+function assertTargetsReachable(reached, targets) {
+  for (const targetRel of targets) {
+    assert.ok(reached.includes(targetRel), `B3c import 图必须到达 ${targetRel}`);
+  }
+}
+
 test('import 图：新组合根/路由/服务不命中旧 db/crypto/paths/门面/AI 服务', () => {
   const roots = [
     'src/composition/b3c-services.js',
@@ -173,7 +205,11 @@ test('import 图：新组合根/路由/服务不命中旧 db/crypto/paths/门面
     'src/http/fastify/routes/b3c-ai-routes.js',
     ...fs
       .readdirSync(path.join(ROOT, 'src/modules/b3c'), { recursive: true })
-      .filter((name) => String(name).endsWith('.js'))
+      // 批次 5g：roots 必须同时收 .ts，否则 book-source/subscription 23 个文件在 import 图静默消失。
+      .filter((name) => {
+        const text = String(name);
+        return text.endsWith('.js') || text.endsWith('.ts');
+      })
       .map((name) => path.join('src/modules/b3c', String(name))),
   ];
   const seen = new Set();
@@ -218,9 +254,8 @@ test('import 图：新组合根/路由/服务不命中旧 db/crypto/paths/门面
   );
   // 批次 3c：B3c 闭包实际可达 ai 顶层 6 个 .ts（.js 说明符解析到同路径 .ts）。
   const reached = [...seen].map(rel);
-  for (const targetRel of AI_TOP_LEVEL_FILES) {
-    assert.ok(reached.includes(targetRel), `B3c import 图必须到达 ${targetRel}`);
-  }
+  assertTargetsReachable(reached, AI_TOP_LEVEL_FILES);
+  assertTargetsReachable(reached, B3C_MIGRATED_FILES);
 });
 
 test('B7：旧 HTTP/旧 DB 路径不存在；package 依赖白名单不变', () => {

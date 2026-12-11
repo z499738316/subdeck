@@ -5,12 +5,60 @@
 import { HttpError } from '../../../infra/errors.js';
 import { readSubscriptionStates } from '../repository.js';
 import { subscriptionIdForName } from '../../b3b/service.js';
+import type { PlatformDatabase } from '../../../types/db.js';
 
-function text(value) {
+export interface SubscriptionDirectoryItem {
+  subscriptionId: string;
+  name: string;
+  displayName: string;
+  remark: string;
+  source: string;
+  url: string;
+  ua: string;
+  noFlow: boolean;
+  mergeSources: string;
+  enabled: boolean;
+}
+
+/** 订阅 item 的宽松读取形状（引擎列表/数据库历史/视图入参共用）。 */
+export interface SubscriptionLike {
+  subscriptionId?: string;
+  name?: string;
+  displayName?: string;
+  remark?: string;
+  source?: string;
+  url?: string;
+  ua?: string;
+  noFlow?: boolean;
+  enabled?: boolean;
+  host?: string;
+}
+
+/** Sub-Store 列表项宽松形状（只读取白名单字段）。 */
+interface SubstoreItemLike {
+  name?: unknown;
+  url?: unknown;
+  displayName?: unknown;
+  'display-name'?: unknown;
+  remark?: unknown;
+  ua?: unknown;
+  noFlow?: unknown;
+  mergeSources?: string;
+}
+
+export interface SubstoreClientLike {
+  configured?: unknown;
+  listSubscriptions?: () => Promise<unknown>;
+}
+
+function text(value: unknown): string {
   return String(value ?? '').trim();
 }
 
-function mapSubscription(raw, states) {
+function mapSubscription(
+  raw: SubstoreItemLike,
+  states: Map<string, unknown>,
+): SubscriptionDirectoryItem {
   const name = text(raw?.name);
   const url = text(raw?.url);
   return {
@@ -27,13 +75,18 @@ function mapSubscription(raw, states) {
   };
 }
 
-export function createSubscriptionDirectory({ db, substore } = {}) {
+export function createSubscriptionDirectory({
+  db,
+  substore,
+}: { db?: PlatformDatabase; substore?: SubstoreClientLike | null } = {}): {
+  list(): Promise<SubscriptionDirectoryItem[]>;
+} {
   if (!db) throw new Error('订阅目录需要 db');
-  async function list() {
+  async function list(): Promise<SubscriptionDirectoryItem[]> {
     if (!substore || typeof substore.listSubscriptions !== 'function' || !substore.configured) {
       throw new HttpError(503, '订阅引擎未就绪', { code: 'unavailable' });
     }
-    let data;
+    let data: unknown;
     try {
       data = await substore.listSubscriptions();
     } catch (err) {

@@ -277,11 +277,38 @@ const MIGRATED_B3B_TS = [
   'src/modules/b3b/resources/versions/shared.ts',
   'src/modules/b3b/resources/versions/summary.ts',
 ];
+// 批次 5g：b3c/book-source 14 + b3c/subscription 9 必须仍在本测试的扫描集合内。
+const MIGRATED_B3C_TS = [
+  'src/modules/b3c/book-source/challenge.ts',
+  'src/modules/b3c/book-source/constants.ts',
+  'src/modules/b3c/book-source/execute.ts',
+  'src/modules/b3c/book-source/export.ts',
+  'src/modules/b3c/book-source/fetch.ts',
+  'src/modules/b3c/book-source/notify.ts',
+  'src/modules/b3c/book-source/outcome.ts',
+  'src/modules/b3c/book-source/probe.ts',
+  'src/modules/b3c/book-source/rows.ts',
+  'src/modules/b3c/book-source/run.ts',
+  'src/modules/b3c/book-source/service.ts',
+  'src/modules/b3c/book-source/single.ts',
+  'src/modules/b3c/book-source/universe.ts',
+  'src/modules/b3c/book-source/views.ts',
+  'src/modules/b3c/subscription/directory.ts',
+  'src/modules/b3c/subscription/helpers.ts',
+  'src/modules/b3c/subscription/item.ts',
+  'src/modules/b3c/subscription/notify.ts',
+  'src/modules/b3c/subscription/probe.ts',
+  'src/modules/b3c/subscription/rows.ts',
+  'src/modules/b3c/subscription/run.ts',
+  'src/modules/b3c/subscription/service.ts',
+  'src/modules/b3c/subscription/views.ts',
+];
 MIGRATED_MODULE_TS.push(
   ...MIGRATED_LOGS_PROFILE_TS,
   ...MIGRATED_HOLIDAY_TS,
   ...MIGRATED_B4_TS,
   ...MIGRATED_B3B_TS,
+  ...MIGRATED_B3C_TS,
 );
 
 test('B7：旧入口/旧 HTTP/旧 DB 文件全部不存在；server.js 只保留 Fastify 默认入口', () => {
@@ -308,8 +335,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    209,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f 的 209 个 modules .ts 必须全部被扫描',
+    232,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g 的 232 个 modules .ts 必须全部被扫描',
   );
   for (const rel of scanned) {
     const file = path.join(REPO_ROOT, rel);

@@ -1,5 +1,37 @@
 /* 书源/TVBox 挑战页特征识别（复制旧 analyze.js 纯函数）。 */
-function isHtmlType(value) {
+
+export interface BookSourceItemLike {
+  header?: unknown;
+  bookSourceUrl?: unknown;
+  bookSourceName?: unknown;
+  bookSourceGroup?: unknown;
+  searchUrl?: unknown;
+  enabled?: unknown;
+}
+
+export interface BookSourceL1Target {
+  ok: boolean;
+  reasonCode: string;
+  url: string;
+  host: string;
+}
+
+export interface BookSourceL2Target {
+  applicable: boolean;
+  unbuildable: boolean;
+  url: string;
+  host: string;
+}
+
+export interface BookSourceTarget {
+  l1: BookSourceL1Target;
+  l2: BookSourceL2Target;
+  probeLevel: string;
+  probeable: boolean;
+  reasonCode: string;
+}
+
+function isHtmlType(value: unknown): boolean {
   const type = String(value || '').toLowerCase();
   return !type || type.startsWith('text/html') || type.startsWith('application/xhtml+xml');
 }
@@ -9,7 +41,7 @@ export const BOOK_SOURCE_KEY_PLACEHOLDER = '%E6%B5%8B%E8%AF%95';
 export const MAX_URL_LENGTH = 2048;
 export const MAX_UA_LENGTH = 512;
 
-export function parseBookSourceUserAgent(item) {
+export function parseBookSourceUserAgent(item: BookSourceItemLike): string {
   let header = item?.header;
   if (typeof header === 'string') {
     const text = header.trim();
@@ -33,14 +65,14 @@ export function parseBookSourceUserAgent(item) {
   return ua ? ua.slice(0, MAX_UA_LENGTH) : DEFAULT_BOOK_SOURCE_UA;
 }
 
-function analyzeL1(urlValue) {
+function analyzeL1(urlValue: unknown): BookSourceL1Target {
   const url = String(urlValue ?? '').trim();
   const base = { ok: false, reasonCode: 'no_probe_target', url: '', host: '' };
   if (!url) return base;
   if (url.length > MAX_URL_LENGTH) return base;
   if (/[\u0000-\u001f\u007f]/.test(url)) return base; // eslint-disable-line no-control-regex -- 拒绝控制字符
   if (url.includes('{{') || /@js|<js/i.test(url)) return base;
-  let parsed;
+  let parsed: URL;
   try {
     parsed = new URL(url);
   } catch {
@@ -53,7 +85,7 @@ function analyzeL1(urlValue) {
   return { ok: true, reasonCode: '', url, host: parsed.hostname.toLowerCase() };
 }
 
-function analyzeL2(searchValue) {
+function analyzeL2(searchValue: unknown): BookSourceL2Target {
   const search = String(searchValue ?? '').trim();
   if (!search || /@js|<js/i.test(search)) {
     return { applicable: false, unbuildable: false, url: '', host: '' };
@@ -69,7 +101,7 @@ function analyzeL2(searchValue) {
   const built = search
     .replace(/\{\{key\}\}/g, BOOK_SOURCE_KEY_PLACEHOLDER)
     .replace(/\{\{page\}\}/g, '1');
-  let parsed;
+  let parsed: URL;
   try {
     parsed = new URL(built);
   } catch {
@@ -87,7 +119,7 @@ function analyzeL2(searchValue) {
   return { applicable: true, unbuildable: false, url: built, host: parsed.hostname.toLowerCase() };
 }
 
-export function analyzeBookSourceTarget(item) {
+export function analyzeBookSourceTarget(item: BookSourceItemLike): BookSourceTarget {
   const l1 = analyzeL1(item?.bookSourceUrl);
   const l2 = analyzeL2(item?.searchUrl);
   const probeLevel = l2.applicable || l2.unbuildable ? 'site_search' : 'site';
@@ -100,7 +132,11 @@ export function analyzeBookSourceTarget(item) {
   };
 }
 
-export function detectBookSourceChallenge(sample, finalUrl, contentType) {
+export function detectBookSourceChallenge(
+  sample: string,
+  finalUrl: string,
+  contentType: string,
+): string {
   if (!isHtmlType(contentType) || !sample) return '';
   const lower = sample.toLowerCase();
   const pathname = (() => {

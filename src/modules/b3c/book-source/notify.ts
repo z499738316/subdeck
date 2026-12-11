@@ -8,13 +8,32 @@ import { clampText } from './constants.js';
 const SUSPECT_MIN_RESOLVED = 5;
 const SUSPECT_RATIO = 0.3;
 
-export function shouldNotifyBookSourceRun({ passed = 0, suspect = 0 } = {}) {
+export function shouldNotifyBookSourceRun({
+  passed = 0,
+  suspect = 0,
+}: { passed?: number; suspect?: number } = {}): boolean {
   const resolved = Number(passed) + Number(suspect);
   if (resolved < SUSPECT_MIN_RESOLVED) return false;
   return Number(suspect) / resolved >= SUSPECT_RATIO;
 }
 
-export function buildBookSourceNotification({ checked, passed, suspect, collectionNames = [] }) {
+export function buildBookSourceNotification({
+  checked,
+  passed,
+  suspect,
+  collectionNames = [],
+}: {
+  checked?: number;
+  passed?: number;
+  suspect?: number;
+  collectionNames?: unknown[];
+}): {
+  title: string;
+  message: string;
+  eventType: string;
+  eventKey: string;
+  objectName: string;
+} {
   const resolved = Number(passed) + Number(suspect);
   const percent = resolved ? Math.round((Number(suspect) / resolved) * 100) : 0;
   const names = collectionNames
@@ -37,7 +56,10 @@ export function buildBookSourceNotification({ checked, passed, suspect, collecti
 }
 
 /** 批次结束调用；未达阈值或未注入 dispatch 时静默跳过。 */
-export function notifyBookSourceRun(state, dispatch) {
+export function notifyBookSourceRun(
+  state: { passed?: number; suspect?: number; suspectCollections?: unknown[] },
+  dispatch: ((payload: { [key: string]: unknown }) => unknown) | null,
+): unknown {
   try {
     if (typeof dispatch !== 'function' || !shouldNotifyBookSourceRun(state)) return null;
     return dispatch(

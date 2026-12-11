@@ -184,18 +184,22 @@ test('src/shared/ai 顶层 6 个 .ts 在运行时扫描集合，且只允许相�
   }
 });
 
+// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g：modules 迁移目录与总数（232）。
+const MIGRATED_MODULE_DIRS = Object.freeze([
+  ['auth', 10],
+  ['settings', 9],
+  ['audit-detail', 6],
+  ['logs', 13],
+  ['profile', 14],
+  ['holidays', 14],
+  ['b4', 20],
+  ['b3b', 123],
+  ['b3c', 23],
+]);
+
 function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile) {
   const scanned = [];
-  for (const [dir, expected] of [
-    ['auth', 10],
-    ['settings', 9],
-    ['audit-detail', 6],
-    ['logs', 13],
-    ['profile', 14],
-    ['holidays', 14],
-    ['b4', 20],
-    ['b3b', 123],
-  ]) {
+  for (const [dir, expected] of MIGRATED_MODULE_DIRS) {
     const allFiles = fs
       .readdirSync(path.join(root, 'src/modules', dir), { recursive: true })
       .map((entry) => String(entry).split(path.sep).join('/'))
@@ -245,7 +249,7 @@ function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFil
   return scanned;
 }
 
-test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f）', () => {
+test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 23 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g）', () => {
   const runtime = new Set(
     listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
   );
@@ -285,8 +289,8 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
   const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
   assert.equal(
     scanned.length,
-    209,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f 的 209 个 modules .ts 必须全部纳入运行时依赖扫描',
+    232,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g 的 232 个 modules .ts 必须全部纳入运行时依赖扫描',
   );
 });
 

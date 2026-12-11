@@ -9,17 +9,107 @@ import { newCheckRunId } from '../ids.js';
 import { firstUrlLine, hostOf, signatureOf } from './helpers.js';
 import { notifySubscriptionThreshold } from './notify.js';
 import { insertCheckRow } from './rows.js';
+import type { PlatformDatabase } from '../../../types/db.js';
+import type { SubscriptionLike } from './directory.js';
+import type { SubscriptionProbeFn, SubscriptionProbeOutcome } from './probe.js';
 
 const RUN_STATE_TTL_MS = 10 * 60 * 1000;
 const RUN_BUDGET_MS = 90 * 1000;
 const PROBE_TIMEOUT_MS = 10 * 1000;
 const CONCURRENCY = 3;
 
-function emptySummary(items) {
+type DispatchFn = (payload: { [key: string]: unknown }) => unknown;
+
+export interface SubscriptionRunItem {
+  subscriptionId: string;
+  name: string;
+  displayName: string;
+  status: string;
+  errorKind: string;
+  errorCode: string;
+  reason: string;
+}
+
+export interface SubscriptionRunSummary {
+  ok: number;
+  failed: number;
+  incomplete: number;
+  skippedRecent: number;
+  items: SubscriptionRunItem[];
+}
+
+export interface SubscriptionScope {
+  mode: string;
+  subscriptionIds: string[];
+}
+
+export interface SubscriptionRunState {
+  id: string;
+  type: string;
+  status: string;
+  scope: SubscriptionScope;
+  createdAt: string;
+  startedAt: string;
+  finishedAt: string;
+  cancelledAt: string;
+  total: number;
+  checked: number;
+  summary: SubscriptionRunSummary;
+  error: { code: string; message: string } | null;
+  finished: boolean;
+  cancelled: boolean;
+  timedOut: boolean;
+  controller: AbortController;
+  db?: PlatformDatabase;
+  trigger?: string;
+}
+
+export interface SubscriptionRunEntry {
+  name: string;
+  displayName: string;
+  url: string;
+  ua: string;
+  noFlow: boolean;
+  host: string;
+  signature: string;
+}
+
+interface SubscriptionRunsContext {
+  db: PlatformDatabase;
+  directory: { list(): Promise<SubscriptionLike[]> };
+  probe: SubscriptionProbeFn;
+  notify: DispatchFn | null;
+  clock: () => number;
+  runs: Map<string, SubscriptionRunState>;
+  budget: number;
+  ttl: number;
+}
+
+interface SubscriptionWorkerContext {
+  db: PlatformDatabase;
+  probe: SubscriptionProbeFn;
+  notify: DispatchFn | null;
+  now: () => number;
+  deadlineAt: number;
+}
+
+export interface SubscriptionRuns {
+  start(input?: {
+    scope?: { mode?: unknown; subscriptionIds?: unknown };
+  }): Promise<SubscriptionRunState>;
+  get(id: unknown): SubscriptionRunState;
+  cancel(id: unknown): { state: SubscriptionRunState; firstTime: boolean };
+  list(): SubscriptionRunState[];
+  active(): SubscriptionRunState | null;
+  prune(now?: number): void;
+  runs: Map<string, SubscriptionRunState>;
+}
+
+function emptySummary(items: SubscriptionRunItem[]): SubscriptionRunSummary {
   return { ok: 0, failed: 0, incomplete: 0, skippedRecent: 0, items };
 }
 
-function newState({ scope, now }) {
+function newState({ scope, now }: { scope: SubscriptionScope; now: number }): SubscriptionRunState {
   return {
     id: newCheckRunId('subscription', now),
     type: 'subscription',
@@ -40,26 +130,29 @@ function newState({ scope, now }) {
   };
 }
 
-function invalidSelected(index) {
+function invalidSelected(index: number): HttpError {
   return new HttpError(422, '请求参数校验未通过', {
     code: 'validation_failed',
     fieldErrors: [{ path: `body.scope.subscriptionIds[${index}]`, message: '订阅不存在' }],
   });
 }
 
-function localSelected(index) {
+function localSelected(index: number): HttpError {
   return new HttpError(422, '请求参数校验未通过', {
     code: 'validation_failed',
     fieldErrors: [{ path: `body.scope.subscriptionIds[${index}]`, message: '本地订阅无需体检' }],
   });
 }
 
-function selectTargets(subscriptions, scope) {
+function selectTargets(
+  subscriptions: SubscriptionLike[],
+  scope: SubscriptionScope,
+): SubscriptionLike[] {
   if (scope.mode === 'all') {
     return subscriptions.filter((item) => item.enabled && item.source !== 'local');
   }
   const byId = new Map(subscriptions.map((item) => [itemId(item), item]));
-  const selected = [];
+  const selected: SubscriptionLike[] = [];
   const seen = new Set();
   for (const [index, id] of scope.subscriptionIds.entries()) {
     const subscription = byId.get(id);
@@ -72,11 +165,11 @@ function selectTargets(subscriptions, scope) {
   return selected;
 }
 
-function itemId(subscription) {
+function itemId(subscription: SubscriptionLike): string {
   return subscription.subscriptionId || '';
 }
 
-function initialItems(selected) {
+function initialItems(selected: SubscriptionLike[]): SubscriptionRunItem[] {
   return selected.map((subscription) => ({
     subscriptionId: itemId(subscription),
     name: subscription.name,
@@ -88,7 +181,12 @@ function initialItems(selected) {
   }));
 }
 
-function setTerminal(state, status, now, { error = null } = {}) {
+function setTerminal(
+  state: SubscriptionRunState,
+  status: string,
+  now: number,
+  { error = null }: { error?: { code: string; message: string } | null } = {},
+): void {
   if (state.finished) return;
   state.finished = true;
   state.status = status;
@@ -102,7 +200,7 @@ function setTerminal(state, status, now, { error = null } = {}) {
   }
 }
 
-function failState(state, code, now) {
+function failState(state: SubscriptionRunState, code: string, now: number): void {
   if (state.finished) return;
   for (const item of state.summary.items) {
     if (item.status === 'pending' || item.status === 'running') item.status = 'incomplete';
@@ -115,7 +213,12 @@ function failState(state, code, now) {
   });
 }
 
-function recordOutcome(state, entry, outcome, now) {
+function recordOutcome(
+  state: SubscriptionRunState,
+  entry: SubscriptionRunEntry,
+  outcome: { probe: SubscriptionProbeOutcome },
+  now: number,
+): boolean {
   if (state.finished) return false;
   const item = state.summary.items.find((candidate) => candidate.name === entry.name);
   const ok = outcome.probe.status === 'ok';
@@ -150,7 +253,11 @@ function recordOutcome(state, entry, outcome, now) {
   return true;
 }
 
-function recordFailure(state, entry, err) {
+function recordFailure(
+  state: SubscriptionRunState,
+  entry: SubscriptionRunEntry,
+  err: unknown,
+): void {
   if (state.finished) return;
   const item = state.summary.items.find((candidate) => candidate.name === entry.name);
   const skipped = err instanceof HttpError && (err.status === 404 || err.status === 409);
@@ -163,7 +270,11 @@ function recordFailure(state, entry, err) {
   else state.summary.failed += 1;
 }
 
-async function runWorker(ctx, state, queue) {
+async function runWorker(
+  ctx: SubscriptionWorkerContext,
+  state: SubscriptionRunState,
+  queue: SubscriptionRunEntry[],
+): Promise<void> {
   while (queue.length) {
     if (state.finished || state.cancelled) return;
     if (ctx.now() >= ctx.deadlineAt) {
@@ -198,7 +309,7 @@ async function runWorker(ctx, state, queue) {
   }
 }
 
-function entryFor(subscription) {
+function entryFor(subscription: SubscriptionLike): SubscriptionRunEntry {
   return {
     name: subscription.name,
     displayName: subscription.displayName || subscription.name,
@@ -214,7 +325,7 @@ function entryFor(subscription) {
   };
 }
 
-function pruneRuns(ctx, now = ctx.clock()) {
+function pruneRuns(ctx: SubscriptionRunsContext, now = ctx.clock()): void {
   for (const [id, state] of ctx.runs) {
     const finishedAt = Date.parse(state.finishedAt || '');
     if (state.finished && Number.isFinite(finishedAt) && now - finishedAt > ctx.ttl) {
@@ -223,14 +334,14 @@ function pruneRuns(ctx, now = ctx.clock()) {
   }
 }
 
-function activeState(ctx) {
+function activeState(ctx: SubscriptionRunsContext): SubscriptionRunState | null {
   for (const state of ctx.runs.values()) {
     if (!state.finished) return state;
   }
   return null;
 }
 
-function requireState(ctx, id) {
+function requireState(ctx: SubscriptionRunsContext, id: unknown): SubscriptionRunState {
   pruneRuns(ctx);
   const state = ctx.runs.get(String(id));
   if (!state) {
@@ -239,7 +350,10 @@ function requireState(ctx, id) {
   return state;
 }
 
-function normalizeStartScope(scope) {
+function normalizeStartScope(scope: {
+  mode?: unknown;
+  subscriptionIds?: unknown;
+}): SubscriptionScope {
   return {
     mode: scope.mode === 'selected' ? 'selected' : 'all',
     subscriptionIds:
@@ -249,7 +363,12 @@ function normalizeStartScope(scope) {
   };
 }
 
-function completeStart(ctx, state, selected, now) {
+function completeStart(
+  ctx: SubscriptionRunsContext,
+  state: SubscriptionRunState,
+  selected: SubscriptionLike[],
+  now: number,
+): SubscriptionRunState {
   // CAS：只有占位仍为 queued 且未被终态闩锁冻结时才允许转 running。
   // 等待 directory.list() 期间取消/失败已写入终态时，这里直接返回该终态。
   if (state.finished || state.status !== 'queued') return state;
@@ -259,7 +378,7 @@ function completeStart(ctx, state, selected, now) {
   state.status = 'running';
   state.startedAt = new Date(now).toISOString();
   const entries = selected.map((subscription) => entryFor(subscription));
-  const workerCtx = {
+  const workerCtx: SubscriptionWorkerContext = {
     db: ctx.db,
     probe: ctx.probe,
     notify: ctx.notify,
@@ -277,7 +396,10 @@ function completeStart(ctx, state, selected, now) {
   return state;
 }
 
-async function startRun(ctx, input = {}) {
+async function startRun(
+  ctx: SubscriptionRunsContext,
+  input: { scope?: { mode?: unknown; subscriptionIds?: unknown } } = {},
+): Promise<SubscriptionRunState> {
   const now = ctx.clock();
   pruneRuns(ctx, now);
   const active = activeState(ctx);
@@ -308,7 +430,10 @@ async function startRun(ctx, input = {}) {
   }
 }
 
-function cancelRun(ctx, id) {
+function cancelRun(
+  ctx: SubscriptionRunsContext,
+  id: unknown,
+): { state: SubscriptionRunState; firstTime: boolean } {
   const state = requireState(ctx, id);
   if (state.finished) {
     if (state.status === 'cancelled') return { state, firstTime: false };
@@ -332,11 +457,19 @@ export function createSubscriptionRuns({
   clock = Date.now,
   runBudgetMs,
   runTtlMs,
-} = {}) {
+}: {
+  db?: PlatformDatabase;
+  directory?: { list(): Promise<SubscriptionLike[]> };
+  probe?: SubscriptionProbeFn;
+  notify?: DispatchFn | null;
+  clock?: () => number;
+  runBudgetMs?: number;
+  runTtlMs?: number;
+} = {}): SubscriptionRuns {
   if (!db) throw new Error('订阅作业需要 db');
   if (!directory) throw new Error('订阅作业需要目录');
   if (typeof probe !== 'function') throw new Error('订阅作业需要 probe');
-  const ctx = {
+  const ctx: SubscriptionRunsContext = {
     db,
     directory,
     probe,

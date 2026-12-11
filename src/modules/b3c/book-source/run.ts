@@ -12,8 +12,68 @@ import {
 } from './constants.js';
 import { latestMap, runLimitState } from './rows.js';
 import { executeRun, finalizeRun, insertRunRow } from './execute.js';
+import type { PlatformDatabase } from '../../../types/db.js';
+import type { BookSourceTiming } from './constants.js';
+import type { BookSourceCheckResult, BookSourceCheckRow, BookSourceCheckRunRow } from './rows.js';
+import type { BookSourceEntry, BookSourceUniverse } from './universe.js';
+import type { BookSourceProbeOptions } from './probe.js';
 
-function normalizeScope(scope = {}) {
+export interface BookSourceRunState {
+  id: string;
+  type: string;
+  status: string;
+  trigger: string;
+  createdAt: string;
+  startedAt: string;
+  finishedAt: string;
+  finished: boolean;
+  cancelled: boolean;
+  timedOut: boolean;
+  capReached: boolean;
+  total: number;
+  checked: number;
+  passed: number;
+  suspect: number;
+  unknown: number;
+  suspectCollections: string[];
+  scope: { mode: string; resourceIds: number[] };
+  requestCount: number;
+  requestLimit: number;
+  queue: BookSourceEntry[];
+  sourceTimers: Map<string, NodeJS.Timeout>;
+  hostNext: Map<string, number>;
+  controller: AbortController;
+  runDeadlineAt?: number;
+  deadlineTimer?: NodeJS.Timeout;
+  active?: boolean;
+  errorCode?: string;
+}
+
+export interface BookSourceStartInput {
+  scope?: { mode?: unknown; resourceIds?: unknown };
+  trigger?: string;
+}
+
+interface BookSourceRunsContext {
+  db: PlatformDatabase;
+  probeEntry(
+    entry: BookSourceEntry,
+    options: BookSourceProbeOptions,
+  ): Promise<BookSourceCheckResult>;
+  notify: ((payload: { [key: string]: unknown }) => unknown) | null;
+  clock: () => number;
+  now: () => number;
+  timing: BookSourceTiming;
+  maxSources: number;
+  maxRequests: number;
+  activeRuns: Map<string, BookSourceRunState>;
+  activeRunId: string;
+}
+
+function normalizeScope(scope: { mode?: unknown; resourceIds?: unknown } = {}): {
+  mode: string;
+  resourceIds: number[];
+} {
   const mode = scope.mode === 'selected' ? 'selected' : 'all';
   const resourceIds = Array.isArray(scope.resourceIds)
     ? [...new Set(scope.resourceIds.map(Number).filter((id) => Number.isInteger(id) && id > 0))]
@@ -21,7 +81,10 @@ function normalizeScope(scope = {}) {
   return { mode, resourceIds };
 }
 
-function assertSelectedResources(db, scope) {
+function assertSelectedResources(
+  db: PlatformDatabase,
+  scope: { mode: string; resourceIds: number[] },
+): void {
   if (scope.mode !== 'selected') return;
   for (const [index, id] of scope.resourceIds.entries()) {
     const row = findResourceRowById(db, id);
@@ -36,11 +99,14 @@ function assertSelectedResources(db, scope) {
   }
 }
 
-function checkableEntries(universe) {
+function checkableEntries(universe: BookSourceUniverse): BookSourceEntry[] {
   return universe.sources.filter((entry) => !entry.disabled);
 }
 
-function sortForCheck(entries, latest) {
+function sortForCheck(
+  entries: BookSourceEntry[],
+  latest: Map<string, BookSourceCheckRow>,
+): BookSourceEntry[] {
   return [...entries].sort((a, b) => {
     const aAt = Date.parse(latest.get(a.hash)?.checked_at || '') || 0;
     const bAt = Date.parse(latest.get(b.hash)?.checked_at || '') || 0;
@@ -49,33 +115,45 @@ function sortForCheck(entries, latest) {
   });
 }
 
-function normalizeStartScope(scope) {
+function normalizeStartScope(scope: { mode?: unknown; resourceIds?: unknown }): {
+  mode: string;
+  resourceIds: number[];
+} {
   return normalizeScope(scope);
 }
 
-function activeState(ctx) {
+function activeState(ctx: BookSourceRunsContext): BookSourceRunState | null {
   return ctx.activeRunId ? ctx.activeRuns.get(ctx.activeRunId) || null : null;
 }
 
-function setActive(ctx, state) {
+function setActive(ctx: BookSourceRunsContext, state: BookSourceRunState): void {
   ctx.activeRuns.set(state.id, state);
   ctx.activeRunId = state.id;
 }
 
-function clearActive(ctx, state) {
+function clearActive(ctx: BookSourceRunsContext, state: BookSourceRunState): void {
   if (ctx.activeRunId === state.id) ctx.activeRunId = '';
   ctx.activeRuns.delete(state.id);
 }
 
-function requireView(ctx, id) {
+function requireView(
+  ctx: BookSourceRunsContext,
+  id: unknown,
+): { state: BookSourceRunState | null; row: BookSourceCheckRunRow } {
   const text = String(id ?? '');
   const state = ctx.activeRuns.get(text) || null;
-  const row = ctx.db.prepare('SELECT * FROM book_source_check_runs WHERE run_id = ?').get(text);
+  const row = ctx.db.prepare('SELECT * FROM book_source_check_runs WHERE run_id = ?').get(text) as
+    BookSourceCheckRunRow | undefined;
   if (!row) throw new HttpError(404, '体检作业不存在', { code: 'check_run_not_found' });
   return { state, row };
 }
 
-function assertStartable(ctx, normalized, trigger, now) {
+function assertStartable(
+  ctx: BookSourceRunsContext,
+  normalized: { mode: string; resourceIds: number[] },
+  trigger: string,
+  now: number,
+): { universe: BookSourceUniverse; entries: BookSourceEntry[] } {
   const active = activeState(ctx);
   if (active && !active.finished) {
     throw new HttpError(409, '已有书源体检作业在运行', {
@@ -104,7 +182,13 @@ function assertStartable(ctx, normalized, trigger, now) {
   return { universe, entries };
 }
 
-function buildRunState(ctx, normalized, selected, trigger, now) {
+function buildRunState(
+  ctx: BookSourceRunsContext,
+  normalized: { mode: string; resourceIds: number[] },
+  selected: BookSourceEntry[],
+  trigger: string,
+  now: number,
+): BookSourceRunState {
   return {
     id: newCheckRunId('book-source', now),
     type: 'book-source',
@@ -133,7 +217,10 @@ function buildRunState(ctx, normalized, selected, trigger, now) {
   };
 }
 
-async function startRun(ctx, { scope = {}, trigger = 'manual' } = {}) {
+async function startRun(
+  ctx: BookSourceRunsContext,
+  { scope = {}, trigger = 'manual' }: BookSourceStartInput = {},
+): Promise<{ state: BookSourceRunState; remaining: number; limitedTo: number }> {
   const normalized = normalizeStartScope(scope);
   const now = ctx.clock();
   const { universe, entries } = assertStartable(ctx, normalized, trigger, now);
@@ -162,12 +249,12 @@ async function startRun(ctx, { scope = {}, trigger = 'manual' } = {}) {
   };
 }
 
-function getRun(ctx, id) {
+function getRun(ctx: BookSourceRunsContext, id: unknown): unknown {
   const { state, row } = requireView(ctx, id);
   return bookSourceRunView(row, state);
 }
 
-function cancelRun(ctx, id) {
+function cancelRun(ctx: BookSourceRunsContext, id: unknown): { view: unknown; firstTime: boolean } {
   const { state, row } = requireView(ctx, id);
   if (state && !state.finished) {
     if (state.cancelled) return { view: bookSourceRunView(row, state), firstTime: false };
@@ -184,17 +271,23 @@ function cancelRun(ctx, id) {
   });
 }
 
-function listRuns(ctx) {
-  return ctx.db
-    .prepare('SELECT * FROM book_source_check_runs ORDER BY started_at DESC')
-    .all()
-    .map((row) => ({ row, state: ctx.activeRuns.get(row.run_id) || null }));
+function listRuns(
+  ctx: BookSourceRunsContext,
+): Array<{ row: BookSourceCheckRunRow; state: BookSourceRunState | null }> {
+  return (
+    ctx.db
+      .prepare('SELECT * FROM book_source_check_runs ORDER BY started_at DESC')
+      .all() as BookSourceCheckRunRow[]
+  ).map((row) => ({ row, state: ctx.activeRuns.get(row.run_id) || null }));
 }
 
-function estimateScope(ctx, inputScope = {}) {
+function estimateScope(
+  ctx: BookSourceRunsContext,
+  inputScope: { mode?: unknown; resourceIds?: unknown } = {},
+): { [key: string]: unknown } {
   const normalized = normalizeScope(inputScope);
   const emptySelected = normalized.mode === 'selected' && normalized.resourceIds.length === 0;
-  const universe = emptySelected
+  const universe: BookSourceUniverse = emptySelected
     ? { sources: [], resources: [], collections: [], parseErrorCount: 0, disabledResourceCount: 0 }
     : buildBookSourceUniverse(ctx.db, {
         resourceIds: normalized.mode === 'selected' ? normalized.resourceIds : null,
@@ -222,10 +315,33 @@ export function createBookSourceRuns({
   timing = DEFAULT_TIMING,
   maxSources = BOOK_SOURCE_CHECK_MAX_SOURCES,
   maxRequests = BOOK_SOURCE_CHECK_MAX_REQUESTS,
-} = {}) {
+}: {
+  db?: PlatformDatabase;
+  probeEntry?: (
+    entry: BookSourceEntry,
+    options: BookSourceProbeOptions,
+  ) => Promise<BookSourceCheckResult>;
+  notify?: ((payload: { [key: string]: unknown }) => unknown) | null;
+  clock?: () => number;
+  timing?: BookSourceTiming | Readonly<BookSourceTiming>;
+  maxSources?: number;
+  maxRequests?: number;
+} = {}): {
+  start: (input?: BookSourceStartInput) => Promise<{
+    state: BookSourceRunState;
+    remaining: number;
+    limitedTo: number;
+  }>;
+  get: (id: unknown) => unknown;
+  cancel: (id: unknown) => { view: unknown; firstTime: boolean };
+  list: () => Array<{ row: BookSourceCheckRunRow; state: BookSourceRunState | null }>;
+  active: () => BookSourceRunState | null;
+  estimate: (scope?: { mode?: unknown; resourceIds?: unknown }) => { [key: string]: unknown };
+  activeRuns: Map<string, BookSourceRunState>;
+} {
   if (!db) throw new Error('书源作业需要 db');
   if (typeof probeEntry !== 'function') throw new Error('书源作业需要 probeEntry');
-  const ctx = {
+  const ctx: BookSourceRunsContext = {
     db,
     probeEntry,
     notify: typeof notify === 'function' ? notify : null,

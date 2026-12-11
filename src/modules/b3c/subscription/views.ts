@@ -19,11 +19,64 @@ import {
   recentCheckRows,
 } from './rows.js';
 import { ERROR_KIND_LABELS, STATUS_LABELS, signatureOf } from './helpers.js';
+import type { PlatformDatabase } from '../../../types/db.js';
+import type { SubscriptionLike } from './directory.js';
+import type { SubscriptionCheckRow, SubscriptionCheckView } from './rows.js';
+import type { SubscriptionRunState } from './run.js';
+import type { SubscriptionSettings } from './item.js';
 
 const HINT = '正常只代表可拉取，不代表节点可用。';
 const AUTO_LAST_KEY = 'subscription_check_auto_last_at';
 
-function buildFromRows(db, now, deps) {
+export interface SubscriptionOverviewQuery {
+  status?: string;
+  q?: unknown;
+  page?: unknown;
+  pageSize?: unknown;
+}
+
+export interface SubscriptionViewSettings extends SubscriptionSettings {
+  autoEnabled: boolean;
+  intervalHours: number;
+}
+
+export interface SubscriptionViews {
+  overview(query?: SubscriptionOverviewQuery): unknown;
+  detail(id: unknown): unknown;
+}
+
+interface SubscriptionRowDeps {
+  rowToCheck(row: SubscriptionCheckRow | null): SubscriptionCheckView | null;
+  recentOkRows(name: string, limit?: number): Array<{ ttfb_ms?: unknown }>;
+}
+
+interface SubscriptionViewsDeps {
+  db: PlatformDatabase;
+  directory: { list(): Promise<SubscriptionLike[]> };
+  runs: { active(): SubscriptionRunState | null };
+  readSettings(): SubscriptionViewSettings;
+  rowDeps: SubscriptionRowDeps;
+  clock(): number;
+}
+
+type SubscriptionItem = ReturnType<typeof buildSubscriptionItem>;
+
+interface ViewBuildContext {
+  settings: SubscriptionViewSettings;
+  now: number;
+  okMap: Map<string, SubscriptionCheckRow>;
+  lastSuccessMap: Map<string, string>;
+  runningNames?: Set<string>;
+  rowToCheck: SubscriptionRowDeps['rowToCheck'];
+  recentOkRows: SubscriptionRowDeps['recentOkRows'];
+  latestMap?: Map<string, SubscriptionCheckRow>;
+}
+
+function buildFromRows(
+  db: PlatformDatabase,
+  now: number,
+  deps: ViewBuildContext,
+): SubscriptionItem[] {
   return latestRowsByName(db).map((latest) =>
     buildSubscriptionItem({
       subscription: {
@@ -49,7 +102,12 @@ function buildFromRows(db, now, deps) {
   );
 }
 
-function buildFromEngine(db, subscriptions, now, deps) {
+function buildFromEngine(
+  db: PlatformDatabase,
+  subscriptions: SubscriptionLike[],
+  now: number,
+  deps: ViewBuildContext,
+): SubscriptionItem[] {
   return subscriptions.map((subscription) => {
     const latest = deps.latestMap.get(subscription.name) || null;
     const lastOk = deps.okMap.get(subscription.name) || null;
@@ -69,7 +127,19 @@ function buildFromEngine(db, subscriptions, now, deps) {
   });
 }
 
-function overviewSummary(items) {
+function overviewSummary(items: SubscriptionItem[]): {
+  total: number;
+  ok: number;
+  failed: number;
+  unknown: number;
+  local: number;
+  attention: number;
+  flowWarn: number;
+  expireWarn: number;
+  never: number;
+  configChanged: number;
+  running: number;
+} {
   const summary = {
     total: items.length,
     ok: 0,
@@ -98,14 +168,24 @@ function overviewSummary(items) {
   return summary;
 }
 
-function autoState(db, settings, now) {
+function autoState(
+  db: PlatformDatabase,
+  settings: SubscriptionViewSettings,
+  now: number,
+): {
+  enabled: boolean;
+  intervalHours: number;
+  lastRunAt: string;
+  nextRunAt: string;
+  dueInSeconds: number | null;
+} {
   const stored = String(getSetting(db, AUTO_LAST_KEY, '') || '');
   const row = db
     .prepare(
       `SELECT checked_at FROM subscription_checks
         WHERE trigger = 'auto' ORDER BY id DESC LIMIT 1`,
     )
-    .get();
+    .get() as { checked_at: string } | undefined;
   const last = Math.max(Date.parse(stored) || 0, Date.parse(row?.checked_at || '') || 0);
   const intervalMs = settings.intervalHours * 3600_000;
   return {
@@ -121,7 +201,10 @@ function autoState(db, settings, now) {
   };
 }
 
-function filterAndPage(items, query) {
+function filterAndPage(
+  items: SubscriptionItem[],
+  query: SubscriptionOverviewQuery,
+): { items: SubscriptionItem[]; pagination: unknown } {
   const status = ['all', 'ok', 'failed', 'unknown', 'local'].includes(query.status)
     ? query.status
     : 'all';
@@ -145,7 +228,12 @@ function filterAndPage(items, query) {
   };
 }
 
-function baseDeps(db, rowDeps, settings, now) {
+function baseDeps(
+  db: PlatformDatabase,
+  rowDeps: SubscriptionRowDeps,
+  settings: SubscriptionViewSettings,
+  now: number,
+): ViewBuildContext {
   const okMap = latestOkRowsByName(db);
   return {
     settings,
@@ -158,7 +246,7 @@ function baseDeps(db, rowDeps, settings, now) {
   };
 }
 
-function runningNamesOf(active) {
+function runningNamesOf(active: SubscriptionRunState | null): Set<string> {
   return new Set(
     (active?.summary?.items || [])
       .filter((item) => item.status === 'running')
@@ -166,10 +254,13 @@ function runningNamesOf(active) {
   );
 }
 
-async function overviewFor(deps, query = {}) {
+async function overviewFor(
+  deps: SubscriptionViewsDeps,
+  query: SubscriptionOverviewQuery = {},
+): Promise<unknown> {
   const now = deps.clock();
   const settings = deps.readSettings();
-  let subscriptions = [];
+  let subscriptions: SubscriptionLike[] = [];
   let engineReady = true;
   try {
     subscriptions = await deps.directory.list();
@@ -203,7 +294,11 @@ async function overviewFor(deps, query = {}) {
   };
 }
 
-function resolveEngineTarget(deps, id, subscriptions) {
+function resolveEngineTarget(
+  deps: SubscriptionViewsDeps,
+  id: string,
+  subscriptions: SubscriptionLike[],
+): { name: string | null; subscription: SubscriptionLike | null } {
   const name = resolveSubscriptionName(
     id,
     subscriptions.map((item) => item.name),
@@ -211,7 +306,10 @@ function resolveEngineTarget(deps, id, subscriptions) {
   return { name, subscription: subscriptions.find((item) => item.name === name) || null };
 }
 
-function resolveFallbackTarget(deps, id) {
+function resolveFallbackTarget(
+  deps: SubscriptionViewsDeps,
+  id: string,
+): { name: string | null; subscription: SubscriptionLike | null } {
   const names = latestRowsByName(deps.db).map((row) => row.subscription_name);
   const name = resolveSubscriptionName(id, names);
   if (!name) return { name: null, subscription: null };
@@ -229,13 +327,22 @@ function resolveFallbackTarget(deps, id) {
   };
 }
 
-async function resolveDetailTarget(deps, rawId) {
+async function resolveDetailTarget(
+  deps: SubscriptionViewsDeps,
+  rawId: unknown,
+): Promise<{
+  name: string | null;
+  subscription: SubscriptionLike | null;
+  engineReady: boolean;
+  now: number;
+  settings: SubscriptionViewSettings;
+}> {
   const id = String(rawId ?? '');
   if (!SUBSCRIPTION_ID_PATTERN.test(id)) {
     throw new HttpError(404, '订阅不存在', { code: 'not_found' });
   }
   let engineReady = true;
-  let subscriptions = [];
+  let subscriptions: SubscriptionLike[] = [];
   try {
     subscriptions = await deps.directory.list();
   } catch {
@@ -247,7 +354,20 @@ async function resolveDetailTarget(deps, rawId) {
   return { ...target, engineReady, now: deps.clock(), settings: deps.readSettings() };
 }
 
-function detailItem(deps, target) {
+function detailItem(
+  deps: SubscriptionViewsDeps,
+  target: {
+    name: string | null;
+    subscription: SubscriptionLike | null;
+    engineReady: boolean;
+    now: number;
+    settings: SubscriptionViewSettings;
+  },
+): {
+  item: SubscriptionItem;
+  latest: SubscriptionCheckRow | null;
+  lastOk: SubscriptionCheckRow | null;
+} {
   const latest = latestRow(deps.db, target.name);
   if (!target.subscription && !latest) {
     throw new HttpError(404, '订阅不存在', { code: 'not_found' });
@@ -284,7 +404,14 @@ function detailItem(deps, target) {
   return { item, latest, lastOk };
 }
 
-function detailHistory(deps, target) {
+function detailHistory(
+  deps: SubscriptionViewsDeps,
+  target: {
+    name: string | null;
+    subscription: SubscriptionLike | null;
+    engineReady: boolean;
+  },
+): unknown[] {
   const currentSignature = target.subscription?.url ? signatureOf(target.subscription) : '';
   return recentCheckRows(deps.db, target.name).map((row) => ({
     ...deps.rowDeps.rowToCheck(row),
@@ -294,7 +421,7 @@ function detailHistory(deps, target) {
   }));
 }
 
-async function detailFor(deps, rawId) {
+async function detailFor(deps: SubscriptionViewsDeps, rawId: unknown): Promise<unknown> {
   const target = await resolveDetailTarget(deps, rawId);
   const { item } = detailItem(deps, target);
   return {
@@ -311,7 +438,7 @@ async function detailFor(deps, rawId) {
   };
 }
 
-export function createSubscriptionViews(deps) {
+export function createSubscriptionViews(deps: SubscriptionViewsDeps): SubscriptionViews {
   return {
     overview: (query) => overviewFor(deps, query),
     detail: (id) => detailFor(deps, id),

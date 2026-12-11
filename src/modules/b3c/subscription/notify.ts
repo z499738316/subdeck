@@ -5,11 +5,26 @@
  */
 import { readCheckSettings } from '../settings.js';
 import { expireInfo, flowPercent, usedBytes } from './helpers.js';
+import type { ExpireInfo, SubscriptionCheckLike } from './helpers.js';
+import type { PlatformDatabase } from '../../../types/db.js';
+import type { SubscriptionProbeOutcome } from './probe.js';
+
+export interface SubscriptionThresholdHit {
+  check: SubscriptionCheckLike;
+  percent: number | null;
+  expire: ExpireInfo;
+  flowHit: boolean;
+  expireHit: boolean;
+}
 
 /** 判定本次订阅检查是否命中流量/到期阈值；未命中返回 null。 */
-export function evaluateSubscriptionThreshold(probe, settings, now = Date.now()) {
+export function evaluateSubscriptionThreshold(
+  probe: SubscriptionProbeOutcome,
+  settings: { flowThreshold?: unknown; expireDays?: unknown },
+  now = Date.now(),
+): SubscriptionThresholdHit | null {
   if (!probe || probe.status !== 'ok' || probe.noFlow) return null;
-  const check = {
+  const check: SubscriptionCheckLike = {
     status: 'ok',
     noFlow: false,
     upload: probe.userinfo?.upload,
@@ -29,10 +44,19 @@ export function evaluateSubscriptionThreshold(probe, settings, now = Date.now())
 }
 
 /** 组装派发 payload；只含订阅显示名/百分比/剩余天数，不含订阅地址。 */
-export function buildSubscriptionThresholdPayload(entry, hit) {
+export function buildSubscriptionThresholdPayload(
+  entry: { name?: unknown; displayName?: unknown },
+  hit: SubscriptionThresholdHit,
+): {
+  eventType: string;
+  eventKey: string;
+  objectName: string;
+  title: string;
+  message: string;
+} {
   const name = String(entry.name || '');
   const displayName = String(entry.displayName || name);
-  const parts = [];
+  const parts: string[] = [];
   if (hit.flowHit) {
     parts.push(`流量已用 ${hit.percent.toFixed(1)}%`);
     const used = usedBytes(hit.check);
@@ -51,7 +75,19 @@ export function buildSubscriptionThresholdPayload(entry, hit) {
 }
 
 /** 体检成功后调用：读设置、判定、派发；任何异常不影响体检结果。 */
-export function notifySubscriptionThreshold({ db, dispatch, entry, probe, now = Date.now() }) {
+export function notifySubscriptionThreshold({
+  db,
+  dispatch,
+  entry,
+  probe,
+  now = Date.now(),
+}: {
+  db: PlatformDatabase;
+  dispatch?: ((payload: { [key: string]: unknown }) => unknown) | null;
+  entry: { name?: unknown; displayName?: unknown };
+  probe: SubscriptionProbeOutcome;
+  now?: number;
+}): unknown {
   try {
     if (typeof dispatch !== 'function') return null;
     const hit = evaluateSubscriptionThreshold(probe, readCheckSettings(db), now);

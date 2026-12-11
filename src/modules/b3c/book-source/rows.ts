@@ -1,8 +1,109 @@
 /* 书源体检行/健康查询（注入 db；只存 hash/host/状态/指标，不存 URL/正文）。 */
 import { BOOK_SOURCE_EXPIRE_DAYS } from './constants.js';
 import { hashOf } from './universe.js';
+import type { PlatformDatabase } from '../../../types/db.js';
 
-export function rowToCheck(row) {
+/** 体检结果写入形状：探针结果全量字段；失败记录允许只带部分列。 */
+export interface BookSourceCheckResult {
+  runId?: string;
+  hash?: string;
+  name?: string;
+  group?: string;
+  status: string;
+  reasonCode?: string;
+  stage?: string;
+  probeLevel?: string;
+  host?: string;
+  l2Host?: string;
+  httpStatusL1?: number;
+  httpStatusL2?: number;
+  attemptsL1?: number;
+  attemptsL2?: number;
+  redirects?: number;
+  elapsedMs?: number;
+  bodyBytes?: number;
+  truncated?: boolean;
+  trigger?: string;
+}
+
+/** DB 行形状（SQL 行 → 本地行接口，仅在查询边界断言）。 */
+export interface BookSourceCheckRow {
+  id: number | bigint;
+  run_id: string;
+  source_hash: string;
+  source_name: string;
+  source_group: string;
+  host: string;
+  l2_host: string;
+  status: string;
+  reason_code: string;
+  stage: string;
+  probe_level: string;
+  http_status_l1: number;
+  http_status_l2: number;
+  attempts_l1: number;
+  attempts_l2: number;
+  redirects: number;
+  elapsed_ms: number;
+  body_bytes: number;
+  truncated: number;
+  trigger: string;
+  checked_at: string;
+  created_at: string;
+  [key: string]: unknown;
+}
+
+export interface BookSourceCheckRunRow {
+  id: number | bigint;
+  run_id: string;
+  trigger: string;
+  scope_mode: string;
+  scope_resource_ids: string;
+  scope_names: string;
+  started_at: string;
+  finished_at: string | null;
+  total: number;
+  checked: number;
+  passed: number;
+  suspect: number;
+  unknown: number;
+  not_started: number;
+  cancelled: number;
+  timed_out: number;
+  interrupted: number;
+  request_count: number;
+  duration_ms: number;
+  skipped_resources: string;
+  created_at: string;
+  [key: string]: unknown;
+}
+
+export interface BookSourceCheckView {
+  id: number;
+  runId: string;
+  hash: string;
+  name: string;
+  group: string;
+  host: string;
+  l2Host: string;
+  status: string;
+  reasonCode: string;
+  reasonLabel: string;
+  stage: string;
+  probeLevel: string;
+  httpStatusL1: number;
+  httpStatusL2: number;
+  attemptsL1: number;
+  attemptsL2: number;
+  redirects: number;
+  elapsedMs: number;
+  bodyBytes: number;
+  truncated: boolean;
+  trigger: string;
+  checkedAt: string;
+}
+
+export function rowToCheck(row: BookSourceCheckRow | null | undefined): BookSourceCheckView | null {
   if (!row) return null;
   return {
     id: Number(row.id),
@@ -30,7 +131,11 @@ export function rowToCheck(row) {
   };
 }
 
-export function insertCheckRow(db, result, { now = Date.now() } = {}) {
+export function insertCheckRow(
+  db: PlatformDatabase,
+  result: BookSourceCheckResult,
+  { now = Date.now() }: { now?: number } = {},
+): number {
   const at = new Date(now).toISOString();
   const info = db
     .prepare(
@@ -67,17 +172,17 @@ export function insertCheckRow(db, result, { now = Date.now() } = {}) {
   return Number(info.lastInsertRowid);
 }
 
-export function latestRows(db) {
+export function latestRows(db: PlatformDatabase): BookSourceCheckRow[] {
   return db
     .prepare(
       `SELECT c.* FROM book_source_checks c
        JOIN (SELECT source_hash, MAX(id) AS id FROM book_source_checks GROUP BY source_hash) m
          ON m.id = c.id`,
     )
-    .all();
+    .all() as BookSourceCheckRow[];
 }
 
-export function latestSingleRows(db) {
+export function latestSingleRows(db: PlatformDatabase): BookSourceCheckRow[] {
   return db
     .prepare(
       `SELECT c.* FROM book_source_checks c
@@ -86,16 +191,19 @@ export function latestSingleRows(db) {
          WHERE trigger = 'single' GROUP BY source_hash
        ) m ON m.id = c.id`,
     )
-    .all();
+    .all() as BookSourceCheckRow[];
 }
 
-export function rowIsExpired(row, now = Date.now()) {
+export function rowIsExpired(row: BookSourceCheckRow, now = Date.now()): boolean {
   const at = Date.parse(row?.checked_at || '');
   if (!Number.isFinite(at)) return false;
   return now - at > BOOK_SOURCE_EXPIRE_DAYS * 24 * 3600 * 1000;
 }
 
-export function healthMap(db, now = Date.now()) {
+export function healthMap(
+  db: PlatformDatabase,
+  now = Date.now(),
+): Map<string, { status: string; reasonCode: string; checkedAt: string; expired: boolean }> {
   const map = new Map();
   for (const row of latestRows(db)) {
     map.set(row.source_hash, {
@@ -109,7 +217,18 @@ export function healthMap(db, now = Date.now()) {
 }
 
 /** 聚合预览统计：停用条目永不排除；同 URL 去重。 */
-export function summarizeBookSourceHealthForUrls(db, entries, now = Date.now()) {
+export function summarizeBookSourceHealthForUrls(
+  db: PlatformDatabase,
+  entries: unknown,
+  now = Date.now(),
+): {
+  merged: number;
+  excluded: number;
+  retained: number;
+  unknown: number;
+  unchecked: number;
+  expired: number;
+} {
   const map = healthMap(db, now);
   let excluded = 0;
   let unknown = 0;
@@ -142,19 +261,24 @@ export function summarizeBookSourceHealthForUrls(db, entries, now = Date.now()) 
   };
 }
 
-export function latestMap(db) {
-  const map = new Map();
+export function latestMap(db: PlatformDatabase): Map<string, BookSourceCheckRow> {
+  const map = new Map<string, BookSourceCheckRow>();
   for (const row of latestRows(db)) map.set(row.source_hash, row);
   return map;
 }
 
-export function runLimitState(db, timing, now = Date.now(), trigger = 'manual') {
+export function runLimitState(
+  db: PlatformDatabase,
+  timing: { manualCooldownMs: number },
+  now = Date.now(),
+  trigger = 'manual',
+): { limited: boolean; retryAfterSeconds: number; nextAllowedAt: string } {
   const row = db
     .prepare(
       `SELECT started_at FROM book_source_check_runs
        WHERE trigger = ? ORDER BY started_at DESC LIMIT 1`,
     )
-    .get(trigger);
+    .get(trigger) as { started_at: string } | undefined;
   if (!row) return { limited: false, retryAfterSeconds: 0, nextAllowedAt: '' };
   const started = Date.parse(row.started_at);
   if (!Number.isFinite(started)) return { limited: false, retryAfterSeconds: 0, nextAllowedAt: '' };
@@ -167,7 +291,11 @@ export function runLimitState(db, timing, now = Date.now(), trigger = 'manual') 
   };
 }
 
-export function singleLimitStateOfRow(row, timing, now = Date.now()) {
+export function singleLimitStateOfRow(
+  row: { checked_at?: string } | null | undefined,
+  timing: { singleCooldownMs: number },
+  now = Date.now(),
+): { limited: boolean; retryAfterSeconds: number; nextAllowedAt: string } {
   const checked = Date.parse(String(row?.checked_at || ''));
   if (!Number.isFinite(checked)) {
     return { limited: false, retryAfterSeconds: 0, nextAllowedAt: '' };
@@ -181,30 +309,40 @@ export function singleLimitStateOfRow(row, timing, now = Date.now()) {
   };
 }
 
-export function singleLimitState(db, timing, hash, now = Date.now()) {
+export function singleLimitState(
+  db: PlatformDatabase,
+  timing: { singleCooldownMs: number },
+  hash: string,
+  now = Date.now(),
+): { limited: boolean; retryAfterSeconds: number; nextAllowedAt: string } {
   const row = db
     .prepare(
       `SELECT checked_at FROM book_source_checks
        WHERE source_hash = ? AND trigger = 'single'
        ORDER BY id DESC LIMIT 1`,
     )
-    .get(String(hash));
+    .get(String(hash)) as { checked_at: string } | undefined;
   return singleLimitStateOfRow(row, timing, now);
 }
 
-function deleteIds(db, table, ids) {
+function deleteIds(db: PlatformDatabase, table: string, ids: Array<number | bigint>): void {
   if (!ids.length) return;
   const stmt = db.prepare(`DELETE FROM ${table} WHERE id = ?`);
   for (const id of ids) stmt.run(id);
 }
 
-export function purgeBookSourceCheckData(db, now = Date.now()) {
+export interface PurgeResult {
+  checks: number;
+  runs: number;
+}
+
+export function purgeBookSourceCheckData(db: PlatformDatabase, now = Date.now()): PurgeResult {
   const cutoff90 = new Date(now - 90 * 24 * 3600 * 1000).toISOString();
   const cutoff180 = new Date(now - 180 * 24 * 3600 * 1000).toISOString();
   let deleted = 0;
   const aged = db
     .prepare('SELECT id FROM book_source_checks WHERE checked_at < ? LIMIT 500')
-    .all(cutoff180);
+    .all(cutoff180) as Array<{ id: number | bigint }>;
   deleteIds(
     db,
     'book_source_checks',
@@ -222,7 +360,7 @@ export function purgeBookSourceCheckData(db, now = Date.now()) {
            WHERE rn > 10 OR (rn > 1 AND checked_at < ?)
            LIMIT ?`,
       )
-      .all(cutoff90, 500 - deleted);
+      .all(cutoff90, 500 - deleted) as Array<{ id: number | bigint }>;
     deleteIds(
       db,
       'book_source_checks',
@@ -233,7 +371,7 @@ export function purgeBookSourceCheckData(db, now = Date.now()) {
   let deletedRuns = 0;
   const agedRuns = db
     .prepare('SELECT run_id FROM book_source_check_runs WHERE started_at < ? LIMIT 500')
-    .all(cutoff180);
+    .all(cutoff180) as Array<{ run_id: string }>;
   for (const row of agedRuns) {
     db.prepare('DELETE FROM book_source_check_runs WHERE run_id = ?').run(row.run_id);
   }
@@ -248,7 +386,7 @@ export function purgeBookSourceCheckData(db, now = Date.now()) {
            WHERE rn > 50
            LIMIT ?`,
       )
-      .all(500 - deletedRuns);
+      .all(500 - deletedRuns) as Array<{ run_id: string }>;
     for (const row of extraRuns) {
       db.prepare('DELETE FROM book_source_check_runs WHERE run_id = ?').run(row.run_id);
     }

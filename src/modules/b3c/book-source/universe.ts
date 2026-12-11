@@ -4,10 +4,56 @@ import { safeHost } from '../../../shared/net-guard.js';
 import { listResourceRowsByKind, toResourceView } from '../repository.js';
 import { sha1Hex } from '../hash.js';
 import { clampText } from './constants.js';
+import type { PlatformDatabase } from '../../../types/db.js';
+import type { BookSourceItemLike } from './challenge.js';
 
 const UNNAMED_SOURCE = '未命名书源';
 
-export function hashOf(url) {
+/** 资源行 → 体检域最小视图（JS seam 投影，运行期形状不变）。 */
+export interface BookSourceResourceView {
+  id: number;
+  name: string;
+  kind: string;
+  content: string;
+  enabled: boolean;
+  sourceUrl: string;
+  ai?: unknown;
+}
+
+export interface BookSourceCollection {
+  id: number;
+  name: string;
+  enabled: boolean;
+}
+
+export interface BookSourceCollectionSummary {
+  id: number;
+  name: string;
+  enabled: boolean;
+  parseError: boolean;
+  sourceCount: number;
+}
+
+export interface BookSourceEntry {
+  hash: string;
+  url: string;
+  item: BookSourceItemLike;
+  host?: string;
+  name: string;
+  group: string;
+  disabled: boolean;
+  collections: BookSourceCollection[];
+}
+
+export interface BookSourceUniverse {
+  sources: BookSourceEntry[];
+  resources: BookSourceResourceView[];
+  collections: BookSourceCollectionSummary[];
+  parseErrorCount: number;
+  disabledResourceCount: number;
+}
+
+export function hashOf(url: unknown): string {
   return sha1Hex(String(url ?? '').trim());
 }
 
@@ -15,11 +61,14 @@ export function hashOf(url) {
  * 书源显示名：只取 bookSourceName；缺失时回退为小写 host（已剥协议/userinfo/端口/路径/查询串），
  * 仍不可解析则用固定占位。绝不把完整 URL（含查询 token）当名称落库/出接口/进 CSV/审计。
  */
-export function safeSourceName(item, url) {
+export function safeSourceName(item: BookSourceItemLike, url: unknown): string {
   return clampText(item?.bookSourceName, 200) || safeHost(url) || UNNAMED_SOURCE;
 }
 
-function parseResourceSources(resource) {
+function parseResourceSources(resource: BookSourceResourceView): {
+  error: boolean;
+  sources: BookSourceItemLike[];
+} {
   try {
     const parsed = parseBookSourceDocument(resource.content, `书源「${resource.name}」`);
     if (parsed.errors.length) return { error: true, sources: [] };
@@ -29,8 +78,12 @@ function parseResourceSources(resource) {
   }
 }
 
-function selectUniverseResources(allResources, resourceIds, includeDisabledResources) {
-  const selected = [];
+function selectUniverseResources(
+  allResources: BookSourceResourceView[],
+  resourceIds: number[] | null,
+  includeDisabledResources: boolean,
+): BookSourceResourceView[] {
+  const selected: BookSourceResourceView[] = [];
   const hasIds = Array.isArray(resourceIds) && resourceIds.length > 0;
   for (const resource of allResources) {
     if (hasIds) {
@@ -43,7 +96,11 @@ function selectUniverseResources(allResources, resourceIds, includeDisabledResou
   return selected;
 }
 
-function collectUniverseSources(byHash, resource, sources) {
+function collectUniverseSources(
+  byHash: Map<string, BookSourceEntry>,
+  resource: BookSourceResourceView,
+  sources: BookSourceItemLike[],
+): void {
   for (const item of sources) {
     const url = String(item.bookSourceUrl ?? '').trim();
     if (!url) continue;
@@ -75,15 +132,19 @@ function collectUniverseSources(byHash, resource, sources) {
 }
 
 export function buildBookSourceUniverse(
-  db,
-  { resourceIds = null, includeDisabledResources = false } = {},
-) {
-  const allResources = listResourceRowsByKind(db, LEGADO_BOOK_SOURCE_KIND).map((row) =>
-    toResourceView(row),
-  );
+  db: PlatformDatabase,
+  {
+    resourceIds = null,
+    includeDisabledResources = false,
+  }: { resourceIds?: number[] | null; includeDisabledResources?: boolean } = {},
+): BookSourceUniverse {
+  const allResources: BookSourceResourceView[] = listResourceRowsByKind(
+    db,
+    LEGADO_BOOK_SOURCE_KIND,
+  ).map((row: unknown) => toResourceView(row));
   const selected = selectUniverseResources(allResources, resourceIds, includeDisabledResources);
-  const byHash = new Map();
-  const collections = [];
+  const byHash = new Map<string, BookSourceEntry>();
+  const collections: BookSourceCollectionSummary[] = [];
   let parseErrors = 0;
   for (const resource of selected) {
     const parsed = parseResourceSources(resource);

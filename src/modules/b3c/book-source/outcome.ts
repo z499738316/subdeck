@@ -10,7 +10,60 @@
 const BODY_LIMIT = 2 * 1024 * 1024;
 const SNIFF_LIMIT = 64 * 1024;
 
-function sleep(ms, signal) {
+/** 注入 fetch 的响应体最小接口（生产为 ReadableStream）。 */
+export interface FetchBodyLike {
+  getReader(): {
+    read(): Promise<{ done: boolean; value?: Uint8Array }>;
+    cancel(): Promise<void>;
+    releaseLock(): void;
+  };
+  cancel(): Promise<void>;
+}
+
+export interface FetchResponseLike {
+  status: number;
+  headers: { get(name: string): string | null };
+  body?: FetchBodyLike | null;
+}
+
+/** 未迁移 JS seam 与注入错误的宽松形状（错误码/原因只读取，不改变运行期）。 */
+export interface ErrorLike {
+  message?: unknown;
+  code?: unknown;
+  name?: unknown;
+  cause?: ErrorLike;
+  errors?: unknown[];
+  deadline?: unknown;
+}
+
+export interface AbortOutcomeOptions {
+  cancelled?: boolean;
+  incomplete?: boolean;
+  sourceTimedOut?: boolean;
+  runTimedOut?: boolean;
+  hopTimedOut?: boolean;
+}
+
+export interface AbortOutcome {
+  kind: string;
+  reasonCode: string;
+  httpStatus: number;
+}
+
+export interface HostPacingState {
+  hostNext?: Map<string, number>;
+}
+
+export interface HostPacingMap extends Map<string, number> {
+  hostNext?: Map<string, number>;
+}
+
+export interface HopDeps {
+  safeHost(value: unknown): string;
+  getTiming(): { hostIntervalMs: number };
+}
+
+function sleep(ms: number, signal?: AbortSignal | null): Promise<void> {
   if (ms <= 0) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -32,14 +85,14 @@ function sleep(ms, signal) {
   });
 }
 
-function classifySafeUrlError(err) {
+function classifySafeUrlError(err: ErrorLike): string {
   const message = String(err?.message || '');
   if (message.includes('内网') || message.includes('本地网络')) return 'blocked_private';
   if (message.includes('无法解析')) return 'dns_error';
   return 'invalid_url';
 }
 
-function classifyFetchError(err) {
+function classifyFetchError(err: ErrorLike): string {
   const cause = err?.cause || err;
   const code = String(cause?.code || err?.code || '').toUpperCase();
   if (code.includes('ENOTFOUND') || code.includes('EAI_AGAIN')) return 'dns_error';
@@ -57,7 +110,7 @@ function classifyFetchError(err) {
   return 'connect_error';
 }
 
-function httpReason(status) {
+function httpReason(status: unknown): { status: string; reasonCode: string } {
   const code = Number(status) || 0;
   if (code === 401) return { status: 'unknown', reasonCode: 'http_401' };
   if (code === 403) return { status: 'unknown', reasonCode: 'http_403' };
@@ -69,12 +122,15 @@ function httpReason(status) {
   return { status: 'unknown', reasonCode: 'http_4xx' };
 }
 
-async function readBodyLimited(response, { deadlineAt = 0, signal } = {}) {
+async function readBodyLimited(
+  response: FetchResponseLike,
+  { deadlineAt = 0, signal }: { deadlineAt?: number; signal?: AbortSignal | null } = {},
+): Promise<{ bytes: number; truncated: boolean; sample: string }> {
   if (!response.body) {
     return { bytes: 0, truncated: false, sample: '' };
   }
   const reader = response.body.getReader();
-  const sampleParts = [];
+  const sampleParts: Uint8Array[] = [];
   let sampleBytes = 0;
   let total = 0;
   let truncated = false;
@@ -113,7 +169,13 @@ async function readBodyLimited(response, { deadlineAt = 0, signal } = {}) {
   };
 }
 
-function abortOutcome({ cancelled, incomplete, sourceTimedOut, runTimedOut, hopTimedOut }) {
+function abortOutcome({
+  cancelled,
+  incomplete,
+  sourceTimedOut,
+  runTimedOut,
+  hopTimedOut,
+}: AbortOutcomeOptions): AbortOutcome {
   if (cancelled) return { kind: 'unknown', reasonCode: 'cancelled', httpStatus: 0 };
   if (incomplete || sourceTimedOut || runTimedOut) {
     return { kind: 'unknown', reasonCode: 'incomplete', httpStatus: 0 };
@@ -124,18 +186,23 @@ function abortOutcome({ cancelled, incomplete, sourceTimedOut, runTimedOut, hopT
 
 // 单请求定时器可能先于单条/批次预算定时器 1–2ms 触发；由“谁先到期”决定分类会漂移，
 // 因此预算受限的 hop 超时一律按预算中止记录，只有真正的 requestTimeout 才是 connect_timeout。
-function hopAbortOutcome(deps, url, redirects, budgetBound) {
+function hopAbortOutcome(
+  deps: HopDeps,
+  url: unknown,
+  redirects: number,
+  budgetBound: boolean,
+): AbortOutcome & { redirects: number; host: string; attempts: number } {
   const abort = budgetBound ? { incomplete: true } : { hopTimedOut: true };
   return { ...abortOutcome(abort), redirects, host: deps.safeHost(url), attempts: 1 };
 }
 
 async function reserveHostSlot(
-  deps,
-  host,
-  state,
-  signal,
-  intervalMs = deps.getTiming().hostIntervalMs,
-) {
+  deps: HopDeps,
+  host: string,
+  state: HostPacingState | HostPacingMap,
+  signal?: AbortSignal | null,
+  intervalMs: number = deps.getTiming().hostIntervalMs,
+): Promise<void> {
   const key = String(host || '').toLowerCase();
   if (!key) return;
   const now = Date.now();

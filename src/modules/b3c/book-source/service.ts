@@ -19,8 +19,45 @@ import { createBookSourceRuns } from './run.js';
 import { createBookSourceViews } from './views.js';
 import { createBookSourceSingle } from './single.js';
 import { exportBookSourceRun } from './export.js';
+import type { PlatformDatabase } from '../../../types/db.js';
+import type { BookSourceTiming } from './constants.js';
+import type { BookSourceFetchDeps, BookSourceOutcome } from './fetch.js';
+import type { BookSourceCheckResult, BookSourceCheckRunRow, BookSourceCheckView } from './rows.js';
+import type { BookSourceEntry } from './universe.js';
+import type { BookSourceProbeOptions } from './probe.js';
+import type { BookSourceRunState, BookSourceStartInput } from './run.js';
+import type { BookSourceAggregatePreviewInput, BookSourceOverviewQuery } from './views.js';
 
-function isRetryable(result) {
+type DispatchFn = (payload: { [key: string]: unknown }) => unknown;
+
+export interface BookSourceServices {
+  overview(query?: BookSourceOverviewQuery): unknown;
+  detail(hash: unknown): unknown;
+  estimate(scope?: { mode?: unknown; resourceIds?: unknown }): { [key: string]: unknown };
+  aggregatePreview(input?: BookSourceAggregatePreviewInput): unknown;
+  singleCheck(
+    hash: unknown,
+    options?: { now?: number },
+  ): Promise<{ check: BookSourceCheckView | null; statusLabel: string }>;
+  startRun(input?: BookSourceStartInput): Promise<{
+    state: BookSourceRunState;
+    remaining: number;
+    limitedTo: number;
+  }>;
+  getRun(id: unknown): unknown;
+  cancelRun(id: unknown): { view: unknown; firstTime: boolean };
+  listRuns(): Array<{ row: BookSourceCheckRunRow; state: BookSourceRunState | null }>;
+  activeRun(): BookSourceRunState | null;
+  getRunRow(id: unknown): BookSourceCheckRunRow | null;
+  exportRun(
+    run: { run_id?: unknown },
+    options?: { status?: string; state?: unknown },
+  ): { csv: string; rows: number; truncated: boolean; disposition: string };
+  getRunState(id: unknown): BookSourceRunState | null;
+  timing: BookSourceTiming;
+}
+
+function isRetryable(result: BookSourceOutcome): boolean {
   if (!result) return false;
   if (result.incomplete || result.cancelled) return false;
   return ['dns_error', 'tls_error', 'connect_error', 'connect_timeout', 'http_5xx'].includes(
@@ -28,7 +65,7 @@ function isRetryable(result) {
   );
 }
 
-function sleep(ms, signal) {
+function sleep(ms: number, signal?: AbortSignal | null): Promise<void> {
   if (ms <= 0) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -50,13 +87,26 @@ function sleep(ms, signal) {
   });
 }
 
-function readRunRow(db, id) {
-  return (
-    db.prepare('SELECT * FROM book_source_check_runs WHERE run_id = ?').get(String(id)) || null
-  );
+function readRunRow(db: PlatformDatabase, id: unknown): BookSourceCheckRunRow | null {
+  return (db.prepare('SELECT * FROM book_source_check_runs WHERE run_id = ?').get(String(id)) ||
+    null) as BookSourceCheckRunRow | null;
 }
 
-function buildProbeEntry({ fetchImpl, assertSafeUrl, clock, getTiming, maxSources, maxRequests }) {
+function buildProbeEntry({
+  fetchImpl,
+  assertSafeUrl,
+  clock,
+  getTiming,
+  maxSources,
+  maxRequests,
+}: {
+  fetchImpl: BookSourceFetchDeps['fetchImpl'];
+  assertSafeUrl: BookSourceFetchDeps['assertSafeUrl'];
+  clock: () => number;
+  getTiming: () => BookSourceTiming;
+  maxSources: number;
+  maxRequests: number;
+}): (entry: BookSourceEntry, options: BookSourceProbeOptions) => Promise<BookSourceCheckResult> {
   const { fetchWithRedirects } = createBookSourceFetch({
     fetchImpl,
     assertSafeUrl,
@@ -68,7 +118,7 @@ function buildProbeEntry({ fetchImpl, assertSafeUrl, clock, getTiming, maxSource
     safeHost,
     isRetryable,
     nowIso: () => new Date(clock()).toISOString(),
-    isoFrom: (ms) => new Date(ms).toISOString(),
+    isoFrom: (ms: number) => new Date(ms).toISOString(),
     clampText,
     statusLabel,
     analyzeBookSourceTarget,
@@ -83,6 +133,17 @@ function buildProbeEntry({ fetchImpl, assertSafeUrl, clock, getTiming, maxSource
   return (entry, options) => probeBookSourceEntryWithDeps(deps, entry, options);
 }
 
+export interface BookSourceServiceOptions {
+  db?: PlatformDatabase;
+  fetchImpl?: BookSourceFetchDeps['fetchImpl'];
+  assertSafeUrl?: BookSourceFetchDeps['assertSafeUrl'];
+  dispatch?: DispatchFn | null;
+  clock?: () => number;
+  timing?: Partial<BookSourceTiming> | null;
+  maxSources?: number;
+  maxRequests?: number;
+}
+
 export function createBookSourceServices({
   db,
   fetchImpl,
@@ -92,7 +153,7 @@ export function createBookSourceServices({
   timing: timingOverride = null,
   maxSources = BOOK_SOURCE_CHECK_MAX_SOURCES,
   maxRequests = BOOK_SOURCE_CHECK_MAX_REQUESTS,
-} = {}) {
+}: BookSourceServiceOptions = {}): BookSourceServices {
   if (!db) throw new Error('书源体检服务需要 db');
   if (typeof fetchImpl !== 'function') throw new Error('书源体检服务需要 fetchImpl');
   if (typeof assertSafeUrl !== 'function') throw new Error('书源体检服务需要 assertSafeUrl');

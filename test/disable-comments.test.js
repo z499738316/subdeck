@@ -249,7 +249,7 @@ test('扫描范围可显式收窄：只传 src 时不扫 web/src', (t) => {
   );
 });
 
-test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f：209 个 modules .ts 进入禁用注释扫描集合；7 处既有 no-control-regex 带理由保留', () => {
+test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g：232 个 modules .ts 进入禁用注释扫描集合；9 处既有 no-control-regex 带理由保留', () => {
   const scanned = new Set(
     listSourceFiles(repoRoot, ['src']).map((file) =>
       path.relative(repoRoot, file).split(path.sep).join('/'),
@@ -265,6 +265,7 @@ test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f：209 个 modules .ts 进入禁用注释
     'holidays',
     'b4',
     'b3b',
+    'b3c',
   ]) {
     for (const entry of fs.readdirSync(path.join(repoRoot, 'src/modules', dir), {
       recursive: true,
@@ -277,8 +278,8 @@ test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f：209 个 modules .ts 进入禁用注释
   }
   assert.equal(
     moduleFiles.length,
-    209,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f 的 209 个 modules .ts 必须全部被禁用注释扫描',
+    232,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g 的 232 个 modules .ts 必须全部被禁用注释扫描',
   );
   const allowed = [
     'src/modules/auth/core/service.ts',
@@ -288,6 +289,7 @@ test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f：209 个 modules .ts 进入禁用注释
     'src/modules/profile/content/format.ts',
     'src/modules/profile/normalize/parse.ts',
     'src/modules/b3b/resources/ai-config/endpoints.ts',
+    'src/modules/b3c/book-source/challenge.ts',
   ];
   for (const rel of allowed) {
     const source = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
