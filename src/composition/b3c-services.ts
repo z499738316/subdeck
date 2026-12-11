@@ -13,13 +13,40 @@ import { createTvboxServices } from '../modules/b3c/tvbox/service.js';
 import { createAiAdminServices } from '../modules/b3c/ai/service.js';
 import { createCheckRunService } from '../modules/b3c/check-runs/service.js';
 import { outboundFetch } from '../infra/outbound-http.js';
+import type { PlatformDatabase } from '../types/db.js';
 
-function resolveKeyPath(keyPath, dataDir) {
+type B3cCryptoPort = ReturnType<typeof createB3bCrypto>;
+type SubstoreClientPort = ReturnType<typeof createSubstoreClient>;
+type CheckFetchImpl = typeof outboundFetch;
+type AssertSafeUrlPort = ReturnType<typeof createSafeUrl>;
+type DispatchInputPort = Parameters<typeof createDispatchSeam>[0];
+type DispatchSeamPort = ReturnType<typeof createDispatchSeam>;
+type LookupPort = Parameters<typeof createSafeUrl>[0]['lookup'];
+
+interface B3cTiming {
+  aiTestDeadlineMs?: number;
+  aiTestEndpointTimeoutMs?: number;
+  subscriptionProbeTimeoutMs?: number;
+  subscriptionRunBudgetMs?: number;
+  subscriptionRunTtlMs?: number;
+  bookSource?: Parameters<typeof createBookSourceServices>[0]['timing'];
+  tvbox?: Parameters<typeof createTvboxServices>[0]['timing'];
+}
+
+function resolveKeyPath(keyPath: string, dataDir: string): string {
   if (keyPath) return keyPath;
   return dataDir ? path.join(dataDir, 'secret.key') : '';
 }
 
-function createAiDomain({ db, cryptoAdapter, fetchImpl, clock, timing }) {
+interface CreateAiDomainOptions {
+  db: PlatformDatabase;
+  cryptoAdapter: B3cCryptoPort;
+  fetchImpl: CheckFetchImpl;
+  clock: () => number;
+  timing: B3cTiming | null;
+}
+
+function createAiDomain({ db, cryptoAdapter, fetchImpl, clock, timing }: CreateAiDomainOptions) {
   return createAiAdminServices({
     db,
     crypto: cryptoAdapter,
@@ -30,7 +57,25 @@ function createAiDomain({ db, cryptoAdapter, fetchImpl, clock, timing }) {
   });
 }
 
-function createCheckDomains({ db, substore, fetchImpl, assertSafeUrl, dispatch, clock, timing }) {
+interface CreateCheckDomainsOptions {
+  db: PlatformDatabase;
+  substore: SubstoreClientPort;
+  fetchImpl: CheckFetchImpl;
+  assertSafeUrl: AssertSafeUrlPort;
+  dispatch: DispatchSeamPort;
+  clock: () => number;
+  timing: B3cTiming | null;
+}
+
+function createCheckDomains({
+  db,
+  substore,
+  fetchImpl,
+  assertSafeUrl,
+  dispatch,
+  clock,
+  timing,
+}: CreateCheckDomainsOptions) {
   const subscription = createSubscriptionServices({
     db,
     substore,
@@ -61,6 +106,20 @@ function createCheckDomains({ db, substore, fetchImpl, assertSafeUrl, dispatch, 
   return { subscription, bookSource, tvbox };
 }
 
+interface CreateB3cOptions {
+  db?: PlatformDatabase;
+  dataDir?: string;
+  keyPath?: string;
+  substoreBaseUrl?: string;
+  substoreClient?: SubstoreClientPort | null;
+  fetchImpl?: CheckFetchImpl;
+  notificationDelivery?: DispatchInputPort;
+  crypto?: B3cCryptoPort | null;
+  clock?: () => number;
+  dnsLookup?: LookupPort;
+  timing?: B3cTiming | null;
+}
+
 export function createB3cServices({
   db,
   dataDir = '',
@@ -73,7 +132,7 @@ export function createB3cServices({
   clock = Date.now,
   dnsLookup = undefined,
   timing = null,
-} = {}) {
+}: CreateB3cOptions = {}) {
   if (!db) throw new Error('createB3cServices 需要 db');
   const cryptoAdapter = crypto || createB3bCrypto(resolveKeyPath(keyPath, dataDir));
   const substore =
@@ -92,7 +151,11 @@ export function createB3cServices({
     timing,
   });
   const ai = createAiDomain({ db, cryptoAdapter, fetchImpl, clock, timing });
-  const checkRuns = createCheckRunService({ subscription, bookSource, tvbox });
+  const checkRuns = createCheckRunService({
+    subscription,
+    bookSource,
+    tvbox,
+  } as object as Parameters<typeof createCheckRunService>[0]);
   return {
     subscription,
     bookSource,

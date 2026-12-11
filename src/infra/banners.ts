@@ -12,7 +12,12 @@ import { VERSION } from './config.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
 
-export function logBanner(port, ai, isSubStoreConfigured) {
+interface AiStatus {
+  apiKey?: unknown;
+  model?: unknown;
+}
+
+export function logBanner(port: unknown, ai: AiStatus, isSubStoreConfigured: () => unknown): void {
   console.log('');
   console.log(`  Sub-Deck v${VERSION} 已启动`);
   console.log(`  访问地址: http://localhost:${port}`);
@@ -26,20 +31,20 @@ export function logBanner(port, ai, isSubStoreConfigured) {
   console.log('');
 }
 
-export function logStartupPhase(name, startedAt) {
+export function logStartupPhase(name: string, startedAt: bigint): void {
   const ms = Number(process.hrtime.bigint() - startedAt) / 1e6;
   console.log(`[startup-trace] ${name} ${ms.toFixed(1)}ms`);
 }
 
-export function logShutdownBanner() {
+export function logShutdownBanner(): void {
   console.log('\n[server] 正在关闭…');
 }
 
-export function logProxySocket(proxySocket) {
+export function logProxySocket(proxySocket: string): void {
   console.log(`  代理 socket: ${proxySocket}`);
 }
 
 /** ensureAdminPassword 的逐行启动提示（新增管理员账号等），由组装根经 lifecycle 传入。 */
-export function writeStartupLine(line) {
+export function writeStartupLine(line: string): void {
   console.log(line);
 }

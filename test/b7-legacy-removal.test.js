@@ -705,6 +705,92 @@ const MIGRATED_FASTIFY_TOP_LEVEL_JS = [
 ];
 const FASTIFY_TOP_REMAINING_JS = [];
 
+// 批次 7f：infra 11 + composition 8 + entry 1 的旧 .js 全部迁移，目录必须 0 个 .js。
+const MIGRATED_INFRA_JS = [
+  'src/infra/access-log-detail.js',
+  'src/infra/banners.js',
+  'src/infra/client-ip.js',
+  'src/infra/config.js',
+  'src/infra/errors.js',
+  'src/infra/logger.js',
+  'src/infra/outbound-http.js',
+  'src/infra/passwords.js',
+  'src/infra/proxy-socket.js',
+  'src/infra/public-url.js',
+  'src/infra/substore-embedded.js',
+];
+const MIGRATED_COMPOSITION_JS = [
+  'src/composition/b3a-services.js',
+  'src/composition/b3b-services.js',
+  'src/composition/b3c-services.js',
+  'src/composition/b4-services.js',
+  'src/composition/b5a-services.js',
+  'src/composition/b5b-services.js',
+  'src/composition/fastify-app.js',
+  'src/composition/runtime-services.js',
+];
+const MIGRATED_ENTRY_JS = ['src/entry/fastify-entry.js'];
+const INFRA_REMAINING_JS = [];
+const COMPOSITION_REMAINING_JS = [];
+const ENTRY_REMAINING_JS = [];
+
+// 批次 7f：infra 11/0、composition 8/0、entry 1/0；三目录分项断言，不混算。
+function assertInfraCompositionEntryMigratedDirs() {
+  const topLevelFiles = (dir) =>
+    fs
+      .readdirSync(path.join(root, dir), { withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => entry.name)
+      .sort();
+  const infra = topLevelFiles('src/infra');
+  const composition = topLevelFiles('src/composition');
+  const entry = topLevelFiles('src/entry');
+  assert.deepEqual(
+    infra.filter((name) => name.endsWith('.js')),
+    [...INFRA_REMAINING_JS].sort(),
+    'src/infra 不得残留 .js',
+  );
+  assert.equal(infra.filter((name) => name.endsWith('.ts')).length, 11, 'src/infra 必须 11 个 .ts');
+  assert.equal(infra.filter((name) => name.endsWith('.js')).length, 0, 'src/infra 必须 0 个 .js');
+  assert.deepEqual(
+    composition.filter((name) => name.endsWith('.js')),
+    [...COMPOSITION_REMAINING_JS].sort(),
+    'src/composition 不得残留 .js',
+  );
+  assert.equal(
+    composition.filter((name) => name.endsWith('.ts')).length,
+    8,
+    'src/composition 必须 8 个 .ts',
+  );
+  assert.equal(
+    composition.filter((name) => name.endsWith('.js')).length,
+    0,
+    'src/composition 必须 0 个 .js',
+  );
+  assert.deepEqual(
+    entry.filter((name) => name.endsWith('.js')),
+    [...ENTRY_REMAINING_JS].sort(),
+    'src/entry 不得残留 .js',
+  );
+  assert.equal(entry.filter((name) => name.endsWith('.ts')).length, 1, 'src/entry 必须 1 个 .ts');
+  assert.equal(entry.filter((name) => name.endsWith('.js')).length, 0, 'src/entry 必须 0 个 .js');
+  // routes/contracts 不被误伤：仍是 41/0 与 49/0。
+  assert.equal(
+    fs
+      .readdirSync(path.join(root, 'src/http/fastify/routes'), { withFileTypes: true })
+      .filter((item) => item.isFile() && item.name.endsWith('.ts')).length,
+    41,
+    'routes 必须仍为 41 个 .ts',
+  );
+  assert.equal(
+    fs
+      .readdirSync(path.join(root, 'src/http/fastify/contracts'), { withFileTypes: true })
+      .filter((item) => item.isFile() && item.name.endsWith('.ts')).length,
+    49,
+    'contracts 必须仍为 49 个 .ts',
+  );
+}
+
 // 批次 7a/7b：contracts 顶层 49/49 .ts、0 .js（contracts 收口）；分项断言不得互相掩盖。
 function assertContractsMigratedDirs() {
   const dir = path.join(root, 'src/http/fastify/contracts');
@@ -935,6 +1021,8 @@ function assertMigratedSourceTrees() {
   assertRoutesMigratedDirs();
   // 批次 7e：fastify 顶层 22/22 .ts（收口），0 个 .js。
   assertFastifyTopMigratedDirs();
+  // 批次 7f：infra 11/0、composition 8/0、entry 1/0（批次 7 收口）。
+  assertInfraCompositionEntryMigratedDirs();
   assertMigratedJsPathsAbsent();
 }
 
@@ -954,6 +1042,9 @@ function assertMigratedJsPathsAbsent() {
     ...MIGRATED_CONTRACTS_JS,
     ...MIGRATED_ROUTES_JS,
     ...MIGRATED_FASTIFY_TOP_LEVEL_JS,
+    ...MIGRATED_INFRA_JS,
+    ...MIGRATED_COMPOSITION_JS,
+    ...MIGRATED_ENTRY_JS,
   ]) {
     assert.equal(fs.existsSync(path.join(root, old)), false, `${old} 必须不存在`);
   }
@@ -1094,7 +1185,7 @@ test('运行时依赖白名单与 Docker healthcheck 不变', () => {
 
 test('node:http 运行期 import 只允许代理 socket 与出站探测', () => {
   const allowed = new Set([
-    'src/infra/proxy-socket.js',
+    'src/infra/proxy-socket.ts',
     'src/modules/monitor-services/probe-http.js',
   ]);
   const hits = [];

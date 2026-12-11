@@ -12,6 +12,7 @@ import { HOST, PORT, PROXY_SOCKET } from '../infra/config.js';
 import { moduleLogger } from '../infra/logger.js';
 import { initDb } from '../platform/db.js';
 import { buildApp } from '../composition/fastify-app.js';
+import type { BuiltApp } from '../composition/fastify-app.js';
 import {
   forceStopEmbeddedSubStore,
   startEmbeddedSubStore,
@@ -35,7 +36,23 @@ const STARTUP_CLEANUP_MS = 2000;
 // 清理预算要小于进程 SIGTERM→SIGKILL 的总窗口，并给同步 force 兜底留 250ms。
 const STARTUP_CLEANUP_WINDOW_MS = STARTUP_CLEANUP_MS - 250;
 
-function fail(message, err) {
+type EntryNotificationDispatcher = ReturnType<typeof createNotificationDispatcher>;
+type ProxySocketServer = Awaited<ReturnType<typeof startFastifyServer>>['proxySocketServer'];
+type EntryConnection = ReturnType<typeof initDb> & {
+  notifier?: EntryNotificationDispatcher | null;
+};
+
+interface EntryState {
+  app: BuiltApp | null;
+  proxySocketServer: ProxySocketServer;
+  proxySocket: string;
+  db: EntryConnection['db'];
+  tasks: ReturnType<typeof createBackgroundTasks> | null;
+  notifier: EntryNotificationDispatcher | null;
+  shuttingDown: boolean;
+}
+
+function fail(message: string, err?: { name?: unknown; code?: unknown } | null): never {
   const log = moduleLogger(LOG);
   log.error(message, { name: err?.name, code: err?.code });
   // 管道下 stdout 是异步写，process.exit 可能丢日志；固定错误文案用同步 stderr 兜底。
@@ -47,7 +64,7 @@ function fail(message, err) {
   process.exit(1);
 }
 
-function resolvePaths() {
+function resolvePaths(): { dataDir: string; keyPath: string } {
   const dataDir = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
   const keyPath = process.env.SECRET_KEY_PATH
     ? path.resolve(process.env.SECRET_KEY_PATH)
@@ -55,7 +72,10 @@ function resolvePaths() {
   return { dataDir, keyPath };
 }
 
-async function openConnection(paths) {
+async function openConnection(paths: {
+  dataDir: string;
+  keyPath: string;
+}): Promise<EntryConnection | null> {
   try {
     return initDb({ ...paths, allowDataRoot: true });
   } catch (err) {
@@ -65,7 +85,12 @@ async function openConnection(paths) {
   }
 }
 
-async function startEmbedded() {
+interface EmbeddedStartup {
+  embeddedUrl: string;
+  substoreBaseUrl: string;
+}
+
+async function startEmbedded(): Promise<EmbeddedStartup> {
   let embeddedUrl = '';
   try {
     embeddedUrl = (await startEmbeddedSubStore()) || '';
@@ -76,7 +101,11 @@ async function startEmbedded() {
   return { embeddedUrl, substoreBaseUrl };
 }
 
-async function buildApplication(connection, paths, substoreBaseUrl) {
+async function buildApplication(
+  connection: EntryConnection,
+  paths: { dataDir: string; keyPath: string },
+  substoreBaseUrl: string,
+): Promise<BuiltApp> {
   const notifier = createNotificationDispatcher({
     db: connection.db,
     crypto: createB3bCrypto(paths.keyPath),
@@ -95,7 +124,7 @@ async function buildApplication(connection, paths, substoreBaseUrl) {
 }
 
 /** 启动失败清理：预算感知窗口 + 同步 force 兜底；清理失败不覆盖启动错误。 */
-async function cleanupStartupFailure(state, err) {
+async function cleanupStartupFailure(state: EntryState, err: unknown): Promise<void> {
   try {
     await cleanupResources(
       {
@@ -115,11 +144,11 @@ async function cleanupStartupFailure(state, err) {
   fail('3.0 入口启动失败，进程退出', err);
 }
 
-export async function runFastifyEntry() {
+export async function runFastifyEntry(): Promise<void> {
   const paths = resolvePaths();
   const connection = await openConnection(paths);
   if (!connection) return;
-  const state = {
+  const state: EntryState = {
     app: null,
     proxySocketServer: null,
     proxySocket: PROXY_SOCKET,
@@ -138,7 +167,8 @@ export async function runFastifyEntry() {
     state.notifier = connection.notifier || null;
     const tasks = createBackgroundTasks({
       db: connection.db,
-      services: app.services,
+      // 边界：后台任务只读取既有服务集合字段，运行期同一 RuntimeServices 对象。
+      services: app.services as object as Parameters<typeof createBackgroundTasks>[0]['services'],
       env: process.env,
     });
     state.tasks = tasks;
@@ -149,7 +179,7 @@ export async function runFastifyEntry() {
       proxySocket: PROXY_SOCKET,
       tasks,
       embeddedUrl,
-      onProxySocketServer: (server) => {
+      onProxySocketServer: (server: ProxySocketServer) => {
         state.proxySocketServer = server;
       },
     });

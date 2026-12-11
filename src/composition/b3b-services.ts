@@ -11,18 +11,50 @@ import { createAggregatesServices } from '../modules/b3b/aggregates/service.js';
 import { createSubscriptionsServices } from '../modules/b3b/subscriptions/service.js';
 import { createNotificationsServices } from '../modules/b3b/notifications/service.js';
 import { outboundFetch } from '../infra/outbound-http.js';
+import type { PlatformDatabase } from '../types/db.js';
 
-function resolveKeyPath(keyPath, dataDir) {
+type B3bCryptoPort = ReturnType<typeof createB3bCrypto>;
+type SubstoreClientPort = ReturnType<typeof createSubstoreClient>;
+type ResourcesFetchImpl = typeof outboundFetch;
+
+function resolveKeyPath(keyPath: string, dataDir: string): string {
   if (keyPath) return keyPath;
   return dataDir ? path.join(dataDir, 'secret.key') : '';
 }
 
-function buildNotificationDelivery(notificationDelivery) {
-  if (typeof notificationDelivery === 'function') return notificationDelivery;
-  if (notificationDelivery && typeof notificationDelivery.deliverOnce === 'function') {
-    return (channel, payload) => notificationDelivery.deliverOnce(channel, payload);
+type DeliveryPort = NonNullable<Parameters<typeof createNotificationsServices>[0]['delivery']>;
+type DeliverySeam = (
+  channel: Parameters<DeliveryPort>[0],
+  payload: Parameters<DeliveryPort>[1],
+) => ReturnType<DeliveryPort>;
+type DeliveryObject = {
+  deliverOnce: (channel: unknown, payload: unknown) => ReturnType<DeliveryPort>;
+};
+
+function buildNotificationDelivery(notificationDelivery: unknown): DeliverySeam | null {
+  // 边界：注入 seam 以 unknown 进入，函数形态直接按既有投递签名使用。
+  if (typeof notificationDelivery === 'function') return notificationDelivery as DeliverySeam;
+  if (
+    notificationDelivery &&
+    typeof (notificationDelivery as DeliveryObject).deliverOnce === 'function'
+  ) {
+    return (channel, payload) =>
+      (notificationDelivery as DeliveryObject).deliverOnce(channel, payload);
   }
   return null;
+}
+
+interface CreateB3bOptions {
+  db?: PlatformDatabase;
+  dataDir?: string;
+  keyPath?: string;
+  substoreBaseUrl?: string;
+  substoreClient?: SubstoreClientPort | null;
+  fetchImpl?: ResourcesFetchImpl;
+  notificationDelivery?: unknown;
+  clock?: () => number;
+  crypto?: B3bCryptoPort | null;
+  quotaState?: Parameters<typeof createAggregatesServices>[0]['quotaState'];
 }
 
 export function createB3bServices({
@@ -36,7 +68,7 @@ export function createB3bServices({
   clock = Date.now,
   crypto = null,
   quotaState = null,
-} = {}) {
+}: CreateB3bOptions = {}) {
   if (!db) throw new Error('createB3bServices 需要 db');
   // crypto 可注入（测试证明全链路不读旧 crypto/secret.key）；缺省只读 keyPath。
   const cryptoAdapter = crypto || createB3bCrypto(resolveKeyPath(keyPath, dataDir));
@@ -49,17 +81,20 @@ export function createB3bServices({
     db,
     crypto: cryptoAdapter,
     substore,
-    fetchImpl,
+    fetchImpl, // 既有装配同时传 fetchImpl（实现不消费该键）；保持实参形状。
     clock,
     quotaState,
     notificationDelivery,
-  });
+  } as Parameters<typeof createAggregatesServices>[0]);
   const subscriptions = createSubscriptionsServices({
     db,
     crypto: cryptoAdapter,
     substore,
     clock,
-    onMembersRemoved: (aggregateIds) => aggregates.nodeStats.invalidateMembers(aggregateIds),
+    onMembersRemoved: (aggregateIds) =>
+      (aggregates.nodeStats as { invalidateMembers?: (ids: unknown) => void }).invalidateMembers(
+        aggregateIds,
+      ),
   });
   const notifications = createNotificationsServices({
     db,

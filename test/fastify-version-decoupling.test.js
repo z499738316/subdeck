@@ -77,5 +77,5 @@ test('采集器相关模块与构建脚本统一使用 AGENT_VERSION', () => {
   assert.match(buildAgent, /\.\.\/dist\/src\/shared\/agent-version\.js/);
   assert.doesNotMatch(buildAgent, /\.\.\/src\/shared\/agent-version/);
   assert.match(buildAgent, /npm run build:backend/);
-  assert.equal(read('src/infra/config.js').includes('AGENT_VERSION'), false);
+  assert.equal(read('src/infra/config.ts').includes('AGENT_VERSION'), false);
 });

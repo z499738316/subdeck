@@ -12,6 +12,7 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
+import type { FastifyInstance, FastifyServerOptions } from 'fastify';
 import cookie from '@fastify/cookie';
 import env from '@fastify/env';
 import multipart from '@fastify/multipart';
@@ -35,6 +36,7 @@ import { registerQuerySemantics } from '../http/fastify/query-semantics.js';
 import { registerSurface } from '../http/fastify/surface.js';
 import { registerPublicSubscriptions } from '../modules/b6a/public/plugin.js';
 import { createRuntimeServices, splitAppOptions } from './runtime-services.js';
+import type { RuntimeServiceOptions, RuntimeServices } from './runtime-services.js';
 import { registerB5aAiRoutes } from '../modules/b5a/gateway/plugin.js';
 import {
   registerB5bMcpGateway,
@@ -72,7 +74,31 @@ const ENV_SCHEMA = {
   },
 };
 
-function createAuthServiceProvider(authService) {
+/** 路由清单条目：onRoute 记录的方法/URL/config/auth/schema。 */
+export interface RouteManifestEntry {
+  methods: unknown[];
+  url: string;
+  config: unknown;
+  auth: unknown;
+  schema: unknown;
+}
+
+/**
+ * Fastify 实例类型增强（纯类型层）：装配根在实例上挂 services 与 routeManifest，
+ * 供入口/路由/错误出口读取；运行期仍由 decorate/addHook 产生。
+ */
+declare module 'fastify' {
+  interface FastifyInstance {
+    services: RuntimeServices | null;
+    routeManifest: RouteManifestEntry[];
+  }
+}
+
+interface AuthServiceProviderInput {
+  getAdminUsername?: () => string;
+}
+
+function createAuthServiceProvider(authService: AuthServiceProviderInput | null | undefined) {
   if (authService) return async () => authService;
   // 未注入说明装配缺陷：fail closed，禁止回退旧 auth/旧 DB。
   return async () => {
@@ -80,7 +106,19 @@ function createAuthServiceProvider(authService) {
   };
 }
 
-function createAuditSink(auditSink, services) {
+interface AuthSinkEvent {
+  action?: unknown;
+  username?: string;
+  ip?: string;
+  requestId?: string;
+}
+
+type AuditSink = (event: AuthSinkEvent) => void;
+
+function createAuditSink(
+  auditSink: AuditSink | undefined,
+  services: RuntimeServices | null,
+): AuditSink | undefined {
   if (typeof auditSink === 'function') return auditSink;
   if (!services) return undefined;
   return (event) => {
@@ -95,25 +133,66 @@ function createAuditSink(auditSink, services) {
   };
 }
 
+type AuthServicePort = NonNullable<RuntimeServiceOptions['authService']>;
+
 /**
- * @param {object} [options]
- * @param {string} [options.staticRoot] 静态根目录（测试注入临时夹具，默认仓库 public/）
- * @param {object} [options.authService] 注入 auth 服务（测试用；默认由 db 组合根构造）
- * @param {(token: string, request: object) => Promise<object|null>} [options.resolveSession] B0 兼容的会话查询
- * @param {string} [options.sessionCookieName] 会话 Cookie 名（默认取 auth 服务 SESSION_COOKIE）
- * @param {string} [options.cookieDomain] Set-Cookie Domain（默认取 infra/config 的 COOKIE_DOMAIN）
- * @param {(event: object) => void} [options.auditSink] 认证审计 sink（默认 no-op）
- * @param {(record: object) => void} [options.accessLogSink] 访问日志 sink（默认结构化日志）
- * @param {(record: object) => void} [options.accessLogErrorSink] 访问日志 sink 异常 sink
- * @param {(record: object) => void} [options.internalErrorSink] 500 内部错误日志 sink
- * @param {() => number} [options.rateLimitNow] 限流时钟注入
- * @param {Record<string, Function>} [options.contentTypeParsers] 额外内容类型解析器
- * @param {object} [options.db] 3.0 initDb 连接（注入后装配 B3a/B3b 服务）
- * @param {object} [options.crypto] B3b 加密适配注入（默认由 keyPath/dataDir 构造平台 crypto）
- * @param {Function} [options.fetchImpl] 导入/同步/TVBox/AI 密钥测试的 fetch seam
- * @param {Function|{deliverOnce:Function}} [options.notificationDelivery] 通知投递 seam
+ * Fastify 实例的结构桥接（纯类型层）：既可从真实 FastifyInstance 赋值，
+ * 也可赋给各注册入口的本地 app seam（7e 的 seam 只声明各自使用的方法）。
+ * 运行期对象仍是同一个 Fastify 实例，不产生包装函数。
  */
-function createFastifyInstance(fastifyOptions, internalErrorSink) {
+interface AppBridge {
+  register?: (...args: unknown[]) => unknown;
+  route: (...args: unknown[]) => unknown;
+  addHook?: (...args: unknown[]) => unknown;
+  decorate?: (...args: unknown[]) => unknown;
+  decorateRequest?: (...args: unknown[]) => unknown;
+  addContentTypeParser?: (...args: unknown[]) => unknown;
+  setErrorHandler?: (...args: unknown[]) => unknown;
+  setNotFoundHandler?: (...args: unknown[]) => unknown;
+  services: RuntimeServices | null;
+  routeManifest: RouteManifestEntry[];
+  server?: { emit: (event: string, request: unknown, response: unknown) => unknown };
+  listen: (options: unknown) => Promise<unknown>;
+  close?: () => Promise<unknown>;
+}
+
+/** 所有注册入口 app 参数的交集（7e seam 的编译期合并，不改变运行期调用）。 */
+type AppSeams = Parameters<typeof registerRequestId>[0] &
+  Parameters<typeof registerSecurityHeaders>[0] &
+  Parameters<typeof registerAccessLog>[0] &
+  Parameters<typeof registerAuthGuard>[0] &
+  Parameters<typeof registerCsrf>[0] &
+  Parameters<typeof registerRequestGuards>[0] &
+  Parameters<typeof registerRateLimit>[0] &
+  Parameters<typeof registerErrorHandling>[0] &
+  Parameters<typeof registerJsonParser>[0] &
+  Parameters<typeof registerQuerySemantics>[0];
+
+export type BuiltApp = AppSeams & AppBridge;
+
+interface BuildAppOptions {
+  staticRoot?: string;
+  authService?: AuthServicePort | null;
+  resolveSession?: ((token: string, request: unknown) => Promise<unknown>) | null;
+  sessionCookieName?: string;
+  cookieDomain?: string;
+  auditSink?: AuditSink;
+  accessLogSink?: Parameters<typeof registerAccessLog>[1]['sink'];
+  accessLogErrorSink?: Parameters<typeof registerAccessLog>[1]['errorSink'];
+  internalErrorSink?: unknown;
+  rateLimitNow?: () => number;
+  patClock?: () => number;
+  contentTypeParsers?: Record<string, (request: unknown, payload: string) => unknown>;
+  failWithoutDb?: boolean;
+  db?: RuntimeServiceOptions['db'];
+  [key: string]: unknown;
+}
+
+function createFastifyInstance(
+  fastifyOptions: Record<string, unknown>,
+  internalErrorSink: unknown,
+): FastifyInstance {
+  // 边界：实例选项 seam 与 FastifyServerOptions 同形，运行期同一对象传给 Fastify。
   return Fastify({
     ...fastifyOptions,
     // 安全默认值放在展开之后，调用方不得通过选项关闭。
@@ -123,19 +202,22 @@ function createFastifyInstance(fastifyOptions, internalErrorSink) {
     trustProxy: false,
     requestIdHeader: false,
     genReqId,
-    frameworkErrors: createFrameworkErrors({ internalErrorSink }),
+    // 边界：7e frameworkErrors seam 与 Fastify 处理器类型不同，运行期同一处理器。
+    frameworkErrors: createFrameworkErrors({
+      internalErrorSink,
+    }) as AnyFunction as FastifyServerOptions['frameworkErrors'],
     routerOptions: {
       maxParamLength: MAX_PARAM_LENGTH,
       querystringParser: parseQuery,
     },
     ajv: { customOptions: AJV_CUSTOM_OPTIONS },
-  });
+  } as object as FastifyServerOptions);
 }
 
-function registerRouteManifest(app) {
-  const routeManifest = [];
+function registerRouteManifest(app: BuiltApp): RouteManifestEntry[] {
+  const routeManifest: RouteManifestEntry[] = [];
   app.decorate('routeManifest', routeManifest);
-  app.addHook('onRoute', (route) => {
+  app.addHook('onRoute', (route: RouteHookOptions) => {
     routeManifest.push({
       methods: Array.isArray(route.method) ? route.method : [route.method],
       url: route.url,
@@ -147,7 +229,28 @@ function registerRouteManifest(app) {
   return routeManifest;
 }
 
-async function registerCrossCutting(app, options) {
+interface RouteHookOptions {
+  method?: unknown;
+  url: string;
+  config?: Record<string, unknown>;
+  auth?: unknown;
+  schema?: unknown;
+}
+
+interface CrossCuttingOptions {
+  authService?: Parameters<typeof registerAuthGuard>[1]['authService'];
+  resolveSession?: Parameters<typeof registerAuthGuard>[1]['resolveSession'];
+  sessionCookieName?: string;
+  accessLogSink?: Parameters<typeof registerAccessLog>[1]['sink'];
+  accessLogErrorSink?: Parameters<typeof registerAccessLog>[1]['errorSink'];
+  internalErrorSink?: unknown;
+  rateLimitNow?: () => number;
+  pat?: Parameters<typeof registerAuthGuard>[1]['pat'];
+  contentTypeParsers: Record<string, (request: unknown, payload: string) => unknown>;
+  mcpFallback?: Parameters<typeof registerErrorHandling>[1]['mcpFallback'];
+}
+
+async function registerCrossCutting(app: BuiltApp, options: CrossCuttingOptions) {
   await app.register(cookie);
   await registerRequestId(app);
   await registerSecurityHeaders(app);
@@ -178,11 +281,12 @@ async function registerCrossCutting(app, options) {
   registerQuerySemantics(app);
 }
 
-async function registerRootSurface(app, surfaceOptions) {
-  await app.register(registerSurface, surfaceOptions);
+async function registerRootSurface(app: BuiltApp, surfaceOptions: RootSurfaceOptions) {
+  // 边界：surface 插件入参 seam 与 Fastify 插件类型不同，运行期同一插件函数。
+  await app.register(registerSurface as AnyFunction, surfaceOptions);
 }
 
-async function registerBasePlugins(app) {
+async function registerBasePlugins(app: BuiltApp) {
   await app.register(env, { confKey: 'config', dotenv: false, schema: ENV_SCHEMA });
   await app.register(multipart, {
     attachFieldsToBody: false,
@@ -190,7 +294,13 @@ async function registerBasePlugins(app) {
   });
 }
 
-function createPatGuardOptions({ services, authService, patClock }) {
+interface PatGuardOptions {
+  services: RuntimeServices | null;
+  authService: AuthServiceProviderInput | null;
+  patClock: (() => number) | undefined;
+}
+
+function createPatGuardOptions({ services, authService, patClock }: PatGuardOptions) {
   return {
     service: services?.patService,
     limiter: createPatRateLimiter({ clock: patClock }),
@@ -207,7 +317,7 @@ function createPatGuardOptions({ services, authService, patClock }) {
   };
 }
 
-function registerServiceLifecycle(app, services) {
+function registerServiceLifecycle(app: BuiltApp, services: RuntimeServices | null) {
   if (!services?.dispose && !services?.b3b?.dispose && !services?.b4?.dispose) return;
   app.addHook('onClose', async () => {
     services?.b5b?.dispose?.();
@@ -219,7 +329,15 @@ function registerServiceLifecycle(app, services) {
   });
 }
 
-function prepareServiceOptions(transportOptions, { authService, staticRoot }) {
+interface PrepareServiceOptionsResult {
+  serviceOptions: RuntimeServiceOptions;
+  fastifyOptions: Record<string, unknown>;
+}
+
+function prepareServiceOptions(
+  transportOptions: Record<string, unknown>,
+  { authService, staticRoot }: { authService: AuthServicePort | null; staticRoot: string },
+): PrepareServiceOptionsResult {
   const { serviceOptions, fastifyOptions } = splitAppOptions(transportOptions);
   // authService 既用于横切 guard/路由，也必须回传给 B3a/B3b 服务装配；
   // 否则 createB3aServices 会自行构造默认 auth，覆盖注入的 stub。
@@ -229,7 +347,11 @@ function prepareServiceOptions(transportOptions, { authService, staticRoot }) {
   return { serviceOptions, fastifyOptions };
 }
 
-function registerApiGateways(app, services, mcpProtocolHandler) {
+function registerApiGateways(
+  app: BuiltApp,
+  services: RuntimeServices | null,
+  mcpProtocolHandler: ReturnType<typeof createMcpProtocolHandler> | null,
+) {
   if (services?.b5a) {
     registerB5aAiRoutes(app, { dispatcher: services.b5a.dispatcher });
   }
@@ -241,13 +363,27 @@ function registerApiGateways(app, services, mcpProtocolHandler) {
   }
 }
 
-async function registerPublicAndSurfaces(app, context) {
+type RootSurfaceOptions = NonNullable<Parameters<typeof registerSurface>[1]>;
+type ErrorFallback = Parameters<typeof registerErrorHandling>[1]['mcpFallback'];
+/** 通用函数 seam：用于 Fastify 插件/错误处理器与 7e seam 的类型桥接（运行期同一函数）。 */
+type AnyFunction = (...args: never[]) => unknown;
+
+interface PublicAndSurfacesContext {
+  services: RuntimeServices | null;
+  authService: AuthServicePort | null;
+  mcpProtocolHandler?: unknown;
+  options: RootSurfaceOptions & { staticRoot: string; cookieDomain: string; auditSink?: AuditSink };
+}
+
+async function registerPublicAndSurfaces(app: BuiltApp, context: PublicAndSurfacesContext) {
   const { services, authService, options } = context;
   // 公开订阅只在根路径注册，先于静态 wildcard；不进入 surface。
+  // 边界：公开订阅只读取 b3b.aggregates/b6a.publicContent，服务集合以既有对象传入。
   await registerPublicSubscriptions(app, {
     services,
-    publicBase: (raw) => services?.settingsService?.publicBase?.(raw)?.baseUrl || '',
-  });
+    publicBase: (raw: unknown) => services?.settingsService?.publicBase?.(raw)?.baseUrl || '',
+  } as object as Parameters<typeof registerPublicSubscriptions>[1]);
+  // 边界：surface 只读取既有组合根字段，运行期同一服务对象。
   await registerRootSurface(app, {
     staticRoot: options.staticRoot,
     getAuthService: createAuthServiceProvider(authService),
@@ -255,10 +391,10 @@ async function registerPublicAndSurfaces(app, context) {
     cookieDomain: options.cookieDomain,
     services,
     getFilingNumbers: services?.getFilingNumbers,
-  });
+  } as object as RootSurfaceOptions);
 }
 
-export async function buildApp(options = {}) {
+export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp> {
   const {
     staticRoot = DEFAULT_STATIC_ROOT,
     authService: injectedAuthService,
@@ -285,7 +421,7 @@ export async function buildApp(options = {}) {
       staticRoot,
     },
   );
-  const app = createFastifyInstance(fastifyOptions, internalErrorSink);
+  const app = createFastifyInstance(fastifyOptions, internalErrorSink) as AppBridge as BuiltApp;
   await registerBasePlugins(app);
   registerRouteManifest(app);
   const services = createRuntimeServices(serviceOptions);
@@ -305,7 +441,7 @@ export async function buildApp(options = {}) {
     rateLimitNow,
     pat: createPatGuardOptions({ services, authService, patClock }),
     contentTypeParsers,
-    mcpFallback: mcpProtocolHandler,
+    mcpFallback: mcpProtocolHandler as AnyFunction as ErrorFallback,
   });
   registerApiGateways(app, services, mcpProtocolHandler);
   await registerPublicAndSurfaces(app, {

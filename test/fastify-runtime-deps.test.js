@@ -316,6 +316,93 @@ function assertFastifyTopRuntimeDeps(runtime) {
   }
 }
 
+// 批次 7f：infra 11 + composition 8 + entry 1 进入运行时扫描集合；第三方/node 内置逐文件登记。
+function assertInfraCompositionEntryRuntimeDeps(runtime) {
+  const allowedByFile = new Map([
+    ['src/infra/access-log-detail.ts', []],
+    ['src/infra/banners.ts', ['node:path', 'node:url']],
+    ['src/infra/client-ip.ts', ['node:crypto', 'node:dns', 'node:net']],
+    ['src/infra/config.ts', ['node:fs', 'node:path', 'node:url']],
+    ['src/infra/errors.ts', ['@fastify/error']],
+    ['src/infra/logger.ts', ['node:url', '@fastify/request-context', 'pino']],
+    ['src/infra/outbound-http.ts', ['node:dns/promises', 'node:dns', 'node:net', 'undici']],
+    ['src/infra/passwords.ts', ['node:crypto']],
+    ['src/infra/proxy-socket.ts', ['node:fs', 'node:http', 'node:path']],
+    ['src/infra/public-url.ts', ['node:net']],
+    ['src/infra/substore-embedded.ts', ['node:child_process', 'node:fs', 'node:path', 'node:url']],
+    ['src/composition/b3a-services.ts', ['node:fs', 'node:path', 'node:crypto']],
+    ['src/composition/b3b-services.ts', ['node:path']],
+    ['src/composition/b3c-services.ts', ['node:path']],
+    ['src/composition/b4-services.ts', ['node:path']],
+    ['src/composition/b5a-services.ts', ['node:path']],
+    ['src/composition/b5b-services.ts', ['node:crypto']],
+    [
+      'src/composition/fastify-app.ts',
+      ['node:path', 'node:url', 'fastify', '@fastify/cookie', '@fastify/env', '@fastify/multipart'],
+    ],
+    ['src/composition/runtime-services.ts', []],
+    ['src/entry/fastify-entry.ts', ['node:fs', 'node:path', 'node:url']],
+  ]);
+  const processEnvAllowed = new Set([
+    'src/infra/banners.ts',
+    'src/infra/client-ip.ts',
+    'src/infra/config.ts',
+    'src/infra/substore-embedded.ts',
+    'src/composition/b3a-services.ts',
+    'src/composition/b4-services.ts',
+    'src/composition/fastify-app.ts',
+    'src/composition/runtime-services.ts',
+    'src/entry/fastify-entry.ts',
+  ]);
+  const bareFetchAllowed = new Set(['src/infra/substore-embedded.ts']);
+  for (const [rel, allowed] of allowedByFile) {
+    assertRuntimeDepsFile(rel, allowed, runtime, processEnvAllowed, bareFetchAllowed);
+  }
+  assert.equal(allowedByFile.size, 20, 'infra/composition/entry 必须恰为 20 个 .ts');
+}
+
+function assertRuntimeDepsFile(rel, allowed, runtime, processEnvAllowed, bareFetchAllowed) {
+  assert.ok(runtime.has(rel), `${rel} 必须进入运行时依赖扫描集合`);
+  const source = fs.readFileSync(path.join(root, rel), 'utf8');
+  const specifiers = [...source.matchAll(/(?:from\s+|import\s*)['"]([^'"]+)['"]/g)].map(
+    (match) => match[1],
+  );
+  for (const specifier of specifiers) {
+    assert.ok(
+      specifier.startsWith('.') || allowed.includes(specifier),
+      `${rel} 不得 import ${specifier}（infra/composition/entry 只允许相对模块与逐文件登记的依赖）`,
+    );
+  }
+  const nodeSpecifiers = [...source.matchAll(/\bnode:[a-z_]+/g)].map((match) => match[0]);
+  for (const specifier of nodeSpecifiers) {
+    assert.ok(allowed.includes(specifier), `${rel} 不得 import ${specifier}（白名单外 node 内置）`);
+  }
+  assert.doesNotMatch(
+    source,
+    /zod|typebox|globalThis\.fetch/,
+    `${rel} 不得出现 zod/typebox/globalThis.fetch`,
+  );
+  assertRuntimeDepsConsoleAndEnv(rel, source, processEnvAllowed, bareFetchAllowed);
+}
+
+function assertRuntimeDepsConsoleAndEnv(rel, source, processEnvAllowed, bareFetchAllowed) {
+  if (rel === 'src/infra/banners.ts') {
+    assert.match(source, /console\./, 'banners 是唯一允许 console 的 infra 文件');
+  } else {
+    assert.doesNotMatch(source, /\bconsole\./, `${rel} 不得出现 console（仅 banners 允许）`);
+  }
+  if (!processEnvAllowed.has(rel)) {
+    assert.doesNotMatch(source, /process\.env/, `${rel} 不得读取 process.env`);
+  }
+  if (!bareFetchAllowed.has(rel) && rel !== 'src/infra/outbound-http.ts') {
+    assert.doesNotMatch(
+      source,
+      /(?<![\w.])fetch\s*\(/,
+      `${rel} 不得出现裸 fetch（统一出站由 infra/outbound-http 提供）`,
+    );
+  }
+}
+
 // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e：modules 迁移目录与总数（339）。
 const MIGRATED_MODULE_DIRS = Object.freeze([
   ['auth', 10],
@@ -387,6 +474,8 @@ function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFil
   assertRoutesRuntimeDeps(runtime);
   // 批次 7e：fastify 顶层 22 个 .ts 同样进入扫描集合。
   assertFastifyTopRuntimeDeps(runtime);
+  // 批次 7f：infra 11 + composition 8 + entry 1 同样进入扫描集合。
+  assertInfraCompositionEntryRuntimeDeps(runtime);
   return scanned;
 }
 

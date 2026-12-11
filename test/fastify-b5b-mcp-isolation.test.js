@@ -17,7 +17,7 @@ import { closeB5b, createB5bApp, rpc } from './helpers/b5b-app.js';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const GRAPH_ENTRIES = [
-  'src/composition/b5b-services.js',
+  'src/composition/b5b-services.ts',
   'src/http/fastify/routes/b5b-mcp-routes.ts',
   'src/http/fastify/contracts/b5b-mcp-contracts.ts',
   'src/modules/b5b/mcp/admin-service.ts',

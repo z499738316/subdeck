@@ -332,7 +332,7 @@ function listFiles(dir) {
 }
 
 function b4Roots() {
-  const roots = [path.join(ROOT, 'src/composition/b4-services.js')];
+  const roots = [path.join(ROOT, 'src/composition/b4-services.ts')];
   // 批次 7c：8 个 b4 路由根迁 .ts；过滤必须同时收 .ts，不得静默扫到 0 个根。
   for (const file of fs
     .readdirSync(path.join(ROOT, 'src/http/fastify/routes'))
@@ -507,19 +507,19 @@ test('B4 import 图 0 命中旧 db/crypto/paths/logs/auth/通知/旧 HTTP/旧监
     'B4 import 图必须到达 shared 顶层 .ts（证明未被 rename 截断）',
   );
   assert.equal(
-    seen.has('src/infra/public-url.js'),
+    seen.has('src/infra/public-url.ts'),
     false,
-    'B4 不得加载旧 infra/public-url.js；公开 URL 由组合根注入 seam',
+    'B4 不得加载旧 infra/public-url.ts；公开 URL 由组合根注入 seam',
   );
   assertB4GraphSeen(seen);
 });
 
-test('公开 URL seam：upgrade 模块不 import 旧 infra/public-url.js（C5）', () => {
+test('公开 URL seam：upgrade 模块不 import 旧 infra/public-url.ts（C5）', () => {
   const upgradeSource = fs.readFileSync(
     path.join(ROOT, 'src/modules/b4/report/upgrade.ts'),
     'utf8',
   );
-  assert.doesNotMatch(upgradeSource, /from\s+['"][^'"]*infra\/(?:public-url|client-ip)\.js/);
+  assert.doesNotMatch(upgradeSource, /from\s+['"][^'"]*infra\/(?:public-url|client-ip)\.(?:js|ts)/);
   assert.match(upgradeSource, /publicUrl\.resolvePublicUrl/, '应通过注入 seam 调用公开 URL 解析');
 });
 

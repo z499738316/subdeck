@@ -80,6 +80,24 @@ function assertModules4aScanned(scannedRels) {
   }
 }
 
+// 批次 7f：infra 11 + composition 8 + entry 1 必须进入 800 行扫描集合。
+function assertInfraCompositionEntryScanned(scannedRels) {
+  for (const [dir, expected] of [
+    ['src/infra', 11],
+    ['src/composition', 8],
+    ['src/entry', 1],
+  ]) {
+    const ts = fs
+      .readdirSync(path.join(ROOT, dir))
+      .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+      .sort();
+    assert.equal(ts.length, expected, `${dir} 必须 ${expected} 个 .ts（批次 7f）`);
+    for (const name of ts) {
+      assert.ok(scannedRels.has(`${dir}/${name}`), `${dir}/${name} 必须进入 800 行扫描集合`);
+    }
+  }
+}
+
 function assertContractsScanned(scannedRels) {
   // 批次 7a/7b：contracts 49 个 .ts 必须进入 800 行扫描集合（不计入 modules 339）。
   const contractsTs = fs
@@ -179,6 +197,7 @@ test('AC-01/AC-03：src 无 >800 行文件，size-exempt 与 layer-allowlist 均
   assertAiTopLevelScanned(scannedRels);
   assertModules4aScanned(scannedRels);
   assertContractsScanned(scannedRels);
+  assertInfraCompositionEntryScanned(scannedRels);
   const oversized = scanned
     .map((file) => ({
       rel: path.relative(ROOT, file).split(path.sep).join('/'),

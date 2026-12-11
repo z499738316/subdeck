@@ -65,7 +65,7 @@ test('writer/客户端日志不拼接标签值或上游正文', () => {
 });
 
 test('入队调用点只传最小对象，不把完整行交给 vm-metrics', () => {
-  const entry = read('src/entry/fastify-entry.js');
+  const entry = read('src/entry/fastify-entry.ts');
   assert.doesNotMatch(entry, /enqueueHostReportMetrics\(\s*current\s*,/);
   const monitorTasks = read('src/modules/b6a/tasks-monitor.ts');
   assert.doesNotMatch(monitorTasks, /enqueueServiceProbeMetrics\(\s*applied\.monitor\s*,/);

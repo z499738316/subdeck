@@ -51,7 +51,7 @@ test('生产代码不得使用 globalThis.fetch / 全局 fetch 默认值或回�
 });
 
 test('裸 fetch( 调用只允许固定 127.0.0.1 探活豁免文件', () => {
-  const allowed = new Set(['src/infra/substore-embedded.js']);
+  const allowed = new Set(['src/infra/substore-embedded.ts']);
   const hits = scan(/(?<![\w.])fetch\s*\(/).filter((hit) => !allowed.has(hit.file));
   assert.deepEqual(hits, [], hits.map((hit) => `${hit.file}:${hit.line} ${hit.text}`).join('\n'));
 });
@@ -59,8 +59,8 @@ test('裸 fetch( 调用只允许固定 127.0.0.1 探活豁免文件', () => {
 test('undici 只在统一出站入口导入；无代理/全局 dispatcher/关闭 TLS', () => {
   const undici = scan(/from\s+['"]undici['"]|import\(\s*['"]undici['"]\s*\)/);
   assert.deepEqual(
-    undici.map((hit) => hit.file),
-    ['src/infra/outbound-http.js'],
+    [...new Set(undici.map((hit) => hit.file))],
+    ['src/infra/outbound-http.ts'],
     undici.map((hit) => `${hit.file}:${hit.line}`).join('\n'),
   );
   const forbidden = scan(
@@ -82,7 +82,7 @@ test('不纳入路径保持原实现：服务探测/WebDAV/SMTP 不 import 统�
 });
 
 test('私网/fake-IP 判定单一事实来源：统一入口复用 net-guard，不新增副本', () => {
-  const outbound = read('src/infra/outbound-http.js');
+  const outbound = read('src/infra/outbound-http.ts');
   assert.match(outbound, /from '\.\.\/shared\/net-guard\.js'/);
   assert.match(outbound, /isFakeIp/);
   const definitions = scan(/function\s+isFakeIp\s*\(/);
@@ -154,7 +154,37 @@ test('扫描集合覆盖 src/shared 顶层 25 + protocol 18 + holidays 4 + prici
   // + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 个 .ts 必须全部进入出站扫描集合。
   assertModules4aScanned(scanned);
   assertContractsScanned(scanned);
+  assertInfraCompositionEntryScanned(scanned);
 });
+
+// 批次 7f：infra 11 + composition 8 + entry 1 全部进入出站扫描集合；
+// 裸 fetch 仅 substore-embedded.ts 探活、undici 仅 outbound-http.ts（前两条用例已全局断言）。
+function assertInfraCompositionEntryScanned(scanned) {
+  const groups = [
+    ['src/infra', 11],
+    ['src/composition', 8],
+    ['src/entry', 1],
+  ];
+  for (const [dir, expected] of groups) {
+    const files = fs
+      .readdirSync(path.join(ROOT, dir))
+      .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+      .sort();
+    assert.equal(files.length, expected, `${dir} 必须 ${expected} 个 .ts（批次 7f）`);
+    for (const name of files) {
+      const rel = `${dir}/${name}`;
+      assert.ok(scanned.has(rel), `${rel} 必须进入出站扫描集合`);
+      const source = read(rel);
+      if (rel === 'src/infra/substore-embedded.ts' || rel === 'src/infra/outbound-http.ts')
+        continue;
+      assert.doesNotMatch(
+        source,
+        /\bfetch\s*\(|globalThis\.fetch|globalThis\s*\[['"]fetch['"]\]|undici/,
+        `${rel} 不得出现裸 fetch/undici（统一出站由 infra/outbound-http 提供）`,
+      );
+    }
+  }
+}
 
 function assertContractsScanned(scanned) {
   // 批次 7a/7b：contracts 49 个 .ts 必须进入出站扫描集合（纯常量、0 外呼、0 裸 fetch）。
@@ -258,12 +288,12 @@ test('trustedTarget 仅允许 3 个受信调用方；生产代码零 setOutbound
 
 test('组合根与模块默认 fetch 均指向统一实现，不存在全局 fetch 默认', () => {
   const files = [
-    'src/composition/runtime-services.js',
-    'src/composition/b3b-services.js',
-    'src/composition/b3c-services.js',
-    'src/composition/b4-services.js',
-    'src/composition/b5a-services.js',
-    'src/composition/b5b-services.js',
+    'src/composition/runtime-services.ts',
+    'src/composition/b3b-services.ts',
+    'src/composition/b3c-services.ts',
+    'src/composition/b4-services.ts',
+    'src/composition/b5a-services.ts',
+    'src/composition/b5b-services.ts',
     'src/modules/tvbox/core/fetch.js',
     'src/modules/ai-tools/io.js',
     'src/modules/ai-assistant/chat-client.js',

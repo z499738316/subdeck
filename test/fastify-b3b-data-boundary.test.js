@@ -480,7 +480,7 @@ function assertB3bTsReachable(checked) {
 
 test('新代码 import 图无旧 db/crypto/paths/门面；旧 HTTP/旧 DB 路径不存在', () => {
   const roots = [
-    'src/composition/b3b-services.js',
+    'src/composition/b3b-services.ts',
     'src/http/fastify/routes/resources-routes.ts',
     'src/http/fastify/routes/aggregates-routes.ts',
     'src/http/fastify/routes/subscriptions-routes.ts',
@@ -524,7 +524,7 @@ test('新代码 import 图无旧 db/crypto/paths/门面；旧 HTTP/旧 DB 路径
   assertB3bTsReachable(checked);
   // 装配根静态 import 图同样不得携带旧 db/crypto/paths/门面；
   // B7 起 auth 只接受注入，不再有懒加载旧门面的动态 import。
-  const composition = scanImportGraph([path.join(ROOT, 'src/composition/fastify-app.js')]);
+  const composition = scanImportGraph([path.join(ROOT, 'src/composition/fastify-app.ts')]);
   assert.ok(composition.checked.length > checked.length, '装配根扫描范围应覆盖 B3b');
   assert.deepEqual(composition.forbidden, []);
   for (const rel of LEGACY_HTTP_PATHS) {

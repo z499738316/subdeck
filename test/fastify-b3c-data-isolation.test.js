@@ -228,7 +228,7 @@ function assertTargetsReachable(reached, targets) {
 
 test('import 图：新组合根/路由/服务不命中旧 db/crypto/paths/门面/AI 服务', () => {
   const roots = [
-    'src/composition/b3c-services.js',
+    'src/composition/b3c-services.ts',
     'src/http/fastify/routes/b3c-check-runs-routes.ts',
     'src/http/fastify/routes/b3c-check-view-routes.ts',
     'src/http/fastify/routes/b3c-ai-routes.ts',

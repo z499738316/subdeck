@@ -287,6 +287,33 @@ function assertFastifyTopScanned(scanned) {
   );
 }
 
+function assertInfraCompositionEntryScanned(scanned) {
+  // 批次 7f：infra 11 + composition 8 + entry 1 必须进入禁用注释扫描集合。
+  const files = [];
+  for (const [dir, expected] of [
+    ['src/infra', 11],
+    ['src/composition', 8],
+    ['src/entry', 1],
+  ]) {
+    const tsNames = fs
+      .readdirSync(path.join(repoRoot, dir))
+      .filter((entry) => entry.endsWith('.ts') && !entry.startsWith('__probe'))
+      .sort();
+    assert.equal(tsNames.length, expected, `${dir} 必须 ${expected} 个 .ts（批次 7f）`);
+    for (const name of tsNames) {
+      const rel = `${dir}/${name}`;
+      files.push(rel);
+      assert.ok(scanned.has(rel), `${rel} 必须进入禁用注释扫描集合`);
+    }
+    assert.equal(
+      fs.readdirSync(path.join(repoRoot, dir)).filter((entry) => entry.endsWith('.js')).length,
+      0,
+      `${dir} 不得残留 .js（批次 7f 后全 .ts）`,
+    );
+  }
+  assert.equal(files.length, 20, 'infra/composition/entry 必须恰为 20 个 .ts（11 + 8 + 1）');
+}
+
 function assertRoutesScanned(scanned) {
   // 批次 7c/7d：routes 41 个 .ts 必须进入禁用注释扫描集合（不计入 modules 339）。
   const routeFiles = [];
@@ -311,6 +338,7 @@ test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e：339 个 modules .
   assertContractsScanned(scanned);
   assertRoutesScanned(scanned);
   assertFastifyTopScanned(scanned);
+  assertInfraCompositionEntryScanned(scanned);
   const allowed = [
     'src/modules/auth/core/service.ts',
     'src/modules/auth/pat/service.ts',
@@ -326,6 +354,10 @@ test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e：339 个 modules .
     'src/http/fastify/access-log.ts',
     'src/http/fastify/csrf.ts',
     'src/http/fastify/text.ts',
+    // 批次 7f：infra/composition 3 个文件 4 处既有 no-control-regex disable 原样保留。
+    'src/infra/logger.ts',
+    'src/infra/public-url.ts',
+    'src/composition/b5b-services.ts',
   ];
   for (const rel of allowed) {
     const source = fs.readFileSync(path.join(repoRoot, rel), 'utf8');

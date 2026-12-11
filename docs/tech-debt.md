@@ -56,7 +56,7 @@ supersedes: []
 | 高 | 访问日志逐请求同步 INSERT（文档已改为同步口径） | `src/modules/b6a/access-log.ts`、`src/modules/b5a/gateway/access-log.ts` | 评估有界队列 + 复用 prepared statement + 关闭前 flush |
 | 高 | 订阅/聚合/资源列表 N+1 与分页后 enrich | `src/modules/b3b/subscriptions/service.ts`、`b3b/aggregates/{service,stats}`、`b3b/resources/{repository,operations}.ts` | 批量预加载 Map，先分页/过滤再 enrich |
 | 高 | 外部冻结面 500 无错误日志 | `src/http/fastify/errors.js` 与 b4/b5a/b5b/b6a plugin 的 hijack catch | 原生 500 出口统一记录脱敏后的 `name/message` |
-| 高 | 关闭时 B3c 体检 run 未取消/等待 | `src/composition/b3c-services.js`、`src/modules/b3c/subscription/run.ts` | `dispose()` abort 活跃 run 并在关闭预算内 finalize |
+| 高 | 关闭时 B3c 体检 run 未取消/等待 | `src/composition/b3c-services.ts`、`src/modules/b3c/subscription/run.ts` | `dispose()` abort 活跃 run 并在关闭预算内 finalize |
 | 中 | AI 失败通知 `failures` Map 无全局上限 | `src/modules/b6a/notifications.ts` | 限制全局 key 数/窗口并定期清理 |
 | 中 | 后台维护任务全表扫描、启动即大 DELETE | `src/modules/b6a/tasks.ts`、`src/modules/b6a/tasks-monitor.ts` | 到期条件下推 SQL，删除分批并复用 prepared statement |
 | 中 | release 版本位点耦合的死文件 | `src/modules/mcp-server/core/constants.js` | 迁移 release 版本位点后删除 |
@@ -67,11 +67,11 @@ supersedes: []
 | 中 | root-only、realdata、perf 用例默认跳过，标准 CI 无覆盖 | `test/dockerfile-open-source.test.js`、`test/monitor-install-*.test.js`、`test/*-realdata.test.js`、`test/fixture-perf.test.js` | root 容器 job + skip 基线；受控 nightly/manual job |
 | 中 | 依赖/运行时版本漂移 | `.npmrc` 的全局 `legacy-peer-deps`、CI/Dockerfile 的 Node 固定值、`@types/node` 26.6.7 | 收敛 `node-version-file`，类型版本对齐，复查 peer 兼容 |
 | 中 | 外置 Sub-Store API 免私网校验：`SUBSTORE_API_URL` 可为远程/内网，管理员配置视为受信 | `src/modules/b3b/substore-client.ts` | 06-decision-01 裁决保持现状；4.12.0 只统一 HTTP 客户端（单次解析并绑定），如需私网校验单独立项 |
-| 低 | 不支持出站环境代理（`HTTP(S)_PROXY`/`ALL_PROXY`）：应用不读取也不新增代理开关 | `src/infra/outbound-http.js` | 06-decision-01 裁决按现状（TUN/fake-IP 由系统网络层处理）；如需环境代理另行立项 |
+| 低 | 不支持出站环境代理（`HTTP(S)_PROXY`/`ALL_PROXY`）：应用不读取也不新增代理开关 | `src/infra/outbound-http.ts` | 06-decision-01 裁决按现状（TUN/fake-IP 由系统网络层处理）；如需环境代理另行立项 |
 | 低 | 子路径反代的登录 Cookie `Path` 固定为 `/`，同域其他应用共享 `cd_session` 名 | `src/http/fastify/auth-routes.ts` | 如出现同域多应用冲突，增加 `COOKIE_PATH` 配置并补 Cookie 清理/测试；当前文档建议用独立子域名隔离 |
 | 低 | 本地 e2e 产物无保留策略 | `scripts/e2e-sharded.mjs`、`scripts/lib/gate-test-run.mjs` | 成功清理、失败保留最近 N 份；gate 日志轮转 |
 | 低 | 固定 `sleep` 做“未发生”负向断言 | `test/ai-gateway-alerts-e2e.test.js`、`test/fastify-b3c-check-runs.test.js` | 改为可等待 seam 或轮询到稳定态 |
-| 低 | 两步验证挑战 nonce 与密钥派生：nonce 表在进程内，重启后 5 分钟内旧挑战可重放；挑战 HMAC 与配置加密复用同一 `secret.key`，未做密钥分离 | `src/modules/auth/core/two-factor.ts`、`src/composition/b3a-services.js` | 若支持多实例/高安全场景，改 nonce 落库 + HKDF 派生独立签名密钥；单实例自托管暂接受 |
+| 低 | 两步验证挑战 nonce 与密钥派生：nonce 表在进程内，重启后 5 分钟内旧挑战可重放；挑战 HMAC 与配置加密复用同一 `secret.key`，未做密钥分离 | `src/modules/auth/core/two-factor.ts`、`src/composition/b3a-services.ts` | 若支持多实例/高安全场景，改 nonce 落库 + HKDF 派生独立签名密钥；单实例自托管暂接受 |
 | 低 | 前端未使用导出/类型 | `web/src/hooks/use-ui.ts`、`web/src/lib/{query-keys,format,utils}.ts`、`web/src/components/mcp/types.ts` 等 | 用 knip/ts-prune 扫描后分批删除 |
 
 ## 5. 历史

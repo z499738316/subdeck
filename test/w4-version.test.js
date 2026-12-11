@@ -1,6 +1,6 @@
 /**
  * W4 版本收尾（AC-V-01）：
- * - package.json / src/infra/config.js / lock / README / mcp 兜底 / CHANGELOG 当前段版本必须一致
+ * - package.json / src/infra/config.ts / lock / README / mcp 兜底 / CHANGELOG 当前段版本必须一致
  *   （位点一致性用例逐项拆分，失败信息点名未同步位点并提示 scripts/release.mjs）；
  * - 本地启动 server.js 后 /health 必须返回同一版本；
  * - Vite 构建产物从根路径加载（public/index.html + /assets/*），旧 /deck 入口 404。
@@ -184,14 +184,14 @@ function syncMessage(site) {
   return `版本位点未同步：${site} 与 package.json 版本 ${PKG_VERSION} 不一致；${SYNC_HINT}`;
 }
 
-test('版本来源：src/infra/config.js 读取 package.json，server.js 无第二份字面量', async () => {
+test('版本来源：src/infra/config.ts 读取 package.json，server.js 无第二份字面量', async () => {
   assert.match(
     PKG_VERSION,
     /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/,
     'package.json 版本应为 semver（允许预发布/构建元数据）',
   );
   const { VERSION } = await import('../src/infra/config.js');
-  assert.equal(VERSION, PKG_VERSION, 'src/infra/config.js VERSION 应等于 package.json 版本');
+  assert.equal(VERSION, PKG_VERSION, 'src/infra/config.ts VERSION 应等于 package.json 版本');
   const server = read('server.js');
   assert.doesNotMatch(server, /const VERSION =/, 'server.js 不得保留第二份版本字面量');
   const doc = read('docs', 'ai-model-types.md');

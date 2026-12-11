@@ -24,7 +24,7 @@ const ENTRY_POINTS = [
   'src/modules/b5a/gateway/body.ts',
   'src/modules/b5a/ai-chat/service.ts',
   'src/modules/b5a/ai-chat/tool-data.ts',
-  'src/composition/b5a-services.js',
+  'src/composition/b5a-services.ts',
   // 批次 7c：b5a 路由入口迁 .ts；stale .js 会被 reachableFiles 静默跳过，下方显式断言。
   'src/http/fastify/routes/b5a-ai-chat-routes.ts',
 ];

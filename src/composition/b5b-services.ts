@@ -11,18 +11,47 @@ import { createAdminService } from '../modules/b5b/mcp/admin-service.js';
 import { createMcpGateway } from '../modules/b5b/mcp/gateway/index.js';
 import { createMcpUpstream } from '../modules/b5b/mcp/upstream/index.js';
 import { outboundFetch } from '../infra/outbound-http.js';
+import type { PlatformDatabase } from '../types/db.js';
 
-function defaultToolData(db, getSetting) {
+type McpCryptoPort = Parameters<typeof createMcpCrypto>[0];
+type UpstreamWebSocketPort = Parameters<typeof createMcpUpstream>[0]['WebSocketImpl'];
+type UpstreamSpawnPort = Parameters<typeof createMcpUpstream>[0]['spawnImpl'];
+type GatewayAuditWriterPort = Parameters<typeof createMcpGateway>[0]['auditWriter'];
+type SettingGetterPort = NonNullable<Parameters<typeof createAdminService>[0]['getSetting']>;
+type UpstreamFetchImpl = Parameters<typeof createMcpUpstream>[0]['fetchImpl'];
+
+/** 通用函数 seam：用于注入对象方法的类型探测（不改变运行期调用）。 */
+type AnyFunction = (...args: never[]) => unknown;
+
+/** 通知事件 seam：只读取既有字段，未知字段保持 unknown。 */
+interface NotifyEvent {
+  eventType?: unknown;
+  eventKey?: unknown;
+  name?: unknown;
+  result?: CheckResultLike | null;
+  added?: unknown;
+  removed?: unknown;
+  toolCount?: unknown;
+  [key: string]: unknown;
+}
+
+interface CheckResultLike {
+  errorCode?: unknown;
+  status?: unknown;
+  toolCount?: unknown;
+}
+
+function defaultToolData(db: PlatformDatabase, getSetting: SettingGetterPort) {
   return {
     db,
     getSetting:
       typeof getSetting === 'function'
         ? getSetting
-        : (key, fallback = null) => {
+        : (key: string, fallback: unknown = null) => {
             const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
             return row ? row.value : fallback;
           },
-    listSubscriptions: async () => null,
+    listSubscriptions: async (): Promise<null> => null,
     testAiUpstream: async () => ({ ok: false, error: 'not_supported' }),
     flushAccessLogs: () => {},
   };
@@ -64,28 +93,28 @@ const CHECK_ERROR_CATEGORY = new Map([
   ['no_tools', '工具为空'],
 ]);
 
-function cleanText(value, max) {
+function cleanText(value: unknown, max: number): string {
   const text = String(value ?? '')
     .replace(CONTROL_PATTERN, ' ')
     .trim();
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-function cleanBody(value, max) {
+function cleanBody(value: unknown, max: number): string {
   const text = String(value ?? '')
     .replace(BODY_CONTROL_PATTERN, ' ')
     .trim();
   return text.length > max ? text.slice(0, max) : text;
 }
 
-function checkErrorCategory(result) {
+function checkErrorCategory(result: CheckResultLike | null): string {
   const code = String(result?.errorCode || '').trim();
   if (CHECK_ERROR_CATEGORY.has(code)) return CHECK_ERROR_CATEGORY.get(code);
   if (!code) return result?.status === 'on' ? '工具为空' : '检查失败';
   return '未知错误';
 }
 
-function formatToolNames(names) {
+function formatToolNames(names: unknown): string {
   const list = Array.isArray(names) ? names.filter(Boolean) : [];
   const sliced = list.slice(0, TOOL_NAME_LIMIT).map((name) => cleanText(name, TOOL_NAME_MAX));
   const suffix = list.length > TOOL_NAME_LIMIT ? ` 等 ${list.length} 个` : '';
@@ -93,13 +122,30 @@ function formatToolNames(names) {
 }
 
 /** 工具 diff 摘要沿用旧实现：distinct 变更才触发新事件（24h 去重键含摘要）。 */
-function toolDiffDigest({ added, removed, toolCount }) {
+function toolDiffDigest({
+  added,
+  removed,
+  toolCount,
+}: {
+  added: unknown[];
+  removed: unknown[];
+  toolCount: number;
+}): string {
   const raw = `${added.join('\u0000')}|${removed.join('\u0000')}|${toolCount}`;
   return createHash('sha256').update(raw).digest('hex').slice(0, 16);
 }
 
+/** 通知 payload seam：形状在既有 dispatcher 契约内。 */
+interface McpNotificationPayload {
+  eventType: string;
+  eventKey: string;
+  objectName: string;
+  title: string;
+  message: string;
+}
+
 /** 把 B5b 原始巡检事件适配为 3.0 dispatcher payload（只含名称/类别/数量）。 */
-function buildMcpNotificationPayload(event) {
+function buildMcpNotificationPayload(event: NotifyEvent | null): McpNotificationPayload | null {
   if (!event || typeof event !== 'object') return null;
   const name = cleanText(event.name || '未命名对象', MAX_NAME);
   const eventKey = String(event.eventKey || '');
@@ -146,13 +192,14 @@ function buildMcpNotificationPayload(event) {
 }
 
 /** 通知 seam 归一：函数 / 对象 .dispatch / 对象 .handle；未注入时 no-op。 */
-export function createB5bNotificationAdapter(delivery) {
-  let dispatch = null;
-  if (typeof delivery === 'function') dispatch = (payload) => delivery(payload);
-  else if (delivery && typeof delivery.dispatch === 'function') {
-    dispatch = (payload) => delivery.dispatch(payload);
-  } else if (delivery && typeof delivery.handle === 'function') {
-    dispatch = (payload) => delivery.handle(payload);
+export function createB5bNotificationAdapter(delivery: unknown): (event: NotifyEvent) => void {
+  let dispatch: ((payload: McpNotificationPayload) => void) | null = null;
+  if (typeof delivery === 'function') {
+    dispatch = (payload) => delivery(payload);
+  } else if (delivery && typeof (delivery as { dispatch?: AnyFunction }).dispatch === 'function') {
+    dispatch = (payload) => (delivery as { dispatch: (p: unknown) => void }).dispatch(payload);
+  } else if (delivery && typeof (delivery as { handle?: AnyFunction }).handle === 'function') {
+    dispatch = (payload) => (delivery as { handle: (p: unknown) => void }).handle(payload);
   }
   if (!dispatch) return () => {};
   return (event) => {
@@ -165,7 +212,13 @@ export function createB5bNotificationAdapter(delivery) {
   };
 }
 
-function defaultPublicUrl() {
+/** 公开地址 seam：由装配根注入 B4 实现，默认返回相对地址。 */
+interface PublicUrlPort {
+  resolvePublicUrl(request: unknown, options: { configured: string }): unknown;
+  isTrustedProxyRequest?(request: unknown): boolean;
+}
+
+function defaultPublicUrl(): PublicUrlPort {
   return {
     resolvePublicUrl: () => ({
       baseUrl: '',
@@ -177,7 +230,21 @@ function defaultPublicUrl() {
   };
 }
 
-function createUpstreamPort({ fetchImpl, dataDir, clock, WebSocketImpl, spawnImpl }) {
+interface CreateUpstreamPortOptions {
+  fetchImpl: UpstreamFetchImpl;
+  dataDir: string;
+  clock: () => number;
+  WebSocketImpl?: UpstreamWebSocketPort;
+  spawnImpl?: UpstreamSpawnPort;
+}
+
+function createUpstreamPort({
+  fetchImpl,
+  dataDir,
+  clock,
+  WebSocketImpl,
+  spawnImpl,
+}: CreateUpstreamPortOptions) {
   return createMcpUpstream({
     fetchImpl,
     dataDir,
@@ -187,11 +254,31 @@ function createUpstreamPort({ fetchImpl, dataDir, clock, WebSocketImpl, spawnImp
   });
 }
 
-export function createSettingsGetter(db) {
+export function createSettingsGetter(
+  db: PlatformDatabase,
+): (key: string, fallback?: unknown) => unknown {
   return (key, fallback = null) => {
     const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(String(key));
     return row ? row.value : fallback;
   };
+}
+
+interface CreateB5bOptions {
+  db?: PlatformDatabase;
+  crypto?: McpCryptoPort | null;
+  fetchImpl?: UpstreamFetchImpl;
+  clock?: () => number;
+  dataDir?: string;
+  getSetting?: SettingGetterPort | null;
+  notification?: unknown;
+  notificationsEnabled?: boolean;
+  auditWriter?: GatewayAuditWriterPort;
+  toolData?: unknown;
+  toolAssertSafeUrl?: unknown;
+  publicUrl?: PublicUrlPort | null;
+  WebSocketImpl?: UpstreamWebSocketPort;
+  spawnImpl?: UpstreamSpawnPort;
+  heartbeatMs?: number;
 }
 
 export function createB5bServices({
@@ -210,7 +297,7 @@ export function createB5bServices({
   WebSocketImpl = null,
   spawnImpl = null,
   heartbeatMs = undefined,
-} = {}) {
+}: CreateB5bOptions = {}) {
   if (!db) throw new Error('createB5bServices 需要 db');
   if (
     !crypto ||
@@ -255,6 +342,23 @@ export function createB5bServices({
   };
 }
 
+interface BuildB5bRuntimeOptions {
+  db?: PlatformDatabase;
+  crypto?: McpCryptoPort | null;
+  fetchImpl?: UpstreamFetchImpl;
+  clock?: () => number;
+  dataDir?: string;
+  notification?: unknown;
+  notificationsEnabled?: boolean;
+  auditWriter?: GatewayAuditWriterPort;
+  toolData?: unknown;
+  toolAssertSafeUrl?: unknown;
+  publicUrl?: PublicUrlPort | null;
+  WebSocketImpl?: UpstreamWebSocketPort;
+  spawnImpl?: UpstreamSpawnPort;
+  heartbeatMs?: number;
+}
+
 /** B5b runtime 构建：装配根只传依赖，settings getter 与注入端口在这里组装。 */
 export function buildB5bRuntime({
   db,
@@ -271,7 +375,7 @@ export function buildB5bRuntime({
   WebSocketImpl = null,
   spawnImpl = null,
   heartbeatMs = undefined,
-} = {}) {
+}: BuildB5bRuntimeOptions = {}) {
   return createB5bServices({
     db,
     crypto,

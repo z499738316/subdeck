@@ -161,6 +161,7 @@ test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e：auth 10 + setting
     }
   }
   assertSqliteHttpFamiliesScanned(scanned);
+  assertInfraCompositionEntryScanned(scanned);
 });
 
 test('构造默认值与读取类型：外键开启、返回对象、BLOB 为 Uint8Array', () => {
@@ -387,6 +388,24 @@ test('默认 timeout=0 写锁竞争立即失败，timeout 选项按毫秒等待'
 });
 
 // contracts 49 + routes 41 + fastify 顶层 22 进入 sqlite 语义扫描集合（批次 7a/7b/7c/7d/7e）。
+function assertInfraCompositionEntryScanned(scanned) {
+  // 批次 7f：infra 11 + composition 8 + entry 1 进入 sqlite 语义扫描集合。
+  for (const [dir, expected] of [
+    ['src/infra', 11],
+    ['src/composition', 8],
+    ['src/entry', 1],
+  ]) {
+    const files = fs
+      .readdirSync(path.join(root, dir))
+      .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+      .sort();
+    assert.equal(files.length, expected, `${dir} 必须 ${expected} 个 .ts（批次 7f）`);
+    for (const name of files) {
+      assert.ok(scanned.has(`${dir}/${name}`), `${dir}/${name} 必须进入 sqlite 语义扫描集合`);
+    }
+  }
+}
+
 function assertSqliteHttpFamiliesScanned(scanned) {
   const contractsTs = fs
     .readdirSync(path.join(root, 'src/http/fastify/contracts'))

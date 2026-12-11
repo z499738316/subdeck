@@ -14,7 +14,7 @@ supersedes: []
 
 Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vite 构建的静态前端、公开资源/聚合端点、内置 MCP 与 AI 聚合；SQLite 持久化，无外部数据库或消息队列；运行时依赖白名单 `fastify`、`@fastify/cookie`、`@fastify/cors`、`@fastify/csrf-protection`、`@fastify/env`、`@fastify/error`、`@fastify/etag`、`@fastify/helmet`、`@fastify/multipart`、`@fastify/rate-limit`、`@fastify/request-context`、`@fastify/static`、`nodemailer`（4.13.0 起）、`pino`（3.0.1 起）、`undici`（4.12.0 起）。单 Docker 镜像、单容器，适合个人/小团队。
 
-默认入口是 Fastify：源码 `server.js` → `src/entry/fastify-entry.js`（`initDb` → `buildApp` → listen → 后台任务）；4.18.0 起生产、Docker、开发与测试都运行 `tsc` 构建产物 `dist/`（源码结构不变；`npm run dev` 先构建再运行 `dist/server.js`，不保留源码直跑）；管理 API 为 `/api/v1`；旧 `/api` 与 4.0 的 `/deck/api/v1` 管理路径均 404（4.1 起 `/deck` 前缀整体移除，不做 301/308）。3.0 起旧 HTTP/旧装配/旧门面已删除，无回退开关；未迁移的 2.10.2 库由 `initDb` fail-fast（`DATABASE_NOT_EMPTY_UNMIGRATED`）。
+默认入口是 Fastify：源码 `server.js` → `src/entry/fastify-entry.ts`（`initDb` → `buildApp` → listen → 后台任务）；4.18.0 起生产、Docker、开发与测试都运行 `tsc` 构建产物 `dist/`（源码结构不变；`npm run dev` 先构建再运行 `dist/server.js`，不保留源码直跑）；管理 API 为 `/api/v1`；旧 `/api` 与 4.0 的 `/deck/api/v1` 管理路径均 404（4.1 起 `/deck` 前缀整体移除，不做 301/308）。3.0 起旧 HTTP/旧装配/旧门面已删除，无回退开关；未迁移的 2.10.2 库由 `initDb` fail-fast（`DATABASE_NOT_EMPTY_UNMIGRATED`）。
 
 ### 1.1 3.0 横切与数据基线（3.0 基线）
 
@@ -24,13 +24,13 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 
 ## 2. 进程与端口
 
-- 入口 `server.js`：唯一入口 `src/entry/fastify-entry.js`（`initDb` → `buildApp` → `listen` → `startFastifyServer`/`setupFastifyShutdown`）；无旧入口。生产以 `npm run build:backend` 产出 `dist/` 后运行 `node --no-warnings dist/server.js`；`dist/src/**` 与源码同构，`dist/package.json` 供版本读取，迁移 SQL 原字节复制。
+- 入口 `server.js`：唯一入口 `src/entry/fastify-entry.ts`（`initDb` → `buildApp` → `listen` → `startFastifyServer`/`setupFastifyShutdown`）；无旧入口。生产以 `npm run build:backend` 产出 `dist/` 后运行 `node --no-warnings dist/server.js`；`dist/src/**` 与源码同构，`dist/package.json` 供版本读取，迁移 SQL 原字节复制。
 - Docker 镜像的 PID 1 是监督脚本 `subdeck-vm-start`：默认启动内置 VictoriaMetrics（固定 `v1.157.0`，仅监听 `127.0.0.1:8428`，`-search.latencyOffset` 由 `VM_LATENCY_OFFSET` 控制，默认 `10s`、范围 1–300 秒、非法回退）与 `node --no-warnings dist/server.js` 两个子进程；TERM/INT 转发给两者，Node 退出后终止 VM 并透传退出码。`VM_ENABLED=0` 时在 mkdir/日志前直接 exec 原命令（PID 1 为 Node）。本地 `npm start` / `npm run dev` 不启动 VM；容器仍只 `EXPOSE 8787`，不新增公开端点。
 - `HOST` 默认 `0.0.0.0`，`PORT` 默认 `8787`；`PROXY_SOCKET`（可选 Unix socket）仅供反向代理，TCP 端口仍用于直连与健康检查。
 - 请求体上限：普通 `8 MiB`，AI `32 MiB`；ASR 上传读取超时 60s。
 - 后台任务：节假日调度、资源/订阅/书源/TVBox 体检、主机采样保留（`startHostRetention`，每小时清理、只保留最近 24 小时，并清理已用/过期超过 1 小时的一次性安装短链接）、主机离线/恢复与资源阈值告警（`startHostAlerts`，30 秒 tick，连续计时在进程内、冷却/去重状态持久化）、服务监控探测与心跳保留（`startMonitorScheduler` / `startMonitorRetention`，约 5 秒 tick，全局在途 ≤10，每项同一时刻最多 1 个周期；心跳保留 30 天）、服务证书到期提醒（`startCertNotices`，10 分钟 tick，只读探测已落库的证书到期时间）、聚合/MCP 聚合到期提醒与自动停用（`startAggregateExpirySweeper`，15 秒 tick，带 running 守卫；到期前提醒默认 7 天可配 1–60）、通知与 AI 用量计数、AI 请求采样保留清理（`startAiSamplingRetention`：启动即执行一次、之后每小时，只删 `ai_request_samples`，失败只 warn）、自动备份调度（`startBackupAuto`：60 秒 tick，按服务器本地时区每天最多一次，启动后清理本功能临时文件并把上次未完成运行标记为 interrupted；手动 3 次/10 分钟，运行中互斥）。3.0 默认入口的唯一注册点是 `src/modules/b6a/tasks.ts`：`BACKGROUND_TASK_NAMES` 固定 18 项（17 个 `start*` 调度 + `readHolidayRemoteConfig`），覆盖服务监控 HTTP/TCP/Ping 探测与状态变化通知、资源/订阅/书源/TVBox 体检与 MCP 来源同步通知；入口创建任务集并在关闭时 `stopAll()`；任务注册唯一来源就是该文件。
 - 启动/关闭由默认入口编排：启动 `initDb` → 内嵌 Sub-Store（可降级，得到 `substoreBaseUrl`）→ `buildApp({db,dataDir,keyPath,substoreBaseUrl,accessLogSink,b4ReportEnqueue,notificationDelivery,failWithoutDb:true})` → `ensureAdminPassword` → `TRUST_PROXY` 主机名解析（30s 刷新）→ `PROXY_SOCKET` → `listen` → 后台任务；关闭 `stopAll()` → `app.close()`（含 MCP SSE/services dispose）→ 停内嵌 Sub-Store → **await** 通知 flush 与 `flushVmMetrics`（各自在剩余预算内，单次通知 flush 上限 500ms）→ 关代理 socket 并 unlink → 关库 → `exit(0)`，总预算 5 秒。启动失败（DB/装配/代理 socket/listen）与 5 秒兜底共用同一清理链：停任务/子进程（兜底 SIGKILL）、删 socket、关库；不留半启动进程。
-- 健康检查 `GET /health` 返回 `{"status":"ok","version":"<package.json version>"}`；版本只在 `src/infra/config.js` 从 `package.json` 读取。非 GET/HEAD（含 TRACE/PROPFIND 与非法 query/body）在 body/query 预检前统一 `405` + `Allow: GET, HEAD` + `no-store` + `text/plain`。
+- 健康检查 `GET /health` 返回 `{"status":"ok","version":"<package.json version>"}`；版本只在 `src/infra/config.ts` 从 `package.json` 读取。非 GET/HEAD（含 TRACE/PROPFIND 与非法 query/body）在 body/query 预检前统一 `405` + `Allow: GET, HEAD` + `no-store` + `text/plain`。
 
 ## 3. 目录与数据
 
@@ -62,16 +62,16 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 ## 5. 仓库地图
 
 ```text
-server.js                 进程入口（只动态加载 src/entry/fastify-entry.js）
+server.js                 进程入口（只动态加载 src/entry/fastify-entry.ts）
 src/entry/                Fastify 入口编排：initDb/buildApp/TRUST_PROXY/内嵌引擎/PROXY_SOCKET/listen/关闭
-src/composition/         fastify-app.js 装配根 + runtime-services + b3a/b3b/b3c/b4/b5a/b5b services
+src/composition/         fastify-app.ts 装配根 + runtime-services + b3a/b3b/b3c/b4/b5a/b5b services
 src/http/fastify/        Fastify 横切与路由：auth/csrf/request-guards/rate-limit/errors/static/health
   contracts/             /api/v1 路由契约模块（195 操作；API_ROUTES/API_SCHEMAS 是契约单一事实来源）
   routes/                按领域拆分的路由插件（b3c/b4/b5a/b5b/资源/聚合/订阅/通知/日志/设置）
 contracts/openapi.json   生成的 OpenAPI 契约（148 路径 / 195 操作）
 src/platform/            3.0 数据基线：db.ts(initDb)、migrations、migrator、backup/restore、crypto
 src/infra/               配置、客户端 IP/TRUST_PROXY、日志、代理 socket、内嵌 Sub-Store、banners、
-                         统一出站传输 outbound-http.js（undici + 已校验地址固定连接，4.12.0）
+                         统一出站传输 outbound-http.ts（undici + 已校验地址固定连接，4.12.0）
 src/modules/             领域模块
   b3b/ b3c/ b4/ b5a/ b5b/ b6a/  3.0 业务域（资源/聚合/订阅/设置/日志/体检/监控/AI/MCP/公开订阅）
   auth/ holidays/ logs/ notifications/ settings/ tvbox/ legado/ profile/ proxy/ rule-formats/ slug/

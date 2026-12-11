@@ -26,38 +26,52 @@ const DEFAULT_SIGKILL_AFTER_MS = 4000;
 const SIGKILL_WAIT_MS = 1000;
 const READY_TIMEOUT_SIGKILL_AFTER_MS = 1000;
 
-let child = null;
+type EngineProcess = ReturnType<typeof spawn>;
+
+interface LastExit {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+  at: string;
+}
+
+let child: EngineProcess | null = null;
 let childUrl = '';
 let stopping = false;
-let restartTimer = null;
-let restartResetTimer = null;
+let restartTimer: NodeJS.Timeout | null = null;
+let restartResetTimer: NodeJS.Timeout | null = null;
 let restartAttempts = 0;
-let logLines = [];
-let lastExit = null;
+let logLines: string[] = [];
+let lastExit: LastExit | null = null;
 let readyOnce = false;
 
-function enabled() {
+function enabled(): boolean {
   const flag = String(process.env.SUBSTORE_EMBEDDED ?? '')
     .trim()
     .toLowerCase();
   return !['false', '0', 'off', 'no'].includes(flag);
 }
 
-function bundlePath() {
+function bundlePath(): string {
   return path.resolve(process.env.SUBSTORE_BUNDLE_PATH || DEFAULT_BUNDLE_PATH);
 }
 
-function dataPath() {
+function dataPath(): string {
   return path.resolve(process.env.SUBSTORE_DATA_DIR || path.join(DEFAULT_DATA_DIR, 'substore'));
 }
 
-function embedPort() {
+function embedPort(): number {
   const port = Number(process.env.SUBSTORE_EMBED_PORT || 3100);
   return Number.isInteger(port) && port > 0 && port < 65536 ? port : 3100;
 }
 
-function embedHost() {
+function embedHost(): string {
   return '127.0.0.1';
+}
+
+/** 子进程输出流 seam：只使用 setEncoding/on('data'|'end') 既有接口。 */
+interface EngineStream {
+  setEncoding(encoding: string): unknown;
+  on(event: string, listener: (chunk: string) => void): unknown;
 }
 
 // 当前 logger：startEmbeddedSubStore 可注入（测试用），默认 module=substore；子进程原文经 redactUrls 去 URL 再截断。
@@ -65,11 +79,11 @@ const LOG_MODULE = 'substore';
 const ENGINE_LOG_MAX = 500;
 let substoreLogger = moduleLogger(LOG_MODULE);
 
-function log(message, context) {
+function log(message: string, context?: Record<string, unknown>): void {
   substoreLogger.info(message, context);
 }
 
-function remember(line) {
+function remember(line: unknown): void {
   const text = String(line || '').trimEnd();
   if (!text) return;
   logLines.push(text);
@@ -79,7 +93,7 @@ function remember(line) {
   }
 }
 
-function consume(stream) {
+function consume(stream: EngineStream): void {
   let pending = '';
   stream.setEncoding('utf8');
   stream.on('data', (chunk) => {
@@ -93,7 +107,7 @@ function consume(stream) {
   });
 }
 
-async function probe(url) {
+async function probe(url: string): Promise<boolean> {
   try {
     const response = await fetch(`${url}/api/subs`, {
       signal: AbortSignal.timeout(1500),
@@ -105,7 +119,7 @@ async function probe(url) {
   }
 }
 
-async function waitForReady(url, deadline) {
+async function waitForReady(url: string, deadline: number): Promise<boolean> {
   while (Date.now() < deadline) {
     if (!child) {
       const tail = logLines.slice(-8).join('\n');
@@ -118,10 +132,10 @@ async function waitForReady(url, deadline) {
 }
 
 /** 等待子进程退出；超时返回 false，并移除临时监听器。 */
-function waitForExit(proc, timeoutMs) {
+function waitForExit(proc: EngineProcess, timeoutMs: number): Promise<boolean> {
   if (proc.exitCode !== null || proc.signalCode !== null) return Promise.resolve(true);
   return new Promise((resolve) => {
-    let timer = null;
+    let timer: NodeJS.Timeout | null = null;
     const onExit = () => {
       if (timer) clearTimeout(timer);
       resolve(true);
@@ -139,7 +153,10 @@ function waitForExit(proc, timeoutMs) {
  * SIGTERM → 等 exit → 超窗 SIGKILL → 有界等 exit。
  * 不提前丢失 child 引用；调用方在流程结束后再置空，保证 force 兜底仍能找到该进程。
  */
-async function terminateChild(proc, { sigkillAfterMs = DEFAULT_SIGKILL_AFTER_MS } = {}) {
+async function terminateChild(
+  proc: EngineProcess | null,
+  { sigkillAfterMs = DEFAULT_SIGKILL_AFTER_MS }: { sigkillAfterMs?: number } = {},
+): Promise<void> {
   if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
   const windowMs =
     Number.isFinite(sigkillAfterMs) && sigkillAfterMs >= 0
@@ -188,9 +205,14 @@ const ENV_DENYLIST_KEYS = new Set([
   'NODE_OPTIONS',
 ]);
 
+type EnvMap = Record<string, string | undefined>;
+
 /** 内嵌 Sub-Store 子进程环境：白名单 + SUB_STORE_* + 显式覆盖，绝不继承敏感变量。 */
-export function buildEmbeddedSubStoreEnv(baseEnv = process.env, overrides = {}) {
-  const env = {};
+export function buildEmbeddedSubStoreEnv(
+  baseEnv: EnvMap = process.env,
+  overrides: EnvMap = {},
+): EnvMap {
+  const env: EnvMap = {};
   for (const [key, value] of Object.entries(baseEnv || {})) {
     if (value === undefined) continue;
     if (ENV_ALLOWLIST.has(key) || key.startsWith('SUB_STORE_')) env[key] = value;
@@ -202,7 +224,7 @@ export function buildEmbeddedSubStoreEnv(baseEnv = process.env, overrides = {}) 
   return { ...env, ...overrides };
 }
 
-function spawnEngine(url) {
+function spawnEngine(url: string): EngineProcess {
   const env = buildEmbeddedSubStoreEnv(process.env, {
     NODE_ENV: 'production',
     SUB_STORE_DOCKER: 'true',
@@ -234,7 +256,7 @@ function spawnEngine(url) {
   return proc;
 }
 
-function scheduleRestart() {
+function scheduleRestart(): void {
   if (stopping || restartTimer) return;
   restartAttempts += 1;
   const delayMs = Math.min(30 * 1000, 1000 * 2 ** Math.min(restartAttempts - 1, 5));
@@ -252,6 +274,12 @@ function scheduleRestart() {
   restartTimer.unref?.();
 }
 
+interface StartEmbeddedOptions {
+  quiet?: boolean;
+  logger?: unknown;
+  readyTimeoutMs?: number;
+}
+
 /**
  * 启动内置转换核心。成功时返回内部 API 地址；未启用、缺少 bundle 或
  * 启动失败时返回 null，由调用方决定是否回退到外部 SUBSTORE_API_URL。
@@ -260,7 +288,7 @@ export async function startEmbeddedSubStore({
   quiet = false,
   logger,
   readyTimeoutMs = READY_TIMEOUT,
-} = {}) {
+}: StartEmbeddedOptions = {}): Promise<string | null> {
   if (logger) substoreLogger = moduleLogger(LOG_MODULE, logger);
   if (!enabled()) return null;
   if (child) return childUrl;
@@ -311,7 +339,9 @@ export async function startEmbeddedSubStore({
   return url;
 }
 
-export async function stopEmbeddedSubStore({ sigkillAfterMs = DEFAULT_SIGKILL_AFTER_MS } = {}) {
+export async function stopEmbeddedSubStore({
+  sigkillAfterMs = DEFAULT_SIGKILL_AFTER_MS,
+}: { sigkillAfterMs?: number } = {}): Promise<void> {
   stopping = true;
   if (restartTimer) {
     clearTimeout(restartTimer);
@@ -337,7 +367,7 @@ export async function stopEmbeddedSubStore({ sigkillAfterMs = DEFAULT_SIGKILL_AF
  * 强制停止内嵌订阅引擎（5 秒兜底路径）：同步 SIGKILL，保证不留下孤儿进程。
  * 正常关闭优先用 stopEmbeddedSubStore()，它先 SIGTERM 再在 4 秒后 SIGKILL。
  */
-export function forceStopEmbeddedSubStore() {
+export function forceStopEmbeddedSubStore(): void {
   stopping = true;
   if (restartTimer) {
     clearTimeout(restartTimer);
@@ -358,7 +388,16 @@ export function forceStopEmbeddedSubStore() {
   }
 }
 
-export function getEmbeddedSubStoreStatus() {
+export interface EmbeddedSubStoreStatus {
+  enabled: boolean;
+  running: boolean;
+  url: string;
+  bundle: string;
+  dataDir: string;
+  lastExit: LastExit | null;
+}
+
+export function getEmbeddedSubStoreStatus(): EmbeddedSubStoreStatus {
   return {
     enabled: enabled(),
     running: Boolean(child),

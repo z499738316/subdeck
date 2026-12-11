@@ -13,6 +13,7 @@
  */
 import dns from 'node:dns/promises';
 import net from 'node:net';
+import type { RequestInit as UndiciRequestInit } from 'undici';
 import { Agent, FormData as UndiciFormData, fetch as undiciFetch } from 'undici';
 import { isBlockedHostname, isFakeIp, isPrivateIp } from '../shared/net-guard.js';
 import { attachSafeTarget, checkTargetUrl, readSafeTarget } from '../shared/safe-target.js';
@@ -20,14 +21,19 @@ import { HttpError } from './errors.js';
 
 export { trustedTarget } from '../shared/safe-target.js';
 
-const dnsLookup = (host) => dns.lookup(host, { all: true, verbatim: true });
+const dnsLookup = (host: string) => dns.lookup(host, { all: true, verbatim: true });
 const ERROR_INVALID_URL = '来源 URL 不合法';
 const ERROR_PROTOCOL = '来源只支持 http/https 地址';
 const ERROR_USERINFO = '来源 URL 不能包含账号密码';
 const ERROR_NO_HOST = '来源 URL 缺少域名';
 
-function parseTarget(value) {
-  let parsed;
+interface ParsedTarget {
+  parsed: URL;
+  host: string;
+}
+
+function parseTarget(value: unknown): ParsedTarget {
+  let parsed: URL;
   try {
     parsed = new URL(String(value));
   } catch {
@@ -45,7 +51,12 @@ function parseTarget(value) {
   return { parsed, host };
 }
 
-function normalizeAddresses(list) {
+interface ResolvedAddress {
+  address: string;
+  family: number;
+}
+
+function normalizeAddresses(list: unknown): ResolvedAddress[] {
   return (Array.isArray(list) ? list : [])
     .map((item) => {
       const address = String(item?.address ?? item ?? '').trim();
@@ -55,7 +66,9 @@ function normalizeAddresses(list) {
     .filter(Boolean);
 }
 
-async function lookupAddresses(host, lookup) {
+type AddressLookup = (host: string) => Promise<unknown>;
+
+async function lookupAddresses(host: string, lookup: AddressLookup): Promise<ResolvedAddress[]> {
   let addresses;
   try {
     addresses = await lookup(host);
@@ -67,11 +80,27 @@ async function lookupAddresses(host, lookup) {
   return normalized;
 }
 
+interface ResolveSafeTargetOptions {
+  allowPrivate?: boolean;
+  lookup?: AddressLookup;
+}
+
+/** 出站请求 init 的本地 seam：调用方以既有 RequestInit 形态注入，这里只按 body 判断。 */
+type OutboundRequestInit = {
+  body?: unknown;
+  method?: unknown;
+  headers?: unknown;
+  signal?: unknown;
+};
+
 /**
  * 解析并校验出站 URL，返回携带本次解析结果的 URL。
  * 错误消息与 tvbox/b3c 两条既有校验器逐字一致。
  */
-export async function resolveSafeTarget(value, { allowPrivate = false, lookup = dnsLookup } = {}) {
+export async function resolveSafeTarget(
+  value: unknown,
+  { allowPrivate = false, lookup = dnsLookup }: ResolveSafeTargetOptions = {},
+): Promise<URL> {
   const { parsed, host } = parseTarget(value);
   // AI 上游等显式放行本机/局域网的调用方：协议与账号密码仍校验，不做私网/解析校验。
   if (allowPrivate) return attachSafeTarget(parsed, { allowPrivate: true });
@@ -95,17 +124,22 @@ export async function resolveSafeTarget(value, { allowPrivate = false, lookup = 
   return attachSafeTarget(parsed, { allowPrivate: false, addresses });
 }
 
-function toUrl(input) {
+function toUrl(input: unknown): URL {
   if (input instanceof URL) return input;
   if (typeof input === 'string') return new URL(input);
-  if (input && typeof input === 'object' && typeof input.url === 'string') {
-    return new URL(input.url);
+  if (input && typeof input === 'object' && typeof (input as { url?: unknown }).url === 'string') {
+    return new URL((input as { url: string }).url);
   }
   throw new HttpError(400, ERROR_INVALID_URL);
 }
 
+interface ResolvedConnection {
+  url: URL;
+  addresses: ReadonlyArray<ResolvedAddress> | null;
+}
+
 /** 确定本次连接地址：校验过的目标使用同一份地址；受信/放行目标交给系统单次解析。 */
-async function resolveConnection(input) {
+async function resolveConnection(input: unknown): Promise<ResolvedConnection> {
   const tagged = readSafeTarget(input);
   if (!tagged) {
     const safe = await resolveSafeTarget(toUrl(input).href, { allowPrivate: false });
@@ -124,19 +158,37 @@ async function resolveConnection(input) {
   return { url, addresses: null };
 }
 
+/** undici lookup 回调 seam：err 优先，其余为地址集合或单地址。 */
+type LookupCallback = (
+  err: Error | null,
+  addressOrList?: string | Array<{ address: string; family: number }>,
+  family?: number,
+) => void;
+
+interface LookupOptions {
+  all?: unknown;
+  family?: unknown;
+}
+
 /** 固定 lookup：把已确定的地址原样交给 net/tls；不做私网二次判断（复用校验口径）。 */
-export function createPinnedLookup(addresses) {
+export function createPinnedLookup(addresses: ReadonlyArray<ResolvedAddress>) {
   const list = addresses.map((item) => ({
     address: item.address,
     family: item.family || net.isIP(item.address) || 0,
   }));
-  const failClosed = (done, family) => {
+  const failClosed = (done: LookupCallback, family: number) => {
     // 请求 family 在已校验集合里没有地址：按网络错误失败，绝不回退另一 family。
-    const error = new Error(family ? `已校验地址中没有 IPv${family} 地址` : '已校验地址集合为空');
+    const error: Error & { code?: string } = new Error(
+      family ? `已校验地址中没有 IPv${family} 地址` : '已校验地址集合为空',
+    );
     error.code = 'EAI_AGAIN';
     done(error);
   };
-  return (hostname, options, callback) => {
+  return (
+    hostname: string,
+    options?: LookupOptions | LookupCallback,
+    callback?: LookupCallback,
+  ) => {
     void hostname;
     let opts = options;
     let done = callback;
@@ -161,8 +213,16 @@ export function createPinnedLookup(addresses) {
   };
 }
 
+/** 出站响应 seam：只读取 status/statusText/headers/body 既有字段（undici 与 global 类型版本差异）。 */
+interface FetchResponseLike {
+  status: number;
+  statusText: string;
+  headers: unknown;
+  body: unknown;
+}
+
 /** 正文结束/取消/出错时销毁本次 Agent，避免 keep-alive 句柄悬挂。 */
-function bindDispatcher(response, dispatcher) {
+function bindDispatcher(response: Response, dispatcher: Agent): Response {
   const release = once(() => {
     try {
       dispatcher.destroy();
@@ -208,7 +268,7 @@ function bindDispatcher(response, dispatcher) {
   });
 }
 
-function once(fn) {
+function once(fn: () => void) {
   let called = false;
   return () => {
     if (called) return;
@@ -221,7 +281,7 @@ function once(fn) {
  * Node 内置 FormData 与 undici 8 的 FormData 品牌不同：直接传给 undici fetch 会被
  * 当成字符串。这里按 entry 复制为 undici FormData（保留字段顺序、文件名与类型）。
  */
-function normalizeFormData(body) {
+function normalizeFormData(body: unknown): unknown {
   if (typeof FormData === 'undefined' || !(body instanceof FormData)) return body;
   if (typeof UndiciFormData !== 'function') return body;
   const converted = new UndiciFormData();
@@ -229,32 +289,51 @@ function normalizeFormData(body) {
   return converted;
 }
 
-async function defaultOutboundFetch(input, init = {}) {
+type OutboundFetch = (input: unknown, init?: OutboundRequestInit) => Promise<Response>;
+
+async function defaultOutboundFetch(
+  input: unknown,
+  init: OutboundRequestInit = {},
+): Promise<Response> {
   const { url, addresses } = await resolveConnection(input);
   const dispatcher = new Agent(
     addresses && addresses.length ? { connect: { lookup: createPinnedLookup(addresses) } } : {},
   );
-  const requestInit =
+  const requestInit: object =
     init && init.body !== undefined ? { ...init, body: normalizeFormData(init.body) } : init;
-  let response;
+  let response: FetchResponseLike;
   try {
     // dispatcher 永远由本模块提供；调用方传入的 dispatcher 一律忽略。
-    response = await undiciFetch(url, { ...requestInit, dispatcher });
+    // 边界：本地 seam 与 undici 的 RequestInit 类型版本不同（Node 26 types vs undici 8），
+    // 运行期对象原样传递，仅类型层桥接。
+    response = await undiciFetch(url, {
+      ...requestInit,
+      dispatcher,
+    } as object as UndiciRequestInit);
   } catch (err) {
     dispatcher.destroy();
     throw err;
   }
-  return bindDispatcher(response, dispatcher);
+  // 边界：undici 的 Response 与 @types/node 的全局 Response 类型版本不同，运行期对象不变。
+  return bindDispatcher(response as Response, dispatcher);
 }
 
-// 测试 preload 专用替换点（p2cd 合成实例 / 真库副本隔离）；生产默认始终是 undici。
-let impl = defaultOutboundFetch;
+/*
+ * 测试 preload 专用替换点（p2cd 合成实例 / 真库副本隔离）；生产默认始终是 undici。
+ * 类型说明：由 JS 传递模块把 `= outboundFetch` 推断为默认值，它们的调用方以
+ * `Promise<unknown>` 形态注入 fetch stub；而节假日/通知等 TS 调用方要求
+ * `Promise<Response>`。两种形状在类型层不可同时满足，这里以库内 JSON.parse 的
+ * 宽返回类型作为调用结果 seam（运行期返回值与默认实现均不变）。
+ */
+type OutboundCallResult = ReturnType<typeof JSON.parse>;
+type OutboundImpl = (input: unknown, init?: OutboundRequestInit) => OutboundCallResult;
+let impl: OutboundImpl = defaultOutboundFetch;
 
-export function outboundFetch(input, init) {
+export function outboundFetch(input: unknown, init?: OutboundRequestInit): OutboundCallResult {
   return impl(input, init);
 }
 
 /** 仅供测试 preload 在进程启动早期替换；传 null 恢复生产默认。 */
-export function setOutboundFetchImpl(next) {
+export function setOutboundFetchImpl(next?: OutboundFetch | null): void {
   impl = typeof next === 'function' ? next : defaultOutboundFetch;
 }

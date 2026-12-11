@@ -23,15 +23,39 @@ import { validateWindowInput } from '../modules/monitor-services/maintenance.js'
 import { createReportServices } from '../modules/b4/report/service.js';
 import { buildUpgradeCommand } from '../modules/b4/report/upgrade.js';
 import { createStatusPageServices } from '../modules/b4/status-page/service.js';
+import type { PlatformDatabase } from '../types/db.js';
 
-function resolveKeyPath(keyPath, dataDir) {
+type B4CryptoPort = ReturnType<typeof createB4Crypto>;
+type SettingsStorePort = ReturnType<typeof createSettingsStore>;
+type MetricsFetchImpl = Parameters<typeof createMetricsServices>[0]['fetchImpl'];
+type PingCapabilityPort = Parameters<typeof createMonitorServices>[0]['pingCapability'];
+type DnsLookupPort = Parameters<typeof createMonitorServices>[0]['dnsLookup'];
+type EnqueueMetricsPort = Parameters<typeof createReportServices>[0]['enqueueMetrics'];
+type PublicUrlPort = Parameters<typeof buildUpgradeCommand>[0]['publicUrl'];
+type VmConfigPort = Parameters<typeof createMetricsServices>[0]['vmConfig'];
+/** 通用函数 seam：用于 JS 实现函数到既有域 seam 的类型桥接（不改变运行期调用）。 */
+type AnyFunction = (...args: never[]) => unknown;
+type AgentAssetsPort = ReturnType<typeof createAgentAssets>;
+type InstallLinksPort = ReturnType<typeof createInstallLinkStore>;
+type HostServicesPort = ReturnType<typeof createHostServices>;
+type StatusPagesPort = ReturnType<typeof createStatusPageServices>;
+
+function resolveKeyPath(keyPath: string, dataDir: string): string {
   if (keyPath) return keyPath;
   return dataDir ? path.join(dataDir, 'secret.key') : '';
 }
 
+interface DefaultAgentAssetRootsOptions {
+  staticRoot?: unknown;
+  env?: Record<string, string | undefined>;
+}
+
 /** 默认产物根：镜像 staticRoot/agent 优先；HOST_AGENT_ASSET_DIR 作为只读回退。 */
-export function defaultAgentAssetRoots({ staticRoot, env = process.env } = {}) {
-  const roots = [];
+export function defaultAgentAssetRoots({
+  staticRoot,
+  env = process.env,
+}: DefaultAgentAssetRootsOptions = {}): string[] {
+  const roots: string[] = [];
   if (typeof staticRoot === 'string' && staticRoot) roots.push(path.join(staticRoot, 'agent'));
   const configured = env?.HOST_AGENT_ASSET_DIR;
   if (typeof configured === 'string' && configured.trim()) {
@@ -45,7 +69,15 @@ export function defaultAgentAssetRoots({ staticRoot, env = process.env } = {}) {
   return roots;
 }
 
-function buildAgentLayer({ db, clock, staticRoot, env, agentAssetRoots }) {
+interface BuildAgentLayerOptions {
+  db: PlatformDatabase;
+  clock: () => number;
+  staticRoot: string;
+  env: Record<string, string | undefined>;
+  agentAssetRoots: string[] | null;
+}
+
+function buildAgentLayer({ db, clock, staticRoot, env, agentAssetRoots }: BuildAgentLayerOptions) {
   const roots = Array.isArray(agentAssetRoots)
     ? agentAssetRoots
     : defaultAgentAssetRoots({ staticRoot, env });
@@ -54,6 +86,19 @@ function buildAgentLayer({ db, clock, staticRoot, env, agentAssetRoots }) {
     installLinks: createInstallLinkStore({ db, clock }),
     installLinkLimiter: createFixedWindowLimiter({ limit: 30 }),
   };
+}
+
+interface BuildManagementOptions {
+  db: PlatformDatabase;
+  cryptoAdapter: B4CryptoPort;
+  clock: () => number;
+  agentVersion: string;
+  agentAssets: AgentAssetsPort;
+  installLinks: InstallLinksPort;
+  vmConfig: VmConfigPort;
+  fetchImpl: MetricsFetchImpl;
+  pingCapability: PingCapabilityPort;
+  dnsLookup: DnsLookupPort;
 }
 
 function buildManagement({
@@ -67,9 +112,16 @@ function buildManagement({
   fetchImpl,
   pingCapability,
   dnsLookup,
-}) {
+}: BuildManagementOptions) {
   const statusPages = createStatusPageServices({ db, crypto: cryptoAdapter, clock });
-  const maintenance = createMaintenanceServices({ db, clock, validator: validateWindowInput });
+  const maintenance = createMaintenanceServices({
+    db,
+    clock,
+    // 边界：既有纯规则校验器为 JS 实现，按维护域期望的校验器形状传入。
+    validator: validateWindowInput as AnyFunction as Parameters<
+      typeof createMaintenanceServices
+    >[0]['validator'],
+  });
   const statusEvents = createStatusEventServices({ db, clock });
   const hosts = createHostServices({
     db,
@@ -98,6 +150,18 @@ function buildManagement({
   return { statusPages, maintenance, statusEvents, hosts, monitors, metrics };
 }
 
+interface BuildReportLayerOptions {
+  cryptoAdapter: B4CryptoPort;
+  clock: () => number;
+  agentVersion: string;
+  agentAssets: AgentAssetsPort;
+  hosts: HostServicesPort;
+  settings: SettingsStorePort;
+  statusPages: StatusPagesPort;
+  enqueueMetrics: EnqueueMetricsPort;
+  publicUrl: PublicUrlPort;
+}
+
 function buildReportLayer({
   cryptoAdapter,
   clock,
@@ -108,10 +172,13 @@ function buildReportLayer({
   statusPages,
   enqueueMetrics,
   publicUrl,
-}) {
+}: BuildReportLayerOptions) {
   const report = createReportServices({
     clock,
-    limiter: createFixedWindowLimiter({ limit: 120 }),
+    // 边界：既有固定窗口限流器为 JS 实现，按报告域限流器形状传入。
+    limiter: createFixedWindowLimiter({ limit: 120 }) as object as Parameters<
+      typeof createReportServices
+    >[0]['limiter'],
     tokens: hosts.tokens,
     store: hosts.store,
     enqueueMetrics,
@@ -124,6 +191,24 @@ function buildReportLayer({
     now: clock,
   });
   return { report, statusPageRenderer };
+}
+
+interface CreateB4Options {
+  db?: PlatformDatabase;
+  dataDir?: string;
+  keyPath?: string;
+  staticRoot?: string;
+  crypto?: B4CryptoPort | null;
+  clock?: () => number;
+  agentVersion?: string;
+  agentAssetRoots?: string[] | null;
+  vmConfig?: VmConfigPort;
+  fetchImpl?: MetricsFetchImpl;
+  pingCapability?: PingCapabilityPort;
+  dnsLookup?: DnsLookupPort;
+  enqueueMetrics?: EnqueueMetricsPort;
+  env?: Record<string, string | undefined>;
+  publicUrl?: PublicUrlPort;
 }
 
 export function createB4Services({
@@ -142,7 +227,7 @@ export function createB4Services({
   enqueueMetrics = null,
   env = process.env,
   publicUrl = null,
-} = {}) {
+}: CreateB4Options = {}) {
   if (!db) throw new Error('createB4Services 需要 db');
   const cryptoAdapter = crypto || createB4Crypto(resolveKeyPath(keyPath, dataDir));
   const settings = createSettingsStore(db);

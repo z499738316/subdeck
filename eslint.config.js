@@ -119,7 +119,7 @@ export default [
     },
   },
   {
-    // 运行期日志统一走 src/infra/logger.js（coding-standards 第 10 章）；scripts/tools/test 不受影响。
+    // 运行期日志统一走 src/infra/logger.ts（coding-standards 第 10 章）；scripts/tools/test 不受影响。
     // 一行一条语句（coding-standards 第 5 章）：禁止为规模门禁压行，不得用 disable 绕过。
     files: ['src/**/*.js', 'src/**/*.ts'],
     rules: {
@@ -128,9 +128,9 @@ export default [
     },
   },
   {
-    // 允许清单只放启动/退出横幅模块 banners.js，禁止通配扩大；S3-6c 起禁止用 disable 注释关闭
+    // 允许清单只放启动/退出横幅模块 banners.ts，禁止通配扩大；S3-6c 起禁止用 disable 注释关闭
     // no-console / max-statements-per-line（npm run lint 的禁用注释拦截，见 coding-standards 2.2）。
-    files: ['src/infra/banners.js'],
+    files: ['src/infra/banners.ts'],
     rules: { 'no-console': 'off' },
   },
   {

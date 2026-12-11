@@ -639,26 +639,42 @@ const FASTIFY_TOP_FILES = [
 ];
 const FASTIFY_TOP_REMAINING_JS = [];
 const HTTP_FILES = [...CONTRACTS_FILES, ...ROUTES_FILES, ...FASTIFY_TOP_FILES];
+// 批次 7f：infra 11 + composition 8 + entry 1 独立成组（不并入 HTTP 112 或 modules 339）。
+const INFRA_FILES = [
+  'src/infra/access-log-detail.ts',
+  'src/infra/banners.ts',
+  'src/infra/client-ip.ts',
+  'src/infra/config.ts',
+  'src/infra/errors.ts',
+  'src/infra/logger.ts',
+  'src/infra/outbound-http.ts',
+  'src/infra/passwords.ts',
+  'src/infra/proxy-socket.ts',
+  'src/infra/public-url.ts',
+  'src/infra/substore-embedded.ts',
+];
+const COMPOSITION_FILES = [
+  'src/composition/b3a-services.ts',
+  'src/composition/b3b-services.ts',
+  'src/composition/b3c-services.ts',
+  'src/composition/b4-services.ts',
+  'src/composition/b5a-services.ts',
+  'src/composition/b5b-services.ts',
+  'src/composition/fastify-app.ts',
+  'src/composition/runtime-services.ts',
+];
+const ENTRY_FILES = ['src/entry/fastify-entry.ts'];
+const INFRA_COMPOSITION_ENTRY_FILES = [...INFRA_FILES, ...COMPOSITION_FILES, ...ENTRY_FILES];
+const INFRA_REMAINING_JS = [];
+const COMPOSITION_REMAINING_JS = [];
+const ENTRY_REMAINING_JS = [];
 // 批次 4b 06-decision-01：checkJs:false 后下列 JS 不再被检查，仅作为 TS 的模块依赖
 // 由 allowJs:true 载入 program（--listFiles 可见）；转型完成前不得给它们补注解。
 // 8 个 src/infra（含 4a 的 4 个 JSDoc 保留项，但不再作为 checkJs 依赖）+ 63 个 modules（5g 后）。
 // 批次 5a 新增 14 个：monitor-hosts 4 + monitor-services 5 + vm-metrics 5；
 // 批次 6b 新增 1 个 infra：config.js（b5b/mcp/constants.ts 的 VERSION 来源）。
-const TRANSITIVE_INFRA_JS = [
-  'src/infra/access-log-detail.js',
-  // 批次 6d：b6a 顶层 15 个 .ts 新拉入 banners/proxy-socket/substore-embedded（新增 3 个传递 JS）。
-  'src/infra/banners.js',
-  'src/infra/client-ip.js',
-  // 批次 6b：b5b/mcp/constants.ts 的 VERSION 来源（新增 1 个传递 JS）。
-  'src/infra/config.js',
-  'src/infra/errors.js',
-  'src/infra/logger.js',
-  'src/infra/outbound-http.js',
-  'src/infra/passwords.js',
-  'src/infra/public-url.js',
-  'src/infra/proxy-socket.js',
-  'src/infra/substore-embedded.js',
-];
+// 批次 7f：infra 11 个文件全部转为受检 TS 并移出传递清单（0 个 infra 传递 JS）。
+const TRANSITIVE_INFRA_JS = [];
 const TRANSITIVE_MODULE_JS = [
   'src/modules/legado/rules/index.js',
   'src/modules/tvbox/config/build.js',
@@ -839,8 +855,47 @@ const TRANSITIVE_MODULE_JS = [
 // pat-audit/request-id/route-path/security/text）全部转为受检 TS 并移出传递清单；
 // 传递 JS 170（11 infra + 159 modules + 0 http + 0 routes）。
 const TRANSITIVE_HTTP_JS = [];
-const TRANSITIVE_JS = [...TRANSITIVE_INFRA_JS, ...TRANSITIVE_MODULE_JS, ...TRANSITIVE_HTTP_JS];
-const CHECKED_FILES = [...SHARED_FILES, ...PLATFORM_FILES, ...MODULES_FILES, ...HTTP_FILES];
+// 批次 7f：composition/entry 首次进入 program 新拉入 24 个 modules JS：
+// backup 16 + ai-gateway/sampling 6 + ai-assistant/test-service 1 + monitor-hosts/rate-limiter 1。
+const TRANSITIVE_COMPOSITION_JS = [
+  'src/modules/ai-assistant/test-service.js',
+  'src/modules/ai-gateway/sampling/collector.js',
+  'src/modules/ai-gateway/sampling/config.js',
+  'src/modules/ai-gateway/sampling/record.js',
+  'src/modules/ai-gateway/sampling/retention.js',
+  'src/modules/ai-gateway/sampling/service.js',
+  'src/modules/ai-gateway/sampling/store.js',
+  'src/modules/backup/encryption.js',
+  'src/modules/backup/format.js',
+  'src/modules/backup/fs-ops.js',
+  'src/modules/backup/local-dir.js',
+  'src/modules/backup/notify.js',
+  'src/modules/backup/passphrase.js',
+  'src/modules/backup/pipeline.js',
+  'src/modules/backup/retention.js',
+  'src/modules/backup/run.js',
+  'src/modules/backup/schedule.js',
+  'src/modules/backup/service.js',
+  'src/modules/backup/state.js',
+  'src/modules/backup/validate.js',
+  'src/modules/backup/webdav/client.js',
+  'src/modules/backup/webdav/transport.js',
+  'src/modules/backup/webdav/url.js',
+  'src/modules/monitor-hosts/rate-limiter.js',
+];
+const TRANSITIVE_JS = [
+  ...TRANSITIVE_INFRA_JS,
+  ...TRANSITIVE_MODULE_JS,
+  ...TRANSITIVE_HTTP_JS,
+  ...TRANSITIVE_COMPOSITION_JS,
+];
+const CHECKED_FILES = [
+  ...SHARED_FILES,
+  ...PLATFORM_FILES,
+  ...MODULES_FILES,
+  ...HTTP_FILES,
+  ...INFRA_COMPOSITION_ENTRY_FILES,
+];
 const DECLARATION_FILE = 'types/node-sqlite.d.ts';
 // 批次 0：共享类型层骨架只含类型，纳入后端类型检查。
 const TYPE_SKELETON_FILES = [
@@ -1001,6 +1056,25 @@ const listFastifyTopJsFiles = () =>
     .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
     .map((entry) => entry.name)
     .sort();
+// 批次 7f：infra/composition/entry 三目录 .ts/.js 逐目录读取，分项断言不混算。
+const listDirTsFiles = (dir) =>
+  fs
+    .readdirSync(path.join(ROOT, dir), { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.ts'))
+    .map((entry) => `${dir}/${entry.name}`)
+    .sort();
+const listDirJsFiles = (dir) =>
+  fs
+    .readdirSync(path.join(ROOT, dir), { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
+    .map((entry) => entry.name)
+    .sort();
+const listInfraTsFiles = () => listDirTsFiles('src/infra');
+const listInfraJsFiles = () => listDirJsFiles('src/infra');
+const listCompositionTsFiles = () => listDirTsFiles('src/composition');
+const listCompositionJsFiles = () => listDirJsFiles('src/composition');
+const listEntryTsFiles = () => listDirTsFiles('src/entry');
+const listEntryJsFiles = () => listDirJsFiles('src/entry');
 const listMigratedModuleSourceFiles = () =>
   [
     ...listModuleSourceFiles('auth'),
@@ -1146,6 +1220,36 @@ function assertFastifyTopCoverage() {
     'http 受检 TS 必须恰为 112（49 contracts + 41 routes + 22 fastify 顶层）',
   );
   assert.equal(FASTIFY_TOP_FILES.length, 22, 'fastify 顶层不得并入 contracts 49 或 routes 41');
+}
+
+// 批次 7f：infra 11 + composition 8 + entry 1 全部 .ts、0 .js；20 个旧 .js 均不存在。
+function assertInfraCompositionEntryCoverage() {
+  assert.equal(INFRA_FILES.length, 11, 'infra 受检 TS 必须恰为 11');
+  assert.equal(COMPOSITION_FILES.length, 8, 'composition 受检 TS 必须恰为 8');
+  assert.equal(ENTRY_FILES.length, 1, 'entry 受检 TS 必须恰为 1');
+  assert.deepEqual(listInfraTsFiles(), [...INFRA_FILES].sort(), 'infra 11 个 .ts 必须与磁盘一致');
+  assert.deepEqual(
+    listCompositionTsFiles(),
+    [...COMPOSITION_FILES].sort(),
+    'composition 8 个 .ts 必须与磁盘一致',
+  );
+  assert.deepEqual(listEntryTsFiles(), [...ENTRY_FILES].sort(), 'entry 1 个 .ts 必须与磁盘一致');
+  assert.deepEqual(listInfraJsFiles(), [...INFRA_REMAINING_JS].sort(), 'infra 不得残留 .js');
+  assert.deepEqual(
+    listCompositionJsFiles(),
+    [...COMPOSITION_REMAINING_JS].sort(),
+    'composition 不得残留 .js',
+  );
+  assert.deepEqual(listEntryJsFiles(), [...ENTRY_REMAINING_JS].sort(), 'entry 不得残留 .js');
+  for (const rel of INFRA_COMPOSITION_ENTRY_FILES) {
+    const oldJs = rel.replace(/\.ts$/, '.js');
+    assert.equal(fs.existsSync(path.join(ROOT, oldJs)), false, `${oldJs} 必须不存在（无兼容文件）`);
+  }
+  assert.equal(
+    INFRA_COMPOSITION_ENTRY_FILES.length,
+    20,
+    'infra/composition/entry 必须恰为 20（11 + 8 + 1），不得并入 modules 339 或 http 112',
+  );
 }
 
 // 受检计数冻结：各域文件数单列，测试体保持 ≤60 行（check-size）。
@@ -1310,7 +1414,7 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   assert.ok(fs.existsSync(path.join(ROOT, 'scripts/typecheck-backend.mjs')));
 });
 
-test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared TS（3 试点 + 22 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 339 modules TS + 112 http TS（49 contracts + 41 routes + 22 fastify 顶层）+ 本地声明 + src/types 骨架 = 533', () => {
+test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared TS（3 试点 + 22 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 339 modules TS + 112 http TS（49 contracts + 41 routes + 22 fastify 顶层）+ 20 infra/composition/entry TS（11 + 8 + 1）+ 本地声明 + src/types 骨架 = 553', () => {
   const raw = readJson('tsconfig.backend.json');
   assert.equal(raw.extends, './tsconfig.base.json', '后端配置必须继承 tsconfig.base.json');
   const shown = runTsc(['-p', 'tsconfig.backend.json', '--showConfig']);
@@ -1344,17 +1448,17 @@ test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared 
   );
   assert.equal(
     raw.include.length,
-    533,
-    'include 必须恰为 533 = 528 受检 TS（62 shared + 15 platform + 339 modules + 112 http = 49 contracts + 41 routes + 22 fastify 顶层）+ 4 src/types + 1 本地声明',
+    553,
+    'include 必须恰为 553 = 548 受检 TS（62 shared + 15 platform + 339 modules + 112 http = 49 contracts + 41 routes + 22 fastify 顶层 + 20 infra/composition/entry = 11 + 8 + 1）+ 4 src/types + 1 本地声明',
   );
 });
 
-test('受检计数冻结：528 受检 TS = 62 shared + 15 platform + 339 modules + 112 http（49 contracts + 41 routes + 22 fastify 顶层）；logs/profile/holidays/b4/b3b/b3c/b5a/b5b/b6a 全在集合；170 个传递 JS 只载入不检查', () => {
+test('受检计数冻结：548 受检 TS = 62 shared + 15 platform + 339 modules + 112 http（49 contracts + 41 routes + 22 fastify 顶层）+ 20 infra/composition/entry（11 + 8 + 1）；logs/profile/holidays/b4/b3b/b3c/b5a/b5b/b6a 全在集合；183 个传递 JS 只载入不检查', () => {
   const raw = readJson('tsconfig.backend.json');
   assert.equal(
     CHECKED_FILES.length,
-    528,
-    '受检 TS 必须恰为 528（62 + 15 + 339 + 112 = 49 contracts + 41 routes + 22 fastify 顶层）',
+    548,
+    '受检 TS 必须恰为 548（62 + 15 + 339 + 112 + 20 = 49 contracts + 41 routes + 22 fastify 顶层 + 11 infra + 8 composition + 1 entry）',
   );
   assert.equal(
     MODULES_FILES.length,
@@ -1364,6 +1468,7 @@ test('受检计数冻结：528 受检 TS = 62 shared + 15 platform + 339 modules
   assertModuleFileCounts();
   assertContractsCoverage();
   assertRoutesCoverage();
+  assertInfraCompositionEntryCoverage();
   assert.equal(ROUTES_FILES.length, 41, 'routes 受检 TS 必须恰为 41（不并入 modules）');
   assert.deepEqual(EXCLUDED_MODULE_FILES, [], 'modules 已全部纳入检查，排除清单必须为空');
   assert.equal(EXCLUDED_MODULE_FILE_COUNT, 0, 'modules 排除数必须为 0');
@@ -1378,8 +1483,8 @@ test('受检计数冻结：528 受检 TS = 62 shared + 15 platform + 339 modules
   }
   assert.equal(
     TRANSITIVE_JS.length,
-    170,
-    '传递 JS 闭包必须恰为 170（11 infra + 159 modules + 0 http + 0 routes；批次 7e）',
+    183,
+    '传递 JS 闭包必须恰为 183（0 infra + 159 modules + 0 http + 0 routes + 24 composition 新拉入；批次 7f）',
   );
   for (const rel of PILOT_FILES) {
     assert.ok(raw.include.includes(rel), `试点文件 ${rel} 必须仍在检查范围内`);
@@ -1569,7 +1674,17 @@ test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 + l
   );
 });
 
-test('受检范围冻结：--listFiles = 528 受检 TS（62 shared + 15 platform + 339 modules + 112 http）+ 4 个 src/types 骨架 + 本地声明 + 170 个传递加载 JS（11 infra + 159 modules + 0 http + 0 routes，checkJs:false 不检查）= 703 项', () => {
+// 批次 7f：20 个 infra/composition/entry .ts 全部在 --listFiles program 内。
+function assertInfraCompositionEntryInProgram(repoFiles) {
+  for (const rel of INFRA_COMPOSITION_ENTRY_FILES) {
+    assert.ok(
+      repoFiles.includes(rel),
+      `${rel} 必须在受检范围内（infra/composition/entry 20/20 受检）`,
+    );
+  }
+}
+
+test('受检范围冻结：--listFiles = 548 受检 TS（62 shared + 15 platform + 339 modules + 112 http + 20 infra/composition/entry）+ 4 个 src/types 骨架 + 本地声明 + 183 个传递加载 JS（0 infra + 159 modules + 0 http + 0 routes + 24 composition 新拉入，checkJs:false 不检查）= 736 项', () => {
   const result = runTsc(['-p', 'tsconfig.backend.json', '--noEmit', '--listFiles']);
   assert.equal(result.status, 0, `${result.stderr}${result.stdout}`);
   const repoFiles = result.stdout
@@ -1585,8 +1700,8 @@ test('受检范围冻结：--listFiles = 528 受检 TS（62 shared + 15 platform
   );
   assert.equal(
     repoFiles.length,
-    703,
-    '受检范围必须恰 703 项（528 受检 TS + 4 types + 1 声明 + 170 个传递加载 JS）',
+    736,
+    '受检范围必须恰 736 项（548 受检 TS + 4 types + 1 声明 + 183 个传递加载 JS）',
   );
   // checkJs:false 下 JS 只作为模块依赖载入，不进 include、不被检查（不得再为它们补注解）。
   for (const rel of TRANSITIVE_JS) {
@@ -1608,6 +1723,7 @@ test('受检范围冻结：--listFiles = 528 受检 TS（62 shared + 15 platform
   for (const rel of FASTIFY_TOP_FILES) {
     assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（fastify 顶层 22/22 受检）`);
   }
+  assertInfraCompositionEntryInProgram(repoFiles);
   for (const rel of SHARED_AI_TOP_LEVEL_FILES) {
     assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（ai 顶层 6/6 受检）`);
   }

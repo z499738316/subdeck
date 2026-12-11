@@ -166,7 +166,7 @@ function listJsFiles(target) {
 
 const B3A_SERVICE_FILES = [
   'src/http/fastify',
-  'src/composition/b3a-services.js',
+  'src/composition/b3a-services.ts',
   // 批次 4a/4b/4c：auth/settings/audit-detail/logs/holidays 已迁 .ts 的装配入口必须仍被扫描。
   'src/modules/auth/core/service.ts',
   'src/modules/auth/core/sessions.ts',

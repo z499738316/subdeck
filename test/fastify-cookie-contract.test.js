@@ -79,6 +79,29 @@ export function stripComments(text) {
   return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/[^\n]*/g, '$1');
 }
 
+// 批次 7f：infra 11 + composition 8 + entry 1 进入 Cookie 扫描集合（不写 Set-Cookie）。
+function assertInfraCompositionEntryCookieScanned(scanned) {
+  for (const [dir, expected] of [
+    ['src/infra', 11],
+    ['src/composition', 8],
+    ['src/entry', 1],
+  ]) {
+    const files = fs
+      .readdirSync(path.join(ROOT, dir))
+      .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+      .sort();
+    assert.equal(files.length, expected, `${dir} 必须 ${expected} 个 .ts（批次 7f）`);
+    for (const name of files) {
+      const rel = `${dir}/${name}`;
+      assert.ok(scanned.has(rel), `${rel} 必须进入 Cookie 扫描集合`);
+      assert.doesNotMatch(
+        stripComments(fs.readFileSync(path.join(ROOT, rel), 'utf8')),
+        /set-cookie/i,
+      );
+    }
+  }
+}
+
 const FORBIDDEN_SET_COOKIE = [
   [/\.\s*header\s*\(\s*['"`]set-cookie['"`]/i, 'reply.header(Set-Cookie)'],
   [/\.\s*setHeader\s*\(\s*['"`]set-cookie['"`]/i, 'setHeader(Set-Cookie)'],
@@ -149,6 +172,7 @@ test('生产代码只允许 reply.setCookie/clearCookie 写会话 Cookie（注�
   }
   assert.deepEqual(hits, [], `发现手写 Set-Cookie：\n${hits.join('\n')}`);
   assert.ok(setCookieUses > 0, '应存在 reply.setCookie/clearCookie 的写入路径');
+  assertInfraCompositionEntryCookieScanned(scanned);
   // 批次 2：shared 顶层 .ts 必须进入扫描集合，防止 rename 后静默失去覆盖。
   assert.ok(
     scanned.has('src/shared/access-path.ts'),

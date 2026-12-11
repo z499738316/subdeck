@@ -50,9 +50,11 @@ const step = (name, cmd, args, when) =>
 // + fastify 顶层 22（批次 7e：access-log、auth、auth-routes、csrf、error-details、errors、
 // external-framework、health、json-parser、pat-audit、pat-auth、pat-rate-limit、query-parser、
 // query-semantics、rate-limit、request-guards、request-id、route-path、security、static、surface、text）
-// = 528 个受检 TS；
-// +4 骨架 = 532 个仓库 TS；include 533；
-// --listFiles 703（170 个传递加载 JS：11 infra + 159 modules + 0 http + 0 routes，不检查））
+// + infra 11 + composition 8 + entry 1（批次 7f：infra/composition/entry 收口）
+// = 548 个受检 TS；
+// +4 骨架 = 552 个仓库 TS；include 553；
+// --listFiles 736（183 个传递加载 JS：0 infra + 159 modules + 0 http + 0 routes
+// + 24 个 composition 新拉入，不检查））
 // → build:web（内含 typecheck）
 // → build:backend（tsc -> dist）→ check:size → ui:check（仅改了 web/ 时；排在 build:web 之后）。
 export const GATE_DEV_STEPS = Object.freeze([

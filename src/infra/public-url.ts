@@ -17,20 +17,12 @@ const CONTROL_RE = /[\u0000-\u001f\u007f]/; // eslint-disable-line no-control-re
 const HOST_PORT_RE =
   /^(?:\[[0-9a-fA-F:.]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::(\d{1,5}))?$/;
 
-/**
- * @param {unknown} value
- * @returns {string}
- */
-function firstHeader(value) {
+function firstHeader(value: unknown): string {
   const raw = Array.isArray(value) ? value[0] : value;
   return typeof raw === 'string' ? raw.trim() : '';
 }
 
-/**
- * @param {unknown} text
- * @returns {boolean}
- */
-function validPort(text) {
+function validPort(text: unknown): boolean {
   if (text === undefined || text === null || text === '') return true;
   const port = Number(text);
   return Number.isInteger(port) && port >= 1 && port <= 65535;
@@ -38,10 +30,8 @@ function validPort(text) {
 
 /**
  * 校验 Host（域名 / IPv4 / 方括号 IPv6，可带端口）。
- * @param {unknown} value
- * @returns {boolean}
  */
-export function isValidHost(value) {
+export function isValidHost(value: unknown): boolean {
   const text = String(value || '').trim();
   if (!text || text.length > 255) return false;
   if (CONTROL_RE.test(text) || /[\s@/?#\\]/.test(text)) return false;
@@ -69,14 +59,12 @@ export function isValidHost(value) {
 
 /**
  * 校验并归一化管理员配置的对外地址；返回 null 表示非法。
- * @param {unknown} value
- * @returns {string | null}
  */
-export function normalizePublicBaseUrl(value) {
+export function normalizePublicBaseUrl(value: unknown): string | null {
   const text = String(value ?? '').trim();
   if (!text || text.length > 255) return null;
   if (CONTROL_RE.test(text) || text.includes('\\')) return null;
-  let parsed;
+  let parsed: URL;
   try {
     parsed = new URL(text);
   } catch {
@@ -95,10 +83,8 @@ export function normalizePublicBaseUrl(value) {
 /**
  * 解析 X-Forwarded-Prefix：必须以 / 开头，不能含 ..、//、?、#、控制字符；
  * 去掉尾部 /。非法返回空串（表示忽略前缀）。
- * @param {unknown} value
- * @returns {string}
  */
-export function normalizePrefix(value) {
+export function normalizePrefix(value: unknown): string {
   const text = firstHeader(value);
   if (!text || !text.startsWith('/')) return '';
   if (CONTROL_RE.test(text) || text.includes('..') || text.includes('//')) return '';
@@ -107,35 +93,42 @@ export function normalizePrefix(value) {
   return prefix === '/' ? '' : prefix;
 }
 
-/**
- * @param {unknown} value
- * @returns {string}
- */
-function normalizeProto(value) {
+function normalizeProto(value: unknown): string {
   const proto = firstHeader(value).toLowerCase();
   return proto === 'http' || proto === 'https' ? proto : '';
 }
 
-/**
- * @param {boolean} unavailable
- * @returns {object | null}
- */
-function warningFor(unavailable) {
+function warningFor(unavailable: boolean): { code: string; message: string } | null {
   return unavailable ? { ...PUBLIC_URL_WARNING } : null;
+}
+
+/** 请求 seam：resolvePublicUrl 只读取 headers 与 socket.encrypted。 */
+interface PublicUrlRequest {
+  headers?: Record<string, string | string[] | undefined>;
+  socket?: { encrypted?: unknown };
+}
+
+interface ResolvePublicUrlOptions {
+  configured?: string;
+  trustProxy?: string;
+  proxySecret?: string;
+}
+
+export interface ResolvedPublicUrl {
+  baseUrl: string;
+  urlSource: 'configured' | 'request' | 'relative';
+  publicUrlAvailable: boolean;
+  warning: { code: string; message: string } | null;
+  configuredInvalid: boolean;
 }
 
 /**
  * 解析当前请求的公开地址。
- *
- * @param {{ headers?: Record<string, string | string[] | undefined>, socket?: { encrypted?: boolean } }} req Node 请求对象。
- * @param {object} [options]
- * @param {string} [options.configured] 已保存的 public_base_url（可为空）。
- * @param {string} [options.trustProxy] TRUST_PROXY 配置，默认读环境变量。
- * @param {string} [options.proxySecret] PROXY_SECRET 配置，默认读环境变量。
- * @returns {{baseUrl:string,urlSource:'configured'|'request'|'relative',
- *   publicUrlAvailable:boolean,warning:object|null,configuredInvalid:boolean}}
  */
-export function resolvePublicUrl(req, options = {}) {
+export function resolvePublicUrl(
+  req: PublicUrlRequest,
+  options: ResolvePublicUrlOptions = {},
+): ResolvedPublicUrl {
   const configuredRaw = String(options.configured ?? '').trim();
   const normalized = configuredRaw ? normalizePublicBaseUrl(configuredRaw) : null;
   const configuredInvalid = Boolean(configuredRaw && !normalized);
@@ -195,11 +188,8 @@ export function resolvePublicUrl(req, options = {}) {
 
 /**
  * 把端点路径拼到公开地址上；没有绝对地址时返回相对路径。
- * @param {string} [baseUrl]
- * @param {string} [pathname]
- * @returns {string}
  */
-export function buildPublicUrl(baseUrl, pathname) {
+export function buildPublicUrl(baseUrl?: string, pathname?: string): string {
   const path = String(pathname || '');
   return baseUrl ? `${baseUrl}${path}` : path;
 }

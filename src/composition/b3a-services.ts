@@ -27,12 +27,21 @@ import { HOLIDAY_OVERRIDE_STORE_MAX_BYTES } from '../shared/ai/holidays/index.js
 import { createAiTestService } from '../modules/ai-assistant/test-service.js';
 import { createPricingService } from '../modules/settings/pricing-service.js';
 import { createBackupAutoService } from '../modules/backup/service.js';
+import type { PlatformDatabase } from '../types/db.js';
 
-function createSettingsStore(db) {
+/** 平台连接 seam：组合根只通过既有 SQL 接口读写 settings。 */
+interface SettingsStoreLike {
+  get(key: string, fallback?: string | null): string;
+  set(key: string, value: unknown): void;
+  transaction<T>(fn: () => T): T;
+}
+
+function createSettingsStore(db: PlatformDatabase): SettingsStoreLike {
   return {
     get(key, fallback = null) {
       const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
-      return row ? row.value : fallback;
+      // 边界：settings.value 在 3.0 库内恒为 TEXT；行类型来自 SQLite 驱动的宽联合。
+      return row ? (row.value as string) : fallback;
     },
     set(key, value) {
       db.prepare(
@@ -58,13 +67,20 @@ function createSettingsStore(db) {
   };
 }
 
-function loadKey(keyPath) {
+function loadKey(keyPath: string): Buffer | null {
   if (!keyPath) return null;
   const state = inspectSecretKeyFile(keyPath);
   return state.present && state.valid ? state.key : null;
 }
 
-function createCrypto(settings) {
+interface CryptoPort {
+  key: Buffer | null;
+  encryptSecret(plain: unknown): string;
+  decryptSecret(payload: string): string | null;
+  maskSecret: (value?: string) => string;
+}
+
+function createCrypto(settings: { keyPath: string }): CryptoPort {
   const key = loadKey(settings.keyPath);
   return {
     key,
@@ -80,6 +96,21 @@ function createCrypto(settings) {
   };
 }
 
+type AuthServicePort = ReturnType<typeof createAuthService>;
+type HolidayCalendarServicePort = ReturnType<typeof createHolidayCalendarService>;
+type HolidayFetchForYearPort = NonNullable<
+  Parameters<typeof createHolidayFetchService>[0]['fetchForYear']
+>;
+
+interface BuildSettingsAndAuthOptions {
+  db: PlatformDatabase;
+  dataDir: string;
+  keyPath: string;
+  injectedAuthService?: AuthServicePort;
+  onRetentionChange?: (() => void) | null;
+  patClock?: () => number;
+}
+
 function buildSettingsAndAuth({
   db,
   dataDir,
@@ -87,7 +118,7 @@ function buildSettingsAndAuth({
   injectedAuthService,
   onRetentionChange,
   patClock,
-}) {
+}: BuildSettingsAndAuthOptions) {
   const settings = createSettingsStore(db);
   const crypto = createCrypto({ keyPath });
   const authService =
@@ -115,7 +146,14 @@ function buildSettingsAndAuth({
   return { settings, crypto, authService, settingsService, patService };
 }
 
-function buildBackupExport({ dataDir }) {
+interface BackupExportBundle {
+  entries: Array<{ name: string; data: Buffer }>;
+  info: unknown;
+}
+
+function buildBackupExport({ dataDir }: { dataDir: string }): {
+  createBundle(): Promise<BackupExportBundle>;
+} | null {
   if (!dataDir) return null;
   return {
     async createBundle() {
@@ -139,6 +177,29 @@ function buildBackupExport({ dataDir }) {
   };
 }
 
+type BackupAutoOptions = Parameters<typeof createBackupAutoService>[0];
+
+/** backupAuto 依赖 seam：由测试/组合根注入，字段原样透传给 JS 实现。 */
+interface BackupAutoDepsLike {
+  env?: BackupAutoOptions['env'];
+  clock?: BackupAutoOptions['clock'];
+  fsOps?: BackupAutoOptions['fsOps'];
+  webdavDeps?: BackupAutoOptions['webdavDeps'];
+  createClient?: BackupAutoOptions['createClient'];
+  runLocal?: BackupAutoOptions['runLocal'];
+  logger?: BackupAutoOptions['logger'];
+  notify?: BackupAutoOptions['notify'];
+}
+
+interface BuildBackupAutoOptions {
+  settings: SettingsStoreLike;
+  crypto: CryptoPort;
+  dataDir: string;
+  staticRoot: string;
+  notificationDelivery?: unknown;
+  backupAutoDeps?: unknown;
+}
+
 function buildBackupAutoService({
   settings,
   crypto,
@@ -146,9 +207,13 @@ function buildBackupAutoService({
   staticRoot,
   notificationDelivery,
   backupAutoDeps,
-}) {
+}: BuildBackupAutoOptions) {
   if (!dataDir) return null;
-  const deps = backupAutoDeps && typeof backupAutoDeps === 'object' ? backupAutoDeps : {};
+  // 边界：注入的 backupAuto 依赖以 unknown 进入，按既有字段视图读取（运行期原样透传）。
+  const deps: BackupAutoDepsLike =
+    backupAutoDeps && typeof backupAutoDeps === 'object'
+      ? (backupAutoDeps as BackupAutoDepsLike)
+      : {};
   return createBackupAutoService({
     dataDir,
     settings,
@@ -164,10 +229,22 @@ function buildBackupAutoService({
     runLocal: deps.runLocal,
     logger: deps.logger,
     notify: deps.notify ?? notificationDelivery,
-  });
+  } as Parameters<typeof createBackupAutoService>[0]);
 }
 
-function buildHolidayServices({ db, settings, holidaysFetchForYear, fetchImpl }) {
+interface BuildHolidayOptions {
+  db: PlatformDatabase;
+  settings: SettingsStoreLike;
+  holidaysFetchForYear?: HolidayFetchForYearPort | null;
+  fetchImpl?: Parameters<typeof createHolidayFetchService>[0]['fetchImpl'];
+}
+
+function buildHolidayServices({
+  db,
+  settings,
+  holidaysFetchForYear,
+  fetchImpl,
+}: BuildHolidayOptions) {
   const holidayFetch = createHolidayFetchService({
     db,
     getSetting: settings.get,
@@ -191,19 +268,33 @@ function buildHolidayServices({ db, settings, holidaysFetchForYear, fetchImpl })
     holidayWindowYears: holidayFetch.holidayWindowYears,
   });
   const holidaysService = createHolidayCalendarService({
+    // 边界：既有调用方多传 getSetting（实现未消费）；保持实参形状，仅类型层对齐 deps。
     getSetting: settings.get,
     maxOverrideBytes: HOLIDAY_OVERRIDE_STORE_MAX_BYTES,
     setSetting: settings.set,
     calendarAccess,
     describer,
     getHolidayCacheVersion: holidayFetch.getHolidayCacheVersion,
-  });
+  } as Parameters<typeof createHolidayCalendarService>[0]);
   return { holidayFetch, holidaysService };
 }
 
-function buildLogsAndAi({ db, settingsService, holidaysService, aiTestTimeoutMs }) {
+interface BuildLogsAndAiOptions {
+  db: PlatformDatabase;
+  settingsService: Parameters<typeof createAiTestService>[0]['settingsService'];
+  holidaysService: HolidayCalendarServicePort;
+  aiTestTimeoutMs: number;
+}
+
+function buildLogsAndAi({
+  db,
+  settingsService,
+  holidaysService,
+  aiTestTimeoutMs,
+}: BuildLogsAndAiOptions) {
   const trafficStatsService = createTrafficStatsService({
     db,
+    // 节假日服务由组合根注入，方法在运行时才被调用。
     describeHolidayCalendar: () => holidaysService.describeHolidayCalendar(),
     // 窗口按整点对齐，缓存 key 稳定；10 秒 TTL 只影响统计页刷新，不改变落库数据。
     cacheEnabled: true,
@@ -219,9 +310,24 @@ function buildLogsAndAi({ db, settingsService, holidaysService, aiTestTimeoutMs 
   };
 }
 
-function resolveKeyPath(keyPath, dataDir) {
+function resolveKeyPath(keyPath: string, dataDir: string): string {
   if (keyPath) return keyPath;
   return dataDir ? path.join(dataDir, 'secret.key') : '';
+}
+
+interface CreateB3aOptions {
+  db?: PlatformDatabase;
+  dataDir?: string;
+  keyPath?: string;
+  authService?: AuthServicePort;
+  holidaysFetchForYear?: HolidayFetchForYearPort | null;
+  onRetentionChange?: (() => void) | null;
+  aiTestTimeoutMs?: number;
+  patClock?: () => number;
+  staticRoot?: string;
+  notificationDelivery?: unknown;
+  backupAutoDeps?: unknown;
+  fetchImpl?: Parameters<typeof createHolidayFetchService>[0]['fetchImpl'];
 }
 
 export function createB3aServices({
@@ -237,7 +343,7 @@ export function createB3aServices({
   notificationDelivery = null,
   backupAutoDeps = null,
   fetchImpl = null,
-} = {}) {
+}: CreateB3aOptions = {}) {
   if (!db) throw new Error('createB3aServices 需要 db');
   const base = buildSettingsAndAuth({
     db,

@@ -1,6 +1,6 @@
 // 分层依赖检查（coding-standards 2.2）：全图生效，不受变更集限制，不提供行内忽略注释。
 // 分层：src/shared=shared、src/infra=infra、src/http=http、src/modules 与 legacy 根模块 src/*.js=modules；
-// 组装根 server.js（进程入口）与 src/entry/fastify-entry.js 不受分层限制（目录私有规则除外）。
+// 组装根 server.js（进程入口）与 src/entry/fastify-entry.ts 不受分层限制（目录私有规则除外）。
 // 规则：shared 不得依赖 infra/modules/http；modules 不得依赖 http；
 // infra 不得依赖 modules。存量违规登记在 .quality/layer-allowlist.json：只减不增、过期即失败。
 // 目录私有（S4-4/S4-5）：拆分出的实现目录只能被各自入口文件与目录内部引用；组装根同样受限，
@@ -25,13 +25,13 @@ const FORBIDDEN = {
   infra: new Set(['modules']),
 };
 
-export const COMPOSITION_ROOTS = new Set(['server.js', 'src/entry/fastify-entry.js']);
+export const COMPOSITION_ROOTS = new Set(['server.js', 'src/entry/fastify-entry.ts']);
 
 // dir 必须以 / 结尾：避免 ai-config-x/ 之类同前缀目录被误判为目录内部。
 // B7：旧根门面删除后，域 core/index.js 与 service.js 即公共入口；只保留
 // "内部实现子目录"（由同域 core/shared-deps 桥接）与 composition 的私有限制。
 // 多数 core 已公开；auth/core 仍私有（owner service.ts，唯一外部 importer 为
-// src/composition/b3a-services.js），按 06-decision-02「owner 改挂不删」登记。
+// src/composition/b3a-services.ts），按 06-decision-02「owner 改挂不删」登记。
 export const PRIVATE_DIRS = [
   { dir: 'src/modules/tvbox/config/', owner: 'src/modules/tvbox/core/shared-deps.js' },
   { dir: 'src/modules/tvbox/normalize/', owner: 'src/modules/tvbox/core/shared-deps.js' },
@@ -42,15 +42,15 @@ export const PRIVATE_DIRS = [
   { dir: 'src/modules/legado/parse/', owner: 'src/modules/legado/core/shared-deps.js' },
   { dir: 'src/modules/settings/update/', owner: 'src/modules/settings/core/shared-deps.ts' },
   { dir: 'src/modules/auth/core/', owner: 'src/modules/auth/core/service.ts' },
-  { dir: 'src/composition/', owner: 'src/composition/fastify-app.js' },
+  { dir: 'src/composition/', owner: 'src/composition/fastify-app.ts' },
 ];
 
 // 3.0 组合根/入口的显式额外 importer；逐条登记，禁止通配。
 export const PRIVATE_DIR_EXTRA_IMPORTERS = Object.freeze({
   // B6a：入口编排是新的组装根，只允许读取 composition 装配根。
-  'src/entry/fastify-entry.js': new Set(['src/composition/']),
+  'src/entry/fastify-entry.ts': new Set(['src/composition/']),
   // B7：auth/core 的内部实现在 3.0 由 b3a-services 装配为公共 auth 服务。
-  'src/composition/b3a-services.js': new Set(['src/modules/auth/core/']),
+  'src/composition/b3a-services.ts': new Set(['src/modules/auth/core/']),
 });
 
 export function privateDirViolation(from, to) {

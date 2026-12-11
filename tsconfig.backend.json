@@ -538,6 +538,26 @@
     "src/modules/b6a/public/plugin.ts",
     "src/modules/b6a/public/source.ts",
     "src/modules/b6a/public/tvbox-builder.ts",
-    "src/modules/b6a/public/util.ts"
+    "src/modules/b6a/public/util.ts",
+    "src/infra/access-log-detail.ts",
+    "src/infra/banners.ts",
+    "src/infra/client-ip.ts",
+    "src/infra/config.ts",
+    "src/infra/errors.ts",
+    "src/infra/logger.ts",
+    "src/infra/outbound-http.ts",
+    "src/infra/passwords.ts",
+    "src/infra/proxy-socket.ts",
+    "src/infra/public-url.ts",
+    "src/infra/substore-embedded.ts",
+    "src/composition/b3a-services.ts",
+    "src/composition/b3b-services.ts",
+    "src/composition/b3c-services.ts",
+    "src/composition/b4-services.ts",
+    "src/composition/b5a-services.ts",
+    "src/composition/b5b-services.ts",
+    "src/composition/fastify-app.ts",
+    "src/composition/runtime-services.ts",
+    "src/entry/fastify-entry.ts"
   ]
 }

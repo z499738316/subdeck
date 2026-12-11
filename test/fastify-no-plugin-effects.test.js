@@ -167,7 +167,31 @@ test('扫描集合覆盖 src/shared/ai protocol 18 + holidays 4 + pricing 9 个 
   // 批次 4a：auth 10 + settings 9 + audit-detail 6 个 .ts 必须全部进入扫描集合。
   assertModules4aScanned(scanned);
   assertContractsScanned(scanned);
+  assertInfraCompositionEntryPluginScanned(scanned);
 });
+
+// 批次 7f：infra 11 + composition 8 + entry 1 进入空转插件扫描集合。
+function assertInfraCompositionEntryPluginScanned(scanned) {
+  for (const [dir, expected] of [
+    ['src/infra', 11],
+    ['src/composition', 8],
+    ['src/entry', 1],
+  ]) {
+    const files = fs
+      .readdirSync(path.join(root, dir))
+      .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+      .sort();
+    assert.equal(files.length, expected, `${dir} 必须 ${expected} 个 .ts（批次 7f）`);
+    for (const name of files) {
+      const rel = `${dir}/${name}`;
+      assert.ok(scanned.has(rel), `${rel} 必须进入空转插件扫描集合`);
+      const source = fs.readFileSync(path.join(root, rel), 'utf8');
+      for (const plugin of REMOVED_PLUGINS) {
+        assert.equal(source.includes(plugin), false, `${rel} 不得 import ${plugin}`);
+      }
+    }
+  }
+}
 
 test('Accept-Encoding: gzip, br 不产生 content-encoding / vary: accept-encoding', async (t) => {
   const fixture = createStaticFixture('subdeck-no-plugin-');

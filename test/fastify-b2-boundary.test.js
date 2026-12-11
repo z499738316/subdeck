@@ -41,6 +41,9 @@ function runtimeSourceFiles() {
   const files = [
     ...walkFiles(path.join(REPO_ROOT, 'src', 'http')),
     ...walkFiles(path.join(REPO_ROOT, 'src', 'modules')),
+    ...walkFiles(path.join(REPO_ROOT, 'src', 'infra')),
+    ...walkFiles(path.join(REPO_ROOT, 'src', 'composition')),
+    ...walkFiles(path.join(REPO_ROOT, 'src', 'entry')),
     ...walkFiles(path.join(REPO_ROOT, 'src')).filter(
       (file) => path.dirname(file) === path.join(REPO_ROOT, 'src') && /\.(js|ts)$/.test(file),
     ),
@@ -48,6 +51,30 @@ function runtimeSourceFiles() {
   // 全量 TS 迁移期：.ts 必须与 .js 一样被扫描，避免 rename 后静默漏扫（批次 4a）。
   return files.filter((file) => /\.(js|mjs|ts)$/.test(file));
 }
+
+// 批次 7f：infra 11 + composition 8 + entry 1 必须仍在本测试的扫描集合内。
+const MIGRATED_INFRA_COMPOSITION_ENTRY_TS = [
+  'src/infra/access-log-detail.ts',
+  'src/infra/banners.ts',
+  'src/infra/client-ip.ts',
+  'src/infra/config.ts',
+  'src/infra/errors.ts',
+  'src/infra/logger.ts',
+  'src/infra/outbound-http.ts',
+  'src/infra/passwords.ts',
+  'src/infra/proxy-socket.ts',
+  'src/infra/public-url.ts',
+  'src/infra/substore-embedded.ts',
+  'src/composition/b3a-services.ts',
+  'src/composition/b3b-services.ts',
+  'src/composition/b3c-services.ts',
+  'src/composition/b4-services.ts',
+  'src/composition/b5a-services.ts',
+  'src/composition/b5b-services.ts',
+  'src/composition/fastify-app.ts',
+  'src/composition/runtime-services.ts',
+  'src/entry/fastify-entry.ts',
+];
 
 // 批次 4a：auth 10 + settings 9 + audit-detail 6 必须仍在本测试的扫描集合内。
 const MIGRATED_MODULE_TS = [
@@ -458,6 +485,14 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
     '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e 的 339 个 modules .ts 必须全部被扫描',
   );
   assertHttpFamiliesScanned(scanned);
+  for (const rel of MIGRATED_INFRA_COMPOSITION_ENTRY_TS) {
+    assert.ok(scanned.includes(rel), `${rel} 必须进入 B2 边界扫描集合（.ts walker 不得漏扫）`);
+  }
+  assert.equal(
+    scanned.filter((rel) => MIGRATED_INFRA_COMPOSITION_ENTRY_TS.includes(rel)).length,
+    20,
+    '批次 7f 的 20 个 infra/composition/entry .ts 必须全部被扫描',
+  );
   for (const rel of scanned) {
     const file = path.join(REPO_ROOT, rel);
     const text = fs.readFileSync(file, 'utf8');
@@ -467,7 +502,7 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
     }
   }
   // 进程入口允许 initDb，但只能动态加载 fastify-entry（默认分支不加载旧层）。
-  const entry = fs.readFileSync(path.join(REPO_ROOT, 'src/entry/fastify-entry.js'), 'utf8');
+  const entry = fs.readFileSync(path.join(REPO_ROOT, 'src/entry/fastify-entry.ts'), 'utf8');
   assert.match(entry, /from '\.\.\/platform\/db\.js'/);
   assert.doesNotMatch(entry, /from '\.\.\/db\.js'/);
   assert.doesNotMatch(entry, /from '\.\.\/http\/server\.js'/);

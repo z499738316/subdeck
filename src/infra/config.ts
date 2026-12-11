@@ -7,7 +7,9 @@ import { fileURLToPath } from 'node:url';
  * VERSION 以 package.json 为唯一来源，避免 server.js 再维护第二份版本字面量。
  */
 const here = path.dirname(fileURLToPath(import.meta.url));
-const pkg = JSON.parse(fs.readFileSync(path.resolve(here, '../../package.json'), 'utf8'));
+const pkg: { version: string } = JSON.parse(
+  fs.readFileSync(path.resolve(here, '../../package.json'), 'utf8'),
+);
 
 export const VERSION = pkg.version;
 export const PORT = Number(process.env.PORT || 8787);

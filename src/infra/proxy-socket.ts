@@ -7,18 +7,25 @@ import { logProxySocket } from './banners.js';
 
 const LOG_MODULE = 'proxy-socket';
 
+/** 代理 socket 连接 seam：既有运行期只在连接对象上打一个可信标记。 */
+type TrustedSocket = { [TRUSTED_PROXY_SOCKET]?: boolean };
+
 /*
  * 独立的 Unix socket 入口，只给反向代理使用。连接上带可信标记后，
  * resolveClientIp() 才会解析 X-Forwarded-For；TCP 端口上的请求一律记录
  * socket 对端地址。启动失败必须抛错给入口统一清理，避免半可用状态；
  * 本模块不在内部 process.exit（B7-L1），避免绕过子进程/socket/DB 清理。
  */
-export async function startProxySocket(proxySocket, handleRequest, logger) {
+export async function startProxySocket(
+  proxySocket: string,
+  handleRequest: (request: unknown, response: unknown) => void,
+  logger?: unknown,
+): Promise<http.Server | null> {
   if (!proxySocket) return null;
   const log = moduleLogger(LOG_MODULE, logger);
   // Windows 上的本地域套接字是命名管道（\\.\pipe\...），没有文件系统路径。
   const socketIsPipe = process.platform === 'win32';
-  let server;
+  let server: http.Server;
   try {
     if (!socketIsPipe) {
       fs.mkdirSync(path.dirname(proxySocket), { recursive: true });
@@ -30,11 +37,11 @@ export async function startProxySocket(proxySocket, handleRequest, logger) {
       }
     }
     server = http.createServer(handleRequest);
-    server.on('connection', (socket) => {
+    server.on('connection', (socket: TrustedSocket) => {
       socket[TRUSTED_PROXY_SOCKET] = true;
     });
-    await new Promise((resolve, reject) => {
-      const onError = (err) => {
+    await new Promise<void>((resolve, reject) => {
+      const onError = (err: Error) => {
         server.off('listening', onListening);
         log.error('代理 socket 监听失败', { error: errText(err) });
         reject(err);

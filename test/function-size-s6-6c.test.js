@@ -167,6 +167,13 @@ function assertScannedCollections(scanned) {
   );
   // 批次 7e：fastify 顶层 22 个 .ts 必须进入 src 长函数扫描集合（函数 ≤60）。
   assertScannedRange(scanned, path.join(ROOT, 'src/http/fastify'), 22, 'src/http/fastify 顶层');
+  assertInfraCompositionEntryScanned(scanned);
+}
+
+function assertInfraCompositionEntryScanned(scanned) {
+  assertScannedRange(scanned, path.join(ROOT, 'src/infra'), 11, 'src/infra');
+  assertScannedRange(scanned, path.join(ROOT, 'src/composition'), 8, 'src/composition');
+  assertScannedRange(scanned, path.join(ROOT, 'src/entry'), 1, 'src/entry');
 }
 
 test('src 全域 >60 行函数为 0，且解析失败为 0（AC-01/AC-08）', () => {

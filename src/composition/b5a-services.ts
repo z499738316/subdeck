@@ -10,16 +10,52 @@ import { createCcDispatcher } from '../modules/b5a/gateway/dispatch.js';
 import { createB5aAiChatService } from '../modules/b5a/ai-chat/service.js';
 import { createSamplingService } from '../modules/ai-gateway/sampling/service.js';
 import { outboundFetch } from '../infra/outbound-http.js';
+import type { PlatformDatabase } from '../types/db.js';
 
-function resolveKeyPath(keyPath, dataDir) {
+type B5aCryptoPort = Parameters<typeof createB5aGatewayRuntime>[0]['crypto'];
+type RuntimeFetchImpl = typeof outboundFetch;
+type SettingGetterPort = Parameters<typeof createB5aGatewayRuntime>[0]['getSetting'];
+type LoadHolidayCalendarPort = Parameters<typeof createB5aGatewayRuntime>[0]['loadHolidayCalendar'];
+type QuotaStatePort = Parameters<typeof createCcDispatcher>[0]['quotaState'];
+type SettingsServicePort = Parameters<typeof createB5aAiChatService>[0]['settingsService'];
+type SubscriptionsPort = Parameters<typeof createB5aAiChatService>[0]['subscriptions'];
+type NotifyFailureFn = NonNullable<Parameters<typeof createB5aGatewayRuntime>[0]['notifyFailure']>;
+type NotificationDeliveryPort = NotifyFailureFn | { handle?: NotifyFailureFn } | null;
+
+function resolveKeyPath(keyPath: string, dataDir: string): string {
   if (keyPath) return keyPath;
   return dataDir ? path.join(dataDir, 'secret.key') : '';
 }
 
-function loadSecretKey(keyPath) {
+function loadSecretKey(keyPath: string): Buffer | null {
   if (!keyPath) return null;
   const state = inspectSecretKeyFile(keyPath);
   return state.present && state.valid ? state.key : null;
+}
+
+/** 组合根传递的 B5a 选项（runtime-services 组装后原样读取）。 */
+export interface B5aAppOptions {
+  dataDir?: string;
+  keyPath?: string;
+  fetchImpl?: RuntimeFetchImpl;
+  b5aClock?: (() => number) | null;
+  b3cClock?: (() => number) | null;
+  b5aGetSetting?: SettingGetterPort;
+  notificationDelivery?: NotificationDeliveryPort;
+  b5aSecretKey?: string | Buffer | null;
+  b5aSamplingRandom?: (() => number) | null;
+  b5aSamplingSink?: unknown;
+  b5aSamplingStore?: unknown;
+}
+
+interface CreateB5aFromAppOptions {
+  db?: PlatformDatabase;
+  options?: B5aAppOptions;
+  crypto?: B5aCryptoPort;
+  settingsService?: SettingsServicePort;
+  subscriptions?: SubscriptionsPort;
+  loadHolidayCalendar?: LoadHolidayCalendarPort;
+  quotaState?: QuotaStatePort;
 }
 
 export function createB5aServicesFromApp({
@@ -30,7 +66,7 @@ export function createB5aServicesFromApp({
   subscriptions,
   loadHolidayCalendar,
   quotaState = null,
-}) {
+}: CreateB5aFromAppOptions) {
   return createB5aServices({
     db,
     dataDir: options.dataDir,
@@ -51,6 +87,15 @@ export function createB5aServicesFromApp({
   });
 }
 
+interface GatewaySamplingOptions {
+  db: PlatformDatabase;
+  dataDir: string;
+  clock: () => number;
+  samplingRandom?: (() => number) | null;
+  samplingSink?: unknown;
+  samplingStore?: unknown;
+}
+
 function createGatewaySampling({
   db,
   dataDir,
@@ -58,7 +103,7 @@ function createGatewaySampling({
   samplingRandom,
   samplingSink,
   samplingStore,
-}) {
+}: GatewaySamplingOptions) {
   return createSamplingService({
     db,
     dataDir,
@@ -66,13 +111,43 @@ function createGatewaySampling({
     random: samplingRandom,
     sink: samplingSink,
     sampleStore: samplingStore,
-  });
+  } as Parameters<typeof createSamplingService>[0]);
 }
 
-export function createB5aServices(options = {}) {
+interface CreateB5aOptions {
+  db?: PlatformDatabase;
+  dataDir?: string;
+  keyPath?: string;
+  crypto?: B5aCryptoPort | null;
+  fetchImpl?: RuntimeFetchImpl;
+  clock?: () => number;
+  getSetting?: SettingGetterPort;
+  notificationDelivery?: NotificationDeliveryPort;
+  secretKey?: string | Buffer | null;
+  settingsService?: SettingsServicePort;
+  subscriptions?: SubscriptionsPort;
+  loadHolidayCalendar?: LoadHolidayCalendarPort;
+  quotaState?: QuotaStatePort;
+  samplingRandom?: (() => number) | null;
+  samplingSink?: unknown;
+  samplingStore?: unknown;
+}
+
+export function createB5aServices(options: CreateB5aOptions = {}) {
   if (!options.db) throw new Error('createB5aServices 需要 db');
   const bundle = buildB5aBundle(options);
   return { ...bundle, dispose: () => bundle.sampling.dispose() };
+}
+
+interface BundleRuntimeOptions {
+  db: PlatformDatabase;
+  crypto: B5aCryptoPort;
+  fetchImpl: RuntimeFetchImpl;
+  clock: () => number;
+  getSetting: SettingGetterPort;
+  notificationDelivery: NotificationDeliveryPort;
+  secretKey: string | null;
+  loadHolidayCalendar: LoadHolidayCalendarPort;
 }
 
 function createBundleRuntime({
@@ -84,7 +159,7 @@ function createBundleRuntime({
   notificationDelivery,
   secretKey,
   loadHolidayCalendar,
-}) {
+}: BundleRuntimeOptions) {
   return createB5aGatewayRuntime({
     db,
     crypto,
@@ -102,7 +177,7 @@ function createBundleRuntime({
   });
 }
 
-function buildB5aBundle(options) {
+function buildB5aBundle(options: CreateB5aOptions) {
   const {
     db,
     dataDir = '',
@@ -130,7 +205,7 @@ function buildB5aBundle(options) {
     clock,
     getSetting,
     notificationDelivery,
-    secretKey: secret,
+    secretKey: secret as string | null,
     loadHolidayCalendar,
   });
   const accessLogWriter = createCcAccessLogWriter({ db, now: clock });

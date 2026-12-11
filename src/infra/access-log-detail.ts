@@ -8,12 +8,21 @@
 import { isBillableAiRequest } from '../shared/ai/billable-request.js';
 import { redactPatTokens } from '../shared/pat-redact.js';
 
-export function truncate(value, max) {
+/** 访问日志上下文 seam：业务字段由调用方提供，这里只读写已知键。 */
+export interface AccessLogContext {
+  kind?: unknown;
+  isStream?: unknown;
+  firstByteMs?: unknown;
+  detail?: Record<string, unknown> | null;
+  [key: string]: unknown;
+}
+
+export function truncate(value: unknown, max: number): string {
   const text = redactPatTokens(String(value == null ? '' : value));
   return text.length > max ? text.slice(0, max) : text;
 }
 
-export function safeDetail(detail) {
+export function safeDetail(detail: unknown): string {
   if (!detail || typeof detail !== 'object') return '{}';
   let json;
   try {
@@ -37,17 +46,18 @@ export function safeDetail(detail) {
   });
 }
 
-export function parseDetail(value) {
+export function parseDetail(value: unknown): Record<string, unknown> {
   if (!value) return {};
   try {
-    const parsed = JSON.parse(value);
+    // 边界：detail 列在库内是 JSON 文本；调用方以 unknown 传入（SQL 行字段）。
+    const parsed = JSON.parse(value as string);
     return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
     return {};
   }
 }
 
-export function nonNegInt(value) {
+export function nonNegInt(value: unknown): number {
   return Math.max(0, Math.round(Number(value) || 0));
 }
 
@@ -55,7 +65,7 @@ export function nonNegInt(value) {
  * 访问日志里的上游密钥名称清洗：删除 Unicode 控制字符（类别 Cc）→ 去首尾
  * 空白 → 按码点截到 60；结果为空返回空串（调用方不写该键）。
  */
-export function cleanUpstreamKeyName(value) {
+export function cleanUpstreamKeyName(value: unknown): string {
   const text = String(value ?? '')
     .replace(/\p{Cc}/gu, '')
     .trim();
@@ -77,11 +87,33 @@ const AI_ABORT_STAGES = new Set([
   'unknown',
 ]);
 
-function abortCount(value) {
+/** 生命周期快照 seam：字段由上游提供，本文件只按固定白名单读取。 */
+interface AbortLifecycle {
+  snapshot?: (observed: { clientStarted: boolean; isStream: boolean }) => {
+    stage?: string;
+    upstreamStatus?: unknown;
+    candidateIndex?: unknown;
+    attempts?: unknown;
+    firstByteMs?: unknown;
+  } | null;
+}
+
+interface AbortSnapshot {
+  stage: string;
+  upstreamStatus: number;
+  candidateIndex: number;
+  attempts: number;
+  firstByteMs: number;
+}
+
+function abortCount(value: unknown): number {
   return Math.min(999, nonNegInt(value));
 }
 
-function abortSnapshot(lifecycle, observed) {
+function abortSnapshot(
+  lifecycle: AbortLifecycle | null | undefined,
+  observed: { clientStarted: boolean; isStream: boolean },
+): AbortSnapshot {
   try {
     const snapshot = lifecycle?.snapshot?.(observed) || {};
     return {
@@ -97,6 +129,12 @@ function abortSnapshot(lifecycle, observed) {
   }
 }
 
+interface FinalizeLogOptions {
+  status?: number;
+  lifecycle?: unknown;
+  clientStarted?: boolean;
+}
+
 /**
  * AI 行最终日志上下文：
  * - 499：追加 abort_* 并合并断开前观测到的首字节耗时，四个 abort_* 的键名和值不变；
@@ -104,13 +142,14 @@ function abortSnapshot(lifecycle, observed) {
  * - 未触达上游、非 AI、历史行原样返回。生命周期快照缺失或抛异常时按
  *   unknown/零值兜底，不影响落库。
  */
-export function finalizeLogContext(
-  context,
-  { status = 0, lifecycle = null, clientStarted = false } = {},
-) {
+export function finalizeLogContext<T extends AccessLogContext>(
+  context: T,
+  { status = 0, lifecycle = null, clientStarted = false }: FinalizeLogOptions = {},
+): T {
   if (context?.kind !== 'ai') return context;
+  // 边界：lifecycle 由 AI 网关以 unknown 注入，按本地快照 seam 读取（可选链兜底）。
   if (status === 499) {
-    const snapshot = abortSnapshot(lifecycle, {
+    const snapshot = abortSnapshot(lifecycle as AbortLifecycle | null, {
       clientStarted,
       isStream: Boolean(context.isStream),
     });
@@ -126,7 +165,7 @@ export function finalizeLogContext(
       },
     };
   }
-  const snapshot = abortSnapshot(lifecycle, {
+  const snapshot = abortSnapshot(lifecycle as AbortLifecycle | null, {
     clientStarted: false,
     isStream: Boolean(context.isStream),
   });
@@ -149,7 +188,9 @@ export function finalizeLogContext(
 const COST_DETAIL_KEYS = ['cost', 'cost_mode', 'cost_tier', 'cost_unknown', 'cost_unbilled'];
 
 /** 返回剥掉五个费用键的新对象；没有这些键时原样返回。 */
-export function omitCostDetailKeys(detail) {
+export function omitCostDetailKeys(
+  detail: Record<string, unknown> | null,
+): Record<string, unknown> | null {
   if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return detail;
   if (!COST_DETAIL_KEYS.some((key) => key in detail)) return detail;
   const copy = { ...detail };
@@ -157,11 +198,20 @@ export function omitCostDetailKeys(detail) {
   return copy;
 }
 
+interface FinalizeCostOptions {
+  status?: number;
+  method?: string;
+  path?: string;
+}
+
 /**
  * 访问日志落库收尾：非计费 AI 行剥掉费用键（01 §5.1「何时不写」）。
  * 只剥费用键，不动其他 detail；谓词抛错时按「非计费」降级，保证整行仍落库。
  */
-export function finalizeAiCostContext(context, { status = 0, method = '', path = '' } = {}) {
+export function finalizeAiCostContext<T extends AccessLogContext>(
+  context: T,
+  { status = 0, method = '', path = '' }: FinalizeCostOptions = {},
+): T {
   if (context?.kind !== 'ai') return context;
   const detail = context.detail;
   if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return context;

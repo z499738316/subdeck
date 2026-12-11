@@ -76,20 +76,26 @@ const CREDENTIAL_ASSIGNMENT_PATTERN = new RegExp(
   'gi',
 );
 
-function normalizeLevel(level) {
+function normalizeLevel(level: unknown): string {
   if (typeof level !== 'string' || !Object.hasOwn(LEVELS, level)) {
     throw new RangeError(`非法日志级别：${String(level)}`);
   }
   return level;
 }
 
-function defaultDestination() {
+function defaultDestination(): { write: (line: string) => boolean } {
   return { write: (line) => process.stdout.write(line) };
 }
 
-function adaptArgs(messageInput, contextInput) {
-  const context = contextInput && typeof contextInput === 'object' ? { ...contextInput } : {};
-  let message;
+interface AdaptedArgs {
+  message: string;
+  context: Record<string, unknown>;
+}
+
+function adaptArgs(messageInput: unknown, contextInput: unknown): AdaptedArgs {
+  const context: Record<string, unknown> =
+    contextInput && typeof contextInput === 'object' ? { ...contextInput } : {};
+  let message: string;
   if (messageInput instanceof Error) {
     message = messageInput.message;
     context.error = serializeError(messageInput);
@@ -99,9 +105,20 @@ function adaptArgs(messageInput, contextInput) {
   return { message, context };
 }
 
-function makeLoggerApi(instance) {
-  function write(levelName) {
-    return (messageInput, contextInput) => {
+type LogLevelName = 'debug' | 'info' | 'warn' | 'error';
+
+interface LoggerApi {
+  debug: (messageInput?: unknown, contextInput?: unknown) => void;
+  info: (messageInput?: unknown, contextInput?: unknown) => void;
+  warn: (messageInput?: unknown, contextInput?: unknown) => void;
+  error: (messageInput?: unknown, contextInput?: unknown) => void;
+  child: (bindings?: Record<string, unknown>) => LoggerApi;
+  setLevel: (nextLevel: unknown) => void;
+}
+
+function makeLoggerApi(instance: pino.Logger): LoggerApi {
+  function write(levelName: LogLevelName) {
+    return (messageInput: unknown, contextInput: unknown): void => {
       const { message, context } = adaptArgs(messageInput, contextInput);
       if (context.requestId === undefined) {
         try {
@@ -130,14 +147,20 @@ function makeLoggerApi(instance) {
   };
 }
 
-export function createLogger({ level = 'info', sink, base = {} } = {}) {
+interface CreateLoggerOptions {
+  level?: string;
+  sink?: (line: string) => void;
+  base?: Record<string, unknown>;
+}
+
+export function createLogger({ level = 'info', sink, base = {} }: CreateLoggerOptions = {}) {
   if (sink !== undefined && typeof sink !== 'function') {
     throw new TypeError('sink 必须是函数');
   }
 
   const loggerBase = base && typeof base === 'object' ? { ...base } : {};
   const destination = sink
-    ? { write: (line) => sink(String(line).replace(/\n$/, '')) }
+    ? { write: (line: string) => sink(String(line).replace(/\n$/, '')) }
     : defaultDestination();
   const instance = pino(
     {
@@ -149,7 +172,7 @@ export function createLogger({ level = 'info', sink, base = {} } = {}) {
         level: (label) => ({ level: label }),
         log: (object) => {
           const { requestId, module: moduleName, ...rest } = object;
-          const record = {};
+          const record: Record<string, unknown> = {};
           if (requestId !== undefined) record.requestId = sanitizeString(String(requestId));
           if (moduleName !== undefined) record.module = sanitizeString(String(moduleName));
           record.context = sanitizeValue(rest);
@@ -171,7 +194,7 @@ export function createLogger({ level = 'info', sink, base = {} } = {}) {
   return makeLoggerApi(instance);
 }
 
-function keyWords(key) {
+function keyWords(key: string): string[] {
   return key
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .replace(/[^A-Za-z0-9]+/g, ' ')
@@ -181,14 +204,14 @@ function keyWords(key) {
     .filter(Boolean);
 }
 
-function isSensitiveKey(key) {
+function isSensitiveKey(key: string): boolean {
   if (typeof key !== 'string' || key.length === 0) return false;
   const joined = key.replace(/[^A-Za-z0-9]/g, '').toLowerCase();
   if (SENSITIVE_JOINED.has(joined)) return true;
   return keyWords(key).some((word) => SENSITIVE_WORDS.has(word));
 }
 
-function sanitizeUrl(match) {
+function sanitizeUrl(match: string): string {
   let raw = match;
   let suffix = '';
   while (raw.length > 0 && TRAILING_PUNCTUATION.test(raw)) {
@@ -208,7 +231,7 @@ function sanitizeUrl(match) {
   }
 }
 
-function decodeQueryName(rawName) {
+function decodeQueryName(rawName: string): string {
   try {
     return decodeURIComponent(rawName);
   } catch {
@@ -216,7 +239,7 @@ function decodeQueryName(rawName) {
   }
 }
 
-function isSensitiveQuery(match) {
+function isSensitiveQuery(match: string): boolean {
   return match
     .slice(1)
     .split('&')
@@ -228,12 +251,12 @@ function isSensitiveQuery(match) {
 }
 
 // 只替换值，保留键名/分隔符/引号，日志仍然可读（不会把整条消息吞掉）。
-function redactCredentialValue(match, name, separator, value) {
+function redactCredentialValue(match: string, name: string, separator: string, value: string) {
   const quote = value[0] === '"' || value[0] === "'" ? value[0] : '';
   return `${name}${separator}${quote}${REDACTED}${quote}`;
 }
 
-function sanitizeString(value) {
+function sanitizeString(value: string): string {
   if (typeof value !== 'string' || value.length === 0) return value;
   return value
     .replace(USERINFO_PATTERN, '$1')
@@ -245,19 +268,22 @@ function sanitizeString(value) {
     .replace(CREDENTIAL_ASSIGNMENT_PATTERN, redactCredentialValue);
 }
 
-function serializeError(error) {
-  const serialized = {
+function serializeError(error: Error): Record<string, unknown> {
+  const serialized: Record<string, unknown> = {
     name: typeof error.name === 'string' ? error.name : 'Error',
     message: typeof error.message === 'string' ? error.message : String(error.message ?? ''),
   };
   if (typeof error.stack === 'string') serialized.stack = error.stack;
   for (const key of Object.keys(error)) {
-    if (!Object.hasOwn(serialized, key)) serialized[key] = error[key];
+    if (!Object.hasOwn(serialized, key)) {
+      // 边界：Error 的既有自有键（extra 等）无索引签名，按类型层只读视图读取。
+      serialized[key] = (error as Error & Record<string, unknown>)[key];
+    }
   }
   return serialized;
 }
 
-function sanitizeValue(value, seen = new WeakSet()) {
+function sanitizeValue(value: unknown, seen = new WeakSet<object>()): unknown {
   if (typeof value === 'string') return sanitizeString(value);
   if (typeof value === 'bigint') return value.toString();
   if (value === null || typeof value !== 'object') return value;
@@ -266,9 +292,11 @@ function sanitizeValue(value, seen = new WeakSet()) {
   seen.add(value);
   if (value instanceof Error) return sanitizeValue(serializeError(value), seen);
   if (Array.isArray(value)) return value.map((item) => sanitizeValue(item, seen));
-  const output = {};
+  const output: Record<string, unknown> = {};
   for (const key of Object.keys(value)) {
-    output[key] = isSensitiveKey(key) ? REDACTED : sanitizeValue(value[key], seen);
+    output[key] = isSensitiveKey(key)
+      ? REDACTED
+      : sanitizeValue((value as Record<string, unknown>)[key], seen);
   }
   return output;
 }
@@ -279,7 +307,7 @@ const SUMMARY_URL_PATTERN = /\b[a-z][a-z0-9+.-]*:\/\/\S+/gi;
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/g;
 
 /** 纯文本去 URL 并截断；null/undefined 视为空串。 */
-export function redactUrls(text, max = 200) {
+export function redactUrls(text: unknown, max = 200): string {
   return String(text ?? '')
     .replace(SUMMARY_URL_PATTERN, '[url]')
     .slice(0, max);
@@ -289,7 +317,10 @@ export function redactUrls(text, max = 200) {
  * 错误摘要：取 message（非 Error 取自身）→ 去 URL → 截断。
  * stripControl 时顺序为去 URL → 控制字符换空格 → trim → 截断（URL 的 \S+ 会吞掉控制字符，顺序不能换）。
  */
-export function errText(err, { max = 200, stripControl = false } = {}) {
+export function errText(
+  err: { message?: unknown } | null | undefined,
+  { max = 200, stripControl = false }: { max?: number; stripControl?: boolean } = {},
+): string {
   const text = String(err?.message ?? err);
   if (!stripControl) return redactUrls(text, max);
   return text
@@ -300,6 +331,7 @@ export function errText(err, { max = 200, stripControl = false } = {}) {
 }
 
 /** 模块 logger：未注入时新建默认 logger；module 始终以调用方源码给的 name 为准。 */
-export function moduleLogger(name, logger) {
-  return (logger ?? createLogger()).child({ module: name });
+export function moduleLogger(name: string, logger?: unknown): LoggerApi {
+  // 边界：注入 logger 以 unknown 进入；既有实现只要求 .child/.info 等最小接口。
+  return ((logger as LoggerApi | null | undefined) ?? createLogger()).child({ module: name });
 }
