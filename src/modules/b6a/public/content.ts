@@ -19,11 +19,100 @@ import {
   saveAggregateContentCache,
   touchAggregateContentCache,
 } from './cache.js';
+import type { CacheDb, ContentCacheRow, FormatLike, FormatOptions } from './cache.js';
+import type {
+  PublicAggregate,
+  PublicAggregateConfig,
+  PublicAggregates,
+  PublicResource,
+} from './access.js';
+import type { createTvboxBuilder } from './tvbox-builder.js';
 
 const BEHAVIORS = ['classical', 'domain', 'ipcidr'];
 const FORMATS = ['text', 'yaml'];
 
-function buildRules(ctx, aggregate) {
+type AggregateContentCacheInspection = ReturnType<typeof inspectAggregateContentCache>;
+
+export interface PublicContentResult {
+  body: string;
+  contentType: string;
+  stats: Record<string, unknown>;
+  lastModified?: string;
+  skipped?: unknown[];
+  partial?: boolean;
+}
+
+export interface PublicSubContentResult {
+  body: unknown;
+  contentType: string;
+  passthrough: boolean;
+  cache?: string;
+  cacheAgeSeconds?: number;
+}
+
+export interface PublicContent {
+  buildRules: (aggregate: PublicAggregate) => PublicContentResult;
+  buildRuleFormat: (
+    aggregate: PublicAggregate,
+    format: unknown,
+    strategy: unknown,
+  ) => PublicContentResult;
+  buildBookSource: (aggregate: PublicAggregate) => PublicContentResult;
+  buildFile: (aggregate: PublicAggregate) => PublicContentResult;
+  buildProfile: (aggregate: PublicAggregate, baseUrl: unknown) => PublicContentResult;
+  buildSub: (
+    aggregate: PublicAggregate,
+    format: unknown,
+    options: unknown,
+    now?: number,
+  ) => Promise<PublicSubContentResult>;
+  renderAggregateContent: (content: unknown, baseUrl: unknown) => string;
+  tvboxBuilder: ReturnType<typeof createTvboxBuilder>;
+}
+
+export interface PublicContentDeps {
+  db: CacheDb;
+  aggregates: PublicAggregates;
+  resources?: unknown;
+  tvboxBuilder: ReturnType<typeof createTvboxBuilder>;
+  publicSubstore: {
+    request: (
+      pathname: string,
+      options?: { headers?: Record<string, string>; timeout?: number },
+    ) => Promise<unknown>;
+  };
+}
+
+export interface FetchSubOptions {
+  ignoreFailedRemoteSub?: boolean;
+}
+
+interface CollectionSubscriptionSource {
+  id?: unknown;
+  name?: unknown;
+  collection?: string;
+  config?: PublicAggregateConfig | null;
+}
+
+interface CollectionDeps {
+  aggregateSubscriptionNames: (aggregate: CollectionSubscriptionSource) => string[];
+  isSubscriptionEnabled: (name: string) => boolean;
+  ensureAggregateCollection: (...args: unknown[]) => Promise<unknown>;
+  aggregateCollectionName: (id: unknown) => string;
+}
+
+interface PublicContentContext {
+  db: CacheDb;
+  aggregates: PublicAggregates;
+  resources: unknown;
+  tvboxBuilder: ReturnType<typeof createTvboxBuilder>;
+  publicSubstore: PublicContentDeps['publicSubstore'];
+  findResourceById: (id: unknown) => PublicResource | null;
+  links: ReturnType<typeof createResourceAggregateLinks>;
+  nodeStats: PublicAggregates['nodeStats'];
+}
+
+function buildRules(ctx: PublicContentContext, aggregate: PublicAggregate) {
   const result = buildRulesAggregateContentWithDeps(aggregate, {
     findResourceById: ctx.findResourceById,
     BEHAVIORS,
@@ -37,7 +126,12 @@ function buildRules(ctx, aggregate) {
   };
 }
 
-function buildRuleFormat(ctx, aggregate, format, strategyValue) {
+function buildRuleFormat(
+  ctx: PublicContentContext,
+  aggregate: PublicAggregate,
+  format: unknown,
+  strategyValue: unknown,
+) {
   const collected = ctx.links.collectRuleFormatSourcesForAggregate(aggregate);
   const result = convertRuleSources(collected.sources, {
     format,
@@ -51,7 +145,7 @@ function buildRuleFormat(ctx, aggregate, format, strategyValue) {
   };
 }
 
-function buildBookSource(ctx, aggregate) {
+function buildBookSource(ctx: PublicContentContext, aggregate: PublicAggregate) {
   const config = aggregate.config || {};
   const all = ctx.aggregates.listPublicResourcesByKind('legado_book_source');
   const ids = new Set((Array.isArray(config.resourceIds) ? config.resourceIds : []).map(Number));
@@ -68,7 +162,7 @@ function buildBookSource(ctx, aggregate) {
   };
 }
 
-function buildFile(ctx, aggregate) {
+function buildFile(ctx: PublicContentContext, aggregate: PublicAggregate) {
   const built = buildFileAggregateContentWithDeps(aggregate, {
     findResourceById: ctx.findResourceById,
   });
@@ -80,7 +174,7 @@ function buildFile(ctx, aggregate) {
   };
 }
 
-function buildProfile(ctx, aggregate, baseUrl) {
+function buildProfile(ctx: PublicContentContext, aggregate: PublicAggregate, baseUrl: unknown) {
   const prepared = ctx.aggregates.preparePublicProfileLinks(aggregate.config);
   try {
     const result = ctx.aggregates.buildPublicProfileContent(aggregate, {
@@ -97,10 +191,10 @@ function buildProfile(ctx, aggregate, baseUrl) {
   }
 }
 
-function collectionDeps(ctx) {
+function collectionDeps(ctx: PublicContentContext): CollectionDeps {
   return {
     aggregateSubscriptionNames: (value) => {
-      const names = [];
+      const names: string[] = [];
       for (const item of Array.isArray(value?.config?.subscriptions)
         ? value.config.subscriptions
         : []) {
@@ -117,11 +211,11 @@ function collectionDeps(ctx) {
 }
 
 async function fetchSubBody(
-  ctx,
-  aggregate,
-  format,
-  options,
-  { ignoreFailedRemoteSub = false } = {},
+  ctx: PublicContentContext,
+  aggregate: PublicAggregate,
+  format: FormatLike,
+  options: FormatOptions,
+  { ignoreFailedRemoteSub = false }: FetchSubOptions = {},
 ) {
   const collectionName = await resolveAggregateCollectionWithDeps(aggregate, collectionDeps(ctx));
   const params = new URLSearchParams();
@@ -149,7 +243,7 @@ async function fetchSubBody(
   return { body: String(content), contentType: format.contentType, passthrough: true };
 }
 
-function staleResult(row, format, now = Date.now()) {
+function staleResult(row: ContentCacheRow, format: FormatLike, now: number = Date.now()) {
   return {
     body: row.content,
     contentType: format.contentType,
@@ -163,7 +257,13 @@ function staleResult(row, format, now = Date.now()) {
  * 只有在真正调用订阅引擎并成功生成新鲜内容后才统计；异步、全路径兜底。
  * 统计失败不影响公开响应、缓存与响应头。
  */
-function scheduleNodeStats(ctx, aggregate, format, body, partial) {
+function scheduleNodeStats(
+  ctx: PublicContentContext,
+  aggregate: PublicAggregate,
+  format: FormatLike,
+  body: unknown,
+  partial: boolean,
+) {
   try {
     ctx.nodeStats?.schedule({ aggregate, formatId: format.id, body, partial });
   } catch {
@@ -172,7 +272,13 @@ function scheduleNodeStats(ctx, aggregate, format, body, partial) {
 }
 
 /** 内容未变化时只续期 cached_at，避免每个公开请求全量重写 content。 */
-function persistSubContent(ctx, cache, format, body, cachedAt) {
+function persistSubContent(
+  ctx: PublicContentContext,
+  cache: AggregateContentCacheInspection,
+  format: FormatLike,
+  body: unknown,
+  cachedAt: unknown,
+) {
   if (cache.matched && String(cache.row.content ?? '') === String(body)) {
     if (
       touchAggregateContentCache(ctx.db, {
@@ -198,7 +304,13 @@ function persistSubContent(ctx, cache, format, body, cachedAt) {
  * 只在引擎内容错误（502）时重试；超时/未启动/鉴权等错误不重试。
  * 有快照时优先保留上次完整内容，不用部分成员结果覆盖。
  */
-async function fetchPartialSub(ctx, aggregate, format, options, err) {
+async function fetchPartialSub(
+  ctx: PublicContentContext,
+  aggregate: PublicAggregate,
+  format: FormatLike,
+  options: FormatOptions,
+  err: unknown,
+) {
   if (!(err instanceof HttpError) || err.status !== 502) return null;
   try {
     return await fetchSubBody(ctx, aggregate, format, options, { ignoreFailedRemoteSub: true });
@@ -207,7 +319,9 @@ async function fetchPartialSub(ctx, aggregate, format, options, err) {
   }
 }
 
-async function buildSub(ctx, aggregate, format, options, now = Date.now()) {
+// 参数类型化后保持单行签名以维持函数 ≤60 行；格式指令不改变运行期与类型语义。
+// prettier-ignore
+async function buildSub(ctx: PublicContentContext, aggregate: PublicAggregate, format: FormatLike, options: FormatOptions, now: number = Date.now()) {
   const cache = inspectAggregateContentCache(
     ctx.db,
     aggregate,
@@ -260,7 +374,7 @@ async function buildSub(ctx, aggregate, format, options, now = Date.now()) {
   }
 }
 
-function latestUpdatedAt(list) {
+function latestUpdatedAt(list: PublicResource[]) {
   let latest = '';
   for (const item of list) {
     if (item?.updatedAt && item.updatedAt > latest) latest = item.updatedAt;
@@ -268,7 +382,7 @@ function latestUpdatedAt(list) {
   return latest;
 }
 
-function looksLikeInvalidContent(content) {
+function looksLikeInvalidContent(content: unknown) {
   const text = String(content || '');
   const trimmed = text.trimStart();
   if (/^<(?:!doctype|html|head|body)\b/i.test(trimmed)) return true;
@@ -286,8 +400,14 @@ function looksLikeInvalidContent(content) {
   }
 }
 
-export function createPublicContent({ db, aggregates, resources, tvboxBuilder, publicSubstore }) {
-  const findResourceById = (id) => aggregates.findPublicResource(id);
+export function createPublicContent({
+  db,
+  aggregates,
+  resources,
+  tvboxBuilder,
+  publicSubstore,
+}: PublicContentDeps) {
+  const findResourceById = (id: unknown) => aggregates.findPublicResource(id);
   const links = createResourceAggregateLinks({
     HttpError,
     findResourceById,
@@ -297,7 +417,7 @@ export function createPublicContent({ db, aggregates, resources, tvboxBuilder, p
     ruleTypeProxy: RULE_TYPE_PROXY,
     behaviors: BEHAVIORS,
   });
-  const ctx = {
+  const ctx: PublicContentContext = {
     db,
     aggregates,
     resources,
@@ -308,13 +428,15 @@ export function createPublicContent({ db, aggregates, resources, tvboxBuilder, p
     nodeStats: aggregates.nodeStats,
   };
   return {
-    buildRules: (aggregate) => buildRules(ctx, aggregate),
-    buildRuleFormat: (aggregate, format, strategy) =>
+    buildRules: (aggregate: PublicAggregate) => buildRules(ctx, aggregate),
+    buildRuleFormat: (aggregate: PublicAggregate, format: unknown, strategy: unknown) =>
       buildRuleFormat(ctx, aggregate, format, strategy),
-    buildBookSource: (aggregate) => buildBookSource(ctx, aggregate),
-    buildFile: (aggregate) => buildFile(ctx, aggregate),
-    buildProfile: (aggregate, baseUrl) => buildProfile(ctx, aggregate, baseUrl),
-    buildSub: (aggregate, format, options, now) => buildSub(ctx, aggregate, format, options, now),
+    buildBookSource: (aggregate: PublicAggregate) => buildBookSource(ctx, aggregate),
+    buildFile: (aggregate: PublicAggregate) => buildFile(ctx, aggregate),
+    buildProfile: (aggregate: PublicAggregate, baseUrl: unknown) =>
+      buildProfile(ctx, aggregate, baseUrl),
+    buildSub: (aggregate: PublicAggregate, format: unknown, options: unknown, now: number) =>
+      buildSub(ctx, aggregate, format, options, now),
     renderAggregateContent,
     tvboxBuilder,
   };

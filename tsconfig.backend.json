@@ -419,6 +419,13 @@
     "src/modules/b6a/resource-changed.ts",
     "src/modules/b6a/tasks-monitor.ts",
     "src/modules/b6a/tasks-support.ts",
-    "src/modules/b6a/tasks.ts"
+    "src/modules/b6a/tasks.ts",
+    "src/modules/b6a/public/access.ts",
+    "src/modules/b6a/public/cache.ts",
+    "src/modules/b6a/public/content.ts",
+    "src/modules/b6a/public/plugin.ts",
+    "src/modules/b6a/public/source.ts",
+    "src/modules/b6a/public/tvbox-builder.ts",
+    "src/modules/b6a/public/util.ts"
   ]
 }

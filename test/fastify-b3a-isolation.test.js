@@ -388,7 +388,7 @@ const B3A_SERVICE_FILES = [
   'src/modules/b5a/gateway/body.ts',
   'src/modules/b5a/ai-chat/service.ts',
   'src/modules/b5a/ai-chat/tool-data.ts',
-  // 批次 6d：b6a 顶层 15 个 .ts 必须仍被扫描（只增不减；public 7 个 .js 留 6e）。
+  // 批次 6e：b6a 递归 22 个 .ts 必须仍被扫描（只增不减；顶层 15 + public 7）。
   'src/modules/b6a/access-log.ts',
   'src/modules/b6a/cert-notices.ts',
   'src/modules/b6a/expiry-notices.ts',
@@ -404,6 +404,13 @@ const B3A_SERVICE_FILES = [
   'src/modules/b6a/tasks-monitor.ts',
   'src/modules/b6a/tasks-support.ts',
   'src/modules/b6a/tasks.ts',
+  'src/modules/b6a/public/access.ts',
+  'src/modules/b6a/public/cache.ts',
+  'src/modules/b6a/public/content.ts',
+  'src/modules/b6a/public/plugin.ts',
+  'src/modules/b6a/public/source.ts',
+  'src/modules/b6a/public/tvbox-builder.ts',
+  'src/modules/b6a/public/util.ts',
   // 批次 6c：b5b/mcp 递归 47 个 .ts 必须仍被扫描（只增不减；b5b 收口）。
   'src/modules/b5b/mcp/admin-service.ts',
   'src/modules/b5b/mcp/aggregation-service.ts',

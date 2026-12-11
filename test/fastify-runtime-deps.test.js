@@ -184,7 +184,7 @@ test('src/shared/ai 顶层 6 个 .ts 在运行时扫描集合，且只允许相�
   }
 });
 
-// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d：modules 迁移目录与总数（332）。
+// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e：modules 迁移目录与总数（339）。
 const MIGRATED_MODULE_DIRS = Object.freeze([
   ['auth', 10],
   ['settings', 9],
@@ -197,7 +197,7 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['b3c', 51],
   ['b5a', 10],
   ['b5b', 47],
-  ['b6a', 15],
+  ['b6a', 22],
 ]);
 
 function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile) {
@@ -252,7 +252,7 @@ function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFil
   return scanned;
 }
 
-test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b/mcp 递归 47 + b6a 顶层 15 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c）', () => {
+test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b/mcp 递归 47 + b6a 递归 22 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e）', () => {
   const runtime = new Set(
     listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
   );
@@ -306,9 +306,11 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     ['src/modules/b5b/mcp/upstream/index.ts', ['node:child_process']],
     ['src/modules/b5b/mcp/upstream/session-stdio.ts', ['node:fs', 'node:path']],
     ['src/modules/b6a/lifecycle.ts', ['node:fs']],
+    ['src/modules/b6a/public/util.ts', ['node:crypto']],
+    ['src/modules/b6a/public/plugin.ts', ['node:crypto', '@fastify/cors', '@fastify/etag']],
   ]);
   const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
-  assert.equal(scanned.length, 332, '批次 4a-6d 的 332 个 modules .ts 必须全部纳入运行时依赖扫描');
+  assert.equal(scanned.length, 339, '批次 4a-6e 的 339 个 modules .ts 必须全部纳入运行时依赖扫描');
 });
 
 test('白名单 helper 反例：第三个运行时依赖必须失败', () => {

@@ -156,7 +156,7 @@ test('扫描集合覆盖 src/shared 顶层 25 + protocol 18 + holidays 4 + prici
 });
 
 function assertModules4aScanned(scanned) {
-  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d：332 个 modules .ts 必须全部进入出站扫描集合（仅统一出站，不裸 fetch）。
+  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e：339 个 modules .ts 必须全部进入出站扫描集合（仅统一出站，不裸 fetch）。
   for (const [dir, expected] of [
     ['auth', 10],
     ['settings', 9],
@@ -169,7 +169,7 @@ function assertModules4aScanned(scanned) {
     ['b3c', 51],
     ['b5a', 10],
     ['b5b/mcp', 47],
-    ['b6a', 15],
+    ['b6a', 22],
   ]) {
     const moduleTs = listFiles(path.join(ROOT, 'src/modules', dir))
       .filter((file) => file.endsWith('.ts') && !path.basename(file).startsWith('__probe'))

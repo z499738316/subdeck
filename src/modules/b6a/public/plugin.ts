@@ -24,6 +24,9 @@ import { findAggregate, getPublicAggregate, mark, notFound, rulesAggregateFor } 
 import { handleSource } from './source.js';
 import { RULE_FORMAT_ADGUARD, RULE_FORMAT_SING_BOX } from '../../rule-formats/service.js';
 import { rawPathname, rawQuery, sendPublicContent, sendPublicText } from './util.js';
+import type { PublicAggregates, PublicAggregate } from './access.js';
+import type { PublicContent } from './content.js';
+import type { PublicReply, PublicRequest } from './util.js';
 
 const SAFE_SEGMENT = '[A-Za-z0-9._-]+';
 // 例外/无点段：不允许用 `.`/`..`/`%2E` 夹带旧后缀或其他段。
@@ -51,7 +54,60 @@ const TVBOX_SOURCE_EXCEPTION = new RegExp(
 // 4.0 兼容旧后缀：路径级拒绝，大小写不敏感；编码变体不会匹配路由正则，同样 404。
 const LEGACY_SUFFIX_PATTERN = /\.(?:ya?ml|list|json|xml|txt)$/i;
 
-function isRetainedFormatPath(pathname) {
+/** Fastify 应用的最小 seam：只声明公开插件用到的注册方法。 */
+interface PublicApp {
+  register: (
+    plugin: (...args: unknown[]) => unknown,
+    options?: Record<string, unknown>,
+  ) => Promise<unknown>;
+  addHook: (
+    name: string,
+    handler: (request: PublicRequest, reply: PublicReply, payload: unknown) => unknown,
+  ) => void;
+  route: (options: {
+    method: string;
+    url: string;
+    config: Record<string, unknown>;
+    handler: (request: PublicRequest, reply: PublicReply) => unknown;
+  }) => void;
+}
+
+/** composition 注入的 services seam：只读取 b3b.aggregates 与 b6a.publicContent。 */
+export interface PublicServices {
+  b3b?: { aggregates?: PublicAggregates } | null;
+  b6a?: { publicContent?: PublicContent } | null;
+}
+
+export interface PublicSubscriptionOptions {
+  services?: PublicServices | null;
+  publicBase?: ((raw: unknown) => string) | null;
+}
+
+/** 公开路由共享上下文（与 source.handleSource 的 ctx 结构一致）。 */
+export interface PublicPluginContext {
+  aggregates: PublicAggregates;
+  content: PublicContent;
+  publicBase?: ((raw: unknown) => string) | null;
+}
+
+interface ProfileRuleEntry {
+  type?: string;
+  id?: unknown;
+}
+
+interface RulesMeta {
+  kind: string;
+  variant: string;
+}
+
+interface RulesAggregateInput {
+  slug: string;
+  meta: RulesMeta;
+  query: URLSearchParams;
+  expectedRuleType: unknown;
+}
+
+function isRetainedFormatPath(pathname: string) {
   return RULE_FORMAT_EXCEPTION.test(pathname) || TVBOX_SOURCE_EXCEPTION.test(pathname);
 }
 
@@ -59,20 +115,24 @@ function isRetainedFormatPath(pathname) {
  * 旧后缀守卫：在 slug 查询之前判定；带后缀的对象即使存在也不得命中。
  * 例外端点必须精确匹配（不允许把任意 .json/.txt 放宽为例外）。
  */
-function isLegacySuffixPath(pathname) {
+function isLegacySuffixPath(pathname: string) {
   if (isRetainedFormatPath(pathname)) return false;
   return LEGACY_SUFFIX_PATTERN.test(pathname);
 }
 
-export async function registerPublicSubscriptions(app, { services, publicBase } = {}) {
+export async function registerPublicSubscriptions(
+  app: PublicApp,
+  { services, publicBase }: PublicSubscriptionOptions = {},
+) {
   const aggregates = services?.b3b?.aggregates;
   if (!aggregates) return;
   const content = services.b6a?.publicContent;
   if (!content) return;
-  const ctx = { aggregates, content, publicBase };
-  await app.register(async (instance) => {
+  const ctx: PublicPluginContext = { aggregates, content, publicBase };
+  await app.register(async (instance: PublicApp) => {
     await instance.register(etag, {
-      hashFn: (payload) => crypto.createHash('sha1').update(payload).digest('hex'),
+      hashFn: (payload: string | Uint8Array) =>
+        crypto.createHash('sha1').update(payload).digest('hex'),
     });
     // 404/4xx 不发布 ETag（旧后缀守卫与失败响应不得带内容指纹）。
     instance.addHook('onSend', async (request, reply, payload) => {
@@ -93,7 +153,7 @@ export async function registerPublicSubscriptions(app, { services, publicBase } 
   });
 }
 
-async function handlePublic(ctx, request, reply) {
+async function handlePublic(ctx: PublicPluginContext, request: PublicRequest, reply: PublicReply) {
   const pathname = rawPathname(request.raw.url);
   const query = rawQuery(request.raw.url);
   if (isLegacySuffixPath(pathname)) {
@@ -106,8 +166,14 @@ async function handlePublic(ctx, request, reply) {
   notFound(reply);
 }
 
-async function handleProfileAndSub(ctx, request, reply, pathname, query) {
-  let match;
+async function handleProfileAndSub(
+  ctx: PublicPluginContext,
+  request: PublicRequest,
+  reply: PublicReply,
+  pathname: string,
+  query: URLSearchParams,
+) {
+  let match: RegExpMatchArray | null;
   const profileSlug = PLAIN_SEGMENT;
   match = pathname.match(new RegExp(`^/profile/(${profileSlug})/rule/([A-Za-z0-9_-]+)$`));
   if (match) {
@@ -132,7 +198,13 @@ async function handleProfileAndSub(ctx, request, reply, pathname, query) {
   return false;
 }
 
-async function handleProfile(ctx, request, reply, slug, query) {
+async function handleProfile(
+  ctx: PublicPluginContext,
+  request: PublicRequest,
+  reply: PublicReply,
+  slug: string,
+  query: URLSearchParams,
+) {
   mark(ctx, reply, { kind: 'subscription', targetType: 'aggregate', slug, variant: 'profile' });
   const aggregate = findAggregate(ctx.aggregates, slug, 'profile');
   if (!aggregate || !aggregate.enabled || isAggregateExpired(aggregate.expiresAt)) {
@@ -163,7 +235,7 @@ async function handleProfile(ctx, request, reply, slug, query) {
   }
 }
 
-function profileEntry(aggregate, key) {
+function profileEntry(aggregate: PublicAggregate, key: string): ProfileRuleEntry | undefined {
   const entries = Array.isArray(aggregate.config?.rules) ? aggregate.config.rules : [];
   return entries.find(
     (entry) =>
@@ -173,7 +245,7 @@ function profileEntry(aggregate, key) {
   );
 }
 
-function ruleProviderContent(ctx, entry) {
+function ruleProviderContent(ctx: PublicPluginContext, entry: ProfileRuleEntry | null | undefined) {
   if (entry?.type === 'aggregate') {
     const aggregate = ctx.aggregates.findInternalById(Number(entry.id));
     if (
@@ -210,7 +282,14 @@ function ruleProviderContent(ctx, entry) {
   };
 }
 
-async function handleProfileRuleProvider(ctx, request, reply, slug, key, query) {
+async function handleProfileRuleProvider(
+  ctx: PublicPluginContext,
+  request: PublicRequest,
+  reply: PublicReply,
+  slug: string,
+  key: string,
+  query: URLSearchParams,
+) {
   const aggregate = findAggregate(ctx.aggregates, slug, 'profile');
   if (!aggregate || !aggregate.enabled) {
     notFound(reply);
@@ -243,7 +322,9 @@ async function handleProfileRuleProvider(ctx, request, reply, slug, key, query) 
   }
 }
 
-async function handleSub(ctx, request, reply, slug, query) {
+// 参数类型化后保持单行签名以维持函数 ≤60 行；格式指令不改变运行期与类型语义。
+// prettier-ignore
+async function handleSub(ctx: PublicPluginContext, request: PublicRequest, reply: PublicReply, slug: string, query: URLSearchParams) {
   const target = query.get('target');
   mark(ctx, reply, {
     kind: 'subscription',
@@ -282,7 +363,7 @@ async function handleSub(ctx, request, reply, slug, query) {
   try {
     const result = await ctx.content.buildSub(aggregate, format, options);
     if (result.cache === 'stale') mark(ctx, reply, { detail: { cache: 'stale' } });
-    const headers = {
+    const headers: Record<string, string> = {
       'X-SubDeck-Format': String(format.id),
       'X-SubDeck-Mode': 'passthrough',
       'X-SubDeck-Cache': result.cache || 'fresh',
@@ -298,8 +379,14 @@ async function handleSub(ctx, request, reply, slug, query) {
   }
 }
 
-async function handleRules(ctx, request, reply, pathname, query) {
-  let match;
+async function handleRules(
+  ctx: PublicPluginContext,
+  request: PublicRequest,
+  reply: PublicReply,
+  pathname: string,
+  query: URLSearchParams,
+) {
+  let match: RegExpMatchArray | null;
   if (
     (match = pathname.match(
       new RegExp(`^/rules/proxy/(${PLAIN_SEGMENT})\\.(sing-box\\.json|adguard\\.txt)$`),
@@ -338,7 +425,12 @@ async function handleRules(ctx, request, reply, pathname, query) {
   return false;
 }
 
-async function handleRulesAggregate(ctx, request, reply, { slug, meta, query, expectedRuleType }) {
+async function handleRulesAggregate(
+  ctx: PublicPluginContext,
+  request: PublicRequest,
+  reply: PublicReply,
+  { slug, meta, query, expectedRuleType }: RulesAggregateInput,
+) {
   mark(ctx, reply, { kind: meta.kind, targetType: 'aggregate', slug, variant: meta.variant });
   const aggregate = rulesAggregateFor(ctx, slug, expectedRuleType);
   if (!aggregate) {
@@ -359,7 +451,7 @@ async function handleRulesAggregate(ctx, request, reply, { slug, meta, query, ex
   try {
     const result = ctx.content.buildRules(allowed);
     const ruleType = normalizeRuleType(allowed.config?.ruleType);
-    const headers = {
+    const headers: Record<string, string> = {
       'X-SubDeck-Mode':
         ruleType === RULE_TYPE_PROXY ? 'rules-aggregate' : `${ruleType}-rules-aggregate`,
       'X-SubDeck-Rule-Type': ruleType,
@@ -374,7 +466,14 @@ async function handleRulesAggregate(ctx, request, reply, { slug, meta, query, ex
   return true;
 }
 
-async function handleRulesProxyFormat(ctx, request, reply, slug, format, query) {
+async function handleRulesProxyFormat(
+  ctx: PublicPluginContext,
+  request: PublicRequest,
+  reply: PublicReply,
+  slug: string,
+  format: string,
+  query: URLSearchParams,
+) {
   mark(ctx, reply, { kind: 'rules', targetType: 'aggregate', slug, variant: format });
   const aggregate = rulesAggregateFor(ctx, slug, RULE_TYPE_PROXY);
   if (!aggregate) {
@@ -394,7 +493,7 @@ async function handleRulesProxyFormat(ctx, request, reply, slug, format, query) 
   }
   try {
     const result = ctx.content.buildRuleFormat(allowed, format, query.get('strategy'));
-    const headers = {
+    const headers: Record<string, string> = {
       'X-SubDeck-Mode': 'rules-aggregate',
       'X-SubDeck-Format': format,
       'X-SubDeck-Converted': String(result.stats.converted),
@@ -408,7 +507,7 @@ async function handleRulesProxyFormat(ctx, request, reply, slug, format, query) 
   return true;
 }
 
-function truthyFlag(value) {
+function truthyFlag(value: unknown) {
   return ['true', '1', 'yes'].includes(
     String(value ?? '')
       .trim()

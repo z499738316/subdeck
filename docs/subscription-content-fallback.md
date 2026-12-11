@@ -8,7 +8,7 @@ supersedes: []
 
 # 代理订阅内容快照兜底（Subscription Content Snapshot）
 
-> 状态：current，2.7.0 起实现；4.0.3 起增加无快照时的容错重试。签名、回退边界、冷却、响应头、管理端与迁移以本文为准；实现入口 `src/modules/b6a/public/cache.js`（快照读写直接走 3.0 连接）、`src/modules/b6a/public/content.js`（生成与回退）与 `src/modules/b3b/aggregates/repository-data.ts` 的查询/清理 SQL。
+> 状态：current，2.7.0 起实现；4.0.3 起增加无快照时的容错重试。签名、回退边界、冷却、响应头、管理端与迁移以本文为准；实现入口 `src/modules/b6a/public/cache.ts`（快照读写直接走 3.0 连接）、`src/modules/b6a/public/content.ts`（生成与回退）与 `src/modules/b3b/aggregates/repository-data.ts` 的查询/清理 SQL。
 
 ## 背景
 

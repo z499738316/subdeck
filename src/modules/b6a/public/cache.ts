@@ -4,6 +4,7 @@
  * 只使用公开所需字段，不读旧 db/旧 crypto。
  */
 import { sha1 } from './util.js';
+import type { PublicAggregate, PublicAggregateConfig } from './access.js';
 
 export const SUBSCRIPTION_CONTENT_CACHE_GENERATOR = 'subscription-content-v1';
 export const SUBSCRIPTION_CONTENT_CACHE_COOLDOWN_MS = 300 * 1000;
@@ -11,9 +12,71 @@ export const SUBSCRIPTION_CONTENT_CACHE_COOLDOWN_MS = 300 * 1000;
 export const SUBSCRIPTION_CONTENT_FRESH_MS = 30 * 1000;
 const ERROR_MAX = 1000;
 
-function enabledMembers(config, isSubscriptionEnabled) {
+/** `subscription_content_cache` 行形状：字段宽松，读取处仍走既有守卫。 */
+export interface ContentCacheRow {
+  signature?: unknown;
+  content?: string;
+  cached_at?: string;
+  last_failed_at?: string | null;
+  last_error?: string | null;
+}
+
+interface CacheStatement {
+  get(...args: unknown[]): ContentCacheRow | undefined;
+  run(...args: unknown[]): { changes?: unknown };
+}
+
+export interface CacheDb {
+  prepare(sql: string): CacheStatement;
+}
+
+export interface FormatLike {
+  id?: unknown;
+  target?: unknown;
+  label?: string;
+  contentType?: string;
+}
+
+export interface FormatOptions {
+  includeUnsupportedProxy?: unknown;
+  prettyYaml?: unknown;
+  noFlow?: unknown;
+}
+
+export interface CacheSaveInput {
+  aggregateId: unknown;
+  formatId: unknown;
+  signature: unknown;
+  content: unknown;
+  cachedAt: unknown;
+}
+
+export interface CacheTouchInput {
+  aggregateId: unknown;
+  formatId: unknown;
+  cachedAt: unknown;
+}
+
+export interface CacheFailureInput {
+  aggregateId: unknown;
+  formatId: unknown;
+  signature: unknown;
+  failedAt: unknown;
+  error: ErrorLike | null | undefined;
+}
+
+/** 错误对象只读取 status；message 不入摘要、不入日志。 */
+export interface ErrorLike {
+  status?: unknown;
+  message?: unknown;
+}
+
+function enabledMembers(
+  config: PublicAggregateConfig | null | undefined,
+  isSubscriptionEnabled: (name: string) => boolean,
+) {
   const raw = Array.isArray(config?.subscriptions) ? config.subscriptions : [];
-  const names = [];
+  const names: string[] = [];
   for (const item of raw) {
     const name = String(item && typeof item === 'object' ? item.name : (item ?? '')).trim();
     if (name && !names.includes(name)) names.push(name);
@@ -21,9 +84,9 @@ function enabledMembers(config, isSubscriptionEnabled) {
   return names.filter((name) => isSubscriptionEnabled(name));
 }
 
-export function allMemberNames(config) {
+export function allMemberNames(config: PublicAggregateConfig | null | undefined) {
   const raw = Array.isArray(config?.subscriptions) ? config.subscriptions : [];
-  const names = [];
+  const names: string[] = [];
   for (const item of raw) {
     const name = String(item && typeof item === 'object' ? item.name : (item ?? '')).trim();
     if (name && !names.includes(name)) names.push(name);
@@ -31,7 +94,10 @@ export function allMemberNames(config) {
   return names;
 }
 
-export function aggregateContentMembership(aggregate, isSubscriptionEnabled) {
+export function aggregateContentMembership(
+  aggregate: PublicAggregate,
+  isSubscriptionEnabled: (name: string) => boolean,
+) {
   const all = allMemberNames(aggregate.config);
   const enabled = enabledMembers(aggregate.config, isSubscriptionEnabled);
   return {
@@ -42,7 +108,12 @@ export function aggregateContentMembership(aggregate, isSubscriptionEnabled) {
   };
 }
 
-function contentCacheSignature(aggregate, format, options, members) {
+function contentCacheSignature(
+  aggregate: PublicAggregate | null | undefined,
+  format: FormatLike | null | undefined,
+  options: FormatOptions | null | undefined,
+  members: string[],
+) {
   return sha1(
     JSON.stringify({
       generator: SUBSCRIPTION_CONTENT_CACHE_GENERATOR,
@@ -64,21 +135,21 @@ function contentCacheSignature(aggregate, format, options, members) {
   );
 }
 
-function isCooldownActive(lastFailedAt, now) {
+function isCooldownActive(lastFailedAt: unknown, now: unknown) {
   const failed = Date.parse(String(lastFailedAt || ''));
   if (!Number.isFinite(failed)) return false;
   const elapsed = Number(now) - failed;
   return elapsed >= 0 && elapsed < SUBSCRIPTION_CONTENT_CACHE_COOLDOWN_MS;
 }
 
-function isFresh(cachedAt, now) {
+function isFresh(cachedAt: unknown, now: unknown) {
   const cached = Date.parse(String(cachedAt || ''));
   if (!Number.isFinite(cached)) return false;
   const elapsed = Number(now) - cached;
   return elapsed >= 0 && elapsed < SUBSCRIPTION_CONTENT_FRESH_MS;
 }
 
-function readRow(db, aggregateId, formatId) {
+function readRow(db: CacheDb, aggregateId: unknown, formatId: unknown): ContentCacheRow | null {
   try {
     return (
       db
@@ -93,12 +164,12 @@ function readRow(db, aggregateId, formatId) {
 }
 
 export function inspectAggregateContentCache(
-  db,
-  aggregate,
-  format,
-  options,
-  isSubscriptionEnabled,
-  now = Date.now(),
+  db: CacheDb,
+  aggregate: PublicAggregate,
+  format: FormatLike | null | undefined,
+  options: FormatOptions | null | undefined,
+  isSubscriptionEnabled: (name: string) => boolean,
+  now: number = Date.now(),
 ) {
   const membership = aggregateContentMembership(aggregate, isSubscriptionEnabled);
   const signature = contentCacheSignature(aggregate, format, options, membership.enabled);
@@ -116,8 +187,8 @@ export function inspectAggregateContentCache(
 }
 
 export function saveAggregateContentCache(
-  db,
-  { aggregateId, formatId, signature, content, cachedAt },
+  db: CacheDb,
+  { aggregateId, formatId, signature, content, cachedAt }: CacheSaveInput,
 ) {
   try {
     db.prepare(
@@ -141,7 +212,10 @@ export function saveAggregateContentCache(
  * 内容未变化时只续期 cached_at，避免每个公开请求全量重写 content。
  * 返回 false 让调用方回退到全量保存（例如行已被并发删除）。
  */
-export function touchAggregateContentCache(db, { aggregateId, formatId, cachedAt }) {
+export function touchAggregateContentCache(
+  db: CacheDb,
+  { aggregateId, formatId, cachedAt }: CacheTouchInput,
+) {
   try {
     const info = db
       .prepare(
@@ -155,7 +229,7 @@ export function touchAggregateContentCache(db, { aggregateId, formatId, cachedAt
   }
 }
 
-export function aggregateContentErrorSummary(err) {
+export function aggregateContentErrorSummary(err: ErrorLike | null | undefined) {
   const status = Number(err?.status) || 0;
   let summary = '内容生成失败';
   if (status === 504) summary = '订阅引擎请求超时';
@@ -168,8 +242,8 @@ export function aggregateContentErrorSummary(err) {
 }
 
 export function markAggregateContentCacheFailure(
-  db,
-  { aggregateId, formatId, signature, failedAt, error },
+  db: CacheDb,
+  { aggregateId, formatId, signature, failedAt, error }: CacheFailureInput,
 ) {
   const summary = aggregateContentErrorSummary(error);
   try {

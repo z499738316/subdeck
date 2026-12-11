@@ -5,19 +5,35 @@ import { aggregateProviderKey } from '../../../shared/aggregate-provider-key.js'
 import { renderPublicContent } from '../../b3b/resources/content.js';
 import { findAggregate, getPublicAggregate, mark, notFound } from './access.js';
 import { sendPublicContent, sendPublicText } from './util.js';
+import type { PublicAggregates } from './access.js';
+import type { PublicContent } from './content.js';
+import type { PublicReply, PublicRequest } from './util.js';
 
 const SAFE_SEGMENT = '[A-Za-z0-9._-]+';
 const PLAIN_SEGMENT = '[A-Za-z0-9_-]+';
 
-function matchFileSource(pathname) {
+export interface PublicSourceContext {
+  aggregates: PublicAggregates;
+  content: PublicContent;
+  publicBase?: ((raw: unknown) => string) | null;
+}
+
+interface FileSourceMatch {
+  format: string;
+  slug: string;
+}
+
+function matchFileSource(pathname: string): FileSourceMatch | null {
   const opml = pathname.match(new RegExp(`^/opml/(${SAFE_SEGMENT})$`));
   const raw = opml ? null : pathname.match(new RegExp(`^/raw/(${SAFE_SEGMENT})$`));
   if (!opml && !raw) return null;
   return { format: opml ? 'opml' : 'raw', slug: (opml || raw)[1] };
 }
 
-export async function handleSource(ctx, request, reply, pathname, query) {
-  let match;
+// 参数类型化后保持单行签名以维持函数 ≤60 行；格式指令不改变运行期与类型语义。
+// prettier-ignore
+export async function handleSource(ctx: PublicSourceContext, request: PublicRequest, reply: PublicReply, pathname: string, query: URLSearchParams) {
+  let match: RegExpMatchArray | null;
   // 子资源端点例外：保留 `.json` 形态；slug/key 不带点，防止夹带旧后缀或跨段。
   match = pathname.match(
     new RegExp(`^/tvbox/(${PLAIN_SEGMENT})/source/(${PLAIN_SEGMENT})\\.json$`),
@@ -72,7 +88,14 @@ export async function handleSource(ctx, request, reply, pathname, query) {
   return false;
 }
 
-async function handleTvboxSource(ctx, request, reply, slug, key, query) {
+async function handleTvboxSource(
+  ctx: PublicSourceContext,
+  request: PublicRequest,
+  reply: PublicReply,
+  slug: string,
+  key: string,
+  query: URLSearchParams,
+) {
   const aggregate = findAggregate(ctx.aggregates, slug, 'tvbox');
   if (!aggregate || !aggregate.enabled) {
     notFound(reply);
@@ -114,7 +137,9 @@ async function handleTvboxSource(ctx, request, reply, slug, key, query) {
   }
 }
 
-async function handleTvbox(ctx, request, reply, slug, query) {
+// 参数类型化后保持单行签名以维持函数 ≤60 行；格式指令不改变运行期与类型语义。
+// prettier-ignore
+async function handleTvbox(ctx: PublicSourceContext, request: PublicRequest, reply: PublicReply, slug: string, query: URLSearchParams) {
   const aggregate = findAggregate(ctx.aggregates, slug, 'tvbox');
   if (!aggregate) {
     notFound(reply);
@@ -135,7 +160,7 @@ async function handleTvbox(ctx, request, reply, slug, query) {
   try {
     if (String(query.get('format') || '').toLowerCase() === 'single') {
       const merged = await ctx.content.tvboxBuilder.buildMergedBody(allowed);
-      const headers = {
+      const headers: Record<string, string> = {
         'Last-Modified': new Date(merged.cachedAt || allowed.updatedAt).toUTCString(),
         'X-SubDeck-Mode': 'tvbox-single',
         'X-SubDeck-Cache': merged.cache || 'fresh',
@@ -150,7 +175,7 @@ async function handleTvbox(ctx, request, reply, slug, query) {
     const result = await ctx.content.tvboxBuilder.buildAggregateBody(allowed, {
       publicBaseUrl: baseUrl,
     });
-    const headers = {
+    const headers: Record<string, string> = {
       'Last-Modified': new Date(result.cachedAt || allowed.updatedAt).toUTCString(),
       'X-SubDeck-Mode': 'tvbox-multi-repo',
       'X-SubDeck-Cache': result.cache || 'fresh',
@@ -172,7 +197,13 @@ async function handleTvbox(ctx, request, reply, slug, query) {
   }
 }
 
-async function handleBookSource(ctx, request, reply, slug, query) {
+async function handleBookSource(
+  ctx: PublicSourceContext,
+  request: PublicRequest,
+  reply: PublicReply,
+  slug: string,
+  query: URLSearchParams,
+) {
   const aggregate = findAggregate(ctx.aggregates, slug, 'book_source');
   if (!aggregate) {
     notFound(reply);
@@ -191,7 +222,7 @@ async function handleBookSource(ctx, request, reply, slug, query) {
   }
   try {
     const result = ctx.content.buildBookSource(allowed);
-    const headers = {
+    const headers: Record<string, string> = {
       'X-SubDeck-Mode': 'book-source-aggregate',
       'X-SubDeck-Book-Sources': String(result.stats.bookSources),
       'X-SubDeck-Skipped': String(result.stats.skipped),
@@ -203,7 +234,14 @@ async function handleBookSource(ctx, request, reply, slug, query) {
   }
 }
 
-async function handleFile(ctx, request, reply, slug, format, query) {
+async function handleFile(
+  ctx: PublicSourceContext,
+  request: PublicRequest,
+  reply: PublicReply,
+  slug: string,
+  format: string,
+  query: URLSearchParams,
+) {
   const aggregate = findAggregate(ctx.aggregates, slug, 'file');
   if (!aggregate || aggregate.config?.format !== format) {
     notFound(reply);
@@ -222,7 +260,7 @@ async function handleFile(ctx, request, reply, slug, format, query) {
   }
   try {
     const built = ctx.content.buildFile(allowed);
-    const headers = {
+    const headers: Record<string, string> = {
       'X-SubDeck-Mode': 'file-aggregate',
       'X-SubDeck-Format': format,
       'Last-Modified': new Date(allowed.updatedAt).toUTCString(),

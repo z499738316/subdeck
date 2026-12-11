@@ -549,7 +549,7 @@ const MIGRATED_B5B_JS = [
   'src/modules/b5b/mcp/upstream/upstream-http.js',
 ];
 
-// 批次 6d：b6a 顶层 15 个旧 .js 路径必须全部消失（同路径 .ts）；public 7 个 .js 留 6e。
+// 批次 6d/6e：b6a 顶层 15 + public 7 个旧 .js 路径必须全部消失（同路径 .ts）。
 const MIGRATED_B6A_JS = [
   'src/modules/b6a/access-log.js',
   'src/modules/b6a/cert-notices.js',
@@ -566,10 +566,18 @@ const MIGRATED_B6A_JS = [
   'src/modules/b6a/tasks-monitor.js',
   'src/modules/b6a/tasks-support.js',
   'src/modules/b6a/tasks.js',
+  // 批次 6e：b6a/public 7 个旧 .js 路径（b6a 递归 22/22 收口）。
+  'src/modules/b6a/public/access.js',
+  'src/modules/b6a/public/cache.js',
+  'src/modules/b6a/public/content.js',
+  'src/modules/b6a/public/plugin.js',
+  'src/modules/b6a/public/source.js',
+  'src/modules/b6a/public/tvbox-builder.js',
+  'src/modules/b6a/public/util.js',
 ];
 
-// 批次 6d：b6a 顶层 15/15 .ts、0 .js；public 7 个 .js / 0 .ts 合法保留（批次 6e）；
-// 不得用递归「目录 0 .js」断言 b6a（会把 public 的 7 个 .js 误判为回流）。
+// 批次 6e：b6a 顶层 15/15 + public 7/7，递归 22/22 .ts、0 .js（b6a 收口）。
+// 分项（顶层/public）与递归分别断言，不得用单一递归计数掩盖某一侧漏检。
 function assertB6aMigratedDirs() {
   const dir = path.join(root, 'src/modules/b6a');
   const entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -580,26 +588,25 @@ function assertB6aMigratedDirs() {
   assert.deepEqual(topJs, [], 'b6a 顶层不得残留 .js（无兼容文件/双轨）');
   assert.equal(topTs, 15, 'b6a 顶层必须恰为 15 个 .ts（批次 6d 收口）');
   const publicEntries = fs.readdirSync(path.join(dir, 'public'), { withFileTypes: true });
-  assert.equal(
-    publicEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.js')).length,
-    7,
-    'b6a/public 必须仍有 7 个 .js（批次 6e 迁移）',
-  );
+  const publicJs = publicEntries
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
+    .map((entry) => entry.name);
+  assert.deepEqual(publicJs, [], 'b6a/public 不得残留 .js（批次 6e 后全 .ts）');
   assert.equal(
     publicEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length,
-    0,
-    'b6a/public 不得出现 .ts（批次 6e 前保持 .js）',
+    7,
+    'b6a/public 必须恰为 7 个 .ts（批次 6e 收口）',
   );
   const recursive = fs.readdirSync(dir, { recursive: true });
   assert.equal(
     recursive.filter((entry) => String(entry).endsWith('.js')).length,
-    7,
-    'b6a 递归 .js 必须恰为 public 的 7 个（顶层 0）',
+    0,
+    'b6a 递归不得残留 .js（批次 6e 后 22/22 全 .ts）',
   );
   assert.equal(
     recursive.filter((entry) => String(entry).endsWith('.ts')).length,
-    15,
-    'b6a 递归 .ts 必须恰为顶层 15 个（public 仍未迁移）',
+    22,
+    'b6a 递归 .ts 必须恰为 22 个（顶层 15 + public 7）',
   );
 }
 
@@ -812,7 +819,7 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
   assertModuleSubdirTsOnly('src/modules/b5a', 10);
   // 批次 6c：b5b/mcp 递归 47/47 .ts、0 .js；gateway 13/0、upstream 11/0。
   assertB5bMcpMigratedDirs();
-  // 批次 6d：b6a 顶层 15/15 .ts、0 .js；public 7 个 .js 合法保留（不用递归 0 .js）。
+  // 批次 6e：b6a 顶层 15/15 + public 7/7，递归 22/22 .ts、0 .js（b6a 收口）。
   assertB6aMigratedDirs();
   assertMigratedJsPathsAbsent();
 });

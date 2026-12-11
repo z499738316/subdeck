@@ -11,20 +11,112 @@ import {
   parseTvboxSpecContent,
 } from '../../tvbox/core/index.js';
 import { sha1 } from './util.js';
+import type { PublicResource } from './access.js';
 
 const TVBOX_INDEX_GENERATOR = 'tvbox-index-v2';
-const memory = new Map();
-const inflight = new Map();
-const mergedMemory = new Map();
-const mergedInflight = new Map();
 
-export function parseAggregateSpec(aggregate) {
+export interface TvboxAggregateLike {
+  id?: number;
+  slug?: string;
+  accessToken?: string | null;
+  accessKeyId?: number;
+  revision?: number;
+  updatedAt?: string;
+  config?: unknown;
+}
+
+export interface TvboxSpecValue {
+  [key: string]: unknown;
+  options?: { cacheTtl?: number } | null;
+  customResourceIds?: unknown[];
+}
+
+export interface ParsedTvboxSpec {
+  errors: unknown[];
+  warnings: unknown[];
+  value: TvboxSpecValue;
+}
+
+export interface ContentTvboxRow {
+  content?: string;
+  cached_at?: string;
+  signature?: unknown;
+  last_error?: string | null;
+  revision?: unknown;
+}
+
+interface TvboxStatement {
+  get(...args: unknown[]): ContentTvboxRow | undefined;
+  run(...args: unknown[]): unknown;
+}
+
+export interface TvboxDb {
+  prepare(sql: string): TvboxStatement;
+}
+
+/** 公开 TVBox 构建结果：cache 为 fresh/memory/sqlite/stale，stats 可为 null。 */
+export interface TvboxBuildEntry {
+  body: string;
+  cachedAt?: string;
+  stale: boolean;
+  cache: string;
+  stats: { urls?: unknown; sites?: number; lives?: number } | null;
+  warnings: unknown[];
+  sourceErrors: unknown[];
+}
+
+interface TvboxCacheEntry extends TvboxBuildEntry {
+  signature: string;
+  at: number;
+}
+
+export interface TvboxBuilderDeps {
+  db: TvboxDb;
+  resolveResource: (id: unknown) => PublicResource | null;
+}
+
+export interface AggregateBuildOptions {
+  force?: boolean;
+  publicBaseUrl?: string;
+}
+
+export interface MergedBuildOptions {
+  force?: boolean;
+}
+
+interface TvboxBuildContext {
+  db: TvboxDb;
+  resolveResource: (id: unknown) => PublicResource | null;
+}
+
+interface AggregateEntryInput {
+  aggregate: TvboxAggregateLike;
+  spec: ParsedTvboxSpec;
+  signature: string;
+  force: boolean;
+  publicBaseUrl: string;
+}
+
+interface MergedEntryInput {
+  aggregate: TvboxAggregateLike;
+  spec: ParsedTvboxSpec;
+  signature: string;
+}
+
+const memory = new Map<number, TvboxCacheEntry>();
+const inflight = new Map<string, Promise<TvboxBuildEntry>>();
+const mergedMemory = new Map<number, TvboxCacheEntry>();
+const mergedInflight = new Map<string, Promise<TvboxBuildEntry>>();
+
+export function parseAggregateSpec(
+  aggregate: TvboxAggregateLike | null | undefined,
+): ParsedTvboxSpec {
   const raw = aggregate?.config ?? {};
   if (typeof raw === 'string') return parseTvboxSpecContent(raw);
   return normalizeTvboxSpec(raw);
 }
 
-function readCache(ctx, aggregateId) {
+function readCache(ctx: TvboxBuildContext, aggregateId: unknown): ContentTvboxRow | null {
   return (
     ctx.db
       .prepare('SELECT * FROM aggregate_tvbox_cache WHERE aggregate_id = ?')
@@ -32,7 +124,13 @@ function readCache(ctx, aggregateId) {
   );
 }
 
-function writeCache(ctx, aggregateId, content, signature, cachedAt) {
+function writeCache(
+  ctx: TvboxBuildContext,
+  aggregateId: unknown,
+  content: string,
+  signature: string,
+  cachedAt: string,
+): void {
   ctx.db
     .prepare(
       `INSERT INTO aggregate_tvbox_cache
@@ -47,20 +145,20 @@ function writeCache(ctx, aggregateId, content, signature, cachedAt) {
     .run(Number(aggregateId), content, cachedAt, signature);
 }
 
-function markCacheError(ctx, aggregateId, message) {
+function markCacheError(ctx: TvboxBuildContext, aggregateId: unknown, message: unknown): void {
   ctx.db
     .prepare('UPDATE aggregate_tvbox_cache SET last_error = ? WHERE aggregate_id = ?')
     .run(String(message).slice(0, 1000), Number(aggregateId));
 }
 
-function currentRevision(ctx, aggregateId) {
+function currentRevision(ctx: TvboxBuildContext, aggregateId: unknown): number | null {
   const row = ctx.db
     .prepare('SELECT revision FROM aggregates WHERE id = ?')
     .get(Number(aggregateId));
   return row ? Number(row.revision) : null;
 }
 
-function customResourceSignature(ctx, spec) {
+function customResourceSignature(ctx: TvboxBuildContext, spec: TvboxSpecValue) {
   return spec.customResourceIds.map((id) => {
     const resource = ctx.resolveResource(id);
     return resource
@@ -74,7 +172,12 @@ function customResourceSignature(ctx, spec) {
   });
 }
 
-function cacheSignature(ctx, spec, publicBaseUrl, aggregate = null) {
+function cacheSignature(
+  ctx: TvboxBuildContext,
+  spec: ParsedTvboxSpec,
+  publicBaseUrl: unknown,
+  aggregate: TvboxAggregateLike | null = null,
+) {
   return sha1(
     JSON.stringify({
       generator: TVBOX_INDEX_GENERATOR,
@@ -94,13 +197,17 @@ function cacheSignature(ctx, spec, publicBaseUrl, aggregate = null) {
   );
 }
 
-function cacheIsFresh(row, signature, ttlMs) {
+function cacheIsFresh(row: ContentTvboxRow | null | undefined, signature: string, ttlMs: number) {
   if (!row || !row.content || row.signature !== signature) return false;
   const at = Date.parse(row.cached_at);
   return Number.isFinite(at) && Date.now() - at < ttlMs;
 }
 
-function staleEntry(row, warnings, sourceErrors) {
+function staleEntry(
+  row: ContentTvboxRow,
+  warnings: unknown[],
+  sourceErrors: unknown[],
+): TvboxBuildEntry {
   return {
     body: row.content,
     cachedAt: row.cached_at,
@@ -112,14 +219,20 @@ function staleEntry(row, warnings, sourceErrors) {
   };
 }
 
-function readCachedEntry(ctx, aggregateId, signature, ttlMs, now) {
+function readCachedEntry(
+  ctx: TvboxBuildContext,
+  aggregateId: number,
+  signature: string,
+  ttlMs: number,
+  now: number,
+): TvboxBuildEntry | null {
   const hit = memory.get(aggregateId);
   if (hit && hit.signature === signature && now - hit.at < ttlMs) {
     return { ...hit, cache: hit.stale ? 'stale' : 'memory' };
   }
   const dbHit = readCache(ctx, aggregateId);
   if (cacheIsFresh(dbHit, signature, ttlMs)) {
-    const entry = {
+    const entry: TvboxBuildEntry = {
       body: dbHit.content,
       cachedAt: dbHit.cached_at,
       stale: false,
@@ -134,7 +247,10 @@ function readCachedEntry(ctx, aggregateId, signature, ttlMs, now) {
   return null;
 }
 
-async function buildAggregateEntry(ctx, { aggregate, spec, signature, force, publicBaseUrl }) {
+async function buildAggregateEntry(
+  ctx: TvboxBuildContext,
+  { aggregate, spec, signature, force, publicBaseUrl }: AggregateEntryInput,
+): Promise<TvboxBuildEntry> {
   try {
     const result = buildTvboxIndex(spec.value, {
       resolveResource: ctx.resolveResource,
@@ -146,7 +262,7 @@ async function buildAggregateEntry(ctx, { aggregate, spec, signature, force, pub
     const cachedAt =
       previous && previous.content === result.body ? previous.cached_at : new Date().toISOString();
     if (stillCurrent) writeCache(ctx, aggregate.id, result.body, signature, cachedAt);
-    const entry = {
+    const entry: TvboxBuildEntry = {
       body: result.body,
       cachedAt,
       stale: false,
@@ -169,7 +285,11 @@ async function buildAggregateEntry(ctx, { aggregate, spec, signature, force, pub
   }
 }
 
-async function buildAggregateBody(ctx, aggregate, { force = false, publicBaseUrl = '' } = {}) {
+async function buildAggregateBody(
+  ctx: TvboxBuildContext,
+  aggregate: TvboxAggregateLike,
+  { force = false, publicBaseUrl = '' }: AggregateBuildOptions = {},
+): Promise<TvboxBuildEntry> {
   const spec = parseAggregateSpec(aggregate);
   if (spec.errors.length) {
     throw new HttpError(500, `TVBox 聚合配置无效：${spec.errors[0]}`, {
@@ -197,12 +317,15 @@ async function buildAggregateBody(ctx, aggregate, { force = false, publicBaseUrl
   }
 }
 
-async function buildMergedEntry(ctx, { aggregate, spec, signature }) {
+async function buildMergedEntry(
+  ctx: TvboxBuildContext,
+  { aggregate, spec, signature }: MergedEntryInput,
+): Promise<TvboxBuildEntry> {
   try {
     const result = await buildTvboxConfig(spec.value, { resolveResource: ctx.resolveResource });
     const body = `${JSON.stringify(result.config)}\n`;
     const previous = mergedMemory.get(aggregate.id);
-    const entry = {
+    const entry: TvboxBuildEntry = {
       body,
       cachedAt:
         previous?.signature === signature && previous.body === body
@@ -230,7 +353,11 @@ async function buildMergedEntry(ctx, { aggregate, spec, signature }) {
   }
 }
 
-async function buildMergedBody(ctx, aggregate, { force = false } = {}) {
+async function buildMergedBody(
+  ctx: TvboxBuildContext,
+  aggregate: TvboxAggregateLike,
+  { force = false }: MergedBuildOptions = {},
+): Promise<TvboxBuildEntry> {
   const spec = parseAggregateSpec(aggregate);
   if (spec.errors.length) {
     throw new HttpError(500, `TVBox 聚合配置无效：${spec.errors[0]}`, {
@@ -259,10 +386,12 @@ async function buildMergedBody(ctx, aggregate, { force = false } = {}) {
   }
 }
 
-export function createTvboxBuilder({ db, resolveResource }) {
-  const ctx = { db, resolveResource };
+export function createTvboxBuilder({ db, resolveResource }: TvboxBuilderDeps) {
+  const ctx: TvboxBuildContext = { db, resolveResource };
   return {
-    buildAggregateBody: (aggregate, options) => buildAggregateBody(ctx, aggregate, options),
-    buildMergedBody: (aggregate, options) => buildMergedBody(ctx, aggregate, options),
+    buildAggregateBody: (aggregate: TvboxAggregateLike, options?: AggregateBuildOptions) =>
+      buildAggregateBody(ctx, aggregate, options),
+    buildMergedBody: (aggregate: TvboxAggregateLike, options?: MergedBuildOptions) =>
+      buildMergedBody(ctx, aggregate, options),
   };
 }
