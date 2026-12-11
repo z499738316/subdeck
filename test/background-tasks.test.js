@@ -7,7 +7,7 @@ import test from 'node:test';
 
 /*
  * B6a 后台任务/生命周期接线（替代旧 src/infra/background-tasks.js 断言）。
- * 任务清单以 src/modules/b6a/tasks.js 的 18 个 start 名为唯一来源：
+ * 任务清单以 src/modules/b6a/tasks.ts 的 18 个 start 名为唯一来源：
  * - 漏注入任一任务即启动失败；
  * - 启动顺序固定（假日调度仅在远端开关打开时启动）；
  * - 关闭时 stopAll 停止全部任务。
@@ -25,8 +25,8 @@ const { BACKGROUND_TASK_NAMES, createBackgroundTasks, resourceSyncDueRows } =
   await import('../src/modules/b6a/tasks.js');
 const { startFastifyServer, setupFastifyShutdown } =
   await import('../src/modules/b6a/lifecycle.js');
-const tasksSource = fs.readFileSync(path.join(root, 'src/modules/b6a/tasks.js'), 'utf8');
-const lifecycleSource = fs.readFileSync(path.join(root, 'src/modules/b6a/lifecycle.js'), 'utf8');
+const tasksSource = fs.readFileSync(path.join(root, 'src/modules/b6a/tasks.ts'), 'utf8');
+const lifecycleSource = fs.readFileSync(path.join(root, 'src/modules/b6a/lifecycle.ts'), 'utf8');
 const fastifyEntrySource = fs.readFileSync(path.join(root, 'src/entry/fastify-entry.js'), 'utf8');
 const serverSource = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 

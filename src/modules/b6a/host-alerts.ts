@@ -19,6 +19,10 @@ import { formatLocalTime } from './monitor-notify.js';
 import { HOST_ALERT_MAX_DISPATCH_PER_TICK, dispatchWithCap } from './host-alert-dispatch.js';
 import { alertGroupOf, alertNameOf } from './host-alert-format.js';
 import { runOfflineTick } from './host-offline-alerts.js';
+import type { DispatchFn } from './host-alert-dispatch.js';
+import type { LogSink, NotifyPayload } from './monitor-notify.js';
+import type { OfflineHostRow, OfflineTickContext } from './host-offline-alerts.js';
+import type { PlatformDatabase, SqlRow, SqlValue } from '../../types/db.js';
 
 export { HOST_OFFLINE_WINDOW_MS, HOST_OFFLINE_JITTER_MS } from './host-offline-alerts.js';
 
@@ -29,31 +33,94 @@ export const HOST_ALERT_SAMPLE_WINDOW_MS = 5 * 60 * 1000;
 export const HOST_ALERT_MAX_SAMPLE_GAP_MS = 90 * 1000;
 export const HOST_ALERT_MAX_HOSTS_PER_TICK = 20;
 
-const METRICS = Object.freeze([
+interface MetricDef {
+  key: string;
+  label: string;
+  kind: string;
+}
+
+const METRICS: ReadonlyArray<MetricDef> = Object.freeze([
   { key: 'cpu', label: 'CPU 使用率', kind: 'pct' },
   { key: 'memory', label: '内存使用率', kind: 'pct' },
   { key: 'disk', label: '磁盘使用率', kind: 'pct' },
   { key: 'load', label: '每核负载（1 分钟）', kind: 'load' },
 ]);
 
-function parseTime(value) {
+interface HostRow extends OfflineHostRow {
+  alert_enabled?: SqlValue;
+  alert_enabled_at_ms?: number | null;
+  alert_duration_minutes?: number | null;
+  alert_cpu_pct?: number | null;
+  alert_memory_pct?: number | null;
+  alert_disk_pct?: number | null;
+  alert_load_per_core?: number | null;
+  last_sample_json?: string | null;
+}
+
+interface SampleRow extends SqlRow {
+  received_ms: number;
+  cpu_pct?: number | null;
+  mem_total_bytes?: number | null;
+  mem_used_bytes?: number | null;
+  disk_total_bytes?: number | null;
+  disk_used_bytes?: number | null;
+  load1?: number | null;
+}
+
+interface AlertStateRow extends SqlRow {
+  last_attempt_at?: string | null;
+  last_alert_at?: string | null;
+}
+
+interface RunState {
+  sinceMs: number;
+  lastAboveMs: number;
+}
+
+interface RunResult {
+  above: boolean;
+  startMs: number | null;
+  lastMs: number | null;
+  latestValue: number | null;
+}
+
+export interface HostAlertState {
+  runs: Map<string, RunState>;
+  cursor: number;
+}
+
+interface HostAlertContext extends OfflineTickContext {
+  state: HostAlertState;
+  coresOf: (host: HostRow) => number;
+}
+
+interface HostAlertSchedulerContext {
+  db: PlatformDatabase;
+  dispatch: DispatchFn;
+  clock: () => unknown;
+  log?: LogSink | null;
+  stopped: Set<string>;
+  timers: Map<string, NodeJS.Timeout>;
+}
+
+function parseTime(value: unknown): number {
   const time = Date.parse(String(value || ''));
   return Number.isFinite(time) ? time : 0;
 }
 
-function isoOf(ms) {
+function isoOf(ms: number): string {
   return new Date(ms).toISOString();
 }
 
-function formatPct(value) {
+function formatPct(value: number): string {
   return `${Math.round(value * 10) / 10}%`;
 }
 
-function formatLoad(value) {
+function formatLoad(value: number): string {
   return Number(value).toFixed(1);
 }
 
-function thresholdOf(host, metricKey) {
+function thresholdOf(host: HostRow, metricKey: string): number {
   return Number(
     metricKey === 'load'
       ? host.alert_load_per_core
@@ -66,11 +133,11 @@ function thresholdOf(host, metricKey) {
 }
 
 /** 创建一份进程内连续计时状态；重启后重新开始（冷却在 DB）。 */
-export function createHostAlertState() {
+export function createHostAlertState(): HostAlertState {
   return { runs: new Map(), cursor: 0 };
 }
 
-function sampleValue(sample, metricKey, cores) {
+function sampleValue(sample: SampleRow, metricKey: string, cores: number): number | null {
   if (metricKey === 'cpu') {
     return Number.isFinite(Number(sample.cpu_pct)) ? Number(sample.cpu_pct) : null;
   }
@@ -88,7 +155,12 @@ function sampleValue(sample, metricKey, cores) {
  * 从窗口样本推导当前连续超阈值区段：返回 { above, startMs, lastMs, latestValue }。
  * 低于阈值或样本缺口都会打断区段；样本值不可用（缺总量/核心数）同样打断。
  */
-function computeRun(samples, metricKey, cores, threshold) {
+function computeRun(
+  samples: SampleRow[],
+  metricKey: string,
+  cores: number,
+  threshold: number,
+): RunResult {
   let startMs = null;
   let above = false;
   let prevMs = null;
@@ -118,7 +190,7 @@ function computeRun(samples, metricKey, cores, threshold) {
 }
 
 /** 结合跨 tick 状态求连续起点；缺口或重新超阈值后从新区段起算。 */
-function mergeRun(previous, run) {
+function mergeRun(previous: RunState | null | undefined, run: RunResult): RunState | null {
   if (!run.above || run.startMs === null) return null;
   if (
     previous &&
@@ -130,7 +202,7 @@ function mergeRun(previous, run) {
   return { sinceMs: run.startMs, lastAboveMs: run.lastMs };
 }
 
-function readSamples(db, hostId, sinceMs) {
+function readSamples(db: PlatformDatabase, hostId: unknown, sinceMs: number): SampleRow[] {
   return db
     .prepare(
       `SELECT received_ms, cpu_pct, mem_total_bytes, mem_used_bytes,
@@ -139,22 +211,31 @@ function readSamples(db, hostId, sinceMs) {
         WHERE host_id = ? AND received_ms >= ?
         ORDER BY received_ms ASC, id ASC LIMIT 64`,
     )
-    .all(Number(hostId), Math.floor(sinceMs));
+    .all(Number(hostId), Math.floor(sinceMs)) as SampleRow[];
 }
 
-function readAlertState(db, hostId, metric) {
+function readAlertState(
+  db: PlatformDatabase,
+  hostId: unknown,
+  metric: unknown,
+): AlertStateRow | null {
   try {
     return (
-      db
+      (db
         .prepare('SELECT * FROM host_alert_state WHERE host_id = ? AND metric = ?')
-        .get(Number(hostId), String(metric)) || null
+        .get(Number(hostId), String(metric)) as AlertStateRow | undefined) || null
     );
   } catch {
     return null;
   }
 }
 
-function writeAlertState(db, hostId, metric, fields) {
+function writeAlertState(
+  db: PlatformDatabase,
+  hostId: unknown,
+  metric: unknown,
+  fields: { attemptAt?: string; alertAt?: string },
+): void {
   const current = readAlertState(db, hostId, metric);
   const attemptAt =
     fields.attemptAt === undefined ? current?.last_attempt_at || '' : fields.attemptAt;
@@ -168,7 +249,13 @@ function writeAlertState(db, hostId, metric, fields) {
   ).run(Number(hostId), String(metric), attemptAt, alertAt);
 }
 
-function payloadOf(host, metric, value, nowMs, sinceMs) {
+function payloadOf(
+  host: HostRow,
+  metric: MetricDef,
+  value: number,
+  nowMs: number,
+  sinceMs: number,
+): NotifyPayload {
   const name = alertNameOf(host.name, `主机 ${host.id}`);
   const threshold = thresholdOf(host, metric.key);
   const format = metric.kind === 'load' ? formatLoad : formatPct;
@@ -191,7 +278,14 @@ function payloadOf(host, metric, value, nowMs, sinceMs) {
   };
 }
 
-function maybeDispatchThreshold(ctx, host, metric, value, nowMs, sinceMs) {
+function maybeDispatchThreshold(
+  ctx: HostAlertContext,
+  host: HostRow,
+  metric: MetricDef,
+  value: number,
+  nowMs: number,
+  sinceMs: number,
+): void {
   const state = readAlertState(ctx.db, host.id, metric.key);
   const lastAlert = parseTime(state?.last_alert_at);
   if (lastAlert && nowMs - lastAlert < HOST_ALERT_COOLDOWN_MS) return;
@@ -218,7 +312,7 @@ function maybeDispatchThreshold(ctx, host, metric, value, nowMs, sinceMs) {
   }
 }
 
-function thresholdTick(ctx, host, nowMs) {
+function thresholdTick(ctx: HostAlertContext, host: HostRow, nowMs: number): void {
   const cores = ctx.coresOf(host);
   const sinceMs = Math.max(
     nowMs - HOST_ALERT_SAMPLE_WINDOW_MS,
@@ -245,7 +339,7 @@ function thresholdTick(ctx, host, nowMs) {
   }
 }
 
-function coresOf(host) {
+function coresOf(host: HostRow): number {
   try {
     const parsed = JSON.parse(String(host.last_sample_json || '{}'));
     const cores = Number(parsed?.cpuCores);
@@ -255,14 +349,14 @@ function coresOf(host) {
   }
 }
 
-function pruneRunState(state, keptIds) {
+function pruneRunState(state: HostAlertState, keptIds: Set<number>): void {
   for (const key of state.runs.keys()) {
     const hostId = Number(String(key).split(':')[0]);
     if (!keptIds.has(hostId)) state.runs.delete(key);
   }
 }
 
-function rotatedHosts(hosts, state) {
+function rotatedHosts(hosts: HostRow[], state: HostAlertState): HostRow[] {
   if (hosts.length <= HOST_ALERT_MAX_HOSTS_PER_TICK) return hosts;
   const start = state.cursor % hosts.length;
   const slice = hosts.slice(start, start + HOST_ALERT_MAX_HOSTS_PER_TICK);
@@ -280,9 +374,15 @@ export function runHostAlertCycle({
   nowMs = Date.now(),
   state = createHostAlertState(),
   log = null,
-} = {}) {
+}: {
+  db?: PlatformDatabase;
+  dispatch?: DispatchFn;
+  nowMs?: number;
+  state?: HostAlertState;
+  log?: LogSink | null;
+} = {}): { checked: number; dispatched: number } {
   if (!db || typeof dispatch !== 'function') return { checked: 0, dispatched: 0 };
-  const hosts = db.prepare('SELECT * FROM hosts ORDER BY id ASC').all();
+  const hosts = db.prepare('SELECT * FROM hosts ORDER BY id ASC').all() as HostRow[];
   pruneRunState(state, new Set(hosts.map((row) => Number(row.id))));
   const ctx = { db, dispatch, state, log, dispatches: 0, coresOf };
   let checked = 0;
@@ -307,7 +407,7 @@ export function runHostAlertCycle({
 }
 
 /** 定时器包装：30 秒一轮，带 running 守卫；首次 20 秒后执行。 */
-export function startHostAlertScheduler(ctx) {
+export function startHostAlertScheduler(ctx: HostAlertSchedulerContext): void {
   if (ctx.stopped.has('host-alerts')) return;
   const state = createHostAlertState();
   let running = false;

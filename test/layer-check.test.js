@@ -71,7 +71,7 @@ test('分层归属：shared/infra/http/modules；组装根与 composition 不受
   assert.equal(layerOf('src/shared/slug.js'), 'shared');
   assert.equal(layerOf('src/infra/client-ip.js'), 'infra');
   assert.equal(layerOf('src/http/fastify/errors.js'), 'http');
-  assert.equal(layerOf('src/modules/b6a/tasks.js'), 'modules');
+  assert.equal(layerOf('src/modules/b6a/tasks.ts'), 'modules');
   assert.equal(layerOf('server.js'), null);
   assert.equal(layerOf('src/entry/fastify-entry.js'), null);
   assert.equal(layerOf('src/composition/fastify-app.js'), null);

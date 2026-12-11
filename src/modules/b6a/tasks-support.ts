@@ -1,5 +1,6 @@
 /* B6a 后台任务公共 helper：设置读取/定时器/版本清理/体检调度。 */
 import { errText } from '../../infra/logger.js';
+import type { PlatformDatabase, SqlRow } from '../../types/db.js';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -8,7 +9,47 @@ const DAY = 24 * HOUR;
 export const TASK_TIME = Object.freeze({ MINUTE, HOUR, DAY });
 export { DAY, HOUR, MINUTE };
 
-function readSetting(db, key, fallback = '') {
+interface LogSink {
+  warn: (message: string, fields?: Record<string, unknown>) => void;
+}
+
+interface TimerContext {
+  timers: Map<string, NodeJS.Timeout>;
+}
+
+interface TaskSupportContext extends TimerContext {
+  db: PlatformDatabase;
+  log: LogSink;
+  stopped: Set<string>;
+}
+
+interface Catchable {
+  catch?: (onRejected: (err: unknown) => void) => unknown;
+}
+
+interface CheckService {
+  activeRun?: () => unknown;
+  startRun?: (input: { scope: { mode: string } }) => Promise<unknown>;
+}
+
+interface CheckConfig {
+  key: string;
+  label: string;
+  stopKey: string;
+  autoKey: string;
+  autoFallback: boolean;
+  intervalKey: string;
+  intervalFallback: number;
+  service?: CheckService | null;
+}
+
+interface VersionRow extends SqlRow {
+  id: number;
+  v: number;
+  created_at: string;
+}
+
+function readSetting(db: PlatformDatabase, key: string, fallback: unknown = ''): unknown {
   try {
     const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
     return row ? row.value : fallback;
@@ -17,7 +58,7 @@ function readSetting(db, key, fallback = '') {
   }
 }
 
-function readAuto(db, key, fallback) {
+function readAuto(db: PlatformDatabase, key: string, fallback: boolean): boolean {
   const raw = String(readSetting(db, key, ''))
     .trim()
     .toLowerCase();
@@ -25,22 +66,22 @@ function readAuto(db, key, fallback) {
   return !['0', 'false', 'off', 'no'].includes(raw);
 }
 
-function readPositiveInt(db, key, fallback) {
+function readPositiveInt(db: PlatformDatabase, key: string, fallback: number): number {
   const value = Number(String(readSetting(db, key, '')).trim());
   return Number.isInteger(value) && value > 0 ? value : fallback;
 }
 
-function iso(ms) {
+function iso(ms: unknown): string {
   return new Date(Number(ms)).toISOString();
 }
 
-function setTimer(ctx, name, timer) {
+function setTimer(ctx: TimerContext, name: string, timer: NodeJS.Timeout): NodeJS.Timeout {
   if (timer?.unref) timer.unref();
   ctx.timers.set(name, timer);
   return timer;
 }
 
-function clearTimer(ctx, name) {
+function clearTimer(ctx: TimerContext, name: string): void {
   const timer = ctx.timers.get(name);
   if (!timer) return;
   clearInterval(timer);
@@ -48,18 +89,20 @@ function clearTimer(ctx, name) {
   ctx.timers.delete(name);
 }
 
-function guarded(ctx, name, fn) {
+function guarded(ctx: { log: LogSink }, name: string, fn: () => unknown): void {
   try {
     const result = fn();
-    if (result && typeof result.catch === 'function') {
-      result.catch((err) => ctx.log.warn(`${name} 失败`, { error: errText(err) }));
+    if (result && typeof (result as Catchable).catch === 'function') {
+      (result as Required<Catchable>).catch((err) =>
+        ctx.log.warn(`${name} 失败`, { error: errText(err) }),
+      );
     }
   } catch (err) {
     ctx.log.warn(`${name} 失败`, { error: errText(err) });
   }
 }
 
-function daily(ctx, name, run) {
+function daily(ctx: TimerContext & { log: LogSink }, name: string, run: () => unknown): void {
   const initial = setTimeout(() => guarded(ctx, name, run), 0);
   if (initial.unref) initial.unref();
   setTimer(
@@ -69,19 +112,25 @@ function daily(ctx, name, run) {
   );
 }
 
-function cleanupVersionTable(ctx, table, idColumn) {
+function cleanupVersionTable(
+  ctx: { db: PlatformDatabase },
+  table: string,
+  idColumn: string,
+): number {
   const { db } = ctx;
   const retentionCount = readPositiveInt(db, 'version_retention_count', 50);
   const retentionDays = readPositiveInt(db, 'version_retention_days', 180);
   const cutoff = iso(Date.now() - retentionDays * DAY);
-  const ids = db.prepare(`SELECT DISTINCT ${idColumn} AS id FROM ${table}`).all();
+  const ids = db.prepare(`SELECT DISTINCT ${idColumn} AS id FROM ${table}`).all() as {
+    id: number;
+  }[];
   let removed = 0;
   for (const item of ids) {
     const rows = db
       .prepare(
         `SELECT id, version_no AS v, created_at FROM ${table} WHERE ${idColumn} = ? ORDER BY v DESC`,
       )
-      .all(Number(item.id));
+      .all(Number(item.id)) as VersionRow[];
     rows.forEach((row, index) => {
       if (index === 0) return;
       if (index >= retentionCount || row.created_at < cutoff) {
@@ -93,7 +142,7 @@ function cleanupVersionTable(ctx, table, idColumn) {
   return removed;
 }
 
-function markInterrupted(ctx, table) {
+function markInterrupted(ctx: { db: PlatformDatabase; log: LogSink }, table: string): void {
   try {
     const now = Date.now();
     ctx.db
@@ -113,8 +162,11 @@ function markInterrupted(ctx, table) {
   }
 }
 
-function checkTick(ctx, { key, autoKey, autoFallback, intervalKey, intervalFallback, service }) {
-  return async function tick(state) {
+function checkTick(
+  ctx: TaskSupportContext,
+  { key, autoKey, autoFallback, intervalKey, intervalFallback, service }: CheckConfig,
+) {
+  return async function tick(state: { lastRun: number }) {
     if (!readAuto(ctx.db, autoKey, autoFallback)) return;
     const hours = readPositiveInt(ctx.db, intervalKey, intervalFallback);
     if (Date.now() - state.lastRun < hours * HOUR) return;
@@ -128,7 +180,7 @@ function checkTick(ctx, { key, autoKey, autoFallback, intervalKey, intervalFallb
   };
 }
 
-function startChecks(ctx, config) {
+function startChecks(ctx: TaskSupportContext, config: CheckConfig): void {
   if (ctx.stopped.has(config.stopKey)) return;
   const state = { lastRun: 0 };
   const tick = checkTick(ctx, config);

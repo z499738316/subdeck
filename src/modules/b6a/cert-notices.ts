@@ -14,6 +14,9 @@ import { activeWindowFor } from '../monitor-services/maintenance.js';
 import { loadActiveMaintenanceWindows } from './maintenance-notify.js';
 import { setTimer } from './tasks-support.js';
 import { formatLocalTime } from './monitor-notify.js';
+import type { DispatchFn } from './host-alert-dispatch.js';
+import type { LogSink, MonitorLike, NotifyPayload } from './monitor-notify.js';
+import type { PlatformDatabase, SqlRow } from '../../types/db.js';
 
 export const CERT_TIERS = Object.freeze([30, 7, 1]);
 export const CERT_NOTICE_RETRY_MS = 30 * 60 * 1000;
@@ -23,7 +26,33 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // eslint-disable-next-line no-control-regex -- 有意剥离 C0/DEL 控制字符
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g;
 
-function cleanText(value, max) {
+interface CertStateRow extends SqlRow {
+  last_attempt_at: string | null;
+  sent_at: string | null;
+}
+
+interface CertMonitorRow extends MonitorLike {
+  cert_expires_at: string;
+}
+
+interface CertNoticeContext {
+  db: PlatformDatabase;
+  dispatch: DispatchFn;
+  nowMs: number;
+  log?: LogSink | null;
+  dispatches: number;
+}
+
+interface CertNoticeSchedulerContext {
+  db: PlatformDatabase;
+  dispatch: DispatchFn;
+  clock: () => unknown;
+  log?: LogSink | null;
+  stopped: Set<string>;
+  timers: Map<string, NodeJS.Timeout>;
+}
+
+function cleanText(value: unknown, max: number): string {
   const text = String(value ?? '')
     .replace(CONTROL_PATTERN, ' ')
     .replace(/\s+/g, ' ')
@@ -31,17 +60,17 @@ function cleanText(value, max) {
   return text.slice(0, max);
 }
 
-function parseTime(value) {
+function parseTime(value: unknown): number {
   const time = Date.parse(String(value || ''));
   return Number.isFinite(time) ? time : 0;
 }
 
-function isoOf(ms) {
+function isoOf(ms: number): string {
   return new Date(ms).toISOString();
 }
 
 /** 剩余天数 → 当前档位（1/7/30），>30 天或已过期返回 null（过期不发证书提醒）。 */
-export function certTierOf(remainingDays) {
+export function certTierOf(remainingDays: number): number | null {
   if (!Number.isFinite(remainingDays) || remainingDays < 1) return null;
   if (remainingDays <= 1) return 1;
   if (remainingDays <= 7) return 7;
@@ -49,22 +78,34 @@ export function certTierOf(remainingDays) {
   return null;
 }
 
-function readState(db, monitorId, expiresAt, tier) {
+function readState(
+  db: PlatformDatabase,
+  monitorId: unknown,
+  expiresAt: unknown,
+  tier: unknown,
+): CertStateRow | null {
   try {
     return (
-      db
+      (db
         .prepare(
           `SELECT * FROM service_cert_notice_state
             WHERE monitor_id = ? AND cert_expires_at = ? AND tier = ?`,
         )
-        .get(Number(monitorId), String(expiresAt), Number(tier)) || null
+        .get(Number(monitorId), String(expiresAt), Number(tier)) as CertStateRow | undefined) ||
+      null
     );
   } catch {
     return null;
   }
 }
 
-function writeState(db, monitorId, expiresAt, tier, fields) {
+function writeState(
+  db: PlatformDatabase,
+  monitorId: unknown,
+  expiresAt: unknown,
+  tier: unknown,
+  fields: { attemptAt?: string; sentAt?: string },
+): void {
   const current = readState(db, monitorId, expiresAt, tier);
   const attemptAt =
     fields.attemptAt === undefined ? current?.last_attempt_at || '' : fields.attemptAt;
@@ -79,7 +120,15 @@ function writeState(db, monitorId, expiresAt, tier, fields) {
   ).run(Number(monitorId), String(expiresAt), Number(tier), attemptAt, sentAt);
 }
 
-function buildPayload(row, { expiresAt, days, tier, nowMs }) {
+function buildPayload(
+  row: CertMonitorRow,
+  {
+    expiresAt,
+    days,
+    tier,
+    nowMs,
+  }: { expiresAt: string; days: number; tier: number; nowMs: number },
+): NotifyPayload {
   const name = cleanText(row.name, 60) || `服务 ${row.id}`;
   const group = cleanText(row.group_name, 20) || '未分组';
   const expiryDate = new Date(expiresAt).toISOString().slice(0, 10);
@@ -101,7 +150,11 @@ function buildPayload(row, { expiresAt, days, tier, nowMs }) {
   };
 }
 
-function notifyOne(ctx, row, info) {
+function notifyOne(
+  ctx: CertNoticeContext,
+  row: CertMonitorRow,
+  info: { expiresAt: string; days: number; tier: number; nowMs: number },
+): void {
   if (ctx.dispatches >= CERT_MAX_DISPATCH_PER_TICK) return;
   const state = readState(ctx.db, row.id, info.expiresAt, info.tier);
   if (String(state?.sent_at || '')) return;
@@ -130,7 +183,17 @@ function notifyOne(ctx, row, info) {
 /**
  * 执行一轮证书到期判定；可注入 nowMs / dispatch。返回 { checked, dispatched }。
  */
-export function runCertNoticeCycle({ db, dispatch, nowMs = Date.now(), log = null } = {}) {
+export function runCertNoticeCycle({
+  db,
+  dispatch,
+  nowMs = Date.now(),
+  log = null,
+}: {
+  db?: PlatformDatabase;
+  dispatch?: DispatchFn;
+  nowMs?: number;
+  log?: LogSink | null;
+} = {}): { checked: number; dispatched: number } {
   if (!db || typeof dispatch !== 'function') return { checked: 0, dispatched: 0 };
   const rows = db
     .prepare(
@@ -139,7 +202,7 @@ export function runCertNoticeCycle({ db, dispatch, nowMs = Date.now(), log = nul
         WHERE enabled = 1 AND notify_enabled = 1 AND type = 'http'
           AND cert_expires_at IS NOT NULL AND cert_expires_at <> ''`,
     )
-    .all();
+    .all() as CertMonitorRow[];
   const ctx = { db, dispatch, nowMs, log, dispatches: 0 };
   // 维护窗口内跳过证书提醒：不构建、不派发、不写 sent_at/last_attempt_at。
   const windows = loadActiveMaintenanceWindows(db, nowMs);
@@ -168,7 +231,7 @@ export function runCertNoticeCycle({ db, dispatch, nowMs = Date.now(), log = nul
 }
 
 /** 定时器包装：10 分钟一轮（证书按天变化，不需要高频），带 running 守卫。 */
-export function startCertNoticeScheduler(ctx) {
+export function startCertNoticeScheduler(ctx: CertNoticeSchedulerContext): void {
   if (ctx.stopped.has('cert-notices')) return;
   let running = false;
   const tick = () => {

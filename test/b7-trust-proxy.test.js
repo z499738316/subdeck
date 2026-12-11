@@ -33,7 +33,7 @@ test('启动时刷新一次并设置 30 秒 unref 定时器；刷新失败只记
 });
 
 test('入口在 listen 之前调用 setupTrustProxyHosts（静态顺序断言）', () => {
-  const source = fs.readFileSync(path.join(root, 'src/modules/b6a/lifecycle.js'), 'utf8');
+  const source = fs.readFileSync(path.join(root, 'src/modules/b6a/lifecycle.ts'), 'utf8');
   const trustIndex = source.indexOf('await setupTrustProxyHosts(logger)');
   const listenIndex = source.indexOf('await app.listen({ port, host })');
   assert.ok(trustIndex > 0, 'startFastifyServer 必须调用 setupTrustProxyHosts');

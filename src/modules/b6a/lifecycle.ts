@@ -14,19 +14,60 @@ import { stopEmbeddedSubStore, forceStopEmbeddedSubStore } from '../../infra/sub
 import { logBanner, logShutdownBanner, writeStartupLine } from '../../infra/banners.js';
 import { moduleLogger, errText } from '../../infra/logger.js';
 import { flushVmMetricsOnShutdown } from '../vm-metrics/service.js';
+import type { createBackgroundTasks } from './tasks.js';
+import type { PlatformDatabase } from '../../types/db.js';
+
+type BackgroundTasks = ReturnType<typeof createBackgroundTasks>;
 
 const LOG_MODULE = 'b6a-lifecycle';
 export const SHUTDOWN_FORCE_MS = 5000;
 const NOTIFY_FLUSH_MS = 500;
 
+interface TrustProxyReport {
+  hosts: string[];
+  unresolved: string[];
+}
+
+interface FastifyAppSeam {
+  services: {
+    authService?: { ensureAdminPassword?: (line: unknown) => unknown };
+    settingsService?: { readAiConfig?: () => unknown };
+  };
+  server?: { emit: (event: string, request: unknown, response: unknown) => unknown };
+  listen: (options: { port: unknown; host: unknown }) => Promise<unknown>;
+  close?: () => Promise<unknown>;
+}
+
+interface ProxySocketServerSeam {
+  close?: () => unknown;
+}
+
+interface ShutdownContext {
+  app?: FastifyAppSeam | null;
+  proxySocketServer?: ProxySocketServerSeam | null;
+  proxySocket?: string | null;
+  db?: PlatformDatabase | null;
+  tasks?: { stopAll?: () => unknown } | null;
+  notifier?: { flush?: (timeoutMs: number) => unknown } | null;
+  logger?: unknown;
+  stopEmbedded?: (() => unknown) | null;
+  flushVm?: (() => unknown) | null;
+}
+
 /** 解析 TRUST_PROXY 中的主机名并每 30 秒刷新；失败只记录，不中断启动。 */
 export async function setupTrustProxyHosts(
-  logger,
-  { refresh = refreshTrustProxyHosts, intervalMs = TRUST_PROXY_HOST_REFRESH_MS } = {},
-) {
+  logger: unknown,
+  {
+    refresh = refreshTrustProxyHosts,
+    intervalMs = TRUST_PROXY_HOST_REFRESH_MS,
+  }: {
+    refresh?: () => Promise<TrustProxyReport>;
+    intervalMs?: number;
+  } = {},
+): Promise<NodeJS.Timeout> {
   const log = moduleLogger(LOG_MODULE, logger);
-  let lastUnresolved = null;
-  const report = ({ hosts, unresolved }) => {
+  let lastUnresolved: string | null = null;
+  const report = ({ hosts, unresolved }: TrustProxyReport) => {
     const key = unresolved.join(',');
     if (key === lastUnresolved) return;
     lastUnresolved = key;
@@ -55,6 +96,15 @@ export async function startFastifyServer({
   embeddedUrl = '',
   logger,
   onProxySocketServer,
+}: {
+  app: FastifyAppSeam;
+  port: unknown;
+  host: unknown;
+  proxySocket?: string;
+  tasks: BackgroundTasks;
+  embeddedUrl?: string;
+  logger?: unknown;
+  onProxySocketServer?: (server: unknown) => void;
 }) {
   const services = app.services;
   if (!services?.authService) throw new Error('3.0 服务未装配：authService 缺失');
@@ -64,7 +114,7 @@ export async function startFastifyServer({
   if (proxySocket) {
     proxySocketServer = await startProxySocket(
       proxySocket,
-      (request, response) => app.server.emit('request', request, response),
+      (request: unknown, response: unknown) => app.server.emit('request', request, response),
       logger,
     );
     onProxySocketServer?.(proxySocketServer);
@@ -92,7 +142,7 @@ export async function startFastifyServer({
   return { proxySocketServer, embeddedUrl };
 }
 
-function safeUnlinkSocket(proxySocket) {
+function safeUnlinkSocket(proxySocket: string | null | undefined): void {
   if (!proxySocket || process.platform === 'win32') return;
   try {
     fs.unlinkSync(proxySocket);
@@ -101,7 +151,10 @@ function safeUnlinkSocket(proxySocket) {
   }
 }
 
-function closeProxySocket(proxySocketServer, proxySocket) {
+function closeProxySocket(
+  proxySocketServer: ProxySocketServerSeam | null | undefined,
+  proxySocket: string | null | undefined,
+): void {
   try {
     proxySocketServer?.close();
   } catch {
@@ -110,7 +163,7 @@ function closeProxySocket(proxySocketServer, proxySocket) {
   safeUnlinkSocket(proxySocket);
 }
 
-function closeDb(db) {
+function closeDb(db: PlatformDatabase | null | undefined): void {
   try {
     db?.close?.();
   } catch {
@@ -120,13 +173,16 @@ function closeDb(db) {
 
 /**
  * 在剩余预算内等待一个清理步骤；超时或抛错都不阻塞后续步骤，也不产生未处理 rejection。
- * @returns {Promise<boolean>} true=完成，false=超时/失败
  */
-async function settleWithin(factory, deadline, onError) {
+async function settleWithin(
+  factory: () => unknown,
+  deadline: number,
+  onError?: (err: unknown) => void,
+): Promise<boolean> {
   const remaining = Math.max(0, deadline - Date.now());
   if (remaining <= 0) return false;
-  let timer;
-  const timeout = new Promise((resolve) => {
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<boolean>((resolve) => {
     timer = setTimeout(() => resolve(false), remaining);
     timer.unref?.();
   });
@@ -153,7 +209,13 @@ export function forceCleanupResources({
   db,
   tasks,
   stopEmbedded = forceStopEmbeddedSubStore,
-}) {
+}: {
+  proxySocketServer?: ProxySocketServerSeam | null;
+  proxySocket?: string | null;
+  db?: PlatformDatabase | null;
+  tasks?: { stopAll?: () => unknown } | null;
+  stopEmbedded?: () => unknown;
+}): void {
   try {
     tasks?.stopAll?.();
   } catch {
@@ -184,9 +246,9 @@ export async function cleanupResources(
     logger,
     stopEmbedded = stopEmbeddedSubStore,
     flushVm = flushVmMetricsOnShutdown,
-  },
-  { budgetMs = SHUTDOWN_FORCE_MS } = {},
-) {
+  }: ShutdownContext,
+  { budgetMs = SHUTDOWN_FORCE_MS }: { budgetMs?: number } = {},
+): Promise<void> {
   const log = moduleLogger(LOG_MODULE, logger);
   const deadline = Date.now() + budgetMs;
   try {
@@ -219,9 +281,12 @@ export async function cleanupResources(
 }
 
 /** 关闭控制器：cleanupResources + 同一预算的 force 定时器，保证只 exit 一次。 */
-function createShutdownController(resolveCtx, { forceMs, exit }) {
+function createShutdownController(
+  resolveCtx: () => ShutdownContext,
+  { forceMs, exit }: { forceMs: number; exit: (code: number) => void },
+) {
   let exited = false;
-  const finishExit = (code) => {
+  const finishExit = (code: number) => {
     if (exited) return;
     exited = true;
     exit(code);
@@ -254,7 +319,10 @@ export function setupFastifyShutdown({
   stopEmbedded,
   flushVm,
   forceMs = SHUTDOWN_FORCE_MS,
-  exit = (code) => process.exit(code),
+  exit = (code: number) => process.exit(code),
+}: ShutdownContext & {
+  forceMs?: number;
+  exit?: (code: number) => void;
 }) {
   const ctx = {
     app,
@@ -285,8 +353,11 @@ export function setupFastifyShutdown({
  * 调用 remove() 摘除；state 上写入 shuttingDown，入口在每个 await 后检查。
  */
 export function setupEarlyShutdown(
-  state,
-  { budgetMs = SHUTDOWN_FORCE_MS, exit = (code) => process.exit(code) } = {},
+  state: ShutdownContext & { shuttingDown?: unknown },
+  {
+    budgetMs = SHUTDOWN_FORCE_MS,
+    exit = (code: number) => process.exit(code),
+  }: { budgetMs?: number; exit?: (code: number) => void } = {},
 ) {
   const controller = createShutdownController(() => state, { forceMs: budgetMs, exit });
   const handleShutdown = () => {

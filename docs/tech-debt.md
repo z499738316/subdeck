@@ -53,12 +53,12 @@ supersedes: []
 | 高 | MCP WebSocket（ws/wss）上游握手仍可能 DNS rebinding：`assertSafeTarget` 后由 WebSocket 运行时自行解析域名 | `src/modules/b5b/mcp/upstream/session-ws.ts` | 4.12.0 的 fetch 固定 IP 改造不覆盖 WebSocket（06-decision-01 裁决）；单独立项评估固定连接/禁用 ws/wss 或改经本机代理 |
 | 高 | 公开 profile 读路径逐成员写库并反复全表扫描 | `src/modules/b6a/public/content.js`、`src/modules/b3b/aggregates/{content,repository-data}.ts` | 请求内一次性加载链接/token 映射，仅在 token 变化时 UPDATE |
 | 高 | SQLite 未显式设置 `journal_mode`/`synchronous` | `src/platform/database-file.ts`、`src/platform/db.ts` | 评估 WAL + NORMAL，先补备份/恢复与并发测试 |
-| 高 | 访问日志逐请求同步 INSERT（文档已改为同步口径） | `src/modules/b6a/access-log.js`、`src/modules/b5a/gateway/access-log.ts` | 评估有界队列 + 复用 prepared statement + 关闭前 flush |
+| 高 | 访问日志逐请求同步 INSERT（文档已改为同步口径） | `src/modules/b6a/access-log.ts`、`src/modules/b5a/gateway/access-log.ts` | 评估有界队列 + 复用 prepared statement + 关闭前 flush |
 | 高 | 订阅/聚合/资源列表 N+1 与分页后 enrich | `src/modules/b3b/subscriptions/service.ts`、`b3b/aggregates/{service,stats}`、`b3b/resources/{repository,operations}.ts` | 批量预加载 Map，先分页/过滤再 enrich |
 | 高 | 外部冻结面 500 无错误日志 | `src/http/fastify/errors.js` 与 b4/b5a/b5b/b6a plugin 的 hijack catch | 原生 500 出口统一记录脱敏后的 `name/message` |
 | 高 | 关闭时 B3c 体检 run 未取消/等待 | `src/composition/b3c-services.js`、`src/modules/b3c/subscription/run.ts` | `dispose()` abort 活跃 run 并在关闭预算内 finalize |
-| 中 | AI 失败通知 `failures` Map 无全局上限 | `src/modules/b6a/notifications.js` | 限制全局 key 数/窗口并定期清理 |
-| 中 | 后台维护任务全表扫描、启动即大 DELETE | `src/modules/b6a/tasks.js`、`src/modules/b6a/tasks-monitor.js` | 到期条件下推 SQL，删除分批并复用 prepared statement |
+| 中 | AI 失败通知 `failures` Map 无全局上限 | `src/modules/b6a/notifications.ts` | 限制全局 key 数/窗口并定期清理 |
+| 中 | 后台维护任务全表扫描、启动即大 DELETE | `src/modules/b6a/tasks.ts`、`src/modules/b6a/tasks-monitor.ts` | 到期条件下推 SQL，删除分批并复用 prepared statement |
 | 中 | release 版本位点耦合的死文件 | `src/modules/mcp-server/core/constants.js` | 迁移 release 版本位点后删除 |
 | 中 | 前端列表硬编码 `pageSize=200`，计数按已加载数 | `web/src/lib/api/{resources,aggregates,mcp,checks}.ts`、`web/src/app/app-shell.tsx` | 使用 `pagination.total`；补截断提示或加载更多 |
 | 中 | Recharts/CodeMirror 静态进入非图表/非编辑器首屏 | `web/src/components/common/{chart-body,code-editor}.tsx` | 按 tab/组件 `React.lazy` |

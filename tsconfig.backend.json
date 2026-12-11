@@ -404,6 +404,21 @@
     "src/modules/b5b/mcp/upstream/session-stdio.ts",
     "src/modules/b5b/mcp/upstream/session-ws.ts",
     "src/modules/b5b/mcp/upstream/tools.ts",
-    "src/modules/b5b/mcp/upstream/upstream-http.ts"
+    "src/modules/b5b/mcp/upstream/upstream-http.ts",
+    "src/modules/b6a/access-log.ts",
+    "src/modules/b6a/cert-notices.ts",
+    "src/modules/b6a/expiry-notices.ts",
+    "src/modules/b6a/host-alert-dispatch.ts",
+    "src/modules/b6a/host-alert-format.ts",
+    "src/modules/b6a/host-alerts.ts",
+    "src/modules/b6a/host-offline-alerts.ts",
+    "src/modules/b6a/lifecycle.ts",
+    "src/modules/b6a/maintenance-notify.ts",
+    "src/modules/b6a/monitor-notify.ts",
+    "src/modules/b6a/notifications.ts",
+    "src/modules/b6a/resource-changed.ts",
+    "src/modules/b6a/tasks-monitor.ts",
+    "src/modules/b6a/tasks-support.ts",
+    "src/modules/b6a/tasks.ts"
   ]
 }

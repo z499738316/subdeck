@@ -394,6 +394,24 @@ const MIGRATED_B5B_TS = [
   'src/modules/b5b/mcp/upstream/tools.ts',
   'src/modules/b5b/mcp/upstream/upstream-http.ts',
 ];
+// 批次 6d：b6a 顶层 15/15 全部 .ts 必须仍在本测试的扫描集合内（public 7 个 .js 留 6e）。
+const MIGRATED_B6A_TS = [
+  'src/modules/b6a/access-log.ts',
+  'src/modules/b6a/cert-notices.ts',
+  'src/modules/b6a/expiry-notices.ts',
+  'src/modules/b6a/host-alert-dispatch.ts',
+  'src/modules/b6a/host-alert-format.ts',
+  'src/modules/b6a/host-alerts.ts',
+  'src/modules/b6a/host-offline-alerts.ts',
+  'src/modules/b6a/lifecycle.ts',
+  'src/modules/b6a/maintenance-notify.ts',
+  'src/modules/b6a/monitor-notify.ts',
+  'src/modules/b6a/notifications.ts',
+  'src/modules/b6a/resource-changed.ts',
+  'src/modules/b6a/tasks-monitor.ts',
+  'src/modules/b6a/tasks-support.ts',
+  'src/modules/b6a/tasks.ts',
+];
 MIGRATED_MODULE_TS.push(
   ...MIGRATED_LOGS_PROFILE_TS,
   ...MIGRATED_HOLIDAY_TS,
@@ -402,6 +420,7 @@ MIGRATED_MODULE_TS.push(
   ...MIGRATED_B3C_TS,
   ...MIGRATED_B5A_TS,
   ...MIGRATED_B5B_TS,
+  ...MIGRATED_B6A_TS,
 );
 
 test('B7：旧入口/旧 HTTP/旧 DB 文件全部不存在；server.js 只保留 Fastify 默认入口', () => {
@@ -428,8 +447,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    317,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c 的 317 个 modules .ts 必须全部被扫描',
+    332,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d 的 332 个 modules .ts 必须全部被扫描',
   );
   for (const rel of scanned) {
     const file = path.join(REPO_ROOT, rel);

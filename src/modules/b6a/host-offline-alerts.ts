@@ -12,12 +12,40 @@
 import { formatLocalTime } from './monitor-notify.js';
 import { dispatchWithCap } from './host-alert-dispatch.js';
 import { alertGroupOf, alertNameOf } from './host-alert-format.js';
+import type { DispatchContext, DispatchFn } from './host-alert-dispatch.js';
+import type { LogSink, NotifyPayload } from './monitor-notify.js';
+import type { PlatformDatabase, SqlRow, SqlValue } from '../../types/db.js';
 
 export const HOST_OFFLINE_WINDOW_MS = 5 * 60 * 1000;
 export const HOST_OFFLINE_JITTER_MS = 10 * 60 * 1000;
 export const HOST_OFFLINE_RETRY_MS = 30 * 60 * 1000;
 
-function updateOfflineFlags(db, hostId, fields) {
+export interface OfflineHostRow extends SqlRow {
+  id: number;
+  name?: string | null;
+  group_name?: string | null;
+  last_seen_ms?: number | null;
+  offline_notified?: SqlValue;
+  offline_suppressed?: SqlValue;
+  offline_notice_at_ms?: number | null;
+  offline_attempt_at_ms?: number | null;
+}
+
+export interface OfflineFlags {
+  [key: string]: SqlValue;
+  notified?: number;
+  suppressed?: number;
+  noticeAt?: number;
+  attemptAt?: number;
+}
+
+export interface OfflineTickContext extends DispatchContext {
+  db: PlatformDatabase;
+  dispatch: DispatchFn;
+  log?: LogSink | null;
+}
+
+function updateOfflineFlags(db: PlatformDatabase, hostId: unknown, fields: OfflineFlags): void {
   const assignments = [];
   const values = [];
   for (const [key, column] of [
@@ -37,7 +65,7 @@ function updateOfflineFlags(db, hostId, fields) {
   );
 }
 
-function offlinePayload(host, nowMs) {
+function offlinePayload(host: OfflineHostRow, nowMs: number): NotifyPayload {
   const name = alertNameOf(host.name, `主机 ${host.id}`);
   return {
     eventType: 'host_offline',
@@ -56,7 +84,7 @@ function offlinePayload(host, nowMs) {
   };
 }
 
-function recoveredPayload(host, nowMs) {
+function recoveredPayload(host: OfflineHostRow, nowMs: number): NotifyPayload {
   const name = alertNameOf(host.name, `主机 ${host.id}`);
   return {
     eventType: 'host_recovered',
@@ -74,7 +102,7 @@ function recoveredPayload(host, nowMs) {
   };
 }
 
-function notifyOffline(ctx, host, nowMs) {
+function notifyOffline(ctx: OfflineTickContext, host: OfflineHostRow, nowMs: number): void {
   const payload = offlinePayload(host, nowMs);
   payload.onSettled = (outcome) => {
     try {
@@ -90,7 +118,7 @@ function notifyOffline(ctx, host, nowMs) {
   updateOfflineFlags(ctx.db, host.id, { attemptAt: nowMs });
 }
 
-function notifyRecovered(ctx, host, nowMs) {
+function notifyRecovered(ctx: OfflineTickContext, host: OfflineHostRow, nowMs: number): void {
   const payload = recoveredPayload(host, nowMs);
   payload.onSettled = (outcome) => {
     try {
@@ -106,7 +134,7 @@ function notifyRecovered(ctx, host, nowMs) {
 }
 
 /** 单台主机的离线/恢复状态机；由 runHostAlertCycle 逐台调用。 */
-export function runOfflineTick(ctx, host, nowMs) {
+export function runOfflineTick(ctx: OfflineTickContext, host: OfflineHostRow, nowMs: number): void {
   const lastSeen = Number(host.last_seen_ms) || 0;
   if (!lastSeen) return;
   if (nowMs - lastSeen > HOST_OFFLINE_WINDOW_MS) {

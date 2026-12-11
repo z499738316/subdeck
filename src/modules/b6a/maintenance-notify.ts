@@ -11,8 +11,38 @@
  */
 import { activeWindowFor } from '../monitor-services/maintenance.js';
 import { sendMaintenanceEndedNotification } from './monitor-notify.js';
+import type { DispatchSeamInput, MonitorLike, NotifyStateFields } from './monitor-notify.js';
+import type { PlatformDatabase, SqlRow } from '../../types/db.js';
 
-function writeNotifyState(db, monitorId, fields) {
+interface MaintenanceWindowRow extends SqlRow {
+  id: number;
+  title: string;
+  starts_at: string;
+  ends_at: string;
+  scope_type: string;
+  scope_monitor_ids: string | null;
+  scope_group: string | null;
+}
+
+interface MaintenanceWindow {
+  id: number;
+  title: string;
+  startsAtMs: number;
+  endsAtMs: number;
+  scopeType: string;
+  scopeMonitorIds: number[];
+  scopeGroup: string;
+}
+
+interface PendingRow extends SqlRow {
+  monitor_id: number;
+}
+
+function writeNotifyState(
+  db: PlatformDatabase,
+  monitorId: unknown,
+  fields: NotifyStateFields,
+): void {
   const columns = [];
   const values = [];
   const mapping = {
@@ -33,7 +63,7 @@ function writeNotifyState(db, monitorId, fields) {
   );
 }
 
-export function writePendingDown(db, monitorId, nowMs) {
+export function writePendingDown(db: PlatformDatabase, monitorId: unknown, nowMs: number): void {
   db.prepare(
     `INSERT INTO monitor_maintenance_notify_state (monitor_id, pending_down, updated_at)
      VALUES (?, 1, ?)
@@ -41,13 +71,13 @@ export function writePendingDown(db, monitorId, nowMs) {
   ).run(Number(monitorId), new Date(nowMs).toISOString());
 }
 
-export function clearPendingDown(db, monitorId) {
+export function clearPendingDown(db: PlatformDatabase, monitorId: unknown): void {
   db.prepare('DELETE FROM monitor_maintenance_notify_state WHERE monitor_id = ?').run(
     Number(monitorId),
   );
 }
 
-export function hasPendingDown(db, monitorId) {
+export function hasPendingDown(db: PlatformDatabase, monitorId: unknown): boolean {
   return Boolean(
     db
       .prepare(
@@ -57,44 +87,59 @@ export function hasPendingDown(db, monitorId) {
   );
 }
 
-export function loadActiveMaintenanceWindows(db, nowMs) {
+export function loadActiveMaintenanceWindows(
+  db: PlatformDatabase,
+  nowMs: number,
+): MaintenanceWindow[] {
   const nowIso = new Date(nowMs).toISOString();
-  return db
-    .prepare(
-      `SELECT * FROM monitor_maintenance_windows WHERE starts_at <= ? AND ends_at > ?
+  return (
+    db
+      .prepare(
+        `SELECT * FROM monitor_maintenance_windows WHERE starts_at <= ? AND ends_at > ?
         ORDER BY ends_at ASC, id ASC`,
-    )
-    .all(nowIso, nowIso)
-    .map((row) => ({
-      id: Number(row.id),
-      title: row.title,
-      startsAtMs: Date.parse(row.starts_at),
-      endsAtMs: Date.parse(row.ends_at),
-      scopeType: row.scope_type,
-      scopeMonitorIds: (() => {
-        try {
-          const parsed = JSON.parse(row.scope_monitor_ids || '[]');
-          return Array.isArray(parsed) ? parsed.map(Number) : [];
-        } catch {
-          return [];
-        }
-      })(),
-      scopeGroup: row.scope_group || '',
-    }));
+      )
+      .all(nowIso, nowIso) as MaintenanceWindowRow[]
+  ).map((row) => ({
+    id: Number(row.id),
+    title: row.title,
+    startsAtMs: Date.parse(row.starts_at),
+    endsAtMs: Date.parse(row.ends_at),
+    scopeType: row.scope_type,
+    scopeMonitorIds: (() => {
+      try {
+        const parsed = JSON.parse(row.scope_monitor_ids || '[]');
+        return Array.isArray(parsed) ? parsed.map(Number) : [];
+      } catch {
+        return [];
+      }
+    })(),
+    scopeGroup: row.scope_group || '',
+  }));
 }
 
-export function listPendingDownIds(db) {
-  return db
-    .prepare('SELECT monitor_id FROM monitor_maintenance_notify_state WHERE pending_down = 1')
-    .all()
-    .map((row) => Number(row.monitor_id));
+export function listPendingDownIds(db: PlatformDatabase): number[] {
+  return (
+    db
+      .prepare('SELECT monitor_id FROM monitor_maintenance_notify_state WHERE pending_down = 1')
+      .all() as PendingRow[]
+  ).map((row) => Number(row.monitor_id));
 }
 
 /**
  * 维护期内心跳：静默更新通知状态，不发通知；返回 { result, detail }。
  * down：pending_down=1（last_notified_status 保持原值）；up：清 pending 并静默置 up。
  */
-export function processMaintenanceChange({ db, monitor, nextStatus, nowMs }) {
+export function processMaintenanceChange({
+  db,
+  monitor,
+  nextStatus,
+  nowMs,
+}: {
+  db: PlatformDatabase;
+  monitor: MonitorLike;
+  nextStatus: string;
+  nowMs: number;
+}) {
   if (nextStatus === 'up') {
     clearPendingDown(db, monitor.id);
     if (String(monitor.last_notified_status || '') !== 'up') {
@@ -128,7 +173,17 @@ export function processMaintenanceChange({ db, monitor, nextStatus, nowMs }) {
 }
 
 /** 维护结束（自然/提前/删除后对账）：仅当 pending 且仍离线时补发一次。 */
-export function processMaintenanceEnding({ db, notify, monitor, nowMs }) {
+export function processMaintenanceEnding({
+  db,
+  notify,
+  monitor,
+  nowMs,
+}: {
+  db: PlatformDatabase;
+  notify: DispatchSeamInput;
+  monitor: MonitorLike | null | undefined;
+  nowMs: number;
+}) {
   if (!monitor) return { result: 'none', detail: '' };
   clearPendingDown(db, monitor.id);
   if (String(monitor.status) !== 'down') return { result: 'none', detail: '' };
@@ -139,13 +194,22 @@ export function processMaintenanceEnding({ db, notify, monitor, nowMs }) {
  * 每个调度 tick 的补发对账：读取所有 pending 监控，若已不在任何维护窗口内，
  * 按当前状态补发一次。窗口结束但监控未到期探测时也能在本轮处理。
  */
-export function reconcileMaintenanceEndings({ db, notify, nowMs }) {
+export function reconcileMaintenanceEndings({
+  db,
+  notify,
+  nowMs,
+}: {
+  db: PlatformDatabase;
+  notify: DispatchSeamInput;
+  nowMs: number;
+}): number {
   const ids = listPendingDownIds(db);
   if (ids.length === 0) return 0;
   const coverageWindows = loadActiveMaintenanceWindows(db, nowMs);
   let dispatched = 0;
   for (const id of ids) {
-    const monitor = db.prepare('SELECT * FROM service_monitors WHERE id = ?').get(id);
+    const monitor = db.prepare('SELECT * FROM service_monitors WHERE id = ?').get(id) as
+      MonitorLike | undefined;
     if (!monitor) {
       clearPendingDown(db, id);
       continue;

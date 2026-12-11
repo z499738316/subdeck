@@ -13,6 +13,9 @@
  */
 import { errText } from '../../infra/logger.js';
 import { formatLocalTime } from './monitor-notify.js';
+import type { DispatchFn } from './host-alert-dispatch.js';
+import type { LogSink, NotifyPayload } from './monitor-notify.js';
+import type { PlatformDatabase, SqlRow } from '../../types/db.js';
 
 export const EXPIRY_NOTICE_RETRY_MS = 30 * 60 * 1000;
 export const EXPIRY_MAX_DISPATCH_PER_TICK = 20;
@@ -24,7 +27,15 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 // eslint-disable-next-line no-control-regex -- 有意剥离 C0/DEL 控制字符
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g;
 
-const SOURCES = Object.freeze({
+interface ExpirySource {
+  label: string;
+  keyPrefix: string;
+  objectTable: string;
+  stateTable: string;
+  idColumn: string;
+}
+
+const SOURCES: Readonly<Record<string, ExpirySource>> = Object.freeze({
   aggregates: {
     label: '聚合',
     keyPrefix: 'aggregate',
@@ -41,11 +52,30 @@ const SOURCES = Object.freeze({
   },
 });
 
-function sourceOf(table) {
+interface ExpiryStateRow extends SqlRow {
+  last_attempt_at: string | null;
+  sent_at: string | null;
+}
+
+interface ExpiryObjectRow extends SqlRow {
+  id: number;
+  name?: string | null;
+  expires_at?: string | null;
+}
+
+interface ExpiryContext {
+  db: PlatformDatabase;
+  dispatch: DispatchFn;
+  nowMs: number;
+  log?: LogSink | null;
+  dispatches: number;
+}
+
+function sourceOf(table: string): ExpirySource | null {
   return SOURCES[table] || null;
 }
 
-function cleanText(value, max) {
+function cleanText(value: unknown, max: number): string {
   const text = String(value ?? '')
     .replace(CONTROL_PATTERN, ' ')
     .replace(/\s+/g, ' ')
@@ -53,17 +83,17 @@ function cleanText(value, max) {
   return text.slice(0, max);
 }
 
-function parseTime(value) {
+function parseTime(value: unknown): number {
   const time = Date.parse(String(value || ''));
   return Number.isFinite(time) ? time : 0;
 }
 
-function isoOf(ms) {
+function isoOf(ms: number): string {
   return new Date(ms).toISOString();
 }
 
 /** 把设置值收敛为 1–60 的整数；缺失/非法回落默认 7 天。 */
-export function normalizeReminderDays(value) {
+export function normalizeReminderDays(value: unknown): number {
   const days = Number(value);
   return Number.isSafeInteger(days) &&
     days >= EXPIRY_REMINDER_DAYS_MIN &&
@@ -72,26 +102,39 @@ export function normalizeReminderDays(value) {
     : EXPIRY_REMINDER_DAYS_DEFAULT;
 }
 
-function stateKeyOf(source, id, expiresAt, kind) {
+function stateKeyOf(source: ExpirySource, id: unknown, expiresAt: unknown, kind: string): string {
   return `${source.keyPrefix}:${Number(id)}:${String(expiresAt)}:${kind}`;
 }
 
-function readState(db, source, id, expiresAt, kind) {
+function readState(
+  db: PlatformDatabase,
+  source: ExpirySource,
+  id: unknown,
+  expiresAt: unknown,
+  kind: unknown,
+): ExpiryStateRow | null {
   try {
     return (
-      db
+      (db
         .prepare(
           `SELECT * FROM ${source.stateTable}
             WHERE ${source.idColumn} = ? AND expires_at = ? AND kind = ?`,
         )
-        .get(Number(id), String(expiresAt), String(kind)) || null
+        .get(Number(id), String(expiresAt), String(kind)) as ExpiryStateRow | undefined) || null
     );
   } catch {
     return null;
   }
 }
 
-function writeState(db, source, id, expiresAt, kind, fields) {
+function writeState(
+  db: PlatformDatabase,
+  source: ExpirySource,
+  id: unknown,
+  expiresAt: unknown,
+  kind: string,
+  fields: { attemptAt?: string; sentAt?: string },
+): void {
   const current = readState(db, source, id, expiresAt, kind);
   const attemptAt =
     fields.attemptAt === undefined ? current?.last_attempt_at || '' : fields.attemptAt;
@@ -107,7 +150,12 @@ function writeState(db, source, id, expiresAt, kind, fields) {
 }
 
 /** 到期时间变化（续期）后清理旧键；按对象清理，保持状态有界（SEC-13）。 */
-export function pruneExpiryState(db, table, id, expiresAt) {
+export function pruneExpiryState(
+  db: PlatformDatabase,
+  table: string,
+  id: unknown,
+  expiresAt: unknown,
+): void {
   const source = sourceOf(table);
   if (!source) return;
   try {
@@ -119,7 +167,19 @@ export function pruneExpiryState(db, table, id, expiresAt) {
   }
 }
 
-function buildExpiringPayload({ source, row, expiresAt, days, nowMs }) {
+function buildExpiringPayload({
+  source,
+  row,
+  expiresAt,
+  days,
+  nowMs,
+}: {
+  source: ExpirySource;
+  row: ExpiryObjectRow;
+  expiresAt: number;
+  days: number;
+  nowMs: number;
+}): NotifyPayload {
   const name = cleanText(row.name, 60) || `${source.label} ${row.id}`;
   return {
     eventType: 'aggregate_expiring',
@@ -138,7 +198,17 @@ function buildExpiringPayload({ source, row, expiresAt, days, nowMs }) {
   };
 }
 
-function buildExpiredPayload({ source, row, expiresAt, nowMs }) {
+function buildExpiredPayload({
+  source,
+  row,
+  expiresAt,
+  nowMs,
+}: {
+  source: ExpirySource;
+  row: ExpiryObjectRow;
+  expiresAt: number;
+  nowMs: number;
+}): NotifyPayload {
   const name = cleanText(row.name, 60) || `${source.label} ${row.id}`;
   return {
     eventType: 'aggregate_expired',
@@ -157,7 +227,13 @@ function buildExpiredPayload({ source, row, expiresAt, nowMs }) {
   };
 }
 
-function maybeNotifyExpiring(ctx, source, row, expiresAt, days) {
+function maybeNotifyExpiring(
+  ctx: ExpiryContext,
+  source: ExpirySource,
+  row: ExpiryObjectRow,
+  expiresAt: number,
+  days: number,
+): void {
   if (ctx.dispatches >= EXPIRY_MAX_DISPATCH_PER_TICK) return;
   const state = readState(ctx.db, source, row.id, row.expires_at, 'expiring');
   if (String(state?.sent_at || '')) return;
@@ -195,7 +271,13 @@ export function runAggregateExpiringNotices({
   nowMs = Date.now(),
   reminderDays = EXPIRY_REMINDER_DAYS_DEFAULT,
   log = null,
-} = {}) {
+}: {
+  db?: PlatformDatabase;
+  dispatch?: DispatchFn;
+  nowMs?: number;
+  reminderDays?: unknown;
+  log?: LogSink | null;
+} = {}): { checked: number; dispatched: number } {
   if (!db || typeof dispatch !== 'function') return { checked: 0, dispatched: 0 };
   const days = normalizeReminderDays(reminderDays);
   const ctx = { db, dispatch, nowMs, log, dispatches: 0 };
@@ -207,7 +289,7 @@ export function runAggregateExpiringNotices({
         `SELECT id, name, expires_at FROM ${table}
           WHERE enabled = 1 AND expires_at IS NOT NULL AND expires_at <> ''`,
       )
-      .all();
+      .all() as ExpiryObjectRow[];
     for (const row of rows) {
       checked += 1;
       try {
@@ -232,7 +314,17 @@ export function runAggregateExpiringNotices({
  * 真正的派发由 runAggregateExpiredNotices 限量完成（F-01）；同一记录同一到期时间
  * 只登记一次（ON CONFLICT DO NOTHING），重新启用再停用也不重复通知。
  */
-export function markAggregateExpiredPending({ db, table, row, log = null }) {
+export function markAggregateExpiredPending({
+  db,
+  table,
+  row,
+  log = null,
+}: {
+  db?: PlatformDatabase;
+  table: string;
+  row?: ExpiryObjectRow | null;
+  log?: LogSink | null;
+}): boolean {
   const source = sourceOf(table);
   if (!source || !db || !row?.expires_at) return false;
   const expiresAt = parseTime(row.expires_at);
@@ -251,7 +343,11 @@ export function markAggregateExpiredPending({ db, table, row, log = null }) {
   }
 }
 
-function pendingExpiredRows(db, source, limit) {
+function pendingExpiredRows(
+  db: PlatformDatabase,
+  source: ExpirySource,
+  limit: number,
+): ExpiryObjectRow[] {
   return db
     .prepare(
       `SELECT obj.id, obj.name, obj.expires_at
@@ -266,7 +362,7 @@ function pendingExpiredRows(db, source, limit) {
         ORDER BY obj.expires_at ASC, obj.id ASC
         LIMIT ?`,
     )
-    .all(Number(limit));
+    .all(Number(limit)) as ExpiryObjectRow[];
 }
 
 /**
@@ -280,7 +376,13 @@ export function runAggregateExpiredNotices({
   nowMs = Date.now(),
   log = null,
   maxPerTick = EXPIRY_MAX_DISPATCH_PER_TICK,
-} = {}) {
+}: {
+  db?: PlatformDatabase;
+  dispatch?: DispatchFn;
+  nowMs?: number;
+  log?: LogSink | null;
+  maxPerTick?: number;
+} = {}): { dispatched: number } {
   if (!db || typeof dispatch !== 'function') return { dispatched: 0 };
   const limit =
     Number.isSafeInteger(maxPerTick) && maxPerTick > 0 ? maxPerTick : EXPIRY_MAX_DISPATCH_PER_TICK;

@@ -32,6 +32,11 @@ import {
   setTimer,
   startChecks,
 } from './tasks-support.js';
+import type { DispatchFn } from './host-alert-dispatch.js';
+import type { DispatchSeam } from './monitor-notify.js';
+import type { ProbeDeps } from './tasks-monitor.js';
+import type { ChangeSummary } from './resource-changed.js';
+import type { PlatformDatabase, SqlRow, SqlValue } from '../../types/db.js';
 
 const LOG = 'b6a-tasks';
 export const BACKGROUND_TASK_NAMES = Object.freeze([
@@ -55,7 +60,60 @@ export const BACKGROUND_TASK_NAMES = Object.freeze([
   'startAiSamplingRetention',
 ]);
 
-export function notifySourceSyncFailure(ctx, row, err) {
+interface CheckService {
+  activeRun?: () => unknown;
+  startRun?: (input: { scope: { mode: string } }) => Promise<unknown>;
+}
+interface SyncResult {
+  conflict?: unknown;
+  changed?: unknown;
+  version?: { summary?: ChangeSummary | null } | null;
+}
+interface BackgroundServices {
+  b3b: { resources: { sync: (id: unknown, revision: unknown) => Promise<SyncResult> } };
+  b3c?: { subscription?: CheckService; bookSource?: CheckService };
+  b5b?: {
+    admin?: { checks?: Record<string, (id: unknown, memberId?: unknown) => Promise<unknown>> };
+    gateway?: { state?: { closeAll?: (reason: string) => unknown } };
+  };
+  b4?: { monitors?: { store?: { decryptMonitorTarget?: (row: unknown) => unknown } } };
+  auditWriter?: { write?: (entry: Record<string, unknown>) => unknown };
+  settingsService?: { readAggregateExpiryReminderDays?: () => unknown };
+  holidaysService?: Record<string, (() => unknown) | undefined>;
+  b5a?: { pruneAiUsageCounters?: () => unknown; sampling?: { runRetention?: () => unknown } };
+  backupAuto?: { recover?: () => unknown; tick?: (clock: unknown) => unknown };
+  notificationDelivery?: DispatchSeam | null;
+}
+interface TaskContext {
+  db: PlatformDatabase;
+  services: BackgroundServices;
+  env: { SUB_DECK_MCP_SCHEDULER?: string; SUB_DECK_HOLIDAY_SCHEDULER?: string };
+  monitorProbeDeps: ProbeDeps | null;
+  clock: () => number;
+  dispatch: DispatchFn | null;
+  log: { warn: (message: string, fields?: Record<string, unknown>) => void };
+  timers: Map<string, NodeJS.Timeout>;
+  stopped: Set<string>;
+}
+interface TaskRow extends SqlRow {
+  id: number;
+  name?: string | null;
+  kind?: string;
+  slug?: string | null;
+  source_url?: string | null;
+  revision?: SqlValue;
+  source_synced_at?: string | null;
+  expires_at?: string | null;
+}
+type Err = { message?: unknown } | null | undefined;
+interface CreateTasksOptions {
+  db: PlatformDatabase;
+  services: BackgroundServices;
+  env?: { SUB_DECK_MCP_SCHEDULER?: string; SUB_DECK_HOLIDAY_SCHEDULER?: string };
+  monitorProbeDeps?: ProbeDeps | null;
+  clock?: () => number;
+}
+export function notifySourceSyncFailure(ctx: TaskContext, row: TaskRow, err: Err): void {
   try {
     if (typeof ctx.dispatch !== 'function') return;
     ctx.dispatch(buildSourceSyncFailurePayload(row, err));
@@ -64,7 +122,7 @@ export function notifySourceSyncFailure(ctx, row, err) {
   }
 }
 
-export function clearSourceSyncFailureState(ctx, id) {
+export function clearSourceSyncFailureState(ctx: TaskContext, id: unknown): void {
   clearSourceSyncEventState(ctx.services?.notificationDelivery, id);
 }
 
@@ -80,7 +138,7 @@ export const SOURCE_SYNC_FAILURE_RETRY_MS = 5 * 60 * 1000;
  * 成功同步（无论内容是否变化）都会推进 source_synced_at；失败只推进 source_checked_at，
  * 并按 SOURCE_SYNC_FAILURE_RETRY_MS 退避后重试。
  */
-export function resourceSyncDueRows(db, now = Date.now(), limit = 20) {
+export function resourceSyncDueRows(db: PlatformDatabase, now = Date.now(), limit = 20): TaskRow[] {
   const nowIso = new Date(now).toISOString();
   return db
     .prepare(
@@ -101,11 +159,11 @@ export function resourceSyncDueRows(db, now = Date.now(), limit = 20) {
           )
         ORDER BY id ASC LIMIT ?`,
     )
-    .all(nowIso, SOURCE_SYNC_FAILURE_RETRY_MS, nowIso, limit);
+    .all(nowIso, SOURCE_SYNC_FAILURE_RETRY_MS, nowIso, limit) as TaskRow[];
 }
 
 /** 一轮资源自动同步（导出供测试注入；不依赖定时器/sleep）。 */
-export async function runResourceSyncCycle(ctx) {
+export async function runResourceSyncCycle(ctx: TaskContext): Promise<number> {
   const rows = resourceSyncDueRows(ctx.db, ctx.clock());
   for (const row of rows) {
     // 基线必须在同步写入前读取：首次成功同步只建立基线，不发送变更摘要。
@@ -130,7 +188,7 @@ export async function runResourceSyncCycle(ctx) {
   return rows.length;
 }
 
-function startResourceSync(ctx) {
+function startResourceSync(ctx: TaskContext): void {
   if (ctx.stopped.has('resource-sync')) return;
   let running = false;
   const tick = async () => {
@@ -151,21 +209,21 @@ function startResourceSync(ctx) {
   );
 }
 
-function startVersionRetention(ctx) {
+function startVersionRetention(ctx: TaskContext): void {
   if (ctx.stopped.has('version-retention')) return;
   daily(ctx, 'version-retention', () =>
     cleanupVersionTable(ctx, 'resource_versions', 'resource_id'),
   );
 }
 
-function startAggregateVersionRetention(ctx) {
+function startAggregateVersionRetention(ctx: TaskContext): void {
   if (ctx.stopped.has('aggregate-version-retention')) return;
   daily(ctx, 'aggregate-version-retention', () =>
     cleanupVersionTable(ctx, 'aggregate_versions', 'aggregate_id'),
   );
 }
 
-function startSubscriptionChecks(ctx) {
+function startSubscriptionChecks(ctx: TaskContext): void {
   startChecks(ctx, {
     key: '订阅',
     label: '订阅自动体检',
@@ -178,7 +236,7 @@ function startSubscriptionChecks(ctx) {
   });
 }
 
-function startBookSourceChecks(ctx) {
+function startBookSourceChecks(ctx: TaskContext): void {
   if (ctx.stopped.has('book-source-checks')) return;
   markInterrupted(ctx, 'book_source_check_runs');
   startChecks(ctx, {
@@ -193,12 +251,12 @@ function startBookSourceChecks(ctx) {
   });
 }
 
-function startTvboxChecks(ctx) {
+function startTvboxChecks(ctx: TaskContext): void {
   if (ctx.stopped.has('tvbox-checks')) return;
   markInterrupted(ctx, 'tvbox_check_runs');
 }
 
-function startHostRetention(ctx) {
+function startHostRetention(ctx: TaskContext): void {
   if (ctx.stopped.has('host-retention')) return;
   const run = () => {
     ctx.db
@@ -216,7 +274,7 @@ function startHostRetention(ctx) {
   );
 }
 
-function startMonitorRetention(ctx) {
+function startMonitorRetention(ctx: TaskContext): void {
   if (ctx.stopped.has('monitor-retention')) return;
   const run = () => {
     ctx.db
@@ -231,7 +289,7 @@ function startMonitorRetention(ctx) {
   );
 }
 
-function startMcpBackgroundRefresh(ctx) {
+function startMcpBackgroundRefresh(ctx: TaskContext): void {
   if (ctx.stopped.has('mcp-patrol')) return;
   if (String(ctx.env.SUB_DECK_MCP_SCHEDULER || '') === '0') return;
   let running = false;
@@ -242,7 +300,7 @@ function startMcpBackgroundRefresh(ctx) {
       const checks = ctx.services.b5b?.admin?.checks;
       if (!checks) return;
       for (const row of ctx.db.prepare('SELECT id FROM mcp_servers WHERE enabled = 1').all()) {
-        await checks.checkResource(row.id).catch(() => null);
+        await checks.checkResource(row.id).catch((): null => null);
       }
       const members = ctx.db
         .prepare(
@@ -253,7 +311,7 @@ function startMcpBackgroundRefresh(ctx) {
         )
         .all();
       for (const member of members) {
-        await checks.checkMember(member.aggregation_id, member.id).catch(() => null);
+        await checks.checkMember(member.aggregation_id, member.id).catch((): null => null);
       }
     } finally {
       running = false;
@@ -268,12 +326,12 @@ function startMcpBackgroundRefresh(ctx) {
   );
 }
 
-function expireRows(ctx, table, now) {
+function expireRows(ctx: TaskContext, table: string, now: number): void {
   const rows = ctx.db
     .prepare(
       `SELECT id, name, slug, expires_at FROM ${table} WHERE enabled = 1 AND expires_at IS NOT NULL AND expires_at <> ''`,
     )
-    .all();
+    .all() as TaskRow[];
   for (const row of rows) {
     const at = Date.parse(String(row.expires_at));
     if (!Number.isFinite(at) || at > now) continue;
@@ -316,7 +374,7 @@ function expireRows(ctx, table, now) {
   }
 }
 
-function reminderDaysOf(ctx) {
+function reminderDaysOf(ctx: TaskContext): unknown {
   try {
     return ctx.services?.settingsService?.readAggregateExpiryReminderDays?.();
   } catch {
@@ -325,7 +383,10 @@ function reminderDaysOf(ctx) {
 }
 
 /** 一轮到期提醒 + 到期停用扫描；导出供单测直接注入 now/dispatch。 */
-export function runAggregateExpiryCycle(ctx, now = Number(ctx.clock?.() ?? Date.now())) {
+export function runAggregateExpiryCycle(
+  ctx: TaskContext,
+  now = Number(ctx.clock?.() ?? Date.now()),
+): void {
   runAggregateExpiringNotices({
     db: ctx.db,
     dispatch: ctx.dispatch,
@@ -344,7 +405,7 @@ export function runAggregateExpiryCycle(ctx, now = Number(ctx.clock?.() ?? Date.
   });
 }
 
-function startAggregateExpirySweeper(ctx) {
+function startAggregateExpirySweeper(ctx: TaskContext): void {
   if (ctx.stopped.has('aggregate-expiry')) return;
   let running = false;
   const run = () => {
@@ -366,7 +427,7 @@ function startAggregateExpirySweeper(ctx) {
   );
 }
 
-function readHolidayRemoteConfig(ctx) {
+function readHolidayRemoteConfig(ctx: TaskContext): { enabled?: unknown } {
   try {
     return ctx.services.holidaysService?.readHolidayRemoteConfig?.() || { enabled: false };
   } catch {
@@ -374,7 +435,7 @@ function readHolidayRemoteConfig(ctx) {
   }
 }
 
-function startHolidayRefreshScheduler(ctx) {
+function startHolidayRefreshScheduler(ctx: TaskContext): void {
   if (ctx.stopped.has('holiday-refresh')) return;
   if (String(ctx.env.SUB_DECK_HOLIDAY_SCHEDULER || '') === '0') return;
   const run = () => ctx.services.holidaysService?.autoRefreshTick?.();
@@ -387,7 +448,7 @@ function startHolidayRefreshScheduler(ctx) {
   );
 }
 
-function runRetentionStatement(db, sql, params = []) {
+function runRetentionStatement(db: PlatformDatabase, sql: string, params: SqlValue[] = []): void {
   try {
     db.prepare(sql).run(...params);
   } catch {
@@ -395,7 +456,7 @@ function runRetentionStatement(db, sql, params = []) {
   }
 }
 
-function pruneAiCounters(services) {
+function pruneAiCounters(services: BackgroundServices): void {
   try {
     services?.b5a?.pruneAiUsageCounters?.();
   } catch {
@@ -404,7 +465,7 @@ function pruneAiCounters(services) {
 }
 
 /** 一次日志/通知/AI 计数保留清理；导出供单测直接调用。 */
-export function runLogRetention(ctx) {
+export function runLogRetention(ctx: TaskContext): void {
   const days = readPositiveInt(ctx.db, 'log_retention_days', 90);
   runRetentionStatement(ctx.db, 'DELETE FROM access_logs WHERE created_at < ?', [
     iso(Date.now() - days * DAY),
@@ -429,7 +490,7 @@ export function runLogRetention(ctx) {
   pruneAiCounters(ctx.services);
 }
 
-function startLogRetention(ctx) {
+function startLogRetention(ctx: TaskContext): void {
   if (ctx.stopped.has('log-retention')) return;
   const run = () => runLogRetention(ctx);
   guarded(ctx, '日志保留清理', run);
@@ -440,7 +501,7 @@ function startLogRetention(ctx) {
   );
 }
 
-function startAiSamplingRetention(ctx) {
+function startAiSamplingRetention(ctx: TaskContext): void {
   if (ctx.stopped.has('ai-sampling-retention')) return;
   const service = ctx.services?.b5a?.sampling;
   if (!service || typeof service.runRetention !== 'function') return;
@@ -454,7 +515,7 @@ function startAiSamplingRetention(ctx) {
   );
 }
 
-function startBackupAuto(ctx) {
+function startBackupAuto(ctx: TaskContext): void {
   if (ctx.stopped.has('backup-auto')) return;
   const service = ctx.services?.backupAuto;
   if (!service) return;
@@ -473,7 +534,7 @@ function startBackupAuto(ctx) {
   );
 }
 
-function stopTask(ctx, name) {
+function stopTask(ctx: TaskContext, name: string): void {
   ctx.stopped.add(name);
   clearTimer(ctx, name);
 }
@@ -484,8 +545,8 @@ export function createBackgroundTasks({
   env = process.env,
   monitorProbeDeps = null,
   clock = Date.now,
-}) {
-  const ctx = {
+}: CreateTasksOptions) {
+  const ctx: TaskContext = {
     db,
     services,
     env,

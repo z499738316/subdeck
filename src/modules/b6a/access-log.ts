@@ -6,10 +6,36 @@ import { safeDetail } from '../../infra/access-log-detail.js';
 import { moduleLogger } from '../../infra/logger.js';
 import { sanitizeAccessVariant } from '../../shared/access-path.js';
 import { redactPatTokens } from '../../shared/pat-redact.js';
+import type { PlatformDatabase, SqlValue } from '../../types/db.js';
 
 const LOG_MODULE = 'b6a-access-log';
 
-function clean(value, max = 200) {
+interface AccessLogContext {
+  [key: string]: unknown;
+  kind?: unknown;
+  targetType?: unknown;
+  targetId?: unknown;
+  targetName?: unknown;
+  slug?: unknown;
+  variant?: unknown;
+  detail?: unknown;
+}
+
+interface AccessLogRecord {
+  createdAt?: SqlValue;
+  method?: unknown;
+  path?: SqlValue;
+  status?: unknown;
+  bytes?: unknown;
+  durationMs?: unknown;
+  ip?: unknown;
+  userAgent?: unknown;
+  firstByteMs?: unknown;
+  requestId?: unknown;
+  context?: AccessLogContext | null;
+}
+
+function clean(value: unknown, max = 200): string {
   const text = redactPatTokens(String(value ?? '')).replace(
     // eslint-disable-next-line no-control-regex -- 剥离 C0/DEL 防日志注入
     /[\u0000-\u001f\u007f]/g,
@@ -18,9 +44,9 @@ function clean(value, max = 200) {
   return text.slice(0, max);
 }
 
-export function createAccessLogSink(db) {
+export function createAccessLogSink(db: PlatformDatabase) {
   const log = moduleLogger(LOG_MODULE);
-  return (record) => {
+  return (record: AccessLogRecord) => {
     const context = record.context || {};
     try {
       db.prepare(

@@ -4,7 +4,18 @@
  */
 export const HOST_ALERT_MAX_DISPATCH_PER_TICK = 20;
 
-export function dispatchWithCap(ctx, payload) {
+export interface DispatchResult {
+  queued?: unknown;
+}
+
+export type DispatchFn = (payload: unknown) => DispatchResult | null | undefined;
+
+export interface DispatchContext {
+  dispatches: number;
+  dispatch: DispatchFn;
+}
+
+export function dispatchWithCap(ctx: DispatchContext, payload: unknown): boolean {
   if (ctx.dispatches >= HOST_ALERT_MAX_DISPATCH_PER_TICK) return false;
   const result = ctx.dispatch(payload);
   if (Number(result?.queued) > 0) {

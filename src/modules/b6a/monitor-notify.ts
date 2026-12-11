@@ -7,14 +7,16 @@
  * 正文只含名称/分组/类型/状态/本地时间/响应时间/错误类别枚举，不含目标、
  * URL、IP、端口、header、token。
  */
+import type { PlatformDatabase, SqlRow, SqlValue } from '../../types/db.js';
+import type { DispatchResult } from './host-alert-dispatch.js';
 
 export const NOTIFY_COOLDOWN_MS = 60_000;
-export const NOTIFY_EVENTS = Object.freeze({
+export const NOTIFY_EVENTS: Readonly<Record<string, string>> = Object.freeze({
   down: 'service_down',
   up: 'service_recovered',
 });
 
-const ERROR_LABELS = {
+const ERROR_LABELS: Record<string, string> = {
   dns: '域名解析失败',
   timeout: '请求超时',
   refused: '连接被拒绝',
@@ -29,24 +31,85 @@ const ERROR_LABELS = {
   unsupported: '环境不支持',
   unknown: '未知错误',
 };
-const TYPE_LABELS = { http: 'HTTP', tcp: 'TCP', ping: 'Ping' };
-const NOTIFY_COLUMNS = Object.freeze({
+const TYPE_LABELS: Record<string, string> = { http: 'HTTP', tcp: 'TCP', ping: 'Ping' };
+const NOTIFY_COLUMNS: Readonly<Record<string, string>> = Object.freeze({
   lastNotifiedStatus: 'last_notified_status',
   lastNotifiedAt: 'last_notified_at',
   lastNotifyResult: 'last_notify_result',
   lastNotifyDetail: 'last_notify_detail',
 });
 
-export function errorTypeLabel(type) {
+export interface NotifyOutcome {
+  delivered?: boolean;
+  matched?: number;
+  queued?: number;
+}
+
+export interface NotifyPayload {
+  eventType?: string;
+  eventKey?: string;
+  objectName?: unknown;
+  title?: unknown;
+  message?: unknown;
+  minIntervalMinutes?: number;
+  onSettled?: ((outcome: NotifyOutcome) => void) | null;
+}
+
+export type DispatchSeam = (payload: NotifyPayload) => DispatchResult;
+
+export type DispatchSeamInput =
+  | ((payload: NotifyPayload) => DispatchResult)
+  | {
+      dispatch?: (payload: NotifyPayload) => DispatchResult;
+      handle?: (payload: NotifyPayload) => DispatchResult;
+    }
+  | null
+  | undefined;
+
+export interface MonitorLike extends SqlRow {
+  id: number;
+  name?: string;
+  group_name?: string | null;
+  type?: string;
+  notify_enabled?: SqlValue;
+  enabled?: SqlValue;
+  last_notified_status?: SqlValue;
+  last_notified_at?: string | null;
+  last_error_type?: string | null;
+  last_response_ms?: number | null;
+  status?: SqlValue;
+}
+
+export interface NotifyResult {
+  errorType?: string | null;
+  responseMs?: number | null;
+  slowLimitMs?: number | null;
+}
+
+export interface LogSink {
+  warn?: (message: string, fields?: Record<string, unknown>) => void;
+  info?: (message: string, fields?: Record<string, unknown>) => void;
+  error?: (message: string, fields?: Record<string, unknown>) => void;
+}
+
+export interface NotifyStateFields {
+  [key: string]: SqlValue;
+  lastNotifiedStatus?: string;
+  lastNotifiedAt?: string;
+  lastNotifyResult?: string;
+  lastNotifyDetail?: string;
+}
+
+export function errorTypeLabel(type: string): string {
   return ERROR_LABELS[type] || ERROR_LABELS.unknown;
 }
 
-function parseTime(value) {
+function parseTime(value: unknown): number | null {
   const time = Date.parse(String(value || ''));
   return Number.isFinite(time) ? time : null;
 }
 
-export function formatLocalTime(ms) {
+export function formatLocalTime(ms: number): string {
   try {
     return new Intl.DateTimeFormat('zh-CN', {
       timeZone: 'Asia/Shanghai',
@@ -70,7 +133,13 @@ export function decideNotification({
   lastNotifiedStatus,
   lastNotifiedAt,
   nowMs,
-}) {
+}: {
+  prevStatus?: string | null;
+  nextStatus?: string | null;
+  lastNotifiedStatus?: string | null;
+  lastNotifiedAt?: string | null;
+  nowMs: number;
+}): string {
   if (nextStatus !== 'up' && nextStatus !== 'down') return 'none';
   if (!prevStatus || prevStatus === 'pending') {
     if (nextStatus === 'up') return 'silent-up';
@@ -95,7 +164,13 @@ export function buildNotificationMessage({
   result,
   nowMs,
   maintenanceEnded = false,
-}) {
+}: {
+  monitor: MonitorLike;
+  targetStatus: string;
+  result?: NotifyResult | null;
+  nowMs: number;
+  maintenanceEnded?: boolean;
+}): string {
   const lines = [
     `服务：${monitor.name}`,
     `分组：${monitor.group_name || '未分组'}`,
@@ -118,7 +193,11 @@ export function buildNotificationMessage({
   return lines.join('\n');
 }
 
-function writeNotifyState(db, monitorId, fields) {
+function writeNotifyState(
+  db: PlatformDatabase,
+  monitorId: unknown,
+  fields: NotifyStateFields,
+): void {
   const columns = [];
   const values = [];
   for (const [key, column] of Object.entries(NOTIFY_COLUMNS)) {
@@ -133,7 +212,7 @@ function writeNotifyState(db, monitorId, fields) {
   );
 }
 
-function dispatchOf(notify) {
+function dispatchOf(notify: DispatchSeamInput): DispatchSeam | null {
   if (typeof notify === 'function') return notify;
   if (notify && typeof notify.dispatch === 'function') return (payload) => notify.dispatch(payload);
   return null;
@@ -143,7 +222,7 @@ function dispatchOf(notify) {
  * 把通知 seam（函数 / 对象 .dispatch / 对象 .handle）归一为 dispatch(payload)。
  * 未注入或形状不认识时返回 null（调用方按“无渠道”处理）。
  */
-export function createDispatchSeam(delivery) {
+export function createDispatchSeam(delivery: DispatchSeamInput): DispatchSeam | null {
   if (typeof delivery === 'function') return (payload) => delivery(payload);
   if (delivery && typeof delivery.dispatch === 'function') {
     return (payload) => delivery.dispatch(payload);
@@ -155,7 +234,7 @@ export function createDispatchSeam(delivery) {
 
 const NO_CHANNEL_DETAIL = '没有启用且订阅服务通知的渠道';
 
-function skipNotify(db, monitorId, detail) {
+function skipNotify(db: PlatformDatabase, monitorId: unknown, detail: string) {
   writeNotifyState(db, monitorId, { lastNotifyResult: 'skipped', lastNotifyDetail: detail });
   return { result: 'skipped', detail };
 }
@@ -168,6 +247,14 @@ function dispatchStatusChange({
   result,
   nowMs,
   maintenanceEnded = false,
+}: {
+  db: PlatformDatabase;
+  notify: DispatchSeamInput;
+  monitor: MonitorLike;
+  targetStatus: string;
+  result?: NotifyResult | null;
+  nowMs: number;
+  maintenanceEnded?: boolean;
 }) {
   const dispatch = dispatchOf(notify);
   if (!dispatch) return skipNotify(db, monitor.id, NO_CHANNEL_DETAIL);
@@ -178,7 +265,7 @@ function dispatchStatusChange({
     title: targetStatus === 'down' ? `服务离线：${monitor.name}` : `服务恢复：${monitor.name}`,
     message: buildNotificationMessage({ monitor, targetStatus, result, nowMs, maintenanceEnded }),
     minIntervalMinutes: 0,
-    onSettled: (outcome) => {
+    onSettled: (outcome: NotifyOutcome) => {
       if (outcome?.delivered) {
         writeNotifyState(db, monitor.id, {
           lastNotifiedStatus: targetStatus,
@@ -212,6 +299,15 @@ export function processStatusChange({
   result,
   nowMs,
   log = null,
+}: {
+  db: PlatformDatabase;
+  notify: DispatchSeamInput;
+  monitor: MonitorLike;
+  prevStatus?: string | null;
+  nextStatus: string;
+  result?: NotifyResult | null;
+  nowMs: number;
+  log?: LogSink | null;
 }) {
   try {
     const action = decideNotification({
@@ -253,7 +349,17 @@ export function processStatusChange({
 }
 
 /** 维护结束补发：仅在待补发且当前仍离线时调用；维护前已发离线不重复。 */
-export function sendMaintenanceEndedNotification({ db, notify, monitor, nowMs }) {
+export function sendMaintenanceEndedNotification({
+  db,
+  notify,
+  monitor,
+  nowMs,
+}: {
+  db: PlatformDatabase;
+  notify: DispatchSeamInput;
+  monitor: MonitorLike;
+  nowMs: number;
+}) {
   if (!monitor?.enabled || !monitor?.notify_enabled) {
     return skipNotify(db, monitor.id, '监控项通知已关闭');
   }
@@ -272,7 +378,7 @@ export function sendMaintenanceEndedNotification({ db, notify, monitor, nowMs })
 }
 
 const NOTIFY_NAME_MAX = 60;
-const SYNC_ERROR_LABELS = Object.freeze({
+const SYNC_ERROR_LABELS: Readonly<Record<string, string>> = Object.freeze({
   timeout: '请求超时',
   dns: 'DNS 解析失败',
   blocked_private: '被安全策略阻止（内网/本机）',
@@ -285,7 +391,7 @@ const SYNC_ERROR_LABELS = Object.freeze({
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g;
 
 /** 把资源导入的中文错误归一到稳定的通知错误类别（不携带原始异常）。 */
-function syncErrorKind(message) {
+function syncErrorKind(message: unknown): string {
   const text = String(message || '');
   if (text.includes('超时')) return 'timeout';
   if (text.includes('无法解析')) return 'dns';
@@ -296,7 +402,7 @@ function syncErrorKind(message) {
   return 'connect';
 }
 
-function sourceHost(value) {
+function sourceHost(value: unknown): string {
   const first = String(value || '')
     .split(/[\r\n]+/)
     .map((line) => line.trim())
@@ -308,15 +414,29 @@ function sourceHost(value) {
   }
 }
 
-function safeNotifyName(value, fallback) {
+function safeNotifyName(value: unknown, fallback: string): string {
   const text = String(value ?? '')
     .replace(CONTROL_PATTERN, ' ')
     .trim();
   return (text || fallback).slice(0, NOTIFY_NAME_MAX);
 }
 
+interface SourceRow {
+  id?: unknown;
+  name?: unknown;
+  kind?: unknown;
+  source_url?: unknown;
+}
+
+interface EventStateCleaner {
+  clearEventState?: (eventType: string, eventKey: string) => unknown;
+}
+
 /** 来源同步失败通知：只含稳定错误类别与 host，不透传含 token 的原始 URL。 */
-export function buildSourceSyncFailurePayload(row, err) {
+export function buildSourceSyncFailurePayload(
+  row: SourceRow | null | undefined,
+  err: { message?: unknown } | null | undefined,
+) {
   const name = safeNotifyName(row?.name, `资源 ${row?.id}`);
   const kind = syncErrorKind(err?.message || err);
   return {
@@ -329,9 +449,12 @@ export function buildSourceSyncFailurePayload(row, err) {
 }
 
 /** 同步成功后清理对应事件的 24h 去重状态；seam 不支持时静默跳过。 */
-export function clearSourceSyncEventState(notificationDelivery, eventKey) {
+export function clearSourceSyncEventState(notificationDelivery: unknown, eventKey: unknown): void {
   try {
-    notificationDelivery?.clearEventState?.('source_sync_failed', String(eventKey));
+    (notificationDelivery as EventStateCleaner | null | undefined)?.clearEventState?.(
+      'source_sync_failed',
+      String(eventKey),
+    );
   } catch {
     /* 清理失败只是可能抑制下一次同类通知 */
   }

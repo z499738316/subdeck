@@ -8,6 +8,8 @@
  * 冷却为全局设置 1–168 小时、默认 6 小时，按资源稳定键 resource:<id>；
  * 冷却按“尝试”计（投递失败不每 tick 重试）。
  */
+import type { PlatformDatabase } from '../../types/db.js';
+import type { DispatchFn } from './host-alert-dispatch.js';
 
 export const RESOURCE_CHANGE_COOLDOWN_DEFAULT = 6;
 export const RESOURCE_CHANGE_COOLDOWN_MIN = 1;
@@ -17,7 +19,7 @@ const NAME_MAX = 60;
 // eslint-disable-next-line no-control-regex -- 通知展示剥离 C0 控制字符与 DEL
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g;
 
-const KIND_LABELS = Object.freeze({
+const KIND_LABELS: Readonly<Record<string, string>> = Object.freeze({
   rules: '规则',
   tvbox_json: 'TVBox 源',
   legado_book_source: '书源合集',
@@ -26,7 +28,23 @@ const KIND_LABELS = Object.freeze({
   ai_model: 'AI 模型',
 });
 
-export function resourceKindLabel(kind, ruleType) {
+export interface ChangeSummary {
+  truncated?: unknown;
+  addedLines?: unknown;
+  removedLines?: unknown;
+  added?: unknown;
+  removed?: unknown;
+  modified?: unknown;
+}
+
+interface ResourceRow {
+  id?: unknown;
+  name?: unknown;
+  kind?: string;
+  rule_type?: string;
+}
+
+export function resourceKindLabel(kind: string, ruleType: string): string {
   if (kind === 'rules') {
     if (ruleType === 'replace') return '书源净化规则';
     if (ruleType === 'toc') return '书源目录规则';
@@ -35,7 +53,7 @@ export function resourceKindLabel(kind, ruleType) {
   return KIND_LABELS[kind] || '资源';
 }
 
-export function sanitizeResourceName(value) {
+export function sanitizeResourceName(value: unknown): string {
   const text = String(value ?? '')
     .replace(CONTROL_PATTERN, ' ')
     .replace(/\s+/g, ' ')
@@ -44,7 +62,7 @@ export function sanitizeResourceName(value) {
 }
 
 /** 版本摘要 → 变化规模文案；只输出计数，不输出字段名/条目名。 */
-export function formatChangeScale(summary, kind) {
+export function formatChangeScale(summary: ChangeSummary | null | undefined, kind: string): string {
   if (kind === 'ai_model') return '配置已更新';
   if (!summary || typeof summary !== 'object') return '配置已更新';
   if (summary.truncated) return '内容大量变化';
@@ -65,7 +83,7 @@ export function formatChangeScale(summary, kind) {
   return parts.length ? parts.join('；') : '配置已更新';
 }
 
-export function formatLocalTime(ms) {
+export function formatLocalTime(ms: number): string {
   try {
     return new Intl.DateTimeFormat('zh-CN', {
       timeZone: 'Asia/Shanghai',
@@ -83,7 +101,15 @@ export function formatLocalTime(ms) {
 }
 
 /** 构建摘要 payload；显式白名单字段，不传 row/summary 对象。 */
-export function buildResourceChangedPayload({ row, summary, nowMs }) {
+export function buildResourceChangedPayload({
+  row,
+  summary,
+  nowMs,
+}: {
+  row: ResourceRow;
+  summary?: ChangeSummary | null;
+  nowMs: number;
+}) {
   const name = sanitizeResourceName(row?.name);
   const kindLabel = resourceKindLabel(row?.kind, row?.rule_type);
   return {
@@ -101,7 +127,7 @@ export function buildResourceChangedPayload({ row, summary, nowMs }) {
   };
 }
 
-export function readCooldownHours(db) {
+export function readCooldownHours(db: PlatformDatabase): number {
   try {
     const row = db
       .prepare("SELECT value FROM settings WHERE key = 'resource_change_cooldown_hours'")
@@ -120,7 +146,12 @@ export function readCooldownHours(db) {
   return RESOURCE_CHANGE_COOLDOWN_DEFAULT;
 }
 
-export function withinCooldown(db, resourceId, nowMs, cooldownHours) {
+export function withinCooldown(
+  db: PlatformDatabase,
+  resourceId: unknown,
+  nowMs: number,
+  cooldownHours: number,
+): boolean {
   try {
     const row = db
       .prepare('SELECT last_notified_at FROM resource_change_notify_state WHERE resource_id = ?')
@@ -133,7 +164,7 @@ export function withinCooldown(db, resourceId, nowMs, cooldownHours) {
   }
 }
 
-export function markChangeAttempt(db, resourceId, nowMs) {
+export function markChangeAttempt(db: PlatformDatabase, resourceId: unknown, nowMs: number): void {
   try {
     db.prepare(
       `INSERT INTO resource_change_notify_state (resource_id, last_notified_at)
@@ -145,11 +176,28 @@ export function markChangeAttempt(db, resourceId, nowMs) {
   }
 }
 
+interface SyncResultLike {
+  changed?: unknown;
+  version?: { summary?: ChangeSummary | null } | null;
+}
+
 /**
  * 自动同步成功后的通知判定；返回是否真的尝试派发（有订阅渠道）。
  * 只在调用方确认“自动路径 + 已有基线 + changed + 应用成功”后调用。
  */
-export function maybeNotifyResourceChanged({ db, dispatch, row, result, nowMs }) {
+export function maybeNotifyResourceChanged({
+  db,
+  dispatch,
+  row,
+  result,
+  nowMs,
+}: {
+  db: PlatformDatabase;
+  dispatch: DispatchFn;
+  row: ResourceRow;
+  result?: SyncResultLike | null;
+  nowMs: number;
+}): boolean {
   if (!dispatch || !result?.changed || !result?.version?.summary) return false;
   const cooldownHours = readCooldownHours(db);
   if (withinCooldown(db, row.id, nowMs, cooldownHours)) return false;

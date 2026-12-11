@@ -7,6 +7,8 @@ import { outboundFetch } from '../../infra/outbound-http.js';
 import { clampText } from '../b3b/text.js';
 import { buildChannelRequestWithDeps } from '../notifications/delivery/request.js';
 import { deliverOnceWithDeps } from '../notifications/delivery/deliver.js';
+import type { PlatformDatabase, SqlRow, SqlValue } from '../../types/db.js';
+import type { NotifyPayload } from './monitor-notify.js';
 
 const LOG = 'b6a-notify';
 const AI_EVENT = 'ai_gateway_error_burst';
@@ -15,7 +17,7 @@ const AI_THRESHOLD = 5;
 const AI_COOLDOWN_MINUTES = 30;
 const MAX_ENTRIES = 200;
 
-const CATEGORY_LABELS = {
+const CATEGORY_LABELS: Record<string, string> = {
   stream_error: '流式中途错误',
   upstream_rate_limited: '上游限流 429',
   upstream_rejected: '上游拒绝请求 400/422',
@@ -29,7 +31,73 @@ const TITLE_MAX = 160;
 
 const DELIVERY_DEPS = Object.freeze({ clampText, fetchImpl: outboundFetch });
 
-function parseEvents(value) {
+interface CryptoSeam {
+  decryptSecret?: (payload: SqlValue) => string | null;
+}
+
+interface NotifierLog {
+  warn: (message: string, fields?: Record<string, unknown>) => void;
+}
+
+interface NotificationChannelRow extends SqlRow {
+  id: number;
+  name?: string;
+  type?: string;
+  enabled?: SqlValue;
+  events?: SqlValue;
+  config_encrypted?: SqlValue;
+}
+
+interface DeliveryChannel {
+  id: number;
+  name?: string;
+  type?: string;
+  enabled: boolean;
+  events: string[];
+  config: Record<string, unknown> | null;
+}
+
+interface DeliveryResult {
+  ok?: boolean;
+  kind?: string;
+  status?: number;
+  message?: string;
+}
+
+interface EventStateRow extends SqlRow {
+  last_dispatched_at?: string | null;
+}
+
+interface FailureEntry {
+  at: number;
+  category: string;
+  clientStatus: number;
+  upstreamStatus: number;
+  streamError: boolean;
+  requestId: string;
+}
+
+interface AiFailureInput {
+  aggregateId?: unknown;
+  aggregateName?: unknown;
+  model?: unknown;
+  errorType?: string;
+  clientStatus?: unknown;
+  upstreamStatus?: unknown;
+  streamError?: unknown;
+  requestId?: unknown;
+}
+
+interface NotifierContext {
+  db: PlatformDatabase;
+  crypto?: CryptoSeam | null;
+  log: NotifierLog;
+  pending: Set<Promise<unknown>>;
+  failures: Map<string, FailureEntry[]>;
+  durationMs?: number;
+}
+
+function parseEvents(value: unknown): string[] {
   try {
     const parsed = JSON.parse(String(value || '[]'));
     return Array.isArray(parsed) ? parsed.map(String) : [];
@@ -38,7 +106,10 @@ function parseEvents(value) {
   }
 }
 
-function parseConfig(crypto, row) {
+function parseConfig(
+  crypto: CryptoSeam | null | undefined,
+  row: NotificationChannelRow | null | undefined,
+): Record<string, unknown> | null {
   if (!row?.config_encrypted) return null;
   const plain = crypto?.decryptSecret?.(row.config_encrypted);
   if (!plain) return null;
@@ -50,7 +121,23 @@ function parseConfig(crypto, row) {
   }
 }
 
-function recordDelivery(ctx, { eventType, objectName, channel, result, reason }) {
+function recordDelivery(
+  ctx: NotifierContext,
+  {
+    eventType,
+    objectName,
+    channel,
+    result,
+    reason,
+  }: {
+    eventType?: unknown;
+    objectName?: unknown;
+    channel?: DeliveryChannel | null;
+    result: string;
+    reason?: unknown;
+    durationMs?: unknown;
+  },
+): void {
   try {
     ctx.db
       .prepare(
@@ -74,7 +161,11 @@ function recordDelivery(ctx, { eventType, objectName, channel, result, reason })
   }
 }
 
-async function deliverOnce(ctx, channel, payload) {
+async function deliverOnce(
+  ctx: NotifierContext,
+  channel: DeliveryChannel,
+  payload: Record<string, unknown>,
+): Promise<DeliveryResult> {
   const started = Date.now();
   let result;
   try {
@@ -93,19 +184,24 @@ async function deliverOnce(ctx, channel, payload) {
   return result;
 }
 
-function readEventState(ctx, type, key) {
+function readEventState(ctx: NotifierContext, type: unknown, key: unknown): EventStateRow | null {
   try {
     return (
-      ctx.db
+      (ctx.db
         .prepare('SELECT * FROM notification_event_state WHERE event_type = ? AND event_key = ?')
-        .get(String(type), String(key)) || null
+        .get(String(type), String(key)) as EventStateRow | undefined) || null
     );
   } catch {
     return null;
   }
 }
 
-function markEventDispatched(ctx, type, key, objectName) {
+function markEventDispatched(
+  ctx: NotifierContext,
+  type: string,
+  key: string,
+  objectName: unknown,
+): void {
   ctx.db
     .prepare(
       `INSERT INTO notification_event_state
@@ -119,7 +215,7 @@ function markEventDispatched(ctx, type, key, objectName) {
 }
 
 /** 清理某事件类型的去重状态（对象恢复/同步成功后调用）；异常吞掉。 */
-function clearEventState(ctx, eventType, eventKey) {
+function clearEventState(ctx: NotifierContext, eventType: unknown, eventKey: unknown): void {
   try {
     ctx.db
       .prepare('DELETE FROM notification_event_state WHERE event_type = ? AND event_key = ?')
@@ -129,21 +225,25 @@ function clearEventState(ctx, eventType, eventKey) {
   }
 }
 
-function listChannels(ctx) {
-  return ctx.db
-    .prepare('SELECT * FROM notification_channels ORDER BY id ASC')
-    .all()
-    .map((row) => ({
-      id: Number(row.id),
-      name: row.name,
-      type: row.type,
-      enabled: Boolean(row.enabled),
-      events: parseEvents(row.events),
-      config: parseConfig(ctx.crypto, row),
-    }));
+function listChannels(ctx: NotifierContext): DeliveryChannel[] {
+  return (
+    ctx.db
+      .prepare('SELECT * FROM notification_channels ORDER BY id ASC')
+      .all() as NotificationChannelRow[]
+  ).map((row) => ({
+    id: Number(row.id),
+    name: row.name,
+    type: row.type,
+    enabled: Boolean(row.enabled),
+    events: parseEvents(row.events),
+    config: parseConfig(ctx.crypto, row),
+  }));
 }
 
-function dispatch(ctx, payload = {}) {
+function dispatch(
+  ctx: NotifierContext,
+  payload: NotifyPayload = {},
+): { matched: number; queued: number; deduped?: boolean } {
   const {
     eventType,
     eventKey,
@@ -200,7 +300,12 @@ function dispatch(ctx, payload = {}) {
   }
 }
 
-function categorize({ errorType = '', clientStatus = 0, upstreamStatus = 0, streamError = false }) {
+function categorize({
+  errorType = '',
+  clientStatus = 0,
+  upstreamStatus = 0,
+  streamError = false,
+}: AiFailureInput): string {
   const client = Number(clientStatus) || 0;
   const upstream = Number(upstreamStatus) || 0;
   if (streamError) return 'stream_error';
@@ -215,7 +320,7 @@ function categorize({ errorType = '', clientStatus = 0, upstreamStatus = 0, stre
   return '';
 }
 
-function alertName(value) {
+function alertName(value: unknown): string {
   const text = String(value ?? '')
     .replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, ' ')
     .replace(/\s+/g, ' ')
@@ -224,7 +329,7 @@ function alertName(value) {
   return text.length > NAME_MAX ? `${text.slice(0, NAME_MAX - 1)}…` : text;
 }
 
-function formatRecentStatus(last) {
+function formatRecentStatus(last: FailureEntry | null | undefined): string {
   if (!last) return '最近状态：未知';
   if (last.streamError) return '最近状态：HTTP 200（流式中途错误）';
   const client = Number(last.clientStatus) || 0;
@@ -233,7 +338,7 @@ function formatRecentStatus(last) {
   return `最近状态：HTTP ${client}（未取得上游状态码）`;
 }
 
-function buildAlertPayload(failure, list) {
+function buildAlertPayload(failure: AiFailureInput, list: FailureEntry[]): NotifyPayload {
   const agg = alertName(failure.aggregateName) || '未命名聚合';
   const modelName = alertName(failure.model) || '未知模型';
   const categories = new Map();
@@ -262,7 +367,7 @@ function buildAlertPayload(failure, list) {
   };
 }
 
-function handleAiFailure(ctx, failure = {}) {
+function handleAiFailure(ctx: NotifierContext, failure: AiFailureInput = {}): void {
   const category = categorize(failure);
   if (!category) return;
   const key = `${Number(failure.aggregateId) || 0}|${alertName(failure.model)}`;
@@ -281,36 +386,47 @@ function handleAiFailure(ctx, failure = {}) {
   dispatch(ctx, buildAlertPayload(failure, list));
 }
 
-function handle(ctx, input = {}) {
+function handle(
+  ctx: NotifierContext,
+  input: NotifyPayload & AiFailureInput = {},
+): { matched: number; queued: number; deduped?: boolean } | void {
   if (input && typeof input === 'object' && typeof input.eventType === 'string') {
     return dispatch(ctx, input);
   }
   return handleAiFailure(ctx, input);
 }
 
-async function flush(ctx, timeoutMs = 2000) {
+async function flush(ctx: NotifierContext, timeoutMs = 2000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (ctx.pending.size && Date.now() < deadline) {
-    await Promise.race([...ctx.pending, new Promise((resolve) => setTimeout(resolve, 50))]);
+    await Promise.race([...ctx.pending, new Promise<void>((resolve) => setTimeout(resolve, 50))]);
   }
 }
 
-export function createNotificationDispatcher({ db, crypto }) {
+export function createNotificationDispatcher({
+  db,
+  crypto,
+}: {
+  db: PlatformDatabase;
+  crypto?: CryptoSeam | null;
+}) {
   const ctx = {
     db,
     crypto,
     log: moduleLogger(LOG),
-    pending: new Set(),
-    failures: new Map(),
+    pending: new Set<Promise<unknown>>(),
+    failures: new Map<string, FailureEntry[]>(),
   };
   return {
-    handle: (input) => handle(ctx, input),
-    dispatch: (payload) => dispatch(ctx, payload),
-    clearEventState: (eventType, eventKey) => clearEventState(ctx, eventType, eventKey),
-    deliverOnce: (channel, payload) => deliverOnce(ctx, channel, payload),
-    flush: (timeoutMs) => flush(ctx, timeoutMs),
+    handle: (input: NotifyPayload & AiFailureInput) => handle(ctx, input),
+    dispatch: (payload: NotifyPayload) => dispatch(ctx, payload),
+    clearEventState: (eventType: unknown, eventKey: unknown) =>
+      clearEventState(ctx, eventType, eventKey),
+    deliverOnce: (channel: DeliveryChannel, payload: Record<string, unknown>) =>
+      deliverOnce(ctx, channel, payload),
+    flush: (timeoutMs?: number) => flush(ctx, timeoutMs),
     __test: {
-      buildChannelRequest: (channel, payload) =>
+      buildChannelRequest: (channel: DeliveryChannel, payload: Record<string, unknown>) =>
         buildChannelRequestWithDeps(DELIVERY_DEPS, channel, payload),
     },
   };
