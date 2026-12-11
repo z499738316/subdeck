@@ -1,17 +1,43 @@
 /* S4-22 C2：M3U / TXT 直播列表解析（自 src/tvbox-checks.js 随迁，语义零改动）。 */
 import { safeHost } from '../../../shared/net-guard.js';
 
-function isUrlLike(value) {
+export interface LiveParseDeps {
+  clampText: (value: unknown, max: number) => string;
+}
+
+export interface LiveChannel {
+  name: string;
+  group: string;
+  tvgId: string;
+  host: string;
+  _url: string;
+}
+
+export interface LiveParseResult {
+  channels: LiveChannel[];
+  groupCount: number;
+  badLines: number;
+  parseStatus: string;
+  format: string;
+}
+
+interface PendingChannel {
+  name: string;
+  tvgId: string;
+  group: string;
+}
+
+function isUrlLike(value: unknown) {
   return /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(String(value || '').trim());
 }
 
-export function parseM3u(text, deps) {
+export function parseM3u(text: unknown, deps: LiveParseDeps): LiveParseResult {
   const lines = String(text || '')
     .replace(/^\uFEFF/, '')
     .split(/\r?\n/);
-  const channels = [];
-  const groups = new Set();
-  let pending = null;
+  const channels: LiveChannel[] = [];
+  const groups = new Set<string>();
+  let pending: PendingChannel | null = null;
   let badLines = 0;
   for (const raw of lines) {
     const line = raw.trim();
@@ -22,7 +48,7 @@ export function parseM3u(text, deps) {
       const comma = line.lastIndexOf(',');
       const head = comma >= 0 ? line.slice(0, comma) : line;
       const display = comma >= 0 ? line.slice(comma + 1).trim() : '';
-      const attrs = {};
+      const attrs: Record<string, string> = {};
       for (const match of head.matchAll(/([A-Za-z0-9_-]+)="([^"]*)"/g)) {
         attrs[match[1].toLowerCase()] = match[2];
       }
@@ -64,12 +90,12 @@ export function parseM3u(text, deps) {
   };
 }
 
-export function parseTxt(text, deps) {
+export function parseTxt(text: unknown, deps: LiveParseDeps): LiveParseResult {
   const lines = String(text || '')
     .replace(/^\uFEFF/, '')
     .split(/\r?\n/);
-  const channels = [];
-  const groups = new Set();
+  const channels: LiveChannel[] = [];
+  const groups = new Set<string>();
   let badLines = 0;
   let group = '';
   for (const raw of lines) {
@@ -113,7 +139,7 @@ export function parseTxt(text, deps) {
  * 解析 M3U / TXT 直播列表。坏行只计数并跳过，不影响其余频道。
  * 不保存完整频道 URL；返回的 _url 仅供本次运行的内存抽检使用。
  */
-export function parseTvboxLiveList(text, deps) {
+export function parseTvboxLiveList(text: unknown, deps: LiveParseDeps): LiveParseResult {
   const source = String(text || '');
   const trimmed = source.replace(/^\uFEFF/, '').trimStart();
   if (!trimmed) {

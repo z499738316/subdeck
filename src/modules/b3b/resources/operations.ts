@@ -31,14 +31,52 @@ import {
   syncResource,
 } from './import-preview.js';
 import { queryAvailability } from './availability.js';
+import type { PlatformDatabase } from '../../../types/db.js';
+import type { ResourcesContext } from './service.js';
+import type { NormalizeResult } from './normalize.js';
+import type { KeyChangePlan } from './key-change.js';
+import type { ResourceRow } from './repository.js';
+import type { ResourceWriteAi, ResourceWriteValue } from './write.js';
+import type { ResourceView } from './view.js';
+import type { AvailabilityOptions } from './availability.js';
+import type { AiKeyInput, AiKeyTestInput, AiUpstreamKeyRow } from './ai.js';
+import type { ImportPreviewInput, PreviewQuery } from './import-preview.js';
+import type { TvboxTemplatesInput } from './tvbox.js';
 
-const KINDS_SET = new Set(['rules', 'tvbox_json', 'legado_book_source', 'opml', 'raw', 'ai_model']);
+export interface ResourceListInput {
+  page?: unknown;
+  pageSize?: unknown;
+  kind?: unknown;
+  q?: unknown;
+  [key: string]: unknown;
+}
+
+export interface ResourceCreateInput {
+  kind?: unknown;
+  origin?: unknown;
+  [key: string]: unknown;
+}
+
+export interface PaginationQuery {
+  page?: unknown;
+  pageSize?: unknown;
+  [key: string]: unknown;
+}
+
+const KINDS_SET = new Set<unknown>([
+  'rules',
+  'tvbox_json',
+  'legado_book_source',
+  'opml',
+  'raw',
+  'ai_model',
+]);
 
 export function notFound(message = '资源不存在') {
   return new HttpError(404, message, { code: 'not_found' });
 }
 
-function assertKind(value) {
+function assertKind(value: unknown) {
   if (!KINDS_SET.has(value)) {
     throw new HttpError(422, '请求参数校验未通过', {
       code: 'validation_failed',
@@ -47,17 +85,20 @@ function assertKind(value) {
   }
 }
 
-function validationFailure(result) {
+function validationFailure(result: NormalizeResult) {
   return validationError(result.errors, result.errorDetails);
 }
 
-export function viewOf(db, row) {
+export function viewOf(
+  db: PlatformDatabase,
+  row: ResourceRow | null | undefined,
+): ResourceView | null {
   return row
     ? resourceView(row, { includeContent: true, hasKey: enabledKeyCount(db, row.id) > 0 })
     : null;
 }
 
-export function list(ctx, query = {}) {
+export function list(ctx: ResourcesContext, query: ResourceListInput = {}) {
   const { page, pageSize, offset } = readPagination(query);
   const kind = String(query.kind || '').trim();
   if (kind) assertKind(kind);
@@ -72,20 +113,20 @@ export function list(ctx, query = {}) {
   };
 }
 
-export function get(ctx, id) {
+export function get(ctx: ResourcesContext, id: unknown) {
   const row = findResourceRow(ctx.db, id);
   if (!row) throw notFound();
   return { view: viewOf(ctx.db, row), row };
 }
 
-function keyChangeInput(value) {
+function keyChangeInput(value: ResourceWriteValue): ResourceWriteAi | null | undefined {
   if (value.ai?.clearKey && value.ai.auth !== 'none') {
     throw validationError(['clearKey 需要同时将 AI 鉴权设为 none']);
   }
   return value.ai;
 }
 
-function rollbackQuietly(db) {
+function rollbackQuietly(db: PlatformDatabase) {
   try {
     db.exec('ROLLBACK');
   } catch {
@@ -93,11 +134,11 @@ function rollbackQuietly(db) {
   }
 }
 
-function keyChangeSummary(plan) {
+function keyChangeSummary(plan: KeyChangePlan | null | undefined) {
   return { cleared: Number(plan?.cleared) || 0, added: Boolean(plan?.added) };
 }
 
-export function create(ctx, input = {}) {
+export function create(ctx: ResourcesContext, input: ResourceCreateInput = {}) {
   assertKind(input.kind);
   const result = normalizeInput(input, null, ctx.normalizeDeps);
   if (result.errors.length) throw validationFailure(result);
@@ -130,14 +171,19 @@ export function create(ctx, input = {}) {
   };
 }
 
-function conflictRow(ctx, id) {
+function conflictRow(ctx: ResourcesContext, id: unknown) {
   return {
     conflict: true,
     currentRevision: Number(findResourceRow(ctx.db, id)?.revision || 0),
   };
 }
 
-export function update(ctx, id, input = {}, expectedRevision) {
+export function update(
+  ctx: ResourcesContext,
+  id: unknown,
+  input: ResourceCreateInput = {},
+  expectedRevision: unknown,
+) {
   const row = findResourceRow(ctx.db, id);
   if (!row) throw notFound();
   if (input.kind !== undefined && input.kind !== row.kind) {
@@ -182,7 +228,7 @@ export function update(ctx, id, input = {}, expectedRevision) {
   };
 }
 
-export function remove(ctx, id, expectedRevision) {
+export function remove(ctx: ResourcesContext, id: unknown, expectedRevision: unknown) {
   const row = findResourceRow(ctx.db, id);
   if (!row) throw notFound();
   if (!deleteResourceRow(ctx.db, row.id, expectedRevision)) return conflictRow(ctx, id);
@@ -194,10 +240,10 @@ export function remove(ctx, id, expectedRevision) {
   };
 }
 
-function copyKeys(ctx, sourceId, targetId) {
+function copyKeys(ctx: ResourcesContext, sourceId: unknown, targetId: number) {
   const keys = ctx.db
     .prepare('SELECT * FROM ai_upstream_keys WHERE resource_id = ? ORDER BY sort ASC, id ASC')
-    .all(Number(sourceId));
+    .all(Number(sourceId)) as AiUpstreamKeyRow[];
   const insertKey = ctx.db.prepare(
     `INSERT INTO ai_upstream_keys
       (resource_id, name, key_cipher, key_prefix, enabled, weight, sort, created_at)
@@ -218,7 +264,7 @@ function copyKeys(ctx, sourceId, targetId) {
   );
 }
 
-export function duplicate(ctx, id) {
+export function duplicate(ctx: ResourcesContext, id: unknown) {
   const row = findResourceRow(ctx.db, id);
   if (!row) throw notFound();
   const existing = viewOf(ctx.db, row);
@@ -231,13 +277,13 @@ export function duplicate(ctx, id) {
   return { resource, sourceId: Number(row.id), version: version.version?.versionNo || null };
 }
 
-export function availability(ctx, id, query = {}) {
+export function availability(ctx: ResourcesContext, id: unknown, query: AvailabilityOptions = {}) {
   const row = findResourceRow(ctx.db, id);
   if (!row || row.kind !== 'ai_model') throw notFound('AI 模型不存在');
   return queryAvailability(ctx.db, row, { ...query, now: ctx.clock() });
 }
 
-export async function sync(ctx, id, expectedRevision) {
+export async function sync(ctx: ResourcesContext, id: unknown, expectedRevision: unknown) {
   const row = findResourceRow(ctx.db, id);
   if (!row) throw notFound();
   if (!String(row.source_url || '').trim()) {
@@ -261,66 +307,71 @@ export async function sync(ctx, id, expectedRevision) {
   return { changed: result.changed, warnings: result.warnings || [], resource, version };
 }
 
-export async function importOnce(ctx, body = {}) {
+export async function importOnce(ctx: ResourcesContext, body: ImportPreviewInput = {}) {
   const preview = await importPreview(body, { fetchImpl: ctx.fetchImpl });
   return { preview, audit: auditImportDetail(preview) };
 }
 
-export function ruleFormat(ctx, query) {
+export function ruleFormat(ctx: ResourcesContext, query: PreviewQuery) {
   return previewRuleFormat(ctx.db, query);
 }
 
-export function versionsList(ctx, id, query) {
+export function versionsList(ctx: ResourcesContext, id: unknown, query: PaginationQuery) {
   return ctx.versions.list(id, readPagination(query));
 }
 
-export function versionsDiff(ctx, id, from, to) {
+export function versionsDiff(ctx: ResourcesContext, id: unknown, from: unknown, to: unknown) {
   return ctx.versions.diff(id, from, to);
 }
 
-export function versionsRestore(ctx, id, versionId, revision) {
+export function versionsRestore(
+  ctx: ResourcesContext,
+  id: unknown,
+  versionId: unknown,
+  revision: unknown,
+) {
   return ctx.versions.restore(id, versionId, { revision, actor: 'admin' });
 }
 
-export function aiResource(ctx, id) {
+export function aiResource(ctx: ResourcesContext, id: unknown): ResourceRow {
   const row = findResourceRow(ctx.db, id);
   if (!row) throw notFound('AI 模型不存在');
   return assertAiResource(row);
 }
 
-export function reveal(ctx, id) {
+export function reveal(ctx: ResourcesContext, id: unknown) {
   return revealKey(ctx.db, ctx.crypto, aiResource(ctx, id));
 }
 
-export function budget(ctx, id) {
+export function budget(ctx: ResourcesContext, id: unknown) {
   return budgetView(ctx.db, aiResource(ctx, id), ctx.clock());
 }
 
-export function keys(ctx, id) {
+export function keys(ctx: ResourcesContext, id: unknown) {
   return listKeys(ctx.db, aiResource(ctx, id), ctx.clock());
 }
 
-export function keyCreate(ctx, id, input) {
+export function keyCreate(ctx: ResourcesContext, id: unknown, input: AiKeyInput) {
   return createKey(ctx.db, ctx.crypto, aiResource(ctx, id), input, ctx.clock());
 }
 
-export function keyUpdate(ctx, id, keyId, input) {
+export function keyUpdate(ctx: ResourcesContext, id: unknown, keyId: unknown, input: AiKeyInput) {
   return updateKey(ctx.db, ctx.crypto, aiResource(ctx, id), keyId, input, ctx.clock());
 }
 
-export function keyDelete(ctx, id, keyId) {
+export function keyDelete(ctx: ResourcesContext, id: unknown, keyId: unknown) {
   return deleteKey(ctx.db, aiResource(ctx, id), keyId);
 }
 
-export function keyOrder(ctx, id, ids) {
+export function keyOrder(ctx: ResourcesContext, id: unknown, ids: unknown) {
   return orderKeys(ctx.db, aiResource(ctx, id), ids, ctx.clock());
 }
 
-export function keyTest(ctx, id, keyId, input) {
+export function keyTest(ctx: ResourcesContext, id: unknown, keyId: unknown, input: AiKeyTestInput) {
   return ctx.keyTests.test(ctx.db, ctx.crypto, aiResource(ctx, id), keyId, input, ctx.clock());
 }
 
-function requireTvbox(ctx, id) {
+function requireTvbox(ctx: ResourcesContext, id: unknown): ResourceRow {
   const row = findResourceRow(ctx.db, id);
   if (!row) throw notFound();
   if (row.kind !== 'tvbox_json') {
@@ -329,7 +380,12 @@ function requireTvbox(ctx, id) {
   return row;
 }
 
-export function tvboxUpdate(ctx, id, body, expectedRevision) {
+export function tvboxUpdate(
+  ctx: ResourcesContext,
+  id: unknown,
+  body: TvboxTemplatesInput,
+  expectedRevision: unknown,
+) {
   const row = requireTvbox(ctx, id);
   const templates = normalizeTemplates(body);
   if (!updateTvboxTemplates(ctx.db, row, templates, expectedRevision, ctx.clock)) {
@@ -338,7 +394,7 @@ export function tvboxUpdate(ctx, id, body, expectedRevision) {
   return { resource: viewOf(ctx.db, findResourceRow(ctx.db, id)), templates };
 }
 
-export function tvboxPreview(ctx, id, body) {
+export function tvboxPreview(ctx: ResourcesContext, id: unknown, body: TvboxTemplatesInput) {
   const row = requireTvbox(ctx, id);
   const templates = normalizeTemplates(body);
   return previewTemplates(ctx.db, row, templates, { fetchImpl: ctx.fetchImpl, clock: ctx.clock });

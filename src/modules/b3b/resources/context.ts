@@ -3,9 +3,10 @@ import { aiEndpointInfo, defaultAiEndpoints } from '../../../shared/ai/protocol/
 import { aiEndpointUnion, aiModelRows } from '../../../shared/ai/models.js';
 import { RULE_TYPE_PROXY, legadoRuleLabel, normalizeRuleType } from '../../legado/rules/index.js';
 import { KIND_INFO } from './kind-info.js';
+import type { AiModelEndpoint, AiModelResource } from '../../../types/ai.js';
 
 /* 模型摘要：对外名（映射）优先；多模型列「上游名 → 对外名」与总数。 */
-function aiModelSummary(ai) {
+function aiModelSummary(ai: AiModelResource) {
   const rows = aiModelRows(ai);
   if (rows.length <= 1) return rows[0]?.mappings[0] || ai.model || '未填写';
   return `${rows
@@ -16,7 +17,7 @@ function aiModelSummary(ai) {
 }
 
 /* 端点展示文本：保持旧格式（类型 label + 方法 + 路径），字符串端点按类型名兜底。 */
-function aiEndpointText(item) {
+function aiEndpointText(item: AiModelEndpoint | string) {
   if (typeof item === 'string') return item;
   return `${aiEndpointInfo(item.type)?.label || item.type}（${item.method} ${item.path}）`;
 }
@@ -25,7 +26,7 @@ function aiEndpointText(item) {
  * 端点类型行：所有行端点并集（多类型资源不因镜像只含首行而丢类型）；
  * 无模型时保持旧镜像/协议回退，单模型输出与改造前等价。
  */
-function aiEndpointSummary(ai) {
+function aiEndpointSummary(ai: AiModelResource) {
   const union = aiEndpointUnion(ai);
   if (union.length || aiModelRows(ai).length) return union.map(aiEndpointText).join('、');
   const endpoints =
@@ -35,8 +36,22 @@ function aiEndpointSummary(ai) {
   return endpoints.map(aiEndpointText).join('、');
 }
 
+export interface ResourceContextSource extends AiModelResource {
+  name?: unknown;
+  kind?: string;
+  ruleType?: unknown;
+  behavior?: unknown;
+  format?: unknown;
+  content?: string | null;
+  ai?: AiModelResource | null;
+}
+
 /** 提供给 AI 的当前资源上下文（超长时截断）。 */
-export function buildResourceContext(resource, content, maxChars = 60000) {
+export function buildResourceContext(
+  resource: ResourceContextSource | null | undefined,
+  content?: string | null,
+  maxChars = 60000,
+) {
   if (!resource) {
     return '当前没有打开任何资源。本次对话用于创建新配置。';
   }

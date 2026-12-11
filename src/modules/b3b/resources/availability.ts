@@ -7,18 +7,28 @@ import {
   normalizeTzMinutes,
   windowStart,
 } from './window.js';
+import type { PlatformDatabase, SqlRow, SqlValue } from '../../../types/db.js';
+import type { ResourceRow } from './repository.js';
+
+export interface AvailabilityOptions {
+  range?: unknown;
+  now?: number;
+  tzMinutes?: unknown;
+  model?: unknown;
+  [key: string]: unknown;
+}
 
 const AI_OK_EXPR = `(status >= 200 AND status < 300 AND COALESCE(CASE WHEN json_valid(detail) THEN json_extract(detail, '$.stream_error') END, 0) = 0)`;
 const AI_FAIL_EXPR = `(status >= 500 OR status = 429
       OR (status IN (400, 422) AND json_valid(detail) AND json_extract(detail, '$.error') IS NOT NULL)
       OR (json_valid(detail) AND COALESCE(json_extract(detail, '$.stream_error'), 0) = 1))`;
 
-function availabilityOf(ok, fail) {
+function availabilityOf(ok: number, fail: number) {
   const attempted = ok + fail;
   return { ok, fail, attempted, availability: attempted ? ok / attempted : null };
 }
 
-function totalsRow(row) {
+function totalsRow(row: Record<string, SqlValue> | null | undefined) {
   return {
     requests: Number(row?.requests) || 0,
     ...availabilityOf(Number(row?.ok) || 0, Number(row?.fail) || 0),
@@ -29,7 +39,7 @@ function totalsRow(row) {
   };
 }
 
-function attribution(row) {
+function attribution(row: ResourceRow) {
   const clauses = [];
   const params = [];
   const id = Number(row.id);
@@ -65,7 +75,7 @@ const TOTALS_SQL = `SELECT COUNT(*) AS requests,
   COALESCE(SUM(CASE WHEN first_byte_ms > 0 THEN 1 ELSE 0 END), 0) AS latency_samples,
   MAX(created_at) AS last_seen_at FROM access_logs WHERE `;
 
-function series(buckets, byKey) {
+function series(buckets: Array<{ key: string; label: string }>, byKey: Map<unknown, SqlRow>) {
   return buckets.map((bucket) => {
     const row = byKey.get(bucket.key);
     const ok = Number(row?.ok) || 0;
@@ -82,9 +92,9 @@ function series(buckets, byKey) {
 }
 
 export function queryAvailability(
-  db,
-  row,
-  { range = '24h', now = Date.now(), tzMinutes = 0, model = '' } = {},
+  db: PlatformDatabase,
+  row: ResourceRow,
+  { range = '24h', now = Date.now(), tzMinutes = 0, model = '' }: AvailabilityOptions = {},
 ) {
   const selectedRange = normalizeRange(range, TRAFFIC_RANGES, '24h');
   const tz = normalizeTzMinutes(tzMinutes);
@@ -94,7 +104,10 @@ export function queryAvailability(
   const base = attribution(row);
   const selectedModel = String(model ?? '').trim();
   const filter = selectedModel ? ' AND model = ?' : '';
-  const params = [...base.params, ...(selectedModel ? [selectedModel] : [])];
+  const params: Array<string | number> = [
+    ...base.params,
+    ...(selectedModel ? [selectedModel] : []),
+  ];
   const where = `kind = 'ai' AND created_at >= ? AND ${base.clause}${filter}`;
   const totals = totalsRow(db.prepare(TOTALS_SQL + where).get(since, ...params));
   const current = totalsRow(db.prepare(TOTALS_SQL + where).get(currentSince, ...params));
@@ -109,7 +122,7 @@ export function queryAvailability(
        FROM access_logs WHERE ${where} GROUP BY bucket`,
     )
     .all(since, ...params);
-  const byKey = new Map(rows.map((item) => [item.bucket, item]));
+  const byKey = new Map<unknown, SqlRow>(rows.map((item) => [item.bucket, item]));
   return {
     resourceId: Number(row.id),
     resourceName: row.name,

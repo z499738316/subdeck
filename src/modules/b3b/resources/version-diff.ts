@@ -4,7 +4,23 @@ import { buildLineDisplay, redactDeepWithFlag } from './versions-service.js';
 import { createDiffLinesForPayload } from './versions-service.js';
 import { splitLines } from './versions-service.js';
 
-export function versionMetaForDiff(row) {
+export interface VersionMetaRow {
+  id?: unknown;
+  version_no?: unknown;
+  created_at?: unknown;
+  source?: unknown;
+  content_hash?: unknown;
+}
+
+export interface FieldDiff {
+  key: string;
+  label: string;
+  oldValue: unknown;
+  newValue: unknown;
+  redacted: boolean;
+}
+
+export function versionMetaForDiff(row: VersionMetaRow) {
   return {
     id: Number(row.id),
     versionNo: Number(row.version_no),
@@ -14,7 +30,7 @@ export function versionMetaForDiff(row) {
   };
 }
 
-const FIELD_LABELS = {
+const FIELD_LABELS: Record<string, string> = {
   behavior: '规则行为',
   format: '输出格式',
   protocol: '协议',
@@ -37,7 +53,7 @@ const FIELD_LABELS = {
   'pricing.unitPrice': '单位单价',
 };
 
-function aiModelsSummary(value) {
+function aiModelsSummary(value: unknown) {
   if (!Array.isArray(value)) return value;
   return `${value.length} 个：${value
     .map((item) => {
@@ -51,7 +67,7 @@ function aiModelsSummary(value) {
     .join('、')}`;
 }
 
-export function buildFieldDiff(fromPayload, toPayload) {
+export function buildFieldDiff(fromPayload: unknown, toPayload: unknown): FieldDiff[] {
   const fields = [];
   for (const key of changedFieldKeys(fromPayload, toPayload)) {
     const oldRaw = payloadFieldValue(fromPayload, key);

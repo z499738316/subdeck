@@ -36,12 +36,46 @@ import {
   resolveRelativeTvboxUrls,
   validateTvboxConfig,
 } from '../../tvbox/core/index.js';
+import type { FetchLike } from './service.js';
+
+export interface ImportResourceOptions {
+  url?: unknown;
+  kind?: unknown;
+  ruleType?: unknown;
+  fetchImpl?: FetchLike | null;
+  maxBytes?: number;
+}
+
+export interface FetchedText {
+  bytes?: number;
+  finalUrl?: string;
+  text?: string;
+  contentType?: unknown;
+  redirect?: unknown;
+  [key: string]: unknown;
+}
+
+export interface ImportBaseResult {
+  kind: string;
+  ruleType?: string;
+  bytes: number;
+  finalUrl: string;
+  suggestedName: string;
+}
+
+export interface ImportedResource extends ImportBaseResult {
+  decodedKind?: string;
+  warnings?: string[];
+  content: string;
+  format?: string;
+  stats?: unknown;
+}
 
 /**
  * GitHub 的 blob / raw 页面地址返回 HTML，直接导入会失败。
  * 导入前统一转换为 raw.githubusercontent.com 地址；其他链接原样返回。
  */
-export function normalizeImportUrl(value) {
+export function normalizeImportUrl(value: unknown): string {
   const sourceUrl = String(value ?? '').trim();
   let parsed;
   try {
@@ -55,7 +89,7 @@ export function normalizeImportUrl(value) {
   return `https://raw.githubusercontent.com/${match[1]}/${match[2]}/${match[3]}`;
 }
 
-function suggestedNameFromUrl(finalUrl) {
+function suggestedNameFromUrl(finalUrl: string): string {
   try {
     const url = new URL(finalUrl);
     const last = decodeURIComponent(url.pathname.split('/').filter(Boolean).pop() || '');
@@ -69,7 +103,7 @@ function suggestedNameFromUrl(finalUrl) {
   }
 }
 
-function looksLikeHtml(text) {
+function looksLikeHtml(text: unknown): boolean {
   const head = String(text || '')
     .trimStart()
     .slice(0, 200)
@@ -81,7 +115,7 @@ function looksLikeHtml(text) {
  * 第三方规则集常见两种格式：逐行 text，或 rule-provider 的 YAML payload。
  * 资源编辑器统一保存逐行内容，输出时再按资源自身的 format 转换。
  */
-export function convertRuleImportContent(text) {
+export function convertRuleImportContent(text: unknown): string {
   const source = String(text ?? '')
     .replace(/^\uFEFF/, '')
     .replace(/\r\n?/g, '\n');
@@ -106,7 +140,13 @@ export function convertRuleImportContent(text) {
   return source.endsWith('\n') ? source : `${source}\n`;
 }
 
-export async function importResourceFromUrl({ url, kind, ruleType, fetchImpl, maxBytes } = {}) {
+export async function importResourceFromUrl({
+  url,
+  kind,
+  ruleType,
+  fetchImpl,
+  maxBytes,
+}: ImportResourceOptions = {}): Promise<ImportedResource> {
   const sourceUrl = normalizeImportUrl(url);
   if (!sourceUrl) throw new HttpError(400, '请填写第三方链接');
   // 3.0 不保留 1.19 前的 mihomo_rules 别名；迁移后的库只有 rules。
@@ -146,7 +186,7 @@ export async function importResourceFromUrl({ url, kind, ruleType, fetchImpl, ma
   return { ...result, content: fetched.text };
 }
 
-function importTvboxContent(result, fetched) {
+function importTvboxContent(result: ImportBaseResult, fetched: FetchedText): ImportedResource {
   const decoded = decodeTvboxPayload(fetched.text);
   const config = parseTvboxJson(decoded.text, '导入的 TVBox 配置');
   if (isTvboxMultiRepo(config)) {
@@ -154,7 +194,7 @@ function importTvboxContent(result, fetched) {
      * 多仓索引保存为 TVBox 源，聚合时展开为 urls。导入时就把相对子地址
      * 按最终响应地址转成绝对地址，避免来源重定向后基准地址不一致。
      */
-    const warnings = [];
+    const warnings: string[] = [];
     const urls = normalizeTvboxMultiRepoUrls(config.urls, {
       baseUrl: fetched.finalUrl,
       label: '导入的 TVBox 多仓',
@@ -174,7 +214,7 @@ function importTvboxContent(result, fetched) {
   validateTvboxConfig(config, '导入的 TVBox 配置');
   // 资源保存后会脱离来源地址；导入时把所有相对资源路径解析为绝对地址。
   resolveRelativeTvboxUrls(config, fetched.finalUrl);
-  const warnings = [];
+  const warnings: string[] = [];
   collectTvboxWarnings(config, '导入的 TVBox 配置', warnings);
   return {
     ...result,
@@ -184,7 +224,11 @@ function importTvboxContent(result, fetched) {
   };
 }
 
-function importRulesContent(result, fetched, resourceRuleType) {
+function importRulesContent(
+  result: ImportBaseResult,
+  fetched: FetchedText,
+  resourceRuleType: string,
+): ImportedResource {
   if (!isLegadoRuleType(resourceRuleType)) {
     return {
       ...result,
@@ -215,7 +259,7 @@ function importRulesContent(result, fetched, resourceRuleType) {
   };
 }
 
-function importBookSourceContent(result, fetched) {
+function importBookSourceContent(result: ImportBaseResult, fetched: FetchedText): ImportedResource {
   if (looksLikeHtml(fetched.text)) {
     throw new HttpError(502, '链接返回的是网页，不是书源 JSON');
   }

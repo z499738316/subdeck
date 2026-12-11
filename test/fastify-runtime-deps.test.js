@@ -194,7 +194,7 @@ function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFil
     ['profile', 14],
     ['holidays', 14],
     ['b4', 20],
-    ['b3b', 78],
+    ['b3b', 101],
   ]) {
     const allFiles = fs
       .readdirSync(path.join(root, 'src/modules', dir), { recursive: true })
@@ -245,7 +245,7 @@ function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFil
   return scanned;
 }
 
-test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 78 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d）', () => {
+test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 101 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d）', () => {
   const runtime = new Set(
     listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
   );
@@ -283,8 +283,8 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
   const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
   assert.equal(
     scanned.length,
-    164,
-    '批次 4a/4b/4c/5a/5b/5c/5d 的 164 个 modules .ts 必须全部纳入运行时依赖扫描',
+    187,
+    '批次 4a/4b/4c/5a/5b/5c/5d 的 187 个 modules .ts 必须全部纳入运行时依赖扫描',
   );
 });
 

@@ -7,12 +7,12 @@
 
 export const TRAFFIC_RANGES = ['24h', '7d', '30d'];
 
-export function normalizeRange(value, allowed, fallback) {
+export function normalizeRange(value: unknown, allowed: readonly string[], fallback: string) {
   const range = String(value || '');
   return allowed.includes(range) ? range : fallback;
 }
 
-function pad2(n) {
+function pad2(n: number) {
   return String(n).padStart(2, '0');
 }
 
@@ -24,18 +24,18 @@ function pad2(n) {
  * 校验：只接受 [-1439, 1439] 的整数；缺省、'abc'、越界等一律回落 0（UTC，
  * 向后兼容不带 tz 参数的老客户端）。
  */
-export function normalizeTzMinutes(value) {
+export function normalizeTzMinutes(value: unknown) {
   const n = Number(value);
   if (!Number.isInteger(n) || n < -1439 || n > 1439) return 0;
   return n;
 }
 
 /** 把真实时间点平移 tz 分钟后用 UTC getter 读出的「UTC+tz 墙钟」日期键。 */
-function tzDateKey(wall) {
+function tzDateKey(wall: Date) {
   return `${wall.getUTCFullYear()}-${pad2(wall.getUTCMonth() + 1)}-${pad2(wall.getUTCDate())}`;
 }
 
-function tzHourKey(wall) {
+function tzHourKey(wall: Date) {
   return `${tzDateKey(wall)}T${pad2(wall.getUTCHours())}`;
 }
 
@@ -43,7 +43,7 @@ function tzHourKey(wall) {
  * 统计窗口起点（返回真实 UTC 时刻）。先把 now 平移进「UTC+tz」墙钟空间做
  * 小时/天截断，再平移回来，保证窗口边界对齐用户本地的整点/午夜。
  */
-export function windowStart(range, now, tzMinutes = 0) {
+export function windowStart(range: string, now: number, tzMinutes: unknown = 0) {
   const tz = normalizeTzMinutes(tzMinutes);
   const wall = new Date(now + tz * 60000);
   if (range === '24h') {
@@ -62,7 +62,7 @@ export function windowStart(range, now, tzMinutes = 0) {
  * 偏移是客户端上报的当前固定值，对实行夏令时的时区，历史日期的墙钟可能
  * 偏差 1 小时（中国不实行夏令时，主用户群不受影响）。
  */
-export function buildBuckets(range, now = Date.now(), tzMinutes = 0) {
+export function buildBuckets(range: string, now = Date.now(), tzMinutes: unknown = 0) {
   const tz = normalizeTzMinutes(tzMinutes);
   const start = windowStart(range, now, tz);
   const wallStart = start.getTime() + tz * 60000;
@@ -94,7 +94,7 @@ export function buildBuckets(range, now = Date.now(), tzMinutes = 0) {
  * 与容器 TZ / tzdata 彻底解耦。修饰符只由 clamp 过的整数拼出（数字、
  * 符号、冒号），不存在注入面。
  */
-export function bucketExpression(range, tzMinutes = 0) {
+export function bucketExpression(range: string, tzMinutes: unknown = 0) {
   const tz = normalizeTzMinutes(tzMinutes);
   const sign = tz < 0 ? '-' : '+';
   const abs = Math.abs(tz);

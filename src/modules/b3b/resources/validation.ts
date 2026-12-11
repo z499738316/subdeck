@@ -1,9 +1,22 @@
 /* B3b 资源校验清单：内容/来源问题聚合与分页（R2）。 */
 import { paginationOf, readPagination } from '../service.js';
+import type { ResourceRow } from './repository.js';
+import type { ResourcesContext } from './service.js';
+
+interface ValidationIssue {
+  level: string;
+  message: string;
+}
+
+export interface ValidationQuery {
+  page?: unknown;
+  pageSize?: unknown;
+  [key: string]: unknown;
+}
 
 const CONTENT_MAX_BYTES = 4 * 1024 * 1024;
 
-function issuesOf(row) {
+function issuesOf(row: ResourceRow): ValidationIssue[] {
   const issues = [];
   const content = String(row.content || '');
   if (row.kind !== 'ai_model' && !content.trim())
@@ -24,7 +37,7 @@ function issuesOf(row) {
   return issues;
 }
 
-function validationItems(rows) {
+function validationItems(rows: ResourceRow[]) {
   const items = [];
   for (const row of rows) {
     const issues = issuesOf(row);
@@ -45,11 +58,11 @@ function validationItems(rows) {
   return items;
 }
 
-export function validation(ctx, query = {}) {
+export function validation(ctx: ResourcesContext, query: ValidationQuery = {}) {
   const { page, pageSize } = readPagination(query);
   const rows = ctx.db
     .prepare('SELECT * FROM resources WHERE merged_into IS NULL ORDER BY id ASC')
-    .all();
+    .all() as ResourceRow[];
   const withIssues = validationItems(rows);
   const summary = {
     resources: rows.length,

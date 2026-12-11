@@ -379,6 +379,30 @@ const MIGRATED_B3B_JS = [
   'src/modules/b3b/aggregates/tvbox-index/build.js',
   'src/modules/b3b/aggregates/tvbox-index/entries.js',
   'src/modules/b3b/aggregates/tvbox-index/resources.js',
+  // 批次 5e：resources 顶层 23 个旧 .js 路径（子目录 ai-config/normalize/versions 22 个 .js 属 5f）。
+  'src/modules/b3b/resources/ai.js',
+  'src/modules/b3b/resources/availability.js',
+  'src/modules/b3b/resources/constants.js',
+  'src/modules/b3b/resources/content.js',
+  'src/modules/b3b/resources/context.js',
+  'src/modules/b3b/resources/import-preview.js',
+  'src/modules/b3b/resources/import.js',
+  'src/modules/b3b/resources/intervals.js',
+  'src/modules/b3b/resources/key-change.js',
+  'src/modules/b3b/resources/kind-info.js',
+  'src/modules/b3b/resources/live-parse.js',
+  'src/modules/b3b/resources/normalize.js',
+  'src/modules/b3b/resources/operations.js',
+  'src/modules/b3b/resources/repository.js',
+  'src/modules/b3b/resources/service.js',
+  'src/modules/b3b/resources/tvbox.js',
+  'src/modules/b3b/resources/validation.js',
+  'src/modules/b3b/resources/version-diff.js',
+  'src/modules/b3b/resources/versions-service.js',
+  'src/modules/b3b/resources/versions.js',
+  'src/modules/b3b/resources/view.js',
+  'src/modules/b3b/resources/window.js',
+  'src/modules/b3b/resources/write.js',
 ];
 
 function assertModuleSubdirTsOnly(relDir, expectedTs) {
@@ -413,6 +437,20 @@ function assertB3bAggregatesMigratedTsOnly() {
   // 批次 5d：aggregates 递归 54 个 .ts（13 + access-keys 6 + config-build 6 + 5d 29）、0 个 .js；
   // resources/** 仍为 .js，不在该断言内。
   assertModuleDirTsOnly('b3b/aggregates', 54);
+}
+
+// 批次 5e：resources 只断言顶层 23 个 .ts / 0 个 .js；子目录 22 个 .js 是 5f 范围，
+// 不得递归断言整目录 0 .js（否则会把合法 5f 文件误报）。
+function assertB3bResourcesTopLevelTsOnly(expectedTs) {
+  const entries = fs.readdirSync(path.join(root, 'src/modules/b3b/resources'), {
+    withFileTypes: true,
+  });
+  const js = entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
+    .map((entry) => entry.name);
+  const ts = entries.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length;
+  assert.deepEqual(js, [], 'src/modules/b3b/resources 顶层不得有 .js（子目录 22 个 .js 属 5f）');
+  assert.equal(ts, expectedTs, `src/modules/b3b/resources 顶层必须恰为 ${expectedTs} 个 .ts`);
 }
 
 function assertB3bTopLevelTsOnly(expectedTs) {
@@ -471,6 +509,26 @@ function assertMigratedAiDir(dir, expectedTs) {
   assert.equal(ts, expectedTs, `src/shared/ai/${dir} 必须恰为 ${expectedTs} 个 .ts`);
 }
 
+// 批次 5e：resources 只断言顶层 23 个 .ts / 0 个 .js；子目录 22 个 .js 属 5f，
+// 不递归、不按子目录计数（新增子目录 .js 由 check:no-new-js 拦截，不在本测试误报）。
+function assertB3bResourcesMigratedDirs() {
+  assertB3bResourcesTopLevelTsOnly(23);
+}
+
+function assertMigratedJsPathsAbsent() {
+  for (const old of [
+    ...MIGRATED_AI_TOP_LEVEL_JS,
+    ...MIGRATED_HOLIDAY_PRICING_JS,
+    ...MIGRATED_MODULES_JS,
+    ...MIGRATED_LOGS_PROFILE_JS,
+    ...MIGRATED_HOLIDAY_JS,
+    ...MIGRATED_B4_JS,
+    ...MIGRATED_B3B_JS,
+  ]) {
+    assert.equal(fs.existsSync(path.join(root, old)), false, `${old} 必须不存在`);
+  }
+}
+
 test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
   for (const file of REMOVED_FILES) {
     assert.equal(fs.existsSync(path.join(root, file)), false, `${file} 必须不存在`);
@@ -518,17 +576,9 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
   assertModuleSubdirTsOnly('src/modules/b3b/subscriptions', 6);
   assertB3bTopLevelTsOnly(8);
   assertB3bAggregatesMigratedTsOnly();
-  for (const old of [
-    ...MIGRATED_AI_TOP_LEVEL_JS,
-    ...MIGRATED_HOLIDAY_PRICING_JS,
-    ...MIGRATED_MODULES_JS,
-    ...MIGRATED_LOGS_PROFILE_JS,
-    ...MIGRATED_HOLIDAY_JS,
-    ...MIGRATED_B4_JS,
-    ...MIGRATED_B3B_JS,
-  ]) {
-    assert.equal(fs.existsSync(path.join(root, old)), false, `${old} 必须不存在`);
-  }
+  // 批次 5e：resources 顶层 23/0；子目录 ai-config 10 + normalize 6 + versions 6 仍为 .js。
+  assertB3bResourcesMigratedDirs();
+  assertMigratedJsPathsAbsent();
 });
 
 test('相对 import 目标真实存在，且不指向已删除路径（文件+行号）', () => {

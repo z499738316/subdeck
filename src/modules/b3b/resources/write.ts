@@ -5,6 +5,50 @@ import { serializeAiBudget } from '../../../shared/ai/budget-config.js';
 import { normalizeBillingMode } from '../../../shared/ai/pricing/cost.js';
 import { isPlainObject } from '../../../shared/object.js';
 import { clampText } from '../../../shared/string.js';
+import type { AiModelEntry } from '../../../types/ai.js';
+import type { PlatformDatabase } from '../../../types/db.js';
+
+/** 归一化后的资源写入值（DB 列值；JSON 列在此转换为文本）。 */
+export interface ResourceWriteAi {
+  protocol?: string | null;
+  endpoints?: unknown[] | null;
+  baseUrl?: string | null;
+  model?: string | null;
+  models?: unknown[] | null;
+  modelType?: string | null;
+  capabilities?: unknown[] | null;
+  typeConfig?: Record<string, unknown> | null;
+  limits?: Record<string, unknown> | null;
+  auth?: string | null;
+  allowPrivate?: boolean | number | null;
+  thinkingPolicy?: string | null;
+  pricing?: Record<string, unknown> | null;
+  budget?: unknown;
+  keyStrategy?: string | null;
+  [key: string]: unknown;
+}
+
+export interface ResourceWriteValue {
+  slug?: string;
+  name?: string;
+  kind?: string;
+  ruleType?: string;
+  behavior?: string | null;
+  format?: string | null;
+  interval?: number | null;
+  description?: string | null;
+  content?: string | null;
+  sourceUrl?: string | null;
+  sourceAutoUpdate?: boolean | number | null;
+  sourceInterval?: number | null;
+  enabled?: boolean | number | null;
+  ai?: ResourceWriteAi | null;
+  [key: string]: unknown;
+}
+
+export interface WriteClock {
+  now: string;
+}
 
 const BASE_COLUMNS =
   'slug, name, kind, rule_type, behavior, format, interval, description, content, ' +
@@ -16,15 +60,15 @@ const AI_COLUMNS =
   'ai_multiplier, ai_pricing_configured, ai_billing_mode, ai_billing_expression, ' +
   'ai_billing_unit, ai_billing_unit_size, ai_billing_unit_price, ai_budget, ai_key_strategy';
 
-function list(value) {
+function list(value: unknown) {
   return JSON.stringify(Array.isArray(value) ? value : []);
 }
 
-function object(value) {
+function object(value: unknown) {
   return JSON.stringify(isPlainObject(value) ? value : {});
 }
 
-function aiModelValues(kind, ai, models) {
+function aiModelValues(kind: string, ai: ResourceWriteAi, models: AiModelEntry[]) {
   const model = kind === 'ai_model' && models.length ? aiModelMirror({ models }) : ai.model || '';
   return [
     ai.protocol || '',
@@ -42,7 +86,7 @@ function aiModelValues(kind, ai, models) {
   ];
 }
 
-function aiPricingValues(kind, ai) {
+function aiPricingValues(kind: string, ai: ResourceWriteAi) {
   const pricing = isPlainObject(ai.pricing) ? ai.pricing : {};
   return [
     Number(pricing.input) || 0,
@@ -62,14 +106,14 @@ function aiPricingValues(kind, ai) {
   ];
 }
 
-function aiValues(kind, ai = {}) {
+function aiValues(kind: string, ai: ResourceWriteAi = {}) {
   const models = Array.isArray(ai.models)
     ? ai.models.map((item) => normalizeAiModelEntry(item))
     : [];
   return [...aiModelValues(kind, ai, models), ...aiPricingValues(kind, ai)];
 }
 
-function baseValues(value) {
+function baseValues(value: ResourceWriteValue) {
   return [
     value.slug,
     value.name,
@@ -87,7 +131,11 @@ function baseValues(value) {
   ];
 }
 
-export function insertResourceRow(db, value, { now }) {
+export function insertResourceRow(
+  db: PlatformDatabase,
+  value: ResourceWriteValue,
+  { now }: WriteClock,
+): number {
   const base = BASE_COLUMNS.replace('revision, ', '');
   const ai = AI_COLUMNS.split(', ');
   const marks = `${'?, '.repeat(15)}${ai.map(() => '?').join(', ')}`;
@@ -98,7 +146,13 @@ export function insertResourceRow(db, value, { now }) {
   return Number(result.lastInsertRowid);
 }
 
-export function updateResourceRow(db, id, value, expectedRevision, { now }) {
+export function updateResourceRow(
+  db: PlatformDatabase,
+  id: unknown,
+  value: ResourceWriteValue,
+  expectedRevision: unknown,
+  { now }: WriteClock,
+): boolean {
   const assignments = [
     'slug = ?',
     'name = ?',
@@ -129,7 +183,11 @@ export function updateResourceRow(db, id, value, expectedRevision, { now }) {
   return Number(result.changes) > 0;
 }
 
-export function deleteResourceRow(db, id, expectedRevision) {
+export function deleteResourceRow(
+  db: PlatformDatabase,
+  id: unknown,
+  expectedRevision: unknown,
+): boolean {
   const result = db
     .prepare('DELETE FROM resources WHERE id = ? AND revision = ?')
     .run(Number(id), Number(expectedRevision));
@@ -137,7 +195,13 @@ export function deleteResourceRow(db, id, expectedRevision) {
 }
 
 /** 来源同步：只改 content 与同步时间；条件 revision 失败返回 false。 */
-export function applySyncRow(db, id, expectedRevision, content, nowIso) {
+export function applySyncRow(
+  db: PlatformDatabase,
+  id: unknown,
+  expectedRevision: unknown,
+  content: unknown,
+  nowIso: string,
+): boolean {
   const result = db
     .prepare(
       `UPDATE resources SET content = ?, source_synced_at = ?, source_checked_at = ?,
@@ -152,7 +216,12 @@ export function applySyncRow(db, id, expectedRevision, content, nowIso) {
  * 来源同步成功但内容未变：只推进同步/检查时间并清空错误。
  * 不 bump revision、不改 content、不写 updated_at，避免无意义冲突与版本历史。
  */
-export function markSyncChecked(db, id, expectedRevision, nowIso) {
+export function markSyncChecked(
+  db: PlatformDatabase,
+  id: unknown,
+  expectedRevision: unknown,
+  nowIso: string,
+): boolean {
   const result = db
     .prepare(
       `UPDATE resources SET source_synced_at = ?, source_checked_at = ?, source_error = ''
@@ -163,7 +232,13 @@ export function markSyncChecked(db, id, expectedRevision, nowIso) {
 }
 
 /** 来源同步失败：记录检查时间与脱敏错误摘要，供界面展示与自动同步退避。 */
-export function markSyncFailed(db, id, expectedRevision, nowIso, error) {
+export function markSyncFailed(
+  db: PlatformDatabase,
+  id: unknown,
+  expectedRevision: unknown,
+  nowIso: string,
+  error: unknown,
+): boolean {
   const result = db
     .prepare(
       `UPDATE resources SET source_checked_at = ?, source_error = ?

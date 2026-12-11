@@ -21,6 +21,42 @@ import {
 import { applySyncRow, markSyncChecked, markSyncFailed } from './write.js';
 import { aiView } from './view.js';
 import { enabledKeyCount } from './ai.js';
+import type { PlatformDatabase } from '../../../types/db.js';
+import type { AggregatePreviewRow, ResourceRow } from './repository.js';
+import type { ImportedResource } from './import.js';
+import type { FetchLike } from './service.js';
+
+export interface ImportPreviewInput {
+  url?: unknown;
+  kind?: unknown;
+  ruleType?: unknown;
+}
+
+export interface PreviewDeps {
+  fetchImpl?: FetchLike | null;
+}
+
+export interface RuleFormatPreview {
+  format: string;
+  contentType: string;
+  content: unknown;
+  stats: unknown;
+  skipped: unknown[];
+  lastModified: unknown;
+}
+
+export interface SyncDeps {
+  fetchImpl?: FetchLike | null;
+  clock?: () => number;
+}
+
+export interface PreviewQuery {
+  format?: unknown;
+  resourceId?: unknown;
+  aggregateId?: unknown;
+  strategy?: unknown;
+  [key: string]: unknown;
+}
 
 export const IMPORT_KINDS = ['rules', 'tvbox_json', 'legado_book_source', 'opml', 'raw'];
 // 01 §6.1：资源/导入最终内容上限 4 MiB（UTF-8）。拉取阶段只多读 1 字节，
@@ -28,7 +64,7 @@ export const IMPORT_KINDS = ['rules', 'tvbox_json', 'legado_book_source', 'opml'
 export const CONTENT_MAX_BYTES = 4 * 1024 * 1024;
 export const FETCH_MAX_BYTES = CONTENT_MAX_BYTES + 1;
 
-function importError(message, status = 422) {
+function importError(message: string, status = 422) {
   return new HttpError(status, message, { code: 'validation_failed' });
 }
 
@@ -39,17 +75,17 @@ function contentTooLarge() {
   });
 }
 
-function contentBytes(value) {
+function contentBytes(value: unknown) {
   return Buffer.byteLength(String(value ?? ''), 'utf8');
 }
 
 /** 转换（TVBox Base64/pretty、规则 YAML、书源 JSON）后的最终内容复检。 */
-function assertConvertedContentLimit(result) {
+function assertConvertedContentLimit(result: ImportedResource): ImportedResource {
   if (contentBytes(result?.content) > CONTENT_MAX_BYTES) throw contentTooLarge();
   return result;
 }
 
-function mapFetchError(err) {
+function mapFetchError(err: { message?: unknown; status?: unknown } | null | undefined) {
   if (!(err instanceof HttpError)) return err;
   if (err.status === 504) return err;
   // fetch 层按 maxBytes=4 MiB+1 读取；content-length 已超限时会在读取前抛 502，
@@ -61,7 +97,7 @@ function mapFetchError(err) {
   return err;
 }
 
-export function auditImportDetail(result) {
+export function auditImportDetail(result: ImportedResource) {
   let host;
   try {
     host = new URL(result.finalUrl).hostname.toLowerCase();
@@ -71,7 +107,10 @@ export function auditImportDetail(result) {
   return { host, kind: result.kind, bytes: Number(result.bytes) || 0 };
 }
 
-export async function importPreview({ url, kind, ruleType }, { fetchImpl = outboundFetch } = {}) {
+export async function importPreview(
+  { url, kind, ruleType }: ImportPreviewInput,
+  { fetchImpl = outboundFetch }: PreviewDeps = {},
+) {
   const sourceUrl = String(url ?? '').trim();
   if (!sourceUrl) throw importError('请填写第三方链接');
   const resourceKind = String(kind ?? '');
@@ -98,14 +137,20 @@ export async function importPreview({ url, kind, ruleType }, { fetchImpl = outbo
   return assertConvertedContentLimit(result);
 }
 
-function syncFailureText(err) {
+function syncFailureText(err: { message?: unknown; status?: unknown } | null | undefined) {
   if (err instanceof HttpError && err.status === 422) return '来源内容格式不合法或超过限制';
   const message = err && typeof err.message === 'string' ? err.message : '';
   return message || '来源同步失败';
 }
 
 /** 失败状态写入不得掩盖原始错误：DB 写失败时只保留调用方拿到的错误。 */
-function noteSyncFailure(db, row, expectedRevision, clock, err) {
+function noteSyncFailure(
+  db: PlatformDatabase,
+  row: ResourceRow,
+  expectedRevision: unknown,
+  clock: () => number,
+  err: unknown,
+) {
   try {
     markSyncFailed(
       db,
@@ -120,10 +165,10 @@ function noteSyncFailure(db, row, expectedRevision, clock, err) {
 }
 
 export async function syncResource(
-  db,
-  row,
-  expectedRevision,
-  { fetchImpl = outboundFetch, clock = Date.now } = {},
+  db: PlatformDatabase,
+  row: ResourceRow,
+  expectedRevision: unknown,
+  { fetchImpl = outboundFetch, clock = Date.now }: SyncDeps = {},
 ) {
   const sourceUrl = String(row.source_url || '').trim();
   if (!sourceUrl) {
@@ -163,7 +208,7 @@ export async function syncResource(
   return { changed, warnings: Array.isArray(result.warnings) ? result.warnings : [] };
 }
 
-function requireFormat(value) {
+function requireFormat(value: unknown): keyof typeof RULE_FORMAT_INFO {
   const format = normalizeRuleFormat(value);
   if (!format) {
     throw new HttpError(422, '请求参数校验未通过', {
@@ -171,10 +216,10 @@ function requireFormat(value) {
       fieldErrors: [{ path: 'query.format', message: '不支持的规则输出格式' }],
     });
   }
-  return format;
+  return format as keyof typeof RULE_FORMAT_INFO;
 }
 
-function depsFor(record, format, strategy) {
+function depsFor(record: unknown, format: keyof typeof RULE_FORMAT_INFO, strategy: unknown) {
   return {
     format,
     strategy,
@@ -182,7 +227,12 @@ function depsFor(record, format, strategy) {
   };
 }
 
-function resourcePreview(db, resourceId, format, strategy) {
+function resourcePreview(
+  db: PlatformDatabase,
+  resourceId: unknown,
+  format: keyof typeof RULE_FORMAT_INFO,
+  strategy: unknown,
+): RuleFormatPreview {
   const row = findResourceRow(db, resourceId);
   if (!row) throw new HttpError(404, '资源不存在', { code: 'not_found' });
   if (row.kind !== 'rules' || (row.rule_type || 'proxy') !== 'proxy') {
@@ -221,13 +271,13 @@ function resourcePreview(db, resourceId, format, strategy) {
   };
 }
 
-function normalizeText(content) {
+function normalizeText(content: unknown) {
   const text = String(content ?? '').replace(/\r\n?/g, '\n');
   if (!text) return '';
   return text.endsWith('\n') ? text : `${text}\n`;
 }
 
-function toYamlPayload(content) {
+function toYamlPayload(content: unknown) {
   const rules = String(content || '')
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -237,14 +287,22 @@ function toYamlPayload(content) {
   return `payload:\n${rules.map((line) => `  - ${JSON.stringify(line)}`).join('\n')}${rules.length ? '\n' : ''}`;
 }
 
-function collectAggregateSources(db, aggregate) {
+function collectAggregateSources(
+  db: PlatformDatabase,
+  aggregate: AggregatePreviewRow,
+): ResourceRow[] {
   const ids = parseJsonColumn(aggregate.rule_ids, []);
   return listRuleRowsByIds(db, ids).filter(
     (row) => row.kind === 'rules' && (row.rule_type || 'proxy') === 'proxy',
   );
 }
 
-function aggregatePreview(db, aggregateId, format, strategy) {
+function aggregatePreview(
+  db: PlatformDatabase,
+  aggregateId: unknown,
+  format: keyof typeof RULE_FORMAT_INFO,
+  strategy: unknown,
+): RuleFormatPreview {
   const aggregate = findAggregateRowForPreview(db, aggregateId);
   if (!aggregate) throw new HttpError(404, '聚合不存在', { code: 'not_found' });
   const config = parseJsonColumn(aggregate.config, {});
@@ -288,7 +346,7 @@ function aggregatePreview(db, aggregateId, format, strategy) {
   };
 }
 
-export function previewRuleFormat(db, query = {}) {
+export function previewRuleFormat(db: PlatformDatabase, query: PreviewQuery = {}) {
   const format = requireFormat(query.format);
   const resourceId = String(query.resourceId ?? '').trim();
   const aggregateId = String(query.aggregateId ?? '').trim();
@@ -312,6 +370,6 @@ export function previewRuleFormat(db, query = {}) {
   return aggregatePreview(db, Number(aggregateId), format, strategy);
 }
 
-export function resourceAiForTest(db, row) {
+export function resourceAiForTest(db: PlatformDatabase, row: ResourceRow) {
   return aiView(row, { hasKey: enabledKeyCount(db, row.id) > 0 });
 }

@@ -8,11 +8,28 @@ import {
 } from '../../legado/rules/index.js';
 import { OPML_KIND } from '../../../shared/opml.js';
 
+/** 公开路径只读取资源标识字段；其余字段不参与，也不进入视图。 */
+export interface ResourcePathSource {
+  kind?: string;
+  slug?: string;
+  ruleType?: string;
+}
+
+export interface KindInfo {
+  label: string;
+  short: string;
+  theme: string;
+  ext: string;
+  /** Legado 导入协议前缀；仅规则子类型使用。 */
+  importPrefix?: string;
+  publicPath: (resource: ResourcePathSource) => string;
+}
+
 /**
  * 「规则」资源下的子类型。子类型同样创建后不可变更，因为公开路径不同。
  * importPrefix 对应 Legado 的导入协议（legado://import/<prefix>?src=...）。
  */
-export const RULE_TYPE_INFO = {
+export const RULE_TYPE_INFO: Record<string, KindInfo> = {
   [RULE_TYPE_PROXY]: {
     label: '代理规则',
     short: '代理规则',
@@ -39,7 +56,7 @@ export const RULE_TYPE_INFO = {
   },
 };
 
-export function resourcePublicPath(resource) {
+export function resourcePublicPath(resource: ResourcePathSource) {
   if (resource?.kind === 'rules') {
     const info =
       RULE_TYPE_INFO[normalizeRuleType(resource.ruleType)] || RULE_TYPE_INFO[RULE_TYPE_PROXY];
@@ -49,7 +66,7 @@ export function resourcePublicPath(resource) {
   return info ? info.publicPath(resource) : `/raw/${resource?.slug || ''}.txt`;
 }
 
-export const KIND_INFO = {
+export const KIND_INFO: Record<string, KindInfo> = {
   rules: {
     label: '规则',
     short: '规则',

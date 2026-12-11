@@ -19,18 +19,52 @@ import { OPML_CONTENT_TYPE, OPML_KIND, opmlStats, renderOpmlXml } from '../../..
 import { parseTvboxJson, resolveRelativeTvboxUrls } from '../../tvbox/core/index.js';
 import { applyTvboxTemplates } from '../../tvbox/service.js';
 import { HttpError } from '../../../infra/errors.js';
+import type { AiModelEndpoint, AiModelResource } from '../../../types/ai.js';
+import type { TvboxTemplatesInput } from './tvbox.js';
 
-export function splitLines(content) {
+export interface ResourceStats {
+  bytes: number;
+  lines: number;
+  entries: number;
+  sites: number;
+  lives: number;
+  ruleType?: string;
+  rules?: number;
+  duplicates?: number;
+  missingName?: number;
+  multiRepo?: boolean;
+  urls?: number;
+  bookSources?: number;
+  feeds?: number;
+  categories?: number;
+  protocol?: string;
+  endpointTypes?: string[];
+  model?: string;
+  hasKey?: boolean;
+}
+
+export interface ResourceContentSource {
+  kind?: string;
+  ruleType?: unknown;
+  format?: unknown;
+  content?: string | null;
+  name?: string;
+  ai?: AiModelResource | null;
+  tvbox?: TvboxTemplatesInput | null;
+  sourceUrl?: string | null;
+}
+
+export function splitLines(content: unknown) {
   if (!content) return [];
   return String(content).replace(/\r\n?/g, '\n').split('\n');
 }
 
-export function isRuleLine(line) {
+export function isRuleLine(line: string) {
   const t = line.trim();
   return Boolean(t) && !t.startsWith('#') && !t.startsWith('//') && !t.startsWith(';');
 }
 
-function endpointTypeOf(item) {
+function endpointTypeOf(item: AiModelEndpoint | string) {
   return typeof item === 'string' ? item : String(item?.type || '');
 }
 
@@ -38,7 +72,7 @@ function endpointTypeOf(item) {
  * 端点类型摘要：所有行端点的类型并集（多类型资源不因镜像只含首行而丢类型）；
  * 无模型时保持旧镜像/协议回退，单模型与改造前一致。
  */
-function aiEndpointTypes(ai) {
+function aiEndpointTypes(ai: AiModelResource) {
   const types = aiEndpointTypeUnion(ai);
   if (types.length || aiModelRows(ai).length) return types;
   const endpoints =
@@ -48,7 +82,7 @@ function aiEndpointTypes(ai) {
   return [...new Set(endpoints.map(endpointTypeOf).filter(Boolean))];
 }
 
-function aiModelStats(stats, ai) {
+function aiModelStats(stats: ResourceStats, ai: AiModelResource) {
   const endpointTypes = aiEndpointTypes(ai);
   return {
     ...stats,
@@ -61,7 +95,7 @@ function aiModelStats(stats, ai) {
   };
 }
 
-function rulesStats(stats, resource, lines) {
+function rulesStats(stats: ResourceStats, resource: ResourceContentSource, lines: string[]) {
   stats.ruleType = normalizeRuleType(resource.ruleType);
   if (isLegadoRuleType(stats.ruleType)) {
     try {
@@ -79,7 +113,7 @@ function rulesStats(stats, resource, lines) {
   }
 }
 
-function tvboxStats(stats, content) {
+function tvboxStats(stats: ResourceStats, content: string) {
   try {
     const parsed = JSON.parse(content || '{}');
     if (Array.isArray(parsed.urls) && parsed.urls.length) {
@@ -96,7 +130,7 @@ function tvboxStats(stats, content) {
   }
 }
 
-function bookSourceStats(stats, content) {
+function bookSourceStats(stats: ResourceStats, content: string) {
   try {
     const parsed = parseBookSourceDocument(content, '书源配置');
     stats.bookSources = parsed.stats.bookSources;
@@ -109,14 +143,14 @@ function bookSourceStats(stats, content) {
   }
 }
 
-function opmlContentStats(stats, content) {
+function opmlContentStats(stats: ResourceStats, content: string) {
   const result = opmlStats(content);
   stats.feeds = result.feeds;
   stats.categories = result.categories;
   stats.entries = result.entries;
 }
 
-export function computeStats(resource) {
+export function computeStats(resource: ResourceContentSource) {
   const content = resource.content || '';
   const lines = splitLines(content);
   const stats = {
@@ -146,7 +180,7 @@ export function computeStats(resource) {
   return stats;
 }
 
-function legadoRulesPublicContent(resource) {
+function legadoRulesPublicContent(resource: ResourceContentSource) {
   let body = resource.content || '';
   try {
     // 兼容升级前保存、没有唯一 ID 的规则：公开地址始终输出可导入数组。
@@ -158,7 +192,7 @@ function legadoRulesPublicContent(resource) {
   return { body, contentType: LEGADO_RULE_CONTENT_TYPE };
 }
 
-function rulesPublicContent(resource) {
+function rulesPublicContent(resource: ResourceContentSource) {
   // 兼容升级前保存的 YAML rule-provider：发布时也做一次转换，
   // 避免旧资源在 format=yaml 时被二次包裹成非法内容。
   const yaml = normalizeRuleProviderYaml(resource.content);
@@ -178,7 +212,7 @@ function rulesPublicContent(resource) {
   return { body: text, contentType: 'text/plain; charset=utf-8' };
 }
 
-function tvboxPublicContent(resource) {
+function tvboxPublicContent(resource: ResourceContentSource) {
   let body = resource.content || '';
   const templates = resource.tvbox || {};
   const hasTemplates = Boolean(templates.epgTemplate || templates.logoTemplate);
@@ -210,7 +244,7 @@ function tvboxPublicContent(resource) {
   };
 }
 
-function bookSourcePublicContent(resource) {
+function bookSourcePublicContent(resource: ResourceContentSource) {
   let body = resource.content || '';
   try {
     // 兼容升级前保存的单个书源或包装对象，公开地址始终输出书源数组。
@@ -222,7 +256,7 @@ function bookSourcePublicContent(resource) {
   return { body, contentType: LEGADO_BOOK_SOURCE_CONTENT_TYPE };
 }
 
-function opmlPublicContent(resource) {
+function opmlPublicContent(resource: ResourceContentSource) {
   return {
     body: renderOpmlXml(resource.content, { fallbackTitle: resource.name }),
     contentType: OPML_CONTENT_TYPE,
@@ -230,7 +264,7 @@ function opmlPublicContent(resource) {
 }
 
 /** 生成对外发布的内容，按 kind / format 转换。 */
-export function renderPublicContent(resource) {
+export function renderPublicContent(resource: ResourceContentSource) {
   if (resource.kind === 'ai_model') {
     throw new HttpError(404, 'AI 模型资源不提供公开内容');
   }

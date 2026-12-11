@@ -24,10 +24,118 @@ import { buildFieldDiff, diffLinesForPayload, versionMetaForDiff } from './versi
 import { findResourceRow } from './repository.js';
 import { resourceView } from './view.js';
 import { enabledKeyCount } from './ai.js';
+import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
+import type { ResourceRow } from './repository.js';
+import type { KeyChangeCrypto } from './key-change.js';
+import type { ResourceView } from './view.js';
+
+/** resource_versions 行（payload_encrypted 只进 DB，不下发）。 */
+export interface VersionRow extends SqlRow {
+  id: number;
+  resource_id?: number;
+  version_no?: number;
+  created_at?: string;
+  actor?: string | null;
+  source?: string;
+  content_bytes?: number;
+  content_hash?: string;
+  summary?: string | null;
+  restored_from_version_no?: number | null;
+  payload_version?: number;
+  ai_flags?: string | null;
+  payload_encrypted?: string | null;
+}
+
+export interface VersionStoreOptions {
+  db: PlatformDatabase;
+  crypto: KeyChangeCrypto;
+  clock?: () => number;
+}
+
+export interface VersionContext {
+  db: PlatformDatabase;
+  crypto: KeyChangeCrypto;
+  clock: () => number;
+}
+
+export interface VersionSource {
+  id?: number;
+  kind?: unknown;
+  [key: string]: unknown;
+}
+
+export interface RecordOptions {
+  source?: string;
+  actor?: string;
+  previousResource?: unknown;
+  restoredFromVersionNo?: number | null;
+  now?: string;
+}
+
+export interface VersionListOptions {
+  page?: number;
+  pageSize?: number;
+}
+
+export interface BuildVersionRowInput {
+  resourceId: unknown;
+  versionNo?: number;
+  createdAt?: string;
+  actor?: string;
+  source?: string;
+  payload: Record<string, unknown>;
+  summary?: unknown;
+  restoredFromVersionNo?: number | null;
+}
+
+export interface VersionMeta {
+  id: number;
+  resourceId: number;
+  versionNo: number;
+  createdAt?: string;
+  actor: string;
+  source?: string;
+  contentBytes: number;
+  contentHash?: string;
+  summary: unknown;
+  restoredFromVersionNo: number | null;
+  payloadVersion: number;
+  isCurrent: boolean;
+  aiFlags: { allowPrivate: boolean; requiresAuth: boolean } | null;
+}
+
+export interface VersionRecordResult {
+  created: boolean;
+  skipped: string;
+  warning?: string;
+  version?: VersionMeta;
+}
+
+export interface VersionStore {
+  record(resource: VersionSource, options?: RecordOptions): VersionRecordResult;
+  recordSafe(resource: VersionSource, options?: RecordOptions): VersionRecordResult;
+  list(id: unknown, options?: VersionListOptions): unknown;
+  diff(id: unknown, from: unknown, to: unknown): unknown;
+  cleanup(id: unknown): number;
+  restore(
+    id: unknown,
+    versionId: unknown,
+    options: { revision?: unknown; actor?: string },
+  ): unknown;
+}
 
 const SELECT_VERSION = 'SELECT * FROM resource_versions WHERE';
 
-function parseJson(value, fallback) {
+function parseJson(
+  value: string | null | undefined,
+  fallback: Record<string, unknown>,
+): Record<string, unknown>;
+function parseJson(
+  value: string | null | undefined,
+  fallback: null,
+): Record<string, unknown> | null;
+function parseJson(value: string | null | undefined, fallback: unknown): unknown;
+function parseJson(value: string | null | undefined, fallback: unknown): unknown {
   try {
     const parsed = JSON.parse(value || '');
     return parsed === null || parsed === undefined ? fallback : parsed;
@@ -36,7 +144,10 @@ function parseJson(value, fallback) {
   }
 }
 
-function rowToVersionMeta(row, { isCurrent = false } = {}) {
+function rowToVersionMeta(
+  row: VersionRow,
+  { isCurrent = false }: { isCurrent?: boolean } = {},
+): VersionMeta {
   const flags = row.ai_flags ? parseJson(row.ai_flags, {}) : null;
   return {
     id: Number(row.id),
@@ -60,7 +171,7 @@ function rowToVersionMeta(row, { isCurrent = false } = {}) {
   };
 }
 
-function decryptVersionPayload(ctx, row) {
+function decryptVersionPayload(ctx: VersionContext, row: VersionRow | null | undefined) {
   if (!row || Number(row.payload_version) !== VERSION_PAYLOAD_VERSION) return null;
   const plain = ctx.crypto.decryptSecret(row.payload_encrypted);
   if (plain === null) return null;
@@ -69,15 +180,15 @@ function decryptVersionPayload(ctx, row) {
   return versionPayloadHash(payload) === row.content_hash ? payload : null;
 }
 
-function latestRow(ctx, resourceId) {
+function latestRow(ctx: VersionContext, resourceId: unknown): VersionRow | null {
   return (
-    ctx.db
+    (ctx.db
       .prepare(`${SELECT_VERSION} resource_id = ? ORDER BY version_no DESC LIMIT 1`)
-      .get(Number(resourceId)) || null
+      .get(Number(resourceId)) as VersionRow | undefined) || null
   );
 }
 
-function buildRow(ctx, row) {
+function buildRow(ctx: VersionContext, row: BuildVersionRowInput) {
   const payload = row.payload;
   return {
     resource_id: Number(row.resourceId),
@@ -95,7 +206,7 @@ function buildRow(ctx, row) {
   };
 }
 
-function insertRow(ctx, row) {
+function insertRow(ctx: VersionContext, row: ReturnType<typeof buildRow>): number {
   const result = ctx.db
     .prepare(
       `INSERT INTO resource_versions
@@ -120,7 +231,11 @@ function insertRow(ctx, row) {
   return Number(result.lastInsertRowid);
 }
 
-function record(ctx, resource, options = {}) {
+function record(
+  ctx: VersionContext,
+  resource: VersionSource,
+  options: RecordOptions = {},
+): VersionRecordResult {
   const {
     source = 'manual',
     actor = 'admin',
@@ -159,12 +274,14 @@ function record(ctx, resource, options = {}) {
   return { created: true, skipped: '', version: rowToVersionMeta({ ...row, id }) };
 }
 
-function cleanup(ctx, resourceId) {
+function cleanup(ctx: VersionContext, resourceId: unknown): number {
   const id = parsePositiveInt(resourceId);
   if (id === null) return 0;
   const retention = readVersionRetention(ctx.db);
   const cutoff = new Date(ctx.clock() - retention.days * 86400_000).toISOString();
-  const rows = ctx.db.prepare(`${SELECT_VERSION} resource_id = ? ORDER BY version_no DESC`).all(id);
+  const rows = ctx.db
+    .prepare(`${SELECT_VERSION} resource_id = ? ORDER BY version_no DESC`)
+    .all(id) as VersionRow[];
   const remove = rows
     .filter((row, index) => index > 0 && (index >= retention.count || row.created_at < cutoff))
     .map((row) => Number(row.id));
@@ -179,7 +296,11 @@ function cleanup(ctx, resourceId) {
   return removed;
 }
 
-function recordSafe(ctx, resource, options = {}) {
+function recordSafe(
+  ctx: VersionContext,
+  resource: VersionSource,
+  options: RecordOptions = {},
+): VersionRecordResult {
   try {
     const result = record(ctx, resource, options);
     if (result.created) {
@@ -196,7 +317,7 @@ function recordSafe(ctx, resource, options = {}) {
   }
 }
 
-function requireResourceRow(ctx, resourceId) {
+function requireResourceRow(ctx: VersionContext, resourceId: unknown): ResourceRow {
   const id = parsePositiveInt(resourceId);
   if (id === null) throw versionError(400, 'invalid_parameter', '请求参数无效');
   const row = findResourceRow(ctx.db, id);
@@ -204,24 +325,28 @@ function requireResourceRow(ctx, resourceId) {
   return row;
 }
 
-function toResource(ctx, row) {
+function toResource(ctx: VersionContext, row: ResourceRow): ResourceView | null {
   return resourceView(row, { includeContent: true, hasKey: enabledKeyCount(ctx.db, row.id) > 0 });
 }
 
-function currentVersionRow(ctx, resource) {
+function currentVersionRow(ctx: VersionContext, resource: VersionSource): VersionRow | null {
   if (!VERSIONED_KINDS.has(normalizePayloadKind(resource))) return null;
   const hash = versionPayloadHash(buildVersionPayload(resource));
   return (
-    ctx.db
+    (ctx.db
       .prepare(
         `${SELECT_VERSION} resource_id = ? AND content_hash = ? AND payload_version = ?
          ORDER BY version_no DESC LIMIT 1`,
       )
-      .get(resource.id, hash, VERSION_PAYLOAD_VERSION) || null
+      .get(resource.id, hash, VERSION_PAYLOAD_VERSION) as VersionRow | undefined) || null
   );
 }
 
-function list(ctx, resourceId, { page = 1, pageSize = 50 } = {}) {
+function list(
+  ctx: VersionContext,
+  resourceId: unknown,
+  { page = 1, pageSize = 50 }: VersionListOptions = {},
+) {
   const resource = toResource(ctx, requireResourceRow(ctx, resourceId));
   const total = Number(
     ctx.db
@@ -230,7 +355,7 @@ function list(ctx, resourceId, { page = 1, pageSize = 50 } = {}) {
   );
   const rows = ctx.db
     .prepare(`${SELECT_VERSION} resource_id = ? ORDER BY version_no DESC LIMIT ? OFFSET ?`)
-    .all(resource.id, pageSize, (page - 1) * pageSize);
+    .all(resource.id, pageSize, (page - 1) * pageSize) as VersionRow[];
   const current = currentVersionRow(ctx, resource);
   const currentVersionNo = current ? Number(current.version_no) : null;
   return {
@@ -250,7 +375,7 @@ function list(ctx, resourceId, { page = 1, pageSize = 50 } = {}) {
   };
 }
 
-function diff(ctx, resourceId, fromId, toId) {
+function diff(ctx: VersionContext, resourceId: unknown, fromId: unknown, toId: unknown) {
   const row = requireResourceRow(ctx, resourceId);
   const fromValue = parsePositiveInt(fromId);
   const toValue = parsePositiveInt(toId);
@@ -258,8 +383,8 @@ function diff(ctx, resourceId, fromId, toId) {
     throw versionError(422, 'invalid_range', '请选择两个不同版本，且旧版本在前');
   }
   const select = ctx.db.prepare(`${SELECT_VERSION} id = ? AND resource_id = ?`);
-  const fromRow = select.get(fromValue, row.id);
-  const toRow = select.get(toValue, row.id);
+  const fromRow = select.get(fromValue, row.id) as VersionRow | undefined;
+  const toRow = select.get(toValue, row.id) as VersionRow | undefined;
   if (!fromRow || !toRow) throw versionError(404, 'not_found', '该版本不存在或已被保留策略清理');
   if (Number(fromRow.version_no) >= Number(toRow.version_no)) {
     throw versionError(422, 'invalid_range', '请选择两个不同版本，且旧版本在前');
@@ -296,40 +421,53 @@ function diff(ctx, resourceId, fromId, toId) {
   };
 }
 
-function restoreDeps(ctx) {
+function restoreDeps(ctx: VersionContext) {
   return {
     db: ctx.db,
-    findResourceRowById: (id) => findResourceRow(ctx.db, id),
-    rowToResource: (rawRow) => (rawRow ? toResource(ctx, rawRow) : null),
-    requireResource: (id) => toResource(ctx, requireResourceRow(ctx, id)),
+    findResourceRowById: (id: unknown) => findResourceRow(ctx.db, id),
+    rowToResource: (rawRow: ResourceRow | null | undefined) =>
+      rawRow ? toResource(ctx, rawRow) : null,
+    requireResource: (id: unknown) => toResource(ctx, requireResourceRow(ctx, id)),
     parsePositiveInt,
     versionError,
-    decryptVersionPayload: (row) => decryptVersionPayload(ctx, row),
+    decryptVersionPayload: (row: VersionRow | null | undefined) => decryptVersionPayload(ctx, row),
     normalizePayloadKind,
     VERSIONED_KINDS,
     buildVersionPayload,
     versionPayloadHash,
     aiFlagsForPayload,
     clonePlainObject,
-    latestVersionRow: (id) => latestRow(ctx, id),
+    latestVersionRow: (id: unknown) => latestRow(ctx, id),
     computeVersionSummary,
-    buildVersionRow: (row) => buildRow(ctx, row),
-    insertVersionRow: (row) => insertRow(ctx, row),
+    buildVersionRow: (row: BuildVersionRowInput) => buildRow(ctx, row),
+    insertVersionRow: (row: ReturnType<typeof buildRow>) => insertRow(ctx, row),
     rowToVersionMeta,
     logVersionError,
-    cleanupResourceVersions: (id) => cleanup(ctx, id),
+    cleanupResourceVersions: (id: unknown) => cleanup(ctx, id),
   };
 }
 
-export function createVersionStore({ db, crypto, clock = Date.now }) {
-  const ctx = { db, crypto, clock };
-  const restore = createRestoreResourceVersion(restoreDeps(ctx));
+export function createVersionStore({
+  db,
+  crypto,
+  clock = Date.now,
+}: VersionStoreOptions): VersionStore {
+  const ctx: VersionContext = { db, crypto, clock };
+  const restore = createRestoreResourceVersion(restoreDeps(ctx)) as (
+    id: unknown,
+    versionId: unknown,
+    options?: { revision?: unknown; actor?: string },
+  ) => unknown;
   return {
     record: (resource, options) => record(ctx, resource, options),
     recordSafe: (resource, options) => recordSafe(ctx, resource, options),
     list: (id, options) => list(ctx, id, options),
     diff: (id, from, to) => diff(ctx, id, from, to),
     cleanup: (id) => cleanup(ctx, id),
-    restore: (id, versionId, { revision, actor }) => restore(id, versionId, { revision, actor }),
+    restore: (
+      id: unknown,
+      versionId: unknown,
+      { revision, actor }: { revision?: unknown; actor?: string },
+    ) => restore(id, versionId, { revision, actor }),
   };
 }

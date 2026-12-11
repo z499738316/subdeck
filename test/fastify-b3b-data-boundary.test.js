@@ -409,9 +409,47 @@ const B3B_TS = [
   'src/modules/b3b/aggregates/tvbox-index/build.ts',
   'src/modules/b3b/aggregates/tvbox-index/entries.ts',
   'src/modules/b3b/aggregates/tvbox-index/resources.ts',
+  // 批次 5e：resources 顶层 21 个可达 .ts（导入/CRUD/版本/AI/TVBox/公开内容/窗口）。
+  'src/modules/b3b/resources/ai.ts',
+  'src/modules/b3b/resources/availability.ts',
+  'src/modules/b3b/resources/constants.ts',
+  'src/modules/b3b/resources/content.ts',
+  'src/modules/b3b/resources/import-preview.ts',
+  'src/modules/b3b/resources/import.ts',
+  'src/modules/b3b/resources/intervals.ts',
+  'src/modules/b3b/resources/key-change.ts',
+  'src/modules/b3b/resources/live-parse.ts',
+  'src/modules/b3b/resources/normalize.ts',
+  'src/modules/b3b/resources/operations.ts',
+  'src/modules/b3b/resources/repository.ts',
+  'src/modules/b3b/resources/service.ts',
+  'src/modules/b3b/resources/tvbox.ts',
+  'src/modules/b3b/resources/validation.ts',
+  'src/modules/b3b/resources/version-diff.ts',
+  'src/modules/b3b/resources/versions-service.ts',
+  'src/modules/b3b/resources/versions.ts',
+  'src/modules/b3b/resources/view.ts',
+  'src/modules/b3b/resources/window.ts',
+  'src/modules/b3b/resources/write.ts',
+];
+
+// 批次 5e（06-decision-01 第 2 项）：resources 顶层 23/23 已迁 .ts，但
+// context.ts（AI 助手 prompt 上下文）与 kind-info.ts 只被 ai-assistant/prompt.js 引用，
+// 不在 b3b composition/routes 导入图内；可达 99/101，两个文件单独登记、不伪造 import 边。
+const B3B_TS_UNREACHABLE = [
+  'src/modules/b3b/resources/context.ts',
+  'src/modules/b3b/resources/kind-info.ts',
 ];
 
 function assertB3bTsReachable(checked) {
+  for (const rel of B3B_TS_UNREACHABLE) {
+    assert.ok(fs.existsSync(path.join(ROOT, rel)), `${rel} 必须存在（迁移总数 101 的一部分）`);
+    assert.equal(
+      checked.includes(rel),
+      false,
+      `${rel} 不在 b3b composition/routes 导入图（不得硬塞）`,
+    );
+  }
   for (const rel of B3B_TS) {
     assert.ok(checked.includes(rel), `B3b import 图必须到达 ${rel}`);
   }
@@ -458,7 +496,8 @@ test('新代码 import 图无旧 db/crypto/paths/门面；旧 HTTP/旧 DB 路径
   ]) {
     assert.ok(checked.includes(rel), `B3b import 图必须到达 ${rel}`);
   }
-  // 批次 5b/5c/5d：b3b 78 个迁移 .ts 必须在导入图中可达（清单见模块级 B3B_TS）。
+  // 批次 5b/5c/5d/5e：b3b 99 个可达 .ts 必须在导入图中可达（清单见模块级 B3B_TS）；
+  // 其余 2 个（resources/context、kind-info）单独登记为不可达，迁移总数 101 由 pilot 守。
   assertB3bTsReachable(checked);
   // 装配根静态 import 图同样不得携带旧 db/crypto/paths/门面；
   // B7 起 auth 只接受注入，不再有懒加载旧门面的动态 import。

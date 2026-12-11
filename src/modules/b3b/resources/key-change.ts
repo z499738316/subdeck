@@ -5,10 +5,35 @@
  */
 import { HttpError } from '../../../infra/errors.js';
 import { maskSecret } from '../../../infra/passwords.js';
+import type { PlatformDatabase } from '../../../types/db.js';
+
+/** 密钥加密 seam；payload 为 DB 密文字符串（checkJs:false 的 B3bCrypto 实现）。 */
+export interface KeyChangeCrypto {
+  encryptSecret(plain: unknown): string;
+  decryptSecret(payload: unknown): string | null;
+}
+
+/** 资源创建/更新提交的 AI 密钥输入（外部 body 的一部分）。 */
+export interface KeyChangeInput {
+  clearKey?: unknown;
+  apiKey?: unknown;
+  [key: string]: unknown;
+}
+
+export interface KeyChangePlan {
+  action: 'none' | 'clear' | 'insert';
+  cleared: number;
+  added: boolean;
+  name?: string;
+  cipher?: string;
+  keyPrefix?: string;
+  sort?: number;
+  createdAt?: string;
+}
 
 export const AI_UPSTREAM_KEY_MAX = 10;
 
-export function countKeys(db, resourceId) {
+export function countKeys(db: PlatformDatabase, resourceId: unknown): number {
   return Number(
     db
       .prepare('SELECT COUNT(*) AS n FROM ai_upstream_keys WHERE resource_id = ?')
@@ -16,7 +41,7 @@ export function countKeys(db, resourceId) {
   );
 }
 
-export function nextSort(db, resourceId) {
+export function nextSort(db: PlatformDatabase, resourceId: unknown): number {
   const row = db
     .prepare(
       'SELECT COALESCE(MAX(sort), -1) + 1 AS next FROM ai_upstream_keys WHERE resource_id = ?',
@@ -25,7 +50,13 @@ export function nextSort(db, resourceId) {
   return Math.max(0, Number(row?.next) || 0);
 }
 
-export function prepareResourceKeyChange(db, crypto, resourceId, aiInput, warnings = []) {
+export function prepareResourceKeyChange(
+  db: PlatformDatabase,
+  crypto: KeyChangeCrypto,
+  resourceId: unknown,
+  aiInput: KeyChangeInput | null | undefined,
+  warnings: string[] = [],
+): KeyChangePlan {
   if (!aiInput) return { action: 'none', cleared: 0, added: false };
   if (aiInput.clearKey) {
     const count = resourceId == null ? 0 : countKeys(db, resourceId);
@@ -61,7 +92,11 @@ export function prepareResourceKeyChange(db, crypto, resourceId, aiInput, warnin
 }
 
 /** 执行 prepare 产出的密钥计划；只做 SQL，不校验、不加密、不再读资源行。 */
-export function applyResourceKeyPlan(db, resourceId, plan) {
+export function applyResourceKeyPlan(
+  db: PlatformDatabase,
+  resourceId: unknown,
+  plan: KeyChangePlan | null | undefined,
+) {
   if (!plan || plan.action === 'none') return { cleared: 0, added: false };
   if (plan.action === 'clear') {
     db.prepare('DELETE FROM ai_upstream_keys WHERE resource_id = ?').run(Number(resourceId));
@@ -76,7 +111,13 @@ export function applyResourceKeyPlan(db, resourceId, plan) {
 }
 
 /** 兼容入口（单语句调用）：先 prepare 再 apply。 */
-export function applyResourceKeyChange(db, crypto, resourceId, aiInput, warnings) {
+export function applyResourceKeyChange(
+  db: PlatformDatabase,
+  crypto: KeyChangeCrypto,
+  resourceId: unknown,
+  aiInput: KeyChangeInput | null | undefined,
+  warnings?: string[],
+) {
   const plan = prepareResourceKeyChange(db, crypto, resourceId, aiInput, warnings);
   return applyResourceKeyPlan(db, resourceId, plan);
 }

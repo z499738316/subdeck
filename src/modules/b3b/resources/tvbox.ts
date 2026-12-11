@@ -12,6 +12,35 @@ import { clampText } from '../service.js';
 import { listCachedTvboxChannels } from './repository.js';
 import { resourceView } from './view.js';
 import { enabledKeyCount } from './ai.js';
+import type { PlatformDatabase } from '../../../types/db.js';
+import type { ResourceRow } from './repository.js';
+import type { FetchLike } from './service.js';
+
+export interface TvboxTemplatesInput {
+  epgTemplate?: unknown;
+  logoTemplate?: unknown;
+  [key: string]: unknown;
+}
+
+export interface TvboxResourceSource {
+  id?: unknown;
+  name?: unknown;
+  content?: string | null;
+  sourceUrl?: string;
+}
+
+export interface PreviewChannel {
+  name?: unknown;
+  group?: unknown;
+  tvgId?: unknown;
+}
+
+export interface PreviewChannelsResult {
+  channels: PreviewChannel[];
+  source: string;
+  multiRepo?: boolean;
+  warnings: string[];
+}
 
 const PREVIEW_LIMIT = 20;
 const PREVIEW_MAX_BYTES = 2 * 1024 * 1024;
@@ -20,7 +49,7 @@ const PREVIEW_FETCH_TIMEOUT_MS = 10_000;
 const PREVIEW_MAX_TARGETS = 20;
 const PREVIEW_TOTAL_DEADLINE_MS = 20_000;
 
-function templateHost(template) {
+function templateHost(template: unknown) {
   if (!template) return '';
   try {
     const sample = String(template)
@@ -34,7 +63,7 @@ function templateHost(template) {
   }
 }
 
-export function templateAudit(templates = {}) {
+export function templateAudit(templates: TvboxTemplatesInput = {}) {
   return {
     epg: Boolean(templates.epgTemplate),
     logo: Boolean(templates.logoTemplate),
@@ -45,7 +74,7 @@ export function templateAudit(templates = {}) {
   };
 }
 
-export function normalizeTemplates(body = {}) {
+export function normalizeTemplates(body: TvboxTemplatesInput = {}) {
   const normalized = normalizeTvboxTemplates({
     epgTemplate: body.epgTemplate,
     logoTemplate: body.logoTemplate,
@@ -59,7 +88,13 @@ export function normalizeTemplates(body = {}) {
   return normalized.value;
 }
 
-export function updateTvboxTemplates(db, resource, templates, expectedRevision, clock = Date.now) {
+export function updateTvboxTemplates(
+  db: PlatformDatabase,
+  resource: TvboxResourceSource,
+  templates: TvboxTemplatesInput,
+  expectedRevision: unknown,
+  clock = Date.now,
+): boolean {
   const now = new Date(clock()).toISOString();
   const result = db
     .prepare(
@@ -77,7 +112,7 @@ export function updateTvboxTemplates(db, resource, templates, expectedRevision, 
   return Number(result.changes) > 0;
 }
 
-function liveTargets(config, sourceUrl) {
+function liveTargets(config: Record<string, unknown>, sourceUrl: string) {
   const targets = [];
   for (const live of Array.isArray(config.lives) ? config.lives : []) {
     if (!live || typeof live !== 'object') continue;
@@ -95,7 +130,11 @@ function liveTargets(config, sourceUrl) {
   return targets;
 }
 
-async function fetchChannels(resource, fetchImpl, clock) {
+async function fetchChannels(
+  resource: TvboxResourceSource,
+  fetchImpl: FetchLike | null,
+  clock: () => number,
+): Promise<PreviewChannelsResult> {
   const config = parseTvboxJson(resource.content || '', 'TVBox 配置');
   const multiRepo = isTvboxMultiRepo(config);
   if (multiRepo) {
@@ -145,13 +184,19 @@ async function fetchChannels(resource, fetchImpl, clock) {
 }
 
 export async function previewTemplates(
-  db,
-  resource,
-  templates,
-  { fetchImpl = outboundFetch, clock = Date.now } = {},
+  db: PlatformDatabase,
+  resource: TvboxResourceSource,
+  templates: TvboxTemplatesInput,
+  {
+    fetchImpl = outboundFetch,
+    clock = Date.now,
+  }: {
+    fetchImpl?: FetchLike | null;
+    clock?: () => number;
+  } = {},
 ) {
   const cached = listCachedTvboxChannels(db, resource.id, clock());
-  let result;
+  let result: PreviewChannelsResult;
   if (cached.length) {
     const parsed = parseTvboxJson(resource.content || '{}', 'TVBox 配置');
     result = {
@@ -180,8 +225,9 @@ export async function previewTemplates(
   };
 }
 
-export function updatedResourceView(db, id) {
-  const row = db.prepare('SELECT * FROM resources WHERE id = ?').get(Number(id));
+export function updatedResourceView(db: PlatformDatabase, id: unknown) {
+  const row = db.prepare('SELECT * FROM resources WHERE id = ?').get(Number(id)) as
+    ResourceRow | undefined;
   return row
     ? resourceView(row, { includeContent: true, hasKey: enabledKeyCount(db, row.id) > 0 })
     : null;

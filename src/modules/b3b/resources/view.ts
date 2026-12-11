@@ -18,8 +18,83 @@ import {
 import { normalizeAiModelEntry, parseAiModelsColumn } from '../../../shared/ai/models.js';
 import { parseAiBudget } from '../../../shared/ai/budget-config.js';
 import { isPlainObject } from '../../../shared/object.js';
+import type { AiBudgetValue, AiModelEndpoint, AiModelEntry } from '../../../types/ai.js';
+import type { ResourceRow } from './repository.js';
+import type { ResourceStats } from './content.js';
 
-function parseJson(value) {
+export interface PricingView {
+  mode: string;
+  expression: string;
+  modeUnknown?: boolean;
+  input: number;
+  output: number;
+  cacheWrite: number;
+  cacheRead: number;
+  request: number;
+  multiplier: number;
+  configured: boolean;
+  unit?: string;
+  unitSize?: number;
+  unitPrice?: number;
+  [key: string]: unknown;
+}
+
+export interface AiView {
+  protocol: string;
+  endpoints: AiModelEndpoint[];
+  baseUrl: string;
+  model: string;
+  models: AiModelEntry[];
+  modelType: string;
+  capabilities: string[];
+  typeConfig: Record<string, unknown>;
+  limits: Record<string, unknown>;
+  auth: string;
+  thinkingPolicy: string;
+  hasKey: boolean;
+  budget: AiBudgetValue | null;
+  pricing: PricingView;
+  [key: string]: unknown;
+}
+
+export interface TvboxView {
+  epgTemplate: string;
+  logoTemplate: string;
+}
+
+export interface ResourceView {
+  id: number;
+  slug?: string;
+  name?: string;
+  kind?: string;
+  ruleType?: string;
+  behavior?: string | null;
+  format?: string | null;
+  interval?: number;
+  description?: string;
+  sourceUrl?: string;
+  sourceAutoUpdate?: boolean;
+  sourceInterval?: number;
+  sourceSyncedAt?: string;
+  sourceCheckedAt?: string;
+  sourceError?: string;
+  ai?: AiView | null;
+  tvbox?: TvboxView | null;
+  enabled?: boolean;
+  revision?: number;
+  createdAt?: string;
+  updatedAt?: string;
+  content?: string;
+  stats?: ResourceStats;
+  [key: string]: unknown;
+}
+
+export interface ViewOptions {
+  includeContent?: boolean;
+  hasKey?: boolean;
+}
+
+function parseJson(value: string | null | undefined) {
   try {
     return JSON.parse(value);
   } catch {
@@ -27,7 +102,7 @@ function parseJson(value) {
   }
 }
 
-function parseEndpoints(value, protocol) {
+function parseEndpoints(value: string | null | undefined, protocol: unknown): AiModelEndpoint[] {
   const list = parseJson(value);
   if (!Array.isArray(list) || !list.length) return defaultAiEndpoints(protocol);
   const seen = new Set();
@@ -51,38 +126,38 @@ function parseEndpoints(value, protocol) {
     .filter(Boolean);
 }
 
-function parseCapabilities(value) {
+function parseCapabilities(value: string | null | undefined): string[] {
   const list = parseJson(value);
   if (!Array.isArray(list)) return [];
   return [...new Set(list.filter((item) => typeof item === 'string').map((item) => item.trim()))];
 }
 
-function parseObject(value) {
+function parseObject(value: string | null | undefined): Record<string, unknown> {
   const parsed = parseJson(value);
   return isPlainObject(parsed) ? parsed : {};
 }
 
-function modelsView(row) {
+function modelsView(row: ResourceRow): AiModelEntry[] {
   const parsed = parseAiModelsColumn(row.ai_models);
   if (parsed) return parsed;
   const model = String(row.ai_model || '').trim();
   return model ? [normalizeAiModelEntry({ model })] : [];
 }
 
-function normalizeBillingMode(value) {
+function normalizeBillingMode(value: unknown): string {
   return value === 'per_request' || value === 'per_unit' || value === 'expression'
     ? value
     : 'usage';
 }
 
 /** 与 2.x 管理端读取形状保持一致（chat 9 键；按单位/非对话带单位字段）。 */
-function pricingView(row, modelType) {
+function pricingView(row: ResourceRow, modelType: string): PricingView {
   const mode = normalizeBillingMode(row.ai_billing_mode);
   const defaultUnit = aiDefaultBillingUnit(modelType);
   const storedUnit = String(row.ai_billing_unit || '').trim();
   const unit = aiBillingUnitCompatible(modelType, storedUnit) ? storedUnit : defaultUnit;
   const size = Number(row.ai_billing_unit_size);
-  const pricing = {
+  const pricing: PricingView = {
     mode,
     expression: typeof row.ai_billing_expression === 'string' ? row.ai_billing_expression : '',
     ...(row.ai_billing_mode !== undefined &&
@@ -110,7 +185,7 @@ function pricingView(row, modelType) {
   return pricing;
 }
 
-export function aiView(row, { hasKey = false } = {}) {
+export function aiView(row: ResourceRow, { hasKey = false }: ViewOptions = {}): AiView | null {
   if (row.kind !== 'ai_model') return null;
   const protocol = row.ai_protocol || 'anthropic';
   const endpoints = parseEndpoints(row.ai_endpoints, protocol);
@@ -136,7 +211,7 @@ export function aiView(row, { hasKey = false } = {}) {
   };
 }
 
-function tvboxView(row) {
+function tvboxView(row: ResourceRow): TvboxView | null {
   if (row.kind !== 'tvbox_json') return null;
   return {
     epgTemplate: row.tvbox_epg_template || '',
@@ -144,7 +219,13 @@ function tvboxView(row) {
   };
 }
 
-function statsFor(view) {
+function statsFor(view: {
+  kind?: string;
+  ruleType?: unknown;
+  format?: unknown;
+  content?: string | null;
+  ai?: AiView | null;
+}): ResourceStats {
   return computeStats({
     kind: view.kind,
     ruleType: view.ruleType,
@@ -155,10 +236,13 @@ function statsFor(view) {
 }
 
 /** 数据行 → ResourceView（详情含 content；列表用 includeContent:false）。 */
-export function resourceView(row, { includeContent = true, hasKey = false } = {}) {
+export function resourceView(
+  row: ResourceRow | null,
+  { includeContent = true, hasKey = false }: ViewOptions = {},
+): ResourceView | null {
   if (!row) return null;
   const ai = aiView(row, { hasKey });
-  const view = {
+  const view: ResourceView = {
     id: Number(row.id),
     slug: row.slug,
     name: row.name,
@@ -186,6 +270,9 @@ export function resourceView(row, { includeContent = true, hasKey = false } = {}
   return view;
 }
 
-export function resourceSummary(row, { hasKey = false } = {}) {
+export function resourceSummary(
+  row: ResourceRow,
+  { hasKey = false }: ViewOptions = {},
+): ResourceView | null {
   return resourceView(row, { includeContent: false, hasKey });
 }
