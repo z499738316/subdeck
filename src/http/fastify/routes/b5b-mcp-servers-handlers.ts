@@ -14,7 +14,167 @@ import {
 } from './b5b-mcp-route-utils.js';
 import { denyPatQueryFlag, denyPatRequest } from './pat-cookie-only.js';
 
-function slice(items, query) {
+/** 服务器视图 seam：本文件只读取序列化结果中的既有字段。 */
+interface ServerViewLike {
+  id: unknown;
+  name: unknown;
+  transport: unknown;
+  enabled: unknown;
+  directEnabled: unknown;
+  envCount: unknown;
+  headerCount: unknown;
+  [key: string]: unknown;
+}
+
+/** Token 视图 seam：明文只在创建 201 响应，审计只用前缀。 */
+interface TokenViewLike {
+  id: unknown;
+  name: unknown;
+  profile: unknown;
+  tokenPrefix: unknown;
+  expiresAt: unknown;
+  rateLimit: unknown;
+  [key: string]: unknown;
+}
+
+/** 工具配置 seam：GET/PUT 会回填 server 快照（运行期原地赋值）。 */
+interface ToolsConfigLike {
+  server?: { name?: unknown } | null;
+  tools?: Array<{ enabled?: unknown }>;
+  totalToolCount?: unknown;
+  [key: string]: unknown;
+}
+
+interface ToolsPrefsResultLike {
+  changed?: unknown;
+  categories?: unknown;
+  tools?: unknown;
+  affectedTokens?: unknown;
+  version?: unknown;
+  listChangedSent?: unknown;
+  config?: ToolsConfigLike;
+  [key: string]: unknown;
+}
+
+interface CheckResultLike {
+  result: { status: unknown; toolCount: unknown; errorCode?: unknown };
+  server?: { name?: unknown } | null;
+  [key: string]: unknown;
+}
+
+interface TestCallPayloadLike {
+  [key: string]: unknown;
+  detail?: Record<string, unknown>;
+}
+
+/** MCP 管理服务 seam（本文件只调用这些方法）。 */
+interface McpAdminLike {
+  repo: {
+    listResourceRows(): unknown[];
+    getResourceRow(id: unknown): ServerViewLike | null;
+  };
+  resources: {
+    assertExists(id: unknown): unknown;
+    serialize(row: unknown, info: unknown): ServerViewLike;
+    create(body: Record<string, unknown>, info: unknown): ServerViewLike;
+    update(id: unknown, body: Record<string, unknown>, info: unknown): ServerViewLike;
+    remove(id: unknown): { tokenIds?: unknown[] };
+  };
+  builtinConfig: {
+    builtinMcpServerItem(info: unknown): unknown;
+    setMcpBuiltinEnabled(enabled: unknown): unknown;
+    builtinCheckPayload(info: unknown): CheckResultLike;
+    getMcpToolConfigForClient(): ToolsConfigLike;
+    updateMcpToolPrefs(body: Record<string, unknown>): ToolsPrefsResultLike;
+  };
+  checks: {
+    checkResource(id: unknown): Promise<CheckResultLike>;
+  };
+  testCall: {
+    run(
+      id: unknown,
+      body: Record<string, unknown>,
+      onAudit: (payload: TestCallPayloadLike) => void,
+    ): Promise<unknown>;
+  };
+  tools: {
+    getResourceToolsConfig(id: unknown): Promise<ToolsConfigLike>;
+    saveResourceToolPrefs(id: unknown, body: Record<string, unknown>): ToolsPrefsResultLike;
+  };
+  tokens: {
+    list(filter: { endpointType: string; endpointId: unknown }): unknown[];
+    summaryFor(filter: { endpointType: string; endpointId: unknown }): unknown;
+    create(
+      body: Record<string, unknown>,
+      options: {
+        endpointType: string;
+        endpointId: unknown;
+        validateToolScope?: (toolScope: unknown) => unknown;
+      },
+    ): { item: TokenViewLike; plaintext?: unknown };
+  };
+  builtin: { listProfiles(): unknown };
+  tokenScope: {
+    assert(input: { endpointType: string; endpointId: unknown; toolScope: unknown }): unknown;
+  };
+  exporter: {
+    exportMcpConfig(input: {
+      target: unknown;
+      id: unknown;
+      format: unknown;
+      plaintext: boolean;
+      confirm: boolean;
+      publicInfo: unknown;
+    }): {
+      id: unknown;
+      target: unknown;
+      format: unknown;
+      plaintext: unknown;
+      serverCount: unknown;
+      urlSource: unknown;
+      [key: string]: unknown;
+    };
+  };
+}
+
+interface RouteContext {
+  b5b: {
+    admin: McpAdminLike;
+    gateway: {
+      broadcastToolsChanged(kind: string, id: unknown): number;
+      closeForEndpoint(kind: string, id: unknown, reason: string): unknown;
+      closeForToken(tokenId: unknown, reason: string): unknown;
+    };
+  };
+  auditWriter?: { write(entry: Record<string, unknown>): unknown };
+  getAuthService?: () => Promise<{ getAdminUsername?: () => unknown }>;
+}
+
+/** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
+interface RouteRequest {
+  body?: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  params?: Record<string, string>;
+  headers?: Record<string, unknown>;
+  auth?: { kind?: unknown; permission?: unknown };
+  id?: unknown;
+  raw: {
+    url?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+  };
+}
+
+/** Fastify reply seam。 */
+interface RouteReply {
+  header(name: string, value: string): RouteReply;
+  type(value: string): RouteReply;
+  code(status: number): RouteReply;
+  send(payload?: unknown): unknown;
+}
+
+function slice(items: unknown[], query: unknown) {
   const { page, pageSize, offset } = readPagination(query || {});
   return {
     page: items.slice(offset, offset + pageSize),
@@ -26,7 +186,7 @@ function builtinLocked() {
   return new HttpError(400, '内置 MCP 只允许修改 enabled', { code: 'builtin_locked' });
 }
 
-export async function assertBuiltinBody(request) {
+export async function assertBuiltinBody(request: RouteRequest) {
   if (String(request.params.id) !== '0') return;
   const body = request.body;
   const keys = body && typeof body === 'object' ? Object.keys(body) : [];
@@ -39,7 +199,11 @@ export async function assertBuiltinBody(request) {
   }
 }
 
-export async function handleListServers(context, request, reply) {
+export async function handleListServers(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const info = publicInfoFor(context, request);
   const resources = context.b5b.admin.repo
     .listResourceRows()
@@ -55,7 +219,11 @@ export async function handleListServers(context, request, reply) {
   });
 }
 
-export async function handleCreateServer(context, request, reply) {
+export async function handleCreateServer(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const info = publicInfoFor(context, request);
   const server = context.b5b.admin.resources.create(request.body || {}, info);
   await audit(context, request, 'mcp.create', {
@@ -72,7 +240,11 @@ export async function handleCreateServer(context, request, reply) {
   return sendCreated(reply, request, `/api/v1/mcp/servers/${server.id}`, { server });
 }
 
-export async function handleGetServer(context, request, reply) {
+export async function handleGetServer(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const info = publicInfoFor(context, request);
   const id = Number(request.params.id);
   if (id === 0) {
@@ -83,7 +255,11 @@ export async function handleGetServer(context, request, reply) {
   return sendData(reply, { server: context.b5b.admin.resources.serialize(row, info) });
 }
 
-export async function handleUpdateServer(context, request, reply) {
+export async function handleUpdateServer(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const info = publicInfoFor(context, request);
   const id = Number(request.params.id);
   if (id === 0) {
@@ -121,7 +297,11 @@ export async function handleUpdateServer(context, request, reply) {
   return sendData(reply, { server });
 }
 
-export async function handleDeleteServer(context, request, reply) {
+export async function handleDeleteServer(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const id = Number(request.params.id);
   if (id === 0) throw builtinLocked();
   const existing = context.b5b.admin.repo.getResourceRow(id);
@@ -140,7 +320,11 @@ export async function handleDeleteServer(context, request, reply) {
   return sendNoContent(reply);
 }
 
-export async function handleCheckServer(context, request, reply) {
+export async function handleCheckServer(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const id = Number(request.params.id);
   if (id === 0) {
     const result = context.b5b.admin.builtinConfig.builtinCheckPayload(
@@ -173,7 +357,11 @@ export async function handleCheckServer(context, request, reply) {
   return sendData(reply, result);
 }
 
-export async function handleTestCall(context, request, reply) {
+export async function handleTestCall(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const id = Number(request.params.id);
   if (id === 0) {
     throw new HttpError(400, '内置端点不支持试调用', { code: 'builtin_not_supported' });
@@ -195,7 +383,11 @@ export async function handleTestCall(context, request, reply) {
   return sendData(reply, result);
 }
 
-export async function handleGetServerTools(context, request, reply) {
+export async function handleGetServerTools(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   // S-09：PAT 403 先于任何 ensureResourceTools/上游请求；Cookie 会话不变。
   await denyPatRequest(context, request);
   const id = Number(request.params.id);
@@ -219,7 +411,11 @@ export async function handleGetServerTools(context, request, reply) {
   return sendData(reply, config);
 }
 
-export async function handleUpdateServerTools(context, request, reply) {
+export async function handleUpdateServerTools(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   // S-09：PAT 403 先于 getResourceToolsConfig 刷新与工具开关写入。
   await denyPatRequest(context, request);
   const id = Number(request.params.id);
@@ -262,7 +458,11 @@ export async function handleUpdateServerTools(context, request, reply) {
   return sendData(reply, result);
 }
 
-export async function handleListServerTokens(context, request, reply) {
+export async function handleListServerTokens(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const id = Number(request.params.id);
   const admin = context.b5b.admin;
   if (id !== 0) admin.resources.assertExists(id);
@@ -276,7 +476,11 @@ export async function handleListServerTokens(context, request, reply) {
   });
 }
 
-export async function handleCreateServerToken(context, request, reply) {
+export async function handleCreateServerToken(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const id = Number(request.params.id);
   const admin = context.b5b.admin;
   if (id !== 0) admin.resources.assertExists(id);
@@ -302,7 +506,11 @@ export async function handleCreateServerToken(context, request, reply) {
   return sendCreated(reply, request, `/api/v1/mcp/tokens/${result.item.id}`, result);
 }
 
-export async function handleExport(context, request, reply) {
+export async function handleExport(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   // MCP 上游 env/header 是已存凭据：PAT 不允许 plaintext=true 明文导出；非明文占位导出保留。
   await denyPatQueryFlag(context, request, 'plaintext');
   const query = request.query || {};
@@ -336,6 +544,6 @@ export async function handleExport(context, request, reply) {
   return reply.code(200).send({ data: result });
 }
 
-export function handlePublicUrl(context, request, reply) {
+export function handlePublicUrl(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   return sendData(reply, publicInfoFor(context, request));
 }

@@ -24,11 +24,52 @@ export const RATE_WRITE = { max: 30, windowMs: 60_000, key: 'ip' };
 export const RATE_ACTION = { max: 10, windowMs: 60_000, key: 'ip' };
 export const RATE_EXPORT = { max: 10, windowMs: 60_000, key: 'ip' };
 
-export function paramsId(request) {
+/** Fastify 请求 seam：本文件只读取 params/raw（schema/guard 负责校验）。 */
+interface RouteRequest {
+  params?: Record<string, string>;
+  raw: unknown;
+}
+
+/**
+ * 审计上下文 seam：只声明审计写入与管理员账号来源（由组合根注入）。
+ * `b5b`/`services`/`b3c` 为结构占位：不同注册入口传入的组合根上下文至少携带其一，
+ * 仅用于结构匹配（运行期不读取）。
+ */
+interface AuditContextLike {
+  auditWriter?: { write(entry: Record<string, unknown>): unknown };
+  getAuthService?: () => Promise<{ getAdminUsername?: () => unknown }>;
+  b5b?: unknown;
+  services?: unknown;
+  b3c?: unknown;
+}
+
+/** 公开地址上下文 seam：b5b 公开地址由组合根注入（服务层不 import 旧 infra）。 */
+interface PublicInfoContext {
+  b5b?: {
+    [key: string]: unknown;
+    getPublicBaseUrlSetting?(): unknown;
+    publicUrl?: {
+      resolvePublicUrl(
+        requestRaw: unknown,
+        options: { configured: unknown },
+      ): Record<string, unknown>;
+    };
+  };
+}
+
+/** 审计 payload seam：detail 经白名单过滤后才写入。 */
+interface AuditPayloadLike {
+  targetType?: unknown;
+  targetId?: unknown;
+  targetName?: unknown;
+  detail?: Record<string, unknown>;
+}
+
+export function paramsId(request: RouteRequest) {
   return Number(request.params.id);
 }
 
-export function paramsSid(request) {
+export function paramsSid(request: RouteRequest) {
   return Number(request.params.sid);
 }
 
@@ -38,7 +79,7 @@ export function paramsSid(request) {
  * 上游 host/IP/URL/凭据、Token 明文/哈希、config_cipher、env/header 值与参数值
  * 一律不得进入审计。新增 detail 键必须先登记到这里。
  */
-export const B5B_AUDIT_DETAIL_KEYS = Object.freeze({
+export const B5B_AUDIT_DETAIL_KEYS: Readonly<Record<string, string[]>> = Object.freeze({
   'mcp.create': ['transport', 'directEnabled', 'envCount', 'headerCount'],
   'mcp.update': ['transport', 'enabled', 'directEnabled', 'envCount', 'headerCount'],
   'mcp.delete': ['transport', 'revokedTokens'],
@@ -76,11 +117,11 @@ export const B5B_AUDIT_DETAIL_KEYS = Object.freeze({
 });
 
 /** 未登记 action 返回空 detail；永远不落原始 detail。 */
-export function filterAuditDetail(action, detail) {
+export function filterAuditDetail(action: string, detail?: Record<string, unknown>) {
   const allowed = B5B_AUDIT_DETAIL_KEYS[action];
   if (!allowed) return {};
   const source = detail && typeof detail === 'object' ? detail : {};
-  const output = {};
+  const output: Record<string, unknown> = {};
   for (const key of allowed) {
     if (Object.hasOwn(source, key)) output[key] = source[key];
   }
@@ -88,16 +129,21 @@ export function filterAuditDetail(action, detail) {
 }
 
 /** 公开地址由组合根注入的 B4 seam 解析；服务层不 import 旧 infra。 */
-export function publicInfoFor(context, request) {
+export function publicInfoFor(context: PublicInfoContext, request: RouteRequest) {
   const configured = context.b5b.getPublicBaseUrlSetting();
   return context.b5b.publicUrl.resolvePublicUrl(request.raw, { configured });
 }
 
-export function publicMeta(context, request) {
+export function publicMeta(context: PublicInfoContext, request: RouteRequest) {
   return publicInfoFor(context, request);
 }
 
-export async function audit(context, request, action, payload) {
+export async function audit(
+  context: AuditContextLike,
+  request: RouteRequest,
+  action: string,
+  payload: AuditPayloadLike,
+) {
   writeAudit(
     context,
     request,

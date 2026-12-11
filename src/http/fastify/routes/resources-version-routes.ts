@@ -10,7 +10,90 @@ const EMPTY = API_SCHEMAS.EmptyQuery;
 const EMPTY_BODY = API_SCHEMAS.EmptyBody;
 const S = SCHEMAS;
 
-function handleVersions(context, request, reply) {
+/** 资源视图 seam：本文件只读名称与 revision。 */
+interface ResourceViewLike {
+  id: unknown;
+  name: unknown;
+}
+
+/** 资源服务 seam（本文件只调用这些方法）。 */
+interface ResourceServiceLike {
+  get(id: number): { revision?: unknown; row: { revision: unknown }; view: ResourceViewLike };
+  listVersions(
+    id: number,
+    pagination: unknown,
+  ): {
+    items: unknown[];
+    page: number;
+    pageSize: number;
+    total: number;
+    hasMore: unknown;
+    currentVersionId: unknown;
+    currentVersionNo: unknown;
+    retention: unknown;
+    note: unknown;
+  };
+  diffVersions(id: number, from: unknown, to: unknown): unknown;
+  restoreVersion(
+    id: number,
+    versionId: number,
+    revision: number,
+  ): {
+    resourceId: unknown;
+    revision: unknown;
+    version: { versionNo: unknown; restoredFromVersionNo: unknown };
+    conflict?: unknown;
+    currentRevision?: unknown;
+  };
+}
+
+interface RouteContext {
+  b3b: { resources: ResourceServiceLike };
+  auditWriter?: { write(entry: Record<string, unknown>): unknown };
+  getAuthService?: () => Promise<{ getAdminUsername?: () => unknown }>;
+}
+
+/** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
+interface RouteRequest {
+  body?: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  params?: Record<string, string>;
+  headers?: Record<string, unknown>;
+  auth?: { kind?: unknown; permission?: unknown };
+  id?: unknown;
+  raw: {
+    url?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+  };
+}
+
+/** Fastify reply seam。 */
+interface RouteReply {
+  header(name: string, value: string): RouteReply;
+  type(value: string): RouteReply;
+  code(status: number): RouteReply;
+  send(payload?: unknown): unknown;
+}
+
+type RouteHandler = (request: RouteRequest, reply: RouteReply) => unknown;
+
+interface RouteApp {
+  get(path: string, options: unknown, handler: RouteHandler): unknown;
+  post(path: string, options: unknown, handler: RouteHandler): unknown;
+  put(path: string, options: unknown, handler: RouteHandler): unknown;
+  delete(path: string, options: unknown, handler: RouteHandler): unknown;
+}
+
+interface VersionRoute {
+  method: 'get' | 'post';
+  path: string;
+  schema: Record<string, unknown>;
+  handler: (context: RouteContext, request: RouteRequest, reply: RouteReply) => unknown;
+}
+
+function handleVersions(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b3b.resources.listVersions(
     paramsId(request),
     readPagination(request.query || {}),
@@ -34,7 +117,7 @@ function handleVersions(context, request, reply) {
   });
 }
 
-function handleDiff(context, request, reply) {
+function handleDiff(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const query = request.query || {};
   return sendData(
     reply,
@@ -42,11 +125,11 @@ function handleDiff(context, request, reply) {
   );
 }
 
-async function handleRestore(context, request, reply) {
+async function handleRestore(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const service = context.b3b.resources;
   const current = service.get(paramsId(request));
   const revision = assertIfMatch(request, reply, current.row.revision);
-  let result;
+  let result: ReturnType<ResourceServiceLike['restoreVersion']>;
   try {
     result = service.restoreVersion(paramsId(request), Number(request.params.versionId), revision);
   } catch (err) {
@@ -75,7 +158,7 @@ async function handleRestore(context, request, reply) {
   return sendData(reply, result);
 }
 
-const VERSION_ROUTES = [
+const VERSION_ROUTES: VersionRoute[] = [
   {
     method: 'get',
     path: '/api/v1/resources/:id/versions',
@@ -109,7 +192,7 @@ const VERSION_ROUTES = [
   },
 ];
 
-export function registerResourceVersionRoutes(app, context) {
+export function registerResourceVersionRoutes(app: RouteApp, context: RouteContext) {
   for (const route of VERSION_ROUTES) {
     app[route.method](route.path, { schema: route.schema }, (request, reply) =>
       route.handler(context, request, reply),

@@ -16,7 +16,96 @@ import { EmptyBodySchema, sendData, sendNoContent } from './route-helpers.js';
 import { adminUsername, writeAudit } from './audit-helper.js';
 import { HOLIDAY_OVERRIDE_STORE_MAX_BYTES } from '../../../shared/ai/holidays/index.js';
 
-function remapBusinessError(error, field) {
+/** 节假日日历 seam：保存/重置返回结构（删除 ok 后回传）。 */
+interface HolidayCalendarLike {
+  ok?: unknown;
+  tooLarge?: unknown;
+  errors?: Array<{ message?: unknown }>;
+  overrides?: { years?: unknown[]; version?: unknown };
+  remote?: unknown;
+  [key: string]: unknown;
+}
+
+interface HolidayRefreshResultLike {
+  years: unknown;
+  results?: Array<{
+    year: unknown;
+    status: unknown;
+    source: unknown;
+    httpStatus: unknown;
+    durationMs: unknown;
+    entries: unknown;
+    code?: unknown;
+  }>;
+  conflictYears: unknown;
+}
+
+/** 节假日服务 seam（本文件只调用这些方法）。 */
+interface HolidaysServiceLike {
+  describeHolidayCalendar(): HolidayCalendarLike;
+  saveHolidayOverrides(json: string): HolidayCalendarLike;
+  resetHolidayOverrides(): HolidayCalendarLike;
+}
+
+interface HolidayFetchServiceLike {
+  refreshHolidayCalendar(options: { year: unknown }): Promise<HolidayRefreshResultLike>;
+  readHolidayRemoteConfig(): { enabled?: unknown; refreshHours?: unknown };
+  saveHolidayRemoteConfig(body: Record<string, unknown>): {
+    enabled?: unknown;
+    refreshHours?: unknown;
+  };
+  clearHolidayRemoteCache(): { clearedYears: unknown };
+}
+
+interface RouteContext {
+  services: {
+    holidaysService: HolidaysServiceLike;
+    holidayFetch: HolidayFetchServiceLike;
+  };
+  auditWriter?: { write(entry: Record<string, unknown>): unknown };
+  getAuthService?: () => Promise<{ getAdminUsername?: () => unknown }>;
+}
+
+/** 业务错误 seam（服务层抛出的 extra.code/extra.field）。 */
+interface BusinessErrorLike {
+  extra?: { code?: unknown; field?: unknown };
+  message?: unknown;
+}
+
+/** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
+interface RouteRequest {
+  body?: { json?: unknown; year?: number; [key: string]: unknown };
+  query?: Record<string, unknown>;
+  params?: Record<string, string>;
+  headers?: Record<string, unknown>;
+  auth?: { kind?: unknown; permission?: unknown };
+  id?: unknown;
+  raw: {
+    url?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+  };
+}
+
+/** Fastify reply seam。 */
+interface RouteReply {
+  header(name: string, value: string): RouteReply;
+  type(value: string): RouteReply;
+  code(status: number): RouteReply;
+  send(payload?: unknown): unknown;
+}
+
+type RouteHandler = (request: RouteRequest, reply: RouteReply) => unknown;
+
+interface RouteApp {
+  get(path: string, options: unknown, handler: RouteHandler): unknown;
+  put(path: string, options: unknown, handler: RouteHandler): unknown;
+  post(path: string, options: unknown, handler: RouteHandler): unknown;
+  delete(path: string, options: unknown, handler: RouteHandler): unknown;
+}
+
+function remapBusinessError(error: BusinessErrorLike, field: string) {
   const code = error?.extra?.code;
   if (code === 'invalid_holiday_year' || code === 'invalid_holiday_source') {
     const path = `body.${error?.extra?.field || field}`;
@@ -27,13 +116,13 @@ function remapBusinessError(error, field) {
   throw error;
 }
 
-function calendarFromResult(result) {
+function calendarFromResult(result: HolidayCalendarLike) {
   const calendar = { ...result };
   delete calendar.ok;
   return calendar;
 }
 
-function invalidHolidayError(result) {
+function invalidHolidayError(result: HolidayCalendarLike) {
   const errors = Array.isArray(result.errors) ? result.errors.slice(0, 20) : [];
   return createApiError(422, 'invalid_holidays', errors[0]?.message || '节假日覆盖数据无效', {
     fieldErrors: errors.map((item) => ({
@@ -43,7 +132,7 @@ function invalidHolidayError(result) {
   });
 }
 
-function registerGetHolidays(app, context) {
+function registerGetHolidays(app: RouteApp, context: RouteContext) {
   app.get(
     '/api/v1/settings/ai-holidays',
     {
@@ -58,7 +147,7 @@ function registerGetHolidays(app, context) {
   );
 }
 
-function registerSaveHolidays(app, context) {
+function registerSaveHolidays(app: RouteApp, context: RouteContext) {
   app.put(
     '/api/v1/settings/ai-holidays',
     {
@@ -105,7 +194,7 @@ function registerSaveHolidays(app, context) {
   );
 }
 
-function registerResetHolidays(app, context) {
+function registerResetHolidays(app: RouteApp, context: RouteContext) {
   app.post(
     '/api/v1/settings/ai-holidays/reset',
     {
@@ -129,7 +218,7 @@ function registerResetHolidays(app, context) {
   );
 }
 
-function validateYear(request) {
+function validateYear(request: RouteRequest) {
   const rawYear = request.body?.year;
   if (rawYear !== undefined && (!Number.isInteger(rawYear) || rawYear < 2000 || rawYear > 2100)) {
     throw createApiError(422, 'invalid_holiday_year', '年份必须在 2000–2100 之间', {
@@ -139,7 +228,7 @@ function validateYear(request) {
   return rawYear ?? null;
 }
 
-function refreshAuditDetail(result) {
+function refreshAuditDetail(result: HolidayRefreshResultLike) {
   return {
     years: result.years,
     trigger: 'manual',
@@ -156,7 +245,7 @@ function refreshAuditDetail(result) {
   };
 }
 
-function registerRefreshHolidays(app, context) {
+function registerRefreshHolidays(app: RouteApp, context: RouteContext) {
   app.post(
     '/api/v1/settings/ai-holidays/refresh',
     {
@@ -168,7 +257,7 @@ function registerRefreshHolidays(app, context) {
     },
     async (request, reply) => {
       const year = validateYear(request);
-      let result;
+      let result: HolidayRefreshResultLike;
       try {
         result = await context.services.holidayFetch.refreshHolidayCalendar({ year });
       } catch (error) {
@@ -196,7 +285,7 @@ function registerRefreshHolidays(app, context) {
   );
 }
 
-function registerSourceHolidays(app, context) {
+function registerSourceHolidays(app: RouteApp, context: RouteContext) {
   app.put(
     '/api/v1/settings/ai-holidays/source',
     {
@@ -238,7 +327,7 @@ function registerSourceHolidays(app, context) {
   );
 }
 
-function registerClearCache(app, context) {
+function registerClearCache(app: RouteApp, context: RouteContext) {
   app.delete(
     '/api/v1/settings/ai-holidays/cache',
     { schema: { querystring: API_SCHEMAS.EmptyQuery } },
@@ -260,7 +349,7 @@ function registerClearCache(app, context) {
   );
 }
 
-export function registerHolidayRoutes(app, context) {
+export function registerHolidayRoutes(app: RouteApp, context: RouteContext) {
   registerGetHolidays(app, context);
   registerSaveHolidays(app, context);
   registerResetHolidays(app, context);

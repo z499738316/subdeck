@@ -11,20 +11,39 @@ import { createApiError } from '../errors.js';
 import { writePatDenied } from '../pat-audit.js';
 import { adminUsername } from './audit-helper.js';
 
-export function isPatRequest(request) {
+/** Fastify 请求 seam：本文件只读取 PAT 判定所需成员（运行期由 Fastify 注入）。 */
+interface PatRequest {
+  auth?: { kind?: unknown; permission?: unknown };
+  body?: unknown;
+  query?: Record<string, unknown>;
+}
+
+/**
+ * 审计上下文 seam：只声明审计写入与管理员账号来源（由组合根注入）。
+ * `b5b`/`services` 为结构占位：不同注册入口传入的组合根上下文至少携带其一，
+ * 仅用于结构匹配（运行期不读取）。
+ */
+interface PatContext {
+  auditWriter?: { write(entry: Record<string, unknown>): unknown };
+  getAuthService?: () => Promise<{ getAdminUsername?: () => unknown }>;
+  b5b?: unknown;
+  services?: unknown;
+}
+
+export function isPatRequest(request: PatRequest) {
   return request?.auth?.kind === 'pat';
 }
 
-export function hasBodyField(request, field) {
+export function hasBodyField(request: PatRequest, field: string) {
   const body = request?.body;
   return Boolean(body) && typeof body === 'object' && Object.hasOwn(body, field);
 }
 
-export function hasAnyBodyField(request, fields) {
+export function hasAnyBodyField(request: PatRequest, fields: ReadonlyArray<string>) {
   return fields.some((field) => hasBodyField(request, field));
 }
 
-export async function denyPatCookieOnly(context, request) {
+export async function denyPatCookieOnly(context: PatContext, request: PatRequest) {
   const username = await adminUsername(context);
   writePatDenied({
     auditWriter: context?.auditWriter,
@@ -39,7 +58,7 @@ export async function denyPatCookieOnly(context, request) {
  * Cookie-only 路由的 handler 级兜底（S-09）：PAT 一律 403。
  * 用于会触发上游刷新/spawn 的端点，确保即使路由级策略漏配也在副作用之前拒绝。
  */
-export async function denyPatRequest(context, request) {
+export async function denyPatRequest(context: PatContext, request: PatRequest) {
   if (!isPatRequest(request)) return;
   await denyPatCookieOnly(context, request);
 }
@@ -48,7 +67,7 @@ export async function denyPatRequest(context, request) {
  * 只读拒绝路由的 handler 级兜底（S-01）：读写 PAT 放行，只读 PAT 403。
  * 用于方法为 GET/HEAD、但不能沿用“只读 PAT 可读”的敏感聚合导出。
  */
-export async function denyPatReadOnlyRequest(context, request) {
+export async function denyPatReadOnlyRequest(context: PatContext, request: PatRequest) {
   if (!isPatRequest(request)) return;
   if (request.auth?.permission === 'readwrite') return;
   const username = await adminUsername(context);
@@ -62,13 +81,17 @@ export async function denyPatReadOnlyRequest(context, request) {
 }
 
 /** PAT 提交任一敏感 body 字段（如 accessToken/clearAccessToken）时 403。 */
-export async function denyPatBodyFields(context, request, fields) {
+export async function denyPatBodyFields(
+  context: PatContext,
+  request: PatRequest,
+  fields: ReadonlyArray<string>,
+) {
   if (!isPatRequest(request) || !hasAnyBodyField(request, fields)) return;
   await denyPatCookieOnly(context, request);
 }
 
 /** PAT 带 true 的敏感 query 开关（如 MCP export plaintext=true）时 403。 */
-export async function denyPatQueryFlag(context, request, flag) {
+export async function denyPatQueryFlag(context: PatContext, request: PatRequest, flag: string) {
   if (!isPatRequest(request) || request.query?.[flag] !== true) return;
   await denyPatCookieOnly(context, request);
 }

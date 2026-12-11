@@ -18,7 +18,95 @@ const S = SCHEMAS;
 const RATE_REVEAL = { max: 10, windowMs: 60_000, key: 'ip' };
 const RATE_KEY_TEST = { max: 10, windowMs: 60_000, key: 'ip' };
 
-async function auditResource(context, request, action, current, detail) {
+/** 资源视图 seam：审计只读 id/name。 */
+interface ResourceViewLike {
+  id: unknown;
+  name: unknown;
+}
+
+/** 上游密钥视图 seam。 */
+interface UpstreamKeyLike {
+  id: unknown;
+  name: unknown;
+  enabled: unknown;
+}
+
+/** 单密钥测试结果 seam。 */
+interface KeyTestResultLike {
+  key?: { name?: unknown } | null;
+  ok: unknown;
+  status: unknown;
+  errorKind: unknown;
+  durationMs: unknown;
+}
+
+/** 资源服务 seam（本文件只调用这些方法）。 */
+interface ResourceServiceLike {
+  get(id: number): { row: { revision: unknown }; view: ResourceViewLike };
+  revealKey(id: number): unknown;
+  budget(id: number): unknown;
+  listKeys(id: number): unknown;
+  createKey(id: number, body: Record<string, unknown>): UpstreamKeyLike;
+  orderKeys(id: number, ids: unknown): { count?: unknown };
+  updateKey(id: number, keyId: number, body: Record<string, unknown>): UpstreamKeyLike;
+  deleteKey(id: number, keyId: number): UpstreamKeyLike;
+  testKey(id: number, keyId: number, body: Record<string, unknown>): Promise<KeyTestResultLike>;
+}
+
+interface RouteContext {
+  b3b: { resources: ResourceServiceLike };
+  auditWriter?: { write(entry: Record<string, unknown>): unknown };
+  getAuthService?: () => Promise<{ getAdminUsername?: () => unknown }>;
+}
+
+/** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
+interface RouteRequest {
+  body?: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  params?: Record<string, string>;
+  headers?: Record<string, unknown>;
+  auth?: { kind?: unknown; permission?: unknown };
+  id?: unknown;
+  raw: {
+    url?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+  };
+}
+
+/** Fastify reply seam。 */
+interface RouteReply {
+  header(name: string, value: string): RouteReply;
+  type(value: string): RouteReply;
+  code(status: number): RouteReply;
+  send(payload?: unknown): unknown;
+}
+
+type RouteHandler = (request: RouteRequest, reply: RouteReply) => unknown;
+
+interface RouteApp {
+  get(path: string, options: unknown, handler: RouteHandler): unknown;
+  post(path: string, options: unknown, handler: RouteHandler): unknown;
+  put(path: string, options: unknown, handler: RouteHandler): unknown;
+  delete(path: string, options: unknown, handler: RouteHandler): unknown;
+}
+
+interface AiRoute {
+  method: 'get' | 'post' | 'put' | 'delete';
+  path: string;
+  config?: Record<string, unknown>;
+  schema: Record<string, unknown>;
+  handler: (context: RouteContext, request: RouteRequest, reply: RouteReply) => unknown;
+}
+
+async function auditResource(
+  context: RouteContext,
+  request: RouteRequest,
+  action: string,
+  current: { view: ResourceViewLike },
+  detail?: unknown,
+) {
   writeAudit(
     context,
     request,
@@ -33,10 +121,10 @@ async function auditResource(context, request, action, current, detail) {
   );
 }
 
-async function handleReveal(context, request, reply) {
+async function handleReveal(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const service = context.b3b.resources;
   const current = service.get(paramsId(request));
-  let result;
+  let result: unknown;
   try {
     result = service.revealKey(paramsId(request));
   } catch (err) {
@@ -47,15 +135,15 @@ async function handleReveal(context, request, reply) {
   return sendData(reply, result);
 }
 
-function handleBudget(context, request, reply) {
+function handleBudget(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   return sendData(reply, context.b3b.resources.budget(paramsId(request)));
 }
 
-function handleListKeys(context, request, reply) {
+function handleListKeys(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   return sendData(reply, context.b3b.resources.listKeys(paramsId(request)));
 }
 
-async function handleCreateKey(context, request, reply) {
+async function handleCreateKey(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const service = context.b3b.resources;
   const key = service.createKey(paramsId(request), request.body || {});
   const current = service.get(paramsId(request));
@@ -71,7 +159,7 @@ async function handleCreateKey(context, request, reply) {
   );
 }
 
-async function handleOrderKeys(context, request, reply) {
+async function handleOrderKeys(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const service = context.b3b.resources;
   const result = service.orderKeys(paramsId(request), request.body?.ids);
   const current = service.get(paramsId(request));
@@ -81,7 +169,7 @@ async function handleOrderKeys(context, request, reply) {
   return sendData(reply, result);
 }
 
-async function handleUpdateKey(context, request, reply) {
+async function handleUpdateKey(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const service = context.b3b.resources;
   const key = service.updateKey(paramsId(request), paramsKeyId(request), request.body || {});
   const current = service.get(paramsId(request));
@@ -94,7 +182,7 @@ async function handleUpdateKey(context, request, reply) {
   return sendData(reply, { key });
 }
 
-async function handleDeleteKey(context, request, reply) {
+async function handleDeleteKey(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const service = context.b3b.resources;
   const key = service.deleteKey(paramsId(request), paramsKeyId(request));
   const current = service.get(paramsId(request));
@@ -105,7 +193,7 @@ async function handleDeleteKey(context, request, reply) {
   return sendNoContent(reply);
 }
 
-async function handleTestKey(context, request, reply) {
+async function handleTestKey(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const service = context.b3b.resources;
   const current = service.get(paramsId(request));
   const result = await service.testKey(paramsId(request), paramsKeyId(request), request.body || {});
@@ -120,7 +208,7 @@ async function handleTestKey(context, request, reply) {
   return sendData(reply, result);
 }
 
-const AI_ROUTES = [
+const AI_ROUTES: AiRoute[] = [
   {
     method: 'post',
     path: '/api/v1/resources/:id/secrets/ai-key/reveal',
@@ -206,7 +294,7 @@ const AI_ROUTES = [
   },
 ];
 
-export function registerResourceAiRoutes(app, context) {
+export function registerResourceAiRoutes(app: RouteApp, context: RouteContext) {
   for (const route of AI_ROUTES) {
     app[route.method](
       route.path,

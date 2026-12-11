@@ -30,7 +30,31 @@ import {
 
 const S = SCHEMAS;
 
-const ROUTES = [
+/** handler 上下文与请求/reply 类型从实现函数推导，保证注册面与实现同源。 */
+type HandlerContext = Parameters<typeof handleListServers>[0];
+type HandlerRequest = Parameters<typeof handleListServers>[1];
+type HandlerReply = Parameters<typeof handleListServers>[2];
+type RouteHandler = (request: HandlerRequest, reply: HandlerReply) => unknown;
+
+/** Fastify app seam（只声明本文件注册的方法）。 */
+interface RouteApp {
+  get(path: string, options: unknown, handler: RouteHandler): unknown;
+  post(path: string, options: unknown, handler: RouteHandler): unknown;
+  put(path: string, options: unknown, handler: RouteHandler): unknown;
+  delete(path: string, options: unknown, handler: RouteHandler): unknown;
+}
+
+interface ServerRoute {
+  method: 'get' | 'post' | 'put' | 'delete';
+  path: string;
+  config?: Record<string, unknown>;
+  schema: Record<string, unknown>;
+  preValidation?: (request: HandlerRequest) => unknown;
+  requestOptions?: Record<string, unknown>;
+  handler: (context: HandlerContext, request: HandlerRequest, reply: HandlerReply) => unknown;
+}
+
+const ROUTES: ServerRoute[] = [
   {
     method: 'get',
     path: '/api/v1/mcp/servers',
@@ -175,7 +199,7 @@ const ROUTES = [
   },
 ];
 
-export function registerB5bMcpServerRoutes(app, context) {
+export function registerB5bMcpServerRoutes(app: RouteApp, context: HandlerContext) {
   for (const route of ROUTES) {
     const options = {
       schema: route.schema,

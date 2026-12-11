@@ -630,7 +630,7 @@ const MIGRATED_CONTRACTS_JS = [
   'src/http/fastify/contracts/two-factor-contracts.js',
 ];
 
-// 批次 7c：routes 前 21 个旧 .js 路径必须全部消失（同路径 .ts）；routes 其余 20 个 7d .js 仍在。
+// 批次 7c/7d：routes 41 个旧 .js 路径必须全部消失（同路径 .ts；批次 7d 后 routes 收口）。
 const MIGRATED_ROUTES_JS = [
   'src/http/fastify/routes/access-token-routes.js',
   'src/http/fastify/routes/aggregates-handlers.js',
@@ -653,30 +653,30 @@ const MIGRATED_ROUTES_JS = [
   'src/http/fastify/routes/b4-status-pages-routes.js',
   'src/http/fastify/routes/b5a-ai-chat-routes.js',
   'src/http/fastify/routes/b5b-mcp-aggregations-handlers.js',
+  // 批次 7d：routes 其余 20 个旧 .js 路径（routes 41/41 收口）。
+  'src/http/fastify/routes/b5b-mcp-aggregations-routes.js',
+  'src/http/fastify/routes/b5b-mcp-route-utils.js',
+  'src/http/fastify/routes/b5b-mcp-routes.js',
+  'src/http/fastify/routes/b5b-mcp-servers-handlers.js',
+  'src/http/fastify/routes/b5b-mcp-servers-routes.js',
+  'src/http/fastify/routes/b5b-mcp-tokens-routes.js',
+  'src/http/fastify/routes/backup-auto-routes.js',
+  'src/http/fastify/routes/holiday-routes.js',
+  'src/http/fastify/routes/logs-routes.js',
+  'src/http/fastify/routes/notifications-routes.js',
+  'src/http/fastify/routes/pat-cookie-only.js',
+  'src/http/fastify/routes/resources-ai-routes.js',
+  'src/http/fastify/routes/resources-route-utils.js',
+  'src/http/fastify/routes/resources-routes.js',
+  'src/http/fastify/routes/resources-tvbox-routes.js',
+  'src/http/fastify/routes/resources-version-routes.js',
+  'src/http/fastify/routes/route-helpers.js',
+  'src/http/fastify/routes/settings-routes.js',
+  'src/http/fastify/routes/subscriptions-routes.js',
+  'src/http/fastify/routes/two-factor-routes.js',
 ];
-// 批次 7c 后 routes 目录 41 文件 = 21 .ts（本批）+ 20 个 7d .js；7d 不得被提前迁移/补注解。
-const ROUTES_REMAINING_JS = [
-  'b5b-mcp-aggregations-routes.js',
-  'b5b-mcp-route-utils.js',
-  'b5b-mcp-routes.js',
-  'b5b-mcp-servers-handlers.js',
-  'b5b-mcp-servers-routes.js',
-  'b5b-mcp-tokens-routes.js',
-  'backup-auto-routes.js',
-  'holiday-routes.js',
-  'logs-routes.js',
-  'notifications-routes.js',
-  'pat-cookie-only.js',
-  'resources-ai-routes.js',
-  'resources-route-utils.js',
-  'resources-routes.js',
-  'resources-tvbox-routes.js',
-  'resources-version-routes.js',
-  'route-helpers.js',
-  'settings-routes.js',
-  'subscriptions-routes.js',
-  'two-factor-routes.js',
-];
+// 批次 7d 后 routes 目录 41 文件全部 .ts、0 个 .js（routes 收口）。
+const ROUTES_REMAINING_JS = [];
 
 // 批次 7a/7b：contracts 顶层 49/49 .ts、0 .js（contracts 收口）；分项断言不得互相掩盖。
 function assertContractsMigratedDirs() {
@@ -695,7 +695,7 @@ function assertContractsMigratedDirs() {
   assert.equal(ts.length, 49, 'contracts 目录必须恰为 49 个文件');
 }
 
-// 批次 7c：routes 顶层 21/21 .ts（本批）+ 20 个 7d .js 原样保留；不得声称 routes 全量迁移。
+// 批次 7d：routes 顶层 41/41 .ts、0 .js（routes 收口）；41 个旧 .js 均不存在。
 function assertRoutesMigratedDirs() {
   const dir = path.join(root, 'src/http/fastify/routes');
   const entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -707,10 +707,10 @@ function assertRoutesMigratedDirs() {
     .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
     .map((entry) => entry.name)
     .sort();
-  assert.equal(ts.length, 21, 'routes 必须恰为 21 个 .ts（批次 7c 前 21 个）');
-  assert.deepEqual(js, [...ROUTES_REMAINING_JS].sort(), 'routes 其余 20 个 7d .js 必须原样保留');
-  assert.equal(js.length, 20, 'routes 目录必须恰为 20 个 7d .js');
-  assert.equal(ts.length + js.length, 41, 'routes 目录必须恰为 41 个源文件（21 .ts + 20 .js）');
+  assert.equal(ts.length, 41, 'routes 必须恰为 41 个 .ts（批次 7d 收口）');
+  assert.deepEqual(js, [...ROUTES_REMAINING_JS].sort(), 'routes 目录不得残留 .js');
+  assert.equal(js.length, 0, 'routes 目录必须 0 个 .js');
+  assert.equal(ts.length, 41, 'routes 目录必须恰为 41 个源文件（41 .ts + 0 .js）');
 }
 
 // 批次 6e：b6a 顶层 15/15 + public 7/7，递归 22/22 .ts、0 .js（b6a 收口）。
@@ -886,7 +886,7 @@ function assertB3bResourcesMigratedDirs() {
 // 批次 7c：contracts/routes 迁移目录与旧 .js 路径统一断言（测试体保持 ≤60 行）。
 function assertMigratedSourceTrees() {
   assertContractsMigratedDirs();
-  // 批次 7c：routes 21/41 .ts（前 21 个），其余 20 个 7d .js 原样保留。
+  // 批次 7d：routes 41/41 .ts（收口），0 个 .js。
   assertRoutesMigratedDirs();
   assertMigratedJsPathsAbsent();
 }

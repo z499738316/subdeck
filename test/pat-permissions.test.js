@@ -18,7 +18,17 @@ import {
   handleGetServerTools,
   handleUpdateServerTools,
 } from '../src/http/fastify/routes/b5b-mcp-servers-handlers.js';
-import { denyPatReadOnlyRequest } from '../src/http/fastify/routes/pat-cookie-only.js';
+import {
+  denyPatBodyFields,
+  denyPatCookieOnly,
+  denyPatQueryFlag,
+  denyPatReadOnlyRequest,
+  denyPatRequest,
+  hasAnyBodyField,
+  hasBodyField,
+  isPatRequest,
+} from '../src/http/fastify/routes/pat-cookie-only.js';
+import { resetPatDeniedAuditThrottle } from '../src/http/fastify/pat-audit.js';
 import { seedAiResource, seedResource } from './helpers/b3b-seed.js';
 import { PUBLIC_TEST_URL } from './helpers/b3b-resources-fixtures.js';
 import { createFetchStub, responseJson, responseText } from './helpers/b3c-stubs.js';
@@ -1022,4 +1032,115 @@ test('S-09 策略表：MCP 配置写入/tools 刷新 Cookie-only，只读台账�
   ]) {
     assert.equal(isCookieOnlyRoute(route, method), false, `${method} ${route} 不应误伤`);
   }
+});
+
+// 06-decision-01 第 3 项：pat-cookie-only 共享 seam 直接矩阵（不迁移 test/** 为 TS）。
+function directPatRequest(overrides = {}) {
+  return {
+    method: 'POST',
+    url: '/api/v1/mcp/tokens?x=1',
+    id: 'req-direct',
+    auth: { kind: 'pat', permission: 'readwrite', tokenId: 11, tokenName: 'token-11' },
+    body: {},
+    query: {},
+    raw: { url: '/api/v1/mcp/tokens?x=1', headers: {}, socket: { remoteAddress: '127.0.0.1' } },
+    ...overrides,
+  };
+}
+
+function directPatRecorder() {
+  const audits = [];
+  return {
+    audits,
+    context: {
+      auditWriter: { write: (entry) => audits.push(entry) },
+      getAuthService: async () => ({ getAdminUsername: () => 'admin' }),
+    },
+  };
+}
+
+async function directPatOutcome(fn) {
+  try {
+    await fn();
+    return { result: 'resolved' };
+  } catch (err) {
+    return { status: err.status, code: err.extra?.code };
+  }
+}
+
+test('06-01 PAT 共享 seam：own-property 判定与严格 true 不误伤', async () => {
+  resetPatDeniedAuditThrottle();
+  const cookieRequest = directPatRequest({ auth: { kind: 'cookie' } });
+  assert.equal(isPatRequest(directPatRequest()), true);
+  assert.equal(isPatRequest(cookieRequest), false);
+  assert.equal(isPatRequest({}), false);
+  assert.equal(hasBodyField(directPatRequest({ body: { accessToken: 'x' } }), 'accessToken'), true);
+  const inherited = Object.create({ accessToken: 'x' });
+  assert.equal(hasBodyField(directPatRequest({ body: inherited }), 'accessToken'), false);
+  assert.equal(hasBodyField(directPatRequest({ body: null }), 'accessToken'), false);
+  assert.equal(
+    hasAnyBodyField(directPatRequest({ body: { clearAccessToken: true } }), [
+      'accessToken',
+      'clearAccessToken',
+    ]),
+    true,
+  );
+  assert.equal(hasAnyBodyField(directPatRequest(), ['accessToken']), false);
+  const { context } = directPatRecorder();
+  for (const plaintext of ['true', 1, false, undefined]) {
+    assert.deepEqual(
+      await directPatOutcome(() =>
+        denyPatQueryFlag(context, directPatRequest({ query: { plaintext } }), 'plaintext'),
+      ),
+      { result: 'resolved' },
+    );
+  }
+  assert.deepEqual(await directPatOutcome(() => denyPatRequest(context, cookieRequest)), {
+    result: 'resolved',
+  });
+});
+
+test('06-01 PAT 共享 seam：403 forbidden + reason、readwrite 放行、60 秒节流只记首条', async () => {
+  resetPatDeniedAuditThrottle();
+  const { audits, context } = directPatRecorder();
+  assert.deepEqual(await directPatOutcome(() => denyPatCookieOnly(context, directPatRequest())), {
+    status: 403,
+    code: 'forbidden',
+  });
+  assert.equal(audits.length, 1);
+  assert.equal(audits[0].action, 'pat.write_denied');
+  assert.equal(audits[0].detail.reason, 'cookie_only');
+  const readwrite = directPatRequest({
+    auth: { kind: 'pat', permission: 'readwrite', tokenId: 12, tokenName: 'token-12' },
+  });
+  const readonly = directPatRequest({
+    auth: { kind: 'pat', permission: 'readonly', tokenId: 13, tokenName: 'token-13' },
+  });
+  assert.deepEqual(await directPatOutcome(() => denyPatReadOnlyRequest(context, readwrite)), {
+    result: 'resolved',
+  });
+  assert.deepEqual(await directPatOutcome(() => denyPatReadOnlyRequest(context, readonly)), {
+    status: 403,
+    code: 'forbidden',
+  });
+  assert.equal(audits.at(-1).detail.reason, 'readonly');
+  const bodyFields = ['accessToken', 'clearAccessToken'];
+  const hit = directPatRequest({ body: { accessToken: 'x' } });
+  assert.deepEqual(await directPatOutcome(() => denyPatBodyFields(context, hit, bodyFields)), {
+    status: 403,
+    code: 'forbidden',
+  });
+  assert.deepEqual(
+    await directPatOutcome(() => denyPatBodyFields(context, directPatRequest(), bodyFields)),
+    { result: 'resolved' },
+  );
+  assert.deepEqual(
+    await directPatOutcome(() =>
+      denyPatQueryFlag(context, directPatRequest({ query: { plaintext: true } }), 'plaintext'),
+    ),
+    { status: 403, code: 'forbidden' },
+  );
+  const auditBefore = audits.length;
+  await directPatOutcome(() => denyPatCookieOnly(context, directPatRequest()));
+  assert.equal(audits.length, auditBefore, '60 秒窗口内同一拒绝只记首条审计，仍返回 403');
 });

@@ -481,10 +481,10 @@ function assertB3bTsReachable(checked) {
 test('新代码 import 图无旧 db/crypto/paths/门面；旧 HTTP/旧 DB 路径不存在', () => {
   const roots = [
     'src/composition/b3b-services.js',
-    'src/http/fastify/routes/resources-routes.js',
+    'src/http/fastify/routes/resources-routes.ts',
     'src/http/fastify/routes/aggregates-routes.ts',
-    'src/http/fastify/routes/subscriptions-routes.js',
-    'src/http/fastify/routes/notifications-routes.js',
+    'src/http/fastify/routes/subscriptions-routes.ts',
+    'src/http/fastify/routes/notifications-routes.ts',
   ].map((rel) => path.join(ROOT, rel));
   const { checked, forbidden } = scanImportGraph(roots);
   assert.ok(checked.length > 40, `扫描文件过少：${checked.length}`);

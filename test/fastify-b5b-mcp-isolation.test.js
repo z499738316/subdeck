@@ -18,7 +18,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const GRAPH_ENTRIES = [
   'src/composition/b5b-services.js',
-  'src/http/fastify/routes/b5b-mcp-routes.js',
+  'src/http/fastify/routes/b5b-mcp-routes.ts',
   'src/http/fastify/contracts/b5b-mcp-contracts.ts',
   'src/modules/b5b/mcp/admin-service.ts',
   'src/modules/b5b/mcp/gateway/index.ts',
@@ -218,13 +218,13 @@ test('B5b-AC-08：B5b 组合根/路由/契约递归 import 图 0 命中旧模块
   ]) {
     assert.ok(graph.files.includes(rel), `${rel} 必须进入 B5b import 图`);
   }
-  // 批次 7c：b5b 路由依赖的已迁移 .ts 与 7d JS helper 必须进入 import 图
-  // （防 .js→.ts 解析静默截断：b5b-mcp-aggregations-routes.js → handlers.ts → route-utils.js）。
+  // 批次 7c/7d：b5b 路由依赖的已迁移 .ts（含 7d 收口的 route-utils/pat-cookie-only）必须进入
+  // import 图（防 .js→.ts 解析静默截断：b5b-mcp-aggregations-routes.ts → handlers.ts → route-utils.ts）。
   for (const rel of [
     'src/http/fastify/routes/b5b-mcp-aggregations-handlers.ts',
     'src/http/fastify/routes/b3b-helpers.ts',
-    'src/http/fastify/routes/b5b-mcp-route-utils.js',
-    'src/http/fastify/routes/pat-cookie-only.js',
+    'src/http/fastify/routes/b5b-mcp-route-utils.ts',
+    'src/http/fastify/routes/pat-cookie-only.ts',
   ]) {
     assert.ok(graph.files.includes(rel), `${rel} 必须进入 B5b import 图`);
   }

@@ -16,7 +16,91 @@ const EMPTY = API_SCHEMAS.EmptyQuery;
 const S = SCHEMAS;
 const RATE_TVBOX_PREVIEW = { max: 10, windowMs: 60_000, key: 'ip' };
 
-async function handleTvboxUpdate(context, request, reply) {
+/** 资源视图 seam：本文件只读 id/name/revision。 */
+interface ResourceViewLike {
+  id: unknown;
+  name: unknown;
+  revision: unknown;
+}
+
+/** TVBox 模板 seam。 */
+interface TvboxTemplatesLike {
+  epgTemplate?: unknown;
+  logoTemplate?: unknown;
+}
+
+/** 资源服务 seam（本文件只调用这些方法）。 */
+interface ResourceServiceLike {
+  get(id: number): { row: { revision: unknown }; view: { name: unknown } };
+  updateTvboxTemplates(
+    id: number,
+    body: Record<string, unknown>,
+    revision: number,
+  ): {
+    resource: ResourceViewLike;
+    templates: TvboxTemplatesLike;
+    conflict?: unknown;
+    currentRevision?: unknown;
+  };
+  previewTvboxTemplates(
+    id: number,
+    body: Record<string, unknown>,
+  ): Promise<{
+    resourceName: unknown;
+    source: unknown;
+    channelCount: unknown;
+    channels: unknown[];
+  }>;
+}
+
+interface RouteContext {
+  b3b: { resources: ResourceServiceLike };
+  auditWriter?: { write(entry: Record<string, unknown>): unknown };
+  getAuthService?: () => Promise<{ getAdminUsername?: () => unknown }>;
+}
+
+/** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
+interface RouteRequest {
+  body?: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  params?: Record<string, string>;
+  headers?: Record<string, unknown>;
+  auth?: { kind?: unknown; permission?: unknown };
+  id?: unknown;
+  raw: {
+    url?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+  };
+}
+
+/** Fastify reply seam。 */
+interface RouteReply {
+  header(name: string, value: string): RouteReply;
+  type(value: string): RouteReply;
+  code(status: number): RouteReply;
+  send(payload?: unknown): unknown;
+}
+
+type RouteHandler = (request: RouteRequest, reply: RouteReply) => unknown;
+
+interface RouteApp {
+  get(path: string, options: unknown, handler: RouteHandler): unknown;
+  post(path: string, options: unknown, handler: RouteHandler): unknown;
+  put(path: string, options: unknown, handler: RouteHandler): unknown;
+  delete(path: string, options: unknown, handler: RouteHandler): unknown;
+}
+
+interface TvboxRoute {
+  method: 'put' | 'post';
+  path: string;
+  config?: Record<string, unknown>;
+  schema: Record<string, unknown>;
+  handler: (context: RouteContext, request: RouteRequest, reply: RouteReply) => unknown;
+}
+
+async function handleTvboxUpdate(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const service = context.b3b.resources;
   const current = service.get(paramsId(request));
   const revision = assertIfMatch(request, reply, current.row.revision);
@@ -45,7 +129,7 @@ async function handleTvboxUpdate(context, request, reply) {
   return sendData(reply, { resource: result.resource });
 }
 
-async function handleTvboxPreview(context, request, reply) {
+async function handleTvboxPreview(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = await context.b3b.resources.previewTvboxTemplates(
     paramsId(request),
     request.body || {},
@@ -69,7 +153,7 @@ async function handleTvboxPreview(context, request, reply) {
   return sendData(reply, result);
 }
 
-const TVBOX_ROUTES = [
+const TVBOX_ROUTES: TvboxRoute[] = [
   {
     method: 'put',
     path: '/api/v1/resources/:id/tvbox-templates',
@@ -95,7 +179,7 @@ const TVBOX_ROUTES = [
   },
 ];
 
-export function registerResourceTvboxRoutes(app, context) {
+export function registerResourceTvboxRoutes(app: RouteApp, context: RouteContext) {
   for (const route of TVBOX_ROUTES) {
     app[route.method](
       route.path,

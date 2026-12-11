@@ -158,11 +158,11 @@ function assertScannedCollections(scanned) {
     49,
     'src/http/fastify/contracts',
   );
-  // 批次 7c：routes 21 个 .ts 必须进入 src 长函数扫描集合（函数 ≤60）。
+  // 批次 7c/7d：routes 41 个 .ts 必须进入 src 长函数扫描集合（函数 ≤60）。
   assertScannedRange(
     scanned,
     path.join(ROOT, 'src/http/fastify/routes'),
-    21,
+    41,
     'src/http/fastify/routes',
   );
 }

@@ -214,7 +214,7 @@ function assertContractsRuntimeDeps(runtime) {
 }
 
 function assertRoutesRuntimeDeps(runtime) {
-  // 批次 7c：routes 21 个 .ts 进入运行时扫描集合；只允许相对 import 与既有 node 内置
+  // 批次 7c/7d：routes 41 个 .ts 进入运行时扫描集合；只允许相对 import 与既有 node 内置
   // （b3c-ai node:stream、b4-external node:fs），其余文件不得出现 node:*。
   const nodeImportsByFile = new Map([
     ['src/http/fastify/routes/b3c-ai-routes.ts', ['node:stream']],
@@ -224,7 +224,7 @@ function assertRoutesRuntimeDeps(runtime) {
     .readdirSync(path.join(root, 'src/http/fastify/routes'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(routesTs.length, 21, 'routes 必须恰为 21 个 .ts（批次 7c）');
+  assert.equal(routesTs.length, 41, 'routes 必须恰为 41 个 .ts（批次 7d 收口）');
   for (const name of routesTs) {
     const rel = `src/http/fastify/routes/${name}`;
     assert.ok(runtime.has(rel), `${rel} 必须进入运行时依赖扫描集合`);
@@ -321,7 +321,7 @@ function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFil
   }
   // 批次 7a/7b：contracts 49 个 .ts 与 modules 同属运行时扫描集合，随本 helper 一并断言。
   assertContractsRuntimeDeps(runtime);
-  // 批次 7c：routes 21 个 .ts 同样进入扫描集合。
+  // 批次 7c/7d：routes 41 个 .ts 同样进入扫描集合。
   assertRoutesRuntimeDeps(runtime);
   return scanned;
 }

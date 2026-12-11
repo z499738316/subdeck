@@ -20,7 +20,120 @@ import {
 
 const S = SCHEMAS;
 
-function slice(items, query) {
+/** 工具配置 seam：GET/PUT 会回填 server 快照（运行期原地赋值）。 */
+interface ToolsConfigLike {
+  server?: { name?: unknown } | null;
+  tools?: Array<{ enabled?: unknown }>;
+  totalToolCount?: unknown;
+  [key: string]: unknown;
+}
+
+interface ToolsPrefsResultLike {
+  changed?: unknown;
+  categories?: unknown;
+  tools?: unknown;
+  affectedTokens?: unknown;
+  version?: unknown;
+  listChangedSent?: unknown;
+  config?: ToolsConfigLike;
+  [key: string]: unknown;
+}
+
+/** Token 视图 seam：明文只在创建/轮换响应，审计只用前缀。 */
+interface TokenViewLike {
+  id: unknown;
+  name: unknown;
+  profile: unknown;
+  tokenPrefix: unknown;
+  prefix?: unknown;
+  toolScope?: unknown;
+  status?: unknown;
+  endpointType?: unknown;
+  endpointId?: unknown;
+  [key: string]: unknown;
+}
+
+/** MCP 管理服务 seam（本文件只调用这些方法）。 */
+interface McpAdminLike {
+  builtinConfig: {
+    getMcpToolConfigForClient(): ToolsConfigLike;
+    updateMcpToolPrefs(body: Record<string, unknown>): ToolsPrefsResultLike;
+    resetMcpToolPrefs(): ToolsPrefsResultLike;
+    toolPreviewPayload(profile: unknown, toolScope?: unknown): Record<string, unknown>;
+    builtinMcpServerItem(info: unknown): unknown;
+  };
+  builtin: { listProfiles(): Array<{ key?: unknown }> };
+  tokens: {
+    list(filter: { endpointType: string; endpointId: unknown }): unknown[];
+    summaryFor(filter: { endpointType: string; endpointId: unknown }): unknown;
+    create(
+      body: Record<string, unknown>,
+      options: {
+        endpointType: string;
+        endpointId: unknown;
+        validateToolScope?: (toolScope: unknown) => unknown;
+      },
+    ): { item: TokenViewLike; plaintext?: unknown };
+    get(id: unknown): TokenViewLike | null;
+    revoke(id: unknown): TokenViewLike;
+    rotate(id: unknown): { item: TokenViewLike; previousPrefix: unknown };
+  };
+}
+
+interface RouteContext {
+  b5b: {
+    admin: McpAdminLike;
+    gateway: {
+      broadcastToolsChanged(kind: string, id: unknown): number;
+      closeForToken(tokenId: unknown, reason: string): unknown;
+    };
+  };
+  auditWriter?: { write(entry: Record<string, unknown>): unknown };
+  getAuthService?: () => Promise<{ getAdminUsername?: () => unknown }>;
+}
+
+/** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
+interface RouteRequest {
+  body?: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  params?: Record<string, string>;
+  headers?: Record<string, unknown>;
+  auth?: { kind?: unknown; permission?: unknown };
+  id?: unknown;
+  raw: {
+    url?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+  };
+}
+
+/** Fastify reply seam。 */
+interface RouteReply {
+  header(name: string, value: string): RouteReply;
+  type(value: string): RouteReply;
+  code(status: number): RouteReply;
+  send(payload?: unknown): unknown;
+}
+
+type RouteHandler = (request: RouteRequest, reply: RouteReply) => unknown;
+
+interface RouteApp {
+  get(path: string, options: unknown, handler: RouteHandler): unknown;
+  post(path: string, options: unknown, handler: RouteHandler): unknown;
+  put(path: string, options: unknown, handler: RouteHandler): unknown;
+  delete(path: string, options: unknown, handler: RouteHandler): unknown;
+}
+
+interface TokenRoute {
+  method: 'get' | 'post' | 'put' | 'delete';
+  path: string;
+  config?: Record<string, unknown>;
+  schema: Record<string, unknown>;
+  handler: (context: RouteContext, request: RouteRequest, reply: RouteReply) => unknown;
+}
+
+function slice(items: unknown[], query: unknown) {
   const { page, pageSize, offset } = readPagination(query || {});
   return {
     page: items.slice(offset, offset + pageSize),
@@ -28,7 +141,7 @@ function slice(items, query) {
   };
 }
 
-async function handleGetTools(context, request, reply) {
+async function handleGetTools(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const info = publicInfoFor(context, request);
   const admin = context.b5b.admin;
   const config = admin.builtinConfig.getMcpToolConfigForClient();
@@ -43,7 +156,7 @@ async function handleGetTools(context, request, reply) {
   });
 }
 
-async function handleUpdateTools(context, request, reply) {
+async function handleUpdateTools(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const admin = context.b5b.admin;
   const result = admin.builtinConfig.updateMcpToolPrefs(request.body || {});
   result.listChangedSent = context.b5b.gateway.broadcastToolsChanged('resource', 0) > 0;
@@ -63,7 +176,7 @@ async function handleUpdateTools(context, request, reply) {
   return sendData(reply, result);
 }
 
-async function handleResetTools(context, request, reply) {
+async function handleResetTools(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const admin = context.b5b.admin;
   const result = admin.builtinConfig.resetMcpToolPrefs();
   result.listChangedSent = context.b5b.gateway.broadcastToolsChanged('resource', 0) > 0;
@@ -77,13 +190,13 @@ async function handleResetTools(context, request, reply) {
   return sendData(reply, result);
 }
 
-async function handleListProfiles(context, request, reply) {
+async function handleListProfiles(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const profiles = context.b5b.admin.builtin.listProfiles();
   const page = slice(profiles, request.query);
   return sendList(reply, page.page, page.pagination);
 }
 
-async function handleListTokens(context, request, reply) {
+async function handleListTokens(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const admin = context.b5b.admin;
   const items = admin.tokens.list({ endpointType: 'resource', endpointId: 0 });
   const page = slice(items, request.query);
@@ -95,7 +208,7 @@ async function handleListTokens(context, request, reply) {
   });
 }
 
-async function handleCreateToken(context, request, reply) {
+async function handleCreateToken(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const admin = context.b5b.admin;
   const result = admin.tokens.create(request.body || {}, {
     endpointType: 'resource',
@@ -117,7 +230,7 @@ async function handleCreateToken(context, request, reply) {
   return sendCreated(reply, request, `/api/v1/mcp/tokens/${result.item.id}`, result);
 }
 
-async function handleRevokeToken(context, request, reply) {
+async function handleRevokeToken(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const id = paramsId(request);
   const admin = context.b5b.admin;
   const item = admin.tokens.revoke(id);
@@ -136,7 +249,7 @@ async function handleRevokeToken(context, request, reply) {
   return sendNoContent(reply);
 }
 
-function resolveProfile(context, requested, fallback) {
+function resolveProfile(context: RouteContext, requested: unknown, fallback: unknown) {
   const profile = requested || fallback;
   const keys = new Set(context.b5b.admin.builtin.listProfiles().map((item) => item.key));
   if (!keys.has(String(profile || ''))) {
@@ -148,7 +261,7 @@ function resolveProfile(context, requested, fallback) {
   return profile;
 }
 
-async function handleTokenTools(context, request, reply) {
+async function handleTokenTools(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const id = paramsId(request);
   const admin = context.b5b.admin;
   const token = admin.tokens.get(id);
@@ -168,7 +281,7 @@ async function handleTokenTools(context, request, reply) {
   });
 }
 
-async function handleRotateToken(context, request, reply) {
+async function handleRotateToken(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const id = paramsId(request);
   const admin = context.b5b.admin;
   const result = admin.tokens.rotate(id);
@@ -187,12 +300,12 @@ async function handleRotateToken(context, request, reply) {
   return sendData(reply, result);
 }
 
-function handlePreview(context, request, reply) {
+function handlePreview(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const profile = resolveProfile(context, request.query?.profile, 'readonly');
   return sendData(reply, context.b5b.admin.builtinConfig.toolPreviewPayload(profile));
 }
 
-const ROUTES = [
+const ROUTES: TokenRoute[] = [
   {
     method: 'get',
     path: '/api/v1/mcp/tools',
@@ -292,7 +405,7 @@ const ROUTES = [
   },
 ];
 
-export function registerB5bMcpTokenRoutes(app, context) {
+export function registerB5bMcpTokenRoutes(app: RouteApp, context: RouteContext) {
   for (const route of ROUTES) {
     const options = { schema: route.schema, ...(route.config ? { config: route.config } : {}) };
     app[route.method](route.path, options, (request, reply) =>

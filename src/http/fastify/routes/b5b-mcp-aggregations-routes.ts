@@ -29,7 +29,29 @@ import {
 
 const S = SCHEMAS;
 
-const ROUTES = [
+/** handler 上下文与请求/reply 类型从实现函数推导，保证注册面与实现同源。 */
+type HandlerContext = Parameters<typeof handleList>[0];
+type HandlerRequest = Parameters<typeof handleList>[1];
+type HandlerReply = Parameters<typeof handleList>[2];
+type RouteHandler = (request: HandlerRequest, reply: HandlerReply) => unknown;
+
+/** Fastify app seam（只声明本文件注册的方法）。 */
+interface RouteApp {
+  get(path: string, options: unknown, handler: RouteHandler): unknown;
+  post(path: string, options: unknown, handler: RouteHandler): unknown;
+  put(path: string, options: unknown, handler: RouteHandler): unknown;
+  delete(path: string, options: unknown, handler: RouteHandler): unknown;
+}
+
+interface AggregationRoute {
+  method: 'get' | 'post' | 'put' | 'delete';
+  path: string;
+  config?: Record<string, unknown>;
+  schema: Record<string, unknown>;
+  handler: (context: HandlerContext, request: HandlerRequest, reply: HandlerReply) => unknown;
+}
+
+const ROUTES: AggregationRoute[] = [
   {
     method: 'get',
     path: '/api/v1/mcp/aggregations',
@@ -187,7 +209,7 @@ const ROUTES = [
   },
 ];
 
-export function registerB5bMcpAggregationRoutes(app, context) {
+export function registerB5bMcpAggregationRoutes(app: RouteApp, context: HandlerContext) {
   for (const route of ROUTES) {
     const options = { schema: route.schema, ...(route.config ? { config: route.config } : {}) };
     app[route.method](route.path, options, (request, reply) =>

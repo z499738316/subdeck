@@ -43,11 +43,13 @@ const step = (name, cmd, args, when) =>
 // + b4 7 + b5a-ai-chat 1 + b5b 8 + backup-auto 1 + common 1 + holiday 1 + index 1 + logs 1
 // + notifications 1 + resources 4 + runtime-params 1 + settings 1 + subscriptions 3
 // + traffic 1 + two-factor 1）
-// + routes 21（批次 7c：access-token 1 + aggregates 4 + ai-sampling 1 + audit-helper 1
-// + b3b-helpers 1 + b3c 3 + b4 8 + b5a-ai-chat 1 + b5b-mcp-aggregations-handlers 1）
-// = 486 个受检 TS；
-// +4 骨架 = 490 个仓库 TS；include 491；
-// --listFiles 670（179 个传递加载 JS：11 infra + 157 modules + 8 fastify 顶层 + 3 routes，不检查））
+// + routes 41（批次 7c 前 21：access-token 1 + aggregates 4 + ai-sampling 1 + audit-helper 1
+// + b3b-helpers 1 + b3c 3 + b4 8 + b5a-ai-chat 1 + b5b-mcp-aggregations-handlers 1；
+// 批次 7d 其余 20：b5b-mcp 6 + backup-auto 1 + holiday 1 + logs 1 + notifications 1
+// + pat-cookie-only 1 + resources 5 + route-helpers 1 + settings 1 + subscriptions 1 + two-factor 1）
+// = 506 个受检 TS；
+// +4 骨架 = 510 个仓库 TS；include 511；
+// --listFiles 690（179 个传递加载 JS：11 infra + 159 modules + 9 fastify 顶层 + 0 routes，不检查））
 // → build:web（内含 typecheck）
 // → build:backend（tsc -> dist）→ check:size → ui:check（仅改了 web/ 时；排在 build:web 之后）。
 export const GATE_DEV_STEPS = Object.freeze([

@@ -29,7 +29,83 @@ const PASSWORD_RATE_LIMIT = { max: 10, windowMs: 60_000, key: 'ip' };
 const AI_TEST_RATE_LIMIT = { max: 5, windowMs: 60_000, key: 'ip' };
 const BACKUP_EXPORT_RATE_LIMIT = { max: 2, windowMs: 300_000, key: 'ip' };
 
-function apiKeyAuditValues(before, after, input) {
+/** 设置状态 seam：审计只读取 apiKey 是否已设置的布尔标签。 */
+interface SettingsStateLike {
+  aiApiKeySet?: unknown;
+  [key: string]: unknown;
+}
+
+interface SettingsServiceLike {
+  view(): unknown;
+  publicBase(raw: unknown): { baseUrl?: unknown };
+  update(body: Record<string, unknown>): { before: SettingsStateLike; after: SettingsStateLike };
+  revealAiKey(): unknown;
+}
+
+interface AuthServiceLike {
+  verifyAdminPassword(password: unknown): Promise<boolean>;
+  getAdminUsername(): string;
+  isValidAdminUsername(username: unknown): boolean;
+  setAdminUsername(username: unknown): void;
+  setAdminPassword(password: unknown): Promise<void>;
+}
+
+interface BackupExportServiceLike {
+  createBundle(): Promise<{
+    entries: unknown;
+    info: { row_counts?: Record<string, unknown> };
+  }>;
+}
+
+interface RouteContext {
+  services: {
+    settingsService: SettingsServiceLike;
+    aiTestService: { testConnection(): Promise<unknown> };
+    pricingService: { preview(body: Record<string, unknown>): unknown };
+    backupExport?: BackupExportServiceLike;
+  };
+  getAuthService: () => Promise<AuthServiceLike>;
+  cookieDomain?: unknown;
+  auditWriter?: { write(entry: Record<string, unknown>): unknown };
+}
+
+/** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
+interface RouteRequest {
+  body?: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  params?: Record<string, string>;
+  headers?: Record<string, unknown>;
+  auth?: { kind?: unknown; permission?: unknown };
+  id?: unknown;
+  raw: {
+    url?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+  };
+}
+
+/** Fastify reply seam。 */
+interface RouteReply {
+  header(name: string, value: string): RouteReply;
+  type(value: string): RouteReply;
+  code(status: number): RouteReply;
+  send(payload?: unknown): unknown;
+}
+
+type RouteHandler = (request: RouteRequest, reply: RouteReply) => unknown;
+
+interface RouteApp {
+  get(path: string, options: unknown, handler: RouteHandler): unknown;
+  put(path: string, options: unknown, handler: RouteHandler): unknown;
+  post(path: string, options: unknown, handler: RouteHandler): unknown;
+}
+
+function apiKeyAuditValues(
+  before: SettingsStateLike,
+  after: SettingsStateLike,
+  input: Record<string, unknown>,
+) {
   const beforeValue = before.aiApiKeySet ? 'set' : '';
   if (!after.aiApiKeySet) return { beforeApiKey: beforeValue, afterApiKey: '' };
   if (typeof input.aiApiKey === 'string' && input.aiApiKey.trim()) {
@@ -38,7 +114,7 @@ function apiKeyAuditValues(before, after, input) {
   return { beforeApiKey: beforeValue, afterApiKey: beforeValue || 'set' };
 }
 
-function registerGetSettings(app, context) {
+function registerGetSettings(app: RouteApp, context: RouteContext) {
   app.get(
     '/api/v1/settings',
     { schema: { querystring: API_SCHEMAS.EmptyQuery, response: { 200: SETTINGS_RESPONSE } } },
@@ -52,7 +128,7 @@ function registerGetSettings(app, context) {
   );
 }
 
-function registerPutSettings(app, context) {
+function registerPutSettings(app: RouteApp, context: RouteContext) {
   app.put(
     '/api/v1/settings',
     {
@@ -83,7 +159,7 @@ function registerPutSettings(app, context) {
   );
 }
 
-function registerReveal(app, context) {
+function registerReveal(app: RouteApp, context: RouteContext) {
   app.post(
     '/api/v1/settings/secrets/ai-key/reveal',
     {
@@ -107,7 +183,7 @@ function registerReveal(app, context) {
   );
 }
 
-async function changePassword(context, request, reply) {
+async function changePassword(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const serviceAuth = await context.getAuthService();
   const body = request.body || {};
   if (!(await serviceAuth.verifyAdminPassword(body.currentPassword))) {
@@ -149,7 +225,7 @@ async function changePassword(context, request, reply) {
   sendData(reply, { username: serviceAuth.getAdminUsername(), passwordChanged });
 }
 
-function registerPassword(app, context) {
+function registerPassword(app: RouteApp, context: RouteContext) {
   app.put(
     '/api/v1/settings/password',
     {
@@ -164,7 +240,7 @@ function registerPassword(app, context) {
   );
 }
 
-function registerAiTest(app, context) {
+function registerAiTest(app: RouteApp, context: RouteContext) {
   app.post(
     '/api/v1/settings/ai/test',
     {
@@ -181,7 +257,7 @@ function registerAiTest(app, context) {
   );
 }
 
-function registerPricing(app, context) {
+function registerPricing(app: RouteApp, context: RouteContext) {
   app.post(
     '/api/v1/ai/pricing/preview',
     {
@@ -197,7 +273,7 @@ function registerPricing(app, context) {
   );
 }
 
-function registerBackupExport(app, context) {
+function registerBackupExport(app: RouteApp, context: RouteContext) {
   app.post(
     '/api/v1/settings/backup/export',
     {
@@ -238,7 +314,7 @@ function registerBackupExport(app, context) {
   );
 }
 
-export function registerSettingsRoutes(app, context) {
+export function registerSettingsRoutes(app: RouteApp, context: RouteContext) {
   registerGetSettings(app, context);
   registerBackupExport(app, context);
   registerPutSettings(app, context);

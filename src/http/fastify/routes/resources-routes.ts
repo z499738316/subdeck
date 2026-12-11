@@ -24,7 +24,188 @@ const S = SCHEMAS;
 const RATE_IMPORT = { max: 10, windowMs: 60_000, key: 'ip' };
 const RATE_SYNC = { max: 10, windowMs: 60_000, key: 'ip' };
 
-async function handleCreate(context, request, reply) {
+/** 资源视图 seam：本文件只读 id/name/kind/ruleType/revision。 */
+interface ResourceViewLike {
+  id: unknown;
+  name: unknown;
+  kind?: unknown;
+  ruleType?: unknown;
+  revision: unknown;
+}
+
+/** 写操作审计 seam（version/added/cleared 由服务层给出）。 */
+interface ResourceAuditLike {
+  version?: unknown;
+  added?: unknown;
+  cleared?: number;
+}
+
+interface ResourceMutationLike {
+  resource: ResourceViewLike;
+  warnings: unknown;
+  audit: ResourceAuditLike;
+  conflict?: unknown;
+  currentRevision?: unknown;
+}
+
+/** 上游密钥视图 seam。 */
+interface UpstreamKeyLike {
+  id: unknown;
+  name: unknown;
+  enabled: unknown;
+}
+
+/** 单密钥测试结果 seam。 */
+interface KeyTestResultLike {
+  key?: { name?: unknown } | null;
+  ok: unknown;
+  status: unknown;
+  errorKind: unknown;
+  durationMs: unknown;
+}
+
+/** 资源服务 seam（本文件只调用这些方法；子注册复用同一服务）。 */
+interface ResourceServiceLike {
+  create(body: Record<string, unknown>): ResourceMutationLike;
+  get(id: number): { row: { revision: unknown }; view: ResourceViewLike };
+  update(id: number, body: Record<string, unknown>, revision: number): ResourceMutationLike;
+  remove(
+    id: number,
+    revision: number,
+  ): {
+    name: unknown;
+    kind: unknown;
+    contentBytes: unknown;
+    conflict?: unknown;
+    currentRevision?: unknown;
+  };
+  duplicate(id: number): { resource: ResourceViewLike; sourceId: unknown; version: unknown };
+  import(body: Record<string, unknown>): Promise<{
+    audit: Record<string, unknown>;
+    preview: unknown;
+  }>;
+  sync(
+    id: number,
+    revision: number,
+  ): Promise<{
+    changed: unknown;
+    resource?: { revision: unknown };
+    version?: { version?: unknown };
+    warnings: unknown;
+    conflict?: unknown;
+    currentRevision?: unknown;
+  }>;
+  list(query: Record<string, unknown>): { items: unknown[]; pagination: unknown };
+  validation(query: Record<string, unknown>): {
+    items: unknown[];
+    pagination: unknown;
+    summary: unknown;
+  };
+  previewRuleFormat(query: Record<string, unknown>): unknown;
+  availability(id: number, query: Record<string, unknown>): unknown;
+  listVersions(
+    id: number,
+    pagination: unknown,
+  ): {
+    items: unknown[];
+    page: number;
+    pageSize: number;
+    total: number;
+    hasMore: unknown;
+    currentVersionId: unknown;
+    currentVersionNo: unknown;
+    retention: unknown;
+    note: unknown;
+  };
+  diffVersions(id: number, from: unknown, to: unknown): unknown;
+  restoreVersion(
+    id: number,
+    versionId: number,
+    revision: number,
+  ): {
+    resourceId: unknown;
+    revision: unknown;
+    version: { versionNo: unknown; restoredFromVersionNo: unknown };
+    conflict?: unknown;
+    currentRevision?: unknown;
+  };
+  updateTvboxTemplates(
+    id: number,
+    body: Record<string, unknown>,
+    revision: number,
+  ): {
+    resource: ResourceViewLike;
+    templates: { epgTemplate?: unknown; logoTemplate?: unknown };
+    conflict?: unknown;
+    currentRevision?: unknown;
+  };
+  previewTvboxTemplates(
+    id: number,
+    body: Record<string, unknown>,
+  ): Promise<{
+    resourceName: unknown;
+    source: unknown;
+    channelCount: unknown;
+    channels: unknown[];
+  }>;
+  revealKey(id: number): unknown;
+  budget(id: number): unknown;
+  listKeys(id: number): unknown;
+  createKey(id: number, body: Record<string, unknown>): UpstreamKeyLike;
+  orderKeys(id: number, ids: unknown): { count?: unknown };
+  updateKey(id: number, keyId: number, body: Record<string, unknown>): UpstreamKeyLike;
+  deleteKey(id: number, keyId: number): UpstreamKeyLike;
+  testKey(id: number, keyId: number, body: Record<string, unknown>): Promise<KeyTestResultLike>;
+}
+
+interface RouteContext {
+  b3b: { resources: ResourceServiceLike };
+  auditWriter?: { write(entry: Record<string, unknown>): unknown };
+  getAuthService?: () => Promise<{ getAdminUsername?: () => unknown }>;
+}
+
+/** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
+interface RouteRequest {
+  body?: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  params?: Record<string, string>;
+  headers?: Record<string, unknown>;
+  auth?: { kind?: unknown; permission?: unknown };
+  id?: unknown;
+  raw: {
+    url?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+  };
+}
+
+/** Fastify reply seam。 */
+interface RouteReply {
+  header(name: string, value: string): RouteReply;
+  type(value: string): RouteReply;
+  code(status: number): RouteReply;
+  send(payload?: unknown): unknown;
+}
+
+type RouteHandler = (request: RouteRequest, reply: RouteReply) => unknown;
+
+interface RouteApp {
+  get(path: string, options: unknown, handler: RouteHandler): unknown;
+  post(path: string, options: unknown, handler: RouteHandler): unknown;
+  put(path: string, options: unknown, handler: RouteHandler): unknown;
+  delete(path: string, options: unknown, handler: RouteHandler): unknown;
+}
+
+interface ResourceRoute {
+  method: 'get' | 'post' | 'put' | 'delete';
+  path: string;
+  config?: Record<string, unknown>;
+  schema: Record<string, unknown>;
+  handler: (context: RouteContext, request: RouteRequest, reply: RouteReply) => unknown;
+}
+
+async function handleCreate(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b3b.resources.create(request.body || {});
   writeAudit(
     context,
@@ -49,7 +230,7 @@ async function handleCreate(context, request, reply) {
   });
 }
 
-async function handleUpdate(context, request, reply) {
+async function handleUpdate(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const service = context.b3b.resources;
   const current = service.get(paramsId(request));
   const revision = assertIfMatch(request, reply, current.row.revision);
@@ -92,7 +273,7 @@ async function handleUpdate(context, request, reply) {
   return sendData(reply, { resource: result.resource, warnings: result.warnings });
 }
 
-async function handleDelete(context, request, reply) {
+async function handleDelete(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const service = context.b3b.resources;
   const current = service.get(paramsId(request));
   const revision = assertIfMatch(request, reply, current.row.revision);
@@ -112,7 +293,7 @@ async function handleDelete(context, request, reply) {
   return sendNoContent(reply);
 }
 
-async function handleDuplicate(context, request, reply) {
+async function handleDuplicate(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b3b.resources.duplicate(paramsId(request));
   writeAudit(
     context,
@@ -132,7 +313,7 @@ async function handleDuplicate(context, request, reply) {
   });
 }
 
-async function handleImport(context, request, reply) {
+async function handleImport(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = await context.b3b.resources.import(request.body || {});
   writeAudit(
     context,
@@ -144,7 +325,7 @@ async function handleImport(context, request, reply) {
   return sendData(reply, result.preview);
 }
 
-async function handleSync(context, request, reply) {
+async function handleSync(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const service = context.b3b.resources;
   const current = service.get(paramsId(request));
   const revision = assertIfMatch(request, reply, current.row.revision);
@@ -171,12 +352,12 @@ async function handleSync(context, request, reply) {
   });
 }
 
-function handleList(context, request, reply) {
+function handleList(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b3b.resources.list(request.query || {});
   return sendList(reply, result.items, result.pagination);
 }
 
-function handleValidation(context, request, reply) {
+function handleValidation(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b3b.resources.validation(request.query || {});
   reply.header('Cache-Control', 'no-store').type('application/json; charset=utf-8');
   return reply.send({
@@ -186,24 +367,24 @@ function handleValidation(context, request, reply) {
   });
 }
 
-function handleRuleFormat(context, request, reply) {
+function handleRuleFormat(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   return sendData(reply, context.b3b.resources.previewRuleFormat(request.query || {}));
 }
 
-function handleGet(context, request, reply) {
+function handleGet(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b3b.resources.get(paramsId(request));
   setEtag(reply, result.row.revision);
   return sendData(reply, result.view);
 }
 
-function handleAvailability(context, request, reply) {
+function handleAvailability(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   return sendData(
     reply,
     context.b3b.resources.availability(paramsId(request), request.query || {}),
   );
 }
 
-const RESOURCE_ROUTES = [
+const RESOURCE_ROUTES: ResourceRoute[] = [
   {
     method: 'get',
     path: '/api/v1/resources',
@@ -311,7 +492,7 @@ const RESOURCE_ROUTES = [
   },
 ];
 
-function registerRoute(app, context, route) {
+function registerRoute(app: RouteApp, context: RouteContext, route: ResourceRoute) {
   app[route.method](
     route.path,
     { ...(route.config ? { config: route.config } : {}), schema: route.schema },
@@ -319,7 +500,7 @@ function registerRoute(app, context, route) {
   );
 }
 
-export function registerResourcesRoutes(app, context) {
+export function registerResourcesRoutes(app: RouteApp, context: RouteContext) {
   for (const route of RESOURCE_ROUTES) registerRoute(app, context, route);
   registerResourceVersionRoutes(app, context);
   registerResourceTvboxRoutes(app, context);

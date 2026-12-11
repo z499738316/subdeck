@@ -15,7 +15,68 @@ import { auditExportFilename, auditRowsToCsv } from '../../../modules/logs/audit
 import { adminUsername, writeAudit } from './audit-helper.js';
 import { sendBody, sendData } from './route-helpers.js';
 
-function replyAccessLogs(reply, logs, q) {
+/** 审计导出 seam：rows 直接交给 CSV 序列化。 */
+interface AuditExportResultLike {
+  range: unknown;
+  rows: Parameters<typeof auditRowsToCsv>[0];
+  truncated: unknown;
+}
+
+/** 日志查询服务 seam（本文件只调用这些方法）。 */
+interface LogsQueryServiceLike {
+  listAccessLogs(query: Record<string, unknown>): unknown;
+  listAuditLogs(query: Record<string, unknown>): unknown;
+  exportAuditLogs(query: Record<string, unknown>): AuditExportResultLike;
+}
+
+interface TrafficStatsServiceLike {
+  computeTrafficStats(query: { range: unknown; tzMinutes: unknown }): unknown;
+}
+
+interface RouteContext {
+  services: {
+    logsQueryService: LogsQueryServiceLike;
+    trafficStatsService: TrafficStatsServiceLike;
+  };
+  auditWriter?: { write(entry: Record<string, unknown>): unknown };
+  getAuthService?: () => Promise<{ getAdminUsername?: () => unknown }>;
+}
+
+/** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
+interface RouteRequest {
+  body?: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  params?: Record<string, string>;
+  headers?: Record<string, unknown>;
+  auth?: { kind?: unknown; permission?: unknown };
+  id?: unknown;
+  raw: {
+    url?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+  };
+}
+
+/** Fastify reply seam。 */
+interface RouteReply {
+  header(name: string, value: string): RouteReply;
+  type(value: string): RouteReply;
+  code(status: number): RouteReply;
+  send(payload?: unknown): unknown;
+}
+
+type RouteHandler = (request: RouteRequest, reply: RouteReply) => unknown;
+
+interface RouteApp {
+  get(path: string, options: unknown, handler: RouteHandler): unknown;
+}
+
+function replyAccessLogs(
+  reply: RouteReply,
+  logs: LogsQueryServiceLike,
+  q: Record<string, unknown>,
+) {
   return sendBody(
     reply,
     logs.listAccessLogs({
@@ -35,7 +96,7 @@ function replyAccessLogs(reply, logs, q) {
   );
 }
 
-function registerAuditExport(app, context, logs) {
+function registerAuditExport(app: RouteApp, context: RouteContext, logs: LogsQueryServiceLike) {
   app.get(
     '/api/v1/logs/audit/export',
     {
@@ -65,7 +126,7 @@ function registerAuditExport(app, context, logs) {
   );
 }
 
-export function registerLogsRoutes(app, context) {
+export function registerLogsRoutes(app: RouteApp, context: RouteContext) {
   const logs = context.services.logsQueryService;
   const traffic = context.services.trafficStatsService;
   registerAuditExport(app, context, logs);

@@ -26,12 +26,77 @@ const EMPTY_STATUS = {
   pending: false,
 };
 
-async function writeStatus(reply, context) {
+/** 2FA 状态 seam。 */
+interface TwoFactorStatusLike {
+  available?: unknown;
+  enabled?: unknown;
+  configured?: unknown;
+  recoveryCodesRemaining?: unknown;
+  pending?: unknown;
+}
+
+/** 认证服务 seam（本文件只调用这些方法；登录服务由组合根注入）。 */
+interface TwoFactorAuthLike {
+  verifyAdminPassword(password: unknown): Promise<boolean>;
+  getAdminUsername?(): unknown;
+  twoFactorStatus?(): TwoFactorStatusLike;
+  twoFactorBeginSetup?(): {
+    ok?: unknown;
+    reason?: unknown;
+    secret?: unknown;
+    otpauthUrl?: unknown;
+  };
+  twoFactorConfirmSetup?(code: unknown): {
+    ok?: unknown;
+    reason?: unknown;
+    recoveryCodes?: unknown[];
+  };
+  twoFactorDisable?(code: unknown): { ok?: unknown; reason?: unknown };
+}
+
+interface RouteContext {
+  getAuthService: () => Promise<TwoFactorAuthLike>;
+  auditWriter?: { write(entry: Record<string, unknown>): unknown };
+  services?: unknown;
+}
+
+/** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
+interface RouteRequest {
+  body?: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  params?: Record<string, string>;
+  headers?: Record<string, unknown>;
+  auth?: { kind?: unknown; permission?: unknown };
+  id?: unknown;
+  raw: {
+    url?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+  };
+}
+
+/** Fastify reply seam。 */
+interface RouteReply {
+  header(name: string, value: string): RouteReply;
+  type(value: string): RouteReply;
+  code(status: number): RouteReply;
+  send(payload?: unknown): unknown;
+}
+
+type RouteHandler = (request: RouteRequest, reply: RouteReply) => unknown;
+
+interface RouteApp {
+  get(path: string, options: unknown, handler: RouteHandler): unknown;
+  post(path: string, options: unknown, handler: RouteHandler): unknown;
+}
+
+async function writeStatus(reply: RouteReply, context: RouteContext) {
   const service = await context.getAuthService();
   sendData(reply, service.twoFactorStatus?.() || EMPTY_STATUS);
 }
 
-async function handleSetup(request, reply, context) {
+async function handleSetup(request: RouteRequest, reply: RouteReply, context: RouteContext) {
   const service = await context.getAuthService();
   const status = service.twoFactorStatus?.() || EMPTY_STATUS;
   if (!status.available) {
@@ -64,7 +129,7 @@ async function handleSetup(request, reply, context) {
   });
 }
 
-async function handleEnable(request, reply, context) {
+async function handleEnable(request: RouteRequest, reply: RouteReply, context: RouteContext) {
   const service = await context.getAuthService();
   const result = service.twoFactorConfirmSetup(request.body?.code);
   if (!result.ok) {
@@ -92,7 +157,7 @@ async function handleEnable(request, reply, context) {
   sendData(reply, { enabled: true, recoveryCodes: result.recoveryCodes });
 }
 
-async function handleDisable(request, reply, context) {
+async function handleDisable(request: RouteRequest, reply: RouteReply, context: RouteContext) {
   const service = await context.getAuthService();
   if (!(await service.verifyAdminPassword(request.body?.password))) {
     throw createApiError(400, 'invalid_current_password', '当前密码不正确');
@@ -115,7 +180,7 @@ async function handleDisable(request, reply, context) {
   sendData(reply, { enabled: false });
 }
 
-export function registerTwoFactorRoutes(app, context) {
+export function registerTwoFactorRoutes(app: RouteApp, context: RouteContext) {
   app.get(
     '/api/v1/settings/2fa',
     {
