@@ -22,24 +22,140 @@ const RATE_SCRIPT = { max: 20, windowMs: 60_000, key: 'ip' };
 const RATE_OFFLINE = { max: 5, windowMs: 60_000, key: 'ip' };
 const RATE_METRICS = { max: 60, windowMs: 60_000, key: 'ip' };
 
+interface RateLimit {
+  max: number;
+  windowMs: number;
+  key: string;
+}
+
+/** 主机行/视图 seam：审计与下载头只读既有字段。 */
+interface HostViewLike {
+  id: unknown;
+  name: unknown;
+  [key: string]: unknown;
+}
+
+/** 主机服务 seam（本文件只调用这些方法）。 */
+interface HostServiceLike {
+  list(input: { page: number; pageSize: number; offset: number }): {
+    items: unknown[];
+    total: unknown;
+    summary: unknown;
+    agentLatestVersion: unknown;
+  };
+  create(body: Record<string, unknown>): HostViewLike;
+  get(id: number): unknown;
+  update(
+    id: number,
+    body: Record<string, unknown>,
+  ): {
+    view: HostViewLike;
+    fields: unknown;
+    autoUpdateChanged?: unknown;
+    autoUpdate?: unknown;
+  };
+  remove(id: number, confirmName: unknown): HostViewLike;
+  rotate(id: number): { row: HostViewLike; lastRotatedAt: unknown };
+  reveal(id: number): { row: HostViewLike; token: unknown };
+  installCommands(id: number, base: unknown): { row: HostViewLike; commands: { version: unknown } };
+  installLink(
+    id: number,
+    base: unknown,
+  ): { row: HostViewLike; payload: { version: unknown }; ttlSeconds: unknown };
+  installScript(
+    id: number,
+    base: unknown,
+  ): {
+    row: HostViewLike;
+    filename: string;
+    content: string;
+  };
+  offlinePackageHead(
+    id: number,
+    base: unknown,
+  ): {
+    row: HostViewLike;
+    filename: string;
+    entries?: unknown;
+  };
+  offlinePackage(
+    id: number,
+    base: unknown,
+  ): Promise<{ row: HostViewLike; filename: string; entries: unknown }>;
+  findRow(id: number): unknown;
+}
+
+/** 原始响应 seam（离线包流 close/error 与 Buffer 发送所需成员）。 */
+interface RawResponseLike extends NodeJS.WritableStream {
+  headersSent?: boolean;
+  destroy(error?: unknown): unknown;
+}
+
+/** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
+interface RouteRequest {
+  body?: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  params?: Record<string, string>;
+  headers?: Record<string, unknown>;
+  method?: string;
+  raw: {
+    url?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+  };
+}
+
+/** Fastify reply seam（含 headers 批量设置与原始 res）。 */
+interface RouteReply {
+  header(name: string, value: string): RouteReply;
+  type(value: string): RouteReply;
+  code(status: number): RouteReply;
+  headers(values: Record<string, unknown>): RouteReply;
+  send(payload?: unknown): unknown;
+  raw: RawResponseLike;
+}
+
+interface RouteContext {
+  b4: {
+    hosts: HostServiceLike;
+    metrics: { hostMetrics(id: number, query: unknown): Promise<unknown> };
+    agentVersion: unknown;
+  };
+  auditWriter?: { write(entry: Record<string, unknown>): unknown };
+  getAuthService?: () => Promise<{ getAdminUsername?: () => unknown }>;
+}
+
+interface HostOperation {
+  handler: (context: RouteContext, request: RouteRequest, reply: RouteReply) => unknown;
+  config?: { rateLimit: RateLimit };
+  methods?: string[];
+  preValidation?: (context: RouteContext) => (request: RouteRequest) => Promise<unknown>;
+}
+
+/** Fastify app seam（只声明 route 注册）。 */
+interface RouteApp {
+  route(options: Record<string, unknown>): unknown;
+}
+
 /*
  * 06-decision-01：metrics 先实体存在性（404）再 query 校验（422）。
  * Fastify 的 AJV 校验在 preValidation 之后执行，因此这里提前查实体；
  * 非法 id 不查实体，交给 params schema 返回 422（不改变既有接受集合）。
  */
-function metricsPreValidation(context) {
-  return async (request) => {
+function metricsPreValidation(context: RouteContext) {
+  return async (request: RouteRequest) => {
     const raw = request.params?.id;
     if (!isPositiveIdLiteral(raw)) return;
     context.b4.hosts.findRow(Number(raw));
   };
 }
 
-function idOf(request) {
+function idOf(request: RouteRequest) {
   return Number(request.params.id);
 }
 
-async function handleList(context, request, reply) {
+async function handleList(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const { page, pageSize, offset } = readPagination(request.query);
   const result = context.b4.hosts.list({ page, pageSize, offset });
   return sendList(reply, result.items, paginationOf({ page, pageSize, total: result.total }), {
@@ -48,7 +164,7 @@ async function handleList(context, request, reply) {
   });
 }
 
-async function handleCreate(context, request, reply) {
+async function handleCreate(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const view = context.b4.hosts.create(request.body || {});
   writeAudit(
     context,
@@ -65,11 +181,11 @@ async function handleCreate(context, request, reply) {
   return sendCreated(reply, request, `/api/v1/hosts/${view.id}`, view);
 }
 
-async function handleGet(context, request, reply) {
+async function handleGet(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   return sendData(reply, context.b4.hosts.get(idOf(request)));
 }
 
-async function handleUpdate(context, request, reply) {
+async function handleUpdate(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b4.hosts.update(idOf(request), request.body || {});
   writeAudit(
     context,
@@ -104,7 +220,7 @@ async function handleUpdate(context, request, reply) {
   return sendData(reply, result.view);
 }
 
-async function handleDelete(context, request, reply) {
+async function handleDelete(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const row = context.b4.hosts.remove(idOf(request), request.query.confirmName);
   writeAudit(
     context,
@@ -116,7 +232,7 @@ async function handleDelete(context, request, reply) {
   return sendNoContent(reply);
 }
 
-async function handleRotate(context, request, reply) {
+async function handleRotate(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b4.hosts.rotate(idOf(request));
   writeAudit(
     context,
@@ -133,7 +249,7 @@ async function handleRotate(context, request, reply) {
   return sendData(reply, { lastRotatedAt: result.lastRotatedAt });
 }
 
-async function handleReveal(context, request, reply) {
+async function handleReveal(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b4.hosts.reveal(idOf(request));
   writeAudit(
     context,
@@ -145,7 +261,11 @@ async function handleReveal(context, request, reply) {
   return sendData(reply, { token: result.token });
 }
 
-async function handleInstallCommand(context, request, reply) {
+async function handleInstallCommand(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const result = context.b4.hosts.installCommands(idOf(request), request.body?.base);
   writeAudit(
     context,
@@ -162,7 +282,7 @@ async function handleInstallCommand(context, request, reply) {
   return sendData(reply, result.commands);
 }
 
-async function handleInstallLink(context, request, reply) {
+async function handleInstallLink(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b4.hosts.installLink(idOf(request), request.body?.base);
   writeAudit(
     context,
@@ -179,7 +299,11 @@ async function handleInstallLink(context, request, reply) {
   return sendData(reply, result.payload);
 }
 
-async function handleInstallScript(context, request, reply) {
+async function handleInstallScript(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const base = request.headers['x-subdeck-base'];
   const result = context.b4.hosts.installScript(idOf(request), base);
   writeAudit(
@@ -205,7 +329,11 @@ async function handleInstallScript(context, request, reply) {
   return reply.send(Buffer.from(result.content, 'utf8'));
 }
 
-async function handleOfflinePackage(context, request, reply) {
+async function handleOfflinePackage(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const base = request.headers['x-subdeck-base'];
   const headOnly = request.method === 'HEAD';
   const result = headOnly
@@ -236,12 +364,12 @@ async function handleOfflinePackage(context, request, reply) {
   return reply.send(stream);
 }
 
-async function handleMetrics(context, request, reply) {
+async function handleMetrics(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const payload = await context.b4.metrics.hostMetrics(idOf(request), request.query);
   return sendData(reply, payload);
 }
 
-const HOST_OPERATIONS = {
+const HOST_OPERATIONS: Record<string, HostOperation> = {
   hostsList: { handler: handleList },
   hostsCreate: { handler: handleCreate, config: { rateLimit: RATE_WRITE } },
   hostsGet: { handler: handleGet },
@@ -268,19 +396,20 @@ const HOST_OPERATIONS = {
   },
 };
 
-function operationsFor(context) {
+function operationsFor(context: RouteContext) {
   return Object.fromEntries(
     Object.entries(HOST_OPERATIONS).map(([key, value]) => [
       key,
       {
         ...value,
         ...(value.preValidation ? { preValidation: value.preValidation(context) } : {}),
-        handler: (request, reply) => value.handler(context, request, reply),
+        handler: (request: RouteRequest, reply: RouteReply) =>
+          value.handler(context, request, reply),
       },
     ]),
   );
 }
 
-export function registerB4HostsRoutes(app, context) {
+export function registerB4HostsRoutes(app: RouteApp, context: RouteContext) {
   registerContractRoutes(app, ROUTES, operationsFor(context));
 }

@@ -16,24 +16,108 @@ import { registerContractRoutes } from './b4-route-utils.js';
 const RATE_WRITE = { max: 30, windowMs: 60_000, key: 'ip' };
 const RATE_METRICS = { max: 60, windowMs: 60_000, key: 'ip' };
 
+interface RateLimit {
+  max: number;
+  windowMs: number;
+  key: string;
+}
+
+/** 监控行/视图 seam：审计与详情只读既有字段。 */
+interface MonitorViewLike {
+  id: unknown;
+  name: unknown;
+  type: unknown;
+  intervalSeconds: unknown;
+  timeoutSeconds: unknown;
+  retries: unknown;
+  enabled: unknown;
+  [key: string]: unknown;
+}
+
+interface MonitorServiceLike {
+  list(input: { page: number; pageSize: number; offset: number }): {
+    items: unknown[];
+    total: unknown;
+    summary: unknown;
+    pingSupported: unknown;
+    notifyMissing: unknown;
+    statusPage: unknown;
+  };
+  create(body: Record<string, unknown>): Promise<{ view: MonitorViewLike }>;
+  get(id: number): { view: MonitorViewLike; chart: unknown; lastNotification: unknown };
+  update(
+    id: number,
+    body: Record<string, unknown>,
+  ): Promise<{
+    view: MonitorViewLike;
+    fields: unknown;
+  }>;
+  remove(id: number, confirmName: unknown): MonitorViewLike;
+  setEnabled(id: number, enabled: unknown): { changed: unknown; view: MonitorViewLike };
+  revealTarget(id: number): { row: MonitorViewLike; target: unknown };
+  requireRow(id: number): unknown;
+}
+
+/** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
+interface RouteRequest {
+  body?: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  params?: Record<string, string>;
+  headers?: Record<string, unknown>;
+  raw: {
+    url?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+  };
+}
+
+/** Fastify reply seam。 */
+interface RouteReply {
+  header(name: string, value: string): RouteReply;
+  type(value: string): RouteReply;
+  code(status: number): RouteReply;
+  send(payload?: unknown): unknown;
+}
+
+interface RouteContext {
+  b4: {
+    monitors: MonitorServiceLike;
+    metrics: { monitorMetrics(id: number, query: unknown): Promise<unknown> };
+  };
+  auditWriter?: { write(entry: Record<string, unknown>): unknown };
+  getAuthService?: () => Promise<{ getAdminUsername?: () => unknown }>;
+}
+
+interface MonitorOperation {
+  handler: (context: RouteContext, request: RouteRequest, reply: RouteReply) => unknown;
+  config?: { rateLimit: RateLimit };
+  preValidation?: (context: RouteContext) => (request: RouteRequest) => Promise<unknown>;
+}
+
+/** Fastify app seam（只声明 route 注册）。 */
+interface RouteApp {
+  route(options: Record<string, unknown>): unknown;
+}
+
 /*
  * 06-decision-01：metrics 先实体存在性（404）再 query 校验（422）。
  * Fastify 的 AJV 校验在 preValidation 之后执行，因此这里提前查实体；
  * 非法 id 不查实体，交给 params schema 返回 422（不改变既有接受集合）。
  */
-function metricsPreValidation(context) {
-  return async (request) => {
+function metricsPreValidation(context: RouteContext) {
+  return async (request: RouteRequest) => {
     const raw = request.params?.id;
     if (!isPositiveIdLiteral(raw)) return;
     context.b4.monitors.requireRow(Number(raw));
   };
 }
 
-function idOf(request) {
+function idOf(request: RouteRequest) {
   return Number(request.params.id);
 }
 
-async function handleList(context, request, reply) {
+async function handleList(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const { page, pageSize, offset } = readPagination(request.query);
   const result = context.b4.monitors.list({ page, pageSize, offset });
   return sendList(reply, result.items, paginationOf({ page, pageSize, total: result.total }), {
@@ -44,7 +128,7 @@ async function handleList(context, request, reply) {
   });
 }
 
-async function handleCreate(context, request, reply) {
+async function handleCreate(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = await context.b4.monitors.create(request.body || {});
   writeAudit(
     context,
@@ -67,7 +151,7 @@ async function handleCreate(context, request, reply) {
   return sendCreated(reply, request, `/api/v1/monitors/${result.view.id}`, result.view);
 }
 
-async function handleGet(context, request, reply) {
+async function handleGet(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b4.monitors.get(idOf(request));
   return sendData(reply, {
     ...result.view,
@@ -76,7 +160,7 @@ async function handleGet(context, request, reply) {
   });
 }
 
-async function handleUpdate(context, request, reply) {
+async function handleUpdate(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = await context.b4.monitors.update(idOf(request), request.body || {});
   writeAudit(
     context,
@@ -93,7 +177,7 @@ async function handleUpdate(context, request, reply) {
   return sendData(reply, result.view);
 }
 
-async function handleDelete(context, request, reply) {
+async function handleDelete(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const row = context.b4.monitors.remove(idOf(request), request.query.confirmName);
   writeAudit(
     context,
@@ -105,7 +189,7 @@ async function handleDelete(context, request, reply) {
   return sendNoContent(reply);
 }
 
-async function handleEnabled(context, request, reply) {
+async function handleEnabled(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b4.monitors.setEnabled(idOf(request), request.body.enabled);
   if (result.changed) {
     writeAudit(
@@ -124,7 +208,7 @@ async function handleEnabled(context, request, reply) {
   return sendData(reply, result.view);
 }
 
-async function handleRevealTarget(context, request, reply) {
+async function handleRevealTarget(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b4.monitors.revealTarget(idOf(request));
   writeAudit(
     context,
@@ -141,12 +225,12 @@ async function handleRevealTarget(context, request, reply) {
   return sendData(reply, { target: result.target });
 }
 
-async function handleMetrics(context, request, reply) {
+async function handleMetrics(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const payload = await context.b4.metrics.monitorMetrics(idOf(request), request.query);
   return sendData(reply, payload);
 }
 
-const MONITOR_OPERATIONS = {
+const MONITOR_OPERATIONS: Record<string, MonitorOperation> = {
   monitorsList: { handler: handleList },
   monitorsCreate: { handler: handleCreate, config: { rateLimit: RATE_WRITE } },
   monitorsGet: { handler: handleGet },
@@ -161,19 +245,20 @@ const MONITOR_OPERATIONS = {
   },
 };
 
-function operationsFor(context) {
+function operationsFor(context: RouteContext) {
   return Object.fromEntries(
     Object.entries(MONITOR_OPERATIONS).map(([key, value]) => [
       key,
       {
         ...value,
         ...(value.preValidation ? { preValidation: value.preValidation(context) } : {}),
-        handler: (request, reply) => value.handler(context, request, reply),
+        handler: (request: RouteRequest, reply: RouteReply) =>
+          value.handler(context, request, reply),
       },
     ]),
   );
 }
 
-export function registerB4MonitorsRoutes(app, context) {
+export function registerB4MonitorsRoutes(app: RouteApp, context: RouteContext) {
   registerContractRoutes(app, ROUTES, operationsFor(context));
 }

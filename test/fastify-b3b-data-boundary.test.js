@@ -482,7 +482,7 @@ test('新代码 import 图无旧 db/crypto/paths/门面；旧 HTTP/旧 DB 路径
   const roots = [
     'src/composition/b3b-services.js',
     'src/http/fastify/routes/resources-routes.js',
-    'src/http/fastify/routes/aggregates-routes.js',
+    'src/http/fastify/routes/aggregates-routes.ts',
     'src/http/fastify/routes/subscriptions-routes.js',
     'src/http/fastify/routes/notifications-routes.js',
   ].map((rel) => path.join(ROOT, rel));

@@ -630,6 +630,54 @@ const MIGRATED_CONTRACTS_JS = [
   'src/http/fastify/contracts/two-factor-contracts.js',
 ];
 
+// 批次 7c：routes 前 21 个旧 .js 路径必须全部消失（同路径 .ts）；routes 其余 20 个 7d .js 仍在。
+const MIGRATED_ROUTES_JS = [
+  'src/http/fastify/routes/access-token-routes.js',
+  'src/http/fastify/routes/aggregates-handlers.js',
+  'src/http/fastify/routes/aggregates-key-handlers.js',
+  'src/http/fastify/routes/aggregates-key-routes.js',
+  'src/http/fastify/routes/aggregates-routes.js',
+  'src/http/fastify/routes/ai-sampling-routes.js',
+  'src/http/fastify/routes/audit-helper.js',
+  'src/http/fastify/routes/b3b-helpers.js',
+  'src/http/fastify/routes/b3c-ai-routes.js',
+  'src/http/fastify/routes/b3c-check-runs-routes.js',
+  'src/http/fastify/routes/b3c-check-view-routes.js',
+  'src/http/fastify/routes/b4-external-helpers.js',
+  'src/http/fastify/routes/b4-external-routes.js',
+  'src/http/fastify/routes/b4-hosts-routes.js',
+  'src/http/fastify/routes/b4-maintenance-routes.js',
+  'src/http/fastify/routes/b4-monitors-routes.js',
+  'src/http/fastify/routes/b4-route-utils.js',
+  'src/http/fastify/routes/b4-status-events-routes.js',
+  'src/http/fastify/routes/b4-status-pages-routes.js',
+  'src/http/fastify/routes/b5a-ai-chat-routes.js',
+  'src/http/fastify/routes/b5b-mcp-aggregations-handlers.js',
+];
+// 批次 7c 后 routes 目录 41 文件 = 21 .ts（本批）+ 20 个 7d .js；7d 不得被提前迁移/补注解。
+const ROUTES_REMAINING_JS = [
+  'b5b-mcp-aggregations-routes.js',
+  'b5b-mcp-route-utils.js',
+  'b5b-mcp-routes.js',
+  'b5b-mcp-servers-handlers.js',
+  'b5b-mcp-servers-routes.js',
+  'b5b-mcp-tokens-routes.js',
+  'backup-auto-routes.js',
+  'holiday-routes.js',
+  'logs-routes.js',
+  'notifications-routes.js',
+  'pat-cookie-only.js',
+  'resources-ai-routes.js',
+  'resources-route-utils.js',
+  'resources-routes.js',
+  'resources-tvbox-routes.js',
+  'resources-version-routes.js',
+  'route-helpers.js',
+  'settings-routes.js',
+  'subscriptions-routes.js',
+  'two-factor-routes.js',
+];
+
 // 批次 7a/7b：contracts 顶层 49/49 .ts、0 .js（contracts 收口）；分项断言不得互相掩盖。
 function assertContractsMigratedDirs() {
   const dir = path.join(root, 'src/http/fastify/contracts');
@@ -645,6 +693,24 @@ function assertContractsMigratedDirs() {
   assert.equal(ts.length, 49, 'contracts 必须恰为 49 个 .ts（批次 7b 收口）');
   assert.deepEqual(js, [], 'contracts 目录不得残留 .js（无兼容文件/双轨）');
   assert.equal(ts.length, 49, 'contracts 目录必须恰为 49 个文件');
+}
+
+// 批次 7c：routes 顶层 21/21 .ts（本批）+ 20 个 7d .js 原样保留；不得声称 routes 全量迁移。
+function assertRoutesMigratedDirs() {
+  const dir = path.join(root, 'src/http/fastify/routes');
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  const ts = entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.ts'))
+    .map((entry) => entry.name)
+    .sort();
+  const js = entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
+    .map((entry) => entry.name)
+    .sort();
+  assert.equal(ts.length, 21, 'routes 必须恰为 21 个 .ts（批次 7c 前 21 个）');
+  assert.deepEqual(js, [...ROUTES_REMAINING_JS].sort(), 'routes 其余 20 个 7d .js 必须原样保留');
+  assert.equal(js.length, 20, 'routes 目录必须恰为 20 个 7d .js');
+  assert.equal(ts.length + js.length, 41, 'routes 目录必须恰为 41 个源文件（21 .ts + 20 .js）');
 }
 
 // 批次 6e：b6a 顶层 15/15 + public 7/7，递归 22/22 .ts、0 .js（b6a 收口）。
@@ -817,6 +883,14 @@ function assertB3bResourcesMigratedDirs() {
   assertB3bResourcesTopLevelTsOnly(45);
 }
 
+// 批次 7c：contracts/routes 迁移目录与旧 .js 路径统一断言（测试体保持 ≤60 行）。
+function assertMigratedSourceTrees() {
+  assertContractsMigratedDirs();
+  // 批次 7c：routes 21/41 .ts（前 21 个），其余 20 个 7d .js 原样保留。
+  assertRoutesMigratedDirs();
+  assertMigratedJsPathsAbsent();
+}
+
 function assertMigratedJsPathsAbsent() {
   for (const old of [
     ...MIGRATED_AI_TOP_LEVEL_JS,
@@ -831,6 +905,7 @@ function assertMigratedJsPathsAbsent() {
     ...MIGRATED_B5B_JS,
     ...MIGRATED_B6A_JS,
     ...MIGRATED_CONTRACTS_JS,
+    ...MIGRATED_ROUTES_JS,
   ]) {
     assert.equal(fs.existsSync(path.join(root, old)), false, `${old} 必须不存在`);
   }
@@ -893,8 +968,8 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
   assertB5bMcpMigratedDirs();
   // 批次 6e：b6a 顶层 15/15 + public 7/7，递归 22/22 .ts、0 .js（b6a 收口）。
   assertB6aMigratedDirs();
-  assertContractsMigratedDirs();
-  assertMigratedJsPathsAbsent();
+  // 批次 7c：contracts/routes 迁移目录与旧 .js 路径统一断言。
+  assertMigratedSourceTrees();
 });
 
 test('相对 import 目标真实存在，且不指向已删除路径（文件+行号）', () => {

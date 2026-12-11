@@ -17,12 +17,94 @@ const TEST_LIMIT = { max: 10, windowMs: 60_000, key: 'ip' };
 const FETCH_LIMIT = { max: 30, windowMs: 60_000, key: 'ip' };
 const EXPORT_LIMIT = { max: 6, windowMs: 60_000, key: 'ip' };
 
-async function handleUsage(context, request, reply) {
+/** 导出查询 seam：schema 已校验，这里只声明 handler 读取的字段。 */
+interface ExportQuery {
+  section?: string;
+  range?: string;
+  channel?: string;
+  model?: string;
+  scope?: string;
+  period?: string;
+  tzMinutes?: unknown;
+}
+
+/** 导出构建结果 seam（csvChunks/审计只用这些字段）。 */
+interface ExportResult {
+  built: { headers: ReadonlyArray<unknown>; rows: unknown[][]; truncated: boolean };
+  detail: { section: string; scope: string; period: string } | { section: string; range: string };
+}
+
+interface AiAdminServiceLike {
+  usageReport(query?: Record<string, unknown>): {
+    items: unknown[];
+    pagination: unknown;
+    meta: unknown;
+  };
+  usageReportAll(query?: Record<string, unknown>): Parameters<typeof buildBudgetExport>[0];
+  testModel(input?: Record<string, unknown>): Promise<unknown>;
+  fetchModels(input?: Record<string, unknown>): Promise<unknown>;
+}
+
+interface TrafficStatsServiceLike {
+  computeTrafficStats(query?: { range?: unknown; tzMinutes?: unknown }): {
+    ai: { channels: Parameters<typeof buildChannelsExport>[0] };
+  };
+}
+
+interface RouteContext {
+  b3c: { ai: AiAdminServiceLike };
+  services: { trafficStatsService: TrafficStatsServiceLike };
+  auditWriter?: { write(entry: Record<string, unknown>): unknown };
+  getAuthService?: () => Promise<{ getAdminUsername?: () => unknown }>;
+}
+
+/** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
+interface RouteRequest {
+  body?: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  headers?: Record<string, unknown>;
+  raw: {
+    url?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+  };
+}
+
+/** Fastify reply seam。 */
+interface RouteReply {
+  header(name: string, value: string): RouteReply;
+  type(value: string): RouteReply;
+  code(status: number): RouteReply;
+  send(payload?: unknown): unknown;
+}
+
+type RouteHandler = (request: RouteRequest, reply: RouteReply) => unknown;
+
+interface RouteConfig {
+  rateLimit: { max: number; windowMs: number; key: string };
+}
+
+interface AiRoute {
+  method: 'get' | 'post';
+  path: string;
+  config?: RouteConfig;
+  schema: Record<string, unknown>;
+  handler: (context: RouteContext, request: RouteRequest, reply: RouteReply) => unknown;
+}
+
+/** Fastify app seam（只声明本文件通过动态 method 使用的方法）。 */
+interface RouteApp {
+  get(path: string, options: unknown, handler: RouteHandler): unknown;
+  post(path: string, options: unknown, handler: RouteHandler): unknown;
+}
+
+async function handleUsage(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b3c.ai.usageReport(request.query || {});
   return sendList(reply, result.items, result.pagination, result.meta);
 }
 
-async function handleTest(context, request, reply) {
+async function handleTest(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const body = request.body || {};
   if (body.resourceId === undefined && body.ai === undefined) {
     throw new HttpError(422, '请求参数校验未通过', {
@@ -33,11 +115,11 @@ async function handleTest(context, request, reply) {
   return sendData(reply, await context.b3c.ai.testModel(body));
 }
 
-async function handleFetch(context, request, reply) {
+async function handleFetch(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   return sendData(reply, await context.b3c.ai.fetchModels(request.body || {}));
 }
 
-function invalid(path, message) {
+function invalid(path: string, message: string) {
   return new HttpError(422, '请求参数校验未通过', {
     code: 'validation_failed',
     fieldErrors: [{ path, message }],
@@ -45,7 +127,7 @@ function invalid(path, message) {
 }
 
 /** section 决定适用参数；不属于该报表的参数显式拒绝，避免静默丢筛选。 */
-function assertExportQuery(q) {
+function assertExportQuery(q: ExportQuery) {
   if (!q.section) throw invalid('query.section', 'section 必填（budget 或 channels）');
   if (q.section === 'budget') {
     if (q.range || q.channel || q.model || q.tzMinutes !== undefined) {
@@ -61,7 +143,7 @@ function assertExportQuery(q) {
   }
 }
 
-function buildExport(context, q) {
+function buildExport(context: RouteContext, q: ExportQuery): ExportResult {
   if (q.section === 'budget') {
     const scope = q.scope === 'model' ? 'model' : 'aggregate';
     const period = q.period === 'month' ? 'month' : 'day';
@@ -80,13 +162,13 @@ function buildExport(context, q) {
   return { built, detail: { section: 'channels', range } };
 }
 
-async function handleUsageExport(context, request, reply) {
+async function handleUsageExport(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   // 06-decision-03：成本 CSV 导出允许 Cookie 会话与读写 PAT，只读 PAT 403。
   // 路由级策略已收紧，这里 handler 级再兜底一次（策略漏配也不出数据）。
   await denyPatReadOnlyRequest(context, request);
   const q = request.query || {};
   assertExportQuery(q);
-  let result;
+  let result: ExportResult;
   try {
     result = buildExport(context, q);
   } catch (err) {
@@ -118,7 +200,7 @@ async function handleUsageExport(context, request, reply) {
   return reply.code(200).send(Readable.from(csvChunks(built)));
 }
 
-const ROUTES = [
+const ROUTES: AiRoute[] = [
   {
     method: 'get',
     path: '/api/v1/ai/usage',
@@ -162,7 +244,7 @@ const ROUTES = [
   },
 ];
 
-export function registerB3cAiRoutes(app, context) {
+export function registerB3cAiRoutes(app: RouteApp, context: RouteContext) {
   for (const route of ROUTES) {
     app[route.method](
       route.path,

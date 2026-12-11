@@ -333,9 +333,10 @@ function listFiles(dir) {
 
 function b4Roots() {
   const roots = [path.join(ROOT, 'src/composition/b4-services.js')];
+  // 批次 7c：8 个 b4 路由根迁 .ts；过滤必须同时收 .ts，不得静默扫到 0 个根。
   for (const file of fs
     .readdirSync(path.join(ROOT, 'src/http/fastify/routes'))
-    .filter((name) => name.startsWith('b4-') && name.endsWith('.js'))) {
+    .filter((name) => name.startsWith('b4-') && (name.endsWith('.js') || name.endsWith('.ts')))) {
     roots.push(path.join(ROOT, 'src/http/fastify/routes', file));
   }
   for (const file of fs
@@ -425,6 +426,25 @@ function assertB4ContractRoots(roots) {
       'src/http/fastify/contracts/b4-status-pages-contracts.ts',
     ],
     '7 个 b4 contracts .ts 必须全部作为 import 图根',
+  );
+  // 批次 7c：8 个 b4 路由根迁 .ts 后必须仍作为根（不得因 .js→.ts 静默扫到 0 个）。
+  const b4RouteRoots = roots
+    .map((file) => path.relative(ROOT, file).split(path.sep).join('/'))
+    .filter((rel) => rel.startsWith('src/http/fastify/routes/b4-'))
+    .sort();
+  assert.deepEqual(
+    b4RouteRoots,
+    [
+      'src/http/fastify/routes/b4-external-helpers.ts',
+      'src/http/fastify/routes/b4-external-routes.ts',
+      'src/http/fastify/routes/b4-hosts-routes.ts',
+      'src/http/fastify/routes/b4-maintenance-routes.ts',
+      'src/http/fastify/routes/b4-monitors-routes.ts',
+      'src/http/fastify/routes/b4-route-utils.ts',
+      'src/http/fastify/routes/b4-status-events-routes.ts',
+      'src/http/fastify/routes/b4-status-pages-routes.ts',
+    ],
+    '8 个 b4 路由根（.ts）必须全部作为 import 图根',
   );
 }
 

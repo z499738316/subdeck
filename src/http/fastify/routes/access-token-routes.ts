@@ -14,21 +14,74 @@ import { adminUsername, writeAudit } from './audit-helper.js';
 
 const LIST_PATH = '/api/v1/settings/access-tokens';
 
-function schemaOf(name) {
+/** 契约 schema 名：只接受 registry 里存在的字面量键。 */
+type SchemaName = keyof typeof API_SCHEMAS;
+
+/** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
+interface RouteRequest {
+  auth?: { kind?: unknown };
+  body?: Record<string, unknown>;
+  params?: Record<string, string>;
+  raw: {
+    url?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+  };
+}
+
+/** Fastify reply seam。 */
+interface RouteReply {
+  header(name: string, value: string): RouteReply;
+  type(value: string): RouteReply;
+  code(status: number): RouteReply;
+  send(payload?: unknown): unknown;
+}
+
+type RouteHandler = (request: RouteRequest, reply: RouteReply) => unknown;
+
+/** Fastify app seam（只声明本文件注册的方法）。 */
+interface RouteApp {
+  get(path: string, options: unknown, handler: RouteHandler): unknown;
+  post(path: string, options: unknown, handler: RouteHandler): unknown;
+  delete(path: string, options: unknown, handler: RouteHandler): unknown;
+}
+
+/** PAT 管理服务 seam（由组合根注入）。 */
+interface PatServiceLike {
+  list(): { items: unknown[]; meta: unknown };
+  create(body: unknown): {
+    item: { id: unknown; name: unknown; permission: unknown; expiresAt: unknown };
+    token: unknown;
+  };
+  revoke(id: number): {
+    changed: unknown;
+    item: { id: unknown; name: unknown };
+    previousStatus: unknown;
+  };
+}
+
+interface RouteContext {
+  services?: { patService?: PatServiceLike };
+  auditWriter?: { write(entry: Record<string, unknown>): unknown };
+  getAuthService?: () => Promise<{ getAdminUsername?: () => unknown }>;
+}
+
+function schemaOf(name: SchemaName) {
   return derefSchema(API_SCHEMAS[name]);
 }
 
-function assertCookieSession(request) {
+function assertCookieSession(request: RouteRequest) {
   if (request.auth?.kind === 'pat') throw createApiError(403, 'forbidden');
 }
 
-function patServiceOf(context) {
+function patServiceOf(context: RouteContext) {
   const service = context.services?.patService;
   if (!service) throw createApiError(500, 'internal_error');
   return service;
 }
 
-async function handleList(context, request, reply) {
+async function handleList(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   assertCookieSession(request);
   const { items, meta } = patServiceOf(context).list();
   return reply
@@ -37,7 +90,7 @@ async function handleList(context, request, reply) {
     .send({ data: items, meta });
 }
 
-async function handleCreate(context, request, reply) {
+async function handleCreate(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   assertCookieSession(request);
   const result = patServiceOf(context).create(request.body || {});
   writeAudit(
@@ -60,7 +113,7 @@ async function handleCreate(context, request, reply) {
   return sendData(reply, { token: result.token, item: result.item }, 201);
 }
 
-async function handleRevoke(context, request, reply) {
+async function handleRevoke(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   assertCookieSession(request);
   const result = patServiceOf(context).revoke(Number(request.params.id));
   if (result.changed) {
@@ -80,7 +133,7 @@ async function handleRevoke(context, request, reply) {
   return sendNoContent(reply);
 }
 
-export function registerAccessTokenRoutes(app, context) {
+export function registerAccessTokenRoutes(app: RouteApp, context: RouteContext) {
   app.get(
     LIST_PATH,
     {

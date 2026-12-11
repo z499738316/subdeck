@@ -468,6 +468,16 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
     const rel = `src/http/fastify/contracts/${name}`;
     assert.ok(scanned.includes(rel), `${rel} 必须进入 B2 边界扫描集合（.ts walker 不得漏扫）`);
   }
+  // 批次 7c：routes 21 个 .ts 必须进入同一 src/http walker 的扫描集合（不计入 modules 339）。
+  const routesTs = fs
+    .readdirSync(path.join(REPO_ROOT, 'src/http/fastify/routes'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(routesTs.length, 21, 'routes 必须恰为 21 个 .ts（批次 7c）');
+  for (const name of routesTs) {
+    const rel = `src/http/fastify/routes/${name}`;
+    assert.ok(scanned.includes(rel), `${rel} 必须进入 B2 边界扫描集合（.ts walker 不得漏扫）`);
+  }
   for (const rel of scanned) {
     const file = path.join(REPO_ROOT, rel);
     const text = fs.readFileSync(file, 'utf8');

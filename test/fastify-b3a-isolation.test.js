@@ -487,6 +487,16 @@ test('3.0 路由与服务不 import 旧 src/db.js', () => {
     const rel = `src/http/fastify/contracts/${name}`;
     assert.ok(scanned.includes(rel), `${rel} 必须进入 3.0 隔离扫描集合（.ts walker 不得漏扫）`);
   }
+  // 批次 7c：routes 21 个 .ts 必须进入 src/http/fastify walker（不计入 modules 339）。
+  const routesTs = fs
+    .readdirSync(path.join(ROOT, 'src/http/fastify/routes'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(routesTs.length, 21, 'routes 必须恰为 21 个 .ts（批次 7c）');
+  for (const name of routesTs) {
+    const rel = `src/http/fastify/routes/${name}`;
+    assert.ok(scanned.includes(rel), `${rel} 必须进入 3.0 隔离扫描集合（.ts walker 不得漏扫）`);
+  }
   for (const rel of B3A_SERVICE_FILES.filter((target) => target.endsWith('.ts'))) {
     assert.ok(scanned.includes(rel), `${rel} 必须进入 3.0 隔离扫描集合（.ts walker 不得漏扫）`);
   }

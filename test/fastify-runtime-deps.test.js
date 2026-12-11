@@ -213,6 +213,47 @@ function assertContractsRuntimeDeps(runtime) {
   }
 }
 
+function assertRoutesRuntimeDeps(runtime) {
+  // 批次 7c：routes 21 个 .ts 进入运行时扫描集合；只允许相对 import 与既有 node 内置
+  // （b3c-ai node:stream、b4-external node:fs），其余文件不得出现 node:*。
+  const nodeImportsByFile = new Map([
+    ['src/http/fastify/routes/b3c-ai-routes.ts', ['node:stream']],
+    ['src/http/fastify/routes/b4-external-routes.ts', ['node:fs']],
+  ]);
+  const routesTs = fs
+    .readdirSync(path.join(root, 'src/http/fastify/routes'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(routesTs.length, 21, 'routes 必须恰为 21 个 .ts（批次 7c）');
+  for (const name of routesTs) {
+    const rel = `src/http/fastify/routes/${name}`;
+    assert.ok(runtime.has(rel), `${rel} 必须进入运行时依赖扫描集合`);
+    const source = fs.readFileSync(path.join(root, rel), 'utf8');
+    const allowed = nodeImportsByFile.get(rel) || [];
+    const specifiers = [...source.matchAll(/(?:from\s+|import\s+)['"]([^'"]+)['"]/g)].map(
+      (match) => match[1],
+    );
+    for (const specifier of specifiers) {
+      assert.ok(
+        specifier.startsWith('.') || allowed.includes(specifier),
+        `${rel} 不得 import ${specifier}（routes 只允许相对模块与既有 node 内置）`,
+      );
+    }
+    const nodeSpecifiers = [...source.matchAll(/\bnode:[a-z_]+/g)].map((match) => match[0]);
+    for (const specifier of nodeSpecifiers) {
+      assert.ok(
+        allowed.includes(specifier),
+        `${rel} 不得 import ${specifier}（只允许逐文件登记的 node 内置）`,
+      );
+    }
+    assert.doesNotMatch(
+      source,
+      /process\.env|\bconsole\.|\bfetch\s*\(|globalThis\.fetch|undici|zod|typebox/,
+      `${rel} 不得出现 process.env/console/fetch/undici/zod/typebox`,
+    );
+  }
+}
+
 // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e：modules 迁移目录与总数（339）。
 const MIGRATED_MODULE_DIRS = Object.freeze([
   ['auth', 10],
@@ -280,6 +321,8 @@ function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFil
   }
   // 批次 7a/7b：contracts 49 个 .ts 与 modules 同属运行时扫描集合，随本 helper 一并断言。
   assertContractsRuntimeDeps(runtime);
+  // 批次 7c：routes 21 个 .ts 同样进入扫描集合。
+  assertRoutesRuntimeDeps(runtime);
   return scanned;
 }
 

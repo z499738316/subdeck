@@ -46,6 +46,20 @@ function assertContractsScanned(scanned) {
       assert.equal(source.includes(plugin), false, `${rel} 不得 import ${plugin}`);
     }
   }
+  // 批次 7c：routes 21 个 .ts 必须进入空转插件扫描集合。
+  const routesTs = fs
+    .readdirSync(path.join(root, 'src/http/fastify/routes'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(routesTs.length, 21, 'routes 必须恰为 21 个 .ts（批次 7c）');
+  for (const name of routesTs) {
+    const rel = `src/http/fastify/routes/${name}`;
+    assert.ok(scanned.has(rel), `${rel} 必须进入空转插件扫描集合`);
+    const source = fs.readFileSync(path.join(root, rel), 'utf8');
+    for (const plugin of REMOVED_PLUGINS) {
+      assert.equal(source.includes(plugin), false, `${rel} 不得 import ${plugin}`);
+    }
+  }
 }
 
 function assertModules4aScanned(scanned) {

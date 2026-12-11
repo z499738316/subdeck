@@ -229,9 +229,9 @@ function assertTargetsReachable(reached, targets) {
 test('import 图：新组合根/路由/服务不命中旧 db/crypto/paths/门面/AI 服务', () => {
   const roots = [
     'src/composition/b3c-services.js',
-    'src/http/fastify/routes/b3c-check-runs-routes.js',
-    'src/http/fastify/routes/b3c-check-view-routes.js',
-    'src/http/fastify/routes/b3c-ai-routes.js',
+    'src/http/fastify/routes/b3c-check-runs-routes.ts',
+    'src/http/fastify/routes/b3c-check-view-routes.ts',
+    'src/http/fastify/routes/b3c-ai-routes.ts',
     ...fs
       .readdirSync(path.join(ROOT, 'src/modules/b3c'), { recursive: true })
       // 批次 5g：roots 必须同时收 .ts，否则 book-source/subscription 23 个文件在 import 图静默消失。

@@ -7,8 +7,27 @@ import { REQUEST_ID_HEADER } from '../request-id.js';
  * JSON 错误体、CORS 或重定向。
  */
 
-export function externalBaseHeaders(request) {
-  const headers = {
+/** 外部面请求 seam：只读取 id / raw / raw.url 与 socket（安全头判定）。 */
+interface ExternalRequest {
+  id?: unknown;
+  raw: {
+    url?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+  };
+}
+
+/** 原始响应 seam（writeHead/end 及流式错误处理所需成员）。 */
+interface RawResponseLike {
+  headersSent?: boolean;
+  writeHead(status: number, headers: Record<string, unknown>): unknown;
+  end(payload?: unknown): unknown;
+  destroy(): unknown;
+}
+
+export function externalBaseHeaders(request: ExternalRequest) {
+  const headers: Record<string, unknown> = {
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'no-referrer',
     'X-Frame-Options': 'DENY',
@@ -19,7 +38,13 @@ export function externalBaseHeaders(request) {
   return headers;
 }
 
-export function sendJsonOld(request, raw, status, body, extraHeaders = {}) {
+export function sendJsonOld(
+  request: ExternalRequest,
+  raw: RawResponseLike,
+  status: number,
+  body: unknown,
+  extraHeaders: Record<string, unknown> = {},
+) {
   const payload = Buffer.from(JSON.stringify(body), 'utf8');
   raw.writeHead(status, {
     ...externalBaseHeaders(request),
@@ -31,7 +56,13 @@ export function sendJsonOld(request, raw, status, body, extraHeaders = {}) {
   raw.end(payload);
 }
 
-export function sendTextExternal(request, raw, status, text, extraHeaders = {}) {
+export function sendTextExternal(
+  request: ExternalRequest,
+  raw: RawResponseLike,
+  status: number,
+  text: unknown,
+  extraHeaders: Record<string, unknown> = {},
+) {
   const payload = Buffer.from(String(text), 'utf8');
   raw.writeHead(status, {
     ...externalBaseHeaders(request),
@@ -44,19 +75,19 @@ export function sendTextExternal(request, raw, status, text, extraHeaders = {}) 
 }
 
 /** 状态页渲染器只依赖 writeHead/end；包裹一层以补全旧入口的全局安全头。 */
-export function wrapStatusPageResponse(request, raw) {
+export function wrapStatusPageResponse(request: ExternalRequest, raw: RawResponseLike) {
   return {
-    writeHead(status, headers) {
+    writeHead(status: number, headers: Record<string, unknown>) {
       raw.writeHead(status, { ...externalBaseHeaders(request), ...headers });
       return this;
     },
-    end(...args) {
+    end(...args: unknown[]) {
       return raw.end(...args);
     },
   };
 }
 
-export function sendInternalErrorExternal(request, raw) {
+export function sendInternalErrorExternal(request: ExternalRequest, raw: RawResponseLike) {
   if (raw.headersSent) {
     try {
       raw.destroy();

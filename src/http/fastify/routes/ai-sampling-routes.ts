@@ -10,22 +10,85 @@ import { adminUsername, sendData, writeAudit } from './b3b-helpers.js';
 
 const EMPTY = API_SCHEMAS.EmptyQuery;
 
+/** AI 采样服务 seam（由组合根注入；本文件只调用这些方法）。 */
+interface SamplingServiceLike {
+  readConfig(): unknown;
+  updateConfig(body: Record<string, unknown>): {
+    enabled: unknown;
+    ratioPercent: unknown;
+    maxPerHour: unknown;
+    retentionHours: unknown;
+  };
+  list(query: Record<string, unknown>): {
+    items: unknown[];
+    pagination: unknown;
+    meta: unknown;
+  };
+  get(id: string): unknown;
+  clear(): unknown;
+}
+
+interface RouteContext {
+  services?: { b5a?: { sampling?: SamplingServiceLike } };
+  auditWriter?: { write(entry: Record<string, unknown>): unknown };
+  getAuthService?: () => Promise<{ getAdminUsername?: () => unknown }>;
+}
+
+/** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
+interface RouteRequest {
+  body?: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  params?: Record<string, string>;
+  headers?: Record<string, unknown>;
+  raw: {
+    url?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+  };
+}
+
+/** Fastify reply seam。 */
+interface RouteReply {
+  header(name: string, value: string): RouteReply;
+  type(value: string): RouteReply;
+  code(status: number): RouteReply;
+  send(payload?: unknown): unknown;
+}
+
+type RouteHandler = (request: RouteRequest, reply: RouteReply) => unknown;
+
+/** 采样路由条目：method 收敛为实际注册的三个字面量。 */
+interface SamplingRoute {
+  method: 'get' | 'put' | 'post';
+  path: string;
+  schema: Record<string, unknown>;
+  handler: (context: RouteContext, request: RouteRequest, reply: RouteReply) => unknown;
+}
+
+/** Fastify app seam（只声明本文件通过动态 method 使用的方法）。 */
+interface RouteApp {
+  get(path: string, options: unknown, handler: RouteHandler): unknown;
+  put(path: string, options: unknown, handler: RouteHandler): unknown;
+  post(path: string, options: unknown, handler: RouteHandler): unknown;
+}
+
 function notFound() {
   return new HttpError(404, '采样记录不存在', { code: 'not_found' });
 }
 
-function samplingOf(context) {
+function samplingOf(context: RouteContext) {
   const service = context.services?.b5a?.sampling;
   if (!service) throw new HttpError(503, '采样服务暂不可用', { code: 'unavailable' });
   return service;
 }
 
-async function handleConfigGet(context, request, reply) {
+async function handleConfigGet(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   await denyPatRequest(context, request);
   return sendData(reply, samplingOf(context).readConfig());
 }
 
-async function handleConfigUpdate(context, request, reply) {
+async function handleConfigUpdate(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   await denyPatRequest(context, request);
   const saved = samplingOf(context).updateConfig(request.body || {});
   writeAudit(
@@ -47,7 +110,7 @@ async function handleConfigUpdate(context, request, reply) {
   return sendData(reply, saved);
 }
 
-async function handleSampleList(context, request, reply) {
+async function handleSampleList(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   await denyPatRequest(context, request);
   const result = samplingOf(context).list(request.query || {});
   return reply.header('Cache-Control', 'no-store').type('application/json; charset=utf-8').send({
@@ -57,14 +120,14 @@ async function handleSampleList(context, request, reply) {
   });
 }
 
-async function handleSampleGet(context, request, reply) {
+async function handleSampleGet(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   await denyPatRequest(context, request);
   const sample = samplingOf(context).get(request.params.id);
   if (!sample) throw notFound();
   return sendData(reply, sample);
 }
 
-async function handleClear(context, request, reply) {
+async function handleClear(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   await denyPatRequest(context, request);
   const deleted = samplingOf(context).clear();
   writeAudit(
@@ -77,7 +140,7 @@ async function handleClear(context, request, reply) {
   return sendData(reply, { deleted });
 }
 
-const ROUTES = [
+const ROUTES: SamplingRoute[] = [
   {
     method: 'get',
     path: '/api/v1/ai/sampling/config',
@@ -128,7 +191,7 @@ const ROUTES = [
   },
 ];
 
-export function registerAiSamplingRoutes(app, context) {
+export function registerAiSamplingRoutes(app: RouteApp, context: RouteContext) {
   for (const route of ROUTES) {
     app[route.method](route.path, { schema: route.schema }, (request, reply) =>
       route.handler(context, request, reply),

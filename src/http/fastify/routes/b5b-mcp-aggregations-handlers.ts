@@ -12,7 +12,140 @@ import {
   sendNoContent,
 } from './b5b-mcp-route-utils.js';
 
-function slice(items, query) {
+/** 聚合视图 seam：本文件只读 id/name/slug/enabled 与成员既有字段。 */
+interface AggregationViewLike {
+  id: unknown;
+  name: unknown;
+  slug: unknown;
+  enabled: unknown;
+  [key: string]: unknown;
+}
+
+interface MemberViewLike {
+  id: unknown;
+  name: unknown;
+  slug: unknown;
+  transport: unknown;
+  enabled: unknown;
+  envCount: unknown;
+  headerCount: unknown;
+  [key: string]: unknown;
+}
+
+/** 工具配置 seam：GET/PUT 会回填 aggregation 快照（运行期原地赋值）。 */
+interface ToolsConfigLike {
+  aggregation?: { name?: unknown } | null;
+  [key: string]: unknown;
+}
+
+interface ToolsPrefsResultLike {
+  changed?: unknown;
+  listChangedSent?: unknown;
+  config?: ToolsConfigLike;
+  [key: string]: unknown;
+}
+
+interface TokenViewLike {
+  id: unknown;
+  name: unknown;
+  profile: unknown;
+  tokenPrefix: unknown;
+  expiresAt: unknown;
+  rateLimit: unknown;
+  [key: string]: unknown;
+}
+
+/** MCP 管理服务 seam（本文件只调用这些方法）。 */
+interface McpAdminLike {
+  repo: {
+    listAggregationRows(): unknown[];
+    getAggregationRow(id: unknown): unknown;
+  };
+  aggregations: {
+    assertExists(id: unknown): AggregationViewLike;
+    serialize(row: unknown, info: unknown): AggregationViewLike;
+    create(body: Record<string, unknown>, info: unknown): AggregationViewLike;
+    update(id: unknown, body: Record<string, unknown>, info: unknown): AggregationViewLike;
+    remove(
+      id: unknown,
+      options: { confirm: unknown },
+    ): { tokenIds?: unknown[]; memberIds?: unknown[] };
+    createMember(id: unknown, body: Record<string, unknown>): MemberViewLike;
+    updateMember(id: unknown, sid: unknown, body: Record<string, unknown>): MemberViewLike;
+    removeMember(id: unknown, sid: unknown): { server: MemberViewLike };
+  };
+  tokens: {
+    list(filter: { endpointType: string; endpointId: unknown }): unknown[];
+    summaryFor(filter: { endpointType: string; endpointId: unknown }): unknown;
+    create(
+      body: Record<string, unknown>,
+      options: {
+        endpointType: string;
+        endpointId: unknown;
+        validateToolScope?: (toolScope: unknown) => unknown;
+      },
+    ): { item: TokenViewLike };
+  };
+  builtin: { listProfiles(): unknown };
+  tokenScope: { assert(input: Record<string, unknown>): unknown };
+  tools: {
+    getAggregationToolsConfig(
+      id: unknown,
+      options?: { refresh?: unknown },
+    ): Promise<ToolsConfigLike>;
+    saveAggregationToolPrefs(id: unknown, body: Record<string, unknown>): ToolsPrefsResultLike;
+  };
+  checks: {
+    checkAggregation(id: unknown): Promise<{
+      results: unknown[];
+      aggregation?: { name?: unknown } | null;
+      [key: string]: unknown;
+    }>;
+    checkMember(
+      id: unknown,
+      sid: unknown,
+    ): Promise<{
+      member?: { name?: unknown } | null;
+      result: { status: unknown; toolCount: unknown; errorCode: unknown };
+      [key: string]: unknown;
+    }>;
+  };
+}
+
+interface RouteContext {
+  b5b: {
+    admin: McpAdminLike;
+    gateway: {
+      broadcastToolsChanged(kind: string, id: unknown): number;
+      closeForEndpoint(kind: string, id: unknown, reason: string): unknown;
+      closeForToken(tokenId: unknown, reason: string): unknown;
+    };
+  };
+}
+
+/** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
+interface RouteRequest {
+  body?: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  params?: Record<string, string>;
+  headers?: Record<string, unknown>;
+  raw: {
+    url?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+  };
+}
+
+/** Fastify reply seam。 */
+interface RouteReply {
+  header(name: string, value: string): RouteReply;
+  type(value: string): RouteReply;
+  code(status: number): RouteReply;
+  send(payload?: unknown): unknown;
+}
+
+function slice(items: unknown[], query: unknown) {
   const { page, pageSize, offset } = readPagination(query || {});
   return {
     page: items.slice(offset, offset + pageSize),
@@ -20,11 +153,11 @@ function slice(items, query) {
   };
 }
 
-function assertAggregationExists(context, id) {
+function assertAggregationExists(context: RouteContext, id: unknown) {
   return context.b5b.admin.aggregations.assertExists(id);
 }
 
-export async function handleList(context, request, reply) {
+export async function handleList(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const info = publicInfoFor(context, request);
   const admin = context.b5b.admin;
   const rows = admin.repo.listAggregationRows();
@@ -36,7 +169,11 @@ export async function handleList(context, request, reply) {
   });
 }
 
-export async function handleCreate(context, request, reply) {
+export async function handleCreate(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const info = publicInfoFor(context, request);
   const aggregation = context.b5b.admin.aggregations.create(request.body || {}, info);
   await audit(context, request, 'mcp.aggregation_create', {
@@ -48,7 +185,7 @@ export async function handleCreate(context, request, reply) {
   return sendCreated(reply, request, `/api/v1/mcp/aggregations/${aggregation.id}`, { aggregation });
 }
 
-export async function handleGet(context, request, reply) {
+export async function handleGet(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const id = paramsId(request);
   assertAggregationExists(context, id);
   const info = publicInfoFor(context, request);
@@ -56,7 +193,11 @@ export async function handleGet(context, request, reply) {
   return sendData(reply, { aggregation: context.b5b.admin.aggregations.serialize(row, info) });
 }
 
-export async function handleUpdate(context, request, reply) {
+export async function handleUpdate(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const id = paramsId(request);
   const before = assertAggregationExists(context, id);
   const info = publicInfoFor(context, request);
@@ -77,7 +218,11 @@ export async function handleUpdate(context, request, reply) {
   return sendData(reply, { aggregation });
 }
 
-export async function handleDelete(context, request, reply) {
+export async function handleDelete(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const id = paramsId(request);
   const existing = assertAggregationExists(context, id);
   const result = context.b5b.admin.aggregations.remove(id, {
@@ -99,7 +244,11 @@ export async function handleDelete(context, request, reply) {
   return sendNoContent(reply);
 }
 
-export async function handleToolsGet(context, request, reply) {
+export async function handleToolsGet(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   // S-09：PAT 403 先于 refresh=true 的 ensureMemberTools 上游请求。
   await denyPatRequest(context, request);
   const id = paramsId(request);
@@ -113,7 +262,11 @@ export async function handleToolsGet(context, request, reply) {
   return sendData(reply, config);
 }
 
-export async function handleToolsUpdate(context, request, reply) {
+export async function handleToolsUpdate(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   // S-09：PAT 403 先于 getAggregationToolsConfig 刷新与工具开关写入。
   await denyPatRequest(context, request);
   const id = paramsId(request);
@@ -134,7 +287,11 @@ export async function handleToolsUpdate(context, request, reply) {
   return sendData(reply, result);
 }
 
-export async function handleListTokens(context, request, reply) {
+export async function handleListTokens(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const id = paramsId(request);
   const admin = context.b5b.admin;
   assertAggregationExists(context, id);
@@ -148,14 +305,18 @@ export async function handleListTokens(context, request, reply) {
   });
 }
 
-export async function handleCreateToken(context, request, reply) {
+export async function handleCreateToken(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const id = paramsId(request);
   const admin = context.b5b.admin;
   assertAggregationExists(context, id);
   const result = admin.tokens.create(request.body || {}, {
     endpointType: 'aggregation',
     endpointId: id,
-    validateToolScope: (toolScope) =>
+    validateToolScope: (toolScope: unknown) =>
       admin.tokenScope.assert({ endpointType: 'aggregation', endpointId: id, toolScope }),
   });
   await audit(context, request, 'mcp.token_create', {
@@ -174,7 +335,11 @@ export async function handleCreateToken(context, request, reply) {
   return sendCreated(reply, request, `/api/v1/mcp/tokens/${result.item.id}`, result);
 }
 
-export async function handleCheckAggregation(context, request, reply) {
+export async function handleCheckAggregation(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const id = paramsId(request);
   const info = publicInfoFor(context, request);
   const admin = context.b5b.admin;
@@ -190,7 +355,11 @@ export async function handleCheckAggregation(context, request, reply) {
   return sendData(reply, result);
 }
 
-export async function handleCreateMember(context, request, reply) {
+export async function handleCreateMember(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const id = paramsId(request);
   assertAggregationExists(context, id);
   const member = context.b5b.admin.aggregations.createMember(id, request.body || {});
@@ -212,7 +381,11 @@ export async function handleCreateMember(context, request, reply) {
   });
 }
 
-export async function handleUpdateMember(context, request, reply) {
+export async function handleUpdateMember(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const id = paramsId(request);
   const sid = paramsSid(request);
   const member = context.b5b.admin.aggregations.updateMember(id, sid, request.body || {});
@@ -233,7 +406,11 @@ export async function handleUpdateMember(context, request, reply) {
   return sendData(reply, { server: member });
 }
 
-export async function handleDeleteMember(context, request, reply) {
+export async function handleDeleteMember(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const id = paramsId(request);
   const sid = paramsSid(request);
   const result = context.b5b.admin.aggregations.removeMember(id, sid);
@@ -247,7 +424,11 @@ export async function handleDeleteMember(context, request, reply) {
   return sendNoContent(reply);
 }
 
-export async function handleCheckMember(context, request, reply) {
+export async function handleCheckMember(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const id = paramsId(request);
   const sid = paramsSid(request);
   const result = await context.b5b.admin.checks.checkMember(id, sid);

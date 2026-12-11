@@ -27,7 +27,98 @@ import {
 
 const EXTERNAL_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
 
-function registerRawRoute(app, methods, url, handler) {
+/** 原始请求 seam（resolveClientIp / report 服务 / status 渲染器所需成员）。 */
+interface RawRequestLike {
+  url?: string;
+  headers?: Record<string, string | string[] | undefined>;
+  socket?: { remoteAddress?: string; [key: symbol]: unknown };
+  connection?: { remoteAddress?: string };
+}
+
+/** 原始响应 seam：writeHead/end/destroy + 流式写入。 */
+interface RawResponseLike extends NodeJS.WritableStream {
+  headersSent?: boolean;
+  writeHead(status: number, headers?: Record<string, unknown>): unknown;
+  destroy(error?: unknown): unknown;
+}
+
+/** Fastify 请求 seam：外部面只读取 method/params/raw/id。 */
+interface ExternalRequest {
+  method?: string;
+  id?: unknown;
+  params?: Record<string, string>;
+  raw: RawRequestLike;
+}
+
+/** Fastify reply seam：hijack 后直接写原始 res。 */
+interface ExternalReply {
+  raw: RawResponseLike;
+  hijack(): void;
+}
+
+type RawHandler = (request: ExternalRequest, reply: ExternalReply) => unknown;
+
+/** Fastify app seam（只声明 route 注册）。 */
+interface ExternalApp {
+  route(options: {
+    method: unknown;
+    url: string;
+    config: Record<string, unknown>;
+    handler: RawHandler;
+    onRequest: RawHandler;
+  }): unknown;
+}
+
+/** 安装短链兑换结果 seam。 */
+interface RedeemedLike {
+  ok: unknown;
+  reason?: unknown;
+  hostId?: unknown;
+  baseUrl?: unknown;
+}
+
+/** 外部面服务 seam（由组合根注入）。 */
+interface B4ExternalContext {
+  b4: {
+    report: {
+      process(raw: RawRequestLike): Promise<{
+        status: number;
+        upgrade?: unknown;
+        retryAfterSec?: number;
+        message?: string;
+      }>;
+    };
+    agentAssets: {
+      open(
+        version: unknown,
+        file: unknown,
+      ): { contentType: string; size: number; cacheControl: string; filePath: string } | null;
+    };
+    installLinkLimiter: {
+      consume(ip: string): { allowed: unknown; retryAfterSec?: number };
+    };
+    installLinks: { redeemInstallLink(id: string): RedeemedLike };
+    hosts: {
+      store: { findHostRowById(id: unknown): unknown };
+      tokens: { reveal(row: unknown): unknown };
+    };
+    agentVersion: string;
+    statusPageRenderer(
+      raw: RawRequestLike,
+      response: unknown,
+      pathname: string,
+      searchParams: URLSearchParams,
+    ): Promise<unknown>;
+  };
+  auditWriter?: { write(entry: Record<string, unknown>): unknown };
+}
+
+function registerRawRoute(
+  app: ExternalApp,
+  methods: string | string[],
+  url: string,
+  handler: RawHandler,
+) {
   app.route({
     method: methods,
     url,
@@ -44,7 +135,11 @@ function registerRawRoute(app, methods, url, handler) {
   });
 }
 
-async function handleReport(request, reply, b4) {
+async function handleReport(
+  request: ExternalRequest,
+  reply: ExternalReply,
+  b4: B4ExternalContext['b4'],
+) {
   const raw = reply.raw;
   if (String(request.method).toUpperCase() !== 'POST') {
     sendJsonOld(request, raw, 405, { error: { message: '仅支持 POST' } }, { Allow: 'POST' });
@@ -60,7 +155,7 @@ async function handleReport(request, reply, b4) {
     );
     return;
   }
-  const headers = {};
+  const headers: Record<string, unknown> = {};
   if (result.status === 429) {
     headers['Retry-After'] = String(Math.max(1, Math.ceil(result.retryAfterSec)));
   }
@@ -68,7 +163,11 @@ async function handleReport(request, reply, b4) {
   sendJsonOld(request, raw, result.status, { error: { message } }, headers);
 }
 
-function handleAgentAsset(request, reply, b4) {
+function handleAgentAsset(
+  request: ExternalRequest,
+  reply: ExternalReply,
+  b4: B4ExternalContext['b4'],
+) {
   const raw = reply.raw;
   const method = String(request.method).toUpperCase();
   if (method !== 'GET' && method !== 'HEAD') {
@@ -102,15 +201,15 @@ function handleAgentAsset(request, reply, b4) {
   stream.pipe(raw);
 }
 
-function handleAgentNotFound(request, reply) {
+function handleAgentNotFound(request: ExternalRequest, reply: ExternalReply) {
   sendTextExternal(request, reply.raw, 404, 'Not Found');
 }
 
-function handleReportNotFound(request, reply) {
+function handleReportNotFound(request: ExternalRequest, reply: ExternalReply) {
   sendJsonOld(request, reply.raw, 404, { error: { message: '接口不存在' } });
 }
 
-function auditRedeem(context, request, redeemed) {
+function auditRedeem(context: B4ExternalContext, request: ExternalRequest, redeemed: RedeemedLike) {
   if (!redeemed.ok && redeemed.reason === 'not_found') return;
   if (!context.auditWriter) return;
   try {
@@ -127,7 +226,12 @@ function auditRedeem(context, request, redeemed) {
   }
 }
 
-async function handleInstallLink(request, reply, b4, context) {
+async function handleInstallLink(
+  request: ExternalRequest,
+  reply: ExternalReply,
+  b4: B4ExternalContext['b4'],
+  context: B4ExternalContext,
+) {
   const raw = reply.raw;
   if (String(request.method).toUpperCase() !== 'GET') {
     sendTextExternal(request, raw, 405, 'Method Not Allowed', { Allow: 'GET' });
@@ -140,7 +244,7 @@ async function handleInstallLink(request, reply, b4, context) {
     });
     return;
   }
-  let pathname;
+  let pathname: string;
   try {
     pathname = new URL(String(request.raw.url || '/'), 'http://localhost').pathname;
   } catch {
@@ -157,7 +261,7 @@ async function handleInstallLink(request, reply, b4, context) {
     sendTextExternal(request, raw, 404, 'Not Found');
     return;
   }
-  let script;
+  let script: unknown;
   try {
     const row = b4.hosts.store.findHostRowById(redeemed.hostId);
     if (!row) throw new Error('host missing');
@@ -179,10 +283,14 @@ async function handleInstallLink(request, reply, b4, context) {
 }
 
 /** 导出给单测直接覆盖 URL 解析兜底（正常请求由下方注册的逐方法路由进入）。 */
-export async function handleStatusPage(request, reply, b4) {
+export async function handleStatusPage(
+  request: ExternalRequest,
+  reply: ExternalReply,
+  b4: B4ExternalContext['b4'],
+) {
   const rawRequest = request.raw;
   const response = wrapStatusPageResponse(request, reply.raw);
-  let url;
+  let url: URL;
   try {
     url = new URL(String(rawRequest.url || '/'), 'http://localhost');
   } catch {
@@ -193,7 +301,7 @@ export async function handleStatusPage(request, reply, b4) {
   await b4.statusPageRenderer(rawRequest, response, url.pathname, url.searchParams);
 }
 
-export function registerB4ExternalRoutes(app, context) {
+export function registerB4ExternalRoutes(app: ExternalApp, context: B4ExternalContext) {
   const b4 = context.b4;
   for (const method of EXTERNAL_METHODS) {
     registerRawRoute(app, method, '/api/v1/host/report', (request, reply) =>

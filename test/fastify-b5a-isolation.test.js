@@ -25,7 +25,8 @@ const ENTRY_POINTS = [
   'src/modules/b5a/ai-chat/service.ts',
   'src/modules/b5a/ai-chat/tool-data.ts',
   'src/composition/b5a-services.js',
-  'src/http/fastify/routes/b5a-ai-chat-routes.js',
+  // 批次 7c：b5a 路由入口迁 .ts；stale .js 会被 reachableFiles 静默跳过，下方显式断言。
+  'src/http/fastify/routes/b5a-ai-chat-routes.ts',
 ];
 
 const FORBIDDEN_EXACT = new Set([
@@ -109,6 +110,14 @@ function reachableFiles() {
 test('B5a-AC-09：B5a 可达模块不 import 旧 db/crypto/settings/logs/通知/旧门面', () => {
   const files = reachableFiles();
   assert.ok(files.length > 40, `可达文件过少：${files.length}`);
+  // 批次 7c：入口必须真实存在且为 .ts，旧 .js 不得残留（防 stale 入口静默截断）。
+  const entry = 'src/http/fastify/routes/b5a-ai-chat-routes.ts';
+  assert.ok(files.includes(entry), `${entry} 必须进入 B5a 可达集合`);
+  assert.equal(
+    fs.existsSync(path.join(ROOT, 'src/http/fastify/routes/b5a-ai-chat-routes.js')),
+    false,
+    'b5a-ai-chat-routes.js 必须不存在（批次 7c 迁 .ts）',
+  );
   const violations = files.filter(
     (file) =>
       FORBIDDEN_EXACT.has(file) || FORBIDDEN_PREFIXES.some((prefix) => file.startsWith(prefix)),

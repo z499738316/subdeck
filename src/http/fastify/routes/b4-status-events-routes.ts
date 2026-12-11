@@ -14,11 +14,80 @@ import { registerContractRoutes } from './b4-route-utils.js';
 
 const RATE_WRITE = { max: 30, windowMs: 60_000, key: 'ip' };
 
-function idOf(request) {
+interface RateLimit {
+  max: number;
+  windowMs: number;
+  key: string;
+}
+
+/** 状态事件视图 seam：审计只读这些字段。 */
+interface StatusEventViewLike {
+  id: unknown;
+  title: unknown;
+  status: unknown;
+  scopeType: unknown;
+  scopeMonitorIds: unknown[];
+  updateCount: unknown;
+  [key: string]: unknown;
+}
+
+interface StatusEventServiceLike {
+  list(input: { pageSize: number; offset: number }): {
+    items: unknown[];
+    total: unknown;
+    active: unknown;
+    resolved: unknown;
+  };
+  get(id: number): { view: StatusEventViewLike };
+  create(body: Record<string, unknown>): { view: StatusEventViewLike };
+  update(id: number, body: Record<string, unknown>): { view: StatusEventViewLike };
+  progress(id: number, body: Record<string, unknown>): { view: StatusEventViewLike };
+  remove(id: number, confirmTitle: unknown): StatusEventViewLike;
+}
+
+/** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
+interface RouteRequest {
+  body?: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  params?: Record<string, string>;
+  headers?: Record<string, unknown>;
+  raw: {
+    url?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+  };
+}
+
+/** Fastify reply seam。 */
+interface RouteReply {
+  header(name: string, value: string): RouteReply;
+  type(value: string): RouteReply;
+  code(status: number): RouteReply;
+  send(payload?: unknown): unknown;
+}
+
+interface RouteContext {
+  b4: { statusEvents: StatusEventServiceLike };
+  auditWriter?: { write(entry: Record<string, unknown>): unknown };
+  getAuthService?: () => Promise<{ getAdminUsername?: () => unknown }>;
+}
+
+interface StatusEventOperation {
+  handler: (context: RouteContext, request: RouteRequest, reply: RouteReply) => unknown;
+  config?: { rateLimit: RateLimit };
+}
+
+/** Fastify app seam（只声明 route 注册）。 */
+interface RouteApp {
+  route(options: Record<string, unknown>): unknown;
+}
+
+function idOf(request: RouteRequest) {
   return Number(request.params.id);
 }
 
-function auditDetail(view) {
+function auditDetail(view: StatusEventViewLike) {
   return {
     title: view.title,
     status: view.status,
@@ -28,7 +97,7 @@ function auditDetail(view) {
   };
 }
 
-async function handleList(context, request, reply) {
+async function handleList(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const { page, pageSize, offset } = readPagination(request.query);
   const result = context.b4.statusEvents.list({ pageSize, offset });
   return sendList(reply, result.items, paginationOf({ page, pageSize, total: result.total }), {
@@ -37,11 +106,11 @@ async function handleList(context, request, reply) {
   });
 }
 
-async function handleGet(context, request, reply) {
+async function handleGet(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   return sendData(reply, context.b4.statusEvents.get(idOf(request)).view);
 }
 
-async function handleCreate(context, request, reply) {
+async function handleCreate(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b4.statusEvents.create(request.body || {});
   writeAudit(
     context,
@@ -58,7 +127,7 @@ async function handleCreate(context, request, reply) {
   return sendCreated(reply, request, `/api/v1/status-page-events/${result.view.id}`, result.view);
 }
 
-async function handleUpdate(context, request, reply) {
+async function handleUpdate(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b4.statusEvents.update(idOf(request), request.body || {});
   writeAudit(
     context,
@@ -75,7 +144,7 @@ async function handleUpdate(context, request, reply) {
   return sendData(reply, result.view);
 }
 
-async function handleProgress(context, request, reply) {
+async function handleProgress(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b4.statusEvents.progress(idOf(request), request.body || {});
   writeAudit(
     context,
@@ -92,7 +161,7 @@ async function handleProgress(context, request, reply) {
   return sendData(reply, result.view);
 }
 
-async function handleDelete(context, request, reply) {
+async function handleDelete(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const event = context.b4.statusEvents.remove(idOf(request), request.query.confirmTitle);
   writeAudit(
     context,
@@ -109,7 +178,7 @@ async function handleDelete(context, request, reply) {
   return sendNoContent(reply);
 }
 
-const STATUS_EVENT_OPERATIONS = {
+const STATUS_EVENT_OPERATIONS: Record<string, StatusEventOperation> = {
   statusEventsList: { handler: handleList },
   statusEventsCreate: { handler: handleCreate, config: { rateLimit: RATE_WRITE } },
   statusEventsGet: { handler: handleGet },
@@ -118,15 +187,19 @@ const STATUS_EVENT_OPERATIONS = {
   statusEventsDelete: { handler: handleDelete, config: { rateLimit: RATE_WRITE } },
 };
 
-function operationsFor(context) {
+function operationsFor(context: RouteContext) {
   return Object.fromEntries(
     Object.entries(STATUS_EVENT_OPERATIONS).map(([key, value]) => [
       key,
-      { ...value, handler: (request, reply) => value.handler(context, request, reply) },
+      {
+        ...value,
+        handler: (request: RouteRequest, reply: RouteReply) =>
+          value.handler(context, request, reply),
+      },
     ]),
   );
 }
 
-export function registerB4StatusEventRoutes(app, context) {
+export function registerB4StatusEventRoutes(app: RouteApp, context: RouteContext) {
   registerContractRoutes(app, ROUTES, operationsFor(context));
 }

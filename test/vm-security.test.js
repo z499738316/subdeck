@@ -21,9 +21,9 @@ test('metrics 路由只有两个管理员 GET，注册表无写方法', () => {
     /method: 'GET',\s*path: `\/api\/v1\/monitors\$\{ID_PATH\}\/metrics`/,
   );
   assert.match(monitorsContract, /operationId: 'monitorsMetrics'/);
-  const hostsRoutes = read('src/http/fastify/routes/b4-hosts-routes.js');
+  const hostsRoutes = read('src/http/fastify/routes/b4-hosts-routes.ts');
   assert.match(hostsRoutes, /metrics/);
-  const monitorsRoutes = read('src/http/fastify/routes/b4-monitors-routes.js');
+  const monitorsRoutes = read('src/http/fastify/routes/b4-monitors-routes.ts');
   assert.match(monitorsRoutes, /metrics/);
   for (const rel of ['src/http/routes/metrics.js', 'src/http/routes/hosts-public.js']) {
     assert.equal(fs.existsSync(path.join(root, rel)), false, `${rel} 必须不存在`);

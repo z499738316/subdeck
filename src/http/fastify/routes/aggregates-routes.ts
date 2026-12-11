@@ -28,7 +28,34 @@ const RATE_PREVIEW = { max: 30, windowMs: 60_000, key: 'ip' };
 const RATE_LINK = { max: 30, windowMs: 60_000, key: 'ip' };
 const RATE_PREPARE = { max: 10, windowMs: 60_000, key: 'ip' };
 
-function registerListRoutes(app, ctx) {
+/** handler 上下文与请求/reply 类型从实现函数推导，保证注册面与实现同源。 */
+type ListCtx = Parameters<typeof handleList>[0];
+type KeyCtx = Parameters<typeof registerKeyRoutes>[1];
+type HandlerContext = ListCtx['context'] & KeyCtx['context'];
+type AggregateService = ListCtx['service'] & KeyCtx['service'];
+type HandlerRequest = Parameters<typeof handleList>[1];
+type HandlerReply = Parameters<typeof handleList>[2];
+type RouteHandler = (request: HandlerRequest, reply: HandlerReply) => unknown;
+
+interface RegisterContext extends HandlerContext {
+  b3b: { aggregates: AggregateService };
+}
+
+/** Fastify app seam（只声明本文件注册的方法）。 */
+interface RouteApp {
+  get(path: string, options: unknown, handler: RouteHandler): unknown;
+  post(path: string, options: unknown, handler: RouteHandler): unknown;
+  put(path: string, options: unknown, handler: RouteHandler): unknown;
+  patch(path: string, options: unknown, handler: RouteHandler): unknown;
+  delete(path: string, options: unknown, handler: RouteHandler): unknown;
+}
+
+interface AggregatesCtx {
+  context: HandlerContext;
+  service: AggregateService;
+}
+
+function registerListRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.get(
     '/api/v1/aggregates',
     { schema: { querystring: S.AggregateListQuery, response: { 200: S.AggregateListResponse } } },
@@ -59,7 +86,7 @@ function registerListRoutes(app, ctx) {
   );
 }
 
-function registerCrudRoutes(app, ctx) {
+function registerCrudRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.get(
     '/api/v1/aggregates/:id',
     {
@@ -90,7 +117,7 @@ function registerCrudRoutes(app, ctx) {
   );
 }
 
-function registerProfileRoutes(app, ctx) {
+function registerProfileRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.get(
     '/api/v1/aggregates/:id/profile/preview',
     {
@@ -128,7 +155,7 @@ function registerProfileRoutes(app, ctx) {
   );
 }
 
-function registerVersionRoutes(app, ctx) {
+function registerVersionRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.get(
     '/api/v1/aggregates/:id/profile/versions',
     {
@@ -165,7 +192,7 @@ function registerVersionRoutes(app, ctx) {
   );
 }
 
-function registerBudgetRoutes(app, ctx) {
+function registerBudgetRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.get(
     '/api/v1/aggregates/:id/ai-budget',
     {
@@ -208,7 +235,7 @@ function registerBudgetRoutes(app, ctx) {
   );
 }
 
-function registerLinkRoutes(app, ctx) {
+function registerLinkRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.post(
     '/api/v1/aggregates/:id/links',
     {
@@ -224,7 +251,7 @@ function registerLinkRoutes(app, ctx) {
   );
 }
 
-export function registerAggregatesRoutes(app, context) {
+export function registerAggregatesRoutes(app: RouteApp, context: RegisterContext) {
   const ctx = { context, service: context.b3b.aggregates };
   registerListRoutes(app, ctx);
   registerCrudRoutes(app, ctx);

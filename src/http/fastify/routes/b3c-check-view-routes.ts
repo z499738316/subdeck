@@ -6,7 +6,87 @@ const EMPTY = API_SCHEMAS.EmptyQuery;
 const SINGLE_LIMIT = { max: 10, windowMs: 60_000, key: 'ip' };
 const PREVIEW_LIMIT = { max: 30, windowMs: 60_000, key: 'ip' };
 
-function publicBase(context, request) {
+/** 书源单条复检结果 seam：审计只读 check.name/status/probeLevel。 */
+interface SingleCheckResultLike {
+  check: { name: unknown; status: unknown; probeLevel: unknown };
+  [key: string]: unknown;
+}
+
+/** 三域检查服务 seam（本文件只调用这些方法）。 */
+interface CheckViewServiceLike {
+  b3c: {
+    subscription: {
+      overview(query?: Record<string, unknown>): Promise<{
+        data: unknown[];
+        pagination: unknown;
+        meta?: unknown;
+      }>;
+      detail(id: unknown): Promise<unknown>;
+    };
+    bookSource: {
+      overview(query?: Record<string, unknown>): {
+        data: unknown[];
+        pagination: unknown;
+        meta?: unknown;
+      };
+      estimate(query?: Record<string, unknown>): unknown;
+      aggregatePreview(query?: Record<string, unknown>): unknown;
+      detail(hash: unknown): unknown;
+      singleCheck(hash: unknown): Promise<SingleCheckResultLike>;
+    };
+    tvbox: {
+      summary(): unknown;
+      preview(input: unknown, options: { publicBaseUrl: string }): unknown;
+    };
+  };
+  services: { settingsService: { publicBase(raw: RouteRequest['raw']): { baseUrl?: string } } };
+  auditWriter?: { write(entry: Record<string, unknown>): unknown };
+  getAuthService?: () => Promise<{ getAdminUsername?: () => unknown }>;
+}
+
+/** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
+interface RouteRequest {
+  body?: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  params?: Record<string, string>;
+  headers?: Record<string, unknown>;
+  raw: {
+    url?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+  };
+}
+
+/** Fastify reply seam。 */
+interface RouteReply {
+  header(name: string, value: string): RouteReply;
+  type(value: string): RouteReply;
+  code(status: number): RouteReply;
+  send(payload?: unknown): unknown;
+}
+
+type RouteHandler = (request: RouteRequest, reply: RouteReply) => unknown;
+
+interface RouteConfig {
+  rateLimit: { max: number; windowMs: number; key: string };
+}
+
+interface CheckViewRoute {
+  method: 'get' | 'post';
+  path: string;
+  config?: RouteConfig;
+  schema: Record<string, unknown>;
+  handler: (context: CheckViewServiceLike, request: RouteRequest, reply: RouteReply) => unknown;
+}
+
+/** Fastify app seam（只声明本文件通过动态 method 使用的方法）。 */
+interface RouteApp {
+  get(path: string, options: unknown, handler: RouteHandler): unknown;
+  post(path: string, options: unknown, handler: RouteHandler): unknown;
+}
+
+function publicBase(context: CheckViewServiceLike, request: RouteRequest) {
   try {
     return context.services.settingsService.publicBase(request.raw).baseUrl || '';
   } catch {
@@ -14,33 +94,61 @@ function publicBase(context, request) {
   }
 }
 
-async function handleSubscriptionOverview(context, request, reply) {
+async function handleSubscriptionOverview(
+  context: CheckViewServiceLike,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const result = await context.b3c.subscription.overview(request.query || {});
   return sendList(reply, result.data, result.pagination, result.meta);
 }
 
-async function handleSubscriptionDetail(context, request, reply) {
+async function handleSubscriptionDetail(
+  context: CheckViewServiceLike,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   return sendData(reply, await context.b3c.subscription.detail(request.params.id));
 }
 
-async function handleBookSourceList(context, request, reply) {
+async function handleBookSourceList(
+  context: CheckViewServiceLike,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const result = context.b3c.bookSource.overview(request.query || {});
   return sendList(reply, result.data, result.pagination, result.meta);
 }
 
-async function handleBookSourceEstimate(context, request, reply) {
+async function handleBookSourceEstimate(
+  context: CheckViewServiceLike,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   return sendData(reply, context.b3c.bookSource.estimate(request.query || {}));
 }
 
-async function handleBookSourceAggregate(context, request, reply) {
+async function handleBookSourceAggregate(
+  context: CheckViewServiceLike,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   return sendData(reply, context.b3c.bookSource.aggregatePreview(request.query || {}));
 }
 
-async function handleBookSourceDetail(context, request, reply) {
+async function handleBookSourceDetail(
+  context: CheckViewServiceLike,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   return sendData(reply, context.b3c.bookSource.detail(request.params.hash));
 }
 
-async function handleBookSourceSingle(context, request, reply) {
+async function handleBookSourceSingle(
+  context: CheckViewServiceLike,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const result = await context.b3c.bookSource.singleCheck(request.params.hash);
   writeAudit(
     context,
@@ -56,11 +164,19 @@ async function handleBookSourceSingle(context, request, reply) {
   return sendData(reply, result);
 }
 
-async function handleTvboxSummary(context, request, reply) {
+async function handleTvboxSummary(
+  context: CheckViewServiceLike,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   return sendData(reply, context.b3c.tvbox.summary());
 }
 
-async function handleTvboxPreview(context, request, reply) {
+async function handleTvboxPreview(
+  context: CheckViewServiceLike,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
   const body = request.body || {};
   const input =
     body.config !== undefined ? body.config : body.content !== undefined ? body.content : {};
@@ -69,7 +185,7 @@ async function handleTvboxPreview(context, request, reply) {
   });
 }
 
-const ROUTES = [
+const ROUTES: CheckViewRoute[] = [
   {
     method: 'get',
     path: '/api/v1/subscription-checks/overview',
@@ -157,7 +273,7 @@ const ROUTES = [
   },
 ];
 
-export function registerB3cCheckViewRoutes(app, context) {
+export function registerB3cCheckViewRoutes(app: RouteApp, context: CheckViewServiceLike) {
   for (const route of ROUTES) {
     app[route.method](
       route.path,

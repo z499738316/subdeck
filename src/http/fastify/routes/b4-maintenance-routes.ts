@@ -6,11 +6,74 @@ import { registerContractRoutes } from './b4-route-utils.js';
 
 const RATE_WRITE = { max: 30, windowMs: 60_000, key: 'ip' };
 
-function idOf(request) {
+interface RateLimit {
+  max: number;
+  windowMs: number;
+  key: string;
+}
+
+/** 维护窗口视图 seam：审计只读这些字段。 */
+interface MaintenanceViewLike {
+  id: unknown;
+  title: unknown;
+  scopeType: unknown;
+  scopeMonitorIds: unknown[];
+  startsAt: unknown;
+  endsAt: unknown;
+  [key: string]: unknown;
+}
+
+interface MaintenanceServiceLike {
+  list(): { items: unknown[]; active: unknown; upcoming: unknown; ended: unknown };
+  create(body: Record<string, unknown>): { view: MaintenanceViewLike };
+  update(id: number, body: Record<string, unknown>): { view: MaintenanceViewLike };
+  end(id: number, confirmTitle: unknown): { view: MaintenanceViewLike };
+  remove(id: number, confirmTitle: unknown): MaintenanceViewLike;
+}
+
+/** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
+interface RouteRequest {
+  body?: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  params?: Record<string, string>;
+  headers?: Record<string, unknown>;
+  raw: {
+    url?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+  };
+}
+
+/** Fastify reply seam。 */
+interface RouteReply {
+  header(name: string, value: string): RouteReply;
+  type(value: string): RouteReply;
+  code(status: number): RouteReply;
+  send(payload?: unknown): unknown;
+}
+
+interface RouteContext {
+  b4: { maintenance: MaintenanceServiceLike };
+  auditWriter?: { write(entry: Record<string, unknown>): unknown };
+  getAuthService?: () => Promise<{ getAdminUsername?: () => unknown }>;
+}
+
+interface MaintenanceOperation {
+  handler: (context: RouteContext, request: RouteRequest, reply: RouteReply) => unknown;
+  config?: { rateLimit: RateLimit };
+}
+
+/** Fastify app seam（只声明 route 注册）。 */
+interface RouteApp {
+  route(options: Record<string, unknown>): unknown;
+}
+
+function idOf(request: RouteRequest) {
   return Number(request.params.id);
 }
 
-function auditDetail(view) {
+function auditDetail(view: MaintenanceViewLike) {
   return {
     title: view.title,
     scopeType: view.scopeType,
@@ -20,7 +83,7 @@ function auditDetail(view) {
   };
 }
 
-async function handleList(context, request, reply) {
+async function handleList(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b4.maintenance.list();
   return reply
     .header('Cache-Control', 'no-store')
@@ -32,7 +95,7 @@ async function handleList(context, request, reply) {
     });
 }
 
-async function handleCreate(context, request, reply) {
+async function handleCreate(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b4.maintenance.create(request.body || {});
   writeAudit(
     context,
@@ -54,7 +117,7 @@ async function handleCreate(context, request, reply) {
   );
 }
 
-async function handleUpdate(context, request, reply) {
+async function handleUpdate(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b4.maintenance.update(idOf(request), request.body || {});
   writeAudit(
     context,
@@ -71,7 +134,7 @@ async function handleUpdate(context, request, reply) {
   return sendData(reply, result.view);
 }
 
-async function handleEnd(context, request, reply) {
+async function handleEnd(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b4.maintenance.end(idOf(request), request.body?.confirmTitle);
   writeAudit(
     context,
@@ -88,7 +151,7 @@ async function handleEnd(context, request, reply) {
   return sendData(reply, result.view);
 }
 
-async function handleDelete(context, request, reply) {
+async function handleDelete(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const window = context.b4.maintenance.remove(idOf(request), request.query.confirmTitle);
   writeAudit(
     context,
@@ -105,7 +168,7 @@ async function handleDelete(context, request, reply) {
   return sendNoContent(reply);
 }
 
-const MAINTENANCE_OPERATIONS = {
+const MAINTENANCE_OPERATIONS: Record<string, MaintenanceOperation> = {
   maintenanceList: { handler: handleList },
   maintenanceCreate: { handler: handleCreate, config: { rateLimit: RATE_WRITE } },
   maintenanceUpdate: { handler: handleUpdate, config: { rateLimit: RATE_WRITE } },
@@ -113,15 +176,19 @@ const MAINTENANCE_OPERATIONS = {
   maintenanceDelete: { handler: handleDelete, config: { rateLimit: RATE_WRITE } },
 };
 
-function operationsFor(context) {
+function operationsFor(context: RouteContext) {
   return Object.fromEntries(
     Object.entries(MAINTENANCE_OPERATIONS).map(([key, value]) => [
       key,
-      { ...value, handler: (request, reply) => value.handler(context, request, reply) },
+      {
+        ...value,
+        handler: (request: RouteRequest, reply: RouteReply) =>
+          value.handler(context, request, reply),
+      },
     ]),
   );
 }
 
-export function registerB4MaintenanceRoutes(app, context) {
+export function registerB4MaintenanceRoutes(app: RouteApp, context: RouteContext) {
   registerContractRoutes(app, ROUTES, operationsFor(context));
 }

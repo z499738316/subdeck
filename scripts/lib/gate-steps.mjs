@@ -42,9 +42,12 @@ const step = (name, cmd, args, when) =>
 // + contracts 49（批次 7a/7b：access-token 1 + aggregates 5 + ai-sampling 1 + auth 1 + b3c 8
 // + b4 7 + b5a-ai-chat 1 + b5b 8 + backup-auto 1 + common 1 + holiday 1 + index 1 + logs 1
 // + notifications 1 + resources 4 + runtime-params 1 + settings 1 + subscriptions 3
-// + traffic 1 + two-factor 1）= 465 个受检 TS；
-// +4 骨架 = 469 个仓库 TS；include 470；
-// --listFiles 637（167 个传递加载 JS：11 infra + 156 modules，不检查））
+// + traffic 1 + two-factor 1）
+// + routes 21（批次 7c：access-token 1 + aggregates 4 + ai-sampling 1 + audit-helper 1
+// + b3b-helpers 1 + b3c 3 + b4 8 + b5a-ai-chat 1 + b5b-mcp-aggregations-handlers 1）
+// = 486 个受检 TS；
+// +4 骨架 = 490 个仓库 TS；include 491；
+// --listFiles 670（179 个传递加载 JS：11 infra + 157 modules + 8 fastify 顶层 + 3 routes，不检查））
 // → build:web（内含 typecheck）
 // → build:backend（tsc -> dist）→ check:size → ui:check（仅改了 web/ 时；排在 build:web 之后）。
 export const GATE_DEV_STEPS = Object.freeze([

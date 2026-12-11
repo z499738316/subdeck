@@ -263,6 +263,20 @@ function assertContractsScanned(scanned) {
   assert.equal(contractFiles.length, 49, 'contracts 必须恰为 49 个 .ts（批次 7b 收口）');
 }
 
+function assertRoutesScanned(scanned) {
+  // 批次 7c：routes 21 个 .ts 必须进入禁用注释扫描集合（不计入 modules 339）。
+  const routeFiles = [];
+  for (const name of fs
+    .readdirSync(path.join(repoRoot, 'src/http/fastify/routes'))
+    .filter((entry) => entry.endsWith('.ts') && !entry.startsWith('__probe'))
+    .sort()) {
+    const rel = `src/http/fastify/routes/${name}`;
+    routeFiles.push(rel);
+    assert.ok(scanned.has(rel), `${rel} 必须进入禁用注释扫描集合`);
+  }
+  assert.equal(routeFiles.length, 21, 'routes 必须恰为 21 个 .ts（批次 7c）');
+}
+
 test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e：339 个 modules .ts 进入禁用注释扫描集合；既有 no-control-regex 带理由保留', () => {
   const scanned = new Set(
     listSourceFiles(repoRoot, ['src']).map((file) =>
@@ -299,6 +313,7 @@ test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e：339 个 modules .
     '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e 的 339 个 modules .ts 必须全部被禁用注释扫描',
   );
   assertContractsScanned(scanned);
+  assertRoutesScanned(scanned);
   const allowed = [
     'src/modules/auth/core/service.ts',
     'src/modules/auth/pat/service.ts',

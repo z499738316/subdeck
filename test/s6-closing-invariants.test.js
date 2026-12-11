@@ -91,6 +91,16 @@ function assertContractsScanned(scannedRels) {
     const rel = `src/http/fastify/contracts/${name}`;
     assert.ok(scannedRels.has(rel), `${rel} 必须进入 800 行扫描集合`);
   }
+  // 批次 7c：routes 21 个 .ts 必须进入 800 行扫描集合（不计入 modules 339）。
+  const routesTs = fs
+    .readdirSync(path.join(ROOT, 'src/http/fastify/routes'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(routesTs.length, 21, 'routes 必须恰为 21 个 .ts（批次 7c）');
+  for (const name of routesTs) {
+    const rel = `src/http/fastify/routes/${name}`;
+    assert.ok(scannedRels.has(rel), `${rel} 必须进入 800 行扫描集合`);
+  }
 }
 
 function listRootFacades() {

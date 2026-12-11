@@ -14,7 +14,21 @@ const S = SCHEMAS;
 const EMPTY_QUERY = S.AggregateEmptyQuery;
 const RATE_LINK = { max: 30, windowMs: 60_000, key: 'ip' };
 
-function registerKeyListRoutes(app, ctx) {
+/** handler 上下文类型从实现函数推导，保证注册面与实现同源。 */
+type KeyCtx = Parameters<typeof handleKeysList>[0];
+type HandlerRequest = Parameters<typeof handleKeysList>[1];
+type HandlerReply = Parameters<typeof handleKeysList>[2];
+type RouteHandler = (request: HandlerRequest, reply: HandlerReply) => unknown;
+
+/** Fastify app seam（只声明本文件注册的方法）。 */
+interface RouteApp {
+  get(path: string, options: unknown, handler: RouteHandler): unknown;
+  post(path: string, options: unknown, handler: RouteHandler): unknown;
+  patch(path: string, options: unknown, handler: RouteHandler): unknown;
+  delete(path: string, options: unknown, handler: RouteHandler): unknown;
+}
+
+function registerKeyListRoutes(app: RouteApp, ctx: KeyCtx) {
   app.get(
     '/api/v1/aggregates/:id/keys',
     {
@@ -40,7 +54,7 @@ function registerKeyListRoutes(app, ctx) {
   );
 }
 
-function registerKeyItemRoutes(app, ctx) {
+function registerKeyItemRoutes(app: RouteApp, ctx: KeyCtx) {
   app.patch(
     '/api/v1/aggregates/:id/keys/:keyId',
     {
@@ -79,7 +93,7 @@ function registerKeyItemRoutes(app, ctx) {
   );
 }
 
-function registerKeyRemoveRoutes(app, ctx) {
+function registerKeyRemoveRoutes(app: RouteApp, ctx: KeyCtx) {
   app.delete(
     '/api/v1/aggregates/:id/keys/:keyId',
     {
@@ -105,7 +119,7 @@ function registerKeyRemoveRoutes(app, ctx) {
   );
 }
 
-export function registerKeyRoutes(app, ctx) {
+export function registerKeyRoutes(app: RouteApp, ctx: KeyCtx) {
   registerKeyListRoutes(app, ctx);
   registerKeyItemRoutes(app, ctx);
   registerKeyRemoveRoutes(app, ctx);

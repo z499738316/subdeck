@@ -170,6 +170,16 @@ test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e：auth 10 + setting
     const rel = `src/http/fastify/contracts/${name}`;
     assert.ok(scanned.has(rel), `${rel} 必须进入 sqlite 语义扫描集合`);
   }
+  // 批次 7c：routes 21 个 .ts 必须进入 sqlite 语义扫描集合（无 SQL/无显式 undefined 绑定）。
+  const routesTs = fs
+    .readdirSync(path.join(root, 'src/http/fastify/routes'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(routesTs.length, 21, 'routes 必须恰为 21 个 .ts（批次 7c）');
+  for (const name of routesTs) {
+    const rel = `src/http/fastify/routes/${name}`;
+    assert.ok(scanned.has(rel), `${rel} 必须进入 sqlite 语义扫描集合`);
+  }
 });
 
 test('构造默认值与读取类型：外键开启、返回对象、BLOB 为 Uint8Array', () => {

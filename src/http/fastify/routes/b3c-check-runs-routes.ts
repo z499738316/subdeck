@@ -8,20 +8,98 @@ const CREATE_LIMIT = { max: 30, windowMs: 60_000, key: 'ip' };
 const CANCEL_LIMIT = { max: 60, windowMs: 60_000, key: 'ip' };
 const EXPORT_LIMIT = { max: 30, windowMs: 60_000, key: 'ip' };
 
-const SCOPE_KEYS = {
+const SCOPE_KEYS: Record<string, Set<string>> = {
   subscription: new Set(['mode', 'subscriptionIds']),
   'book-source': new Set(['mode', 'resourceIds']),
   tvbox: new Set(['mode', 'resourceIds', 'sampleChannels']),
 };
 
-function invalid(path, message) {
+/** 创建请求体 seam：schema 已校验 type/scope。 */
+interface CheckRunCreateBody {
+  type?: string;
+  scope?: Record<string, unknown>;
+}
+
+/** 体检视图 seam：handler 只读 id/type/progress/scope。 */
+interface CheckRunViewLike {
+  id: string;
+  type: string;
+  progress: { total: number; [key: string]: unknown };
+  scope: { mode: unknown; [key: string]: unknown };
+  [key: string]: unknown;
+}
+
+interface CheckRunServiceLike {
+  create(input: { type?: unknown; scope?: unknown }): {
+    view: CheckRunViewLike;
+    truncatedResources?: unknown;
+    truncatedTargets?: unknown;
+  };
+  list(query?: Record<string, unknown>): { data: unknown[]; pagination: unknown };
+  get(id: unknown): CheckRunViewLike;
+  cancel(id: unknown): { view: CheckRunViewLike; firstTime: unknown; type: unknown };
+  exportRun(
+    id: unknown,
+    query?: { status?: string },
+  ): { rows: number; truncated: unknown; disposition: string; csv: unknown };
+}
+
+interface RouteContext {
+  b3c: { checkRuns: CheckRunServiceLike };
+  auditWriter?: { write(entry: Record<string, unknown>): unknown };
+  getAuthService?: () => Promise<{ getAdminUsername?: () => unknown }>;
+}
+
+/** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
+interface RouteRequest {
+  body?: CheckRunCreateBody;
+  query?: Record<string, unknown>;
+  params?: Record<string, string>;
+  headers?: Record<string, unknown>;
+  raw: {
+    url?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+  };
+}
+
+/** Fastify reply seam。 */
+interface RouteReply {
+  header(name: string, value: string): RouteReply;
+  type(value: string): RouteReply;
+  code(status: number): RouteReply;
+  send(payload?: unknown): unknown;
+}
+
+type RouteHandler = (request: RouteRequest, reply: RouteReply) => unknown;
+
+interface RouteConfig {
+  rateLimit: { max: number; windowMs: number; key: string };
+}
+
+interface CheckRunRoute {
+  method: 'get' | 'post';
+  path: string;
+  config?: RouteConfig;
+  schema: Record<string, unknown>;
+  handler: (context: RouteContext, request: RouteRequest, reply: RouteReply) => unknown;
+}
+
+/** Fastify app seam（只声明本文件通过动态 method 使用的方法）。 */
+interface RouteApp {
+  get(path: string, options: unknown, handler: RouteHandler): unknown;
+  post(path: string, options: unknown, handler: RouteHandler): unknown;
+}
+
+function invalid(path: string, message: string) {
   return new HttpError(422, '请求参数校验未通过', {
     code: 'validation_failed',
     fieldErrors: [{ path, message }],
   });
 }
 
-function assertScopeShape(type, scope) {
+function assertScopeShape(type: string, scope: Record<string, unknown>) {
   const allowed = SCOPE_KEYS[type];
   for (const key of Object.keys(scope)) {
     if (!allowed.has(key)) throw invalid(`body.scope.${key}`, '不支持的字段');
@@ -43,9 +121,10 @@ function assertScopeShape(type, scope) {
   }
 }
 
-async function handleCreate(context, request, reply) {
+async function handleCreate(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const body = request.body || {};
-  const scope = body.scope && typeof body.scope === 'object' ? body.scope : { mode: 'all' };
+  const scope: Record<string, unknown> =
+    body.scope && typeof body.scope === 'object' ? body.scope : { mode: 'all' };
   assertScopeShape(body.type, scope);
   const result = await context.b3c.checkRuns.create({ type: body.type, scope });
   const view = result.view;
@@ -71,16 +150,16 @@ async function handleCreate(context, request, reply) {
   return sendData(reply, view, 202);
 }
 
-async function handleList(context, request, reply) {
+async function handleList(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b3c.checkRuns.list(request.query || {});
   return sendList(reply, result.data, result.pagination);
 }
 
-async function handleGet(context, request, reply) {
+async function handleGet(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   return sendData(reply, context.b3c.checkRuns.get(request.params.id));
 }
 
-async function handleCancel(context, request, reply) {
+async function handleCancel(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b3c.checkRuns.cancel(request.params.id);
   if (result.firstTime) {
     writeAudit(
@@ -98,7 +177,7 @@ async function handleCancel(context, request, reply) {
   return sendData(reply, result.view);
 }
 
-async function handleExport(context, request, reply) {
+async function handleExport(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b3c.checkRuns.exportRun(request.params.id, request.query || {});
   writeAudit(
     context,
@@ -125,7 +204,7 @@ async function handleExport(context, request, reply) {
   return reply.code(200).send(result.csv);
 }
 
-const ROUTES = [
+const ROUTES: CheckRunRoute[] = [
   {
     method: 'post',
     path: '/api/v1/check-runs',
@@ -181,7 +260,7 @@ const ROUTES = [
   },
 ];
 
-export function registerB3cCheckRunRoutes(app, context) {
+export function registerB3cCheckRunRoutes(app: RouteApp, context: RouteContext) {
   for (const route of ROUTES) {
     app[route.method](
       route.path,

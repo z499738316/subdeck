@@ -173,6 +173,22 @@ function assertContractsScanned(scanned) {
       `${rel} 不得出现裸 fetch/undici（contracts 是纯常量）`,
     );
   }
+  // 批次 7c：routes 21 个 .ts 必须进入出站扫描集合（0 裸 fetch/undici）。
+  const routesTs = fs
+    .readdirSync(path.join(ROOT, 'src/http/fastify/routes'))
+    .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
+    .sort();
+  assert.equal(routesTs.length, 21, 'routes 必须恰为 21 个 .ts（批次 7c）');
+  for (const name of routesTs) {
+    const rel = `src/http/fastify/routes/${name}`;
+    assert.ok(scanned.has(rel), `${rel} 必须进入出站扫描集合`);
+    const source = read(rel);
+    assert.doesNotMatch(
+      source,
+      /\bfetch\s*\(|globalThis\.fetch|globalThis\s*\[['"]fetch['"]\]|undici/,
+      `${rel} 不得出现裸 fetch/undici（routes 只经既有服务层出站）`,
+    );
+  }
 }
 
 function assertModules4aScanned(scanned) {

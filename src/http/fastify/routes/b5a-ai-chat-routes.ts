@@ -6,21 +6,99 @@ import { adminUsername, writeAudit } from './b3b-helpers.js';
 
 const CHAT_RATE_LIMIT = { max: 10, windowMs: 60_000, key: 'ip' };
 
-function filteredMessages(messages) {
+/** 聊天结果 seam：审计只读 budget.task。 */
+interface ChatResultLike {
+  budget?: { task?: unknown };
+  [key: string]: unknown;
+}
+
+interface ResourceLike {
+  id: unknown;
+  name: unknown;
+}
+
+/** 原始响应 seam：客户端断开的 close 事件与 hijack 后写入。 */
+interface RawResponseLike extends NodeJS.WritableStream {
+  writableEnded?: boolean;
+}
+
+/** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
+interface RouteRequest {
+  body?: Record<string, unknown>;
+  raw: {
+    url?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+  };
+}
+
+/** Fastify reply seam（含客户端断开 hijack 路径）。 */
+interface RouteReply {
+  header(name: string, value: string): RouteReply;
+  type(value: string): RouteReply;
+  code(status: number): RouteReply;
+  send(payload?: unknown): unknown;
+  hijack(): void;
+  raw: RawResponseLike;
+}
+
+interface RouteContext {
+  b5a: {
+    runtime: { lookupResource(id: unknown): ResourceLike | null };
+    aiChat: {
+      run(input: {
+        messages?: unknown;
+        resource?: unknown;
+        content?: unknown;
+        desiredKind?: unknown;
+        task?: unknown;
+        signal?: unknown;
+      }): Promise<ChatResultLike>;
+    };
+  };
+  auditWriter?: { write(entry: Record<string, unknown>): unknown };
+  getAuthService?: () => Promise<{ getAdminUsername?: () => unknown }>;
+}
+
+interface ChatRoute {
+  method: 'post';
+  path: string;
+  config: { rateLimit: { max: number; windowMs: number; key: string }; accessLog: boolean };
+  schema: Record<string, unknown>;
+  handler: (context: RouteContext, request: RouteRequest, reply: RouteReply) => unknown;
+}
+
+/** Fastify app seam（只声明本文件通过动态 method 使用的方法）。 */
+interface RouteApp {
+  post(
+    path: string,
+    options: unknown,
+    handler: (request: RouteRequest, reply: RouteReply) => unknown,
+  ): unknown;
+}
+
+function filteredMessages(messages: unknown) {
   if (!Array.isArray(messages)) return [];
   return messages.filter(
     (m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string',
   );
 }
 
-function validationError(message, path = 'body.messages') {
+function validationError(message: string, path = 'body.messages') {
   return new HttpError(422, '请求参数校验未通过', {
     code: 'validation_failed',
     fieldErrors: [{ path, message }],
   });
 }
 
-async function writeChatAudit(context, request, body, resource, result) {
+async function writeChatAudit(
+  context: RouteContext,
+  request: RouteRequest,
+  body: Record<string, unknown>,
+  resource: ResourceLike | null,
+  result: ChatResultLike,
+) {
   // 统一走 B3b 审计入口：targetName 经 auditName 清洗，username 取管理员用户名。
   writeAudit(
     context,
@@ -39,13 +117,13 @@ async function writeChatAudit(context, request, body, resource, result) {
   );
 }
 
-async function handleChat(context, request, reply) {
+async function handleChat(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const body = request.body || {};
   const cleanMessages = filteredMessages(body.messages);
   if (!cleanMessages.length) {
     throw validationError('消息不能为空', 'body.messages');
   }
-  let resource = null;
+  let resource: ResourceLike | null = null;
   if (body.resourceId !== undefined && body.resourceId !== null && body.resourceId !== '') {
     resource = context.b5a.runtime.lookupResource(body.resourceId);
     if (!resource) throw new HttpError(404, '资源不存在', { code: 'not_found' });
@@ -55,7 +133,7 @@ async function handleChat(context, request, reply) {
     if (!reply.raw.writableEnded) controller.abort();
   };
   reply.raw.once('close', onClose);
-  let result;
+  let result: ChatResultLike;
   try {
     result = await context.b5a.aiChat.run({
       messages: cleanMessages,
@@ -84,7 +162,7 @@ async function handleChat(context, request, reply) {
   return reply.code(200).send(result);
 }
 
-const ROUTES = [
+const ROUTES: ChatRoute[] = [
   {
     method: 'post',
     path: '/api/v1/ai/chat',
@@ -98,7 +176,7 @@ const ROUTES = [
   },
 ];
 
-export function registerB5aAiChatRoutes(app, context) {
+export function registerB5aAiChatRoutes(app: RouteApp, context: RouteContext) {
   for (const route of ROUTES) {
     app[route.method](
       route.path,
