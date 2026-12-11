@@ -249,7 +249,7 @@ test('扫描范围可显式收窄：只传 src 时不扫 web/src', (t) => {
   );
 });
 
-test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a：270 个 modules .ts 进入禁用注释扫描集合；11 处既有 no-control-regex 带理由保留', () => {
+test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b：293 个 modules .ts 进入禁用注释扫描集合；11 处既有 no-control-regex 带理由保留', () => {
   const scanned = new Set(
     listSourceFiles(repoRoot, ['src']).map((file) =>
       path.relative(repoRoot, file).split(path.sep).join('/'),
@@ -267,6 +267,7 @@ test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a：270 个 modules .ts 进入禁
     'b3b',
     'b3c',
     'b5a',
+    'b5b',
   ]) {
     for (const entry of fs.readdirSync(path.join(repoRoot, 'src/modules', dir), {
       recursive: true,
@@ -279,8 +280,8 @@ test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a：270 个 modules .ts 进入禁
   }
   assert.equal(
     moduleFiles.length,
-    270,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a 的 270 个 modules .ts 必须全部被禁用注释扫描',
+    293,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b 的 293 个 modules .ts 必须全部被禁用注释扫描',
   );
   const allowed = [
     'src/modules/auth/core/service.ts',

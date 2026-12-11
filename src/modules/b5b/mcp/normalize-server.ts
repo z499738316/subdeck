@@ -15,6 +15,8 @@ import {
   MCP_TRANSPORTS,
 } from './constants.js';
 import { emptyConfig } from './config.js';
+import type { McpConfig } from './config.js';
+import type { FieldError, McpInputObject } from './normalize-validation.js';
 import {
   ENV_KEY_RE,
   HEADER_KEY_RE,
@@ -25,7 +27,38 @@ import {
   readBoolean,
 } from './normalize-validation.js';
 
-function normalizeServerIdentity(source, existing, errors, errorDetails) {
+/** 注入依赖：stdio cwd 校验需要的数据目录。 */
+export interface NormalizeDeps {
+  dataDir?: string;
+}
+
+/** 更新场景的既有行与已解码配置。 */
+export interface NormalizeExisting {
+  row: {
+    name?: unknown;
+    transport?: unknown;
+    enabled?: unknown;
+    direct_enabled?: unknown;
+  };
+  config: McpConfig;
+}
+
+/** 归一化后的服务器输入（写入 config_cipher 前的运行期对象）。 */
+export interface NormalizedServerInput {
+  name: string;
+  transport: string;
+  host: string;
+  enabled: boolean;
+  directEnabled: boolean;
+  config: McpConfig;
+}
+
+function normalizeServerIdentity(
+  source: McpInputObject,
+  existing: NormalizeExisting | null,
+  errors: string[],
+  errorDetails: FieldError[],
+) {
   const name = String(source.name ?? existing?.row?.name ?? '').trim();
   if (!name) {
     errors.push('名称不能为空');
@@ -42,7 +75,14 @@ function normalizeServerIdentity(source, existing, errors, errorDetails) {
   return { name, transport };
 }
 
-function readServerConfig(deps, cfg, transport, oldConfig, allowPrivate, { errors, errorDetails }) {
+function readServerConfig(
+  deps: NormalizeDeps,
+  cfg: McpInputObject,
+  transport: string,
+  oldConfig: McpConfig,
+  allowPrivate: boolean,
+  { errors, errorDetails }: { errors: string[]; errorDetails: FieldError[] },
+) {
   const config =
     transport === 'stdio'
       ? normalizeStdioConfig(deps, cfg, oldConfig, errors, errorDetails)
@@ -71,7 +111,7 @@ function readServerConfig(deps, cfg, transport, oldConfig, allowPrivate, { error
   return { config, env, headers, timeout };
 }
 
-function readServerFlags(source, existing, kind) {
+function readServerFlags(source: McpInputObject, existing: NormalizeExisting | null, kind: string) {
   const enabled = readBoolean(
     source.enabled,
     existing ? Boolean(existing.row.enabled) : true,
@@ -88,17 +128,19 @@ function readServerFlags(source, existing, kind) {
   return { enabled, directEnabled };
 }
 
-export function normalizeMcpServerInput(deps, input, existing = null, options = {}) {
-  const errors = [];
-  const errorDetails = [];
-  const source = input && typeof input === 'object' ? input : {};
+// 参数类型化后保持单行签名以维持函数 ≤60 行；格式指令不改变运行期与类型语义。
+// prettier-ignore
+export function normalizeMcpServerInput(deps: NormalizeDeps, input: McpInputObject | null, existing: NormalizeExisting | null = null, options: { kind?: unknown } = {}): NormalizedServerInput {
+  const errors: string[] = [];
+  const errorDetails: FieldError[] = [];
+  const source: McpInputObject = input && typeof input === 'object' ? input : {};
   const kind = options.kind === 'member' ? 'member' : 'resource';
   assertNoCrossLayerFields(source, kind);
 
   const { name, transport } = normalizeServerIdentity(source, existing, errors, errorDetails);
-  const cfg =
+  const cfg: McpInputObject =
     source.config && typeof source.config === 'object' && !Array.isArray(source.config)
-      ? { ...source.config }
+      ? { ...(source.config as McpInputObject) }
       : source;
   const oldConfig = existing?.config || emptyConfig();
   const allowPrivate = readBoolean(

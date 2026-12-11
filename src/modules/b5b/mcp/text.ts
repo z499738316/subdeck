@@ -10,12 +10,12 @@ export const MAX_LAST_ERROR = 200;
 
 export { clampText };
 
-export function auditName(value, max = MAX_AUDIT_NAME) {
+export function auditName(value: unknown, max = MAX_AUDIT_NAME) {
   return clampText(value, max);
 }
 
 /** 工具名/参数键名进入 details 前清洗；保留常用 ASCII 标识符字符。 */
-export function sanitizeToolName(value) {
+export function sanitizeToolName(value: unknown) {
   return clampText(value, MAX_TOOL_NAME).replace(/[^A-Za-z0-9._:-]/g, '_');
 }
 
@@ -44,7 +44,7 @@ const HOST_ASSIGNMENT_PATTERN =
  * - 去控制字符并限长。无法从普通 prose 中区分的不带符号单标签主机名
  *   （如裸 `intranet`）仍属已知残余，见报告。
  */
-export function sanitizeUpstreamMessage(value, max = MAX_LAST_ERROR) {
+export function sanitizeUpstreamMessage(value: unknown, max = MAX_LAST_ERROR) {
   let text = String(value ?? '');
   text = text.replace(CREDENTIAL_PATTERN, '$1=[redacted]');
   text = text.replace(AUTH_SCHEME_PATTERN, '$1 [redacted]');
@@ -63,7 +63,7 @@ export function sanitizeUpstreamMessage(value, max = MAX_LAST_ERROR) {
 }
 
 /** 审计参数摘要：只保留键名，绝不记录值。 */
-export function argumentKeys(args, max = 12) {
+export function argumentKeys(args: { [key: string]: unknown } | null, max = 12) {
   const value = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
   return Object.keys(value)
     .slice(0, max)

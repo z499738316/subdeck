@@ -5,9 +5,37 @@
  * 服务工厂只组装 ctx，读写流程在模块顶层复用。
  */
 import { HttpError } from '../../../infra/errors.js';
+import type { McpToolEntry, ToolCacheService } from './cache.js';
+import type { McpCryptoService } from './crypto.js';
+import type { McpAggregationServerRow, McpRepository } from './repository.js';
 import { serializeAggregation, serializeMember, serializeServerView } from './serialize.js';
 
-function unknownTool(name, serverId) {
+/** 工具开关请求体（三种现有形态：tools 数组 / prefs 对象 / tools 对象）。 */
+export interface ToolPrefsInput {
+  tools?: unknown;
+  prefs?: unknown;
+}
+
+/** 工具服务上下文。 */
+export interface ToolsContext {
+  repo: McpRepository;
+  cache: ToolCacheService;
+  crypto: McpCryptoService;
+  clock: () => number;
+}
+
+/** 工具配置视图（资源或聚合）。 */
+export interface ResourceToolsConfig {
+  server: object;
+  tools: object[];
+  toolCount: number;
+  enabledCount: number;
+  cachedAt: string;
+  lastError: string;
+  notice: string;
+}
+
+function unknownTool(name: unknown, serverId?: unknown) {
   return new HttpError(400, `未知工具：${name}`, {
     code: 'unknown_tool',
     details: { tool: String(name) },
@@ -21,9 +49,9 @@ function emptyChanges() {
   return new HttpError(400, '没有可更新的工具', { code: 'invalid_params' });
 }
 
-function collectResourceChanges(input, known) {
-  const changes = new Map();
-  const add = (name, enabled) => {
+function collectResourceChanges(input: ToolPrefsInput, known: Map<string, McpToolEntry>) {
+  const changes = new Map<string, boolean>();
+  const add = (name: unknown, enabled: unknown) => {
     const key = String(name || '');
     if (!known.has(key)) throw unknownTool(key);
     changes.set(key, Boolean(enabled));
@@ -39,12 +67,18 @@ function collectResourceChanges(input, known) {
   return changes;
 }
 
-async function getResourceToolsConfig(ctx, id, { refresh = false } = {}) {
+async function getResourceToolsConfig(
+  ctx: ToolsContext,
+  id: unknown,
+  { refresh = false }: { refresh?: unknown } = {},
+): Promise<ResourceToolsConfig> {
   const row = ctx.repo.getResourceRow(id);
   if (!row) throw new HttpError(404, 'MCP 服务器不存在', { code: 'not_found' });
   const toolCache = await ctx.cache.ensureResourceTools(id, { force: refresh });
-  const prefs = new Map(
-    ctx.repo.listResourceToolPrefs(id).map((item) => [item.tool_name, Boolean(item.enabled)]),
+  const prefs = new Map<string, boolean>(
+    ctx.repo
+      .listResourceToolPrefs(id)
+      .map((item): [string, boolean] => [item.tool_name, Boolean(item.enabled)]),
   );
   const tools = (toolCache?.tools || []).map((tool) => ({
     name: tool.name,
@@ -70,11 +104,13 @@ async function getResourceToolsConfig(ctx, id, { refresh = false } = {}) {
   };
 }
 
-function saveResourceToolPrefs(ctx, id, input = {}) {
+function saveResourceToolPrefs(ctx: ToolsContext, id: unknown, input: ToolPrefsInput = {}) {
   const row = ctx.repo.getResourceRow(id);
   if (!row) throw new HttpError(404, 'MCP 服务器不存在', { code: 'not_found' });
   const toolCache = ctx.cache.getToolCache('resource', Number(id));
-  const known = new Map((toolCache?.tools || []).map((tool) => [tool.name, tool]));
+  const known = new Map<string, McpToolEntry>(
+    (toolCache?.tools || []).map((tool): [string, McpToolEntry] => [tool.name, tool]),
+  );
   const changes = collectResourceChanges(input, known);
   const timestamp = new Date(Number(ctx.clock())).toISOString();
   const upsert = ctx.repo.db.prepare(
@@ -88,15 +124,20 @@ function saveResourceToolPrefs(ctx, id, input = {}) {
   return { changed: changes.size, tools: [...changes.keys()], serverId: Number(id) };
 }
 
-function aggregationPrefMap(ctx, id) {
-  return new Map(
+function aggregationPrefMap(ctx: ToolsContext, id: unknown) {
+  return new Map<string, boolean>(
     ctx.repo
       .listAggregationToolPrefs(id)
-      .map((row) => [`${row.server_id}:${row.tool_name}`, Boolean(row.enabled)]),
+      .map((row): [string, boolean] => [`${row.server_id}:${row.tool_name}`, Boolean(row.enabled)]),
   );
 }
 
-function buildAggregationToolRows(ctx, id, members, prefMap) {
+function buildAggregationToolRows(
+  ctx: ToolsContext,
+  id: unknown,
+  members: McpAggregationServerRow[],
+  prefMap: Map<string, boolean>,
+) {
   const out = [];
   for (const member of members) {
     const toolCache = ctx.cache.getToolCache('aggregation_server', member.id);
@@ -127,7 +168,11 @@ function buildAggregationToolRows(ctx, id, members, prefMap) {
   return out;
 }
 
-async function getAggregationToolsConfig(ctx, id, { refresh = false } = {}) {
+async function getAggregationToolsConfig(
+  ctx: ToolsContext,
+  id: unknown,
+  { refresh = false }: { refresh?: unknown } = {},
+) {
   const aggregation = ctx.repo.getAggregationRow(id);
   if (!aggregation) throw new HttpError(404, '聚合不存在', { code: 'not_found' });
   const members = ctx.repo.listMemberRows(id);
@@ -147,10 +192,16 @@ async function getAggregationToolsConfig(ctx, id, { refresh = false } = {}) {
   };
 }
 
-function collectAggregationChanges(members, known, input) {
-  const changes = new Map();
-  const memberBySlug = new Map(members.map((row) => [row.slug, row]));
-  const add = (serverId, toolName, enabled) => {
+function collectAggregationChanges(
+  members: McpAggregationServerRow[],
+  known: Map<string, McpToolEntry>,
+  input: ToolPrefsInput,
+) {
+  const changes = new Map<string, boolean>();
+  const memberBySlug = new Map<string, McpAggregationServerRow>(
+    members.map((row): [string, McpAggregationServerRow] => [row.slug, row]),
+  );
+  const add = (serverId: unknown, toolName: unknown, enabled: unknown) => {
     const key = `${Number(serverId)}:${String(toolName || '')}`;
     if (!known.has(key)) throw unknownTool(toolName, Number(serverId));
     changes.set(key, Boolean(enabled));
@@ -184,11 +235,11 @@ function collectAggregationChanges(members, known, input) {
   return changes;
 }
 
-function saveAggregationToolPrefs(ctx, id, input = {}) {
+function saveAggregationToolPrefs(ctx: ToolsContext, id: unknown, input: ToolPrefsInput = {}) {
   const aggregation = ctx.repo.getAggregationRow(id);
   if (!aggregation) throw new HttpError(404, '聚合不存在', { code: 'not_found' });
   const members = ctx.repo.listMemberRows(id);
-  const known = new Map();
+  const known = new Map<string, McpToolEntry>();
   for (const member of members) {
     const toolCache = ctx.cache.getToolCache('aggregation_server', member.id);
     for (const tool of toolCache?.tools || []) {
@@ -213,15 +264,32 @@ function saveAggregationToolPrefs(ctx, id, input = {}) {
   };
 }
 
-export function createToolsService({ repo, cache, crypto, clock = Date.now } = {}) {
+export function createToolsService({
+  repo,
+  cache,
+  crypto,
+  clock = Date.now,
+}: {
+  repo?: McpRepository;
+  cache?: ToolCacheService;
+  crypto?: McpCryptoService;
+  clock?: () => number;
+} = {}) {
   if (!repo || !cache) throw new Error('createToolsService 需要 repo 与 cache');
-  const ctx = { repo, cache, crypto, clock };
+  const ctx: ToolsContext = { repo, cache, crypto, clock };
   return {
-    getResourceToolsConfig: (id, options) => getResourceToolsConfig(ctx, id, options),
-    saveResourceToolPrefs: (id, input) => saveResourceToolPrefs(ctx, id, input),
-    getAggregationToolsConfig: (id, options) => getAggregationToolsConfig(ctx, id, options),
-    saveAggregationToolPrefs: (id, input) => saveAggregationToolPrefs(ctx, id, input),
-    serializeMember: (row) =>
+    getResourceToolsConfig: (id: unknown, options?: { refresh?: unknown }) =>
+      getResourceToolsConfig(ctx, id, options),
+    saveResourceToolPrefs: (id: unknown, input?: ToolPrefsInput) =>
+      saveResourceToolPrefs(ctx, id, input),
+    getAggregationToolsConfig: (id: unknown, options?: { refresh?: unknown }) =>
+      getAggregationToolsConfig(ctx, id, options),
+    saveAggregationToolPrefs: (id: unknown, input?: ToolPrefsInput) =>
+      saveAggregationToolPrefs(ctx, id, input),
+    serializeMember: (row: McpAggregationServerRow) =>
       serializeMember({ repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock }, row),
   };
 }
+
+/** 工具服务类型（由工厂推断；跨文件 `import type` 使用）。 */
+export type ToolsService = ReturnType<typeof createToolsService>;

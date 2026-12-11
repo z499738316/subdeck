@@ -5,8 +5,38 @@
  * 工具注册表由组合根注入（来自 3.0 纯入口 ai-tools/core.js），本模块不跨域 import；
  * 服务工厂只组装 ctx，读写/求值函数在模块顶层复用。
  */
+import type { PlatformDatabase } from '../../../types/db.js';
 import { TOOL_CATEGORIES, TOOL_CATEGORY_LABELS } from '../../../shared/tool-registry.js';
 import { BUILTIN_SERVER_ID } from './constants.js';
+import type {
+  McpProfileRow,
+  McpTokenProfileRow,
+  McpToolNameRow,
+  McpToolPrefRow,
+  McpToolUseRow,
+} from './repository.js';
+
+/** 注入的工具注册表条目（被动输入，字段由既有求值逻辑读取）。 */
+export interface McpToolLike {
+  name: string;
+  title?: unknown;
+  description?: unknown;
+  category: string;
+  risk: 'read' | 'network' | 'write';
+  mcpExposed?: unknown;
+  defaultEnabled?: unknown;
+  inputSchema?: { [key: string]: unknown };
+  scopes?: unknown;
+  [key: string]: unknown;
+}
+
+/** 内置服务上下文。 */
+export interface BuiltinContext {
+  db: PlatformDatabase;
+  setting: (key: string, fallback?: unknown) => unknown;
+  clock: () => number;
+  tools: McpToolLike[];
+}
 
 export const PROFILE_DEFS = [
   {
@@ -44,24 +74,28 @@ export const TOOL_RISK_NOTES = {
   high: '会修改数据；P0 不通过 MCP 暴露，只能在网页 AI 中生成提案。',
 };
 
-export function profileAllows(profileKey, tool) {
+export function profileAllows(profileKey: unknown, tool: McpToolLike) {
   if (!tool.mcpExposed || tool.risk === 'write') return false;
   if (!PROFILE_KEYS.has(String(profileKey || ''))) return false;
   if (profileKey === 'readonly') return tool.risk === 'read';
   return true;
 }
 
-export function toolDefaultEnabled(tool) {
+export function toolDefaultEnabled(tool: McpToolLike) {
   return tool.defaultEnabled !== false;
 }
 
-export function toolPermission(tool) {
+export function toolPermission(tool: McpToolLike) {
   if (tool.name.startsWith('propose_')) return 'propose';
   if (tool.category === 'admin') return 'admin';
   return 'read';
 }
 
-export function isToolEnabled(tool, prefs, categories) {
+export function isToolEnabled(
+  tool: McpToolLike,
+  prefs: Map<string, boolean>,
+  categories: Map<string, boolean>,
+) {
   if (!tool.mcpExposed || tool.risk === 'write') return false;
   const categoryOn = categories.has(tool.category)
     ? categories.get(tool.category)
@@ -70,14 +104,14 @@ export function isToolEnabled(tool, prefs, categories) {
   return categoryOn && selfOn;
 }
 
-function profileToolNames(ctx, profileKey) {
+function profileToolNames(ctx: BuiltinContext, profileKey: unknown) {
   return ctx.db
     .prepare('SELECT tool_name FROM mcp_profile_tools WHERE profile_key = ? AND enabled = 1')
     .all(String(profileKey))
-    .map((row) => row.tool_name);
+    .map((row: McpToolNameRow) => row.tool_name);
 }
 
-function ensureProfiles(ctx) {
+function ensureProfiles(ctx: BuiltinContext) {
   const timestamp = new Date(Number(ctx.clock())).toISOString();
   const insertProfile = ctx.db.prepare(
     `INSERT OR IGNORE INTO mcp_profiles (key, name, description, readonly, created_at, updated_at)
@@ -101,11 +135,11 @@ function ensureProfiles(ctx) {
   }
 }
 
-function listProfiles(ctx) {
+function listProfiles(ctx: BuiltinContext) {
   return ctx.db
     .prepare('SELECT * FROM mcp_profiles ORDER BY id ASC')
     .all()
-    .map((row) => ({
+    .map((row: McpProfileRow) => ({
       key: row.key,
       name: row.name,
       description: row.description,
@@ -116,29 +150,32 @@ function listProfiles(ctx) {
     }));
 }
 
-function getToolPrefs(ctx, serverId = BUILTIN_SERVER_ID) {
-  const map = new Map();
+function getToolPrefs(ctx: BuiltinContext, serverId: unknown = BUILTIN_SERVER_ID) {
+  const map = new Map<string, boolean>();
   for (const row of ctx.db
     .prepare('SELECT tool_name, enabled FROM mcp_tool_prefs WHERE server_id = ?')
-    .all(Number(serverId))) {
+    .all(Number(serverId)) as McpToolPrefRow[]) {
     map.set(row.tool_name, Boolean(row.enabled));
   }
   return map;
 }
 
-function getCategoryPrefs(ctx) {
-  const map = new Map();
+function getCategoryPrefs(ctx: BuiltinContext) {
+  const map = new Map<string, boolean>();
   for (const row of ctx.db
     .prepare(
       "SELECT tool_name, enabled FROM mcp_tool_prefs WHERE server_id = ? AND tool_name LIKE 'category:%'",
     )
-    .all(BUILTIN_SERVER_ID)) {
+    .all(BUILTIN_SERVER_ID) as McpToolPrefRow[]) {
     map.set(row.tool_name.slice(CATEGORY_PREF_PREFIX.length), Boolean(row.enabled));
   }
   return map;
 }
 
-function toolDependencyStatus(ctx, tool) {
+function toolDependencyStatus(
+  ctx: { setting: (key: string, fallback?: unknown) => unknown },
+  tool: McpToolLike,
+) {
   if (tool.name !== 'web_search') return { available: true, reason: '' };
   const provider = String(ctx.setting('web_search_provider', '') || '').trim();
   if (!provider) {
@@ -152,7 +189,14 @@ function toolDependencyStatus(ctx, tool) {
   return { available: false, reason: `搜索 Provider ${provider} 不可用` };
 }
 
-function builtinToolDisabledReason(ctx, tool, prefs, categories, profile, toolScope) {
+function builtinToolDisabledReason(
+  ctx: { setting: (key: string, fallback?: unknown) => unknown },
+  tool: McpToolLike,
+  prefs: Map<string, boolean>,
+  categories: Map<string, boolean>,
+  profile: unknown,
+  toolScope: unknown,
+) {
   if (!profileAllows(profile, tool)) return 'profile';
   if (Array.isArray(toolScope) && toolScope.length && !toolScope.includes(tool.name)) {
     return 'token_scope';
@@ -162,7 +206,10 @@ function builtinToolDisabledReason(ctx, tool, prefs, categories, profile, toolSc
   return '';
 }
 
-function getEffectiveTools(ctx, { profile = 'readonly', toolScope } = {}) {
+function getEffectiveTools(
+  ctx: BuiltinContext,
+  { profile = 'readonly', toolScope }: { profile?: unknown; toolScope?: unknown } = {},
+) {
   const prefs = getToolPrefs(ctx, BUILTIN_SERVER_ID);
   const categories = getCategoryPrefs(ctx);
   const allowed = new Set(profileToolNames(ctx, profile));
@@ -178,7 +225,7 @@ function getEffectiveTools(ctx, { profile = 'readonly', toolScope } = {}) {
   );
 }
 
-function builtinToolStats(ctx) {
+function builtinToolStats(ctx: BuiltinContext) {
   const total = ctx.tools.length;
   const exposed = ctx.tools.filter((tool) => tool.mcpExposed && tool.risk !== 'write').length;
   const readonly = ctx.tools.filter((tool) => tool.mcpExposed && tool.risk === 'read').length;
@@ -190,7 +237,7 @@ function builtinToolStats(ctx) {
   };
 }
 
-function builtinToolDescriptor(tool) {
+function builtinToolDescriptor(tool: McpToolLike) {
   return {
     name: tool.name,
     title: tool.title,
@@ -204,7 +251,11 @@ function builtinToolDescriptor(tool) {
   };
 }
 
-function getBuiltinToolState(ctx, name, { profile = 'readonly', toolScope } = {}) {
+function getBuiltinToolState(
+  ctx: BuiltinContext,
+  name: unknown,
+  { profile = 'readonly', toolScope }: { profile?: unknown; toolScope?: unknown } = {},
+) {
   const tool = ctx.tools.find((item) => item.name === name) || null;
   if (!tool) return null;
   const prefs = getToolPrefs(ctx, BUILTIN_SERVER_ID);
@@ -215,8 +266,8 @@ function getBuiltinToolState(ctx, name, { profile = 'readonly', toolScope } = {}
   };
 }
 
-function lastToolUseMap(ctx) {
-  const map = new Map();
+function lastToolUseMap(ctx: BuiltinContext) {
+  const map = new Map<string, unknown>();
   try {
     const rows = ctx.db
       .prepare(
@@ -225,7 +276,7 @@ function lastToolUseMap(ctx) {
           WHERE action = 'mcp.call'
           GROUP BY tool`,
       )
-      .all();
+      .all() as McpToolUseRow[];
     for (const row of rows) if (row.tool) map.set(row.tool, row.usedAt);
   } catch {
     /* 旧库或 JSON 函数不可用时不影响工具配置 */
@@ -233,7 +284,7 @@ function lastToolUseMap(ctx) {
   return map;
 }
 
-function activeBuiltinTokenCount(ctx, impacted) {
+function activeBuiltinTokenCount(ctx: BuiltinContext, impacted: Set<string>) {
   try {
     const rows = ctx.db
       .prepare(
@@ -241,7 +292,7 @@ function activeBuiltinTokenCount(ctx, impacted) {
           WHERE endpoint_type = 'resource' AND endpoint_id = 0
             AND revoked_at IS NULL AND enabled = 1`,
       )
-      .all();
+      .all() as McpTokenProfileRow[];
     let count = 0;
     for (const row of rows) {
       const allowed = new Set(profileToolNames(ctx, row.profile));
@@ -258,33 +309,48 @@ export function createBuiltinService({
   getSetting = () => null,
   clock = Date.now,
   toolRegistry = [],
+}: {
+  db?: PlatformDatabase;
+  getSetting?: (key: string, fallback?: unknown) => unknown;
+  clock?: () => number;
+  toolRegistry?: unknown;
 } = {}) {
   if (!db) throw new Error('createBuiltinService 需要 db');
-  const tools = Array.isArray(toolRegistry) ? toolRegistry : [];
-  const setting = (key, fallback = null) =>
+  const tools: McpToolLike[] = Array.isArray(toolRegistry) ? toolRegistry : [];
+  const setting = (key: string, fallback: unknown = null) =>
     typeof getSetting === 'function' ? getSetting(key, fallback) : fallback;
-  const ctx = { db, setting, clock, tools };
+  const ctx: BuiltinContext = { db, setting, clock, tools };
   return {
     AI_TOOL_REGISTRY: tools,
     TOOL_CATEGORIES,
     TOOL_CATEGORY_LABELS,
     setting,
-    profileToolNames: (profileKey) => profileToolNames(ctx, profileKey),
+    profileToolNames: (profileKey: unknown) => profileToolNames(ctx, profileKey),
     ensureProfiles: () => ensureProfiles(ctx),
     listProfiles: () => listProfiles(ctx),
-    getToolPrefs: (serverId) => getToolPrefs(ctx, serverId),
+    getToolPrefs: (serverId?: unknown) => getToolPrefs(ctx, serverId),
     getCategoryPrefs: () => getCategoryPrefs(ctx),
-    toolDependencyStatus: (tool) => toolDependencyStatus(ctx, tool),
-    builtinToolDisabledReason: (tool, prefs, categories, profile, toolScope) =>
-      builtinToolDisabledReason(ctx, tool, prefs, categories, profile, toolScope),
-    getEffectiveTools: (options) => getEffectiveTools(ctx, options),
+    toolDependencyStatus: (tool: McpToolLike) => toolDependencyStatus(ctx, tool),
+    builtinToolDisabledReason: (
+      tool: McpToolLike,
+      prefs: Map<string, boolean>,
+      categories: Map<string, boolean>,
+      profile: unknown,
+      toolScope: unknown,
+    ) => builtinToolDisabledReason(ctx, tool, prefs, categories, profile, toolScope),
+    getEffectiveTools: (options?: { profile?: unknown; toolScope?: unknown }) =>
+      getEffectiveTools(ctx, options),
     builtinToolStats: () => builtinToolStats(ctx),
     builtinToolDescriptor,
-    getBuiltinToolState: (name, options) => getBuiltinToolState(ctx, name, options),
+    getBuiltinToolState: (name: unknown, options?: { profile?: unknown; toolScope?: unknown }) =>
+      getBuiltinToolState(ctx, name, options),
     lastToolUseMap: () => lastToolUseMap(ctx),
-    activeBuiltinTokenCount: (impacted) => activeBuiltinTokenCount(ctx, impacted),
+    activeBuiltinTokenCount: (impacted: Set<string>) => activeBuiltinTokenCount(ctx, impacted),
     isToolEnabled,
     profileAllows,
     toolPermission,
   };
 }
+
+/** 内置服务类型（由工厂推断；跨文件 `import type` 使用）。 */
+export type BuiltinService = ReturnType<typeof createBuiltinService>;

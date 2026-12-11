@@ -4,10 +4,30 @@
  * 服务工厂只组装 ctx，CRUD 流程在模块顶层复用。
  */
 import { HttpError } from '../../../infra/errors.js';
+import type { ToolCacheService } from './cache.js';
 import { decodeMcpConfig } from './config.js';
+import type { McpCryptoService } from './crypto.js';
 import { normalizeMcpServerInput } from './normalize.js';
+import type { McpInputObject } from './normalize-validation.js';
+import type { McpRepository, McpServerRow } from './repository.js';
 import { serializeServerView } from './serialize.js';
+import type { McpPublicInfo, SerializeContext } from './serialize.js';
 import { assertMcpSlug, generateMcpSlug, nextResourceId } from './slug.js';
+
+/** 资源服务上下文。 */
+export interface ResourceContext {
+  repo: McpRepository;
+  crypto: McpCryptoService;
+  cache: ToolCacheService;
+  dataDir: string;
+  clock: () => number;
+}
+
+/** 资源删除结果（资源视图 + 被撤销的 Token id）。 */
+export interface RemovedResource {
+  resource: object;
+  tokenIds: number[];
+}
 
 function notFound() {
   return new HttpError(404, 'MCP 服务器不存在', { code: 'not_found' });
@@ -17,7 +37,11 @@ function slugConflict() {
   return new HttpError(409, '该 slug 已被其他 MCP 使用', { code: 'slug_conflict' });
 }
 
-function resolveSlug(ctx, input, existingRow = null) {
+function resolveSlug(
+  ctx: ResourceContext,
+  input: McpInputObject,
+  existingRow: McpServerRow | null = null,
+): string {
   if (input?.slug !== undefined && String(input.slug).trim() !== '') {
     const slug = assertMcpSlug(input.slug);
     if (ctx.repo.resourceSlugExists(slug, existingRow ? Number(existingRow.id) : null)) {
@@ -34,7 +58,11 @@ function resolveSlug(ctx, input, existingRow = null) {
   });
 }
 
-function createResource(ctx, input = {}, publicInfo = {}) {
+function createResource(
+  ctx: ResourceContext,
+  input: McpInputObject = {},
+  publicInfo: McpPublicInfo = {},
+) {
   const value = normalizeMcpServerInput({ dataDir: ctx.dataDir }, input, null, {});
   const slug = resolveSlug(ctx, input);
   const now = new Date(Number(ctx.clock())).toISOString();
@@ -60,7 +88,12 @@ function createResource(ctx, input = {}, publicInfo = {}) {
   return serializeServerView(context, ctx.repo.getResourceRow(info.lastInsertRowid), publicInfo);
 }
 
-function updateResource(ctx, id, input = {}, publicInfo = {}) {
+function updateResource(
+  ctx: ResourceContext,
+  id: unknown,
+  input: McpInputObject = {},
+  publicInfo: McpPublicInfo = {},
+) {
   const row = ctx.repo.getResourceRow(id);
   if (!row) throw notFound();
   const existing = { row, config: decodeMcpConfig(ctx.crypto, row.config_cipher) };
@@ -103,13 +136,13 @@ function updateResource(ctx, id, input = {}, publicInfo = {}) {
   return serializeServerView(context, ctx.repo.getResourceRow(id), publicInfo);
 }
 
-function removeResource(ctx, id) {
+function removeResource(ctx: ResourceContext, id: unknown): RemovedResource {
   const row = ctx.repo.getResourceRow(id);
   if (!row) throw notFound();
-  const context = { repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock };
+  const context: SerializeContext = { repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock };
   // 删除前先做需要解密的序列化：缺 key/坏密文返回 503，数据保持不变。
   const resource = serializeServerView(context, row);
-  let tokenIds = [];
+  let tokenIds: number[] = [];
   ctx.repo.transaction(() => {
     tokenIds = ctx.repo.db
       .prepare(
@@ -131,7 +164,7 @@ function removeResource(ctx, id) {
   return { resource, tokenIds };
 }
 
-function assertResourceExists(ctx, id) {
+function assertResourceExists(ctx: ResourceContext, id: unknown): McpServerRow {
   const row = ctx.repo.getResourceRow(id);
   if (!row) throw notFound();
   return row;
@@ -143,15 +176,26 @@ export function createResourceService({
   cache,
   dataDir = '',
   clock = Date.now,
+}: {
+  repo?: McpRepository;
+  crypto?: McpCryptoService;
+  cache?: ToolCacheService;
+  dataDir?: string;
+  clock?: () => number;
 } = {}) {
   if (!repo || !crypto) throw new Error('createResourceService 需要 repo 与 crypto');
-  const ctx = { repo, crypto, cache, dataDir, clock };
+  const ctx: ResourceContext = { repo, crypto, cache, dataDir, clock };
   return {
-    create: (input, publicInfo) => createResource(ctx, input, publicInfo),
-    update: (id, input, publicInfo) => updateResource(ctx, id, input, publicInfo),
-    remove: (id) => removeResource(ctx, id),
-    assertExists: (id) => assertResourceExists(ctx, id),
-    serialize: (row, info) =>
+    create: (input: McpInputObject, publicInfo?: McpPublicInfo) =>
+      createResource(ctx, input, publicInfo),
+    update: (id: unknown, input: McpInputObject, publicInfo?: McpPublicInfo) =>
+      updateResource(ctx, id, input, publicInfo),
+    remove: (id: unknown) => removeResource(ctx, id),
+    assertExists: (id: unknown) => assertResourceExists(ctx, id),
+    serialize: (row: McpServerRow, info?: McpPublicInfo) =>
       serializeServerView({ repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock }, row, info),
   };
 }
+
+/** 资源服务类型（由工厂推断；跨文件 `import type` 使用）。 */
+export type ResourceService = ReturnType<typeof createResourceService>;

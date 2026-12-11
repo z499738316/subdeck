@@ -3,14 +3,61 @@
  * 公开地址由路由层通过 B4 seam 解析后传入 publicInfo；本模块不 import 旧 infra。
  */
 import { HttpError } from '../../../infra/errors.js';
+import type { McpCryptoService } from './crypto.js';
+import type { McpKeyValue } from './normalize-validation.js';
 import { MCP_TIMEOUT_DEFAULT, MCP_TIMEOUT_MAX, MCP_TIMEOUT_MIN } from './constants.js';
 
-export function buildPublicUrl(baseUrl, pathname) {
+/** 解密后的上游配置（env/header 已过滤为字符串键值对）。 */
+export interface McpConfig {
+  command: string;
+  args: string[];
+  url: string;
+  env: McpKeyValue[];
+  headers: McpKeyValue[];
+  allowPrivate: boolean;
+  cwd: string;
+  timeout: number;
+}
+
+/** 网关/外呼使用的上游行视图（只含 transport 与解码后的配置）。 */
+export interface McpUpstreamRow {
+  transport: unknown;
+  config: McpConfig;
+}
+
+/** 上游端口返回的检查/工具结果；字段为被动输入，由调用方既有守卫收窄。 */
+export interface McpUpstreamResult {
+  status?: string;
+  truncated?: unknown;
+  conflicts?: unknown;
+  tools?: unknown;
+  error?: unknown;
+  errorCode?: string;
+  durationMs?: number;
+  toolCount?: number;
+}
+
+/** 注入的上游端口视图（gateway/upstream JS seam，只声明用到的三个方法）。 */
+export interface McpUpstreamPort {
+  fetchUpstreamTools(
+    row: McpUpstreamRow,
+    options?: { budgetMs?: unknown },
+  ): Promise<McpUpstreamResult>;
+  checkUpstream(row: McpUpstreamRow): Promise<McpUpstreamResult>;
+  callUpstreamTool(
+    row: McpUpstreamRow,
+    name: unknown,
+    args: unknown,
+    options?: { timeoutMs?: unknown },
+  ): Promise<unknown>;
+}
+
+export function buildPublicUrl(baseUrl: unknown, pathname: unknown): string {
   const path = String(pathname || '');
   return baseUrl ? `${baseUrl}${path}` : path;
 }
 
-export function emptyConfig() {
+export function emptyConfig(): McpConfig {
   return {
     command: '',
     args: [],
@@ -23,17 +70,19 @@ export function emptyConfig() {
   };
 }
 
-function parseConfig(raw) {
+function parseConfig(raw: string): { [key: string]: unknown } | null {
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+    const parsed: unknown = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as { [key: string]: unknown })
+      : null;
   } catch {
     return null;
   }
 }
 
-function normalizePairs(value) {
+function normalizePairs(value: unknown): McpKeyValue[] {
   if (!Array.isArray(value)) return [];
   return value.filter(
     (item) => item && typeof item.key === 'string' && typeof item.value === 'string',
@@ -44,7 +93,7 @@ function normalizePairs(value) {
  * 解码 config_cipher。空密文返回空配置；非空但解密/解析失败必须抛 503
  * （fail-closed：不允许用空配置静默外呼或覆盖旧配置）。
  */
-export function decodeMcpConfig(crypto, cipher) {
+export function decodeMcpConfig(crypto: McpCryptoService, cipher: unknown): McpConfig {
   if (!cipher) return emptyConfig();
   const raw = crypto.decryptSecret(cipher);
   const parsed = raw ? parseConfig(raw) : null;
@@ -66,6 +115,9 @@ export function decodeMcpConfig(crypto, cipher) {
 }
 
 /** 网关/外呼用的上游行：只暴露 transport + 解码后的配置。 */
-export function upstreamRowOf(crypto, row) {
+export function upstreamRowOf(
+  crypto: McpCryptoService,
+  row: { transport: unknown; config_cipher: unknown },
+): McpUpstreamRow {
   return { transport: row.transport, config: decodeMcpConfig(crypto, row.config_cipher) };
 }

@@ -6,6 +6,8 @@
 import { MCP_NAME_MAX } from './constants.js';
 import { decodeMcpConfig, emptyConfig } from './config.js';
 import { normalizeMcpServerInput } from './normalize-server.js';
+import type { McpInputObject } from './normalize-validation.js';
+import type { McpAggregationRow } from './repository.js';
 import {
   ENV_KEY_RE,
   HEADER_KEY_RE,
@@ -17,9 +19,20 @@ import {
   validationError,
 } from './normalize-validation.js';
 
+/** 聚合字段归一化结果（expiresAt 为跨层原值，由调用方再做有效期校验）。 */
+export interface NormalizedAggregationInput {
+  name: string;
+  description: string;
+  enabled: boolean;
+  expiresAt: unknown;
+}
+
 /** normalize aggregation 自身字段（跨层字段在 schema 层已被 additionalProperties 拒绝）。 */
-export function normalizeAggregationInput(input, existing = null) {
-  const source = input && typeof input === 'object' ? input : {};
+export function normalizeAggregationInput(
+  input: McpInputObject | null,
+  existing: McpAggregationRow | null = null,
+): NormalizedAggregationInput {
+  const source: McpInputObject = input && typeof input === 'object' ? input : {};
   for (const field of [
     'resourceId',
     'resource_id',

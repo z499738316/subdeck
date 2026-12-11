@@ -6,8 +6,63 @@
 import { HttpError } from '../../../infra/errors.js';
 import { MCP_EXPORT_FORMATS } from './constants.js';
 import { buildPublicUrl, decodeMcpConfig } from './config.js';
+import type { McpConfig } from './config.js';
+import type { McpCryptoService } from './crypto.js';
+import type { McpRepository, McpServerRow } from './repository.js';
+import type { McpPublicInfo } from './serialize.js';
 
-function placeholderToken(value) {
+/** 导出变量占位（Token 永不导出明文）。 */
+export interface ExportVariable {
+  name: string;
+  serverId: number;
+  serverName: unknown;
+  key: string;
+  kind: string;
+}
+
+/** 导出警告。 */
+export interface ExportWarning {
+  code: string;
+  message: string;
+}
+
+/** 导出上下文（单次导出的累积状态）。 */
+export interface ExportContext {
+  repo: McpRepository;
+  crypto: McpCryptoService;
+  clock: () => number;
+  baseUrl: unknown;
+  warnings: ExportWarning[];
+  mcpServers: { [key: string]: unknown };
+  variables: ExportVariable[];
+  targetName: string;
+  targetId: number | null;
+}
+
+/** 导出 flags（格式与明文已归一）。 */
+export interface ExportFlags {
+  format: string;
+  plaintext: boolean;
+}
+
+/** 导出服务工厂入参。 */
+export interface ExportServiceOptions {
+  repo?: McpRepository;
+  crypto?: McpCryptoService;
+  clock?: () => number;
+}
+
+/** 单次导出请求（query 归一前）。 */
+export interface ExportMcpConfigOptions {
+  target?: unknown;
+  id?: unknown;
+  format?: unknown;
+  plaintext?: unknown;
+  confirm?: unknown;
+  publicInfo?: McpPublicInfo;
+}
+
+function placeholderToken(value: unknown): string {
   return (
     String(value || '')
       .toUpperCase()
@@ -16,13 +71,25 @@ function placeholderToken(value) {
   );
 }
 
-function placeholderName(serverName, serverId, key) {
+function placeholderName(serverName: unknown, serverId: unknown, key: unknown): string {
   const server =
     placeholderToken(serverName) === 'VALUE' ? `SERVER_${serverId}` : placeholderToken(serverName);
   return `SUB_DECK_MCP_${server}_${placeholderToken(key)}`;
 }
 
-function gatewayEntry({ name, pathName, baseUrl, transport = 'http', description = '' }) {
+function gatewayEntry({
+  name,
+  pathName,
+  baseUrl,
+  transport = 'http',
+  description = '',
+}: {
+  name: unknown;
+  pathName: unknown;
+  baseUrl: unknown;
+  transport?: string;
+  description?: string;
+}) {
   return {
     entry: {
       type: transport,
@@ -40,9 +107,9 @@ function gatewayEntry({ name, pathName, baseUrl, transport = 'http', description
   };
 }
 
-function upstreamEntry(row, config, { format, plaintext }) {
-  const variables = [];
-  const entry = {};
+function upstreamEntry(row: McpServerRow, config: McpConfig, { format, plaintext }: ExportFlags) {
+  const variables: ExportVariable[] = [];
+  const entry: { [key: string]: unknown } = {};
   if (row.transport === 'stdio') {
     if (format === 'ccswitch') entry.type = 'stdio';
     entry.command = config.command;
@@ -52,7 +119,7 @@ function upstreamEntry(row, config, { format, plaintext }) {
     entry.type = row.transport;
     entry.url = config.url;
   }
-  const env = {};
+  const env: { [key: string]: string } = {};
   for (const item of config.env) {
     if (plaintext) env[item.key] = item.value;
     else {
@@ -69,7 +136,7 @@ function upstreamEntry(row, config, { format, plaintext }) {
   }
   if (Object.keys(env).length) entry.env = env;
   if (row.transport !== 'stdio') {
-    const headers = {};
+    const headers: { [key: string]: string } = {};
     for (const item of config.headers) {
       if (plaintext) headers[item.key] = item.value;
       else {
@@ -89,7 +156,7 @@ function upstreamEntry(row, config, { format, plaintext }) {
   return { entry, variables };
 }
 
-function resolveFlags(format, plaintext, confirm) {
+function resolveFlags(format: unknown, plaintext: unknown, confirm: unknown) {
   const exportFormat = String(format || 'claude').toLowerCase();
   if (!MCP_EXPORT_FORMATS.includes(exportFormat)) {
     throw new HttpError(400, '导出格式只支持 claude / ccswitch', {
@@ -106,13 +173,13 @@ function resolveFlags(format, plaintext, confirm) {
   return { exportFormat, includePlaintext: plaintext === true };
 }
 
-function addGateway(context, name, pathName) {
+function addGateway(context: ExportContext, name: string, pathName: unknown) {
   const built = gatewayEntry({ name, pathName, baseUrl: context.baseUrl });
   context.mcpServers[name] = built.entry;
   context.variables.push(built.variable);
 }
 
-function addResource(context, id, flags) {
+function addResource(context: ExportContext, id: unknown, flags: ExportFlags) {
   context.targetName = 'resource';
   context.targetId = Number(id ?? 0);
   if (context.targetId === 0) {
@@ -129,7 +196,7 @@ function addResource(context, id, flags) {
   }
 }
 
-function addAggregation(context, id) {
+function addAggregation(context: ExportContext, id: unknown) {
   const aggregation = context.repo.getAggregationRow(id);
   if (!aggregation) throw new HttpError(404, '聚合不存在', { code: 'not_found' });
   context.targetName = 'aggregation';
@@ -152,7 +219,7 @@ function addAggregation(context, id) {
   }
 }
 
-function addTarget(context, target, id, flags) {
+function addTarget(context: ExportContext, target: unknown, id: unknown, flags: ExportFlags): void {
   if (target === 'aggregation') {
     addAggregation(context, id);
     return;
@@ -175,7 +242,7 @@ function addTarget(context, target, id, flags) {
   }
 }
 
-function assertValidExportId(id) {
+function assertValidExportId(id: unknown) {
   if (id !== undefined && id !== null && (!Number.isInteger(Number(id)) || Number(id) < 0)) {
     throw new HttpError(422, '请求参数校验未通过', {
       code: 'validation_failed',
@@ -184,7 +251,7 @@ function assertValidExportId(id) {
   }
 }
 
-export function createExportService({ repo, crypto, clock = Date.now } = {}) {
+export function createExportService({ repo, crypto, clock = Date.now }: ExportServiceOptions = {}) {
   if (!repo || !crypto) throw new Error('createExportService 需要 repo 与 crypto');
   return {
     exportMcpConfig({
@@ -194,11 +261,11 @@ export function createExportService({ repo, crypto, clock = Date.now } = {}) {
       plaintext = false,
       confirm = false,
       publicInfo = {},
-    } = {}) {
+    }: ExportMcpConfigOptions = {}) {
       assertValidExportId(id);
       const { exportFormat, includePlaintext } = resolveFlags(format, plaintext, confirm);
       const baseUrl = publicInfo.baseUrl || '';
-      const context = {
+      const context: ExportContext = {
         repo,
         crypto,
         clock,
@@ -240,3 +307,6 @@ export function createExportService({ repo, crypto, clock = Date.now } = {}) {
     },
   };
 }
+
+/** 导出服务类型（由工厂推断；跨文件 `import type` 使用）。 */
+export type ExportService = ReturnType<typeof createExportService>;

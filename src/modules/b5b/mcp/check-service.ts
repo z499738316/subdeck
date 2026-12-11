@@ -5,13 +5,56 @@
  * 服务工厂只组装 ctx，检查流程在模块顶层复用。
  */
 import { HttpError } from '../../../infra/errors.js';
+import type { ToolCacheService } from './cache.js';
 import { upstreamRowOf } from './config.js';
+import type { McpCryptoService } from './crypto.js';
+import type { McpUpstreamPort, McpUpstreamResult } from './config.js';
+import type { McpRepository } from './repository.js';
 import { serializeMember, serializeServerView } from './serialize.js';
 import { sanitizeUpstreamMessage } from './text.js';
 
 const CHECK_ERROR_MAX = 200;
 
-export function sanitizeCheckError(value) {
+/** 检查上下文（notify 由组合根注入）。 */
+export interface CheckContext {
+  repo: McpRepository;
+  crypto: McpCryptoService;
+  cache: ToolCacheService;
+  upstream: McpUpstreamPort;
+  clock: () => number;
+  notify: (event: {
+    eventType: string;
+    eventKey: string;
+    name: string;
+    [key: string]: unknown;
+  }) => void;
+}
+
+/** 检查目标 id 组合。 */
+export interface CheckIds {
+  id?: unknown;
+  aggregationId?: unknown;
+}
+
+/** applyResult 入参。 */
+export interface ApplyResultInput {
+  serverKind: string;
+  ids: CheckIds;
+  name: string;
+  eventKey: string;
+  result: McpUpstreamResult;
+  checkedAt: string;
+  expectedCipher: string | null;
+}
+
+/** 工具 diff（added/removed 排序；toolCount 为去重后数量）。 */
+export interface ToolDiff {
+  added: string[];
+  removed: string[];
+  toolCount: number;
+}
+
+export function sanitizeCheckError(value: unknown) {
   let text = String(value || '');
   text = text.replace(
     /\bauthorization\s*:\s*(?:(?:bearer|basic|digest|token)\s+)?\S+/gi,
@@ -33,7 +76,7 @@ export function sanitizeCheckError(value) {
   return sanitizeUpstreamMessage(text.replace(/\s+/g, ' ').trim(), CHECK_ERROR_MAX);
 }
 
-export function computeToolDiff(previousTools, nextTools) {
+export function computeToolDiff(previousTools: unknown, nextTools: unknown): ToolDiff {
   const before = new Set(
     (Array.isArray(previousTools) ? previousTools : [])
       .map((tool) => String(tool?.name || ''))
@@ -51,7 +94,7 @@ export function computeToolDiff(previousTools, nextTools) {
   };
 }
 
-function isComplete(result) {
+function isComplete(result: McpUpstreamResult) {
   return Boolean(
     result &&
     result.status === 'on' &&
@@ -62,7 +105,14 @@ function isComplete(result) {
   );
 }
 
-function saveState(ctx, serverKind, ids, result, checkedAt, expectedCipher) {
+function saveState(
+  ctx: CheckContext,
+  serverKind: string,
+  ids: CheckIds,
+  result: McpUpstreamResult,
+  checkedAt: string,
+  expectedCipher: string | null,
+) {
   const error = sanitizeCheckError(result.error);
   if (serverKind === 'resource') {
     const info = ctx.repo.db
@@ -92,7 +142,7 @@ function saveState(ctx, serverKind, ids, result, checkedAt, expectedCipher) {
   return Number(info.changes) > 0;
 }
 
-function cleanupRemoved(ctx, serverKind, ids, removed) {
+function cleanupRemoved(ctx: CheckContext, serverKind: string, ids: CheckIds, removed: string[]) {
   if (!removed.length) return;
   if (serverKind === 'resource') {
     const remove = ctx.repo.db.prepare(
@@ -107,7 +157,10 @@ function cleanupRemoved(ctx, serverKind, ids, removed) {
   for (const name of removed) remove.run(Number(ids.aggregationId), Number(ids.id), name);
 }
 
-function applyResult(ctx, { serverKind, ids, name, eventKey, result, checkedAt, expectedCipher }) {
+function applyResult(
+  ctx: CheckContext,
+  { serverKind, ids, name, eventKey, result, checkedAt, expectedCipher }: ApplyResultInput,
+) {
   // 上游检查期间配置被修改/删除时，UPDATE 影响 0 行：丢弃本次结果，
   // 不覆盖新配置状态、不写工具缓存、不删除新偏好、不发通知。
   if (!saveState(ctx, serverKind, ids, result, checkedAt, expectedCipher)) {
@@ -127,7 +180,7 @@ function applyResult(ctx, { serverKind, ids, name, eventKey, result, checkedAt, 
   return { discarded: false, diff };
 }
 
-function payload(result, checkedAt, diff) {
+function payload(result: McpUpstreamResult, checkedAt: string, diff: ToolDiff | null) {
   return {
     status: result.status,
     httpStatus: 0,
@@ -140,7 +193,7 @@ function payload(result, checkedAt, diff) {
   };
 }
 
-async function checkResource(ctx, id) {
+async function checkResource(ctx: CheckContext, id: unknown) {
   const row = ctx.repo.getResourceRow(id);
   if (!row) throw new HttpError(404, 'MCP 服务器不存在', { code: 'not_found' });
   const result = await ctx.upstream.checkUpstream(upstreamRowOf(ctx.crypto, row));
@@ -165,7 +218,7 @@ async function checkResource(ctx, id) {
   };
 }
 
-async function checkMember(ctx, aggregationId, serverId) {
+async function checkMember(ctx: CheckContext, aggregationId: unknown, serverId: unknown) {
   const aggregation = ctx.repo.getAggregationRow(aggregationId);
   if (!aggregation) throw new HttpError(404, '聚合不存在', { code: 'not_found' });
   const row = ctx.repo.getMemberRow(aggregationId, serverId);
@@ -192,7 +245,7 @@ async function checkMember(ctx, aggregationId, serverId) {
   };
 }
 
-async function checkAggregation(ctx, aggregationId) {
+async function checkAggregation(ctx: CheckContext, aggregationId: unknown) {
   const aggregation = ctx.repo.getAggregationRow(aggregationId);
   if (!aggregation) throw new HttpError(404, '聚合不存在', { code: 'not_found' });
   const results = [];
@@ -209,12 +262,28 @@ export function createCheckService({
   upstream,
   clock = Date.now,
   notify = () => {},
+}: {
+  repo?: McpRepository;
+  crypto?: McpCryptoService;
+  cache?: ToolCacheService;
+  upstream?: McpUpstreamPort;
+  clock?: () => number;
+  notify?: (event: {
+    eventType: string;
+    eventKey: string;
+    name: string;
+    [key: string]: unknown;
+  }) => void;
 } = {}) {
   if (!repo || !upstream) throw new Error('createCheckService 需要 repo 与 upstream');
-  const ctx = { repo, crypto, cache, upstream, clock, notify };
+  const ctx: CheckContext = { repo, crypto, cache, upstream, clock, notify };
   return {
-    checkResource: (id) => checkResource(ctx, id),
-    checkMember: (aggregationId, serverId) => checkMember(ctx, aggregationId, serverId),
-    checkAggregation: (aggregationId) => checkAggregation(ctx, aggregationId),
+    checkResource: (id: unknown) => checkResource(ctx, id),
+    checkMember: (aggregationId: unknown, serverId: unknown) =>
+      checkMember(ctx, aggregationId, serverId),
+    checkAggregation: (aggregationId: unknown) => checkAggregation(ctx, aggregationId),
   };
 }
+
+/** 检查服务类型（由工厂推断；跨文件 `import type` 使用）。 */
+export type CheckService = ReturnType<typeof createCheckService>;

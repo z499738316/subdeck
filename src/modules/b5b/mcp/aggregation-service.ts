@@ -5,21 +5,51 @@
  */
 import { HttpError } from '../../../infra/errors.js';
 import { isAggregateExpired, normalizeExpiryInput } from '../../../shared/aggregate-expiry.js';
+import type { ToolCacheService } from './cache.js';
 import { decodeMcpConfig } from './config.js';
+import type { McpCryptoService } from './crypto.js';
 import { MCP_NAME_MAX } from './constants.js';
 import { normalizeAggregationInput, normalizeMcpServerInput } from './normalize.js';
+import type { McpInputObject } from './normalize-validation.js';
+import type { McpAggregationRow, McpAggregationServerRow, McpRepository } from './repository.js';
 import { serializeAggregation, serializeMember } from './serialize.js';
+import type { McpPublicInfo } from './serialize.js';
 import { assertMcpSlug, generateMcpSlug, nextAggregationId, nextMemberId } from './slug.js';
+
+/** 聚合服务上下文。 */
+export interface AggregationContext {
+  repo: McpRepository;
+  crypto: McpCryptoService;
+  cache: ToolCacheService;
+  dataDir: string;
+  clock: () => number;
+}
+
+/** 归一化后的聚合值（expiresAt 为已校验的 ISO 或 null）。 */
+export interface NormalizedAggregation {
+  name: string;
+  description: string;
+  enabled: boolean;
+  expiresAt: string | null;
+}
 
 function notFound(message = '聚合不存在') {
   return new HttpError(404, message, { code: 'not_found' });
 }
 
-function slugConflict(message) {
+function slugConflict(message: string) {
   return new HttpError(409, message, { code: 'slug_conflict' });
 }
 
-function normalizeAggregation({ input, existing, repo }) {
+function normalizeAggregation({
+  input,
+  existing,
+  repo,
+}: {
+  input: McpInputObject | null;
+  existing: McpAggregationRow | null;
+  repo: McpRepository;
+}): NormalizedAggregation & { slug: string } {
   const value = normalizeAggregationInput(input, existing);
   const expiry = normalizeExpiryInput(
     input.expiresAt === undefined ? (existing ? existing.expires_at : null) : input.expiresAt,
@@ -46,13 +76,17 @@ function normalizeAggregation({ input, existing, repo }) {
   return { ...value, slug, expiresAt: expiry.value };
 }
 
-function assertAggregationExists(ctx, id) {
+function assertAggregationExists(ctx: AggregationContext, id: unknown): McpAggregationRow {
   const row = ctx.repo.getAggregationRow(id);
   if (!row) throw notFound();
   return row;
 }
 
-function createAggregation(ctx, input = {}, publicInfo = {}) {
+function createAggregation(
+  ctx: AggregationContext,
+  input: McpInputObject = {},
+  publicInfo: McpPublicInfo = {},
+) {
   const value = normalizeAggregation({ input, existing: null, repo: ctx.repo });
   let slug = value.slug;
   if (!slug) {
@@ -80,7 +114,12 @@ function createAggregation(ctx, input = {}, publicInfo = {}) {
   );
 }
 
-function updateAggregation(ctx, id, input = {}, publicInfo = {}) {
+function updateAggregation(
+  ctx: AggregationContext,
+  id: unknown,
+  input: McpInputObject = {},
+  publicInfo: McpPublicInfo = {},
+) {
   const row = assertAggregationExists(ctx, id);
   const value = normalizeAggregation({ input, existing: row, repo: ctx.repo });
   const expiredBefore = isAggregateExpired(row.expires_at, Number(ctx.clock()));
@@ -112,13 +151,17 @@ function updateAggregation(ctx, id, input = {}, publicInfo = {}) {
   return serializeAggregation(context, ctx.repo.getAggregationRow(id), publicInfo);
 }
 
-function removeAggregation(ctx, id, { confirm } = {}) {
+function removeAggregation(
+  ctx: AggregationContext,
+  id: unknown,
+  { confirm }: { confirm?: unknown } = {},
+) {
   if (confirm !== true) {
     throw new HttpError(400, '删除聚合需要确认', { code: 'confirmation_required' });
   }
   const row = assertAggregationExists(ctx, id);
   const members = ctx.repo.listMemberRows(id);
-  let tokenIds = [];
+  let tokenIds: number[] = [];
   ctx.repo.transaction(() => {
     tokenIds = ctx.repo.db
       .prepare(
@@ -150,7 +193,12 @@ function removeAggregation(ctx, id, { confirm } = {}) {
   };
 }
 
-function resolveMemberSlug(ctx, aggregationId, input, existingRow = null) {
+function resolveMemberSlug(
+  ctx: AggregationContext,
+  aggregationId: unknown,
+  input: McpInputObject,
+  existingRow: McpAggregationServerRow | null = null,
+): string {
   if (input?.slug !== undefined && String(input.slug).trim() !== '') {
     const slug = assertMcpSlug(input.slug);
     if (
@@ -169,7 +217,7 @@ function resolveMemberSlug(ctx, aggregationId, input, existingRow = null) {
   });
 }
 
-function createMember(ctx, aggregationId, input = {}) {
+function createMember(ctx: AggregationContext, aggregationId: unknown, input: McpInputObject = {}) {
   const aggregation = assertAggregationExists(ctx, aggregationId);
   const value = normalizeMcpServerInput({ dataDir: ctx.dataDir }, input, null, { kind: 'member' });
   const slug = resolveMemberSlug(ctx, aggregation.id, input);
@@ -196,7 +244,12 @@ function createMember(ctx, aggregationId, input = {}) {
   return serializeMember(context, ctx.repo.getMemberRow(aggregation.id, info.lastInsertRowid));
 }
 
-function updateMember(ctx, aggregationId, serverId, input = {}) {
+function updateMember(
+  ctx: AggregationContext,
+  aggregationId: unknown,
+  serverId: unknown,
+  input: McpInputObject = {},
+) {
   assertAggregationExists(ctx, aggregationId);
   const row = ctx.repo.getMemberRow(aggregationId, serverId);
   if (!row) throw notFound('聚合内 MCP 不存在');
@@ -242,7 +295,7 @@ function updateMember(ctx, aggregationId, serverId, input = {}) {
   return serializeMember(context, ctx.repo.getMemberRow(aggregationId, serverId));
 }
 
-function removeMember(ctx, aggregationId, serverId) {
+function removeMember(ctx: AggregationContext, aggregationId: unknown, serverId: unknown) {
   assertAggregationExists(ctx, aggregationId);
   const row = ctx.repo.getMemberRow(aggregationId, serverId);
   if (!row) throw notFound('聚合内 MCP 不存在');
@@ -265,21 +318,34 @@ export function createAggregationService({
   cache,
   dataDir = '',
   clock = Date.now,
+}: {
+  repo?: McpRepository;
+  crypto?: McpCryptoService;
+  cache?: ToolCacheService;
+  dataDir?: string;
+  clock?: () => number;
 } = {}) {
   if (!repo || !crypto) throw new Error('createAggregationService 需要 repo 与 crypto');
-  const ctx = { repo, crypto, cache, dataDir, clock };
+  const ctx: AggregationContext = { repo, crypto, cache, dataDir, clock };
   return {
-    assertExists: (id) => assertAggregationExists(ctx, id),
-    create: (input, publicInfo) => createAggregation(ctx, input, publicInfo),
-    update: (id, input, publicInfo) => updateAggregation(ctx, id, input, publicInfo),
-    remove: (id, options) => removeAggregation(ctx, id, options),
-    createMember: (aggregationId, input) => createMember(ctx, aggregationId, input),
-    updateMember: (aggregationId, serverId, input) =>
+    assertExists: (id: unknown) => assertAggregationExists(ctx, id),
+    create: (input: McpInputObject, publicInfo?: McpPublicInfo) =>
+      createAggregation(ctx, input, publicInfo),
+    update: (id: unknown, input: McpInputObject, publicInfo?: McpPublicInfo) =>
+      updateAggregation(ctx, id, input, publicInfo),
+    remove: (id: unknown, options?: { confirm?: unknown }) => removeAggregation(ctx, id, options),
+    createMember: (aggregationId: unknown, input: McpInputObject) =>
+      createMember(ctx, aggregationId, input),
+    updateMember: (aggregationId: unknown, serverId: unknown, input: McpInputObject) =>
       updateMember(ctx, aggregationId, serverId, input),
-    removeMember: (aggregationId, serverId) => removeMember(ctx, aggregationId, serverId),
-    serialize: (row, info) =>
+    removeMember: (aggregationId: unknown, serverId: unknown) =>
+      removeMember(ctx, aggregationId, serverId),
+    serialize: (row: McpAggregationRow, info?: McpPublicInfo) =>
       serializeAggregation({ repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock }, row, info),
-    serializeMember: (row) =>
+    serializeMember: (row: McpAggregationServerRow) =>
       serializeMember({ repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock }, row),
   };
 }
+
+/** 聚合服务类型（由工厂推断；跨文件 `import type` 使用）。 */
+export type AggregationService = ReturnType<typeof createAggregationService>;

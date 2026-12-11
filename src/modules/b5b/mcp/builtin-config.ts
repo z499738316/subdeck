@@ -10,8 +10,69 @@ import { TOOL_CATEGORIES, TOOL_CATEGORY_LABELS } from '../../../shared/tool-regi
 import { BUILTIN_SERVER_ID, MCP_SERVER_NAME } from './constants.js';
 import { CATEGORY_PREF_PREFIX, PROFILE_KEYS } from './profiles.js';
 import { builtinHealthView, builtinTokenView, builtinToolView } from './builtin-view.js';
+import type { BuiltinService, McpToolLike } from './profiles.js';
+import type { McpInputObject } from './normalize-validation.js';
+import type { McpBuiltinTokenRow, McpRepository } from './repository.js';
+import type { McpPublicInfo } from './serialize.js';
 
-function toolConfigRow(tool, { prefs, categories, lastUsed, builtin }) {
+/** 内置配置服务上下文。 */
+export interface BuiltinConfigContext {
+  repo: McpRepository;
+  builtin: BuiltinService;
+  clock: () => number;
+}
+
+/** 内置工具配置行（派生视图）。 */
+export interface BuiltinToolConfigRow {
+  name: string;
+  title: unknown;
+  label: unknown;
+  description: unknown;
+  category: string;
+  permission: string;
+  risk: string;
+  riskKind: string;
+  riskNotes: string;
+  scopes: unknown;
+  mcpExposed: boolean;
+  defaultEnabled: boolean;
+  enabled: boolean;
+  available: boolean;
+  dependencyAvailable: boolean;
+  unavailableReason: string;
+  lastUsedAt: unknown;
+  settingsHash: string;
+}
+
+/** 内置 Token 摘要项（只读，无 hash）。 */
+export interface BuiltinTokenItem {
+  id: number;
+  name: string;
+  endpointType: string;
+  endpointId: number;
+  tokenPrefix: string;
+  prefix: string;
+  profile: string;
+  status: string;
+}
+
+/** 内置开关变更项（[tool_name 或 category:<name>, enabled]）。 */
+export type BuiltinChange = [string, boolean];
+
+function toolConfigRow(
+  tool: McpToolLike,
+  {
+    prefs,
+    categories,
+    lastUsed,
+    builtin,
+  }: {
+    prefs: Map<string, boolean>;
+    categories: Map<string, boolean>;
+    lastUsed: Map<string, unknown>;
+    builtin: BuiltinService;
+  },
+): BuiltinToolConfigRow {
   const exposed = Boolean(tool.mcpExposed && tool.risk !== 'write');
   const dependency = builtin.toolDependencyStatus(tool);
   const permission = builtin.toolPermission(tool);
@@ -26,12 +87,7 @@ function toolConfigRow(tool, { prefs, categories, lastUsed, builtin }) {
     description: tool.description,
     category: tool.category,
     permission,
-    risk:
-      {
-        read: 'low',
-        network: 'medium',
-        write: 'high',
-      }[tool.risk] || 'low',
+    risk: { read: 'low', network: 'medium', write: 'high' }[tool.risk] || 'low',
     riskKind: tool.risk,
     riskNotes:
       tool.risk === 'network'
@@ -51,8 +107,8 @@ function toolConfigRow(tool, { prefs, categories, lastUsed, builtin }) {
   };
 }
 
-function categoryRows(tools) {
-  return TOOL_CATEGORIES.map((category) => {
+function categoryRows(tools: BuiltinToolConfigRow[]) {
+  return TOOL_CATEGORIES.map((category: keyof typeof TOOL_CATEGORY_LABELS) => {
     const list = tools.filter((tool) => tool.category === category);
     const exposed = list.filter((tool) => tool.mcpExposed);
     const enabledCount = exposed.filter((tool) => tool.enabled).length;
@@ -88,8 +144,8 @@ function categoryRows(tools) {
 }
 
 // 内置 Token 摘要只读；调用方保证不会序列化 token_hash。
-function builtinTokenItems(rows, now) {
-  const items = rows.map((row) => ({
+function builtinTokenItems(rows: McpBuiltinTokenRow[], now: number) {
+  const items: BuiltinTokenItem[] = rows.map((row) => ({
     id: Number(row.id),
     name: row.name,
     endpointType: row.endpoint_type,
@@ -104,29 +160,29 @@ function builtinTokenItems(rows, now) {
           ? 'expired'
           : 'active',
   }));
-  const summary = { active: 0, expired: 0, revoked: 0 };
+  const summary: { [key: string]: number } = { active: 0, expired: 0, revoked: 0 };
   for (const item of items) summary[item.status] += 1;
   return { items, summary };
 }
 
-function getMcpBuiltinEnabled(ctx) {
+function getMcpBuiltinEnabled(ctx: BuiltinConfigContext) {
   return String(ctx.builtin.setting('mcp_builtin_enabled', '1')) !== '0';
 }
 
-function setMcpBuiltinEnabled(ctx, enabled) {
+function setMcpBuiltinEnabled(ctx: BuiltinConfigContext, enabled: unknown) {
   ctx.repo.upsertSetting('mcp_builtin_enabled', enabled ? '1' : '0');
   return getMcpBuiltinEnabled(ctx);
 }
 
-function getPublicBaseUrlSetting(ctx) {
+function getPublicBaseUrlSetting(ctx: BuiltinConfigContext) {
   return String(ctx.builtin.setting('public_base_url', '') || '').trim();
 }
 
-function toolsVersion(ctx) {
+function toolsVersion(ctx: BuiltinConfigContext) {
   return Number(ctx.builtin.setting('mcp_tools_version', '1')) || 1;
 }
 
-function getMcpToolConfigForClient(ctx) {
+function getMcpToolConfigForClient(ctx: BuiltinConfigContext) {
   const { builtin } = ctx;
   const prefs = builtin.getToolPrefs(BUILTIN_SERVER_ID);
   const categories = builtin.getCategoryPrefs();
@@ -151,14 +207,17 @@ function getMcpToolConfigForClient(ctx) {
   };
 }
 
-function builtinMcpServerItem(ctx, publicInfo = {}) {
+function builtinMcpServerItem(
+  ctx: BuiltinConfigContext,
+  publicInfo: McpPublicInfo = {},
+): { [key: string]: unknown } {
   const { repo, builtin } = ctx;
   const baseUrl = publicInfo.baseUrl || '';
   const enabled = getMcpBuiltinEnabled(ctx);
   const stats = builtin.builtinToolStats();
   const rows = repo.db
     .prepare("SELECT * FROM mcp_tokens WHERE endpoint_type = 'resource' AND endpoint_id = 0")
-    .all();
+    .all() as McpBuiltinTokenRow[];
   const { items, summary } = builtinTokenItems(rows, Number(ctx.clock()));
   const path = '/mcp/s/subdeck';
   return {
@@ -208,17 +267,22 @@ function builtinMcpServerItem(ctx, publicInfo = {}) {
   };
 }
 
-function collectBuiltinChanges(ctx, input) {
+function collectBuiltinChanges(
+  ctx: BuiltinConfigContext,
+  input: McpInputObject | null,
+): BuiltinChange[] {
   const { builtin } = ctx;
-  const source = input && typeof input === 'object' ? input : {};
+  const source: McpInputObject = input && typeof input === 'object' ? input : {};
   const prefs = source.prefs && typeof source.prefs === 'object' ? source.prefs : null;
   const category = typeof source.category === 'string' ? source.category : '';
   const toolDraft = source.tools && typeof source.tools === 'object' ? source.tools : null;
   const categoryDraft =
     source.categories && typeof source.categories === 'object' ? source.categories : null;
-  const known = new Map(builtin.AI_TOOL_REGISTRY.map((tool) => [tool.name, tool]));
-  const changes = [];
-  const unknown = (name) =>
+  const known = new Map<string, McpToolLike>(
+    builtin.AI_TOOL_REGISTRY.map((tool): [string, McpToolLike] => [tool.name, tool]),
+  );
+  const changes: BuiltinChange[] = [];
+  const unknown = (name: unknown) =>
     new HttpError(400, `未知工具：${name}`, {
       code: 'unknown_tool',
       details: { tool: String(name) },
@@ -254,7 +318,7 @@ function collectBuiltinChanges(ctx, input) {
   return changes;
 }
 
-function applyBuiltinChanges(ctx, changes) {
+function applyBuiltinChanges(ctx: BuiltinConfigContext, changes: BuiltinChange[]) {
   const { repo, builtin } = ctx;
   const timestamp = new Date(Number(ctx.clock())).toISOString();
   const upsert = repo.db.prepare(
@@ -262,7 +326,7 @@ function applyBuiltinChanges(ctx, changes) {
      ON CONFLICT(server_id, tool_name) DO UPDATE SET
        enabled = excluded.enabled, updated_at = excluded.updated_at`,
   );
-  const upserted = new Set();
+  const upserted = new Set<string>();
   for (const [key, enabled] of changes) {
     upsert.run(BUILTIN_SERVER_ID, key, enabled ? 1 : 0, timestamp);
     upserted.add(key);
@@ -290,7 +354,7 @@ function applyBuiltinChanges(ctx, changes) {
   };
 }
 
-function updateMcpToolPrefs(ctx, input = {}) {
+function updateMcpToolPrefs(ctx: BuiltinConfigContext, input: McpInputObject = {}) {
   const changes = collectBuiltinChanges(ctx, input);
   if (!changes.length) {
     throw new HttpError(400, '没有可更新的工具', { code: 'invalid_params' });
@@ -307,7 +371,7 @@ function updateMcpToolPrefs(ctx, input = {}) {
   };
 }
 
-function resetMcpToolPrefs(ctx) {
+function resetMcpToolPrefs(ctx: BuiltinConfigContext) {
   ctx.repo.deleteResourceToolPrefs(BUILTIN_SERVER_ID);
   const version = (Number(ctx.builtin.setting('mcp_tools_version', '1')) || 1) + 1;
   ctx.repo.upsertSetting('mcp_tools_version', String(version));
@@ -319,7 +383,11 @@ function resetMcpToolPrefs(ctx) {
   };
 }
 
-function toolPreviewPayload(ctx, profile = 'readonly', toolScope = undefined) {
+function toolPreviewPayload(
+  ctx: BuiltinConfigContext,
+  profile: unknown = 'readonly',
+  toolScope: unknown = undefined,
+) {
   if (!PROFILE_KEYS.has(String(profile || ''))) {
     throw new HttpError(400, '未知 Profile', {
       code: 'invalid_profile',
@@ -345,7 +413,10 @@ function toolPreviewPayload(ctx, profile = 'readonly', toolScope = undefined) {
   };
 }
 
-function builtinCheckPayload(ctx, publicInfo) {
+function builtinCheckPayload(
+  ctx: BuiltinConfigContext,
+  publicInfo: McpPublicInfo,
+): { [key: string]: unknown } {
   const server = builtinMcpServerItem(ctx, publicInfo);
   return {
     server,
@@ -362,18 +433,30 @@ function builtinCheckPayload(ctx, publicInfo) {
   };
 }
 
-export function createBuiltinConfigService({ repo, builtin, clock = Date.now } = {}) {
+export function createBuiltinConfigService({
+  repo,
+  builtin,
+  clock = Date.now,
+}: {
+  repo?: McpRepository;
+  builtin?: BuiltinService;
+  clock?: () => number;
+} = {}) {
   if (!repo || !builtin) throw new Error('createBuiltinConfigService 需要 repo 与 builtin');
-  const ctx = { repo, builtin, clock };
+  const ctx: BuiltinConfigContext = { repo, builtin, clock };
   return {
     getMcpBuiltinEnabled: () => getMcpBuiltinEnabled(ctx),
-    setMcpBuiltinEnabled: (enabled) => setMcpBuiltinEnabled(ctx, enabled),
+    setMcpBuiltinEnabled: (enabled: unknown) => setMcpBuiltinEnabled(ctx, enabled),
     getPublicBaseUrlSetting: () => getPublicBaseUrlSetting(ctx),
     getMcpToolConfigForClient: () => getMcpToolConfigForClient(ctx),
-    builtinMcpServerItem: (publicInfo) => builtinMcpServerItem(ctx, publicInfo),
-    updateMcpToolPrefs: (input) => updateMcpToolPrefs(ctx, input),
+    builtinMcpServerItem: (publicInfo?: McpPublicInfo) => builtinMcpServerItem(ctx, publicInfo),
+    updateMcpToolPrefs: (input?: McpInputObject) => updateMcpToolPrefs(ctx, input),
     resetMcpToolPrefs: () => resetMcpToolPrefs(ctx),
-    toolPreviewPayload: (profile, toolScope) => toolPreviewPayload(ctx, profile, toolScope),
-    builtinCheckPayload: (publicInfo) => builtinCheckPayload(ctx, publicInfo),
+    toolPreviewPayload: (profile?: unknown, toolScope?: unknown) =>
+      toolPreviewPayload(ctx, profile, toolScope),
+    builtinCheckPayload: (publicInfo?: McpPublicInfo) => builtinCheckPayload(ctx, publicInfo),
   };
 }
+
+/** 内置配置服务类型（由工厂推断；跨文件 `import type` 使用）。 */
+export type BuiltinConfigService = ReturnType<typeof createBuiltinConfigService>;

@@ -3,15 +3,56 @@
  * 但 env/header 只给计数（不给键名/值），lastError 输出前脱敏，绝不含
  * config_cipher、Token 哈希或明文。
  */
+import type { PlatformDatabase } from '../../../types/db.js';
 import { buildPublicUrl, decodeMcpConfig } from './config.js';
+import type { McpCryptoService } from './crypto.js';
+import type { McpToolEntry } from './cache.js';
+import type {
+  McpAggregationRow,
+  McpAggregationServerRow,
+  McpRepository,
+  McpServerRow,
+  McpTokenStatusRow,
+  McpToolCacheRow,
+} from './repository.js';
 import { sanitizeUpstreamMessage } from './text.js';
 
-function tokenCounts(db, endpointType, endpointId, nowMs) {
+/** 公开地址 seam 传入的附加信息（路由层解析，可能是相对地址）。 */
+export interface McpPublicInfo {
+  baseUrl?: unknown;
+  urlSource?: unknown;
+  publicUrlAvailable?: unknown;
+  warning?: unknown;
+}
+
+/** 序列化上下文（跨服务复用同一组注入端口）。 */
+export interface SerializeContext {
+  repo: McpRepository;
+  crypto: McpCryptoService;
+  clock?: () => number;
+}
+
+/** 聚合健康视图的行投影。 */
+interface MemberHealthInput {
+  enabled: unknown;
+  lastCheckStatus?: string;
+  lastCheckAt?: string;
+  lastError?: string;
+  lastErrorCode?: string;
+  toolCount?: number;
+}
+
+function tokenCounts(
+  db: PlatformDatabase,
+  endpointType: unknown,
+  endpointId: unknown,
+  nowMs: unknown,
+) {
   const rows = db
     .prepare(
       'SELECT revoked_at, enabled, expires_at FROM mcp_tokens WHERE endpoint_type = ? AND endpoint_id = ?',
     )
-    .all(String(endpointType), Number(endpointId));
+    .all(String(endpointType), Number(endpointId)) as McpTokenStatusRow[];
   const now = Number(nowMs);
   const summary = { total: rows.length, active: 0, expired: 0, revoked: 0 };
   for (const row of rows) {
@@ -22,7 +63,7 @@ function tokenCounts(db, endpointType, endpointId, nowMs) {
   return summary;
 }
 
-function parseCache(row) {
+function parseCache(row: McpToolCacheRow | null): McpToolEntry[] | null {
   if (!row) return null;
   try {
     const parsed = JSON.parse(row.tools_json || '[]');
@@ -32,7 +73,7 @@ function parseCache(row) {
   }
 }
 
-function toolCounts(repo, serverKind, serverId) {
+function toolCounts(repo: McpRepository, serverKind: string, serverId: unknown) {
   const cache = repo.getToolCache(serverKind, serverId);
   const tools = parseCache(cache);
   return {
@@ -41,11 +82,11 @@ function toolCounts(repo, serverKind, serverId) {
   };
 }
 
-function safeError(value) {
+function safeError(value: unknown) {
   return sanitizeUpstreamMessage(value);
 }
 
-function healthOf(row, toolCount) {
+function healthOf(row: McpServerRow | McpAggregationServerRow, toolCount: number) {
   return {
     status: row.last_check_status || 'unknown',
     lastCheckAt: row.last_check_at || '',
@@ -55,7 +96,11 @@ function healthOf(row, toolCount) {
   };
 }
 
-export function serializeServerView({ repo, crypto, clock }, row, publicInfo = {}) {
+export function serializeServerView(
+  { repo, crypto, clock }: SerializeContext,
+  row: McpServerRow,
+  publicInfo: McpPublicInfo = {},
+) {
   const config = decodeMcpConfig(crypto, row.config_cipher);
   const path = `/mcp/s/${row.slug}`;
   const baseUrl = publicInfo.baseUrl || '';
@@ -98,7 +143,7 @@ export function serializeServerView({ repo, crypto, clock }, row, publicInfo = {
   };
 }
 
-export function serializeMember({ repo, crypto }, row) {
+export function serializeMember({ repo, crypto }: SerializeContext, row: McpAggregationServerRow) {
   const config = decodeMcpConfig(crypto, row.config_cipher);
   const tools = toolCounts(repo, 'aggregation_server', row.id);
   return {
@@ -124,7 +169,7 @@ export function serializeMember({ repo, crypto }, row) {
   };
 }
 
-function aggregationHealth(members) {
+function aggregationHealth(members: MemberHealthInput[]) {
   const enabled = members.filter((item) => item.enabled);
   if (!enabled.length) return { status: 'on', lastCheckAt: '', lastError: '', toolCount: 0 };
   const statuses = enabled.map((item) => item.lastCheckStatus || 'unknown');
@@ -144,7 +189,11 @@ function aggregationHealth(members) {
   return { status, lastCheckAt, lastError: safeError(lastError), lastErrorCode, toolCount };
 }
 
-export function serializeAggregation({ repo, crypto, clock }, row, publicInfo = {}) {
+export function serializeAggregation(
+  { repo, crypto, clock }: SerializeContext,
+  row: McpAggregationRow,
+  publicInfo: McpPublicInfo = {},
+) {
   const members = repo
     .listMemberRows(row.id)
     .map((member) => serializeMember({ repo, crypto, clock }, member));
@@ -178,10 +227,18 @@ export function serializeAggregation({ repo, crypto, clock }, row, publicInfo = 
   };
 }
 
-export function serializeServerViewList(context, rows, publicInfo) {
+export function serializeServerViewList(
+  context: SerializeContext,
+  rows: McpServerRow[],
+  publicInfo?: McpPublicInfo,
+) {
   return rows.map((row) => serializeServerView(context, row, publicInfo));
 }
 
-export function serializeAggregationList(context, rows, publicInfo) {
+export function serializeAggregationList(
+  context: SerializeContext,
+  rows: McpAggregationRow[],
+  publicInfo?: McpPublicInfo,
+) {
   return rows.map((row) => serializeAggregation(context, row, publicInfo));
 }

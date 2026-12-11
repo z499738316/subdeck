@@ -344,6 +344,32 @@ const MIGRATED_B5A_TS = [
   'src/modules/b5a/gateway/quota.ts',
   'src/modules/b5a/gateway/runtime.ts',
 ];
+// 批次 6b：b5b/mcp 顶层 23/23 全部 .ts 必须仍在本测试的扫描集合内（gateway/upstream 留 6c）。
+const MIGRATED_B5B_TS = [
+  'src/modules/b5b/mcp/admin-service.ts',
+  'src/modules/b5b/mcp/aggregation-service.ts',
+  'src/modules/b5b/mcp/builtin-config.ts',
+  'src/modules/b5b/mcp/builtin-view.ts',
+  'src/modules/b5b/mcp/cache.ts',
+  'src/modules/b5b/mcp/check-service.ts',
+  'src/modules/b5b/mcp/config.ts',
+  'src/modules/b5b/mcp/constants.ts',
+  'src/modules/b5b/mcp/crypto.ts',
+  'src/modules/b5b/mcp/export-service.ts',
+  'src/modules/b5b/mcp/normalize-server.ts',
+  'src/modules/b5b/mcp/normalize-validation.ts',
+  'src/modules/b5b/mcp/normalize.ts',
+  'src/modules/b5b/mcp/profiles.ts',
+  'src/modules/b5b/mcp/repository.ts',
+  'src/modules/b5b/mcp/resource-service.ts',
+  'src/modules/b5b/mcp/serialize.ts',
+  'src/modules/b5b/mcp/slug.ts',
+  'src/modules/b5b/mcp/test-call-service.ts',
+  'src/modules/b5b/mcp/text.ts',
+  'src/modules/b5b/mcp/token-scope.ts',
+  'src/modules/b5b/mcp/token-service.ts',
+  'src/modules/b5b/mcp/tools-service.ts',
+];
 MIGRATED_MODULE_TS.push(
   ...MIGRATED_LOGS_PROFILE_TS,
   ...MIGRATED_HOLIDAY_TS,
@@ -351,6 +377,7 @@ MIGRATED_MODULE_TS.push(
   ...MIGRATED_B3B_TS,
   ...MIGRATED_B3C_TS,
   ...MIGRATED_B5A_TS,
+  ...MIGRATED_B5B_TS,
 );
 
 test('B7：旧入口/旧 HTTP/旧 DB 文件全部不存在；server.js 只保留 Fastify 默认入口', () => {
@@ -377,8 +404,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    270,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a 的 270 个 modules .ts 必须全部被扫描',
+    293,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b 的 293 个 modules .ts 必须全部被扫描',
   );
   for (const rel of scanned) {
     const file = path.join(REPO_ROOT, rel);

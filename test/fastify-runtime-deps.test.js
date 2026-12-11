@@ -184,7 +184,7 @@ test('src/shared/ai 顶层 6 个 .ts 在运行时扫描集合，且只允许相�
   }
 });
 
-// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a：modules 迁移目录与总数（270）。
+// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b：modules 迁移目录与总数（293）。
 const MIGRATED_MODULE_DIRS = Object.freeze([
   ['auth', 10],
   ['settings', 9],
@@ -196,6 +196,7 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['b3b', 123],
   ['b3c', 51],
   ['b5a', 10],
+  ['b5b', 23],
 ]);
 
 function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile) {
@@ -250,7 +251,7 @@ function assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFil
   return scanned;
 }
 
-test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a）', () => {
+test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b/mcp 顶层 23 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b）', () => {
   const runtime = new Set(
     listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
   );
@@ -293,12 +294,15 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     ['src/modules/b3c/safe-url.ts', ['node:dns/promises', 'node:dns']],
     // 批次 6a：b5a 仅 dispatch 既有的随机 UUID 与常量时间比较（逐文件登记，不全局放行）。
     ['src/modules/b5a/gateway/dispatch.ts', ['node:crypto']],
+    // 批次 6b：b5b/mcp 顶层仅两处既有 node 内置（逐文件登记，不全局放行）。
+    ['src/modules/b5b/mcp/token-service.ts', ['node:crypto']],
+    ['src/modules/b5b/mcp/normalize-validation.ts', ['node:fs', 'node:net', 'node:path']],
   ]);
   const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
   assert.equal(
     scanned.length,
-    270,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a 的 270 个 modules .ts 必须全部纳入运行时依赖扫描',
+    293,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b 的 293 个 modules .ts 必须全部纳入运行时依赖扫描',
   );
 });
 

@@ -1,8 +1,16 @@
 /* B5b MCP slug 规则（注入 repo）：沿用 shared/slug.js，冲突转 409，非法 400。 */
 import { HttpError } from '../../../infra/errors.js';
 import { buildSlug, ensureUnique, isReservedSlug, isValidSlug } from '../../../shared/slug.js';
+import type { McpRepository } from './repository.js';
 
-export function validateMcpSlug(value) {
+/** slug 校验结果（ok=false 时 reason 为 empty/too_long/format/reserved）。 */
+export interface McpSlugValidation {
+  ok: boolean;
+  reason?: string;
+  value?: string;
+}
+
+export function validateMcpSlug(value: unknown): McpSlugValidation {
   const slug = String(value ?? '').trim();
   if (!slug) return { ok: false, reason: 'empty' };
   if (slug.length > 56) return { ok: false, reason: 'too_long' };
@@ -11,7 +19,7 @@ export function validateMcpSlug(value) {
   return { ok: true, value: slug };
 }
 
-export function assertMcpSlug(value) {
+export function assertMcpSlug(value: unknown): string {
   const result = validateMcpSlug(value);
   if (!result.ok) {
     throw new HttpError(
@@ -26,7 +34,17 @@ export function assertMcpSlug(value) {
   return result.value;
 }
 
-export function generateMcpSlug({ name, prefix, id, exists }) {
+export function generateMcpSlug({
+  name,
+  prefix,
+  id,
+  exists,
+}: {
+  name: unknown;
+  prefix: string;
+  id: number;
+  exists: (candidate: string) => boolean;
+}): string {
   try {
     const base = buildSlug({ name, prefix, id, maxLength: 56 });
     return ensureUnique(base, exists, { maxLength: 56 });
@@ -40,19 +58,19 @@ export function generateMcpSlug({ name, prefix, id, exists }) {
   }
 }
 
-export function nextResourceId(repo) {
+export function nextResourceId(repo: McpRepository): number {
   return Number(
     repo.db.prepare('SELECT COALESCE(MAX(id), 0) + 1 AS next FROM mcp_servers').get().next,
   );
 }
 
-export function nextAggregationId(repo) {
+export function nextAggregationId(repo: McpRepository): number {
   return Number(
     repo.db.prepare('SELECT COALESCE(MAX(id), 0) + 1 AS next FROM mcp_aggregations').get().next,
   );
 }
 
-export function nextMemberId(repo, aggregationId) {
+export function nextMemberId(repo: McpRepository, aggregationId: unknown): number {
   return Number(
     repo.db
       .prepare(

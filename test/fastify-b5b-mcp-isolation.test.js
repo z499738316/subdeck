@@ -20,7 +20,7 @@ const GRAPH_ENTRIES = [
   'src/composition/b5b-services.js',
   'src/http/fastify/routes/b5b-mcp-routes.js',
   'src/http/fastify/contracts/b5b-mcp-contracts.js',
-  'src/modules/b5b/mcp/admin-service.js',
+  'src/modules/b5b/mcp/admin-service.ts',
   'src/modules/b5b/mcp/gateway/index.js',
   'src/modules/b5b/mcp/upstream/index.js',
 ];

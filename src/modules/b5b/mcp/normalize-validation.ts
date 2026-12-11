@@ -16,6 +16,28 @@ import {
   MCP_VALUE_MAX,
 } from './constants.js';
 
+/** 请求/被动输入的宽松对象（字段由既有 typeof/Array.isArray/正则守卫收窄）。 */
+export type McpInputObject = { [key: string]: unknown };
+
+/** env/header 键值对（只含字符串键与值）。 */
+export interface McpKeyValue {
+  key: string;
+  value: string;
+}
+
+/** 字段级校验错误（进入 HttpError.fieldErrors）。 */
+export interface FieldError {
+  field: string;
+  message: string;
+}
+
+/** normalizePairs 结果（value 为过滤后的键值对，errors 由调用方汇总）。 */
+export interface PairsResult {
+  value: McpKeyValue[];
+  errors: string[];
+  errorDetails: FieldError[];
+}
+
 export const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 export const HEADER_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 const SHELL_COMMANDS = new Set([
@@ -31,25 +53,25 @@ const SHELL_COMMANDS = new Set([
   'pwsh',
 ]);
 
-export function isControlFree(value) {
+export function isControlFree(value: unknown) {
   return ![...String(value ?? '')].some((ch) => ch < ' ' || ch === '\u007f');
 }
 
-export function validationError(message, pathName, code = 'invalid_config') {
+export function validationError(message: string, pathName: string, code = 'invalid_config') {
   return new HttpError(400, message, {
     code,
     fieldErrors: [{ path: pathName, message }],
   });
 }
 
-export function crossLayerError(kind, field) {
+export function crossLayerError(kind: string, field: string) {
   return new HttpError(422, '请求参数校验未通过', {
     code: 'validation_failed',
     fieldErrors: [{ path: `body.${field}`, message: '不支持的跨层字段' }],
   });
 }
 
-export function assertNoCrossLayerFields(source, kind) {
+export function assertNoCrossLayerFields(source: McpInputObject, kind: string) {
   const fields =
     kind === 'member'
       ? [
@@ -75,7 +97,7 @@ export function assertNoCrossLayerFields(source, kind) {
   }
 }
 
-export function readBoolean(value, fallback, field) {
+export function readBoolean(value: unknown, fallback: boolean, field: string) {
   if (value === undefined) return fallback;
   if (typeof value !== 'boolean') {
     throw new HttpError(422, '请求参数校验未通过', {
@@ -86,7 +108,7 @@ export function readBoolean(value, fallback, field) {
   return value;
 }
 
-export function checkStdioCommand(command, args) {
+export function checkStdioCommand(command: unknown, args: string[]) {
   const base = path.basename(String(command || '').trim()).toLowerCase();
   if (SHELL_COMMANDS.has(base)) {
     return { code: 'unsafe_command', message: '不允许使用 shell 作为 stdio 命令' };
@@ -100,7 +122,23 @@ export function checkStdioCommand(command, args) {
   return null;
 }
 
-export function validateStdioCwd(dataDir, raw) {
+/** cwd 校验结果（ok=false 时 message 为拒绝原因）。 */
+export interface StdioCwdResult {
+  ok: boolean;
+  value?: string;
+  message?: string;
+}
+
+/** stdio/上游传输归一化后的配置（config.host 供序列化/导出使用）。 */
+export interface NormalizedTransportConfig {
+  command: string;
+  args: string[];
+  url: string;
+  host: string;
+  cwd: string;
+}
+
+export function validateStdioCwd(dataDir: string, raw: unknown): StdioCwdResult {
   const value = String(raw ?? '').trim();
   if (!value) return { ok: true, value: '' };
   if (!path.isAbsolute(value)) return { ok: false, message: 'cwd 必须是绝对路径' };
@@ -130,9 +168,9 @@ export function validateStdioCwd(dataDir, raw) {
   return { ok: true, value: real };
 }
 
-function validateUpstreamUrl(transport, rawUrl, allowPrivate) {
-  const errors = [];
-  const errorDetails = [];
+function validateUpstreamUrl(transport: string, rawUrl: unknown, allowPrivate: boolean) {
+  const errors: string[] = [];
+  const errorDetails: FieldError[] = [];
   const url = String(rawUrl ?? '').trim();
   if (!url) {
     errors.push('http / sse / ws 服务器必须填写 URL');
@@ -177,9 +215,18 @@ function validateUpstreamUrl(transport, rawUrl, allowPrivate) {
   return { errors, errorDetails, url, host: parsed.host || '' };
 }
 
-function normalizePairs(cfg, label, { max, keyRe, existing, caseInsensitive }) {
-  const errors = [];
-  const errorDetails = [];
+function normalizePairs(
+  cfg: unknown,
+  label: string,
+  {
+    max,
+    keyRe,
+    existing,
+    caseInsensitive,
+  }: { max: number; keyRe: RegExp; existing?: unknown; caseInsensitive?: unknown },
+): PairsResult {
+  const errors: string[] = [];
+  const errorDetails: FieldError[] = [];
   const source = cfg === undefined ? existing : cfg;
   if (source === undefined) return { value: [], errors, errorDetails };
   if (!Array.isArray(source)) {
@@ -193,7 +240,7 @@ function normalizePairs(cfg, label, { max, keyRe, existing, caseInsensitive }) {
     return { value: [], errors, errorDetails };
   }
   const seen = new Set();
-  const value = [];
+  const value: McpKeyValue[] = [];
   for (const item of source) {
     const key = String(item?.key ?? '');
     const itemValue = String(item?.value ?? '');
@@ -219,7 +266,12 @@ function normalizePairs(cfg, label, { max, keyRe, existing, caseInsensitive }) {
   return { value, errors, errorDetails };
 }
 
-function normalizeStdioArgs(cfg, oldConfig, errors, errorDetails) {
+function normalizeStdioArgs(
+  cfg: McpInputObject,
+  oldConfig: { args: string[] },
+  errors: string[],
+  errorDetails: FieldError[],
+): string[] {
   if (cfg.args === undefined) return oldConfig.args;
   if (!Array.isArray(cfg.args)) {
     errors.push('参数必须是数组');
@@ -256,8 +308,14 @@ function normalizeStdioArgs(cfg, oldConfig, errors, errorDetails) {
   return cfg.args.filter((item) => typeof item === 'string');
 }
 
-function normalizeStdioConfig({ dataDir }, cfg, oldConfig, errors, errorDetails) {
-  let command = cfg.command !== undefined ? String(cfg.command ?? '') : oldConfig.command;
+function normalizeStdioConfig(
+  { dataDir }: { dataDir?: string },
+  cfg: McpInputObject,
+  oldConfig: { command: string; args: string[]; cwd: string },
+  errors: string[],
+  errorDetails: FieldError[],
+): NormalizedTransportConfig {
+  const command = cfg.command !== undefined ? String(cfg.command ?? '') : oldConfig.command;
   if (!String(command || '').trim()) {
     errors.push('stdio 服务器必须填写命令');
     errorDetails.push({ field: 'command', message: '命令不能为空' });
@@ -280,7 +338,14 @@ function normalizeStdioConfig({ dataDir }, cfg, oldConfig, errors, errorDetails)
   return { command, args, url: '', host: '', cwd };
 }
 
-function normalizeUpstreamConfig(transport, cfg, oldConfig, allowPrivate, errors, errorDetails) {
+function normalizeUpstreamConfig(
+  transport: string,
+  cfg: McpInputObject,
+  oldConfig: { url: string },
+  allowPrivate: boolean,
+  errors: string[],
+  errorDetails: FieldError[],
+): NormalizedTransportConfig {
   let url = oldConfig.url;
   if (cfg.url !== undefined) url = String(cfg.url ?? '').trim();
   const result = validateUpstreamUrl(transport, url, allowPrivate);

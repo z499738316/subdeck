@@ -497,6 +497,56 @@ const MIGRATED_B5A_JS = [
   'src/modules/b5a/gateway/runtime.js',
 ];
 
+// 批次 6b：b5b/mcp 顶层 23 个旧 .js 路径必须全部消失（同路径 .ts）；
+// gateway 13 .js / 0 .ts、upstream 11 .js / 0 .ts 原样留 6c，不对 b5b 整目录断言 0 .js。
+const MIGRATED_B5B_JS = [
+  'src/modules/b5b/mcp/admin-service.js',
+  'src/modules/b5b/mcp/aggregation-service.js',
+  'src/modules/b5b/mcp/builtin-config.js',
+  'src/modules/b5b/mcp/builtin-view.js',
+  'src/modules/b5b/mcp/cache.js',
+  'src/modules/b5b/mcp/check-service.js',
+  'src/modules/b5b/mcp/config.js',
+  'src/modules/b5b/mcp/constants.js',
+  'src/modules/b5b/mcp/crypto.js',
+  'src/modules/b5b/mcp/export-service.js',
+  'src/modules/b5b/mcp/normalize-server.js',
+  'src/modules/b5b/mcp/normalize-validation.js',
+  'src/modules/b5b/mcp/normalize.js',
+  'src/modules/b5b/mcp/profiles.js',
+  'src/modules/b5b/mcp/repository.js',
+  'src/modules/b5b/mcp/resource-service.js',
+  'src/modules/b5b/mcp/serialize.js',
+  'src/modules/b5b/mcp/slug.js',
+  'src/modules/b5b/mcp/test-call-service.js',
+  'src/modules/b5b/mcp/text.js',
+  'src/modules/b5b/mcp/token-scope.js',
+  'src/modules/b5b/mcp/token-service.js',
+  'src/modules/b5b/mcp/tools-service.js',
+];
+
+// 批次 6b：b5b/mcp 顶层 23/23 .ts、0 .js；gateway/upstream 保持 24 个 .js。
+function assertB5bMcpTopLevelMigrated() {
+  const dir = path.join(root, 'src/modules/b5b/mcp');
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  const topJs = entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
+    .map((entry) => entry.name);
+  const topTs = entries.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length;
+  assert.deepEqual(topJs, [], 'b5b/mcp 顶层不得残留 .js（无兼容文件/双轨）');
+  assert.equal(topTs, 23, 'b5b/mcp 顶层必须恰为 23 个 .ts');
+  for (const [sub, expected] of [
+    ['gateway', 13],
+    ['upstream', 11],
+  ]) {
+    const subEntries = fs.readdirSync(path.join(dir, sub), { withFileTypes: true });
+    const js = subEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.js')).length;
+    const ts = subEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length;
+    assert.equal(js, expected, `b5b/mcp/${sub} 必须保持 ${expected} 个 .js（留批次 6c）`);
+    assert.equal(ts, 0, `b5b/mcp/${sub} 本批不得出现 .ts（留批次 6c）`);
+  }
+}
+
 function assertModuleSubdirTsOnly(relDir, expectedTs) {
   const files = walk(path.join(root, relDir)).map((file) => rel(file));
   const js = files.filter((file) => file.endsWith('.js'));
@@ -611,6 +661,7 @@ function assertMigratedJsPathsAbsent() {
     ...MIGRATED_B3B_JS,
     ...MIGRATED_B3C_JS,
     ...MIGRATED_B5A_JS,
+    ...MIGRATED_B5B_JS,
   ]) {
     assert.equal(fs.existsSync(path.join(root, old)), false, `${old} 必须不存在`);
   }
@@ -669,6 +720,8 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
   assertModuleSubdirTsOnly('src/modules/b3c', 51);
   // 批次 6a：b5a 递归 10/10 全部 .ts、0 .js（b5a 收口，不再允许任何 b5a .js）。
   assertModuleSubdirTsOnly('src/modules/b5a', 10);
+  // 批次 6b：b5b/mcp 顶层 23/23 .ts、0 .js；gateway/upstream 24 个 .js 原样。
+  assertB5bMcpTopLevelMigrated();
   assertMigratedJsPathsAbsent();
 });
 

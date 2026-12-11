@@ -6,7 +6,12 @@
  * 服务工厂只组装 ctx，解析/调用/审计在模块顶层复用。
  */
 import { HttpError } from '../../../infra/errors.js';
+import type { ToolCacheService } from './cache.js';
+import type { McpToolEntry } from './cache.js';
 import { upstreamRowOf } from './config.js';
+import type { McpUpstreamPort } from './config.js';
+import type { McpCryptoService } from './crypto.js';
+import type { McpRepository, McpServerRow, McpToolPrefRow } from './repository.js';
 import { sanitizeToolName } from './text.js';
 
 export const TEST_CALL_BODY_LIMIT = 256 * 1024;
@@ -28,22 +33,72 @@ const UPSTREAM_ERROR_MAP = new Map([
   ['upstream_error', 'upstream_error'],
 ]);
 
-function invalidParams(message, field) {
+/** 试调用请求体（字段由既有运行期守卫校验）。 */
+export interface TestCallBody {
+  tool?: unknown;
+  arguments?: unknown;
+  timeoutMs?: unknown;
+  confirm?: unknown;
+}
+
+/** 解析阶段记录的状态（拒绝时用于审计）。 */
+export interface TestCallState {
+  id: number;
+  row: McpServerRow | null;
+  toolName: string;
+  argumentKeys: string[];
+}
+
+/** 审计回调入参（route 注入 auditWriter）。 */
+export type TestCallAudit = (payload: {
+  targetId: number;
+  targetName: unknown;
+  detail: { [key: string]: unknown };
+}) => void;
+
+/** 解析后的调用输入。 */
+export interface TestCallInput {
+  id: number;
+  row: McpServerRow;
+  toolName: string;
+  args: { [key: string]: unknown };
+  timeoutMs: number;
+  tool: McpToolEntry;
+}
+
+/** 截断结果。 */
+export interface TruncatedResult {
+  result: unknown;
+  resultChars: number;
+  truncated: boolean;
+  notice?: string;
+}
+
+/** 试调用上下文。 */
+export interface TestCallContext {
+  repo: McpRepository;
+  cache: ToolCacheService;
+  crypto: McpCryptoService;
+  upstream: McpUpstreamPort;
+  clock: () => number;
+}
+
+function invalidParams(message: string, field: string) {
   return new HttpError(400, message, {
     code: 'invalid_params',
     fieldErrors: [{ path: `body.${field}`, message }],
   });
 }
 
-function normalizeArguments(value) {
+function normalizeArguments(value: unknown): { [key: string]: unknown } {
   if (value === undefined) return {};
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw invalidParams('arguments 必须是 JSON 对象', 'arguments');
   }
-  return value;
+  return value as { [key: string]: unknown };
 }
 
-function normalizeTimeout(value) {
+function normalizeTimeout(value: unknown) {
   if (value === undefined || value === null) return TIMEOUT_DEFAULT;
   if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value)) {
     throw invalidParams('超时必须是 JSON 整数毫秒', 'timeoutMs');
@@ -51,14 +106,14 @@ function normalizeTimeout(value) {
   return Math.min(TIMEOUT_MAX, Math.max(TIMEOUT_MIN, value));
 }
 
-export function testCallResultLimit(tool) {
+export function testCallResultLimit(tool: { name?: unknown; originalName?: unknown } | null) {
   const names = [tool?.name, tool?.originalName].filter(Boolean).map(String);
   return names.some((name) => FETCH_TOOLS.has(name))
     ? TEST_CALL_RESULT_LIMIT_FETCH
     : TEST_CALL_RESULT_LIMIT;
 }
 
-function serializeResult(value) {
+function serializeResult(value: unknown): string {
   if (typeof value === 'string') return value;
   try {
     const serialized = JSON.stringify(value);
@@ -68,7 +123,7 @@ function serializeResult(value) {
   }
 }
 
-function truncateResult(value, limit) {
+function truncateResult(value: unknown, limit: number): TruncatedResult {
   const text = serializeResult(value);
   if (text.length <= limit) return { result: value, resultChars: text.length, truncated: false };
   return {
@@ -79,25 +134,25 @@ function truncateResult(value, limit) {
   };
 }
 
-function upstreamErrorCode(err) {
+function upstreamErrorCode(err: { code?: string } | null) {
   return UPSTREAM_ERROR_MAP.get(err?.code) || 'unknown';
 }
 
-function auditArgumentKeys(args) {
+function auditArgumentKeys(args: { [key: string]: unknown } | null) {
   if (!args || typeof args !== 'object' || Array.isArray(args)) return [];
   return Object.keys(args)
     .slice(0, AUDIT_KEY_LIMIT)
     .map((key) => String(key).slice(0, AUDIT_KEY_LENGTH));
 }
 
-function deniedErrorCode(err) {
+function deniedErrorCode(err: { extra?: { code?: string }; status?: number } | null) {
   if (err?.extra?.code) return err.extra.code;
   if (err?.status === 413) return 'payload_too_large';
   if (err?.status === 400) return 'invalid_json';
   return 'denied';
 }
 
-function findEnabledTool(ctx, serverId, toolName) {
+function findEnabledTool(ctx: TestCallContext, serverId: number, toolName: string) {
   const toolCache = ctx.cache.getToolCache('resource', serverId);
   const tool = (toolCache?.tools || []).find((item) => item.name === toolName);
   if (!tool) {
@@ -108,7 +163,7 @@ function findEnabledTool(ctx, serverId, toolName) {
   }
   const pref = ctx.repo.db
     .prepare('SELECT enabled FROM mcp_tool_prefs WHERE server_id = ? AND tool_name = ?')
-    .get(serverId, tool.name);
+    .get(serverId, tool.name) as McpToolPrefRow | undefined;
   if (!pref || Number(pref.enabled) !== 1) {
     throw new HttpError(400, `工具未启用：${toolName}`, {
       code: 'tool_disabled',
@@ -118,7 +173,12 @@ function findEnabledTool(ctx, serverId, toolName) {
   return tool;
 }
 
-function parseInput(ctx, id, body, state) {
+function parseInput(
+  ctx: TestCallContext,
+  id: unknown,
+  body: TestCallBody | null,
+  state: TestCallState,
+): TestCallInput {
   const row = ctx.repo.getResourceRow(id);
   if (!row) throw new HttpError(404, 'MCP 服务器不存在', { code: 'not_found' });
   state.id = Number(id);
@@ -139,7 +199,13 @@ function parseInput(ctx, id, body, state) {
   return { id: Number(id), row, toolName, args, timeoutMs, tool };
 }
 
-function auditDeniedCall(ctx, state, err, started, audit) {
+function auditDeniedCall(
+  ctx: TestCallContext,
+  state: TestCallState,
+  err: { extra?: { code?: string }; status?: number } | null,
+  started: number,
+  audit: TestCallAudit,
+) {
   audit({
     targetId: state.id,
     targetName: state.row.name,
@@ -155,7 +221,14 @@ function auditDeniedCall(ctx, state, err, started, audit) {
   });
 }
 
-function auditSuccessfulCall(input, toolName, truncated, durationMs, state, audit) {
+function auditSuccessfulCall(
+  input: TestCallInput,
+  toolName: string,
+  truncated: TruncatedResult,
+  durationMs: number,
+  state: TestCallState,
+  audit: TestCallAudit,
+) {
   audit({
     targetId: input.id,
     targetName: input.row.name,
@@ -171,7 +244,14 @@ function auditSuccessfulCall(input, toolName, truncated, durationMs, state, audi
   });
 }
 
-function auditFailedCall(input, toolName, errorCode, durationMs, state, audit) {
+function auditFailedCall(
+  input: TestCallInput,
+  toolName: string,
+  errorCode: string,
+  durationMs: number,
+  state: TestCallState,
+  audit: TestCallAudit,
+) {
   audit({
     targetId: input.id,
     targetName: input.row.name,
@@ -187,7 +267,7 @@ function auditFailedCall(input, toolName, errorCode, durationMs, state, audit) {
   });
 }
 
-async function callTool(ctx, input) {
+async function callTool(ctx: TestCallContext, input: TestCallInput) {
   return ctx.upstream.callUpstreamTool(
     upstreamRowOf(ctx.crypto, input.row),
     input.tool.originalName || input.tool.name,
@@ -197,14 +277,18 @@ async function callTool(ctx, input) {
 }
 
 /**
- * @param {number} id 资源 id（>0）
- * @param {object} body 已由 Fastify 解析的 body
- * @param {(payload:object)=>void} audit 审计回调（route 注入 auditWriter）
+ * 解析并执行一次试调用；拒绝路径在解析阶段已记录审计时补发 denied。
+ * 参数只记录键名与长度上限，返回值按工具类型截断。
  */
-async function runTestCall(ctx, id, body, audit = () => {}) {
+async function runTestCall(
+  ctx: TestCallContext,
+  id: unknown,
+  body: TestCallBody | null,
+  audit: TestCallAudit = () => {},
+) {
   const started = Number(ctx.clock());
-  const state = { id: 0, row: null, toolName: '', argumentKeys: [] };
-  let input;
+  const state: TestCallState = { id: 0, row: null, toolName: '', argumentKeys: [] };
+  let input: TestCallInput;
   try {
     input = parseInput(ctx, id, body, state);
   } catch (err) {
@@ -231,8 +315,26 @@ async function runTestCall(ctx, id, body, audit = () => {}) {
   }
 }
 
-export function createTestCallService({ repo, cache, crypto, upstream, clock = Date.now } = {}) {
+export function createTestCallService({
+  repo,
+  cache,
+  crypto,
+  upstream,
+  clock = Date.now,
+}: {
+  repo?: McpRepository;
+  cache?: ToolCacheService;
+  crypto?: McpCryptoService;
+  upstream?: McpUpstreamPort;
+  clock?: () => number;
+} = {}) {
   if (!repo || !upstream) throw new Error('createTestCallService 需要 repo 与 upstream');
-  const ctx = { repo, cache, crypto, upstream, clock };
-  return { run: (id, body, audit) => runTestCall(ctx, id, body, audit) };
+  const ctx: TestCallContext = { repo, cache, crypto, upstream, clock };
+  return {
+    run: (id: unknown, body?: TestCallBody | null, audit?: TestCallAudit) =>
+      runTestCall(ctx, id, body, audit),
+  };
 }
+
+/** 试调用服务类型（由工厂推断；跨文件 `import type` 使用）。 */
+export type TestCallService = ReturnType<typeof createTestCallService>;

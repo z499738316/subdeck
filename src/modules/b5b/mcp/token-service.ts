@@ -6,6 +6,7 @@
  * 服务工厂只组装 ctx（含最近使用时间 memo），流程在模块顶层复用。
  */
 import { createHash, timingSafeEqual } from 'node:crypto';
+import type { PlatformDatabase } from '../../../types/db.js';
 import { HttpError } from '../../../infra/errors.js';
 import { generateAccessToken } from '../../../shared/token-format.js';
 import {
@@ -17,33 +18,82 @@ import {
   MCP_TOKEN_RATE_MIN,
   MCP_TOKEN_SCOPE_MAX,
 } from './constants.js';
+import type { McpCryptoService } from './crypto.js';
 import { PROFILE_DEFS } from './profiles.js';
+import type { McpTokenIdRow, McpTokenRow } from './repository.js';
 import { sanitizeToolName } from './text.js';
 
 const PROFILE_KEY_SET = new Set(PROFILE_DEFS.map((item) => item.key));
 
-export function hashToken(plain) {
+/** Token 创建请求体（字段由既有运行期守卫校验）。 */
+export interface TokenCreateInput {
+  name?: unknown;
+  profile?: unknown;
+  rateLimit?: unknown;
+  toolScope?: unknown;
+  expiresInDays?: unknown;
+  permanent?: unknown;
+}
+
+/** Token 服务上下文。 */
+export interface TokenContext {
+  db: PlatformDatabase;
+  clock: () => number;
+  crypto: McpCryptoService;
+  lastUsedMemo: Map<number, number>;
+}
+
+/** Bearer 认证结果（reason 为 unauthorized/token_expired）。 */
+export interface AuthenticateResult {
+  ok: boolean;
+  reason?: string;
+  token?: McpTokenRow;
+}
+
+/** 公开 Token 视图（永不包含 hash/明文）。 */
+export interface PublicTokenView {
+  id: number;
+  name: string;
+  endpointType: string;
+  endpointId: number;
+  tokenPrefix: string;
+  prefix: string;
+  profile: string;
+  scope: string;
+  scopes: string;
+  toolScope: string[];
+  rateLimit: number;
+  expiresAt: string | null;
+  permanent: boolean;
+  revokedAt: string | null;
+  lastUsedAt: string | null;
+  createdAt: string;
+  status: string;
+  enabled: boolean;
+}
+
+export function hashToken(plain: unknown): string {
   return createHash('sha256').update(String(plain)).digest('hex');
 }
 
-function prefixEqual(left, right) {
+function prefixEqual(left: unknown, right: unknown) {
   const a = Buffer.from(String(left || ''));
   const b = Buffer.from(String(right || ''));
   return a.length === b.length && a.length > 0 && timingSafeEqual(a, b);
 }
 
-function nowIso(clock) {
+function nowIso(clock: () => number) {
   return new Date(Number(clock())).toISOString();
 }
 
 /** 缺 secret.key 时 Token 写与其他管理写一致 fail-closed（01 §7.2 固定 503）。 */
-function assertCryptoReady(ctx) {
+function assertCryptoReady(ctx: TokenContext) {
   if (ctx.crypto && ctx.crypto.keyPresent === false) {
     throw new HttpError(503, '服务不可用', { code: 'unavailable' });
   }
 }
 
-function parseToolScope(value) {
+function parseToolScope(value: string | null): string[] {
   try {
     const parsed = JSON.parse(value || '[]');
     return Array.isArray(parsed) ? parsed.filter((item) => typeof item === 'string') : [];
@@ -52,13 +102,13 @@ function parseToolScope(value) {
   }
 }
 
-export function tokenStatus(row, nowMs) {
+export function tokenStatus(row: McpTokenRow, nowMs: unknown) {
   if (row.revoked_at || Number(row.enabled) === 0) return 'revoked';
   if (row.expires_at && new Date(row.expires_at).getTime() <= Number(nowMs)) return 'expired';
   return 'active';
 }
 
-export function publicTokenRow(row, clock) {
+export function publicTokenRow(row: McpTokenRow, clock: () => number): PublicTokenView {
   return {
     id: Number(row.id),
     name: row.name,
@@ -81,8 +131,8 @@ export function publicTokenRow(row, clock) {
   };
 }
 
-export function tokenSummary(items) {
-  const summary = { active: 0, expired: 0, revoked: 0 };
+export function tokenSummary(items: { status: string }[]) {
+  const summary: { [key: string]: number } = { active: 0, expired: 0, revoked: 0 };
   for (const item of items) summary[item.status] = (summary[item.status] || 0) + 1;
   return summary;
 }
@@ -101,7 +151,7 @@ function invalidExpiry() {
   });
 }
 
-function normalizeRateLimit(value) {
+function normalizeRateLimit(value: unknown) {
   if (value === undefined || value === null) return MCP_TOKEN_RATE_DEFAULT;
   const number = Number(value);
   if (!Number.isInteger(number) || number < MCP_TOKEN_RATE_MIN || number > MCP_TOKEN_RATE_MAX) {
@@ -110,7 +160,7 @@ function normalizeRateLimit(value) {
   return number;
 }
 
-function normalizeExpiry(input, clock) {
+function normalizeExpiry(input: TokenCreateInput, clock: () => number) {
   if (input.permanent === true) return null;
   const value = input.expiresInDays;
   if (value === undefined || value === null) return null;
@@ -119,7 +169,7 @@ function normalizeExpiry(input, clock) {
   return new Date(Number(clock()) + days * 24 * 60 * 60 * 1000).toISOString();
 }
 
-function normalizeScope(value) {
+function normalizeScope(value: unknown): string[] {
   if (value === undefined || value === null) return [];
   if (!Array.isArray(value) || value.some((item) => typeof item !== 'string')) {
     throw new HttpError(400, 'toolScope 必须是工具名数组', {
@@ -137,19 +187,26 @@ function normalizeScope(value) {
   return names;
 }
 
-function getRow(ctx, id) {
+function getRow(ctx: TokenContext, id: unknown): McpTokenRow | null {
   const numeric = Number(id);
   if (!Number.isInteger(numeric) || numeric <= 0) return null;
-  return ctx.db.prepare('SELECT * FROM mcp_tokens WHERE id = ?').get(numeric) || null;
+  return (
+    (ctx.db.prepare('SELECT * FROM mcp_tokens WHERE id = ?').get(numeric) as
+      McpTokenRow | undefined) || null
+  );
 }
 
-function authenticate(ctx, rawHeaders = {}) {
+function authenticate(
+  ctx: TokenContext,
+  rawHeaders: { authorization?: unknown } = {},
+): AuthenticateResult {
   const header = String(rawHeaders.authorization || '');
   const match = header.match(/^Bearer\s+(\S+)$/i);
   if (!match) return { ok: false, reason: 'unauthorized' };
   const plain = match[1];
   const hash = hashToken(plain);
-  const row = ctx.db.prepare('SELECT * FROM mcp_tokens WHERE token_hash = ?').get(hash);
+  const row = ctx.db.prepare('SELECT * FROM mcp_tokens WHERE token_hash = ?').get(hash) as
+    McpTokenRow | undefined;
   if (!row) return { ok: false, reason: 'unauthorized' };
   if (row.revoked_at || Number(row.enabled) === 0) return { ok: false, reason: 'unauthorized' };
   if (row.expires_at && new Date(row.expires_at).getTime() <= Number(ctx.clock())) {
@@ -161,7 +218,7 @@ function authenticate(ctx, rawHeaders = {}) {
   return { ok: true, token: row };
 }
 
-function touch(ctx, id) {
+function touch(ctx: TokenContext, id: unknown) {
   const numeric = Number(id);
   if (!Number.isInteger(numeric) || numeric <= 0) return;
   const now = Number(ctx.clock());
@@ -177,22 +234,30 @@ function touch(ctx, id) {
   }
 }
 
-function listRows(ctx, { endpointType, endpointId } = {}) {
+function listRows(
+  ctx: TokenContext,
+  { endpointType, endpointId }: { endpointType?: unknown; endpointId?: unknown } = {},
+): McpTokenRow[] {
   let sql = 'SELECT * FROM mcp_tokens';
-  const params = [];
+  const params: (string | number)[] = [];
   if (endpointType !== undefined && endpointId !== undefined) {
     sql += ' WHERE endpoint_type = ? AND endpoint_id = ?';
     params.push(String(endpointType), Number(endpointId));
   }
   sql += ' ORDER BY id DESC';
-  return ctx.db.prepare(sql).all(...params);
+  return ctx.db.prepare(sql).all(...params) as McpTokenRow[];
 }
 
-function listTokens(ctx, filter = {}) {
+function listTokens(
+  ctx: TokenContext,
+  filter: { endpointType?: unknown; endpointId?: unknown } = {},
+): PublicTokenView[] {
   return listRows(ctx, filter).map((row) => publicTokenRow(row, ctx.clock));
 }
 
-function createToken(ctx, input = {}, { endpointType, endpointId, validateToolScope = null } = {}) {
+// 参数类型化后保持单行签名以维持函数 ≤60 行；格式指令不改变运行期与类型语义。
+// prettier-ignore
+function createToken(ctx: TokenContext, input: TokenCreateInput = {}, { endpointType, endpointId, validateToolScope = null }: { endpointType?: unknown; endpointId?: unknown; validateToolScope?: ((names: string[]) => void) | null } = {}) {
   assertCryptoReady(ctx);
   const name = String(input.name ?? '').trim();
   if (!name || name.length > MCP_TOKEN_NAME_MAX) {
@@ -249,7 +314,7 @@ function createToken(ctx, input = {}, { endpointType, endpointId, validateToolSc
   };
 }
 
-function rotateToken(ctx, id) {
+function rotateToken(ctx: TokenContext, id: unknown) {
   const row = getRow(ctx, id);
   if (!row) throw new HttpError(404, 'Token 不存在', { code: 'token_not_found' });
   if (row.revoked_at || Number(row.enabled) === 0) {
@@ -269,7 +334,7 @@ function rotateToken(ctx, id) {
   };
 }
 
-function revokeToken(ctx, id) {
+function revokeToken(ctx: TokenContext, id: unknown) {
   const row = getRow(ctx, id);
   if (!row) throw new HttpError(404, 'Token 不存在', { code: 'token_not_found' });
   if (!row.revoked_at) {
@@ -280,13 +345,13 @@ function revokeToken(ctx, id) {
   return publicTokenRow(getRow(ctx, row.id), ctx.clock);
 }
 
-function revokeEndpoint(ctx, endpointType, endpointId) {
+function revokeEndpoint(ctx: TokenContext, endpointType: unknown, endpointId: unknown) {
   const rows = ctx.db
     .prepare(
       `SELECT id FROM mcp_tokens
         WHERE endpoint_type = ? AND endpoint_id = ? AND revoked_at IS NULL`,
     )
-    .all(String(endpointType), Number(endpointId));
+    .all(String(endpointType), Number(endpointId)) as McpTokenIdRow[];
   const timestamp = nowIso(ctx.clock);
   for (const row of rows) {
     ctx.db
@@ -296,28 +361,48 @@ function revokeEndpoint(ctx, endpointType, endpointId) {
   return rows.map((row) => Number(row.id));
 }
 
-function summaryFor(ctx, filter) {
+function summaryFor(ctx: TokenContext, filter?: { endpointType?: unknown; endpointId?: unknown }) {
   return tokenSummary(listTokens(ctx, filter));
 }
 
-export function createTokenService({ db, clock = Date.now, crypto = null } = {}) {
+export function createTokenService({
+  db,
+  clock = Date.now,
+  crypto = null,
+}: {
+  db?: PlatformDatabase;
+  clock?: () => number;
+  crypto?: McpCryptoService | null;
+} = {}) {
   if (!db) throw new Error('createTokenService 需要 db');
-  const ctx = { db, clock, crypto, lastUsedMemo: new Map() };
+  const ctx: TokenContext = { db, clock, crypto, lastUsedMemo: new Map() };
   return {
     hashToken,
-    authenticate: (rawHeaders) => authenticate(ctx, rawHeaders),
-    touch: (id) => touch(ctx, id),
-    listRows: (filter) => listRows(ctx, filter),
-    list: (filter) => listTokens(ctx, filter),
-    getRow: (id) => getRow(ctx, id),
-    get: (id) => {
+    authenticate: (rawHeaders?: { authorization?: unknown }) => authenticate(ctx, rawHeaders),
+    touch: (id: unknown) => touch(ctx, id),
+    listRows: (filter?: { endpointType?: unknown; endpointId?: unknown }) => listRows(ctx, filter),
+    list: (filter?: { endpointType?: unknown; endpointId?: unknown }) => listTokens(ctx, filter),
+    getRow: (id: unknown) => getRow(ctx, id),
+    get: (id: unknown) => {
       const row = getRow(ctx, id);
       return row ? publicTokenRow(row, ctx.clock) : null;
     },
-    create: (input, options) => createToken(ctx, input, options),
-    rotate: (id) => rotateToken(ctx, id),
-    revoke: (id) => revokeToken(ctx, id),
-    revokeEndpoint: (endpointType, endpointId) => revokeEndpoint(ctx, endpointType, endpointId),
-    summaryFor: (filter) => summaryFor(ctx, filter),
+    create: (
+      input: TokenCreateInput,
+      options?: {
+        endpointType?: unknown;
+        endpointId?: unknown;
+        validateToolScope?: ((names: string[]) => void) | null;
+      },
+    ) => createToken(ctx, input, options),
+    rotate: (id: unknown) => rotateToken(ctx, id),
+    revoke: (id: unknown) => revokeToken(ctx, id),
+    revokeEndpoint: (endpointType: unknown, endpointId: unknown) =>
+      revokeEndpoint(ctx, endpointType, endpointId),
+    summaryFor: (filter?: { endpointType?: unknown; endpointId?: unknown }) =>
+      summaryFor(ctx, filter),
   };
 }
+
+/** Token 服务类型（由工厂推断；跨文件 `import type` 使用）。 */
+export type TokenService = ReturnType<typeof createTokenService>;

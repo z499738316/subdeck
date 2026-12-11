@@ -154,7 +154,7 @@ test('生产调用方只 import modules/tvbox/core（不再有根门面 src/tvbo
     'src/modules/b5b/mcp/upstream/upstream-http.js',
     'src/modules/ai-tools/io.js',
     'src/modules/b3b/resources/import.ts',
-    'src/modules/b5b/mcp/normalize-validation.js',
+    'src/modules/b5b/mcp/normalize-validation.ts',
   ];
   for (const file of files) {
     const source = fs.readFileSync(path.join(root, file), 'utf8');
