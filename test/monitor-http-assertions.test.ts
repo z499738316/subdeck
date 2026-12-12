@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import test from 'node:test';
+import type { IncomingMessage, RequestOptions, ServerResponse } from 'node:http';
 import { getPrivateIpv4, startHttpServer } from './helpers/monitor-probes.js';
 import {
   assertionCountOf,
@@ -21,8 +22,42 @@ import { probeHttp } from '../src/modules/monitor-services/probe-http.js';
 const PRIVATE_IP = getPrivateIpv4();
 const TARGET = 'http://192.0.2.7:8080/health';
 
-function fakeResponse({ statusCode = 200, headers = {}, chunks = [], onDestroy = null }) {
-  const res = new EventEmitter();
+type FakeResponse = EventEmitter & {
+  statusCode?: number;
+  headers?: Record<string, string | string[]>;
+  destroyed?: boolean;
+  dataEvents?: number;
+  destroy?: () => void;
+  emitBody?: () => void;
+};
+type FakeResponseSpec = {
+  statusCode?: number;
+  headers?: Record<string, string | string[]>;
+  chunks?: Array<string | Buffer>;
+  onDestroy?: (() => void) | null;
+  advanceMs?: number;
+  res?: FakeResponse;
+};
+type FakeRequest = EventEmitter & { destroy?: () => void; end?: () => void };
+type FakeCall = { options: unknown; spec: FakeResponseSpec };
+type AssertionValidation = {
+  value: {
+    bodyContains?: string;
+    bodyNotContains?: string;
+    header?: { name: string; value: string };
+    json?: { path: string; mode: string; value?: unknown };
+    maxResponseMs?: number;
+  };
+  errors: Array<{ path: string; message: string }>;
+};
+
+function fakeResponse({
+  statusCode = 200,
+  headers = {},
+  chunks = [],
+  onDestroy = null,
+}: FakeResponseSpec) {
+  const res: FakeResponse = new EventEmitter();
   res.statusCode = statusCode;
   res.headers = headers;
   res.destroyed = false;
@@ -48,11 +83,11 @@ function fakeResponse({ statusCode = 200, headers = {}, chunks = [], onDestroy =
 }
 
 /** fake httpRequest：按顺序返回响应；clock 可在响应头到达前推进。 */
-function fakeHttp(responses, clock) {
+function fakeHttp(responses: FakeResponseSpec[], clock: { value: number }) {
   let index = 0;
-  const calls = [];
-  const httpRequest = (options, callback) => {
-    const req = new EventEmitter();
+  const calls: FakeCall[] = [];
+  const httpRequest = (options: unknown, callback: (res: FakeResponse) => void) => {
+    const req: FakeRequest = new EventEmitter();
     req.destroy = () => {};
     req.end = () => {
       const spec = responses[Math.min(index, responses.length - 1)];
@@ -71,7 +106,7 @@ function fakeHttp(responses, clock) {
   return { httpRequest, calls };
 }
 
-function probeDeps(specs) {
+function probeDeps(specs: FakeResponseSpec[]) {
   const clock = { value: 0 };
   const fake = fakeHttp(specs, clock);
   return {
@@ -82,7 +117,7 @@ function probeDeps(specs) {
 }
 
 test('断言配置校验：六类断言合法值回显与计数', () => {
-  const result = validateAssertions(
+  const result: AssertionValidation = validateAssertions(
     {
       bodyContains: 'ok',
       bodyNotContains: 'error',
@@ -340,7 +375,7 @@ test('探测：HEAD 只校验响应头/时间，不读正文', async () => {
 });
 
 test('探测：重定向只对最终响应评估，中间响应不读正文', { skip: !PRIVATE_IP }, async () => {
-  const server = await startHttpServer((req, res) => {
+  const server = await startHttpServer((req: IncomingMessage, res: ServerResponse) => {
     if (req.url === '/first') {
       res.writeHead(302, { location: '/final' });
       res.end('error-keyword');
@@ -373,13 +408,13 @@ test('探测：重定向只对最终响应评估，中间响应不读正文', { 
  */
 function countingRequest() {
   const stats = { bytes: 0, dataListeners: 0 };
-  const httpRequest = (options, callback) =>
+  const httpRequest = (options: RequestOptions, callback: (res: IncomingMessage) => void) =>
     http.request(options, (res) => {
       const rawOn = res.on.bind(res);
-      res.on = (event, handler) => {
+      res.on = (event: string, handler: (chunk: Buffer | string) => void) => {
         if (event !== 'data') return rawOn(event, handler);
         stats.dataListeners += 1;
-        return rawOn(event, (chunk) => {
+        return rawOn(event, (chunk: Buffer | string) => {
           stats.bytes += Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(String(chunk));
           handler(chunk);
         });
@@ -393,8 +428,11 @@ test(
   '真实 socket：状态码不符与 slow 不消费正文（读取字节 0），正常正文断言会读取',
   { skip: !PRIVATE_IP },
   async () => {
-    let handler = () => {};
-    const server = await startHttpServer((req, res) => handler(req, res), PRIVATE_IP);
+    let handler: (req: IncomingMessage, res: ServerResponse) => void = () => {};
+    const server = await startHttpServer(
+      (req: IncomingMessage, res: ServerResponse) => handler(req, res),
+      PRIVATE_IP,
+    );
     const target = `http://${PRIVATE_IP}:${server.port}/`;
     try {
       handler = (req, res) => {
@@ -451,7 +489,7 @@ test(
   '真实 socket：chunked 正文超过 256 KiB 归 content_mismatch/body_too_large，不归 reset',
   { skip: !PRIVATE_IP },
   async () => {
-    const server = await startHttpServer((req, res) => {
+    const server = await startHttpServer((req: IncomingMessage, res: ServerResponse) => {
       res.writeHead(200, { 'content-type': 'application/octet-stream' });
       res.on('error', () => {});
       const chunk = Buffer.alloc(32 * 1024, 0x61);
@@ -484,7 +522,7 @@ test(
 );
 
 test('真实 socket：正文慢速滴灌总超时归 timeout，不归 reset', { skip: !PRIVATE_IP }, async () => {
-  const server = await startHttpServer((req, res) => {
+  const server = await startHttpServer((req: IncomingMessage, res: ServerResponse) => {
     res.writeHead(200, { 'content-type': 'text/plain' });
     res.on('error', () => {});
     const timer = setInterval(() => {

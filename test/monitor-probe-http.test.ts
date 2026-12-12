@@ -5,16 +5,24 @@ import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import type { AddressInfo } from 'node:net';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { getPrivateIpv4, startHttpServer } from './helpers/monitor-probes.js';
 import { probeHttp } from '../src/modules/monitor-services/probe-http.js';
 
 const PRIVATE_IP = getPrivateIpv4();
 
-function privateUrl(port, pathname = '/') {
+type RequestRecord = { url?: string; method?: string; headers: Record<string, string> };
+type ProbeServer = { port: number; url: string; close: () => Promise<unknown> };
+type CertOptions = { notBefore?: string; notAfter?: string; san?: string };
+type PemPair = { key: Buffer; cert: Buffer };
+type Handler = (req: IncomingMessage, res: ServerResponse) => void;
+
+function privateUrl(port: number, pathname = '/') {
   return `http://${PRIVATE_IP}:${port}${pathname}`;
 }
 
-async function withHttp(handler, fn) {
+async function withHttp(handler: Handler, fn: (server: ProbeServer) => Promise<unknown>) {
   const server = await startHttpServer(handler, PRIVATE_IP);
   try {
     return await fn(server);
@@ -24,27 +32,31 @@ async function withHttp(handler, fn) {
 }
 
 function captureHandler(
-  requests,
-  respond = (req, res) => {
+  requests: RequestRecord[],
+  respond: Handler = (req, res) => {
     res.writeHead(200, { 'content-type': 'text/plain' });
     res.end('ok');
   },
 ) {
-  return (req, res) => {
-    requests.push({ url: req.url, method: req.method, headers: req.headers });
+  return (req: IncomingMessage, res: ServerResponse) => {
+    requests.push({
+      url: req.url,
+      method: req.method,
+      headers: req.headers as Record<string, string>,
+    });
     return respond(req, res);
   };
 }
 
 test('HTTP 探测：200/204/500/HEAD 与期望状态码', { skip: !PRIVATE_IP }, async () => {
-  const requests = [];
+  const requests: RequestRecord[] = [];
   await withHttp(
     captureHandler(requests, (req, res) => {
       const code = Number(new URL(req.url, 'http://localhost').searchParams.get('code') || 200);
       res.writeHead(code, { 'content-type': 'text/plain' });
       res.end('body');
     }),
-    async (server) => {
+    async (server: ProbeServer) => {
       const ok = await probeHttp(privateUrl(server.port, '/?code=200'), { timeoutMs: 3000 });
       assert.equal(ok.ok, true);
       assert.equal(ok.httpStatus, 200);
@@ -74,8 +86,8 @@ test(
   'HTTP 探测：固定 UA/Accept，无 Cookie/Authorization/自定义头/请求体',
   { skip: !PRIVATE_IP },
   async () => {
-    const requests = [];
-    await withHttp(captureHandler(requests), async (server) => {
+    const requests: RequestRecord[] = [];
+    await withHttp(captureHandler(requests), async (server: ProbeServer) => {
       await probeHttp(privateUrl(server.port, '/headers'), {
         timeoutMs: 3000,
         deps: {},
@@ -110,7 +122,7 @@ test('HTTP 探测：302→200、5 跳成功、6 跳判 redirect', { skip: !PRIVA
       res.writeHead(302, { location: `/${match[1]}/${index + 1}` });
       res.end();
     },
-    async (server) => {
+    async (server: ProbeServer) => {
       const simple = await probeHttp(privateUrl(server.port, '/one/0'), { timeoutMs: 3000 });
       assert.equal(simple.ok, true);
       assert.equal(simple.redirects, 1);
@@ -132,7 +144,7 @@ test('HTTP 探测：重定向到受禁地址判 blocked_target 且不连接', { 
       res.writeHead(302, { location: 'http://169.254.169.254/latest/meta-data/' });
       res.end();
     },
-    async (server) => {
+    async (server: ProbeServer) => {
       const result = await probeHttp(privateUrl(server.port, '/'), { timeoutMs: 2000 });
       assert.equal(result.ok, false);
       assert.equal(result.errorType, 'blocked_target');
@@ -146,7 +158,7 @@ test('HTTP 探测：DNS 重绑定在重定向跳转复检并阻断', { skip: !PR
       res.writeHead(302, { location: 'http://rebind-next.test/' });
       res.end();
     },
-    async (server) => {
+    async (server: ProbeServer) => {
       let calls = 0;
       const resolver = async () => {
         calls += 1;
@@ -166,7 +178,7 @@ test('HTTP 探测：DNS 重绑定在重定向跳转复检并阻断', { skip: !PR
 
 test('HTTP 探测：拒绝/超时/1MiB 响应体', { skip: !PRIVATE_IP }, async () => {
   const big = Buffer.alloc(1024 * 1024, 0x61);
-  const probeServer = await startHttpServer((req, res) => {
+  const probeServer = await startHttpServer((req: IncomingMessage, res: ServerResponse) => {
     if (req.url === '/slow') {
       setTimeout(() => {
         res.writeHead(200);
@@ -177,7 +189,10 @@ test('HTTP 探测：拒绝/超时/1MiB 响应体', { skip: !PRIVATE_IP }, async 
     res.writeHead(200, { 'content-length': big.length });
     res.end(big);
   }, PRIVATE_IP);
-  const refused = await startHttpServer((req, res) => res.end('x'), PRIVATE_IP);
+  const refused = await startHttpServer(
+    (req: IncomingMessage, res: ServerResponse) => res.end('x'),
+    PRIVATE_IP,
+  );
   const refusedPort = refused.port;
   await refused.close();
   try {
@@ -204,7 +219,7 @@ function opensslAvailable() {
   }
 }
 
-function createCert(dir, { notBefore, notAfter, san }) {
+function createCert(dir: string, { notBefore, notAfter, san }: CertOptions) {
   const keyPath = path.join(dir, 'key.pem');
   const certPath = path.join(dir, 'cert.pem');
   const args = [
@@ -230,16 +245,19 @@ function createCert(dir, { notBefore, notAfter, san }) {
   return { key: fs.readFileSync(keyPath), cert: fs.readFileSync(certPath) };
 }
 
-async function startHttps(pems) {
+async function startHttps(pems: PemPair) {
   const server = https.createServer(pems, (req, res) => {
     res.writeHead(200);
     res.end('ok');
   });
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, PRIVATE_IP, resolve);
   });
-  return { port: server.address().port, close: () => new Promise((r) => server.close(r)) };
+  return {
+    port: (server.address() as AddressInfo).port,
+    close: () => new Promise<void>((r) => server.close(r as () => void)),
+  };
 }
 
 const HAS_OPENSSL = opensslAvailable();

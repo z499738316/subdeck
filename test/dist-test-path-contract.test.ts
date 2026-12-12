@@ -123,17 +123,19 @@ test('npm test 构建前置：runner 先 build:backend，构建失败不启动�
   assert.match(runner, /--test-concurrency=4/);
   assert.match(runner, /mkdtempSync/);
   assert.match(runner, /rmSync\(tempDir/);
-  // 文件面：批次 8a–8e 已迁移 .test.ts 存在；同基名不得残留 .js 双轨/兼容副本。
+  // 文件面：批次 8a–8f 已迁移 .test.ts 存在；同基名不得残留 .js 双轨/兼容副本。
   const testDir = path.join(ROOT, 'test');
   const names = fs.readdirSync(testDir);
-  const migrated = names.filter((name) => /^[abcdefghl]/.test(name) && name.endsWith('.test.ts'));
+  const migrated = names.filter(
+    (name) => /^[abcdefghlmno]/.test(name) && name.endsWith('.test.ts'),
+  );
   assert.ok(migrated.length > 0, '缺少批次 8a 已迁移 .test.ts');
   assert.ok(fs.existsSync(path.join(testDir, 'ai-assistant-mcp-doc.test.ts')));
   // 批次 8b：33 个 `test/b*.test.ts`（含 b3c/b4/b6a/b7/backend/background/backup）全部存在。
   const migratedB = names.filter((name) => /^b/.test(name) && name.endsWith('.test.ts'));
   assert.equal(migratedB.length, 33, '批次 8b 应有 33 个 b* .test.ts');
-  // 批次 8c：c/d/e/g/h/l 六组 29 个 `test/*.test.ts` 全部存在。
-  // 批次 8d/8e：f* 全部 124 个 `test/f*.test.ts` 迁移（8d 前 62 + 8e 其余 62），总数 224。
+  // 批次 8c–8e：c/d/e/g/h/l 六组 29 个 + f* 124 个（8d 前 62 + 8e 其余 62）全部存在。
+  // 批次 8f：m 20（mcp/monitor）、n 5（net/node26/notifications）、o 6（open-source/opml/outbound），总数 255。
   const migratedByPrefix = (prefix: string) =>
     names.filter((name) => name.startsWith(prefix) && name.endsWith('.test.ts'));
   const migratedGroups: Array<[string, number]> = [
@@ -144,21 +146,27 @@ test('npm test 构建前置：runner 先 build:backend，构建失败不启动�
     ['g', 2],
     ['h', 2],
     ['l', 8],
+    ['m', 20],
+    ['n', 5],
+    ['o', 6],
   ];
   for (const [prefix, count] of migratedGroups) {
     assert.equal(
       migratedByPrefix(prefix).length,
       count,
-      `批次 8c/8d/8e 应有 ${count} 个 ${prefix}* .test.ts`,
+      `批次 8c/8d/8e/8f 应有 ${count} 个 ${prefix}* .test.ts`,
     );
   }
-  assert.equal(migrated.length, 224, '批次 8a–8e 迁移后应有 224 个 .test.ts');
+  assert.equal(migrated.length, 255, '批次 8a–8f 迁移后应有 255 个 .test.ts');
   const dual = names.filter(
     (name) => name.endsWith('.test.ts') && names.includes(name.replace(/\.ts$/, '.js')),
   );
   assert.deepEqual(dual, [], '同基名不得同时存在 .test.js/.test.ts');
   for (const name of migrated) {
-    assert.ok(/^[abcdefghl]/.test(name), `批次 8a–8e 迁移文件应以 a/b/c/d/e/f/g/h/l 开头：${name}`);
+    assert.ok(
+      /^[abcdefghlmno]/.test(name),
+      `批次 8a–8f 迁移文件应以 a/b/c/d/e/f/g/h/l/m/n/o 开头：${name}`,
+    );
   }
 });
 

@@ -10,6 +10,23 @@ import {
   startRealCopyInstance,
 } from './helpers/realtest-instance.js';
 
+type RealCopy = NonNullable<Awaited<ReturnType<typeof startRealCopyInstance>>>;
+type Instance = RealCopy['instance'];
+type HttpResult = Awaited<ReturnType<Instance['request']>>;
+type RequestOptions = {
+  method?: string;
+  body?: unknown;
+  headers?: Record<string, string>;
+  auth?: boolean;
+};
+type InstanceWithRequest = Omit<Instance, 'request'> & {
+  request: (pathname: string, options?: RequestOptions) => Promise<HttpResult>;
+};
+type TableSnapshot = { count: number; digest: string };
+type Snapshot = Record<string, TableSnapshot>;
+type ResourceRow = { id: number; slug: string };
+type DisposeEvidence = Awaited<ReturnType<RealCopy['dispose']>>;
+
 /*
  * P4 真库只读副本验证。
  *
@@ -33,27 +50,27 @@ const TABLES = [
   'mcp_tool_cache',
 ];
 
-let real = null;
-let instance = null;
-let baseline = null;
-let realResource = null;
-let realAggregation = null;
+let real: RealCopy | null = null;
+let instance: InstanceWithRequest | null = null;
+let baseline: Snapshot | null = null;
+let realResource: ResourceRow | null = null;
+let realAggregation: ResourceRow | null = null;
 let createdResourceId = 0;
 let createdAggregationId = 0;
 let createdMemberId = 0;
 let builtinToken = '';
 let resourceToken = '';
-let disposeEvidence = null;
+let disposeEvidence: DisposeEvidence | null = null;
 
-function digest(value) {
+function digest(value: unknown): string {
   return crypto
     .createHash('sha256')
     .update(JSON.stringify(value ?? null))
     .digest('hex');
 }
 
-function tableSnapshot() {
-  const result = {};
+function tableSnapshot(): Snapshot {
+  const result: Snapshot = {};
   for (const table of TABLES) {
     const rows = instance.query.all(`SELECT * FROM ${table} ORDER BY rowid`);
     result[table] = { count: rows.length, digest: digest(rows) };
@@ -61,32 +78,35 @@ function tableSnapshot() {
   return result;
 }
 
-function expectSameSnapshot(actual, expected, label) {
+function expectSameSnapshot(actual: Snapshot, expected: Snapshot, label: string) {
   for (const table of TABLES) {
     assert.equal(actual[table].count, expected[table].count, `${label} ${table} 行数`);
     assert.equal(actual[table].digest, expected[table].digest, `${label} ${table} 内容`);
   }
 }
 
-function summarize(result) {
+function summarize(result: HttpResult) {
   return `status=${result.status} error.code=${result.body?.error?.code || ''}`;
 }
 
-async function api(pathname, { method = 'GET', body, auth = true } = {}) {
+async function api(
+  pathname: string,
+  { method = 'GET', body, auth = true }: RequestOptions = {},
+): Promise<HttpResult> {
   return instance.request(pathname, { method, body, auth });
 }
 
-function expectStatus(result, status, label) {
+function expectStatus(result: HttpResult, status: number, label: string) {
   assert.equal(result.status, status, `${label} ${summarize(result)}`);
 }
 
-function expectOkJson(result, label) {
+function expectOkJson(result: HttpResult, label: string) {
   expectStatus(result, 200, label);
   assert.match(result.headers['content-type'] || '', /^application\/json; charset=utf-8$/, label);
 }
 
 function prefixLeftovers() {
-  const count = (table, column, pattern) =>
+  const count = (table: string, column: string, pattern: string) =>
     Number(
       instance.query.get(`SELECT COUNT(*) AS n FROM ${table} WHERE ${column} LIKE ?`, [pattern]).n,
     );
@@ -98,7 +118,7 @@ function prefixLeftovers() {
   };
 }
 
-function assertNoTokenHashes(result, label) {
+function assertNoTokenHashes(result: HttpResult, label: string) {
   const hashes = instance.query.all('SELECT token_hash FROM mcp_tokens');
   for (const row of hashes) {
     assert.equal(result.text.includes(row.token_hash), false, `${label} 泄露 token_hash`);
@@ -106,7 +126,7 @@ function assertNoTokenHashes(result, label) {
   assert.doesNotMatch(result.text, /config_cipher|token_hash/, `${label} 泄露内部字段`);
 }
 
-function writeCopy(sql, params = []) {
+function writeCopy(sql: string, params: string[] = []) {
   const db = new Database(instance.dbPath);
   try {
     db.exec('PRAGMA busy_timeout=5000');
@@ -237,7 +257,7 @@ test('真实对象管理 API 只读访问、未登录 401、响应不含内部�
     if (pathname === '/api/v1/mcp/servers') {
       assert.equal(result.body.meta.builtin.id, 0, '内置项在 meta.builtin');
       assert.equal(
-        result.body.data.some((item) => item.id === 0),
+        result.body.data.some((item: { id: number }) => item.id === 0),
         false,
         'data 只含外部项',
       );
@@ -384,7 +404,7 @@ test('副本写操作：创建-读取-删除全链路并清理，master 六字�
 test('真实字段未外泄：响应/审计不含 token_hash 或 config_cipher', { skip }, () => {
   const hashes = readOnlyRows(instance.dbPath, 'SELECT token_hash FROM mcp_tokens').map(
     (row) => row.token_hash,
-  );
+  ) as string[];
   const audits = instance.query.all('SELECT action, detail FROM audit_logs');
   for (const row of audits) {
     const detail = String(row.detail || '');

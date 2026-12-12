@@ -4,7 +4,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
+import type { SpawnSyncReturns } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+
+type Sandbox = { dir: string; shimDir: string; tmpDir: string };
+type RunInstallOptions = {
+  input?: string;
+  env?: Record<string, string>;
+  args?: string[];
+  scriptPath?: string;
+};
 
 /*
  * 主机采集器安装脚本的静态安全断言 + 沙箱可执行失败路径。
@@ -14,7 +24,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const script = path.join(root, 'agent', 'install.sh');
 const validToken = `hk_${'a'.repeat(32)}`;
 
-function makeSandbox(t) {
+function makeSandbox(t: TestContext): Sandbox {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-install-test-'));
   const shimDir = path.join(dir, 'shim');
   const tmpDir = path.join(dir, 'tmp');
@@ -24,17 +34,20 @@ function makeSandbox(t) {
   return { dir, shimDir, tmpDir };
 }
 
-function commandPath(name) {
+function commandPath(name: string) {
   return spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).stdout?.trim() || '';
 }
 
-function writeShim(shimDir, name, body) {
+function writeShim(shimDir: string, name: string, body: string) {
   const file = path.join(shimDir, name);
   fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
   fs.chmodSync(file, 0o755);
 }
 
-function runInstall(sandbox, { input, env = {}, args = [], scriptPath = script }) {
+function runInstall(
+  sandbox: Sandbox,
+  { input, env = {}, args = [], scriptPath = script }: RunInstallOptions,
+): SpawnSyncReturns<string> {
   return spawnSync('/bin/sh', [scriptPath, ...args], {
     input,
     encoding: 'utf8',
@@ -50,7 +63,11 @@ function runInstall(sandbox, { input, env = {}, args = [], scriptPath = script }
   });
 }
 
-function assertRejectedWithoutWrites(sandbox, result, pattern) {
+function assertRejectedWithoutWrites(
+  sandbox: Sandbox,
+  result: SpawnSyncReturns<string>,
+  pattern: RegExp,
+) {
   assert.notEqual(result.status, 0, `expected non-zero exit, stdout=${result.stdout}`);
   assert.match(result.stderr, pattern);
   assert.deepEqual(fs.readdirSync(sandbox.tmpDir), [], '失败路径不得留下临时文件');
@@ -63,7 +80,7 @@ test('install.sh 通过 POSIX sh 语法检查', () => {
 
 test('install.sh 不含被禁止的危险写法', () => {
   const source = fs.readFileSync(script, 'utf8');
-  const forbidden = [
+  const forbidden: Array<[RegExp, string]> = [
     [/\beval\b/, 'eval'],
     [/\bsource\s+\/etc\/os-release/, 'source /etc/os-release'],
     [/\|\s*(?:sh|bash)\b/, 'pipe to shell'],
@@ -110,7 +127,7 @@ test('install.sh 包含关键安全与调度约束', () => {
   assert.match(source, /hk_\*\)/, 'token 只按前缀与字符集校验');
 });
 
-test('不支持的架构在下载/写入前拒绝', (t) => {
+test('不支持的架构在下载/写入前拒绝', (t: TestContext) => {
   const sandbox = makeSandbox(t);
   writeShim(
     sandbox.shimDir,
@@ -121,7 +138,7 @@ test('不支持的架构在下载/写入前拒绝', (t) => {
   assertRejectedWithoutWrites(sandbox, result, /架构/);
 });
 
-test('非 Linux 系统在下载/写入前拒绝', (t) => {
+test('非 Linux 系统在下载/写入前拒绝', (t: TestContext) => {
   const sandbox = makeSandbox(t);
   writeShim(
     sandbox.shimDir,
@@ -132,7 +149,7 @@ test('非 Linux 系统在下载/写入前拒绝', (t) => {
   assertRejectedWithoutWrites(sandbox, result, /Linux/);
 });
 
-test('非法 token 按字面拒绝，不执行且不留文件', (t) => {
+test('非法 token 按字面拒绝，不执行且不留文件', (t: TestContext) => {
   const sandbox = makeSandbox(t);
   const cases = [
     `hk_${'a'.repeat(31)}`,
@@ -147,7 +164,7 @@ test('非法 token 按字面拒绝，不执行且不留文件', (t) => {
   assert.equal(fs.existsSync(path.join(sandbox.dir, 'pwned')), false, '不得执行 token 内容');
 });
 
-test('非法基地址/版本/探测目标在下载/写入前拒绝', (t) => {
+test('非法基地址/版本/探测目标在下载/写入前拒绝', (t: TestContext) => {
   const sandbox = makeSandbox(t);
   const cases = [
     { env: { SUBDECK_AGENT_BASE_URL: 'ftp://example.com' }, pattern: /https/ },
@@ -170,7 +187,7 @@ test('非法基地址/版本/探测目标在下载/写入前拒绝', (t) => {
   }
 });
 
-test('缺少下载工具/校验工具在写入前拒绝', (t) => {
+test('缺少下载工具/校验工具在写入前拒绝', (t: TestContext) => {
   const osRelease = fs.existsSync('/etc/os-release')
     ? fs.readFileSync('/etc/os-release', 'utf8')
     : '';
@@ -211,7 +228,7 @@ test('缺少下载工具/校验工具在写入前拒绝', (t) => {
 });
 
 /** 仅当宿主能走完 Debian/Ubuntu/CentOS systemd 分支时才运行下载阶段用例。 */
-function systemdHostReady(t) {
+function systemdHostReady(t: TestContext) {
   const osRelease = fs.existsSync('/etc/os-release')
     ? fs.readFileSync('/etc/os-release', 'utf8')
     : '';
@@ -223,7 +240,7 @@ function systemdHostReady(t) {
   return true;
 }
 
-function linkTools(dir, names) {
+function linkTools(dir: string, names: string[]) {
   for (const name of names) {
     const source = commandPath(name);
     if (!source) return false;
@@ -232,7 +249,7 @@ function linkTools(dir, names) {
   return true;
 }
 
-test('下载证书/重定向失败在写入前非零退出且不留临时文件', (t) => {
+test('下载证书/重定向失败在写入前非零退出且不留临时文件', (t: TestContext) => {
   if (!systemdHostReady(t)) return;
   const sandbox = makeSandbox(t);
   if (!linkTools(sandbox.shimDir, ['id', 'tr', 'sha256sum'])) {
@@ -256,7 +273,7 @@ test('下载证书/重定向失败在写入前非零退出且不留临时文件'
   assertRejectedWithoutWrites(sandbox, result, /下载采集器产物|CA 证书/);
 });
 
-test('下载工具无法证明强制 HTTPS 能力时拒绝安装', (t) => {
+test('下载工具无法证明强制 HTTPS 能力时拒绝安装', (t: TestContext) => {
   if (!systemdHostReady(t)) return;
   const sandbox = makeSandbox(t);
   const bin = path.join(sandbox.dir, 'bin');
@@ -278,7 +295,7 @@ test('下载工具无法证明强制 HTTPS 能力时拒绝安装', (t) => {
   assertRejectedWithoutWrites(sandbox, result, /uclient-fetch.*curl 或 GNU wget|GNU wget/);
 });
 
-test('下载文件为空时拒绝安装（防空文件假成功）', (t) => {
+test('下载文件为空时拒绝安装（防空文件假成功）', (t: TestContext) => {
   if (!systemdHostReady(t)) return;
   const sandbox = makeSandbox(t);
   if (!linkTools(sandbox.shimDir, ['id', 'tr', 'sha256sum'])) {
@@ -302,7 +319,7 @@ test('下载文件为空时拒绝安装（防空文件假成功）', (t) => {
   assertRejectedWithoutWrites(sandbox, result, /下载采集器产物/);
 });
 
-test('非 root 且无 sudo 在写入前拒绝', (t) => {
+test('非 root 且无 sudo 在写入前拒绝', (t: TestContext) => {
   if (typeof process.getuid !== 'function' || process.getuid() !== 0) {
     t.skip('需要 root 以便降权到 nobody 模拟非 root');
     return;

@@ -8,6 +8,82 @@ import path from 'node:path';
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
 import { generateSecretKey } from '../src/platform/crypto.js';
 
+type Instance = Awaited<ReturnType<typeof startSyntheticInstance>>;
+type TokenItem = {
+  id?: number;
+  tokenPrefix?: string;
+  expiresAt?: string;
+  status?: string;
+  enabled?: boolean;
+  revokedAt?: string;
+};
+type TokenPayload = TokenItem & {
+  plaintext?: string;
+  prefix?: string;
+  previousPrefix?: string;
+  token?: unknown;
+  tokenHash?: unknown;
+  token_hash?: unknown;
+  item?: TokenItem;
+};
+type Resource = { id: number; slug: string };
+type Aggregation = { id: number; slug: string };
+type DataPayload = TokenPayload &
+  TokenPayload[] & {
+    server?: Resource;
+    aggregation?: Aggregation;
+  };
+type ResultPayload = {
+  protocolVersion?: string;
+  capabilities?: { tools?: { listChanged?: boolean } };
+  serverInfo?: { name?: string; version?: string };
+  tools?: Array<{ name?: string; inputSchema?: { type?: string } }>;
+  isError?: boolean;
+  content?: Array<{ text?: string }>;
+  structuredContent?: { ok?: boolean };
+};
+type ErrorPayload = {
+  code?: number | string;
+  data?: { error_code?: string; retry_after?: number };
+};
+type JsonBody = {
+  jsonrpc?: string;
+  id?: unknown;
+  data?: DataPayload;
+  result?: ResultPayload;
+  error?: ErrorPayload;
+};
+type HttpResult = {
+  status: number;
+  headers: Record<string, string>;
+  buffer: Buffer;
+  text: string;
+  body: JsonBody;
+};
+type RequestOptions = {
+  method?: string;
+  body?: unknown;
+  rawBody?: string | Buffer;
+  headers?: Record<string, string>;
+  auth?: boolean;
+};
+type InstanceWithRequest = Omit<Instance, 'request'> & {
+  request: (pathname: string, options?: RequestOptions) => Promise<HttpResult>;
+};
+type PostOptions = {
+  token?: string;
+  path?: string;
+  headers?: Record<string, string>;
+  rawBody?: string | Buffer;
+  contentType?: string;
+};
+type OpenSseOptions = { token?: string; headers?: Record<string, string> };
+type SseStream = {
+  response: Response;
+  controller: AbortController;
+  reader: ReadableStreamDefaultReader<Uint8Array> | null;
+};
+
 /*
  * P4 MCP 管理 handler 迁移：公开 MCP 端点端到端契约测试。
  *
@@ -24,23 +100,29 @@ const packageVersion = JSON.parse(
   fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
 ).version;
 
-let inst;
-let resource;
-let aggregation;
-let builtinToken;
-let resourceToken;
-let aggregationToken;
+let inst: InstanceWithRequest;
+let resource: Resource;
+let aggregation: Aggregation;
+let builtinToken: TokenPayload;
+let resourceToken: TokenPayload;
+let aggregationToken: TokenPayload;
 
-function delay(ms) {
+function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function assertJsonHeaders(res, label) {
+function assertJsonHeaders(res: HttpResult, label: string) {
   assert.equal(res.headers['content-type'], JSON_TYPE, `${label}: content-type`);
   assert.equal(res.headers['cache-control'], 'no-store', `${label}: cache-control`);
 }
 
-function assertRpcError(res, status, errorCode, label, code = undefined) {
+function assertRpcError(
+  res: HttpResult,
+  status: number,
+  errorCode: string,
+  label: string,
+  code: number | undefined = undefined,
+) {
   assert.equal(res.status, status, `${label}: ${res.text}`);
   assertJsonHeaders(res, label);
   assert.equal(res.body?.jsonrpc, '2.0', `${label}: jsonrpc`);
@@ -54,8 +136,14 @@ function ping(id = 1) {
 }
 
 function postRpc(
-  payload,
-  { token, path = '/mcp', headers = {}, rawBody, contentType = 'application/json' } = {},
+  payload: unknown,
+  {
+    token,
+    path = '/mcp',
+    headers = {},
+    rawBody,
+    contentType = 'application/json',
+  }: PostOptions = {},
 ) {
   const requestHeaders = { ...headers };
   if (contentType) requestHeaders['content-type'] = contentType;
@@ -68,7 +156,11 @@ function postRpc(
   });
 }
 
-async function createToken(endpointType, endpointId, body = {}) {
+async function createToken(
+  endpointType: string,
+  endpointId: number,
+  body: Record<string, unknown> = {},
+): Promise<TokenPayload> {
   const pathname =
     endpointType === 'aggregation'
       ? `/api/v1/mcp/aggregations/${endpointId}/tokens`
@@ -89,7 +181,7 @@ async function createToken(endpointType, endpointId, body = {}) {
   return res.body.data;
 }
 
-function forceTokenExpired(tokenId) {
+function forceTokenExpired(tokenId: number) {
   const database = new Database(inst.dbPath);
   try {
     database.exec('PRAGMA busy_timeout = 5000');
@@ -102,7 +194,10 @@ function forceTokenExpired(tokenId) {
   }
 }
 
-function openSse(pathname, { token, headers = {} } = {}) {
+function openSse(
+  pathname: string,
+  { token, headers = {} }: OpenSseOptions = {},
+): Promise<SseStream> {
   const controller = new AbortController();
   const requestHeaders = { ...headers };
   if (token) requestHeaders.authorization = `Bearer ${token}`;
@@ -116,13 +211,16 @@ function openSse(pathname, { token, headers = {} } = {}) {
   }));
 }
 
-async function readFirstSseEvent(reader, timeoutMs = 5000) {
+async function readFirstSseEvent(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  timeoutMs = 5000,
+): Promise<string> {
   const decoder = new TextDecoder();
   let buffer = '';
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline && !buffer.includes('\n\n')) {
     const remaining = Math.max(20, deadline - Date.now());
-    const read = await Promise.race([reader.read(), delay(remaining).then(() => null)]);
+    const read = await Promise.race([reader.read(), delay(remaining).then((): null => null)]);
     if (!read) break;
     if (read.value) buffer += decoder.decode(read.value, { stream: true });
     if (read.done) break;
@@ -130,17 +228,24 @@ async function readFirstSseEvent(reader, timeoutMs = 5000) {
   return buffer;
 }
 
-async function readUntilSse(reader, needle, timeoutMs) {
+async function readUntilSse(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  needle: string,
+  timeoutMs: number,
+): Promise<string> {
   const decoder = new TextDecoder();
   let buffer = '';
   const deadline = Date.now() + timeoutMs;
   // 复用同一个 pending read：每次超时都重新 reader.read() 会让最早那条待定
   // read 拿走后续数据，导致心跳永远读不到。
-  let pending = null;
+  let pending: Promise<ReadableStreamReadResult<Uint8Array>> | null = null;
   while (Date.now() < deadline && !buffer.includes(needle)) {
     pending = pending || reader.read();
     const remaining = Math.max(20, deadline - Date.now());
-    const read = await Promise.race([pending, delay(Math.min(1000, remaining)).then(() => null)]);
+    const read = await Promise.race([
+      pending,
+      delay(Math.min(1000, remaining)).then((): null => null),
+    ]);
     if (!read) continue;
     pending = null;
     if (read.value) buffer += decoder.decode(read.value, { stream: true });
@@ -149,7 +254,7 @@ async function readUntilSse(reader, needle, timeoutMs) {
   return buffer;
 }
 
-async function closeSse(stream) {
+async function closeSse(stream: SseStream): Promise<void> {
   stream.controller.abort();
   try {
     await stream.reader.cancel();
@@ -163,7 +268,7 @@ test.before(async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-mcp-public-'));
   // 3.0 空库不生成 secret.key；MCP 端点配置加密需要配对 key（见 schema-3.0 §9）。
   generateSecretKey(path.join(dir, 'secret.key'));
-  inst = await startSyntheticInstance({ dataDir: dir });
+  inst = (await startSyntheticInstance({ dataDir: dir })) as InstanceWithRequest;
   await inst.login();
 
   const created = await inst.request('/api/v1/mcp/servers', {
@@ -324,7 +429,7 @@ test('Token 认证分支：无/错/query/撤销/过期 Token 401 + WWW-Authentic
     ['错 Token', { authorization: `Bearer ${wrongToken}` }],
     ['Basic', { authorization: 'Basic YWRtaW46YWRtaW4=' }],
     ['空 Bearer', { authorization: 'Bearer ' }],
-  ]) {
+  ] as Array<[string, { authorization: string }]>) {
     const res = await inst.request('/mcp', {
       method: 'POST',
       rawBody: JSON.stringify(ping()),
@@ -471,7 +576,7 @@ test('聚合停用：403 endpoint_disabled，恢复后可用', async () => {
 /* -------------------------------- SSE -------------------------------- */
 
 test('GET SSE：各入口 200 text/event-stream，首帧 endpoint，Accept 不影响，断流后仍可服务', async () => {
-  const targets = [
+  const targets: Array<{ path: string; token: string; accept?: string }> = [
     { path: '/mcp', token: builtinToken.plaintext, accept: 'text/plain' },
     { path: '/mcp/s/subdeck', token: builtinToken.plaintext },
     { path: `/mcp/s/${resource.slug}`, token: resourceToken.plaintext, accept: 'application/json' },
@@ -662,7 +767,7 @@ test('判定顺序：路径 → 方法 → 认证 → 绑定 → Content-Type �
 
 /* -------------------------- 内置工具成功路径 -------------------------- */
 
-function builtinToolCall(id, name) {
+function builtinToolCall(id: number, name: string) {
   return {
     jsonrpc: '2.0',
     id,

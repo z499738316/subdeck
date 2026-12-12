@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { Database, Statement } from 'node:sqlite';
+import { Database } from 'node:sqlite';
+import * as sqlite from 'node:sqlite';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import * as espree from 'espree';
 import { parser as typescriptParser } from 'typescript-eslint';
@@ -29,13 +31,48 @@ const SQLITE_METHODS = new Set(['run', 'get', 'all', 'iterate']);
 const LEGACY_DATABASE = ['Database', 'Sync'].join('');
 const LEGACY_STATEMENT = ['Statement', 'Sync'].join('');
 
-function collectSourceFiles() {
+const sqliteModule: { Database: unknown; Statement?: unknown } = sqlite;
+const Statement = sqliteModule.Statement;
+
+type AstNode = {
+  type: string;
+  start: number;
+  callee?: AstNode;
+  computed?: boolean;
+  property?: AstNode;
+  object?: AstNode;
+  init?: AstNode;
+  id?: AstNode;
+  name?: string;
+  value?: unknown;
+  operator?: string;
+  arguments?: AstNode[];
+};
+
+type CodedError = { code?: string; errcode?: number };
+
+type SqlStatement = {
+  run?: (...params: unknown[]) => unknown;
+  get?: (...params: unknown[]) => Record<string, unknown> | undefined;
+  all?: (...params: unknown[]) => Array<Record<string, unknown>>;
+  iterate?: (...params: unknown[]) => Iterable<Record<string, unknown>>;
+  close?: () => void;
+};
+
+type ScriptParser = {
+  parseForESLint(
+    code: string,
+    options: { ecmaVersion: string; sourceType: string; range: boolean; loc: boolean },
+  ): { ast: unknown };
+};
+
+function collectSourceFiles(): string[] {
   const files = [...SCAN_FILES];
-  const walk = (dir) => {
+  const walk = (dir: string) => {
     for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
       const rel = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(rel);
-      else if (/\.(m?js|ts)$/.test(entry.name) && rel !== 'test/node26-sqlite-semantics.test.js') {
+      else if (/\.(m?js|ts)$/.test(entry.name) && rel !== 'test/node26-sqlite-semantics.test.ts') {
         files.push(rel);
       }
     }
@@ -44,12 +81,12 @@ function collectSourceFiles() {
   return files;
 }
 
-function parse(rel) {
+function parse(rel: string): { source: string; ast: unknown } {
   const source = fs.readFileSync(path.join(root, rel), 'utf8');
   if (rel.endsWith('.ts')) {
     return {
       source,
-      ast: typescriptParser.parseForESLint(source, {
+      ast: (typescriptParser as ScriptParser).parseForESLint(source, {
         ecmaVersion: 'latest',
         sourceType: 'module',
         range: true,
@@ -60,20 +97,20 @@ function parse(rel) {
   return { source, ast: espree.parse(source, { ecmaVersion: 'latest', sourceType: 'module' }) };
 }
 
-function walkAst(node, visit) {
-  if (!node || typeof node.type !== 'string') return;
-  visit(node);
-  for (const [key, value] of Object.entries(node)) {
+function walkAst(node: unknown, visit: (node: AstNode) => void): void {
+  if (!node || typeof (node as AstNode).type !== 'string') return;
+  visit(node as AstNode);
+  for (const [key, value] of Object.entries<unknown>(node as AstNode)) {
     if (['loc', 'range', 'start', 'end'].includes(key)) continue;
     if (Array.isArray(value)) {
       for (const child of value) walkAst(child, visit);
-    } else if (value && typeof value.type === 'string') {
+    } else if (value && typeof (value as AstNode).type === 'string') {
       walkAst(value, visit);
     }
   }
 }
 
-function isPrepareCall(node) {
+function isPrepareCall(node: AstNode | null | undefined): boolean {
   return (
     node?.type === 'CallExpression' &&
     node.callee.type === 'MemberExpression' &&
@@ -82,7 +119,7 @@ function isPrepareCall(node) {
   );
 }
 
-function lineOf(source, node) {
+function lineOf(source: string, node: AstNode): number {
   return source.slice(0, node.start).split('\n').length;
 }
 
@@ -97,7 +134,7 @@ test('运行代码与测试只使用 Database / Statement，不残留旧类名',
 });
 
 test('sqlite 调用点不显式传 undefined/void/可选链/布尔字面量', () => {
-  const offenders = [];
+  const offenders: string[] = [];
   for (const rel of collectSourceFiles()) {
     const { source, ast } = parse(rel);
     const statements = new Set();
@@ -148,7 +185,7 @@ test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e：auth 10 + setting
     ['b5a', 10],
     ['b5b/mcp', 47],
     ['b6a', 22],
-  ]) {
+  ] as Array<[string, number]>) {
     const files = fs
       .readdirSync(path.join(root, 'src/modules', dir), { recursive: true })
       .map((entry) => String(entry).split(path.sep).join('/'))
@@ -169,7 +206,7 @@ test('构造默认值与读取类型：外键开启、返回对象、BLOB 为 Ui
   try {
     assert.equal(db.prepare('PRAGMA foreign_keys').get().foreign_keys, 1);
     db.exec('CREATE TABLE t (id INTEGER PRIMARY KEY, value)');
-    const insert = db.prepare('INSERT INTO t (value) VALUES (?)');
+    const insert: SqlStatement = db.prepare('INSERT INTO t (value) VALUES (?)');
     insert.run(null);
     insert.run(42);
     insert.run(123n);
@@ -200,7 +237,7 @@ test('undefined 与 boolean 绑定：写 NULL / 1、0，不再抛错', () => {
   const db = new Database(':memory:');
   try {
     db.exec('CREATE TABLE t (id INTEGER PRIMARY KEY, flag, note)');
-    const insert = db.prepare('INSERT INTO t (flag, note) VALUES (?, ?)');
+    const insert: SqlStatement = db.prepare('INSERT INTO t (flag, note) VALUES (?, ?)');
     insert.run(undefined, undefined);
     insert.run(true, false);
     const rows = db.prepare('SELECT flag, note FROM t ORDER BY id').all();
@@ -221,7 +258,7 @@ test('命名参数：$、:、@ 与 bare key 可用，未知参数抛 ERR_INVALID
     assert.equal(db.prepare('SELECT :value + :value AS v').get({ value: 5 }).v, 10);
     assert.throws(
       () => db.prepare('SELECT :value AS v').get({ value: 1, extra: 2 }),
-      (error) => error.code === 'ERR_INVALID_STATE',
+      (error: CodedError) => error.code === 'ERR_INVALID_STATE',
     );
     const lenient = new Database(':memory:', { allowUnknownNamedParameters: true });
     try {
@@ -258,7 +295,7 @@ test('读取范围：默认 number，超安全整数抛 ERR_OUT_OF_RANGE，readB
     assert.equal(db.prepare('SELECT 1 AS n, 1.5 AS r').get().r, 1.5);
     assert.throws(
       () => db.prepare('SELECT 9223372036854775807 AS n').get(),
-      (error) => error.code === 'ERR_OUT_OF_RANGE',
+      (error: CodedError) => error.code === 'ERR_OUT_OF_RANGE',
     );
   } finally {
     db.close();
@@ -297,18 +334,18 @@ test('空 SQL、关闭语义与错误码：按 Node 26 行为直接断言', () =
   const db = new Database(':memory:');
   assert.throws(
     () => db.prepare('   '),
-    (error) => error.code === 'ERR_INVALID_ARG_VALUE',
+    (error: CodedError) => error.code === 'ERR_INVALID_ARG_VALUE',
   );
-  const statement = db.prepare('SELECT 1 AS n');
+  const statement: SqlStatement = db.prepare('SELECT 1 AS n');
   assert.equal(statement.get().n, 1);
   statement.close();
   assert.throws(
     () => statement.close(),
-    (error) => error.code === 'ERR_INVALID_STATE',
+    (error: CodedError) => error.code === 'ERR_INVALID_STATE',
   );
   assert.throws(
     () => statement.get(),
-    (error) => error.code === 'ERR_INVALID_STATE',
+    (error: CodedError) => error.code === 'ERR_INVALID_STATE',
   );
   db.function('close_during_exec', () => {
     db.close();
@@ -316,20 +353,20 @@ test('空 SQL、关闭语义与错误码：按 Node 26 行为直接断言', () =
   });
   assert.throws(
     () => db.prepare('SELECT close_during_exec() AS v').get(),
-    (error) => error.code === 'ERR_INVALID_STATE',
+    (error: CodedError) => error.code === 'ERR_INVALID_STATE',
   );
   db.close();
   assert.throws(
     () => db.close(),
-    (error) => error.code === 'ERR_INVALID_STATE',
+    (error: CodedError) => error.code === 'ERR_INVALID_STATE',
   );
   assert.throws(
     () => db.prepare('SELECT 1'),
-    (error) => error.code === 'ERR_INVALID_STATE',
+    (error: CodedError) => error.code === 'ERR_INVALID_STATE',
   );
 });
 
-test('备份路径：VACUUM INTO 参数绑定 + integrity_check + 只读打开', (t) => {
+test('备份路径：VACUUM INTO 参数绑定 + integrity_check + 只读打开', (t: TestContext) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-node26-sqlite-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const dbPath = path.join(dir, 'source.db');
@@ -353,7 +390,7 @@ test('备份路径：VACUUM INTO 参数绑定 + integrity_check + 只读打开',
   }
 });
 
-test('默认 timeout=0 写锁竞争立即失败，timeout 选项按毫秒等待', (t) => {
+test('默认 timeout=0 写锁竞争立即失败，timeout 选项按毫秒等待', (t: TestContext) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-node26-timeout-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const dbPath = path.join(dir, 'locked.db');
@@ -367,7 +404,7 @@ test('默认 timeout=0 写锁竞争立即失败，timeout 选项按毫秒等待'
     const startedAt = Date.now();
     assert.throws(
       () => immediate.prepare('INSERT INTO t (value) VALUES (?)').run(1),
-      (error) => error.code === 'ERR_SQLITE_ERROR' && error.errcode === 5,
+      (error: CodedError) => error.code === 'ERR_SQLITE_ERROR' && error.errcode === 5,
     );
     assert.ok(Date.now() - startedAt < 100, '默认 timeout=0 不应等待锁');
   } finally {
@@ -379,7 +416,7 @@ test('默认 timeout=0 写锁竞争立即失败，timeout 选项按毫秒等待'
     const startedAt = Date.now();
     assert.throws(
       () => waiting.prepare('INSERT INTO t (value) VALUES (?)').run(1),
-      (error) => error.code === 'ERR_SQLITE_ERROR' && error.errcode === 5,
+      (error: CodedError) => error.code === 'ERR_SQLITE_ERROR' && error.errcode === 5,
     );
     assert.ok(Date.now() - startedAt >= 120, 'timeout=150 应至少等待约 120ms');
   } finally {
@@ -388,13 +425,13 @@ test('默认 timeout=0 写锁竞争立即失败，timeout 选项按毫秒等待'
 });
 
 // contracts 49 + routes 41 + fastify 顶层 22 进入 sqlite 语义扫描集合（批次 7a/7b/7c/7d/7e）。
-function assertInfraCompositionEntryScanned(scanned) {
+function assertInfraCompositionEntryScanned(scanned: Set<string>) {
   // 批次 7f：infra 11 + composition 8 + entry 1 进入 sqlite 语义扫描集合。
   for (const [dir, expected] of [
     ['src/infra', 11],
     ['src/composition', 8],
     ['src/entry', 1],
-  ]) {
+  ] as Array<[string, number]>) {
     const files = fs
       .readdirSync(path.join(root, dir))
       .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
@@ -406,7 +443,7 @@ function assertInfraCompositionEntryScanned(scanned) {
   }
 }
 
-function assertSqliteHttpFamiliesScanned(scanned) {
+function assertSqliteHttpFamiliesScanned(scanned: Set<string>) {
   const contractsTs = fs
     .readdirSync(path.join(root, 'src/http/fastify/contracts'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))

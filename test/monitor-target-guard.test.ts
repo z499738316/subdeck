@@ -174,7 +174,7 @@ test('保存校验：解析到受禁地址拒绝；DNS 失败允许保存', asyn
   assert.equal(blocked.ok, false);
   const dnsFail = await validateTargetForSave('http', 'http://nxdomain.test/', {
     resolver: async () => {
-      const error = new Error('not found');
+      const error: Error & { code?: string } = new Error('not found');
       error.code = 'ENOTFOUND';
       throw error;
     },

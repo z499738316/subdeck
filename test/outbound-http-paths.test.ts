@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import { fetchAiUpstream } from '../src/modules/ai-gateway/internal/upstream-fetch.js';
 import { outboundFetch } from '../src/infra/outbound-http.js';
@@ -26,6 +27,7 @@ import {
   HOLIDAY_UA,
 } from '../src/modules/holidays/constants.js';
 import { fetchRemoteText } from '../src/modules/tvbox/core/index.js';
+import type { FetchedHolidayDocument } from '../src/modules/holidays/parse/index.js';
 import {
   createTestCert,
   makeLookup,
@@ -38,9 +40,23 @@ import {
 
 const SENTINEL = '93.184.216.34';
 const HAS_OPENSSL = opensslAvailable();
-const mapSentinel = (address) => (address === SENTINEL ? '127.0.0.1' : address);
+const mapSentinel = (address: string) => (address === SENTINEL ? '127.0.0.1' : address);
 
-async function withServer(handler, run) {
+type Req = IncomingMessage;
+type Res = ServerResponse;
+type ServerHandle = Awaited<ReturnType<typeof startHttpServer>>;
+type HttpHandler = (req: Req, res: Res) => unknown;
+type FetchFailure = { name?: string; message?: string; status?: number; code?: string };
+type RemoteFetchOptions = { lookup?: unknown; headers?: Record<string, string> };
+type AiUpstream = (options: {
+  ai: { baseUrl: string; protocol: string; auth: string };
+  apiKey: string;
+  body: { model: string };
+  stream: boolean;
+  signal?: AbortSignal;
+}) => Promise<unknown>;
+
+async function withServer(handler: HttpHandler, run: (server: ServerHandle) => Promise<unknown>) {
   const server = await startHttpServer(handler);
   try {
     return await run(server);
@@ -50,8 +66,8 @@ async function withServer(handler, run) {
 }
 
 test('AC-01/09 TVBox 路径：默认传输只用校验地址（HTTP + HTTPS）', async (t) => {
-  const privateMock = await startHttpServer((req, res) => res.end('private'));
-  const publicMock = await startHttpServer((req, res) => res.end('tvbox-ok'));
+  const privateMock = await startHttpServer((req: Req, res: Res) => res.end('private'));
+  const publicMock = await startHttpServer((req: Req, res: Res) => res.end('tvbox-ok'));
   const lookup = makeLookup({
     'tvbox.example.test': [
       [{ address: SENTINEL, family: 4 }],
@@ -62,7 +78,7 @@ test('AC-01/09 TVBox 路径：默认传输只用校验地址（HTTP + HTTPS）',
   try {
     const result = await fetchRemoteText(`http://tvbox.example.test:${publicMock.port}/a`, {
       lookup: lookup.lookup,
-    });
+    } as RemoteFetchOptions);
     assert.equal(result.text, 'tvbox-ok');
     assert.equal(lookup.calls.length, 1);
     assert.deepEqual(
@@ -81,8 +97,8 @@ test('AC-01/09 TVBox 路径：默认传输只用校验地址（HTTP + HTTPS）',
     return;
   }
   const pems = createTestCert('DNS:tvbox.example.test');
-  const tlsServer = await startHttpsServer(pems, (req, res) => res.end('tvbox-tls'));
-  const privateTls = await startHttpServer((req, res) => res.end('private'));
+  const tlsServer = await startHttpsServer(pems, (req: Req, res: Res) => res.end('tvbox-tls'));
+  const privateTls = await startHttpServer((req: Req, res: Res) => res.end('private'));
   const tlsLookup = makeLookup({
     'tvbox.example.test': [{ address: SENTINEL, family: 4 }],
   });
@@ -91,7 +107,7 @@ test('AC-01/09 TVBox 路径：默认传输只用校验地址（HTTP + HTTPS）',
   try {
     const result = await fetchRemoteText(`https://tvbox.example.test:${tlsServer.port}/b`, {
       lookup: tlsLookup.lookup,
-    });
+    } as RemoteFetchOptions);
     assert.equal(result.text, 'tvbox-tls');
     assert.deepEqual(tlsServer.sni, ['tvbox.example.test']);
     assert.equal(tlsServer.hits[0].headers.host, `tvbox.example.test:${tlsServer.port}`);
@@ -108,8 +124,8 @@ test('AC-01/09 TVBox 路径：默认传输只用校验地址（HTTP + HTTPS）',
 });
 
 test('AC-01/09 AI 工具抓取路径：默认传输固定校验地址', async () => {
-  const privateMock = await startHttpServer((req, res) => res.end('private'));
-  const server = await startHttpServer((req, res) => res.end('tool-body'));
+  const privateMock = await startHttpServer((req: Req, res: Res) => res.end('private'));
+  const server = await startHttpServer((req: Req, res: Res) => res.end('tool-body'));
   const lookup = makeLookup({
     'tool.example.test': [
       [{ address: SENTINEL, family: 4 }],
@@ -132,8 +148,8 @@ test('AC-01/09 AI 工具抓取路径：默认传输固定校验地址', async ()
 });
 
 test('AC-02/09 MCP 路径：每跳独立校验并固定；私网跳发出前拒绝', async () => {
-  const privateMock = await startHttpServer((req, res) => res.end('private'));
-  const server = await startHttpServer((req, res) => {
+  const privateMock = await startHttpServer((req: Req, res: Res) => res.end('private'));
+  const server = await startHttpServer((req: Req, res: Res) => {
     res.writeHead(302, { location: `http://127.0.0.1:${privateMock.port}/secret` });
     res.end();
   });
@@ -155,8 +171,8 @@ test('AC-02/09 MCP 路径：每跳独立校验并固定；私网跳发出前拒�
       headers: {},
       body: '{}',
     }).then(
-      () => null,
-      (err) => err,
+      (): null => null,
+      (err: FetchFailure) => err,
     );
     assert.equal(error?.code, 'upstream_unavailable');
     assert.equal(privateMock.hits.length, 0, '私网跳零请求');
@@ -170,20 +186,20 @@ test('AC-02/09 MCP 路径：每跳独立校验并固定；私网跳发出前拒�
 });
 
 test('AC-02/09 AI 网关路径：默认传输 3xx 拒绝，Key 不发往第二目标', async () => {
-  const second = await startHttpServer((req, res) => res.end('second'));
-  const first = await startHttpServer((req, res) => {
+  const second = await startHttpServer((req: Req, res: Res) => res.end('second'));
+  const first = await startHttpServer((req: Req, res: Res) => {
     res.writeHead(302, { location: `http://127.0.0.1:${second.port}/next` });
     res.end();
   });
   try {
-    const error = await fetchAiUpstream({
+    const error = await (fetchAiUpstream as AiUpstream)({
       ai: { baseUrl: `http://127.0.0.1:${first.port}`, protocol: 'openai', auth: 'none' },
       apiKey: 'sk-should-not-leak',
       body: { model: 'm' },
       stream: false,
     }).then(
-      () => null,
-      (err) => err,
+      (): null => null,
+      (err: FetchFailure) => err,
     );
     assert.equal(error?.status, 502);
     assert.match(String(error?.message), /重定向/);
@@ -196,7 +212,7 @@ test('AC-02/09 AI 网关路径：默认传输 3xx 拒绝，Key 不发往第二�
 
 test('AC-09 通知投递路径：默认出站交付到本机 Webhook', async () => {
   await withServer(
-    (req, res) => res.end('{}'),
+    (req: Req, res: Res) => res.end('{}'),
     async (server) => {
       const result = await deliverOnceWithDeps(
         { clampText },
@@ -229,9 +245,9 @@ test('AC-01/09 节假日路径：注入校验器 + 默认传输只连校验地�
     HOLIDAY_MAX_REDIRECTS,
     HOLIDAY_FETCH_TIMEOUT_MS: 300,
     HOLIDAY_UA,
-    truncateText: (value, max = 200) => String(value ?? '').slice(0, max),
+    truncateText: (value: unknown, max = 200) => String(value ?? '').slice(0, max),
     assertSafeUrl: createSafeUrl({ lookup: lookup.lookup }),
-    validateFetchedDocument: () => ({ records: [], papers: [] }),
+    validateFetchedDocument: () => ({ records: [], papers: [] }) as FetchedHolidayDocument,
   };
   try {
     const result = await fetchHolidayDocument(
@@ -250,8 +266,8 @@ test('AC-01/09 节假日路径：注入校验器 + 默认传输只连校验地�
 });
 
 test('I1 生产默认装配：buildApp 不传 fetchImpl，书源体检仍固定校验地址', async (t) => {
-  const privateMock = await startHttpServer((req, res) => res.end('private'));
-  const publicMock = await startHttpServer((req, res) => res.end('ok'));
+  const privateMock = await startHttpServer((req: Req, res: Res) => res.end('private'));
+  const publicMock = await startHttpServer((req: Req, res: Res) => res.end('ok'));
   const lookup = makeLookup({
     'app-default.example.test': [
       [{ address: SENTINEL, family: 4 }],

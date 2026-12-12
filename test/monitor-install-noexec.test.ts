@@ -13,7 +13,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
+import type { SpawnSyncReturns } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+
+type Sandbox = {
+  base: string;
+  downloads: string;
+  normal: string;
+  noexec: string;
+  shim: string;
+};
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const installScript = path.join(root, 'agent', 'install.sh');
@@ -28,12 +38,12 @@ function namespaceBlocker() {
   return null;
 }
 
-function sha256(file) {
+function sha256(file: string) {
   return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
 
 /** 模拟在线下载源：SHA256SUMS 覆盖 install.sh 与 linux-amd64。 */
-function writeDownloads(dir) {
+function writeDownloads(dir: string) {
   fs.writeFileSync(
     path.join(dir, 'linux-amd64'),
     `#!/bin/sh\ncase "$1" in --version) echo ${version} ;; *) exit 0 ;; esac\n`,
@@ -47,7 +57,7 @@ function writeDownloads(dir) {
   fs.writeFileSync(path.join(dir, 'SHA256SUMS'), `${sums}\n`);
 }
 
-function writeCurlShim(dir, srcDir) {
+function writeCurlShim(dir: string, srcDir: string) {
   const body = [
     '#!/bin/sh',
     'case " $* " in *" --version "*) echo "curl 8.0.0"; exit 0 ;; esac',
@@ -67,7 +77,7 @@ function writeCurlShim(dir, srcDir) {
   fs.chmodSync(path.join(dir, 'curl'), 0o755);
 }
 
-function makeSandbox(t) {
+function makeSandbox(t: TestContext): Sandbox {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'R2-T-noexec-'));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
   const sandbox = {
@@ -91,7 +101,7 @@ function makeSandbox(t) {
 }
 
 /** namespace 内固定步骤：隔离 /etc、/run、/usr/local/lib，按模式挂载临时目录。 */
-function namespaceScript(sandbox, mode) {
+function namespaceScript(sandbox: Sandbox, mode: string) {
   const mounts = [
     'mount -t tmpfs tmpfs /etc || exit 91',
     "printf 'ID=debian\\n' > /etc/os-release",
@@ -139,7 +149,7 @@ function namespaceScript(sandbox, mode) {
   ].join('\n');
 }
 
-function runNamespace(sandbox, mode) {
+function runNamespace(sandbox: Sandbox, mode: string): SpawnSyncReturns<string> {
   const scriptPath = path.join(sandbox.base, `run-${mode}.sh`);
   fs.writeFileSync(scriptPath, namespaceScript(sandbox, mode), { mode: 0o700 });
   return spawnSync('unshare', ['-m', '/bin/sh', scriptPath], {
@@ -149,16 +159,16 @@ function runNamespace(sandbox, mode) {
   });
 }
 
-function marker(stdout, name) {
+function marker(stdout: string, name: string): string | null {
   const match = new RegExp(`^${name}=(.*)$`, 'm').exec(stdout);
   return match ? match[1] : null;
 }
 
-function assertSetup(result) {
+function assertSetup(result: SpawnSyncReturns<string>) {
   assert.equal(result.status, 0, `namespace 脚本失败：${result.stderr}`);
 }
 
-test('noexec 临时目录：自动切换私有可执行目录并安装成功，不残留副本', (t) => {
+test('noexec 临时目录：自动切换私有可执行目录并安装成功，不残留副本', (t: TestContext) => {
   const blocked = namespaceBlocker();
   if (blocked) {
     t.skip(blocked);
@@ -179,7 +189,7 @@ test('noexec 临时目录：自动切换私有可执行目录并安装成功，�
   assert.deepEqual(leftovers.sort(), ['subdeck-agent'], '安装目录不残留可执行副本');
 });
 
-test('正常可执行临时目录：行为不变，不触发 noexec 切换', (t) => {
+test('正常可执行临时目录：行为不变，不触发 noexec 切换', (t: TestContext) => {
   const blocked = namespaceBlocker();
   if (blocked) {
     t.skip(blocked);
@@ -195,7 +205,7 @@ test('正常可执行临时目录：行为不变，不触发 noexec 切换', (t)
   assert.equal(marker(result.stdout, 'TMP_LEFT'), '0');
 });
 
-test('群晖 DSM（cron）noexec /tmp：自动切换后安装成功并写入调度', (t) => {
+test('群晖 DSM（cron）noexec /tmp：自动切换后安装成功并写入调度', (t: TestContext) => {
   const blocked = namespaceBlocker();
   if (blocked) {
     t.skip(blocked);
@@ -213,7 +223,7 @@ test('群晖 DSM（cron）noexec /tmp：自动切换后安装成功并写入调�
   assert.equal(marker(result.stdout, 'TMP_LEFT'), '0');
 });
 
-test('所有目录均 noexec：输出 TMPDIR 指引并非零退出，无半安装', (t) => {
+test('所有目录均 noexec：输出 TMPDIR 指引并非零退出，无半安装', (t: TestContext) => {
   const blocked = namespaceBlocker();
   if (blocked) {
     t.skip(blocked);
@@ -232,7 +242,7 @@ test('所有目录均 noexec：输出 TMPDIR 指引并非零退出，无半安�
   assert.match(result.stderr, /未写入采集器二进制、配置或调度/);
 });
 
-test('篡改二进制：SHA-256 校验阶段拒绝，不执行也不写文件', (t) => {
+test('篡改二进制：SHA-256 校验阶段拒绝，不执行也不写文件', (t: TestContext) => {
   const blocked = namespaceBlocker();
   if (blocked) {
     t.skip(blocked);

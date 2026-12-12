@@ -8,9 +8,41 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import type { ChildProcess } from 'node:child_process';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { Duplex } from 'node:stream';
 
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
 import { generateSecretKey } from '../src/platform/crypto.js';
+
+type Instance = Awaited<ReturnType<typeof startSyntheticInstance>>;
+type HttpResult = Awaited<ReturnType<Instance['request']>>;
+type RequestOptions = {
+  method?: string;
+  body?: unknown;
+  rawBody?: unknown;
+  headers?: Record<string, string>;
+  auth?: boolean;
+};
+type InstanceWithRequest = Omit<Instance, 'request'> & {
+  request: (pathname: string, options?: RequestOptions) => Promise<HttpResult>;
+};
+type ResourceInfo = { id: number; name?: string; transport?: string; slug?: string };
+type ToolConfig = { toolCount: number; tools: Array<{ name: string }> };
+type RpcParams = { name?: string; arguments?: Record<string, unknown> };
+type RpcMessage = { id?: number; method?: string; params?: RpcParams };
+type HttpCustomState = {
+  session: {
+    seq: number;
+    records: Array<{ method?: string; sid: string }>;
+    valid: Set<string>;
+    expireNextCall: boolean;
+  };
+  sseHuge: { stream: ServerResponse | null };
+  sseDrop: { gets: number; stream: ServerResponse | null };
+  sseBadEndpoint: { stream: ServerResponse | null; posts: number };
+};
+type CustomServer = { server: http.Server; port: number };
 
 /*
  * P4 迁移回归：MCP 上游四种传输（stdio / http / sse / ws）回环 stub 测试。
@@ -34,14 +66,14 @@ const stdioFixture = path.join(scriptsDir, 'mcp-mock-stdio.mjs');
 fs.copyFileSync(path.join(root, 'test/fixtures/mcp-mock-stdio.mjs'), stdioFixture);
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
-let instance = null;
-let customHttp = null;
-let customWs = null;
+let instance: InstanceWithRequest | null = null;
+let customHttp: CustomServer | null = null;
+let customWs: CustomServer | null = null;
 let httpPort = 0;
 let ssePort = 0;
 let wsPort = 0;
-const mockProcs = [];
-const wsSockets = new Set();
+const mockProcs: ChildProcess[] = [];
+const wsSockets = new Set<Duplex>();
 
 const INIT_RESULT = {
   protocolVersion: '2025-06-18',
@@ -66,7 +98,7 @@ const MOCK_TOOLS = [
 
 /* ----------------------------- 通用桩状态 ----------------------------- */
 
-const httpState = {
+const httpState: HttpCustomState = {
   // Mcp-Session-Id：seq 自增，记录每次 POST 携带的会话，expireNextCall 模拟会话过期。
   session: { seq: 0, records: [], valid: new Set(), expireNextCall: false },
   sseHuge: { stream: null },
@@ -77,23 +109,23 @@ const wsState = { closeSeen: 0 };
 
 /* ------------------------------- 小工具 ------------------------------- */
 
-function delay(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function delay(ms: number) {
+  return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
-function freePort() {
+function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
     server.on('error', reject);
     server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
+      const { port } = server.address() as { port: number };
       server.close(() => resolve(port));
     });
   });
 }
 
-function waitForPort(port, timeoutMs = 10_000) {
-  return new Promise((resolve, reject) => {
+function waitForPort(port: number, timeoutMs = 10_000) {
+  return new Promise<void>((resolve, reject) => {
     const deadline = Date.now() + timeoutMs;
     const attempt = () => {
       const socket = net.connect({ host: '127.0.0.1', port });
@@ -111,7 +143,7 @@ function waitForPort(port, timeoutMs = 10_000) {
   });
 }
 
-function listProcesses() {
+function listProcesses(): string[] {
   try {
     return execFileSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' }).split('\n');
   } catch {
@@ -119,7 +151,7 @@ function listProcesses() {
   }
 }
 
-async function waitFor(predicate, timeoutMs, message) {
+async function waitFor(predicate: () => boolean, timeoutMs: number, message: string) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (predicate()) return;
@@ -128,7 +160,7 @@ async function waitFor(predicate, timeoutMs, message) {
   assert.fail(message);
 }
 
-async function waitForProcessGone(marker, timeoutMs) {
+async function waitForProcessGone(marker: string, timeoutMs: number) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const remaining = listProcesses().filter(
@@ -140,7 +172,7 @@ async function waitForProcessGone(marker, timeoutMs) {
   assert.fail(`stdio 进程仍在运行：${marker}`);
 }
 
-function parseJson(text) {
+function parseJson(text: string) {
   try {
     return JSON.parse(text);
   } catch {
@@ -148,11 +180,11 @@ function parseJson(text) {
   }
 }
 
-function jsonRpcResult(id, result) {
+function jsonRpcResult(id: number | undefined, result: unknown) {
   return { jsonrpc: '2.0', id, result };
 }
 
-function rpcFor(message) {
+function rpcFor(message: RpcMessage) {
   const { id, method, params } = message;
   if (method === 'initialize') return jsonRpcResult(id, INIT_RESULT);
   if (method === 'tools/list') return jsonRpcResult(id, { tools: MOCK_TOOLS });
@@ -160,7 +192,7 @@ function rpcFor(message) {
   return { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } };
 }
 
-function toolCallResult(id, params) {
+function toolCallResult(id: number | undefined, params: RpcParams | undefined) {
   const name = params?.name;
   const args = params?.arguments || {};
   if (name === 'echo') {
@@ -175,23 +207,23 @@ function toolCallResult(id, params) {
 
 /* --------------------------- 实例 API 封装 --------------------------- */
 
-async function api(pathname, options = {}) {
+async function api(pathname: string, options: RequestOptions = {}) {
   return instance.request(pathname, options);
 }
 
-async function createResource(body) {
+async function createResource(body: { name: string; [key: string]: unknown }) {
   const result = await api('/api/v1/mcp/servers', { method: 'POST', body });
   assert.equal(result.status, 201, result.text);
-  return result.body.data.server;
+  return result.body.data.server as ResourceInfo;
 }
 
-async function loadTools(id) {
+async function loadTools(id: number): Promise<ToolConfig> {
   const result = await api(`/api/v1/mcp/servers/${id}/tools`);
   assert.equal(result.status, 200, result.text);
-  return result.body.data;
+  return result.body.data as ToolConfig;
 }
 
-async function enableAllTools(id) {
+async function enableAllTools(id: number) {
   const config = await loadTools(id);
   const tools = Object.fromEntries(config.tools.map((tool) => [tool.name, true]));
   const saved = await api(`/api/v1/mcp/servers/${id}/tools`, { method: 'PUT', body: { tools } });
@@ -199,7 +231,7 @@ async function enableAllTools(id) {
   return config;
 }
 
-async function createToken(id) {
+async function createToken(id: number) {
   const result = await api(`/api/v1/mcp/servers/${id}/tokens`, {
     method: 'POST',
     body: { name: `p4-${id}-${Date.now()}`, profile: 'full', rateLimit: 600 },
@@ -208,18 +240,24 @@ async function createToken(id) {
   return result.body.data.plaintext;
 }
 
-async function checkResource(id) {
+async function checkResource(id: number) {
   const result = await api(`/api/v1/mcp/servers/${id}/actions/check`, { method: 'POST' });
   assert.equal(result.status, 200, result.text);
   return result.body.data.result;
 }
 
-async function prepareResource(id) {
+async function prepareResource(id: number): Promise<string> {
   await enableAllTools(id);
   return createToken(id);
 }
 
-async function callTool(server, token, name, args = {}, id = 1) {
+async function callTool(
+  server: ResourceInfo,
+  token: string,
+  name: string,
+  args: Record<string, unknown> = {},
+  id = 1,
+) {
   const response = await fetch(`${instance.baseUrl}/mcp/s/${server.slug}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
@@ -236,8 +274,8 @@ async function callTool(server, token, name, args = {}, id = 1) {
 
 /* --------------------------- 自建 HTTP/SSE 桩 --------------------------- */
 
-function readBody(req) {
-  return new Promise((resolve, reject) => {
+function readBody(req: IncomingMessage): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
     let body = '';
     req.setEncoding('utf8');
     req.on('data', (chunk) => {
@@ -248,12 +286,17 @@ function readBody(req) {
   });
 }
 
-function sendJson(res, status, payload, headers = {}) {
+function sendJson(
+  res: ServerResponse,
+  status: number,
+  payload: unknown,
+  headers: Record<string, string> = {},
+) {
   res.writeHead(status, { 'content-type': 'application/json', ...headers });
   res.end(JSON.stringify(payload));
 }
 
-function respondRpc(res, message) {
+function respondRpc(res: ServerResponse, message: RpcMessage | null) {
   if (!message || message.id === undefined) {
     res.writeHead(202).end();
     return;
@@ -261,15 +304,15 @@ function respondRpc(res, message) {
   sendJson(res, 200, rpcFor(message));
 }
 
-function startSse(res) {
+function startSse(res: ServerResponse) {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
 }
 
-function writeSse(res, event, data) {
+function writeSse(res: ServerResponse, event: string, data: string) {
   res.write(`event: ${event}\ndata: ${data}\n\n`);
 }
 
-function safeWriteSse(stream, event, data) {
+function safeWriteSse(stream: ServerResponse | null, event: string, data: string) {
   if (!stream || stream.writableEnded) return;
   try {
     writeSse(stream, event, data);
@@ -278,7 +321,7 @@ function safeWriteSse(stream, event, data) {
   }
 }
 
-async function handleSessionRoute(req, res) {
+async function handleSessionRoute(req: IncomingMessage, res: ServerResponse) {
   const state = httpState.session;
   const message = parseJson(await readBody(req));
   if (!message) {
@@ -311,7 +354,7 @@ async function handleSessionRoute(req, res) {
   sendJson(res, 200, rpcFor(message), { 'Mcp-Session-Id': sid });
 }
 
-function respondBig(res) {
+function respondBig(res: ServerResponse) {
   const payload = {
     jsonrpc: '2.0',
     id: 1,
@@ -322,7 +365,7 @@ function respondBig(res) {
   res.end(JSON.stringify(payload));
 }
 
-async function handleSlowRoute(req, res) {
+async function handleSlowRoute(req: IncomingMessage, res: ServerResponse) {
   const message = parseJson(await readBody(req));
   if (!message || message.method !== 'tools/call') {
     respondRpc(res, message);
@@ -339,13 +382,13 @@ async function handleSlowRoute(req, res) {
   res.on('close', () => clearTimeout(timer));
 }
 
-function handleSseHugeGet(res) {
+function handleSseHugeGet(res: ServerResponse) {
   httpState.sseHuge.stream = res;
   startSse(res);
   writeSse(res, 'endpoint', '/sse-huge-msg?sid=1');
 }
 
-async function handleSseHugePost(req, res) {
+async function handleSseHugePost(req: IncomingMessage, res: ServerResponse) {
   const message = parseJson(await readBody(req));
   res.writeHead(202).end();
   if (!message || message.id === undefined) return;
@@ -359,7 +402,7 @@ async function handleSseHugePost(req, res) {
   safeWriteSse(httpState.sseHuge.stream, 'message', JSON.stringify(rpcFor(message)));
 }
 
-function handleSseDropGet(res) {
+function handleSseDropGet(res: ServerResponse) {
   const state = httpState.sseDrop;
   state.gets += 1;
   if (state.gets === 1) state.stream = res;
@@ -378,20 +421,20 @@ function handleSseDropGet(res) {
   }
 }
 
-function handleSseBadEndpointGet(res) {
+function handleSseBadEndpointGet(res: ServerResponse) {
   httpState.sseBadEndpoint.stream = res;
   startSse(res);
   // endpoint 事件指向 file:，复检必须拒绝且绝不向该目标 POST。
   writeSse(res, 'endpoint', 'file:///etc/passwd');
 }
 
-async function handleSseBadEndpointPost(req, res) {
+async function handleSseBadEndpointPost(req: IncomingMessage, res: ServerResponse) {
   httpState.sseBadEndpoint.posts += 1;
   await readBody(req);
   res.writeHead(202).end();
 }
 
-async function handleSseDropPost(req, res) {
+async function handleSseDropPost(req: IncomingMessage, res: ServerResponse) {
   const message = parseJson(await readBody(req));
   res.writeHead(202).end();
   if (!message || message.id === undefined) return;
@@ -406,7 +449,7 @@ async function handleSseDropPost(req, res) {
   safeWriteSse(httpState.sseDrop.stream, 'message', JSON.stringify(rpcFor(message)));
 }
 
-async function handleCustomHttp(req, res) {
+async function handleCustomHttp(req: IncomingMessage, res: ServerResponse) {
   const { pathname } = new URL(req.url, 'http://127.0.0.1');
   if (pathname === '/mcp-session') return handleSessionRoute(req, res);
   if (pathname === '/mcp-404') {
@@ -436,7 +479,7 @@ async function handleCustomHttp(req, res) {
   res.writeHead(404).end();
 }
 
-function startCustomHttpServer() {
+function startCustomHttpServer(): Promise<CustomServer> {
   const server = http.createServer((req, res) => {
     req.on('error', () => {});
     res.on('error', () => {});
@@ -449,14 +492,16 @@ function startCustomHttpServer() {
     });
   });
   server.on('clientError', (err, socket) => socket.destroy());
-  return new Promise((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port }));
+  return new Promise<CustomServer>((resolve) => {
+    server.listen(0, '127.0.0.1', () =>
+      resolve({ server, port: (server.address() as { port: number }).port }),
+    );
   });
 }
 
 /* ----------------------------- 自建 WS 桩 ----------------------------- */
 
-function encodeWsFrame(text, opcode = 0x1) {
+function encodeWsFrame(text: string, opcode = 0x1) {
   const payload = Buffer.from(String(text), 'utf8');
   let header;
   if (payload.length < 126) {
@@ -475,8 +520,11 @@ function encodeWsFrame(text, opcode = 0x1) {
   return Buffer.concat([header, payload]);
 }
 
-function decodeWsFrames(buffer) {
-  const frames = [];
+function decodeWsFrames(buffer: Buffer): {
+  frames: Array<{ opcode: number; payload: Buffer }>;
+  rest: Buffer;
+} {
+  const frames: Array<{ opcode: number; payload: Buffer }> = [];
   let offset = 0;
   while (offset + 2 <= buffer.length) {
     const first = buffer[offset];
@@ -511,7 +559,7 @@ function decodeWsFrames(buffer) {
   return { frames, rest: buffer.subarray(offset) };
 }
 
-function handleWsText(socket, pathName, text) {
+function handleWsText(socket: Duplex, pathName: string, text: string) {
   const message = parseJson(text);
   if (!message) return;
   if (message.method === 'notifications/initialized') return;
@@ -523,7 +571,7 @@ function handleWsText(socket, pathName, text) {
   socket.write(encodeWsFrame(JSON.stringify(rpcFor(message)), 0x1));
 }
 
-function handleWsUpgrade(req, socket) {
+function handleWsUpgrade(req: IncomingMessage, socket: Duplex) {
   const key = req.headers['sec-websocket-key'];
   if (!key) {
     socket.destroy();
@@ -543,7 +591,7 @@ function handleWsUpgrade(req, socket) {
       `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
   );
   const { pathname } = new URL(req.url, 'http://127.0.0.1');
-  let buffer = Buffer.alloc(0);
+  let buffer: Buffer = Buffer.alloc(0);
   socket.on('data', (chunk) => {
     buffer = Buffer.concat([buffer, chunk]);
     const { frames, rest } = decodeWsFrames(buffer);
@@ -563,11 +611,13 @@ function handleWsUpgrade(req, socket) {
   });
 }
 
-function startCustomWsServer() {
+function startCustomWsServer(): Promise<CustomServer> {
   const server = http.createServer((req, res) => res.writeHead(426).end('websocket only'));
   server.on('upgrade', (req, socket) => handleWsUpgrade(req, socket));
-  return new Promise((resolve) => {
-    server.listen(0, '127.0.0.1', () => resolve({ server, port: server.address().port }));
+  return new Promise<CustomServer>((resolve) => {
+    server.listen(0, '127.0.0.1', () =>
+      resolve({ server, port: (server.address() as { port: number }).port }),
+    );
   });
 }
 
@@ -700,7 +750,7 @@ fs.appendFileSync(process.argv[2], 'START ' + process.pid + '\n');
 process.exit(3);
 `;
 
-function writeStdioScript(name, source) {
+function writeStdioScript(name: string, source: string) {
   const filePath = path.join(scriptsDir, name);
   fs.writeFileSync(filePath, source, { mode: 0o600 });
   return filePath;
@@ -708,7 +758,7 @@ function writeStdioScript(name, source) {
 
 /* ------------------------------- 生命周期 ------------------------------- */
 
-function spawnMock(script, args) {
+function spawnMock(script: string, args: string[]): ChildProcess {
   const proc = spawn(process.execPath, [script, ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
   proc.stdout.on('data', () => {});
   proc.stderr.on('data', () => {});
@@ -716,8 +766,8 @@ function spawnMock(script, args) {
   return proc;
 }
 
-function closeServer(server) {
-  return new Promise((resolve) => {
+function closeServer(server: http.Server) {
+  return new Promise<void>((resolve) => {
     try {
       server.closeAllConnections?.();
     } catch {
@@ -781,11 +831,11 @@ async function cleanup() {
   delete process.env.MOCK_PARENT_SECRET;
 }
 
-function customHttpUrl(pathname) {
+function customHttpUrl(pathname: string) {
   return `http://127.0.0.1:${customHttp.port}${pathname}`;
 }
 
-function customWsUrl(pathname) {
+function customWsUrl(pathname: string) {
   return `ws://127.0.0.1:${customWs.port}${pathname}`;
 }
 
@@ -808,7 +858,10 @@ test.before(async () => {
 async function startFreshInstance() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-mcp-transports-'));
   generateSecretKey(path.join(dir, 'secret.key'));
-  instance = await startSyntheticInstance({ preload: false, dataDir: dir });
+  instance = (await startSyntheticInstance({
+    preload: false,
+    dataDir: dir,
+  })) as InstanceWithRequest;
   await instance.login();
 }
 
@@ -1155,7 +1208,8 @@ test('stdio 上游：env 白名单隔离宿主变量，cwd 限定数据目录', 
   assert.equal(escape.body.error.code, 'invalid_config');
   assert.ok(
     escape.body.error.fieldErrors.some(
-      (item) => item.path.endsWith('cwd') && item.message.includes('cwd'),
+      (item: { path: string; message: string }) =>
+        item.path.endsWith('cwd') && item.message.includes('cwd'),
     ),
     escape.text,
   );

@@ -19,6 +19,20 @@ import {
   TIMESTAMP_HEADER,
 } from '../src/modules/notifications/delivery/request.js';
 import { clampText } from '../src/modules/b3b/text.js';
+import type { ChannelRow, ChannelView } from '../src/modules/b3b/notifications/channels.js';
+import type {
+  ChannelInput,
+  ExistingChannel,
+} from '../src/modules/b3b/notifications/normalize/index.js';
+
+type PublicChannelSeam = (
+  crypto: { decryptSecret: (payload: string) => string | null },
+  row: ChannelRow,
+) => ChannelView | null;
+type ReceivedRequest = {
+  headers: Record<string, string | string[] | undefined>;
+  body: string;
+};
 
 const DELIVERY_IMPLS = await Promise.all([
   import('../src/modules/notifications/delivery/deliver.js'),
@@ -35,7 +49,7 @@ const DELIVERY_DEPS = Object.freeze({ clampText });
 const TEMPLATE = '{"text":"{{title}}\\n{{message}}","event":"{{event}}"}';
 const SECRET = 'webhook-signing-secret-0123456789';
 
-function webhookInput(extra = {}) {
+function webhookInput(extra: Record<string, unknown> = {}) {
   return {
     type: 'webhook',
     name: '请求体测试',
@@ -46,12 +60,12 @@ function webhookInput(extra = {}) {
   };
 }
 
-function normalize(input, existing = null) {
+function normalize(input: ChannelInput, existing: ExistingChannel | null = null) {
   return normalizeChannelFields(input, existing, NORMALIZE_DEPS);
 }
 
 async function startReceiver() {
-  const requests = [];
+  const requests: ReceivedRequest[] = [];
   const server = http.createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
@@ -59,9 +73,9 @@ async function startReceiver() {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end('{}');
   });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   return {
-    url: `http://127.0.0.1:${server.address().port}`,
+    url: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
     requests,
     close: () => new Promise((resolve) => server.close(resolve)),
   };
@@ -104,7 +118,7 @@ test('公开投影：返回 bodyFormat 与是否已有模板，不返回模板�
     bodyTemplate: TEMPLATE,
   };
   const crypto = { decryptSecret: () => JSON.stringify(config) };
-  const view = publicChannel(crypto, {
+  const view = (publicChannel as PublicChannelSeam)(crypto, {
     id: 1,
     name: '请求体测试',
     type: 'webhook',

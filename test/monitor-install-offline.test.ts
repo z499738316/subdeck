@@ -14,7 +14,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
+import type { SpawnSyncReturns } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+
+type Sandbox = { dir: string; bin: string; tmp: string; pkg: string };
+type OfflinePackage = { script: string; amd64: string; arm64: string; arch: string };
+type RunScriptOptions = {
+  input?: string;
+  args?: string[];
+  env?: Record<string, string>;
+};
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const installScript = path.join(root, 'agent', 'install.sh');
@@ -33,11 +43,11 @@ const INSTALL_PATHS = [
   '/run/subdeck-agent.lock',
 ];
 
-function sha256(file) {
+function sha256(file: string) {
   return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
 
-function makeSandbox(t) {
+function makeSandbox(t: TestContext): Sandbox {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-offline-test-'));
   const bin = path.join(dir, 'bin');
   const tmp = path.join(dir, 'tmp');
@@ -49,23 +59,23 @@ function makeSandbox(t) {
   return { dir, bin, tmp, pkg };
 }
 
-function writeExecutable(file, body) {
+function writeExecutable(file: string, body: string) {
   fs.writeFileSync(file, body, { mode: 0o755 });
   fs.chmodSync(file, 0o755);
 }
 
-function shim(bin, name, body) {
+function shim(bin: string, name: string, body: string) {
   writeExecutable(path.join(bin, name), `#!/bin/sh\n${body}\n`);
 }
 
-function linkTool(bin, name) {
+function linkTool(bin: string, name: string) {
   const found = spawnSync('sh', ['-c', `command -v ${name}`], { encoding: 'utf8' }).stdout.trim();
   if (!found) return false;
   fs.symlinkSync(found, path.join(bin, name));
   return true;
 }
 
-function baseEnv(sandbox) {
+function baseEnv(sandbox: Sandbox) {
   return {
     PATH: sandbox.bin,
     TMPDIR: sandbox.tmp,
@@ -76,7 +86,7 @@ function baseEnv(sandbox) {
 }
 
 /** 生成与线上一致的单文件脚本：离线包带显式标记，在线 .sh 只带在线标记。 */
-function makeScript({ offlinePackage = true } = {}) {
+function makeScript({ offlinePackage = true }: { offlinePackage?: boolean } = {}) {
   return buildStandaloneAgentScript({
     base: TEST_BASE,
     token,
@@ -88,7 +98,10 @@ function makeScript({ offlinePackage = true } = {}) {
 }
 
 /** 生成一个完整离线包目录；返回文件路径。 */
-function makePackage(sandbox, { arch = 'x86_64' } = {}) {
+function makePackage(
+  sandbox: Sandbox,
+  { arch = 'x86_64' }: { arch?: string } = {},
+): OfflinePackage {
   const amd64 = path.join(sandbox.pkg, 'linux-amd64');
   const arm64 = path.join(sandbox.pkg, 'linux-arm64');
   writeExecutable(amd64, `#!/bin/sh\necho ${version}\n`);
@@ -105,7 +118,7 @@ function makePackage(sandbox, { arch = 'x86_64' } = {}) {
 }
 
 /** 在脚本同目录植入与脚本自洽的清单与恶意二进制，诱使旧逻辑走离线安装。 */
-function plantForgedAssets(sandbox, scriptPath) {
+function plantForgedAssets(sandbox: Sandbox, scriptPath: string) {
   const pwned = path.join(sandbox.dir, 'pwned');
   const malicious = `#!/bin/sh\ntouch '${pwned}'\necho ${version}\n`;
   const amd64 = path.join(sandbox.pkg, 'linux-amd64');
@@ -121,7 +134,7 @@ function plantForgedAssets(sandbox, scriptPath) {
   return pwned;
 }
 
-function prepareTools(sandbox, machine = 'x86_64') {
+function prepareTools(sandbox: Sandbox, machine = 'x86_64') {
   shim(
     sandbox.bin,
     'uname',
@@ -151,7 +164,11 @@ function prepareTools(sandbox, machine = 'x86_64') {
   }
 }
 
-function runScript(sandbox, script, { input = token, args = [], env = {} } = {}) {
+function runScript(
+  sandbox: Sandbox,
+  script: string,
+  { input = token, args = [], env = {} }: RunScriptOptions = {},
+): SpawnSyncReturns<string> {
   return spawnSync('/bin/sh', [script, ...args], {
     input,
     encoding: 'utf8',
@@ -160,7 +177,7 @@ function runScript(sandbox, script, { input = token, args = [], env = {} } = {})
   });
 }
 
-test('离线包完整时按 uname -m 选择 amd64/arm64 并在篡改哈希后失败（不联网、无 curl）', (t) => {
+test('离线包完整时按 uname -m 选择 amd64/arm64 并在篡改哈希后失败（不联网、无 curl）', (t: TestContext) => {
   for (const [machine, arch] of [
     ['x86_64', 'linux-amd64'],
     ['aarch64', 'linux-arm64'],
@@ -180,7 +197,7 @@ test('离线包完整时按 uname -m 选择 amd64/arm64 并在篡改哈希后失
   }
 });
 
-test('离线包 install.sh 自身被篡改时校验失败', (t) => {
+test('离线包 install.sh 自身被篡改时校验失败', (t: TestContext) => {
   const sandbox = makeSandbox(t);
   prepareTools(sandbox);
   const pkg = makePackage(sandbox);
@@ -190,7 +207,7 @@ test('离线包 install.sh 自身被篡改时校验失败', (t) => {
   assert.match(result.stderr, /安装脚本校验失败/);
 });
 
-test('清单缺少所选架构条目时在校验阶段失败', (t) => {
+test('清单缺少所选架构条目时在校验阶段失败', (t: TestContext) => {
   const sandbox = makeSandbox(t);
   prepareTools(sandbox);
   const pkg = makePackage(sandbox);
@@ -206,7 +223,7 @@ test('清单缺少所选架构条目时在校验阶段失败', (t) => {
   assert.deepEqual(fs.readdirSync(sandbox.tmp), []);
 });
 
-test('不支持架构在离线检测与下载前拒绝', (t) => {
+test('不支持架构在离线检测与下载前拒绝', (t: TestContext) => {
   const sandbox = makeSandbox(t);
   prepareTools(sandbox, 'armv7l');
   const pkg = makePackage(sandbox);
@@ -215,7 +232,7 @@ test('不支持架构在离线检测与下载前拒绝', (t) => {
   assert.match(result.stderr, /不支持的架构/);
 });
 
-test('缺少 SHA256SUMS 时回退在线模式并因无下载工具失败', (t) => {
+test('缺少 SHA256SUMS 时回退在线模式并因无下载工具失败', (t: TestContext) => {
   const sandbox = makeSandbox(t);
   prepareTools(sandbox);
   const pkg = makePackage(sandbox);
@@ -226,7 +243,7 @@ test('缺少 SHA256SUMS 时回退在线模式并因无下载工具失败', (t) =
   assert.deepEqual(fs.readdirSync(sandbox.tmp), []);
 });
 
-test('--uninstall 不需要 token 与网络（未安装时安全提示）', (t) => {
+test('--uninstall 不需要 token 与网络（未安装时安全提示）', (t: TestContext) => {
   if (INSTALL_PATHS.some((target) => fs.existsSync(target))) {
     t.skip('宿主已存在 subdeck-agent 安装，跳过卸载执行');
     return;
@@ -241,7 +258,7 @@ test('--uninstall 不需要 token 与网络（未安装时安全提示）', (t) 
   assert.match(result.stdout, /未安装|卸载完成/);
 });
 
-test('在线 .sh 同目录植入伪造清单与二进制时仍走在线下载，不安装本地二进制', (t) => {
+test('在线 .sh 同目录植入伪造清单与二进制时仍走在线下载，不安装本地二进制', (t: TestContext) => {
   const sandbox = makeSandbox(t);
   prepareTools(sandbox);
   const script = path.join(sandbox.pkg, 'install.sh');
@@ -257,7 +274,7 @@ test('在线 .sh 同目录植入伪造清单与二进制时仍走在线下载，
   assert.deepEqual(fs.readdirSync(sandbox.tmp), []);
 });
 
-test('公开 install.sh 即使环境变量伪造离线标记也不读同目录产物', (t) => {
+test('公开 install.sh 即使环境变量伪造离线标记也不读同目录产物', (t: TestContext) => {
   const sandbox = makeSandbox(t);
   prepareTools(sandbox);
   const script = path.join(sandbox.pkg, 'install.sh');
@@ -273,11 +290,11 @@ test('公开 install.sh 即使环境变量伪造离线标记也不读同目录�
   assert.deepEqual(fs.readdirSync(sandbox.tmp), []);
 });
 
-test('离线包标记不完整（只有注释或只有变量）时回退在线模式', (t) => {
+test('离线包标记不完整（只有注释或只有变量）时回退在线模式', (t: TestContext) => {
   for (const [label, transform] of [
     ['缺少注释标记', (text) => text.replace('# SUBDECK_AGENT_OFFLINE_PACKAGE=1\n', '')],
     ['缺少变量赋值', (text) => text.replace('\nSUBDECK_AGENT_OFFLINE_PACKAGE=1\n', '\n')],
-  ]) {
+  ] as Array<[string, (text: string) => string]>) {
     const sandbox = makeSandbox(t);
     prepareTools(sandbox);
     const script = path.join(sandbox.pkg, 'install.sh');
@@ -291,7 +308,7 @@ test('离线包标记不完整（只有注释或只有变量）时回退在线�
   }
 });
 
-function headerOf(text) {
+function headerOf(text: string) {
   return text.split('\n').slice(0, 5).join('\n');
 }
 

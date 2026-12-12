@@ -7,11 +7,15 @@ import {
   stripXmlControlCharacters,
 } from '../src/shared/opml.js';
 
-function feed(title, xmlUrl, extra = {}) {
+type FeedExtra = { category?: string; htmlUrl?: string };
+type Feed = { title: string; xmlUrl: string; category?: string; htmlUrl?: string };
+type OpmlContent = { version: number; title: string; feeds: Feed[] };
+
+function feed(title: string, xmlUrl: string, extra: FeedExtra = {}): Feed {
   return { title, xmlUrl, ...extra };
 }
 
-function baseContent(overrides = {}) {
+function baseContent(overrides: Partial<OpmlContent> = {}) {
   return {
     version: 1,
     title: '家庭订阅',
@@ -26,12 +30,12 @@ function baseContent(overrides = {}) {
 }
 
 /** 极简 XML 良构检查：只覆盖 OPML 输出的标签/属性子集。 */
-function assertWellFormedXml(xml) {
+function assertWellFormedXml(xml: string) {
   const body = xml.replace(/^<\?xml[^?]*\?>\s*/, '');
-  const stack = [];
+  const stack: string[] = [];
   const tagRe = /<(\/?)([A-Za-z][A-Za-z0-9:-]*)((?:\s+[A-Za-z][A-Za-z0-9:-]*="[^"]*")*)\s*(\/?)>/g;
   let lastIndex = 0;
-  let match;
+  let match: RegExpExecArray | null;
   while ((match = tagRe.exec(body))) {
     const between = body.slice(lastIndex, match.index);
     assert.ok(!between.includes('<') && !between.includes('>'), `标签之间存在裸尖括号: ${between}`);

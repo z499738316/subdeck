@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-function listFiles(dir, suffixes = ['.js', '.ts']) {
+function listFiles(dir: string, suffixes: string[] = ['.js', '.ts']): string[] {
   const out = [];
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
@@ -26,13 +26,13 @@ function runtimeFiles() {
   return [path.join(ROOT, 'server.js'), ...listFiles(path.join(ROOT, 'src'))];
 }
 
-function read(rel) {
+function read(rel: string) {
   return fs.readFileSync(path.join(ROOT, rel), 'utf8');
 }
 
-function scan(pattern) {
+function scan(pattern: RegExp | string) {
   const regex = pattern instanceof RegExp ? pattern : new RegExp(pattern);
-  const hits = [];
+  const hits: Array<{ file: string; line: number; text: string }> = [];
   for (const file of runtimeFiles()) {
     const rel = path.relative(ROOT, file).split(path.sep).join('/');
     const lines = fs.readFileSync(file, 'utf8').split('\n');
@@ -128,7 +128,7 @@ test('扫描集合覆盖 src/shared 顶层 25 + protocol 18 + holidays 4 + prici
   for (const [dir, expected] of [
     ['holidays', 4],
     ['pricing', 9],
-  ]) {
+  ] as Array<[string, number]>) {
     const nestedTs = fs
       .readdirSync(path.join(ROOT, 'src/shared/ai', dir))
       .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
@@ -159,12 +159,12 @@ test('扫描集合覆盖 src/shared 顶层 25 + protocol 18 + holidays 4 + prici
 
 // 批次 7f：infra 11 + composition 8 + entry 1 全部进入出站扫描集合；
 // 裸 fetch 仅 substore-embedded.ts 探活、undici 仅 outbound-http.ts（前两条用例已全局断言）。
-function assertInfraCompositionEntryScanned(scanned) {
+function assertInfraCompositionEntryScanned(scanned: Set<string>) {
   const groups = [
     ['src/infra', 11],
     ['src/composition', 8],
     ['src/entry', 1],
-  ];
+  ] as Array<[string, number]>;
   for (const [dir, expected] of groups) {
     const files = fs
       .readdirSync(path.join(ROOT, dir))
@@ -186,7 +186,7 @@ function assertInfraCompositionEntryScanned(scanned) {
   }
 }
 
-function assertContractsScanned(scanned) {
+function assertContractsScanned(scanned: Set<string>) {
   // 批次 7a/7b：contracts 49 个 .ts 必须进入出站扫描集合（纯常量、0 外呼、0 裸 fetch）。
   const contractsTs = fs
     .readdirSync(path.join(ROOT, 'src/http/fastify/contracts'))
@@ -240,7 +240,7 @@ function assertContractsScanned(scanned) {
   }
 }
 
-function assertModules4aScanned(scanned) {
+function assertModules4aScanned(scanned: Set<string>) {
   // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e：339 个 modules .ts 必须全部进入出站扫描集合（仅统一出站，不裸 fetch）。
   for (const [dir, expected] of [
     ['auth', 10],
@@ -255,7 +255,7 @@ function assertModules4aScanned(scanned) {
     ['b5a', 10],
     ['b5b/mcp', 47],
     ['b6a', 22],
-  ]) {
+  ] as Array<[string, number]>) {
     const moduleTs = listFiles(path.join(ROOT, 'src/modules', dir))
       .filter((file) => file.endsWith('.ts') && !path.basename(file).startsWith('__probe'))
       .map((file) => path.relative(ROOT, file).split(path.sep).join('/'))

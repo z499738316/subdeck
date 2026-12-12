@@ -11,15 +11,18 @@ import { globToRegExp, loadManifest, scanTree } from '../scripts/public-check.mj
  * 只读静态断言，不构建公开树、不访问网络。
  */
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+type ManifestExclusion = { pattern: string; reason?: string };
 const manifest = loadManifest();
-const internalExclude = manifest.exclude.find((entry) => entry.reason.includes('内部 AI 流水线'));
+const internalExclude = manifest.exclude.find((entry: ManifestExclusion) =>
+  entry.reason.includes('内部 AI 流水线'),
+);
 const internalPrefix = internalExclude.pattern.replace(/\/\*\*$/, '');
 
 test('manifest：版本、include 与内部/历史排除集', () => {
   assert.equal(manifest.version, 1);
   assert.deepEqual(manifest.include, ['**']);
   assert.ok(internalExclude, '缺少内部 AI 流水线排除');
-  const patterns = manifest.exclude.map((entry) => entry.pattern);
+  const patterns = manifest.exclude.map((entry: ManifestExclusion) => entry.pattern);
   for (const required of ['docs/archive/**'])
     assert.ok(patterns.includes(required), `缺少排除 ${required}`);
   assert.equal(new Set(patterns).size, patterns.length, '排除集不得重复');
@@ -28,7 +31,9 @@ test('manifest：版本、include 与内部/历史排除集', () => {
 });
 
 test('manifest：排除集 glob 命中内部路径且不误伤公开文件', () => {
-  const exclude = manifest.exclude.map((entry) => globToRegExp(entry.pattern));
+  const exclude: RegExp[] = manifest.exclude.map((entry: ManifestExclusion) =>
+    globToRegExp(entry.pattern),
+  );
   const excluded = [
     `${internalPrefix}/pipeline/x/03-dev.md`,
     'docs/archive/old.md',
@@ -48,7 +53,7 @@ test('manifest：排除集 glob 命中内部路径且不误伤公开文件', () 
     'docs/usage.md',
     'docs/en/deployment.md',
     'scripts/open-source-manifest.json',
-    'test/open-source-manifest.test.js',
+    'test/open-source-manifest.test.ts',
     '.github/workflows/ci.yml',
   ];
   for (const file of kept) assert.ok(!exclude.some((re) => re.test(file)), `${file} 不应排除`);

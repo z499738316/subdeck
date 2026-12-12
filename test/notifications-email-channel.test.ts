@@ -17,6 +17,17 @@ import { clampText } from '../src/modules/b3b/text.js';
 import { deliverOnceWithDeps as deliverPrimary } from '../src/modules/notifications/delivery/deliver.js';
 import { deliverOnceWithDeps as deliverCopy } from '../src/modules/b3b/notifications/delivery/deliver.js';
 import { sendTestNotification } from '../src/modules/b3b/notifications/delivery.js';
+import type { ChannelRow, ChannelView } from '../src/modules/b3b/notifications/channels.js';
+import type {
+  ChannelInput,
+  ExistingChannel,
+} from '../src/modules/b3b/notifications/normalize/index.js';
+
+type StubPort = { port: number };
+type PublicChannelSeam = (
+  crypto: { decryptSecret: (payload: string) => string | null },
+  row: ChannelRow,
+) => ChannelView | null;
 
 const NORMALIZE_DEPS = Object.freeze({
   NOTIFICATION_EVENTS,
@@ -29,7 +40,7 @@ const DELIVERY_DEPS = Object.freeze({ clampText });
 const FROM = 'subdeck@example.test';
 const TO = 'ops@example.test';
 
-function stubConfig(stub, extra = {}) {
+function stubConfig(stub: StubPort, extra: Record<string, unknown> = {}) {
   return {
     host: '127.0.0.1',
     port: stub.port,
@@ -40,11 +51,11 @@ function stubConfig(stub, extra = {}) {
   };
 }
 
-function normalize(input, existing = null) {
+function normalize(input: ChannelInput, existing: ExistingChannel | null = null) {
   return normalizeChannelFields(input, existing, NORMALIZE_DEPS);
 }
 
-function emailInput(stub, extra = {}) {
+function emailInput(stub: StubPort, extra: Record<string, unknown> = {}) {
   return {
     type: 'email',
     name: '邮件通知',
@@ -102,7 +113,7 @@ test('归一化：合法配置、密码留空保留、clearPassword 清除', () 
 
 test('归一化：host/port/发件人/收件人/密码用户名校验', () => {
   const stub = { port: 2525 };
-  const cases = [
+  const cases: Array<[Record<string, unknown>, string]> = [
     [{ host: 'smtp://example.test' }, 'SMTP 服务器地址不能包含空白、协议或路径'],
     [{ host: 'bad host' }, 'SMTP 服务器地址不能包含空白、协议或路径'],
     [{ port: 0 }, 'SMTP 端口需为 1–65535 的整数'],
@@ -132,7 +143,7 @@ test('公开投影：maskedTarget 为 host:port，meta 回显非敏感字段，�
     to: [TO],
   };
   const crypto = { decryptSecret: () => JSON.stringify(config) };
-  const view = publicChannel(crypto, {
+  const view = (publicChannel as PublicChannelSeam)(crypto, {
     id: 1,
     name: '邮件通知',
     type: 'email',
@@ -208,7 +219,7 @@ test('测试通知：无 STARTTLS 且有密码返回 tls 固定文案，不发�
     assert.equal(result.ok, false);
     assert.equal(result.errorKind, 'tls');
     assert.equal(result.message, '测试失败：SMTP 服务器不支持 STARTTLS，已拒绝明文发送密码');
-    assert.ok(!stub.sessions[0].commands.some((line) => line.startsWith('AUTH ')));
+    assert.ok(!stub.sessions[0].commands.some((line: string) => line.startsWith('AUTH ')));
     assert.ok(!JSON.stringify(result).includes('secret-pass'));
   } finally {
     await stub.close();

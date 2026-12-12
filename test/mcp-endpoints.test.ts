@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -25,28 +27,73 @@ fs.copyFileSync(path.join(root, 'test/fixtures/mcp-mock-stdio.mjs'), stdioFixtur
 const httpFixture = path.join(root, 'test/fixtures/mcp-mock-http.mjs');
 const wsFixture = path.join(root, 'test/fixtures/mcp-mock-ws.mjs');
 
-let child = null;
+let child: ChildProcess | null = null;
 let base = '';
 let cookie = '';
 let serverLog = '';
-const mocks = [];
+const mocks: ChildProcess[] = [];
 let httpPort = 0;
 let ssePort = 0;
 let wsPort = 0;
 
-function freePort() {
-  return new Promise((resolve, reject) => {
+type ApiOptions = {
+  method?: string;
+  body?: unknown;
+  headers?: Record<string, string>;
+};
+type RpcOptions = {
+  token?: string;
+  pathName?: string;
+  headers?: Record<string, string>;
+};
+type Tool = {
+  name: string;
+  inputSchema?: { additionalProperties?: boolean };
+};
+type McpServer = {
+  id: number;
+  slug: string;
+  transport?: string;
+  directEnabled?: boolean;
+  directPath?: string;
+  hasConfig?: boolean;
+  envCount?: number;
+};
+type TokenInfo = {
+  plaintext: string;
+  item: { id: number; name: string };
+};
+type Aggregation = {
+  id: number;
+  slug: string;
+  name?: string;
+};
+type ToolConfig = {
+  toolCount: number;
+  notice?: string;
+  tools: Tool[];
+};
+type FieldError = {
+  path: string;
+  message?: string;
+};
+type AuditLogEntry = {
+  detail?: { endpointSlug?: string; tool?: string };
+};
+
+function freePort(): Promise<number> {
+  return new Promise<number>((resolve, reject) => {
     const server = net.createServer();
     server.on('error', reject);
     server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
+      const { port } = server.address() as AddressInfo;
       server.close(() => resolve(port));
     });
   });
 }
 
-function waitForPort(port, timeoutMs = 10_000) {
-  return new Promise((resolve, reject) => {
+function waitForPort(port: number, timeoutMs = 10_000): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
     const deadline = Date.now() + timeoutMs;
     const attempt = () => {
       const socket = net.connect({ host: '127.0.0.1', port });
@@ -64,8 +111,8 @@ function waitForPort(port, timeoutMs = 10_000) {
   });
 }
 
-async function api(pathname, { method = 'GET', body, headers = {} } = {}) {
-  const finalHeaders = { ...headers };
+async function api(pathname: string, { method = 'GET', body, headers = {} }: ApiOptions = {}) {
+  const finalHeaders: Record<string, string> = { ...headers };
   if (body !== undefined) finalHeaders['content-type'] = 'application/json';
   if (cookie) finalHeaders.cookie = cookie;
   const response = await fetch(`${base}${pathname}`, {
@@ -83,7 +130,7 @@ async function api(pathname, { method = 'GET', body, headers = {} } = {}) {
   return { response, text, json };
 }
 
-async function rpc(payload, { token, pathName = '/mcp', headers = {} } = {}) {
+async function rpc(payload: unknown, { token, pathName = '/mcp', headers = {} }: RpcOptions = {}) {
   const response = await fetch(`${base}${pathName}`, {
     method: 'POST',
     headers: {
@@ -103,17 +150,21 @@ async function rpc(payload, { token, pathName = '/mcp', headers = {} } = {}) {
   return { response, text, json };
 }
 
-function toolCall(name, args = {}, id = 1) {
+function toolCall(name: string, args: Record<string, unknown> = {}, id = 1) {
   return { jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } };
 }
 
-async function createResource(body) {
+async function createResource(body: unknown): Promise<McpServer> {
   const result = await api('/api/v1/mcp/servers', { method: 'POST', body });
   assert.equal(result.response.status, 201, result.text);
   return result.json.data.server;
 }
 
-async function createToken(endpointType, id, body = {}) {
+async function createToken(
+  endpointType: string,
+  id: number,
+  body: Record<string, unknown> = {},
+): Promise<TokenInfo> {
   const pathName =
     endpointType === 'aggregation'
       ? `/api/v1/mcp/aggregations/${id}/tokens`
@@ -127,16 +178,16 @@ async function createToken(endpointType, id, body = {}) {
   return result.json.data;
 }
 
-async function enableResourceTools(id) {
+async function enableResourceTools(id: number): Promise<ToolConfig> {
   const config = await api(`/api/v1/mcp/servers/${id}/tools`);
   assert.equal(config.response.status, 200, config.text);
-  const tools = Object.fromEntries(config.json.data.tools.map((tool) => [tool.name, true]));
+  const tools = Object.fromEntries(config.json.data.tools.map((tool: Tool) => [tool.name, true]));
   const saved = await api(`/api/v1/mcp/servers/${id}/tools`, { method: 'PUT', body: { tools } });
   assert.equal(saved.response.status, 200, saved.text);
   return config.json.data;
 }
 
-async function setDirect(id, directEnabled) {
+async function setDirect(id: number, directEnabled: boolean): Promise<McpServer> {
   const result = await api(`/api/v1/mcp/servers/${id}`, {
     method: 'PUT',
     body: { directEnabled },
@@ -145,7 +196,11 @@ async function setDirect(id, directEnabled) {
   return result.json.data.server;
 }
 
-async function createHttpResource(name, port, extra = {}) {
+async function createHttpResource(
+  name: string,
+  port: number,
+  extra: Record<string, unknown> = {},
+): Promise<McpServer> {
   return createResource({
     name,
     transport: 'http',
@@ -157,7 +212,7 @@ async function createHttpResource(name, port, extra = {}) {
   });
 }
 
-function cookieHeader(headers) {
+function cookieHeader(headers: Headers): string {
   return headers
     .getSetCookie()
     .map((item) => item.split(';')[0])
@@ -168,7 +223,7 @@ test.before(async () => {
   httpPort = await freePort();
   ssePort = await freePort();
   wsPort = await freePort();
-  const mockSpecs = [
+  const mockSpecs: [string, string[]][] = [
     [httpFixture, [String(httpPort), 'http', '2']],
     [httpFixture, [String(ssePort), 'sse', '2']],
     [wsFixture, [String(wsPort)]],
@@ -229,7 +284,7 @@ test.after(async () => {
     const current = child;
     child = null;
     current.kill('SIGTERM');
-    await new Promise((resolve) => {
+    await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, 3000);
       current.once('exit', () => {
         clearTimeout(timer);
@@ -332,7 +387,9 @@ async function assertConfiguredPublicBaseUrl() {
   });
   assert.equal(invalid.response.status, 422, invalid.text);
   assert.equal(invalid.json.error.code, 'validation_failed');
-  assert.ok(invalid.json.error.fieldErrors.some((item) => item.path.endsWith('publicBaseUrl')));
+  assert.ok(
+    invalid.json.error.fieldErrors.some((item: FieldError) => item.path.endsWith('publicBaseUrl')),
+  );
 
   const saved = await api('/api/v1/settings', {
     method: 'PUT',
@@ -363,7 +420,7 @@ async function assertRelativeExportWithoutPublicBaseUrl() {
   assert.equal(relative.json.data.publicUrlAvailable, true);
   assert.equal(relative.text.includes('public_base_url_missing'), false);
   assert.deepEqual(
-    relative.json.data.warnings.map((item) => item.code),
+    relative.json.data.warnings.map((item: { code: string }) => item.code),
     [],
     '按请求 Host 推导时不应告警',
   );
@@ -380,7 +437,7 @@ test('内置 /mcp：Bearer-only、initialize/ping/通知/tools/list、参数与�
   await assertMcpTokenRevoked(created, token);
 });
 
-async function assertMcpAuthRejections(token) {
+async function assertMcpAuthRejections(token: string) {
   const unauthorized = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize' });
   assert.equal(unauthorized.response.status, 401, unauthorized.text);
   assert.match(unauthorized.response.headers.get('www-authenticate') || '', /Bearer/);
@@ -416,7 +473,7 @@ async function assertMcpAuthRejections(token) {
   assert.equal(tooLarge.response.status, 413);
 }
 
-async function assertMcpProtocolBasics(token) {
+async function assertMcpProtocolBasics(token: string) {
   const initialized = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize' }, { token });
   assert.equal(initialized.response.status, 200, initialized.text);
   assert.equal(initialized.json.result.serverInfo.name, 'subdeck');
@@ -437,11 +494,13 @@ async function assertMcpProtocolBasics(token) {
   assert.equal(listed.response.status, 200, listed.text);
   assert.equal(listed.json.result.tools.length, 21);
   assert.equal(
-    listed.json.result.tools.some((tool) => tool.name.startsWith('propose_')),
+    listed.json.result.tools.some((tool: Tool) => tool.name.startsWith('propose_')),
     false,
   );
   assert.ok(
-    listed.json.result.tools.every((tool) => tool.inputSchema?.additionalProperties === false),
+    listed.json.result.tools.every(
+      (tool: Tool) => tool.inputSchema?.additionalProperties === false,
+    ),
   );
 
   const badCursor = await rpc(
@@ -468,7 +527,7 @@ async function assertMcpProtocolBasics(token) {
   assert.equal(batch.json.error.data.error_code, 'invalid_request');
 }
 
-async function assertMcpToolErrors(token) {
+async function assertMcpToolErrors(token: string) {
   const writeTool = await rpc(toolCall('propose_create_resource'), { token });
   assert.equal(writeTool.json.error.data.error_code, 'tool_disabled');
 
@@ -489,7 +548,7 @@ async function assertMcpToolErrors(token) {
   assert.equal(JSON.parse(ok.json.result.content[0].text).ok, true);
 }
 
-async function assertMcpTokenRevoked(created, token) {
+async function assertMcpTokenRevoked(created: TokenInfo, token: string) {
   const revoked = await api(`/api/v1/mcp/tokens/${created.item.id}`, {
     method: 'DELETE',
   });
@@ -508,7 +567,7 @@ test('内置 Token 工具范围：scope 外工具不可见且返回 tool_disable
     { token: created.plaintext },
   );
   assert.deepEqual(
-    listed.json.result.tools.map((tool) => tool.name),
+    listed.json.result.tools.map((tool: Tool) => tool.name),
     ['list_resources'],
   );
   const blocked = await rpc(toolCall('list_aggregates'), { token: created.plaintext });
@@ -542,7 +601,7 @@ test('资源直连：外部工具默认关闭、开启后 tools/list 与 tools/c
     { token: tokenInfo.plaintext, pathName },
   );
   assert.equal(listed.response.status, 200, listed.text);
-  assert.deepEqual(listed.json.result.tools.map((tool) => tool.name).sort(), ['echo', 'sum']);
+  assert.deepEqual(listed.json.result.tools.map((tool: Tool) => tool.name).sort(), ['echo', 'sum']);
   assert.equal(listed.json.result.tools[0].name.startsWith('mcp_'), false);
 
   const called = await rpc(toolCall('sum', { a: 2, b: 3 }), {
@@ -670,8 +729,8 @@ async function createAggregationWithEmptyTools() {
   return { aggregation, tokenInfo, pathName };
 }
 
-async function addAggregationMembers(aggregationId) {
-  const members = [];
+async function addAggregationMembers(aggregationId: number): Promise<McpServer[]> {
+  const members: McpServer[] = [];
   for (const name of ['成员一', '成员二']) {
     const result = await api(`/api/v1/mcp/aggregations/${aggregationId}/servers`, {
       method: 'POST',
@@ -690,13 +749,15 @@ async function addAggregationMembers(aggregationId) {
   return members;
 }
 
-async function enableAllAggregationTools(aggregationId) {
+async function enableAllAggregationTools(aggregationId: number) {
   const toolsConfig = await api(`/api/v1/mcp/aggregations/${aggregationId}/tools?refresh=true`);
   assert.equal(toolsConfig.response.status, 200, toolsConfig.text);
   assert.equal(toolsConfig.json.data.toolCount, 4);
   assert.equal(toolsConfig.json.data.enabledCount, 0);
-  assert.ok(toolsConfig.json.data.tools.every((tool) => tool.name.includes('__')));
-  const draft = Object.fromEntries(toolsConfig.json.data.tools.map((tool) => [tool.name, true]));
+  assert.ok(toolsConfig.json.data.tools.every((tool: Tool) => tool.name.includes('__')));
+  const draft = Object.fromEntries(
+    toolsConfig.json.data.tools.map((tool: Tool) => [tool.name, true]),
+  );
   const saved = await api(`/api/v1/mcp/aggregations/${aggregationId}/tools`, {
     method: 'PUT',
     body: { tools: draft },
@@ -704,10 +765,10 @@ async function enableAllAggregationTools(aggregationId) {
   assert.equal(saved.response.status, 200, saved.text);
 }
 
-async function assertAggregationToolNames(token, pathName, members) {
+async function assertAggregationToolNames(token: string, pathName: string, members: McpServer[]) {
   const listed = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, { token, pathName });
   assert.equal(listed.response.status, 200, listed.text);
-  const names = listed.json.result.tools.map((tool) => tool.name);
+  const names = listed.json.result.tools.map((tool: Tool) => tool.name);
   assert.deepEqual(
     names,
     [...names].sort((a, b) => a.localeCompare(b)),
@@ -718,7 +779,7 @@ async function assertAggregationToolNames(token, pathName, members) {
   }
 }
 
-async function assertAggregationToolCalls(token, pathName, members) {
+async function assertAggregationToolCalls(token: string, pathName: string, members: McpServer[]) {
   const called = await rpc(toolCall(`${members[0].slug}__echo`, { text: 'hello' }), {
     token,
     pathName,
@@ -730,7 +791,12 @@ async function assertAggregationToolCalls(token, pathName, members) {
   assert.equal(noSeparator.json.error.data.error_code, 'tool_not_found');
 }
 
-async function assertMemberDisableIsolation(aggregationId, members, token, pathName) {
+async function assertMemberDisableIsolation(
+  aggregationId: number,
+  members: McpServer[],
+  token: string,
+  pathName: string,
+) {
   // 停用成员：工具从列表消失，调用返回 tool_not_found。
   const disabled = await api(`/api/v1/mcp/aggregations/${aggregationId}/servers/${members[0].id}`, {
     method: 'PUT',
@@ -742,7 +808,9 @@ async function assertMemberDisableIsolation(aggregationId, members, token, pathN
     { token, pathName },
   );
   assert.equal(
-    afterDisable.json.result.tools.some((tool) => tool.name.startsWith(`${members[0].slug}__`)),
+    afterDisable.json.result.tools.some((tool: Tool) =>
+      tool.name.startsWith(`${members[0].slug}__`),
+    ),
     false,
   );
   const disabledCall = await rpc(toolCall(`${members[0].slug}__echo`, { text: 'x' }), {
@@ -752,7 +820,7 @@ async function assertMemberDisableIsolation(aggregationId, members, token, pathN
   assert.equal(disabledCall.json.error.data.error_code, 'tool_not_found');
 }
 
-async function assertAggregationTokenIsolation(token) {
+async function assertAggregationTokenIsolation(token: string) {
   // Token 不跨层：聚合 Token 访问资源端点被拒。
   const cross = await rpc(
     { jsonrpc: '2.0', id: 4, method: 'ping' },
@@ -765,7 +833,11 @@ async function assertAggregationTokenIsolation(token) {
   assert.equal(cross.json.error.data.error_code, 'token_endpoint_mismatch');
 }
 
-async function assertAggregationDeletion(aggregationId, tokenInfo, pathName) {
+async function assertAggregationDeletion(
+  aggregationId: number,
+  tokenInfo: TokenInfo,
+  pathName: string,
+) {
   // 删除需要确认；确认后端点 404。
   const noConfirm = await api(`/api/v1/mcp/aggregations/${aggregationId}`, { method: 'DELETE' });
   assert.equal(noConfirm.response.status, 400, noConfirm.text);
@@ -808,7 +880,7 @@ test('SSE 上游：真实握手、工具调用与错误映射', async () => {
     },
   );
   assert.equal(listed.response.status, 200, listed.text);
-  assert.deepEqual(listed.json.result.tools.map((tool) => tool.name).sort(), ['echo', 'sum']);
+  assert.deepEqual(listed.json.result.tools.map((tool: Tool) => tool.name).sort(), ['echo', 'sum']);
   const called = await rpc(toolCall('echo', { text: 'sse-ok' }), {
     token: tokenInfo.plaintext,
     pathName,
@@ -837,7 +909,7 @@ test('WebSocket 上游：真实握手、JSON 帧调用', async () => {
     },
   );
   assert.equal(listed.response.status, 200, listed.text);
-  assert.deepEqual(listed.json.result.tools.map((tool) => tool.name).sort(), ['echo', 'sum']);
+  assert.deepEqual(listed.json.result.tools.map((tool: Tool) => tool.name).sort(), ['echo', 'sum']);
   const called = await rpc(toolCall('sum', { a: 4, b: 6 }), {
     token: tokenInfo.plaintext,
     pathName,
@@ -868,11 +940,11 @@ async function createStdioNormalServer() {
   return server;
 }
 
-async function prepareStdioEndpoint(server) {
+async function prepareStdioEndpoint(server: McpServer) {
   const config = await enableResourceTools(server.id);
   assert.equal(config.toolCount, 6);
   assert.equal(
-    config.tools.some((tool) => tool.name === 'cwd'),
+    config.tools.some((tool: Tool) => tool.name === 'cwd'),
     true,
   );
   const tokenInfo = await createToken('resource', server.id);
@@ -880,7 +952,7 @@ async function prepareStdioEndpoint(server) {
   return { tokenInfo, pathName };
 }
 
-async function assertStdioToolResults(token, pathName) {
+async function assertStdioToolResults(token: string, pathName: string) {
   const echo = await rpc(toolCall('echo', { text: 'stdio-ok' }), {
     token,
     pathName,
@@ -915,7 +987,7 @@ async function assertStdioConfigRejections() {
   assert.equal(escape.json.error.code, 'invalid_config');
   assert.ok(
     escape.json.error.fieldErrors.some(
-      (item) => item.path.endsWith('cwd') && item.message.includes('cwd'),
+      (item: FieldError) => item.path.endsWith('cwd') && item.message.includes('cwd'),
     ),
     escape.text,
   );
@@ -998,7 +1070,7 @@ async function assertStdioIgnoreSignalCleanup() {
 
   // 等待 SIGTERM 宽限 2s + 调度，确认进程组被 SIGKILL。
   const deadline = Date.now() + 5000;
-  let remaining = [];
+  let remaining: string[] = [];
   while (Date.now() < deadline) {
     const listing = execFileSync('ps', ['-eo', 'pid=,args='], { encoding: 'utf8' });
     remaining = listing
@@ -1047,13 +1119,15 @@ test('GET 端点 SSE：endpoint 事件、工具变更广播、撤销 Token 关�
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
-  const readUntil = async (needle, timeoutMs = 5000) => {
+  const readUntil = async (needle: string, timeoutMs = 5000) => {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       if (buffer.includes(needle)) return buffer;
       const read = await Promise.race([
         reader.read(),
-        new Promise((resolve) => setTimeout(() => resolve({ done: true, value: null }), 500)),
+        new Promise<{ done: boolean; value?: Uint8Array | null }>((resolve) =>
+          setTimeout(() => resolve({ done: true, value: null }), 500),
+        ),
       ]);
       if (read.value) buffer += decoder.decode(read.value, { stream: true });
       if (read.done && !read.value) break;
@@ -1097,7 +1171,8 @@ test('审计：记录端点/Token/工具/耗时，参数密钥脱敏且不含明
   assert.equal(logs.response.status, 200, logs.text);
   assert.ok(logs.json.data.length >= 1);
   const entry = logs.json.data.find(
-    (item) => item.detail?.endpointSlug === server.slug && item.detail?.tool === 'echo',
+    (item: AuditLogEntry) =>
+      item.detail?.endpointSlug === server.slug && item.detail?.tool === 'echo',
   );
   assert.ok(entry, '缺少 mcp.call 审计');
   assert.equal(entry.detail.endpointType, 'resource');
@@ -1126,7 +1201,7 @@ test('资源接口拒绝跨层关联字段：创建/更新 422 validation_failed
 async function fetchMcpServerIds() {
   const before = await api('/api/v1/mcp/servers');
   assert.equal(before.response.status, 200, before.text);
-  return new Set(before.json.data.map((item) => item.id));
+  return new Set<number>(before.json.data.map((item: McpServer) => item.id));
 }
 
 async function assertCamelAggregationIdRejected() {
@@ -1142,7 +1217,9 @@ async function assertCamelAggregationIdRejected() {
   });
   assert.equal(camel.response.status, 422, camel.text);
   assert.equal(camel.json.error.code, 'validation_failed');
-  assert.ok(camel.json.error.fieldErrors.some((item) => item.path.endsWith('aggregationId')));
+  assert.ok(
+    camel.json.error.fieldErrors.some((item: FieldError) => item.path.endsWith('aggregationId')),
+  );
 }
 
 async function assertSnakeAggregationIdRejected() {
@@ -1158,7 +1235,9 @@ async function assertSnakeAggregationIdRejected() {
   });
   assert.equal(snake.response.status, 422, snake.text);
   assert.equal(snake.json.error.code, 'validation_failed');
-  assert.ok(snake.json.error.fieldErrors.some((item) => item.path.endsWith('aggregation_id')));
+  assert.ok(
+    snake.json.error.fieldErrors.some((item: FieldError) => item.path.endsWith('aggregation_id')),
+  );
 }
 
 async function assertOtherCrossLayerFieldsRejected() {
@@ -1183,15 +1262,15 @@ async function assertOtherCrossLayerFieldsRejected() {
     });
     assert.equal(result.response.status, 422, result.text);
     assert.equal(result.json.error.code, 'validation_failed');
-    assert.ok(result.json.error.fieldErrors.some((item) => item.path.endsWith(field)));
+    assert.ok(result.json.error.fieldErrors.some((item: FieldError) => item.path.endsWith(field)));
   }
 }
 
-async function assertNoResourcesWritten(beforeIds) {
+async function assertNoResourcesWritten(beforeIds: Set<number>) {
   const after = await api('/api/v1/mcp/servers');
   assert.equal(after.response.status, 200, after.text);
   assert.deepEqual(
-    after.json.data.map((item) => item.id).filter((id) => !beforeIds.has(id)),
+    after.json.data.map((item: McpServer) => item.id).filter((id: number) => !beforeIds.has(id)),
     [],
     '被拒绝的创建不得写入任何资源',
   );
@@ -1209,7 +1288,9 @@ async function assertLegalResourceLifecycle() {
   assert.equal(rejectedUpdate.response.status, 422, rejectedUpdate.text);
   assert.equal(rejectedUpdate.json.error.code, 'validation_failed');
   assert.ok(
-    rejectedUpdate.json.error.fieldErrors.some((item) => item.path.endsWith('aggregation_id')),
+    rejectedUpdate.json.error.fieldErrors.some((item: FieldError) =>
+      item.path.endsWith('aggregation_id'),
+    ),
   );
 
   const legalUpdate = await api(`/api/v1/mcp/servers/${server.id}`, {
@@ -1236,7 +1317,7 @@ test('聚合接口拒绝资源/成员层字段：创建/更新 422 validation_fa
 async function fetchMcpAggregationIds() {
   const before = await api('/api/v1/mcp/aggregations');
   assert.equal(before.response.status, 200, before.text);
-  return new Set(before.json.data.map((item) => item.id));
+  return new Set<number>(before.json.data.map((item: Aggregation) => item.id));
 }
 
 async function assertAggregationLayerFieldsRejected() {
@@ -1258,15 +1339,17 @@ async function assertAggregationLayerFieldsRejected() {
     });
     assert.equal(result.response.status, 422, result.text);
     assert.equal(result.json.error.code, 'validation_failed');
-    assert.ok(result.json.error.fieldErrors.some((item) => item.path.endsWith(field)));
+    assert.ok(result.json.error.fieldErrors.some((item: FieldError) => item.path.endsWith(field)));
   }
 }
 
-async function assertNoAggregationsWritten(beforeIds) {
+async function assertNoAggregationsWritten(beforeIds: Set<number>) {
   const afterCreate = await api('/api/v1/mcp/aggregations');
   assert.equal(afterCreate.response.status, 200, afterCreate.text);
   assert.deepEqual(
-    afterCreate.json.data.map((item) => item.id).filter((id) => !beforeIds.has(id)),
+    afterCreate.json.data
+      .map((item: Aggregation) => item.id)
+      .filter((id: number) => !beforeIds.has(id)),
     [],
     '被拒绝的创建不得写入任何聚合',
   );
@@ -1282,14 +1365,18 @@ async function createAggregationForCrossLayerCheck() {
   return created.json.data.aggregation;
 }
 
-async function assertAggregationUpdateRules(aggregation) {
+async function assertAggregationUpdateRules(aggregation: Aggregation) {
   const rejectedUpdate = await api(`/api/v1/mcp/aggregations/${aggregation.id}`, {
     method: 'PUT',
     body: { resourceId: 1 },
   });
   assert.equal(rejectedUpdate.response.status, 422, rejectedUpdate.text);
   assert.equal(rejectedUpdate.json.error.code, 'validation_failed');
-  assert.ok(rejectedUpdate.json.error.fieldErrors.some((item) => item.path.endsWith('resourceId')));
+  assert.ok(
+    rejectedUpdate.json.error.fieldErrors.some((item: FieldError) =>
+      item.path.endsWith('resourceId'),
+    ),
+  );
 
   const legalUpdate = await api(`/api/v1/mcp/aggregations/${aggregation.id}`, {
     method: 'PUT',
@@ -1299,7 +1386,7 @@ async function assertAggregationUpdateRules(aggregation) {
   assert.equal(legalUpdate.json.data.aggregation.name, '跨层校验聚合-改名');
 }
 
-async function assertMemberCrossLayerRejected(aggregation) {
+async function assertMemberCrossLayerRejected(aggregation: Aggregation) {
   // 成员接口既有校验保持不变：resourceId / aggregationId 均 422 validation_failed。
   for (const field of ['resourceId', 'aggregationId']) {
     const memberRejected = await api(`/api/v1/mcp/aggregations/${aggregation.id}/servers`, {
@@ -1314,11 +1401,13 @@ async function assertMemberCrossLayerRejected(aggregation) {
     });
     assert.equal(memberRejected.response.status, 422, memberRejected.text);
     assert.equal(memberRejected.json.error.code, 'validation_failed');
-    assert.ok(memberRejected.json.error.fieldErrors.some((item) => item.path.endsWith(field)));
+    assert.ok(
+      memberRejected.json.error.fieldErrors.some((item: FieldError) => item.path.endsWith(field)),
+    );
   }
 }
 
-async function assertLegalMemberAndDelete(aggregation) {
+async function assertLegalMemberAndDelete(aggregation: Aggregation) {
   // 合法成员创建仍 201。
   const member = await api(`/api/v1/mcp/aggregations/${aggregation.id}/servers`, {
     method: 'POST',

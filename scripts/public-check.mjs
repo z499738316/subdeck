@@ -37,7 +37,7 @@ const POLICY_REFERENCE_FILES = new Map([
   ['.prettierignore', new Set(['internal-dir'])],
   ['eslint.config.js', new Set(['internal-dir'])],
   ['docs/open-source.md', new Set(['internal-dir', 'internal-pipeline-cli'])],
-  ['test/open-source-manifest.test.js', new Set(['internal-pipeline-cli'])],
+  ['test/open-source-manifest.test.ts', new Set(['internal-pipeline-cli'])],
 ]);
 const INTERNAL_REFERENCE_PATTERNS = [
   { kind: 'internal-dir', pattern: /\.claude(?:\/|\b)/ },
@@ -53,9 +53,9 @@ export const EXPORT_STRUCTURE_TESTS = [
   'test/b7-structure-invariants.test.ts',
   'test/b7-legacy-removal.test.ts',
   'test/docs-check.test.ts',
-  'test/open-source-manifest.test.js',
+  'test/open-source-manifest.test.ts',
   'test/e2e-path-safety.test.ts',
-  'test/open-source-files.test.js',
+  'test/open-source-files.test.ts',
   'test/fastify-b2-report.test.ts',
   'test/ai-assistant-mcp-doc.test.ts',
   'test/dockerfile-vm-bundle.test.ts',

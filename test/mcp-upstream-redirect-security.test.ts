@@ -11,8 +11,11 @@
  */
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 
+import type { McpConfig } from '../src/modules/b5b/mcp/config.js';
 import {
   MCP_PROTOCOL_VERSION,
   MCP_REDIRECT_LIMIT,
@@ -31,7 +34,7 @@ const CREDENTIAL_HEADERS = [
   'mcp-session-id',
   'last-event-id',
 ];
-const REQUEST_HEADERS = {
+const REQUEST_HEADERS: Record<string, string> = {
   authorization: 'Bearer b7-sec-fake',
   cookie: 'sid=b7-sec-fake',
   'x-test-key': 'b7-sec-key',
@@ -39,7 +42,33 @@ const REQUEST_HEADERS = {
   'last-event-id': 'b7-sec-event',
 };
 
-function makeDeps(calls) {
+type HitEntry = {
+  server: string;
+  method: string | undefined;
+  path: string | undefined;
+  headers: IncomingHttpHeaders;
+  body: string;
+};
+type FetchCall = {
+  url: string;
+  options: { redirect?: string };
+};
+type RequestHandler = (req: IncomingMessage, res: ServerResponse, entry: HitEntry) => unknown;
+type TestDeps = {
+  MCP_PROTOCOL_VERSION: string;
+  MCP_UPSTREAM_BODY_LIMIT: number;
+  MCP_SERVER_VERSION: string;
+  fetchImpl: (url: string | URL, options: RequestInit) => Promise<Response>;
+  dnsLookup?: (host: string) => Promise<{ address: string; family: number }[]>;
+};
+type TestServer = {
+  port: number;
+  url: string;
+  hits: HitEntry[];
+  close: () => Promise<void>;
+};
+
+function makeDeps(calls: FetchCall[]): TestDeps {
   return {
     MCP_PROTOCOL_VERSION,
     MCP_UPSTREAM_BODY_LIMIT: 4 * 1024 * 1024,
@@ -51,8 +80,8 @@ function makeDeps(calls) {
   };
 }
 
-async function startServer(name, handler) {
-  const hits = [];
+async function startServer(name: string, handler: RequestHandler): Promise<TestServer> {
+  const hits: HitEntry[] = [];
   const server = http.createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
@@ -71,33 +100,33 @@ async function startServer(name, handler) {
       if (!res.writableEnded) res.end();
     }
   });
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);
   });
-  const { port } = server.address();
+  const { port } = server.address() as AddressInfo;
   return {
     port,
     url: `http://127.0.0.1:${port}`,
     hits,
     close: () =>
-      new Promise((resolve) => {
+      new Promise<void>((resolve) => {
         server.closeAllConnections?.();
         server.close(() => resolve());
       }),
   };
 }
 
-function redirect(res, status, location) {
+function redirect(res: ServerResponse, status: number, location?: string) {
   res.writeHead(status, location === undefined ? {} : { location }).end();
 }
 
-function noCredentials(hit, label) {
+function noCredentials(hit: HitEntry, label: string) {
   const leaked = CREDENTIAL_HEADERS.filter((key) => hit.headers[key] !== undefined);
   assert.deepEqual(leaked, [], `${label} 不应收到：${leaked.join(',')}`);
 }
 
-function responseJson(res, value = {}) {
+function responseJson(res: ServerResponse, value: unknown = {}) {
   res.writeHead(200, { 'content-type': 'application/json' });
   res.end(JSON.stringify(value));
 }
@@ -105,8 +134,8 @@ function responseJson(res, value = {}) {
 /* --------------------------- 跨源剥离与不回填 --------------------------- */
 
 test('跨源 A→B（307×2）：凭据全部剥离且后续同源/回源都不恢复', async (t) => {
-  let b = null;
-  const calls = [];
+  let b: TestServer | null = null;
+  const calls: FetchCall[] = [];
   const a = await startServer('A', (req, res, entry) => {
     if (entry.path === '/start') return redirect(res, 307, `${b.url}/step`);
     if (entry.path === '/to-b') return redirect(res, 307, `${b.url}/back`);
@@ -164,7 +193,7 @@ test('跨源 A→B（307×2）：凭据全部剥离且后续同源/回源都不�
 });
 
 test('同源 A/x→A/y：凭据保留且方法/body 保持', async (t) => {
-  const calls = [];
+  const calls: FetchCall[] = [];
   const a = await startServer('A', (req, res, entry) => {
     if (entry.path === '/x') return redirect(res, 307, '/y');
     return responseJson(res);
@@ -189,7 +218,7 @@ test('同源 A/x→A/y：凭据保留且方法/body 保持', async (t) => {
 /* --------------------------- 方法改写矩阵 --------------------------- */
 
 test('跨源 301/302/303 改 GET 丢 body，307/308 保持方法/body', async (t) => {
-  const calls = [];
+  const calls: FetchCall[] = [];
   const b = await startServer('B', (req, res) => responseJson(res));
   const a = await startServer('A', (req, res, entry) => {
     const status = Number(/^\/m-(\d{3})$/.exec(entry.path)?.[1]);
@@ -226,7 +255,7 @@ test('跨源 301/302/303 改 GET 丢 body，307/308 保持方法/body', async (t
 /* --------------------------- 跳数上限 --------------------------- */
 
 test(`MCP_REDIRECT_LIMIT=${MCP_REDIRECT_LIMIT}：第 N 次重定向后的响应可成功，第 N+1 次不发请求`, async (t) => {
-  const calls = [];
+  const calls: FetchCall[] = [];
   const a = await startServer('A', (req, res, entry) => {
     const match = /^\/(ok|bad)-(\d+)$/.exec(entry.path);
     if (!match) return responseJson(res);
@@ -304,7 +333,7 @@ test('assertSafeTarget：allowPrivate=false 拒绝回环/元数据/非法协议/
 });
 
 test('fetchUpstream：下一跳被安全策略拒绝时该跳不发出，错误不回显目标 host/IP', async (t) => {
-  const calls = [];
+  const calls: FetchCall[] = [];
   const a = await startServer('A', (req, res, entry) => {
     if (entry.path === '/private') {
       return redirect(res, 302, 'http://169.254.169.254/latest/meta-data/');
@@ -318,9 +347,9 @@ test('fetchUpstream：下一跳被安全策略拒绝时该跳不发出，错误�
   // 首跳使用合成公网域名（注入解析结果）；连接桩把它路由到本机 A 服务，
   // 这样 allowPrivate=false 下仍能验证「被拒绝的下一跳 0 请求」。
   const publicHost = 'mcp-public.example.test';
-  const deps = {
+  const deps: TestDeps = {
     ...makeDeps(calls),
-    dnsLookup: async (host) =>
+    dnsLookup: async (host: string) =>
       host === publicHost ? [{ address: '93.184.216.34', family: 4 }] : [],
   };
   deps.fetchImpl = async (url, options) => {
@@ -340,7 +369,7 @@ test('fetchUpstream：下一跳被安全策略拒绝时该跳不发出，错误�
           headers: {},
           body: '{}',
         }),
-      (err) => {
+      (err: UpstreamError) => {
         assert.equal(err.code, 'upstream_unavailable');
         assert.equal(err.message, '上游地址被安全策略拒绝');
         assert.ok(!JSON.stringify(err).includes('169.254'));
@@ -356,16 +385,16 @@ test('fetchUpstream：下一跳被安全策略拒绝时该跳不发出，错误�
 
 /* --------------------------- session ID 采纳 --------------------------- */
 
-function jsonRpcResult(id, result) {
+function jsonRpcResult(id: unknown, result: unknown) {
   return { jsonrpc: '2.0', id, result };
 }
 
-async function sessionDeps(calls) {
+async function sessionDeps(calls: FetchCall[]) {
   return { ...makeDeps(calls), MCP_INIT_TIMEOUT_MS: 3000 };
 }
 
 test('同源跳转后的 mcp-session-id 可采纳并用于后续请求', async (t) => {
-  const calls = [];
+  const calls: FetchCall[] = [];
   const a = await startServer('A', (req, res, entry) => {
     const message = JSON.parse(entry.body || '{}');
     if (message.method === 'initialize') {
@@ -380,7 +409,7 @@ test('同源跳转后的 mcp-session-id 可采纳并用于后续请求', async (
   const session = new HttpSession(
     await sessionDeps(calls),
     `${a.url}/mcp`,
-    { headers: [], allowPrivate: true },
+    { headers: [], allowPrivate: true } as McpConfig,
     3000,
   );
   await session.initialize(3000);
@@ -392,8 +421,8 @@ test('同源跳转后的 mcp-session-id 可采纳并用于后续请求', async (
 });
 
 test('跨源跳转后的 mcp-session-id 不采纳也不回填', async (t) => {
-  const calls = [];
-  let b = null;
+  const calls: FetchCall[] = [];
+  let b: TestServer | null = null;
   const a = await startServer('A', (req, res, entry) => {
     const message = JSON.parse(entry.body || '{}');
     if (message.method === 'initialize') return redirect(res, 307, `${b.url}/next`);
@@ -411,7 +440,7 @@ test('跨源跳转后的 mcp-session-id 不采纳也不回填', async (t) => {
   const session = new HttpSession(
     await sessionDeps(calls),
     `${a.url}/mcp`,
-    { headers: [], allowPrivate: true },
+    { headers: [], allowPrivate: true } as McpConfig,
     3000,
   );
   await session.initialize(3000);

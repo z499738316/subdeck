@@ -9,8 +9,8 @@ import { fileURLToPath } from 'node:url';
  * 只读静态断言，不访问网络、不写仓库。
  */
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
-const exists = (file) => fs.existsSync(path.join(root, file));
+const read = (file: string) => fs.readFileSync(path.join(root, file), 'utf8');
+const exists = (file: string) => fs.existsSync(path.join(root, file));
 const pkg = JSON.parse(read('package.json'));
 const version = pkg.version;
 // 4.1 起 current 文档只描述根路径；/deck 只能作为“已移除/404”的历史说明出现。
@@ -40,7 +40,7 @@ const CURRENT_DOCS = [
 const ACTIVE_DECK_PREFIX =
   /\/deck\/(?:assets|js|css|theme-init\.js|index\.html)|https?:\/\/[^\s/]+\/deck(?:[/?#\s`])|(?:served|available|accessible|deployed|hosted|mounted|exposed|open|visit|access)[^.\n]{0,30}\/deck(?![\w/])/i;
 
-function frontmatter(text) {
+function frontmatter(text: string) {
   const match = text.match(/^---\n([\s\S]*?)\n---/);
   if (!match) return null;
   return Object.fromEntries(

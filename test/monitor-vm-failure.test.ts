@@ -4,14 +4,41 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { generateSecretKey } from '../src/platform/crypto.js';
 import { buildReportPayload, startHostsWorld } from './helpers/monitor-hosts-world.js';
+
+type StartWorldOptions = { env?: Record<string, string> };
+type WorldRequestOptions = {
+  method?: string;
+  body?: unknown;
+  rawBody?: unknown;
+  headers?: Record<string, string>;
+  auth?: boolean;
+};
+type WorldBody = { data: { id: number; token: string } };
+type WorldResponse = {
+  status: number;
+  headers: Record<string, string>;
+  buffer: Buffer;
+  text: string;
+  body: WorldBody;
+};
+type World = {
+  request: (pathname: string, options?: WorldRequestOptions) => Promise<WorldResponse>;
+  get: (sql: string, params?: Array<string | number>) => { n: number };
+  run: (sql: string, params?: Array<string | number>) => unknown;
+  getLog: () => string;
+  dispose: () => Promise<void>;
+};
 
 // 3.0 空库不自动生成 secret.key（B4 口径）：主机创建/凭据加解密需要显式 key。
 const keyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-vm-failure-key-'));
 const keyFile = path.join(keyDir, 'secret.key');
 generateSecretKey(keyFile);
-function startWorld(options = {}) {
+function startWorld(options: StartWorldOptions = {}): Promise<World> {
   return startHostsWorld({
     ...options,
     env: { SECRET_KEY_PATH: keyFile, ...(options.env || {}) },
@@ -25,19 +52,21 @@ test.after(() => fs.rmSync(keyDir, { recursive: true, force: true }));
  */
 const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
-function closeServer(server) {
+function closeServer(server: http.Server) {
   server.closeAllConnections?.();
-  return new Promise((resolve) => server.close(resolve));
+  return new Promise<void>((resolve) => server.close(resolve as () => void));
 }
 
-function listen(server) {
+function listen(server: http.Server): Promise<string> {
   return new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}`));
+    server.listen(0, '127.0.0.1', () =>
+      resolve(`http://127.0.0.1:${(server.address() as AddressInfo).port}`),
+    );
   });
 }
 
-async function createHost(world, label) {
+async function createHost(world: World, label: string) {
   const created = await world.request('/api/v1/hosts', {
     method: 'POST',
     body: { name: `T2VM-F-${suffix}-${label}` },
@@ -54,11 +83,11 @@ async function createHost(world, label) {
   };
 }
 
-function sampleCount(world, hostId) {
+function sampleCount(world: World, hostId: number) {
   return Number(world.get('SELECT COUNT(*) AS n FROM host_samples WHERE host_id = ?', [hostId]).n);
 }
 
-async function waitLog(world, needle, timeoutMs = 8000) {
+async function waitLog(world: World, needle: string, timeoutMs = 8000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (world.getLog().includes(needle)) return;
@@ -67,12 +96,12 @@ async function waitLog(world, needle, timeoutMs = 8000) {
   throw new Error(`日志未出现 ${needle}：\n${world.getLog()}`);
 }
 
-test('AC-03 假 500：上报仍 200、SQLite 仍写、日志不含敏感值；恢复后继续写', async (t) => {
-  const bodies = [];
+test('AC-03 假 500：上报仍 200、SQLite 仍写、日志不含敏感值；恢复后继续写', async (t: TestContext) => {
+  const bodies: string[] = [];
   let mode = 500;
   const canary = `canary-${suffix}`;
-  const fakeVm = http.createServer((req, res) => {
-    const chunks = [];
+  const fakeVm = http.createServer((req: IncomingMessage, res: ServerResponse) => {
+    const chunks: Buffer[] = [];
     req.on('data', (chunk) => chunks.push(chunk));
     req.on('end', () => {
       bodies.push(Buffer.concat(chunks).toString('utf8'));
@@ -126,7 +155,7 @@ test('AC-03 假 500：上报仍 200、SQLite 仍写、日志不含敏感值；�
   assert.match(bodies.at(-1), /subdeck_host_cpu_percent/);
 });
 
-test('AC-03 黑洞上游：上报 1 秒内 200，SQLite 正常，2s 超时后记失败', async (t) => {
+test('AC-03 黑洞上游：上报 1 秒内 200，SQLite 正常，2s 超时后记失败', async (t: TestContext) => {
   const blackhole = http.createServer(() => {
     /* 接受连接但永不响应 */
   });
@@ -150,7 +179,7 @@ test('AC-03 黑洞上游：上报 1 秒内 200，SQLite 正常，2s 超时后记
   assert.equal(health.status, 200, '进程存活');
 });
 
-test('AC-03 队列满：丢弃批次并计数，所有上报仍 200', async (t) => {
+test('AC-03 队列满：丢弃批次并计数，所有上报仍 200', async (t: TestContext) => {
   const blackhole = http.createServer(() => {});
   const vmUrl = await listen(blackhole);
   t.after(() => closeServer(blackhole));

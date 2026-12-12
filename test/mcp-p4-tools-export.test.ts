@@ -6,6 +6,88 @@ import test from 'node:test';
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
 import { generateSecretKey } from '../src/platform/crypto.js';
 
+type Instance = Awaited<ReturnType<typeof startSyntheticInstance>>;
+type HttpResult = Awaited<ReturnType<Instance['request']>>;
+type RequestOptions = {
+  method?: string;
+  body?: unknown;
+  rawBody?: unknown;
+  headers?: Record<string, string>;
+  auth?: boolean;
+};
+type InstanceWithRequest = Omit<Instance, 'request'> & {
+  request: (pathname: string, options?: RequestOptions) => Promise<HttpResult>;
+};
+type ToolInfo = {
+  name: string;
+  category: string;
+  enabled: boolean;
+  mcpExposed: boolean;
+  riskKind: string;
+  dependencyAvailable: boolean;
+  permission?: string;
+};
+type CategoryInfo = {
+  id: string;
+  exposedCount: number;
+  triState: string;
+  available: boolean;
+  toolCount: number;
+};
+type ToolConfig = {
+  version: number;
+  toolsVersion: number;
+  totalToolCount: number;
+  exposedToolCount: number;
+  readonlyToolCount: number;
+  availableToolCount: number;
+  effectiveCount: number;
+  server: { id: number; builtin: boolean };
+  tools: ToolInfo[];
+  categories: CategoryInfo[];
+};
+type ProfileInfo = {
+  key: string;
+  available: boolean;
+  readonly: boolean;
+  scopes: string[];
+  toolCount: number;
+};
+type ToolsMutation = {
+  changed: number;
+  categories: string[];
+  tools: string[];
+  version: number;
+  affectedTokens: number;
+  effectiveCount: number;
+  listChangedSent: boolean;
+  config: ToolConfig;
+};
+type ResetResult = { version: number; config: ToolConfig };
+type BuiltinUpdate = { server: { enabled: boolean; status: string } };
+type BuiltinToken = { plaintext: string; item: { id: number } };
+type ResourceInfo = { id: number; name?: string; transport?: string; url?: string };
+type AuditDetail = {
+  version?: number;
+  tools?: string[];
+  changed?: number;
+  affectedTokens?: number;
+  enabled?: boolean;
+  target?: string;
+  id?: number | string;
+  plaintext?: boolean;
+  format?: string;
+  servers?: number;
+  baseUrlSource?: string;
+};
+type AuditItem = {
+  action: string;
+  targetType?: string;
+  targetId?: number | null;
+  targetName?: string;
+  detail?: AuditDetail;
+};
+
 /*
  * P4 MCP 工具/Profile/导出/内置锁定运行契约测试（合成实例）。
  *
@@ -20,18 +102,29 @@ const TOOL_READONLY = 12;
 const TOOL_AVAILABLE = 21;
 const CATEGORY_ORDER = ['resource', 'content', 'check', 'subscription', 'ai', 'system', 'admin'];
 const PROFILE_KEYS = ['readonly', 'builder', 'full', 'admin'];
-const PROFILE_TOOL_COUNTS = { readonly: 12, builder: 22, full: 22, admin: 22 };
+const PROFILE_TOOL_COUNTS: Record<string, number> = {
+  readonly: 12,
+  builder: 22,
+  full: 22,
+  admin: 22,
+};
 
 const instanceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-mcp-tools-export-'));
 // 3.0 空库不生成 secret.key；MCP 端点配置加密需要配对 key（见 schema-3.0 §9）。
 generateSecretKey(path.join(instanceDir, 'secret.key'));
-let instance = await startSyntheticInstance({ dataDir: instanceDir, cleanup: false });
+let instance: InstanceWithRequest = (await startSyntheticInstance({
+  dataDir: instanceDir,
+  cleanup: false,
+})) as InstanceWithRequest;
 await instance.login();
 
 /** 导出路由限流 10 次/分钟/IP；每个用例换新进程以隔离限流桶，数据目录保持不变。 */
 async function renewInstance() {
   if (instance) await instance.dispose();
-  instance = await startSyntheticInstance({ dataDir: instanceDir, cleanup: false });
+  instance = (await startSyntheticInstance({
+    dataDir: instanceDir,
+    cleanup: false,
+  })) as InstanceWithRequest;
   await instance.login();
 }
 
@@ -42,11 +135,16 @@ test.after(async () => {
 
 /* ------------------------------ 公共辅助 ------------------------------ */
 
-function api(pathname, options = {}) {
+function api(pathname: string, options: RequestOptions = {}) {
   return instance.request(pathname, options);
 }
 
-async function expectJson(pathname, status, label, options = {}) {
+async function expectJson(
+  pathname: string,
+  status: number,
+  label?: string,
+  options: RequestOptions = {},
+) {
   const result = await api(pathname, options);
   const detail = result.body?.error?.message ? `：${result.body.error.message}` : '';
   assert.equal(result.status, status, `${label} HTTP ${result.status}${detail}`);
@@ -54,23 +152,23 @@ async function expectJson(pathname, status, label, options = {}) {
   return result;
 }
 
-async function createResource(body) {
+async function createResource(body: { name: string; [key: string]: unknown }) {
   const result = await expectJson('/api/v1/mcp/servers', 201, `创建资源 ${body.name}`, {
     method: 'POST',
     body,
   });
-  return result.body.data.server;
+  return result.body.data.server as ResourceInfo;
 }
 
-async function createBuiltinToken(body) {
+async function createBuiltinToken(body: { name: string; profile: string }) {
   const result = await expectJson('/api/v1/mcp/servers/0/tokens', 201, `创建 Token ${body.name}`, {
     method: 'POST',
     body,
   });
-  return result.body.data;
+  return result.body.data as BuiltinToken;
 }
 
-function rpcPing(token) {
+function rpcPing(token: string) {
   return api('/mcp', {
     method: 'POST',
     auth: false,
@@ -82,30 +180,32 @@ function rpcPing(token) {
   });
 }
 
-async function getTools(label = '读取工具') {
-  return (await expectJson('/api/v1/mcp/tools', 200, label)).body.data;
+async function getTools(label = '读取工具'): Promise<ToolConfig> {
+  return (await expectJson('/api/v1/mcp/tools', 200, label)).body.data as ToolConfig;
 }
 
-async function putTools(body, label) {
-  return (await expectJson('/api/v1/mcp/tools', 200, label, { method: 'PUT', body })).body.data;
+async function putTools(body: unknown, label: string): Promise<ToolsMutation> {
+  return (await expectJson('/api/v1/mcp/tools', 200, label, { method: 'PUT', body })).body
+    .data as ToolsMutation;
 }
 
-async function putBuiltin(body, label) {
-  return (await expectJson('/api/v1/mcp/servers/0', 200, label, { method: 'PUT', body })).body.data;
+async function putBuiltin(body: { enabled: boolean }, label: string): Promise<BuiltinUpdate> {
+  return (await expectJson('/api/v1/mcp/servers/0', 200, label, { method: 'PUT', body })).body
+    .data as BuiltinUpdate;
 }
 
-async function resetTools(label = '恢复默认') {
+async function resetTools(label = '恢复默认'): Promise<ResetResult> {
   return (await expectJson('/api/v1/mcp/tools/actions/reset', 200, label, { method: 'POST' })).body
-    .data;
+    .data as ResetResult;
 }
 
-function auditRows() {
+function auditRows(): Array<{ action: string; detail: string }> {
   return instance.query.all(
     'SELECT id, action, target_id, target_name, detail FROM audit_logs ORDER BY id ASC',
-  );
+  ) as Array<{ action: string; detail: string }>;
 }
 
-async function auditTotal(label) {
+async function auditTotal(label: string) {
   return (await expectJson('/api/v1/logs/audit?q=mcp.&pageSize=100', 200, label)).body.pagination
     .total;
 }
@@ -158,10 +258,10 @@ test('Profile 口径：4 个 Profile 与 preview 工具集一致', async () => {
   const config = await getTools();
   const profiles = await expectJson('/api/v1/mcp/profiles', 200, '读取 Profile');
   assert.deepEqual(
-    profiles.body.data.map((item) => item.key),
+    profiles.body.data.map((item: ProfileInfo) => item.key),
     PROFILE_KEYS,
   );
-  for (const profile of profiles.body.data) {
+  for (const profile of profiles.body.data as ProfileInfo[]) {
     assert.equal(profile.available, true, profile.key);
     assert.equal(profile.readonly, true, profile.key);
     assert.deepEqual(profile.scopes, ['read'], profile.key);
@@ -179,11 +279,11 @@ test('Profile 口径：4 个 Profile 与 preview 工具集一致', async () => {
       .filter((tool) => key !== 'readonly' || tool.riskKind === 'read')
       .map((tool) => tool.name);
     assert.deepEqual(
-      preview.body.data.tools.map((tool) => tool.name),
+      preview.body.data.tools.map((tool: ToolInfo) => tool.name),
       expected,
       `preview ${key} 工具集`,
     );
-    assert.ok(preview.body.data.tools.every((tool) => tool.permission === 'read'));
+    assert.ok(preview.body.data.tools.every((tool: ToolInfo) => tool.permission === 'read'));
     assert.match(preview.body.data.notice, /实际可见工具/);
   }
   assert.equal((await expectJson('/api/v1/mcp/preview?profile=readonly', 200)).body.data.count, 12);
@@ -228,14 +328,14 @@ test('分类开关：关闭立即生效、版本递增、分类压制单工具�
   assert.equal(single.body.data.affectedTokens, 1);
   assert.equal(single.body.data.config.effectiveCount, 15);
   assert.equal(
-    single.body.data.config.tools.find((tool) => tool.name === 'list_resources').enabled,
+    single.body.data.config.tools.find((tool: ToolInfo) => tool.name === 'list_resources').enabled,
     false,
   );
 
   const preview = await expectJson('/api/v1/mcp/preview?profile=full', 200, '分类关闭预览');
   assert.equal(preview.body.data.count, 15);
   assert.equal(
-    preview.body.data.tools.some((tool) => tool.category === 'resource'),
+    preview.body.data.tools.some((tool: ToolInfo) => tool.category === 'resource'),
     false,
   );
 });
@@ -268,7 +368,7 @@ test('单工具开关与 affectedTokens：按 Token Profile 计算，非法参�
     [{ categories: { nope: true } }, 'unknown_category', '未知分类'],
     [{}, 'invalid_params', '缺少参数'],
     [{ prefs: { propose_create_resource: false } }, 'unknown_tool', '写工具'],
-  ]) {
+  ] as const) {
     const rejected = await expectJson('/api/v1/mcp/tools', 400, label, { method: 'PUT', body });
     assert.equal(rejected.body.error.code, code, label);
   }
@@ -303,7 +403,7 @@ test('内置锁定：删除/改字段一律 400 builtin_locked', async () => {
     [{ name: '改名' }, 'name'],
     [{ enabled: true, name: '改名' }, '多余字段'],
     [{ url: 'https://evil.example/mcp' }, 'url'],
-  ]) {
+  ] as const) {
     const rejected = await expectJson('/api/v1/mcp/servers/0', 400, `PUT ${label}`, {
       method: 'PUT',
       body,
@@ -345,7 +445,8 @@ test('内置启停：/mcp 返回 403 server_disabled，再启用恢复；工具�
   });
   assert.equal(toolsPut.body.data.changed, 1);
   assert.equal(
-    toolsPut.body.data.config.tools.find((tool) => tool.name === 'list_resources').enabled,
+    toolsPut.body.data.config.tools.find((tool: ToolInfo) => tool.name === 'list_resources')
+      .enabled,
     false,
   );
   await resetTools('内置开关复位');
@@ -368,7 +469,7 @@ test('导出格式与 target：claude/ccswitch、builtinOnly 等价、400/404', 
   assert.equal(gateway.url, `${instance.baseUrl}/mcp/s/subdeck`);
   assert.equal(gateway.headers.Authorization, 'Bearer ${SUBDECK_MCP_TOKEN}');
   assert.deepEqual(
-    def.body.data.variables.map((item) => item.name),
+    def.body.data.variables.map((item: { name: string }) => item.name),
     ['SUBDECK_MCP_TOKEN'],
   );
   assert.equal(def.body.data.serverCount, 1);
@@ -449,7 +550,7 @@ test('导出资源与同名覆盖：占位符不泄露 env/header 值', async ()
   assert.equal(entry.url, 'https://example.com/mcp');
   assert.equal(entry.env.API_KEY, '${SUB_DECK_MCP_EXPORT_SECRETS_API_KEY}');
   assert.equal(entry.headers.Authorization, '${SUB_DECK_MCP_EXPORT_SECRETS_AUTHORIZATION}');
-  assert.deepEqual(single.body.data.variables.map((item) => item.name).sort(), [
+  assert.deepEqual(single.body.data.variables.map((item: { name: string }) => item.name).sort(), [
     'SUB_DECK_MCP_EXPORT_SECRETS_API_KEY',
     'SUB_DECK_MCP_EXPORT_SECRETS_AUTHORIZATION',
   ]);
@@ -538,7 +639,7 @@ test('审计：工具/内置/导出写操作均入账', async () => {
   await expectJson('/api/v1/mcp/export?target=resource&id=0', 200, '审计内置导出');
 
   const logs = await expectJson('/api/v1/logs/audit?q=mcp.&pageSize=100', 200, '审计列表');
-  const items = logs.body.data;
+  const items = logs.body.data as AuditItem[];
   const toolsUpdate = items.find(
     (item) => item.action === 'mcp.tools_update' && item.detail?.version === toggle.version,
   );
@@ -597,10 +698,10 @@ test('审计脱敏：detail 不含 Token 明文/哈希与 env/header 值', async
   const token = await createBuiltinToken({ name: '审计 Token', profile: 'readonly' });
   const tokenHash = instance.query.get('SELECT token_hash FROM mcp_tokens WHERE id = ?', [
     token.item.id,
-  ]).token_hash;
+  ]).token_hash as string;
   const logs = await expectJson('/api/v1/logs/audit?q=mcp.&pageSize=100', 200, '审计列表');
   const plainLog = logs.body.data.find(
-    (item) =>
+    (item: AuditItem) =>
       item.action === 'mcp.export' &&
       String(item.detail?.id) === String(resource.id) &&
       item.detail?.plaintext === true,

@@ -25,6 +25,22 @@ import {
   SIGNATURE_HEADER,
   TIMESTAMP_HEADER,
 } from '../src/modules/notifications/delivery/request.js';
+import type { TestContext } from 'node:test';
+
+type ReceivedRequest = {
+  method?: string;
+  url?: string;
+  headers: Record<string, string | string[] | undefined>;
+  body: string;
+};
+type Reply = { status: number; headers?: Record<string, string>; body: string };
+type ReplyHandler = (entry: ReceivedRequest, count: number) => Reply | Promise<Reply>;
+type ServerHandle = {
+  port: number;
+  url: string;
+  requests: ReceivedRequest[];
+  close: () => Promise<void>;
+};
 
 const DELIVERY_IMPLS = await Promise.all([
   import('../src/modules/notifications/delivery/deliver.js'),
@@ -52,8 +68,10 @@ const NORMALIZE_DEPS = Object.freeze({
   reservedWebhookHeaders: RESERVED_WEBHOOK_HEADERS,
 });
 
-async function startServer(handler = () => ({ status: 200, body: '{}' })) {
-  const requests = [];
+async function startServer(
+  handler: ReplyHandler = () => ({ status: 200, body: '{}' }),
+): Promise<ServerHandle> {
+  const requests: ReceivedRequest[] = [];
   const server = http.createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
@@ -76,17 +94,17 @@ async function startServer(handler = () => ({ status: 200, body: '{}' })) {
       if (!res.writableEnded) res.end();
     }
   });
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);
   });
-  const { port } = server.address();
+  const { port } = server.address() as { port: number };
   return {
     port,
     url: `http://127.0.0.1:${port}`,
     requests,
     close: () =>
-      new Promise((resolve) => {
+      new Promise<void>((resolve) => {
         server.closeAllConnections?.();
         server.close(() => resolve());
       }),
@@ -103,14 +121,14 @@ function payload(overrides = {}) {
   };
 }
 
-function webhookChannel(url, config = {}) {
+function webhookChannel(url: string, config: Record<string, unknown> = {}) {
   return {
     type: 'webhook',
     config: { url, headerName: CUSTOM_HEADER, headerValue: CUSTOM_VALUE, ...config },
   };
 }
 
-function verifySignature(entry) {
+function verifySignature(entry: ReceivedRequest) {
   const timestamp = entry.headers[TIMESTAMP_HEADER.toLowerCase()];
   const signature = entry.headers[SIGNATURE_HEADER.toLowerCase()];
   assert.match(String(timestamp), /^\d+$/, '时间戳必须是十进制秒');
@@ -123,13 +141,13 @@ function verifySignature(entry) {
   return { timestamp, signature };
 }
 
-function assertNoBodyHeaders(entry, id) {
+function assertNoBodyHeaders(entry: ReceivedRequest, id: string) {
   for (const name of BODY_HEADERS) {
     assert.equal(entry.headers[name], undefined, `${id} 不发送 ${name}`);
   }
 }
 
-function assertNoCredentials(entry, id) {
+function assertNoCredentials(entry: ReceivedRequest, id: string) {
   assert.equal(entry.headers[CUSTOM_HEADER.toLowerCase()], undefined, `${id} 无自定义鉴权头`);
   assert.equal(entry.headers[TIMESTAMP_HEADER.toLowerCase()], undefined, `${id} 无时间戳`);
   assert.equal(entry.headers[SIGNATURE_HEADER.toLowerCase()], undefined, `${id} 无签名`);
@@ -142,7 +160,7 @@ const SUCCESS = { ok: true, kind: '', status: 200, message: '' };
 for (const [index, impl] of DELIVERY_IMPLS.entries()) {
   const label = IMPL_LABELS[index];
 
-  test(`[${label}] Webhook HMAC：秒级时间戳 + 原始 body 可重算，自定义鉴权头保留`, async (t) => {
+  test(`[${label}] Webhook HMAC：秒级时间戳 + 原始 body 可重算，自定义鉴权头保留`, async (t: TestContext) => {
     const receiver = await startServer();
     t.after(() => receiver.close());
     const result = await impl.deliverOnceWithDeps(DELIVERY_DEPS, {
@@ -162,7 +180,7 @@ for (const [index, impl] of DELIVERY_IMPLS.entries()) {
     assert.ok(entry.body.includes('"event":"source_sync_failed"'));
   });
 
-  test(`[${label}] 未配置 signingSecret 的 Webhook 不发送时间戳/签名/自定义头`, async (t) => {
+  test(`[${label}] 未配置 signingSecret 的 Webhook 不发送时间戳/签名/自定义头`, async (t: TestContext) => {
     const receiver = await startServer();
     t.after(() => receiver.close());
     const result = await impl.deliverOnceWithDeps(DELIVERY_DEPS, {
@@ -176,7 +194,7 @@ for (const [index, impl] of DELIVERY_IMPLS.entries()) {
     assert.equal(entry.headers[CUSTOM_HEADER.toLowerCase()], undefined);
   });
 
-  test(`[${label}] 同源 301/302/303 改 GET 丢 body 与签名，307/308 保留方法/body/签名`, async (t) => {
+  test(`[${label}] 同源 301/302/303 改 GET 丢 body 与签名，307/308 保留方法/body/签名`, async (t: TestContext) => {
     const server = await startServer((entry) => {
       const match = /^\/same-(\d{3})$/.exec(entry.url);
       if (match) return { status: Number(match[1]), headers: { location: '/final' }, body: '' };
@@ -210,7 +228,7 @@ for (const [index, impl] of DELIVERY_IMPLS.entries()) {
     }
   });
 
-  test(`[${label}] 跨源 301/302/303/307/308 剥离鉴权/签名且不回填`, async (t) => {
+  test(`[${label}] 跨源 301/302/303/307/308 剥离鉴权/签名且不回填`, async (t: TestContext) => {
     const target = await startServer((entry) => {
       if (entry.url === '/mid') {
         return { status: 307, headers: { location: `${source.url}/home` }, body: '' };
@@ -268,7 +286,7 @@ for (const [index, impl] of DELIVERY_IMPLS.entries()) {
     assertNoCredentials(home, '回源');
   });
 
-  test(`[${label}] 缺 Location / 超 5 跳 / 非 http(s) Location 保持旧 kind 与文案`, async (t) => {
+  test(`[${label}] 缺 Location / 超 5 跳 / 非 http(s) Location 保持旧 kind 与文案`, async (t: TestContext) => {
     const missing = await startServer(() => ({ status: 302, body: '' }));
     const loop = await startServer(() => ({
       status: 302,
@@ -318,7 +336,7 @@ for (const [index, impl] of DELIVERY_IMPLS.entries()) {
     );
   });
 
-  test(`[${label}] 失败结果不包含 URL、token、签名密钥与自定义头值`, async (t) => {
+  test(`[${label}] 失败结果不包含 URL、token、签名密钥与自定义头值`, async (t: TestContext) => {
     const receiver = await startServer(() => ({ status: 500, body: 'boom' }));
     t.after(() => receiver.close());
     const url = `${receiver.url}/b7-sec-private-hook`;

@@ -8,10 +8,21 @@ import {
   setPingCapabilityForTest,
 } from '../src/modules/monitor-services/probe-ping.js';
 
+type PingRunnerInput = { binary: string; ip: string; family: number; timeoutMs: number };
+type ProbeResult = {
+  ok: boolean;
+  responseMs?: number | null;
+  errorType?: string;
+  httpStatus?: number;
+  certExpiresAt?: string | null;
+  redirects?: number;
+  unsupported?: boolean;
+};
+
 test('Ping 探测：成功/失败/超时/无权限注入', async () => {
   setPingCapabilityForTest({ supported: true });
-  const captured = [];
-  const runner = async (input) => {
+  const captured: PingRunnerInput[] = [];
+  const runner = async (input: PingRunnerInput) => {
     captured.push(input);
     return { ok: true, responseMs: 7 };
   };
@@ -29,7 +40,7 @@ test('Ping 探测：成功/失败/超时/无权限注入', async () => {
   });
   assert.equal(failed.ok, false);
   assert.equal(failed.errorType, 'timeout');
-  const denied = await probePing('198.51.100.9', {
+  const denied: ProbeResult = await probePing('198.51.100.9', {
     timeoutMs: 1000,
     deps: { binary: '/bin/ping', pingRunner: async () => ({ ok: false, unsupported: true }) },
   });
@@ -56,7 +67,7 @@ test('Ping 目标限制：回环/元数据/受禁地址不执行 ping', async ()
 
 test('Ping 能力检测：二进制缺失/权限/成功与 60 秒缓存', async () => {
   resetPingCapabilityForTest();
-  const missing = await detectPingCapability({ resolveBinary: () => null });
+  const missing = await detectPingCapability({ resolveBinary: (): null => null });
   assert.equal(missing.supported, false);
   assert.equal(missing.reason, 'missing');
   resetPingCapabilityForTest();

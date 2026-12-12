@@ -2,10 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { cleanupTempDir, createTempDir } from './helpers/temp-dir.js';
 
+type CleanupOptions = {
+  prefix: string;
+  rmSyncImpl?: (path: string, options?: { recursive?: boolean; force?: boolean }) => void;
+};
+
 const NET_GUARD_PREFIX = 'subdeck-net-guard-test-';
 const dataDir = createTempDir(NET_GUARD_PREFIX);
 process.env.DATA_DIR = dataDir;
-test.after(() => cleanupTempDir(dataDir, { prefix: NET_GUARD_PREFIX }));
+test.after(() => cleanupTempDir(dataDir, { prefix: NET_GUARD_PREFIX } as CleanupOptions));
 
 const guard = await import('../src/shared/net-guard.js');
 const tvbox = await import('../src/modules/tvbox/core/index.js');

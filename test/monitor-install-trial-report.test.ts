@@ -14,7 +14,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
+import type { SpawnSyncReturns } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+
+type Sandbox = {
+  base: string;
+  downloads: string;
+  tmp: string;
+  shim: string;
+};
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const installScript = path.join(root, 'agent', 'install.sh');
@@ -63,11 +72,11 @@ function namespaceBlocker() {
   return null;
 }
 
-function sha256(file) {
+function sha256(file: string) {
   return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
 
-function makeSandbox(t) {
+function makeSandbox(t: TestContext): Sandbox {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'R2-T-trial-'));
   t.after(() => fs.rmSync(base, { recursive: true, force: true }));
   const sandbox = {
@@ -107,7 +116,7 @@ function makeSandbox(t) {
   return sandbox;
 }
 
-function namespaceScript(sandbox, mode) {
+function namespaceScript(sandbox: Sandbox, mode: string) {
   return [
     'set -u',
     'mount --make-rprivate / || exit 90',
@@ -134,7 +143,7 @@ function namespaceScript(sandbox, mode) {
   ].join('\n');
 }
 
-function runInstall(sandbox, mode) {
+function runInstall(sandbox: Sandbox, mode: string): SpawnSyncReturns<string> {
   const scriptPath = path.join(sandbox.base, `run-${mode}.sh`);
   fs.writeFileSync(scriptPath, namespaceScript(sandbox, mode), { mode: 0o700 });
   return spawnSync('unshare', ['-m', '/bin/sh', scriptPath], {
@@ -144,16 +153,16 @@ function runInstall(sandbox, mode) {
   });
 }
 
-function marker(stdout, name) {
+function marker(stdout: string, name: string): string | null {
   const match = new RegExp(`^${name}=(.*)$`, 'm').exec(stdout);
   return match ? match[1] : null;
 }
 
-function assertSetup(result) {
+function assertSetup(result: SpawnSyncReturns<string>) {
   assert.equal(result.status, 0, `namespace 脚本失败：${result.stderr}`);
 }
 
-test('试报 429：跳过试报提示、保留安装与调度、退出 2，不再警告网络/服务不可用', (t) => {
+test('试报 429：跳过试报提示、保留安装与调度、退出 2，不再警告网络/服务不可用', (t: TestContext) => {
   const blocked = namespaceBlocker();
   if (blocked) {
     t.skip(blocked);
@@ -173,7 +182,7 @@ test('试报 429：跳过试报提示、保留安装与调度、退出 2，不�
   assert.doesNotMatch(result.stderr, /^警告/m);
 });
 
-test('试报 5xx：保留调度、原警告与退出 2，不误判为 429', (t) => {
+test('试报 5xx：保留调度、原警告与退出 2，不误判为 429', (t: TestContext) => {
   const blocked = namespaceBlocker();
   if (blocked) {
     t.skip(blocked);
@@ -191,7 +200,7 @@ test('试报 5xx：保留调度、原警告与退出 2，不误判为 429', (t) 
   assert.doesNotMatch(result.stderr, /已跳过试报/);
 });
 
-test('试报 5xx 消息伪造 429 短语：仍按网络/服务警告，不跳过试报', (t) => {
+test('试报 5xx 消息伪造 429 短语：仍按网络/服务警告，不跳过试报', (t: TestContext) => {
   const blocked = namespaceBlocker();
   if (blocked) {
     t.skip(blocked);
@@ -211,7 +220,7 @@ test('试报 5xx 消息伪造 429 短语：仍按网络/服务警告，不跳过
   assert.doesNotMatch(result.stderr, /已跳过试报/);
 });
 
-test('试报 401：撤销安装并退出 3；400：保留调度、提示时钟并退出 4', (t) => {
+test('试报 401：撤销安装并退出 3；400：保留调度、提示时钟并退出 4', (t: TestContext) => {
   const blocked = namespaceBlocker();
   if (blocked) {
     t.skip(blocked);
@@ -234,7 +243,7 @@ test('试报 401：撤销安装并退出 3；400：保留调度、提示时钟�
   assert.match(badRequest.stderr, /NTP/);
 });
 
-test('试报成功：退出 0 且保留安装与调度', (t) => {
+test('试报成功：退出 0 且保留安装与调度', (t: TestContext) => {
   const blocked = namespaceBlocker();
   if (blocked) {
     t.skip(blocked);

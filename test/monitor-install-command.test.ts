@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
 import { HttpError } from '../src/infra/errors.js';
 import { AGENT_VERSION, isAgentVersion } from '../src/shared/agent-version.js';
 import {
@@ -26,7 +27,7 @@ import { normalizeAccessBase } from '../src/modules/monitor-hosts/install-script
 
 const TOKEN = `hk_${'a'.repeat(32)}`;
 
-function assertBadBase(raw) {
+function assertBadBase(raw: string | number | null) {
   assert.throws(
     () => normalizeInstallBase(raw),
     (error) => error instanceof HttpError && error.status === 400,
@@ -38,7 +39,7 @@ test('HTTPS 安装命令：先下载校验后执行、token 只经 stdin、无 c
   const base = 'https://panel.example.com';
   const commands = buildInstallCommands({ base, token: TOKEN, version: '9.9.9' });
   assert.equal(commands.version, '9.9.9');
-  for (const key of ['root', 'sudo', 'uninstall']) {
+  for (const key of ['root', 'sudo', 'uninstall'] as const) {
     assert.equal(typeof commands[key], 'string');
     assert.ok(commands[key].startsWith('( '));
     assert.ok(commands[key].endsWith(')'));
@@ -218,7 +219,7 @@ test('normalizeAccessBase 只接受站点根：/deck 等路径前缀一律 400',
 
 const SHORT_URL_SAMPLE = `https://panel.example.com/install/${'a'.repeat(32)}`;
 
-function shortBin(dir, { sudo }) {
+function shortBin(dir: string, { sudo }: { sudo: boolean }) {
   fs.mkdirSync(dir, { mode: 0o755 });
   fs.chmodSync(dir, 0o755);
   for (const name of ['sh', 'id']) {
@@ -242,7 +243,7 @@ function shortBin(dir, { sudo }) {
   return dir;
 }
 
-function runShort(command, bin, env) {
+function runShort(command: string, bin: string, env: Record<string, string>) {
   return spawnSync('/bin/sh', ['-c', command], {
     encoding: 'utf8',
     timeout: 15_000,
@@ -250,12 +251,12 @@ function runShort(command, bin, env) {
   });
 }
 
-function markerLines(file) {
+function markerLines(file: string) {
   if (!fs.existsSync(file)) return [];
   return fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
 }
 
-test('短命令三形态：POSIX sh 语法、root/sudo 语义与无 sudo 明确失败', (t) => {
+test('短命令三形态：POSIX sh 语法、root/sudo 语义与无 sudo 明确失败', (t: TestContext) => {
   const commands = buildShortInstallCommands(SHORT_URL_SAMPLE);
   assert.equal(commands.root, `curl -fsSL '${SHORT_URL_SAMPLE}' | sh`);
   assert.equal(commands.sudo, `curl -fsSL '${SHORT_URL_SAMPLE}' | sudo sh`);
@@ -309,7 +310,7 @@ test('短命令三形态：POSIX sh 语法、root/sudo 语义与无 sudo 明确�
   assert.deepEqual(markerLines(marker), [], '非 root 无 sudo 不得执行安装脚本');
 });
 
-test('兼容/ sudo 短命令：sudo 存在时经 sudo 执行且只执行一次', (t) => {
+test('兼容/ sudo 短命令：sudo 存在时经 sudo 执行且只执行一次', (t: TestContext) => {
   if (typeof process.getuid !== 'function' || process.getuid() !== 0) {
     t.skip('需要 root 以便降权到 nobody 模拟非 root');
     return;

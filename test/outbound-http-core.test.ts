@@ -10,6 +10,8 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import {
@@ -32,17 +34,36 @@ import {
 const SENTINEL_PUBLIC = '93.184.216.34';
 const HAS_OPENSSL = opensslAvailable();
 
-function sentinelMapper(address) {
+type ServerHandle = Awaited<ReturnType<typeof startHttpServer>>;
+type FetchFailure = {
+  name?: string;
+  message?: string;
+  code?: string;
+  cause?: { code?: string };
+};
+type LookupCallbackError = { code?: string; message?: string } | null;
+type LookupCallbackArgs = [
+  error?: LookupCallbackError,
+  addressOrList?: string | Array<{ address: string; family: number }>,
+  family?: number,
+];
+type LookupOptionsLike = { all?: unknown; family?: unknown };
+
+function sentinelMapper(address: string) {
   return address === SENTINEL_PUBLIC ? '127.0.0.1' : address;
 }
 
-async function closeAll(...servers) {
+async function closeAll(...servers: ServerHandle[]) {
   await Promise.all(servers.map((server) => server?.close?.()));
 }
 
 test('AC-01 HTTP：连接只用校验时解析出的地址，二次解析私网不生效', async () => {
-  const publicMock = await startHttpServer((req, res) => res.end('public-body'));
-  const privateMock = await startHttpServer((req, res) => res.end('private-body'));
+  const publicMock = await startHttpServer((req: IncomingMessage, res: ServerResponse) =>
+    res.end('public-body'),
+  );
+  const privateMock = await startHttpServer((req: IncomingMessage, res: ServerResponse) =>
+    res.end('private-body'),
+  );
   const lookup = makeLookup({
     'rebind.example.test': [
       [{ address: SENTINEL_PUBLIC, family: 4 }],
@@ -78,8 +99,12 @@ test(
   { skip: !HAS_OPENSSL },
   async () => {
     const pems = createTestCert('DNS:outbound-test.example');
-    const publicMock = await startHttpsServer(pems, (req, res) => res.end('tls-body'));
-    const privateMock = await startHttpServer((req, res) => res.end('private-body'));
+    const publicMock = await startHttpsServer(pems, (req: IncomingMessage, res: ServerResponse) =>
+      res.end('tls-body'),
+    );
+    const privateMock = await startHttpServer((req: IncomingMessage, res: ServerResponse) =>
+      res.end('private-body'),
+    );
     const lookup = makeLookup({
       'outbound-test.example': [
         [{ address: SENTINEL_PUBLIC, family: 4 }],
@@ -111,7 +136,9 @@ test(
 
 test('AC-03 证书不匹配必须失败，不回退为跳过校验', { skip: !HAS_OPENSSL }, async () => {
   const serverPems = createTestCert('DNS:other.example');
-  const server = await startHttpsServer(serverPems, (req, res) => res.end('should-not-reach'));
+  const server = await startHttpsServer(serverPems, (req: IncomingMessage, res: ServerResponse) =>
+    res.end('should-not-reach'),
+  );
   const lookup = makeLookup({
     'outbound-test.example': [{ address: SENTINEL_PUBLIC, family: 4 }],
   });
@@ -119,7 +146,7 @@ test('AC-03 证书不匹配必须失败，不回退为跳过校验', { skip: !HA
     lookup: lookup.lookup,
   });
   const ca = withTlsCa(serverPems.cert);
-  let failure = null;
+  let failure: FetchFailure | null = null;
   try {
     const recorder = withConnectRecorder({ mapAddress: sentinelMapper });
     try {
@@ -144,7 +171,9 @@ test('AC-03 证书不匹配必须失败，不回退为跳过校验', { skip: !HA
 
 test('AC-03 字面量 IP 不发送 SNI；Host 为 IP:端口', { skip: !HAS_OPENSSL }, async () => {
   const pems = createTestCert('IP:127.0.0.1');
-  const server = await startHttpsServer(pems, (req, res) => res.end('ip-body'));
+  const server = await startHttpsServer(pems, (req: IncomingMessage, res: ServerResponse) =>
+    res.end('ip-body'),
+  );
   const ca = withTlsCa(pems.cert);
   try {
     const response = await outboundFetch(trustedTarget(`https://127.0.0.1:${server.port}/`));
@@ -158,9 +187,11 @@ test('AC-03 字面量 IP 不发送 SNI；Host 为 IP:端口', { skip: !HAS_OPENS
   }
 });
 
-test('AC-04 IPv4 字面量、IPv6 字面量与多地址（同一份集合内重试）', async (t) => {
-  const server = await startHttpServer((req, res) => res.end('ok'));
-  let ipv6 = null;
+test('AC-04 IPv4 字面量、IPv6 字面量与多地址（同一份集合内重试）', async (t: TestContext) => {
+  const server = await startHttpServer((req: IncomingMessage, res: ServerResponse) =>
+    res.end('ok'),
+  );
+  let ipv6: { port: number; close: () => Promise<unknown> } | null = null;
   try {
     const v4 = await outboundFetch(trustedTarget(`http://127.0.0.1:${server.port}/`));
     assert.equal(await v4.text(), 'ok');
@@ -169,7 +200,9 @@ test('AC-04 IPv4 字面量、IPv6 字面量与多地址（同一份集合内重�
   }
 
   const recorder = withConnectRecorder();
-  const second = await startHttpServer((req, res) => res.end('multi-ok'));
+  const second = await startHttpServer((req: IncomingMessage, res: ServerResponse) =>
+    res.end('multi-ok'),
+  );
   try {
     const target = trustedTarget(`http://multi.example.test:${second.port}/`);
     // 直接附上「同一份已校验集合」：首条不可达、第二条可达。
@@ -189,12 +222,12 @@ test('AC-04 IPv4 字面量、IPv6 字面量与多地址（同一份集合内重�
   }
 
   try {
-    const probe = http.createServer((req, res) => res.end('v6'));
+    const probe = http.createServer((req: IncomingMessage, res: ServerResponse) => res.end('v6'));
     ipv6 = await new Promise((resolve) => {
       probe.once('error', () => resolve(null));
       probe.listen(0, '::1', () => {
         resolve({
-          port: probe.address().port,
+          port: (probe.address() as { port: number }).port,
           close: () => new Promise((done) => probe.close(done)),
         });
       });
@@ -237,8 +270,8 @@ test('AC-04 lookup 契约：all=true 返回数组，all=false 返回 address/fam
 });
 
 test('AC-H04 固定 lookup：family 无匹配 fail closed，不跨 family 回退', async () => {
-  const invoke = (lookup, options) =>
-    new Promise((resolve) => {
+  const invoke = (lookup: ReturnType<typeof createPinnedLookup>, options: LookupOptionsLike) =>
+    new Promise<LookupCallbackArgs>((resolve) => {
       lookup('pinned.example.test', options, (...args) => resolve(args));
     });
 
@@ -285,7 +318,7 @@ test('AC-H02 trustedTarget：仅接受 http/https 且无 userinfo，仍跳过私
   ]) {
     assert.throws(
       () => trustedTarget(value),
-      (err) => {
+      (err: FetchFailure) => {
         assert.equal(err.code, 'ERR_TRUSTED_TARGET');
         assert.match(err.message, /只支持 http\/https 地址/);
         assert.equal(err.message.includes(value), false, '拒绝信息不得回显原 URL');
@@ -296,7 +329,7 @@ test('AC-H02 trustedTarget：仅接受 http/https 且无 userinfo，仍跳过私
   }
 
   const secret = 'do-not-leak-password';
-  let userinfoError = null;
+  let userinfoError: FetchFailure | null = null;
   try {
     trustedTarget(`http://admin:${secret}@example.test/x`);
   } catch (err) {
@@ -315,11 +348,11 @@ test('AC-H02 trustedTarget：仅接受 http/https 且无 userinfo，仍跳过私
 });
 
 test('AC-05 流式：首事件在流结束前到达（不整体缓冲）', async () => {
-  let releaseServer;
-  const firstSeen = new Promise((resolve) => {
+  let releaseServer: () => void;
+  const firstSeen = new Promise<void>((resolve) => {
     releaseServer = resolve;
   });
-  const server = await startHttpServer(async (req, res) => {
+  const server = await startHttpServer(async (req: IncomingMessage, res: ServerResponse) => {
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     res.write('data: first\n\n');
     await firstSeen;
@@ -348,15 +381,15 @@ test('AC-05 流式：首事件在流结束前到达（不整体缓冲）', async
   }
 });
 
-test('AC-05/06 客户端中止：上游连接关闭且无未处理拒绝', async (t) => {
-  const unhandled = [];
-  const onUnhandled = (err) => unhandled.push(err);
+test('AC-05/06 客户端中止：上游连接关闭且无未处理拒绝', async (t: TestContext) => {
+  const unhandled: unknown[] = [];
+  const onUnhandled = (err: unknown) => unhandled.push(err);
   process.on('unhandledRejection', onUnhandled);
-  let upstreamClosed;
-  const closed = new Promise((resolve) => {
+  let upstreamClosed: () => void;
+  const closed = new Promise<void>((resolve) => {
     upstreamClosed = resolve;
   });
-  const server = await startHttpServer((req, res) => {
+  const server = await startHttpServer((req: IncomingMessage, res: ServerResponse) => {
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     res.write('data: first\n\n');
     res.on('close', upstreamClosed);
@@ -373,7 +406,7 @@ test('AC-05/06 客户端中止：上游连接关闭且无未处理拒绝', async
     const first = await reader.read();
     assert.match(Buffer.from(first.value).toString('utf8'), /first/);
     controller.abort();
-    await reader.read().catch(() => null);
+    await reader.read().catch((): null => null);
     await Promise.race([
       closed,
       new Promise((_, reject) => setTimeout(() => reject(new Error('上游未关闭')), 1500)),
@@ -386,7 +419,7 @@ test('AC-05/06 客户端中止：上游连接关闭且无未处理拒绝', async
 });
 
 test('FormData：Node 内置 FormData 按 multipart 转发到上游（ASR 兼容）', async () => {
-  const server = await startHttpServer((req, res) => {
+  const server = await startHttpServer((req: IncomingMessage, res: ServerResponse) => {
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ length: req.headers['content-length'] || '' }));
   });
@@ -414,8 +447,8 @@ test('AC-06 超时/中止映射与连接拒绝：不悬挂、错误类别可识�
   const timeoutError = await outboundFetch(trustedTarget(`http://127.0.0.1:${hanging.port}/`), {
     signal: AbortSignal.timeout(80),
   }).then(
-    () => null,
-    (err) => err,
+    (): null => null,
+    (err: FetchFailure) => err,
   );
   assert.ok(timeoutError, '挂起上游必须超时');
   assert.ok(['TimeoutError', 'AbortError'].includes(timeoutError.name), timeoutError.name);
@@ -425,19 +458,21 @@ test('AC-06 超时/中止映射与连接拒绝：不悬挂、错误类别可识�
   const abortError = await outboundFetch(trustedTarget(`http://127.0.0.1:${hanging.port}/`), {
     signal: controller.signal,
   }).then(
-    () => null,
-    (err) => err,
+    (): null => null,
+    (err: FetchFailure) => err,
   );
   assert.equal(abortError?.name, 'AbortError');
 
-  const closed = await startHttpServer((req, res) => res.end('closed'));
+  const closed = await startHttpServer((req: IncomingMessage, res: ServerResponse) =>
+    res.end('closed'),
+  );
   const refusedPort = closed.port;
   await closed.close();
   const refused = await outboundFetch(trustedTarget(`http://127.0.0.1:${refusedPort}/`), {
     signal: AbortSignal.timeout(2000),
   }).then(
-    () => null,
-    (err) => err,
+    (): null => null,
+    (err: FetchFailure) => err,
   );
   assert.ok(refused, '连接拒绝必须失败');
   assert.equal(refused.cause?.code, 'ECONNREFUSED');
@@ -479,13 +514,15 @@ test('AC-06 无悬挂句柄：一次超时请求后子进程自然退出', async
 });
 
 test('AC-07 代理环境变量被忽略：直连成功、代理服务零连接', async () => {
-  const proxyHits = [];
-  const proxy = await startHttpServer((req, res) => {
+  const proxyHits: string[] = [];
+  const proxy = await startHttpServer((req: IncomingMessage, res: ServerResponse) => {
     proxyHits.push(req.url);
     res.end('proxied');
   });
-  const target = await startHttpServer((req, res) => res.end('direct'));
-  const saved = {};
+  const target = await startHttpServer((req: IncomingMessage, res: ServerResponse) =>
+    res.end('direct'),
+  );
+  const saved: Record<string, string | undefined> = {};
   for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY']) {
     saved[key] = process.env[key];
     process.env[key] = `http://127.0.0.1:${proxy.port}`;
@@ -582,7 +619,7 @@ test('AC-08 表驱动：各私网/元数据段默认拒绝，allowPrivate 放行
 });
 
 test('AC-08/13 私网拒绝与错误文案：只含用户输入 host，不含解析 IP', async () => {
-  const cases = [
+  const cases: Array<[() => Promise<URL>, RegExp]> = [
     [async () => resolveSafeTarget('not-a-url'), /来源 URL 不合法/],
     [async () => resolveSafeTarget('ftp://example.test/x'), /只支持 http\/https/],
     [async () => resolveSafeTarget('http://user:pass@example.test/x'), /不能包含账号密码/],
@@ -631,7 +668,9 @@ test('AC-01 严格目标缺少解析结果时 fail closed，不回退系统解�
 });
 
 test('AC-01 公网地址不可达：返回网络错误，不回退到后解析的私网地址', async () => {
-  const privateMock = await startHttpServer((req, res) => res.end('private'));
+  const privateMock = await startHttpServer((req: IncomingMessage, res: ServerResponse) =>
+    res.end('private'),
+  );
   const lookup = makeLookup({
     'unreachable.example.test': [
       [{ address: SENTINEL_PUBLIC, family: 4 }],
@@ -641,15 +680,15 @@ test('AC-01 公网地址不可达：返回网络错误，不回退到后解析�
   // 把「已校验的公网地址」改写到未监听的 127.0.0.2 制造连接失败；
   // 若实现二次解析到 127.0.0.1，则会命中下面监听的 mock。
   const recorder = withConnectRecorder({
-    mapAddress: (address) => (address === SENTINEL_PUBLIC ? '127.0.0.2' : address),
+    mapAddress: (address: string) => (address === SENTINEL_PUBLIC ? '127.0.0.2' : address),
   });
   try {
     const target = await resolveSafeTarget(`http://unreachable.example.test:${privateMock.port}/`, {
       lookup: lookup.lookup,
     });
     const error = await outboundFetch(target, { signal: AbortSignal.timeout(300) }).then(
-      () => null,
-      (err) => err,
+      (): null => null,
+      (err: FetchFailure) => err,
     );
     assert.ok(error, '不可达目标必须失败');
     assert.equal(lookup.calls.length, 1);
@@ -663,7 +702,9 @@ test('AC-01 公网地址不可达：返回网络错误，不回退到后解析�
 });
 
 test('AC-04/07 受信目标单次解析并绑定（localhost 回环）', async () => {
-  const server = await startHttpServer((req, res) => res.end('loopback'));
+  const server = await startHttpServer((req: IncomingMessage, res: ServerResponse) =>
+    res.end('loopback'),
+  );
   try {
     const response = await outboundFetch(trustedTarget(`http://localhost:${server.port}/`), {
       signal: AbortSignal.timeout(3000),

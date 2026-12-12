@@ -9,6 +9,39 @@ import test from 'node:test';
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
 import { generateSecretKey } from '../src/platform/crypto.js';
 
+type Instance = Awaited<ReturnType<typeof startSyntheticInstance>>;
+type HttpResult = Awaited<ReturnType<Instance['request']>>;
+type RequestOptions = {
+  method?: string;
+  body?: unknown;
+  rawBody?: unknown;
+  headers?: Record<string, string>;
+  auth?: boolean;
+};
+type InstanceWithRequest = Omit<Instance, 'request'> & {
+  request: (pathname: string, options?: RequestOptions) => Promise<HttpResult>;
+};
+type MockServer = {
+  calls: unknown[];
+  url: string;
+  close: () => Promise<void>;
+};
+type AuditDetail = {
+  status?: string;
+  errorCode?: string;
+  tool?: string;
+  truncated?: boolean;
+  argumentKeys?: string[];
+  serverId?: number;
+};
+type AuditRecord = {
+  action?: string;
+  target_type?: string;
+  target_id?: number | null;
+  detail: AuditDetail;
+};
+type Item = { path: string };
+
 /*
  * MCP 工具试调用路由与执行边界。
  *
@@ -70,26 +103,26 @@ const TOOLS = [
   },
 ];
 
-let instance = null;
+let instance: InstanceWithRequest | null = null;
 let instanceDir = '';
-let mock = null;
+let mock: MockServer | null = null;
 let origin = '';
 let resourceId = 0;
 let tokenId = 0;
 
-function sendJson(res, payload, status = 200) {
+function sendJson(res: http.ServerResponse, payload: unknown, status = 200) {
   res.writeHead(status, { 'content-type': 'application/json' });
   res.end(JSON.stringify(payload));
 }
 
-async function readBody(req) {
+async function readBody(req: http.IncomingMessage): Promise<string> {
   let body = '';
   for await (const chunk of req) body += chunk;
   return body;
 }
 
-function createMockHandler(calls) {
-  return async (req, res) => {
+function createMockHandler(calls: unknown[]) {
+  return async (req: http.IncomingMessage, res: http.ServerResponse) => {
     const body = await readBody(req);
     let message;
     try {
@@ -141,42 +174,42 @@ function createMockHandler(calls) {
   };
 }
 
-async function startMock() {
-  const calls = [];
+async function startMock(): Promise<MockServer> {
+  const calls: unknown[] = [];
   const server = http.createServer(createMockHandler(calls));
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);
   });
-  const { port } = server.address();
+  const { port } = server.address() as { port: number };
   return {
     calls,
     url: `http://127.0.0.1:${port}/mcp`,
     close: () =>
-      new Promise((resolve) => {
+      new Promise<void>((resolve) => {
         server.closeAllConnections?.();
         server.close(() => resolve());
       }),
   };
 }
 
-function expectJson(result, status, label) {
+function expectJson(result: HttpResult, status: number, label: string) {
   assert.equal(result.status, status, `${label} status`);
   assert.match(result.headers['content-type'] || '', /^application\/json/, label);
   return result.body;
 }
 
-function expectCode(result, status, code, label) {
+function expectCode(result: HttpResult, status: number, code: string, label: string) {
   const body = expectJson(result, status, label);
   assert.equal(body?.error?.code, code, label);
   return body;
 }
 
-function call(pathname, options = {}) {
+function call(pathname: string, options: RequestOptions = {}) {
   return instance.request(pathname, options);
 }
 
-async function expectInvalidParams(body, label, pathSuffix = 'tool') {
+async function expectInvalidParams(body: unknown, label: string, pathSuffix = 'tool') {
   const result = await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
     method: 'POST',
     body,
@@ -184,12 +217,12 @@ async function expectInvalidParams(body, label, pathSuffix = 'tool') {
   assert.equal(result.status, 400, `${label} status`);
   assert.equal(result.body?.error?.code, 'invalid_params', label);
   assert.ok(
-    result.body.error.fieldErrors.some((item) => item.path.endsWith(pathSuffix)),
+    result.body.error.fieldErrors.some((item: { path: string }) => item.path.endsWith(pathSuffix)),
     label,
   );
 }
 
-async function expectSchemaInvalid(body, pathSuffix, label) {
+async function expectSchemaInvalid(body: unknown, pathSuffix: string, label: string) {
   const result = await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
     method: 'POST',
     body,
@@ -197,12 +230,12 @@ async function expectSchemaInvalid(body, pathSuffix, label) {
   assert.equal(result.status, 422, `${label} status`);
   assert.equal(result.body?.error?.code, 'validation_failed', label);
   assert.ok(
-    result.body.error.fieldErrors.some((item) => item.path.endsWith(pathSuffix)),
+    result.body.error.fieldErrors.some((item: { path: string }) => item.path.endsWith(pathSuffix)),
     label,
   );
 }
 
-async function expectTimeoutInvalid(timeoutMs, label) {
+async function expectTimeoutInvalid(timeoutMs: unknown, label: string) {
   const body = expectCode(
     await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
       method: 'POST',
@@ -213,24 +246,24 @@ async function expectTimeoutInvalid(timeoutMs, label) {
     label,
   );
   assert.ok(
-    body.error.fieldErrors.some((item) => item.path.endsWith('timeoutMs')),
+    body.error.fieldErrors.some((item: { path: string }) => item.path.endsWith('timeoutMs')),
     `${label} field`,
   );
   return body;
 }
 
-function latestAudit() {
+function latestAudit(): AuditRecord | null {
   const row = instance.query.get(
     "SELECT action, target_type, target_id, target_name, detail FROM audit_logs WHERE action = 'mcp.test_call' ORDER BY id DESC LIMIT 1",
   );
   if (!row) return null;
   let detail;
   try {
-    detail = JSON.parse(row.detail);
+    detail = JSON.parse(row.detail as string);
   } catch {
     detail = {};
   }
-  return { ...row, detail };
+  return { ...row, detail } as AuditRecord;
 }
 
 function auditCount() {
@@ -239,7 +272,14 @@ function auditCount() {
   );
 }
 
-function expectDeniedAudit({ errorCode, tool = '', argumentKeys }, label = 'denied') {
+function expectDeniedAudit(
+  {
+    errorCode,
+    tool = '',
+    argumentKeys,
+  }: { errorCode: string; tool?: string; argumentKeys?: string[] },
+  label = 'denied',
+) {
   const audit = latestAudit();
   assert.ok(audit, `${label} 审计`);
   assert.equal(audit.detail.status, 'denied', label);
@@ -250,12 +290,12 @@ function expectDeniedAudit({ errorCode, tool = '', argumentKeys }, label = 'deni
   return audit;
 }
 
-async function startInstance() {
+async function startInstance(): Promise<InstanceWithRequest> {
   return startSyntheticInstance({
     env: { SUBDECK_SYNTHETIC_ALLOW_ORIGIN: origin },
     dataDir: instanceDir,
     cleanup: false,
-  });
+  }) as Promise<InstanceWithRequest>;
 }
 
 /** 试调用路由限流 10 次/分钟/IP；每个用例换新进程以隔离限流桶，数据目录保持不变。 */
@@ -411,7 +451,7 @@ test('timeoutMs 上界由服务夹取；非法类型/低于下界由契约 422 �
     ['字符串', '500'],
     ['小数', 1.5],
     ['布尔', true],
-  ]) {
+  ] as const) {
     await expectTimeoutInvalid(timeoutMs, label);
   }
   assert.equal(mock.calls.length, beforeCalls + 1, '被契约拒绝的请求不得调用上游');
@@ -515,13 +555,13 @@ test('工具/确认校验被拒写 denied 审计，参数键名截断且值不�
     'confirmation_required',
     '参数键名上限',
   );
-  let audit = latestAudit();
+  const audit = latestAudit();
   assert.equal(audit.detail.status, 'denied');
   assert.equal(audit.detail.tool, 'sum');
   assert.equal(audit.detail.argumentKeys.length, 12, '最多记录 12 个参数键');
   assert.equal(audit.detail.argumentKeys[0].length, 64, '键名截断到 64 字符');
   assert.ok(
-    audit.detail.argumentKeys.every((key) => key.length <= 64),
+    audit.detail.argumentKeys.every((key: string) => key.length <= 64),
     '每个键名不超过 64 字符',
   );
   assert.equal(JSON.stringify(audit.detail).includes(secret), false, '参数值不得进入审计');
@@ -531,7 +571,7 @@ test('工具/确认校验被拒写 denied 审计，参数键名截断且值不�
     ['未知工具', { tool: 'missing', arguments: {}, confirm: true }, 'tool_not_found', 'missing'],
     ['未启用工具', { tool: 'slow', arguments: {}, confirm: true }, 'tool_disabled', 'slow'],
     ['未确认写工具', { tool: 'sum', arguments: { a: 1, b: 2 } }, 'confirmation_required', 'sum'],
-  ]) {
+  ] as const) {
     expectCode(
       await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
         method: 'POST',
@@ -821,7 +861,7 @@ test('空白 toolScope 由契约 422 拒绝：资源与聚合均不创建 Token'
     '资源空白范围',
   );
   assert.ok(
-    resourceBody.error.fieldErrors.some((item) => item.path.startsWith('body.toolScope')),
+    resourceBody.error.fieldErrors.some((item: Item) => item.path.startsWith('body.toolScope')),
     '资源空白范围字段定位',
   );
   const resourceAfter = Number(
@@ -851,7 +891,7 @@ test('空白 toolScope 由契约 422 拒绝：资源与聚合均不创建 Token'
     '聚合空白范围',
   );
   assert.ok(
-    aggregationBody.error.fieldErrors.some((item) => item.path.startsWith('body.toolScope')),
+    aggregationBody.error.fieldErrors.some((item: Item) => item.path.startsWith('body.toolScope')),
     '聚合空白范围字段定位',
   );
   const aggregationAfter = Number(

@@ -4,12 +4,33 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
 import { initDb } from '../src/platform/db.js';
 import { decryptCiphertext, encryptCiphertext, generateSecretKey } from '../src/platform/crypto.js';
 import { createCheckService } from '../src/modules/b5b/mcp/check-service.js';
 import { createMcpRepository } from '../src/modules/b5b/mcp/repository.js';
+import type { PlatformDatabase } from '../src/types/db.js';
 
-function makeEnv(t) {
+type MutateDuringCheck = (db: PlatformDatabase, key: Buffer) => void;
+type NotifyEvent = { eventType: string; eventKey: string; name: string; [key: string]: unknown };
+type CryptoFixture = { decryptSecret: (payload: string) => string | null };
+type CacheFixture = {
+  saves?: unknown[][];
+  getToolCache: (...args: unknown[]) => unknown;
+  saveToolCache: (...args: unknown[]) => unknown;
+};
+type UpstreamFixture = { checkUpstream: (...args: unknown[]) => Promise<unknown> };
+type ServiceOptions = {
+  repo?: ReturnType<typeof createMcpRepository>;
+  crypto?: CryptoFixture;
+  cache?: CacheFixture;
+  upstream?: UpstreamFixture;
+  clock?: () => number;
+  notify?: (event: NotifyEvent) => void;
+};
+type CheckServiceFactory = (options: ServiceOptions) => ReturnType<typeof createCheckService>;
+
+function makeEnv(t: TestContext) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-mcp-check-'));
   fs.chmodSync(dir, 0o700);
   const key = generateSecretKey(path.join(dir, 'secret.key'));
@@ -21,11 +42,11 @@ function makeEnv(t) {
   return { db, key };
 }
 
-function cipherOf(key, url) {
+function cipherOf(key: Buffer, url: string) {
   return encryptCiphertext(key, JSON.stringify({ url, timeout: 10 }));
 }
 
-function insertServer(db, key, id = 1) {
+function insertServer(db: PlatformDatabase, key: Buffer, id = 1) {
   db.prepare(
     `INSERT INTO mcp_servers
        (id, name, slug, transport, config_cipher, host, enabled, direct_enabled, builtin, locked,
@@ -35,22 +56,26 @@ function insertServer(db, key, id = 1) {
   ).run(id, cipherOf(key, 'http://127.0.0.1:1/mcp'));
 }
 
-function makeService(db, key, { mutateDuringCheck } = {}) {
-  const cache = {
+function makeService(
+  db: PlatformDatabase,
+  key: Buffer,
+  { mutateDuringCheck }: { mutateDuringCheck?: MutateDuringCheck } = {},
+) {
+  const cache: CacheFixture = {
     saves: [],
     getToolCache: () => null,
     saveToolCache: (...args) => cache.saves.push(args),
   };
-  const notifications = [];
-  const upstream = {
+  const notifications: NotifyEvent[] = [];
+  const upstream: UpstreamFixture = {
     async checkUpstream() {
       if (mutateDuringCheck) mutateDuringCheck(db, key);
       return { status: 'on', tools: [{ name: 'fixture_tool' }], toolCount: 1, durationMs: 5 };
     },
   };
-  const service = createCheckService({
+  const service = (createCheckService as CheckServiceFactory)({
     repo: createMcpRepository(db),
-    crypto: { decryptSecret: (cipher) => decryptCiphertext(key, cipher) },
+    crypto: { decryptSecret: (cipher: string) => decryptCiphertext(key, cipher) },
     cache,
     upstream,
     clock: () => Date.parse('2026-12-07T00:00:00.000Z'),
@@ -59,7 +84,7 @@ function makeService(db, key, { mutateDuringCheck } = {}) {
   return { service, cache, notifications };
 }
 
-function rowOf(db, id = 1) {
+function rowOf(db: PlatformDatabase, id = 1) {
   return db.prepare('SELECT * FROM mcp_servers WHERE id = ?').get(id);
 }
 

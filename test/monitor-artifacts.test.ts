@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 /*
@@ -21,7 +22,7 @@ const signatureFiles = ['linux-amd64.sig', 'linux-arm64.sig'];
 const expectedFiles = [...publicFiles, ...signatureFiles].sort();
 const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
 
-function sha256(file) {
+function sha256(file: string) {
   return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
 
@@ -35,7 +36,7 @@ function readEmbeddedPublicKey() {
   return match[1];
 }
 
-function publicKeyObject(base64Text) {
+function publicKeyObject(base64Text: string) {
   const raw = Buffer.from(base64Text, 'base64');
   assert.equal(raw.length, 32, '内置公钥必须是 32 字节');
   return createPublicKey({
@@ -45,7 +46,7 @@ function publicKeyObject(base64Text) {
   });
 }
 
-function fileOutput(file) {
+function fileOutput(file: string) {
   try {
     return execFileSync('file', ['-b', file], { encoding: 'utf8' }).trim();
   } catch {
@@ -53,7 +54,7 @@ function fileOutput(file) {
   }
 }
 
-function readManifest(dir) {
+function readManifest(dir: string) {
   const lines = fs.readFileSync(path.join(dir, 'SHA256SUMS'), 'utf8').split('\n').filter(Boolean);
   const entries = new Map();
   for (const line of lines) {
@@ -65,7 +66,7 @@ function readManifest(dir) {
   return entries;
 }
 
-function assertElf(file, machine) {
+function assertElf(file: string, machine: number) {
   const data = fs.readFileSync(file);
   assert.ok(data.length > 1024 * 100, `${path.basename(file)} 过小`);
   assert.deepEqual([...data.subarray(0, 4)], [0x7f, 0x45, 0x4c, 0x46], '不是 ELF');
@@ -117,7 +118,7 @@ function assertManifestAndSignatures() {
   );
 }
 
-function assertVersionAndChecksum(t) {
+function assertVersionAndChecksum(t: TestContext) {
   for (const name of ['linux-amd64', 'linux-arm64']) {
     const data = fs.readFileSync(path.join(artifactDir, name));
     assert.ok(data.includes(Buffer.from(version)), `${name} 缺少注入版本 ${version}`);
@@ -142,7 +143,7 @@ function assertVersionAndChecksum(t) {
   assert.match(check.stdout, /linux-arm64: OK/);
 }
 
-test('采集器产物：恰好六个文件、静态二进制、哈希清单与 Ed25519 签名', (t) => {
+test('采集器产物：恰好六个文件、静态二进制、哈希清单与 Ed25519 签名', (t: TestContext) => {
   if (!fs.existsSync(artifactDir)) {
     t.skip('需先运行 npm run build:agent 生成 public/agent/<version>/');
     return;
@@ -152,7 +153,7 @@ test('采集器产物：恰好六个文件、静态二进制、哈希清单与 E
   assertVersionAndChecksum(t);
 });
 
-test('采集器产物不包含 token、本机路径或用户名', (t) => {
+test('采集器产物不包含 token、本机路径或用户名', (t: TestContext) => {
   if (!fs.existsSync(artifactDir)) {
     t.skip('需先运行 npm run build:agent 生成 public/agent/<version>/');
     return;
@@ -176,7 +177,7 @@ test('采集器产物不包含 token、本机路径或用户名', (t) => {
   }
 });
 
-test('build:agent 缺少签名 key 时失败，且不产出无签名产物', (t) => {
+test('build:agent 缺少签名 key 时失败，且不产出无签名产物', (t: TestContext) => {
   const goBin = path.join(root, '.cache', 'go-toolchain', 'go1.25.5', 'bin', 'go');
   if (!fs.existsSync(goBin)) {
     t.skip('缺固定 Go 工具链缓存，无法离线复现构建失败；由构建/部署证据覆盖');
