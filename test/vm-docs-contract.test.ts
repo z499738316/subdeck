@@ -5,7 +5,7 @@ import test from 'node:test';
 import {
   assertLockfileDependencies,
   assertRuntimeDependencyWhitelist,
-} from './helpers/runtime-deps.js';
+} from './helpers/runtime-deps.ts';
 
 /*
  * 文档/配置契约（AC-07/09）：VM_URL/VM_QUEUE_MAX/保留期/估算/备份/回滚/

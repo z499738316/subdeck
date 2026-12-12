@@ -8,7 +8,7 @@ import {
   readOnlyRows,
   realtestDirFromEnv,
   startRealCopyInstance,
-} from './helpers/realtest-instance.js';
+} from './helpers/realtest-instance.ts';
 
 type RealCopy = NonNullable<Awaited<ReturnType<typeof startRealCopyInstance>>>;
 type Instance = RealCopy['instance'];

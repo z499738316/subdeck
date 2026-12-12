@@ -6,16 +6,16 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { closeB3b } from './helpers/b3b-app.js';
+import { closeB3b } from './helpers/b3b-app.ts';
 import {
   backupFiles,
   createBackupApp,
   entriesMap,
   readPackageEntries,
-} from './helpers/backup-app.js';
+} from './helpers/backup-app.ts';
 import { defaultFsOps } from '../src/modules/backup/fs-ops.js';
 import { decryptCiphertext, encryptCiphertext } from '../src/platform/crypto.js';
-import { seedAggregate, seedResource } from './helpers/b3b-seed.js';
+import { seedAggregate, seedResource } from './helpers/b3b-seed.ts';
 import { createBackupAutoService } from '../src/modules/backup/service.js';
 
 const FINAL_PATTERN = /^subdeck-backup-\d{8}T\d{6}Z-[0-9a-f]{6}\.tar\.gz(?:\.enc)?$/;

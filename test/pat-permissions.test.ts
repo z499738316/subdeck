@@ -29,10 +29,10 @@ import {
   isPatRequest,
 } from '../src/http/fastify/routes/pat-cookie-only.js';
 import { resetPatDeniedAuditThrottle } from '../src/http/fastify/pat-audit.js';
-import { seedAiResource, seedResource } from './helpers/b3b-seed.js';
-import { PUBLIC_TEST_URL } from './helpers/b3b-resources-fixtures.js';
-import { createFetchStub, responseJson, responseText } from './helpers/b3c-stubs.js';
-import { auditRows, createPatContext, patAuth } from './helpers/pat-app.js';
+import { seedAiResource, seedResource } from './helpers/b3b-seed.ts';
+import { PUBLIC_TEST_URL } from './helpers/b3b-resources-fixtures.ts';
+import { createFetchStub, responseJson, responseText } from './helpers/b3c-stubs.ts';
+import { auditRows, createPatContext, patAuth } from './helpers/pat-app.ts';
 import type { PlatformDatabase, SqlRow } from '../src/types/db.js';
 
 type PatContext = Awaited<ReturnType<typeof createPatContext>>;

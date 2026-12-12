@@ -10,7 +10,7 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { runMonitorCycle } from '../src/modules/b6a/tasks-monitor.js';
 import { runCertNoticeCycle } from '../src/modules/b6a/cert-notices.js';
-import { closeB4, createB4App, json } from './helpers/b4-app.js';
+import { closeB4, createB4App, json } from './helpers/b4-app.ts';
 import type { SqlValue } from '../src/types/db.js';
 
 const TARGET = 'http://192.0.2.7:8080/';

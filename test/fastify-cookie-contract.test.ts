@@ -15,7 +15,7 @@ import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { closeB3a, createB3aApp, setupAdmin } from './helpers/b3a-app.js';
+import { closeB3a, createB3aApp, setupAdmin } from './helpers/b3a-app.ts';
 import { SESSION_COOKIE, SESSION_MAX_AGE } from '../src/modules/auth/core/service.js';
 
 type B3aContext = Awaited<ReturnType<typeof createB3aApp>>;

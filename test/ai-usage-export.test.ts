@@ -17,9 +17,9 @@ import {
 } from '../src/modules/b3c/ai/usage-export.js';
 import { budgetPeriodKey } from '../src/shared/ai/budget-config.js';
 import { evaluatePatAccess } from '../src/modules/auth/pat/policy.js';
-import { closeB3c, createB3cApp, json } from './helpers/b3c-app.js';
-import { seedAggregate, seedAiModel, seedUsageCounter } from './helpers/b3c-seed.js';
-import { auditRows, createPatContext, patAuth } from './helpers/pat-app.js';
+import { closeB3c, createB3cApp, json } from './helpers/b3c-app.ts';
+import { seedAggregate, seedAiModel, seedUsageCounter } from './helpers/b3c-seed.ts';
+import { auditRows, createPatContext, patAuth } from './helpers/pat-app.ts';
 
 type ApiUsageRow = {
   name: string;

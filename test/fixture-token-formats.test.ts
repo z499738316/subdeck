@@ -21,7 +21,7 @@ import {
   collectSensitiveSourceTokens,
   countSensitiveEquality,
 } from '../tools/fixture/sensitive-equality.mjs';
-import { createSyntheticSource } from './helpers/fixture-source.js';
+import { createSyntheticSource } from './helpers/fixture-source.ts';
 
 // 真实/近似令牌全部运行时构造，测试源码不出现完整令牌字面量。
 type SyntheticSource = ReturnType<typeof createSyntheticSource>;

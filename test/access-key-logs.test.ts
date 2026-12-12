@@ -1,7 +1,7 @@
 // 访问日志按密钥维度：字段、筛选参数、meta.accessKeys 与旧行兼容。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { closeB3b, createB3bApp, json } from './helpers/b3b-app.js';
+import { closeB3b, createB3bApp, json } from './helpers/b3b-app.ts';
 
 const NOW = new Date().toISOString();
 

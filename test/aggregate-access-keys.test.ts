@@ -9,7 +9,7 @@ import {
   json,
   requestWith,
   tableCount,
-} from './helpers/b3b-app.js';
+} from './helpers/b3b-app.ts';
 
 const TOKEN = 'ak-admin-default-token-0001';
 

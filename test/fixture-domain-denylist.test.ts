@@ -10,7 +10,7 @@ import {
   deniedDomainsFromEnv,
   scanOutputDatabase,
 } from '../tools/fixture/output-scan.mjs';
-import { createSyntheticSource } from './helpers/fixture-source.js';
+import { createSyntheticSource } from './helpers/fixture-source.ts';
 
 const DOMAIN = 'fixture-denied.test';
 const NO_MATCHERS = { exact: new Set(), matcher: buildMultiMatcher([]) };

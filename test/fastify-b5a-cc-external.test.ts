@@ -4,14 +4,14 @@ import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { rawRequest } from './helpers/b4-raw-http.js';
+import { rawRequest } from './helpers/b4-raw-http.ts';
 import {
   closeB5a,
   createB5aApp,
   seedAiAggregate,
   seedAiResource,
   seedUpstreamKey,
-} from './helpers/b5a-app.js';
+} from './helpers/b5a-app.ts';
 
 type A = SeedAggregateOptions;
 type CreateB5aAppSeam = (options?: B5aOptions) => Promise<Context>;

@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { buildChildEnv } from './helpers/fixture-instance.js';
+import { buildChildEnv } from './helpers/fixture-instance.ts';
 
 interface RequestOptions {
   method?: string;

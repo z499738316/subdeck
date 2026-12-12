@@ -12,7 +12,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { buildApp } from '../src/composition/fastify-app.js';
 import { API_ROUTES, API_SCHEMAS } from '../src/http/fastify/contracts/index.js';
-import { closeB4, createB4App, json } from './helpers/b4-app.js';
+import { closeB4, createB4App, json } from './helpers/b4-app.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const B4_PATHS = [

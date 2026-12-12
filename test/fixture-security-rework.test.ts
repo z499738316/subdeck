@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { Database } from 'node:sqlite';
-import { createSyntheticSource } from './helpers/fixture-source.js';
+import { createSyntheticSource } from './helpers/fixture-source.ts';
 import { generateFixture } from '../tools/fixture-snapshot.mjs';
 import { mapName } from '../tools/fixture/deterministic.mjs';
 import { sanitizeJsonValue } from '../tools/fixture/json-sanitize.mjs';

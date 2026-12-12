@@ -6,8 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { generateSecretKey } from '../src/platform/crypto.js';
-import { buildReportPayload, startHostsWorld } from './helpers/monitor-hosts-world.js';
-import { startRealVm, waitForValue } from './helpers/vm-real.js';
+import { buildReportPayload, startHostsWorld } from './helpers/monitor-hosts-world.ts';
+import { startRealVm, waitForValue } from './helpers/vm-real.ts';
 
 type StartWorldOptions = { env?: Record<string, string>; providedDataDir?: string };
 type WorldRequestOptions = {

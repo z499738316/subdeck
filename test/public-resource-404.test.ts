@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { Database } from 'node:sqlite';
 import test from 'node:test';
 import type { PlatformDatabase } from '../src/types/db.js';
-import { startSyntheticInstance } from './helpers/p2cd-instance.js';
+import { startSyntheticInstance } from './helpers/p2cd-instance.ts';
 
 const LEGACY_TOKEN = 'r3-legacy-resource-token';
 let instance: Awaited<ReturnType<typeof startSyntheticInstance>> = null;

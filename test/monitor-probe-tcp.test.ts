@@ -4,7 +4,7 @@ import net from 'node:net';
 import test from 'node:test';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { getPrivateIpv4, startHttpServer } from './helpers/monitor-probes.js';
+import { getPrivateIpv4, startHttpServer } from './helpers/monitor-probes.ts';
 import { probeTcp } from '../src/modules/monitor-services/probe-tcp.js';
 
 const PRIVATE_IP = getPrivateIpv4();

@@ -3,8 +3,8 @@
 import assert from 'node:assert/strict';
 import { Database } from 'node:sqlite';
 import test from 'node:test';
-import { startSyntheticInstance } from './helpers/p2cd-instance.js';
-import { startSubstoreStub } from './helpers/substore-stub-engine.js';
+import { startSyntheticInstance } from './helpers/p2cd-instance.ts';
+import { startSubstoreStub } from './helpers/substore-stub-engine.ts';
 
 const PROFILE_TOKEN = 'r3-profile-token-a';
 const PROFILE_TOKEN_NEW = 'r3-profile-token-b';

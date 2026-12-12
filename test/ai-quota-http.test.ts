@@ -12,7 +12,7 @@ import {
   seedAiAggregate,
   seedAiResource,
   seedUpstreamKey,
-} from './helpers/b5a-app.js';
+} from './helpers/b5a-app.ts';
 
 type B5aContext = Awaited<ReturnType<typeof createB5aApp>>;
 

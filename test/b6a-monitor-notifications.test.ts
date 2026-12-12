@@ -27,8 +27,8 @@ const { createB3bCrypto } = await import('../src/modules/b3b/crypto.js');
 const { createNotificationDispatcher } = await import('../src/modules/b6a/notifications.js');
 const { applyProbeResultTx, runMonitorCycle } = await import('../src/modules/b6a/tasks-monitor.js');
 const { processStatusChange } = await import('../src/modules/b6a/monitor-notify.js');
-const { seedMonitor } = await import('./helpers/b4-fixtures.js');
-const { seedChannel } = await import('./helpers/b3b-seed.js');
+const { seedMonitor } = await import('./helpers/b4-fixtures.ts');
+const { seedChannel } = await import('./helpers/b3b-seed.ts');
 
 type MonitorCycleContext = Parameters<typeof runMonitorCycle>[0];
 type MonitorServices = NonNullable<MonitorCycleContext['services']>;

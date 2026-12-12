@@ -8,7 +8,7 @@ import { initDb } from '../src/platform/db.js';
 import { generateSecretKey } from '../src/platform/crypto.js';
 import { buildApp } from '../src/composition/fastify-app.js';
 import { createDbSessions } from '../src/modules/auth/core/session-store.js';
-import { setupAdmin, sessionCookie } from './helpers/b3b-app.js';
+import { setupAdmin, sessionCookie } from './helpers/b3b-app.ts';
 
 type TempCleanupContext = { after: (fn: () => void) => void };
 type InjectOptions = {

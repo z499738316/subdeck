@@ -13,7 +13,7 @@ import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { closeB5b, createB5bApp, rpc } from './helpers/b5b-app.js';
+import { closeB5b, createB5bApp, rpc } from './helpers/b5b-app.ts';
 
 type RpcSeam = (
   base: string,

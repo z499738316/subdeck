@@ -5,8 +5,8 @@
 import assert from 'node:assert/strict';
 import type { Database } from 'node:sqlite';
 import test from 'node:test';
-import { createPatContext, patAuth } from './helpers/pat-app.js';
-import { startSubstoreStub } from './helpers/substore-stub-engine.js';
+import { createPatContext, patAuth } from './helpers/pat-app.ts';
+import { startSubstoreStub } from './helpers/substore-stub-engine.ts';
 
 type PatContext = Awaited<ReturnType<typeof createPatContext>>;
 type StubEngine = Awaited<ReturnType<typeof startSubstoreStub>>;

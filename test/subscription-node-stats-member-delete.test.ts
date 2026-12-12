@@ -7,8 +7,8 @@
 import assert from 'node:assert/strict';
 import type { Database } from 'node:sqlite';
 import test from 'node:test';
-import { closeB3b, createB3bApp, json } from './helpers/b3b-app.js';
-import { startSubstoreStub } from './helpers/substore-stub-engine.js';
+import { closeB3b, createB3bApp, json } from './helpers/b3b-app.ts';
+import { startSubstoreStub } from './helpers/substore-stub-engine.ts';
 import { subscriptionIdForName } from '../src/modules/b3b/subscription-id.js';
 
 type HttpResult = {

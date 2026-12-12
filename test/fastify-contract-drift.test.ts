@@ -18,9 +18,9 @@ import { isDeepStrictEqual } from 'node:util';
 import { API_ROUTES, API_SCHEMAS } from '../src/http/fastify/contracts/index.js';
 import { POSITIVE_ID_PATTERN } from '../src/http/fastify/contracts/runtime-params.js';
 import { derefSchema } from '../src/http/fastify/routes/b4-route-utils.js';
-import { closeB3b, createB3bApp } from './helpers/b3b-app.js';
-import { closeB4, createB4App } from './helpers/b4-app.js';
-import { seedHost, seedMonitor } from './helpers/b4-fixtures.js';
+import { closeB3b, createB3bApp } from './helpers/b3b-app.ts';
+import { closeB4, createB4App } from './helpers/b4-app.ts';
+import { seedHost, seedMonitor } from './helpers/b4-fixtures.ts';
 import type { RouteManifestEntry } from '../src/composition/fastify-app.js';
 
 type RegistryRoute = {

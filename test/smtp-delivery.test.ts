@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { startSmtpStub } from './helpers/smtp-stub-server.js';
+import { startSmtpStub } from './helpers/smtp-stub-server.ts';
 import { sendSmtpMail } from '../src/modules/notifications/delivery/smtp.js';
 
 const FROM = 'subdeck@example.test';

@@ -12,9 +12,9 @@ import {
   createB3bApp,
   json,
   tableCount,
-} from './helpers/b3b-app.js';
-import { seedChannel, seedDelivery, SENTINELS } from './helpers/b3b-seed.js';
-import { poisonFetch } from './helpers/b3b-stubs.js';
+} from './helpers/b3b-app.ts';
+import { seedChannel, seedDelivery, SENTINELS } from './helpers/b3b-seed.ts';
+import { poisonFetch } from './helpers/b3b-stubs.ts';
 
 type B3bContext = Awaited<ReturnType<typeof createB3bApp>>;
 type Db = B3bContext['db'];

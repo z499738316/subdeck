@@ -1,8 +1,8 @@
 // 内容快照管理端：详情元数据白名单、列表省略、清除接口矩阵与审计（AC-10/AC-11）。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { startSyntheticInstance } from './helpers/p2cd-instance.js';
-import { startSubstoreStub } from './helpers/substore-stub-engine.js';
+import { startSyntheticInstance } from './helpers/p2cd-instance.ts';
+import { startSubstoreStub } from './helpers/substore-stub-engine.ts';
 import {
   ageCache,
   createAggregateViaApi,
@@ -11,7 +11,7 @@ import {
   insertLegacyAggregateRow,
   listCacheRows,
   readCacheRow,
-} from './helpers/subscription-content-cache.js';
+} from './helpers/subscription-content-cache.ts';
 
 const SOURCE = 'scf-sub-a';
 const C0 = 'proxies:\n- name: scf-c0\n  type: ss\n';

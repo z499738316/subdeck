@@ -6,13 +6,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { closeB3b } from './helpers/b3b-app.js';
+import { closeB3b } from './helpers/b3b-app.ts';
 import {
   backupFiles,
   createBackupApp,
   entriesMap,
   readPackageEntries,
-} from './helpers/backup-app.js';
+} from './helpers/backup-app.ts';
 import { decryptFile, parseHeader } from '../src/modules/backup/encryption.js';
 import { SETTINGS_CIPHERTEXT_KEYS } from '../src/platform/crypto.js';
 

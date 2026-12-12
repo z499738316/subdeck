@@ -11,8 +11,8 @@ import {
   findForbiddenKeys,
   json,
   tableCount,
-} from './helpers/b3b-app.js';
-import { SENTINELS, seedAiResource, seedResource } from './helpers/b3b-seed.js';
+} from './helpers/b3b-app.ts';
+import { SENTINELS, seedAiResource, seedResource } from './helpers/b3b-seed.ts';
 
 type B3bContext = Awaited<ReturnType<typeof createB3bApp>>;
 type Db = B3bContext['db'];
@@ -224,7 +224,7 @@ test('复制资源、AI 密钥密文复制与可用性', async (t) => {
   t.after(() => closeB3b(context));
   seedAiResource(context.db, { name: 'AI Source', slug: 'ai-source' });
   const id = 1;
-  const { seedUpstreamKey } = await import('./helpers/b3b-seed.js');
+  const { seedUpstreamKey } = await import('./helpers/b3b-seed.ts');
   (seedUpstreamKey as SeedUpstreamKey)(context.db, context.key, id, 'fixture-ai-key-sentinel');
   const duplicated = await context.request('POST', `/api/v1/resources/${id}/duplicate`);
   assert.equal(duplicated.statusCode, 201, duplicated.payload);

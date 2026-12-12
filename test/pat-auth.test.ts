@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createPatContext, patAuth } from './helpers/pat-app.js';
+import { createPatContext, patAuth } from './helpers/pat-app.ts';
 
 type PatContext = Awaited<ReturnType<typeof createPatContext>>;
 type InjectedApp = PatContext['app'] & {

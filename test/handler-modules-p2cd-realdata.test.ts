@@ -7,7 +7,7 @@ import {
   assertExpectedMaster,
   realtestDirFromEnv,
   startRealCopyInstance,
-} from './helpers/realtest-instance.js';
+} from './helpers/realtest-instance.ts';
 
 /*
  * AC-04 真实 P0 副本只读与隔离测试。

@@ -9,7 +9,7 @@ import {
   createB3cApp,
   json,
   tableCount,
-} from './helpers/b3c-app.js';
+} from './helpers/b3c-app.ts';
 import {
   createClock,
   createFetchStub,
@@ -17,7 +17,7 @@ import {
   hangingFetch,
   responseJson,
   responseText,
-} from './helpers/b3c-stubs.js';
+} from './helpers/b3c-stubs.ts';
 import {
   cryptoFor,
   seedAggregate,
@@ -25,7 +25,7 @@ import {
   seedAiModel,
   seedUsageCounter,
   insertResource,
-} from './helpers/b3c-seed.js';
+} from './helpers/b3c-seed.ts';
 
 type HttpResult = {
   statusCode: number;

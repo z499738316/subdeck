@@ -11,9 +11,9 @@ import {
   findForbiddenKeys,
   json,
   tableCount,
-} from './helpers/b3b-app.js';
-import { seedAiResource, seedUpstreamKey } from './helpers/b3b-seed.js';
-import { poisonFetch, startFakeServer } from './helpers/b3b-stubs.js';
+} from './helpers/b3b-app.ts';
+import { seedAiResource, seedUpstreamKey } from './helpers/b3b-seed.ts';
+import { poisonFetch, startFakeServer } from './helpers/b3b-stubs.ts';
 
 type B3bContext = Awaited<ReturnType<typeof createB3bApp>>;
 type Db = B3bContext['db'];

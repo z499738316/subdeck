@@ -10,7 +10,7 @@ import {
   createB3cApp,
   json,
   waitFor,
-} from './helpers/b3c-app.js';
+} from './helpers/b3c-app.ts';
 import {
   createClock,
   createFetchStub,
@@ -19,8 +19,8 @@ import {
   hangingFetch,
   responseJson,
   responseText,
-} from './helpers/b3c-stubs.js';
-import { bookSource, seedBookSourceResource, seedTvboxResource } from './helpers/b3c-seed.js';
+} from './helpers/b3c-stubs.ts';
+import { bookSource, seedBookSourceResource, seedTvboxResource } from './helpers/b3c-seed.ts';
 
 function subscriptions() {
   return [

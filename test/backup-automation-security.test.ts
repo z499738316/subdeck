@@ -14,9 +14,9 @@ import { initDb } from '../src/platform/db.js';
 import { generateSecretKey } from '../src/platform/crypto.js';
 import { createLogger } from '../src/infra/logger.js';
 import { isCookieOnlyRoute } from '../src/modules/auth/pat/policy.js';
-import { closeB3b } from './helpers/b3b-app.js';
-import { createBackupApp } from './helpers/backup-app.js';
-import { createStaticFixture } from './helpers/static-fixture.js';
+import { closeB3b } from './helpers/b3b-app.ts';
+import { createBackupApp } from './helpers/backup-app.ts';
+import { createStaticFixture } from './helpers/static-fixture.ts';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 

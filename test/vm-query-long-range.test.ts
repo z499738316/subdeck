@@ -4,8 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { generateSecretKey } from '../src/platform/crypto.js';
-import { buildReportPayload, startHostsWorld } from './helpers/monitor-hosts-world.js';
-import { startRealVm } from './helpers/vm-real.js';
+import { buildReportPayload, startHostsWorld } from './helpers/monitor-hosts-world.ts';
+import { startRealVm } from './helpers/vm-real.ts';
 
 /*
  * AC-04 长 range 真实 VM 回归：VM 以生产默认参数启动（不传 -search.disableCache，

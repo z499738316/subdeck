@@ -14,8 +14,8 @@ import { fileURLToPath } from 'node:url';
 import { buildApp } from '../src/composition/fastify-app.js';
 import { decryptCiphertext } from '../src/platform/crypto.js';
 import { initDb } from '../src/platform/db.js';
-import { closeB5b, createB5bApp } from './helpers/b5b-app.js';
-import { createFixture, removeDir, sha256File, sha256Text } from './fixtures/2.10.2/seed.mjs';
+import { closeB5b, createB5bApp } from './helpers/b5b-app.ts';
+import { createFixture, removeDir, sha256File, sha256Text } from './fixtures/2.10.2/seed.ts';
 
 type B5bContext = Awaited<ReturnType<typeof createB5bApp>>;
 type HttpResult = Awaited<ReturnType<B5bContext['request']>>;

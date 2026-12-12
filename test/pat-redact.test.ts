@@ -12,7 +12,7 @@ import { createAccessLogSink } from '../src/modules/b6a/access-log.js';
 import { sanitizeReason } from '../src/modules/b3b/notifications/delivery.js';
 import { sanitizeAccessPath, sanitizeAccessVariant } from '../src/shared/access-path.js';
 import { redactPatTokens } from '../src/shared/pat-redact.js';
-import { auditRows, createPatContext } from './helpers/pat-app.js';
+import { auditRows, createPatContext } from './helpers/pat-app.ts';
 
 const TOKEN = `pat_${'A1b2C3d4E5f6G7h8'.repeat(3)}`;
 const OTHER = `pat_${'Z9y8X7w6V5u4T3s2'.repeat(3)}`;

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import dns from 'node:dns/promises';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { closeB3a, createB3aApp, inject, setupAdmin } from './helpers/b3a-app.js';
+import { closeB3a, createB3aApp, inject, setupAdmin } from './helpers/b3a-app.ts';
 import { createHolidayFetchService } from '../src/modules/holidays/core/service.js';
 import { createHolidayCalendarAccess } from '../src/modules/holidays/calendar.js';
 import { createHolidayCalendarService } from '../src/modules/holidays/calendar-service.js';

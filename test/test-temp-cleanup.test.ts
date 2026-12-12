@@ -10,7 +10,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
-import { cleanupTempDir, createTempDir } from './helpers/temp-dir.js';
+import { cleanupTempDir, createTempDir } from './helpers/temp-dir.ts';
 
 // 导出树/临时副本可能位于系统临时目录下；此时“仓库在临时目录之外”的断言不适用。
 const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -22,7 +22,7 @@ const repoUnderTmp =
   !relativeFromTmp.startsWith(`..${path.sep}`) &&
   !path.isAbsolute(relativeFromTmp);
 
-const HELPER_URL = pathToFileURL(path.join(import.meta.dirname, 'helpers', 'temp-dir.js')).href;
+const HELPER_URL = pathToFileURL(path.join(import.meta.dirname, 'helpers', 'temp-dir.ts')).href;
 const FIXTURE_PREFIX = 'subdeck-test-cleanup-fixture-';
 const CHILD_PREFIX = 'subdeck-test-cleanup-child-';
 const SENTINEL_PREFIX = 'subdeck-test-cleanup-sentinel-';
@@ -176,10 +176,10 @@ test('AC-03 哨兵：前缀不匹配与系统临时目录之外的路径一律�
     // 仓库内文件路径（不在系统临时目录下）：只跳过，不得删除。
     // 导出树位于系统临时目录内时该前提不成立，跳过本段（e2e-path-safety 同口径）。
     if (!repoUnderTmp) {
-      const outside = path.join(import.meta.dirname, 'helpers', 'temp-dir.js');
+      const outside = path.join(import.meta.dirname, 'helpers', 'temp-dir.ts');
       const external = captureWarnings(() =>
         cleanupTempDir(outside, {
-          prefix: 'temp-dir.js',
+          prefix: 'temp-dir.ts',
           rmSyncImpl: skipRm,
         } as CleanupOptions),
       );

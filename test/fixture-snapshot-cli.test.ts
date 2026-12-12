@@ -5,7 +5,7 @@ import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { createSyntheticSource } from './helpers/fixture-source.js';
+import { createSyntheticSource } from './helpers/fixture-source.ts';
 import { FixtureError, generateFixture, parseArgs } from '../tools/fixture-snapshot.mjs';
 import { fileDigest } from '../tools/fixture/manifest.mjs';
 import { TABLE_NAMES } from '../tools/fixture/constants.mjs';

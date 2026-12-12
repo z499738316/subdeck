@@ -3,9 +3,9 @@ import http from 'node:http';
 import test, { after, before } from 'node:test';
 import { buildApp } from '../src/composition/fastify-app.js';
 import { BODY_LIMIT } from '../src/infra/config.js';
-import { createStaticFixture } from './helpers/static-fixture.js';
-import { createStubAuthService, VALID_SESSION } from './helpers/fastify-test-app.js';
-import { request } from './helpers/fastify-instance.js';
+import { createStaticFixture } from './helpers/static-fixture.ts';
+import { createStubAuthService, VALID_SESSION } from './helpers/fastify-test-app.ts';
+import { request } from './helpers/fastify-instance.ts';
 
 type InjectOptions = {
   method: string;

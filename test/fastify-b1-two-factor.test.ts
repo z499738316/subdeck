@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { totpCode } from '../src/modules/auth/core/totp.js';
-import { closeB3a, createB3aApp, inject, sessionCookie, setupAdmin } from './helpers/b3a-app.js';
+import { closeB3a, createB3aApp, inject, sessionCookie, setupAdmin } from './helpers/b3a-app.ts';
 
 type B3aContext = Awaited<ReturnType<typeof createB3aApp>>;
 type InjectOptions = {

@@ -10,7 +10,7 @@ import { initDb } from '../src/platform/db.js';
 import { applyMigrations } from '../src/platform/migrations/runner.js';
 import { decryptCiphertext, generateSecretKey } from '../src/platform/crypto.js';
 import { buildApp } from '../src/composition/fastify-app.js';
-import { setupAdmin } from './helpers/b3b-app.js';
+import { setupAdmin } from './helpers/b3b-app.ts';
 
 const MIGRATIONS_DIR = path.resolve(import.meta.dirname, '..', 'dist/src/platform/migrations/sql');
 const NOW = '2026-01-02T03:04:05.000Z';

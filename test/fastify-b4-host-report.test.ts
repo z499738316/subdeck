@@ -13,9 +13,9 @@ import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { createB4App, closeB4, makeTempDir, tableCount } from './helpers/b4-app.js';
-import { seedAgentAssets, seedHost, setSetting } from './helpers/b4-fixtures.js';
-import { headersOnlyRequest, rawRequest } from './helpers/b4-raw-http.js';
+import { createB4App, closeB4, makeTempDir, tableCount } from './helpers/b4-app.ts';
+import { seedAgentAssets, seedHost, setSetting } from './helpers/b4-fixtures.ts';
+import { headersOnlyRequest, rawRequest } from './helpers/b4-raw-http.ts';
 import { hashHostToken } from '../src/shared/host-token.js';
 import { AGENT_VERSION } from '../src/shared/agent-version.js';
 

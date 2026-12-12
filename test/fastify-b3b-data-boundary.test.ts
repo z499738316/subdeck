@@ -13,15 +13,15 @@ import { Database } from 'node:sqlite';
 import { initDb } from '../src/platform/db.js';
 import { decryptCiphertext } from '../src/platform/crypto.js';
 import { buildApp } from '../src/composition/fastify-app.js';
-import { createFixture, sha256File } from './fixtures/2.10.2/seed.mjs';
-import { createB3bApp, closeB3b, json, setupAdmin, requestWith } from './helpers/b3b-app.js';
+import { createFixture, sha256File } from './fixtures/2.10.2/seed.ts';
+import { createB3bApp, closeB3b, json, setupAdmin, requestWith } from './helpers/b3b-app.ts';
 import {
   seedAggregate,
   seedChannel,
   seedResource,
   seedSubscriptionState,
-} from './helpers/b3b-seed.js';
-import { startSubstoreStub } from './helpers/b3b-stubs.js';
+} from './helpers/b3b-seed.ts';
+import { startSubstoreStub } from './helpers/b3b-stubs.ts';
 
 type B3bContext = Awaited<ReturnType<typeof createB3bApp>>;
 type Db = ReturnType<typeof initDb>['db'];

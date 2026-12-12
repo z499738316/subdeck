@@ -13,15 +13,15 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import zlib from 'node:zlib';
 import { AGENT_VERSION } from '../src/shared/agent-version.js';
-import { closeB4, createB4App } from './helpers/b4-app.js';
+import { closeB4, createB4App } from './helpers/b4-app.ts';
 import {
   seedAgentAssets,
   seedHeartbeat,
   seedHost,
   seedMonitor,
   seedStatusPage,
-} from './helpers/b4-fixtures.js';
-import { rawRequest, readFirstChunkThenAbort } from './helpers/b4-raw-http.js';
+} from './helpers/b4-fixtures.ts';
+import { rawRequest, readFirstChunkThenAbort } from './helpers/b4-raw-http.ts';
 
 const BASE = 'https://example.test';
 const BIG_BYTES = 9 * 1024 * 1024;

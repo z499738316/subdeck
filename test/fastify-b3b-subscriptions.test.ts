@@ -12,9 +12,9 @@ import {
   hiddenAggregateCount,
   json,
   tableCount,
-} from './helpers/b3b-app.js';
-import { seedSubscriptionAccessToken, seedSubscriptionState } from './helpers/b3b-seed.js';
-import { startFakeServer, startSubstoreStub } from './helpers/b3b-stubs.js';
+} from './helpers/b3b-app.ts';
+import { seedSubscriptionAccessToken, seedSubscriptionState } from './helpers/b3b-seed.ts';
+import { startFakeServer, startSubstoreStub } from './helpers/b3b-stubs.ts';
 import { subscriptionIdForName } from '../src/modules/b3b/subscription-id.js';
 
 type B3bContext = Awaited<ReturnType<typeof createB3bApp>>;

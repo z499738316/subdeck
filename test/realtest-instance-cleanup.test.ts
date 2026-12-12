@@ -9,8 +9,8 @@ import path from 'node:path';
 import { Database } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { requestFailureMessage } from './helpers/p2cd-instance.js';
-import { REALTEST_PRELOAD_FILE, startRealCopyInstance } from './helpers/realtest-instance.js';
+import { requestFailureMessage } from './helpers/p2cd-instance.ts';
+import { REALTEST_PRELOAD_FILE, startRealCopyInstance } from './helpers/realtest-instance.ts';
 
 const helpersDir = path.join(path.dirname(fileURLToPath(import.meta.url)), 'helpers');
 const MASTER_BEFORE = {
@@ -162,7 +162,7 @@ test('netAttempts > 0 时报错且临时副本目录仍删除', async () => {
 });
 
 test('copyMasterToTemp 在 mkdtemp 之后的失败路径删除临时目录（静态断言）', () => {
-  const source = fs.readFileSync(path.join(helpersDir, 'realtest-instance.js'), 'utf8');
+  const source = fs.readFileSync(path.join(helpersDir, 'realtest-instance.ts'), 'utf8');
   const start = source.indexOf('function copyMasterToTemp');
   const end = source.indexOf('function readNetAttempts');
   assert.ok(start > 0 && end > start, '必须能定位 copyMasterToTemp');

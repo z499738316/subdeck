@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildApp } from '../src/composition/fastify-app.js';
 import { HttpError } from '../src/infra/errors.js';
-import { createStaticFixture } from './helpers/static-fixture.js';
-import { createStubAuthService } from './helpers/fastify-test-app.js';
+import { createStaticFixture } from './helpers/static-fixture.ts';
+import { createStubAuthService } from './helpers/fastify-test-app.ts';
 
 type InjectOptions = {
   method: string;

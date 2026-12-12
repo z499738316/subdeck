@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // 后端全量测试唯一入口：先 build:backend，再用 dist loader 跑 node:test。
 // - 构建失败：测试不启动、退出非 0，build:backend 已先删 dist，不留旧产物。
-// - 测试对 src/** 的运行期 import 由 test/helpers/dist-loader.mjs 映射到 dist/src/**；
+// - 测试对 src/** 的运行期 import 由 test/helpers/dist-loader.ts 映射到 dist/src/**；
 //   dist 缺失/映射目标缺失由 loader 失败关闭，不回落源码。
 // - 临时 DATA_DIR：未显式提供时使用 mktemp 目录，跑完清理；只写系统临时目录。
 import { spawnSync } from 'node:child_process';
@@ -11,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const REGISTER = path.join(ROOT, 'test', 'helpers', 'dist-register.mjs');
+const REGISTER = path.join(ROOT, 'test', 'helpers', 'dist-register.ts');
 
 const build = spawnSync(process.execPath, ['--no-warnings', 'scripts/build-backend.mjs'], {
   cwd: ROOT,

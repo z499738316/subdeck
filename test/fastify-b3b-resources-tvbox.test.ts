@@ -1,9 +1,9 @@
 /* B3b-AC-05 resources TVBox 模板校验/更新/预览（缓存 + 抓取 + 截断/掩码）。 */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { assertNoStore, auditRows, closeB3b, createB3bApp, json } from './helpers/b3b-app.js';
-import { seedResource } from './helpers/b3b-seed.js';
-import { fetchFailing, fetchReturning, textResponse } from './helpers/b3b-resources-fixtures.js';
+import { assertNoStore, auditRows, closeB3b, createB3bApp, json } from './helpers/b3b-app.ts';
+import { seedResource } from './helpers/b3b-seed.ts';
+import { fetchFailing, fetchReturning, textResponse } from './helpers/b3b-resources-fixtures.ts';
 
 type B3bContext = Awaited<ReturnType<typeof createB3bApp>>;
 type HttpResult = {

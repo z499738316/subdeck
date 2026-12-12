@@ -6,7 +6,7 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { encryptCiphertext } from '../src/platform/crypto.js';
 import { createChatClient, runAiChat } from '../src/modules/ai-assistant/core.js';
-import { closeB5a, createB5aApp, seedAiResource, setupAdmin } from './helpers/b5a-app.js';
+import { closeB5a, createB5aApp, seedAiResource, setupAdmin } from './helpers/b5a-app.ts';
 
 type CreateB5aAppSeam = (options?: B5aOptions) => Promise<Context>;
 type RunAiChatSeam = (options: RunChatOptions) => Promise<unknown>;

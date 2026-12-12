@@ -6,10 +6,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { Database } from 'node:sqlite';
 import test from 'node:test';
-import { startSyntheticInstance } from './helpers/p2cd-instance.js';
+import { startSyntheticInstance } from './helpers/p2cd-instance.ts';
 import { generateSecretKey } from '../src/platform/crypto.js';
 import { subscriptionIdForName } from '../src/modules/b3b/subscription-id.js';
-import { startSubstoreStub } from './helpers/substore-stub-engine.js';
+import { startSubstoreStub } from './helpers/substore-stub-engine.ts';
 import {
   ageCache,
   cacheHeaderValues,
@@ -20,7 +20,7 @@ import {
   readCacheRow,
   setSubscriptionEnabled,
   updateCacheFields,
-} from './helpers/subscription-content-cache.js';
+} from './helpers/subscription-content-cache.ts';
 
 const SOURCE = 'scf-sub-a';
 const C0 = 'proxies:\n- name: scf-c0\n  type: ss\n';

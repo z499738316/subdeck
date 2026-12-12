@@ -14,7 +14,7 @@ process.env.VM_ENABLED = '0';
 const { initDb } = await import('../src/platform/db.js');
 const { generateSecretKey } = await import('../src/platform/crypto.js');
 const { runCertNoticeCycle, certTierOf } = await import('../src/modules/b6a/cert-notices.js');
-const { seedMonitor } = await import('./helpers/b4-fixtures.js');
+const { seedMonitor } = await import('./helpers/b4-fixtures.ts');
 
 type World = ReturnType<typeof createWorld>;
 type CertOptions = NonNullable<Parameters<typeof runCertNoticeCycle>[0]>;

@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { auditRows, createPatContext, patAuth } from './helpers/pat-app.js';
+import { auditRows, createPatContext, patAuth } from './helpers/pat-app.ts';
 
 const TOKEN_PATTERN = /pat_[A-Za-z0-9]{48}/;
 const HASH_PATTERN = /\b[0-9a-f]{64}\b/;

@@ -6,9 +6,9 @@ import assert from 'node:assert/strict';
 import { Database } from 'node:sqlite';
 import type { SQLInputValue } from 'node:sqlite';
 import test from 'node:test';
-import { startSyntheticInstance } from './helpers/p2cd-instance.js';
-import { startSubstoreStub } from './helpers/substore-stub-engine.js';
-import { ageCache } from './helpers/subscription-content-cache.js';
+import { startSyntheticInstance } from './helpers/p2cd-instance.ts';
+import { startSubstoreStub } from './helpers/substore-stub-engine.ts';
+import { ageCache } from './helpers/subscription-content-cache.ts';
 import { subscriptionIdForName } from '../src/modules/b3b/subscription-id.js';
 
 const PREFIX = 'nqs-';

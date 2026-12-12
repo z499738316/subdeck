@@ -11,8 +11,8 @@ import { fetchAiUpstream } from '../src/modules/ai-gateway/internal/upstream-fet
 import { outboundFetch } from '../src/infra/outbound-http.js';
 import { createToolIo } from '../src/modules/ai-tools/io.js';
 import { createSafeUrl } from '../src/modules/b3c/safe-url.js';
-import { seedBookSourceResource, bookSource } from './helpers/b3c-seed.js';
-import { closeB3c, createB3cApp, json } from './helpers/b3c-app.js';
+import { seedBookSourceResource, bookSource } from './helpers/b3c-seed.ts';
+import { closeB3c, createB3cApp, json } from './helpers/b3c-app.ts';
 import { fetchUpstream } from '../src/modules/b5b/mcp/upstream/upstream-http.js';
 import { MCP_PROTOCOL_VERSION } from '../src/modules/b5b/mcp/upstream/constants.js';
 import { deliverOnceWithDeps } from '../src/modules/notifications/delivery/deliver.js';
@@ -36,7 +36,7 @@ import {
   startHttpsServer,
   withConnectRecorder,
   withTlsCa,
-} from './helpers/outbound-testkit.js';
+} from './helpers/outbound-testkit.ts';
 
 const SENTINEL = '93.184.216.34';
 const HAS_OPENSSL = opensslAvailable();

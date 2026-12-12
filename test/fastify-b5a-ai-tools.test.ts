@@ -13,7 +13,7 @@ import { createAiToolContext, executeAiTool } from '../src/modules/ai-tools/core
 import { createToolIo } from '../src/modules/ai-tools/io.js';
 import { clearWebSearchCache } from '../src/modules/ai-tools/tools/fetch.js';
 import { fetchStageText } from '../src/modules/ai-tools/tools/check/tvbox-site.js';
-import { closeB5a, createB5aApp, setupAdmin } from './helpers/b5a-app.js';
+import { closeB5a, createB5aApp, setupAdmin } from './helpers/b5a-app.ts';
 
 type CreateB5aAppSeam = (options?: B5aOptions) => Promise<Context>;
 type B5aContext = Awaited<ReturnType<typeof createB5aApp>>;

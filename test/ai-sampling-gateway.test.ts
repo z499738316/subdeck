@@ -11,7 +11,7 @@ import {
   seedAiAggregate,
   seedAiResource,
   seedUpstreamKey,
-} from './helpers/b5a-app.js';
+} from './helpers/b5a-app.ts';
 import { createSampleCollector } from '../src/modules/ai-gateway/sampling/collector.js';
 import { cleanName, truncateCodeUnits } from '../src/modules/ai-gateway/sampling/record.js';
 

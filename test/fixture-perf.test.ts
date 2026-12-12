@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { auditFixture } from '../tools/fixture-audit.mjs';
 import { generateFixture } from '../tools/fixture-snapshot.mjs';
-import { createLargeSyntheticSource } from './helpers/fixture-large-source.js';
+import { createLargeSyntheticSource } from './helpers/fixture-large-source.ts';
 
 const SLOW = process.env.FIXTURE_PERF !== '1';
 const SKIP_REASON = '真实规模性能测试默认跳过；运行 FIXTURE_PERF=1 npm test';

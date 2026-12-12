@@ -14,7 +14,7 @@ import { initDb } from '../src/platform/db.js';
 import { decryptCiphertext } from '../src/platform/crypto.js';
 import { buildApp } from '../src/composition/fastify-app.js';
 import { defaultAgentAssetRoots } from '../src/composition/b4-services.js';
-import { createFixture, sha256File } from './fixtures/2.10.2/seed.mjs';
+import { createFixture, sha256File } from './fixtures/2.10.2/seed.ts';
 import {
   closeB4,
   createB4App,
@@ -22,7 +22,7 @@ import {
   requestWith,
   setupAdmin,
   tableCount,
-} from './helpers/b4-app.js';
+} from './helpers/b4-app.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 type Fixture = ReturnType<typeof createFixture>;

@@ -3,8 +3,8 @@ import http from 'node:http';
 import test from 'node:test';
 import { buildApp } from '../src/composition/fastify-app.js';
 import { isPublicRouteConfig } from '../src/http/fastify/auth.js';
-import { createStaticFixture } from './helpers/static-fixture.js';
-import { createStubAuthService } from './helpers/fastify-test-app.js';
+import { createStaticFixture } from './helpers/static-fixture.ts';
+import { createStubAuthService } from './helpers/fastify-test-app.ts';
 
 type InjectOptions = {
   method: string;

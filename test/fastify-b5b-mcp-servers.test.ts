@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { closeB5b, createB5bApp, startMcpStub } from './helpers/b5b-app.js';
+import { closeB5b, createB5bApp, startMcpStub } from './helpers/b5b-app.ts';
 
 type B5bContext = Awaited<ReturnType<typeof createB5bApp>>;
 type Stub = Awaited<ReturnType<typeof startMcpStub>>;

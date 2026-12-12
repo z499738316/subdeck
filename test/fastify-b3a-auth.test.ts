@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
 import type { FastifyInstance } from 'fastify';
-import { closeB3a, createB3aApp, setupAdmin } from './helpers/b3a-app.js';
+import { closeB3a, createB3aApp, setupAdmin } from './helpers/b3a-app.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createAuthService } from '../src/modules/auth/core/service.js';
 import { SESSION_TTL } from '../src/modules/auth/core/sessions.js';

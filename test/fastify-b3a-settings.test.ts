@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { closeB3a, createB3aApp, inject, setupAdmin } from './helpers/b3a-app.js';
+import { closeB3a, createB3aApp, inject, setupAdmin } from './helpers/b3a-app.ts';
 import { createSettingsService } from '../src/modules/settings/core/service.js';
 import { DEFAULT_AI_BASE_URL } from '../src/modules/settings/core/constants.js';
 import type { PlatformDatabase } from '../src/types/db.js';

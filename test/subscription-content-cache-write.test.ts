@@ -2,14 +2,14 @@
 import assert from 'node:assert/strict';
 import { Database } from 'node:sqlite';
 import test from 'node:test';
-import { startSyntheticInstance } from './helpers/p2cd-instance.js';
-import { startSubstoreStub } from './helpers/substore-stub-engine.js';
+import { startSyntheticInstance } from './helpers/p2cd-instance.ts';
+import { startSubstoreStub } from './helpers/substore-stub-engine.ts';
 import {
   ageCache,
   createAggregateViaApi,
   deleteAggregateQuietly,
   readCacheRow,
-} from './helpers/subscription-content-cache.js';
+} from './helpers/subscription-content-cache.ts';
 
 const SOURCE = 'scf-w-source';
 const C0 = 'proxies:\n- name: scf-w0\n  type: ss\n';

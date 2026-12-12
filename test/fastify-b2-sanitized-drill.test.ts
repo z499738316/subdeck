@@ -13,7 +13,7 @@ import {
   openFixture,
   removeDir,
   sha256File,
-} from './fixtures/2.10.2/seed.mjs';
+} from './fixtures/2.10.2/seed.ts';
 import { CIPHERTEXT_COLUMNS, SETTINGS_CIPHERTEXT_KEYS } from '../src/platform/crypto.js';
 import { COPY_ORDER } from '../src/platform/migrator/mapping.js';
 import { RESET_TABLES } from '../src/platform/migrator/plan.js';
@@ -158,7 +158,7 @@ test('脱敏 41 表副本：计数/集合/源 SHA/完整性/清理', (t) => {
 
 test('夹具与种子可重复生成，且不含真实域名/IP/密钥/生产路径', () => {
   const schema = fs.readFileSync(path.join(FIXTURE_DIR, 'schema.sql'), 'utf8');
-  const seed = fs.readFileSync(path.join(FIXTURE_DIR, 'seed.mjs'), 'utf8');
+  const seed = fs.readFileSync(path.join(FIXTURE_DIR, 'seed.ts'), 'utf8');
   assert.equal((schema.match(/^CREATE TABLE /gm) || []).length, 41);
   for (const text of [schema, seed]) {
     assert.equal(text.includes('.testdata'), false);

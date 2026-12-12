@@ -8,7 +8,7 @@ import test from 'node:test';
 import type { AddressInfo } from 'node:net';
 import type { FastifyInstance } from 'fastify';
 import { setTimeout as delay } from 'node:timers/promises';
-import { closeB3a, createB3aApp, inject, setupAdmin } from './helpers/b3a-app.js';
+import { closeB3a, createB3aApp, inject, setupAdmin } from './helpers/b3a-app.ts';
 import { createPricingService } from '../src/modules/settings/pricing-service.js';
 
 const KEY_SENTINEL = 'sk-b3a-ai-test-sentinel-1234567890';

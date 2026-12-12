@@ -9,7 +9,7 @@ import {
   assertSnapshotUnchanged,
   realtestDirFromEnv,
   startRealCopyInstance,
-} from './helpers/realtest-instance.js';
+} from './helpers/realtest-instance.ts';
 
 /*
  * P5 真库只读副本验证（R01-R10）。

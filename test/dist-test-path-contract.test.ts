@@ -17,7 +17,7 @@ import {
   DIST_SRC_ROOT,
   isDistLoaderActive,
   mapSpecifierToDist,
-} from './helpers/dist-loader.mjs';
+} from './helpers/dist-loader.ts';
 import {
   assertAllowedDataDirPath,
   DIST_DATA_DIR,
@@ -65,7 +65,7 @@ test('映射范围：只改写仓库 src/** 的相对/file import，其余不碰
   );
   assert.equal(mapSpecifierToDist('node:fs', TEST_PARENT), null);
   assert.equal(mapSpecifierToDist('fastify', TEST_PARENT), null);
-  assert.equal(mapSpecifierToDist('./helpers/fake-http-server.js', TEST_PARENT), null);
+  assert.equal(mapSpecifierToDist('./helpers/fake-http-server.ts', TEST_PARENT), null);
   assert.equal(mapSpecifierToDist('../scripts/build-backend.mjs', TEST_PARENT), null);
   const distParent = pathToFileURL(path.join(DIST_SRC_ROOT, 'platform', 'db.js')).href;
   assert.equal(mapSpecifierToDist('./errors.js', distParent), null);
@@ -91,7 +91,7 @@ test('失败关闭：未加载 loader / 映射目标缺失均为非 0，并提�
   assert.notEqual(noLoader.status, 0, '未加载 loader 时不得回落到源码');
   assert.match(`${noLoader.stdout}${noLoader.stderr}`, /ERR_MODULE_NOT_FOUND|Cannot find module/);
 
-  const missing = path.join(ROOT, 'test', 'helpers', 'dist-loader.mjs');
+  const missing = path.join(ROOT, 'test', 'helpers', 'dist-loader.ts');
   const probe = `
     import { registerDistLoader } from ${JSON.stringify(pathToFileURL(missing).href)};
     registerDistLoader({ exists: () => false });
@@ -116,14 +116,14 @@ test('npm test 构建前置：runner 先 build:backend，构建失败不启动�
   assert.ok(buildIndex > 0 && testIndex > buildIndex, 'build:backend 必须先于 node --test');
   assert.match(runner, /build\.status !== 0/);
   assert.match(runner, /测试未启动/);
-  assert.match(runner, /dist-register\.mjs/);
+  assert.match(runner, /dist-register\.ts/);
   // 批次 8a：runner 同时发现 `.test.js` 与 `.test.ts`，且不丢构建前置/失败关闭。
   assert.match(runner, /name\.endsWith\('\.test\.js'\)/, 'runner 必须发现 .test.js');
   assert.match(runner, /name\.endsWith\('\.test\.ts'\)/, 'runner 必须发现 .test.ts');
   assert.match(runner, /--test-concurrency=4/);
   assert.match(runner, /mkdtempSync/);
   assert.match(runner, /rmSync\(tempDir/);
-  // 文件面：批次 8a–8h 已迁移 .test.ts 存在；同基名不得残留 .js 双轨/兼容副本。
+  // 文件面：批次 8a–8i 已迁移 .test.ts 存在；同基名不得残留 .js 双轨/兼容副本。
   const testDir = path.join(ROOT, 'test');
   const names = fs.readdirSync(testDir);
   const migrated = names.filter(
@@ -134,7 +134,7 @@ test('npm test 构建前置：runner 先 build:backend，构建失败不启动�
   // 批次 8b：33 个 `test/b*.test.ts`（含 b3c/b4/b6a/b7/backend/background/backup）全部存在。
   const migratedB = names.filter((name) => /^b/.test(name) && name.endsWith('.test.ts'));
   assert.equal(migratedB.length, 33, '批次 8b 应有 33 个 b* .test.ts');
-  // 批次 8c–8h：c/d/e/f/g/h/l/m/n/o/p/r/s/t/u/v/w 共 323 个 .test.ts 全部存在。
+  // 批次 8c–8h：c/d/e/f/g/h/l/m/n/o/p/r/s/t/u/v/w 共 323 个 .test.ts 全部存在（8i 另迁 helpers/fixtures）。
   const migratedByPrefix = (prefix: string) =>
     names.filter((name) => name.startsWith(prefix) && name.endsWith('.test.ts'));
   const migratedGroups: Array<[string, number]> = [
@@ -191,13 +191,21 @@ test('子进程与运行期读取：测试不 spawn 源码 server/DB CLI，迁�
     });
   }
   assert.deepEqual(offenders, [], offenders.join('\n'));
+  assert.equal(files.filter((file) => file.endsWith('.ts')).length, 373, 'test/** 应有 373 个 .ts');
+  assert.deepEqual(
+    files.filter((file) => /\.(js|mjs)$/.test(file)),
+    [],
+    'test/** 不得残留 .js/.mjs',
+  );
+  assert.equal(files.filter((file) => /[/\\]helpers[/\\][^/\\]+\.ts$/.test(file)).length, 44);
+  assert.equal(files.filter((file) => /[/\\]fixtures[/\\].*\.ts$/.test(file)).length, 6);
 
   const runtimeReads = [];
   for (const file of files) {
     const rel = path.relative(ROOT, file).split(path.sep).join('/');
     if (
-      rel === 'test/helpers/dist-loader.mjs' ||
-      rel === 'test/helpers/dist-register.mjs' ||
+      rel === 'test/helpers/dist-loader.ts' ||
+      rel === 'test/helpers/dist-register.ts' ||
       rel === 'test/dist-test-path-contract.test.ts'
     ) {
       continue;
@@ -221,7 +229,7 @@ test('子进程与运行期读取：测试不 spawn 源码 server/DB CLI，迁�
 });
 
 test('preload 与 e2e/ui:check：outbound-http 与 webServer 走 dist', () => {
-  for (const rel of ['test/helpers/realtest-preload.mjs', 'test/helpers/p2cd-fetch-stub.mjs']) {
+  for (const rel of ['test/helpers/realtest-preload.ts', 'test/helpers/p2cd-fetch-stub.ts']) {
     const source = fs.readFileSync(path.join(ROOT, rel), 'utf8');
     assert.match(source, /dist\/src\/infra\/outbound-http\.js/, rel);
     assert.doesNotMatch(source, /from '\.\.\/\.\.\/src\/infra\/outbound-http\.js'/, rel);

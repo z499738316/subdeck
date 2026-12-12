@@ -13,15 +13,15 @@ import {
   tableCount,
   hiddenAggregateCount,
   etagOf,
-} from './helpers/b3b-app.js';
+} from './helpers/b3b-app.ts';
 import {
   seedResource,
   seedAiResource,
   seedAggregate,
   seedSubscriptionState,
   seedSubscriptionAccessToken,
-} from './helpers/b3b-seed.js';
-import { startSubstoreStub } from './helpers/b3b-stubs.js';
+} from './helpers/b3b-seed.ts';
+import { startSubstoreStub } from './helpers/b3b-stubs.ts';
 import { createAggregateRepository } from '../src/modules/b3b/aggregates/repository.js';
 
 type B3bContext = Awaited<ReturnType<typeof createB3bApp>>;

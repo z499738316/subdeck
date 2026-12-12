@@ -14,7 +14,7 @@ import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type { BuiltApp, RouteManifestEntry } from '../src/composition/fastify-app.js';
 import { API_ROUTES, API_SCHEMAS } from '../src/http/fastify/contracts/index.js';
-import { closeB5b, createB5bApp } from './helpers/b5b-app.js';
+import { closeB5b, createB5bApp } from './helpers/b5b-app.ts';
 
 type B5bContext = Awaited<ReturnType<typeof createB5bApp>>;
 type ManifestConfig = {

@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { generateSecretKey } from '../src/platform/crypto.js';
 
-import { sendJson, startFakeServer } from './helpers/fake-http-server.js';
+import { sendJson, startFakeServer } from './helpers/fake-http-server.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-ai-nonchat-http-'));

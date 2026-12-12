@@ -3,20 +3,20 @@ import assert from 'node:assert/strict';
 import type { Database } from 'node:sqlite';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { assertNoStore, closeB3c, createB3cApp, json, tableCount } from './helpers/b3c-app.js';
+import { assertNoStore, closeB3c, createB3cApp, json, tableCount } from './helpers/b3c-app.ts';
 import {
   createFetchStub,
   createSubstoreStub,
   dnsStub,
   responseText,
   throwingFetch,
-} from './helpers/b3c-stubs.js';
+} from './helpers/b3c-stubs.ts';
 import {
   bookSource,
   seedBookSourceResource,
   seedSubscriptionState,
   seedTvboxResource,
-} from './helpers/b3c-seed.js';
+} from './helpers/b3c-seed.ts';
 import { sha1Hex } from '../src/modules/b3c/hash.js';
 import { signatureOf } from '../src/modules/b3c/subscription/helpers.js';
 

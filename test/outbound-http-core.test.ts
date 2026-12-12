@@ -29,7 +29,7 @@ import {
   startHttpsServer,
   withConnectRecorder,
   withTlsCa,
-} from './helpers/outbound-testkit.js';
+} from './helpers/outbound-testkit.ts';
 
 const SENTINEL_PUBLIC = '93.184.216.34';
 const HAS_OPENSSL = opensslAvailable();

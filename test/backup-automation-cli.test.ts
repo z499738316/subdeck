@@ -10,8 +10,8 @@ import { EventEmitter } from 'node:events';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { closeB3b } from './helpers/b3b-app.js';
-import { createBackupApp } from './helpers/backup-app.js';
+import { closeB3b } from './helpers/b3b-app.ts';
+import { createBackupApp } from './helpers/backup-app.ts';
 import { initDb } from '../src/platform/db.js';
 import { createTempRegistry, installSignalCleanup } from '../dist/scripts/backup-decrypt.mjs';
 

@@ -21,7 +21,7 @@ import {
   NOTIFICATION_EVENTS,
 } from '../src/modules/b3b/notifications/channels.js';
 import type { PlatformDatabase } from '../src/types/db.js';
-import { closeB4, createB4App, json } from './helpers/b4-app.js';
+import { closeB4, createB4App, json } from './helpers/b4-app.ts';
 
 const CANARY = 'CANARY-secret-node.example.com?token=sk-live-123';
 

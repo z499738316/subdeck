@@ -11,9 +11,9 @@ import assert from 'node:assert/strict';
 import type http from 'node:http';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { closeB4, createB4App } from './helpers/b4-app.js';
-import { seedStatusPage } from './helpers/b4-fixtures.js';
-import { rawRequest } from './helpers/b4-raw-http.js';
+import { closeB4, createB4App } from './helpers/b4-app.ts';
+import { seedStatusPage } from './helpers/b4-fixtures.ts';
+import { rawRequest } from './helpers/b4-raw-http.ts';
 import { handleStatusPage } from '../src/http/fastify/routes/b4-external-routes.js';
 
 const CSP = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";

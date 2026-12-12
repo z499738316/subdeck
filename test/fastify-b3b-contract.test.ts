@@ -8,8 +8,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { API_ROUTES, API_SCHEMAS } from '../src/http/fastify/contracts/index.js';
-import { closeB3b, createB3bApp, json } from './helpers/b3b-app.js';
-import { seedAiResource } from './helpers/b3b-seed.js';
+import { closeB3b, createB3bApp, json } from './helpers/b3b-app.ts';
+import { seedAiResource } from './helpers/b3b-seed.ts';
 
 type B3bContext = Awaited<ReturnType<typeof createB3bApp>>;
 type HttpResult = {

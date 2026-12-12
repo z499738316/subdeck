@@ -8,9 +8,9 @@ import {
   createB3bApp,
   json,
   tableCount,
-} from './helpers/b3b-app.js';
-import { seedResource } from './helpers/b3b-seed.js';
-import { PUBLIC_TEST_URL, fetchFailing, fetchReturning } from './helpers/b3b-resources-fixtures.js';
+} from './helpers/b3b-app.ts';
+import { seedResource } from './helpers/b3b-seed.ts';
+import { PUBLIC_TEST_URL, fetchFailing, fetchReturning } from './helpers/b3b-resources-fixtures.ts';
 
 type B3bContext = Awaited<ReturnType<typeof createB3bApp>>;
 type HttpResult = {

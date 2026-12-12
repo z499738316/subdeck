@@ -14,9 +14,9 @@ import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import type http from 'node:http';
-import { createB4App, closeB4, makeTempDir } from './helpers/b4-app.js';
-import { seedAgentAssets, seedAgentVersionDir } from './helpers/b4-fixtures.js';
-import { rawRequest } from './helpers/b4-raw-http.js';
+import { createB4App, closeB4, makeTempDir } from './helpers/b4-app.ts';
+import { seedAgentAssets, seedAgentVersionDir } from './helpers/b4-fixtures.ts';
+import { rawRequest } from './helpers/b4-raw-http.ts';
 import { AGENT_VERSION } from '../src/shared/agent-version.js';
 
 const OLD_VERSION = '2.10.2';

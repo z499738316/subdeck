@@ -18,8 +18,8 @@ import type { BuiltApp } from '../src/composition/fastify-app.js';
 import { buildApp } from '../src/composition/fastify-app.js';
 import { generateSecretKey } from '../src/platform/crypto.js';
 import { initDb } from '../src/platform/db.js';
-import { rawRequest } from './helpers/b4-raw-http.js';
-import { seedAggregate } from './helpers/b3b-seed.js';
+import { rawRequest } from './helpers/b4-raw-http.ts';
+import { seedAggregate } from './helpers/b3b-seed.ts';
 
 type RawOptions = { method?: string; headers?: Record<string, string>; body?: string };
 type RawResponse = {

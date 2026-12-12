@@ -12,8 +12,8 @@ import { fileURLToPath } from 'node:url';
 import { initDb } from '../src/platform/db.js';
 import { decryptCiphertext } from '../src/platform/crypto.js';
 import { buildApp } from '../src/composition/fastify-app.js';
-import { closeB3a, createB3aApp, inject, setupAdmin } from './helpers/b3a-app.js';
-import { createFixture, sha256File } from './fixtures/2.10.2/seed.mjs';
+import { closeB3a, createB3aApp, inject, setupAdmin } from './helpers/b3a-app.ts';
+import { createFixture, sha256File } from './fixtures/2.10.2/seed.ts';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MIGRATE_CLI = path.join(REPO_ROOT, 'dist/scripts/migrate-2.10.2-to-3.0.mjs');

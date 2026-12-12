@@ -7,10 +7,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Database } from 'node:sqlite';
-import { startSyntheticInstance } from './helpers/p2cd-instance.js';
+import { startSyntheticInstance } from './helpers/p2cd-instance.ts';
 import { generateSecretKey } from '../src/platform/crypto.js';
 import { subscriptionIdForName } from '../src/modules/b3b/subscription-id.js';
-import { startSubstoreStub } from './helpers/substore-stub-engine.js';
+import { startSubstoreStub } from './helpers/substore-stub-engine.ts';
 import {
   ageCache,
   createAggregateViaApi,
@@ -20,7 +20,7 @@ import {
   readCacheRow,
   setSubscriptionEnabled,
   waitFor,
-} from './helpers/subscription-content-cache.js';
+} from './helpers/subscription-content-cache.ts';
 
 const C0 = 'proxies:\n- name: scf-del-c0\n  type: ss\n';
 const C1 = 'proxies:\n- name: scf-del-c1\n  type: ss\n';

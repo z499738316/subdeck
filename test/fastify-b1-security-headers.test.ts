@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import test, { after, before } from 'node:test';
 import { buildApp } from '../src/composition/fastify-app.js';
-import { createStaticFixture } from './helpers/static-fixture.js';
-import { createStubAuthService } from './helpers/fastify-test-app.js';
+import { createStaticFixture } from './helpers/static-fixture.ts';
+import { createStubAuthService } from './helpers/fastify-test-app.ts';
 
 type TestHandler = (...args: never[]) => unknown;
 type RouteRegistrar = {

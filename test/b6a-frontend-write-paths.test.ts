@@ -5,8 +5,8 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { closeB3b, createB3bApp, json } from './helpers/b3b-app.js';
-import { PUBLIC_TEST_URL, fetchReturning } from './helpers/b3b-resources-fixtures.js';
+import { closeB3b, createB3bApp, json } from './helpers/b3b-app.ts';
+import { PUBLIC_TEST_URL, fetchReturning } from './helpers/b3b-resources-fixtures.ts';
 
 type HttpResult = {
   statusCode: number;

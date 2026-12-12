@@ -10,8 +10,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { closeB4, createB4App } from './helpers/b4-app.js';
-import { createStaticFixture } from './helpers/static-fixture.js';
+import { closeB4, createB4App } from './helpers/b4-app.ts';
+import { createStaticFixture } from './helpers/static-fixture.ts';
 import { VERSION } from '../src/infra/config.js';
 
 type B4Context = Awaited<ReturnType<typeof createB4App>>;

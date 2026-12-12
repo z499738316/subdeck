@@ -21,7 +21,7 @@ import {
   countSensitiveEquality,
   forEachEqualityValue,
 } from '../tools/fixture/sensitive-equality.mjs';
-import { createSyntheticSource } from './helpers/fixture-source.js';
+import { createSyntheticSource } from './helpers/fixture-source.ts';
 
 type SyntheticSource = ReturnType<typeof createSyntheticSource>;
 

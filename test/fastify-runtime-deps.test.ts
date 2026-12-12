@@ -10,8 +10,8 @@ import {
   findRuntimeImportViolations,
   listRuntimeSourceFiles,
   runtimeDependencyKeys,
-} from './helpers/runtime-deps.js';
-import { assertDockerRuntimeContract } from './helpers/docker-runtime-contract.js';
+} from './helpers/runtime-deps.ts';
+import { assertDockerRuntimeContract } from './helpers/docker-runtime-contract.ts';
 
 /*
  * AC-02 / AC-10：运行时依赖白名单、锁文件一致、无旧静态插件、

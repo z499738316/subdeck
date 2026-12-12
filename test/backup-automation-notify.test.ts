@@ -6,8 +6,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { closeB3b } from './helpers/b3b-app.js';
-import { createBackupApp } from './helpers/backup-app.js';
+import { closeB3b } from './helpers/b3b-app.ts';
+import { createBackupApp } from './helpers/backup-app.ts';
 import {
   DEFAULT_CHANNEL_EVENTS,
   EVENT_LABELS,

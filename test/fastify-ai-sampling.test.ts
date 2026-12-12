@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import type { Database } from 'node:sqlite';
 import test from 'node:test';
-import { createPatContext } from './helpers/pat-app.js';
+import { createPatContext } from './helpers/pat-app.ts';
 
 interface SampleOverride {
   createdAt?: string;

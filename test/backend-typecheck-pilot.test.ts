@@ -1806,13 +1806,19 @@ test('typecheck:backend 可运行且声明所用配置', () => {
       .filter(Boolean)
       .map((line) => path.resolve(line)),
   );
-  const diskTs = fs
-    .readdirSync(path.join(ROOT, 'test'))
-    .filter((name) => name.endsWith('.test.ts'))
+  const diskEntries = fs
+    .readdirSync(path.join(ROOT, 'test'), { recursive: true })
+    .map((name) => String(name))
     .sort();
-  assert.ok(diskTs.length > 0, '磁盘上应有已迁移的 test/*.test.ts');
+  const diskTs = diskEntries.filter((name) => name.endsWith('.ts'));
+  assert.equal(diskTs.length, 373, '磁盘上应有 373 个 test/**/*.ts');
+  assert.deepEqual(
+    diskEntries.filter((name) => /\.(js|mjs)$/.test(name)),
+    [],
+    'test/** 不得残留 .js/.mjs',
+  );
   const missing = diskTs.filter((name) => !listed.has(path.join(ROOT, 'test', name)));
-  assert.deepEqual(missing, [], 'tsconfig.test.json program 缺少 test/*.test.ts');
+  assert.deepEqual(missing, [], 'tsconfig.test.json program 缺少 test/**/*.ts');
 });
 
 test('本地声明不可省略：仅 @types/node 时 Database 解析失败，加入声明后通过', (t) => {

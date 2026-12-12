@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import type { Database } from 'node:sqlite';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { auditRows, closeB3c, createB3cApp, json, waitFor } from './helpers/b3c-app.js';
+import { auditRows, closeB3c, createB3cApp, json, waitFor } from './helpers/b3c-app.ts';
 import {
   createClock,
   createFetchStub,
@@ -11,9 +11,9 @@ import {
   dnsStub,
   hangingFetch,
   responseText,
-} from './helpers/b3c-stubs.js';
-import { bookSource, seedBookSourceResource } from './helpers/b3c-seed.js';
-import { csvHeaderRows, parseCsv } from './helpers/b3c-csv.js';
+} from './helpers/b3c-stubs.ts';
+import { bookSource, seedBookSourceResource } from './helpers/b3c-seed.ts';
+import { csvHeaderRows, parseCsv } from './helpers/b3c-csv.ts';
 
 const HASH_A = 'a'.repeat(40);
 const HASH_B = 'b'.repeat(40);

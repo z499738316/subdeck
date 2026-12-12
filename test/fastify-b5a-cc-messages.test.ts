@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { headersOnlyRequest, rawRequest } from './helpers/b4-raw-http.js';
+import { headersOnlyRequest, rawRequest } from './helpers/b4-raw-http.ts';
 import {
   accessLogRows,
   closeB5a,
@@ -13,7 +13,7 @@ import {
   seedAiAggregate,
   seedAiResource,
   seedUpstreamKey,
-} from './helpers/b5a-app.js';
+} from './helpers/b5a-app.ts';
 
 type CreateB5aAppSeam = (options?: B5aOptions) => Promise<Context>;
 type B5aContext = Awaited<ReturnType<typeof createB5aApp>>;

@@ -9,8 +9,8 @@ import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { closeB3b } from './helpers/b3b-app.js';
-import { backupFiles, createBackupApp, createFakeWebdav, DAV_DIR } from './helpers/backup-app.js';
+import { closeB3b } from './helpers/b3b-app.ts';
+import { backupFiles, createBackupApp, createFakeWebdav, DAV_DIR } from './helpers/backup-app.ts';
 import { createWebdavClient } from '../src/modules/backup/webdav/client.js';
 
 const USER = 'dav-test-user';

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { Database } from 'node:sqlite';
-import { createSyntheticSource } from './helpers/fixture-source.js';
+import { createSyntheticSource } from './helpers/fixture-source.ts';
 import { FixtureError, generateFixture } from '../tools/fixture-snapshot.mjs';
 import {
   assertMatrixCoverage,

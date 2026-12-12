@@ -12,9 +12,9 @@ import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import type http from 'node:http';
-import { auditRows, closeB4, createB4App } from './helpers/b4-app.js';
-import { seedHost } from './helpers/b4-fixtures.js';
-import { rawRequest } from './helpers/b4-raw-http.js';
+import { auditRows, closeB4, createB4App } from './helpers/b4-app.ts';
+import { seedHost } from './helpers/b4-fixtures.ts';
+import { rawRequest } from './helpers/b4-raw-http.ts';
 
 const BASE = 'https://example.test';
 const UNKNOWN_ID = 'A'.repeat(32);

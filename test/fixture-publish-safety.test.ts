@@ -6,8 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createSyntheticSource } from './helpers/fixture-source.js';
-import { buildChildEnv } from './helpers/fixture-instance.js';
+import { createSyntheticSource } from './helpers/fixture-source.ts';
+import { buildChildEnv } from './helpers/fixture-instance.ts';
 import { FixtureError, generateFixture } from '../tools/fixture-snapshot.mjs';
 import { fileDigest } from '../tools/fixture/manifest.mjs';
 import {

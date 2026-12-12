@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import test, { after, before } from 'node:test';
 import { buildApp } from '../src/composition/fastify-app.js';
-import { createStubAuthService } from './helpers/fastify-test-app.js';
+import { createStubAuthService } from './helpers/fastify-test-app.ts';
 import { sanitizeAccessPath } from '../src/http/fastify/access-log.js';
 
 type AccessLogRecord = {

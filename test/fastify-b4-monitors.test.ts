@@ -20,8 +20,8 @@ import {
   findForbiddenKeys,
   json,
   tableCount,
-} from './helpers/b4-app.js';
-import { seedHeartbeat, seedMonitor, seedStatusPage } from './helpers/b4-fixtures.js';
+} from './helpers/b4-app.ts';
+import { seedHeartbeat, seedMonitor, seedStatusPage } from './helpers/b4-fixtures.ts';
 
 const PING_SUPPORTED = Object.freeze({ supported: true, checked: true });
 const PING_UNSUPPORTED = Object.freeze({ supported: false, checked: true });

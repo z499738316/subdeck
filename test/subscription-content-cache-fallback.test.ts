@@ -2,8 +2,8 @@
 // 真实 server.js + 本机桩引擎 + 临时 DATA_DIR；数据前缀 scf-，用后清理。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { startSyntheticInstance } from './helpers/p2cd-instance.js';
-import { startSubstoreStub } from './helpers/substore-stub-engine.js';
+import { startSyntheticInstance } from './helpers/p2cd-instance.ts';
+import { startSubstoreStub } from './helpers/substore-stub-engine.ts';
 import {
   ageCache,
   cacheHeaderValues,
@@ -15,7 +15,7 @@ import {
   setAggregateExpired,
   setSubscriptionEnabled,
   updateCacheFields,
-} from './helpers/subscription-content-cache.js';
+} from './helpers/subscription-content-cache.ts';
 
 const SOURCE = 'scf-sub-a';
 const C0 = 'proxies:\n- name: scf-c0\n  type: ss\n';

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { closeB5b, createB5bApp, rpc, startMcpStub } from './helpers/b5b-app.js';
+import { closeB5b, createB5bApp, rpc, startMcpStub } from './helpers/b5b-app.ts';
 
 type RpcSeam = (
   base: string,

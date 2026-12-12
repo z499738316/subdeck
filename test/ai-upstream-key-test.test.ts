@@ -23,8 +23,8 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-ai-key-test-'));
 generateSecretKey(path.join(dataDir, 'secret.key'));
 process.env.DATA_DIR = dataDir;
 
-const { startSyntheticInstance } = await import('./helpers/p2cd-instance.js');
-const { startFakeServer, sendJson } = await import('./helpers/fake-http-server.js');
+const { startSyntheticInstance } = await import('./helpers/p2cd-instance.ts');
+const { startFakeServer, sendJson } = await import('./helpers/fake-http-server.ts');
 const { testAiUpstreamKey } = await import('../src/modules/ai-gateway/test-upstream.js');
 
 type SqliteDatabase = InstanceType<typeof Database>;

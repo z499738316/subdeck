@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import type { TestContext } from 'node:test';
 import test from 'node:test';
-import { auditRows, closeB4, createB4App, json } from './helpers/b4-app.js';
+import { auditRows, closeB4, createB4App, json } from './helpers/b4-app.ts';
 
 type HttpResult = {
   statusCode: number;

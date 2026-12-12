@@ -27,7 +27,7 @@ import {
 } from '../tools/fixture/sensitive-equality.mjs';
 import { generateFixture } from '../tools/fixture-snapshot.mjs';
 import { verifyFixture } from '../tools/fixture/verify.mjs';
-import { createSyntheticSource } from './helpers/fixture-source.js';
+import { createSyntheticSource } from './helpers/fixture-source.ts';
 
 const TEXT_COUNTERS = [
   'scrypt',

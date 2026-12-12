@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { budgetPeriodRange } from '../src/shared/ai/budget-config.js';
 import { computeBudgetPrediction } from '../src/shared/ai/budget-forecast.js';
-import { closeB3c, createB3cApp, json } from './helpers/b3c-app.js';
-import { seedAggregate, seedUsageCounter } from './helpers/b3c-seed.js';
+import { closeB3c, createB3cApp, json } from './helpers/b3c-app.ts';
+import { seedAggregate, seedUsageCounter } from './helpers/b3c-seed.ts';
 
 const NOON = Date.parse('2026-12-15T04:00:00.000Z'); // 北京 12:00，日周期 50%
 const DAY_RANGE = budgetPeriodRange('day', NOON);

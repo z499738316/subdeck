@@ -22,10 +22,10 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-mcp-endpoints-'));
 // 3.0 空库不生成 secret.key；MCP 端点配置加密需要配对 key（见 schema-3.0 §9）。
 generateSecretKey(path.join(dataDir, 'secret.key'));
-const stdioFixture = path.join(dataDir, 'mcp-mock-stdio.mjs');
-fs.copyFileSync(path.join(root, 'test/fixtures/mcp-mock-stdio.mjs'), stdioFixture);
-const httpFixture = path.join(root, 'test/fixtures/mcp-mock-http.mjs');
-const wsFixture = path.join(root, 'test/fixtures/mcp-mock-ws.mjs');
+const stdioFixture = path.join(dataDir, 'mcp-mock-stdio.ts');
+fs.copyFileSync(path.join(root, 'test/fixtures/mcp-mock-stdio.ts'), stdioFixture);
+const httpFixture = path.join(root, 'test/fixtures/mcp-mock-http.ts');
+const wsFixture = path.join(root, 'test/fixtures/mcp-mock-ws.ts');
 
 let child: ChildProcess | null = null;
 let base = '';

@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { auditRows, closeB3c, createB3cApp, json, makeTempDir } from './helpers/b3c-app.js';
-import { createSubstoreStub, hangingFetch } from './helpers/b3c-stubs.js';
-import { seedTvboxResource } from './helpers/b3c-seed.js';
+import { auditRows, closeB3c, createB3cApp, json, makeTempDir } from './helpers/b3c-app.ts';
+import { createSubstoreStub, hangingFetch } from './helpers/b3c-stubs.ts';
+import { seedTvboxResource } from './helpers/b3c-seed.ts';
 import { initDb } from '../src/platform/db.js';
 import { createTvboxRuns } from '../src/modules/b3c/tvbox/run.js';
 import type { TvboxProbeOptions } from '../src/modules/b3c/tvbox/probe.js';

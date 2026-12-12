@@ -2,7 +2,7 @@
 // 全部为本地临时实例与测试假值；不访问真实外网。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { closeB3b, createB3bApp, json } from './helpers/b3b-app.js';
+import { closeB3b, createB3bApp, json } from './helpers/b3b-app.ts';
 
 const A = 'pub-key-alpha-token-0001';
 const B = 'pub-key-bravo-token-0002';

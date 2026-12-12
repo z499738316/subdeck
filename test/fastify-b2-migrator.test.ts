@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { Database } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { createFixture, removeDir, sha256File, tableCounts } from './fixtures/2.10.2/seed.mjs';
+import { createFixture, removeDir, sha256File, tableCounts } from './fixtures/2.10.2/seed.ts';
 import { COPY_ORDER } from '../src/platform/migrator/mapping.js';
 import { RESET_TABLES } from '../src/platform/migrator/plan.js';
 import { CIPHERTEXT_COLUMNS, SETTINGS_CIPHERTEXT_KEYS } from '../src/platform/crypto.js';

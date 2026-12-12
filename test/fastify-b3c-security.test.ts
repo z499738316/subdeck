@@ -2,21 +2,21 @@
 import assert from 'node:assert/strict';
 import type { Database } from 'node:sqlite';
 import test from 'node:test';
-import { closeB3c, createB3cApp, json, waitFor } from './helpers/b3c-app.js';
+import { closeB3c, createB3cApp, json, waitFor } from './helpers/b3c-app.ts';
 import {
   createFetchStub,
   createNotificationStub,
   createSubstoreStub,
   dnsStub,
   responseText,
-} from './helpers/b3c-stubs.js';
+} from './helpers/b3c-stubs.ts';
 import {
   bookSource,
   cryptoFor,
   seedAiKey,
   seedAiModel,
   seedBookSourceResource,
-} from './helpers/b3c-seed.js';
+} from './helpers/b3c-seed.ts';
 import { sha1Hex } from '../src/modules/b3c/hash.js';
 
 const SENTINEL_HOST = 'secret-upstream.example.test';

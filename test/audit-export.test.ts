@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { auditRowsToCsv, auditExportFilename } from '../src/modules/logs/audit-export.js';
-import { closeB3b, createB3bApp } from './helpers/b3b-app.js';
+import { closeB3b, createB3bApp } from './helpers/b3b-app.ts';
 
 function insertAudit(
   db: Awaited<ReturnType<typeof createB3bApp>>['db'],

@@ -14,8 +14,8 @@ import {
   buildTransportOptions,
   sendSmtpMail,
 } from '../src/modules/notifications/delivery/smtp.js';
-import { createTestCert, opensslAvailable, withTlsCa } from './helpers/outbound-testkit.js';
-import { startSmtpStub } from './helpers/smtp-stub-server.js';
+import { createTestCert, opensslAvailable, withTlsCa } from './helpers/outbound-testkit.ts';
+import { startSmtpStub } from './helpers/smtp-stub-server.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HAS_OPENSSL = opensslAvailable();

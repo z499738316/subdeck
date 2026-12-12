@@ -14,7 +14,7 @@ import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { cleanupTempDir, createTempDir } from './helpers/temp-dir.js';
+import { cleanupTempDir, createTempDir } from './helpers/temp-dir.ts';
 import { generateSecretKey } from '../src/platform/crypto.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');

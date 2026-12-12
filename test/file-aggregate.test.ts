@@ -3,7 +3,7 @@
 // 内容合并矩阵见 file-aggregate-public.test.js。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { startSyntheticInstance } from './helpers/p2cd-instance.js';
+import { startSyntheticInstance } from './helpers/p2cd-instance.ts';
 import { SLUG_PREFIXES } from '../src/shared/slug.js';
 
 type Instance = Awaited<ReturnType<typeof startSyntheticInstance>>;

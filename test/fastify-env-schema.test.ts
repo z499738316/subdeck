@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { buildApp } from '../src/composition/fastify-app.js';
-import { createStaticFixture } from './helpers/static-fixture.js';
+import { createStaticFixture } from './helpers/static-fixture.ts';
 import { VERSION } from '../src/infra/config.js';
 
 type TestApp = Omit<Awaited<ReturnType<typeof buildApp>>, 'listen'> & {

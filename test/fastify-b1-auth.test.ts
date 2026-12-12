@@ -5,9 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { buildApp } from '../src/composition/fastify-app.js';
-import { createStaticFixture } from './helpers/static-fixture.js';
-import { createStubAuthService } from './helpers/fastify-test-app.js';
-import { cookieHeader, readCookie, request } from './helpers/fastify-instance.js';
+import { createStaticFixture } from './helpers/static-fixture.ts';
+import { createStubAuthService } from './helpers/fastify-test-app.ts';
+import { cookieHeader, readCookie, request } from './helpers/fastify-instance.ts';
 
 type InjectOptions = {
   method: string;

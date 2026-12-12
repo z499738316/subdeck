@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test, { after, before } from 'node:test';
 import { buildApp } from '../src/composition/fastify-app.js';
-import { createStaticFixture } from './helpers/static-fixture.js';
-import { createStubAuthService } from './helpers/fastify-test-app.js';
-import { request } from './helpers/fastify-instance.js';
+import { createStaticFixture } from './helpers/static-fixture.ts';
+import { createStubAuthService } from './helpers/fastify-test-app.ts';
+import { request } from './helpers/fastify-instance.ts';
 
 type ErrorPayload = {
   error: { code: string; fieldErrors: unknown[]; requestId: string; path?: unknown };

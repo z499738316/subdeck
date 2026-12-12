@@ -8,7 +8,7 @@ import {
   seedAiAggregate,
   seedAiResource,
   seedUpstreamKey,
-} from './helpers/b5a-app.js';
+} from './helpers/b5a-app.ts';
 
 type CreateB5aAppSeam = (options?: B5aOptions) => Promise<Context>;
 type B5aContext = Awaited<ReturnType<typeof createB5aApp>>;

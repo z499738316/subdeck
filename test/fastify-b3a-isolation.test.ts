@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { initDb } from '../src/platform/db.js';
 import { decryptCiphertext, generateSecretKey } from '../src/platform/crypto.js';
 import { buildApp } from '../src/composition/fastify-app.js';
-import { inject, makeTempDir, sessionCookie } from './helpers/b3a-app.js';
+import { inject, makeTempDir, sessionCookie } from './helpers/b3a-app.ts';
 import type { PlatformDatabase } from '../src/types/db.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');

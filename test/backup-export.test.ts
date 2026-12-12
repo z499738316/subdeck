@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { gunzipSync } from 'node:zlib';
 import test from 'node:test';
-import { closeB3b, createB3bApp } from './helpers/b3b-app.js';
+import { closeB3b, createB3bApp } from './helpers/b3b-app.ts';
 
 type HttpResponse = {
   statusCode: number;

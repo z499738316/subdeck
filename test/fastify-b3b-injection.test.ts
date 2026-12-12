@@ -12,8 +12,8 @@ import type { TestContext } from 'node:test';
 import { initDb } from '../src/platform/db.js';
 import { buildApp } from '../src/composition/fastify-app.js';
 import type { RuntimeServiceOptions } from '../src/composition/runtime-services.js';
-import { json, requestWith } from './helpers/b3b-app.js';
-import { textResponse } from './helpers/b3b-resources-fixtures.js';
+import { json, requestWith } from './helpers/b3b-app.ts';
+import { textResponse } from './helpers/b3b-resources-fixtures.ts';
 
 type Db = ReturnType<typeof initDb>['db'];
 type AuthServicePort = NonNullable<RuntimeServiceOptions['authService']>;

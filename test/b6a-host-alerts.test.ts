@@ -20,8 +20,8 @@ const { createB3bCrypto } = await import('../src/modules/b3b/crypto.js');
 const { createNotificationDispatcher } = await import('../src/modules/b6a/notifications.js');
 const { HOST_OFFLINE_WINDOW_MS, createHostAlertState, runHostAlertCycle } =
   await import('../src/modules/b6a/host-alerts.js');
-const { seedHost, seedHostSample } = await import('./helpers/b4-fixtures.js');
-const { seedChannel } = await import('./helpers/b3b-seed.js');
+const { seedHost, seedHostSample } = await import('./helpers/b4-fixtures.ts');
+const { seedChannel } = await import('./helpers/b3b-seed.ts');
 
 type World = ReturnType<typeof createWorld>;
 type CycleOptions = NonNullable<Parameters<typeof runHostAlertCycle>[0]>;

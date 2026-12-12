@@ -5,8 +5,8 @@ import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { Database } from 'node:sqlite';
 import type { SQLInputValue } from 'node:sqlite';
-import { MARKERS } from './helpers/fixture-synthetic.js';
-import { createSyntheticSource } from './helpers/fixture-source.js';
+import { MARKERS } from './helpers/fixture-synthetic.ts';
+import { createSyntheticSource } from './helpers/fixture-source.ts';
 import { generateFixture } from '../tools/fixture-snapshot.mjs';
 import { decryptWithKey, sha1Hex, sha256Hex, stableStringify } from '../tools/fixture/crypto.mjs';
 import {

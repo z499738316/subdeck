@@ -17,7 +17,7 @@ import {
   createFixtureInstance,
   fixtureExists,
   loadFixtureManifest,
-} from './helpers/fixture-instance.js';
+} from './helpers/fixture-instance.ts';
 
 type FixtureInstance = Awaited<ReturnType<typeof createFixtureInstance>>;
 type MutableManifest = { output: { db: { file: string }; secret_key: { file: string } } };

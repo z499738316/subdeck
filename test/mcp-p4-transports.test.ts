@@ -12,7 +12,7 @@ import type { ChildProcess } from 'node:child_process';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Duplex } from 'node:stream';
 
-import { startSyntheticInstance } from './helpers/p2cd-instance.js';
+import { startSyntheticInstance } from './helpers/p2cd-instance.ts';
 import { generateSecretKey } from '../src/platform/crypto.js';
 
 type Instance = Awaited<ReturnType<typeof startSyntheticInstance>>;
@@ -48,7 +48,7 @@ type CustomServer = { server: http.Server; port: number };
  * P4 迁移回归：MCP 上游四种传输（stdio / http / sse / ws）回环 stub 测试。
  *
  * - 每个传输至少覆盖成功、错误映射、边界/资源上限；
- * - 全部上游都在 127.0.0.1 回环内：复用 test/fixtures/mcp-mock-*.mjs，
+ * - 全部上游都在 127.0.0.1 回环内：复用 test/fixtures/mcp-mock-*.ts，
  *   需要特殊行为（4xx/5xx、4 MB / 1 MB 上限、SSE 断线重连、WS 断线）时
  *   在本文件内起回环服务；stdio 特殊脚本写到 mkdtemp 目录；
  * - 用 startSyntheticInstance 起隔离实例（preload:false，让子进程能访问回环
@@ -59,11 +59,11 @@ type CustomServer = { server: http.Server; port: number };
  */
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const httpFixture = path.join(root, 'test/fixtures/mcp-mock-http.mjs');
-const wsFixture = path.join(root, 'test/fixtures/mcp-mock-ws.mjs');
+const httpFixture = path.join(root, 'test/fixtures/mcp-mock-http.ts');
+const wsFixture = path.join(root, 'test/fixtures/mcp-mock-ws.ts');
 const scriptsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-mcp-p4-scripts-'));
-const stdioFixture = path.join(scriptsDir, 'mcp-mock-stdio.mjs');
-fs.copyFileSync(path.join(root, 'test/fixtures/mcp-mock-stdio.mjs'), stdioFixture);
+const stdioFixture = path.join(scriptsDir, 'mcp-mock-stdio.ts');
+fs.copyFileSync(path.join(root, 'test/fixtures/mcp-mock-stdio.ts'), stdioFixture);
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
 let instance: InstanceWithRequest | null = null;

@@ -18,7 +18,7 @@ import {
   countSensitiveEquality,
 } from '../tools/fixture/sensitive-equality.mjs';
 import { generateFixture } from '../tools/fixture-snapshot.mjs';
-import { createSyntheticSource } from './helpers/fixture-source.js';
+import { createSyntheticSource } from './helpers/fixture-source.ts';
 
 type MultiMatcher = ReturnType<typeof buildMultiMatcher>;
 

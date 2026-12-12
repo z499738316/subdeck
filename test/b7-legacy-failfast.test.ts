@@ -12,9 +12,9 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { Database } from 'node:sqlite';
-import { createFixture, sha256File } from './fixtures/2.10.2/seed.mjs';
+import { createFixture, sha256File } from './fixtures/2.10.2/seed.ts';
 import { buildApp } from '../src/composition/fastify-app.js';
-import { createStaticFixture } from './helpers/static-fixture.js';
+import { createStaticFixture } from './helpers/static-fixture.ts';
 
 type ExitInfo = { code: number | null; signal: NodeJS.Signals | null };
 type InjectResult = {

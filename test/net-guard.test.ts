@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cleanupTempDir, createTempDir } from './helpers/temp-dir.js';
+import { cleanupTempDir, createTempDir } from './helpers/temp-dir.ts';
 
 type CleanupOptions = {
   prefix: string;

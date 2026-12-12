@@ -6,9 +6,9 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { API_ROUTES, API_SCHEMAS } from '../src/http/fastify/contracts/index.js';
-import { closeB3c, createB3cApp, json } from './helpers/b3c-app.js';
-import { createFetchStub, createSubstoreStub, responseText } from './helpers/b3c-stubs.js';
-import { bookSource, seedBookSourceResource } from './helpers/b3c-seed.js';
+import { closeB3c, createB3cApp, json } from './helpers/b3c-app.ts';
+import { createFetchStub, createSubstoreStub, responseText } from './helpers/b3c-stubs.ts';
+import { bookSource, seedBookSourceResource } from './helpers/b3c-seed.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const B3C_PREFIXES = [

@@ -1,7 +1,7 @@
 /* 公开聚合按 IP 限流：不认证也不能无限放大请求。 */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { closeB3b, createB3bApp } from './helpers/b3b-app.js';
+import { closeB3b, createB3bApp } from './helpers/b3b-app.ts';
 import { PUBLIC_RATE_LIMIT } from '../src/modules/b6a/public/plugin.js';
 
 test('公开聚合族：每 IP 每分钟 120 次，超出返回 429 且带 Retry-After', async (t) => {

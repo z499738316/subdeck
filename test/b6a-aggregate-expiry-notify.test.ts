@@ -17,7 +17,7 @@ const { createB3bCrypto } = await import('../src/modules/b3b/crypto.js');
 const { createNotificationDispatcher } = await import('../src/modules/b6a/notifications.js');
 const { runAggregateExpiringNotices } = await import('../src/modules/b6a/expiry-notices.js');
 const { runAggregateExpiryCycle } = await import('../src/modules/b6a/tasks.js');
-const { seedAggregate } = await import('./helpers/b3b-seed.js');
+const { seedAggregate } = await import('./helpers/b3b-seed.ts');
 
 type World = ReturnType<typeof createWorld>;
 type CycleOptions = NonNullable<Parameters<typeof runAggregateExpiryCycle>[0]>;

@@ -2,8 +2,8 @@
 // 这里直接改临时库模拟「外部/隐藏同步」路径，专门验证签名失配不回退。
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { startSyntheticInstance } from './helpers/p2cd-instance.js';
-import { startSubstoreStub } from './helpers/substore-stub-engine.js';
+import { startSyntheticInstance } from './helpers/p2cd-instance.ts';
+import { startSubstoreStub } from './helpers/substore-stub-engine.ts';
 import {
   ageCache,
   createAggregateViaApi,
@@ -13,7 +13,7 @@ import {
   setAggregateSlug,
   setAggregateToken,
   setSubscriptionEnabled,
-} from './helpers/subscription-content-cache.js';
+} from './helpers/subscription-content-cache.ts';
 
 const SOURCE = 'scf-sub-a';
 const SOURCE_B = 'scf-sub-b';

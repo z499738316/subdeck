@@ -7,7 +7,7 @@ import test from 'node:test';
 import { runMonitorCycle } from '../src/modules/b6a/tasks-monitor.js';
 import { buildNotificationMessage } from '../src/modules/b6a/monitor-notify.js';
 import type { NotifyResult } from '../src/modules/b6a/monitor-notify.js';
-import { closeB4, createB4App, json } from './helpers/b4-app.js';
+import { closeB4, createB4App, json } from './helpers/b4-app.ts';
 
 const TARGET = 'http://192.0.2.7:8080/health';
 

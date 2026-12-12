@@ -16,7 +16,7 @@ import type { UpstreamDeps } from '../src/modules/b5b/mcp/upstream/upstream-http
 import { UpstreamError } from '../src/modules/b5b/mcp/upstream/upstream-http.js';
 import type { HttpError } from '../src/infra/errors.js';
 import { fetchRemoteText } from '../src/modules/tvbox/core/index.js';
-import { waitFor } from './helpers/outbound-testkit.js';
+import { waitFor } from './helpers/outbound-testkit.ts';
 
 const TARGET = 'http://unit.example.test/mcp';
 

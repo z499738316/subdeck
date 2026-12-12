@@ -9,7 +9,7 @@ import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import test from 'node:test';
 import type { IncomingMessage, RequestOptions, ServerResponse } from 'node:http';
-import { getPrivateIpv4, startHttpServer } from './helpers/monitor-probes.js';
+import { getPrivateIpv4, startHttpServer } from './helpers/monitor-probes.ts';
 import {
   assertionCountOf,
   evaluateBodyAssertions,

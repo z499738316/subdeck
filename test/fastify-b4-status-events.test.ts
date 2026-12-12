@@ -4,8 +4,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { auditRows, closeB4, createB4App, json } from './helpers/b4-app.js';
-import { patAuth } from './helpers/pat-app.js';
+import { auditRows, closeB4, createB4App, json } from './helpers/b4-app.ts';
+import { patAuth } from './helpers/pat-app.ts';
 import { insertEventUpdate } from '../src/modules/b4/status-events/store.js';
 
 const TARGET = 'http://192.0.2.7:8080/';

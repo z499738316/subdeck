@@ -12,7 +12,7 @@ import {
   createFixture,
   removeDir,
   sha256File as sha256FixtureFile,
-} from './fixtures/2.10.2/seed.mjs';
+} from './fixtures/2.10.2/seed.ts';
 
 /*
  * B2-AC-05：VACUUM INTO 备份、manifest 脱敏与权限、WAL 快照、缺 key 拒绝、

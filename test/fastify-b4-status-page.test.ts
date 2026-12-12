@@ -9,14 +9,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { auditRows, closeB4, createB4App } from './helpers/b4-app.js';
+import { auditRows, closeB4, createB4App } from './helpers/b4-app.ts';
 import {
   FIXTURE_STATUS_TOKEN,
   seedHeartbeat,
   seedMonitor,
   seedStatusPage,
-} from './helpers/b4-fixtures.js';
-import { rawRequest } from './helpers/b4-raw-http.js';
+} from './helpers/b4-fixtures.ts';
+import { rawRequest } from './helpers/b4-raw-http.ts';
 
 type CreateB4AppSeam = (options?: B4Options) => Promise<B4Context>;
 type HttpResult = {

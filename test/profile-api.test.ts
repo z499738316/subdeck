@@ -9,7 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { Database } from 'node:sqlite';
-import { startSubstoreStub } from './helpers/substore-stub-engine.js';
+import { startSubstoreStub } from './helpers/substore-stub-engine.ts';
 import { generateSecretKey } from '../src/platform/crypto.js';
 import { subscriptionIdForName } from '../src/modules/b3b/subscription-id.js';
 

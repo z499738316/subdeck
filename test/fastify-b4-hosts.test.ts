@@ -23,9 +23,9 @@ import {
   findForbiddenKeys,
   makeTempDir,
   tableCount,
-} from './helpers/b4-app.js';
-import { seedAgentAssets, seedHost, seedHostSample } from './helpers/b4-fixtures.js';
-import { rawRequest } from './helpers/b4-raw-http.js';
+} from './helpers/b4-app.ts';
+import { seedAgentAssets, seedHost, seedHostSample } from './helpers/b4-fixtures.ts';
+import { rawRequest } from './helpers/b4-raw-http.ts';
 
 const WRITE_BASE = 'https://agents.example.test';
 const ASSET_PREFIX = 'subdeck-b4-hosts-assets-';

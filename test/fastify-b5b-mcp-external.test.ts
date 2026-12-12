@@ -5,8 +5,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { rawRequest } from './helpers/b4-raw-http.js';
-import { closeB5b, createB5bApp } from './helpers/b5b-app.js';
+import { rawRequest } from './helpers/b4-raw-http.ts';
+import { closeB5b, createB5bApp } from './helpers/b5b-app.ts';
 
 type B5bContext = Awaited<ReturnType<typeof createB5bApp>>;
 type AppOptions = Parameters<typeof createB5bApp>[0];

@@ -8,9 +8,9 @@ import test from 'node:test';
 import { buildApp } from '../src/composition/fastify-app.js';
 import type { RuntimeServiceOptions } from '../src/composition/runtime-services.js';
 import { VERSION } from '../src/infra/config.js';
-import { createStaticFixture } from './helpers/static-fixture.js';
-import { createStubAuthService } from './helpers/fastify-test-app.js';
-import { headersOnlyRequest, rawRequest } from './helpers/b4-raw-http.js';
+import { createStaticFixture } from './helpers/static-fixture.ts';
+import { createStubAuthService } from './helpers/fastify-test-app.ts';
+import { headersOnlyRequest, rawRequest } from './helpers/b4-raw-http.ts';
 
 type AuthServicePort = NonNullable<RuntimeServiceOptions['authService']>;
 type StubAuthService = { [K in keyof AuthServicePort]?: unknown };

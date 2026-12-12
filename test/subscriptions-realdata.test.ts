@@ -6,13 +6,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { startSubstoreStub } from './helpers/substore-stub-engine.js';
+import { startSubstoreStub } from './helpers/substore-stub-engine.ts';
 import {
   REALTEST_DIR_ENV,
   assertExpectedMaster,
   realtestDirFromEnv,
   startRealCopyInstance,
-} from './helpers/realtest-instance.js';
+} from './helpers/realtest-instance.ts';
 
 type RealCopy = NonNullable<Awaited<ReturnType<typeof startRealCopyInstance>>>;
 type Instance = RealCopy['instance'];

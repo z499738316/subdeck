@@ -4,8 +4,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { createB3bApp, closeB3b, json, auditRows, findForbiddenKeys } from './helpers/b3b-app.js';
-import { seedAggregate } from './helpers/b3b-seed.js';
+import { createB3bApp, closeB3b, json, auditRows, findForbiddenKeys } from './helpers/b3b-app.ts';
+import { seedAggregate } from './helpers/b3b-seed.ts';
 
 type B3bContext = Awaited<ReturnType<typeof createB3bApp>>;
 type Db = B3bContext['db'];

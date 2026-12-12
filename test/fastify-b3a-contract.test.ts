@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import type { BuiltApp, RouteManifestEntry } from '../src/composition/fastify-app.js';
 import { buildApp } from '../src/composition/fastify-app.js';
 import { API_ROUTES, API_SCHEMAS } from '../src/http/fastify/contracts/index.js';
-import { closeB3a, createB3aApp, setupAdmin } from './helpers/b3a-app.js';
+import { closeB3a, createB3aApp, setupAdmin } from './helpers/b3a-app.ts';
 
 type InjectedResponse = {
   statusCode: number;

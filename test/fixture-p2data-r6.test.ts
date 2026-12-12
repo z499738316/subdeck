@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { Database } from 'node:sqlite';
-import { createSyntheticSource } from './helpers/fixture-source.js';
+import { createSyntheticSource } from './helpers/fixture-source.ts';
 import { generateFixture } from '../tools/fixture-snapshot.mjs';
 import { auditFixture, EXIT_OK } from '../tools/fixture-audit.mjs';
 import { PUBLIC_ENUM_COLUMNS, SENSITIVE_COLUMN_ACTIONS } from '../tools/fixture/constants.mjs';

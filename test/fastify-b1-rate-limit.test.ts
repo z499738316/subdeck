@@ -6,7 +6,7 @@ import test, { after } from 'node:test';
 import { buildApp } from '../src/composition/fastify-app.js';
 import { generateSecretKey } from '../src/platform/crypto.js';
 import { initDb } from '../src/platform/db.js';
-import { createStubAuthService } from './helpers/fastify-test-app.js';
+import { createStubAuthService } from './helpers/fastify-test-app.ts';
 
 type InjectOptions = {
   method: string;

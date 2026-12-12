@@ -6,11 +6,11 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { Database } from 'node:sqlite';
 import test from 'node:test';
-import { startSyntheticInstance } from './helpers/p2cd-instance.js';
-import { startSubstoreStub } from './helpers/substore-stub-engine.js';
-import { PUBLIC_TOKEN, SUB_SOURCE, seedPublicFixtures } from './helpers/public-fixtures.js';
-import { seedAggregate } from './helpers/b3b-seed.js';
-import { ageCache } from './helpers/subscription-content-cache.js';
+import { startSyntheticInstance } from './helpers/p2cd-instance.ts';
+import { startSubstoreStub } from './helpers/substore-stub-engine.ts';
+import { PUBLIC_TOKEN, SUB_SOURCE, seedPublicFixtures } from './helpers/public-fixtures.ts';
+import { seedAggregate } from './helpers/b3b-seed.ts';
+import { ageCache } from './helpers/subscription-content-cache.ts';
 import { aggregateProviderKey } from '../src/shared/aggregate-provider-key.js';
 import { subscriptionIdForName } from '../src/modules/b3b/subscription-id.js';
 

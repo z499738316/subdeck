@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { closeB3b, createB3bApp, json } from './helpers/b3b-app.js';
-import { seedResource } from './helpers/b3b-seed.js';
-import { PUBLIC_TEST_URL, fetchFailing, fetchReturning } from './helpers/b3b-resources-fixtures.js';
+import { closeB3b, createB3bApp, json } from './helpers/b3b-app.ts';
+import { seedResource } from './helpers/b3b-seed.ts';
+import { PUBLIC_TEST_URL, fetchFailing, fetchReturning } from './helpers/b3b-resources-fixtures.ts';
 import { resourceSyncDueRows } from '../src/modules/b6a/tasks.js';
 import type { PlatformDatabase } from '../src/types/db.js';
 

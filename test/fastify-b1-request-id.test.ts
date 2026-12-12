@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
 import { buildApp } from '../src/composition/fastify-app.js';
-import { createStubAuthService } from './helpers/fastify-test-app.js';
+import { createStubAuthService } from './helpers/fastify-test-app.ts';
 import { REQUEST_ID_PATTERN } from '../src/http/fastify/request-id.js';
 
 type InjectOptions = {

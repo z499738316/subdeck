@@ -4,9 +4,9 @@ import test, { after, before } from 'node:test';
 import Fastify from 'fastify';
 import { buildApp, MAX_PARAM_LENGTH } from '../src/composition/fastify-app.js';
 import { createFrameworkErrors } from '../src/http/fastify/errors.js';
-import { createStaticFixture } from './helpers/static-fixture.js';
-import { createStubAuthService } from './helpers/fastify-test-app.js';
-import { request } from './helpers/fastify-instance.js';
+import { createStaticFixture } from './helpers/static-fixture.ts';
+import { createStubAuthService } from './helpers/fastify-test-app.ts';
+import { request } from './helpers/fastify-instance.ts';
 
 type FrameworkErrors = (error: Error, request: unknown, reply: unknown) => void;
 type TestHandler = (...args: never[]) => unknown;

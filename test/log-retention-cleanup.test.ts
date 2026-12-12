@@ -1,7 +1,7 @@
 /* 日志保留清理：通知投递 30 天/200 条、事件状态 90 天、AI 计数清理接线。 */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { closeB3b, createB3bApp } from './helpers/b3b-app.js';
+import { closeB3b, createB3bApp } from './helpers/b3b-app.ts';
 import { runLogRetention } from '../src/modules/b6a/tasks.js';
 
 const DAY = 24 * 3600 * 1000;

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { Database } from 'node:sqlite';
 import test from 'node:test';
-import { startSyntheticInstance } from './helpers/p2cd-instance.js';
+import { startSyntheticInstance } from './helpers/p2cd-instance.ts';
 
 const FILE_TOKEN = 'r3-file-token-123';
 const MAX_BYTES = 4 * 1024 * 1024;

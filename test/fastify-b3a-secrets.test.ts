@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { closeB3a, createB3aApp, inject, setupAdmin } from './helpers/b3a-app.js';
+import { closeB3a, createB3aApp, inject, setupAdmin } from './helpers/b3a-app.ts';
 
 const SENTINEL = 'sk-b3a-reveal-sentinel-abcdef123456';
 

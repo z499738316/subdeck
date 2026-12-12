@@ -32,7 +32,7 @@ test('npm 脚本：start 走 dist，start:src 删除，dev 为 build+dist，buil
   assert.equal(pkg.scripts.test, 'node --no-warnings scripts/run-backend-tests.mjs');
   const runner = read('scripts/run-backend-tests.mjs');
   assert.match(runner, /build-backend\.mjs/, 'npm test 必须先执行 build:backend');
-  assert.match(runner, /dist-register\.mjs/, 'npm test 必须加载 dist loader');
+  assert.match(runner, /dist-register\.ts/, 'npm test 必须加载 dist loader');
 });
 
 test('唯一测试路径：e2e/ui:check 从 dist 启动，sharded 构建 backend 一次', () => {
@@ -47,7 +47,7 @@ test('唯一测试路径：e2e/ui:check 从 dist 启动，sharded 构建 backend
   const spec = read('e2e/monitor/status-page-b4.spec.ts');
   assert.match(spec, /\.\.\/\.\.\/dist\/src\/platform\/db\.js/);
   assert.doesNotMatch(spec, /\.\.\/\.\.\/src\/platform\//);
-  assert.match(read('test/helpers/b4-fixtures.js'), /\.\.\/\.\.\/dist\/src\/platform\/crypto\.js/);
+  assert.match(read('test/helpers/b4-fixtures.ts'), /\.\.\/\.\.\/dist\/src\/platform\/crypto\.js/);
 });
 
 function fakeRoot() {

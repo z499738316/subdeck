@@ -6,9 +6,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { closeB3b } from './helpers/b3b-app.js';
-import { createBackupApp } from './helpers/backup-app.js';
-import { createPatContext } from './helpers/pat-app.js';
+import { closeB3b } from './helpers/b3b-app.ts';
+import { createBackupApp } from './helpers/backup-app.ts';
+import { createPatContext } from './helpers/pat-app.ts';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 const PASS = 'test-passphrase-123456';

@@ -8,7 +8,7 @@ import type { TestContext } from 'node:test';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { generateSecretKey } from '../src/platform/crypto.js';
-import { buildReportPayload, startHostsWorld } from './helpers/monitor-hosts-world.js';
+import { buildReportPayload, startHostsWorld } from './helpers/monitor-hosts-world.ts';
 
 type StartWorldOptions = { env?: Record<string, string> };
 type WorldRequestOptions = {

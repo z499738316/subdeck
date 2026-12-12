@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { startSyntheticInstance } from './helpers/p2cd-instance.js';
+import { startSyntheticInstance } from './helpers/p2cd-instance.ts';
 import { generateSecretKey } from '../src/platform/crypto.js';
 
 type Instance = Awaited<ReturnType<typeof startSyntheticInstance>>;

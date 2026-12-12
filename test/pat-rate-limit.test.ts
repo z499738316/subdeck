@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createPatContext, patAuth } from './helpers/pat-app.js';
+import { createPatContext, patAuth } from './helpers/pat-app.ts';
 
 type HttpResult = { statusCode: number; body: string; headers: Record<string, string> };
 

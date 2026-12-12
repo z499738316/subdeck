@@ -11,18 +11,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { buildApp } from '../src/composition/fastify-app.js';
-import { createStaticFixture } from './helpers/static-fixture.js';
-import { createStubAuthService } from './helpers/fastify-test-app.js';
+import { createStaticFixture } from './helpers/static-fixture.ts';
+import { createStubAuthService } from './helpers/fastify-test-app.ts';
 import {
   accessLogRows,
   closeB5a,
   createB5aApp,
   seedAiAggregate,
   seedAiResource,
-} from './helpers/b5a-app.js';
-import { closeB4, createB4App } from './helpers/b4-app.js';
-import { seedHost } from './helpers/b4-fixtures.js';
-import { rawRequest } from './helpers/b4-raw-http.js';
+} from './helpers/b5a-app.ts';
+import { closeB4, createB4App } from './helpers/b4-app.ts';
+import { seedHost } from './helpers/b4-fixtures.ts';
+import { rawRequest } from './helpers/b4-raw-http.ts';
 
 type InjectOptions = {
   method: string;
