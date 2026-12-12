@@ -47,14 +47,19 @@ type Result = DeliveryResult;
 interface Hop {
   headers: Record<string, string>;
   method: string;
-  body: string;
+  body: string | undefined;
   allowPrivate: boolean;
 }
 
-interface FetchOutcome {
-  response?: Response;
-  error?: Result;
+interface CaughtError {
+  name?: unknown;
+  message?: unknown;
+  code?: unknown;
+  cause?: CaughtError | null;
 }
+
+type FetchOutcome =
+  { error: Result; response?: undefined } | { response: Response; error?: undefined };
 
 interface FetchHopArgs {
   target: URL;
@@ -75,11 +80,8 @@ interface RedirectArgs {
   deps: Deps;
 }
 
-interface RedirectOutcome {
-  error?: Result;
-  next?: URL;
-  hop?: Hop;
-}
+type RedirectOutcome =
+  { error: Result; next?: undefined; hop?: undefined } | { error?: undefined; next: URL; hop: Hop };
 
 interface LimitedBody {
   tooLarge: boolean;
@@ -88,7 +90,7 @@ interface LimitedBody {
 
 interface NextHop {
   method: string;
-  body: string;
+  body: string | undefined;
   dropBody: boolean;
 }
 
@@ -188,7 +190,8 @@ async function fetchHop({
     });
   } catch (err) {
     clearTimeout(timer);
-    const kind = classifyFetchError(err);
+    const caught = err as CaughtError | null | undefined;
+    const kind = classifyFetchError(caught);
     return { error: { ok: false, kind, status: 0, message: errorReason(kind) } };
   } finally {
     clearTimeout(timer);
@@ -229,7 +232,7 @@ async function resolveRedirectHop({
       lookup: deps.lookup,
     } as UrlOpts);
   } catch (err) {
-    const kind = classifySafeUrlError(err);
+    const kind = classifySafeUrlError(err as CaughtError | null | undefined);
     return { error: { ok: false, kind, status: 0, message: errorReason(kind) } };
   }
   let { headers, method, body } = hop;
@@ -263,6 +266,10 @@ function requestHop(deps: Deps, current: URL, hop: Hop, deadline: number): Promi
   return fetchHop({ target: current, ...hop, deadline, fetchImpl: deps.fetchImpl });
 }
 
+function initialHop(request: ChannelRequest, allowPrivate: boolean): Hop {
+  return { headers: { ...request.headers }, method: 'POST', body: request.body, allowPrivate };
+}
+
 /** Webhook 默认放行内网/本机；邮件（SMTP）不经过 HTTP 投递链。 */
 function resolveAllowPrivate(channel: NotificationChannel): boolean {
   return channel.type === 'webhook';
@@ -292,11 +299,11 @@ export async function deliverOnceWithDeps(deps: Deps, { channel, payload }: Args
   try {
     current = await assertSafeUrl(request.url, { allowPrivate, lookup: deps.lookup } as UrlOpts);
   } catch (err) {
-    const kind = classifySafeUrlError(err);
+    const kind = classifySafeUrlError(err as CaughtError | null | undefined);
     return { ok: false, kind, status: 0, message: errorReason(kind) };
   }
 
-  let hop = { headers: { ...request.headers }, method: 'POST', body: request.body, allowPrivate };
+  let hop = initialHop(request, allowPrivate);
   for (let attempt = 0; attempt <= REDIRECT_LIMIT; attempt += 1) {
     const fetched = await requestHop(deps, current, hop, deadline);
     if (fetched.error) return fetched.error;

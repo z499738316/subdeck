@@ -15,15 +15,15 @@ export function sanitizeFilePart(value: unknown, fallback: string): string {
   return text || fallback;
 }
 
-function renderToken(token: string, maskTokens: boolean): string {
+function renderToken(token: string, maskTokens: boolean | undefined): string {
   return maskTokens ? '****' : encodeURIComponent(token);
 }
 
 export function publicUrl(
   baseUrl: unknown,
   publicPath: string,
-  token: string,
-  maskTokens: boolean,
+  token: string | undefined,
+  maskTokens: boolean | undefined,
 ): string {
   const configured = String(baseUrl || '')
     .trim()

@@ -41,7 +41,7 @@ export type NormalizeValue = {
   sourceAutoUpdate: boolean;
   sourceInterval: number;
   accessToken: string;
-  enabled: boolean;
+  enabled: boolean | undefined;
   ai?: ResourceWriteAi | null;
 };
 

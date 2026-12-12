@@ -140,7 +140,7 @@ function rateLimitBeforeAuth(
 function authenticate(state: ReportServiceState, raw: ReportRawRequest): ReportAuthResult {
   const token = extractBearerHostToken(raw);
   if (!token) return unauthorized();
-  let row: HostRow;
+  let row: HostRow | null;
   try {
     row = state.tokens.findByToken(token);
   } catch (error) {

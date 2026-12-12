@@ -80,7 +80,7 @@ function toLines(text: unknown): YamlLine[] {
   const normalized = stripBom(String(text ?? '')).replace(/\r\n?/g, '\n');
   const lines: YamlLine[] = [];
   for (const raw of normalized.split('\n')) {
-    const leading = raw.match(/^[ \t]*/)[0];
+    const leading = raw.match(/^[ \t]*/)?.[0] ?? '';
     if (leading.includes('\t')) fail('制表符缩进');
     const content = stripComment(raw.slice(leading.length)).trim();
     if (!content) continue;
@@ -435,6 +435,7 @@ export async function parseYamlProxies(
   }
   if (keyIndex < 0) fail('缺少 proxies');
   const pair = splitKeyValue(lines[keyIndex].content);
+  if (!pair) fail('顶层行缺少键值');
   let value: unknown;
   if (pair.value !== '') {
     value = await parseValue(pair.value, state);

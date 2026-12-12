@@ -33,6 +33,16 @@ interface NormalizeDeps {
   findResourceById(id: unknown): ResourceLike | null;
 }
 
+/** 越过 shared/ai 的只读目标解析边界：null→undefined 与该模块的读取口径等价。 */
+function targetResourceOf(resource: ResourceLike | null | undefined) {
+  if (!resource) return resource;
+  return {
+    kind: resource.kind,
+    id: resource.id,
+    ai: resource.ai ?? undefined,
+  };
+}
+
 function readAiSourceConfig(
   input: AggregateNormalizeInputLike,
   existing: ExistingAggregateLike | null,
@@ -75,8 +85,9 @@ function collectTargetWarnings(targets: AiTarget[], warnings: string[], deps: No
   let enabledTargets = 0;
   for (const target of targets) {
     const resource = deps.findResourceById(target.resourceId);
-    const resolved = resolveTargetRow(target, resource);
+    const resolved = resolveTargetRow(target, targetResourceOf(resource));
     if (!resolved.ok) continue;
+    if (!resource || !resolved.row) continue;
     if (!resource.enabled) {
       if (!resourceWarned.has(resource.id)) {
         resourceWarned.add(resource.id);
@@ -133,9 +144,9 @@ function normalizeNewTargets(
       return;
     }
     const resource = deps.findResourceById(target.resourceId);
-    const resolved = resolveTargetRow(target, resource);
+    const resolved = resolveTargetRow(target, targetResourceOf(resource));
     if (!resolved.ok) {
-      errors.push(targetInvalidMessage(index, [resolved.reason]));
+      errors.push(targetInvalidMessage(index, [resolved.reason ?? '']));
       return;
     }
     seen.add(key);
@@ -196,7 +207,7 @@ function legacyTargetsPath(
   const ids = legacyIdsOf(input, sourceConfig, existing);
   const derived = deriveTargetsFromLegacyConfig(
     { ...sourceConfig, modelIds: ids.ids },
-    deps.findResourceById,
+    (id: number) => targetResourceOf(deps.findResourceById(id)),
   );
   if (!derived.targets.length) {
     errors.push('请至少添加一个目标');

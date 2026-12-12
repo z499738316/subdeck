@@ -38,6 +38,9 @@ export function createSessions({
   const sessions: Map<unknown, SessionRecord> = new Map();
   return {
     create() {
+      if (typeof randomToken !== 'function') {
+        throw new TypeError('createSessions 需要 randomToken');
+      }
       const token = randomToken(32);
       sessions.set(token, { expires: now() + SESSION_TTL });
       return token;

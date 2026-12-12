@@ -42,9 +42,9 @@ interface ResourceAggregateDeps {
 }
 
 interface RuleFormatSource {
-  content: string;
+  content?: string;
   behavior: string;
-  label: string;
+  label?: string;
 }
 
 interface RuleFormatSources {
@@ -148,9 +148,11 @@ function collectRuleFormatSourcesForAggregate(
   { findResourceById, normalizeRuleType, ruleTypeProxy, behaviors }: ResourceAggregateDeps,
   aggregate: AggregateLike,
 ): RuleFormatSources {
-  const behavior = behaviors.includes(aggregate.config?.behavior)
-    ? aggregate.config.behavior
-    : 'classical';
+  const configBehavior = aggregate.config?.behavior;
+  const behavior =
+    configBehavior !== undefined && behaviors.includes(configBehavior)
+      ? configBehavior
+      : 'classical';
   const sources: RuleFormatSource[] = [];
   let lastModified = Date.parse(aggregate.updatedAt || '') || 0;
   for (const id of aggregate.ruleIds || []) {

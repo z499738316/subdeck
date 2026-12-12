@@ -32,7 +32,8 @@ export interface SubscriptionsOverview {
 export interface ToolDataRuntime {
   lookupResource: (id: unknown) => unknown;
   fetchImpl?: unknown;
-  firstEnabledKey?: (resourceOrId: unknown) => unknown;
+  /** 方法语法保持参数双变：注入实现的 resourceOrId 更窄（KeyResourceRef|number）仍可赋值。 */
+  firstEnabledKey(resourceOrId: unknown): unknown;
   now?: () => number;
 }
 
@@ -88,7 +89,7 @@ function createResourceAccess(db: PlatformDatabase) {
         .get(Number(resourceId)),
     );
   }
-  function rowToResource(row: B5aResourceRow | null) {
+  function rowToResource(row: B5aResourceRow | null | undefined) {
     if (!row) return null;
     return resourceView(row, { includeContent: true, hasKey: hasEnabledKey(row.id) });
   }
@@ -154,7 +155,7 @@ function createSlugAccess(db: PlatformDatabase) {
     }
     return submitted;
   }
-  function allocateResourceSlug({ kind, ruleType }: { kind?: string; ruleType?: string }) {
+  function allocateResourceSlug({ kind, ruleType }: { kind: string; ruleType?: string }) {
     return allocateSlug({
       prefix: resourceSlugPrefix(kind, ruleType),
       exists: (candidate) => resourceSlugTaken(candidate),
@@ -164,7 +165,7 @@ function createSlugAccess(db: PlatformDatabase) {
 }
 
 function createAggregateAccess(db: PlatformDatabase) {
-  function mapper(row: AggregateRow | null) {
+  function mapper(row: AggregateRow | null | undefined) {
     if (!row) return null;
     return {
       id: Number(row.id),

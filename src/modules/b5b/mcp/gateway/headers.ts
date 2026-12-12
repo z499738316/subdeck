@@ -10,7 +10,7 @@ const REQUEST_ID_HEADER = 'x-request-id';
 /** 原始请求 seam（Fastify request.raw；只声明安全头判断用到的成员）。 */
 export interface SecurityHeadersRawRequest {
   socket?: { encrypted?: unknown } | null;
-  headers?: { [key: string]: string | string[] } | null;
+  headers?: { [key: string]: string | string[] | undefined };
 }
 
 /** 请求 seam（Fastify request；raw 由路由层注入）。 */

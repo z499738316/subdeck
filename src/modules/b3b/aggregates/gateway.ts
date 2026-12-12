@@ -98,7 +98,8 @@ async function syncCollection(
     try {
       await createCollection(ctx, key, String(displayName || '').slice(0, 200), names);
     } catch (err) {
-      if (err.status !== 409) throw err;
+      const error = err as { status?: unknown } | null | undefined;
+      if (error?.status !== 409) throw err;
       await updateCollection(ctx, key, names);
     }
     return;
@@ -141,7 +142,8 @@ async function deleteAggregateCollection(ctx: GatewayContext, name: unknown): Pr
       '组合订阅',
     );
   } catch (err) {
-    if (err.status !== 404) throw err;
+    const error = err as { status?: unknown } | null | undefined;
+    if (error?.status !== 404) throw err;
   }
 }
 

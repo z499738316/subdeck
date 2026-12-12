@@ -29,12 +29,14 @@ export function createMessages({
   if (!list || !calls) throw new Error('createMessages 需要 list/calls');
 
   return async function handleRpcMessage(
-    message: GatewayRpcMessage | null,
+    raw: unknown,
     ctx: GatewayRequestContext,
   ): Promise<RpcHandledResponse> {
-    if (!message || typeof message !== 'object' || Array.isArray(message)) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       return { error: rpcError(-32600, 'Invalid Request', 'invalid_request') };
     }
+    // 外部 JSON 边界：已确认是对象，按宽松的 JSON-RPC 形状读取（字段仍逐个守卫）。
+    const message = raw as GatewayRpcMessage;
     if (message.jsonrpc !== '2.0' || typeof message.method !== 'string') {
       return { error: rpcError(-32600, 'Invalid Request', 'invalid_request') };
     }

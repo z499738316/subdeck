@@ -32,12 +32,13 @@ const ERROR_LABELS: Record<string, string> = {
   unknown: '未知错误',
 };
 const TYPE_LABELS: Record<string, string> = { http: 'HTTP', tcp: 'TCP', ping: 'Ping' };
-const NOTIFY_COLUMNS: Readonly<Record<string, string>> = Object.freeze({
-  lastNotifiedStatus: 'last_notified_status',
-  lastNotifiedAt: 'last_notified_at',
-  lastNotifyResult: 'last_notify_result',
-  lastNotifyDetail: 'last_notify_detail',
-});
+// 列名与 NotifyStateFields 键一一对应；顺序即既有 UPDATE 的赋值顺序。
+const NOTIFY_COLUMNS: ReadonlyArray<readonly [keyof NotifyStateFields, string]> = [
+  ['lastNotifiedStatus', 'last_notified_status'],
+  ['lastNotifiedAt', 'last_notified_at'],
+  ['lastNotifyResult', 'last_notify_result'],
+  ['lastNotifyDetail', 'last_notify_detail'],
+];
 
 export interface NotifyOutcome {
   delivered?: boolean;
@@ -55,18 +56,19 @@ export interface NotifyPayload {
   onSettled?: ((outcome: NotifyOutcome) => void) | null;
 }
 
-export type DispatchSeam = (payload: NotifyPayload) => DispatchResult;
+export type DispatchSeam = (payload: NotifyPayload) => DispatchResult | null | undefined;
 
 export type DispatchSeamInput =
-  | ((payload: NotifyPayload) => DispatchResult)
+  | ((payload: NotifyPayload) => DispatchResult | null | undefined)
   | {
-      dispatch?: (payload: NotifyPayload) => DispatchResult;
-      handle?: (payload: NotifyPayload) => DispatchResult;
+      dispatch?: (payload: NotifyPayload) => DispatchResult | null | undefined;
+      handle?: (payload: NotifyPayload) => DispatchResult | null | undefined;
     }
   | null
   | undefined;
 
-export interface MonitorLike extends SqlRow {
+/** SQL 行 → 读取视图的输入 seam：字段可选（调用方可能只传部分列），读取处仍走既有守卫。 */
+export type MonitorLike = SqlRow & {
   id: number;
   name?: string;
   group_name?: string | null;
@@ -78,7 +80,7 @@ export interface MonitorLike extends SqlRow {
   last_error_type?: string | null;
   last_response_ms?: number | null;
   status?: SqlValue;
-}
+};
 
 export interface NotifyResult {
   errorType?: string | null;
@@ -93,7 +95,6 @@ export interface LogSink {
 }
 
 export interface NotifyStateFields {
-  [key: string]: SqlValue;
   lastNotifiedStatus?: string;
   lastNotifiedAt?: string;
   lastNotifyResult?: string;
@@ -171,17 +172,19 @@ export function buildNotificationMessage({
   nowMs: number;
   maintenanceEnded?: boolean;
 }): string {
+  const typeKey: string = monitor.type ?? '';
   const lines = [
     `服务：${monitor.name}`,
     `分组：${monitor.group_name || '未分组'}`,
-    `类型：${TYPE_LABELS[monitor.type] || monitor.type}`,
+    `类型：${TYPE_LABELS[typeKey] || monitor.type}`,
     `状态：${targetStatus === 'down' ? '离线' : '恢复'}`,
     `时间：${formatLocalTime(nowMs)}`,
   ];
   if (targetStatus === 'up') {
-    lines.push(`响应时间：${Number.isFinite(result?.responseMs) ? result.responseMs : '—'} ms`);
+    lines.push(`响应时间：${Number.isFinite(result?.responseMs) ? result?.responseMs : '—'} ms`);
   } else {
-    lines.push(`错误类型：${errorTypeLabel(result?.errorType)}`);
+    const errorType: string = result?.errorType ?? '';
+    lines.push(`错误类型：${errorTypeLabel(errorType)}`);
     // slow 显示实际毫秒与阈值（数值可公开）；content_mismatch 不显示断言值。
     if (result?.errorType === 'slow' && Number.isFinite(result.slowLimitMs)) {
       lines.push(
@@ -200,7 +203,7 @@ function writeNotifyState(
 ): void {
   const columns = [];
   const values = [];
-  for (const [key, column] of Object.entries(NOTIFY_COLUMNS)) {
+  for (const [key, column] of NOTIFY_COLUMNS) {
     if (fields[key] === undefined) continue;
     columns.push(`${column} = ?`);
     values.push(fields[key]);
@@ -212,9 +215,16 @@ function writeNotifyState(
   );
 }
 
+/** catch 变量（unknown）的异常对象边界视图：只读取既有 name/message。 */
+function errorLike(err: unknown) {
+  return err as { name?: unknown; message?: unknown } | null | undefined;
+}
+
 function dispatchOf(notify: DispatchSeamInput): DispatchSeam | null {
   if (typeof notify === 'function') return notify;
-  if (notify && typeof notify.dispatch === 'function') return (payload) => notify.dispatch(payload);
+  if (notify && typeof notify.dispatch === 'function') {
+    return (payload) => (notify.dispatch as DispatchSeam)(payload);
+  }
   return null;
 }
 
@@ -225,10 +235,10 @@ function dispatchOf(notify: DispatchSeamInput): DispatchSeam | null {
 export function createDispatchSeam(delivery: DispatchSeamInput): DispatchSeam | null {
   if (typeof delivery === 'function') return (payload) => delivery(payload);
   if (delivery && typeof delivery.dispatch === 'function') {
-    return (payload) => delivery.dispatch(payload);
+    return (payload) => (delivery.dispatch as DispatchSeam)(payload);
   }
   if (delivery && typeof delivery.handle === 'function')
-    return (payload) => delivery.handle(payload);
+    return (payload) => (delivery.handle as DispatchSeam)(payload);
   return null;
 }
 
@@ -340,7 +350,7 @@ export function processStatusChange({
     });
   } catch (err) {
     try {
-      log?.warn?.('服务状态通知处理失败', { name: err?.name });
+      log?.warn?.('服务状态通知处理失败', { name: errorLike(err)?.name });
     } catch {
       /* 日志失败不影响调度 */
     }
@@ -407,6 +417,8 @@ function sourceHost(value: unknown): string {
     .split(/[\r\n]+/)
     .map((line) => line.trim())
     .find(Boolean);
+  // 无有效行时 base 的 new URL(undefined) 会抛错并被下面的 catch 归一为 ''。
+  if (first === undefined) return '';
   try {
     return new URL(first).hostname.toLowerCase();
   } catch {

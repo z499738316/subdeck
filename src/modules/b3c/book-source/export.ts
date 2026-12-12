@@ -4,6 +4,7 @@ import { bookSourceRunView } from '../check-run-view.js';
 import { reasonLabel, statusLabel } from './constants.js';
 import { buildBookSourceUniverse } from './universe.js';
 import type { PlatformDatabase } from '../../../types/db.js';
+import type { RunStateBase } from '../check-run-view.js';
 import type { BookSourceCheckRow } from './rows.js';
 
 const COLUMNS = [
@@ -99,7 +100,7 @@ export function exportBookSourceRun({
   clock?: () => number;
 } = {}): (
   run: { run_id?: string | null },
-  options?: { status?: string; state?: unknown },
+  options?: { status?: string; state?: RunStateBase | null },
 ) => { csv: string; rows: number; truncated: boolean; disposition: string } {
   if (!db) throw new Error('导出需要 db');
   return function exportRun(run, { status = 'all', state = null } = {}) {

@@ -22,7 +22,9 @@ function resolveKeyPath(keyPath: string, dataDir: string): string {
   return dataDir ? path.join(dataDir, 'secret.key') : '';
 }
 
-type DeliveryPort = NonNullable<Parameters<typeof createNotificationsServices>[0]['delivery']>;
+type DeliveryPort = NonNullable<
+  NonNullable<Parameters<typeof createNotificationsServices>[0]>['delivery']
+>;
 type DeliverySeam = (
   channel: Parameters<DeliveryPort>[0],
   payload: Parameters<DeliveryPort>[1],
@@ -54,7 +56,33 @@ interface CreateB3bOptions {
   notificationDelivery?: unknown;
   clock?: () => number;
   crypto?: B3bCryptoPort | null;
-  quotaState?: Parameters<typeof createAggregatesServices>[0]['quotaState'];
+  quotaState?: NonNullable<Parameters<typeof createAggregatesServices>[0]>['quotaState'];
+}
+
+/**
+ * runtime nodeStats 额外提供 invalidateMembers（聚合门面的 Pick 类型未暴露）；
+ * 运行期 createNodeStatsService 恒有该方法，非法注入时保持 base 的静默不做（不可达）。
+ */
+function invalidateNodeStatsMembers(nodeStats: unknown, aggregateIds: unknown) {
+  const api = nodeStats as { invalidateMembers?: unknown } | null | undefined;
+  const invalidate = api?.invalidateMembers;
+  if (typeof invalidate !== 'function') return;
+  invalidate.call(api, aggregateIds);
+}
+
+/** 边界：资源域 fetch seam 以 (input, init?: unknown) 声明，运行期同一函数。 */
+function createResourceServices(
+  db: PlatformDatabase,
+  cryptoAdapter: B3bCryptoPort,
+  fetchImpl: ResourcesFetchImpl,
+  clock: () => number,
+) {
+  return createResourcesServices({
+    db,
+    crypto: cryptoAdapter,
+    fetchImpl: fetchImpl as NonNullable<Parameters<typeof createResourcesServices>[0]>['fetchImpl'],
+    clock,
+  });
 }
 
 export function createB3bServices({
@@ -76,7 +104,7 @@ export function createB3bServices({
     substoreClient ||
     createSubstoreClient({ baseUrl: substoreBaseUrl, fetchImpl, timeoutMs: 20_000 });
   const delivery = buildNotificationDelivery(notificationDelivery);
-  const resources = createResourcesServices({ db, crypto: cryptoAdapter, fetchImpl, clock });
+  const resources = createResourceServices(db, cryptoAdapter, fetchImpl, clock);
   const aggregates = createAggregatesServices({
     db,
     crypto: cryptoAdapter,
@@ -92,9 +120,7 @@ export function createB3bServices({
     substore,
     clock,
     onMembersRemoved: (aggregateIds) =>
-      (aggregates.nodeStats as { invalidateMembers?: (ids: unknown) => void }).invalidateMembers(
-        aggregateIds,
-      ),
+      invalidateNodeStatsMembers(aggregates.nodeStats, aggregateIds),
   });
   const notifications = createNotificationsServices({
     db,

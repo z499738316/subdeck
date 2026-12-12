@@ -59,6 +59,33 @@ interface EventValidationResult {
   errors: ValidationIssue[];
 }
 
+interface EventValueFields {
+  title: string;
+  scopeType: string;
+  monitorIds: number[];
+  group: string;
+}
+
+// 校验器在无错误时填充全部必填字段；缺失属校验器契约被破坏，与迁移前读空字段同样不可达。
+function requireEventValue(value: EventValue): EventValueFields {
+  const { title, scopeType, monitorIds, group } = value;
+  if (
+    title === undefined ||
+    scopeType === undefined ||
+    monitorIds === undefined ||
+    group === undefined
+  ) {
+    throw new TypeError('事件校验结果缺少必填字段');
+  }
+  return { title, scopeType, monitorIds, group };
+}
+
+function requireEventRow(event: StatusEvent | null): StatusEvent {
+  // 写入/回读在同一请求内完成；缺失属数据库异常，与迁移前读空行抛 TypeError 同样不可达。
+  if (!event) throw new TypeError('事件写入后回读失败');
+  return event;
+}
+
 interface ProgressResult {
   status: string;
   note: string;
@@ -151,20 +178,21 @@ function listEvents(state: StatusEventState, { pageSize, offset }: StatusEventLi
 function createEvent(state: StatusEventState, input: EventInput) {
   const { value, errors }: EventValidationResult = validateEventInput(input, scopeContext(state));
   if (errors.length) throw validationError(errors);
+  const fields = requireEventValue(value);
   const nowIso = new Date(nowMsOf(state)).toISOString();
   const id = insertEvent(
     state.db,
     {
-      title: value.title,
+      title: fields.title,
       status: 'investigating',
-      scopeType: value.scopeType,
-      scopeMonitorIds: value.monitorIds,
-      scopeGroup: value.group,
+      scopeType: fields.scopeType,
+      scopeMonitorIds: fields.monitorIds,
+      scopeGroup: fields.group,
       nowIso,
     },
     { note: value.note || '' },
   );
-  return { view: viewOf(state, findEventRow(state.db, id)) };
+  return { view: viewOf(state, requireEventRow(findEventRow(state.db, id))) };
 }
 
 function requireOpenEvent(state: StatusEventState, id: unknown): StatusEvent {
@@ -185,14 +213,15 @@ function updateEvent(state: StatusEventState, id: unknown, input: EventInput) {
   };
   const { value, errors }: EventValidationResult = validateEventInput(merged, scopeContext(state));
   if (errors.length) throw validationError(errors);
+  const fields = requireEventValue(value);
   updateEventFields(state.db, id, {
-    title: value.title,
-    scope_type: value.scopeType,
-    scope_monitor_ids: JSON.stringify(value.monitorIds),
-    scope_group: value.group,
+    title: fields.title,
+    scope_type: fields.scopeType,
+    scope_monitor_ids: JSON.stringify(fields.monitorIds),
+    scope_group: fields.group,
     updated_at: new Date(nowMsOf(state)).toISOString(),
   });
-  return { view: viewOf(state, findEventRow(state.db, id)) };
+  return { view: viewOf(state, requireEventRow(findEventRow(state.db, id))) };
 }
 
 function progressEvent(state: StatusEventState, id: unknown, input: ProgressInput) {
@@ -211,7 +240,7 @@ function progressEvent(state: StatusEventState, id: unknown, input: ProgressInpu
   if (!inserted.ok) {
     throw validationFailed('事件更新已达 50 条上限', 'body.status', '更新已达上限');
   }
-  return { view: viewOf(state, findEventRow(state.db, id)) };
+  return { view: viewOf(state, requireEventRow(findEventRow(state.db, id))) };
 }
 
 function removeEvent(state: StatusEventState, id: unknown, confirmTitle: unknown): StatusEvent {

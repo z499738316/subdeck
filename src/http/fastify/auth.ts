@@ -27,7 +27,7 @@ interface AuthRequest {
   id?: unknown;
   method?: unknown;
   raw: RawRequestLike;
-  headers?: Record<string, unknown>;
+  headers: Record<string, unknown>;
   cookies?: Record<string, unknown> | null;
   routeOptions?: { url?: unknown; config?: { auth?: unknown } | null } | null;
   session?: unknown;
@@ -82,7 +82,7 @@ export class AuthServiceMissingError extends Error {
 }
 
 /** 路由是否显式公开：只接受严格布尔 false。 */
-export function isPublicRouteConfig(config: { auth?: unknown } | null) {
+export function isPublicRouteConfig(config: { auth?: unknown } | null | undefined) {
   return config?.auth === false;
 }
 
@@ -147,7 +147,7 @@ function handleStaticWildcardEdge(request: AuthRequest, reply: AuthReply) {
   return false;
 }
 
-function cookieValue(cookies: Record<string, unknown> | null, name: string) {
+function cookieValue(cookies: Record<string, unknown> | null | undefined, name: string) {
   if (!cookies || typeof cookies !== 'object' || !name) return '';
   const value = cookies[name];
   return typeof value === 'string' ? value : '';
@@ -180,6 +180,8 @@ async function findSession(
   if (!token) return null;
   // 会话存储故障（如数据库不可用）必须暴露为 500，不能降级成“未登录”掩盖基础设施错误。
   if (resolveSession) return await resolveSession(token, request);
+  // resolveGuardContext 保证：resolveSession 为空时 service 必已注入（fail closed）。
+  if (!service) throw new AuthServiceMissingError();
   return service.getSession(token);
 }
 

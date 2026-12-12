@@ -17,14 +17,17 @@ interface CountRow extends SqlRow {
   n: number;
 }
 
-export function getTvboxCheckSummary(
-  db: PlatformDatabase,
-  {
-    runs,
-    clock = Date.now,
-    timing,
-  }: { runs?: { active(): TvboxRunState | null }; clock?: () => number; timing?: TvboxTiming } = {},
-) {
+type TvboxSummaryOptions = {
+  runs?: { active(): TvboxRunState | null };
+  clock?: () => number;
+  timing?: TvboxTiming;
+};
+
+export function getTvboxCheckSummary(db: PlatformDatabase, options: TvboxSummaryOptions = {}) {
+  const { runs, clock = Date.now, timing } = options;
+  // base 在缺省 options 时 timing 为 undefined，首次读取 limits 字段即抛 TypeError；
+  // 该断言只在类型层，不做运行期兜底，保持与 base 相同的 TypeError 路径。
+  const resolvedTiming = timing as TvboxTiming;
   const universe = buildTvboxUniverse(db, { scope: { mode: 'all' } });
   const latest = new Map<string, TvboxCheckRow>();
   for (const row of latestCheckRows(db, clock())) {
@@ -69,9 +72,9 @@ export function getTvboxCheckSummary(
       maxResources: TVBOX_CHECK_MAX_RESOURCES,
       maxTargets: TVBOX_CHECK_MAX_TARGETS,
       concurrency: 4,
-      hostIntervalMs: timing.hostIntervalMs,
-      requestTimeoutMs: timing.requestTimeoutMs,
-      runBudgetMs: timing.runBudgetMs,
+      hostIntervalMs: resolvedTiming.hostIntervalMs,
+      requestTimeoutMs: resolvedTiming.requestTimeoutMs,
+      runBudgetMs: resolvedTiming.runBudgetMs,
       samplePerList: TVBOX_SAMPLE_PER_LIST,
       sampleMax: TVBOX_SAMPLE_MAX,
     },

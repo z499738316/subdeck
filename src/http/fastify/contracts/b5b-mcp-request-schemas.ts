@@ -37,7 +37,8 @@ const SERVER_FIELDS = {
 };
 
 export const MCP_SERVER_CREATE = obj(SERVER_FIELDS);
-const MEMBER_FIELDS = { ...SERVER_FIELDS };
+// 边界：schema 属性表按 Record 视图继续 delete（运行期同一对象）。
+const MEMBER_FIELDS: Record<string, unknown> = { ...SERVER_FIELDS };
 delete MEMBER_FIELDS.directEnabled;
 export const MCP_MEMBER_CREATE = obj(MEMBER_FIELDS);
 export const MCP_MEMBER_UPDATE = obj(MEMBER_FIELDS);

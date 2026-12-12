@@ -116,7 +116,8 @@ function isSafeStaticPath(pathname: unknown, rootReal: string) {
     if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
   }
   if (segments.length === 0) return true;
-  const candidate = path.join(current, segments.at(-1));
+  // 上方已排除空段数组，末段必然存在（下标读取不改运行期取值）。
+  const candidate = path.join(current, segments[segments.length - 1]);
   let stat;
   try {
     stat = fs.lstatSync(candidate);

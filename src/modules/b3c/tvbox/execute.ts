@@ -16,6 +16,7 @@ import type { TvboxScopedTarget } from './universe.js';
 /** 执行期结果行：检查列 + 本次解析出的直播频道（频道只写缓存，不含视图）。 */
 interface PersistedResult extends TvboxCheckResult {
   channels?: TvboxLiveChannel[];
+  badLineCount: number;
 }
 
 function targetResult(
@@ -33,7 +34,7 @@ function targetResult(
     targetType: target.type,
     targetName: target.targetName,
     host: target.host || probe.host || '',
-    status: probe.status,
+    status: probe.status ?? null,
     reasonCode: probe.reasonCode,
     httpStatus: probe.httpStatus,
     redirects: probe.redirects,

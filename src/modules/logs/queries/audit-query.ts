@@ -77,7 +77,7 @@ interface AuditExportOptions {
   maxRows?: unknown;
 }
 
-function mapRow(row: AuditLogRow, includeRequestId: boolean): AuditLogItem {
+function mapRow(row: AuditLogRow, includeRequestId: boolean | undefined): AuditLogItem {
   const item: AuditLogItem = {
     id: Number(row.id),
     createdAt: row.created_at,
@@ -132,10 +132,10 @@ function runAuditQuery(deps: AuditQueryDeps, options: AuditQueryOptions = {}) {
   } = deps;
   const filters = auditFilters({ range, q, now });
   const size = Math.min(pageSizeMax, Math.max(pageSizeMin, Number(pageSize) || 50));
-  const total =
-    Number(
-      db.prepare(`SELECT COUNT(*) AS n FROM audit_logs ${filters.where}`).get(...filters.params).n,
-    ) || 0;
+  const countRow = db
+    .prepare(`SELECT COUNT(*) AS n FROM audit_logs ${filters.where}`)
+    .get(...filters.params) as { n: number };
+  const total = Number(countRow.n) || 0;
   const totalPages = Math.max(emptyTotalPages, Math.ceil(total / size));
   const current = Math.min(Math.max(1, Number(page) || 1), Math.max(1, totalPages));
   const offset = (current - 1) * size;

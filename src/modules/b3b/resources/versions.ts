@@ -33,18 +33,18 @@ import type { PayloadAi, VersionPayload } from './versions/payload.js';
 /** resource_versions 行（payload_encrypted 只进 DB，不下发）。 */
 export interface VersionRow extends SqlRow {
   id: number;
-  resource_id?: number;
-  version_no?: number;
-  created_at?: string;
-  actor?: string | null;
-  source?: string;
-  content_bytes?: number;
-  content_hash?: string;
-  summary?: string | null;
-  restored_from_version_no?: number | null;
-  payload_version?: number;
-  ai_flags?: string | null;
-  payload_encrypted?: string | null;
+  resource_id: number;
+  version_no: number;
+  created_at: string;
+  actor: string | null;
+  source: string;
+  content_bytes: number;
+  content_hash: string;
+  summary: string | null;
+  restored_from_version_no: number | null;
+  payload_version: number;
+  ai_flags: string | null;
+  payload_encrypted: string | null;
 }
 
 export interface VersionStoreOptions {
@@ -60,7 +60,7 @@ export interface VersionContext {
 }
 
 export interface VersionSource {
-  id?: number;
+  id: number;
   kind?: unknown;
   ai?: PayloadAi | null;
   [key: string]: unknown;
@@ -81,13 +81,13 @@ export interface VersionListOptions {
 
 export interface BuildVersionRowInput {
   resourceId: unknown;
-  versionNo?: number;
-  createdAt?: string;
+  versionNo: number;
+  createdAt: string;
   actor?: string;
-  source?: string;
+  source: string;
   payload: VersionPayload;
   summary?: unknown;
-  restoredFromVersionNo?: number | null;
+  restoredFromVersionNo: number | null;
 }
 
 export interface VersionMeta {
@@ -194,7 +194,10 @@ function buildRow(ctx: VersionContext, row: BuildVersionRowInput) {
     version_no: row.versionNo,
     created_at: row.createdAt,
     actor: String(row.actor || ''),
-    source: VERSION_SOURCES.includes(row.source) ? row.source : 'manual',
+    source:
+      typeof row.source === 'string' && VERSION_SOURCES.includes(row.source)
+        ? row.source
+        : 'manual',
     content_bytes: versionContentBytes(payload),
     content_hash: versionPayloadHash(payload),
     summary: JSON.stringify(row.summary || {}),
@@ -306,12 +309,12 @@ function recordSafe(
       try {
         cleanup(ctx, resource.id);
       } catch (err) {
-        logVersionError('清理失败', resource.id, err);
+        logVersionError('清理失败', resource.id, err as { message?: string; name?: string });
       }
     }
     return result;
   } catch (err) {
-    logVersionError('写入失败', resource.id, err);
+    logVersionError('写入失败', resource.id, err as { message?: string; name?: string });
     return { created: false, skipped: 'failed', warning: '本次保存未生成版本' };
   }
 }
@@ -324,7 +327,7 @@ function requireResourceRow(ctx: VersionContext, resourceId: unknown): ResourceR
   return row;
 }
 
-function toResource(ctx: VersionContext, row: ResourceRow): ResourceView | null {
+function toResource(ctx: VersionContext, row: ResourceRow): ResourceView {
   return resourceView(row, { includeContent: true, hasKey: enabledKeyCount(ctx.db, row.id) > 0 });
 }
 
@@ -350,7 +353,7 @@ function list(
   const total = Number(
     ctx.db
       .prepare('SELECT COUNT(*) AS n FROM resource_versions WHERE resource_id = ?')
-      .get(resource.id).n,
+      .get(resource.id)?.n,
   );
   const rows = ctx.db
     .prepare(`${SELECT_VERSION} resource_id = ? ORDER BY version_no DESC LIMIT ? OFFSET ?`)
@@ -424,8 +427,7 @@ function restoreDeps(ctx: VersionContext) {
   return {
     db: ctx.db,
     findResourceRowById: (id: unknown) => findResourceRow(ctx.db, id),
-    rowToResource: (rawRow: ResourceRow | null | undefined) =>
-      rawRow ? toResource(ctx, rawRow) : null,
+    rowToResource: (rawRow: ResourceRow) => toResource(ctx, rawRow),
     requireResource: (id: unknown) => toResource(ctx, requireResourceRow(ctx, id)),
     parsePositiveInt,
     versionError,

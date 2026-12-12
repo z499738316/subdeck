@@ -15,7 +15,10 @@ import type { AiHolidayCalendarYear } from '../../types/ai.js';
 import type { HolidayCacheSnapshot, HolidayCacheSnapshotRow } from './window/snapshot.js';
 
 /** 校验通过的覆盖值（单一定义来自 shared/ai/holidays/validate）。 */
-export type HolidayOverridesValue = ReturnType<typeof validateHolidayOverrides>['value'];
+export type HolidayOverridesValue = Extract<
+  ReturnType<typeof validateHolidayOverrides>,
+  { ok: true }
+>['value'];
 
 export interface HolidayOverridesReadResult {
   value: HolidayOverridesValue | null;
@@ -46,11 +49,7 @@ export interface HolidayCalendarAccess {
   buildHolidayCalendar: (now?: number) => HolidayCalendar;
 }
 
-interface CacheRowSets {
-  ok: boolean;
-  holidays?: Set<string>;
-  workdays?: Set<string>;
-}
+type CacheRowSets = { ok: true; holidays: Set<string>; workdays: Set<string> } | { ok: false };
 
 /** 读取并校验 DB 中的覆盖表；脏数据忽略并给出 warning，不影响内置表。 */
 function readHolidayOverrides(

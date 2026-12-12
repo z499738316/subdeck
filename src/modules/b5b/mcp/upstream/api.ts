@@ -1,10 +1,15 @@
 import { sanitizeMessage, toUpstreamError, UpstreamError } from './upstream-http.js';
-import type { UpstreamDeps } from './upstream-http.js';
+import type { ResolvedUpstreamDeps } from './upstream-http.js';
 import type { CollectedTools, SessionLike, ToolsService } from './tools.js';
 import type { McpUpstreamRow } from '../config.js';
 
+/** 异常对象边界：catch 变量为 unknown，仅按原逻辑读取可选 message/code。 */
+function errorFieldsOf(raw: unknown): { message?: unknown; code?: unknown } {
+  return (raw as { message?: unknown; code?: unknown } | null | undefined) ?? {};
+}
+
 async function fetchUpstreamTools(
-  deps: UpstreamDeps,
+  deps: ResolvedUpstreamDeps,
   tools: ToolsService,
   row: McpUpstreamRow,
   { budgetMs = deps.MCP_INIT_TIMEOUT_MS }: { budgetMs?: number } = {},
@@ -30,7 +35,7 @@ async function fetchUpstreamTools(
 }
 
 async function callUpstreamTool(
-  deps: UpstreamDeps,
+  deps: ResolvedUpstreamDeps,
   tools: ToolsService,
   row: McpUpstreamRow,
   toolName: unknown,
@@ -68,7 +73,7 @@ async function callUpstreamTool(
   }
 }
 
-function summarizeToolList(deps: UpstreamDeps, started: number, result: CollectedTools) {
+function summarizeToolList(deps: ResolvedUpstreamDeps, started: number, result: CollectedTools) {
   const summarize = (fields: { [key: string]: unknown }) => ({
     durationMs: deps.now() - started,
     ...fields,
@@ -100,7 +105,7 @@ function summarizeToolList(deps: UpstreamDeps, started: number, result: Collecte
 }
 
 async function checkUpstream(
-  deps: UpstreamDeps,
+  deps: ResolvedUpstreamDeps,
   tools: ToolsService,
   row: McpUpstreamRow,
   { budgetMs = deps.MCP_INIT_TIMEOUT_MS }: { budgetMs?: number } = {},
@@ -118,7 +123,8 @@ async function checkUpstream(
         session = await tools.openSession(row, {
           timeoutMs: Math.min(budgetMs, deps.MCP_INIT_TIMEOUT_MS),
         });
-      } catch (err) {
+      } catch (raw) {
+        const err = errorFieldsOf(raw);
         return summarize({
           status: 'bad',
           tools: null,
@@ -132,7 +138,8 @@ async function checkUpstream(
         const remaining = Math.max(1, deadline - deps.now());
         const result = await tools.collectTools(session, remaining);
         return summarizeToolList(deps, started, result);
-      } catch (err) {
+      } catch (raw) {
+        const err = errorFieldsOf(raw);
         return summarize({
           status: 'warn',
           tools: null,
@@ -145,7 +152,8 @@ async function checkUpstream(
         await tools.closeSessionAsync(session);
       }
     });
-  } catch (err) {
+  } catch (raw) {
+    const err = errorFieldsOf(raw);
     return summarize({
       status: 'bad',
       tools: null,
@@ -157,7 +165,7 @@ async function checkUpstream(
   }
 }
 
-export function createApi(deps: UpstreamDeps, tools: ToolsService) {
+export function createApi(deps: ResolvedUpstreamDeps, tools: ToolsService) {
   return {
     fetchUpstreamTools(row: McpUpstreamRow, options: { budgetMs?: number } = {}) {
       return fetchUpstreamTools(deps, tools, row, options);

@@ -37,8 +37,10 @@ export function createPatRepository({ db }: { db: PlatformDatabase }) {
   return {
     countActive(): number {
       // COUNT(*) 是整数列（SQL 聚合结果边界）。
-      return db.prepare('SELECT COUNT(*) AS count FROM pat_tokens WHERE revoked_at IS NULL').get()
-        .count as number;
+      const row = db
+        .prepare('SELECT COUNT(*) AS count FROM pat_tokens WHERE revoked_at IS NULL')
+        .get() as { count: number };
+      return row.count;
     },
     findActiveByName(name: string): { id: number } | undefined {
       return db

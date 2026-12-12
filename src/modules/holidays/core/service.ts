@@ -121,8 +121,17 @@ export function holidayWindowYears(now = Date.now()): number[] {
   return years;
 }
 
+function requireWindowDomain(ctx: HolidayServiceContext): HolidayWindowDomain {
+  // 窗口域在实例组装后回填；调用入口只在组装完成后暴露，缺失属装配异常。
+  if (!ctx.windowDomain) throw new TypeError('节假日窗口域尚未装配');
+  return ctx.windowDomain;
+}
+
 function clearCache(ctx: HolidayServiceContext): { clearedYears: number } {
-  const { count } = ctx.db.prepare('SELECT COUNT(*) AS count FROM holiday_cache').get();
+  const row = ctx.db.prepare('SELECT COUNT(*) AS count FROM holiday_cache').get() as {
+    count: number;
+  };
+  const count = Number(row.count);
   ctx.db.exec('DELETE FROM holiday_cache; DELETE FROM holiday_fetch_state;');
   ctx.setSetting(HOLIDAY_LAST_MANUAL_SETTING, '');
   ctx.refreshState.lastManualAt = 0;
@@ -139,7 +148,7 @@ async function refreshCalendar(
   if (years.some((value) => !Number.isInteger(value) || value < MIN_YEAR || value > MAX_YEAR)) {
     throw new HttpError(400, '年份必须在 2000–2100 之间', { code: 'invalid_holiday_year' });
   }
-  return ctx.windowDomain.refreshHolidayWindow({ years, trigger: 'manual', now });
+  return requireWindowDomain(ctx).refreshHolidayWindow({ years, trigger: 'manual', now });
 }
 
 function validateDocument(
@@ -206,7 +215,7 @@ function buildWindowDomain(
       listHolidayFetchStates: fetchDomain.listHolidayFetchStates,
       cacheRows: fetchDomain.cacheRows,
       refreshHolidayWindow: (opts: HolidayRefreshOptions) =>
-        ctx.windowDomain.refreshHolidayWindow(opts),
+        requireWindowDomain(ctx).refreshHolidayWindow(opts),
     }),
   );
 }
@@ -274,7 +283,7 @@ export function createHolidayFetchService(deps: HolidayFetchServiceDeps): Holida
     holidayWindowYears,
     readHolidayRemoteConfig: remoteConfig.read,
     saveHolidayRemoteConfig: remoteConfig.save,
-    refreshHolidayWindow: (options) => windowDomain.refreshHolidayWindow(options),
+    refreshHolidayWindow: (options = {}) => windowDomain.refreshHolidayWindow(options),
     refreshHolidayCalendar: (options) => refreshCalendar(state.ctx, options),
     listHolidayFetchStates: fetchDomain.listHolidayFetchStates,
     readHolidayCacheSnapshot: (options) => windowDomain.readHolidayCacheSnapshot(options),

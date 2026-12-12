@@ -29,7 +29,7 @@ import {
 
 /** 注入依赖：stdio cwd 校验需要的数据目录。 */
 export interface NormalizeDeps {
-  dataDir?: string;
+  dataDir: string;
 }
 
 /** 更新场景的既有行与已解码配置。 */

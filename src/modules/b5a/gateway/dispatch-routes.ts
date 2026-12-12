@@ -83,7 +83,7 @@ export interface BuildContextInput {
   rawUrl: string;
   pathname: string;
   rest: string;
-  aggregate: GatewayAggregate | null;
+  aggregate: GatewayAggregate;
   requestId: string;
   runtime: GatewayRuntime;
   log: RequestLog;
@@ -97,9 +97,9 @@ export interface GatewayContext extends BuildContextInput {
   queryToken: string;
   openAiInbound: boolean;
   nonChatInbound: boolean;
-  sendGatewayError?: SendGatewayError;
-  sendGatewayFailure?: (err: unknown) => void;
-  methodNotAllowed?: (allow: string) => void;
+  sendGatewayError: SendGatewayError;
+  sendGatewayFailure: (err: unknown) => void;
+  methodNotAllowed: (allow: string) => void;
   tracker?: unknown;
   sampling?: SamplingHooks | null;
   samplingCollector?: SamplingCollector | null;
@@ -121,10 +121,10 @@ type UsageInfo = {
 };
 
 /** 路由 handler seam（网关 core 的 handle*Request，参数为注入上下文）。 */
-type RouteHandler = (input: object) => unknown;
+type RouteHandler = (...args: never[]) => unknown;
 
-/** 请求体错误发送 seam（sendOpenAiError/sendAnthropicError）。 */
-type BodyErrorSender = (...args: unknown[]) => unknown;
+/** 请求体错误发送 seam（sendOpenAiError/sendAnthropicError 的运行期签名）。 */
+type BodyErrorSender = typeof sendOpenAiError;
 
 type AsrFile = { fieldname: string; filename?: string; mimetype?: string; buffer: Buffer };
 
@@ -137,7 +137,8 @@ type RouteOptions = {
   token?: string;
   compact?: boolean;
 };
-
+/** sendOpenAiError 的 JS 入参 seam：errorExtra 在 checkJs:false 下被推断为 null，运行期接收对象。 */
+const sendOpenAiErrorSeam = sendOpenAiError as (...args: unknown[]) => void;
 function sampleUpstream(gw: GatewayContext, upstream: UpstreamInfo | null) {
   gw.samplingCollector?.setSampleFields({
     resourceId: upstream?.resource?.id || 0,
@@ -199,7 +200,7 @@ export async function runNonChat(
   });
   const usageReporter = notifyContext(gw);
   try {
-    await handler({
+    await (handler as (value: object) => unknown)({
       res,
       aggregate,
       clientHeaders: req.headers,
@@ -244,7 +245,7 @@ export async function readRequestBody(
     fail(
       gw.res,
       err instanceof HttpError ? err.status : 400,
-      err.message || '请求体不合法',
+      (err as { message?: unknown } | null | undefined)?.message || '请求体不合法',
       AI_CORS_HEADERS,
     );
     return undefined;
@@ -265,7 +266,10 @@ export async function runJsonRoute(gw: GatewayContext, path: string, handler: Ro
   return true;
 }
 
-function acquireTranscriptionCapacity(gw: GatewayContext) {
+type TranscriptionCapacity =
+  { handled: true; releaseAsr: null } | { handled: false; releaseAsr: () => void };
+
+function acquireTranscriptionCapacity(gw: GatewayContext): TranscriptionCapacity {
   try {
     gw.runtime.assertAggregateBudget(gw.aggregate);
   } catch (err) {
@@ -278,7 +282,7 @@ function acquireTranscriptionCapacity(gw: GatewayContext) {
   );
   if (!releaseAsr) {
     gw.req.resume();
-    sendOpenAiError(
+    sendOpenAiErrorSeam(
       gw.res,
       503,
       'ASR 并发已满，请稍后重试',
@@ -332,7 +336,7 @@ export async function runTranscriptionRoute(gw: GatewayContext) {
     try {
       parsed = await readAsrParts(gw);
     } catch (err) {
-      const code = err?.code;
+      const code = (err as { code?: unknown } | null | undefined)?.code;
       const status =
         err instanceof HttpError
           ? err.status
@@ -400,7 +404,7 @@ function createOpenAiCallbacks(
     notifyFailure,
   }: {
     controller: AbortController;
-    notifyFailure: ((fields: Record<string, unknown>) => unknown) | null;
+    notifyFailure: (fields: Record<string, unknown>) => unknown;
   },
 ) {
   const { res, aggregate, rest, runtime, log } = gw;
@@ -459,7 +463,7 @@ export async function runOpenAiRoute(
   });
   const callbacks = createOpenAiCallbacks(gw, { controller, notifyFailure });
   try {
-    await handler({
+    await (handler as (value: object) => unknown)({
       res,
       aggregate,
       body,
@@ -559,7 +563,7 @@ export async function runMessagesRoute(gw: GatewayContext) {
     const handler: RouteHandler = countTokensOnly
       ? handleCountTokensRequest
       : handleMessagesRequest;
-    await handler({
+    await (handler as (value: object) => unknown)({
       res,
       aggregate,
       body,

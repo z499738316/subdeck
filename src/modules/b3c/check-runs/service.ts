@@ -10,7 +10,7 @@ import {
   tvboxRunView,
 } from '../check-run-view.js';
 import { paginationOf, readPagination } from '../../b3b/service.js';
-import type { CheckRunView, RunRowLike, RunStateLike } from '../check-run-view.js';
+import type { CheckRunView, RunRowLike, RunStateBase, RunStateLike } from '../check-run-view.js';
 
 export interface CheckRunCreateInput {
   type?: unknown;
@@ -37,30 +37,30 @@ interface SubscriptionDomain {
 
 interface BookSourceDomain {
   startRun(input: { scope: unknown }): {
-    state: RunStateLike;
+    state: RunStateBase;
     remaining: number;
     truncatedTargets?: number;
   };
   getRun(id: unknown): CheckRunView | null;
   getRunRow(id: unknown): RunRowLike | null;
-  getRunState(id: unknown): RunStateLike | null;
-  listRuns(): Array<{ row: RunRowLike | null; state?: RunStateLike | null }>;
+  getRunState(id: unknown): RunStateBase | null;
+  listRuns(): Array<{ row: RunRowLike; state?: RunStateBase | null }>;
   cancelRun(id: unknown): { view: CheckRunView | null; firstTime: boolean };
   exportRun(
     row: RunRowLike | null,
-    options: { status: string; state: RunStateLike | null },
+    options: { status: string; state: RunStateBase | null },
   ): unknown;
 }
 
 interface TvboxDomain {
   startRun(input: { scope: unknown }): {
-    state: RunStateLike;
+    state: RunStateBase;
     remaining: number;
     truncatedTargets: number;
   };
   getRun(id: unknown): CheckRunView | null;
   getRunRow(id: unknown): RunRowLike | null;
-  listRuns(): Array<{ row: RunRowLike; state: RunStateLike | null }>;
+  listRuns(): Array<{ row: RunRowLike; state: RunStateBase | null }>;
   cancelRun(id: unknown): { view: CheckRunView | null; firstTime: boolean };
 }
 
@@ -68,6 +68,12 @@ export interface CheckRunDomains {
   subscription: SubscriptionDomain;
   bookSource: BookSourceDomain;
   tvbox: TvboxDomain;
+}
+
+/** domains 允许部分注入（测试可只给一域）；访问缺失域与 base 一样是编程错误。 */
+function requireDomain<T>(domain: T | undefined, name: string): T {
+  if (!domain) throw new TypeError(`b3c ${name} domain 未注入`);
+  return domain;
 }
 
 function typeError(): HttpError {
@@ -96,13 +102,13 @@ function validateStatus(status: unknown): string {
 function createViewFor(
   domains: Partial<CheckRunDomains>,
   type: string,
-  state: RunStateLike,
+  state: RunStateBase,
 ): CheckRunView | null {
-  if (type === 'subscription') return subscriptionRunView(state);
+  if (type === 'subscription') return runView('subscription', null, state);
   const row =
     type === 'book-source'
-      ? domains.bookSource.getRunRow(state.id)
-      : domains.tvbox.getRunRow(state.id);
+      ? requireDomain(domains.bookSource, 'bookSource').getRunRow(state.id)
+      : requireDomain(domains.tvbox, 'tvbox').getRunRow(state.id);
   return runView(type, row, state);
 }
 
@@ -111,14 +117,17 @@ async function createRun(domains: Partial<CheckRunDomains>, input: CheckRunCreat
   if (!CHECK_RUN_TYPES.includes(type)) throw typeError();
   const scope = input.scope && typeof input.scope === 'object' ? input.scope : { mode: 'all' };
   if (type === 'subscription') {
-    const state = await domains.subscription.startRun({ scope });
+    const subscription = requireDomain(domains.subscription, 'subscription');
+    const state = await subscription.startRun({ scope });
     return { view: subscriptionRunView(state), type };
   }
   if (type === 'book-source') {
-    const result = await domains.bookSource.startRun({ scope });
+    const bookSource = requireDomain(domains.bookSource, 'bookSource');
+    const result = await bookSource.startRun({ scope });
     return { view: createViewFor(domains, 'book-source', result.state), type };
   }
-  const result = await domains.tvbox.startRun({ scope });
+  const tvbox = requireDomain(domains.tvbox, 'tvbox');
+  const result = await tvbox.startRun({ scope });
   return {
     view: createViewFor(domains, 'tvbox', result.state),
     type,
@@ -131,40 +140,46 @@ async function createRun(domains: Partial<CheckRunDomains>, input: CheckRunCreat
 function detectType(domains: Partial<CheckRunDomains>, id: unknown): string | null {
   const prefixed = typeFromCheckRunId(id);
   if (prefixed) return prefixed;
-  if (domains.bookSource.getRunRow(id)) return 'book-source';
-  if (domains.tvbox.getRunRow(id)) return 'tvbox';
+  if (requireDomain(domains.bookSource, 'bookSource').getRunRow(id)) return 'book-source';
+  if (requireDomain(domains.tvbox, 'tvbox').getRunRow(id)) return 'tvbox';
   return null;
 }
 
 function getRun(domains: Partial<CheckRunDomains>, id: unknown): CheckRunView | null {
   const type = detectType(domains, id);
   if (!type) throw unknownRun();
-  if (type === 'subscription') return domains.subscription.getRun(id);
-  if (type === 'book-source') return domains.bookSource.getRun(id);
-  return domains.tvbox.getRun(id);
+  if (type === 'subscription')
+    return requireDomain(domains.subscription, 'subscription').getRun(id);
+  if (type === 'book-source') return requireDomain(domains.bookSource, 'bookSource').getRun(id);
+  return requireDomain(domains.tvbox, 'tvbox').getRun(id);
 }
 
 function getRow(domains: Partial<CheckRunDomains>, id: unknown): RunRowLike | null {
   const type = detectType(domains, id);
   if (!type) throw unknownRun();
   if (type === 'subscription') return null;
-  return type === 'book-source' ? domains.bookSource.getRunRow(id) : domains.tvbox.getRunRow(id);
+  return type === 'book-source'
+    ? requireDomain(domains.bookSource, 'bookSource').getRunRow(id)
+    : requireDomain(domains.tvbox, 'tvbox').getRunRow(id);
 }
 
 function collectViews(domains: Partial<CheckRunDomains>, typeFilter: string): CheckRunView[] {
-  const views = [];
+  const views: CheckRunView[] = [];
   if (!typeFilter || typeFilter === 'subscription') {
-    for (const state of domains.subscription.listRuns()) {
+    const subscription = requireDomain(domains.subscription, 'subscription');
+    for (const state of subscription.listRuns()) {
       views.push(subscriptionRunView(state, { includeItems: false }));
     }
   }
   if (!typeFilter || typeFilter === 'book-source') {
-    for (const entry of domains.bookSource.listRuns()) {
+    const bookSource = requireDomain(domains.bookSource, 'bookSource');
+    for (const entry of bookSource.listRuns()) {
       views.push(bookSourceRunView(entry.row, entry.state, { includeItems: false }));
     }
   }
   if (!typeFilter || typeFilter === 'tvbox') {
-    for (const entry of domains.tvbox.listRuns()) {
+    const tvbox = requireDomain(domains.tvbox, 'tvbox');
+    for (const entry of tvbox.listRuns()) {
       views.push(tvboxRunView(entry.row, entry.state, { includeItems: false }));
     }
   }
@@ -194,11 +209,13 @@ function cancelRun(domains: Partial<CheckRunDomains>, id: unknown) {
   const type = detectType(domains, id);
   if (!type) throw unknownRun();
   if (type === 'subscription') {
-    const result = domains.subscription.cancelRun(id);
+    const result = requireDomain(domains.subscription, 'subscription').cancelRun(id);
     return { view: subscriptionRunView(result.state), firstTime: result.firstTime, type };
   }
   const result =
-    type === 'book-source' ? domains.bookSource.cancelRun(id) : domains.tvbox.cancelRun(id);
+    type === 'book-source'
+      ? requireDomain(domains.bookSource, 'bookSource').cancelRun(id)
+      : requireDomain(domains.tvbox, 'tvbox').cancelRun(id);
   return { view: result.view, firstTime: result.firstTime, type };
 }
 
@@ -210,7 +227,7 @@ function exportRun(
   const type = detectType(domains, id);
   if (!type) throw unknownRun();
   if (type === 'subscription') {
-    domains.subscription.getRun(id);
+    requireDomain(domains.subscription, 'subscription').getRun(id);
   } else if (!getRow(domains, id)) {
     throw unknownRun();
   }
@@ -220,10 +237,11 @@ function exportRun(
       details: { type },
     });
   }
-  const row = domains.bookSource.getRunRow(id);
-  return domains.bookSource.exportRun(row, {
+  const bookSource = requireDomain(domains.bookSource, 'bookSource');
+  const row = bookSource.getRunRow(id);
+  return bookSource.exportRun(row, {
     status: query.status || 'all',
-    state: domains.bookSource.getRunState(id),
+    state: bookSource.getRunState(id),
   });
 }
 
@@ -235,7 +253,12 @@ export function createCheckRunService(domains: Partial<CheckRunDomains> = {}) {
     list: (query?: CheckRunListQuery) => listRuns(domains, query),
     cancel: (id: unknown) => cancelRun(domains, id),
     exportRun: (id: unknown, query?: CheckRunExportQuery) => exportRun(domains, id, query),
-    statusOf: (id: unknown) => getRun(domains, id).status,
+    statusOf: (id: unknown) => {
+      const view = getRun(domains, id);
+      // base 直接读 view.status；null 时由 V8 抛同型 TypeError（该路径未被路由使用）。
+      if (!view) throw new TypeError("Cannot read properties of null (reading 'status')");
+      return view.status;
+    },
     detectType: (id: unknown) => detectType(domains, id),
     runViewForList,
   };

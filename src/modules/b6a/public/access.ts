@@ -27,7 +27,7 @@ export interface PublicAggregateConfig {
 
 export interface PublicAggregate {
   [key: string]: unknown;
-  id?: number;
+  id: number;
   slug?: string;
   name?: string;
   kind?: string;
@@ -37,7 +37,7 @@ export interface PublicAggregate {
   enabled?: unknown;
   expiresAt?: string | null;
   revision?: number;
-  updatedAt?: string;
+  updatedAt: string;
   accessToken?: string | null;
   accessKeyId?: number;
   accessKeyName?: string;
@@ -45,7 +45,7 @@ export interface PublicAggregate {
 
 export interface PublicResource {
   [key: string]: unknown;
-  id?: number;
+  id: number;
   name?: string;
   kind?: string;
   ruleType?: string;
@@ -54,7 +54,7 @@ export interface PublicResource {
   content?: string;
   sourceUrl?: string;
   enabled?: boolean;
-  updatedAt?: string;
+  updatedAt: string;
 }
 
 /** 命中的访问密钥：只读取 id/name/value，value 只进本次请求的派生链接与缓存签名。 */

@@ -55,7 +55,8 @@ export function buildResourceContext(
   if (!resource) {
     return '当前没有打开任何资源。本次对话用于创建新配置。';
   }
-  const info = KIND_INFO[resource.kind] || { label: resource.kind };
+  const kind = resource.kind;
+  const info = (kind !== undefined && KIND_INFO[kind]) || { label: kind };
   const meta = [`名称：${resource.name}`, `类型：${resource.kind}（${info.label}）`];
   if (resource.kind === 'rules') {
     const ruleType = normalizeRuleType(resource.ruleType);

@@ -54,11 +54,18 @@ export function resetPatDeniedAuditThrottle() {
 export function withPatMeta(request: PatAuditRequest, detail?: unknown): Record<string, unknown>;
 export function withPatMeta(
   request: PatAuditRequest,
-  detail: Record<string, unknown> = {},
+  detail: unknown = {},
 ): Record<string, unknown> {
   const auth = request?.auth;
-  if (!auth || auth.kind !== 'pat') return detail;
-  return { ...detail, via: 'pat', tokenId: auth.tokenId, tokenName: auth.tokenName };
+  // 边界：既有重载对外声明 detail?: unknown（调用方传审计 detail 对象），
+  // 断言不改变运行期取值与原样转发。
+  if (!auth || auth.kind !== 'pat') return detail as Record<string, unknown>;
+  return {
+    ...(detail as Record<string, unknown>),
+    via: 'pat',
+    tokenId: auth.tokenId,
+    tokenName: auth.tokenName,
+  };
 }
 
 function requestPathOf(request: PatAuditRequest) {

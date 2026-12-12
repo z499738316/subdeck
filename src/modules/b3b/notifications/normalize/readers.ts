@@ -148,7 +148,9 @@ export function readEmailList(raw: unknown): ReadResult<string[]> {
     if (!text) continue;
     const result = readEmailAddress(text, '收件人');
     if (result.error) return { error: result.error };
-    if (!addresses.includes(result.value)) addresses.push(result.value);
+    const address = result.value;
+    if (address === undefined) continue;
+    if (!addresses.includes(address)) addresses.push(address);
   }
   if (!addresses.length) return { error: '至少填写一个收件邮箱' };
   if (addresses.length > 10) return { error: '收件邮箱最多 10 个' };

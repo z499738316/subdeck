@@ -78,6 +78,9 @@ export function createDbSessions({
   );
   return {
     create() {
+      if (typeof randomToken !== 'function') {
+        throw new TypeError('createDbSessions 需要 randomToken');
+      }
       const token = randomToken(32);
       const nowMs = now();
       insert.run(

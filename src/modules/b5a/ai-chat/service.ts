@@ -19,7 +19,7 @@ interface AiChatServiceOptions {
   db?: PlatformDatabase;
   runtime?: ToolDataRuntime;
   settingsService?: AiChatSettingsService | null;
-  fetchImpl?: (input: string, init?: Record<string, unknown>) => Promise<unknown>;
+  fetchImpl?: typeof outboundFetch;
   clock?: () => number;
   getSetting?: SettingReader | null;
   subscriptions?: SubscriptionsSource;
@@ -47,6 +47,25 @@ interface AiChatErrorInput {
   status?: number;
 }
 
+/** ai-assistant JS 模块（checkJs:false）的 runAiChat 入参 seam：JSDoc 不参与推断，按运行期既有参数形态声明。 */
+interface RunAiChatOptions {
+  messages?: unknown;
+  resource?: unknown;
+  content?: unknown;
+  desiredKind?: unknown;
+  task?: unknown;
+  client: unknown;
+  data?: unknown;
+  io?: unknown;
+  signal?: unknown;
+  clock?: () => number;
+  getSetting?: unknown;
+}
+
+type RunAiChatSeam = (options: RunAiChatOptions) => Promise<unknown>;
+
+const runAiChatSeam = runAiChat as RunAiChatSeam;
+
 export function createB5aAiChatService({
   db,
   runtime,
@@ -72,7 +91,7 @@ export function createB5aAiChatService({
   return {
     toolData,
     run({ messages, resource, content, desiredKind, task, signal }: AiChatRunInput) {
-      return runAiChat({
+      return runAiChatSeam({
         messages,
         resource,
         content,
@@ -99,10 +118,11 @@ export function mapAiChatError(err: AiChatErrorInput) {
       if (/尚未配置 AI (API Key|模型)/.test(message)) {
         return new HttpError(400, 'AI 助手尚未配置', { code: 'ai_not_configured' });
       }
+      const extraErrors = (err.extra as HttpErrorExtra | null)?.errors;
       return new HttpError(422, '请求参数校验未通过', {
         code: 'validation_failed',
-        fieldErrors: (err.extra as HttpErrorExtra | null)?.errors
-          ? (err.extra as HttpErrorExtra).errors.slice(0, 20).map((item) => ({
+        fieldErrors: extraErrors
+          ? extraErrors.slice(0, 20).map((item) => ({
               path: 'body.messages',
               message: String(item).slice(0, 200),
             }))

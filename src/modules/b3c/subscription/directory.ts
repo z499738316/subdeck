@@ -20,16 +20,16 @@ export interface SubscriptionDirectoryItem {
   enabled: boolean;
 }
 
-/** 订阅 item 的宽松读取形状（引擎列表/数据库历史/视图入参共用）。 */
+/** 订阅 item 的宽松读取形状（引擎列表/数据库历史/视图入参共用；名称/地址等由目录保证）。 */
 export interface SubscriptionLike {
   subscriptionId?: string;
-  name?: string;
-  displayName?: string;
+  name: string;
+  displayName: string;
   remark?: string;
   source?: string;
-  url?: string;
-  ua?: string;
-  noFlow?: boolean;
+  url: string;
+  ua: string;
+  noFlow: boolean;
   enabled?: boolean;
   host?: string;
 }
@@ -70,7 +70,11 @@ function mapSubscription(
     url,
     ua: text(raw?.ua),
     noFlow: Boolean(raw?.noFlow),
-    mergeSources: ['localFirst', 'remoteFirst'].includes(raw?.mergeSources) ? raw.mergeSources : '',
+    mergeSources:
+      typeof raw?.mergeSources === 'string' &&
+      ['localFirst', 'remoteFirst'].includes(raw.mergeSources)
+        ? raw.mergeSources
+        : '',
     enabled: states.get(name) !== false,
   };
 }
@@ -82,6 +86,7 @@ export function createSubscriptionDirectory({
   list(): Promise<SubscriptionDirectoryItem[]>;
 } {
   if (!db) throw new Error('订阅目录需要 db');
+  const database = db;
   async function list(): Promise<SubscriptionDirectoryItem[]> {
     if (!substore || typeof substore.listSubscriptions !== 'function' || !substore.configured) {
       throw new HttpError(503, '订阅引擎未就绪', { code: 'unavailable' });
@@ -96,7 +101,7 @@ export function createSubscriptionDirectory({
     if (!Array.isArray(data)) {
       throw new HttpError(502, '订阅引擎返回格式异常', { code: 'upstream_error' });
     }
-    const states = readSubscriptionStates(db);
+    const states = readSubscriptionStates(database);
     return data
       .map((item) => mapSubscription(item, states))
       .filter((item) => item.name)

@@ -22,7 +22,7 @@ import {
 } from './constants.js';
 import { createApi } from './api.js';
 import { createTools, normalizeUpstreamTools } from './tools.js';
-import type { UpstreamDeps } from './upstream-http.js';
+import type { ResolvedUpstreamDeps, UpstreamDeps } from './upstream-http.js';
 import type { StdioState } from './session-stdio.js';
 
 const DEFAULT_DEPENDENCIES = Object.freeze({
@@ -43,8 +43,9 @@ const DEFAULT_DEPENDENCIES = Object.freeze({
   MCP_SERVER_VERSION,
 });
 
-function resolveDeps(deps: UpstreamDeps): UpstreamDeps {
-  if (typeof deps?.fetchImpl !== 'function') {
+function resolveDeps(deps: UpstreamDeps): ResolvedUpstreamDeps {
+  const fetchImpl = deps?.fetchImpl;
+  if (typeof fetchImpl !== 'function') {
     throw new TypeError('createMcpUpstream 需要注入 fetchImpl');
   }
   const WebSocketImpl =
@@ -57,7 +58,7 @@ function resolveDeps(deps: UpstreamDeps): UpstreamDeps {
     WebSocketImpl,
     spawnImpl,
     now,
-  });
+  }) as ResolvedUpstreamDeps;
 }
 
 export function createMcpUpstream(deps: UpstreamDeps = {}) {

@@ -113,7 +113,7 @@ function consumeRow(db: PlatformDatabase, idHash: string, now: number) {
 }
 
 function findRedeemableRow(db: PlatformDatabase, idHash: string): RedeemRow | null {
-  return db
+  const row = db
     .prepare(
       `SELECT l.host_id, l.token_hash, l.base_url, l.expires_ms, l.used_ms,
               h.token_hash AS host_token_hash
@@ -122,6 +122,7 @@ function findRedeemableRow(db: PlatformDatabase, idHash: string): RedeemRow | nu
         WHERE l.id_hash = ?`,
     )
     .get(idHash) as RedeemRow | undefined;
+  return row ?? null;
 }
 
 export function redeemInstallLink(db: PlatformDatabase, nowMs: number, id: string): RedeemResult {
@@ -153,7 +154,10 @@ export function deleteInstallLinksForHost(db: PlatformDatabase, hostId: number):
 }
 
 export function countInstallLinks(db: PlatformDatabase): number {
-  return Number(db.prepare('SELECT COUNT(*) AS count FROM host_install_links').get().count);
+  const row = db.prepare('SELECT COUNT(*) AS count FROM host_install_links').get() as {
+    count: number;
+  };
+  return Number(row.count);
 }
 
 export function createInstallLinkStore({

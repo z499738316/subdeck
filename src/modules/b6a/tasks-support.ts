@@ -43,6 +43,11 @@ interface CheckConfig {
   service?: CheckService | null;
 }
 
+/** catch 变量（unknown）的异常对象边界视图：只读取既有 message。 */
+function errLike(err: unknown) {
+  return err as { message?: unknown } | null | undefined;
+}
+
 interface VersionRow extends SqlRow {
   id: number;
   v: number;
@@ -94,11 +99,11 @@ function guarded(ctx: { log: LogSink }, name: string, fn: () => unknown): void {
     const result = fn();
     if (result && typeof (result as Catchable).catch === 'function') {
       (result as Required<Catchable>).catch((err) =>
-        ctx.log.warn(`${name} 失败`, { error: errText(err) }),
+        ctx.log.warn(`${name} 失败`, { error: errText(errLike(err)) }),
       );
     }
   } catch (err) {
-    ctx.log.warn(`${name} 失败`, { error: errText(err) });
+    ctx.log.warn(`${name} 失败`, { error: errText(errLike(err)) });
   }
 }
 
@@ -158,7 +163,7 @@ function markInterrupted(ctx: { db: PlatformDatabase; log: LogSink }, table: str
       )
       .run(iso(now), now);
   } catch (err) {
-    ctx.log.warn('启动标记中断体检失败', { error: errText(err) });
+    ctx.log.warn('启动标记中断体检失败', { error: errText(errLike(err)) });
   }
 }
 
@@ -173,9 +178,13 @@ function checkTick(
     if (service?.activeRun?.()) return;
     state.lastRun = Date.now();
     try {
+      // 缺少服务时 base 的 service.startRun 同样抛 TypeError 并被同一 catch 记录。
+      if (!service || typeof service.startRun !== 'function') {
+        throw new TypeError('体检服务未注入');
+      }
       await service.startRun({ scope: { mode: 'all' } });
     } catch (err) {
-      ctx.log.warn(`${key}自动体检失败`, { error: errText(err) });
+      ctx.log.warn(`${key}自动体检失败`, { error: errText(errLike(err)) });
     }
   };
 }

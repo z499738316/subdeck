@@ -45,7 +45,7 @@ export type Summary = {
 
 /** linesSummary 的入参（分段统计与返回键序所需）。 */
 type LinesSummaryOptions = {
-  kind: string;
+  kind: string | undefined;
   fields: string[];
   lineStats: LineStats;
   items: ItemStats;
@@ -76,7 +76,9 @@ function multisetDiff(
     for (const item of items) {
       const identity = identityOf(item, identityKeys);
       if (!map.has(identity)) map.set(identity, []);
-      map.get(identity).push(item);
+      const list = map.get(identity);
+      if (!list) continue;
+      list.push(item);
     }
     return map;
   };

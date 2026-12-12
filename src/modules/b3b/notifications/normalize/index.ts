@@ -50,7 +50,7 @@ export interface NormalizeDeps {
   NOTIFICATION_EVENTS: readonly string[];
   DEFAULT_CHANNEL_EVENTS: readonly string[];
   clampText: (value: unknown, max?: number) => string;
-  isSupportedType: (type: string) => boolean;
+  isSupportedType: (type: unknown) => boolean;
   reservedWebhookHeaders: readonly string[];
 }
 

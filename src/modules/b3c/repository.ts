@@ -1,9 +1,10 @@
 /* B3c 3.0 baseline 只读/派生表访问（注入 db，不 import 旧 src/db.js）。 */
 import { aiView } from '../b3b/service.js';
 import type { PlatformDatabase, SqlRow } from '../../types/db.js';
+import type { ResourceRow } from '../b3b/resources/repository.js';
 
-/** resources 行（SQL 行 → 本地行接口，仅在查询边界断言；只读列）。 */
-export interface B3cResourceRow extends SqlRow {
+/** resources 行（SQL 行 → 本地行接口，仅在查询边界断言；列以 b3b ResourceRow 为准）。 */
+export interface B3cResourceRow extends ResourceRow {
   id: number;
   name: string;
   kind: string;
@@ -54,6 +55,14 @@ export function findResourceRowById(db: PlatformDatabase, id: unknown): B3cResou
 }
 
 /** 资源行 → 体检域最小视图；AI 字段由 b3b 纯视图投影。 */
+export function toResourceView(
+  row: B3cResourceRow,
+  options?: { hasKey?: boolean },
+): B3cResourceView;
+export function toResourceView(
+  row: B3cResourceRow | null | undefined,
+  options?: { hasKey?: boolean },
+): B3cResourceView | null;
 export function toResourceView(
   row: B3cResourceRow | null | undefined,
   { hasKey = false }: { hasKey?: boolean } = {},

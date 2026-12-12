@@ -22,9 +22,9 @@ interface AccessLogContext {
 }
 
 interface AccessLogRecord {
-  createdAt?: SqlValue;
+  createdAt: SqlValue;
   method?: unknown;
-  path?: SqlValue;
+  path: SqlValue;
   status?: unknown;
   bytes?: unknown;
   durationMs?: unknown;
@@ -33,6 +33,11 @@ interface AccessLogRecord {
   firstByteMs?: unknown;
   requestId?: unknown;
   context?: AccessLogContext | null;
+}
+
+/** catch 变量（unknown）的异常对象边界视图：只读取既有 name/code。 */
+function errLike(err: unknown) {
+  return err as { name?: unknown; code?: unknown } | null | undefined;
 }
 
 function clean(value: unknown, max = 200): string {
@@ -74,7 +79,8 @@ export function createAccessLogSink(db: PlatformDatabase) {
         clean(record.requestId, 100),
       );
     } catch (err) {
-      log.warn('访问日志写入失败', { name: err?.name, code: err?.code });
+      const error = errLike(err);
+      log.warn('访问日志写入失败', { name: error?.name, code: error?.code });
     }
   };
 }

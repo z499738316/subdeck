@@ -101,6 +101,21 @@ function nowMsOf(state: MaintenanceServiceState): number {
   return Number(state.clock());
 }
 
+// maintenance.js 的 scopeLabel 第二参被 JS 推断为 null|undefined；这里按同一过滤口径
+// 预过滤 scopeMonitorIds 后以 null 调用，输出与直接传当前服务集合逐字一致。
+function scopeLabelOf(window: MaintenanceWindow, currentMonitorIds: Set<number> | null): string {
+  if (!currentMonitorIds) return scopeLabel(window, null);
+  const stored = Array.isArray(window.scopeMonitorIds) ? window.scopeMonitorIds : [];
+  const filtered = stored.filter((id) => currentMonitorIds.has(Number(id)));
+  return scopeLabel({ ...window, scopeMonitorIds: filtered }, null);
+}
+
+function requireWindowRow(window: MaintenanceWindow | null): MaintenanceWindow {
+  // 写入/回读在同一请求内完成；缺失属数据库异常，与迁移前读空行抛 TypeError 同样不可达。
+  if (!window) throw new TypeError('维护窗口写入后回读失败');
+  return window;
+}
+
 function viewOf(
   window: MaintenanceWindow,
   nowMs: number,
@@ -114,7 +129,7 @@ function viewOf(
     scopeType: window.scopeType,
     scopeMonitorIds: window.scopeMonitorIds,
     scopeGroup: window.scopeGroup,
-    scopeLabel: scopeLabel(window, currentMonitorIds),
+    scopeLabel: scopeLabelOf(window, currentMonitorIds),
     startsAt: window.startsAt,
     endsAt: window.endsAt,
     note: window.note,
@@ -181,7 +196,9 @@ function createWindow(state: MaintenanceServiceState, input: MaintenanceWindowIn
     note: value.note,
     nowIso,
   });
-  return { view: viewOf(findWindowRow(state.db, id), nowMsOf(state), currentIds(state)) };
+  return {
+    view: viewOf(requireWindowRow(findWindowRow(state.db, id)), nowMsOf(state), currentIds(state)),
+  };
 }
 
 function mergedInput(
@@ -226,7 +243,9 @@ function updateWindowById(
     note: value.note,
     updated_at: new Date(nowMsOf(state)).toISOString(),
   });
-  return { view: viewOf(findWindowRow(state.db, id), nowMsOf(state), currentIds(state)) };
+  return {
+    view: viewOf(requireWindowRow(findWindowRow(state.db, id)), nowMsOf(state), currentIds(state)),
+  };
 }
 
 function endWindow(state: MaintenanceServiceState, id: unknown, confirmTitle: unknown) {
@@ -247,7 +266,7 @@ function endWindow(state: MaintenanceServiceState, id: unknown, confirmTitle: un
     ends_at: new Date(nowMs).toISOString(),
     updated_at: new Date(nowMs).toISOString(),
   });
-  return { view: viewOf(findWindowRow(state.db, id), nowMs, currentIds(state)) };
+  return { view: viewOf(requireWindowRow(findWindowRow(state.db, id)), nowMs, currentIds(state)) };
 }
 
 function removeWindow(state: MaintenanceServiceState, id: unknown, confirmTitle: unknown) {

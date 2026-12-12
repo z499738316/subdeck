@@ -101,10 +101,9 @@ export class OpenAiToAnthropicStream {
     // 部分兼容服务会在 200 的 SSE 流里推送 error 对象；
     // error:{} / {code:0} 等占位值不能中断正常流。
     if (hasMeaningfulUpstreamError(chunk.error)) {
+      const errorValue = chunk.error;
       const message =
-        typeof chunk.error === 'string'
-          ? chunk.error
-          : chunk.error.message || '上游流式响应返回错误';
+        typeof errorValue === 'string' ? errorValue : errorValue?.message || '上游流式响应返回错误';
       return this.error(String(message));
     }
     const choice: AiOpenAiChoice | null = Array.isArray(chunk.choices) ? chunk.choices[0] : null;

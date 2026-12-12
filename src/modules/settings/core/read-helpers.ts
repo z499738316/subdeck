@@ -55,7 +55,8 @@ export function readCheckSettings(getSetting: GetSetting) {
   const rawInterval = parseBoundedInt(getSetting('subscription_check_interval_hours', ''), 1, 168);
   return {
     autoEnabled: readBooleanSetting(getSetting('subscription_check_auto', ''), true),
-    intervalHours: CHECK_INTERVAL_HOURS.includes(rawInterval) ? rawInterval : 6,
+    intervalHours:
+      rawInterval !== null && CHECK_INTERVAL_HOURS.includes(rawInterval) ? rawInterval : 6,
     flowThreshold:
       parseBoundedInt(getSetting('subscription_check_flow_threshold', ''), 50, 95) ??
       CHECK_FLOW_THRESHOLD_DEFAULT,
@@ -69,9 +70,10 @@ export function readBookSourceCheckSettings(getSetting: GetSetting) {
   const rawInterval = parseBoundedInt(getSetting('book_source_check_interval_hours', ''), 1, 168);
   return {
     bookSourceCheckAutoEnabled: readBooleanSetting(getSetting('book_source_check_auto', ''), false),
-    bookSourceCheckIntervalHours: BOOK_SOURCE_CHECK_INTERVAL_HOURS.includes(rawInterval)
-      ? rawInterval
-      : BOOK_SOURCE_CHECK_INTERVAL_DEFAULT,
+    bookSourceCheckIntervalHours:
+      rawInterval !== null && BOOK_SOURCE_CHECK_INTERVAL_HOURS.includes(rawInterval)
+        ? rawInterval
+        : BOOK_SOURCE_CHECK_INTERVAL_DEFAULT,
   };
 }
 

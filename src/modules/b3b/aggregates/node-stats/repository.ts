@@ -20,18 +20,18 @@ interface StatsPointRow extends SqlRow {
   node_count: number;
   dedupe_count: number;
   duplicate_count: number;
-  protocol_counts?: string | null;
-  region_counts?: string | null;
-  partial?: number;
-  unchanged?: number;
-  repeat_count?: number;
+  protocol_counts: string | null;
+  region_counts: string | null;
+  partial: number;
+  unchanged: number;
+  repeat_count: number;
 }
 
 interface StatsStateRow extends SqlRow {
-  member_epoch?: number;
-  last_failure?: string | null;
-  last_attempt_at?: string | null;
-  last_notified_at?: string | null;
+  member_epoch: number;
+  last_failure: string | null;
+  last_attempt_at: string | null;
+  last_notified_at: string | null;
 }
 
 export interface NodeStatsPoint {
@@ -164,7 +164,9 @@ function seriesPoints(
         String(point.memberSequence),
         Number(limit),
       ) as StatsPointRow[]
-  ).map(rowToPoint);
+  )
+    .map(rowToPoint)
+    .filter((point): point is NodeStatsPoint => point !== null);
 }
 
 function insertPoint(db: PlatformDatabase, point: NodeStatsPointInput): number {

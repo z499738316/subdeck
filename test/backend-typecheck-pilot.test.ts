@@ -4,7 +4,8 @@
  *
  * 批次 4b 起 `checkJs:false`：typecheck 只检查已迁移的 `.ts`；未迁移 JS 仍会被
  * `allowJs:true` 作为模块依赖载入 program（`--listFiles` 可见），但不再被类型检查，
- * 也不为传递 JS 补注解。批次 10 统一 `allowJs:false` + strict 收口。
+ * 也不为传递 JS 补注解。批次 10a 已开后端 strict；`allowJs:false` 与 base/test/scripts
+ * 的 strict 收口留批次 10b。
  *
  * 只读仓库文件；末段会实际运行 typecheck:backend（native tsc，约 0.2 秒）与
  * 三次小型探针编译（本地声明不可省略 + checkJs:false 只查 TS 的反证）。
@@ -1553,14 +1554,15 @@ test('tsconfig.backend.json：extends base，选项冻结、include = 根入口 
   );
   assert.equal(options.noEmit, true);
   assert.equal(options.skipLibCheck, true);
-  assert.equal(options.strict, false);
+  // 批次 10a：仅 backend program 开启 strict 家族（base 仍为 false，子开关显式覆盖）。
+  assert.equal(options.strict, true);
   assert.equal(options.noImplicitAny, true);
-  assert.equal(options.strictNullChecks, false);
-  assert.equal(options.strictFunctionTypes, false);
-  assert.equal(options.strictBindCallApply, false);
-  assert.equal(options.strictPropertyInitialization, false);
-  assert.equal(options.noImplicitThis, false);
-  assert.equal(options.useUnknownInCatchVariables, false);
+  assert.equal(options.strictNullChecks, true);
+  assert.equal(options.strictFunctionTypes, true);
+  assert.equal(options.strictBindCallApply, true);
+  assert.equal(options.strictPropertyInitialization, true);
+  assert.equal(options.noImplicitThis, true);
+  assert.equal(options.useUnknownInCatchVariables, true);
   assert.equal(options.module, 'nodenext');
   assert.equal(options.moduleResolution, 'nodenext');
   assert.equal(options.target, 'es2022');

@@ -85,14 +85,18 @@ function sleep(ms: number, signal?: AbortSignal | null): Promise<void> {
   });
 }
 
-function classifySafeUrlError(err: ErrorLike): string {
+function classifySafeUrlError(raw: unknown): string {
+  // 异常对象边界：catch 变量为 unknown，仅按原逻辑读取可选 message。
+  const err = raw as ErrorLike | null | undefined;
   const message = String(err?.message || '');
   if (message.includes('内网') || message.includes('本地网络')) return 'blocked_private';
   if (message.includes('无法解析')) return 'dns_error';
   return 'invalid_url';
 }
 
-function classifyFetchError(err: ErrorLike): string {
+function classifyFetchError(raw: unknown): string {
+  // 异常对象边界：catch 变量为 unknown，仅按原逻辑读取可选 code/cause。
+  const err = raw as ErrorLike | null | undefined;
   const cause = err?.cause || err;
   const code = String(cause?.code || err?.code || '').toUpperCase();
   if (code.includes('ENOTFOUND') || code.includes('EAI_AGAIN')) return 'dns_error';
@@ -142,6 +146,8 @@ async function readBodyLimited(
       }
       const { done, value } = await reader.read();
       if (done) break;
+      // base 对 done=false 但 value 缺失会在 Buffer.from 抛 TypeError；此处显式抛同型错误。
+      if (value === undefined) throw new TypeError('响应体块缺失');
       const chunk = Buffer.from(value);
       total += chunk.length;
       if (sampleBytes < SNIFF_LIMIT) {

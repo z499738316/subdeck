@@ -46,7 +46,7 @@ function normalizeAggregation({
   existing,
   repo,
 }: {
-  input: McpInputObject | null;
+  input: McpInputObject;
   existing: McpAggregationRow | null;
   repo: McpRepository;
 }): NormalizedAggregation & { slug: string } {
@@ -107,11 +107,10 @@ function createAggregation(
     )
     .run(value.name, slug, value.description, enabled ? 1 : 0, value.expiresAt, now, now);
   const context = { repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock };
-  return serializeAggregation(
-    context,
-    ctx.repo.getAggregationRow(info.lastInsertRowid),
-    publicInfo,
-  );
+  // 刚写入的行必存在；缺行属数据库异常（base 在 serializeAggregation 读空行抛 TypeError，500）。
+  const created = ctx.repo.getAggregationRow(info.lastInsertRowid);
+  if (!created) throw new TypeError('聚合写入后回读失败');
+  return serializeAggregation(context, created, publicInfo);
 }
 
 function updateAggregation(
@@ -148,7 +147,10 @@ function updateAggregation(
       Number(id),
     );
   const context = { repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock };
-  return serializeAggregation(context, ctx.repo.getAggregationRow(id), publicInfo);
+  // 上一句已 assertAggregationExists；缺行属数据库异常。
+  const updated = ctx.repo.getAggregationRow(id);
+  if (!updated) throw new TypeError('聚合不存在');
+  return serializeAggregation(context, updated, publicInfo);
 }
 
 function removeAggregation(
@@ -241,7 +243,9 @@ function createMember(ctx: AggregationContext, aggregationId: unknown, input: Mc
       now,
     );
   const context = { repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock };
-  return serializeMember(context, ctx.repo.getMemberRow(aggregation.id, info.lastInsertRowid));
+  const created = ctx.repo.getMemberRow(aggregation.id, info.lastInsertRowid);
+  if (!created) throw new TypeError('聚合内 MCP 不存在');
+  return serializeMember(context, created);
 }
 
 function updateMember(
@@ -292,7 +296,9 @@ function updateMember(
     ctx.repo.deleteMemberToolPrefs(aggregationId, serverId);
   }
   const context = { repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock };
-  return serializeMember(context, ctx.repo.getMemberRow(aggregationId, serverId));
+  const updated = ctx.repo.getMemberRow(aggregationId, serverId);
+  if (!updated) throw new TypeError('聚合内 MCP 不存在');
+  return serializeMember(context, updated);
 }
 
 function removeMember(ctx: AggregationContext, aggregationId: unknown, serverId: unknown) {
@@ -325,7 +331,7 @@ export function createAggregationService({
   dataDir?: string;
   clock?: () => number;
 } = {}) {
-  if (!repo || !crypto) throw new Error('createAggregationService 需要 repo 与 crypto');
+  if (!repo || !crypto || !cache) throw new Error('createAggregationService 需要 repo 与 crypto');
   const ctx: AggregationContext = { repo, crypto, cache, dataDir, clock };
   return {
     assertExists: (id: unknown) => assertAggregationExists(ctx, id),

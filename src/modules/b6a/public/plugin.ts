@@ -57,7 +57,7 @@ const LEGACY_SUFFIX_PATTERN = /\.(?:ya?ml|list|json|xml|txt)$/i;
 /** Fastify 应用的最小 seam：只声明公开插件用到的注册方法。 */
 interface PublicApp {
   register: (
-    plugin: (...args: unknown[]) => unknown,
+    plugin: (...args: never[]) => unknown,
     options?: Record<string, unknown>,
   ) => Promise<unknown>;
   addHook: (

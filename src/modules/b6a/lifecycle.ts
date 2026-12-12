@@ -33,7 +33,7 @@ interface FastifyAppSeam {
     authService?: { ensureAdminPassword?: (line: unknown) => unknown };
     settingsService?: { readAiConfig?: () => unknown };
   };
-  server?: { emit: (event: string, request: unknown, response: unknown) => unknown };
+  server: { emit: (event: string, request: unknown, response: unknown) => unknown };
   listen: (options: { port: unknown; host: unknown }) => Promise<unknown>;
   close?: () => Promise<unknown>;
 }
@@ -52,6 +52,11 @@ interface ShutdownContext {
   logger?: unknown;
   stopEmbedded?: (() => unknown) | null;
   flushVm?: (() => unknown) | null;
+}
+
+/** catch 变量（unknown）的异常对象边界视图：只读取既有 message。 */
+function errLike(err: unknown) {
+  return err as { message?: unknown } | null | undefined;
 }
 
 /** 解析 TRUST_PROXY 中的主机名并每 30 秒刷新；失败只记录，不中断启动。 */
@@ -80,7 +85,7 @@ export async function setupTrustProxyHosts(
   const refreshHosts = () =>
     refresh()
       .then(report)
-      .catch((err) => log.error('刷新 TRUST_PROXY 主机名失败', { error: errText(err) }));
+      .catch((err) => log.error('刷新 TRUST_PROXY 主机名失败', { error: errText(errLike(err)) }));
   await refreshHosts();
   const timer = setInterval(refreshHosts, intervalMs);
   timer.unref?.();
@@ -108,7 +113,13 @@ export async function startFastifyServer({
 }) {
   const services = app.services;
   if (!services?.authService) throw new Error('3.0 服务未装配：authService 缺失');
-  await services.authService.ensureAdminPassword(writeStartupLine);
+  const ensureAdminPassword = services.authService.ensureAdminPassword;
+  // 缺方法时 base 的 services.authService.ensureAdminPassword(...) 同样抛 TypeError 中止启动；
+  // 显式抛错保持 fail-closed，不跳过管理员密码初始化。
+  if (typeof ensureAdminPassword !== 'function') {
+    throw new TypeError('3.0 服务未装配：authService.ensureAdminPassword 缺失');
+  }
+  await ensureAdminPassword(writeStartupLine);
   await setupTrustProxyHosts(logger);
   let proxySocketServer = null;
   if (proxySocket) {
@@ -156,7 +167,7 @@ function closeProxySocket(
   proxySocket: string | null | undefined,
 ): void {
   try {
-    proxySocketServer?.close();
+    proxySocketServer?.close?.();
   } catch {
     /* ignore */
   }
@@ -181,7 +192,7 @@ async function settleWithin(
 ): Promise<boolean> {
   const remaining = Math.max(0, deadline - Date.now());
   if (remaining <= 0) return false;
-  let timer: ReturnType<typeof setTimeout>;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<boolean>((resolve) => {
     timer = setTimeout(() => resolve(false), remaining);
     timer.unref?.();
@@ -214,7 +225,7 @@ export function forceCleanupResources({
   proxySocket?: string | null;
   db?: PlatformDatabase | null;
   tasks?: { stopAll?: () => unknown } | null;
-  stopEmbedded?: () => unknown;
+  stopEmbedded?: (() => unknown) | null;
 }): void {
   try {
     tasks?.stopAll?.();
@@ -259,22 +270,22 @@ export async function cleanupResources(
   await settleWithin(
     () => app?.close?.(),
     deadline,
-    (err) => log.error('关闭 SSE/服务失败', { error: errText(err) }),
+    (err) => log.error('关闭 SSE/服务失败', { error: errText(errLike(err)) }),
   );
   await settleWithin(
     () => stopEmbedded?.(),
     deadline,
-    (err) => log.error('停止内嵌订阅引擎失败', { error: errText(err) }),
+    (err) => log.error('停止内嵌订阅引擎失败', { error: errText(errLike(err)) }),
   );
   await settleWithin(
     () => notifier?.flush?.(NOTIFY_FLUSH_MS),
     deadline,
-    (err) => log.error('通知 flush 失败', { error: errText(err) }),
+    (err) => log.error('通知 flush 失败', { error: errText(errLike(err)) }),
   );
   await settleWithin(
     () => flushVm?.(),
     deadline,
-    (err) => log.error('VM 指标 flush 失败', { error: errText(err) }),
+    (err) => log.error('VM 指标 flush 失败', { error: errText(errLike(err)) }),
   );
   closeProxySocket(proxySocketServer, proxySocket);
   closeDb(db);

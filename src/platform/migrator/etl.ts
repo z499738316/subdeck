@@ -257,7 +257,10 @@ function copySettings(sourceDb: PlatformDatabase, targetDb: PlatformDatabase): S
 
 function countRows(db: PlatformDatabase, table: string): number {
   if (!tableExists(db, table)) return 0;
-  return Number(db.prepare(`SELECT COUNT(*) AS count FROM ${quoteIdent(table)}`).get().count);
+  const row = db.prepare(`SELECT COUNT(*) AS count FROM ${quoteIdent(table)}`).get() as {
+    count: number;
+  };
+  return Number(row.count);
 }
 
 export function resetCounts(sourceDb: PlatformDatabase): Record<string, number> {

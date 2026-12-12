@@ -75,6 +75,9 @@ export function initDb({
   allowDataRoot = true,
 }: InitDbOptions = {}): InitDbResult {
   const timeout = validateBusyTimeout(busyTimeoutMs);
+  if (typeof dataDir !== 'string') {
+    throw new PlatformError('INVALID_ARGUMENTS', 'dataDir 必须是绝对路径');
+  }
   const resolvedDataDir = resolveDataDir(dataDir, allowDataRoot);
   const resolvedMigrationsDir =
     migrationsDir === undefined ? DEFAULT_MIGRATIONS_DIR : String(migrationsDir);

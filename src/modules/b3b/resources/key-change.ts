@@ -20,16 +20,19 @@ export interface KeyChangeInput {
   [key: string]: unknown;
 }
 
-export interface KeyChangePlan {
-  action: 'none' | 'clear' | 'insert';
-  cleared: number;
-  added: boolean;
-  name?: string;
-  cipher?: string;
-  keyPrefix?: string;
-  sort?: number;
-  createdAt?: string;
-}
+export type KeyChangePlan =
+  | { action: 'none'; cleared: number; added: false }
+  | { action: 'clear'; cleared: number; added: false }
+  | {
+      action: 'insert';
+      cleared: number;
+      added: true;
+      name: string;
+      cipher: string;
+      keyPrefix: string;
+      sort: number;
+      createdAt: string;
+    };
 
 export const AI_UPSTREAM_KEY_MAX = 10;
 
@@ -37,7 +40,7 @@ export function countKeys(db: PlatformDatabase, resourceId: unknown): number {
   return Number(
     db
       .prepare('SELECT COUNT(*) AS n FROM ai_upstream_keys WHERE resource_id = ?')
-      .get(Number(resourceId)).n,
+      .get(Number(resourceId))?.n,
   );
 }
 

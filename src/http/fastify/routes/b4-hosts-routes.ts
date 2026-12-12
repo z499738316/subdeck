@@ -94,9 +94,9 @@ interface RawResponseLike extends NodeJS.WritableStream {
 /** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
 interface RouteRequest {
   body?: Record<string, unknown>;
-  query?: Record<string, unknown>;
-  params?: Record<string, string>;
-  headers?: Record<string, unknown>;
+  query: Record<string, unknown>;
+  params: Record<string, string>;
+  headers: Record<string, unknown>;
   method?: string;
   raw: {
     url?: string;

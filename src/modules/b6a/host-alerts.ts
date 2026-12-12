@@ -22,7 +22,7 @@ import { runOfflineTick } from './host-offline-alerts.js';
 import type { DispatchFn } from './host-alert-dispatch.js';
 import type { LogSink, NotifyPayload } from './monitor-notify.js';
 import type { OfflineHostRow, OfflineTickContext } from './host-offline-alerts.js';
-import type { PlatformDatabase, SqlRow, SqlValue } from '../../types/db.js';
+import type { PlatformDatabase, SqlRow } from '../../types/db.js';
 
 export { HOST_OFFLINE_WINDOW_MS, HOST_OFFLINE_JITTER_MS } from './host-offline-alerts.js';
 
@@ -46,35 +46,40 @@ const METRICS: ReadonlyArray<MetricDef> = Object.freeze([
   { key: 'load', label: '每核负载（1 分钟）', kind: 'load' },
 ]);
 
+/** catch 变量（unknown）的异常对象边界视图：只读取既有 name/message。 */
+function errLike(err: unknown) {
+  return err as { name?: unknown; message?: unknown } | null | undefined;
+}
+
 interface HostRow extends OfflineHostRow {
-  alert_enabled?: SqlValue;
-  alert_enabled_at_ms?: number | null;
-  alert_duration_minutes?: number | null;
-  alert_cpu_pct?: number | null;
-  alert_memory_pct?: number | null;
-  alert_disk_pct?: number | null;
-  alert_load_per_core?: number | null;
-  last_sample_json?: string | null;
+  alert_enabled: number;
+  alert_enabled_at_ms: number;
+  alert_duration_minutes: number;
+  alert_cpu_pct: number;
+  alert_memory_pct: number;
+  alert_disk_pct: number;
+  alert_load_per_core: number;
+  last_sample_json: string;
 }
 
 interface SampleRow extends SqlRow {
   received_ms: number;
-  cpu_pct?: number | null;
-  mem_total_bytes?: number | null;
-  mem_used_bytes?: number | null;
-  disk_total_bytes?: number | null;
-  disk_used_bytes?: number | null;
-  load1?: number | null;
+  cpu_pct: number | null;
+  mem_total_bytes: number | null;
+  mem_used_bytes: number | null;
+  disk_total_bytes: number | null;
+  disk_used_bytes: number | null;
+  load1: number | null;
 }
 
 interface AlertStateRow extends SqlRow {
-  last_attempt_at?: string | null;
-  last_alert_at?: string | null;
+  last_attempt_at: string;
+  last_alert_at: string;
 }
 
 interface RunState {
   sinceMs: number;
-  lastAboveMs: number;
+  lastAboveMs: number | null;
 }
 
 interface RunResult {
@@ -96,7 +101,7 @@ interface HostAlertContext extends OfflineTickContext {
 
 interface HostAlertSchedulerContext {
   db: PlatformDatabase;
-  dispatch: DispatchFn;
+  dispatch: DispatchFn | null;
   clock: () => unknown;
   log?: LogSink | null;
   stopped: Set<string>;
@@ -195,6 +200,7 @@ function mergeRun(previous: RunState | null | undefined, run: RunResult): RunSta
   if (
     previous &&
     Number.isFinite(previous.sinceMs) &&
+    previous.lastAboveMs !== null &&
     run.startMs <= previous.lastAboveMs + HOST_ALERT_MAX_SAMPLE_GAP_MS
   ) {
     return { sinceMs: Math.min(previous.sinceMs, run.startMs), lastAboveMs: run.lastMs };
@@ -301,14 +307,17 @@ function maybeDispatchThreshold(
         });
       }
     } catch (err) {
-      ctx.log?.warn?.('主机阈值告警冷却写入失败', { id: Number(host.id), name: err?.name });
+      ctx.log?.warn?.('主机阈值告警冷却写入失败', {
+        id: Number(host.id),
+        name: errLike(err)?.name,
+      });
     }
   };
   if (!dispatchWithCap(ctx, payload)) return;
   try {
     writeAlertState(ctx.db, host.id, metric.key, { attemptAt: isoOf(nowMs) });
   } catch (err) {
-    ctx.log?.warn?.('主机阈值告警状态写入失败', { id: Number(host.id), name: err?.name });
+    ctx.log?.warn?.('主机阈值告警状态写入失败', { id: Number(host.id), name: errLike(err)?.name });
   }
 }
 
@@ -335,6 +344,8 @@ function thresholdTick(ctx: HostAlertContext, host: HostRow, nowMs: number): voi
     }
     ctx.state.runs.set(key, merged);
     if (nowMs - merged.sinceMs < durationMs) continue;
+    // run.above（merged 非空的前提）必然至少有一个可用样本，latestValue 不会为 null。
+    if (run.latestValue === null) continue;
     maybeDispatchThreshold(ctx, host, metric, run.latestValue, nowMs, merged.sinceMs);
   }
 }
@@ -376,7 +387,7 @@ export function runHostAlertCycle({
   log = null,
 }: {
   db?: PlatformDatabase;
-  dispatch?: DispatchFn;
+  dispatch?: DispatchFn | null;
   nowMs?: number;
   state?: HostAlertState;
   log?: LogSink | null;
@@ -391,7 +402,7 @@ export function runHostAlertCycle({
     try {
       runOfflineTick(ctx, host, nowMs);
     } catch (err) {
-      log?.warn?.('主机离线判定失败', { id: Number(host.id), error: errText(err) });
+      log?.warn?.('主机离线判定失败', { id: Number(host.id), error: errText(errLike(err)) });
     }
     if (Number(host.alert_enabled) !== 1) {
       for (const metric of METRICS) state.runs.delete(`${Number(host.id)}:${metric.key}`);
@@ -400,7 +411,7 @@ export function runHostAlertCycle({
     try {
       thresholdTick(ctx, host, nowMs);
     } catch (err) {
-      log?.warn?.('主机阈值判定失败', { id: Number(host.id), error: errText(err) });
+      log?.warn?.('主机阈值判定失败', { id: Number(host.id), error: errText(errLike(err)) });
     }
   }
   return { checked, dispatched: ctx.dispatches };
@@ -423,7 +434,7 @@ export function startHostAlertScheduler(ctx: HostAlertSchedulerContext): void {
         log: ctx.log,
       });
     } catch (err) {
-      ctx.log?.warn?.('主机告警判定失败', { error: errText(err) });
+      ctx.log?.warn?.('主机告警判定失败', { error: errText(errLike(err)) });
     } finally {
       running = false;
     }

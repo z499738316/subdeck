@@ -42,7 +42,8 @@ function sanitizeUserAgent(value: unknown) {
 function protocol500(request: FastifyRequestLike, raw: RawResponse) {
   if (raw.headersSent) {
     try {
-      raw.destroy();
+      // base 在 destroy 缺失时抛 TypeError 并被本 catch 吞掉；?. 直接跳过，等价。
+      raw.destroy?.();
     } catch {
       /* ignore */
     }
@@ -66,7 +67,11 @@ function protocol500(request: FastifyRequestLike, raw: RawResponse) {
  * 旧协议 JSON（405/404），而不是外层 text/plain 404。
  */
 export function createMcpProtocolHandler(gateway: McpGateway | null | undefined) {
-  if (!gateway || typeof gateway.handler !== 'function') {
+  if (!gateway) {
+    throw new Error('createMcpProtocolHandler 需要 gateway.handler');
+  }
+  const handler = gateway.handler;
+  if (typeof handler !== 'function') {
     throw new Error('createMcpProtocolHandler 需要 gateway.handler');
   }
   return async function handleProtocolRequest(
@@ -75,7 +80,7 @@ export function createMcpProtocolHandler(gateway: McpGateway | null | undefined)
   ) {
     reply.hijack();
     try {
-      await gateway.handler(request.raw, reply.raw, {
+      await handler(request.raw, reply.raw, {
         ip: resolveClientIp(request.raw),
         userAgent: sanitizeUserAgent(request.raw.headers?.['user-agent']),
         requestId: String(request.id || ''),

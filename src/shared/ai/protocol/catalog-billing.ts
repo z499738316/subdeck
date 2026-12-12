@@ -91,7 +91,7 @@ export function aiDefaultBillingUnit(modelType: string) {
   return info?.defaultPricingUnit ?? 'tokens';
 }
 
-export function aiDefaultBillingUnitSize(modelType: string, unit: string = null) {
+export function aiDefaultBillingUnitSize(modelType: string, unit: string | null = null) {
   const chosen = unit ?? aiDefaultBillingUnit(modelType);
   return AI_DEFAULT_UNIT_SIZES[chosen] ?? 1;
 }

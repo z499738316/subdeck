@@ -53,18 +53,17 @@ export type RunRowLike = {
   bad_lines?: number | null;
 };
 
-/** 进程内 run state 的只读形状（三域 state 均满足）。 */
-export type RunStateLike = {
-  id?: string;
-  status?: string;
+/** run/check 进程内 state 的基础形状（三域 state 均必有 id/status/createdAt/total/checked）。 */
+export type RunStateBase = {
+  id: string;
+  status: string;
+  createdAt: string;
+  total: number;
+  checked: number;
   scope?: { mode?: unknown; resourceIds?: unknown };
-  createdAt?: string;
   startedAt?: string;
   finishedAt?: string;
   cancelledAt?: string;
-  total?: number;
-  checked?: number;
-  summary?: { items?: unknown[] };
   error?: { code: string; message: string } | null;
   finished?: boolean;
   cancelled?: boolean;
@@ -75,6 +74,9 @@ export type RunStateLike = {
   channels?: number;
   badLines?: number;
 };
+
+/** 订阅作业 state：summary.items 必在（其它两域可无 summary）。 */
+export type RunStateLike = RunStateBase & { summary: { items: unknown[] } };
 
 export type RunScopeView = {
   mode: string;
@@ -134,7 +136,7 @@ function intOr(value: unknown, fallback = 0): number {
   return Number(value ?? fallback) || 0;
 }
 
-function checkSummary(row: RunRowLike | null, state: RunStateLike | null, notStarted: number) {
+function checkSummary(row: RunRowLike | null, state: RunStateBase | null, notStarted: number) {
   const cancelled = intOr(row?.cancelled ?? (state?.cancelled ? 1 : 0));
   const timedOut = intOr(row?.timed_out ?? (state?.timedOut ? 1 : 0));
   const interrupted = intOr(row?.interrupted);
@@ -151,6 +153,15 @@ function checkSummary(row: RunRowLike | null, state: RunStateLike | null, notSta
   };
 }
 
+export function subscriptionRunView(state: RunStateLike): CheckRunView;
+export function subscriptionRunView(
+  state: RunStateLike,
+  options: { includeItems?: boolean },
+): CheckRunView;
+export function subscriptionRunView(
+  state: RunStateLike | null,
+  options?: { includeItems?: boolean },
+): CheckRunView | null;
 export function subscriptionRunView(
   state: RunStateLike | null,
   { includeItems = true }: { includeItems?: boolean } = {},
@@ -175,7 +186,7 @@ export function subscriptionRunView(
 
 function dbRowTerminal(
   row: RunRowLike | null,
-  state: RunStateLike | null,
+  state: RunStateBase | null,
 ): { status: string; error: { code: string; message: string } | null } {
   if (state && !state.finished) return { status: 'running', error: null };
   if (!row?.finished_at && !state) {
@@ -202,7 +213,7 @@ type BaseDbView = {
   notStarted: number;
 };
 
-function baseDbView(row: RunRowLike | null, state: RunStateLike | null, type: string): BaseDbView {
+function baseDbView(row: RunRowLike | null, state: RunStateBase | null, type: string): BaseDbView {
   const terminal = dbRowTerminal(row, state);
   const total = intOr(row?.total ?? state?.total);
   const checked = intOr(row?.checked ?? state?.checked);
@@ -225,7 +236,7 @@ function baseDbView(row: RunRowLike | null, state: RunStateLike | null, type: st
 
 function scopeOfRow(
   row: RunRowLike | null,
-  state: RunStateLike | null,
+  state: RunStateBase | null,
   extra: { [key: string]: unknown } = {},
 ): RunScopeView {
   if (!row && state?.scope) {
@@ -242,18 +253,24 @@ function scopeOfRow(
   };
 }
 
+export function bookSourceRunView(row: RunRowLike, state?: RunStateBase | null): CheckRunView;
+export function bookSourceRunView(
+  row: RunRowLike,
+  state: RunStateBase | null | undefined,
+  options: { includeItems?: boolean },
+): CheckRunView;
 export function bookSourceRunView(
   row: RunRowLike | null,
-  state?: RunStateLike | null,
+  state?: RunStateBase | null,
 ): CheckRunView | null;
 export function bookSourceRunView(
   row: RunRowLike | null,
-  state?: RunStateLike | null,
+  state?: RunStateBase | null,
   options?: { includeItems?: boolean },
 ): CheckRunView | null;
 export function bookSourceRunView(
   row: RunRowLike | null,
-  state: RunStateLike | null = null,
+  state: RunStateBase | null = null,
 ): CheckRunView | null {
   if (!row && !state) return null;
   const base = baseDbView(row, state, 'book-source');
@@ -276,18 +293,24 @@ export function bookSourceRunView(
   };
 }
 
+export function tvboxRunView(row: RunRowLike, state?: RunStateBase | null): CheckRunView;
+export function tvboxRunView(
+  row: RunRowLike,
+  state: RunStateBase | null | undefined,
+  options: { includeItems?: boolean },
+): CheckRunView;
 export function tvboxRunView(
   row: RunRowLike | null,
-  state?: RunStateLike | null,
+  state?: RunStateBase | null,
 ): CheckRunView | null;
 export function tvboxRunView(
   row: RunRowLike | null,
-  state?: RunStateLike | null,
+  state?: RunStateBase | null,
   options?: { includeItems?: boolean },
 ): CheckRunView | null;
 export function tvboxRunView(
   row: RunRowLike | null,
-  state: RunStateLike | null = null,
+  state: RunStateBase | null = null,
 ): CheckRunView | null {
   if (!row && !state) return null;
   const base = baseDbView(row, state, 'tvbox');
@@ -320,9 +343,14 @@ export function tvboxRunView(
 export function runViewForList(
   type: string,
   row: RunRowLike | null,
-  state: RunStateLike | null,
+  state: RunStateBase | RunStateLike | null,
 ): CheckRunView | null {
-  if (type === 'subscription') return subscriptionRunView(state, { includeItems: false });
+  if (type === 'subscription') {
+    if (!state) return null;
+    // base 直接读 state.summary.items；缺 summary 时同样抛 TypeError（订阅作业必有 summary）。
+    if (!('summary' in state)) throw new TypeError('订阅作业 state 缺少 summary');
+    return subscriptionRunView(state, { includeItems: false });
+  }
   if (type === 'book-source') return bookSourceRunView(row, state);
   return tvboxRunView(row, state);
 }
@@ -330,9 +358,14 @@ export function runViewForList(
 export function runView(
   type: string,
   row: RunRowLike | null,
-  state: RunStateLike | null,
+  state: RunStateBase | RunStateLike | null,
 ): CheckRunView | null {
-  if (type === 'subscription') return subscriptionRunView(state);
+  if (type === 'subscription') {
+    if (!state) return null;
+    // base 直接读 state.summary.items；缺 summary 时同样抛 TypeError（订阅作业必有 summary）。
+    if (!('summary' in state)) throw new TypeError('订阅作业 state 缺少 summary');
+    return subscriptionRunView(state);
+  }
   if (type === 'book-source') return bookSourceRunView(row, state);
   return tvboxRunView(row, state);
 }

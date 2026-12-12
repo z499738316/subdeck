@@ -60,7 +60,11 @@ const FORMAT_ALIASES = new Map([
   ['qx', 'quantumultx'],
   ['v2', 'v2ray'],
 ]);
-const DEFAULT_FORMAT = FORMAT_BY_ID.get('mihomo');
+const DEFAULT_FORMAT: SubscriptionFormat = FORMAT_BY_ID.get('mihomo') || {
+  id: 'mihomo',
+  label: 'Clash.Meta (mihomo)',
+  target: 'ClashMeta',
+};
 
 function formatKey(value: unknown): string {
   return String(value ?? '')

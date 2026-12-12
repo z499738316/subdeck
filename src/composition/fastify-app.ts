@@ -144,7 +144,7 @@ interface AppBridge {
   register?: (...args: unknown[]) => unknown;
   route: (...args: unknown[]) => unknown;
   addHook?: (...args: unknown[]) => unknown;
-  decorate?: (...args: unknown[]) => unknown;
+  decorate: (...args: unknown[]) => unknown;
   decorateRequest?: (...args: unknown[]) => unknown;
   addContentTypeParser?: (...args: unknown[]) => unknown;
   setErrorHandler?: (...args: unknown[]) => unknown;
@@ -177,8 +177,8 @@ interface BuildAppOptions {
   sessionCookieName?: string;
   cookieDomain?: string;
   auditSink?: AuditSink;
-  accessLogSink?: Parameters<typeof registerAccessLog>[1]['sink'];
-  accessLogErrorSink?: Parameters<typeof registerAccessLog>[1]['errorSink'];
+  accessLogSink?: NonNullable<Parameters<typeof registerAccessLog>[1]>['sink'];
+  accessLogErrorSink?: NonNullable<Parameters<typeof registerAccessLog>[1]>['errorSink'];
   internalErrorSink?: unknown;
   rateLimitNow?: () => number;
   patClock?: () => number;
@@ -211,7 +211,7 @@ function createFastifyInstance(
       querystringParser: parseQuery,
     },
     ajv: { customOptions: AJV_CUSTOM_OPTIONS },
-  } as object as FastifyServerOptions);
+  } as FastifyServerOptions);
 }
 
 function registerRouteManifest(app: BuiltApp): RouteManifestEntry[] {
@@ -238,16 +238,16 @@ interface RouteHookOptions {
 }
 
 interface CrossCuttingOptions {
-  authService?: Parameters<typeof registerAuthGuard>[1]['authService'];
-  resolveSession?: Parameters<typeof registerAuthGuard>[1]['resolveSession'];
+  authService?: NonNullable<Parameters<typeof registerAuthGuard>[1]>['authService'];
+  resolveSession?: NonNullable<Parameters<typeof registerAuthGuard>[1]>['resolveSession'];
   sessionCookieName?: string;
-  accessLogSink?: Parameters<typeof registerAccessLog>[1]['sink'];
-  accessLogErrorSink?: Parameters<typeof registerAccessLog>[1]['errorSink'];
+  accessLogSink?: NonNullable<Parameters<typeof registerAccessLog>[1]>['sink'];
+  accessLogErrorSink?: NonNullable<Parameters<typeof registerAccessLog>[1]>['errorSink'];
   internalErrorSink?: unknown;
   rateLimitNow?: () => number;
-  pat?: Parameters<typeof registerAuthGuard>[1]['pat'];
+  pat?: NonNullable<Parameters<typeof registerAuthGuard>[1]>['pat'];
   contentTypeParsers: Record<string, (request: unknown, payload: string) => unknown>;
-  mcpFallback?: Parameters<typeof registerErrorHandling>[1]['mcpFallback'];
+  mcpFallback?: NonNullable<Parameters<typeof registerErrorHandling>[1]>['mcpFallback'];
 }
 
 async function registerCrossCutting(app: BuiltApp, options: CrossCuttingOptions) {
@@ -296,7 +296,7 @@ async function registerBasePlugins(app: BuiltApp) {
 
 interface PatGuardOptions {
   services: RuntimeServices | null;
-  authService: AuthServiceProviderInput | null;
+  authService: AuthServiceProviderInput | null | undefined;
   patClock: (() => number) | undefined;
 }
 
@@ -336,12 +336,16 @@ interface PrepareServiceOptionsResult {
 
 function prepareServiceOptions(
   transportOptions: Record<string, unknown>,
-  { authService, staticRoot }: { authService: AuthServicePort | null; staticRoot: string },
+  {
+    authService,
+    staticRoot,
+  }: { authService: AuthServicePort | null | undefined; staticRoot: string },
 ): PrepareServiceOptionsResult {
   const { serviceOptions, fastifyOptions } = splitAppOptions(transportOptions);
   // authService 既用于横切 guard/路由，也必须回传给 B3a/B3b 服务装配；
   // 否则 createB3aServices 会自行构造默认 auth，覆盖注入的 stub。
-  serviceOptions.authService = authService;
+  // null/undefined 在 createB3aServices 内同为 falsy（回退默认 auth），保持既有语义。
+  serviceOptions.authService = authService ?? undefined;
   // B4 采集器产物默认根与静态根一致（public/agent）；测试可注入独立根。
   serviceOptions.staticRoot = staticRoot;
   return { serviceOptions, fastifyOptions };
@@ -353,36 +357,52 @@ function registerApiGateways(
   mcpProtocolHandler: ReturnType<typeof createMcpProtocolHandler> | null,
 ) {
   if (services?.b5a) {
-    registerB5aAiRoutes(app, { dispatcher: services.b5a.dispatcher });
+    // 边界：网关分发器入参是本地 raw seam，插件 seam 以 unknown 声明，运行期同一函数。
+    registerB5aAiRoutes(app, {
+      dispatcher: services.b5a.dispatcher as NonNullable<
+        Parameters<typeof registerB5aAiRoutes>[1]
+      >['dispatcher'],
+    });
   }
   if (services?.b5b) {
     registerB5bMcpGateway(app, {
       gateway: services.b5b.gateway,
-      handleProtocolRequest: mcpProtocolHandler,
+      // 未装配协议处理器时传 undefined（插件按 falsy 走 createMcpProtocolHandler 兜底）。
+      handleProtocolRequest: mcpProtocolHandler ?? undefined,
     });
   }
 }
 
 type RootSurfaceOptions = NonNullable<Parameters<typeof registerSurface>[1]>;
-type ErrorFallback = Parameters<typeof registerErrorHandling>[1]['mcpFallback'];
+type ErrorFallback = NonNullable<Parameters<typeof registerErrorHandling>[1]>['mcpFallback'];
 /** 通用函数 seam：用于 Fastify 插件/错误处理器与 7e seam 的类型桥接（运行期同一函数）。 */
 type AnyFunction = (...args: never[]) => unknown;
 
 interface PublicAndSurfacesContext {
   services: RuntimeServices | null;
-  authService: AuthServicePort | null;
+  authService: AuthServicePort | null | undefined;
   mcpProtocolHandler?: unknown;
   options: RootSurfaceOptions & { staticRoot: string; cookieDomain: string; auditSink?: AuditSink };
 }
+
+/** 公开订阅注入 seam 的 publicBase 参数类型（来自 settings 服务的公开地址请求）。 */
+type PublicBaseRequest = Parameters<RuntimeServices['settingsService']['publicBase']>[0];
 
 async function registerPublicAndSurfaces(app: BuiltApp, context: PublicAndSurfacesContext) {
   const { services, authService, options } = context;
   // 公开订阅只在根路径注册，先于静态 wildcard；不进入 surface。
   // 边界：公开订阅只读取 b3b.aggregates/b6a.publicContent，服务集合以既有对象传入。
+  // 边界：公开订阅插件只读取 b3b.aggregates/b6a.publicContent，运行期传入同一服务集合；
+  // publicBase 形参在插件 seam 中声明为 unknown，调用点按 settings 的请求形状传入。
+  type PublicSubscriptionsServices = NonNullable<
+    Parameters<typeof registerPublicSubscriptions>[1]
+  >['services'];
+  const publicBase = (raw: unknown) =>
+    services?.settingsService?.publicBase?.(raw as PublicBaseRequest)?.baseUrl || '';
   await registerPublicSubscriptions(app, {
-    services,
-    publicBase: (raw: unknown) => services?.settingsService?.publicBase?.(raw)?.baseUrl || '',
-  } as object as Parameters<typeof registerPublicSubscriptions>[1]);
+    services: services as object as PublicSubscriptionsServices,
+    publicBase,
+  });
   // 边界：surface 只读取既有组合根字段，运行期同一服务对象。
   await registerRootSurface(app, {
     staticRoot: options.staticRoot,

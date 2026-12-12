@@ -17,18 +17,18 @@ import type { FetchLike } from './service.js';
 /** ai_upstream_keys 行（唯一事实源；key_cipher 永不返回）。 */
 export interface AiUpstreamKeyRow extends SqlRow {
   id: number;
-  resource_id?: number;
-  name?: string;
-  key_cipher?: string;
-  key_prefix?: string;
-  enabled?: number;
-  weight?: number;
-  sort?: number;
-  last_used_at?: string | null;
-  cooldown_until?: string | null;
-  failure_count?: number;
-  last_error_code?: string | null;
-  created_at?: string;
+  resource_id: number;
+  name: string;
+  key_cipher: string;
+  key_prefix: string;
+  enabled: number;
+  weight: number;
+  sort: number;
+  last_used_at: string | null;
+  cooldown_until: string | null;
+  failure_count: number;
+  last_error_code: string | null;
+  created_at: string;
 }
 
 export interface AiKeyInput {
@@ -93,7 +93,7 @@ export function enabledKeyCount(db: PlatformDatabase, resourceId: unknown): numb
   return Number(
     db
       .prepare('SELECT COUNT(*) AS n FROM ai_upstream_keys WHERE resource_id = ? AND enabled = 1')
-      .get(Number(resourceId)).n,
+      .get(Number(resourceId))?.n,
   );
 }
 export function hasEnabledKey(db: PlatformDatabase, resourceId: unknown): boolean {
@@ -109,7 +109,7 @@ function keyView(row: AiUpstreamKeyRow, now = Date.now()): KeyView {
     weight: Number(row.weight) || 10,
     sort: Number(row.sort) || 0,
     lastUsedAt: row.last_used_at || '',
-    cooldownUntil: cooling ? row.cooldown_until : '',
+    cooldownUntil: cooling && row.cooldown_until ? row.cooldown_until : '',
     failureCount: Number(row.failure_count) || 0,
     lastErrorCode: cooling ? row.last_error_code || '' : '',
     createdAt: row.created_at,
@@ -204,7 +204,7 @@ export function createKey(
   const cipher = crypto.encryptSecret(secret.key);
   const existing = db
     .prepare('SELECT key_cipher FROM ai_upstream_keys WHERE resource_id = ?')
-    .all(Number(resource.id)) as AiUpstreamKeyRow[];
+    .all(Number(resource.id)) as Array<{ key_cipher: string }>;
   if (existing.some((row) => crypto.decryptSecret(row.key_cipher) === secret.key)) {
     throw duplicate();
   }
@@ -258,7 +258,7 @@ export function updateKey(
   if (hasNewKey) {
     const others = db
       .prepare('SELECT id, key_cipher FROM ai_upstream_keys WHERE resource_id = ? AND id <> ?')
-      .all(Number(resource.id), Number(row.id)) as AiUpstreamKeyRow[];
+      .all(Number(resource.id), Number(row.id)) as Array<{ id: number; key_cipher: string }>;
     if (others.some((item) => crypto.decryptSecret(item.key_cipher) === secret.key)) {
       throw duplicate();
     }
@@ -318,7 +318,7 @@ export function orderKeys(
   const existing = (
     db
       .prepare('SELECT id FROM ai_upstream_keys WHERE resource_id = ?')
-      .all(Number(resource.id)) as AiUpstreamKeyRow[]
+      .all(Number(resource.id)) as Array<{ id: number }>
   ).map((row) => Number(row.id));
   const existingSet = new Set(existing);
   if (order.length !== existing.length || order.some((id) => !existingSet.has(id))) {

@@ -326,6 +326,15 @@ export function migrate2102To30({
   appVersion = '',
   allowDataRoot = false,
 }: MigrateOptions = {}): MigrateSummary | MigratedSummary {
+  if (typeof sourceDb !== 'string') {
+    throw new PlatformError('INVALID_ARGUMENTS', 'sourceDb 必须是绝对路径');
+  }
+  if (typeof keyFile !== 'string') {
+    throw new PlatformError('INVALID_ARGUMENTS', 'keyFile 必须是绝对路径');
+  }
+  if (typeof dataDir !== 'string') {
+    throw new PlatformError('INVALID_ARGUMENTS', 'dataDir 必须是绝对路径');
+  }
   assertInputPaths({ sourceDb, keyFile, dataDir, reportPath });
   const timeout = validateBusyTimeout(busyTimeoutMs);
   // preflightSource 只返回连接/key/指纹；迁移摘要需要的路径与字节数在边界补上。

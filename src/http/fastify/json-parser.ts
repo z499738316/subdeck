@@ -50,11 +50,13 @@ export function assertSafeJson(value: unknown) {
   let nodes = 0;
   while (stack.length > 0) {
     const current = stack.pop();
+    // 循环条件保证栈非空；缺失时按结束处理（不可达）。
+    if (current === undefined) break;
     if (current.depth > MAX_JSON_DEPTH) throw nestedTooDeepError();
     nodes += 1;
     if (nodes > MAX_JSON_NODES) throw forbiddenBodyError();
-    const entries: Array<[string, unknown]> = Array.isArray(current.value)
-      ? current.value.map((item): [string, unknown] => [null, item])
+    const entries: Array<[string | null, unknown]> = Array.isArray(current.value)
+      ? current.value.map((item): [string | null, unknown] => [null, item])
       : Object.entries(current.value);
     for (const [key, child] of entries) {
       if (key !== null && FORBIDDEN_KEYS.has(key)) throw forbiddenBodyError();

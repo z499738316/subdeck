@@ -28,7 +28,7 @@ interface PayloadAggregate {
 }
 
 interface PayloadPoint {
-  nodeCount?: number;
+  nodeCount: number;
   statsAt?: unknown;
   [key: string]: unknown;
 }
@@ -52,7 +52,7 @@ export function buildNodeDropPayload({
 }: NodeDropPayloadInput) {
   const name = cleanName(aggregate?.name) || '未命名聚合';
   const dropped = previous.nodeCount - current.nodeCount;
-  const ratio = Number.isFinite(percent) ? Math.round(percent) : 0;
+  const ratio = typeof percent === 'number' && Number.isFinite(percent) ? Math.round(percent) : 0;
   const title = `订阅节点骤降：${name}`.slice(0, 160);
   const message = [
     `聚合：${name}`,

@@ -35,7 +35,7 @@ function resolveFormat(
   const inputConfig: Record<string, unknown> =
     input.config && typeof input.config === 'object' ? input.config : {};
   const existingFormat = existing?.kind === 'file' ? existing.config?.format : '';
-  if (FILE_FORMATS.has(existingFormat)) {
+  if (existingFormat !== undefined && FILE_FORMATS.has(existingFormat)) {
     const submitted = inputConfig.format ?? input.format;
     if (submitted !== undefined && String(submitted) !== existingFormat) {
       fileFormatError(ctx, '文件格式创建后不可更改');

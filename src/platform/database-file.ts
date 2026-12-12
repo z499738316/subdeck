@@ -70,7 +70,8 @@ function realpathAllowMissing(target: string, label: string): string {
     try {
       return path.join(fs.realpathSync(current), ...missing.reverse());
     } catch (err) {
-      if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') {
+      const error = err as { code?: unknown } | null | undefined;
+      if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') {
         throw new PlatformError('DATA_DIR_INVALID', `${label} 路径不可访问`);
       }
       const parent = path.dirname(current);
@@ -140,7 +141,8 @@ export function assertAllowedDataDirPath(
   try {
     stat = fs.lstatSync(literal);
   } catch (err) {
-    if (err?.code !== 'ENOENT') {
+    const error = err as { code?: unknown } | null | undefined;
+    if (error?.code !== 'ENOENT') {
       throw new PlatformError('DATA_DIR_INVALID', `${label} 不可访问`);
     }
   }
@@ -182,7 +184,8 @@ function inspectTarget(databasePath: string): { existed: boolean } {
   try {
     stat = fs.lstatSync(databasePath);
   } catch (err) {
-    if (err?.code === 'ENOENT') return { existed: false };
+    const error = err as { code?: unknown } | null | undefined;
+    if (error?.code === 'ENOENT') return { existed: false };
     throw new PlatformError('DATABASE_TARGET_INVALID', '数据库目标不可访问');
   }
   if (stat.isSymbolicLink()) {

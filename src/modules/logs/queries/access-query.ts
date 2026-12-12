@@ -136,11 +136,15 @@ function channelNameOf(
   if (!detail || typeof detail !== 'object') return '未记录渠道';
   const id = Number(detail.resource_id);
   if (Number.isInteger(id) && id > 0 && resourceById.has(id)) {
-    return resourceById.get(id);
+    const name = resourceById.get(id);
+    if (name !== undefined) return name;
   }
   if (detail.resource_id == null) {
     const slug = String(detail.resource_slug || '');
-    if (slug && resourceBySlug.has(slug)) return resourceBySlug.get(slug);
+    if (slug && resourceBySlug.has(slug)) {
+      const name = resourceBySlug.get(slug);
+      if (name !== undefined) return name;
+    }
   }
   const historical =
     String(detail.upstream_resource || '').trim() || String(detail.modelName || '').trim();
@@ -243,10 +247,10 @@ function buildAccessPage(deps: AccessQueryDeps, options: AccessQueryOptions): Ac
     now,
   });
   const size = Math.min(pageSizeMax, Math.max(pageSizeMin, Number(pageSize) || 50));
-  const total =
-    Number(
-      db.prepare(`SELECT COUNT(*) AS n FROM access_logs ${filters.where}`).get(...filters.params).n,
-    ) || 0;
+  const countRow = db
+    .prepare(`SELECT COUNT(*) AS n FROM access_logs ${filters.where}`)
+    .get(...filters.params) as { n: number };
+  const total = Number(countRow.n) || 0;
   const totalPages = Math.max(emptyTotalPages, Math.ceil(total / size));
   const current = Math.min(Math.max(1, Number(page) || 1), Math.max(1, totalPages));
   return { filters, size, total, totalPages, current, offset: (current - 1) * size };

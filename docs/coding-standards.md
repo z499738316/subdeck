@@ -729,8 +729,8 @@ npm run e2e           # Playwright 真实 Chromium
 
 ### 27.2 tsconfig 分层
 
-- `tsconfig.base.json`：`module/moduleResolution: nodenext`、`target: es2022`、`verbatimModuleSyntax: true`、`noImplicitAny: true`；`backend` 继承并对已迁移 `.ts` 做类型检查（批次 4b 起 `checkJs: false`、`allowJs: true`：未迁移 JS 只作为模块依赖载入 program、不被检查；批次 10 统一 `allowJs: false` + strict 收口），`build` 用 `allowJs + noEmitOnError + sourceMap` 产出 `dist`；`test` 批次 8 起（8a–8i）纳入（`allowJs: true`、`checkJs: false`、`noImplicitAny: true`，检查 `test/**/*.ts` 373 个（323 用例 + 44 helpers + 6 fixtures；a* 38 + b* 33 + c 7 + d 8 + e 2 + f* 124 + g 2 + h 2 + l 8 + m 20 + n 5 + o 6 + p 18 + r 6 + s 22 + t 7 + u 1 + v 12 + w 2），`test/**` 无 `.js`/`.mjs`；`npm run typecheck:test` + `gate:dev` 第 9 步），`scripts` 批次 9a 起 `tsconfig.scripts.json` 纳入 44 个 `.ts`（`allowImportingTsExtensions: true`、`noEmit: true`、`noImplicitAny: true`，program 44 个 scripts `.ts`/0 个 scripts JS，`gate:dev` 第 10 步）；`tools` 批次 9c 起 41 个 `.ts` 全部纳入（program 85），tools 无 `.mjs`；根入口 `server.ts` 纳入 `tsconfig.backend.json`（549/553/554/737）。
-- 禁止一次性 `strict: true`、禁止全局 `any`/`@ts-ignore`/`@ts-nocheck`；`.ts` 文件禁用 JSDoc 类型标签（`@type`/`@param`/`@returns`/`@typedef`/`@property`）与补充类型的注释。
+- `tsconfig.base.json`：`module/moduleResolution: nodenext`、`target: es2022`、`verbatimModuleSyntax: true`、`noImplicitAny: true`；`backend` 继承并对已迁移 `.ts` 做类型检查（批次 4b 起 `checkJs: false`、`allowJs: true`：未迁移 JS 只作为模块依赖载入 program、不被检查；批次 10a 已开 `strict: true` + 6 个 strict 子开关显式 true，`allowJs: false` 留批次 10b），`build` 用 `allowJs + noEmitOnError + sourceMap` 产出 `dist`；`test` 批次 8 起（8a–8i）纳入（`allowJs: true`、`checkJs: false`、`noImplicitAny: true`，检查 `test/**/*.ts` 373 个（323 用例 + 44 helpers + 6 fixtures；a* 38 + b* 33 + c 7 + d 8 + e 2 + f* 124 + g 2 + h 2 + l 8 + m 20 + n 5 + o 6 + p 18 + r 6 + s 22 + t 7 + u 1 + v 12 + w 2），`test/**` 无 `.js`/`.mjs`；`npm run typecheck:test` + `gate:dev` 第 9 步），`scripts` 批次 9a 起 `tsconfig.scripts.json` 纳入 44 个 `.ts`（`allowImportingTsExtensions: true`、`noEmit: true`、`noImplicitAny: true`，program 44 个 scripts `.ts`/0 个 scripts JS，`gate:dev` 第 10 步）；`tools` 批次 9c 起 41 个 `.ts` 全部纳入（program 85），tools 无 `.mjs`；根入口 `server.ts` 纳入 `tsconfig.backend.json`（549/553/554/737）。
+- strict 按批次收口：批次 10a 已在 `tsconfig.backend.json` 开启 strict 家族（`strict: true` + `strictNullChecks`/`strictFunctionTypes`/`strictBindCallApply`/`strictPropertyInitialization`/`noImplicitThis`/`useUnknownInCatchVariables` 显式 true），base/test/scripts 仍为 false、留批次 10b；禁止未登记的一次性放宽、禁止全局 `any`/`@ts-ignore`/`@ts-nocheck`；`.ts` 文件禁用 JSDoc 类型标签（`@type`/`@param`/`@returns`/`@typedef`/`@property`）与补充类型的注释。
 - `src/types/{contracts,db,ai,mcp}.ts` 只放共享类型：不得 import 运行期模块、不得有副作用；批次 3/6/7 随领域迁移填充，不得各域重复手写两套。
 
 ### 27.3 新代码必须 `.ts`
@@ -745,7 +745,7 @@ npm run e2e           # Playwright 真实 Chromium
 - 禁止：新功能、新页面、新 API、新业务能力、新运行时依赖、无关重构、非必要 schema 变更、UI 改版。
 - 允许：TS 迁移与类型化、测试/文档/门禁/CI 调整、必要 bug 修复与安全修复（最小改动、恢复既有行为）、发布与回滚。
 - 例外只有用户能批准，并在任务产物记录批准来源；新需求登记 backlog（`docs/tech-debt.md` §6）不实现；紧急安全修复单独任务、单独发布、写回滚。
-- 迁移规则：先 rename 再补类型；不改行为/文案/契约；每批独立发布、行为等价、可回滚；测试与业务同批迁移，最晚批次 8。
+- 迁移规则：先 rename 再补类型；不改行为/文案/契约；每批独立发布、行为等价、可回滚；测试与业务同批迁移，最晚批次 8。批次 10a 已完成后端 strict 收口；`tsconfig.base/test/scripts` 的 strict、`allowJs:false`/CI 禁 JS/JSDoc 收尾留批次 10b。
 - 门禁步骤清单唯一来源是 `scripts/lib/gate-steps.ts`；新增/删除步骤必须同步契约测试，防止静默删除。
 
 ---

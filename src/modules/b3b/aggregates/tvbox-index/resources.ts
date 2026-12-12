@@ -59,7 +59,7 @@ function addMultiRepoResource(
   bytes: number,
 ): void {
   ctx.counts.multiRepoResources += 1;
-  const childWarnings: string[] = [];
+  const childWarnings: never[] = [];
   const children = normalizeTvboxMultiRepoUrls(parsed.urls, {
     baseUrl: resource.sourceUrl || '',
     label: `TVBox 源「${resource.name}」`,

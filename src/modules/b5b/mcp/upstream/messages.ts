@@ -25,8 +25,11 @@ export interface SseEvent {
   data: string;
 }
 
+/** 响应体上限必填（工厂内部 deps 已解析；测试可用同形子集）。 */
+export type BodyLimitDeps = UpstreamDeps & { MCP_UPSTREAM_BODY_LIMIT: number };
+
 export async function readBodyLimited(
-  deps: UpstreamDeps,
+  deps: BodyLimitDeps,
   response: UpstreamResponse,
   limit = deps.MCP_UPSTREAM_BODY_LIMIT,
 ) {
@@ -103,11 +106,20 @@ export function isResponseFor(
   message: { id?: unknown } | null | undefined,
   id: unknown,
 ): message is RpcMessage {
-  return message && typeof message === 'object' && !Array.isArray(message) && message.id === id;
+  return (
+    message !== null &&
+    message !== undefined &&
+    typeof message === 'object' &&
+    !Array.isArray(message) &&
+    message.id === id
+  );
 }
 
+/** 协议版本必填（工厂内部 deps 已解析；测试可用同形子集）。 */
+export type RequestHeaderDeps = UpstreamDeps & { MCP_PROTOCOL_VERSION: string };
+
 export function requestHeaders(
-  deps: UpstreamDeps,
+  deps: RequestHeaderDeps,
   config: McpConfig,
   extra: { [key: string]: string } = {},
 ): { [key: string]: string } {

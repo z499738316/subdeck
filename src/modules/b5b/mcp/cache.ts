@@ -40,6 +40,8 @@ export interface ToolCacheContext {
   clock: () => number;
 }
 
+function parseTools(row: McpToolCacheRow): McpToolEntry[];
+function parseTools(row: McpToolCacheRow | null): McpToolEntry[] | null;
 function parseTools(row: McpToolCacheRow | null): McpToolEntry[] | null {
   if (!row) return null;
   try {
@@ -195,7 +197,8 @@ export function createToolCacheService({
   upstream?: McpUpstreamPort;
   clock?: () => number;
 } = {}) {
-  if (!repo || !upstream) throw new Error('createToolCacheService 需要 repo 与 upstream');
+  if (!repo || !upstream || !crypto)
+    throw new Error('createToolCacheService 需要 repo 与 upstream');
   const ctx: ToolCacheContext = { repo, crypto, upstream, clock };
   return {
     getToolCache: (serverKind: unknown, serverId: unknown) =>

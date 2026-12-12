@@ -93,7 +93,7 @@ function publicBaseOf(reader: SettingsReader, rawRequest: PublicRequest) {
 
 function applyUpdate(ctx: SettingsServiceContext, input: unknown) {
   const validation = validateUpdate(input);
-  if (!validation.ok) {
+  if (validation.ok === false) {
     throw new HttpError(422, '请求参数校验未通过', {
       code: 'validation_failed',
       fieldErrors: validation.fieldErrors,
@@ -109,10 +109,11 @@ function applyUpdate(ctx: SettingsServiceContext, input: unknown) {
   }
   const write = () => updateSettingsWithDeps(ctx.writerDeps, validation.mapped);
   const after = ctx.transaction ? ctx.transaction(write) : write();
-  if (validation.retentionChanged && typeof ctx.onRetentionChange === 'function') {
+  const onRetentionChange = ctx.onRetentionChange;
+  if (validation.retentionChanged && typeof onRetentionChange === 'function') {
     setImmediate(() => {
       try {
-        ctx.onRetentionChange();
+        onRetentionChange();
       } catch {
         /* 清理失败不影响响应，由后续清理重试。 */
       }

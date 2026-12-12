@@ -31,7 +31,7 @@ import {
 } from './backup.js';
 import type { BackupManifest, IntegrityReport, ManifestFile } from './backup.js';
 
-export type VerifiedKey = { present: boolean; filePath?: string };
+export type VerifiedKey = { present: true; filePath: string } | { present: false };
 
 export type VerifiedBundle = {
   dbPath: string;
@@ -282,6 +282,9 @@ export function restoreBackup({
 }: RestoreOptions = {}): RestoreSummary {
   const timeout = validateBusyTimeout(busyTimeoutMs);
   assertAbsolutePath(backupDir, 'backupDir');
+  if (typeof backupDir !== 'string') {
+    throw new PlatformError('INVALID_ARGUMENTS', 'backupDir 必须是绝对路径');
+  }
   let backupStat: fs.Stats;
   try {
     backupStat = fs.lstatSync(backupDir);
@@ -294,6 +297,9 @@ export function restoreBackup({
   const realBackupDir = fs.realpathSync(backupDir);
   const manifest = readManifest(realBackupDir);
   const verified = verifyBundle(realBackupDir, manifest);
+  if (typeof dataDir !== 'string') {
+    throw new PlatformError('INVALID_ARGUMENTS', 'dataDir 必须是绝对路径');
+  }
   const targetDir = resolveTargetDataDir(dataDir, { allowDataRoot });
   let preRestore: string | null = null;
   if (hasLiveData(targetDir)) {

@@ -47,6 +47,7 @@ interface AcquireInput {
   checkTpm?: boolean;
 }
 
+/** 准入结果：放行带可空槽位；拒绝分支运行期必然带错误码与 Retry-After 秒数。 */
 interface AcquireResult {
   ok: boolean;
   slot?: QuotaSlot | null;

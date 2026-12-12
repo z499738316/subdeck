@@ -20,7 +20,10 @@ import type {
 } from './calendar.js';
 import type { HolidayCalendarDescription, HolidayDescriber } from './describe.js';
 
-type HolidayOverrideErrors = ReturnType<typeof validateHolidayOverrides>['errors'];
+type HolidayOverrideErrors = Extract<
+  ReturnType<typeof validateHolidayOverrides>,
+  { ok: false }
+>['errors'];
 
 interface MemoState {
   memo: HolidayCalendar | null;
@@ -92,7 +95,7 @@ function saveOverrides(
   const maxBytes =
     ctx.maxOverrideBytes === undefined ? HOLIDAY_OVERRIDE_MAX_BYTES : ctx.maxOverrideBytes;
   const result = validateHolidayOverrides(text, { maxBytes });
-  if (!result.ok) return { ok: false, errors: result.errors, warnings: result.warnings };
+  if (result.ok === false) return { ok: false, errors: result.errors, warnings: result.warnings };
   /*
    * 读取路径按同一 maxBytes 校验数据库里的文本；归一化（2 空格缩进）通常比输入大，
    * 必须在写库前检查存储文本，否则会出现 PUT 200 但 GET/试算回退内置的半生效状态。

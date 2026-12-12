@@ -20,7 +20,7 @@ export interface B4Crypto {
 }
 
 export function createB4Crypto(keyPath = ''): B4Crypto {
-  let key: Buffer = null;
+  let key: Buffer | null = null;
   if (keyPath) {
     try {
       const state = inspectSecretKeyFile(keyPath);

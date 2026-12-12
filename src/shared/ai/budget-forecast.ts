@@ -28,7 +28,7 @@ interface MappedBudgetMetric extends BudgetMetric {
 
 interface BudgetPredictionInput {
   budget?: AiBudgetValue | null;
-  usage?: AiBudgetUsage | null;
+  usage?: AiBudgetUsage;
   periodType?: unknown;
   tokenBudget?: unknown;
   range?: { startMs?: unknown; resetAtMs?: unknown } | null;

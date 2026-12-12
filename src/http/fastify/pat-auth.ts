@@ -61,7 +61,7 @@ interface HandlePatOptions {
 
 /** Fastify 请求 seam（request.auth / patAuthenticated 由 guard 装饰）。 */
 interface PatRequest {
-  headers?: Record<string, unknown>;
+  headers: Record<string, unknown>;
   raw: RawRequestLike;
   method?: unknown;
   routeOptions?: { url?: unknown } | null;

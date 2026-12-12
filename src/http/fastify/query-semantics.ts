@@ -69,7 +69,7 @@ function unknownParamError(key: string) {
 
 function applyDeclaredValue(
   query: QueryObject,
-  meta: QueryMetaLike,
+  meta: QueryMetaLike | undefined,
   key: string,
   property: QueryPropertyLike,
 ) {
@@ -106,7 +106,7 @@ function applyDeclaredValue(
 function assertKnownParams(
   query: QueryObject,
   properties: Record<string, QueryPropertyLike>,
-  config: { allowUnknownQuery?: unknown } | null,
+  config: { allowUnknownQuery?: unknown } | null | undefined,
 ) {
   if (config?.allowUnknownQuery === true) return;
   for (const key of Object.keys(query)) {
@@ -118,7 +118,7 @@ function assertKnownParams(
 function dropUnknownWhenAllowed(
   query: QueryObject,
   schema: QuerySchemaLike,
-  config: { allowUnknownQuery?: unknown } | null,
+  config: { allowUnknownQuery?: unknown } | null | undefined,
 ) {
   if (config?.allowUnknownQuery !== true || schema.additionalProperties !== false) return;
   const properties = schema.properties || {};

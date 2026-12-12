@@ -50,6 +50,8 @@ export const AI_ENDPOINT_TYPE_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 export function defaultAiEndpoints(protocol: unknown = 'anthropic') {
   const type = protocol === 'openai' ? 'openai' : 'anthropic';
   const info = aiEndpointInfo(type);
+  // 内置协议恒有端点信息；缺失只可能来自表被破坏，与迁移前读空对象抛错同样不可达。
+  if (!info) throw new Error(`未知端点类型 ${type}`);
   return [{ name: info.short, type, path: info.defaultPath, method: info.defaultMethod }];
 }
 
@@ -64,7 +66,9 @@ export function defaultAiEndpointsForModelType(
   const type = normalizeAiModelType(modelType);
   if (type === 'chat') return defaultAiEndpoints(protocol);
   const info = aiModelTypeInfo(type);
+  if (!info) throw new Error(`未知模型类型 ${type}`);
   const endpointInfo = aiEndpointInfo(info.defaultEndpointType);
+  if (!endpointInfo) throw new Error(`未知端点类型 ${info.defaultEndpointType}`);
   return [
     {
       name: endpointInfo.short,
@@ -78,7 +82,7 @@ export function defaultAiEndpointsForModelType(
 /** 端点（或端点语义）与模型类型是否兼容。 */
 export function aiEndpointCompatibleWithModelType(
   modelType: unknown,
-  endpointOrSemantic: AiEndpointConfig | string | null,
+  endpointOrSemantic: AiEndpointConfig | string | null | undefined,
 ) {
   const type = normalizeAiModelType(modelType);
   const semantic =

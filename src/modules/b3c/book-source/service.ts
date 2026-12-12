@@ -20,6 +20,7 @@ import { createBookSourceViews } from './views.js';
 import { createBookSourceSingle } from './single.js';
 import { exportBookSourceRun } from './export.js';
 import type { PlatformDatabase } from '../../../types/db.js';
+import type { RunStateBase } from '../check-run-view.js';
 import type { BookSourceTiming } from './constants.js';
 import type { BookSourceFetchDeps, BookSourceOutcome } from './fetch.js';
 import type { BookSourceCheckResult, BookSourceCheckRunRow, BookSourceCheckView } from './rows.js';
@@ -51,7 +52,7 @@ export interface BookSourceServices {
   getRunRow(id: unknown): BookSourceCheckRunRow | null;
   exportRun(
     run: { run_id?: string | null },
-    options?: { status?: string; state?: unknown },
+    options?: { status?: string; state?: RunStateBase | null },
   ): { csv: string; rows: number; truncated: boolean; disposition: string };
   getRunState(id: unknown): BookSourceRunState | null;
   timing: BookSourceTiming;

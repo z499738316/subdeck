@@ -3,6 +3,7 @@
  * 不接触数据库、日志或网络；错误用 HttpError 字段级返回，不含任何密钥值。
  */
 import { HttpError } from '../../../../infra/errors.js';
+import type { SqlRow } from '../../../../types/db.js';
 
 export const ACCESS_KEY_MAX = 20;
 export const ACCESS_KEY_NAME_MAX = 40;
@@ -27,24 +28,24 @@ export interface QuotaInput {
   concurrency?: unknown;
 }
 
-export interface AccessKeyRow {
-  id?: unknown;
-  aggregate_id?: unknown;
-  name?: string;
-  remark?: string;
-  key_cipher?: string | null;
-  key_hint?: unknown;
-  key_digest?: unknown;
-  enabled?: unknown;
-  is_legacy?: unknown;
-  last_used_at?: unknown;
-  request_count?: unknown;
-  quota_enabled?: unknown;
-  quota_rpm?: number | null;
-  quota_tpm?: number | null;
-  quota_concurrency?: number | null;
-  created_at?: unknown;
-  updated_at?: unknown;
+export interface AccessKeyRow extends SqlRow {
+  id: number;
+  aggregate_id: number;
+  name: string;
+  remark: string;
+  key_cipher: string;
+  key_hint: string;
+  key_digest: string;
+  enabled: number;
+  is_legacy: number;
+  last_used_at: string | null;
+  request_count: number;
+  quota_enabled: number;
+  quota_rpm: number | null;
+  quota_tpm: number | null;
+  quota_concurrency: number | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface AccessKeyView {

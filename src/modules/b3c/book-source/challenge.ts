@@ -134,14 +134,15 @@ export function analyzeBookSourceTarget(item: BookSourceItemLike): BookSourceTar
 
 export function detectBookSourceChallenge(
   sample: string,
-  finalUrl: string,
-  contentType: string,
+  finalUrl: string | null | undefined,
+  contentType: string | null | undefined,
 ): string {
   if (!isHtmlType(contentType) || !sample) return '';
   const lower = sample.toLowerCase();
   const pathname = (() => {
     try {
-      return new URL(finalUrl).pathname.toLowerCase();
+      // new URL(null/undefined) 与 new URL('') 同样抛错，由 catch 归 ''。
+      return new URL(finalUrl ?? '').pathname.toLowerCase();
     } catch {
       return '';
     }

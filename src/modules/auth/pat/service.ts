@@ -100,8 +100,9 @@ function limitError(): HttpError {
   return new HttpError(422, LIMIT_MESSAGE, { code: 'validation_failed' });
 }
 
-function isNameUniqueError(error: { message?: unknown }): boolean {
-  const text = String(error?.message || '');
+function isNameUniqueError(error: unknown): boolean {
+  const detail = error as { message?: unknown } | null | undefined;
+  const text = String(detail?.message || '');
   return /UNIQUE constraint failed: pat_tokens\.name/i.test(text);
 }
 
@@ -167,6 +168,7 @@ function createPat(
     created_at: new Date(now).toISOString(),
     expires_at: expiresAt,
   });
+  if (!created) throw new TypeError('PAT 写入后回读失败');
   return { token, item: patViewOf(created, now) };
 }
 
@@ -197,6 +199,7 @@ function revokePat(
   const previousStatus = patStatusOf(row, now);
   const result = ctx.repository.revoke(row.id, new Date(now).toISOString());
   const current = result.changes > 0 ? ctx.repository.findById(row.id) : row;
+  if (!current) throw new TypeError('PAT 回读失败');
   return { changed: result.changes > 0, previousStatus, item: patViewOf(current, now) };
 }
 

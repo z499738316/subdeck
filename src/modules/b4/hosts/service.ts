@@ -138,6 +138,12 @@ function requireRow(state: HostServicesState, id: unknown): HostRow {
   return row;
 }
 
+function requireStoreRow(row: HostRow | null): HostRow {
+  // 写入/回读同一事务内完成；缺失属数据库异常，与迁移前读空行抛 TypeError 同样不可达。
+  if (!row) throw new TypeError('主机写入后回读失败');
+  return row;
+}
+
 function viewOne(state: HostServicesState, row: HostRow): HostItem {
   const entry = state.store.loadHostSeries([row.id], nowMs(state)).get(row.id);
   return state.store.toHostItem(row, nowMs(state), entry);
@@ -167,7 +173,10 @@ function createHost(state: HostServicesState, input: unknown): HostItem {
     throw asValidationError(error);
   }
   const parts: HostTokenParts = state.tokens.protect(generateHostToken());
-  return viewOne(state, state.store.insertHostRow({ ...normalized, tokenParts: parts }));
+  return viewOne(
+    state,
+    requireStoreRow(state.store.insertHostRow({ ...normalized, tokenParts: parts })),
+  );
 }
 
 function updateHost(state: HostServicesState, id: unknown, input: unknown) {
@@ -186,7 +195,7 @@ function updateHost(state: HostServicesState, id: unknown, input: unknown) {
   // 普通字段与 autoUpdate 合并为单条 UPDATE，避免两步写留下部分状态。
   const writeChanges = autoUpdateChanged ? { ...changes, autoUpdate } : changes;
   if (Object.keys(writeChanges).length) state.store.updateHostRow(row.id, writeChanges);
-  const updated = state.store.findHostRowById(row.id);
+  const updated = requireStoreRow(state.store.findHostRowById(row.id));
   return {
     view: viewOne(state, updated),
     fields,

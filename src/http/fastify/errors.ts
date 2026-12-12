@@ -230,10 +230,11 @@ export function createApiError(
 export function createApiError(
   status: number,
   code: string,
-  message?: string,
+  message?: unknown,
   extra: Record<string, unknown> = {},
 ) {
-  return new HttpError(status, message, { code, ...extra });
+  // 边界：既有重载对外声明 message?: unknown；HttpError 按 @fastify/error format 处理原值。
+  return new HttpError(status, message as string, { code, ...extra });
 }
 
 function normalizeCode(code: unknown, status: number) {
@@ -300,8 +301,8 @@ function validationMessage(entry: ValidationEntry) {
   }
 }
 
-function validationFieldErrors(error: ErrorLike) {
-  return error.validation.map((entry) => {
+function validationFieldErrors(validation: ValidationEntry[], error: ErrorLike) {
+  return validation.map((entry) => {
     const context = validationContext(error);
     return {
       path: validationPath(entry, context),
@@ -330,7 +331,7 @@ function normalizeError(error: ErrorLike): NormalizedError {
       status: 422,
       code: 'validation_failed',
       message: ERROR_MESSAGES.validation_failed,
-      fieldErrors: validationFieldErrors(error),
+      fieldErrors: validationFieldErrors(error.validation, error),
     };
   }
   if (error instanceof HttpError) {
@@ -355,7 +356,7 @@ function normalizeError(error: ErrorLike): NormalizedError {
       log: status >= 500,
     };
   }
-  const builtin = BUILTIN_ERRORS[error?.code];
+  const builtin = error.code === undefined ? undefined : BUILTIN_ERRORS[error.code];
   if (builtin) {
     return {
       status: builtin[0],
@@ -402,7 +403,8 @@ export function sendApiError(
   options: SendApiErrorOptions = {},
 ) {
   if (reply.sent) return reply;
-  const status = Number.isInteger(options.status) ? options.status : 500;
+  const status =
+    typeof options.status === 'number' && Number.isInteger(options.status) ? options.status : 500;
   const code = normalizeCode(options.code, status);
   const message =
     sanitizeText(options.message, 200) || ERROR_MESSAGES[code] || ERROR_MESSAGES.internal_error;
@@ -414,7 +416,7 @@ export function sendApiError(
       requestId: sanitizeText(request?.id ?? '', 128),
     },
   };
-  const details = normalizeDetails(code, options.details);
+  const details = normalizeDetails(code, options.details ?? {});
   if (details) body.error.details = details;
   applyRequestIdHeader(reply, request);
   applySecurityHeaders(reply, request?.raw);
@@ -476,7 +478,7 @@ export function createFrameworkErrors({ internalErrorSink }: { internalErrorSink
 function handleApiNotFound(
   request: ErrorRequest,
   reply: ErrorReply,
-  { routeManifest }: { routeManifest: RouteManifestEntry[] },
+  { routeManifest }: { routeManifest: RouteManifestEntry[] | null | undefined },
 ) {
   const pathname = decodePathname(request.raw?.url);
   // B6a：/health 所有非 GET/HEAD（含 TRACE/PROPFIND 等未注册方法）兜底 405 + Allow。

@@ -74,7 +74,7 @@ export interface BookSourceFetchOptions {
 }
 
 export interface BookSourceOutcome {
-  kind?: string;
+  kind: string;
   reasonCode: string;
   httpStatus: number;
   redirects: number;
@@ -96,15 +96,20 @@ interface FetchGuard {
   markRunDeadline(): void;
 }
 
-interface HopRequest {
-  outcome?: BookSourceOutcome;
-  controller?: AbortController;
-  timer?: NodeJS.Timeout;
-  onAbort?: () => void;
-  hop?: { timedOut: boolean };
-  budgetBound?: boolean;
-  response?: FetchResponseLike;
+interface HopResponseRequest {
+  controller: AbortController;
+  timer: NodeJS.Timeout;
+  onAbort: () => void;
+  hop: { timedOut: boolean };
+  budgetBound: boolean;
+  response: FetchResponseLike;
 }
+
+/** 单跳结果：要么已带终止 outcome，要么拿到响应等待判定。 */
+type HopRequest = { outcome: BookSourceOutcome } | HopResponseRequest;
+
+/** 响应判定：可跟随地址，或最终 outcome（二选一）。 */
+type HopStep = { follow: string } | { result: BookSourceOutcome };
 
 function fetchGuardOutcome(guard: FetchGuard, redirects: number): BookSourceOutcome | null {
   const { deadlineAt, state, isCancelled, isRunTimedOut, isSourceTimedOut, markRunDeadline } =
@@ -128,8 +133,10 @@ function safeUrlRejectedOutcome(
   deps: BookSourceFetchDeps,
   current: string,
   redirects: number,
-  err: ErrorLike,
+  raw: unknown,
 ): BookSourceOutcome {
+  // 异常对象边界：catch 变量为 unknown，仅按原逻辑读取可选 message。
+  const err = raw as ErrorLike | null | undefined;
   const reasonCode = classifySafeUrlError(err);
   return {
     kind: reasonCode === 'dns_error' ? 'suspect' : 'unknown',
@@ -255,10 +262,10 @@ function redirectRejection(
 async function processHopResponse(
   deps: BookSourceFetchDeps,
   guard: FetchGuard,
-  request: HopRequest,
+  request: HopResponseRequest,
   current: string,
   redirects: number,
-): Promise<{ follow?: string; result?: BookSourceOutcome }> {
+): Promise<HopStep> {
   const status = Number(request.response.status) || 0;
   const contentType = request.response.headers.get('content-type') || '';
 
@@ -303,7 +310,7 @@ async function processHopResponse(
 async function finalResponseOutcome(
   deps: BookSourceFetchDeps,
   guard: FetchGuard,
-  request: HopRequest,
+  request: HopResponseRequest,
   current: string,
   redirects: number,
   { status, contentType }: { status: number; contentType: string },
@@ -390,11 +397,13 @@ function nonSuccessOutcome(
 function hopFailureOutcome(
   deps: BookSourceFetchDeps,
   guard: FetchGuard,
-  request: HopRequest,
+  request: HopResponseRequest,
   current: string,
   redirects: number,
-  err: ErrorLike,
+  raw: unknown,
 ): BookSourceOutcome {
+  // 异常对象边界：catch 变量为 unknown，仅按原逻辑读取可选 deadline。
+  const err = raw as ErrorLike | null | undefined;
   if (request.hop.timedOut) {
     return hopAbortOutcome(deps, current, redirects, request.budgetBound);
   }
@@ -458,11 +467,11 @@ async function fetchWithRedirectsWithDeps(
     if (slotAborted) return slotAborted;
 
     const request = await performHopRequest(deps, guard, safe, userAgent, redirects);
-    if (request.outcome) return request.outcome;
+    if ('outcome' in request) return request.outcome;
 
     try {
       const step = await processHopResponse(deps, guard, request, current, redirects);
-      if (step.follow) {
+      if ('follow' in step) {
         current = step.follow;
         redirects += 1;
         continue;

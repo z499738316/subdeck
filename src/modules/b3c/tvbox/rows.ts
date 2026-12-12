@@ -87,7 +87,7 @@ export interface TvboxCheckResult {
   targetType?: string;
   targetName?: string;
   host?: string;
-  status: string;
+  status: string | null;
   reasonCode?: string;
   httpStatus?: number;
   redirects?: number;
@@ -163,7 +163,7 @@ export function insertRunRow(
   ).run(
     state.id,
     state.trigger,
-    scope.mode,
+    scope.mode ?? null,
     JSON.stringify(resourceIds),
     JSON.stringify(scopeNames),
     state.startedAt,

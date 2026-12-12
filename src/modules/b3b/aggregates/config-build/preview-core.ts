@@ -25,7 +25,7 @@ export interface NormalizedAggregateValue {
   kind: string;
   slug: string;
   name: string;
-  config?: Record<string, unknown>;
+  config: Record<string, unknown>;
   accessToken?: string | null;
   ruleIds?: unknown[];
   collection?: string;
@@ -47,7 +47,7 @@ interface PreviewResource {
   id?: unknown;
   name?: unknown;
   enabled?: unknown;
-  ai?: { protocol?: unknown; hasKey?: unknown; auth?: unknown };
+  ai?: { protocol?: unknown; hasKey?: unknown; auth?: unknown } | null;
 }
 
 interface BookSourcePreviewResult {
@@ -89,7 +89,7 @@ export interface PreviewConfigDeps {
     healthFilter?: unknown;
   }): HealthPreview | null;
   previewTvboxAggregate(
-    config: unknown,
+    config: Record<string, unknown>,
     baseUrl: unknown,
     aggregate: NormalizedAggregateValue,
   ): TvboxPreview;
@@ -167,12 +167,13 @@ function previewBookSourceConfig(
       updatedAt: new Date().toISOString(),
     });
   } catch (err) {
+    const error = err as { message?: string } | null | undefined;
     result = {
       content: '[]\n',
       contentType: 'application/json; charset=utf-8',
       stats: { resources: 0, bookSources: 0, duplicates: 0, skipped: 0 },
       skipped: [],
-      warnings: [err.message || '当前范围没有可用书源'],
+      warnings: [error?.message || '当前范围没有可用书源'],
     };
   }
   const health =
@@ -193,13 +194,26 @@ function previewBookSourceConfig(
   };
 }
 
+/** 越过 shared/ai 的只读目标解析边界：null→undefined 与该模块的读取口径等价。 */
+function targetResourceOf(resource: PreviewResource | null | undefined) {
+  if (!resource) return resource;
+  return {
+    kind: resource.kind,
+    id: resource.id,
+    ai: resource.ai ?? undefined,
+  };
+}
+
 function previewAiTargets(value: NormalizedAggregateValue, deps: PreviewConfigDeps) {
-  const resolved = resolveAggregateTargets(value.config, deps.findResourceById);
+  const resolved = resolveAggregateTargets(value.config, (id: number) =>
+    targetResourceOf(deps.findResourceById(id)),
+  );
   const targets: PreviewAiTarget[] = [];
   for (const target of resolved.targets) {
     const resource = deps.findResourceById(target.resourceId);
-    const hit = resolveTargetRow(target, resource);
+    const hit = resolveTargetRow(target, targetResourceOf(resource));
     if (!hit.ok) continue;
+    if (!resource || !hit.row) continue;
     targets.push({
       id: resource.id,
       name: resource.name,
@@ -285,13 +299,14 @@ function previewFileConfig(
       warnings: built.partial ? [...warnings, '部分成员不可用，生成时会跳过'] : warnings,
     };
   } catch (err) {
+    const error = err as { message?: string } | null | undefined;
     return {
       kind: 'file',
       content: '',
       contentType: 'text/plain; charset=utf-8',
       stats: { format: value.config?.format || '', resources: 0, enabledResources: 0 },
       skipped: [],
-      warnings: [...warnings, err?.message || '当前没有可用成员'],
+      warnings: [...warnings, error?.message || '当前没有可用成员'],
     };
   }
 }

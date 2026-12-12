@@ -85,7 +85,10 @@ export function normalizeTemplates(body: TvboxTemplatesInput = {}) {
       fieldErrors: [{ path: `body.${normalized.field}`, message: normalized.error }],
     });
   }
-  return normalized.value;
+  const value = normalized.value;
+  // ok:true 时 value 必有；缺失属校验器契约被破坏，与 base 返回 undefined 后抛错同为 5xx。
+  if (!value) throw new TypeError('TVBox 模板校验结果缺少 value');
+  return value;
 }
 
 export function updateTvboxTemplates(
@@ -132,7 +135,7 @@ function liveTargets(config: Record<string, unknown>, sourceUrl: string) {
 
 async function fetchChannels(
   resource: TvboxResourceSource,
-  fetchImpl: FetchLike | null,
+  fetchImpl: FetchLike,
   clock: () => number,
 ): Promise<PreviewChannelsResult> {
   const config = parseTvboxJson(resource.content || '', 'TVBox 配置');
@@ -191,7 +194,7 @@ export async function previewTemplates(
     fetchImpl = outboundFetch,
     clock = Date.now,
   }: {
-    fetchImpl?: FetchLike | null;
+    fetchImpl?: FetchLike;
     clock?: () => number;
   } = {},
 ) {

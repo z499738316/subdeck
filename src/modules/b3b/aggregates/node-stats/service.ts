@@ -18,6 +18,12 @@ const MIN_INTERVAL_MS = 30 * 1000;
 const MAX_CONCURRENCY = 2;
 const KEY_LIMIT = 2000;
 
+interface CaughtError {
+  code?: unknown;
+  name?: unknown;
+  message?: unknown;
+}
+
 interface NodeStatsLogger {
   info?(message: string, meta?: Record<string, unknown>): void;
   warn(message: string, meta?: Record<string, unknown>): void;
@@ -164,10 +170,12 @@ function createScheduler(ctx: SchedulerContext) {
     const key = `${input.aggregate.id}:${input.formatId}`;
     if (shouldSkipKey(state, runningKeys, lastStarted, key, ctx)) return false;
     remember(key);
-    let start: () => void;
+    const run = ctx.run;
+    if (!run) return false;
+    let start: () => void = () => {};
     const task = new Promise<void>((resolve, reject) => {
       start = () => {
-        Promise.resolve(ctx.run(input)).then(resolve, reject);
+        Promise.resolve(run(input)).then(resolve, reject);
       };
     });
     pending.add(task);
@@ -207,7 +215,12 @@ function createRunner(ctx: NodeStatsContext) {
         ctx.repo.memberEpoch(aggregate.id, formatId),
       );
     } catch (error) {
-      recordFailure(ctx, { aggregate, formatId, at, error });
+      recordFailure(ctx, {
+        aggregate,
+        formatId,
+        at,
+        error: error as CaughtError | null | undefined,
+      });
       return;
     }
     const recordInput = { aggregate, formatId, sequence, partial, at };
@@ -225,8 +238,9 @@ function createRunner(ctx: NodeStatsContext) {
       if (ctx.isClosed()) return;
       recordSuccess(ctx, { ...recordInput, summary });
     } catch (error) {
-      if (error?.code === 'aborted') return;
-      recordFailure(ctx, { ...recordInput, error });
+      const caught = error as CaughtError | null | undefined;
+      if (caught?.code === 'aborted') return;
+      recordFailure(ctx, { ...recordInput, error: caught });
     }
   };
 }
@@ -243,7 +257,8 @@ function invalidateMemberEpochs(
       if (Number.isFinite(aggregateId) && aggregateId > 0) repo.bumpMemberEpoch(aggregateId);
     }
   } catch (error) {
-    logger.warn('节点统计成员序列失效失败', { name: error?.name });
+    const caught = error as CaughtError | null | undefined;
+    logger.warn('节点统计成员序列失效失败', { name: caught?.name });
   }
 }
 
@@ -291,7 +306,8 @@ export function createNodeStatsService({
         if (aggregate.hidden) return false;
         return scheduler.scheduleStats({ aggregate, formatId, body, partial: Boolean(partial) });
       } catch (error) {
-        logger.warn('节点统计调度失败', { name: error?.name });
+        const caught = error as CaughtError | null | undefined;
+        logger.warn('节点统计调度失败', { name: caught?.name });
         return false;
       }
     },

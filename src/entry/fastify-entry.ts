@@ -52,9 +52,11 @@ interface EntryState {
   shuttingDown: boolean;
 }
 
-function fail(message: string, err?: { name?: unknown; code?: unknown } | null): never {
+function fail(message: string, err?: unknown): never {
   const log = moduleLogger(LOG);
-  log.error(message, { name: err?.name, code: err?.code });
+  // 边界：catch/启动异常按既有 name/code 视图读取（断言不改变运行期取值）。
+  const error = err as { name?: unknown; code?: unknown } | null | undefined;
+  log.error(message, { name: error?.name, code: error?.code });
   // 管道下 stdout 是异步写，process.exit 可能丢日志；固定错误文案用同步 stderr 兜底。
   try {
     fs.writeSync(2, `${message}\n`);
@@ -95,7 +97,10 @@ async function startEmbedded(): Promise<EmbeddedStartup> {
   try {
     embeddedUrl = (await startEmbeddedSubStore()) || '';
   } catch (err) {
-    moduleLogger(LOG).error('内嵌订阅引擎启动失败', { name: err?.name });
+    // 边界：catch 变量按既有 name 视图读取（断言不改变运行期取值）。
+    moduleLogger(LOG).error('内嵌订阅引擎启动失败', {
+      name: (err as { name?: unknown } | null | undefined)?.name,
+    });
   }
   const substoreBaseUrl = (embeddedUrl || process.env.SUBSTORE_API_URL || '').trim();
   return { embeddedUrl, substoreBaseUrl };
@@ -108,7 +113,10 @@ async function buildApplication(
 ): Promise<BuiltApp> {
   const notifier = createNotificationDispatcher({
     db: connection.db,
-    crypto: createB3bCrypto(paths.keyPath),
+    // 边界：通知 seam 以 DB 列类型声明 decryptSecret；运行期同一 B3bCrypto（TEXT 列）。
+    crypto: createB3bCrypto(paths.keyPath) as NonNullable<
+      Parameters<typeof createNotificationDispatcher>[0]
+    >['crypto'],
   });
   connection.notifier = notifier;
   return buildApp({
@@ -116,7 +124,10 @@ async function buildApplication(
     dataDir: connection.dataDir,
     keyPath: paths.keyPath,
     substoreBaseUrl,
-    accessLogSink: createAccessLogSink(connection.db),
+    // 边界：访问日志 sink 以 unknown 记录类型声明，运行期同一函数。
+    accessLogSink: createAccessLogSink(connection.db) as NonNullable<
+      Parameters<typeof buildApp>[0]
+    >['accessLogSink'],
     b4ReportEnqueue: enqueueHostReportMetrics,
     notificationDelivery: notifier,
     failWithoutDb: true,
@@ -127,10 +138,11 @@ async function buildApplication(
 async function cleanupStartupFailure(state: EntryState, err: unknown): Promise<void> {
   try {
     await cleanupResources(
+      // 边界：入口 state 与生命周期 seam 结构重叠（app.services 可为 null），运行期同一对象。
       {
         ...state,
         stopEmbedded: () => stopEmbeddedSubStore({ sigkillAfterMs: STARTUP_CLEANUP_WINDOW_MS }),
-      },
+      } as Parameters<typeof cleanupResources>[0],
       { budgetMs: STARTUP_CLEANUP_WINDOW_MS },
     );
   } catch {
@@ -157,7 +169,8 @@ export async function runFastifyEntry(): Promise<void> {
     notifier: null,
     shuttingDown: false,
   };
-  const early = setupEarlyShutdown(state);
+  // 边界：入口 state 与生命周期 seam 结构重叠，运行期同一对象。
+  const early = setupEarlyShutdown(state as Parameters<typeof setupEarlyShutdown>[0]);
   try {
     const { embeddedUrl, substoreBaseUrl } = await startEmbedded();
     if (state.shuttingDown) return;
@@ -173,20 +186,22 @@ export async function runFastifyEntry(): Promise<void> {
     });
     state.tasks = tasks;
     const started = await startFastifyServer({
-      app,
+      // 边界：BuiltApp 与入口 seam 结构重叠（services 可空），运行期同一实例。
+      app: app as Parameters<typeof startFastifyServer>[0]['app'],
       port: PORT,
       host: HOST,
       proxySocket: PROXY_SOCKET,
       tasks,
       embeddedUrl,
-      onProxySocketServer: (server: ProxySocketServer) => {
-        state.proxySocketServer = server;
+      onProxySocketServer: (server: unknown) => {
+        state.proxySocketServer = server as ProxySocketServer;
       },
     });
     if (state.shuttingDown) return;
     state.proxySocketServer = started.proxySocketServer;
     early.remove();
-    setupFastifyShutdown(state);
+    // 边界：入口 state 与生命周期 seam 结构重叠，运行期同一对象。
+    setupFastifyShutdown(state as Parameters<typeof setupFastifyShutdown>[0]);
   } catch (err) {
     early.remove();
     if (state.shuttingDown) return;

@@ -168,7 +168,7 @@ interface RouteContext {
 interface RouteRequest {
   body?: Record<string, unknown>;
   query?: Record<string, unknown>;
-  params?: Record<string, string>;
+  params: Record<string, string>;
   headers?: Record<string, unknown>;
   auth?: { kind?: unknown; permission?: unknown };
   id?: unknown;
@@ -256,7 +256,8 @@ async function handleUpdate(context: RouteContext, request: RouteRequest, reply:
     },
     await adminUsername(context),
   );
-  if (result.audit.cleared > 0) {
+  // undefined 与 0 在 > 0 判定下同为 false，保持既有分支。
+  if ((result.audit.cleared ?? 0) > 0) {
     writeAudit(
       context,
       request,

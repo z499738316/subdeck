@@ -286,8 +286,10 @@ export function createTvboxRuns({
     clock,
     nowIso: () => new Date(clock()).toISOString(),
     timing,
-    fetchImpl,
-    assertSafeUrl,
+    // 与 base 相同：这两项是可选透传（run.ts 内不读取，缺省时运行期即 undefined）；
+    // 下游 probeTarget 由组合根注入，createTvboxService 已在装配期拒绝非函数。
+    fetchImpl: fetchImpl as TvboxFetchDeps['fetchImpl'],
+    assertSafeUrl: assertSafeUrl as TvboxFetchDeps['assertSafeUrl'],
     DEFAULT_TVBOX_UA,
     sampleMax: TVBOX_SAMPLE_MAX,
     samplePerList: TVBOX_SAMPLE_PER_LIST,

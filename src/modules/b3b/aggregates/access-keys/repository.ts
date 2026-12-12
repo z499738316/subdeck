@@ -66,7 +66,7 @@ export interface AggregateLinkRow extends SqlRow {
   updated_at: string;
 }
 
-export interface MigrationRow extends SqlRow {
+export interface MigrationRow {
   hidden?: number;
   id: number;
   kind: string;
@@ -347,7 +347,12 @@ function listRowsToMigrate(db: PlatformDatabase): MigrationRow[] {
       `SELECT id, kind, access_token, access_keys_migrated FROM aggregates
         WHERE hidden = 0 AND access_keys_migrated = 0 ORDER BY id ASC`,
     )
-    .all() as MigrationRow[];
+    .all() as Array<{
+    id: number;
+    kind: string;
+    access_token: string | null;
+    access_keys_migrated: number;
+  }>;
 }
 
 function countKeysForAggregates(db: PlatformDatabase): AggregateKeyCountRow[] {

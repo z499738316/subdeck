@@ -2,6 +2,7 @@
 import { HttpError } from '../../../infra/errors.js';
 import { moduleLogger, redactUrls } from '../../../infra/logger.js';
 import type { HolidayFetchResult } from '../fetch/document.js';
+import type { HolidayRecord } from '../parse/index.js';
 import type { HolidayFetchForYearOptions } from '../fetch/index.js';
 import type { HolidayCacheRow, HolidayCacheRowInput, HolidayFetchState } from '../fetch/state.js';
 import type { HolidayRemoteConfig } from '../remote-config.js';
@@ -101,12 +102,29 @@ type HolidayRefreshPreparation = number[] & {
   years?: number[];
 };
 
+// fetch 层成功/失败结果均由构造器固定写入 records/requestedYear/source；
+// 缺失只可能是构造错误，与迁移前迭代 undefined / 传 undefined 抛 TypeError 同样不可达。
+function fetchedRecords(result: HolidayFetchResult): HolidayRecord[] {
+  if (result.records === undefined) throw new TypeError('节假日结果缺少 records');
+  return result.records;
+}
+
+function requestedYearOf(result: HolidayFetchResult): number {
+  if (result.requestedYear === undefined) throw new TypeError('节假日结果缺少 requestedYear');
+  return result.requestedYear;
+}
+
+function sourceOf(result: HolidayFetchResult): string {
+  if (result.source === undefined) throw new TypeError('节假日结果缺少 source');
+  return result.source;
+}
+
 function collectConflict(fetched: HolidayFetchResult[]): Set<number> {
   const byDate = new Map<string, ConflictEntry>();
   const conflictYears = new Set<number>();
   for (const result of fetched) {
     if (!result.ok) continue;
-    for (const record of result.records) {
+    for (const record of fetchedRecords(result)) {
       const existing = byDate.get(record.date);
       if (!existing) {
         byDate.set(record.date, {
@@ -130,7 +148,7 @@ function touchNotModified(
 ): void {
   for (const result of fetched) {
     if (result.ok && result.notModified) {
-      deps.touchCacheChecked(result.requestedYear, now, result);
+      deps.touchCacheChecked(requestedYearOf(result), now, result);
     }
   }
 }
@@ -142,7 +160,8 @@ function collectEntriesByYear(
   const entriesByYear = new Map<number, YearEntries>();
   for (const result of fetched) {
     if (!result.ok) continue;
-    const own: YearEntries = entriesByYear.get(result.requestedYear) || {
+    const requestedYear = requestedYearOf(result);
+    const own: YearEntries = entriesByYear.get(requestedYear) || {
       holidays: new Set(),
       workdays: new Set(),
       sourceYears: new Set(),
@@ -152,26 +171,26 @@ function collectEntriesByYear(
       etag: '',
       lastModified: '',
     };
-    for (const record of result.records) {
-      if (record.year !== result.requestedYear) continue;
+    for (const record of fetchedRecords(result)) {
+      if (record.year !== requestedYear) continue;
       if (record.offDay) own.holidays.add(record.date);
       else own.workdays.add(record.date);
-      own.sourceYears.add(result.requestedYear);
+      own.sourceYears.add(requestedYear);
       own.entries += 1;
     }
     own.payloadBytes += Number(result.bytes) || 0;
     if (!own.etag) own.etag = result.etag || '';
     if (!own.lastModified) own.lastModified = result.lastModified || '';
     for (const paper of result.papers || []) own.papers.add(paper);
-    entriesByYear.set(result.requestedYear, own);
+    entriesByYear.set(requestedYear, own);
 
     // 跨年文件里属于同一年份的日期也计入 source_years / entries，但只有
     // 该年份自己的文件成功时才允许写缓存，避免用一天数据替换全年。
-    for (const record of result.records) {
-      if (record.year === result.requestedYear) continue;
+    for (const record of fetchedRecords(result)) {
+      if (record.year === requestedYear) continue;
       const target = entriesByYear.get(record.year);
       if (!target || !successful.has(record.year)) continue;
-      target.sourceYears.add(result.requestedYear);
+      target.sourceYears.add(requestedYear);
       target.entries += 1;
     }
   }
@@ -198,7 +217,7 @@ function writeSuccessfulYears(
     }
     deps.writeCacheRow({
       year,
-      source: successfulResult.source,
+      source: sourceOf(successfulResult),
       sourceYears: [...own.sourceYears].sort((a, b) => a - b),
       holidays: [...own.holidays],
       workdays: [...own.workdays],
@@ -234,8 +253,8 @@ function writeConflictYears(
         fetched.some(
           (result) =>
             result.ok &&
-            result.requestedYear === value &&
-            result.records.some((record) => record.year === year),
+            requestedYearOf(result) === value &&
+            fetchedRecords(result).some((record) => record.year === year),
         ),
       ),
       holidays: [],
@@ -253,7 +272,8 @@ function toRefreshResults(
   conflictYears: Set<number>,
 ): HolidayRefreshResultItem[] {
   return fetched.map((result) => {
-    const status = conflictYears.has(result.requestedYear)
+    const requestedYear = requestedYearOf(result);
+    const status = conflictYears.has(requestedYear)
       ? 'conflict'
       : result.ok
         ? 'success'
@@ -261,7 +281,7 @@ function toRefreshResults(
           ? 'not_published'
           : 'error';
     return {
-      year: result.requestedYear,
+      year: requestedYear,
       status,
       source: result.source || '',
       code: result.code || '',
@@ -331,6 +351,7 @@ export async function autoRefreshTick(
       !cache &&
       recentAttempt &&
       recentAttempt.at &&
+      deps.HOLIDAY_RETRY_MS !== undefined &&
       now - recentAttempt.at < deps.HOLIDAY_RETRY_MS &&
       recentAttempt.row.lastErrorCode &&
       recentAttempt.row.lastErrorCode !== 'not_published'
@@ -344,7 +365,8 @@ export async function autoRefreshTick(
     await deps.refreshHolidayWindow({ years: due, trigger: 'auto', now, logger });
   } catch (err) {
     // 后台失败只记录脱敏原因（错误码优先，message 去 URL），不影响服务运行。
-    const error = redactUrls(err?.code || err?.message || 'unknown');
+    const detail = err as { code?: unknown; message?: unknown } | null | undefined;
+    const error = redactUrls(detail?.code || detail?.message || 'unknown');
     moduleLogger(deps.LOG_MODULE, logger).warn('节假日自动刷新失败', { years: due, error });
   }
 }
@@ -356,8 +378,14 @@ function prepareRefresh(
     trigger,
     now,
     config,
-  }: { years: number[]; trigger: string; now: number; config: HolidayRemoteConfig },
+  }: {
+    years: number[] | undefined;
+    trigger: string | undefined;
+    now: number;
+    config: HolidayRemoteConfig;
+  },
 ): number[] | { skipped: true; results: never[]; years: number[] } {
+  if (years === undefined) throw new TypeError('刷新需要 years');
   const requested = [...new Set(years.map(Number))]
     .filter((year) => Number.isInteger(year) && year >= deps.MIN_YEAR && year <= deps.MAX_YEAR)
     .sort((a, b) => a - b);
@@ -420,7 +448,7 @@ export async function refreshHolidayWindow(
     const successful = new Map(
       fetched
         .filter((result) => result.ok)
-        .map((result): [number, HolidayFetchResult] => [result.requestedYear, result]),
+        .map((result): [number, HolidayFetchResult] => [requestedYearOf(result), result]),
     );
     touchNotModified(fetched, now, deps);
     const entriesByYear = collectEntriesByYear(fetched, successful);

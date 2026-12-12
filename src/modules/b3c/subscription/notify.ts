@@ -58,7 +58,8 @@ export function buildSubscriptionThresholdPayload(
   const displayName = String(entry.displayName || name);
   const parts: string[] = [];
   if (hit.flowHit) {
-    parts.push(`流量已用 ${hit.percent.toFixed(1)}%`);
+    // flowHit 只在 percent !== null 时成立（evaluateSubscriptionThreshold 构造保证）。
+    if (hit.percent !== null) parts.push(`流量已用 ${hit.percent.toFixed(1)}%`);
     const used = usedBytes(hit.check);
     if (used !== null && hit.check.total) parts.push(`（${used}/${hit.check.total} 字节）`);
   }

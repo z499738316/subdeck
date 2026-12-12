@@ -87,7 +87,8 @@ export function extractTvboxTargets(
   deps: TargetDeps,
 ): TvboxTargetsResult {
   const content = resource?.content || '';
-  const baseUrl = /^https?:\/\//i.test(resource?.sourceUrl || '') ? resource.sourceUrl : '';
+  const sourceUrl = resource?.sourceUrl;
+  const baseUrl = sourceUrl && /^https?:\/\//i.test(sourceUrl) ? sourceUrl : '';
   let config;
   try {
     config = parseTvboxJson(content, 'TVBox 配置');
@@ -121,7 +122,7 @@ export function extractTvboxTargets(
     try {
       children = normalizeTvboxMultiRepoUrls(config.urls, {
         baseUrl,
-        label: `TVBox 资源「${resource.name || ''}」`,
+        label: `TVBox 资源「${resource?.name || ''}」`,
       });
     } catch {
       children = [];

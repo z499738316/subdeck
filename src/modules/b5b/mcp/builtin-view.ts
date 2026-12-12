@@ -24,7 +24,7 @@ export function builtinTokenView(items: unknown[], summary: BuiltinTokenSummary)
   };
 }
 
-export function builtinToolView(stats: BuiltinToolStats) {
+export function builtinToolView(stats: BuiltinToolStats): { [key: string]: unknown } {
   return {
     toolCount: stats.available,
     effectiveToolCount: stats.available,

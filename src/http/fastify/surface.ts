@@ -30,7 +30,7 @@ import { registerB5bMcpRoutes } from './routes/b5b-mcp-routes.js';
 // 注册面类型从各注册入口推导，保证门面与实现同源（只用于编译期）。
 type HealthApp = Parameters<typeof registerHealth>[0];
 type AuthRoutesApp = Parameters<typeof registerAuthRoutes>[0];
-type AuthRoutesOptions = Parameters<typeof registerAuthRoutes>[1];
+type AuthRoutesOptions = NonNullable<Parameters<typeof registerAuthRoutes>[1]>;
 type StaticApp = Parameters<typeof registerStatic>[0];
 type SettingsCtx = Parameters<typeof registerSettingsRoutes>[1];
 type BackupCtx = Parameters<typeof registerBackupAutoRoutes>[1];
@@ -68,7 +68,7 @@ interface SurfaceTrafficStatsService {
 }
 
 /** 组合根 auth 服务：auth-routes 的会话方法与 settings 的账号方法交集。 */
-type SurfaceAuthService = Awaited<ReturnType<AuthRoutesOptions['getAuthService']>> &
+type SurfaceAuthService = Awaited<ReturnType<NonNullable<AuthRoutesOptions['getAuthService']>>> &
   Awaited<ReturnType<SettingsCtx['getAuthService']>>;
 
 /** 组合根服务集合：取各注册入口 context.services / b3c / b3b / b4 / b5a / b5b 的交集。 */
@@ -104,11 +104,21 @@ type SurfaceServices = Omit<
 /** registerSurface 选项 seam（由组合根传入）。 */
 interface SurfaceOptions {
   getAuthService?: () => Promise<SurfaceAuthService>;
-  auditSink?: AuthRoutesOptions['auditSink'];
+  auditSink?: NonNullable<AuthRoutesOptions['auditSink']>;
   cookieDomain?: string;
-  getFilingNumbers?: AuthRoutesOptions['getFilingNumbers'];
+  getFilingNumbers?: NonNullable<AuthRoutesOptions['getFilingNumbers']>;
   services?: SurfaceServices;
   staticRoot?: string;
+}
+
+/** 未注入 auth 服务时保持 base 的 fail-closed：调用即抛 TypeError（500 固定错误体）。 */
+function createSurfaceAuthProvider(
+  provider: (() => Promise<SurfaceAuthService>) | undefined,
+): () => Promise<SurfaceAuthService> {
+  if (typeof provider === 'function') return provider;
+  return () => {
+    throw new TypeError('context.getAuthService is not a function');
+  };
 }
 
 /** Fastify 实例 seam：取所有注册入口 app 参数的交集。 */
@@ -148,7 +158,7 @@ export async function registerSurface(app: SurfaceApp, options: SurfaceOptions =
   if (options.services) {
     const routeContext = {
       services: options.services,
-      getAuthService: options.getAuthService,
+      getAuthService: createSurfaceAuthProvider(options.getAuthService),
       auditWriter: options.services.auditWriter,
       cookieDomain: options.cookieDomain,
     };

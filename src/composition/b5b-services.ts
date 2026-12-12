@@ -13,12 +13,14 @@ import { createMcpUpstream } from '../modules/b5b/mcp/upstream/index.js';
 import { outboundFetch } from '../infra/outbound-http.js';
 import type { PlatformDatabase } from '../types/db.js';
 
-type McpCryptoPort = Parameters<typeof createMcpCrypto>[0];
-type UpstreamWebSocketPort = Parameters<typeof createMcpUpstream>[0]['WebSocketImpl'];
-type UpstreamSpawnPort = Parameters<typeof createMcpUpstream>[0]['spawnImpl'];
-type GatewayAuditWriterPort = Parameters<typeof createMcpGateway>[0]['auditWriter'];
-type SettingGetterPort = NonNullable<Parameters<typeof createAdminService>[0]['getSetting']>;
-type UpstreamFetchImpl = Parameters<typeof createMcpUpstream>[0]['fetchImpl'];
+type McpCryptoPort = NonNullable<Parameters<typeof createMcpCrypto>[0]>;
+type UpstreamWebSocketPort = NonNullable<Parameters<typeof createMcpUpstream>[0]>['WebSocketImpl'];
+type UpstreamSpawnPort = NonNullable<Parameters<typeof createMcpUpstream>[0]>['spawnImpl'];
+type GatewayAuditWriterPort = NonNullable<Parameters<typeof createMcpGateway>[0]>['auditWriter'];
+type SettingGetterPort = NonNullable<
+  NonNullable<Parameters<typeof createAdminService>[0]>['getSetting']
+>;
+type UpstreamFetchImpl = NonNullable<Parameters<typeof createMcpUpstream>[0]>['fetchImpl'];
 
 /** 通用函数 seam：用于注入对象方法的类型探测（不改变运行期调用）。 */
 type AnyFunction = (...args: never[]) => unknown;
@@ -41,7 +43,7 @@ interface CheckResultLike {
   toolCount?: unknown;
 }
 
-function defaultToolData(db: PlatformDatabase, getSetting: SettingGetterPort) {
+function defaultToolData(db: PlatformDatabase, getSetting: SettingGetterPort | null) {
   return {
     db,
     getSetting:
@@ -109,7 +111,8 @@ function cleanBody(value: unknown, max: number): string {
 
 function checkErrorCategory(result: CheckResultLike | null): string {
   const code = String(result?.errorCode || '').trim();
-  if (CHECK_ERROR_CATEGORY.has(code)) return CHECK_ERROR_CATEGORY.get(code);
+  const category = CHECK_ERROR_CATEGORY.get(code);
+  if (category !== undefined) return category;
   if (!code) return result?.status === 'on' ? '工具为空' : '检查失败';
   return '未知错误';
 }
@@ -234,8 +237,8 @@ interface CreateUpstreamPortOptions {
   fetchImpl: UpstreamFetchImpl;
   dataDir: string;
   clock: () => number;
-  WebSocketImpl?: UpstreamWebSocketPort;
-  spawnImpl?: UpstreamSpawnPort;
+  WebSocketImpl?: UpstreamWebSocketPort | null;
+  spawnImpl?: UpstreamSpawnPort | null;
 }
 
 function createUpstreamPort({
@@ -276,15 +279,15 @@ interface CreateB5bOptions {
   toolData?: unknown;
   toolAssertSafeUrl?: unknown;
   publicUrl?: PublicUrlPort | null;
-  WebSocketImpl?: UpstreamWebSocketPort;
-  spawnImpl?: UpstreamSpawnPort;
+  WebSocketImpl?: UpstreamWebSocketPort | null;
+  spawnImpl?: UpstreamSpawnPort | null;
   heartbeatMs?: number;
 }
 
 export function createB5bServices({
   db,
   crypto = null,
-  fetchImpl = outboundFetch,
+  fetchImpl = outboundFetch as UpstreamFetchImpl,
   clock = Date.now,
   dataDir = '',
   getSetting = null,
@@ -354,8 +357,8 @@ interface BuildB5bRuntimeOptions {
   toolData?: unknown;
   toolAssertSafeUrl?: unknown;
   publicUrl?: PublicUrlPort | null;
-  WebSocketImpl?: UpstreamWebSocketPort;
-  spawnImpl?: UpstreamSpawnPort;
+  WebSocketImpl?: UpstreamWebSocketPort | null;
+  spawnImpl?: UpstreamSpawnPort | null;
   heartbeatMs?: number;
 }
 
@@ -363,7 +366,7 @@ interface BuildB5bRuntimeOptions {
 export function buildB5bRuntime({
   db,
   crypto = null,
-  fetchImpl = outboundFetch,
+  fetchImpl = outboundFetch as UpstreamFetchImpl,
   clock = Date.now,
   dataDir = '',
   notification = null,
@@ -376,6 +379,8 @@ export function buildB5bRuntime({
   spawnImpl = null,
   heartbeatMs = undefined,
 }: BuildB5bRuntimeOptions = {}) {
+  // 与 createB5bServices 同一 fail-closed 条件：保证 db 收窄（该路径不可达）。
+  if (!db) throw new Error('createB5bServices 需要 db');
   return createB5bServices({
     db,
     crypto,

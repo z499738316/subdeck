@@ -51,10 +51,10 @@ export interface BookSourceProbeOptions {
   isSourceTimedOut?(): unknown;
 }
 
-/** 单地址探测返回（fetch 域 outcome 的宽松读取形状）。 */
+/** 单地址探测返回（fetch 域 outcome 的宽松读取形状；kind/reasonCode 必有）。 */
 export interface BookSourceProbeAttempt {
-  kind?: string;
-  reasonCode?: string;
+  kind: string;
+  reasonCode: string;
   host?: string;
   httpStatus?: number;
   attempts?: number;
@@ -142,7 +142,7 @@ async function probeBookSourceUrlWithDeps(
   const isSourceTimedOut = () => Boolean(options.isSourceTimedOut?.());
 
   let attempts = 0;
-  let last: BookSourceOutcome = null;
+  let last: BookSourceOutcome | null = null;
   while (attempts < 2) {
     attempts += 1;
     last = await deps.fetchWithRedirects(url, {
@@ -167,6 +167,8 @@ async function probeBookSourceUrlWithDeps(
       break;
     }
   }
+  // 循环至少执行一次且赋值成功才会走到这里（fetch 抛错则整函数抛出），守卫不可达。
+  if (!last) throw new TypeError('probe 结果缺失');
   return last;
 }
 
@@ -229,7 +231,7 @@ export function combineBookSourceProbes({
 function combinePassOutcome(
   merged: BookSourceCombinedProbe,
   l1: BookSourceProbeAttempt,
-  l2: BookSourceProbeAttempt | null,
+  l2: BookSourceProbeAttempt | null | undefined,
   l2Applicable: boolean,
   l2Unbuildable: boolean,
 ): BookSourceCombinedProbe {
@@ -259,7 +261,7 @@ function combinePassOutcome(
 function combineSuspectOutcome(
   merged: BookSourceCombinedProbe,
   l1: BookSourceProbeAttempt,
-  l2: BookSourceProbeAttempt | null,
+  l2: BookSourceProbeAttempt | null | undefined,
   l2Applicable: boolean,
   l2Unbuildable: boolean,
 ): BookSourceCombinedProbe {
@@ -379,7 +381,7 @@ async function probeBookSourceEntryWithDeps(
     l2Configured &&
     (l1.kind === 'pass' ||
       (l1.kind === 'suspect' && ['http_404', 'http_410', 'http_5xx'].includes(l1.reasonCode)));
-  let l2: BookSourceOutcome = null;
+  let l2: BookSourceOutcome | null = null;
   if (shouldRunL2 && !target.l2.unbuildable) {
     l2 = await probeBookSourceUrlWithDeps(deps, target.l2.url, {
       userAgent,

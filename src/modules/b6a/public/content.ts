@@ -33,6 +33,11 @@ const FORMATS = ['text', 'yaml'];
 
 type AggregateContentCacheInspection = ReturnType<typeof inspectAggregateContentCache>;
 
+/** catch 变量（unknown）的异常对象边界视图：只读取既有 status/message。 */
+function errorLike(err: unknown) {
+  return err as { status?: unknown; message?: unknown } | null | undefined;
+}
+
 export interface PublicContentResult {
   body: string;
   contentType: string;
@@ -40,6 +45,12 @@ export interface PublicContentResult {
   lastModified?: string;
   skipped?: unknown[];
   partial?: boolean;
+}
+
+/** profile 结果不含 stats（消费方只读 body/contentType）。 */
+interface PublicProfileContentResult {
+  body: string;
+  contentType: string;
 }
 
 export interface PublicSubContentResult {
@@ -59,10 +70,10 @@ export interface PublicContent {
   ) => PublicContentResult;
   buildBookSource: (aggregate: PublicAggregate) => PublicContentResult;
   buildFile: (aggregate: PublicAggregate) => PublicContentResult;
-  buildProfile: (aggregate: PublicAggregate, baseUrl: unknown) => PublicContentResult;
+  buildProfile: (aggregate: PublicAggregate, baseUrl: unknown) => PublicProfileContentResult;
   buildSub: (
     aggregate: PublicAggregate,
-    format: unknown,
+    format: FormatLike,
     options: unknown,
     now?: number,
   ) => Promise<PublicSubContentResult>;
@@ -113,11 +124,20 @@ interface PublicContentContext {
 }
 
 function buildRules(ctx: PublicContentContext, aggregate: PublicAggregate) {
-  const result = buildRulesAggregateContentWithDeps(aggregate, {
-    findResourceById: ctx.findResourceById,
-    BEHAVIORS,
-    FORMATS,
-  });
+  const result = buildRulesAggregateContentWithDeps(
+    {
+      name: aggregate.name,
+      ruleIds: aggregate.ruleIds,
+      updatedAt: aggregate.updatedAt,
+      // 规则核心以 `aggregate.config || {}` 读取：null 与 undefined 等价。
+      config: aggregate.config ?? undefined,
+    },
+    {
+      findResourceById: ctx.findResourceById,
+      BEHAVIORS,
+      FORMATS,
+    },
+  );
   return {
     body: result.content,
     contentType: result.contentType,
@@ -249,7 +269,7 @@ function staleResult(row: ContentCacheRow, format: FormatLike, now: number = Dat
     contentType: format.contentType,
     passthrough: true,
     cache: 'stale',
-    cacheAgeSeconds: Math.max(0, Math.floor((now - Date.parse(row.cached_at)) / 1000)),
+    cacheAgeSeconds: Math.max(0, Math.floor((now - Date.parse(row.cached_at || '')) / 1000)),
   };
 }
 
@@ -265,7 +285,7 @@ function scheduleNodeStats(
   partial: boolean,
 ) {
   try {
-    ctx.nodeStats?.schedule({ aggregate, formatId: format.id, body, partial });
+    ctx.nodeStats?.schedule?.({ aggregate, formatId: format.id, body, partial });
   } catch {
     /* 统计调度不改变公开响应 */
   }
@@ -352,7 +372,7 @@ async function buildSub(ctx: PublicContentContext, aggregate: PublicAggregate, f
         scheduleNodeStats(ctx, aggregate, format, partial.body, true);
         moduleLogger('aggregate-public').warn('聚合订阅严格生成失败，已忽略失效成员生成', {
           slug: String(aggregate.slug || ''),
-          status: Number(err?.status) || 0,
+          status: Number(errorLike(err)?.status) || 0,
         });
         return { ...partial, cache: 'fresh' };
       }
@@ -361,14 +381,14 @@ async function buildSub(ctx: PublicContentContext, aggregate: PublicAggregate, f
     // 失败日志带 slug 与状态码，不含上游 URL/凭据/正文。
     moduleLogger('aggregate-public').warn('聚合订阅生成失败，已回退快照', {
       slug: String(aggregate.slug || ''),
-      status: Number(err?.status) || 0,
+      status: Number(errorLike(err)?.status) || 0,
     });
     markAggregateContentCacheFailure(ctx.db, {
       aggregateId: cache.aggregateId,
       formatId: format.id,
       signature: cache.signature,
       failedAt: new Date(now).toISOString(),
-      error: err,
+      error: errorLike(err),
     });
     return staleResult(cache.row, format, now);
   }
@@ -435,8 +455,12 @@ export function createPublicContent({
     buildFile: (aggregate: PublicAggregate) => buildFile(ctx, aggregate),
     buildProfile: (aggregate: PublicAggregate, baseUrl: unknown) =>
       buildProfile(ctx, aggregate, baseUrl),
-    buildSub: (aggregate: PublicAggregate, format: unknown, options: unknown, now: number) =>
-      buildSub(ctx, aggregate, format, options, now),
+    buildSub: (
+      aggregate: PublicAggregate,
+      format: FormatLike,
+      options: FormatOptions,
+      now?: number,
+    ) => buildSub(ctx, aggregate, format, options, now),
     renderAggregateContent,
     tvboxBuilder,
   };

@@ -20,7 +20,7 @@ import { HOLIDAY_OVERRIDE_STORE_MAX_BYTES } from '../../../shared/ai/holidays/in
 interface HolidayCalendarLike {
   ok?: unknown;
   tooLarge?: unknown;
-  errors?: Array<{ message?: unknown }>;
+  errors?: Array<{ message?: string }>;
   overrides?: { years?: unknown[]; version?: unknown };
   remote?: unknown;
   [key: string]: unknown;
@@ -69,7 +69,7 @@ interface RouteContext {
 /** 业务错误 seam（服务层抛出的 extra.code/extra.field）。 */
 interface BusinessErrorLike {
   extra?: { code?: unknown; field?: unknown };
-  message?: unknown;
+  message?: string;
 }
 
 /** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
@@ -105,12 +105,14 @@ interface RouteApp {
   delete(path: string, options: unknown, handler: RouteHandler): unknown;
 }
 
-function remapBusinessError(error: BusinessErrorLike, field: string) {
-  const code = error?.extra?.code;
+function remapBusinessError(error: unknown, field: string): never {
+  // 边界：catch 变量按既有 extra/message 视图读取（断言不改变运行期取值）。
+  const business = error as BusinessErrorLike | null | undefined;
+  const code = business?.extra?.code;
   if (code === 'invalid_holiday_year' || code === 'invalid_holiday_source') {
-    const path = `body.${error?.extra?.field || field}`;
-    throw createApiError(422, code, error.message, {
-      fieldErrors: [{ path, message: String(error.message || '参数不合法').slice(0, 200) }],
+    const path = `body.${business?.extra?.field || field}`;
+    throw createApiError(422, code, business?.message, {
+      fieldErrors: [{ path, message: String(business?.message || '参数不合法').slice(0, 200) }],
     });
   }
   throw error;

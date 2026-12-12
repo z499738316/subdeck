@@ -39,24 +39,18 @@ interface HolidayOverrideValue {
   years: Record<string, HolidayOverrideYear>;
 }
 
-type OverrideParseResult = {
-  ok: boolean;
-  parsed?: HolidayOverrideData;
-  errors?: HolidayOverrideError[];
-};
+type OverrideParseResult =
+  { ok: true; parsed: HolidayOverrideData } | { ok: false; errors: HolidayOverrideError[] };
 
-type HolidayOverridesValidation = {
-  ok: boolean;
-  value?: HolidayOverrideValue;
-  errors?: HolidayOverrideError[];
-  warnings?: string[];
-};
+type HolidayOverridesValidation =
+  | { ok: true; value: HolidayOverrideValue; warnings: string[]; errors?: undefined }
+  | { ok: false; errors: HolidayOverrideError[]; warnings?: string[]; value?: undefined };
 
 function validateJsonSize(raw: string): number {
   return Buffer.byteLength(raw, 'utf8');
 }
 
-function jsonErrorIndex(error: { message?: unknown } | null): number {
+function jsonErrorIndex(error: { message?: unknown } | null | undefined): number {
   const text = String(error?.message || '');
   const match = text.match(/position\s+(\d+)/i);
   return match ? Number(match[1]) : 0;
@@ -84,12 +78,13 @@ function parseOverrideText(
   try {
     parsed = JSON.parse(text);
   } catch (error) {
+    const detail = error as { message?: unknown } | null | undefined;
     return {
       ok: false,
       errors: [
         {
-          message: `JSON 格式错误：${error.message}`,
-          index: jsonErrorIndex(error),
+          message: `JSON 格式错误：${detail?.message}`,
+          index: jsonErrorIndex(detail),
           length: 1,
         },
       ],
@@ -206,8 +201,10 @@ function validateYearConfig(
     sets[kind] = result.set;
     if (!result.ok) yearOk = false;
   }
-  if (!yearOk) return null;
-  const conflict = [...sets.holidays].find((dateText) => sets.workdays.has(dateText));
+  const holidaysSet = sets.holidays;
+  const workdaysSet = sets.workdays;
+  if (!yearOk || !holidaysSet || !workdaysSet) return null;
+  const conflict = [...holidaysSet].find((dateText) => workdaysSet.has(dateText));
   if (conflict) {
     errors.push({
       message: `${conflict} 同时出现在 holidays 与 workdays`,
@@ -217,8 +214,8 @@ function validateYearConfig(
     return null;
   }
   return {
-    holidays: [...sets.holidays].sort(),
-    workdays: [...sets.workdays].sort(),
+    holidays: [...holidaysSet].sort(),
+    workdays: [...workdaysSet].sort(),
   };
 }
 
@@ -247,7 +244,7 @@ export function validateHolidayOverrides(
 ): HolidayOverridesValidation {
   const text = String(rawText == null ? '' : rawText);
   const parsed = parseOverrideText(text, maxBytes);
-  if (!parsed.ok) return { ok: false, errors: parsed.errors };
+  if (parsed.ok === false) return { ok: false, errors: parsed.errors };
 
   const data = parsed.parsed;
   const errors: HolidayOverrideError[] = [];

@@ -192,7 +192,7 @@ function pricingFromRow(row: AiResourceRow): PricingView {
  * 按分组的对外名（映射）解析命中行的有效定价（2026-11-26 契约）：
  * 行 configured=true 整份使用行内价格/单位；否则未计费；单位按行类型默认。
  */
-function pricingForGroupModel(pricing: PricingView | null, model: unknown): PricingView {
+function pricingForGroupModel(pricing: PricingView | null, model: unknown): PricingView | null {
   if (!pricing) return pricing;
   const ai = {
     modelType: pricing.modelType,
@@ -396,6 +396,8 @@ function channelCostFields(group: ChannelGroup, pricing: PricingView | null): Ch
 }
 
 function channelRow(group: ChannelGroup, pricing: PricingView | null) {
+  const costFields = channelCostFields(group, pricing);
+  const { costUnknownRequests, ...restCostFields } = costFields;
   return {
     channelKey: group.channelKey,
     channel: group.channel,
@@ -413,7 +415,7 @@ function channelRow(group: ChannelGroup, pricing: PricingView | null) {
       costUnknownRequests: group.costUnknownRequests,
     },
     estimatedRequests: group.estimatedRequests,
-    costUnknownRequests: group.costUnknownRequests,
+    costUnknownRequests,
     inputTokens: group.inputTokens,
     billableInputTokens: group.billableInputTokens,
     outputTokens: group.outputTokens,
@@ -427,7 +429,7 @@ function channelRow(group: ChannelGroup, pricing: PricingView | null) {
     pricingConfigured: Boolean(pricing?.configured),
     billingConfigured: Boolean(pricing?.configured),
     billingMode: pricing ? pricing.mode : '',
-    ...channelCostFields(group, pricing),
+    ...restCostFields,
   };
 }
 

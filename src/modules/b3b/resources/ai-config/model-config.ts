@@ -154,7 +154,7 @@ type AiKeyInputState = {
  */
 function resolveAiModelType(
   raw: AiConfigInput,
-  existingAi: AiConfigExisting,
+  existingAi: AiConfigExisting | null,
   addTypeError: AiAddError,
 ) {
   const rawModelType = raw.modelType ?? existingAi?.modelType;
@@ -177,7 +177,7 @@ function resolveAiModelType(
  */
 function resolveAiModelShape(
   raw: AiConfigInput,
-  existingAi: AiConfigExisting,
+  existingAi: AiConfigExisting | null,
   ctx: AiShapeContext,
   addTypeError: AiAddError,
 ): AiShapeResult {
@@ -235,7 +235,7 @@ function resolveAiModelShape(
 
 function resolveAiBaseUrl(
   raw: AiConfigInput,
-  existingAi: AiConfigExisting,
+  existingAi: AiConfigExisting | null,
   modelType: string,
   typeConfig: Record<string, unknown>,
   errors: string[],
@@ -257,7 +257,7 @@ function resolveAiBaseUrl(
 
 function resolveAiThinkingPolicy(
   raw: AiConfigInput,
-  existingAi: AiConfigExisting,
+  existingAi: AiConfigExisting | null,
   errors: string[],
 ) {
   let thinkingPolicy = String(raw.thinkingPolicy ?? existingAi?.thinkingPolicy ?? 'auto').trim();
@@ -274,7 +274,7 @@ function resolveAiThinkingPolicy(
  */
 function readAiKeyInput(
   raw: AiConfigInput,
-  existingAi: AiConfigExisting,
+  existingAi: AiConfigExisting | null,
   auth: string,
   requireKey: boolean,
 ): AiKeyInputState {
@@ -295,7 +295,7 @@ function resolveAiApiKey(keyInput: AiKeyInputState, errors: string[], warnings: 
     errors.push('API Key 不能包含空白字符');
   }
 
-  let apiKey: string;
+  let apiKey: string | undefined;
   if (auth === 'none') {
     if (submittedKey && !clearKey) {
       warnings.push('当前选择「上游不需要鉴权」，填写的 API Key 不会被使用');
@@ -312,7 +312,7 @@ function resolveAiApiKey(keyInput: AiKeyInputState, errors: string[], warnings: 
 
 function resolveAiConnection(
   raw: AiConfigInput,
-  existingAi: AiConfigExisting,
+  existingAi: AiConfigExisting | null,
   shape: AiShapeResult,
   errors: string[],
   errorDetails: AiErrorDetail[],
@@ -353,19 +353,14 @@ function resolveAiConnection(
  * apiKey 为 undefined 表示“保留已保存的密钥”；clearKey 为 true 表示显式清除。
  */
 export function normalizeAiModelConfig(
-  input?: unknown,
-  existingAi?: unknown,
-  options?: unknown,
-  deps?: unknown,
-): AiConfigResult;
-export function normalizeAiModelConfig(
   input: AiConfigInput = {},
-  existingAi: AiConfigExisting = null,
+  existingAi: AiConfigExisting | null = null,
   { requireKey = true, validatePricing = true }: AiConfigOptions = {},
   deps: AiConfigDeps = {},
 ): AiConfigResult {
   const errors: string[] = [];
   const warnings: string[] = [];
+  // 与 base 一致：null/非对象输入归一为 {}（HTTP schema 已拒绝非对象，此守卫仅内部调用路径）。
   const raw: AiConfigInput = input && typeof input === 'object' ? input : {};
   const errorDetails: AiErrorDetail[] = [];
   const typeErrors: string[] = [];

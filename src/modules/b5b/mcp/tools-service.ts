@@ -275,7 +275,7 @@ export function createToolsService({
   crypto?: McpCryptoService;
   clock?: () => number;
 } = {}) {
-  if (!repo || !cache) throw new Error('createToolsService 需要 repo 与 cache');
+  if (!repo || !cache || !crypto) throw new Error('createToolsService 需要 repo 与 cache');
   const ctx: ToolsContext = { repo, cache, crypto, clock };
   return {
     getResourceToolsConfig: (id: unknown, options?: { refresh?: unknown }) =>

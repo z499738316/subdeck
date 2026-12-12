@@ -116,11 +116,10 @@ export function listEventUpdates(db: PlatformDatabase, eventId: unknown): EventU
 }
 
 export function countEventUpdates(db: PlatformDatabase, eventId: unknown): number {
-  return Number(
-    db
-      .prepare('SELECT COUNT(*) AS count FROM status_page_event_updates WHERE event_id = ?')
-      .get(Number(eventId)).count,
-  );
+  const row = db
+    .prepare('SELECT COUNT(*) AS count FROM status_page_event_updates WHERE event_id = ?')
+    .get(Number(eventId)) as { count: number };
+  return Number(row.count);
 }
 
 export function insertEvent(
@@ -178,11 +177,10 @@ export function insertEventUpdate(
   db.exec('BEGIN IMMEDIATE');
   try {
     if (maxUpdates !== null) {
-      const count = Number(
-        db
-          .prepare('SELECT COUNT(*) AS count FROM status_page_event_updates WHERE event_id = ?')
-          .get(Number(eventId)).count,
-      );
+      const countRow = db
+        .prepare('SELECT COUNT(*) AS count FROM status_page_event_updates WHERE event_id = ?')
+        .get(Number(eventId)) as { count: number };
+      const count = Number(countRow.count);
       if (count >= maxUpdates && update.status !== 'resolved') {
         db.exec('ROLLBACK');
         return { ok: false, reason: 'limit' };

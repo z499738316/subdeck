@@ -194,8 +194,9 @@ function upgradeUpdate(
   };
 }
 
-function mapConstraintError(error: Error): Error {
-  const message = String(error?.message || '');
+function mapConstraintError(error: unknown): unknown {
+  const detail = error as { message?: unknown } | null | undefined;
+  const message = String(detail?.message || '');
   if (message.includes('UNIQUE constraint failed: hosts.name_key')) {
     return new HttpError(409, '主机名称已存在', { code: 'conflict' });
   }
@@ -215,7 +216,8 @@ export function findHostRowById(db: PlatformDatabase, id: number): HostRow | nul
 }
 
 export function countHosts(db: PlatformDatabase): number {
-  return Number(db.prepare('SELECT COUNT(*) AS count FROM hosts').get().count);
+  const row = db.prepare('SELECT COUNT(*) AS count FROM hosts').get() as { count: number };
+  return Number(row.count);
 }
 
 export function insertHostRow(
@@ -278,15 +280,15 @@ export function updateHostRow(db: PlatformDatabase, id: number, changes: HostUpd
   const values: SqlValue[] = [];
   if (Object.hasOwn(changes, 'name')) {
     assignments.push('name = ?', 'name_key = ?');
-    values.push(changes.name, hostNameKey(changes.name));
+    values.push(changes.name ?? null, hostNameKey(String(changes.name)));
   }
   if (Object.hasOwn(changes, 'group')) {
     assignments.push('group_name = ?');
-    values.push(changes.group);
+    values.push(changes.group ?? null);
   }
   if (Object.hasOwn(changes, 'expiresAt')) {
     assignments.push('expires_at = ?');
-    values.push(changes.expiresAt);
+    values.push(changes.expiresAt ?? null);
   }
   if (Object.hasOwn(changes, 'tags')) {
     assignments.push('tags = ?');
@@ -505,9 +507,12 @@ export function deleteHostSamplesOlderThan(db: PlatformDatabase, cutoffMs: numbe
 }
 
 export function countSamples(db: PlatformDatabase, hostId: number): number {
-  return Number(
-    db.prepare('SELECT COUNT(*) AS count FROM host_samples WHERE host_id = ?').get(hostId).count,
-  );
+  const row = db
+    .prepare('SELECT COUNT(*) AS count FROM host_samples WHERE host_id = ?')
+    .get(hostId) as {
+    count: number;
+  };
+  return Number(row.count);
 }
 
 export function serializeHostTags(row: HostRow | null): string[] {

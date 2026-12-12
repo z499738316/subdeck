@@ -82,7 +82,8 @@ function allocateOrConflict(options: SlugOptions): string {
   try {
     return allocateSlug(options);
   } catch (err) {
-    if (err?.code === 'SLUG_COLLISION_EXHAUSTED') {
+    const error = err as { code?: unknown } | null | undefined;
+    if (error?.code === 'SLUG_COLLISION_EXHAUSTED') {
       throw new HttpError(409, '公开链接生成冲突过多，请稍后重试', {
         code: 'slug_collision_exhausted',
       });
@@ -189,9 +190,7 @@ export function assertConfigKeys(kind: string, input: AggregateNormalizeInput): 
   }
 }
 
-function liftSubscriptions(
-  input: AggregateNormalizeInput | null | undefined,
-): AggregateNormalizeInput | null | undefined {
+function liftSubscriptions(input: AggregateNormalizeInput): AggregateNormalizeInput {
   if (!input || typeof input !== 'object') return input;
   if (input.subscriptions !== undefined) return input;
   const config = input.config;

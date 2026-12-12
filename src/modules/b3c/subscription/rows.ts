@@ -56,18 +56,18 @@ export interface SubscriptionCheckView {
 
 export interface SubscriptionCheckInsert {
   name: string;
-  displayName?: string;
+  displayName: string;
   trigger?: string;
   status: string;
   httpStatus?: number;
   ttfbMs?: number;
-  errorKind?: string;
+  errorKind: string;
   errorCode?: string;
-  host?: string;
-  contentType?: string;
+  host: string;
+  contentType: string;
   userinfo: SubscriptionUserInfo;
   noFlow?: boolean;
-  signature?: string;
+  signature: string;
 }
 
 export function rowToCheck(
@@ -139,7 +139,7 @@ export function insertCheckRow(
     .run(
       result.name,
       result.displayName,
-      result.trigger,
+      result.trigger ?? null,
       result.status,
       Number(result.httpStatus) || 0,
       Number(result.ttfbMs) || 0,

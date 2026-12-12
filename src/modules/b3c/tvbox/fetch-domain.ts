@@ -18,7 +18,7 @@ export interface TvboxFetchDomainInput {
 }
 
 export interface TvboxFetchDomain {
-  fetchWithRedirects(target: TvboxTarget, options?: TvboxFetchOptions): Promise<TvboxFetchOutcome>;
+  fetchWithRedirects(target: TvboxTarget, options: TvboxFetchOptions): Promise<TvboxFetchOutcome>;
   parseTvboxLiveList(text: unknown): TvboxParsedLive;
 }
 

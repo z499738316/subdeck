@@ -27,7 +27,9 @@ function matchFileSource(pathname: string): FileSourceMatch | null {
   const opml = pathname.match(new RegExp(`^/opml/(${SAFE_SEGMENT})$`));
   const raw = opml ? null : pathname.match(new RegExp(`^/raw/(${SAFE_SEGMENT})$`));
   if (!opml && !raw) return null;
-  return { format: opml ? 'opml' : 'raw', slug: (opml || raw)[1] };
+  const match = opml || raw;
+  if (!match) return null;
+  return { format: opml ? 'opml' : 'raw', slug: match[1] };
 }
 
 // 参数类型化后保持单行签名以维持函数 ≤60 行；格式指令不改变运行期与类型语义。
@@ -161,7 +163,7 @@ async function handleTvbox(ctx: PublicSourceContext, request: PublicRequest, rep
     if (String(query.get('format') || '').toLowerCase() === 'single') {
       const merged = await ctx.content.tvboxBuilder.buildMergedBody(allowed);
       const headers: Record<string, string> = {
-        'Last-Modified': new Date(merged.cachedAt || allowed.updatedAt).toUTCString(),
+        'Last-Modified': new Date(merged.cachedAt || allowed.updatedAt || '').toUTCString(),
         'X-SubDeck-Mode': 'tvbox-single',
         'X-SubDeck-Cache': merged.cache || 'fresh',
         'X-SubDeck-Sites': String(merged.stats?.sites ?? 0),
@@ -176,7 +178,7 @@ async function handleTvbox(ctx: PublicSourceContext, request: PublicRequest, rep
       publicBaseUrl: baseUrl,
     });
     const headers: Record<string, string> = {
-      'Last-Modified': new Date(result.cachedAt || allowed.updatedAt).toUTCString(),
+      'Last-Modified': new Date(result.cachedAt || allowed.updatedAt || '').toUTCString(),
       'X-SubDeck-Mode': 'tvbox-multi-repo',
       'X-SubDeck-Cache': result.cache || 'fresh',
     };

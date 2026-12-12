@@ -41,7 +41,8 @@ export function normalizeTvbox(
     try {
       rawConfig = JSON.parse(rawConfig);
     } catch (err) {
-      errors.push(`TVBox 聚合配置不是合法 JSON：${err.message}`);
+      const error = err as { message?: string } | null | undefined;
+      errors.push(`TVBox 聚合配置不是合法 JSON：${error?.message}`);
       rawConfig = {};
     }
   }
@@ -52,7 +53,7 @@ export function normalizeTvbox(
   const parsed = ctx.deps.normalizeTvboxSpec(rawConfig);
   errors.push(...parsed.errors);
   warnings.push(...parsed.warnings);
-  ctx.config = parsed.value;
+  ctx.config = parsed.value || {};
   warnTvboxCustomResources(ctx.config, warnings, ctx);
   ctx.ruleIds = [];
   ctx.rulePolicies = {};

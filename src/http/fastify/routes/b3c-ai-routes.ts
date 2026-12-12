@@ -150,7 +150,7 @@ function buildExport(context: RouteContext, q: ExportQuery): ExportResult {
     const items = context.b3c.ai.usageReportAll({ scope, period });
     return { built: buildBudgetExport(items), detail: { section: 'budget', scope, period } };
   }
-  const range = ['7d', '30d'].includes(q.range) ? q.range : '24h';
+  const range = typeof q.range === 'string' && ['7d', '30d'].includes(q.range) ? q.range : '24h';
   const stats = context.services.trafficStatsService.computeTrafficStats({
     range,
     ...(q.tzMinutes !== undefined ? { tzMinutes: q.tzMinutes } : {}),

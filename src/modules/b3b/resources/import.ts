@@ -58,7 +58,7 @@ export interface FetchedText {
 export interface ImportBaseResult {
   kind: string;
   ruleType?: string;
-  bytes: number;
+  bytes: number | undefined;
   finalUrl: string;
   suggestedName: string;
 }
@@ -66,7 +66,7 @@ export interface ImportBaseResult {
 export interface ImportedResource extends ImportBaseResult {
   decodedKind?: string;
   warnings?: string[];
-  content: string;
+  content: string | undefined;
   format?: string;
   stats?: unknown;
 }
@@ -194,7 +194,7 @@ function importTvboxContent(result: ImportBaseResult, fetched: FetchedText): Imp
      * 多仓索引保存为 TVBox 源，聚合时展开为 urls。导入时就把相对子地址
      * 按最终响应地址转成绝对地址，避免来源重定向后基准地址不一致。
      */
-    const warnings: string[] = [];
+    const warnings: never[] = [];
     const urls = normalizeTvboxMultiRepoUrls(config.urls, {
       baseUrl: fetched.finalUrl,
       label: '导入的 TVBox 多仓',
@@ -243,7 +243,8 @@ function importRulesContent(
   try {
     parsed = parseLegadoRuleDocument(fetched.text, resourceRuleType);
   } catch (err) {
-    throw new HttpError(502, err.message || '规则 JSON 解析失败');
+    const error = err as { message?: string } | null | undefined;
+    throw new HttpError(502, error?.message || '规则 JSON 解析失败');
   }
   if (parsed.errors.length) {
     throw new HttpError(502, parsed.errors[0]);
@@ -267,7 +268,8 @@ function importBookSourceContent(result: ImportBaseResult, fetched: FetchedText)
   try {
     parsed = parseBookSourceDocument(fetched.text, '导入的书源');
   } catch (err) {
-    throw new HttpError(502, err.message || '书源 JSON 解析失败');
+    const error = err as { message?: string } | null | undefined;
+    throw new HttpError(502, error?.message || '书源 JSON 解析失败');
   }
   if (parsed.errors.length) {
     throw new HttpError(502, parsed.errors[0]);

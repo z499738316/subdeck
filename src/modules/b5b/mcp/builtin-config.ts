@@ -7,6 +7,9 @@
  */
 import { HttpError } from '../../../infra/errors.js';
 import { TOOL_CATEGORIES, TOOL_CATEGORY_LABELS } from '../../../shared/tool-registry.js';
+
+/** 分类名 → 显示名（TOOL_CATEGORIES 为 string[]，按字符串索引读取）。 */
+const CATEGORY_LABELS: { [key: string]: string } = TOOL_CATEGORY_LABELS;
 import { BUILTIN_SERVER_ID, MCP_SERVER_NAME } from './constants.js';
 import { CATEGORY_PREF_PREFIX, PROFILE_KEYS } from './profiles.js';
 import { builtinHealthView, builtinTokenView, builtinToolView } from './builtin-view.js';
@@ -108,7 +111,7 @@ function toolConfigRow(
 }
 
 function categoryRows(tools: BuiltinToolConfigRow[]) {
-  return TOOL_CATEGORIES.map((category: keyof typeof TOOL_CATEGORY_LABELS) => {
+  return TOOL_CATEGORIES.map((category: string) => {
     const list = tools.filter((tool) => tool.category === category);
     const exposed = list.filter((tool) => tool.mcpExposed);
     const enabledCount = exposed.filter((tool) => tool.enabled).length;
@@ -122,8 +125,8 @@ function categoryRows(tools: BuiltinToolConfigRow[]) {
     return {
       id: category,
       key: category,
-      name: TOOL_CATEGORY_LABELS[category] || category,
-      label: TOOL_CATEGORY_LABELS[category] || category,
+      name: CATEGORY_LABELS[category] || category,
+      label: CATEGORY_LABELS[category] || category,
       description: category === 'admin' ? '管理/提案工具，P0 不通过 MCP 暴露' : '',
       defaultEnabled: category !== 'admin' && list.some((tool) => tool.defaultEnabled !== false),
       toolCount: list.length,
@@ -220,6 +223,7 @@ function builtinMcpServerItem(
     .all() as McpBuiltinTokenRow[];
   const { items, summary } = builtinTokenItems(rows, Number(ctx.clock()));
   const path = '/mcp/s/subdeck';
+  // toolCount 由 builtinToolView 覆盖（索引类型展开，键序与单字面量一致）。
   return {
     id: BUILTIN_SERVER_ID,
     name: MCP_SERVER_NAME,
@@ -415,7 +419,7 @@ function toolPreviewPayload(
 
 function builtinCheckPayload(
   ctx: BuiltinConfigContext,
-  publicInfo: McpPublicInfo,
+  publicInfo?: McpPublicInfo,
 ): { [key: string]: unknown } {
   const server = builtinMcpServerItem(ctx, publicInfo);
   return {

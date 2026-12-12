@@ -103,13 +103,13 @@ const BILLING_MODE_TEXT: Readonly<Record<string, string>> = {
 
 const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
 
-/** 预测列输入（预算报表行内 prediction，字段只读）。 */
+/** 预测列输入（预算报表行内 prediction，字段只读；报表预测必带 status）。 */
 type PredictionLike = {
   projectedTokens?: unknown;
   projectedCost?: unknown;
   percent?: unknown;
   limitAt?: unknown;
-  status?: string;
+  status: string;
 } | null;
 
 /** 预算报表行（GET/导出共用的只读投影）。 */
@@ -134,8 +134,8 @@ export type BudgetExportItem = {
   videoSeconds?: unknown;
   estimatedRequests?: unknown;
   percent?: unknown;
-  status?: string;
-  hardAction?: string;
+  status: string;
+  hardAction: string;
   softPercent?: unknown;
   lastAlertAt?: unknown;
 };
@@ -153,12 +153,12 @@ export type ChannelExportItem = {
   cacheReadTokens?: unknown;
   cacheWriteTokens?: unknown;
   estimatedCost?: unknown;
-  costStatus?: string;
+  costStatus: string;
   costPartial?: unknown;
   errors?: unknown;
   avgFirstByteMs?: unknown;
-  streamRequests?: number | null;
-  billingMode?: string;
+  streamRequests: number;
+  billingMode: string;
 };
 
 function pad2(value: unknown): string {
@@ -176,7 +176,7 @@ export function beijingMinute(value: unknown): string {
   )} ${pad2(date.getUTCHours())}:${pad2(date.getUTCMinutes())}`;
 }
 
-function predictionColumns(prediction: PredictionLike): unknown[] {
+function predictionColumns(prediction: PredictionLike | undefined): unknown[] {
   if (!prediction || typeof prediction !== 'object') {
     return ['', '', '', '', ''];
   }
@@ -310,7 +310,8 @@ export function exportFilename(
     const period = params.period === 'month' ? 'month' : 'day';
     return `subdeck-ai-budget-${scope}-${period}-${stamp}.csv`;
   }
-  const range = ['7d', '30d'].includes(params.range) ? params.range : '24h';
+  const range =
+    typeof params.range === 'string' && ['7d', '30d'].includes(params.range) ? params.range : '24h';
   return `subdeck-ai-channels-${range}-${stamp}.csv`;
 }
 

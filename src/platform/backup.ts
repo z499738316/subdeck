@@ -143,7 +143,10 @@ function listTables(db: PlatformDatabase): string[] {
 function tableCounts(db: PlatformDatabase): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const table of listTables(db)) {
-    counts[table] = Number(db.prepare(`SELECT COUNT(*) AS count FROM "${table}"`).get().count);
+    const row = db.prepare(`SELECT COUNT(*) AS count FROM "${table}"`).get() as {
+      count: number;
+    };
+    counts[table] = Number(row.count);
   }
   return counts;
 }
@@ -341,6 +344,14 @@ function publishBundle(bundleDir: string, backupDir: string): void {
   fs.chmodSync(backupDir, 0o700);
 }
 
+/** assertAbsolutePath 之后的类型收窄；非字符串已在断言中拒绝，这里不可达。 */
+function requirePath(value: string | undefined, label: string): string {
+  if (typeof value !== 'string') {
+    throw new PlatformError('INVALID_ARGUMENTS', `${label} 必须是绝对路径`);
+  }
+  return value;
+}
+
 /**
  * 创建备份。sourceDb 默认 <dataDir>/subdeck.db，key 默认 <dataDir>/secret.key；
  * backupDir 必须是尚不存在的绝对路径（由 CLI 生成时间戳目录）。
@@ -356,6 +367,8 @@ export function createBackup({
   const timeout = validateBusyTimeout(busyTimeoutMs);
   assertAbsolutePath(dataDir, 'dataDir');
   assertAbsolutePath(backupDir, 'backupDir');
+  dataDir = requirePath(dataDir, 'dataDir');
+  backupDir = requirePath(backupDir, 'backupDir');
   const sourceDbPath = dbPath ?? path.join(dataDir, 'subdeck.db');
   const sourceKeyPath = keyPath ?? path.join(dataDir, 'secret.key');
   assertRegularFile(sourceDbPath, 'BACKUP_SOURCE_INVALID', '源数据库不存在或不可用');

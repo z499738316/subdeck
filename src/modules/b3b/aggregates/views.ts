@@ -16,8 +16,8 @@ export interface InternalAggregate {
   name: string;
   kind: string;
   collection?: string;
-  config?: Record<string, unknown> | null;
-  ruleIds?: unknown[];
+  config: Record<string, unknown>;
+  ruleIds: unknown[];
   rulePolicies?: Record<string, unknown> | null;
   options?: Record<string, unknown> | null;
   enabled?: unknown;
@@ -26,7 +26,7 @@ export interface InternalAggregate {
   revision?: number;
   createdAt?: unknown;
   updatedAt?: unknown;
-  accessToken?: string | null;
+  accessToken: string;
   accessKeysMigrated?: unknown;
   [key: string]: unknown;
 }
@@ -209,7 +209,8 @@ function listBookSourceAggregateResources(
   const config: Record<string, unknown> = aggregate.config || {};
   const all = ctx.repository
     .listResourceRowsByKind('legado_book_source')
-    .map((row) => rowToResource(ctx, row));
+    .map((row) => rowToResource(ctx, row))
+    .filter((resource): resource is ResourceView => resource !== null);
   if (config.mode === 'all') return all;
   const ids = new Set(Array.isArray(config.resourceIds) ? config.resourceIds.map(Number) : []);
   return all.filter((resource) => ids.has(Number(resource.id)));

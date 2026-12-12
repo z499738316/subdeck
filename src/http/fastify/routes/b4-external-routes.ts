@@ -27,6 +27,15 @@ import {
 
 const EXTERNAL_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
 
+/**
+ * 429 秒数 seam：上报服务与安装短链限流在生产路径恒提供整数秒
+ * （服务层 Math.max(1, Math.ceil(...))）；缺失时 fail-closed 抛 TypeError（不可达）。
+ */
+function retryAfterHeader(seconds: number | undefined): string {
+  if (seconds === undefined) throw new TypeError('retryAfterSec 缺失');
+  return String(Math.max(1, Math.ceil(seconds)));
+}
+
 /** 原始请求 seam（resolveClientIp / report 服务 / status 渲染器所需成员）。 */
 interface RawRequestLike {
   url?: string;
@@ -157,7 +166,7 @@ async function handleReport(
   }
   const headers: Record<string, unknown> = {};
   if (result.status === 429) {
-    headers['Retry-After'] = String(Math.max(1, Math.ceil(result.retryAfterSec)));
+    headers['Retry-After'] = retryAfterHeader(result.retryAfterSec);
   }
   const message = result.message || (result.status === 401 ? '主机凭据无效' : '服务器内部错误');
   sendJsonOld(request, raw, result.status, { error: { message } }, headers);
@@ -240,7 +249,7 @@ async function handleInstallLink(
   const limited = b4.installLinkLimiter.consume(resolveClientIp(request.raw));
   if (!limited.allowed) {
     sendTextExternal(request, raw, 429, '请求过于频繁，请稍后重试', {
-      'Retry-After': String(Math.max(1, Math.ceil(limited.retryAfterSec))),
+      'Retry-After': retryAfterHeader(limited.retryAfterSec),
     });
     return;
   }

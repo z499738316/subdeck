@@ -31,11 +31,9 @@ export interface RpcHandledResponse {
 }
 
 /** 工具分页结果：page/nextCursor 或 error 二选一。 */
-export interface PageToolsResult<T = unknown> {
-  page?: T[];
-  nextCursor?: string;
-  error?: RpcErrorPayload;
-}
+export type PageToolsResult<T = unknown> =
+  | { error: RpcErrorPayload; page?: undefined; nextCursor?: undefined }
+  | { error?: undefined; page: T[]; nextCursor: string };
 
 /** 写入原始响应的最小 seam（Fastify 原始 res / node ServerResponse）。 */
 export interface RpcResponse {
@@ -217,6 +215,14 @@ export function validateToolArguments(tool: ToolSchemaLike, args: ToolArguments 
   return '';
 }
 
+export function truncateToolResult(
+  tool: { name?: unknown },
+  result: ToolResultLike,
+): ToolResultLike;
+export function truncateToolResult(
+  tool: { name?: unknown },
+  result: ToolResultLike | null,
+): ToolResultLike | null;
 export function truncateToolResult(tool: { name?: unknown }, result: ToolResultLike | null) {
   const limit =
     tool.name === 'fetch_raw' || tool.name === 'fetch_url'

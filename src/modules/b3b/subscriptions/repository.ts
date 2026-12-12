@@ -210,7 +210,8 @@ function allocateHiddenSlug(ctx: SubscriptionRepositoryContext): string {
   try {
     return allocateSlug({ prefix: 'sub', exists: (slug) => slugExists(ctx, slug) });
   } catch (err) {
-    if (err?.code === 'SLUG_COLLISION_EXHAUSTED') {
+    const error = err as { code?: unknown } | null | undefined;
+    if (error?.code === 'SLUG_COLLISION_EXHAUSTED') {
       throw new HttpError(409, '公开链接生成冲突过多，请稍后重试', {
         code: 'slug_collision_exhausted',
       });
@@ -314,7 +315,7 @@ function clearReferencedContentCaches({ db }: SubscriptionRepositoryContext, nam
       // 单聚合失败不回滚订阅删除；只记录聚合 id 与错误摘要，不写快照/签名。
       moduleLogger('subscriptions').warn('清空引用聚合内容快照失败', {
         aggregateId: Number(aggregateId),
-        error: errText(err),
+        error: errText(err as { message?: unknown } | null | undefined),
       });
     }
   }

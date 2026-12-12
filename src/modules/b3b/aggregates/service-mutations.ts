@@ -150,7 +150,7 @@ function aiBudgetUpdate(ctx: MutationContext, id: unknown, input: BudgetInput = 
       currentRevision: Number(ctx.repository.findRowById(id)?.revision || 0),
     };
   }
-  const updated = ctx.views.rowToAggregate(ctx.repository.findRowById(id));
+  const updated = ctx.requireInternal(id);
   const now = ctx.clock();
   return {
     budget: budgetPayload(updated.config?.budget),
@@ -184,7 +184,7 @@ function setEnabled(
   }
   // 启停变化后旧公开快照失效。
   ctx.repository.clearSubscriptionContentCache(id);
-  const updated = ctx.views.rowToAggregate(ctx.repository.findRowById(id));
+  const updated = ctx.requireInternal(id);
   return {
     aggregate: ctx.views.serializeView(updated, { detail: true }),
     revision: updated.revision,

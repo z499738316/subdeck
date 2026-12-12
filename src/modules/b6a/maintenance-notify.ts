@@ -38,6 +38,14 @@ interface PendingRow extends SqlRow {
   monitor_id: number;
 }
 
+// 字段键 ↔ 列名（顺序即既有 UPDATE 的赋值顺序）。
+const NOTIFY_STATE_COLUMNS: ReadonlyArray<readonly [keyof NotifyStateFields, string]> = [
+  ['lastNotifiedStatus', 'last_notified_status'],
+  ['lastNotifiedAt', 'last_notified_at'],
+  ['lastNotifyResult', 'last_notify_result'],
+  ['lastNotifyDetail', 'last_notify_detail'],
+];
+
 function writeNotifyState(
   db: PlatformDatabase,
   monitorId: unknown,
@@ -45,13 +53,7 @@ function writeNotifyState(
 ): void {
   const columns = [];
   const values = [];
-  const mapping = {
-    lastNotifiedStatus: 'last_notified_status',
-    lastNotifiedAt: 'last_notified_at',
-    lastNotifyResult: 'last_notify_result',
-    lastNotifyDetail: 'last_notify_detail',
-  };
-  for (const [key, column] of Object.entries(mapping)) {
+  for (const [key, column] of NOTIFY_STATE_COLUMNS) {
     if (fields[key] === undefined) continue;
     columns.push(`${column} = ?`);
     values.push(fields[key]);

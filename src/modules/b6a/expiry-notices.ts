@@ -15,7 +15,7 @@ import { errText } from '../../infra/logger.js';
 import { formatLocalTime } from './monitor-notify.js';
 import type { DispatchFn } from './host-alert-dispatch.js';
 import type { LogSink, NotifyPayload } from './monitor-notify.js';
-import type { PlatformDatabase, SqlRow } from '../../types/db.js';
+import type { PlatformDatabase, SqlRow, SqlValue } from '../../types/db.js';
 
 export const EXPIRY_NOTICE_RETRY_MS = 30 * 60 * 1000;
 export const EXPIRY_MAX_DISPATCH_PER_TICK = 20;
@@ -53,14 +53,15 @@ const SOURCES: Readonly<Record<string, ExpirySource>> = Object.freeze({
 });
 
 interface ExpiryStateRow extends SqlRow {
-  last_attempt_at: string | null;
-  sent_at: string | null;
+  last_attempt_at: string;
+  sent_at: string;
 }
 
+/** 到期扫描 SELECT 列（id/name/expires_at 必然存在）。 */
 interface ExpiryObjectRow extends SqlRow {
   id: number;
-  name?: string | null;
-  expires_at?: string | null;
+  name: string;
+  expires_at: string;
 }
 
 interface ExpiryContext {
@@ -81,6 +82,10 @@ function cleanText(value: unknown, max: number): string {
     .replace(/\s+/g, ' ')
     .trim();
   return text.slice(0, max);
+}
+
+function errLike(err: unknown) {
+  return err as { name?: unknown; message?: unknown } | null | undefined;
 }
 
 function parseTime(value: unknown): number {
@@ -249,7 +254,7 @@ function maybeNotifyExpiring(
         });
       }
     } catch (err) {
-      ctx.log?.warn?.('聚合临期提醒状态写入失败', { id: Number(row.id), name: err?.name });
+      ctx.log?.warn?.('聚合临期提醒状态写入失败', { id: Number(row.id), name: errLike(err)?.name });
     }
   };
   const result = ctx.dispatch(payload);
@@ -273,7 +278,7 @@ export function runAggregateExpiringNotices({
   log = null,
 }: {
   db?: PlatformDatabase;
-  dispatch?: DispatchFn;
+  dispatch?: DispatchFn | null;
   nowMs?: number;
   reminderDays?: unknown;
   log?: LogSink | null;
@@ -302,7 +307,7 @@ export function runAggregateExpiringNotices({
         if (remainingDays > days) continue;
         maybeNotifyExpiring(ctx, source, row, expiresAt, remainingDays);
       } catch (err) {
-        log?.warn?.('聚合临期判定失败', { id: Number(row.id), error: errText(err) });
+        log?.warn?.('聚合临期判定失败', { id: Number(row.id), error: errText(errLike(err)) });
       }
     }
   }
@@ -322,7 +327,7 @@ export function markAggregateExpiredPending({
 }: {
   db?: PlatformDatabase;
   table: string;
-  row?: ExpiryObjectRow | null;
+  row?: { id: unknown; expires_at?: SqlValue } | null;
   log?: LogSink | null;
 }): boolean {
   const source = sourceOf(table);
@@ -338,7 +343,7 @@ export function markAggregateExpiredPending({
     ).run(Number(row.id), String(row.expires_at));
     return true;
   } catch (err) {
-    log?.warn?.('聚合到期通知登记失败', { id: Number(row.id), error: errText(err) });
+    log?.warn?.('聚合到期通知登记失败', { id: Number(row.id), error: errText(errLike(err)) });
     return false;
   }
 }
@@ -378,7 +383,7 @@ export function runAggregateExpiredNotices({
   maxPerTick = EXPIRY_MAX_DISPATCH_PER_TICK,
 }: {
   db?: PlatformDatabase;
-  dispatch?: DispatchFn;
+  dispatch?: DispatchFn | null;
   nowMs?: number;
   log?: LogSink | null;
   maxPerTick?: number;
@@ -393,7 +398,7 @@ export function runAggregateExpiredNotices({
     try {
       rows = pendingExpiredRows(db, source, limit - dispatched);
     } catch (err) {
-      log?.warn?.('聚合到期通知扫描失败', { error: errText(err) });
+      log?.warn?.('聚合到期通知扫描失败', { error: errText(errLike(err)) });
       continue;
     }
     for (const row of rows) {
@@ -404,7 +409,7 @@ export function runAggregateExpiredNotices({
         const payload = buildExpiredPayload({ source, row, expiresAt, nowMs });
         dispatch(payload);
       } catch (err) {
-        log?.warn?.('聚合到期通知派发失败', { id: Number(row.id), error: errText(err) });
+        log?.warn?.('聚合到期通知派发失败', { id: Number(row.id), error: errText(errLike(err)) });
       }
       try {
         writeState(db, source, row.id, row.expires_at, 'expired', {
@@ -412,7 +417,10 @@ export function runAggregateExpiredNotices({
           sentAt: isoOf(nowMs),
         });
       } catch (err) {
-        log?.warn?.('聚合到期通知状态写入失败', { id: Number(row.id), error: errText(err) });
+        log?.warn?.('聚合到期通知状态写入失败', {
+          id: Number(row.id),
+          error: errText(errLike(err)),
+        });
       }
       dispatched += 1;
     }

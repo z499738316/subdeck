@@ -48,10 +48,16 @@ export interface TvboxIndexDeps {
  * 生成 TVBox 多仓索引。只读取本地资源，不访问任何上游地址。
  */
 export function buildTvboxIndex(
-  spec: unknown,
+  spec: object | undefined,
   { resolveResource, publicBaseUrl = '', aggregate = null }: TvboxIndexDeps = {},
 ): TvboxIndexResult {
   const normalized: NormalizedTvboxSpec = normalizeTvboxSpec(spec);
+  if (normalized.value === null) {
+    throw new HttpError(400, normalized.errors[0], {
+      errors: normalized.errors,
+      warnings: normalized.warnings,
+    });
+  }
   if (normalized.errors.length) {
     throw new HttpError(400, normalized.errors[0], {
       errors: normalized.errors,

@@ -12,14 +12,18 @@ import { createSamplingService } from '../modules/ai-gateway/sampling/service.js
 import { outboundFetch } from '../infra/outbound-http.js';
 import type { PlatformDatabase } from '../types/db.js';
 
-type B5aCryptoPort = Parameters<typeof createB5aGatewayRuntime>[0]['crypto'];
+type B5aCryptoPort = NonNullable<Parameters<typeof createB5aGatewayRuntime>[0]>['crypto'];
 type RuntimeFetchImpl = typeof outboundFetch;
-type SettingGetterPort = Parameters<typeof createB5aGatewayRuntime>[0]['getSetting'];
-type LoadHolidayCalendarPort = Parameters<typeof createB5aGatewayRuntime>[0]['loadHolidayCalendar'];
-type QuotaStatePort = Parameters<typeof createCcDispatcher>[0]['quotaState'];
-type SettingsServicePort = Parameters<typeof createB5aAiChatService>[0]['settingsService'];
-type SubscriptionsPort = Parameters<typeof createB5aAiChatService>[0]['subscriptions'];
-type NotifyFailureFn = NonNullable<Parameters<typeof createB5aGatewayRuntime>[0]['notifyFailure']>;
+type SettingGetterPort = NonNullable<Parameters<typeof createB5aGatewayRuntime>[0]>['getSetting'];
+type LoadHolidayCalendarPort = NonNullable<
+  Parameters<typeof createB5aGatewayRuntime>[0]
+>['loadHolidayCalendar'];
+type QuotaStatePort = NonNullable<Parameters<typeof createCcDispatcher>[0]>['quotaState'];
+type SettingsServicePort = NonNullable<
+  Parameters<typeof createB5aAiChatService>[0]
+>['settingsService'];
+type SubscriptionsPort = NonNullable<Parameters<typeof createB5aAiChatService>[0]>['subscriptions'];
+type NotifyFailureFn = NonNullable<Parameters<typeof createB5aGatewayRuntime>[0]>['notifyFailure'];
 type NotificationDeliveryPort = NotifyFailureFn | { handle?: NotifyFailureFn } | null;
 
 function resolveKeyPath(keyPath: string, dataDir: string): string {
@@ -134,14 +138,45 @@ interface CreateB5aOptions {
 }
 
 export function createB5aServices(options: CreateB5aOptions = {}) {
-  if (!options.db) throw new Error('createB5aServices 需要 db');
-  const bundle = buildB5aBundle(options);
+  const { db } = options;
+  if (!db) throw new Error('createB5aServices 需要 db');
+  const bundle = buildB5aBundle({ ...options, db });
   return { ...bundle, dispose: () => bundle.sampling.dispose() };
+}
+
+/** 组合根已确认 db 非空后的装配选项（运行期字段与 CreateB5aOptions 相同）。 */
+interface ConnectedB5aOptions extends CreateB5aOptions {
+  db: PlatformDatabase;
+}
+
+type SamplingHooksPort = NonNullable<Parameters<typeof createCcDispatcher>[0]>['sampling'];
+type DispatcherRuntimePort = Parameters<typeof createCcDispatcher>[0]['runtime'];
+type DispatcherAccessLogPort = Parameters<typeof createCcDispatcher>[0]['accessLogWriter'];
+type AiChatRuntimePort = NonNullable<Parameters<typeof createB5aAiChatService>[0]>['runtime'];
+
+/** 边界：采样服务 begin 在关闭采样时返回 null，dispatcher seam 声明非空；运行期同一对象。 */
+function createGatewayDispatcher(
+  runtime: DispatcherRuntimePort,
+  accessLogWriter: DispatcherAccessLogPort,
+  quotaState: QuotaStatePort,
+  sampling: ReturnType<typeof createGatewaySampling>,
+) {
+  return createCcDispatcher({
+    runtime,
+    accessLogWriter,
+    quotaState,
+    sampling: sampling as SamplingHooksPort,
+  });
+}
+
+/** 边界：AI 助手 toolData seam 以 unknown 形参声明，运行期同一网关 runtime。 */
+function asAiChatRuntime(runtime: ReturnType<typeof createBundleRuntime>): AiChatRuntimePort {
+  return runtime as AiChatRuntimePort;
 }
 
 interface BundleRuntimeOptions {
   db: PlatformDatabase;
-  crypto: B5aCryptoPort;
+  crypto: B5aCryptoPort | null;
   fetchImpl: RuntimeFetchImpl;
   clock: () => number;
   getSetting: SettingGetterPort;
@@ -162,7 +197,9 @@ function createBundleRuntime({
 }: BundleRuntimeOptions) {
   return createB5aGatewayRuntime({
     db,
-    crypto,
+    // 网关 runtime 的 crypto seam 为可选（缺失时自身 fail-closed 抛错）；
+    // null/undefined 在 `if (!crypto ...)` 处同为 falsy，语义不变。
+    crypto: crypto ?? undefined,
     fetchImpl,
     now: clock,
     getSetting,
@@ -177,7 +214,7 @@ function createBundleRuntime({
   });
 }
 
-function buildB5aBundle(options: CreateB5aOptions) {
+function buildB5aBundle(options: ConnectedB5aOptions) {
   const {
     db,
     dataDir = '',
@@ -217,10 +254,10 @@ function buildB5aBundle(options: CreateB5aOptions) {
     samplingSink,
     samplingStore,
   });
-  const dispatcher = createCcDispatcher({ runtime, accessLogWriter, quotaState, sampling });
+  const dispatcher = createGatewayDispatcher(runtime, accessLogWriter, quotaState, sampling);
   const aiChat = createB5aAiChatService({
     db,
-    runtime,
+    runtime: asAiChatRuntime(runtime),
     settingsService,
     fetchImpl,
     clock,

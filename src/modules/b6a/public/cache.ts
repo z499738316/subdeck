@@ -12,7 +12,7 @@ export const SUBSCRIPTION_CONTENT_CACHE_COOLDOWN_MS = 300 * 1000;
 export const SUBSCRIPTION_CONTENT_FRESH_MS = 30 * 1000;
 const ERROR_MAX = 1000;
 
-/** `subscription_content_cache` 行形状：字段宽松，读取处仍走既有守卫。 */
+/** `subscription_content_cache` 行形状：字段宽松（列由 schema 保证），读取处仍走既有守卫。 */
 export interface ContentCacheRow {
   signature?: unknown;
   content?: string;
@@ -64,6 +64,16 @@ export interface CacheFailureInput {
   failedAt: unknown;
   error: ErrorLike | null | undefined;
 }
+
+/** 快照检查结果：matched 为假时 row 必为 null 且 fresh/cooldownActive 恒为 false。 */
+type ContentCacheInspection = {
+  aggregateId: number;
+  membership: ReturnType<typeof aggregateContentMembership>;
+  signature: string;
+} & (
+  | { matched: false; row: null; fresh: false; cooldownActive: false }
+  | { matched: true; row: ContentCacheRow; fresh: boolean; cooldownActive: boolean }
+);
 
 /** 错误对象只读取 status；message 不入摘要、不入日志。 */
 export interface ErrorLike {
@@ -170,19 +180,30 @@ export function inspectAggregateContentCache(
   options: FormatOptions | null | undefined,
   isSubscriptionEnabled: (name: string) => boolean,
   now: number = Date.now(),
-) {
+): ContentCacheInspection {
   const membership = aggregateContentMembership(aggregate, isSubscriptionEnabled);
   const signature = contentCacheSignature(aggregate, format, options, membership.enabled);
   const row = readRow(db, aggregate.id, format?.id);
   const matched = Boolean(row && String(row.content || '') !== '' && row.signature === signature);
+  if (!matched || !row) {
+    return {
+      aggregateId: Number(aggregate?.id) || 0,
+      membership,
+      signature,
+      row: null,
+      matched: false,
+      fresh: false,
+      cooldownActive: false,
+    };
+  }
   return {
     aggregateId: Number(aggregate?.id) || 0,
     membership,
     signature,
     row,
-    matched,
-    fresh: matched && isFresh(row.cached_at, now),
-    cooldownActive: matched && isCooldownActive(row.last_failed_at, now),
+    matched: true,
+    fresh: isFresh(row.cached_at, now),
+    cooldownActive: isCooldownActive(row.last_failed_at, now),
   };
 }
 

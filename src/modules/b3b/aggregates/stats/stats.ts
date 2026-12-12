@@ -35,7 +35,7 @@ interface StatsAggregateLike {
   name?: string;
   kind?: string;
   config?: Record<string, unknown> | null;
-  ruleIds?: unknown[];
+  ruleIds: unknown[];
   accessToken?: unknown;
   enabled?: unknown;
   [key: string]: unknown;
@@ -48,6 +48,16 @@ interface StatsDeps {
   normalizeAiStrategy(value: unknown): unknown;
   findResourceById(id: unknown): StatsResourceLike | null;
   isSubscriptionEnabled(name: unknown): boolean;
+}
+
+/** 越过 shared/ai 的只读目标解析边界：null→undefined 与该模块的读取口径等价。 */
+function targetResourceOf(resource: StatsResourceLike | null | undefined) {
+  if (!resource) return resource;
+  return {
+    kind: resource.kind,
+    id: resource.id,
+    ai: resource.ai ?? undefined,
+  };
 }
 
 function profileStats(aggregate: StatsAggregateLike, deps: StatsDeps) {
@@ -157,14 +167,17 @@ function bookSourceStats(aggregate: StatsAggregateLike, deps: StatsDeps) {
  * - mode：读取归一后的模式；scene 不再读取/输出。
  */
 function aiStats(aggregate: StatsAggregateLike, deps: StatsDeps) {
-  const resolved = resolveAggregateTargets(aggregate.config || {}, deps.findResourceById);
+  const resolved = resolveAggregateTargets(aggregate.config || {}, (id: number) =>
+    targetResourceOf(deps.findResourceById(id)),
+  );
   const names = new Set<string>();
   let enabledTargets = 0;
   let healthy = 0;
   for (const target of resolved.targets) {
     const resource = deps.findResourceById(target.resourceId);
-    const hit = resolveTargetRow(target, resource);
+    const hit = resolveTargetRow(target, targetResourceOf(resource));
     if (!hit.ok) continue;
+    if (!resource || !hit.row) continue;
     for (const mapping of hit.row.mappings) names.add(mapping);
     if (!resource.enabled || !hit.row.enabled) continue;
     enabledTargets += 1;

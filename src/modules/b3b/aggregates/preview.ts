@@ -15,6 +15,16 @@ import type { ResourceRow } from './repository-data.js';
 import type { UpstreamRecord } from '../substore-client.js';
 import type { ProfileContentResult } from '../../profile/content/core.js';
 
+type ProfileContentOptions = { baseUrl?: unknown; maskTokens: boolean; createLinks: boolean };
+
+function profileContentAggregate(aggregate: NormalizedAggregateValue): InternalAggregate {
+  return {
+    ...aggregate,
+    ruleIds: aggregate.ruleIds || [],
+    accessToken: aggregate.accessToken || '',
+  };
+}
+
 interface PreviewFieldError {
   field?: unknown;
   message?: unknown;
@@ -77,21 +87,22 @@ function previewErrors(errors: string[], fieldErrors?: PreviewFieldError[]): Htt
 }
 
 function enabledBookSourceResources(
-  aggregate: InternalAggregate,
+  aggregate: NormalizedAggregateValue,
   views: PreviewViews,
   repository: PreviewRepository,
 ): ResourceView[] {
   const config: Record<string, unknown> = aggregate.config || {};
   const all = repository
     .listResourceRowsByKind('legado_book_source')
-    .map((row) => views.rowToResource(row));
+    .map((row) => views.rowToResource(row))
+    .filter((resource): resource is ResourceView => resource !== null);
   if (config.mode === 'all') return all;
   const ids = new Set(Array.isArray(config.resourceIds) ? config.resourceIds.map(Number) : []);
   return all.filter((resource) => ids.has(Number(resource.id)));
 }
 
 function buildBookSourceContent(
-  aggregate: InternalAggregate,
+  aggregate: NormalizedAggregateValue,
   views: PreviewViews,
   repository: PreviewRepository,
 ) {
@@ -109,7 +120,7 @@ function buildBookSourceContent(
   };
 }
 
-function buildTvboxPreview(value: Record<string, unknown>, baseUrl: string, views: PreviewViews) {
+function buildTvboxPreview(value: NormalizedAggregateValue, baseUrl: string, views: PreviewViews) {
   const result = buildTvboxIndex(value.config || {}, {
     resolveResource: (id: unknown) => views.findResourceById(id),
     publicBaseUrl: baseUrl,
@@ -143,11 +154,12 @@ export function createAggregatePreview({
     buildBookSourceAggregateContent: (aggregate: NormalizedAggregateValue) =>
       buildBookSourceContent(aggregate, views, repository),
     previewTvboxAggregate: (
-      config: unknown,
+      config: Record<string, unknown>,
       baseUrl: string,
       aggregate: NormalizedAggregateValue,
     ) => buildTvboxPreview({ ...aggregate, config }, baseUrl, views),
-    buildProfileContent: content.buildProfileContent,
+    buildProfileContent: (aggregate: NormalizedAggregateValue, options: ProfileContentOptions) =>
+      content.buildProfileContent(profileContentAggregate(aggregate), options),
     buildFileAggregateContent: (aggregate: NormalizedAggregateValue) =>
       buildFileAggregateContentWithDeps(aggregate, {
         findResourceById: views.findResourceById,

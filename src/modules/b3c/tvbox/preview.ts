@@ -50,10 +50,10 @@ interface PreviewCounts {
   multiRepoChildren: number;
 }
 
-/** 预览配置值（外部 JSON 经 parse/normalize 后的只读字段，其余字段不读取）。 */
+/** 预览配置值（外部 JSON 经 parse/normalize 后的只读字段；sources/customResourceIds 必有）。 */
 interface PreviewSpecValue {
-  sources?: Array<{ name?: unknown; url?: unknown; enabled?: unknown }>;
-  customResourceIds?: unknown[];
+  sources: Array<{ name?: unknown; url?: unknown; enabled?: unknown }>;
+  customResourceIds: unknown[];
   custom?: unknown;
 }
 
@@ -94,13 +94,19 @@ function sanitizeMessage(value: unknown): string {
     .slice(0, 200);
 }
 
+/** 异常对象边界：base 直接读 err.message；catch 变量为 unknown。 */
+function errorMessageOf(err: unknown): unknown {
+  return (err as { message?: unknown } | null | undefined)?.message;
+}
+
 function aggregateResourceUrl(
   aggregate: PreviewAggregateLike | null | undefined,
   resource: B3cResourceView,
   publicBaseUrl: unknown,
 ): string {
   const base = String(publicBaseUrl || '').replace(/\/+$/, '');
-  const scope = Number(aggregate?.id) > 0 ? Number(aggregate.id) : String(aggregate?.slug || '');
+  const scope =
+    aggregate && Number(aggregate.id) > 0 ? Number(aggregate.id) : String(aggregate?.slug || '');
   const key = aggregateProviderKey(scope, 'resource', resource.id);
   const path = `/tvbox/${encodeURIComponent(String(aggregate?.slug || ''))}/source/${key}.json`;
   const url = base ? `${base}${path}` : path;
@@ -139,7 +145,7 @@ function addEntry(
   try {
     url = normalizeEntryUrl(rawUrl, safeName);
   } catch (err) {
-    ctx.sourceErrors.push({ name: safeName, message: sanitizeMessage(err.message) });
+    ctx.sourceErrors.push({ name: safeName, message: sanitizeMessage(errorMessageOf(err)) });
     return false;
   }
   const dedupeKey = `${url}?${MASK}`;
@@ -187,7 +193,8 @@ function addMultiRepoResource(
   bytes: number,
 ): void {
   ctx.counts.multiRepoResources += 1;
-  const childWarnings: string[] = [];
+  // 未迁移 JS seam：warnings 出参在类型层推断为 never[]（运行期写入字符串，仅本函数读取）。
+  const childWarnings: never[] = [];
   const children: Array<{ name?: unknown; url?: unknown }> = normalizeTvboxMultiRepoUrls(
     parsed.urls,
     {
@@ -380,6 +387,13 @@ export function previewTvboxAggregate(
     throw new HttpError(422, '请求参数校验未通过', {
       code: 'validation_failed',
       details: { reasons: parsed.errors.slice(0, 10).map(sanitizeMessage) },
+    });
+  }
+  // normalizeTvboxSpec 仅在 errors 非空时返回 value:null，上一分支已拦截；守卫不可达。
+  if (!parsed.value) {
+    throw new HttpError(422, '请求参数校验未通过', {
+      code: 'validation_failed',
+      details: { reasons: ['预览配置无法解析'] },
     });
   }
   const ctx: PreviewContext = {

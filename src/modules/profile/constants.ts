@@ -28,7 +28,7 @@ export interface ProfileSubscription {
 export interface ProfileRule {
   type: 'resource' | 'aggregate';
   id: number;
-  name: string;
+  name?: string;
   interval: number;
 }
 
@@ -43,7 +43,7 @@ export type NormalizedProfileConfig = {
 
 export interface SkippedProfileItem {
   type: 'subscription' | 'rule';
-  name: string;
+  name?: string;
   reason: string;
 }
 

@@ -14,25 +14,29 @@ import { dispatchWithCap } from './host-alert-dispatch.js';
 import { alertGroupOf, alertNameOf } from './host-alert-format.js';
 import type { DispatchContext, DispatchFn } from './host-alert-dispatch.js';
 import type { LogSink, NotifyPayload } from './monitor-notify.js';
-import type { PlatformDatabase, SqlRow, SqlValue } from '../../types/db.js';
+import type { PlatformDatabase, SqlRow } from '../../types/db.js';
 
 export const HOST_OFFLINE_WINDOW_MS = 5 * 60 * 1000;
 export const HOST_OFFLINE_JITTER_MS = 10 * 60 * 1000;
 export const HOST_OFFLINE_RETRY_MS = 30 * 60 * 1000;
 
+/** catch 变量（unknown）的异常对象边界视图：只读取既有 name。 */
+function errLike(err: unknown) {
+  return err as { name?: unknown } | null | undefined;
+}
+
 export interface OfflineHostRow extends SqlRow {
   id: number;
-  name?: string | null;
-  group_name?: string | null;
-  last_seen_ms?: number | null;
-  offline_notified?: SqlValue;
-  offline_suppressed?: SqlValue;
-  offline_notice_at_ms?: number | null;
-  offline_attempt_at_ms?: number | null;
+  name: string;
+  group_name: string;
+  last_seen_ms: number;
+  offline_notified: number;
+  offline_suppressed: number;
+  offline_notice_at_ms: number;
+  offline_attempt_at_ms: number;
 }
 
 export interface OfflineFlags {
-  [key: string]: SqlValue;
   notified?: number;
   suppressed?: number;
   noticeAt?: number;
@@ -45,15 +49,18 @@ export interface OfflineTickContext extends DispatchContext {
   log?: LogSink | null;
 }
 
+// 字段键 ↔ 列名（顺序即既有 UPDATE 的赋值顺序）。
+const FLAG_COLUMNS: ReadonlyArray<readonly [keyof OfflineFlags, string]> = [
+  ['notified', 'offline_notified'],
+  ['suppressed', 'offline_suppressed'],
+  ['noticeAt', 'offline_notice_at_ms'],
+  ['attemptAt', 'offline_attempt_at_ms'],
+];
+
 function updateOfflineFlags(db: PlatformDatabase, hostId: unknown, fields: OfflineFlags): void {
   const assignments = [];
   const values = [];
-  for (const [key, column] of [
-    ['notified', 'offline_notified'],
-    ['suppressed', 'offline_suppressed'],
-    ['noticeAt', 'offline_notice_at_ms'],
-    ['attemptAt', 'offline_attempt_at_ms'],
-  ]) {
+  for (const [key, column] of FLAG_COLUMNS) {
     if (fields[key] === undefined) continue;
     assignments.push(`${column} = ?`);
     values.push(fields[key]);
@@ -111,7 +118,10 @@ function notifyOffline(ctx: OfflineTickContext, host: OfflineHostRow, nowMs: num
         updateOfflineFlags(ctx.db, host.id, { notified: 1, noticeAt: nowMs, attemptAt: 0 });
       }
     } catch (err) {
-      ctx.log?.warn?.('主机离线通知状态写入失败', { id: Number(host.id), name: err?.name });
+      ctx.log?.warn?.('主机离线通知状态写入失败', {
+        id: Number(host.id),
+        name: errLike(err)?.name,
+      });
     }
   };
   if (!dispatchWithCap(ctx, payload)) return;
@@ -126,7 +136,10 @@ function notifyRecovered(ctx: OfflineTickContext, host: OfflineHostRow, nowMs: n
         updateOfflineFlags(ctx.db, host.id, { notified: 0, suppressed: 0, attemptAt: 0 });
       }
     } catch (err) {
-      ctx.log?.warn?.('主机恢复通知状态写入失败', { id: Number(host.id), name: err?.name });
+      ctx.log?.warn?.('主机恢复通知状态写入失败', {
+        id: Number(host.id),
+        name: errLike(err)?.name,
+      });
     }
   };
   if (!dispatchWithCap(ctx, payload)) return;

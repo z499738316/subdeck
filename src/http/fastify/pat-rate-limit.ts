@@ -36,7 +36,10 @@ function prune(buckets: Map<string, WindowBucket>, now: number) {
     if (bucket.resetAt <= now) buckets.delete(key);
   }
   while (buckets.size > MAX_BUCKETS) {
-    buckets.delete(buckets.keys().next().value);
+    const oldest = buckets.keys().next().value;
+    // size > 上限（>0）保证必有键；缺失时退出（不可达）。
+    if (oldest === undefined) break;
+    buckets.delete(oldest);
   }
 }
 

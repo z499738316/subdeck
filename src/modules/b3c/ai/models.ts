@@ -169,7 +169,9 @@ function validationError(
   return new HttpError(422, '请求参数校验未通过', { code: 'validation_failed', fieldErrors });
 }
 
-function fixedUpstreamError(err: UpstreamErrorLike): HttpError {
+function fixedUpstreamError(raw: unknown): HttpError {
+  // 异常对象边界：catch 变量为 unknown，仅按原逻辑读取可选 status/retryable/upstreamStatus。
+  const err = raw as UpstreamErrorLike | null | undefined;
   if (err instanceof HttpError && err.status === 422) return err;
   if (err instanceof HttpError && err.status === 400) {
     return new HttpError(422, String(err.message || '上游配置无效'), {
@@ -195,7 +197,9 @@ function timeoutError(): HttpError {
   return new HttpError(504, '上游服务超时', { code: 'timeout' });
 }
 
-function normalizeBaseUrl(value: unknown): { error?: HttpError; value?: string } {
+function normalizeBaseUrl(
+  value: unknown,
+): { error: HttpError; value?: undefined } | { error?: undefined; value: string } {
   const raw = String(value ?? '').trim();
   if (!raw) {
     return {
@@ -276,7 +280,9 @@ function parseModelIds(text: string): string[] {
   return ids;
 }
 
-function classifyFetchError(err: UpstreamErrorLike): HttpError {
+function classifyFetchError(raw: unknown): HttpError {
+  // 异常对象边界：catch 变量为 unknown，仅按原逻辑读取可选 status/retryable/upstreamStatus。
+  const err = raw as UpstreamErrorLike | null | undefined;
   if (err instanceof HttpError) {
     if ((err as HttpErrorLike).extra?.code === 'upstream_error') {
       return new HttpError(502, '上游服务错误', {

@@ -240,7 +240,7 @@ export function aiModelRows(ai: AiModelResource | null | undefined): AiModelRow[
     Array.isArray(ai?.models) && (ai.models as unknown[]).length
       ? ai.models
       : trimText(ai?.model)
-        ? [{ model: ai.model }]
+        ? [{ model: ai?.model }]
         : [];
   return list.map((raw: unknown, index: number) => aiModelRowView(raw, ai, index));
 }

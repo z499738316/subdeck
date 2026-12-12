@@ -41,11 +41,11 @@ interface NotifierLog {
 
 interface NotificationChannelRow extends SqlRow {
   id: number;
-  name?: string;
-  type?: string;
-  enabled?: SqlValue;
-  events?: SqlValue;
-  config_encrypted?: SqlValue;
+  name: string;
+  type: string;
+  enabled: SqlValue;
+  events: SqlValue;
+  config_encrypted: SqlValue;
 }
 
 interface DeliveryChannel {
@@ -65,7 +65,7 @@ interface DeliveryResult {
 }
 
 interface EventStateRow extends SqlRow {
-  last_dispatched_at?: string | null;
+  last_dispatched_at: string;
 }
 
 interface FailureEntry {
@@ -95,6 +95,11 @@ interface NotifierContext {
   pending: Set<Promise<unknown>>;
   failures: Map<string, FailureEntry[]>;
   durationMs?: number;
+}
+
+/** catch 变量（unknown）的异常对象边界视图：只读取既有 name/message。 */
+function errLike(err: unknown) {
+  return err as { name?: unknown; message?: unknown } | null | undefined;
 }
 
 function parseEvents(value: unknown): string[] {
@@ -157,7 +162,7 @@ function recordDelivery(
         Math.max(0, Math.round(Number(ctx.durationMs) || 0)),
       );
   } catch (err) {
-    ctx.log.warn('通知投递记录写入失败', { name: err?.name });
+    ctx.log.warn('通知投递记录写入失败', { name: errLike(err)?.name });
   }
 }
 
@@ -171,7 +176,7 @@ async function deliverOnce(
   try {
     result = await deliverOnceWithDeps(DELIVERY_DEPS, { channel, payload });
   } catch (err) {
-    result = { ok: false, kind: 'network', status: 0, message: errText(err) };
+    result = { ok: false, kind: 'network', status: 0, message: errText(errLike(err)) };
   }
   recordDelivery(ctx, {
     eventType: payload.eventType,
@@ -221,7 +226,10 @@ function clearEventState(ctx: NotifierContext, eventType: unknown, eventKey: unk
       .prepare('DELETE FROM notification_event_state WHERE event_type = ? AND event_key = ?')
       .run(String(eventType), String(eventKey));
   } catch (err) {
-    ctx.log.warn('通知事件状态清理失败', { eventType: String(eventType), name: err?.name });
+    ctx.log.warn('通知事件状态清理失败', {
+      eventType: String(eventType),
+      name: errLike(err)?.name,
+    });
   }
 }
 
@@ -288,14 +296,14 @@ function dispatch(
       try {
         onSettled?.({ delivered, matched: channels.length, queued: channels.length });
       } catch (err) {
-        ctx.log.warn('通知结果回调失败', { eventType: type, name: err?.name });
+        ctx.log.warn('通知结果回调失败', { eventType: type, name: errLike(err)?.name });
       }
     });
     ctx.pending.add(settled);
     void settled.finally(() => ctx.pending.delete(settled));
     return { matched: channels.length, queued: channels.length };
   } catch (err) {
-    ctx.log.warn('事件派发失败', { eventType: type, error: errText(err) });
+    ctx.log.warn('事件派发失败', { eventType: type, error: errText(errLike(err)) });
     return { matched: 0, queued: 0 };
   }
 }

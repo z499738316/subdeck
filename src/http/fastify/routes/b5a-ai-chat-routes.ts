@@ -144,11 +144,15 @@ async function handleChat(context: RouteContext, request: RouteRequest, reply: R
       signal: controller.signal,
     });
   } catch (err) {
-    if (controller.signal.aborted || err?.code === 'CLIENT_ABORTED') {
+    // 边界：catch 变量按既有 code/name/message/status 视图交给错误映射（断言不改变运行期取值）。
+    const error = err as
+      { code?: unknown; name?: unknown; message?: string; status?: number } | null | undefined;
+    if (controller.signal.aborted || error?.code === 'CLIENT_ABORTED') {
       reply.hijack();
       return;
     }
-    throw mapAiChatError(err);
+    // 抛 undefined/null 时映射器只读可选字段，结果与 base 相同（500 internal_error）。
+    throw mapAiChatError(error ?? {});
   } finally {
     reply.raw.off('close', onClose);
   }

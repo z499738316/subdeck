@@ -57,7 +57,7 @@ interface RouteContext {
 interface RouteRequest {
   body?: Record<string, unknown>;
   query?: Record<string, unknown>;
-  params?: Record<string, string>;
+  params: Record<string, string>;
   headers?: Record<string, unknown>;
   auth?: { kind?: unknown; permission?: unknown };
   id?: unknown;
@@ -133,7 +133,11 @@ async function handleRestore(context: RouteContext, request: RouteRequest, reply
   try {
     result = service.restoreVersion(paramsId(request), Number(request.params.versionId), revision);
   } catch (err) {
-    if (err?.extra?.code === 'revision_conflict') {
+    // 边界：catch 变量按既有 extra.code 视图读取（断言不改变运行期取值）。
+    if (
+      (err as { extra?: { code?: unknown } } | null | undefined)?.extra?.code ===
+      'revision_conflict'
+    ) {
       const latest = service.get(paramsId(request));
       throw preconditionFailed(reply, latest.row.revision);
     }

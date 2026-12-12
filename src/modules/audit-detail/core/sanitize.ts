@@ -317,7 +317,7 @@ export function sanitizeExtra(extra: unknown): Record<string, unknown> {
   return out;
 }
 
-function statusText(status: string): string {
+function statusText(status: string | undefined): string {
   if (status === 'set') return '已设置';
   if (status === 'updated') return '已更新';
   if (status === 'cleared') return '已清除';

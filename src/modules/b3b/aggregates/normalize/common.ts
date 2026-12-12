@@ -77,7 +77,7 @@ export interface NormalizeDepsLike {
   normalizeTvboxSpec(raw: unknown): {
     errors: string[];
     warnings: string[];
-    value: Record<string, unknown>;
+    value: Record<string, unknown> | null;
   };
   BEHAVIORS: unknown[];
   FORMATS: unknown[];

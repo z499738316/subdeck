@@ -15,7 +15,7 @@ interface ReadSseRawBlocksOptions {
  * 部分兼容上游会在正常 chunk / 正常响应里带 error:null/false/0/""/{} 或
  * {code:0}/{code:"0"} 这类占位值，不能据此中断流或改写正常数据。
  */
-export function hasMeaningfulUpstreamError(value: AiDynamicValue): boolean {
+export function hasMeaningfulUpstreamError(value: AiDynamicValue | undefined): boolean {
   if (typeof value === 'string') return value !== '';
   if (typeof value === 'number') return Number.isFinite(value) && value !== 0;
   // `error:true` 是非标准但含义明确的错误标记；`error:false` 是常见占位。

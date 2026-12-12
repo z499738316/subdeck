@@ -62,7 +62,8 @@ export function resourcePublicPath(resource: ResourcePathSource) {
       RULE_TYPE_INFO[normalizeRuleType(resource.ruleType)] || RULE_TYPE_INFO[RULE_TYPE_PROXY];
     return info.publicPath(resource);
   }
-  const info = KIND_INFO[resource?.kind];
+  const kind = resource?.kind;
+  const info = kind === undefined ? undefined : KIND_INFO[kind];
   return info ? info.publicPath(resource) : `/raw/${resource?.slug || ''}.txt`;
 }
 

@@ -111,7 +111,7 @@ export function aggregateForLink(ctx: AccessKeyContext, aggregateId: unknown): A
   return row;
 }
 
-function parseConfig(text: string): Record<string, unknown> {
+function parseConfig(text: string | null): Record<string, unknown> {
   try {
     const parsed = JSON.parse(text || '{}');
     return parsed && typeof parsed === 'object' ? parsed : {};

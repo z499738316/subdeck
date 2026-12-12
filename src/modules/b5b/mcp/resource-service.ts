@@ -85,7 +85,10 @@ function createResource(
       now,
     );
   const context = { repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock };
-  return serializeServerView(context, ctx.repo.getResourceRow(info.lastInsertRowid), publicInfo);
+  // 刚写入的行必存在；缺行属数据库异常（base 在 serializeServerView 读空行抛 TypeError，500）。
+  const created = ctx.repo.getResourceRow(info.lastInsertRowid);
+  if (!created) throw new TypeError('MCP 服务器写入后回读失败');
+  return serializeServerView(context, created, publicInfo);
 }
 
 function updateResource(
@@ -133,7 +136,10 @@ function updateResource(
     ctx.repo.deleteResourceToolPrefs(id);
   }
   const context = { repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock };
-  return serializeServerView(context, ctx.repo.getResourceRow(id), publicInfo);
+  const updated = ctx.repo.getResourceRow(id);
+  // 更新后回读；缺行属数据库异常（base 在 serializeServerView 读空行抛 TypeError，500）。
+  if (!updated) throw new TypeError('MCP 服务器回读失败');
+  return serializeServerView(context, updated, publicInfo);
 }
 
 function removeResource(ctx: ResourceContext, id: unknown): RemovedResource {
@@ -183,7 +189,7 @@ export function createResourceService({
   dataDir?: string;
   clock?: () => number;
 } = {}) {
-  if (!repo || !crypto) throw new Error('createResourceService 需要 repo 与 crypto');
+  if (!repo || !crypto || !cache) throw new Error('createResourceService 需要 repo 与 crypto');
   const ctx: ResourceContext = { repo, crypto, cache, dataDir, clock };
   return {
     create: (input: McpInputObject, publicInfo?: McpPublicInfo) =>

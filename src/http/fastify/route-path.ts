@@ -112,14 +112,14 @@ function matchRoute(routeUrl: unknown, pathname: unknown, maxParamLength: number
 
 /** 405/414 共用：只匹配显式 API 路由（静态 wildcard/挂载根不在白名单内）。 */
 export function matchApiRoute(
-  routeManifest: RouteManifestEntry[] | null,
+  routeManifest: RouteManifestEntry[] | null | undefined,
   pathname: unknown,
   maxParamLength = MAX_PARAM_LENGTH,
 ): RouteMatchState {
   const methods = new Set<string>();
   let overlong = false;
   for (const route of routeManifest || []) {
-    if (!API_ROUTE_PATTERN.test(route.url)) continue;
+    if (typeof route.url !== 'string' || !API_ROUTE_PATTERN.test(route.url)) continue;
     const match = matchRoute(route.url, pathname, maxParamLength);
     if (!match) continue;
     if (match.overlong) overlong = true;

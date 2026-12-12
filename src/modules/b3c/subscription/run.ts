@@ -214,6 +214,7 @@ function failState(state: SubscriptionRunState, code: string, now: number): void
 }
 
 function recordOutcome(
+  db: PlatformDatabase,
   state: SubscriptionRunState,
   entry: SubscriptionRunEntry,
   outcome: { probe: SubscriptionProbeOutcome },
@@ -232,7 +233,7 @@ function recordOutcome(
   if (ok) state.summary.ok += 1;
   else state.summary.failed += 1;
   insertCheckRow(
-    state.db,
+    db,
     {
       name: entry.name,
       displayName: entry.displayName,
@@ -292,11 +293,11 @@ async function runWorker(
         timeoutMs: Math.max(1, Math.min(PROBE_TIMEOUT_MS, ctx.deadlineAt - ctx.now())),
         signal: state.controller.signal,
       });
-      const recorded = recordOutcome(state, entry, { probe }, ctx.now());
+      const recorded = recordOutcome(ctx.db, state, entry, { probe }, ctx.now());
       if (recorded && probe.status === 'ok') {
         const notifyProbe = { ...probe, noFlow: Boolean(entry.noFlow) };
         notifySubscriptionThreshold({
-          db: state.db,
+          db: ctx.db,
           dispatch: ctx.notify,
           entry,
           probe: notifyProbe,

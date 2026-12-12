@@ -54,7 +54,7 @@ interface AccessLogReply {
 interface AccessLogState {
   startedAt: bigint;
   createdAt: string;
-  socket: { bytesWritten?: number } | null;
+  socket: { bytesWritten?: number } | null | undefined;
   bytesStart: number;
   firstByteAt: bigint | null;
   method: string;

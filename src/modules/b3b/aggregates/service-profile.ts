@@ -190,7 +190,9 @@ function restoreProfileVersion(
   if (!targetVersionId) throw new HttpError(422, '版本参数无效', { code: 'invalid_range' });
   const result = ctx.versions.restore(aggregate, targetVersionId, expectedRevision);
   if (result.conflict) return result;
-  const updated = ctx.views.rowToAggregate(result.updated);
+  const updated = ctx.views.rowToAggregate(result.updated ?? null);
+  // 恢复成功即目标行存在；缺行属数据库异常，与 base 读空行抛 TypeError 同走 5xx。
+  if (!updated) throw new TypeError('聚合配置不存在');
   ctx.content.prepareLinks(updated.config);
   const recorded = ctx.versions.recordSafe(updated, {
     source: 'restore',

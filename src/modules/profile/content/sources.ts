@@ -40,7 +40,7 @@ export interface ProfileContentReport {
 
 interface RuleSource {
   enabled: boolean;
-  name: string;
+  name?: string;
   behavior: string;
   format: string;
   interval: number;
@@ -181,12 +181,13 @@ export function buildRuleProviders(
   // 预览态（未保存）没有 id，用 slug 作为稳定 scope，仅用于展示同一路径形态；
   // 正式保存后 id 固定，生成与公开路由使用同一 id scope。
   const profileScope =
-    Number(aggregate?.id) > 0 ? Number(aggregate.id) : String(aggregate?.slug || '');
+    Number(aggregate?.id) > 0 ? Number(aggregate?.id) : String(aggregate?.slug || '');
   const profileSlug = String(aggregate?.slug || '');
   const profileToken = aggregate?.accessToken || '';
   for (const entry of config.rules || []) {
     const source = resolveRuleSource(entry, deps);
     if (skipRuleSource(entry, source, report)) continue;
+    if (!source) continue;
     const key =
       entry && (entry.type === 'resource' || entry.type === 'aggregate')
         ? aggregateProviderKey(profileScope, entry.type, entry.id)

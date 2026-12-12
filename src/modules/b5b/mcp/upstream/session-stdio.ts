@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { sanitizeMessage, UpstreamError } from './upstream-http.js';
-import type { SessionRequestOptions, UpstreamDeps } from './upstream-http.js';
+import type { ResolvedUpstreamDeps, SessionRequestOptions } from './upstream-http.js';
 import { jsonRpcRequest, parseJsonMessage } from './messages.js';
 import type { RpcMessage } from './messages.js';
 import type { McpConfig } from '../config.js';
@@ -72,7 +72,8 @@ export function withStdioLock<T>(
   task: () => Promise<T>,
 ): Promise<T> {
   const previous = state.locks.get(key) || Promise.resolve();
-  let release: () => void;
+  // Promise 执行器同步赋值；初始 no-op 仅为类型层收窄，调用前必被替换。
+  let release: () => void = () => {};
   const hold = new Promise<void>((resolve) => {
     release = resolve;
   });
@@ -99,7 +100,11 @@ function getStdioRestartState(state: StdioState, key: string) {
   return entry;
 }
 
-export function assertStdioRestartAllowed(deps: UpstreamDeps, state: StdioState, key: string) {
+export function assertStdioRestartAllowed(
+  deps: ResolvedUpstreamDeps,
+  state: StdioState,
+  key: string,
+) {
   const entry = state.restarts.get(key);
   if (!entry) return;
   const current = deps.now();
@@ -115,7 +120,7 @@ export function assertStdioRestartAllowed(deps: UpstreamDeps, state: StdioState,
   }
 }
 
-export function recordStdioFailure(deps: UpstreamDeps, state: StdioState, key: string) {
+export function recordStdioFailure(deps: ResolvedUpstreamDeps, state: StdioState, key: string) {
   const entry = getStdioRestartState(state, key);
   entry.failures += 1;
   if (entry.failures >= deps.MCP_STDIO_MAX_RESTARTS) {
@@ -130,13 +135,13 @@ export function recordStdioSuccess(state: StdioState, key: string) {
   entry.cooldownUntil = 0;
 }
 
-function resolveDataDir(deps: UpstreamDeps) {
+function resolveDataDir(deps: ResolvedUpstreamDeps) {
   const dataDir = String(deps.dataDir || '');
   if (!dataDir) throw new UpstreamError('upstream_unavailable', '缺少数据目录');
   return dataDir;
 }
 
-function stdioEnvironment(deps: UpstreamDeps, config: McpConfig) {
+function stdioEnvironment(deps: ResolvedUpstreamDeps, config: McpConfig) {
   const env: { [key: string]: string } = {
     PATH: '/usr/local/bin:/usr/bin:/bin',
     HOME: path.join(resolveDataDir(deps), 'mcp-home'),
@@ -152,7 +157,7 @@ function stdioEnvironment(deps: UpstreamDeps, config: McpConfig) {
   return env;
 }
 
-function resolveStdioCwd(deps: UpstreamDeps, config: McpConfig) {
+function resolveStdioCwd(deps: ResolvedUpstreamDeps, config: McpConfig) {
   const dataDir = resolveDataDir(deps);
   const defaultDir = path.join(dataDir, 'mcp-work');
   const requested = String(config.cwd || '').trim();
@@ -180,7 +185,7 @@ function resolveStdioCwd(deps: UpstreamDeps, config: McpConfig) {
 
 /** 按调用创建；调用结束立即 kill，不保留空闲子进程。 */
 export class StdioSession {
-  declare deps: UpstreamDeps;
+  declare deps: ResolvedUpstreamDeps;
   declare config: McpConfig;
   declare timeoutMs: number;
   declare child: StdioChild | null;
@@ -197,7 +202,7 @@ export class StdioSession {
   declare state: StdioState;
 
   constructor(
-    deps: UpstreamDeps,
+    deps: ResolvedUpstreamDeps,
     config: McpConfig,
     timeoutMs: number,
     { onCrash, state }: { onCrash?: () => void; state?: StdioState } = {},
@@ -262,28 +267,34 @@ export class StdioSession {
   }
 
   wireFailureListeners(reportCrash: () => void) {
-    this.child.on('error', () => {
+    const child = this.child;
+    // start() 在 spawn 成功后立即接线；child 为空属编程错误。
+    if (!child) throw new UpstreamError('upstream_unavailable', 'stdio 进程未启动');
+    child.on('error', () => {
       this.fail(new UpstreamError('upstream_unavailable', 'stdio 进程启动失败'));
       reportCrash();
     });
-    this.child.on('exit', () => {
+    child.on('exit', () => {
       this.fail(new UpstreamError('upstream_unavailable', 'stdio 进程已退出'));
       reportCrash();
     });
     // EPIPE 未监听会变成 uncaught error 并拖垮服务。
-    this.child.stdin.on('error', () => {
+    child.stdin.on('error', () => {
       this.fail(new UpstreamError('upstream_unavailable', 'stdio 进程写入失败'));
     });
   }
 
   wireOutputListeners() {
-    this.child.stderr.on('data', (chunk) => {
+    const child = this.child;
+    // start() 在 spawn 成功后立即接线；child 为空属编程错误。
+    if (!child) throw new UpstreamError('upstream_unavailable', 'stdio 进程未启动');
+    child.stderr.on('data', (chunk) => {
       this.stderr += chunk.toString('utf8');
       if (this.stderr.length > this.deps.MCP_STDIO_OUTPUT_LIMIT) {
         this.stderr = this.stderr.slice(-this.deps.MCP_STDIO_OUTPUT_LIMIT);
       }
     });
-    this.child.stdout.on('data', (chunk) => {
+    child.stdout.on('data', (chunk) => {
       this.buffer += chunk.toString('utf8');
       if (this.buffer.length > this.deps.MCP_STDIO_OUTPUT_LIMIT) {
         this.fail(new UpstreamError('upstream_output_too_large', 'stdio 输出超过 1 MB'));
@@ -331,7 +342,10 @@ export class StdioSession {
       if (typeof timer.unref === 'function') timer.unref();
     });
     try {
-      this.child.stdin.write(`${JSON.stringify(message)}\n`);
+      const child = this.child;
+      // request 开头已确保 start()（child 为空属编程错误，base 在此抛 TypeError）。
+      if (!child) throw new UpstreamError('upstream_unavailable', 'stdio 进程未启动');
+      child.stdin.write(`${JSON.stringify(message)}\n`);
     } catch {
       this.pending.delete(id);
       throw new UpstreamError('upstream_unavailable', 'stdio 进程写入失败');
@@ -356,12 +370,15 @@ export class StdioSession {
       );
     }
     this.initialized = true;
-    try {
-      this.child.stdin.write(
-        `${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`,
-      );
-    } catch {
-      /* ignore */
+    const child = this.child;
+    if (child) {
+      try {
+        child.stdin.write(
+          `${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`,
+        );
+      } catch {
+        /* ignore */
+      }
     }
     return response?.result || {};
   }
@@ -373,14 +390,23 @@ export class StdioSession {
     if (child) {
       try {
         if (child.exitCode === null) {
-          try {
-            process.kill(-child.pid, 'SIGTERM');
-          } catch {
+          const pid = child.pid;
+          // pid 缺失时 base 的 process.kill(NaN) 必抛 TypeError 并回退 child.kill；这里直接回退。
+          if (pid === undefined) {
             child.kill('SIGTERM');
+          } else {
+            try {
+              process.kill(-pid, 'SIGTERM');
+            } catch {
+              child.kill('SIGTERM');
+            }
           }
           const timer = setTimeout(() => {
             try {
-              if (child.exitCode === null) process.kill(-child.pid, 'SIGKILL');
+              if (child.exitCode === null) {
+                if (pid === undefined) child.kill('SIGKILL');
+                else process.kill(-pid, 'SIGKILL');
+              }
             } catch {
               try {
                 child.kill('SIGKILL');

@@ -214,11 +214,11 @@ export function setSessionCookie(
   token: string,
   domain: unknown,
 ) {
-  reply.setCookie(
-    service.SESSION_COOKIE,
-    token,
-    sessionCookieOptions(request, domain, service.SESSION_MAX_AGE),
-  );
+  const cookieName = requireSessionCookieName(service);
+  const maxAge = service.SESSION_MAX_AGE;
+  if (typeof maxAge !== 'number') throw new TypeError('session cookie service 缺 SESSION_MAX_AGE');
+  if (typeof reply.setCookie !== 'function') throw new TypeError('reply.setCookie 不是函数');
+  reply.setCookie(cookieName, token, sessionCookieOptions(request, domain, maxAge));
 }
 
 /** 清除会话 Cookie（与设置相同 Path/Domain/Secure 语义）。 */
@@ -228,7 +228,15 @@ export function clearSessionCookie(
   service: SessionCookieService,
   domain: unknown,
 ) {
-  reply.clearCookie(service.SESSION_COOKIE, sessionCookieOptions(request, domain, 0));
+  const cookieName = requireSessionCookieName(service);
+  if (typeof reply.clearCookie !== 'function') throw new TypeError('reply.clearCookie 不是函数');
+  reply.clearCookie(cookieName, sessionCookieOptions(request, domain, 0));
+}
+
+function requireSessionCookieName(service: SessionCookieService): string {
+  const name = service.SESSION_COOKIE;
+  if (typeof name !== 'string') throw new TypeError('session cookie service 缺 SESSION_COOKIE');
+  return name;
 }
 
 function emitAudit(
@@ -336,7 +344,8 @@ async function reserveLoginAttempt(
   if (typeof service[methods.begin] !== 'function') return;
   if (typeof service.isInitialized === 'function' && !service.isInitialized()) return;
   const ip = resolveClientIp(request.raw);
-  if (!service[methods.begin](ip)) throw createApiError(429, 'rate_limited');
+  // 上一行 typeof 已确认方法存在；可选调用保持同样的 this 绑定与结果判定。
+  if (!service[methods.begin]?.(ip)) throw createApiError(429, 'rate_limited');
   request.loginAttempt = { service, ip, settled: false, methods };
 }
 
@@ -373,10 +382,10 @@ async function handleLogin(
   const body = request.body && typeof request.body === 'object' ? request.body : {};
   const username = String(body.username ?? '');
   const password = String(body.password ?? '');
-  let ip = request.loginAttempt?.ip;
-  if (!request.loginAttempt) {
+  const attempt = request.loginAttempt;
+  const ip = attempt ? attempt.ip : resolveClientIp(request.raw);
+  if (!attempt) {
     // 兼容没有 pre-body 钩子的注入服务（如自定义 stub）：退回 handler 内占位。
-    ip = resolveClientIp(request.raw);
     if (typeof service.beginLoginAttempt === 'function') {
       if (!service.beginLoginAttempt(ip)) throw createApiError(429, 'rate_limited');
       request.loginAttempt = { service, ip, settled: false };
@@ -400,6 +409,10 @@ async function handleLogin(
     // fail closed：已开启两步验证但密钥不可解密时，禁止退化为只凭密码登录。
     if (!twoFactorStatus.enabled) {
       throw createApiError(503, 'two_factor_unavailable', '两步验证配置不可用，请恢复 secret.key');
+    }
+    if (typeof service.twoFactorCreateChallenge !== 'function') {
+      // base 在此处调用未定义成员同样抛 TypeError（500 固定错误体）。
+      throw new TypeError('service.twoFactorCreateChallenge is not a function');
     }
     const challenge = service.twoFactorCreateChallenge();
     if (challenge) {
@@ -432,9 +445,9 @@ async function handleTwoFactorLogin(
     throw createApiError(409, 'two_factor_unavailable', '两步验证不可用');
   }
   const body = request.body && typeof request.body === 'object' ? request.body : {};
-  let ip = request.loginAttempt?.ip;
-  if (!request.loginAttempt) {
-    ip = resolveClientIp(request.raw);
+  const attempt = request.loginAttempt;
+  const ip = attempt ? attempt.ip : resolveClientIp(request.raw);
+  if (!attempt) {
     if (typeof service.beginTwoFactorAttempt === 'function') {
       if (!service.beginTwoFactorAttempt(ip)) throw createApiError(429, 'rate_limited');
       request.loginAttempt = {
@@ -518,9 +531,17 @@ function registerTwoFactorLoginRoute(app: AuthRouteApp, context: AuthRouteContex
   );
 }
 
+/** 未注入 auth 服务时保持 base 的 fail-closed：调用即抛 TypeError（500 固定错误体）。 */
+function authServiceProvider(options: AuthRoutesOptions): () => Promise<AuthServiceLike> {
+  if (typeof options.getAuthService === 'function') return options.getAuthService;
+  return () => {
+    throw new TypeError('context.getAuthService is not a function');
+  };
+}
+
 export function registerAuthRoutes(app: AuthRouteApp, options: AuthRoutesOptions = {}) {
   const context: AuthRouteContext = {
-    getAuthService: options.getAuthService,
+    getAuthService: authServiceProvider(options),
     auditSink: typeof options.auditSink === 'function' ? options.auditSink : () => {},
     cookieDomain: options.cookieDomain || '',
     getFilingNumbers: options.getFilingNumbers,

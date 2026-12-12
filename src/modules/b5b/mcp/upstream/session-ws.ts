@@ -1,5 +1,5 @@
 import { assertSafeTarget, sanitizeMessage, UpstreamError } from './upstream-http.js';
-import type { SessionRequestOptions, UpstreamDeps } from './upstream-http.js';
+import type { ResolvedUpstreamDeps, SessionRequestOptions } from './upstream-http.js';
 import { jsonRpcRequest, parseJsonMessage } from './messages.js';
 import type { RpcMessage } from './messages.js';
 import type { McpConfig } from '../config.js';
@@ -19,7 +19,7 @@ export interface WsPendingWaiter {
 }
 
 export class WsSession {
-  declare deps: UpstreamDeps;
+  declare deps: ResolvedUpstreamDeps;
   declare target: string;
   declare config: McpConfig;
   declare timeoutMs: number;
@@ -29,7 +29,7 @@ export class WsSession {
   declare initialized: boolean;
   declare closedError: UpstreamError | null;
 
-  constructor(deps: UpstreamDeps, target: string, config: McpConfig, timeoutMs: number) {
+  constructor(deps: ResolvedUpstreamDeps, target: string, config: McpConfig, timeoutMs: number) {
     this.deps = deps;
     this.target = target;
     this.config = config;
@@ -50,8 +50,9 @@ export class WsSession {
       allowPrivate: this.config.allowPrivate,
       protocols: ['ws:', 'wss:'],
     });
-    this.socket = new WsImpl(this.target);
-    this.socket.addEventListener('message', (event) => {
+    const socket = new WsImpl(this.target);
+    this.socket = socket;
+    socket.addEventListener('message', (event) => {
       const text = typeof event.data === 'string' ? event.data : '';
       if (!text) return;
       if (text.length > this.deps.MCP_UPSTREAM_BODY_LIMIT) {
@@ -69,10 +70,10 @@ export class WsSession {
         waiter.resolve(message);
       }
     });
-    this.socket.addEventListener('close', () => {
+    socket.addEventListener('close', () => {
       this.fail(new UpstreamError('upstream_unavailable', '上游 WebSocket 已断开'));
     });
-    this.socket.addEventListener('error', () => {
+    socket.addEventListener('error', () => {
       this.fail(new UpstreamError('upstream_unavailable', '上游 WebSocket 连接失败'));
     });
     await new Promise<void>((resolve, reject) => {
@@ -80,19 +81,26 @@ export class WsSession {
         () => reject(new UpstreamError('upstream_timeout', '上游 WebSocket 连接超时')),
         timeoutMs,
       );
-      this.socket.addEventListener('open', () => {
+      socket.addEventListener('open', () => {
         clearTimeout(timer);
         resolve();
       });
-      this.socket.addEventListener('error', () => {
+      socket.addEventListener('error', () => {
         clearTimeout(timer);
         reject(new UpstreamError('upstream_unavailable', '上游 WebSocket 连接失败'));
       });
-      this.socket.addEventListener('close', () => {
+      socket.addEventListener('close', () => {
         clearTimeout(timer);
         reject(new UpstreamError('upstream_unavailable', '上游 WebSocket 连接失败'));
       });
     });
+  }
+
+  /** 已建立的 socket；request/initialize 保证连接后才取用。 */
+  requireSocket(): WsSocket {
+    const socket = this.socket;
+    if (!socket) throw new UpstreamError('upstream_unavailable', '上游 WebSocket 未连接');
+    return socket;
   }
 
   fail(err: UpstreamError) {
@@ -120,7 +128,7 @@ export class WsSession {
       if (typeof timer.unref === 'function') timer.unref();
     });
     try {
-      this.socket.send(JSON.stringify(message));
+      this.requireSocket().send(JSON.stringify(message));
     } catch {
       this.pending.delete(id);
       throw new UpstreamError('upstream_unavailable', '上游 WebSocket 发送失败');
@@ -146,7 +154,9 @@ export class WsSession {
     }
     this.initialized = true;
     try {
-      this.socket.send(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }));
+      this.requireSocket().send(
+        JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+      );
     } catch {
       /* ignore */
     }

@@ -134,8 +134,11 @@ function truncateResult(value: unknown, limit: number): TruncatedResult {
   };
 }
 
-function upstreamErrorCode(err: { code?: string } | null) {
-  return UPSTREAM_ERROR_MAP.get(err?.code) || 'unknown';
+function upstreamErrorCode(raw: unknown) {
+  // 异常对象边界：catch 变量为 unknown，仅按原逻辑读取可选 code。
+  const err = raw as { code?: unknown } | null | undefined;
+  const code = err?.code;
+  return (typeof code === 'string' ? UPSTREAM_ERROR_MAP.get(code) : undefined) || 'unknown';
 }
 
 function auditArgumentKeys(args: { [key: string]: unknown } | null) {
@@ -145,8 +148,11 @@ function auditArgumentKeys(args: { [key: string]: unknown } | null) {
     .map((key) => String(key).slice(0, AUDIT_KEY_LENGTH));
 }
 
-function deniedErrorCode(err: { extra?: { code?: string }; status?: number } | null) {
-  if (err?.extra?.code) return err.extra.code;
+function deniedErrorCode(raw: unknown) {
+  // 异常对象边界：catch 变量为 unknown，仅按原逻辑读取可选 extra.code/status。
+  const err = raw as { extra?: { code?: unknown }; status?: unknown } | null | undefined;
+  const code = err?.extra?.code;
+  if (typeof code === 'string' && code) return code;
   if (err?.status === 413) return 'payload_too_large';
   if (err?.status === 400) return 'invalid_json';
   return 'denied';
@@ -176,7 +182,7 @@ function findEnabledTool(ctx: TestCallContext, serverId: number, toolName: strin
 function parseInput(
   ctx: TestCallContext,
   id: unknown,
-  body: TestCallBody | null,
+  body: TestCallBody | null | undefined,
   state: TestCallState,
 ): TestCallInput {
   const row = ctx.repo.getResourceRow(id);
@@ -201,8 +207,8 @@ function parseInput(
 
 function auditDeniedCall(
   ctx: TestCallContext,
-  state: TestCallState,
-  err: { extra?: { code?: string }; status?: number } | null,
+  state: TestCallState & { row: McpServerRow },
+  err: unknown,
   started: number,
   audit: TestCallAudit,
 ) {
@@ -283,7 +289,7 @@ async function callTool(ctx: TestCallContext, input: TestCallInput) {
 async function runTestCall(
   ctx: TestCallContext,
   id: unknown,
-  body: TestCallBody | null,
+  body: TestCallBody | null | undefined,
   audit: TestCallAudit = () => {},
 ) {
   const started = Number(ctx.clock());
@@ -292,7 +298,7 @@ async function runTestCall(
   try {
     input = parseInput(ctx, id, body, state);
   } catch (err) {
-    if (state.row) auditDeniedCall(ctx, state, err, started, audit);
+    if (state.row) auditDeniedCall(ctx, { ...state, row: state.row }, err, started, audit);
     throw err;
   }
   const { toolName, tool } = input;
@@ -328,7 +334,8 @@ export function createTestCallService({
   upstream?: McpUpstreamPort;
   clock?: () => number;
 } = {}) {
-  if (!repo || !upstream) throw new Error('createTestCallService 需要 repo 与 upstream');
+  if (!repo || !upstream || !cache || !crypto)
+    throw new Error('createTestCallService 需要 repo 与 upstream');
   const ctx: TestCallContext = { repo, cache, crypto, upstream, clock };
   return {
     run: (id: unknown, body?: TestCallBody | null, audit?: TestCallAudit) =>

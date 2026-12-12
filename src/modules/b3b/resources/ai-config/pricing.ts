@@ -206,7 +206,7 @@ function createPricingContext(
     }
     return defaultValue;
   };
-  const addError = (message: string, field: string, extra: AiErrorExtra = {}) => {
+  const addError = (message: string, field = '', extra: AiErrorExtra = {}) => {
     errors.push(message);
     errorDetails.push({ field: mapPricingField(field, fieldPrefix), message, ...extra });
   };
@@ -333,7 +333,11 @@ function resolvePricingUnitSize(
     });
     if (sizeResult.error) {
       addError(sizeResult.error, 'ai.pricing.unitSize');
-    } else if (!Number.isSafeInteger(sizeResult.value) || sizeResult.value < 1) {
+    } else if (
+      typeof sizeResult.value !== 'number' ||
+      !Number.isSafeInteger(sizeResult.value) ||
+      sizeResult.value < 1
+    ) {
       addError('单位数量必须是大于 0 的整数', 'ai.pricing.unitSize');
     } else {
       unitSize = sizeResult.value;
@@ -424,12 +428,6 @@ function finishPricing(
  * - 空白价格按 0、空白倍率按 1；
  * - enabled / configured 是显式开关，不因填写价格自动开启。
  */
-export function normalizeAiPricing(
-  rawAi?: unknown,
-  existingAi?: unknown,
-  options?: unknown,
-  deps?: unknown,
-): AiPricingResult;
 export function normalizeAiPricing(
   rawAi: AiPricingSource,
   existingAi: AiPricingExisting | null,

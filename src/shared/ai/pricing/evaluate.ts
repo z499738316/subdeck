@@ -22,10 +22,41 @@ function assertRuntimeNumber(value: unknown, node: AiExprNode): number {
   return value;
 }
 
+// 边界：parser 保证对应节点字段已填充；缺失只可能来自手工构造的非法 AST，
+// 与迁移前在求值过程中读空字段抛 TypeError 同样不可达。
+function requireChild(parent: AiExprNode, value: AiExprNode | undefined): AiExprNode {
+  if (value === undefined) {
+    throw new ExpressionEvaluationError('表达式内部错误', parent.index, parent.length);
+  }
+  return value;
+}
+
+function requireArgs(node: AiExprNode): AiExprNode[] {
+  if (node.args === undefined) {
+    throw new ExpressionEvaluationError('表达式内部错误', node.index, node.length);
+  }
+  return node.args;
+}
+
+function requireValue(node: AiExprNode): number | string {
+  if (node.value === undefined) {
+    throw new ExpressionEvaluationError('表达式内部错误', node.index, node.length);
+  }
+  return node.value;
+}
+
+function requireName(node: AiExprNode): string {
+  if (node.name === undefined) {
+    throw new ExpressionEvaluationError('表达式内部错误', node.index, node.length);
+  }
+  return node.name;
+}
+
 function evaluateUnary(node: AiExprNode, context: ExpressionEvaluationContext) {
-  const value = evaluateNode(node.arg, context);
+  const arg = requireChild(node, node.arg);
+  const value = evaluateNode(arg, context);
   if (node.op === '!') return !value;
-  assertRuntimeNumber(value, node.arg);
+  assertRuntimeNumber(value, arg);
   return node.op === '-' ? -(value as number) : value;
 }
 
@@ -66,17 +97,17 @@ function evaluateNumericBinary(node: AiExprNode, left: number, right: number): n
 
 function evaluateBinary(node: AiExprNode, context: ExpressionEvaluationContext) {
   if (node.op === '&&') {
-    const left = evaluateNode(node.left, context);
+    const left = evaluateNode(requireChild(node, node.left), context);
     if (!left) return false;
-    return Boolean(evaluateNode(node.right, context));
+    return Boolean(evaluateNode(requireChild(node, node.right), context));
   }
   if (node.op === '||') {
-    const left = evaluateNode(node.left, context);
+    const left = evaluateNode(requireChild(node, node.left), context);
     if (left) return true;
-    return Boolean(evaluateNode(node.right, context));
+    return Boolean(evaluateNode(requireChild(node, node.right), context));
   }
-  const left = evaluateNode(node.left, context);
-  const right = evaluateNode(node.right, context);
+  const left = evaluateNode(requireChild(node, node.left), context);
+  const right = evaluateNode(requireChild(node, node.right), context);
   // 边界：parser 已保证数值二元节点的两侧是数字节点；断言只把求值联合类型收窄为
   // 数值二元运算所需的 number，擦除后与迁移前源码一致。
   return evaluateNumericBinary(node, left as number, right as number);
@@ -85,14 +116,15 @@ function evaluateBinary(node: AiExprNode, context: ExpressionEvaluationContext) 
 function evaluateCall(node: AiExprNode, context: ExpressionEvaluationContext) {
   const name = node.name;
   if (name === 'tier') {
-    const value = evaluateNode(node.args[1], context);
-    context.tier = node.args[0].value;
-    return assertRuntimeNumber(value, node.args[1]);
+    const args = requireArgs(node);
+    const value = evaluateNode(args[1], context);
+    context.tier = requireValue(args[0]);
+    return assertRuntimeNumber(value, args[1]);
   }
-  if (name === 'fixed') return node.args[0].value;
+  if (name === 'fixed') return requireValue(requireArgs(node)[0]);
   // 边界：parser 已校验通用函数的参数 nodeType 为 number；断言只把求值联合类型
   // 收窄为 Math.* 所需的 number[]，擦除后与迁移前源码一致。
-  const args = node.args.map((arg) => evaluateNode(arg, context)) as number[];
+  const args = requireArgs(node).map((arg) => evaluateNode(arg, context)) as number[];
   switch (name) {
     case 'max':
       return Math.max(args[0], args[1]);
@@ -123,18 +155,21 @@ function evaluateNode(
   }
   switch (node.type) {
     case 'number':
-      return node.value;
+      return requireValue(node);
     case 'string':
-      return node.value;
+      return requireValue(node);
     case 'variable':
-      return context.variables[node.name];
+      return context.variables[requireName(node)];
     case 'unary':
       return evaluateUnary(node, context);
     case 'binary':
       return evaluateBinary(node, context);
     case 'ternary': {
-      const test = evaluateNode(node.test, context);
-      return evaluateNode(test ? node.consequent : node.alternate, context);
+      const test = evaluateNode(requireChild(node, node.test), context);
+      return evaluateNode(
+        test ? requireChild(node, node.consequent) : requireChild(node, node.alternate),
+        context,
+      );
     }
     case 'call':
       return evaluateCall(node, context);
@@ -183,12 +218,13 @@ export function evaluateRequestExpression(
       variables: built.variables,
     };
   } catch (error) {
+    const detail = error as { index?: unknown; length?: unknown } | null | undefined;
     return {
       ok: false,
       error,
       message: error instanceof Error ? error.message : '表达式求值失败',
-      index: Number(error?.index) || 0,
-      length: Number(error?.length) || 1,
+      index: Number(detail?.index) || 0,
+      length: Number(detail?.length) || 1,
     };
   }
 }

@@ -91,7 +91,7 @@ function openAiToolsToAnthropic(tools: unknown): AiAnthropicToolDef[] {
 }
 
 function openAiToolChoiceToAnthropic(
-  choice: AiOpenAiToolChoiceBody | string | null,
+  choice: AiOpenAiToolChoiceBody | string | null | undefined,
   parallelToolCalls: unknown,
 ): AiAnthropicToolChoice | null {
   let out: AiAnthropicToolChoice | null = null;
@@ -142,7 +142,7 @@ function createLegacyToolIds(): LegacyToolIds {
   };
   const take = (name: unknown): string => {
     const queue = ids.get(String(name));
-    return queue?.length ? queue.shift() : '';
+    return queue?.length ? (queue.shift() ?? '') : '';
   };
   return { next, take };
 }

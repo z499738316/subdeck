@@ -22,7 +22,8 @@ export function applyBookSource(state: NormalizeState, { errors, warnings }: Nor
       // 统一保存为 JSON 数组，公开订阅和聚合输出可直接被 Legado 导入。
       state.content = stringifyBookSources(parsed.items);
     } catch (err) {
-      errors.push(err.message);
+      const error = err as { message: string };
+      errors.push(error.message);
     }
   }
 }
@@ -60,7 +61,8 @@ export function applyLegadoRules(state: NormalizeState, { errors, warnings }: No
       // 统一保存为带唯一 ID 的 JSON 数组，公开订阅和聚合输出可直接导入。
       state.content = stringifyLegadoRules(parsed.items);
     } catch (err) {
-      errors.push(err.message);
+      const error = err as { message: string };
+      errors.push(error.message);
     }
   }
 }

@@ -7,7 +7,7 @@ import {
   UpstreamError,
   withTimeout,
 } from './upstream-http.js';
-import type { SessionRequestOptions, UpstreamDeps } from './upstream-http.js';
+import type { FetchImpl, SessionRequestOptions, UpstreamDeps } from './upstream-http.js';
 import {
   isResponseFor,
   jsonRpcRequest,
@@ -19,8 +19,17 @@ import {
 import type { RpcMessage } from './messages.js';
 import type { McpConfig } from '../config.js';
 
+/** HttpSession 注入需求（resolveDeps 产物/测试同形子集均可）。 */
+export type HttpSessionDeps = UpstreamDeps & {
+  fetchImpl: FetchImpl;
+  MCP_INIT_TIMEOUT_MS: number;
+  MCP_PROTOCOL_VERSION: string;
+  MCP_SERVER_VERSION: string;
+  MCP_UPSTREAM_BODY_LIMIT: number;
+};
+
 export class HttpSession {
-  declare deps: UpstreamDeps;
+  declare deps: HttpSessionDeps;
   declare target: string;
   declare config: McpConfig;
   declare timeoutMs: number;
@@ -28,7 +37,7 @@ export class HttpSession {
   declare initialized: boolean;
   declare nextId: number;
 
-  constructor(deps: UpstreamDeps, target: string, config: McpConfig, timeoutMs: number) {
+  constructor(deps: HttpSessionDeps, target: string, config: McpConfig, timeoutMs: number) {
     this.deps = deps;
     this.target = target;
     this.config = config;
@@ -127,17 +136,21 @@ export class HttpSession {
       const response = await this.sendRaw(jsonRpcRequest(id, method, params), timeoutMs);
       if (!response) throw new UpstreamError('upstream_protocol_error', '上游没有返回响应');
       return response;
-    } catch (err) {
-      if (retry && err?.sessionExpired) {
-        this.initialized = false;
-        this.sessionId = '';
-        await this.initialize(Math.min(timeoutMs, this.deps.MCP_INIT_TIMEOUT_MS));
-        const nextId = this.nextId++;
-        const response = await this.sendRaw(jsonRpcRequest(nextId, method, params), timeoutMs);
-        if (!response) throw new UpstreamError('upstream_protocol_error', '上游没有返回响应');
-        return response;
+    } catch (raw) {
+      if (retry) {
+        // 异常对象边界：catch 变量为 unknown，仅按原逻辑读取可选 sessionExpired 标记。
+        const err = raw as { sessionExpired?: unknown } | null | undefined;
+        if (err?.sessionExpired) {
+          this.initialized = false;
+          this.sessionId = '';
+          await this.initialize(Math.min(timeoutMs, this.deps.MCP_INIT_TIMEOUT_MS));
+          const nextId = this.nextId++;
+          const response = await this.sendRaw(jsonRpcRequest(nextId, method, params), timeoutMs);
+          if (!response) throw new UpstreamError('upstream_protocol_error', '上游没有返回响应');
+          return response;
+        }
       }
-      throw err;
+      throw raw;
     }
   }
 }

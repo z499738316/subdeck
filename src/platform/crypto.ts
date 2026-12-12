@@ -153,7 +153,8 @@ export function inspectSecretKeyFile(keyPath: string): SecretKeyState {
   try {
     stat = fs.lstatSync(keyPath);
   } catch (err) {
-    if (err?.code === 'ENOENT') return { present: false };
+    const error = err as { code?: unknown } | null | undefined;
+    if (error?.code === 'ENOENT') return { present: false };
     throw new PlatformError('SECRET_KEY_UNREADABLE', 'secret.key 不可访问', { cause: err });
   }
   if (stat.isSymbolicLink() || !stat.isFile()) {

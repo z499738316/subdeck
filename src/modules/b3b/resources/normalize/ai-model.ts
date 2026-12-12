@@ -28,7 +28,11 @@ export type NormalizeAiModelConfigFn = (
 
 /** 本分支只使用 AI 归一化回调与同步间隔默认值。 */
 export type AiModelDeps = {
-  normalizeAiModelConfig?: NormalizeAiModelConfigFn;
+  normalizeAiModelConfig(
+    input: unknown,
+    existing: unknown,
+    options?: unknown,
+  ): NormalizeAiModelResult;
   SOURCE_SYNC_DEFAULT_INTERVAL: number;
 };
 

@@ -119,7 +119,10 @@ class SharedWindowStore {
       if (bucket.resetAt <= now) this.buckets.delete(key);
     }
     while (this.buckets.size > MAX_RATE_LIMIT_BUCKETS) {
-      this.buckets.delete(this.buckets.keys().next().value);
+      const oldest = this.buckets.keys().next().value;
+      // size > 上限（>0）保证必有键；缺失时退出（不可达）。
+      if (oldest === undefined) break;
+      this.buckets.delete(oldest);
     }
   }
 
@@ -198,15 +201,17 @@ function readConfig<T extends RateLimitConfigLike | false>(
 function adaptRouteConfig<T extends RateLimitConfigLike | false>(route: {
   config?: { rateLimit?: T | RateLimitConfigLike | false } | null;
 }) {
-  const config = route.config?.rateLimit;
+  const routeConfig = route.config;
+  if (!routeConfig) return;
+  const config = routeConfig.rateLimit;
   if (!config || config === false || typeof config !== 'object') return;
   // onRoute 可能对同一路由触发多次；已适配过的配置直接跳过。
   if (config.timeWindow !== undefined) return;
   if (!readConfig(config)) {
-    route.config.rateLimit = false;
+    routeConfig.rateLimit = false;
     return;
   }
-  route.config.rateLimit = {
+  routeConfig.rateLimit = {
     max: config.max,
     timeWindow: config.windowMs,
     key: config.key === 'subject' ? 'subject' : 'ip',
@@ -227,7 +232,8 @@ export async function registerRateLimit(
       if (!config || typeof config !== 'object') return '';
       const kind = config.key === 'subject' ? 'subject' : 'ip';
       return [
-        request.routeOptions.url,
+        // config 命中即 routeOptions 非空；缺失时 join 结果不变（不可达）。
+        request.routeOptions?.url,
         requestMethodKey(request),
         kind,
         bucketIdentity(request, kind),

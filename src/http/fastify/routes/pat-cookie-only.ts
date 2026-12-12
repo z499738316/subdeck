@@ -36,7 +36,8 @@ export function isPatRequest(request: PatRequest) {
 
 export function hasBodyField(request: PatRequest, field: string) {
   const body = request?.body;
-  return Boolean(body) && typeof body === 'object' && Object.hasOwn(body, field);
+  // typeof 已排除原始值；body !== null 与 base 的 Boolean(body) 对 null/undefined 等价。
+  return typeof body === 'object' && body !== null && Object.hasOwn(body, field);
 }
 
 export function hasAnyBodyField(request: PatRequest, fields: ReadonlyArray<string>) {

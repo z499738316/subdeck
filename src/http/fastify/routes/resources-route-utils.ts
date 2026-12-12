@@ -36,11 +36,11 @@ export function conflictOrThrow<T extends ConflictResult>(reply: RouteReply, res
   return result;
 }
 
-export function paramsId(request: { params?: Record<string, string> }) {
+export function paramsId(request: { params: Record<string, string> }) {
   return Number(request.params.id);
 }
 
-export function paramsKeyId(request: { params?: Record<string, string> }) {
+export function paramsKeyId(request: { params: Record<string, string> }) {
   return Number(request.params.keyId);
 }
 

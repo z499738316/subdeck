@@ -90,7 +90,7 @@ function pushLength(changes: AuditChanges, { field, label, from, to }: LengthCha
 }
 
 function pushSecret(changes: AuditChanges, { field, label, change }: SecretChangeInput) {
-  if (!SECRET_STATUSES.has(change)) return;
+  if (change === undefined || !SECRET_STATUSES.has(change)) return;
   changes.push({
     field,
     label: label || FIELD_LABELS[field] || field,

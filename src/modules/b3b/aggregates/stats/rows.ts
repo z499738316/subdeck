@@ -34,7 +34,18 @@ export interface RowsDeps {
   FORMATS: unknown[];
 }
 
+/** 越过 shared/ai 的只读目标解析边界：null→undefined 与该模块的读取口径等价。 */
+function targetResourceOf(resource: RowsResourceLike | null | undefined) {
+  if (!resource) return resource;
+  return {
+    kind: resource.kind,
+    id: resource.id,
+    ai: resource.ai ?? undefined,
+  };
+}
+
 function parseJson(value: string | null | undefined, fallback: unknown) {
+  if (value === null || value === undefined) return fallback;
   try {
     const parsed = JSON.parse(value);
     return parsed === null || parsed === undefined ? fallback : parsed;
@@ -46,7 +57,9 @@ function parseJson(value: string | null | undefined, fallback: unknown) {
 function normalizeAiRowConfig(config: Record<string, unknown>, deps: RowsDeps) {
   // 读取路径只读不写：未迁移旧 config 用共享派生函数补 mode/targets，
   // 旧键仍按现状归一保留（供旧代码/回滚与展示），新代码不以旧键为事实源。
-  const resolved = resolveAggregateTargets(config, deps.findResourceById);
+  const resolved = resolveAggregateTargets(config, (id: number) =>
+    targetResourceOf(deps.findResourceById(id)),
+  );
   const targets = Array.isArray(resolved.targets)
     ? resolved.targets.map((item) => normalizeTarget(item).target)
     : [];

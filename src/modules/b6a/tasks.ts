@@ -80,8 +80,8 @@ interface BackgroundServices {
   auditWriter?: { write?: (entry: Record<string, unknown>) => unknown };
   settingsService?: { readAggregateExpiryReminderDays?: () => unknown };
   holidaysService?: Record<string, (() => unknown) | undefined>;
-  b5a?: { pruneAiUsageCounters?: () => unknown; sampling?: { runRetention?: () => unknown } };
-  backupAuto?: { recover?: () => unknown; tick?: (clock: unknown) => unknown };
+  b5a?: { pruneAiUsageCounters?: () => unknown; sampling?: { runRetention: () => unknown } };
+  backupAuto?: { recover: () => unknown; tick: (clock: unknown) => unknown };
   notificationDelivery?: DispatchSeam | null;
 }
 interface TaskContext {
@@ -95,16 +95,14 @@ interface TaskContext {
   timers: Map<string, NodeJS.Timeout>;
   stopped: Set<string>;
 }
-interface TaskRow extends SqlRow {
+/** 资源自动同步到期行（SELECT 列见 resourceSyncDueRows）。 */
+interface SyncRow extends SqlRow {
   id: number;
-  name?: string | null;
-  kind?: string;
-  slug?: string | null;
-  source_url?: string | null;
-  revision?: SqlValue;
-  source_synced_at?: string | null;
-  expires_at?: string | null;
+  revision: number;
+  source_synced_at: string | null;
 }
+/** 来源同步失败通知行：复用 buildSourceSyncFailurePayload 的入参视图。 */
+type SourceSyncRow = NonNullable<Parameters<typeof buildSourceSyncFailurePayload>[0]>;
 type Err = { message?: unknown } | null | undefined;
 interface CreateTasksOptions {
   db: PlatformDatabase;
@@ -113,12 +111,12 @@ interface CreateTasksOptions {
   monitorProbeDeps?: ProbeDeps | null;
   clock?: () => number;
 }
-export function notifySourceSyncFailure(ctx: TaskContext, row: TaskRow, err: Err): void {
+export function notifySourceSyncFailure(ctx: TaskContext, row: SourceSyncRow, err: Err): void {
   try {
     if (typeof ctx.dispatch !== 'function') return;
     ctx.dispatch(buildSourceSyncFailurePayload(row, err));
   } catch (notifyErr) {
-    ctx.log.warn('失败通知派发异常', { id: Number(row.id), error: errText(notifyErr) });
+    ctx.log.warn('失败通知派发异常', { id: Number(row.id), error: errText(notifyErr as Err) });
   }
 }
 
@@ -138,7 +136,7 @@ export const SOURCE_SYNC_FAILURE_RETRY_MS = 5 * 60 * 1000;
  * 成功同步（无论内容是否变化）都会推进 source_synced_at；失败只推进 source_checked_at，
  * 并按 SOURCE_SYNC_FAILURE_RETRY_MS 退避后重试。
  */
-export function resourceSyncDueRows(db: PlatformDatabase, now = Date.now(), limit = 20): TaskRow[] {
+export function resourceSyncDueRows(db: PlatformDatabase, now = Date.now(), limit = 20): SyncRow[] {
   const nowIso = new Date(now).toISOString();
   return db
     .prepare(
@@ -159,7 +157,7 @@ export function resourceSyncDueRows(db: PlatformDatabase, now = Date.now(), limi
           )
         ORDER BY id ASC LIMIT ?`,
     )
-    .all(nowIso, SOURCE_SYNC_FAILURE_RETRY_MS, nowIso, limit) as TaskRow[];
+    .all(nowIso, SOURCE_SYNC_FAILURE_RETRY_MS, nowIso, limit) as SyncRow[];
 }
 
 /** 一轮资源自动同步（导出供测试注入；不依赖定时器/sleep）。 */
@@ -181,8 +179,8 @@ export async function runResourceSyncCycle(ctx: TaskContext): Promise<number> {
         });
       }
     } catch (err) {
-      ctx.log.warn('资源自动同步失败', { id: Number(row.id), error: errText(err) });
-      notifySourceSyncFailure(ctx, row, err);
+      ctx.log.warn('资源自动同步失败', { id: Number(row.id), error: errText(err as Err) });
+      notifySourceSyncFailure(ctx, row, err as Err);
     }
   }
   return rows.length;
@@ -326,12 +324,14 @@ function startMcpBackgroundRefresh(ctx: TaskContext): void {
   );
 }
 
+/** 聚合/MCP 聚合到期行：只需 id（其余列经 SqlRow 读取）。 */
+type ExpireRow = SqlRow & { id: number };
 function expireRows(ctx: TaskContext, table: string, now: number): void {
   const rows = ctx.db
     .prepare(
       `SELECT id, name, slug, expires_at FROM ${table} WHERE enabled = 1 AND expires_at IS NOT NULL AND expires_at <> ''`,
     )
-    .all() as TaskRow[];
+    .all() as ExpireRow[];
   for (const row of rows) {
     const at = Date.parse(String(row.expires_at));
     if (!Number.isFinite(at) || at > now) continue;
@@ -369,7 +369,7 @@ function expireRows(ctx: TaskContext, table: string, now: number): void {
     try {
       markAggregateExpiredPending({ db: ctx.db, table, row, log: ctx.log });
     } catch (err) {
-      ctx.log?.warn?.('聚合到期通知登记异常', { id: Number(row.id), error: errText(err) });
+      ctx.log?.warn?.('聚合到期通知登记异常', { id: Number(row.id), error: errText(err as Err) });
     }
   }
 }
@@ -414,7 +414,7 @@ function startAggregateExpirySweeper(ctx: TaskContext): void {
     try {
       runAggregateExpiryCycle(ctx);
     } catch (err) {
-      ctx.log?.warn?.('聚合到期扫描失败', { error: errText(err) });
+      ctx.log?.warn?.('聚合到期扫描失败', { error: errText(err as Err) });
     } finally {
       running = false;
     }
@@ -522,7 +522,7 @@ function startBackupAuto(ctx: TaskContext): void {
   try {
     service.recover();
   } catch (err) {
-    ctx.log.warn('备份启动恢复失败', { error: errText(err) });
+    ctx.log.warn('备份启动恢复失败', { error: errText(err as Err) });
   }
   const run = () => service.tick(ctx.clock());
   const first = setTimeout(() => void guarded(ctx, '备份调度', run), 5000);

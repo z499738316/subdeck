@@ -62,7 +62,7 @@ function unavailable(): HttpError {
 
 function gatherMembers(aggregate: FileAggregateInput, deps: FileAggregateDeps) {
   const format = aggregate?.config?.format;
-  const expectedKind = FILE_KIND_BY_FORMAT[format];
+  const expectedKind = format === undefined ? undefined : FILE_KIND_BY_FORMAT[format];
   if (!expectedKind) throw unavailable();
   const ids = Array.isArray(aggregate?.config?.resourceIds) ? aggregate.config.resourceIds : [];
   const members: FileResource[] = [];

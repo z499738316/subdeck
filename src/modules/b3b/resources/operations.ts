@@ -159,6 +159,7 @@ export function create(ctx: ResourcesContext, input: ResourceCreateInput = {}) {
   }
   const keyChange = keyChangeSummary(keyPlan);
   const resource = viewOf(ctx.db, findResourceRow(ctx.db, id));
+  if (!resource) throw notFound();
   const version = ctx.versions.recordSafe(resource, {
     source: input.origin === 'ai' ? 'ai' : 'manual',
     actor: 'admin',
@@ -215,6 +216,7 @@ export function update(
   }
   const keyChange = keyChangeSummary(keyPlan);
   const resource = viewOf(ctx.db, findResourceRow(ctx.db, row.id));
+  if (!resource) throw notFound();
   const version = ctx.versions.recordSafe(resource, {
     source: input.origin === 'ai' ? 'ai' : 'manual',
     actor: 'admin',
@@ -268,11 +270,13 @@ export function duplicate(ctx: ResourcesContext, id: unknown) {
   const row = findResourceRow(ctx.db, id);
   if (!row) throw notFound();
   const existing = viewOf(ctx.db, row);
+  if (!existing) throw notFound();
   const slug = allocateResourceSlugV3(ctx.db, { kind: row.kind, ruleType: row.rule_type || '' });
   const copy = { ...existing, slug, name: `${existing.name} 副本`, revision: 1 };
   const newId = insertResourceRow(ctx.db, copy, { now: new Date(ctx.clock()).toISOString() });
   copyKeys(ctx, row.id, newId);
   const resource = viewOf(ctx.db, findResourceRow(ctx.db, newId));
+  if (!resource) throw notFound();
   const version = ctx.versions.recordSafe(resource, { source: 'manual', actor: 'admin' });
   return { resource, sourceId: Number(row.id), version: version.version?.versionNo || null };
 }
@@ -298,6 +302,7 @@ export async function sync(ctx: ResourcesContext, id: unknown, expectedRevision:
   let resource = null;
   if (result.changed) {
     resource = viewOf(ctx.db, findResourceRow(ctx.db, id));
+    if (!resource) throw notFound();
     version = ctx.versions.recordSafe(resource, {
       source: 'sync',
       actor: 'system',

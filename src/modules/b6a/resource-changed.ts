@@ -44,7 +44,7 @@ interface ResourceRow {
   rule_type?: string;
 }
 
-export function resourceKindLabel(kind: string, ruleType: string): string {
+export function resourceKindLabel(kind: string, ruleType?: string): string {
   if (kind === 'rules') {
     if (ruleType === 'replace') return '书源净化规则';
     if (ruleType === 'toc') return '书源目录规则';
@@ -111,7 +111,8 @@ export function buildResourceChangedPayload({
   nowMs: number;
 }) {
   const name = sanitizeResourceName(row?.name);
-  const kindLabel = resourceKindLabel(row?.kind, row?.rule_type);
+  const kind = typeof row?.kind === 'string' ? row.kind : '';
+  const kindLabel = resourceKindLabel(kind, row?.rule_type);
   return {
     eventType: RESOURCE_CHANGE_EVENT,
     eventKey: `resource-${Number(row?.id) || 0}`,
@@ -120,7 +121,7 @@ export function buildResourceChangedPayload({
     message: [
       `资源：${name}`,
       `类型：${kindLabel}`,
-      `变化：${formatChangeScale(summary, row?.kind)}`,
+      `变化：${formatChangeScale(summary, kind)}`,
       `时间：${formatLocalTime(nowMs)}`,
     ].join('\n'),
     minIntervalMinutes: 0,
@@ -193,7 +194,7 @@ export function maybeNotifyResourceChanged({
   nowMs,
 }: {
   db: PlatformDatabase;
-  dispatch: DispatchFn;
+  dispatch: DispatchFn | null | undefined;
   row: ResourceRow;
   result?: SyncResultLike | null;
   nowMs: number;

@@ -130,8 +130,9 @@ function flagCodeOf(points: Array<number | undefined>): string {
   let code = '';
   let count = 0;
   for (const point of points) {
-    if (point < FLAG_START || point > FLAG_END) continue;
-    code += String.fromCharCode(point - FLAG_START + 65);
+    const codePoint = point ?? NaN;
+    if (codePoint < FLAG_START || codePoint > FLAG_END) continue;
+    code += String.fromCharCode(codePoint - FLAG_START + 65);
     count += 1;
   }
   return count === 2 ? code : '';

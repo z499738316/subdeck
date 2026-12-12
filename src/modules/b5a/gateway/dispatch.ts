@@ -114,9 +114,11 @@ function enforceAccessQuota(gw: GatewayContext) {
     quota: key.quota,
     checkTpm: Boolean(gw.quotaTokenRoute),
   });
-  if (!decision.ok) return quotaError(decision.code, decision.retryAfter);
-  if (decision.slot) {
-    const release = () => gw.quotaState.release(decision.slot);
+  // 拒绝分支（ok=false）的三个 return 都带 code/retryAfter；这里的 '' 仅为类型收窄，不改变运行期。
+  if (!decision.ok) return quotaError(decision.code || '', decision.retryAfter);
+  const slot = decision.slot;
+  if (slot) {
+    const release = () => gw.quotaState.release(slot);
     gw.res.once('finish', release);
     gw.res.once('close', release);
   }
@@ -150,6 +152,15 @@ function parseTarget(pathname: string) {
   if (rest.endsWith('/')) rest = rest.replace(/\/+$/, '');
   return { slug, rest };
 }
+
+/** sendOpenAiError/sendAnthropicError 的 JS 入参 seam：errorExtra 在 checkJs:false 下被推断为 null，运行期接收对象。 */
+type VendorErrorSender = (...args: unknown[]) => void;
+const sendOpenAiErrorSeam = sendOpenAiError as VendorErrorSender;
+const sendAnthropicErrorSeam = sendAnthropicError as VendorErrorSender;
+
+/** createAbortTracker 的 JS 入参 seam：默认值把回调形参推断为 null，运行期接收函数。 */
+type AbortTrackerSeam = (...args: unknown[]) => ReturnType<typeof createAbortTracker>;
+const createAbortTrackerSeam = createAbortTracker as AbortTrackerSeam;
 
 export function isOpenAiInbound(rest: string) {
   return (
@@ -276,11 +287,16 @@ function buildGatewayContext({
   const sendGatewayError: SendGatewayError = (status, message, headers = {}, errorExtra = null) => {
     const extra = { ...headers, 'request-id': requestId, 'x-request-id': requestId };
     if (isOpenAiInbound(restOf(pathname))) {
-      sendOpenAiError(res, status, message, extra, errorExtra);
+      sendOpenAiErrorSeam(res, status, message, extra, errorExtra);
     } else {
-      sendAnthropicError(res, status, message, extra, errorExtra);
+      sendAnthropicErrorSeam(res, status, message, extra, errorExtra);
     }
   };
+  const nonChatInbound =
+    isOpenAiInbound(rest) &&
+    rest !== '/v1/chat/completions' &&
+    rest !== '/v1/responses' &&
+    rest !== '/v1/responses/compact';
   const gw: GatewayContext = {
     req,
     res,
@@ -297,15 +313,11 @@ function buildGatewayContext({
     quotaTokenRoute: false,
     queryToken,
     openAiInbound: isOpenAiInbound(rest),
-    nonChatInbound:
-      isOpenAiInbound(rest) &&
-      rest !== '/v1/chat/completions' &&
-      rest !== '/v1/responses' &&
-      rest !== '/v1/responses/compact',
+    nonChatInbound,
+    sendGatewayError,
+    sendGatewayFailure: createSendFailure(nonChatInbound, sendGatewayError),
+    methodNotAllowed: (allow: string) => methodNotAllowed(gw, allow),
   };
-  gw.sendGatewayError = sendGatewayError;
-  gw.sendGatewayFailure = createSendFailure(gw.nonChatInbound, sendGatewayError);
-  gw.methodNotAllowed = (allow: string) => methodNotAllowed(gw, allow);
   return gw;
 }
 
@@ -516,7 +528,7 @@ async function runDispatch(
     variant: 'unknown',
     detail: { request_id: requestId },
   });
-  const tracker = createAbortTracker({
+  const tracker = createAbortTrackerSeam({
     onCandidate: (candidate: unknown) => recordGatewayCandidate(res, candidate, log.setContext),
     onUpstreamKey: (key: unknown) => recordGatewayUpstreamKey(res, key, log.setContext),
   });

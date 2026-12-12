@@ -6,12 +6,12 @@
 export const NODE_DROP_BASELINE_MS = 30 * 24 * 60 * 60 * 1000;
 
 export interface NodeStatsPointLike {
-  nodeCount?: number;
+  nodeCount: number;
   statsAt?: unknown;
   partial?: unknown;
   unchanged?: unknown;
-  protocolCounts?: Record<string, unknown> | null;
-  regionCounts?: Record<string, unknown> | null;
+  protocolCounts: Record<string, unknown>;
+  regionCounts: Record<string, unknown>;
   [key: string]: unknown;
 }
 
@@ -60,6 +60,7 @@ export function computeChange(
       regionDelta: {},
     };
   }
+  if (!previous) return { kind: 'first' };
   const totalDelta = current.nodeCount - previous.nodeCount;
   const percent =
     previous.nodeCount > 0 ? (totalDelta / previous.nodeCount) * 100 : totalDelta === 0 ? 0 : null;

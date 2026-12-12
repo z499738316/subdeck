@@ -156,6 +156,7 @@ function createWorker(
   ctx: BookSourceExecuteContext,
   state: BookSourceRunState,
   queue: BookSourceEntry[],
+  runDeadlineAt: number,
 ): () => Promise<void> {
   return async () => {
     while (queue.length) {
@@ -164,7 +165,7 @@ function createWorker(
         queue.length = 0;
         return;
       }
-      if (ctx.now() >= ctx.runDeadlineAt) {
+      if (ctx.now() >= runDeadlineAt) {
         state.timedOut = true;
         return;
       }
@@ -189,7 +190,7 @@ function createWorker(
           trigger: 'batch',
           runId: state.id,
           signal: sourceCtrl.signal,
-          deadlineAt: Math.min(sourceStart + ctx.timing.sourceBudgetMs, ctx.runDeadlineAt),
+          deadlineAt: Math.min(sourceStart + ctx.timing.sourceBudgetMs, runDeadlineAt),
           probeState: state,
           isCancelled: () => state.cancelled,
           isRunTimedOut: () => state.timedOut,
@@ -215,19 +216,22 @@ async function executeRun(ctx: BookSourceExecuteContext, state: BookSourceRunSta
   const queue = state.queue.slice();
   const workers = Math.min(4, Math.max(1, queue.length));
   const startedAtMs = Date.parse(state.startedAt);
-  ctx.runDeadlineAt = startedAtMs + ctx.timing.runBudgetMs;
-  state.runDeadlineAt = ctx.runDeadlineAt;
+  const runDeadlineAt = startedAtMs + ctx.timing.runBudgetMs;
+  ctx.runDeadlineAt = runDeadlineAt;
+  state.runDeadlineAt = runDeadlineAt;
   state.deadlineTimer = setTimeout(
     () => {
       if (state.finished) return;
       state.timedOut = true;
       state.controller.abort();
     },
-    Math.max(0, ctx.runDeadlineAt - ctx.now()),
+    Math.max(0, runDeadlineAt - ctx.now()),
   );
   state.deadlineTimer.unref?.();
   try {
-    await Promise.all(Array.from({ length: workers }, () => createWorker(ctx, state, queue)()));
+    await Promise.all(
+      Array.from({ length: workers }, () => createWorker(ctx, state, queue, runDeadlineAt)()),
+    );
     if (!state.finished) {
       finalizeRun(ctx.db, state, ctx.now());
       state.status = 'finished';

@@ -39,7 +39,7 @@ export interface UpstreamResponse {
 export type FetchImpl = (url: unknown, init?: unknown) => Promise<UpstreamResponse>;
 
 /** WebSocket 构造器 seam（缺省回退 globalThis.WebSocket）。 */
-export type WebSocketConstructor = new (url: unknown) => {
+export type WebSocketConstructor = new (url: string | URL) => {
   readyState: number;
   addEventListener(event: string, listener: (event: { data?: unknown }) => void): void;
   send(data: string): void;
@@ -70,6 +70,29 @@ export interface UpstreamDeps {
   MCP_PROTOCOL_VERSION?: string;
   MCP_SERVER_VERSION?: string;
   [key: string]: unknown;
+}
+
+/** 工厂内部已解析依赖：公开输入经 resolveDeps 补齐默认值后传入（常量/时钟/实现必有）。 */
+export interface ResolvedUpstreamDeps extends UpstreamDeps {
+  fetchImpl: FetchImpl;
+  WebSocketImpl: WebSocketConstructor;
+  spawnImpl: unknown;
+  now: () => number;
+  MCP_INIT_TIMEOUT_MS: number;
+  MCP_CALL_TIMEOUT_DEFAULT_MS: number;
+  MCP_CALL_TIMEOUT_MAX_MS: number;
+  MCP_UPSTREAM_BODY_LIMIT: number;
+  MCP_UPSTREAM_SSE_EVENT_LIMIT: number;
+  MCP_UPSTREAM_MAX_TOOLS: number;
+  MCP_STDIO_OUTPUT_LIMIT: number;
+  MCP_STDIO_MAX_CONCURRENCY: number;
+  MCP_STDIO_MAX_RESTARTS: number;
+  MCP_STDIO_RESTART_COOLDOWN_MS: number;
+  MCP_SSE_MAX_RECONNECTS: number;
+  MCP_SSE_RECONNECT_BACKOFF_MS: number;
+  MCP_SSE_ENDPOINT_WAIT_MS: number;
+  MCP_PROTOCOL_VERSION: string;
+  MCP_SERVER_VERSION: string;
 }
 
 /** 会话请求选项（retry 只在 http 传输使用）。 */
@@ -103,16 +126,17 @@ export function sanitizeMessage(value: unknown) {
   return sanitizeUpstreamMessage(value, 200);
 }
 
-export function toUpstreamError(
-  err: { name?: unknown; code?: unknown; message?: unknown } | null | undefined,
-  fallback = 'upstream_unavailable',
-) {
+export function toUpstreamError(raw: unknown, fallback = 'upstream_unavailable') {
+  // 异常对象边界：catch 变量为 unknown，仅按原逻辑读取可选 name/code/message。
+  const err = raw as { name?: unknown; code?: unknown; message?: unknown } | null | undefined;
   if (err instanceof UpstreamError) return err;
   const aborted = err?.name === 'AbortError' || err?.code === 'ABORT_ERR';
   return new UpstreamError(aborted ? 'upstream_timeout' : fallback, sanitizeMessage(err?.message));
 }
 
-export function isTimeout(err: { name?: unknown; code?: unknown } | null | undefined) {
+export function isTimeout(raw: unknown) {
+  // 异常对象边界：catch 变量为 unknown，仅按原逻辑读取可选 name/code。
+  const err = raw as { name?: unknown; code?: unknown } | null | undefined;
   return err?.name === 'AbortError' || err?.code === 'ABORT_ERR' || err?.code === 'ETIMEDOUT';
 }
 
@@ -189,7 +213,8 @@ export async function discardBody(
   response: { body?: { cancel?: () => Promise<unknown> } | null } | null | undefined,
 ) {
   try {
-    await response.body?.cancel();
+    // base 在 response/body/cancel 缺失时在读取处抛 TypeError 并被本 catch 吞掉；?. 直接跳过，等价。
+    await response?.body?.cancel?.();
   } catch {
     /* ignore */
   }

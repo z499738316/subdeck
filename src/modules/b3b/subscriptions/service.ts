@@ -100,9 +100,9 @@ export interface SubscriptionLinkResult {
     created: boolean;
     hasAccessToken: boolean;
     target: string;
-    includeUnsupportedProxy: boolean;
-    prettyYaml: boolean;
-    noFlow: boolean;
+    includeUnsupportedProxy: boolean | undefined;
+    prettyYaml: boolean | undefined;
+    noFlow: boolean | undefined;
   };
 }
 
@@ -242,7 +242,12 @@ async function create(
 ): Promise<SubscriptionMutationResult> {
   if (!engine.configured) throw unavailable();
   const body: SubscriptionPayload = normalizeSubscriptionInput(input, { create: true });
-  if ((await engine.names()).has(body.name)) {
+  const requestedName = body.name;
+  if (requestedName === undefined) {
+    // create:true 的归一化已要求 name；缺失属归一化契约被破坏，与 base 后续读取抛错同为 5xx。
+    throw new TypeError('订阅名称缺失');
+  }
+  if ((await engine.names()).has(requestedName)) {
     throw new HttpError(409, `订阅「${body.name}」已存在`, { code: 'conflict' });
   }
   const change = readAccessTokenChange(input);
@@ -318,8 +323,9 @@ async function remove(
     ({ name, raw } = await resolveRaw({ repo, engine }, id));
   } catch (err) {
     // 引擎不可达时按本地引用反查名称（与旧降级口径一致）；查不到才按 404/502 处理。
-    name = repo.findNameById?.(id) || null;
-    if (!name) throw err;
+    const fallbackName = repo.findNameById?.(id) || null;
+    if (!fallbackName) throw err;
+    name = fallbackName;
   }
   await engine.remove(name);
   repo.deleteState(name);

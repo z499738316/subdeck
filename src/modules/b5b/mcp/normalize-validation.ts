@@ -123,11 +123,9 @@ export function checkStdioCommand(command: unknown, args: string[]) {
 }
 
 /** cwd 校验结果（ok=false 时 message 为拒绝原因）。 */
-export interface StdioCwdResult {
-  ok: boolean;
-  value?: string;
-  message?: string;
-}
+export type StdioCwdResult =
+  | { ok: true; value: string; message?: undefined }
+  | { ok: false; value?: undefined; message: string };
 
 /** stdio/上游传输归一化后的配置（config.host 供序列化/导出使用）。 */
 export interface NormalizedTransportConfig {
@@ -309,7 +307,7 @@ function normalizeStdioArgs(
 }
 
 function normalizeStdioConfig(
-  { dataDir }: { dataDir?: string },
+  { dataDir }: { dataDir: string },
   cfg: McpInputObject,
   oldConfig: { command: string; args: string[]; cwd: string },
   errors: string[],

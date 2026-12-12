@@ -61,15 +61,18 @@ interface SubscriptionViewsDeps {
 
 type SubscriptionItem = ReturnType<typeof buildSubscriptionItem>;
 
-interface ViewBuildContext {
+interface ViewContextBase {
   settings: SubscriptionViewSettings;
   now: number;
   okMap: Map<string, SubscriptionCheckRow>;
   lastSuccessMap: Map<string, string>;
-  runningNames?: Set<string>;
   rowToCheck: SubscriptionRowDeps['rowToCheck'];
   recentOkRows: SubscriptionRowDeps['recentOkRows'];
-  latestMap?: Map<string, SubscriptionCheckRow>;
+  latestMap: Map<string, SubscriptionCheckRow>;
+}
+
+interface ViewBuildContext extends ViewContextBase {
+  runningNames: Set<string>;
 }
 
 function buildFromRows(
@@ -205,9 +208,11 @@ function filterAndPage(
   items: SubscriptionItem[],
   query: SubscriptionOverviewQuery,
 ): { items: SubscriptionItem[]; pagination: unknown } {
-  const status = ['all', 'ok', 'failed', 'unknown', 'local'].includes(query.status)
-    ? query.status
-    : 'all';
+  const status =
+    typeof query.status === 'string' &&
+    ['all', 'ok', 'failed', 'unknown', 'local'].includes(query.status)
+      ? query.status
+      : 'all';
   const keyword = String(query.q || '')
     .trim()
     .toLowerCase()
@@ -233,7 +238,7 @@ function baseDeps(
   rowDeps: SubscriptionRowDeps,
   settings: SubscriptionViewSettings,
   now: number,
-): ViewBuildContext {
+): ViewContextBase {
   const okMap = latestOkRowsByName(db);
   return {
     settings,

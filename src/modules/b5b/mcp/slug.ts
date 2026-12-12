@@ -4,11 +4,9 @@ import { buildSlug, ensureUnique, isReservedSlug, isValidSlug } from '../../../s
 import type { McpRepository } from './repository.js';
 
 /** slug 校验结果（ok=false 时 reason 为 empty/too_long/format/reserved）。 */
-export interface McpSlugValidation {
-  ok: boolean;
-  reason?: string;
-  value?: string;
-}
+export type McpSlugValidation =
+  | { ok: true; value: string; reason?: undefined }
+  | { ok: false; reason: string; value?: undefined };
 
 export function validateMcpSlug(value: unknown): McpSlugValidation {
   const slug = String(value ?? '').trim();
@@ -48,7 +46,9 @@ export function generateMcpSlug({
   try {
     const base = buildSlug({ name, prefix, id, maxLength: 56 });
     return ensureUnique(base, exists, { maxLength: 56 });
-  } catch (err) {
+  } catch (raw) {
+    // 异常对象边界：catch 变量为 unknown，仅按原逻辑读取可选 code。
+    const err = raw as { code?: unknown } | null | undefined;
     if (err?.code === 'SLUG_COLLISION_EXHAUSTED') {
       throw new HttpError(409, 'slug 冲突过多，请修改名称后重试', {
         code: 'slug_conflict',
@@ -60,22 +60,32 @@ export function generateMcpSlug({
 
 export function nextResourceId(repo: McpRepository): number {
   return Number(
-    repo.db.prepare('SELECT COALESCE(MAX(id), 0) + 1 AS next FROM mcp_servers').get().next,
+    (
+      repo.db.prepare('SELECT COALESCE(MAX(id), 0) + 1 AS next FROM mcp_servers').get() as {
+        next: number;
+      }
+    ).next,
   );
 }
 
 export function nextAggregationId(repo: McpRepository): number {
   return Number(
-    repo.db.prepare('SELECT COALESCE(MAX(id), 0) + 1 AS next FROM mcp_aggregations').get().next,
+    (
+      repo.db.prepare('SELECT COALESCE(MAX(id), 0) + 1 AS next FROM mcp_aggregations').get() as {
+        next: number;
+      }
+    ).next,
   );
 }
 
 export function nextMemberId(repo: McpRepository, aggregationId: unknown): number {
   return Number(
-    repo.db
-      .prepare(
-        'SELECT COALESCE(MAX(id), 0) + 1 AS next FROM mcp_aggregation_servers WHERE aggregation_id = ?',
-      )
-      .get(Number(aggregationId)).next,
+    (
+      repo.db
+        .prepare(
+          'SELECT COALESCE(MAX(id), 0) + 1 AS next FROM mcp_aggregation_servers WHERE aggregation_id = ?',
+        )
+        .get(Number(aggregationId)) as { next: number }
+    ).next,
   );
 }

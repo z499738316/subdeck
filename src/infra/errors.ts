@@ -11,7 +11,8 @@ interface HttpErrorExtra {
 export class HttpError extends BaseHttpError {
   declare status: number;
 
-  constructor(status: number, message: string, extra: HttpErrorExtra = {}) {
+  // message 可选与 @fastify/error 的 format 语义一致：未传时按既有格式化结果生成 message。
+  constructor(status: number, message?: string, extra: HttpErrorExtra = {}) {
     super(message);
     this.name = 'HttpError';
     this.status = status;

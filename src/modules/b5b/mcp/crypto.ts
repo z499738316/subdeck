@@ -29,7 +29,8 @@ export function createMcpCrypto(port: McpCryptoPort) {
   return {
     keyPresent,
     encryptSecret(plain: unknown): string {
-      if (!keyPresent) throw unavailable();
+      // 直接经端口对象调用（base 语义）：保留 this 绑定，不改变自定义端口的运行期行为。
+      if (!keyPresent || typeof port.encryptSecret !== 'function') throw unavailable();
       try {
         const value = port.encryptSecret(String(plain));
         if (!value) throw unavailable();

@@ -31,9 +31,9 @@ export interface SubscriptionItemInput {
   engineReady: boolean;
   now: number;
   running: boolean;
-  lastSuccessAt?: string;
+  lastSuccessAt: string;
   subscriptionId: string;
-  rowToCheck(row: SubscriptionCheckRow | null): SubscriptionCheckView | null;
+  rowToCheck(row: SubscriptionCheckRow | null | undefined): SubscriptionCheckView | null;
   recentOkRows(name: string, limit?: number): Array<{ ttfb_ms?: unknown }>;
 }
 

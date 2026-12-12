@@ -22,7 +22,7 @@ function typeOfNode(node: AiExprNode): string | null {
 
 export function hasForbiddenTierChar(label: string): boolean {
   for (const ch of label) {
-    const code = ch.codePointAt(0);
+    const code = ch.codePointAt(0) ?? 0;
     if (code <= 0x1f || code === 0x7f) return true;
     if (ch === '"' || ch === "'" || ch === '\\') return true;
   }
@@ -50,7 +50,7 @@ function binaryResultType(
     return 'boolean';
   }
   if (op === '==' || op === '!=') {
-    if (lt !== rt || !['number', 'boolean'].includes(lt)) {
+    if (lt !== rt || lt === null || !['number', 'boolean'].includes(lt)) {
       throw new ExpressionError(
         '类型不匹配：`==' + '` / `!=' + '` 两侧必须是同类型数字或布尔值',
         token.index,

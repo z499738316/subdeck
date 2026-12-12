@@ -101,8 +101,10 @@ interface RecordFailureInput {
 }
 
 interface NodeStatsPointLike {
-  nodeCount?: number;
+  nodeCount: number;
   statsAt?: unknown;
+  protocolCounts: Record<string, unknown>;
+  regionCounts: Record<string, unknown>;
   [key: string]: unknown;
 }
 
@@ -153,10 +155,11 @@ function notify(
       repo.markNotified({ aggregateId: aggregate.id, format: formatId, at: current.statsAt });
     }
   } catch (error) {
+    const caught = error as ErrorLike | null | undefined;
     logger.warn('节点骤降通知失败', {
       aggregateId: aggregate.id,
       format: formatId,
-      name: error?.name,
+      name: caught?.name,
     });
   }
 }
@@ -225,7 +228,12 @@ export function recordSuccess(
     }
     return { changed: true, current: currentPoint, previous: sameSequence ? latest : null };
   } catch (error) {
-    recordFailure(ctx, { aggregate, formatId, at, error });
+    recordFailure(ctx, {
+      aggregate,
+      formatId,
+      at,
+      error: error as ErrorLike | null | undefined,
+    });
     return { changed: false, current: null, previous: null };
   }
 }
@@ -240,10 +248,11 @@ export function recordFailure(
   try {
     repo.recordFailure({ aggregateId: aggregate.id, format: formatId, category, at });
   } catch (writeError) {
+    const caught = writeError as ErrorLike | null | undefined;
     logger.warn('节点统计状态写入失败', {
       aggregateId: aggregate.id,
       format: formatId,
-      name: writeError?.name,
+      name: caught?.name,
     });
   }
   if (category !== 'internal_error') {

@@ -152,6 +152,9 @@ export function resolveTargetRow(
   if (!resource || resource.kind !== 'ai_model') {
     return { ok: false, reason: 'resource-missing' };
   }
+  if (!target) {
+    return { ok: false, reason: 'resource-missing' };
+  }
   if (Number(resource.id) !== Number(target?.resourceId)) {
     return { ok: false, reason: 'resource-missing' };
   }

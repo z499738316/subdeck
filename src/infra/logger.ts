@@ -183,7 +183,7 @@ export function createLogger({ level = 'info', sink, base = {} }: CreateLoggerOp
         logMethod(args, method) {
           const sanitized = args.map((arg) =>
             typeof arg === 'string' ? sanitizeString(arg) : sanitizeValue(arg),
-          );
+          ) as Parameters<typeof method>;
           return method.apply(this, sanitized);
         },
       },

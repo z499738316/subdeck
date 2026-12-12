@@ -294,8 +294,10 @@ function readOptions(
       fieldErrors: [{ path: 'body.format', message: '不支持的订阅格式' }],
     });
   }
-  if (kind === 'substore' && providedFormat === undefined)
-    format = resolveAggregateFormat('mihomo');
+  if (kind === 'substore' && providedFormat === undefined) {
+    const defaultFormat = resolveAggregateFormat('mihomo');
+    if (defaultFormat) format = defaultFormat;
+  }
   return { format, options };
 }
 

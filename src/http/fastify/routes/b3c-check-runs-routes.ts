@@ -54,7 +54,7 @@ interface RouteContext {
 interface RouteRequest {
   body?: CheckRunCreateBody;
   query?: Record<string, unknown>;
-  params?: Record<string, string>;
+  params: Record<string, string>;
   headers?: Record<string, unknown>;
   raw: {
     url?: string;
@@ -125,6 +125,9 @@ async function handleCreate(context: RouteContext, request: RouteRequest, reply:
   const body = request.body || {};
   const scope: Record<string, unknown> =
     body.scope && typeof body.scope === 'object' ? body.scope : { mode: 'all' };
+  // schema 保证 type 为必填字符串；缺失时 base 会在 SCOPE_KEYS[undefined] 抛 TypeError，
+  // 这里以同类 TypeError fail-closed（500 固定错误体）。
+  if (typeof body.type !== 'string') throw new TypeError('body.type 缺失');
   assertScopeShape(body.type, scope);
   const result = await context.b3c.checkRuns.create({ type: body.type, scope });
   const view = result.view;

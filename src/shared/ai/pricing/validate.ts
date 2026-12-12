@@ -10,8 +10,9 @@ import {
 import { evaluateAst } from './evaluate.js';
 import { buildRequestVariables } from './variables.js';
 
-function scenarioMessage(error: { message?: unknown } | null, label: string): string {
-  const message = String(error?.message || '表达式求值失败');
+function scenarioMessage(error: unknown, label: string): string {
+  const detail = error as { message?: unknown } | null | undefined;
+  const message = String(detail?.message || '表达式求值失败');
   if (message.includes('结果不是有限数字')) {
     return `试算结果不是有限数字（场景：${label}）`;
   }
@@ -43,10 +44,11 @@ export function validateExpression(
     try {
       evaluateAst(ast, built.variables);
     } catch (error) {
+      const detail = error as { index?: unknown; length?: unknown } | null | undefined;
       throw new ExpressionError(
         scenarioMessage(error, label),
-        Number(error?.index) || ast.index,
-        Number(error?.length) || ast.length,
+        Number(detail?.index) || ast.index,
+        Number(detail?.length) || ast.length,
       );
     }
   };
@@ -66,7 +68,7 @@ export function validateExpression(
 
 /* ----------------------------- 试算 ----------------------------- */
 
-function normalizePreviewUsage(usage: AiUsageRow): Record<string, unknown> {
+function normalizePreviewUsage(usage: AiUsageRow | undefined): Record<string, unknown> {
   const source: Record<string, unknown> = usage && typeof usage === 'object' ? usage : {};
   const output: Record<string, unknown> = {};
   // 边界：字段表是静态类型注解，擦除后与迁移前源码一致；取值仍逐项 Number/校验。
@@ -203,16 +205,18 @@ export function previewPricingExpression({
   try {
     built = buildRequestVariables(normalizedUsage, createdAt, calendar);
   } catch (error) {
-    throw new ExpressionError(String(error?.message || '时间无效'), 0, 1);
+    const detail = error as { message?: unknown } | null | undefined;
+    throw new ExpressionError(String(detail?.message || '时间无效'), 0, 1);
   }
   let result: ReturnType<typeof evaluateAst>;
   try {
     result = evaluateAst(validated.ast, built.variables);
   } catch (error) {
+    const detail = error as { index?: unknown; length?: unknown } | null | undefined;
     throw new ExpressionError(
       error instanceof Error ? error.message : '表达式求值失败',
-      Number(error?.index) || 0,
-      Number(error?.length) || 1,
+      Number(detail?.index) || 0,
+      Number(detail?.length) || 1,
     );
   }
   return {

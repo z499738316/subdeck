@@ -85,30 +85,35 @@ interface HopOutcomeContext {
   isTargetTimedOut: () => unknown;
 }
 
-interface HopRequestResult extends TvboxFetchOutcome {
-  response?: FetchResponseLike;
-  timer?: NodeJS.Timeout;
-  onAbort?: () => void;
-  controller?: AbortController;
-  hopFlags?: { timedOut: boolean };
+interface HopResponseResult {
+  response: FetchResponseLike;
+  timer: NodeJS.Timeout;
+  onAbort: () => void;
+  controller: AbortController;
+  hopFlags: { timedOut: boolean };
 }
+
+/** 单跳结果：终止 outcome，或拿到响应与清理句柄等待判定。 */
+type HopRequestResult = TvboxFetchOutcome | HopResponseResult;
 
 interface HopContext {
   target: TvboxTarget;
   options: TvboxFetchOptions;
   deps: TvboxFetchDeps;
   markRunDeadline: () => void;
-  state: TvboxFetchState | null;
+  state: TvboxFetchState | null | undefined;
   isCancelled: () => unknown;
   isRunTimedOut: () => unknown;
   isTargetTimedOut: () => unknown;
   controller?: AbortController;
 }
 
-interface RedirectResolution extends TvboxFetchOutcome {
-  follow?: boolean;
-  current?: string;
-}
+/** 响应正文读取用 controller：performHopRequest 成功后已在同一跳内赋值（? 仅类型收窄）。 */
+/** 跳前置检查：返回终止 outcome，或通过校验的安全目标（二选一）。 */
+type HopPrecondition = { outcome: TvboxFetchOutcome } | { target: SafeUrlTarget };
+
+/** 重定向解析：跟随（带新地址）或终止 outcome（二选一）。 */
+type RedirectResolution = TvboxFetchOutcome | { follow: true; current: string };
 
 export function sleep(ms: number, signal?: AbortSignal | null): Promise<void> {
   if (ms <= 0) return Promise.resolve();
@@ -134,7 +139,7 @@ export function sleep(ms: number, signal?: AbortSignal | null): Promise<void> {
 
 export async function reserveHostSlot(
   host: string,
-  state: { hostNext?: Map<string, number> } | null,
+  state: { hostNext?: Map<string, number> },
   signal: AbortSignal | null | undefined,
   intervalMs: number,
 ): Promise<void> {
@@ -153,21 +158,21 @@ async function checkHopPreconditions(
   redirects: number,
   hop: HopContext,
   deps: TvboxFetchDeps,
-): Promise<TvboxFetchOutcome> {
+): Promise<HopPrecondition> {
   const { options, markRunDeadline, state, isCancelled, isRunTimedOut, isTargetTimedOut } = hop;
   const { deadlineAt } = options;
   if (isCancelled())
-    return { status: 'unknown', reasonCode: 'cancelled', httpStatus: 0, redirects };
+    return { outcome: { status: 'unknown', reasonCode: 'cancelled', httpStatus: 0, redirects } };
   if (isRunTimedOut() || isTargetTimedOut()) {
-    return { status: 'unknown', reasonCode: 'incomplete', httpStatus: 0, redirects };
+    return { outcome: { status: 'unknown', reasonCode: 'incomplete', httpStatus: 0, redirects } };
   }
   if (deadlineAt && Date.now() >= deadlineAt) {
     markRunDeadline();
-    return { status: 'unknown', reasonCode: 'incomplete', httpStatus: 0, redirects };
+    return { outcome: { status: 'unknown', reasonCode: 'incomplete', httpStatus: 0, redirects } };
   }
   if (state && state.requestCount >= state.requestLimit) {
     state.capReached = true;
-    return { status: 'unknown', reasonCode: 'incomplete', httpStatus: 0, redirects };
+    return { outcome: { status: 'unknown', reasonCode: 'incomplete', httpStatus: 0, redirects } };
   }
   let safe;
   try {
@@ -175,11 +180,13 @@ async function checkHopPreconditions(
   } catch (err) {
     const reasonCode = classifySafeUrlError(err);
     return {
-      status: reasonCode === 'dns_error' ? 'suspect' : 'unknown',
-      reasonCode,
-      httpStatus: 0,
-      redirects,
-      host: safeHost(current),
+      outcome: {
+        status: reasonCode === 'dns_error' ? 'suspect' : 'unknown',
+        reasonCode,
+        httpStatus: 0,
+        redirects,
+        host: safeHost(current),
+      },
     };
   }
   if (state) state.requestCount += 1;
@@ -191,7 +198,7 @@ async function checkHopPreconditions(
       deps.getTiming().hostIntervalMs,
     );
   } catch {
-    return { status: 'unknown', reasonCode: 'incomplete', httpStatus: 0, redirects };
+    return { outcome: { status: 'unknown', reasonCode: 'incomplete', httpStatus: 0, redirects } };
   }
   return { target: safe };
 }
@@ -324,7 +331,7 @@ async function judgeHopResponse(
 ): Promise<TvboxFetchOutcome> {
   const body = await readBodyLimitedText(response, {
     deadlineAt: hop.options.deadlineAt,
-    signal: hop.controller.signal,
+    signal: hop.controller?.signal,
   });
   if (status >= 200 && status < 300) {
     const judged = judgeTvboxBody(
@@ -355,11 +362,13 @@ async function judgeHopResponse(
 
 // FR5：第二 try 的 catch 异常分类（hopFlags.timedOut 先于 cancelled，host=safeHost(current)）。
 function classifyHopFailure(
-  err: ErrorLike,
+  raw: unknown,
   current: string,
   redirects: number,
   hop: HopOutcomeContext,
 ): TvboxFetchOutcome {
+  // 异常对象边界：catch 变量为 unknown，仅按原逻辑读取可选 code/cause。
+  const err = raw as ErrorLike | null | undefined;
   const { hopFlags, isCancelled, isRunTimedOut, isTargetTimedOut } = hop;
   if (hopFlags.timedOut) {
     return {
@@ -414,9 +423,9 @@ export async function fetchTvboxWithRedirects(target: TvboxTarget, options: Tvbo
 
   while (true) {
     const precondition = await checkHopPreconditions(current, redirects, hop, deps);
-    if (precondition && !precondition.target) return precondition;
+    if ('outcome' in precondition) return precondition.outcome;
     const requested = await performHopRequest(precondition.target, redirects, hop, deps);
-    if (!requested.response) return requested;
+    if (!('response' in requested)) return requested;
     const { response, timer, onAbort, controller, hopFlags } = requested;
     hop.controller = controller;
     try {
@@ -430,7 +439,7 @@ export async function fetchTvboxWithRedirects(target: TvboxTarget, options: Tvbo
           status,
           hop.deps,
         );
-        if (resolved.follow) {
+        if ('follow' in resolved) {
           current = resolved.current;
           redirects += 1;
           continue;

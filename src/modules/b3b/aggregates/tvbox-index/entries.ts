@@ -31,7 +31,7 @@ export interface IndexEntry {
 }
 
 export interface IndexSource {
-  name: string;
+  name: string | undefined;
   kind: string;
   enabled: boolean;
   multiRepo: boolean;
@@ -40,7 +40,7 @@ export interface IndexSource {
 }
 
 export interface SourceError {
-  name: string;
+  name: string | undefined;
   message: string;
 }
 
@@ -59,17 +59,20 @@ export interface TvboxIndexSource {
 }
 
 export interface NormalizedTvboxValue {
-  customResourceIds?: unknown[];
-  sources?: TvboxIndexSource[];
+  customResourceIds: unknown[];
+  sources: TvboxIndexSource[];
   custom?: unknown;
   [key: string]: unknown;
 }
 
-export interface NormalizedTvboxSpec {
+export interface NormalizedTvboxValueSpec {
   value: NormalizedTvboxValue;
   warnings: string[];
-  errors?: string[];
+  errors: string[];
 }
+
+export type NormalizedTvboxSpec =
+  { value: null; warnings: string[]; errors: string[] } | NormalizedTvboxValueSpec;
 
 export interface IndexContext {
   value: NormalizedTvboxValue;
@@ -127,7 +130,7 @@ function normalizeEntryUrl(rawUrl: unknown, name: string): string {
 }
 
 export function createIndexContext(
-  normalized: NormalizedTvboxSpec,
+  normalized: NormalizedTvboxValueSpec,
   resolveResource: ((id: unknown) => IndexResourceLike | null | undefined) | null | undefined,
   publicBaseUrl: unknown,
   aggregate: IndexAggregateLike | null | undefined,
@@ -173,7 +176,8 @@ export function addEntry(
   try {
     url = normalizeEntryUrl(rawUrl, safeName);
   } catch (err) {
-    ctx.sourceErrors.push({ name: safeName, message: err.message });
+    const error = err as { message: string };
+    ctx.sourceErrors.push({ name: safeName, message: error.message });
     return false;
   }
   if (ctx.seenUrls.has(url)) {

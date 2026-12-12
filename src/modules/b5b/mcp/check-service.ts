@@ -9,7 +9,7 @@ import type { ToolCacheService } from './cache.js';
 import { upstreamRowOf } from './config.js';
 import type { McpCryptoService } from './crypto.js';
 import type { McpUpstreamPort, McpUpstreamResult } from './config.js';
-import type { McpRepository } from './repository.js';
+import type { McpAggregationServerRow, McpRepository } from './repository.js';
 import { serializeMember, serializeServerView } from './serialize.js';
 import { sanitizeUpstreamMessage } from './text.js';
 
@@ -121,7 +121,14 @@ function saveState(
             SET last_check_status = ?, last_check_at = ?, last_error = ?, last_error_code = ?
           WHERE id = ? AND config_cipher = ?`,
       )
-      .run(result.status, checkedAt, error, result.errorCode || '', Number(ids.id), expectedCipher);
+      .run(
+        result.status ?? null,
+        checkedAt,
+        error,
+        result.errorCode || '',
+        Number(ids.id),
+        expectedCipher,
+      );
     return Number(info.changes) > 0;
   }
   const info = ctx.repo.db
@@ -131,7 +138,7 @@ function saveState(
         WHERE aggregation_id = ? AND id = ? AND config_cipher = ?`,
     )
     .run(
-      result.status,
+      result.status ?? null,
       checkedAt,
       error,
       result.errorCode || '',
@@ -218,6 +225,17 @@ async function checkResource(ctx: CheckContext, id: unknown) {
   };
 }
 
+/** 聚合成员行（updateMember/聚合内检查后必有；缺行属数据库异常）。 */
+function requireMember(
+  ctx: CheckContext,
+  aggregationId: unknown,
+  serverId: unknown,
+): McpAggregationServerRow {
+  const row = ctx.repo.getMemberRow(aggregationId, serverId);
+  if (!row) throw new TypeError('聚合内 MCP 不存在');
+  return row;
+}
+
 async function checkMember(ctx: CheckContext, aggregationId: unknown, serverId: unknown) {
   const aggregation = ctx.repo.getAggregationRow(aggregationId);
   if (!aggregation) throw new HttpError(404, '聚合不存在', { code: 'not_found' });
@@ -238,7 +256,7 @@ async function checkMember(ctx: CheckContext, aggregationId: unknown, serverId: 
   return {
     member: serializeMember(
       { repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock },
-      ctx.repo.getMemberRow(aggregationId, serverId),
+      requireMember(ctx, aggregationId, serverId),
     ),
     diff,
     result: payload(result, checkedAt, diff),
@@ -275,7 +293,8 @@ export function createCheckService({
     [key: string]: unknown;
   }) => void;
 } = {}) {
-  if (!repo || !upstream) throw new Error('createCheckService 需要 repo 与 upstream');
+  if (!repo || !upstream || !crypto || !cache)
+    throw new Error('createCheckService 需要 repo 与 upstream');
   const ctx: CheckContext = { repo, crypto, cache, upstream, clock, notify };
   return {
     checkResource: (id: unknown) => checkResource(ctx, id),

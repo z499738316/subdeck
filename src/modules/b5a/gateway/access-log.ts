@@ -49,9 +49,9 @@ export interface NodeResponseLike {
   once(event: string, listener: () => void): unknown;
   on(event: string, listener: () => void): unknown;
   setHeader(name: string, value: string): unknown;
-  writeHead?: (...args: unknown[]) => unknown;
-  write?: (...args: unknown[]) => unknown;
-  end?: (...args: unknown[]) => unknown;
+  writeHead: (...args: unknown[]) => unknown;
+  write: (...args: unknown[]) => unknown;
+  end: (...args: unknown[]) => unknown;
 }
 
 /** Node http 请求对象的结构性 seam（method/url/headers 与 client-ip 读取）。 */
@@ -59,8 +59,8 @@ export interface NodeRequestLike {
   method?: string;
   url?: string;
   headers?: Record<string, string | string[] | undefined>;
-  socket?: { remoteAddress?: string } | null;
-  connection?: { remoteAddress?: string } | null;
+  socket?: { remoteAddress?: string; [key: symbol]: unknown };
+  connection?: { remoteAddress?: string };
 }
 
 interface LogContext {
@@ -147,6 +147,11 @@ function sanitizeUserAgent(value: unknown) {
   return value.replace(CONTROL_PATTERN, '').slice(0, MAX_USER_AGENT_LENGTH);
 }
 
+/** catch 变量（unknown）的异常对象边界视图：只读取既有 name/code/message。 */
+function errorLike(err: unknown) {
+  return err as { name?: unknown; code?: unknown; message?: unknown } | null | undefined;
+}
+
 function firstByteOf(state: LogState) {
   return state.firstByteAt === null
     ? 0
@@ -203,7 +208,8 @@ export function createCcAccessLogWriter({
           entry.requestId,
         );
       } catch (err) {
-        logger.warn('AI 网关访问日志写入失败', { name: err?.name, code: err?.code });
+        const error = errorLike(err);
+        logger.warn('AI 网关访问日志写入失败', { name: error?.name, code: error?.code });
       }
     },
     now,

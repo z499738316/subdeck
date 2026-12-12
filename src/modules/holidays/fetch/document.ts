@@ -52,27 +52,17 @@ export interface HolidayDocumentOptions {
   cacheRow?: HolidayCacheRow | null;
 }
 
-interface CheckedSourceUrl {
-  error?: string;
-  url?: URL;
-  host?: string;
-}
+type CheckedSourceUrl = { error: string } | { url: URL; host: string };
 
-interface LimitedResponse {
-  tooLarge: boolean;
-  buffer?: Buffer;
-}
+type LimitedResponse = { tooLarge: true; buffer: null } | { tooLarge: false; buffer: Buffer };
 
-interface FetchOnceOutcome {
-  response?: Response;
-  failure?: HolidayFetchResult;
-}
+type FetchOnceOutcome =
+  | { response: Response; failure?: undefined }
+  | { failure: HolidayFetchResult; response?: undefined };
 
-interface RedirectOutcome {
-  error?: HolidayFetchResult;
-  current?: URL;
-  currentHost?: string;
-}
+type RedirectOutcome =
+  | { error: HolidayFetchResult; current?: undefined; currentHost?: undefined }
+  | { current: URL; currentHost: string; error?: undefined };
 
 function allowedHosts(
   source: string,
@@ -89,13 +79,12 @@ function allowedHosts(
   return source === HOLIDAY_PRIMARY_SOURCE ? HOLIDAY_PRIMARY_HOSTS : [HOLIDAY_BACKUP_HOST];
 }
 
-// 默认参数在必填参数之前（TS1016）：deps 标记为可选仅是类型层适配，所有调用点都传入；
-// 运行期参数顺序/默认值/缺参行为与迁移前一致。
+// 所有调用点都传齐四参；deps 保持必填，默认解构仍只作用于第三参对象。
 function checkSourceUrl(
   value: unknown,
   source: string,
-  { redirected = false }: { redirected?: boolean } = {},
-  deps?: HolidayDocumentDeps,
+  { redirected = false }: { redirected?: boolean },
+  deps: HolidayDocumentDeps,
 ): CheckedSourceUrl {
   let parsed: URL;
   try {
@@ -116,8 +105,9 @@ function checkSourceUrl(
   return { url: parsed, host };
 }
 
-function classifySafeUrlFailure(err: { message?: unknown } | null): string {
-  const message = String(err?.message || '');
+function classifySafeUrlFailure(err: unknown): string {
+  const detail = err as { message?: unknown } | null | undefined;
+  const message = String(detail?.message || '');
   if (message.includes('内网') || message.includes('本地网络')) return 'blocked_private';
   if (message.includes('无法解析')) return 'dns';
   return 'invalid_url';
@@ -134,7 +124,8 @@ async function readResponseLimited(
   }
   if (!response.body) {
     const buffer = Buffer.from(await response.arrayBuffer());
-    return { tooLarge: buffer.length > HOLIDAY_MAX_BYTES, buffer };
+    if (buffer.length > HOLIDAY_MAX_BYTES) return { tooLarge: true, buffer: null };
+    return { tooLarge: false, buffer };
   }
   const reader = response.body.getReader();
   const chunks: Buffer[] = [];
@@ -282,7 +273,8 @@ async function fetchOnce(
     });
     return { response };
   } catch (err) {
-    const code = err?.name === 'AbortError' ? 'timeout' : 'connect';
+    const detail = err as { name?: unknown } | null | undefined;
+    const code = detail?.name === 'AbortError' ? 'timeout' : 'connect';
     return { failure: failure(code, { host: currentHost, durationMs: Date.now() - started }) };
   }
 }
@@ -315,7 +307,7 @@ async function followRedirect(
     return { error: await responseFailure(response, currentHost, started, 'blocked_redirect') };
   }
   const checked = checkSourceUrl(nextUrl, source, { redirected: true }, deps);
-  if (checked.error) {
+  if ('error' in checked) {
     return { error: await responseFailure(response, currentHost, started, checked.error) };
   }
   try {
@@ -377,7 +369,7 @@ async function handleNotModified(
       httpStatus: 304,
     });
   }
-  return notModifiedResult(response, currentHost, context);
+  return notModifiedResult(response, currentHost, { ...context, cacheRow: context.cacheRow });
 }
 
 async function parseResponse(
@@ -404,11 +396,12 @@ async function parseResponse(
   try {
     document = deps.validateFetchedDocument(source, rawText, year);
   } catch (err) {
+    const detail = err as { code?: unknown } | null | undefined;
     return documentFailure(
       response,
       currentHost,
       started,
-      err.code === 'invalid_schema' ? 'invalid_schema' : 'invalid_json',
+      detail?.code === 'invalid_schema' ? 'invalid_schema' : 'invalid_json',
       { bytes: rawBytes },
     );
   }
@@ -468,7 +461,8 @@ async function fetchFromTarget(
       // timer 仍覆盖正文读取：上游返回响应头后停住/慢速滴流也会被 abort。
       return await parseResponse(response, source, year, currentHost, started, deps);
     } catch (err) {
-      if (err?.name === 'AbortError') {
+      const detail = err as { name?: unknown } | null | undefined;
+      if (detail?.name === 'AbortError') {
         return failure('timeout', { host: currentHost, durationMs: Date.now() - started });
       }
       throw err;
@@ -497,7 +491,7 @@ export async function fetchHolidayDocument(
     return failure(code, { host: safeHost(url), durationMs: Date.now() - started });
   }
   const checked = checkSourceUrl(url, source, {}, deps);
-  if (checked.error) {
+  if ('error' in checked) {
     return failure(checked.error, { host: safeHost(url), durationMs: Date.now() - started });
   }
   return fetchFromTarget(target, source, year, options, deps, started);

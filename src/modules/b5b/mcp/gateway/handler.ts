@@ -264,7 +264,9 @@ async function readJsonMessage(
   let raw: string;
   try {
     raw = await readBody(rawReq);
-  } catch (err) {
+  } catch (raw) {
+    // 异常对象边界：catch 变量为 unknown，仅按原逻辑读取可选 code。
+    const err = raw as { code?: unknown } | null | undefined;
     if (err?.code === 'payload_too_large') {
       finishEarly(
         rawReq,
@@ -331,11 +333,14 @@ async function handlePost(
   sendHandled(rawRes, baseHeaders, handled);
 }
 
-function resolveRequestEndpoint(rawReq: RawRequest, resolveEndpoint: EndpointResolver) {
+function resolveRequestEndpoint(
+  rawReq: RawRequest,
+  resolveEndpoint: EndpointResolver,
+): { parsed: McpPath; endpoint: McpEndpoint | null } | { parsed: null; endpoint: null } {
   const pathname = rawPathname(rawReq.url);
   const parsed = parseMcpPath(pathname);
-  const resolved = parsed ? resolveEndpoint(parsed) : { endpoint: null };
-  return { parsed, endpoint: resolved.endpoint || null };
+  if (!parsed) return { parsed: null, endpoint: null };
+  return { parsed, endpoint: resolveEndpoint(parsed).endpoint || null };
 }
 
 function guardMethod(
@@ -435,7 +440,8 @@ async function handleGateway(
   meta: GatewayMeta,
 ) {
   const { ip = '', userAgent = '', requestId = '', baseHeaders = {} } = meta;
-  const { parsed, endpoint } = resolveRequestEndpoint(rawReq, deps.resolveEndpoint);
+  const resolution = resolveRequestEndpoint(rawReq, deps.resolveEndpoint);
+  const { endpoint } = resolution;
   if (!endpoint) {
     finishEarly(
       rawReq,
@@ -457,6 +463,7 @@ async function handleGateway(
     denyEndpoint(rawReq, rawRes, baseHeaders, endpoint);
     return;
   }
+  const { parsed } = resolution;
   if (method === 'GET') {
     openSse(rawRes, baseHeaders, { parsed, endpoint, token, deps });
     return;
@@ -473,7 +480,7 @@ async function handleGateway(
 
 function decodeTimeout(
   admin: AdminService,
-  row: McpServerRow | McpAggregationRow | McpAggregationServerRow | null,
+  row: McpServerRow | McpAggregationRow | McpAggregationServerRow | null | undefined,
 ) {
   try {
     return row ? Number(decodeMcpConfig(admin.crypto, row.config_cipher).timeout) || 60 : 60;
@@ -498,7 +505,8 @@ export function createGatewayHandler({
   clock = Date.now,
   heartbeatMs = MCP_SSE_HEARTBEAT_MS,
 }: GatewayHandlerOptions = {}) {
-  if (!admin || !state || !resolveEndpoint) throw new Error('createGatewayHandler 缺少依赖');
+  if (!admin || !state || !resolveEndpoint || !audit || !messages)
+    throw new Error('createGatewayHandler 缺少依赖');
   const deps: GatewayHandlerDeps = {
     admin,
     state,

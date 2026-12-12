@@ -61,10 +61,11 @@ export { parsePositiveInt } from '../../../../shared/number.js';
 export function logVersionError(
   action: string,
   resourceId: unknown,
-  err: { name?: string } | null | undefined,
+  err: unknown,
   logger: unknown = versionLogger,
 ) {
-  const ctx = { resourceId: Number(resourceId) || 0, action, error: err?.name || 'Error' };
+  const error = err as { name?: string } | null | undefined;
+  const ctx = { resourceId: Number(resourceId) || 0, action, error: error?.name || 'Error' };
   // module 始终以源码默认 versions 为准：注入 logger 自带其它 module 时也会被覆盖。
   moduleLogger('versions', logger).warn(
     `[versions] 资源 #${ctx.resourceId} 版本${action}（${ctx.error}）`,

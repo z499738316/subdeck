@@ -7,6 +7,11 @@ import { logProxySocket } from './banners.js';
 
 const LOG_MODULE = 'proxy-socket';
 
+/** 异常摘要 seam：catch 变量按既有 message 视图交给 errText（断言不改变运行期取值）。 */
+function errorText(err: unknown) {
+  return errText(err as { message?: unknown } | null | undefined);
+}
+
 /** 代理 socket 连接 seam：既有运行期只在连接对象上打一个可信标记。 */
 type TrustedSocket = { [TRUSTED_PROXY_SOCKET]?: boolean };
 
@@ -33,7 +38,7 @@ export async function startProxySocket(
       try {
         fs.unlinkSync(proxySocket);
       } catch (err) {
-        if (err.code !== 'ENOENT') throw err;
+        if ((err as { code?: unknown }).code !== 'ENOENT') throw err;
       }
     }
     server = http.createServer(handleRequest);
@@ -55,11 +60,12 @@ export async function startProxySocket(
       try {
         server.listen(proxySocket);
       } catch (err) {
-        onError(err);
+        // 边界：server.listen 同步抛出的 Error（断言不改变运行期取值）。
+        onError(err as Error);
       }
     });
   } catch (err) {
-    log.error('代理 socket 初始化失败', { error: errText(err) });
+    log.error('代理 socket 初始化失败', { error: errorText(err) });
     throw err;
   }
   // 启动后的事件错误只记录，不再在 infra 内部 process.exit，交给入口统一清理。
@@ -69,7 +75,7 @@ export async function startProxySocket(
       // nginx worker 与 Sub-Deck 可能不是同一用户，用 0666 让双方都能连接。
       fs.chmodSync(proxySocket, 0o666);
     } catch (err) {
-      log.warn('无法设置代理 socket 权限', { error: errText(err) });
+      log.warn('无法设置代理 socket 权限', { error: errorText(err) });
     }
   }
   logProxySocket(proxySocket);

@@ -176,7 +176,7 @@ function describeYearRow(
     status: yearFetchStatus(calendar, year, state, config),
     remoteStatus: describeYearRemoteStatus(row, config, now),
     remoteSource: row?.source || '',
-    remoteActive: config.enabled && Boolean(row) && row.status !== 'conflict',
+    remoteActive: config.enabled && row !== null && row.status !== 'conflict',
     remoteCovered: Boolean(calendar.overrides?.years?.[String(year)] && row),
     fetchedAt: row?.fetchedAt || '',
     checkedAt: row?.checkedAt || '',

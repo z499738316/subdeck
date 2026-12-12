@@ -61,6 +61,7 @@ function legacySingleProviderReason(
       const parsed: AiJsonObject | null = JSON.parse(rawTypeConfig);
       legacyRawConfig =
         Boolean(parsed) &&
+        parsed !== null &&
         typeof parsed === 'object' &&
         !Array.isArray(parsed) &&
         typeof parsed.speaker === 'string' &&

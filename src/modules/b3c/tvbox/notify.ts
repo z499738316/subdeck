@@ -60,7 +60,8 @@ export function notifyTvboxRun(
   dispatch: unknown,
 ): unknown {
   try {
-    if (typeof dispatch !== 'function' || !shouldNotifyTvboxRun(state)) return null;
+    // base 对 null state 在 shouldNotifyTvboxRun 解构时抛错并被本 catch 吞成 null；直接提前返回等价。
+    if (typeof dispatch !== 'function' || !state || !shouldNotifyTvboxRun(state)) return null;
     return dispatch(
       buildTvboxNotification({
         ...state,

@@ -29,7 +29,7 @@ interface RawRequestLike {
 interface CsrfRequest {
   method?: unknown;
   raw: RawRequestLike;
-  headers?: Record<string, unknown>;
+  headers: Record<string, unknown>;
   patAuthenticated?: unknown;
   routeOptions?: { config?: { csrf?: unknown } | null } | null;
 }

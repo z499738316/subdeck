@@ -267,7 +267,9 @@ function scheduleRestart(): void {
     try {
       await startEmbeddedSubStore({ quiet: true });
     } catch (err) {
-      log('转换核心重启失败', { error: redactUrls(err?.message ?? err, 200) });
+      // 边界：catch 变量按既有 message 视图读取（断言不改变运行期取值）。
+      const error = err as { message?: unknown } | null | undefined;
+      log('转换核心重启失败', { error: redactUrls(error?.message ?? err, 200) });
       scheduleRestart();
     }
   }, delayMs);

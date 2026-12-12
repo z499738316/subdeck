@@ -131,7 +131,8 @@ async function requestWith(
     return text;
   } catch (err) {
     if (err instanceof HttpError) throw err;
-    if (err?.name === 'AbortError') {
+    const error = err as { name?: unknown } | null | undefined;
+    if (error?.name === 'AbortError') {
       throw new HttpError(504, '订阅引擎请求超时', { code: 'timeout' });
     }
     throw new HttpError(502, '无法连接订阅引擎', { code: 'upstream_error' });

@@ -181,7 +181,7 @@ function rowMappings(
   input: unknown,
   model: string,
   index: number,
-  submitted: boolean,
+  submitted: boolean | undefined,
   addError: AiAddError,
 ) {
   const field = (j: number) => `ai.models.${index}.mappings.${j}`;

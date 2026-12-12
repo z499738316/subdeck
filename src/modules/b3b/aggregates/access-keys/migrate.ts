@@ -57,7 +57,7 @@ export function ensureMigrated(
     try {
       migrateOne(ctx, row);
     } catch (err) {
-      warnMigration(ctx, row, err);
+      warnMigration(ctx, row, err as MigrationError);
     }
   }
   return ctx.repository.findAggregateRow(aggregateId);
@@ -72,7 +72,7 @@ export function migrateAll(ctx: AccessKeyContext): { migrated: number; failed: n
       migrated += 1;
     } catch (err) {
       failed += 1;
-      warnMigration(ctx, row, err);
+      warnMigration(ctx, row, err as MigrationError);
     }
   }
   return { migrated, failed };

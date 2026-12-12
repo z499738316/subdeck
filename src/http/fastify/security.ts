@@ -66,7 +66,7 @@ function firstHeaderValue(value: unknown) {
 }
 
 /** HTTPS 判定：直连 TLS 或可信代理转发；不可信代理头一律忽略。 */
-export function isHttpsRequest(rawRequest: RawRequestLike) {
+export function isHttpsRequest(rawRequest: RawRequestLike | null | undefined) {
   if (!rawRequest) return false;
   if (rawRequest.socket?.encrypted) return true;
   if (!isTrustedProxyRequest(rawRequest)) return false;
@@ -74,7 +74,10 @@ export function isHttpsRequest(rawRequest: RawRequestLike) {
 }
 
 /** 基础安全头 + 条件 HSTS；重复调用幂等。 */
-export function applySecurityHeaders(reply: HeaderReply, rawRequest: RawRequestLike) {
+export function applySecurityHeaders(
+  reply: HeaderReply,
+  rawRequest: RawRequestLike | null | undefined,
+) {
   reply.header('X-Content-Type-Options', 'nosniff');
   reply.header('Referrer-Policy', 'no-referrer');
   reply.header('X-Frame-Options', 'DENY');

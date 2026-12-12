@@ -267,7 +267,10 @@ function upgradeFactsIn(
     return null;
   }
   state.cache.set(key, { stamps, facts });
-  if (state.cache.size > CACHE_LIMIT) state.cache.delete(state.cache.keys().next().value);
+  if (state.cache.size > CACHE_LIMIT) {
+    const oldest = state.cache.keys().next().value;
+    if (oldest !== undefined) state.cache.delete(oldest);
+  }
   return facts;
 }
 

@@ -18,7 +18,7 @@ export type AiAddError = (message: string, field?: string, extra?: AiErrorExtra)
 /** 归一化错误明细（field 定位 + message + 附加信息）。 */
 export type AiErrorDetail = {
   field?: string;
-  message?: string;
+  message: string;
   index?: number;
   length?: number;
   [key: string]: unknown;

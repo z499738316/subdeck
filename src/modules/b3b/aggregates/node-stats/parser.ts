@@ -19,7 +19,7 @@ interface ParseOptions {
   isClosed?: (() => boolean) | null;
 }
 
-function createCheckpoint({ clock, timeoutMs, isClosed }: ParseOptions) {
+function createCheckpoint({ clock = Date.now, timeoutMs, isClosed }: ParseOptions) {
   const deadline = Number(clock()) + Number(timeoutMs);
   return async () => {
     if (typeof isClosed === 'function' && isClosed()) {

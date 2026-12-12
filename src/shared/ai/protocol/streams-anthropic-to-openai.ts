@@ -137,7 +137,7 @@ export class AnthropicToOpenAiStream {
     return buildOpenAiChunk(this.id, this.created, this.model, delta, finishReason);
   }
 
-  captureUsage(usage: AiTokenUsage | null): void {
+  captureUsage(usage: AiTokenUsage | null | undefined): void {
     if (!usage || typeof usage !== 'object') return;
     // 上游给出 input_tokens 时以实际值为准；没有给出时保留调用方的估算兜底。
     if (usage.input_tokens != null) {

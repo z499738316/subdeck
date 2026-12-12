@@ -42,10 +42,10 @@ export async function probeTvboxTargetWithDeps(
   const isTargetTimedOut = () => Boolean(options.isTargetTimedOut?.());
 
   let attempts = 0;
-  let last: TvboxFetchOutcome = null;
+  let last: TvboxFetchOutcome | null = null;
   while (attempts < 2) {
     attempts += 1;
-    last = await fetchTvboxWithRedirects(
+    const result = await fetchTvboxWithRedirects(
       target,
       {
         userAgent,
@@ -59,8 +59,9 @@ export async function probeTvboxTargetWithDeps(
       },
       deps,
     );
-    last.attempts = attempts;
-    if (!isRetryable(last)) break;
+    result.attempts = attempts;
+    last = result;
+    if (!isRetryable(result)) break;
     if (attempts >= 2) break;
     if (isCancelled() || isRunTimedOut() || isTargetTimedOut()) break;
     const wait = Math.min(deps.getTiming().retryDelayMs, Math.max(0, deadlineAt - Date.now()));
@@ -71,5 +72,7 @@ export async function probeTvboxTargetWithDeps(
       break;
     }
   }
+  // 循环至少执行一次且赋值成功才会走到这里（fetch 抛错则整函数抛出），守卫不可达。
+  if (!last) throw new TypeError('probe 结果缺失');
   return last;
 }

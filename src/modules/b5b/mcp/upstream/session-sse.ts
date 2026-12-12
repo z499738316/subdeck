@@ -9,7 +9,7 @@ import {
   UpstreamError,
   withTimeout,
 } from './upstream-http.js';
-import type { SessionRequestOptions, UpstreamDeps } from './upstream-http.js';
+import type { ResolvedUpstreamDeps, SessionRequestOptions } from './upstream-http.js';
 import {
   isResponseFor,
   jsonRpcRequest,
@@ -28,7 +28,7 @@ export interface PendingWaiter {
 }
 
 export class SseSession {
-  declare deps: UpstreamDeps;
+  declare deps: ResolvedUpstreamDeps;
   declare target: string;
   declare config: McpConfig;
   declare timeoutMs: number;
@@ -47,7 +47,7 @@ export class SseSession {
   declare reconnectCompletion: Promise<void> | null;
   declare pump?: Promise<void>;
 
-  constructor(deps: UpstreamDeps, target: string, config: McpConfig, timeoutMs: number) {
+  constructor(deps: ResolvedUpstreamDeps, target: string, config: McpConfig, timeoutMs: number) {
     this.deps = deps;
     this.target = target;
     this.config = config;

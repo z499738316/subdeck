@@ -23,7 +23,7 @@ const S = SCHEMAS;
 /** 工具配置 seam：GET/PUT 会回填 server 快照（运行期原地赋值）。 */
 interface ToolsConfigLike {
   server?: { name?: unknown } | null;
-  tools?: Array<{ enabled?: unknown }>;
+  tools: Array<{ enabled?: unknown }>;
   totalToolCount?: unknown;
   [key: string]: unknown;
 }
@@ -96,7 +96,7 @@ interface RouteContext {
 interface RouteRequest {
   body?: Record<string, unknown>;
   query?: Record<string, unknown>;
-  params?: Record<string, string>;
+  params: Record<string, string>;
   headers?: Record<string, unknown>;
   auth?: { kind?: unknown; permission?: unknown };
   id?: unknown;

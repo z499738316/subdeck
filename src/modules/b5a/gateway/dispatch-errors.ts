@@ -19,14 +19,15 @@ interface HttpErrorExtra {
 export function createSendFailure(nonChatInbound: boolean, sendGatewayError: SendGatewayError) {
   return (err: unknown, fallbackMessage = '网关内部错误') => {
     if (err instanceof AiUpstreamError || err instanceof HttpError) {
-      const budgetHeaders = (err?.extra as HttpErrorExtra | undefined)?.headers || {};
+      const budgetHeaders: Record<string, string> =
+        (err?.extra as HttpErrorExtra | undefined)?.headers || {};
       const errorExtra = (err?.extra as HttpErrorExtra | undefined)?.error || null;
       const detail =
         nonChatInbound && err instanceof AiUpstreamError && err.detail
           ? sanitizeUpstreamError(String(err.detail), [], [], 2048)
           : '';
       const message = detail ? `${err.message}：${detail}` : err.message;
-      const retryHeader =
+      const retryHeader: Record<string, string> =
         err instanceof AiUpstreamError && err.status === 429 && err.retryAfter
           ? { 'Retry-After': err.retryAfter }
           : {};

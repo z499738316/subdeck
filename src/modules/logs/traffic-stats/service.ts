@@ -129,7 +129,9 @@ function createStatsCache<T>() {
         value: structuredClone(value),
       });
       while (statsCache.size > STATS_CACHE_MAX_ENTRIES) {
-        statsCache.delete(statsCache.keys().next().value);
+        const oldest = statsCache.keys().next().value;
+        if (oldest === undefined) break;
+        statsCache.delete(oldest);
       }
     },
   };
@@ -168,7 +170,9 @@ function querySeries(
         ORDER BY bucket`,
     )
     .all(since) as SeriesSqlRow[]; // SQL 列形状（bucket/requests/bytes/errors）
-  const byBucket = new Map(seriesRows.map((row): [string, SeriesSqlRow] => [row.bucket, row]));
+  const byBucket = new Map<string | null | undefined, SeriesSqlRow>(
+    seriesRows.map((row): [string | null | undefined, SeriesSqlRow] => [row.bucket, row]),
+  );
   return buckets.map((bucket) => {
     const row = byBucket.get(bucket.key);
     return {
@@ -280,7 +284,9 @@ function buildAiSeries(
   buckets: ReadonlyArray<StatsBucket>,
   aiSeriesRows: ReadonlyArray<AiSeriesRow>,
 ) {
-  const aiByBucket = new Map(aiSeriesRows.map((row): [string, AiSeriesRow] => [row.bucket, row]));
+  const aiByBucket = new Map<string | null | undefined, AiSeriesRow>(
+    aiSeriesRows.map((row): [string | null | undefined, AiSeriesRow] => [row.bucket, row]),
+  );
   return buckets.map((bucket) => {
     const row = aiByBucket.get(bucket.key);
     const input = nonNegInt(row?.billable_input_tokens);

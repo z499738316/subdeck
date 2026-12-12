@@ -102,6 +102,10 @@ async function handleSetup(request: RouteRequest, reply: RouteReply, context: Ro
   if (!status.available) {
     throw createApiError(409, 'two_factor_unavailable', '两步验证不可用：缺少 secret.key');
   }
+  if (typeof service.twoFactorBeginSetup !== 'function') {
+    // base 在此处调用未定义成员同样抛 TypeError（500 固定错误体）。
+    throw new TypeError('service.twoFactorBeginSetup is not a function');
+  }
   const result = service.twoFactorBeginSetup();
   if (!result.ok) {
     if (result.reason === 'already_enabled') {
@@ -131,6 +135,10 @@ async function handleSetup(request: RouteRequest, reply: RouteReply, context: Ro
 
 async function handleEnable(request: RouteRequest, reply: RouteReply, context: RouteContext) {
   const service = await context.getAuthService();
+  if (typeof service.twoFactorConfirmSetup !== 'function') {
+    // base 在此处调用未定义成员同样抛 TypeError（500 固定错误体）。
+    throw new TypeError('service.twoFactorConfirmSetup is not a function');
+  }
   const result = service.twoFactorConfirmSetup(request.body?.code);
   if (!result.ok) {
     if (result.reason === 'no_pending') {
@@ -141,6 +149,11 @@ async function handleEnable(request: RouteRequest, reply: RouteReply, context: R
     }
     throw createApiError(400, 'invalid_code', '验证码不正确');
   }
+  const recoveryCodes = result.recoveryCodes;
+  // base 在 ok 但缺 recoveryCodes 时同样抛 TypeError（500 固定错误体）。
+  if (!Array.isArray(recoveryCodes)) {
+    throw new TypeError('result.recoveryCodes is not iterable');
+  }
   const username = await adminUsername(context);
   writeAudit(
     context,
@@ -149,18 +162,22 @@ async function handleEnable(request: RouteRequest, reply: RouteReply, context: R
     {
       targetType: 'auth',
       targetName: username,
-      detail: { recoveryCodes: result.recoveryCodes.length },
+      detail: { recoveryCodes: recoveryCodes.length },
     },
     username,
   );
   reply.header('Cache-Control', 'no-store');
-  sendData(reply, { enabled: true, recoveryCodes: result.recoveryCodes });
+  sendData(reply, { enabled: true, recoveryCodes });
 }
 
 async function handleDisable(request: RouteRequest, reply: RouteReply, context: RouteContext) {
   const service = await context.getAuthService();
   if (!(await service.verifyAdminPassword(request.body?.password))) {
     throw createApiError(400, 'invalid_current_password', '当前密码不正确');
+  }
+  if (typeof service.twoFactorDisable !== 'function') {
+    // base 在此处调用未定义成员同样抛 TypeError（500 固定错误体）。
+    throw new TypeError('service.twoFactorDisable is not a function');
   }
   const result = service.twoFactorDisable(request.body?.code);
   if (!result.ok) {

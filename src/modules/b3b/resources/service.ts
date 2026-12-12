@@ -7,6 +7,7 @@ import {
   normalizeSourceInterval,
 } from './intervals.js';
 import { normalizeAiModelConfig as normalizeAiModelConfigBase } from './ai-config/model-config.js';
+import type { AiConfigExisting, AiConfigInput, AiConfigOptions } from './ai-config/model-config.js';
 import { buildNormalizeDeps } from './normalize.js';
 import { createVersionStore } from './versions.js';
 import { createKeyTestRunner } from './ai.js';
@@ -48,7 +49,10 @@ import type { ImportPreviewInput, PreviewQuery } from './import-preview.js';
 import type { TvboxTemplatesInput } from './tvbox.js';
 
 /** 出站 fetch seam（默认 infra/outbound-http 的 outboundFetch）。 */
-export type FetchLike = (input: unknown, init?: unknown) => Promise<unknown>;
+export type FetchLike = (
+  input: unknown,
+  init?: Parameters<typeof outboundFetch>[1],
+) => Promise<unknown>;
 
 export interface ResourcesContext {
   db: PlatformDatabase;
@@ -99,11 +103,23 @@ export interface ResourcesServices {
 }
 
 /** 3.0 管理端只做表达式可求值校验，不读取 holidays 库；缺省走内置样例日历。 */
-function normalizeAiModelConfig(input: unknown, existing: unknown, options: unknown) {
+function normalizeAiModelConfig(
+  input: AiConfigInput,
+  existing: AiConfigExisting | null,
+  options: AiConfigOptions,
+) {
   return normalizeAiModelConfigBase(input, existing, options, {
     loadHolidayCalendar: (): undefined => undefined,
   });
 }
+
+type ResourcesContextInput = {
+  db: PlatformDatabase;
+  crypto: B3bCrypto;
+  fetchImpl: FetchLike;
+  clock: () => number;
+  aiTestTimeoutMs: number;
+};
 
 function buildContext({
   db,
@@ -111,7 +127,7 @@ function buildContext({
   fetchImpl,
   clock,
   aiTestTimeoutMs,
-}: ResourcesServiceOptions): ResourcesContext {
+}: ResourcesContextInput): ResourcesContext {
   return {
     db,
     crypto,
@@ -141,6 +157,8 @@ export function createResourcesServices({
   clock = Date.now,
   aiTestTimeoutMs = 30_000,
 }: ResourcesServiceOptions = {}): ResourcesServices {
+  if (!db) throw new Error('createResourcesServices 需要 db');
+  if (!crypto) throw new Error('createResourcesServices 需要 crypto');
   const ctx = buildContext({ db, crypto, fetchImpl, clock, aiTestTimeoutMs });
   return {
     db,

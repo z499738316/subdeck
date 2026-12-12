@@ -31,13 +31,18 @@ import {
   reconcileMaintenanceEndings,
 } from './maintenance-notify.js';
 import { iso, setTimer } from './tasks-support.js';
-import type { DispatchSeam, DispatchSeamInput, LogSink, MonitorLike } from './monitor-notify.js';
-import type { PlatformDatabase, SqlValue } from '../../types/db.js';
+import type { DispatchSeam, DispatchSeamInput, LogSink } from './monitor-notify.js';
+import type { PlatformDatabase, SqlRow, SqlValue } from '../../types/db.js';
 
 const MAX_ROWS_PER_CYCLE = 10;
 const MAX_UNSUPPORTED_PER_CYCLE = 2;
 const CAPABILITY_TTL_MS = 60_000;
 const TICK_MS = 5000;
+
+/** catch 变量（unknown）的异常对象边界视图：只读取既有 message。 */
+function errLike(err: unknown) {
+  return err as { message?: unknown } | null | undefined;
+}
 
 const ROW_COLUMNS = `id, name, group_name, type, target_cipher, method, expected_status,
   interval_seconds, timeout_seconds, retries, notify_enabled, enabled, status,
@@ -57,17 +62,25 @@ export interface ProbeDeps {
   ensurePingCapability?: (deps: ProbeDeps) => unknown;
 }
 
-interface MonitorRow extends MonitorLike {
-  target_cipher?: string | null;
-  method?: string | null;
-  expected_status?: number | null;
-  interval_seconds?: number | null;
-  timeout_seconds?: number | null;
-  retries?: number | null;
-  target_version?: SqlValue;
-  assertions_json?: string | null;
-  cert_expires_at?: string | null;
-  last_checked_at?: string | null;
+/** service_monitors 调度行（SELECT 列见 ROW_COLUMNS / SELECT *；NOT NULL 列按 schema 收紧）。 */
+interface MonitorRow extends SqlRow {
+  id: number;
+  name: string;
+  group_name: string;
+  type: string;
+  target_cipher: string;
+  method: string;
+  expected_status: number;
+  interval_seconds: number;
+  timeout_seconds: number;
+  retries: number;
+  notify_enabled: number;
+  enabled: number;
+  status: string;
+  last_checked_at: string | null;
+  target_version: SqlValue;
+  assertions_json: string | null;
+  cert_expires_at: string | null;
 }
 
 interface ProbeResult {
@@ -329,11 +342,13 @@ export function applyProbeResultTx(db: PlatformDatabase, input: ProbeInput): App
       input.checkedAt,
       Number(row.id),
     );
+    const monitor = db
+      .prepare('SELECT * FROM service_monitors WHERE id = ?')
+      .get(Number(row.id)) as MonitorRow;
     return {
       applied: true,
       prevStatus,
-      monitor: db.prepare('SELECT * FROM service_monitors WHERE id = ?').get(Number(row.id)) as
-        MonitorRow | undefined,
+      monitor,
     };
   });
 }
@@ -358,7 +373,7 @@ function markMonitorUnsupported(db: PlatformDatabase, row: MonitorRow, nowIso: s
 
 function logRowError(ctx: MonitorCycleContext, row: MonitorRow, err: unknown): void {
   try {
-    ctx.log?.warn?.('服务探测失败', { id: Number(row.id), error: errText(err) });
+    ctx.log?.warn?.('服务探测失败', { id: Number(row.id), error: errText(errLike(err)) });
   } catch {
     /* 日志失败不影响调度 */
   }
@@ -444,7 +459,7 @@ function pingSkipped(row: MonitorRow, capability: PingCapability | null): boolea
 
 function pingUnsupported(row: MonitorRow, capability: PingCapability | null): boolean {
   return (
-    String(row.type) === 'ping' && Boolean(capability?.checked) && capability.supported !== true
+    String(row.type) === 'ping' && Boolean(capability?.checked) && capability?.supported !== true
   );
 }
 
@@ -467,7 +482,7 @@ export async function runMonitorCycle(ctx: MonitorCycleContext): Promise<number>
   try {
     reconcileMaintenanceEndings({ db: ctx.db, notify: dispatch, nowMs });
   } catch (err) {
-    ctx.log?.warn?.('维护结束补发对账失败', { error: errText(err) });
+    ctx.log?.warn?.('维护结束补发对账失败', { error: errText(errLike(err)) });
   }
   const due = dueRows(ctx).filter((row) => isDueBySchedule(row, nowMs));
   // 能力未检测的 Ping 行与 unsupported 行单独限流：前者本轮无法处理、后者只是
@@ -512,7 +527,7 @@ function startMonitorScheduler(ctx: MonitorCycleContext): void {
     try {
       await runMonitorCycle(ctx);
     } catch (err) {
-      ctx.log?.warn?.('服务监控调度失败', { error: errText(err) });
+      ctx.log?.warn?.('服务监控调度失败', { error: errText(errLike(err)) });
     } finally {
       running = false;
     }

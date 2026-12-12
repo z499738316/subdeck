@@ -242,9 +242,11 @@ function filterItems(
   items: BookSourceViewItem[],
   query: { status?: string; q?: unknown },
 ): BookSourceViewItem[] {
-  const status = ['pass', 'suspect', 'unknown', 'unchecked'].includes(query.status)
-    ? query.status
-    : 'all';
+  const status =
+    typeof query.status === 'string' &&
+    ['pass', 'suspect', 'unknown', 'unchecked'].includes(query.status)
+      ? query.status
+      : 'all';
   const keyword = String(query.q || '')
     .trim()
     .toLowerCase()
@@ -291,7 +293,7 @@ function allCollections(
   db: PlatformDatabase,
 ): Array<{ id: number; name: string; enabled: boolean }> {
   return listResourceRowsByKind(db, LEGADO_BOOK_SOURCE_KIND).map(
-    (row: { id?: unknown; name?: string; enabled?: unknown }) => ({
+    (row: { id?: unknown; name: string; enabled?: unknown }) => ({
       id: Number(row.id),
       name: row.name,
       enabled: Boolean(row.enabled),

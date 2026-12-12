@@ -66,7 +66,7 @@ export type NormalizeState = {
   sourceUrl: string;
   sourceAutoUpdate: boolean;
   sourceInterval: number;
-  enabled: boolean;
+  enabled: boolean | undefined;
   ai?: ResourceWriteAi | null;
 };
 

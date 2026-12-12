@@ -63,8 +63,12 @@ function registerStream(
     endpointKey: endpointKey(endpointType, endpointId),
     heartbeat: null,
   };
-  if (!registry.streamsByToken.has(tokenId)) registry.streamsByToken.set(tokenId, new Set());
-  registry.streamsByToken.get(tokenId).add(entry);
+  let tokenStreams = registry.streamsByToken.get(tokenId);
+  if (!tokenStreams) {
+    tokenStreams = new Set();
+    registry.streamsByToken.set(tokenId, tokenStreams);
+  }
+  tokenStreams.add(entry);
   registry.allStreams.add(entry);
   res.on('close', () => {
     if (entry.heartbeat) clearInterval(entry.heartbeat);

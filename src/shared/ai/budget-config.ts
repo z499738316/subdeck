@@ -137,7 +137,7 @@ export function budgetRetentionCutoff(periodType: unknown, nowMs: unknown = Date
 function normalizeLimit(
   value: unknown,
   { field, integer = false, max }: { field: string; integer?: boolean; max: number },
-) {
+): { value: number | null } | { error: string; field: string } {
   if (value === undefined || value === null) return { value: null };
   if (typeof value === 'string') {
     const text = value.trim();
@@ -193,7 +193,7 @@ function normalizeBudgetLimits(
     ['monthlyCost', false, AI_BUDGET_COST_MAX],
   ] as Array<[AiBudgetLimitKey, boolean, number]>) {
     const result = normalizeLimit(raw[key], { field: key, integer, max });
-    if (result.error) {
+    if ('error' in result) {
       const label = key === 'dailyTokens' || key === 'monthlyTokens' ? 'Token 限额' : '费用限额';
       fallbackValue(`${label}${result.error}`, key);
       value[key] = null;
@@ -215,7 +215,7 @@ function normalizeSoftPercent(
     integer: true,
     max: 95,
   });
-  if (soft.error || soft.value === null || soft.value < 50) {
+  if ('error' in soft || soft.value === null || soft.value < 50) {
     fallbackValue('软阈值必须是 50–95 的整数', 'softPercent');
     return AI_BUDGET_DEFAULT_SOFT_PERCENT;
   }
@@ -396,7 +396,7 @@ export function evaluateBudgetUsage(
  */
 export function budgetAlertLevel(
   budget: unknown,
-  usage: AiBudgetUsage | null | undefined,
+  usage: AiBudgetUsage | undefined,
   { enforcement = true, tokenBudget = true }: { enforcement?: unknown; tokenBudget?: unknown } = {},
 ): (AiBudgetWorst & { level: string }) | null {
   if (!enforcement) return null;

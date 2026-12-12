@@ -7,20 +7,20 @@ export interface AggregateRow extends SqlRow {
   id: number;
   slug: string;
   name: string;
-  collection?: string;
-  rule_ids?: string;
-  rule_policies?: string;
-  options?: string;
-  access_token?: string | null;
-  access_keys_migrated?: number;
-  enabled?: number;
-  revision?: number;
-  expires_at?: string | null;
-  created_at?: string;
-  updated_at?: string;
-  kind?: string;
-  config?: string;
-  hidden?: number;
+  collection: string;
+  rule_ids: string;
+  rule_policies: string;
+  options: string;
+  access_token: string | null;
+  access_keys_migrated: number;
+  enabled: number;
+  revision: number;
+  expires_at: string | null;
+  created_at: string;
+  updated_at: string;
+  kind: string;
+  config: string;
+  hidden: number;
 }
 
 export interface AggregateWriteValue {
@@ -29,8 +29,8 @@ export interface AggregateWriteValue {
   kind?: string;
   collection?: string;
   ruleIds?: unknown[];
-  rulePolicies?: Record<string, unknown>;
-  options?: Record<string, unknown>;
+  rulePolicies?: Record<string, unknown> | null;
+  options?: Record<string, unknown> | null;
   config?: Record<string, unknown>;
   accessToken?: string | null;
   enabled?: unknown;

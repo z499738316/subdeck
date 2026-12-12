@@ -21,7 +21,7 @@ import {
 import type { ParsedRuleEntry } from './parse.js';
 
 interface RuleTarget {
-  name: string;
+  name: string | undefined;
   enabled: boolean;
   valid: boolean;
 }
@@ -79,7 +79,7 @@ function resolveRuleTarget(
   addError: ProfileAddError,
   deps: ProfileNormalizeDeps,
 ): RuleTarget {
-  let name = entry.name;
+  let name: string | undefined = entry.name;
   let enabled = true;
   let valid = true;
   if (entry.type === 'aggregate') {

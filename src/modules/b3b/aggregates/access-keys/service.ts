@@ -174,11 +174,13 @@ function createKey(
       return inserted;
     });
   } catch (err) {
-    if (err?.code === 'SQLITE_CONSTRAINT_UNIQUE')
+    const error = err as { code?: unknown } | null | undefined;
+    if (error?.code === 'SQLITE_CONSTRAINT_UNIQUE')
       throw conflictError('body.name', '同名密钥已存在');
     throw err;
   }
   const row = ctx.repository.findRow(aggregate.id, id);
+  if (!row) throw new TypeError('密钥写入后回读失败');
   return {
     key: keyView(row, aggregate.kind),
     secret: value,
@@ -241,6 +243,8 @@ function updateKey(
   // 关闭配额立即丢弃该密钥的窗口/并发计数；重新开启从开启时刻从零开始。
   if (quotaToggled) forgetQuota(ctx, row.id);
   const updated = ctx.repository.findRow(aggregate.id, row.id);
+  // 更新后回读；缺行属数据库异常（base 在 keyView 读空行抛 TypeError，500）。
+  if (!updated) throw new TypeError('密钥回读失败');
   const quotaAudit = fields.includes('quota')
     ? {
         enabled: quota.enabled,
@@ -269,6 +273,8 @@ function setEnabled(
     refreshMirror(ctx, aggregate.id);
   });
   const updated = ctx.repository.findRow(aggregate.id, row.id);
+  // 更新后回读；缺行属数据库异常（base 在 keyView 读空行抛 TypeError，500）。
+  if (!updated) throw new TypeError('密钥回读失败');
   return {
     key: keyView(updated, aggregate.kind),
     audit: auditKey(updated, aggregate, ['enabled']),
@@ -302,6 +308,8 @@ function rotate(
     refreshMirror(ctx, aggregate.id);
   });
   const updated = ctx.repository.findRow(aggregate.id, row.id);
+  // 轮换后回读；缺行属数据库异常（base 在 keyView 读空行抛 TypeError，500）。
+  if (!updated) throw new TypeError('密钥回读失败');
   return {
     key: keyView(updated, aggregate.kind),
     secret: value,
@@ -382,10 +390,11 @@ function recordUsage(ctx: AccessKeyContext, keyId: unknown): void {
   try {
     ctx.repository.touchUsage(keyId, ctx.clock());
   } catch (err) {
+    const error = err as { name?: unknown; code?: unknown } | null | undefined;
     ctx.logger.warn('密钥统计写入失败', {
       keyId: Number(keyId),
-      name: err?.name,
-      code: err?.code,
+      name: error?.name,
+      code: error?.code,
     });
   }
 }

@@ -26,8 +26,13 @@ export const RATE_EXPORT = { max: 10, windowMs: 60_000, key: 'ip' };
 
 /** Fastify 请求 seam：本文件只读取 params/raw（schema/guard 负责校验）。 */
 interface RouteRequest {
-  params?: Record<string, string>;
-  raw: unknown;
+  params: Record<string, string>;
+  raw: {
+    url?: string;
+    headers?: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string; [key: symbol]: unknown };
+    connection?: { remoteAddress?: string };
+  };
 }
 
 /**
@@ -130,8 +135,13 @@ export function filterAuditDetail(action: string, detail?: Record<string, unknow
 
 /** 公开地址由组合根注入的 B4 seam 解析；服务层不 import 旧 infra。 */
 export function publicInfoFor(context: PublicInfoContext, request: RouteRequest) {
-  const configured = context.b5b.getPublicBaseUrlSetting();
-  return context.b5b.publicUrl.resolvePublicUrl(request.raw, { configured });
+  const b5b = context.b5b;
+  // 公开地址由组合根注入；缺失时 base 同样 TypeError（500 固定错误体）。
+  if (!b5b || typeof b5b.getPublicBaseUrlSetting !== 'function' || !b5b.publicUrl) {
+    throw new TypeError('b5b 公开地址 seam 未注入');
+  }
+  const configured = b5b.getPublicBaseUrlSetting();
+  return b5b.publicUrl.resolvePublicUrl(request.raw, { configured });
 }
 
 export function publicMeta(context: PublicInfoContext, request: RouteRequest) {

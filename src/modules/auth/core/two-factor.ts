@@ -125,7 +125,7 @@ function normalizeRecovery(code: unknown): string {
     .replace(/[\s-]/g, '');
 }
 
-function hashRecovery(code: unknown, key: string | Buffer): string {
+function hashRecovery(code: unknown, key: string | Buffer | undefined): string {
   return createHmac('sha256', key || '')
     .update(normalizeRecovery(code))
     .digest('hex');
@@ -165,6 +165,7 @@ function remainingRecovery(settings: SettingsStore): number {
 
 function decryptSecret(crypto: TwoFactorCrypto | null, cipher: string): string {
   if (!cipher) return '';
+  if (!crypto) return '';
   try {
     return String(crypto.decryptSecret(cipher) || '');
   } catch {
@@ -202,10 +203,14 @@ function pruneChallenges(
     if (!entry || entry.expires <= now) failures.delete(nonce);
   }
   while (used.size > CHALLENGE_MAX_ENTRIES) {
-    used.delete(used.keys().next().value);
+    const oldest = used.keys().next().value;
+    if (oldest === undefined) break;
+    used.delete(oldest);
   }
   while (failures.size > CHALLENGE_MAX_ENTRIES) {
-    failures.delete(failures.keys().next().value);
+    const oldest = failures.keys().next().value;
+    if (oldest === undefined) break;
+    failures.delete(oldest);
   }
 }
 
@@ -322,6 +327,7 @@ function confirmSetup(
   if (!cipher) return { ok: false, reason: 'no_pending' };
   const secret = decryptSecret(crypto, cipher);
   if (!secret) return { ok: false, reason: 'unavailable' };
+  if (!crypto) return { ok: false, reason: 'unavailable' };
   const step = findTotpStep(secret, code, { timestamp: now() });
   if (step === null) return { ok: false, reason: 'invalid_code' };
   const recoveryCodes = createRecoveryCodes();
@@ -410,6 +416,7 @@ export function createTwoFactor({
   crypto?: TwoFactorCrypto | null;
   now?: () => number;
 } = {}): TwoFactorService {
+  if (!settings) throw new TypeError('createTwoFactor 需要 settings');
   const used: Map<string, number> = new Map();
   const failures: Map<string, FailureEntry> = new Map();
   const ctx: ChallengeContext = { settings, crypto, used, failures, now };

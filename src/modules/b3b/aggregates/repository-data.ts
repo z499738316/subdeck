@@ -23,29 +23,29 @@ export interface HiddenLinkView {
 
 export interface ResourceRow extends SqlRow {
   id: number;
-  kind?: string;
-  slug?: string;
-  name?: string;
-  rule_type?: string;
-  behavior?: string;
-  format?: string;
-  content?: string;
-  source_url?: string;
-  enabled?: number;
-  revision?: number;
-  updated_at?: string;
-  tvbox_epg_template?: string;
-  tvbox_logo_template?: string;
-  ai_protocol?: string;
-  ai_base_url?: string;
-  ai_model?: string;
-  ai_models?: string;
-  ai_model_type?: string;
-  ai_endpoints?: string;
-  ai_capabilities?: string;
-  ai_type_config?: string;
-  ai_limits?: string;
-  ai_auth?: string;
+  kind: string;
+  slug: string;
+  name: string;
+  rule_type: string;
+  behavior: string;
+  format: string;
+  content: string;
+  source_url: string;
+  enabled: number;
+  revision: number;
+  updated_at: string;
+  tvbox_epg_template: string;
+  tvbox_logo_template: string;
+  ai_protocol: string;
+  ai_base_url: string;
+  ai_model: string;
+  ai_models: string;
+  ai_model_type: string;
+  ai_endpoints: string;
+  ai_capabilities: string;
+  ai_type_config: string;
+  ai_limits: string;
+  ai_auth: string;
 }
 
 export interface AggregateVersionRow extends SqlRow {
@@ -69,7 +69,7 @@ export interface VersionCleanupRow extends SqlRow {
 }
 
 export interface AggregateVersionInsert {
-  aggregateId: number;
+  aggregateId: unknown;
   versionNo: number;
   createdAt: string;
   actor?: string;
@@ -85,8 +85,8 @@ export interface ContentCacheRow extends SqlRow {
   format_id: string;
   bytes: number;
   cached_at: string;
-  last_failed_at?: string | null;
-  last_error?: string;
+  last_failed_at: string | null;
+  last_error: string | null;
 }
 
 export interface AggregateKeyCount {

@@ -118,7 +118,7 @@ function assertUniqueVersions(migrations: Migration[]): void {
 }
 
 /** 读取并校验迁移目录；返回按版本升序的迁移元数据（含 SQL）。 */
-export function readMigrations(dir: string): Migration[] {
+export function readMigrations(dir: string | undefined): Migration[] {
   if (typeof dir !== 'string' || dir.length === 0) {
     throw new PlatformError('INVALID_ARGUMENTS', 'readMigrations 需要迁移目录');
   }
@@ -131,11 +131,12 @@ function publicEntry(migration: Migration): MigrationEntry {
   return { version: migration.version, name: migration.name };
 }
 
-function isBusyError(err: { errcode?: number; message?: string } | null | undefined): boolean {
-  const message = String(err?.message || '');
+function isBusyError(err: unknown): boolean {
+  const error = err as { errcode?: number; message?: string } | null | undefined;
+  const message = String(error?.message || '');
   return (
-    err?.errcode === 5 ||
-    err?.errcode === 6 ||
+    error?.errcode === 5 ||
+    error?.errcode === 6 ||
     /database is locked|database table is locked|SQLITE_BUSY/i.test(message)
   );
 }
@@ -284,6 +285,9 @@ export function applyMigrations({
 }: ApplyMigrationsOptions = {}): { applied: MigrationEntry[]; skipped: MigrationEntry[] } {
   const timeout = validateBusyTimeout(busyTimeoutMs);
   const migrations = readMigrations(migrationsDir);
+  if (typeof databasePath !== 'string') {
+    throw new PlatformError('INVALID_ARGUMENTS', 'databasePath 必须是绝对路径');
+  }
   const { db } = openPlatformDatabase(databasePath, { busyTimeoutMs: timeout });
   try {
     assertInitializableDatabase(db);

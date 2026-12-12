@@ -96,20 +96,22 @@ export function isToolEnabled(
   tool: McpToolLike,
   prefs: Map<string, boolean>,
   categories: Map<string, boolean>,
-) {
+): boolean {
   if (!tool.mcpExposed || tool.risk === 'write') return false;
+  // 预置表值均为 boolean；`=== true` 仅收窄 Map.get 的 undefined，不改变真值判定外的结果。
   const categoryOn = categories.has(tool.category)
-    ? categories.get(tool.category)
+    ? categories.get(tool.category) === true
     : tool.category !== 'admin';
-  const selfOn = prefs.has(tool.name) ? prefs.get(tool.name) : toolDefaultEnabled(tool);
+  const selfOn = prefs.has(tool.name) ? prefs.get(tool.name) === true : toolDefaultEnabled(tool);
   return categoryOn && selfOn;
 }
 
 function profileToolNames(ctx: BuiltinContext, profileKey: unknown) {
-  return ctx.db
-    .prepare('SELECT tool_name FROM mcp_profile_tools WHERE profile_key = ? AND enabled = 1')
-    .all(String(profileKey))
-    .map((row: McpToolNameRow) => row.tool_name);
+  return (
+    ctx.db
+      .prepare('SELECT tool_name FROM mcp_profile_tools WHERE profile_key = ? AND enabled = 1')
+      .all(String(profileKey)) as McpToolNameRow[]
+  ).map((row) => row.tool_name);
 }
 
 function ensureProfiles(ctx: BuiltinContext) {
@@ -137,18 +139,17 @@ function ensureProfiles(ctx: BuiltinContext) {
 }
 
 function listProfiles(ctx: BuiltinContext) {
-  return ctx.db
-    .prepare('SELECT * FROM mcp_profiles ORDER BY id ASC')
-    .all()
-    .map((row: McpProfileRow) => ({
-      key: row.key,
-      name: row.name,
-      description: row.description,
-      readonly: Boolean(row.readonly),
-      toolCount: profileToolNames(ctx, row.key).length,
-      scopes: ['read'],
-      available: true,
-    }));
+  return (
+    ctx.db.prepare('SELECT * FROM mcp_profiles ORDER BY id ASC').all() as McpProfileRow[]
+  ).map((row) => ({
+    key: row.key,
+    name: row.name,
+    description: row.description,
+    readonly: Boolean(row.readonly),
+    toolCount: profileToolNames(ctx, row.key).length,
+    scopes: ['read'],
+    available: true,
+  }));
 }
 
 function getToolPrefs(ctx: BuiltinContext, serverId: unknown = BUILTIN_SERVER_ID) {

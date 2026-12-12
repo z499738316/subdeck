@@ -67,12 +67,12 @@ interface HopContext {
   contentType?: string;
 }
 
-interface HopResult {
-  outcome?: SubscriptionProbeOutcome;
-  response?: FetchResponseLike;
-  ttfbMs?: number;
-  contentType?: string;
-}
+/** 已拿到响应头的 hop 上下文（ttfb/contentType 必填）。 */
+type ResponseHopContext = HopContext & { ttfbMs: number; contentType: string };
+
+type HopOutcome =
+  | { outcome: SubscriptionProbeOutcome }
+  | { response: FetchResponseLike; ttfbMs: number; contentType: string };
 
 function parseNonNegativeInt(value: unknown): number | null {
   const text = String(value ?? '').trim();
@@ -151,7 +151,11 @@ const NETWORK_CODES = new Set([
 ]);
 const STORED_CODES = new Set([...TLS_CODES, ...DNS_CODES, ...NETWORK_CODES]);
 
-function collectCodes(err: ProbeErrorLike, out: string[] = [], depth = 0): string[] {
+function collectCodes(
+  err: ProbeErrorLike | null | undefined,
+  out: string[] = [],
+  depth = 0,
+): string[] {
   if (!err || depth > 4) return out;
   const code = String(err.code || '').toUpperCase();
   if (code) out.push(code);
@@ -162,14 +166,18 @@ function collectCodes(err: ProbeErrorLike, out: string[] = [], depth = 0): strin
   return out;
 }
 
-function classifySafeUrlError(err: ProbeErrorLike): string {
+function classifySafeUrlError(raw: unknown): string {
+  // 异常对象边界：catch 变量为 unknown，仅按原逻辑读取可选 message。
+  const err = raw as ProbeErrorLike | null | undefined;
   const message = String(err?.message || '');
   if (message.includes('内网') || message.includes('本地网络')) return 'blocked_private';
   if (message.includes('无法解析')) return 'dns';
   return 'invalid_url';
 }
 
-function classifyProbeError(err: ProbeErrorLike): { kind: string; errorCode: string } {
+function classifyProbeError(raw: unknown): { kind: string; errorCode: string } {
+  // 异常对象边界：catch 变量为 unknown，仅按原逻辑读取可选 name/code/cause。
+  const err = raw as ProbeErrorLike | null | undefined;
   const codes = collectCodes(err);
   const stored = codes.filter((code) => STORED_CODES.has(code));
   const pick = (allow: (code: string) => boolean) => stored.find(allow) || '';
@@ -234,7 +242,7 @@ function failedOutcome(
   });
 }
 
-async function requestHop(ctx: HopContext): Promise<HopResult> {
+async function requestHop(ctx: HopContext): Promise<HopOutcome> {
   const remaining = ctx.deadline - Date.now();
   if (remaining <= 0) return { outcome: failedOutcome(ctx, 'timeout') };
   const controller = new AbortController();
@@ -279,8 +287,8 @@ async function requestHop(ctx: HopContext): Promise<HopResult> {
 
 async function followRedirect(
   response: FetchResponseLike,
-  ctx: HopContext,
-): Promise<{ outcome?: SubscriptionProbeOutcome; current?: URL }> {
+  ctx: ResponseHopContext,
+): Promise<{ outcome: SubscriptionProbeOutcome } | { current: URL }> {
   if (response.body) await response.body.cancel().catch(() => {});
   if (ctx.redirects >= MAX_REDIRECTS) {
     return { outcome: failedOutcome(ctx, 'redirects', response.status) };
@@ -299,7 +307,7 @@ async function followRedirect(
 
 async function finalOutcome(
   response: FetchResponseLike,
-  ctx: HopContext,
+  ctx: ResponseHopContext,
 ): Promise<SubscriptionProbeOutcome> {
   if (response.body) await response.body.cancel().catch(() => {});
   const ok = response.status >= 200 && response.status < 300;
@@ -365,11 +373,11 @@ export function createSubscriptionProbe({
         signal,
       };
       const hop = await requestHop(ctx);
-      if (hop.outcome) return hop.outcome;
+      if ('outcome' in hop) return hop.outcome;
       const responseCtx = { ...ctx, ttfbMs: hop.ttfbMs, contentType: hop.contentType };
       if ([301, 302, 303, 307, 308].includes(hop.response.status)) {
         const redirect = await followRedirect(hop.response, responseCtx);
-        if (redirect.outcome) return redirect.outcome;
+        if ('outcome' in redirect) return redirect.outcome;
         current = redirect.current;
         redirects += 1;
         continue;

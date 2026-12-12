@@ -80,11 +80,11 @@ export interface NodeSummary {
 }
 
 export interface NodeSummaryLike {
-  nodeCount?: number;
+  nodeCount: number;
   dedupeCount?: number;
   duplicateCount?: number;
-  protocolCounts?: Record<string, unknown> | null;
-  regionCounts?: Record<string, unknown> | null;
+  protocolCounts: Record<string, unknown>;
+  regionCounts: Record<string, unknown>;
   partial?: unknown;
 }
 

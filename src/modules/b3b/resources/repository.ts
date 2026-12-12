@@ -16,54 +16,54 @@ import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
 /** resources 49 列（显式白名单，SELECT/INSERT 顺序即契约）。 */
 export interface ResourceRow extends SqlRow {
   id: number;
-  slug?: string;
-  name?: string;
-  kind?: string;
-  behavior?: string | null;
-  format?: string | null;
-  interval?: number | null;
-  description?: string | null;
-  content?: string | null;
-  enabled?: number | null;
-  revision?: number | null;
-  created_at?: string | null;
-  updated_at?: string | null;
-  source_url?: string | null;
-  source_auto_update?: number | null;
-  source_interval?: number | null;
-  source_synced_at?: string | null;
-  source_checked_at?: string | null;
-  source_error?: string | null;
-  rule_type?: string | null;
-  ai_protocol?: string | null;
-  ai_endpoints?: string | null;
-  ai_base_url?: string | null;
-  ai_model?: string | null;
-  ai_models?: string | null;
-  ai_model_type?: string | null;
-  ai_capabilities?: string | null;
-  ai_type_config?: string | null;
-  ai_limits?: string | null;
-  ai_auth?: string | null;
-  ai_allow_private?: number | null;
-  ai_thinking_policy?: string | null;
-  ai_price_input?: number | null;
-  ai_price_output?: number | null;
-  ai_price_cache_write?: number | null;
-  ai_price_cache_read?: number | null;
-  ai_price_request?: number | null;
-  ai_multiplier?: number | null;
-  ai_pricing_configured?: number | null;
-  ai_billing_mode?: string | null;
-  ai_billing_expression?: string | null;
-  ai_billing_unit?: string | null;
-  ai_billing_unit_size?: number | null;
-  ai_billing_unit_price?: number | null;
-  ai_budget?: string | null;
-  ai_key_strategy?: string | null;
-  tvbox_epg_template?: string | null;
-  tvbox_logo_template?: string | null;
-  merged_into?: number | null;
+  slug: string;
+  name: string;
+  kind: string;
+  behavior: string | null;
+  format: string | null;
+  interval: number | null;
+  description: string | null;
+  content: string | null;
+  enabled: number | null;
+  revision: number | null;
+  created_at: string | null;
+  updated_at: string | null;
+  source_url: string | null;
+  source_auto_update: number | null;
+  source_interval: number | null;
+  source_synced_at: string | null;
+  source_checked_at: string | null;
+  source_error: string | null;
+  rule_type: string | null;
+  ai_protocol: string | null;
+  ai_endpoints: string | null;
+  ai_base_url: string | null;
+  ai_model: string | null;
+  ai_models: string | null;
+  ai_model_type: string | null;
+  ai_capabilities: string | null;
+  ai_type_config: string | null;
+  ai_limits: string | null;
+  ai_auth: string | null;
+  ai_allow_private: number | null;
+  ai_thinking_policy: string | null;
+  ai_price_input: number | null;
+  ai_price_output: number | null;
+  ai_price_cache_write: number | null;
+  ai_price_cache_read: number | null;
+  ai_price_request: number | null;
+  ai_multiplier: number | null;
+  ai_pricing_configured: number | null;
+  ai_billing_mode: string | null;
+  ai_billing_expression: string | null;
+  ai_billing_unit: string | null;
+  ai_billing_unit_size: number | null;
+  ai_billing_unit_price: number | null;
+  ai_budget: string | null;
+  ai_key_strategy: string | null;
+  tvbox_epg_template: string | null;
+  tvbox_logo_template: string | null;
+  merged_into: number | null;
 }
 
 export interface ResourceListQuery {
@@ -108,32 +108,32 @@ export interface BudgetUsage {
 export interface TvboxLiveChannelRow extends SqlRow {
   id: number;
   resource_id: number;
-  channel_name?: string | null;
-  group_name?: string | null;
-  tvg_id?: string | null;
-  created_at?: string | null;
+  channel_name: string | null;
+  group_name: string | null;
+  tvg_id: string | null;
+  created_at: string | null;
 }
 
 export interface AggregatePreviewRow extends SqlRow {
   id: number;
-  slug?: string;
-  name?: string;
-  kind?: string;
-  rule_ids?: string | null;
-  config?: string | null;
-  enabled?: number | null;
-  updated_at?: string | null;
+  slug: string;
+  name: string;
+  kind: string;
+  rule_ids: string | null;
+  config: string | null;
+  enabled: number | null;
+  updated_at: string | null;
 }
 
 export interface RuleRow extends SqlRow {
   id: number;
-  name?: string;
-  slug?: string;
-  kind?: string;
-  rule_type?: string | null;
-  content?: string | null;
-  enabled?: number | null;
-  updated_at?: string | null;
+  name: string;
+  slug: string;
+  kind: string;
+  rule_type: string | null;
+  content: string | null;
+  enabled: number | null;
+  updated_at: string | null;
 }
 
 export const RESOURCE_COLUMNS = Object.freeze([
@@ -240,7 +240,8 @@ export function countResourceRows(
     params.push(like, like);
   }
   return Number(
-    db.prepare(`SELECT COUNT(*) AS n FROM resources WHERE ${where.join(' AND ')}`).get(...params).n,
+    db.prepare(`SELECT COUNT(*) AS n FROM resources WHERE ${where.join(' AND ')}`).get(...params)
+      ?.n,
   );
 }
 
@@ -281,9 +282,10 @@ export function allocateResourceSlugV3(
   const taken = (candidate: string) =>
     (typeof exists === 'function' ? exists(candidate) : false) || resourceSlugTaken(db, candidate);
   try {
-    return allocateSlug({ prefix: resourceSlugPrefix(kind, ruleType), exists: taken });
+    return allocateSlug({ prefix: resourceSlugPrefix(kind ?? '', ruleType), exists: taken });
   } catch (err) {
-    if (err?.code === 'SLUG_COLLISION_EXHAUSTED') {
+    const error = err as { code?: unknown } | null | undefined;
+    if (error?.code === 'SLUG_COLLISION_EXHAUSTED') {
       throw new HttpError(409, '公开链接生成冲突过多，请稍后重试', {
         code: 'conflict',
       });
@@ -303,6 +305,7 @@ export function validateSubmittedSlug(slug: unknown, errors: string[]): string {
 }
 
 function jsonString(value: string | null | undefined, fallback: unknown): unknown {
+  if (value === null || value === undefined) return fallback;
   try {
     const parsed = JSON.parse(value);
     return parsed === null || parsed === undefined ? fallback : parsed;

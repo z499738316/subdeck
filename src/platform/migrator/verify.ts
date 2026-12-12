@@ -32,7 +32,10 @@ function tableExists(db: PlatformDatabase, table: string): boolean {
 
 export function countRows(db: PlatformDatabase, table: string): number {
   if (!tableExists(db, table)) return 0;
-  return Number(db.prepare(`SELECT COUNT(*) AS count FROM ${quoteIdent(table)}`).get().count);
+  const row = db.prepare(`SELECT COUNT(*) AS count FROM ${quoteIdent(table)}`).get() as {
+    count: number;
+  };
+  return Number(row.count);
 }
 
 function fail(code: string, message: string, extra: Record<string, unknown> = {}): PlatformError {
@@ -202,9 +205,10 @@ function probeTable(db: PlatformDatabase, table: string): void {
   db.exec('BEGIN IMMEDIATE');
   try {
     db.exec('PRAGMA defer_foreign_keys = ON');
-    const max = Number(
-      db.prepare(`SELECT COALESCE(MAX(rowid), 0) AS max FROM ${quoteIdent(table)}`).get().max,
-    );
+    const maxRow = db
+      .prepare(`SELECT COALESCE(MAX(rowid), 0) AS max FROM ${quoteIdent(table)}`)
+      .get() as { max: number };
+    const max = Number(maxRow.max);
     const info = db.prepare(sql).run(...required.map((column) => probeValue(column, booleans)));
     const inserted = Number(info.lastInsertRowid);
     if (!(inserted > max)) {

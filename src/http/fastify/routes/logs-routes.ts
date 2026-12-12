@@ -18,7 +18,8 @@ import { sendBody, sendData } from './route-helpers.js';
 /** 审计导出 seam：rows 直接交给 CSV 序列化。 */
 interface AuditExportResultLike {
   range: unknown;
-  rows: Parameters<typeof auditRowsToCsv>[0];
+  // 导出服务恒返回数组（auditRowsToCsv 的 null 形参只为兼容空输入）。
+  rows: NonNullable<Parameters<typeof auditRowsToCsv>[0]>;
   truncated: unknown;
 }
 

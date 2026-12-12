@@ -43,12 +43,10 @@ export interface TokenContext {
   lastUsedMemo: Map<number, number>;
 }
 
-/** Bearer 认证结果（reason 为 unauthorized/token_expired）。 */
-export interface AuthenticateResult {
-  ok: boolean;
-  reason?: string;
-  token?: McpTokenRow;
-}
+/** Bearer 认证结果（ok=true 必带 token；reason 为 unauthorized/token_expired）。 */
+export type AuthenticateResult =
+  | { ok: true; token: McpTokenRow; reason?: undefined }
+  | { ok: false; reason: string; token?: undefined };
 
 /** 公开 Token 视图（永不包含 hash/明文）。 */
 export interface PublicTokenView {
@@ -308,9 +306,12 @@ function createToken(ctx: TokenContext, input: TokenCreateInput = {}, { endpoint
       expiresAt,
       nowIso(ctx.clock),
     );
+  // 刚写入/更新的行必存在；缺行属数据库异常。
+  const created = getRow(ctx, result.lastInsertRowid);
+  if (!created) throw new TypeError('Token 不存在');
   return {
     plaintext: plain,
-    item: publicTokenRow(getRow(ctx, result.lastInsertRowid), ctx.clock),
+    item: publicTokenRow(created, ctx.clock),
   };
 }
 
@@ -327,9 +328,11 @@ function rotateToken(ctx: TokenContext, id: unknown) {
       'UPDATE mcp_tokens SET token_prefix = ?, token_hash = ?, revoked_at = NULL, enabled = 1 WHERE id = ?',
     )
     .run(plain.slice(0, MCP_TOKEN_PREFIX_LENGTH), hashToken(plain), Number(row.id));
+  const rotated = getRow(ctx, row.id);
+  if (!rotated) throw new TypeError('Token 不存在');
   return {
     plaintext: plain,
-    item: publicTokenRow(getRow(ctx, row.id), ctx.clock),
+    item: publicTokenRow(rotated, ctx.clock),
     previousPrefix: row.token_prefix,
   };
 }
@@ -342,7 +345,9 @@ function revokeToken(ctx: TokenContext, id: unknown) {
       .prepare('UPDATE mcp_tokens SET revoked_at = ?, enabled = 0 WHERE id = ?')
       .run(nowIso(ctx.clock), Number(row.id));
   }
-  return publicTokenRow(getRow(ctx, row.id), ctx.clock);
+  const revoked = getRow(ctx, row.id);
+  if (!revoked) throw new TypeError('Token 不存在');
+  return publicTokenRow(revoked, ctx.clock);
 }
 
 function revokeEndpoint(ctx: TokenContext, endpointType: unknown, endpointId: unknown) {
@@ -374,7 +379,7 @@ export function createTokenService({
   clock?: () => number;
   crypto?: McpCryptoService | null;
 } = {}) {
-  if (!db) throw new Error('createTokenService 需要 db');
+  if (!db || !crypto) throw new Error('createTokenService 需要 db');
   const ctx: TokenContext = { db, clock, crypto, lastUsedMemo: new Map() };
   return {
     hashToken,

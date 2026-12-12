@@ -21,33 +21,49 @@ import {
 } from '../../../../shared/ai/models.js';
 import type { PlatformDatabase } from '../../../../types/db.js';
 import type { AiModelEntry, AiRowPricing } from '../../../../types/ai.js';
+import type { ResourceRow } from '../repository.js';
 import type { AiView, ResourceView } from '../view.js';
-import type { BuildVersionRowInput, VersionMeta } from '../versions.js';
+import type { BuildVersionRowInput, VersionMeta, VersionRow } from '../versions.js';
 import type { AiPayloadFlags, PayloadAi, VersionPayload, VersionResource } from './payload.js';
+
+type VersionInsertRow = {
+  resource_id: number;
+  version_no: number;
+  created_at: string;
+  actor: string;
+  source: string;
+  content_bytes: number;
+  content_hash: string;
+  summary: string;
+  restored_from_version_no: number | null;
+  payload_version: number;
+  ai_flags: string | null;
+  payload_encrypted: string;
+};
 
 /** 恢复依赖：db 与根门面窄接线注入的共享 helper（运行期契约不变）。 */
 export type RestoreDeps = {
   db: PlatformDatabase;
-  findResourceRowById: (id: unknown) => RestoreResourceRow | null;
-  rowToResource: (row: unknown) => ResourceView | null;
-  requireResource: (id: unknown) => ResourceView | null;
+  findResourceRowById: (id: unknown) => ResourceRow | null;
+  rowToResource: (row: ResourceRow) => ResourceView;
+  requireResource: (id: unknown) => ResourceView;
   parsePositiveInt: (value: unknown, fallback?: number | null) => number | null;
   versionError: (status: number, code: string, message: string) => Error;
-  decryptVersionPayload: (row: unknown) => VersionPayload | null;
+  decryptVersionPayload: (row: VersionRow | null | undefined) => VersionPayload | null;
   normalizePayloadKind: (resource: VersionResource | null | undefined) => string;
   VERSIONED_KINDS: Set<string>;
   buildVersionPayload: (resource: VersionResource) => VersionPayload;
   versionPayloadHash: (payload: VersionPayload | null | undefined) => string;
   aiFlagsForPayload: (payload: VersionPayload | null | undefined) => AiPayloadFlags | null;
   clonePlainObject: (value: unknown) => Record<string, unknown>;
-  latestVersionRow: (id: unknown) => RestoreVersionRow | null;
+  latestVersionRow: (id: unknown) => VersionRow | null;
   computeVersionSummary: (
     from: VersionPayload | null | undefined,
     to: VersionPayload | null | undefined,
   ) => unknown;
-  buildVersionRow: (row: BuildVersionRowInput) => Record<string, unknown>;
-  insertVersionRow: (row: Record<string, unknown>) => number;
-  rowToVersionMeta: (row: Record<string, unknown>) => VersionMeta;
+  buildVersionRow: (row: BuildVersionRowInput) => VersionInsertRow;
+  insertVersionRow: (row: VersionInsertRow) => number;
+  rowToVersionMeta: (row: VersionInsertRow & { id: number }) => VersionMeta;
   logVersionError: (action: string, resourceId: unknown, err: unknown) => void;
   cleanupResourceVersions: (id: unknown) => unknown;
 };
@@ -55,12 +71,6 @@ export type RestoreDeps = {
 /** resources 行（restore 只读取 revision；事务内重查）。 */
 type RestoreResourceRow = {
   revision?: unknown;
-  [key: string]: unknown;
-};
-
-/** resource_versions 行（restore 只读取 version_no）。 */
-type RestoreVersionRow = {
-  version_no?: unknown;
   [key: string]: unknown;
 };
 
@@ -74,7 +84,7 @@ type RestoreOptions = {
 /** prepareRestore 产物（资源视图、目标版本行、已校验 payload、revision）。 */
 type RestoreState = {
   resource: ResourceView;
-  targetRow: RestoreVersionRow;
+  targetRow: VersionRow;
   storedTargetPayload: VersionPayload;
   revisionValue: number;
 };
@@ -94,7 +104,7 @@ function restoreWarnings(
   if (!targetPayload || targetPayload.kind !== 'ai_model') return warnings;
   const flags = aiFlagsForPayload(targetPayload);
   const currentAi: Partial<AiView> = currentResource?.ai || {};
-  if (flags.requiresAuth && !currentAi.hasKey) {
+  if (flags?.requiresAuth && !currentAi.hasKey) {
     warnings.push('当前没有 API Key，恢复后需重新填写才能调用');
   }
   const pricing = targetPayload.ai?.pricing;
@@ -296,7 +306,7 @@ function prepareRestore(
 
   const targetRow = db
     .prepare('SELECT * FROM resource_versions WHERE id = ? AND resource_id = ?')
-    .get(versionValue, resource.id) as RestoreVersionRow | undefined;
+    .get(versionValue, resource.id) as VersionRow | undefined;
   if (!targetRow) {
     throw versionError(404, 'version_not_found', '该版本不存在或已被保留策略清理');
   }
@@ -413,15 +423,16 @@ function executeRestore(
 function finishRestore(
   db: PlatformDatabase,
   resourceId: number,
-  row: Record<string, unknown>,
+  row: VersionInsertRow,
   id: number,
   deps: RestoreDeps,
 ) {
   const updatedRow = db
     .prepare('SELECT revision, updated_at FROM resources WHERE id = ?')
     .get(resourceId) as RestoreResourceRow;
+  const metaRow = { ...row, id, is_current: true };
   return {
-    newVersion: deps.rowToVersionMeta({ ...row, id, is_current: true }),
+    newVersion: deps.rowToVersionMeta(metaRow),
     updatedAt: updatedRow.updated_at,
     newRevision: Number(updatedRow.revision),
   };

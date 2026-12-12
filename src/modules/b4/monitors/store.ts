@@ -186,7 +186,10 @@ export function findMonitorByNameKey(db: PlatformDatabase, nameKey: unknown): Mo
 }
 
 export function countMonitors(db: PlatformDatabase): number {
-  return Number(db.prepare('SELECT COUNT(*) AS count FROM service_monitors').get().count);
+  const row = db.prepare('SELECT COUNT(*) AS count FROM service_monitors').get() as {
+    count: number;
+  };
+  return Number(row.count);
 }
 
 export function insertMonitorRow(db: PlatformDatabase, row: InsertMonitorInput): number {
@@ -279,7 +282,8 @@ export function availabilityOf(db: PlatformDatabase, id: unknown, sinceIso: stri
         WHERE monitor_id = ? AND checked_at >= ?`,
     )
     .get(Number(id), String(sinceIso)) as { total: number; up: number } | undefined;
-  const total = Number(row?.total) || 0;
+  if (!row) return null;
+  const total = Number(row.total) || 0;
   if (total === 0) return null;
   return Math.round((Number(row.up) / total) * 10000) / 100;
 }
@@ -395,11 +399,10 @@ export function listStatusPageRows(db: PlatformDatabase): SqlRow[] {
 }
 
 export function countHeartbeats(db: PlatformDatabase, monitorId: unknown): number {
-  return Number(
-    db
-      .prepare('SELECT COUNT(*) AS count FROM service_heartbeats WHERE monitor_id = ?')
-      .get(Number(monitorId)).count,
-  );
+  const row = db
+    .prepare('SELECT COUNT(*) AS count FROM service_heartbeats WHERE monitor_id = ?')
+    .get(Number(monitorId)) as { count: number };
+  return Number(row.count);
 }
 
 /** 3.0 只读：是否存在启用且订阅 service_down/service_recovered 的通知渠道。 */

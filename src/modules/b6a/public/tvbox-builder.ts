@@ -16,7 +16,7 @@ import type { PublicResource } from './access.js';
 const TVBOX_INDEX_GENERATOR = 'tvbox-index-v2';
 
 export interface TvboxAggregateLike {
-  id?: number;
+  id: number;
   slug?: string;
   accessToken?: string | null;
   accessKeyId?: number;
@@ -27,8 +27,8 @@ export interface TvboxAggregateLike {
 
 export interface TvboxSpecValue {
   [key: string]: unknown;
-  options?: { cacheTtl?: number } | null;
-  customResourceIds?: unknown[];
+  options: { cacheTtl: number };
+  customResourceIds: unknown[];
 }
 
 export interface ParsedTvboxSpec {
@@ -112,8 +112,17 @@ export function parseAggregateSpec(
   aggregate: TvboxAggregateLike | null | undefined,
 ): ParsedTvboxSpec {
   const raw = aggregate?.config ?? {};
-  if (typeof raw === 'string') return parseTvboxSpecContent(raw);
-  return normalizeTvboxSpec(raw);
+  const parsed = typeof raw === 'string' ? parseTvboxSpecContent(raw) : normalizeTvboxSpec(raw);
+  // 解析失败时 errors 非空，调用方在两个 build 入口先按既有 500 分支抛错，不会读取 value；
+  // 这里给空壳 value 以满足行类型，错误集合与错误分支均不变。
+  if (parsed.value === null) {
+    return {
+      errors: parsed.errors,
+      warnings: parsed.warnings,
+      value: { options: { cacheTtl: 0 }, customResourceIds: [] },
+    };
+  }
+  return { errors: parsed.errors, warnings: parsed.warnings, value: parsed.value };
 }
 
 function readCache(ctx: TvboxBuildContext, aggregateId: unknown): ContentTvboxRow | null {
@@ -199,7 +208,7 @@ function cacheSignature(
 
 function cacheIsFresh(row: ContentTvboxRow | null | undefined, signature: string, ttlMs: number) {
   if (!row || !row.content || row.signature !== signature) return false;
-  const at = Date.parse(row.cached_at);
+  const at = Date.parse(row.cached_at || '');
   return Number.isFinite(at) && Date.now() - at < ttlMs;
 }
 
@@ -209,7 +218,8 @@ function staleEntry(
   sourceErrors: unknown[],
 ): TvboxBuildEntry {
   return {
-    body: row.content,
+    // 调用方（buildAggregateEntry）已守卫 row.content 非空；'' 仅为类型收窄。
+    body: row.content || '',
     cachedAt: row.cached_at,
     stale: true,
     cache: 'stale',
@@ -231,20 +241,20 @@ function readCachedEntry(
     return { ...hit, cache: hit.stale ? 'stale' : 'memory' };
   }
   const dbHit = readCache(ctx, aggregateId);
-  if (cacheIsFresh(dbHit, signature, ttlMs)) {
-    const entry: TvboxBuildEntry = {
-      body: dbHit.content,
-      cachedAt: dbHit.cached_at,
-      stale: false,
-      cache: 'sqlite',
-      stats: null,
-      warnings: [],
-      sourceErrors: [],
-    };
-    memory.set(aggregateId, { ...entry, signature, at: now });
-    return entry;
-  }
-  return null;
+  // cacheIsFresh 本身对 null/空 content 返回 false；提前返回保持同一结果并让类型收窄。
+  if (!dbHit || !dbHit.content) return null;
+  if (!cacheIsFresh(dbHit, signature, ttlMs)) return null;
+  const entry: TvboxBuildEntry = {
+    body: dbHit.content,
+    cachedAt: dbHit.cached_at,
+    stale: false,
+    cache: 'sqlite',
+    stats: null,
+    warnings: [],
+    sourceErrors: [],
+  };
+  memory.set(aggregateId, { ...entry, signature, at: now });
+  return entry;
 }
 
 async function buildAggregateEntry(
@@ -260,7 +270,9 @@ async function buildAggregateEntry(
     const previous = readCache(ctx, aggregate.id);
     const stillCurrent = currentRevision(ctx, aggregate.id) === aggregate.revision;
     const cachedAt =
-      previous && previous.content === result.body ? previous.cached_at : new Date().toISOString();
+      previous && previous.content === result.body
+        ? previous.cached_at || ''
+        : new Date().toISOString();
     if (stillCurrent) writeCache(ctx, aggregate.id, result.body, signature, cachedAt);
     const entry: TvboxBuildEntry = {
       body: result.body,
@@ -276,7 +288,7 @@ async function buildAggregateEntry(
   } catch (err) {
     if (force) throw err;
     const row = readCache(ctx, aggregate.id);
-    if (row?.content && row.signature === signature) {
+    if (row && row.content && row.signature === signature) {
       const message = err instanceof Error ? err.message : String(err);
       markCacheError(ctx, aggregate.id, message);
       return staleEntry(row, [message], []);

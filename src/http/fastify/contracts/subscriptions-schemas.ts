@@ -141,7 +141,7 @@ export const SUBSCRIPTION_DETAIL = obj(
     subUserinfo: str(),
     process: PROCESS_LIST,
   },
-  [...SUBSCRIPTION_SUMMARY.required, 'url', 'content', 'ua', 'subUserinfo', 'process'],
+  [...(SUBSCRIPTION_SUMMARY.required ?? []), 'url', 'content', 'ua', 'subUserinfo', 'process'],
 );
 
 export const COLLECTION_SUMMARY = obj(

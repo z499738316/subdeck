@@ -183,8 +183,8 @@ export function hasSecret(type: string, config: ChannelConfig | null | undefined
   return false;
 }
 
-export function isSupportedType(type: string): boolean {
-  return NOTIFICATION_TYPES.includes(type);
+export function isSupportedType(type: unknown): boolean {
+  return typeof type === 'string' && NOTIFICATION_TYPES.includes(type);
 }
 
 export function parseEvents(value: string): string[] {

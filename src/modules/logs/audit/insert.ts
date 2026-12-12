@@ -74,9 +74,10 @@ export function insertAuditLog(
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(...values);
   } catch (err) {
+    const detail = err as { message?: unknown } | null | undefined;
     moduleLogger(LOG_MODULE, logger).error('写入操作日志失败', {
       action: truncate(action, 60),
-      error: errText(err),
+      error: errText(detail),
     });
   }
 }

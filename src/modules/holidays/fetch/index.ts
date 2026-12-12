@@ -118,6 +118,9 @@ async function fetchBackupForYear(
     }
     backupError = result;
   }
+  if (!backupError) {
+    throw new TypeError('节假日备用源未返回结果');
+  }
   writeFetchState(deps.db, deps.nowIso, deps.HOLIDAY_RETRY_MS, deps.HOLIDAY_BACKUP_SOURCE, year, {
     result: backupError,
     now,
@@ -129,7 +132,7 @@ async function fetchBackupForYear(
     return { ...primaryError, requestedYear: year, primaryError, backupError };
   }
   // 边界：源地址列表至少一项，循环后 backupError 必为失败结果（ok:false）。
-  return { ...(backupError as HolidayFetchResult), requestedYear: year, primaryError };
+  return { ...backupError, requestedYear: year, primaryError };
 }
 
 async function fetchForYear(
@@ -153,6 +156,9 @@ async function fetchForYear(
       },
     );
     return { ...primaryResult, requestedYear: year };
+  }
+  if (!primaryError) {
+    throw new TypeError('节假日主源未返回结果');
   }
   writeFetchState(deps.db, deps.nowIso, deps.HOLIDAY_RETRY_MS, deps.HOLIDAY_PRIMARY_SOURCE, year, {
     result: primaryError,

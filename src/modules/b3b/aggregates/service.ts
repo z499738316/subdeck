@@ -68,8 +68,8 @@ interface AggregateRuntimeContext {
   clock: () => number;
   nodeStats: NodeStatsApi;
   normalizeDeps: ReturnType<typeof buildAggregateNormalizeDeps>;
-  preview: ((input: unknown, baseUrl: unknown) => Promise<Record<string, unknown>>) | null;
-  requireInternal?: (id: unknown) => InternalAggregate;
+  preview: (input: unknown, baseUrl: unknown) => Promise<Record<string, unknown>>;
+  requireInternal: (id: unknown) => InternalAggregate;
 }
 export interface AggregateServiceDeps {
   db?: PlatformDatabase;
@@ -83,7 +83,6 @@ export interface AggregateServiceDeps {
 type ListQuery = PageQuery & { kind?: unknown; q?: unknown };
 type Ctx = AggregateRuntimeContext;
 type Inp = AggregateNormalizeInput;
-type Deps = AggregateServiceDeps;
 type UpdateArgs = [id: unknown, input?: Inp, expectedRevision?: unknown];
 type BuildLinkArgs = [id: unknown, input: LinkOptionsInput | null | undefined, baseUrl: unknown];
 type GatewayArgs = [
@@ -217,7 +216,10 @@ function list(ctx: AggregateRuntimeContext, query: ListQuery = {}) {
   const q = String(query.q || '')
     .trim()
     .slice(0, 100);
-  let rows = ctx.repository.listRows().map((row) => internalOf(ctx, row));
+  let rows = ctx.repository
+    .listRows()
+    .map((row) => internalOf(ctx, row))
+    .filter((aggregate): aggregate is InternalAggregate => aggregate !== null);
   if (kind) rows = rows.filter((aggregate) => aggregate.kind === kind);
   if (q) {
     rows = rows.filter((aggregate) =>
@@ -259,6 +261,7 @@ async function create(ctx: AggregateRuntimeContext, input: AggregateNormalizeInp
     now: new Date(ctx.clock()).toISOString(),
   });
   let aggregate = internalOf(ctx, ctx.repository.findRowById(id));
+  if (!aggregate) throw new TypeError('聚合写入后回读失败');
   try {
     await ensureSubstoreCollection(ctx, id, safeValue);
   } catch (err) {
@@ -276,6 +279,7 @@ async function create(ctx: AggregateRuntimeContext, input: AggregateNormalizeInp
     if (version.warning) warnings.push(version.warning);
   }
   aggregate = internalOf(ctx, ctx.repository.findRowById(id));
+  if (!aggregate) throw new TypeError('聚合写入后回读失败');
   return {
     aggregate: ctx.views.serializeView(aggregate, { detail: true }),
     warnings,
@@ -295,7 +299,8 @@ function syncUpdatedAccessToken(
   try {
     ctx.accessKeys.syncLegacyToken(id, value.accessToken);
   } catch (err) {
-    if (err?.extra?.code === 'secret_key_missing') {
+    const error = err as { extra?: { code?: unknown } } | null | undefined;
+    if (error?.extra?.code === 'secret_key_missing') {
       // 没有 secret.key 时无法加密新密钥：保持旧列回退（marker=0），
       // 单密钥语义与升级前一致；新密钥 API 仍会 503 拒绝。
       ctx.accessKeyRepository.setMigrated(id, false);
@@ -341,6 +346,7 @@ async function update(ctx: Ctx, id: unknown, input: Inp = {}, expectedRevision: 
   ctx.repository.clearSubscriptionContentCache(id);
   ctx.repository.clearTvboxCache(id);
   let updated = internalOf(ctx, ctx.repository.findRowById(id));
+  if (!updated) throw new TypeError('聚合回读失败');
   if (updated.kind === 'profile') {
     ctx.content.prepareLinks(updated.config);
     const version = ctx.versions.recordSafe(updated, {
@@ -358,6 +364,7 @@ async function update(ctx: Ctx, id: unknown, input: Inp = {}, expectedRevision: 
     normalized.warnings.push('public_link_disabled：公开链接将不可用，请重新设置访问密钥');
   }
   updated = internalOf(ctx, ctx.repository.findRowById(id));
+  if (!updated) throw new TypeError('聚合回读失败');
   return {
     aggregate: ctx.views.serializeView(updated, { detail: true }),
     warnings: normalized.warnings,
@@ -431,7 +438,17 @@ function createRuntimeNodeStats({
 }
 
 // 启动时把存量 access_token 回填为默认密钥；失败保持标记 0，旧列继续回退。
-function createRuntime({ db, crypto, substore, clock, quotaState, notificationDelivery }: Deps) {
+type RuntimeDeps = {
+  db: PlatformDatabase;
+  crypto: B3bCrypto;
+  substore: SubstoreClient;
+  clock: () => number;
+  quotaState: AccessKeyQuotaState | null;
+  notificationDelivery: NotificationDeliveryLike | null;
+};
+
+function createRuntime(deps: RuntimeDeps) {
+  const { db, crypto, substore, clock, quotaState, notificationDelivery } = deps;
   const repository = Object.freeze({
     ...createAggregateRepository(db),
     ...createAggregateDataRepository(db),
@@ -478,23 +495,17 @@ function createRuntime({ db, crypto, substore, clock, quotaState, notificationDe
     clock,
     nodeStats,
     normalizeDeps: buildAggregateNormalizeDeps({ repository, views }),
-    preview: null,
+    preview: createAggregatePreview({
+      views,
+      repository,
+      content,
+      substore: gateway,
+      normalizeRaw: (input: Inp) => normalizeAggregateInputV3(input, null, ctx.normalizeDeps),
+    }),
+    requireInternal: (id: unknown) => requireInternal(ctx, id),
   };
-  ctx.preview = createAggregatePreview({
-    views,
-    repository,
-    content,
-    substore: gateway,
-    normalizeRaw: (input: Inp) => normalizeAggregateInputV3(input, null, ctx.normalizeDeps),
-  });
-  ctx.requireInternal = (id: unknown) => requireInternal(ctx, id);
   accessKeys.migrateAll();
   return ctx;
-}
-
-function requireDependencies(db: unknown, crypto: unknown): void {
-  if (!db) throw new Error('createAggregatesServices 需要 db');
-  if (!crypto) throw new Error('createAggregatesServices 需要 crypto');
 }
 
 function createChildServices({
@@ -533,7 +544,9 @@ export function createAggregatesServices({
   quotaState = null,
   notificationDelivery = null,
 }: AggregateServiceDeps = {}) {
-  requireDependencies(db, crypto);
+  if (!db) throw new Error('createAggregatesServices 需要 db');
+  if (!crypto) throw new Error('createAggregatesServices 需要 crypto');
+  if (!substore) throw new Error('createAggregatesServices 需要 substore');
   const ctx = createRuntime({ db, crypto, substore, clock, quotaState, notificationDelivery });
   const { profileService, mutations } = createChildServices({ db, ctx, clock });
   return {

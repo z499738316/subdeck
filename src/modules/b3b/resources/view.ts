@@ -82,8 +82,8 @@ export interface ResourceView {
   tvbox?: TvboxView | null;
   enabled?: boolean;
   revision?: number;
-  createdAt?: string;
-  updatedAt?: string;
+  createdAt?: string | null;
+  updatedAt?: string | null;
   content?: string;
   stats?: ResourceStats;
   [key: string]: unknown;
@@ -95,6 +95,7 @@ export interface ViewOptions {
 }
 
 function parseJson(value: string | null | undefined) {
+  if (value === null || value === undefined) return null;
   try {
     return JSON.parse(value);
   } catch {
@@ -113,7 +114,7 @@ function parseEndpoints(value: string | null | undefined, protocol: unknown): Ai
       if (type.error) return null;
       const path = String(item.path ?? '').trim();
       if (!path) return null;
-      const info = aiEndpointInfo(type.value);
+      const info = aiEndpointInfo(type.value ?? '');
       let name = String(item.name ?? '').trim() || info?.short || type.value;
       if (seen.has(name)) {
         let suffix = 2;
@@ -123,7 +124,7 @@ function parseEndpoints(value: string | null | undefined, protocol: unknown): Ai
       seen.add(name);
       return { name, type: type.value, path, method: String(item.method || 'POST').toUpperCase() };
     })
-    .filter(Boolean);
+    .filter((item): item is AiModelEndpoint => item !== null);
 }
 
 function parseCapabilities(value: string | null | undefined): string[] {
@@ -236,6 +237,8 @@ function statsFor(view: {
 }
 
 /** 数据行 → ResourceView（详情含 content；列表用 includeContent:false）。 */
+export function resourceView(row: ResourceRow, options?: ViewOptions): ResourceView;
+export function resourceView(row: ResourceRow | null, options?: ViewOptions): ResourceView | null;
 export function resourceView(
   row: ResourceRow | null,
   { includeContent = true, hasKey = false }: ViewOptions = {},

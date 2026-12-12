@@ -40,7 +40,7 @@ interface TokenViewLike {
 /** 工具配置 seam：GET/PUT 会回填 server 快照（运行期原地赋值）。 */
 interface ToolsConfigLike {
   server?: { name?: unknown } | null;
-  tools?: Array<{ enabled?: unknown }>;
+  tools: Array<{ enabled?: unknown }>;
   totalToolCount?: unknown;
   [key: string]: unknown;
 }
@@ -152,9 +152,9 @@ interface RouteContext {
 
 /** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
 interface RouteRequest {
-  body?: Record<string, unknown>;
+  body: Record<string, unknown>;
   query?: Record<string, unknown>;
-  params?: Record<string, string>;
+  params: Record<string, string>;
   headers?: Record<string, unknown>;
   auth?: { kind?: unknown; permission?: unknown };
   id?: unknown;
@@ -189,7 +189,9 @@ function builtinLocked() {
 export async function assertBuiltinBody(request: RouteRequest) {
   if (String(request.params.id) !== '0') return;
   const body = request.body;
-  const keys = body && typeof body === 'object' ? Object.keys(body) : [];
+  // base 对非对象 body 同样走 keys=[] → builtinLocked（等价提前抛出）。
+  if (!body || typeof body !== 'object') throw builtinLocked();
+  const keys = Object.keys(body);
   if (!keys.length || keys.some((key) => key !== 'enabled')) throw builtinLocked();
   if (typeof body.enabled !== 'boolean') {
     throw new HttpError(422, '请求参数校验未通过', {

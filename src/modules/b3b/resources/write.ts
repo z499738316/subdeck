@@ -68,7 +68,7 @@ function object(value: unknown) {
   return JSON.stringify(isPlainObject(value) ? value : {});
 }
 
-function aiModelValues(kind: string, ai: ResourceWriteAi, models: AiModelEntry[]) {
+function aiModelValues(kind: string | undefined, ai: ResourceWriteAi, models: AiModelEntry[]) {
   const model = kind === 'ai_model' && models.length ? aiModelMirror({ models }) : ai.model || '';
   return [
     ai.protocol || '',
@@ -86,7 +86,7 @@ function aiModelValues(kind: string, ai: ResourceWriteAi, models: AiModelEntry[]
   ];
 }
 
-function aiPricingValues(kind: string, ai: ResourceWriteAi) {
+function aiPricingValues(kind: string | undefined, ai: ResourceWriteAi) {
   const pricing = isPlainObject(ai.pricing) ? ai.pricing : {};
   return [
     Number(pricing.input) || 0,
@@ -106,7 +106,7 @@ function aiPricingValues(kind: string, ai: ResourceWriteAi) {
   ];
 }
 
-function aiValues(kind: string, ai: ResourceWriteAi = {}) {
+function aiValues(kind: string | undefined, ai: ResourceWriteAi = {}) {
   const models = Array.isArray(ai.models)
     ? ai.models.map((item) => normalizeAiModelEntry(item))
     : [];
@@ -115,15 +115,15 @@ function aiValues(kind: string, ai: ResourceWriteAi = {}) {
 
 function baseValues(value: ResourceWriteValue) {
   return [
-    value.slug,
-    value.name,
-    value.kind,
+    value.slug ?? null,
+    value.name ?? null,
+    value.kind ?? null,
     value.ruleType || '',
-    value.behavior,
-    value.format,
-    value.interval,
-    value.description,
-    value.content,
+    value.behavior ?? null,
+    value.format ?? null,
+    value.interval ?? null,
+    value.description ?? null,
+    value.content ?? null,
     value.sourceUrl || '',
     value.sourceAutoUpdate === false ? 0 : 1,
     Number(value.sourceInterval) || 21600,

@@ -63,7 +63,7 @@ function normalizeAddresses(list: unknown): ResolvedAddress[] {
       if (!address) return null;
       return { address, family: Number(item?.family) || net.isIP(address) || 0 };
     })
-    .filter(Boolean);
+    .filter((item): item is ResolvedAddress => Boolean(item));
 }
 
 type AddressLookup = (host: string) => Promise<unknown>;
@@ -143,7 +143,10 @@ async function resolveConnection(input: unknown): Promise<ResolvedConnection> {
   const tagged = readSafeTarget(input);
   if (!tagged) {
     const safe = await resolveSafeTarget(toUrl(input).href, { allowPrivate: false });
-    return { url: safe, addresses: readSafeTarget(safe).addresses };
+    // resolveSafeTarget 恒用 attachSafeTarget 打标；缺失时 fail-closed，绝不回退系统 DNS。
+    const taggedSafe = readSafeTarget(safe);
+    if (!taggedSafe) throw new Error('安全目标缺少解析结果');
+    return { url: safe, addresses: taggedSafe.addresses };
   }
   const url = input instanceof URL ? input : toUrl(input);
   if (tagged.addresses && tagged.addresses.length) {
@@ -196,6 +199,8 @@ export function createPinnedLookup(addresses: ReadonlyArray<ResolvedAddress>) {
       done = opts;
       opts = {};
     }
+    // net/tls 调用 lookup 时必带回调；缺失与 base 调用非函数同样抛 TypeError（不可达）。
+    if (typeof done !== 'function') throw new TypeError('lookup callback 缺失');
     const family = Number(opts?.family) || 0;
     const picked = family ? list.filter((item) => item.family === family) : list;
     if (!picked.length) {
@@ -296,8 +301,11 @@ async function defaultOutboundFetch(
   init: OutboundRequestInit = {},
 ): Promise<Response> {
   const { url, addresses } = await resolveConnection(input);
+  // 边界：connect.lookup 的 undici 回调类型与本地 seam 形参可选性不同，运行期同一函数。
   const dispatcher = new Agent(
-    addresses && addresses.length ? { connect: { lookup: createPinnedLookup(addresses) } } : {},
+    (addresses && addresses.length
+      ? { connect: { lookup: createPinnedLookup(addresses) } }
+      : {}) as ConstructorParameters<typeof Agent>[0],
   );
   const requestInit: object =
     init && init.body !== undefined ? { ...init, body: normalizeFormData(init.body) } : init;
@@ -309,7 +317,7 @@ async function defaultOutboundFetch(
     response = await undiciFetch(url, {
       ...requestInit,
       dispatcher,
-    } as object as UndiciRequestInit);
+    } as UndiciRequestInit);
   } catch (err) {
     dispatcher.destroy();
     throw err;

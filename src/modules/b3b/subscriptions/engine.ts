@@ -131,7 +131,8 @@ async function ensureCollection(
       return name;
     } catch (err) {
       // 并发创建：已存在时改为更新成员。
-      if (err?.status !== 409) throw err;
+      const error = err as { status?: unknown } | null | undefined;
+      if (error?.status !== 409) throw err;
       existing = await collectionByName(substore, name);
     }
   }
@@ -156,7 +157,8 @@ async function deleteCollection(substore: SubstoreClient, name: string): Promise
       '组合订阅',
     );
   } catch (err) {
-    if (err?.status !== 404) throw err;
+    const error = err as { status?: unknown } | null | undefined;
+    if (error?.status !== 404) throw err;
   }
 }
 

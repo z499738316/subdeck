@@ -415,11 +415,13 @@ function groupFeedsByCategory(feeds: OpmlFeed[]): {
   const byCategory = new Map<string, OpmlFeed[]>();
   for (const feed of feeds) {
     if (!feed.category) continue;
-    if (!byCategory.has(feed.category)) {
-      byCategory.set(feed.category, []);
+    let list = byCategory.get(feed.category);
+    if (!list) {
+      list = [];
+      byCategory.set(feed.category, list);
       categoryOrder.push(feed.category);
     }
-    byCategory.get(feed.category).push(feed);
+    list.push(feed);
   }
   return { uncategorized, categoryOrder, byCategory };
 }
@@ -475,7 +477,9 @@ export function renderOpmlXml(
     lines.push(feedOutline(feed, '    '));
   }
   for (const category of categoryOrder) {
-    lines.push(...categoryOutlineLines(category, byCategory.get(category)));
+    const categoryFeeds = byCategory.get(category);
+    if (!categoryFeeds) continue;
+    lines.push(...categoryOutlineLines(category, categoryFeeds));
   }
 
   lines.push('  </body>', '</opml>');

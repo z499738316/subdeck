@@ -14,7 +14,7 @@ export function checkSourceUrl(sourceUrl: string, errors: string[]) {
   if (sourceUrl.length > 2048) {
     errors.push('来源链接不能超过 2048 个字符');
   } else {
-    let parsedSource: URL = null;
+    let parsedSource: URL | null = null;
     try {
       parsedSource = new URL(sourceUrl);
     } catch {

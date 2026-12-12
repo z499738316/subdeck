@@ -70,7 +70,7 @@ function listRows(db: PlatformDatabase): ChannelRow[] {
 }
 
 function countChannels(db: PlatformDatabase): number {
-  return Number(db.prepare('SELECT COUNT(*) AS n FROM notification_channels').get().n);
+  return Number(db.prepare('SELECT COUNT(*) AS n FROM notification_channels').get()?.n);
 }
 
 function findByName(db: PlatformDatabase, name: unknown, excludeId: unknown): ChannelRow | null {
@@ -182,7 +182,7 @@ function countDeliveries(db: PlatformDatabase, cutoff: unknown): number {
   return Number(
     db
       .prepare('SELECT COUNT(*) AS n FROM notification_deliveries WHERE created_at >= ?')
-      .get(String(cutoff)).n,
+      .get(String(cutoff))?.n,
   );
 }
 

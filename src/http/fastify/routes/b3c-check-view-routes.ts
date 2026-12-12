@@ -48,7 +48,7 @@ interface CheckViewServiceLike {
 interface RouteRequest {
   body?: Record<string, unknown>;
   query?: Record<string, unknown>;
-  params?: Record<string, string>;
+  params: Record<string, string>;
   headers?: Record<string, unknown>;
   raw: {
     url?: string;

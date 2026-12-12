@@ -63,6 +63,11 @@ function failStream(session: SseSession, ctx: EndpointLatchContext, error: Upstr
   return { stop: true };
 }
 
+/** 读取 streamFatal：跨 await 读取按声明类型（规避本函数内赋 null 导致的收窄）。 */
+function streamFatalOf(session: SseSession) {
+  return session.streamFatal;
+}
+
 /** 拼接 \n\n 前的未闭合缓冲上限：超限按上游响应过大失败并中止事件流。 */
 function enforceSseBufferLimit(session: SseSession, ctx: EndpointLatchContext, buffer: string) {
   const limit = session.deps.MCP_UPSTREAM_SSE_EVENT_LIMIT + SSE_BUFFER_SLACK;
@@ -216,8 +221,8 @@ export async function openSseStream(session: SseSession, timeoutMs: number, reco
     }
     session.pump = pumpSseStream(session, reader, ctx);
     await Promise.race([endpointReady, endpointAborted]);
-    if (session.streamFatal && session.streamFatal.generation === generation)
-      throw session.streamFatal.error;
+    const fatal = streamFatalOf(session);
+    if (fatal && fatal.generation === generation) throw fatal.error;
     return session;
   } catch (err) {
     if (isTimeout(err)) throw new UpstreamError('upstream_timeout', '上游连接超时');

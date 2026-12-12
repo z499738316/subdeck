@@ -22,7 +22,7 @@ import { applySyncRow, markSyncChecked, markSyncFailed } from './write.js';
 import { aiView } from './view.js';
 import { enabledKeyCount } from './ai.js';
 import type { PlatformDatabase } from '../../../types/db.js';
-import type { AggregatePreviewRow, ResourceRow } from './repository.js';
+import type { AggregatePreviewRow, ResourceRow, RuleRow } from './repository.js';
 import type { ImportedResource } from './import.js';
 import type { FetchLike } from './service.js';
 
@@ -131,7 +131,7 @@ export async function importPreview(
       maxBytes: FETCH_MAX_BYTES,
     });
   } catch (err) {
-    throw mapFetchError(err);
+    throw mapFetchError(err as { message?: unknown; status?: unknown } | null | undefined);
   }
   if (Number(result.bytes) > CONTENT_MAX_BYTES) throw contentTooLarge();
   return assertConvertedContentLimit(result);
@@ -157,7 +157,7 @@ function noteSyncFailure(
       row.id,
       expectedRevision,
       new Date(clock()).toISOString(),
-      syncFailureText(err),
+      syncFailureText(err as { message?: unknown; status?: unknown } | null | undefined),
     );
   } catch {
     /* 忽略 */
@@ -184,7 +184,7 @@ export async function syncResource(
       maxBytes: FETCH_MAX_BYTES,
     });
   } catch (err) {
-    const mapped = mapFetchError(err);
+    const mapped = mapFetchError(err as { message?: unknown; status?: unknown } | null | undefined);
     noteSyncFailure(db, row, expectedRevision, clock, mapped);
     throw mapped;
   }
@@ -240,7 +240,7 @@ function resourcePreview(
   }
   const { newFormat } = depsFor(row, format, strategy);
   if (!newFormat) {
-    const parsed = parseRuleSource(row.content, { behavior: row.behavior });
+    const parsed = parseRuleSource(row.content, { behavior: row.behavior ?? undefined });
     const body =
       format === RULE_FORMAT_MIHOMO_YAML ? toYamlPayload(row.content) : normalizeText(row.content);
     return {
@@ -287,10 +287,12 @@ function toYamlPayload(content: unknown) {
   return `payload:\n${rules.map((line) => `  - ${JSON.stringify(line)}`).join('\n')}${rules.length ? '\n' : ''}`;
 }
 
+type AggregateSourceRow = RuleRow & { behavior?: string | null };
+
 function collectAggregateSources(
   db: PlatformDatabase,
   aggregate: AggregatePreviewRow,
-): ResourceRow[] {
+): AggregateSourceRow[] {
   const ids = parseJsonColumn(aggregate.rule_ids, []);
   return listRuleRowsByIds(db, ids).filter(
     (row) => row.kind === 'rules' && (row.rule_type || 'proxy') === 'proxy',
@@ -323,7 +325,7 @@ function aggregatePreview(
     const combined = normalizeText(rows.map((row) => row.content).join('\n'));
     let total = 0;
     for (const row of rows) {
-      const parsed = parseRuleSource(row.content, { behavior: row.behavior });
+      const parsed = parseRuleSource(row.content, { behavior: row.behavior ?? undefined });
       total += parsed.rules.length + parsed.skipped.length;
     }
     return {

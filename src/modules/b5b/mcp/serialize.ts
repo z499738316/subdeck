@@ -29,7 +29,7 @@ export interface McpPublicInfo {
 export interface SerializeContext {
   repo: McpRepository;
   crypto: McpCryptoService;
-  clock?: () => number;
+  clock: () => number;
 }
 
 /** 聚合健康视图的行投影。 */

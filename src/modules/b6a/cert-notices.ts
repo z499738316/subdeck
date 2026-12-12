@@ -15,7 +15,7 @@ import { loadActiveMaintenanceWindows } from './maintenance-notify.js';
 import { setTimer } from './tasks-support.js';
 import { formatLocalTime } from './monitor-notify.js';
 import type { DispatchFn } from './host-alert-dispatch.js';
-import type { LogSink, MonitorLike, NotifyPayload } from './monitor-notify.js';
+import type { LogSink, NotifyPayload } from './monitor-notify.js';
 import type { PlatformDatabase, SqlRow } from '../../types/db.js';
 
 export const CERT_TIERS = Object.freeze([30, 7, 1]);
@@ -31,7 +31,12 @@ interface CertStateRow extends SqlRow {
   sent_at: string | null;
 }
 
-interface CertMonitorRow extends MonitorLike {
+/** 证书扫描行（SELECT id,name,group_name,enabled,cert_expires_at；WHERE 保证 cert 非空）。 */
+interface CertMonitorRow extends SqlRow {
+  id: number;
+  name: string;
+  group_name: string;
+  enabled: number;
   cert_expires_at: string;
 }
 
@@ -45,7 +50,7 @@ interface CertNoticeContext {
 
 interface CertNoticeSchedulerContext {
   db: PlatformDatabase;
-  dispatch: DispatchFn;
+  dispatch: DispatchFn | null;
   clock: () => unknown;
   log?: LogSink | null;
   stopped: Set<string>;
@@ -58,6 +63,11 @@ function cleanText(value: unknown, max: number): string {
     .replace(/\s+/g, ' ')
     .trim();
   return text.slice(0, max);
+}
+
+/** catch 变量（unknown）的异常对象边界视图：只读取既有 name/message。 */
+function errorLike(err: unknown) {
+  return err as { name?: unknown; message?: unknown } | null | undefined;
 }
 
 function parseTime(value: unknown): number {
@@ -170,7 +180,7 @@ function notifyOne(
         });
       }
     } catch (err) {
-      ctx.log?.warn?.('证书提醒状态写入失败', { id: Number(row.id), name: err?.name });
+      ctx.log?.warn?.('证书提醒状态写入失败', { id: Number(row.id), name: errorLike(err)?.name });
     }
   };
   const result = ctx.dispatch(payload);
@@ -190,7 +200,7 @@ export function runCertNoticeCycle({
   log = null,
 }: {
   db?: PlatformDatabase;
-  dispatch?: DispatchFn;
+  dispatch?: DispatchFn | null;
   nowMs?: number;
   log?: LogSink | null;
 } = {}): { checked: number; dispatched: number } {
@@ -224,7 +234,7 @@ export function runCertNoticeCycle({
       if (!tier) continue;
       notifyOne(ctx, row, { expiresAt: String(row.cert_expires_at), days, tier, nowMs });
     } catch (err) {
-      log?.warn?.('证书到期判定失败', { id: Number(row.id), error: errText(err) });
+      log?.warn?.('证书到期判定失败', { id: Number(row.id), error: errText(errorLike(err)) });
     }
   }
   return { checked, dispatched: ctx.dispatches };
@@ -245,7 +255,7 @@ export function startCertNoticeScheduler(ctx: CertNoticeSchedulerContext): void 
         log: ctx.log,
       });
     } catch (err) {
-      ctx.log?.warn?.('证书到期提醒任务失败', { error: errText(err) });
+      ctx.log?.warn?.('证书到期提醒任务失败', { error: errText(errorLike(err)) });
     } finally {
       running = false;
     }

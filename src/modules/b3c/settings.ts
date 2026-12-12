@@ -43,7 +43,8 @@ export function readCheckSettings(db: PlatformDatabase): CheckSettings {
   );
   return {
     autoEnabled: readBooleanSetting(getSetting(db, 'subscription_check_auto', ''), true),
-    intervalHours: CHECK_INTERVAL_HOURS.includes(rawInterval) ? rawInterval : 6,
+    intervalHours:
+      rawInterval !== null && CHECK_INTERVAL_HOURS.includes(rawInterval) ? rawInterval : 6,
     flowThreshold:
       parseBoundedInt(getSetting(db, 'subscription_check_flow_threshold', ''), 50, 95) ??
       CHECK_FLOW_THRESHOLD_DEFAULT,
@@ -64,9 +65,10 @@ export function readBookSourceCheckSettings(db: PlatformDatabase): BookSourceChe
       getSetting(db, 'book_source_check_auto', ''),
       false,
     ),
-    bookSourceCheckIntervalHours: BOOK_SOURCE_CHECK_INTERVAL_HOURS.includes(rawInterval)
-      ? rawInterval
-      : BOOK_SOURCE_CHECK_INTERVAL_DEFAULT,
+    bookSourceCheckIntervalHours:
+      rawInterval !== null && BOOK_SOURCE_CHECK_INTERVAL_HOURS.includes(rawInterval)
+        ? rawInterval
+        : BOOK_SOURCE_CHECK_INTERVAL_DEFAULT,
   };
 }
 

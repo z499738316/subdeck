@@ -11,6 +11,7 @@ import { createB3bServices } from './b3b-services.js';
 import { createB3cServices } from './b3c-services.js';
 import { createB4Services } from './b4-services.js';
 import { createB5aServicesFromApp } from './b5a-services.js';
+import type { B5aAppOptions } from './b5a-services.js';
 import { buildB5bRuntime } from './b5b-services.js';
 import { createPublicContent } from '../modules/b6a/public/content.js';
 import { createTvboxBuilder } from '../modules/b6a/public/tvbox-builder.js';
@@ -24,19 +25,19 @@ type B3cPort = ReturnType<typeof createB3cServices>;
 type B4Port = ReturnType<typeof createB4Services>;
 type B5aPort = ReturnType<typeof createB5aServicesFromApp>;
 type B5bPort = ReturnType<typeof buildB5bRuntime>;
-type AuthServicePort = Parameters<typeof createB3aServices>[0]['authService'];
-type SubstoreClientPort = Parameters<typeof createB3bServices>[0]['substoreClient'];
-type B3bCryptoPort = Parameters<typeof createB3bServices>[0]['crypto'];
-type B4CryptoPort = Parameters<typeof createB4Services>[0]['crypto'];
-type B4VmConfigPort = Parameters<typeof createB4Services>[0]['vmConfig'];
-type B4AgentAssetRootsPort = Parameters<typeof createB4Services>[0]['agentAssetRoots'];
-type B4PingCapabilityPort = Parameters<typeof createB4Services>[0]['pingCapability'];
-type B4DnsLookupPort = Parameters<typeof createB4Services>[0]['dnsLookup'];
-type B4EnqueuePort = Parameters<typeof createB4Services>[0]['enqueueMetrics'];
-type B3cDnsLookupPort = Parameters<typeof createB3cServices>[0]['dnsLookup'];
-type B3cTimingPort = Parameters<typeof createB3cServices>[0]['timing'];
-type B5bWebSocketPort = Parameters<typeof buildB5bRuntime>[0]['WebSocketImpl'];
-type B5bSpawnPort = Parameters<typeof buildB5bRuntime>[0]['spawnImpl'];
+type AuthServicePort = NonNullable<Parameters<typeof createB3aServices>[0]>['authService'];
+type SubstoreClientPort = NonNullable<Parameters<typeof createB3bServices>[0]>['substoreClient'];
+type B3bCryptoPort = NonNullable<Parameters<typeof createB3bServices>[0]>['crypto'];
+type B4CryptoPort = NonNullable<Parameters<typeof createB4Services>[0]>['crypto'];
+type B4VmConfigPort = NonNullable<Parameters<typeof createB4Services>[0]>['vmConfig'];
+type B4AgentAssetRootsPort = NonNullable<Parameters<typeof createB4Services>[0]>['agentAssetRoots'];
+type B4PingCapabilityPort = NonNullable<Parameters<typeof createB4Services>[0]>['pingCapability'];
+type B4DnsLookupPort = NonNullable<Parameters<typeof createB4Services>[0]>['dnsLookup'];
+type B4EnqueuePort = NonNullable<Parameters<typeof createB4Services>[0]>['enqueueMetrics'];
+type B3cDnsLookupPort = NonNullable<Parameters<typeof createB3cServices>[0]>['dnsLookup'];
+type B3cTimingPort = NonNullable<Parameters<typeof createB3cServices>[0]>['timing'];
+type B5bWebSocketPort = NonNullable<Parameters<typeof buildB5bRuntime>[0]>['WebSocketImpl'];
+type B5bSpawnPort = NonNullable<Parameters<typeof buildB5bRuntime>[0]>['spawnImpl'];
 type EnvPort = Record<string, string | undefined>;
 
 const SERVICE_OPTION_KEYS = [
@@ -86,7 +87,9 @@ export interface RuntimeServiceOptions {
   dataDir?: string;
   keyPath?: string;
   authService?: AuthServicePort;
-  holidaysFetchForYear?: Parameters<typeof createB3aServices>[0]['holidaysFetchForYear'];
+  holidaysFetchForYear?: NonNullable<
+    Parameters<typeof createB3aServices>[0]
+  >['holidaysFetchForYear'];
   onRetentionChange?: (() => void) | null;
   aiTestTimeoutMs?: number;
   substoreBaseUrl?: string;
@@ -109,7 +112,7 @@ export interface RuntimeServiceOptions {
   b4DnsLookup?: B4DnsLookupPort;
   b4Env?: EnvPort | null;
   b5aClock?: (() => number) | null;
-  b5aGetSetting?: Parameters<typeof createB5aServicesFromApp>[0]['options']['b5aGetSetting'];
+  b5aGetSetting?: B5aAppOptions['b5aGetSetting'];
   b5aSecretKey?: string | null;
   b5aSamplingRandom?: (() => number) | null;
   b5aSamplingSink?: unknown;
@@ -168,9 +171,9 @@ function buildB3cRuntime(db: PlatformDatabase, options: RuntimeServiceOptions) {
     substoreBaseUrl: options.substoreBaseUrl,
     substoreClient: options.substoreClient,
     fetchImpl: options.fetchImpl,
-    notificationDelivery: options.notificationDelivery as Parameters<
-      typeof createB3cServices
-    >[0]['notificationDelivery'],
+    notificationDelivery: options.notificationDelivery as NonNullable<
+      Parameters<typeof createB3cServices>[0]
+    >['notificationDelivery'],
     crypto: options.crypto,
     clock: options.b3cClock,
     dnsLookup: options.dnsLookup,
@@ -217,7 +220,9 @@ interface CoreRuntimeOptions {
   keyPath: string;
   authService: AuthServicePort;
   patClock: () => number;
-  holidaysFetchForYear: Parameters<typeof createB3aServices>[0]['holidaysFetchForYear'];
+  holidaysFetchForYear: NonNullable<
+    Parameters<typeof createB3aServices>[0]
+  >['holidaysFetchForYear'];
   onRetentionChange: (() => void) | null;
   aiTestTimeoutMs: number;
   substoreBaseUrl: string;
@@ -283,13 +288,13 @@ function b4RuntimeOptions(options: RuntimeServiceOptions): B4RuntimeOptions {
 
 interface B5RuntimeOptions {
   b5aClock: (() => number) | null;
-  b5aGetSetting: Parameters<typeof createB5aServicesFromApp>[0]['options']['b5aGetSetting'];
-  b5aSecretKey: string | null;
+  b5aGetSetting: B5aAppOptions['b5aGetSetting'];
+  b5aSecretKey: string | null | undefined;
   b5aSamplingRandom: (() => number) | null;
   b5aSamplingSink: unknown;
   b5aSamplingStore: unknown;
   b5bClock: (() => number) | null;
-  b5bWebSocketImpl: B5bWebSocketPort;
+  b5bWebSocketImpl: B5bWebSocketPort | null;
   b5bSpawnImpl: B5bSpawnPort;
   b5bEnv: EnvPort | null;
   b5bToolAssertSafeUrl: unknown;
@@ -326,14 +331,20 @@ function createRuntimeOptions(options: RuntimeServiceOptions): FullRuntimeOption
 }
 
 function buildB5aRuntime(
+  db: PlatformDatabase,
   runtime: FullRuntimeOptions,
   b3a: B3aPort,
   b3b: B3bPort,
   quotaState: Parameters<typeof createCcDispatcher>[0]['quotaState'],
 ) {
   return createB5aServicesFromApp({
-    db: runtime.db,
-    options: runtime,
+    db,
+    // 边界：组合根 runtime 的 notificationDelivery 为 unknown（注入 seam），
+    // B5a 选项按既有投递端口声明；运行期同一取值，下游仅做 typeof 探测。
+    options: {
+      ...runtime,
+      notificationDelivery: runtime.notificationDelivery as B5aAppOptions['notificationDelivery'],
+    },
     crypto: runtime.crypto || b3b.crypto,
     settingsService: b3a.settingsService,
     subscriptions: b3b.subscriptions,
@@ -345,15 +356,20 @@ function buildB5aRuntime(
 }
 
 function buildB5bRuntimeFromOptions(
+  db: PlatformDatabase,
   runtime: FullRuntimeOptions,
   b3a: B3aPort,
   b3b: B3bPort,
   b5a: B5aPort,
 ) {
   return buildB5bRuntime({
-    db: runtime.db,
-    crypto: runtime.crypto || b3b.crypto,
-    fetchImpl: runtime.fetchImpl,
+    db,
+    // 边界：MCP crypto seam 的 decryptSecret 声明为 (string)=>string，运行期同一
+    // B3bCrypto（decrypt 失败返回 null，createMcpCrypto 内部按 fail-closed 处理）。
+    crypto: (runtime.crypto || b3b.crypto) as NonNullable<
+      Parameters<typeof buildB5bRuntime>[0]
+    >['crypto'],
+    fetchImpl: runtime.fetchImpl as NonNullable<Parameters<typeof buildB5bRuntime>[0]>['fetchImpl'],
     clock: runtime.b5bClock ?? Date.now,
     dataDir: runtime.dataDir,
     // B6a 起 B5b 巡检事件接入通知派发；未注入 seam 时适配器仍是 no-op。
@@ -390,23 +406,23 @@ export function createRuntimeServices(options: RuntimeServiceOptions): RuntimeSe
   const b3a = buildB3aRuntime(runtime.db, runtime);
   const b3b = buildB3bRuntime(runtime.db, runtime, quotaState);
   const b4 = buildB4Runtime(runtime.db, runtime);
-  const b5a = buildB5aRuntime(runtime, b3a, b3b, quotaState);
-  const b5b = buildB5bRuntimeFromOptions(runtime, b3a, b3b, b5a);
+  const b5a = buildB5aRuntime(runtime.db, runtime, b3a, b3b, quotaState);
+  const b5b = buildB5bRuntimeFromOptions(runtime.db, runtime, b3a, b3b, b5a);
   const tvboxBuilder = createTvboxBuilder({
     db: runtime.db,
     // 边界：公开构建器 seam 只接收公开资源视图，运行期复用 b3b 视图对象。
-    resolveResource: ((id: unknown) =>
-      b3b.aggregates.findPublicResource(id)) as object as Parameters<
+    resolveResource: ((id: unknown) => b3b.aggregates.findPublicResource(id)) as Parameters<
       typeof createTvboxBuilder
     >[0]['resolveResource'],
   });
   const b6a = {
     publicContent: createPublicContent({
-      db: runtime.db,
+      // 边界：SQLite 连接与公开内容域的最小 prepare seam 形参不同，运行期同一连接。
+      db: runtime.db as Parameters<typeof createPublicContent>[0]['db'],
       aggregates: b3b.aggregates as object as Parameters<
         typeof createPublicContent
       >[0]['aggregates'],
-      resources: b3b.resources as object as Parameters<typeof createPublicContent>[0]['resources'],
+      resources: b3b.resources as Parameters<typeof createPublicContent>[0]['resources'],
       tvboxBuilder,
       publicSubstore: b3b.aggregates.publicSubstore,
     }),

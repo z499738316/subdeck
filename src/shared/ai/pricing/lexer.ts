@@ -6,7 +6,7 @@ import { ExpressionError } from './expression-core.js';
 const PUNCTUATION = new Set(['+', '-', '*', '/', '%', '<', '>', '!', '?', ':', '(', ')', ',']);
 
 function isControlChar(ch: string): boolean {
-  const code = ch.codePointAt(0);
+  const code = ch.codePointAt(0) ?? 0;
   return code <= 0x1f || code === 0x7f;
 }
 

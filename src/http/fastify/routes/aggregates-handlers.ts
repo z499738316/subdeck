@@ -89,8 +89,9 @@ interface AggregateServiceLike {
 interface RouteRequest {
   body?: Record<string, unknown>;
   query?: Record<string, unknown>;
-  params?: Record<string, string>;
-  headers?: Record<string, unknown>;
+  params: Record<string, string>;
+  headers: Record<string, unknown>;
+  url: string;
   raw: {
     url?: string;
     headers?: Record<string, string | string[] | undefined>;

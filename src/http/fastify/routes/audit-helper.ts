@@ -32,6 +32,8 @@ interface AuditPayload {
 }
 
 export async function adminUsername(context: AuditContext) {
+  // 未注入时 base 会在 try 内抛 TypeError 并被吞掉返回 ''；显式守卫结果相同。
+  if (typeof context.getAuthService !== 'function') return '';
   try {
     const service = await context.getAuthService();
     return typeof service?.getAdminUsername === 'function' ? service.getAdminUsername() : '';

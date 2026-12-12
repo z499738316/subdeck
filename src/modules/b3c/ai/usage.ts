@@ -18,6 +18,7 @@ import { aiView } from '../../b3b/service.js';
 import { readAiBudgetEnforcement } from '../settings.js';
 import { listResourceRowsByKind } from '../repository.js';
 import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
+import type { B3cResourceRow } from '../repository.js';
 
 /** 用量报表查询参数（GET 只读，宽度输入由 readPagination/白名单兜底）。 */
 export type UsageQuery = {
@@ -84,22 +85,22 @@ export interface AiUsageReportFn {
   all(query?: UsageQuery): ReportItem[];
 }
 
-/** ai_usage_counters 行（数值列继续 Number() 归一）。 */
+/** ai_usage_counters 行（SELECT *，列由 schema 保证存在；数值列继续 Number() 归一）。 */
 interface AiUsageCounterRow extends SqlRow {
-  tokens_in?: number | null;
-  tokens_out?: number | null;
-  requests?: number | null;
-  billable_requests?: number | null;
-  cost?: number | null;
-  cost_unknown?: number | null;
-  characters?: number | null;
-  audio_seconds?: number | null;
-  images?: number | null;
-  video_seconds?: number | null;
-  estimated_requests?: number | null;
-  soft_alert_at?: string | null;
-  hard_alert_at?: string | null;
-  updated_at?: string | null;
+  tokens_in: number | null;
+  tokens_out: number | null;
+  requests: number | null;
+  billable_requests: number | null;
+  cost: number | null;
+  cost_unknown: number | null;
+  characters: number | null;
+  audio_seconds: number | null;
+  images: number | null;
+  video_seconds: number | null;
+  estimated_requests: number | null;
+  soft_alert_at: string | null;
+  hard_alert_at: string | null;
+  updated_at: string | null;
 }
 
 /** aggregates（kind='ai'）行。 */
@@ -216,10 +217,23 @@ function configuredAggregates(db: PlatformDatabase): ConfiguredItem[] {
   return list;
 }
 
+/** aiView 结果在 filter 后必有预算配置（budgetHasConfig 对 null/undefined 为 false）。 */
+type ConfiguredModelEntry = {
+  row: B3cResourceRow;
+  view: NonNullable<ReturnType<typeof aiView>> & { budget: BudgetValue };
+};
+
+function hasConfiguredBudget(entry: {
+  row: B3cResourceRow;
+  view: ReturnType<typeof aiView>;
+}): entry is ConfiguredModelEntry {
+  return Boolean(entry.view && budgetHasConfig(entry.view.budget));
+}
+
 function configuredModels(db: PlatformDatabase): ConfiguredItem[] {
   return listResourceRowsByKind(db, 'ai_model')
     .map((row) => ({ row, view: aiView(row, { hasKey: false }) }))
-    .filter(({ view }) => budgetHasConfig(view?.budget))
+    .filter(hasConfiguredBudget)
     .map(({ row, view }) => ({
       scopeType: 'model',
       scopeId: Number(row.id),
@@ -327,9 +341,10 @@ export function createAiUsageService({
   clock = Date.now,
 }: { db?: PlatformDatabase; clock?: () => number } = {}): AiUsageReportFn {
   if (!db) throw new Error('AI 用量服务需要 db');
+  const database = db;
   function usageReport(query: UsageQuery = {}): UsageReportPage {
     const now = clock();
-    const report = buildReport(db, query, now);
+    const report = buildReport(database, query, now);
     const { page, pageSize, offset } = readPagination(query);
     return {
       items: report.items.slice(offset, offset + pageSize),
@@ -341,7 +356,7 @@ export function createAiUsageService({
     all: (query?: UsageQuery) => ReportItem[];
   }
   usageReport.all = function usageReportAll(query: UsageQuery = {}) {
-    return buildReport(db, query, clock()).items;
+    return buildReport(database, query, clock()).items;
   };
   return usageReport;
 }

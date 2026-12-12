@@ -93,6 +93,11 @@ interface UpstreamGuardOptions {
   args: ToolArguments;
 }
 
+/** 上游异常码：非字符串/空码回退 upstream_error（base 对空码同样回退）。 */
+function upstreamErrorCodeOf(err: { code?: unknown } | null | undefined): string {
+  return typeof err?.code === 'string' && err.code ? err.code : 'upstream_error';
+}
+
 function resolveCallTimeout(admin: AdminService, args: ToolArguments) {
   const requested = Number(args?.timeout_ms);
   if (!Number.isFinite(requested) || requested <= 0) return 60_000;
@@ -115,11 +120,14 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | Tim
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+/** 内置调用守卫结果：失败必带 error，成功必带 tool。 */
+type BuiltinCallGuard = (ToolsCallResponse & { error: RpcErrorPayload }) | { tool: McpToolLike };
+
 function guardBuiltinCall(
   ctx: ToolsCallContext,
   name: string,
   args: ToolArguments,
-): ToolsCallResponse & { tool?: McpToolLike } {
+): BuiltinCallGuard {
   const toolState = ctx.admin.builtin.getBuiltinToolState(name, {
     profile: ctx.token.profile,
     toolScope: parseToolScope(ctx.token),
@@ -179,7 +187,7 @@ async function executeBuiltinCall(
   args: ToolArguments,
 ): Promise<ToolsCallResponse> {
   const guarded = guardBuiltinCall(ctx, name, args);
-  if (guarded.error) return guarded;
+  if ('error' in guarded) return guarded;
   const { tool } = guarded;
   const started = Number(ctx.clock());
   let result: ToolResultLike;
@@ -199,7 +207,9 @@ async function executeBuiltinCall(
       ),
       resolveCallTimeout(ctx.admin, args),
     );
-  } catch (err) {
+  } catch (raw) {
+    // 异常对象边界：catch 变量为 unknown，仅按原逻辑读取可选 message。
+    const err = raw as { message?: unknown } | null | undefined;
     result = {
       ok: false,
       error_code: 'upstream_error',
@@ -310,7 +320,9 @@ async function callUpstreamAndAudit(ctx: ToolsCallContext, { row, member, tool, 
       ...describeArgsForAudit(args),
     });
     return { result: payload };
-  } catch (err) {
+  } catch (raw) {
+    // 异常对象边界：catch 变量为 unknown，仅按原逻辑读取可选 code/message。
+    const err = raw as { code?: unknown; message?: unknown } | null | undefined;
     ctx.audit.call(ctx, {
       mcp: member?.name || ctx.endpoint.name,
       memberSlug: member?.slug || '',
@@ -323,7 +335,7 @@ async function callUpstreamAndAudit(ctx: ToolsCallContext, { row, member, tool, 
       ...describeArgsForAudit(args),
     });
     return {
-      error: rpcError(-32603, 'Upstream error', err?.code || 'upstream_error', {
+      error: rpcError(-32603, 'Upstream error', upstreamErrorCodeOf(err), {
         error: sanitizeUpstreamMessage(err?.message || ''),
       }),
     };
@@ -373,13 +385,16 @@ async function executeResourceCall(
       error: rpcError(-32602, 'Tool disabled', 'tool_disabled', { reason: 'endpoint_switch' }),
     };
   }
+  // executeResourceCall 只由非内置 resource 端点分派；row 由解析器保证存在。
+  const row = ctx.endpoint.type === 'resource' ? ctx.endpoint.row : null;
+  if (!row) return { error: rpcError(-32602, 'Tool not found', 'tool_not_found') };
   return callUpstreamAndAudit(ctx, {
-    row: ctx.endpoint.row,
+    row,
     member: null,
     tool,
     finalName: tool.name,
     args,
-    transport: ctx.endpoint.row.transport,
+    transport: row.transport,
   });
 }
 
@@ -477,7 +492,7 @@ export function createToolsCall({
   toolAssertSafeUrl?: unknown;
   clock?: () => number;
 } = {}) {
-  if (!admin || !state) throw new Error('createToolsCall 需要 admin/state');
+  if (!admin || !state || !audit || !aiTools) throw new Error('createToolsCall 需要 admin/state');
   const ctx: ToolsCallDeps = {
     admin,
     audit,

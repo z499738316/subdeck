@@ -21,7 +21,7 @@ type SchemaName = keyof typeof API_SCHEMAS;
 interface RouteRequest {
   auth?: { kind?: unknown };
   body?: Record<string, unknown>;
-  params?: Record<string, string>;
+  params: Record<string, string>;
   raw: {
     url?: string;
     headers?: Record<string, string | string[] | undefined>;

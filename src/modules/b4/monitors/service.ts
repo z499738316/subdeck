@@ -119,6 +119,14 @@ function nameKeyOf(name: unknown): string {
   return String(name).toLowerCase();
 }
 
+function requiredValue<T>(value: T | undefined, label: string): T {
+  if (value === undefined) throw new TypeError(`${label}校验结果缺少必填值`);
+  return value;
+}
+function requireMonitorRow(row: MonitorRow | null): MonitorRow {
+  if (!row) throw new TypeError('监控项写入后回读失败');
+  return row;
+}
 function effectiveStatus(row: MonitorRow): string {
   if (!row.enabled || row.status === 'paused') return 'paused';
   return row.status;
@@ -145,6 +153,11 @@ function targetValidation(error: string): HttpError {
   return validationFailed(error, 'body.target', error);
 }
 
+function targetField(result: TargetSaveResult, key: 'canonical' | 'message'): string {
+  const value = result[key];
+  if (value === undefined) throw new TypeError(`目标校验结果缺少 ${key}`);
+  return value;
+}
 function nowMs(state: MonitorServiceState): number {
   return Number(state.clock());
 }
@@ -184,12 +197,13 @@ async function resolveNewTarget(
   const result: TargetSaveResult = await validateTargetForSave(type, String(rawTarget ?? ''), {
     resolver: state.dnsLookup,
   });
-  if (!result.ok) throw targetValidation(result.message);
+  if (!result.ok) throw targetValidation(targetField(result, 'message'));
   if (type === 'ping' && !(await ensurePingSupported(state))) {
     throw validationFailed('当前环境不支持 Ping，可使用 HTTP/TCP 监控', 'body.type', 'Ping 不支持');
   }
   assertCanEncrypt(state);
-  return { canonical: result.canonical, summary: formatTargetSummary(type, result.canonical) };
+  const canonical = targetField(result, 'canonical');
+  return { canonical, summary: formatTargetSummary(type, canonical) };
 }
 
 function encryptFields(
@@ -334,22 +348,25 @@ async function createMonitor(state: MonitorServiceState, input: MonitorInput) {
   if (state.store.countMonitors() >= MAX_MONITORS) {
     throw validationFailed(`最多只能创建 ${MAX_MONITORS} 个监控项`, 'body', '超过监控数量上限');
   }
-  assertNameAvailable(state, name.value);
+  const nameValue = requiredValue(name.value, '名称');
+  const optionsValue = options.value;
+  const isHttp = type.value === 'http';
+  assertNameAvailable(state, nameValue);
   const resolved = await resolveNewTarget(state, type.value, input.target);
   const enabled = input.enabled === undefined ? true : input.enabled;
   const cipher = encryptFields(state, resolved.canonical, resolved.summary);
   const id = state.store.insertMonitorRow({
-    name: name.value,
-    nameKey: nameKeyOf(name.value),
+    name: nameValue,
+    nameKey: nameKeyOf(nameValue),
     type: type.value,
-    group: group.value,
+    group: requiredValue(group.value, '分组'),
     targetCipher: cipher.targetCipher,
     targetSummaryCipher: cipher.targetSummaryCipher,
-    method: type.value === 'http' ? options.value.method : 'GET',
-    expectedStatus: type.value === 'http' ? options.value.expectedStatus : 200,
-    intervalSeconds: options.value.intervalSeconds,
-    timeoutSeconds: options.value.timeoutSeconds,
-    retries: options.value.retries,
+    method: isHttp ? requiredValue(optionsValue.method, 'method') : 'GET',
+    expectedStatus: isHttp ? requiredValue(optionsValue.expectedStatus, 'expectedStatus') : 200,
+    intervalSeconds: requiredValue(optionsValue.intervalSeconds, 'intervalSeconds'),
+    timeoutSeconds: requiredValue(optionsValue.timeoutSeconds, 'timeoutSeconds'),
+    retries: requiredValue(optionsValue.retries, 'retries'),
     notifyEnabled: input.notifyEnabled === true,
     enabled,
     status: enabled ? 'pending' : 'paused',
@@ -357,7 +374,7 @@ async function createMonitor(state: MonitorServiceState, input: MonitorInput) {
     assertionsJson: JSON.stringify(assertions.value),
     nowIso: nowIso(state),
   });
-  const row = state.store.getMonitorRow(id);
+  const row = requireMonitorRow(state.store.getMonitorRow(id));
   return { view: buildMonitorItem(state, row), row };
 }
 
@@ -371,15 +388,16 @@ function collectFieldChanges(
   if (input.name !== undefined) {
     const name = validateName(input.name);
     if (name.error) throw validationFailed(name.error, 'body.name', name.error);
-    assertNameAvailable(state, name.value, row.id);
-    changes.name = name.value;
-    changes.name_key = nameKeyOf(name.value);
+    const nameValue = requiredValue(name.value, '名称');
+    assertNameAvailable(state, nameValue, row.id);
+    changes.name = nameValue;
+    changes.name_key = nameKeyOf(nameValue);
     fields.push('name');
   }
   if (input.group !== undefined) {
     const group = validateGroup(input.group);
     if (group.error) throw validationFailed(group.error, 'body.group', group.error);
-    changes.group_name = group.value;
+    changes.group_name = requiredValue(group.value, '分组');
     fields.push('group');
   }
   const options: MonitorOptionsResult = validateMonitorOptions(input, { partial: true });
@@ -510,7 +528,7 @@ async function updateMonitor(state: MonitorServiceState, id: unknown, input: Mon
     });
   }
   if (targetChange) fields.push('type', 'target');
-  const updated = state.store.getMonitorRow(row.id);
+  const updated = requireMonitorRow(state.store.getMonitorRow(row.id));
   return { view: buildMonitorItem(state, updated), row: updated, fields };
 }
 
@@ -532,7 +550,7 @@ function setEnabled(state: MonitorServiceState, id: unknown, enabled: unknown) {
       nowIso: nowIso(state),
     });
   }
-  const updated = state.store.getMonitorRow(row.id);
+  const updated = requireMonitorRow(state.store.getMonitorRow(row.id));
   return { view: buildMonitorItem(state, updated), row: updated, changed };
 }
 

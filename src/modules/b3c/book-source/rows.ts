@@ -103,6 +103,8 @@ export interface BookSourceCheckView {
   checkedAt: string;
 }
 
+export function rowToCheck(row: BookSourceCheckRow): BookSourceCheckView;
+export function rowToCheck(row: BookSourceCheckRow | null | undefined): BookSourceCheckView | null;
 export function rowToCheck(row: BookSourceCheckRow | null | undefined): BookSourceCheckView | null {
   if (!row) return null;
   return {
@@ -148,7 +150,7 @@ export function insertCheckRow(
     )
     .run(
       result.runId || '',
-      result.hash,
+      result.hash ?? null,
       result.name || '',
       result.group || '',
       result.host || '',

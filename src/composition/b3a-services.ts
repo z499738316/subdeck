@@ -27,11 +27,12 @@ import { HOLIDAY_OVERRIDE_STORE_MAX_BYTES } from '../shared/ai/holidays/index.js
 import { createAiTestService } from '../modules/ai-assistant/test-service.js';
 import { createPricingService } from '../modules/settings/pricing-service.js';
 import { createBackupAutoService } from '../modules/backup/service.js';
+import type { TwoFactorCrypto } from '../modules/auth/core/two-factor.js';
 import type { PlatformDatabase } from '../types/db.js';
 
 /** 平台连接 seam：组合根只通过既有 SQL 接口读写 settings。 */
 interface SettingsStoreLike {
-  get(key: string, fallback?: string | null): string;
+  get(key: string, fallback?: unknown): string;
   set(key: string, value: unknown): void;
   transaction<T>(fn: () => T): T;
 }
@@ -40,8 +41,9 @@ function createSettingsStore(db: PlatformDatabase): SettingsStoreLike {
   return {
     get(key, fallback = null) {
       const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
-      // 边界：settings.value 在 3.0 库内恒为 TEXT；行类型来自 SQLite 驱动的宽联合。
-      return row ? (row.value as string) : fallback;
+      // 边界：settings.value 在 3.0 库内恒为 TEXT；fallback 由注入方按 string 传入，
+      // 运行期原样返回（null 仍按既有语义返回 null）。
+      return row ? (row.value as string) : (fallback as string);
     },
     set(key, value) {
       db.prepare(
@@ -126,7 +128,9 @@ function buildSettingsAndAuth({
     createAuthService({
       settings,
       db,
-      crypto,
+      // 边界：认证域 crypto seam 的 key 声明为 string|Buffer（无 null），运行期同一对象；
+      // key 的全部读取处只做 truthiness 判断（two-factor.ts 的 `if (!crypto?.key)`）。
+      crypto: crypto as TwoFactorCrypto,
       dataDir,
       env: process.env,
       // 与旧实现一致：60s 清理过期会话/登录失败记录，unref 不阻止进程退出。
@@ -177,7 +181,7 @@ function buildBackupExport({ dataDir }: { dataDir: string }): {
   };
 }
 
-type BackupAutoOptions = Parameters<typeof createBackupAutoService>[0];
+type BackupAutoOptions = NonNullable<Parameters<typeof createBackupAutoService>[0]>;
 
 /** backupAuto 依赖 seam：由测试/组合根注入，字段原样透传给 JS 实现。 */
 interface BackupAutoDepsLike {
@@ -281,7 +285,7 @@ function buildHolidayServices({
 
 interface BuildLogsAndAiOptions {
   db: PlatformDatabase;
-  settingsService: Parameters<typeof createAiTestService>[0]['settingsService'];
+  settingsService: ReturnType<typeof createSettingsService>;
   holidaysService: HolidayCalendarServicePort;
   aiTestTimeoutMs: number;
 }

@@ -52,7 +52,7 @@ export const PROXY_SECRET_HEADER = 'x-subdeck-proxy-token';
 
 /** 请求 seam：只读取 headers 与 socket 既有字段。 */
 interface NodeRequestLike {
-  socket?: { remoteAddress?: string; encrypted?: unknown; [key: symbol]: unknown };
+  socket?: { remoteAddress?: string; encrypted?: unknown; [key: symbol]: unknown } | null;
   connection?: { remoteAddress?: string };
   headers?: Record<string, string | string[] | undefined>;
 }
@@ -64,7 +64,7 @@ interface ProxySecretRequest {
 /**
  * 常量时间比较请求头与配置的共享密钥，避免按字节泄露密钥。
  */
-function matchesProxySecret(req: ProxySecretRequest, secret: unknown): boolean {
+function matchesProxySecret(req: ProxySecretRequest | null | undefined, secret: unknown): boolean {
   const expected = String(secret || '');
   if (!expected) return false;
   const raw = req?.headers?.[PROXY_SECRET_HEADER];
@@ -196,7 +196,7 @@ export async function refreshTrustProxyHosts(
  */
 function buildTrustList(value: unknown): TrustBlockList | null {
   const key = `${String(value || '')}|${hostAddressesVersion}`;
-  if (key === cachedTrustValue) return cachedTrustList;
+  if (key === cachedTrustValue && cachedTrustList !== undefined) return cachedTrustList;
   const list = new net.BlockList();
   let count = 0;
   for (const item of splitTrustEntries(value)) {
@@ -237,7 +237,7 @@ interface TrustOptions {
  * 只有可信代理发来的 `X-Forwarded-*` 才允许采信；普通直连一律忽略。
  */
 export function isTrustedProxyRequest(
-  req: NodeRequestLike,
+  req: NodeRequestLike | null | undefined,
   {
     trustProxy = process.env.TRUST_PROXY,
     proxySecret = process.env.PROXY_SECRET,
@@ -256,7 +256,7 @@ export function isTrustedProxyRequest(
  * 无 XFF 时回退 X-Real-IP，再回退 socket 地址。
  */
 function forwardedClientIp(
-  req: NodeRequestLike,
+  req: NodeRequestLike | null | undefined,
   socketIp: string,
   list: TrustBlockList | null | undefined,
 ): string {
@@ -298,7 +298,7 @@ function forwardedClientIp(
  * 密钥只是“请求确实经过反向代理”的凭据，不会写入日志，也不会转发给上游。
  */
 export function resolveClientIp(
-  req: NodeRequestLike,
+  req: NodeRequestLike | null | undefined,
   {
     trustProxy = process.env.TRUST_PROXY,
     proxySecret = process.env.PROXY_SECRET,

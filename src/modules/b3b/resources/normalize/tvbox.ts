@@ -20,7 +20,7 @@ function applyMultiRepo(
    * 多仓索引可以直接保存为 TVBox 源；TVBox 聚合勾选该资源后，
    * 会把 urls 展开成多仓索引输出。相对子地址按来源链接解析。
    */
-  const childWarnings: string[] = [];
+  const childWarnings: never[] = [];
   const urls = normalizeTvboxMultiRepoUrls(parsed.urls, {
     baseUrl: state.sourceUrl,
     label: `TVBox 多仓「${state.name}」`,
@@ -96,7 +96,8 @@ export function applyTvbox(state: NormalizeState, ctx: NormalizeContext) {
     parsed = parseTvboxJson(state.content, 'TVBox 配置');
     checkTvboxConfig(state, parsed, ctx);
   } catch (err) {
-    ctx.errors.push(`JSON 解析失败：${err.message}`);
+    const error = err as { message?: string } | null | undefined;
+    ctx.errors.push(`JSON 解析失败：${error?.message}`);
   }
   if (needsNormalize && parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
     // 原始内容无法被标准 JSON.parse 接受，保存前统一转成合法 JSON，

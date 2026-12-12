@@ -147,8 +147,8 @@ function assertPrefix(prefix: unknown): string {
 /**
  * 校验正整数 id 并返回。
  */
-function assertPositiveId(id: number, label: string): number {
-  if (!Number.isInteger(id) || id <= 0) {
+function assertPositiveId(id: unknown, label: string): number {
+  if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) {
     throw new TypeError(`${label} 的 id 必须是正整数`);
   }
   return id;
@@ -213,9 +213,8 @@ export function buildSlug(options: BuildSlugOptions): string {
   const base = slugifyName(options.name, Math.min(BASE_MAX_LENGTH, maxLength));
   if (base !== '' && !reserved.has(base)) return base;
 
-  const { id } = options;
   const prefix = assertPrefix(options.prefix);
-  assertPositiveId(id, 'buildSlug 回退');
+  const id = assertPositiveId(options.id, 'buildSlug 回退');
   const fallback = `${prefix}-${id}`;
   if (fallback.length > maxLength || !isValidSlug(fallback, maxLength)) {
     throw new TypeError(`buildSlug 回退结果必须是不超过 ${maxLength} 字符的合法 slug`);
@@ -286,7 +285,7 @@ export function allocateSlug({
   attempts = DEFAULT_ALLOCATE_ATTEMPTS,
 }: AllocateSlugOptions = {}): string {
   const limit = resolveMaxLength(maxLength, 'allocateSlug');
-  assertPrefix(prefix);
+  const validatedPrefix = assertPrefix(prefix);
   if (typeof exists !== 'function') {
     throw new TypeError('allocateSlug 的 exists 必须是函数');
   }
@@ -297,7 +296,7 @@ export function allocateSlug({
     throw new TypeError('allocateSlug 的 attempts 必须是正整数');
   }
   // 前缀 + 连字符 + 8 位后缀必须能放进 maxLength，否则重试也不会成功。
-  const minimumLength = prefix.length + 1 + RANDOM_SUFFIX_LENGTH;
+  const minimumLength = validatedPrefix.length + 1 + RANDOM_SUFFIX_LENGTH;
   if (minimumLength > limit) {
     throw new TypeError(`allocateSlug 的 prefix 需要至少 ${minimumLength} 字符的 maxLength`);
   }
@@ -307,7 +306,7 @@ export function allocateSlug({
     if (typeof suffix !== 'string' || !RANDOM_SUFFIX_SHAPE.test(suffix)) {
       throw new TypeError('allocateSlug 的 randomSuffix 必须返回 8 位小写 base36 字符串');
     }
-    const candidate = `${prefix}-${suffix}`;
+    const candidate = `${validatedPrefix}-${suffix}`;
     if (!isValidSlug(candidate, limit) || isReservedSlug(candidate)) {
       throw new TypeError(`allocateSlug 生成了非法 slug：${candidate}`);
     }
@@ -315,7 +314,7 @@ export function allocateSlug({
   }
 
   const error: Error & { code?: string } = new Error(
-    `slug 随机分配冲突耗尽：${prefix}（已尝试 ${attempts} 次）`,
+    `slug 随机分配冲突耗尽：${validatedPrefix}（已尝试 ${attempts} 次）`,
   );
   error.code = 'SLUG_COLLISION_EXHAUSTED';
   throw error;

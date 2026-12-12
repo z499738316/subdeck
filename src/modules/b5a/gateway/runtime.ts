@@ -28,6 +28,21 @@ const UPSTREAM_KEY_COOLDOWNS = Object.freeze({
   unavailable: 15_000,
 });
 
+/**
+ * signVideoId 的本地 seam：JS 实现在 checkJs:false 下把默认值形参推断为 null，
+ * 运行期接受 number|null 的 rowIndex 与非空 signingKey（video-signing.js 内既有判定）。
+ */
+type SignVideoId = (
+  resourceId: number,
+  upstreamId: string,
+  issuedAt: number,
+  rowIndex: number | null | undefined,
+  mapping: string,
+  signingKey: Buffer | null | undefined,
+) => string;
+
+const signVideoIdSeam = signVideoIdCore as SignVideoId;
+
 /** settings 读取 seam：缺行返回 fallback（原值语义不变）。 */
 type SettingReader = (key: string, fallback?: unknown) => unknown;
 
@@ -315,7 +330,7 @@ function createVideoTools({
       mapping: string,
     ) => {
       if (!signingKey) throw new HttpError(503, '视频签名不可用');
-      return signVideoIdCore(resourceId, upstreamId, issuedAt, rowIndex, mapping, signingKey);
+      return signVideoIdSeam(resourceId, upstreamId, issuedAt, rowIndex, mapping, signingKey);
     },
     verifyVideoId: (token: unknown, aggregate: unknown) => {
       if (!signingKey) return null;

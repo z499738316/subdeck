@@ -6,7 +6,7 @@ import { HttpError } from '../../../infra/errors.js';
 import { normalizeResourceFields } from './normalize/index.js';
 import { allocateResourceSlugV3, validateSubmittedSlug } from './repository.js';
 import type { PlatformDatabase } from '../../../types/db.js';
-import type { NormalizeAiModelConfigFn } from './normalize/ai-model.js';
+import type { NormalizeAiModelResult } from './normalize/ai-model.js';
 import type { NormalizeExistingLike, NormalizeInputLike } from './normalize/fields.js';
 import type { ResourceWriteValue } from './write.js';
 
@@ -24,8 +24,12 @@ export interface NormalizeDeps {
   normalizeInterval: (value: unknown, fallback?: number) => number;
   normalizeSourceInterval: (value: unknown, fallback?: number) => number;
   SOURCE_SYNC_DEFAULT_INTERVAL: number;
-  normalizeAiModelConfig?: NormalizeAiModelConfigFn;
-  resolveResourceSlugInput?: (
+  normalizeAiModelConfig(
+    input: unknown,
+    existing: unknown,
+    options?: unknown,
+  ): NormalizeAiModelResult;
+  resolveResourceSlugInput: (
     input: NormalizeInputLike | null | undefined,
     existing: NormalizeExistingLike | null | undefined,
     kind: string,
@@ -54,7 +58,11 @@ export interface NormalizeResult {
 
 export interface NormalizeDepsOptions {
   db: PlatformDatabase;
-  normalizeAiModelConfig?: NormalizeAiModelConfigFn;
+  normalizeAiModelConfig(
+    input: unknown,
+    existing: unknown,
+    options?: unknown,
+  ): NormalizeAiModelResult;
   constants: NormalizeConstants;
 }
 

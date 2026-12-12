@@ -254,7 +254,11 @@ function validateSecretAndRetention(
 }
 
 /** 严格校验 SettingsUpdate；返回 { ok:true, mapped, retentionChanged } 或 fieldErrors。 */
-export function validateUpdate(input: unknown) {
+export type UpdateValidation =
+  | { ok: true; mapped: Record<string, unknown>; retentionChanged: boolean }
+  | { ok: false; fieldErrors: SettingsFieldError[] };
+
+export function validateUpdate(input: unknown): UpdateValidation {
   const body: Record<string, unknown> =
     input && typeof input === 'object' && !Array.isArray(input)
       ? (input as Record<string, unknown>)

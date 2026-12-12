@@ -21,7 +21,7 @@ type CheckFetchImpl = typeof outboundFetch;
 type AssertSafeUrlPort = ReturnType<typeof createSafeUrl>;
 type DispatchInputPort = Parameters<typeof createDispatchSeam>[0];
 type DispatchSeamPort = ReturnType<typeof createDispatchSeam>;
-type LookupPort = Parameters<typeof createSafeUrl>[0]['lookup'];
+type LookupPort = NonNullable<Parameters<typeof createSafeUrl>[0]>['lookup'];
 
 interface B3cTiming {
   aiTestDeadlineMs?: number;
@@ -29,8 +29,8 @@ interface B3cTiming {
   subscriptionProbeTimeoutMs?: number;
   subscriptionRunBudgetMs?: number;
   subscriptionRunTtlMs?: number;
-  bookSource?: Parameters<typeof createBookSourceServices>[0]['timing'];
-  tvbox?: Parameters<typeof createTvboxServices>[0]['timing'];
+  bookSource?: NonNullable<Parameters<typeof createBookSourceServices>[0]>['timing'];
+  tvbox?: NonNullable<Parameters<typeof createTvboxServices>[0]>['timing'];
 }
 
 function resolveKeyPath(keyPath: string, dataDir: string): string {

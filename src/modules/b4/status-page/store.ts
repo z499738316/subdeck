@@ -253,7 +253,8 @@ function availabilityOf(db: PlatformDatabase, id: unknown, sinceIso: string): nu
         WHERE monitor_id = ? AND checked_at >= ?`,
     )
     .get(Number(id), String(sinceIso)) as { total: number; up: number } | undefined;
-  const total = Number(row?.total) || 0;
+  if (!row) return null;
+  const total = Number(row.total) || 0;
   if (total === 0) return null;
   return Math.round((Number(row.up) / total) * 10000) / 100;
 }

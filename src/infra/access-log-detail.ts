@@ -116,8 +116,10 @@ function abortSnapshot(
 ): AbortSnapshot {
   try {
     const snapshot = lifecycle?.snapshot?.(observed) || {};
+    const stage = snapshot.stage;
     return {
-      stage: AI_ABORT_STAGES.has(snapshot.stage) ? snapshot.stage : 'unknown',
+      // 非法/缺失 stage（含 undefined）与 base 的 Set.has 结果一致，回落 unknown。
+      stage: stage !== undefined && AI_ABORT_STAGES.has(stage) ? stage : 'unknown',
       upstreamStatus: abortCount(snapshot.upstreamStatus),
       candidateIndex: abortCount(snapshot.candidateIndex),
       attempts: abortCount(snapshot.attempts),

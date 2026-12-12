@@ -13,7 +13,7 @@ export interface PublicRequest {
 /** 公开响应链式 seam；raw 供访问日志上下文挂载（access-log 在 finalize 时读取）。 */
 export interface PublicReply {
   raw: { [key: symbol]: Record<string, unknown> | undefined };
-  statusCode?: number;
+  statusCode: number;
   code(status: number): PublicReply;
   type(value: string): PublicReply;
   header(name: string, value: string): PublicReply;

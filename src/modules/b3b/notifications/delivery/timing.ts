@@ -19,7 +19,10 @@ let timing: NotificationTiming = { timeoutMs: DEFAULT_TIMEOUT_MS, retryDelaysMs:
 
 export function setNotificationTimingForTest(next: NotificationTimingInput = {}): void {
   timing = {
-    timeoutMs: Number.isFinite(next.timeoutMs) ? next.timeoutMs : timing.timeoutMs,
+    timeoutMs:
+      typeof next.timeoutMs === 'number' && Number.isFinite(next.timeoutMs)
+        ? next.timeoutMs
+        : timing.timeoutMs,
     retryDelaysMs: Array.isArray(next.retryDelaysMs)
       ? next.retryDelaysMs.map((value) => Math.max(0, Number(value) || 0))
       : timing.retryDelaysMs,

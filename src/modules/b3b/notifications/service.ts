@@ -65,8 +65,8 @@ interface ChannelMutation {
 }
 
 interface TestDeliveryFields {
-  channelId: number | null;
-  channelName: string;
+  channelId: number | null | undefined;
+  channelName: string | undefined;
   ok: boolean;
   reason?: string;
   message?: string;
@@ -75,7 +75,7 @@ interface TestDeliveryFields {
 
 interface TestRunResult extends TestNotificationResult {
   deliveryId: number;
-  channelName: string;
+  channelName: string | undefined;
 }
 
 function validationError(errors: string[]): HttpError {
@@ -145,6 +145,7 @@ function createChannelFunctions(ctx: ServiceContext) {
     assertLimit(repo);
     const { errors, value } = normalizeChannelInput(input || {}, null);
     if (errors.length) throw validationError(errors);
+    if (!value) throw validationError(errors);
     assertUnique(repo, value.name);
     const id = repo.insertChannel({
       name: value.name,
@@ -161,6 +162,7 @@ function createChannelFunctions(ctx: ServiceContext) {
     const existing = existingInput(crypto, row);
     const { errors, value } = normalizeChannelInput(input || {}, existing);
     if (errors.length) throw validationError(errors);
+    if (!value) throw validationError(errors);
     assertUnique(repo, value.name, row.id);
     const requestedType = input?.type === undefined ? existing.type : String(input.type || '');
     const enabled = requestedType !== existing.type ? false : value.enabled;
@@ -273,7 +275,7 @@ function createTestFunctions(ctx: ServiceContext) {
       },
     );
   }
-  async function testDraft(input: ChannelInput | null = {}): Promise<TestRunResult> {
+  async function testDraft(input: ChannelInput = {}): Promise<TestRunResult> {
     const id =
       input.id === undefined || input.id === null || input.id === '' ? null : Number(input.id);
     const existingRow = id ? repo.getRow(id) : null;
@@ -289,6 +291,7 @@ function createTestFunctions(ctx: ServiceContext) {
     const existing = existingRow ? existingInput(crypto, existingRow) : null;
     const { errors, value } = normalizeChannelInput(input, existing);
     if (errors.length) throw validationError(errors);
+    if (!value) throw validationError(errors);
     return runTest(
       ctx,
       {
@@ -322,6 +325,7 @@ export function createNotificationsServices({
   clock = Date.now,
 }: NotificationsServiceDeps = {}) {
   if (!db) throw new Error('createNotificationsServices 需要 db');
+  if (!crypto) throw new Error('createNotificationsServices 需要 crypto');
   const repo = createNotificationRepository(db, clock);
   const ctx: ServiceContext = { db, crypto, delivery, clock, repo };
   const channels = createChannelFunctions(ctx);

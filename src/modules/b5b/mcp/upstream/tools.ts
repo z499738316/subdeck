@@ -4,7 +4,7 @@ import {
   toUpstreamError,
   UpstreamError,
 } from './upstream-http.js';
-import type { SessionRequestOptions, UpstreamDeps } from './upstream-http.js';
+import type { ResolvedUpstreamDeps, SessionRequestOptions, UpstreamDeps } from './upstream-http.js';
 import { HttpSession } from './session-http.js';
 import { SseSession } from './session-sse.js';
 import {
@@ -83,7 +83,7 @@ export interface ToolsService {
 }
 
 async function openSession(
-  deps: UpstreamDeps,
+  deps: ResolvedUpstreamDeps,
   state: StdioState,
   row: McpUpstreamRow,
   { timeoutMs = deps.MCP_INIT_TIMEOUT_MS }: { timeoutMs?: number } = {},
@@ -216,7 +216,7 @@ function appendToolsCapped(raw: unknown[], items: unknown[], max: number) {
   return false;
 }
 
-function cappedToolResult(deps: UpstreamDeps, raw: unknown[], truncated: unknown) {
+function cappedToolResult(deps: ResolvedUpstreamDeps, raw: unknown[], truncated: unknown) {
   const result = normalizeUpstreamTools(raw);
   const max = deps.MCP_UPSTREAM_MAX_TOOLS;
   return {
@@ -227,7 +227,7 @@ function cappedToolResult(deps: UpstreamDeps, raw: unknown[], truncated: unknown
 }
 
 async function collectTools(
-  deps: UpstreamDeps,
+  deps: ResolvedUpstreamDeps,
   session: SessionLike,
   timeoutMs: number,
 ): Promise<CollectedTools> {
@@ -258,7 +258,7 @@ function withStdioSerialization<T>(
   return withStdioLock(state, key, task);
 }
 
-export function createTools(deps: UpstreamDeps, state: StdioState) {
+export function createTools(deps: ResolvedUpstreamDeps, state: StdioState) {
   return {
     openSession: (row: McpUpstreamRow, options?: { timeoutMs?: number }) =>
       openSession(deps, state, row, options),

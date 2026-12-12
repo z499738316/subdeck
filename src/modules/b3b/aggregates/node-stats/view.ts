@@ -6,13 +6,13 @@ import { readNodeDropConfig } from '../../../../shared/aggregate-node-drop.js';
 import { computeChange, shouldDrop } from './decision.js';
 import { SUPPORTED_FORMATS } from './parser.js';
 import { memberSequence } from './sequence.js';
-import type { NodeStatsPoint } from './repository.js';
+import type { NodeStatsPoint, NodeStatsPointInput } from './repository.js';
 
 interface QualityViewRepository {
   latestForFormat(aggregateId: unknown, format: string): NodeStatsPoint | null;
   failureOf(aggregateId: unknown, format: string): { category: string; at: string } | null;
-  previousPoint(point: NodeStatsPoint | null): NodeStatsPoint | null;
-  seriesPoints(point: NodeStatsPoint | null, retention: unknown): NodeStatsPoint[];
+  previousPoint(point: NodeStatsPointInput): NodeStatsPoint | null;
+  seriesPoints(point: NodeStatsPointInput, retention: unknown): NodeStatsPoint[];
   latestAnyFormat(aggregateId: unknown): NodeStatsPoint | null;
   memberEpoch(aggregateId: unknown, format: string): number;
 }
@@ -21,7 +21,7 @@ interface QualityViewAggregate {
   id?: number;
   kind?: unknown;
   hidden?: unknown;
-  config?: unknown;
+  config?: { subscriptions?: unknown } | null;
   [key: string]: unknown;
 }
 

@@ -167,7 +167,7 @@ function headerStart(line: unknown) {
   }
   return {
     prefix: match[0].slice(0, match[0].length - 1),
-    suffix: String(line ?? '').slice(match.index + match[0].length),
+    suffix: String(line ?? '').slice((match.index ?? NaN) + match[0].length),
     balance: braceBalance(String(line ?? '')),
   };
 }
@@ -290,9 +290,9 @@ class SensitiveKeySink {
     if (!this.map.has(normalized)) {
       this.map.set(normalized, { key: String(key), values: [] });
     }
-    this.map
-      .get(normalized)
-      .values.push(typeof value === 'string' ? value : JSON.stringify(value ?? null));
+    const sink = this.map.get(normalized);
+    if (!sink) return;
+    sink.values.push(typeof value === 'string' ? value : JSON.stringify(value ?? null));
   }
 }
 
