@@ -51,9 +51,38 @@ const EXPECTED_ORDER = [
   'startAiSamplingRetention',
 ];
 
-function spyTasks({ holidayEnabled = true } = {}) {
-  const calls = [];
-  const tasks = {};
+type BackgroundTasks = ReturnType<typeof createBackgroundTasks>;
+type TaskStub = Record<string, (() => unknown) | undefined>;
+type CreateBackgroundTasksSeam = (options: {
+  db?: unknown;
+  services?: unknown;
+  env?: unknown;
+  monitorProbeDeps?: unknown;
+  clock?: () => number;
+}) => BackgroundTasks;
+type SetupShutdownSeam = (options: {
+  app?: unknown;
+  proxySocketServer?: unknown;
+  proxySocket: unknown;
+  db?: unknown;
+  tasks?: unknown;
+  notifier?: unknown;
+  logger?: unknown;
+  stopEmbedded?: unknown;
+  flushVm?: unknown;
+  forceMs?: unknown;
+  exit?: unknown;
+}) => unknown;
+type StartFastifyServerSeam = (options: {
+  app?: unknown;
+  port?: unknown;
+  host?: unknown;
+  tasks?: unknown;
+}) => Promise<unknown>;
+
+function spyTasks({ holidayEnabled = true }: { holidayEnabled?: boolean } = {}) {
+  const calls: string[] = [];
+  const tasks: TaskStub = {};
   for (const name of BACKGROUND_TASK_NAMES) {
     tasks[name] = () => {
       calls.push(name);
@@ -64,13 +93,14 @@ function spyTasks({ holidayEnabled = true } = {}) {
   return { tasks, calls };
 }
 
-function fakeApp(events) {
+function fakeApp(events: string[]) {
   return {
     services: {
       authService: { ensureAdminPassword: async () => events.push('ensureAdminPassword') },
       settingsService: { readAiConfig: () => ({ apiKey: '', model: '' }) },
     },
-    listen: async ({ port, host }) => events.push(`listen:${port}:${host}`),
+    listen: async ({ port, host }: { port: number; host: string }) =>
+      events.push(`listen:${port}:${host}`),
     close: async () => events.push('app.close'),
   };
 }
@@ -112,7 +142,9 @@ test('资源自动同步：到期过滤与 LIMIT 同一条 SQL，超过 20 行�
 });
 
 test('createBackgroundTasks 返回全部 start/stop 与 stopAll，stop 幂等且不抛错', () => {
-  const tasks = createBackgroundTasks({ db: {}, services: {}, env: {} });
+  const tasks: Record<string, () => unknown> = (createBackgroundTasks as CreateBackgroundTasksSeam)(
+    { db: {}, services: {}, env: {} },
+  );
   for (const name of BACKGROUND_TASK_NAMES) {
     assert.equal(typeof tasks[name], 'function', `缺少 ${name}`);
     const stopName = name.replace(/^start/, 'stop');
@@ -126,15 +158,25 @@ test('createBackgroundTasks 返回全部 start/stop 与 stopAll，stop 幂等且
 
 test('启动顺序固定；假日开关关闭时不启动假日调度', async () => {
   {
-    const events = [];
+    const events: string[] = [];
     const { tasks, calls } = spyTasks({ holidayEnabled: true });
-    await startFastifyServer({ app: fakeApp(events), port: 0, host: '127.0.0.1', tasks });
+    await (startFastifyServer as StartFastifyServerSeam)({
+      app: fakeApp(events),
+      port: 0,
+      host: '127.0.0.1',
+      tasks,
+    });
     assert.deepEqual(calls, EXPECTED_ORDER);
     assert.deepEqual(events, ['ensureAdminPassword', 'listen:0:127.0.0.1']);
   }
   {
     const { tasks, calls } = spyTasks({ holidayEnabled: false });
-    await startFastifyServer({ app: fakeApp([]), port: 0, host: '127.0.0.1', tasks });
+    await (startFastifyServer as StartFastifyServerSeam)({
+      app: fakeApp([]),
+      port: 0,
+      host: '127.0.0.1',
+      tasks,
+    });
     assert.deepEqual(
       calls,
       EXPECTED_ORDER.filter((name) => name !== 'startHolidayRefreshScheduler'),
@@ -147,7 +189,12 @@ test('漏注入任一任务即启动失败（不允许静默跳过）', async ()
     const { tasks } = spyTasks();
     delete tasks[name];
     await assert.rejects(
-      startFastifyServer({ app: fakeApp([]), port: 0, host: '127.0.0.1', tasks }),
+      (startFastifyServer as StartFastifyServerSeam)({
+        app: fakeApp([]),
+        port: 0,
+        host: '127.0.0.1',
+        tasks,
+      }),
       /is not a function/,
       name,
     );
@@ -155,17 +202,19 @@ test('漏注入任一任务即启动失败（不允许静默跳过）', async ()
 });
 
 test('SIGTERM/SIGINT：stopAll → app.close → db.close → exit(0)，两条信号同函数', async (t) => {
-  const events = [];
-  const signals = [];
-  const exits = [];
+  const events: string[] = [];
+  const signals: Array<[string, () => void]> = [];
+  const exits: number[] = [];
   t.mock.method(console, 'log', () => {});
-  t.mock.method(process, 'on', (event, handler) => signals.push([event, handler]));
-  t.mock.method(process, 'exit', (code) => exits.push(code));
+  t.mock.method(process, 'on', (event: string, handler: () => void) =>
+    signals.push([event, handler]),
+  );
+  t.mock.method(process, 'exit', (code: number) => exits.push(code));
 
   const db = { close: () => events.push('db.close') };
   const tasks = { stopAll: () => events.push('tasks.stopAll') };
   const app = { close: async () => events.push('app.close') };
-  setupFastifyShutdown({
+  (setupFastifyShutdown as SetupShutdownSeam)({
     app,
     proxySocketServer: null,
     proxySocket: '',

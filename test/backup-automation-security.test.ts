@@ -9,6 +9,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { buildApp } from '../src/composition/fastify-app.js';
+import type { BuiltApp } from '../src/composition/fastify-app.js';
 import { initDb } from '../src/platform/db.js';
 import { generateSecretKey } from '../src/platform/crypto.js';
 import { createLogger } from '../src/infra/logger.js';
@@ -18,6 +19,29 @@ import { createBackupApp } from './helpers/backup-app.js';
 import { createStaticFixture } from './helpers/static-fixture.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
+
+type InjectedApp = BuiltApp & {
+  inject: (options: {
+    method: string;
+    url: string;
+    headers?: Record<string, string>;
+    payload?: string;
+  }) => Promise<{
+    statusCode: number;
+    payload: string;
+    headers: Record<string, string | string[] | undefined>;
+  }>;
+};
+
+type RouteAuthConfig = {
+  auth?: boolean;
+  csrf?: boolean;
+};
+
+type BackupAppOptions = {
+  withSecretKey?: boolean;
+  env?: Record<string, string | undefined>;
+};
 
 test('静态层：备份包/密钥扩展名即使误放进 public/ 也 404', async (t) => {
   const fixture = createStaticFixture('subdeck-backup-static-');
@@ -33,7 +57,7 @@ test('静态层：备份包/密钥扩展名即使误放进 public/ 也 404', asy
   }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-backup-static-data-'));
   const { db } = initDb({ dataDir: dir });
-  const app = await buildApp({ db, dataDir: dir, staticRoot: fixture.root });
+  const app = (await buildApp({ db, dataDir: dir, staticRoot: fixture.root })) as InjectedApp;
   t.after(async () => {
     await app.close();
     db.close();
@@ -54,7 +78,7 @@ test('静态层：备份包/密钥扩展名即使误放进 public/ 也 404', asy
 });
 
 test('logger：passphrase / BACKUP_PASSPHRASE 值不进入日志', () => {
-  const lines = [];
+  const lines: string[] = [];
   const logger = createLogger({ sink: (line) => lines.push(line) });
   logger.info('backup config', {
     passphrase: 'SENTINEL-PASSPHRASE',
@@ -66,7 +90,7 @@ test('logger：passphrase / BACKUP_PASSPHRASE 值不进入日志', () => {
 });
 
 test('路由：四个新接口全部 Cookie-only、无 auth/csrf 豁免、迁移清单固定', async (t) => {
-  const ctx = await createBackupApp({ env: {} });
+  const ctx = await createBackupApp({ env: {} } as BackupAppOptions);
   t.after(() => closeB3b(ctx));
   const routes = ctx.app.routeManifest.filter((route) =>
     route.url.startsWith('/api/v1/settings/backup/auto'),
@@ -76,8 +100,16 @@ test('路由：四个新接口全部 Cookie-only、无 auth/csrf 豁免、迁移
     for (const method of route.methods) {
       assert.equal(isCookieOnlyRoute(route.url, method), true, `${method} ${route.url}`);
     }
-    assert.notEqual(route.config?.auth, false, `${route.url} 不得 auth:false`);
-    assert.notEqual(route.config?.csrf, false, `${route.url} 不得 csrf:false`);
+    assert.notEqual(
+      (route.config as RouteAuthConfig | undefined)?.auth,
+      false,
+      `${route.url} 不得 auth:false`,
+    );
+    assert.notEqual(
+      (route.config as RouteAuthConfig | undefined)?.csrf,
+      false,
+      `${route.url} 不得 csrf:false`,
+    );
   }
   const diff = spawnSync(
     'git',
@@ -104,16 +136,16 @@ test('路由：四个新接口全部 Cookie-only、无 auth/csrf 豁免、迁移
 });
 
 test('访问日志/错误体不回显远程密码与口令', async (t) => {
-  const accessLogs = [];
+  const accessLogs: unknown[] = [];
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-backup-log-data-'));
   generateSecretKey(path.join(dir, 'secret.key'));
   const { db } = initDb({ dataDir: dir });
-  const app = await buildApp({
+  const app = (await buildApp({
     db,
     dataDir: dir,
     accessLogSink: (record) => accessLogs.push(record),
     backupAutoDeps: { env: {} },
-  });
+  })) as InjectedApp;
   t.after(async () => {
     await app.close();
     db.close();

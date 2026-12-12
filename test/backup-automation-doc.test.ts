@@ -10,7 +10,7 @@ import { API_ROUTES } from '../src/http/fastify/contracts/index.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 
-function read(relative) {
+function read(relative: string) {
   return fs.readFileSync(path.join(REPO_ROOT, relative), 'utf8');
 }
 

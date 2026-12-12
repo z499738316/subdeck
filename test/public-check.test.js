@@ -312,6 +312,11 @@ test('导出树验证覆盖读取 docs 的公开测试（含归档用例）', ()
     false,
     '导出树验证不得残留 ai-assistant-mcp-doc.test.js',
   );
+  // 批次 8b：b7 两个结构测试迁为 .ts，导出树清单必须同步；不得残留 .js。
+  for (const file of ['test/b7-structure-invariants.test.ts', 'test/b7-legacy-removal.test.ts'])
+    assert.ok(EXPORT_STRUCTURE_TESTS.includes(file), `导出树验证必须指向 ${file}`);
+  for (const file of ['test/b7-structure-invariants.test.js', 'test/b7-legacy-removal.test.js'])
+    assert.equal(EXPORT_STRUCTURE_TESTS.includes(file), false, `导出树验证不得残留 ${file}`);
   for (const file of EXPORT_STRUCTURE_TESTS)
     assert.equal(fs.existsSync(path.join(root, file)), true, `导出树测试不存在：${file}`);
 });

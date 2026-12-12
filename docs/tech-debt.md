@@ -14,7 +14,7 @@ supersedes: []
 
 | 项 | 当前值 | 守护 |
 | --- | --- | --- |
-| `src/*.js` 根门面 | 0 个 | `test/b7-legacy-removal.test.js`、`test/s6-closing-invariants.test.js` |
+| `src/*.js` 根门面 | 0 个 | `test/b7-legacy-removal.test.ts`、`test/s6-closing-invariants.test.js` |
 | `src/**` 文件 >600 行 | 0 个 | `npm run check:size`、`test/s6-closing-invariants.test.js` |
 | 全仓函数 >60 行 | 0 个 | `scripts/check-size.js`、`test/function-size-s6-*.test.js` |
 | 导入环 | 0 | `npm run lint`（内置全图检查）、`node scripts/check-import-cycles.mjs` |

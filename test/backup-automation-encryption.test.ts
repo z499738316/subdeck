@@ -18,28 +18,50 @@ import { SETTINGS_CIPHERTEXT_KEYS } from '../src/platform/crypto.js';
 
 const PASS = 'test-passphrase-123456';
 
-function json(response) {
+type BackupAppOptions = {
+  withSecretKey?: boolean;
+  env?: Record<string, string | undefined>;
+  notify?: (payload: unknown) => unknown;
+};
+
+type BackupRequestOptions = {
+  body?: unknown;
+};
+
+type BackupContext = Omit<Awaited<ReturnType<typeof createBackupApp>>, 'request'> & {
+  request: (
+    method: string,
+    url: string,
+    options?: BackupRequestOptions,
+  ) => Promise<{ statusCode: number; payload: string }>;
+};
+
+type PayloadResponse = {
+  payload: string;
+};
+
+function json(response: PayloadResponse) {
   return JSON.parse(response.payload);
 }
 
-async function save(ctx, body) {
+async function save(ctx: BackupContext, body: Record<string, unknown>) {
   const res = await ctx.request('PUT', '/api/v1/settings/backup/auto', { body });
   assert.equal(res.statusCode, 200, res.payload);
   return json(res).data;
 }
 
-function headerOf(file) {
+function headerOf(file: string) {
   const buffer = fs.readFileSync(file);
   return { buffer, header: parseHeader(buffer.subarray(0, 64)) };
 }
 
 test('AC-04 加密包：单文件 .enc、无明文、每次新 salt/nonce、可解密还原四件', async (t) => {
   const env = { BACKUP_PASSPHRASE: PASS };
-  const notices = [];
-  const ctx = await createBackupApp({
+  const notices: unknown[] = [];
+  const ctx = (await createBackupApp({
     env,
     notify: (payload) => notices.push(payload),
-  });
+  } as BackupAppOptions)) as BackupContext;
   t.after(() => closeB3b(ctx));
   await save(ctx, { encryptionEnabled: true, localRetention: 5 });
   const first = await ctx.backupAuto.runNow({ source: 'manual' });
@@ -90,7 +112,12 @@ test('AC-04 加密包：单文件 .enc、无明文、每次新 salt/nonce、可�
   assert.equal(notices.length, 2);
 });
 
-async function assertWrongPasswordAndTamper(ctx, encryptedFile, ciphertext, outDir) {
+async function assertWrongPasswordAndTamper(
+  ctx: BackupContext,
+  encryptedFile: string,
+  ciphertext: Buffer,
+  outDir: string,
+) {
   const wrong = path.join(outDir, 'wrong.tar.gz');
   await assert.rejects(
     decryptFile({
@@ -98,7 +125,7 @@ async function assertWrongPasswordAndTamper(ctx, encryptedFile, ciphertext, outD
       outputPath: wrong,
       passphrase: 'wrong-passphrase-123',
     }),
-    (err) => err.code === 'auth',
+    (err) => (err as { code?: string }).code === 'auth',
   );
   assert.equal(fs.existsSync(wrong), false, '错误口令不得留下明文');
   const tampered = path.join(outDir, 'tampered.tar.gz.enc');
@@ -108,7 +135,7 @@ async function assertWrongPasswordAndTamper(ctx, encryptedFile, ciphertext, outD
   const tamperedOut = path.join(outDir, 'tampered.tar.gz');
   await assert.rejects(
     decryptFile({ inputPath: tampered, outputPath: tamperedOut, passphrase: PASS }),
-    (err) => err.code === 'auth',
+    (err) => (err as { code?: string }).code === 'auth',
   );
   assert.equal(fs.existsSync(tamperedOut), false);
   fs.rmSync(outDir, { recursive: true, force: true });
@@ -116,7 +143,7 @@ async function assertWrongPasswordAndTamper(ctx, encryptedFile, ciphertext, outD
 
 test('AC-04 运行期口令缺失/过弱：失败关闭、不生成未加密包、恢复后成功', async (t) => {
   const env = { BACKUP_PASSPHRASE: PASS };
-  const ctx = await createBackupApp({ env });
+  const ctx = (await createBackupApp({ env } as BackupAppOptions)) as BackupContext;
   t.after(() => closeB3b(ctx));
   await save(ctx, { encryptionEnabled: true });
   const ok = await ctx.backupAuto.runNow({ source: 'manual' });
@@ -148,7 +175,7 @@ test('AC-04 运行期口令缺失/过弱：失败关闭、不生成未加密包�
 
 test('AC-04 关闭加密：新包为 .tar.gz，旧 .enc 保留且不重加密', async (t) => {
   const env = { BACKUP_PASSPHRASE: PASS };
-  const ctx = await createBackupApp({ env });
+  const ctx = (await createBackupApp({ env } as BackupAppOptions)) as BackupContext;
   t.after(() => closeB3b(ctx));
   await save(ctx, { encryptionEnabled: true });
   const encrypted = await ctx.backupAuto.runNow({ source: 'manual' });
@@ -165,8 +192,11 @@ test('AC-04 关闭加密：新包为 .tar.gz，旧 .enc 保留且不重加密', 
 
 test('AC-04 口令零泄露：DB/审计/通知/响应/错误体均无口令值', async (t) => {
   const env = { BACKUP_PASSPHRASE: PASS };
-  const notices = [];
-  const ctx = await createBackupApp({ env, notify: (payload) => notices.push(payload) });
+  const notices: unknown[] = [];
+  const ctx = (await createBackupApp({
+    env,
+    notify: (payload) => notices.push(payload),
+  } as BackupAppOptions)) as BackupContext;
   t.after(() => closeB3b(ctx));
   await save(ctx, { encryptionEnabled: true });
   const config = await ctx.request('GET', '/api/v1/settings/backup/auto');

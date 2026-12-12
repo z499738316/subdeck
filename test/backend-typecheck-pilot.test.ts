@@ -610,7 +610,7 @@ const ROUTES_FILES = [
   'src/http/fastify/routes/two-factor-routes.ts',
 ];
 // 批次 7d 后 routes 目录 41 文件全部 .ts、0 个 .js（routes 收口）。
-const ROUTES_REMAINING_JS = [];
+const ROUTES_REMAINING_JS: string[] = [];
 // 批次 7e：src/http/fastify 顶层 22 个横切模块全部迁 .ts（fastify 顶层收口，0 个 .js）。
 // 与 contracts 49、routes 41 同属 http 112，不并入 modules 339。
 const FASTIFY_TOP_FILES = [
@@ -637,7 +637,7 @@ const FASTIFY_TOP_FILES = [
   'src/http/fastify/surface.ts',
   'src/http/fastify/text.ts',
 ];
-const FASTIFY_TOP_REMAINING_JS = [];
+const FASTIFY_TOP_REMAINING_JS: string[] = [];
 const HTTP_FILES = [...CONTRACTS_FILES, ...ROUTES_FILES, ...FASTIFY_TOP_FILES];
 // 批次 7f：infra 11 + composition 8 + entry 1 独立成组（不并入 HTTP 112 或 modules 339）。
 const INFRA_FILES = [
@@ -665,16 +665,16 @@ const COMPOSITION_FILES = [
 ];
 const ENTRY_FILES = ['src/entry/fastify-entry.ts'];
 const INFRA_COMPOSITION_ENTRY_FILES = [...INFRA_FILES, ...COMPOSITION_FILES, ...ENTRY_FILES];
-const INFRA_REMAINING_JS = [];
-const COMPOSITION_REMAINING_JS = [];
-const ENTRY_REMAINING_JS = [];
+const INFRA_REMAINING_JS: string[] = [];
+const COMPOSITION_REMAINING_JS: string[] = [];
+const ENTRY_REMAINING_JS: string[] = [];
 // 批次 4b 06-decision-01：checkJs:false 后下列 JS 不再被检查，仅作为 TS 的模块依赖
 // 由 allowJs:true 载入 program（--listFiles 可见）；转型完成前不得给它们补注解。
 // 8 个 src/infra（含 4a 的 4 个 JSDoc 保留项，但不再作为 checkJs 依赖）+ 63 个 modules（5g 后）。
 // 批次 5a 新增 14 个：monitor-hosts 4 + monitor-services 5 + vm-metrics 5；
 // 批次 6b 新增 1 个 infra：config.js（b5b/mcp/constants.ts 的 VERSION 来源）。
 // 批次 7f：infra 11 个文件全部转为受检 TS 并移出传递清单（0 个 infra 传递 JS）。
-const TRANSITIVE_INFRA_JS = [];
+const TRANSITIVE_INFRA_JS: string[] = [];
 const TRANSITIVE_MODULE_JS = [
   'src/modules/legado/rules/index.js',
   'src/modules/tvbox/config/build.js',
@@ -854,7 +854,7 @@ const TRANSITIVE_MODULE_JS = [
 // 批次 7e：原 9 个 fastify 顶层传递 JS（auth-routes/error-details/errors/external-framework/
 // pat-audit/request-id/route-path/security/text）全部转为受检 TS 并移出传递清单；
 // 传递 JS 170（11 infra + 159 modules + 0 http + 0 routes）。
-const TRANSITIVE_HTTP_JS = [];
+const TRANSITIVE_HTTP_JS: string[] = [];
 // 批次 7f：composition/entry 首次进入 program 新拉入 24 个 modules JS：
 // backup 16 + ai-gateway/sampling 6 + ai-assistant/test-service 1 + monitor-hosts/rate-limiter 1。
 const TRANSITIVE_COMPOSITION_JS = [
@@ -907,13 +907,13 @@ const TYPE_SKELETON_FILES = [
 // node26-sqlite-semantics 扫描 src/scripts/tools/test 时禁止旧类名字面量；这里同样拆分拼接。
 const DATABASE_SYNC = ['Database', 'Sync'].join('');
 // src/platform 已全部纳入检查：排除清单保留为空，并配合下方磁盘扫描断言防止新文件被静默漏检。
-const EXCLUDED_PLATFORM_FILES = [];
+const EXCLUDED_PLATFORM_FILES: string[] = [];
 // 批次 3c：src/shared 62/62 已全部迁 .ts（含 ai 顶层 6 个），排除清单为空并显式断言 0；
 // 不得用「ai 整体前缀排除」掩盖覆盖，新增/删除必须同步 62 总数与 include。
-const EXCLUDED_SHARED_AI_FILES = [];
+const EXCLUDED_SHARED_AI_FILES: string[] = [];
 const EXCLUDED_SHARED_AI_FILE_COUNT = EXCLUDED_SHARED_AI_FILES.length;
 // 批次 4a：auth 10 + settings 9 + audit-detail 6 全部纳入，排除清单为空并显式断言 0。
-const EXCLUDED_MODULE_FILES = [];
+const EXCLUDED_MODULE_FILES: string[] = [];
 const EXCLUDED_MODULE_FILE_COUNT = EXCLUDED_MODULE_FILES.length;
 const listPlatformSourceFiles = () =>
   fs
@@ -947,7 +947,7 @@ const listSharedAiTopLevelFiles = () =>
       !rel.startsWith('src/shared/ai/holidays/') &&
       !rel.startsWith('src/shared/ai/pricing/'),
   );
-const listModuleSourceFiles = (dir) =>
+const listModuleSourceFiles = (dir: string) =>
   fs
     .readdirSync(path.join(ROOT, 'src/modules', dir), { recursive: true })
     .map((entry) => String(entry).split(path.sep).join('/'))
@@ -1057,13 +1057,13 @@ const listFastifyTopJsFiles = () =>
     .map((entry) => entry.name)
     .sort();
 // 批次 7f：infra/composition/entry 三目录 .ts/.js 逐目录读取，分项断言不混算。
-const listDirTsFiles = (dir) =>
+const listDirTsFiles = (dir: string) =>
   fs
     .readdirSync(path.join(ROOT, dir), { withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.endsWith('.ts'))
     .map((entry) => `${dir}/${entry.name}`)
     .sort();
-const listDirJsFiles = (dir) =>
+const listDirJsFiles = (dir: string) =>
   fs
     .readdirSync(path.join(ROOT, dir), { withFileTypes: true })
     .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
@@ -1090,11 +1090,11 @@ const listMigratedModuleSourceFiles = () =>
     ...listB5bMigratedFiles(),
     ...listB6aMigratedFiles(),
   ].sort();
-const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
-const readText = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
-const runTsc = (args) => spawnSync(TSC, args, { cwd: ROOT, encoding: 'utf8' });
-const normalize = (file) => path.relative(ROOT, file).split(path.sep).join('/');
-const assertTsOnly = (files, expected, label) => {
+const readJson = (rel: string) => JSON.parse(fs.readFileSync(path.join(ROOT, rel), 'utf8'));
+const readText = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const runTsc = (args: string[]) => spawnSync(TSC, args, { cwd: ROOT, encoding: 'utf8' });
+const normalize = (file: string) => path.relative(ROOT, file).split(path.sep).join('/');
+const assertTsOnly = (files: string[], expected: number, label: string) => {
   assert.equal(files.length, expected, `${label} 必须恰好 ${expected} 个 .ts`);
   assert.equal(
     files.filter((rel) => !rel.endsWith('.ts')).length,
@@ -1336,7 +1336,7 @@ function assertB5bMigratedDirs() {
   for (const [dir, expectedTs] of [
     ['gateway', 13],
     ['upstream', 11],
-  ]) {
+  ] as const) {
     const files = fs.readdirSync(path.join(ROOT, 'src/modules/b5b/mcp', dir), {
       withFileTypes: true,
     });
@@ -1703,7 +1703,7 @@ test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 + l
 });
 
 // 批次 7f：20 个 infra/composition/entry .ts 全部在 --listFiles program 内。
-function assertInfraCompositionEntryInProgram(repoFiles) {
+function assertInfraCompositionEntryInProgram(repoFiles: string[]) {
   for (const rel of INFRA_COMPOSITION_ENTRY_FILES) {
     assert.ok(
       repoFiles.includes(rel),
@@ -1844,7 +1844,7 @@ test('本地声明不可省略：仅 @types/node 时 Database 解析失败，加
     types: ['node'],
     typeRoots: [path.join(ROOT, 'node_modules', '@types')],
   };
-  const writeConfig = (name, files) => {
+  const writeConfig = (name: string, files: string[]) => {
     const configPath = path.join(dir, name);
     fs.writeFileSync(configPath, JSON.stringify({ compilerOptions, files }, null, 2));
     return configPath;
@@ -1886,9 +1886,9 @@ test('checkJs:false 反证：TS 依赖的未迁移 JS 有隐式 any 也不报错
     module: 'nodenext',
     moduleResolution: 'nodenext',
     target: 'es2022',
-    types: [],
+    types: [] as string[],
   };
-  const writeConfig = (name, checkJs) => {
+  const writeConfig = (name: string, checkJs: boolean) => {
     const configPath = path.join(dir, name);
     fs.writeFileSync(
       configPath,

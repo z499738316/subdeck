@@ -15,19 +15,44 @@ import {
 } from '../src/modules/b3b/notifications/channels.js';
 import { encryptCiphertext } from '../src/platform/crypto.js';
 
-function mutableClock(start) {
+type NotificationPayload = {
+  eventType: string;
+  eventKey: string;
+  message: string;
+};
+
+type BackupAppOptions = {
+  withSecretKey?: boolean;
+  env?: Record<string, string | undefined>;
+  clock?: () => number;
+  notify?: (payload: NotificationPayload) => unknown;
+};
+
+type BackupRequestOptions = {
+  body?: unknown;
+};
+
+type BackupContext = Omit<Awaited<ReturnType<typeof createBackupApp>>, 'request'> & {
+  request: (
+    method: string,
+    url: string,
+    options?: BackupRequestOptions,
+  ) => Promise<{ statusCode: number; payload: string }>;
+};
+
+function mutableClock(start: number) {
   let now = start;
   const clock = () => now;
-  clock.set = (next) => {
+  clock.set = (next: number) => {
     now = next;
   };
-  clock.advance = (ms) => {
+  clock.advance = (ms: number) => {
     now += ms;
   };
   return clock;
 }
 
-async function save(ctx, body) {
+async function save(ctx: BackupContext, body: Record<string, unknown>) {
   const res = await ctx.request('PUT', '/api/v1/settings/backup/auto', { body });
   assert.equal(res.statusCode, 200, res.payload);
 }
@@ -42,8 +67,11 @@ test('AC-08 事件枚举：20 项、默认仍 10 项、两个备份事件有中�
 });
 
 test('AC-08 成功通知：每次运行一条，含 basename/大小/耗时/加密/远程结果，无绝对路径', async (t) => {
-  const notices = [];
-  const ctx = await createBackupApp({ env: {}, notify: (payload) => notices.push(payload) });
+  const notices: NotificationPayload[] = [];
+  const ctx = (await createBackupApp({
+    env: {},
+    notify: (payload) => notices.push(payload),
+  } as BackupAppOptions)) as BackupContext;
   t.after(() => closeB3b(ctx));
   await save(ctx, { localRetention: 5 });
   const result = await ctx.backupAuto.runNow({ source: 'manual' });
@@ -61,16 +89,16 @@ test('AC-08 成功通知：每次运行一条，含 basename/大小/耗时/加�
 
 test('AC-08 失败通知：阶段/类别/本地包/下次计划；6 小时冷却（手动+定时共用）；投递失败不影响备份', async (t) => {
   const clock = mutableClock(new Date(2026, 11, 8, 10, 0, 0).getTime());
-  const notices = [];
+  const notices: NotificationPayload[] = [];
   let rejectNotify = false;
-  const ctx = await createBackupApp({
+  const ctx = (await createBackupApp({
     env: {},
     clock,
     notify: async (payload) => {
       notices.push(payload);
       if (rejectNotify) throw new Error('delivery down');
     },
-  });
+  } as BackupAppOptions)) as BackupContext;
   t.after(() => closeB3b(ctx));
   await save(ctx, { autoEnabled: true, scheduleTime: '03:00' });
   const keyPath = path.join(ctx.dir, 'secret.key');
@@ -105,8 +133,11 @@ test('AC-08 失败通知：阶段/类别/本地包/下次计划；6 小时冷却
 });
 
 test('AC-08 手动导出不触发备份事件；成功通知不受 6 小时冷却', async (t) => {
-  const notices = [];
-  const ctx = await createBackupApp({ env: {}, notify: (payload) => notices.push(payload) });
+  const notices: NotificationPayload[] = [];
+  const ctx = (await createBackupApp({
+    env: {},
+    notify: (payload) => notices.push(payload),
+  } as BackupAppOptions)) as BackupContext;
   t.after(() => closeB3b(ctx));
   const exported = await ctx.request('POST', '/api/v1/settings/backup/export', {
     body: { confirm: true },

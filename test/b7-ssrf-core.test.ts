@@ -9,11 +9,24 @@ import { assertSafeUrl, fetchRemoteText } from '../src/modules/tvbox/core/fetch.
 
 const root = path.resolve(import.meta.dirname, '..');
 
-function response(status, { location, body = '', contentType = 'text/plain', stream } = {}) {
-  const headers = {};
+type ResponseOptions = {
+  location?: string;
+  body?: string;
+  contentType?: string;
+  stream?: (string | Uint8Array)[];
+};
+type FetchInit = { signal: AbortSignal };
+type FetchSeam = { headers?: Record<string, string> };
+type HttpErrorLike = Error & { status?: number };
+
+function response(
+  status: number,
+  { location, body = '', contentType = 'text/plain', stream }: ResponseOptions = {},
+) {
+  const headers: Record<string, string> = {};
   if (location) headers.location = location;
   if (contentType) headers['content-type'] = contentType;
-  const payload = stream ?? (status >= 200 && status < 300 ? [body] : []);
+  const payload: (string | Uint8Array)[] = stream ?? (status >= 200 && status < 300 ? [body] : []);
   const encoded = payload.map((chunk) =>
     typeof chunk === 'string' ? new TextEncoder().encode(chunk) : chunk,
   );
@@ -35,7 +48,7 @@ function response(status, { location, body = '', contentType = 'text/plain', str
   return {
     status,
     ok: status >= 200 && status < 300,
-    headers: { get: (name) => headers[String(name).toLowerCase()] ?? null },
+    headers: { get: (name: string) => headers[String(name).toLowerCase()] ?? null },
     body: bodyStream,
   };
 }
@@ -66,11 +79,11 @@ test('assertSafeUrl：回环/私网/元数据/阻塞主机名/userinfo/非 http(
 
 test('fetchRemoteText：响应头返回后正文读取仍受 timeout 约束', async () => {
   let aborted = false;
-  const fetchImpl = async (_href, options) => ({
+  const fetchImpl = async (_href: unknown, options: FetchInit) => ({
     status: 200,
     ok: true,
     headers: {
-      get: (name) => (String(name).toLowerCase() === 'content-type' ? 'text/plain' : null),
+      get: (name: string) => (String(name).toLowerCase() === 'content-type' ? 'text/plain' : null),
     },
     body: {
       getReader() {
@@ -98,15 +111,15 @@ test('fetchRemoteText：响应头返回后正文读取仍受 timeout 约束', as
   const started = Date.now();
   await assert.rejects(
     () => fetchRemoteText('http://93.184.216.34/a', { fetchImpl, timeoutMs: 50 }),
-    (err) => err && err.status === 502 && /超时/.test(err.message),
+    (err: HttpErrorLike) => err && err.status === 502 && /超时/.test(err.message),
   );
   assert.equal(aborted, true, '正文读取必须被 deadline abort');
   assert.ok(Date.now() - started < 2000, '不得等到 undici 默认 body timeout');
 });
 
 test('fetchRemoteText：重定向到私网会被逐跳重新校验并阻止，不发起第二跳请求', async () => {
-  const calls = [];
-  const fetchImpl = async (href) => {
+  const calls: string[] = [];
+  const fetchImpl = async (href: unknown) => {
     calls.push(String(href));
     return response(302, { location: 'http://169.254.169.254/latest/meta-data/' });
   };
@@ -118,8 +131,8 @@ test('fetchRemoteText：重定向到私网会被逐跳重新校验并阻止，�
 });
 
 test('fetchRemoteText：跨源重定向剥离调用方自定义头且不恢复', async () => {
-  const seen = [];
-  const fetchImpl = async (href, options) => {
+  const seen: { href: unknown; headers: Record<string, string> }[] = [];
+  const fetchImpl = async (href: unknown, options?: FetchSeam) => {
     seen.push({ href, headers: { ...(options?.headers || {}) } });
     if (seen.length === 1) {
       return response(302, { location: 'http://8.8.8.8/b' });

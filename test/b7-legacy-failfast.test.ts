@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -15,23 +16,38 @@ import { createFixture, sha256File } from './fixtures/2.10.2/seed.mjs';
 import { buildApp } from '../src/composition/fastify-app.js';
 import { createStaticFixture } from './helpers/static-fixture.js';
 
+type ExitInfo = { code: number | null; signal: NodeJS.Signals | null };
+type InjectResult = {
+  statusCode: number;
+  payload: string;
+  json: () => { error: { code: string } };
+};
+type LegacyApp = Awaited<ReturnType<typeof buildApp>> & {
+  get: (path: string, handler: () => Promise<unknown>) => unknown;
+  inject: (options: { method: string; url: string }) => Promise<InjectResult>;
+};
+type ErrorLike = { message?: unknown };
+
 const root = path.resolve(import.meta.dirname, '..');
 const { resolveToolData } = await import('../src/modules/ai-tools/data.js');
 
 function freePort() {
-  return new Promise((resolve, reject) => {
+  return new Promise<number>((resolve, reject) => {
     const server = net.createServer();
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
+      const { port } = server.address() as AddressInfo;
       server.close(() => resolve(port));
     });
   });
 }
 
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-async function waitFor(check, { timeoutMs = 20_000, intervalMs = 50 } = {}) {
+async function waitFor<T>(
+  check: () => Promise<T> | T,
+  { timeoutMs = 20_000, intervalMs = 50 }: { timeoutMs?: number; intervalMs?: number } = {},
+): Promise<T | null> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const value = await check();
@@ -41,7 +57,7 @@ async function waitFor(check, { timeoutMs = 20_000, intervalMs = 50 } = {}) {
   return null;
 }
 
-function spawnNode(args, env) {
+function spawnNode(args: string[], env: Record<string, string>) {
   const child = spawn(process.execPath, ['--no-warnings', ...args], {
     cwd: root,
     env: { ...process.env, ...env },
@@ -56,7 +72,7 @@ function spawnNode(args, env) {
   child.stderr.on('data', (chunk) => {
     output += chunk;
   });
-  const exited = new Promise((resolve) => {
+  const exited = new Promise<ExitInfo>((resolve) => {
     child.once('exit', (code, signal) => resolve({ code, signal }));
   });
   return { child, exited, getOutput: () => output };
@@ -88,7 +104,7 @@ test('2.10.2 库 + SUB_DECK_LEGACY_HTTP=1：默认入口 fail-fast，不创建 s
   const result = await Promise.race([child.exited, wait(30_000).then(() => 'timeout')]);
   if (result === 'timeout') child.child.kill('SIGKILL');
   assert.notEqual(result, 'timeout', '默认入口必须 fail-fast，不得挂起');
-  assert.equal(result.code, 1, child.getOutput());
+  assert.equal((result as ExitInfo).code, 1, child.getOutput());
   assert.match(child.getOutput(), /3\.0 数据库初始化失败，进程退出/);
   const db = new Database(dbPath, { readOnly: true });
   try {
@@ -137,7 +153,7 @@ test('空 DATA_DIR + SUB_DECK_LEGACY_HTTP=1：开关被忽略，默认 Fastify /
   const result = await Promise.race([child.exited, wait(8000).then(() => 'timeout')]);
   if (result === 'timeout') child.child.kill('SIGKILL');
   assert.notEqual(result, 'timeout');
-  assert.equal(result.code, 0, child.getOutput());
+  assert.equal((result as ExitInfo).code, 0, child.getOutput());
 });
 
 test('鉴权无注入时 fail-closed 500，不回退旧 auth/旧 DB，不生成 subdeck.db/secret.key', async () => {
@@ -145,9 +161,9 @@ test('鉴权无注入时 fail-closed 500，不回退旧 auth/旧 DB，不生成 
   const fixture = createStaticFixture('subdeck-b7-noauth-static-');
   const previous = process.env.DATA_DIR;
   process.env.DATA_DIR = dataDir;
-  let app;
+  let app: LegacyApp | undefined;
   try {
-    app = await buildApp({ staticRoot: fixture.root });
+    app = (await buildApp({ staticRoot: fixture.root })) as LegacyApp;
     app.get('/api/v1/__protected', async () => ({ data: { ok: true } }));
     const protectedRes = await app.inject({ method: 'GET', url: '/api/v1/__protected' });
     assert.equal(protectedRes.statusCode, 500, protectedRes.payload);
@@ -174,7 +190,7 @@ test('ai-tools 旧分支：未注入 data 时显式失败，不打开 DATA_DIR �
   try {
     assert.throws(
       () => resolveToolData({}),
-      (err) =>
+      (err: ErrorLike) =>
         /数据未注入/.test(String(err?.message)) &&
         !/SQLITE|unable to open|path/i.test(String(err?.message)),
     );

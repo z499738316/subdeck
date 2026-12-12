@@ -9,9 +9,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
+import type { MonitorLike, NotifyResult } from '../src/modules/b6a/monitor-notify.js';
+import type { SqlValue } from '../src/types/db.js';
 
 process.env.VM_ENABLED = '0';
 
@@ -26,10 +30,22 @@ const { processStatusChange } = await import('../src/modules/b6a/monitor-notify.
 const { seedMonitor } = await import('./helpers/b4-fixtures.js');
 const { seedChannel } = await import('./helpers/b3b-seed.js');
 
+type MonitorCycleContext = Parameters<typeof runMonitorCycle>[0];
+type MonitorServices = NonNullable<MonitorCycleContext['services']>;
+type World = ReturnType<typeof createWorld>;
+type TestServer = { port: number; url: string; close: () => Promise<void> };
+type HeartbeatRow = {
+  status: SqlValue;
+  attempts: SqlValue;
+  http_status: SqlValue;
+  error_type: SqlValue;
+  [key: string]: SqlValue;
+};
+
 const TIME = () => Date.now();
 let sequence = 0;
 
-function uniqueName(label) {
+function uniqueName(label: string) {
   sequence += 1;
   return `R6A-MON-${process.pid}-${sequence}-${label}`;
 }
@@ -70,10 +86,22 @@ function createWorld() {
   };
 }
 
-function makeCtx(world, { deps = {}, notificationDelivery = null } = {}) {
+function makeCtx(
+  world: World,
+  {
+    deps = {},
+    notificationDelivery = null,
+  }: {
+    deps?: Record<string, unknown>;
+    notificationDelivery?: MonitorServices['notificationDelivery'];
+  } = {},
+): MonitorCycleContext {
   return {
     db: world.db,
-    services: { b4: { monitors: { store: world.store } }, notificationDelivery },
+    services: {
+      b4: { monitors: { store: world.store } },
+      notificationDelivery,
+    } as MonitorServices,
     monitorProbeDeps: {
       now: TIME,
       // 默认不触发真实 ping 能力检测；Ping 用例显式覆盖。
@@ -84,52 +112,57 @@ function makeCtx(world, { deps = {}, notificationDelivery = null } = {}) {
         checked: true,
       }),
       ...deps,
-    },
+    } as MonitorCycleContext['monitorProbeDeps'],
     clock: TIME,
-    log: { warn() {} },
-    stopped: new Set(),
-    timers: new Map(),
-  };
+    log: { warn() {} } as MonitorCycleContext['log'],
+    stopped: new Set<string>(),
+    timers: new Map<string, NodeJS.Timeout>(),
+  } as MonitorCycleContext;
 }
 
-function startHttpServer(handler, host) {
+function startHttpServer(
+  handler: (req: http.IncomingMessage, res: http.ServerResponse) => void,
+  host: string,
+): Promise<TestServer> {
   return new Promise((resolve, reject) => {
     const server = http.createServer(handler);
     server.once('error', reject);
     server.listen(0, host, () => {
       resolve({
-        port: server.address().port,
-        url: `http://${host}:${server.address().port}`,
-        close: () => new Promise((done) => server.close(done)),
+        port: (server.address() as AddressInfo).port,
+        url: `http://${host}:${(server.address() as AddressInfo).port}`,
+        close: () => new Promise((done) => server.close(done as () => void)),
       });
     });
   });
 }
 
-function heartbeatRows(world, monitorId) {
+function heartbeatRows(world: World, monitorId: unknown) {
   return world.db
     .prepare('SELECT * FROM service_heartbeats WHERE monitor_id = ? ORDER BY id ASC')
-    .all(Number(monitorId));
+    .all(Number(monitorId)) as HeartbeatRow[];
 }
 
-function monitorRow(world, monitorId) {
-  return world.db.prepare('SELECT * FROM service_monitors WHERE id = ?').get(Number(monitorId));
+function monitorRow(world: World, monitorId: unknown) {
+  return world.db
+    .prepare('SELECT * FROM service_monitors WHERE id = ?')
+    .get(Number(monitorId)) as MonitorLike;
 }
 
-function makeDueAgain(world, monitorId) {
+function makeDueAgain(world: World, monitorId: unknown) {
   const stale = new Date(Date.now() - 180_000).toISOString();
   world.db
     .prepare('UPDATE service_monitors SET last_checked_at = ? WHERE id = ?')
     .run(stale, Number(monitorId));
 }
 
-function deliveryRows(world, objectName) {
+function deliveryRows(world: World, objectName: string) {
   return world.db
     .prepare('SELECT * FROM notification_deliveries WHERE object_name = ? ORDER BY id ASC')
     .all(objectName);
 }
 
-async function setupHttpNotifyWorld(t, { mode = 500 } = {}) {
+async function setupHttpNotifyWorld(t: TestContext, { mode = 500 }: { mode?: number } = {}) {
   const world = createWorld();
   t.after(() => world.cleanup());
   const name = uniqueName('http');
@@ -139,9 +172,9 @@ async function setupHttpNotifyWorld(t, { mode = 500 } = {}) {
     res.end('probe');
   }, PRIVATE_IP);
   t.after(() => server.close());
-  const hookBodies = [];
+  const hookBodies: string[] = [];
   const hook = await startHttpServer((req, res) => {
-    const chunks = [];
+    const chunks: Buffer[] = [];
     req.on('data', (chunk) => chunks.push(chunk));
     req.on('end', () => {
       hookBodies.push(Buffer.concat(chunks).toString('utf8'));
@@ -179,8 +212,10 @@ async function setupHttpNotifyWorld(t, { mode = 500 } = {}) {
     server,
     hookBodies,
     dispatcher,
-    ctx: makeCtx(world, { notificationDelivery: dispatcher }),
-    setMode: (next) => {
+    ctx: makeCtx(world, {
+      notificationDelivery: dispatcher as MonitorServices['notificationDelivery'],
+    }),
+    setMode: (next: number) => {
       state.mode = next;
     },
   };
@@ -278,11 +313,11 @@ test('TCP：开放端口 up、关闭端口 down，两条心跳与状态翻转', 
   t.after(() => world.cleanup());
   const name = uniqueName('tcp');
   const tcpServer = net.createServer((socket) => socket.end());
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     tcpServer.once('error', reject);
     tcpServer.listen(0, PRIVATE_IP, resolve);
   });
-  const port = tcpServer.address().port;
+  const port = (tcpServer.address() as AddressInfo).port;
   const { id } = seedMonitor(world.db, world.key, {
     name,
     type: 'tcp',
@@ -303,7 +338,7 @@ test('TCP：开放端口 up、关闭端口 down，两条心跳与状态翻转', 
   assert.equal(beats.length, 2);
   assert.equal(beats[1].status, 'down');
   assert.equal(monitorRow(world, id).status, 'down');
-  assert.ok(['refused', 'reset'].includes(beats[1].error_type));
+  assert.ok(['refused', 'reset'].includes(beats[1].error_type as string));
 });
 
 test(
@@ -410,7 +445,7 @@ test('落库事务竞态：target_version 变化或已停用时不写心跳', as
     target: 'http://192.0.2.10:9/',
     status: 'pending',
   });
-  const input = {
+  const input: Parameters<typeof applyProbeResultTx>[1] = {
     monitorId: id,
     targetVersion: 1,
     status: 'up',
@@ -508,7 +543,7 @@ test('通知渠道全部失败：清空已通知状态，允许下次重试', as
     monitor: monitorRow(world, id),
     prevStatus: 'up',
     nextStatus: 'down',
-    result: { ok: false, errorType: 'http_status', httpStatus: 500, attempts: 1 },
+    result: { ok: false, errorType: 'http_status', httpStatus: 500, attempts: 1 } as NotifyResult,
     nowMs: Date.now(),
     log: { warn() {} },
   });
@@ -540,7 +575,7 @@ test('通知渠道投递成功：写入已通知状态', async (t) => {
     monitor: monitorRow(world, id),
     prevStatus: 'up',
     nextStatus: 'down',
-    result: { ok: false, errorType: 'http_status', httpStatus: 500, attempts: 1 },
+    result: { ok: false, errorType: 'http_status', httpStatus: 500, attempts: 1 } as NotifyResult,
     nowMs: Date.now(),
     log: { warn() {} },
   });

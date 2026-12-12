@@ -4,8 +4,44 @@
  * 全部使用临时 DATA_DIR 与临时库；不发真实通知。
  */
 import assert from 'node:assert/strict';
+import type { TestContext } from 'node:test';
 import test from 'node:test';
 import { auditRows, closeB4, createB4App, json } from './helpers/b4-app.js';
+
+type HttpResult = {
+  statusCode: number;
+  payload: string;
+  headers: Record<string, string | string[] | undefined>;
+};
+type RequestOptions = {
+  body?: unknown;
+  headers?: Record<string, string>;
+  contentType?: string;
+};
+type HostRow = {
+  id?: number;
+  alert_enabled?: number | null;
+  alert_cpu_pct?: number | null;
+  alert_memory_pct?: number | null;
+  alert_disk_pct?: number | null;
+  alert_load_per_core?: number | null;
+  alert_duration_minutes?: number | null;
+  alert_enabled_at_ms?: number | null;
+  group_name?: string | null;
+  c?: number;
+};
+type AuditRow = { detail: string };
+type B4AppOptions = {
+  withSecretKey?: boolean;
+  agentAssetRoots?: string[];
+  b4VmConfig?: object;
+  b4Clock?: () => number;
+  withoutAdmin?: boolean;
+  rateLimitNow?: () => number;
+};
+type HostAlertContext = Omit<Awaited<ReturnType<typeof createB4App>>, 'request'> & {
+  request: (method: string, url: string, options?: RequestOptions) => Promise<HttpResult>;
+};
 
 const ALERT_KEYS = [
   'alertEnabled',
@@ -16,23 +52,23 @@ const ALERT_KEYS = [
   'alertDurationMinutes',
 ];
 
-async function setup(t) {
-  const context = await createB4App();
+async function setup(t: TestContext) {
+  const context: HostAlertContext = await createB4App();
   t.after(() => closeB4(context));
   return context;
 }
 
-async function createHost(context, name = 'alert-host') {
+async function createHost(context: HostAlertContext, name = 'alert-host') {
   const response = await context.request('POST', '/api/v1/hosts', { body: { name } });
   assert.equal(response.statusCode, 201, response.payload);
   return json(response).data;
 }
 
-function hostRow(context, id) {
-  return context.db.prepare('SELECT * FROM hosts WHERE id = ?').get(Number(id));
+function hostRow(context: HostAlertContext, id: unknown) {
+  return context.db.prepare('SELECT * FROM hosts WHERE id = ?').get(Number(id)) as HostRow;
 }
 
-function detailOf(audit) {
+function detailOf(audit: AuditRow) {
   return JSON.parse(audit.detail);
 }
 
@@ -207,7 +243,9 @@ test('AC-03 负载非法小数与非数值 422 且不落库（0.25/1.15/0.05/NaN
 test('AC-03 一位小数负载 0.1–100.0 共 1000 个值全部通过（契约不再有 multipleOf 浮点误判）', async (t) => {
   // 每次请求推进限流窗口，避免 30/min 写限流干扰本用例（只测校验，不测限流）。
   let rateLimitClock = 0;
-  const context = await createB4App({ rateLimitNow: () => (rateLimitClock += 61_000) });
+  const context: HostAlertContext = await createB4App({
+    rateLimitNow: () => (rateLimitClock += 61_000),
+  } as B4AppOptions);
   t.after(() => closeB4(context));
   const host = await createHost(context, 'alert-load-all');
   for (let step = 1; step <= 1000; step += 1) {

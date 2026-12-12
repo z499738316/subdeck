@@ -15,9 +15,9 @@ const REMOVED_NAMES = ['route-registry', 's423-holiday-contract'];
 const SCAN_DIRS = ['src', 'scripts', 'test'];
 // 01 §6.2：守卫测试为断言“旧路径不存在”而保留的字面量列入白名单。
 // b7-legacy-removal 的 REMOVED_FILES 由并行返工维护；本测试自身也含被扫描词。
-const GUARD_WHITELIST = new Set([self, 'test/b7-legacy-removal.test.js']);
+const GUARD_WHITELIST = new Set([self, 'test/b7-legacy-removal.test.ts']);
 
-function walk(dir, out = []) {
+function walk(dir: string, out: string[] = []) {
   if (!fs.existsSync(dir)) return out;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (['node_modules', '.git'].includes(entry.name)) continue;
@@ -35,7 +35,7 @@ test('旧测试 helper 文件不存在', () => {
 });
 
 test('src/scripts/test 不再引用已删除 helper（文件+行号）', () => {
-  const hits = [];
+  const hits: string[] = [];
   for (const dir of SCAN_DIRS) {
     for (const file of walk(path.join(root, dir))) {
       const relPath = path.relative(root, file).split(path.sep).join('/');

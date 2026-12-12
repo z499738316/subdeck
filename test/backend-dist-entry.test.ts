@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import type { AddressInfo } from 'node:net';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import type { ChildProcess } from 'node:child_process';
 import test, { after, before } from 'node:test';
 
 /*
@@ -17,18 +19,18 @@ import test, { after, before } from 'node:test';
 const REPO = path.resolve(import.meta.dirname, '..');
 const BUILD = path.join(REPO, 'scripts', 'build-backend.mjs');
 const VERSION = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')).version;
-let root;
-let dist;
-let dataRoot;
+let root: string;
+let dist: string;
+let dataRoot: string;
 
-function build(out) {
+function build(out: string) {
   return spawnSync(process.execPath, ['--no-warnings', BUILD, '--out', out], {
     cwd: REPO,
     encoding: 'utf8',
   });
 }
 
-function walk(dir, files = []) {
+function walk(dir: string, files: string[] = []) {
   if (!fs.existsSync(dir)) return files;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
@@ -38,8 +40,8 @@ function walk(dir, files = []) {
   return files;
 }
 
-function hashTree(dir) {
-  const map = new Map();
+function hashTree(dir: string) {
+  const map = new Map<string, string>();
   for (const file of walk(dir)) {
     const rel = path.relative(dir, file).split(path.sep).join('/');
     map.set(rel, createHash('sha256').update(fs.readFileSync(file)).digest('hex'));
@@ -47,20 +49,20 @@ function hashTree(dir) {
   return map;
 }
 
-function freePort() {
+function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
     server.on('error', reject);
     server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
+      const { port } = server.address() as AddressInfo;
       server.close(() => resolve(port));
     });
   });
 }
 
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function waitHealth(port, timeoutMs = 30_000) {
+async function waitHealth(port: number, timeoutMs: number = 30_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
@@ -74,7 +76,7 @@ async function waitHealth(port, timeoutMs = 30_000) {
   throw new Error('dist 服务未在 30 秒内就绪');
 }
 
-async function stop(child, exited) {
+async function stop(child: ChildProcess, exited: Promise<unknown>) {
   if (child.exitCode !== null) return;
   child.kill('SIGTERM');
   await Promise.race([exited, sleep(5000)]);

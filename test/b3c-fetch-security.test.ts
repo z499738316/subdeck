@@ -12,6 +12,8 @@
  */
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 
 import { clampText } from '../src/modules/b3c/book-source/constants.js';
@@ -21,7 +23,50 @@ import { createSafeUrl } from '../src/modules/b3c/safe-url.js';
 import { createSubscriptionProbe } from '../src/modules/b3c/subscription/probe.js';
 import { DEFAULT_TVBOX_UA } from '../src/modules/b3c/tvbox/constants.js';
 import { fetchTvboxWithRedirects } from '../src/modules/b3c/tvbox/fetch.js';
+import type { TvboxTarget } from '../src/modules/b3c/tvbox/targets.js';
 import { safeHost } from '../src/shared/net-guard.js';
+
+type RequestEntry = {
+  method?: string;
+  url?: string;
+  pathname: string;
+  headers: Record<string, string | string[] | undefined>;
+  body: string;
+};
+type TransportInit = {
+  method?: string;
+  redirect?: string;
+  headers?: Record<string, string>;
+  signal?: AbortSignal;
+};
+type TransportCall = {
+  url: string;
+  host: string;
+  options: TransportInit;
+};
+type CommonOutcome = {
+  kind?: string;
+  status?: string;
+  reasonCode?: string;
+  httpStatus?: number;
+  redirects?: number;
+  host?: string;
+};
+type TvboxDepsSeam = {
+  fetchImpl: (...args: unknown[]) => unknown;
+  assertSafeUrl: (...args: unknown[]) => unknown;
+  safeHost: (value: unknown) => string;
+  detectBookSourceChallenge?: unknown;
+  getTiming: () => unknown;
+  parseTvboxLiveList?: unknown;
+  clampText?: unknown;
+  DEFAULT_TVBOX_UA?: unknown;
+};
+type TvboxFetchSeam = (
+  target: TvboxTarget,
+  options: unknown,
+  deps: TvboxDepsSeam,
+) => Promise<CommonOutcome>;
 
 const PUBLIC_HOST = 'b3c-pub.example.test';
 const PUBLIC_IP = '93.184.216.34';
@@ -42,9 +87,9 @@ const timing = {
   channelTimeoutMs: 5000,
 };
 
-async function startServer(handler) {
-  const requests = [];
-  const server = http.createServer(async (req, res) => {
+async function startServer(handler: (entry: RequestEntry, res: ServerResponse) => unknown) {
+  const requests: RequestEntry[] = [];
+  const server = http.createServer(async (req: IncomingMessage, res: ServerResponse) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
     const entry = {
@@ -62,17 +107,17 @@ async function startServer(handler) {
       if (!res.writableEnded) res.end();
     }
   });
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve: () => void, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);
   });
-  const { port } = server.address();
+  const { port } = server.address() as AddressInfo;
   return {
     port,
     url: `http://127.0.0.1:${port}`,
     requests,
     close: () =>
-      new Promise((resolve) => {
+      new Promise<void>((resolve: () => void) => {
         server.closeAllConnections?.();
         server.close(() => resolve());
       }),
@@ -80,8 +125,8 @@ async function startServer(handler) {
 }
 
 /** 真实 fetch 的传输适配器：假公网 https URL → 本地 http 端口，保留 path/query。 */
-function makeTransport(serverPort, calls) {
-  return async (url, options = {}) => {
+function makeTransport(serverPort: number, calls: TransportCall[]) {
+  return async (url: unknown, options = {}) => {
     const parsed = new URL(String(url));
     const target = `http://127.0.0.1:${serverPort}${parsed.pathname}${parsed.search}`;
     calls.push({ url: String(url), host: parsed.hostname, options });
@@ -89,11 +134,11 @@ function makeTransport(serverPort, calls) {
   };
 }
 
-function sendRedirect(res, status, location) {
+function sendRedirect(res: ServerResponse, status: number, location: string) {
   res.writeHead(status, { location }).end();
 }
 
-function sendFinal(res, kind) {
+function sendFinal(res: ServerResponse, kind: string) {
   const body = kind === 'tvbox' ? JSON.stringify({ sites: [] }) : 'ok';
   res.writeHead(200, {
     'content-type': kind === 'tvbox' ? 'application/json' : 'text/plain; charset=utf-8',
@@ -107,7 +152,7 @@ function sendFinal(res, kind) {
  * /<kind>-final-<status> → 终态；/<kind>-hop-{private,meta,ftp} → 危险跳；
  * /<kind>-r<n> → 连续重定向；/<kind>-pass → 直接 200。
  */
-function route(entry, res) {
+function route(entry: RequestEntry, res: ServerResponse) {
   const redirectMatch = /^\/(book|tvbox|sub)-status-(\d{3})$/.exec(entry.pathname);
   if (redirectMatch) {
     return sendRedirect(
@@ -120,11 +165,13 @@ function route(entry, res) {
   if (finalMatch) return sendFinal(res, finalMatch[1]);
   const hopMatch = /^\/(book|tvbox|sub)-hop-(private|meta|ftp)$/.exec(entry.pathname);
   if (hopMatch) {
-    const location = {
-      private: 'http://192.0.2.1/b3c-secret-path',
-      meta: 'http://169.254.169.254/latest/meta-data/',
-      ftp: 'ftp://b3c-pub.example.test/file',
-    }[hopMatch[2]];
+    const location = (
+      {
+        private: 'http://192.0.2.1/b3c-secret-path',
+        meta: 'http://169.254.169.254/latest/meta-data/',
+        ftp: 'ftp://b3c-pub.example.test/file',
+      } as Record<string, string>
+    )[hopMatch[2]];
     return sendRedirect(res, 302, location);
   }
   const chainMatch = /^\/(book|tvbox|sub)-r(\d+)$/.exec(entry.pathname);
@@ -146,7 +193,7 @@ function route(entry, res) {
   res.writeHead(404).end();
 }
 
-function makeBookFetch(serverPort, calls) {
+function makeBookFetch(serverPort: number, calls: TransportCall[]) {
   const { fetchWithRedirects } = createBookSourceFetch({
     fetchImpl: makeTransport(serverPort, calls),
     assertSafeUrl,
@@ -154,7 +201,7 @@ function makeBookFetch(serverPort, calls) {
     detectBookSourceChallenge,
     getTiming: () => timing,
   });
-  return (url, overrides = {}) =>
+  return (url: string, overrides = {}) =>
     fetchWithRedirects(url, {
       userAgent: BOOK_UA,
       deadlineAt: Date.now() + 10_000,
@@ -168,7 +215,7 @@ function makeBookFetch(serverPort, calls) {
     });
 }
 
-function makeTvboxFetch(serverPort, calls) {
+function makeTvboxFetch(serverPort: number, calls: TransportCall[]) {
   const deps = {
     fetchImpl: makeTransport(serverPort, calls),
     assertSafeUrl,
@@ -178,9 +225,9 @@ function makeTvboxFetch(serverPort, calls) {
     clampText,
     DEFAULT_TVBOX_UA,
   };
-  return (url) =>
-    fetchTvboxWithRedirects(
-      { type: 'json', url },
+  return (url: string) =>
+    (fetchTvboxWithRedirects as TvboxFetchSeam)(
+      { type: 'json', url } as TvboxTarget,
       {
         userAgent: TVBOX_UA,
         deadlineAt: Date.now() + 10_000,
@@ -194,7 +241,7 @@ function makeTvboxFetch(serverPort, calls) {
     );
 }
 
-function makeSubscriptionProbe(serverPort, calls) {
+function makeSubscriptionProbe(serverPort: number, calls: TransportCall[]) {
   return createSubscriptionProbe({
     fetchImpl: makeTransport(serverPort, calls),
     assertSafeUrl,
@@ -202,7 +249,7 @@ function makeSubscriptionProbe(serverPort, calls) {
   });
 }
 
-function assertRequestShape(calls, expectedUa) {
+function assertRequestShape(calls: TransportCall[], expectedUa: string) {
   for (const call of calls) {
     assert.equal(call.options.method, 'GET', '每跳 GET');
     assert.equal(call.options.redirect, 'manual', '每跳 manual');
@@ -223,21 +270,21 @@ test('三套链初始私网/回环/元数据/userinfo/非 http(s) 均拒绝且 0
     ['ftp://b3c-pub.example.test/x', 'invalid_url'],
   ];
   for (const [url, reasonCode] of cases) {
-    const bookCalls = [];
+    const bookCalls: TransportCall[] = [];
     const book = await makeBookFetch(server.port, bookCalls)(url);
     assert.equal(book.reasonCode, reasonCode, `book ${url} reasonCode`);
     assert.equal(book.httpStatus, 0);
     assert.equal(book.redirects, 0);
     assert.equal(bookCalls.length, 0, `book ${url} 0 fetch`);
 
-    const tvboxCalls = [];
+    const tvboxCalls: TransportCall[] = [];
     const tvbox = await makeTvboxFetch(server.port, tvboxCalls)(url);
     assert.equal(tvbox.reasonCode, reasonCode, `tvbox ${url} reasonCode`);
     assert.equal(tvbox.httpStatus, 0);
     assert.equal(tvbox.redirects, 0);
     assert.equal(tvboxCalls.length, 0, `tvbox ${url} 0 fetch`);
 
-    const subCalls = [];
+    const subCalls: TransportCall[] = [];
     const sub = await makeSubscriptionProbe(server.port, subCalls)(url);
     assert.equal(sub.kind, reasonCode, `subscription ${url} kind`);
     assert.equal(sub.httpStatus, 0);
@@ -257,7 +304,7 @@ test('三套链逐跳 Location 指向私网/元数据/非法协议：拒绝且�
     ['ftp', 'invalid_url'],
   ];
   for (const [kind, reasonCode] of cases) {
-    const bookCalls = [];
+    const bookCalls: TransportCall[] = [];
     const book = await makeBookFetch(
       server.port,
       bookCalls,
@@ -272,7 +319,7 @@ test('三套链逐跳 Location 指向私网/元数据/非法协议：拒绝且�
     assert.ok(!JSON.stringify(book).includes('meta-data'));
     assert.ok(!JSON.stringify(book).includes('ftp:'));
 
-    const tvboxCalls = [];
+    const tvboxCalls: TransportCall[] = [];
     const tvbox = await makeTvboxFetch(
       server.port,
       tvboxCalls,
@@ -284,7 +331,7 @@ test('三套链逐跳 Location 指向私网/元数据/非法协议：拒绝且�
     assert.equal(tvbox.host, PUBLIC_HOST);
     assert.equal(tvboxCalls.length, 1, `tvbox hop-${kind} 只发生首跳`);
 
-    const subCalls = [];
+    const subCalls: TransportCall[] = [];
     const sub = await makeSubscriptionProbe(
       server.port,
       subCalls,
@@ -304,7 +351,7 @@ test('三套链 301/302/303/307/308 均逐跳 GET + manual，且只带固定 UA'
   const server = await startServer(route);
   t.after(() => server.close());
   for (const status of REDIRECT_STATUSES) {
-    const bookCalls = [];
+    const bookCalls: TransportCall[] = [];
     const book = await makeBookFetch(
       server.port,
       bookCalls,
@@ -315,7 +362,7 @@ test('三套链 301/302/303/307/308 均逐跳 GET + manual，且只带固定 UA'
     assert.equal(bookCalls.length, 2);
     assertRequestShape(bookCalls, BOOK_UA);
 
-    const tvboxCalls = [];
+    const tvboxCalls: TransportCall[] = [];
     const tvbox = await makeTvboxFetch(
       server.port,
       tvboxCalls,
@@ -326,7 +373,7 @@ test('三套链 301/302/303/307/308 均逐跳 GET + manual，且只带固定 UA'
     assert.equal(tvboxCalls.length, 2);
     assertRequestShape(tvboxCalls, TVBOX_UA);
 
-    const subCalls = [];
+    const subCalls: TransportCall[] = [];
     const sub = await makeSubscriptionProbe(
       server.port,
       subCalls,
@@ -345,9 +392,9 @@ test('三套链 MAX_REDIRECTS=5：第 6 次 3xx 后停止且不重试、不发�
   const server = await startServer(route);
   t.after(() => server.close());
   for (const kind of ['book', 'tvbox', 'sub']) {
-    const calls = [];
+    const calls: TransportCall[] = [];
     const url = `https://${PUBLIC_HOST}/${kind}-r0`;
-    const result =
+    const result: CommonOutcome =
       kind === 'book'
         ? await makeBookFetch(server.port, calls)(url)
         : kind === 'tvbox'
@@ -375,7 +422,7 @@ test('三套链 MAX_REDIRECTS=5：第 6 次 3xx 后停止且不重试、不发�
 test('订阅 probe 只在 2xx 读取 subscription-userinfo，非 2xx 不读取', async (t) => {
   const server = await startServer(route);
   t.after(() => server.close());
-  const okCalls = [];
+  const okCalls: TransportCall[] = [];
   const ok = await makeSubscriptionProbe(
     server.port,
     okCalls,
@@ -389,7 +436,7 @@ test('订阅 probe 只在 2xx 读取 subscription-userinfo，非 2xx 不读取',
     userinfoPresent: true,
   });
 
-  const errorCalls = [];
+  const errorCalls: TransportCall[] = [];
   const failed = await makeSubscriptionProbe(
     server.port,
     errorCalls,
@@ -411,7 +458,7 @@ test('三套链结果只含 host/固定 reasonCode，不含完整 URL 与 query 
   const server = await startServer(route);
   t.after(() => server.close());
   const token = 'b7-sec-query-token';
-  const bookCalls = [];
+  const bookCalls: TransportCall[] = [];
   const book = await makeBookFetch(
     server.port,
     bookCalls,
@@ -421,7 +468,7 @@ test('三套链结果只含 host/固定 reasonCode，不含完整 URL 与 query 
   assert.ok(!JSON.stringify(book).includes(token));
   assert.ok(!JSON.stringify(book).includes('/book-pass'));
 
-  const tvboxCalls = [];
+  const tvboxCalls: TransportCall[] = [];
   const tvbox = await makeTvboxFetch(
     server.port,
     tvboxCalls,
@@ -431,7 +478,7 @@ test('三套链结果只含 host/固定 reasonCode，不含完整 URL 与 query 
   assert.ok(!JSON.stringify(tvbox).includes(token));
   assert.ok(!JSON.stringify(tvbox).includes('/tvbox-pass'));
 
-  const subCalls = [];
+  const subCalls: TransportCall[] = [];
   const sub = await makeSubscriptionProbe(
     server.port,
     subCalls,

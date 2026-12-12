@@ -4,12 +4,24 @@ import { gunzipSync } from 'node:zlib';
 import test from 'node:test';
 import { closeB3b, createB3bApp } from './helpers/b3b-app.js';
 
-function tarEntries(buffer) {
+type HttpResponse = {
+  statusCode: number;
+  payload: string;
+  headers: Record<string, string>;
+  rawPayload?: Buffer;
+};
+type RequestOptions = { headers?: Record<string, unknown>; body?: unknown };
+type B3bAppBase = Awaited<ReturnType<typeof createB3bApp>>;
+type Context = Omit<B3bAppBase, 'request'> & {
+  request: (method: string, url: string, options?: RequestOptions) => Promise<HttpResponse>;
+};
+
+function tarEntries(buffer: Buffer): Map<string, Buffer> {
   const entries = new Map();
   let offset = 0;
   while (offset + 512 <= buffer.length) {
     const header = buffer.subarray(offset, offset + 512);
-    if (header.every((byte) => byte === 0)) break;
+    if (header.every((byte: number) => byte === 0)) break;
     const name = header.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
     const size = Number.parseInt(
       header.subarray(124, 136).toString('ascii').replace(/\0.*$/, ''),
@@ -23,7 +35,7 @@ function tarEntries(buffer) {
 }
 
 test('备份下载：返回 tar.gz，包含数据库/密钥/清单并写审计', async (t) => {
-  const ctx = await createB3bApp();
+  const ctx = (await createB3bApp()) as Context;
   t.after(() => closeB3b(ctx));
   const res = await ctx.request('POST', '/api/v1/settings/backup/export', {
     body: { confirm: true },
@@ -54,7 +66,7 @@ test('备份下载：返回 tar.gz，包含数据库/密钥/清单并写审计',
 });
 
 test('备份下载：必须显式确认，未确认返回 4xx 且不生成备份', async (t) => {
-  const ctx = await createB3bApp();
+  const ctx = (await createB3bApp()) as Context;
   t.after(() => closeB3b(ctx));
   const missing = await ctx.request('POST', '/api/v1/settings/backup/export', { body: {} });
   assert.equal(missing.statusCode, 422, missing.payload);
@@ -69,7 +81,7 @@ test('备份下载：必须显式确认，未确认返回 4xx 且不生成备份
 });
 
 test('备份下载：每 IP 每 5 分钟 2 次，超出 429', async (t) => {
-  const ctx = await createB3bApp();
+  const ctx = (await createB3bApp()) as Context;
   t.after(() => closeB3b(ctx));
   for (let index = 0; index < 2; index += 1) {
     const res = await ctx.request('POST', '/api/v1/settings/backup/export', {

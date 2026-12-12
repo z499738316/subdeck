@@ -96,7 +96,7 @@ DESIGN.md                 视觉契约（值以 web/src/styles/tokens.css 为准
 npm ci
 npm run dev                 # 后端，长驻
 npm run dev:web             # 前端 Vite，长驻
-npm run typecheck:test      # 测试类型检查（tsconfig.test.json；已迁移 test/*.test.ts，批次 8a 起）
+npm run typecheck:test      # 测试类型检查（tsconfig.test.json；已迁移 test/*.test.ts，批次 8a/8b 起）
 npm test                    # 后端 node:test：先 build:backend，再用 dist loader 跑 dist（需先 build:web；发现 .test.js + .test.ts）
 npm run test:web            # 前端 Vitest
 npm run e2e                 # Playwright

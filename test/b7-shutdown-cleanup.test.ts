@@ -6,9 +6,30 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+
+type ShutdownSeam = {
+  app?: { close?: () => Promise<unknown> } | null;
+  proxySocketServer?: { close?: () => unknown } | null;
+  proxySocket?: string | null;
+  db?: { close?: () => unknown } | null;
+  tasks?: { stopAll?: () => unknown } | null;
+  notifier?: { flush?: (timeoutMs: number) => unknown } | null;
+  logger?: unknown;
+  stopEmbedded?: (() => unknown) | null;
+  flushVm?: (() => unknown) | null;
+  forceMs?: number;
+  exit?: (code: number) => void;
+};
+type SetupShutdown = (options: ShutdownSeam) => () => void;
+type CleanupResources = (ctx: ShutdownSeam, options?: { budgetMs?: number }) => Promise<void>;
+type ForceCleanupResources = (ctx: ShutdownSeam) => void;
+type ExitInfo = { code: number | null; signal: NodeJS.Signals | null };
+type FakeBundleOptions = { ignoreSigterm?: boolean; listen?: boolean };
+type ChildSeam = { exitCode: number | null };
 
 const root = path.resolve(import.meta.dirname, '..');
 
@@ -20,30 +41,33 @@ function makeTempDir(prefix = 'subdeck-b7-shutdown-') {
 }
 
 function freePort() {
-  return new Promise((resolve, reject) => {
+  return new Promise<number>((resolve, reject) => {
     const server = net.createServer();
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
+      const { port } = server.address() as AddressInfo;
       server.close(() => resolve(port));
     });
   });
 }
 
 function freeTcpUrl() {
-  return new Promise((resolve, reject) => {
+  return new Promise<{ server: net.Server; port: number }>((resolve, reject) => {
     const server = net.createServer();
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
+      const { port } = server.address() as AddressInfo;
       resolve({ server, port });
     });
   });
 }
 
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-async function waitFor(check, { timeoutMs = 20_000, intervalMs = 50 } = {}) {
+async function waitFor<T>(
+  check: () => Promise<T> | T,
+  { timeoutMs = 20_000, intervalMs = 50 }: { timeoutMs?: number; intervalMs?: number } = {},
+): Promise<T | null> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const value = await check();
@@ -53,7 +77,7 @@ async function waitFor(check, { timeoutMs = 20_000, intervalMs = 50 } = {}) {
   return null;
 }
 
-function pidAlive(pid) {
+function pidAlive(pid: number) {
   try {
     process.kill(pid, 0);
     return true;
@@ -62,7 +86,7 @@ function pidAlive(pid) {
   }
 }
 
-function fakeBundleSource({ ignoreSigterm = false, listen = true } = {}) {
+function fakeBundleSource({ ignoreSigterm = false, listen = true }: FakeBundleOptions = {}) {
   // 不 listen 的变体必须有存活句柄，否则 Node 在只有信号监听时也会立刻退出，
   // 测不到“忽略 SIGTERM → 预算内 SIGKILL”的路径。
   const server = listen
@@ -88,14 +112,14 @@ ${signals}
 `;
 }
 
-async function startFakeBundle(dataDir, options = {}) {
+async function startFakeBundle(dataDir: string, options: FakeBundleOptions = {}) {
   const port = await freePort();
   const loader = path.join(dataDir, 'fake-bundle.mjs');
   fs.writeFileSync(loader, fakeBundleSource(options));
   return { loader, port };
 }
 
-async function spawnServer(env) {
+async function spawnServer(env: Record<string, string>) {
   const child = spawn(process.execPath, ['--no-warnings', 'dist/server.js'], {
     cwd: root,
     env: { ...process.env, ...env },
@@ -110,13 +134,13 @@ async function spawnServer(env) {
   child.stderr.on('data', (chunk) => {
     output += chunk;
   });
-  const exited = new Promise((resolve) => {
+  const exited = new Promise<ExitInfo>((resolve) => {
     child.once('exit', (code, signal) => resolve({ code, signal }));
   });
   return { child, exited, getOutput: () => output };
 }
 
-async function waitForHealth(port, child) {
+async function waitForHealth(port: number, child: ChildSeam) {
   return waitFor(async () => {
     if (child.exitCode !== null) return null;
     try {
@@ -130,7 +154,7 @@ async function waitForHealth(port, child) {
   });
 }
 
-function baseEnv(dataDir, extra = {}) {
+function baseEnv(dataDir: string, extra: Record<string, string> = {}) {
   return {
     DATA_DIR: dataDir,
     HOST: '127.0.0.1',
@@ -145,13 +169,13 @@ function baseEnv(dataDir, extra = {}) {
 }
 
 test('L2 正常关闭：stopAll → app.close → 停内嵌 → flush 通知/VM → 关 socket → 关库 → exit(0)', async (t) => {
-  const events = [];
+  const events: string[] = [];
   const socketPath = path.join(makeTempDir(), 'proxy.sock');
   fs.writeFileSync(socketPath, '');
   t.after(() => fs.rmSync(path.dirname(socketPath), { recursive: true, force: true }));
-  const exits = [];
+  const exits: number[] = [];
   t.mock.method(process, 'on', () => {});
-  const shutdown = setupFastifyShutdown({
+  const shutdown = (setupFastifyShutdown as SetupShutdown)({
     app: { close: async () => events.push('app.close') },
     proxySocketServer: { close: () => events.push('proxy.close') },
     proxySocket: socketPath,
@@ -184,15 +208,15 @@ test('L2 正常关闭：stopAll → app.close → 停内嵌 → flush 通知/VM 
 });
 
 test('L2 快速 flush 不等待 5 秒预算；app.close 拒绝也完成其余清理且不产生未处理 rejection', async (t) => {
-  const events = [];
-  const rejections = [];
-  const onRejection = (reason) => rejections.push(reason);
+  const events: string[] = [];
+  const rejections: unknown[] = [];
+  const onRejection = (reason: unknown) => rejections.push(reason);
   process.on('unhandledRejection', onRejection);
   t.after(() => process.off('unhandledRejection', onRejection));
-  const exits = [];
+  const exits: number[] = [];
   t.mock.method(process, 'on', () => {});
   const started = Date.now();
-  const shutdown = setupFastifyShutdown({
+  const shutdown = (setupFastifyShutdown as SetupShutdown)({
     app: {
       close: async () => {
         events.push('app.close');
@@ -220,13 +244,13 @@ test('L2 快速 flush 不等待 5 秒预算；app.close 拒绝也完成其余清
 });
 
 test('L2 慢 flush：预算内强制退出，仍关库/关 socket，且只 exit 一次', async (t) => {
-  const events = [];
-  const exits = [];
+  const events: string[] = [];
+  const exits: number[] = [];
   const socketPath = path.join(makeTempDir(), 'proxy.sock');
   fs.writeFileSync(socketPath, '');
   t.after(() => fs.rmSync(path.dirname(socketPath), { recursive: true, force: true }));
   t.mock.method(process, 'on', () => {});
-  const shutdown = setupFastifyShutdown({
+  const shutdown = (setupFastifyShutdown as SetupShutdown)({
     app: { close: async () => events.push('app.close') },
     proxySocketServer: { close: () => events.push('proxy.close') },
     proxySocket: socketPath,
@@ -247,11 +271,11 @@ test('L2 慢 flush：预算内强制退出，仍关库/关 socket，且只 exit 
 });
 
 test('L1 启动失败清理：停内嵌、关 socket/unlink、关库，幂等', async (t) => {
-  const events = [];
+  const events: string[] = [];
   const socketPath = path.join(makeTempDir(), 'proxy.sock');
   fs.writeFileSync(socketPath, '');
   t.after(() => fs.rmSync(path.dirname(socketPath), { recursive: true, force: true }));
-  const ctx = {
+  const ctx: ShutdownSeam = {
     app: null,
     proxySocketServer: { close: () => events.push('proxy.close') },
     proxySocket: socketPath,
@@ -261,7 +285,7 @@ test('L1 启动失败清理：停内嵌、关 socket/unlink、关库，幂等', 
     stopEmbedded: async () => events.push('stopEmbedded'),
     flushVm: async () => events.push('vm.flush'),
   };
-  await cleanupResources(ctx, { budgetMs: 2000 });
+  await (cleanupResources as CleanupResources)(ctx, { budgetMs: 2000 });
   assert.deepEqual(events, [
     'tasks.stopAll',
     'stopEmbedded',
@@ -273,11 +297,11 @@ test('L1 启动失败清理：停内嵌、关 socket/unlink、关库，幂等', 
 });
 
 test('L1 5 秒兜底清理：同步停子进程/关 socket/unlink/关库', (t) => {
-  const events = [];
+  const events: string[] = [];
   const socketPath = path.join(makeTempDir(), 'proxy.sock');
   fs.writeFileSync(socketPath, '');
   t.after(() => fs.rmSync(path.dirname(socketPath), { recursive: true, force: true }));
-  forceCleanupResources({
+  (forceCleanupResources as ForceCleanupResources)({
     proxySocketServer: { close: () => events.push('proxy.close') },
     proxySocket: socketPath,
     db: { close: () => events.push('db.close') },
@@ -307,7 +331,7 @@ test('L1 启动失败进程级：端口占用 → 退出码 1、固定文案、�
   const result = await Promise.race([child.exited, wait(30_000).then(() => 'timeout')]);
   if (result === 'timeout') child.child.kill('SIGKILL');
   assert.notEqual(result, 'timeout', '启动失败必须退出，不得挂起');
-  assert.equal(result.code, 1, child.getOutput());
+  assert.equal((result as ExitInfo).code, 1, child.getOutput());
   assert.match(child.getOutput(), /3\.0 入口启动失败，进程退出/);
   const pidPath = path.join(dataDir, 'substore', 'fake.pid');
   await waitFor(() => fs.existsSync(pidPath), { timeoutMs: 5000 });
@@ -335,7 +359,7 @@ test('L1 启动失败进程级：PROXY_SOCKET 父路径是普通文件 → 退�
   const result = await Promise.race([child.exited, wait(30_000).then(() => 'timeout')]);
   if (result === 'timeout') child.child.kill('SIGKILL');
   assert.notEqual(result, 'timeout');
-  assert.equal(result.code, 1, child.getOutput());
+  assert.equal((result as ExitInfo).code, 1, child.getOutput());
   assert.match(child.getOutput(), /3\.0 入口启动失败，进程退出/);
   const pidPath = path.join(dataDir, 'substore', 'fake.pid');
   await waitFor(() => fs.existsSync(pidPath), { timeoutMs: 5000 });
@@ -368,7 +392,7 @@ test('L1 正常 SIGTERM 进程级：exit 0 ≤5s、无 Sub-Store 孤儿、socket
   const result = await Promise.race([child.exited, wait(8000).then(() => 'timeout')]);
   if (result === 'timeout') child.child.kill('SIGKILL');
   assert.notEqual(result, 'timeout', 'SIGTERM 必须在 5 秒预算附近退出');
-  assert.equal(result.code, 0, child.getOutput());
+  assert.equal((result as ExitInfo).code, 0, child.getOutput());
   assert.ok(Date.now() - started < 7000, 'SIGTERM 退出耗时过长');
   await waitFor(() => !pidAlive(fakePid), { timeoutMs: 5000 });
   assert.equal(pidAlive(fakePid), false, 'Sub-Store 子进程必须已停止');
@@ -395,7 +419,7 @@ test('L1 启动失败进程级：子进程忽略 SIGTERM，启动失败预算内
   const result = await Promise.race([child.exited, wait(30_000).then(() => 'timeout')]);
   if (result === 'timeout') child.child.kill('SIGKILL');
   assert.notEqual(result, 'timeout', '启动失败必须退出，不得挂起');
-  assert.equal(result.code, 1, child.getOutput());
+  assert.equal((result as ExitInfo).code, 1, child.getOutput());
   assert.match(child.getOutput(), /3\.0 入口启动失败，进程退出/);
   const pidPath = path.join(dataDir, 'substore', 'fake.pid');
   await waitFor(() => fs.existsSync(pidPath), { timeoutMs: 5000 });
@@ -430,7 +454,7 @@ test('L1 启动中 SIGTERM 进程级：内嵌等待期间早停 → exit 0 ≤8s
   const result = await Promise.race([child.exited, wait(8000).then(() => 'timeout')]);
   if (result === 'timeout') child.child.kill('SIGKILL');
   assert.notEqual(result, 'timeout', '启动等待期间的 SIGTERM 必须走早停清理');
-  assert.equal(result.code, 0, child.getOutput());
+  assert.equal((result as ExitInfo).code, 0, child.getOutput());
   assert.ok(Date.now() - started < 8000, '早停路径必须在 8 秒内退出');
   await waitFor(() => !pidAlive(fakePid), { timeoutMs: 5000 });
   assert.equal(pidAlive(fakePid), false, 'Sub-Store 子进程必须已停止');

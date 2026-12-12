@@ -9,6 +9,7 @@ import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
 import { closeB3b } from './helpers/b3b-app.js';
 import { createBackupApp } from './helpers/backup-app.js';
 import { initDb } from '../src/platform/db.js';
@@ -20,12 +21,37 @@ const RESTORE = path.join(REPO_ROOT, 'dist', 'scripts', 'db-restore.mjs');
 const PASS = 'test-passphrase-123456';
 const PARTIAL_NAME = '.subdeck-restore-archive-deadbeef.tar.gz.partial';
 
-function leftovers(dir) {
+type BackupAppOptions = {
+  withSecretKey?: boolean;
+  env?: Record<string, string | undefined>;
+};
+
+type TempRegistry = ReturnType<typeof createTempRegistry>;
+
+type InstallSignalCleanup = (
+  registry: TempRegistry,
+  options: { target?: EventEmitter; exit?: (code: number) => void },
+) => () => void;
+
+type BackupRequestOptions = {
+  body?: unknown;
+  headers?: Record<string, string>;
+};
+
+type BackupContext = Omit<Awaited<ReturnType<typeof createBackupApp>>, 'request'> & {
+  request: (
+    method: string,
+    url: string,
+    options?: BackupRequestOptions,
+  ) => Promise<{ statusCode: number; payload: string }>;
+};
+
+function leftovers(dir: string) {
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir).filter((name) => name.startsWith('.subdeck-restore-'));
 }
 
-function runCli(args, extraEnv = {}) {
+function runCli(args: string[], extraEnv: Record<string, string | undefined> = {}) {
   const env = { ...process.env, ...extraEnv };
   if (!('BACKUP_PASSPHRASE' in extraEnv)) delete env.BACKUP_PASSPHRASE;
   return spawnSync(process.execPath, [CLI, ...args], {
@@ -36,9 +62,9 @@ function runCli(args, extraEnv = {}) {
   });
 }
 
-async function makeEncryptedPackage(t) {
+async function makeEncryptedPackage(t: TestContext) {
   const env = { BACKUP_PASSPHRASE: PASS };
-  const ctx = await createBackupApp({ env });
+  const ctx = (await createBackupApp({ env } as BackupAppOptions)) as BackupContext;
   t.after(() => closeB3b(ctx));
   const saved = await ctx.request('PUT', '/api/v1/settings/backup/auto', {
     body: { encryptionEnabled: true },
@@ -49,7 +75,7 @@ async function makeEncryptedPackage(t) {
   return { ctx, pack: path.join(ctx.backupDir, result.filename) };
 }
 
-function assertNoPlain(dir) {
+function assertNoPlain(dir: string) {
   if (!fs.existsSync(dir)) return;
   const entries = fs.readdirSync(dir);
   assert.deepEqual(entries, [], '失败时不得留下任何明文/半成品');
@@ -78,7 +104,7 @@ test('AC-05 正确口令：输出四件 0600、SHA256SUMS/完整性校验通过�
   try {
     const integrity = db.prepare('PRAGMA integrity_check').get().integrity_check;
     assert.equal(integrity, 'ok');
-    assert.ok(db.prepare('SELECT COUNT(*) AS n FROM settings').get().n >= 1);
+    assert.ok((db.prepare('SELECT COUNT(*) AS n FROM settings').get() as { n: number }).n >= 1);
   } finally {
     db.close();
   }
@@ -182,8 +208,8 @@ test('P1 信号退出：登记的临时明文被删除后再退出', () => {
   const registry = createTempRegistry();
   registry.track(partial);
   const target = new EventEmitter();
-  const exits = [];
-  const dispose = installSignalCleanup(registry, {
+  const exits: number[] = [];
+  const dispose = (installSignalCleanup as InstallSignalCleanup)(registry, {
     target,
     exit: (code) => exits.push(code),
   });

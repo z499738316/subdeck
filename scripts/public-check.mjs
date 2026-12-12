@@ -50,8 +50,8 @@ const INTERNAL_REFERENCE_PATTERNS = [
 // 列表覆盖 5 个结构不变式测试 + 所有读取 docs 的公开测试（含 docs/archive
 // 相关用例，这些用例在文件缺失时必须跳过而不是失败）。
 export const EXPORT_STRUCTURE_TESTS = [
-  'test/b7-structure-invariants.test.js',
-  'test/b7-legacy-removal.test.js',
+  'test/b7-structure-invariants.test.ts',
+  'test/b7-legacy-removal.test.ts',
   'test/docs-check.test.js',
   'test/open-source-manifest.test.js',
   'test/e2e-path-safety.test.js',

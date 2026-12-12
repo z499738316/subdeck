@@ -3,13 +3,45 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+type AgentError = Error & { status?: number };
+type SlugSeam = {
+  resourceSlugTaken?: (slug: string) => boolean;
+  assertSubmittedResourceSlug?: (value: string) => string;
+};
+type AgentResult = {
+  newResource: { slug: string } | null;
+  [key: string]: unknown;
+};
+type AgentResultInput = {
+  finalText: string;
+  ctx: { actions: unknown[] };
+  resource: unknown;
+  usage?: unknown;
+  model?: unknown;
+  steps?: unknown;
+  budget?: unknown;
+  data?: SlugSeam | null;
+};
+type LegacyResultInput = {
+  resource: unknown;
+  usage?: unknown;
+  model?: unknown;
+  steps?: unknown;
+  data?: SlugSeam | null;
+};
+type AiResultModule = {
+  normalizeNewResource: (raw: unknown, data?: SlugSeam | null) => { slug: string } | null;
+  finalizeAgentResult: (input: AgentResultInput) => AgentResult;
+  toLegacyResult: (parsed: unknown, raw: string, input: LegacyResultInput) => AgentResult;
+};
+
 const { finalizeAgentResult, normalizeNewResource, toLegacyResult } =
-  await import('../src/modules/ai-assistant/result.js');
+  (await import('../src/modules/ai-assistant/result.js')) as AiResultModule;
 
 const SEAM_ERROR = /AI 结果数据未注入：3\.0 组合根必须提供 slug seam/;
 const GENERATED_SLUG = /^raw-[a-z0-9]{8}$/;
 
-function fullSeam(overrides = {}) {
+function fullSeam(overrides: Partial<SlugSeam> = {}): SlugSeam {
   return {
     resourceSlugTaken: () => false,
     assertSubmittedResourceSlug: (value) => String(value).trim(),
@@ -53,8 +85,8 @@ test('finalizeAgentResult / toLegacyResult：含 new_resource 且 data=null 抛�
 });
 
 test('注入完整 seam：显式 slug 原样保留，未提交时生成 <prefix>-<8 位> 随机 slug', () => {
-  const taken = [];
-  const submitted = [];
+  const taken: string[] = [];
+  const submitted: string[] = [];
   const data = fullSeam({
     resourceSlugTaken: (slug) => {
       taken.push(slug);
@@ -76,41 +108,41 @@ test('注入完整 seam：显式 slug 原样保留，未提交时生成 <prefix>
 test('仅注入 assertSubmittedResourceSlug：400/409 原样透传', () => {
   const bad = {
     assertSubmittedResourceSlug: () => {
-      const err = new Error('公开链接不合法');
+      const err: AgentError = new Error('公开链接不合法');
       err.status = 400;
       throw err;
     },
   };
   assert.throws(
     () => normalizeNewResource({ content: 'x', slug: 'bad' }, bad),
-    (err) => err.status === 400 && err.message === '公开链接不合法',
+    (err: AgentError) => err.status === 400 && err.message === '公开链接不合法',
   );
   const conflict = {
     assertSubmittedResourceSlug: () => {
-      const err = new Error('该公开链接已被使用');
+      const err: AgentError = new Error('该公开链接已被使用');
       err.status = 409;
       throw err;
     },
   };
   assert.throws(
     () => normalizeNewResource({ content: 'x', slug: 'ai-demo' }, conflict),
-    (err) => err.status === 409 && err.message === '该公开链接已被使用',
+    (err: AgentError) => err.status === 409 && err.message === '该公开链接已被使用',
   );
 });
 
 test('仅注入 resourceSlugTaken：语法/保留字/冲突校验与生成语义保持', () => {
-  const data = { resourceSlugTaken: (slug) => slug === 'ai-demo' };
+  const data: SlugSeam = { resourceSlugTaken: (slug) => slug === 'ai-demo' };
   assert.throws(
     () => normalizeNewResource({ content: 'x', slug: 'Bad Slug' }, data),
-    (err) => err.status === 400 && /公开链接只能包含/.test(err.message),
+    (err: AgentError) => err.status === 400 && /公开链接只能包含/.test(err.message),
   );
   assert.throws(
     () => normalizeNewResource({ content: 'x', slug: 'api' }, data),
-    (err) => err.status === 400,
+    (err: AgentError) => err.status === 400,
   );
   assert.throws(
     () => normalizeNewResource({ content: 'x', slug: 'ai-demo' }, data),
-    (err) => err.status === 409 && err.message === '该公开链接已被使用',
+    (err: AgentError) => err.status === 409 && err.message === '该公开链接已被使用',
   );
   assert.equal(normalizeNewResource({ content: 'x', slug: 'ai-free' }, data).slug, 'ai-free');
   assert.match(normalizeNewResource({ content: 'x' }, data).slug, GENERATED_SLUG);
@@ -120,7 +152,7 @@ test('SLUG_COLLISION_EXHAUSTED → 409 固定文案不变', () => {
   assert.throws(
     () =>
       normalizeNewResource({ kind: 'tvbox_json', content: 'x' }, { resourceSlugTaken: () => true }),
-    (err) => err.status === 409 && err.message === '公开链接生成冲突过多，请稍后重试',
+    (err: AgentError) => err.status === 409 && err.message === '公开链接生成冲突过多，请稍后重试',
   );
 });
 

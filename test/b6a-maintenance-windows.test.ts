@@ -7,19 +7,56 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
 import { runMonitorCycle } from '../src/modules/b6a/tasks-monitor.js';
 import { runCertNoticeCycle } from '../src/modules/b6a/cert-notices.js';
 import { closeB4, createB4App, json } from './helpers/b4-app.js';
+import type { SqlValue } from '../src/types/db.js';
 
 const TARGET = 'http://192.0.2.7:8080/';
 
-function fakeHttp(status = 200) {
+type B4Context = Awaited<ReturnType<typeof createB4App>>;
+type HttpResult = {
+  statusCode: number;
+  payload: string;
+  headers: Record<string, string | string[] | undefined>;
+};
+type RequestOptions = {
+  body?: unknown;
+  headers?: Record<string, string>;
+  contentType?: string;
+};
+type AppContext = Omit<B4Context, 'request'> & {
+  request: (method: string, url: string, options?: RequestOptions) => Promise<HttpResult>;
+};
+type FakeRequest = EventEmitter & { destroy: () => void; end: () => void };
+type FakeResponse = EventEmitter & {
+  statusCode: number;
+  headers: Record<string, string>;
+  socket: { getPeerCertificate: () => null };
+  destroy: () => void;
+};
+type FakeCallback = (response: FakeResponse) => void;
+type HttpRequest = (options: unknown, callback: FakeCallback) => FakeRequest;
+type NotifyOutcome = { delivered?: boolean; matched?: number; queued?: number };
+type CapturedPayload = {
+  eventType?: string;
+  eventKey?: string;
+  objectName?: string;
+  title?: string;
+  message?: string;
+  minIntervalMinutes?: number;
+  onSettled?: ((outcome: NotifyOutcome) => void) | null;
+};
+type MonitorCycleContext = Parameters<typeof runMonitorCycle>[0];
+
+function fakeHttp(status: number = 200): HttpRequest {
   return (options, callback) => {
-    const req = new EventEmitter();
+    const req = new EventEmitter() as FakeRequest;
     req.destroy = () => {};
     req.end = () => {
       setImmediate(() => {
-        const res = new EventEmitter();
+        const res = new EventEmitter() as FakeResponse;
         res.statusCode = status;
         res.headers = {};
         res.socket = { getPeerCertificate: () => null };
@@ -35,42 +72,43 @@ function fakeHttp(status = 200) {
   };
 }
 
-function makeCycle(ctx, clockRef, payloads) {
+function makeCycle(ctx: AppContext, clockRef: { value: number }, payloads: CapturedPayload[]) {
   const statusRef = { value: 200 };
-  const dispatch = (payload) => {
+  const dispatch = ((payload: CapturedPayload) => {
     payloads.push(payload);
     payload.onSettled?.({ delivered: true, matched: 1, queued: 1 });
     return { queued: 1, matched: 1 };
-  };
+  }) as MonitorCycleContext['dispatch'];
   return {
     ctx: {
       db: ctx.db,
-      services: ctx.app.services,
+      services: ctx.app.services as MonitorCycleContext['services'],
       dispatch,
       clock: () => clockRef.value,
       monitorProbeDeps: {
         now: () => clockRef.value,
-        httpRequest: (_options, callback) => fakeHttp(statusRef.value)(_options, callback),
+        httpRequest: (_options: unknown, callback: FakeCallback) =>
+          fakeHttp(statusRef.value)(_options, callback),
         capability: { checked: true, supported: false },
-      },
-      log: { warn() {} },
-    },
+      } as MonitorCycleContext['monitorProbeDeps'],
+      log: { warn() {} } as MonitorCycleContext['log'],
+    } as MonitorCycleContext,
     status: statusRef,
-    advance: (ms = 61_000) => {
+    advance: (ms: number = 61_000) => {
       clockRef.value += ms;
     },
   };
 }
 
-async function start(t) {
-  const ctx = await createB4App();
+async function start(t: TestContext) {
+  const ctx: AppContext = await createB4App();
   t.after(() => closeB4(ctx));
   const clockRef = { value: Date.now() };
-  const payloads = [];
+  const payloads: CapturedPayload[] = [];
   return { ctx, clockRef, payloads, harness: makeCycle(ctx, clockRef, payloads) };
 }
 
-async function createMonitor(ctx, name = 'M') {
+async function createMonitor(ctx: AppContext, name = 'M') {
   const res = await ctx.request('POST', '/api/v1/monitors', {
     body: { name, type: 'http', target: TARGET, notifyEnabled: true },
   });
@@ -78,7 +116,7 @@ async function createMonitor(ctx, name = 'M') {
   return json(res).data.id;
 }
 
-async function createWindow(ctx, title = '维护') {
+async function createWindow(ctx: AppContext, title = '维护') {
   const now = Date.now();
   const res = await ctx.request('POST', '/api/v1/monitor-maintenance-windows', {
     body: {
@@ -92,7 +130,7 @@ async function createWindow(ctx, title = '维护') {
   return json(res).data.id;
 }
 
-function endWindow(ctx, id) {
+function endWindow(ctx: AppContext, id: SqlValue) {
   ctx.db
     .prepare('UPDATE monitor_maintenance_windows SET ends_at = ? WHERE id = ?')
     .run(new Date(Date.now() - 1_000).toISOString(), id);
@@ -211,7 +249,7 @@ test('维护中证书提醒抑制，结束后下一轮补发', async (t) => {
   await createMonitor(ctx);
   const expiresAt = new Date(Date.now() + 5 * 86_400_000).toISOString();
   ctx.db.prepare('UPDATE service_monitors SET cert_expires_at = ? WHERE id = 1').run(expiresAt);
-  const dispatch = (payload) => {
+  const dispatch = (payload: CapturedPayload) => {
     payloads.push(payload);
     payload.onSettled?.({ delivered: true, matched: 1, queued: 1 });
     return { queued: 1, matched: 1 };

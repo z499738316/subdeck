@@ -23,11 +23,49 @@ const { HOST_OFFLINE_WINDOW_MS, createHostAlertState, runHostAlertCycle } =
 const { seedHost, seedHostSample } = await import('./helpers/b4-fixtures.js');
 const { seedChannel } = await import('./helpers/b3b-seed.js');
 
+type World = ReturnType<typeof createWorld>;
+type CycleOptions = NonNullable<Parameters<typeof runHostAlertCycle>[0]>;
+type HostDispatch = NonNullable<CycleOptions['dispatch']>;
+type HostState = NonNullable<CycleOptions['state']>;
+type AlertPayload = {
+  eventType?: string;
+  eventKey?: string;
+  objectName?: string;
+  title?: string;
+  message?: string;
+  onSettled?:
+    ((outcome: { delivered?: boolean; matched?: number; queued?: number }) => void) | null;
+};
+type AlertOverrides = {
+  enabledAt?: number;
+  cpu?: number;
+  memory?: number;
+  disk?: number;
+  load?: number;
+  duration?: number;
+};
+type HostOverrides = {
+  name?: string;
+  group?: string;
+  lastSeenMs?: number;
+  lastSample?: { cpuCores: number } | null;
+  alert?: AlertOverrides;
+};
+type SampleOverrides = {
+  cpuPct?: number;
+  memoryPct?: number;
+  memTotalBytes?: number;
+  memUsedBytes?: number;
+  diskPct?: number;
+  load1?: number;
+};
+type DeliveryRow = { result: string; reason: string };
+
 const MINUTE = 60_000;
 const BASE = Date.UTC(2026, 11, 7, 0, 0, 0);
 let sequence = 0;
 
-function uniqueName(label) {
+function uniqueName(label: string) {
   sequence += 1;
   return `ALERT-${process.pid}-${sequence}-${label}`;
 }
@@ -54,7 +92,7 @@ function createWorld() {
   };
 }
 
-function makeHost(world, overrides = {}) {
+function makeHost(world: World, overrides: HostOverrides = {}) {
   const name = overrides.name || uniqueName('host');
   const token = `hk_${(process.pid.toString(16) + String(++sequence).padStart(6, '0')).padEnd(32, '0').slice(0, 32)}`;
   const host = seedHost(world.db, world.key, {
@@ -85,7 +123,12 @@ function makeHost(world, overrides = {}) {
   return { ...host, name };
 }
 
-function sampleAt(world, hostId, receivedMs, overrides = {}) {
+function sampleAt(
+  world: World,
+  hostId: number,
+  receivedMs: number,
+  overrides: SampleOverrides = {},
+) {
   seedHostSample(world.db, hostId, {
     receivedMs,
     ts: Math.floor(receivedMs / 1000),
@@ -98,21 +141,30 @@ function sampleAt(world, hostId, receivedMs, overrides = {}) {
   });
 }
 
-function series(world, hostId, startMs, minutes, overrides = {}) {
+function series(
+  world: World,
+  hostId: number,
+  startMs: number,
+  minutes: number,
+  overrides: SampleOverrides = {},
+) {
   for (let index = 0; index <= minutes; index += 1) {
     sampleAt(world, hostId, startMs + index * MINUTE, overrides);
   }
 }
 
-function hostRow(world, id) {
+function hostRow(world: World, id: number) {
   return world.db.prepare('SELECT * FROM hosts WHERE id = ?').get(Number(id));
 }
 
 /** 记录型 dispatch：可控制投递结果；onSettled 在 dispatch 返回后异步执行。 */
-function recorder({ delivered = true, matched = 1 } = {}) {
-  const calls = [];
+function recorder({
+  delivered = true,
+  matched = 1,
+}: { delivered?: boolean; matched?: number } = {}) {
+  const calls: AlertPayload[] = [];
   const state = { delivered, matched };
-  const dispatch = (payload) => {
+  const dispatch = (payload: AlertPayload) => {
     calls.push(payload);
     if (state.matched > 0) {
       Promise.resolve().then(() =>
@@ -130,7 +182,7 @@ function recorder({ delivered = true, matched = 1 } = {}) {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-function run(world, ctxState, nowMs, dispatch) {
+function run(world: World, ctxState: HostState, nowMs: number, dispatch: HostDispatch) {
   return runHostAlertCycle({
     db: world.db,
     dispatch,
@@ -140,15 +192,15 @@ function run(world, ctxState, nowMs, dispatch) {
   });
 }
 
-function offlineEvents(calls) {
+function offlineEvents(calls: AlertPayload[]) {
   return calls.filter((payload) => payload.eventType === 'host_offline');
 }
 
-function recoveredEvents(calls) {
+function recoveredEvents(calls: AlertPayload[]) {
   return calls.filter((payload) => payload.eventType === 'host_recovered');
 }
 
-function thresholdEvents(calls) {
+function thresholdEvents(calls: AlertPayload[]) {
   return calls.filter((payload) => payload.eventType === 'host_threshold_alert');
 }
 
@@ -300,10 +352,10 @@ test('AC-01/07 真实派发：订阅后收到一次离线且正文脱敏', async
     db: world.db,
     crypto: createB3bCrypto(world.keyPath),
   });
-  const bodies = [];
-  const server = await new Promise((resolve, reject) => {
+  const bodies: string[] = [];
+  const server = await new Promise<http.Server>((resolve, reject) => {
     const srv = http.createServer((req, res) => {
-      const chunks = [];
+      const chunks: Buffer[] = [];
       req.on('data', (chunk) => chunks.push(chunk));
       req.on('end', () => {
         bodies.push(Buffer.concat(chunks).toString('utf8'));
@@ -315,7 +367,7 @@ test('AC-01/07 真实派发：订阅后收到一次离线且正文脱敏', async
     srv.listen(0, '127.0.0.1', () => resolve(srv));
   });
   t.after(() => new Promise((done) => server.close(done)));
-  const port = server.address().port;
+  const port = (server.address() as { port: number }).port;
   seedChannel(world.db, world.key, {
     name: uniqueName('hook'),
     type: 'webhook',
@@ -407,7 +459,8 @@ test('AC-02 未开启/开启后不追溯/回落静默解除/离线后不判定',
   const rec = recorder();
   await run(world, state, BASE + 10 * MINUTE, rec.dispatch);
   await flush();
-  const byName = (name) => thresholdEvents(rec.calls).filter((call) => call.objectName === name);
+  const byName = (name: string) =>
+    thresholdEvents(rec.calls).filter((call) => call.objectName === name);
   assert.equal(byName(disabled.name).length, 0, '未开启告警不判定');
   assert.equal(byName(laterEnabled.name).length, 0, '开启后不追溯开启前样本');
   assert.equal(byName(offline.name).length, 0, '离线后不再基于旧样本判定');
@@ -584,7 +637,7 @@ test('AC-07 全部渠道失败：写失败投递、原因脱敏、30 分钟内�
     db: world.db,
     crypto: createB3bCrypto(world.keyPath),
   });
-  const server = await new Promise((resolve, reject) => {
+  const server = await new Promise<http.Server>((resolve, reject) => {
     const srv = http.createServer((req, res) => {
       res.writeHead(500, { 'content-type': 'text/plain' });
       res.end('upstream failed');
@@ -593,7 +646,7 @@ test('AC-07 全部渠道失败：写失败投递、原因脱敏、30 分钟内�
     srv.listen(0, '127.0.0.1', () => resolve(srv));
   });
   t.after(() => new Promise((done) => server.close(done)));
-  const port = server.address().port;
+  const port = (server.address() as { port: number }).port;
   seedChannel(world.db, world.key, {
     name: uniqueName('hook500'),
     type: 'webhook',
@@ -605,7 +658,7 @@ test('AC-07 全部渠道失败：写失败投递、原因脱敏、30 分钟内�
   await dispatcher.flush(5000);
   const rows = world.db
     .prepare("SELECT * FROM notification_deliveries WHERE event_type = 'host_offline'")
-    .all();
+    .all() as DeliveryRow[];
   assert.equal(rows.length, 1);
   assert.equal(rows[0].result, 'failed');
   assert.match(rows[0].reason, /HTTP 500/);

@@ -123,18 +123,21 @@ test('npm test 构建前置：runner 先 build:backend，构建失败不启动�
   assert.match(runner, /--test-concurrency=4/);
   assert.match(runner, /mkdtempSync/);
   assert.match(runner, /rmSync\(tempDir/);
-  // 文件面：已迁移 .test.ts 存在；同基名不得残留 .js 双轨/兼容副本。
+  // 文件面：批次 8a/8b 已迁移 .test.ts 存在；同基名不得残留 .js 双轨/兼容副本。
   const testDir = path.join(ROOT, 'test');
   const names = fs.readdirSync(testDir);
-  const migrated = names.filter((name) => name.startsWith('a') && name.endsWith('.test.ts'));
+  const migrated = names.filter((name) => /^[ab]/.test(name) && name.endsWith('.test.ts'));
   assert.ok(migrated.length > 0, '缺少批次 8a 已迁移 .test.ts');
   assert.ok(fs.existsSync(path.join(testDir, 'ai-assistant-mcp-doc.test.ts')));
+  // 批次 8b：33 个 `test/b*.test.ts`（含 b3c/b4/b6a/b7/backend/background/backup）全部存在。
+  const migratedB = names.filter((name) => /^b/.test(name) && name.endsWith('.test.ts'));
+  assert.equal(migratedB.length, 33, '批次 8b 应有 33 个 b* .test.ts');
   const dual = names.filter(
     (name) => name.endsWith('.test.ts') && names.includes(name.replace(/\.ts$/, '.js')),
   );
   assert.deepEqual(dual, [], '同基名不得同时存在 .test.js/.test.ts');
   for (const name of migrated) {
-    assert.ok(name.startsWith('a'), `批次 8a 迁移文件应以 a 开头：${name}`);
+    assert.ok(/^[ab]/.test(name), `批次 8a/8b 迁移文件应以 a/b 开头：${name}`);
   }
 });
 
@@ -179,8 +182,8 @@ test('子进程与运行期读取：测试不 spawn 源码 server/DB CLI，迁�
     }
   }
   const staticGovernance = new Set([
-    'test/backend-dist-entry.test.js',
-    'test/backup-automation-security.test.js',
+    'test/backend-dist-entry.test.ts',
+    'test/backup-automation-security.test.ts',
     'test/fastify-b2-boundary.test.js',
     'test/vm-docs-contract.test.js',
   ]);

@@ -3,22 +3,45 @@
 // 超大 Content-Length（只发头）也不得先 400/413/415。GET/HEAD 语义不变。
 // 4.1 起只有根路径 /health；旧 /deck/health 一律 404（没有 405/200）。
 import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
 import test from 'node:test';
 import { buildApp } from '../src/composition/fastify-app.js';
+import type { RuntimeServiceOptions } from '../src/composition/runtime-services.js';
 import { VERSION } from '../src/infra/config.js';
 import { createStaticFixture } from './helpers/static-fixture.js';
 import { createStubAuthService } from './helpers/fastify-test-app.js';
 import { headersOnlyRequest, rawRequest } from './helpers/b4-raw-http.js';
 
+type AuthServicePort = NonNullable<RuntimeServiceOptions['authService']>;
+type StubAuthService = { [K in keyof AuthServicePort]?: unknown };
+type BuildAppOptions = Parameters<typeof buildApp>[0];
+type RawRequestOptions = {
+  method?: string;
+  path?: string;
+  headers?: Record<string, string>;
+  body?: string;
+  timeoutMs?: number;
+};
+type RawResponse = {
+  status: number;
+  headers: Record<string, string | string[] | undefined>;
+  text: string;
+};
+type HealthApp = Awaited<ReturnType<typeof buildApp>> & {
+  server: NonNullable<Awaited<ReturnType<typeof buildApp>>['server']> & {
+    address: () => AddressInfo | string | null;
+  };
+};
+
 const fixture = createStaticFixture('subdeck-b7-health-');
-const app = await buildApp({
+const app = (await buildApp({
   staticRoot: fixture.root,
-  authService: createStubAuthService(),
-});
+  authService: createStubAuthService() as StubAuthService,
+} as BuildAppOptions)) as HealthApp;
 let port = 0;
 test.before(async () => {
   await app.listen({ port: 0, host: '127.0.0.1' });
-  port = app.server.address().port;
+  port = (app.server.address() as AddressInfo).port;
 });
 test.after(async () => {
   await app.close();
@@ -27,7 +50,7 @@ test.after(async () => {
 
 const HEALTH_PATH = '/health';
 
-function assert405(response, label) {
+function assert405(response: RawResponse, label: string) {
   assert.equal(response.status, 405, label);
   assert.equal(response.headers.allow, 'GET, HEAD', label);
   assert.equal(response.headers['content-type'], 'text/plain; charset=utf-8', label);
@@ -35,7 +58,7 @@ function assert405(response, label) {
   assert.equal(response.text, 'Method Not Allowed', label);
 }
 
-function assertLegacy404(response, label) {
+function assertLegacy404(response: RawResponse, label: string) {
   assert.equal(response.status, 404, label);
   assert.equal(response.headers['content-type'], 'text/plain; charset=utf-8', label);
   assert.equal(response.headers['cache-control'], 'no-store', label);
@@ -116,7 +139,7 @@ test('旧 /deck/health 一律 404：不返回 200/405、无 Allow', async () => 
       method,
       path: '/deck/health',
       body: method === 'GET' || method === 'HEAD' ? undefined : 'ignored',
-    });
+    } as RawRequestOptions);
     assertLegacy404(response, method);
   }
 });

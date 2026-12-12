@@ -8,6 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
 import { closeB3b } from './helpers/b3b-app.js';
 import { backupFiles, createBackupApp, createFakeWebdav, DAV_DIR } from './helpers/backup-app.js';
 import { createWebdavClient } from '../src/modules/backup/webdav/client.js';
@@ -15,11 +16,43 @@ import { createWebdavClient } from '../src/modules/backup/webdav/client.js';
 const USER = 'dav-test-user';
 const PASSWORD = 'dav-test-password';
 
-function json(response) {
+type HttpResponse = {
+  statusCode: number;
+  payload: string;
+  headers: Record<string, string>;
+};
+type RequestOptions = { headers?: Record<string, unknown>; body?: unknown };
+type BackupAppBase = Awaited<ReturnType<typeof createBackupApp>>;
+type Context = Omit<BackupAppBase, 'request'> & {
+  request: (method: string, url: string, options?: RequestOptions) => Promise<HttpResponse>;
+};
+type BackupNotice = { message: string; eventType: string };
+type BackupAppOptions = {
+  env?: Record<string, string>;
+  webdavDeps?: Record<string, unknown>;
+  notify?: (payload: BackupNotice) => void;
+  withSecretKey?: boolean;
+};
+type CreateBackupApp = (options?: BackupAppOptions) => Promise<Context>;
+type StatusInfo = { method: string; attempt?: number; pathname?: string };
+type StatusResult = {
+  status?: number;
+  headers?: Record<string, string>;
+  error?: boolean;
+} | null;
+type FakeWebdavOptions = { statusFor?: (info: StatusInfo) => StatusResult; dir?: string };
+type FakeWebdav = ReturnType<typeof createFakeWebdav>;
+type CreateFakeWebdav = (options?: FakeWebdavOptions) => FakeWebdav;
+type StubRequest = Writable & { setTimeout: (ms?: number, callback?: () => void) => void };
+type StubResponse = Readable & { statusCode: number; headers: Record<string, string> };
+type StubRequestOptions = { method: string; headers?: Record<string, string | undefined> };
+type StubCallback = (response: StubResponse) => void;
+
+function json(response: HttpResponse) {
   return JSON.parse(response.payload);
 }
 
-async function saveRemote(ctx) {
+async function saveRemote(ctx: Context) {
   const res = await ctx.request('PUT', '/api/v1/settings/backup/auto', {
     body: {
       remoteEnabled: true,
@@ -33,11 +66,15 @@ async function saveRemote(ctx) {
   assert.equal(json(res).data.config.hasRemotePassword, true);
 }
 
-function makeCtx(t, options = {}) {
-  const fake = createFakeWebdav(options);
-  const contexts = [];
-  const create = async (extra = {}) => {
-    const ctx = await createBackupApp({ env: {}, webdavDeps: fake.deps, ...extra });
+function makeCtx(t: TestContext, options: FakeWebdavOptions = {}) {
+  const fake = (createFakeWebdav as CreateFakeWebdav)(options);
+  const contexts: Context[] = [];
+  const create = async (extra: { notify?: (payload: BackupNotice) => void } = {}) => {
+    const ctx = await (createBackupApp as CreateBackupApp)({
+      env: {},
+      webdavDeps: fake.deps,
+      ...extra,
+    });
     contexts.push(ctx);
     return ctx;
   };
@@ -47,8 +84,8 @@ function makeCtx(t, options = {}) {
 test('AC-06 上传：临时名 → MOVE 正式名、字节一致、Basic Auth、本地包保留', async (t) => {
   const harness = makeCtx(t);
   t.after(harness.cleanup);
-  const notices = [];
-  const ctx = await harness.create({ notify: (payload) => notices.push(payload) });
+  const notices: BackupNotice[] = [];
+  const ctx = await harness.create({ notify: (payload: BackupNotice) => notices.push(payload) });
   await saveRemote(ctx);
   const result = await ctx.backupAuto.runNow({ source: 'manual' });
   assert.equal(result.outcome, 'succeeded');
@@ -84,7 +121,7 @@ test('AC-06 上传：临时名 → MOVE 正式名、字节一致、Basic Auth、
 });
 
 test('AC-06 确定性错误 401/403/404/413 不重试，分类正确，本地包保留', async (t) => {
-  const statuses = [
+  const statuses: Array<[number, string]> = [
     [401, 'auth'],
     [403, 'auth'],
     [404, 'not_found'],
@@ -92,7 +129,7 @@ test('AC-06 确定性错误 401/403/404/413 不重试，分类正确，本地包
   ];
   for (const [status, category] of statuses) {
     const harness = makeCtx(t, {
-      statusFor: ({ method }) => (method === 'PUT' ? { status } : null),
+      statusFor: ({ method }: StatusInfo) => (method === 'PUT' ? { status } : null),
     });
     try {
       const ctx = await harness.create();
@@ -115,11 +152,14 @@ test('AC-06 确定性错误 401/403/404/413 不重试，分类正确，本地包
 test('AC-06 429/5xx/408/网络最多 3 次，间隔 30s/120s；重试成功只发一次成功通知', async (t) => {
   for (const status of [429, 500, 502, 408]) {
     const harness = makeCtx(t, {
-      statusFor: ({ method, attempt }) => (method === 'PUT' && attempt <= 2 ? { status } : null),
+      statusFor: ({ method, attempt }: StatusInfo) =>
+        method === 'PUT' && attempt <= 2 ? { status } : null,
     });
     try {
-      const notices = [];
-      const ctx = await harness.create({ notify: (payload) => notices.push(payload) });
+      const notices: BackupNotice[] = [];
+      const ctx = await harness.create({
+        notify: (payload: BackupNotice) => notices.push(payload),
+      });
       await saveRemote(ctx);
       const result = await ctx.backupAuto.runNow({ source: 'manual' });
       assert.equal(result.outcome, 'succeeded', `HTTP ${status}`);
@@ -131,7 +171,7 @@ test('AC-06 429/5xx/408/网络最多 3 次，间隔 30s/120s；重试成功只�
     }
   }
   const always = makeCtx(t, {
-    statusFor: ({ method }) => (method === 'PUT' ? { status: 503 } : null),
+    statusFor: ({ method }: StatusInfo) => (method === 'PUT' ? { status: 503 } : null),
   });
   try {
     const ctx = await always.create();
@@ -149,7 +189,8 @@ test('AC-06 429/5xx/408/网络最多 3 次，间隔 30s/120s；重试成功只�
 
 test('AC-06 网络错误：最多 3 次重试，成功后只发一次成功通知', async (t) => {
   const network = makeCtx(t, {
-    statusFor: ({ method, attempt }) => (method === 'PUT' && attempt <= 1 ? { error: true } : null),
+    statusFor: ({ method, attempt }: StatusInfo) =>
+      method === 'PUT' && attempt <= 1 ? { error: true } : null,
   });
   try {
     const ctx = await network.create();
@@ -169,7 +210,7 @@ test('AC-07 重定向：跨源/降级不跟随且不泄露凭据；同源 307 �
     'http://dav.example.test/dav/backups/x',
   ]) {
     const harness = makeCtx(t, {
-      statusFor: ({ method, attempt }) =>
+      statusFor: ({ method, attempt }: StatusInfo) =>
         method === 'PUT' && attempt === 1 ? { status: 307, headers: { location } } : null,
     });
     try {
@@ -189,7 +230,7 @@ test('AC-07 重定向：跨源/降级不跟随且不泄露凭据；同源 307 �
     }
   }
   const sameOrigin = makeCtx(t, {
-    statusFor: ({ method, attempt, pathname }) =>
+    statusFor: ({ method, attempt, pathname }: StatusInfo) =>
       method === 'PUT' && attempt === 1 && !pathname.includes('/tmp/redirected')
         ? { status: 307, headers: { location: `${DAV_DIR}tmp/redirected` } }
         : null,
@@ -224,7 +265,10 @@ test('AC-07 DNS rebinding：每次请求重新解析，第二次解析到私网�
       ? [{ address: '93.184.216.34', family: 4 }]
       : [{ address: [10, 0, 0, 8].join('.'), family: 4 }];
   };
-  const ctx = await createBackupApp({ env: {}, webdavDeps: { ...fake.deps, lookup } });
+  const ctx = await (createBackupApp as CreateBackupApp)({
+    env: {},
+    webdavDeps: { ...fake.deps, lookup },
+  });
   t.after(() => closeB3b(ctx));
   await saveRemote(ctx);
   const result = await ctx.backupAuto.runNow({ source: 'manual' });
@@ -239,7 +283,8 @@ test('AC-07 DNS rebinding：每次请求重新解析，第二次解析到私网�
 test('AC-06 本地失败不上传；远程失败保留本地包；下一次只传新包不补传旧包', async (t) => {
   const failing = { value: true };
   const harness = makeCtx(t, {
-    statusFor: ({ method }) => (method === 'PUT' && failing.value ? { status: 500 } : null),
+    statusFor: ({ method }: StatusInfo) =>
+      method === 'PUT' && failing.value ? { status: 500 } : null,
   });
   try {
     const ctx = await harness.create();
@@ -314,11 +359,11 @@ test('AC-03/06 远程保留：只删本功能前缀最旧对象，其他对象�
 
 test('AC-03/06 远程列举/删除失败：不删除、成功通知带清理未完成', async (t) => {
   const listFail = makeCtx(t, {
-    statusFor: ({ method }) => (method === 'PROPFIND' ? { status: 500 } : null),
+    statusFor: ({ method }: StatusInfo) => (method === 'PROPFIND' ? { status: 500 } : null),
   });
   try {
-    const notices = [];
-    const ctx = await listFail.create({ notify: (payload) => notices.push(payload) });
+    const notices: BackupNotice[] = [];
+    const ctx = await listFail.create({ notify: (payload: BackupNotice) => notices.push(payload) });
     await saveRemote(ctx);
     const dirPath = new URL(DAV_DIR).pathname;
     listFail.fake.objects.set(
@@ -339,7 +384,7 @@ test('AC-03/06 远程列举/删除失败：不删除、成功通知带清理未�
   }
 
   const deleteFail = makeCtx(t, {
-    statusFor: ({ method }) => (method === 'DELETE' ? { status: 500 } : null),
+    statusFor: ({ method }: StatusInfo) => (method === 'DELETE' ? { status: 500 } : null),
   });
   try {
     const ctx = await deleteFail.create();
@@ -373,18 +418,18 @@ test('AC-06 远程未启用不发起任何请求', async (t) => {
 });
 
 test('P3 总 deadline：注入时钟耗尽后中止重试并归类 timeout', async (t) => {
-  const fake = createFakeWebdav({
-    statusFor: ({ method }) => (method === 'PUT' ? { status: 503 } : null),
+  const fake = (createFakeWebdav as CreateFakeWebdav)({
+    statusFor: ({ method }: StatusInfo) => (method === 'PUT' ? { status: 503 } : null),
   });
   let nowMs = 0;
-  const sleeps = [];
-  const ctx = await createBackupApp({
+  const sleeps: number[] = [];
+  const ctx = await (createBackupApp as CreateBackupApp)({
     env: {},
     webdavDeps: {
       ...fake.deps,
       now: () => nowMs,
       totalTimeoutMs: 1000,
-      sleep: async (ms) => {
+      sleep: async (ms: number) => {
         sleeps.push(ms);
         nowMs += ms;
       },
@@ -400,24 +445,25 @@ test('P3 总 deadline：注入时钟耗尽后中止重试并归类 timeout', asy
   assert.equal(result.localFileExists, true);
 });
 
-function hugePropfindRequest(events) {
-  return function request(url, options, callback) {
+function hugePropfindRequest(events: Array<{ method: string }>) {
+  return function request(url: URL, options: StubRequestOptions, callback: StubCallback) {
     const req = new Writable({
       write(_chunk, _encoding, next) {
         next();
       },
-    });
+    }) as StubRequest;
     req.setTimeout = () => {};
     req.on('finish', () => {
       events.push({ method: options.method });
-      const response =
+      const response = (
         options.method === 'PROPFIND'
           ? Readable.from([Buffer.alloc(1024 * 1024 + 257, 0x61)])
-          : Readable.from([Buffer.from('')]);
+          : Readable.from([Buffer.from('')])
+      ) as StubResponse;
       response.statusCode = options.method === 'PROPFIND' ? 207 : 201;
       response.headers = {};
       const original = response.destroy.bind(response);
-      response.destroy = (err) => {
+      response.destroy = (err?: Error) => {
         events.push({ method: `destroy:${options.method}` });
         return original(err);
       };
@@ -428,8 +474,8 @@ function hugePropfindRequest(events) {
 }
 
 test('P3 响应体超限：销毁响应，PROPFIND 截断记 list_failed 且不删除', async (t) => {
-  const events = [];
-  const ctx = await createBackupApp({
+  const events: Array<{ method: string }> = [];
+  const ctx = await (createBackupApp as CreateBackupApp)({
     env: {},
     webdavDeps: {
       request: hugePropfindRequest(events),
@@ -458,20 +504,20 @@ test('P3 单次请求总 deadline：挂起响应被中止并归类 timeout', asy
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const filePath = path.join(dir, 'package.bin');
   fs.writeFileSync(filePath, Buffer.from('payload'), { mode: 0o600 });
-  const destroyed = [];
-  const request = (url, options, callback) => {
+  const destroyed: boolean[] = [];
+  const request = (url: URL, options: StubRequestOptions, callback: StubCallback) => {
     const req = new Writable({
       write(_chunk, _encoding, next) {
         next();
       },
-    });
+    }) as StubRequest;
     req.setTimeout = () => {};
     req.on('finish', () => {
-      const response = new Readable({ read() {} });
+      const response = new Readable({ read() {} }) as StubResponse;
       response.statusCode = 200;
       response.headers = {};
       const original = response.destroy.bind(response);
-      response.destroy = (err) => {
+      response.destroy = (err?: Error) => {
         destroyed.push(true);
         return original(err);
       };

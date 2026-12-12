@@ -19,11 +19,35 @@ const { runAggregateExpiringNotices } = await import('../src/modules/b6a/expiry-
 const { runAggregateExpiryCycle } = await import('../src/modules/b6a/tasks.js');
 const { seedAggregate } = await import('./helpers/b3b-seed.js');
 
+type World = ReturnType<typeof createWorld>;
+type CycleOptions = NonNullable<Parameters<typeof runAggregateExpiryCycle>[0]>;
+type Dispatch = NonNullable<CycleOptions['dispatch']>;
+type CycleContext = CycleOptions & {
+  audits: Array<{ action: string }>;
+  closeAll: string[];
+  log: { warn: () => void };
+};
+type ExpiryPayload = {
+  eventType?: string;
+  objectName?: string;
+  title?: string;
+  message?: string;
+  onSettled?: ((outcome: { delivered: boolean }) => void) | null;
+};
+type SeedOverrides = {
+  name?: string;
+  slug?: string;
+  enabled?: number;
+  expiresAt?: string | null;
+};
+type CtxExtra = { reminderDays?: number };
+type AggregateRow = { name: string; enabled: number };
+
 const DAY = 24 * 60 * 60 * 1000;
 const BASE = Date.UTC(2026, 11, 7);
 let sequence = 0;
 
-function uniqueName(label) {
+function uniqueName(label: string) {
   sequence += 1;
   return `ALERT-AGG-${process.pid}-${sequence}-${label}`;
 }
@@ -50,11 +74,11 @@ function createWorld() {
   };
 }
 
-function iso(ms) {
+function iso(ms: number) {
   return new Date(ms).toISOString();
 }
 
-function seedAgg(world, overrides = {}) {
+function seedAgg(world: World, overrides: SeedOverrides = {}) {
   return seedAggregate(world.db, {
     name: overrides.name || uniqueName('agg'),
     slug: overrides.slug || `alert-agg-${process.pid}-${++sequence}`,
@@ -63,7 +87,7 @@ function seedAgg(world, overrides = {}) {
   });
 }
 
-function seedMcpAgg(world, overrides = {}) {
+function seedMcpAgg(world: World, overrides: SeedOverrides = {}) {
   const info = world.db
     .prepare(
       `INSERT INTO mcp_aggregations (name, slug, enabled, expires_at, created_at, updated_at)
@@ -80,17 +104,17 @@ function seedMcpAgg(world, overrides = {}) {
   return Number(info.lastInsertRowid);
 }
 
-function aggRow(world, id) {
-  return world.db.prepare('SELECT * FROM aggregates WHERE id = ?').get(Number(id));
+function aggRow(world: World, id: number) {
+  return world.db.prepare('SELECT * FROM aggregates WHERE id = ?').get(Number(id)) as AggregateRow;
 }
 
-function auditRows(ctx, action) {
+function auditRows(ctx: CycleContext, action: string) {
   return ctx.audits.filter((entry) => entry.action === action);
 }
 
-function makeCtx(world, dispatch, extra = {}) {
-  const audits = [];
-  const closeAll = [];
+function makeCtx(world: World, dispatch: Dispatch, extra: CtxExtra = {}) {
+  const audits: Array<{ action: string }> = [];
+  const closeAll: string[] = [];
   return {
     db: world.db,
     dispatch,
@@ -98,22 +122,22 @@ function makeCtx(world, dispatch, extra = {}) {
     log: { warn() {} },
     services: {
       settingsService: {
-        readAggregateExpiryReminderDays: () => extra.reminderDays ?? 7,
+        readAggregateExpiryReminderDays: (): unknown => extra.reminderDays ?? 7,
       },
       auditWriter: {
-        write: (entry) => audits.push(entry),
+        write: (entry: { action: string }): unknown => audits.push(entry),
       },
-      b5b: { gateway: { state: { closeAll: (reason) => closeAll.push(reason) } } },
+      b5b: { gateway: { state: { closeAll: (reason: string): unknown => closeAll.push(reason) } } },
     },
     audits,
     closeAll,
-  };
+  } as CycleContext;
 }
 
-function recorder({ delivered = true } = {}) {
-  const calls = [];
+function recorder({ delivered = true }: { delivered?: boolean } = {}) {
+  const calls: ExpiryPayload[] = [];
   const state = { delivered };
-  const dispatch = (payload) => {
+  const dispatch = (payload: ExpiryPayload) => {
     calls.push(payload);
     Promise.resolve().then(() => payload.onSettled?.({ delivered: state.delivered }));
     return { matched: 1, queued: 1 };
@@ -123,7 +147,7 @@ function recorder({ delivered = true } = {}) {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-function eventsOf(calls, eventType) {
+function eventsOf(calls: ExpiryPayload[], eventType: string) {
   return calls.filter((payload) => payload.eventType === eventType);
 }
 

@@ -9,7 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 const root = path.resolve(import.meta.dirname, '..');
-const rel = (file) => path.relative(root, file).split(path.sep).join('/');
+const rel = (file: string) => path.relative(root, file).split(path.sep).join('/');
 
 const REMOVED_FILES = [
   'src/app.js',
@@ -118,7 +118,7 @@ const CURRENT_ROLE_FILES = INTERNAL_ROOT
 const FORBIDDEN_SYMBOLS =
   /SUB_DECK_LEGACY_HTTP|isLegacyEnabled|detectThreePointZeroDatabase|legacy-entry|legacy_entry|createRequestHandler|createApiHandler|createApiRoutes|startApplication|setupGracefulShutdown|startBackgroundTasks|\bsendJson\b|\bsendText\b|\bsendError\b/;
 
-function walk(dir, out = []) {
+function walk(dir: string, out: string[] = []) {
   if (!fs.existsSync(dir)) return out;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (['node_modules', '.git'].includes(entry.name)) continue;
@@ -141,7 +141,7 @@ function sourceFiles() {
 
 const SPEC_RE = /(?:from\s+|import\(\s*)['"](\.[^'"]+)['"]/g;
 
-function resolveSpecifier(fromFile, spec) {
+function resolveSpecifier(fromFile: string, spec: string) {
   const abs = path.resolve(path.dirname(fromFile), spec);
   // dist/ 是构建产物，公开导出树不包含；其存在性由 npm test 的 dist 契约用例校验。
   if (abs === path.join(root, 'dist') || abs.startsWith(`${path.join(root, 'dist')}${path.sep}`)) {
@@ -676,7 +676,7 @@ const MIGRATED_ROUTES_JS = [
   'src/http/fastify/routes/two-factor-routes.js',
 ];
 // 批次 7d 后 routes 目录 41 文件全部 .ts、0 个 .js（routes 收口）。
-const ROUTES_REMAINING_JS = [];
+const ROUTES_REMAINING_JS: string[] = [];
 
 // 批次 7e：src/http/fastify 顶层 22 个旧 .js 路径必须全部消失（同路径 .ts）。
 const MIGRATED_FASTIFY_TOP_LEVEL_JS = [
@@ -703,7 +703,7 @@ const MIGRATED_FASTIFY_TOP_LEVEL_JS = [
   'src/http/fastify/surface.js',
   'src/http/fastify/text.js',
 ];
-const FASTIFY_TOP_REMAINING_JS = [];
+const FASTIFY_TOP_REMAINING_JS: string[] = [];
 
 // 批次 7f：infra 11 + composition 8 + entry 1 的旧 .js 全部迁移，目录必须 0 个 .js。
 const MIGRATED_INFRA_JS = [
@@ -730,13 +730,13 @@ const MIGRATED_COMPOSITION_JS = [
   'src/composition/runtime-services.js',
 ];
 const MIGRATED_ENTRY_JS = ['src/entry/fastify-entry.js'];
-const INFRA_REMAINING_JS = [];
-const COMPOSITION_REMAINING_JS = [];
-const ENTRY_REMAINING_JS = [];
+const INFRA_REMAINING_JS: string[] = [];
+const COMPOSITION_REMAINING_JS: string[] = [];
+const ENTRY_REMAINING_JS: string[] = [];
 
 // 批次 7f：infra 11/0、composition 8/0、entry 1/0；三目录分项断言，不混算。
 function assertInfraCompositionEntryMigratedDirs() {
-  const topLevelFiles = (dir) =>
+  const topLevelFiles = (dir: string) =>
     fs
       .readdirSync(path.join(root, dir), { withFileTypes: true })
       .filter((entry) => entry.isFile())
@@ -891,7 +891,7 @@ function assertB5bMcpMigratedDirs() {
   for (const [sub, expected] of [
     ['gateway', 13],
     ['upstream', 11],
-  ]) {
+  ] as const) {
     const subEntries = fs.readdirSync(path.join(dir, sub), { withFileTypes: true });
     const js = subEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.js')).length;
     const ts = subEntries.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length;
@@ -911,7 +911,7 @@ function assertB5bMcpMigratedDirs() {
   );
 }
 
-function assertModuleSubdirTsOnly(relDir, expectedTs) {
+function assertModuleSubdirTsOnly(relDir: string, expectedTs: number) {
   const files = walk(path.join(root, relDir)).map((file) => rel(file));
   const js = files.filter((file) => file.endsWith('.js'));
   const ts = files.filter((file) => file.endsWith('.ts'));
@@ -920,7 +920,7 @@ function assertModuleSubdirTsOnly(relDir, expectedTs) {
 }
 
 // 批次 5c/5d：aggregates 顶层 13 个 .ts / 0 个 .js；5d 后整目录递归 54/54 .ts、0 个 .js。
-function assertB3bAggregatesTopLevelTsOnly(expectedTs) {
+function assertB3bAggregatesTopLevelTsOnly(expectedTs: number) {
   const entries = fs.readdirSync(path.join(root, 'src/modules/b3b/aggregates'), {
     withFileTypes: true,
   });
@@ -946,14 +946,14 @@ function assertB3bAggregatesMigratedTsOnly() {
 }
 
 // 批次 5f：resources 递归 45/45 .ts、0 .js（顶层 23 + ai-config 10 + normalize 6 + versions 6）。
-function assertB3bResourcesTopLevelTsOnly(expectedTs) {
+function assertB3bResourcesTopLevelTsOnly(expectedTs: number) {
   const files = walk(path.join(root, 'src/modules/b3b/resources')).map((file) => rel(file));
   const js = files.filter((file) => file.endsWith('.js'));
   assert.deepEqual(js, [], 'src/modules/b3b/resources 递归不得有 .js');
   assertModuleSubdirTsOnly('src/modules/b3b/resources', expectedTs);
 }
 
-function assertB3bTopLevelTsOnly(expectedTs) {
+function assertB3bTopLevelTsOnly(expectedTs: number) {
   const entries = fs.readdirSync(path.join(root, 'src/modules/b3b'), { withFileTypes: true });
   const js = entries
     .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
@@ -963,7 +963,7 @@ function assertB3bTopLevelTsOnly(expectedTs) {
   assert.equal(ts, expectedTs, `src/modules/b3b 顶层必须恰为 ${expectedTs} 个 .ts`);
 }
 
-function assertModuleDirTsOnly(dir, expectedTs) {
+function assertModuleDirTsOnly(dir: string, expectedTs: number) {
   const files = walk(path.join(root, 'src/modules', dir)).map((file) => rel(file));
   const js = files.filter((file) => file.endsWith('.js'));
   const ts = files.filter((file) => file.endsWith('.ts'));
@@ -971,7 +971,7 @@ function assertModuleDirTsOnly(dir, expectedTs) {
   assert.equal(ts.length, expectedTs, `src/modules/${dir} 必须恰为 ${expectedTs} 个 .ts`);
 }
 
-function assertSharedTopLevelTsOnly(expectedTs) {
+function assertSharedTopLevelTsOnly(expectedTs: number) {
   const entries = fs.readdirSync(path.join(root, 'src/shared'), { withFileTypes: true });
   const js = entries
     .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
@@ -981,7 +981,7 @@ function assertSharedTopLevelTsOnly(expectedTs) {
   assert.equal(ts, expectedTs, `src/shared 顶层必须恰为 ${expectedTs} 个 .ts`);
 }
 
-function assertAiTopLevelTsOnly(expectedTs) {
+function assertAiTopLevelTsOnly(expectedTs: number) {
   const entries = fs.readdirSync(path.join(root, 'src/shared/ai'), { withFileTypes: true });
   const js = entries
     .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
@@ -991,7 +991,7 @@ function assertAiTopLevelTsOnly(expectedTs) {
   assert.equal(ts, expectedTs, `src/shared/ai 顶层必须恰为 ${expectedTs} 个 .ts`);
 }
 
-function assertSharedTreeTsOnly(expectedTs) {
+function assertSharedTreeTsOnly(expectedTs: number) {
   const files = walk(path.join(root, 'src/shared'));
   const js = files.map((file) => rel(file)).filter((file) => file.endsWith('.js'));
   const ts = files.filter((file) => file.endsWith('.ts')).length;
@@ -999,7 +999,7 @@ function assertSharedTreeTsOnly(expectedTs) {
   assert.equal(ts, expectedTs, `src/shared 递归必须恰为 ${expectedTs} 个 .ts`);
 }
 
-function assertMigratedAiDir(dir, expectedTs) {
+function assertMigratedAiDir(dir: string, expectedTs: number) {
   const entries = fs.readdirSync(path.join(root, 'src/shared/ai', dir), { withFileTypes: true });
   const js = entries
     .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
@@ -1144,7 +1144,7 @@ test('源码/脚本/文档/角色/skill 无旧入口/旧开关/旧符号（历�
     ...CURRENT_DOCS.map((file) => path.join(root, file)),
     ...CURRENT_ROLE_FILES.map((file) => path.join(root, file)),
   ];
-  const hits = [];
+  const hits: string[] = [];
   for (const file of current) {
     if (!fs.existsSync(file)) continue;
     const relPath = rel(file);
@@ -1188,7 +1188,7 @@ test('node:http 运行期 import 只允许代理 socket 与出站探测', () => 
     'src/infra/proxy-socket.ts',
     'src/modules/monitor-services/probe-http.js',
   ]);
-  const hits = [];
+  const hits: string[] = [];
   for (const file of walk(path.join(root, 'src'))) {
     const relPath = rel(file);
     const source = fs.readFileSync(file, 'utf8');
@@ -1208,7 +1208,7 @@ test('src/server.js/scripts 无 createRequire / require(...) 旧懒加载', () =
     ...walk(path.join(root, 'src')),
     ...walk(path.join(root, 'scripts')),
   ];
-  const hits = [];
+  const hits: string[] = [];
   for (const file of files) {
     const source = fs.readFileSync(file, 'utf8');
     for (const [index, line] of source.split('\n').entries()) {

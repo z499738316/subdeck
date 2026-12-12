@@ -13,26 +13,51 @@ import { createPatContext } from './helpers/pat-app.js';
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 const PASS = 'test-passphrase-123456';
 
-function json(response) {
+type HttpResponse = {
+  statusCode: number;
+  payload: string;
+  headers: Record<string, string>;
+};
+type RequestOptions = { headers?: Record<string, unknown>; body?: unknown };
+type BackupAppBase = Awaited<ReturnType<typeof createBackupApp>>;
+type Context = Omit<BackupAppBase, 'request'> & {
+  request: (method: string, url: string, options?: RequestOptions) => Promise<HttpResponse>;
+};
+type BackupAppOptions = {
+  env?: Record<string, string>;
+  clock?: () => number;
+  fsOps?: unknown;
+  webdavDeps?: Record<string, unknown>;
+  runLocal?: (input: unknown) => Promise<unknown>;
+  notify?: (payload: { message: string; eventType: string }) => void;
+  withSecretKey?: boolean;
+};
+type CreateBackupApp = (options?: BackupAppOptions) => Promise<Context>;
+type RequestOnly = {
+  request: (method: string, url: string, options?: RequestOptions) => Promise<HttpResponse>;
+};
+type SettingsRow = { key: string; value: string };
+
+function json(response: HttpResponse) {
   return JSON.parse(response.payload);
 }
 
-async function config(ctx) {
+async function config(ctx: Context) {
   const res = await ctx.request('GET', '/api/v1/settings/backup/auto');
   assert.equal(res.statusCode, 200, res.payload);
   return json(res).data;
 }
 
-async function put(ctx, body) {
+async function put(ctx: Context, body: unknown) {
   return ctx.request('PUT', '/api/v1/settings/backup/auto', { body });
 }
 
-function fieldPaths(response) {
-  return json(response).error.fieldErrors.map((item) => item.path);
+function fieldPaths(response: HttpResponse) {
+  return json(response).error.fieldErrors.map((item: { path: string }) => item.path);
 }
 
 test('AC-01 默认关闭：无文件、无出站、GET/状态均 no-store', async (t) => {
-  const ctx = await createBackupApp({ env: {} });
+  const ctx = await (createBackupApp as CreateBackupApp)({ env: {} });
   t.after(() => closeB3b(ctx));
   const data = await config(ctx);
   assert.equal(data.config.autoEnabled, false);
@@ -55,7 +80,7 @@ test('AC-01 默认关闭：无文件、无出站、GET/状态均 no-store', asyn
 });
 
 test('AC-04/09 配置校验：时间/份数/本地目录/URL 矩阵，失败不保存', async (t) => {
-  const ctx = await createBackupApp({ env: {} });
+  const ctx = await (createBackupApp as CreateBackupApp)({ env: {} });
   t.after(() => closeB3b(ctx));
   for (const scheduleTime of ['', '25:00', '9:5', 'ab:cd']) {
     const res = await put(ctx, { scheduleTime });
@@ -71,7 +96,7 @@ test('AC-04/09 配置校验：时间/份数/本地目录/URL 矩阵，失败不�
 });
 
 test('AC-09/10 本地目录边界：相对/根/数据目录/仓库/静态根/系统目录/符号链接/过宽权限全部 422', async (t) => {
-  const ctx = await createBackupApp({ env: {} });
+  const ctx = await (createBackupApp as CreateBackupApp)({ env: {} });
   t.after(() => closeB3b(ctx));
   const symlink = path.join(ctx.dir, 'linked-backups');
   fs.symlinkSync(ctx.dir, symlink);
@@ -102,11 +127,11 @@ test('AC-09/10 本地目录边界：相对/根/数据目录/仓库/静态根/系
 });
 
 test('AC-07 WebDAV 地址矩阵：非 HTTPS/内部地址/userinfo/query/fragment/超长全部 422', async (t) => {
-  const ctx = await createBackupApp({ env: {} });
+  const ctx = await (createBackupApp as CreateBackupApp)({ env: {} });
   t.after(() => closeB3b(ctx));
   // 内部地址用运行时拼接，避免公开树把测试夹具里的字面量 IP/内部域名当真实目标。
-  const ip = (...parts) => parts.join('.');
-  const v6 = (...parts) => parts.join(':');
+  const ip = (...parts: Array<number | string>) => parts.join('.');
+  const v6 = (...parts: string[]) => parts.join(':');
   const urls = [
     'http://dav.example.com/dav/',
     'https://localhost/dav/',
@@ -149,7 +174,7 @@ test('AC-07 WebDAV 地址矩阵：非 HTTPS/内部地址/userinfo/query/fragment
 });
 
 test('AC-03 首次启用远程：远程保留默认与本地对齐，显式值独立保存', async (t) => {
-  const ctx = await createBackupApp({ env: {} });
+  const ctx = await (createBackupApp as CreateBackupApp)({ env: {} });
   t.after(() => closeB3b(ctx));
   const remote = {
     remoteEnabled: true,
@@ -166,20 +191,20 @@ test('AC-03 首次启用远程：远程保留默认与本地对齐，显式值�
   const explicit = await put(ctx, { remoteRetention: 3 });
   assert.equal(json(explicit).data.config.remoteRetention, 3);
 
-  const explicitFirst = await createBackupApp({ env: {} });
+  const explicitFirst = await (createBackupApp as CreateBackupApp)({ env: {} });
   t.after(() => closeB3b(explicitFirst));
   await put(explicitFirst, { localRetention: 4 });
   const first = await put(explicitFirst, { ...remote, remoteRetention: 6 });
   assert.equal(first.statusCode, 200, first.payload);
   assert.equal(json(first).data.config.remoteRetention, 6, '显式远程保留不被对齐覆盖');
 
-  const defaultLocal = await createBackupApp({ env: {} });
+  const defaultLocal = await (createBackupApp as CreateBackupApp)({ env: {} });
   t.after(() => closeB3b(defaultLocal));
   const dflt = await put(defaultLocal, remote);
   assert.equal(json(dflt).data.config.remoteRetention, 7, '本地默认 7 时远程默认仍 7');
 });
 
-function assertStoredCredentials(ctx, valid) {
+function assertStoredCredentials(ctx: Context, valid: HttpResponse) {
   const data = json(valid).data;
   assert.equal(data.config.remoteUrl, 'https://dav.example.com/dav/backups/');
   assert.equal(data.config.hasRemoteUsername, true);
@@ -190,7 +215,7 @@ function assertStoredCredentials(ctx, valid) {
     .prepare(
       "SELECT key, value FROM settings WHERE key IN ('backup_remote_username_cipher','backup_remote_password_cipher')",
     )
-    .all();
+    .all() as SettingsRow[];
   assert.equal(values.length, 2);
   for (const row of values) {
     assert.match(row.value, /^v1\./);
@@ -210,7 +235,7 @@ function assertStoredCredentials(ctx, valid) {
 }
 
 test('AC-07 凭据：省略保持、空串清除、clear 显式；缺用户名不能开启远程', async (t) => {
-  const ctx = await createBackupApp({ env: {} });
+  const ctx = await (createBackupApp as CreateBackupApp)({ env: {} });
   t.after(() => closeB3b(ctx));
   const base = {
     remoteEnabled: true,
@@ -254,8 +279,8 @@ test('AC-07 凭据：省略保持、空串清除、clear 显式；缺用户名�
 });
 
 test('AC-04 加密：口令缺失/过弱 422，合法才可开启；关闭可保存', async (t) => {
-  const env = {};
-  const ctx = await createBackupApp({ env });
+  const env: Record<string, string> = {};
+  const ctx = await (createBackupApp as CreateBackupApp)({ env });
   t.after(() => closeB3b(ctx));
   const denied = await put(ctx, { encryptionEnabled: true });
   assert.equal(denied.statusCode, 422);
@@ -284,7 +309,7 @@ test('AC-04 加密：口令缺失/过弱 422，合法才可开启；关闭可保
   assert.equal(json(disable).data.config.encryptionEnabled, false);
 });
 
-async function waitIdle(ctx) {
+async function waitIdle(ctx: RequestOnly) {
   for (let index = 0; index < 100; index += 1) {
     const res = await ctx.request('GET', '/api/v1/settings/backup/auto/status');
     if (JSON.parse(res.payload).data.state !== 'running_local') return;

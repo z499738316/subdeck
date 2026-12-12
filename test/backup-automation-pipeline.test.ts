@@ -20,26 +20,80 @@ import { createBackupAutoService } from '../src/modules/backup/service.js';
 
 const FINAL_PATTERN = /^subdeck-backup-\d{8}T\d{6}Z-[0-9a-f]{6}\.tar\.gz(?:\.enc)?$/;
 
-function localTime(day, hour, minute) {
+type HttpResponse = {
+  statusCode: number;
+  payload: string;
+  headers: Record<string, string>;
+};
+type RequestOptions = { headers?: Record<string, unknown>; body?: unknown };
+type BackupAppBase = Awaited<ReturnType<typeof createBackupApp>>;
+type Context = Omit<BackupAppBase, 'request' | 'app'> & {
+  request: (method: string, url: string, options?: RequestOptions) => Promise<HttpResponse>;
+  app: BackupAppBase['app'] & {
+    inject: (options: { method: string; url: string; payload?: unknown }) => Promise<HttpResponse>;
+  };
+};
+type BackupNotice = { message: string; eventType: string };
+type MutableClock = (() => number) & { set: (next: number) => void };
+type BackupAppOptions = {
+  env?: Record<string, string>;
+  clock?: () => number;
+  fsOps?: unknown;
+  webdavDeps?: Record<string, unknown>;
+  runLocal?: (input: unknown) => Promise<unknown>;
+  notify?: (payload: BackupNotice) => void;
+  withSecretKey?: boolean;
+};
+type CreateBackupApp = (options?: BackupAppOptions) => Promise<Context>;
+type DirectServiceOptions = {
+  dataDir?: string;
+  db?: unknown;
+  key?: unknown;
+  clock?: unknown;
+  env?: unknown;
+  fsOps?: unknown;
+  repoRoot?: string;
+  staticRoot?: string;
+  runLocal?: unknown;
+  notify?: unknown;
+  settings?: unknown;
+  crypto?: unknown;
+  appVersion?: string;
+};
+type CreateBackupAutoService = (
+  options: DirectServiceOptions,
+) => ReturnType<typeof createBackupAutoService>;
+type DirectServiceInput = {
+  db: BackupAppBase['db'];
+  key: Buffer | null;
+  dataDir: string;
+  clock: (() => number) | number;
+  env?: Record<string, string>;
+  fsOps?: unknown;
+  runLocal?: (input: unknown) => Promise<unknown>;
+  notify?: (payload: BackupNotice) => void;
+};
+
+function localTime(day: number, hour: number, minute: number) {
   return new Date(2026, 11, day, hour, minute, 0, 0).getTime();
 }
 
-function mutableClock(start) {
+function mutableClock(start: number) {
   let now = start;
-  const clock = () => now;
-  clock.set = (next) => {
+  const clock = (() => now) as MutableClock;
+  clock.set = (next: number) => {
     now = next;
   };
   return clock;
 }
 
-async function save(ctx, body) {
+async function save(ctx: Context, body: unknown) {
   const res = await ctx.request('PUT', '/api/v1/settings/backup/auto', { body });
   assert.equal(res.statusCode, 200, res.payload);
   return JSON.parse(res.payload).data;
 }
 
-async function waitIdle(service) {
+async function waitIdle(service: { isRunning: () => boolean }) {
   for (let index = 0; index < 200; index += 1) {
     if (!service.isRunning()) return;
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -56,13 +110,13 @@ function directService({
   fsOps = defaultFsOps,
   runLocal,
   notify,
-}) {
+}: DirectServiceInput) {
   const settings = {
-    get(keyName, fallback = null) {
+    get(keyName: string, fallback: unknown = null) {
       const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(keyName);
       return row ? row.value : fallback;
     },
-    set(keyName, value) {
+    set(keyName: string, value: unknown) {
       db.prepare(
         `INSERT INTO settings (key, value) VALUES (?, ?)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
@@ -71,11 +125,11 @@ function directService({
   };
   const crypto = {
     key,
-    encryptSecret: (plain) => encryptCiphertext(key, plain),
-    decryptSecret: (payload) => decryptCiphertext(key, payload),
+    encryptSecret: (plain: string) => encryptCiphertext(key, plain),
+    decryptSecret: (payload: string) => decryptCiphertext(key, payload),
     maskSecret: () => '****',
   };
-  return createBackupAutoService({
+  return (createBackupAutoService as CreateBackupAutoService)({
     dataDir,
     settings,
     crypto,
@@ -90,7 +144,7 @@ function directService({
   });
 }
 
-async function assertPackageContent(ctx, filename) {
+async function assertPackageContent(ctx: Context, filename: string) {
   const newest = path.join(ctx.backupDir, filename);
   const entries = entriesMap(await readPackageEntries(newest));
   assert.deepEqual(Object.keys(entries).sort(), [
@@ -119,7 +173,7 @@ async function assertPackageContent(ctx, filename) {
   assert.equal(fs.statSync(ctx.backupDir).mode & 0o777, 0o700);
 }
 
-function seedRetentionDecoys(dir) {
+function seedRetentionDecoys(dir: string) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.writeFileSync(path.join(dir, 'other.txt'), 'keep');
   fs.mkdirSync(path.join(dir, 'backup-20260101T000000Z'));
@@ -128,7 +182,7 @@ function seedRetentionDecoys(dir) {
   fs.symlinkSync(path.join(dir, 'other.txt'), path.join(dir, 'link.tar.gz'));
 }
 
-function assertRetentionDecoys(dir) {
+function assertRetentionDecoys(dir: string) {
   for (const name of [
     'other.txt',
     'backup-20260101T000000Z',
@@ -143,7 +197,7 @@ function assertRetentionDecoys(dir) {
 
 test('AC-02 定时/手动：每计划日一份、同秒不覆盖、四件内容与权限', async (t) => {
   const clock = mutableClock(localTime(1, 2, 59));
-  const ctx = await createBackupApp({ env: {}, clock });
+  const ctx = await (createBackupApp as CreateBackupApp)({ env: {}, clock });
   t.after(() => closeB3b(ctx));
   await save(ctx, { autoEnabled: true, scheduleTime: '03:00', localRetention: 5 });
   const service = ctx.backupAuto;
@@ -180,7 +234,7 @@ test('AC-02 定时/手动：每计划日一份、同秒不覆盖、四件内容�
 });
 
 test('AC-02 排除目录与数据库一致：包内只有四项，不含 substore/VM/MCP/backups', async (t) => {
-  const ctx = await createBackupApp({ env: {} });
+  const ctx = await (createBackupApp as CreateBackupApp)({ env: {} });
   t.after(() => closeB3b(ctx));
   for (const dir of ['substore', 'victoriametrics', 'mcp-work', 'mcp-home']) {
     fs.mkdirSync(path.join(ctx.dir, dir), { recursive: true });
@@ -212,7 +266,7 @@ test('AC-02 排除目录与数据库一致：包内只有四项，不含 substor
 });
 
 test('AC-02 key 缺失/不匹配：本次失败、无最终包与临时文件、旧包保留', async (t) => {
-  const ctx = await createBackupApp({ env: {} });
+  const ctx = await (createBackupApp as CreateBackupApp)({ env: {} });
   t.after(() => closeB3b(ctx));
   // 制造一条密文，要求 key 必须存在且匹配
   ctx.db
@@ -240,17 +294,17 @@ test('AC-02 key 缺失/不匹配：本次失败、无最终包与临时文件、
 });
 
 test('AC-02 无密文且无 key：允许生成并带警告，通知说明未包含密钥', async (t) => {
-  const ctx = await createBackupApp({ env: {}, withSecretKey: false });
+  const ctx = await (createBackupApp as CreateBackupApp)({ env: {}, withSecretKey: false });
   t.after(() => closeB3b(ctx));
   fs.rmSync(path.join(ctx.dir, 'secret.key'), { force: true });
-  const notices = [];
+  const notices: BackupNotice[] = [];
   const service = directService({
     db: ctx.db,
     key: null,
     dataDir: ctx.dir,
     clock: Date.now,
     env: {},
-    notify: (payload) => notices.push(payload),
+    notify: (payload: BackupNotice) => notices.push(payload),
   });
   const result = await service.runNow({ source: 'manual' });
   assert.equal(result.outcome, 'succeeded');
@@ -270,17 +324,17 @@ test('AC-03 滚动保留：只删本功能前缀、先发布后删除、删除�
   const failing = { value: false };
   const fsOps = {
     ...defaultFsOps,
-    rmSync(target, options) {
+    rmSync(target: string, options: unknown) {
       const name = path.basename(String(target));
       if (failing.value && FINAL_PATTERN.test(name)) {
-        const error = new Error('inject EACCES');
+        const error: Error & { code?: string } = new Error('inject EACCES');
         error.code = 'EACCES';
         throw error;
       }
       return defaultFsOps.rmSync(target, options);
     },
   };
-  const ctx = await createBackupApp({ env: {}, clock, fsOps });
+  const ctx = await (createBackupApp as CreateBackupApp)({ env: {}, clock, fsOps });
   t.after(() => closeB3b(ctx));
   await save(ctx, { localRetention: 3 });
   seedRetentionDecoys(ctx.backupDir);
@@ -320,7 +374,7 @@ test('AC-03 滚动保留：只删本功能前缀、先发布后删除、删除�
 });
 
 test('AC-03 新包失败不删除任何旧包；手动导出不影响自动包', async (t) => {
-  const ctx = await createBackupApp({ env: {} });
+  const ctx = await (createBackupApp as CreateBackupApp)({ env: {} });
   t.after(() => closeB3b(ctx));
   await save(ctx, { localRetention: 1 });
   const first = await ctx.backupAuto.runNow({ source: 'manual' });
@@ -352,16 +406,16 @@ test('AC-03 新包失败不删除任何旧包；手动导出不影响自动包',
 });
 
 test('AC-10 并发：运行中第二次 409、定时跳过、/health 与管理 API 正常、运行中可关闭自动备份', async (t) => {
-  let release;
+  let release: () => void;
   const gate = new Promise((resolve) => {
-    release = resolve;
+    release = resolve as () => void;
   });
   const realRun = (await import('../src/modules/backup/pipeline.js')).runLocalBackup;
-  const runLocal = async (input) => {
+  const runLocal = async (input: Parameters<typeof realRun>[0]) => {
     await gate;
     return realRun(input);
   };
-  const ctx = await createBackupApp({ env: {}, runLocal });
+  const ctx = await (createBackupApp as CreateBackupApp)({ env: {}, runLocal });
   t.after(() => closeB3b(ctx));
   const resourceId = seedResource(ctx.db, {
     slug: 'backup-public-rule',
@@ -405,7 +459,7 @@ test('AC-10 并发：运行中第二次 409、定时跳过、/health 与管理 A
 
 test('AC-10 时钟：首次开启不立即补跑、错过后补跑一次、回拨不重复', async (t) => {
   const clock = mutableClock(localTime(1, 4, 0));
-  const ctx = await createBackupApp({ env: {}, clock });
+  const ctx = await (createBackupApp as CreateBackupApp)({ env: {}, clock });
   t.after(() => closeB3b(ctx));
   await save(ctx, { autoEnabled: true, scheduleTime: '03:00' });
   const service = ctx.backupAuto;
@@ -420,7 +474,7 @@ test('AC-10 时钟：首次开启不立即补跑、错过后补跑一次、回�
 
 test('AC-10 重启中断：标记 interrupted、清理临时文件、发一次失败通知、不发布半成品', async (t) => {
   const clock = mutableClock(localTime(3, 5, 0));
-  const ctx = await createBackupApp({ env: {}, clock });
+  const ctx = await (createBackupApp as CreateBackupApp)({ env: {}, clock });
   t.after(() => closeB3b(ctx));
   fs.mkdirSync(ctx.backupDir, { recursive: true, mode: 0o700 });
   const temp = path.join(ctx.backupDir, '.subdeck-backup-tmp-abc.tar.gz');
@@ -434,14 +488,14 @@ test('AC-10 重启中断：标记 interrupted、清理临时文件、发一次�
       recentRuns: [],
     }),
   );
-  const notices = [];
+  const notices: BackupNotice[] = [];
   const service = directService({
     db: ctx.db,
     key: ctx.key,
     dataDir: ctx.dir,
     clock,
     env: {},
-    notify: (payload) => notices.push(payload),
+    notify: (payload: BackupNotice) => notices.push(payload),
   });
   const recovered = service.recover();
   assert.equal(recovered.interrupted, true);
@@ -458,12 +512,12 @@ test('AC-10 重启中断：标记 interrupted、清理临时文件、发一次�
 });
 
 test('AC-10 磁盘满/目录变符号链接：本次失败、无半成品、主服务不崩', async (t) => {
-  const ctx = await createBackupApp({ env: {} });
+  const ctx = await (createBackupApp as CreateBackupApp)({ env: {} });
   t.after(() => closeB3b(ctx));
   const fullFs = {
     ...defaultFsOps,
     writeSync() {
-      const error = new Error('inject ENOSPC');
+      const error: Error & { code?: string } = new Error('inject ENOSPC');
       error.code = 'ENOSPC';
       throw error;
     },

@@ -6,29 +6,63 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
 import {
   buildResourceChangedPayload,
   formatChangeScale,
   maybeNotifyResourceChanged,
   readCooldownHours,
 } from '../src/modules/b6a/resource-changed.js';
+import type { ChangeSummary } from '../src/modules/b6a/resource-changed.js';
 import { runResourceSyncCycle } from '../src/modules/b6a/tasks.js';
 import {
   DEFAULT_CHANNEL_EVENTS,
   EVENT_LABELS,
   NOTIFICATION_EVENTS,
 } from '../src/modules/b3b/notifications/channels.js';
+import type { PlatformDatabase } from '../src/types/db.js';
 import { closeB4, createB4App, json } from './helpers/b4-app.js';
 
 const CANARY = 'CANARY-secret-node.example.com?token=sk-live-123';
 
-async function start(t) {
+type B4Context = Awaited<ReturnType<typeof createB4App>>;
+type HttpResult = {
+  statusCode: number;
+  payload: string;
+  headers: Record<string, string | string[] | undefined>;
+};
+type RequestOptions = {
+  body?: unknown;
+  headers?: Record<string, string>;
+  contentType?: string;
+};
+type AppContext = Omit<B4Context, 'request'> & {
+  request: (method: string, url: string, options?: RequestOptions) => Promise<HttpResult>;
+};
+type NotifyOutcome = { delivered?: boolean; matched?: number; queued?: number };
+type CapturedPayload = {
+  eventType?: string;
+  eventKey?: string;
+  objectName?: string;
+  title?: string;
+  message?: string;
+  minIntervalMinutes?: number;
+  onSettled?: ((outcome: NotifyOutcome) => void) | null;
+};
+type ResourceRow = Parameters<typeof maybeNotifyResourceChanged>[0]['row'];
+type TaskContext = Parameters<typeof runResourceSyncCycle>[0];
+type Capture = {
+  payloads: CapturedPayload[];
+  dispatch: TaskContext['dispatch'];
+};
+
+async function start(t: TestContext): Promise<AppContext> {
   const ctx = await createB4App();
   t.after(() => closeB4(ctx));
   return ctx;
 }
 
-function seedResource(db, overrides = {}) {
+function seedResource(db: PlatformDatabase, overrides: Record<string, unknown> = {}) {
   const nowIso = new Date().toISOString();
   const row = {
     slug: `r-${Math.random().toString(36).slice(2, 10)}`,
@@ -62,11 +96,11 @@ function seedResource(db, overrides = {}) {
   return Number(info.lastInsertRowid);
 }
 
-function capture() {
-  const payloads = [];
+function capture(): Capture {
+  const payloads: CapturedPayload[] = [];
   return {
     payloads,
-    dispatch: (payload) => {
+    dispatch: (payload: CapturedPayload) => {
       payloads.push(payload);
       payload.onSettled?.({ delivered: true, matched: 1, queued: 1 });
       return { queued: 1, matched: 1 };
@@ -88,7 +122,10 @@ test('变化规模文案：行/条目/两者/截断/AI 模型', () => {
     '+1 行 / −0 行；新增 1 / 删除 0 / 修改 0',
   );
   assert.equal(formatChangeScale({ truncated: true }, 'rules'), '内容大量变化');
-  assert.equal(formatChangeScale({ changedFields: ['a'] }, 'ai_model'), '配置已更新');
+  assert.equal(
+    formatChangeScale({ changedFields: ['a'] } as ChangeSummary, 'ai_model'),
+    '配置已更新',
+  );
   assert.equal(formatChangeScale({}, 'raw'), '配置已更新');
 });
 
@@ -111,7 +148,7 @@ test('摘要隐私：只含名称/类型/计数/时间，不含正文、URL、ho
   };
   const payload = buildResourceChangedPayload({
     row,
-    summary: { addedLines: 3, removedLines: 1, changedFields: ['content'] },
+    summary: { addedLines: 3, removedLines: 1, changedFields: ['content'] } as ChangeSummary,
     nowMs: Date.parse('2026-12-08T12:00:00.000Z'),
   });
   assert.equal(payload.eventType, 'resource_changed');
@@ -135,7 +172,7 @@ test('自动同步：仅已有基线 + 内容变化 + 冷却外才发送一次',
     changed: true,
     version: { summary: { addedLines: 4, removedLines: 2 } },
   };
-  const row = ctx.db.prepare('SELECT * FROM resources WHERE id = ?').get(id);
+  const row = ctx.db.prepare('SELECT * FROM resources WHERE id = ?').get(id) as ResourceRow;
   const first = maybeNotifyResourceChanged({
     db: ctx.db,
     dispatch,
@@ -171,7 +208,7 @@ test('自动同步：仅已有基线 + 内容变化 + 冷却外才发送一次',
 test('未订阅（queued=0）不记录冷却；内容未变/无摘要/冲突不发送', async (t) => {
   const ctx = await start(t);
   const id = seedResource(ctx.db);
-  const row = ctx.db.prepare('SELECT * FROM resources WHERE id = ?').get(id);
+  const row = ctx.db.prepare('SELECT * FROM resources WHERE id = ?').get(id) as ResourceRow;
   const noop = { changed: true, version: { summary: { addedLines: 1 } } };
   assert.equal(
     maybeNotifyResourceChanged({
@@ -217,11 +254,11 @@ test('自动同步单轮：首次同步不通知，已有基线变化才通知�
   const baselineId = seedResource(ctx.db, { name: '基线' });
   const failId = seedResource(ctx.db, { name: '失败' });
   const { payloads, dispatch } = capture();
-  const calls = [];
-  const services = {
+  const calls: unknown[] = [];
+  const services: TaskContext['services'] = {
     b3b: {
       resources: {
-        sync: async (id, revision) => {
+        sync: async (id: unknown, revision: unknown) => {
           calls.push(id);
           if (id === failId) throw new Error('同步失败');
           return {
@@ -238,8 +275,8 @@ test('自动同步单轮：首次同步不通知，已有基线变化才通知�
     services,
     dispatch,
     clock: () => Date.now(),
-    log: { warn() {} },
-  };
+    log: { warn() {} } as TaskContext['log'],
+  } as TaskContext;
   const processed = await runResourceSyncCycle(taskCtx);
   assert.equal(processed, 3);
   assert.equal(
@@ -284,7 +321,9 @@ test('冷却设置：默认 6，1/168 合法，0/169/非整数 422 且回显', a
     });
     assert.equal(res.statusCode, 422, `${value}: ${res.payload}`);
     assert.ok(
-      json(res).error.fieldErrors.some((item) => item.path === 'body.resourceChangeCooldownHours'),
+      json(res).error.fieldErrors.some(
+        (item: { path?: string }) => item.path === 'body.resourceChangeCooldownHours',
+      ),
       res.payload,
     );
   }
@@ -310,6 +349,8 @@ test('渠道事件：新建渠道默认不含资源内容变更；已有渠道�
   });
   assert.equal(explicit.statusCode, 201, explicit.payload);
   const list = json(await ctx.request('GET', '/api/v1/notification-channels')).data;
-  const saved = list.find((channel) => channel.id === json(explicit).data.channel.id);
+  const saved = list.find(
+    (channel: { id?: unknown; events: string[] }) => channel.id === json(explicit).data.channel.id,
+  );
   assert.deepEqual(saved.events.sort(), ['resource_changed', 'service_down']);
 });

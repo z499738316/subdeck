@@ -16,11 +16,33 @@ const { generateSecretKey } = await import('../src/platform/crypto.js');
 const { runCertNoticeCycle, certTierOf } = await import('../src/modules/b6a/cert-notices.js');
 const { seedMonitor } = await import('./helpers/b4-fixtures.js');
 
+type World = ReturnType<typeof createWorld>;
+type CertOptions = NonNullable<Parameters<typeof runCertNoticeCycle>[0]>;
+type CertDispatch = NonNullable<CertOptions['dispatch']>;
+type CertPayload = {
+  eventType?: string;
+  eventKey?: string;
+  objectName?: string;
+  title?: string;
+  message?: string;
+  onSettled?: ((outcome: { delivered: boolean }) => void) | null;
+};
+type MonitorOverrides = {
+  name?: string;
+  group?: string;
+  type?: string;
+  target?: string;
+  enabled?: boolean;
+  notify?: boolean;
+  certExpiresAt?: string | null;
+};
+type Recorder = ReturnType<typeof recorder>;
+
 const DAY = 24 * 60 * 60 * 1000;
 const BASE = Date.UTC(2026, 11, 7);
 let sequence = 0;
 
-function uniqueName(label) {
+function uniqueName(label: string) {
   sequence += 1;
   return `ALERT-CERT-${process.pid}-${sequence}-${label}`;
 }
@@ -46,7 +68,7 @@ function createWorld() {
   };
 }
 
-function seedCertMonitor(world, overrides = {}) {
+function seedCertMonitor(world: World, overrides: MonitorOverrides = {}) {
   return seedMonitor(world.db, world.key, {
     name: overrides.name || uniqueName('m'),
     group: overrides.group ?? '',
@@ -58,20 +80,20 @@ function seedCertMonitor(world, overrides = {}) {
   });
 }
 
-function setExpiry(world, id, expiresAt) {
+function setExpiry(world: World, id: number, expiresAt: string) {
   world.db
     .prepare('UPDATE service_monitors SET cert_expires_at = ? WHERE id = ?')
     .run(expiresAt, id);
 }
 
-function iso(ms) {
+function iso(ms: number) {
   return new Date(ms).toISOString();
 }
 
-function recorder({ delivered = true } = {}) {
-  const calls = [];
+function recorder({ delivered = true }: { delivered?: boolean } = {}) {
+  const calls: CertPayload[] = [];
   const state = { delivered };
-  const dispatch = (payload) => {
+  const dispatch = (payload: CertPayload) => {
     calls.push(payload);
     Promise.resolve().then(() => payload.onSettled?.({ delivered: state.delivered }));
     return { matched: 1, queued: 1 };
@@ -81,11 +103,11 @@ function recorder({ delivered = true } = {}) {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-function run(world, nowMs, dispatch) {
+function run(world: World, nowMs: number, dispatch: CertDispatch) {
   return runCertNoticeCycle({ db: world.db, dispatch, nowMs, log: { warn() {} } });
 }
 
-async function runExpect(world, nowMs, rec, expected) {
+async function runExpect(world: World, nowMs: number, rec: Recorder, expected: number) {
   await run(world, nowMs, rec.dispatch);
   await flush();
   assert.equal(rec.calls.length, expected);

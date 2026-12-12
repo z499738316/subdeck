@@ -8,6 +8,19 @@ import test from 'node:test';
 import { closeB3b, createB3bApp, json } from './helpers/b3b-app.js';
 import { PUBLIC_TEST_URL, fetchReturning } from './helpers/b3b-resources-fixtures.js';
 
+type HttpResult = {
+  statusCode: number;
+  payload: string;
+  headers: Record<string, string | string[] | undefined>;
+};
+type RequestOptions = {
+  body?: unknown;
+  ifMatch?: string;
+};
+type Context = Omit<Awaited<ReturnType<typeof createB3bApp>>, 'request'> & {
+  request: (method: string, url: string, options?: RequestOptions) => Promise<HttpResult>;
+};
+
 /** 与 web/src/pages/resources/list/resource-write-payloads.ts 的输出对齐。 */
 const TOGGLE_BODY = {
   name: '资源 7',
@@ -38,20 +51,20 @@ const AI_CREATE_BODY = {
   enabled: true,
 };
 
-function etagOf(response) {
+function etagOf(response: HttpResult) {
   return String(response.headers.etag || '');
 }
 
-async function createResource(context, body) {
+async function createResource(context: Context, body: unknown) {
   return context.request('POST', '/api/v1/resources', { body });
 }
 
-async function detailOf(context, id) {
+async function detailOf(context: Context, id: number) {
   return context.request('GET', `/api/v1/resources/${id}`);
 }
 
 test('资源启停：合并 name 的合法 body 走真实 PUT 200，内容不被清空', async (t) => {
-  const context = await createB3bApp();
+  const context = (await createB3bApp()) as Context;
   t.after(() => closeB3b(context));
   const created = await createResource(context, {
     name: '资源 7',
@@ -77,7 +90,7 @@ test('资源启停：合并 name 的合法 body 走真实 PUT 200，内容不被
 });
 
 test('资源启停：用新 ETag 可再次启用', async (t) => {
-  const context = await createB3bApp();
+  const context = (await createB3bApp()) as Context;
   t.after(() => closeB3b(context));
   const created = await createResource(context, {
     name: '资源 7',
@@ -101,7 +114,7 @@ test('资源启停：用新 ETag 可再次启用', async (t) => {
 });
 
 test('AI 助手保存修改：必填 name + content 走真实 PUT 200', async (t) => {
-  const context = await createB3bApp();
+  const context = (await createB3bApp()) as Context;
   t.after(() => closeB3b(context));
   const created = await createResource(context, {
     name: '演示规则',
@@ -124,7 +137,7 @@ test('AI 助手保存修改：必填 name + content 走真实 PUT 200', async (t
 });
 
 test('AI 助手新建资源：无 accessToken/origin 的 body 走真实 POST 201', async (t) => {
-  const context = await createB3bApp();
+  const context = (await createB3bApp()) as Context;
   t.after(() => closeB3b(context));
   const created = await createResource(context, AI_CREATE_BODY);
   assert.equal(created.statusCode, 201, created.payload);
@@ -137,7 +150,7 @@ test('AI 助手新建资源：无 accessToken/origin 的 body 走真实 POST 201
 });
 
 test('回归钉子：旧 accessToken/origin 字段仍被 strict schema 拒绝 422', async (t) => {
-  const context = await createB3bApp();
+  const context = (await createB3bApp()) as Context;
   t.after(() => closeB3b(context));
   const created = await createResource(context, {
     ...AI_CREATE_BODY,
@@ -145,7 +158,7 @@ test('回归钉子：旧 accessToken/origin 字段仍被 strict schema 拒绝 42
     origin: 'ai',
   });
   assert.equal(created.statusCode, 422, created.payload);
-  const paths = json(created).error.fieldErrors.map((item) => item.path);
+  const paths = json(created).error.fieldErrors.map((item: { path: string }) => item.path);
   assert.deepEqual(paths.sort(), ['body.accessToken', 'body.origin']);
 });
 
@@ -179,7 +192,7 @@ const NON_RULE_CREATE_CASES = [
 ];
 
 test('资源新建：TVBox/书源/OPML/通用 payload 不带 ruleType，真实 POST 201', async (t) => {
-  const context = await createB3bApp();
+  const context = (await createB3bApp()) as Context;
   t.after(() => closeB3b(context));
   for (const { kind, content } of NON_RULE_CREATE_CASES) {
     const body = {
@@ -216,7 +229,7 @@ test('资源新建：TVBox/书源/OPML/通用 payload 不带 ruleType，真实 P
 
 test('来源导入预览：不带 ruleType/空串真实 POST 200；空 ruleType 回归 422', async (t) => {
   const fetchImpl = fetchReturning('hello fixture\n');
-  const context = await createB3bApp({ fetchImpl });
+  const context = (await createB3bApp({ fetchImpl })) as Context;
   t.after(() => closeB3b(context));
 
   const raw = await context.request('POST', '/api/v1/resources/import', {
@@ -237,13 +250,13 @@ test('来源导入预览：不带 ruleType/空串真实 POST 200；空 ruleType 
   });
   assert.equal(emptyRuleType.statusCode, 422, emptyRuleType.payload);
   assert.deepEqual(
-    json(emptyRuleType).error.fieldErrors.map((item) => item.path),
+    json(emptyRuleType).error.fieldErrors.map((item: { path: string }) => item.path),
     ['body.ruleType'],
   );
 });
 
 test('AI 助手新建非规则资源：服务端返回 ruleType 为空串时 body 省略该字段，真实 POST 201', async (t) => {
-  const context = await createB3bApp();
+  const context = (await createB3bApp()) as Context;
   t.after(() => closeB3b(context));
   // 与 web/src/pages/ai/ai-model.ts createPayload 对齐：非 rules 提案即使带 ruleType:''
   // 也不进 body；behavior/format 只为代理规则发送。
@@ -263,7 +276,7 @@ test('AI 助手新建非规则资源：服务端返回 ruleType 为空串时 bod
 });
 
 test('回归钉子：非规则资源创建带空 ruleType 仍被 strict schema 拒绝 422', async (t) => {
-  const context = await createB3bApp();
+  const context = (await createB3bApp()) as Context;
   t.after(() => closeB3b(context));
   const response = await createResource(context, {
     name: '空枚举',
@@ -273,7 +286,7 @@ test('回归钉子：非规则资源创建带空 ruleType 仍被 strict schema �
   });
   assert.equal(response.statusCode, 422, response.payload);
   assert.deepEqual(
-    json(response).error.fieldErrors.map((item) => item.path),
+    json(response).error.fieldErrors.map((item: { path: string }) => item.path),
     ['body.ruleType'],
   );
 });
@@ -283,7 +296,7 @@ test('回归钉子：非规则资源创建带空 ruleType 仍被 strict schema �
  * 草稿测试仍允许 id（审计目标），由调用方单独补。
  */
 test('通知渠道编辑：无 id 的真实 PUT 200；body 带 id 回归 422', async (t) => {
-  const context = await createB3bApp();
+  const context = (await createB3bApp()) as Context;
   t.after(() => closeB3b(context));
   const created = await context.request('POST', '/api/v1/notification-channels', {
     body: {
@@ -316,7 +329,7 @@ test('通知渠道编辑：无 id 的真实 PUT 200；body 带 id 回归 422', a
   });
   assert.equal(withId.statusCode, 422, withId.payload);
   assert.deepEqual(
-    json(withId).error.fieldErrors.map((item) => item.path),
+    json(withId).error.fieldErrors.map((item: { path: string }) => item.path),
     ['body.id'],
   );
 });

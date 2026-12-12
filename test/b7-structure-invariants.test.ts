@@ -5,8 +5,12 @@ import path from 'node:path';
 import test from 'node:test';
 import { PRIVATE_DIRS } from '../scripts/lib/layer-check.js';
 
+type FilesManifest = { files?: Record<string, string[]> };
+type LayerAllowlist = { entries: unknown[] };
+type ProjectProfile = { riskPaths: string[]; healthcheck: string };
+
 const root = path.resolve(import.meta.dirname, '..');
-const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(root, rel), 'utf8'));
+const readJson = <T>(rel: string): T => JSON.parse(fs.readFileSync(path.join(root, rel), 'utf8'));
 
 test('PRIVATE_DIRS 的目录与 owner 都在最终树中存在', () => {
   for (const { dir, owner } of PRIVATE_DIRS) {
@@ -16,9 +20,12 @@ test('PRIVATE_DIRS 的目录与 owner 都在最终树中存在', () => {
 });
 
 test('.quality：size-exempt 与 layer-allowlist 0 条；format-exempt 无过期路径', () => {
-  assert.deepEqual(Object.keys(readJson('.quality/size-exempt.json').files || {}), []);
-  assert.deepEqual(readJson('.quality/layer-allowlist.json').entries, []);
-  const formatExempt = readJson('.quality/format-exempt.json').files || {};
+  assert.deepEqual(
+    Object.keys(readJson<FilesManifest>('.quality/size-exempt.json').files || {}),
+    [],
+  );
+  assert.deepEqual(readJson<LayerAllowlist>('.quality/layer-allowlist.json').entries, []);
+  const formatExempt = readJson<FilesManifest>('.quality/format-exempt.json').files || {};
   for (const rel of Object.keys(formatExempt)) {
     assert.equal(fs.existsSync(path.join(root, rel)), true, `format-exempt 过期路径：${rel}`);
   }
@@ -26,7 +33,7 @@ test('.quality：size-exempt 与 layer-allowlist 0 条；format-exempt 无过期
 
 test('project-profile：riskPaths 覆盖当前高风险路径且不含已删旧路径；healthcheck /health', () => {
   // 公开树只有可发布的公共档案；内部生产信息由内部工具目录维护，不参与公开测试。
-  const profile = readJson('.quality/project-profile.json');
+  const profile = readJson<ProjectProfile>('.quality/project-profile.json');
   const patterns = profile.riskPaths.map((value) => new RegExp(value));
   const highRisk = [
     'server.js',
