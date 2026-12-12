@@ -64,7 +64,7 @@ supersedes: []
 | 中 | Recharts/CodeMirror 静态进入非图表/非编辑器首屏 | `web/src/components/common/{chart-body,code-editor}.tsx` | 按 tab/组件 `React.lazy` |
 | 中 | API 超时/取消只覆盖响应头 | `web/src/lib/api/client.ts` | 超时与外部 abort 覆盖到 body 读取完成 |
 | 中 | 全仓 size/format 无阻断式 full run；gate base 两套解析 | `scripts/check-size.js`、`scripts/check-format.js`、`scripts/lib/gate-common.js` 与 `gate-fingerprint.mjs` | 增加可阻断 full 检查；合并 `resolveBase` |
-| 中 | root-only、realdata、perf 用例默认跳过，标准 CI 无覆盖 | `test/dockerfile-open-source.test.ts`、`test/monitor-install-*.test.js`、`test/*-realdata.test.js`、`test/fixture-perf.test.js` | root 容器 job + skip 基线；受控 nightly/manual job |
+| 中 | root-only、realdata、perf 用例默认跳过，标准 CI 无覆盖 | `test/dockerfile-open-source.test.ts`、`test/monitor-install-*.test.js`、`test/*-realdata.test.js`、`test/fixture-perf.test.ts` | root 容器 job + skip 基线；受控 nightly/manual job |
 | 中 | 依赖/运行时版本漂移 | `.npmrc` 的全局 `legacy-peer-deps`、CI/Dockerfile 的 Node 固定值、`@types/node` 26.6.7 | 收敛 `node-version-file`，类型版本对齐，复查 peer 兼容 |
 | 中 | 外置 Sub-Store API 免私网校验：`SUBSTORE_API_URL` 可为远程/内网，管理员配置视为受信 | `src/modules/b3b/substore-client.ts` | 06-decision-01 裁决保持现状；4.12.0 只统一 HTTP 客户端（单次解析并绑定），如需私网校验单独立项 |
 | 低 | 不支持出站环境代理（`HTTP(S)_PROXY`/`ALL_PROXY`）：应用不读取也不新增代理开关 | `src/infra/outbound-http.ts` | 06-decision-01 裁决按现状（TUN/fake-IP 由系统网络层处理）；如需环境代理另行立项 |

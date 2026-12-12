@@ -147,7 +147,7 @@ if (!fixtureExists()) {
 ## 5. 哪些测试用真实分布、哪些用合成
 
 - **必须用真实分布夹具（`.testdata`）**：AC-06 隔离实例只读矩阵（资源/聚合/设置/MCP/主机与服务监控/通知/日志接口）、公开链接状态、通知渠道与密钥掩码、真实数据下的 UNIQUE/复合主键与跨表映射回归、发布后回归；这些用例依赖真实行数、不同值基数和空值比例。
-- **优先用合成数据**：工具自身正确性（`test/fixture-snapshot.test.js`、`test/fixture-snapshot-cli.test.js`），以及只需 41 表 schema 的单元测试。合成源库由 `test/helpers/fixture-source.js` 在临时 `DATA_DIR` 下按冻结的 `test/fixtures/2.10.2/schema.sql` 建表，只插入固定假哨兵；3.0 schema 以 `src/platform/migrations` 与 `docs/schema-3.0.md` 为准。
+- **优先用合成数据**：工具自身正确性（`test/fixture-snapshot.test.ts`、`test/fixture-snapshot-cli.test.ts`），以及只需 41 表 schema 的单元测试。合成源库由 `test/helpers/fixture-source.js` 在临时 `DATA_DIR` 下按冻结的 `test/fixtures/2.10.2/schema.sql` 建表，只插入固定假哨兵；3.0 schema 以 `src/platform/migrations` 与 `docs/schema-3.0.md` 为准。
 - 任何测试都不得连接生产、不得真实外联；夹具 host 全在允许清单内，helper 关闭后台调度器。
 
 ## 6. 刷新、失效与删除
