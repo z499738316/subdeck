@@ -9,8 +9,8 @@ import {
   sanitizeHost,
   sanitizeText,
   sanitizeUrl,
-} from './deterministic.mjs';
-import { isSensitiveKey, normalizeKey } from './key-policy.mjs';
+} from './deterministic.ts';
+import { isSensitiveKey, normalizeKey } from './key-policy.ts';
 import { scanFragmentHits } from './scan.mjs';
 import { isStrictSentinel } from './sentinel.mjs';
 

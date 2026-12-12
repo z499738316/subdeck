@@ -18,7 +18,7 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const readJson = (rel: string) => JSON.parse(read(rel));
 const runtimeStage = (text: string) => text.slice(text.lastIndexOf('\nFROM ') + 1);
 
-// 批次 9a：typecheck:scripts 直接调用本地 tsc，配置覆盖 scripts/**/*.ts 并允许 .ts 说明符。
+// 批次 9a/9b：typecheck:scripts 直接调用本地 tsc，配置覆盖 scripts/**/*.ts 与 tools/**/*.ts 并允许 .ts 说明符。
 function assertScriptsTypecheckContract(pkgScripts: Record<string, string>): void {
   assert.equal(pkgScripts['typecheck:scripts'], 'tsc -p tsconfig.scripts.json --noEmit');
   const scriptsConfig = readJson('tsconfig.scripts.json');
@@ -28,6 +28,8 @@ function assertScriptsTypecheckContract(pkgScripts: Record<string, string>): voi
   assert.ok(scriptsConfig.include.includes('scripts/**/*.ts'));
   assert.ok(!scriptsConfig.include.includes('scripts/**/*.js'));
   assert.ok(!scriptsConfig.include.includes('scripts/**/*.mjs'));
+  assert.ok(scriptsConfig.include.includes('tools/**/*.ts'));
+  assert.ok(scriptsConfig.include.includes('tools/**/*.mjs'));
 }
 
 test('npm 脚本：start 走 dist，start:src 删除，dev 为 build+dist，build:backend 独立入口', () => {

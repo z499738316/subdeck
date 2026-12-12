@@ -6,10 +6,10 @@ import {
   SENSITIVE_COLUMN_ACTIONS,
   TABLE_NAMES,
   UA_SIGNATURES,
-} from './constants.mjs';
-import { PUBLIC_MIME_TYPES, SAFE_MIME_CHARSETS, isCanonicalContentType } from './content-type.mjs';
-import { PUBLIC_MODEL_NAMES, PUBLIC_QUERY_KEYS, isPublicModelName } from './deterministic.mjs';
-import { createPublicSpanScanner } from './equality-spans.mjs';
+} from './constants.ts';
+import { PUBLIC_MIME_TYPES, SAFE_MIME_CHARSETS, isCanonicalContentType } from './content-type.ts';
+import { PUBLIC_MODEL_NAMES, PUBLIC_QUERY_KEYS, isPublicModelName } from './deterministic.ts';
+import { createPublicSpanScanner } from './equality-spans.ts';
 import {
   HEADER_TEXT_LINE_RE,
   forEachHeaderLeaf,
@@ -17,9 +17,9 @@ import {
   forEachOpmlLeaf,
   forEachUrlLeaf,
   isHeaderStructureKey,
-} from './equality-values.mjs';
-import { SAFE_ENUM_VALUES } from './json-sanitize.mjs';
-import { isSensitiveKey } from './key-policy.mjs';
+} from './equality-values.ts';
+import { SAFE_ENUM_VALUES } from './json-sanitize.ts';
+import { isSensitiveKey } from './key-policy.ts';
 import { buildMultiMatcher } from './multi-match.mjs';
 import { columnValues, isAllowedHost, isAllowedIp, tableColumns } from './scan.mjs';
 import { isStrictSentinel } from './sentinel.mjs';

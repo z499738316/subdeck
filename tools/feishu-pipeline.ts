@@ -24,10 +24,50 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
-
+import type { ChildProcess } from 'node:child_process';
+type J = Record<string, unknown>;
+type StageDef = { role: string; artifact: string; label: string; skippable: boolean };
+type Rejection = J & { from?: string; to?: string; reason?: string; at?: string };
+type Decision = J & { by?: string; decision?: string; at?: string };
+type Rework = J & { role?: string; from?: string; reason?: string; category?: string };
+type GateState = J & { command: string; last_status: string; last_at: string; attempts: J[] };
+type StageCore = { status: string; started_at?: string; started_at_ms?: number };
+type StageFlags = { agent_runs?: number };
+type StageState = J & StageCore & StageFlags & StageText;
+type StageText = { reason?: string; interrupt_reason?: string; gate?: GateState };
+type StateIds = { task: string; title: string; created_at: string; base_commit: string };
+type StateMid = { status: string; stages: Record<string, StageState> };
+type StateAgents = { agent_runs: Array<{ role?: string; at?: string; at_ms?: number }> };
+type StateRejections = { rejections: Rejection[]; pending_rejection: Rejection };
+type StateDecisions = { decisions: Decision[]; rework?: Rework[] };
+type StateA = J & StateIds & StateMid;
+type State = StateA & StateAgents & StateRejections & StateDecisions;
+type CliKey1 = 'task' | 'title' | 'request' | 'requestFile' | 'reason' | 'from';
+type CliKey2 = 'category' | 'to' | 'by' | 'decision' | 'next' | 'reworkRole';
+type CliKey3 = 'startedAfter' | 'startedBefore' | 'id';
+type CB = { _: string[]; last?: number };
+type CF = { cancel?: boolean; running?: boolean; force?: boolean; json?: boolean };
+type CliFlags = CB & CF;
+type Args = CliFlags & { [K in CliKey1 | CliKey2 | CliKey3]?: string };
+type GE = { command: string; timeoutSeconds: number };
+type ConfigResult = { error?: string; gates?: Record<string, GE> } & {
+  dir?: string;
+  file?: string;
+};
+type RunCore = { exitCode: number | null; timedOut: boolean; durationMs: number };
+type RE = { signal?: string; spawnError?: Error; outputTail: string[]; logError?: string };
+type RunResult = RunCore & RE;
+type ExecCore = { status: string; command: string; exitCode: number | null; timedOut: boolean };
+type ExecTail = { logRel: string; outputTail: string[]; error: string };
+type ExecResult = ExecCore & ExecTail & { durationMs: number };
+type GateCommandFields = { command: string; cwd: string; timeoutSeconds: number };
+type GateCommandInput = GateCommandFields & { env: NodeJS.ProcessEnv; logFile: string };
+type ResetOptions = { from?: string; reason?: string; category?: string };
+type RiskCounts = { files: number; added: number; deleted: number };
+type RiskScope = RiskCounts & { highRisk: string[]; all: string[] };
 const PIPELINE_DIR =
   process.env.FEISHU_PIPELINE_DIR || path.join(process.cwd(), '.claude', 'pipeline');
-const ALIASES = {
+const ALIASES: Record<string, string> = {
   助理: 'assistant',
   assistant: 'assistant',
   产品: 'product',
@@ -43,14 +83,14 @@ const ALIASES = {
   部署: 'deploy',
   deploy: 'deploy',
 };
-const STAGES = [
+const STAGES: StageDef[] = [
   { role: 'product', artifact: '01-requirements.md', label: '需求与验收标准', skippable: false },
   { role: 'ui', artifact: '02-ui.md', label: '界面/交互方案', skippable: true },
   { role: 'dev', artifact: '03-dev.md', label: '实现与自测摘要', skippable: true },
   { role: 'test', artifact: '04-test.md', label: '测试结论', skippable: false },
   { role: 'deploy', artifact: '05-deploy.md', label: '部署与冒烟记录', skippable: true },
 ];
-const ROLE_LABEL = {
+const ROLE_LABEL: Record<string, string> = {
   assistant: '助理',
   product: '产品',
   ui: 'UI',
@@ -61,32 +101,32 @@ const ROLE_LABEL = {
 };
 // 打回路线不写死：任何下游角色都可以打回任意一个已完成的上游阶段。
 // 测试实现失败仍优先走“测试失败 -> rework dev”；只有上游产物本身有问题才用 reject。
-function rejectTargetsFor(role) {
+function rejectTargetsFor(role: string): string[] {
   const idx = STAGES.findIndex((s) => s.role === role);
   if (idx <= 0) return [];
   return STAGES.slice(0, idx).map((s) => s.role);
 }
 // 同一上游目标最多被打回几次；超过后必须由助理/用户裁决。
 const MAX_REJECTIONS_PER_TARGET = Number(process.env.FEISHU_MAX_REJECTIONS || 2);
-
-function now() {
+function now(): string {
   return new Date().toISOString();
 }
-function nowMs() {
+function nowMs(): number {
   return Date.now();
 }
-function normalizeRole(r) {
-  return ALIASES[r] || ALIASES[String(r || '').toLowerCase()] || '';
+function normalizeRole(r: unknown): string {
+  const text = String(r);
+  return ALIASES[text] || ALIASES[String(r || '').toLowerCase()] || '';
 }
-function fail(msg, code = 1) {
+function fail(msg: string, code = 1): never {
   console.error(msg);
   process.exit(code);
 }
-function stageOf(role) {
+function stageOf(role: string): StageDef | undefined {
   return STAGES.find((s) => s.role === role);
 }
 // task 来自 --task 或 current；只允许单层目录名，拒绝空值、. / ..、路径分隔符、绝对路径与控制字符。
-function assertSafeTaskId(task) {
+function assertSafeTaskId(task: unknown): string {
   const id = String(task ?? '');
   if (!id) fail('任务 id 不能为空');
   if (id === '.' || id === '..') fail(`非法任务 id：${id}`);
@@ -101,43 +141,41 @@ function assertSafeTaskId(task) {
   }
   return id;
 }
-function taskDir(task) {
+function taskDir(task: unknown): string {
   return path.join(PIPELINE_DIR, assertSafeTaskId(task));
 }
-function statePath(task) {
+function statePath(task: unknown): string {
   return path.join(taskDir(task), 'state.json');
 }
-function artifactPath(task, role) {
+function artifactPath(task: string, role: string): string {
   return path.join(taskDir(task), stageOf(role).artifact);
 }
-function currentPath() {
+function currentPath(): string {
   return path.join(PIPELINE_DIR, 'current');
 }
-
-function readCurrent() {
+function readCurrent(): string {
   try {
     return fs.readFileSync(currentPath(), 'utf8').trim() || '';
   } catch {
     return '';
   }
 }
-function readState(task) {
+function readState(task: string): State {
   try {
     return JSON.parse(fs.readFileSync(statePath(task), 'utf8'));
   } catch (e) {
     fail(`读取任务状态失败：${task}（${e.message}）`);
   }
 }
-function atomicWrite(file, text) {
+function atomicWrite(file: string, text: string): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp-${process.pid}`;
   fs.writeFileSync(tmp, text);
   fs.renameSync(tmp, file);
 }
-function writeState(task, state) {
+function writeState(task: string, state: State): void {
   atomicWrite(statePath(task), JSON.stringify(state, null, 2) + '\n');
 }
-
 // ---------------------------------------------------------------------------
 // 质量门禁（opt-in）
 //
@@ -163,7 +201,7 @@ const GATE_LINE_MAX_CHARS = 500;
 const GATE_TAIL_MAX_BYTES = 8 * 1024;
 const GATE_ATTEMPT_KEEP = 10;
 // 先匹配通用 key=value / key: value，再兜底常见令牌前缀与 URL 查询参数。
-const GATE_SECRET_RULES = [
+const GATE_SECRET_RULES: Array<[RegExp, string]> = [
   // Authorization / Cookie 的值可能带空格（如 Basic base64），整行脱敏，避免只截掉第一个词。
   [/\b((?:proxy-)?authorization|cookie)\s*[:=]\s*[^\n]*/gi, '$1: [REDACTED]'],
   [
@@ -176,8 +214,7 @@ const GATE_SECRET_RULES = [
   [/\b(github_pat_|pat_)[A-Za-z0-9_]{20,}/g, '$1[REDACTED]'],
   [/([?&](?:token|key|secret|access_token|api_key)=)[^&\s]+/gi, '$1[REDACTED]'],
 ];
-
-function findGitRoot(start) {
+function findGitRoot(start: string): string | null {
   let dir = path.resolve(start);
   for (;;) {
     if (fs.existsSync(path.join(dir, '.git'))) return dir;
@@ -186,8 +223,7 @@ function findGitRoot(start) {
     dir = parent;
   }
 }
-
-function findGateConfig(cwd) {
+function findGateConfig(cwd: string): string | null {
   const start = path.resolve(cwd);
   const root = findGitRoot(start);
   // 非 git 仓库没有可信项目根，只检查 cwd，避免从 /tmp 等无关祖先目录误加载并执行配置。
@@ -205,8 +241,7 @@ function findGateConfig(cwd) {
     dir = parent;
   }
 }
-
-function readGateConfig(file) {
+function readGateConfig(file: string): ConfigResult {
   let text;
   try {
     text = fs.readFileSync(file, 'utf8');
@@ -228,7 +263,7 @@ function readGateConfig(file) {
   if (!data.gates || typeof data.gates !== 'object' || Array.isArray(data.gates)) {
     return { error: `${file}：缺少 gates 对象` };
   }
-  const gates = {};
+  const gates: Record<string, GE> = {};
   for (const role of GATE_ROLES) {
     const raw = data.gates[role];
     if (raw === undefined) continue;
@@ -253,8 +288,7 @@ function readGateConfig(file) {
   // 命令在“项目的根目录”执行（`.claude/pipeline-gates.json` 的上一级），不是 .claude 目录。
   return { gates, dir: path.dirname(path.dirname(file)), file };
 }
-
-function stripAnsi(text) {
+function stripAnsi(text: unknown): string {
   return (
     String(text || '')
       // eslint-disable-next-line no-control-regex -- ANSI 控制序列必须以控制字符匹配
@@ -266,27 +300,23 @@ function stripAnsi(text) {
       .replace(/\r/g, '')
   );
 }
-
-function sanitizeGateText(text) {
+function sanitizeGateText(text: unknown): string {
   let out = String(text || '');
   for (const [re, replacement] of GATE_SECRET_RULES) out = out.replace(re, replacement);
   return out;
 }
-
-function truncateLine(line, max) {
+function truncateLine(line: string, max: number): string {
   if (line.length <= max) return line;
   return `${line.slice(0, max)}…[truncated ${line.length - max} chars]`;
 }
-
-function tailLines(text, count) {
+function tailLines(text: unknown, count: number): string[] {
   const lines = String(text || '')
     .replace(/\r\n/g, '\n')
     .split('\n');
   while (lines.length && lines[lines.length - 1] === '') lines.pop();
   return lines.slice(-count);
 }
-
-function tailToBytes(text, maxBytes) {
+function tailToBytes(text: string, maxBytes: number): string {
   const buffer = Buffer.from(text, 'utf8');
   if (buffer.length <= maxBytes) return text;
   return buffer
@@ -294,8 +324,7 @@ function tailToBytes(text, maxBytes) {
     .toString('utf8')
     .replace(/^�+/, '');
 }
-
-function truncateToBytesHead(text, maxBytes) {
+function truncateToBytesHead(text: string, maxBytes: number): string {
   const marker = '…[truncated]';
   const budget = Math.max(0, maxBytes - Buffer.byteLength(marker, 'utf8'));
   let bytes = 0;
@@ -308,17 +337,15 @@ function truncateToBytesHead(text, maxBytes) {
   }
   return `${text.slice(0, end)}${marker}`;
 }
-
-function capTailBytes(lines, maxBytes) {
+function capTailBytes(lines: string[], maxBytes: number): string[] {
   const out = [...lines];
   while (out.length > 1 && Buffer.byteLength(out.join('\n'), 'utf8') > maxBytes) out.shift();
   const joined = out.join('\n');
   if (Buffer.byteLength(joined, 'utf8') > maxBytes) return [truncateToBytesHead(joined, maxBytes)];
   return out;
 }
-
-function createTailBuffer(limit) {
-  let text = '';
+function createTailBuffer(limit: number): { push(chunk: string): void; read(): string } {
+  let text: string = '';
   return {
     push(chunk) {
       text += chunk;
@@ -329,8 +356,7 @@ function createTailBuffer(limit) {
     },
   };
 }
-
-function killProcessGroup(child) {
+function killProcessGroup(child: ChildProcess | null | undefined): void {
   if (!child || !child.pid) return;
   try {
     process.kill(-child.pid, 'SIGKILL');
@@ -343,8 +369,7 @@ function killProcessGroup(child) {
     /* 进程已退出 */
   }
 }
-
-function writeGateLog(file, text) {
+function writeGateLog(file: string, text: string): string | null {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     fs.writeFileSync(file, `${text}${text ? '\n' : ''}`, { mode: 0o600 });
@@ -354,21 +379,20 @@ function writeGateLog(file, text) {
     return e.message;
   }
 }
-
-function gateLogStamp(date) {
+function gateLogStamp(date: Date): string {
   return date
     .toISOString()
     .replace(/[-:]/g, '')
     .replace(/\.\d{3}Z$/, 'Z');
 }
-
-function runGateCommand({ command, cwd, timeoutSeconds, env, logFile }) {
+function runGateCommand(input: GateCommandInput): Promise<RunResult> {
+  const { command, cwd, timeoutSeconds, env, logFile } = input;
   return new Promise((resolve) => {
     const startedMs = Date.now();
     const tail = createTailBuffer(GATE_LOG_MAX_BYTES);
     let timedOut = false;
-    let spawnError = null;
-    let child;
+    let spawnError: Error | null = null;
+    let child: ChildProcess;
     try {
       child = spawn('sh', ['-c', command], {
         cwd,
@@ -410,8 +434,7 @@ function runGateCommand({ command, cwd, timeoutSeconds, env, logFile }) {
     });
   });
 }
-
-async function executeGate(role, task, state) {
+async function executeGate(role: string, task: string, state: State): Promise<ExecResult | null> {
   if (!GATE_ROLES.includes(role)) return null;
   const configFile = findGateConfig(process.cwd());
   if (!configFile) return null;
@@ -464,8 +487,7 @@ async function executeGate(role, task, state) {
     error,
   };
 }
-
-function recordGateAttempt(st, result) {
+function recordGateAttempt(st: StageState, result: ExecResult): void {
   if (!st.gate) {
     st.gate = { command: result.command, last_status: null, last_at: null, attempts: [] };
   }
@@ -474,7 +496,7 @@ function recordGateAttempt(st, result) {
   st.gate.last_at = now();
   if (result.error) st.gate.error = result.error;
   else delete st.gate.error;
-  const attempt = {
+  const attempt: J = {
     at: st.gate.last_at,
     status: result.status,
     exit_code: result.exitCode ?? null,
@@ -486,8 +508,7 @@ function recordGateAttempt(st, result) {
   if (result.error) attempt.error = result.error;
   st.gate.attempts = [...(st.gate.attempts || []), attempt].slice(-GATE_ATTEMPT_KEEP);
 }
-
-function gateFailureMessage(role, task, result) {
+function gateFailureMessage(role: string, task: string, result: ExecResult): string {
   const lines = [`质量门禁未通过（${ROLE_LABEL[role]} 阶段保持 running）：`];
   lines.push(`- 命令：${result.command || '（配置不可用）'}`);
   if (result.error) lines.push(`- 错误：${result.error}`);
@@ -502,7 +523,7 @@ function gateFailureMessage(role, task, result) {
   lines.push(`修复后重新运行：feishu-pipeline finish ${role} --task ${task}`);
   return lines.join('\n');
 }
-function resolveTask(args) {
+function resolveTask(args: Args): string {
   const explicit = args.task || '';
   const task = explicit || readCurrent();
   if (!task) fail('没有当前任务。先运行：feishu-pipeline init --title "..."');
@@ -510,15 +531,15 @@ function resolveTask(args) {
   if (!fs.existsSync(statePath(task))) fail(`任务不存在：${task}`);
   return task;
 }
-function previousStages(role) {
+function previousStages(role: string): StageDef[] {
   const idx = STAGES.findIndex((s) => s.role === role);
   return idx <= 0 ? [] : STAGES.slice(0, idx);
 }
-function nextStages(role) {
+function nextStages(role: string): StageDef[] {
   const idx = STAGES.findIndex((s) => s.role === role);
   return idx < 0 ? [] : STAGES.slice(idx + 1);
 }
-function stageSummary(state) {
+function stageSummary(state: State): string {
   const lines = [];
   const requestCheck = validateRequest(state.task);
   lines.push(
@@ -540,8 +561,8 @@ function stageSummary(state) {
   }
   return lines.join('\n');
 }
-function parseArgs(argv) {
-  const out = { _: [] };
+function parseArgs(argv: string[]): Args {
+  const out: Args = { _: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--task' || a === '-t') out.task = argv[++i] || '';
@@ -568,18 +589,17 @@ function parseArgs(argv) {
   }
   return out;
 }
-function slugify(text) {
+function slugify(text: unknown): string {
   const s = String(text || '')
     .toLowerCase()
     .replace(/[^a-z0-9一-龥]+/g, '-')
     .replace(/^-+|-+$/g, '');
   return (s || 'task').slice(0, 24);
 }
-function ensureInit() {
+function ensureInit(): void {
   fs.mkdirSync(PIPELINE_DIR, { recursive: true });
 }
-
-function buildRequestTemplate(title, request) {
+function buildRequestTemplate(title: string, request: unknown): string {
   const req = String(request || '').trim() || '（待助理补充需求原文）';
   return `# 任务：${title}
 
@@ -621,8 +641,7 @@ ${req}
 （待助理补充；没有就写“无”）
 `;
 }
-
-function sectionOf(text, name) {
+function sectionOf(text: unknown, name: string): string {
   const lines = String(text || '').split(/\r?\n/);
   const start = lines.findIndex((l) => l.trim().startsWith(`## ${name}`));
   if (start < 0) return '';
@@ -633,9 +652,8 @@ function sectionOf(text, name) {
   }
   return out.join('\n').trim();
 }
-
-function laneRiskOf(task) {
-  let text = '';
+function laneRiskOf(task: string): { lane: string; risk: string } {
+  let text: string = '';
   try {
     text = fs.readFileSync(path.join(taskDir(task), '00-request.md'), 'utf8');
   } catch {
@@ -647,9 +665,8 @@ function laneRiskOf(task) {
     risk: (sec.match(/风险[ \t]*[:：][ \t]*(低|中|高|极高)/) || [])[1] || '',
   };
 }
-
-function stageTrimOf(task) {
-  let text = '';
+function stageTrimOf(task: string): string {
+  let text: string = '';
   try {
     text = fs.readFileSync(path.join(taskDir(task), '00-request.md'), 'utf8');
   } catch {
@@ -657,16 +674,14 @@ function stageTrimOf(task) {
   }
   return sectionOf(text, '阶段裁剪');
 }
-
-function stageSkipped(task, role) {
+function stageSkipped(task: string, role: string): boolean {
   const label = ROLE_LABEL[role] || role;
   const re = new RegExp(`[-*]?[ \\t]*${label}[ \\t]*[:：][ \\t]*跳过`);
   return re.test(stageTrimOf(task));
 }
-
 // 左移 prep：01 冻结后即可产出，研发开工前必须就位；测试阶段的 security-review 仍是终审。
-function earlyPrepMissing(task, laneRisk) {
-  const want = [['test-plan.md', 'test-planner']];
+function earlyPrepMissing(task: string, laneRisk: { risk: string }): Array<[string, string]> {
+  const want: Array<[string, string]> = [['test-plan.md', 'test-planner']];
   if (/^(高|极高)$/.test(laneRisk.risk))
     want.push(['security-threats.md', 'security-reviewer（威胁清单模式）']);
   return want.filter(([file]) => {
@@ -677,8 +692,7 @@ function earlyPrepMissing(task, laneRisk) {
     }
   });
 }
-
-function git(args) {
+function git(args: string[]): string {
   try {
     return execFileSync('git', args, {
       cwd: process.cwd(),
@@ -689,8 +703,7 @@ function git(args) {
     return '';
   }
 }
-
-function diffScopeSince(base) {
+function diffScopeSince(base: string): RiskScope | null {
   if (!base) return null;
   const names = git(['diff', '--name-only', base, '--']).split('\n').filter(Boolean);
   const numstat = git(['diff', '--numstat', base, '--']).split('\n').filter(Boolean);
@@ -727,7 +740,6 @@ function diffScopeSince(base) {
   );
   return { files, added, deleted, highRisk, all };
 }
-
 const RISK_MAX_FILES = 8;
 const RISK_MAX_LINES = 400;
 const REWORK_CATEGORIES = [
@@ -740,7 +752,7 @@ const REWORK_CATEGORIES = [
   '环境',
   '其他',
 ];
-function riskTriggers(scope) {
+function riskTriggers(scope: RiskScope | null): string[] {
   if (!scope) return [];
   const triggers = [];
   if (scope.highRisk.length) triggers.push(`高风险路径 ${scope.highRisk.join('、')}`);
@@ -750,17 +762,16 @@ function riskTriggers(scope) {
     triggers.push(`生产代码 +${scope.added}/−${scope.deleted} 行（>${RISK_MAX_LINES}）`);
   return triggers;
 }
-
-function validateRequest(task) {
+function validateRequest(task: string): { errors: string[]; warnings: string[] } {
   const file = path.join(taskDir(task), '00-request.md');
-  let text = '';
+  let text: string = '';
   try {
     text = fs.readFileSync(file, 'utf8');
   } catch {
     /* missing */
   }
-  const errors = [];
-  const warnings = [];
+  const errors: string[] = [];
+  const warnings: string[] = [];
   if (!text.trim()) {
     errors.push(`缺少 ${file}`);
     return { errors, warnings };
@@ -769,8 +780,7 @@ function validateRequest(task) {
   validateRequestDetails(text, errors, warnings);
   return { errors, warnings };
 }
-
-function validateRequestBasics(text, errors) {
+function validateRequestBasics(text: string, errors: string[]): void {
   const req = sectionOf(text, '需求原文');
   if (!req || /待助理补充/.test(req)) errors.push('“需求原文”还是空的');
   const clarify = sectionOf(text, '澄清与约束');
@@ -783,8 +793,7 @@ function validateRequestBasics(text, errors) {
   if (!/(^|\n)[ \t]*[-*]?[ \t]*不做[ \t]*[:：][ \t]*\S/.test(scope))
     errors.push('“目标与范围”缺少“不做：”内容');
 }
-
-function validateRequestDetails(text, errors, warnings) {
+function validateRequestDetails(text: string, errors: string[], warnings: string[]): void {
   const laneRisk = sectionOf(text, '车道与风险');
   if (!laneRisk) {
     warnings.push('缺少“车道与风险”（新任务请写清 快速/完整、低/中/高/极高）');
@@ -829,7 +838,13 @@ function validateRequestDetails(text, errors, warnings) {
 }
 // 把 role 及其后续阶段重置为 pending，旧产物改名留存。
 // from 记录是谁发起的（角色 / assistant / user），用于返工审计。
-function resetFrom(state, task, role, { from = null, reason = '', category = null } = {}) {
+function resetFrom(
+  state: State,
+  task: string,
+  role: string,
+  options: ResetOptions = {},
+): StageDef[] {
+  const { from = null, reason = '', category = null } = options;
   const target = stageOf(role);
   if (!target) fail(`未知角色：${role}`);
   const idx = STAGES.indexOf(target);
@@ -866,7 +881,6 @@ function resetFrom(state, task, role, { from = null, reason = '', category = nul
   if (state.pending_rejection?.to === role) state.pending_rejection = null;
   return affected;
 }
-
 const argv = parseArgs(process.argv.slice(2));
 const cmd = argv._[0];
 if (!cmd)
@@ -877,7 +891,6 @@ if (cmd === '--version' || cmd === '-v' || cmd === 'version') {
   console.log(`feishu-pipeline ${TOOL_VERSION} (gates=1)`);
   process.exit(0);
 }
-
 if (cmd === 'init') {
   ensureInit();
   const title = argv.title || '未命名任务';
@@ -902,7 +915,7 @@ if (cmd === 'init') {
     }
   }
   atomicWrite(path.join(taskDir(id), '00-request.md'), buildRequestTemplate(title, request));
-  const state = {
+  const state: State = {
     task: id,
     title,
     created_at: now(),
@@ -937,7 +950,6 @@ if (cmd === 'init') {
   );
   process.exit(0);
 }
-
 if (cmd === 'check-request') {
   const task = resolveTask(argv);
   const { errors, warnings } = validateRequest(task);
@@ -951,7 +963,6 @@ if (cmd === 'check-request') {
   console.log(`助理职责检查通过：${path.join(taskDir(task), '00-request.md')}`);
   process.exit(0);
 }
-
 if (cmd === 'start') {
   const role = normalizeRole(argv._[1]);
   if (!role || role === 'assistant') fail('start 需要角色：product/ui/dev/test/deploy');
@@ -1046,7 +1057,6 @@ if (cmd === 'start') {
   }
   process.exit(0);
 }
-
 if (cmd === 'finish') {
   const role = normalizeRole(argv._[1]);
   if (!role || role === 'assistant') fail('finish 需要角色：product/ui/dev/test/deploy');
@@ -1087,7 +1097,7 @@ if (cmd === 'finish') {
   }
   const laneRisk = laneRiskOf(task);
   if (laneRisk.lane === '完整') {
-    const prepMap = {
+    const prepMap: Record<string, [string, string]> = {
       dev: ['test-plan.md', 'test-planner'],
       test: ['deploy-preflight.md', 'deploy-preflight'],
     };
@@ -1186,7 +1196,6 @@ if (cmd === 'finish') {
   }
   process.exit(0);
 }
-
 // 把卡在 running 的阶段标记为 interrupted，不伪造完成。
 // 典型场景：后台子代理随 Claude 进程/会话结束被终止，或用户 /stop。
 // interrupted 阶段不能 finish，必须重新 start 并重新运行前台 Agent。
@@ -1205,7 +1214,6 @@ if (cmd === 'interrupt') {
   ]) {
     if (v !== null && !Number.isFinite(v)) fail(`${name} 必须是毫秒时间戳。`);
   }
-
   // 桥接退出时可能没有当前任务；这种情况安静地返回 0，避免日志噪音。
   const task = argv.task || readCurrent();
   if (!task) {
@@ -1219,7 +1227,7 @@ if (cmd === 'interrupt') {
     process.exit(0);
   }
   const state = readState(task);
-  const targets = [];
+  const targets: string[] = [];
   if (role) {
     if (!state.stages[role]) fail(`未知阶段：${role}`);
     targets.push(role);
@@ -1228,7 +1236,7 @@ if (cmd === 'interrupt') {
       if (state.stages[s.role].status === 'running') targets.push(s.role);
     }
   }
-  const changed = [];
+  const changed: string[] = [];
   for (const r of targets) {
     const st = state.stages[r];
     if (st.status !== 'running') {
@@ -1260,7 +1268,6 @@ if (cmd === 'interrupt') {
   );
   process.exit(0);
 }
-
 if (cmd === 'skip') {
   const role = normalizeRole(argv._[1]);
   if (!role || role === 'assistant') fail('skip 需要角色：product/ui/dev/test/deploy');
@@ -1281,7 +1288,6 @@ if (cmd === 'skip') {
   console.log(`已跳过 ${ROLE_LABEL[role]}：${reason}`);
   process.exit(0);
 }
-
 if (cmd === 'rework') {
   const role = normalizeRole(argv._[1]);
   if (!role || role === 'assistant') fail('rework 需要角色：product/ui/dev/test/deploy');
@@ -1302,13 +1308,11 @@ if (cmd === 'rework') {
   console.log(`下一步：feishu-pipeline start ${role} --task ${task}`);
   process.exit(0);
 }
-
 // 记录一次“打回”，但不立即重置阶段；等打回角色把消息发到群里后，
 // feishu-role 会自动调用 rework 重置目标及后续阶段。
 if (cmd === 'reject') {
   const task = resolveTask(argv);
   const state = readState(task);
-
   if (argv.cancel) {
     if (!state.pending_rejection) fail('没有待取消的打回消息。');
     const p = state.pending_rejection;
@@ -1321,7 +1325,6 @@ if (cmd === 'reject') {
     console.log(`已取消待发送打回：${ROLE_LABEL[p.from]} -> ${ROLE_LABEL[p.to]}`);
     process.exit(0);
   }
-
   const from = normalizeRole(argv.from);
   const to = normalizeRole(argv.to);
   const targets = rejectTargetsFor(from);
@@ -1381,7 +1384,7 @@ if (cmd === 'reject') {
 - ${stageOf(from).artifact}（打回意见）
 `,
   );
-  const rejection = { from, to, reason, round, at: now(), record: recordRel };
+  const rejection: Rejection = { from, to, reason, round, at: now(), record: recordRel };
   state.rejections.push(rejection);
   state.pending_rejection = rejection;
   writeState(task, state);
@@ -1393,7 +1396,6 @@ if (cmd === 'reject') {
   console.log(`发送成功后会自动重置 ${ROLE_LABEL[to]} 及后续阶段。`);
   process.exit(0);
 }
-
 // 助理或用户裁决：记录 06-decision-NN.md；可用 --rework 直接重置需要重做的角色。
 if (cmd === 'decide') {
   const task = resolveTask(argv);
@@ -1409,7 +1411,7 @@ if (cmd === 'decide') {
   if (reworkRole === 'assistant') fail('不能重置助理；请指定 product/ui/dev/test/deploy。');
   const pending = state.pending_rejection;
   // 裁决也可能发生在打回消息已发送、pending 已清空之后；取最近一次未裁决的打回。
-  const related =
+  const related: Rejection | null =
     pending ||
     [...(state.rejections || [])].reverse().find((r) => !r.resolved_at && !r.canceled_at) ||
     null;
@@ -1453,7 +1455,6 @@ ${decision}
   }
   process.exit(0);
 }
-
 if (cmd === 'check') {
   const role = normalizeRole(argv._[1]);
   if (!role || role === 'assistant') fail('check 需要角色：product/ui/dev/test/deploy');
@@ -1471,7 +1472,6 @@ if (cmd === 'check') {
   }
   process.exit(0);
 }
-
 if (cmd === 'status') {
   const task = resolveTask(argv);
   const state = readState(task);
@@ -1516,7 +1516,6 @@ if (cmd === 'status') {
   }
   process.exit(0);
 }
-
 if (cmd === 'close') {
   const task = resolveTask(argv);
   const state = readState(task);
@@ -1540,13 +1539,11 @@ if (cmd === 'close') {
   console.log(`已关闭任务 ${task}（产物保留在 ${taskDir(task)}）`);
   process.exit(0);
 }
-
 if (cmd === 'metrics') {
-  const { printMetrics } = await import(new URL('./feishu-pipeline-metrics.mjs', import.meta.url));
-  printMetrics(PIPELINE_DIR, { last: argv.last || 30, json: !!argv.json });
+  const metrics = await import(new URL('./feishu-pipeline-metrics.ts', import.meta.url).href);
+  metrics.printMetrics(PIPELINE_DIR, { last: argv.last || 30, json: !!argv.json });
   process.exit(0);
 }
-
 if (cmd === 'list') {
   ensureInit();
   const entries = fs
@@ -1569,5 +1566,4 @@ if (cmd === 'list') {
   }
   process.exit(0);
 }
-
 fail(`未知命令：${cmd}`);

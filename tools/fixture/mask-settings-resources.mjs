@@ -1,7 +1,7 @@
 // settings / resources / resource_versions / ai_upstream_keys 的逐表脱敏。
-import { MAX_VERSION_PAYLOAD_BYTES } from './constants.mjs';
-import { sha256Hex, stableStringify } from './crypto.mjs';
-import { looksLikeV1Ciphertext } from './crypto.mjs';
+import { MAX_VERSION_PAYLOAD_BYTES } from './constants.ts';
+import { sha256Hex, stableStringify } from './crypto.ts';
+import { looksLikeV1Ciphertext } from './crypto.ts';
 import {
   isPublicModelName,
   mapName,
@@ -11,9 +11,9 @@ import {
   sanitizeApiPath,
   sanitizeUrl,
   sanitizeUrlTemplate,
-} from './deterministic.mjs';
-import { isSensitiveKey } from './key-policy.mjs';
-import { SAFE_ENUM_VALUES, isFixedPreservedScalar, sanitizeJsonText } from './json-sanitize.mjs';
+} from './deterministic.ts';
+import { isSensitiveKey } from './key-policy.ts';
+import { SAFE_ENUM_VALUES, isFixedPreservedScalar, sanitizeJsonText } from './json-sanitize.ts';
 import { isStrictSentinel } from './sentinel.mjs';
 import { mapNameColumn, newOutput, parseJson, setColumn, setEncrypted } from './mask-helpers.mjs';
 import { sanitizeRawContent } from './mask-raw-content.mjs';

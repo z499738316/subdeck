@@ -2,7 +2,7 @@
 // 基础集合与 src/modules/b3b/resources/versions/redact.js 的 SENSITIVE_JSON_KEYS / SENSITIVE_URL_PARAMS 保持同步；
 // 不直接 import 业务模块，由测试静态对齐。
 
-export function normalizeKey(key) {
+export function normalizeKey(key: unknown): string {
   return String(key ?? '')
     .toLowerCase()
     .replace(/[-_\s]/g, '');
@@ -95,7 +95,7 @@ const SENSITIVE_KEY_SUFFIXES = [
   'credential',
 ];
 
-export function isSensitiveKey(key) {
+export function isSensitiveKey(key: unknown): boolean {
   const name = normalizeKey(key);
   if (!name) return false;
   if (SENSITIVE_KEY_EXACT.has(name)) return true;

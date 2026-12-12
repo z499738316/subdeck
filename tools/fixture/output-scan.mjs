@@ -1,7 +1,7 @@
 // 输出库单遍自检：行数、未声明列、敏感扫描、v1 密文、源敏感值残留共用一次 SELECT * 遍历。
 // 只返回表/列/计数与耗时，不返回任何值；进度回调也只有行数。
-import { HASH_COLUMNS, TABLE_NAMES } from './constants.mjs';
-import { expectedColumnSet, isClearedColumnValue } from './column-policy.mjs';
+import { HASH_COLUMNS, TABLE_NAMES } from './constants.ts';
+import { expectedColumnSet, isClearedColumnValue } from './column-policy.ts';
 import {
   LONG_HEX_EXEMPT,
   addScanHits,

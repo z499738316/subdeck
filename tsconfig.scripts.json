@@ -6,7 +6,7 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["scripts/**/*.ts", "tools/**/*.mjs", "types/**/*.d.ts"],
+  "include": ["scripts/**/*.ts", "tools/**/*.ts", "tools/**/*.mjs", "types/**/*.d.ts"],
   "exclude": [
     "node_modules",
     "dist",

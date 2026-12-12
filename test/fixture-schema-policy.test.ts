@@ -5,14 +5,14 @@ import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { Database } from 'node:sqlite';
 import { createSyntheticSource } from './helpers/fixture-source.ts';
-import { FixtureError, generateFixture } from '../tools/fixture-snapshot.mjs';
+import { FixtureError, generateFixture } from '../tools/fixture-snapshot.ts';
 import {
   assertMatrixCoverage,
   assertSourceSchema,
   clearValueForColumn,
-} from '../tools/fixture/column-policy.mjs';
+} from '../tools/fixture/column-policy.ts';
 import { EXPECTED_COLUMNS } from '../tools/fixture/schema-columns.mjs';
-import { TABLE_NAMES } from '../tools/fixture/constants.mjs';
+import { TABLE_NAMES } from '../tools/fixture/constants.ts';
 import { tableColumns } from '../tools/fixture/scan.mjs';
 import { collectRowCounts } from '../tools/fixture/verify.mjs';
 import { countSensitiveEquality } from '../tools/fixture/sensitive-equality.mjs';

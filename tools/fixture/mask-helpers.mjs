@@ -1,6 +1,6 @@
 // 脱敏处理器的共享小工具：只关心“列 -> 新值 + 动作”，不直接写库。
-import { sha256Hex } from './crypto.mjs';
-import { mapName, mapSecret } from './deterministic.mjs';
+import { sha256Hex } from './crypto.ts';
+import { mapName, mapSecret } from './deterministic.ts';
 
 export function setColumn(row, out, column, value, action) {
   if (Object.is(value, row[column])) return;

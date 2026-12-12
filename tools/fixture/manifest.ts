@@ -8,7 +8,7 @@ import {
   TOOL_MARKER,
   TOOL_NAME,
   TOOL_VERSION,
-} from './constants.mjs';
+} from './constants.ts';
 
 const REQUIRED_CLASSES = [
   'password_hash',
@@ -22,8 +22,86 @@ const REQUIRED_CLASSES = [
   'hash',
 ];
 
+export interface FileDigestInfo {
+  file: string;
+  bytes: number;
+  sha256: string;
+}
+
+export interface ManifestTableStats {
+  rows: number;
+  columns_masked: number;
+  values_replaced: number;
+  values_cleared: number;
+  values_regenerated: number;
+  notes: string[];
+}
+
+export interface ManifestSourceInfo extends FileDigestInfo {
+  integrity_check: string;
+  table_count: number;
+  row_counts: Record<string, number>;
+  [key: string]: unknown;
+}
+
+export interface ManifestOutputDb extends FileDigestInfo {
+  integrity_check: string;
+  foreign_key_check: number;
+  table_count: number;
+  row_counts: Record<string, number>;
+}
+
+export interface ManifestSecretKey extends FileDigestInfo {
+  generated: boolean;
+}
+
+export interface FixtureManifest {
+  tool: {
+    name: string;
+    marker: string;
+    version: string;
+    masking_rules_version: string;
+  };
+  generated_at: string;
+  source: ManifestSourceInfo;
+  output: { db: ManifestOutputDb; secret_key: ManifestSecretKey };
+  masking: {
+    tables: Record<string, ManifestTableStats>;
+    classes: Record<string, number>;
+    allowed_clears: Record<string, number>;
+    sensitive_equality_hits: number;
+  };
+  scan: Record<string, unknown> & {
+    patterns_version: string;
+    hits?: number;
+    sensitive_equality_hits: number;
+  };
+  notes: string[];
+}
+
+export interface BuildManifestInput {
+  generatedAt: string;
+  source: FileDigestInfo;
+  outputDb: FileDigestInfo;
+  secretKey: FileDigestInfo;
+  sourceRowCounts: Record<string, number>;
+  outputRowCounts: Record<string, number>;
+  sourceIntegrity: string;
+  outputIntegrity: string;
+  foreignKeyCheck: number;
+  masking: {
+    tables?: Record<string, Partial<ManifestTableStats>>;
+    classes?: Record<string, number>;
+    allowedClears?: Record<string, number>;
+  };
+  scan: Record<string, unknown>;
+  sensitiveEqualityHits: number;
+  patternsVersion: string;
+  notes?: string[];
+}
+
 /** 流式哈希：大 DB 不整体读入内存。 */
-export function fileDigest(filePath) {
+export function fileDigest(filePath: string): FileDigestInfo {
   const hash = crypto.createHash('sha256');
   const fd = fs.openSync(filePath, 'r');
   const buffer = Buffer.allocUnsafe(1024 * 1024);
@@ -40,8 +118,10 @@ export function fileDigest(filePath) {
   return { file: path.basename(filePath), bytes, sha256: hash.digest('hex') };
 }
 
-function normalizeTables(tables) {
-  const out = {};
+function normalizeTables(
+  tables: Record<string, Partial<ManifestTableStats>> | undefined,
+): Record<string, ManifestTableStats> {
+  const out: Record<string, ManifestTableStats> = {};
   for (const table of TABLE_NAMES) {
     const entry = tables?.[table] || {};
     out[table] = {
@@ -56,8 +136,8 @@ function normalizeTables(tables) {
   return out;
 }
 
-function normalizeClasses(classes) {
-  const out = {};
+function normalizeClasses(classes: Record<string, number> | undefined): Record<string, number> {
+  const out: Record<string, number> = {};
   for (const name of REQUIRED_CLASSES) out[name] = Number(classes?.[name]) || 0;
   for (const [name, count] of Object.entries(classes || {})) {
     if (!(name in out)) out[name] = Number(count) || 0;
@@ -65,10 +145,17 @@ function normalizeClasses(classes) {
   return out;
 }
 
-function normalizeScan(scan, patternsVersion) {
-  const out = { patterns_version: patternsVersion };
+function normalizeScan(
+  scan: Record<string, unknown> | undefined,
+  patternsVersion: string,
+): Record<string, unknown> & { patterns_version: string; hits?: number } {
+  const out: Record<string, unknown> & { patterns_version: string; hits?: number } = {
+    patterns_version: patternsVersion,
+  };
   for (const [key, value] of Object.entries(scan || {})) out[key] = value;
-  if (!Number.isFinite(out.hits)) out.hits = 0;
+  // 与 Number.isFinite(out.hits) 等价：非 number 与 NaN/Infinity 都归 0。
+  const hits = out.hits;
+  if (!(typeof hits === 'number' && Number.isFinite(hits))) out.hits = 0;
   return out;
 }
 
@@ -87,7 +174,7 @@ export function buildManifest({
   sensitiveEqualityHits,
   patternsVersion,
   notes = [],
-}) {
+}: BuildManifestInput): FixtureManifest {
   // 必填，避免调用方漏传时静默写成 0（等值检查是残留证据的一部分）。
   if (!Number.isFinite(Number(sensitiveEqualityHits))) {
     throw new Error('buildManifest 缺少 sensitiveEqualityHits');
@@ -131,7 +218,7 @@ export function buildManifest({
   };
 }
 
-export function writeManifest(path, manifest) {
+export function writeManifest(path: string, manifest: FixtureManifest): string {
   const text = `${JSON.stringify(manifest, null, 2)}\n`;
   fs.writeFileSync(path, text, { mode: 0o600 });
   return text;

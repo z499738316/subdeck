@@ -1,6 +1,6 @@
 // 生成后自检：结构/行数/FK/敏感扫描/密文可解性/源值残留/未声明列。
 // 输出库只遍历一次（output-scan），耗时/进度只包含阶段名、行数、cells 与计数。
-import { HASH_COLUMNS, TABLE_NAMES } from './constants.mjs';
+import { HASH_COLUMNS, TABLE_NAMES } from './constants.ts';
 import { addScanHits, emptyScan, scanDatabase, scanManifestText, scanTextValues } from './scan.mjs';
 import { buildSensitiveMatchers, countSensitiveEquality } from './sensitive-equality.mjs';
 import { scanOutputDatabase } from './output-scan.mjs';

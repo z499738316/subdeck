@@ -68,8 +68,8 @@ interface ScanSummaryInput {
 
 // 内部流水线 CLI 不得进入公开集；清单排除之外再做一次显式断言，防止误改清单。
 export const INTERNAL_PIPELINE_FILES = [
-  'tools/feishu-pipeline.mjs',
-  'tools/feishu-pipeline-metrics.mjs',
+  'tools/feishu-pipeline.ts',
+  'tools/feishu-pipeline-metrics.ts',
   'scripts/check-pipeline-artifacts.ts',
 ];
 // 公开树里允许出现的内部引用：只限解释“内部目录不发布”的策略文件；

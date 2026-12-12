@@ -33,7 +33,7 @@ export const SAFE_MIME_CHARSETS = new Set([
   'utf-16be',
 ]);
 
-export function normalizeContentType(value) {
+export function normalizeContentType(value: unknown): string {
   const raw = String(value ?? '').trim();
   if (!raw || raw.length > MAX_CONTENT_TYPE_INPUT) return FALLBACK_CONTENT_TYPE;
   const parts = raw.split(';');
@@ -60,7 +60,7 @@ export function normalizeContentType(value) {
 }
 
 /** 归一化前后完全相同：该值本就会被脱敏原样保留，不应当作源敏感整值 token。 */
-export function isCanonicalContentType(value) {
+export function isCanonicalContentType(value: unknown): boolean {
   const raw = String(value ?? '').trim();
   return Boolean(raw) && normalizeContentType(raw) === raw;
 }

@@ -3,8 +3,8 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
-import { auditFixture } from '../tools/fixture-audit.mjs';
-import { generateFixture } from '../tools/fixture-snapshot.mjs';
+import { auditFixture } from '../tools/fixture-audit.ts';
+import { generateFixture } from '../tools/fixture-snapshot.ts';
 import { createLargeSyntheticSource } from './helpers/fixture-large-source.ts';
 
 const SLOW = process.env.FIXTURE_PERF !== '1';

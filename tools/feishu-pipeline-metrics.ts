@@ -1,26 +1,83 @@
 // feishu-pipeline metrics：只读统计任务目录，输出 Lead Time、阶段耗时、返工与门禁数据。
-// 由 feishu-pipeline.mjs 动态加载；不写任何文件。
+// 由 feishu-pipeline.ts 动态加载；不写任何文件。
 import fs from 'node:fs';
 import path from 'node:path';
 
 const ROLES = ['product', 'ui', 'dev', 'test', 'deploy'];
 
-function quantile(values, p) {
+interface RawStage {
+  status?: string;
+  started_at_ms?: number;
+  finished_at_ms?: number;
+  agent_runs?: number;
+}
+
+interface RawAgentRun {
+  role?: string;
+}
+
+interface RawRework {
+  category?: string;
+}
+
+interface RawState {
+  created_at?: string;
+  closed_at?: string;
+  status?: string;
+  stages?: Record<string, RawStage>;
+  agent_runs?: RawAgentRun[];
+  rework?: RawRework[];
+}
+
+interface StageMetrics {
+  status?: string;
+  minutes: number | null;
+  runs: number;
+}
+
+interface TaskMetrics {
+  task: string;
+  created: string;
+  closed: boolean;
+  lead: number | null;
+  stages: Record<string, StageMetrics>;
+  rework: RawRework[];
+  gateRuns: number;
+}
+
+interface StageAggregate {
+  medianMin: number | null;
+  multiRunPct: number | null;
+  skippedPct: number | null;
+}
+
+export interface PipelineMetrics {
+  tasks: number;
+  closed: number;
+  leadHours: { p50: number | null; p90: number | null };
+  reworkTaskPct: number | null;
+  reworkTotal: number;
+  reworkByCategory: Record<string, number>;
+  gateRuns: number;
+  stages: Record<string, StageAggregate>;
+}
+
+function quantile(values: Array<number | null>, p: number): number | null {
   const a = values.filter((v) => Number.isFinite(v)).sort((x, y) => x - y);
   if (!a.length) return null;
   return a[Math.min(a.length - 1, Math.round(p * (a.length - 1)))];
 }
 
-function readTask(dir, name) {
+function readTask(dir: string, name: string): TaskMetrics | null {
   const full = path.join(dir, name);
-  let state;
+  let state: RawState;
   try {
     state = JSON.parse(fs.readFileSync(path.join(full, 'state.json'), 'utf8'));
   } catch {
     return null;
   }
   const files = fs.readdirSync(full);
-  const stages = {};
+  const stages: Record<string, StageMetrics> = {};
   for (const role of ROLES) {
     const st = state.stages?.[role] || {};
     const dur =
@@ -46,7 +103,10 @@ function readTask(dir, name) {
   };
 }
 
-export function collectMetrics(dir, { last = 30 } = {}) {
+export function collectMetrics(
+  dir: string,
+  { last = 30 }: { last?: number } = {},
+): PipelineMetrics {
   const tasks = fs
     .readdirSync(dir)
     .filter((n) => /^\d{14}-/.test(n))
@@ -56,7 +116,7 @@ export function collectMetrics(dir, { last = 30 } = {}) {
     .slice(-last);
   const closed = tasks.filter((t) => t.closed);
   const leads = closed.map((t) => t.lead);
-  const stages = {};
+  const stages: Record<string, StageAggregate> = {};
   for (const role of ROLES) {
     const done = tasks.filter((t) => t.stages[role].status === 'done');
     stages[role] = {
@@ -74,7 +134,7 @@ export function collectMetrics(dir, { last = 30 } = {}) {
         : null,
     };
   }
-  const categories = {};
+  const categories: Record<string, number> = {};
   for (const t of tasks) {
     for (const r of t.rework) {
       const c = r.category || '未分类';
@@ -95,9 +155,12 @@ export function collectMetrics(dir, { last = 30 } = {}) {
   };
 }
 
-const fmt = (v, digits = 1) => (v == null ? '-' : Number(v).toFixed(digits));
+const fmt = (v: unknown, digits = 1) => (v == null ? '-' : Number(v).toFixed(digits));
 
-export function printMetrics(dir, { last = 30, json = false } = {}) {
+export function printMetrics(
+  dir: string,
+  { last = 30, json = false }: { last?: number; json?: boolean } = {},
+): void {
   if (!fs.existsSync(dir)) {
     console.log(`没有流水线目录：${dir}`);
     return;

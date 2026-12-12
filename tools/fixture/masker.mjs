@@ -1,13 +1,13 @@
 // 表级脱敏调度：逐行取新值、按 rowid 回写、汇总统计，并做密文/口令兜底。
-import { TABLE_NAMES } from './constants.mjs';
-import { assertMatrixCoverage, clearValueForColumn, expectedColumnSet } from './column-policy.mjs';
-import { encryptWithKey, looksLikeV1Ciphertext } from './crypto.mjs';
-import { buildConsistency } from './consistency.mjs';
+import { TABLE_NAMES } from './constants.ts';
+import { assertMatrixCoverage, clearValueForColumn, expectedColumnSet } from './column-policy.ts';
+import { encryptWithKey, looksLikeV1Ciphertext } from './crypto.ts';
+import { buildConsistency } from './consistency.ts';
 import {
   maskAggregateTvboxCache,
   maskAggregateVersions,
   maskAggregates,
-} from './mask-aggregates.mjs';
+} from './mask-aggregates.ts';
 import {
   maskAuditLog,
   maskAccessLog,
@@ -15,7 +15,7 @@ import {
   maskNotificationDelivery,
   maskNotificationEventState,
 } from './mask-notifications-logs.mjs';
-import { maskFamilyService, maskFamilyServiceCheck } from './mask-family.mjs';
+import { maskFamilyService, maskFamilyServiceCheck } from './mask-family.ts';
 import {
   maskHost,
   maskHostInstallLink,

@@ -7,14 +7,14 @@ import path from 'node:path';
 import test from 'node:test';
 import { Database } from 'node:sqlite';
 import { createSyntheticSource } from './helpers/fixture-source.ts';
-import { generateFixture } from '../tools/fixture-snapshot.mjs';
+import { generateFixture } from '../tools/fixture-snapshot.ts';
 import {
   MASKING_RULES_VERSION,
   SCAN_PATTERNS_VERSION,
   TOOL_VERSION,
-} from '../tools/fixture/constants.mjs';
-import { PUBLIC_MIME_TYPES } from '../tools/fixture/content-type.mjs';
-import { mapQueryKey, sanitizeUrl } from '../tools/fixture/deterministic.mjs';
+} from '../tools/fixture/constants.ts';
+import { PUBLIC_MIME_TYPES } from '../tools/fixture/content-type.ts';
+import { mapQueryKey, sanitizeUrl } from '../tools/fixture/deterministic.ts';
 import { buildMultiMatcher } from '../tools/fixture/multi-match.mjs';
 import { emptyScan, scanTextValues } from '../tools/fixture/scan.mjs';
 import {

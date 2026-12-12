@@ -1,13 +1,19 @@
 // family_services / family_service_checks 的脱敏。
-import { sanitizeHost } from './deterministic.mjs';
+import { sanitizeHost } from './deterministic.ts';
 import { mapNameColumn, newOutput, setColumn } from './mask-helpers.mjs';
 
-function syntheticFamilyUrl(host) {
+export interface FamilyMaskContext {
+  consistency: { mapKnownName(value: unknown, seed?: string): string };
+  bumpClass(name: string): void;
+  encrypt(plain: unknown): string;
+}
+
+function syntheticFamilyUrl(host: unknown): string {
   const target = host || 'service.example.test';
   return `https://${target}/fixture`;
 }
 
-export function maskFamilyService(row, ctx) {
+export function maskFamilyService(row: Record<string, unknown>, ctx: FamilyMaskContext): unknown {
   const out = newOutput();
   mapNameColumn(row, out, 'name', `family-name:${row.id}`, ctx);
   mapNameColumn(row, out, 'group_name', `family-group:${row.id}`, ctx);
@@ -25,6 +31,6 @@ export function maskFamilyService(row, ctx) {
   return out;
 }
 
-export function maskFamilyServiceCheck() {
+export function maskFamilyServiceCheck(): unknown {
   return newOutput();
 }

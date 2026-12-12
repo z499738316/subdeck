@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { Database } from 'node:sqlite';
 import { buildMultiMatcher } from '../tools/fixture/multi-match.mjs';
-import { STRUCTURED_COLUMNS } from '../tools/fixture/constants.mjs';
+import { STRUCTURED_COLUMNS } from '../tools/fixture/constants.ts';
 import { EXPECTED_COLUMNS } from '../tools/fixture/schema-columns.mjs';
 import {
   emptyScan,
@@ -17,7 +17,7 @@ import {
   buildSensitiveMatchers,
   countSensitiveEquality,
 } from '../tools/fixture/sensitive-equality.mjs';
-import { generateFixture } from '../tools/fixture-snapshot.mjs';
+import { generateFixture } from '../tools/fixture-snapshot.ts';
 import { createSyntheticSource } from './helpers/fixture-source.ts';
 
 type MultiMatcher = ReturnType<typeof buildMultiMatcher>;

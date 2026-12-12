@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // C1：脱敏夹具算法化审计（只读）。只输出表/列/id/键名/计数/长度/布尔，绝不输出原值。
-// 用法：node tools/fixture-audit.mjs --db .testdata/subdeck.db [--manifest .testdata/manifest.json]
+// 用法：node tools/fixture-audit.ts --db .testdata/subdeck.db [--manifest .testdata/manifest.json]
 // 退出码：0 通过；1 参数/读取错误；2 审计发现违规。
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { Database } from 'node:sqlite';
+import type { AuditKey, AuditViolation } from './fixture/audit-json.ts';
 import {
   checkCiphertexts,
   checkGit,
@@ -18,34 +19,93 @@ import {
   checkTables,
   checkTmpDirs,
   checkUndeclared,
-} from './fixture/audit-checks.mjs';
+} from './fixture/audit-checks.ts';
+import type { AuditDeps, ManifestBindingInput } from './fixture/audit-checks.ts';
 import {
   auditAiEndpoints,
   auditFixtureShapes,
   auditJsonContent,
   auditRawContent,
   auditSettingsValues,
-} from './fixture/audit-content.mjs';
-import { auditPreservedColumns } from './fixture/audit-preserve.mjs';
+} from './fixture/audit-content.ts';
+import { auditPreservedColumns } from './fixture/audit-preserve.ts';
+import type { FixtureManifest } from './fixture/manifest.ts';
 import { listToolTmpDirs } from './fixture/tmp-dirs.mjs';
 
 export const EXIT_OK = 0;
 export const EXIT_USAGE = 1;
 export const EXIT_AUDIT = 2;
 
+export interface AuditOptions {
+  dbPath?: string;
+  outDir?: string;
+  manifestPath?: string;
+  allowManifestOutside?: boolean;
+  deps?: AuditDeps;
+}
+
+export interface AuditReport {
+  ok: boolean;
+  exit_code: number;
+  db: { file: string; bytes: number };
+  checks: Record<string, { ok: boolean }>;
+  violations: Array<{ check: string; category: string } & Record<string, unknown>>;
+  unknown_keys: unknown[];
+}
+
+interface AggregatedViolation {
+  table: string;
+  column: string;
+  category?: string;
+  key?: string;
+  count: number;
+  ids: unknown[];
+  max_length: number;
+}
+
+interface AggregatedKey {
+  table: string;
+  column: string;
+  key: string;
+  length: number;
+  hash_prefix: string;
+  count: number;
+  ids: unknown[];
+}
+
+interface CiphertextCheck {
+  ok: boolean;
+  skipped: boolean;
+  reason?: string | null;
+  v1_undecryptable_with_fixture_key?: number;
+  v1_decrypted_non_sentinel?: number;
+}
+
+interface ManifestCheckView {
+  ok: boolean;
+  fields: Record<string, unknown>;
+  present?: boolean;
+  binding_error?: string | null;
+}
+
+type AddViolation = (check: string, category: string, extra?: Record<string, unknown>) => void;
+
 class AuditError extends Error {
-  constructor(code, exitCode = EXIT_USAGE) {
+  code: string;
+  exitCode: number;
+
+  constructor(code: string, exitCode = EXIT_USAGE) {
     super(code);
     this.code = code;
     this.exitCode = exitCode;
   }
 }
 
-function aggregateViolations(list) {
-  const map = new Map();
+function aggregateViolations(list: AuditViolation[]): AggregatedViolation[] {
+  const map = new Map<string, AggregatedViolation>();
   for (const item of list) {
     const id = [item.table, item.column, item.category, item.key || ''].join('|');
-    const entry = map.get(id) || {
+    const entry: AggregatedViolation = map.get(id) || {
       table: item.table,
       column: item.column,
       category: item.category,
@@ -68,11 +128,11 @@ function aggregateViolations(list) {
   );
 }
 
-function aggregateKeys(list) {
-  const map = new Map();
+function aggregateKeys(list: AuditKey[]): AggregatedKey[] {
+  const map = new Map<string, AggregatedKey>();
   for (const item of list) {
     const id = `${item.table}.${item.column}.${item.key}`;
-    const entry = map.get(id) || {
+    const entry: AggregatedKey = map.get(id) || {
       table: item.table,
       column: item.column,
       key: item.key,
@@ -90,7 +150,7 @@ function aggregateKeys(list) {
   );
 }
 
-function defaultGitIgnored(target, cwd) {
+function defaultGitIgnored(target: string, cwd: string): number | null {
   const result = spawnSync('git', ['check-ignore', '--quiet', '--', target], {
     cwd,
     encoding: 'utf8',
@@ -99,7 +159,7 @@ function defaultGitIgnored(target, cwd) {
   return result.status;
 }
 
-function defaultGitStatus(target, cwd) {
+function defaultGitStatus(target: string, cwd: string): string | null {
   const result = spawnSync('git', ['status', '--porcelain', '--', target], {
     cwd,
     encoding: 'utf8',
@@ -108,7 +168,7 @@ function defaultGitStatus(target, cwd) {
   return result.stdout;
 }
 
-function readManifest(manifestPath, required) {
+function readManifest(manifestPath: string, required: boolean): FixtureManifest | null {
   try {
     if (fs.lstatSync(manifestPath).isSymbolicLink()) {
       throw new AuditError('manifest_symlink', EXIT_AUDIT);
@@ -126,9 +186,9 @@ function readManifest(manifestPath, required) {
   }
 }
 
-function buildDeps(options, outDir, dbPath) {
+function buildDeps(options: AuditOptions, outDir: string, dbPath: string): AuditDeps {
   const cwd = path.dirname(outDir);
-  const injected = options.deps || {};
+  const injected: AuditDeps = options.deps || {};
   return {
     gitIgnored: injected.gitIgnored || (() => defaultGitIgnored(dbPath, cwd)),
     gitStatusShort: injected.gitStatusShort || (() => defaultGitStatus(outDir, cwd)),
@@ -136,13 +196,19 @@ function buildDeps(options, outDir, dbPath) {
   };
 }
 
-function collect(deps, outDir) {
+function collect(
+  deps: AuditDeps,
+  outDir: string,
+): {
+  git: ReturnType<typeof checkGit>;
+  tmp: ReturnType<typeof checkTmpDirs>;
+} {
   const git = checkGit(deps);
   const tmp = checkTmpDirs(deps, outDir);
   return { git, tmp };
 }
 
-function baseReport(dbPath) {
+function baseReport(dbPath: string): AuditReport {
   return {
     ok: true,
     exit_code: EXIT_OK,
@@ -153,7 +219,7 @@ function baseReport(dbPath) {
   };
 }
 
-function openAuditedDb(dbPath) {
+function openAuditedDb(dbPath: string): Database {
   let stat;
   try {
     stat = fs.lstatSync(dbPath);
@@ -171,7 +237,17 @@ function openAuditedDb(dbPath) {
   }
 }
 
-function buildChecks(db, context) {
+function buildChecks(
+  db: Database,
+  context: {
+    dbPath: string;
+    manifestPath: string;
+    outDir: string;
+    manifest: FixtureManifest | null;
+    deps: AuditDeps;
+    allowManifestOutside: boolean;
+  },
+): { checks: ReturnType<typeof assembleChecks>; unknownKeys: AggregatedKey[] } {
   const { dbPath, manifestPath, outDir, manifest, deps, allowManifestOutside } = context;
   const structure = buildStructureChecks(db, manifest);
   const { binding, manifestCheck } = buildManifestChecks({
@@ -183,7 +259,7 @@ function buildChecks(db, context) {
   });
   const permissions = checkPermissions({ dbPath, manifestPath, outDir, manifest });
   const { git, tmp } = collect(deps, outDir);
-  const ciphertext = binding.key
+  const ciphertext: CiphertextCheck = binding.key
     ? { ...checkCiphertexts(db, binding.key), skipped: false }
     : { ok: false, skipped: true, reason: binding.reason || 'secret_key_missing' };
   const content = buildContentAudit(db);
@@ -199,7 +275,15 @@ function buildChecks(db, context) {
   return { checks, unknownKeys: content.unknownKeys };
 }
 
-function buildStructureChecks(db, manifest) {
+function buildStructureChecks(
+  db: Database,
+  manifest: FixtureManifest | null,
+): {
+  tables: ReturnType<typeof checkTables>;
+  rows: ReturnType<typeof checkRowCounts>;
+  integrity: ReturnType<typeof checkIntegrity>;
+  undeclared: ReturnType<typeof checkUndeclared>;
+} {
   return {
     tables: checkTables(db),
     rows: checkRowCounts(db, manifest),
@@ -208,7 +292,16 @@ function buildStructureChecks(db, manifest) {
   };
 }
 
-function buildManifestChecks({ manifest, dbPath, manifestPath, outDir, allowManifestOutside }) {
+function buildManifestChecks({
+  manifest,
+  dbPath,
+  manifestPath,
+  outDir,
+  allowManifestOutside,
+}: ManifestBindingInput & { manifest: FixtureManifest | null }): {
+  binding: ReturnType<typeof checkManifestBinding>;
+  manifestCheck: ManifestCheckView;
+} {
   const binding = checkManifestBinding({
     manifest,
     dbPath,
@@ -216,7 +309,7 @@ function buildManifestChecks({ manifest, dbPath, manifestPath, outDir, allowMani
     outDir,
     allowManifestOutside,
   });
-  const manifestCheck = manifest
+  const manifestCheck: ManifestCheckView = manifest
     ? checkManifestFields(manifest, dbPath)
     : { ok: false, fields: { present: false } };
   manifestCheck.present = Boolean(manifest);
@@ -226,7 +319,21 @@ function buildManifestChecks({ manifest, dbPath, manifestPath, outDir, allowMani
   return { binding, manifestCheck };
 }
 
-function buildContentAudit(db) {
+interface ContentAudit {
+  raw: ReturnType<typeof auditRawContent>;
+  json: ReturnType<typeof auditJsonContent>;
+  endpoints: ReturnType<typeof auditAiEndpoints>;
+  shapes: ReturnType<typeof auditFixtureShapes>;
+  preserved: ReturnType<typeof auditPreservedColumns>;
+  settingsValues: ReturnType<typeof auditSettingsValues>;
+  rawViolations: AggregatedViolation[];
+  jsonViolations: AggregatedViolation[];
+  preservedViolations: AggregatedViolation[];
+  settingsValueViolations: AggregatedViolation[];
+  unknownKeys: AggregatedKey[];
+}
+
+function buildContentAudit(db: Database): ContentAudit {
   const raw = auditRawContent(db);
   const json = auditJsonContent(db);
   const endpoints = auditAiEndpoints(db);
@@ -253,7 +360,15 @@ function buildContentAudit(db) {
   };
 }
 
-function assembleChecks(parts) {
+interface AssembleChecksInput extends ContentAudit {
+  structure: ReturnType<typeof buildStructureChecks>;
+  manifestCheck: ManifestCheckView;
+  permissions: ReturnType<typeof checkPermissions>;
+  git: ReturnType<typeof checkGit>;
+  tmp: ReturnType<typeof checkTmpDirs>;
+  ciphertext: CiphertextCheck;
+}
+function assembleChecks(parts: AssembleChecksInput) {
   const {
     structure,
     manifestCheck,
@@ -311,18 +426,28 @@ function assembleChecks(parts) {
   return checks;
 }
 
-function recordStructure(structure) {
+function recordStructure(structure: ReturnType<typeof buildStructureChecks>): {
+  ok: boolean;
+  tables: ReturnType<typeof checkTables>;
+  rows: ReturnType<typeof checkRowCounts>;
+  integrity: ReturnType<typeof checkIntegrity>;
+  undeclared: ReturnType<typeof checkUndeclared>;
+} {
   return {
     ...structure,
     ok: structure.tables.ok && structure.rows.ok && structure.integrity.ok,
   };
 }
 
-function recordKeyNames(unknownKeys) {
+function recordKeyNames(unknownKeys: AggregatedKey[]): {
+  ok: boolean;
+  count: number;
+  entries: AggregatedKey[];
+} {
   return { ok: unknownKeys.length === 0, count: unknownKeys.length, entries: unknownKeys };
 }
 
-export function auditFixture(options) {
+export function auditFixture(options: AuditOptions): AuditReport {
   const dbPath = path.resolve(String(options.dbPath || ''));
   const outDir = path.resolve(String(options.outDir || path.dirname(dbPath)));
   const manifestPath = path.resolve(
@@ -352,9 +477,12 @@ export function auditFixture(options) {
   }
 }
 
-function summarizeChecks(checks) {
-  const violations = [];
-  const add = (check, category, extra = {}) => violations.push({ check, category, ...extra });
+function summarizeChecks(
+  checks: ReturnType<typeof assembleChecks>,
+): Array<{ check: string; category: string } & Record<string, unknown>> {
+  const violations: Array<{ check: string; category: string } & Record<string, unknown>> = [];
+  const add: AddViolation = (check, category, extra = {}) =>
+    violations.push({ check, category, ...extra });
   summarizeStructureViolations(checks, add);
   summarizeManifestViolations(checks, add);
   summarizeAuxViolations(checks, add);
@@ -362,7 +490,10 @@ function summarizeChecks(checks) {
   return violations;
 }
 
-function summarizeStructureViolations(checks, add) {
+function summarizeStructureViolations(
+  checks: ReturnType<typeof assembleChecks>,
+  add: AddViolation,
+): void {
   if (!checks.structure.ok) {
     const { tables, rows, integrity } = checks.structure;
     if (!tables.ok) add('structure', 'tables', { missing: tables.missing, extra: tables.extra });
@@ -382,7 +513,10 @@ function summarizeStructureViolations(checks, add) {
   }
 }
 
-function summarizeManifestViolations(checks, add) {
+function summarizeManifestViolations(
+  checks: ReturnType<typeof assembleChecks>,
+  add: AddViolation,
+): void {
   if (!checks.manifest.ok) {
     add('manifest', 'fields', {
       failed: Object.entries(checks.manifest.fields || {})
@@ -393,7 +527,10 @@ function summarizeManifestViolations(checks, add) {
   }
 }
 
-function summarizeAuxViolations(checks, add) {
+function summarizeAuxViolations(
+  checks: ReturnType<typeof assembleChecks>,
+  add: AddViolation,
+): void {
   if (!checks.permissions.ok) {
     add('permissions', 'modes', {
       dir_mode: checks.permissions.dir_mode,
@@ -412,7 +549,10 @@ function summarizeAuxViolations(checks, add) {
     });
 }
 
-function summarizeContentViolations(checks, add) {
+function summarizeContentViolations(
+  checks: ReturnType<typeof assembleChecks>,
+  add: AddViolation,
+): void {
   if (!checks.ciphertext.ok) {
     add('ciphertext', checks.ciphertext.skipped ? 'skipped' : 'decrypt', {
       reason: checks.ciphertext.reason || undefined,
@@ -437,8 +577,15 @@ function summarizeContentViolations(checks, add) {
     add('fixture_shapes', 'hits', { count: checks.fixture_shapes.hits });
 }
 
-function parseArgs(argv) {
-  const options = { help: false };
+interface ParsedAuditArgs {
+  help: boolean;
+  allowManifestOutside?: boolean;
+  dbPath?: string;
+  manifestPath?: string;
+}
+
+function parseArgs(argv: string[]): ParsedAuditArgs {
+  const options: ParsedAuditArgs = { help: false };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--help' || arg === '-h') options.help = true;
@@ -456,10 +603,10 @@ function parseArgs(argv) {
 }
 
 const USAGE =
-  'usage: node tools/fixture-audit.mjs --db <db> [--manifest <manifest.json>] [--allow-manifest-outside] [--help]';
+  'usage: node tools/fixture-audit.ts --db <db> [--manifest <manifest.json>] [--allow-manifest-outside] [--help]';
 
-export function main(argv) {
-  let options;
+export function main(argv: string[]): number {
+  let options: ParsedAuditArgs;
   try {
     options = parseArgs(argv);
     if (options.help) {

@@ -97,7 +97,7 @@ npm ci
 npm run dev                 # 后端，长驻
 npm run dev:web             # 前端 Vite，长驻
 npm run typecheck:test      # 测试类型检查（tsconfig.test.json；批次 8a–8i 起 test/** 全部 .ts：373 个（323 用例 + 44 helpers + 6 fixtures），test/** 的 .js/.mjs 为 0）
-npm run typecheck:scripts   # scripts 类型检查（tsconfig.scripts.json；批次 9a 起 scripts/** 44 个 .ts：根 27 + lib 14 + contract 3，scripts/** 的 .js/.mjs 为 0）
+npm run typecheck:scripts   # scripts/tools 类型检查（tsconfig.scripts.json；批次 9a/9b 起 scripts/** 44 个 .ts + tools/** 23 个 .ts = program 67，tools 余留 18 个 .mjs 只载入不检查）
 npm test                    # 后端 node:test：先 build:backend，再用 dist loader 跑 dist（需先 build:web；发现 .test.js + .test.ts）
 npm run test:web            # 前端 Vitest
 npm run e2e                 # Playwright

@@ -11,9 +11,29 @@ import {
   sanitizeProxyUri,
   sanitizeUrl,
   sanitizeUrlTemplate,
-} from './deterministic.mjs';
-import { isSensitiveKey, normalizeKey } from './key-policy.mjs';
+} from './deterministic.ts';
+import { isSensitiveKey, normalizeKey } from './key-policy.ts';
 import { isStrictSentinel } from './sentinel.mjs';
+
+/** 脱敏上下文：调用方（masker）注入计数与一致性映射；测试可用空对象。 */
+export interface SanitizerConsistency {
+  mapKnownName(value: unknown, seed?: string): string;
+}
+
+export interface SanitizerContext {
+  consistency?: SanitizerConsistency;
+  bumpClass?(name: string): void;
+  allowedClear?(name: string): void;
+  note?(table: string, message: string): void;
+}
+
+// 类型层映射：脱敏后的 JSON 树按输入形状递归；叶子统一按 string 交叠，
+// 便于调用方直接做字符串/包含判断（运行期值不变，数字/布尔保持原值）。
+type Sanitized<T> = T extends readonly unknown[]
+  ? Sanitized<T[number]>[]
+  : T extends object
+    ? { [K in keyof T]: Sanitized<T[K]> }
+    : string;
 
 // 旧版按 `value|cwd|command` 判密；保留为显式集合，避免误伤同名字段。
 const LEGACY_SECRET_KEYS = new Set(['value', 'cwd', 'command']);
@@ -308,7 +328,7 @@ const FIXED_DECIMAL_RE = /^-?\d+(?:\.\d+)?$/;
 const ISO_DATE_TIME_RE =
   /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
 
-export function isFixedPreservedScalar(value) {
+export function isFixedPreservedScalar(value: unknown): boolean {
   const text = String(value ?? '');
   if (!text) return true;
   if (SAFE_ENUM_VALUES.has(text.toLowerCase())) return true;
@@ -319,7 +339,7 @@ export function isFixedPreservedScalar(value) {
 
 // 根/空键字符串没有语义键可依：只保留严格哨兵、纯 URL、纯 UA 与固定安全标量；
 // 其余（含 `Title https://...`、`Name user@...`）整值映射，禁止片段替换残留自由文本。
-function sanitizeRootString(value, seed) {
+function sanitizeRootString(value: string, seed: string): string {
   const text = String(value ?? '');
   if (!text) return text;
   const trimmed = text.trim();
@@ -330,26 +350,31 @@ function sanitizeRootString(value, seed) {
   return mapName(`${seed}:root`, text.length);
 }
 
-function isPreservedValue(key, value) {
+function isPreservedValue(key: string, value: unknown): boolean {
   if (SAFE_ENUM_VALUES.has(String(value).toLowerCase())) return true;
   if (!PRESERVE_KEYS.has(normalizeKey(key))) return false;
   return isFixedPreservedScalar(value);
 }
 
-function failClosedUnknown(value, key, seed, ctx) {
+function failClosedUnknown(
+  value: unknown,
+  key: string,
+  seed: string,
+  ctx: SanitizerContext,
+): string {
   ctx?.bumpClass?.('json_unknown_key');
   ctx?.allowedClear?.('json.unknown_key');
   return mapName(`${seed}:unknown:${normalizeKey(key)}`, String(value).length);
 }
 
-function sanitizeArgument(value, seed) {
+function sanitizeArgument(value: string, seed: string): string {
   const text = String(value ?? '');
   if (!text) return text;
   if (/https?:\/\//i.test(text)) return sanitizeUrl(text, seed);
   return mapSecret(`${seed}:arg`, 'arg');
 }
 
-function sanitizeKnownName(value, seed, ctx) {
+function sanitizeKnownName(value: string, seed: string, ctx: SanitizerContext): string {
   const text = String(value ?? '');
   if (!text) return text;
   return ctx.consistency.mapKnownName(text, seed);
@@ -362,7 +387,7 @@ const COOKIE_PAIR_RE = /^[^:\n]+=[^;\n]*(?:;\s*[^:\n=]+=[^;\n]*)*$/;
 const HEADER_NAME_TOKEN = "[!#$%&'*+\\-.^_`|~0-9A-Za-z]+";
 const HEADER_LINE_RE = new RegExp(`^(\\s*)(${HEADER_NAME_TOKEN})(\\s*:\\s*)(.*)$`);
 
-function sanitizeHeaderValue(name, value, seed) {
+function sanitizeHeaderValue(name: string, value: unknown, seed: string): string {
   const text = String(value ?? '').trim();
   if (!text || isStrictSentinel(text)) return text;
   if (/^user-agent$/i.test(name)) return mapUserAgent(`${seed}:${name}`, text);
@@ -370,7 +395,7 @@ function sanitizeHeaderValue(name, value, seed) {
   return mapSecret(`${seed}:${name}`, 'header');
 }
 
-function sanitizeHeader(value, seed, ctx) {
+function sanitizeHeader(value: string, seed: string, ctx: SanitizerContext): string {
   const text = String(value ?? '');
   const trimmed = text.trim();
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
@@ -408,12 +433,12 @@ function sanitizeHeader(value, seed, ctx) {
   return mapped.join('\n');
 }
 
-function sanitizePathWithQuery(value, seed) {
+function sanitizePathWithQuery(value: unknown, seed: string): string {
   const text = String(value || '');
   const index = text.indexOf('?');
   if (index < 0) return sanitizeApiPath(text, seed);
   const params = new URLSearchParams(text.slice(index + 1));
-  const pairs = [];
+  const pairs: string[] = [];
   let position = 0;
   for (const [key] of params) {
     // R9：query 键名默认 fail-closed 为 qk<8hex>，只保留 PUBLIC_QUERY_KEYS。
@@ -423,7 +448,13 @@ function sanitizePathWithQuery(value, seed) {
   return `${sanitizeApiPath(text.slice(0, index), seed)}?${pairs.join('&')}`;
 }
 
-function sanitizeString(value, key, seed, ctx, parentKey) {
+function sanitizeString(
+  value: string,
+  key: string,
+  seed: string,
+  ctx: SanitizerContext,
+  parentKey: string,
+): string {
   if (!value) return value;
   const normalized = normalizeKey(key);
   // 根/空键字符串没有语义键：整值映射，不再对自由文本做 URL/UA/邮箱片段替换。
@@ -463,7 +494,7 @@ function sanitizeString(value, key, seed, ctx, parentKey) {
   return failClosedUnknown(value, key, seed, ctx);
 }
 
-function sanitizeObjectKey(key, parentKey, seed) {
+function sanitizeObjectKey(key: string, parentKey: string, seed: string): string {
   if (parentKey === 'hosts') return sanitizeHost(key, `${seed}:hostkey`);
   if (/[一-鿿]/.test(key) || /^https?:\/\//i.test(key)) {
     return mapName(`${seed}:key`, key.length);
@@ -478,12 +509,16 @@ function sanitizeObjectKey(key, parentKey, seed) {
 }
 
 /** R3：query/queryParams/searchParams 键统一判定，供其他 JSON 列复用。 */
-export function isQueryObjectKey(key) {
+export function isQueryObjectKey(key: string): boolean {
   return QUERY_KEY_RE.test(normalizeKey(key));
 }
 
 // R3：query 统一 fail-closed 为 `{}`。键名本身也可能是自定义字段，值一律不保留。
-export function sanitizeQueryObject(value, seed, ctx) {
+export function sanitizeQueryObject(
+  value: unknown,
+  seed: string,
+  ctx: SanitizerContext,
+): Record<string, never> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     ctx?.bumpClass?.('json_query_non_object');
     ctx?.allowedClear?.('json.query');
@@ -493,9 +528,14 @@ export function sanitizeQueryObject(value, seed, ctx) {
 }
 
 // R5：id/ids 只允许数字、数字数组或严格哨兵；其他形状映射/清零并计数。
-function sanitizeIdValue(value, key, seed, ctx) {
+function sanitizeIdValue(
+  value: unknown,
+  key: string,
+  seed: string,
+  ctx: SanitizerContext,
+): unknown {
   const name = normalizeKey(key);
-  const reject = (length, index = '') => {
+  const reject = (length: number, index = '') => {
     ctx?.bumpClass?.('json_id_non_numeric');
     ctx?.allowedClear?.(`json.${name}`);
     return mapName(`${seed}:${name}${index}`, length);
@@ -515,7 +555,7 @@ function sanitizeIdValue(value, key, seed, ctx) {
   return 0;
 }
 
-function sanitizeModelIds(value, seed, ctx) {
+function sanitizeModelIds(value: unknown, seed: string, ctx: SanitizerContext): unknown[] {
   if (!Array.isArray(value)) {
     ctx?.bumpClass?.('json_model_ids_invalid');
     ctx?.allowedClear?.('json.modelIds');
@@ -529,13 +569,17 @@ function sanitizeModelIds(value, seed, ctx) {
   });
 }
 
-function sanitizeModelWeights(value, seed, ctx) {
+function sanitizeModelWeights(
+  value: unknown,
+  seed: string,
+  ctx: SanitizerContext,
+): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     ctx?.bumpClass?.('json_unknown_key');
     ctx?.allowedClear?.('json.modelWeights');
     return {};
   }
-  const out = {};
+  const out: Record<string, unknown> = {};
   for (const [key, item] of Object.entries(value)) {
     if (!/^\d+$/.test(key)) {
       ctx?.bumpClass?.('json_unknown_key');
@@ -555,7 +599,7 @@ function sanitizeModelWeights(value, seed, ctx) {
 }
 
 // R4：未知键数字不原样保留；布尔/null 仍可保留（由调用方提前返回）。
-function sanitizeNumber(value, key, seed, ctx) {
+function sanitizeNumber(value: number, key: string, seed: string, ctx: SanitizerContext): number {
   const name = normalizeKey(key);
   if (!Number.isFinite(value)) {
     ctx?.bumpClass?.('json_unknown_number');
@@ -568,7 +612,18 @@ function sanitizeNumber(value, key, seed, ctx) {
   return 0;
 }
 
-export function sanitizeJsonValue(value, seed, ctx, parentKey = '') {
+export function sanitizeJsonValue<T>(
+  value: T,
+  seed: string,
+  ctx?: SanitizerContext,
+  parentKey?: string,
+): Sanitized<T>;
+export function sanitizeJsonValue(
+  value: unknown,
+  seed: string,
+  ctx?: SanitizerContext,
+  parentKey = '',
+): unknown {
   if (value === null || value === undefined) return value;
   if (typeof value === 'boolean') return value;
   if (typeof value === 'number') return sanitizeNumber(value, parentKey, seed, ctx);
@@ -581,7 +636,7 @@ export function sanitizeJsonValue(value, seed, ctx, parentKey = '') {
         Object.keys(value).map((key) => [key, mapSecret(`${seed}:${key}`, 'header')]),
       );
     }
-    const out = {};
+    const out: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value)) {
       const normalized = normalizeKey(key);
       if (QUERY_KEY_RE.test(normalized)) {
@@ -622,7 +677,12 @@ export function sanitizeJsonValue(value, seed, ctx, parentKey = '') {
   return value;
 }
 
-export function sanitizeJsonText(raw, seed, ctx, fallback = '{}') {
+export function sanitizeJsonText(
+  raw: unknown,
+  seed: string,
+  ctx: SanitizerContext,
+  fallback = '{}',
+): { value: string; parsed: boolean } {
   const text = String(raw ?? '');
   if (!text.trim()) return { value: text, parsed: true };
   try {

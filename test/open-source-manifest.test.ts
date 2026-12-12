@@ -37,8 +37,8 @@ test('manifest：排除集 glob 命中内部路径且不误伤公开文件', () 
   const excluded = [
     `${internalPrefix}/pipeline/x/03-dev.md`,
     'docs/archive/old.md',
-    'tools/feishu-pipeline.mjs',
-    'tools/feishu-pipeline-metrics.mjs',
+    'tools/feishu-pipeline.ts',
+    'tools/feishu-pipeline-metrics.ts',
     'scripts/check-pipeline-artifacts.ts',
     'test/pipeline-gates.test.ts',
     'test/check-pipeline-artifacts.test.ts',

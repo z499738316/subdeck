@@ -5,9 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { Database } from 'node:sqlite';
-import { generateFixture } from '../tools/fixture-snapshot.mjs';
-import { sanitizeText } from '../tools/fixture/deterministic.mjs';
-import { sanitizeJsonValue } from '../tools/fixture/json-sanitize.mjs';
+import { generateFixture } from '../tools/fixture-snapshot.ts';
+import { sanitizeText } from '../tools/fixture/deterministic.ts';
+import { sanitizeJsonValue } from '../tools/fixture/json-sanitize.ts';
 import {
   addScanHits,
   emptyScan,

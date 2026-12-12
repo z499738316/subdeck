@@ -8,14 +8,14 @@ import test, { after, before } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createSyntheticSource } from './helpers/fixture-source.ts';
 import { buildChildEnv } from './helpers/fixture-instance.ts';
-import { FixtureError, generateFixture } from '../tools/fixture-snapshot.mjs';
-import { fileDigest } from '../tools/fixture/manifest.mjs';
+import { FixtureError, generateFixture } from '../tools/fixture-snapshot.ts';
+import { fileDigest } from '../tools/fixture/manifest.ts';
 import {
   TOOL_MARKER,
   TOOL_NAME,
   TOOL_VERSION,
   MASKING_RULES_VERSION,
-} from '../tools/fixture/constants.mjs';
+} from '../tools/fixture/constants.ts';
 import {
   BACKUP_PREFIX,
   MARKER_NAME,

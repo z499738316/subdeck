@@ -7,17 +7,17 @@ import path from 'node:path';
 import test from 'node:test';
 import { Database } from 'node:sqlite';
 import { createSyntheticSource } from './helpers/fixture-source.ts';
-import { generateFixture } from '../tools/fixture-snapshot.mjs';
-import { auditFixture, EXIT_OK } from '../tools/fixture-audit.mjs';
-import { PUBLIC_ENUM_COLUMNS, SENSITIVE_COLUMN_ACTIONS } from '../tools/fixture/constants.mjs';
-import { isCanonicalContentType, normalizeContentType } from '../tools/fixture/content-type.mjs';
-import { auditJsonValue } from '../tools/fixture/audit-json.mjs';
+import { generateFixture } from '../tools/fixture-snapshot.ts';
+import { auditFixture, EXIT_OK } from '../tools/fixture-audit.ts';
+import { PUBLIC_ENUM_COLUMNS, SENSITIVE_COLUMN_ACTIONS } from '../tools/fixture/constants.ts';
+import { isCanonicalContentType, normalizeContentType } from '../tools/fixture/content-type.ts';
+import { auditJsonValue } from '../tools/fixture/audit-json.ts';
 import {
   collectSensitiveSourceTokens,
   countSensitiveEquality,
 } from '../tools/fixture/sensitive-equality.mjs';
 import { addScanHits, emptyScan, scanTextValues } from '../tools/fixture/scan.mjs';
-import { sanitizeJsonValue } from '../tools/fixture/json-sanitize.mjs';
+import { sanitizeJsonValue } from '../tools/fixture/json-sanitize.ts';
 import { preservedColumnSet } from '../tools/fixture/preserve-columns.mjs';
 
 const SECRET = 'REALTOKEN1234567890ABCDEFGHIJKLMNOP';

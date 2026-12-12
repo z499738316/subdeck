@@ -1,5 +1,5 @@
 // notification_channels / deliveries / event_state 与 access_logs / audit_logs 的脱敏。
-import { UA_SIGNATURES } from './constants.mjs';
+import { UA_SIGNATURES } from './constants.ts';
 import {
   mapHash,
   mapIp,
@@ -8,15 +8,15 @@ import {
   mapUserAgent,
   sanitizeHost,
   sanitizeUrl,
-} from './deterministic.mjs';
+} from './deterministic.ts';
 import {
   SAFE_ENUM_VALUES,
   isQueryObjectKey,
   sanitizeJsonText,
   sanitizeQueryObject,
-} from './json-sanitize.mjs';
+} from './json-sanitize.ts';
 import { mapKnownNameColumn, mapNameColumn, newOutput, setColumn } from './mask-helpers.mjs';
-import { normalizeKey } from './key-policy.mjs';
+import { normalizeKey } from './key-policy.ts';
 import { isStrictSentinel } from './sentinel.mjs';
 
 const ROUTE_SEGMENTS = new Set([

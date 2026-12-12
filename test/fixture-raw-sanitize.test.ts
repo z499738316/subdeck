@@ -5,7 +5,7 @@ import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { Database } from 'node:sqlite';
 import { createSyntheticSource } from './helpers/fixture-source.ts';
-import { generateFixture } from '../tools/fixture-snapshot.mjs';
+import { generateFixture } from '../tools/fixture-snapshot.ts';
 import {
   OPML_FALLBACK,
   sanitizeOpmlContent,
@@ -21,7 +21,7 @@ import {
   countSensitiveEquality,
   collectSensitiveSourceTokens,
 } from '../tools/fixture/sensitive-equality.mjs';
-import { mapName } from '../tools/fixture/deterministic.mjs';
+import { mapName } from '../tools/fixture/deterministic.ts';
 
 type SyntheticSource = ReturnType<typeof createSyntheticSource>;
 type FakeCtx = {

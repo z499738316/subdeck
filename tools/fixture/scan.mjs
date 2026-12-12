@@ -6,10 +6,10 @@ import {
   STRUCTURED_COLUMNS,
   TABLE_NAMES,
   UA_SIGNATURES,
-} from './constants.mjs';
-import { decryptWithKey, looksLikeV1Ciphertext } from './crypto.mjs';
-import { SAFE_ENUM_VALUES } from './json-sanitize.mjs';
-import { isSensitiveKey, normalizeKey } from './key-policy.mjs';
+} from './constants.ts';
+import { decryptWithKey, looksLikeV1Ciphertext } from './crypto.ts';
+import { SAFE_ENUM_VALUES } from './json-sanitize.ts';
+import { isSensitiveKey, normalizeKey } from './key-policy.ts';
 import { isStrictSentinel } from './sentinel.mjs';
 
 export const LONG_HEX_EXEMPT = new Set(['holiday_cache.etag', 'mcp_tokens.token_prefix']);

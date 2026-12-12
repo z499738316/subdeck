@@ -1,8 +1,8 @@
 // C1 审计白名单：只判断“输出里的键名/值形状是否属于公开 schema”，不参与脱敏。
 // 键名清单来自 src 中实际写入这些 JSON 列的业务字段；新增业务字段时必须同步。
-import { isPublicModelName } from './deterministic.mjs';
-import { PRESERVE_KEYS, SAFE_ENUM_VALUES, isFixedPreservedScalar } from './json-sanitize.mjs';
-import { isSensitiveKey, normalizeKey } from './key-policy.mjs';
+import { isPublicModelName } from './deterministic.ts';
+import { PRESERVE_KEYS, SAFE_ENUM_VALUES, isFixedPreservedScalar } from './json-sanitize.ts';
+import { isSensitiveKey, normalizeKey } from './key-policy.ts';
 import { hostPartAllowed, isAllowedHost, pathValueSafe } from './scan.mjs';
 import { isStrictSentinel } from './sentinel.mjs';
 
@@ -363,12 +363,12 @@ export const KNOWN_JSON_KEYS = new Set([
 
 const MODEL_KEY_RE = /model/i;
 
-export function isModelKey(key) {
+export function isModelKey(key: unknown): boolean {
   return Boolean(key) && MODEL_KEY_RE.test(String(key));
 }
 
 /** 数字键（规则 id / 年份）与 annotations 的布尔注解键视为公开结构。 */
-export function isKnownJsonKey(key, parentKey = '') {
+export function isKnownJsonKey(key: unknown, parentKey = ''): boolean {
   const name = normalizeKey(key);
   if (!name) return false;
   if (/^\d+$/.test(name)) return true;
@@ -378,7 +378,7 @@ export function isKnownJsonKey(key, parentKey = '') {
 }
 
 /** 敏感键/模型键/未知键值的统一“可保留”判定；只接受哨兵、枚举、允许 host/路径。 */
-export function isSafeAuditValue(value, key = '') {
+export function isSafeAuditValue(value: unknown, key = ''): boolean {
   const text = String(value ?? '');
   if (!text) return true;
   if (isStrictSentinel(text)) return true;
@@ -400,7 +400,7 @@ export function isSafeAuditValue(value, key = '') {
  * 固定日期/数字字符串或允许的 host/路径。自由文本、未知英文/拼音词、
  * 真实 URL/IP/UA/邮箱/短 token 一律返回 false，由调用方计违规并 fail-closed。
  */
-export function isSafePreservedValue(value) {
+export function isSafePreservedValue(value: unknown): boolean {
   const text = String(value ?? '');
   if (!text) return true;
   return isFixedPreservedScalar(text) || isSafeAuditValue(text);

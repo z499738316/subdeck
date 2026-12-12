@@ -7,9 +7,9 @@ import { Database } from 'node:sqlite';
 import type { SQLInputValue } from 'node:sqlite';
 import { createSyntheticSource } from './helpers/fixture-source.ts';
 import { insert } from './helpers/fixture-synthetic-insert.ts';
-import { generateFixture } from '../tools/fixture-snapshot.mjs';
-import { createToolNameMapper } from '../tools/fixture/consistency.mjs';
-import { digest } from '../tools/fixture/deterministic.mjs';
+import { generateFixture } from '../tools/fixture-snapshot.ts';
+import { createToolNameMapper } from '../tools/fixture/consistency.ts';
+import { digest } from '../tools/fixture/deterministic.ts';
 import { isStrictSentinel } from '../tools/fixture/sentinel.mjs';
 
 type SyntheticSource = {

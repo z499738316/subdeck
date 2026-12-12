@@ -10,10 +10,11 @@ import {
   TABLE_NAMES,
   TOOL_MARKER,
   TOOL_NAME,
-} from './fixture/constants.mjs';
-import { assertMatrixCoverage, assertSourceSchema } from './fixture/column-policy.mjs';
-import { generateFixtureKey } from './fixture/crypto.mjs';
-import { buildManifest, fileDigest, writeManifest } from './fixture/manifest.mjs';
+} from './fixture/constants.ts';
+import { assertMatrixCoverage, assertSourceSchema } from './fixture/column-policy.ts';
+import { generateFixtureKey } from './fixture/crypto.ts';
+import type { FixtureManifest } from './fixture/manifest.ts';
+import { buildManifest, fileDigest, writeManifest } from './fixture/manifest.ts';
 import { maskDatabase } from './fixture/masker.mjs';
 import {
   PathSafetyError,
@@ -42,15 +43,86 @@ const EXIT_OUTPUT_EXISTS = 2;
 const EXIT_VERIFY = 3;
 const ALLOWED_OUT_ENTRIES = new Set(['subdeck.db', 'secret.key', 'manifest.json']);
 
+type MaskDatabaseResult = ReturnType<typeof maskDatabase>;
+
+export interface FixtureScanReport extends Record<string, number> {
+  hits: number;
+}
+
+export interface FixtureVerifyProfile {
+  stats: { rows: number; text_cells: number; [key: string]: unknown };
+  timings_ms: { output_scan: number; total: number; [key: string]: unknown };
+  token_counts?: unknown;
+  [key: string]: unknown;
+}
+
+export interface FixtureVerifyReport {
+  ok: boolean;
+  errors: string[];
+  row_counts: Record<string, number>;
+  source_row_counts: Record<string, number>;
+  table_count?: number;
+  integrity_check: string;
+  foreign_key_check: number;
+  scan: FixtureScanReport;
+  undeclared_columns: number;
+  undeclared_dirty_values: number;
+  sensitive_equality_hits: number;
+  sensitive_equality_columns?: unknown;
+  profile?: FixtureVerifyProfile;
+}
+
+export interface GeneratedFixture {
+  out: string;
+  manifest: FixtureManifest;
+  report: FixtureVerifyReport;
+  manifestPath: string;
+}
+
+export interface GenerateFixtureOptions {
+  source?: string;
+  out?: string;
+  manifestPath?: string;
+  force?: boolean;
+  quiet?: boolean;
+  logger?: (line: string) => void;
+}
+
+export interface ParsedFixtureArgs {
+  force: boolean;
+  quiet: boolean;
+  help?: boolean;
+  source?: string;
+  out?: string;
+  manifestPath?: string;
+  [key: string]: unknown;
+}
+
+interface FixtureBuildContext {
+  sourcePath: string;
+  out: string;
+  manifestPath: string;
+  relative: string;
+  quiet: boolean;
+  profile: boolean;
+  logger: (line: string) => void;
+  sourceShaBefore: string;
+  sourceDb: Database;
+  staging: string | null;
+  force: boolean;
+}
+
 export class FixtureError extends Error {
-  constructor(message, exitCode = EXIT_USAGE) {
+  exitCode: number;
+
+  constructor(message: string, exitCode = EXIT_USAGE) {
     super(message);
     this.name = 'FixtureError';
     this.exitCode = exitCode;
   }
 }
 
-function safePath(raw, options) {
+function safePath(raw: string, options: { label: string; mustExist?: boolean }): string {
   try {
     return resolveSafePath(raw, options);
   } catch (err) {
@@ -59,12 +131,12 @@ function safePath(raw, options) {
   }
 }
 
-function integrityValue(db) {
+function integrityValue(db: Database): string {
   const row = db.prepare('PRAGMA integrity_check').get();
   return String(Object.values(row || {})[0] ?? '');
 }
 
-function rejectLiveJournal(sourcePath) {
+function rejectLiveJournal(sourcePath: string): void {
   for (const suffix of ['-wal', '-shm', '-journal']) {
     const sidecar = `${sourcePath}${suffix}`;
     if (!fs.existsSync(sidecar)) continue;
@@ -74,7 +146,7 @@ function rejectLiveJournal(sourcePath) {
   }
 }
 
-function isToolManifestFile(file) {
+function isToolManifestFile(file: string): boolean {
   try {
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
     return (
@@ -91,7 +163,7 @@ function isToolManifestFile(file) {
  * --force 只允许覆盖本工具生成的目录：
  * manifest 的 name/marker/rules 版本匹配，且目录里没有用户混合文件。
  */
-function assertForceable(out) {
+function assertForceable(out: string): void {
   const entries = fs.readdirSync(out);
   const extras = entries.filter((name) => !ALLOWED_OUT_ENTRIES.has(name));
   for (const name of extras) {
@@ -113,7 +185,7 @@ function assertForceable(out) {
   }
 }
 
-function moveDirectory(source, target) {
+function moveDirectory(source: string, target: string): void {
   try {
     fs.renameSync(source, target);
     return;
@@ -124,7 +196,7 @@ function moveDirectory(source, target) {
   fs.rmSync(source, { recursive: true, force: true });
 }
 
-function copyStagingFiles(staging, target) {
+function copyStagingFiles(staging: string, target: string): void {
   fs.mkdirSync(target, { mode: 0o700 });
   for (const entry of fs.readdirSync(staging)) {
     if (entry === MARKER_NAME) continue;
@@ -135,14 +207,14 @@ function copyStagingFiles(staging, target) {
 }
 
 /** 原子发布：暂存/备份都在仓库外，仓库内只出现脱敏后的 publish 目录。 */
-function publishStaging(staging, out, force) {
+function publishStaging(staging: string, out: string, force: boolean): void {
   if (fs.existsSync(out)) {
     if (!force) throw new FixtureError('输出目录已存在', EXIT_OUTPUT_EXISTS);
     assertForceable(out);
   }
   const publish = `${out}.tmp-${process.pid}-${randomSuffix()}`;
-  let backupRoot = null;
-  let backupDir = null;
+  let backupRoot: string | null = null;
+  let backupDir: string | null = null;
   try {
     copyStagingFiles(staging, publish);
     if (fs.existsSync(out)) {
@@ -165,19 +237,19 @@ function publishStaging(staging, out, force) {
   }
 }
 
-function cleanupDatabaseSidecars(dir) {
+function cleanupDatabaseSidecars(dir: string): void {
   for (const name of fs.readdirSync(dir)) {
     if (/\.db-(wal|shm|journal)$/.test(name)) fs.rmSync(path.join(dir, name), { force: true });
   }
 }
 
-function openSource(sourcePath) {
+function openSource(sourcePath: string): Database {
   const db = new Database(sourcePath, { readOnly: true });
   db.exec('PRAGMA query_only=ON');
   return db;
 }
 
-function precheckSource(db) {
+function precheckSource(db: Database): Record<string, number> {
   assertMatrixCoverage();
   if (integrityValue(db) !== 'ok') throw new FixtureError('源库 integrity_check 非 ok');
   const tables = countBusinessTables(db);
@@ -198,7 +270,17 @@ function buildAndVerify({
   logger,
   quiet,
   profile,
-}) {
+}: {
+  sourcePath: string;
+  staging: string;
+  sourceDb: Database;
+  outputDb: Database;
+  sourceRowCounts: Record<string, number>;
+  sourceShaBefore: string;
+  logger: (line: string) => void;
+  quiet: boolean;
+  profile: boolean;
+}): { key: Buffer; keyPath: string; masking: MaskDatabaseResult; report: FixtureVerifyReport } {
   outputDb.exec('PRAGMA journal_mode=DELETE');
   try {
     outputDb.exec('PRAGMA wal_checkpoint(TRUNCATE)');
@@ -212,14 +294,16 @@ function buildAndVerify({
   // VACUUM 重建文件，避免 free page 里残留源库原始页。
   outputDb.exec('VACUUM');
   const sourceShaAfter = fileDigest(sourcePath).sha256;
-  const report = verifyFixture({
+  const report: FixtureVerifyReport = verifyFixture({
     sourceDb,
     outputDb,
     key,
     sourceShaBefore,
     sourceShaAfter,
     profile,
-    onProgress: quiet ? null : ({ rows }) => logger(`verify progress: rows=${rows}`),
+    onProgress: quiet
+      ? null
+      : ({ rows }: { rows: number }) => logger(`verify progress: rows=${rows}`),
   });
   if (!report.ok) {
     throw new FixtureError(`生成后校验失败：${report.errors.join('; ')}`, EXIT_VERIFY);
@@ -231,7 +315,11 @@ function buildAndVerify({
   return { key, keyPath, masking, report };
 }
 
-function selectManifestPath(options, out, sourcePath) {
+function selectManifestPath(
+  options: GenerateFixtureOptions,
+  out: string,
+  sourcePath: string,
+): { manifestPath: string; relative: string } {
   const defaultPath = path.join(out, 'manifest.json');
   if (!options.manifestPath) return { manifestPath: defaultPath, relative: 'manifest.json' };
   const manifestPath = safePath(options.manifestPath, { label: 'manifest 路径' });
@@ -248,7 +336,21 @@ function selectManifestPath(options, out, sourcePath) {
   return { manifestPath, relative };
 }
 
-function writeFixtureManifest({ staging, sourcePath, out, masking, report, relative }) {
+function writeFixtureManifest({
+  staging,
+  sourcePath,
+  out,
+  masking,
+  report,
+  relative,
+}: {
+  staging: string;
+  sourcePath: string;
+  out: string;
+  masking: MaskDatabaseResult;
+  report: FixtureVerifyReport;
+  relative: string;
+}): FixtureManifest {
   const dbPath = path.join(staging, 'subdeck.db');
   const keyPath = path.join(staging, 'secret.key');
   const sourceDigest = fileDigest(sourcePath);
@@ -290,11 +392,16 @@ function writeFixtureManifest({ staging, sourcePath, out, masking, report, relat
   return manifest;
 }
 
-function logTable(logger, table, rows, quiet) {
+function logTable(
+  logger: (line: string) => void,
+  table: string,
+  rows: number,
+  quiet: boolean,
+): void {
   if (!quiet) logger(`table ${table}: ${rows}`);
 }
 
-export function generateFixture(options) {
+export function generateFixture(options: GenerateFixtureOptions): GeneratedFixture {
   const sourcePath = safePath(options.source, { label: '源库', mustExist: true });
   if (!fs.statSync(sourcePath).isFile()) throw new FixtureError('源库不是文件');
   const out = safePath(options.out, { label: '输出目录' });
@@ -314,15 +421,28 @@ export function generateFixture(options) {
   return generateFixtureStaging(options, { sourcePath, out, manifestPath, relative });
 }
 
-function generateFixtureStaging(options, { sourcePath, out, manifestPath, relative }) {
-  const ctx = {
+function generateFixtureStaging(
+  options: GenerateFixtureOptions,
+  {
+    sourcePath,
+    out,
+    manifestPath,
+    relative,
+  }: {
+    sourcePath: string;
+    out: string;
+    manifestPath: string;
+    relative: string;
+  },
+): GeneratedFixture {
+  const ctx: FixtureBuildContext = {
     sourcePath,
     out,
     manifestPath,
     relative,
     quiet: Boolean(options.quiet),
     profile: process.env.FIXTURE_PROFILE === '1',
-    logger: options.logger || ((line) => process.stdout.write(`${line}\n`)),
+    logger: options.logger || ((line: string) => process.stdout.write(`${line}\n`)),
     sourceShaBefore: fileDigest(sourcePath).sha256,
     sourceDb: openSource(sourcePath),
     staging: null,
@@ -336,9 +456,9 @@ function generateFixtureStaging(options, { sourcePath, out, manifestPath, relati
   }
 }
 
-function runFixtureBuild(ctx) {
+function runFixtureBuild(ctx: FixtureBuildContext): GeneratedFixture {
   const { sourcePath, sourceDb, sourceShaBefore, logger, quiet, profile } = ctx;
-  let sourceRowCounts;
+  let sourceRowCounts: Record<string, number>;
   try {
     sourceRowCounts = precheckSource(sourceDb);
   } catch (err) {
@@ -390,8 +510,8 @@ function runFixtureBuild(ctx) {
   }
 }
 
-export function parseArgs(argv) {
-  const options = { force: false, quiet: false };
+export function parseArgs(argv: string[]): ParsedFixtureArgs {
+  const options: ParsedFixtureArgs = { force: false, quiet: false };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     if (arg === '--force') options.force = true;
@@ -410,12 +530,12 @@ export function parseArgs(argv) {
   return options;
 }
 
-function usage() {
-  return 'usage: node tools/fixture-snapshot.mjs --source <db> --out <dir> [--manifest <out/manifest.json>] [--force] [--quiet]';
+function usage(): string {
+  return 'usage: node tools/fixture-snapshot.ts --source <db> --out <dir> [--manifest <out/manifest.json>] [--force] [--quiet]';
 }
 
-function main(argv) {
-  let options;
+function main(argv: string[]): number {
+  let options: ParsedFixtureArgs;
   try {
     options = parseArgs(argv);
     if (options.help) {

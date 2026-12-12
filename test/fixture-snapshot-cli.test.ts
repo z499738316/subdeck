@@ -6,9 +6,9 @@ import test, { after, before } from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createSyntheticSource } from './helpers/fixture-source.ts';
-import { FixtureError, generateFixture, parseArgs } from '../tools/fixture-snapshot.mjs';
-import { fileDigest } from '../tools/fixture/manifest.mjs';
-import { TABLE_NAMES } from '../tools/fixture/constants.mjs';
+import { FixtureError, generateFixture, parseArgs } from '../tools/fixture-snapshot.ts';
+import { fileDigest } from '../tools/fixture/manifest.ts';
+import { TABLE_NAMES } from '../tools/fixture/constants.ts';
 
 type SyntheticSource = ReturnType<typeof createSyntheticSource>;
 
@@ -16,7 +16,7 @@ const script = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '..',
   'tools',
-  'fixture-snapshot.mjs',
+  'fixture-snapshot.ts',
 );
 let ctx: SyntheticSource;
 

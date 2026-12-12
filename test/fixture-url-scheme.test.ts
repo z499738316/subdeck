@@ -10,7 +10,7 @@ import {
   collectSensitiveSourceTokens,
   countSensitiveEquality,
 } from '../tools/fixture/sensitive-equality.mjs';
-import { generateFixture } from '../tools/fixture-snapshot.mjs';
+import { generateFixture } from '../tools/fixture-snapshot.ts';
 import { createSyntheticSource } from './helpers/fixture-source.ts';
 
 type SyntheticSource = ReturnType<typeof createSyntheticSource>;

@@ -5,9 +5,9 @@ import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { Database } from 'node:sqlite';
 import { createSyntheticSource } from './helpers/fixture-source.ts';
-import { FixtureError, generateFixture } from '../tools/fixture-snapshot.mjs';
-import { sanitizeJsonValue } from '../tools/fixture/json-sanitize.mjs';
-import { isSensitiveKey, normalizeKey } from '../tools/fixture/key-policy.mjs';
+import { FixtureError, generateFixture } from '../tools/fixture-snapshot.ts';
+import { sanitizeJsonValue } from '../tools/fixture/json-sanitize.ts';
+import { isSensitiveKey, normalizeKey } from '../tools/fixture/key-policy.ts';
 import { addScanHits, emptyScan, scanTextValues } from '../tools/fixture/scan.mjs';
 import { countSensitiveEquality } from '../tools/fixture/sensitive-equality.mjs';
 

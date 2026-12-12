@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Database } from 'node:sqlite';
 import { buildMultiMatcher } from '../tools/fixture/multi-match.mjs';
-import { generateFixtureKey } from '../tools/fixture/crypto.mjs';
+import { generateFixtureKey } from '../tools/fixture/crypto.ts';
 import { emptyScan, scanTextValues } from '../tools/fixture/scan.mjs';
 import {
   DENY_DOMAINS_ENV,

@@ -11,12 +11,12 @@ import type { ChildProcess } from 'node:child_process';
 import { Database } from 'node:sqlite';
 import type { SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { TOOL_NAME, TOOL_VERSION } from '../../tools/fixture/constants.mjs';
+import { TOOL_NAME, TOOL_VERSION } from '../../tools/fixture/constants.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const FIXTURE_DIR = path.join(root, '.testdata');
 export const FIXTURE_GENERATE_COMMAND =
-  'node tools/fixture-snapshot.mjs --source <P0 快照 subdeck.db> --out .testdata';
+  'node tools/fixture-snapshot.ts --source <P0 快照 subdeck.db> --out .testdata';
 
 // 清除继承的测试/服务前缀；显式传给子进程的变量在 buildChildEnv 之后设置，不受影响。
 const CLEAR_ENV_PREFIXES = ['SUBDECK_', 'SUBSTORE_', 'SUB_DECK_', 'FEISHU_'];

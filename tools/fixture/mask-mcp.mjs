@@ -1,6 +1,6 @@
 // MCP 相关 9 张表的脱敏。
-import { sha256Hex } from './crypto.mjs';
-import { mapHash, mapName, mapSecret, mapSlug, sanitizeHost } from './deterministic.mjs';
+import { sha256Hex } from './crypto.ts';
+import { mapHash, mapName, mapSecret, mapSlug, sanitizeHost } from './deterministic.ts';
 import { mapNameColumn, newOutput, parseJson, setColumn } from './mask-helpers.mjs';
 import { isStrictSentinel } from './sentinel.mjs';
 

@@ -1,6 +1,6 @@
 // 合成 35 表源库：只使用固定假哨兵，不包含任何真实数据。
 import { Database } from 'node:sqlite';
-import { encryptWithKey, sha256Hex, stableStringify } from '../../tools/fixture/crypto.mjs';
+import { encryptWithKey, sha256Hex, stableStringify } from '../../tools/fixture/crypto.ts';
 import { insert } from './fixture-synthetic-insert.ts';
 import { populateSyntheticRest } from './fixture-synthetic-rest.ts';
 

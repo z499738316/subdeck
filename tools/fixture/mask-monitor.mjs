@@ -1,5 +1,5 @@
 // 监控域（主机/服务）脱敏：token 与目标密文整体重加密，名称/分组按一致性映射。
-import { sanitizeHost } from './deterministic.mjs';
+import { sanitizeHost } from './deterministic.ts';
 import {
   mapNameColumn,
   newOutput,

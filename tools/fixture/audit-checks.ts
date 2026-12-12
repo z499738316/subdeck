@@ -1,6 +1,7 @@
 // C1 审计的结构/证据检查：表、行数、FK、未声明列、manifest、权限、gitignore、临时目录。
 import fs from 'node:fs';
 import path from 'node:path';
+import type { Database } from 'node:sqlite';
 import {
   MASKING_RULES_VERSION,
   SCAN_PATTERNS_VERSION,
@@ -9,12 +10,32 @@ import {
   TOOL_MARKER,
   TOOL_NAME,
   TOOL_VERSION,
-} from './constants.mjs';
-import { clearValueForColumn, expectedColumnSet } from './column-policy.mjs';
-import { fileDigest } from './manifest.mjs';
+} from './constants.ts';
+import { clearValueForColumn, expectedColumnSet } from './column-policy.ts';
+import type { FileDigestInfo, FixtureManifest } from './manifest.ts';
+import { fileDigest } from './manifest.ts';
 import { scanCiphertexts } from './scan.mjs';
 
-function modeOf(filePath) {
+export interface AuditDeps {
+  gitIgnored?: () => number | null;
+  gitStatusShort?: () => string | null;
+  listToolTmpDirs?: () => string[];
+  [key: string]: unknown;
+}
+
+interface ManifestCheck {
+  ok: boolean;
+  fields: Record<string, unknown>;
+  present?: boolean;
+  binding_error?: string | null;
+  tool_version?: string;
+  masking_rules_version?: string;
+  patterns_version?: string;
+  scan_hits?: number;
+  equality_hits?: number;
+}
+
+function modeOf(filePath: string): string | null {
   try {
     return (fs.statSync(filePath).mode & 0o777).toString(8);
   } catch {
@@ -22,13 +43,18 @@ function modeOf(filePath) {
   }
 }
 
-export function checkTables(db) {
-  const names = db
+export function checkTables(db: Database): {
+  ok: boolean;
+  table_count: number;
+  missing: string[];
+  extra: string[];
+} {
+  const names: string[] = db
     .prepare(
       "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
     )
     .all()
-    .map((row) => row.name);
+    .map((row) => String(row.name));
   const expected = TABLE_NAMES.slice().sort();
   const missing = expected.filter((table) => !names.includes(table));
   const extra = names.filter((table) => !expected.includes(table));
@@ -40,8 +66,11 @@ export function checkTables(db) {
   };
 }
 
-export function checkRowCounts(db, manifest) {
-  const actual = {};
+export function checkRowCounts(
+  db: Database,
+  manifest: FixtureManifest | null,
+): { ok: boolean; row_counts: Record<string, number>; mismatched: string[] } {
+  const actual: Record<string, number> = {};
   for (const table of TABLE_NAMES) {
     actual[table] = Number(
       db.prepare(`SELECT COUNT(*) AS n FROM "${table.replace(/"/g, '""')}"`).get().n,
@@ -54,7 +83,11 @@ export function checkRowCounts(db, manifest) {
   return { ok: Boolean(recorded) && mismatched.length === 0, row_counts: actual, mismatched };
 }
 
-export function checkIntegrity(db) {
+export function checkIntegrity(db: Database): {
+  ok: boolean;
+  integrity_check: string;
+  foreign_key_check: number;
+} {
   const integrity = String(
     Object.values(db.prepare('PRAGMA integrity_check').get() || {})[0] ?? '',
   );
@@ -66,25 +99,30 @@ export function checkIntegrity(db) {
   };
 }
 
-function undeclaredInfo(db, table) {
+function undeclaredInfo(db: Database, table: string): Array<Record<string, unknown>> {
   const expected = expectedColumnSet(table);
   return db
     .prepare(`PRAGMA table_info("${table.replace(/"/g, '""')}")`)
     .all()
-    .filter((info) => !expected.has(info.name));
+    .filter((info) => !expected.has(String(info.name)));
 }
 
-export function checkUndeclared(db) {
+export function checkUndeclared(db: Database): {
+  ok: boolean;
+  undeclared_columns: number;
+  undeclared_dirty: number;
+  tables: Array<{ table: string; column: string }>;
+} {
   let columns = 0;
   let dirty = 0;
-  const tables = [];
+  const tables: Array<{ table: string; column: string }> = [];
   for (const table of TABLE_NAMES) {
     for (const info of undeclaredInfo(db, table)) {
       columns += 1;
-      tables.push({ table, column: info.name });
+      tables.push({ table, column: String(info.name) });
       const expectedValue = clearValueForColumn(info);
       const statement = db.prepare(
-        `SELECT "${info.name.replace(/"/g, '""')}" AS value FROM "${table.replace(/"/g, '""')}"`,
+        `SELECT "${String(info.name).replace(/"/g, '""')}" AS value FROM "${table.replace(/"/g, '""')}"`,
       );
       for (const row of statement.iterate()) {
         const value = row.value;
@@ -99,7 +137,10 @@ export function checkUndeclared(db) {
 }
 
 // 不依赖列名：未声明/历史列里的 v1 密文也必须可解且明文为哨兵。
-export function checkCiphertexts(db, key) {
+export function checkCiphertexts(
+  db: Database,
+  key: Buffer,
+): { ok: boolean; v1_undecryptable_with_fixture_key: number; v1_decrypted_non_sentinel: number } {
   const scan = {
     v1_undecryptable_with_fixture_key: 0,
     v1_decrypted_non_sentinel: 0,
@@ -111,11 +152,14 @@ export function checkCiphertexts(db, key) {
   };
 }
 
-export function checkManifestFields(manifest, dbPath) {
-  const tool = manifest?.tool || {};
-  const masking = manifest?.masking || {};
-  const scan = manifest?.scan || {};
-  const output = manifest?.output?.db || {};
+export function checkManifestFields(
+  manifest: FixtureManifest | null,
+  dbPath: string,
+): ManifestCheck & { fields: Record<string, unknown> } {
+  const tool: Partial<FixtureManifest['tool']> = manifest?.tool || {};
+  const masking: Partial<FixtureManifest['masking']> = manifest?.masking || {};
+  const scan: Partial<FixtureManifest['scan']> = manifest?.scan || {};
+  const output: Partial<FixtureManifest['output']['db']> = manifest?.output?.db || {};
   const fields = {
     tool_name: tool.name === TOOL_NAME,
     tool_marker: tool.marker === TOOL_MARKER,
@@ -141,11 +185,11 @@ export function checkManifestFields(manifest, dbPath) {
   };
 }
 
-function isValidIsoDate(value) {
+function isValidIsoDate(value: unknown): boolean {
   return typeof value === 'string' && value.trim() !== '' && !Number.isNaN(Date.parse(value));
 }
 
-function isRegularFile(filePath) {
+function isRegularFile(filePath: string): boolean {
   try {
     const stat = fs.lstatSync(filePath);
     return stat.isFile() && !stat.isSymbolicLink();
@@ -154,7 +198,7 @@ function isRegularFile(filePath) {
   }
 }
 
-function sameRealDir(a, b) {
+function sameRealDir(a: string, b: string): boolean {
   try {
     return fs.realpathSync(a) === fs.realpathSync(b);
   } catch {
@@ -162,8 +206,16 @@ function sameRealDir(a, b) {
   }
 }
 
-function basenameOf(value) {
+function basenameOf(value: unknown): string {
   return typeof value === 'string' ? path.basename(value) : '';
+}
+
+export interface ManifestBindingInput {
+  manifest: FixtureManifest | null;
+  dbPath: string;
+  manifestPath: string;
+  outDir: string;
+  allowManifestOutside?: boolean;
 }
 
 /**
@@ -171,20 +223,21 @@ function basenameOf(value) {
  * 返回 { ok, fields, key, reason }；key 只有在全部 key 字段通过时才返回 Buffer。
  * 不输出 key 内容，只输出长度/布尔/错误类别。
  */
-export function checkManifestBinding({
-  manifest,
-  dbPath,
-  manifestPath,
-  outDir,
-  allowManifestOutside = false,
-}) {
+export interface ManifestBindingResult {
+  ok: boolean;
+  fields: Record<string, unknown>;
+  key: Buffer | null;
+  reason: string | null;
+}
+export function checkManifestBinding(input: ManifestBindingInput): ManifestBindingResult {
+  const { manifest, dbPath, manifestPath, outDir, allowManifestOutside = false } = input;
   if (!manifest) {
     return { ok: false, fields: { present: false }, key: null, reason: 'manifest_missing' };
   }
-  const output = manifest.output || {};
-  const outputDb = output.db || {};
-  const secretKey = output.secret_key || {};
-  const source = manifest.source || {};
+  const output: Partial<FixtureManifest['output']> = manifest.output || {};
+  const outputDb: Partial<FixtureManifest['output']['db']> = output.db || {};
+  const secretKey: Partial<FixtureManifest['output']['secret_key']> = output.secret_key || {};
+  const source: Partial<FixtureManifest['source']> = manifest.source || {};
   const keyFile = typeof secretKey.file === 'string' ? secretKey.file : '';
   const keyPath = keyFile ? path.join(outDir, path.basename(keyFile)) : '';
   const dbDigest = safeDigest(dbPath);
@@ -218,8 +271,8 @@ export function checkManifestBinding({
       basenameOf(keyFile) !== path.basename(manifestPath),
   };
   const failed = Object.entries(fields).find(([, ok]) => !ok);
-  let key = null;
-  let reason = failed ? failed[0] : null;
+  let key: Buffer | null = null;
+  let reason: string | null = failed ? failed[0] : null;
   if (!failed) {
     try {
       key = fs.readFileSync(keyPath);
@@ -231,7 +284,7 @@ export function checkManifestBinding({
   return { ok: !failed && Boolean(key), fields, key, reason };
 }
 
-function samePath(a, b) {
+function samePath(a: string, b: string): boolean {
   try {
     return fs.realpathSync(a) === fs.realpathSync(b);
   } catch {
@@ -239,7 +292,7 @@ function samePath(a, b) {
   }
 }
 
-function safeDigest(filePath) {
+function safeDigest(filePath: string): FileDigestInfo | null {
   try {
     return fileDigest(filePath);
   } catch {
@@ -247,10 +300,24 @@ function safeDigest(filePath) {
   }
 }
 
-export function checkPermissions({ dbPath, manifestPath, outDir, manifest }) {
+export interface PermissionInput {
+  dbPath: string;
+  manifestPath: string;
+  outDir: string;
+  manifest: FixtureManifest | null;
+}
+
+export function checkPermissions({ dbPath, manifestPath, outDir, manifest }: PermissionInput): {
+  ok: boolean;
+  dir_mode: string | null;
+  files: { db: string | null; manifest: string | null; secret_key?: string | null };
+} {
   const keyFile = manifest?.output?.secret_key?.file;
-  const files = { db: modeOf(dbPath), manifest: modeOf(manifestPath) };
-  if (keyFile) files.secret_key = modeOf(path.join(outDir, path.basename(keyFile)));
+  const files: { db: string | null; manifest: string | null; secret_key?: string | null } = {
+    db: modeOf(dbPath),
+    manifest: modeOf(manifestPath),
+  };
+  if (keyFile) files.secret_key = modeOf(path.join(outDir, path.basename(String(keyFile))));
   const dir = modeOf(outDir);
   return {
     ok:
@@ -260,7 +327,12 @@ export function checkPermissions({ dbPath, manifestPath, outDir, manifest }) {
   };
 }
 
-export function checkGit(deps) {
+export function checkGit(deps: AuditDeps): {
+  ok: boolean;
+  ignored: boolean;
+  status_clean: boolean;
+  error?: string;
+} {
   const ignored = deps.gitIgnored();
   const status = deps.gitStatusShort();
   return {
@@ -271,7 +343,7 @@ export function checkGit(deps) {
   };
 }
 
-function readSiblingDirs(parent, base) {
+function readSiblingDirs(parent: string, base: string): string[] {
   try {
     return fs
       .readdirSync(parent)
@@ -281,7 +353,10 @@ function readSiblingDirs(parent, base) {
   }
 }
 
-export function checkTmpDirs(deps, outDir) {
+export function checkTmpDirs(
+  deps: AuditDeps,
+  outDir: string,
+): { ok: boolean; tools: number; siblings: number } {
   const dirs = deps.listToolTmpDirs();
   const siblings = readSiblingDirs(path.dirname(outDir), path.basename(outDir));
   return {
@@ -291,7 +366,7 @@ export function checkTmpDirs(deps, outDir) {
   };
 }
 
-export function sensitiveColumnActions(table) {
+export function sensitiveColumnActions(table: string): Array<[string, string]> {
   const actions = SENSITIVE_COLUMN_ACTIONS[table] || {};
   return Object.entries(actions).filter(([, action]) => ['S', 'M', 'A'].includes(action));
 }

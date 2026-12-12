@@ -12,7 +12,7 @@
       "reason": "历史归档，不作为当前规范，可能含旧域名/路径"
     },
     {
-      "pattern": "tools/feishu-pipeline*.mjs",
+      "pattern": "tools/feishu-pipeline*.ts",
       "reason": "内部 AI 流水线状态机/统计 CLI，不随公开仓库发布"
     },
     {

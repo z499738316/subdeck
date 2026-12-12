@@ -19,6 +19,46 @@ import { GATE_DEV_STEPS, GATE_TEST_STEPS } from '../scripts/lib/gate-steps.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const TSC = path.join(ROOT, 'node_modules', '.bin', 'tsc');
+// 批次 9b：tools/** 23 个 .ts 纳入 typecheck:scripts（program 67），余留 18 个 .mjs 只载入。
+function assertToolsTypecheckProgram(
+  stdout: string,
+  scriptsConfig: { include: string[] },
+  scriptTsCount: number,
+): void {
+  assert.ok(scriptsConfig.include.includes('tools/**/*.ts'));
+  assert.ok(scriptsConfig.include.includes('tools/**/*.mjs'));
+  const toolFiles = stdout
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith(path.join(ROOT, 'tools') + path.sep));
+  const toolTs = toolFiles.filter((line) => line.endsWith('.ts'));
+  assert.equal(toolTs.length, 23, 'tsconfig.scripts.json program 应含 23 个 tools/**/*.ts');
+  assert.equal(
+    toolFiles.filter((line) => line.endsWith('.mjs')).length,
+    18,
+    'tools/** 余留 18 个 .mjs 只载入不检查',
+  );
+  assert.equal(scriptTsCount + toolTs.length, 67, 'program 应为 scripts 44 + tools 23 = 67 个 .ts');
+  const toolDisk = fs
+    .readdirSync(path.join(ROOT, 'tools'), { recursive: true })
+    .map((name) => String(name).split(path.sep).join('/'));
+  assert.equal(
+    toolDisk.filter((name) => name.endsWith('.ts')).length,
+    23,
+    '磁盘应有 23 个 tools .ts',
+  );
+  assert.equal(
+    toolDisk.filter((name) => name.endsWith('.mjs')).length,
+    18,
+    '磁盘应余 18 个 tools .mjs',
+  );
+  assert.deepEqual(
+    toolDisk.filter((name) => /\.(js|cjs)$/.test(name)),
+    [],
+    'tools/** 不得残留 .js/.cjs',
+  );
+}
+
 const PILOT_FILES = ['src/shared/net-guard.ts', 'src/shared/safe-target.ts', 'src/shared/csv.ts'];
 const SHARED_TOP_LEVEL_FILES = [
   'src/shared/access-context.ts',
@@ -1449,8 +1489,7 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   assert.equal(testConfig.compilerOptions.checkJs, false);
   assert.equal(testConfig.compilerOptions.noEmit, true);
   assert.ok(testConfig.include.includes('test/**/*.ts'));
-  // 批次 9a：typecheck:scripts 直接调用本地 tsc 检查 tsconfig.scripts.json，program 含
-  // 全部 44 个 scripts/**/*.ts、0 个 scripts .js/.mjs；tools/** 仍只载入不检查。
+  // 批次 9a/9b：program 含 scripts 44 + tools 23 个 .ts；tools 余留 18 个 .mjs 只载入不检查。
   assert.equal(pkg.scripts['typecheck:scripts'], 'tsc -p tsconfig.scripts.json --noEmit');
   const scriptsConfig = readJson('tsconfig.scripts.json');
   assert.equal(scriptsConfig.extends, './tsconfig.base.json');
@@ -1489,6 +1528,8 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
     [],
     'scripts/** 不得残留 .js/.mjs/.cjs',
   );
+  // 批次 9b：tools/** 23 个 .ts 纳入 program；余留 18 个 .mjs 只载入不检查。
+  assertToolsTypecheckProgram(scriptsList.stdout, scriptsConfig, scriptTs.length);
 });
 
 test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared TS（3 试点 + 22 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 339 modules TS + 112 http TS（49 contracts + 41 routes + 22 fastify 顶层）+ 20 infra/composition/entry TS（11 + 8 + 1）+ 本地声明 + src/types 骨架 = 553', () => {

@@ -1,6 +1,6 @@
 // 合成夹具的后半部分表：体检、通知、家庭服务、日志与 MCP。
 import type { Database } from 'node:sqlite';
-import { encryptWithKey } from '../../tools/fixture/crypto.mjs';
+import { encryptWithKey } from '../../tools/fixture/crypto.ts';
 import { insert } from './fixture-synthetic-insert.ts';
 
 interface SyntheticTokens {

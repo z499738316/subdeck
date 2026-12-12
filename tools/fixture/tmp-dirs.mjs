@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { TOOL_MARKER, TOOL_NAME, TOOL_VERSION } from './constants.mjs';
+import { TOOL_MARKER, TOOL_NAME, TOOL_VERSION } from './constants.ts';
 
 export const STAGING_PREFIX = 'subdeck-fixture-staging-';
 export const BACKUP_PREFIX = 'subdeck-fixture-backup-';

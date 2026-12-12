@@ -54,7 +54,7 @@ export const TABLE_NAMES = [
 
 // 逐表敏感列与处理动作（M/S/A/R/E/C，`S` 也覆盖 M/S 组合）。
 // settings 的键是行而不是列，测试与文档按 key 单独处理。
-export const SENSITIVE_COLUMN_ACTIONS = {
+export const SENSITIVE_COLUMN_ACTIONS: Record<string, Record<string, string>> = {
   settings: {
     password_hash: 'C',
     admin_username: 'M',

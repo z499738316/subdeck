@@ -1,7 +1,8 @@
 // aggregates / aggregate_versions / aggregate_tvbox_cache 的脱敏。
-import { sha1Hex } from './crypto.mjs';
-import { mapName, mapSecret, sanitizeUrl } from './deterministic.mjs';
-import { sanitizeJsonValue } from './json-sanitize.mjs';
+import { sha1Hex } from './crypto.ts';
+import { mapName, mapSecret, sanitizeUrl } from './deterministic.ts';
+import type { SanitizerContext } from './json-sanitize.ts';
+import { sanitizeJsonValue } from './json-sanitize.ts';
 import {
   mapKnownNameColumn,
   mapNameColumn,
@@ -9,7 +10,7 @@ import {
   parseJson,
   setColumn,
 } from './mask-helpers.mjs';
-import { sanitizeTvboxJson, tvboxSignature } from './mask-content.mjs';
+import { sanitizeTvboxJson, tvboxSignature } from './mask-content.ts';
 
 const PROFILE_DEFAULT_TEST_URL = 'https://www.gstatic.com/generate_204';
 const PROFILE_DEFAULT_FINAL = 'PROXY';
@@ -24,16 +25,41 @@ const PROFILE_DEFAULT_SETTINGS = {
 };
 const BUILTIN_NAMES = new Set(['DIRECT', 'REJECT']);
 
-function mapProfileGroups(groups, row, ctx) {
-  const list = Array.isArray(groups) ? groups : [];
-  const nameMap = new Map();
+type JsonObject = Record<string, unknown>;
+
+export interface AggregateConsistency {
+  mapKnownName(value: unknown, seed?: string): string;
+  hasSubscription(name: unknown): boolean;
+  subscriptionName(name: unknown, seed?: unknown): string;
+  mapKnownSlug(value: unknown, seed?: unknown): string;
+  aggregateToken(row: unknown): string;
+  aggregateKind(id: unknown): string;
+}
+
+export interface AggregateMaskContext extends SanitizerContext {
+  consistency: AggregateConsistency;
+  bumpClass(name: string): void;
+  encrypt(plain: unknown): string;
+  note(table: string, message: string): void;
+  allowedClear(name: string): void;
+}
+
+// 外部 config JSON 边界：对象形状由运行期判断，类型层只做键读取。
+function asRecord(value: unknown): JsonObject {
+  return value as JsonObject;
+}
+
+function mapProfileGroups(groups: unknown, row: JsonObject, ctx: AggregateMaskContext): unknown {
+  const list: unknown[] = Array.isArray(groups) ? groups : [];
+  const nameMap = new Map<string, string>();
   list.forEach((group, index) => {
     if (!group || typeof group !== 'object') return;
-    const original = String(group.name ?? '');
-    if (group.builtin === true || BUILTIN_NAMES.has(original)) return;
+    const record = asRecord(group);
+    const original = String(record.name ?? '');
+    if (record.builtin === true || BUILTIN_NAMES.has(original)) return;
     nameMap.set(original, mapName(`profile-group:${row.id}:${index}`, original.length));
   });
-  const mapMember = (member, index, memberIndex) => {
+  const mapMember = (member: unknown, index: number, memberIndex: number): unknown => {
     const seed = `profile-member:${row.id}:${index}:${memberIndex}`;
     if (typeof member === 'string') {
       if (BUILTIN_NAMES.has(member)) return member;
@@ -44,43 +70,50 @@ function mapProfileGroups(groups, row, ctx) {
       return mapName(seed, member.length);
     }
     if (!member || typeof member !== 'object') return member;
-    const name = String(member.name ?? '');
-    if (member.type === 'builtin') {
-      return { ...member, name: BUILTIN_NAMES.has(name) ? name : 'DIRECT' };
+    const record = asRecord(member);
+    const name = String(record.name ?? '');
+    if (record.type === 'builtin') {
+      return { ...record, name: BUILTIN_NAMES.has(name) ? name : 'DIRECT' };
     }
-    if (member.type === 'group') {
-      return { ...member, name: nameMap.get(name) || mapName(seed, name.length) };
+    if (record.type === 'group') {
+      return { ...record, name: nameMap.get(name) || mapName(seed, name.length) };
     }
-    if (member.type === 'subscription') {
-      return { ...member, name: ctx.consistency.subscriptionName(name) };
+    if (record.type === 'subscription') {
+      return { ...record, name: ctx.consistency.subscriptionName(name) };
     }
-    return { ...member, name: mapName(seed, name.length) };
+    return { ...record, name: mapName(seed, name.length) };
   };
   return list.map((group, index) => {
     if (!group || typeof group !== 'object') return group;
-    const original = String(group.name ?? '');
-    const builtin = group.builtin === true || BUILTIN_NAMES.has(original);
+    const record = asRecord(group);
+    const original = String(record.name ?? '');
+    const builtin = record.builtin === true || BUILTIN_NAMES.has(original);
     const name = builtin ? original : nameMap.get(original) || original;
     return {
-      ...group,
+      ...record,
       name,
-      testUrl: group.testUrl
-        ? sanitizeUrl(group.testUrl, `profile-test-url:${row.id}:${index}`)
-        : group.testUrl,
-      members: Array.isArray(group.members)
-        ? group.members.map((member, memberIndex) => mapMember(member, index, memberIndex))
-        : group.members,
+      testUrl: record.testUrl
+        ? sanitizeUrl(record.testUrl, `profile-test-url:${row.id}:${index}`)
+        : record.testUrl,
+      members: Array.isArray(record.members)
+        ? record.members.map((member, memberIndex) => mapMember(member, index, memberIndex))
+        : record.members,
     };
   });
 }
 
-function maskProfileConfig(config, row, ctx) {
+function maskProfileConfig(
+  config: JsonObject,
+  row: JsonObject,
+  ctx: AggregateMaskContext,
+): JsonObject {
   const groups = mapProfileGroups(config.groups, row, ctx);
-  const groupNameMap = new Map();
+  const groupNameMap = new Map<string, string>();
   if (Array.isArray(config.groups) && Array.isArray(groups)) {
     config.groups.forEach((group, index) => {
       if (!group || typeof group !== 'object') return;
-      const original = String(group.name ?? '');
+      const record = asRecord(group);
+      const original = String(record.name ?? '');
       const mapped = String(groups[index]?.name ?? '');
       if (original && mapped) groupNameMap.set(original, mapped);
     });
@@ -89,7 +122,10 @@ function maskProfileConfig(config, row, ctx) {
     ? config.subscriptions.map((entry) => {
         if (typeof entry === 'string') return ctx.consistency.subscriptionName(entry);
         if (entry && typeof entry === 'object') {
-          return { ...entry, name: ctx.consistency.subscriptionName(entry.name) };
+          return {
+            ...asRecord(entry),
+            name: ctx.consistency.subscriptionName(asRecord(entry).name),
+          };
         }
         return entry;
       })
@@ -97,9 +133,10 @@ function maskProfileConfig(config, row, ctx) {
   const rules = Array.isArray(config.rules)
     ? config.rules.map((entry, index) => {
         if (!entry || typeof entry !== 'object') return entry;
+        const record = asRecord(entry);
         return {
-          ...entry,
-          name: ctx.consistency.mapKnownName(entry.name, `profile-rule:${row.id}:${index}`),
+          ...record,
+          name: ctx.consistency.mapKnownName(record.name, `profile-rule:${row.id}:${index}`),
         };
       })
     : config.rules;
@@ -110,7 +147,11 @@ function maskProfileConfig(config, row, ctx) {
   return { ...config, subscriptions, rules, groups, final };
 }
 
-function maskSubstoreConfig(config, row, ctx) {
+function maskSubstoreConfig(
+  config: JsonObject,
+  row: JsonObject,
+  ctx: AggregateMaskContext,
+): JsonObject {
   if (!Array.isArray(config.subscriptions)) return config;
   return {
     ...config,
@@ -120,7 +161,12 @@ function maskSubstoreConfig(config, row, ctx) {
   };
 }
 
-function sanitizeJsonColumn(row, out, column, ctx) {
+function sanitizeJsonColumn(
+  row: JsonObject,
+  out: unknown,
+  column: string,
+  ctx: AggregateMaskContext,
+): boolean {
   const raw = String(row[column] ?? '');
   if (!raw) return true;
   const parsed = parseJson(raw);
@@ -140,7 +186,10 @@ function sanitizeJsonColumn(row, out, column, ctx) {
   return true;
 }
 
-function sanitizeConfig(row, ctx) {
+function sanitizeConfig(
+  row: JsonObject,
+  ctx: AggregateMaskContext,
+): { value: string; parsed: boolean } {
   const raw = String(row.config ?? '');
   const parsed = parseJson(raw);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
@@ -151,14 +200,14 @@ function sanitizeConfig(row, ctx) {
   const kind = String(row.kind || 'substore');
   const next =
     kind === 'profile'
-      ? maskProfileConfig(parsed, row, ctx)
+      ? maskProfileConfig(asRecord(parsed), row, ctx)
       : kind === 'substore'
-        ? maskSubstoreConfig(parsed, row, ctx)
+        ? maskSubstoreConfig(asRecord(parsed), row, ctx)
         : sanitizeJsonValue(parsed, `aggregate-config:${row.id}`, ctx);
   return { value: JSON.stringify(next), parsed: true };
 }
 
-export function maskAggregates(row, ctx) {
+export function maskAggregates(row: JsonObject, ctx: AggregateMaskContext): unknown {
   const out = newOutput();
   setColumn(
     row,
@@ -188,8 +237,9 @@ export function maskAggregates(row, ctx) {
   return out;
 }
 
-export function profileVersionText(config) {
-  const normalized = config && typeof config === 'object' && !Array.isArray(config) ? config : {};
+export function profileVersionText(config: unknown): string {
+  const normalized: JsonObject =
+    config && typeof config === 'object' && !Array.isArray(config) ? asRecord(config) : {};
   const safe = {
     subscriptions: Array.isArray(normalized.subscriptions)
       ? normalized.subscriptions.map((item) => ({
@@ -211,22 +261,22 @@ export function profileVersionText(config) {
           type: String(group?.type || 'select'),
           builtin: Boolean(group?.builtin),
           members: Array.isArray(group?.members)
-            ? group.members.map((member) => ({
-                type: String(member?.type || ''),
-                name: String(member?.name || ''),
+            ? group.members.map((member: unknown) => ({
+                type: String(asRecord(member)?.type || ''),
+                name: String(asRecord(member)?.name || ''),
               }))
             : [],
           testUrl: String(group?.testUrl || PROFILE_DEFAULT_TEST_URL),
           interval: Number(group?.interval) || 300,
         }))
       : [],
-    settings: { ...PROFILE_DEFAULT_SETTINGS, ...(normalized.settings || {}) },
+    settings: { ...PROFILE_DEFAULT_SETTINGS, ...asRecord(normalized.settings || {}) },
     final: String(normalized.final || PROFILE_DEFAULT_FINAL),
   };
   return `${JSON.stringify(safe, null, 2)}\n`;
 }
 
-export function maskAggregateVersions(row, ctx) {
+export function maskAggregateVersions(row: JsonObject, ctx: AggregateMaskContext): unknown {
   const out = newOutput();
   const raw = String(row.config_json ?? '');
   const parsed = parseJson(raw);
@@ -241,7 +291,7 @@ export function maskAggregateVersions(row, ctx) {
   } else {
     const next =
       kind === 'profile'
-        ? maskProfileConfig(parsed, row, ctx)
+        ? maskProfileConfig(asRecord(parsed), row, ctx)
         : sanitizeJsonValue(parsed, `aggregate-version:${row.id}`, ctx);
     sanitized = JSON.stringify(next);
   }
@@ -253,7 +303,7 @@ export function maskAggregateVersions(row, ctx) {
   return out;
 }
 
-export function maskAggregateTvboxCache(row, ctx) {
+export function maskAggregateTvboxCache(row: JsonObject, ctx: AggregateMaskContext): unknown {
   const out = newOutput();
   const raw = String(row.content ?? '');
   const result = sanitizeTvboxJson(raw, `aggregate-tvbox-cache:${row.aggregate_id}`, ctx);

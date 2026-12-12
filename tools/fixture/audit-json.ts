@@ -1,8 +1,8 @@
 // C1：递归审计 S 标记 JSON 列。只产出表/列/id/键名/计数/长度，不产出任何原值。
 import crypto from 'node:crypto';
-import { isPublicModelName } from './deterministic.mjs';
-import { isQueryObjectKey, isFixedPreservedScalar, SAFE_ENUM_VALUES } from './json-sanitize.mjs';
-import { isSensitiveKey, normalizeKey } from './key-policy.mjs';
+import { isPublicModelName } from './deterministic.ts';
+import { isQueryObjectKey, isFixedPreservedScalar, SAFE_ENUM_VALUES } from './json-sanitize.ts';
+import { isSensitiveKey, normalizeKey } from './key-policy.ts';
 import { SENSITIVE_KEY_RE } from './sensitive-equality.mjs';
 import { isStrictSentinel } from './sentinel.mjs';
 import {
@@ -10,40 +10,73 @@ import {
   isModelKey,
   isSafeAuditValue,
   isSafePreservedValue,
-} from './audit-whitelist.mjs';
+} from './audit-whitelist.ts';
+
+export interface AuditMeta {
+  table: string;
+  column: string;
+  id?: unknown;
+}
+
+export interface AuditViolation {
+  table: string;
+  column: string;
+  id?: unknown;
+  category?: string;
+  key?: string;
+  length?: number;
+  count?: number;
+  [key: string]: unknown;
+}
+
+export interface AuditKey {
+  table: string;
+  column: string;
+  id?: unknown;
+  key: string;
+  length: number;
+  hash_prefix: string;
+}
+
+interface Auditor {
+  violations: AuditViolation[];
+  keys: AuditKey[];
+  add(category: string, key: string, extra?: Record<string, unknown>): void;
+  addKey(key: string): void;
+}
 
 const FIXTURE_SUBSTRING_RE = /fixture|sdtest_|SubDeckFixture/i;
 
-export function hashPrefix(value) {
+export function hashPrefix(value: unknown): string {
   return crypto.createHash('sha256').update(String(value)).digest('hex').slice(0, 8);
 }
 
-function isPlainObject(value) {
+function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-function isFiniteNumber(value) {
+function isFiniteNumber(value: unknown): boolean {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-export function isModelIdsShape(value) {
+export function isModelIdsShape(value: unknown): boolean {
   return Array.isArray(value) && value.every(isFiniteNumber);
 }
 
-export function isModelWeightsShape(value) {
+export function isModelWeightsShape(value: unknown): boolean {
   if (!isPlainObject(value)) return false;
   return Object.entries(value).every(([key, item]) => /^\d+$/.test(key) && isFiniteNumber(item));
 }
 
-function isModelShapeKey(key) {
+function isModelShapeKey(key: string): boolean {
   const name = normalizeKey(key);
   return name === 'modelids' || name === 'modelweights';
 }
 
-function createAuditor(meta) {
-  const violations = [];
-  const keys = [];
-  const add = (category, key, extra = {}) =>
+function createAuditor(meta: AuditMeta): Auditor {
+  const violations: AuditViolation[] = [];
+  const keys: AuditKey[] = [];
+  const add = (category: string, key: string, extra: Record<string, unknown> = {}) =>
     violations.push({
       table: meta.table,
       column: meta.column,
@@ -52,7 +85,7 @@ function createAuditor(meta) {
       key,
       ...extra,
     });
-  const addKey = (key) =>
+  const addKey = (key: string) =>
     keys.push({
       table: meta.table,
       column: meta.column,
@@ -64,7 +97,7 @@ function createAuditor(meta) {
   return { violations, keys, add, addKey };
 }
 
-function checkString(value, key, parentKey, auditor) {
+function checkString(value: string, key: string, parentKey: string, auditor: Auditor): void {
   const length = value.length;
   // 根/空键字符串没有语义键可依：只允许严格哨兵、公开枚举、允许的 host/路径/
   // fixture URL 与固定安全标量；其余自由文本（含英文/拼音成语）记违规。
@@ -108,7 +141,12 @@ function checkString(value, key, parentKey, auditor) {
   }
 }
 
-function checkObject(value, key, depth, auditor) {
+function checkObject(
+  value: Record<string, unknown>,
+  key: string,
+  depth: number,
+  auditor: Auditor,
+): void {
   if (isQueryObjectKey(key) && Object.keys(value).length) {
     auditor.add('json_query_not_empty', key);
   }
@@ -130,7 +168,13 @@ function checkObject(value, key, depth, auditor) {
   }
 }
 
-function walk(value, key, parentKey, depth, auditor) {
+function walk(
+  value: unknown,
+  key: string,
+  parentKey: string,
+  depth: number,
+  auditor: Auditor,
+): void {
   if (depth > 16) return;
   if (Array.isArray(value)) {
     for (const item of value) walk(item, key, parentKey, depth + 1, auditor);
@@ -149,7 +193,10 @@ function walk(value, key, parentKey, depth, auditor) {
   }
 }
 
-export function auditJsonValue(root, meta) {
+export function auditJsonValue(
+  root: unknown,
+  meta: AuditMeta,
+): { violations: AuditViolation[]; keys: AuditKey[] } {
   const auditor = createAuditor(meta);
   if (typeof root === 'string') checkString(root, '', '', auditor);
   else walk(root, '', '', 0, auditor);

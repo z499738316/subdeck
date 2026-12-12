@@ -7,7 +7,7 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 
-const TOOL = path.join(import.meta.dirname, '..', 'tools', 'feishu-pipeline.mjs');
+const TOOL = path.join(import.meta.dirname, '..', 'tools', 'feishu-pipeline.ts');
 const ORDER = ['product', 'ui', 'dev', 'test'];
 const FAKE_PAT = `pat_${'FAKEfake1234'.repeat(4)}`;
 

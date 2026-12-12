@@ -6,9 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { Database } from 'node:sqlite';
-import { TABLE_NAMES } from '../tools/fixture/constants.mjs';
+import { TABLE_NAMES } from '../tools/fixture/constants.ts';
 import { buildMultiMatcher } from '../tools/fixture/multi-match.mjs';
-import { encryptWithKey, generateFixtureKey } from '../tools/fixture/crypto.mjs';
+import { encryptWithKey, generateFixtureKey } from '../tools/fixture/crypto.ts';
 import {
   addScanHits,
   classifyV1Value,
@@ -25,7 +25,7 @@ import {
   countSensitiveEquality,
   forEachEqualityValue,
 } from '../tools/fixture/sensitive-equality.mjs';
-import { generateFixture } from '../tools/fixture-snapshot.mjs';
+import { generateFixture } from '../tools/fixture-snapshot.ts';
 import { verifyFixture } from '../tools/fixture/verify.mjs';
 import { createSyntheticSource } from './helpers/fixture-source.ts';
 

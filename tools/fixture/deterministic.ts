@@ -1,20 +1,20 @@
 // 确定性哨兵：只从表名/主键/列名/规则版本派生，绝不以真实值作为哈希输入。
 import crypto from 'node:crypto';
-import { ALLOWED_HOST_SUFFIXES, SAFE_URL_PATH_SEGMENTS } from './constants.mjs';
+import { ALLOWED_HOST_SUFFIXES, SAFE_URL_PATH_SEGMENTS } from './constants.ts';
 import { isStrictSentinel } from './sentinel.mjs';
 
-export function digest(...parts) {
+export function digest(...parts: unknown[]): string {
   return crypto
     .createHash('sha256')
     .update(parts.map((item) => String(item)).join('\0'))
     .digest('hex');
 }
 
-function short(seed, length = 10) {
+function short(seed: string, length = 10): string {
   return digest(seed).slice(0, length);
 }
 
-export function fitLength(base, targetLength, maxLength = 200) {
+export function fitLength(base: string, targetLength: unknown, maxLength = 200): string {
   const target = Math.min(Math.max(Number(targetLength) || 0, 0), maxLength);
   if (target <= 0) return '';
   if (base.length >= target) return base.slice(0, target);
@@ -22,7 +22,7 @@ export function fitLength(base, targetLength, maxLength = 200) {
   return source.slice(0, target);
 }
 
-export function mapName(seed, originalLength) {
+export function mapName(seed: string, originalLength: unknown): string {
   const target = Math.min(Math.max(Number(originalLength) || 0, 0), 200);
   if (target <= 0) return '';
   const base = `Fixture-${short(seed, 8)}`;
@@ -31,48 +31,48 @@ export function mapName(seed, originalLength) {
   return fitLength(base, target);
 }
 
-export function mapSlug(seed, prefix = 'fx', maxLength = 64) {
+export function mapSlug(seed: string, prefix = 'fx', maxLength: unknown = 64): string {
   // R6：固定 `prefix-<10hex>` 形状，避免 fitLength 追加 `-` 或截断后不再像哨兵。
   const base = `${prefix}-${short(seed, 10)}`;
   const target = Math.min(Math.max(Number(maxLength) || 0, 0), base.length);
   return base.slice(0, target);
 }
 
-export function mapRunId(seed, prefix = 'run') {
+export function mapRunId(seed: string, prefix = 'run'): string {
   return `${prefix}-${short(seed, 12)}`;
 }
 
-export function mapToken(seed, prefix = 'sdtest') {
+export function mapToken(seed: string, prefix = 'sdtest'): string {
   return `${prefix}_${short(seed, 16)}`;
 }
 
-export function mapHash(seed, length = 64) {
+export function mapHash(seed: string, length = 64): string {
   return digest(seed).slice(0, length);
 }
 
-export function mapSecret(seed, kind = 'key') {
+export function mapSecret(seed: string, kind = 'key'): string {
   return `fixture-${kind}-${short(seed, 16)}`;
 }
 
-export function mapUrlPathSegment(seed) {
+export function mapUrlPathSegment(seed: string): string {
   return `p${short(seed, 8)}`;
 }
 
-export function mapQueryValue(seed) {
+export function mapQueryValue(seed: string): string {
   return `q${short(seed, 8)}`;
 }
 
 // 邮箱/手机号不在允许清单内，统一替换为非邮箱/非手机形状的哨兵。
-export function mapEmail(seed) {
+export function mapEmail(seed: string): string {
   return `fixture-email-${short(seed, 8)}`;
 }
 
-export function mapPhone() {
+export function mapPhone(): string {
   return 'fixture-phone';
 }
 
 /** IP 匿名化：空值保留，IPv4 → TEST-NET-3，IPv6 → 2001:db8::/32。 */
-export function mapIp(raw, seed) {
+export function mapIp(raw: unknown, seed: string): string {
   const text = String(raw ?? '').trim();
   if (!text) return text;
   const n = (Number.parseInt(short(`ip:${seed}`, 8), 16) % 254) + 1;
@@ -98,21 +98,21 @@ export const PUBLIC_MODEL_NAMES = Object.freeze([
 const PUBLIC_MODEL_NAME_SET = new Set(PUBLIC_MODEL_NAMES);
 
 /** 公开模型名：trim + 小写归一后与精确白名单完全相等才保留。 */
-export function isPublicModelName(value) {
+export function isPublicModelName(value: unknown): boolean {
   const text = String(value ?? '')
     .trim()
     .toLowerCase();
   return text.length > 0 && PUBLIC_MODEL_NAME_SET.has(text);
 }
 
-export function mapModelName(value, seed) {
+export function mapModelName(value: unknown, seed: string): string {
   const text = String(value ?? '');
   if (!text) return text;
   if (isPublicModelName(text)) return text;
   return mapName(seed, text.length);
 }
 
-export function mapUserAgent(seed, original = '') {
+export function mapUserAgent(seed: string, original = ''): string {
   const ua = String(original || '');
   let category = 'other';
   if (/mobile|android|iphone|ipad/i.test(ua)) category = 'mobile';
@@ -121,7 +121,7 @@ export function mapUserAgent(seed, original = '') {
   return `SubDeckFixture/1.0 (${category})`;
 }
 
-export function isPrivateHostname(hostname) {
+export function isPrivateHostname(hostname: unknown): boolean {
   const host = String(hostname || '')
     .replace(/^\[|\]$/g, '')
     .toLowerCase();
@@ -137,7 +137,7 @@ export function isPrivateHostname(hostname) {
   return !host.includes('.');
 }
 
-function mapHostname(hostname, seed) {
+function mapHostname(hostname: unknown, seed: string): string {
   const host = String(hostname || '').replace(/^\[|\]$/g, '');
   if (!host) return 'example.test';
   if (host === '127.0.0.1' || host === '::1') return host;
@@ -152,7 +152,7 @@ function mapHostname(hostname, seed) {
 }
 
 /** host 列（host[:port] 或裸 host）脱敏，保留端口。 */
-export function sanitizeHost(raw, seed) {
+export function sanitizeHost(raw: unknown, seed: string): string {
   const text = String(raw ?? '').trim();
   if (!text) return text;
   const ipv6 = text.match(/^\[([^\]]+)\](?::(\d+))?$/);
@@ -169,7 +169,7 @@ export function sanitizeHost(raw, seed) {
 
 const SAFE_PATH_SEGMENTS = new Set(SAFE_URL_PATH_SEGMENTS);
 
-function sanitizeSegments(pathname, seed) {
+function sanitizeSegments(pathname: unknown, seed: string): string {
   const segments = String(pathname || '').split('/');
   return segments
     .map((segment, index) => {
@@ -181,7 +181,7 @@ function sanitizeSegments(pathname, seed) {
 }
 
 /** 供 AI endpoints 等只存路径的字段复用。 */
-export function sanitizeApiPath(pathname, seed) {
+export function sanitizeApiPath(pathname: unknown, seed: string): string {
   return sanitizeSegments(pathname, seed);
 }
 
@@ -225,16 +225,16 @@ export const PUBLIC_QUERY_KEYS = new Set([
 ]);
 
 /** query 键名映射：公开键保留，其余按原键名确定性映射为 `qk<8hex>`。 */
-export function mapQueryKey(key) {
+export function mapQueryKey(key: unknown): string {
   const text = String(key ?? '');
   if (PUBLIC_QUERY_KEYS.has(text.toLowerCase())) return encodeURIComponent(text);
   return `qk${digest(`query-key:${text}`).slice(0, 8)}`;
 }
 
-function sanitizeQuery(search, seed) {
+function sanitizeQuery(search: string, seed: string): string {
   if (!search) return '';
   const params = new URLSearchParams(search);
-  const pairs = [];
+  const pairs: string[] = [];
   let index = 0;
   for (const [key] of params) {
     pairs.push(`${mapQueryKey(key)}=${mapQueryValue(`${seed}:${key}:${index}`)}`);
@@ -244,10 +244,10 @@ function sanitizeQuery(search, seed) {
 }
 
 /** 绝对 URL 脱敏：保留 scheme/端口/路径层级；query 键名默认映射，主机落入允许清单。 */
-export function sanitizeUrl(raw, seed) {
+export function sanitizeUrl(raw: unknown, seed: string): string {
   const text = String(raw ?? '').trim();
   if (!text) return text;
-  let parsed;
+  let parsed: URL;
   try {
     parsed = new URL(text);
   } catch {
@@ -265,10 +265,10 @@ export function sanitizeUrl(raw, seed) {
 }
 
 /** 允许 {{name}}/{name} 等模板占位符的 URL 模板脱敏。 */
-export function sanitizeUrlTemplate(raw, seed) {
+export function sanitizeUrlTemplate(raw: unknown, seed: string): string {
   const text = String(raw ?? '').trim();
   if (!text) return text;
-  const placeholders = [];
+  const placeholders: string[] = [];
   const shielded = text.replace(/\{\{?[A-Za-z0-9_]+\}?\}/g, (match) => {
     placeholders.push(match);
     return `__PH${placeholders.length - 1}__`;
@@ -279,13 +279,13 @@ export function sanitizeUrlTemplate(raw, seed) {
   return sanitized;
 }
 
-function stripTrailingPunctuation(match) {
+function stripTrailingPunctuation(match: string): { url: string; tail: string } {
   const trailing = match.match(/[.,;:!?)\]}]+$/);
   if (!trailing) return { url: match, tail: '' };
   return { url: match.slice(0, -trailing[0].length), tail: trailing[0] };
 }
 
-function sanitizeUrlInText(match, seed) {
+function sanitizeUrlInText(match: string, seed: string): string {
   const { url, tail } = stripTrailingPunctuation(match);
   return `${sanitizeUrl(url, `${seed}:${url.length}`)}${tail}`;
 }
@@ -301,7 +301,7 @@ const PROXY_SCHEMES = new Set([
   'tuic',
 ]);
 
-function tryBase64Decode(text) {
+function tryBase64Decode(text: unknown): string | null {
   const normalized = String(text || '')
     .replace(/-/g, '+')
     .replace(/_/g, '/');
@@ -315,17 +315,17 @@ function tryBase64Decode(text) {
   }
 }
 
-function proxyNodeSuffix(seed) {
+function proxyNodeSuffix(seed: string): string {
   return `fixture-node-${short(seed, 10)}`;
 }
 
-function formatHostPort(host, port) {
+function formatHostPort(host: unknown, port: unknown): string {
   const text = String(host || '');
   const bracketed = text.startsWith('[') || !text.includes(':') ? text : `[${text}]`;
   return port ? `${bracketed}:${port}` : bracketed;
 }
 
-function parseHostPort(text) {
+function parseHostPort(text: unknown): { host: string; port: string } {
   const value = String(text || '');
   const bracketed = value.match(/^\[([^\]]+)\](?::(\d+))?$/);
   if (bracketed) return { host: bracketed[1], port: bracketed[2] || '' };
@@ -357,11 +357,11 @@ const PROXY_SAFE_QUERY_KEYS = new Set([
   'udp',
 ]);
 
-function sanitizeProxyQuery(search, seed) {
+function sanitizeProxyQuery(search: unknown, seed: string): string {
   const text = String(search || '');
   if (!text || text === '?') return '';
   const params = new URLSearchParams(text.slice(1));
-  const pairs = [];
+  const pairs: string[] = [];
   let index = 0;
   for (const [key, value] of params) {
     // R9：键名同样 fail-closed；宿主键/公开协议键保留，其余映射为 qk<8hex>。
@@ -383,14 +383,14 @@ function sanitizeProxyQuery(search, seed) {
   return pairs.length ? `?${pairs.join('&')}` : '';
 }
 
-function sanitizeProxyPath(pathname, seed) {
+function sanitizeProxyPath(pathname: unknown, seed: string): string {
   const text = String(pathname || '');
   const index = text.indexOf('?');
   if (index < 0) return sanitizeSegments(text, seed);
   return `${sanitizeSegments(text.slice(0, index), seed)}${sanitizeProxyQuery(text.slice(index), seed)}`;
 }
 
-function sanitizeSsPayload(payload, seed) {
+function sanitizeSsPayload(payload: string, seed: string): string {
   const hashIndex = payload.indexOf('#');
   const name = hashIndex >= 0 ? payload.slice(hashIndex + 1) : '';
   let main = hashIndex >= 0 ? payload.slice(0, hashIndex) : payload;
@@ -414,12 +414,12 @@ function sanitizeSsPayload(payload, seed) {
 
 const VMESS_SAFE_KEYS = ['scy', 'net', 'type', 'tls', 'alpn', 'fp'];
 
-function sanitizeVmessPayload(payload, seed) {
+function sanitizeVmessPayload(payload: string, seed: string): string {
   const hashIndex = payload.indexOf('#');
   const raw = hashIndex >= 0 ? payload.slice(0, hashIndex) : payload;
   if (isStrictSentinel(raw)) return `vmess://${raw}`;
   const decoded = tryBase64Decode(raw);
-  let node = null;
+  let node: Record<string, unknown> | null = null;
   if (decoded) {
     try {
       node = JSON.parse(decoded);
@@ -430,7 +430,7 @@ function sanitizeVmessPayload(payload, seed) {
   if (!node || typeof node !== 'object' || Array.isArray(node)) {
     return `vmess://${proxyNodeSuffix(seed)}`;
   }
-  const out = {};
+  const out: Record<string, unknown> = {};
   if (node.v !== undefined) out.v = String(node.v).slice(0, 8);
   out.ps = mapName(`${seed}:ps`, String(node.ps || '').length || 16);
   out.add = sanitizeHost(node.add || 'example.test', `${seed}:add`).replace(/^\[|\]$/g, '');
@@ -449,8 +449,8 @@ function sanitizeVmessPayload(payload, seed) {
   return `vmess://${Buffer.from(JSON.stringify(out), 'utf8').toString('base64')}`;
 }
 
-function sanitizeUrlStyleProxy(scheme, text, seed) {
-  let url;
+function sanitizeUrlStyleProxy(scheme: string, text: string, seed: string): string {
+  let url: URL;
   try {
     url = new URL(text);
   } catch {
@@ -466,7 +466,7 @@ function sanitizeUrlStyleProxy(scheme, text, seed) {
 }
 
 /** 代理 URI 节点感知脱敏；非代理 scheme 返回 null。 */
-export function sanitizeProxyUri(raw, seed) {
+export function sanitizeProxyUri(raw: unknown, seed: string): string | null {
   const text = String(raw ?? '').trim();
   const match = text.match(/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([\s\S]*)$/);
   if (!match) return null;
@@ -483,7 +483,7 @@ export function sanitizeProxyUri(raw, seed) {
 const IPV6_CANDIDATE_RE =
   /\[[0-9A-Fa-f:.]+\](?::\d+)?|(?:[0-9A-Fa-f]{1,4}:){7}[0-9A-Fa-f]{1,4}|(?:[0-9A-Fa-f]{1,4}:){0,6}[0-9A-Fa-f]{0,4}:(?:[0-9A-Fa-f]{1,4}:){0,6}[0-9A-Fa-f]{0,4}(?::\d{1,5})?/g;
 
-function sanitizeIpv6InText(text, seed) {
+function sanitizeIpv6InText(text: string, seed: string): string {
   return text.replace(IPV6_CANDIDATE_RE, (match) => {
     if (!match.includes('::') && (match.match(/:/g) || []).length < 7) return match;
     const bracketed = match.match(/^\[([^\]]+)\](?::(\d+))?$/);
@@ -501,7 +501,7 @@ function sanitizeIpv6InText(text, seed) {
 const UA_TEXT_RE =
   /(Mozilla\/|curl\/|Wget\/|python-requests|okhttp\/|Go-http-client|Clash|sing-box|Surge|Quantumult|Shadowrocket|v2rayN|Stash|Hiddify|Mihomo)/;
 
-function sanitizeUserAgentLines(text, seed) {
+function sanitizeUserAgentLines(text: string, seed: string): string {
   return text
     .split(/(\r?\n)/)
     .map((part) => {
@@ -513,7 +513,7 @@ function sanitizeUserAgentLines(text, seed) {
 }
 
 /** 自由文本脱敏：代理 URI、URL、邮箱、手机号、Bearer/sk-/sdk_、长 hex、IPv4/IPv6、域名、逐行 UA。 */
-export function sanitizeText(raw, seed) {
+export function sanitizeText(raw: unknown, seed: string): string {
   let text = String(raw ?? '');
   if (!text) return text;
   text = text.replace(
@@ -554,7 +554,7 @@ export function sanitizeText(raw, seed) {
   return sanitizeUserAgentLines(text, seed);
 }
 
-export function containsSensitiveText(value) {
+export function containsSensitiveText(value: unknown): boolean {
   const text = String(value ?? '');
   return (
     /https?:\/\//i.test(text) ||

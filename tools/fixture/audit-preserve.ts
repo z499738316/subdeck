@@ -1,10 +1,15 @@
 // C1 P1：preserve-columns 的值级审计。只输出表/列/键名/长度/计数，不输出值。
 // 规则：数字/布尔/null/空串/严格哨兵/显式安全枚举/固定数字与日期/允许 host 与路径/
 // 受控 JSON 结构；自由文本（英文/拼音词、真实 URL/IP/UA/邮箱、短 token）一律违规。
+import type { Database } from 'node:sqlite';
 import { PRESERVE_COLUMNS } from './preserve-columns.mjs';
-import { SAFE_ENUM_VALUES } from './json-sanitize.mjs';
+import { SAFE_ENUM_VALUES } from './json-sanitize.ts';
 import { isStrictSentinel } from './sentinel.mjs';
-import { isKnownJsonKey, isSafePreservedValue } from './audit-whitelist.mjs';
+import type { AuditViolation } from './audit-json.ts';
+import { isKnownJsonKey, isSafePreservedValue } from './audit-whitelist.ts';
+
+// 9c 的 preserve-columns 仍为 JS；这里按表名索引，形状由测试静态对齐。
+const PRESERVE_COLUMNS_BY_TABLE: Record<string, { columns?: string[] }> = PRESERVE_COLUMNS;
 
 const ISO_DATE_TIME_RE =
   /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
@@ -115,7 +120,7 @@ const JSON_COLUMNS = new Set([
   'warnings_json',
 ]);
 
-const EXACT_VALUES = new Map([
+const EXACT_VALUES = new Map<string, Set<string>>([
   ['aggregates.kind', new Set(['profile', 'substore'])],
   ['ai_usage_counters.scope_type', new Set(['aggregate', 'model'])],
   ['mcp_profiles.key', MCP_PROFILE_KEYS],
@@ -151,11 +156,13 @@ const EXACT_VALUES = new Map([
   ],
 ]);
 
-function idOf(table, column) {
+type ValueAuditor = { table: string; column: string; add(key: string): void };
+
+function idOf(table: string, column: string): string {
   return `${table}.${column}`;
 }
 
-function isAllowedString(table, column, value) {
+function isAllowedString(table: string, column: string, value: string): boolean {
   if (!value) return true;
   if (isStrictSentinel(value)) return true;
   if (SAFE_ENUM_VALUES.has(value.toLowerCase())) return true;
@@ -169,14 +176,14 @@ function isAllowedString(table, column, value) {
   return isSafePreservedValue(value);
 }
 
-function expressionSafe(value) {
+function expressionSafe(value: string): boolean {
   if (value.length > 2000) return false;
   if (!EXPRESSION_CHARS_RE.test(value)) return false;
   const identifiers = value.match(/[A-Za-z_][A-Za-z0-9_]*/g) || [];
   return identifiers.every((name) => EXPRESSION_IDENTIFIERS.has(name));
 }
 
-function inspectJsonLeaves(value, key, auditor) {
+function inspectJsonLeaves(value: unknown, key: string, auditor: ValueAuditor): void {
   if (value === null || typeof value === 'number' || typeof value === 'boolean') return;
   if (typeof value === 'string') {
     if (isAllowedString(auditor.table, auditor.column, value)) return;
@@ -195,7 +202,7 @@ function inspectJsonLeaves(value, key, auditor) {
   }
 }
 
-function inspectString(table, column, value, auditor) {
+function inspectString(table: string, column: string, value: string, auditor: ValueAuditor): void {
   if (JSON_COLUMNS.has(column)) {
     let parsed;
     try {
@@ -211,12 +218,16 @@ function inspectString(table, column, value, auditor) {
   auditor.add('');
 }
 
-function auditColumn(db, table, column) {
+function auditColumn(
+  db: Database,
+  table: string,
+  column: string,
+): { checked: number; violations: AuditViolation[] } {
   const statement = db.prepare(
     `SELECT "${column.replace(/"/g, '""')}" AS value FROM "${table.replace(/"/g, '""')}"`,
   );
   let checked = 0;
-  const violations = [];
+  const violations: AuditViolation[] = [];
   for (const row of statement.iterate()) {
     const value = row.value;
     if (value === null || value === undefined) continue;
@@ -232,10 +243,10 @@ function auditColumn(db, table, column) {
     const text = String(value);
     if (!text) continue;
     checked += 1;
-    const auditor = {
+    const auditor: ValueAuditor = {
       table,
       column,
-      add(key) {
+      add(key: string) {
         violations.push({ table, column, key, length: text.length });
       },
     };
@@ -244,9 +255,15 @@ function auditColumn(db, table, column) {
   return { checked, violations };
 }
 
-export function auditPreservedColumns(db) {
-  const result = { values_checked: 0, violations: [] };
-  for (const [table, definition] of Object.entries(PRESERVE_COLUMNS)) {
+export function auditPreservedColumns(db: Database): {
+  values_checked: number;
+  violations: AuditViolation[];
+} {
+  const result: { values_checked: number; violations: AuditViolation[] } = {
+    values_checked: 0,
+    violations: [],
+  };
+  for (const [table, definition] of Object.entries(PRESERVE_COLUMNS_BY_TABLE)) {
     for (const column of definition.columns || []) {
       const audit = auditColumn(db, table, column);
       result.values_checked += audit.checked;

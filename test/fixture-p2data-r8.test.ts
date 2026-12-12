@@ -6,23 +6,23 @@ import path from 'node:path';
 import test from 'node:test';
 import { Database } from 'node:sqlite';
 import { createSyntheticSource } from './helpers/fixture-source.ts';
-import { generateFixture } from '../tools/fixture-snapshot.mjs';
-import { auditFixture, EXIT_AUDIT, EXIT_OK } from '../tools/fixture-audit.mjs';
+import { generateFixture } from '../tools/fixture-snapshot.ts';
+import { auditFixture, EXIT_AUDIT, EXIT_OK } from '../tools/fixture-audit.ts';
 import {
   MASKING_RULES_VERSION,
   SCAN_PATTERNS_VERSION,
   TOOL_VERSION,
-} from '../tools/fixture/constants.mjs';
+} from '../tools/fixture/constants.ts';
 import {
   PUBLIC_MODEL_NAMES,
   isPublicModelName,
   mapModelName,
-} from '../tools/fixture/deterministic.mjs';
+} from '../tools/fixture/deterministic.ts';
 import {
   collectSensitiveSourceTokens,
   countSensitiveEquality,
 } from '../tools/fixture/sensitive-equality.mjs';
-import { fileDigest } from '../tools/fixture/manifest.mjs';
+import { fileDigest } from '../tools/fixture/manifest.ts';
 
 const DEPS = { gitIgnored: () => 0, gitStatusShort: () => '', listToolTmpDirs: (): string[] => [] };
 const PUBLIC_MODEL = 'gpt-4o';

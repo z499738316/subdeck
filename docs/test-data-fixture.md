@@ -33,7 +33,7 @@ sqlite3 /path/to/live.db "VACUUM INTO '/tmp/subdeck-snapshot.db'"
 生成命令：
 
 ```bash
-node tools/fixture-snapshot.mjs \
+node tools/fixture-snapshot.ts \
   --source /tmp/subdeck-snapshot.db \
   --out .testdata
 ```
@@ -54,7 +54,7 @@ node tools/fixture-snapshot.mjs \
 1. 只读打开源库（`readOnly: true` + `PRAGMA query_only=ON`），记录源 SHA256；
 2. 预检 `integrity_check=ok`、恰好 41 张业务表、逐表列名与当前 schema/矩阵一致（源库缺列直接拒绝）；
 3. 在 `os.tmpdir()` 创建 `subdeck-fixture-staging-<pid>-*` 700 暂存目录（带 `.fixture-snapshot.json` marker），复制 DB（600）；
-4. 按 `tools/fixture/constants.mjs` 的 41 表矩阵逐行脱敏，写全新 `secret.key`；源库存在但矩阵未声明的列一律 fail-closed 清空并计数；
+4. 按 `tools/fixture/constants.ts` 的 41 表矩阵逐行脱敏，写全新 `secret.key`；源库存在但矩阵未声明的列一律 fail-closed 清空并计数；
 5. 自检通过后，在 `--out` 同文件系统旁的临时目录组装脱敏文件并 rename 发布；旧目录先移动到 `os.tmpdir()` 的 `subdeck-fixture-backup-*`（700，带 marker），成功后删除，失败回滚；
 6. 失败/中断删除暂存与备份目录，源库 SHA 不变；进程被 SIGKILL 后的残留可由启动清理或部署排查命令发现（见第 6 节）。
 
@@ -65,7 +65,7 @@ node tools/fixture-snapshot.mjs \
 - 生产域名 denylist 不写入仓库：输出自检通过环境变量 `SUBDECK_FIXTURE_DENY_DOMAINS`（逗号分隔）注入，按 host/后缀匹配、大小写不敏感，命中计入 `production_domain`；未设置时按空 denylist 处理。日志只输出计数，不输出域名值。
 - `settings.password_hash` 清空为 `''`；`admin_username` 固定 `admin`；所有生产 `v1.*` 密文都不保留，改用夹具 key 重加密合成明文。`client_labels` 解析 JSON 后保留 `family`/`confirmed` 与条目数，`label` 走跨表名称映射；`ai_model` 仅保留精确公开模型名（`PUBLIC_MODEL_NAMES`，trim + 小写后完全相等），否则名称哨兵；其余 settings 键只保留严格哨兵、公开枚举、允许 host 的 URL、固定安全标量与空值，未知自由文本整值映射（R7/R8）。
 - 主机与服务监控表按同一矩阵脱敏：`hosts` 的 `token_cipher` 按 E、`token_hash` 按 S、`token_hint`/`tags`/`last_sample_json` 按 M/S，`host_samples.ip` 按 S；`host_install_links` 的 `id_hash`/`token_hash`/`base_url` 按 S，`host_id`/时间戳保留；`service_monitors` 的 `target_cipher`/`target_summary_cipher` 按 E、名称/分组按 M；`service_heartbeats` 只保留状态/时延/尝试次数/枚举错误码/HTTP 状态/证书时间/时间戳。旧 `family_services` / `family_service_checks` 已下线但仍属 41 表矩阵：按原规则脱敏、保留行，新代码不读不写。
-- 公开模型名判定（R8/RP-12b）：`settings.ai_model`、`resources.ai_model`、JSON `model` 键、访问日志模型名与等值豁免共用 `tools/fixture/deterministic.mjs` 的 `PUBLIC_MODEL_NAMES` 精确白名单（当前 `claude-sonnet-5`、`claude-sonnet-5-5`、`deepseek-chat`、`gpt-4.1`、`gpt-4o`、`gpt-image-1`、`moonshot-v1-8k`、`qwen3-tts-flash`）；只做 trim + 小写归一，不做 `provider/` 前缀或 `:` 版本分隔推导。未列出的公开模型、自定义模型、公开前缀 + 私有后缀（如 `gpt-Alice-private`）一律按私有名称映射；新增公开模型必须同时更新代码清单、测试与版本号。
+- 公开模型名判定（R8/RP-12b）：`settings.ai_model`、`resources.ai_model`、JSON `model` 键、访问日志模型名与等值豁免共用 `tools/fixture/deterministic.ts` 的 `PUBLIC_MODEL_NAMES` 精确白名单（当前 `claude-sonnet-5`、`claude-sonnet-5-5`、`deepseek-chat`、`gpt-4.1`、`gpt-4o`、`gpt-image-1`、`moonshot-v1-8k`、`qwen3-tts-flash`）；只做 trim + 小写归一，不做 `provider/` 前缀或 `:` 版本分隔推导。未列出的公开模型、自定义模型、公开前缀 + 私有后缀（如 `gpt-Alice-private`）一律按私有名称映射；新增公开模型必须同时更新代码清单、测试与版本号。
 - 逐表规则由本文与 `tools/fixture/masker.mjs` 的 `MASKERS` 共同定义；实现入口是 `MASKERS`，缺任何一张表会直接报错。
 - `access_logs.variant` 按 `S` 处理：命中 UA 签名替换为 `SubDeckFixture/...`；JSON 走 `sanitizeJsonText`（未知/普通键自由文本整值映射，不再做 URL/邮箱片段替换；失败按形状兜底并记 `allowed_clears`）；`SAFE_ENUM_VALUES` 中的公开枚举与严格哨兵保留；其余自由文本映射为名称哨兵。`holiday_cache.papers_json` 按 `S` 处理，逐叶脱敏 URL/名称，解析失败按 `[]`/`{}` 兜底。
 - `resources.content` 按 kind 做节点感知清洗：JSON 逐字段、OPML 的 `title/text/xmlUrl/htmlUrl`、YAML/规则/代理 URI（ss/ssr/vmess/vless/trojan/hysteria2/tuic）按 key 处理 host/port/password/uuid/obfs/sni/ws-path/userinfo；多行 UA 逐行替换。`#` 行注释/行内注释与 OPML `<!-- -->` 注释体一律替换为 `# fixture-comment` / `<!-- fixture-comment -->` 哨兵并计入 `resources.content.comment`；未闭合的 OPML 注释直接 fail-closed。无法可靠解析时 fail-closed（raw 清空、OPML 写最小空目录），并经 `scanFragmentHits` 复核，同时在 manifest `allowed_clears` 计数。
@@ -89,21 +89,21 @@ node tools/fixture-snapshot.mjs \
 
 ## 3.1 C1 算法化审计（部署前必跑）
 
-`tools/fixture-audit.mjs` 对**已脱敏**的 `.testdata/subdeck.db` 做只读算法化复核，不需要原始源库或生产备份。manifest 是审计的必填证据：缺省时读 `<out>/manifest.json`；找不到时报告 `manifest.present=false` 并以 `ciphertext.skipped=true / reason=manifest_missing` fail-closed，退出码 2，不会静默跳过 v1 密文检查。
+`tools/fixture-audit.ts` 对**已脱敏**的 `.testdata/subdeck.db` 做只读算法化复核，不需要原始源库或生产备份。manifest 是审计的必填证据：缺省时读 `<out>/manifest.json`；找不到时报告 `manifest.present=false` 并以 `ciphertext.skipped=true / reason=manifest_missing` fail-closed，退出码 2，不会静默跳过 v1 密文检查。
 
 ```bash
 # 仓库根目录执行；部署阶段 C1 标准命令
-node tools/fixture-audit.mjs --db .testdata/subdeck.db --manifest .testdata/manifest.json
+node tools/fixture-audit.ts --db .testdata/subdeck.db --manifest .testdata/manifest.json
 ```
 
 - 退出码：`0` 通过；`1` 参数/读取错误（缺 `--db`、库不存在或不可读、**显式传入**的 manifest 不存在/不可读）；`2` 审计发现违规（含 manifest 缺失、DB/key 绑定不一致、符号链接、权限不符、证据缺失）。
-- manifest 绑定（P3/P4）：审计启动时用 `manifest.output.db.{sha256,bytes}` 校验实际 `subdeck.db`，用 `manifest.output.secret_key.{file,sha256,bytes}` 校验 `secret.key` 存在、SHA256 一致、恰好 32 字节、权限 600；key 文件名必须是夹具目录内的直接 basename，不能是源库/DB/manifest 别名。任何一项不通过即 `checkManifestBinding` 失败，且**不会**用不可信的 key 做 v1 解密，直接 `ciphertext.skipped=true` + exit 2。manifest 的 `tool.version`、`tool.masking_rules_version`、`scan.patterns_version` 还必须分别等于 `tools/fixture/constants.mjs` 的 `TOOL_VERSION`/`MASKING_RULES_VERSION`/`SCAN_PATTERNS_VERSION`，旧版本夹具不得冒充当前规则。
+- manifest 绑定（P3/P4）：审计启动时用 `manifest.output.db.{sha256,bytes}` 校验实际 `subdeck.db`，用 `manifest.output.secret_key.{file,sha256,bytes}` 校验 `secret.key` 存在、SHA256 一致、恰好 32 字节、权限 600；key 文件名必须是夹具目录内的直接 basename，不能是源库/DB/manifest 别名。任何一项不通过即 `checkManifestBinding` 失败，且**不会**用不可信的 key 做 v1 解密，直接 `ciphertext.skipped=true` + exit 2。manifest 的 `tool.version`、`tool.masking_rules_version`、`scan.patterns_version` 还必须分别等于 `tools/fixture/constants.ts` 的 `TOOL_VERSION`/`MASKING_RULES_VERSION`/`SCAN_PATTERNS_VERSION`，旧版本夹具不得冒充当前规则。
 - 路径约束：`--manifest` 默认必须与 `--db` 同目录；确实要审计目录外 manifest 时显式加 `--allow-manifest-outside`（仅排障用，不得用于部署门禁）。`--db` 或 manifest 为符号链接一律 `db_symlink`/`manifest_symlink` + exit 2；manifest 指向源库/key 别名由 `source_not_output`/`secret_key_distinct` 拒绝。
 - stdout 只有一行 JSON；`ok`、`exit_code`、`db.file/bytes`、`violations`、`unknown_keys`、`checks.{structure,manifest,permissions,gitignore,tmp_dirs,ciphertext,raw_content,json_columns,preserved_columns,settings_values,ai_endpoints,key_names,fixture_shapes}`。
 - 输出只含表/列/id/键名/长度/计数/布尔，键名另给 `hash_prefix`（sha256 前 8 位）；**任何情况下不输出字段值、URL、token 或原库内容**。
 - 主要违规类别：`raw_residual_token`（raw/YAML 逐行/逐词残留）、`json_sensitive_value`、`json_model_name`（非公开模型名）、`json_fixture_substring`、`json_preserved_value`（已知非敏感键/保留键出现自由文本、非白名单 URL/IP/UA/邮箱/短 token）、`json_unknown_value`、`json_query_not_empty`、`json_modelids_invalid`、`json_modelweights_invalid`、`json_unknown_number`、`setting_model_name`/`setting_labels_invalid`/`setting_labels_field`/`setting_labels_family`/`setting_labels_label`/`setting_labels_confirmed`（`settings.client_labels`/`ai_model` 值审计）、`ai_endpoints_keys`（键集合必须恰为 `method,path,type`）、`fixture_shapes`（含 `fixture/sdtest_/SubDeckFixture` 子串但非严格哨兵）、`undeclared_columns`、`manifest`、`ciphertext`、`preserved_columns`、`settings_values`、`permissions`、`gitignore`、`tmp_dirs`。
 - `preserved_columns` 对 `tools/fixture/preserve-columns.mjs` 中仍原样保留的列做值级审计：只允许 null/数字/布尔/空串、严格哨兵、显式安全枚举、固定数字/ISO 日期（字符串 ≤64）、受控 HTTP 缓存/ETag、固定 action code、计费表达式（≤2000 字符且标识符必须在产品白名单）、产品固定 MCP profile/settings key，以及递归校验的受控 JSON 结构；自由文本、英文/拼音词、真实 URL/IP/UA/邮箱、短 token 一律计数并 exit 2。`settings.key` 只允许 `src` 中固定读取/写入的产品键。
-- `key_names`/`unknown_keys` 非空表示出现白名单外的 JSON/YAML 键名。白名单已覆盖 Legado 3.x 书源（`bookSourceUrl`/`ruleSearch`/`ruleToc` 等）与 TVBox（`sites`/`lives`/`parses`/`flags`/`spider` 等）常见公开结构；真实形状内容应能通过，未知键仍 fail-closed 计数。先在 `src` 找到写入该列的业务字段：确属公开结构就补 `tools/fixture/audit-whitelist.mjs`，属于敏感/私有信息则修脱敏规则；不要直接放行或手工改夹具库。
+- `key_names`/`unknown_keys` 非空表示出现白名单外的 JSON/YAML 键名。白名单已覆盖 Legado 3.x 书源（`bookSourceUrl`/`ruleSearch`/`ruleToc` 等）与 TVBox（`sites`/`lives`/`parses`/`flags`/`spider` 等）常见公开结构；真实形状内容应能通过，未知键仍 fail-closed 计数。先在 `src` 找到写入该列的业务字段：确属公开结构就补 `tools/fixture/audit-whitelist.ts`，属于敏感/私有信息则修脱敏规则；不要直接放行或手工改夹具库。
 - 运行目录须在 git 仓库内（检查 `.testdata` 被忽略、`git status` 无夹具文件）；建议把 `TMPDIR` 指向空目录，确保无暂存残留。
 - 部署角色在构建/发布前执行上述命令，`exit != 0` 或 stdout 出现未知键时停止发布，交回研发处理。
 
@@ -156,9 +156,9 @@ if (!fixtureExists()) {
 - 刷新建议先生成到新目录并核对 manifest，再替换：
 
 ```bash
-node tools/fixture-snapshot.mjs --source /tmp/new-snapshot.db --out .testdata
+node tools/fixture-snapshot.ts --source /tmp/new-snapshot.db --out .testdata
 # 如需覆盖旧目录：
-node tools/fixture-snapshot.mjs --source /tmp/new-snapshot.db --out .testdata --force
+node tools/fixture-snapshot.ts --source /tmp/new-snapshot.db --out .testdata --force
 ```
 
 - 删除：确认没有测试正在使用后 `rm -rf .testdata`；不要删除 P0/生产备份。`.testdata` 已 gitignore，`git check-ignore .testdata/subdeck.db` 应命中，`git status --short` 不应出现夹具文件。
@@ -211,7 +211,7 @@ node --input-type=module -e "import { listToolTmpDirs, cleanupStaleTmpDirs } fro
 
 ## 10. 不兼容变更
 
-本次为工具内部行为收紧，不修改业务代码、路由、schema、前端或运行时依赖。当前常量以 `tools/fixture/constants.mjs` 为准（`TOOL_VERSION=1.6.0`、`MASKING_RULES_VERSION=2026-12-03.1`、`SCAN_PATTERNS_VERSION=2026-11-10.7`）；1.5.0 与 1.6.0 的逐项变更见 git 历史，旧夹具按 §6 重新生成。
+本次为工具内部行为收紧，不修改业务代码、路由、schema、前端或运行时依赖。当前常量以 `tools/fixture/constants.ts` 为准（`TOOL_VERSION=1.6.0`、`MASKING_RULES_VERSION=2026-12-03.1`、`SCAN_PATTERNS_VERSION=2026-11-10.7`）；1.5.0 与 1.6.0 的逐项变更见 git 历史，旧夹具按 §6 重新生成。
 
 | 旧行为 | 新行为 |
 |---|---|

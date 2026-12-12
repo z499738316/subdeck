@@ -120,7 +120,7 @@ export function classifyFile(rel: string): string | null {
   if (/^scripts\/.*\.(ts|mts|cts)$/.test(rel)) return 'backend';
   if (/^\.[^/]+\/hooks\/.*\.mjs$/.test(rel)) return 'backend';
   if (/^[^/]+\.mjs$/.test(rel)) return 'backend';
-  if (/^tools\/.*\.(mjs|js)$/.test(rel)) return 'tooling';
+  if (/^tools\/.*\.(mjs|js|ts)$/.test(rel)) return 'tooling';
   if (/\.(js|mjs|cjs)$/.test(rel)) return 'backend';
   return null;
 }

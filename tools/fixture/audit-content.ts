@@ -1,19 +1,21 @@
 // C1 内容审计：raw/YAML 残留 token 与键名、S 标记 JSON 列、ai_endpoints、fixture 子串形状。
+import type { Database } from 'node:sqlite';
 import {
   OPML_STRUCTURAL_WORDS,
   SAFE_STRUCTURAL_KEYS,
   residualTokens,
 } from './mask-raw-content.mjs';
-import { normalizeKey } from './key-policy.mjs';
+import { normalizeKey } from './key-policy.ts';
 import { isStrictSentinel } from './sentinel.mjs';
-import { auditJsonValue, hashPrefix } from './audit-json.mjs';
-import { isPublicModelName } from './deterministic.mjs';
-import { SENSITIVE_COLUMN_ACTIONS, TABLE_NAMES } from './constants.mjs';
+import type { AuditKey, AuditViolation } from './audit-json.ts';
+import { auditJsonValue, hashPrefix } from './audit-json.ts';
+import { isPublicModelName } from './deterministic.ts';
+import { SENSITIVE_COLUMN_ACTIONS, TABLE_NAMES } from './constants.ts';
 
 const RESOURCE_JSON_KINDS = new Set(['tvbox_json', 'legado_book_source', 'ai_model']);
 const FIXTURE_SUBSTRING_RE = /fixture|sdtest_|SubDeckFixture/i;
 const FIXTURE_TOKEN_SPLIT_RE = /[^A-Za-z0-9_./-]+/;
-const JSON_COLUMNS = {
+const JSON_COLUMNS: Record<string, string[]> = {
   resources: ['content', 'ai_endpoints', 'ai_type_config', 'ai_limits'],
   aggregates: ['config', 'rule_policies', 'options'],
   aggregate_versions: ['config_json'],
@@ -24,11 +26,35 @@ const JSON_COLUMNS = {
   mcp_tool_cache: ['tools_json'],
 };
 
-function quote(name) {
+interface RawContentResult {
+  rows_checked: number;
+  violations: AuditViolation[];
+  keys: AuditKey[];
+}
+
+interface JsonContentResult {
+  values_checked: number;
+  violations: AuditViolation[];
+  keys: AuditKey[];
+}
+
+interface EndpointViolation {
+  id?: unknown;
+  category: string;
+  keys: string[];
+}
+
+interface FixtureShapeEntry {
+  table: string;
+  column: string;
+  count: number;
+}
+
+function quote(name: unknown): string {
   return `"${String(name).replace(/"/g, '""')}"`;
 }
 
-function extractRawKey(line) {
+function extractRawKey(line: string): string {
   const text = String(line).trim();
   if (!text || /^[#<]/.test(text)) return '';
   const stripped = text.replace(/^-\s+/, '');
@@ -37,7 +63,7 @@ function extractRawKey(line) {
   return match ? match[2] : '';
 }
 
-function pushKey(list, table, column, id, key) {
+function pushKey(list: AuditKey[], table: string, column: string, id: unknown, key: string): void {
   list.push({
     table,
     column,
@@ -48,8 +74,8 @@ function pushKey(list, table, column, id, key) {
   });
 }
 
-export function auditRawContent(db) {
-  const result = { rows_checked: 0, violations: [], keys: [] };
+export function auditRawContent(db: Database): RawContentResult {
+  const result: RawContentResult = { rows_checked: 0, violations: [], keys: [] };
   const statement = db.prepare(
     "SELECT rowid AS id, kind AS kind, content AS content FROM resources WHERE content IS NOT NULL AND content != ''",
   );
@@ -82,7 +108,12 @@ export function auditRawContent(db) {
   return result;
 }
 
-function auditOneJson(value, table, column, id) {
+function auditOneJson(
+  value: string,
+  table: string,
+  column: string,
+  id: unknown,
+): { violations: AuditViolation[]; keys: AuditKey[] } {
   try {
     return auditJsonValue(JSON.parse(value), { table, column, id });
   } catch {
@@ -93,8 +124,8 @@ function auditOneJson(value, table, column, id) {
   }
 }
 
-export function auditJsonContent(db) {
-  const result = { values_checked: 0, violations: [], keys: [] };
+export function auditJsonContent(db: Database): JsonContentResult {
+  const result: JsonContentResult = { values_checked: 0, violations: [], keys: [] };
   for (const [table, columns] of Object.entries(JSON_COLUMNS)) {
     for (const column of columns) {
       const extra = table === 'resources' && column === 'content' ? ', kind AS kind' : '';
@@ -103,7 +134,11 @@ export function auditJsonContent(db) {
       );
       for (const row of statement.iterate()) {
         if (typeof row.value !== 'string' || !row.value.trim()) continue;
-        if (table === 'resources' && column === 'content' && !RESOURCE_JSON_KINDS.has(row.kind)) {
+        if (
+          table === 'resources' &&
+          column === 'content' &&
+          !RESOURCE_JSON_KINDS.has(String(row.kind || ''))
+        ) {
           continue;
         }
         result.values_checked += 1;
@@ -137,7 +172,13 @@ const CLIENT_LABEL_FAMILIES = new Set([
 ]);
 const CLIENT_LABEL_FIELDS = new Set(['family', 'label', 'confirmed']);
 
-function addSettingValueViolation(result, id, key, length, category) {
+function addSettingValueViolation(
+  result: { violations: AuditViolation[] },
+  id: unknown,
+  key: string,
+  length: number,
+  category: string,
+): void {
   result.violations.push({
     table: 'settings',
     column: 'value',
@@ -150,8 +191,14 @@ function addSettingValueViolation(result, id, key, length, category) {
 
 // R7：settings 里至少审计 client_labels / ai_model 的值形状。
 // 只输出 key/长度/类别，绝不输出值本身。
-export function auditSettingsValues(db) {
-  const result = { values_checked: 0, violations: [] };
+export function auditSettingsValues(db: Database): {
+  values_checked: number;
+  violations: AuditViolation[];
+} {
+  const result: { values_checked: number; violations: AuditViolation[] } = {
+    values_checked: 0,
+    violations: [],
+  };
   const statement = db.prepare(
     "SELECT rowid AS id, key AS key, value AS value FROM settings WHERE key IN ('client_labels','ai_model')",
   );
@@ -188,7 +235,11 @@ export function auditSettingsValues(db) {
 }
 
 const settingsAuditHelpers = {
-  auditClientLabels(parsed, row, result) {
+  auditClientLabels(
+    parsed: unknown[],
+    row: { id?: unknown },
+    result: { violations: AuditViolation[] },
+  ): void {
     parsed.forEach((item, index) => {
       const prefix = `client_labels[${index}]`;
       if (!item || typeof item !== 'object' || Array.isArray(item)) {
@@ -206,25 +257,26 @@ const settingsAuditHelpers = {
           );
         }
       }
-      if (!CLIENT_LABEL_FAMILIES.has(String(item.family ?? ''))) {
+      const record = item as Record<string, unknown>;
+      if (!CLIENT_LABEL_FAMILIES.has(String(record.family ?? ''))) {
         addSettingValueViolation(
           result,
           row.id,
           `${prefix}.family`,
-          String(item.family ?? '').length,
+          String(record.family ?? '').length,
           'setting_labels_family',
         );
       }
-      if (!isStrictSentinel(String(item.label ?? ''))) {
+      if (!isStrictSentinel(String(record.label ?? ''))) {
         addSettingValueViolation(
           result,
           row.id,
           `${prefix}.label`,
-          String(item.label ?? '').length,
+          String(record.label ?? '').length,
           'setting_labels_label',
         );
       }
-      if (typeof item.confirmed !== 'boolean') {
+      if (typeof record.confirmed !== 'boolean') {
         addSettingValueViolation(
           result,
           row.id,
@@ -237,8 +289,14 @@ const settingsAuditHelpers = {
   },
 };
 
-export function auditAiEndpoints(db) {
-  const result = { rows_checked: 0, violations: [] };
+export function auditAiEndpoints(db: Database): {
+  rows_checked: number;
+  violations: EndpointViolation[];
+} {
+  const result: { rows_checked: number; violations: EndpointViolation[] } = {
+    rows_checked: 0,
+    violations: [],
+  };
   const statement = db.prepare(
     "SELECT rowid AS id, ai_endpoints AS value FROM resources WHERE ai_endpoints IS NOT NULL AND ai_endpoints != ''",
   );
@@ -266,14 +324,14 @@ export function auditAiEndpoints(db) {
   return result;
 }
 
-function hasUnsafeFixtureToken(value) {
+function hasUnsafeFixtureToken(value: unknown): boolean {
   if (typeof value !== 'string' || !FIXTURE_SUBSTRING_RE.test(value)) return false;
   return value
     .split(FIXTURE_TOKEN_SPLIT_RE)
     .some((token) => FIXTURE_SUBSTRING_RE.test(token) && !isStrictSentinel(token));
 }
 
-function countColumnHits(db, table, column) {
+function countColumnHits(db: Database, table: string, column: string): number {
   const statement = db.prepare(
     `SELECT ${quote(column)} AS value FROM ${quote(table)} WHERE ${quote(column)} IS NOT NULL`,
   );
@@ -284,19 +342,19 @@ function countColumnHits(db, table, column) {
   return count;
 }
 
-function countSettingHits(db) {
+function countSettingHits(db: Database): number {
   const actions = SENSITIVE_COLUMN_ACTIONS.settings || {};
   const statement = db.prepare('SELECT key AS key, value AS value FROM settings');
   let count = 0;
   for (const row of statement.iterate()) {
-    if (!['S', 'M', 'A'].includes(actions[row.key])) continue;
+    if (!['S', 'M', 'A'].includes(actions[String(row.key)])) continue;
     if (hasUnsafeFixtureToken(row.value)) count += 1;
   }
   return count;
 }
 
-export function auditFixtureShapes(db) {
-  const result = { hits: 0, entries: [] };
+export function auditFixtureShapes(db: Database): { hits: number; entries: FixtureShapeEntry[] } {
+  const result: { hits: number; entries: FixtureShapeEntry[] } = { hits: 0, entries: [] };
   for (const table of TABLE_NAMES) {
     if (table === 'settings') continue;
     const actions = SENSITIVE_COLUMN_ACTIONS[table] || {};

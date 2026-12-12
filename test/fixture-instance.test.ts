@@ -9,8 +9,8 @@ import net from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { Database } from 'node:sqlite';
 import test from 'node:test';
-import { TABLE_NAMES, TOOL_NAME, TOOL_VERSION } from '../tools/fixture/constants.mjs';
-import { fileDigest } from '../tools/fixture/manifest.mjs';
+import { TABLE_NAMES, TOOL_NAME, TOOL_VERSION } from '../tools/fixture/constants.ts';
+import { fileDigest } from '../tools/fixture/manifest.ts';
 import {
   FIXTURE_DIR,
   FIXTURE_GENERATE_COMMAND,

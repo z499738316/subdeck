@@ -7,22 +7,22 @@ import { Database } from 'node:sqlite';
 import type { SQLInputValue } from 'node:sqlite';
 import { MARKERS } from './helpers/fixture-synthetic.ts';
 import { createSyntheticSource } from './helpers/fixture-source.ts';
-import { generateFixture } from '../tools/fixture-snapshot.mjs';
-import { decryptWithKey, sha1Hex, sha256Hex, stableStringify } from '../tools/fixture/crypto.mjs';
+import { generateFixture } from '../tools/fixture-snapshot.ts';
+import { decryptWithKey, sha1Hex, sha256Hex, stableStringify } from '../tools/fixture/crypto.ts';
 import {
   MASKING_RULES_VERSION,
   SCAN_PATTERNS_VERSION,
   SENSITIVE_COLUMN_ACTIONS,
   TABLE_NAMES,
   TOOL_VERSION,
-} from '../tools/fixture/constants.mjs';
+} from '../tools/fixture/constants.ts';
 import {
   collectRowCounts,
   collectSchemaObjects,
   countBusinessTables,
 } from '../tools/fixture/verify.mjs';
-import { profileVersionText } from '../tools/fixture/mask-aggregates.mjs';
-import { fileDigest } from '../tools/fixture/manifest.mjs';
+import { profileVersionText } from '../tools/fixture/mask-aggregates.ts';
+import { fileDigest } from '../tools/fixture/manifest.ts';
 
 type SyntheticSource = {
   root: string;

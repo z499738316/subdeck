@@ -1,10 +1,10 @@
 // tvbox_cache / 订阅 / 体检 / 节假日相关表的脱敏。
-import { sha1Hex } from './crypto.mjs';
-import { mapHash, sanitizeHost } from './deterministic.mjs';
-import { sanitizeJsonText } from './json-sanitize.mjs';
+import { sha1Hex } from './crypto.ts';
+import { mapHash, sanitizeHost } from './deterministic.ts';
+import { sanitizeJsonText } from './json-sanitize.ts';
 import { mapKnownNameColumn, mapNameColumn, newOutput, setColumn } from './mask-helpers.mjs';
-import { sanitizeTvboxJson, tvboxSignature } from './mask-content.mjs';
-import { normalizeContentType } from './content-type.mjs';
+import { sanitizeTvboxJson, tvboxSignature } from './mask-content.ts';
+import { normalizeContentType } from './content-type.ts';
 
 const HOLIDAY_ALLOWED_HOSTS = new Set([
   'cdn.jsdelivr.net',

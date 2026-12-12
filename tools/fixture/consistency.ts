@@ -1,25 +1,82 @@
 // 跨表一致性映射：除 MCP 工具名外，所有映射只由行号/主键/规则版本派生，不把真实值作为哈希输入。
-import { digest, mapHash, mapName, mapRunId, mapSlug, mapToken } from './deterministic.mjs';
+import type { Database } from 'node:sqlite';
+import { digest, mapHash, mapName, mapRunId, mapSlug, mapToken } from './deterministic.ts';
 
 const TOOL_NAME_PREFIX = 'mcp-tool-name';
 const TOOL_NAME_BASE_LENGTH = 10;
 const TOOL_NAME_SUFFIX_LENGTH = 12;
 const TOOL_NAME_COLLISION_LIMIT = 1000;
 
+interface ToolNameMapperOptions {
+  digestFn?: (seed: unknown) => string;
+}
+
+interface SubscriptionNameEntry {
+  index: number;
+  mapped: string;
+  token: string;
+}
+
+interface ResourceMeta {
+  kind: string;
+  ruleType: string;
+  behavior: string;
+  format: string;
+}
+
+interface AggregateTokenRow {
+  id?: unknown;
+  hidden?: unknown;
+  config?: unknown;
+}
+
+interface ConsistencyState {
+  resourceNames: Map<string, string>;
+  resourceSlugs: Map<string, string>;
+  resourceMeta: Map<number, ResourceMeta>;
+  aggregateNames: Map<string, string>;
+  aggregateSlugs: Map<string, string>;
+  aggregateConfig: Map<number, string>;
+  aggregateKinds: Map<number, string>;
+  mcpServerNames: Map<string, string>;
+  mcpServerSlugs: Map<string, string>;
+  mcpAggNames: Map<string, string>;
+  mcpAggSlugs: Map<string, string>;
+  mcpMemberNames: Map<string, string>;
+  mcpMemberSlugs: Map<string, string>;
+  mcpMemberSlugBySlug: Map<string, string>;
+  channelNames: Map<string, string>;
+  subscriptionSet: Set<string>;
+  subscriptionNames: Map<string, SubscriptionNameEntry>;
+  tokenPrefixes: Map<string, string>;
+  genericNames: Map<string, string>;
+  bookRunIds: Map<string, string>;
+  tvRunIds: Map<string, string>;
+  targetHashes: Map<string, string>;
+  bookRunCounter: number;
+  tvRunCounter: number;
+  genericCounter: number;
+  targetCounter: number;
+  familySlug: string;
+  familySlugOriginal: string;
+}
+
 /**
  * MCP 工具名映射（R6）：同一原始工具名跨 profile/prefs/aggregation/tool_scope/缓存
  * 始终得到同一哨兵；不同原始名按自身 SHA-256 派生 `tool-<10hex>`，10 位碰撞时
  * 追加由原始名派生的确定性后缀，保证 (profile_key, tool_name) 等唯一约束不冲突。
  */
-export function createToolNameMapper({ digestFn = digest } = {}) {
-  const byOriginal = new Map();
-  const byMasked = new Map();
-  function claim(text, masked) {
+export function createToolNameMapper({ digestFn = digest }: ToolNameMapperOptions = {}): (
+  value: unknown,
+) => string {
+  const byOriginal = new Map<string, string>();
+  const byMasked = new Map<string, string>();
+  function claim(text: string, masked: string): string {
     byOriginal.set(text, masked);
     byMasked.set(masked, text);
     return masked;
   }
-  return function mcpToolName(value) {
+  return function mcpToolName(value: unknown): string {
     const text = String(value ?? '');
     if (!text) return text;
     const cached = byOriginal.get(text);
@@ -39,18 +96,18 @@ export function createToolNameMapper({ digestFn = digest } = {}) {
   };
 }
 
-function parseSubscriptions(configText) {
+function parseSubscriptions(configText: unknown): string[] {
   try {
-    const parsed = JSON.parse(configText || '{}');
+    const parsed = JSON.parse(String(configText || '{}'));
     return Array.isArray(parsed?.subscriptions)
-      ? parsed.subscriptions.map((item) => String(item || '')).filter(Boolean)
+      ? parsed.subscriptions.map((item: unknown) => String(item || '')).filter(Boolean)
       : [];
   } catch {
     return [];
   }
 }
 
-function loadResources(db, state) {
+function loadResources(db: Database, state: ConsistencyState): void {
   const rows = db
     .prepare('SELECT id, slug, name, kind, rule_type, behavior, format FROM resources ORDER BY id')
     .all();
@@ -71,7 +128,7 @@ function loadResources(db, state) {
   }
 }
 
-function loadAggregates(db, state) {
+function loadAggregates(db: Database, state: ConsistencyState): void {
   const rows = db
     .prepare('SELECT id, slug, name, kind, hidden, config FROM aggregates ORDER BY id')
     .all();
@@ -90,7 +147,7 @@ function loadAggregates(db, state) {
   }
 }
 
-function loadMcp(db, state) {
+function loadMcp(db: Database, state: ConsistencyState): void {
   for (const row of db.prepare('SELECT id, token_prefix FROM mcp_tokens ORDER BY id').all()) {
     const id = Number(row.id);
     const prefix = String(row.token_prefix || '');
@@ -129,7 +186,7 @@ function loadMcp(db, state) {
   }
 }
 
-function loadNames(db, state) {
+function loadNames(db: Database, state: ConsistencyState): void {
   for (const row of db.prepare('SELECT id, name FROM notification_channels ORDER BY id').all()) {
     state.channelNames.set(
       String(row.name || ''),
@@ -151,7 +208,7 @@ function loadNames(db, state) {
   }
 }
 
-function loadRuns(db, state) {
+function loadRuns(db: Database, state: ConsistencyState): void {
   for (const row of db.prepare('SELECT run_id FROM book_source_check_runs ORDER BY rowid').all()) {
     const key = String(row.run_id || '');
     if (key) state.bookRunIds.set(key, mapRunId(`book-run:${state.bookRunCounter++}`, 'brun'));
@@ -162,7 +219,7 @@ function loadRuns(db, state) {
   }
 }
 
-function loadFamilySlug(db, state) {
+function loadFamilySlug(db: Database, state: ConsistencyState): void {
   const row = db.prepare("SELECT value FROM settings WHERE key = 'family_status_page_slug'").get();
   const slug = String(row?.value || '');
   if (slug) {
@@ -171,8 +228,8 @@ function loadFamilySlug(db, state) {
   }
 }
 
-export function buildConsistency(db) {
-  const state = {
+export function buildConsistency(db: Database): ReturnType<typeof makeApi> {
+  const state: ConsistencyState = {
     resourceNames: new Map(),
     resourceSlugs: new Map(),
     resourceMeta: new Map(),
@@ -222,8 +279,8 @@ export function buildConsistency(db) {
   return makeApi(state);
 }
 
-function makeGenericName(state) {
-  return (value) => {
+function makeGenericName(state: ConsistencyState): (value: string) => string {
+  return (value: string) => {
     if (!value) return value;
     if (!state.genericNames.has(value)) {
       const index = state.genericCounter++;
@@ -233,8 +290,11 @@ function makeGenericName(state) {
   };
 }
 
-function makeKnownName(state, genericName) {
-  return (value) => {
+function makeKnownName(
+  state: ConsistencyState,
+  genericName: (value: string) => string,
+): (value: unknown) => string {
+  return (value: unknown) => {
     const text = String(value ?? '');
     if (!text) return text;
     const found =
@@ -249,8 +309,8 @@ function makeKnownName(state, genericName) {
   };
 }
 
-function makeKnownSlug(state) {
-  return (value, seed) => {
+function makeKnownSlug(state: ConsistencyState): (value: unknown, seed: string) => string {
+  return (value: unknown, seed: string) => {
     const text = String(value ?? '');
     if (!text) return text;
     const found =
@@ -264,8 +324,11 @@ function makeKnownSlug(state) {
   };
 }
 
-function makeNameApi(state, genericName) {
-  function channelName(value) {
+function makeNameApi(
+  state: ConsistencyState,
+  genericName: (value: string) => string,
+): { channelName(value: unknown): string } {
+  function channelName(value: unknown): string {
     const text = String(value ?? '');
     if (!text) return text;
     return state.channelNames.get(text) || genericName(text);
@@ -273,8 +336,12 @@ function makeNameApi(state, genericName) {
   return { channelName };
 }
 
-function makeSubscriptionApi(state) {
-  function subscriptionToken(name) {
+function makeSubscriptionApi(state: ConsistencyState): {
+  subscriptionName(name: unknown): string;
+  subscriptionToken(name: unknown): string;
+  aggregateToken(row: AggregateTokenRow): string;
+} {
+  function subscriptionToken(name: unknown): string {
     const text = String(name ?? '');
     if (!text) return '';
     if (!state.subscriptionNames.has(text)) {
@@ -288,12 +355,12 @@ function makeSubscriptionApi(state) {
     return state.subscriptionNames.get(text).token;
   }
 
-  function subscriptionName(name) {
+  function subscriptionName(name: unknown): string {
     subscriptionToken(name);
     return state.subscriptionNames.get(String(name ?? ''))?.mapped || '';
   }
 
-  function aggregateToken(row) {
+  function aggregateToken(row: AggregateTokenRow): string {
     const names = parseSubscriptions(row.config);
     if (Number(row.hidden) === 1 && names.length === 1) return subscriptionToken(names[0]);
     return mapToken(`aggregate-token:${row.id}`);
@@ -302,8 +369,12 @@ function makeSubscriptionApi(state) {
   return { subscriptionName, subscriptionToken, aggregateToken };
 }
 
-function makeRunApi(state) {
-  function targetHash(resourceId, originalHash) {
+function makeRunApi(state: ConsistencyState): {
+  targetHash(resourceId: unknown, originalHash: unknown): string;
+  bookRunId(value: unknown): string;
+  tvRunId(value: unknown): string;
+} {
+  function targetHash(resourceId: unknown, originalHash: unknown): string {
     const original = String(originalHash ?? '');
     if (!original) return original;
     const key = `${Number(resourceId)}:${original}`;
@@ -313,7 +384,7 @@ function makeRunApi(state) {
     return state.targetHashes.get(key);
   }
 
-  function bookRunId(value) {
+  function bookRunId(value: unknown): string {
     const text = String(value ?? '');
     if (!text) return text;
     if (!state.bookRunIds.has(text)) {
@@ -322,7 +393,7 @@ function makeRunApi(state) {
     return state.bookRunIds.get(text);
   }
 
-  function tvRunId(value) {
+  function tvRunId(value: unknown): string {
     const text = String(value ?? '');
     if (!text) return text;
     if (!state.tvRunIds.has(text)) {
@@ -334,8 +405,14 @@ function makeRunApi(state) {
   return { targetHash, bookRunId, tvRunId };
 }
 
-function makeMcpApi(state) {
-  function mcpServerSlug(value, seed) {
+function makeMcpApi(state: ConsistencyState): {
+  mcpServerSlug(value: unknown, seed: string): string;
+  mcpTokenPrefix(original: unknown): string;
+  mcpMemberSlug(aggregationId: unknown, slug: unknown): string;
+  mcpMemberName(name: unknown): string;
+  mcpToolName(value: unknown): string;
+} {
+  function mcpServerSlug(value: unknown, seed: string): string {
     const text = String(value ?? '');
     if (!text) return text;
     return state.mcpServerSlugs.get(text) || mapSlug(seed, 'mcp');
@@ -346,23 +423,42 @@ function makeMcpApi(state) {
 
   return {
     mcpServerSlug,
-    mcpTokenPrefix: (original) => state.tokenPrefixes.get(String(original ?? '')) || '',
-    mcpMemberSlug: (aggregationId, slug) =>
+    mcpTokenPrefix: (original: unknown) => state.tokenPrefixes.get(String(original ?? '')) || '',
+    mcpMemberSlug: (aggregationId: unknown, slug: unknown) =>
       state.mcpMemberSlugs.get(`${Number(aggregationId)}:${String(slug ?? '')}`) || '',
-    mcpMemberName: (name) => state.mcpMemberNames.get(String(name ?? '')) || '',
+    mcpMemberName: (name: unknown) => state.mcpMemberNames.get(String(name ?? '')) || '',
     mcpToolName,
   };
 }
 
-function makeApi(state) {
+function makeApi(state: ConsistencyState): {
+  mapKnownName(value: unknown, seed?: string): string;
+  mapKnownSlug(value: unknown, seed: string): string;
+  subscriptionName(name: unknown): string;
+  subscriptionToken(name: unknown): string;
+  aggregateToken(row: AggregateTokenRow): string;
+  hasSubscription(name: unknown): boolean;
+  aggregateKind(id: unknown): string;
+  resourceMeta(id: unknown): ResourceMeta | null;
+  targetHash(resourceId: unknown, originalHash: unknown): string;
+  bookRunId(value: unknown): string;
+  tvRunId(value: unknown): string;
+  mcpServerSlug(value: unknown, seed: string): string;
+  mcpTokenPrefix(original: unknown): string;
+  mcpMemberSlug(aggregationId: unknown, slug: unknown): string;
+  mcpMemberName(name: unknown): string;
+  mcpToolName(value: unknown): string;
+  channelName(value: unknown): string;
+  familySlug(): string;
+} {
   const genericName = makeGenericName(state);
   return {
     mapKnownName: makeKnownName(state, genericName),
     mapKnownSlug: makeKnownSlug(state),
     ...makeSubscriptionApi(state),
-    hasSubscription: (name) => state.subscriptionSet.has(String(name ?? '')),
-    aggregateKind: (id) => state.aggregateKinds.get(Number(id)) || '',
-    resourceMeta: (id) => state.resourceMeta.get(Number(id)) || null,
+    hasSubscription: (name: unknown) => state.subscriptionSet.has(String(name ?? '')),
+    aggregateKind: (id: unknown) => state.aggregateKinds.get(Number(id)) || '',
+    resourceMeta: (id: unknown) => state.resourceMeta.get(Number(id)) || null,
     ...makeRunApi(state),
     ...makeMcpApi(state),
     ...makeNameApi(state, genericName),

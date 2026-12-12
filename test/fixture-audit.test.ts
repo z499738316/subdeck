@@ -8,9 +8,9 @@ import type { TestContext } from 'node:test';
 import { Database } from 'node:sqlite';
 import { cleanupTempDir, createTempDir } from './helpers/temp-dir.ts';
 import { createSyntheticSource } from './helpers/fixture-source.ts';
-import { generateFixture } from '../tools/fixture-snapshot.mjs';
-import { fileDigest } from '../tools/fixture/manifest.mjs';
-import { auditFixture, EXIT_AUDIT, EXIT_OK, EXIT_USAGE } from '../tools/fixture-audit.mjs';
+import { generateFixture } from '../tools/fixture-snapshot.ts';
+import { fileDigest } from '../tools/fixture/manifest.ts';
+import { auditFixture, EXIT_AUDIT, EXIT_OK, EXIT_USAGE } from '../tools/fixture-audit.ts';
 
 type SyntheticSource = {
   root: string;
@@ -73,7 +73,7 @@ type TvboxShape = {
   spider: string;
 };
 
-const AUDIT_SCRIPT = path.join(import.meta.dirname, '..', 'tools', 'fixture-audit.mjs');
+const AUDIT_SCRIPT = path.join(import.meta.dirname, '..', 'tools', 'fixture-audit.ts');
 const DEPS = { gitIgnored: () => 0, gitStatusShort: () => '', listToolTmpDirs: (): string[] => [] };
 
 let ctx: SyntheticSource;

@@ -6,9 +6,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { Database } from 'node:sqlite';
-import { generateFixture } from '../tools/fixture-snapshot.mjs';
-import { TABLE_NAMES } from '../tools/fixture/constants.mjs';
-import { containsSensitiveText, sanitizeText } from '../tools/fixture/deterministic.mjs';
+import { generateFixture } from '../tools/fixture-snapshot.ts';
+import { TABLE_NAMES } from '../tools/fixture/constants.ts';
+import { containsSensitiveText, sanitizeText } from '../tools/fixture/deterministic.ts';
 import {
   addScanHits,
   columnValues,
