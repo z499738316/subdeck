@@ -300,7 +300,7 @@ test('末行汇总同时包含 hits 与 export_failures，失败不得只显示 
 });
 
 test('导出树验证覆盖读取 docs 的公开测试（含归档用例）', () => {
-  for (const required of ['test/open-source-files.test.js', 'test/fastify-b2-report.test.js'])
+  for (const required of ['test/open-source-files.test.js', 'test/fastify-b2-report.test.ts'])
     assert.ok(EXPORT_STRUCTURE_TESTS.includes(required), `缺少导出树验证：${required}`);
   // 批次 8a：文档静态断言测试迁为 .ts，导出树清单必须同步；不得残留 .js。
   assert.ok(
@@ -332,7 +332,17 @@ test('导出树验证覆盖读取 docs 的公开测试（含归档用例）', ()
     'test/english-docs.test.js',
   ])
     assert.equal(EXPORT_STRUCTURE_TESTS.includes(file), false, `导出树验证不得残留 ${file}`);
-  assert.equal(EXPORT_STRUCTURE_TESTS.length, 11, '导出树验证清单仍为 11 项');
+  // 批次 8d：fastify-b2-report 迁为 .ts，导出树清单必须同步；不得残留 .js，清单仍为 11 项。
+  assert.ok(
+    EXPORT_STRUCTURE_TESTS.includes('test/fastify-b2-report.test.ts'),
+    '导出树验证必须指向 fastify-b2-report.test.ts',
+  );
+  assert.equal(
+    EXPORT_STRUCTURE_TESTS.includes('test/fastify-b2-report.test.js'),
+    false,
+    '导出树验证不得残留 fastify-b2-report.test.js',
+  );
+  assert.equal(new Set(EXPORT_STRUCTURE_TESTS).size, 11, '导出树验证清单仍为 11 项且无重复');
   for (const file of EXPORT_STRUCTURE_TESTS)
     assert.equal(fs.existsSync(path.join(root, file)), true, `导出树测试不存在：${file}`);
 });

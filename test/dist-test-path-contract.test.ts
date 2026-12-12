@@ -123,22 +123,24 @@ test('npm test 构建前置：runner 先 build:backend，构建失败不启动�
   assert.match(runner, /--test-concurrency=4/);
   assert.match(runner, /mkdtempSync/);
   assert.match(runner, /rmSync\(tempDir/);
-  // 文件面：批次 8a–8c 已迁移 .test.ts 存在；同基名不得残留 .js 双轨/兼容副本。
+  // 文件面：批次 8a–8d 已迁移 .test.ts 存在；同基名不得残留 .js 双轨/兼容副本。
   const testDir = path.join(ROOT, 'test');
   const names = fs.readdirSync(testDir);
-  const migrated = names.filter((name) => /^[abcdeghl]/.test(name) && name.endsWith('.test.ts'));
+  const migrated = names.filter((name) => /^[abcdefghl]/.test(name) && name.endsWith('.test.ts'));
   assert.ok(migrated.length > 0, '缺少批次 8a 已迁移 .test.ts');
   assert.ok(fs.existsSync(path.join(testDir, 'ai-assistant-mcp-doc.test.ts')));
   // 批次 8b：33 个 `test/b*.test.ts`（含 b3c/b4/b6a/b7/backend/background/backup）全部存在。
   const migratedB = names.filter((name) => /^b/.test(name) && name.endsWith('.test.ts'));
   assert.equal(migratedB.length, 33, '批次 8b 应有 33 个 b* .test.ts');
-  // 批次 8c：c/d/e/g/h/l 六组 29 个 `test/*.test.ts` 全部存在，迁移总数 100。
+  // 批次 8c：c/d/e/g/h/l 六组 29 个 `test/*.test.ts` 全部存在。
+  // 批次 8d：f* 前 62 个 `test/fastify-*.test.ts` 迁移，总数 162（其余 f* 留 8e）。
   const migratedByPrefix = (prefix: string) =>
     names.filter((name) => name.startsWith(prefix) && name.endsWith('.test.ts'));
   const migratedGroups: Array<[string, number]> = [
     ['c', 7],
     ['d', 8],
     ['e', 2],
+    ['f', 62],
     ['g', 2],
     ['h', 2],
     ['l', 8],
@@ -147,16 +149,16 @@ test('npm test 构建前置：runner 先 build:backend，构建失败不启动�
     assert.equal(
       migratedByPrefix(prefix).length,
       count,
-      `批次 8c 应有 ${count} 个 ${prefix}* .test.ts`,
+      `批次 8c/8d 应有 ${count} 个 ${prefix}* .test.ts`,
     );
   }
-  assert.equal(migrated.length, 100, '批次 8a–8c 迁移后应有 100 个 .test.ts');
+  assert.equal(migrated.length, 162, '批次 8a–8d 迁移后应有 162 个 .test.ts');
   const dual = names.filter(
     (name) => name.endsWith('.test.ts') && names.includes(name.replace(/\.ts$/, '.js')),
   );
   assert.deepEqual(dual, [], '同基名不得同时存在 .test.js/.test.ts');
   for (const name of migrated) {
-    assert.ok(/^[abcdeghl]/.test(name), `批次 8a–8c 迁移文件应以 a/b/c/d/e/g/h/l 开头：${name}`);
+    assert.ok(/^[abcdefghl]/.test(name), `批次 8a–8d 迁移文件应以 a/b/c/d/e/f/g/h/l 开头：${name}`);
   }
 });
 
@@ -203,7 +205,7 @@ test('子进程与运行期读取：测试不 spawn 源码 server/DB CLI，迁�
   const staticGovernance = new Set([
     'test/backend-dist-entry.test.ts',
     'test/backup-automation-security.test.ts',
-    'test/fastify-b2-boundary.test.js',
+    'test/fastify-b2-boundary.test.ts',
     'test/vm-docs-contract.test.js',
   ]);
   assert.deepEqual(

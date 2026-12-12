@@ -56,7 +56,7 @@ export const EXPORT_STRUCTURE_TESTS = [
   'test/open-source-manifest.test.js',
   'test/e2e-path-safety.test.ts',
   'test/open-source-files.test.js',
-  'test/fastify-b2-report.test.js',
+  'test/fastify-b2-report.test.ts',
   'test/ai-assistant-mcp-doc.test.ts',
   'test/dockerfile-vm-bundle.test.ts',
   'test/english-docs.test.ts',

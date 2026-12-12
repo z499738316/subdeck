@@ -1,0 +1,553 @@
+/* B3b-AC-04 resources AI：reveal/预算/上游密钥 CRUD/order/test/并发。 */
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { TestContext } from 'node:test';
+import { decryptCiphertext } from '../src/platform/crypto.js';
+import {
+  assertNoStore,
+  auditRows,
+  closeB3b,
+  createB3bApp,
+  findForbiddenKeys,
+  json,
+  tableCount,
+} from './helpers/b3b-app.js';
+import { seedAiResource, seedUpstreamKey } from './helpers/b3b-seed.js';
+import { poisonFetch, startFakeServer } from './helpers/b3b-stubs.js';
+
+type B3bContext = Awaited<ReturnType<typeof createB3bApp>>;
+type Db = B3bContext['db'];
+type HttpResult = {
+  statusCode: number;
+  payload: string;
+  headers: Record<string, string | string[] | undefined>;
+};
+type RequestOptions = {
+  body?: unknown;
+  headers?: Record<string, string>;
+  ifMatch?: string | string[];
+  contentType?: string;
+};
+type Request = (method: string, url: string, options?: RequestOptions) => Promise<HttpResult>;
+type InjectOptions = {
+  method: string;
+  url: string;
+  headers?: Record<string, string>;
+  payload?: string;
+};
+type Context = Omit<B3bContext, 'request' | 'app'> & {
+  request: Request;
+  app: B3bContext['app'] & { inject: (options: InjectOptions) => Promise<HttpResult> };
+};
+type AiKeyRow = { id: number; key_cipher: string };
+type SeedUpstreamKey = (
+  db: Db,
+  key: Buffer,
+  resourceId: number,
+  plain?: string,
+  overrides?: Record<string, unknown>,
+) => { id: number; cipher: string; prefix: string };
+type FetchCall = { url: string; body: string };
+type FetchImpl = (url: string | URL, options?: { body?: unknown }) => Promise<Response>;
+
+const AI_BODY = {
+  name: 'AI Model',
+  kind: 'ai_model',
+  ai: {
+    protocol: 'openai',
+    baseUrl: 'https://api.example.test/v1',
+    model: 'fixture-model',
+    modelType: 'chat',
+    auth: 'bearer',
+    models: [{ model: 'fixture-model', enabled: true, type: 'chat' }],
+    apiKey: 'sk-fixture-resource-key-123456',
+  },
+};
+
+test('资源创建写入 ai_upstream_keys；reveal 审计/no-store/无 key 语义', async (t) => {
+  const context = (await createB3bApp()) as Context;
+  t.after(() => closeB3b(context));
+  const created = await context.request('POST', '/api/v1/resources', { body: AI_BODY });
+  assert.equal(created.statusCode, 201, created.payload);
+  const resource = json(created).data.resource;
+  assert.equal(resource.ai.hasKey, true);
+  assert.deepEqual(findForbiddenKeys(json(created), ['apiKey', 'keyCipher', 'key_cipher']), []);
+  const keyRows = context.db
+    .prepare('SELECT * FROM ai_upstream_keys WHERE resource_id = ?')
+    .all(resource.id) as AiKeyRow[];
+  assert.equal(keyRows.length, 1);
+  assert.equal(keyRows[0].key_cipher.includes('sk-fixture-resource-key'), false);
+  assert.equal(
+    decryptCiphertext(context.key, keyRows[0].key_cipher),
+    'sk-fixture-resource-key-123456',
+  );
+
+  const reveal = await context.request(
+    'POST',
+    `/api/v1/resources/${resource.id}/secrets/ai-key/reveal`,
+  );
+  assert.equal(reveal.statusCode, 200, reveal.payload);
+  assert.deepEqual(json(reveal).data, {
+    apiKey: 'sk-fixture-resource-key-123456',
+    keyId: keyRows[0].id,
+    keyName: '密钥 1',
+    enabled: true,
+  });
+  assertNoStore(assert, reveal);
+  const audits = auditRows(context.db, 'ai.key_reveal');
+  assert.equal(audits.length, 1);
+  assert.ok(!audits[0].detail.includes('sk-fixture'));
+
+  const noKeyId = seedAiResource(context.db, { name: 'No Key AI', slug: 'no-key-ai' });
+  const empty = await context.request('POST', `/api/v1/resources/${noKeyId}/secrets/ai-key/reveal`);
+  assert.equal(empty.statusCode, 200, empty.payload);
+  assert.deepEqual(json(empty).data, {
+    apiKey: '',
+    keyId: null,
+    keyName: '',
+    enabled: false,
+  });
+  assert.equal(auditRows(context.db, 'ai.key_reveal').length, 2);
+
+  context.db
+    .prepare('UPDATE ai_upstream_keys SET key_cipher = ? WHERE id = ?')
+    .run('v1.bad.bad.bad', keyRows[0].id);
+  const broken = await context.request(
+    'POST',
+    `/api/v1/resources/${resource.id}/secrets/ai-key/reveal`,
+  );
+  assert.equal(broken.statusCode, 500);
+  assert.equal(json(broken).error.code, 'internal_error');
+  assert.equal(auditRows(context.db, 'ai.key_reveal').length, 3);
+});
+
+test('reveal 限流 10/60s：第 11 次 429 + Retry-After 整数', async (t) => {
+  const context = (await createB3bApp()) as Context;
+  t.after(() => closeB3b(context));
+  const id = seedAiResource(context.db, { name: 'Rate AI', slug: 'rate-ai' });
+  for (let i = 0; i < 10; i += 1) {
+    const res = await context.request('POST', `/api/v1/resources/${id}/secrets/ai-key/reveal`);
+    assert.equal(res.statusCode, 200);
+  }
+  const limited = await context.request('POST', `/api/v1/resources/${id}/secrets/ai-key/reveal`);
+  assert.equal(limited.statusCode, 429);
+  assert.match(String(limited.headers['retry-after']), /^\d+$/);
+  assert.equal(json(limited).error.code, 'rate_limited');
+});
+
+test('预算 GET 只读、非 AI 400、PUT 405', async (t) => {
+  const context = (await createB3bApp()) as Context;
+  t.after(() => closeB3b(context));
+  const aiId = seedAiResource(context.db, {
+    name: 'Budget AI',
+    slug: 'budget-ai',
+    ai_budget: JSON.stringify({ enabled: true, dailyCost: 10 }),
+  });
+  const res = await context.request('GET', `/api/v1/resources/${aiId}/ai-budget`);
+  assert.equal(res.statusCode, 200, res.payload);
+  const data = json(res).data;
+  assert.equal(data.readOnly, true);
+  assert.equal(data.budget.enabled, true);
+  assert.ok(data.usage.day);
+  assert.ok(data.usage.month);
+  assertNoStore(assert, res);
+
+  const rulesId = seedAiResource(context.db, {
+    name: 'Rules Resource',
+    kind: 'rules',
+    content: 'x',
+    slug: 'rules-budget',
+  });
+  assert.equal(
+    (await context.request('GET', `/api/v1/resources/${rulesId}/ai-budget`)).statusCode,
+    400,
+  );
+  const put = await context.request('PUT', `/api/v1/resources/${aiId}/ai-budget`, {
+    body: { budget: { enabled: false } },
+  });
+  assert.equal(put.statusCode, 405);
+  assert.equal(put.headers.allow, 'GET');
+});
+
+async function keyScenario(t: TestContext) {
+  const context = (await createB3bApp()) as Context;
+  t.after(() => closeB3b(context));
+  const id = seedAiResource(context.db, { name: 'Keys AI', slug: 'keys-ai' });
+  const first = (seedUpstreamKey as SeedUpstreamKey)(
+    context.db,
+    context.key,
+    id,
+    'sk-first-sentinel',
+    {
+      name: 'first',
+    },
+  );
+  const second = (seedUpstreamKey as SeedUpstreamKey)(
+    context.db,
+    context.key,
+    id,
+    'sk-second-sentinel',
+    {
+      name: 'second',
+      enabled: 0,
+      sort: 1,
+    },
+  );
+  return { context, id, first, second };
+}
+
+test('上游密钥列表/创建/去重/更新保留旧密文', async (t) => {
+  const { context, id, first } = await keyScenario(t);
+  const list = await context.request('GET', `/api/v1/resources/${id}/ai-upstream-keys`);
+  assert.equal(list.statusCode, 200, list.payload);
+  const listData = json(list).data;
+  assert.equal(listData.count, 2);
+  assert.equal(listData.enabledCount, 1);
+  assert.equal(listData.max, 10);
+  assert.deepEqual(findForbiddenKeys(listData, ['key', 'keyCipher', 'key_cipher', 'mask']), []);
+  assert.equal(listData.items[0].keyPrefix.length > 0, true);
+
+  const created = await context.request('POST', `/api/v1/resources/${id}/ai-upstream-keys`, {
+    body: { name: 'third', key: 'sk-third-sentinel' },
+  });
+  assert.equal(created.statusCode, 201, created.payload);
+  assert.match(created.headers.location as string, /ai-upstream-keys\/\d+$/);
+  const createdKey = json(created).data.key;
+  assert.equal('key' in createdKey, false);
+  const dbRow = context.db
+    .prepare('SELECT * FROM ai_upstream_keys WHERE id = ?')
+    .get(createdKey.id) as { key_cipher: string } | undefined;
+  assert.equal(decryptCiphertext(context.key, dbRow.key_cipher), 'sk-third-sentinel');
+
+  const duplicate = await context.request('POST', `/api/v1/resources/${id}/ai-upstream-keys`, {
+    body: { name: 'duplicate', key: 'sk-third-sentinel' },
+  });
+  assert.equal(duplicate.statusCode, 409);
+  assert.equal(json(duplicate).error.code, 'conflict');
+
+  const updated = await context.request(
+    'PUT',
+    `/api/v1/resources/${id}/ai-upstream-keys/${first.id}`,
+    {
+      body: { name: 'renamed' },
+    },
+  );
+  assert.equal(updated.statusCode, 200, updated.payload);
+  const cipher = context.db
+    .prepare('SELECT key_cipher FROM ai_upstream_keys WHERE id = ?')
+    .get(first.id).key_cipher;
+  assert.equal(cipher, first.cipher);
+});
+
+test('上游密钥排序/换 key/删除与审计脱敏', async (t) => {
+  const { context, id, first, second } = await keyScenario(t);
+  const created = await context.request('POST', `/api/v1/resources/${id}/ai-upstream-keys`, {
+    body: { name: 'third', key: 'sk-third-sentinel' },
+  });
+  const createdKey = json(created).data.key;
+  const order = await context.request('PUT', `/api/v1/resources/${id}/ai-upstream-keys/order`, {
+    body: { ids: [second.id, first.id, createdKey.id] },
+  });
+  assert.equal(order.statusCode, 200, order.payload);
+  assert.deepEqual(
+    json(order).data.items.map((item: { id: unknown }) => item.id),
+    [second.id, first.id, createdKey.id],
+  );
+  const badOrder = await context.request('PUT', `/api/v1/resources/${id}/ai-upstream-keys/order`, {
+    body: { ids: [first.id, first.id] },
+  });
+  assert.equal(badOrder.statusCode, 422);
+  const partialOrder = await context.request(
+    'PUT',
+    `/api/v1/resources/${id}/ai-upstream-keys/order`,
+    {
+      body: { ids: [first.id] },
+    },
+  );
+  assert.equal(partialOrder.statusCode, 422);
+  const upgrade = await context.request(
+    'PUT',
+    `/api/v1/resources/${id}/ai-upstream-keys/${second.id}`,
+    {
+      body: { key: 'sk-replaced-sentinel' },
+    },
+  );
+  assert.equal(upgrade.statusCode, 200, upgrade.payload);
+  assert.equal(
+    decryptCiphertext(
+      context.key,
+      (
+        context.db
+          .prepare('SELECT key_cipher FROM ai_upstream_keys WHERE id = ?')
+          .get(second.id) as {
+          key_cipher: string;
+        }
+      ).key_cipher,
+    ),
+    'sk-replaced-sentinel',
+  );
+  const deleted = await context.request(
+    'DELETE',
+    `/api/v1/resources/${id}/ai-upstream-keys/${createdKey.id}`,
+  );
+  assert.equal(deleted.statusCode, 204);
+  const audits = auditRows(context.db, 'resource.ai_upstream_key_create');
+  assert.equal(audits.length, 1);
+  assert.ok(!audits[0].detail.includes('sk-third-sentinel'));
+});
+
+test('上游密钥上限/空 key/最后启用/非 AI', async (t) => {
+  const context = (await createB3bApp()) as Context;
+  t.after(() => closeB3b(context));
+  const id = seedAiResource(context.db, { name: 'Limit AI', slug: 'limit-ai' });
+  for (let i = 0; i < 10; i += 1) {
+    (seedUpstreamKey as SeedUpstreamKey)(context.db, context.key, id, `sk-limit-${i}`, {
+      sort: i,
+      enabled: 1,
+    });
+  }
+  const over = await context.request('POST', `/api/v1/resources/${id}/ai-upstream-keys`, {
+    body: { name: '11th', key: 'sk-11th-sentinel' },
+  });
+  assert.equal(over.statusCode, 409);
+  assert.equal(json(over).error.code, 'too_many_upstream_keys');
+
+  const emptyKey = await context.request('POST', `/api/v1/resources/${id}/ai-upstream-keys`, {
+    body: { name: 'empty', key: '   ' },
+  });
+  assert.equal(emptyKey.statusCode, 422);
+  assert.equal(json(emptyKey).error.code, 'invalid_upstream_key');
+  assert.equal(
+    (
+      await context.request('POST', '/api/v1/resources/9999/ai-upstream-keys', {
+        body: { key: 'sk-x' },
+      })
+    ).statusCode,
+    404,
+  );
+});
+
+async function setupTestAi(t: TestContext) {
+  const server = await startFakeServer(async (req: unknown, { url }: { url: URL }) => {
+    if (url.pathname.endsWith('/v1/chat/completions')) {
+      return {
+        status: 200,
+        body: JSON.stringify({ id: 'fixture', choices: [{ message: { content: 'ok' } }] }),
+        contentType: 'application/json',
+      };
+    }
+    return { status: 404, body: 'nope', contentType: 'text/plain' };
+  });
+  const context = (await createB3bApp()) as Context;
+  t.after(async () => {
+    await closeB3b(context);
+    await server.close();
+  });
+  const aiBase = {
+    protocol: 'openai',
+    baseUrl: server.url,
+    model: 'fixture-model',
+    modelType: 'chat',
+    models: [{ model: 'fixture-model', enabled: true, type: 'chat' }],
+    endpoints: [{ type: 'chat', path: '/v1/chat/completions', method: 'POST' }],
+  };
+  const created = await context.request('POST', '/api/v1/resources', {
+    body: {
+      ...AI_BODY,
+      name: 'Test AI',
+      ai: { ...aiBase, apiKey: 'sk-fixture-resource-key-123456' },
+    },
+  });
+  assert.equal(created.statusCode, 201, created.payload);
+  const id = json(created).data.resource.id;
+  const key = context.db
+    .prepare('SELECT * FROM ai_upstream_keys WHERE resource_id = ? AND enabled = 1')
+    .get(id);
+  return { context, id, key, aiBase };
+}
+
+test('R23 单密钥测试成功、无 body、审计不含 Key', async (t) => {
+  const { context, id, key } = await setupTestAi(t);
+  const path = `/api/v1/resources/${id}/ai-upstream-keys/${key.id}/actions/test`;
+  const result = await context.request('POST', path, { body: {} });
+  assert.equal(result.statusCode, 200, result.payload);
+  const testData = json(result).data;
+  assert.equal(testData.ok, true);
+  assert.equal(testData.key.id, key.id);
+  assert.equal('key' in testData.key, false);
+  const audits = auditRows(context.db, 'resource.ai_upstream_key_test');
+  assert.equal(audits.length, 1);
+  assert.ok(!audits[0].detail.includes('sk-fixture-resource-key'));
+  const noBody = await context.request('POST', path);
+  assert.equal(noBody.statusCode, 200);
+});
+
+test('R23 fetch seam：密钥测试走注入 fetchImpl，0 全局外呼', async (t) => {
+  const calls: FetchCall[] = [];
+  const fetchImpl: FetchImpl = async (url, options) => {
+    calls.push({ url: String(url), body: String(options?.body || '') });
+    return new Response(
+      JSON.stringify({ id: 'fixture', choices: [{ message: { content: 'ok' } }] }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+  };
+  const poison = poisonFetch();
+  const context = (await createB3bApp({ fetchImpl })) as Context;
+  t.after(async () => {
+    poison.restore();
+    await closeB3b(context);
+  });
+  const created = await context.request('POST', '/api/v1/resources', {
+    body: { ...AI_BODY, name: 'Seam Test AI', slug: 'seam-test-ai' },
+  });
+  assert.equal(created.statusCode, 201, created.payload);
+  const id = json(created).data.resource.id;
+  const key = context.db
+    .prepare('SELECT * FROM ai_upstream_keys WHERE resource_id = ? AND enabled = 1')
+    .get(id);
+  const result = await context.request(
+    'POST',
+    `/api/v1/resources/${id}/ai-upstream-keys/${key.id}/actions/test`,
+    { body: {} },
+  );
+  assert.equal(result.statusCode, 200, result.payload);
+  assert.equal(json(result).data.ok, true);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].url, /^https:\/\/api\.example\.test\/v1\/chat\/completions$/);
+  assert.match(calls[0].body, /"model":"fixture-model"/);
+  assert.equal(poison.calls.length, 0, '注入 fetchImpl 后不得调用全局 fetch');
+});
+
+test('写原子性：10 把密钥时带新 apiKey 的 PUT 409 且资源行/审计不变', async (t) => {
+  const context = (await createB3bApp()) as Context;
+  t.after(() => closeB3b(context));
+  const id = seedAiResource(context.db, { name: 'Half Write AI', slug: 'half-write-ai' });
+  for (let index = 0; index < 10; index += 1) {
+    (seedUpstreamKey as SeedUpstreamKey)(context.db, context.key, id, `sk-half-${index}`, {
+      sort: index,
+      enabled: 1,
+    });
+  }
+  const detail = await context.request('GET', `/api/v1/resources/${id}`);
+  const before = context.db.prepare('SELECT * FROM resources WHERE id = ?').get(id);
+  const put = await context.request('PUT', `/api/v1/resources/${id}`, {
+    body: {
+      name: 'Half Write Renamed',
+      ai: {
+        ...AI_BODY.ai,
+        apiKey: 'sk-half-write-new-sentinel',
+      },
+    },
+    ifMatch: detail.headers.etag,
+  });
+  assert.equal(put.statusCode, 409, put.payload);
+  assert.equal(json(put).error.code, 'too_many_upstream_keys');
+  const after = context.db.prepare('SELECT * FROM resources WHERE id = ?').get(id);
+  assert.equal(after.name, before.name);
+  assert.equal(Number(after.revision), Number(before.revision));
+  assert.equal(tableCount(context.db, 'ai_upstream_keys'), 10);
+  assert.equal(auditRows(context.db, 'resource.update').length, 0);
+});
+
+test('写原子性：缺 secret.key 时 create/update 带 apiKey 500 且资源行不落库', async (t) => {
+  const context = (await createB3bApp({ withSecretKey: false })) as Context;
+  t.after(() => closeB3b(context));
+  const created = await context.request('POST', '/api/v1/resources', { body: AI_BODY });
+  assert.equal(created.statusCode, 500, created.payload);
+  assert.equal(json(created).error.code, 'internal_error');
+  assert.equal(tableCount(context.db, 'resources'), 0);
+  assert.equal(tableCount(context.db, 'ai_upstream_keys'), 0);
+
+  const id = seedAiResource(context.db, { name: 'No Key Update', slug: 'no-key-update' });
+  const detail = await context.request('GET', `/api/v1/resources/${id}`);
+  const put = await context.request('PUT', `/api/v1/resources/${id}`, {
+    body: {
+      name: 'No Key Update Renamed',
+      ai: { ...AI_BODY.ai, apiKey: 'sk-no-key-sentinel' },
+    },
+    ifMatch: detail.headers.etag,
+  });
+  assert.equal(put.statusCode, 500, put.payload);
+  const row = context.db.prepare('SELECT name, revision FROM resources WHERE id = ?').get(id);
+  assert.equal(row.name, 'No Key Update');
+  assert.equal(Number(row.revision), 1);
+  assert.equal(tableCount(context.db, 'ai_upstream_keys'), 0);
+});
+
+test('clearKey：必须 auth=none，成功删除全部并写审计', async (t) => {
+  const { context, id, aiBase } = await setupTestAi(t);
+  const clearBody = { name: 'Test AI', ai: { ...aiBase, auth: 'bearer', clearKey: true } };
+  const clearWithoutNone = await context.request('PUT', `/api/v1/resources/${id}`, {
+    body: clearBody,
+    ifMatch: (await context.request('GET', `/api/v1/resources/${id}`)).headers.etag,
+  });
+  assert.equal(clearWithoutNone.statusCode, 422, clearWithoutNone.payload);
+  const current = await context.request('GET', `/api/v1/resources/${id}`);
+  const cleared = await context.request('PUT', `/api/v1/resources/${id}`, {
+    body: { name: 'Test AI', ai: { ...aiBase, auth: 'none', clearKey: true } },
+    ifMatch: current.headers.etag,
+  });
+  assert.equal(cleared.statusCode, 200, cleared.payload);
+  assert.equal(json(cleared).data.warnings.includes('已删除该资源的全部上游密钥'), true);
+  assert.equal(tableCount(context.db, 'ai_upstream_keys'), 0);
+  assert.equal(auditRows(context.db, 'resource.ai_key_clear').length, 1);
+  assert.ok(!auditRows(context.db, 'resource.ai_key_clear')[0].detail.includes('sk-'));
+});
+
+test('R23 并发：同 key 409 in_flight，全局 4 在途 busy', async (t) => {
+  const server = await startFakeServer(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    return {
+      status: 200,
+      body: JSON.stringify({ id: 'fixture', choices: [{ message: { content: 'ok' } }] }),
+      contentType: 'application/json',
+    };
+  });
+  const context = (await createB3bApp()) as Context;
+  t.after(async () => {
+    await closeB3b(context);
+    await server.close();
+  });
+  const created = await context.request('POST', '/api/v1/resources', {
+    body: {
+      ...AI_BODY,
+      name: 'Concurrent AI',
+      ai: {
+        ...AI_BODY.ai,
+        baseUrl: server.url,
+        endpoints: [{ type: 'chat', path: '/v1/chat/completions', method: 'POST' }],
+      },
+    },
+  });
+  const id = json(created).data.resource.id;
+  const first = context.db.prepare('SELECT * FROM ai_upstream_keys WHERE resource_id = ?').get(id);
+  const path = `/api/v1/resources/${id}/ai-upstream-keys/${first.id}/actions/test`;
+  const [a, b] = await Promise.all([
+    context.request('POST', path, { body: {} }),
+    context.request('POST', path, { body: {} }),
+  ]);
+  assert.deepEqual([a.statusCode, b.statusCode].sort(), [200, 409]);
+  const conflict = a.statusCode === 409 ? a : b;
+  assert.equal(json(conflict).error.code, 'upstream_key_test_in_flight');
+
+  for (let i = 0; i < 5; i += 1) {
+    (seedUpstreamKey as SeedUpstreamKey)(context.db, context.key, id, `sk-concurrent-${i}`, {
+      sort: i + 1,
+    });
+  }
+  const keys = context.db
+    .prepare('SELECT id FROM ai_upstream_keys WHERE resource_id = ? AND enabled = 1')
+    .all(id);
+  const results = await Promise.all(
+    keys.slice(0, 5).map((key) =>
+      context.request('POST', `/api/v1/resources/${id}/ai-upstream-keys/${key.id}/actions/test`, {
+        body: {},
+      }),
+    ),
+  );
+  const statuses = results.map((res) => res.statusCode).sort();
+  assert.deepEqual(statuses, [200, 200, 200, 200, 409]);
+  const busy = results.find((res) => res.statusCode === 409);
+  assert.equal(json(busy).error.code, 'upstream_key_test_busy');
+  assert.ok(!JSON.stringify(results.map((res) => res.payload)).includes('sk-fixture-resource-key'));
+});
