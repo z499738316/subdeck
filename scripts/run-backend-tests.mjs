@@ -22,9 +22,11 @@ if (build.error || build.status !== 0) {
   process.exit(typeof build.status === 'number' && build.status !== 0 ? build.status : 1);
 }
 
+// 批次 8a 起测试源码同时存在 `.test.js`（未迁移）与 `.test.ts`（已迁移，Node 26 原生
+// type stripping 直接执行）；两种后缀都发现，排序稳定。
 const testFiles = fs
   .readdirSync(path.join(ROOT, 'test'))
-  .filter((name) => name.endsWith('.test.js'))
+  .filter((name) => name.endsWith('.test.js') || name.endsWith('.test.ts'))
   .sort()
   .map((name) => path.join('test', name));
 const passthrough = process.argv.slice(2);

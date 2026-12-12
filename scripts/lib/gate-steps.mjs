@@ -55,6 +55,8 @@ const step = (name, cmd, args, when) =>
 // +4 骨架 = 552 个仓库 TS；include 553；
 // --listFiles 736（183 个传递加载 JS：0 infra + 159 modules + 0 http + 0 routes
 // + 24 个 composition 新拉入，不检查））
+// → typecheck:test（批次 8a：已迁移的 `test/*.test.ts` 由 tsconfig.test.json 检查，
+//   未迁移 `.js`/`.mjs` 只载入不检查；测试运行期仍走 Node 26 原生 type stripping）
 // → build:web（内含 typecheck）
 // → build:backend（tsc -> dist）→ check:size → ui:check（仅改了 web/ 时；排在 build:web 之后）。
 export const GATE_DEV_STEPS = Object.freeze([
@@ -66,6 +68,7 @@ export const GATE_DEV_STEPS = Object.freeze([
   step('contract:check', 'npm', ['run', 'contract:check']),
   step('check:no-new-js', 'npm', ['run', 'check:no-new-js']),
   step('typecheck:backend', 'npm', ['run', 'typecheck:backend']),
+  step('typecheck:test', 'npm', ['run', 'typecheck:test']),
   step('build:web', 'npm', ['run', 'build:web']),
   step('build:backend', 'npm', ['run', 'build:backend']),
   step('check:size', 'npm', ['run', 'check:size']),

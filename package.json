@@ -34,6 +34,7 @@
     "dev:web": "vite --config web/vite.config.ts",
     "typecheck": "node --no-warnings scripts/typecheck-web.mjs",
     "typecheck:backend": "node --no-warnings scripts/typecheck-backend.mjs",
+    "typecheck:test": "node --no-warnings scripts/typecheck-test.mjs",
     "build:backend": "node --no-warnings scripts/build-backend.mjs",
     "build:web": "npm run typecheck && vite build --config web/vite.config.ts",
     "test": "node --no-warnings scripts/run-backend-tests.mjs",

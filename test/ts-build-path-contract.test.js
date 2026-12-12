@@ -150,6 +150,22 @@ test('gate:dev 必含非条件 build:backend，且排在 build:web 之后、chec
     GATE_TEST_STEPS.some((item) => item.name === 'check:no-new-js'),
     true,
   );
+  // 批次 8a：typecheck:test 为 gate:dev 非条件步骤，位于 typecheck:backend 后、build:web 前；
+  // gate:test 不新增独立步骤（复用 gate:dev 或全跑 gate:dev）。
+  const testTypecheck = GATE_DEV_STEPS.filter((item) => item.name === 'typecheck:test');
+  assert.equal(testTypecheck.length, 1, 'gate:dev 必须恰含一个 typecheck:test');
+  assert.deepEqual(
+    [testTypecheck[0].cmd, ...testTypecheck[0].args],
+    ['npm', 'run', 'typecheck:test'],
+  );
+  assert.equal(testTypecheck[0].when, undefined, 'typecheck:test 不是条件步骤');
+  assert.ok(names.indexOf('typecheck:test') > names.indexOf('typecheck:backend'));
+  assert.ok(names.indexOf('typecheck:test') < names.indexOf('build:web'));
+  assert.equal(
+    GATE_TEST_STEPS.some((item) => item.name === 'typecheck:test'),
+    false,
+    'gate:test 不新增独立 typecheck:test 步骤',
+  );
 });
 
 test('tsconfig：base/build/test/scripts 存在且构建配置锁死在 dist', () => {
@@ -165,6 +181,27 @@ test('tsconfig：base/build/test/scripts 存在且构建配置锁死在 dist', (
   assert.equal(base.target, 'es2022');
   assert.equal(base.verbatimModuleSyntax, true);
   assert.equal(base.noImplicitAny, true);
+  // 批次 8a：测试 tsconfig 纳入 .ts 测试并保持 allowJs/checkJs:false（未迁移 JS 只载入不检查）。
+  const testConfig = readJson('tsconfig.test.json');
+  assert.equal(testConfig.extends, './tsconfig.base.json');
+  assert.equal(testConfig.compilerOptions.allowJs, true);
+  assert.equal(testConfig.compilerOptions.checkJs, false);
+  assert.equal(testConfig.compilerOptions.noEmit, true);
+  assert.ok(
+    testConfig.include.includes('test/**/*.ts'),
+    'tsconfig.test.json 必须纳入 test/**/*.ts',
+  );
+  assert.ok(testConfig.include.includes('test/**/*.js'), 'tsconfig.test.json 仍纳入 test/**/*.js');
+  assert.ok(
+    testConfig.exclude.includes('dist') && testConfig.exclude.includes('web'),
+    'tsconfig.test.json 必须排除 dist/web',
+  );
+  const pkgScripts = readJson('package.json').scripts;
+  assert.equal(pkgScripts['typecheck:test'], 'node --no-warnings scripts/typecheck-test.mjs');
+  assert.ok(fs.existsSync(path.join(ROOT, 'scripts/typecheck-test.mjs')));
+  const typecheckTestScript = read('scripts/typecheck-test.mjs');
+  assert.match(typecheckTestScript, /tsconfig\.test\.json/);
+  assert.match(typecheckTestScript, /7\.0\.2/, 'typecheck:test 必须固定本地 tsc 7.0.2');
   const build = readJson('tsconfig.build.json');
   assert.equal(build.extends, './tsconfig.base.json');
   const options = build.compilerOptions;

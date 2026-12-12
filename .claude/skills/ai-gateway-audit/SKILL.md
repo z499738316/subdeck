@@ -49,8 +49,8 @@ description: Sub-Deck AI 网关「测试→决策→修复→复核」闭环，�
 
 - `npm test`；
 - `node --test test/fastify-b5a-cc-external.test.js`（真实 `server.js` + mock 上游的路由级测试）；
-- `node --test test/auth-login-guard.test.js`（登录限流占位与并发边界）；
-- `node --test test/ai-protocol.test.js test/ai-tools*.test.js`（协议转换与工具定义）；
+- `node --test test/auth-login-guard.test.ts`（登录限流占位与并发边界）；
+- `node --test test/ai-protocol.test.ts test/ai-tools*.test.js`（协议转换与工具定义）；
 - `.tmp-ai-test/run-live-suite.mjs`（若存在，且用户允许访问真实测试上游）；
 - 若以上实时套件都不存在，在 `.tmp-ai-test/` 下创建最小 mock 上游 E2E，启动真实 `server.js`，至少覆盖“测试矩阵”中的 HTTP 用例；
 - 读取代码补充未覆盖路径，区分产品 bug、上游限制和测试脚本问题。

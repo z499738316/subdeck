@@ -23,11 +23,11 @@ tools: Bash, Read, Grep, Glob
 
 - `src/modules/ai-gateway/`（`routing/`、`stream/`、`handlers/`、`public/`、`providers/`、`usage/`）
 - `src/modules/ai-gateway/protocol/`、`sanitize.js`；`/ai` 入口在 `src/modules/b5a/gateway/plugin.js`
-- 测试：`test/fastify-b5a-*.test.js`、`test/ai-protocol.test.js`、`test/fastify-b5a-ai-tools.test.js`
+- 测试：`test/fastify-b5a-*.test.js`、`test/ai-protocol.test.ts`、`test/fastify-b5a-ai-tools.test.js`
 
 ## 必跑测试
 
-1. `npm test` 作为基线；再跑 `node --test test/fastify-b5a-cc-external.test.js test/ai-protocol.test.js` 等针对性套件。
+1. `npm test` 作为基线；再跑 `node --test test/fastify-b5a-cc-external.test.js test/ai-protocol.test.ts` 等针对性套件。
 2. 用临时 `DATA_DIR`、`127.0.0.1`、独立端口启动真实 `server.js` + mock 上游，覆盖：
    - 上游 400/401/403/404/408/429/5xx 的错误映射与故障转移；
    - OpenAI 上游流式工具调用（`tool_use`、`input_json_delta`、`stop_reason=tool_use`）；

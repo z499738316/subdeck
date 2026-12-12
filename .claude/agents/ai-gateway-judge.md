@@ -28,7 +28,7 @@ tools: Read, Grep, Glob, WebSearch, WebFetch, Bash
 - `src/modules/ai-gateway/handlers/` 与 `src/modules/b5a/gateway/`（`/ai` 插件入口、鉴权、请求体限制）
 - `src/modules/ai-gateway/protocol/`、`models.js`、`sanitize.js`、`usage/`
 - `/ai` 注册点在 `src/modules/b5a/gateway/plugin.js`；`src/modules/ai-tools/` 与网关相关的工具定义
-- `test/fastify-b5a-*.test.js`、`test/ai-protocol.test.js`、`test/fastify-b5a-ai-tools.test.js` 现有覆盖
+- `test/fastify-b5a-*.test.js`、`test/ai-protocol.test.ts`、`test/fastify-b5a-ai-tools.test.js` 现有覆盖
 
 ## 决断规则
 

@@ -96,7 +96,8 @@ DESIGN.md                 视觉契约（值以 web/src/styles/tokens.css 为准
 npm ci
 npm run dev                 # 后端，长驻
 npm run dev:web             # 前端 Vite，长驻
-npm test                    # 后端 node:test：先 build:backend，再用 dist loader 跑 dist（需先 build:web）
+npm run typecheck:test      # 测试类型检查（tsconfig.test.json；已迁移 test/*.test.ts，批次 8a 起）
+npm test                    # 后端 node:test：先 build:backend，再用 dist loader 跑 dist（需先 build:web；发现 .test.js + .test.ts）
 npm run test:web            # 前端 Vitest
 npm run e2e                 # Playwright
 npm run lint                # 变更文件 ESLint
@@ -105,7 +106,7 @@ npm run typecheck           # 前端 TypeScript
 npm run build:web           # 类型检查 + Vite build（产物 public/）
 npm run build:backend       # tsc -> dist（生产启动入口；失败先清理旧 dist）
 npm run build:agent         # 采集器：固定 Go 1.25.5、CGO_ENABLED=0，产物 public/agent/<version>/（4 公开件 + 2 个 .sig，需仓库外 600 Ed25519 签名 key）
-npm run gate:dev            # diff/lint/format/contract/typecheck/build/size/docs（含禁新增业务 JS）
+npm run gate:dev            # diff/lint/format/contract/typecheck:backend/typecheck:test/build/size/docs（含禁新增业务 JS；13 步）
 npm run gate:test           # gate:dev + 后端/前端/e2e
 npm run docs:check          # 文档治理校验
 ```

@@ -117,6 +117,25 @@ test('npm test 构建前置：runner 先 build:backend，构建失败不启动�
   assert.match(runner, /build\.status !== 0/);
   assert.match(runner, /测试未启动/);
   assert.match(runner, /dist-register\.mjs/);
+  // 批次 8a：runner 同时发现 `.test.js` 与 `.test.ts`，且不丢构建前置/失败关闭。
+  assert.match(runner, /name\.endsWith\('\.test\.js'\)/, 'runner 必须发现 .test.js');
+  assert.match(runner, /name\.endsWith\('\.test\.ts'\)/, 'runner 必须发现 .test.ts');
+  assert.match(runner, /--test-concurrency=4/);
+  assert.match(runner, /mkdtempSync/);
+  assert.match(runner, /rmSync\(tempDir/);
+  // 文件面：已迁移 .test.ts 存在；同基名不得残留 .js 双轨/兼容副本。
+  const testDir = path.join(ROOT, 'test');
+  const names = fs.readdirSync(testDir);
+  const migrated = names.filter((name) => name.startsWith('a') && name.endsWith('.test.ts'));
+  assert.ok(migrated.length > 0, '缺少批次 8a 已迁移 .test.ts');
+  assert.ok(fs.existsSync(path.join(testDir, 'ai-assistant-mcp-doc.test.ts')));
+  const dual = names.filter(
+    (name) => name.endsWith('.test.ts') && names.includes(name.replace(/\.ts$/, '.js')),
+  );
+  assert.deepEqual(dual, [], '同基名不得同时存在 .test.js/.test.ts');
+  for (const name of migrated) {
+    assert.ok(name.startsWith('a'), `批次 8a 迁移文件应以 a 开头：${name}`);
+  }
 });
 
 test('子进程与运行期读取：测试不 spawn 源码 server/DB CLI，迁移 SQL 读 dist', () => {
