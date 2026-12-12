@@ -33,8 +33,8 @@ test('AC-11 文档覆盖：自动备份/WebDAV/加密口令/恢复 CLI/冷备边
   for (const term of [
     '自动备份与异地副本',
     'BACKUP_PASSPHRASE',
-    'scripts/backup-decrypt.mjs',
-    'scripts/db-restore.mjs',
+    'dist/scripts/backup-decrypt.js',
+    'dist/scripts/db-restore.js',
     '仅 HTTPS',
     '默认不订阅',
     '口令丢失',
@@ -63,7 +63,7 @@ test('AC-11 文档覆盖：自动备份/WebDAV/加密口令/恢复 CLI/冷备边
   for (const term of [
     'Automated local backups',
     'BACKUP_PASSPHRASE',
-    'backup-decrypt.mjs',
+    'backup-decrypt.js',
     'WebDAV',
   ]) {
     assert.ok(enDeployment.includes(term), `en/deployment.md 缺少「${term}」`);

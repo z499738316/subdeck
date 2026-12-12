@@ -53,7 +53,7 @@ export function assertDockerRuntimeContract(dockerfile: string) {
   assert.doesNotMatch(runtime, /\/usr\/local\/go|golang:/, '运行阶段不得含 Go 工具链');
   assert.match(
     dockerfile,
-    /^RUN --mount=type=secret,id=agent_signing_key,required=true \\\n[\s\S]*?node scripts\/build-agent\.mjs$/m,
+    /^RUN --mount=type=secret,id=agent_signing_key,required=true \\\n[\s\S]*?node scripts\/build-agent\.ts$/m,
     '采集器构建阶段必须保持 BuildKit secret 签名',
   );
   assert.match(

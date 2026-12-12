@@ -16,7 +16,7 @@ import {
   runExportTests,
   scanTree,
   sensitivePathViolations,
-} from '../scripts/public-check.mjs';
+} from '../scripts/public-check.ts';
 
 /*
  * B8 公开树扫描器：纯函数 + 临时树夹具。
@@ -373,7 +373,7 @@ test('导出树结构测试失败时返回非 0（空目录负例）', () => {
 });
 
 test('真实仓库 public:check 通过且末行 hits=0 export_failures=0', () => {
-  const result = spawnSync(process.execPath, ['--no-warnings', 'scripts/public-check.mjs'], {
+  const result = spawnSync(process.execPath, ['--no-warnings', 'scripts/public-check.ts'], {
     cwd: root,
     encoding: 'utf8',
     maxBuffer: 32 * 1024 * 1024,

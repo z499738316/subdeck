@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { globToRegExp, loadManifest, scanTree } from '../scripts/public-check.mjs';
+import { globToRegExp, loadManifest, scanTree } from '../scripts/public-check.ts';
 
 /*
  * B8 公开树清单契约：唯一清单结构、排除集、允许项必须带理由。
@@ -39,7 +39,7 @@ test('manifest：排除集 glob 命中内部路径且不误伤公开文件', () 
     'docs/archive/old.md',
     'tools/feishu-pipeline.mjs',
     'tools/feishu-pipeline-metrics.mjs',
-    'scripts/check-pipeline-artifacts.mjs',
+    'scripts/check-pipeline-artifacts.ts',
     'test/pipeline-gates.test.ts',
     'test/check-pipeline-artifacts.test.ts',
   ];
@@ -97,12 +97,12 @@ test('manifest：不得含真实内部路径，且清单原文扫描 0 命中', 
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
-  const source = fs.readFileSync(path.join(root, 'scripts/lib/public-scan.mjs'), 'utf8');
+  const source = fs.readFileSync(path.join(root, 'scripts/lib/public-scan.ts'), 'utf8');
   assert.doesNotMatch(source, /SKIP_SCAN/, '扫描器不得跳过清单文件');
 });
 
 test('public:check 源码使用唯一清单与 docs:check', () => {
-  const source = fs.readFileSync(path.join(root, 'scripts/public-check.mjs'), 'utf8');
+  const source = fs.readFileSync(path.join(root, 'scripts/public-check.ts'), 'utf8');
   assert.match(source, /scripts['"],\s*['"]open-source-manifest\.json/);
   assert.match(source, /checkDocs\(/);
   assert.match(source, /scanned=\$\{scanned\} hits=\$\{hits\.length\}/);

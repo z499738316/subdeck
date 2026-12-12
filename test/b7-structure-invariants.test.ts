@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { PRIVATE_DIRS } from '../scripts/lib/layer-check.js';
+import { PRIVATE_DIRS } from '../scripts/lib/layer-check.ts';
 
 type FilesManifest = { files?: Record<string, string[]> };
 type LayerAllowlist = { entries: unknown[] };

@@ -16,7 +16,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { parseFunctions } from '../scripts/lib/function-size.js';
+import { parseFunctions } from '../scripts/lib/function-size.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const SRC_FILE_RE = /\.(js|mjs|cjs|ts)$/;

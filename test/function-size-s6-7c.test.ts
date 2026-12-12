@@ -3,7 +3,7 @@
  *
  * - 用 `git ls-files -z`（与 check:size 同源）枚举全仓
  *   `.js/.mjs/.cjs/.ts/.tsx`，全量 `parseFunctions`：>60 = 0、解析失败 0、>190 = 0；
- * - 读 `scripts/check-size.js` 源码，锁定 `FUNCTION_MAX = 60`、`RENDER_MAX = 60`、
+ * - 读 `scripts/check-size.ts` 源码，锁定 `FUNCTION_MAX = 60`、`RENDER_MAX = 60`、
  *   `FUNCTION_CAPS.tooling = { functionCap: 60, renderCap: 60 }`（S6-7c 收紧）；
  * - 负向自证通过导出的纯判定入口 `findLongFunctions` 在内存构造 61 行样本；
  * - 本测试自身函数 ≤60。
@@ -16,7 +16,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { parseFunctions } from '../scripts/lib/function-size.js';
+import { parseFunctions } from '../scripts/lib/function-size.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const REPO_FILE_RE = /\.(js|mjs|cjs|ts|tsx)$/;
@@ -76,7 +76,7 @@ function scanRepoRecords() {
 }
 
 function readCheckSizeSource() {
-  return fs.readFileSync(path.join(ROOT, 'scripts', 'check-size.js'), 'utf8');
+  return fs.readFileSync(path.join(ROOT, 'scripts', 'check-size.ts'), 'utf8');
 }
 
 test('全仓 >60 行函数为 0，解析失败 0，>190 仍 0（AC-01/AC-07）', () => {

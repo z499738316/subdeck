@@ -4,7 +4,7 @@
  * - 用例 1（B7-AC-02）：`src/*.js` 根文件数为 0（旧门面已删除，不得以改名/新路径回流）；
  * - 用例 2（B7-AC-03）：`src/**` 无 >800 行文件，`.quality/size-exempt.json`
  *   与 `.quality/layer-allowlist.json` 均为 0 条；
- * - 用例 3（B7-AC-02）：spawn `node scripts/check-import-cycles.mjs` 复跑导入环检查，
+ * - 用例 3（B7-AC-02）：spawn `node scripts/check-import-cycles.ts` 复跑导入环检查，
  *   退出 0 且输出「0 个导入环」。
  *
  * 纯静态只读：不启动服务、不 import `src/**`、不联网、不写仓库 `data/`。
@@ -213,8 +213,8 @@ test('AC-01/AC-03：src 无 >800 行文件，size-exempt 与 layer-allowlist 均
   assert.deepEqual(layer.entries || [], [], 'layer-allowlist 必须 0 条');
 });
 
-test('AC-05：导入环 0（只读复跑 scripts/check-import-cycles.mjs）', () => {
-  const stdout = execFileSync(process.execPath, ['scripts/check-import-cycles.mjs'], {
+test('AC-05：导入环 0（只读复跑 scripts/check-import-cycles.ts）', () => {
+  const stdout = execFileSync(process.execPath, ['scripts/check-import-cycles.ts'], {
     cwd: ROOT,
     encoding: 'utf8',
   });

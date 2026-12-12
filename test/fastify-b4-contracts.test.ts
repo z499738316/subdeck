@@ -102,7 +102,7 @@ function sha256(text: string) {
 }
 
 function generate(outDir: string) {
-  return spawnSync(process.execPath, ['scripts/contract/generate.mjs', '--out', outDir], {
+  return spawnSync(process.execPath, ['scripts/contract/generate.ts', '--out', outDir], {
     cwd: ROOT,
     encoding: 'utf8',
   });

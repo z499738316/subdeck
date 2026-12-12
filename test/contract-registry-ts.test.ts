@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { loadContractRegistry } from '../scripts/contract/load-registry.mjs';
+import { loadContractRegistry } from '../scripts/contract/load-registry.ts';
 
 /*
  * 契约 registry 的 .ts 入口支持（批次 0 AC-04）：

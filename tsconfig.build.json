@@ -16,11 +16,11 @@
     "src/**/*.js",
     "src/**/*.ts",
     "types/**/*.d.ts",
-    "scripts/db-migrate.mjs",
-    "scripts/db-backup.mjs",
-    "scripts/db-restore.mjs",
-    "scripts/backup-decrypt.mjs",
-    "scripts/migrate-2.10.2-to-3.0.mjs"
+    "scripts/db-migrate.ts",
+    "scripts/db-backup.ts",
+    "scripts/db-restore.ts",
+    "scripts/backup-decrypt.ts",
+    "scripts/migrate-2.10.2-to-3.0.ts"
   ],
   "exclude": [
     "node_modules",

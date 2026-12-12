@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { webClosure } from '../scripts/check-licenses.mjs';
+import { webClosure } from '../scripts/check-licenses.ts';
 
 /*
  * B8-AC-01/07：许可证/第三方通知覆盖与依赖白名单。
@@ -26,7 +26,7 @@ function makeLicenseRoot() {
 }
 
 function runLicenseCheck(licenseRoot: string) {
-  return spawnSync(process.execPath, ['--no-warnings', 'scripts/check-licenses.mjs'], {
+  return spawnSync(process.execPath, ['--no-warnings', 'scripts/check-licenses.ts'], {
     cwd: root,
     encoding: 'utf8',
     maxBuffer: 16 * 1024 * 1024,
@@ -111,7 +111,7 @@ test('仅构建期 MPL-2.0 依赖有单列排除理由', () => {
 });
 
 test('licenses:check 退出 0 且清单覆盖', () => {
-  const result = spawnSync(process.execPath, ['--no-warnings', 'scripts/check-licenses.mjs'], {
+  const result = spawnSync(process.execPath, ['--no-warnings', 'scripts/check-licenses.ts'], {
     cwd: root,
     encoding: 'utf8',
     maxBuffer: 16 * 1024 * 1024,

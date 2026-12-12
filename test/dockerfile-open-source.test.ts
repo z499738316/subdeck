@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { loadManifest } from '../scripts/public-check.mjs';
+import { loadManifest } from '../scripts/public-check.ts';
 
 /*
  * B8 开源交付契约：OCI 元数据、许可证落盘、签名私钥边界、entrypoint 路径
@@ -119,7 +119,7 @@ test('运行镜像不包含签名私钥/密钥材料，私钥只经 BuildKit sec
     ),
     'agent 阶段必须保持 BuildKit secret 挂载',
   );
-  assert.match(read('scripts/build-agent.mjs'), /签名私钥必须位于仓库外/);
+  assert.match(read('scripts/build-agent.ts'), /签名私钥必须位于仓库外/);
 
   const header = dockerfile
     .split('\n')

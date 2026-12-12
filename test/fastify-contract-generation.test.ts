@@ -218,7 +218,7 @@ let tempDirs: string[] = [];
 let runs: GeneratorRun[] = [];
 
 function runGenerator(outDir: string) {
-  return spawnSync(process.execPath, ['scripts/contract/generate.mjs', '--out', outDir], {
+  return spawnSync(process.execPath, ['scripts/contract/generate.ts', '--out', outDir], {
     cwd: REPO_ROOT,
     encoding: 'utf8',
   });

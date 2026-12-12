@@ -12,8 +12,8 @@ import {
   formatDisableReport,
   judgeDirective,
   scanDisableComments,
-} from '../scripts/lib/disable-comments.js';
-import { listSourceFiles } from '../scripts/lib/import-cycles.js';
+} from '../scripts/lib/disable-comments.ts';
+import { listSourceFiles } from '../scripts/lib/import-cycles.ts';
 
 const repoRoot = path.join(import.meta.dirname, '..');
 

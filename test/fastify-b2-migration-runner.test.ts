@@ -18,7 +18,7 @@ import { sqlWords } from '../src/platform/migrations/sql-guard.js';
  * CLI 退出码与 import 无副作用。
  */
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const CLI_PATH = path.join(REPO_ROOT, 'dist', 'scripts', 'db-migrate.mjs');
+const CLI_PATH = path.join(REPO_ROOT, 'dist', 'scripts', 'db-migrate.js');
 
 type CliResult = { status: number | null; stdout: string; stderr: string };
 

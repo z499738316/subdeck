@@ -9,7 +9,7 @@ import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 /*
- * 采集器产物检查。产物由 `node scripts/build-agent.mjs` 生成且不入 git；
+ * 采集器产物检查。产物由 `node scripts/build-agent.ts` 生成且不入 git；
  * 未构建时显式 skip，保留独立构建证据，不伪造通过。
  * 2.9.0 起每版本 6 个文件（4 个公开件 + 2 个 `.sig`），SHA256SUMS 仍只列
  * install.sh 与两个二进制；`.sig` 不进入清单、离线包或公开路由。
@@ -187,7 +187,7 @@ test('build:agent 缺少签名 key 时失败，且不产出无签名产物', (t:
   delete env.AGENT_SIGNING_KEY;
   delete env.AGENT_TEST_BUILD;
   delete env.AGENT_TEST_PUBLIC_KEY_B64;
-  const result = spawnSync(process.execPath, ['scripts/build-agent.mjs'], {
+  const result = spawnSync(process.execPath, ['scripts/build-agent.ts'], {
     cwd: root,
     env,
     encoding: 'utf8',

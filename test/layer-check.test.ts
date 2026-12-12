@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { buildImportGraph } from '../scripts/lib/import-cycles.js';
+import { buildImportGraph } from '../scripts/lib/import-cycles.ts';
 import {
   LAYER_ALLOWLIST,
   LAYER_ROOTS,
@@ -18,12 +18,12 @@ import {
   isLayerException,
   layerOf,
   privateDirViolation,
-} from '../scripts/lib/layer-check.js';
+} from '../scripts/lib/layer-check.ts';
 import {
   findDisableViolations,
   judgeDirective,
   scanDisableComments,
-} from '../scripts/lib/disable-comments.js';
+} from '../scripts/lib/disable-comments.ts';
 
 /*
  * 分层/私有目录门禁（B7 改写）：旧根门面与旧装配删除后，规则只描述 3.0 结构。

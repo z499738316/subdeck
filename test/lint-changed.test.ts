@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 
-const SCRIPT = path.join(import.meta.dirname, '..', 'scripts', 'lint-changed.js');
+const SCRIPT = path.join(import.meta.dirname, '..', 'scripts', 'lint-changed.ts');
 
 const ESLINT_CONFIG = "export default [{ rules: { 'no-unused-vars': 'error' } }];\n";
 const CLEAN_SOURCE = 'export function ok() {\n  return 1;\n}\n';

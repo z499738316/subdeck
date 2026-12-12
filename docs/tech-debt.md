@@ -16,15 +16,15 @@ supersedes: []
 | --- | --- | --- |
 | `src/*.js` 根门面 | 0 个 | `test/b7-legacy-removal.test.ts`、`test/s6-closing-invariants.test.ts` |
 | `src/**` 文件 >600 行 | 0 个 | `npm run check:size`、`test/s6-closing-invariants.test.ts` |
-| 全仓函数 >60 行 | 0 个 | `scripts/check-size.js`、`test/function-size-s6-*.test.ts` |
-| 导入环 | 0 | `npm run lint`（内置全图检查）、`node scripts/check-import-cycles.mjs` |
+| 全仓函数 >60 行 | 0 个 | `scripts/check-size.ts`、`test/function-size-s6-*.test.ts` |
+| 导入环 | 0 | `npm run lint`（内置全图检查）、`node scripts/check-import-cycles.ts` |
 | `.quality/size-exempt.json` | 0 条 | `npm run check:size` |
 | `.quality/layer-allowlist.json` | 0 条 | `npm run lint` |
 | `.quality/format-exempt.json` | 0 条 | `npm run format:check` |
 | jsx-a11y error/warning | 0 / 0 | `npm run lint:all` + `e2e/a11y/axe-smoke.spec.ts` |
 | axe 六页 critical/serious | 0（基线为空） | `e2e/a11y/axe-smoke.spec.ts` |
 
-复现命令：`npm run check:size:all`、`node scripts/check-import-cycles.mjs`、`npx eslint . -f json`、`npm run e2e -- e2e/a11y/axe-smoke.spec.ts`。数字以当前命令输出为准，不写入门禁阈值。
+复现命令：`npm run check:size:all`、`node scripts/check-import-cycles.ts`、`npx eslint . -f json`、`npm run e2e -- e2e/a11y/axe-smoke.spec.ts`。数字以当前命令输出为准，不写入门禁阈值。
 
 ## 2. 门禁已知限制（不阻断，已接受）
 
@@ -33,7 +33,7 @@ supersedes: []
 - **lint 警告**：全量 `eslint .` 只拦 error；warning 只报告。`complexity`（30）与 `max-params`（6）为 warn，当前实测 0，但阈值不阻断 gate。
 - **格式增量**：脏格式存量文件的逐行新增不做 Prettier 拦截（空白错误仍由 `git diff --check` 覆盖）；`.quality/format-exempt.json` 为空后新增例外必须写明理由。
 - **e2e 并发**：`workers: 1`、`retries: 0`；视觉锚点只在单机单 Chromium、`deviceScaleFactor=1` 下比较，不承诺跨机器字体差异。
-- **布局自检**：`ui:check` 仅在相对 base 改动 `web/` 时执行；`e2e/ui-check/**` 与 `scripts/ui-check.mjs` 自身改动靠评审把关，不触发布局自检。
+- **布局自检**：`ui:check` 仅在相对 base 改动 `web/` 时执行；`e2e/ui-check/**` 与 `scripts/ui-check.ts` 自身改动靠评审把关，不触发布局自检。
 - **结构提示**：嵌套层级、HTML/Markdown 格式未纳入门禁；函数规模按 AST 名称 + 出现顺序近似匹配，重命名/移动按新函数严判。
 - **gate 复用**：`gate:test` 复用要求记录存在、指纹一致且工作区干净；任一条件不满足即全量重跑，不跳过任何测试步骤。
 
@@ -63,13 +63,13 @@ supersedes: []
 | 中 | 前端列表硬编码 `pageSize=200`，计数按已加载数 | `web/src/lib/api/{resources,aggregates,mcp,checks}.ts`、`web/src/app/app-shell.tsx` | 使用 `pagination.total`；补截断提示或加载更多 |
 | 中 | Recharts/CodeMirror 静态进入非图表/非编辑器首屏 | `web/src/components/common/{chart-body,code-editor}.tsx` | 按 tab/组件 `React.lazy` |
 | 中 | API 超时/取消只覆盖响应头 | `web/src/lib/api/client.ts` | 超时与外部 abort 覆盖到 body 读取完成 |
-| 中 | 全仓 size/format 无阻断式 full run；gate base 两套解析 | `scripts/check-size.js`、`scripts/check-format.js`、`scripts/lib/gate-common.js` 与 `gate-fingerprint.mjs` | 增加可阻断 full 检查；合并 `resolveBase` |
+| 中 | 全仓 size/format 无阻断式 full run；gate base 两套解析 | `scripts/check-size.ts`、`scripts/check-format.ts`、`scripts/lib/gate-common.ts` 与 `gate-fingerprint.ts` | 增加可阻断 full 检查；合并 `resolveBase` |
 | 中 | root-only、realdata、perf 用例默认跳过，标准 CI 无覆盖 | `test/dockerfile-open-source.test.ts`、`test/monitor-install-*.test.ts`、`test/*-realdata.test.ts`、`test/fixture-perf.test.ts` | root 容器 job + skip 基线；受控 nightly/manual job |
 | 中 | 依赖/运行时版本漂移 | `.npmrc` 的全局 `legacy-peer-deps`、CI/Dockerfile 的 Node 固定值、`@types/node` 26.6.7 | 收敛 `node-version-file`，类型版本对齐，复查 peer 兼容 |
 | 中 | 外置 Sub-Store API 免私网校验：`SUBSTORE_API_URL` 可为远程/内网，管理员配置视为受信 | `src/modules/b3b/substore-client.ts` | 06-decision-01 裁决保持现状；4.12.0 只统一 HTTP 客户端（单次解析并绑定），如需私网校验单独立项 |
 | 低 | 不支持出站环境代理（`HTTP(S)_PROXY`/`ALL_PROXY`）：应用不读取也不新增代理开关 | `src/infra/outbound-http.ts` | 06-decision-01 裁决按现状（TUN/fake-IP 由系统网络层处理）；如需环境代理另行立项 |
 | 低 | 子路径反代的登录 Cookie `Path` 固定为 `/`，同域其他应用共享 `cd_session` 名 | `src/http/fastify/auth-routes.ts` | 如出现同域多应用冲突，增加 `COOKIE_PATH` 配置并补 Cookie 清理/测试；当前文档建议用独立子域名隔离 |
-| 低 | 本地 e2e 产物无保留策略 | `scripts/e2e-sharded.mjs`、`scripts/lib/gate-test-run.mjs` | 成功清理、失败保留最近 N 份；gate 日志轮转 |
+| 低 | 本地 e2e 产物无保留策略 | `scripts/e2e-sharded.ts`、`scripts/lib/gate-test-run.ts` | 成功清理、失败保留最近 N 份；gate 日志轮转 |
 | 低 | 固定 `sleep` 做“未发生”负向断言 | `test/ai-gateway-alerts-e2e.test.ts`、`test/fastify-b3c-check-runs.test.ts` | 改为可等待 seam 或轮询到稳定态 |
 | 低 | 两步验证挑战 nonce 与密钥派生：nonce 表在进程内，重启后 5 分钟内旧挑战可重放；挑战 HMAC 与配置加密复用同一 `secret.key`，未做密钥分离 | `src/modules/auth/core/two-factor.ts`、`src/composition/b3a-services.ts` | 若支持多实例/高安全场景，改 nonce 落库 + HKDF 派生独立签名密钥；单实例自托管暂接受 |
 | 低 | 前端未使用导出/类型 | `web/src/hooks/use-ui.ts`、`web/src/lib/{query-keys,format,utils}.ts`、`web/src/components/mcp/types.ts` 等 | 用 knip/ts-prune 扫描后分批删除 |

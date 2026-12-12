@@ -152,7 +152,7 @@ function stripConstraint(url: string): string {
 }
 
 function generate(outDir: string) {
-  return spawnSync(process.execPath, ['scripts/contract/generate.mjs', '--out', outDir], {
+  return spawnSync(process.execPath, ['scripts/contract/generate.ts', '--out', outDir], {
     cwd: REPO_ROOT,
     encoding: 'utf8',
   });

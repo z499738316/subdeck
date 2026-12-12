@@ -4,7 +4,7 @@
  * - 用 `git ls-files -z web`（与 check:size 同源，S6-7b-request §4 冻结命令）
  *   枚举 `web/**\/*.{js,mjs,cjs,ts,tsx}`，全量 `parseFunctions`：>60 = 0、解析失败 0、
  *   >190 = 0；render 类上限 60（S6-7b 起与单函数统一取严）；
- * - 读 `scripts/check-size.js` 源码，锁定 `FUNCTION_MAX = 60`、`RENDER_MAX = 60`、
+ * - 读 `scripts/check-size.ts` 源码，锁定 `FUNCTION_MAX = 60`、`RENDER_MAX = 60`、
  *   `isRenderFunction` 保留；`FUNCTION_CAPS.tooling` 自 S6-7c 起统一收紧为 60
  *   （不误收紧也不放宽，见 7c 守护测试）；
  * - 抽样五组关键组件导出仍在（每组 ≥2 个）；
@@ -19,7 +19,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { parseFunctions } from '../scripts/lib/function-size.js';
+import { parseFunctions } from '../scripts/lib/function-size.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const WEB_FILE_RE = /\.(js|mjs|cjs|ts|tsx)$/;
@@ -45,14 +45,14 @@ const REQUIRED_EXPORTS: Record<string, string[]> = {
   'web/src/pages/ai/ai-action-card.tsx': ['AiActionCard'],
 };
 
-// 与 scripts/check-size.js#isRenderFunction 同口径：名字以 render 开头，或 .tsx 中大驼峰。
+// 与 scripts/check-size.ts#isRenderFunction 同口径：名字以 render 开头，或 .tsx 中大驼峰。
 function isRenderLike(rel: string, name: string) {
   if (name.startsWith('render')) return true;
   return rel.endsWith('.tsx') && /^[A-Z]/.test(name);
 }
 
 function listWebFiles() {
-  // 与 scripts/check-size.js 同源：tracked + untracked；工作区已删除但仍在索引里的
+  // 与 scripts/check-size.ts 同源：tracked + untracked；工作区已删除但仍在索引里的
   // 文件（前端重写会批量删旧组件）不参与扫描，避免 ENOENT。
   const tracked = execFileSync('git', ['ls-files', '-z', 'web'], { cwd: ROOT, encoding: 'utf8' });
   const untracked = execFileSync(
@@ -125,7 +125,7 @@ test('web 全域 >60 行函数为 0，解析失败 0，>190 仍 0（AC-01/AC-07�
 });
 
 test('render 上限为 60，tooling 已收紧为 60（AC-02/AC-03）', () => {
-  const source = fs.readFileSync(path.join(ROOT, 'scripts/check-size.js'), 'utf8');
+  const source = fs.readFileSync(path.join(ROOT, 'scripts/check-size.ts'), 'utf8');
   assert.match(source, /const FUNCTION_MAX = 60;/);
   assert.match(source, /const RENDER_MAX = 60;/);
   assert.match(source, /export function isRenderFunction\(/);

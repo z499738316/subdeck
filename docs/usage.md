@@ -120,7 +120,7 @@ rm -rf substore-data && cp -a "backups/substore-$STAMP" substore-data
 docker compose up -d
 ```
 
-> 含 schema 迁移的版本不能只靠旧镜像降级：必须同时恢复与旧镜像匹配的 DB 与 `secret.key`。命令行恢复方式与路径限制见 [`docs/migrations/3.0-upgrade.md`](migrations/3.0-upgrade.md) 与 `dist/scripts/db-restore.mjs`。
+> 含 schema 迁移的版本不能只靠旧镜像降级：必须同时恢复与旧镜像匹配的 DB 与 `secret.key`。命令行恢复方式与路径限制见 [`docs/migrations/3.0-upgrade.md`](migrations/3.0-upgrade.md) 与 `dist/scripts/db-restore.js`。
 
 内置转换核心固定在上游发布版本，升级时修改 `Dockerfile`（build args）中的 `SUBSTORE_VERSION` 和 `SUBSTORE_BUNDLE_SHA256`，重新构建镜像后再启动 `docker compose up -d`。构建阶段会校验 bundle 哈希，避免使用被替换的文件。
 
@@ -1298,16 +1298,16 @@ location / {
 - 加密默认关闭。开启后口令只从环境变量 `BACKUP_PASSPHRASE` 读取（页面不收集、不保存）；包为单个 `.tar.gz.enc`（AES-256-GCM + scrypt，每包新 salt/nonce）。口令丢失即无法恢复，旧包不会重新加密；关闭加密只影响之后生成的包。未加密包包含 `secret.key` 与管理员密码哈希，拿到包即可解密全部已保存凭据，请只在可信位置保存。
 - 异地副本本期只支持 WebDAV（HTTPS + Basic Auth）。地址必须指向已存在的目录，不自动创建；只接受公网 HTTPS，环回、私网、链路本地、CGNAT、云元数据与 `.local/.internal/.lan` 等内部地址会被拒绝，重定向逐跳复检且不跨源。用户名/密码用 `secret.key` 加密存储，接口只返回是否已配置；没有「测试连接」按钮，保存后用「立即备份」验证。关闭异地副本或修改地址不会迁移/删除旧目录中的文件。
 - 通知：新增「备份成功」「备份失败」事件，默认不订阅，需到「通知」分区手动勾选；失败通知 6 小时内只发一次。通知内容不含 URL、用户名、口令、绝对路径或响应体。
-- 管理端不提供备份浏览、下载、删除、重命名、恢复或解密；自动备份文件只能从本地/远程存储取回。恢复步骤：停止服务 → 取回备份包 → 加密包用离线 CLI 解密/校验 → `dist/scripts/db-restore.mjs` → 启动检查。解密 CLI 口令只从 `BACKUP_PASSPHRASE` 或终端隐藏输入读取，不接受命令行参数，失败时不留下明文：
+- 管理端不提供备份浏览、下载、删除、重命名、恢复或解密；自动备份文件只能从本地/远程存储取回。恢复步骤：停止服务 → 取回备份包 → 加密包用离线 CLI 解密/校验 → `dist/scripts/db-restore.js` → 启动检查。解密 CLI 口令只从 `BACKUP_PASSPHRASE` 或终端隐藏输入读取，不接受命令行参数，失败时不留下明文：
 
 ```bash
 # 口令只从当前 shell 环境读取；不要把口令写进命令参数或 shell 历史
 read -r -s BACKUP_PASSPHRASE; export BACKUP_PASSPHRASE
-node dist/scripts/backup-decrypt.mjs <备份包.tar.gz.enc> <新建空目录>
-node dist/scripts/db-restore.mjs --backup <新建空目录> --data-dir <DATA_DIR>
+node dist/scripts/backup-decrypt.js <备份包.tar.gz.enc> <新建空目录>
+node dist/scripts/db-restore.js --backup <新建空目录> --data-dir <DATA_DIR>
 ```
 
-解密 CLI 会先验证 GCM 认证、包结构、`SHA256SUMS`、数据库完整性与 DB/key 配对，再写出 `subdeck.db`、`secret.key`、`manifest.json`、`SHA256SUMS`（0600）。错误口令、篡改、缺文件或输出目录已存在都会失败且不留半成品。未加密包无需解密，校验 `SHA256SUMS` 后可直接用 `db-restore.mjs` 恢复。换过口令的旧包必须使用当时的旧口令；丢失口令没有找回或后门。
+解密 CLI 会先验证 GCM 认证、包结构、`SHA256SUMS`、数据库完整性与 DB/key 配对，再写出 `subdeck.db`、`secret.key`、`manifest.json`、`SHA256SUMS`（0600）。错误口令、篡改、缺文件或输出目录已存在都会失败且不留半成品。未加密包无需解密，校验 `SHA256SUMS` 后可直接用 `db-restore.js` 恢复。换过口令的旧包必须使用当时的旧口令；丢失口令没有找回或后门。
 
 > 回退到 4.7.0 只需换回镜像：本期没有新增数据库迁移，自动备份停止，已有本地/远程文件保留但不自动清理；重新升级后配置与最近结果仍在。
 

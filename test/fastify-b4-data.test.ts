@@ -137,7 +137,7 @@ function assertBaseline(db: Database) {
 
 function migrateFixture(fixture: Fixture, target: string) {
   const result = run(process.execPath, [
-    'dist/scripts/migrate-2.10.2-to-3.0.mjs',
+    'dist/scripts/migrate-2.10.2-to-3.0.js',
     '--source-db',
     fixture.dbPath,
     '--key-file',

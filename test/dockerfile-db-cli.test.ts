@@ -12,19 +12,21 @@ import { fileURLToPath } from 'node:url';
  * 静态校验构建阶段复制了入口源码、运行阶段复制了 dist/scripts 与 dist/src 并建立链接。
  */
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const ENTRIES = [
-  'scripts/db-migrate.mjs',
-  'scripts/db-backup.mjs',
-  'scripts/db-restore.mjs',
-  'scripts/backup-decrypt.mjs',
-  'scripts/migrate-2.10.2-to-3.0.mjs',
+const SOURCE_ENTRIES = [
+  'scripts/db-migrate.ts',
+  'scripts/db-backup.ts',
+  'scripts/db-restore.ts',
+  'scripts/backup-decrypt.ts',
+  'scripts/migrate-2.10.2-to-3.0.ts',
 ];
+// tsc 构建产物：源 `.ts` → `dist/scripts/*.js`（批次 9a 起）。
+const DIST_ENTRIES = SOURCE_ENTRIES.map((entry) => entry.replace(/\.ts$/, '.js'));
 
 function normalize(file: string) {
   return file.split(path.sep).join('/');
 }
 
-// 源码闭包：scripts 仍为 .mjs，平台已迁 .ts；`./x.js` 说明符按 TS ESM 规则解析到 `./x.ts`。
+// 源码闭包：批次 9a 起 scripts 为 .ts；`./x.js` 说明符按 TS ESM 规则解析到 `./x.ts`。
 export function resolveRelativeModule(fromAbsolute: string, specifier: string): string | null {
   const base = path.resolve(path.dirname(fromAbsolute), specifier);
   const candidates = [
@@ -89,14 +91,14 @@ function runtimeStage(dockerfile: string) {
 test('Dockerfile backend 阶段复制数据库 CLI 入口与 src 源码，构建 dist', () => {
   const dockerfile = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8');
   const backend = stageOf(dockerfile, 'backend');
-  for (const entry of ENTRIES) {
+  for (const entry of SOURCE_ENTRIES) {
     const closure = scriptImportClosure(entry);
     assert.ok(closure.includes(entry), `${entry} 的闭包缺少入口自身`);
     assert.ok(backend.includes(entry), `backend 阶段缺少数据库 CLI 入口：${entry}`);
   }
   assert.match(backend, /^COPY src \.\/src$/m, 'backend 阶段必须复制 src 供 tsc 编译');
-  assert.match(backend, /scripts\/build-backend\.mjs/, 'backend 阶段必须运行构建脚本');
-  assert.match(backend, /RUN node --no-warnings scripts\/build-backend\.mjs/);
+  assert.match(backend, /scripts\/build-backend\.ts/, 'backend 阶段必须运行构建脚本');
+  assert.match(backend, /RUN node --no-warnings scripts\/build-backend\.ts/);
 });
 
 test('Dockerfile 运行阶段使用 dist/scripts 与 dist/src，并保留 /app/scripts 命令入口', () => {
@@ -106,7 +108,8 @@ test('Dockerfile 运行阶段使用 dist/scripts 与 dist/src，并保留 /app/s
   assert.match(runtime, /^COPY --from=backend \/app\/dist\/src \.\/dist\/src$/m);
   assert.match(runtime, /^RUN ln -s \/app\/dist\/scripts \/app\/scripts$/m);
   assert.doesNotMatch(runtime, /^COPY src \.\/src$/m, '运行镜像不得包含 src 源码');
-  for (const entry of ENTRIES) assert.doesNotMatch(runtime, new RegExp(`^COPY ${entry}`, 'm'));
+  for (const entry of SOURCE_ENTRIES)
+    assert.doesNotMatch(runtime, new RegExp(`^COPY ${entry}`, 'm'));
 });
 
 test('Dockerfile 不再复制已移除的 slug 重随机迁移', () => {
@@ -118,7 +121,7 @@ test('Dockerfile 不再复制已移除的 slug 重随机迁移', () => {
 test('dist/scripts 闭包：5 个 CLI 的相对 import 全部解析到 dist/src，运行期不引用源码', () => {
   const distRoot = path.join(root, 'dist');
   assert.ok(fs.existsSync(distRoot), 'dist 缺失时测试必须失败（npm test 先 build:backend）');
-  for (const entry of ENTRIES) {
+  for (const entry of DIST_ENTRIES) {
     const closure = scriptImportClosure(entry, distRoot, '');
     assert.ok(closure.includes(entry), `${entry} 的 dist 闭包缺少入口自身`);
     for (const rel of closure) {

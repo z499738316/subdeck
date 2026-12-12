@@ -15,7 +15,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { GATE_DEV_STEPS, GATE_TEST_STEPS } from '../scripts/lib/gate-steps.mjs';
+import { GATE_DEV_STEPS, GATE_TEST_STEPS } from '../scripts/lib/gate-steps.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const TSC = path.join(ROOT, 'node_modules', '.bin', 'tsc');
@@ -1412,26 +1412,35 @@ test('GATE_DEV_STEPS：typecheck:backend 为非条件步骤，位于 contract:ch
   assert.equal(testTypecheck[0].when, undefined, 'typecheck:test 不是条件步骤');
   assert.ok(names.indexOf('typecheck:test') > names.indexOf('typecheck:backend'));
   assert.ok(names.indexOf('typecheck:test') < names.indexOf('build:web'));
-  assert.equal(GATE_DEV_STEPS.length, 13, 'gate:dev 批次 8a 起为 13 步');
+  // 批次 9a：typecheck:scripts 紧随 typecheck:test，先于 build:web；gate:test 无独立步骤。
+  const scriptsTypecheck = GATE_DEV_STEPS.filter((item) => item.name === 'typecheck:scripts');
+  assert.equal(scriptsTypecheck.length, 1, 'gate:dev 应恰好包含一个 typecheck:scripts');
+  assert.deepEqual(
+    [scriptsTypecheck[0].cmd, ...scriptsTypecheck[0].args],
+    ['npm', 'run', 'typecheck:scripts'],
+  );
+  assert.equal(scriptsTypecheck[0].when, undefined, 'typecheck:scripts 不是条件步骤');
+  assert.ok(names.indexOf('typecheck:scripts') > names.indexOf('typecheck:test'));
+  assert.ok(names.indexOf('typecheck:scripts') < names.indexOf('build:web'));
+  assert.equal(GATE_DEV_STEPS.length, 14, 'gate:dev 批次 9a 起为 14 步');
   assert.equal(
-    GATE_TEST_STEPS.some((item) => item.name === 'typecheck:test'),
+    GATE_TEST_STEPS.some(
+      (item) => item.name === 'typecheck:test' || item.name === 'typecheck:scripts',
+    ),
     false,
-    'gate:test 不新增独立 typecheck:test 步骤',
+    'gate:test 不新增独立 typecheck:test/typecheck:scripts 步骤',
   );
 });
 
 test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 web', () => {
   const pkg = readJson('package.json');
-  assert.equal(
-    pkg.scripts['typecheck:backend'],
-    'node --no-warnings scripts/typecheck-backend.mjs',
-  );
-  assert.equal(pkg.scripts.typecheck, 'node --no-warnings scripts/typecheck-web.mjs');
-  assert.ok(fs.existsSync(path.join(ROOT, 'scripts/typecheck-backend.mjs')));
+  assert.equal(pkg.scripts['typecheck:backend'], 'node --no-warnings scripts/typecheck-backend.ts');
+  assert.equal(pkg.scripts.typecheck, 'node --no-warnings scripts/typecheck-web.ts');
+  assert.ok(fs.existsSync(path.join(ROOT, 'scripts/typecheck-backend.ts')));
   // 批次 8a：typecheck:test 独立入口，固定本地 tsc 7.0.2 并检查 tsconfig.test.json。
-  assert.equal(pkg.scripts['typecheck:test'], 'node --no-warnings scripts/typecheck-test.mjs');
-  assert.ok(fs.existsSync(path.join(ROOT, 'scripts/typecheck-test.mjs')));
-  const script = readText('scripts/typecheck-test.mjs');
+  assert.equal(pkg.scripts['typecheck:test'], 'node --no-warnings scripts/typecheck-test.ts');
+  assert.ok(fs.existsSync(path.join(ROOT, 'scripts/typecheck-test.ts')));
+  const script = readText('scripts/typecheck-test.ts');
   assert.match(script, /tsconfig\.test\.json/);
   assert.match(script, /7\.0\.2/);
   const testConfig = readJson('tsconfig.test.json');
@@ -1440,6 +1449,46 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   assert.equal(testConfig.compilerOptions.checkJs, false);
   assert.equal(testConfig.compilerOptions.noEmit, true);
   assert.ok(testConfig.include.includes('test/**/*.ts'));
+  // 批次 9a：typecheck:scripts 直接调用本地 tsc 检查 tsconfig.scripts.json，program 含
+  // 全部 44 个 scripts/**/*.ts、0 个 scripts .js/.mjs；tools/** 仍只载入不检查。
+  assert.equal(pkg.scripts['typecheck:scripts'], 'tsc -p tsconfig.scripts.json --noEmit');
+  const scriptsConfig = readJson('tsconfig.scripts.json');
+  assert.equal(scriptsConfig.extends, './tsconfig.base.json');
+  assert.equal(scriptsConfig.compilerOptions.noEmit, true);
+  assert.equal(scriptsConfig.compilerOptions.allowImportingTsExtensions, true);
+  assert.ok(scriptsConfig.include.includes('scripts/**/*.ts'));
+  assert.ok(!scriptsConfig.include.includes('scripts/**/*.js'));
+  assert.ok(!scriptsConfig.include.includes('scripts/**/*.mjs'));
+  const scriptsList = spawnSync(TSC, ['-p', 'tsconfig.scripts.json', '--noEmit', '--listFiles'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  assert.equal(scriptsList.status, 0, scriptsList.stderr);
+  const scriptFiles = scriptsList.stdout
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith(path.join(ROOT, 'scripts') + path.sep));
+  const scriptTs = scriptFiles.filter((line) => line.endsWith('.ts'));
+  assert.equal(scriptTs.length, 44, 'tsconfig.scripts.json program 应含 44 个 scripts/**/*.ts');
+  assert.deepEqual(
+    scriptFiles.filter((line) => /\.(js|mjs)$/.test(line)),
+    [],
+    'tsconfig.scripts.json program 不得含 scripts .js/.mjs',
+  );
+  const scriptDisk = fs
+    .readdirSync(path.join(ROOT, 'scripts'), { recursive: true })
+    .map((name) => String(name).split(path.sep).join('/'));
+  assert.equal(
+    scriptDisk.filter((name) => name.endsWith('.ts')).length,
+    44,
+    '磁盘应有 44 个 scripts .ts',
+  );
+  assert.deepEqual(
+    scriptDisk.filter((name) => /\.(js|mjs|cjs)$/.test(name)),
+    [],
+    'scripts/** 不得残留 .js/.mjs/.cjs',
+  );
 });
 
 test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared TS（3 试点 + 22 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 339 modules TS + 112 http TS（49 contracts + 41 routes + 22 fastify 顶层）+ 20 infra/composition/entry TS（11 + 8 + 1）+ 本地声明 + src/types 骨架 = 553', () => {
@@ -1774,7 +1823,7 @@ test('受检范围冻结：--listFiles = 548 受检 TS（62 shared + 15 platform
 
 test('typecheck:backend 可运行且声明所用配置', () => {
   const expected = readJson('package.json').devDependencies['@typescript/native'].split('@').at(-1);
-  const result = spawnSync(process.execPath, ['scripts/typecheck-backend.mjs'], {
+  const result = spawnSync(process.execPath, ['scripts/typecheck-backend.ts'], {
     cwd: ROOT,
     encoding: 'utf8',
   });
@@ -1785,7 +1834,7 @@ test('typecheck:backend 可运行且声明所用配置', () => {
   assert.match(output, /tsconfig\.backend\.json/);
   // 批次 8a：typecheck:test 入口可运行，且 tsconfig.test.json 的 program 覆盖磁盘全部
   // `test/*.test.ts`（文件级 exclude 会让该断言失败；运行期执行由 npm test 覆盖）。
-  const testResult = spawnSync(process.execPath, ['scripts/typecheck-test.mjs'], {
+  const testResult = spawnSync(process.execPath, ['scripts/typecheck-test.ts'], {
     cwd: ROOT,
     encoding: 'utf8',
   });

@@ -41,7 +41,7 @@ curl -fsS http://127.0.0.1:8788/health
 ## gate:test 复用核对（必须）
 
 - **手工跑全量时用统一 base**：凡自行执行全量 `npm run gate:test`，必须带 `GATE_BASE_REF=<任务 state.json 的 base_commit>`（与 `finish test` 流水线注入口径一致）；否则写出的记录因 baseRef 原值不同无法被 finish test 复用，等于白跑一遍（S6-Opt-6 实测）。跑完记录可被 finish test 秒级复用，04 引用记录 `logPath` 即可。
-- 看到“复用上次 gate:test 结果”时，先 `node scripts/gate-test.mjs --explain` 核对记录指纹/HEAD/base 与当前一致且 `git status --porcelain` 为空；不一致或工作区脏时不采信复用，照常全跑并在 04 报告原因。
+- 看到“复用上次 gate:test 结果”时，先 `node scripts/gate-test.ts --explain` 核对记录指纹/HEAD/base 与当前一致且 `git status --porcelain` 为空；不一致或工作区脏时不采信复用，照常全跑并在 04 报告原因。
 - 采信复用必须引用记录里的 `logPath`（`.claude/pipeline/logs/gate-test-*.log`，本机 gitignored）作为机器门禁证据，确认日志含 `test`/`test:web`/`e2e` 三步且无失败行。
 - 复用只替代机器门禁重跑：AC 专项取证、diff 审计、安全保留项、文档/规则逐条核对照常独立执行，结论不因复用免检。
 - 禁止以“已复用”为由跳过任何验证或降低取证标准；记录与 03 描述不符按实现与产物不一致处理。

@@ -5,12 +5,12 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 /*
- * 采集器构建阶段（Dockerfile `AS agent`）必须复制 scripts/build-agent.mjs 的
+ * 采集器构建阶段（Dockerfile `AS agent`）必须复制 scripts/build-agent.ts 的
  * 全部相对 import 闭包与构建输入。
  *
  * 背景：build-agent.mjs 曾新增 `import '../src/shared/agent-version.js'`（C-10），
  * 但 agent 阶段只复制了 package.json、脚本与 agent/，导致 `docker build` 在
- * `RUN node scripts/build-agent.mjs` 处以 ERR_MODULE_NOT_FOUND 失败。
+ * `RUN node scripts/build-agent.ts` 处以 ERR_MODULE_NOT_FOUND 失败。
  * 全量 TS 批次 2 起版本只从 backend 阶段构建出的 dist 产物读取（单一来源）：
  * agent 阶段必须 `COPY --from=backend /app/dist/src/shared/agent-version.js`，
  * 不得 COPY `.ts` 源码或保留源码 JS 兜底。本测试按 import 闭包与显式输入动态校验。
@@ -112,13 +112,13 @@ test('Dockerfile agent 阶段包含 build-agent.mjs 的 import 闭包与构建�
   const copies = copyInstructions(stage);
 
   const required = [
-    'scripts/build-agent.mjs',
+    'scripts/build-agent.ts',
     // build-agent.mjs 读取版本号与 Go 源码；go.mod 为 `go mod verify` 的输入
     'package.json',
     'agent/go.mod',
     'agent/install.sh',
     AGENT_VERSION_DIST,
-    ...importClosure('scripts/build-agent.mjs'),
+    ...importClosure('scripts/build-agent.ts'),
   ];
 
   for (const file of required) {
@@ -141,13 +141,13 @@ test('Dockerfile agent 阶段包含 build-agent.mjs 的 import 闭包与构建�
 });
 
 test('build-agent.mjs 相对 import 在仓库内存在', () => {
-  for (const file of importClosure('scripts/build-agent.mjs')) {
+  for (const file of importClosure('scripts/build-agent.ts')) {
     assert.ok(fs.existsSync(path.join(root, file)), `import 目标不存在：${file}`);
   }
 });
 
 test('build-agent.mjs 只从 dist 读取采集器版本（不直接 import .ts / 源码 JS）', () => {
-  const source = fs.readFileSync(path.join(root, 'scripts/build-agent.mjs'), 'utf8');
+  const source = fs.readFileSync(path.join(root, 'scripts/build-agent.ts'), 'utf8');
   assert.ok(
     source.includes(AGENT_VERSION_DIST_SPECIFIER),
     `build-agent.mjs 必须从 ${AGENT_VERSION_DIST_SPECIFIER} 读取版本`,

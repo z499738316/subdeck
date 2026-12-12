@@ -1,5 +1,5 @@
 /**
- * scripts/release.mjs：发版版本号同步。
+ * scripts/release.ts：发版版本号同步。
  * 只在临时目录夹具上读写，绝不写仓库真实文件。
  */
 import assert from 'node:assert/strict';
@@ -15,10 +15,10 @@ import {
   compareVersions,
   parseArgs,
   planRelease,
-} from '../scripts/release.mjs';
+} from '../scripts/release.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const script = path.join(root, 'scripts', 'release.mjs');
+const script = path.join(root, 'scripts', 'release.ts');
 const DATE = '2030-01-02';
 
 type ParsedArgs = { mode: string; positional: string[]; version: string; strict?: boolean };
@@ -322,7 +322,7 @@ test('CLI：默认与 --dry-run 只预览不写盘；--write 写入；缺参数�
     assert.notEqual(both.status, 0);
     const usage = runCli([]);
     assert.notEqual(usage.status, 0);
-    assert.match(usage.stderr, /用法：node scripts\/release\.mjs/);
+    assert.match(usage.stderr, /用法：node scripts\/release\.ts/);
     assert.deepEqual(snapshot(dir), before);
     const write = runCli(['1.2.4', '--write', '--root', dir, '--date', DATE]);
     assert.equal(write.status, 0, write.stderr);

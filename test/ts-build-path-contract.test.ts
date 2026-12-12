@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { GATE_DEV_STEPS, GATE_TEST_STEPS } from '../scripts/lib/gate-steps.mjs';
-import { resolveDistDir } from '../scripts/build-backend.mjs';
+import { GATE_DEV_STEPS, GATE_TEST_STEPS } from '../scripts/lib/gate-steps.ts';
+import { resolveDistDir } from '../scripts/build-backend.ts';
 
 /*
  * 批次 0 构建路径契约（选 B：tsc -> dist）：
@@ -13,10 +13,22 @@ import { resolveDistDir } from '../scripts/build-backend.mjs';
  * 防止后续批次静默漂移回源码直跑或漏掉 dist 隔离。
  */
 const ROOT = path.resolve(import.meta.dirname, '..');
-const BUILD = path.join(ROOT, 'scripts', 'build-backend.mjs');
+const BUILD = path.join(ROOT, 'scripts', 'build-backend.ts');
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const readJson = (rel: string) => JSON.parse(read(rel));
 const runtimeStage = (text: string) => text.slice(text.lastIndexOf('\nFROM ') + 1);
+
+// 批次 9a：typecheck:scripts 直接调用本地 tsc，配置覆盖 scripts/**/*.ts 并允许 .ts 说明符。
+function assertScriptsTypecheckContract(pkgScripts: Record<string, string>): void {
+  assert.equal(pkgScripts['typecheck:scripts'], 'tsc -p tsconfig.scripts.json --noEmit');
+  const scriptsConfig = readJson('tsconfig.scripts.json');
+  assert.equal(scriptsConfig.extends, './tsconfig.base.json');
+  assert.equal(scriptsConfig.compilerOptions.noEmit, true);
+  assert.equal(scriptsConfig.compilerOptions.allowImportingTsExtensions, true);
+  assert.ok(scriptsConfig.include.includes('scripts/**/*.ts'));
+  assert.ok(!scriptsConfig.include.includes('scripts/**/*.js'));
+  assert.ok(!scriptsConfig.include.includes('scripts/**/*.mjs'));
+}
 
 test('npm 脚本：start 走 dist，start:src 删除，dev 为 build+dist，build:backend 独立入口', () => {
   const pkg = readJson('package.json');
@@ -27,11 +39,11 @@ test('npm 脚本：start 走 dist，start:src 删除，dev 为 build+dist，buil
     'npm run build:backend && node --no-warnings dist/server.js',
     'dev 必须先 build:backend 再运行 dist/server.js（无源码 watch）',
   );
-  assert.equal(pkg.scripts['build:backend'], 'node --no-warnings scripts/build-backend.mjs');
-  assert.ok(fs.existsSync(path.join(ROOT, 'scripts/build-backend.mjs')));
-  assert.equal(pkg.scripts.test, 'node --no-warnings scripts/run-backend-tests.mjs');
-  const runner = read('scripts/run-backend-tests.mjs');
-  assert.match(runner, /build-backend\.mjs/, 'npm test 必须先执行 build:backend');
+  assert.equal(pkg.scripts['build:backend'], 'node --no-warnings scripts/build-backend.ts');
+  assert.ok(fs.existsSync(path.join(ROOT, 'scripts/build-backend.ts')));
+  assert.equal(pkg.scripts.test, 'node --no-warnings scripts/run-backend-tests.ts');
+  const runner = read('scripts/run-backend-tests.ts');
+  assert.match(runner, /build-backend\.ts/, 'npm test 必须先执行 build:backend');
   assert.match(runner, /dist-register\.ts/, 'npm test 必须加载 dist loader');
 });
 
@@ -42,7 +54,7 @@ test('唯一测试路径：e2e/ui:check 从 dist 启动，sharded 构建 backend
   const uiCheck = read('e2e/ui-check.config.ts');
   assert.match(uiCheck, /npm run build:backend && node --no-warnings dist\/server\.js/);
   assert.doesNotMatch(uiCheck, /node --no-warnings server\.js/);
-  const sharded = read('scripts/e2e-sharded.mjs');
+  const sharded = read('scripts/e2e-sharded.ts');
   assert.match(sharded, /\['run', 'build:backend'\]/);
   const spec = read('e2e/monitor/status-page-b4.spec.ts');
   assert.match(spec, /\.\.\/\.\.\/dist\/src\/platform\/db\.js/);
@@ -166,6 +178,22 @@ test('gate:dev 必含非条件 build:backend，且排在 build:web 之后、chec
     false,
     'gate:test 不新增独立 typecheck:test 步骤',
   );
+  // 批次 9a：typecheck:scripts 为非条件步骤，位于 typecheck:test 后、build:web 前；gate:test 无独立步骤。
+  const scriptsTypecheck = GATE_DEV_STEPS.filter((item) => item.name === 'typecheck:scripts');
+  assert.equal(scriptsTypecheck.length, 1, 'gate:dev 必须恰含一个 typecheck:scripts');
+  assert.deepEqual(
+    [scriptsTypecheck[0].cmd, ...scriptsTypecheck[0].args],
+    ['npm', 'run', 'typecheck:scripts'],
+  );
+  assert.equal(scriptsTypecheck[0].when, undefined, 'typecheck:scripts 不是条件步骤');
+  assert.ok(names.indexOf('typecheck:scripts') > names.indexOf('typecheck:test'));
+  assert.ok(names.indexOf('typecheck:scripts') < names.indexOf('build:web'));
+  assert.equal(GATE_DEV_STEPS.length, 14, 'gate:dev 批次 9a 起为 14 步');
+  assert.equal(
+    GATE_TEST_STEPS.some((item) => item.name === 'typecheck:scripts'),
+    false,
+    'gate:test 不新增独立 typecheck:scripts 步骤',
+  );
 });
 
 test('tsconfig：base/build/test/scripts 存在且构建配置锁死在 dist', () => {
@@ -197,11 +225,12 @@ test('tsconfig：base/build/test/scripts 存在且构建配置锁死在 dist', (
     'tsconfig.test.json 必须排除 dist/web',
   );
   const pkgScripts = readJson('package.json').scripts;
-  assert.equal(pkgScripts['typecheck:test'], 'node --no-warnings scripts/typecheck-test.mjs');
-  assert.ok(fs.existsSync(path.join(ROOT, 'scripts/typecheck-test.mjs')));
-  const typecheckTestScript = read('scripts/typecheck-test.mjs');
+  assert.equal(pkgScripts['typecheck:test'], 'node --no-warnings scripts/typecheck-test.ts');
+  assert.ok(fs.existsSync(path.join(ROOT, 'scripts/typecheck-test.ts')));
+  const typecheckTestScript = read('scripts/typecheck-test.ts');
   assert.match(typecheckTestScript, /tsconfig\.test\.json/);
   assert.match(typecheckTestScript, /7\.0\.2/, 'typecheck:test 必须固定本地 tsc 7.0.2');
+  assertScriptsTypecheckContract(pkgScripts);
   const build = readJson('tsconfig.build.json');
   assert.equal(build.extends, './tsconfig.base.json');
   const options = build.compilerOptions;
@@ -216,7 +245,7 @@ test('tsconfig：base/build/test/scripts 存在且构建配置锁死在 dist', (
   for (const entry of ['server.js', 'src/**/*.js', 'src/**/*.ts']) {
     assert.ok(build.include.includes(entry), `build include 缺少 ${entry}`);
   }
-  for (const cli of ['db-migrate.mjs', 'db-backup.mjs', 'db-restore.mjs', 'backup-decrypt.mjs']) {
+  for (const cli of ['db-migrate.ts', 'db-backup.ts', 'db-restore.ts', 'backup-decrypt.ts']) {
     assert.ok(
       build.include.some((entry: string) => entry.endsWith(cli)),
       `build include 缺少 ${cli}`,

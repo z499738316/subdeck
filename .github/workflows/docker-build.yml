@@ -54,7 +54,7 @@ jobs:
             test ! -e /app/server.js &&
             test -d /app/dist/src &&
             test -d /app/dist/public &&
-            test -f /app/dist/scripts/db-migrate.mjs &&
+            test -f /app/dist/scripts/db-migrate.js &&
             test -f /app/dist/src/platform/migrations/sql/001_baseline_3_0.sql &&
             test ! -e /app/node_modules/.bin/tsc'
       - name: Smoke test runtime image (no registry push)

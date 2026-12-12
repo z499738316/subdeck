@@ -66,7 +66,7 @@ test('映射范围：只改写仓库 src/** 的相对/file import，其余不碰
   assert.equal(mapSpecifierToDist('node:fs', TEST_PARENT), null);
   assert.equal(mapSpecifierToDist('fastify', TEST_PARENT), null);
   assert.equal(mapSpecifierToDist('./helpers/fake-http-server.ts', TEST_PARENT), null);
-  assert.equal(mapSpecifierToDist('../scripts/build-backend.mjs', TEST_PARENT), null);
+  assert.equal(mapSpecifierToDist('../scripts/build-backend.ts', TEST_PARENT), null);
   const distParent = pathToFileURL(path.join(DIST_SRC_ROOT, 'platform', 'db.js')).href;
   assert.equal(mapSpecifierToDist('./errors.js', distParent), null);
   const nodeModulesParent = pathToFileURL(path.join(ROOT, 'node_modules', 'pkg', 'index.js')).href;
@@ -110,8 +110,8 @@ test('失败关闭：未加载 loader / 映射目标缺失均为非 0，并提�
 });
 
 test('npm test 构建前置：runner 先 build:backend，构建失败不启动测试', () => {
-  const runner = fs.readFileSync(path.join(ROOT, 'scripts', 'run-backend-tests.mjs'), 'utf8');
-  const buildIndex = runner.indexOf('scripts/build-backend.mjs');
+  const runner = fs.readFileSync(path.join(ROOT, 'scripts', 'run-backend-tests.ts'), 'utf8');
+  const buildIndex = runner.indexOf('scripts/build-backend.ts');
   const testIndex = runner.indexOf("'--test'");
   assert.ok(buildIndex > 0 && testIndex > buildIndex, 'build:backend 必须先于 node --test');
   assert.match(runner, /build\.status !== 0/);
@@ -243,7 +243,7 @@ test('preload 与 e2e/ui:check：outbound-http 与 webServer 走 dist', () => {
     /build:backend && node --no-warnings dist\/server\.js/,
   );
   assert.match(
-    fs.readFileSync(path.join(ROOT, 'scripts/e2e-sharded.mjs'), 'utf8'),
+    fs.readFileSync(path.join(ROOT, 'scripts/e2e-sharded.ts'), 'utf8'),
     /\['run', 'build:backend'\]/,
   );
 });

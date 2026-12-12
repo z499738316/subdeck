@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
 import { ESLint } from 'eslint';
-import { isFormatCandidate, isFormatted } from '../scripts/lib/format-scope.js';
+import { isFormatCandidate, isFormatted } from '../scripts/lib/format-scope.ts';
 
 /*
  * 批次 0 工具链 .ts 支持（AC-04）：

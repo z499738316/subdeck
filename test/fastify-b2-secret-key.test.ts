@@ -22,7 +22,7 @@ import {
  */
 const NOW = '2026-01-02T03:04:05.000Z';
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const MIGRATE_CLI = path.join(REPO_ROOT, 'dist', 'scripts', 'db-migrate.mjs');
+const MIGRATE_CLI = path.join(REPO_ROOT, 'dist', 'scripts', 'db-migrate.js');
 
 type Db = ReturnType<typeof initDb>['db'];
 type CiphertextLocation = { table: string; column: string };

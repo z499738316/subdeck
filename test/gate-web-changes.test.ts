@@ -10,7 +10,7 @@ import {
   GATE_DEV_STEPS,
   GATE_RECORD_FILE,
   runGateDev,
-} from '../scripts/lib/gate-steps.mjs';
+} from '../scripts/lib/gate-steps.ts';
 
 type Repo = { cwd: string; base?: string; env: NodeJS.ProcessEnv };
 type GateStep = { name: string; cmd: string; args: string[]; when?: string };

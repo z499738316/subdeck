@@ -19,7 +19,7 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 ### 1.1 3.0 横切与数据基线（3.0 基线）
 
 - Fastify 入口已装配 3.0 横切：requestId（`x-request-id` 与 `error.requestId`）、统一错误体 `{error:{code,message,fieldErrors,requestId,details?}}`、认证/Cookie/登录限流、PAT Bearer 认证与路由级权限、CSRF Origin 校验、访问日志/499/hijack、安全头、404/405+`Allow`、body/query 语义与限流骨架。`server.js` 默认加载该入口，不再经过旧 HTTP 层；迁移期骨架与测试已在 3.0 中替换。
-- 3.0 数据入口是 `src/platform/db.ts` 的 `initDb()`：默认入口启动时显式调用；只在显式调用/CLI 时建库、校验 `secret.key` 并应用 baseline；`docs/schema-3.0.md` 是 3.0 schema 唯一契约；2.10.2→3.0 用 `dist/scripts/migrate-2.10.2-to-3.0.mjs`，备份/恢复用 `dist/scripts/db-backup.mjs`/`dist/scripts/db-restore.mjs`（需先 `npm run build:backend`）。旧 HTTP/旧 DB 已删除，不再承担默认读写；2.10.2 数据必须先迁移，未迁移库由默认入口 fail-fast。
+- 3.0 数据入口是 `src/platform/db.ts` 的 `initDb()`：默认入口启动时显式调用；只在显式调用/CLI 时建库、校验 `secret.key` 并应用 baseline；`docs/schema-3.0.md` 是 3.0 schema 唯一契约；2.10.2→3.0 用 `dist/scripts/migrate-2.10.2-to-3.0.js`，备份/恢复用 `dist/scripts/db-backup.js`/`dist/scripts/db-restore.js`（需先 `npm run build:backend`）。旧 HTTP/旧 DB 已删除，不再承担默认读写；2.10.2 数据必须先迁移，未迁移库由默认入口 fail-fast。
 - requestId 在 `access_logs.request_id`/`audit_logs.request_id` 使用同名列；`auth_sessions` 保存会话 token 的 SHA-256，进程重启/升级后登录态仍有效（从 2.10.2 首次切换仍需重新登录一次）。
 
 ## 2. 进程与端口
@@ -97,6 +97,7 @@ npm ci
 npm run dev                 # 后端，长驻
 npm run dev:web             # 前端 Vite，长驻
 npm run typecheck:test      # 测试类型检查（tsconfig.test.json；批次 8a–8i 起 test/** 全部 .ts：373 个（323 用例 + 44 helpers + 6 fixtures），test/** 的 .js/.mjs 为 0）
+npm run typecheck:scripts   # scripts 类型检查（tsconfig.scripts.json；批次 9a 起 scripts/** 44 个 .ts：根 27 + lib 14 + contract 3，scripts/** 的 .js/.mjs 为 0）
 npm test                    # 后端 node:test：先 build:backend，再用 dist loader 跑 dist（需先 build:web；发现 .test.js + .test.ts）
 npm run test:web            # 前端 Vitest
 npm run e2e                 # Playwright
@@ -106,7 +107,7 @@ npm run typecheck           # 前端 TypeScript
 npm run build:web           # 类型检查 + Vite build（产物 public/）
 npm run build:backend       # tsc -> dist（生产启动入口；失败先清理旧 dist）
 npm run build:agent         # 采集器：固定 Go 1.25.5、CGO_ENABLED=0，产物 public/agent/<version>/（4 公开件 + 2 个 .sig，需仓库外 600 Ed25519 签名 key）
-npm run gate:dev            # diff/lint/format/contract/typecheck:backend/typecheck:test/build/size/docs（含禁新增业务 JS；13 步）
+npm run gate:dev            # diff/lint/format/contract/typecheck:backend/typecheck:test/typecheck:scripts/build/size/docs（含禁新增业务 JS；14 步）
 npm run gate:test           # gate:dev + 后端/前端/e2e
 npm run docs:check          # 文档治理校验
 ```

@@ -549,10 +549,10 @@ test('B2 只以新基线/CLI 替换 B0 探针，不残留旧入口', () => {
   assert.equal(baseline.includes('family_services'), true);
   assert.equal(/CREATE TABLE family_services/.test(baseline), false);
   for (const cli of [
-    'db-migrate.mjs',
-    'db-backup.mjs',
-    'db-restore.mjs',
-    'migrate-2.10.2-to-3.0.mjs',
+    'db-migrate.ts',
+    'db-backup.ts',
+    'db-restore.ts',
+    'migrate-2.10.2-to-3.0.ts',
   ]) {
     assert.equal(fs.existsSync(path.join(REPO_ROOT, 'scripts', cli)), true, cli);
   }

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { GATE_DEV_STEPS, GATE_TEST_STEPS } from '../scripts/lib/gate-steps.mjs';
+import { GATE_DEV_STEPS, GATE_TEST_STEPS } from '../scripts/lib/gate-steps.ts';
 import {
   BASELINE_ENV,
   BLOCKED_EXTENSIONS,
@@ -13,7 +13,7 @@ import {
   SCANNED_SCOPES,
   inScope,
   isBlockedExtension,
-} from '../scripts/check-no-new-js.mjs';
+} from '../scripts/check-no-new-js.ts';
 
 /*
  * 全量 TS 迁移期「禁止新增业务 JS」契约（批次 0）：
@@ -22,7 +22,7 @@ import {
  * 叠加文件系统扫描（含 gitignore 隐藏与符号链接），不依赖 renamed/A。
  */
 const REPO = path.resolve(import.meta.dirname, '..');
-const SCRIPT = path.join(REPO, 'scripts', 'check-no-new-js.mjs');
+const SCRIPT = path.join(REPO, 'scripts', 'check-no-new-js.ts');
 const roots: string[] = [];
 test.after(() => {
   for (const dir of roots) fs.rmSync(dir, { recursive: true, force: true });
@@ -126,7 +126,7 @@ test('gate:dev 与 gate:test 必含非条件 check:no-new-js 步骤', () => {
   assert.ok(devNames.indexOf('check:no-new-js') > devNames.indexOf('contract:check'));
   assert.ok(devNames.indexOf('check:no-new-js') < devNames.indexOf('typecheck:backend'));
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8'));
-  assert.equal(pkg.scripts['check:no-new-js'], 'node --no-warnings scripts/check-no-new-js.mjs');
+  assert.equal(pkg.scripts['check:no-new-js'], 'node --no-warnings scripts/check-no-new-js.ts');
 });
 
 test('干净仓库：存量 JS/根配置、新增 TS 与 test/scripts/tools JS 通过', (t) => {

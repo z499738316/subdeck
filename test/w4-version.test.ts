@@ -1,7 +1,7 @@
 /**
  * W4 版本收尾（AC-V-01）：
  * - package.json / src/infra/config.ts / lock / README / mcp 兜底 / CHANGELOG 当前段版本必须一致
- *   （位点一致性用例逐项拆分，失败信息点名未同步位点并提示 scripts/release.mjs）；
+ *   （位点一致性用例逐项拆分，失败信息点名未同步位点并提示 scripts/release.ts）；
  * - 本地启动 server.js 后 /health 必须返回同一版本；
  * - Vite 构建产物从根路径加载（public/index.html + /assets/*），旧 /deck 入口 404。
  *
@@ -19,7 +19,7 @@ import test from 'node:test';
 import { generateSecretKey } from '../src/platform/crypto.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-// 当前应用版本以 package.json 为唯一来源；其余位点由 scripts/release.mjs 同步。
+// 当前应用版本以 package.json 为唯一来源；其余位点由 scripts/release.ts 同步。
 const PKG_VERSION = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
 const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -179,7 +179,7 @@ async function assertApis(base: string, cookie: string) {
   }
 }
 
-const SYNC_HINT = '请用 node scripts/release.mjs <版本> --write 同步全部版本位点';
+const SYNC_HINT = '请用 node scripts/release.ts <版本> --write 同步全部版本位点';
 
 function syncMessage(site: string) {
   return `版本位点未同步：${site} 与 package.json 版本 ${PKG_VERSION} 不一致；${SYNC_HINT}`;

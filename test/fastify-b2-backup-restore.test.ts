@@ -19,9 +19,9 @@ import {
  * 篡改检测、非空目标/--force/pre-restore、恢复后一致性与回滚演练。
  */
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const BACKUP_CLI = path.join(REPO_ROOT, 'dist', 'scripts', 'db-backup.mjs');
-const RESTORE_CLI = path.join(REPO_ROOT, 'dist', 'scripts', 'db-restore.mjs');
-const MIGRATE_CLI = path.join(REPO_ROOT, 'dist', 'scripts', 'migrate-2.10.2-to-3.0.mjs');
+const BACKUP_CLI = path.join(REPO_ROOT, 'dist', 'scripts', 'db-backup.js');
+const RESTORE_CLI = path.join(REPO_ROOT, 'dist', 'scripts', 'db-restore.js');
+const MIGRATE_CLI = path.join(REPO_ROOT, 'dist', 'scripts', 'migrate-2.10.2-to-3.0.js');
 const NOW = '2026-01-02T03:04:05.000Z';
 
 function makeTempDir(prefix = 'subdeck-b2-backup-') {

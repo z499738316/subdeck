@@ -59,7 +59,7 @@ type MemberRow = {
 };
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const MIGRATION_CLI = path.join(ROOT, 'dist', 'scripts', 'migrate-2.10.2-to-3.0.mjs');
+const MIGRATION_CLI = path.join(ROOT, 'dist', 'scripts', 'migrate-2.10.2-to-3.0.js');
 
 // 3.0 baseline 的 9 张 mcp 表与列数（PRAGMA table_info 口径）。
 const MCP_TABLE_COLUMNS = Object.freeze({

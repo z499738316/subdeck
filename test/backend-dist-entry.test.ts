@@ -12,12 +12,12 @@ import test, { after, before } from 'node:test';
 /*
  * 选 B（tsc -> dist）的构建/启动契约（批次 0）：
  * - dist 可重复构建、资产齐全（SQL/public/package.json/DB CLI）；
- * - 失败关闭与 dist 隔离由 scripts/build-backend.mjs 与门禁测试覆盖；
+ * - 失败关闭与 dist 隔离由 scripts/build-backend.ts 与门禁测试覆盖；
  * - 从 dist 启动后 /health、静态资源与未登录管理 API 与 4.17.0 等价；
  * - dist/scripts 的 DB CLI 在临时库上可执行（import 闭包完整）。
  */
 const REPO = path.resolve(import.meta.dirname, '..');
-const BUILD = path.join(REPO, 'scripts', 'build-backend.mjs');
+const BUILD = path.join(REPO, 'scripts', 'build-backend.ts');
 const VERSION = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')).version;
 let root: string;
 let dist: string;
@@ -100,11 +100,11 @@ test('dist 结构：server/src/scripts/迁移 SQL/public/package.json 齐全，�
     'server.js',
     'src/entry/fastify-entry.js',
     'src/platform/migrations/sql/001_baseline_3_0.sql',
-    'scripts/db-migrate.mjs',
-    'scripts/db-backup.mjs',
-    'scripts/db-restore.mjs',
-    'scripts/backup-decrypt.mjs',
-    'scripts/migrate-2.10.2-to-3.0.mjs',
+    'scripts/db-migrate.js',
+    'scripts/db-backup.js',
+    'scripts/db-restore.js',
+    'scripts/backup-decrypt.js',
+    'scripts/migrate-2.10.2-to-3.0.js',
     'package.json',
     'public/index.html',
   ];
@@ -195,7 +195,7 @@ test('dist/scripts DB CLI 闭包完整：临时空库连续 apply 幂等', (t) =
   const run = () =>
     spawnSync(
       process.execPath,
-      [path.join(dist, 'scripts', 'db-migrate.mjs'), 'apply', '--data-dir', dbDir],
+      [path.join(dist, 'scripts', 'db-migrate.js'), 'apply', '--data-dir', dbDir],
       { cwd: root, encoding: 'utf8' },
     );
   const first = run();

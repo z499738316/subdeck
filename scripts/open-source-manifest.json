@@ -16,7 +16,7 @@
       "reason": "内部 AI 流水线状态机/统计 CLI，不随公开仓库发布"
     },
     {
-      "pattern": "scripts/check-pipeline-artifacts.mjs",
+      "pattern": "scripts/check-pipeline-artifacts.ts",
       "reason": "内部流水线产物衔接检查，不随公开仓库发布"
     },
     {

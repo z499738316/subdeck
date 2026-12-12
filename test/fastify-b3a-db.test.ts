@@ -16,7 +16,7 @@ import { closeB3a, createB3aApp, inject, setupAdmin } from './helpers/b3a-app.ts
 import { createFixture, sha256File } from './fixtures/2.10.2/seed.ts';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const MIGRATE_CLI = path.join(REPO_ROOT, 'dist/scripts/migrate-2.10.2-to-3.0.mjs');
+const MIGRATE_CLI = path.join(REPO_ROOT, 'dist/scripts/migrate-2.10.2-to-3.0.js');
 const LEGACY_TABLES = ['family_services', 'family_service_checks'];
 
 type Db = ReturnType<typeof initDb>['db'];

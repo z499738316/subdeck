@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 
-const SCRIPT = path.join(import.meta.dirname, '..', 'scripts', 'format-changed.js');
+const SCRIPT = path.join(import.meta.dirname, '..', 'scripts', 'format-changed.ts');
 
 function git(cwd: string, args: string[]) {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
@@ -70,10 +70,10 @@ test('format 正常格式化普通新增文件', (t: TestContext) => {
 });
 
 // ---- S4-25 第 0 步：check-format rename 归属同口径（01 §5 方案 1；用例对应 prep/test-plan §1.3 F1–F4） ----
-// 本节测的是 scripts/check-format.js（format:check），与上文 format-changed.js（npm run format）不同脚本；
+// 本节测的是 scripts/check-format.ts（format:check），与上文 format-changed.ts（npm run format）不同脚本；
 // 落位本文件为 01 §4.2 commit 1 白名单指定（“test/format-changed.test.js（format 检查单测，若涉及）”）。
 
-const CHECK_SCRIPT = path.join(import.meta.dirname, '..', 'scripts', 'check-format.js');
+const CHECK_SCRIPT = path.join(import.meta.dirname, '..', 'scripts', 'check-format.ts');
 
 function runFormatCheck(dir: string, base: string) {
   const result = spawnSync(process.execPath, ['--no-warnings', CHECK_SCRIPT], {

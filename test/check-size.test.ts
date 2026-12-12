@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-const SCRIPT = path.join(import.meta.dirname, '..', 'scripts', 'check-size.js');
+const SCRIPT = path.join(import.meta.dirname, '..', 'scripts', 'check-size.ts');
 
 type SizeEntry = {
   maxLines?: number;
@@ -685,6 +685,15 @@ test('同一路径 .js → .ts 扩展名 rename 按存量判定（类型化后�
   const result = expectSize(dir, base, 0, '规模检查：1 个文件');
   assert.ok(!result.output.includes('新文件上限'), result.output);
   assert.ok(!result.output.includes('新文件函数上限'), result.output);
+  // 批次 9a：同一路径 .mjs → .ts 扩展名 rename 同样按存量判定（32 个 scripts .mjs 迁移）。
+  const mjs = setupRepo({ 'src/legacy.mjs': RENAME_LEGACY });
+  t.after(() => cleanup(mjs.dir));
+  git(mjs.dir, ['rm', '-q', 'src/legacy.mjs']);
+  write(mjs.dir, 'src/legacy.ts', typed);
+  git(mjs.dir, ['add', 'src/legacy.ts']);
+  const mjsResult = expectSize(mjs.dir, mjs.base, 0, '规模检查：1 个文件');
+  assert.ok(!mjsResult.output.includes('新文件上限'), mjsResult.output);
+  assert.ok(!mjsResult.output.includes('新文件函数上限'), mjsResult.output);
 });
 
 test('rename 后函数变长仍按存量拦截（被检查且按存量的探针）', (t) => {

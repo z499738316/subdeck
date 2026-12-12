@@ -69,7 +69,7 @@ test('采集器相关模块与构建脚本统一使用 AGENT_VERSION', () => {
     assert.doesNotMatch(source, /\bVERSION\b/, `${file} 不得残留应用版本 VERSION`);
     assert.doesNotMatch(source, /infra\/config\.js/, `${file} 不得从应用配置取采集器版本`);
   }
-  const buildAgent = read('scripts/build-agent.mjs');
+  const buildAgent = read('scripts/build-agent.ts');
   assert.match(buildAgent, /AGENT_VERSION/);
   assert.doesNotMatch(buildAgent, /pkg\.version|packageVersion/);
   // 批次 2：版本单一来源为 dist 产物（agent-version.ts 经 tsc 生成），

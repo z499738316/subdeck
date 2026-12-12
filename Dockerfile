@@ -83,14 +83,14 @@ COPY types ./types
 COPY --from=web /app/public ./public
 COPY licenses ./licenses
 COPY LICENSE THIRD_PARTY_NOTICES.md ./
-COPY scripts/build-backend.mjs \
-     scripts/db-migrate.mjs \
-     scripts/db-backup.mjs \
-     scripts/db-restore.mjs \
-     scripts/backup-decrypt.mjs \
-     scripts/migrate-2.10.2-to-3.0.mjs \
+COPY scripts/build-backend.ts \
+     scripts/db-migrate.ts \
+     scripts/db-backup.ts \
+     scripts/db-restore.ts \
+     scripts/backup-decrypt.ts \
+     scripts/migrate-2.10.2-to-3.0.ts \
      ./scripts/
-RUN node --no-warnings scripts/build-backend.mjs
+RUN node --no-warnings scripts/build-backend.ts
 
 # ---------------------------------------------------------------------------
 # Go 采集器（构建期下载固定工具链并校验 SHA-256；运行镜像不含 Go）
@@ -100,9 +100,9 @@ FROM node:26.13.0-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a
 RUN apk add --no-cache libc6-compat tar
 WORKDIR /app
 COPY package.json ./
-COPY scripts/build-agent.mjs ./scripts/
-# build-agent.mjs 只从 dist 读取采集器版本（单一来源），构建 agent 阶段前先在
-# backend 阶段完成 tsc；这里按 dist 路径 COPY 产物，不 COPY 任何 .ts 源码。
+COPY scripts/build-agent.ts ./scripts/
+# build-agent.ts 只从 dist 读取采集器版本（单一来源），构建 agent 阶段前先在
+# backend 阶段完成 tsc；这里按 dist 路径 COPY 产物，不 COPY src 的 .ts 源码。
 COPY --from=backend /app/dist/src/shared/agent-version.js ./dist/src/shared/agent-version.js
 COPY agent ./agent
 # 发布签名私钥只以 BuildKit secret 挂载到本 RUN；缺失时构建失败（不产出无签名产物）。
@@ -115,7 +115,7 @@ RUN --mount=type=secret,id=agent_signing_key,required=true \
     AGENT_SIGNING_KEY=/run/secrets/agent_signing_key \
     AGENT_TEST_BUILD="${AGENT_TEST_BUILD}" \
     AGENT_TEST_PUBLIC_KEY_B64="${AGENT_TEST_PUBLIC_KEY_B64}" \
-    node scripts/build-agent.mjs
+    node scripts/build-agent.ts
 
 # ---------------------------------------------------------------------------
 # VictoriaMetrics（固定官方版本；运行镜像只复制二进制，不安装其他内容）

@@ -15,7 +15,7 @@ import {
   runGateDev,
   writeGateRecord,
   writeGateTestRecord,
-} from '../scripts/lib/gate-steps.mjs';
+} from '../scripts/lib/gate-steps.ts';
 
 type Repo = { cwd: string; first: string; env: NodeJS.ProcessEnv };
 type GateFingerprintResult = {
@@ -273,7 +273,7 @@ test('runGateDev：运行期间工作区变化 -> 不写记录', () => {
 /* ---------- gate:test 复用：CLI + PATH 假 npm（注入假步骤，不跑真实测试套件） ---------- */
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const ENTRY = path.join(ROOT, 'scripts/gate-test.mjs');
+const ENTRY = path.join(ROOT, 'scripts/gate-test.ts');
 // 假 npm：记录被调用脚本名，可按 NPM_SHIM_FAIL/SLOW 让指定步骤失败或延迟并打印标记。
 const NPM_SHIM = `#!/bin/sh
 key="$1"

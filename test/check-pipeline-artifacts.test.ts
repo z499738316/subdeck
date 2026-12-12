@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 
-const SCRIPT = path.join(import.meta.dirname, '..', 'scripts', 'check-pipeline-artifacts.mjs');
+const SCRIPT = path.join(import.meta.dirname, '..', 'scripts', 'check-pipeline-artifacts.ts');
 
 const REQ_OK = '# 01 需求：夹具\n\n- AC1：场景一\n- AC2：场景二\n';
 const REQ_NO_AC = '# 01 需求：夹具\n\n需求描述：只有文字，没有任何编号条目。\n';

@@ -17,7 +17,7 @@ import { FORBIDDEN_SQL_KEYWORDS, sqlWords } from '../src/platform/migrations/sql
  * 空库首次应用、重复幂等、中途失败回滚、已应用文件篡改，以及目录拒绝规则。
  */
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const CLI_PATH = path.join(REPO_ROOT, 'dist', 'scripts', 'db-migrate.mjs');
+const CLI_PATH = path.join(REPO_ROOT, 'dist', 'scripts', 'db-migrate.js');
 const SQL_DIR = path.join(REPO_ROOT, 'dist', 'src', 'platform', 'migrations', 'sql');
 const BASELINE_MIGRATION = path.join(SQL_DIR, '001_baseline_3_0.sql');
 
