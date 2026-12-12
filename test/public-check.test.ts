@@ -350,6 +350,13 @@ test('导出树验证覆盖读取 docs 的公开测试（含归档用例）', ()
     assert.ok(EXPORT_STRUCTURE_TESTS.includes(file), `导出树验证必须指向 ${file}`);
   for (const file of ['test/open-source-manifest.test.js', 'test/open-source-files.test.js'])
     assert.equal(EXPORT_STRUCTURE_TESTS.includes(file), false, `导出树验证不得残留 ${file}`);
+  // 批次 8h：vm-docs-contract 迁为 .ts，导出树清单必须同步；不得残留 .js。
+  assert.ok(EXPORT_STRUCTURE_TESTS.includes('test/vm-docs-contract.test.ts'), '必须指向 .ts');
+  assert.equal(
+    EXPORT_STRUCTURE_TESTS.includes('test/vm-docs-contract.test.js'),
+    false,
+    '不得残留 .js',
+  );
   assert.equal(new Set(EXPORT_STRUCTURE_TESTS).size, 11, '导出树验证清单仍为 11 项且无重复');
   for (const file of EXPORT_STRUCTURE_TESTS)
     assert.equal(fs.existsSync(path.join(root, file)), true, `导出树测试不存在：${file}`);

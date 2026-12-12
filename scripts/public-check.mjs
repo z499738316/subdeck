@@ -61,8 +61,8 @@ export const EXPORT_STRUCTURE_TESTS = [
   'test/dockerfile-vm-bundle.test.ts',
   'test/english-docs.test.ts',
   // 批次 1 起该用例需要 dist loader/构建（平台 .ts 的运行期入口）；公开导出树不构建后端，
-  // 其 schema/docs 结构断言由 test/vm-docs-contract.test.js 在导出树覆盖，运行期语义在 npm test 全量覆盖。
-  'test/vm-docs-contract.test.js',
+  // 其 schema/docs 结构断言由 test/vm-docs-contract.test.ts 在导出树覆盖，运行期语义在 npm test 全量覆盖。
+  'test/vm-docs-contract.test.ts',
 ];
 
 export function loadManifest() {

@@ -123,19 +123,18 @@ test('npm test 构建前置：runner 先 build:backend，构建失败不启动�
   assert.match(runner, /--test-concurrency=4/);
   assert.match(runner, /mkdtempSync/);
   assert.match(runner, /rmSync\(tempDir/);
-  // 文件面：批次 8a–8g 已迁移 .test.ts 存在；同基名不得残留 .js 双轨/兼容副本。
+  // 文件面：批次 8a–8h 已迁移 .test.ts 存在；同基名不得残留 .js 双轨/兼容副本。
   const testDir = path.join(ROOT, 'test');
   const names = fs.readdirSync(testDir);
   const migrated = names.filter(
-    (name) => /^[abcdefghlmnoprtu]/.test(name) && name.endsWith('.test.ts'),
+    (name) => /^[abcdefghlmnoprstuvw]/.test(name) && name.endsWith('.test.ts'),
   );
   assert.ok(migrated.length > 0, '缺少批次 8a 已迁移 .test.ts');
   assert.ok(fs.existsSync(path.join(testDir, 'ai-assistant-mcp-doc.test.ts')));
   // 批次 8b：33 个 `test/b*.test.ts`（含 b3c/b4/b6a/b7/backend/background/backup）全部存在。
   const migratedB = names.filter((name) => /^b/.test(name) && name.endsWith('.test.ts'));
   assert.equal(migratedB.length, 33, '批次 8b 应有 33 个 b* .test.ts');
-  // 批次 8c–8e：c/d/e/g/h/l 六组 29 个 + f* 124 个（8d 前 62 + 8e 其余 62）全部存在。
-  // 批次 8f/8g：m 20 + n 5 + o 6 + p 18 + r 6 + t 7 + u 1，总数 287（8g 为 p/r/t/u 32 个）。
+  // 批次 8c–8h：c/d/e/f/g/h/l/m/n/o/p/r/s/t/u/v/w 共 323 个 .test.ts 全部存在。
   const migratedByPrefix = (prefix: string) =>
     names.filter((name) => name.startsWith(prefix) && name.endsWith('.test.ts'));
   const migratedGroups: Array<[string, number]> = [
@@ -151,23 +150,21 @@ test('npm test 构建前置：runner 先 build:backend，构建失败不启动�
     ['o', 6],
     ['p', 18],
     ['r', 6],
+    ['s', 22],
     ['t', 7],
     ['u', 1],
+    ['v', 12],
+    ['w', 2],
   ];
-  for (const [prefix, count] of migratedGroups) {
-    assert.equal(
-      migratedByPrefix(prefix).length,
-      count,
-      `批次 8g 应有 ${count} 个 ${prefix}* .test.ts`,
-    );
-  }
-  assert.equal(migrated.length, 287, '批次 8a–8g 迁移后应有 287 个 .test.ts');
+  for (const [prefix, count] of migratedGroups)
+    assert.equal(migratedByPrefix(prefix).length, count, `批次 8h ${prefix}* ${count}`);
+  assert.equal(migrated.length, 323, '批次 8a–8h 迁移后应有 323 个 .test.ts');
   const dual = names.filter(
     (name) => name.endsWith('.test.ts') && names.includes(name.replace(/\.ts$/, '.js')),
   );
   assert.deepEqual(dual, [], '同基名不得同时存在 .test.js/.test.ts');
   for (const name of migrated)
-    assert.ok(/^[abcdefghlmnoprtu]/.test(name), `批次 8a–8g 前缀不匹配：${name}`);
+    assert.ok(/^[abcdefghlmnoprstuvw]/.test(name), `批次 8a–8h 前缀不匹配：${name}`);
 });
 
 test('子进程与运行期读取：测试不 spawn 源码 server/DB CLI，迁移 SQL 读 dist', () => {
@@ -214,7 +211,7 @@ test('子进程与运行期读取：测试不 spawn 源码 server/DB CLI，迁�
     'test/backend-dist-entry.test.ts',
     'test/backup-automation-security.test.ts',
     'test/fastify-b2-boundary.test.ts',
-    'test/vm-docs-contract.test.js',
+    'test/vm-docs-contract.test.ts',
   ]);
   assert.deepEqual(
     runtimeReads.filter((rel) => !staticGovernance.has(rel)),
