@@ -20,7 +20,7 @@
       "reason": "内部流水线产物衔接检查，不随公开仓库发布"
     },
     {
-      "pattern": "test/pipeline-gates.test.js",
+      "pattern": "test/pipeline-gates.test.ts",
       "reason": "内部流水线状态机测试，随内部 CLI 一起排除"
     },
     {

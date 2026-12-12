@@ -13,9 +13,23 @@ const REMOVED_FIELDS = new Set(['publicPath', 'accessToken', 'hasAccessToken', '
 const SECRET_ONE = 'r3-resource-secret-one';
 const SECRET_TWO = 'r3-resource-secret-two';
 
-let instance = null;
+type BaseInstance = Awaited<ReturnType<typeof startSyntheticInstance>>;
+type InstanceRequestOptions = {
+  method?: string;
+  body?: unknown;
+  headers?: Record<string, string>;
+  auth?: boolean;
+};
+type SyntheticInstance = Omit<BaseInstance, 'request'> & {
+  request: (
+    pathname: string,
+    options?: InstanceRequestOptions,
+  ) => ReturnType<BaseInstance['request']>;
+};
 
-function findForbidden(value, path = '$', hits = []) {
+let instance: SyntheticInstance = null;
+
+function findForbidden(value: unknown, path = '$', hits: string[] = []) {
   if (Array.isArray(value)) {
     value.forEach((item, index) => findForbidden(item, `${path}[${index}]`, hits));
     return hits;
@@ -28,23 +42,23 @@ function findForbidden(value, path = '$', hits = []) {
   return hits;
 }
 
-function assertNoForbidden(value, label) {
+function assertNoForbidden(value: unknown, label: string) {
   assert.deepEqual(findForbidden(value), [], `${label} 不得包含资源公开字段`);
 }
 
-function assertNoSecretText(text, label) {
+function assertNoSecretText(text: string, label: string) {
   for (const secret of [SECRET_ONE, SECRET_TWO]) {
     assert.ok(!text.includes(secret), `${label} 不得回显 token`);
   }
 }
 
-function openReadOnly(path) {
+function openReadOnly(path: string) {
   const database = new Database(path, { readOnly: true });
   database.exec('PRAGMA busy_timeout = 5000');
   return database;
 }
 
-async function createResource(body) {
+async function createResource(body: Record<string, unknown>) {
   const result = await instance.request('/api/v1/resources', { method: 'POST', body });
   assert.equal(result.status, 201, result.text);
   return result.body.data.resource;
@@ -63,7 +77,11 @@ function resourceHasAccessTokenColumn() {
   }
 }
 
-async function createRulesResource(name, marker, extra = {}) {
+async function createRulesResource(
+  name: string,
+  marker: string,
+  extra: Record<string, unknown> = {},
+) {
   return createResource({
     name,
     kind: 'rules',
@@ -231,7 +249,7 @@ test('AI list_resources：不返回资源公开路径/token', async () => {
   assert.equal(json.result.isError, false, text);
   const payload = JSON.parse(json.result.content[0].text);
   assert.equal(payload.ok, true);
-  const listed = payload.resources.find((item) => item.id === resource.id);
+  const listed = payload.resources.find((item: { id: number }) => item.id === resource.id);
   assert.ok(listed, 'list_resources 应包含创建的资源');
   assert.equal(Object.hasOwn(listed, 'publicPath'), false);
   assert.equal(Object.hasOwn(listed, 'accessToken'), false);

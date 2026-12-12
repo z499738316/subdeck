@@ -7,19 +7,62 @@ import { closeB3b, createB3bApp, json } from './helpers/b3b-app.js';
 const A = 'pub-key-alpha-token-0001';
 const B = 'pub-key-bravo-token-0002';
 
-async function createResource(context, body) {
+type HttpResult = {
+  statusCode: number;
+  payload: string;
+  headers: Record<string, string | string[] | undefined>;
+};
+type RequestOptions = {
+  body?: unknown;
+  headers?: Record<string, string>;
+  ifMatch?: string;
+  contentType?: string;
+};
+type InjectOptions = {
+  method: string;
+  url: string;
+  payload?: unknown;
+  headers?: Record<string, string>;
+};
+type Context = Omit<Awaited<ReturnType<typeof createB3bApp>>, 'request' | 'app'> & {
+  request: (method: string, url: string, options?: RequestOptions) => Promise<HttpResult>;
+  app: Awaited<ReturnType<typeof createB3bApp>>['app'] & {
+    inject?: (options: InjectOptions) => Promise<HttpResult>;
+  };
+};
+type AggregateRef = { id: number; slug: string; kind: string };
+type ResourceRef = { id: number };
+type Fixtures = {
+  rules: AggregateRef;
+  tvbox: AggregateRef;
+  book: AggregateRef;
+  file: AggregateRef;
+  profile: AggregateRef;
+  ai: AggregateRef;
+  outsider: AggregateRef;
+  ruleResource: ResourceRef;
+};
+type AccessKeyRef = { id: number; name?: string; isLegacy?: number };
+type AccessLogRecord = {
+  context?: {
+    slug?: string;
+    detail?: { access_key_id?: number; access_key_name?: string };
+  };
+};
+
+async function createResource(context: Context, body: unknown): Promise<ResourceRef> {
   const response = await context.request('POST', '/api/v1/resources', { body });
   assert.equal(response.statusCode, 201, response.payload);
   return json(response).data.resource;
 }
 
-async function createAggregate(context, body) {
+async function createAggregate(context: Context, body: unknown): Promise<AggregateRef> {
   const response = await context.request('POST', '/api/v1/aggregates', { body });
   assert.equal(response.statusCode, 201, response.payload);
   return json(response).data.aggregate;
 }
 
-async function addSecondKey(context, aggregateId) {
+async function addSecondKey(context: Context, aggregateId: number): Promise<AccessKeyRef> {
   const response = await context.request('POST', `/api/v1/aggregates/${aggregateId}/keys`, {
     body: { name: '第二枚', value: B },
   });
@@ -27,11 +70,11 @@ async function addSecondKey(context, aggregateId) {
   return json(response).data.key;
 }
 
-async function publicGet(context, url) {
+async function publicGet(context: Context, url: string): Promise<HttpResult> {
   return context.app.inject({ method: 'GET', url });
 }
 
-function expectNotFound(response, label) {
+function expectNotFound(response: HttpResult, label: string) {
   assert.equal(response.statusCode, 404, `${label}: ${response.payload}`);
   assert.equal(response.headers['cache-control'], 'no-store', label);
 }
@@ -40,7 +83,7 @@ test.before(async () => {
   // 仅用于保持 lint 的顶层占位；实际实例在测试内创建。
 });
 
-async function createRuleFixtures(context) {
+async function createRuleFixtures(context: Context) {
   const ruleResource = await createResource(context, {
     name: 'PUB 规则资源',
     kind: 'rules',
@@ -59,7 +102,7 @@ async function createRuleFixtures(context) {
   return { ruleResource, rules };
 }
 
-async function createTvboxFixture(context) {
+async function createTvboxFixture(context: Context) {
   const tvboxResource = await createResource(context, {
     name: 'PUB TVBox 资源',
     kind: 'tvbox_json',
@@ -76,7 +119,7 @@ async function createTvboxFixture(context) {
   });
 }
 
-async function createBookAndFileFixtures(context) {
+async function createBookAndFileFixtures(context: Context) {
   const bookResource = await createResource(context, {
     name: 'PUB 书源资源',
     kind: 'legado_book_source',
@@ -104,7 +147,7 @@ async function createBookAndFileFixtures(context) {
   return { book, file };
 }
 
-async function createProfileFixture(context, ruleResource) {
+async function createProfileFixture(context: Context, ruleResource: ResourceRef) {
   return createAggregate(context, {
     name: 'PUB 整包',
     kind: 'profile',
@@ -118,7 +161,7 @@ async function createProfileFixture(context, ruleResource) {
   });
 }
 
-async function createAiFixture(context) {
+async function createAiFixture(context: Context) {
   const aiResource = await createResource(context, {
     name: 'PUB AI 资源',
     kind: 'ai_model',
@@ -138,7 +181,7 @@ async function createAiFixture(context) {
   });
 }
 
-async function buildFixtures(context) {
+async function buildFixtures(context: Context): Promise<Fixtures> {
   const { ruleResource, rules } = await createRuleFixtures(context);
   const tvbox = await createTvboxFixture(context);
   const { book, file } = await createBookAndFileFixtures(context);
@@ -157,7 +200,7 @@ async function buildFixtures(context) {
   return { rules, tvbox, book, file, profile, ai, outsider, ruleResource };
 }
 
-function basicCases(fixtures) {
+function basicCases(fixtures: Fixtures): Array<[AggregateRef, string]> {
   return [
     [fixtures.rules, `/rules/proxy/${fixtures.rules.slug}`],
     [fixtures.tvbox, `/tvbox/${fixtures.tvbox.slug}`],
@@ -167,7 +210,7 @@ function basicCases(fixtures) {
   ];
 }
 
-async function assertBasicAuth(context, fixtures) {
+async function assertBasicAuth(context: Context, fixtures: Fixtures) {
   for (const [aggregate, path] of basicCases(fixtures)) {
     for (const token of [A, B]) {
       const response = await publicGet(context, `${path}?token=${token}`);
@@ -185,7 +228,7 @@ async function assertBasicAuth(context, fixtures) {
   }
 }
 
-async function assertCredentialHeaders(context, fixtures) {
+async function assertCredentialHeaders(context: Context, fixtures: Fixtures) {
   const path = `/rules/proxy/${fixtures.rules.slug}`;
   for (const headers of [{ 'x-access-token': A }, { 'x-token': A }]) {
     const response = await context.app.inject({ method: 'GET', url: path, headers });
@@ -193,14 +236,14 @@ async function assertCredentialHeaders(context, fixtures) {
   }
 }
 
-async function assertAiAuth(context, fixtures) {
+async function assertAiAuth(context: Context, fixtures: Fixtures) {
   const base = `/ai/${fixtures.ai.slug}/v1/models`;
   for (const options of [
     [`${base}?token=${A}`, {}],
     [base, { headers: { 'x-api-key': A } }],
     [base, { headers: { authorization: `Bearer ${B}` } }],
     [base, { headers: { 'x-access-token': A } }],
-  ]) {
+  ] as Array<[string, { headers?: Record<string, string> }]>) {
     const [url, extra] = options;
     const response = await context.app.inject({ method: 'GET', url, ...extra });
     assert.equal(response.statusCode, 200, `${url} ${JSON.stringify(extra)}`);
@@ -210,10 +253,10 @@ async function assertAiAuth(context, fixtures) {
   assert.equal(unauthorized.headers['www-authenticate'], 'Bearer');
 }
 
-async function assertDisabledKeys(context, fixtures) {
+async function assertDisabledKeys(context: Context, fixtures: Fixtures) {
   const url = `/api/v1/aggregates/${fixtures.rules.id}/keys`;
   const path = `/rules/proxy/${fixtures.rules.slug}`;
-  const keys = json(await context.request('GET', url)).data;
+  const keys: AccessKeyRef[] = json(await context.request('GET', url)).data;
   const second = keys.find((item) => item.name === '第二枚');
   await context.request('PATCH', `${url}/${second.id}/enabled`, { body: { enabled: false } });
   expectNotFound(await publicGet(context, `${path}?token=${B}`), '停用密钥');
@@ -225,7 +268,7 @@ async function assertDisabledKeys(context, fixtures) {
 }
 
 test('PK-01 七类聚合 A/B 均可访问；错误/跨聚合统一 404', async (t) => {
-  const context = await createB3bApp();
+  const context: Context = await createB3bApp();
   t.after(() => closeB3b(context));
   const fixtures = await buildFixtures(context);
   await assertBasicAuth(context, fixtures);
@@ -233,27 +276,27 @@ test('PK-01 七类聚合 A/B 均可访问；错误/跨聚合统一 404', async (
 });
 
 test('PK-01b AI 四种凭据、401 信封与停用/全部停用矩阵', async (t) => {
-  const context = await createB3bApp();
+  const context: Context = await createB3bApp();
   t.after(() => closeB3b(context));
   const fixtures = await buildFixtures(context);
   await assertAiAuth(context, fixtures);
   await assertDisabledKeys(context, fixtures);
 });
 
-function profileProviderPaths(content) {
+function profileProviderPaths(content: string) {
   return [...content.matchAll(/^\s*url: "([^"]+)"$/gm)]
     .map((match) => match[1])
     .filter((url) => url.includes('/rule/'));
 }
 
 test('PK-02 TVBox 子源只带本次命中密钥；A/B 交替不串缓存', async (t) => {
-  const context = await createB3bApp();
+  const context: Context = await createB3bApp();
   t.after(() => closeB3b(context));
   const fixtures = await buildFixtures(context);
   const path = `/tvbox/${fixtures.tvbox.slug}`;
   const tvboxA = await publicGet(context, `${path}?token=${A}`);
   assert.equal(tvboxA.statusCode, 200, tvboxA.payload);
-  const localA = (JSON.parse(tvboxA.payload).urls || []).find((item) =>
+  const localA = (JSON.parse(tvboxA.payload).urls || []).find((item: { url: string }) =>
     item.url.includes('/source/'),
   );
   assert.ok(localA, tvboxA.payload);
@@ -277,7 +320,7 @@ test('PK-02 TVBox 子源只带本次命中密钥；A/B 交替不串缓存', asyn
 });
 
 test('PK-02b profile rule-provider 只带本次密钥，可直接访问', async (t) => {
-  const context = await createB3bApp();
+  const context: Context = await createB3bApp();
   t.after(() => closeB3b(context));
   const fixtures = await buildFixtures(context);
   const path = `/profile/${fixtures.profile.slug}`;
@@ -299,7 +342,7 @@ test('PK-02b profile rule-provider 只带本次密钥，可直接访问', async 
   assert.equal((await publicGet(context, pathA)).statusCode, 200, 'provider 可直接访问');
 });
 
-async function waitFor(fn) {
+async function waitFor<T>(fn: () => T) {
   for (let index = 0; index < 100; index += 1) {
     const value = fn();
     if (value) return value;
@@ -308,8 +351,10 @@ async function waitFor(fn) {
   return null;
 }
 
-async function assertKeyStats(context, aggregateId) {
-  const keys = json(await context.request('GET', `/api/v1/aggregates/${aggregateId}/keys`)).data;
+async function assertKeyStats(context: Context, aggregateId: number) {
+  const keys: AccessKeyRef[] = json(
+    await context.request('GET', `/api/v1/aggregates/${aggregateId}/keys`),
+  ).data;
   const defaultKey = keys.find((item) => item.isLegacy);
   const second = keys.find((item) => !item.isLegacy);
   const row = context.db
@@ -325,7 +370,11 @@ async function assertKeyStats(context, aggregateId) {
   return { keys, defaultKey };
 }
 
-async function assertAccessLogs(records, slug, defaultKey) {
+async function assertAccessLogs(
+  records: AccessLogRecord[],
+  slug: string,
+  defaultKey: AccessKeyRef,
+) {
   const logRecords =
     (await waitFor(() => {
       const matched = records.filter(
@@ -343,8 +392,10 @@ async function assertAccessLogs(records, slug, defaultKey) {
 }
 
 test('PK-03 密钥统计与访问日志：成功/404/HEAD 计数、旧行与明文边界', async (t) => {
-  const records = [];
-  const context = await createB3bApp({ accessLogSink: (record) => records.push(record) });
+  const records: AccessLogRecord[] = [];
+  const context: Context = await createB3bApp({
+    accessLogSink: (record: AccessLogRecord) => records.push(record),
+  });
   t.after(() => closeB3b(context));
   const fixtures = await buildFixtures(context);
   const path = `/rules/proxy/${fixtures.rules.slug}`;
@@ -359,7 +410,7 @@ test('PK-03 密钥统计与访问日志：成功/404/HEAD 计数、旧行与明�
 });
 
 test('PK-03b 删除最后一枚：普通聚合匿名可读、AI 保持 404', async (t) => {
-  const context = await createB3bApp();
+  const context: Context = await createB3bApp();
   t.after(() => closeB3b(context));
   const fixtures = await buildFixtures(context);
   const aiKeys = json(
@@ -392,7 +443,7 @@ test('PK-03b 删除最后一枚：普通聚合匿名可读、AI 保持 404', asy
 });
 
 test('PK-04 单条订阅隐藏链接继续按旧单密钥工作', async (t) => {
-  const context = await createB3bApp();
+  const context: Context = await createB3bApp();
   t.after(() => closeB3b(context));
   const hiddenToken = 'hidden-link-token-0001';
   context.db

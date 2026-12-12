@@ -24,10 +24,13 @@ import {
  */
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const manifest = loadManifest();
-const internalExclude = manifest.exclude.find((entry) => entry.reason.includes('内部 AI 流水线'));
+type ManifestEntry = { pattern: string; reason: string };
+const internalExclude = manifest.exclude.find((entry: ManifestEntry) =>
+  entry.reason.includes('内部 AI 流水线'),
+);
 const internalPrefix = internalExclude.pattern.replace(/\/\*\*$/, '');
 
-function makeTree(files) {
+function makeTree(files: Record<string, string | Buffer>) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-public-test-'));
   for (const [file, content] of Object.entries(files)) {
     const target = path.join(dir, file);
@@ -96,7 +99,7 @@ test('负向注入：非允许 host/IP/邮箱/路径/私钥形态命中且不回
 });
 
 test('非短名单 TLD、含 +/括号 URL、sk-ant 等密钥形态均命中', () => {
-  const host = (name, tld) => ['acme', tld].join('.');
+  const host = (name: string, tld: string) => ['acme', tld].join('.');
   const lines = [
     ['https://', host('acme', 'dev'), '/x'].join(''),
     ['https://', host('acme', 'app'), '/search?q=a+b&x=(y)'].join(''),

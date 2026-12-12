@@ -6,19 +6,33 @@ import os from 'node:os';
 import path from 'node:path';
 import { Database } from 'node:sqlite';
 import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
+type ApiOptions = {
+  method?: string;
+  body?: unknown;
+  auth?: boolean;
+  headers?: Record<string, string>;
+};
+type TvboxInsertOptions = {
+  name?: string;
+  slug?: string;
+  templates?: { epgTemplate?: string; logoTemplate?: string };
+};
+type TvboxResource = { id: number; slug: string; name: string };
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-tvbox-checks-api-test-'));
-let child = null;
+let child: ChildProcess | null = null;
 let base = '';
 let cookie = '';
 let serverLog = '';
-let db = null;
+let db: Database | null = null;
 let resourceCounter = 0;
 
-function sha1(value) {
+function sha1(value: string) {
   return createHash('sha1').update(String(value)).digest('hex');
 }
 
@@ -27,7 +41,7 @@ function freePort() {
     const server = net.createServer();
     server.on('error', reject);
     server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
+      const { port } = server.address() as net.AddressInfo;
       server.close(() => resolve(port));
     });
   });
@@ -51,8 +65,8 @@ async function waitForServer(timeoutMs = 30_000) {
 }
 
 async function api(
-  pathname,
-  { method = 'GET', body, auth = true, headers: extraHeaders = {} } = {},
+  pathname: string,
+  { method = 'GET', body, auth = true, headers: extraHeaders = {} }: ApiOptions = {},
 ) {
   const headers = { ...extraHeaders };
   if (body !== undefined) headers['content-type'] = 'application/json';
@@ -72,13 +86,16 @@ async function api(
   return { response, text, json };
 }
 
-async function publicGet(pathname, headers = {}) {
+async function publicGet(pathname: string, headers: Record<string, string> = {}) {
   const response = await fetch(`${base}${pathname}`, { headers });
   const text = await response.text();
   return { response, text };
 }
 
-function insertTvbox(content, { name = 'API TVBox', slug = '', templates = {} } = {}) {
+function insertTvbox(
+  content: string,
+  { name = 'API TVBox', slug = '', templates = {} }: TvboxInsertOptions = {},
+) {
   resourceCounter += 1;
   const now = new Date().toISOString();
   const finalSlug = slug || `api-tvbox-${resourceCounter}`;
@@ -103,7 +120,7 @@ function insertTvbox(content, { name = 'API TVBox', slug = '', templates = {} } 
   return { id: Number(info.lastInsertRowid), slug: finalSlug, name };
 }
 
-async function waitForRun(runId, timeoutMs = 10_000) {
+async function waitForRun(runId: string, timeoutMs = 10_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const result = await api(`/api/v1/check-runs/${encodeURIComponent(runId)}`);
@@ -166,7 +183,7 @@ test.after(async () => {
   }
   if (child && child.exitCode === null) {
     child.kill('SIGTERM');
-    await new Promise((resolve) => {
+    await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, 3000);
       child.once('exit', () => {
         clearTimeout(timer);
@@ -203,7 +220,7 @@ async function createTvboxPublicOutputResource() {
   return { resource, aggregate, etag1 };
 }
 
-async function createTvboxAggregate(slug, resourceIds) {
+async function createTvboxAggregate(slug: string, resourceIds: number[]) {
   const result = await api('/api/v1/aggregates', {
     method: 'POST',
     body: {
@@ -217,7 +234,7 @@ async function createTvboxAggregate(slug, resourceIds) {
   return result.json.data.aggregate;
 }
 
-async function assertTvboxTemplateValidationAndSave(resource) {
+async function assertTvboxTemplateValidationAndSave(resource: TvboxResource) {
   const invalidCases = [
     { epgTemplate: 'ftp://epg.example/{name}.xml', field: 'epgTemplate' },
     { epgTemplate: 'https://epg.example/fixed.xml', field: 'epgTemplate' },
@@ -234,7 +251,9 @@ async function assertTvboxTemplateValidationAndSave(resource) {
     });
     assert.equal(result.response.status, 422, result.text);
     assert.ok(
-      result.json.error.fieldErrors.some((entry) => entry.path === `body.${field}`),
+      result.json.error.fieldErrors.some(
+        (entry: { path: string }) => entry.path === `body.${field}`,
+      ),
       result.text,
     );
   }
@@ -255,7 +274,11 @@ async function assertTvboxTemplateValidationAndSave(resource) {
   assert.equal(saved.json.data.resource.tvbox.logoTemplate, 'https://logo.example/{name}.png');
 }
 
-async function assertTvboxTemplateApplied(resource, aggregate, etag1) {
+async function assertTvboxTemplateApplied(
+  resource: TvboxResource,
+  aggregate: { slug: string },
+  etag1: string | null,
+) {
   const second = await publicGet(`/tvbox/${aggregate.slug}?format=single`);
   assert.equal(second.response.status, 200);
   const parsed = JSON.parse(second.text);
@@ -361,7 +384,7 @@ test('体检 API：summary、启动、取消与详情', async () => {
 
   const list = await api('/api/v1/check-runs?type=tvbox&pageSize=5');
   assert.equal(list.response.status, 200);
-  assert.ok(list.json.data.some((item) => item.id === run.id));
+  assert.ok(list.json.data.some((item: { id: string }) => item.id === run.id));
 
   const cancelFinished = await api(
     `/api/v1/check-runs/${encodeURIComponent(run.id)}/actions/cancel`,
@@ -413,7 +436,7 @@ async function seedTvboxChannelCache() {
   return { resource, runId };
 }
 
-async function assertTvboxDetailUsesChannelCache(resource, runId) {
+async function assertTvboxDetailUsesChannelCache(resource: TvboxResource, runId: string) {
   const detail = await api(`/api/v1/check-runs/${runId}`);
   assert.equal(detail.response.status, 200, detail.text);
   assert.equal(detail.json.data.summary.liveLists, 1);

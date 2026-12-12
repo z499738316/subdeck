@@ -16,11 +16,69 @@ import { subscriptionIdForName } from '../src/modules/b3b/subscription-id.js';
 
 const SUB_ID = subscriptionIdForName(SUB_SOURCE);
 
-let stub = null;
-let instance = null;
-let fixtures = null;
+type RequestOptions = {
+  method?: string;
+  body?: unknown;
+  rawBody?: unknown;
+  headers?: Record<string, string>;
+  auth?: boolean;
+};
 
-async function publicGet(pathname, { method = 'GET', headers = {}, ifNoneMatch } = {}) {
+type PublicFormat = {
+  id: string;
+  ext: string;
+  contentType: string;
+  description: string;
+  aggregate: boolean;
+};
+
+type PublicBody = {
+  data: { aggregate: { id: number; slug?: string } };
+  meta: { formats: PublicFormat[] };
+};
+
+type HttpResult = {
+  status: number;
+  headers: Record<string, string | undefined>;
+  buffer: Buffer;
+  text: string;
+  byteLength?: number;
+  body: PublicBody;
+};
+
+type InstanceBase = Awaited<ReturnType<typeof startSyntheticInstance>>;
+
+type Instance = Omit<InstanceBase, 'request'> & {
+  request: (pathname: string, options?: RequestOptions) => Promise<HttpResult>;
+};
+
+type StubState = {
+  subscriptions: Array<Record<string, unknown>>;
+  collections: Array<Record<string, unknown>>;
+  requests: Array<{ method: string; pathname: string; search: string; body: unknown }>;
+  behavior: unknown;
+  downloadBody: string;
+  downloadBodies: Record<string, string>;
+};
+
+type Stub = Omit<Awaited<ReturnType<typeof startSubstoreStub>>, 'state'> & { state: StubState };
+
+type Fixtures = Awaited<ReturnType<typeof seedPublicFixtures>>;
+
+type PublicGetOptions = {
+  method?: string;
+  headers?: Record<string, string>;
+  ifNoneMatch?: string;
+};
+
+let stub: Stub | null = null;
+let instance: Instance | null = null;
+let fixtures: Fixtures | null = null;
+
+async function publicGet(
+  pathname: string,
+  { method = 'GET', headers = {}, ifNoneMatch }: PublicGetOptions = {},
+) {
   const requestHeaders = { ...headers };
   if (ifNoneMatch) requestHeaders['if-none-match'] = ifNoneMatch;
   const res = await instance.request(pathname, { method, auth: false, headers: requestHeaders });
@@ -28,7 +86,7 @@ async function publicGet(pathname, { method = 'GET', headers = {}, ifNoneMatch }
   return res;
 }
 
-function expectPublicContent(res, contentTypePart, label) {
+function expectPublicContent(res: HttpResult, contentTypePart: string, label: string) {
   assert.equal(res.status, 200, `${label}: ${res.text}`);
   assert.ok(
     String(res.headers['content-type']).includes(contentTypePart),
@@ -45,7 +103,7 @@ function expectPublicContent(res, contentTypePart, label) {
 /** 公开面 404 统一形状：纯文本、no-store、无重定向/格式头。
  * 注意：@fastify/etag 在插件作用域内会为 404 文本也生成 ETag；
  * 这里断言它只能是 'Not Found' 的哈希，不能是任何 200 内容的 ETag。 */
-function expectNotFound(res, label) {
+function expectNotFound(res: HttpResult, label: string) {
   assert.equal(res.status, 404, `${label}: ${res.text}`);
   assert.equal(res.text, 'Not Found', label);
   assert.equal(res.headers['cache-control'], 'no-store', `${label} cache-control`);
@@ -70,7 +128,7 @@ function expectNotFound(res, label) {
 }
 
 /** HEAD 404：与 GET 同头，但按 HTTP 语义无正文。 */
-function expectHeadNotFound(res, label) {
+function expectHeadNotFound(res: HttpResult, label: string) {
   assert.equal(res.status, 404, `${label}: HEAD status`);
   assert.equal(res.text, '', `${label} HEAD 无正文`);
   assert.equal(res.headers['cache-control'], 'no-store', `${label} HEAD cache-control`);
@@ -89,20 +147,20 @@ function expectHeadNotFound(res, label) {
   return res;
 }
 
-function expectTextError(res, status, text, label) {
+function expectTextError(res: HttpResult, status: number, text: string, label: string) {
   assert.equal(res.status, status, `${label}: ${res.text}`);
   assert.equal(res.text, text, label);
   assert.equal(res.headers['cache-control'], 'no-store', `${label} cache-control`);
   return res;
 }
 
-function expectNoSecret(res, secret, label) {
+function expectNoSecret(res: HttpResult, secret: string, label: string) {
   assert.ok(!res.text.includes(secret), `${label} 不应出现明文密钥`);
   assert.ok(!JSON.stringify(Object.keys(res.headers)).includes(secret));
 }
 
 /** 直接清临时库快照：模拟「无快照」路径，保持既有 502 断言不被快照回退覆盖。 */
-function clearContentCache(aggregateId) {
+function clearContentCache(aggregateId: number) {
   const db = new Database(instance.dbPath);
   try {
     // 服务进程同时写缓存/访问日志；全量并行时等待锁而不是直接抛 SQLITE_BUSY。
@@ -268,7 +326,7 @@ test('家族 3/4：/sub 格式、非法格式与方法边界', async () => {
 test('家族 3/4：格式选项透传与引擎 502/503 映射', async () => {
   stub.resetRequests();
   await publicGet('/sub/sub-open?prettyYaml=true&noFlow=1&includeUnsupportedProxy=yes');
-  let request = stub.requestsFor('/download/collection/').at(-1);
+  const request = stub.requestsFor('/download/collection/').at(-1);
   assert.equal(request.search.includes('prettyYaml=true'), true);
   assert.equal(request.search.includes('noFlow=true'), true);
   assert.equal(request.search.includes('includeUnsupportedProxy=true'), true);
@@ -346,8 +404,8 @@ test('无快照且单个成员失效：容错重试发布其余成员并写入�
 
 const LEGACY_SUFFIXES = ['.yaml', '.yml', '.json', '.xml', '.txt', '.list'];
 
-function guardShape(res) {
-  const pick = (name) => res.headers[name];
+function guardShape(res: HttpResult) {
+  const pick = (name: string) => res.headers[name];
   return JSON.stringify({
     status: res.status,
     text: res.text,
@@ -363,7 +421,7 @@ function guardShape(res) {
 async function assertSubLegacySuffixMatrix() {
   const bases = ['/sub/sub-open', '/sub/sub-token', '/sub/sub-disabled', '/sub/missing'];
   const token = encodeURIComponent(PUBLIC_TOKEN);
-  const variants = (base) => [
+  const variants = (base: string): Array<[string, PublicGetOptions]> => [
     [`${base}.yaml`, {}],
     [`${base}.yml`, {}],
     [`${base}.YAML`, {}],
@@ -415,7 +473,7 @@ test('AC-01 /sub 旧后缀任意 token/target/方法一律 404 且不查引擎',
   );
 });
 
-async function assertAllFormats(formats) {
+async function assertAllFormats(formats: PublicFormat[]) {
   // 防御前序用例失败留下的失败冷却：本组必须走到引擎拿 fresh。
   clearContentCache(fixtures.aggregates.subOpen.id);
   stub.resetRequests();
@@ -491,7 +549,7 @@ test('AC-02 /sub/<slug> 无 target 默认 mihomo，14 种 target 全部命中格
   expectNotFound(await publicGet('/sub/sub-disabled?target=json'), '停用先 404');
 });
 
-function decodeBase64Lines(text) {
+function decodeBase64Lines(text: string) {
   return Buffer.from(text, 'base64')
     .toString('utf8')
     .split('\n')
@@ -499,7 +557,7 @@ function decodeBase64Lines(text) {
     .filter(Boolean);
 }
 
-function expectBase64UriBody(res, uris) {
+function expectBase64UriBody(res: HttpResult, uris: string[]) {
   assert.match(res.text, /^[A-Za-z0-9+/]+={0,2}$/, '严格 base64，无换行/前缀');
   assert.equal(res.text.length % 4, 0, 'base64 长度');
   assert.ok(!/\s/.test(res.text), 'base64 不得含空白');
@@ -516,7 +574,7 @@ function expectBase64UriBody(res, uris) {
   return lines;
 }
 
-async function expectShadowrocketAccess(etag) {
+async function expectShadowrocketAccess(etag: string) {
   const cached = await publicGet('/sub/sub-open?target=shadowrocket', { ifNoneMatch: etag });
   assert.equal(cached.status, 304, 'shadowrocket ETag/304');
   expectNotFound(await publicGet('/sub/sub-token?target=shadowrocket'), 'shadowrocket 匿名');
@@ -754,7 +812,7 @@ test('家族 8：停用/鉴权失败的聚合不回落同名资源（直接构�
   );
 });
 
-async function createFileAggregate(body) {
+async function createFileAggregate(body: unknown) {
   const result = await instance.request('/api/v1/aggregates', { method: 'POST', body });
   assert.equal(result.status, 201, result.text);
   return result.body.data.aggregate;
@@ -1007,7 +1065,9 @@ test('AC-01 保留端点例外仍 200：.sing-box.json / .adguard.txt / source/<
     'application/json',
     'tvbox',
   );
-  const localUrl = JSON.parse(multi.text).urls.find((item) => item.url.includes('/source/')).url;
+  const localUrl = JSON.parse(multi.text).urls.find((item: { url: string }) =>
+    item.url.includes('/source/'),
+  ).url;
   expectPublicContent(
     await publicGet(new URL(localUrl).pathname),
     'application/json',

@@ -7,7 +7,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
 import { initDb } from '../src/platform/db.js';
+import type { PlatformDatabase } from '../src/types/db.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 const SQL_DIR = path.join(REPO_ROOT, 'dist', 'src', 'platform', 'migrations', 'sql');
@@ -20,13 +22,13 @@ const NEW_006_TABLES = [
   'resource_change_notify_state',
 ];
 
-function makeTempDir(t, label) {
+function makeTempDir(t: TestContext, label: string) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `subdeck-pat-${label}-`));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
 
-function oldMigrationsDir(t) {
+function oldMigrationsDir(t: TestContext) {
   const dir = makeTempDir(t, 'old-migrations');
   for (const name of [
     '001_baseline_3_0.sql',
@@ -38,14 +40,14 @@ function oldMigrationsDir(t) {
   return dir;
 }
 
-function tableColumns(db, table) {
+function tableColumns(db: PlatformDatabase, table: string) {
   return db
     .prepare(`PRAGMA table_info("${table}")`)
     .all()
     .map((row) => row.name);
 }
 
-function tableNames(db) {
+function tableNames(db: PlatformDatabase) {
   return db
     .prepare(
       "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
@@ -54,7 +56,7 @@ function tableNames(db) {
     .map((row) => row.name);
 }
 
-function seedOldSchema(t) {
+function seedOldSchema(t: TestContext) {
   const dataDir = makeTempDir(t, 'data');
   const before = initDb({ dataDir, migrationsDir: oldMigrationsDir(t) });
   assert.deepEqual(
@@ -62,7 +64,7 @@ function seedOldSchema(t) {
     ['001', '002', '003'],
   );
   const oldTables = tableNames(before.db).filter(
-    (name) =>
+    (name: string) =>
       !['pat_tokens', 'subscription_node_stats', 'subscription_node_stats_state'].includes(name),
   );
   const resourcesColumns = tableColumns(before.db, 'resources');
@@ -83,7 +85,7 @@ test('004 只新增表/索引：旧表/旧数据不变，重复执行幂等', (t
   );
   assert.deepEqual(
     tableNames(upgraded.db).filter(
-      (name) =>
+      (name: string) =>
         ![
           'pat_tokens',
           'subscription_node_stats',
@@ -114,7 +116,7 @@ test('004 只新增表/索引：旧表/旧数据不变，重复执行幂等', (t
     .prepare('PRAGMA index_list("pat_tokens")')
     .all()
     .map((row) => row.name)
-    .filter((name) => !name.startsWith('sqlite_autoindex_'))
+    .filter((name: string) => !name.startsWith('sqlite_autoindex_'))
     .sort();
   assert.deepEqual(indexes, [
     'idx_pat_tokens_revoked_at',
@@ -141,7 +143,7 @@ test('旧迁移集面对已迁移库：MIGRATION_FILE_MISSING fail-fast，不改
   initial.db.close();
   assert.throws(
     () => initDb({ dataDir, migrationsDir: oldMigrationsDir(t) }),
-    (error) => error?.code === 'MIGRATION_FILE_MISSING',
+    (error) => (error as { code?: string })?.code === 'MIGRATION_FILE_MISSING',
   );
   const check = initDb({ dataDir });
   assert.equal(check.applied.length, 0);
@@ -157,7 +159,7 @@ test('旧迁移集面对已迁移库：MIGRATION_FILE_MISSING fail-fast，不改
 test('名称唯一性口径：未吊销不区分大小写唯一（含过期），已吊销可复用', (t) => {
   const dataDir = makeTempDir(t, 'data');
   const { db } = initDb({ dataDir });
-  const insert = (name, revokedAt = null) =>
+  const insert = (name: string, revokedAt: string | null = null) =>
     db
       .prepare(
         `INSERT INTO pat_tokens (name, permission, token_hash, created_at, expires_at, revoked_at)

@@ -21,6 +21,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const script = path.join(root, 'scripts', 'release.mjs');
 const DATE = '2030-01-02';
 
+type ParsedArgs = { mode: string; positional: string[]; version: string; strict?: boolean };
+
 const FIXTURE = {
   'package.json': '{\n  "name": "sub-deck",\n  "version": "1.2.3",\n  "private": true\n}\n',
   'package-lock.json': [
@@ -69,13 +71,13 @@ function makeFixture(overrides = {}) {
   return dir;
 }
 
-function snapshot(dir) {
+function snapshot(dir: string) {
   return Object.fromEntries(
     Object.keys(FIXTURE).map((file) => [file, fs.readFileSync(path.join(dir, file), 'utf8')]),
   );
 }
 
-function withFixture(overrides, fn) {
+function withFixture(overrides: Record<string, string>, fn: (dir: string) => unknown) {
   const dir = makeFixture(overrides);
   try {
     return fn(dir);
@@ -84,11 +86,11 @@ function withFixture(overrides, fn) {
   }
 }
 
-function runCli(args) {
+function runCli(args: string[]) {
   return spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' });
 }
 
-function changedLines(before, after) {
+function changedLines(before: string, after: string) {
   const [a, b] = [before.split('\n'), after.split('\n')];
   assert.equal(a.length, b.length);
   return a.flatMap((line, i) => (line === b[i] ? [] : [[line, b[i]]]));
@@ -104,8 +106,8 @@ test('版本比较与参数解析', () => {
   assert.throws(() => parseArgs(['1.2.4', '--dry-run', '--write']), ReleaseError);
   assert.throws(() => parseArgs(['1.2.4', '--force']), ReleaseError);
   assert.throws(() => parseArgs(['1.2.4', '1.2.5']), ReleaseError);
-  assert.equal(parseArgs(['1.2.4', '--strict']).strict, true);
-  assert.equal(parseArgs(['1.2.4']).strict, undefined);
+  assert.equal((parseArgs(['1.2.4', '--strict']) as ParsedArgs).strict, true);
+  assert.equal((parseArgs(['1.2.4']) as ParsedArgs).strict, undefined);
 });
 
 test('SemVer 预发布排序与 --strict', () => {

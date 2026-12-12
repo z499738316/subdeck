@@ -4,23 +4,24 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-rules-path-test-'));
 
-let child = null;
+let child: ChildProcess = null;
 let base = '';
 let cookie = '';
 let serverLog = '';
 
-function freePort() {
+function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
     server.on('error', reject);
     server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
+      const { port } = server.address() as { port: number };
       server.close(() => resolve(port));
     });
   });
@@ -43,8 +44,11 @@ async function waitForServer(timeoutMs = 30_000) {
   throw new Error(`临时服务未就绪：\n${serverLog}`);
 }
 
-async function api(pathname, { method = 'GET', body } = {}) {
-  const headers = {};
+async function api(
+  pathname: string,
+  { method = 'GET', body }: { method?: string; body?: unknown } = {},
+) {
+  const headers: Record<string, string> = {};
   if (body !== undefined) headers['content-type'] = 'application/json';
   if (cookie) headers.cookie = cookie;
   const response = await fetch(`${base}${pathname}`, {

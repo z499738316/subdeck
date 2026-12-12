@@ -58,8 +58,8 @@ test('访问日志 path/variant/user-agent：裸 PAT 不落记录', () => {
 });
 
 test('日志：URL/query/header 文本中的 PAT 也不落盘', () => {
-  const lines = [];
-  const sink = (line) => lines.push(JSON.parse(line));
+  const lines: unknown[] = [];
+  const sink = (line: string) => lines.push(JSON.parse(line));
   createLogger({ sink }).info(
     `GET https://hook.invalid/x?access_token=${TOKEN} Authorization: Bearer ${OTHER}`,
   );

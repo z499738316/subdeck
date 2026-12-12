@@ -22,6 +22,16 @@ const MASTER_BEFORE = {
   keyMtimeMs: 1,
 };
 
+type CopyFixture = ReturnType<typeof createFakeCopy>;
+type FakeStart = () => Promise<unknown>;
+type FakeOverridesOptions = {
+  start?: FakeStart;
+  snapshot?: () => typeof MASTER_BEFORE;
+};
+type ProbeEnvOptions = { allowOrigin?: string; probeUrl: string; netLog: string; stubLog: string };
+type ProbeOptions = { allowOrigin?: string; probeUrl: string };
+type ProbeResult = { status: number | null; signal: NodeJS.Signals | null; stderr: string };
+
 function createFakeCopy() {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-p2cd-real-'));
   fs.chmodSync(dataDir, 0o700);
@@ -37,7 +47,7 @@ function createFakeCopy() {
   return { dataDir, dbPath, before: MASTER_BEFORE, initialCounts: {}, isolation: {} };
 }
 
-function fakeOverrides({ start, snapshot = () => MASTER_BEFORE } = {}) {
+function fakeOverrides({ start, snapshot = () => MASTER_BEFORE }: FakeOverridesOptions = {}) {
   const copy = createFakeCopy();
   return {
     copy,
@@ -50,7 +60,7 @@ function fakeOverrides({ start, snapshot = () => MASTER_BEFORE } = {}) {
   };
 }
 
-function removeFakeCopy(copy) {
+function removeFakeCopy(copy: CopyFixture) {
   fs.rmSync(copy.dataDir, { recursive: true, force: true });
 }
 
@@ -181,7 +191,7 @@ const PRELOAD_PROBE_SCRIPT = `
   }
 `;
 
-function buildProbeEnv({ allowOrigin, probeUrl, netLog, stubLog }) {
+function buildProbeEnv({ allowOrigin, probeUrl, netLog, stubLog }: ProbeEnvOptions) {
   const env = { ...process.env };
   for (const key of [
     'NODE_OPTIONS',
@@ -199,7 +209,7 @@ function buildProbeEnv({ allowOrigin, probeUrl, netLog, stubLog }) {
   return env;
 }
 
-function sizeOfFile(file) {
+function sizeOfFile(file: string) {
   try {
     return fs.statSync(file).size;
   } catch {
@@ -208,8 +218,8 @@ function sizeOfFile(file) {
 }
 
 // 必须异步 spawn：spawnSync 会阻塞父进程事件循环，父进程里的回环 stub 服务无法应答。
-function spawnProbe(env) {
-  return new Promise((resolve, reject) => {
+function spawnProbe(env: NodeJS.ProcessEnv) {
+  return new Promise<ProbeResult>((resolve, reject) => {
     const child = spawn(
       process.execPath,
       [
@@ -239,7 +249,7 @@ function spawnProbe(env) {
 }
 
 /** 在 700 私有临时目录运行 preload 探针：返回退出码、阻断计数与放行计数。 */
-async function runPreloadProbe({ allowOrigin, probeUrl }) {
+async function runPreloadProbe({ allowOrigin, probeUrl }: ProbeOptions) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-p3-preload-'));
   fs.chmodSync(dir, 0o700);
   const netLog = path.join(dir, 'net.log');
@@ -280,11 +290,11 @@ test('preload 忽略非回环/无端口 origin（fail-closed），本机探测�
 
 test('preload 精确放行回环 stub origin，其他目标仍阻断', async () => {
   const server = http.createServer((req, res) => res.end('ok'));
-  await new Promise((resolve, reject) => {
+  await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);
   });
-  const origin = `http://127.0.0.1:${server.address().port}`;
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   try {
     const allowed = await runPreloadProbe({ allowOrigin: origin, probeUrl: `${origin}/probe` });
     assert.equal(allowed.status, 0, '回环 stub origin 必须放行');

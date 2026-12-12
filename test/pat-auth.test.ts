@@ -6,11 +6,21 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createPatContext, patAuth } from './helpers/pat-app.js';
 
-function json(response) {
+type PatContext = Awaited<ReturnType<typeof createPatContext>>;
+type InjectedApp = PatContext['app'] & {
+  inject: (options: {
+    method: string;
+    url: string;
+    headers?: Record<string, string>;
+    payload?: string;
+  }) => Promise<{ statusCode: number }>;
+};
+
+function json(response: { body: string }) {
   return JSON.parse(response.body);
 }
 
-function sessionsSnapshot(ctx) {
+function sessionsSnapshot(ctx: PatContext) {
   return ctx.db.prepare('SELECT id, token_hash, last_seen_at FROM auth_sessions ORDER BY id').all();
 }
 
@@ -177,7 +187,7 @@ test('401/403 在 body 解析前返回：畸形 JSON 不改变状态', async (t)
     body: undefined,
   });
   assert.equal(invalid.statusCode, 401);
-  const badJson = await ctx.app.inject({
+  const badJson = await (ctx.app as InjectedApp).inject({
     method: 'PUT',
     url: '/api/v1/settings',
     headers: {

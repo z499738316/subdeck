@@ -7,11 +7,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createPatContext, patAuth } from './helpers/pat-app.js';
 
-function json(response) {
+type HttpResult = { statusCode: number; body: string; headers: Record<string, string> };
+
+function json(response: { body: string }) {
   return JSON.parse(response.body);
 }
 
-function assertLimited(response) {
+function assertLimited(response: HttpResult) {
   assert.equal(response.statusCode, 429);
   assert.equal(response.headers['cache-control'], 'no-store');
   assert.equal(json(response).error.code, 'rate_limited');

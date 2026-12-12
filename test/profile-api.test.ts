@@ -4,6 +4,8 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { Database } from 'node:sqlite';
@@ -15,10 +17,41 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-profile-api-test-'));
 process.env.DATA_DIR = dataDir;
 
-let db = null;
-let stub = null;
+type StubEngine = Awaited<ReturnType<typeof startSubstoreStub>>;
 
-async function setSubscriptionEnabled(name, enabled) {
+type ApiOptions = {
+  method?: string;
+  body?: unknown;
+  auth?: boolean;
+  headers?: Record<string, string>;
+};
+
+type ApiResult = Awaited<ReturnType<typeof api>>;
+
+type ResourceRef = {
+  id: number;
+};
+
+type AggregateRef = {
+  id: number;
+  name?: string;
+  accessToken?: string;
+};
+
+type VersionRef = {
+  id: number;
+};
+
+type ValidationCase = {
+  name: string;
+  config: ReturnType<typeof profileConfig>;
+  field: string;
+};
+
+let db: Database | null = null;
+let stub: StubEngine | null = null;
+
+async function setSubscriptionEnabled(name: string, enabled: boolean) {
   const result = await api(`/api/v1/subscriptions/${subscriptionIdForName(name)}/enabled`, {
     method: 'PUT',
     body: { enabled },
@@ -30,23 +63,23 @@ const SUBSCRIPTION = '主订阅';
 const SUBSCRIPTION_TOKEN = 'sub-secret-token';
 const PROFILE_SLUG = 'home-profile';
 const PROFILE_PUBLIC_PATH = `/profile/${PROFILE_SLUG}`;
-let child = null;
+let child: ChildProcess | null = null;
 let base = '';
 let cookie = '';
 let serverLog = '';
 
-function freePort() {
+function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
     server.on('error', reject);
     server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
+      const { port } = server.address() as AddressInfo;
       server.close(() => resolve(port));
     });
   });
 }
 
-async function waitForServer(timeoutMs = 30_000) {
+async function waitForServer(timeoutMs: number = 30_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (child.exitCode !== null) {
@@ -63,7 +96,10 @@ async function waitForServer(timeoutMs = 30_000) {
   throw new Error(`临时服务未就绪：\n${serverLog}`);
 }
 
-async function api(pathname, { method = 'GET', body, auth = true, headers = {} } = {}) {
+async function api(
+  pathname: string,
+  { method = 'GET', body, auth = true, headers = {} }: ApiOptions = {},
+) {
   const requestHeaders = { ...headers };
   if (body !== undefined) requestHeaders['content-type'] = 'application/json';
   if (auth && cookie) requestHeaders.cookie = cookie;
@@ -82,19 +118,23 @@ async function api(pathname, { method = 'GET', body, auth = true, headers = {} }
   return { response, text, json };
 }
 
-async function publicGet(pathname, headers = {}, method = 'GET') {
+async function publicGet(
+  pathname: string,
+  headers: Record<string, string> = {},
+  method: string = 'GET',
+) {
   const response = await fetch(`${base}${pathname}`, { method, headers });
   const text = method === 'HEAD' ? '' : await response.text();
   return { response, text };
 }
 
-async function createResource(body) {
+async function createResource(body: unknown) {
   const result = await api('/api/v1/resources', { method: 'POST', body });
   assert.equal(result.response.status, 201, result.text);
   return result.json.data.resource;
 }
 
-function profileConfig(ruleIds, patch = {}) {
+function profileConfig(ruleIds: number[], patch: Record<string, unknown> = {}) {
   return {
     subscriptions: [SUBSCRIPTION],
     rules: ruleIds.map((id) => ({ type: 'resource', id, interval: 86400 })),
@@ -189,7 +229,7 @@ test.after(async () => {
   if (stub) await stub.close();
   if (child && child.exitCode === null) {
     child.kill('SIGTERM');
-    await new Promise((resolve) => {
+    await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, 3000);
       child.once('exit', () => {
         clearTimeout(timer);
@@ -245,7 +285,7 @@ async function createProfileAggregate() {
   return { r1, r2, aggregate };
 }
 
-async function assertProfilePreviewAndDownload(aggregate) {
+async function assertProfilePreviewAndDownload(aggregate: AggregateRef) {
   const versionList = await api(`/api/v1/aggregates/${aggregate.id}/profile/versions`);
   assert.equal(versionList.response.status, 200, versionList.text);
   assert.equal(versionList.json.pagination.total, 1);
@@ -283,7 +323,7 @@ async function assertProfilePreviewAndDownload(aggregate) {
   assert.ok(download.text.includes(SUBSCRIPTION_TOKEN));
 }
 
-async function assertProfilePublicAccess(aggregate) {
+async function assertProfilePublicAccess(aggregate: AggregateRef) {
   const publicPath = PROFILE_PUBLIC_PATH;
   const anonymous = await publicGet(publicPath);
   assert.equal(anonymous.response.status, 404);
@@ -321,7 +361,7 @@ async function assertProfilePublicAccess(aggregate) {
   assert.equal(headerAuth2.response.status, 200);
 }
 
-async function assertProfileEnabledToggle(aggregate) {
+async function assertProfileEnabledToggle(aggregate: AggregateRef) {
   // 停用后公开链接 404，恢复后可用。
   const publicPath = PROFILE_PUBLIC_PATH;
   const current = await api(`/api/v1/aggregates/${aggregate.id}`);
@@ -343,12 +383,16 @@ async function assertProfileEnabledToggle(aggregate) {
   });
 }
 
-async function assertProfileMemberDisabledPreview(r1, r2, aggregate) {
+async function assertProfileMemberDisabledPreview(
+  r1: ResourceRef,
+  r2: ResourceRef,
+  aggregate: AggregateRef,
+) {
   // 成员停用：预览仍可用但出现警告；全部停用 409。
   db.prepare('UPDATE resources SET enabled = 0 WHERE id IN (?, ?)').run(r1.id, r2.id);
   const partial = await api(`/api/v1/aggregates/${aggregate.id}/profile/preview`);
   assert.equal(partial.response.status, 200, partial.text);
-  assert.ok(partial.json.data.warnings.some((message) => message.includes('停用')));
+  assert.ok(partial.json.data.warnings.some((message: string) => message.includes('停用')));
   assert.equal(partial.json.data.stats.enabledRules, 0);
   await setSubscriptionEnabled(SUBSCRIPTION, false);
   const allDisabled = await api(`/api/v1/aggregates/${aggregate.id}/profile/preview`);
@@ -359,7 +403,7 @@ async function assertProfileMemberDisabledPreview(r1, r2, aggregate) {
   db.prepare('UPDATE resources SET enabled = 1 WHERE id IN (?, ?)').run(r1.id, r2.id);
 }
 
-async function updateProfileVersions(r1, r2, aggregate) {
+async function updateProfileVersions(r1: ResourceRef, r2: ResourceRef, aggregate: AggregateRef) {
   // 版本、diff、恢复。
   const getCurrent = await api(`/api/v1/aggregates/${aggregate.id}`);
 
@@ -396,7 +440,11 @@ async function updateProfileVersions(r1, r2, aggregate) {
   return { oldest, newest };
 }
 
-async function assertProfileVersionDiffAndRestore(aggregate, oldest, newest) {
+async function assertProfileVersionDiffAndRestore(
+  aggregate: AggregateRef,
+  oldest: VersionRef,
+  newest: VersionRef,
+) {
   const diff = await api(
     `/api/v1/aggregates/${aggregate.id}/profile/versions/diff?from=${oldest.id}&to=${newest.id}`,
   );
@@ -423,7 +471,12 @@ async function assertProfileVersionDiffAndRestore(aggregate, oldest, newest) {
   assert.equal(restored.json.data.restoredFromVersionNo, 1);
 }
 
-async function assertProfileVersionAfterMemberDelete(r1, aggregate, oldest, newest) {
+async function assertProfileVersionAfterMemberDelete(
+  r1: ResourceRef,
+  aggregate: AggregateRef,
+  oldest: VersionRef,
+  newest: VersionRef,
+) {
   // 删除成员后旧版本仍可查看与恢复。
   const resourceDetail = await api(`/api/v1/resources/${r1.id}`);
   const deleted = await api(`/api/v1/resources/${r1.id}`, {
@@ -451,7 +504,7 @@ async function assertProfileVersionAfterMemberDelete(r1, aggregate, oldest, newe
   assert.equal(restoreAfterDelete.json.data.restoredFromVersionNo, 1);
 }
 
-async function assertProfileLogsNoTokenLeak(aggregate) {
+async function assertProfileLogsNoTokenLeak(aggregate: AggregateRef) {
   // 审计/访问日志/版本配置不出现订阅 token 或聚合访问密钥。
   await new Promise((resolve) => setTimeout(resolve, 300));
   const auditRows = db.prepare('SELECT detail FROM audit_logs').all();
@@ -501,7 +554,7 @@ async function createProfileValidationAggregate() {
   return { r1, id, before, revision };
 }
 
-function buildProfileValidationCases(r1) {
+function buildProfileValidationCases(r1: ResourceRef) {
   return [
     {
       name: '重复组名',
@@ -549,7 +602,12 @@ function buildProfileValidationCases(r1) {
   ];
 }
 
-async function assertProfileValidationRejects(id, revision, before, cases) {
+async function assertProfileValidationRejects(
+  id: number,
+  revision: number,
+  before: ApiResult,
+  cases: ValidationCase[],
+) {
   for (const item of cases) {
     const result = await api(`/api/v1/aggregates/${id}`, {
       method: 'PUT',
@@ -559,7 +617,9 @@ async function assertProfileValidationRejects(id, revision, before, cases) {
     assert.equal(result.response.status, 422, `${item.name}: ${result.text}`);
     assert.ok(
       Array.isArray(result.json.error.fieldErrors) &&
-        result.json.error.fieldErrors.some((field) => String(field.path).endsWith(item.field)),
+        result.json.error.fieldErrors.some((field: { path: string }) =>
+          String(field.path).endsWith(item.field),
+        ),
       `${item.name}: ${result.text}`,
     );
     const after = await api(`/api/v1/aggregates/${id}`);

@@ -7,7 +7,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { auditRows, createPatContext, patAuth } from './helpers/pat-app.js';
 
-function lastUsed(ctx, id) {
+type PatContext = Awaited<ReturnType<typeof createPatContext>>;
+
+function lastUsed(ctx: PatContext, id: number) {
   return ctx.db.prepare('SELECT last_used_at FROM pat_tokens WHERE id = ?').get(id).last_used_at;
 }
 
@@ -108,7 +110,9 @@ test('经 PAT 的业务写：保留原 action/target，补 via=pat/tokenId/token
   assert.equal(update.detail.tokenId, token.item.id);
   assert.equal(update.detail.tokenName, '自动化');
   assert.equal(
-    update.detail.changes.some((change) => change.field === 'notificationDedupeMinutes'),
+    update.detail.changes.some(
+      (change: { field: string }) => change.field === 'notificationDedupeMinutes',
+    ),
     true,
   );
   assert.equal(JSON.stringify(update).includes(token.token), false);

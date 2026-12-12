@@ -4,11 +4,51 @@
 import assert from 'node:assert/strict';
 import { Database } from 'node:sqlite';
 import test from 'node:test';
+import type { PlatformDatabase } from '../src/types/db.js';
 import { startSyntheticInstance } from './helpers/p2cd-instance.js';
 
 const LEGACY_TOKEN = 'r3-legacy-resource-token';
-let instance = null;
-let db = null;
+let instance: Awaited<ReturnType<typeof startSyntheticInstance>> = null;
+let db: PlatformDatabase = null;
+
+type LegacyResourceInput = {
+  slug: string;
+  name: string;
+  kind: string;
+  ruleType?: string;
+  behavior?: string;
+  format?: string;
+  content?: string;
+  enabled?: number;
+};
+type LegacyAggregateInput = {
+  slug: string;
+  name: string;
+  kind: string;
+  config?: unknown;
+  ruleIds?: number[];
+  accessToken?: string;
+  enabled?: number;
+};
+type LegacyFixtures = {
+  ruleEnabled: number;
+  ruleDisabled: number;
+  replaceId: number;
+  tocId: number;
+  tvboxId: number;
+  bookId: number;
+  opmlId: number;
+  rawId: number;
+  opmlContent: string;
+  rawContent: string;
+};
+type PublicResponse = {
+  status: number;
+  headers: Record<string, string>;
+  text: string;
+  buffer: Buffer;
+  body: unknown;
+};
 
 function now() {
   return new Date().toISOString();
@@ -23,7 +63,7 @@ function insertLegacyResource({
   format = 'text',
   content = '',
   enabled = 1,
-}) {
+}: LegacyResourceInput) {
   const stamp = now();
   const result = db
     .prepare(
@@ -44,7 +84,7 @@ function insertAggregateRow({
   ruleIds = [],
   accessToken = '',
   enabled = 1,
-}) {
+}: LegacyAggregateInput) {
   const stamp = now();
   db.prepare(
     `INSERT INTO aggregates
@@ -64,11 +104,18 @@ function insertAggregateRow({
   );
 }
 
-async function publicRequest(pathname, { method = 'GET', headers = {} } = {}) {
+async function publicRequest(
+  pathname: string,
+  { method = 'GET', headers = {} }: { method?: string; headers?: Record<string, string> } = {},
+): Promise<PublicResponse> {
   return instance.request(pathname, { method, auth: false, headers });
 }
 
-function expectNotFound(response, label, { head = false } = {}) {
+function expectNotFound(
+  response: PublicResponse,
+  label: string,
+  { head = false }: { head?: boolean } = {},
+) {
   assert.equal(response.status, 404, `${label}: ${response.text}`);
   if (head) assert.equal(response.text, '', `${label} HEAD 无 body`);
   else assert.equal(response.text, 'Not Found', label);
@@ -81,7 +128,7 @@ function expectNotFound(response, label, { head = false } = {}) {
   assert.ok(![301, 302, 401, 403].includes(response.status), label);
 }
 
-async function expectPathNotFound(pathname, label) {
+async function expectPathNotFound(pathname: string, label: string) {
   expectNotFound(await publicRequest(pathname), label);
   expectNotFound(
     await publicRequest(pathname, { headers: { 'if-none-match': '*' } }),
@@ -92,10 +139,10 @@ async function expectPathNotFound(pathname, label) {
   });
 }
 
-let fixtures = null;
+let fixtures: LegacyFixtures = null;
 
 function insertLegacyRuleResources() {
-  const item = (slug, name, ruleType, content, enabled = 1) =>
+  const item = (slug: string, name: string, ruleType: string, content: string, enabled = 1) =>
     insertLegacyResource({ slug, name, kind: 'rules', ruleType, content, enabled });
   return {
     ruleEnabled: item(

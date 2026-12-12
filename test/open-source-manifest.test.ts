@@ -40,7 +40,7 @@ test('manifest：排除集 glob 命中内部路径且不误伤公开文件', () 
     'tools/feishu-pipeline.mjs',
     'tools/feishu-pipeline-metrics.mjs',
     'scripts/check-pipeline-artifacts.mjs',
-    'test/pipeline-gates.test.js',
+    'test/pipeline-gates.test.ts',
     'test/check-pipeline-artifacts.test.ts',
   ];
   for (const file of excluded)

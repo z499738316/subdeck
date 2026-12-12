@@ -29,6 +29,8 @@ const SENTINEL_PREFIX = 'subdeck-test-cleanup-sentinel-';
 const fixtureDir = createTempDir(FIXTURE_PREFIX);
 const fixtureScript = path.join(fixtureDir, 'temp-cleanup-fixture.mjs');
 
+type CleanupOptions = { prefix?: string; rmSyncImpl?: typeof fs.rmSync };
+
 fs.writeFileSync(
   fixtureScript,
   `import assert from 'node:assert/strict';
@@ -72,15 +74,15 @@ test.after(() => {
   }
 });
 
-function runFixture(mode) {
+function runFixture(mode: string) {
   const result = spawnSync(process.execPath, ['--no-warnings', fixtureScript, mode], {
     encoding: 'utf8',
   });
   return { status: result.status, output: `${result.stdout || ''}${result.stderr || ''}` };
 }
 
-function captureWarnings(fn) {
-  const lines = [];
+function captureWarnings(fn: () => unknown) {
+  const lines: string[] = [];
   const original = console.warn;
   console.warn = (...args) => lines.push(args.join(' '));
   try {
@@ -119,11 +121,11 @@ test('AC-03 helper：注入抛错 rmSync 返回失败标记、只调用一次、
         prefix: CHILD_PREFIX,
         rmSyncImpl: () => {
           calls += 1;
-          const err = new Error('injected rm failure');
+          const err: Error & { code?: string } = new Error('injected rm failure');
           err.code = 'EPERM';
           throw err;
         },
-      }),
+      } as CleanupOptions),
     );
     assert.deepEqual(value, { ok: false, skipped: false, error: 'EPERM' });
     assert.equal(calls, 1, '清理只执行一次，不二次删除');
@@ -146,7 +148,7 @@ test('AC-03 helper：正常清理成功标记、只调用一次、目录删除',
         calls += 1;
         return fs.rmSync(...args);
       },
-    }),
+    } as CleanupOptions),
   );
   assert.deepEqual(value, { ok: true, skipped: false, error: '' });
   assert.equal(calls, 1);
@@ -162,7 +164,10 @@ test('AC-03 哨兵：前缀不匹配与系统临时目录之外的路径一律�
   };
   try {
     const mismatch = captureWarnings(() =>
-      cleanupTempDir(sentinel, { prefix: 'subdeck-test-cleanup-other-', rmSyncImpl: skipRm }),
+      cleanupTempDir(sentinel, {
+        prefix: 'subdeck-test-cleanup-other-',
+        rmSyncImpl: skipRm,
+      } as CleanupOptions),
     );
     assert.deepEqual(mismatch.value, { ok: false, skipped: true, error: '' });
     assert.equal(calls, 0, '前缀不匹配不得调用删除');
@@ -173,7 +178,10 @@ test('AC-03 哨兵：前缀不匹配与系统临时目录之外的路径一律�
     if (!repoUnderTmp) {
       const outside = path.join(import.meta.dirname, 'helpers', 'temp-dir.js');
       const external = captureWarnings(() =>
-        cleanupTempDir(outside, { prefix: 'temp-dir.js', rmSyncImpl: skipRm }),
+        cleanupTempDir(outside, {
+          prefix: 'temp-dir.js',
+          rmSyncImpl: skipRm,
+        } as CleanupOptions),
       );
       assert.deepEqual(external.value, { ok: false, skipped: true, error: '' });
       assert.equal(calls, 0);

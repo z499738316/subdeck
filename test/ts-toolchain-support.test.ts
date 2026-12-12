@@ -13,7 +13,7 @@ import { isFormatCandidate, isFormatted } from '../scripts/lib/format-scope.js';
  */
 const ROOT = path.resolve(import.meta.dirname, '..');
 
-async function lintSource(source, file = 'src/types/__probe_ts_rules.ts') {
+async function lintSource(source: string, file = 'src/types/__probe_ts_rules.ts') {
   const eslint = new ESLint({ cwd: ROOT });
   const [result] = await eslint.lintText(source, { filePath: path.join(ROOT, file) });
   return result.messages.filter((message) => message.severity === 2);

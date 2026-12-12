@@ -11,10 +11,25 @@ import { API_ROUTES, API_SCHEMAS } from '../src/http/fastify/contracts/index.js'
 import { initDb } from '../src/platform/db.js';
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
-const PAT_OPERATIONS = {
+const PAT_OPERATIONS: Record<string, [string, string]> = {
   accessTokensList: ['GET', '/api/v1/settings/access-tokens'],
   accessTokensCreate: ['POST', '/api/v1/settings/access-tokens'],
   accessTokensRevoke: ['DELETE', '/api/v1/settings/access-tokens/:id'],
+};
+
+type HttpResult = { statusCode: number; body: string };
+type AppWithInject = Awaited<ReturnType<typeof buildApp>> & {
+  inject: (options: { method: string; url: string }) => Promise<HttpResult>;
+  ready: () => Promise<unknown>;
+};
+type ManifestRoute = {
+  url: string;
+  config: { auth?: unknown; csrf?: unknown; accessLog?: unknown };
+};
+type SchemaView = {
+  required: string[];
+  properties: Record<string, { const?: unknown; enum?: unknown }>;
+  additionalProperties?: boolean;
 };
 
 test('registry：PAT 3 操作/2 路径，schema 字段与固定掩码', () => {
@@ -25,7 +40,7 @@ test('registry：PAT 3 操作/2 路径，schema 字段与固定掩码', () => {
     assert.equal(route.method, method);
     assert.equal(route.path, url);
   }
-  const view = API_SCHEMAS.PatTokenView;
+  const view = API_SCHEMAS.PatTokenView as SchemaView;
   assert.deepEqual(view.required.sort(), [
     'createdAt',
     'expiresAt',
@@ -42,7 +57,7 @@ test('registry：PAT 3 操作/2 路径，schema 字段与固定掩码', () => {
   assert.deepEqual(view.properties.status.enum, ['active', 'expired', 'revoked']);
   assert.equal(Object.hasOwn(view.properties, 'token'), false);
   assert.equal(Object.hasOwn(view.properties, 'tokenHash'), false);
-  const create = API_SCHEMAS.PatTokenCreateRequest;
+  const create = API_SCHEMAS.PatTokenCreateRequest as SchemaView;
   assert.deepEqual(Object.keys(create.properties).sort(), ['expiresInDays', 'name', 'permission']);
   assert.equal(create.additionalProperties, false);
 });
@@ -68,7 +83,7 @@ test('OpenAPI/TS 生成物包含 PAT 操作与类型', () => {
 test('路由 manifest：PAT 路由全部受保护、无 csrf:false/accessLog', async (t) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-pat-contract-'));
   const result = initDb({ dataDir });
-  const app = await buildApp({ db: result.db, dataDir });
+  const app = (await buildApp({ db: result.db, dataDir })) as AppWithInject;
   t.after(async () => {
     await app.close();
     result.db.close();
@@ -78,7 +93,7 @@ test('路由 manifest：PAT 路由全部受保护、无 csrf:false/accessLog', a
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
   const health = await app.inject({ method: 'GET', url: '/health' });
   assert.equal(JSON.parse(health.body).version, pkg.version);
-  const patRoutes = app.routeManifest.filter((route) =>
+  const patRoutes = (app.routeManifest as ManifestRoute[]).filter((route) =>
     String(route.url).startsWith('/api/v1/settings/access-tokens'),
   );
   assert.equal(patRoutes.length, 3);

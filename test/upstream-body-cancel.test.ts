@@ -8,17 +8,36 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import type { McpConfig } from '../src/modules/b5b/mcp/config.js';
 import { MCP_PROTOCOL_VERSION } from '../src/modules/b5b/mcp/upstream/constants.js';
 import { HttpSession } from '../src/modules/b5b/mcp/upstream/session-http.js';
 import { SseSession } from '../src/modules/b5b/mcp/upstream/session-sse.js';
+import type { UpstreamDeps } from '../src/modules/b5b/mcp/upstream/upstream-http.js';
 import { UpstreamError } from '../src/modules/b5b/mcp/upstream/upstream-http.js';
+import type { HttpError } from '../src/infra/errors.js';
 import { fetchRemoteText } from '../src/modules/tvbox/core/index.js';
 import { waitFor } from './helpers/outbound-testkit.js';
 
 const TARGET = 'http://unit.example.test/mcp';
 
-function cancelProbe() {
-  const state = { cancels: 0, closed: false };
+type ProbeState = { cancels: number; closed: boolean };
+type Probe = { state: ProbeState; stream: ReadableStream };
+type ProbeResponse = { response: Response; state: ProbeState };
+type HttpSessionCtor = new (
+  deps: UpstreamDeps,
+  target: string,
+  config: McpConfig,
+  timeoutMs?: number,
+) => HttpSession;
+type SseSessionCtor = new (
+  deps: UpstreamDeps,
+  target: string,
+  config: McpConfig,
+  timeoutMs?: number,
+) => SseSession;
+
+function cancelProbe(): Probe {
+  const state: ProbeState = { cancels: 0, closed: false };
   const stream = new ReadableStream({
     start() {},
     cancel() {
@@ -29,13 +48,13 @@ function cancelProbe() {
   return { state, stream };
 }
 
-function probeResponse(status, contentType = 'application/json') {
+function probeResponse(status: number, contentType = 'application/json'): ProbeResponse {
   const probe = cancelProbe();
   const headers = contentType ? { 'content-type': contentType } : {};
   return { response: new Response(probe.stream, { status, headers }), state: probe.state };
 }
 
-function mcpDeps(fetchImpl) {
+function mcpDeps(fetchImpl: (url: unknown, init?: unknown) => Promise<unknown>): UpstreamDeps {
   return {
     MCP_PROTOCOL_VERSION,
     MCP_UPSTREAM_BODY_LIMIT: 4 * 1024 * 1024,
@@ -45,7 +64,7 @@ function mcpDeps(fetchImpl) {
     MCP_SSE_MAX_RECONNECTS: 0,
     MCP_SSE_RECONNECT_BACKOFF_MS: 1,
     fetchImpl,
-  };
+  } as UpstreamDeps;
 }
 
 /* ------------------------------ MCP HTTP ------------------------------ */
@@ -53,15 +72,15 @@ function mcpDeps(fetchImpl) {
 test('H01 MCP HTTP 400/404/非 2xx：抛错前取消正文，错误语义不变', async () => {
   for (const status of [400, 404, 500, 503]) {
     const { response, state } = probeResponse(status);
-    const session = new HttpSession(
+    const session = new (HttpSession as HttpSessionCtor)(
       mcpDeps(async () => response),
       TARGET,
-      { headers: [], allowPrivate: true },
+      { headers: [], allowPrivate: true } as McpConfig,
       1000,
     );
     const error = await session.sendRaw({ jsonrpc: '2.0', id: 1, method: 'initialize' }).then(
-      () => null,
-      (err) => err,
+      (): null => null,
+      (err): UpstreamError => err,
     );
     assert.ok(error instanceof UpstreamError, `${status} 必须抛 UpstreamError`);
     assert.equal(error.message, `上游返回 HTTP ${status}`);
@@ -82,13 +101,13 @@ test('H01 MCP HTTP 成功路径：正文仍正常读取，不被误取消', asyn
     status: 200,
     headers: { 'content-type': 'application/json' },
   });
-  const session = new HttpSession(
+  const session = new (HttpSession as HttpSessionCtor)(
     mcpDeps(async () => response),
     TARGET,
     {
       headers: [],
       allowPrivate: true,
-    },
+    } as McpConfig,
   );
   const message = await session.sendRaw({ jsonrpc: '2.0', id: 1, method: 'initialize' });
   assert.deepEqual(message.result, { ok: true });
@@ -98,19 +117,19 @@ test('H01 MCP HTTP 成功路径：正文仍正常读取，不被误取消', asyn
 
 test('H01 MCP SSE POST 非 2xx：抛错前取消正文，错误文案不变', async () => {
   const { response, state } = probeResponse(503);
-  const session = new SseSession(
+  const session = new (SseSession as SseSessionCtor)(
     mcpDeps(async () => response),
     TARGET,
     {
       headers: [],
       allowPrivate: true,
-    },
+    } as McpConfig,
   );
   session.postUrl = 'http://unit.example.test/messages';
   session.streamActive = true;
   const error = await session.request('tools/list', {}).then(
-    () => null,
-    (err) => err,
+    (): null => null,
+    (err): UpstreamError => err,
   );
   assert.ok(error instanceof UpstreamError);
   assert.equal(error.code, 'upstream_unavailable');
@@ -122,13 +141,13 @@ test('H01 MCP SSE POST 非 2xx：抛错前取消正文，错误文案不变', as
 
 test('H01 MCP SSE POST 成功但非 JSON：取消正文后继续等事件流结果', async () => {
   const { response, state } = probeResponse(202, 'text/plain');
-  const session = new SseSession(
+  const session = new (SseSession as SseSessionCtor)(
     mcpDeps(async () => response),
     TARGET,
     {
       headers: [],
       allowPrivate: true,
-    },
+    } as McpConfig,
   );
   session.postUrl = 'http://unit.example.test/messages';
   session.streamActive = true;
@@ -136,26 +155,26 @@ test('H01 MCP SSE POST 成功但非 JSON：取消正文后继续等事件流结�
   await waitFor(() => state.cancels === 1);
   assert.equal(state.closed, true);
   session.close();
-  await assert.rejects(pending, (err) => err.code === 'upstream_unavailable');
+  await assert.rejects(pending, (err: UpstreamError) => err.code === 'upstream_unavailable');
 });
 
 test('H01 MCP SSE 事件流非 2xx / 非事件流 / 无正文：抛错前取消正文', async () => {
-  const cases = [
+  const cases: Array<[ProbeResponse, string, string]> = [
     [probeResponse(502), 'upstream_unavailable', '上游事件流返回 HTTP 502'],
     [probeResponse(200, 'text/plain'), 'upstream_protocol_error', '上游没有返回事件流'],
   ];
   for (const [probe, code, message] of cases) {
-    const session = new SseSession(
+    const session = new (SseSession as SseSessionCtor)(
       mcpDeps(async () => probe.response),
       TARGET,
       {
         headers: [],
         allowPrivate: true,
-      },
+      } as McpConfig,
     );
     const error = await session.openStream(500).then(
-      () => null,
-      (err) => err,
+      (): null => null,
+      (err): UpstreamError => err,
     );
     assert.ok(error instanceof UpstreamError);
     assert.equal(error.code, code);
@@ -169,23 +188,23 @@ test('H01 MCP SSE 事件流非 2xx / 非事件流 / 无正文：抛错前取消�
     status: 200,
     headers: new Headers({ 'content-type': 'text/event-stream' }),
     body: {
-      getReader: () => undefined,
+      getReader: (): undefined => undefined,
       cancel: async () => {
         state.cancels += 1;
       },
     },
   };
-  const session = new SseSession(
+  const session = new (SseSession as SseSessionCtor)(
     mcpDeps(async () => response),
     TARGET,
     {
       headers: [],
       allowPrivate: true,
-    },
+    } as McpConfig,
   );
   const error = await session.openStream(500).then(
-    () => null,
-    (err) => err,
+    (): null => null,
+    (err): UpstreamError => err,
   );
   assert.equal(error?.message, '上游事件流为空');
   assert.equal(state.cancels, 1);
@@ -203,8 +222,8 @@ test('H01 TVBox 声明 content-length 超限：抛错前取消正文，超限文
     fetchImpl: async () => response,
     maxBytes: 1024,
   }).then(
-    () => null,
-    (err) => err,
+    (): null => null,
+    (err): HttpError => err,
   );
   assert.equal(error?.status, 502);
   assert.equal(error?.message, '源内容超过 1 KB');

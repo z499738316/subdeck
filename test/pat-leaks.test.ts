@@ -9,7 +9,7 @@ import { auditRows, createPatContext, patAuth } from './helpers/pat-app.js';
 const TOKEN_PATTERN = /pat_[A-Za-z0-9]{48}/;
 const HASH_PATTERN = /\b[0-9a-f]{64}\b/;
 
-function assertNoSecretText(text, label) {
+function assertNoSecretText(text: string, label: string) {
   assert.equal(TOKEN_PATTERN.test(text), false, `${label} 出现了完整令牌`);
   assert.equal(HASH_PATTERN.test(text), false, `${label} 出现了 64 位哈希`);
 }
@@ -70,7 +70,7 @@ test('响应矩阵：创建之外任何响应都不含明文/哈希', async (t) 
 test('数据库/审计：只存哈希与元数据，无明文/片段/掩码', async (t) => {
   const ctx = await createPatContext(t);
   const created = await ctx.createToken({ name: 'db' });
-  const row = ctx.db.prepare('SELECT * FROM pat_tokens').get();
+  const row = ctx.db.prepare('SELECT * FROM pat_tokens').get() as { token_hash: string };
   const text = JSON.stringify(row);
   assert.equal(TOKEN_PATTERN.test(text), false, 'DB 行不得含明文令牌');
   assert.equal(row.token_hash.length, 64);

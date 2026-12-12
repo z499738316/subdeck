@@ -27,7 +27,7 @@ const MATRIX = [
   'DOMAIN-SUFFIX,dup.example,REJECT',
 ].join('\n');
 
-function sources(content) {
+function sources(content: string) {
   return [{ content, behavior: 'classical' }];
 }
 

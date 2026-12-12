@@ -4,19 +4,67 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 
 const TOOL = path.join(import.meta.dirname, '..', 'tools', 'feishu-pipeline.mjs');
 const ORDER = ['product', 'ui', 'dev', 'test'];
 const FAKE_PAT = `pat_${'FAKEfake1234'.repeat(4)}`;
 
-function git(cwd, args) {
+type GateAttempt = {
+  exit_code?: number;
+  timed_out?: boolean;
+  duration_ms?: number;
+  log_file?: string;
+  output_tail: string[];
+  output?: string;
+};
+
+type GateState = {
+  command?: string;
+  last_status?: string;
+  attempts?: GateAttempt[];
+  error?: string;
+};
+
+type StageState = {
+  status?: string;
+  finished_at?: string | null;
+  started_at?: string;
+  started_at_ms?: number;
+  gate?: GateState;
+};
+
+type PipelineState = {
+  stages: Record<string, StageState>;
+  agent_runs: Array<{ role: string; at: string; at_ms: number }>;
+};
+
+type ToolOptions = {
+  pipelineDir?: string;
+  tool?: string;
+  env?: Record<string, string>;
+};
+
+type TaskOptions = ToolOptions & {
+  id?: string;
+  force?: boolean;
+};
+
+type ToolResult = {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+  output: string;
+};
+
+function git(cwd: string, args: string[]) {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   return result.stdout;
 }
 
-function makeProject(t) {
+function makeProject(t: TestContext) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-pipeline-'));
   git(dir, ['init', '-q']);
   git(dir, ['config', 'user.email', 'pipeline@test.invalid']);
@@ -28,7 +76,7 @@ function makeProject(t) {
   return dir;
 }
 
-function runTool(cwd, args, options = {}) {
+function runTool(cwd: string, args: string[], options: ToolOptions = {}): ToolResult {
   const pipelineDir = options.pipelineDir || path.join(cwd, '.claude', 'pipeline');
   const tool = options.tool || TOOL;
   const result = spawnSync(process.execPath, [tool, ...args], {
@@ -41,17 +89,17 @@ function runTool(cwd, args, options = {}) {
   return { status: result.status, stdout, stderr, output: `${stdout}${stderr}` };
 }
 
-function readState(file) {
+function readState(file: string): PipelineState {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
 }
 
-function writeGates(dir, config) {
+function writeGates(dir: string, config: string | Record<string, unknown>) {
   const file = path.join(dir, '.claude', 'pipeline-gates.json');
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, typeof config === 'string' ? config : JSON.stringify(config, null, 2));
 }
 
-function writeScripts(dir) {
+function writeScripts(dir: string) {
   const scripts = {
     'ok.mjs': "console.log('gate ok');\n",
     'dev-gate.mjs': "import fs from 'node:fs';\nfs.writeFileSync('dev-ran.txt', 'yes');\n",
@@ -76,7 +124,7 @@ function writeScripts(dir) {
   }
 }
 
-function prepareTask(dir, role, options = {}) {
+function prepareTask(dir: string, role: string, options: TaskOptions = {}) {
   const id = options.id || `task-${role}`;
   const initArgs = ['init', '--title', `fixture-${role}`, '--id', id];
   if (options.force) initArgs.push('--force');
@@ -100,7 +148,7 @@ function prepareTask(dir, role, options = {}) {
   return { id, taskDir, stateFile };
 }
 
-function finish(dir, id, role, options = {}) {
+function finish(dir: string, id: string, role: string, options: ToolOptions = {}) {
   return runTool(dir, ['finish', role, '--task', id], options);
 }
 

@@ -33,14 +33,43 @@ import { seedAiResource, seedResource } from './helpers/b3b-seed.js';
 import { PUBLIC_TEST_URL } from './helpers/b3b-resources-fixtures.js';
 import { createFetchStub, responseJson, responseText } from './helpers/b3c-stubs.js';
 import { auditRows, createPatContext, patAuth } from './helpers/pat-app.js';
+import type { PlatformDatabase, SqlRow } from '../src/types/db.js';
 
-function json(response) {
+type PatContext = Awaited<ReturnType<typeof createPatContext>>;
+type HttpResponse = { body: string };
+type AuditEntry = { action?: string; detail: { reason?: string; path?: string } };
+type AuditRow = {
+  action?: string;
+  target_name?: string;
+  username?: string;
+  detail: { reason?: string; path?: string };
+};
+type AggregateRow = { id: number; name: string; config: unknown };
+type S09Ids = { httpId: number; stdioId: number; aggId?: number; memberId?: number };
+type FetchCall = { url: string; body: string; headers: Record<string, string> };
+type StubInit = { body?: string; headers?: Record<string, string> };
+type PatAuth = { kind?: string; permission?: string; tokenId?: number; tokenName?: string };
+type PatHandlerRequest = {
+  method?: string;
+  url?: string;
+  auth?: PatAuth;
+  body?: unknown;
+  query?: Record<string, unknown>;
+  raw?: { url: string; headers: Record<string, string> };
+  headers?: Record<string, string>;
+};
+type ToolHandler = (context: unknown, request: unknown, reply: unknown) => Promise<unknown>;
+type OutboundCase = [string, string, unknown?];
+type FetchHandler = (url: string) => Response;
+type CreateFetchStub = (handler?: FetchHandler) => ReturnType<typeof createFetchStub>;
+
+function json(response: HttpResponse) {
   return JSON.parse(response.body);
 }
 
 let seq = 0;
 
-async function createRulesResource(ctx) {
+async function createRulesResource(ctx: PatContext) {
   seq += 1;
   const resource = await ctx.request('POST', '/api/v1/resources', {
     body: {
@@ -56,7 +85,10 @@ async function createRulesResource(ctx) {
   return json(resource).data.resource.id;
 }
 
-async function createRulesAggregate(ctx, accessToken = 'pat-cookie-aggregate-token') {
+async function createRulesAggregate(
+  ctx: PatContext,
+  accessToken: string = 'pat-cookie-aggregate-token',
+) {
   seq += 1;
   const ruleId = await createRulesResource(ctx);
   const response = await ctx.request('POST', '/api/v1/aggregates', {
@@ -72,13 +104,13 @@ async function createRulesAggregate(ctx, accessToken = 'pat-cookie-aggregate-tok
   return json(response).data.aggregate;
 }
 
-function countAggregates(ctx) {
+function countAggregates(ctx: PatContext) {
   return ctx.db.prepare('SELECT COUNT(*) AS c FROM aggregates').get().c;
 }
 
-function deniedRows(ctx, path, reason = 'cookie_only') {
+function deniedRows(ctx: PatContext, path: string, reason: string = 'cookie_only') {
   return auditRows(ctx.db, 'pat.write_denied').filter(
-    (row) => row.detail.path === path && row.detail.reason === reason,
+    (row: AuditRow) => row.detail.path === path && row.detail.reason === reason,
   );
 }
 
@@ -197,7 +229,7 @@ test('只读 PAT：GET 放行、写方法 403 且无副作用，写拒绝审计 
     .prepare("SELECT value FROM settings WHERE key = 'notification_dedupe_minutes'")
     .get();
   assert.deepEqual(after, before);
-  const denied = auditRows(ctx.db, 'pat.write_denied');
+  const denied: AuditRow[] = auditRows(ctx.db, 'pat.write_denied');
   assert.equal(denied.length >= 5, true);
   assert.equal(
     denied.every((row) => row.detail.reason === 'readonly'),
@@ -230,7 +262,7 @@ test('读写 PAT：常规写放行；Cookie-only 高敏面全部 403 且 reason=
     const body = response.body ? json(response) : null;
     if (body?.error) assert.equal(body.error.code, 'forbidden');
   }
-  const denied = auditRows(ctx.db, 'pat.write_denied');
+  const denied: AuditRow[] = auditRows(ctx.db, 'pat.write_denied');
   assert.equal(
     denied.filter((row) => row.detail.reason === 'cookie_only').length,
     COOKIE_ONLY_CASES.length,
@@ -298,7 +330,7 @@ test('401 优先于 403；只读 GET 主机凭据下载 403；404/405 不变', a
 const AGGREGATE_KEY_ROWS =
   'SELECT id, key_digest, key_cipher, enabled FROM aggregate_access_keys WHERE aggregate_id = ? ORDER BY id';
 
-async function assertPatAggregateCreateDenied(ctx, patToken) {
+async function assertPatAggregateCreateDenied(ctx: PatContext, patToken: string) {
   const beforeCount = countAggregates(ctx);
   const createBody = {
     name: 'PAT 旁路聚合',
@@ -336,7 +368,7 @@ async function assertPatAggregateCreateDenied(ctx, patToken) {
   assert.equal(countAggregates(ctx), beforeCount);
 }
 
-async function assertPatAggregateUpdateDenied(ctx, patToken) {
+async function assertPatAggregateUpdateDenied(ctx: PatContext, patToken: string) {
   const aggregate = await createRulesAggregate(ctx);
   const keysBefore = ctx.db.prepare(AGGREGATE_KEY_ROWS).all(aggregate.id);
   const tokenBefore = ctx.db
@@ -363,7 +395,11 @@ async function assertPatAggregateUpdateDenied(ctx, patToken) {
   return { aggregate, keysBefore };
 }
 
-async function assertCookieAggregateTokenRotation(ctx, aggregate, keysBefore) {
+async function assertCookieAggregateTokenRotation(
+  ctx: PatContext,
+  aggregate: AggregateRow,
+  keysBefore: SqlRow[],
+) {
   const detail = await ctx.request('GET', `/api/v1/aggregates/${aggregate.id}`);
   const cookieUpdate = await ctx.request('PUT', `/api/v1/aggregates/${aggregate.id}`, {
     headers: { 'if-match': detail.headers.etag },
@@ -388,7 +424,12 @@ test('S-01 聚合 accessToken 写入旁路：PAT 创建/更新 403 且不落库'
   await assertCookieAggregateTokenRotation(ctx, aggregate, keysBefore);
 });
 
-async function assertProfilePreviewMasked(ctx, patToken, id, secret) {
+async function assertProfilePreviewMasked(
+  ctx: PatContext,
+  patToken: string,
+  id: number,
+  secret: string,
+) {
   const preview = await ctx.inject('GET', `/api/v1/aggregates/${id}/profile/preview`, {
     headers: patAuth(patToken),
   });
@@ -554,7 +595,7 @@ test('收紧-订阅 accessToken 写入：PAT 403 且不触碰引擎；无令牌�
     assert.equal(response.statusCode, 403, response.body);
   }
   const denied = auditRows(ctx.db, 'pat.write_denied').filter(
-    (row) => row.detail.reason === 'cookie_only',
+    (row: AuditRow) => row.detail.reason === 'cookie_only',
   );
   assert.equal(denied.length, 2, 'POST/PUT 各一条（同路径同原因同令牌 60 秒节流）');
   // 无令牌字段的常规订阅写不被 handler 误伤：引擎未配置 → 503，而非 403
@@ -567,7 +608,7 @@ test('收紧-订阅 accessToken 写入：PAT 403 且不触碰引擎；无令牌�
 
 const OUTBOUND_FETCH = '/api/v1/ai/models/actions/fetch';
 
-function outboundCases(aiId, sourceId) {
+function outboundCases(aiId: number, sourceId: number): OutboundCase[] {
   return [
     ['POST', OUTBOUND_FETCH, { resourceId: aiId, baseUrl: 'http://1.1.1.1/v1', auth: 'none' }],
     ['POST', `/api/v1/resources/${sourceId}/actions/sync`, {}],
@@ -575,7 +616,7 @@ function outboundCases(aiId, sourceId) {
   ];
 }
 
-function resourceSnapshot(db, ids) {
+function resourceSnapshot(db: PlatformDatabase, ids: number[]) {
   const placeholders = ids.map(() => '?').join(',');
   return db
     .prepare(
@@ -585,7 +626,7 @@ function resourceSnapshot(db, ids) {
     .all(...ids);
 }
 
-async function assertCookieOutboundReachable(ctx, aiId, sourceId) {
+async function assertCookieOutboundReachable(ctx: PatContext, aiId: number, sourceId: number) {
   const fetched = await ctx.request('POST', OUTBOUND_FETCH, {
     body: { resourceId: aiId, baseUrl: 'http://1.1.1.1/v1', auth: 'none' },
   });
@@ -602,7 +643,7 @@ async function assertCookieOutboundReachable(ctx, aiId, sourceId) {
 }
 
 test('06-03 补修：AI 模型拉取/资源同步/可用性仅 Cookie，PAT 403 且零出站零写入', async (t) => {
-  const fetch = createFetchStub((url) =>
+  const fetch = (createFetchStub as CreateFetchStub)((url) =>
     url.includes('/v1/models')
       ? responseJson({ data: [{ id: 'm1' }] })
       : responseText('DOMAIN,pat-sync.example.test,PROXY\n'),
@@ -643,17 +684,17 @@ const S09_TOOLS = [
 
 /** MCP http 上游 JSON-RPC 桩：只记录调用，不访问网络。 */
 function mcpJsonRpcFetch() {
-  const calls = [];
+  const calls: FetchCall[] = [];
   const headers = { 'content-type': 'application/json', 'mcp-session-id': 's09-stub' };
-  const impl = async (url, init = {}) => {
+  const impl = async (url: unknown, init: StubInit = {}) => {
     calls.push({ url: String(url), body: String(init.body || ''), headers: init.headers || {} });
-    let message = {};
+    let message: { id?: unknown; method?: string } = {};
     try {
       message = JSON.parse(String(init.body || '{}'));
     } catch {
       message = {};
     }
-    const reply = (result) =>
+    const reply = (result: unknown) =>
       responseJson({ jsonrpc: '2.0', id: message.id, result }, 200, headers);
     if (message.method === 'initialize') {
       return reply({
@@ -675,7 +716,7 @@ function mcpJsonRpcFetch() {
   return { calls, fetchImpl: impl };
 }
 
-async function createS09HttpServer(ctx) {
+async function createS09HttpServer(ctx: PatContext) {
   const created = await ctx.request('POST', '/api/v1/mcp/servers', {
     body: {
       name: 'S09 HTTP 服务器',
@@ -691,7 +732,7 @@ async function createS09HttpServer(ctx) {
   return json(created).data.server.id;
 }
 
-async function createS09StdioServer(ctx) {
+async function createS09StdioServer(ctx: PatContext) {
   const created = await ctx.request('POST', '/api/v1/mcp/servers', {
     body: {
       name: 'S09 stdio 服务器',
@@ -705,7 +746,7 @@ async function createS09StdioServer(ctx) {
   return json(created).data.server.id;
 }
 
-async function createS09Aggregation(ctx) {
+async function createS09Aggregation(ctx: PatContext) {
   const created = await ctx.request('POST', '/api/v1/mcp/aggregations', {
     body: { name: 'S09 聚合', slug: 's09-agg' },
   });
@@ -725,7 +766,7 @@ async function createS09Aggregation(ctx) {
   return { aggId: id, memberId: json(member).data.server.id };
 }
 
-function mcpConfigSnapshot(db) {
+function mcpConfigSnapshot(db: PlatformDatabase) {
   return {
     servers: db
       .prepare(
@@ -750,7 +791,7 @@ function mcpConfigSnapshot(db) {
   };
 }
 
-function s09DeniedCases(ids) {
+function s09DeniedCases(ids: S09Ids) {
   return [
     [
       'POST',
@@ -794,7 +835,11 @@ function s09DeniedCases(ids) {
   ];
 }
 
-async function assertCookieMcpToolsWork(ctx, ids, fetch) {
+async function assertCookieMcpToolsWork(
+  ctx: PatContext,
+  ids: S09Ids,
+  fetch: { calls: FetchCall[] },
+) {
   const serverTools = await ctx.request('GET', `/api/v1/mcp/servers/${ids.httpId}/tools`);
   assert.equal(serverTools.statusCode, 200, serverTools.body);
   assert.equal(json(serverTools).data.tools[0].name, 'echo');
@@ -829,7 +874,7 @@ test('S-09 MCP 配置面/tools 刷新仅 Cookie：PAT 403、零出站零 spawn�
   const ctx = await createPatContext(t, { fetchImpl: fetch.fetchImpl, b5bSpawnImpl: spawnImpl });
   const rw = await ctx.createToken({ name: 'W-s09', permission: 'readwrite' });
   const ro = await ctx.createToken({ name: 'R-s09' });
-  const ids = {
+  const ids: S09Ids = {
     httpId: await createS09HttpServer(ctx),
     stdioId: await createS09StdioServer(ctx),
   };
@@ -902,7 +947,12 @@ test('S-09 MCP 列表/详情不含 env/header/命令明文，只读 PAT 保持�
   assert.equal(detail.headerCount, 1);
 });
 
-function patHandlerRequest(method, url, params, query = {}) {
+function patHandlerRequest(
+  method: string,
+  url: string,
+  params: Record<string, string>,
+  query: Record<string, unknown> = {},
+) {
   return {
     auth: { kind: 'pat', tokenId: 9001, tokenName: 'handler-pat' },
     method,
@@ -913,14 +963,14 @@ function patHandlerRequest(method, url, params, query = {}) {
 }
 
 function handlerContextSpy() {
-  const state = { sideEffects: 0, audits: [] };
+  const state: { sideEffects: number; audits: AuditEntry[] } = { sideEffects: 0, audits: [] };
   const touch = () => {
     state.sideEffects += 1;
     return Promise.resolve({});
   };
   const context = {
     getAuthService: async () => ({ getAdminUsername: () => 'admin' }),
-    auditWriter: { write: (row) => state.audits.push(row) },
+    auditWriter: { write: (row: AuditEntry) => state.audits.push(row) },
     b5b: {
       admin: {
         tools: { getResourceToolsConfig: touch, getAggregationToolsConfig: touch },
@@ -938,7 +988,7 @@ function handlerContextSpy() {
 
 test('S-01 handler 级兜底：只读 PAT 导出 403（reason=readonly），读写 PAT 与 Cookie 放行', async () => {
   const { context, state } = handlerContextSpy();
-  const base = {
+  const base: PatHandlerRequest = {
     method: 'GET',
     auth: { kind: 'pat', tokenId: 9101, tokenName: 'ro-export', permission: 'readonly' },
     raw: { url: '/api/v1/ai/usage/export?section=budget', headers: {} },
@@ -946,7 +996,8 @@ test('S-01 handler 级兜底：只读 PAT 导出 403（reason=readonly），读�
   };
   await assert.rejects(
     () => denyPatReadOnlyRequest(context, base),
-    (err) => err.status === 403 && err.extra?.code === 'forbidden',
+    (err: { status?: number; extra?: { code?: string } }) =>
+      err.status === 403 && err.extra?.code === 'forbidden',
   );
   assert.equal(state.audits.length, 1);
   assert.equal(state.audits[0].action, 'pat.write_denied');
@@ -956,14 +1007,14 @@ test('S-01 handler 级兜底：只读 PAT 导出 403（reason=readonly），读�
     ...base,
     auth: { ...base.auth, tokenId: 9102, permission: 'readwrite' },
     raw: { url: '/api/v1/ai/usage/export', headers: {} },
-  });
+  } as PatHandlerRequest);
   // Cookie 会话没有 PAT auth，直接放行。
   await denyPatReadOnlyRequest(context, { ...base, auth: undefined });
   assert.equal(state.audits.length, 1);
 });
 
 test('S-09 handler 级兜底：PAT 在 tools 刷新/spawn 前 403，不触碰 tools 服务', async () => {
-  const cases = [
+  const cases: Array<[ToolHandler, PatHandlerRequest]> = [
     [handleGetServerTools, patHandlerRequest('GET', '/api/v1/mcp/servers/7/tools', { id: '7' })],
     [handleUpdateServerTools, patHandlerRequest('PUT', '/api/v1/mcp/servers/7/tools', { id: '7' })],
     [
@@ -981,7 +1032,7 @@ test('S-09 handler 级兜底：PAT 在 tools 刷新/spawn 前 403，不触碰 to
   for (const [handler, request] of cases) {
     await assert.rejects(
       () => handler(context, request, {}),
-      (err) => {
+      (err: { status?: number; extra?: { code?: string } }) => {
         assert.equal(err.status, 403);
         assert.equal(err.extra?.code, 'forbidden');
         return true;
@@ -1049,17 +1100,17 @@ function directPatRequest(overrides = {}) {
 }
 
 function directPatRecorder() {
-  const audits = [];
+  const audits: AuditEntry[] = [];
   return {
     audits,
     context: {
-      auditWriter: { write: (entry) => audits.push(entry) },
+      auditWriter: { write: (entry: AuditEntry) => audits.push(entry) },
       getAuthService: async () => ({ getAdminUsername: () => 'admin' }),
     },
   };
 }
 
-async function directPatOutcome(fn) {
+async function directPatOutcome(fn: () => unknown) {
   try {
     await fn();
     return { result: 'resolved' };

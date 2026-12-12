@@ -10,6 +10,23 @@ import { createLogger } from '../src/infra/logger.js';
 import { createStaticFixture } from './helpers/static-fixture.js';
 import { createStubAuthService } from './helpers/fastify-test-app.js';
 
+type InternalRecord = { code?: string; name?: string; requestId?: string };
+type InjectOptions = { method: string; url: string };
+type InjectResult = {
+  statusCode: number;
+  json: () => { error: { code: string; message: string } };
+};
+type TestHandler = (...args: never[]) => unknown;
+type RouteRegistrar = {
+  (path: string, handler: TestHandler): unknown;
+  (path: string, options: object, handler: TestHandler): unknown;
+};
+type InjectedApp = Awaited<ReturnType<typeof buildApp>> & {
+  get: RouteRegistrar;
+  inject: (options: InjectOptions) => Promise<InjectResult>;
+};
+type BuildAppSeam = (options: object) => Promise<InjectedApp>;
+
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-runtime-logger-'));
 process.env.DATA_DIR = dataDir;
 
@@ -29,15 +46,15 @@ const QUERY_TOKEN = 's36b-query-tok';
 const FAKE_URL = `https://evil.s36b.example/p/${PATH_TOKEN}?token=${QUERY_TOKEN}`;
 
 function sinkLogger() {
-  const lines = [];
+  const lines: string[] = [];
   return { lines, logger: createLogger({ sink: (line) => lines.push(line) }) };
 }
 
-function parse(lines) {
+function parse(lines: string[]) {
   return lines.map((line) => JSON.parse(line));
 }
 
-function assertRedacted(lines) {
+function assertRedacted(lines: string[]) {
   const text = lines.join('\n');
   assert.ok(!text.includes(PATH_TOKEN), '不得包含路径 token');
   assert.ok(!text.includes(QUERY_TOKEN), '不得包含 query token');
@@ -45,11 +62,11 @@ function assertRedacted(lines) {
 }
 
 test('Fastify 500：internalErrorSink 只记 name/code/requestId，不记 stack/URL/token；响应固定文案', async () => {
-  const internalErrors = [];
-  const app = await buildApp({
+  const internalErrors: InternalRecord[] = [];
+  const app = await (buildApp as BuildAppSeam)({
     staticRoot: fixture.root,
     authService: createStubAuthService(),
-    internalErrorSink: (record) => internalErrors.push(record),
+    internalErrorSink: (record: InternalRecord) => internalErrors.push(record),
   });
   app.get('/api/v1/__logger/boom', { config: { auth: false } }, async () => {
     throw new TypeError(`读取 ${FAKE_URL} 失败`);
@@ -100,7 +117,7 @@ test('ai-gateway 报错通知接入失败：warn 级、module=ai-gateway、带 a
     requestId: 's36b-req',
     res: { writableEnded: true, destroyed: false },
     logger,
-    notifyFailure: (failure) => {
+    notifyFailure: (failure: { clientStatus?: number }) => {
       // 读取 clientStatus 时抛错，验证包装层的 warn 与脱敏。
       void failure.clientStatus;
     },

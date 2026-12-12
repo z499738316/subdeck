@@ -1,20 +1,46 @@
 /* 资源来源同步时间语义：内容未变化/失败也要推进检查时间，避免每分钟重拉与饿死。 */
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
 import { closeB3b, createB3bApp, json } from './helpers/b3b-app.js';
 import { seedResource } from './helpers/b3b-seed.js';
 import { PUBLIC_TEST_URL, fetchFailing, fetchReturning } from './helpers/b3b-resources-fixtures.js';
 import { resourceSyncDueRows } from '../src/modules/b6a/tasks.js';
+import type { PlatformDatabase } from '../src/types/db.js';
 
 const CONTENT = 'DOMAIN,fixture.example.test,PROXY\n';
 const NOW = Date.parse('2026-12-07T00:00:00.000Z');
 const OLD = new Date(NOW - 2 * 3600_000).toISOString();
 
-function rowOf(db, id) {
-  return db.prepare('SELECT * FROM resources WHERE id = ?').get(id);
+type FetchImpl = (url: string) => Promise<unknown>;
+type SetupOptions = { fetchImpl?: FetchImpl; content?: string };
+type ResourceRow = {
+  content?: string;
+  revision: number;
+  source_synced_at?: string | null;
+  source_checked_at?: string | null;
+  source_error?: string | null;
+};
+type BaseB3bContext = Awaited<ReturnType<typeof createB3bApp>>;
+type B3bRequestOptions = {
+  method?: string;
+  ifMatch?: string;
+  body?: unknown;
+  headers?: Record<string, string>;
+};
+type B3bContext = Omit<BaseB3bContext, 'request'> & {
+  request: (
+    method: string,
+    url: string,
+    options?: B3bRequestOptions,
+  ) => ReturnType<BaseB3bContext['request']>;
+};
+
+function rowOf(db: PlatformDatabase, id: number) {
+  return db.prepare('SELECT * FROM resources WHERE id = ?').get(id) as ResourceRow;
 }
 
-async function setup(t, { fetchImpl, content = CONTENT } = {}) {
+async function setup(t: TestContext, { fetchImpl, content = CONTENT }: SetupOptions = {}) {
   const ctx = await createB3bApp({ fetchImpl });
   t.after(() => closeB3b(ctx));
   const id = seedResource(ctx.db, {
@@ -26,7 +52,7 @@ async function setup(t, { fetchImpl, content = CONTENT } = {}) {
   return { ctx, id };
 }
 
-function syncRequest(ctx, id, revision) {
+function syncRequest(ctx: B3bContext, id: number, revision: number) {
   return ctx.request('POST', `/api/v1/resources/${id}/actions/sync`, {
     ifMatch: `"rev-${revision}"`,
   });

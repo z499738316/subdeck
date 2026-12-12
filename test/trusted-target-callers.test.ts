@@ -13,10 +13,10 @@ import { postPrometheusImport } from '../src/modules/vm-metrics/client.js';
 import { HttpError } from '../src/infra/errors.js';
 
 function fetchProbe() {
-  const calls = [];
+  const calls: unknown[] = [];
   return {
     calls,
-    fetchImpl: async (...args) => {
+    fetchImpl: async (...args: [URL, unknown]) => {
       calls.push(args);
       throw new Error('非法受信目标不得发出请求');
     },
@@ -30,7 +30,7 @@ test('H02 Sub-Store：非 http(s) 配置发出请求前失败，错误形态不�
     fetchImpl: probe.fetchImpl,
   });
   const error = await client.request('/api/subs').then(
-    () => null,
+    (): null => null,
     (err) => err,
   );
   assert.ok(error instanceof HttpError);
@@ -48,7 +48,7 @@ test('H02 Sub-Store：带账号密码的配置发出请求前失败，拒绝信�
     fetchImpl: probe.fetchImpl,
   });
   const error = await client.request('/api/subs').then(
-    () => null,
+    (): null => null,
     (err) => err,
   );
   assert.ok(error instanceof HttpError);

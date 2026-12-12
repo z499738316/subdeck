@@ -10,7 +10,7 @@ import { createPatContext, patAuth } from './helpers/pat-app.js';
 
 const TOKEN_PATTERN = /^pat_[A-Za-z0-9]{48}$/;
 
-function json(response) {
+function json(response: { body: string }) {
   return JSON.parse(response.body);
 }
 
@@ -212,7 +212,9 @@ test('持久化：重建应用后有效/已吊销状态保持，列表与认证�
   await ctx.request('DELETE', `/api/v1/settings/access-tokens/${revoked.item.id}`);
   await ctx.restart();
   const list = json(await ctx.request('GET', '/api/v1/settings/access-tokens'));
-  const byName = Object.fromEntries(list.data.map((item) => [item.name, item.status]));
+  const byName = Object.fromEntries(
+    list.data.map((item: { name: string; status: string }) => [item.name, item.status]),
+  );
   assert.deepEqual(byName, { 'persist-active': 'active', 'persist-revoked': 'revoked' });
   assert.equal(
     (await ctx.inject('GET', '/api/v1/settings', { headers: patAuth(active.token) })).statusCode,

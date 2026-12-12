@@ -22,6 +22,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+type MultiRepoOptions = { baseUrl?: string; label?: string; warnings?: string[] };
+type MultiRepoUrl = { name: string; url: string };
+type MultiRepoNormalizer = (rawUrls: unknown, options?: MultiRepoOptions) => MultiRepoUrl[];
+
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-s411tv-'));
 process.env.DATA_DIR = dataDir;
 
@@ -41,7 +45,7 @@ const fixturePath = path.join(
 const EXPECTED = fs.existsSync(fixturePath)
   ? JSON.parse(fs.readFileSync(fixturePath, 'utf8'))
   : null;
-const DRAFT = {};
+const DRAFT: Record<string, string> = {};
 const USED = new Set();
 
 test.after(() => {
@@ -52,11 +56,11 @@ test.after(() => {
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
-function encode(value) {
+function encode(value: unknown) {
   return JSON.stringify(value, (_key, item) => (item === undefined ? { $undef: true } : item));
 }
 
-function expectSnapshot(id, value) {
+function expectSnapshot(id: string, value: unknown) {
   assert.equal(USED.has(id), false, `${id} 重复使用`);
   USED.add(id);
   const text = encode(value);
@@ -67,7 +71,7 @@ function expectSnapshot(id, value) {
   assert.equal(text, EXPECTED[id], `${id} 与 base 快照不一致`);
 }
 
-async function outcome(fn) {
+async function outcome(fn: () => unknown) {
   try {
     return { ok: true, value: await fn() };
   } catch (err) {
@@ -75,7 +79,7 @@ async function outcome(fn) {
   }
 }
 
-function resource(id, config, overrides = {}) {
+function resource(id: number, config: unknown, overrides: Record<string, unknown> = {}) {
   return {
     id,
     name: `S411 本机源 ${id}`,
@@ -91,8 +95,8 @@ function resource(id, config, overrides = {}) {
 }
 
 const resolverOf =
-  (...list) =>
-  (id) =>
+  (...list: Array<{ id: number }>) =>
+  (id: number) =>
     list.find((item) => item.id === id) ?? null;
 
 /* ------------------------------------------------------------------ */
@@ -168,7 +172,7 @@ test('T1 customResourceIds 非数组', () => {
 });
 
 test('T1 custom 各形态', () => {
-  const cases = [
+  const cases: Array<Record<string, unknown>> = [
     { custom: 'str' },
     { custom: { urls: ['./a.json'] } },
     { custom: { sites: 'x' } },
@@ -252,11 +256,11 @@ test('T2 sites 与 lives 都为空数组、标量字段非字符串', () => {
 });
 
 test('T2 warnings 透传追加；非对象 config 原样返回', () => {
-  const passed = [];
+  const passed: string[] = [];
   const returned = collectTvboxWarnings({ spider: 1 }, 'T2 标签', passed);
   assert.equal(returned === passed, true, '传入数组应原样返回');
   assert.deepEqual(returned, ['T2 标签 的 spider 应为字符串']);
-  for (const config of [null, 'str', 5, []]) {
+  for (const config of [null, 'str', 5, [] as unknown[]]) {
     const warnings = ['已有'];
     assert.equal(collectTvboxWarnings(config, 'T2 标签', warnings) === warnings, true);
     assert.deepEqual(warnings, ['已有']);
@@ -268,8 +272,8 @@ test('T2 warnings 透传追加；非对象 config 原样返回', () => {
 /* ------------------------------------------------------------------ */
 
 test('T3 子项格式：字符串 / {name,url} / {title,url}', () => {
-  const warnings = [];
-  const result = normalizeTvboxMultiRepoUrls(
+  const warnings: string[] = [];
+  const result = (normalizeTvboxMultiRepoUrls as MultiRepoNormalizer)(
     [
       'https://a-s411.example.test/str.json',
       { name: '对象名', url: 'https://b-s411.example.test/obj.json' },
@@ -282,8 +286,8 @@ test('T3 子项格式：字符串 / {name,url} / {title,url}', () => {
 });
 
 test('T3 非法子项：非对象 / 缺 URL / 坏 URL / ftp / 凭据 / 重复', () => {
-  const warnings = [];
-  const result = normalizeTvboxMultiRepoUrls(
+  const warnings: string[] = [];
+  const result = (normalizeTvboxMultiRepoUrls as MultiRepoNormalizer)(
     [
       42,
       null,
@@ -300,8 +304,8 @@ test('T3 非法子项：非对象 / 缺 URL / 坏 URL / ftp / 凭据 / 重复', 
 });
 
 test('T3 相对子地址按 baseUrl 解析；名称按文件名 / hostname 兜底', () => {
-  const warnings = [];
-  const result = normalizeTvboxMultiRepoUrls(
+  const warnings: string[] = [];
+  const result = (normalizeTvboxMultiRepoUrls as MultiRepoNormalizer)(
     [
       './x.json',
       'https://f-s411.example.test/path/my-config.json',

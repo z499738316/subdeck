@@ -14,9 +14,9 @@ import { resolveDistDir } from '../scripts/build-backend.mjs';
  */
 const ROOT = path.resolve(import.meta.dirname, '..');
 const BUILD = path.join(ROOT, 'scripts', 'build-backend.mjs');
-const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
-const readJson = (rel) => JSON.parse(read(rel));
-const runtimeStage = (text) => text.slice(text.lastIndexOf('\nFROM ') + 1);
+const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const readJson = (rel: string) => JSON.parse(read(rel));
+const runtimeStage = (text: string) => text.slice(text.lastIndexOf('\nFROM ') + 1);
 
 test('npm 脚本：start 走 dist，start:src 删除，dev 为 build+dist，build:backend 独立入口', () => {
   const pkg = readJson('package.json');
@@ -73,7 +73,7 @@ test('build:backend --out 护栏：默认 dist、仓库内 dist 子目录与 /tm
 
 test('build:backend --out 护栏：拒绝空/./文件系统根/仓库根/祖先/仓库内非 dist', () => {
   const root = fakeRoot();
-  const cases = [
+  const cases: Array<[string[], RegExp]> = [
     [['--out'], /--out 缺少参数值/],
     [['--out', ''], /--out 缺少参数值/],
     [['--out', '--watch'], /--out 缺少参数值/],
@@ -218,7 +218,7 @@ test('tsconfig：base/build/test/scripts 存在且构建配置锁死在 dist', (
   }
   for (const cli of ['db-migrate.mjs', 'db-backup.mjs', 'db-restore.mjs', 'backup-decrypt.mjs']) {
     assert.ok(
-      build.include.some((entry) => entry.endsWith(cli)),
+      build.include.some((entry: string) => entry.endsWith(cli)),
       `build include 缺少 ${cli}`,
     );
   }
