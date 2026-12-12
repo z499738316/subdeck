@@ -17,7 +17,57 @@ const TTS_ADAPTER_STATUS_MAP = {
   422: 400,
 };
 
-function ttsAuthKey(ai, apiKey, { required = false, label = 'API Key' } = {}) {
+interface TtsAuthAi {
+  auth?: unknown;
+}
+
+interface TtsAuthKeyOptions {
+  required?: boolean;
+  label?: string;
+}
+
+interface TtsResolvedRequest {
+  provider: string;
+  text: string;
+  voice: string;
+  format: string;
+  sampleRate: number;
+  resourceId: string;
+  authMode: string;
+  cluster: string;
+  apiVersion: string;
+  speed?: number;
+  model: string;
+}
+
+interface TtsUpstreamRequest {
+  body: string;
+  contentType: string;
+  headers: Record<string, string> | null;
+  authorization: boolean;
+  endpointPath?: string;
+  authFailureHint?: string;
+  statusMap?: Record<number, number>;
+}
+
+interface VolcV1Audio {
+  voice_type: string;
+  encoding: string;
+  rate: number;
+  speed_ratio?: number;
+}
+
+interface VolcV3AudioParams {
+  format: string;
+  sample_rate: number;
+  speech_rate?: number;
+}
+
+function ttsAuthKey(
+  ai: TtsAuthAi | null | undefined,
+  apiKey: unknown,
+  { required = false, label = 'API Key' }: TtsAuthKeyOptions = {},
+): string {
   if (normalizeAiAuthMode(ai?.auth) === 'none') {
     if (required) throw ttsConfigError(`${label} 不支持 auth=none，请填写 appid|access_token`);
     return '';
@@ -30,7 +80,7 @@ function ttsAuthKey(ai, apiKey, { required = false, label = 'API Key' } = {}) {
   return key;
 }
 
-function splitTtsCompositeKey(key, label) {
+function splitTtsCompositeKey(key: unknown, label: string): { appid: string; token: string } {
   const parts = String(key || '').split('|');
   if (parts.length !== 2 || !parts[0].trim() || !parts[1].trim()) {
     throw ttsConfigError(`${label} 必须为 appid|access_token 两段`);
@@ -43,8 +93,11 @@ function splitTtsCompositeKey(key, label) {
   return { appid, token };
 }
 
-function buildOpenAiTtsRequest(request, resolved) {
-  const out = { ...request, model: resolved.model || request.model };
+function buildOpenAiTtsRequest(
+  request: Record<string, unknown>,
+  resolved: TtsResolvedRequest,
+): TtsUpstreamRequest {
+  const out: Record<string, unknown> = { ...request, model: resolved.model || request.model };
   // 缺 voice / response_format 时补资源默认值；显式请求值保持不变。
   if (!(typeof out.voice === 'string' && out.voice.trim()) && resolved.voice) {
     out.voice = resolved.voice;
@@ -64,7 +117,12 @@ function buildOpenAiTtsRequest(request, resolved) {
   };
 }
 
-function buildAzureTtsRequest(request, resolved, ai, apiKey) {
+function buildAzureTtsRequest(
+  request: Record<string, unknown>,
+  resolved: TtsResolvedRequest,
+  ai: TtsAuthAi | null | undefined,
+  apiKey: unknown,
+): TtsUpstreamRequest {
   const rest = { ...request };
   delete rest.model;
   rest.voice = resolved.voice;
@@ -82,14 +140,19 @@ function buildAzureTtsRequest(request, resolved, ai, apiKey) {
   };
 }
 
-function buildVolcV1TtsRequest(resolved, ai, apiKey) {
+function buildVolcV1TtsRequest(
+  resolved: TtsResolvedRequest,
+  ai: TtsAuthAi | null | undefined,
+  apiKey: unknown,
+): TtsUpstreamRequest {
   const key = ttsAuthKey(ai, apiKey, {
     required: true,
     label: '火山 v1 Key',
   });
   const { appid, token } = splitTtsCompositeKey(key, '火山 v1 Key');
-  const encoding = TTS_V1_FORMAT_MAP[resolved.format] || 'mp3';
-  const audio = {
+  const formatMap: Record<string, string> = TTS_V1_FORMAT_MAP;
+  const encoding = formatMap[resolved.format] || 'mp3';
+  const audio: VolcV1Audio = {
     voice_type: resolved.voice,
     encoding,
     rate: resolved.sampleRate,
@@ -114,8 +177,8 @@ function buildVolcV1TtsRequest(resolved, ai, apiKey) {
   };
 }
 
-function buildVolcV3Headers(resolved, key) {
-  const headers = {
+function buildVolcV3Headers(resolved: TtsResolvedRequest, key: string): Record<string, string> {
+  const headers: Record<string, string> = {
     'x-api-resource-id': resolved.resourceId,
     'x-api-request-id': randomUUID(),
   };
@@ -135,9 +198,9 @@ function buildVolcV3Headers(resolved, key) {
   return headers;
 }
 
-function buildVolcV3AudioParams(resolved) {
+function buildVolcV3AudioParams(resolved: TtsResolvedRequest): VolcV3AudioParams {
   const format = resolved.format === 'opus' ? 'ogg_opus' : resolved.format;
-  const audioParams = {
+  const audioParams: VolcV3AudioParams = {
     format,
     sample_rate: resolved.sampleRate,
   };
@@ -147,7 +210,11 @@ function buildVolcV3AudioParams(resolved) {
   return audioParams;
 }
 
-function buildVolcV3TtsRequest(resolved, ai, apiKey) {
+function buildVolcV3TtsRequest(
+  resolved: TtsResolvedRequest,
+  ai: TtsAuthAi | null | undefined,
+  apiKey: unknown,
+): TtsUpstreamRequest {
   const key = ttsAuthKey(ai, apiKey, {
     required: true,
     label: '火山 v3 Key',
@@ -170,7 +237,11 @@ function buildVolcV3TtsRequest(resolved, ai, apiKey) {
   };
 }
 
-function buildMinimaxTtsRequest(resolved, ai, apiKey) {
+function buildMinimaxTtsRequest(
+  resolved: TtsResolvedRequest,
+  ai: TtsAuthAi | null | undefined,
+  apiKey: unknown,
+): TtsUpstreamRequest {
   const key = ttsAuthKey(ai, apiKey, { label: 'MiniMax API Key' });
   return {
     body: JSON.stringify({
@@ -201,8 +272,21 @@ function buildMinimaxTtsRequest(resolved, ai, apiKey) {
  * 按 provider 构造上游请求。OpenAI 入站字段只对 openai/azure 透传；
  * 适配型 provider 只发送各自协议字段，避免 model/voice 等字段泄漏。
  */
-export function buildTtsUpstreamRequest({ ai, body, resolved, apiKey }) {
-  const request = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+export function buildTtsUpstreamRequest({
+  ai,
+  body,
+  resolved,
+  apiKey,
+}: {
+  ai: TtsAuthAi | null | undefined;
+  body: unknown;
+  resolved: TtsResolvedRequest;
+  apiKey: unknown;
+}): TtsUpstreamRequest {
+  const request: Record<string, unknown> =
+    body && typeof body === 'object' && !Array.isArray(body)
+      ? (body as Record<string, unknown>)
+      : {};
   switch (resolved.provider) {
     case 'openai':
       return buildOpenAiTtsRequest(request, resolved);

@@ -7,24 +7,60 @@ export { withDefaultThinkingDisabled } from './thinking.js';
 // 以及 Sonnet 5.5 的 between_tools。网关只做结构校验，具体模型支持哪些类型交给上游判断。
 const THINKING_TYPES = new Set(['enabled', 'disabled', 'adaptive', 'between_tools']);
 
-function validateThinking(body, { requireMaxTokens }) {
+/** 入站请求体视图：字段来自不可信 JSON，读取前仍按 base 的 typeof/Array.isArray 守卫。 */
+interface MessagesBodyView {
+  messages?: MessageView[];
+  model?: unknown;
+  max_tokens?: unknown;
+  thinking?: unknown;
+  tool_choice?: { type?: unknown } | null;
+}
+
+interface MessageView {
+  role?: unknown;
+  content?: unknown;
+}
+
+interface ThinkingView {
+  type?: unknown;
+  budget_tokens?: unknown;
+}
+
+interface ValidateOptions {
+  requireMaxTokens?: boolean;
+}
+
+interface ValidateThinkingOptions {
+  requireMaxTokens: boolean;
+}
+
+interface HeaderWriter {
+  setHeader(name: string, value: string): unknown;
+}
+
+function validateThinking(body: MessagesBodyView, { requireMaxTokens }: ValidateThinkingOptions) {
   if (body.thinking === undefined || body.thinking === null) return null;
   const thinking = body.thinking;
   if (!thinking || typeof thinking !== 'object' || Array.isArray(thinking)) {
     return 'thinking 必须是对象';
   }
-  if (typeof thinking.type !== 'string' || !THINKING_TYPES.has(thinking.type)) {
+  // 边界：thinking 来自不可信 JSON；上面的对象/非数组守卫之后按本地视图读取。
+  const value = thinking as ThinkingView;
+  if (typeof value.type !== 'string' || !THINKING_TYPES.has(value.type)) {
     return 'thinking.type 只能是 enabled、disabled、adaptive 或 between_tools';
   }
   // 只有旧式手工预算需要校验；adaptive / between_tools 的深度由 output_config.effort 控制。
-  if (thinking.type !== 'enabled') return null;
-  if (!Number.isInteger(thinking.budget_tokens) || thinking.budget_tokens < 1) {
+  if (value.type !== 'enabled') return null;
+  const budgetTokens = value.budget_tokens;
+  if (!Number.isInteger(budgetTokens) || typeof budgetTokens !== 'number' || budgetTokens < 1) {
     return 'thinking.budget_tokens 必须是正整数';
   }
+  const maxTokens = body.max_tokens;
   if (
     requireMaxTokens &&
-    Number.isInteger(body.max_tokens) &&
-    thinking.budget_tokens >= body.max_tokens
+    typeof maxTokens === 'number' &&
+    Number.isInteger(maxTokens) &&
+    budgetTokens >= maxTokens
   ) {
     return 'thinking.budget_tokens 必须小于 max_tokens';
   }
@@ -44,17 +80,22 @@ function validateThinking(body, { requireMaxTokens }) {
  * Anthropic Messages 入口的最小 schema 校验。
  * 只拦截会导致上游延迟报错或行为不一致的字段，不深入校验厂商扩展内容块。
  */
-export function validateAnthropicMessagesBody(body, { requireMaxTokens = true } = {}) {
+export function validateAnthropicMessagesBody(
+  body: unknown,
+  { requireMaxTokens = true }: ValidateOptions = {},
+) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
     return '请求体必须是 JSON 对象';
   }
-  if (!Array.isArray(body.messages) || body.messages.length === 0) {
+  // 边界：入站 HTTP body（不可信 JSON）；对象/非数组守卫之后按本地视图读取。
+  const request = body as MessagesBodyView;
+  if (!Array.isArray(request.messages) || request.messages.length === 0) {
     return '请求体必须包含非空的 messages 数组';
   }
-  if (typeof body.model !== 'string' || !body.model.trim()) {
+  if (typeof request.model !== 'string' || !request.model.trim()) {
     return 'model 必须是非空字符串';
   }
-  for (const [index, message] of body.messages.entries()) {
+  for (const [index, message] of request.messages.entries()) {
     if (!message || typeof message !== 'object' || Array.isArray(message)) {
       return 'messages 中的每一项都必须是对象';
     }
@@ -71,18 +112,26 @@ export function validateAnthropicMessagesBody(body, { requireMaxTokens = true } 
     }
   }
   if (requireMaxTokens) {
-    const maxTokens = body.max_tokens;
-    if (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > MAX_ANTHROPIC_TOKENS) {
+    const maxTokens = request.max_tokens;
+    if (
+      !Number.isInteger(maxTokens) ||
+      typeof maxTokens !== 'number' ||
+      maxTokens < 1 ||
+      maxTokens > MAX_ANTHROPIC_TOKENS
+    ) {
       return `max_tokens 必须是 1 到 ${MAX_ANTHROPIC_TOKENS} 之间的整数`;
     }
   }
-  return validateThinking(body, { requireMaxTokens });
+  return validateThinking(request, { requireMaxTokens });
 }
 
 /** 收集客户端提供的全部网关凭证；任意一个匹配聚合访问密钥即可通过。 */
-export function collectGatewayTokens(headers = {}, queryToken = '') {
-  const tokens = [];
-  const add = (value) => {
+export function collectGatewayTokens(
+  headers: Record<string, string | string[] | undefined> = {},
+  queryToken: unknown = '',
+) {
+  const tokens: string[] = [];
+  const add = (value: unknown) => {
     const text = String(value || '').trim();
     if (text && !tokens.includes(text)) tokens.push(text);
   };
@@ -103,7 +152,7 @@ const ANTHROPIC_MIN_SUPPORTED_VERSION = '2023-06-01';
  * 校验入站 anthropic-version。缺省放行（转发时按默认版本补全）；
  * 提供了但不是合法日期或早于首个稳定版本时返回错误文案。
  */
-export function validateAnthropicVersionHeader(value) {
+export function validateAnthropicVersionHeader(value: unknown) {
   const version = String(value ?? '').trim();
   if (!version) return '';
   if (!/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(version)) {
@@ -116,7 +165,7 @@ export function validateAnthropicVersionHeader(value) {
 }
 
 /** 每个网关请求生成 UUID，并写入 request-id / x-request-id 响应头。 */
-export function setGatewayRequestId(res, requestId = randomUUID()) {
+export function setGatewayRequestId(res: HeaderWriter, requestId: unknown = randomUUID()) {
   const id = String(requestId || randomUUID());
   res.setHeader('request-id', id);
   res.setHeader('x-request-id', id);

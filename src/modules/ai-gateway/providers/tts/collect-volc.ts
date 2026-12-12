@@ -16,7 +16,79 @@ import {
   releaseTtsReader,
 } from './collect-stream.js';
 
-function volcTtsCodeError(code, message) {
+/** 响应体读取 seam（与 collect-stream 的结构定义保持一致）。 */
+/** 读取结果与 Web ReadableStream 的 ReadableStreamReadResult 同形（避免新增内置模块 import）。 */
+type TtsChunkResult =
+  { done: false; value: Uint8Array } | { done: true; value: Uint8Array | undefined };
+
+interface TtsBodyReader {
+  read(): Promise<TtsChunkResult>;
+  cancel(): Promise<unknown>;
+  releaseLock?(): void;
+}
+
+interface TtsResponseBody {
+  getReader?: () => TtsBodyReader;
+  [Symbol.asyncIterator]?: () => AsyncIterator<Uint8Array>;
+}
+
+interface TtsHeadersReader {
+  get(name: string): string | null;
+}
+
+interface TtsResponseLike {
+  headers: TtsHeadersReader;
+  body?: TtsResponseBody | null;
+}
+
+/** reader 与 iterator 恰有一个非空；判别联合保证消费方无需非空断言。 */
+type TtsReadableSource =
+  { reader: TtsBodyReader; iterator: null } | { reader: null; iterator: AsyncIterator<Uint8Array> };
+
+interface TtsResponseTimeout {
+  timer: ReturnType<typeof setTimeout> | null;
+  timedOut: boolean;
+  promise: Promise<never> | null;
+  error: () => Error;
+}
+
+interface VolcTtsState {
+  pending: Buffer;
+  rawBytes: number;
+  audioBytes: number;
+  sawEnd: boolean;
+  audioChunks: Buffer[];
+}
+
+interface VolcTtsLimits {
+  maxRawBytes: number;
+  maxLineBytes: number;
+  maxAudioBytes: number;
+}
+
+interface VolcTtsLinePayload {
+  code?: unknown;
+  message?: unknown;
+  data?: unknown;
+}
+
+interface VolcReadInput {
+  readable: TtsReadableSource;
+  signal: AbortSignal | null | undefined;
+  timeout: TtsResponseTimeout;
+  state: VolcTtsState;
+  limits: VolcTtsLimits;
+}
+
+interface VolcCollectOptions {
+  signal?: AbortSignal | null;
+  timeoutMs?: number;
+  maxAudioBytes?: number;
+  maxRawBytes?: number;
+  maxLineBytes?: number;
+}
+
+function volcTtsCodeError(code: number, message: string): AiUpstreamError | null {
   if (code === 40402003) {
     return new AiUpstreamError('火山 TTS 文本超出上游限制，请分段后再试', {
       status: 400,
@@ -44,10 +116,10 @@ function volcTtsCodeError(code, message) {
   return null;
 }
 
-function handleVolcTtsLine(line, state, maxAudioBytes) {
+function handleVolcTtsLine(line: Buffer, state: VolcTtsState, maxAudioBytes: number): void {
   const text = line.toString('utf8').trim();
   if (!text) return;
-  let payload;
+  let payload: unknown;
   try {
     payload = JSON.parse(text);
   } catch {
@@ -64,14 +136,15 @@ function handleVolcTtsLine(line, state, maxAudioBytes) {
       ttsAudioFailure: 'invalid',
     });
   }
-  const code = Number(payload.code);
+  const parsed = payload as VolcTtsLinePayload;
+  const code = Number(parsed.code);
   if (code === VOLC_TTS_SUCCESS_CODE) state.sawEnd = true;
   else if (Number.isFinite(code) && code !== 0) {
-    const error = volcTtsCodeError(code, String(payload.message || ''));
+    const error = volcTtsCodeError(code, String(parsed.message || ''));
     if (error) throw error;
   }
-  if (typeof payload.data === 'string' && payload.data.length > 0) {
-    const chunk = decodeTtsBase64(payload.data, '火山 TTS');
+  if (typeof parsed.data === 'string' && parsed.data.length > 0) {
+    const chunk = decodeTtsBase64(parsed.data, '火山 TTS');
     state.audioBytes += chunk.length;
     if (state.audioBytes > maxAudioBytes) {
       throw new AiUpstreamError(
@@ -83,7 +156,7 @@ function handleVolcTtsLine(line, state, maxAudioBytes) {
   }
 }
 
-function appendVolcTtsChunk(state, buffer, limits) {
+function appendVolcTtsChunk(state: VolcTtsState, buffer: Buffer, limits: VolcTtsLimits): void {
   state.rawBytes += buffer.length;
   if (state.rawBytes > limits.maxRawBytes) {
     throw new AiUpstreamError(
@@ -118,10 +191,16 @@ function appendVolcTtsChunk(state, buffer, limits) {
   }
 }
 
-async function readVolcTtsAudio({ reader, iterator, signal, timeout, state, limits }) {
+async function readVolcTtsAudio({
+  readable,
+  signal,
+  timeout,
+  state,
+  limits,
+}: VolcReadInput): Promise<void> {
   while (true) {
     if (signal?.aborted) throw new HttpError(499, '客户端已断开');
-    const next = reader ? reader.read() : iterator.next();
+    const next = readable.reader ? readable.reader.read() : readable.iterator.next();
     const step = timeout.promise ? await Promise.race([next, timeout.promise]) : await next;
     // reader.cancel() 可能让挂起的 read 先以 done=true 落地；超时标记优先。
     if (timeout.timedOut) throw timeout.error();
@@ -140,7 +219,7 @@ async function readVolcTtsAudio({ reader, iterator, signal, timeout, state, limi
   }
 }
 
-function finishVolcTtsAudio(state) {
+function finishVolcTtsAudio(state: VolcTtsState): { audio: Buffer; bytes: number } {
   if (!state.sawEnd) {
     throw new AiUpstreamError('火山 TTS 未返回结束标记', { status: 502, retryable: true });
   }
@@ -162,26 +241,30 @@ function finishVolcTtsAudio(state) {
  * 或空音频都抛错，调用方不得返回部分音频。
  */
 export async function collectVolcTtsAudio(
-  response,
+  response: TtsResponseLike | null | undefined,
   {
     signal,
     timeoutMs = NONCHAT_TIMEOUTS.tts,
     maxAudioBytes = TTS_MAX_AUDIO_BYTES,
     maxRawBytes = TTS_MAX_RESPONSE_BYTES,
     maxLineBytes = TTS_MAX_LINE_BYTES,
-  } = {},
-) {
+  }: VolcCollectOptions = {},
+): Promise<{ audio: Buffer; bytes: number }> {
   assertTtsResponseBody(response, '火山 TTS 未返回响应内容');
-  const { reader, iterator } = openTtsReadable(response, '火山 TTS 未返回可读响应内容');
+  // 边界：assertTtsResponseBody 已保证 body 存在（与 base 同一调用顺序）。
+  const readable = openTtsReadable(
+    response as Parameters<typeof openTtsReadable>[0],
+    '火山 TTS 未返回可读响应内容',
+  );
   const timeout = createResponseTimeout(
     timeoutMs,
     () => new AiUpstreamError('火山 TTS 上游响应超时', { status: 504, retryable: true }),
     () => {
-      if (reader) reader.cancel().catch(() => {});
-      else iterator.return?.().catch?.(() => {});
+      if (readable.reader) readable.reader.cancel().catch(() => {});
+      else readable.iterator.return?.().catch?.(() => {});
     },
   );
-  const state = {
+  const state: VolcTtsState = {
     pending: Buffer.alloc(0),
     rawBytes: 0,
     audioBytes: 0,
@@ -190,8 +273,7 @@ export async function collectVolcTtsAudio(
   };
   try {
     await readVolcTtsAudio({
-      reader,
-      iterator,
+      readable,
       signal,
       timeout,
       state,
@@ -204,7 +286,7 @@ export async function collectVolcTtsAudio(
     throw new AiUpstreamError('火山 TTS 响应读取失败', { status: 502, retryable: true });
   } finally {
     clearResponseTimeout(timeout);
-    releaseTtsReader(reader);
+    releaseTtsReader(readable.reader);
   }
   if (signal?.aborted) throw new HttpError(499, '客户端已断开');
   return finishVolcTtsAudio(state);

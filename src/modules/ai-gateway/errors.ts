@@ -1,8 +1,55 @@
 import { sseEvent } from '../../shared/ai/protocol/index.js';
 
+/** 响应写出 seam：Node http ServerResponse 与 b5a 的结构性 seam 均可传入。 */
+interface ErrorResponseLike {
+  headersSent: boolean;
+  writableEnded: boolean;
+  writeHead(statusCode: number, headers: Record<string, string>): unknown;
+  end(chunk?: string): unknown;
+}
+
+/** 已进入 SSE 分支时的写出视窗：运行期 res 为 http.ServerResponse（含 write）。 */
+type ErrorResponseWriter = ErrorResponseLike & { write(chunk: string): unknown };
+
+/** 透传/附带字段容器；headers 与 error 由调用方保证形态。 */
+interface AiUpstreamErrorExtra {
+  headers?: unknown;
+  error?: unknown;
+}
+
+interface AiUpstreamErrorOptions {
+  status?: number;
+  upstreamStatus?: number;
+  retryable?: boolean;
+  detail?: unknown;
+  headers?: unknown;
+  errorExtra?: unknown;
+  ttsAudioFailure?: unknown;
+  retryAfter?: unknown;
+}
+
+/** OpenAI 错误体：固定字段 + 透传 extra（extra 可能覆盖同名键，与 base 展开顺序一致）。 */
+interface OpenAiErrorBody {
+  error: {
+    message: string;
+    type: string;
+    param: null;
+    code: null;
+    [key: string]: unknown;
+  };
+}
+
 export class AiUpstreamError extends Error {
+  declare status: number;
+  declare upstreamStatus: number;
+  declare retryable: boolean;
+  declare detail: string;
+  declare extra: AiUpstreamErrorExtra;
+  declare retryAfter: string;
+  declare ttsAudioFailure: string;
+
   constructor(
-    message,
+    message: unknown,
     {
       status = 502,
       upstreamStatus = 0,
@@ -12,7 +59,7 @@ export class AiUpstreamError extends Error {
       errorExtra = null,
       ttsAudioFailure = '',
       retryAfter = '',
-    } = {},
+    }: AiUpstreamErrorOptions = {},
   ) {
     super(String(message || 'AI 上游请求失败'));
     this.name = 'AiUpstreamError';
@@ -35,7 +82,7 @@ export class AiUpstreamError extends Error {
   }
 }
 
-export function anthropicErrorType(status) {
+export function anthropicErrorType(status: unknown) {
   switch (Number(status)) {
     case 400:
       return 'invalid_request_error';
@@ -60,11 +107,17 @@ export function anthropicErrorType(status) {
   }
 }
 
-export function sendAnthropicError(res, status, message, headers = {}, errorExtra = null) {
+export function sendAnthropicError(
+  res: ErrorResponseLike,
+  status: number,
+  message: unknown,
+  headers: Record<string, string> = {},
+  errorExtra: Record<string, unknown> | null = null,
+) {
   const extra = errorExtra && typeof errorExtra === 'object' ? errorExtra : {};
   if (res.headersSent) {
     if (!res.writableEnded) {
-      res.write(
+      (res as ErrorResponseWriter).write(
         sseEvent('error', {
           type: 'error',
           error: {
@@ -97,7 +150,7 @@ export function sendAnthropicError(res, status, message, headers = {}, errorExtr
   res.end(body);
 }
 
-export function openAiErrorType(status) {
+export function openAiErrorType(status: unknown) {
   switch (Number(status)) {
     case 400:
     case 404:
@@ -123,9 +176,15 @@ export function openAiErrorType(status) {
   }
 }
 
-export function sendOpenAiError(res, status, message, headers = {}, errorExtra = null) {
+export function sendOpenAiError(
+  res: ErrorResponseLike,
+  status: number,
+  message: unknown,
+  headers: Record<string, string> = {},
+  errorExtra: Record<string, unknown> | null = null,
+) {
   const extra = errorExtra && typeof errorExtra === 'object' ? errorExtra : {};
-  const body = {
+  const body: OpenAiErrorBody = {
     error: {
       message: String(message || '请求失败'),
       type: openAiErrorType(status),
@@ -136,7 +195,7 @@ export function sendOpenAiError(res, status, message, headers = {}, errorExtra =
   };
   if (res.headersSent) {
     if (!res.writableEnded) {
-      res.write(`data: ${JSON.stringify(body)}\n\ndata: [DONE]\n\n`);
+      (res as ErrorResponseWriter).write(`data: ${JSON.stringify(body)}\n\ndata: [DONE]\n\n`);
       res.end();
     }
     return;

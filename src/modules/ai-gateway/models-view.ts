@@ -3,31 +3,112 @@ import { aiBillingScopeForRow } from '../../shared/ai/models.js';
 import { resolveAggregateTargets, resolveTargetRow } from '../../shared/ai/aggregate-targets.js';
 import { isPlainObject } from '../../shared/object.js';
 import { sendAnthropicError } from './errors.js';
+import type { AiModelResource, AiModelRow } from '../../types/ai.js';
 
 /*
  * 模型列表/信息纯视图（B5a）：资源查找与“是否有启用密钥”由调用方注入，
  * 本文件不 import db/upstream-keys。
  */
 
+/** 聚合视图：b5a 网关运行时传入的只读字段子集。 */
+interface AggregateView {
+  config?: unknown;
+  slug?: string;
+  name?: string;
+  enabled?: unknown;
+}
+
+/** 资源视图：lookupResource 注入值在网关内实际读取的字段。 */
+interface ResourceView {
+  kind?: unknown;
+  id?: unknown;
+  ai?: AiModelResource;
+  name?: unknown;
+  enabled?: unknown;
+}
+
+type LookupResource = (id: number) => unknown;
+type HasEnabledKey = (resourceId: unknown) => unknown;
+type AggregateTarget = ReturnType<typeof resolveAggregateTargets>['targets'][number];
+
+interface ResolvedTargetEntry {
+  target: AggregateTarget;
+  resource: ResourceView;
+  row: AiModelRow;
+  mode: string;
+}
+
+/** 目标视角内部模型项（编辑/预览/测试用）。 */
+interface AggregateModelView {
+  id: unknown;
+  name: unknown;
+  protocol: unknown;
+  enabled: boolean;
+  hasKey: boolean;
+  auth: string;
+  priority: number;
+  weight: number;
+  targetType: string;
+  model: string;
+  endpointTypes: string[];
+  modelType: string;
+  capabilities: string[];
+  pricingUnit: string;
+}
+
+/** /v1/models 公开模型项。 */
+interface GatewayModelOutput {
+  type: 'model';
+  object: 'model';
+  id: string;
+  display_name: unknown;
+  created_at: string;
+  created: number;
+  owned_by: string;
+  supported_endpoint_types: string[];
+  model_type: string;
+  capabilities: string[];
+}
+
+interface ModelResponseLike {
+  headersSent: boolean;
+  writableEnded: boolean;
+  writeHead(statusCode: number, headers: Record<string, string>): unknown;
+  end(chunk?: string): unknown;
+}
+
 /** 目标视图：逐项解析到 {resource,row}；失效目标跳过（统计接口另有计数）。 */
-export function resolvedAggregateTargets(aggregate, lookupResource) {
-  const resolved = resolveAggregateTargets(aggregate?.config, lookupResource);
-  const entries = [];
+export function resolvedAggregateTargets(
+  aggregate: AggregateView | null | undefined,
+  lookupResource: LookupResource,
+) {
+  const resolved = resolveAggregateTargets(
+    // 边界：网关运行时注入的资源查找器返回 b3b 资源视图；下游按 ResourceView 只读字段使用。
+    aggregate?.config,
+    lookupResource as (resourceId: number) => ResourceView | null | undefined,
+  );
+  const entries: ResolvedTargetEntry[] = [];
   for (const target of resolved.targets) {
-    const resource = lookupResource(target.resourceId);
+    const resource = lookupResource(target.resourceId) as ResourceView | null | undefined;
     const hit = resolveTargetRow(target, resource);
     if (!hit.ok) continue;
-    entries.push({ target, resource, row: hit.row, mode: resolved.mode });
+    // hit.ok 由 resolveTargetRow 保证 resource 与 row 均已解析（与 base 解构同一对象）。
+    entries.push({
+      target,
+      resource: resource as ResourceView,
+      row: hit.row as AiModelRow,
+      mode: resolved.mode,
+    });
   }
   return { mode: resolved.mode, entries };
 }
 
-function endpointTypesOf(row) {
+function endpointTypesOf(row: AiModelRow | null | undefined) {
   const endpoints = Array.isArray(row?.effectiveEndpoints) ? row.effectiveEndpoints : [];
   return [...new Set(endpoints.map((endpoint) => endpoint.type).filter(Boolean))];
 }
 
-function hasUsableKey(resource, hasEnabledKey) {
+function hasUsableKey(resource: ResourceView, hasEnabledKey: HasEnabledKey) {
   const ai = resource?.ai || {};
   return (
     normalizeAiAuthMode(ai.auth) === 'none' ||
@@ -37,7 +118,11 @@ function hasUsableKey(resource, hasEnabledKey) {
 }
 
 /** 目标视角的内部模型视图（编辑/预览/测试用）；不进入 /info。 */
-export function listAiAggregateModels(aggregate, lookupResource, hasEnabledKey) {
+export function listAiAggregateModels(
+  aggregate: AggregateView | null | undefined,
+  lookupResource: LookupResource,
+  hasEnabledKey: HasEnabledKey,
+) {
   const { entries } = resolvedAggregateTargets(aggregate, lookupResource);
   return entries.flatMap(({ target, resource, row }) => {
     const ai = resource.ai || {};
@@ -52,7 +137,7 @@ export function listAiAggregateModels(aggregate, lookupResource, hasEnabledKey) 
       weight: target.weight,
       targetType: row.effectiveType,
     };
-    return row.mappings.map((mapping) => ({
+    return row.mappings.map((mapping): AggregateModelView => ({
       ...base,
       model: mapping,
       endpointTypes: endpointTypesOf(row),
@@ -64,18 +149,31 @@ export function listAiAggregateModels(aggregate, lookupResource, hasEnabledKey) 
   });
 }
 
+interface GatewayModelItem {
+  displayName: unknown;
+  endpointTypes: string[];
+  modelType: string;
+}
+
 /**
  * /v1/models：资源启用 + 行启用 + 有可用密钥的目标行的全部 mappings；
  * 同一 mapping 跨目标合并 supported_endpoint_types；不按入站类型过滤。
  */
-export function gatewayModelList(aggregate, lookupResource, hasEnabledKey) {
+export function gatewayModelList(
+  aggregate: AggregateView | null | undefined,
+  lookupResource: LookupResource,
+  hasEnabledKey: HasEnabledKey,
+) {
   const { entries } = resolvedAggregateTargets(aggregate, lookupResource);
-  const grouped = new Map();
+  const grouped = new Map<string, GatewayModelItem>();
   for (const { resource, row } of entries) {
     if (!resource.enabled || !row.enabled || !row.model) continue;
     if (!hasUsableKey(resource, hasEnabledKey)) continue;
     const endpointTypes = endpointTypesOf(row);
-    const types = endpointTypes.length ? endpointTypes : [resource.ai?.protocol || 'anthropic'];
+    const types: string[] = endpointTypes.length
+      ? endpointTypes
+      : // 边界：协议配置值按字符串进入公开字段（与 base 的 JSON 序列化结果一致）。
+        [(resource.ai?.protocol || 'anthropic') as string];
     for (const mapping of row.mappings) {
       const existing = grouped.get(mapping);
       if (existing) {
@@ -91,7 +189,7 @@ export function gatewayModelList(aggregate, lookupResource, hasEnabledKey) {
       });
     }
   }
-  return [...grouped.entries()].map(([id, item]) => ({
+  return [...grouped.entries()].map(([id, item]): GatewayModelOutput => ({
     type: 'model',
     object: 'model',
     id,
@@ -105,7 +203,12 @@ export function gatewayModelList(aggregate, lookupResource, hasEnabledKey) {
   }));
 }
 
-export function sendModels(res, aggregate, lookupResource, hasEnabledKey) {
+export function sendModels(
+  res: ModelResponseLike,
+  aggregate: AggregateView | null | undefined,
+  lookupResource: LookupResource,
+  hasEnabledKey: HasEnabledKey,
+) {
   const data = gatewayModelList(aggregate, lookupResource, hasEnabledKey);
   res.writeHead(200, {
     'content-type': 'application/json; charset=utf-8',
@@ -123,8 +226,14 @@ export function sendModels(res, aggregate, lookupResource, hasEnabledKey) {
 }
 
 /** 处理 GET /ai/<slug>/v1/models/{id}，与列表共用同一份过滤与字段。 */
-export function sendModel(res, aggregate, rawModelId, lookupResource, hasEnabledKey) {
-  let modelId;
+export function sendModel(
+  res: ModelResponseLike,
+  aggregate: AggregateView | null | undefined,
+  rawModelId: unknown,
+  lookupResource: LookupResource,
+  hasEnabledKey: HasEnabledKey,
+) {
+  let modelId: string;
   try {
     modelId = decodeURIComponent(String(rawModelId || ''));
   } catch {
@@ -146,7 +255,7 @@ export function sendModel(res, aggregate, rawModelId, lookupResource, hasEnabled
 }
 
 /** 按入站类型给出公开入口；一个聚合可同时暴露多类入口。 */
-const GATEWAY_TYPE_ENDPOINTS = {
+const GATEWAY_TYPE_ENDPOINTS: Record<string, Array<[string, string]>> = {
   chat: [
     ['messages', '/v1/messages'],
     ['chat_completions', '/v1/chat/completions'],
@@ -178,10 +287,14 @@ const GATEWAY_TYPE_ORDER = [
  * 返回 mode/targets 对外名与类型/入口与鉴权；不返回 priority/weight/
  * 健康/冷却/内部资源 id/token；scene 不再出现在公开输出。
  */
-export function sendGatewayInfo(res, aggregate, lookupResource) {
+export function sendGatewayInfo(
+  res: ModelResponseLike,
+  aggregate: AggregateView,
+  lookupResource: LookupResource,
+) {
   const { mode, entries } = resolvedAggregateTargets(aggregate, lookupResource);
   const types = new Set(entries.map(({ target }) => target.type));
-  const endpoints = {};
+  const endpoints: Record<string, string> = {};
   for (const type of GATEWAY_TYPE_ORDER) {
     if (!types.has(type)) continue;
     for (const [key, path] of GATEWAY_TYPE_ENDPOINTS[type]) {

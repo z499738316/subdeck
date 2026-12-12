@@ -446,6 +446,40 @@ const MIGRATED_B6A_TS = [
   'src/modules/b6a/public/tvbox-builder.ts',
   'src/modules/b6a/public/util.ts',
 ];
+// 批次 10b：ai-gateway 字典序前 31 个 .js → .ts（部分迁移，其余 31 个仍为 10c 传递 JS）。
+const MIGRATED_AI_GATEWAY_TS = [
+  'src/modules/ai-gateway/abort-tracker.ts',
+  'src/modules/ai-gateway/b3c-admin/service.ts',
+  'src/modules/ai-gateway/constants.ts',
+  'src/modules/ai-gateway/core.ts',
+  'src/modules/ai-gateway/errors.ts',
+  'src/modules/ai-gateway/handlers/chat.ts',
+  'src/modules/ai-gateway/handlers/count-tokens.ts',
+  'src/modules/ai-gateway/handlers/images.ts',
+  'src/modules/ai-gateway/handlers/messages.ts',
+  'src/modules/ai-gateway/handlers/responses.ts',
+  'src/modules/ai-gateway/handlers/speech.ts',
+  'src/modules/ai-gateway/handlers/transcription.ts',
+  'src/modules/ai-gateway/handlers/video.ts',
+  'src/modules/ai-gateway/http.ts',
+  'src/modules/ai-gateway/internal/candidates-common.ts',
+  'src/modules/ai-gateway/internal/error-payload.ts',
+  'src/modules/ai-gateway/internal/http-primitives.ts',
+  'src/modules/ai-gateway/internal/nonchat-candidates.ts',
+  'src/modules/ai-gateway/internal/test-probes.ts',
+  'src/modules/ai-gateway/internal/upstream-fetch.ts',
+  'src/modules/ai-gateway/models-view.ts',
+  'src/modules/ai-gateway/protocol/metrics.ts',
+  'src/modules/ai-gateway/protocol/report-once.ts',
+  'src/modules/ai-gateway/protocol/thinking.ts',
+  'src/modules/ai-gateway/protocol/validate.ts',
+  'src/modules/ai-gateway/providers/audio-duration.ts',
+  'src/modules/ai-gateway/providers/nonchat-io.ts',
+  'src/modules/ai-gateway/providers/tts/build-request.ts',
+  'src/modules/ai-gateway/providers/tts/collect-stream.ts',
+  'src/modules/ai-gateway/providers/tts/collect-volc.ts',
+  'src/modules/ai-gateway/providers/tts/collect.ts',
+];
 MIGRATED_MODULE_TS.push(
   ...MIGRATED_LOGS_PROFILE_TS,
   ...MIGRATED_HOLIDAY_TS,
@@ -455,6 +489,7 @@ MIGRATED_MODULE_TS.push(
   ...MIGRATED_B5A_TS,
   ...MIGRATED_B5B_TS,
   ...MIGRATED_B6A_TS,
+  ...MIGRATED_AI_GATEWAY_TS,
 );
 
 test('B7：旧入口/旧 HTTP/旧 DB 文件全部不存在；server.ts 只保留 Fastify 默认入口', () => {
@@ -481,8 +516,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    339,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e 的 339 个 modules .ts 必须全部被扫描',
+    370,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b 的 370 个 modules .ts 必须全部被扫描',
   );
   assertHttpFamiliesScanned(scanned);
   for (const rel of MIGRATED_INFRA_COMPOSITION_ENTRY_TS) {

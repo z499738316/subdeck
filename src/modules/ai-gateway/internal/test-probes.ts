@@ -1,9 +1,10 @@
 import { NONCHAT_TIMEOUTS } from '../constants.js';
 import { AiUpstreamError } from '../errors.js';
 import { isNonStreamErrorPayload } from './error-payload.js';
+import type { AiJsonObject } from '../../../types/ai.js';
 
 /** 内置 0.5 秒静音 WAV，供 ASR 类型化连接测试使用；不落盘、不写日志。 */
-export function buildSilentWav(seconds = 0.5, sampleRate = 8000) {
+export function buildSilentWav(seconds: unknown = 0.5, sampleRate: number = 8000) {
   const safeSeconds = Math.max(0.1, Math.min(600, Number(seconds) || 0.5));
   const samples = Math.max(1, Math.round(safeSeconds * sampleRate));
   const dataSize = samples * 2;
@@ -26,7 +27,7 @@ export function buildSilentWav(seconds = 0.5, sampleRate = 8000) {
 
 const TEST_MULTIPART_BOUNDARY = '----subdeck-connection-test';
 
-function buildTranscriptionProbe(model) {
+function buildTranscriptionProbe(model: unknown) {
   const safeModel = String(model || '').replace(/[\r\n]/g, '');
   const wav = buildSilentWav(0.5);
   return {
@@ -42,7 +43,7 @@ function buildTranscriptionProbe(model) {
   };
 }
 
-function typedProbe(semantic, model, typeConfig) {
+function typedProbe(semantic: unknown, model: unknown, typeConfig: unknown) {
   void typeConfig;
   switch (semantic) {
     case 'embeddings':
@@ -66,8 +67,8 @@ function typedProbe(semantic, model, typeConfig) {
   }
 }
 
-function validateTypedProbe(semantic, text) {
-  let data;
+function validateTypedProbe(semantic: unknown, text: string) {
+  let data: unknown;
   try {
     data = JSON.parse(text);
   } catch {
@@ -88,8 +89,10 @@ function validateTypedProbe(semantic, text) {
       retryable: false,
     });
   }
+  // 边界：上游 JSON（不可信）；对象守卫之后按本地视图读取。
+  const payload = data as AiJsonObject;
   if (semantic === 'embeddings') {
-    if (!Array.isArray(data.data) && !Array.isArray(data.embeddings)) {
+    if (!Array.isArray(payload.data) && !Array.isArray(payload.embeddings)) {
       throw new AiUpstreamError('上游响应缺少向量数组，可能不是 Embeddings 接口', {
         status: 502,
         retryable: false,
@@ -98,7 +101,7 @@ function validateTypedProbe(semantic, text) {
     return;
   }
   if (semantic === 'jina-rerank') {
-    if (!Array.isArray(data.results)) {
+    if (!Array.isArray(payload.results)) {
       throw new AiUpstreamError('上游响应缺少 results，可能不是 Rerank 接口', {
         status: 502,
         retryable: false,
@@ -107,7 +110,7 @@ function validateTypedProbe(semantic, text) {
     return;
   }
   if (semantic === 'moderation') {
-    if (!Array.isArray(data.results)) {
+    if (!Array.isArray(payload.results)) {
       throw new AiUpstreamError('上游响应缺少 results，可能不是 Moderation 接口', {
         status: 502,
         retryable: false,
@@ -135,7 +138,7 @@ const TTS_TEST_AUDIO_FAILURE_CODES = {
 };
 
 /** 测试连接的最小请求体：不同端点语义使用各自的协议形状。 */
-function testEndpointBody(semantic, model) {
+function testEndpointBody(semantic: unknown, model: unknown) {
   if (semantic === 'openai-response-compact') return { model, input: 'ping' };
   if (semantic === 'openai-response') {
     return { model, input: 'ping', max_output_tokens: 16 };
@@ -148,7 +151,7 @@ function testEndpointBody(semantic, model) {
 }
 
 /** 按端点语义校验测试响应，确认地址与协议类型匹配。 */
-function validateTestResponse(semantic, contentType, text) {
+function validateTestResponse(semantic: unknown, contentType: string, text: string) {
   if (
     contentType.includes('text/event-stream') ||
     text.trimStart().startsWith('event:') ||

@@ -8,16 +8,53 @@
 /** 低于这个 max_tokens 就补 thinking.disabled，避免思考耗光预算后返回空内容。 */
 const DEFAULT_MIN_MAX_TOKENS = 1024;
 
-function hasForcedToolChoice(body) {
+/** settings 注入的 thinking 配置视图；字段来自动态配置，读取方自行收窄。 */
+interface ThinkingConfigView {
+  override?: unknown;
+  mode?: unknown;
+  minMaxTokens?: unknown;
+}
+
+interface NormalizedThinkingConfig {
+  override: string;
+  mode: string;
+  minMaxTokens: number;
+}
+
+interface ToolChoiceView {
+  type?: unknown;
+}
+
+/** 上游请求体里本函数读取的字段（其余字段原样保留）。 */
+interface ThinkingBodyView {
+  max_tokens?: unknown;
+  tool_choice?: ToolChoiceView | null;
+  thinking?: unknown;
+}
+
+interface ThinkingAiView {
+  protocol?: unknown;
+  thinkingPolicy?: unknown;
+}
+
+interface ClientBodyView {
+  thinking?: unknown;
+}
+
+function hasForcedToolChoice(body: ThinkingBodyView | null | undefined) {
   const choice = body?.tool_choice;
   return (
     !!choice && typeof choice === 'object' && (choice.type === 'any' || choice.type === 'tool')
   );
 }
 
-function normalizeThinkingConfig(value) {
-  const config = value && typeof value === 'object' ? value : {};
-  const override = ['always', 'never', 'none'].includes(config.override) ? config.override : 'none';
+function normalizeThinkingConfig(value: unknown): NormalizedThinkingConfig {
+  // 边界：settings 注入值；非对象按空配置处理（与 base 相同）。
+  const config = value && typeof value === 'object' ? (value as ThinkingConfigView) : {};
+  const override =
+    typeof config.override === 'string' && ['always', 'never', 'none'].includes(config.override)
+      ? config.override
+      : 'none';
   const mode = config.mode === 'passthrough' ? 'passthrough' : 'off';
   const rawMin = Number(config.minMaxTokens);
   const minMaxTokens =
@@ -31,12 +68,12 @@ function normalizeThinkingConfig(value) {
  * 客户端显式 thinking 永不覆盖；返回新对象表示发生了注入（引用相等用于重试判定）。
  */
 export function withDefaultThinkingDisabled(
-  upstreamBody,
-  ai,
-  inbound,
-  clientBody,
-  upstreamWire = ai?.protocol,
-  readThinking = null,
+  upstreamBody: ThinkingBodyView,
+  ai: ThinkingAiView | null | undefined,
+  inbound: unknown,
+  clientBody: ClientBodyView | null | undefined,
+  upstreamWire: unknown = ai?.protocol,
+  readThinking: (() => unknown) | null = null,
 ) {
   if (upstreamWire !== 'anthropic') return upstreamBody;
   if (
@@ -64,6 +101,7 @@ export function withDefaultThinkingDisabled(
   if (config.minMaxTokens === 0) return upstreamBody;
   const maxTokens = upstreamBody?.max_tokens;
   if (
+    typeof maxTokens === 'number' &&
     Number.isInteger(maxTokens) &&
     maxTokens >= config.minMaxTokens &&
     !hasForcedToolChoice(upstreamBody)

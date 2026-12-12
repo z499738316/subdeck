@@ -21,10 +21,94 @@ import {
   upstreamRedactValues,
   upstreamSecretCandidates,
 } from './http-primitives.js';
+import type { AiModelResource } from '../../../types/ai.js';
 
-function createUpstreamAbort(timeoutMs, signal) {
+/** 出站 init 的本地视窗：在统一出站 seam 上补 redirect（运行期由 outboundFetch 透传）。 */
+interface FetchInit {
+  method: string;
+  headers: Record<string, string>;
+  body?: unknown;
+  redirect: 'manual';
+  signal: AbortSignal;
+}
+
+/** 出站 fetch seam：默认 outboundFetch，测试可注入等价实现。 */
+type FetchImpl = (input: unknown, init: FetchInit) => Promise<Response>;
+
+/** 上游密钥标识观测 seam：只允许 { id, name } 两个字段。 */
+interface UpstreamKeyInfo {
+  id?: unknown;
+  name?: unknown;
+}
+
+interface AbortState {
+  timedOut: boolean;
+}
+
+interface FetchWithAbortOptions {
+  timer: ReturnType<typeof setTimeout>;
+  state: AbortState;
+  signal?: AbortSignal | null;
+  keyInfo?: UpstreamKeyInfo | null;
+  fetchImpl?: FetchImpl | null;
+}
+
+interface FailureOptions {
+  apiKey: string | null | undefined;
+  redactValues: string[];
+}
+
+interface RawFailureOptions extends FailureOptions {
+  authFailureHint: string | null | undefined;
+  badGatewayStatuses: unknown;
+  statusMap: Record<string, unknown> | null | undefined;
+}
+
+interface FailureStatusOptions {
+  badGatewayStatuses: unknown;
+  statusMap: Record<string, unknown> | null | undefined;
+}
+
+interface FetchAiUpstreamOptions {
+  ai: AiModelResource;
+  apiKey: string | null | undefined;
+  body: unknown;
+  stream: unknown;
+  clientHeaders?: Record<string, string | string[] | undefined>;
+  signal?: AbortSignal | null;
+  timeoutMs?: unknown;
+  endpoint?: string;
+  endpointPath?: string;
+  method?: unknown;
+  wire?: unknown;
+  keyInfo?: UpstreamKeyInfo | null;
+  fetchImpl?: FetchImpl | null;
+}
+
+interface FetchAiUpstreamRawOptions {
+  ai: AiModelResource;
+  apiKey: string | null | undefined;
+  body?: unknown;
+  contentType?: string;
+  clientHeaders?: Record<string, string | string[] | undefined>;
+  signal?: AbortSignal | null;
+  timeoutMs?: unknown;
+  endpointPath?: string;
+  method?: unknown;
+  maxResponseBytes?: number;
+  accept?: string;
+  headers?: Record<string, unknown> | null;
+  authorization?: unknown;
+  authFailureHint?: string;
+  badGatewayStatuses?: unknown;
+  statusMap?: Record<string, unknown> | null;
+  keyInfo?: UpstreamKeyInfo | null;
+  fetchImpl?: FetchImpl | null;
+}
+
+function createUpstreamAbort(timeoutMs: unknown, signal: AbortSignal | null | undefined) {
   const controller = new AbortController();
-  const state = { timedOut: false };
+  const state: AbortState = { timedOut: false };
   const timer = setTimeout(
     () => {
       state.timedOut = true;
@@ -44,7 +128,9 @@ function createUpstreamAbort(timeoutMs, signal) {
 }
 
 /** 生命周期观测失败不能影响上游请求本身。 */
-function notifyAbortTracker(notify) {
+function notifyAbortTracker(
+  notify: (tracker: NonNullable<ReturnType<typeof activeAbortTracker>>) => void,
+) {
   try {
     const tracker = activeAbortTracker();
     if (tracker) notify(tracker);
@@ -54,11 +140,11 @@ function notifyAbortTracker(notify) {
 }
 
 async function fetchWithAbort(
-  url,
-  options,
-  { timer, state, signal, keyInfo = null, fetchImpl = null },
+  url: URL,
+  options: FetchInit,
+  { timer, state, signal, keyInfo = null, fetchImpl = null }: FetchWithAbortOptions,
 ) {
-  let response;
+  let response: Response;
   try {
     // 真正调用 fetch 前记录本次密钥标识与尝试次数；收到响应头即记状态（含失败状态）。
     notifyAbortTracker((tracker) => {
@@ -85,7 +171,7 @@ async function fetchWithAbort(
   return response;
 }
 
-async function assertNoRedirect(response) {
+async function assertNoRedirect(response: Response) {
   if (response.status < 300 || response.status >= 400) return;
   await readLimitedText(response, 1024, { timeoutMs: ERROR_BODY_TIMEOUT_MS }).catch(() => '');
   throw new AiUpstreamError('上游返回重定向，请直接填写最终接口地址', {
@@ -95,7 +181,7 @@ async function assertNoRedirect(response) {
   });
 }
 
-async function assertDeclaredSize(response, maxBytes, message) {
+async function assertDeclaredSize(response: Response, maxBytes: number, message: string) {
   const declared = Number(response.headers.get('content-length') || 0);
   if (declared <= maxBytes) return;
   await response.body?.cancel().catch(() => {});
@@ -106,7 +192,10 @@ async function assertDeclaredSize(response, maxBytes, message) {
   });
 }
 
-async function throwJsonUpstreamFailure(response, { apiKey, redactValues }) {
+async function throwJsonUpstreamFailure(
+  response: Response,
+  { apiKey, redactValues }: FailureOptions,
+) {
   if (response.ok) return;
   const text = await readLimitedText(response, ERROR_BODY_LIMIT, {
     timeoutMs: ERROR_BODY_TIMEOUT_MS,
@@ -143,7 +232,7 @@ export async function fetchAiUpstream({
   wire = ai?.protocol,
   keyInfo = null,
   fetchImpl = null,
-}) {
+}: FetchAiUpstreamOptions) {
   const url = buildUpstreamUrl(ai, endpoint, endpointPath);
   const redactValues = upstreamRedactValues(ai, url);
   const target = await guardUpstreamUrl(ai, url);
@@ -173,7 +262,10 @@ export async function fetchAiUpstream({
 }
 
 /** 非对话状态映射：适配器 statusMap > badGatewayStatuses > 通用 4xx 保留。 */
-function rawFailureStatus(response, { badGatewayStatuses, statusMap }) {
+function rawFailureStatus(
+  response: Response,
+  { badGatewayStatuses, statusMap }: FailureStatusOptions,
+) {
   const forceBadGateway =
     Array.isArray(badGatewayStatuses) && badGatewayStatuses.includes(response.status);
   if (statusMap && Object.hasOwn(statusMap, response.status)) {
@@ -183,14 +275,14 @@ function rawFailureStatus(response, { badGatewayStatuses, statusMap }) {
 }
 
 /** 429 尽量透传上游 Retry-After；只接受单行短值，避免头注入。 */
-function rawRetryHeaders(response, mappedStatus) {
+function rawRetryHeaders(response: Response, mappedStatus: number) {
   const retryAfter = safeRetryAfter(response.headers.get('retry-after'));
   return mappedStatus === 429 && retryAfter ? { 'retry-after': retryAfter } : null;
 }
 
 async function throwRawUpstreamFailure(
-  response,
-  { apiKey, redactValues, authFailureHint, badGatewayStatuses, statusMap },
+  response: Response,
+  { apiKey, redactValues, authFailureHint, badGatewayStatuses, statusMap }: RawFailureOptions,
 ) {
   if (response.ok) return;
   const text = await readLimitedText(response, ERROR_BODY_LIMIT, {
@@ -233,7 +325,7 @@ export async function fetchAiUpstreamRaw({
   statusMap = null,
   keyInfo = null,
   fetchImpl = null,
-}) {
+}: FetchAiUpstreamRawOptions) {
   void clientHeaders;
   const url = buildUpstreamUrl(ai, 'messages', endpointPath);
   const redactValues = upstreamRedactValues(ai, url);

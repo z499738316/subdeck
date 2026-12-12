@@ -19,10 +19,73 @@ import {
   releaseTtsReader,
 } from './collect-stream.js';
 import { collectVolcTtsAudio } from './collect-volc.js';
+/** 读取结果与 Web ReadableStream 的 ReadableStreamReadResult 同形（避免新增内置模块 import）。 */
+type TtsChunkResult =
+  { done: false; value: Uint8Array } | { done: true; value: Uint8Array | undefined };
 
-async function readTtsJson(response, label, timeoutMs) {
+interface TtsResponseBody {
+  getReader?: () => {
+    read(): Promise<TtsChunkResult>;
+    cancel(): Promise<unknown>;
+    releaseLock?(): void;
+  };
+  [Symbol.asyncIterator]?: () => AsyncIterator<Uint8Array>;
+}
+interface TtsResponseLike {
+  headers: { get(name: string): string | null };
+  body?: TtsResponseBody | null;
+}
+interface TtsResolvedRequest {
+  format: string;
+  characters: number;
+}
+interface TtsCollectedAudio {
+  kind: 'audio';
+  audio: Buffer;
+  bytes: number;
+  contentType: string;
+  characters: number;
+}
+interface TtsJsonPayload {
+  code?: unknown;
+  message?: unknown;
+  data?: { audio?: unknown } | null;
+  base_resp?: { status_code?: unknown; status_msg?: unknown } | null;
+  extra_info?: { usage_characters?: unknown } | null;
+}
+interface TtsBinaryReadInput {
+  label: string;
+  readable: ReturnType<typeof openTtsReadable>;
+  signal: AbortSignal | null | undefined;
+  timeout: ReturnType<typeof createResponseTimeout>;
+  state: { chunks: Buffer[]; total: number };
+  maxAudioBytes: number;
+  cancelBody: () => Promise<void>;
+}
+interface TtsBinaryCollectInput {
+  label: string;
+  response: TtsResponseLike;
+  resolved: TtsResolvedRequest;
+  signal?: AbortSignal | null;
+  timeoutMs?: number;
+  maxAudioBytes?: number;
+}
+
+interface TtsProviderCollectInput {
+  provider: string;
+  response: TtsResponseLike;
+  resolved: TtsResolvedRequest;
+  signal?: AbortSignal | null;
+  timeoutMs?: number;
+}
+
+async function readTtsJson(
+  response: TtsResponseLike,
+  label: string,
+  timeoutMs: number | undefined,
+): Promise<TtsJsonPayload> {
   const text = await readResponseText(response, TTS_MAX_RESPONSE_BYTES, { timeoutMs });
-  let payload;
+  let payload: unknown;
   try {
     payload = JSON.parse(text);
   } catch {
@@ -39,10 +102,10 @@ async function readTtsJson(response, label, timeoutMs) {
       ttsAudioFailure: 'invalid',
     });
   }
-  return payload;
+  return payload as TtsJsonPayload;
 }
 
-function ttsBusinessStatus(message) {
+function ttsBusinessStatus(message: unknown): number {
   const text = String(message || '');
   if (/余额|balance|欠费|arrear/i.test(text)) return 502;
   if (/quota|concurren|rate.?limit|qps|并发|限流|频率|配额/i.test(text)) return 429;
@@ -63,7 +126,7 @@ function ttsBusinessStatus(message) {
   return 502;
 }
 
-function ttsBusinessError(label, code, message) {
+function ttsBusinessError(label: string, code: unknown, message: unknown): AiUpstreamError {
   const status = ttsBusinessStatus(message);
   return new AiUpstreamError(`${label} 上游返回错误（code ${String(code).slice(0, 32)}）`, {
     status,
@@ -71,7 +134,7 @@ function ttsBusinessError(label, code, message) {
   });
 }
 
-function decodeTtsHexAudio(value, label) {
+function decodeTtsHexAudio(value: unknown, label: string): Buffer {
   const text = typeof value === 'string' ? value.trim() : '';
   if (!text || text.length % 2 !== 0 || !/^[0-9a-fA-F]+$/.test(text)) {
     throw new AiUpstreamError(`${label} 返回了非法的音频数据`, {
@@ -84,7 +147,7 @@ function decodeTtsHexAudio(value, label) {
 }
 
 /** 上游 content-type 是否可视为音频；显式 JSON/HTML/文本按 200 非音频处理。 */
-function ttsIsAudioContentType(value) {
+function ttsIsAudioContentType(value: unknown): boolean {
   const type = String(value || '')
     .split(';')[0]
     .trim()
@@ -95,17 +158,16 @@ function ttsIsAudioContentType(value) {
 
 async function readTtsBinaryChunks({
   label,
-  reader,
-  iterator,
+  readable,
   signal,
   timeout,
   state,
   maxAudioBytes,
   cancelBody,
-}) {
+}: TtsBinaryReadInput): Promise<void> {
   while (true) {
     if (signal?.aborted) throw new HttpError(499, '客户端已断开');
-    const next = reader ? reader.read() : iterator.next();
+    const next = readable.reader ? readable.reader.read() : readable.iterator.next();
     const step = timeout.promise ? await Promise.race([next, timeout.promise]) : await next;
     // reader.cancel() 可能让挂起的 read 先以 done=true 落地；超时标记优先。
     if (timeout.timedOut) throw timeout.error();
@@ -123,7 +185,21 @@ async function readTtsBinaryChunks({
   }
 }
 
-function finishTtsBinaryResponse({ label, response, resolved, signal, state, contentTypeHeader }) {
+function finishTtsBinaryResponse({
+  label,
+  response,
+  resolved,
+  signal,
+  state,
+  contentTypeHeader,
+}: {
+  label: string;
+  response: TtsResponseLike;
+  resolved: TtsResolvedRequest;
+  signal: AbortSignal | null | undefined;
+  state: { chunks: Buffer[]; total: number };
+  contentTypeHeader: string;
+}): TtsCollectedAudio {
   if (signal?.aborted) throw new HttpError(499, '客户端已断开');
   if (state.total === 0) {
     throw new AiUpstreamError(`${label} 未返回音频数据`, {
@@ -161,7 +237,7 @@ async function collectTtsBinaryResponse({
   signal,
   timeoutMs = NONCHAT_TIMEOUTS.tts,
   maxAudioBytes = TTS_MAX_AUDIO_BYTES,
-}) {
+}: TtsBinaryCollectInput): Promise<TtsCollectedAudio> {
   assertTtsResponseBody(response, `${label} 未返回响应内容`);
   const contentTypeHeader = String(response.headers.get('content-type') || '');
   if (!ttsIsAudioContentType(contentTypeHeader)) {
@@ -172,11 +248,15 @@ async function collectTtsBinaryResponse({
       ttsAudioFailure: 'invalid',
     });
   }
-  const { reader, iterator } = openTtsReadable(response, `${label} 未返回可读响应内容`);
-  const cancelBody = async () => {
+  // 边界：assertTtsResponseBody 已保证 body 存在（与 base 同一调用顺序）。
+  const readable = openTtsReadable(
+    response as Parameters<typeof openTtsReadable>[0],
+    `${label} 未返回可读响应内容`,
+  );
+  const cancelBody = async (): Promise<void> => {
     try {
-      if (reader) await reader.cancel();
-      else await iterator.return?.();
+      if (readable.reader) await readable.reader.cancel();
+      else await readable.iterator.return?.();
     } catch {
       /* 已结束或已被取消 */
     }
@@ -188,12 +268,11 @@ async function collectTtsBinaryResponse({
       void cancelBody();
     },
   );
-  const state = { chunks: [], total: 0 };
+  const state: { chunks: Buffer[]; total: number } = { chunks: [], total: 0 };
   try {
     await readTtsBinaryChunks({
       label,
-      reader,
-      iterator,
+      readable,
       signal,
       timeout,
       state,
@@ -207,18 +286,26 @@ async function collectTtsBinaryResponse({
     throw new AiUpstreamError(`${label} 响应读取失败`, { status: 502, retryable: true });
   } finally {
     clearResponseTimeout(timeout);
-    releaseTtsReader(reader);
+    releaseTtsReader(readable.reader);
   }
   return finishTtsBinaryResponse({ label, response, resolved, signal, state, contentTypeHeader });
 }
 
-async function collectVolcV1Tts({ response, resolved, timeoutMs }) {
+async function collectVolcV1Tts({
+  response,
+  resolved,
+  timeoutMs,
+}: {
+  response: TtsResponseLike;
+  resolved: TtsResolvedRequest;
+  timeoutMs: number | undefined;
+}): Promise<TtsCollectedAudio> {
   const payload = await readTtsJson(response, '火山 v1 TTS', timeoutMs);
   const code = Number(payload.code);
   if (code !== VOLC_V1_SUCCESS_CODE) {
     throw ttsBusinessError('火山 v1 TTS', code, payload.message);
   }
-  const audioData = payload.data;
+  const audioData: unknown = payload.data;
   if (typeof audioData !== 'string' || !audioData.trim()) {
     // 缺失/空 data 属于“空音频”，不是“解码失败”。
     throw new AiUpstreamError('火山 v1 TTS 未返回音频数据', {
@@ -237,7 +324,15 @@ async function collectVolcV1Tts({ response, resolved, timeoutMs }) {
   };
 }
 
-async function collectMinimaxTts({ response, resolved, timeoutMs }) {
+async function collectMinimaxTts({
+  response,
+  resolved,
+  timeoutMs,
+}: {
+  response: TtsResponseLike;
+  resolved: TtsResolvedRequest;
+  timeoutMs: number | undefined;
+}): Promise<TtsCollectedAudio> {
   const payload = await readTtsJson(response, 'MiniMax TTS', timeoutMs);
   const baseResp = payload.base_resp;
   if (baseResp && typeof baseResp === 'object' && Number(baseResp.status_code) !== 0) {
@@ -281,7 +376,7 @@ export async function collectTtsProviderResponse({
   resolved,
   signal,
   timeoutMs = NONCHAT_TIMEOUTS.tts,
-}) {
+}: TtsProviderCollectInput): Promise<TtsCollectedAudio> {
   if (provider === 'openai' || provider === 'azure') {
     return collectTtsBinaryResponse({
       label: provider === 'azure' ? 'Azure TTS' : 'OpenAI TTS',

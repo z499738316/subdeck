@@ -1,12 +1,22 @@
 import { MAX_AUDIO_SECONDS } from '../constants.js';
 
+/** WAV fmt 块里参与自洽校验的字段（只读视图）。 */
+interface WavFormat {
+  audioFormat: number;
+  channels: number;
+  sampleRate: number;
+  byteRate: number;
+  blockAlign: number;
+  bitsPerSample: number;
+}
+
 /** 读取 WAV 头得到精确时长；非法、头字段不自洽或超出可信范围返回 0。 */
-export function estimateWavSeconds(buffer) {
+export function estimateWavSeconds(buffer: Buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 44) return 0;
   if (buffer.toString('ascii', 0, 4) !== 'RIFF') return 0;
   if (buffer.toString('ascii', 8, 12) !== 'WAVE') return 0;
   let offset = 12;
-  let fmt = null;
+  let fmt: WavFormat | null = null;
   let dataSize = 0;
   while (offset + 8 <= buffer.length) {
     const id = buffer.toString('ascii', offset, offset + 4);
@@ -58,7 +68,7 @@ export function estimateWavSeconds(buffer) {
  * MP3 CBR 时长估算：只解析首帧头与帧边界；VBR/Xing、损坏或非 Layer III
  * 一律返回 0，由调用方标记估算/未知，绝不按猜测值计费。
  */
-export function estimateMp3Seconds(buffer) {
+export function estimateMp3Seconds(buffer: Buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 4) return 0;
   let offset = 0;
   if (buffer.length >= 10 && buffer.toString('ascii', 0, 3) === 'ID3') {
@@ -117,7 +127,7 @@ export function estimateMp3Seconds(buffer) {
 }
 
 /** 上游 usage 秒数只接受 finite、正数、可信上限内的值。 */
-export function trustedAudioSeconds(value) {
+export function trustedAudioSeconds(value: unknown) {
   const seconds = Number(value);
   return Number.isFinite(seconds) && seconds > 0 && seconds <= MAX_AUDIO_SECONDS ? seconds : 0;
 }

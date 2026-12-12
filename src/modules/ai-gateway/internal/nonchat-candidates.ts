@@ -8,6 +8,17 @@ import {
   normalizeAiModelType,
 } from '../../../shared/ai/protocol/index.js';
 import { findEndpointByTypes } from './candidates-common.js';
+import type { AiModelResource } from '../../../types/ai.js';
+
+/** 资源视图：网关注入的资源对象里本文件读取的 ai 字段。 */
+interface ResourceAiView {
+  ai?: AiModelResource | null;
+}
+
+/** 非对话入口元数据行（NONCHAT_ENTRIES 元素）。 */
+interface NonChatEntryView {
+  modelTypes: ReadonlyArray<unknown>;
+}
 
 export const NONCHAT_ENTRIES = {
   embeddings: { modelTypes: ['embedding'], endpointType: 'embeddings', label: '向量' },
@@ -25,13 +36,13 @@ export const NONCHAT_ENTRIES = {
 };
 
 /** 资源级有效模型类型（行 type 为空时继承资源 ai.modelType，再回退端点推断）。 */
-export function resourceModelType(resource) {
+export function resourceModelType(resource: ResourceAiView | null | undefined) {
   const ai = resource?.ai || {};
   return ai.modelType ? normalizeAiModelType(ai.modelType) : inferAiModelType(ai);
 }
 
 export { findEndpointByTypes };
 
-export function nonChatTypeLabel(entry) {
+export function nonChatTypeLabel(entry: NonChatEntryView) {
   return entry.modelTypes.map((type) => aiModelTypeInfo(type)?.short || type).join('/');
 }

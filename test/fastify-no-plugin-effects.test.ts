@@ -93,7 +93,7 @@ function assertContractsScanned(scanned: Set<string>) {
 }
 
 function assertModules4aScanned(scanned: Set<string>) {
-  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b/mcp 递归 47 + b6a 递归 22 个 .ts 必须全部进入扫描集合。
+  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b/mcp 递归 47 + b6a 递归 22 + ai-gateway 31 个 .ts 必须全部进入扫描集合。
   for (const [dir, expected] of [
     ['auth', 10],
     ['settings', 9],
@@ -107,6 +107,7 @@ function assertModules4aScanned(scanned: Set<string>) {
     ['b5a', 10],
     ['b5b/mcp', 47],
     ['b6a', 22],
+    ['ai-gateway', 31],
   ]) {
     const moduleTs = [...scanned]
       .filter(

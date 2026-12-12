@@ -7,13 +7,46 @@ import {
 import { assertSafeUrl } from '../../tvbox/core/index.js';
 import { AiUpstreamError } from '../errors.js';
 import { ERROR_BODY_LIMIT, GATEWAY_USER_AGENT, MAX_UPSTREAM_BYTES } from '../constants.js';
+import type { AiModelResource } from '../../../types/ai.js';
+
+/** 上游响应读取 seam：真实 Response 与测试注入对象都按 body.getReader 形状使用。 */
+interface UpstreamBodyReader {
+  read(): Promise<ReadableStreamReadResult<Uint8Array>>;
+  cancel(): Promise<unknown>;
+  releaseLock?(): void;
+}
+
+interface UpstreamResponseLike {
+  body?: { getReader(): UpstreamBodyReader } | null;
+}
+
+interface ReadTextOptions {
+  timeoutMs?: number;
+}
+
+interface RequestHeaderOptions {
+  stream?: unknown;
+  clientHeaders?: Record<string, string | string[] | undefined>;
+  wire?: unknown;
+}
+
+interface RawHeaderOptions {
+  contentType?: string;
+  accept?: string;
+  authorization?: unknown;
+  extraHeaders?: Record<string, unknown> | null;
+}
+
+interface SafeRetryAfterOptions {
+  integerOnly?: boolean;
+}
 
 export function requestHeaders(
-  ai,
-  apiKey,
-  { stream, clientHeaders = {}, wire = ai?.protocol } = {},
+  ai: AiModelResource | null | undefined,
+  apiKey: string | null | undefined,
+  { stream, clientHeaders = {}, wire = ai?.protocol }: RequestHeaderOptions = {},
 ) {
-  const headers = {
+  const headers: Record<string, string> = {
     accept: stream ? 'text/event-stream' : 'application/json',
     'user-agent': GATEWAY_USER_AGENT,
   };
@@ -41,25 +74,31 @@ export function upstreamBodyTimeoutError() {
   });
 }
 
-export async function readLimitedText(response, limit = ERROR_BODY_LIMIT, { timeoutMs = 0 } = {}) {
-  if (!response.body) return '';
-  const reader = response.body.getReader();
-  const chunks = [];
+export async function readLimitedText(
+  response: unknown,
+  limit = ERROR_BODY_LIMIT,
+  { timeoutMs = 0 }: ReadTextOptions = {},
+) {
+  // 边界：上游响应对象来自 fetch/测试注入；base 同样直接读取 body.getReader。
+  const source = response as UpstreamResponseLike;
+  if (!source.body) return '';
+  const reader = source.body.getReader();
+  const chunks: Buffer[] = [];
   let total = 0;
   const deadline = timeoutMs > 0 ? Date.now() + timeoutMs : 0;
-  let timer = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
   try {
     while (true) {
-      let result;
+      let result: ReadableStreamReadResult<Uint8Array>;
       if (deadline) {
         const remaining = deadline - Date.now();
         if (remaining <= 0) throw upstreamBodyTimeoutError();
-        result = await new Promise((resolve, reject) => {
+        result = await new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
           timer = setTimeout(() => reject(upstreamBodyTimeoutError()), remaining);
           if (typeof timer.unref === 'function') timer.unref();
           reader.read().then(resolve, reject);
         });
-        clearTimeout(timer);
+        if (timer) clearTimeout(timer);
         timer = null;
       } else {
         result = await reader.read();
@@ -86,7 +125,11 @@ export async function readLimitedText(response, limit = ERROR_BODY_LIMIT, { time
 }
 
 /** 读取非流式上游响应，超过上限时立即中止，避免无上限占用内存。 */
-export async function readResponseText(response, limit = MAX_UPSTREAM_BYTES, options = {}) {
+export async function readResponseText(
+  response: unknown,
+  limit = MAX_UPSTREAM_BYTES,
+  options: ReadTextOptions = {},
+) {
   const text = await readLimitedText(response, limit + 1, options);
   if (Buffer.byteLength(text, 'utf8') > limit) {
     throw new AiUpstreamError(`上游响应超过 ${Math.round(limit / (1024 * 1024))} MB 限制`, {
@@ -98,14 +141,17 @@ export async function readResponseText(response, limit = MAX_UPSTREAM_BYTES, opt
 }
 
 /** 派生需要从客户端可见错误中抹掉的上游地址与主机候选值。 */
-export function upstreamRedactValues(ai, endpointUrl = '') {
-  const values = new Set();
-  const add = (value) => {
+export function upstreamRedactValues(
+  ai: AiModelResource | null | undefined,
+  endpointUrl: unknown = '',
+) {
+  const values = new Set<string>();
+  const add = (value: unknown) => {
     const text = String(value || '').trim();
     if (text) values.add(text);
   };
   add(String(ai?.baseUrl || '').replace(/\/+$/, ''));
-  let parsed;
+  let parsed: URL | null;
   try {
     parsed = new URL(String(endpointUrl || ai?.baseUrl || ''));
   } catch {
@@ -124,7 +170,7 @@ export function upstreamRedactValues(ai, endpointUrl = '') {
 }
 
 /** 转义正则元字符，确保脱敏候选只按字面量匹配。 */
-export function escapeRegExp(value) {
+export function escapeRegExp(value: unknown) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
@@ -133,7 +179,7 @@ export function escapeRegExp(value) {
  * 火山 v1/v3 的 Key 是 `appid|access_token`：上游回显时经常只带第二段 token，
  * 因此两段都要单独参与脱敏，不能只登记完整组合串。
  */
-export function upstreamSecretCandidates(apiKey) {
+export function upstreamSecretCandidates(apiKey: unknown) {
   const key = String(apiKey || '');
   if (!key) return [];
   const secrets = new Set([key]);
@@ -149,7 +195,7 @@ export function upstreamSecretCandidates(apiKey) {
  * 主机类候选（不含 :// 与 /）按主机名标签边界匹配，避免极短主机名
  * 误伤 failure、main、chain 等普通单词；完整 URL 候选直接字面量替换。
  */
-export function replaceRedactValue(text, candidate) {
+export function replaceRedactValue(text: string, candidate: string) {
   const escaped = escapeRegExp(candidate);
   const pattern =
     candidate.includes('://') || candidate.includes('/')
@@ -162,7 +208,12 @@ export function replaceRedactValue(text, candidate) {
  * 清理上游错误文本：移除已知密钥、常见密钥格式、上游地址并截断。
  * `maxLength` 仅供服务端回包层二次脱敏时保留既有长度口径，默认仍为 300。
  */
-export function sanitizeUpstreamError(text, secrets = [], redactValues = [], maxLength = 300) {
+export function sanitizeUpstreamError(
+  text: unknown,
+  secrets: ReadonlyArray<unknown> = [],
+  redactValues: ReadonlyArray<unknown> = [],
+  maxLength: unknown = 300,
+) {
   let value = String(text || '');
   // 密钥替换保持区分大小写，避免改动既有 [redacted] 行为。
   for (const secret of secrets) {
@@ -196,7 +247,10 @@ export function sanitizeUpstreamError(text, secrets = [], redactValues = [], max
 }
 
 /** 429 Retry-After：只接受单行短值；对话入口额外要求整数秒（防超长/异常值透传）。 */
-export function safeRetryAfter(value, { integerOnly = false } = {}) {
+export function safeRetryAfter(
+  value: unknown,
+  { integerOnly = false }: SafeRetryAfterOptions = {},
+) {
   const text = String(value || '').trim();
   if (!text || text.length > 64 || /[\r\n]/.test(text)) return '';
   if (integerOnly && !/^\d{1,10}$/.test(text)) return '';
@@ -210,7 +264,7 @@ export function safeRetryAfter(value, { integerOnly = false } = {}) {
  * - 429 保留限流，408/504 归为超时，其余 5xx 统一为 502。
  * 对客户端只返回通用错误，上游详情放在 detail 字段供管理端测试连接排障。
  */
-export function mapUpstreamFailure(status) {
+export function mapUpstreamFailure(status: unknown) {
   const code = Number(status);
   if (code === 400 || code === 422) {
     return {
@@ -252,11 +306,16 @@ export function mapUpstreamFailure(status) {
  * 与 requestHeaders 分开，避免影响既有对话链路（accept / content-type 语义不同）。
  */
 export function rawRequestHeaders(
-  ai,
-  apiKey,
-  { contentType = '', accept = 'application/json', authorization = true, extraHeaders = null } = {},
+  ai: AiModelResource | null | undefined,
+  apiKey: string | null | undefined,
+  {
+    contentType = '',
+    accept = 'application/json',
+    authorization = true,
+    extraHeaders = null,
+  }: RawHeaderOptions = {},
 ) {
-  const headers = {
+  const headers: Record<string, string> = {
     accept,
     'user-agent': GATEWAY_USER_AGENT,
   };
@@ -277,14 +336,14 @@ export function rawRequestHeaders(
  * 非对话入口保留上游 4xx 状态码，5xx 统一 502；超时类状态转 504。
  * 与对话链路的 mapUpstreamFailure 分开，满足 v3「保留上游状态码和错误体」。
  */
-export function nonChatUpstreamStatus(status) {
+export function nonChatUpstreamStatus(status: unknown) {
   const code = Number(status) || 0;
   if (code === 408 || code === 504) return 504;
   if (code >= 400 && code < 500) return code;
   return 502;
 }
 
-export function nonChatRetryable(status) {
+export function nonChatRetryable(status: unknown) {
   const code = Number(status) || 0;
   return (
     code === 401 || code === 403 || code === 408 || code === 429 || code === 504 || code >= 500
@@ -292,7 +351,7 @@ export function nonChatRetryable(status) {
 }
 
 /** 构造上游 URL；endpointPath 优先，否则按 endpoint 枚举拼接。 */
-export function buildUpstreamUrl(ai, endpoint, endpointPath) {
+export function buildUpstreamUrl(ai: AiModelResource, endpoint: string, endpointPath: string) {
   return endpointPath
     ? buildAiEndpointUrl(ai.baseUrl, endpointPath)
     : buildAiEndpoint(ai.baseUrl, ai.protocol, endpoint);
@@ -304,6 +363,6 @@ export function buildUpstreamUrl(ai, endpoint, endpointPath) {
  * 协议仅 http/https、禁止 userinfo 等非私网校验仍由 assertSafeUrl 执行。
  * 统一出站传输读取返回标记，把同一份解析结果绑定到连接。
  */
-export async function guardUpstreamUrl(ai, url) {
+export async function guardUpstreamUrl(ai: AiModelResource | null | undefined, url: unknown) {
   return assertSafeUrl(url, { allowPrivate: true });
 }
