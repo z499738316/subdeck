@@ -10,12 +10,12 @@ import { loadContractRegistry } from '../scripts/contract/load-registry.mjs';
  * - index.ts + 相对 .js 说明符可由 Node 类型剥离 + 解析钩子加载；
  * - 缺少 registry 或遇到不可剥离语法时必须明确失败，不静默跳过。
  */
-const roots = [];
+const roots: string[] = [];
 test.after(() => {
   for (const dir of roots) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function makeRoot(files) {
+function makeRoot(files: Record<string, string>) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-contract-ts-'));
   roots.push(root);
   for (const [rel, content] of Object.entries(files)) {

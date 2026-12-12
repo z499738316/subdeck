@@ -21,13 +21,19 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const AGENT_VERSION_DIST = 'dist/src/shared/agent-version.js';
 const AGENT_VERSION_DIST_SPECIFIER = '../dist/src/shared/agent-version.js';
 
-function normalize(file) {
+interface CopyInstruction {
+  sources: string[];
+  destination: string;
+  from: string | null;
+}
+
+function normalize(file: string) {
   return file.split(path.sep).join('/');
 }
 
-function importClosure(entry) {
-  const seen = new Set();
-  const visit = (relative) => {
+function importClosure(entry: string) {
+  const seen = new Set<string>();
+  const visit = (relative: string) => {
     const absolute = path.resolve(root, relative);
     if (seen.has(absolute)) return;
     seen.add(absolute);
@@ -42,7 +48,7 @@ function importClosure(entry) {
   return [...seen].map((file) => normalize(path.relative(root, file))).sort();
 }
 
-function agentStage(dockerfile) {
+function agentStage(dockerfile: string) {
   const start = dockerfile.search(/^FROM\s+[^\n]+\s+AS\s+agent\s*$/im);
   assert.ok(start >= 0, 'Dockerfile 缺少 `FROM ... AS agent` 构建阶段');
   const rest = dockerfile.slice(start);
@@ -50,7 +56,7 @@ function agentStage(dockerfile) {
   return next >= 0 ? rest.slice(0, next + 1) : rest;
 }
 
-function copyInstructions(stage) {
+function copyInstructions(stage: string) {
   return stage
     .split('\n')
     .map((line) => line.trim())
@@ -68,18 +74,22 @@ function copyInstructions(stage) {
     });
 }
 
-function strip(value) {
+function strip(value: string) {
   const normalized = value.replace(/^\.\//, '').replace(/\/+$/, '');
   return normalized === '.' ? '' : normalized;
 }
 
 // Docker 构建阶段的源码根映射到仓库相对路径：/app/<rel> → <rel>。
-function normalizeSource(rawSource) {
+function normalizeSource(rawSource: string) {
   const source = strip(rawSource);
   return source.startsWith('/app/') ? source.slice('/app/'.length) : source;
 }
 
-function coveredByAgentStage(file, copies, { from } = {}) {
+function coveredByAgentStage(
+  file: string,
+  copies: CopyInstruction[],
+  { from }: { from?: string } = {},
+) {
   const directory = path.posix.dirname(file) === '.' ? '' : path.posix.dirname(file);
   return copies.some(({ sources, destination, from: copyFrom }) => {
     if (from !== undefined && copyFrom !== from) return false;

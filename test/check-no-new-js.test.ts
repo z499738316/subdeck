@@ -23,12 +23,12 @@ import {
  */
 const REPO = path.resolve(import.meta.dirname, '..');
 const SCRIPT = path.join(REPO, 'scripts', 'check-no-new-js.mjs');
-const roots = [];
+const roots: string[] = [];
 test.after(() => {
   for (const dir of roots) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function git(cwd, ...args) {
+function git(cwd: string, ...args: string[]) {
   return execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
     cwd,
     encoding: 'utf8',
@@ -36,7 +36,7 @@ function git(cwd, ...args) {
   }).trim();
 }
 
-function write(cwd, rel, content = 'export {};\n') {
+function write(cwd: string, rel: string, content: string = 'export {};\n') {
   const file = path.join(cwd, rel);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, content);
@@ -59,7 +59,7 @@ function makeRepo() {
 }
 
 // 默认清掉环境里的门禁/基线变量：固定基线不依赖 GATE_BASE_REF。
-function run(cwd, { baseline, gateBase } = {}) {
+function run(cwd: string, { baseline, gateBase }: { baseline?: string; gateBase?: string } = {}) {
   const env = { ...process.env };
   delete env.GATE_BASE_REF;
   delete env[BASELINE_ENV];
@@ -73,7 +73,13 @@ function run(cwd, { baseline, gateBase } = {}) {
   return { status: result.status, output: `${result.stdout || ''}${result.stderr || ''}` };
 }
 
-function expectStatus(cwd, baseline, status, needle, gateBase) {
+function expectStatus(
+  cwd: string,
+  baseline: string,
+  status: number,
+  needle?: string,
+  gateBase?: string,
+) {
   const result = run(cwd, { baseline, gateBase });
   assert.equal(result.status, status, result.output);
   if (needle) assert.match(result.output, new RegExp(needle));

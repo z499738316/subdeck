@@ -22,11 +22,23 @@ import {
   HOLIDAY_UA,
 } from '../src/modules/holidays/constants.js';
 import { fetchHolidayDocument } from '../src/modules/holidays/fetch/document.js';
+import type {
+  HolidayDocumentOptions,
+  HolidayFetchImpl,
+} from '../src/modules/holidays/fetch/document.js';
+import type { FetchedHolidayDocument } from '../src/modules/holidays/parse/index.js';
+
+interface FetchCall {
+  url: string;
+  init: RequestInit;
+}
+type FetchHandler = (url: URL, init: RequestInit, count: number) => Response | Promise<Response>;
+type ResponseMeta = { status?: number; headers?: Record<string, string> };
 
 const forbiddenFetch = async () => {
   throw new Error('unexpected fetch');
 };
-let activeFetch = forbiddenFetch;
+let activeFetch: HolidayFetchImpl = forbiddenFetch;
 const assertSafeUrl = createSafeUrl({
   lookup: async () => [{ address: '93.184.216.34', family: 4 }],
 });
@@ -40,16 +52,17 @@ const BASE_DEPS = Object.freeze({
   HOLIDAY_MAX_REDIRECTS,
   HOLIDAY_FETCH_TIMEOUT_MS,
   HOLIDAY_UA,
-  truncateText: (value, max = 200) => String(value ?? '').slice(0, max),
+  truncateText: (value: unknown, max = 200) => String(value ?? '').slice(0, max),
   assertSafeUrl,
-  validateFetchedDocument: () => ({ records: [], papers: [] }),
+  validateFetchedDocument: (): FetchedHolidayDocument =>
+    ({ records: [], papers: [] }) as FetchedHolidayDocument,
 });
 
 function deps(overrides = {}) {
   return { ...BASE_DEPS, fetchImpl: activeFetch, ...overrides };
 }
 
-function options() {
+function options(): HolidayDocumentOptions {
   return { deadline: Date.now() + 5000, cacheRow: null };
 }
 
@@ -57,8 +70,8 @@ test.after(() => {
   activeFetch = forbiddenFetch;
 });
 
-function installFetch(handler) {
-  const calls = [];
+function installFetch(handler: FetchHandler): FetchCall[] {
+  const calls: FetchCall[] = [];
   activeFetch = async (url, init = {}) => {
     calls.push({ url: String(url), init });
     return handler(new URL(String(url)), init, calls.length);
@@ -66,25 +79,25 @@ function installFetch(handler) {
   return calls;
 }
 
-function jsonResponse(value, meta = {}) {
+function jsonResponse(value: unknown, meta: ResponseMeta = {}) {
   return new Response(JSON.stringify(value), {
     status: meta.status || 200,
     headers: { 'content-type': 'application/json', ...(meta.headers || {}) },
   });
 }
 
-function redirectResponse(status, location) {
+function redirectResponse(status: number, location?: string) {
   return new Response(null, {
     status,
     headers: location === undefined ? {} : { location },
   });
 }
 
-function pathOf(url) {
+function pathOf(url: string) {
   return new URL(url).pathname;
 }
 
-function assertRequestShape(calls) {
+function assertRequestShape(calls: FetchCall[]) {
   for (const call of calls) {
     assert.equal(call.init.method, 'GET', '每跳 GET');
     assert.equal(call.init.redirect, 'manual', '每跳 manual');

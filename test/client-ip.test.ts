@@ -8,12 +8,27 @@ import {
   TRUSTED_PROXY_SOCKET,
 } from '../src/infra/client-ip.js';
 
-function request({ socket = '127.0.0.1', xff, realIp, trustedSocket = false, proxyToken } = {}) {
-  const headers = {};
+interface RequestOverrides {
+  socket?: string | null;
+  xff?: string;
+  realIp?: string;
+  trustedSocket?: boolean;
+  proxyToken?: string;
+}
+
+function request({
+  socket = '127.0.0.1',
+  xff,
+  realIp,
+  trustedSocket = false,
+  proxyToken,
+}: RequestOverrides = {}) {
+  const headers: Record<string, string> = {};
   if (xff !== undefined) headers['x-forwarded-for'] = xff;
   if (realIp !== undefined) headers['x-real-ip'] = realIp;
   if (proxyToken !== undefined) headers[PROXY_SECRET_HEADER] = proxyToken;
-  const socketObject = socket === null ? {} : { remoteAddress: socket };
+  const socketObject: { remoteAddress?: string; [key: symbol]: unknown } =
+    socket === null ? {} : { remoteAddress: socket };
   if (trustedSocket) socketObject[TRUSTED_PROXY_SOCKET] = true;
   return { socket: socketObject, headers };
 }

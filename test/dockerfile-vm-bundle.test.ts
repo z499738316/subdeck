@@ -11,10 +11,10 @@ import { fileURLToPath } from 'node:url';
  * 入口/监督脚本接线、许可证/第三方声明与 Compose 透传范围。
  */
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
 const dockerfile = read('Dockerfile');
 
-function stageOf(text, name) {
+function stageOf(text: string, name: string): string {
   const lines = text.split('\n');
   const start = lines.findIndex((line) =>
     new RegExp(`^FROM\\s+.*\\s+AS\\s+${name}\\s*$`).test(line),
@@ -25,13 +25,13 @@ function stageOf(text, name) {
   return [lines[start], ...(end >= 0 ? rest.slice(0, end) : rest)].join('\n');
 }
 
-function runtimeStage(text) {
+function runtimeStage(text: string): string {
   const index = text.lastIndexOf('\nFROM ');
   assert.ok(index >= 0, 'Dockerfile 缺少运行阶段');
   return text.slice(index + 1);
 }
 
-function envValue(text, key) {
+function envValue(text: string, key: string): string | undefined {
   const lines = text.split('\n');
   const start = lines.findIndex((line) => line.startsWith('ENV '));
   assert.ok(start >= 0, 'Dockerfile 缺少 ENV');
@@ -45,7 +45,7 @@ function envValue(text, key) {
   return match ? match[1] : undefined;
 }
 
-function exposedPorts(text) {
+function exposedPorts(text: string) {
   return [...text.matchAll(/^EXPOSE\s+(.+)$/gm)].map((match) => match[1].trim());
 }
 

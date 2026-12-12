@@ -29,7 +29,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TEST_PARENT = pathToFileURL(path.join(ROOT, 'test', 'sample.test.js')).href;
 const HELPER_PARENT = pathToFileURL(path.join(ROOT, 'test', 'helpers', 'sample.js')).href;
 
-function walk(dir, out = []) {
+function walk(dir: string, out: string[] = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) walk(full, out);
@@ -40,7 +40,7 @@ function walk(dir, out = []) {
 
 test('dist loader 已加载，测试 import 的模块 URL 指向 dist/src', () => {
   assert.equal(
-    globalThis[DIST_LOADER_MARKER],
+    (globalThis as Record<symbol, unknown>)[DIST_LOADER_MARKER],
     true,
     '必须通过 npm test / --import 加载 dist loader',
   );
@@ -123,27 +123,46 @@ test('npm test 构建前置：runner 先 build:backend，构建失败不启动�
   assert.match(runner, /--test-concurrency=4/);
   assert.match(runner, /mkdtempSync/);
   assert.match(runner, /rmSync\(tempDir/);
-  // 文件面：批次 8a/8b 已迁移 .test.ts 存在；同基名不得残留 .js 双轨/兼容副本。
+  // 文件面：批次 8a–8c 已迁移 .test.ts 存在；同基名不得残留 .js 双轨/兼容副本。
   const testDir = path.join(ROOT, 'test');
   const names = fs.readdirSync(testDir);
-  const migrated = names.filter((name) => /^[ab]/.test(name) && name.endsWith('.test.ts'));
+  const migrated = names.filter((name) => /^[abcdeghl]/.test(name) && name.endsWith('.test.ts'));
   assert.ok(migrated.length > 0, '缺少批次 8a 已迁移 .test.ts');
   assert.ok(fs.existsSync(path.join(testDir, 'ai-assistant-mcp-doc.test.ts')));
   // 批次 8b：33 个 `test/b*.test.ts`（含 b3c/b4/b6a/b7/backend/background/backup）全部存在。
   const migratedB = names.filter((name) => /^b/.test(name) && name.endsWith('.test.ts'));
   assert.equal(migratedB.length, 33, '批次 8b 应有 33 个 b* .test.ts');
+  // 批次 8c：c/d/e/g/h/l 六组 29 个 `test/*.test.ts` 全部存在，迁移总数 100。
+  const migratedByPrefix = (prefix: string) =>
+    names.filter((name) => name.startsWith(prefix) && name.endsWith('.test.ts'));
+  const migratedGroups: Array<[string, number]> = [
+    ['c', 7],
+    ['d', 8],
+    ['e', 2],
+    ['g', 2],
+    ['h', 2],
+    ['l', 8],
+  ];
+  for (const [prefix, count] of migratedGroups) {
+    assert.equal(
+      migratedByPrefix(prefix).length,
+      count,
+      `批次 8c 应有 ${count} 个 ${prefix}* .test.ts`,
+    );
+  }
+  assert.equal(migrated.length, 100, '批次 8a–8c 迁移后应有 100 个 .test.ts');
   const dual = names.filter(
     (name) => name.endsWith('.test.ts') && names.includes(name.replace(/\.ts$/, '.js')),
   );
   assert.deepEqual(dual, [], '同基名不得同时存在 .test.js/.test.ts');
   for (const name of migrated) {
-    assert.ok(/^[ab]/.test(name), `批次 8a/8b 迁移文件应以 a/b 开头：${name}`);
+    assert.ok(/^[abcdeghl]/.test(name), `批次 8a–8c 迁移文件应以 a/b/c/d/e/g/h/l 开头：${name}`);
   }
 });
 
 test('子进程与运行期读取：测试不 spawn 源码 server/DB CLI，迁移 SQL 读 dist', () => {
   const files = walk(path.join(ROOT, 'test'));
-  const offenders = [];
+  const offenders: string[] = [];
   for (const file of files) {
     const rel = path.relative(ROOT, file).split(path.sep).join('/');
     const source = fs.readFileSync(file, 'utf8');
@@ -172,7 +191,7 @@ test('子进程与运行期读取：测试不 spawn 源码 server/DB CLI，迁�
     if (
       rel === 'test/helpers/dist-loader.mjs' ||
       rel === 'test/helpers/dist-register.mjs' ||
-      rel === 'test/dist-test-path-contract.test.js'
+      rel === 'test/dist-test-path-contract.test.ts'
     ) {
       continue;
     }
@@ -246,7 +265,7 @@ test('仓库 data 守卫：dist 布局仍解析真实 `<repo>/data`，且拒绝 
   ]) {
     assert.throws(
       () => assertAllowedDataDirPath(candidate, { allowDataRoot: true }),
-      (error) => error?.code === 'DATA_DIR_FORBIDDEN',
+      (error: { code?: string }) => error?.code === 'DATA_DIR_FORBIDDEN',
       candidate,
     );
   }

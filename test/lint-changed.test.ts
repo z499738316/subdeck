@@ -4,25 +4,26 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
 
 const SCRIPT = path.join(import.meta.dirname, '..', 'scripts', 'lint-changed.js');
 
 const ESLINT_CONFIG = "export default [{ rules: { 'no-unused-vars': 'error' } }];\n";
 const CLEAN_SOURCE = 'export function ok() {\n  return 1;\n}\n';
 
-function git(cwd, args) {
+function git(cwd: string, args: string[]) {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   return result.stdout;
 }
 
-function write(dir, rel, content) {
+function write(dir: string, rel: string, content: string) {
   const file = path.join(dir, rel);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, content);
 }
 
-function setupRepo(t, files) {
+function setupRepo(t: TestContext, files: Record<string, string>) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-lint-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   git(dir, ['init', '-q']);
@@ -34,7 +35,7 @@ function setupRepo(t, files) {
   return { dir, base: git(dir, ['rev-parse', 'HEAD']).trim() };
 }
 
-function runLint(dir, base, env = {}) {
+function runLint(dir: string, base: string, env: NodeJS.ProcessEnv = {}) {
   const result = spawnSync(process.execPath, ['--no-warnings', SCRIPT], {
     cwd: dir,
     encoding: 'utf8',

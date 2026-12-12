@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
+import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -24,6 +26,16 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = fs.readFileSync(path.join(root, 'docker-vm-start.sh'), 'utf8');
 const NODE = process.execPath;
 
+type ExitInfo = { code: number | null; signal: NodeJS.Signals | null };
+type VmCase = { dir: string; vm: string; node: string; env: Record<string, string> };
+type LatencyCase = [
+  value: string | undefined,
+  expectedArg: string,
+  expectedSeconds: number,
+  invalid: boolean,
+];
+type VmEnabledCase = [value: string | undefined, expectEnabled: boolean, expectInvalidLog: boolean];
+
 const NBSP = '\u00a0';
 const IDEOGRAPHIC_SPACE = '\u3000';
 const BOM = '\ufeff';
@@ -31,7 +43,7 @@ const FIGURE_SPACE = '\u2007';
 const NARROW_NBSP = '\u202f';
 
 // [输入, 期望 VM 参数, 期望 JS 秒数, 是否非法（预期类别日志）]
-const LATENCY_CASES = [
+const LATENCY_CASES: LatencyCase[] = [
   [undefined, '10s', 10, false],
   ['', '10s', 10, false],
   ['   ', '10s', 10, false],
@@ -72,7 +84,7 @@ const LATENCY_CASES = [
 ];
 
 // [输入, shell/JS 是否启用, 是否记非法类别日志]
-const VM_ENABLED_CASES = [
+const VM_ENABLED_CASES: VmEnabledCase[] = [
   [undefined, true, false],
   ['', true, true],
   ['   ', true, true],
@@ -95,18 +107,18 @@ const VM_ENABLED_CASES = [
   [`${BOM}0`, true, true],
 ];
 
-function tempDir(t) {
+function tempDir(t: TestContext) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-vm-start-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
 
-function writeScript(file, body) {
+function writeScript(file: string, body: string) {
   fs.writeFileSync(file, body);
   fs.chmodSync(file, 0o755);
 }
 
-function writeFakeVm(dir, mode) {
+function writeFakeVm(dir: string, mode: string) {
   const file = path.join(dir, 'fake-vm');
   writeScript(
     file,
@@ -136,7 +148,7 @@ if ('${mode}' === 'idle') { setInterval(() => {}, 1000); } else {
   return file;
 }
 
-function writeFakeNode(dir) {
+function writeFakeNode(dir: string) {
   const file = path.join(dir, 'fake-node');
   writeScript(
     file,
@@ -153,7 +165,13 @@ setInterval(() => {}, 1000);
   return file;
 }
 
-function runSupervisor(t, dir, vm, node, env) {
+function runSupervisor(
+  t: TestContext,
+  dir: string,
+  vm: string,
+  node: string,
+  env: Record<string, string>,
+) {
   const script = path.join(dir, 'vm-start.sh');
   writeScript(script, SCRIPT.replace('VM_BIN=/usr/local/bin/victoria-metrics', `VM_BIN=${vm}`));
   const child = spawn('sh', [script, node], {
@@ -168,7 +186,7 @@ function runSupervisor(t, dir, vm, node, env) {
   child.stderr.on('data', (chunk) => {
     output += chunk;
   });
-  const closed = new Promise((resolve) => {
+  const closed = new Promise<ExitInfo>((resolve) => {
     child.on('close', (code, signal) => resolve({ code, signal }));
   });
   t.after(() => {
@@ -181,19 +199,19 @@ function runSupervisor(t, dir, vm, node, env) {
   return { child, closed, output: () => output };
 }
 
-function freePort() {
-  return new Promise((resolve, reject) => {
+function freePort(): Promise<number> {
+  return new Promise<number>((resolve, reject) => {
     const server = net.createServer();
     server.unref();
     server.on('error', reject);
     server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
+      const { port } = server.address() as AddressInfo;
       server.close(() => resolve(port));
     });
   });
 }
 
-async function waitFor(check, timeout = 8000) {
+async function waitFor(check: () => boolean, timeout: number = 8000): Promise<void> {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     if (check()) return;
@@ -202,11 +220,15 @@ async function waitFor(check, timeout = 8000) {
   throw new Error('等待条件超时');
 }
 
-function read(file) {
+function read(file: string): string {
   return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
 }
 
-function makeCase(t, vmMode = 'serve', extra = {}) {
+function makeCase(
+  t: TestContext,
+  vmMode: string = 'serve',
+  extra: Record<string, string> = {},
+): VmCase {
   const dir = tempDir(t);
   return {
     dir,
@@ -221,7 +243,10 @@ function makeCase(t, vmMode = 'serve', extra = {}) {
   };
 }
 
-async function assertLatencyCase(t, [value, expectedArg, expectedSeconds, invalid]) {
+async function assertLatencyCase(
+  t: TestContext,
+  [value, expectedArg, expectedSeconds, invalid]: LatencyCase,
+) {
   const { dir, vm, node, env } = makeCase(t, 'record', { FAKE_NODE_MODE: 'exit' });
   if (value === undefined) delete env.VM_LATENCY_OFFSET;
   else env.VM_LATENCY_OFFSET = value;
@@ -248,7 +273,10 @@ async function assertLatencyCase(t, [value, expectedArg, expectedSeconds, invali
   }
 }
 
-async function assertVmEnabledCase(t, [value, expectEnabled, expectInvalidLog]) {
+async function assertVmEnabledCase(
+  t: TestContext,
+  [value, expectEnabled, expectInvalidLog]: VmEnabledCase,
+) {
   const { dir, vm, node, env } = makeCase(t, 'record', { FAKE_NODE_MODE: 'exit' });
   if (value === undefined) delete env.VM_ENABLED;
   else env.VM_ENABLED = value;

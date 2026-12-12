@@ -116,13 +116,13 @@ const ALLOWED_CASES = [
   ['JSDoc 说明文本不是指令', '/** eslint 相关说明，不是指令 */'],
 ];
 
-function write(dir, rel, content) {
+function write(dir: string, rel: string, content: string) {
   const file = path.join(dir, rel);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, content);
 }
 
-function git(cwd, args) {
+function git(cwd: string, args: string[]) {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   return result.stdout;
@@ -249,7 +249,7 @@ test('扫描范围可显式收窄：只传 src 时不扫 web/src', (t) => {
   );
 });
 
-function assertContractsScanned(scanned) {
+function assertContractsScanned(scanned: Set<string>) {
   // 批次 7a/7b：contracts 49 个 .ts 必须进入禁用注释扫描集合（不计入 modules 339）。
   const contractFiles = [];
   for (const name of fs
@@ -263,7 +263,7 @@ function assertContractsScanned(scanned) {
   assert.equal(contractFiles.length, 49, 'contracts 必须恰为 49 个 .ts（批次 7b 收口）');
 }
 
-function assertFastifyTopScanned(scanned) {
+function assertFastifyTopScanned(scanned: Set<string>) {
   // 批次 7e：fastify 顶层 22 个 .ts 必须进入禁用注释扫描集合（不计入 modules 339）。
   const topFiles = [];
   for (const name of fs
@@ -287,14 +287,14 @@ function assertFastifyTopScanned(scanned) {
   );
 }
 
-function assertInfraCompositionEntryScanned(scanned) {
+function assertInfraCompositionEntryScanned(scanned: Set<string>) {
   // 批次 7f：infra 11 + composition 8 + entry 1 必须进入禁用注释扫描集合。
   const files = [];
   for (const [dir, expected] of [
     ['src/infra', 11],
     ['src/composition', 8],
     ['src/entry', 1],
-  ]) {
+  ] as Array<[string, number]>) {
     const tsNames = fs
       .readdirSync(path.join(repoRoot, dir))
       .filter((entry) => entry.endsWith('.ts') && !entry.startsWith('__probe'))
@@ -314,7 +314,7 @@ function assertInfraCompositionEntryScanned(scanned) {
   assert.equal(files.length, 20, 'infra/composition/entry 必须恰为 20 个 .ts（11 + 8 + 1）');
 }
 
-function assertRoutesScanned(scanned) {
+function assertRoutesScanned(scanned: Set<string>) {
   // 批次 7c/7d：routes 41 个 .ts 必须进入禁用注释扫描集合（不计入 modules 339）。
   const routeFiles = [];
   for (const name of fs
@@ -401,7 +401,7 @@ test('仓库现状：src + web/src 0 违规，10 处 jsx-a11y 例外全部放行
 });
 
 // 339 个 modules .ts 进入禁用注释扫描集合（批次 4a–6e）。
-function assertModulesScanned(scanned) {
+function assertModulesScanned(scanned: Set<string>) {
   const moduleFiles = [];
   for (const dir of [
     'auth',

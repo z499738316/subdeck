@@ -1114,7 +1114,7 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
 test('相对 import 目标真实存在，且不指向已删除路径（文件+行号）', () => {
   const removedAbs = new Set(REMOVED_FILES.map((file) => path.join(root, file)));
   const failures = [];
-  const IMPORT_FIXTURES = new Set(['test/layer-check.test.js']);
+  const IMPORT_FIXTURES = new Set(['test/layer-check.test.ts']);
   for (const file of sourceFiles()) {
     if (IMPORT_FIXTURES.has(rel(file))) continue;
     const source = fs.readFileSync(file, 'utf8');

@@ -12,6 +12,8 @@ import test from 'node:test';
 const { parseBookSourceDocument } = await import('../src/modules/legado/core/index.js');
 const { HttpError } = await import('../src/infra/errors.js');
 
+type HttpErrorLike = Error & { status?: number };
+
 const STATUS_STATS_KEYS = [
   'bookSources',
   'duplicates',
@@ -68,11 +70,11 @@ test('非法 JSON 透传 502（BASE 冻结勘误：不是 400），文案前缀�
 test('自定义 label 贯穿空文档与找不到书源数组的错误文案', () => {
   assert.throws(
     () => parseBookSourceDocument('', '书源「x」'),
-    (err) => err.status === 400 && err.message === '书源「x」为空',
+    (err: HttpErrorLike) => err.status === 400 && err.message === '书源「x」为空',
   );
   assert.throws(
     () => parseBookSourceDocument('{}', '书源「x」'),
-    (err) => err.status === 400 && err.message === '书源「x」中找不到书源数组',
+    (err: HttpErrorLike) => err.status === 400 && err.message === '书源「x」中找不到书源数组',
   );
 });
 
@@ -80,7 +82,8 @@ test('非数组且非对象解析结果抛 400「必须是书源数组或单个�
   for (const text of ['"str"', '123', 'true']) {
     assert.throws(
       () => parseBookSourceDocument(text),
-      (err) => err.status === 400 && err.message === '书源配置必须是书源数组或单个书源对象',
+      (err: HttpErrorLike) =>
+        err.status === 400 && err.message === '书源配置必须是书源数组或单个书源对象',
       `输入 ${text}`,
     );
   }
@@ -89,7 +92,7 @@ test('非数组且非对象解析结果抛 400「必须是书源数组或单个�
 test('对象无 bookSourceUrl 且无包装数组抛 400「中找不到书源数组」', () => {
   assert.throws(
     () => parseBookSourceDocument('{}'),
-    (err) => err.status === 400 && err.message === '书源配置中找不到书源数组',
+    (err: HttpErrorLike) => err.status === 400 && err.message === '书源配置中找不到书源数组',
   );
 });
 

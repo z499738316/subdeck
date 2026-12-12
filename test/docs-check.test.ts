@@ -30,7 +30,7 @@ const FIXTURE = {
   'package.json': JSON.stringify({ name: 'fixture', version: '1.0.0' }, null, 2),
 };
 
-function write(root, file, content) {
+function write(root: string, file: string, content: string) {
   const target = path.join(root, file);
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, content);
@@ -42,16 +42,16 @@ function makeFixture() {
   return root;
 }
 
-function errorsFor(root) {
+function errorsFor(root: string) {
   return checkDocs(root, { designTokens: false }).findings.filter((f) => f.level === 'error');
 }
 
-function assertClean(root, label) {
+function assertClean(root: string, label: string) {
   const errors = errorsFor(root);
   assert.equal(errors.length, 0, `${label} 应通过，实际：${JSON.stringify(errors)}`);
 }
 
-function assertRule(root, rule) {
+function assertRule(root: string, rule: string) {
   const errors = errorsFor(root);
   assert.ok(
     errors.some((f) => f.rule === rule),

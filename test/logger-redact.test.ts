@@ -3,25 +3,28 @@ import test from 'node:test';
 
 import { createLogger, errText, moduleLogger, redactUrls } from '../src/infra/logger.js';
 
+type ErrorSample = { message?: unknown; code?: unknown };
+
 // 旧表达式原样保留作 oracle（S3-6b 各文件副本，base d89bc4e），统一函数必须逐字节一致。
 const OLD_URL_RE = /\b[a-z][a-z0-9+.-]*:\/\/\S+/gi;
 // eslint-disable-next-line no-control-regex -- oracle 复刻旧 clampText 的 C0/DEL 匹配
 const OLD_CONTROL_RE = /[\u0000-\u001f\u007f]/g;
-const oldClampText = (value, max) =>
+const oldClampText = (value: unknown, max: number) =>
   String(value ?? '')
     .replace(OLD_CONTROL_RE, ' ')
     .trim()
     .slice(0, max);
-const oldV1 = (err) =>
+const oldV1 = (err: ErrorSample) =>
   String(err?.message ?? err)
     .replace(OLD_URL_RE, '[url]')
     .slice(0, 200);
-const oldV2 = (err) => oldClampText(String(err?.message ?? err).replace(OLD_URL_RE, '[url]'), 200);
-const oldV3 = (err) =>
+const oldV2 = (err: ErrorSample) =>
+  oldClampText(String(err?.message ?? err).replace(OLD_URL_RE, '[url]'), 200);
+const oldV3 = (err: ErrorSample) =>
   String(err?.code || err?.message || 'unknown')
     .replace(OLD_URL_RE, '[url]')
     .slice(0, 200);
-const oldV4 = (text, max) =>
+const oldV4 = (text: unknown, max: number) =>
   String(text ?? '')
     .replace(OLD_URL_RE, '[url]')
     .slice(0, max);
@@ -46,14 +49,14 @@ const TEXTS = [
   '',
 ];
 
-function errorSamples() {
+function errorSamples(): unknown[] {
   const samples = [];
   for (const text of TEXTS) {
     samples.push(new Error(text), text);
   }
-  const withCode = new Error('boom https://a.invalid/x');
+  const withCode: Error & { code?: string } = new Error('boom https://a.invalid/x');
   withCode.code = 'ECONNRESET';
-  const urlCode = new Error('m');
+  const urlCode: Error & { code?: string } = new Error('m');
   urlCode.code = 'E https://a.invalid/c';
   samples.push(
     null,
@@ -75,21 +78,24 @@ function errorSamples() {
 }
 
 test('errText 默认 = V1（去 URL、截 200），覆盖 URL/超长/非 Error', () => {
-  for (const err of errorSamples()) {
+  for (const err of errorSamples() as ErrorSample[]) {
     assert.equal(errText(err), oldV1(err), String(err?.message ?? err));
   }
 });
 
 test('errText stripControl = V2（去 URL → 控制字符换空格 → trim → 截 200）', () => {
-  for (const err of errorSamples()) {
+  for (const err of errorSamples() as ErrorSample[]) {
     assert.equal(errText(err, { stripControl: true }), oldV2(err), String(err?.message ?? err));
   }
   // URL 正则先吞掉控制字符：顺序不可换。
-  assert.equal(errText('x https://a.invalid/p\u0001q y', { stripControl: true }), 'x [url] y');
+  assert.equal(
+    errText('x https://a.invalid/p\u0001q y' as ErrorSample, { stripControl: true }),
+    'x [url] y',
+  );
 });
 
 test('redactUrls = V3（调用处保留 code 优先取值）与 V4（200/500 上限）', () => {
-  for (const err of errorSamples()) {
+  for (const err of errorSamples() as ErrorSample[]) {
     assert.equal(redactUrls(err?.code || err?.message || 'unknown'), oldV3(err));
   }
   for (const text of [...TEXTS, null, undefined, 0, 12.5, { a: 1 }]) {
@@ -109,12 +115,12 @@ test('errText 显式 max 与边界', () => {
 });
 
 function collect() {
-  const lines = [];
-  return { lines, sink: (line) => lines.push(JSON.parse(line)) };
+  const lines: Record<string, unknown>[] = [];
+  return { lines, sink: (line: string) => lines.push(JSON.parse(line)) };
 }
 
 test('moduleLogger：不传 logger 时新建默认 logger 且 module 正确', () => {
-  const writes = [];
+  const writes: string[] = [];
   const original = process.stdout.write;
   process.stdout.write = (chunk) => {
     writes.push(String(chunk));
@@ -168,7 +174,7 @@ test('裸 pat_ 令牌在 URL/query 与 Authorization header 文本中也被脱�
 });
 
 test('moduleLogger 与旧 scoped(logger) 输出逐字段一致（去 time）', () => {
-  const oldScoped = (logger) => logger.child({ module: 'notify' });
+  const oldScoped = (logger: ReturnType<typeof createLogger>) => logger.child({ module: 'notify' });
   const a = collect();
   const b = collect();
   const err = new Error('send https://hook.invalid/s36b2?key=x failed');
@@ -176,7 +182,7 @@ test('moduleLogger 与旧 scoped(logger) 输出逐字段一致（去 time）', (
   moduleLogger('notify', createLogger({ sink: b.sink })).warn('发送任务异常', {
     error: errText(err),
   });
-  const strip = (record) => {
+  const strip = (record: Record<string, unknown>) => {
     const rest = { ...record };
     delete rest.time;
     return rest;

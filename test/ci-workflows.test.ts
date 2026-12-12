@@ -9,7 +9,7 @@ import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
 const WORKFLOWS = ['ci.yml', 'e2e.yml', 'codeql.yml', 'dependency-review.yml', 'docker-build.yml'];
-const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
+const read = (relative: string) => fs.readFileSync(path.join(root, relative), 'utf8');
 const workflows = Object.fromEntries(
   WORKFLOWS.map((name) => [name, read(`.github/workflows/${name}`)]),
 );
@@ -22,14 +22,14 @@ function nodeMinimum() {
   return match[1];
 }
 
-function checkoutBlocks(text) {
+function checkoutBlocks(text: string) {
   const lines = text.split('\n');
-  return lines.flatMap((line, index) =>
+  return lines.flatMap((line: string, index: number) =>
     /uses:\s*actions\/checkout@/.test(line) ? [lines.slice(index, index + 8).join('\n')] : [],
   );
 }
 
-function artifactPaths(text) {
+function artifactPaths(text: string) {
   return [...text.matchAll(/^\s*path:\s*(\S+)\s*$/gm)].map((match) => match[1]);
 }
 

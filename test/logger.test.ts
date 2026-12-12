@@ -4,8 +4,8 @@ import test from 'node:test';
 import { createLogger } from '../src/infra/logger.js';
 
 function createSink() {
-  const lines = [];
-  return { lines, sink: (line) => lines.push(line) };
+  const lines: string[] = [];
+  return { lines, sink: (line: string) => lines.push(line) };
 }
 
 test('createLogger：输出单行 JSON，包含 level/time/message/context', () => {
@@ -112,7 +112,7 @@ test('脱敏：敏感键在顶层、嵌套对象与数组中全部替换为 [RED
 test('脱敏：Error 记录保留 name/message/stack，隐藏 headers.authorization', () => {
   const { lines, sink } = createSink();
   const logger = createLogger({ sink });
-  const error = new Error('upstream failed');
+  const error: Error & { config?: unknown } = new Error('upstream failed');
   error.config = { headers: { authorization: 'Bearer sentinel-bearer' } };
   logger.error(error);
 
@@ -178,7 +178,7 @@ const INLINE_SECRETS = {
   auth: 'sentinel-inline-auth-9f3a',
 };
 
-function assertNoInlineSecrets(output) {
+function assertNoInlineSecrets(output: string) {
   for (const [name, value] of Object.entries(INLINE_SECRETS)) {
     assert.equal(output.includes(value), false, `${name} 的明文进入了日志`);
   }

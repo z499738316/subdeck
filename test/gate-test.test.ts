@@ -17,18 +17,55 @@ import {
   writeGateTestRecord,
 } from '../scripts/lib/gate-steps.mjs';
 
+type Repo = { cwd: string; first: string; env: NodeJS.ProcessEnv };
+type GateFingerprintResult = {
+  ok: boolean;
+  error?: string;
+  fingerprint?: string;
+  head?: string;
+  baseRef?: string;
+  baseCommit?: string;
+  envHash?: string;
+};
+type FingerprintOptions = { cwd: string; env?: NodeJS.ProcessEnv };
+type ComputeGateFingerprint = (options: FingerprintOptions) => GateFingerprintResult;
+type GateReuseDecision = {
+  reuse: boolean;
+  reason: string;
+  record?: { recordedAt: string };
+};
+type ReuseOptions = { cwd: string; env?: NodeJS.ProcessEnv; recordPath?: string };
+type ExplainGateReuse = (options: ReuseOptions) => GateReuseDecision;
+type GateTestReuseDecision = { reuse: boolean; reason: string };
+type ExplainGateTestReuse = (options: ReuseOptions) => GateTestReuseDecision;
+type GateStep = { name: string; cmd: string; args: string[]; when?: string };
+type RunGateDevOptions = {
+  cwd: string;
+  env?: NodeJS.ProcessEnv;
+  recordPath?: string;
+  steps?: GateStep[];
+  log?: (line: string) => void;
+  tee?: string;
+};
+type RunGateDev = (options: RunGateDevOptions) => number;
+type GateCase = [string, (repo: Repo) => void, boolean];
+type BadRecord = [string, string | null, RegExp];
+type Runner = { dir: string; log: string };
+type SeedTestRecordOptions = { env?: NodeJS.ProcessEnv; logPath?: string };
+type RunCliOptions = { env?: NodeJS.ProcessEnv; args?: string[] };
+
 /*
  * gate:dev / gate:test 复用指纹/记录单测（S2a AC-04、S6-Opt-6 AC-01/02/03）。
  * 全部在 mkdtemp 的临时 git 仓库里进行，不读写仓库真实文件；用后清理。
  * gate:test 全量路径用 PATH 上的假 npm 脚本注入步骤，绝不真跑仓库的 test/test:web/e2e。
  */
 
-const tmpRoots = [];
+const tmpRoots: string[] = [];
 test.after(() => {
   for (const dir of tmpRoots) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function git(cwd, ...args) {
+function git(cwd: string, ...args: string[]) {
   return execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
     cwd,
     encoding: 'utf8',
@@ -36,7 +73,7 @@ function git(cwd, ...args) {
   }).trim();
 }
 
-function makeRepo() {
+function makeRepo(): Repo {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-gate-test-'));
   tmpRoots.push(cwd);
   git(cwd, 'init', '-q');
@@ -52,16 +89,17 @@ function makeRepo() {
   return { cwd, first, env: {} };
 }
 
-const fp = (repo, env = repo.env) => {
-  const result = computeGateFingerprint({ cwd: repo.cwd, env });
+const fp = (repo: Repo, env: NodeJS.ProcessEnv = repo.env): string => {
+  const result = (computeGateFingerprint as ComputeGateFingerprint)({ cwd: repo.cwd, env });
   assert.ok(result.ok, result.error);
   return result.fingerprint;
 };
-const write = (repo, rel, text) => fs.writeFileSync(path.join(repo.cwd, rel), text);
+const write = (repo: Repo, rel: string, text: string) =>
+  fs.writeFileSync(path.join(repo.cwd, rel), text);
 
 test('干净仓库指纹稳定，且含 HEAD 与 base', () => {
   const repo = makeRepo();
-  const a = computeGateFingerprint({ cwd: repo.cwd, env: {} });
+  const a = (computeGateFingerprint as ComputeGateFingerprint)({ cwd: repo.cwd, env: {} });
   assert.equal(a.fingerprint, fp(repo));
   assert.match(a.fingerprint, /^[0-9a-f]{64}$/);
   assert.equal(a.head, git(repo.cwd, 'rev-parse', 'HEAD'));
@@ -69,7 +107,7 @@ test('干净仓库指纹稳定，且含 HEAD 与 base', () => {
   assert.equal(a.baseRef, '');
 });
 
-const CASES = [
+const CASES: GateCase[] = [
   ['改已跟踪文件', (r) => write(r, 'a.txt', 'alpha2\n'), true],
   ['只暂存（工作区再改回）', (r) => stageOnly(r), true],
   ['删除已跟踪文件', (r) => fs.rmSync(path.join(r.cwd, 'b.txt')), true],
@@ -81,20 +119,20 @@ const CASES = [
   ['空提交改变 HEAD', (r) => git(r.cwd, 'commit', '-q', '--allow-empty', '-m', 'e'), true],
 ];
 
-function stageOnly(repo) {
+function stageOnly(repo: Repo) {
   write(repo, 'a.txt', 'staged\n');
   git(repo.cwd, 'add', 'a.txt');
   write(repo, 'a.txt', 'alpha\n');
 }
-function untrackedEdit(repo) {
+function untrackedEdit(repo: Repo) {
   // 基线里已有一个未跟踪文件，再改其内容
   write(repo, 'u.txt', 'two\n');
 }
-function ignoredDir(repo) {
+function ignoredDir(repo: Repo) {
   fs.mkdirSync(path.join(repo.cwd, 'node_modules/x'), { recursive: true });
   write(repo, 'node_modules/x/i.js', 'x\n');
 }
-function roundTrip(repo) {
+function roundTrip(repo: Repo) {
   write(repo, 'a.txt', 'changed\n');
   write(repo, 'a.txt', 'alpha\n');
 }
@@ -117,14 +155,17 @@ test('指纹：base 归一化为解析后的 commit（GATE_BASE_REF 写法不影
   assert.equal(full, short, '同一 commit 的完整/短 sha 写法 → 指纹相同');
   assert.notEqual(head, full, '解析后的 base commit 不同 → 指纹不同');
   assert.equal(full, fp(repo, { GATE_BASE_REF: repo.first }));
-  const bad = computeGateFingerprint({ cwd: repo.cwd, env: { GATE_BASE_REF: 'nope-ref' } });
+  const bad = (computeGateFingerprint as ComputeGateFingerprint)({
+    cwd: repo.cwd,
+    env: { GATE_BASE_REF: 'nope-ref' },
+  });
   assert.equal(bad.ok, false);
 });
 
 test('记录：写入字段齐全且无多余字段，explain 判定复用', () => {
   const repo = makeRepo();
   const env = { GATE_BASE_REF: repo.first, SECRET_TOKEN: 'should-not-leak' };
-  const current = computeGateFingerprint({ cwd: repo.cwd, env });
+  const current = (computeGateFingerprint as ComputeGateFingerprint)({ cwd: repo.cwd, env });
   const file = path.join(repo.cwd, GATE_RECORD_FILE);
   writeGateRecord(file, current, new Date('2026-11-14T00:00:00Z'));
   const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -141,17 +182,17 @@ test('记录：写入字段齐全且无多余字段，explain 判定复用', () 
   assert.equal(raw.baseRef, repo.first);
   assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /should-not-leak|SECRET_TOKEN/);
   assert.equal(git(repo.cwd, 'status', '--porcelain'), '', '记录文件被 .tmp-* 忽略');
-  const decision = explainGateReuse({ cwd: repo.cwd, env });
+  const decision = (explainGateReuse as ExplainGateReuse)({ cwd: repo.cwd, env });
   assert.equal(decision.reuse, true);
   assert.equal(decision.record.recordedAt, '2026-11-14T00:00:00.000Z');
-  const other = explainGateReuse({ cwd: repo.cwd, env: {} });
+  const other = (explainGateReuse as ExplainGateReuse)({ cwd: repo.cwd, env: {} });
   assert.equal(other.reuse, false);
   assert.match(other.reason, /base 变化/);
   git(repo.cwd, 'commit', '-q', '--allow-empty', '-m', 'e');
-  assert.match(explainGateReuse({ cwd: repo.cwd, env }).reason, /HEAD 变化/);
+  assert.match((explainGateReuse as ExplainGateReuse)({ cwd: repo.cwd, env }).reason, /HEAD 变化/);
 });
 
-const BAD_RECORDS = [
+const BAD_RECORDS: BadRecord[] = [
   ['缺失', null, /无记录/],
   ['非 JSON', '{', /非 JSON/],
   ['数组', '[]', /格式不对/],
@@ -164,11 +205,14 @@ for (const [name, text, reason] of BAD_RECORDS) {
     const repo = makeRepo();
     const file = path.join(repo.cwd, GATE_RECORD_FILE);
     if (name === '版本不对') {
-      const rec = writeGateRecord(file, computeGateFingerprint({ cwd: repo.cwd, env: {} }));
+      const rec = writeGateRecord(
+        file,
+        (computeGateFingerprint as ComputeGateFingerprint)({ cwd: repo.cwd, env: {} }),
+      );
       fs.writeFileSync(file, JSON.stringify({ ...rec, version: 2 }));
     } else if (text !== null) fs.writeFileSync(file, text);
     assert.equal(readGateRecord(file).ok, false);
-    const decision = explainGateReuse({ cwd: repo.cwd, env: {} });
+    const decision = (explainGateReuse as ExplainGateReuse)({ cwd: repo.cwd, env: {} });
     assert.equal(decision.reuse, false);
     assert.match(decision.reason, reason);
   });
@@ -177,12 +221,16 @@ for (const [name, text, reason] of BAD_RECORDS) {
 test('非 git 目录：explain 不复用、不抛', () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-gate-test-nogit-'));
   tmpRoots.push(cwd);
-  const decision = explainGateReuse({ cwd, env: {} });
+  const decision = (explainGateReuse as ExplainGateReuse)({ cwd, env: {} });
   assert.equal(decision.reuse, false);
   assert.match(decision.reason, /无法计算指纹/);
 });
 
-const nodeStep = (name, code) => ({ name, cmd: process.execPath, args: ['-e', code] });
+const nodeStep = (name: string, code: string): GateStep => ({
+  name,
+  cmd: process.execPath,
+  args: ['-e', code],
+});
 const quiet = () => {};
 
 test('runGateDev：全部成功写记录；失败返回该步 rc、后续不跑、不写记录', () => {
@@ -194,20 +242,30 @@ test('runGateDev：全部成功写记录；失败返回该步 rc、后续不跑�
     nodeStep('boom', 'process.exit(7)'),
     nodeStep('after', `require('fs').writeFileSync(${JSON.stringify(marker)}, 'x')`),
   ];
-  const rc = runGateDev({ cwd: repo.cwd, env: process.env, steps: failing, log: quiet });
+  const rc = (runGateDev as RunGateDev)({
+    cwd: repo.cwd,
+    env: process.env,
+    steps: failing,
+    log: quiet,
+  });
   assert.equal(rc, 7);
   assert.equal(fs.existsSync(marker), false, '失败后不执行后续步骤');
   assert.equal(fs.existsSync(file), false, '失败不写记录');
-  const ok = runGateDev({ cwd: repo.cwd, env: {}, steps: [nodeStep('ok', '')], log: quiet });
+  const ok = (runGateDev as RunGateDev)({
+    cwd: repo.cwd,
+    env: {},
+    steps: [nodeStep('ok', '')],
+    log: quiet,
+  });
   assert.equal(ok, 0);
-  assert.equal(explainGateReuse({ cwd: repo.cwd, env: {} }).reuse, true);
+  assert.equal((explainGateReuse as ExplainGateReuse)({ cwd: repo.cwd, env: {} }).reuse, true);
 });
 
 test('runGateDev：运行期间工作区变化 -> 不写记录', () => {
   const repo = makeRepo();
   const target = path.join(repo.cwd, 'a.txt');
   const dirty = nodeStep('dirty', `require('fs').writeFileSync(${JSON.stringify(target)}, 'z')`);
-  const rc = runGateDev({ cwd: repo.cwd, env: {}, steps: [dirty], log: quiet });
+  const rc = (runGateDev as RunGateDev)({ cwd: repo.cwd, env: {}, steps: [dirty], log: quiet });
   assert.equal(rc, 0);
   assert.equal(fs.existsSync(path.join(repo.cwd, GATE_RECORD_FILE)), false);
 });
@@ -229,15 +287,15 @@ fi
 exit 0
 `;
 
-function makeRunner() {
+function makeRunner(): Runner {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-gate-shim-'));
   tmpRoots.push(dir);
   fs.writeFileSync(path.join(dir, 'npm'), NPM_SHIM, { mode: 0o755 });
   return { dir, log: path.join(dir, 'npm-calls.log') };
 }
 
-function cliEnv(runner, extraEnv = {}) {
-  const env = {
+function cliEnv(runner: Runner, extraEnv: NodeJS.ProcessEnv = {}) {
+  const env: NodeJS.ProcessEnv = {
     ...process.env,
     GATE_BASE_REF: '',
     PATH: `${runner.dir}:${process.env.PATH}`,
@@ -260,7 +318,7 @@ function cliEnv(runner, extraEnv = {}) {
   return env;
 }
 
-function runCli(repo, runner, { env = {}, args = [] } = {}) {
+function runCli(repo: Repo, runner: Runner, { env = {}, args = [] }: RunCliOptions = {}) {
   return spawnSync(process.execPath, ['--no-warnings', ENTRY, ...args], {
     cwd: repo.cwd,
     env: cliEnv(runner, env),
@@ -269,21 +327,25 @@ function runCli(repo, runner, { env = {}, args = [] } = {}) {
   });
 }
 
-const shimCalls = (runner) =>
+const shimCalls = (runner: Runner) =>
   fs.existsSync(runner.log) ? fs.readFileSync(runner.log, 'utf8').split('\n').filter(Boolean) : [];
-const logDir = (repo) => path.join(repo.cwd, '.quality', 'logs');
-const logEntries = (repo) => (fs.existsSync(logDir(repo)) ? fs.readdirSync(logDir(repo)) : []);
-const testRecordFile = (repo) => path.join(repo.cwd, GATE_TEST_RECORD_FILE);
-const readTestRecord = (repo) => JSON.parse(fs.readFileSync(testRecordFile(repo), 'utf8'));
+const logDir = (repo: Repo) => path.join(repo.cwd, '.quality', 'logs');
+const logEntries = (repo: Repo) =>
+  fs.existsSync(logDir(repo)) ? fs.readdirSync(logDir(repo)) : [];
+const testRecordFile = (repo: Repo) => path.join(repo.cwd, GATE_TEST_RECORD_FILE);
+const readTestRecord = (repo: Repo) => JSON.parse(fs.readFileSync(testRecordFile(repo), 'utf8'));
 
-function seedDevRecord(repo) {
-  const current = computeGateFingerprint({ cwd: repo.cwd, env: {} });
+function seedDevRecord(repo: Repo) {
+  const current = (computeGateFingerprint as ComputeGateFingerprint)({ cwd: repo.cwd, env: {} });
   assert.ok(current.ok, current.error);
   writeGateRecord(path.join(repo.cwd, GATE_RECORD_FILE), current);
 }
 
-function seedTestRecord(repo, { env = {}, logPath = '.quality/logs/seed.log' } = {}) {
-  const current = computeGateFingerprint({ cwd: repo.cwd, env });
+function seedTestRecord(
+  repo: Repo,
+  { env = {}, logPath = '.quality/logs/seed.log' }: SeedTestRecordOptions = {},
+) {
+  const current = (computeGateFingerprint as ComputeGateFingerprint)({ cwd: repo.cwd, env });
   assert.ok(current.ok, current.error);
   writeGateTestRecord(testRecordFile(repo), current, logPath);
 }
@@ -388,7 +450,10 @@ test('gate:test 不复用：记录版本/格式不符、损坏或缺 logPath', (
   assert.match(explain(), /不复用 gate:test 结果：记录格式不对/);
   fs.writeFileSync(testRecordFile(repo), '{');
   assert.match(explain(), /记录损坏（非 JSON）/);
-  writeGateRecord(testRecordFile(repo), computeGateFingerprint({ cwd: repo.cwd, env: {} }));
+  writeGateRecord(
+    testRecordFile(repo),
+    (computeGateFingerprint as ComputeGateFingerprint)({ cwd: repo.cwd, env: {} }),
+  );
   assert.match(explain(), /记录格式不对（缺 logPath）/);
 });
 
@@ -452,18 +517,21 @@ test('gate:test 复用：仅新增 gitignored 文件仍复用', () => {
   const repo = makeRepo();
   seedTestRecord(repo);
   write(repo, '.tmp-extra', 'ignored\n');
-  const decision = explainGateTestReuse({ cwd: repo.cwd, env: {} });
+  const decision = (explainGateTestReuse as ExplainGateTestReuse)({ cwd: repo.cwd, env: {} });
   assert.equal(decision.reuse, true, decision.reason);
 });
 
 test('gate:test：非 git 目录 / 无效 GATE_BASE_REF 不复用且不抛', () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-gate-test-nogit-'));
   tmpRoots.push(cwd);
-  const none = explainGateTestReuse({ cwd, env: {} });
+  const none = (explainGateTestReuse as ExplainGateTestReuse)({ cwd, env: {} });
   assert.equal(none.reuse, false);
   assert.match(none.reason, /无法计算指纹/);
   const repo = makeRepo();
-  const bad = explainGateTestReuse({ cwd: repo.cwd, env: { GATE_BASE_REF: 'no-such-ref' } });
+  const bad = (explainGateTestReuse as ExplainGateTestReuse)({
+    cwd: repo.cwd,
+    env: { GATE_BASE_REF: 'no-such-ref' },
+  });
   assert.equal(bad.reuse, false);
   assert.match(bad.reason, /无法计算指纹/);
 });

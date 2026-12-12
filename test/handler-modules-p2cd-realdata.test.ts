@@ -17,25 +17,111 @@ import {
  * 错误码与 JSON 字段路径，不输出任何真实名称、URL、Token、Key、内容或 header 值。
  */
 
+type MasterSnapshot = {
+  dbBytes: number;
+  dbSha256: string;
+  dbMtimeMs: number;
+  keySha256: string;
+  keyBytes: number;
+  keyMtimeMs: number;
+};
+
+type Counts = {
+  resources: number;
+  visibleResources: number;
+  aggregates: number;
+  resourceVersions: number;
+  aggregateVersions: number;
+  settings: number;
+  [key: string]: number;
+};
+
+type InitialCounts = Counts & { visibleAggregates?: number };
+
+type Isolation = {
+  resources: { updated: number; autoUpdateEnabledAfter: number };
+  notificationChannels: {
+    status: string;
+    total: number;
+    updated: number;
+    enabledAfter: number;
+  };
+  familyServices: { total: number; writes: number };
+};
+
+type QueryRow = {
+  n: number;
+  id: number;
+  slug: string;
+  name: string;
+  kind: string;
+  hidden?: number;
+  config?: string;
+};
+
+type ApiItem = { id: number };
+
+type ApiBody = {
+  error?: { code?: string };
+  page?: number;
+  pageSize?: number;
+  total?: number;
+  items?: ApiItem[];
+  hasMore?: boolean;
+  resource?: { id?: number; slug?: string; kind?: string };
+  aggregate?: { id?: number; revision?: number; enabled?: boolean; config?: { final?: string } };
+  tokensMasked?: boolean;
+  from?: { id?: number };
+  to?: { id?: number };
+};
+
+type ApiResponse = {
+  status: number;
+  headers: Record<string, string>;
+  buffer: { length: number };
+  text: string;
+  body: ApiBody;
+};
+
+type RealInstance = {
+  dataDir: string;
+  query: {
+    get(sql: string, params?: unknown[]): QueryRow;
+    all(sql: string, params?: unknown[]): QueryRow[];
+  };
+  request(pathname: string, options?: { method?: string; body?: unknown }): Promise<ApiResponse>;
+};
+
+type RealCopy = {
+  masterDir: string;
+  masterBefore: MasterSnapshot;
+  initialCounts: Counts;
+  isolation: Isolation;
+  adminUsername: string;
+  instance: RealInstance;
+  dispose(): Promise<{ netAttempts: number }>;
+  snapshotMaster(): MasterSnapshot;
+};
+
 const masterDir = realtestDirFromEnv();
 const skip = masterDir ? false : `${REALTEST_DIR_ENV} 未设置（测试阶段必须设置并 0 skip）`;
 const prefix = `p2cd-${crypto.randomBytes(4).toString('hex')}-`;
 
-let real = null;
-let instance = null;
-let initial = null;
+let real: RealCopy = null;
+let instance: RealInstance = null;
+let initial: InitialCounts = null;
 let tempDataDir = '';
 const createdResources = new Set();
 const createdAggregates = new Set();
 
-function summarize(label, result) {
+function summarize(label: string, result: ApiResponse) {
   const code = result?.body?.error?.code;
   return code
     ? `${label} status=${result.status} error.code=${code}`
     : `${label} status=${result.status}`;
 }
 
-function expectStatus(result, status, label) {
+function expectStatus(result: ApiResponse, status: number, label: string) {
   assert.equal(result.status, status, summarize(label, result));
   if (String(result.headers['content-type'] || '').startsWith('application/json')) {
     assert.equal(
@@ -46,7 +132,7 @@ function expectStatus(result, status, label) {
   }
 }
 
-function expectJson(result, status, label) {
+function expectJson(result: ApiResponse, status: number, label: string) {
   expectStatus(result, status, label);
   assert.match(
     result.headers['content-type'] || '',
@@ -56,7 +142,7 @@ function expectJson(result, status, label) {
   assert.equal(result.headers['cache-control'], 'no-store', `${label} cache-control`);
 }
 
-function realValueDigest(value) {
+function realValueDigest(value: unknown) {
   return crypto
     .createHash('sha256')
     .update(JSON.stringify(value ?? null))
@@ -64,12 +150,13 @@ function realValueDigest(value) {
 }
 
 /** 真实字段只比较 SHA256；失败消息固定为字段路径，不包含实际值。 */
-function expectSameRealValue(actual, expected, label) {
+function expectSameRealValue(actual: unknown, expected: unknown, label: string) {
   assert.equal(realValueDigest(actual), realValueDigest(expected), label);
 }
 
-function dbCounts() {
-  const count = (table) => Number(instance.query.get(`SELECT COUNT(*) AS n FROM ${table}`).n);
+function dbCounts(): Counts {
+  const count = (table: string) =>
+    Number(instance.query.get(`SELECT COUNT(*) AS n FROM ${table}`).n);
   return {
     resources: count('resources'),
     visibleResources: Number(
@@ -82,13 +169,13 @@ function dbCounts() {
   };
 }
 
-function expectBaseline(counts, label = '基线') {
+function expectBaseline(counts: Counts, label = '基线') {
   for (const [key, value] of Object.entries(counts)) {
     assert.equal(initial[key], value, `${label} ${key}`);
   }
 }
 
-function prefixLeftovers() {
+function prefixLeftovers(): { resources: number; aggregates: number } {
   return {
     resources: Number(
       instance.query.get('SELECT COUNT(*) AS n FROM resources WHERE slug LIKE ?', [`${prefix}%`]).n,
@@ -100,13 +187,13 @@ function prefixLeftovers() {
   };
 }
 
-function rowFingerprint(id) {
+function rowFingerprint(id: number) {
   const row = instance.query.get('SELECT * FROM resources WHERE id = ?', [id]);
   assert.ok(row, '真实资源行必须存在');
   return crypto.createHash('sha256').update(JSON.stringify(row)).digest('hex');
 }
 
-async function deleteCreatedObjects() {
+async function deleteCreatedObjects(): Promise<void> {
   for (const id of [...createdAggregates]) {
     const exists = instance.query.get('SELECT id FROM aggregates WHERE id = ?', [id]);
     if (!exists) continue;
@@ -123,7 +210,7 @@ async function deleteCreatedObjects() {
 
 before(async () => {
   if (!masterDir) return;
-  real = await startRealCopyInstance();
+  real = (await startRealCopyInstance()) as RealCopy;
   assert.ok(real, '设置环境变量后必须能启动真库副本');
   instance = real.instance;
   initial = { ...real.initialCounts };
@@ -233,7 +320,7 @@ test('真库副本启动前已关闭资源自动同步与通知渠道', { skip }
   );
 });
 
-async function expectResourceDetail(row) {
+async function expectResourceDetail(row: QueryRow): Promise<void> {
   const detail = await instance.request(`/api/resources/${row.id}`);
   expectJson(detail, 200, 'GET /api/resources/:id');
   assert.equal(detail.body.resource.id, row.id);
@@ -241,7 +328,7 @@ async function expectResourceDetail(row) {
   expectSameRealValue(detail.body.resource.kind, row.kind, '资源详情 kind 不一致：/resource/kind');
 }
 
-async function expectResourceVersionPagination(row) {
+async function expectResourceVersionPagination(row: QueryRow): Promise<ApiItem[]> {
   const total = Number(
     instance.query.get('SELECT COUNT(*) AS n FROM resource_versions WHERE resource_id = ?', [
       row.id,
@@ -394,7 +481,7 @@ test('聚合列表排除 hidden、详情按 ID 可读；无 profile 时记录限
   assert.equal(versions.body.total, 0);
 });
 
-async function createSyntheticResource(baseline) {
+async function createSyntheticResource(baseline: Counts): Promise<number> {
   const resourceCreate = await instance.request('/api/resources', {
     method: 'POST',
     body: {
@@ -415,7 +502,10 @@ async function createSyntheticResource(baseline) {
   return resourceId;
 }
 
-async function createSyntheticRulesAggregate(resourceId, baseline) {
+async function createSyntheticRulesAggregate(
+  resourceId: number,
+  baseline: Counts,
+): Promise<{ id: number; revision: number }> {
   const aggregateCreate = await instance.request('/api/aggregates', {
     method: 'POST',
     body: {
@@ -436,7 +526,11 @@ async function createSyntheticRulesAggregate(resourceId, baseline) {
   return { id: aggregateId, revision: aggregateCreate.body.aggregate.revision };
 }
 
-async function updateTogglePreviewDeleteAggregate(resourceId, aggregate, baseline) {
+async function updateTogglePreviewDeleteAggregate(
+  resourceId: number,
+  aggregate: { id: number; revision: number },
+  baseline: Counts,
+): Promise<void> {
   const aggregateId = aggregate.id;
   const aggregateUpdate = await instance.request(`/api/aggregates/${aggregateId}`, {
     method: 'PUT',
@@ -475,7 +569,9 @@ async function updateTogglePreviewDeleteAggregate(resourceId, aggregate, baselin
   );
 }
 
-async function createSyntheticProfile(resourceId) {
+async function createSyntheticProfile(
+  resourceId: number,
+): Promise<{ id: number; revision: number }> {
   const profileCreate = await instance.request('/api/aggregates', {
     method: 'POST',
     body: {
@@ -497,7 +593,11 @@ async function createSyntheticProfile(resourceId) {
   return { id: profileId, revision: profileCreate.body.aggregate.revision };
 }
 
-async function readAndUpdateProfile(resourceId, profileId, revision) {
+async function readAndUpdateProfile(
+  resourceId: number,
+  profileId: number,
+  revision: number,
+): Promise<number> {
   const preview = await instance.request(`/api/aggregates/${profileId}/profile/preview`);
   expectJson(preview, 200, 'GET profile/preview');
   assert.equal(preview.body.tokensMasked, true);
@@ -538,7 +638,11 @@ async function readAndUpdateProfile(resourceId, profileId, revision) {
   return profileUpdate.body.aggregate.revision;
 }
 
-async function restoreAndDeleteProfile(profileId, revision, baseline) {
+async function restoreAndDeleteProfile(
+  profileId: number,
+  revision: number,
+  baseline: Counts,
+): Promise<void> {
   const versions2 = await instance.request(`/api/aggregates/${profileId}/profile/versions`);
   expectJson(versions2, 200, 'GET profile/versions 二版');
   assert.equal(versions2.body.total, 2);
@@ -566,7 +670,10 @@ async function restoreAndDeleteProfile(profileId, revision, baseline) {
   assert.equal(dbCounts().aggregates, baseline.aggregates);
 }
 
-async function deleteSyntheticResourceAndVerify(resourceId, baseline) {
+async function deleteSyntheticResourceAndVerify(
+  resourceId: number,
+  baseline: Counts,
+): Promise<void> {
   const resourceDelete = await instance.request(`/api/resources/${resourceId}`, {
     method: 'DELETE',
   });
@@ -605,7 +712,7 @@ test('真实值比较失败消息只包含字段路径（哨兵）', () => {
         `${sentinel}-expected`,
         '资源详情 slug 不一致：/resource/slug',
       ),
-    (err) => {
+    (err: Error) => {
       assert.equal(String(err.message).includes(sentinel), false, '失败消息不得包含真实值');
       return true;
     },

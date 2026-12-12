@@ -7,45 +7,55 @@ import test from 'node:test';
 
 const SCRIPT = path.join(import.meta.dirname, '..', 'scripts', 'check-size.js');
 
-function git(cwd, args) {
+type SizeEntry = {
+  maxLines?: number;
+  baseLines?: number;
+  task?: string;
+  reason?: string;
+  skip?: boolean;
+  functions?: Record<string, SizeEntry>;
+};
+type ExemptFiles = Record<string, SizeEntry>;
+
+function git(cwd: string, args: string[]): string {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   return result.stdout;
 }
 
-function fillLines(count, makeLine) {
+function fillLines(count: number, makeLine: (i: number) => string): string {
   const lines = [];
   for (let i = 0; i < count; i += 1) lines.push(makeLine(i));
   return `${lines.join('\n')}\n`;
 }
 
-function codeLines(count) {
+function codeLines(count: number): string {
   return fillLines(count, (i) => `const value${i} = ${i};`);
 }
 
-function tsxLines(count) {
+function tsxLines(count: number): string {
   return fillLines(count, (i) => `const value${i}: number = ${i};`);
 }
 
-function tsFunctionSource(name, bodyLines) {
+function tsFunctionSource(name: string, bodyLines: number): string {
   return `export function ${name}(): void {\n${codeLines(bodyLines)}}\n`;
 }
 
-function cssLines(count) {
+function cssLines(count: number): string {
   return fillLines(count, (i) => `.c${i} { color: #000; }`);
 }
 
-function functionSource(name, bodyLines) {
+function functionSource(name: string, bodyLines: number): string {
   return `export function ${name}() {\n${codeLines(bodyLines)}}\n`;
 }
 
-function write(dir, rel, content) {
+function write(dir: string, rel: string, content: string): void {
   const file = path.join(dir, rel);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, content);
 }
 
-function setupRepo(files = {}) {
+function setupRepo(files: Record<string, string> = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-size-'));
   git(dir, ['init', '-q']);
   git(dir, ['config', 'user.email', 'size@test.invalid']);
@@ -57,12 +67,21 @@ function setupRepo(files = {}) {
   return { dir, base };
 }
 
-function cleanup(dir) {
+function cleanup(dir: string): void {
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
-function runSize(dir, base, args = [], extraEnv = {}) {
-  const env = { ...process.env, GATE_BASE_REF: base, ...extraEnv };
+function runSize(
+  dir: string,
+  base: string,
+  args: string[] = [],
+  extraEnv: Record<string, string> = {},
+) {
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    GATE_BASE_REF: base,
+    ...extraEnv,
+  };
   if (!('SIZE_EXEMPT_TASK' in extraEnv)) delete env.SIZE_EXEMPT_TASK;
   const result = spawnSync(process.execPath, ['--no-warnings', SCRIPT, ...args], {
     cwd: dir,
@@ -75,7 +94,13 @@ function runSize(dir, base, args = [], extraEnv = {}) {
   };
 }
 
-function expectSize(dir, base, status, needle, env = {}) {
+function expectSize(
+  dir: string,
+  base: string,
+  status: number,
+  needle?: string,
+  env: Record<string, string> = {},
+) {
   const result = runSize(dir, base, [], env);
   assert.equal(result.status, status, result.output);
   if (needle) assert.ok(result.output.includes(needle), `缺少输出：${needle}\n${result.output}`);
@@ -282,16 +307,16 @@ test('存量文件可以显式豁免，移除豁免后恢复判定', (t) => {
   expectSize(dir, base, 1, '阈值跨越');
 });
 
-function exemptJson(files) {
+function exemptJson(files: ExemptFiles): string {
   return `${JSON.stringify({ version: 1, files }, null, 2)}\n`;
 }
 
-function writeExempt(dir, files) {
+function writeExempt(dir: string, files: ExemptFiles): void {
   write(dir, '.quality/size-exempt.json', exemptJson(files));
 }
 
 // 豁免语义用例：条目随 base 提交，避免触发 S3-6c 的“新增/放大须带当前任务短码”校验。
-function setupExemptRepo(files, exempt) {
+function setupExemptRepo(files: Record<string, string>, exempt: ExemptFiles) {
   return setupRepo({ ...files, '.quality/size-exempt.json': exemptJson(exempt) });
 }
 
@@ -424,20 +449,26 @@ test('check:size:all 只读报告不阻断', (t) => {
 
 // ---- S3-6c：size-exempt 防放大（只减不增；新增/放大须带当前任务短码且等于实际行数） ----
 
-const LEGACY_EXEMPT = { maxLines: 1010, baseLines: 1001, task: 'S3-6b2', reason: 't' };
+const LEGACY_EXEMPT: SizeEntry = { maxLines: 1010, baseLines: 1001, task: 'S3-6b2', reason: 't' };
 
-function legacyRepo(exempt = { 'src/legacy.js': LEGACY_EXEMPT }) {
+function legacyRepo(exempt: ExemptFiles = { 'src/legacy.js': LEGACY_EXEMPT }) {
   return setupExemptRepo({ 'src/legacy.js': codeLines(1001) }, exempt);
 }
 
-function expectGuard(dir, base, env, status, needle) {
+function expectGuard(
+  dir: string,
+  base: string,
+  env: Record<string, string>,
+  status: number,
+  needle?: string,
+) {
   const result = runSize(dir, base, [], env);
   assert.equal(result.status, status, result.output);
   if (needle) assert.ok(result.output.includes(needle), `缺少输出：${needle}\n${result.output}`);
   return result;
 }
 
-function writePipeline(dir, state) {
+function writePipeline(dir: string, state: Record<string, unknown>): void {
   write(dir, '.tooling/pipeline/current', 'demo-task\n');
   write(dir, '.tooling/pipeline/demo-task/state.json', `${JSON.stringify(state)}\n`);
 }
@@ -485,7 +516,7 @@ test('size-exempt task 只认精确短码：完整流水线 id、大小写不同
 });
 
 test('size-exempt 函数级 maxLines 放大或新增同样受约束', (t) => {
-  const exempt = {
+  const exempt: ExemptFiles = {
     'src/legacy-fn.js': {
       task: 'S3-6b2',
       reason: 't',
@@ -622,7 +653,7 @@ test('size-exempt 拿不到 base 时失败关闭：非 git 目录、GATE_BASE_RE
 // 高仿/纯 copy/未 stage 的新路径一律仍按新文件严判，新文件严判本身不放宽。
 
 // git mv 自动 stage；目标目录不存在时 git mv 失败，先建目录。
-function gitMv(dir, from, to) {
+function gitMv(dir: string, from: string, to: string): void {
   fs.mkdirSync(path.dirname(path.join(dir, to)), { recursive: true });
   git(dir, ['mv', from, to]);
 }

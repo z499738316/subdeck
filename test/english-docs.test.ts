@@ -3,9 +3,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 
+interface Frontmatter {
+  updated?: string;
+  canonical_for?: unknown[];
+  [key: string]: unknown;
+}
+
 const ROOT = path.resolve(import.meta.dirname, '..');
-const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
-const exists = (rel) => fs.existsSync(path.join(ROOT, rel));
+const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
+const exists = (rel: string) => fs.existsSync(path.join(ROOT, rel));
 
 const ALLOWED_DOMAINS = ['example.com', 'example.test'];
 const ALLOWED_EMAILS = new Set(['security@example.com', 'conduct@example.com']);
@@ -23,15 +29,15 @@ const BARE_DOMAIN =
 const ACTIVE_DECK_PREFIX =
   /\/deck\/(?:assets|js|css|theme-init\.js|index\.html)|https?:\/\/[^\s/]+\/deck(?:[/?#\s`])|(?:served|available|accessible|deployed|hosted|mounted|exposed|open|visit|access)[^.\n]{0,30}\/deck(?![\w/])/i;
 
-function assertNoActiveDeckPrefix(text, source) {
+function assertNoActiveDeckPrefix(text: string, source: string) {
   const match = ACTIVE_DECK_PREFIX.exec(text);
   assert.equal(match, null, `${source}: 不得再使用 /deck 部署前缀（${match?.[0] || ''}）`);
 }
 
-function parseFrontmatter(text) {
+function parseFrontmatter(text: string) {
   const match = text.match(/^---\n([\s\S]*?)\n---/);
   if (!match) return null;
-  const data = {};
+  const data: Frontmatter = {};
   for (const raw of match[1].split('\n')) {
     const kv = raw.match(/^([\w-]+):\s*(.*)$/);
     if (!kv) continue;
@@ -58,7 +64,7 @@ function englishDocFiles() {
     .sort();
 }
 
-function assertAllowedHost(host, source) {
+function assertAllowedHost(host: string, source: string) {
   const lower = host.toLowerCase();
   if (ALLOWED_DOMAINS.some((domain) => lower === domain || lower.endsWith(`.${domain}`))) return;
   if (lower === 'github.com' || lower === 'ghcr.io' || lower === 'localhost') return;
@@ -66,7 +72,7 @@ function assertAllowedHost(host, source) {
   assert.fail(`${source}: unexpected host ${host}`);
 }
 
-function scanText(text, source) {
+function scanText(text: string, source: string) {
   const withoutUrls = text.replace(/\bhttps?:\/\/[^\s)`"'<>]+/g, (raw) => {
     const trimmed = raw.replace(/[.,;:]+$/, '');
     const url = new URL(trimmed);

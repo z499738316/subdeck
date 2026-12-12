@@ -20,12 +20,12 @@ const ENTRIES = [
   'scripts/migrate-2.10.2-to-3.0.mjs',
 ];
 
-function normalize(file) {
+function normalize(file: string) {
   return file.split(path.sep).join('/');
 }
 
 // 源码闭包：scripts 仍为 .mjs，平台已迁 .ts；`./x.js` 说明符按 TS ESM 规则解析到 `./x.ts`。
-export function resolveRelativeModule(fromAbsolute, specifier) {
+export function resolveRelativeModule(fromAbsolute: string, specifier: string): string | null {
   const base = path.resolve(path.dirname(fromAbsolute), specifier);
   const candidates = [
     base,
@@ -45,9 +45,9 @@ export function resolveRelativeModule(fromAbsolute, specifier) {
   return null;
 }
 
-function scriptImportClosure(entry, baseDir = root, prefix = 'scripts/') {
-  const seen = new Set();
-  const visit = (absolute) => {
+function scriptImportClosure(entry: string, baseDir: string = root, prefix: string = 'scripts/') {
+  const seen = new Set<string>();
+  const visit = (absolute: string) => {
     if (seen.has(absolute)) return;
     seen.add(absolute);
     const source = fs.readFileSync(absolute, 'utf8');
@@ -69,18 +69,18 @@ function scriptImportClosure(entry, baseDir = root, prefix = 'scripts/') {
     .sort();
 }
 
-function stageOf(dockerfile, name) {
+function stageOf(dockerfile: string, name: string) {
   const lines = dockerfile.split('\n');
-  const start = lines.findIndex((line) =>
+  const start = lines.findIndex((line: string) =>
     new RegExp(`^FROM\\s+.*\\s+AS\\s+${name}\\s*$`).test(line),
   );
   assert.ok(start >= 0, `Dockerfile 缺少 AS ${name} 阶段`);
   const rest = lines.slice(start + 1);
-  const end = rest.findIndex((line) => line.startsWith('FROM '));
+  const end = rest.findIndex((line: string) => line.startsWith('FROM '));
   return [lines[start], ...(end >= 0 ? rest.slice(0, end) : rest)].join('\n');
 }
 
-function runtimeStage(dockerfile) {
+function runtimeStage(dockerfile: string) {
   const index = dockerfile.lastIndexOf('\nFROM ');
   assert.ok(index >= 0, 'Dockerfile 缺少运行阶段');
   return dockerfile.slice(index + 1);

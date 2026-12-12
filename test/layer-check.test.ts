@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
 import { buildImportGraph } from '../scripts/lib/import-cycles.js';
 import {
   LAYER_ALLOWLIST,
@@ -32,25 +33,36 @@ import {
  */
 const root = path.join(import.meta.dirname, '..');
 
-function write(dir, rel, content) {
+interface EdgeRef {
+  from: string;
+  to: string;
+}
+type EvaluateLayers = (input: {
+  violations: Array<EdgeRef & { rule: string; private?: boolean }>;
+  allowlist: Array<EdgeRef & { reason?: string; task?: string }>;
+  baseAllowlist?: Array<EdgeRef & { reason?: string; task?: string }> | null;
+  baseViolations?: Array<EdgeRef & { rule: string; private?: boolean }>;
+}) => { ok: boolean; errors: string[] };
+
+function write(dir: string, rel: string, content: string) {
   const file = path.join(dir, rel);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, content);
 }
 
-function git(cwd, args) {
+function git(cwd: string, args: string[]) {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
   return result.stdout;
 }
 
-function tempDir(t, prefix) {
+function tempDir(t: TestContext, prefix: string) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
 
-function violationsOf(dir) {
+function violationsOf(dir: string) {
   return findLayerViolations(dir, buildImportGraph(dir, LAYER_ROOTS)).map(
     (v) => `${v.rule}: ${v.from} -> ${v.to}`,
   );
@@ -100,27 +112,35 @@ test('三条规则：shared→infra、modules→http、infra→modules 均报违
 
 const EDGE_A = { from: 'src/infra/a.js', to: 'src/modules/x.js', rule: 'infra -> modules' };
 const EDGE_B = { from: 'src/infra/b.js', to: 'src/modules/x.js', rule: 'infra -> modules' };
-const entry = (edge) => ({ from: edge.from, to: edge.to, reason: 'r', task: 'B7' });
+const entry = (edge: EdgeRef) => ({ from: edge.from, to: edge.to, reason: 'r', task: 'B7' });
 
 test('白名单：覆盖存量违规通过；漏登、过期、新增、字段缺失均失败', () => {
   const base = [entry(EDGE_A), entry(EDGE_B)];
-  const ok = evaluateLayers({ violations: [EDGE_A, EDGE_B], allowlist: base, baseAllowlist: base });
+  const ok = (evaluateLayers as EvaluateLayers)({
+    violations: [EDGE_A, EDGE_B],
+    allowlist: base,
+    baseAllowlist: base,
+  });
   assert.equal(ok.ok, true, ok.errors.join('\n'));
-  const missing = evaluateLayers({
+  const missing = (evaluateLayers as EvaluateLayers)({
     violations: [EDGE_A, EDGE_B],
     allowlist: [entry(EDGE_A)],
     baseAllowlist: base,
   });
   assert.match(missing.errors.join('\n'), /分层违规（infra -> modules）：src\/infra\/b\.js/);
-  const stale = evaluateLayers({ violations: [EDGE_A], allowlist: base, baseAllowlist: base });
+  const stale = (evaluateLayers as EvaluateLayers)({
+    violations: [EDGE_A],
+    allowlist: base,
+    baseAllowlist: base,
+  });
   assert.match(stale.errors.join('\n'), /白名单条目已过期/);
-  const grown = evaluateLayers({
+  const grown = (evaluateLayers as EvaluateLayers)({
     violations: [EDGE_A, EDGE_B],
     allowlist: base,
     baseAllowlist: [entry(EDGE_A)],
   });
   assert.match(grown.errors.join('\n'), /白名单只减不增/);
-  const bad = evaluateLayers({
+  const bad = (evaluateLayers as EvaluateLayers)({
     violations: [EDGE_A],
     allowlist: [{ from: EDGE_A.from, to: EDGE_A.to, reason: '' }],
     baseAllowlist: base,
@@ -167,7 +187,7 @@ const PRIVATE_FILES = {
   'src/modules/tvbox/config-x/a.js': 'export const a = 1;\n',
 };
 
-function privateDir(t, extra = {}) {
+function privateDir(t: TestContext, extra: Record<string, string> = {}) {
   const dir = tempDir(t, 'subdeck-layer-private-');
   for (const [rel, content] of Object.entries({ ...BASE_FILES, ...PRIVATE_FILES, ...extra })) {
     write(dir, rel, content);
@@ -200,7 +220,11 @@ test('目录私有：组装根、入口、路径变体都被拦截，白名单�
   ]);
   const edge = privateDirViolation('src/foo.js', 'src/modules/tvbox/config/build.js');
   const allow = [entry(edge)];
-  const result = evaluateLayers({ violations: [edge], allowlist: allow, baseAllowlist: allow });
+  const result = (evaluateLayers as EvaluateLayers)({
+    violations: [edge],
+    allowlist: allow,
+    baseAllowlist: allow,
+  });
   assert.equal(result.ok, false);
   assert.match(result.errors.join('\n'), /分层违规（private src\/modules\/tvbox\/config\/）/);
 });

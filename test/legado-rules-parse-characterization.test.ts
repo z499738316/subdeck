@@ -10,8 +10,32 @@ import test from 'node:test';
  * 的 502 消息原文）；normalize 输出 replace 13 键 / toc 7 键；stats 3 键。
  */
 
-const { LEGADO_RULE_FALLBACK_ID_BASE, parseLegadoRuleDocument } =
-  await import('../src/modules/legado/rules/index.js');
+type HttpErrorLike = Error & { status?: number };
+
+interface ParsedRuleItem {
+  id: number;
+  name: string;
+  pattern?: string;
+  rule?: string;
+  volumeRule?: string;
+  timeoutMillisecond?: number;
+  enable?: boolean;
+}
+
+interface ParsedRuleDocument {
+  items: ParsedRuleItem[];
+  errors: string[];
+  warnings: string[];
+  stats: { rules: number; duplicates: number; missingName: number };
+}
+
+const {
+  LEGADO_RULE_FALLBACK_ID_BASE,
+  parseLegadoRuleDocument,
+}: {
+  LEGADO_RULE_FALLBACK_ID_BASE: number;
+  parseLegadoRuleDocument: (text: unknown, ruleType: string) => ParsedRuleDocument;
+} = await import('../src/modules/legado/rules/index.js');
 const { HttpError } = await import('../src/infra/errors.js');
 
 const REPLACE_KEYS = [
@@ -40,11 +64,11 @@ test('文档级 400：未知类型、空内容、非法 JSON（文案=透传 par
   );
   assert.throws(
     () => parseLegadoRuleDocument('  ', 'replace'),
-    (err) => err.status === 400 && err.message === '书源净化规则内容为空',
+    (err: HttpErrorLike) => err.status === 400 && err.message === '书源净化规则内容为空',
   );
   assert.throws(
     () => parseLegadoRuleDocument('not-json', 'replace'),
-    (err) =>
+    (err: HttpErrorLike) =>
       err.status === 400 &&
       /^书源净化规则不是合法 JSON：Unexpected token 'o', "not-json" is not valid JSON$/.test(
         err.message,
@@ -53,18 +77,19 @@ test('文档级 400：未知类型、空内容、非法 JSON（文案=透传 par
   );
   assert.throws(
     () => parseLegadoRuleDocument('{', 'toc'),
-    (err) => err.status === 400 && /^书源目录规则不是合法 JSON：/.test(err.message),
+    (err: HttpErrorLike) => err.status === 400 && /^书源目录规则不是合法 JSON：/.test(err.message),
   );
   assert.throws(
     () => parseLegadoRuleDocument('"rule"', 'replace'),
-    (err) => err.status === 400 && err.message === '书源净化规则必须是规则数组或单条规则对象',
+    (err: HttpErrorLike) =>
+      err.status === 400 && err.message === '书源净化规则必须是规则数组或单条规则对象',
   );
 });
 
 test('replace 侧对象无必填别名字段且无 wrapper 数组抛 400「中找不到规则数组」', () => {
   assert.throws(
     () => parseLegadoRuleDocument('{}', 'replace'),
-    (err) => err.status === 400 && err.message === '书源净化规则中找不到规则数组',
+    (err: HttpErrorLike) => err.status === 400 && err.message === '书源净化规则中找不到规则数组',
   );
 });
 
@@ -145,7 +170,7 @@ test('必填别名单条判定：pattern 空串 + regex 非空仍是单条；单
   );
   assert.throws(
     () => parseLegadoRuleDocument(JSON.stringify({ pattern: 'x' }), 'toc'),
-    (err) => err.status === 400 && err.message === '书源目录规则中找不到规则数组',
+    (err: HttpErrorLike) => err.status === 400 && err.message === '书源目录规则中找不到规则数组',
   );
 });
 

@@ -19,7 +19,7 @@ const COMMUNITY_FILES = [
   '.github/ISSUE_TEMPLATE/feature_request.yml',
   '.github/ISSUE_TEMPLATE/config.yml',
 ];
-const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
+const read = (relative: string) => fs.readFileSync(path.join(root, relative), 'utf8');
 
 test('社区文件齐全', () => {
   for (const file of COMMUNITY_FILES) assert.ok(fs.existsSync(path.join(root, file)), file);

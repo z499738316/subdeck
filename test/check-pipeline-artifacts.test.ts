@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import type { TestContext } from 'node:test';
 
 const SCRIPT = path.join(import.meta.dirname, '..', 'scripts', 'check-pipeline-artifacts.mjs');
 
@@ -29,17 +30,32 @@ const DEPLOY_SKIP_NO_REASON =
 const DEPLOY_SKIP_WARN_ONLY =
   '# 05 部署记录\n\n- 跳过原因：本任务不发布。\n- 回滚：git revert 对应提交。\n- 不兼容变更：无。\n';
 
-function makeRoot(t) {
+interface ArtifactFinding {
+  level: string;
+  stage: string;
+  file: string;
+  message: string;
+  fix: string;
+  ac: number | null;
+}
+
+interface ArtifactPayload {
+  fails: number;
+  warns: number;
+  findings: ArtifactFinding[];
+}
+
+function makeRoot(t: TestContext) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-artifacts-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
 
-function state(ui, deploy) {
+function state(ui: string, deploy: string) {
   return JSON.stringify({ stages: { ui: { status: ui }, deploy: { status: deploy } } });
 }
 
-function makeTask(root, id, files) {
+function makeTask(root: string, id: string, files: Record<string, string>) {
   const dir = path.join(root, '.claude', 'pipeline', id);
   fs.mkdirSync(dir, { recursive: true });
   for (const [name, content] of Object.entries(files)) {
@@ -48,13 +64,15 @@ function makeTask(root, id, files) {
   return dir;
 }
 
-function run(root, args) {
+function run(root: string, args: string[]) {
   const result = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: root, encoding: 'utf8' });
-  const payload = args.includes('--json') ? JSON.parse(result.stdout) : null;
+  const payload: ArtifactPayload | null = args.includes('--json')
+    ? JSON.parse(result.stdout)
+    : null;
   return { status: result.status, stdout: result.stdout, stderr: result.stderr, payload };
 }
 
-function assertFindingShape(finding) {
+function assertFindingShape(finding: ArtifactFinding) {
   assert.ok(['FAIL', 'WARN'].includes(finding.level));
   assert.ok(['product', 'ui', 'dev', 'test', 'deploy'].includes(finding.stage));
   assert.ok(finding.file);
@@ -146,7 +164,7 @@ test('02-ui 仅在 UI 非 skipped/pending 且缺失时 FAIL', (t) => {
     ['done', 1],
     ['skipped', 0],
     ['pending', 0],
-  ]) {
+  ] as Array<[string, number]>) {
     const root = makeRoot(t);
     makeTask(root, 'case', {
       '01-requirements.md': REQ_OK,

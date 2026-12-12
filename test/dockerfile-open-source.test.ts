@@ -12,14 +12,16 @@ import { loadManifest } from '../scripts/public-check.mjs';
  * 防护、Compose 只运行本地/已发布镜像，以及构建上下文的敏感目录排除。
  */
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
 const dockerfile = read('Dockerfile');
 // 内部工具目录名来自公开清单的排除规则，公开测试不写死内部目录名。
 const internalDir = loadManifest()
-  .exclude.find((entry) => entry.reason.includes('内部 AI 流水线'))
+  .exclude.find((entry: { reason: string; pattern: string }) =>
+    entry.reason.includes('内部 AI 流水线'),
+  )
   .pattern.replace(/\/\*\*$/, '');
 
-function stageOf(text, name) {
+function stageOf(text: string, name: string) {
   const lines = text.split('\n');
   const start = lines.findIndex((line) =>
     new RegExp(`^FROM\\s+.*\\s+AS\\s+${name}\\s*$`).test(line),
@@ -30,13 +32,13 @@ function stageOf(text, name) {
   return [lines[start], ...(end >= 0 ? rest.slice(0, end) : rest)].join('\n');
 }
 
-function runtimeStage(text) {
+function runtimeStage(text: string) {
   const index = text.lastIndexOf('\nFROM ');
   assert.ok(index >= 0, 'Dockerfile 缺少运行阶段');
   return text.slice(index + 1);
 }
 
-function effectiveLines(text) {
+function effectiveLines(text: string) {
   return text
     .split('\n')
     .map((line) => line.trim())
@@ -163,7 +165,7 @@ test('entrypoint root 分支先校验允许根，再对白名单路径执行 mkd
   assert.equal(syntax.status, 0, syntax.stderr);
 });
 
-function runEntrypoint(env) {
+function runEntrypoint(env: Record<string, string>) {
   return spawnSync('sh', [path.join(root, 'docker-entrypoint.sh')], {
     encoding: 'utf8',
     env: { ...process.env, ...env },
@@ -210,7 +212,7 @@ test(
         { DATA_DIR: path.join(dataRoot, 'data'), PROXY_SOCKET: '/etc/passwd' },
         /PROXY_SOCKET 目录不在允许根下/,
       ],
-    ];
+    ] as Array<[Record<string, string>, RegExp]>;
     try {
       for (const [env, expected] of cases) {
         const result = runEntrypoint({ ...roots, ...env });

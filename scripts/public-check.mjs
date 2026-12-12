@@ -52,14 +52,14 @@ const INTERNAL_REFERENCE_PATTERNS = [
 export const EXPORT_STRUCTURE_TESTS = [
   'test/b7-structure-invariants.test.ts',
   'test/b7-legacy-removal.test.ts',
-  'test/docs-check.test.js',
+  'test/docs-check.test.ts',
   'test/open-source-manifest.test.js',
-  'test/e2e-path-safety.test.js',
+  'test/e2e-path-safety.test.ts',
   'test/open-source-files.test.js',
   'test/fastify-b2-report.test.js',
   'test/ai-assistant-mcp-doc.test.ts',
-  'test/dockerfile-vm-bundle.test.js',
-  'test/english-docs.test.js',
+  'test/dockerfile-vm-bundle.test.ts',
+  'test/english-docs.test.ts',
   // 批次 1 起该用例需要 dist loader/构建（平台 .ts 的运行期入口）；公开导出树不构建后端，
   // 其 schema/docs 结构断言由 test/vm-docs-contract.test.js 在导出树覆盖，运行期语义在 npm test 全量覆盖。
   'test/vm-docs-contract.test.js',

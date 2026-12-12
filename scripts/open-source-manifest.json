@@ -24,7 +24,7 @@
       "reason": "内部流水线状态机测试，随内部 CLI 一起排除"
     },
     {
-      "pattern": "test/check-pipeline-artifacts.test.js",
+      "pattern": "test/check-pipeline-artifacts.test.ts",
       "reason": "内部产物衔接检查测试，随内部 CLI 一起排除"
     }
   ],

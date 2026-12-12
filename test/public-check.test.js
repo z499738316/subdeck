@@ -317,6 +317,22 @@ test('导出树验证覆盖读取 docs 的公开测试（含归档用例）', ()
     assert.ok(EXPORT_STRUCTURE_TESTS.includes(file), `导出树验证必须指向 ${file}`);
   for (const file of ['test/b7-structure-invariants.test.js', 'test/b7-legacy-removal.test.js'])
     assert.equal(EXPORT_STRUCTURE_TESTS.includes(file), false, `导出树验证不得残留 ${file}`);
+  // 批次 8c：docs-check/e2e-path-safety/dockerfile-vm-bundle/english-docs 迁为 .ts，导出树清单必须同步；不得残留 .js。
+  for (const file of [
+    'test/docs-check.test.ts',
+    'test/e2e-path-safety.test.ts',
+    'test/dockerfile-vm-bundle.test.ts',
+    'test/english-docs.test.ts',
+  ])
+    assert.ok(EXPORT_STRUCTURE_TESTS.includes(file), `导出树验证必须指向 ${file}`);
+  for (const file of [
+    'test/docs-check.test.js',
+    'test/e2e-path-safety.test.js',
+    'test/dockerfile-vm-bundle.test.js',
+    'test/english-docs.test.js',
+  ])
+    assert.equal(EXPORT_STRUCTURE_TESTS.includes(file), false, `导出树验证不得残留 ${file}`);
+  assert.equal(EXPORT_STRUCTURE_TESTS.length, 11, '导出树验证清单仍为 11 项');
   for (const file of EXPORT_STRUCTURE_TESTS)
     assert.equal(fs.existsSync(path.join(root, file)), true, `导出树测试不存在：${file}`);
 });

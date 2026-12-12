@@ -12,7 +12,7 @@ import { webClosure } from '../scripts/check-licenses.mjs';
  * 只读静态断言 + 运行 licenses:check；不联网、不改仓库。
  */
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+const read = (file: string) => fs.readFileSync(path.join(root, file), 'utf8');
 const pkg = JSON.parse(read('package.json'));
 const notices = read('THIRD_PARTY_NOTICES.md');
 
@@ -25,7 +25,7 @@ function makeLicenseRoot() {
   return dir;
 }
 
-function runLicenseCheck(licenseRoot) {
+function runLicenseCheck(licenseRoot: string) {
   return spawnSync(process.execPath, ['--no-warnings', 'scripts/check-licenses.mjs'], {
     cwd: root,
     encoding: 'utf8',

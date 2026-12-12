@@ -12,18 +12,42 @@ import {
   runGateDev,
 } from '../scripts/lib/gate-steps.mjs';
 
+type Repo = { cwd: string; base?: string; env: NodeJS.ProcessEnv };
+type GateStep = { name: string; cmd: string; args: string[]; when?: string };
+type RunGateDevOptions = {
+  cwd: string;
+  env?: NodeJS.ProcessEnv;
+  recordPath?: string;
+  steps?: GateStep[];
+  log?: (line: string) => void;
+  tee?: string;
+};
+type RunGateDev = (options: RunGateDevOptions) => number;
+type WebChangeOptions = { cwd: string; env?: NodeJS.ProcessEnv };
+type WebChangeResult = {
+  ok: boolean;
+  error?: string;
+  base: string;
+  source: string;
+  files: string[];
+};
+type DetectWebChanges = (options: WebChangeOptions) => WebChangeResult;
+type GateReuseDecision = { reuse: boolean };
+type ExplainGateReuse = (options: WebChangeOptions) => GateReuseDecision;
+type WebCase = [string, (repo: Repo) => unknown, number];
+
 /*
  * gate:dev 条件步骤 ui:check 单测（S2c AC-04）。
  * 全部在 mkdtemp 的临时 git 仓库里进行，不读写仓库真实文件；用后清理。
  * 用 node -e 的假步骤代替真实 ui:check，只验证“跑 / 跳过 / 判定不了照跑 / 失败阻断”的编排。
  */
 
-const tmpRoots = [];
+const tmpRoots: string[] = [];
 test.after(() => {
   for (const dir of tmpRoots) fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function git(cwd, ...args) {
+function git(cwd: string, ...args: string[]) {
   return execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
     cwd,
     encoding: 'utf8',
@@ -31,13 +55,13 @@ function git(cwd, ...args) {
   }).trim();
 }
 
-function write(cwd, rel, text) {
+function write(cwd: string, rel: string, text: string) {
   fs.mkdirSync(path.dirname(path.join(cwd, rel)), { recursive: true });
   fs.writeFileSync(path.join(cwd, rel), text);
 }
 
 // base 提交含 web/a.tsx 与 docs/a.md；env 固定 GATE_BASE_REF=base，与 gate 默认口径一致。
-function makeRepo() {
+function makeRepo(): Repo {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-gate-web-'));
   tmpRoots.push(cwd);
   git(cwd, 'init', '-q');
@@ -50,12 +74,12 @@ function makeRepo() {
   return { cwd, base, env: { GATE_BASE_REF: base } };
 }
 
-const commitAll = (repo, msg) => {
+const commitAll = (repo: Repo, msg: string) => {
   git(repo.cwd, 'add', '-A');
   git(repo.cwd, 'commit', '-qm', msg);
 };
 
-const CASES = [
+const CASES: WebCase[] = [
   ['已提交的 web/ 修改', (r) => (write(r.cwd, 'web/a.tsx', 'b\n'), commitAll(r, 'c')), 1],
   ['工作区未暂存的 web/ 修改', (r) => write(r.cwd, 'web/a.tsx', 'b\n'), 1],
   ['暂存区的 web/ 新文件', (r) => (write(r.cwd, 'web/b.tsx', 'b\n'), git(r.cwd, 'add', '-A')), 1],
@@ -72,7 +96,7 @@ for (const [name, mutate, expected] of CASES) {
   test(`web/ 改动判定：${name} -> ${expected ? '改了' : '没改'}`, () => {
     const repo = makeRepo();
     mutate(repo);
-    const result = detectWebChanges({ cwd: repo.cwd, env: repo.env });
+    const result = (detectWebChanges as DetectWebChanges)({ cwd: repo.cwd, env: repo.env });
     assert.ok(result.ok, result.error);
     assert.equal(result.files.length > 0, expected === 1, JSON.stringify(result.files));
     assert.equal(result.source, 'GATE_BASE_REF');
@@ -91,8 +115,8 @@ test('GATE_DEV_STEPS：ui:check 是条件步骤且排在 build:web 之后', () =
   assert.deepEqual(conditional, ['ui:check'], '只有 ui:check 是条件步骤');
 });
 
-const marker = (repo) => path.join(repo.cwd, '.tmp-ui-ran');
-const uiStep = (repo, exitCode = 0) => ({
+const marker = (repo: Repo) => path.join(repo.cwd, '.tmp-ui-ran');
+const uiStep = (repo: Repo, exitCode = 0): GateStep => ({
   name: 'ui:check',
   cmd: process.execPath,
   args: [
@@ -101,11 +125,16 @@ const uiStep = (repo, exitCode = 0) => ({
   ],
   when: 'web-changed',
 });
-const okStep = { name: 'ok', cmd: process.execPath, args: ['-e', ''] };
+const okStep: GateStep = { name: 'ok', cmd: process.execPath, args: ['-e', ''] };
 
-function runWithLog(repo, steps, env = repo.env) {
-  const lines = [];
-  const rc = runGateDev({ cwd: repo.cwd, env, steps, log: (line) => lines.push(line) });
+function runWithLog(repo: Repo, steps: GateStep[], env: NodeJS.ProcessEnv = repo.env) {
+  const lines: string[] = [];
+  const rc = (runGateDev as RunGateDev)({
+    cwd: repo.cwd,
+    env,
+    steps,
+    log: (line) => lines.push(line),
+  });
   return { rc, log: lines.join('\n') };
 }
 
@@ -120,7 +149,10 @@ test('改了 web/：执行 ui:check，打印序号、base 与改动数；通过�
   assert.match(log, new RegExp(`2/2 ui:check：相对 base ${short}（来源 GATE_BASE_REF）`));
   assert.match(log, /检测到 1 个 web\/ 改动/);
   assert.match(log, /2\/2 ui:check: /, '打印实际执行的命令');
-  assert.equal(explainGateReuse({ cwd: repo.cwd, env: repo.env }).reuse, true);
+  assert.equal(
+    (explainGateReuse as ExplainGateReuse)({ cwd: repo.cwd, env: repo.env }).reuse,
+    true,
+  );
 });
 
 test('没改 web/：跳过 ui:check 并打印原因，其余步骤照常，写记录', () => {

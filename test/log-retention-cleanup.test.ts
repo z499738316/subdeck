@@ -6,11 +6,19 @@ import { runLogRetention } from '../src/modules/b6a/tasks.js';
 
 const DAY = 24 * 3600 * 1000;
 
-function isoAgo(ms) {
+type RetentionContext = Parameters<typeof runLogRetention>[0];
+type RetentionDb = RetentionContext['db'];
+type MinimalRetentionContext = {
+  db: RetentionDb;
+  services: { b5a?: { pruneAiUsageCounters?: () => number } };
+};
+type RunLogRetention = (ctx: MinimalRetentionContext) => void;
+
+function isoAgo(ms: number) {
   return new Date(Date.now() - ms).toISOString();
 }
 
-function insertDeliveries(db, count, createdAt) {
+function insertDeliveries(db: RetentionDb, count: number, createdAt: string) {
   const stmt = db.prepare(
     `INSERT INTO notification_deliveries
        (created_at, event_type, object_name, channel_id, channel_name, result, reason, attempts, duration_ms)
@@ -33,11 +41,14 @@ test('保留清理：通知投递 30 天/200 条、事件状态 90 天、AI 计�
     .run(isoAgo(100 * DAY), new Date().toISOString());
 
   let pruned = 0;
-  runLogRetention({ db: ctx.db, services: { b5a: { pruneAiUsageCounters: () => (pruned += 1) } } });
+  (runLogRetention as RunLogRetention)({
+    db: ctx.db,
+    services: { b5a: { pruneAiUsageCounters: () => (pruned += 1) } },
+  });
 
   const deliveries = ctx.db
     .prepare('SELECT COUNT(*) AS n, MIN(created_at) AS oldest FROM notification_deliveries')
-    .get();
+    .get() as { n: number; oldest: string };
   assert.equal(deliveries.n, 200, '通知投递只保留最近 200 条');
   assert.ok(Date.parse(deliveries.oldest) > Date.now() - 30 * DAY, '超过 30 天的投递必须删除');
   const states = ctx.db
