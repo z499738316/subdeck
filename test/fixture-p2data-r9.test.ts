@@ -15,14 +15,14 @@ import {
 } from '../tools/fixture/constants.ts';
 import { PUBLIC_MIME_TYPES } from '../tools/fixture/content-type.ts';
 import { mapQueryKey, sanitizeUrl } from '../tools/fixture/deterministic.ts';
-import { buildMultiMatcher } from '../tools/fixture/multi-match.mjs';
-import { emptyScan, scanTextValues } from '../tools/fixture/scan.mjs';
+import { buildMultiMatcher } from '../tools/fixture/multi-match.ts';
+import { emptyScan, scanTextValues } from '../tools/fixture/scan.ts';
 import {
   collectSensitiveSourceTokens,
   countSensitiveEquality,
   forEachEqualityValue,
   forEachSensitiveHit,
-} from '../tools/fixture/sensitive-equality.mjs';
+} from '../tools/fixture/sensitive-equality.ts';
 
 type SyntheticSource = ReturnType<typeof createSyntheticSource>;
 

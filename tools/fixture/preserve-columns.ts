@@ -1,7 +1,12 @@
 // 显式“保留”列表：只允许列出可公开/结构字段，并写明保留理由。
 // 未出现在 SENSITIVE_COLUMN_ACTIONS 或本文件中的列，一律 fail-closed 清空。
 // 本文件只含表名/列名，不含任何数据。
-export const PRESERVE_COLUMNS = {
+interface PreserveEntry {
+  columns: string[];
+  reason: string;
+}
+
+export const PRESERVE_COLUMNS: Record<string, PreserveEntry> = {
   settings: {
     columns: ['key'],
     reason: '配置键名，服务端按固定 key 逻辑读取；value 按 settings key 策略单独处理',
@@ -525,6 +530,6 @@ export const PRESERVE_COLUMNS = {
   },
 };
 
-export function preservedColumnSet(table) {
+export function preservedColumnSet(table: string): Set<string> {
   return new Set(PRESERVE_COLUMNS[table]?.columns || []);
 }

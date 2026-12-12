@@ -23,7 +23,7 @@ function listFiles(dir: string, suffixes: string[] = ['.js', '.ts']): string[] {
 }
 
 function runtimeFiles() {
-  return [path.join(ROOT, 'server.js'), ...listFiles(path.join(ROOT, 'src'))];
+  return [path.join(ROOT, 'server.ts'), ...listFiles(path.join(ROOT, 'src'))];
 }
 
 function read(rel: string) {

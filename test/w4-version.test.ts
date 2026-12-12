@@ -185,7 +185,7 @@ function syncMessage(site: string) {
   return `版本位点未同步：${site} 与 package.json 版本 ${PKG_VERSION} 不一致；${SYNC_HINT}`;
 }
 
-test('版本来源：src/infra/config.ts 读取 package.json，server.js 无第二份字面量', async () => {
+test('版本来源：src/infra/config.ts 读取 package.json，server.ts 无第二份字面量', async () => {
   assert.match(
     PKG_VERSION,
     /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/,
@@ -193,8 +193,8 @@ test('版本来源：src/infra/config.ts 读取 package.json，server.js 无第�
   );
   const { VERSION } = await import('../src/infra/config.js');
   assert.equal(VERSION, PKG_VERSION, 'src/infra/config.ts VERSION 应等于 package.json 版本');
-  const server = read('server.js');
-  assert.doesNotMatch(server, /const VERSION =/, 'server.js 不得保留第二份版本字面量');
+  const server = read('server.ts');
+  assert.doesNotMatch(server, /const VERSION =/, 'server.ts 不得保留第二份版本字面量');
   const doc = read('docs', 'ai-model-types.md');
   assert.match(doc, /# AI 模型类型与全类型网关/, '缺少 AI 模型类型文档');
 });

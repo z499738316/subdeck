@@ -14,7 +14,7 @@ import {
 import { clearValueForColumn, expectedColumnSet } from './column-policy.ts';
 import type { FileDigestInfo, FixtureManifest } from './manifest.ts';
 import { fileDigest } from './manifest.ts';
-import { scanCiphertexts } from './scan.mjs';
+import { scanCiphertexts } from './scan.ts';
 
 export interface AuditDeps {
   gitIgnored?: () => number | null;

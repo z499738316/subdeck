@@ -14,9 +14,10 @@ import {
 } from './deterministic.ts';
 import { isSensitiveKey } from './key-policy.ts';
 import { SAFE_ENUM_VALUES, isFixedPreservedScalar, sanitizeJsonText } from './json-sanitize.ts';
-import { isStrictSentinel } from './sentinel.mjs';
-import { mapNameColumn, newOutput, parseJson, setColumn, setEncrypted } from './mask-helpers.mjs';
-import { sanitizeRawContent } from './mask-raw-content.mjs';
+import { isStrictSentinel } from './sentinel.ts';
+import { mapNameColumn, newOutput, parseJson, setColumn, setEncrypted } from './mask-helpers.ts';
+import type { MaskHelperContext, MaskOutput } from './mask-helpers.ts';
+import { sanitizeRawContent } from './mask-raw-content.ts';
 
 const SECRET_SETTING_KEY_RE = /(cipher)/i;
 const URL_SETTING_KEY_RE = /(^|_)(url|endpoint|host)$/i;
@@ -35,19 +36,69 @@ const CLIENT_LABEL_FAMILIES = new Set([
 ]);
 const CLIENT_LABEL_FIELDS = new Set(['family', 'label', 'confirmed']);
 
+type JsonObject = Record<string, unknown>;
+
+interface ResourceMeta {
+  kind: string;
+  ruleType: string;
+  behavior: string;
+  format: string;
+}
+
+interface SettingsConsistency {
+  mapKnownName(value: unknown, seed?: string): string;
+  mapKnownSlug(value: unknown, seed: string): string;
+  familySlug(): string;
+  resourceMeta(id: unknown): ResourceMeta | null;
+}
+
+interface SettingsMaskContext extends MaskHelperContext {
+  consistency: SettingsConsistency;
+  bumpClass(name: string, count?: number): void;
+  note(table: string, message: string): void;
+  allowedClear(name: string): void;
+}
+
+interface SanitizedClientLabel {
+  family: string;
+  label: string;
+  confirmed: boolean;
+}
+
+interface EndpointEntry {
+  type: string;
+  path: string;
+  method: string;
+}
+
+interface VersionPayload {
+  v: number;
+  kind: string;
+  fixture: boolean;
+  ruleType?: string;
+  behavior?: string;
+  format?: string;
+  content?: string;
+  ai?: { allowPrivate: boolean; auth: string; pad: string };
+}
+
 // client_labels 是 [{ family, label, confirmed }]：家族/布尔形状可保留，
 // label 一律走跨表名称映射；非数组/畸形条目/混合文本整值 fail-closed。
-function sanitizeClientLabels(value, seed, ctx) {
-  let parsed;
+function sanitizeClientLabels(
+  value: string,
+  seed: string,
+  ctx: SettingsMaskContext,
+): SanitizedClientLabel[] | null {
+  let parsed: unknown;
   try {
     parsed = JSON.parse(value);
   } catch {
     return null;
   }
   if (!Array.isArray(parsed)) return null;
-  const labels = [];
+  const labels: SanitizedClientLabel[] = [];
   for (let index = 0; index < parsed.length; index += 1) {
-    const item = parsed[index];
+    const item: JsonObject = parsed[index];
     if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
     const family = String(item.family ?? '');
     const label = typeof item.label === 'string' ? item.label : '';
@@ -72,7 +123,12 @@ function sanitizeClientLabels(value, seed, ctx) {
   return labels;
 }
 
-function maskClientLabels(value, row, out, ctx) {
+function maskClientLabels(
+  value: string,
+  row: JsonObject,
+  out: MaskOutput,
+  ctx: SettingsMaskContext,
+) {
   const labels = sanitizeClientLabels(value, `setting:client_labels:${value.length}`, ctx);
   if (!labels) {
     ctx.bumpClass('setting_free_text');
@@ -89,16 +145,27 @@ function maskClientLabels(value, row, out, ctx) {
   setColumn(row, out, 'value', JSON.stringify(labels), 'M');
 }
 
-function maskAiModelSetting(value, row, out, ctx) {
+function maskAiModelSetting(
+  value: string,
+  row: JsonObject,
+  out: MaskOutput,
+  ctx: SettingsMaskContext,
+) {
   if (isStrictSentinel(value) || isPublicModelName(value)) return;
   ctx.bumpClass('name');
   setColumn(row, out, 'value', mapName(`setting:ai_model:${value.length}`, value.length), 'M');
 }
 
-function maskSettingValue(key, value, row, out, ctx) {
+function maskSettingValue(
+  key: string,
+  value: string,
+  row: JsonObject,
+  out: MaskOutput,
+  ctx: SettingsMaskContext,
+) {
   if (!value) return;
   if (key === 'ai_holiday_overrides') {
-    const parsed = parseJson(value);
+    const parsed = parseJson(value) as JsonObject;
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.source) {
       const source = mapSecret(`setting:${key}:source:${String(parsed.source).length}`, 'source');
       setColumn(row, out, 'value', JSON.stringify({ ...parsed, source }), 'M');
@@ -142,7 +209,7 @@ function maskSettingValue(key, value, row, out, ctx) {
   setColumn(row, out, 'value', mapName(`setting:${key}:${value.length}`, value.length), 'M');
 }
 
-function maskSettingRow(row, out, ctx) {
+function maskSettingRow(row: JsonObject, out: MaskOutput, ctx: SettingsMaskContext) {
   const key = String(row.key || '');
   const value = String(row.value ?? '');
   if (key === 'password_hash') {
@@ -169,7 +236,13 @@ function maskSettingRow(row, out, ctx) {
   maskSettingValue(key, value, row, out, ctx);
 }
 
-function maskUrlSettingKey(key, value, row, out, ctx) {
+function maskUrlSettingKey(
+  key: string,
+  value: string,
+  row: JsonObject,
+  out: MaskOutput,
+  ctx: SettingsMaskContext,
+): boolean {
   if (key === 'family_status_page_slug') {
     if (value) {
       ctx.bumpClass('name');
@@ -210,19 +283,19 @@ function maskUrlSettingKey(key, value, row, out, ctx) {
   return false;
 }
 
-export function maskSettings(row, ctx) {
+export function maskSettings(row: JsonObject, ctx: SettingsMaskContext) {
   const out = newOutput();
   maskSettingRow(row, out, ctx);
   return out;
 }
 
-function fallbackContent(kind) {
+function fallbackContent(kind: string) {
   if (kind === 'legado_book_source') return '[]';
   if (kind === 'tvbox_json') return '{"sites":[],"lives":[],"urls":[]}';
   return '';
 }
 
-function maskContent(row, out, ctx) {
+function maskContent(row: JsonObject, out: MaskOutput, ctx: SettingsMaskContext) {
   const kind = String(row.kind || '');
   const text = String(row.content ?? '');
   if (!text) return;
@@ -245,7 +318,7 @@ function maskContent(row, out, ctx) {
   }
 }
 
-function maskAiModel(row, out, ctx) {
+function maskAiModel(row: JsonObject, out: MaskOutput, ctx: SettingsMaskContext) {
   const value = String(row.ai_model ?? '');
   if (!value) return;
   if (isPublicModelName(value)) return;
@@ -292,7 +365,7 @@ const AI_MODEL_ENTRY_FIELDS = new Set([
  * 模型名白名单保留、其余映射；type/capabilities 只保留合法枚举；typeConfig 走
  * 通用 JSON 清洗；未知字段丢弃。空值写 []，损坏 fail-closed 清空并计数。
  */
-function maskAiModels(row, out, ctx) {
+function maskAiModels(row: JsonObject, out: MaskOutput, ctx: SettingsMaskContext) {
   const raw = String(row.ai_models ?? '');
   if (!raw.trim()) {
     setColumn(row, out, 'ai_models', '[]', 'S');
@@ -306,8 +379,8 @@ function maskAiModels(row, out, ctx) {
     return;
   }
   let dropped = 0;
-  const entries = parsed.map((item, index) => {
-    const entry = item && typeof item === 'object' && !Array.isArray(item) ? item : {};
+  const entries = parsed.map((item: JsonObject, index: number) => {
+    const entry: JsonObject = item && typeof item === 'object' && !Array.isArray(item) ? item : {};
     for (const key of Object.keys(entry)) {
       if (!AI_MODEL_ENTRY_FIELDS.has(key)) dropped += 1;
     }
@@ -318,7 +391,7 @@ function maskAiModels(row, out, ctx) {
       .toLowerCase();
     const capabilities = Array.isArray(entry.capabilities)
       ? entry.capabilities
-          .map((value) => String(value ?? '').trim())
+          .map((value: unknown) => String(value ?? '').trim())
           .filter((value) => AI_MODEL_CAPABILITIES.has(value))
       : [];
     const typeConfigSource =
@@ -331,7 +404,7 @@ function maskAiModels(row, out, ctx) {
       ctx,
       '{}',
     );
-    const typeConfig = typeConfigResult.parsed ? JSON.parse(typeConfigResult.value) : {};
+    const typeConfig: unknown = typeConfigResult.parsed ? JSON.parse(typeConfigResult.value) : {};
     return {
       model: mapModelName(model, `resource-ai-model:${row.id}:${index}:model`),
       upstream: mapModelName(upstream, `resource-ai-model:${row.id}:${index}:upstream`),
@@ -348,7 +421,7 @@ function maskAiModels(row, out, ctx) {
   setColumn(row, out, 'ai_models', JSON.stringify(entries), 'S');
 }
 
-function maskAiEndpoints(row, out, ctx) {
+function maskAiEndpoints(row: JsonObject, out: MaskOutput, ctx: SettingsMaskContext) {
   const value = String(row.ai_endpoints ?? '');
   if (!value) return;
   const parsed = parseJson(value);
@@ -360,8 +433,8 @@ function maskAiEndpoints(row, out, ctx) {
   }
   let dropped = 0;
   let extras = 0;
-  const sanitized = [];
-  parsed.forEach((item, index) => {
+  const sanitized: EndpointEntry[] = [];
+  parsed.forEach((item: JsonObject, index: number) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
       dropped += 1;
       return;
@@ -397,7 +470,12 @@ function maskAiEndpoints(row, out, ctx) {
   setColumn(row, out, 'ai_endpoints', JSON.stringify(sanitized), 'S');
 }
 
-function maskJsonColumn(row, out, column, ctx) {
+function maskJsonColumn(
+  row: JsonObject,
+  out: MaskOutput,
+  column: string,
+  ctx: SettingsMaskContext,
+) {
   const value = String(row[column] ?? '');
   if (!value) return;
   const result = sanitizeJsonText(value, `resource:${row.id}:${column}`, ctx, '{}');
@@ -408,7 +486,7 @@ function maskJsonColumn(row, out, column, ctx) {
   setColumn(row, out, column, result.value, result.parsed ? 'S' : 'C');
 }
 
-function maskResourceContentColumns(row, out, ctx) {
+function maskResourceContentColumns(row: JsonObject, out: MaskOutput, ctx: SettingsMaskContext) {
   if (row.source_url) {
     ctx.bumpClass('url');
     setColumn(
@@ -457,7 +535,7 @@ function maskResourceContentColumns(row, out, ctx) {
   }
 }
 
-export function maskResources(row, ctx) {
+export function maskResources(row: JsonObject, ctx: SettingsMaskContext) {
   const out = newOutput();
   setColumn(
     row,
@@ -475,7 +553,10 @@ export function maskResources(row, ctx) {
   return out;
 }
 
-function buildVersionPayload(row, meta) {
+function buildVersionPayload(
+  row: JsonObject,
+  meta: ResourceMeta | null,
+): { payload: VersionPayload | null; truncated: boolean } {
   const target = Math.max(0, Number(row.content_bytes) || 0);
   if (target > MAX_VERSION_PAYLOAD_BYTES) return { payload: null, truncated: true };
   const kind = meta?.kind || 'raw';
@@ -487,7 +568,7 @@ function buildVersionPayload(row, meta) {
     ai.pad = 'x'.repeat(padLength);
     return { payload: { v: 1, kind, fixture: true, ai }, truncated: false };
   }
-  const payload = { v: 1, kind, fixture: true };
+  const payload: VersionPayload = { v: 1, kind, fixture: true };
   if (kind === 'rules') {
     payload.ruleType = meta.ruleType || 'proxy';
     payload.behavior = meta.behavior || 'classical';
@@ -497,11 +578,11 @@ function buildVersionPayload(row, meta) {
   return { payload, truncated: false };
 }
 
-export function maskResourceVersions(row, ctx) {
+export function maskResourceVersions(row: JsonObject, ctx: SettingsMaskContext) {
   const out = newOutput();
   const meta = ctx.consistency.resourceMeta(row.resource_id);
   const built = buildVersionPayload(row, meta);
-  let hashSource;
+  let hashSource: string;
   if (!built.payload) {
     ctx.note('resource_versions', 'payload 无法等长构造，已清空并计数');
     ctx.allowedClear('resource_versions.payload_encrypted');
@@ -518,7 +599,7 @@ export function maskResourceVersions(row, ctx) {
   return out;
 }
 
-export function maskAiUpstreamKeys(row, ctx) {
+export function maskAiUpstreamKeys(row: JsonObject, ctx: SettingsMaskContext) {
   const out = newOutput();
   mapNameColumn(row, out, 'name', `ai-key-name:${row.id}`, ctx);
   setEncrypted(row, out, ctx, 'key_cipher', 'upstream-key', `ai-key:${row.id}`);

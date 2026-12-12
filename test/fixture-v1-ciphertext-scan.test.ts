@@ -7,7 +7,7 @@ import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { Database } from 'node:sqlite';
 import { TABLE_NAMES } from '../tools/fixture/constants.ts';
-import { buildMultiMatcher } from '../tools/fixture/multi-match.mjs';
+import { buildMultiMatcher } from '../tools/fixture/multi-match.ts';
 import { encryptWithKey, generateFixtureKey } from '../tools/fixture/crypto.ts';
 import {
   addScanHits,
@@ -19,14 +19,14 @@ import {
   scanFragmentHits,
   scanManifestText,
   scanTextValues,
-} from '../tools/fixture/scan.mjs';
-import { scanOutputDatabase } from '../tools/fixture/output-scan.mjs';
+} from '../tools/fixture/scan.ts';
+import { scanOutputDatabase } from '../tools/fixture/output-scan.ts';
 import {
   countSensitiveEquality,
   forEachEqualityValue,
-} from '../tools/fixture/sensitive-equality.mjs';
+} from '../tools/fixture/sensitive-equality.ts';
 import { generateFixture } from '../tools/fixture-snapshot.ts';
-import { verifyFixture } from '../tools/fixture/verify.mjs';
+import { verifyFixture } from '../tools/fixture/verify.ts';
 import { createSyntheticSource } from './helpers/fixture-source.ts';
 
 const TEXT_COUNTERS = [
@@ -47,7 +47,7 @@ const TEXT_COUNTERS = [
   'uuid',
   'comment_body',
 ];
-const NO_MATCHERS = { exact: new Set(), matcher: buildMultiMatcher([]) };
+const NO_MATCHERS = { exact: new Set<string>(), matcher: buildMultiMatcher([]) };
 
 type SyntheticSource = {
   root: string;
@@ -58,22 +58,8 @@ type TestKey = ReturnType<typeof generateFixtureKey>;
 type ScanCounters = { [counter: string]: number };
 type ScanBothOptions = { column?: string; deniedDomains?: string[] };
 type ScanBoth = { output: ScanCounters; legacy: unknown };
-type ScanOutputOptions = {
-  db: Database;
-  key: TestKey;
-  matchers: unknown;
-  deniedDomains?: string[];
-  onProgress: unknown;
-};
-type VerifyFixtureOptions = {
-  sourceDb: Database;
-  outputDb: Database;
-  key: TestKey;
-  sourceShaBefore: unknown;
-  sourceShaAfter: unknown;
-  profile?: boolean;
-  onProgress: unknown;
-};
+type ScanOutputOptions = Parameters<typeof scanOutputDatabase>[0];
+type VerifyFixtureOptions = Parameters<typeof verifyFixture>[0];
 
 let ctx: SyntheticSource;
 let key: TestKey;
@@ -405,7 +391,7 @@ test('T15 scanTextValues 未被全局改动：V1 毒样本直接调用仍按文�
     ['Mozilla/5.0 FixtureBrowser', 'real_user_agent'],
   ];
   for (const [value, counter] of cases) {
-    const scan: ScanCounters = emptyScan();
+    const scan = emptyScan();
     scanTextValues(value, scan);
     assert.equal(scan[counter], 1, `${counter} 扫描口径未变`);
   }

@@ -14,17 +14,17 @@ supersedes: []
 
 Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vite 构建的静态前端、公开资源/聚合端点、内置 MCP 与 AI 聚合；SQLite 持久化，无外部数据库或消息队列；运行时依赖白名单 `fastify`、`@fastify/cookie`、`@fastify/cors`、`@fastify/csrf-protection`、`@fastify/env`、`@fastify/error`、`@fastify/etag`、`@fastify/helmet`、`@fastify/multipart`、`@fastify/rate-limit`、`@fastify/request-context`、`@fastify/static`、`nodemailer`（4.13.0 起）、`pino`（3.0.1 起）、`undici`（4.12.0 起）。单 Docker 镜像、单容器，适合个人/小团队。
 
-默认入口是 Fastify：源码 `server.js` → `src/entry/fastify-entry.ts`（`initDb` → `buildApp` → listen → 后台任务）；4.18.0 起生产、Docker、开发与测试都运行 `tsc` 构建产物 `dist/`（源码结构不变；`npm run dev` 先构建再运行 `dist/server.js`，不保留源码直跑）；管理 API 为 `/api/v1`；旧 `/api` 与 4.0 的 `/deck/api/v1` 管理路径均 404（4.1 起 `/deck` 前缀整体移除，不做 301/308）。3.0 起旧 HTTP/旧装配/旧门面已删除，无回退开关；未迁移的 2.10.2 库由 `initDb` fail-fast（`DATABASE_NOT_EMPTY_UNMIGRATED`）。
+默认入口是 Fastify：源码 `server.ts` → `src/entry/fastify-entry.ts`（`initDb` → `buildApp` → listen → 后台任务）；4.18.0 起生产、Docker、开发与测试都运行 `tsc` 构建产物 `dist/`（源码结构不变；`npm run dev` 先构建再运行 `dist/server.js`，不保留源码直跑）；管理 API 为 `/api/v1`；旧 `/api` 与 4.0 的 `/deck/api/v1` 管理路径均 404（4.1 起 `/deck` 前缀整体移除，不做 301/308）。3.0 起旧 HTTP/旧装配/旧门面已删除，无回退开关；未迁移的 2.10.2 库由 `initDb` fail-fast（`DATABASE_NOT_EMPTY_UNMIGRATED`）。
 
 ### 1.1 3.0 横切与数据基线（3.0 基线）
 
-- Fastify 入口已装配 3.0 横切：requestId（`x-request-id` 与 `error.requestId`）、统一错误体 `{error:{code,message,fieldErrors,requestId,details?}}`、认证/Cookie/登录限流、PAT Bearer 认证与路由级权限、CSRF Origin 校验、访问日志/499/hijack、安全头、404/405+`Allow`、body/query 语义与限流骨架。`server.js` 默认加载该入口，不再经过旧 HTTP 层；迁移期骨架与测试已在 3.0 中替换。
+- Fastify 入口已装配 3.0 横切：requestId（`x-request-id` 与 `error.requestId`）、统一错误体 `{error:{code,message,fieldErrors,requestId,details?}}`、认证/Cookie/登录限流、PAT Bearer 认证与路由级权限、CSRF Origin 校验、访问日志/499/hijack、安全头、404/405+`Allow`、body/query 语义与限流骨架。`server.ts` 默认加载该入口，不再经过旧 HTTP 层；迁移期骨架与测试已在 3.0 中替换。
 - 3.0 数据入口是 `src/platform/db.ts` 的 `initDb()`：默认入口启动时显式调用；只在显式调用/CLI 时建库、校验 `secret.key` 并应用 baseline；`docs/schema-3.0.md` 是 3.0 schema 唯一契约；2.10.2→3.0 用 `dist/scripts/migrate-2.10.2-to-3.0.js`，备份/恢复用 `dist/scripts/db-backup.js`/`dist/scripts/db-restore.js`（需先 `npm run build:backend`）。旧 HTTP/旧 DB 已删除，不再承担默认读写；2.10.2 数据必须先迁移，未迁移库由默认入口 fail-fast。
 - requestId 在 `access_logs.request_id`/`audit_logs.request_id` 使用同名列；`auth_sessions` 保存会话 token 的 SHA-256，进程重启/升级后登录态仍有效（从 2.10.2 首次切换仍需重新登录一次）。
 
 ## 2. 进程与端口
 
-- 入口 `server.js`：唯一入口 `src/entry/fastify-entry.ts`（`initDb` → `buildApp` → `listen` → `startFastifyServer`/`setupFastifyShutdown`）；无旧入口。生产以 `npm run build:backend` 产出 `dist/` 后运行 `node --no-warnings dist/server.js`；`dist/src/**` 与源码同构，`dist/package.json` 供版本读取，迁移 SQL 原字节复制。
+- 入口 `server.ts`：唯一入口 `src/entry/fastify-entry.ts`（`initDb` → `buildApp` → `listen` → `startFastifyServer`/`setupFastifyShutdown`）；无旧入口。生产以 `npm run build:backend` 产出 `dist/` 后运行 `node --no-warnings dist/server.js`；`dist/src/**` 与源码同构，`dist/package.json` 供版本读取，迁移 SQL 原字节复制。
 - Docker 镜像的 PID 1 是监督脚本 `subdeck-vm-start`：默认启动内置 VictoriaMetrics（固定 `v1.157.0`，仅监听 `127.0.0.1:8428`，`-search.latencyOffset` 由 `VM_LATENCY_OFFSET` 控制，默认 `10s`、范围 1–300 秒、非法回退）与 `node --no-warnings dist/server.js` 两个子进程；TERM/INT 转发给两者，Node 退出后终止 VM 并透传退出码。`VM_ENABLED=0` 时在 mkdir/日志前直接 exec 原命令（PID 1 为 Node）。本地 `npm start` / `npm run dev` 不启动 VM；容器仍只 `EXPOSE 8787`，不新增公开端点。
 - `HOST` 默认 `0.0.0.0`，`PORT` 默认 `8787`；`PROXY_SOCKET`（可选 Unix socket）仅供反向代理，TCP 端口仍用于直连与健康检查。
 - 请求体上限：普通 `8 MiB`，AI `32 MiB`；ASR 上传读取超时 60s。
@@ -62,7 +62,7 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 ## 5. 仓库地图
 
 ```text
-server.js                 进程入口（只动态加载 src/entry/fastify-entry.ts）
+server.ts                 进程入口（只动态加载 src/entry/fastify-entry.ts）
 src/entry/                Fastify 入口编排：initDb/buildApp/TRUST_PROXY/内嵌引擎/PROXY_SOCKET/listen/关闭
 src/composition/         fastify-app.ts 装配根 + runtime-services + b3a/b3b/b3c/b4/b5a/b5b services
 src/http/fastify/        Fastify 横切与路由：auth/csrf/request-guards/rate-limit/errors/static/health
@@ -97,7 +97,7 @@ npm ci
 npm run dev                 # 后端，长驻
 npm run dev:web             # 前端 Vite，长驻
 npm run typecheck:test      # 测试类型检查（tsconfig.test.json；批次 8a–8i 起 test/** 全部 .ts：373 个（323 用例 + 44 helpers + 6 fixtures），test/** 的 .js/.mjs 为 0）
-npm run typecheck:scripts   # scripts/tools 类型检查（tsconfig.scripts.json；批次 9a/9b 起 scripts/** 44 个 .ts + tools/** 23 个 .ts = program 67，tools 余留 18 个 .mjs 只载入不检查）
+npm run typecheck:scripts   # scripts/tools 类型检查（tsconfig.scripts.json；批次 9a/9c 起 scripts/** 44 个 .ts + tools/** 41 个 .ts = program 85，tools 无 .mjs）
 npm test                    # 后端 node:test：先 build:backend，再用 dist loader 跑 dist（需先 build:web；发现 .test.js + .test.ts）
 npm run test:web            # 前端 Vitest
 npm run e2e                 # Playwright

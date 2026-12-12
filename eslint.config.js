@@ -18,7 +18,7 @@ const JSX_A11Y_RULES = Object.fromEntries(
 );
 
 const NODE_FILES = [
-  'server.js',
+  'server.ts',
   'src/**/*.js',
   'src/**/*.ts',
   'scripts/**/*.js',
@@ -103,7 +103,7 @@ export default [
   },
   {
     // 全量 TS 迁移期规则只作用于后端/测试/脚本 .ts；不改变现有 .js 与 web/src 的检查口径。
-    files: ['src/**/*.ts', 'scripts/**/*.ts', 'test/**/*.ts', 'tools/**/*.ts'],
+    files: ['server.ts', 'src/**/*.ts', 'scripts/**/*.ts', 'test/**/*.ts', 'tools/**/*.ts'],
     plugins: { 'ts-migration': TYPESCRIPT_MIGRATION_PLUGIN },
     rules: TYPESCRIPT_MIGRATION_RULES,
   },

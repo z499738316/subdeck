@@ -21,7 +21,7 @@ import {
 import {
   collectSensitiveSourceTokens,
   countSensitiveEquality,
-} from '../tools/fixture/sensitive-equality.mjs';
+} from '../tools/fixture/sensitive-equality.ts';
 import { fileDigest } from '../tools/fixture/manifest.ts';
 
 const DEPS = { gitIgnored: () => 0, gitStatusShort: () => '', listToolTmpDirs: (): string[] => [] };

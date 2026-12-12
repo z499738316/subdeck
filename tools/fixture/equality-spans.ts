@@ -1,7 +1,7 @@
 // 等值检查输出侧的公开跨度跳过：命中区间完整落在严格哨兵/公开 MIME/模型名/
 // UA/枚举/路由/scheme 内才跳过，跨边界仍算残留。R9 拆出独立模块控制主文件规模。
-import { buildMultiMatcher } from './multi-match.mjs';
-import { STRICT_SENTINEL_SPAN_PATTERNS } from './sentinel.mjs';
+import { buildMultiMatcher } from './multi-match.ts';
+import { STRICT_SENTINEL_SPAN_PATTERNS } from './sentinel.ts';
 
 interface Span {
   start: number;

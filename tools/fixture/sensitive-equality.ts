@@ -1,5 +1,6 @@
 // 源库敏感值残留检查：从敏感列/结构化文本抽取 token，扫描输出库全部文本列。
 // 只返回表名/列名/计数，不返回任何原始值。
+import type { Database } from 'node:sqlite';
 import {
   PUBLIC_ENUM_COLUMNS,
   SAFE_URL_PATH_SEGMENTS,
@@ -20,10 +21,12 @@ import {
 } from './equality-values.ts';
 import { SAFE_ENUM_VALUES } from './json-sanitize.ts';
 import { isSensitiveKey } from './key-policy.ts';
-import { buildMultiMatcher } from './multi-match.mjs';
-import { columnValues, isAllowedHost, isAllowedIp, tableColumns } from './scan.mjs';
-import { isStrictSentinel } from './sentinel.mjs';
-
+import { buildMultiMatcher } from './multi-match.ts';
+import { columnValues, isAllowedHost, isAllowedIp, tableColumns } from './scan.ts';
+import { isStrictSentinel } from './sentinel.ts';
+type TokenSet = { exact: Set<string>; sub: Set<string>; public: Set<string> };
+type Options = { allowShortAlpha?: boolean; nameContext?: boolean; skipExact?: boolean };
+type Cb = (value: string) => void; // 叶子值回调
 const HOST_KEY_RE = /^(host|hostname|server|sni|servername|server-name|add|address)$/i;
 const PATH_KEY_RE = /(path|ws-path|ws_path|grpc-service-name|service-name|servicename)/i;
 const URL_KEY_RE =
@@ -395,21 +398,21 @@ const OPML_TEXT_RE = /<(?:opml|outline)[\s>]/i;
 // 两侧都是随机/重算结果，比较只会产生碰撞噪声；v1 解密检查仍独立执行。
 const EQUALITY_EXCLUDED_COLUMN_RE = /(?:cipher|encrypted|(?:^|_)hash$|signature$|key_prefix$)/i;
 
-export function isEqualityExcludedColumn(table, column) {
+export function isEqualityExcludedColumn(table: string, column: string) {
   const action = SENSITIVE_COLUMN_ACTIONS[table]?.[column];
   if (action === 'E' || action === 'R') return true;
   return EQUALITY_EXCLUDED_COLUMN_RE.test(column);
 }
 
-export function isPublicEnumColumn(table, column) {
+export function isPublicEnumColumn(table: string, column: string) {
   return PUBLIC_ENUM_COLUMNS.has(`${table}.${column}`);
 }
 
-export function shouldScanEqualityColumn(table, column) {
+export function shouldScanEqualityColumn(table: string, column: string) {
   return !isPublicEnumColumn(table, column) && !isEqualityExcludedColumn(table, column);
 }
 
-export function forEachEqualityValue(table, column, value, callback) {
+export function forEachEqualityValue(table: string, column: string, value: unknown, callback: Cb) {
   if (!shouldScanEqualityColumn(table, column)) return;
   const text = String(value ?? '');
   if (!text) return;
@@ -434,11 +437,11 @@ export function forEachEqualityValue(table, column, value, callback) {
   callback(text);
 }
 
-function newTokenSet() {
+function newTokenSet(): TokenSet {
   return { exact: new Set(), sub: new Set(), public: new Set() };
 }
 
-function usableToken(token, tokens) {
+function usableToken(token: unknown, tokens: TokenSet): string {
   const text = String(token ?? '').trim();
   if (text.length < 3) return '';
   // R6：只豁免严格哨兵形状，含 fixture 子串的普通值仍参与检查。
@@ -458,7 +461,7 @@ function usableToken(token, tokens) {
   return text;
 }
 
-function addExact(tokens, value) {
+function addExact(tokens: TokenSet, value: unknown): void {
   const raw = String(value ?? '').trim();
   // 结构化 JSON 的脱敏结果会保留结构，不按整串比较；敏感叶子单独抽取。
   if (/^[{[]/.test(raw) && tryJson(raw) !== null) return;
@@ -474,7 +477,7 @@ function addExact(tokens, value) {
   tokens.exact.add(text);
 }
 
-function addSub(tokens, value, { allowShortAlpha = false } = {}) {
+function addSub(tokens: TokenSet, value: unknown, { allowShortAlpha = false }: Options = {}) {
   const text = usableToken(value, tokens);
   if (!text) return;
   // 纯字母短词默认只在 ≥6 时收录；私名/敏感上下文允许更短的词边界匹配。
@@ -488,7 +491,7 @@ function addSub(tokens, value, { allowShortAlpha = false } = {}) {
 }
 
 /** R1：多词密码/英文名/拼音名按词级收录，避免只比较首个 token。 */
-function addSensitiveWords(tokens, value) {
+function addSensitiveWords(tokens: TokenSet, value: unknown) {
   // 先去掉 URL 跨度：URL 的 schema/host/query 键是结构名，不应作为源敏感词；
   // URL 的值由 addUrlComponents 单独抽取。
   const text = String(value ?? '').replace(URL_SPAN_RE, ' ');
@@ -500,7 +503,7 @@ function addSensitiveWords(tokens, value) {
 }
 
 /** 注释体是独立的一类源值：整段 + 姓名样词进入 token 集。 */
-function addCommentBodies(tokens, value) {
+function addCommentBodies(tokens: TokenSet, value: unknown) {
   const text = String(value);
   if (!COMMENT_HINT_RE.test(text)) return;
   const bodies = [];
@@ -522,7 +525,7 @@ function addCommentBodies(tokens, value) {
   }
 }
 
-function addCjk(tokens, value) {
+function addCjk(tokens: TokenSet, value: unknown) {
   const text = String(value);
   if (!CJK_HINT_RE.test(text)) return;
   for (const match of text.match(CJK_RE) || []) {
@@ -531,11 +534,10 @@ function addCjk(tokens, value) {
   }
 }
 
-function addPattern(tokens, value, pattern) {
+function addPattern(tokens: TokenSet, value: unknown, pattern: RegExp) {
   for (const match of String(value).match(pattern) || []) addSub(tokens, match);
 }
-
-function addNetwork(tokens, value) {
+function addNetwork(tokens: TokenSet, value: unknown) {
   const text = String(value);
   if (text.includes('.')) {
     for (const match of text.match(DOMAIN_RE) || []) addSub(tokens, match);
@@ -559,7 +561,7 @@ function addNetwork(tokens, value) {
   }
 }
 
-function addPathComponents(tokens, pathname) {
+function addPathComponents(tokens: TokenSet, pathname: unknown) {
   for (const raw of String(pathname || '').split('/')) {
     if (!raw) continue;
     let segment = raw;
@@ -575,8 +577,8 @@ function addPathComponents(tokens, pathname) {
   }
 }
 
-function addUrlComponents(tokens, rawUrl) {
-  let url;
+function addUrlComponents(tokens: TokenSet, rawUrl: unknown) {
+  let url: URL;
   try {
     url = new URL(String(rawUrl).replace(/[.,;:!?)\]}>]+$/, ''));
   } catch {
@@ -593,7 +595,7 @@ function addUrlComponents(tokens, rawUrl) {
   if (url.hash.length > 1) addSub(tokens, decodeURIComponent(url.hash.slice(1)));
 }
 
-function tryJson(text) {
+function tryJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
@@ -602,7 +604,7 @@ function tryJson(text) {
 }
 
 // 只有以 { / [ 开头（允许前置空白）才可能解析成对象/数组；其余值跳过 JSON.parse。
-function looksLikeJsonText(text) {
+function looksLikeJsonText(text: string): boolean {
   for (let index = 0; index < text.length; index += 1) {
     const code = text.charCodeAt(index);
     if (code === 32 || code === 9 || code === 10 || code === 13) continue;
@@ -611,7 +613,7 @@ function looksLikeJsonText(text) {
   return false;
 }
 
-function addSensitiveValueTokens(tokens, value) {
+function addSensitiveValueTokens(tokens: TokenSet, value: unknown) {
   addSub(tokens, value);
   addExact(tokens, value);
   addExtracted(tokens, value);
@@ -620,7 +622,7 @@ function addSensitiveValueTokens(tokens, value) {
 
 // R9：header/headers 的结构名（头名）不是源敏感值，只收头值。
 // JSON 形态逐值下钻；文本形态按 `Name: value` 只收冒号后的值。
-function addHeaderValueTokens(tokens, text) {
+function addHeaderValueTokens(tokens: TokenSet, text: string) {
   const parsed = tryJson(text);
   if (parsed && typeof parsed === 'object') {
     const stack = [parsed];
@@ -651,7 +653,13 @@ function addHeaderValueTokens(tokens, text) {
   return matched > 0;
 }
 
-function walkJson(tokens, value, sensitive, depth, nameContext = false) {
+function walkJson(
+  tokens: TokenSet,
+  value: unknown,
+  sensitive: boolean,
+  depth: number,
+  nameContext = false,
+) {
   if (depth > 8 || value === null || value === undefined) return;
   if (Array.isArray(value)) {
     for (const item of value) walkJson(tokens, item, sensitive, depth + 1, nameContext);
@@ -686,7 +694,7 @@ function walkJson(tokens, value, sensitive, depth, nameContext = false) {
   }
 }
 
-function addPairValues(tokens, value) {
+function addPairValues(tokens: TokenSet, value: unknown) {
   const text = String(value);
   if (!PAIR_HINT_RE.test(text)) return;
   PAIR_RE.lastIndex = 0;
@@ -717,7 +725,7 @@ function addPairValues(tokens, value) {
   }
 }
 
-function addDecodedProxy(tokens, raw) {
+function addDecodedProxy(tokens: TokenSet, raw: string) {
   const decoded = tryJson(raw);
   if (decoded && typeof decoded === 'object') {
     walkJson(tokens, decoded, true, 0);
@@ -738,7 +746,7 @@ function addDecodedProxy(tokens, raw) {
   }
 }
 
-function addProxyComponents(tokens, value) {
+function addProxyComponents(tokens: TokenSet, value: unknown) {
   for (const match of String(value).match(PROXY_URI_RE) || []) {
     const raw = match.replace(/[.,;:!?)\]}>]+$/, '');
     const scheme = raw.slice(0, raw.indexOf(':')).toLowerCase();
@@ -759,7 +767,7 @@ function addProxyComponents(tokens, value) {
   }
 }
 
-function addUserAgent(tokens, value) {
+function addUserAgent(tokens: TokenSet, value: unknown) {
   const text = String(value);
   if (!UA_VALUE_RE.test(text)) return;
   for (const line of text.split(/\r?\n/)) {
@@ -770,7 +778,7 @@ function addUserAgent(tokens, value) {
   }
 }
 
-function addExtracted(tokens, value, { nameContext = false } = {}) {
+function addExtracted(tokens: TokenSet, value: unknown, { nameContext = false }: Options = {}) {
   const text = String(value);
   addUserAgent(tokens, text);
   if (SECRET_HINT_RE.test(text)) {
@@ -797,7 +805,7 @@ function addExtracted(tokens, value, { nameContext = false } = {}) {
   addCjk(tokens, text);
 }
 
-function collectPublicTokens(sourceDb) {
+function collectPublicTokens(sourceDb: Database): TokenSet {
   const tokens = newTokenSet();
   // 公开备案前缀等固定词不属于隐私。
   for (const word of ['京公网安备', '京ICP备']) tokens.public.add(word);
@@ -818,8 +826,8 @@ function collectPublicTokens(sourceDb) {
   return tokens;
 }
 
-function sensitiveColumns() {
-  const pairs = [];
+function sensitiveColumns(): Array<{ table: string; column: string }> {
+  const pairs: Array<{ table: string; column: string }> = [];
   for (const [table, columns] of Object.entries(SENSITIVE_COLUMN_ACTIONS)) {
     if (table === 'settings') continue;
     for (const [column, action] of Object.entries(columns)) {
@@ -841,7 +849,11 @@ const HOLIDAY_ALLOWED_HOSTS = new Set([
   'timor.tech',
 ]);
 
-function addSourceValue(tokens, value, { nameContext = false, skipExact = false } = {}) {
+function addSourceValue(
+  tokens: TokenSet,
+  value: string,
+  { nameContext = false, skipExact = false }: Options = {},
+) {
   // JSON 值只走 walkJson：键名/结构片段不是源敏感值；解析失败退回整值（fail-closed）。
   if (looksLikeJsonText(value)) {
     const parsed = tryJson(value);
@@ -859,8 +871,8 @@ function addSourceValue(tokens, value, { nameContext = false, skipExact = false 
 }
 
 /** client_labels 的用户自由文本在 label 字段；逐条按 nameContext 收录。 */
-function addClientLabelTokens(tokens, value) {
-  let parsed;
+function addClientLabelTokens(tokens: TokenSet, value: string) {
+  let parsed: unknown;
   try {
     parsed = JSON.parse(value);
   } catch {
@@ -877,7 +889,7 @@ function addClientLabelTokens(tokens, value) {
   addSourceValue(tokens, value);
 }
 
-export function collectSensitiveSourceTokens(sourceDb) {
+export function collectSensitiveSourceTokens(sourceDb: Database) {
   const tokens = collectPublicTokens(sourceDb);
   for (const { table, column } of sensitiveColumns()) {
     if (!shouldScanEqualityColumn(table, column)) continue;
@@ -901,16 +913,16 @@ export function collectSensitiveSourceTokens(sourceDb) {
     const key = String(row.key);
     if (!SETTINGS_SENSITIVE_KEYS.has(key) || !shouldScanEqualityColumn('settings', key)) continue;
     if (key === 'client_labels') {
-      addClientLabelTokens(tokens, row.value);
+      addClientLabelTokens(tokens, row.value as string);
       continue;
     }
-    addSourceValue(tokens, row.value);
+    addSourceValue(tokens, row.value as string);
   }
   return { exact: tokens.exact, sub: tokens.sub };
 }
-
-function buildMatchers(tokens) {
-  const entries = [];
+type Matchers = ReturnType<typeof buildMatchers> & { token_counts?: Record<string, number> };
+function buildMatchers(tokens: Pick<TokenSet, 'exact' | 'sub'>) {
+  const entries: Array<{ text: string; boundary: boolean }> = [];
   for (const token of tokens.sub) {
     if (token.length < 3) continue;
     entries.push({ text: token, boundary: /^[A-Za-z]+$/.test(token) });
@@ -919,9 +931,9 @@ function buildMatchers(tokens) {
 }
 
 /** 源敏感值建索引：exact 整值 Set + sub 多模式自动机。 */
-export function buildSensitiveMatchers(sourceDb) {
+export function buildSensitiveMatchers(sourceDb: Database) {
   const tokens = collectSensitiveSourceTokens(sourceDb);
-  const matchers = buildMatchers(tokens);
+  const matchers: Matchers = buildMatchers(tokens);
   matchers.token_counts = { exact: tokens.exact.size, sub: tokens.sub.size };
   return matchers;
 }
@@ -947,14 +959,14 @@ const PUBLIC_SPAN_WORDS = [
 /** 在任意输出文本里查找源敏感值（子串/词边界均按源 token 命中）。 */
 export const forEachSensitiveHit = createPublicSpanScanner(PUBLIC_SPAN_WORDS);
 
-function matchTokens(value, matchers) {
-  const hits = new Set();
+function matchTokens(value: string, matchers: Matchers): Set<string> {
+  const hits = new Set<string>();
   forEachSensitiveHit(value, matchers, (hit) => hits.add(hit));
   return hits;
 }
 
-function scanOutputColumns(outputDb, matchers) {
-  const locations = new Map();
+function scanOutputColumns(outputDb: Database, matchers: Matchers) {
+  const locations = new Map<string, Set<string>>();
   for (const table of TABLE_NAMES) {
     for (const column of tableColumns(outputDb, table)) {
       if (!shouldScanEqualityColumn(table, column)) continue;
@@ -973,12 +985,12 @@ function scanOutputColumns(outputDb, matchers) {
   return locations;
 }
 
-export function countSensitiveEquality(sourceDb, outputDb) {
+export function countSensitiveEquality(sourceDb: Database, outputDb: Database) {
   const tokens = collectSensitiveSourceTokens(sourceDb);
   const matchers = buildMatchers(tokens);
   const locations = scanOutputColumns(outputDb, matchers);
   let hits = 0;
-  const columns = [];
+  const columns: Array<{ table: string; column: string; count: number }> = [];
   for (const [key, set] of locations) {
     hits += set.size;
     const [table, column] = key.split('.');

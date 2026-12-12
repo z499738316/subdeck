@@ -1,14 +1,15 @@
 // 监控域（主机/服务）脱敏：token 与目标密文整体重加密，名称/分组按一致性映射。
 import { sanitizeHost } from './deterministic.ts';
+import type { MaskHelperContext, MaskOutput } from './mask-helpers.ts';
 import {
   mapNameColumn,
   newOutput,
   setColumn,
   setEncrypted,
   sha256HexSeed,
-} from './mask-helpers.mjs';
+} from './mask-helpers.ts';
 
-export function maskHost(row, ctx) {
+export function maskHost(row: Record<string, unknown>, ctx: MaskHelperContext): MaskOutput {
   const out = newOutput();
   mapNameColumn(row, out, 'name', `host-name:${row.id}`, ctx);
   mapNameColumn(row, out, 'name_key', `host-key:${row.id}`, ctx);
@@ -28,7 +29,7 @@ export function maskHost(row, ctx) {
   return out;
 }
 
-export function maskHostSample(row, ctx) {
+export function maskHostSample(row: Record<string, unknown>, ctx: MaskHelperContext): MaskOutput {
   const out = newOutput();
   if (row.ip) {
     ctx.bumpClass('host');
@@ -38,7 +39,10 @@ export function maskHostSample(row, ctx) {
 }
 
 /** 一次性安装短链接：id/token 哈希重新派生，基地址固定为文档示例域。 */
-export function maskHostInstallLink(row, ctx) {
+export function maskHostInstallLink(
+  row: Record<string, unknown>,
+  ctx: MaskHelperContext,
+): MaskOutput {
   const out = newOutput();
   if (row.id_hash) {
     ctx.bumpClass('token_hash');
@@ -52,7 +56,10 @@ export function maskHostInstallLink(row, ctx) {
   return out;
 }
 
-export function maskServiceMonitor(row, ctx) {
+export function maskServiceMonitor(
+  row: Record<string, unknown>,
+  ctx: MaskHelperContext,
+): MaskOutput {
   const out = newOutput();
   mapNameColumn(row, out, 'name', `monitor-name:${row.id}`, ctx);
   mapNameColumn(row, out, 'name_key', `monitor-key:${row.id}`, ctx);
@@ -70,6 +77,6 @@ export function maskServiceMonitor(row, ctx) {
   return out;
 }
 
-export function maskServiceHeartbeat() {
+export function maskServiceHeartbeat(): MaskOutput {
   return newOutput();
 }

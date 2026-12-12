@@ -332,7 +332,7 @@ test('schema 文档：与 PRAGMA 逐表/逐列/索引/外键一致', (t) => {
 test('auth_sessions 只允许会话存储模块与 schema/迁移/文档/测试引用', () => {
   const roots = ['src/http', 'src/modules', 'web/src', 'test'];
   const files = [
-    path.join(REPO_ROOT, 'server.js'),
+    path.join(REPO_ROOT, 'server.ts'),
     ...roots
       .flatMap((root) => walkFiles(path.join(REPO_ROOT, root)))
       .filter((file) => /\.(js|mjs|ts|tsx)$/.test(file)),

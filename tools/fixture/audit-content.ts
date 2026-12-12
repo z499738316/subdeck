@@ -1,12 +1,8 @@
 // C1 内容审计：raw/YAML 残留 token 与键名、S 标记 JSON 列、ai_endpoints、fixture 子串形状。
 import type { Database } from 'node:sqlite';
-import {
-  OPML_STRUCTURAL_WORDS,
-  SAFE_STRUCTURAL_KEYS,
-  residualTokens,
-} from './mask-raw-content.mjs';
+import { OPML_STRUCTURAL_WORDS, SAFE_STRUCTURAL_KEYS, residualTokens } from './mask-raw-content.ts';
 import { normalizeKey } from './key-policy.ts';
-import { isStrictSentinel } from './sentinel.mjs';
+import { isStrictSentinel } from './sentinel.ts';
 import type { AuditKey, AuditViolation } from './audit-json.ts';
 import { auditJsonValue, hashPrefix } from './audit-json.ts';
 import { isPublicModelName } from './deterministic.ts';

@@ -1,7 +1,7 @@
 // 当前运行时 schema 的期望列清单（与 src/db.js CREATE TABLE 对齐）。
 // 用途：precheck 拒绝缺列；变异/未声明列默认 fail-closed 清空。
 // 本文件只含表名/列名，不含任何数据。
-export const EXPECTED_COLUMNS = {
+export const EXPECTED_COLUMNS: Record<string, string[]> = {
   settings: ['key', 'value'],
   resources: [
     'id',

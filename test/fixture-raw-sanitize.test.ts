@@ -10,17 +10,12 @@ import {
   OPML_FALLBACK,
   sanitizeOpmlContent,
   sanitizeRawContent,
-} from '../tools/fixture/mask-raw-content.mjs';
-import {
-  addScanHits,
-  emptyScan,
-  scanFragmentHits,
-  scanTextValues,
-} from '../tools/fixture/scan.mjs';
+} from '../tools/fixture/mask-raw-content.ts';
+import { addScanHits, emptyScan, scanFragmentHits, scanTextValues } from '../tools/fixture/scan.ts';
 import {
   countSensitiveEquality,
   collectSensitiveSourceTokens,
-} from '../tools/fixture/sensitive-equality.mjs';
+} from '../tools/fixture/sensitive-equality.ts';
 import { mapName } from '../tools/fixture/deterministic.ts';
 
 type SyntheticSource = ReturnType<typeof createSyntheticSource>;

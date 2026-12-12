@@ -4,19 +4,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { Database } from 'node:sqlite';
-import { buildMultiMatcher } from '../tools/fixture/multi-match.mjs';
+import { buildMultiMatcher } from '../tools/fixture/multi-match.ts';
 import { STRUCTURED_COLUMNS } from '../tools/fixture/constants.ts';
-import { EXPECTED_COLUMNS } from '../tools/fixture/schema-columns.mjs';
+import { EXPECTED_COLUMNS } from '../tools/fixture/schema-columns.ts';
 import {
   emptyScan,
   isStructuredText,
   looksLikeV1Value,
   scanTextValues,
-} from '../tools/fixture/scan.mjs';
+} from '../tools/fixture/scan.ts';
 import {
   buildSensitiveMatchers,
   countSensitiveEquality,
-} from '../tools/fixture/sensitive-equality.mjs';
+} from '../tools/fixture/sensitive-equality.ts';
 import { generateFixture } from '../tools/fixture-snapshot.ts';
 import { createSyntheticSource } from './helpers/fixture-source.ts';
 

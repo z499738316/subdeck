@@ -15,27 +15,27 @@ import { assertMatrixCoverage, assertSourceSchema } from './fixture/column-polic
 import { generateFixtureKey } from './fixture/crypto.ts';
 import type { FixtureManifest } from './fixture/manifest.ts';
 import { buildManifest, fileDigest, writeManifest } from './fixture/manifest.ts';
-import { maskDatabase } from './fixture/masker.mjs';
+import { maskDatabase } from './fixture/masker.ts';
 import {
   PathSafetyError,
   assertManifestPlacement,
   assertSourceOutsideOut,
   resolveSafePath,
-} from './fixture/path-safety.mjs';
-import { tableColumns } from './fixture/scan.mjs';
+} from './fixture/path-safety.ts';
+import { tableColumns } from './fixture/scan.ts';
 import {
   MARKER_NAME,
   cleanupStaleTmpDirs,
   createToolTmpDir,
   randomSuffix,
   removeToolTmpDir,
-} from './fixture/tmp-dirs.mjs';
+} from './fixture/tmp-dirs.ts';
 import {
   collectRowCounts,
   countBusinessTables,
   scanManifestText,
   verifyFixture,
-} from './fixture/verify.mjs';
+} from './fixture/verify.ts';
 
 const EXIT_OK = 0;
 const EXIT_USAGE = 1;
@@ -50,9 +50,9 @@ export interface FixtureScanReport extends Record<string, number> {
 }
 
 export interface FixtureVerifyProfile {
+  timings_ms: Record<string, number>;
   stats: { rows: number; text_cells: number; [key: string]: unknown };
-  timings_ms: { output_scan: number; total: number; [key: string]: unknown };
-  token_counts?: unknown;
+  token_counts?: Record<string, number> | undefined;
   [key: string]: unknown;
 }
 

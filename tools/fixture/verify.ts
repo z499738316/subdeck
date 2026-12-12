@@ -1,14 +1,36 @@
 // 生成后自检：结构/行数/FK/敏感扫描/密文可解性/源值残留/未声明列。
 // 输出库只遍历一次（output-scan），耗时/进度只包含阶段名、行数、cells 与计数。
+import type { Database } from 'node:sqlite';
 import { HASH_COLUMNS, TABLE_NAMES } from './constants.ts';
-import { addScanHits, emptyScan, scanDatabase, scanManifestText, scanTextValues } from './scan.mjs';
-import { buildSensitiveMatchers, countSensitiveEquality } from './sensitive-equality.mjs';
-import { scanOutputDatabase } from './output-scan.mjs';
+import type { ScanCounts } from './scan.ts';
+import { addScanHits, emptyScan, scanDatabase, scanManifestText, scanTextValues } from './scan.ts';
+import { buildSensitiveMatchers, countSensitiveEquality } from './sensitive-equality.ts';
+import { scanOutputDatabase } from './output-scan.ts';
 
 export { addScanHits, emptyScan, scanDatabase, scanManifestText };
 
-export function collectRowCounts(db) {
-  const counts = {};
+export interface FixtureVerifyResult {
+  ok: boolean;
+  errors: string[];
+  row_counts: Record<string, number>;
+  source_row_counts: Record<string, number>;
+  table_count: number;
+  integrity_check: string;
+  foreign_key_check: number;
+  scan: ScanCounts;
+  undeclared_columns: number;
+  undeclared_dirty_values: number;
+  sensitive_equality_hits: number;
+  sensitive_equality_columns: Array<{ table: string; column: string; count: number }>;
+  profile?: {
+    timings_ms: Record<string, number>;
+    stats: { rows: number; text_cells: number; [key: string]: unknown };
+    token_counts?: Record<string, number> | undefined;
+  };
+}
+
+export function collectRowCounts(db: Database): Record<string, number> {
+  const counts: Record<string, number> = {};
   for (const table of TABLE_NAMES) {
     counts[table] = Number(
       db.prepare(`SELECT COUNT(*) AS n FROM "${table.replace(/"/g, '""')}"`).get().n,
@@ -17,7 +39,9 @@ export function collectRowCounts(db) {
   return counts;
 }
 
-export function collectSchemaObjects(db) {
+export function collectSchemaObjects(
+  db: Database,
+): Array<{ type: unknown; name: unknown; sql: string }> {
   return db
     .prepare(
       "SELECT type, name, sql FROM sqlite_master WHERE type IN ('index','trigger') AND name NOT LIKE 'sqlite_%' ORDER BY type, name",
@@ -26,7 +50,11 @@ export function collectSchemaObjects(db) {
     .map((row) => ({ type: row.type, name: row.name, sql: String(row.sql || '') }));
 }
 
-export function countBusinessTables(db) {
+export function countBusinessTables(db: Database): {
+  names: unknown[];
+  count: number;
+  expected: string[];
+} {
   const rows = db
     .prepare(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
@@ -36,8 +64,24 @@ export function countBusinessTables(db) {
   return { names, count: names.length, expected: TABLE_NAMES.slice().sort() };
 }
 
-function metadataChecks({ sourceDb, outputDb, sourceShaBefore, sourceShaAfter }) {
-  const errors = [];
+function metadataChecks({
+  sourceDb,
+  outputDb,
+  sourceShaBefore,
+  sourceShaAfter,
+}: {
+  sourceDb: Database;
+  outputDb: Database;
+  sourceShaBefore: unknown;
+  sourceShaAfter: unknown;
+}): {
+  errors: string[];
+  table_count: number;
+  source_counts: Record<string, number>;
+  integrity_check: string;
+  foreign_key_check: number;
+} {
+  const errors: string[] = [];
   const tables = countBusinessTables(outputDb);
   if (tables.count !== TABLE_NAMES.length || tables.names.join(',') !== tables.expected.join(',')) {
     errors.push('业务表数量或表名与预期不一致');
@@ -63,6 +107,16 @@ function metadataChecks({ sourceDb, outputDb, sourceShaBefore, sourceShaAfter })
   };
 }
 
+export interface VerifyFixtureOptions {
+  sourceDb: Database;
+  outputDb: Database;
+  key: Buffer;
+  sourceShaBefore?: unknown;
+  sourceShaAfter?: unknown;
+  profile?: boolean;
+  onProgress?: ((progress: { rows: number; table: string }) => void) | null;
+}
+
 export function verifyFixture({
   sourceDb,
   outputDb,
@@ -71,15 +125,15 @@ export function verifyFixture({
   sourceShaAfter,
   profile = false,
   onProgress = null,
-}) {
+}: VerifyFixtureOptions): FixtureVerifyResult {
   const startedAt = Date.now();
-  const timings = {};
+  const timings: Record<string, number> = {};
   const metaStarted = Date.now();
   const meta = metadataChecks({ sourceDb, outputDb, sourceShaBefore, sourceShaAfter });
   const errors = [...meta.errors];
   timings.metadata = Date.now() - metaStarted;
   const tokensStarted = Date.now();
-  const matchers = buildSensitiveMatchers(sourceDb);
+  const matchers: ReturnType<typeof buildSensitiveMatchers> = buildSensitiveMatchers(sourceDb);
   timings.source_tokens = Date.now() - tokensStarted;
   const scanStarted = Date.now();
   const output = scanOutputDatabase({ db: outputDb, key, matchers, onProgress });
@@ -93,7 +147,7 @@ export function verifyFixture({
   if (scan.hits !== 0) errors.push('敏感扫描命中非 0');
   if (output.undeclared_dirty !== 0) errors.push('未声明列存在未清空值');
   if (output.sensitive_equality_hits !== 0) errors.push('源敏感值残留命中非 0');
-  const report = {
+  const report: FixtureVerifyResult = {
     ok: errors.length === 0,
     errors,
     row_counts: outputCounts,
@@ -118,12 +172,12 @@ export function verifyFixture({
 }
 
 // 兼容旧调用：仅返回命中计数。
-export function countSensitiveEqualityHits(sourceDb, outputDb) {
+export function countSensitiveEqualityHits(sourceDb: Database, outputDb: Database): number {
   return countSensitiveEquality(sourceDb, outputDb).hits;
 }
 
 // 供 fixture-snapshot 在写 manifest 前复核文本片段。
-export function scanText(text) {
+export function scanText(text: string): ReturnType<typeof addScanHits> {
   const scan = emptyScan();
   scanTextValues(text, scan, { skipLongHex: true, structured: false });
   return addScanHits(scan);

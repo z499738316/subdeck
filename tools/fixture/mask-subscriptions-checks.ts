@@ -2,7 +2,8 @@
 import { sha1Hex } from './crypto.ts';
 import { mapHash, sanitizeHost } from './deterministic.ts';
 import { sanitizeJsonText } from './json-sanitize.ts';
-import { mapKnownNameColumn, mapNameColumn, newOutput, setColumn } from './mask-helpers.mjs';
+import { mapKnownNameColumn, mapNameColumn, newOutput, setColumn } from './mask-helpers.ts';
+import type { MaskHelperContext } from './mask-helpers.ts';
 import { sanitizeTvboxJson, tvboxSignature } from './mask-content.ts';
 import { normalizeContentType } from './content-type.ts';
 
@@ -13,7 +14,23 @@ const HOLIDAY_ALLOWED_HOSTS = new Set([
   'timor.tech',
 ]);
 
-export function maskTvboxCache(row, ctx) {
+interface SubscriptionChecksConsistency {
+  mapKnownName(value: unknown, seed?: string): string;
+  subscriptionName(name: unknown): string;
+  subscriptionToken(name: unknown): string;
+  bookRunId(value: unknown): string;
+  tvRunId(value: unknown): string;
+  targetHash(resourceId: unknown, originalHash: unknown): string;
+}
+
+interface SubscriptionChecksContext extends MaskHelperContext {
+  consistency: SubscriptionChecksConsistency;
+  bumpClass(name: string, count?: number): void;
+  note(table: string, message: string): void;
+  allowedClear(name: string): void;
+}
+
+export function maskTvboxCache(row: Record<string, unknown>, ctx: SubscriptionChecksContext) {
   const out = newOutput();
   const raw = String(row.content ?? '');
   const result = sanitizeTvboxJson(raw, `tvbox-cache:${row.resource_id}`, ctx);
@@ -30,7 +47,10 @@ export function maskTvboxCache(row, ctx) {
   return out;
 }
 
-export function maskSubscriptionContentCache(row, ctx) {
+export function maskSubscriptionContentCache(
+  row: Record<string, unknown>,
+  ctx: SubscriptionChecksContext,
+) {
   const out = newOutput();
   if (row.content) {
     // 订阅正文可能含节点凭据；夹具只保留「该格式有快照」这一事实，正文清空。
@@ -51,14 +71,20 @@ export function maskSubscriptionContentCache(row, ctx) {
   return out;
 }
 
-export function maskSubscriptionState(row, ctx) {
+export function maskSubscriptionState(
+  row: Record<string, unknown>,
+  ctx: SubscriptionChecksContext,
+) {
   const out = newOutput();
   const original = String(row.name ?? '');
   setColumn(row, out, 'name', ctx.consistency.subscriptionName(original), 'M');
   return out;
 }
 
-export function maskSubscriptionAccessToken(row, ctx) {
+export function maskSubscriptionAccessToken(
+  row: Record<string, unknown>,
+  ctx: SubscriptionChecksContext,
+) {
   const out = newOutput();
   const original = String(row.name ?? '');
   setColumn(row, out, 'name', ctx.consistency.subscriptionName(original), 'M');
@@ -71,7 +97,10 @@ export function maskSubscriptionAccessToken(row, ctx) {
   return out;
 }
 
-export function maskSubscriptionCheck(row, ctx) {
+export function maskSubscriptionCheck(
+  row: Record<string, unknown>,
+  ctx: SubscriptionChecksContext,
+) {
   const out = newOutput();
   const name = String(row.subscription_name ?? '');
   setColumn(row, out, 'subscription_name', ctx.consistency.subscriptionName(name), 'M');
@@ -88,7 +117,7 @@ export function maskSubscriptionCheck(row, ctx) {
   return out;
 }
 
-export function maskBookSourceCheck(row, ctx) {
+export function maskBookSourceCheck(row: Record<string, unknown>, ctx: SubscriptionChecksContext) {
   const out = newOutput();
   if (row.run_id) setColumn(row, out, 'run_id', ctx.consistency.bookRunId(row.run_id), 'M');
   if (row.source_hash) {
@@ -97,7 +126,7 @@ export function maskBookSourceCheck(row, ctx) {
       row,
       out,
       'source_hash',
-      mapHash(`book-source:${row.id}`, row.source_hash.length),
+      mapHash(`book-source:${row.id}`, (row.source_hash as string).length),
       'R',
     );
   }
@@ -114,7 +143,10 @@ export function maskBookSourceCheck(row, ctx) {
   return out;
 }
 
-export function maskBookSourceCheckRun(row, ctx) {
+export function maskBookSourceCheckRun(
+  row: Record<string, unknown>,
+  ctx: SubscriptionChecksContext,
+) {
   const out = newOutput();
   if (row.run_id) setColumn(row, out, 'run_id', ctx.consistency.bookRunId(row.run_id), 'M');
   setColumn(
@@ -144,9 +176,14 @@ export function maskBookSourceCheckRun(row, ctx) {
   return out;
 }
 
-function mapJsonNames(raw, seed, ctx, columnKey) {
+function mapJsonNames(
+  raw: unknown,
+  seed: string,
+  ctx: SubscriptionChecksContext,
+  columnKey: string,
+) {
   const text = String(raw ?? '');
-  let parsed;
+  let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
@@ -158,7 +195,7 @@ function mapJsonNames(raw, seed, ctx, columnKey) {
     return '[]';
   }
   return JSON.stringify(
-    parsed.map((item, index) => {
+    parsed.map((item: Record<string, unknown> | string, index: number) => {
       if (typeof item === 'string') return ctx.consistency.mapKnownName(item, `${seed}:${index}`);
       if (item && typeof item === 'object' && typeof item.name === 'string') {
         return { ...item, name: ctx.consistency.mapKnownName(item.name, `${seed}:${index}`) };
@@ -168,7 +205,7 @@ function mapJsonNames(raw, seed, ctx, columnKey) {
   );
 }
 
-export function maskTvboxCheck(row, ctx) {
+export function maskTvboxCheck(row: Record<string, unknown>, ctx: SubscriptionChecksContext) {
   const out = newOutput();
   if (row.run_id) setColumn(row, out, 'run_id', ctx.consistency.tvRunId(row.run_id), 'M');
   mapKnownNameColumn(row, out, 'resource_name', `tvbox-resource-name:${row.id}`, ctx);
@@ -190,7 +227,7 @@ export function maskTvboxCheck(row, ctx) {
   return out;
 }
 
-export function maskTvboxCheckRun(row, ctx) {
+export function maskTvboxCheckRun(row: Record<string, unknown>, ctx: SubscriptionChecksContext) {
   const out = newOutput();
   if (row.run_id) setColumn(row, out, 'run_id', ctx.consistency.tvRunId(row.run_id), 'M');
   setColumn(
@@ -208,7 +245,7 @@ export function maskTvboxCheckRun(row, ctx) {
   return out;
 }
 
-export function maskTvboxLiveChannel(row, ctx) {
+export function maskTvboxLiveChannel(row: Record<string, unknown>, ctx: SubscriptionChecksContext) {
   const out = newOutput();
   if (row.run_id) setColumn(row, out, 'run_id', ctx.consistency.tvRunId(row.run_id), 'M');
   if (row.target_hash) {
@@ -234,7 +271,7 @@ export function maskTvboxLiveChannel(row, ctx) {
   return out;
 }
 
-export function maskHolidayCache(row, ctx) {
+export function maskHolidayCache(row: Record<string, unknown>, ctx: SubscriptionChecksContext) {
   const out = newOutput();
   const raw = String(row.papers_json ?? '');
   if (raw.trim()) {
@@ -250,7 +287,10 @@ export function maskHolidayCache(row, ctx) {
   return out;
 }
 
-export function maskHolidayFetchState(row, ctx) {
+export function maskHolidayFetchState(
+  row: Record<string, unknown>,
+  ctx: SubscriptionChecksContext,
+) {
   const out = newOutput();
   const host = String(row.last_error_host ?? '');
   if (host && !HOLIDAY_ALLOWED_HOSTS.has(host.toLowerCase())) {

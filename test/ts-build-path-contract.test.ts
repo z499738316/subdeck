@@ -29,7 +29,11 @@ function assertScriptsTypecheckContract(pkgScripts: Record<string, string>): voi
   assert.ok(!scriptsConfig.include.includes('scripts/**/*.js'));
   assert.ok(!scriptsConfig.include.includes('scripts/**/*.mjs'));
   assert.ok(scriptsConfig.include.includes('tools/**/*.ts'));
-  assert.ok(scriptsConfig.include.includes('tools/**/*.mjs'));
+  assert.equal(
+    scriptsConfig.include.includes('tools/**/*.mjs'),
+    false,
+    'tools/**/*.mjs 已删除（41/41 .ts）',
+  );
 }
 
 test('npm 脚本：start 走 dist，start:src 删除，dev 为 build+dist，build:backend 独立入口', () => {
@@ -244,7 +248,7 @@ test('tsconfig：base/build/test/scripts 存在且构建配置锁死在 dist', (
   assert.equal(options.sourceMap, true);
   assert.equal(options.inlineSources, false);
   assert.equal(options.noEmitOnError, true);
-  for (const entry of ['server.js', 'src/**/*.js', 'src/**/*.ts']) {
+  for (const entry of ['server.ts', 'src/**/*.js', 'src/**/*.ts']) {
     assert.ok(build.include.includes(entry), `build include 缺少 ${entry}`);
   }
   for (const cli of ['db-migrate.ts', 'db-backup.ts', 'db-restore.ts', 'backup-decrypt.ts']) {

@@ -30,7 +30,7 @@ import {
 } from './fixture/audit-content.ts';
 import { auditPreservedColumns } from './fixture/audit-preserve.ts';
 import type { FixtureManifest } from './fixture/manifest.ts';
-import { listToolTmpDirs } from './fixture/tmp-dirs.mjs';
+import { listToolTmpDirs } from './fixture/tmp-dirs.ts';
 
 export const EXIT_OK = 0;
 export const EXIT_USAGE = 1;

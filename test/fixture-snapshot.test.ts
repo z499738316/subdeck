@@ -20,7 +20,7 @@ import {
   collectRowCounts,
   collectSchemaObjects,
   countBusinessTables,
-} from '../tools/fixture/verify.mjs';
+} from '../tools/fixture/verify.ts';
 import { profileVersionText } from '../tools/fixture/mask-aggregates.ts';
 import { fileDigest } from '../tools/fixture/manifest.ts';
 

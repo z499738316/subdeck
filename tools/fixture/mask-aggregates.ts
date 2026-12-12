@@ -9,7 +9,8 @@ import {
   newOutput,
   parseJson,
   setColumn,
-} from './mask-helpers.mjs';
+} from './mask-helpers.ts';
+import type { MaskOutput } from './mask-helpers.ts';
 import { sanitizeTvboxJson, tvboxSignature } from './mask-content.ts';
 
 const PROFILE_DEFAULT_TEST_URL = 'https://www.gstatic.com/generate_204';
@@ -163,7 +164,7 @@ function maskSubstoreConfig(
 
 function sanitizeJsonColumn(
   row: JsonObject,
-  out: unknown,
+  out: MaskOutput,
   column: string,
   ctx: AggregateMaskContext,
 ): boolean {
@@ -207,7 +208,7 @@ function sanitizeConfig(
   return { value: JSON.stringify(next), parsed: true };
 }
 
-export function maskAggregates(row: JsonObject, ctx: AggregateMaskContext): unknown {
+export function maskAggregates(row: JsonObject, ctx: AggregateMaskContext): MaskOutput {
   const out = newOutput();
   setColumn(
     row,
@@ -276,7 +277,7 @@ export function profileVersionText(config: unknown): string {
   return `${JSON.stringify(safe, null, 2)}\n`;
 }
 
-export function maskAggregateVersions(row: JsonObject, ctx: AggregateMaskContext): unknown {
+export function maskAggregateVersions(row: JsonObject, ctx: AggregateMaskContext): MaskOutput {
   const out = newOutput();
   const raw = String(row.config_json ?? '');
   const parsed = parseJson(raw);
@@ -303,7 +304,7 @@ export function maskAggregateVersions(row: JsonObject, ctx: AggregateMaskContext
   return out;
 }
 
-export function maskAggregateTvboxCache(row: JsonObject, ctx: AggregateMaskContext): unknown {
+export function maskAggregateTvboxCache(row: JsonObject, ctx: AggregateMaskContext): MaskOutput {
   const out = newOutput();
   const raw = String(row.content ?? '');
   const result = sanitizeTvboxJson(raw, `aggregate-tvbox-cache:${row.aggregate_id}`, ctx);

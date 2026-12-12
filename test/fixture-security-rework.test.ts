@@ -8,9 +8,9 @@ import { createSyntheticSource } from './helpers/fixture-source.ts';
 import { generateFixture } from '../tools/fixture-snapshot.ts';
 import { mapName } from '../tools/fixture/deterministic.ts';
 import { sanitizeJsonValue } from '../tools/fixture/json-sanitize.ts';
-import { residualTokens } from '../tools/fixture/mask-raw-content.mjs';
-import { addScanHits, emptyScan, scanTextValues } from '../tools/fixture/scan.mjs';
-import { isStrictSentinel } from '../tools/fixture/sentinel.mjs';
+import { residualTokens } from '../tools/fixture/mask-raw-content.ts';
+import { addScanHits, emptyScan, scanTextValues } from '../tools/fixture/scan.ts';
+import { isStrictSentinel } from '../tools/fixture/sentinel.ts';
 
 type SyntheticSource = ReturnType<typeof createSyntheticSource>;
 type FakeCtx = {

@@ -1,6 +1,6 @@
 // 分层依赖检查（coding-standards 2.2）：全图生效，不受变更集限制，不提供行内忽略注释。
 // 分层：src/shared=shared、src/infra=infra、src/http=http、src/modules 与 legacy 根模块 src/*.js=modules；
-// 组装根 server.js（进程入口）与 src/entry/fastify-entry.ts 不受分层限制（目录私有规则除外）。
+// 组装根 server.ts（进程入口）与 src/entry/fastify-entry.ts 不受分层限制（目录私有规则除外）。
 // 规则：shared 不得依赖 infra/modules/http；modules 不得依赖 http；
 // infra 不得依赖 modules。存量违规登记在 .quality/layer-allowlist.json：只减不增、过期即失败。
 // 目录私有（S4-4/S4-5）：拆分出的实现目录只能被各自入口文件与目录内部引用；组装根同样受限，
@@ -32,7 +32,7 @@ export interface LayerEvaluation {
   allowCount: number;
 }
 
-export const LAYER_ROOTS = ['server.js', 'src'];
+export const LAYER_ROOTS = ['server.ts', 'src'];
 export const LAYER_ALLOWLIST = '.quality/layer-allowlist.json';
 // 规范例外：modules 的 handler / public-* 文件可以使用 http 的响应发送 helper（含 res 写出逻辑）。
 // B7：旧 HTTP 响应 helper（src/http/public-content.js）已删除，永久例外清零。
@@ -47,7 +47,7 @@ const FORBIDDEN: Record<string, Set<string>> = {
   infra: new Set(['modules']),
 };
 
-export const COMPOSITION_ROOTS = new Set(['server.js', 'src/entry/fastify-entry.ts']);
+export const COMPOSITION_ROOTS = new Set(['server.ts', 'src/entry/fastify-entry.ts']);
 
 // dir 必须以 / 结尾：避免 ai-config-x/ 之类同前缀目录被误判为目录内部。
 // B7：旧根门面删除后，域 core/index.js 与 service.js 即公共入口；只保留

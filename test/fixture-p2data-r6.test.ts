@@ -15,10 +15,10 @@ import { auditJsonValue } from '../tools/fixture/audit-json.ts';
 import {
   collectSensitiveSourceTokens,
   countSensitiveEquality,
-} from '../tools/fixture/sensitive-equality.mjs';
-import { addScanHits, emptyScan, scanTextValues } from '../tools/fixture/scan.mjs';
+} from '../tools/fixture/sensitive-equality.ts';
+import { addScanHits, emptyScan, scanTextValues } from '../tools/fixture/scan.ts';
 import { sanitizeJsonValue } from '../tools/fixture/json-sanitize.ts';
-import { preservedColumnSet } from '../tools/fixture/preserve-columns.mjs';
+import { preservedColumnSet } from '../tools/fixture/preserve-columns.ts';
 
 const SECRET = 'REALTOKEN1234567890ABCDEFGHIJKLMNOP';
 const HEX_TOKEN = '0123456789abcdef0123456789abcdef';

@@ -13,7 +13,7 @@ import {
   sanitizeUrlTemplate,
 } from './deterministic.ts';
 import { isSensitiveKey, normalizeKey } from './key-policy.ts';
-import { isStrictSentinel } from './sentinel.mjs';
+import { isStrictSentinel } from './sentinel.ts';
 
 /** 脱敏上下文：调用方（masker）注入计数与一致性映射；测试可用空对象。 */
 export interface SanitizerConsistency {

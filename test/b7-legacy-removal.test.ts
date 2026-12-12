@@ -131,7 +131,7 @@ function walk(dir: string, out: string[] = []) {
 
 function sourceFiles() {
   return [
-    path.join(root, 'server.js'),
+    path.join(root, 'server.ts'),
     ...walk(path.join(root, 'src')),
     ...walk(path.join(root, 'scripts')),
     ...walk(path.join(root, 'test')),
@@ -1140,7 +1140,7 @@ test('源码/脚本/文档/角色/skill 无旧入口/旧开关/旧符号（历�
     ...walk(path.join(root, 'src')),
     ...walk(path.join(root, 'scripts')),
     ...walk(path.join(root, 'e2e')),
-    path.join(root, 'server.js'),
+    path.join(root, 'server.ts'),
     ...CURRENT_DOCS.map((file) => path.join(root, file)),
     ...CURRENT_ROLE_FILES.map((file) => path.join(root, file)),
   ];
@@ -1204,7 +1204,7 @@ test('node:http 运行期 import 只允许代理 socket 与出站探测', () => 
 
 test('src/server.js/scripts 无 createRequire / require(...) 旧懒加载', () => {
   const files = [
-    path.join(root, 'server.js'),
+    path.join(root, 'server.ts'),
     ...walk(path.join(root, 'src')),
     ...walk(path.join(root, 'scripts')),
   ];

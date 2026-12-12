@@ -9,7 +9,7 @@ import { Database } from 'node:sqlite';
 import {
   collectSensitiveSourceTokens,
   countSensitiveEquality,
-} from '../tools/fixture/sensitive-equality.mjs';
+} from '../tools/fixture/sensitive-equality.ts';
 import { generateFixture } from '../tools/fixture-snapshot.ts';
 import { createSyntheticSource } from './helpers/fixture-source.ts';
 

@@ -1,4 +1,5 @@
 // 表级脱敏调度：逐行取新值、按 rowid 回写、汇总统计，并做密文/口令兜底。
+import type { Database, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import { TABLE_NAMES } from './constants.ts';
 import { assertMatrixCoverage, clearValueForColumn, expectedColumnSet } from './column-policy.ts';
 import { encryptWithKey, looksLikeV1Ciphertext } from './crypto.ts';
@@ -14,7 +15,7 @@ import {
   maskNotificationChannel,
   maskNotificationDelivery,
   maskNotificationEventState,
-} from './mask-notifications-logs.mjs';
+} from './mask-notifications-logs.ts';
 import { maskFamilyService, maskFamilyServiceCheck } from './mask-family.ts';
 import {
   maskHost,
@@ -22,7 +23,7 @@ import {
   maskHostSample,
   maskServiceHeartbeat,
   maskServiceMonitor,
-} from './mask-monitor.mjs';
+} from './mask-monitor.ts';
 import {
   maskMcpAggregation,
   maskMcpAggregationServer,
@@ -33,14 +34,15 @@ import {
   maskMcpToken,
   maskMcpToolCache,
   maskMcpToolPref,
-} from './mask-mcp.mjs';
+} from './mask-mcp.ts';
 import {
   maskAiUpstreamKeys,
   maskAiUsageCounters,
   maskResourceVersions,
   maskResources,
   maskSettings,
-} from './mask-settings-resources.mjs';
+} from './mask-settings-resources.ts';
+import type { MaskOutput } from './mask-helpers.ts';
 import {
   maskBookSourceCheck,
   maskBookSourceCheckRun,
@@ -54,9 +56,35 @@ import {
   maskTvboxCheck,
   maskTvboxCheckRun,
   maskTvboxLiveChannel,
-} from './mask-subscriptions-checks.mjs';
+} from './mask-subscriptions-checks.ts';
 
-export const MASKERS = {
+type SqlRow = Record<string, SQLOutputValue>;
+type ColumnRow = { name: string; [key: string]: unknown };
+type Masker = (row: Record<string, unknown>, ctx: MaskContext) => MaskOutput;
+
+interface TableStats {
+  rows: number;
+  columns_masked: number;
+  values_replaced: number;
+  values_cleared: number;
+  values_regenerated: number;
+  notes: string[];
+}
+
+interface MaskContext {
+  consistency: ReturnType<typeof buildConsistency>;
+  classes: Record<string, number>;
+  tables: Record<string, TableStats>;
+  allowedClears: Record<string, number>;
+  encrypt(plain: unknown): string;
+  bumpClass(name: string, count?: number): void;
+  note(table: string, message: unknown): void;
+  allowedClear(columnKey: string): void;
+  ensureTable(table: string): void;
+  record(table: string, output: MaskOutput): void;
+}
+
+export const MASKERS: Record<string, Masker> = {
   settings: maskSettings,
   resources: maskResources,
   resource_versions: maskResourceVersions,
@@ -100,7 +128,7 @@ export const MASKERS = {
   mcp_tool_cache: maskMcpToolCache,
 };
 
-function newTableStats() {
+function newTableStats(): TableStats {
   return {
     rows: 0,
     columns_masked: 0,
@@ -111,11 +139,17 @@ function newTableStats() {
   };
 }
 
-export function createMaskContext({ key, consistency }) {
-  const classes = {};
-  const tables = {};
-  const allowedClears = {};
-  const stats = (table) => {
+export function createMaskContext({
+  key,
+  consistency,
+}: {
+  key: Buffer;
+  consistency: ReturnType<typeof buildConsistency>;
+}) {
+  const classes: Record<string, number> = {};
+  const tables: Record<string, TableStats> = {};
+  const allowedClears: Record<string, number> = {};
+  const stats = (table: string) => {
     if (!tables[table]) tables[table] = newTableStats();
     return tables[table];
   };
@@ -124,20 +158,20 @@ export function createMaskContext({ key, consistency }) {
     classes,
     tables,
     allowedClears,
-    encrypt: (plain) => encryptWithKey(key, plain),
-    bumpClass(name, count = 1) {
+    encrypt: (plain: unknown) => encryptWithKey(key, plain),
+    bumpClass(name: string, count = 1) {
       classes[name] = (classes[name] || 0) + count;
     },
-    note(table, message) {
+    note(table: string, message: unknown) {
       stats(table).notes.push(String(message));
     },
-    allowedClear(columnKey) {
+    allowedClear(columnKey: string) {
       allowedClears[columnKey] = (allowedClears[columnKey] || 0) + 1;
     },
-    ensureTable(table) {
+    ensureTable(table: string) {
       stats(table);
     },
-    record(table, output) {
+    record(table: string, output: MaskOutput) {
       const entry = stats(table);
       const columns = Object.keys(output.actions);
       entry.columns_masked += columns.length;
@@ -153,15 +187,15 @@ export function createMaskContext({ key, consistency }) {
   };
 }
 
-function quoteIdent(name) {
+function quoteIdent(name: unknown): string {
   return `"${String(name).replace(/"/g, '""')}"`;
 }
 
-function tableColumnInfo(db, table) {
-  return db.prepare(`PRAGMA table_info(${quoteIdent(table)})`).all();
+function tableColumnInfo(db: Database, table: string): ColumnRow[] {
+  return db.prepare(`PRAGMA table_info(${quoteIdent(table)})`).all() as ColumnRow[];
 }
 
-function undeclaredColumns(db, table) {
+function undeclaredColumns(db: Database, table: string) {
   const expected = expectedColumnSet(table);
   return tableColumnInfo(db, table)
     .filter((info) => !expected.has(info.name))
@@ -169,7 +203,13 @@ function undeclaredColumns(db, table) {
 }
 
 /** 未声明列不信任任何默认处理：一律清空并计数（B4 fail-closed）。 */
-function clearUndeclared(row, out, ctx, table, undeclared) {
+function clearUndeclared(
+  row: SqlRow,
+  out: MaskOutput,
+  ctx: MaskContext,
+  table: string,
+  undeclared: ColumnRow[],
+) {
   for (const info of undeclared) {
     const current = row[info.name];
     if (current === null || current === undefined) continue;
@@ -181,7 +221,7 @@ function clearUndeclared(row, out, ctx, table, undeclared) {
   }
 }
 
-function guardResidual(row, out, ctx) {
+function guardResidual(row: SqlRow, out: MaskOutput, ctx: MaskContext) {
   for (const [column, value] of Object.entries(row)) {
     if (column === '__rowid' || out.set[column] !== undefined) continue;
     if (typeof value !== 'string') continue;
@@ -197,24 +237,26 @@ function guardResidual(row, out, ctx) {
   }
 }
 
-function applyRow(db, table, columns, row, out) {
+function applyRow(db: Database, table: string, columns: Set<string>, row: SqlRow, out: MaskOutput) {
   const entries = Object.entries(out.set).filter(([column]) => columns.has(column));
   if (!entries.length) return;
   const assignments = entries.map(([column]) => `${quoteIdent(column)} = ?`).join(', ');
-  const values = entries.map(([, value]) => value);
+  // SQL 绑定值边界：值来自脱敏器输出，SQLite 自身负责拒绝不支持的类型。
+  const values = entries.map(([, value]) => value) as SQLInputValue[];
   db.prepare(`UPDATE ${quoteIdent(table)} SET ${assignments} WHERE rowid = ?`).run(
     ...values,
     row.__rowid,
   );
 }
 
-export function maskDatabase({ db, key }) {
+export function maskDatabase({ db, key }: { db: Database; key: Buffer }) {
   assertMatrixCoverage();
   const consistency = buildConsistency(db);
   const ctx = createMaskContext({ key, consistency });
   db.exec('BEGIN');
   try {
     for (const table of TABLE_NAMES) {
+      // 脱敏器注册表边界：41 个脱敏器均返回 newOutput() 形状（set/actions）。
       const masker = MASKERS[table];
       if (!masker) throw new Error(`missing masker for table ${table}`);
       ctx.ensureTable(table);

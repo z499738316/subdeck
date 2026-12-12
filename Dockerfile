@@ -77,7 +77,7 @@ WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
 RUN npm ci
 COPY tsconfig.base.json tsconfig.build.json ./
-COPY server.js ./
+COPY server.ts ./
 COPY src ./src
 COPY types ./types
 COPY --from=web /app/public ./public

@@ -10,7 +10,7 @@ import { insert } from './helpers/fixture-synthetic-insert.ts';
 import { generateFixture } from '../tools/fixture-snapshot.ts';
 import { createToolNameMapper } from '../tools/fixture/consistency.ts';
 import { digest } from '../tools/fixture/deterministic.ts';
-import { isStrictSentinel } from '../tools/fixture/sentinel.mjs';
+import { isStrictSentinel } from '../tools/fixture/sentinel.ts';
 
 type SyntheticSource = {
   root: string;

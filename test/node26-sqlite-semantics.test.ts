@@ -26,7 +26,7 @@ import { parser as typescriptParser } from 'typescript-eslint';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCAN_DIRS = ['src', 'scripts', 'tools', 'test'];
-const SCAN_FILES = ['server.js'];
+const SCAN_FILES = ['server.ts'];
 const SQLITE_METHODS = new Set(['run', 'get', 'all', 'iterate']);
 const LEGACY_DATABASE = ['Database', 'Sync'].join('');
 const LEGACY_STATEMENT = ['Statement', 'Sync'].join('');

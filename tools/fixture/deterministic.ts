@@ -1,7 +1,7 @@
 // 确定性哨兵：只从表名/主键/列名/规则版本派生，绝不以真实值作为哈希输入。
 import crypto from 'node:crypto';
 import { ALLOWED_HOST_SUFFIXES, SAFE_URL_PATH_SEGMENTS } from './constants.ts';
-import { isStrictSentinel } from './sentinel.mjs';
+import { isStrictSentinel } from './sentinel.ts';
 
 export function digest(...parts: unknown[]): string {
   return crypto

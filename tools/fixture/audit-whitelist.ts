@@ -3,8 +3,8 @@
 import { isPublicModelName } from './deterministic.ts';
 import { PRESERVE_KEYS, SAFE_ENUM_VALUES, isFixedPreservedScalar } from './json-sanitize.ts';
 import { isSensitiveKey, normalizeKey } from './key-policy.ts';
-import { hostPartAllowed, isAllowedHost, pathValueSafe } from './scan.mjs';
-import { isStrictSentinel } from './sentinel.mjs';
+import { hostPartAllowed, isAllowedHost, pathValueSafe } from './scan.ts';
+import { isStrictSentinel } from './sentinel.ts';
 
 // 业务 JSON 键（归一化后比较）。数字键（规则 id、年份）单独放行。
 const BUSINESS_KEYS = [

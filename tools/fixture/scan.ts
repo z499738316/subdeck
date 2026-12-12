@@ -1,5 +1,6 @@
 // 夹具输出敏感扫描：URL/IP（含 IPv6）/代理 URI/结构化键值/OPML/逐行 UA/密文。
 // 扫描器只输出计数，不输出任何命中值。
+import type { Database } from 'node:sqlite';
 import {
   HASH_COLUMNS,
   SAFE_URL_PATH_SEGMENTS,
@@ -10,9 +11,47 @@ import {
 import { decryptWithKey, looksLikeV1Ciphertext } from './crypto.ts';
 import { SAFE_ENUM_VALUES } from './json-sanitize.ts';
 import { isSensitiveKey, normalizeKey } from './key-policy.ts';
-import { isStrictSentinel } from './sentinel.mjs';
+import { isStrictSentinel } from './sentinel.ts';
 
 export const LONG_HEX_EXEMPT = new Set(['holiday_cache.etag', 'mcp_tokens.token_prefix']);
+
+/** 单次扫描的计数集合；hits 由 addScanHits 汇总。 */
+export interface ScanCounts {
+  [counter: string]: number;
+  v1_total: number;
+  scrypt: number;
+  v1_undecryptable_with_fixture_key: number;
+  v1_decrypted_non_sentinel: number;
+  bearer: number;
+  token: number;
+  long_hex: number;
+  url_outside_allowlist: number;
+  ip_outside_allowlist: number;
+  ipv6_outside_allowlist: number;
+  real_user_agent: number;
+  production_domain: number;
+  email: number;
+  phone: number;
+  proxy_uri_unsanitized: number;
+  structured_secret: number;
+  structured_private_name: number;
+  uuid: number;
+  comment_body: number;
+  hits: number;
+}
+
+/** 密文分类所需的最小计数形状（audit-checks 只用这两项）。 */
+export interface CiphertextScan {
+  v1_undecryptable_with_fixture_key: number;
+  v1_decrypted_non_sentinel: number;
+}
+
+/** scanTextValues 的可选口径；默认值与 base 一致。 */
+export interface ScanTextOptions {
+  skipLongHex?: boolean;
+  structured?: boolean;
+  deniedDomains?: string[];
+}
 const V1_DECRYPT_CACHE_LIMIT = 50000;
 // RFC 2606 保留的二级域名本身 + 其子域。
 const ALLOWED_HOST = 'example.test';
@@ -71,14 +110,14 @@ const LONG_HEX_TOKEN_RE = /[A-Za-z0-9_.:-]+/g;
 // 宽形状与非夹具真实 sk- 值仍按原 16+ 阈值统计。
 const EXACT_SK_SENTINEL_RE = /\bsk-fixture-token-[0-9a-f]{16}\b/g;
 
-function escapeRegex(text) {
+function escapeRegex(text: unknown): string {
   return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-const DENIED_DOMAIN_CACHE = new Map();
+const DENIED_DOMAIN_CACHE = new Map<string, RegExp>();
 const DENIED_DOMAIN_CACHE_LIMIT = 16;
 
-function normalizeDeniedDomains(input) {
+function normalizeDeniedDomains(input: unknown): string[] {
   const list = Array.isArray(input) ? input : String(input ?? '').split(',');
   return list
     .map((value) =>
@@ -92,7 +131,7 @@ function normalizeDeniedDomains(input) {
 
 // 生产域名 denylist：默认空；按 host 或子域后缀匹配，大小写不敏感。
 // 公开仓库不内置任何真实域名，调用方通过选项/环境变量注入。
-function deniedDomainMatcher(deniedDomains) {
+function deniedDomainMatcher(deniedDomains: unknown): RegExp | null {
   const domains = normalizeDeniedDomains(deniedDomains);
   if (!domains.length) return null;
   const cacheKey = domains.join('\0');
@@ -112,7 +151,7 @@ function deniedDomainMatcher(deniedDomains) {
 
 // 长 hex 只统计“非严格哨兵 token”里的 32+ hex：
 // mapName 会生成 Fixture-<8hex>-<64hex> 这类补齐摘要，不是源数据残留。
-function hasResidualLongHex(value) {
+function hasResidualLongHex(value: string): boolean {
   LONG_HEX_TOKEN_RE.lastIndex = 0;
   let match = LONG_HEX_TOKEN_RE.exec(value);
   while (match) {
@@ -122,7 +161,7 @@ function hasResidualLongHex(value) {
   return false;
 }
 
-export function emptyScan() {
+export function emptyScan(): ScanCounts {
   return {
     v1_total: 0,
     scrypt: 0,
@@ -147,7 +186,7 @@ export function emptyScan() {
   };
 }
 
-export function isAllowedHost(hostname) {
+export function isAllowedHost(hostname: unknown): boolean {
   const host = String(hostname || '')
     .replace(/^\[|\]$/g, '')
     .toLowerCase();
@@ -159,21 +198,21 @@ export function isAllowedHost(hostname) {
   return false;
 }
 
-export function isAllowedIp(text) {
+export function isAllowedIp(text: unknown): boolean {
   const value = String(text || '').toLowerCase();
   if (value === '127.0.0.1' || value === '::1') return true;
   if (TEST_NET_V4.some((re) => re.test(value))) return true;
   return value.startsWith('2001:db8:');
 }
 
-export function isSentinelPlaintext(plain) {
+export function isSentinelPlaintext(plain: unknown): boolean {
   if (!plain) return false;
   if (isStrictSentinel(plain)) return true;
-  if (/^https?:\/\/(?:[^/]*\.)?example\.test(?::\d+)?(\/|$)/i.test(plain)) return true;
+  if (/^https?:\/\/(?:[^/]*\.)?example\.test(?::\d+)?(\/|$)/i.test(String(plain))) return true;
   // v1 payload 是结构化 JSON，只认本工具写入的 fixture:true 标记，不做 fixture 子串豁免。
   if (String(plain).startsWith('{')) {
     try {
-      return JSON.parse(plain)?.fixture === true;
+      return JSON.parse(String(plain))?.fixture === true;
     } catch {
       return false;
     }
@@ -181,11 +220,11 @@ export function isSentinelPlaintext(plain) {
   return false;
 }
 
-function stripUrlTail(value) {
+function stripUrlTail(value: string): string {
   return value.replace(/[.,;:!?)\]}>]+$/, '');
 }
 
-export function hostPartAllowed(value) {
+export function hostPartAllowed(value: unknown): boolean {
   const text = String(value || '').trim();
   if (!text) return true;
   const bracketed = text.match(/^\[([^\]]+)\](?::\d+)?$/);
@@ -194,7 +233,7 @@ export function hostPartAllowed(value) {
   return isAllowedHost(withPort ? withPort[1] : text);
 }
 
-export function pathValueSafe(value) {
+export function pathValueSafe(value: unknown): boolean {
   const text = String(value || '');
   const [pathname, search = ''] = text.split('?');
   for (const raw of pathname.split('/')) {
@@ -217,11 +256,11 @@ export function pathValueSafe(value) {
   return true;
 }
 
-function isSentinelish(value) {
+function isSentinelish(value: unknown): boolean {
   return isStrictSentinel(value);
 }
 
-function tryBase64Decode(text) {
+function tryBase64Decode(text: unknown): string | null {
   const normalized = String(text || '')
     .replace(/-/g, '+')
     .replace(/_/g, '/');
@@ -235,28 +274,29 @@ function tryBase64Decode(text) {
   }
 }
 
-function vmessPayloadSafe(payload) {
+function vmessPayloadSafe(payload: unknown): boolean {
   const raw = String(payload || '').split('#')[0];
   if (isStrictSentinel(raw)) return true;
   const decoded = tryBase64Decode(raw);
   if (!decoded) return false;
-  let node;
+  let node: unknown;
   try {
     node = JSON.parse(decoded);
   } catch {
     return false;
   }
   if (!node || typeof node !== 'object' || Array.isArray(node)) return false;
+  const record = node as Record<string, unknown>;
   for (const key of ['add', 'host', 'sni']) {
-    if (node[key] && !isAllowedHost(String(node[key]))) return false;
+    if (record[key] && !isAllowedHost(String(record[key]))) return false;
   }
-  if (node.id && !isSentinelish(node.id)) return false;
-  if (node.ps && !isSentinelish(node.ps)) return false;
-  if (node.path && !pathValueSafe(node.path)) return false;
+  if (record.id && !isSentinelish(record.id)) return false;
+  if (record.ps && !isSentinelish(record.ps)) return false;
+  if (record.path && !pathValueSafe(record.path)) return false;
   return true;
 }
 
-function ssPayloadSafe(payload) {
+function ssPayloadSafe(payload: unknown): boolean {
   const [main, fragment = ''] = String(payload || '').split('#');
   const body = main.split('?')[0];
   if (isStrictSentinel(body)) return true;
@@ -268,7 +308,7 @@ function ssPayloadSafe(payload) {
   return !fragment || isSentinelish(decodeURIComponent(fragment));
 }
 
-function urlStyleProxySafe(match) {
+function urlStyleProxySafe(match: string): boolean {
   let url;
   try {
     url = new URL(match);
@@ -290,7 +330,7 @@ function urlStyleProxySafe(match) {
   return !fragment || isSentinelish(fragment);
 }
 
-function proxyUriSafe(match) {
+function proxyUriSafe(match: string): boolean {
   const scheme = match.slice(0, match.indexOf(':')).toLowerCase();
   const payload = match.slice(match.indexOf('://') + 3);
   if (scheme === 'vmess') return vmessPayloadSafe(payload);
@@ -303,13 +343,13 @@ function proxyUriSafe(match) {
   return urlStyleProxySafe(match);
 }
 
-function scanProxyUris(value, scan) {
+function scanProxyUris(value: string, scan: ScanCounts): void {
   for (const match of value.match(PROXY_URI_RE) || []) {
     if (!proxyUriSafe(stripUrlTail(match))) scan.proxy_uri_unsanitized += 1;
   }
 }
 
-function scanIpv6Tokens(value, scan) {
+function scanIpv6Tokens(value: string, scan: ScanCounts): void {
   const tokens =
     value.match(
       /\[[0-9A-Fa-f:.]+\](?::\d+)?|(?:[0-9A-Fa-f]{1,4}:){2,}[0-9A-Fa-f]{0,4}(?::\d{1,5})?/g,
@@ -322,12 +362,12 @@ function scanIpv6Tokens(value, scan) {
   }
 }
 
-function unsafeCommentBody(body) {
+function unsafeCommentBody(body: unknown): boolean {
   const text = String(body || '').trim();
   return Boolean(text) && !isSentinelish(text);
 }
 
-function scanComments(value, scan) {
+function scanComments(value: string, scan: ScanCounts): void {
   for (const line of value.split(/\r?\n/)) {
     if (line.trimStart().startsWith('#')) {
       if (unsafeCommentBody(line.trimStart().replace(/^#+/, ''))) scan.comment_body += 1;
@@ -365,7 +405,7 @@ const SAFE_STRUCTURED_NUMBER_RE = /^-?\d{1,3}$/;
 const HEADER_OBJECT_KEYS = new Set(['header', 'headers']);
 const HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 
-function isNonSecretPairValue(key, raw) {
+function isNonSecretPairValue(key: string, raw: string): boolean {
   const text = raw.trim();
   if (!text) return true;
   // 对象/数组容器本身不判非秘密：交给递归叶值扫描；无法解析时由调用方 fail-closed 计数。
@@ -379,7 +419,7 @@ function isNonSecretPairValue(key, raw) {
 }
 
 // JSON 叶值豁免：严格哨兵/公开枚举/安全短数字布尔；精确凭据键不做数字豁免。
-function isSafeSensitiveScalar(key, value) {
+function isSafeSensitiveScalar(key: string, value: unknown): boolean {
   if (value === null || typeof value === 'boolean') return true;
   const text = String(value ?? '');
   if (!text) return true;
@@ -392,18 +432,18 @@ function isSafeSensitiveScalar(key, value) {
   return SAFE_STRUCTURED_NUMBER_RE.test(text);
 }
 
-function isHeaderObjectKey(key) {
+function isHeaderObjectKey(key: string): boolean {
   return HEADER_OBJECT_KEYS.has(normalizeKey(key));
 }
 
-function isHeaderNameSafe(name) {
+function isHeaderNameSafe(name: unknown): boolean {
   return typeof name === 'string' && name.length > 0 && HEADER_NAME_RE.test(name);
 }
 
 // header/headers 字符串值若是 JSON 对象/数组，递归校验结构；返回 true 表示已按
 // 结构化语义处理（不安全叶值/头名已逐项计数），调用方不再按普通标量计数。
-function scanHeaderJsonText(text, scan) {
-  let parsed;
+function scanHeaderJsonText(text: string, scan: ScanCounts): boolean {
+  let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
@@ -414,7 +454,7 @@ function scanHeaderJsonText(text, scan) {
     scan.structured_secret += 1;
     return true;
   }
-  const stack = [{ value: parsed, key: '' }];
+  const stack: Array<{ value: unknown; key: string }> = [{ value: parsed, key: '' }];
   while (stack.length) {
     const node = stack.pop();
     const value = node.value;
@@ -444,7 +484,7 @@ function scanHeaderJsonText(text, scan) {
   return true;
 }
 
-function scanJsonLeaf(key, sensitive, value, scan) {
+function scanJsonLeaf(key: string, sensitive: boolean, value: unknown, scan: ScanCounts): void {
   if (sensitive) {
     if (isHeaderObjectKey(key) && typeof value === 'string') {
       const text = value.trim();
@@ -474,8 +514,15 @@ function scanJsonLeaf(key, sensitive, value, scan) {
   }
 }
 
-function scanParsedJson(parsed, scan, rootKey = '', rootSensitive = false) {
-  const stack = [{ value: parsed, key: rootKey, sensitive: rootSensitive }];
+function scanParsedJson(
+  parsed: unknown,
+  scan: ScanCounts,
+  rootKey = '',
+  rootSensitive = false,
+): void {
+  const stack: Array<{ value: unknown; key: string; sensitive: boolean }> = [
+    { value: parsed, key: rootKey, sensitive: rootSensitive },
+  ];
   while (stack.length) {
     const node = stack.pop();
     if (Array.isArray(node.value)) {
@@ -506,9 +553,9 @@ function scanParsedJson(parsed, scan, rootKey = '', rootSensitive = false) {
 // JSON 结构递归扫描：敏感键/敏感父级下的叶值计入 structured_secret；
 // name/title 等私有名称计入 structured_private_name；容器/空结构本身不计数。
 // 解析成功即完全替代逐对正则，避免 `token: {"v":"..."}` 这类对象包秘密漏计。
-function scanJsonStructured(value, scan) {
+function scanJsonStructured(value: string, scan: ScanCounts): boolean {
   if (!JSON_START_RE.test(value)) return false;
-  let parsed;
+  let parsed: unknown;
   try {
     parsed = JSON.parse(value);
   } catch {
@@ -519,7 +566,7 @@ function scanJsonStructured(value, scan) {
   return true;
 }
 
-function findJsonSpanEnd(text, start) {
+function findJsonSpanEnd(text: string, start: number): number {
   const opener = text[start];
   const closer = opener === '{' ? '}' : ']';
   let depth = 0;
@@ -548,13 +595,18 @@ function findJsonSpanEnd(text, start) {
 
 // 混合文本中的对象/数组值（如 `token: {"v":"..."}`）：截取平衡 JSON 片段递归扫叶值。
 // 解析失败返回 false，由逐对扫描按 fail-closed 计为敏感残留。
-function scanEmbeddedJson(value, raw, match, scan) {
+function scanEmbeddedJson(
+  value: string,
+  raw: string,
+  match: RegExpExecArray,
+  scan: ScanCounts,
+): boolean {
   const trimmed = raw.trimStart();
   if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return false;
   const start = match.index + match[0].indexOf(raw);
   const end = findJsonSpanEnd(value, start);
   const candidate = end > start ? value.slice(start, end) : raw;
-  let parsed;
+  let parsed: unknown;
   try {
     parsed = JSON.parse(candidate);
   } catch {
@@ -565,7 +617,7 @@ function scanEmbeddedJson(value, raw, match, scan) {
   return true;
 }
 
-function scanStructuredPairs(value, scan) {
+function scanStructuredPairs(value: string, scan: ScanCounts): void {
   if (!value.includes(':')) return;
   PAIR_RE.lastIndex = 0;
   let match = PAIR_RE.exec(value);
@@ -599,9 +651,9 @@ function scanStructuredPairs(value, scan) {
   }
 }
 
-function scanOpmlNames(value, scan) {
+function scanOpmlNames(value: string, scan: ScanCounts): void {
   if (!/<opml[\s>]/i.test(value) && !/<outline[\s>]/i.test(value)) return;
-  const names = [];
+  const names: string[] = [];
   for (const match of value.matchAll(/<title[^>]*>([\s\S]*?)<\/title>/gi)) names.push(match[1]);
   for (const match of value.matchAll(/\b(?:text|title)\s*=\s*("([^"]*)"|'([^']*)')/gi)) {
     names.push(match[2] ?? match[3] ?? '');
@@ -620,7 +672,7 @@ function scanOpmlNames(value, scan) {
   }
 }
 
-function scanUserAgents(value, scan) {
+function scanUserAgents(value: string, scan: ScanCounts): void {
   if (!UA_ANY_RE.test(value)) return;
   for (const line of value.split(/\r?\n/)) {
     if (!line || isStrictSentinel(line.trim())) continue;
@@ -629,7 +681,7 @@ function scanUserAgents(value, scan) {
 }
 
 // 结构化解析只对已知 JSON/OPML 列或值本身带结构标记的文本执行。
-export function isStructuredText(table, column, value) {
+export function isStructuredText(table: string, column: string, value: unknown): boolean {
   if (STRUCTURED_COLUMNS.has(`${table}.${column}`)) return true;
   const text = String(value ?? '');
   let index = 0;
@@ -645,7 +697,7 @@ export function isStructuredText(table, column, value) {
   return false;
 }
 
-function scanTokenShapes(value, scan) {
+function scanTokenShapes(value: string, scan: ScanCounts): void {
   if (value.includes('scrypt$')) scan.scrypt += (value.match(/scrypt\$/g) || []).length;
   if (/bearer/i.test(value) && /Bearer\s+[A-Za-z0-9._~+/=-]{8,}/i.test(value)) scan.bearer += 1;
   // 只从 sk- 计数中剔除精确夹具哨兵；其它 sk- 形状与旧 sdk_ 规则保持原阈值。
@@ -656,10 +708,10 @@ function scanTokenShapes(value, scan) {
 }
 
 export function scanTextValues(
-  text,
-  scan,
-  { skipLongHex = false, structured = true, deniedDomains = [] } = {},
-) {
+  text: unknown,
+  scan: ScanCounts,
+  { skipLongHex = false, structured = true, deniedDomains = [] }: ScanTextOptions = {},
+): void {
   const value = String(text ?? '');
   if (!value) return;
   scanTokenShapes(value, scan);
@@ -710,21 +762,21 @@ export function scanTextValues(
   if (value.includes('v1.')) scan.v1_total += (value.match(V1_RE) || []).length;
 }
 
-export function tableColumnInfos(db, table) {
+export function tableColumnInfos(db: Database, table: string): Array<Record<string, unknown>> {
   return db.prepare(`PRAGMA table_info("${table.replace(/"/g, '""')}")`).all();
 }
 
-export function tableColumns(db, table) {
-  return tableColumnInfos(db, table).map((row) => row.name);
+export function tableColumns(db: Database, table: string): string[] {
+  return tableColumnInfos(db, table).map((row) => row.name as string);
 }
 
 /** 单次 SELECT * 遍历整表；调用方可在同一行上完成扫描/计数/等值检查。 */
-export function* iterateTableRows(db, table) {
+export function* iterateTableRows(db: Database, table: string): Generator<Record<string, unknown>> {
   const statement = db.prepare(`SELECT * FROM "${table.replace(/"/g, '""')}"`);
   for (const row of statement.iterate()) yield row;
 }
 
-export function* columnValues(db, table, column) {
+export function* columnValues(db: Database, table: string, column: string): Generator<string> {
   const statement = db.prepare(
     `SELECT "${column.replace(/"/g, '""')}" AS value FROM "${table.replace(/"/g, '""')}"`,
   );
@@ -734,7 +786,11 @@ export function* columnValues(db, table, column) {
 }
 
 /** 只对形如 v1.* 的值尝试解密；相同密文用有界缓存避免重复解密。 */
-export function classifyV1Value(key, value, cache) {
+export function classifyV1Value(
+  key: Buffer,
+  value: string,
+  cache?: Map<string, string>,
+): string | undefined {
   if (cache && cache.has(value)) return cache.get(value);
   const plain = decryptWithKey(key, value);
   const kind = plain === null ? 'undecryptable' : isSentinelPlaintext(plain) ? 'sentinel' : 'other';
@@ -742,12 +798,12 @@ export function classifyV1Value(key, value, cache) {
   return kind;
 }
 
-export function applyCiphertextKind(scan, kind) {
+export function applyCiphertextKind(scan: CiphertextScan, kind: string | undefined): void {
   if (kind === 'undecryptable') scan.v1_undecryptable_with_fixture_key += 1;
   else if (kind === 'other') scan.v1_decrypted_non_sentinel += 1;
 }
 
-export function looksLikeV1Value(value) {
+export function looksLikeV1Value(value: unknown): boolean {
   return (
     typeof value === 'string' &&
     value.length >= 8 &&
@@ -756,13 +812,18 @@ export function looksLikeV1Value(value) {
   );
 }
 
-function checkCiphertextValue(key, value, cache, scan) {
+function checkCiphertextValue(
+  key: Buffer,
+  value: string,
+  cache: Map<string, string>,
+  scan: CiphertextScan,
+): void {
   applyCiphertextKind(scan, classifyV1Value(key, value, cache));
 }
 
-export function scanCiphertexts(db, key, scan) {
+export function scanCiphertexts(db: Database, key: Buffer, scan: CiphertextScan): void {
   // 不依赖列名：settings.value / resources.ai_key 等列名不含 encrypted/cipher。
-  const cache = new Map();
+  const cache = new Map<string, string>();
   for (const table of TABLE_NAMES) {
     for (const column of tableColumns(db, table)) {
       for (const value of columnValues(db, table, column)) {
@@ -773,7 +834,7 @@ export function scanCiphertexts(db, key, scan) {
   }
 }
 
-export function addScanHits(scan) {
+export function addScanHits(scan: ScanCounts): ScanCounts {
   scan.hits =
     scan.scrypt +
     scan.v1_undecryptable_with_fixture_key +
@@ -796,14 +857,19 @@ export function addScanHits(scan) {
   return scan;
 }
 
-export function scanDatabase(db, key, { deniedDomains = [] } = {}) {
+export function scanDatabase(
+  db: Database,
+  key: Buffer,
+  { deniedDomains = [] }: { deniedDomains?: string[] } = {},
+): ScanCounts {
   const scan = emptyScan();
-  const cache = new Map();
+  const cache = new Map<string, string>();
   for (const table of TABLE_NAMES) {
     const infos = tableColumnInfos(db, table);
     for (const row of iterateTableRows(db, table)) {
       for (const info of infos) {
-        const value = row[info.name];
+        const column = String(info.name);
+        const value = row[column];
         if (typeof value !== 'string' || !value) continue;
         // 与 output-scan 同口径：整值 V1 密文只做密文分类并跳过文本扫描，
         // 避免随机密文偶然命中文本规则；v1_total 仍按整值计 1。
@@ -812,11 +878,10 @@ export function scanDatabase(db, key, { deniedDomains = [] } = {}) {
           scan.v1_total += 1;
           continue;
         }
-        const skipLongHex =
-          HASH_COLUMNS.has(info.name) || LONG_HEX_EXEMPT.has(`${table}.${info.name}`);
+        const skipLongHex = HASH_COLUMNS.has(column) || LONG_HEX_EXEMPT.has(`${table}.${column}`);
         scanTextValues(value, scan, {
           skipLongHex,
-          structured: isStructuredText(table, info.name, value),
+          structured: isStructuredText(table, column, value),
           deniedDomains,
         });
       }
@@ -825,14 +890,20 @@ export function scanDatabase(db, key, { deniedDomains = [] } = {}) {
   return addScanHits(scan);
 }
 
-export function scanManifestText(text, { deniedDomains = [] } = {}) {
+export function scanManifestText(
+  text: string,
+  { deniedDomains = [] }: { deniedDomains?: string[] } = {},
+): ScanCounts {
   const scan = emptyScan();
   scanTextValues(text, scan, { skipLongHex: true, structured: false, deniedDomains });
   return addScanHits(scan);
 }
 
 /** 片段残留检查：用于 raw/OPML 清洗后的 fail-closed 判定。 */
-export function scanFragmentHits(text, { deniedDomains = [] } = {}) {
+export function scanFragmentHits(
+  text: string,
+  { deniedDomains = [] }: { deniedDomains?: string[] } = {},
+): number {
   const scan = emptyScan();
   scanTextValues(text, scan, { skipLongHex: false, structured: true, deniedDomains });
   return addScanHits(scan).hits;

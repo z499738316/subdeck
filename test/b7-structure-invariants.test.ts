@@ -36,7 +36,7 @@ test('project-profile：riskPaths 覆盖当前高风险路径且不含已删旧�
   const profile = readJson<ProjectProfile>('.quality/project-profile.json');
   const patterns = profile.riskPaths.map((value) => new RegExp(value));
   const highRisk = [
-    'server.js',
+    'server.ts',
     'src/entry/fastify-entry.ts',
     'src/composition/fastify-app.ts',
     'src/http/fastify/health.ts',

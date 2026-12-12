@@ -23,7 +23,7 @@ import { sanitizeJsonValue } from '../tools/fixture/json-sanitize.ts';
 import {
   collectSensitiveSourceTokens,
   countSensitiveEquality,
-} from '../tools/fixture/sensitive-equality.mjs';
+} from '../tools/fixture/sensitive-equality.ts';
 import { fileDigest } from '../tools/fixture/manifest.ts';
 
 type ClientLabel = { family: string; label: string; confirmed: boolean };

@@ -9,14 +9,15 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 
-async function main() {
+async function main(): Promise<void> {
   process.env.DATA_DIR ||= path.join(ROOT, 'data');
   const { runFastifyEntry } = await import('./src/entry/fastify-entry.js');
   await runFastifyEntry();
 }
 
-main().catch((err) => {
-  const message = `启动失败：${err?.name || 'Error'}`;
+main().catch((err: unknown) => {
+  const error = err as { name?: unknown } | null | undefined;
+  const message = `启动失败：${error?.name || 'Error'}`;
   try {
     fs.writeSync(2, `${message}\n`);
   } catch {

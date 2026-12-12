@@ -2,14 +2,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Database } from 'node:sqlite';
-import { buildMultiMatcher } from '../tools/fixture/multi-match.mjs';
+import { buildMultiMatcher } from '../tools/fixture/multi-match.ts';
 import { generateFixtureKey } from '../tools/fixture/crypto.ts';
-import { emptyScan, scanTextValues } from '../tools/fixture/scan.mjs';
+import { emptyScan, scanTextValues } from '../tools/fixture/scan.ts';
 import {
   DENY_DOMAINS_ENV,
   deniedDomainsFromEnv,
   scanOutputDatabase,
-} from '../tools/fixture/output-scan.mjs';
+} from '../tools/fixture/output-scan.ts';
 import { createSyntheticSource } from './helpers/fixture-source.ts';
 
 const DOMAIN = 'fixture-denied.test';

@@ -14,7 +14,7 @@ export interface CycleReport {
   cycles: ImportCycle[];
 }
 
-export const DEFAULT_ROOTS = ['server.js', 'src', 'scripts', 'web/src'];
+export const DEFAULT_ROOTS = ['server.ts', 'src', 'scripts', 'web/src'];
 const SOURCE_EXT = /\.(js|mjs|cjs|ts|tsx)$/;
 const RESOLVE_EXTS = ['', '.js', '.mjs', '.cjs', '.ts', '.tsx'];
 const INDEX_FILES = ['index.js', 'index.mjs', 'index.ts', 'index.tsx'];

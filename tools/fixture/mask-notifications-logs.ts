@@ -15,9 +15,24 @@ import {
   sanitizeJsonText,
   sanitizeQueryObject,
 } from './json-sanitize.ts';
-import { mapKnownNameColumn, mapNameColumn, newOutput, setColumn } from './mask-helpers.mjs';
+import { mapKnownNameColumn, mapNameColumn, newOutput, setColumn } from './mask-helpers.ts';
+import type { MaskHelperContext, MaskOutput } from './mask-helpers.ts';
 import { normalizeKey } from './key-policy.ts';
-import { isStrictSentinel } from './sentinel.mjs';
+import { isStrictSentinel } from './sentinel.ts';
+
+interface NotificationConsistency {
+  mapKnownName(value: unknown, seed?: string): string;
+  hasSubscription(name: unknown): boolean;
+  subscriptionName(name: unknown): string;
+  mapKnownSlug(value: unknown, seed?: string): string;
+  mcpTokenPrefix(original: unknown): string;
+}
+
+interface NotificationMaskContext extends MaskHelperContext {
+  consistency: NotificationConsistency;
+  note(table: string, message: string): void;
+  allowedClear(name: string): void;
+}
 
 const ROUTE_SEGMENTS = new Set([
   'api',
@@ -74,7 +89,7 @@ const DETAIL_NUMBER_KEYS = new Set([
   'timeout',
 ]);
 
-function syntheticChannelConfig(type) {
+function syntheticChannelConfig(type: unknown): Record<string, unknown> {
   switch (String(type || '')) {
     case 'feishu':
       return { type, url: 'https://feishu.example.test/open-apis/bot/v2/hook/fixture' };
@@ -110,7 +125,10 @@ function syntheticChannelConfig(type) {
   }
 }
 
-export function maskNotificationChannel(row, ctx) {
+export function maskNotificationChannel(
+  row: Record<string, unknown>,
+  ctx: NotificationMaskContext,
+): MaskOutput {
   const out = newOutput();
   mapNameColumn(row, out, 'name', `channel-name:${row.id}`, ctx);
   const encrypted = String(row.config_encrypted ?? '');
@@ -122,14 +140,17 @@ export function maskNotificationChannel(row, ctx) {
   return out;
 }
 
-export function maskNotificationDelivery(row, ctx) {
+export function maskNotificationDelivery(
+  row: Record<string, unknown>,
+  ctx: NotificationMaskContext,
+): MaskOutput {
   const out = newOutput();
   mapKnownNameColumn(row, out, 'object_name', `delivery-object:${row.id}`, ctx);
   mapKnownNameColumn(row, out, 'channel_name', `delivery-channel:${row.id}`, ctx);
   return out;
 }
 
-function mapEventKey(value, ctx) {
+function mapEventKey(value: unknown, ctx: NotificationMaskContext): string {
   const text = String(value ?? '');
   if (!text) return text;
   if (/^\d+$/.test(text)) return text;
@@ -149,7 +170,10 @@ function mapEventKey(value, ctx) {
   return ctx.consistency.mapKnownName(text, 'event-key');
 }
 
-export function maskNotificationEventState(row, ctx) {
+export function maskNotificationEventState(
+  row: Record<string, unknown>,
+  ctx: NotificationMaskContext,
+): MaskOutput {
   const out = newOutput();
   setColumn(row, out, 'event_key', mapEventKey(row.event_key, ctx), 'M');
   mapKnownNameColumn(
@@ -162,7 +186,7 @@ export function maskNotificationEventState(row, ctx) {
   return out;
 }
 
-function mapAccessPath(pathname, seed, ctx) {
+function mapAccessPath(pathname: unknown, seed: string, ctx: NotificationMaskContext): string {
   const parts = String(pathname ?? '').split('/');
   return parts
     .map((segment, index) => {
@@ -174,7 +198,13 @@ function mapAccessPath(pathname, seed, ctx) {
     .join('/');
 }
 
-function sanitizeDetailString(value, key, seed, ctx, inSummary) {
+function sanitizeDetailString(
+  value: string,
+  key: string,
+  seed: string,
+  ctx: NotificationMaskContext,
+  inSummary: boolean,
+): string {
   if (key === 'url') {
     if (inSummary) return '';
     return sanitizeUrl(value, `${seed}:url`);
@@ -199,7 +229,13 @@ function sanitizeDetailString(value, key, seed, ctx, inSummary) {
   return mapName(`${seed}:unknown:${key}`, value.length);
 }
 
-function sanitizeDetailValue(value, key, seed, ctx, inSummary) {
+function sanitizeDetailValue(
+  value: unknown,
+  key: string,
+  seed: string,
+  ctx: NotificationMaskContext,
+  inSummary: boolean,
+): unknown {
   if (value === null || value === undefined) return value;
   if (typeof value === 'boolean') return value;
   // R3：query 及同类字段只允许对象，字符串/数组 fail-closed 为 {}。
@@ -211,14 +247,16 @@ function sanitizeDetailValue(value, key, seed, ctx, inSummary) {
     return 0;
   }
   if (Array.isArray(value)) {
-    return value.map((item, index) =>
+    return (value as unknown[]).map((item: unknown, index: number) =>
       sanitizeDetailValue(item, key, `${seed}:${index}`, ctx, inSummary),
     );
   }
   if (typeof value === 'object') {
+    // detail 外部 JSON 边界：运行期已确认对象且非数组，按已知对象读取键。
+    const record = value as Record<string, unknown>;
     const nextSummary = inSummary || key === 'summary';
-    const out = {};
-    for (const [childKey, child] of Object.entries(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [childKey, child] of Object.entries(record)) {
       out[childKey] = sanitizeDetailValue(child, childKey, `${seed}:${childKey}`, ctx, nextSummary);
     }
     return out;
@@ -229,11 +267,16 @@ function sanitizeDetailValue(value, key, seed, ctx, inSummary) {
   return value;
 }
 
-function sanitizeDetail(raw, seed, ctx, table) {
+function sanitizeDetail(
+  raw: unknown,
+  seed: string,
+  ctx: NotificationMaskContext,
+  table: string,
+): { value: string; parsed: boolean } {
   const text = String(raw ?? '');
   if (!text.trim()) return { value: text, parsed: true };
   try {
-    const parsed = JSON.parse(text);
+    const parsed: unknown = JSON.parse(text);
     return {
       value: JSON.stringify(sanitizeDetailValue(parsed, '', seed, ctx, false)),
       parsed: true,
@@ -247,7 +290,11 @@ function sanitizeDetail(raw, seed, ctx, table) {
 // variant 允许少量固定枚举，也可能混入 UA/URL/JSON；只保留公开枚举、严格哨兵与
 // JSON/UA 的整值处理，其他自由文本一律整串映射。不得再对自由文本做片段替换，
 // 否则 `Name https://...` / `Name user@...` 会保留英文/拼音姓名。
-function sanitizeVariant(raw, seed, ctx) {
+function sanitizeVariant(
+  raw: unknown,
+  seed: string,
+  ctx: NotificationMaskContext,
+): { value: string; parsed: boolean } {
   const text = String(raw ?? '');
   if (!text) return { value: text, parsed: true };
   const trimmed = text.trim();
@@ -262,7 +309,10 @@ function sanitizeVariant(raw, seed, ctx) {
   return { value: mapName(seed, text.length), parsed: true };
 }
 
-export function maskAccessLog(row, ctx) {
+export function maskAccessLog(
+  row: Record<string, unknown>,
+  ctx: NotificationMaskContext,
+): MaskOutput {
   const out = newOutput();
   mapKnownNameColumn(row, out, 'target_name', `access-target:${row.id}`, ctx);
   if (row.slug)
@@ -281,7 +331,14 @@ export function maskAccessLog(row, ctx) {
   }
   if (row.user_agent) {
     ctx.bumpClass('user_agent');
-    setColumn(row, out, 'user_agent', mapUserAgent(`access-ua:${row.id}`, row.user_agent), 'A');
+    // access_logs.user_agent 来自 node:sqlite 行：上一行已确认真值，按文本列交给 UA 映射。
+    setColumn(
+      row,
+      out,
+      'user_agent',
+      mapUserAgent(`access-ua:${row.id}`, row.user_agent as string),
+      'A',
+    );
   }
   if (row.variant) {
     const variant = sanitizeVariant(row.variant, `access-variant:${row.id}`, ctx);
@@ -308,7 +365,7 @@ export function maskAccessLog(row, ctx) {
   return out;
 }
 
-function mapUsername(value, ctx) {
+function mapUsername(value: unknown, ctx: NotificationMaskContext): string {
   const text = String(value ?? '');
   if (!text) return text;
   if (text.startsWith('mcp:')) {
@@ -317,7 +374,10 @@ function mapUsername(value, ctx) {
   return 'admin';
 }
 
-export function maskAuditLog(row, ctx) {
+export function maskAuditLog(
+  row: Record<string, unknown>,
+  ctx: NotificationMaskContext,
+): MaskOutput {
   const out = newOutput();
   mapKnownNameColumn(row, out, 'target_name', `audit-target:${row.id}`, ctx);
   setColumn(row, out, 'username', mapUsername(row.username, ctx), 'M');
@@ -327,7 +387,14 @@ export function maskAuditLog(row, ctx) {
   }
   if (row.user_agent) {
     ctx.bumpClass('user_agent');
-    setColumn(row, out, 'user_agent', mapUserAgent(`audit-ua:${row.id}`, row.user_agent), 'A');
+    // audit_logs.user_agent 来自 node:sqlite 行：上一行已确认真值，按文本列交给 UA 映射。
+    setColumn(
+      row,
+      out,
+      'user_agent',
+      mapUserAgent(`audit-ua:${row.id}`, row.user_agent as string),
+      'A',
+    );
   }
   const detail = sanitizeDetail(row.detail, `audit-detail:${row.id}`, ctx, 'audit_logs');
   setColumn(row, out, 'detail', detail.value, detail.parsed ? 'M/S' : 'C');

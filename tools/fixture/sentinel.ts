@@ -27,7 +27,7 @@ const STRICT_PATTERNS = [
 ];
 
 /** 去掉包裹标点后判断是否为严格哨兵。 */
-export function isStrictSentinel(value) {
+export function isStrictSentinel(value: unknown): boolean {
   const text = String(value ?? '')
     .trim()
     .replace(/^["'([{<]+/, '')
@@ -60,7 +60,7 @@ export const STRICT_SENTINEL_SPAN_PATTERNS = Object.freeze([
 ]);
 
 /** token 是否以严格哨兵形状开头（用于 `fixture-secret-...` 之外的前缀判断）。 */
-export function hasStrictSentinelPrefix(value) {
+export function hasStrictSentinelPrefix(value: unknown): boolean {
   const text = String(value ?? '').trim();
   if (!text) return false;
   return STRICT_PATTERNS.some((pattern) => {

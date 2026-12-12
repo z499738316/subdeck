@@ -58,7 +58,7 @@ type PerfReport = {
   sensitive_equality_hits: number;
   profile?: {
     stats: { rows: number; text_cells: number };
-    timings_ms: { output_scan: number; total: number };
+    timings_ms: Record<string, number>;
     token_counts?: unknown;
   };
 };

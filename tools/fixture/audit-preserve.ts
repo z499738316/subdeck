@@ -2,9 +2,9 @@
 // 规则：数字/布尔/null/空串/严格哨兵/显式安全枚举/固定数字与日期/允许 host 与路径/
 // 受控 JSON 结构；自由文本（英文/拼音词、真实 URL/IP/UA/邮箱、短 token）一律违规。
 import type { Database } from 'node:sqlite';
-import { PRESERVE_COLUMNS } from './preserve-columns.mjs';
+import { PRESERVE_COLUMNS } from './preserve-columns.ts';
 import { SAFE_ENUM_VALUES } from './json-sanitize.ts';
-import { isStrictSentinel } from './sentinel.mjs';
+import { isStrictSentinel } from './sentinel.ts';
 import type { AuditViolation } from './audit-json.ts';
 import { isKnownJsonKey, isSafePreservedValue } from './audit-whitelist.ts';
 

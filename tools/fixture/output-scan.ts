@@ -1,5 +1,6 @@
 // 输出库单遍自检：行数、未声明列、敏感扫描、v1 密文、源敏感值残留共用一次 SELECT * 遍历。
 // 只返回表/列/计数与耗时，不返回任何值；进度回调也只有行数。
+import type { Database } from 'node:sqlite';
 import { HASH_COLUMNS, TABLE_NAMES } from './constants.ts';
 import { expectedColumnSet, isClearedColumnValue } from './column-policy.ts';
 import {
@@ -13,22 +14,94 @@ import {
   looksLikeV1Value,
   scanTextValues,
   tableColumnInfos,
-} from './scan.mjs';
-import { forEachEqualityValue, forEachSensitiveHit } from './sensitive-equality.mjs';
+} from './scan.ts';
+import type { buildSensitiveMatchers } from './sensitive-equality.ts';
+import { forEachEqualityValue, forEachSensitiveHit } from './sensitive-equality.ts';
+import type { ScanCounts } from './scan.ts';
 
 const PROGRESS_ROWS = 20000;
 export const DENY_DOMAINS_ENV = 'SUBDECK_FIXTURE_DENY_DOMAINS';
 
+type SensitiveMatchers = ReturnType<typeof buildSensitiveMatchers>;
+
+interface ScanRowInfo {
+  infos: Array<Record<string, unknown>>;
+  undeclared: Array<Record<string, unknown>>;
+  table: string;
+  scan: ScanCounts;
+  matchers: SensitiveMatchers;
+  cache: Map<string, string>;
+  locations: Map<string, Set<string>>;
+  key: Buffer;
+  deniedDomains: string[];
+  cells: number;
+  textCells: number;
+  textChars: number;
+  dirty: number;
+}
+
+interface TableScanOptions {
+  db: Database;
+  table: string;
+  scan: ScanCounts;
+  matchers: SensitiveMatchers;
+  cache: Map<string, string>;
+  locations: Map<string, Set<string>>;
+  key: Buffer;
+  deniedDomains: string[];
+  onProgress?: ((progress: { rows: number; table: string }) => void) | null;
+  state: { rows: number };
+}
+
+interface TableScanResult {
+  tableRows: number;
+  undeclared: number;
+  cells: number;
+  textCells: number;
+  textChars: number;
+  dirty: number;
+}
+
+export interface ScanOutputOptions {
+  db: Database;
+  key: Buffer;
+  matchers: SensitiveMatchers;
+  onProgress?: ((progress: { rows: number; table: string }) => void) | null;
+  deniedDomains?: string[];
+}
+
+export interface ScanOutputReport {
+  scan: ScanCounts;
+  row_counts: Record<string, number>;
+  undeclared_columns: number;
+  undeclared_dirty: number;
+  sensitive_equality_hits: number;
+  sensitive_equality_columns: Array<{ table: string; column: string; count: number }>;
+  stats: {
+    [key: string]: unknown;
+    rows: number;
+    cells: number;
+    text_cells: number;
+    text_chars: number;
+    ciphertext_cache: number;
+  };
+}
+
 // 公开仓库不内置生产域名；输出自检通过环境变量注入 denylist（逗号分隔）。
 // 不打印任何值，只用于命中计数。
-export function deniedDomainsFromEnv(env = process.env) {
+export function deniedDomainsFromEnv(env: NodeJS.ProcessEnv = process.env): string[] {
   return String(env[DENY_DOMAINS_ENV] || '')
     .split(',')
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean);
 }
 
-function recordHit(locations, table, column, token) {
+function recordHit(
+  locations: Map<string, Set<string>>,
+  table: string,
+  column: string,
+  token: string,
+): void {
   const key = `${table}.${column}`;
   let set = locations.get(key);
   if (!set) {
@@ -38,17 +111,22 @@ function recordHit(locations, table, column, token) {
   set.add(token);
 }
 
-function undeclaredInfos(infos, expected) {
-  return infos.filter((info) => !expected.has(info.name));
+function undeclaredInfos(
+  infos: Array<Record<string, unknown>>,
+  expected: Set<string>,
+): Array<Record<string, unknown>> {
+  return infos.filter((info) => !expected.has(String(info.name)));
 }
 
-function scanRow({ row, rowInfo }) {
+function scanRow({ row, rowInfo }: { row: Record<string, unknown>; rowInfo: ScanRowInfo }): void {
   const { infos, undeclared, table, scan, matchers, cache, deniedDomains } = rowInfo;
   for (const info of undeclared) {
-    if (!isClearedColumnValue(info, row[info.name])) rowInfo.dirty += 1;
+    const column = String(info.name);
+    if (!isClearedColumnValue(info, row[column])) rowInfo.dirty += 1;
   }
   for (const info of infos) {
-    const value = row[info.name];
+    const column = String(info.name);
+    const value = row[column];
     rowInfo.cells += 1;
     if (typeof value !== 'string' || !value) continue;
     rowInfo.textCells += 1;
@@ -61,25 +139,28 @@ function scanRow({ row, rowInfo }) {
       scan.v1_total += 1;
       continue;
     }
-    const skipLongHex = HASH_COLUMNS.has(info.name) || LONG_HEX_EXEMPT.has(`${table}.${info.name}`);
+    const skipLongHex = HASH_COLUMNS.has(column) || LONG_HEX_EXEMPT.has(`${table}.${column}`);
     scanTextValues(value, scan, {
       skipLongHex,
-      structured: isStructuredText(table, info.name, value),
+      structured: isStructuredText(table, column, value),
       deniedDomains,
     });
     // 等值检查只看结构化值的叶子，且跳过 E/R 密文/哈希列与公开枚举列；
     // 扫描器（scanTextValues）仍对整列执行，不共享这些豁免。
-    forEachEqualityValue(table, info.name, value, (leaf) => {
+    forEachEqualityValue(table, column, value, (leaf) => {
       forEachSensitiveHit(leaf, matchers, (token) =>
-        recordHit(rowInfo.locations, table, info.name, token),
+        recordHit(rowInfo.locations, table, column, token),
       );
     });
   }
 }
 
-function equalitySummary(locations) {
+function equalitySummary(locations: Map<string, Set<string>>): {
+  hits: number;
+  columns: Array<{ table: string; column: string; count: number }>;
+} {
   let hits = 0;
-  const columns = [];
+  const columns: Array<{ table: string; column: string; count: number }> = [];
   for (const [key, set] of locations) {
     hits += set.size;
     const [table, column] = key.split('.');
@@ -99,7 +180,7 @@ function scanTable({
   deniedDomains,
   onProgress,
   state,
-}) {
+}: TableScanOptions): TableScanResult {
   const infos = tableColumnInfos(db, table);
   const undeclared = undeclaredInfos(infos, expectedColumnSet(table));
   const rowInfo = {
@@ -140,11 +221,11 @@ export function scanOutputDatabase({
   matchers,
   onProgress,
   deniedDomains = deniedDomainsFromEnv(),
-}) {
+}: ScanOutputOptions): ScanOutputReport {
   const scan = emptyScan();
-  const counts = {};
-  const locations = new Map();
-  const cache = new Map();
+  const counts: Record<string, number> = {};
+  const locations = new Map<string, Set<string>>();
+  const cache = new Map<string, string>();
   const state = { rows: 0 };
   let undeclaredColumns = 0;
   let dirty = 0;

@@ -11,8 +11,25 @@ import {
   sanitizeUrl,
 } from './deterministic.ts';
 import { isSensitiveKey, normalizeKey } from './key-policy.ts';
-import { scanFragmentHits } from './scan.mjs';
-import { isStrictSentinel } from './sentinel.mjs';
+import { scanFragmentHits } from './scan.ts';
+import { isStrictSentinel } from './sentinel.ts';
+
+/** 清洗上下文：调用方（masker）注入计数、允许清空与一致性映射；成员均可缺省。 */
+interface RawContentContext {
+  bumpClass?(name: string): void;
+  allowedClear?(name: string): void;
+  note?(table: string, message: string): void;
+  classes?: { content_comment?: unknown };
+  consistency?: { mapKnownName(value: string, seed: string): string };
+}
+
+/** sanitizeRawContent 的入参；text 允许任意原始值，内部统一 String() 归一化。 */
+interface SanitizeRawContentInput {
+  kind: string;
+  text: unknown;
+  seed: string;
+  ctx: RawContentContext;
+}
 
 export const OPML_FALLBACK = '<opml version="2.0"><body></body></opml>';
 
@@ -365,22 +382,22 @@ const PROXY_URI_STRIP_RE =
   /\b(?:ss|ssr|vmess|vless|trojan|hysteria2|hysteria|tuic):\/\/[^\s"'<>`]+/gi;
 const URL_STRIP_RE = /https?:\/\/[^\s"'<>`]+/gi;
 
-function bump(ctx, name) {
+function bump(ctx: RawContentContext, name: string): void {
   if (typeof ctx?.bumpClass === 'function') ctx.bumpClass(name);
 }
 
-function isSentinelish(value) {
+function isSentinelish(value: unknown): boolean {
   return isStrictSentinel(value);
 }
 
 /** token 后紧跟 `:`（YAML 键）或 `=`（URL/查询参数键）时视为结构键。 */
-function isKeyToken(line, endIndex) {
+function isKeyToken(line: string, endIndex: number): boolean {
   let index = endIndex;
   while (index < line.length && /[ \t"']/.test(line[index])) index += 1;
   return line[index] === ':' || line[index] === '=';
 }
 
-function isSafeResidualToken(token, extraWords) {
+function isSafeResidualToken(token: string, extraWords?: Set<string>): boolean {
   const word = token.replace(/[.,;:!?]+$/, '');
   if (!word) return true;
   if (isStrictSentinel(word)) return true;
@@ -393,11 +410,11 @@ function isSafeResidualToken(token, extraWords) {
 }
 
 /** R1/C1 共用的整行残留 token 判定：只返回英文/拼音 token，不返回值给日志。 */
-export function residualTokens(line, extraWords) {
+export function residualTokens(line: unknown, extraWords?: Set<string>): string[] {
   const text = String(line ?? '')
     .replace(PROXY_URI_STRIP_RE, ' ')
     .replace(URL_STRIP_RE, ' ');
-  const found = [];
+  const found: string[] = [];
   for (const match of text.matchAll(ASCII_WORD_RE)) {
     const token = match[0].replace(/[.,;:!?]+$/, '');
     if (!token) continue;
@@ -408,23 +425,23 @@ export function residualTokens(line, extraWords) {
   return found;
 }
 
-function clearResidualLine(lines, index, ctx) {
+function clearResidualLine(lines: string[], index: number, ctx: RawContentContext): void {
   bump(ctx, 'content_residual');
   if (typeof ctx?.allowedClear === 'function') ctx.allowedClear('resources.content.residual');
   lines[index] = '';
 }
 
-function commentCount(ctx) {
+function commentCount(ctx: RawContentContext): number {
   return Number(ctx?.classes?.content_comment) || 0;
 }
 
-function countComment(ctx) {
+function countComment(ctx: RawContentContext): void {
   bump(ctx, 'content_comment');
   if (typeof ctx?.allowedClear === 'function') ctx.allowedClear('resources.content.comment');
 }
 
 /** 引号外的“前置空白 + #”视为注释；返回注释体与去注释后的正文。 */
-function splitInlineComment(line) {
+function splitInlineComment(line: string): { body: string; comment: string | null } {
   let quote = '';
   for (let index = 0; index < line.length; index += 1) {
     const char = line[index];
@@ -443,14 +460,14 @@ function splitInlineComment(line) {
   return { body: line, comment: null };
 }
 
-function sanitizePathValue(value, seed, ctx) {
+function sanitizePathValue(value: unknown, seed: string, ctx: RawContentContext): string {
   bump(ctx, 'url');
   const text = String(value || '');
   const index = text.indexOf('?');
   if (index < 0) return sanitizeText(text, seed);
   const pathname = text.slice(0, index);
   const params = new URLSearchParams(text.slice(index + 1));
-  const pairs = [];
+  const pairs: string[] = [];
   let position = 0;
   for (const [key] of params) {
     const suffix = digest(`${seed}:${key}:${position}`).slice(0, 8);
@@ -460,7 +477,12 @@ function sanitizePathValue(value, seed, ctx) {
   return `${sanitizeApiPath(pathname, seed)}?${pairs.join('&')}`;
 }
 
-function sanitizePairValue(key, raw, seed, ctx) {
+function sanitizePairValue(
+  key: string,
+  raw: unknown,
+  seed: string,
+  ctx: RawContentContext,
+): string {
   const value = String(raw);
   const lower = key.toLowerCase();
   if (!value) return value;
@@ -493,18 +515,32 @@ function sanitizePairValue(key, raw, seed, ctx) {
 }
 
 /** R1/T1：未知结构键名按潜在私名映射；已知键名保留（值仍按 column 策略处理）。 */
-function sanitizeStructuralKey(key, seed, ctx) {
+function sanitizeStructuralKey(key: string, seed: string, ctx: RawContentContext): string {
   if (SAFE_STRUCTURAL_KEYS.has(normalizeKey(key))) return key;
   bump(ctx, 'content_private_key');
   if (typeof ctx?.allowedClear === 'function') ctx.allowedClear('resources.content.key');
   return mapName(`${seed}:key:${normalizeKey(key)}`, key.length);
 }
 
-function sanitizePairLine(line, seed, ctx) {
+function sanitizePairLine(
+  line: string,
+  seed: string,
+  ctx: RawContentContext,
+): { line: string; pairs: number } {
   let pairs = 0;
   const replaced = line.replace(
     PAIR_RE,
-    (whole, prefix, keyQuote, key, colon, valueWhole, dq, sq, bare) => {
+    (
+      whole: string,
+      prefix: string,
+      keyQuote: string,
+      key: string,
+      colon: string,
+      valueWhole: string,
+      dq: string,
+      sq: string,
+      bare: string,
+    ) => {
       pairs += 1;
       const raw = dq ?? sq ?? bare ?? '';
       if (!raw) return whole;
@@ -518,7 +554,11 @@ function sanitizePairLine(line, seed, ctx) {
 }
 
 /** 无值的映射容器行（`proxy:` / `  headers:`）；键名同样需要脱敏。 */
-function sanitizeContainerLine(line, seed, ctx) {
+function sanitizeContainerLine(
+  line: string,
+  seed: string,
+  ctx: RawContentContext,
+): { line: string; structured: boolean; block: boolean } | null {
   const match = line.match(/^(\s*)(["']?)([A-Za-z_][A-Za-z0-9_.-]*)\2(\s*:)\s*$/);
   if (!match) return null;
   const safeKey = sanitizeStructuralKey(match[3], seed, ctx);
@@ -529,11 +569,11 @@ function sanitizeContainerLine(line, seed, ctx) {
   };
 }
 
-function sanitizeRuleLine(line, seed, ctx) {
+function sanitizeRuleLine(line: string, seed: string, ctx: RawContentContext): string | null {
   const match = line.match(/^(\s*-\s*)?([A-Z][A-Z0-9-]*),(.*)$/);
   if (!match) return null;
   const parts = match[3].split(',');
-  const mapped = parts.map((part, index) => {
+  const mapped = parts.map((part: string, index: number) => {
     const value = part.trim();
     if (!value) return '';
     if (/^https?:\/\//i.test(value)) {
@@ -556,7 +596,7 @@ function sanitizeRuleLine(line, seed, ctx) {
   return `${match[1] || ''}${match[2]},${mapped.join(',')}`;
 }
 
-function sanitizeProxyLine(line, seed, ctx) {
+function sanitizeProxyLine(line: string, seed: string, ctx: RawContentContext): string | null {
   const match = line.match(/^(\s*-\s*)?(.*)$/s);
   const prefix = match?.[1] || '';
   const body = match?.[2] || '';
@@ -567,7 +607,13 @@ function sanitizeProxyLine(line, seed, ctx) {
   return `${prefix}${sanitized}`;
 }
 
-function sanitizeBlockLines(lines, startIndex, indent, seed, ctx) {
+function sanitizeBlockLines(
+  lines: string[],
+  startIndex: number,
+  indent: number,
+  seed: string,
+  ctx: RawContentContext,
+): number {
   let index = startIndex;
   while (index < lines.length) {
     const line = lines[index];
@@ -594,13 +640,17 @@ function sanitizeBlockLines(lines, startIndex, indent, seed, ctx) {
   return index;
 }
 
-function blockScalarAt(line) {
+function blockScalarAt(line: string): boolean {
   const match = line.match(/:\s*([|>][+-]?)\s*$/);
   return Boolean(match);
 }
 
-function classifyStructuredLine(line, seed, ctx) {
-  const plain = (value) => ({ line: value, structured: false, block: false });
+function classifyStructuredLine(
+  line: string,
+  seed: string,
+  ctx: RawContentContext,
+): { line: string; structured: boolean; block: boolean } | null {
+  const plain = (value: string) => ({ line: value, structured: false, block: false });
   if (UA_TEXT_RE.test(line) && !/^\s*[\w-]+\s*:/.test(line)) {
     bump(ctx, 'user_agent');
     return {
@@ -627,7 +677,11 @@ function classifyStructuredLine(line, seed, ctx) {
   return null;
 }
 
-function structuredLine(line, seed, ctx) {
+function structuredLine(
+  line: string,
+  seed: string,
+  ctx: RawContentContext,
+): { line: string; structured: boolean; block: boolean } | null {
   if (!line.trim() || /^\s*(---|\.\.\.)\s*$/.test(line)) {
     return { line, structured: false, block: false };
   }
@@ -643,7 +697,11 @@ function structuredLine(line, seed, ctx) {
   return result;
 }
 
-export function sanitizeStructuredContent(text, seed, ctx) {
+export function sanitizeStructuredContent(
+  text: unknown,
+  seed: string,
+  ctx: RawContentContext,
+): string | null {
   const value = String(text ?? '');
   if (!value.trim()) return '';
   const lines = value.split(/\r?\n/);
@@ -678,7 +736,7 @@ export function sanitizeStructuredContent(text, seed, ctx) {
   return scanFragmentHits(output) === 0 ? output : null;
 }
 
-function escapeXml(value) {
+function escapeXml(value: unknown): string {
   return String(value)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -686,7 +744,7 @@ function escapeXml(value) {
     .replace(/"/g, '&quot;');
 }
 
-function mapOutlineName(raw, seed, ctx) {
+function mapOutlineName(raw: unknown, seed: string, ctx: RawContentContext): string {
   const value = String(raw || '')
     .replace(/&amp;/g, '&')
     .replace(/&quot;/g, '"')
@@ -698,7 +756,7 @@ function mapOutlineName(raw, seed, ctx) {
     : mapName(`${seed}:name`, value.length);
 }
 
-function sanitizeOpmlComments(value, ctx) {
+function sanitizeOpmlComments(value: string, ctx: RawContentContext): string | null {
   const opens = (value.match(/<!--/g) || []).length;
   const closes = (value.match(/-->/g) || []).length;
   if (opens !== closes) return null;
@@ -709,14 +767,18 @@ function sanitizeOpmlComments(value, ctx) {
   });
 }
 
-export function sanitizeOpmlContent(text, seed, ctx) {
+export function sanitizeOpmlContent(
+  text: unknown,
+  seed: string,
+  ctx: RawContentContext,
+): string | null {
   const input = String(text ?? '');
   if (!/<opml[\s>]/i.test(input) && !/<outline[\s>]/i.test(input)) return null;
   const value = sanitizeOpmlComments(input, ctx);
   if (value === null) return null;
   let output = value.replace(
     /\b(xmlUrl|htmlUrl)\s*=\s*("([^"]*)"|'([^']*)')/gi,
-    (_whole, attr, quoted, dq, sq) => {
+    (_whole: string, attr: string, quoted: string, dq: string, sq: string) => {
       const raw = dq ?? sq ?? '';
       bump(ctx, 'url');
       const quote = quoted.startsWith('"') ? '"' : "'";
@@ -725,14 +787,17 @@ export function sanitizeOpmlContent(text, seed, ctx) {
   );
   output = output.replace(
     /\b(text|title|description)\s*=\s*("([^"]*)"|'([^']*)')/gi,
-    (_whole, attr, quoted, dq, sq) => {
+    (_whole: string, attr: string, quoted: string, dq: string, sq: string) => {
       const quote = quoted.startsWith('"') ? '"' : "'";
       return `${attr}=${quote}${escapeXml(mapOutlineName(dq ?? sq, seed, ctx))}${quote}`;
     },
   );
-  output = output.replace(/<(title|description)>([\s\S]*?)<\/\1>/gi, (_whole, tag, inner) => {
-    return `<${tag}>${escapeXml(mapOutlineName(inner, seed, ctx))}</${tag}>`;
-  });
+  output = output.replace(
+    /<(title|description)>([\s\S]*?)<\/\1>/gi,
+    (_whole: string, tag: string, inner: string) => {
+      return `<${tag}>${escapeXml(mapOutlineName(inner, seed, ctx))}</${tag}>`;
+    },
+  );
   output = sanitizeText(output, seed);
   if (residualTokens(output, OPML_STRUCTURAL_WORDS).length) {
     bump(ctx, 'content_residual');
@@ -745,7 +810,12 @@ export function sanitizeOpmlContent(text, seed, ctx) {
   return scanFragmentHits(output) === 0 ? output : null;
 }
 
-function rawResult(kind, value, seed, ctx) {
+function rawResult(
+  kind: string,
+  value: string,
+  seed: string,
+  ctx: RawContentContext,
+): { value: string; failClosed: boolean } {
   if (kind === 'opml') {
     const opml = sanitizeOpmlContent(value, seed, ctx);
     return opml === null
@@ -759,7 +829,10 @@ function rawResult(kind, value, seed, ctx) {
   return { value: structured, failClosed: false };
 }
 
-export function sanitizeRawContent({ kind, text, seed, ctx }) {
+export function sanitizeRawContent({ kind, text, seed, ctx }: SanitizeRawContentInput): {
+  value: string;
+  failClosed: boolean;
+} {
   const value = String(text ?? '');
   if (!value.trim()) return { value, failClosed: false };
   const before = commentCount(ctx);

@@ -6,6 +6,7 @@
     "noEmit": true
   },
   "include": [
+    "server.ts",
     "types/node-sqlite.d.ts",
     "src/types/contracts.ts",
     "src/types/db.ts",

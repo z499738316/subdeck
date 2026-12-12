@@ -19,38 +19,42 @@ import { GATE_DEV_STEPS, GATE_TEST_STEPS } from '../scripts/lib/gate-steps.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const TSC = path.join(ROOT, 'node_modules', '.bin', 'tsc');
-// 批次 9b：tools/** 23 个 .ts 纳入 typecheck:scripts（program 67），余留 18 个 .mjs 只载入。
+// 批次 9c：tools/** 41 个 .ts 全部纳入 typecheck:scripts（program 85），tools .mjs 归零。
 function assertToolsTypecheckProgram(
   stdout: string,
   scriptsConfig: { include: string[] },
   scriptTsCount: number,
 ): void {
   assert.ok(scriptsConfig.include.includes('tools/**/*.ts'));
-  assert.ok(scriptsConfig.include.includes('tools/**/*.mjs'));
+  assert.equal(
+    scriptsConfig.include.includes('tools/**/*.mjs'),
+    false,
+    'tools/**/*.mjs include 已删除',
+  );
   const toolFiles = stdout
     .split('\n')
     .map((line) => line.trim())
     .filter((line) => line.startsWith(path.join(ROOT, 'tools') + path.sep));
   const toolTs = toolFiles.filter((line) => line.endsWith('.ts'));
-  assert.equal(toolTs.length, 23, 'tsconfig.scripts.json program 应含 23 个 tools/**/*.ts');
+  assert.equal(toolTs.length, 41, 'tsconfig.scripts.json program 应含 41 个 tools/**/*.ts');
   assert.equal(
     toolFiles.filter((line) => line.endsWith('.mjs')).length,
-    18,
-    'tools/** 余留 18 个 .mjs 只载入不检查',
+    0,
+    'tools/** 不得再载入 .mjs',
   );
-  assert.equal(scriptTsCount + toolTs.length, 67, 'program 应为 scripts 44 + tools 23 = 67 个 .ts');
+  assert.equal(scriptTsCount + toolTs.length, 85, 'program 应为 scripts 44 + tools 41 = 85 个 .ts');
   const toolDisk = fs
     .readdirSync(path.join(ROOT, 'tools'), { recursive: true })
     .map((name) => String(name).split(path.sep).join('/'));
   assert.equal(
     toolDisk.filter((name) => name.endsWith('.ts')).length,
-    23,
-    '磁盘应有 23 个 tools .ts',
+    41,
+    '磁盘应有 41 个 tools .ts',
   );
   assert.equal(
     toolDisk.filter((name) => name.endsWith('.mjs')).length,
-    18,
-    '磁盘应余 18 个 tools .mjs',
+    0,
+    '磁盘不得残留 tools .mjs',
   );
   assert.deepEqual(
     toolDisk.filter((name) => /\.(js|cjs)$/.test(name)),
@@ -929,7 +933,9 @@ const TRANSITIVE_JS = [
   ...TRANSITIVE_HTTP_JS,
   ...TRANSITIVE_COMPOSITION_JS,
 ];
+const SERVER_ENTRY_FILE = 'server.ts';
 const CHECKED_FILES = [
+  SERVER_ENTRY_FILE,
   ...SHARED_FILES,
   ...PLATFORM_FILES,
   ...MODULES_FILES,
@@ -1489,7 +1495,7 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   assert.equal(testConfig.compilerOptions.checkJs, false);
   assert.equal(testConfig.compilerOptions.noEmit, true);
   assert.ok(testConfig.include.includes('test/**/*.ts'));
-  // 批次 9a/9b：program 含 scripts 44 + tools 23 个 .ts；tools 余留 18 个 .mjs 只载入不检查。
+  // 批次 9a/9c：program 含 scripts 44 + tools 41 个 .ts；tools .mjs 归零。
   assert.equal(pkg.scripts['typecheck:scripts'], 'tsc -p tsconfig.scripts.json --noEmit');
   const scriptsConfig = readJson('tsconfig.scripts.json');
   assert.equal(scriptsConfig.extends, './tsconfig.base.json');
@@ -1528,11 +1534,11 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
     [],
     'scripts/** 不得残留 .js/.mjs/.cjs',
   );
-  // 批次 9b：tools/** 23 个 .ts 纳入 program；余留 18 个 .mjs 只载入不检查。
+  // 批次 9c：tools/** 41 个 .ts 全部纳入 program；tools .mjs 归零。
   assertToolsTypecheckProgram(scriptsList.stdout, scriptsConfig, scriptTs.length);
 });
 
-test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared TS（3 试点 + 22 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 339 modules TS + 112 http TS（49 contracts + 41 routes + 22 fastify 顶层）+ 20 infra/composition/entry TS（11 + 8 + 1）+ 本地声明 + src/types 骨架 = 553', () => {
+test('tsconfig.backend.json：extends base，选项冻结、include = 根入口 server.ts + 62 shared TS（3 试点 + 22 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 339 modules TS + 112 http TS（49 contracts + 41 routes + 22 fastify 顶层）+ 20 infra/composition/entry TS（11 + 8 + 1）+ 本地声明 + src/types 骨架 = 554', () => {
   const raw = readJson('tsconfig.backend.json');
   assert.equal(raw.extends, './tsconfig.base.json', '后端配置必须继承 tsconfig.base.json');
   const shown = runTsc(['-p', 'tsconfig.backend.json', '--showConfig']);
@@ -1566,17 +1572,17 @@ test('tsconfig.backend.json：extends base，选项冻结、include = 62 shared 
   );
   assert.equal(
     raw.include.length,
-    553,
-    'include 必须恰为 553 = 548 受检 TS（62 shared + 15 platform + 339 modules + 112 http = 49 contracts + 41 routes + 22 fastify 顶层 + 20 infra/composition/entry = 11 + 8 + 1）+ 4 src/types + 1 本地声明',
+    554,
+    'include 必须恰为 554 = 549 受检 TS（根入口 server.ts + 62 shared + 15 platform + 339 modules + 112 http = 49 contracts + 41 routes + 22 fastify 顶层 + 20 infra/composition/entry = 11 + 8 + 1）+ 4 src/types + 1 本地声明',
   );
 });
 
-test('受检计数冻结：548 受检 TS = 62 shared + 15 platform + 339 modules + 112 http（49 contracts + 41 routes + 22 fastify 顶层）+ 20 infra/composition/entry（11 + 8 + 1）；logs/profile/holidays/b4/b3b/b3c/b5a/b5b/b6a 全在集合；183 个传递 JS 只载入不检查', () => {
+test('受检计数冻结：549 受检 TS = 根入口 server.ts + 62 shared + 15 platform + 339 modules + 112 http（49 contracts + 41 routes + 22 fastify 顶层）+ 20 infra/composition/entry（11 + 8 + 1）；logs/profile/holidays/b4/b3b/b3c/b5a/b5b/b6a 全在集合；183 个传递 JS 只载入不检查', () => {
   const raw = readJson('tsconfig.backend.json');
   assert.equal(
     CHECKED_FILES.length,
-    548,
-    '受检 TS 必须恰为 548（62 + 15 + 339 + 112 + 20 = 49 contracts + 41 routes + 22 fastify 顶层 + 11 infra + 8 composition + 1 entry）',
+    549,
+    '受检 TS 必须恰为 549（根入口 server.ts + 62 + 15 + 339 + 112 + 20 = 49 contracts + 41 routes + 22 fastify 顶层 + 11 infra + 8 composition + 1 entry）',
   );
   assert.equal(
     MODULES_FILES.length,
@@ -1802,7 +1808,7 @@ function assertInfraCompositionEntryInProgram(repoFiles: string[]) {
   }
 }
 
-test('受检范围冻结：--listFiles = 548 受检 TS（62 shared + 15 platform + 339 modules + 112 http + 20 infra/composition/entry）+ 4 个 src/types 骨架 + 本地声明 + 183 个传递加载 JS（0 infra + 159 modules + 0 http + 0 routes + 24 composition 新拉入，checkJs:false 不检查）= 736 项', () => {
+test('受检范围冻结：--listFiles = 549 受检 TS（根入口 server.ts + 62 shared + 15 platform + 339 modules + 112 http + 20 infra/composition/entry）+ 4 个 src/types 骨架 + 本地声明 + 183 个传递加载 JS（0 infra + 159 modules + 0 http + 0 routes + 24 composition 新拉入，checkJs:false 不检查）= 737 项', () => {
   const result = runTsc(['-p', 'tsconfig.backend.json', '--noEmit', '--listFiles']);
   assert.equal(result.status, 0, `${result.stderr}${result.stdout}`);
   const repoFiles = result.stdout
@@ -1818,8 +1824,8 @@ test('受检范围冻结：--listFiles = 548 受检 TS（62 shared + 15 platform
   );
   assert.equal(
     repoFiles.length,
-    736,
-    '受检范围必须恰 736 项（548 受检 TS + 4 types + 1 声明 + 183 个传递加载 JS）',
+    737,
+    '受检范围必须恰 737 项（549 受检 TS + 4 types + 1 声明 + 183 个传递加载 JS）',
   );
   // checkJs:false 下 JS 只作为模块依赖载入，不进 include、不被检查（不得再为它们补注解）。
   for (const rel of TRANSITIVE_JS) {

@@ -2,8 +2,8 @@
 // 运行时识别源库缺列/未声明列，未声明列默认 fail-closed 清空。
 import type { Database } from 'node:sqlite';
 import { SENSITIVE_COLUMN_ACTIONS, TABLE_NAMES } from './constants.ts';
-import { PRESERVE_COLUMNS, preservedColumnSet } from './preserve-columns.mjs';
-import { EXPECTED_COLUMNS } from './schema-columns.mjs';
+import { PRESERVE_COLUMNS, preservedColumnSet } from './preserve-columns.ts';
+import { EXPECTED_COLUMNS } from './schema-columns.ts';
 
 // 9c 的 schema-columns 仍为 JS；这里按表名索引，形状由测试静态对齐。
 const EXPECTED_COLUMNS_BY_TABLE: Record<string, string[]> = EXPECTED_COLUMNS;

@@ -80,7 +80,7 @@ export function findRuntimeImportViolations(source: string): string[] {
 }
 
 export function listRuntimeSourceFiles(root: string): string[] {
-  const files = [path.join(root, 'server.js')];
+  const files = [path.join(root, 'server.ts')];
   const walk = (dir: string): void => {
     if (!fs.existsSync(dir)) return;
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

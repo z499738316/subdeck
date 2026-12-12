@@ -15,12 +15,12 @@ import {
   isSentinelPlaintext,
   pathValueSafe,
   scanTextValues,
-} from '../tools/fixture/scan.mjs';
+} from '../tools/fixture/scan.ts';
 import {
   collectSensitiveSourceTokens,
   countSensitiveEquality,
   forEachEqualityValue,
-} from '../tools/fixture/sensitive-equality.mjs';
+} from '../tools/fixture/sensitive-equality.ts';
 import { createSyntheticSource } from './helpers/fixture-source.ts';
 
 type SyntheticSource = ReturnType<typeof createSyntheticSource>;

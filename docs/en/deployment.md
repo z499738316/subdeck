@@ -13,7 +13,7 @@ This document covers Docker, Compose, reverse proxying, backup, the 2.10.2 to 3.
 ## 1. Runtime shape
 
 - One Node.js 26.13+ container serves the admin UI, the `/api/v1` API, public aggregates, the AI gateway, MCP endpoints and monitoring endpoints.
-- The default entry point is Fastify (`server.js` to `src/entry/fastify-entry.ts`); there is no legacy HTTP fallback. Admin APIs are available under `/api/v1`; the 4.0 `/deck/api/v1` prefix was removed in 4.1.
+- The default entry point is Fastify (`server.ts` to `src/entry/fastify-entry.ts`); there is no legacy HTTP fallback. Admin APIs are available under `/api/v1`; the 4.0 `/deck/api/v1` prefix was removed in 4.1.
 - Data is SQLite plus `secret.key` under `DATA_DIR`; the container uses `/data`.
 - The image embeds the Sub-Store conversion core and VictoriaMetrics. Both run on loopback only; the only exposed port is `8787`.
 - `GET /health` returns `{"status":"ok","version":"<version>"}` and is used by the container health check.

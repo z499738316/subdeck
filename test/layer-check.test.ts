@@ -27,7 +27,7 @@ import {
 
 /*
  * 分层/私有目录门禁（B7 改写）：旧根门面与旧装配删除后，规则只描述 3.0 结构。
- * - 组装根：server.js、src/entry/fastify-entry.ts；
+ * - 组装根：server.ts、src/entry/fastify-entry.ts；
  * - 私有目录：tvbox/holidays/legado/settings 的内部实现子目录、auth/core 与 src/composition；
  * - modules→http 必须为 0（旧 public-content 例外已删除）。
  */
@@ -69,7 +69,7 @@ function violationsOf(dir: string) {
 }
 
 const BASE_FILES = {
-  'server.js': "import './src/entry/fastify-entry.js';\n",
+  'server.ts': "import './src/entry/fastify-entry.js';\n",
   'src/entry/fastify-entry.ts':
     "import '../composition/fastify-app.js';\nimport '../infra/config.js';\n",
   'src/composition/fastify-app.ts': "import '../modules/a/service.js';\n",
@@ -84,7 +84,7 @@ test('分层归属：shared/infra/http/modules；组装根与 composition 不受
   assert.equal(layerOf('src/infra/client-ip.js'), 'infra');
   assert.equal(layerOf('src/http/fastify/errors.js'), 'http');
   assert.equal(layerOf('src/modules/b6a/tasks.ts'), 'modules');
-  assert.equal(layerOf('server.js'), null);
+  assert.equal(layerOf('server.ts'), null);
   assert.equal(layerOf('src/entry/fastify-entry.ts'), null);
   assert.equal(layerOf('src/composition/fastify-app.ts'), null);
   assert.equal(RESPONSE_HELPERS.size, 0, '旧 HTTP 响应 helper 例外必须为 0');
@@ -209,12 +209,12 @@ test('目录私有：owner 桥接与目录内部引用通过，同前缀目录�
 
 test('目录私有：组装根、入口、路径变体都被拦截，白名单不能吞私有违规', (t) => {
   const dir = privateDir(t, {
-    'server.js': "import './src/modules/tvbox/config/build.js';\n",
+    'server.ts': "import './src/modules/tvbox/config/build.js';\n",
     'src/entry/fastify-entry.ts': "import '../modules/tvbox/config/context.js';\n",
     'src/foo.js': "import './modules/tvbox/./config/../config/load.js';\n",
   });
   assert.deepEqual(violationsOf(dir).sort(), [
-    `${TVBOX_CONFIG_RULE}: server.js -> src/modules/tvbox/config/build.js`,
+    `${TVBOX_CONFIG_RULE}: server.ts -> src/modules/tvbox/config/build.js`,
     `${TVBOX_CONFIG_RULE}: src/entry/fastify-entry.ts -> src/modules/tvbox/config/context.js`,
     `${TVBOX_CONFIG_RULE}: src/foo.js -> src/modules/tvbox/config/load.js`,
   ]);

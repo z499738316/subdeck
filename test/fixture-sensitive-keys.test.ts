@@ -8,8 +8,8 @@ import { createSyntheticSource } from './helpers/fixture-source.ts';
 import { FixtureError, generateFixture } from '../tools/fixture-snapshot.ts';
 import { sanitizeJsonValue } from '../tools/fixture/json-sanitize.ts';
 import { isSensitiveKey, normalizeKey } from '../tools/fixture/key-policy.ts';
-import { addScanHits, emptyScan, scanTextValues } from '../tools/fixture/scan.mjs';
-import { countSensitiveEquality } from '../tools/fixture/sensitive-equality.mjs';
+import { addScanHits, emptyScan, scanTextValues } from '../tools/fixture/scan.ts';
+import { countSensitiveEquality } from '../tools/fixture/sensitive-equality.ts';
 
 type SyntheticSource = ReturnType<typeof createSyntheticSource>;
 type FakeCtx = {

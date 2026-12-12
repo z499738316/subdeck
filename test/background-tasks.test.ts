@@ -28,7 +28,7 @@ const { startFastifyServer, setupFastifyShutdown } =
 const tasksSource = fs.readFileSync(path.join(root, 'src/modules/b6a/tasks.ts'), 'utf8');
 const lifecycleSource = fs.readFileSync(path.join(root, 'src/modules/b6a/lifecycle.ts'), 'utf8');
 const fastifyEntrySource = fs.readFileSync(path.join(root, 'src/entry/fastify-entry.ts'), 'utf8');
-const serverSource = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
+const serverSource = fs.readFileSync(path.join(root, 'server.ts'), 'utf8');
 
 const EXPECTED_ORDER = [
   'startResourceSync',

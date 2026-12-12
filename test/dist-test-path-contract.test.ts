@@ -177,10 +177,10 @@ test('子进程与运行期读取：测试不 spawn 源码 server/DB CLI，迁�
       const where = `${rel}:${index + 1}`;
       if (
         /\b(spawn|spawnSync|spawnNode)\(/.test(line) &&
-        /['"]server\.js['"]/.test(line) &&
+        /['"]server\.(?:js|ts)['"]/.test(line) &&
         !/\bdist\b/.test(line)
       ) {
-        offenders.push(`${where} spawn 源码 server.js`);
+        offenders.push(`${where} spawn 源码 server`);
       }
       if (
         /\b(spawn|spawnSync)\b|\brun\(process\.execPath/.test(line) &&

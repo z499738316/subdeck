@@ -12,7 +12,7 @@
     "noEmitOnError": true
   },
   "include": [
-    "server.js",
+    "server.ts",
     "src/**/*.js",
     "src/**/*.ts",
     "types/**/*.d.ts",

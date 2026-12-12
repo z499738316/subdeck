@@ -3,13 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export class PathSafetyError extends Error {
-  constructor(message) {
+  constructor(message: string) {
     super(message);
     this.name = 'PathSafetyError';
   }
 }
 
-function lstatOrNull(file) {
+function lstatOrNull(file: string): fs.Stats | null {
   try {
     return fs.lstatSync(file);
   } catch {
@@ -18,7 +18,7 @@ function lstatOrNull(file) {
 }
 
 /** 逐段 lstat；任何已存在的符号链接都拒绝，避免写入被重定向。 */
-export function assertNoSymlink(target, label) {
+export function assertNoSymlink(target: string, label: string): void {
   const absolute = path.resolve(target);
   const root = path.parse(absolute).root;
   let current = root;
@@ -34,7 +34,7 @@ export function assertNoSymlink(target, label) {
   }
 }
 
-export function assertNoSymlinkPath(target, label) {
+export function assertNoSymlinkPath(target: string, label: string): string {
   assertNoSymlink(target, label);
   return path.resolve(target);
 }
@@ -44,13 +44,16 @@ export function assertNoSymlinkPath(target, label) {
  * - 已存在：realpath（并已拒绝符号链接）；
  * - 不存在：父目录必须存在，返回 realpath(父目录)/basename。
  */
-export function resolveSafePath(raw, { label, mustExist = false } = {}) {
+export function resolveSafePath(
+  raw: unknown,
+  { label, mustExist = false }: { label?: string; mustExist?: boolean } = {},
+): string {
   const absolute = path.resolve(String(raw));
   assertNoSymlink(absolute, label);
   const stat = lstatOrNull(absolute);
   if (stat) return fs.realpathSync(absolute);
   if (mustExist) throw new PathSafetyError(`${label} 不存在`);
-  const missing = [];
+  const missing: string[] = [];
   let ancestor = path.dirname(absolute);
   let ancestorStat = lstatOrNull(ancestor);
   while (!ancestorStat) {
@@ -64,13 +67,21 @@ export function resolveSafePath(raw, { label, mustExist = false } = {}) {
   return path.join(fs.realpathSync(ancestor), ...missing, path.basename(absolute));
 }
 
-export function isInside(parent, child) {
+export function isInside(parent: string, child: string): boolean {
   const relative = path.relative(parent, child);
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 }
 
 /** manifest 只能落在 out 内，且不能覆盖源库/夹具 DB/key 或 out 目录本身。 */
-export function assertManifestPlacement({ manifestPath, out, sourcePath }) {
+export function assertManifestPlacement({
+  manifestPath,
+  out,
+  sourcePath,
+}: {
+  manifestPath: string;
+  out: string;
+  sourcePath: string;
+}): void {
   if (manifestPath === out) throw new PathSafetyError('manifest 不能是输出目录本身');
   if (!isInside(out, manifestPath)) {
     throw new PathSafetyError('manifest 必须位于输出目录内');
@@ -86,7 +97,13 @@ export function assertManifestPlacement({ manifestPath, out, sourcePath }) {
 }
 
 /** 源库不能位于输出目录内，否则 --force 替换输出目录会删掉源。 */
-export function assertSourceOutsideOut({ sourcePath, out }) {
+export function assertSourceOutsideOut({
+  sourcePath,
+  out,
+}: {
+  sourcePath: string;
+  out: string;
+}): void {
   if (isInside(out, sourcePath)) {
     throw new PathSafetyError('源库不能位于输出目录内');
   }

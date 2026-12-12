@@ -31,7 +31,7 @@ const REMOVED_PLUGINS = ['@fastify/compress', '@fastify/sensible', '@fastify/und
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function runtimeSources() {
-  const files = [path.join(root, 'server.js')];
+  const files = [path.join(root, 'server.ts')];
   const walk = (dir: string) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);

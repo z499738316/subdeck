@@ -24,7 +24,7 @@ import {
   createToolTmpDir,
   listToolTmpDirs,
   removeToolTmpDir,
-} from '../tools/fixture/tmp-dirs.mjs';
+} from '../tools/fixture/tmp-dirs.ts';
 
 type SyntheticSource = {
   root: string;

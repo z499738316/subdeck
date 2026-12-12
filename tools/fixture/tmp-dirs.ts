@@ -13,11 +13,11 @@ export const STALE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 const TOOL_PREFIXES = [STAGING_PREFIX, BACKUP_PREFIX];
 
-function markerPath(dir) {
+function markerPath(dir: string): string {
   return path.join(dir, MARKER_NAME);
 }
 
-function writeMarker(dir, kind) {
+function writeMarker(dir: string, kind: string): void {
   const marker = {
     tool: TOOL_NAME,
     version: TOOL_VERSION,
@@ -29,16 +29,16 @@ function writeMarker(dir, kind) {
   fs.writeFileSync(markerPath(dir), `${JSON.stringify(marker)}\n`, { mode: 0o600 });
 }
 
-function readMarker(dir) {
+function readMarker(dir: string): Record<string, unknown> | null {
   try {
-    return JSON.parse(fs.readFileSync(markerPath(dir), 'utf8'));
+    return JSON.parse(fs.readFileSync(markerPath(dir), 'utf8')) as Record<string, unknown>;
   } catch {
     return null;
   }
 }
 
 /** 创建本工具专用临时目录（700），写入 marker 便于崩溃后发现。 */
-export function createToolTmpDir(kind) {
+export function createToolTmpDir(kind: string): string {
   const prefix = kind === 'backup' ? BACKUP_PREFIX : STAGING_PREFIX;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `${prefix}${process.pid}-`));
   fs.chmodSync(dir, 0o700);
@@ -47,7 +47,7 @@ export function createToolTmpDir(kind) {
 }
 
 /** 仅删除 os.tmpdir() 下、带本工具双字段 marker 且名字前缀匹配的目录。 */
-export function removeToolTmpDir(dir) {
+export function removeToolTmpDir(dir: unknown): boolean {
   const resolved = path.resolve(String(dir));
   // R7：调用方虽只传内部路径，仍校验必须是 os.tmpdir() 的直接子目录。
   if (path.dirname(resolved) !== path.resolve(os.tmpdir())) return false;
@@ -59,7 +59,7 @@ export function removeToolTmpDir(dir) {
   return true;
 }
 
-function isProcessAlive(pid) {
+function isProcessAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
@@ -69,7 +69,7 @@ function isProcessAlive(pid) {
   }
 }
 
-function isStale(dir, now, maxAgeMs) {
+function isStale(dir: string, now: number, maxAgeMs: number): boolean {
   try {
     const marker = readMarker(dir);
     if (!marker || marker.tool !== TOOL_NAME || marker.marker !== TOOL_MARKER) return false;
@@ -85,9 +85,12 @@ function isStale(dir, now, maxAgeMs) {
  * 启动时清理本工具遗留的陈旧目录。
  * 只处理 os.tmpdir() 下带本工具 marker、超过阈值且进程已不在的目录。
  */
-export function cleanupStaleTmpDirs({ maxAgeMs = STALE_MAX_AGE_MS, now = Date.now() } = {}) {
-  const removed = [];
-  let entries;
+export function cleanupStaleTmpDirs({
+  maxAgeMs = STALE_MAX_AGE_MS,
+  now = Date.now(),
+}: { maxAgeMs?: number; now?: number } = {}): string[] {
+  const removed: string[] = [];
+  let entries: string[];
   try {
     entries = fs.readdirSync(os.tmpdir());
   } catch {
@@ -108,8 +111,8 @@ export function cleanupStaleTmpDirs({ maxAgeMs = STALE_MAX_AGE_MS, now = Date.no
 }
 
 /** 测试/部署排查用：列出本工具在 tmp 下的全部目录（只返回路径）。 */
-export function listToolTmpDirs() {
-  let entries;
+export function listToolTmpDirs(): string[] {
+  let entries: string[];
   try {
     entries = fs.readdirSync(os.tmpdir());
   } catch {
@@ -121,6 +124,6 @@ export function listToolTmpDirs() {
 }
 
 /** 生成随机后缀，供临时文件名使用（不用于安全用途）。 */
-export function randomSuffix() {
+export function randomSuffix(): string {
   return crypto.randomBytes(4).toString('hex');
 }

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 /*
  * B2-AC-08 / B3a-AC-09 / B7：边界不变量。
- * B7 起旧 HTTP/旧 DB 已删除：断言文件不存在、server.js 只有 Fastify 默认入口、
+ * B7 起旧 HTTP/旧 DB 已删除：断言文件不存在、server.ts 只有 Fastify 默认入口、
  * 业务代码不 import 平台层、auth_sessions 仅允许会话存储模块读写、依赖白名单不变。
  */
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -457,11 +457,11 @@ MIGRATED_MODULE_TS.push(
   ...MIGRATED_B6A_TS,
 );
 
-test('B7：旧入口/旧 HTTP/旧 DB 文件全部不存在；server.js 只保留 Fastify 默认入口', () => {
+test('B7：旧入口/旧 HTTP/旧 DB 文件全部不存在；server.ts 只保留 Fastify 默认入口', () => {
   for (const rel of REMOVED_PATHS) {
     assert.equal(fs.existsSync(path.join(REPO_ROOT, rel)), false, `${rel} 必须不存在`);
   }
-  const serverSource = fs.readFileSync(path.join(REPO_ROOT, 'server.js'), 'utf8');
+  const serverSource = fs.readFileSync(path.join(REPO_ROOT, 'server.ts'), 'utf8');
   assert.doesNotMatch(serverSource, /SUB_DECK_LEGACY_HTTP/);
   assert.doesNotMatch(serverSource, /legacy-entry/);
   assert.match(serverSource, /import\('\.\/src\/entry\/fastify-entry\.js'\)/);

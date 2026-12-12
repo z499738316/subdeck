@@ -3,8 +3,8 @@ import crypto from 'node:crypto';
 import { isPublicModelName } from './deterministic.ts';
 import { isQueryObjectKey, isFixedPreservedScalar, SAFE_ENUM_VALUES } from './json-sanitize.ts';
 import { isSensitiveKey, normalizeKey } from './key-policy.ts';
-import { SENSITIVE_KEY_RE } from './sensitive-equality.mjs';
-import { isStrictSentinel } from './sentinel.mjs';
+import { SENSITIVE_KEY_RE } from './sensitive-equality.ts';
+import { isStrictSentinel } from './sentinel.ts';
 import {
   isKnownJsonKey,
   isModelKey,
