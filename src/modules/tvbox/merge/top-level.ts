@@ -1,17 +1,33 @@
+import { stableStringify } from './sites.js';
+import type { PreparedSource } from './sites.js';
+import type { TvboxSpecOptions } from '../normalize/spec.js';
+
 /*
  * TVBox 配置的顶层字段合并（S4-11 自 src/tvbox.js 原样移出）。公开入口是
  * src/tvbox.js 经 CONFIG_DEPS 注入（buildTvboxConfig 的 finishConfig）。
  */
-import { stableStringify } from './sites.js';
 
-function urlOrValue(item) {
-  if (item && typeof item === 'object' && item.url) return `url:${item.url}`;
+export type TopLevelResult = {
+  config: Record<string, unknown>;
+  stats: Record<string, number>;
+  conflicts: Record<string, number>;
+};
+
+type FieldResult = { values: unknown[]; conflicts: number };
+
+function urlOrValue(item: unknown): string {
+  if (item && typeof item === 'object' && 'url' in item && item.url) return `url:${item.url}`;
   return `value:${stableStringify(item)}`;
 }
 
-function collectField(preparedSources, field, keyOf, warnings) {
-  const values = [];
-  const seen = new Map();
+function collectField(
+  preparedSources: PreparedSource[],
+  field: string,
+  keyOf: (item: unknown) => string,
+  warnings: string[],
+): FieldResult {
+  const values: unknown[] = [];
+  const seen = new Map<string, unknown>();
   let conflicts = 0;
   let invalid = 0;
   for (const source of preparedSources) {
@@ -38,7 +54,7 @@ function collectField(preparedSources, field, keyOf, warnings) {
   return { values, conflicts };
 }
 
-function collectTopLevelFields(preparedSources, warnings) {
+function collectTopLevelFields(preparedSources: PreparedSource[], warnings: string[]) {
   return {
     lives: collectField(preparedSources, 'lives', (item) => stableStringify(item), warnings),
     parses: collectField(preparedSources, 'parses', urlOrValue, warnings),
@@ -46,7 +62,7 @@ function collectTopLevelFields(preparedSources, warnings) {
       preparedSources,
       'rules',
       (item) =>
-        item && typeof item === 'object' && item.name
+        item && typeof item === 'object' && 'name' in item && item.name
           ? `name:${item.name}`
           : `value:${stableStringify(item)}`,
       warnings,
@@ -58,15 +74,20 @@ function collectTopLevelFields(preparedSources, warnings) {
   };
 }
 
-function mergeTopLevel(preparedSources, mergedSites, options, warnings) {
+function mergeTopLevel(
+  preparedSources: PreparedSource[],
+  mergedSites: Record<string, unknown>[],
+  options: TvboxSpecOptions,
+  warnings: string[],
+): TopLevelResult {
   const primary = preparedSources[0].config;
   const output = structuredClone(primary);
   output.sites = mergedSites;
 
   const fields = collectTopLevelFields(preparedSources, warnings);
 
-  const fieldCounts = {};
-  const conflicts = {};
+  const fieldCounts: Record<string, number> = {};
+  const conflicts: Record<string, number> = {};
   for (const [field, result] of Object.entries(fields)) {
     fieldCounts[field] = result.values.length;
     if (result.conflicts) conflicts[field] = result.conflicts;

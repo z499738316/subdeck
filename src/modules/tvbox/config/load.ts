@@ -7,9 +7,26 @@
 import { HttpError } from '../../../infra/errors.js';
 import { applyTvboxTemplates } from '../../tvbox/service.js';
 import { claimRemoteUrl, pushCriticalError, sourceErrorMessage } from './context.js';
+import type { BranchResult, BuildContext, LoadedConfig, SourceError } from './context.js';
+import type { MultiRepoChild } from '../normalize/multi-repo.js';
+import type { TvboxSpecSource } from '../normalize/spec.js';
+
+/** 本机 TVBox 资源视图（resolveResource 注入；base 直接读取这些字段）。 */
+export type ResourceInput = {
+  id?: unknown;
+  name?: unknown;
+  kind?: unknown;
+  enabled?: unknown;
+  slug?: unknown;
+  content?: string | null;
+  sourceUrl?: string | null;
+  tvbox?: { epgTemplate?: unknown; logoTemplate?: unknown } | null;
+};
+
+export type ResolveResourceFn = (id: unknown) => ResourceInput | null | undefined;
 
 /** 将一个配置作为 TVBox 单资源加入合并结果。 */
-function loadSingleConfig(ctx, loaded) {
+function loadSingleConfig(ctx: BuildContext, loaded: LoadedConfig): BranchResult {
   const { isTvboxMultiRepo, validateTvboxConfig, resolveRelativeTvboxUrls } = ctx.deps;
   const { TVBOX_MAX_EXPANDED_SOURCES } = ctx.deps;
   if (isTvboxMultiRepo(loaded.config)) {
@@ -47,7 +64,11 @@ function loadSingleConfig(ctx, loaded) {
   };
 }
 
-async function loadMultiRepoChild(ctx, loaded, child) {
+async function loadMultiRepoChild(
+  ctx: BuildContext,
+  loaded: LoadedConfig,
+  child: MultiRepoChild,
+): Promise<BranchResult> {
   const { fetchRemoteText, decodeTvboxPayload, parseTvboxJson } = ctx.deps;
   if (!claimRemoteUrl(ctx, child.url, `TVBox 单资源「${child.name}」`)) {
     return { configs: [], errors: [] };
@@ -81,7 +102,10 @@ async function loadMultiRepoChild(ctx, loaded, child) {
  * urls[].url 是 TVBox 单资源地址，urls[].name 是该单资源的名称。
  * 单个子源失败不会中断其他子源，最终由 buildTvboxConfig 决定是否部分成功。
  */
-export async function loadConfigTree(ctx, loaded) {
+export async function loadConfigTree(
+  ctx: BuildContext,
+  loaded: LoadedConfig,
+): Promise<BranchResult> {
   const { isTvboxMultiRepo, normalizeMultiRepoChildren, mapWithConcurrency } = ctx.deps;
   const { MULTI_REPO_CONCURRENCY } = ctx.deps;
   if (!isTvboxMultiRepo(loaded.config)) return loadSingleConfig(ctx, loaded);
@@ -101,8 +125,8 @@ export async function loadConfigTree(ctx, loaded) {
     loadMultiRepoChild(ctx, loaded, child),
   );
 
-  const childConfigs = [];
-  const childErrors = [];
+  const childConfigs: LoadedConfig[] = [];
+  const childErrors: SourceError[] = [];
   for (const branch of branches) {
     if (!branch) continue;
     childConfigs.push(...branch.configs);
@@ -112,12 +136,16 @@ export async function loadConfigTree(ctx, loaded) {
 }
 
 /** 读取 customResourceIds 中的一个本机资源；不可用时计入关键错误并返回 undefined。 */
-export function resolveCustomResource(ctx, resolveResource, id) {
+export function resolveCustomResource(
+  ctx: BuildContext,
+  resolveResource: ResolveResourceFn | null | undefined,
+  id: number,
+): ResourceInput | undefined {
   if (typeof resolveResource !== 'function') {
     pushCriticalError(ctx, { name: `自定义资源 #${id}`, message: '当前环境无法读取本地资源' });
     return undefined;
   }
-  let resource;
+  let resource: ResourceInput | null | undefined;
   try {
     resource = resolveResource(id);
   } catch (err) {
@@ -143,7 +171,7 @@ export function resolveCustomResource(ctx, resolveResource, id) {
 }
 
 /** 解析本机资源内容并组装 loadConfigTree 的入参；解析失败时抛错，由调用方计入关键错误。 */
-export function resourceBranchInput(ctx, resource) {
+export function resourceBranchInput(ctx: BuildContext, resource: ResourceInput): LoadedConfig {
   const { parseTvboxJson, isTvboxMultiRepo } = ctx.deps;
   const config = parseTvboxJson(resource.content, `自定义资源「${resource.name}」`);
   // W2-D4：单配置聚合同样应用资源级 EPG / 台标模板；多仓不修改子内容。
@@ -164,7 +192,7 @@ export function resourceBranchInput(ctx, resource) {
   };
 }
 
-export function loadInlineCustom(ctx) {
+export function loadInlineCustom(ctx: BuildContext): void {
   const { validateTvboxConfig } = ctx.deps;
   const { value } = ctx;
   if (!value.custom) return;
@@ -186,7 +214,10 @@ export function loadInlineCustom(ctx) {
   }
 }
 
-export async function loadRemoteSource(ctx, source) {
+export async function loadRemoteSource(
+  ctx: BuildContext,
+  source: TvboxSpecSource,
+): Promise<BranchResult> {
   const { fetchRemoteText, decodeTvboxPayload, parseTvboxJson } = ctx.deps;
   if (!claimRemoteUrl(ctx, source.url, `源「${source.name}」`)) {
     return { configs: [], errors: [] };

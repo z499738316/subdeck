@@ -50,16 +50,16 @@ test('vm-metrics 不 import db/http/target/token，不接受任意 PromQL 参数
       name,
     );
   }
-  const query = read('src/modules/vm-metrics/query-range.js');
+  const query = read('src/modules/vm-metrics/query-range.ts');
   assert.match(query, /HOST_METRIC_NAMES/);
   assert.match(query, /host_id/);
   assert.match(query, /monitor_id/);
 });
 
 test('writer/客户端日志不拼接标签值或上游正文', () => {
-  const writer = read('src/modules/vm-metrics/writer.js');
+  const writer = read('src/modules/vm-metrics/writer.ts');
   assert.doesNotMatch(writer, /\bhost_name\b|\bmonitor_id\b|target|token|body/);
-  const client = read('src/modules/vm-metrics/client.js');
+  const client = read('src/modules/vm-metrics/client.ts');
   assert.match(client, /category/);
   assert.doesNotMatch(client, /logger\.(warn|error)\([^)]*error\.message/);
 });
@@ -69,7 +69,7 @@ test('入队调用点只传最小对象，不把完整行交给 vm-metrics', () 
   assert.doesNotMatch(entry, /enqueueHostReportMetrics\(\s*current\s*,/);
   const monitorTasks = read('src/modules/b6a/tasks-monitor.ts');
   assert.doesNotMatch(monitorTasks, /enqueueServiceProbeMetrics\(\s*applied\.monitor\s*,/);
-  const service = read('src/modules/vm-metrics/service.js');
+  const service = read('src/modules/vm-metrics/service.ts');
   assert.match(service, /function hostMetricFields/);
   assert.match(service, /function serviceMetricFields/);
 });

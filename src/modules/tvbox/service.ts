@@ -12,29 +12,50 @@ import { isBlockedHostname, isPrivateIp } from '../../shared/net-guard.js';
 
 export const TVBOX_TEMPLATE_MAX_LENGTH = 500;
 export const TVBOX_TEMPLATE_PLACEHOLDERS = Object.freeze(['name', 'id', 'group', 'date']);
-export const TVBOX_TEMPLATE_FIELDS = Object.freeze({
+export const TVBOX_TEMPLATE_FIELDS: Readonly<Record<string, string>> = Object.freeze({
   epgTemplate: 'EPG 模板',
   logoTemplate: '台标模板',
 });
+
+export type TvboxTemplateValidation =
+  { ok: true; value: string; error?: undefined } | { ok: false; error: string; value?: undefined };
+
+export type TvboxTemplatesNormalization =
+  | {
+      ok: true;
+      value: { epgTemplate: string; logoTemplate: string };
+      field?: undefined;
+      error?: undefined;
+    }
+  | { ok: false; field: string; error: string; value?: undefined };
+
+export type TvboxTemplatesInput = { epgTemplate?: unknown; logoTemplate?: unknown };
+export type PreviewChannelRow = {
+  name: string;
+  group: string;
+  tvgId: string;
+  epg: string;
+  logo: string;
+};
 
 const PLACEHOLDER_SET = new Set(TVBOX_TEMPLATE_PLACEHOLDERS);
 const PLACEHOLDER_RE = /\{([a-zA-Z][a-zA-Z0-9_-]*)\}/g;
 const REQUIRED_PLACEHOLDER_RE = /\{(?:name|id)\}/;
 
 /** 固定按 Asia/Shanghai 生成 YYYYMMDD，避免服务器时区影响结果。 */
-export function templateDateStamp(date = new Date()) {
+export function templateDateStamp(date: Date = new Date()): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Shanghai',
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
   }).formatToParts(date);
-  const pick = (type) => parts.find((item) => item.type === type)?.value || '';
+  const pick = (type: string) => parts.find((item) => item.type === type)?.value || '';
   return `${pick('year')}${pick('month')}${pick('day')}`;
 }
 
 /** 读取频道字段；缺失时回退为空串。 */
-function channelValue(channel, keys) {
+function channelValue(channel: Record<string, unknown>, keys: string[]): string {
   for (const key of keys) {
     const value = channel?.[key];
     if (value !== undefined && value !== null && String(value).trim() !== '') {
@@ -44,7 +65,10 @@ function channelValue(channel, keys) {
   return '';
 }
 
-export function channelTemplateValues(channel = {}, { date = new Date() } = {}) {
+export function channelTemplateValues(
+  channel: Record<string, unknown> = {},
+  { date = new Date() }: { date?: Date } = {},
+) {
   const name = channelValue(channel, ['name', 'channelName']);
   const id = channelValue(channel, ['tvg-id', 'tvgId', 'id', 'channelId']);
   const group = channelValue(channel, ['group', 'groupName', 'group-title']);
@@ -60,7 +84,10 @@ export function channelTemplateValues(channel = {}, { date = new Date() } = {}) 
  * 校验单个模板。返回 { ok, value, error }。
  * 空串合法（表示不配置）；错误信息用于 400 响应，不回显完整 URL。
  */
-export function validateTvboxTemplate(raw, { field = 'epgTemplate' } = {}) {
+export function validateTvboxTemplate(
+  raw: unknown,
+  { field = 'epgTemplate' }: { field?: string } = {},
+): TvboxTemplateValidation {
   const label = TVBOX_TEMPLATE_FIELDS[field] || '模板';
   if (raw === undefined || raw === null) return { ok: true, value: '' };
   if (typeof raw !== 'string') return { ok: false, error: `${label}必须是字符串` };
@@ -86,7 +113,7 @@ export function validateTvboxTemplate(raw, { field = 'epgTemplate' } = {}) {
     .replace(/\{id\}/g, 'cctv1')
     .replace(/\{group\}/g, 'group')
     .replace(/\{date\}/g, '20260101');
-  let parsed;
+  let parsed: URL;
   try {
     parsed = new URL(sample);
   } catch {
@@ -107,7 +134,9 @@ export function validateTvboxTemplate(raw, { field = 'epgTemplate' } = {}) {
 }
 
 /** 同时校验两个模板；默认值允许 undefined（表示未配置）。 */
-export function normalizeTvboxTemplates(input = {}) {
+export function normalizeTvboxTemplates(
+  input: TvboxTemplatesInput = {},
+): TvboxTemplatesNormalization {
   const epg = validateTvboxTemplate(input.epgTemplate, { field: 'epgTemplate' });
   if (!epg.ok) return { ok: false, field: 'epgTemplate', error: epg.error };
   const logo = validateTvboxTemplate(input.logoTemplate, { field: 'logoTemplate' });
@@ -119,20 +148,27 @@ export function normalizeTvboxTemplates(input = {}) {
 }
 
 /** 按模板渲染单个频道地址；值统一 URL 编码。 */
-export function renderTvboxTemplate(template, channel = {}, { date = new Date() } = {}) {
+export function renderTvboxTemplate(
+  template: unknown,
+  channel: Record<string, unknown> = {},
+  { date = new Date() }: { date?: Date } = {},
+): string {
   if (!template) return '';
   const values = channelTemplateValues(channel, { date });
-  const encoded = {
+  const encoded: Record<string, string> = {
     name: encodeURIComponent(values.name),
     id: encodeURIComponent(values.id),
     group: encodeURIComponent(values.group),
     date: encodeURIComponent(values.date),
   };
-  return String(template).replace(/\{(name|id|group|date)\}/g, (_, key) => encoded[key] || '');
+  return String(template).replace(
+    /\{(name|id|group|date)\}/g,
+    (_, key: string) => encoded[key] || '',
+  );
 }
 
 /** 结果/预览里隐藏查询串，避免 token 进入接口响应或日志。 */
-export function maskTemplateUrl(value) {
+export function maskTemplateUrl(value: unknown): string {
   const text = String(value || '');
   if (!text) return '';
   try {
@@ -144,7 +180,7 @@ export function maskTemplateUrl(value) {
   }
 }
 
-function isEmptyField(value) {
+function isEmptyField(value: unknown): boolean {
   return value === undefined || value === null || String(value).trim() === '';
 }
 
@@ -152,7 +188,11 @@ function isEmptyField(value) {
  * 只能补齐空值，绝不覆盖原有 epg / logo。
  * 返回 { config, updated, changed }；updated 为实际写入的字段数。
  */
-export function applyTvboxTemplates(config, templates = {}, { date = new Date() } = {}) {
+export function applyTvboxTemplates(
+  config: Record<string, unknown> | null | undefined,
+  templates: TvboxTemplatesInput = {},
+  { date = new Date() }: { date?: Date } = {},
+): { config: Record<string, unknown> | null | undefined; updated: number; changed: boolean } {
   const epgTemplate = String(templates.epgTemplate || '');
   const logoTemplate = String(templates.logoTemplate || '');
   let updated = 0;
@@ -176,11 +216,13 @@ export function applyTvboxTemplates(config, templates = {}, { date = new Date() 
 
 /** 预览前 limit 个频道（只读，不修改原配置）。 */
 export function previewTvboxChannels(
-  config,
-  templates = {},
-  { limit = 20, date = new Date() } = {},
-) {
-  const lives = Array.isArray(config?.lives) ? config.lives : [];
+  config: unknown,
+  templates: TvboxTemplatesInput = {},
+  { limit = 20, date = new Date() }: { limit?: number; date?: Date } = {},
+): PreviewChannelRow[] {
+  // 边界：config 为外部配置对象；base 直接读取 lives（缺失按空数组）。
+  const view = config as { lives?: unknown } | null | undefined;
+  const lives = Array.isArray(view?.lives) ? view.lives : [];
   return previewTvboxChannelRows(lives, templates, { limit, date });
 }
 
@@ -189,11 +231,11 @@ export function previewTvboxChannels(
  * 返回值中的 URL 只保留 host + 路径，查询串统一掩码。
  */
 export function previewTvboxChannelRows(
-  channels,
-  templates = {},
-  { limit = 20, date = new Date() } = {},
-) {
-  const rows = [];
+  channels: unknown,
+  templates: TvboxTemplatesInput = {},
+  { limit = 20, date = new Date() }: { limit?: number; date?: Date } = {},
+): PreviewChannelRow[] {
+  const rows: PreviewChannelRow[] = [];
   for (const channel of (Array.isArray(channels) ? channels : []).slice(0, Math.max(0, limit))) {
     if (!channel || typeof channel !== 'object' || Array.isArray(channel)) continue;
     const values = channelTemplateValues(channel, { date });

@@ -25,20 +25,24 @@ export { createMetricsHandlers } from './handlers.js';
 export { createMetricsCache } from './cache.js';
 
 /** 只把写入所需的标签字段带进样本构造：不含 token_*、target_* 等完整行字段。 */
-function hostMetricFields(hostRow) {
+function hostMetricFields(hostRow: unknown) {
+  // 边界：上报行/探测行来自调用点最小对象；base 直接读取 id/name/group_name/group。
+  const view = hostRow as
+    { id?: unknown; name?: unknown; group_name?: unknown; group?: unknown } | null | undefined;
   return {
-    id: hostRow?.id,
-    name: hostRow?.name,
-    group_name: hostRow?.group_name ?? hostRow?.group,
+    id: view?.id,
+    name: view?.name,
+    group_name: view?.group_name ?? view?.group,
   };
 }
 
-function serviceMetricFields(monitorRow) {
-  return { ...hostMetricFields(monitorRow), type: monitorRow?.type };
+function serviceMetricFields(monitorRow: unknown) {
+  const view = monitorRow as { type?: unknown } | null | undefined;
+  return { ...hostMetricFields(monitorRow), type: view?.type };
 }
 
 /** 主机上报已提交 SQLite 后调用：时间戳用上报 ts，缺失可选指标不写。 */
-export function enqueueHostReportMetrics(hostRow, payload) {
+export function enqueueHostReportMetrics(hostRow: unknown, payload: unknown): boolean {
   try {
     return enqueueVmSamples(buildHostSamples(hostMetricFields(hostRow), payload));
   } catch {
@@ -47,7 +51,11 @@ export function enqueueHostReportMetrics(hostRow, payload) {
 }
 
 /** 服务探测已应用后调用：时间戳用 checked_at，只有实际探测结果。 */
-export function enqueueServiceProbeMetrics(monitorRow, result, checkedAtIso) {
+export function enqueueServiceProbeMetrics(
+  monitorRow: unknown,
+  result: unknown,
+  checkedAtIso: unknown,
+): boolean {
   try {
     return enqueueVmSamples(
       buildServiceSamples(serviceMetricFields(monitorRow), result, checkedAtIso),

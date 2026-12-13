@@ -3,7 +3,11 @@
  * 公开入口是 src/tvbox.js 的 normalizeTvboxMultiRepoUrls 与 buildTvboxConfig 的
  * CONFIG_DEPS 注入；本目录不反向引用根文件。
  */
-function childSourceName(rawName, urlValue, index) {
+
+/** 归一化后的多仓子项：url 为绝对地址；headers 只在同源时继承父级。 */
+export type MultiRepoChild = { name: string; url: string; headers: Record<string, string> };
+
+function childSourceName(rawName: unknown, urlValue: string, index: number): string {
   const provided = String(rawName ?? '')
     .trim()
     .slice(0, 80);
@@ -28,14 +32,23 @@ function childSourceName(rawName, urlValue, index) {
  * name 是 TVBox 单资源的名称，url 是 TVBox 单资源地址；子地址支持相对路径，
  * 按多仓 JSON 的最终响应地址解析。
  */
-function normalizeChildEntry(item, index, base, seen, parentName, { parentHeaders, warnings }) {
-  let rawUrl;
-  let rawName = '';
+function normalizeChildEntry(
+  item: unknown,
+  index: number,
+  base: URL | null,
+  seen: Set<string>,
+  parentName: unknown,
+  { parentHeaders, warnings }: { parentHeaders: Record<string, string>; warnings: string[] },
+): MultiRepoChild | undefined {
+  let rawUrl: unknown;
+  let rawName: unknown = '';
   if (typeof item === 'string') {
     rawUrl = item;
   } else if (item && typeof item === 'object' && !Array.isArray(item)) {
-    rawUrl = item.url;
-    rawName = item.name ?? item.title ?? '';
+    // 边界：子项为外部 JSON 对象，base 直接读取 url/name/title。
+    const entry = item as Record<string, unknown>;
+    rawUrl = entry.url;
+    rawName = entry.name ?? entry.title ?? '';
   } else {
     warnings.push(`多仓「${parentName}」第 ${index + 1} 项格式无效，已跳过`);
     return;
@@ -46,7 +59,7 @@ function normalizeChildEntry(item, index, base, seen, parentName, { parentHeader
     return;
   }
 
-  let parsed;
+  let parsed: URL;
   try {
     parsed = new URL(String(rawUrl).trim(), base || undefined);
   } catch {
@@ -78,17 +91,24 @@ function normalizeChildEntry(item, index, base, seen, parentName, { parentHeader
   };
 }
 
-function normalizeMultiRepoChildren(rawUrls, baseUrl, parentName, parentHeaders, warnings) {
-  const children = [];
-  const seen = new Set();
-  let base;
+function normalizeMultiRepoChildren(
+  rawUrls: unknown,
+  baseUrl: string | undefined,
+  parentName: unknown,
+  parentHeaders: Record<string, string>,
+  warnings: string[],
+): MultiRepoChild[] {
+  const children: MultiRepoChild[] = [];
+  const seen = new Set<string>();
+  let base: URL | null;
   try {
     base = baseUrl ? new URL(baseUrl) : null;
   } catch {
     base = null;
   }
 
-  for (const [index, item] of rawUrls.entries()) {
+  // 边界：调用方按 isTvboxMultiRepo/Array.isArray 判定后传入数组；base 直接 entries()。
+  for (const [index, item] of (rawUrls as unknown[]).entries()) {
     const child = normalizeChildEntry(item, index, base, seen, parentName, {
       parentHeaders,
       warnings,

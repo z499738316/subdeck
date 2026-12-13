@@ -12,6 +12,7 @@ import {
   pushCriticalError,
   sourceErrorMessage,
 } from './context.js';
+import type { BuildContext, BuildDeps, SourceError } from './context.js';
 import {
   loadConfigTree,
   loadInlineCustom,
@@ -19,12 +20,75 @@ import {
   resolveCustomResource,
   resourceBranchInput,
 } from './load.js';
+import type { ResolveResourceFn } from './load.js';
+import type { PreparedSource, RenamedSite, SiteMergeResult } from '../merge/sites.js';
+import type { TopLevelResult } from '../merge/top-level.js';
+import type { TvboxSpecValue } from '../normalize/spec.js';
+
+export type SourceSummary = {
+  name: unknown;
+  kind: string;
+  origin: string;
+  resourceId: unknown;
+  decodedKind: string;
+  bytes: number | undefined;
+  sites: number;
+  lives: number;
+  parses: number;
+  jarInjected: number;
+  multiRepo: boolean;
+  parentName: unknown;
+};
+
+export type BuildStats = {
+  configuredSources: number;
+  sources: number;
+  remoteSources: number;
+  multiRepoChildren: number;
+  customResources: number;
+  inlineCustom: number;
+  sitesInput: number;
+  sites: number;
+  duplicatesMerged: number;
+  duplicatesKept: number;
+  keyCollisionsRenamed: number;
+  jarInjected: number;
+  jarFilledFromDuplicate: number;
+  jarPreferredFromDuplicate: number;
+  jarConflicts: number;
+  sitesWithoutJar: number;
+  lives: number;
+  parses: number;
+  rules: number;
+  doh: number;
+  ads: number;
+  proxy: number;
+  bytes: number;
+  warnings: number;
+  sourceErrors: number;
+  criticalErrors: number;
+  renamed: RenamedSite[];
+  conflicts: Record<string, number>;
+};
+
+export type BuildResult = {
+  config: Record<string, unknown>;
+  stats: BuildStats;
+  warnings: string[];
+  sourceErrors: SourceError[];
+  criticalErrors: SourceError[];
+  sources: SourceSummary[];
+};
 
 /**
  * 拉取并合并所有源。
  * resolveResource 用于读取 Sub-Deck 内已有的 tvbox_json 自定义资源。
  */
-export async function buildConfigFromSpec(spec, resolveResource, deps) {
+export async function buildConfigFromSpec(
+  spec: unknown,
+  resolveResource: ResolveResourceFn | null | undefined,
+  deps: BuildDeps,
+): Promise<BuildResult> {
   const normalized = deps.normalizeTvboxSpec(spec);
   if (normalized.errors.length) {
     throw new HttpError(400, normalized.errors[0], {
@@ -33,7 +97,8 @@ export async function buildConfigFromSpec(spec, resolveResource, deps) {
     });
   }
 
-  const ctx = createBuildContext(normalized, deps);
+  // 边界：normalizeTvboxSpec 仅在 errors 非空时返回 value:null，上一分支已拦截。
+  const ctx = createBuildContext(normalized as { value: TvboxSpecValue; warnings: string[] }, deps);
   for (const id of ctx.value.customResourceIds) {
     const resource = resolveCustomResource(ctx, resolveResource, id);
     if (!resource) continue;
@@ -71,7 +136,7 @@ export async function buildConfigFromSpec(spec, resolveResource, deps) {
   return finishConfig(ctx);
 }
 
-function finishConfig(ctx) {
+function finishConfig(ctx: BuildContext): BuildResult {
   const { uniqueSourceSlug, prepareSource, mergeSites, mergeTopLevel } = ctx.deps;
   const { value, warnings, sourceErrors, configs } = ctx;
   for (const error of sourceErrors) {
@@ -87,7 +152,7 @@ function finishConfig(ctx) {
     });
   }
 
-  const usedSlugs = new Set();
+  const usedSlugs = new Set<string>();
   const prepared = configs.map((source, index) => {
     const slug = uniqueSourceSlug(source.slug || source.name, index, usedSlugs);
     return prepareSource({ ...source, slug }, index, warnings);
@@ -109,7 +174,13 @@ function finishConfig(ctx) {
   };
 }
 
-function buildStats(ctx, prepared, siteResult, topResult, uniqueWarnings) {
+function buildStats(
+  ctx: BuildContext,
+  prepared: PreparedSource[],
+  siteResult: SiteMergeResult,
+  topResult: TopLevelResult,
+  uniqueWarnings: string[],
+): BuildStats {
   const { value, sourceErrors, criticalErrors } = ctx;
   const outputConfig = topResult.config;
   return {
@@ -145,7 +216,10 @@ function buildStats(ctx, prepared, siteResult, topResult, uniqueWarnings) {
   };
 }
 
-function summarizeSources(prepared, sourceOrigin) {
+function summarizeSources(
+  prepared: PreparedSource[],
+  sourceOrigin: (value: string) => string,
+): SourceSummary[] {
   return prepared.map((source) => ({
     name: source.name,
     kind: source.kind,

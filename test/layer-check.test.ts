@@ -177,7 +177,7 @@ test('checkLayers 读 git base：白名单增条失败、删条（违规仍在�
 });
 
 const TVBOX_CONFIG_RULE = 'private src/modules/tvbox/config/';
-const TVBOX_BRIDGE = 'src/modules/tvbox/core/shared-deps.js';
+const TVBOX_BRIDGE = 'src/modules/tvbox/core/shared-deps.ts';
 const PRIVATE_FILES = {
   [TVBOX_BRIDGE]: "export { b } from '../config/build.js';\n",
   'src/modules/tvbox/config/build.js':

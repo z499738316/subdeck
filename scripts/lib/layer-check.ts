@@ -55,9 +55,9 @@ export const COMPOSITION_ROOTS = new Set(['server.ts', 'src/entry/fastify-entry.
 // 多数 core 已公开；auth/core 仍私有（owner service.ts，唯一外部 importer 为
 // src/composition/b3a-services.ts），按 06-decision-02「owner 改挂不删」登记。
 export const PRIVATE_DIRS = [
-  { dir: 'src/modules/tvbox/config/', owner: 'src/modules/tvbox/core/shared-deps.js' },
-  { dir: 'src/modules/tvbox/normalize/', owner: 'src/modules/tvbox/core/shared-deps.js' },
-  { dir: 'src/modules/tvbox/merge/', owner: 'src/modules/tvbox/core/shared-deps.js' },
+  { dir: 'src/modules/tvbox/config/', owner: 'src/modules/tvbox/core/shared-deps.ts' },
+  { dir: 'src/modules/tvbox/normalize/', owner: 'src/modules/tvbox/core/shared-deps.ts' },
+  { dir: 'src/modules/tvbox/merge/', owner: 'src/modules/tvbox/core/shared-deps.ts' },
   { dir: 'src/modules/holidays/parse/', owner: 'src/modules/holidays/core/shared-deps.ts' },
   { dir: 'src/modules/holidays/fetch/', owner: 'src/modules/holidays/core/shared-deps.ts' },
   { dir: 'src/modules/holidays/window/', owner: 'src/modules/holidays/core/shared-deps.ts' },

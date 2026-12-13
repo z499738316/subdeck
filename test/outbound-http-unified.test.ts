@@ -90,7 +90,7 @@ test('私网/fake-IP 判定单一事实来源：统一入口复用 net-guard，�
     definitions.map((hit) => hit.file),
     ['src/shared/net-guard.ts'],
   );
-  for (const rel of ['src/modules/tvbox/core/fetch.js', 'src/modules/b3c/safe-url.ts']) {
+  for (const rel of ['src/modules/tvbox/core/fetch.ts', 'src/modules/b3c/safe-url.ts']) {
     const source = read(rel);
     assert.equal(source.includes('resolveSafeTarget'), true, `${rel} 必须复用统一校验`);
     assert.equal(
@@ -241,7 +241,7 @@ function assertContractsScanned(scanned: Set<string>) {
 }
 
 function assertModules4aScanned(scanned: Set<string>) {
-  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f：469 个 modules .ts 必须全部进入出站扫描集合（仅统一出站，不裸 fetch）。
+  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g：495 个 modules .ts 必须全部进入出站扫描集合（仅统一出站，不裸 fetch）。
   for (const [dir, expected] of [
     ['auth', 10],
     ['settings', 9],
@@ -259,6 +259,8 @@ function assertModules4aScanned(scanned: Set<string>) {
     ['ai-assistant', 8],
     ['ai-tools', 42],
     ['backup', 18],
+    ['tvbox', 17],
+    ['vm-metrics', 9],
   ] as Array<[string, number]>) {
     const moduleTs = listFiles(path.join(ROOT, 'src/modules', dir))
       .filter((file) => file.endsWith('.ts') && !path.basename(file).startsWith('__probe'))
@@ -275,7 +277,7 @@ test('trustedTarget 仅允许 3 个受信调用方；生产代码零 setOutbound
   // trustedTarget 跳过私网/DNS 校验，只能用于管理员配置的受信端点。
   const allowed = new Set([
     'src/modules/b3b/substore-client.ts',
-    'src/modules/vm-metrics/client.js',
+    'src/modules/vm-metrics/client.ts',
     'src/modules/ai-assistant/chat-client.ts',
   ]);
   const callers = scan(/\btrustedTarget\s*\(/)
@@ -298,12 +300,12 @@ test('组合根与模块默认 fetch 均指向统一实现，不存在全局 fet
     'src/composition/b4-services.ts',
     'src/composition/b5a-services.ts',
     'src/composition/b5b-services.ts',
-    'src/modules/tvbox/core/fetch.js',
+    'src/modules/tvbox/core/fetch.ts',
     'src/modules/ai-tools/io.ts',
     'src/modules/ai-assistant/chat-client.ts',
     'src/modules/ai-gateway/internal/upstream-fetch.ts',
     'src/modules/b3b/substore-client.ts',
-    'src/modules/vm-metrics/client.js',
+    'src/modules/vm-metrics/client.ts',
     'src/modules/b5b/mcp/gateway/index.ts',
     'src/modules/b5b/mcp/gateway/tools-call.ts',
     'src/modules/b5a/gateway/runtime.ts',

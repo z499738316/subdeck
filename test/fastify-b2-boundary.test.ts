@@ -585,6 +585,37 @@ const MIGRATED_BACKUP_TS = [
   'src/modules/backup/webdav/transport.ts',
   'src/modules/backup/webdav/url.ts',
 ];
+// 批次 10g：tvbox 17 + vm-metrics 9 个 .js 同路径迁 .ts（两目录收口，0 个 .js）。
+const MIGRATED_TVBOX_TS = [
+  'src/modules/tvbox/config/build.ts',
+  'src/modules/tvbox/config/context.ts',
+  'src/modules/tvbox/config/load.ts',
+  'src/modules/tvbox/core/build.ts',
+  'src/modules/tvbox/core/constants.ts',
+  'src/modules/tvbox/core/fetch.ts',
+  'src/modules/tvbox/core/index.ts',
+  'src/modules/tvbox/core/json.ts',
+  'src/modules/tvbox/core/shared-deps.ts',
+  'src/modules/tvbox/core/validate.ts',
+  'src/modules/tvbox/merge/sites.ts',
+  'src/modules/tvbox/merge/top-level.ts',
+  'src/modules/tvbox/normalize/multi-repo.ts',
+  'src/modules/tvbox/normalize/spec.ts',
+  'src/modules/tvbox/normalize/urls.ts',
+  'src/modules/tvbox/normalize/warnings.ts',
+  'src/modules/tvbox/service.ts',
+];
+const MIGRATED_VM_METRICS_TS = [
+  'src/modules/vm-metrics/cache.ts',
+  'src/modules/vm-metrics/client.ts',
+  'src/modules/vm-metrics/config.ts',
+  'src/modules/vm-metrics/handlers.ts',
+  'src/modules/vm-metrics/prometheus.ts',
+  'src/modules/vm-metrics/queries.ts',
+  'src/modules/vm-metrics/query-range.ts',
+  'src/modules/vm-metrics/service.ts',
+  'src/modules/vm-metrics/writer.ts',
+];
 MIGRATED_MODULE_TS.push(
   ...MIGRATED_LOGS_PROFILE_TS,
   ...MIGRATED_HOLIDAY_TS,
@@ -597,6 +628,8 @@ MIGRATED_MODULE_TS.push(
   ...MIGRATED_AI_GATEWAY_TS,
   ...MIGRATED_AI_TOOLS_TS,
   ...MIGRATED_BACKUP_TS,
+  ...MIGRATED_TVBOX_TS,
+  ...MIGRATED_VM_METRICS_TS,
 );
 
 test('B7：旧入口/旧 HTTP/旧 DB 文件全部不存在；server.ts 只保留 Fastify 默认入口', () => {
@@ -623,8 +656,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    469,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f 的 469 个 modules .ts 必须全部被扫描',
+    495,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g 的 495 个 modules .ts 必须全部被扫描',
   );
   assertHttpFamiliesScanned(scanned);
   for (const rel of MIGRATED_INFRA_COMPOSITION_ENTRY_TS) {

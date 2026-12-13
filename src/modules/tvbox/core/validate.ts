@@ -7,24 +7,32 @@ import { normalizeMultiRepoChildren } from './shared-deps.js';
  * sites/lives 必需项；多仓索引归一化只保留 name / url。
  */
 
-export function isTvboxMultiRepo(config) {
+export function isTvboxMultiRepo(config: unknown): boolean {
+  // 边界：config 为外部配置对象；base 直接读取 urls。
+  const view = config as Record<string, unknown> | null | undefined;
   return Boolean(
-    config &&
-    typeof config === 'object' &&
-    !Array.isArray(config) &&
-    Array.isArray(config.urls) &&
-    config.urls.length,
+    view &&
+    typeof view === 'object' &&
+    !Array.isArray(view) &&
+    Array.isArray(view.urls) &&
+    view.urls.length,
   );
 }
 
-export function validateTvboxConfig(config, label = 'TVBox 配置', { allowMultiRepo = false } = {}) {
+export function validateTvboxConfig(
+  config: unknown,
+  label = 'TVBox 配置',
+  { allowMultiRepo = false }: { allowMultiRepo?: boolean } = {},
+): unknown {
   if (!config || typeof config !== 'object' || Array.isArray(config)) {
     throw new HttpError(502, `${label}必须是一个 JSON 对象`);
   }
-  if (config.urls !== undefined && !Array.isArray(config.urls)) {
+  // 边界：config 已判定为非 null 非数组对象；base 直接读取 urls/sites/lives/parses。
+  const view = config as Record<string, unknown>;
+  if (view.urls !== undefined && !Array.isArray(view.urls)) {
     throw new HttpError(502, `${label}的 urls 必须是数组`);
   }
-  if (isTvboxMultiRepo(config)) {
+  if (isTvboxMultiRepo(view)) {
     if (!allowMultiRepo) {
       throw new HttpError(
         502,
@@ -34,11 +42,11 @@ export function validateTvboxConfig(config, label = 'TVBox 配置', { allowMulti
     return config;
   }
   for (const field of ['sites', 'lives', 'parses']) {
-    if (config[field] !== undefined && !Array.isArray(config[field])) {
+    if (view[field] !== undefined && !Array.isArray(view[field])) {
       throw new HttpError(502, `${label}的 ${field} 必须是数组`);
     }
   }
-  if (!Array.isArray(config.sites) && !Array.isArray(config.lives)) {
+  if (!Array.isArray(view.sites) && !Array.isArray(view.lives)) {
     throw new HttpError(502, `${label}中既没有 sites 也没有 lives`);
   }
   return config;
@@ -49,9 +57,13 @@ export function validateTvboxConfig(config, label = 'TVBox 配置', { allowMulti
  * 不访问子地址，也不要求子资源当前可访问。
  */
 export function normalizeTvboxMultiRepoUrls(
-  rawUrls,
-  { baseUrl = '', label = 'TVBox 多仓', warnings = [] } = {},
-) {
+  rawUrls: unknown,
+  {
+    baseUrl = '',
+    label = 'TVBox 多仓',
+    warnings = [],
+  }: { baseUrl?: string; label?: string; warnings?: string[] } = {},
+): Array<{ name: string; url: string }> {
   return normalizeMultiRepoChildren(rawUrls, baseUrl, label, {}, warnings).map(({ name, url }) => ({
     name,
     url,

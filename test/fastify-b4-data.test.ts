@@ -420,9 +420,9 @@ function isForbidden(rel: string) {
     'src/modules/monitor-services/public-status-page-legacy.js',
     'src/modules/monitor-services/notify.js',
     'src/modules/monitor-services/scheduler.js',
-    'src/modules/vm-metrics/service.js',
-    'src/modules/vm-metrics/writer.js',
-    'src/modules/vm-metrics/handlers.js',
+    'src/modules/vm-metrics/service.ts',
+    'src/modules/vm-metrics/writer.ts',
+    'src/modules/vm-metrics/handlers.ts',
   ].includes(rel);
 }
 
@@ -476,8 +476,8 @@ function assertB4GraphSeen(seen: Set<string>) {
     'src/modules/monitor-hosts/offline-package.js',
     'src/modules/monitor-services/validation.js',
     'src/modules/monitor-services/public-status-page.js',
-    'src/modules/vm-metrics/query-range.js',
-    'src/modules/vm-metrics/cache.js',
+    'src/modules/vm-metrics/query-range.ts',
+    'src/modules/vm-metrics/cache.ts',
   ]) {
     assert.ok(seen.has(allowed), `未复用纯规则 ${allowed}`);
   }

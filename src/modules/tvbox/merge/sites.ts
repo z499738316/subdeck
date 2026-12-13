@@ -1,16 +1,77 @@
+import type { LoadedConfig } from '../config/context.js';
+import type { TvboxSpecOptions } from '../normalize/spec.js';
+
 /*
  * TVBox 站点预处理与合并（S4-11 自 src/tvbox.js 原样移出）。公开入口是
  * src/tvbox.js 经 CONFIG_DEPS 注入（buildTvboxConfig 的 finishConfig）；
  * 本目录不反向引用根文件。stableStringify 同时被 top-level.js 复用。
  */
-function needsJar(site) {
+
+/** 站点记录：key 已保证为字符串，其余字段保持外部 JSON 原值。 */
+export type SiteRecord = {
+  key: string;
+  name?: string;
+  api?: unknown;
+  type?: unknown;
+  ext?: unknown;
+  jar?: unknown;
+  [key: string]: unknown;
+};
+
+export type SourceStats = {
+  rawSites: number;
+  validSites: number;
+  skipped: number;
+  jarInjected: number;
+};
+
+export type PreparedSite = {
+  site: SiteRecord;
+  sourceName: unknown;
+  sourceKind: string;
+  sourceIndex: number;
+  sourceSlug: unknown;
+  jarInjected: boolean;
+  hadJar: boolean;
+};
+
+export type PreparedSource = LoadedConfig & { sites: PreparedSite[]; stats: SourceStats };
+
+export type RenamedSite = { from: string; to: string; source: unknown };
+
+export type SiteMergeCounts = {
+  input: number;
+  duplicatesMerged: number;
+  duplicatesKept: number;
+  keyCollisionsRenamed: number;
+  jarFilledFromDuplicate: number;
+  jarPreferredFromDuplicate: number;
+  jarConflicts: number;
+  renamed: RenamedSite[];
+};
+
+export type SiteMergeStats = SiteMergeCounts & { sitesWithoutJar: number };
+
+export type SiteMergeResult = { sites: SiteRecord[]; stats: SiteMergeStats };
+
+type PrepareCounts = {
+  skipped: number;
+  missingKey: number;
+  missingApi: number;
+  jarInjected: number;
+  missingJar: number;
+};
+
+type PreparedEntry = { site: SiteRecord; hadJar: boolean; jarInjected: boolean };
+
+function needsJar(site: SiteRecord): boolean {
   if (Number(site.type) === 3) return true;
   if (typeof site.api === 'string' && /^csp_/i.test(site.api.trim())) return true;
   if (typeof site.ext === 'string' && site.ext.includes('jar')) return true;
   return false;
 }
 
-function siteIdentity(site) {
+function siteIdentity(site: SiteRecord): string {
   return stableStringify({
     key: site.key,
     api: site.api,
@@ -19,9 +80,14 @@ function siteIdentity(site) {
   });
 }
 
-function makeUniqueKey(original, sourceSlug, allOriginalKeys, usedKeys) {
+function makeUniqueKey(
+  original: string,
+  sourceSlug: unknown,
+  allOriginalKeys: Set<string>,
+  usedKeys: Set<string>,
+): string {
   const base = String(original || 'site');
-  const taken = (key) => allOriginalKeys.has(key) || usedKeys.has(key);
+  const taken = (key: string) => allOriginalKeys.has(key) || usedKeys.has(key);
   let candidate = `${base}__${sourceSlug}`;
   let n = 2;
   while (taken(candidate)) {
@@ -31,14 +97,17 @@ function makeUniqueKey(original, sourceSlug, allOriginalKeys, usedKeys) {
   return candidate;
 }
 
-export function stableStringify(value) {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+export function stableStringify(value: unknown): string {
+  // 边界：输入为 JSON 值；JSON.stringify(undefined) 的 undefined 返回不在既有调用路径上。
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) as string;
   if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
-  const keys = Object.keys(value).sort();
-  return `{${keys.map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(',')}}`;
+  // 边界：value 已判定为非 null 对象；base 直接 Object.keys 后逐键递归。
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${stableStringify(record[key])}`).join(',')}}`;
 }
 
-function fillMissing(target, source) {
+function fillMissing(target: SiteRecord, source: Record<string, unknown>): void {
   for (const [key, value] of Object.entries(source)) {
     if (value === undefined) continue;
     const current = target[key];
@@ -49,12 +118,17 @@ function fillMissing(target, source) {
 }
 
 /* 返回归一化后的站点记录；返回 undefined 表示该行应跳过（原因累计进 counts）。 */
-function prepareSiteEntry(raw, config, counts) {
+function prepareSiteEntry(
+  raw: unknown,
+  config: Record<string, unknown>,
+  counts: PrepareCounts,
+): PreparedEntry | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     counts.skipped += 1;
     return;
   }
-  const site = structuredClone(raw);
+  // 边界：raw 已判定为非 null 非数组对象；base 直接深拷贝后读取 key/api/jar。
+  const site = structuredClone(raw) as SiteRecord;
   if (!site.key || typeof site.key !== 'string') {
     counts.missingKey += 1;
     return;
@@ -78,11 +152,17 @@ function prepareSiteEntry(raw, config, counts) {
   return { site, hadJar, jarInjected: !hadJar && Boolean(site.jar) };
 }
 
-function prepareSource(source, index, warnings) {
+function prepareSource(source: LoadedConfig, index: number, warnings: string[]): PreparedSource {
   const config = source.config;
   const rawSites = Array.isArray(config.sites) ? config.sites : [];
-  const sites = [];
-  const counts = { skipped: 0, missingKey: 0, missingApi: 0, jarInjected: 0, missingJar: 0 };
+  const sites: PreparedSite[] = [];
+  const counts: PrepareCounts = {
+    skipped: 0,
+    missingKey: 0,
+    missingApi: 0,
+    jarInjected: 0,
+    missingJar: 0,
+  };
 
   for (const raw of rawSites) {
     const entry = prepareSiteEntry(raw, config, counts);
@@ -119,7 +199,11 @@ function prepareSource(source, index, warnings) {
   };
 }
 
-function mergeDuplicateSite(existing, incoming, stats) {
+function mergeDuplicateSite(
+  existing: PreparedSite,
+  incoming: PreparedSite,
+  stats: SiteMergeCounts,
+): void {
   stats.duplicatesMerged += 1;
   const target = existing.site;
   const source = incoming.site;
@@ -142,7 +226,14 @@ function mergeDuplicateSite(existing, incoming, stats) {
   fillMissing(target, source);
 }
 
-function mergeSiteRecord(item, byIdentity, usedKeys, allOriginalKeys, options, { stats, records }) {
+function mergeSiteRecord(
+  item: PreparedSite,
+  byIdentity: Map<string, PreparedSite>,
+  usedKeys: Set<string>,
+  allOriginalKeys: Set<string>,
+  options: TvboxSpecOptions,
+  { stats, records }: { stats: SiteMergeCounts; records: PreparedSite[] },
+): void {
   const site = item.site;
   const identity = siteIdentity(site);
   const existing = byIdentity.get(identity);
@@ -170,16 +261,20 @@ function mergeSiteRecord(item, byIdentity, usedKeys, allOriginalKeys, options, {
   records.push(record);
 }
 
-function mergeSites(preparedSources, options, warnings) {
-  const allOriginalKeys = new Set();
+function mergeSites(
+  preparedSources: PreparedSource[],
+  options: TvboxSpecOptions,
+  warnings: string[],
+): SiteMergeResult {
+  const allOriginalKeys = new Set<string>();
   for (const source of preparedSources) {
     for (const item of source.sites) allOriginalKeys.add(item.site.key);
   }
 
-  const byIdentity = new Map();
-  const usedKeys = new Set();
-  const records = [];
-  const stats = {
+  const byIdentity = new Map<string, PreparedSite>();
+  const usedKeys = new Set<string>();
+  const records: PreparedSite[] = [];
+  const stats: SiteMergeCounts = {
     input: 0,
     duplicatesMerged: 0,
     duplicatesKept: 0,

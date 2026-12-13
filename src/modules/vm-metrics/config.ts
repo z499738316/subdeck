@@ -31,18 +31,65 @@ const LOG_MODULE = 'vm-metrics';
 const logger = moduleLogger(LOG_MODULE);
 
 const LOOPBACK_HOSTNAMES = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
-const LATENCY_UNIT_SECONDS = Object.freeze({ s: 1, m: 60, h: 3600 });
+const LATENCY_UNIT_SECONDS: Readonly<Record<string, number>> = Object.freeze({
+  s: 1,
+  m: 60,
+  h: 3600,
+});
 const LATENCY_MIN_SECONDS = 1;
 const LATENCY_MAX_SECONDS = 300;
 // 只去除 ASCII 空白（空格/制表符/换行/回车/垂直制表/换页）；NBSP(U+00A0)、
 // 全角空格(U+3000)、BOM(U+FEFF) 等非 ASCII 空白不 trim，按非法处理，与容器入口脚本一致。
 const ASCII_WHITESPACE_TRIM = /^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g;
 
-function trimAsciiWhitespace(value) {
+/**
+ * 运行期配置形状：enabled 为唯一开关；启用分支由 readVmConfig 填充地址与
+ * 队列/超时参数，关闭分支只带 reason 与延迟。读取方在 enabled 判定后用
+ * VmConfigEnabled 视图读取必填键（base 同样依赖该运行期前提）。
+ */
+export type VmConfig = {
+  enabled: boolean;
+  reason?: string;
+  baseUrl?: string;
+  loopback?: boolean;
+  latencyOffsetSeconds: number;
+  queueMax?: number;
+  writeTimeoutMs?: number;
+  backoffMs?: number;
+  queryTimeoutMs?: number;
+  responseLimitBytes?: number;
+  cacheTtlMs?: number;
+  cacheMaxEntries?: number;
+};
+
+/** 启用分支视图：readVmConfig 的 enabled:true 返回必然填充这些键。 */
+export type VmConfigEnabled = VmConfig & {
+  enabled: true;
+  baseUrl: string;
+  loopback: boolean;
+  queueMax: number;
+  writeTimeoutMs: number;
+  backoffMs: number;
+  queryTimeoutMs: number;
+  responseLimitBytes: number;
+  cacheTtlMs: number;
+  cacheMaxEntries: number;
+};
+
+export type VmConfigDisabled = VmConfig & { enabled: false; reason: string };
+
+export type VmUrlResult =
+  | { ok: true; baseUrl: string; reason?: undefined }
+  | { ok: false; reason: 'disabled' | 'invalid_url' | 'non_loopback'; baseUrl?: undefined };
+
+export type LatencyOffsetResult = { seconds: number; valid: boolean };
+export type VmEnabledResult = { enabled: boolean; valid: boolean };
+
+function trimAsciiWhitespace(value: unknown): string {
   return String(value).replace(ASCII_WHITESPACE_TRIM, '');
 }
 
-export function parseQueueMax(value) {
+export function parseQueueMax(value: unknown): number {
   if (typeof value !== 'string' && typeof value !== 'number') return VM_DEFAULTS.queueMax;
   const text = String(value).trim();
   if (!/^\d+$/.test(text)) return VM_DEFAULTS.queueMax;
@@ -57,7 +104,7 @@ export function parseQueueMax(value) {
  * 格式或范围非法时 valid=false 并把 seconds 回退为默认值。
  * 只 trim ASCII 空白；含 NBSP/全角空格/BOM 等非 ASCII 空白按非法处理。
  */
-export function parseLatencyOffset(raw) {
+export function parseLatencyOffset(raw: unknown): LatencyOffsetResult {
   const text = typeof raw === 'string' || typeof raw === 'number' ? trimAsciiWhitespace(raw) : '';
   if (!text) return { seconds: VM_DEFAULTS.latencyOffsetSeconds, valid: true };
   const match = /^([0-9]+)([smh])$/.exec(text);
@@ -78,7 +125,7 @@ export function parseLatencyOffset(raw) {
  * 返回 { enabled, valid }；空/纯空白/非法值（含非 ASCII 空白）按默认启用
  * 且 valid=false（调用方只记类别日志，不打印原值）。
  */
-export function parseVmEnabled(raw) {
+export function parseVmEnabled(raw: unknown): VmEnabledResult {
   if (raw === undefined || raw === null) return { enabled: true, valid: true };
   const text = trimAsciiWhitespace(raw);
   if (text === '0') return { enabled: false, valid: true };
@@ -90,10 +137,10 @@ export function parseVmEnabled(raw) {
  * 解析 VM_URL。返回 { ok:true, baseUrl } 或 { ok:false, reason }；
  * 空值为 disabled（不是错误），格式非法为 invalid_url，非 loopback 为 non_loopback。
  */
-export function parseVmUrl(raw) {
+export function parseVmUrl(raw: unknown): VmUrlResult {
   const text = typeof raw === 'string' ? raw.trim() : '';
   if (!text) return { ok: false, reason: 'disabled' };
-  let url;
+  let url: URL;
   try {
     url = new URL(text);
   } catch {
@@ -107,9 +154,9 @@ export function parseVmUrl(raw) {
   return { ok: true, baseUrl: `${url.protocol}//${url.host}` };
 }
 
-export function isLoopbackAddress(baseUrl) {
+export function isLoopbackAddress(baseUrl: unknown): boolean {
   try {
-    const { hostname } = new URL(baseUrl);
+    const { hostname } = new URL(String(baseUrl));
     return LOOPBACK_HOSTNAMES.has(hostname);
   } catch {
     return false;
@@ -117,7 +164,7 @@ export function isLoopbackAddress(baseUrl) {
 }
 
 /** 纯函数：只读环境变量，便于单测；不产生日志/副作用。 */
-export function readVmConfig(env = process.env) {
+export function readVmConfig(env: Record<string, string | undefined> = process.env): VmConfig {
   const latency = parseLatencyOffset(env.VM_LATENCY_OFFSET);
   if (!parseVmEnabled(env.VM_ENABLED).enabled) {
     return {
@@ -149,10 +196,10 @@ export function readVmConfig(env = process.env) {
   };
 }
 
-let cachedConfig = null;
+let cachedConfig: VmConfig | null = null;
 
 /** 进程内单次解析；非法/非 loopback/延迟参数非法只记类别，不打印原始值。 */
-export function getVmConfig() {
+export function getVmConfig(): VmConfig {
   if (cachedConfig) return cachedConfig;
   if (!parseLatencyOffset(process.env.VM_LATENCY_OFFSET).valid) {
     logger.warn('VM_LATENCY_OFFSET 延迟参数非法，已回退 10 秒', {
@@ -175,6 +222,6 @@ export function getVmConfig() {
   return config;
 }
 
-export function resetVmConfigForTest() {
+export function resetVmConfigForTest(): void {
   cachedConfig = null;
 }

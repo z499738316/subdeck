@@ -1,6 +1,7 @@
 import { moduleLogger } from '../../infra/logger.js';
 import { postPrometheusImport } from './client.js';
 import { getVmConfig } from './config.js';
+import type { VmConfigEnabled } from './config.js';
 
 /*
  * 有界、单飞、非阻塞的 VM 写入队列。
@@ -14,7 +15,23 @@ const LOG_MODULE = 'vm-writer';
 const logger = moduleLogger(LOG_MODULE);
 const SUMMARY_INTERVAL_MS = 60_000;
 
-const state = {
+type WriterState = {
+  queue: string[];
+  flushing: boolean;
+  backoffUntil: number;
+  timer: ReturnType<typeof setTimeout> | null;
+  timerDueAt: number;
+  droppedLines: number;
+  failedLines: number;
+  flushedLines: number;
+  droppedBatches: number;
+  failedBatches: number;
+  lastSummaryAt: number;
+  lastDropLogAt: number;
+  lastFailureLogAt: number;
+};
+
+const state: WriterState = {
   queue: [],
   flushing: false,
   backoffUntil: 0,
@@ -30,16 +47,28 @@ const state = {
   lastFailureLogAt: 0,
 };
 
-let fetchImpl = null;
-let nowFn = () => Date.now();
+let fetchImpl: unknown = null;
+let nowFn: () => number = () => Date.now();
+
+export type VmWriterOverrides = { fetch?: unknown; now?: () => number };
+
+export type VmWriterStats = {
+  queued: number;
+  flushing: boolean;
+  droppedLines: number;
+  failedLines: number;
+  flushedLines: number;
+  droppedBatches: number;
+  failedBatches: number;
+};
 
 /** 测试注入：替换 fetch 与时钟；不改变生产默认。 */
-export function configureVmWriterForTest(overrides = {}) {
+export function configureVmWriterForTest(overrides: VmWriterOverrides = {}): void {
   if (overrides.fetch) fetchImpl = overrides.fetch;
   if (overrides.now) nowFn = overrides.now;
 }
 
-export function resetVmWriterForTest() {
+export function resetVmWriterForTest(): void {
   if (state.timer) clearTimeout(state.timer);
   state.queue = [];
   state.flushing = false;
@@ -58,7 +87,7 @@ export function resetVmWriterForTest() {
   nowFn = () => Date.now();
 }
 
-export function vmWriterStats() {
+export function vmWriterStats(): VmWriterStats {
   return {
     queued: state.queue.length,
     flushing: state.flushing,
@@ -70,7 +99,7 @@ export function vmWriterStats() {
   };
 }
 
-function summarize(force = false) {
+function summarize(force = false): void {
   const now = nowFn();
   if (!force && now - state.lastSummaryAt < SUMMARY_INTERVAL_MS) return;
   state.lastSummaryAt = now;
@@ -84,7 +113,7 @@ function summarize(force = false) {
   });
 }
 
-function logDrop() {
+function logDrop(): void {
   const now = nowFn();
   if (state.lastDropLogAt && now - state.lastDropLogAt < SUMMARY_INTERVAL_MS) return;
   state.lastDropLogAt = now;
@@ -95,7 +124,7 @@ function logDrop() {
   });
 }
 
-function logFailure(category) {
+function logFailure(category: string | undefined): void {
   const now = nowFn();
   if (state.lastFailureLogAt && now - state.lastFailureLogAt < SUMMARY_INTERVAL_MS) return;
   state.lastFailureLogAt = now;
@@ -106,7 +135,7 @@ function logFailure(category) {
   });
 }
 
-function scheduleFlush(delayMs = 0) {
+function scheduleFlush(delayMs = 0): void {
   if (state.flushing) return;
   const untilBackoff = Math.max(0, state.backoffUntil - nowFn());
   const wait = Math.max(0, delayMs, untilBackoff);
@@ -118,21 +147,25 @@ function scheduleFlush(delayMs = 0) {
     state.timer = null;
   }
   state.timerDueAt = dueAt;
-  state.timer = setTimeout(() => {
+  // 局部引用与 state.timer 是同一 timer；unref 仅在其存在时调用（与 base 同）。
+  const timer = setTimeout(() => {
     state.timer = null;
     state.timerDueAt = 0;
     void flushOnce();
   }, wait);
-  if (typeof state.timer.unref === 'function') state.timer.unref();
+  state.timer = timer;
+  if (typeof timer.unref === 'function') timer.unref();
 }
 
-async function flushOnce() {
+async function flushOnce(): Promise<void> {
   if (state.flushing) return;
   const config = getVmConfig();
   if (!config.enabled) {
     state.queue.length = 0;
     return;
   }
+  // 边界：运行期前提——enabled 分支由 readVmConfig 填充队列/退避/超时参数。
+  const active = config as VmConfigEnabled;
   if (state.queue.length === 0) return;
   if (nowFn() < state.backoffUntil) {
     scheduleFlush(state.backoffUntil - nowFn());
@@ -141,9 +174,9 @@ async function flushOnce() {
   state.flushing = true;
   const batch = state.queue.splice(0, state.queue.length);
   try {
-    const result = await postPrometheusImport(config, `${batch.join('\n')}\n`, {
+    const result = await postPrometheusImport(active, `${batch.join('\n')}\n`, {
       fetchImpl,
-      timeoutMs: config.writeTimeoutMs,
+      timeoutMs: active.writeTimeoutMs,
     });
     if (result.ok) {
       state.flushedLines += batch.length;
@@ -151,13 +184,13 @@ async function flushOnce() {
       // 失败批次直接丢弃：不并发重试、不无限重试，等待退避后的新批次。
       state.failedLines += batch.length;
       state.failedBatches += 1;
-      state.backoffUntil = nowFn() + config.backoffMs;
+      state.backoffUntil = nowFn() + active.backoffMs;
       logFailure(result.category);
     }
   } catch {
     state.failedLines += batch.length;
     state.failedBatches += 1;
-    state.backoffUntil = nowFn() + config.backoffMs;
+    state.backoffUntil = nowFn() + active.backoffMs;
     logFailure('unknown');
   } finally {
     state.flushing = false;
@@ -170,12 +203,14 @@ async function flushOnce() {
  * 入队一批 Prometheus 文本行；任何异常都吞掉，绝不向上报/探测路径抛错。
  * 返回 boolean 仅用于测试/日志，调用方不得依赖。
  */
-export function enqueueVmSamples(lines) {
+export function enqueueVmSamples(lines: unknown): boolean {
   try {
     if (!Array.isArray(lines) || lines.length === 0) return false;
     const config = getVmConfig();
     if (!config.enabled) return false;
-    if (state.queue.length + lines.length > config.queueMax) {
+    // 边界：运行期前提——enabled 分支的 queueMax 必有值。
+    const queueMax = (config as VmConfigEnabled).queueMax;
+    if (state.queue.length + lines.length > queueMax) {
       state.droppedLines += lines.length;
       state.droppedBatches += 1;
       logDrop();
@@ -192,7 +227,7 @@ export function enqueueVmSamples(lines) {
 }
 
 /** 关闭时最多尝试一次：不等待既有 flush、不延长进程退出预算。 */
-export function flushVmWriter() {
+export function flushVmWriter(): Promise<void> {
   try {
     state.backoffUntil = 0;
     return flushOnce();

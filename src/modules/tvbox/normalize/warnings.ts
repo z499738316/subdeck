@@ -3,71 +3,83 @@
  * 只返回 warning：这些字段缺失通常仍能被客户端加载，但会导致站点被覆盖、
  * 播放失败或显示为空白；保存与导入共用同一套规则，避免两处提示不一致。
  */
-function warningExamples(values, limit = 5) {
+type SiteIssues = {
+  notObjects: string[];
+  missingKey: string[];
+  missingName: string[];
+  missingApi: string[];
+  invalidFields: string[];
+  duplicateKeys: Map<string, number[]>;
+};
+
+function warningExamples(values: string[], limit = 5): string {
   const shown = values.slice(0, limit);
   return shown.length
     ? `，例如 ${shown.join('、')}${values.length > shown.length ? ' 等' : ''}`
     : '';
 }
 
-function inspectSiteEntries(sites) {
-  const notObjects = [];
-  const missingKey = [];
-  const missingName = [];
-  const missingApi = [];
-  const invalidFields = [];
-  const keyFirstIndex = new Map();
-  const duplicateKeys = new Map();
-
+function inspectSiteEntries(sites: unknown[]): SiteIssues {
+  const notObjects: string[] = [];
+  const missingKey: string[] = [];
+  const missingName: string[] = [];
+  const missingApi: string[] = [];
+  const invalidFields: string[] = [];
+  const keyFirstIndex = new Map<string, number>();
+  const duplicateKeys = new Map<string, number[]>();
   sites.forEach((site, index) => {
     const where = `sites[${index}]`;
     if (!site || typeof site !== 'object' || Array.isArray(site)) {
       notObjects.push(where);
       return;
     }
-    const key = typeof site.key === 'string' ? site.key.trim() : '';
-    if (!key) missingKey.push(where);
-    else if (keyFirstIndex.has(key)) {
-      const first = keyFirstIndex.get(key);
-      if (!duplicateKeys.has(key)) duplicateKeys.set(key, [first, index]);
-      else duplicateKeys.get(key).push(index);
+    // 边界：站点项已判定为非 null 非数组对象；base 直接读取各字段。
+    const record = site as Record<string, unknown>;
+    const key = typeof record.key === 'string' ? record.key.trim() : '';
+    if (!key) {
+      missingKey.push(where);
     } else {
-      keyFirstIndex.set(key, index);
+      const first = keyFirstIndex.get(key);
+      if (first === undefined) {
+        keyFirstIndex.set(key, index);
+      } else {
+        const indexes = duplicateKeys.get(key);
+        if (indexes) indexes.push(index);
+        else duplicateKeys.set(key, [first, index]);
+      }
     }
-
-    if (!site.name) missingName.push(where);
-    if (!site.api) missingApi.push(where);
-    if (site.api !== undefined && typeof site.api !== 'string') {
+    if (!record.name) missingName.push(where);
+    if (!record.api) missingApi.push(where);
+    if (record.api !== undefined && typeof record.api !== 'string') {
       invalidFields.push(`${where}.api`);
     }
-    if (site.type !== undefined && typeof site.type !== 'number') {
+    if (record.type !== undefined && typeof record.type !== 'number') {
       invalidFields.push(`${where}.type`);
     }
     if (
-      site.ext !== undefined &&
-      typeof site.ext !== 'string' &&
-      (typeof site.ext !== 'object' || site.ext === null || Array.isArray(site.ext))
+      record.ext !== undefined &&
+      typeof record.ext !== 'string' &&
+      (typeof record.ext !== 'object' || record.ext === null || Array.isArray(record.ext))
     ) {
       invalidFields.push(`${where}.ext`);
     }
-    if (site.jar !== undefined && typeof site.jar !== 'string') {
+    if (record.jar !== undefined && typeof record.jar !== 'string') {
       invalidFields.push(`${where}.jar`);
     }
     for (const flag of ['searchable', 'quickSearch', 'filterable', 'changeable']) {
       if (
-        site[flag] !== undefined &&
-        typeof site[flag] !== 'boolean' &&
-        typeof site[flag] !== 'number'
+        record[flag] !== undefined &&
+        typeof record[flag] !== 'boolean' &&
+        typeof record[flag] !== 'number'
       ) {
         invalidFields.push(`${where}.${flag}`);
       }
     }
   });
-
   return { notObjects, missingKey, missingName, missingApi, invalidFields, duplicateKeys };
 }
 
-function reportSiteIssues(issues, warnings) {
+function reportSiteIssues(issues: SiteIssues, warnings: string[]): void {
   const { notObjects, missingKey, missingName, missingApi, invalidFields, duplicateKeys } = issues;
   if (notObjects.length) {
     warnings.push(`有 ${notObjects.length} 个站点不是对象${warningExamples(notObjects)}`);
@@ -98,18 +110,18 @@ function reportSiteIssues(issues, warnings) {
   }
 }
 
-function collectSiteWarnings(config, warnings) {
+function collectSiteWarnings(config: Record<string, unknown>, warnings: string[]): void {
   if (!Array.isArray(config.sites)) return;
   reportSiteIssues(inspectSiteEntries(config.sites), warnings);
 }
 
-function collectLiveWarnings(config, warnings) {
+function collectLiveWarnings(config: Record<string, unknown>, warnings: string[]): void {
   if (!Array.isArray(config.lives)) return;
   const lives = config.lives;
-  const notObjects = [];
-  const missingName = [];
-  const missingUrl = [];
-  const invalidFields = [];
+  const notObjects: string[] = [];
+  const missingName: string[] = [];
+  const missingUrl: string[] = [];
+  const invalidFields: string[] = [];
 
   lives.forEach((live, index) => {
     const where = `lives[${index}]`;
@@ -127,12 +139,15 @@ function collectLiveWarnings(config, warnings) {
     if (live.urls !== undefined) {
       if (!Array.isArray(live.urls)) invalidFields.push(`${where}.urls`);
       else {
-        live.urls.forEach((item, urlIndex) => {
+        live.urls.forEach((item: unknown, urlIndex: number) => {
           if (typeof item === 'string') return;
           if (!item || typeof item !== 'object' || Array.isArray(item)) {
             invalidFields.push(`${where}.urls[${urlIndex}]`);
-          } else if (item.url !== undefined && typeof item.url !== 'string') {
-            invalidFields.push(`${where}.urls[${urlIndex}].url`);
+          } else {
+            const entry = item as Record<string, unknown>;
+            if (entry.url !== undefined && typeof entry.url !== 'string') {
+              invalidFields.push(`${where}.urls[${urlIndex}].url`);
+            }
           }
         });
       }
@@ -158,25 +173,27 @@ function collectLiveWarnings(config, warnings) {
   }
 }
 
-function collectParseWarnings(config, warnings) {
+function collectParseWarnings(config: Record<string, unknown>, warnings: string[]): void {
   if (!Array.isArray(config.parses)) return;
   const parses = config.parses;
-  const notObjects = [];
-  const missingFields = [];
-  const invalidFields = [];
+  const notObjects: string[] = [];
+  const missingFields: string[] = [];
+  const invalidFields: string[] = [];
   parses.forEach((parse, index) => {
     const where = `parses[${index}]`;
     if (!parse || typeof parse !== 'object' || Array.isArray(parse)) {
       notObjects.push(where);
       return;
     }
+    // 边界：解析器项已判定为非 null 非数组对象；base 直接读取 name/url/type。
+    const record = parse as Record<string, unknown>;
     for (const field of ['name', 'url']) {
-      if (!parse[field]) missingFields.push(`${where}.${field}`);
+      if (!record[field]) missingFields.push(`${where}.${field}`);
     }
     if (
-      parse.type !== undefined &&
-      typeof parse.type !== 'number' &&
-      typeof parse.type !== 'string'
+      record.type !== undefined &&
+      typeof record.type !== 'number' &&
+      typeof record.type !== 'string'
     ) {
       invalidFields.push(`${where}.type`);
     }
@@ -196,26 +213,27 @@ function collectParseWarnings(config, warnings) {
   }
 }
 
-export function collectTvboxWarnings(config, label = 'TVBox 配置', warnings = []) {
+export function collectTvboxWarnings(
+  config: unknown,
+  label = 'TVBox 配置',
+  warnings: string[] = [],
+): string[] {
   if (!config || typeof config !== 'object' || Array.isArray(config)) return warnings;
+  // 边界：config 已判定为非 null 非数组对象；base 直接读取 sites/lives/parses 与标量字段。
+  const view = config as Record<string, unknown>;
 
-  collectSiteWarnings(config, warnings);
-  collectLiveWarnings(config, warnings);
-  collectParseWarnings(config, warnings);
+  collectSiteWarnings(view, warnings);
+  collectLiveWarnings(view, warnings);
+  collectParseWarnings(view, warnings);
 
-  const sites = Array.isArray(config.sites) ? config.sites : [];
-  const lives = Array.isArray(config.lives) ? config.lives : [];
-  if (
-    Array.isArray(config.sites) &&
-    Array.isArray(config.lives) &&
-    !sites.length &&
-    !lives.length
-  ) {
+  const sites = Array.isArray(view.sites) ? view.sites : [];
+  const lives = Array.isArray(view.lives) ? view.lives : [];
+  if (Array.isArray(view.sites) && Array.isArray(view.lives) && !sites.length && !lives.length) {
     warnings.push(`${label} 的 sites 与 lives 都为空，客户端加载后不会显示任何内容`);
   }
 
   for (const field of ['spider', 'jar', 'logo', 'wallpaper']) {
-    if (config[field] !== undefined && typeof config[field] !== 'string') {
+    if (view[field] !== undefined && typeof view[field] !== 'string') {
       warnings.push(`${label} 的 ${field} 应为字符串`);
     }
   }

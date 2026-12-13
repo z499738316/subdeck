@@ -58,30 +58,47 @@ export const SERVICE_QUERY_NAMES = Object.freeze([
   SERVICE_METRICS.certExpires,
 ]);
 
+/** 标签来源：只读取上报行/监控行里用于文本标签的字段。 */
+export type MetricSourceRow = {
+  id?: unknown;
+  name?: unknown;
+  group_name?: unknown;
+  group?: unknown;
+};
+
+/** 服务指标来源额外读取监控类型（http 才写状态码/证书）。 */
+export type ServiceMetricSourceRow = MetricSourceRow & { type?: unknown };
+
 /** Prometheus 标签值转义；顺序固定：反斜杠 → 引号 → CR/LF。 */
-export function escapeLabelValue(value) {
+export function escapeLabelValue(value: unknown): string {
   return String(value ?? '')
     .replace(/\\/g, '\\\\')
     .replace(/"/g, '\\"')
     .replace(/\r\n|\r|\n/g, '\\n');
 }
 
-function finite(value) {
+/** 有限数值判定：运行期与 base 的 typeof + Number.isFinite 相同，收窄仅为读取比较。 */
+function finite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-export function formatSample(name, labels, value, timestampMs) {
+export function formatSample(
+  name: unknown,
+  labels: Record<string, unknown> | null | undefined,
+  value: unknown,
+  timestampMs: unknown,
+): string | null {
   if (typeof name !== 'string' || !name) return null;
   if (!finite(value)) return null;
   if (!Number.isSafeInteger(timestampMs)) return null;
-  const pairs = [];
+  const pairs: string[] = [];
   for (const [key, labelValue] of Object.entries(labels || {})) {
     pairs.push(`${key}="${escapeLabelValue(labelValue)}"`);
   }
   return `${name}{${pairs.join(',')}} ${value} ${timestampMs}`;
 }
 
-function hostLabels(host) {
+function hostLabels(host: MetricSourceRow): Record<string, string> {
   return {
     host_id: String(host.id),
     host_name: String(host.name ?? ''),
@@ -89,7 +106,7 @@ function hostLabels(host) {
   };
 }
 
-function serviceLabels(monitor) {
+function serviceLabels(monitor: MetricSourceRow): Record<string, string> {
   return {
     monitor_id: String(monitor.id),
     name: String(monitor.name ?? ''),
@@ -97,7 +114,13 @@ function serviceLabels(monitor) {
   };
 }
 
-function pushHostMetric(lines, labels, name, value, timestampMs) {
+function pushHostMetric(
+  lines: string[],
+  labels: Record<string, string>,
+  name: string,
+  value: unknown,
+  timestampMs: number,
+): void {
   const line = formatSample(name, labels, value, timestampMs);
   if (line) lines.push(line);
 }
@@ -106,13 +129,19 @@ function pushHostMetric(lines, labels, name, value, timestampMs) {
  * 主机一次成功上报的样本行（最多 14 行）。payload 为 parseReportPayload 的结果：
  * 时间戳用上报 ts（秒）换算为毫秒；可选延迟/丢包缺失时不生成行。
  */
-export function buildHostSamples(host, payload) {
+export function buildHostSamples(host: MetricSourceRow, payload: unknown): string[] {
   const labels = hostLabels(host);
-  const sample = payload?.sample || {};
-  const snapshot = payload?.snapshot || {};
-  const timestampMs = Number(payload?.ts) * 1000;
+  // 边界：payload 是上报体解析结果，base 只按 ts/sample/snapshot 读取。
+  const view = (payload ?? {}) as {
+    ts?: unknown;
+    sample?: Record<string, unknown> | null;
+    snapshot?: Record<string, unknown> | null;
+  };
+  const sample: Record<string, unknown> = view.sample || {};
+  const snapshot: Record<string, unknown> = view.snapshot || {};
+  const timestampMs = Number(view.ts) * 1000;
   if (!Number.isSafeInteger(timestampMs)) return [];
-  const lines = [];
+  const lines: string[] = [];
   pushHostMetric(lines, labels, HOST_METRICS.cpu, sample.cpuPct, timestampMs);
   pushHostMetric(lines, labels, HOST_METRICS.load1, sample.load1, timestampMs);
   pushHostMetric(lines, labels, HOST_METRICS.load5, sample.load5, timestampMs);
@@ -142,7 +171,7 @@ export function buildHostSamples(host, payload) {
   return lines;
 }
 
-function certSeconds(value) {
+function certSeconds(value: unknown): number | null {
   if (finite(value)) return value > 1e12 ? value / 1000 : value;
   if (typeof value !== 'string' || !value) return null;
   const parsed = Date.parse(value);
@@ -153,20 +182,31 @@ function certSeconds(value) {
  * 服务一次已应用探测的样本行。只在 applyProbeResult 返回 applied:true 后调用；
  * 失败探测不写延迟；HTTP 状态只在类型为 http 且 >0 时写；证书由 HTTPS 探测返回。
  */
-export function buildServiceSamples(monitor, result, checkedAtIso) {
+export function buildServiceSamples(
+  monitor: ServiceMetricSourceRow,
+  result: unknown,
+  checkedAtIso: unknown,
+): string[] {
   const labels = serviceLabels(monitor);
   const timestampMs = Date.parse(String(checkedAtIso ?? ''));
   if (!Number.isSafeInteger(timestampMs)) return [];
-  const lines = [];
-  const up = result?.ok ? 1 : 0;
+  // 边界：探测结果对象由 probe-http/probe-tcp 生成，base 只按 ok/responseMs/httpStatus/certExpiresAt 读取。
+  const view = (result ?? {}) as {
+    ok?: unknown;
+    responseMs?: unknown;
+    httpStatus?: unknown;
+    certExpiresAt?: unknown;
+  };
+  const lines: string[] = [];
+  const up = view.ok ? 1 : 0;
   pushHostMetric(lines, labels, SERVICE_METRICS.up, up, timestampMs);
-  if (result?.ok && finite(result.responseMs) && result.responseMs >= 0) {
-    pushHostMetric(lines, labels, SERVICE_METRICS.latency, result.responseMs, timestampMs);
+  if (view.ok && finite(view.responseMs) && view.responseMs >= 0) {
+    pushHostMetric(lines, labels, SERVICE_METRICS.latency, view.responseMs, timestampMs);
   }
-  if (monitor?.type === 'http' && finite(result?.httpStatus) && result.httpStatus > 0) {
-    pushHostMetric(lines, labels, SERVICE_METRICS.httpStatus, result.httpStatus, timestampMs);
+  if (monitor?.type === 'http' && finite(view.httpStatus) && view.httpStatus > 0) {
+    pushHostMetric(lines, labels, SERVICE_METRICS.httpStatus, view.httpStatus, timestampMs);
   }
-  const cert = certSeconds(result?.certExpiresAt);
+  const cert = certSeconds(view.certExpiresAt);
   if (cert !== null && Number.isFinite(cert) && cert > 0) {
     pushHostMetric(lines, labels, SERVICE_METRICS.certExpires, cert, timestampMs);
   }
