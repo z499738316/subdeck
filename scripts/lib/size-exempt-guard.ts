@@ -24,6 +24,11 @@ interface ExemptData {
   files?: Record<string, ExemptEntry>;
 }
 
+interface TaskStateLike {
+  status?: string;
+  title?: string;
+}
+
 interface GrowthItem {
   rel: string;
   key: string | null;
@@ -65,7 +70,10 @@ export function resolveTaskCode(
     const current = readFileSafe(path.join(pipelineDir, 'current'));
     const taskId = current === null ? '' : current.trim();
     if (!taskId || taskId.includes('/') || taskId.includes('\\')) continue;
-    const state = readJsonSafe(path.join(pipelineDir, taskId, 'state.json'), null);
+    const state = readJsonSafe<TaskStateLike | null>(
+      path.join(pipelineDir, taskId, 'state.json'),
+      null,
+    );
     if (!state || state.status !== 'active') continue;
     const code = String(state.title || '')
       .trim()
@@ -176,7 +184,8 @@ function loadBaseExempt(cwd: string, base: string): { data?: ExemptData; error?:
   try {
     return { data: JSON.parse(text) };
   } catch (e) {
-    return { error: `base 版本的 ${SIZE_EXEMPT_FILE} JSON 非法：${e.message}` };
+    const message = e instanceof Error ? e.message : String(e);
+    return { error: `base 版本的 ${SIZE_EXEMPT_FILE} JSON 非法：${message}` };
   }
 }
 
@@ -185,7 +194,9 @@ export function checkExemptGrowth(
   cwd: string,
   base: string,
   env: NodeJS.ProcessEnv = process.env,
-): { error?: string; failures?: string[]; taskCode?: string | null; checked?: number } {
+):
+  | { error: string; failures?: undefined; taskCode?: undefined; checked?: undefined }
+  | { error?: undefined; failures: string[]; taskCode: string | null; checked: number } {
   const baseState = loadBaseExempt(cwd, base);
   if (baseState.error) return { error: `size-exempt 防放大无法对比 base：${baseState.error}` };
   const current = readJsonSafe(path.join(cwd, SIZE_EXEMPT_FILE), { files: {} });

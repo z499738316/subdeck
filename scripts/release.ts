@@ -283,7 +283,9 @@ function readLines(root: string, file: string, cache: Map<string, string[]>): st
     if (!fs.existsSync(full)) throw new ReleaseError(`缺少白名单文件：${file}`);
     cache.set(file, fs.readFileSync(full, 'utf8').split('\n'));
   }
-  return cache.get(file);
+  const lines = cache.get(file);
+  if (!lines) throw new ReleaseError(`缺少白名单文件：${file}`);
+  return lines;
 }
 
 /** 计算完整改动计划；任何位点失败都抛 ReleaseError，不触碰磁盘。 */
@@ -310,7 +312,7 @@ export function planRelease({
   const changelog = planChangelog(readLines(root, 'CHANGELOG.md', cache), version, date);
   const files = new Map<string, string>();
   for (const file of [...new Set([...edits.map((e) => e.file), changelog.file])]) {
-    const lines = [...cache.get(file)];
+    const lines = [...readLines(root, file, cache)];
     for (const edit of edits.filter((e) => e.file === file)) lines[edit.index] = edit.after;
     if (file === changelog.file) {
       if (changelog.removeEnd != null) {

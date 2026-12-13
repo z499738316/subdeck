@@ -25,7 +25,11 @@ type Migrate2102CliOptions = {
   help: boolean;
 };
 
-type Migrate2102CliResult = MigrateSummary & Partial<MigratedSummary>;
+type Migrate2102CliResult = MigrateSummary &
+  Partial<Omit<MigratedSummary, 'counts' | 'hashes'>> & {
+    counts?: Record<string, number>;
+    hashes?: Record<string, string | number>;
+  };
 
 const USAGE =
   '用法：node scripts/migrate-2.10.2-to-3.0.js --source-db <绝对路径> --key-file <绝对路径> --data-dir <绝对目录> [--report <绝对文件>] [--busy-timeout <毫秒>]';
@@ -113,11 +117,11 @@ function parseArgs(argv: string[]): Migrate2102CliOptions {
 function printResult(result: Migrate2102CliResult): void {
   console.log(`status=${result.status} source_sha256=${result.source_sha256}`);
   if (result.status === 'migrated') {
-    const tables = Object.keys(result.counts).length;
+    const tables = Object.keys(result.counts ?? {}).length;
     console.log(`copy_tables=${tables} database_file=${result.database_file}`);
-    const sets = Object.entries(result.hashes)
+    const sets = Object.entries(result.hashes ?? {})
       .filter(([key]) => key.endsWith('_sha256'))
-      .map(([key, value]: [string, string]) => `${key}=${value.slice(0, 12)}`);
+      .map(([key, value]) => `${key}=${String(value).slice(0, 12)}`);
     console.log(`set_digests=${sets.length}`);
   }
   if (result.report_path) console.log(`report=${path.basename(result.report_path)}`);

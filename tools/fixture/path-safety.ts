@@ -18,7 +18,7 @@ function lstatOrNull(file: string): fs.Stats | null {
 }
 
 /** 逐段 lstat；任何已存在的符号链接都拒绝，避免写入被重定向。 */
-export function assertNoSymlink(target: string, label: string): void {
+export function assertNoSymlink(target: string, label: string | undefined): void {
   const absolute = path.resolve(target);
   const root = path.parse(absolute).root;
   let current = root;

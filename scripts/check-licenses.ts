@@ -81,7 +81,10 @@ interface PackageJsonFile {
 interface InstalledDependency {
   name: string;
   version: string;
-  license?: string;
+}
+
+interface ComponentEntry extends InstalledDependency {
+  license: string;
 }
 
 interface NpmDependency {
@@ -188,7 +191,7 @@ export function webClosure(webSrc: string = WEB_SRC): InstalledDependency[] {
     if (seen.has(name)) return;
     const pkg = packageJson(name);
     if (!pkg) throw new Error(`无法解析 web/src import：${name}（未安装或缺少 package.json）`);
-    seen.set(name, { name, version: pkg.version });
+    seen.set(name, { name, version: String(pkg.version) });
     for (const dep of Object.keys(pkg.dependencies || {})) walk(dep);
     for (const dep of Object.keys(pkg.optionalDependencies || {})) walk(dep);
   };
@@ -196,9 +199,9 @@ export function webClosure(webSrc: string = WEB_SRC): InstalledDependency[] {
   return [...seen.values()];
 }
 
-export function componentInventory(): InstalledDependency[] {
+export function componentInventory(): ComponentEntry[] {
   const lock = readLock();
-  const components = new Map<string, InstalledDependency>();
+  const components = new Map<string, ComponentEntry>();
   for (const item of [...productionClosure(), ...webClosure()]) {
     const key = `${item.name}@${item.version}`;
     if (components.has(key)) continue;
@@ -309,7 +312,11 @@ function main(argv: string[] = process.argv.slice(2)): number {
   try {
     return check();
   } catch (error) {
-    console.error(`[licenses:check] ${error.message}`);
+    const message =
+      typeof error === 'object' && error !== null && 'message' in error
+        ? String(error.message)
+        : 'undefined';
+    console.error(`[licenses:check] ${message}`);
     return 1;
   }
 }

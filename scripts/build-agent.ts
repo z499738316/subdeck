@@ -92,7 +92,10 @@ async function downloadToolchain(archive: string): Promise<void> {
   if (!response.ok || !response.body) {
     throw new Error(`Go 工具链下载失败：HTTP ${response.status}`);
   }
-  await pipeline(Readable.fromWeb(response.body), fs.createWriteStream(archive, { mode: 0o600 }));
+  await pipeline(
+    Readable.fromWeb(response.body as import('node:stream/web').ReadableStream),
+    fs.createWriteStream(archive, { mode: 0o600 }),
+  );
   const actual = sha256File(archive);
   if (actual !== GO_DIST_SHA256) {
     fs.rmSync(archive, { force: true });

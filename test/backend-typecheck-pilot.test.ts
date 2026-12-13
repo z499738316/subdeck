@@ -21,6 +21,26 @@ import { GATE_DEV_STEPS, GATE_TEST_STEPS } from '../scripts/lib/gate-steps.ts';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const TSC = path.join(ROOT, 'node_modules', '.bin', 'tsc');
 // 批次 9c：tools/** 41 个 .ts 全部纳入 typecheck:scripts（program 85），tools .mjs 归零。
+function assertScriptsStrictConfig(config: { compilerOptions: Record<string, unknown> }): void {
+  // 批次 10i：scripts program 显式开启 strict 家族并 allowJs:false（checkJs 在 allowJs:false 下无效）。
+  for (const key of [
+    'strict',
+    'strictNullChecks',
+    'strictFunctionTypes',
+    'strictBindCallApply',
+    'strictPropertyInitialization',
+    'noImplicitThis',
+    'useUnknownInCatchVariables',
+    'noImplicitAny',
+  ])
+    assert.equal(
+      config.compilerOptions[key],
+      true,
+      `tsconfig.scripts compilerOptions.${key} 应为 true`,
+    );
+  assert.equal(config.compilerOptions.allowJs, false, '批次 10i 起 allowJs:false');
+}
+
 function assertToolsTypecheckProgram(
   stdout: string,
   scriptsConfig: { include: string[] },
@@ -1714,6 +1734,7 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   assert.equal(scriptsConfig.extends, './tsconfig.base.json');
   assert.equal(scriptsConfig.compilerOptions.noEmit, true);
   assert.equal(scriptsConfig.compilerOptions.allowImportingTsExtensions, true);
+  assertScriptsStrictConfig(scriptsConfig);
   assert.ok(scriptsConfig.include.includes('scripts/**/*.ts'));
   assert.ok(!scriptsConfig.include.includes('scripts/**/*.js'));
   assert.ok(!scriptsConfig.include.includes('scripts/**/*.mjs'));

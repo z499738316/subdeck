@@ -51,15 +51,20 @@ interface SizeExemptEntry {
   reason?: string;
 }
 
-interface SizeCheckContext {
-  ok?: boolean;
-  error?: string;
-  base?: string;
-  source?: string;
-  baseFiles?: Set<string>;
-  renames?: Map<string, string>;
-  files?: string[];
-}
+type SizeCheckContext =
+  | {
+      base: string;
+      source: string;
+      baseFiles: Set<string>;
+      renames: Map<string, string>;
+      files: string[];
+    }
+  | { error: string };
+
+type SizeCheckReady = Extract<SizeCheckContext, { base: string }>;
+
+type FileListResult =
+  { ok: true; files: string[]; error?: string } | { ok: false; files?: string[]; error: string };
 
 interface FileSizeCheckOptions {
   rel: string;
@@ -136,14 +141,14 @@ function loadExemptions(): Record<string, SizeExemptEntry> {
 // maxLines 只放宽“>1000 行存量不得增长”这一条：上限精确到登记行数，函数规模与阈值跨越照常检查。
 function exemptMaxLines(exemption: SizeExemptEntry): number | null {
   const value = exemption?.maxLines;
-  return Number.isInteger(value) && value > 0 ? value : null;
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null;
 }
 
 // functions 只放宽“存量超长函数不得变长”这一条：按函数 key（名称#序号）精确到登记行数；
 // 新增函数、新文件函数、阈值跨越照常严判。
 function exemptFunctionMax(exemption: SizeExemptEntry, key: string): number | null {
   const value = exemption?.functions?.[key]?.maxLines;
-  return Number.isInteger(value) && value > 0 ? value : null;
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null;
 }
 
 function hasExemptCaps(exemption: SizeExemptEntry): boolean {
@@ -242,7 +247,7 @@ function addedRanges(rel: string, base: string): Array<[number, number]> {
   return diff.ok ? parseAddedRanges(diff.stdout) : [];
 }
 
-function listAllFiles(): SizeCheckContext {
+function listAllFiles(): FileListResult {
   const tracked = runGit(ROOT, ['ls-files']);
   const untracked = runGit(ROOT, ['ls-files', '--others', '--exclude-standard']);
   if (!tracked.ok || !untracked.ok) {
@@ -276,7 +281,7 @@ function loadContext(allMode: boolean): SizeCheckContext {
 
 function inspectFile(
   rel: string,
-  context: SizeCheckContext,
+  context: SizeCheckReady,
   exemption: SizeExemptEntry,
   failures: string[],
   warnings: string[],
@@ -317,7 +322,7 @@ function inspectFile(
 
 function guardExemptGrowth(base: string): void {
   const result = checkExemptGrowth(ROOT, base);
-  if (result.error) {
+  if (result.error !== undefined) {
     console.error(result.error);
     process.exit(2);
   }
@@ -331,7 +336,7 @@ function guardExemptGrowth(base: string): void {
 function main(): void {
   const allMode = process.argv.includes('--all');
   const context = loadContext(allMode);
-  if (context.error) {
+  if ('error' in context) {
     console.error(context.error);
     process.exit(2);
   }

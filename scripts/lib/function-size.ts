@@ -25,11 +25,9 @@ interface FunctionInfo extends FunctionSpan {
   length: number;
 }
 
-interface ParseResult {
-  ok: boolean;
-  functions?: FunctionInfo[];
-  error?: string;
-}
+type ParseResult =
+  | { ok: true; functions: FunctionInfo[]; error?: string }
+  | { ok: false; functions?: FunctionInfo[]; error: string };
 
 const FUNCTION_TYPES = new Set([
   'FunctionDeclaration',
@@ -50,7 +48,7 @@ function keyName(key: AstNode | undefined): string {
   return '';
 }
 
-function isFunctionNode(node: AstNode): boolean {
+function isFunctionNode(node: AstNode): node is AstNode & { loc: NonNullable<AstNode['loc']> } {
   return Boolean(node && FUNCTION_TYPES.has(node.type));
 }
 
@@ -131,7 +129,7 @@ export function parseFunctions(source: string, filePath: string): ParseResult {
       lastError = null;
       break;
     } catch (e) {
-      lastError = e;
+      lastError = e instanceof Error ? e : { message: String(e) };
     }
   }
   if (!isAstNode(ast)) {

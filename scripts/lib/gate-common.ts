@@ -24,30 +24,23 @@ export interface GitResult {
   status: number | null;
 }
 
-export interface BaseResult {
-  ok: boolean;
-  base?: string;
-  source?: string;
-  error?: string;
-}
+export type BaseResult =
+  | { ok: true; base: string; source: string; error?: string }
+  | { ok: false; base?: string; source?: string; error: string };
 
-export interface FileListResult {
-  ok: boolean;
-  files?: string[];
-  error?: string;
-}
+export type FileListResult =
+  { ok: true; files: string[]; error?: string } | { ok: false; files?: string[]; error: string };
 
-export interface BaseFileSetResult {
-  ok: boolean;
-  files?: Set<string>;
-  error?: string;
-}
+export type BaseFileSetResult =
+  | { ok: true; files: Set<string>; error?: string }
+  | { ok: false; files?: Set<string>; error: string };
 
-export interface RenameResult {
-  ok: boolean;
-  renames?: Map<string, string>;
-  error?: string;
-}
+export type RenameResult =
+  | { ok: true; renames: Map<string, string>; error?: string }
+  | { ok: false; renames?: Map<string, string>; error: string };
+
+export type JsonStrictResult<T> =
+  { ok: true; data: T; error?: string } | { ok: false; data?: T; error: string };
 
 export function toPosix(value: unknown): string {
   return String(value || '').replace(/\\/g, '/');
@@ -209,15 +202,14 @@ export function readJsonSafe<T>(file: string, fallback: T): T {
   }
 }
 
-export function readJsonStrict<T = unknown>(
-  file: string,
-): { ok: boolean; data?: T; error?: string } {
+export function readJsonStrict<T = unknown>(file: string): JsonStrictResult<T> {
   const text = readFileSafe(file);
   if (text === null) return { ok: false, error: `无法读取 ${file}` };
   try {
     return { ok: true, data: JSON.parse(text) };
   } catch (e) {
-    return { ok: false, error: `${file} JSON 非法：${e.message}` };
+    const message = e instanceof Error ? e.message : String(e);
+    return { ok: false, error: `${file} JSON 非法：${message}` };
   }
 }
 

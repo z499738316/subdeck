@@ -569,7 +569,7 @@ function buildVersionPayload(
     return { payload: { v: 1, kind, fixture: true, ai }, truncated: false };
   }
   const payload: VersionPayload = { v: 1, kind, fixture: true };
-  if (kind === 'rules') {
+  if (kind === 'rules' && meta) {
     payload.ruleType = meta.ruleType || 'proxy';
     payload.behavior = meta.behavior || 'classical';
     payload.format = meta.format || 'text';

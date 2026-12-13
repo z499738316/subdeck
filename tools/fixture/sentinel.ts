@@ -65,6 +65,6 @@ export function hasStrictSentinelPrefix(value: unknown): boolean {
   if (!text) return false;
   return STRICT_PATTERNS.some((pattern) => {
     const match = text.match(pattern);
-    return Boolean(match) && match[0].length > 0;
+    return Boolean(match && match[0].length > 0);
   });
 }

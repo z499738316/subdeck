@@ -286,7 +286,7 @@ function makeGenericName(state: ConsistencyState): (value: string) => string {
       const index = state.genericCounter++;
       state.genericNames.set(value, mapName(`generic-name:${index}`, value.length));
     }
-    return state.genericNames.get(value);
+    return state.genericNames.get(value) ?? '';
   };
 }
 
@@ -352,7 +352,7 @@ function makeSubscriptionApi(state: ConsistencyState): {
         token: mapToken(`subscription-token:${index}`),
       });
     }
-    return state.subscriptionNames.get(text).token;
+    return state.subscriptionNames.get(text)?.token ?? '';
   }
 
   function subscriptionName(name: unknown): string {
@@ -381,7 +381,7 @@ function makeRunApi(state: ConsistencyState): {
     if (!state.targetHashes.has(key)) {
       state.targetHashes.set(key, mapHash(`target-hash:${state.targetCounter++}`));
     }
-    return state.targetHashes.get(key);
+    return state.targetHashes.get(key) ?? '';
   }
 
   function bookRunId(value: unknown): string {
@@ -390,7 +390,7 @@ function makeRunApi(state: ConsistencyState): {
     if (!state.bookRunIds.has(text)) {
       state.bookRunIds.set(text, mapRunId(`book-run:${state.bookRunCounter++}`, 'brun'));
     }
-    return state.bookRunIds.get(text);
+    return state.bookRunIds.get(text) ?? '';
   }
 
   function tvRunId(value: unknown): string {
@@ -399,7 +399,7 @@ function makeRunApi(state: ConsistencyState): {
     if (!state.tvRunIds.has(text)) {
       state.tvRunIds.set(text, mapRunId(`tv-run:${state.tvRunCounter++}`, 'trun'));
     }
-    return state.tvRunIds.get(text);
+    return state.tvRunIds.get(text) ?? '';
   }
 
   return { targetHash, bookRunId, tvRunId };

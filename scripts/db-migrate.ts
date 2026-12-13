@@ -99,6 +99,7 @@ function main(argv: string[]): void {
     console.log(USAGE);
     return;
   }
+  if (!options.dataDir) throw new UsageError('缺少 --data-dir');
   assertDataDirAllowed(options.dataDir, options.allowDataRoot);
   if (options.migrationsDir !== undefined) {
     if (!path.isAbsolute(options.migrationsDir))

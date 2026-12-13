@@ -26,19 +26,20 @@ import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 type J = Record<string, unknown>;
+type Ns = string | null;
 type StageDef = { role: string; artifact: string; label: string; skippable: boolean };
-type Rejection = J & { from?: string; to?: string; reason?: string; at?: string };
+type Rejection = J & { from?: Ns; to?: Ns; reason?: Ns; at?: string };
 type Decision = J & { by?: string; decision?: string; at?: string };
-type Rework = J & { role?: string; from?: string; reason?: string; category?: string };
-type GateState = J & { command: string; last_status: string; last_at: string; attempts: J[] };
-type StageCore = { status: string; started_at?: string; started_at_ms?: number };
+type Rework = J & { role?: string; from?: Ns; reason?: string; category?: string };
+type GateState = J & { command: Ns; last_status: Ns; last_at: Ns; attempts: J[] };
+type StageCore = { status: string; started_at?: Ns; started_at_ms?: number | null };
 type StageFlags = { agent_runs?: number };
 type StageState = J & StageCore & StageFlags & StageText;
-type StageText = { reason?: string; interrupt_reason?: string; gate?: GateState };
+type StageText = { reason?: Ns; interrupt_reason?: Ns; gate?: GateState };
 type StateIds = { task: string; title: string; created_at: string; base_commit: string };
 type StateMid = { status: string; stages: Record<string, StageState> };
 type StateAgents = { agent_runs: Array<{ role?: string; at?: string; at_ms?: number }> };
-type StateRejections = { rejections: Rejection[]; pending_rejection: Rejection };
+type StateRejections = { rejections: Rejection[]; pending_rejection: Rejection | null };
 type StateDecisions = { decisions: Decision[]; rework?: Rework[] };
 type StateA = J & StateIds & StateMid;
 type State = StateA & StateAgents & StateRejections & StateDecisions;
@@ -50,19 +51,16 @@ type CF = { cancel?: boolean; running?: boolean; force?: boolean; json?: boolean
 type CliFlags = CB & CF;
 type Args = CliFlags & { [K in CliKey1 | CliKey2 | CliKey3]?: string };
 type GE = { command: string; timeoutSeconds: number };
-type ConfigResult = { error?: string; gates?: Record<string, GE> } & {
-  dir?: string;
-  file?: string;
-};
+type ConfigResult = { error?: string; gates?: Record<string, GE>; dir?: string; file?: string };
 type RunCore = { exitCode: number | null; timedOut: boolean; durationMs: number };
-type RE = { signal?: string; spawnError?: Error; outputTail: string[]; logError?: string };
+type RE = { signal?: string; spawnError?: Error; outputTail: string[]; logError?: Ns };
 type RunResult = RunCore & RE;
-type ExecCore = { status: string; command: string; exitCode: number | null; timedOut: boolean };
-type ExecTail = { logRel: string; outputTail: string[]; error: string };
+type ExecCore = { status: string; command: Ns; exitCode: number | null; timedOut: boolean };
+type ExecTail = { logRel: Ns; outputTail: string[]; error: Ns };
 type ExecResult = ExecCore & ExecTail & { durationMs: number };
 type GateCommandFields = { command: string; cwd: string; timeoutSeconds: number };
 type GateCommandInput = GateCommandFields & { env: NodeJS.ProcessEnv; logFile: string };
-type ResetOptions = { from?: string; reason?: string; category?: string };
+type ResetOptions = { from?: string | null; reason?: string; category?: string | null };
 type RiskCounts = { files: number; added: number; deleted: number };
 type RiskScope = RiskCounts & { highRisk: string[]; all: string[] };
 const PIPELINE_DIR =
@@ -148,7 +146,8 @@ function statePath(task: unknown): string {
   return path.join(taskDir(task), 'state.json');
 }
 function artifactPath(task: string, role: string): string {
-  return path.join(taskDir(task), stageOf(role).artifact);
+  const def = stageOf(role) ?? fail(`未知角色：${role}`);
+  return path.join(taskDir(task), def.artifact);
 }
 function currentPath(): string {
   return path.join(PIPELINE_DIR, 'current');
@@ -164,7 +163,7 @@ function readState(task: string): State {
   try {
     return JSON.parse(fs.readFileSync(statePath(task), 'utf8'));
   } catch (e) {
-    fail(`读取任务状态失败：${task}（${e.message}）`);
+    fail(`读取任务状态失败：${task}（${e instanceof Error ? e.message : String(e)}）`);
   }
 }
 function atomicWrite(file: string, text: string): void {
@@ -246,13 +245,13 @@ function readGateConfig(file: string): ConfigResult {
   try {
     text = fs.readFileSync(file, 'utf8');
   } catch (e) {
-    return { error: `${file}：无法读取配置（${e.message}）` };
+    return { error: `${file}：无法读取配置（${e instanceof Error ? e.message : String(e)}）` };
   }
   let data;
   try {
     data = JSON.parse(text);
   } catch (e) {
-    return { error: `${file}：JSON 非法（${e.message}）` };
+    return { error: `${file}：JSON 非法（${e instanceof Error ? e.message : String(e)}）` };
   }
   if (!data || typeof data !== 'object' || Array.isArray(data)) {
     return { error: `${file}：配置必须是 JSON 对象` };
@@ -376,7 +375,7 @@ function writeGateLog(file: string, text: string): string | null {
     fs.chmodSync(file, 0o600);
     return null;
   } catch (e) {
-    return e.message;
+    return e instanceof Error ? e.message : String(e);
   }
 }
 function gateLogStamp(date: Date): string {
@@ -401,15 +400,16 @@ function runGateCommand(input: GateCommandInput): Promise<RunResult> {
         stdio: ['ignore', 'pipe', 'pipe'],
       });
     } catch (e) {
-      resolve({ exitCode: null, timedOut: false, spawnError: e, durationMs: 0, outputTail: [] });
+      const spawnError = e instanceof Error ? e : new Error(String(e));
+      resolve({ exitCode: null, timedOut: false, spawnError, durationMs: 0, outputTail: [] });
       return;
     }
     const timer = setTimeout(() => {
       timedOut = true;
       killProcessGroup(child);
     }, timeoutSeconds * 1000);
-    child.stdout.on('data', (chunk) => tail.push(chunk.toString('utf8')));
-    child.stderr.on('data', (chunk) => tail.push(chunk.toString('utf8')));
+    child.stdout?.on('data', (chunk) => tail.push(chunk.toString('utf8')));
+    child.stderr?.on('data', (chunk) => tail.push(chunk.toString('utf8')));
     child.on('error', (e) => {
       spawnError = e;
     });
@@ -424,9 +424,9 @@ function runGateCommand(input: GateCommandInput): Promise<RunResult> {
       );
       resolve({
         exitCode: code,
-        signal,
+        signal: signal ?? undefined,
         timedOut,
-        spawnError,
+        spawnError: spawnError ?? undefined,
         durationMs: Date.now() - startedMs,
         outputTail,
         logError,
@@ -453,7 +453,7 @@ async function executeGate(role: string, task: string, state: State): Promise<Ex
       error: parsed.error,
     };
   }
-  const entry = parsed.gates[role];
+  const entry = parsed.gates?.[role];
   if (!entry) return null;
   const env = {
     ...process.env,
@@ -464,7 +464,7 @@ async function executeGate(role: string, task: string, state: State): Promise<Ex
   };
   const run = await runGateCommand({
     command: entry.command,
-    cwd: parsed.dir,
+    cwd: parsed.dir ?? process.cwd(),
     timeoutSeconds: entry.timeoutSeconds,
     env,
     logFile,
@@ -488,9 +488,7 @@ async function executeGate(role: string, task: string, state: State): Promise<Ex
   };
 }
 function recordGateAttempt(st: StageState, result: ExecResult): void {
-  if (!st.gate) {
-    st.gate = { command: result.command, last_status: null, last_at: null, attempts: [] };
-  }
+  st.gate ??= { command: result.command, last_status: null, last_at: null, attempts: [] };
   st.gate.command = result.command;
   st.gate.last_status = result.status;
   st.gate.last_at = now();
@@ -911,7 +909,7 @@ if (cmd === 'init') {
     try {
       request = fs.readFileSync(argv.requestFile, 'utf8');
     } catch (e) {
-      fail(`读取需求文件失败：${e.message}`);
+      fail(`读取需求文件失败：${e instanceof Error ? e.message : String(e)}`);
     }
   }
   atomicWrite(path.join(taskDir(id), '00-request.md'), buildRequestTemplate(title, request));
@@ -971,8 +969,8 @@ if (cmd === 'start') {
   if (state.pending_rejection) {
     const p = state.pending_rejection;
     fail(
-      `有待发送的打回消息：${ROLE_LABEL[p.from]} -> ${ROLE_LABEL[p.to]}。\n` +
-        `先让 ${ROLE_LABEL[p.from]} 用 feishu-role --reject 发群，或运行 feishu-pipeline reject --cancel。`,
+      `有待发送的打回消息：${ROLE_LABEL[p.from ?? '']} -> ${ROLE_LABEL[p.to ?? '']}。\n` +
+        `先让 ${ROLE_LABEL[p.from ?? '']} 用 feishu-role --reject 发群，或运行 feishu-pipeline reject --cancel。`,
     );
   }
   const st = state.stages[role];
@@ -1271,7 +1269,7 @@ if (cmd === 'interrupt') {
 if (cmd === 'skip') {
   const role = normalizeRole(argv._[1]);
   if (!role || role === 'assistant') fail('skip 需要角色：product/ui/dev/test/deploy');
-  const stage = stageOf(role);
+  const stage = stageOf(role) ?? fail(`未知角色：${role}`);
   if (!stage.skippable) fail(`${ROLE_LABEL[role]} 阶段不可跳过。`);
   const reason = String(argv.reason || '').trim();
   if (!reason) fail('skip 必须写 --reason "原因"。');
@@ -1322,7 +1320,7 @@ if (cmd === 'reject') {
     if (rec) rec.canceled_at = now();
     state.pending_rejection = null;
     writeState(task, state);
-    console.log(`已取消待发送打回：${ROLE_LABEL[p.from]} -> ${ROLE_LABEL[p.to]}`);
+    console.log(`已取消待发送打回：${ROLE_LABEL[p.from ?? '']} -> ${ROLE_LABEL[p.to ?? '']}`);
     process.exit(0);
   }
   const from = normalizeRole(argv.from);
@@ -1337,7 +1335,7 @@ if (cmd === 'reject') {
   if (state.pending_rejection) {
     const p = state.pending_rejection;
     fail(
-      `已有待发送打回：${ROLE_LABEL[p.from]} -> ${ROLE_LABEL[p.to]}。先发送或 reject --cancel。`,
+      `已有待发送打回：${ROLE_LABEL[p.from ?? '']} -> ${ROLE_LABEL[p.to ?? '']}。先发送或 reject --cancel。`,
     );
   }
   if (state.status !== 'active') fail('任务未处于 active，不能打回。');
@@ -1368,6 +1366,8 @@ if (cmd === 'reject') {
     `${String(round).padStart(2, '0')}-${from}-to-${to}.md`,
   );
   const recordAbs = path.join(taskDir(task), recordRel);
+  const fromDef = stageOf(from) ?? fail('打回阶段不存在');
+  const toDef = stageOf(to) ?? fail('打回阶段不存在');
   atomicWrite(
     recordAbs,
     `# 打回记录 ${round}
@@ -1380,8 +1380,8 @@ if (cmd === 'reject') {
 
 ## 相关产物
 
-- ${stageOf(to).artifact}（被打回）
-- ${stageOf(from).artifact}（打回意见）
+- ${toDef.artifact}（被打回）
+- ${fromDef.artifact}（打回意见）
 `,
   );
   const rejection: Rejection = { from, to, reason, round, at: now(), record: recordRel };
@@ -1422,7 +1422,7 @@ if (cmd === 'decide') {
 - 任务：${task}「${state.title}」
 - 裁决人：${by === 'user' ? '用户' : '助理'}
 - 时间：${now()}
-- 关联打回：${related ? `${ROLE_LABEL[related.from]} -> ${ROLE_LABEL[related.to]}（${related.reason}）` : '无'}
+- 关联打回：${related ? `${ROLE_LABEL[related.from ?? '']} -> ${ROLE_LABEL[related.to ?? '']}（${related.reason}）` : '无'}
 - 下一步重做：${reworkRole ? ROLE_LABEL[reworkRole] : '无'}
 
 ## 裁决
@@ -1486,7 +1486,7 @@ if (cmd === 'status') {
   if (state.pending_rejection) {
     const p = state.pending_rejection;
     console.log(
-      `待发送打回：${ROLE_LABEL[p.from]} -> ${ROLE_LABEL[p.to]}（第 ${p.round} 次）：${p.reason}`,
+      `待发送打回：${ROLE_LABEL[p.from ?? '']} -> ${ROLE_LABEL[p.to ?? '']}（第 ${p.round} 次）：${p.reason}`,
     );
   }
   if (state.rejections?.length) {
@@ -1496,7 +1496,7 @@ if (cmd === 'status') {
       if (r.canceled_at) tail = '（已取消）';
       else if (r.resolved_at) tail = '（已裁决）';
       console.log(
-        `- ${r.at} 第 ${r.round} 次 ${ROLE_LABEL[r.from]} -> ${ROLE_LABEL[r.to]}: ${r.reason}${tail}`,
+        `- ${r.at} 第 ${r.round} 次 ${ROLE_LABEL[r.from ?? '']} -> ${ROLE_LABEL[r.to ?? '']}: ${r.reason}${tail}`,
       );
     }
   }
@@ -1510,7 +1510,7 @@ if (cmd === 'status') {
     console.log('返工记录：');
     for (const r of state.rework) {
       console.log(
-        `- ${r.at} ${ROLE_LABEL[r.role]}${r.from ? `（来自 ${ROLE_LABEL[r.from] || r.from}）` : ''}：${r.reason}`,
+        `- ${r.at} ${ROLE_LABEL[r.role ?? '']}${r.from ? `（来自 ${ROLE_LABEL[r.from] || r.from}）` : ''}：${r.reason}`,
       );
     }
   }
@@ -1522,7 +1522,7 @@ if (cmd === 'close') {
   if (state.pending_rejection) {
     const p = state.pending_rejection;
     fail(
-      `有待发送的打回消息：${ROLE_LABEL[p.from]} -> ${ROLE_LABEL[p.to]}。\n` +
+      `有待发送的打回消息：${ROLE_LABEL[p.from ?? '']} -> ${ROLE_LABEL[p.to ?? '']}。\n` +
         `先发送或运行 feishu-pipeline reject --cancel --task ${task} 再关闭。`,
     );
   }

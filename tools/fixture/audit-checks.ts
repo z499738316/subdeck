@@ -23,6 +23,12 @@ export interface AuditDeps {
   [key: string]: unknown;
 }
 
+export type ResolvedAuditDeps = AuditDeps & {
+  gitIgnored: () => number | null;
+  gitStatusShort: () => string | null;
+  listToolTmpDirs: () => string[];
+};
+
 interface ManifestCheck {
   ok: boolean;
   fields: Record<string, unknown>;
@@ -72,9 +78,9 @@ export function checkRowCounts(
 ): { ok: boolean; row_counts: Record<string, number>; mismatched: string[] } {
   const actual: Record<string, number> = {};
   for (const table of TABLE_NAMES) {
-    actual[table] = Number(
-      db.prepare(`SELECT COUNT(*) AS n FROM "${table.replace(/"/g, '""')}"`).get().n,
-    );
+    const row = db.prepare(`SELECT COUNT(*) AS n FROM "${table.replace(/"/g, '""')}"`).get();
+    if (!row) throw new Error(`无法读取表 ${table} 的行数`);
+    actual[table] = Number(row.n);
   }
   const recorded = manifest?.output?.db?.row_counts || null;
   const mismatched = recorded
@@ -327,7 +333,7 @@ export function checkPermissions({ dbPath, manifestPath, outDir, manifest }: Per
   };
 }
 
-export function checkGit(deps: AuditDeps): {
+export function checkGit(deps: ResolvedAuditDeps): {
   ok: boolean;
   ignored: boolean;
   status_clean: boolean;
@@ -354,7 +360,7 @@ function readSiblingDirs(parent: string, base: string): string[] {
 }
 
 export function checkTmpDirs(
-  deps: AuditDeps,
+  deps: ResolvedAuditDeps,
   outDir: string,
 ): { ok: boolean; tools: number; siblings: number } {
   const dirs = deps.listToolTmpDirs();

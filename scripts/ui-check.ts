@@ -94,7 +94,7 @@ function runPlaywright(owned: OwnedDirs): Promise<PlaywrightResult> {
     process.once('SIGINT', forward);
     process.once('SIGTERM', forward);
     child.on('error', (error) => resolve({ code: -1, error: error.message }));
-    child.on('exit', (code, signal) => resolve({ code: code ?? -1, signal }));
+    child.on('exit', (code, signal) => resolve({ code: code ?? -1, signal: signal ?? undefined }));
   });
 }
 
@@ -212,7 +212,8 @@ async function main(): Promise<number> {
     try {
       combos = loadCombos(owned.report);
     } catch (error) {
-      return fail(`报告缺失或不完整：${error.message}`, elapsed());
+      const message = error instanceof Error ? error.message : String(error);
+      return fail(`报告缺失或不完整：${message}`, elapsed());
     }
     return report(combos, elapsed()) > 0 ? 1 : 0;
   } finally {

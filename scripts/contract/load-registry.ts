@@ -81,6 +81,14 @@ function registerTypeScriptResolution() {
   });
 }
 
+function errorReason(error: unknown): string {
+  if (typeof error === 'object' && error !== null) {
+    if ('code' in error && error.code) return String(error.code);
+    if ('message' in error && error.message) return String(error.message);
+  }
+  return '未知错误';
+}
+
 export async function loadContractRegistry(
   root: string = process.cwd(),
 ): Promise<ContractRegistry> {
@@ -91,7 +99,7 @@ export async function loadContractRegistry(
   try {
     module = await import(pathToFileURL(file).href);
   } catch (error) {
-    const reason = error?.code || error?.message || '未知错误';
+    const reason = errorReason(error);
     throw new Error(`无法加载契约 registry ${relative}：${reason}`, { cause: error });
   }
   if (

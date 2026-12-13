@@ -32,9 +32,9 @@ export interface FixtureVerifyResult {
 export function collectRowCounts(db: Database): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const table of TABLE_NAMES) {
-    counts[table] = Number(
-      db.prepare(`SELECT COUNT(*) AS n FROM "${table.replace(/"/g, '""')}"`).get().n,
-    );
+    const row = db.prepare(`SELECT COUNT(*) AS n FROM "${table.replace(/"/g, '""')}"`).get();
+    if (!row) throw new Error(`无法读取表 ${table} 的行数`);
+    counts[table] = Number(row.n);
   }
   return counts;
 }

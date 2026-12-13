@@ -168,5 +168,5 @@ function main() {
 try {
   main();
 } catch (error) {
-  fail(`执行失败：${error.message}`);
+  fail(`执行失败：${error instanceof Error ? error.message : String(error)}`);
 }

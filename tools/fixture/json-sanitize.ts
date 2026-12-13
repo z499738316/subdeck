@@ -377,7 +377,9 @@ function sanitizeArgument(value: string, seed: string): string {
 function sanitizeKnownName(value: string, seed: string, ctx: SanitizerContext): string {
   const text = String(value ?? '');
   if (!text) return text;
-  return ctx.consistency.mapKnownName(text, seed);
+  const consistency = ctx.consistency;
+  if (!consistency) throw new Error('脱敏上下文缺少 consistency');
+  return consistency.mapKnownName(text, seed);
 }
 
 // 头文本按 `Name: value` 逐行脱敏：敏感头/UA/其他头都替换成固定哨兵，
@@ -624,9 +626,10 @@ export function sanitizeJsonValue(
   ctx?: SanitizerContext,
   parentKey = '',
 ): unknown {
+  const context = ctx ?? {};
   if (value === null || value === undefined) return value;
   if (typeof value === 'boolean') return value;
-  if (typeof value === 'number') return sanitizeNumber(value, parentKey, seed, ctx);
+  if (typeof value === 'number') return sanitizeNumber(value, parentKey, seed, context);
   if (Array.isArray(value)) {
     return value.map((item, index) => sanitizeJsonValue(item, `${seed}:${index}`, ctx, parentKey));
   }
@@ -640,19 +643,19 @@ export function sanitizeJsonValue(
     for (const [key, item] of Object.entries(value)) {
       const normalized = normalizeKey(key);
       if (QUERY_KEY_RE.test(normalized)) {
-        out[key] = sanitizeQueryObject(item, `${seed}:${key}`, ctx);
+        out[key] = sanitizeQueryObject(item, `${seed}:${key}`, context);
         continue;
       }
       if (MODEL_IDS_RE.test(key)) {
-        out[key] = sanitizeModelIds(item, `${seed}:${key}`, ctx);
+        out[key] = sanitizeModelIds(item, `${seed}:${key}`, context);
         continue;
       }
       if (normalized === MODEL_WEIGHTS_KEY) {
-        out[key] = sanitizeModelWeights(item, `${seed}:${key}`, ctx);
+        out[key] = sanitizeModelWeights(item, `${seed}:${key}`, context);
         continue;
       }
       if (ID_KEYS.has(normalized)) {
-        out[key] = sanitizeIdValue(item, key, `${seed}:${key}`, ctx);
+        out[key] = sanitizeIdValue(item, key, `${seed}:${key}`, context);
         continue;
       }
       if (HOST_KEY_RE.test(key) && typeof item === 'string') {
@@ -672,7 +675,7 @@ export function sanitizeJsonValue(
     return out;
   }
   if (typeof value === 'string') {
-    return sanitizeString(value, parentKey, seed, ctx, '');
+    return sanitizeString(value, parentKey, seed, context, '');
   }
   return value;
 }

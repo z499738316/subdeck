@@ -457,6 +457,7 @@ function scanHeaderJsonText(text: string, scan: ScanCounts): boolean {
   const stack: Array<{ value: unknown; key: string }> = [{ value: parsed, key: '' }];
   while (stack.length) {
     const node = stack.pop();
+    if (node === undefined) break;
     const value = node.value;
     if (Array.isArray(value)) {
       for (let index = value.length - 1; index >= 0; index -= 1) {
@@ -525,6 +526,7 @@ function scanParsedJson(
   ];
   while (stack.length) {
     const node = stack.pop();
+    if (node === undefined) break;
     if (Array.isArray(node.value)) {
       for (let index = node.value.length - 1; index >= 0; index -= 1) {
         stack.push({ value: node.value[index], key: node.key, sensitive: node.sensitive });

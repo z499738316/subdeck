@@ -29,17 +29,12 @@ export const RULE_NAME = 'no-new-js';
 
 const SCRIPT = fileURLToPath(import.meta.url);
 
-interface GitPathsResult {
-  ok: boolean;
-  files?: string[];
-  error?: string;
-}
+type GitPathsResult =
+  { ok: true; files: string[]; error?: string } | { ok: false; files?: string[]; error: string };
 
-interface NewJsResult {
-  ok: boolean;
-  violations?: string[];
-  error?: string;
-}
+type NewJsResult =
+  | { ok: true; violations: string[]; error?: string }
+  | { ok: false; violations?: string[]; error: string };
 
 interface FindNewBusinessJsOptions {
   cwd?: string;
@@ -123,7 +118,7 @@ function scanFilesystem(cwd: string): string[] {
 export function resolveBaseline(
   cwd: string,
   env: NodeJS.ProcessEnv = process.env,
-): { ok: boolean; ref: string; baseline?: string } {
+): { ok: true; ref: string; baseline: string } | { ok: false; ref: string; baseline?: string } {
   const envRef = String(env[BASELINE_ENV] || '').trim();
   const ref = envRef || MIGRATION_BASELINE;
   const verify = runGit(cwd, ['rev-parse', '--verify', `${ref}^{commit}`]);

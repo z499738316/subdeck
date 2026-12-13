@@ -975,8 +975,8 @@ function scanOutputColumns(outputDb: Database, matchers: Matchers) {
         forEachEqualityValue(table, column, raw, (leaf) => {
           const hits = matchTokens(leaf, matchers);
           if (!hits.size) return;
-          if (!locations.has(key)) locations.set(key, new Set());
-          const set = locations.get(key);
+          const set = locations.get(key) ?? new Set<string>();
+          if (!locations.has(key)) locations.set(key, set);
           for (const hit of hits) set.add(hit);
         });
       }

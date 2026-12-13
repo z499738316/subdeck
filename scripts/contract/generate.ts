@@ -230,9 +230,12 @@ function renderSingleType(schema: ContractSchema, type: string | undefined): str
   }
 }
 
-function renderType(schema: ContractSchema): string {
+function renderType(schema: ContractSchema | undefined): string {
   if (!schema || typeof schema !== 'object') return 'unknown';
-  if (schema.$ref) return schema.$ref.split('/').at(-1);
+  if (schema.$ref) {
+    const parts = schema.$ref.split('/');
+    return parts[parts.length - 1];
+  }
   if (Object.hasOwn(schema, 'const')) return renderLiteral(schema.const);
   if (Array.isArray(schema.enum)) return schema.enum.map(renderLiteral).join(' | ');
   if (Array.isArray(schema.type)) {

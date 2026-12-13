@@ -100,7 +100,7 @@ function finalizeGateTest({
   }
   const rel = fromCwd(cwd, file);
   writeGateTestRecord(recordPath || gateTestRecordPath(cwd), after, rel);
-  log(`[gate:test] 通过，已记录复用指纹（HEAD ${after.head.slice(0, 7)}，日志 ${rel}）`);
+  log(`[gate:test] 通过，已记录复用指纹（HEAD ${after.head?.slice(0, 7)}，日志 ${rel}）`);
   return 0;
 }
 

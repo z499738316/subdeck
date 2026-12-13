@@ -8,7 +8,10 @@ export const WEB_PREFIX = 'web/';
 export const UI_IGNORED_PATHS = new Set(['web/src/lib/contracts/generated.ts']);
 const MAX_GIT_OUTPUT = 64 * 1024 * 1024;
 
-function listPaths(cwd: string, args: string[]): { ok: boolean; paths?: string[]; error?: string } {
+function listPaths(
+  cwd: string,
+  args: string[],
+): { ok: true; paths: string[]; error?: string } | { ok: false; paths?: string[]; error: string } {
   const result = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: MAX_GIT_OUTPUT });
   if (result.error || result.status !== 0) {
     const detail = result.error ? result.error.message : String(result.stderr || '').trim();
@@ -36,7 +39,9 @@ export function detectWebChanges({
 }: {
   cwd: string;
   env?: NodeJS.ProcessEnv;
-}): { ok: boolean; base?: string; source?: string; files?: string[]; error?: string } {
+}):
+  | { ok: true; base: string; source: string; files: string[]; error?: string }
+  | { ok: false; base?: string; source?: string; files?: string[]; error: string } {
   const base = resolveGateBase(cwd, env);
   if (!base.ok) return { ok: false, error: base.error };
   const files = new Set<string>();

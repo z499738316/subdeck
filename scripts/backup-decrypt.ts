@@ -73,6 +73,13 @@ function fail(message: string): void {
   process.exitCode = 1;
 }
 
+function errorMessage(err: unknown): string {
+  if (typeof err === 'object' && err !== null && 'message' in err && err.message) {
+    return String(err.message);
+  }
+  return '解密失败';
+}
+
 function usage(): void {
   process.stdout.write(
     '用法：node scripts/backup-decrypt.js <备份包.tar.gz.enc> <新建输出目录>\n' +
@@ -120,7 +127,8 @@ function readHidden(prompt: string): Promise<string> {
 
 async function resolvePassphrase(): Promise<string> {
   const inspected = inspectPassphrase(process.env);
-  if (inspected.status === 'configured') return inspected.value;
+  if (inspected.status === 'configured' && typeof inspected.value === 'string')
+    return inspected.value;
   if (inspected.status === 'invalid') throw new Error('加密口令不满足要求（12–128 字符）');
   const entered = await readHidden('请输入加密口令：');
   const recheck = inspectPassphrase({ [PASSPHRASE_ENV]: entered });
@@ -179,7 +187,7 @@ function isCleanableTemp(dir: string, name: string): boolean {
  * （启动时清理上次崩溃残留），其余一律拒绝且不覆盖。
  */
 export function prepareOutputDir(outputDir: string): { adopted: boolean } {
-  let stat: fs.Stats;
+  let stat: fs.Stats | null;
   try {
     stat = fs.lstatSync(outputDir);
   } catch {
@@ -287,15 +295,23 @@ async function extractEntries(
   return { tempNames, hashes };
 }
 
+function requireTempFile(tempNames: Map<string, string>, name: string): string {
+  const file = tempNames.get(name);
+  if (!file) throw new Error('备份包缺少必要文件');
+  return file;
+}
+
 function verifyBundle({ tempNames, hashes }: RestoreEntries): BundleManifest {
   for (const required of ['subdeck.db', 'manifest.json', 'SHA256SUMS']) {
     if (!tempNames.has(required)) throw new Error('备份包缺少必要文件');
   }
-  const manifest = JSON.parse(fs.readFileSync(tempNames.get('manifest.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(requireTempFile(tempNames, 'manifest.json'), 'utf8'));
   if (manifest?.schema !== 'subdeck.backup' || manifest?.integrity?.integrity !== 'ok') {
     throw new Error('备份清单校验失败');
   }
-  const checksums = parseChecksums(fs.readFileSync(tempNames.get('SHA256SUMS'), 'utf8'));
+  const checksums = parseChecksums(
+    fs.readFileSync(requireTempFile(tempNames, 'SHA256SUMS'), 'utf8'),
+  );
   for (const [name, expected] of checksums) {
     if (!BUNDLE_ENTRIES.includes(name)) throw new Error('校验清单包含未知条目');
     if (!tempNames.has(name)) throw new Error('校验清单引用了缺失文件');
@@ -308,7 +324,7 @@ function verifyBundle({ tempNames, hashes }: RestoreEntries): BundleManifest {
 }
 
 function verifyDatabase({ tempNames }: { tempNames: Map<string, string> }): void {
-  const dbPath = tempNames.get('subdeck.db');
+  const dbPath = requireTempFile(tempNames, 'subdeck.db');
   const db = new Database(dbPath, { readOnly: true });
   try {
     const integrity = db
@@ -416,7 +432,7 @@ async function main(): Promise<void> {
     } else if (err instanceof TarArchiveError) {
       fail('备份包结构校验失败');
     } else {
-      fail(String(err?.message || '解密失败'));
+      fail(errorMessage(err));
     }
   } finally {
     registry.cleanup();

@@ -51,7 +51,7 @@ const CONFIG_KEY = /(?:^|[\s,{])["']?([@A-Za-z0-9_./\\-]+)["']?\s*:/g;
 function normalizeRuleName(raw: string): string {
   const trimmed = raw.trim();
   const match = QUOTED_RULE_NAME.exec(trimmed);
-  return match ? match.groups.ruleId : trimmed;
+  return match ? (match.groups?.ruleId ?? trimmed) : trimmed;
 }
 
 // 受保护：两条核心规则（含带插件前缀的写法）+ 全部 jsx-a11y/*；大小写敏感。

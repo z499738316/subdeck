@@ -20,7 +20,7 @@ import {
   checkTmpDirs,
   checkUndeclared,
 } from './fixture/audit-checks.ts';
-import type { AuditDeps, ManifestBindingInput } from './fixture/audit-checks.ts';
+import type { AuditDeps, ManifestBindingInput, ResolvedAuditDeps } from './fixture/audit-checks.ts';
 import {
   auditAiEndpoints,
   auditFixtureShapes,
@@ -186,7 +186,7 @@ function readManifest(manifestPath: string, required: boolean): FixtureManifest 
   }
 }
 
-function buildDeps(options: AuditOptions, outDir: string, dbPath: string): AuditDeps {
+function buildDeps(options: AuditOptions, outDir: string, dbPath: string): ResolvedAuditDeps {
   const cwd = path.dirname(outDir);
   const injected: AuditDeps = options.deps || {};
   return {
@@ -197,7 +197,7 @@ function buildDeps(options: AuditOptions, outDir: string, dbPath: string): Audit
 }
 
 function collect(
-  deps: AuditDeps,
+  deps: ResolvedAuditDeps,
   outDir: string,
 ): {
   git: ReturnType<typeof checkGit>;
@@ -244,7 +244,7 @@ function buildChecks(
     manifestPath: string;
     outDir: string;
     manifest: FixtureManifest | null;
-    deps: AuditDeps;
+    deps: ResolvedAuditDeps;
     allowManifestOutside: boolean;
   },
 ): { checks: ReturnType<typeof assembleChecks>; unknownKeys: AggregatedKey[] } {

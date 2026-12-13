@@ -63,7 +63,7 @@ export interface PipelineMetrics {
 }
 
 function quantile(values: Array<number | null>, p: number): number | null {
-  const a = values.filter((v) => Number.isFinite(v)).sort((x, y) => x - y);
+  const a = values.filter((v): v is number => Number.isFinite(v)).sort((x, y) => x - y);
   if (!a.length) return null;
   return a[Math.min(a.length - 1, Math.round(p * (a.length - 1)))];
 }
@@ -111,7 +111,7 @@ export function collectMetrics(
     .readdirSync(dir)
     .filter((n) => /^\d{14}-/.test(n))
     .map((n) => readTask(dir, n))
-    .filter(Boolean)
+    .filter((t): t is TaskMetrics => t !== null)
     .sort((a, b) => (a.created < b.created ? -1 : 1))
     .slice(-last);
   const closed = tasks.filter((t) => t.closed);

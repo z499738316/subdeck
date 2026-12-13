@@ -278,7 +278,7 @@ export function sensitivePathViolations(files: string[]): SensitivePathViolation
 }
 
 export function main(): number {
-  let temp: string;
+  let temp: string | null = null;
   try {
     const manifest = loadManifest();
     const tracked = listTrackedFiles();
@@ -327,7 +327,7 @@ export function main(): number {
     console.log(formatScanSummary({ scanned, hits: hits.length, exportFailures }));
     return hits.length === 0 && errors === 0 ? 0 : 1;
   } catch (error) {
-    console.error(`[public:check] ${error.message}`);
+    console.error(`[public:check] ${error instanceof Error ? error.message : String(error)}`);
     console.log(formatScanSummary({ scanned: 0, hits: 1, exportFailures: 1 }));
     return 1;
   } finally {

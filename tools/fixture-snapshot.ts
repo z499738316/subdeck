@@ -122,7 +122,10 @@ export class FixtureError extends Error {
   }
 }
 
-function safePath(raw: string, options: { label: string; mustExist?: boolean }): string {
+function safePath(
+  raw: string | undefined,
+  options: { label: string; mustExist?: boolean },
+): string {
   try {
     return resolveSafePath(raw, options);
   } catch (err) {
@@ -190,7 +193,8 @@ function moveDirectory(source: string, target: string): void {
     fs.renameSync(source, target);
     return;
   } catch (err) {
-    if (err.code !== 'EXDEV') throw err;
+    const code = typeof err === 'object' && err !== null && 'code' in err ? err.code : undefined;
+    if (code !== 'EXDEV') throw err;
   }
   fs.cpSync(source, target, { recursive: true });
   fs.rmSync(source, { recursive: true, force: true });
@@ -462,7 +466,8 @@ function runFixtureBuild(ctx: FixtureBuildContext): GeneratedFixture {
   try {
     sourceRowCounts = precheckSource(sourceDb);
   } catch (err) {
-    throw err instanceof FixtureError ? err : new FixtureError(err.message, EXIT_USAGE);
+    const message = err instanceof Error ? err.message : String(err);
+    throw err instanceof FixtureError ? err : new FixtureError(message, EXIT_USAGE);
   }
   const staging = createToolTmpDir('staging');
   ctx.staging = staging;
@@ -547,7 +552,8 @@ function main(argv: string[]): number {
     return EXIT_OK;
   } catch (err) {
     const code = err instanceof FixtureError ? err.exitCode : EXIT_USAGE;
-    process.stderr.write(`fixture-snapshot: ${err.message}\n`);
+    const message = err instanceof Error ? err.message : String(err);
+    process.stderr.write(`fixture-snapshot: ${message}\n`);
     return code;
   }
 }

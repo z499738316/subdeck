@@ -25,6 +25,23 @@ function assertScriptsTypecheckContract(pkgScripts: Record<string, string>): voi
   assert.equal(scriptsConfig.extends, './tsconfig.base.json');
   assert.equal(scriptsConfig.compilerOptions.noEmit, true);
   assert.equal(scriptsConfig.compilerOptions.allowImportingTsExtensions, true);
+  // 批次 10i：scripts program 显式开启 strict 家族并 allowJs:false（checkJs 在 allowJs:false 下无效）。
+  for (const key of [
+    'strict',
+    'strictNullChecks',
+    'strictFunctionTypes',
+    'strictBindCallApply',
+    'strictPropertyInitialization',
+    'noImplicitThis',
+    'useUnknownInCatchVariables',
+    'noImplicitAny',
+  ])
+    assert.equal(
+      scriptsConfig.compilerOptions[key],
+      true,
+      `tsconfig.scripts compilerOptions.${key} 应为 true`,
+    );
+  assert.equal(scriptsConfig.compilerOptions.allowJs, false, '批次 10i 起 allowJs:false');
   assert.ok(scriptsConfig.include.includes('scripts/**/*.ts'));
   assert.ok(!scriptsConfig.include.includes('scripts/**/*.js'));
   assert.ok(!scriptsConfig.include.includes('scripts/**/*.mjs'));

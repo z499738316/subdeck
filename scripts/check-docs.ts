@@ -236,13 +236,13 @@ function cssBlock(text: string, selector: string, from = 0): string | null {
   }
   return null;
 }
-const decls = (block: string): Record<string, string> =>
+const decls = (block: string | null | undefined): Record<string, string> =>
   block
     ? Object.fromEntries(
         [...block.matchAll(/(--[\w-]+)\s*:\s*([\s\S]*?);/g)].map((m) => [m[1], m[2].trim()]),
       )
     : {};
-const norm = (v: string) =>
+const norm = (v: string | null) =>
   String(v).replace(/\s+/g, '').replace(/["']/g, '').replace(/0\./g, '.').replace(/px/g, '');
 function themeMap(text: string): Record<string, ThemeEntry> {
   const out: Record<string, ThemeEntry> = {};
@@ -254,8 +254,8 @@ function themeMap(text: string): Record<string, ThemeEntry> {
 const expect = (
   add: AddFinding,
   token: string,
-  actual: string,
-  expected: string,
+  actual: string | null | undefined,
+  expected: string | null | undefined,
   label: string,
 ): void => {
   if (actual === undefined) add('error', 'D015', 'DESIGN.md', 1, `${label} 缺少 ${token}`);
@@ -352,10 +352,12 @@ function checkFrontmatter(files: string[], base: string, add: AddFinding): void 
       if (!data[key]) add('error', 'D002', r, 1, `frontmatter 缺少 ${key}`);
     if (data.updated && !/^\d{4}-\d{2}-\d{2}$/.test(data.updated))
       add('error', 'D002', r, 1, `updated 不是 ISO 日期：${data.updated}`);
-    if (!['current', 'draft', 'archived', 'deprecated'].includes(data.status))
+    if (!['current', 'draft', 'archived', 'deprecated'].includes(data.status ?? ''))
       add('error', 'D002', r, 1, `status 非法：${data.status}`);
     if (data.status !== 'current') continue;
-    const list = [data.canonical_for].flat().filter(Boolean);
+    const list = [data.canonical_for]
+      .flat()
+      .filter((topic): topic is string => typeof topic === 'string' && topic !== '');
     if (!list.length) add('error', 'D002', r, 1, 'current 文档缺少 canonical_for');
     for (const topic of list)
       if (topics.has(topic))
@@ -395,7 +397,7 @@ function checkLinks(files: string[], base: string, add: AddFinding): void {
     const text = fs.readFileSync(file, 'utf8');
     const data = frontmatter(text);
     const current =
-      r.startsWith('docs/') && data && !['archived', 'deprecated'].includes(data.status);
+      r.startsWith('docs/') && data && !['archived', 'deprecated'].includes(data.status ?? '');
     for (const m of stripCode(text).matchAll(/!?\[[^\]]*\]\(([^)]+)\)/g)) {
       const raw = m[1].trim();
       if (isExternal(raw)) {
@@ -428,7 +430,7 @@ function checkStalePaths(files: string[], base: string, add: AddFinding): void {
     if (r === 'CHANGELOG.md' || SKIP.has(r)) continue;
     const text = fs.readFileSync(file, 'utf8');
     const data = frontmatter(text);
-    if (data && ['archived', 'deprecated'].includes(data.status)) continue;
+    if (data && ['archived', 'deprecated'].includes(data.status ?? '')) continue;
     for (const line of text.split('\n')) {
       if (line.includes(STALE_ALLOW)) continue;
       for (const stale of STALE_PATHS) {
@@ -513,7 +515,7 @@ function checkVersion(base: string, add: AddFinding): void {
   );
   if (!m) return add('error', 'D013', 'README.md', 1, '未找到“当前版本”');
   const msg = `README 版本 ${m[1]} != package.json ${pkg.version}`;
-  if (m[1] !== pkg.version) add('error', 'D013', 'README.md', lineOf(text, m.index), msg);
+  if (m[1] !== pkg.version) add('error', 'D013', 'README.md', lineOf(text, m.index ?? 0), msg);
 }
 function checkEnglishVersion(base: string, add: AddFinding): void {
   const pkgFile = path.join(base, 'package.json');
@@ -526,7 +528,7 @@ function checkEnglishVersion(base: string, add: AddFinding): void {
   );
   if (!m) return add('error', 'D018', 'README.en.md', 1, '未找到 “Current version”');
   const msg = `README.en 版本 ${m[1]} != package.json ${pkg.version}`;
-  if (m[1] !== pkg.version) add('error', 'D018', 'README.en.md', lineOf(text, m.index), msg);
+  if (m[1] !== pkg.version) add('error', 'D018', 'README.en.md', lineOf(text, m.index ?? 0), msg);
 }
 export function checkDocs(root = process.cwd(), options: { designTokens?: boolean } = {}) {
   const findings: Finding[] = [];

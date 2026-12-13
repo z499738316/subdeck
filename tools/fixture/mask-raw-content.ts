@@ -622,17 +622,17 @@ function sanitizeBlockLines(
     if (line.trim()) {
       if (line.trim().startsWith('#')) {
         countComment(ctx);
-        lines[index] = `${line.match(/^\s*/)[0]}# fixture-comment`;
+        lines[index] = `${line.match(/^\s*/)?.[0] ?? ''}# fixture-comment`;
       } else if (UA_TEXT_RE.test(line)) {
         bump(ctx, 'user_agent');
-        lines[index] = `${line.match(/^\s*/)[0]}User-Agent: ${mapUserAgent(seed, line)}`;
+        lines[index] = `${line.match(/^\s*/)?.[0] ?? ''}User-Agent: ${mapUserAgent(seed, line)}`;
       } else if (PROXY_URI_DETECT_RE.test(line)) {
         lines[index] = sanitizeText(line, seed);
         bump(ctx, 'url');
       } else {
         bump(ctx, 'name');
         lines[index] =
-          `${line.match(/^\s*/)[0]}${mapName(`${seed}:block:${index}`, line.trim().length)}`;
+          `${line.match(/^\s*/)?.[0] ?? ''}${mapName(`${seed}:block:${index}`, line.trim().length)}`;
       }
     }
     index += 1;
@@ -654,7 +654,7 @@ function classifyStructuredLine(
   if (UA_TEXT_RE.test(line) && !/^\s*[\w-]+\s*:/.test(line)) {
     bump(ctx, 'user_agent');
     return {
-      line: `${line.match(/^\s*/)[0]}User-Agent: ${mapUserAgent(seed, line)}`,
+      line: `${line.match(/^\s*/)?.[0] ?? ''}User-Agent: ${mapUserAgent(seed, line)}`,
       structured: true,
       block: false,
     };
@@ -671,7 +671,7 @@ function classifyStructuredLine(
   }
   if (/^\s*-\s+/.test(line)) {
     bump(ctx, 'name');
-    const prefix = line.match(/^\s*-\s+/)[0];
+    const prefix = line.match(/^\s*-\s+/)?.[0] ?? '';
     return plain(`${prefix}${mapName(`${seed}:item:${line.trim().length}`, line.trim().length)}`);
   }
   return null;
@@ -687,7 +687,11 @@ function structuredLine(
   }
   if (/^\s*#/.test(line)) {
     countComment(ctx);
-    return { line: `${line.match(/^\s*/)[0]}# fixture-comment`, structured: false, block: false };
+    return {
+      line: `${line.match(/^\s*/)?.[0] ?? ''}# fixture-comment`,
+      structured: false,
+      block: false,
+    };
   }
   const { body, comment } = splitInlineComment(line);
   if (comment !== null) countComment(ctx);

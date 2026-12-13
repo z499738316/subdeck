@@ -178,7 +178,7 @@ export function runGateDev({
     return 0;
   }
   writeGateRecord(file, after);
-  log(`[gate:dev] 通过，已记录指纹（HEAD ${after.head.slice(0, 7)}）`);
+  log(`[gate:dev] 通过，已记录指纹（HEAD ${after.head?.slice(0, 7)}）`);
   return 0;
 }
 

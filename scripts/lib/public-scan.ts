@@ -140,7 +140,7 @@ function isBareDomainToken(token: string, file: string): boolean {
   if (/[${}<>*]/.test(token)) return false;
   const labels = token.split('.');
   if (labels.length < 2) return false;
-  const tld = labels.at(-1).toLowerCase();
+  const tld = labels[labels.length - 1].toLowerCase();
   if (!/^[a-z]{2,24}$/.test(tld)) return false;
   if (FILE_EXT.has(tld) || TLD_COLLISION.has(tld)) return false;
   if (!isKnownTld(tld)) return false;

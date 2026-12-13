@@ -95,10 +95,10 @@ export function resolveSpecifier(
 export function buildGraphFromSources(cwd: string, sources: Map<string, string>): ImportGraph {
   const list = [...sources.keys()].sort();
   const files = new Set(list);
-  const graph = new Map();
+  const graph: ImportGraph = new Map();
   for (const file of list) {
-    const deps = new Set();
-    for (const spec of extractSpecifiers(sources.get(file))) {
+    const deps = new Set<string>();
+    for (const spec of extractSpecifiers(sources.get(file) ?? '')) {
       const target = resolveSpecifier(cwd, file, spec, files);
       if (target) deps.add(target);
     }
@@ -117,13 +117,19 @@ export function buildImportGraph(
 }
 
 // Tarjan 强连通分量（迭代实现，避免深图爆栈）。
+function popStack(stack: string[]): string {
+  const value = stack.pop();
+  if (value === undefined) throw new Error('Tarjan 栈为空');
+  return value;
+}
+
 function stronglyConnected(graph: ImportGraph): string[][] {
   let counter = 0;
-  const index = new Map();
-  const low = new Map();
-  const stack = [];
-  const onStack = new Set();
-  const components = [];
+  const index = new Map<string, number>();
+  const low = new Map<string, number>();
+  const stack: string[] = [];
+  const onStack = new Set<string>();
+  const components: string[][] = [];
   for (const start of graph.keys()) {
     if (index.has(start)) continue;
     const work = [{ node: start, next: 0 }];
@@ -143,20 +149,20 @@ function stronglyConnected(graph: ImportGraph): string[][] {
           onStack.add(dep);
           work.push({ node: dep, next: 0 });
         } else if (onStack.has(dep)) {
-          low.set(frame.node, Math.min(low.get(frame.node), index.get(dep)));
+          low.set(frame.node, Math.min(low.get(frame.node) ?? 0, index.get(dep) ?? 0));
         }
         continue;
       }
       work.pop();
       if (work.length) {
         const parent = work[work.length - 1].node;
-        low.set(parent, Math.min(low.get(parent), low.get(frame.node)));
+        low.set(parent, Math.min(low.get(parent) ?? 0, low.get(frame.node) ?? 0));
       }
       if (low.get(frame.node) === index.get(frame.node)) {
-        const component = [];
-        let member;
+        const component: string[] = [];
+        let member: string;
         do {
-          member = stack.pop();
+          member = popStack(stack);
           onStack.delete(member);
           component.push(member);
         } while (member !== frame.node);
@@ -171,15 +177,22 @@ function stronglyConnected(graph: ImportGraph): string[][] {
 function sampleCycle(graph: ImportGraph, component: string[]): string[] {
   const members = new Set(component);
   const start = [...component].sort()[0];
-  const prev = new Map([[start, null]]);
-  const queue = [start];
+  const prev = new Map<string, string | null>([[start, null]]);
+  const queue: string[] = [start];
   while (queue.length) {
     const node = queue.shift();
+    if (node === undefined) break;
     for (const dep of graph.get(node) || []) {
       if (!members.has(dep)) continue;
       if (dep === start) {
         const chain = [start];
-        for (let cur = node; cur !== start; cur = prev.get(cur)) chain.splice(1, 0, cur);
+        let cur: string = node;
+        while (cur !== start) {
+          chain.splice(1, 0, cur);
+          const parent = prev.get(cur);
+          if (parent === null || parent === undefined) break;
+          cur = parent;
+        }
         return [...chain, start];
       }
       if (!prev.has(dep)) {

@@ -21,7 +21,7 @@ function flag(name: string, fallback: string | null = null): string | null {
   return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : fallback;
 }
 
-const stage = flag('--stage', 'all');
+const stage = flag('--stage', 'all') ?? 'all';
 const taskArg = flag('--task');
 const strict = argv.includes('--strict');
 const json = argv.includes('--json');
@@ -279,9 +279,9 @@ const SKIP_WARN_LABELS: Array<[RegExp, string, string]> = [
   [/digest/i, '镜像 digest', '补镜像 digest 记录（或写「不适用」）'],
 ];
 
-function applyLabels(labels: Array<[RegExp, string, string]>, level: string): void {
+function applyLabels(labels: Array<[RegExp, string, string]>, level: string, text: string): void {
   for (const [re, label, fix] of labels) {
-    if (!re.test(deploy))
+    if (!re.test(text))
       add(level, 'deploy', '05-deploy.md', `缺少「${label}」相关内容`, `在 05-deploy.md ${fix}`);
   }
 }
@@ -295,10 +295,10 @@ if (checkDeploy) {
       '补 05-deploy.md；部署跳过也要写跳过原因、回滚与不兼容变更',
     );
   } else if (stageSkipped('deploy')) {
-    applyLabels(SKIP_FAIL_LABELS, 'FAIL');
-    applyLabels(SKIP_WARN_LABELS, 'WARN');
+    applyLabels(SKIP_FAIL_LABELS, 'FAIL', deploy);
+    applyLabels(SKIP_WARN_LABELS, 'WARN', deploy);
   } else {
-    applyLabels(RELEASE_LABELS, 'FAIL');
+    applyLabels(RELEASE_LABELS, 'FAIL', deploy);
   }
 }
 

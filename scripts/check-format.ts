@@ -36,11 +36,11 @@ interface CandidateResult {
   hint?: string;
 }
 
-function loadExemptions(cwd: string): {
-  ok: boolean;
-  files?: Record<string, string>;
-  error?: string;
-} {
+type ExemptionsResult =
+  | { ok: true; files: Record<string, string>; error?: string }
+  | { ok: false; files?: Record<string, string>; error: string };
+
+function loadExemptions(cwd: string): ExemptionsResult {
   const file = path.join(cwd, EXEMPT_FILE);
   if (!fs.existsSync(file)) return { ok: true, files: {} };
   const result = readJsonStrict<FormatExemptFile>(file);

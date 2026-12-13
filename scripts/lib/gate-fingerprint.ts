@@ -29,19 +29,36 @@ export interface GateRecord {
   logPath?: string;
 }
 
-interface BufferResult {
-  ok: boolean;
-  data?: Buffer;
-  error?: string;
-}
+type BufferResult =
+  { ok: true; data: Buffer; error?: string } | { ok: false; data?: Buffer; error: string };
 
-export interface ReuseDecision {
-  reuse: boolean;
-  reason: string;
-  current?: GateFingerprint;
-  record?: GateRecord;
-  dirty?: boolean;
-}
+export type ReuseDecision =
+  | {
+      reuse: true;
+      reason: string;
+      current?: GateFingerprint;
+      record: GateRecordReady;
+      dirty?: boolean;
+    }
+  | {
+      reuse: false;
+      reason: string;
+      current?: GateFingerprint;
+      record?: GateRecordReady;
+      dirty?: boolean;
+    };
+
+export type GateRecordReady = GateRecord & {
+  head: string;
+  baseRef: string;
+  baseCommit: string;
+  envHash: string;
+  recordedAt: string;
+};
+
+export type GateRecordRead =
+  | { ok: true; record: GateRecordReady; reason?: string }
+  | { ok: false; record?: GateRecordReady; reason: string };
 
 export const GATE_RECORD_FILE = '.tmp-gate-dev.json';
 export const GATE_TEST_RECORD_FILE = '.tmp-gate-test.json';
@@ -117,11 +134,14 @@ function hashUntrackedEntry(cwd: string, rel: string): string {
     if (!stat.isFile()) return `other:${stat.mode}`;
     return crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex');
   } catch (e) {
-    return `unreadable:${e.code || 'error'}`;
+    const code = typeof e === 'object' && e !== null && 'code' in e ? e.code : undefined;
+    return `unreadable:${code || 'error'}`;
   }
 }
 
-function untrackedDigest(cwd: string): { ok: boolean; data?: string; error?: string } {
+function untrackedDigest(
+  cwd: string,
+): { ok: true; data: string; error?: string } | { ok: false; data?: string; error: string } {
   const listed = gitBuffer(cwd, ['ls-files', '--others', '--exclude-standard', '-z']);
   if (!listed.ok) return { ok: false, error: listed.error };
   const files = listed.data.toString('utf8').split('\0').filter(Boolean).sort();
@@ -173,11 +193,11 @@ export function computeGateFingerprint({
   if (!base.ok) return { ok: false, error: base.error };
   const baseRef = String(env.GATE_BASE_REF || '').trim();
   const worktree = gitBuffer(cwd, ['diff', ...DIFF_FLAGS, 'HEAD', '--']);
-  if (!worktree.ok) return worktree;
+  if (!worktree.ok) return { ok: false, error: worktree.error };
   const staged = gitBuffer(cwd, ['diff', '--cached', ...DIFF_FLAGS, '--']);
-  if (!staged.ok) return staged;
+  if (!staged.ok) return { ok: false, error: staged.error };
   const untracked = untrackedDigest(cwd);
-  if (!untracked.ok) return untracked;
+  if (!untracked.ok) return { ok: false, error: untracked.error };
   const envHash = envFingerprint(env);
   const hash = crypto.createHash('sha256');
   // 归一化口径（S6-Opt-6b）：只用解析后的 base commit 参与指纹。GATE_BASE_REF 原值
@@ -202,7 +222,7 @@ export function computeGateFingerprint({
   };
 }
 
-function isValidRecord(data: unknown): data is GateRecord {
+function isValidRecord(data: unknown): data is GateRecordReady {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
   const record = data as Record<string, unknown>;
   if (record.version !== GATE_RECORD_VERSION) return false;
@@ -217,11 +237,7 @@ function isValidRecord(data: unknown): data is GateRecord {
 }
 
 // 返回 { ok: true, record } 或 { ok: false, reason }；任何异常都折叠为“无记录”。
-export function readGateRecord(file: string): {
-  ok: boolean;
-  record?: GateRecord;
-  reason?: string;
-} {
+export function readGateRecord(file: string): GateRecordRead {
   let text;
   try {
     text = fs.readFileSync(file, 'utf8');
@@ -239,11 +255,7 @@ export function readGateRecord(file: string): {
 }
 
 // test 记录比 dev 记录多 logPath；缺 logPath 视为不完整记录（无法引用机器门禁日志）。
-export function readGateTestRecord(file: string): {
-  ok: boolean;
-  record?: GateRecord;
-  reason?: string;
-} {
+export function readGateTestRecord(file: string): GateRecordRead {
   const stored = readGateRecord(file);
   if (!stored.ok) return stored;
   if (typeof stored.record.logPath !== 'string' || !stored.record.logPath.trim()) {

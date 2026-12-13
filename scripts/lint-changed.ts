@@ -19,17 +19,12 @@ interface Failure {
   samples: ESLint.LintResult['messages'];
 }
 
-interface LintContext {
-  error?: string;
-  cwd?: string;
-  base?: string;
-  files?: string[];
-}
+type LintContext = { cwd: string; base: string; files: string[] } | { error: string };
 
 function evaluateResult(
   result: ESLint.LintResult,
   cwd: string,
-): { failure?: Failure; warnings: number } {
+): { failure: Failure | null; warnings: number } {
   const rel = path.relative(cwd, result.filePath).split(path.sep).join('/');
   const errors = result.messages.filter((message) => message.severity === 2);
   const warnings = result.messages.filter((message) => message.severity === 1).length;
@@ -93,7 +88,7 @@ function checkDisableComments(cwd: string): void {
 async function main(): Promise<void> {
   checkImportCycles(process.cwd());
   const context = loadContext(process.cwd());
-  if (context.error) {
+  if ('error' in context) {
     console.error(context.error);
     process.exit(2);
   }
@@ -108,7 +103,7 @@ async function main(): Promise<void> {
     const eslint = new ESLint({ cwd: context.cwd, warnIgnored: false });
     results = await eslint.lintFiles(context.files);
   } catch (e) {
-    console.error(`ESLint 执行失败：${e.message}`);
+    console.error(`ESLint 执行失败：${e instanceof Error ? e.message : String(e)}`);
     process.exit(2);
   }
   results.sort((a, b) => a.filePath.localeCompare(b.filePath));

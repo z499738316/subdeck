@@ -118,7 +118,7 @@ export function findLayerViolations(cwd: string, graph: ImportGraph): LayerViola
       const privateViolation = privateDirViolation(from, to);
       if (privateViolation) violations.push(privateViolation);
       const target = layerOf(to);
-      if (!forbidden?.has(target) || isLayerException(from, to)) continue;
+      if (target === null || !forbidden?.has(target) || isLayerException(from, to)) continue;
       violations.push({ from, to, rule: `${layerOf(from)} -> ${target}` });
     }
   }
@@ -150,7 +150,7 @@ function validateEntries(entries: unknown, label: string, errors: string[]): Lay
 function growthErrors(
   entries: LayerAllowEntry[],
   baseEntries: LayerAllowEntry[] | null,
-  baseViolations?: LayerViolation[],
+  baseViolations?: LayerViolation[] | null,
 ): string[] {
   if (baseEntries) {
     const baseKeys = new Set(baseEntries.map(edgeKey));
@@ -203,15 +203,17 @@ export function evaluateLayers({
   };
 }
 
-function parseAllowlist(
-  text: string,
-  label: string,
-): { ok: boolean; entries?: LayerAllowEntry[]; error?: string } {
+type AllowlistParseResult =
+  | { ok: true; entries: LayerAllowEntry[]; error?: string }
+  | { ok: false; entries?: LayerAllowEntry[]; error: string };
+
+function parseAllowlist(text: string, label: string): AllowlistParseResult {
   try {
     const data = JSON.parse(text);
     return { ok: true, entries: data?.entries };
   } catch (e) {
-    return { ok: false, error: `${label} JSON 非法：${e.message}` };
+    const message = e instanceof Error ? e.message : String(e);
+    return { ok: false, error: `${label} JSON 非法：${message}` };
   }
 }
 
@@ -219,7 +221,9 @@ function parseAllowlist(
 function readBaseSources(
   cwd: string,
   base: string,
-): { ok: boolean; sources?: Map<string, string>; error?: string } {
+):
+  | { ok: true; sources: Map<string, string>; error?: string }
+  | { ok: false; sources?: Map<string, string>; error: string } {
   const tree = runGit(cwd, ['ls-tree', '-r', base, '--', ...LAYER_ROOTS]);
   if (!tree.ok) return { ok: false, error: tree.stderr.trim() || 'git ls-tree 失败' };
   const blobs: Array<{ sha: string; rel: string }> = [];
@@ -244,10 +248,11 @@ function readBaseSources(
   return { ok: true, sources };
 }
 
-function loadBaseState(
-  cwd: string,
-  base: string,
-): { baseAllowlist?: LayerAllowEntry[] | null; baseViolations?: LayerViolation[]; error?: string } {
+type BaseLayerState =
+  | { baseAllowlist: LayerAllowEntry[] | null; baseViolations?: LayerViolation[] }
+  | { error: string };
+
+function loadBaseState(cwd: string, base: string): BaseLayerState {
   const listed = runGit(cwd, ['ls-tree', '--name-only', base, '--', LAYER_ALLOWLIST]);
   if (!listed.ok) return { error: `无法读取 base 白名单：${listed.stderr.trim()}` };
   if (listed.stdout.trim()) {
@@ -274,7 +279,7 @@ export function checkLayers(cwd: string, base: string): LayerEvaluation {
     allowlist = parsed.entries || [];
   }
   const baseState = loadBaseState(cwd, base);
-  if (baseState.error)
+  if ('error' in baseState)
     return { ok: false, errors: [baseState.error], violationCount: 0, allowCount: 0 };
   const violations = findLayerViolations(cwd, buildImportGraph(cwd, LAYER_ROOTS));
   return evaluateLayers({ violations, allowlist, ...baseState });
@@ -282,7 +287,7 @@ export function checkLayers(cwd: string, base: string): LayerEvaluation {
 
 export function formatLayerReport(result: {
   ok: boolean;
-  errors?: string[];
+  errors: string[];
   violationCount?: number;
   allowCount?: number;
 }): string {
