@@ -5,7 +5,7 @@
  * 批次 4b 起 `checkJs:false`：typecheck 只检查已迁移的 `.ts`；未迁移 JS 仍会被
  * `allowJs:true` 作为模块依赖载入 program（`--listFiles` 可见），但不再被类型检查，
  * 也不为传递 JS 补注解。批次 10a/10i/10j 已开后端/scripts/test strict；
- * base strict 与 CI 禁 JS 留批次 10k。
+ * 批次 10k 起 base 统一 strict 8 项、backend/build `allowJs:false`、CI 禁 JS。
  *
  * 只读仓库文件；末段会实际运行 typecheck:backend（native tsc，约 0.2 秒）与
  * 三次小型探针编译（本地声明不可省略 + checkJs:false 只查 TS 的反证）。
@@ -21,21 +21,41 @@ import { GATE_DEV_STEPS, GATE_TEST_STEPS } from '../scripts/lib/gate-steps.ts';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const TSC = path.join(ROOT, 'node_modules', '.bin', 'tsc');
 // 批次 9c：tools/** 41 个 .ts 全部纳入 typecheck:scripts（program 85），tools .mjs 归零。
+const STRICT_FAMILY_KEYS: readonly string[] = [
+  'strict',
+  'strictNullChecks',
+  'strictFunctionTypes',
+  'strictBindCallApply',
+  'strictPropertyInitialization',
+  'noImplicitThis',
+  'useUnknownInCatchVariables',
+  'noImplicitAny',
+];
 function assertStrictFamily(
   config: { compilerOptions: Record<string, unknown> },
   label: string,
 ): void {
-  for (const key of [
-    'strict',
-    'strictNullChecks',
-    'strictFunctionTypes',
-    'strictBindCallApply',
-    'strictPropertyInitialization',
-    'noImplicitThis',
-    'useUnknownInCatchVariables',
-    'noImplicitAny',
-  ])
+  for (const key of STRICT_FAMILY_KEYS)
     assert.equal(config.compilerOptions[key], true, `${label} compilerOptions.${key} 应为 true`);
+}
+// 批次 10k：strict 家族只在 base 声明（单一事实来源），派生配置不得重复覆盖。
+function assertNoStrictOverrides(
+  config: { compilerOptions: Record<string, unknown> },
+  label: string,
+) {
+  for (const key of STRICT_FAMILY_KEYS)
+    assert.equal(key in config.compilerOptions, false, `${label} 不应重复声明 ${key}`);
+}
+function assertBaseStrictFamily(): void {
+  assertStrictFamily(readJson('tsconfig.base.json'), 'tsconfig.base');
+}
+// 批次 10k：--showConfig 有效值确认派生配置继承 base strict 家族且 allowJs:false。
+function assertEffectiveStrict(rel: string, label: string): void {
+  const shown = runTsc(['-p', rel, '--showConfig']);
+  assert.equal(shown.status, 0, shown.stderr);
+  const options = JSON.parse(shown.stdout).compilerOptions;
+  assertStrictFamily({ compilerOptions: options }, label);
+  assert.equal(options.allowJs, false, `${label} allowJs 应为 false`);
 }
 
 function assertTestTypecheckContract(config: {
@@ -44,17 +64,21 @@ function assertTestTypecheckContract(config: {
   include: string[];
 }): void {
   assert.equal(config.extends, './tsconfig.base.json');
-  // 批次 10j：test program 显式开启 strict 家族并 allowJs:false（checkJs 在 allowJs:false 下无效）。
-  assertStrictFamily(config, 'tsconfig.test');
+  // 批次 10k：test 继承 base strict 家族，不再重复声明；allowJs:false（checkJs 已移除）。
+  assertBaseStrictFamily();
+  assertNoStrictOverrides(config, 'tsconfig.test');
   assert.equal(config.compilerOptions.allowJs, false, '批次 10j 起 allowJs:false');
+  assert.equal('checkJs' in config.compilerOptions, false, '批次 10k 起移除 checkJs');
   assert.equal(config.compilerOptions.noEmit, true);
   assert.ok(config.include.includes('test/**/*.ts'));
 }
 
 function assertScriptsStrictConfig(config: { compilerOptions: Record<string, unknown> }): void {
-  // 批次 10i：scripts program 显式开启 strict 家族并 allowJs:false（checkJs 在 allowJs:false 下无效）。
-  assertStrictFamily(config, 'tsconfig.scripts');
+  // 批次 10k：scripts 继承 base strict 家族，不再重复声明；allowJs:false。
+  assertBaseStrictFamily();
+  assertNoStrictOverrides(config, 'tsconfig.scripts');
   assert.equal(config.compilerOptions.allowJs, false, '批次 10i 起 allowJs:false');
+  assert.equal('checkJs' in config.compilerOptions, false, '批次 10k 起移除 checkJs');
 }
 
 function assertToolsTypecheckProgram(
@@ -986,12 +1010,12 @@ const ENTRY_REMAINING_JS: string[] = [];
 // 批次 4b 06-decision-01：checkJs:false 期间未迁移 JS 只作为模块依赖载入 program；
 // 批次 10h 最后 28 个 modules（monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 +
 // rule-formats/proxy/mcp-server 各 1）与 composition 拉入的 monitor-hosts/rate-limiter 全部迁 .ts，
-// src/** 递归 0 个 .js，传递加载 JS 归零。
+// src/** 递归 0 个 .js；批次 10k 起 allowJs:false，传递加载 JS 归零。
 const TRANSITIVE_INFRA_JS: string[] = [];
 const TRANSITIVE_MODULE_JS: string[] = [];
 const TRANSITIVE_HTTP_JS: string[] = [];
 const TRANSITIVE_COMPOSITION_JS: string[] = [];
-const TRANSITIVE_JS = [
+const TRANSITIVE_JS: string[] = [
   ...TRANSITIVE_INFRA_JS,
   ...TRANSITIVE_MODULE_JS,
   ...TRANSITIVE_HTTP_JS,
@@ -1740,6 +1764,7 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   assert.match(script, /7\.0\.2/);
   const testConfig = readJson('tsconfig.test.json');
   assertTestTypecheckContract(testConfig);
+  assertEffectiveStrict('tsconfig.test.json', 'tsconfig.test 有效配置');
   // 批次 9a/9c：program 含 scripts 44 + tools 41 个 .ts；tools .mjs 归零。
   assert.equal(pkg.scripts['typecheck:scripts'], 'tsc -p tsconfig.scripts.json --noEmit');
   const scriptsConfig = readJson('tsconfig.scripts.json');
@@ -1747,6 +1772,7 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   assert.equal(scriptsConfig.compilerOptions.noEmit, true);
   assert.equal(scriptsConfig.compilerOptions.allowImportingTsExtensions, true);
   assertScriptsStrictConfig(scriptsConfig);
+  assertEffectiveStrict('tsconfig.scripts.json', 'tsconfig.scripts 有效配置');
   assert.ok(scriptsConfig.include.includes('scripts/**/*.ts'));
   assert.ok(!scriptsConfig.include.includes('scripts/**/*.js'));
   assert.ok(!scriptsConfig.include.includes('scripts/**/*.mjs'));
@@ -1790,24 +1816,15 @@ test('tsconfig.backend.json：extends base，选项冻结、include = 根入口 
   const shown = runTsc(['-p', 'tsconfig.backend.json', '--showConfig']);
   assert.equal(shown.status, 0, shown.stderr);
   const options = JSON.parse(shown.stdout).compilerOptions;
-  assert.equal(options.allowJs, true);
-  // 批次 4b 06-decision-01：未迁移 JS 不再被 checkJs 检查，仍由 allowJs 作为依赖载入。
-  assert.equal(
-    options.checkJs,
-    false,
-    'TS-only 检查期 checkJs 必须为 false（批次 10 再 allowJs:false）',
-  );
+  assert.equal(options.allowJs, false, '批次 10k 起 backend allowJs:false');
+  // 批次 10k：allowJs:false 下 checkJs 无意义并已从配置移除（有效配置仅剩默认值）。
+  assert.equal('checkJs' in raw.compilerOptions, false, '批次 10k 起移除 checkJs');
   assert.equal(options.noEmit, true);
   assert.equal(options.skipLibCheck, true);
-  // 批次 10a：仅 backend program 开启 strict 家族（base 仍为 false，子开关显式覆盖）。
-  assert.equal(options.strict, true);
-  assert.equal(options.noImplicitAny, true);
-  assert.equal(options.strictNullChecks, true);
-  assert.equal(options.strictFunctionTypes, true);
-  assert.equal(options.strictBindCallApply, true);
-  assert.equal(options.strictPropertyInitialization, true);
-  assert.equal(options.noImplicitThis, true);
-  assert.equal(options.useUnknownInCatchVariables, true);
+  // 批次 10k：strict 家族统一由 base 提供（单一事实来源），backend 不再重复覆盖。
+  assertBaseStrictFamily();
+  assertNoStrictOverrides(raw, 'tsconfig.backend');
+  assertStrictFamily({ compilerOptions: options }, 'tsconfig.backend 有效配置');
   assert.equal(options.module, 'nodenext');
   assert.equal(options.moduleResolution, 'nodenext');
   assert.equal(options.target, 'es2022');
@@ -2086,9 +2103,10 @@ test('受检范围冻结：--listFiles = 733 受检 TS（根入口 server.ts + 6
     738,
     '受检范围必须恰 738 项（733 受检 TS + 4 types + 1 声明 + 0 个传递加载 JS）',
   );
-  // checkJs:false 下 JS 只作为模块依赖载入，不进 include、不被检查（不得再为它们补注解）。
+  // 批次 10k：allowJs:false 后 program 不得再载入任何传递 JS；0 传递清单必须为空。
+  assert.equal(TRANSITIVE_JS.length, 0, '批次 10k 起传递加载 JS 必须为 0');
   for (const rel of TRANSITIVE_JS) {
-    assert.ok(repoFiles.includes(rel), `${rel} 必须由 allowJs 载入 program（--listFiles 登记）`);
+    assert.ok(repoFiles.includes(rel), `${rel} 必须在 --listFiles program 内（非 allowJs 载入）`);
     assert.equal(rel.endsWith('.ts'), false, `${rel} 是未迁移 JS，不属于受检 TS`);
   }
   assert.deepEqual(EXCLUDED_PLATFORM_FILES, []);

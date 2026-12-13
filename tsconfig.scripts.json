@@ -1,14 +1,6 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "strict": true,
-    "strictNullChecks": true,
-    "strictFunctionTypes": true,
-    "strictBindCallApply": true,
-    "strictPropertyInitialization": true,
-    "noImplicitThis": true,
-    "useUnknownInCatchVariables": true,
-    "noImplicitAny": true,
     "allowJs": false,
     "noEmit": true,
     "allowImportingTsExtensions": true

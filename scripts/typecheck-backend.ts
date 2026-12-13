@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// 后端类型检查门禁：TS 7.0.2（@typescript/native）+ allowJs + noImplicitAny。
-// 批次 4b 起 checkJs:false：只检查已迁移的 .ts；未迁移 JS 由 allowJs 作为模块依赖载入但不检查。
+// 后端类型检查门禁：TS 7.0.2（@typescript/native），批次 10k 起 allowJs:false。
+// 批次 4b 起 TS-only：只检查已迁 .ts；10k 起 program 不再载入 JS（0 传递 JS）。
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 

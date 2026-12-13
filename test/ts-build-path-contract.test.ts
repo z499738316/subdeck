@@ -18,22 +18,87 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const readJson = (rel: string) => JSON.parse(read(rel));
 const runtimeStage = (text: string) => text.slice(text.lastIndexOf('\nFROM ') + 1);
 
-// 批次 10i/10j：scripts/test program 显式开启 strict 家族（checkJs 在 allowJs:false 下无效）。
+// 批次 10k：strict 家族 8 项统一在 tsconfig.base.json 声明（单一事实来源），
+// 派生配置（backend/build/test/scripts）继承且不得重复覆盖；backend/build allowJs:false。
+const TSC = path.join(ROOT, 'node_modules', '.bin', 'tsc');
+const STRICT_FAMILY_KEYS: readonly string[] = [
+  'strict',
+  'strictNullChecks',
+  'strictFunctionTypes',
+  'strictBindCallApply',
+  'strictPropertyInitialization',
+  'noImplicitThis',
+  'useUnknownInCatchVariables',
+  'noImplicitAny',
+];
+
 function assertStrictFamily(
   config: { compilerOptions: Record<string, unknown> },
   label: string,
 ): void {
-  for (const key of [
-    'strict',
-    'strictNullChecks',
-    'strictFunctionTypes',
-    'strictBindCallApply',
-    'strictPropertyInitialization',
-    'noImplicitThis',
-    'useUnknownInCatchVariables',
-    'noImplicitAny',
-  ])
+  for (const key of STRICT_FAMILY_KEYS)
     assert.equal(config.compilerOptions[key], true, `${label} compilerOptions.${key} 应为 true`);
+}
+
+function assertNoStrictOverrides(
+  config: { compilerOptions: Record<string, unknown> },
+  label: string,
+): void {
+  for (const key of STRICT_FAMILY_KEYS)
+    assert.equal(key in config.compilerOptions, false, `${label} 不应重复声明 ${key}`);
+}
+
+function assertBaseStrictFamily(): void {
+  assertStrictFamily(readJson('tsconfig.base.json'), 'tsconfig.base');
+}
+
+// --showConfig 有效值：四个派生配置都继承到 strict 家族 8 项且 allowJs:false。
+function assertEffectiveStrictContracts(): void {
+  for (const rel of [
+    'tsconfig.backend.json',
+    'tsconfig.build.json',
+    'tsconfig.test.json',
+    'tsconfig.scripts.json',
+  ]) {
+    const result = spawnSync(TSC, ['-p', rel, '--showConfig'], { cwd: ROOT, encoding: 'utf8' });
+    assert.equal(result.status, 0, `${rel} --showConfig: ${result.stderr}`);
+    const options = JSON.parse(result.stdout).compilerOptions;
+    for (const key of STRICT_FAMILY_KEYS)
+      assert.equal(options[key], true, `${rel} 有效配置 ${key} 应为 true`);
+    assert.equal(options.allowJs, false, `${rel} 有效配置 allowJs 应为 false`);
+  }
+}
+
+// 批次 10k：build 继承 base strict、allowJs:false、无 checkJs/JS include，仍产出 dist 且保留 CLI。
+function assertBuildConfigContract(): void {
+  const build = readJson('tsconfig.build.json');
+  assert.equal(build.extends, './tsconfig.base.json');
+  assertNoStrictOverrides(build, 'tsconfig.build');
+  const options = build.compilerOptions;
+  assert.equal(options.allowJs, false, '批次 10k 起 build allowJs:false');
+  assert.equal('checkJs' in options, false, '批次 10k 起移除 checkJs');
+  assert.equal(options.noEmit, false);
+  assert.equal(options.outDir, 'dist');
+  assert.equal(options.rootDir, '.');
+  assert.equal(options.sourceMap, true);
+  assert.equal(options.inlineSources, false);
+  assert.equal(options.noEmitOnError, true);
+  for (const entry of ['server.ts', 'src/**/*.ts']) {
+    assert.ok(build.include.includes(entry), `build include 缺少 ${entry}`);
+  }
+  assert.equal(build.include.includes('src/**/*.js'), false, '批次 10k 起移除 src/**/*.js include');
+  for (const cli of [
+    'db-migrate.ts',
+    'db-backup.ts',
+    'db-restore.ts',
+    'backup-decrypt.ts',
+    'migrate-2.10.2-to-3.0.ts',
+  ]) {
+    assert.ok(
+      build.include.some((entry: string) => entry.endsWith(cli)),
+      `build include 缺少 ${cli}`,
+    );
+  }
 }
 
 // 批次 9a/9b：typecheck:scripts 直接调用本地 tsc，配置覆盖 scripts/**/*.ts 与 tools/**/*.ts 并允许 .ts 说明符。
@@ -43,8 +108,10 @@ function assertScriptsTypecheckContract(pkgScripts: Record<string, string>): voi
   assert.equal(scriptsConfig.extends, './tsconfig.base.json');
   assert.equal(scriptsConfig.compilerOptions.noEmit, true);
   assert.equal(scriptsConfig.compilerOptions.allowImportingTsExtensions, true);
-  assertStrictFamily(scriptsConfig, 'tsconfig.scripts');
+  assertBaseStrictFamily();
+  assertNoStrictOverrides(scriptsConfig, 'tsconfig.scripts');
   assert.equal(scriptsConfig.compilerOptions.allowJs, false, '批次 10i 起 allowJs:false');
+  assert.equal('checkJs' in scriptsConfig.compilerOptions, false, '批次 10k 起移除 checkJs');
   assert.ok(scriptsConfig.include.includes('scripts/**/*.ts'));
   assert.ok(!scriptsConfig.include.includes('scripts/**/*.js'));
   assert.ok(!scriptsConfig.include.includes('scripts/**/*.mjs'));
@@ -234,12 +301,13 @@ test('tsconfig：base/build/test/scripts 存在且构建配置锁死在 dist', (
   assert.equal(base.moduleResolution, 'nodenext');
   assert.equal(base.target, 'es2022');
   assert.equal(base.verbatimModuleSyntax, true);
-  assert.equal(base.noImplicitAny, true);
-  // 批次 10j：测试 tsconfig 显式开启 strict 家族并 allowJs:false（dist 产物走运行时 seam）。
+  assertBaseStrictFamily();
+  // 批次 10k：test 继承 base strict 家族，不再重复声明；allowJs:false（dist 产物走运行时 seam）。
   const testConfig = readJson('tsconfig.test.json');
   assert.equal(testConfig.extends, './tsconfig.base.json');
-  assertStrictFamily(testConfig, 'tsconfig.test');
+  assertNoStrictOverrides(testConfig, 'tsconfig.test');
   assert.equal(testConfig.compilerOptions.allowJs, false, '批次 10j 起 allowJs:false');
+  assert.equal('checkJs' in testConfig.compilerOptions, false, '批次 10k 起移除 checkJs');
   assert.equal(testConfig.compilerOptions.noEmit, true);
   assert.ok(
     testConfig.include.includes('test/**/*.ts'),
@@ -256,26 +324,8 @@ test('tsconfig：base/build/test/scripts 存在且构建配置锁死在 dist', (
   assert.match(typecheckTestScript, /tsconfig\.test\.json/);
   assert.match(typecheckTestScript, /7\.0\.2/, 'typecheck:test 必须固定本地 tsc 7.0.2');
   assertScriptsTypecheckContract(pkgScripts);
-  const build = readJson('tsconfig.build.json');
-  assert.equal(build.extends, './tsconfig.base.json');
-  const options = build.compilerOptions;
-  assert.equal(options.allowJs, true);
-  assert.equal(options.checkJs, false);
-  assert.equal(options.noEmit, false);
-  assert.equal(options.outDir, 'dist');
-  assert.equal(options.rootDir, '.');
-  assert.equal(options.sourceMap, true);
-  assert.equal(options.inlineSources, false);
-  assert.equal(options.noEmitOnError, true);
-  for (const entry of ['server.ts', 'src/**/*.js', 'src/**/*.ts']) {
-    assert.ok(build.include.includes(entry), `build include 缺少 ${entry}`);
-  }
-  for (const cli of ['db-migrate.ts', 'db-backup.ts', 'db-restore.ts', 'backup-decrypt.ts']) {
-    assert.ok(
-      build.include.some((entry: string) => entry.endsWith(cli)),
-      `build include 缺少 ${cli}`,
-    );
-  }
+  assertBuildConfigContract();
+  assertEffectiveStrictContracts();
 });
 
 test('Docker/compose：运行阶段以 dist 启动，bundle 路径指向 dist', () => {

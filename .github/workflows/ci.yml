@@ -34,6 +34,8 @@ jobs:
       - run: npm run public:check
       - run: npm run contract:check
       - run: npm run check:size
+      # 全量 TS 迁移期规则：不依赖 gate:dev 复用，静态检查阶段显式执行。
+      - run: npm run check:no-new-js
 
   backend-test:
     name: Backend tests

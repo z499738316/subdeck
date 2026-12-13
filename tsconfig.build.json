@@ -1,8 +1,7 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": {
-    "allowJs": true,
-    "checkJs": false,
+    "allowJs": false,
     "noEmit": false,
     "outDir": "dist",
     "rootDir": ".",
@@ -13,7 +12,6 @@
   },
   "include": [
     "server.ts",
-    "src/**/*.js",
     "src/**/*.ts",
     "types/**/*.d.ts",
     "scripts/db-migrate.ts",

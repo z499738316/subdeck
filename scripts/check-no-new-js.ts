@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /*
  * 全量 TS 迁移期规则（批次 0 起）：
- *   仓库根文件（含 server.*）、src/**、web/src/** 只允许新增 .ts/.tsx/.d.ts 等 TS 源文件；
- *   新增 .js/.jsx/.mjs/.cjs 直接失败。基线中已存在的 JS（含根配置文件）可修改、可 rename 为 .ts。
- * test/**、scripts/**、tools/** 本批豁免（批次 8/9 生效）。
+ *   仓库根文件（含 server.*）、src/**、web/src/**、test/**、scripts/**、tools/**
+ *   只允许新增 .ts/.tsx/.d.ts 等 TS 源文件；新增 .js/.jsx/.mjs/.cjs 直接失败。
+ *   基线中已存在的 JS（含根配置文件）可修改、可 rename 为 .ts。
+ *   批次 10k 起 test/scripts/tools 不再豁免（批次 8/9 已迁完全部 .ts）。
  *
  * 基线固定为批次 0 起点 4.17.0（79df9c73），不读取 GATE_BASE_REF/merge-base：
  * 即使门禁 base=HEAD（CI push 到 main），基线之后新增的 JS 仍会被识别。
@@ -23,8 +24,16 @@ export const MIGRATION_BASELINE = '79df9c73be8dc20ce8d52691cec3cbcac12665cd';
 // 测试夹具覆盖基线用；生产/CI 环境不设置。
 export const BASELINE_ENV = 'GATE_JS_BASELINE_REF';
 export const BLOCKED_EXTENSIONS = Object.freeze(['.js', '.jsx', '.mjs', '.cjs']);
-export const SCANNED_SCOPES = Object.freeze(['<root>/*', 'src/**', 'web/src/**']);
-export const EXEMPT_SCOPES = Object.freeze(['test/**', 'scripts/**', 'tools/**']);
+export const SCANNED_SCOPES = Object.freeze([
+  '<root>/*',
+  'src/**',
+  'web/src/**',
+  'test/**',
+  'scripts/**',
+  'tools/**',
+]);
+// 批次 10k 起无豁免目录；基线中已存在的路径仍按基线集合放行。
+export const EXEMPT_SCOPES = Object.freeze([]);
 export const RULE_NAME = 'no-new-js';
 
 const SCRIPT = fileURLToPath(import.meta.url);
@@ -48,6 +57,8 @@ export function isBlockedExtension(rel: string): boolean {
 
 export function inScope(rel: string): boolean {
   if (rel.startsWith('src/') || rel.startsWith('web/src/')) return true;
+  if (rel.startsWith('test/') || rel.startsWith('scripts/') || rel.startsWith('tools/'))
+    return true;
   // 仓库根文件（无目录分隔符）：server.* 之外的新增根 JS 同样阻断。
   return rel.length > 0 && !rel.includes('/');
 }
@@ -102,7 +113,7 @@ function scanFilesystem(cwd: string): string[] {
     if (entry.isDirectory()) continue;
     files.add(path.join(cwd, entry.name));
   }
-  for (const rel of ['src', 'web/src']) {
+  for (const rel of ['src', 'web/src', 'test', 'scripts', 'tools']) {
     const dir = path.join(cwd, rel);
     if (
       fs.existsSync(dir) &&
@@ -145,7 +156,7 @@ export function findNewBusinessJs({
 export function main(argv: string[] = process.argv.slice(2)): number {
   if (argv.includes('--help') || argv.includes('-h')) {
     console.log(
-      `用法：node scripts/check-no-new-js.ts\n范围：${SCANNED_SCOPES.join('、')}；豁免：${EXEMPT_SCOPES.join('、')}（批次 8/9 生效）；阻断扩展名：${BLOCKED_EXTENSIONS.join('、')}；固定基线：${MIGRATION_BASELINE.slice(0, 12)}`,
+      `用法：node scripts/check-no-new-js.ts\n范围：${SCANNED_SCOPES.join('、')}；阻断扩展名：${BLOCKED_EXTENSIONS.join('、')}；固定基线：${MIGRATION_BASELINE.slice(0, 12)}`,
     );
     return 0;
   }

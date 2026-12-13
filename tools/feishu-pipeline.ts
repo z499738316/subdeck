@@ -734,7 +734,7 @@ function diffScopeSince(base: string): RiskScope | null {
     }
   }
   const highRisk = all.filter((f) =>
-    /(^|\/)src\/(db|auth|mcp|routes)|^server\.js$|(^|\/)(nginx|deploy|billing|payment)/i.test(f),
+    /(^|\/)src\/(db|auth|mcp|routes)|^server\.ts$|(^|\/)(nginx|deploy|billing|payment)/i.test(f),
   );
   return { files, added, deleted, highRisk, all };
 }

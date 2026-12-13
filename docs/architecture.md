@@ -96,8 +96,8 @@ DESIGN.md                 视觉契约（值以 web/src/styles/tokens.css 为准
 npm ci
 npm run dev                 # 后端，长驻
 npm run dev:web             # 前端 Vite，长驻
-npm run typecheck:test      # 测试类型检查（tsconfig.test.json；批次 8a–8i 起 test/** 全部 .ts：373 个（323 用例 + 44 helpers + 6 fixtures），test/** 的 .js/.mjs 为 0；批次 10j 起 strict 家族 8 项显式 true + allowJs:false，strict 错误 3,264 → 0）
-npm run typecheck:scripts   # scripts/tools 类型检查（tsconfig.scripts.json；批次 9a/9c 起收范围，批次 10i 起 strict 家族 8 项显式 true + allowJs:false：scripts/** 44 个 .ts + tools/** 41 个 .ts = program 85，strict 错误 283 → 0，tools 无 .mjs）
+npm run typecheck:test      # 测试类型检查（tsconfig.test.json；批次 8a–8i 起 test/** 全部 .ts：373 个（323 用例 + 44 helpers + 6 fixtures），test/** 的 .js/.mjs 为 0；批次 10j 起 allowJs:false，批次 10k 起 strict 家族继承 tsconfig.base（单一事实来源），strict 错误 3,264 → 0）
+npm run typecheck:scripts   # scripts/tools 类型检查（tsconfig.scripts.json；批次 9a/9c 起收范围，批次 10i 起 allowJs:false、10k 起 strict 家族继承 tsconfig.base：scripts/** 44 个 .ts + tools/** 41 个 .ts = program 85，strict 错误 283 → 0，tools 无 .mjs）
 npm test                    # 后端 node:test：先 build:backend，再用 dist loader 跑 dist（需先 build:web；发现 .test.js + .test.ts）
 npm run test:web            # 前端 Vitest
 npm run e2e                 # Playwright

@@ -16,8 +16,8 @@ import {
 } from '../scripts/check-no-new-js.ts';
 
 /*
- * 全量 TS 迁移期「禁止新增业务 JS」契约（批次 0）：
- * scope = 仓库根（含 server.*）、src/**、web/src/**；test/scripts/tools 本批豁免。
+ * 全量 TS 迁移期「禁止新增业务 JS」契约（批次 0；批次 10k 起 test/scripts/tools 纳入）：
+ * scope = 仓库根（含 server.*）、src/**、web/src/**、test/**、scripts/**、tools/**，无豁免目录。
  * 判定固定使用批次 0 基线 79df9c73，不随门禁 base（含 push-to-main 的 HEAD）漂移；
  * 叠加文件系统扫描（含 gitignore 隐藏与符号链接），不依赖 renamed/A。
  */
@@ -86,9 +86,26 @@ function expectStatus(
   return result;
 }
 
+// 逐个写入被阻断的 JS 文件：rc1 且输出仓库相对路径，然后删除恢复。
+function expectBlockedEach(cwd: string, baseline: string, rels: readonly string[]): void {
+  for (const rel of rels) {
+    write(cwd, rel);
+    const result = expectStatus(cwd, baseline, 1, '新增业务 JS 源文件');
+    assert.ok(result.output.includes(rel), `输出应包含 ${rel}`);
+    fs.rmSync(path.join(cwd, rel));
+  }
+}
+
 test('规则常量：scope/豁免/扩展名/固定基线冻结', () => {
-  assert.deepEqual(SCANNED_SCOPES, ['<root>/*', 'src/**', 'web/src/**']);
-  assert.deepEqual(EXEMPT_SCOPES, ['test/**', 'scripts/**', 'tools/**']);
+  assert.deepEqual(SCANNED_SCOPES, [
+    '<root>/*',
+    'src/**',
+    'web/src/**',
+    'test/**',
+    'scripts/**',
+    'tools/**',
+  ]);
+  assert.deepEqual(EXEMPT_SCOPES, []);
   assert.deepEqual(BLOCKED_EXTENSIONS, ['.js', '.jsx', '.mjs', '.cjs']);
   assert.equal(BASELINE_ENV, 'GATE_JS_BASELINE_REF');
   assert.equal(MIGRATION_BASELINE, '79df9c73be8dc20ce8d52691cec3cbcac12665cd');
@@ -102,10 +119,23 @@ test('规则常量：scope/豁免/扩展名/固定基线冻结', () => {
   assert.equal(inScope('root-new.mjs'), true);
   assert.equal(inScope('src/deep/a.js'), true);
   assert.equal(inScope('web/src/a.js'), true);
-  assert.equal(inScope('test/a.js'), false);
-  assert.equal(inScope('scripts/a.mjs'), false);
-  assert.equal(inScope('tools/a.mjs'), false);
+  assert.equal(inScope('test/a.js'), true);
+  assert.equal(inScope('scripts/a.mjs'), true);
+  assert.equal(inScope('tools/a.mjs'), true);
   assert.equal(inScope('web/public/a.js'), false);
+  assert.equal(inScope('docs/a.mjs'), false);
+  assert.equal(inScope('e2e/a.mjs'), false);
+  // 非扫描目录（点目录/文档/e2e/构建输出）不在 scope；内部工具目录在真实仓库扫描中同样 rc0。
+  assert.equal(inScope('.internal/a.mjs'), false);
+  assert.equal(inScope('coverage/a.js'), false);
+  const help = spawnSync(process.execPath, ['--no-warnings', SCRIPT, '--help'], {
+    cwd: REPO,
+    encoding: 'utf8',
+  });
+  assert.equal(help.status, 0, help.stderr);
+  for (const scope of ['test/**', 'scripts/**', 'tools/**'])
+    assert.ok(help.stdout.includes(scope), `帮助应包含新范围 ${scope}`);
+  assert.doesNotMatch(help.stdout, /豁免/);
 });
 
 test('固定基线提交存在于本地历史（CI 需 fetch-depth: 0）', () => {
@@ -143,9 +173,9 @@ test('干净仓库：存量 JS/根配置、新增 TS 与 test/scripts/tools JS �
     'web/src/new.ts',
     'web/src/new.tsx',
     'src/types/table.d.ts',
-    'test/new.test.js',
-    'scripts/new.mjs',
-    'tools/new.mjs',
+    'test/new.test.ts',
+    'scripts/new.ts',
+    'tools/new.ts',
     'src/types/new.mts',
     'src/types/new.cts',
   ]) {
@@ -157,7 +187,7 @@ test('干净仓库：存量 JS/根配置、新增 TS 与 test/scripts/tools JS �
 test('负向：src/web/src/server.* 新增 .js/.jsx/.mjs/.cjs 均失败并打印相对路径', (t) => {
   const { cwd, base } = makeRepo();
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
-  for (const rel of [
+  expectBlockedEach(cwd, base, [
     'src/__probe_new.js',
     'src/__probe_new.mjs',
     'src/__probe_new.cjs',
@@ -169,31 +199,33 @@ test('负向：src/web/src/server.* 新增 .js/.jsx/.mjs/.cjs 均失败并打印
     'server.probe.cjs',
     'server.probe.jsx',
     'src/__probe_upper.JS',
-  ]) {
-    write(cwd, rel);
-    const result = expectStatus(cwd, base, 1, '新增业务 JS 源文件');
-    assert.ok(result.output.includes(rel), `输出应包含 ${rel}`);
-    fs.rmSync(path.join(cwd, rel));
-  }
+  ]);
+  // 批次 10k：test/scripts/tools 不再豁免，普通/大写扩展同样拦截。
+  expectBlockedEach(cwd, base, [
+    'test/__probe_new.js',
+    'test/__probe_new.mjs',
+    'test/__probe_new.cjs',
+    'test/deep/__probe_new.jsx',
+    'scripts/__probe_new.js',
+    'scripts/lib/__probe_new.mjs',
+    'tools/__probe_new.js',
+    'tools/fixture/__probe_new.mjs',
+    'tools/__probe_upper.JS',
+  ]);
   expectStatus(cwd, base, 0);
 });
 
 test('负向：仓库根新增 JS（含大小写与 dotfile）均失败并打印相对路径', (t) => {
   const { cwd, base } = makeRepo();
   t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
-  for (const rel of [
+  expectBlockedEach(cwd, base, [
     'root-probe.js',
     'root-probe.jsx',
     'root-probe.mjs',
     'root-probe.cjs',
     'RootProbe.JS',
     '.newconfig.cjs',
-  ]) {
-    write(cwd, rel);
-    const result = expectStatus(cwd, base, 1, '新增业务 JS 源文件');
-    assert.ok(result.output.includes(rel), `输出应包含 ${rel}`);
-    fs.rmSync(path.join(cwd, rel));
-  }
+  ]);
   expectStatus(cwd, base, 0);
 });
 
@@ -214,6 +246,17 @@ test('负向：符号链接与 .gitignore 隐藏的 JS（根与 src）也被文�
 
   write(cwd, 'root.hidden.js');
   expectStatus(cwd, base, 1, 'root\\.hidden\\.js');
+
+  // 批次 10k：新范围的隐藏文件与被忽略目录同样由文件系统扫描发现。
+  fs.appendFileSync(path.join(cwd, '.gitignore'), 'test/generated/\nscripts/generated/\n');
+  write(cwd, 'test/generated/hidden.js');
+  expectStatus(cwd, base, 1, 'test/generated/hidden\\.js');
+  write(cwd, 'scripts/generated/hidden.mjs');
+  expectStatus(cwd, base, 1, 'scripts/generated/hidden\\.mjs');
+  fs.mkdirSync(path.join(cwd, 'tools'), { recursive: true });
+  fs.symlinkSync('legacy.js', path.join(cwd, 'tools', '__probe_link.js'));
+  expectStatus(cwd, base, 1, 'tools/__probe_link\\.js');
+  fs.rmSync(path.join(cwd, 'tools', '__probe_link.js'));
 });
 
 test('rename：根配置 JS→TS 放行，JS→新路径根 JS 失败', (t) => {

@@ -89,6 +89,7 @@ test('CI 覆盖静态检查/测试/门禁/审计命令', () => {
     'npm run public:check',
     'npm run contract:check',
     'npm run check:size',
+    'npm run check:no-new-js',
     'npm test',
     'npm run test:web',
     'npm run gate:dev',
@@ -97,6 +98,9 @@ test('CI 覆盖静态检查/测试/门禁/审计命令', () => {
   ])
     assert.ok(ci.includes(command), `ci.yml 缺少命令：${command}`);
   assert.match(ci, /uses: actions\/upload-artifact@v4/);
+  // 批次 10k：禁 JS 规则在静态检查 job 内显式执行（不依赖 gate:dev 复用）。
+  const docsStatic = ci.slice(ci.indexOf('  docs-static:'), ci.indexOf('\n  backend-test:'));
+  assert.match(docsStatic, /^ {6}- run: npm run check:no-new-js$/m);
 });
 
 test('e2e workflow 安装 Chromium 并跑并行 e2e', () => {
