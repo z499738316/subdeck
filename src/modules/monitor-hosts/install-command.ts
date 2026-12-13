@@ -24,11 +24,32 @@ const INSTALL_BASE_PATH = /^[A-Za-z0-9._~%/@+-]*$/;
 export const DEFAULT_PING_TARGET = '223.5.5.5';
 const PING_TARGET_PATTERN = /^[A-Za-z0-9.:-]{1,255}$/;
 
+interface InstallCommandSet {
+  root: string;
+  sudo: string;
+  uninstall: string;
+  version: string;
+}
+
+interface InstallCommandInput {
+  base: string;
+  // token 来自注入的凭据 seam（可能是 unknown），运行期先经 assertSafeToken 收窄。
+  token: unknown;
+  version?: string;
+  pingTarget?: string | null;
+}
+
+interface ShortCommandSet {
+  compat: string;
+  root: string;
+  sudo: string;
+}
+
 /**
  * 安装命令基地址：由管理员显式提交，服务端只做语法与 shell 安全校验，
  * 不从请求 Host/X-Forwarded-* 推导。返回去掉末尾斜杠的规范值。
  */
-export function normalizeInstallBase(raw) {
+export function normalizeInstallBase(raw: unknown): string {
   if (typeof raw !== 'string') throw new HttpError(400, '基地址不合法');
   const text = raw.trim();
   if (!text) throw new HttpError(400, '基地址不合法');
@@ -42,7 +63,7 @@ export function normalizeInstallBase(raw) {
   ) {
     throw new HttpError(400, '基地址包含非法字符');
   }
-  let url;
+  let url: URL;
   try {
     url = new URL(text);
   } catch {
@@ -54,7 +75,7 @@ export function normalizeInstallBase(raw) {
   if (url.username || url.password) throw new HttpError(400, '基地址不能包含用户信息');
   if (url.search || url.hash) throw new HttpError(400, '基地址不能包含查询参数或片段');
   if (!url.hostname) throw new HttpError(400, '基地址缺少主机名');
-  let decodedPath;
+  let decodedPath: string;
   try {
     decodedPath = decodeURIComponent(url.pathname);
   } catch {
@@ -91,25 +112,25 @@ const VERIFY_SCRIPT = [
   "else echo '缺少 sha256sum 或 openssl，无法校验安装脚本，中止' >&2; false; fi; }",
 ].join(' ');
 
-export function assertSafeBase(base) {
+export function assertSafeBase(base: unknown): void {
   if (typeof base !== 'string' || !BASE_PATTERN.test(base) || base.includes('..')) {
     throw new HttpError(400, '基地址不合法');
   }
 }
 
-export function assertSafeVersion(version) {
+export function assertSafeVersion(version: unknown): void {
   if (!isAgentVersion(version)) {
     throw new HttpError(500, '采集器版本号不合法');
   }
 }
 
-export function assertSafeToken(token) {
+export function assertSafeToken(token: unknown): void {
   if (typeof token !== 'string' || !HOST_TOKEN_PATTERN.test(token)) {
     throw new HttpError(500, '主机凭据不可用，请轮换后重试');
   }
 }
 
-export function assertSafePingTarget(pingTarget) {
+export function assertSafePingTarget(pingTarget: unknown): void {
   if (
     typeof pingTarget !== 'string' ||
     !PING_TARGET_PATTERN.test(pingTarget) ||
@@ -120,7 +141,7 @@ export function assertSafePingTarget(pingTarget) {
   }
 }
 
-function commandPrefix(base, version) {
+function commandPrefix(base: string, version: string): string {
   const installUrl = `${base}/api/v1/host/agent/${version}/install.sh`;
   const sumsUrl = `${base}/api/v1/host/agent/${version}/SHA256SUMS`;
   return (
@@ -132,11 +153,16 @@ function commandPrefix(base, version) {
   );
 }
 
-function finish(prefix, execution) {
+function finish(prefix: string, execution: string): string {
   return `${prefix}${execution})`;
 }
 
-export function buildInstallCommands({ base, token, version = AGENT_VERSION, pingTarget = null }) {
+export function buildInstallCommands({
+  base,
+  token,
+  version = AGENT_VERSION,
+  pingTarget = null,
+}: InstallCommandInput): InstallCommandSet {
   assertSafeBase(base);
   assertSafeVersion(version);
   assertSafeToken(token);
@@ -168,7 +194,7 @@ export const SHORT_COMPAT_JUDGE =
 
 const SHORT_URL_PATTERN = /^https:\/\/[^\s'"`<>\\]+$/;
 
-export function buildShortInstallCommands(url) {
+export function buildShortInstallCommands(url: unknown): ShortCommandSet {
   if (typeof url !== 'string' || !SHORT_URL_PATTERN.test(url)) {
     throw new HttpError(500, '短命令地址不可用');
   }

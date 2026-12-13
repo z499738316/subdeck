@@ -741,7 +741,7 @@ test('AC-13 返回值恒为 {ok,kind,status,message}；成功结构与失败类�
 
 test('AC-14/15 静态约束：不关闭证书校验、不启用 logger/debug、无 proxy/pool/重试', () => {
   const source = fs.readFileSync(
-    path.join(ROOT, 'src/modules/notifications/delivery/smtp.js'),
+    path.join(ROOT, 'src/modules/notifications/delivery/smtp.ts'),
     'utf8',
   );
   assert.doesNotMatch(source, /rejectUnauthorized\s*:/, '不得关闭证书校验');

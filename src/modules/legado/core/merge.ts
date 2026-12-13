@@ -11,21 +11,59 @@ import { parseBookSourceDocument, sourceKey } from './shared-deps.js';
 export const LEGADO_BOOK_SOURCE_KIND = 'legado_book_source';
 export const LEGADO_BOOK_SOURCE_CONTENT_TYPE = 'application/json; charset=utf-8';
 
+/** 资源行投影：调用方传 resources 表行/视图，只读取合并所需字段。 */
+type BookSourceResourceView = {
+  name?: unknown;
+  kind?: unknown;
+  content?: unknown;
+  enabled?: unknown;
+  updatedAt?: string;
+};
+
+type BookSourceMergeIncluded = { name: unknown; bookSources: number };
+
+type BookSourceMergeSkipped = { name: unknown; reason: string };
+
+type BookSourceMergeStats = {
+  resources: number;
+  bookSources: number;
+  duplicates: number;
+  skipped: number;
+};
+
+type BookSourceMergeResult = {
+  content: string;
+  contentType: string;
+  lastModified: number;
+  stats: BookSourceMergeStats;
+  included: BookSourceMergeIncluded[];
+  skipped: BookSourceMergeSkipped[];
+};
+
+type CollectedBookSourceEntries = {
+  merged: Record<string, unknown>[];
+  included: BookSourceMergeIncluded[];
+  skipped: BookSourceMergeSkipped[];
+  duplicates: number;
+  lastModified: number;
+};
+
 /** 输出 Legado 可直接导入的格式化 JSON 数组。 */
-export function stringifyBookSources(items) {
+export function stringifyBookSources(items: unknown): string {
   return `${JSON.stringify(Array.isArray(items) ? items : [], null, 2)}\n`;
 }
 
 /** 按资源顺序收集书源，重复 bookSourceUrl 保留最先出现的书源。 */
-function collectBookSourceEntries(resources) {
-  const merged = [];
-  const seen = new Set();
-  const included = [];
-  const skipped = [];
+function collectBookSourceEntries(resources: unknown): CollectedBookSourceEntries {
+  const merged: Record<string, unknown>[] = [];
+  const seen = new Set<string>();
+  const included: BookSourceMergeIncluded[] = [];
+  const skipped: BookSourceMergeSkipped[] = [];
   let duplicates = 0;
   let lastModified = 0;
 
-  for (const resource of resources) {
+  // 边界：调用方传资源行数组；base 直接 for...of（非数组同样抛错）。
+  for (const resource of resources as BookSourceResourceView[]) {
     if (!resource || resource.kind !== LEGADO_BOOK_SOURCE_KIND) continue;
     if (!resource.enabled) {
       skipped.push({ name: resource.name, reason: '已停用' });
@@ -34,11 +72,13 @@ function collectBookSourceEntries(resources) {
     const resourceUpdated = Date.parse(resource.updatedAt || '') || 0;
     if (resourceUpdated > lastModified) lastModified = resourceUpdated;
 
-    let parsed;
+    let parsed: ReturnType<typeof parseBookSourceDocument>;
     try {
       parsed = parseBookSourceDocument(resource.content, `书源「${resource.name}」`);
     } catch (err) {
-      skipped.push({ name: resource.name, reason: err.message || '内容无法解析' });
+      // 异常对象边界：只读取既有 message 文案，与 base 的 `err.message ||` 一致。
+      const message = (err as { message?: string }).message;
+      skipped.push({ name: resource.name, reason: message || '内容无法解析' });
       continue;
     }
     if (parsed.errors.length) {
@@ -63,7 +103,7 @@ function collectBookSourceEntries(resources) {
   return { merged, included, skipped, duplicates, lastModified };
 }
 
-function throwBookSourceMergeError(label, skipped) {
+function throwBookSourceMergeError(label: string, skipped: BookSourceMergeSkipped[]): never {
   const reason = skipped.length
     ? `${label}没有可用书源：${skipped.map((item) => `${item.name}（${item.reason}）`).join('、')}`
     : `${label}中没有启用中的书源`;
@@ -71,7 +111,10 @@ function throwBookSourceMergeError(label, skipped) {
 }
 
 /** 合并多个书源资源：按资源顺序收集，重复 bookSourceUrl 保留最先出现的书源。 */
-export function mergeBookSources(resources, { label = '书源订阅' } = {}) {
+export function mergeBookSources(
+  resources: unknown,
+  { label = '书源订阅' }: { label?: string } = {},
+): BookSourceMergeResult {
   const { merged, included, skipped, duplicates, lastModified } =
     collectBookSourceEntries(resources);
   if (!merged.length) throwBookSourceMergeError(label, skipped);

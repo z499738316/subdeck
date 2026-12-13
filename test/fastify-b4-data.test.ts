@@ -470,12 +470,12 @@ function assertB4GraphSeen(seen: Set<string>) {
   assert.ok(seen.size > 20, `扫描文件过少：${seen.size}`);
   // 允许复用的纯规则必须在图中出现，证明没有复制第二套规则。
   for (const allowed of [
-    'src/modules/monitor-hosts/validation.js',
-    'src/modules/monitor-hosts/install-command.js',
-    'src/modules/monitor-hosts/install-script.js',
-    'src/modules/monitor-hosts/offline-package.js',
-    'src/modules/monitor-services/validation.js',
-    'src/modules/monitor-services/public-status-page.js',
+    'src/modules/monitor-hosts/validation.ts',
+    'src/modules/monitor-hosts/install-command.ts',
+    'src/modules/monitor-hosts/install-script.ts',
+    'src/modules/monitor-hosts/offline-package.ts',
+    'src/modules/monitor-services/validation.ts',
+    'src/modules/monitor-services/public-status-page.ts',
     'src/modules/vm-metrics/query-range.ts',
     'src/modules/vm-metrics/cache.ts',
   ]) {

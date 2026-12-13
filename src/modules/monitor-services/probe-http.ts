@@ -23,17 +23,116 @@ import {
 } from './assertions.js';
 import { normalizeHostname, parseIpv4, parseIpv6 } from './target-guard.js';
 import { classifyError, familyOf, revalidateTarget } from './validation.js';
+import type { ResolvedAddress } from './validation.js';
 
 export const MAX_REDIRECTS = 5;
 export const USER_AGENT = `Subdeck-Monitor/${VERSION}`;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const TEXT_DECODER = new TextDecoder('utf-8', { fatal: true });
 
-function nowMs(deps) {
-  return typeof deps?.now === 'function' ? deps.now() : Date.now();
+export interface ProbeResult {
+  ok: boolean;
+  responseMs: number | null;
+  errorType: string;
+  httpStatus: number;
+  certExpiresAt: string | null;
+  redirects?: number;
+  failureReason?: string;
+  slowLimitMs?: number | null;
+  [key: string]: unknown;
 }
 
-function failure(errorType, redirects = 0) {
+interface ProbeHttpOptions {
+  method?: unknown;
+  expectedStatus?: unknown;
+  timeoutMs?: number;
+  deps?: Record<string, unknown>;
+  assertions?: unknown;
+  [key: string]: unknown;
+}
+
+interface AssertionsLike {
+  maxResponseMs?: unknown;
+}
+
+interface CertLike {
+  valid_to?: unknown;
+}
+
+interface IncomingResponseLike {
+  statusCode?: unknown;
+  headers?: Record<string, unknown>;
+  socket?: { getPeerCertificate?: () => unknown } | null;
+  on(event: string, listener: (...args: unknown[]) => void): unknown;
+  destroy(): void;
+}
+
+interface ClientRequestLike {
+  on(event: string, listener: (...args: unknown[]) => void): unknown;
+  end(): void;
+  destroy(error?: unknown): void;
+}
+
+type RequestFn = (
+  options: Record<string, unknown>,
+  callback: (res: IncomingResponseLike) => void,
+) => ClientRequestLike;
+
+type BodyReadResult = { ok: true; text: string } | { ok: false; errorType: string };
+
+interface BodyReader {
+  promise: Promise<BodyReadResult>;
+  fail(errorType: string): void;
+}
+
+interface HopInfo {
+  statusCode: number;
+  headers: Record<string, unknown> | undefined;
+  certExpiresAt: string | null;
+  responseMs: number;
+  redirect: boolean;
+}
+
+type HopSuccess = HopInfo & { readBody?: () => Promise<BodyReadResult> };
+
+interface HopFailure {
+  errorType: string;
+}
+
+type HopOutcome = HopSuccess | HopFailure;
+
+interface RequestState {
+  settled: boolean;
+  timer: ReturnType<typeof setTimeout> | null;
+  request: ClientRequestLike | null;
+  bodyReader: BodyReader | null;
+  finish(value: HopOutcome): void;
+  clearTimer(): void;
+}
+
+interface RequestContext {
+  isHttps: boolean;
+  deps: Record<string, unknown>;
+  hopStart: number;
+  wantBody: boolean;
+  expectedStatus: unknown;
+  config: unknown;
+}
+
+interface HopOptions {
+  wantBody: boolean;
+  hopStart: number;
+  expectedStatus: unknown;
+  config: unknown;
+}
+
+type RedirectResult = { ok: true; url: string } | { ok: false; errorType: string };
+
+function nowMs(deps: Record<string, unknown> | null | undefined): number {
+  return typeof deps?.now === 'function' ? (deps.now as () => number)() : Date.now();
+}
+
+function failure(errorType: string, redirects = 0): ProbeResult {
   return {
     ok: false,
     responseMs: null,
@@ -46,24 +145,35 @@ function failure(errorType, redirects = 0) {
   };
 }
 
-function certExpiryOf(res) {
+function certExpiryOf(res: IncomingResponseLike): string | null {
   try {
-    const cert = res.socket?.getPeerCertificate?.();
+    // 边界：TLS socket 证书对象视图；只读取既有 valid_to。
+    const cert = res.socket?.getPeerCertificate?.() as CertLike | null | undefined;
     if (!cert || !cert.valid_to) return null;
-    const parsed = Date.parse(cert.valid_to);
+    const parsed = Date.parse(cert.valid_to as string);
     return Number.isFinite(parsed) ? new Date(parsed).toISOString() : null;
   } catch {
     return null;
   }
 }
 
-function requestOptions(url, resolvedAddress, method, deps, wantBody) {
+function requestOptions(
+  url: URL,
+  resolvedAddress: ResolvedAddress,
+  method: string,
+  deps: Record<string, unknown>,
+  wantBody: boolean,
+): Record<string, unknown> {
   const isHttps = url.protocol === 'https:';
   const hostname = normalizeHostname(url.hostname);
-  const headers = { Host: url.host, 'User-Agent': USER_AGENT, Accept: '*/*' };
+  const headers: Record<string, string> = {
+    Host: url.host,
+    'User-Agent': USER_AGENT,
+    Accept: '*/*',
+  };
   // 只有需要读取正文时要求不压缩；其余配置保持 4.9.0 请求头。
   if (wantBody) headers['Accept-Encoding'] = 'identity';
-  const options = {
+  const options: Record<string, unknown> = {
     host: resolvedAddress.address,
     family: resolvedAddress.family || familyOf(resolvedAddress.address),
     port: url.port ? Number(url.port) : isHttps ? 443 : 80,
@@ -77,39 +187,39 @@ function requestOptions(url, resolvedAddress, method, deps, wantBody) {
     if (parseIpv4(hostname) === null && parseIpv6(hostname) === null) {
       options.servername = hostname;
     }
-    if (deps?.ca) options.ca = deps.ca;
+    if (deps.ca) options.ca = deps.ca;
   }
   return options;
 }
 
-function bodyError(errorType) {
+function bodyError(errorType: string): BodyReadResult {
   return { ok: false, errorType };
 }
 
 /** 响应体读取：按字节上限累计，压缩/超限/不可解码直接失败；不保留正文。 */
-function createBodyReader(res) {
-  const chunks = [];
+function createBodyReader(res: IncomingResponseLike): BodyReader {
+  const chunks: Buffer[] = [];
   let total = 0;
   let settled = false;
-  let settle = () => {};
-  const promise = new Promise((resolve) => {
+  let settle: (value: BodyReadResult) => void = () => {};
+  const promise = new Promise<BodyReadResult>((resolve) => {
     settle = resolve;
   });
-  const destroy = () => {
+  const destroy = (): void => {
     try {
       res.destroy();
     } catch {
       /* ignore */
     }
   };
-  const finish = (value) => {
+  const finish = (value: BodyReadResult): void => {
     if (settled) return;
     settled = true;
     settle(value);
   };
   // 先结算目标错误再销毁连接：destroy 会触发 aborted/error，若先销毁会被
   // 映射成 reset 并覆盖 body_too_large/timeout（4.10.0 返工 D1）。
-  const fail = (errorType) => {
+  const fail = (errorType: string): void => {
     finish(bodyError(errorType));
     destroy();
   };
@@ -125,7 +235,8 @@ function createBodyReader(res) {
   }
   res.on('data', (chunk) => {
     if (settled) return;
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    // 边界：数据块通常为 Buffer；非 Buffer 在 base 也走 Buffer.from 同一转换。
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string);
     total += buffer.length;
     if (total > MAX_BODY_BYTES) {
       fail('body_too_large');
@@ -145,8 +256,8 @@ function createBodyReader(res) {
   return { promise, fail };
 }
 
-function onTimeout(state) {
-  const error = new Error('request timeout');
+function onTimeout(state: RequestState): void {
+  const error = new Error('request timeout') as Error & { code?: string };
   error.code = 'ETIMEDOUT';
   state.clearTimer();
   // 先结算 timeout 再销毁：销毁触发的 aborted/error 不得覆盖 timeout（D1）。
@@ -159,26 +270,26 @@ function onTimeout(state) {
   }
 }
 
-function finishWithoutBody(state, res, info) {
+function finishWithoutBody(state: RequestState, res: IncomingResponseLike, info: HopInfo): void {
   state.clearTimer();
   state.finish(info);
   res.destroy();
 }
 
-function startBodyRead(state, res, info) {
+function startBodyRead(state: RequestState, res: IncomingResponseLike, info: HopInfo): void {
   state.bodyReader = createBodyReader(res);
   void state.bodyReader.promise.then(() => state.clearTimer());
-  state.finish({ ...info, readBody: () => state.bodyReader.promise });
+  state.finish({ ...info, readBody: () => state.bodyReader?.promise as Promise<BodyReadResult> });
 }
 
-function onResponse(state, res, context) {
+function onResponse(state: RequestState, res: IncomingResponseLike, context: RequestContext): void {
   const statusCode = Number(res.statusCode) || 0;
   const headers = res.headers;
   const responseMs = Math.max(0, Math.round(nowMs(context.deps) - context.hopStart));
   const certExpiresAt = context.isHttps ? certExpiryOf(res) : null;
   const redirect = REDIRECT_STATUSES.has(statusCode);
   res.on('error', () => {});
-  const info = { statusCode, headers, certExpiresAt, responseMs, redirect };
+  const info: HopInfo = { statusCode, headers, certExpiresAt, responseMs, redirect };
   if (!context.wantBody || redirect) {
     finishWithoutBody(state, res, info);
     return;
@@ -189,9 +300,9 @@ function onResponse(state, res, context) {
     finishWithoutBody(state, res, info);
     return;
   }
-  const slowLimit = Number.isInteger(context.config?.maxResponseMs)
-    ? context.config.maxResponseMs
-    : null;
+  // 边界：断言配置视图；Number.isInteger 通过即数字，与 base 读取同一字段。
+  const maxResponseMs = (context.config as AssertionsLike | null | undefined)?.maxResponseMs;
+  const slowLimit = Number.isInteger(maxResponseMs) ? (maxResponseMs as number) : null;
   if (slowLimit !== null && responseMs > slowLimit) {
     finishWithoutBody(state, res, info);
     return;
@@ -203,37 +314,38 @@ function onResponse(state, res, context) {
   startBodyRead(state, res, info);
 }
 
-function onRequestError(state, err) {
+function onRequestError(state: RequestState, err: unknown): void {
   state.clearTimer();
   state.bodyReader?.fail('reset');
   state.finish({ errorType: classifyError(err) });
 }
 
 function requestHop(
-  url,
-  resolved,
-  method,
-  deadline,
-  deps,
-  { wantBody, hopStart, expectedStatus, config },
-) {
+  url: URL,
+  resolved: { addresses: ResolvedAddress[] },
+  method: string,
+  deadline: number,
+  deps: Record<string, unknown>,
+  { wantBody, hopStart, expectedStatus, config }: HopOptions,
+): Promise<HopOutcome> {
   return new Promise((resolve) => {
     const timeout = Math.max(1, deadline - nowMs(deps));
     const isHttps = url.protocol === 'https:';
-    const requestFn = isHttps
-      ? deps?.httpsRequest || https.request
-      : deps?.httpRequest || http.request;
-    const state = {
+    // 边界：注入 httpRequest/httpsRequest 为兼容桩；base 直接使用真值注入或 node 实现。
+    const requestFn = (
+      isHttps ? deps.httpsRequest || https.request : deps.httpRequest || http.request
+    ) as RequestFn;
+    const state: RequestState = {
       settled: false,
       timer: null,
       request: null,
       bodyReader: null,
-      finish(value) {
+      finish(value): void {
         if (state.settled) return;
         state.settled = true;
         resolve(value);
       },
-      clearTimer() {
+      clearTimer(): void {
         if (state.timer) clearTimeout(state.timer);
         state.timer = null;
       },
@@ -262,15 +374,15 @@ function requestHop(
 }
 
 /** 计算重定向目标；拒绝非 http(s)、userinfo、fragment、控制字符与超长。 */
-export function resolveRedirect(current, location) {
+export function resolveRedirect(current: unknown, location: unknown): RedirectResult {
   if (typeof location !== 'string' || !location.trim()) return { ok: false, errorType: 'redirect' };
   // eslint-disable-next-line no-control-regex -- 拒绝 Location 中的控制字符
   if (/[\u0000-\u001f\u007f]/.test(location) || location.length > 2000) {
     return { ok: false, errorType: 'redirect' };
   }
-  let next;
+  let next: URL;
   try {
-    next = new URL(location, current);
+    next = new URL(location, current as string | URL);
   } catch {
     return { ok: false, errorType: 'redirect' };
   }
@@ -283,7 +395,7 @@ export function resolveRedirect(current, location) {
   return { ok: true, url: next.toString() };
 }
 
-function finalResult(outcome, matchesStatus) {
+function finalResult(outcome: HopSuccess, matchesStatus: boolean): ProbeResult {
   return {
     ok: matchesStatus,
     responseMs: outcome.responseMs,
@@ -296,7 +408,12 @@ function finalResult(outcome, matchesStatus) {
 }
 
 /** 断言失败结果（errorType 只取 content_mismatch / slow）。 */
-function assertionFailure(outcome, errorType, failureReason, slowLimitMs = null) {
+function assertionFailure(
+  outcome: HopSuccess,
+  errorType: string,
+  failureReason: string,
+  slowLimitMs: number | null = null,
+): ProbeResult {
   return {
     ok: false,
     responseMs: outcome.responseMs,
@@ -309,17 +426,26 @@ function assertionFailure(outcome, errorType, failureReason, slowLimitMs = null)
 }
 
 /** 最终响应断言评估：状态码 → 响应时间 → 响应头 → 正文；首个失败即返回。 */
-async function evaluateFinalResponse(outcome, expectedStatus, config, wantBody) {
+async function evaluateFinalResponse(
+  outcome: HopSuccess,
+  expectedStatus: unknown,
+  config: unknown,
+  wantBody: boolean,
+): Promise<ProbeResult> {
   if (outcome.statusCode !== expectedStatus) return finalResult(outcome, false);
-  const slowLimit = Number.isInteger(config.maxResponseMs) ? config.maxResponseMs : null;
+  // 边界：断言配置视图；Number.isInteger 通过即数字。
+  const maxResponseMs = (config as AssertionsLike | null | undefined)?.maxResponseMs;
+  const slowLimit = Number.isInteger(maxResponseMs) ? (maxResponseMs as number) : null;
   if (slowLimit !== null && outcome.responseMs > slowLimit) {
     return assertionFailure(outcome, 'slow', '', slowLimit);
   }
   const header = evaluateHeaderAssertion(config, outcome.headers);
-  if (!header.ok) return assertionFailure(outcome, 'content_mismatch', header.reason);
+  if (!header.ok) return assertionFailure(outcome, 'content_mismatch', header.reason || '');
   if (wantBody) {
-    const body = await outcome.readBody();
-    if (!body.ok) {
+    // 边界：wantBody 时 startBodyRead 必已挂载 readBody；base 直接调用同一函数。
+    const readBody = outcome.readBody as () => Promise<BodyReadResult>;
+    const body = await readBody();
+    if ('errorType' in body) {
       // 读取阶段超时/连接重置保持既有错误类别；其余按内容不可校验处理。
       if (body.errorType === 'timeout' || body.errorType === 'reset') {
         return { ...assertionFailure(outcome, body.errorType, ''), httpStatus: outcome.statusCode };
@@ -327,7 +453,7 @@ async function evaluateFinalResponse(outcome, expectedStatus, config, wantBody) 
       return assertionFailure(outcome, 'content_mismatch', body.errorType);
     }
     const content = evaluateBodyAssertions(config, body.text);
-    if (!content.ok) return assertionFailure(outcome, 'content_mismatch', content.reason);
+    if (!content.ok) return assertionFailure(outcome, 'content_mismatch', content.reason || '');
   }
   return finalResult(outcome, true);
 }
@@ -336,16 +462,19 @@ async function evaluateFinalResponse(outcome, expectedStatus, config, wantBody) 
  * 单次探测尝试（含重定向链）。deps: { resolver, httpRequest, httpsRequest, ca, now }。
  * 返回 { ok, responseMs, errorType, httpStatus, certExpiresAt, redirects, failureReason, slowLimitMs }。
  */
-export async function probeHttp(target, options = {}) {
-  const {
-    method = 'GET',
-    expectedStatus = 200,
-    timeoutMs = 10_000,
-    deps = {},
-    assertions = {},
-  } = options;
+export async function probeHttp(
+  target: unknown,
+  options: Record<string, unknown> = {},
+): Promise<ProbeResult> {
+  // 边界：调用方选项为 plain object（method/expectedStatus/timeoutMs/deps/assertions）。
+  const opts = options as ProbeHttpOptions;
+  const method = opts.method === undefined ? 'GET' : opts.method;
+  const expectedStatus = opts.expectedStatus === undefined ? 200 : opts.expectedStatus;
+  const timeoutMs = opts.timeoutMs === undefined ? 10_000 : opts.timeoutMs;
+  const deps = opts.deps || {};
+  const assertions = opts.assertions === undefined ? {} : opts.assertions;
   const httpMethod = String(method || 'GET').toUpperCase();
-  const config = assertions && typeof assertions === 'object' ? assertions : {};
+  const config: unknown = assertions && typeof assertions === 'object' ? assertions : {};
   const wantBody = httpMethod !== 'HEAD' && hasBodyAssertions(config);
   const deadline = nowMs(deps) + timeoutMs;
   let current = String(target);
@@ -359,7 +488,7 @@ export async function probeHttp(target, options = {}) {
       timeoutMs: remaining,
     });
     if (!resolved.ok) return failure(resolved.errorType, redirects);
-    let url;
+    let url: URL;
     try {
       url = new URL(current);
     } catch {
@@ -371,11 +500,11 @@ export async function probeHttp(target, options = {}) {
       expectedStatus,
       config,
     });
-    if (outcome.errorType) return failure(outcome.errorType, redirects);
+    if ('errorType' in outcome) return failure(outcome.errorType, redirects);
     if (outcome.redirect || REDIRECT_STATUSES.has(outcome.statusCode)) {
       if (redirects >= MAX_REDIRECTS) return failure('redirect', redirects);
       const next = resolveRedirect(current, outcome.headers?.location);
-      if (!next.ok) return failure(next.errorType, redirects);
+      if ('errorType' in next) return failure(next.errorType, redirects);
       redirects += 1;
       current = next.url;
       continue;

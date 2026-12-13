@@ -29,12 +29,88 @@ const HEADER_NAME_PATTERN = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 // eslint-disable-next-line no-control-regex -- 校验必须匹配控制字符
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 
-function codePointLength(value) {
+export interface JsonKeySegment {
+  key: string;
+}
+
+export interface JsonIndexSegment {
+  index: number;
+}
+
+export type JsonPathSegment = JsonKeySegment | JsonIndexSegment;
+
+export type JsonPathResult =
+  { ok: true; segments: JsonPathSegment[] } | { ok: false; error: string };
+
+export interface AssertionIssue {
+  path: string;
+  message: string;
+}
+
+export interface HeaderAssertion {
+  name: string;
+  value: string;
+}
+
+export interface JsonAssertion {
+  path: string;
+  mode: string;
+  value?: unknown;
+}
+
+export interface AssertionsValue {
+  bodyContains?: string;
+  bodyNotContains?: string;
+  header?: HeaderAssertion;
+  json?: JsonAssertion;
+  maxResponseMs?: number;
+  [key: string]: unknown;
+}
+
+export interface AssertionsValidation {
+  value: AssertionsValue;
+  errors: AssertionIssue[];
+}
+
+interface Ctx {
+  type?: unknown;
+  method?: unknown;
+  timeoutSeconds?: unknown;
+}
+
+type KeywordKey = 'bodyContains' | 'bodyNotContains';
+
+const ALLOWED_ASSERTION_FIELDS = new Set([
+  'bodyContains',
+  'bodyNotContains',
+  'json',
+  'header',
+  'maxResponseMs',
+]);
+
+/** DB JSON 列视图：maxResponseMs 由读取方先 Number.isInteger 再使用（与 base 同口径）。 */
+export interface AssertionsDbValue {
+  bodyContains?: string;
+  bodyNotContains?: string;
+  header?: HeaderAssertion;
+  json?: JsonAssertion;
+  maxResponseMs: number;
+  [key: string]: unknown;
+}
+
+export interface AssertionEvaluation {
+  ok: boolean;
+  reason?: string;
+}
+
+export type JsonLookup = { found: true; value: unknown } | { found: false };
+
+function codePointLength(value: string): number {
   return [...value].length;
 }
 
 /** 解析受限 JSON 路径：`$.a.b[0].c` 或无 `$.` 前缀；返回 { ok, segments }。 */
-export function parseJsonPath(raw) {
+export function parseJsonPath(raw: unknown): JsonPathResult {
   if (typeof raw !== 'string') return { ok: false, error: '路径不能为空' };
   const text = raw.trim();
   if (!text) return { ok: false, error: '路径不能为空' };
@@ -46,7 +122,7 @@ export function parseJsonPath(raw) {
     return { ok: false, error: '路径只能包含键名和数字下标' };
   }
   const parts = body.split('.');
-  const segments = [];
+  const segments: JsonPathSegment[] = [];
   for (const part of parts) {
     const match = /^([^[]*)((?:\[\d+\])*)$/.exec(part);
     if (!match) return { ok: false, error: '路径只能包含键名和数字下标' };
@@ -74,48 +150,51 @@ export function parseJsonPath(raw) {
 }
 
 /** 逐段只读自有属性；数组下标必须是非负整数且在范围内。 */
-export function lookupJsonPath(root, segments) {
-  let current = root;
+export function lookupJsonPath(root: unknown, segments: JsonPathSegment[]): JsonLookup {
+  let current: unknown = root;
   for (const segment of segments) {
     if (Object.prototype.hasOwnProperty.call(segment, 'index')) {
-      if (!Array.isArray(current) || segment.index >= current.length) return { found: false };
-      current = current[segment.index];
+      // 边界：段对象由 parseJsonPath 生成的互斥形状；hasOwnProperty 即类型判别。
+      const { index } = segment as JsonIndexSegment;
+      if (!Array.isArray(current) || index >= current.length) return { found: false };
+      current = current[index];
       continue;
     }
-    const key = segment.key;
+    const { key } = segment as JsonKeySegment;
     if (DANGEROUS.has(key) || current === null || typeof current !== 'object') {
       return { found: false };
     }
     if (!Object.hasOwn(current, key)) return { found: false };
-    current = current[key];
+    // 边界：已判定非 null 对象，按自有键读取同一值。
+    current = (current as Record<string, unknown>)[key];
   }
   return { found: true, value: current };
 }
 
-function isPlainObject(value) {
+function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
-function isScalar(value) {
+function isScalar(value: unknown): boolean {
   if (value === null) return true;
   if (typeof value === 'string' || typeof value === 'boolean') return true;
   return typeof value === 'number' && Number.isFinite(value);
 }
 
-function keywordError(value) {
+function keywordError(value: unknown): string {
   if (typeof value !== 'string') return '需要字符串';
   const length = codePointLength(value);
   if (length < 1 || length > MAX_KEYWORD_CHARS) return `需要 1–${MAX_KEYWORD_CHARS} 个字符`;
   return '';
 }
 
-function pathError(value) {
+function pathError(value: unknown): string {
   const parsed = parseJsonPath(value);
-  return parsed.ok ? '' : parsed.error;
+  return 'error' in parsed ? parsed.error : '';
 }
 
-function headerFieldErrors(header) {
-  const errors = [];
+function headerFieldErrors(header: unknown): AssertionIssue[] {
+  const errors: AssertionIssue[] = [];
   if (!isPlainObject(header)) return [{ path: 'body.assertions.header', message: '格式不正确' }];
   for (const key of Object.keys(header)) {
     if (key !== 'name' && key !== 'value') {
@@ -143,8 +222,8 @@ function headerFieldErrors(header) {
   return errors;
 }
 
-function jsonFieldErrors(json) {
-  const errors = [];
+function jsonFieldErrors(json: unknown): AssertionIssue[] {
+  const errors: AssertionIssue[] = [];
   if (!isPlainObject(json)) return [{ path: 'body.assertions.json', message: '格式不正确' }];
   for (const key of Object.keys(json)) {
     if (!['path', 'mode', 'value'].includes(key)) {
@@ -168,16 +247,18 @@ function jsonFieldErrors(json) {
   return errors;
 }
 
-function thresholdError(value, timeoutSeconds) {
+function thresholdError(value: unknown, timeoutSeconds: unknown): string {
   if (
     !Number.isInteger(value) ||
-    value < MIN_RESPONSE_THRESHOLD_MS ||
-    value > MAX_RESPONSE_THRESHOLD_MS
+    (value as number) < MIN_RESPONSE_THRESHOLD_MS ||
+    (value as number) > MAX_RESPONSE_THRESHOLD_MS
   ) {
     return `需为 ${MIN_RESPONSE_THRESHOLD_MS}–${MAX_RESPONSE_THRESHOLD_MS} 的整数`;
   }
   const limit = Number(timeoutSeconds) * 1000;
-  if (Number.isFinite(limit) && limit > 0 && value >= limit) return `需小于超时 ${limit} ms`;
+  if (Number.isFinite(limit) && limit > 0 && (value as number) >= limit) {
+    return `需小于超时 ${limit} ms`;
+  }
   return '';
 }
 
@@ -185,49 +266,57 @@ function thresholdError(value, timeoutSeconds) {
  * 校验并归一化断言配置。返回 { value, errors }；errors 的 path 以 `body.assertions` 开头。
  * 非 HTTP 类型忽略断言（返回空配置）；HEAD 不接受正文断言。
  */
-export function validateAssertions(
-  input,
-  { type = 'http', method = 'GET', timeoutSeconds = 10 } = {},
-) {
+export function validateAssertions(input: unknown, ctx: Ctx = {}): AssertionsValidation {
+  const { type = 'http', method = 'GET', timeoutSeconds = 10 } = ctx;
   if (type !== 'http' || input === undefined || input === null) return { value: {}, errors: [] };
   if (!isPlainObject(input)) {
     return { value: {}, errors: [{ path: 'body.assertions', message: '格式不正确' }] };
   }
-  const errors = [];
-  const value = {};
-  const allowed = new Set(['bodyContains', 'bodyNotContains', 'json', 'header', 'maxResponseMs']);
+  const errors: AssertionIssue[] = [];
+  const value: AssertionsValue = {};
   for (const key of Object.keys(input)) {
-    if (!allowed.has(key)) errors.push({ path: 'body.assertions', message: '包含未知字段' });
+    if (!ALLOWED_ASSERTION_FIELDS.has(key)) {
+      errors.push({ path: 'body.assertions', message: '包含未知字段' });
+    }
   }
-  const bodyMethod = String(method || 'GET').toUpperCase();
-  for (const key of ['bodyContains', 'bodyNotContains']) {
+  const keywordKeys: KeywordKey[] = ['bodyContains', 'bodyNotContains'];
+  for (const key of keywordKeys) {
     if (input[key] === undefined) continue;
     const message = keywordError(input[key]);
     if (message) errors.push({ path: `body.assertions.${key}`, message });
-    else if (bodyMethod === 'HEAD') {
+    else if (String(method || 'GET').toUpperCase() === 'HEAD') {
       errors.push({ path: 'body.assertions', message: 'HEAD 不支持正文断言' });
-    } else value[key] = input[key];
+    } else {
+      // 边界：keywordError 已证明字符串；键为固定字面量，原值不做转换。
+      value[key] = input[key] as string;
+    }
   }
   if (input.header !== undefined) {
     const headerErrors = headerFieldErrors(input.header);
     if (headerErrors.length) errors.push(...headerErrors);
-    else value.header = { name: input.header.name.toLowerCase(), value: input.header.value || '' };
+    else {
+      // 边界：headerFieldErrors 为空即 name 为合法字符串、value 为字符串或未定义。
+      const header = input.header as { name: string; value?: string };
+      value.header = { name: header.name.toLowerCase(), value: header.value || '' };
+    }
   }
   if (input.json !== undefined) {
     const jsonErrors = jsonFieldErrors(input.json);
     if (jsonErrors.length) errors.push(...jsonErrors);
-    else if (bodyMethod === 'HEAD') {
+    else if (String(method || 'GET').toUpperCase() === 'HEAD') {
       errors.push({ path: 'body.assertions', message: 'HEAD 不支持正文断言' });
     } else {
-      const json = { path: input.json.path.trim(), mode: input.json.mode };
-      if (input.json.mode === 'equals') json.value = input.json.value;
-      value.json = json;
+      // 边界：jsonFieldErrors 为空即 path 为字符串、mode 为 exists|equals。
+      const source = input.json as { path: string; mode: string; value?: unknown };
+      value.json = { path: source.path.trim(), mode: source.mode };
+      if (source.mode === 'equals') value.json.value = source.value;
     }
   }
   if (input.maxResponseMs !== undefined) {
     const message = thresholdError(input.maxResponseMs, timeoutSeconds);
     if (message) errors.push({ path: 'body.assertions.maxResponseMs', message });
-    else value.maxResponseMs = input.maxResponseMs;
+    // 边界：thresholdError 为空即 Number.isInteger 已通过；原值不做转换。
+    else value.maxResponseMs = input.maxResponseMs as number;
   }
   if (
     errors.length === 0 &&
@@ -239,17 +328,19 @@ export function validateAssertions(
 }
 
 /** 从 DB JSON 列读取断言配置；损坏/非对象按空配置处理。 */
-export function parseAssertionsJson(raw) {
-  if (typeof raw !== 'string' || !raw.trim()) return {};
+export function parseAssertionsJson(raw: unknown): AssertionsDbValue {
+  // 边界：损坏/空列返回空视图；读取方先 Number.isInteger(maxResponseMs) 再取值。
+  if (typeof raw !== 'string' || !raw.trim()) return {} as AssertionsDbValue;
   try {
-    const parsed = JSON.parse(raw);
-    return isPlainObject(parsed) ? parsed : {};
+    const parsed: unknown = JSON.parse(raw);
+    // 边界：DB JSON 列；只做对象判定后按断言视图交给消费方读取。
+    return isPlainObject(parsed) ? (parsed as AssertionsDbValue) : ({} as AssertionsDbValue);
   } catch {
-    return {};
+    return {} as AssertionsDbValue;
   }
 }
 
-export function assertionCountOf(assertions) {
+export function assertionCountOf(assertions: unknown): number {
   if (!isPlainObject(assertions)) return 0;
   let count = 0;
   if (typeof assertions.bodyContains === 'string') count += 1;
@@ -260,7 +351,7 @@ export function assertionCountOf(assertions) {
   return count;
 }
 
-export function hasBodyAssertions(assertions) {
+export function hasBodyAssertions(assertions: unknown): boolean {
   return Boolean(
     isPlainObject(assertions) &&
     (typeof assertions.bodyContains === 'string' ||
@@ -269,37 +360,45 @@ export function hasBodyAssertions(assertions) {
   );
 }
 
-function responseHeaderValues(headers, name) {
+function responseHeaderValues(headers: unknown, name: unknown): string[] | null {
   if (!headers || typeof headers !== 'object') return null;
   const key = String(name).toLowerCase();
   if (DANGEROUS.has(key) || !Object.hasOwn(headers, key)) return null;
-  const raw = headers[key];
+  // 边界：已判定对象且键存在；按响应头值读取，数组逐项 String。
+  const raw = (headers as Record<string, unknown>)[key];
   return Array.isArray(raw) ? raw.map(String) : [String(raw)];
 }
 
 /** 响应头断言：头存在且（值留空或任一值包含指定文本）。 */
-export function evaluateHeaderAssertion(assertions, headers) {
-  const header = assertions?.header;
+export function evaluateHeaderAssertion(
+  assertions: unknown,
+  headers: unknown,
+): AssertionEvaluation {
+  const config = isPlainObject(assertions) ? assertions : null;
+  const header = config?.header;
   if (!isPlainObject(header) || typeof header.name !== 'string') return { ok: true };
   const values = responseHeaderValues(headers, header.name);
   if (!values) return { ok: false, reason: 'header_missing' };
   if (!header.value) return { ok: true };
-  return values.some((item) => item.includes(header.value))
+  // 边界：处理词已判定真值；String.prototype.includes 对非字符串同样按 ToString 处理。
+  const wanted = header.value as string;
+  return values.some((item) => item.includes(wanted))
     ? { ok: true }
     : { ok: false, reason: 'header_value_mismatch' };
 }
 
 /** 正文断言：包含 → 不包含 → JSON（固定顺序，第一个失败即返回）。 */
-export function evaluateBodyAssertions(assertions, text) {
-  if (typeof assertions?.bodyContains === 'string') {
-    if (!text.includes(assertions.bodyContains)) return { ok: false, reason: 'keyword_missing' };
+export function evaluateBodyAssertions(assertions: unknown, text: string): AssertionEvaluation {
+  const config = isPlainObject(assertions) ? assertions : null;
+  if (typeof config?.bodyContains === 'string') {
+    if (!text.includes(config.bodyContains)) return { ok: false, reason: 'keyword_missing' };
   }
-  if (typeof assertions?.bodyNotContains === 'string') {
-    if (text.includes(assertions.bodyNotContains)) return { ok: false, reason: 'keyword_present' };
+  if (typeof config?.bodyNotContains === 'string') {
+    if (text.includes(config.bodyNotContains)) return { ok: false, reason: 'keyword_present' };
   }
-  const json = assertions?.json;
+  const json = config?.json;
   if (!isPlainObject(json)) return { ok: true };
-  let parsed;
+  let parsed: unknown;
   try {
     parsed = JSON.parse(text);
   } catch {
@@ -314,7 +413,7 @@ export function evaluateBodyAssertions(assertions, text) {
 }
 
 /** 原因码 → 固定中文标签（仅管理端详情/心跳展示，不进入通知）。 */
-export const FAILURE_REASON_LABELS = Object.freeze({
+export const FAILURE_REASON_LABELS: Readonly<Record<string, string>> = Object.freeze({
   keyword_missing: '关键字未匹配',
   keyword_present: '响应含排除关键字',
   json_invalid: '响应不是有效 JSON',
@@ -326,11 +425,12 @@ export const FAILURE_REASON_LABELS = Object.freeze({
   body_undecodable: '响应体无法解码',
 });
 
-export function failureReasonLabel(reason) {
-  return FAILURE_REASON_LABELS[reason] || '';
+export function failureReasonLabel(reason: unknown): string {
+  // 边界：原因码为内部枚举；非字符串键在 base 同样查表失败返回空串。
+  return FAILURE_REASON_LABELS[reason as string] || '';
 }
 
 /** 测试/日志辅助：判断字符串是否含控制字符（不用于断言值展示）。 */
-export function hasControlChars(value) {
+export function hasControlChars(value: unknown): boolean {
   return CONTROL_CHARS.test(String(value ?? ''));
 }

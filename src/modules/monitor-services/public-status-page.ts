@@ -16,12 +16,13 @@
 import crypto from 'node:crypto';
 import { maintenanceCoverage, windowCoversMonitor, windowStatusOf } from './maintenance.js';
 import { eventScopeLabel, eventStatusLabel, selectPublicEvents } from './status-events.js';
+import type { PublicEventLike } from './status-events.js';
 
 const SLUG_PREFIXES = ['/status/'];
 // 公开页聚合查询（每项 24h/30d COUNT + 50 条心跳）代价高；授权通过后缓存渲染结果
 // 30 秒，吸收分享链接的高频访问；客户端仍始终 no-store。
 export const STATUS_PAGE_CACHE_TTL_MS = 30_000;
-const PAGE_HEADERS = {
+const PAGE_HEADERS: Record<string, string> = {
   'Content-Type': 'text/html; charset=utf-8',
   'Cache-Control': 'no-store',
   'Content-Security-Policy':
@@ -36,7 +37,7 @@ const NOT_FOUND_HTML =
   '<body><p>页面不存在</p></body></html>';
 /** 3.0 外部框架错误出口复用同一 404 体/头，保证与正常 404 逐字节一致。 */
 export const STATUS_PAGE_NOT_FOUND_HTML = NOT_FOUND_HTML;
-export const STATUS_PAGE_404_HEADERS = PAGE_HEADERS;
+export const STATUS_PAGE_404_HEADERS: Record<string, string> = PAGE_HEADERS;
 const STYLE = `
 :root{color-scheme:light dark;--bg:#f8fafc;--fg:#0f172a;--muted:#64748b;--card:#fff;--line:#e2e8f0;--up:#16a34a;--down:#dc2626;--pending:#d97706}
 @media (prefers-color-scheme: dark){:root{--bg:#0b1220;--fg:#e2e8f0;--muted:#94a3b8;--card:#111a2b;--line:#1f2b3d}}
@@ -59,7 +60,86 @@ h2{font-size:16px;margin:24px 0 12px}.card{background:var(--card);border:1px sol
 .event .row .status{color:var(--fg)}
 `;
 
-function escapeHtml(value) {
+export interface StatusPageRowLike {
+  id?: unknown;
+  name?: unknown;
+  group_name?: unknown;
+  status?: unknown;
+  last_checked_at?: unknown;
+}
+
+interface HeartbeatLike {
+  status?: unknown;
+}
+
+export type StatusPageWindowLike = {
+  startsAtMs?: unknown;
+  endsAtMs?: unknown;
+  starts_at_ms?: unknown;
+  ends_at_ms?: unknown;
+  starts_at?: unknown;
+  ends_at?: unknown;
+  scopeType?: unknown;
+  scopeMonitorIds?: unknown;
+  scopeGroup?: unknown;
+  title?: unknown;
+  startsAt?: unknown;
+  endsAt?: unknown;
+};
+
+export interface StatusPageSettingsLike {
+  enabled?: unknown;
+  tokenRequired?: unknown;
+  slug?: string;
+  tokenCipher?: string;
+}
+
+/** 注入 store 的最小形状（3.0 publicStore 结构兼容，零 diff）。 */
+export interface StatusPageStorePort {
+  readStatusPageSettings(): StatusPageSettingsLike;
+  listStatusPageRows(): StatusPageRowLike[];
+  listRecentHeartbeats(id: unknown, limit?: number): unknown[];
+  availability(id: unknown, sinceIso: string): number | null;
+  listMaintenanceWindows?(nowMs: unknown): StatusPageWindowLike[];
+  listPublicEvents?(nowMs: unknown): PublicEventLike[];
+}
+
+export interface MonitorStatusPageDeps {
+  store?: StatusPageStorePort;
+  decryptToken?: (cipher: string) => string | null;
+  now?: () => unknown;
+  cacheTtlMs?: unknown;
+}
+
+export interface StatusPageRequest {
+  method?: unknown;
+  headers?: Record<string, string | string[] | undefined>;
+}
+
+interface StatusPageResponse {
+  writeHead(status: number, headers: Record<string, unknown>): unknown;
+  end(payload?: unknown): unknown;
+}
+
+interface CachedPage {
+  key: string;
+  expiresAt: number;
+  html: string;
+}
+
+interface CacheState {
+  cache: CachedPage | null;
+}
+
+interface StatusPageContext {
+  dataStore: StatusPageStorePort;
+  decryptToken: (cipher: string) => string | null;
+  now: () => number;
+  cacheTtlMs: number;
+  cacheState: CacheState;
+}
+
+function escapeHtml(value: unknown): string {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -69,14 +149,14 @@ function escapeHtml(value) {
 }
 
 /** 常量时间比较；长度不同直接 false。 */
-export function safeEqualText(left, right) {
+export function safeEqualText(left: unknown, right: unknown): boolean {
   const a = Buffer.from(String(left ?? ''));
   const b = Buffer.from(String(right ?? ''));
   if (a.length !== b.length) return false;
   return crypto.timingSafeEqual(a, b);
 }
 
-function formatLocalTime(value) {
+function formatLocalTime(value: unknown): string {
   const time = Date.parse(String(value || ''));
   if (!Number.isFinite(time)) return '—';
   try {
@@ -94,14 +174,14 @@ function formatLocalTime(value) {
   }
 }
 
-function availabilityText(value) {
+function availabilityText(value: unknown): string {
   return typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(2)}%` : '—';
 }
 
-const ITEM_STATUS_TEXT = { up: '正常', down: '离线', pending: '检测中' };
+const ITEM_STATUS_TEXT: Record<string, string> = { up: '正常', down: '离线', pending: '检测中' };
 
-function renderHeartbeatBars(heartbeats) {
-  const bars = [];
+function renderHeartbeatBars(heartbeats: readonly HeartbeatLike[]): string {
+  const bars: string[] = [];
   for (let index = 0; index < 50 - heartbeats.length; index += 1) {
     bars.push('<span class="hb empty"></span>');
   }
@@ -111,11 +191,17 @@ function renderHeartbeatBars(heartbeats) {
   return bars.join('');
 }
 
-function renderItem(row, nowMs, dataStore, maintenance) {
+function renderItem(
+  row: StatusPageRowLike,
+  nowMs: number,
+  dataStore: StatusPageStorePort,
+  maintenance: StatusPageWindowLike | null,
+): string {
   const day = new Date(nowMs - 86400_000).toISOString();
   const month = new Date(nowMs - 30 * 86400_000).toISOString();
   const status = row.status === 'up' ? 'up' : row.status === 'down' ? 'down' : 'pending';
-  const heartbeats = dataStore.listRecentHeartbeats(row.id, 50);
+  // 边界：store 契约返回心跳行对象；与 base 一样按 status 读取。
+  const heartbeats = dataStore.listRecentHeartbeats(row.id, 50) as HeartbeatLike[];
   const mantenanceTag = maintenance ? '<span class="status maint">维护中</span>' : '';
   return (
     '<article class="card"><div class="row">' +
@@ -130,12 +216,14 @@ function renderItem(row, nowMs, dataStore, maintenance) {
   );
 }
 
-function groupRows(rows) {
-  const groups = new Map();
+function groupRows(rows: readonly StatusPageRowLike[]): Array<[string, StatusPageRowLike[]]> {
+  const groups = new Map<string, StatusPageRowLike[]>();
   for (const row of rows) {
-    const name = row.group_name || '未分组';
-    if (!groups.has(name)) groups.set(name, []);
-    groups.get(name).push(row);
+    // 等价：分组为空时使用固定「未分组」文案；非字符串真值在 base 同样直接作为键。
+    const name = (row.group_name || '未分组') as string;
+    const items = groups.get(name);
+    if (items) items.push(row);
+    else groups.set(name, [row]);
   }
   return [...groups.entries()].sort(([a], [b]) => {
     if (a === '未分组' && b !== '未分组') return 1;
@@ -144,15 +232,16 @@ function groupRows(rows) {
   });
 }
 
-function sortItems(rows) {
+function sortItems(rows: readonly StatusPageRowLike[]): StatusPageRowLike[] {
   return [...rows].sort((a, b) => {
-    const rank = (row) => (row.status === 'down' ? 0 : 1);
+    const rank = (row: StatusPageRowLike): number => (row.status === 'down' ? 0 : 1);
     if (rank(a) !== rank(b)) return rank(a) - rank(b);
-    return a.name.localeCompare(b.name, 'zh-CN');
+    // 边界：store 行 name 为文本列；与 base 一样调用 localeCompare。
+    return (a.name as string).localeCompare(b.name as string, 'zh-CN');
   });
 }
 
-function overallText(rows, coverage) {
+function overallText(rows: readonly StatusPageRowLike[], coverage: Map<number, unknown>): string {
   if (rows.length === 0) return '暂无监控';
   const normal = rows.filter((row) => !coverage.has(Number(row.id)));
   if (normal.some((row) => row.status === 'down')) return '异常';
@@ -161,16 +250,28 @@ function overallText(rows, coverage) {
   return normal.some((row) => row.status === 'up') ? '正常' : '暂无监控';
 }
 
-function windowTouchesVisible(window, rows) {
+function windowTouchesVisible(
+  window: StatusPageWindowLike,
+  rows: readonly StatusPageRowLike[],
+): boolean {
   return rows.some((row) => windowCoversMonitor(window, row));
 }
 
-function renderWindowBanners(windows, rows, nowMs) {
-  const active = [];
-  const planned = [];
+function renderWindowBanners(
+  windows: readonly StatusPageWindowLike[],
+  rows: readonly StatusPageRowLike[],
+  nowMs: number,
+): string {
+  const active: string[] = [];
+  const planned: string[] = [];
   for (const window of windows) {
     if (!windowTouchesVisible(window, rows)) continue;
-    const status = windowStatusOf(Date.parse(window.startsAt), Date.parse(window.endsAt), nowMs);
+    // 边界：store 窗口行的 startsAt/endsAt 为 ISO 文本列；Date.parse 同 base。
+    const status = windowStatusOf(
+      Date.parse(window.startsAt as string),
+      Date.parse(window.endsAt as string),
+      nowMs,
+    );
     if (status === 'active') {
       active.push(
         '<section class="banner maint" aria-label="维护中">' +
@@ -188,7 +289,11 @@ function renderWindowBanners(windows, rows, nowMs) {
   return `${active.join('')}${planned.join('')}`;
 }
 
-function renderEventCard(event, rows, { resolved = false } = {}) {
+function renderEventCard(
+  event: PublicEventLike,
+  rows: readonly StatusPageRowLike[],
+  { resolved = false }: { resolved?: boolean } = {},
+): string {
   const scope = eventScopeLabel(event, rows);
   const timeText = resolved
     ? `恢复于 ${formatLocalTime(event.resolvedAt)}`
@@ -204,7 +309,7 @@ function renderEventCard(event, rows, { resolved = false } = {}) {
   );
 }
 
-function renderEvents(events, rows) {
+function renderEvents(events: readonly PublicEventLike[], rows: readonly StatusPageRowLike[]) {
   const active = events.filter((event) => event.status !== 'resolved');
   const resolved = events.filter((event) => event.status === 'resolved');
   const activeBlock = active.length
@@ -218,7 +323,11 @@ function renderEvents(events, rows) {
   return { activeBlock, resolvedBlock };
 }
 
-function renderPage(rows, nowMs, dataStore) {
+function renderPage(
+  rows: readonly StatusPageRowLike[],
+  nowMs: number,
+  dataStore: StatusPageStorePort,
+): string {
   const windows =
     typeof dataStore.listMaintenanceWindows === 'function'
       ? dataStore.listMaintenanceWindows(nowMs)
@@ -249,22 +358,24 @@ function renderPage(rows, nowMs, dataStore) {
   );
 }
 
-function sendPage(req, res, status, html) {
+function sendPage(req: StatusPageRequest, res: unknown, status: number, html: string): void {
+  // 边界：外部面注入的原始响应包装（writeHead/end）；与 base 直接调用同一对象。
+  const response = res as StatusPageResponse;
   const body = Buffer.from(html, 'utf8');
-  res.writeHead(status, { ...PAGE_HEADERS, 'Content-Length': body.length });
-  res.end(req.method === 'HEAD' ? undefined : body);
+  response.writeHead(status, { ...PAGE_HEADERS, 'Content-Length': body.length });
+  response.end(req.method === 'HEAD' ? undefined : body);
 }
 
-function notFound(req, res) {
+function notFound(req: StatusPageRequest, res: unknown): void {
   sendPage(req, res, 404, NOT_FOUND_HTML);
 }
 
 /** 供 3.0 公开路由在 URL 解析失败等场景输出与关闭/错误 token 相同的 404。 */
-export function sendStatusPageNotFound(req, res) {
+export function sendStatusPageNotFound(req: StatusPageRequest, res: unknown): void {
   notFound(req, res);
 }
 
-function readExpectedToken(settings, context) {
+function readExpectedToken(settings: StatusPageSettingsLike, context: StatusPageContext): string {
   if (!settings.tokenCipher) return '';
   try {
     return context.decryptToken(settings.tokenCipher) || '';
@@ -273,7 +384,7 @@ function readExpectedToken(settings, context) {
   }
 }
 
-function tokenMatches(req, query, expected) {
+function tokenMatches(req: StatusPageRequest, query: URLSearchParams, expected: string): boolean {
   if (!expected) return false;
   const fromQuery = typeof query?.get === 'function' ? query.get('token') : '';
   const fromHeader = req.headers?.['x-access-token'];
@@ -282,7 +393,13 @@ function tokenMatches(req, query, expected) {
   return safeEqualText(provided, expected);
 }
 
-function authorizedSettings(req, query, slug, dataStore, context) {
+function authorizedSettings(
+  req: StatusPageRequest,
+  query: URLSearchParams,
+  slug: string,
+  dataStore: StatusPageStorePort,
+  context: StatusPageContext,
+): StatusPageSettingsLike | null {
   const settings = dataStore.readStatusPageSettings();
   if (!settings.enabled || !settings.slug) return null;
   if (!safeEqualText(String(slug), String(settings.slug))) return null;
@@ -290,7 +407,7 @@ function authorizedSettings(req, query, slug, dataStore, context) {
   return tokenMatches(req, query, readExpectedToken(settings, context)) ? settings : null;
 }
 
-function parseSlug(pathname) {
+function parseSlug(pathname: unknown): string {
   if (typeof pathname !== 'string') return '';
   const prefix = SLUG_PREFIXES.find((item) => pathname.startsWith(item));
   if (!prefix) return '';
@@ -299,12 +416,24 @@ function parseSlug(pathname) {
   return slug;
 }
 
-function cacheKeyOf(settings) {
+function cacheKeyOf(settings: StatusPageSettingsLike): string {
   // 不含 token 明文；slug/tokenRequired/tokenCipher 变化（重置/轮换/开关）立即失效。
   return `${settings.slug}|${settings.tokenRequired ? 1 : 0}|${settings.tokenCipher}`;
 }
 
-function renderPageCached({ cacheState, settings, dataStore, nowMs, ttlMs }) {
+function renderPageCached({
+  cacheState,
+  settings,
+  dataStore,
+  nowMs,
+  ttlMs,
+}: {
+  cacheState: CacheState;
+  settings: StatusPageSettingsLike;
+  dataStore: StatusPageStorePort;
+  nowMs: number;
+  ttlMs: number;
+}): string {
   const key = cacheKeyOf(settings);
   if (cacheState.cache && cacheState.cache.key === key && nowMs < cacheState.cache.expiresAt) {
     return cacheState.cache.html;
@@ -315,7 +444,13 @@ function renderPageCached({ cacheState, settings, dataStore, nowMs, ttlMs }) {
   return html;
 }
 
-async function handleStatusPage(req, res, pathname, query, context) {
+async function handleStatusPage(
+  req: StatusPageRequest,
+  res: unknown,
+  pathname: unknown,
+  query: URLSearchParams,
+  context: StatusPageContext,
+): Promise<void> {
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     notFound(req, res);
     return;
@@ -337,25 +472,28 @@ async function handleStatusPage(req, res, pathname, query, context) {
   );
 }
 
-/**
- * @param {object} deps
- * @param {{readStatusPageSettings:Function,listStatusPageRows:Function,listRecentHeartbeats:Function,availability:Function}} deps.store 数据源
- * @param {(cipher:string)=>string|null} deps.decryptToken 状态页 token 解密（缺 key 返回 null）
- * @param {()=>number} [deps.now] 时钟（缓存/TTL/可用率窗口）
- * @param {number} [deps.cacheTtlMs] 渲染缓存 TTL（默认 30 秒）
- */
-export function createMonitorStatusPageHandler(deps = {}) {
+/** 创建公开状态页渲染器（store/decryptToken/now 注入）。 */
+export function createMonitorStatusPageHandler(deps: MonitorStatusPageDeps = {}) {
   if (!deps.store || typeof deps.store.readStatusPageSettings !== 'function') {
     throw new Error('createMonitorStatusPageHandler 需要注入 store');
   }
-  const context = {
+  // 边界：Number.isFinite 通过即为数字；非数字与 base 一样回退默认 TTL。
+  const cacheTtlMs = Number.isFinite(deps.cacheTtlMs)
+    ? (deps.cacheTtlMs as number)
+    : STATUS_PAGE_CACHE_TTL_MS;
+  const context: StatusPageContext = {
     dataStore: deps.store,
     decryptToken: typeof deps.decryptToken === 'function' ? deps.decryptToken : () => null,
-    now: typeof deps.now === 'function' ? deps.now : () => Date.now(),
-    cacheTtlMs: Number.isFinite(deps.cacheTtlMs) ? deps.cacheTtlMs : STATUS_PAGE_CACHE_TTL_MS,
+    now: typeof deps.now === 'function' ? (deps.now as () => number) : () => Date.now(),
+    cacheTtlMs,
     cacheState: { cache: null },
   };
-  return async function monitorStatusPage(req, res, pathname, query) {
+  return async function monitorStatusPage(
+    req: StatusPageRequest,
+    res: unknown,
+    pathname: unknown,
+    query: URLSearchParams,
+  ): Promise<void> {
     await handleStatusPage(req, res, pathname, query, context);
   };
 }

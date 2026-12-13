@@ -1186,7 +1186,7 @@ test('运行时依赖白名单与 Docker healthcheck 不变', () => {
 test('node:http 运行期 import 只允许代理 socket 与出站探测', () => {
   const allowed = new Set([
     'src/infra/proxy-socket.ts',
-    'src/modules/monitor-services/probe-http.js',
+    'src/modules/monitor-services/probe-http.ts',
   ]);
   const hits: string[] = [];
   for (const file of walk(path.join(root, 'src'))) {

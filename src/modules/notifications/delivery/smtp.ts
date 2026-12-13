@@ -13,7 +13,109 @@
 import net from 'node:net';
 import { randomUUID } from 'node:crypto';
 import nodemailer from 'nodemailer';
+import type { SendMailOptions } from 'nodemailer';
 import { classifyFetchError, errorReason } from './errors.js';
+import type { ChannelConfig } from './request.js';
+
+interface DeliveryResult {
+  ok: boolean;
+  kind: string;
+  status: number;
+  message: string;
+}
+
+interface SmtpTarget {
+  host: string;
+  port: number;
+  secure: boolean;
+  allowInsecureAuth: boolean;
+  requireTLS: boolean;
+  username: string;
+  password: string;
+  from: string;
+  to: string[];
+}
+
+interface TransportTarget {
+  host: string;
+  port: number;
+  secure: boolean;
+  requireTLS: boolean;
+  allowInsecureAuth?: boolean;
+  username: string;
+  password: string;
+}
+
+interface MailTarget {
+  from: string;
+  to: string[];
+}
+
+interface AuthResponse {
+  status?: number;
+}
+
+interface PlainAuthOptions {
+  authMethods: string[];
+  sendCommand: (command: string, callback: (err: unknown, data: AuthResponse) => void) => void;
+  resolve: () => void;
+  reject: (err: unknown) => void;
+}
+
+type PlainAuthHandler = (options: PlainAuthOptions) => void;
+
+type TransportOptions = {
+  host: string;
+  port: number;
+  secure: boolean;
+  requireTLS: boolean;
+  ignoreTLS: boolean;
+  opportunisticTLS: boolean;
+  name: string;
+  connectionTimeout: number;
+  greetingTimeout: number;
+  socketTimeout: number;
+  dnsTimeout: number;
+  socketCloseTimeout: number;
+  tls?: { servername: string };
+  auth?: { user: string; pass: string };
+  forceAuth?: boolean;
+  customAuth?: { PLAIN: PlainAuthHandler };
+};
+
+interface MailInfo {
+  rejected?: unknown;
+}
+
+interface SendOutcome {
+  timedOut: boolean;
+  info: MailInfo | null;
+}
+
+interface SmtpErrorView {
+  code?: unknown;
+  responseCode?: unknown;
+  command?: unknown;
+  subdeckAuth?: unknown;
+  name?: unknown;
+  originalCode?: unknown;
+}
+
+interface SmtpErrorClassification {
+  kind: string;
+  message: string;
+}
+
+interface SmtpMailInput {
+  config: ChannelConfig;
+  title: unknown;
+  message: unknown;
+  deadline?: number;
+}
+
+interface AuthError extends Error {
+  subdeckAuth?: string;
+}
 
 const MAIL_LIMIT = 192 * 1024;
 const EMAIL_PATTERN =
@@ -26,15 +128,15 @@ const INVALID_RESPONSE_MESSAGE = 'SMTP 响应格式错误';
 const PARTIAL_REJECT_MESSAGE = 'SMTP 部分收件人被拒绝';
 export const SMTP_TIMEOUT_MS = 10_000;
 
-function failure(kind, message = '') {
+function failure(kind: string, message = ''): DeliveryResult {
   return { ok: false, kind, status: 0, message: message || errorReason(kind) };
 }
 
 /** 认证：优先 PLAIN；服务器未通告可用机制时不发送凭据（保持旧实现的拒绝口径）。 */
-function plainAuthHandler(target) {
+function plainAuthHandler(target: TransportTarget): PlainAuthHandler {
   return ({ authMethods, sendCommand, resolve, reject }) => {
     if (!authMethods.includes('PLAIN')) {
-      const error = new Error('SMTP authentication mechanism unavailable');
+      const error: AuthError = new Error('SMTP authentication mechanism unavailable');
       error.subdeckAuth = 'unavailable';
       reject(error);
       return;
@@ -53,15 +155,18 @@ function plainAuthHandler(target) {
   };
 }
 
-function transportTimeouts(deadline) {
+function transportTimeouts(deadline: number): number {
   const remaining = Math.max(1, deadline - Date.now());
   return Math.min(remaining, SMTP_TIMEOUT_MS);
 }
 
 /** nodemailer transport 选项：TLS/认证/超时口径集中在此，供单测断言。 */
-export function buildTransportOptions(target, deadline = Date.now() + SMTP_TIMEOUT_MS) {
+export function buildTransportOptions(
+  target: TransportTarget,
+  deadline: number = Date.now() + SMTP_TIMEOUT_MS,
+): TransportOptions {
   const timeout = transportTimeouts(deadline);
-  const options = {
+  const options: TransportOptions = {
     host: target.host,
     port: target.port,
     secure: target.secure === true,
@@ -86,7 +191,7 @@ export function buildTransportOptions(target, deadline = Date.now() + SMTP_TIMEO
   return options;
 }
 
-function sanitizeSubject(value) {
+function sanitizeSubject(value: unknown): string {
   const text = String(value || '')
     .replace(/[\r\n]+/g, ' ')
     .slice(0, 200)
@@ -94,12 +199,16 @@ function sanitizeSubject(value) {
   return text || 'Sub-Deck';
 }
 
-function composeText(title, message) {
+function composeText(title: unknown, message: unknown): string {
   return [String(title || '').trim(), String(message || '').trim()].filter(Boolean).join('\n\n');
 }
 
 /** 邮件内容：固定 base64 正文、单 Message-ID、无 Bcc/X-Mailer、不读取文件/URL。 */
-export function buildMailOptions(target, title, text) {
+export function buildMailOptions(
+  target: MailTarget,
+  title: unknown,
+  text: string,
+): SendMailOptions {
   return {
     from: target.from,
     to: [...target.to],
@@ -113,18 +222,18 @@ export function buildMailOptions(target, title, text) {
   };
 }
 
-function validAddress(value) {
+function validAddress(value: unknown): boolean {
   const text = String(value || '');
   return text.length > 0 && text.length <= 254 && EMAIL_PATTERN.test(text);
 }
 
-function validHost(value) {
+function validHost(value: string): boolean {
   // 与渠道归一化同口径：拒绝空白/控制字符、协议与路径，避免命令注入或误解析。
   // eslint-disable-next-line no-control-regex -- 有意拒绝 C0 控制字符和 DEL
   return value.length > 0 && !/[\s\u0000-\u001f\u007f/\\@]/.test(value);
 }
 
-function readTarget(config) {
+function readTarget(config: ChannelConfig): SmtpTarget {
   const host = String(config?.host || '').trim();
   const port = Number(config?.port);
   const from = String(config?.from || '').trim();
@@ -150,23 +259,25 @@ function readTarget(config) {
   };
 }
 
-function tlsFromError(err) {
-  return classifyFetchError({ code: String(err?.originalCode || err?.code || '') });
+function tlsFromError(err: unknown): string {
+  const view = err as SmtpErrorView | null | undefined;
+  return classifyFetchError({ code: String(view?.originalCode || view?.code || '') });
 }
 
 /** nodemailer 错误 → 既有投递类别；只保留固定文案，不透出服务器响应或凭据。 */
-function classifySmtpError(err, target) {
-  const code = String(err?.code || '').toUpperCase();
-  const responseCode = Number(err?.responseCode) || 0;
-  const command = String(err?.command || '').toUpperCase();
+function classifySmtpError(err: unknown, target: SmtpTarget | null): SmtpErrorClassification {
+  const view = err as SmtpErrorView | null | undefined;
+  const code = String(view?.code || '').toUpperCase();
+  const responseCode = Number(view?.responseCode) || 0;
+  const command = String(view?.command || '').toUpperCase();
   if (code === 'EAUTH') {
-    if (err?.subdeckAuth === 'unavailable')
+    if (view?.subdeckAuth === 'unavailable')
       return { kind: 'auth', message: AUTH_UNAVAILABLE_MESSAGE };
     return { kind: 'auth', message: AUTH_FAILED_MESSAGE };
   }
   if (code === 'ETIMEDOUT') return { kind: 'timeout', message: '' };
   // deadline 到点由 AbortController 中止；正常情况下外层已按 timeout 返回，这里兜底防误归类。
-  if (code === 'EABORT' || err?.name === 'AbortError') return { kind: 'timeout', message: '' };
+  if (code === 'EABORT' || view?.name === 'AbortError') return { kind: 'timeout', message: '' };
   if (code === 'EDNS') return { kind: 'dns', message: '' };
   if (code === 'EPROTOCOL') {
     return { kind: 'invalid_response', message: INVALID_RESPONSE_MESSAGE };
@@ -190,8 +301,9 @@ function classifySmtpError(err, target) {
   return { kind: tlsFromError(err), message: '' };
 }
 
-function asFailure(err, target) {
-  if (err && err.ok === false) return err;
+function asFailure(err: unknown, target: SmtpTarget | null): DeliveryResult {
+  const failureLike = err as DeliveryResult | null | undefined;
+  if (failureLike && failureLike.ok === false) return failureLike;
   const { kind, message } = classifySmtpError(err, target);
   return failure(kind, message);
 }
@@ -201,13 +313,17 @@ function asFailure(err, target) {
  * socketCloseTimeout:0 时直接销毁 socket），再按超时返回；返回后 sendMail 不可能再以成功结算。
  * transport.close() 只释放 transport 自身，不关闭 send() 持有的活动连接，因此不能替代 abort。
  */
-async function sendWithDeadline(transport, mail, deadline) {
+async function sendWithDeadline(
+  transport: ReturnType<typeof nodemailer.createTransport>,
+  mail: SendMailOptions,
+  deadline: number,
+): Promise<SendOutcome> {
   const remaining = deadline - Date.now();
   if (remaining <= 0) return { timedOut: true, info: null };
   const controller = new AbortController();
   let timedOut = false;
-  let timer;
-  const timeout = new Promise((resolve) => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<SendOutcome>((resolve) => {
     timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
@@ -216,8 +332,8 @@ async function sendWithDeadline(transport, mail, deadline) {
   });
   try {
     const sending = transport.sendMail({ ...mail, signal: controller.signal }).then(
-      (info) => ({ timedOut: false, info }),
-      (err) => {
+      (info: MailInfo): SendOutcome => ({ timedOut: false, info }),
+      (err: unknown): SendOutcome => {
         // abort 与 deadline 同一刻发生时以 deadline 为准，避免把中止误报成连接类错误。
         if (timedOut) return { timedOut: true, info: null };
         throw err;
@@ -240,9 +356,9 @@ export async function sendSmtpMail({
   title,
   message,
   deadline = Date.now() + SMTP_TIMEOUT_MS,
-}) {
-  let target;
-  let mail;
+}: SmtpMailInput): Promise<DeliveryResult> {
+  let target: SmtpTarget;
+  let mail: SendMailOptions;
   try {
     target = readTarget(config);
     const text = composeText(title, message);
@@ -252,7 +368,7 @@ export async function sendSmtpMail({
     return asFailure(err, null);
   }
   if (deadline - Date.now() <= 0) return failure('timeout');
-  let transport = null;
+  let transport: ReturnType<typeof nodemailer.createTransport> | null = null;
   try {
     transport = nodemailer.createTransport(buildTransportOptions(target, deadline));
     const outcome = await sendWithDeadline(transport, mail, deadline);

@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import type { Stats } from 'node:fs';
 import { Readable } from 'node:stream';
 import zlib from 'node:zlib';
+import type { Gzip } from 'node:zlib';
 import { HttpError } from '../../infra/errors.js';
 
 /*
@@ -15,10 +17,43 @@ import { HttpError } from '../../infra/errors.js';
  */
 
 const BLOCK = 512;
-const ENTRY_MODE = { 'install.sh': 0o755, 'linux-amd64': 0o755, 'linux-arm64': 0o755 };
+const ENTRY_MODE: Readonly<Record<string, number>> = {
+  'install.sh': 0o755,
+  'linux-amd64': 0o755,
+  'linux-arm64': 0o755,
+};
 const SUMS_MODE = 0o644;
 
-function writeOctal(buffer, offset, length, value) {
+interface InlineEntry {
+  name: string;
+  content: Buffer;
+  size: number;
+  mode: number;
+}
+
+interface FileEntry {
+  name: string;
+  path: string;
+  size: number;
+  mode: number;
+  content?: undefined;
+}
+
+type OfflinePackageEntry = InlineEntry | FileEntry;
+
+interface OfflinePackageInput {
+  installScript: string;
+  binaryPaths: Record<string, string>;
+}
+
+interface BinaryEntry {
+  name: string;
+  path: string;
+  size: number;
+  sha256: string;
+}
+
+function writeOctal(buffer: Buffer, offset: number, length: number, value: number): void {
   const text = Math.floor(value)
     .toString(8)
     .padStart(length - 1, '0')
@@ -28,7 +63,15 @@ function writeOctal(buffer, offset, length, value) {
 }
 
 /** ustar 头：name ≤100 字节；mtime/uid/gid 固定 0，保证同输入同包。 */
-export function buildTarHeader({ name, size, mode }) {
+export function buildTarHeader({
+  name,
+  size,
+  mode,
+}: {
+  name: string;
+  size: number;
+  mode: number;
+}): Buffer {
   const header = Buffer.alloc(BLOCK, 0);
   header.write(name, 0, 100, 'utf8');
   writeOctal(header, 100, 8, mode);
@@ -46,18 +89,18 @@ export function buildTarHeader({ name, size, mode }) {
   return header;
 }
 
-export function sha256File(filePath) {
-  return new Promise((resolve, reject) => {
+export function sha256File(filePath: string): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
     const hash = crypto.createHash('sha256');
     const stream = fs.createReadStream(filePath);
     stream.on('error', reject);
-    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('data', (chunk: Buffer) => hash.update(chunk));
     stream.on('end', () => resolve(hash.digest('hex')));
   });
 }
 
-function statBinary(filePath, label) {
-  let stat;
+function statBinary(filePath: string, label: string): Stats {
+  let stat: Stats;
   try {
     stat = fs.lstatSync(filePath);
   } catch {
@@ -69,9 +112,12 @@ function statBinary(filePath, label) {
   return stat;
 }
 
-async function prepareEntries({ installScript, binaryPaths }) {
+async function prepareEntries({
+  installScript,
+  binaryPaths,
+}: OfflinePackageInput): Promise<OfflinePackageEntry[]> {
   const installBuffer = Buffer.from(String(installScript), 'utf8');
-  const binaries = [];
+  const binaries: BinaryEntry[] = [];
   for (const [name, filePath] of Object.entries(binaryPaths)) {
     const stat = statBinary(filePath, name);
     binaries.push({ name, path: filePath, size: stat.size, sha256: await sha256File(filePath) });
@@ -83,7 +129,7 @@ async function prepareEntries({ installScript, binaryPaths }) {
   const sumsBuffer = Buffer.from(`${sums}\n`, 'utf8');
   return [
     { name: 'install.sh', content: installBuffer, size: installBuffer.length, mode: 0o755 },
-    ...binaries.map((entry) => ({
+    ...binaries.map((entry): FileEntry => ({
       name: entry.name,
       path: entry.path,
       size: entry.size,
@@ -94,17 +140,21 @@ async function prepareEntries({ installScript, binaryPaths }) {
 }
 
 /** 计算清单并返回 4 个 tar 条目（二进制只读取哈希，不整文件入内存）。 */
-export function prepareOfflinePackage({ installScript, binaryPaths }) {
+export function prepareOfflinePackage({
+  installScript,
+  binaryPaths,
+}: OfflinePackageInput): Promise<OfflinePackageEntry[]> {
   return prepareEntries({ installScript, binaryPaths });
 }
 
-async function* tarBlocks(entries) {
+async function* tarBlocks(entries: Iterable<OfflinePackageEntry>): AsyncGenerator<Buffer> {
   for (const entry of entries) {
     yield buildTarHeader(entry);
     if (entry.content) {
       yield entry.content;
     } else {
-      for await (const chunk of fs.createReadStream(entry.path)) yield chunk;
+      const fileEntry = entry as FileEntry;
+      for await (const chunk of fs.createReadStream(fileEntry.path)) yield chunk;
     }
     const remainder = entry.size % BLOCK;
     if (remainder) yield Buffer.alloc(BLOCK - remainder);
@@ -113,10 +163,10 @@ async function* tarBlocks(entries) {
 }
 
 /** gzip 输出流；调用方负责 pipe 到响应并处理错误/断开。 */
-export function createOfflinePackageStream(entries) {
+export function createOfflinePackageStream(entries: unknown): Gzip {
   const gzip = zlib.createGzip({ level: 6 });
-  const source = Readable.from(tarBlocks(entries));
-  source.on('error', (error) => gzip.destroy(error));
+  const source = Readable.from(tarBlocks(entries as Iterable<OfflinePackageEntry>));
+  source.on('error', (error: Error) => gzip.destroy(error));
   source.pipe(gzip);
   return gzip;
 }

@@ -15,18 +15,31 @@ import {
 
 export { extractEmbeddedIpv4, normalizeHostname, parseIpv4, parseIpv6 };
 
+export interface IpVerdict {
+  allowed: boolean;
+  reason: string;
+}
+
+export interface HostVerdict extends IpVerdict {
+  needsDns: boolean;
+}
+
+export interface ResolvedVerdict extends IpVerdict {
+  address?: unknown;
+}
+
 const METADATA_HOSTS = new Set(['metadata', 'metadata.goog', 'metadata.google.internal']);
 const METADATA_SUFFIX = '.metadata.google.internal';
 const METADATA_IPV4 = new Set(['169.254.169.254', '169.254.170.2', '100.100.100.200']);
 const METADATA_IPV6_GROUPS = [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254];
 
-function groupsEqual(groups, expected) {
+function groupsEqual(groups: readonly number[], expected: readonly number[]): boolean {
   return (
     groups.length === expected.length && groups.every((item, index) => item === expected[index])
   );
 }
 
-function classifyIpv4Int(int) {
+function classifyIpv4Int(int: number): IpVerdict {
   const a = (int >>> 24) & 255;
   const b = (int >>> 16) & 255;
   const c = (int >>> 8) & 255;
@@ -47,7 +60,7 @@ function classifyIpv4Int(int) {
   return { allowed: true, reason: isPrivate ? 'private' : 'public' };
 }
 
-function classifyIpv6Groups(groups) {
+function classifyIpv6Groups(groups: readonly number[]): IpVerdict {
   if (groups.every((item) => item === 0)) return { allowed: false, reason: 'unspecified' };
   if (groups.slice(0, 7).every((item) => item === 0) && groups[7] === 1) {
     return { allowed: false, reason: 'loopback' };
@@ -57,7 +70,8 @@ function classifyIpv6Groups(groups) {
   if ((groups[0] & 0xff00) === 0xff00) return { allowed: false, reason: 'multicast' };
   const embedded = extractEmbeddedIpv4(groups);
   for (const ip of embedded) {
-    const verdict = classifyIpv4Int(parseIpv4(ip));
+    // 等价：内嵌 IPv4 由点分十进制分组生成，parseIpv4 必成功；Number() 与位运算对 null 的收窄一致。
+    const verdict = classifyIpv4Int(Number(parseIpv4(ip)));
     if (!verdict.allowed) return { allowed: false, reason: verdict.reason };
   }
   if ((groups[0] & 0xfe00) === 0xfc00) return { allowed: true, reason: 'private' };
@@ -65,7 +79,7 @@ function classifyIpv6Groups(groups) {
 }
 
 /** 字面 IP 分类（IPv4/IPv6，含内嵌 IPv4）；无法解析时 fail-closed。 */
-export function classifyIpAddress(value) {
+export function classifyIpAddress(value: unknown): IpVerdict {
   const ipv4 = parseIpv4(value);
   if (ipv4 !== null) return classifyIpv4Int(ipv4);
   const groups = parseIpv6(value);
@@ -74,7 +88,7 @@ export function classifyIpAddress(value) {
 }
 
 /** 是否为写死的元数据主机名/IP（判定优先于私网允许规则）。 */
-export function isMetadataHostname(value) {
+export function isMetadataHostname(value: unknown): boolean {
   const host = normalizeHostname(value);
   if (!host) return false;
   if (METADATA_HOSTS.has(host) || host.endsWith(METADATA_SUFFIX)) return true;
@@ -88,7 +102,7 @@ export function isMetadataHostname(value) {
  * 主机名/字面 IP 分类。普通域名返回 allowed=true, needsDns=true，
  * 由调用方解析后再对每条地址调用 classifyIpAddress（任一受禁即拒绝）。
  */
-export function classifyHost(value) {
+export function classifyHost(value: unknown): HostVerdict {
   const host = normalizeHostname(value);
   if (!host) return { allowed: false, reason: 'invalid', needsDns: false };
   if (isMetadataHostname(host)) return { allowed: false, reason: 'metadata', needsDns: false };
@@ -100,11 +114,15 @@ export function classifyHost(value) {
 }
 
 /** 解析结果整体判定：任一地址受禁即拒绝（fail-closed）。 */
-export function classifyResolvedAddresses(addresses) {
+export function classifyResolvedAddresses(addresses: unknown): ResolvedVerdict {
   const list = Array.isArray(addresses) ? addresses : [];
   if (list.length === 0) return { allowed: false, reason: 'empty' };
   for (const entry of list) {
-    const address = typeof entry === 'string' ? entry : entry?.address;
+    // 边界：DNS 结果项为字符串或 { address } 对象；非字符串项与既有实现同样按对象读取。
+    const address =
+      typeof entry === 'string'
+        ? entry
+        : (entry as { address?: unknown } | null | undefined)?.address;
     const verdict = classifyIpAddress(address);
     if (!verdict.allowed) return { allowed: false, reason: verdict.reason, address };
   }

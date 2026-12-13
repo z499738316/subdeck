@@ -23,8 +23,31 @@ import {
 const SAFE_FILE_CHARS = /[^A-Za-z0-9._-]/g;
 const DEPLOY_PREFIXES = new Set(['']);
 
+/** b4 传入 HostRow；这里只按 typeof 读取，未知/缺失字段回退。 */
+interface HostIdentityLike {
+  name?: unknown;
+  id?: unknown;
+}
+
+interface InstallBootstrapInput {
+  base: string;
+  // token 来自注入的凭据 seam，可能是 unknown；运行期先经 assertSafeToken 收窄。
+  token: unknown;
+  version?: string;
+  pingTarget?: string | null;
+}
+
+interface StandaloneScriptInput {
+  base: string;
+  token: string;
+  version?: string;
+  pingTarget: string;
+  installScript: string;
+  offlinePackage?: boolean;
+}
+
 /** 一次性链接/下载接口的基地址：https + 站点根，拒绝其他路径前缀。 */
-export function normalizeAccessBase(raw) {
+export function normalizeAccessBase(raw: unknown): string {
   const base = normalizeInstallBase(raw);
   if (!base.startsWith('https://')) {
     throw new HttpError(400, '该接入方式只支持 HTTPS 基地址');
@@ -37,29 +60,34 @@ export function normalizeAccessBase(raw) {
 }
 
 /** 安全文件名主体：只保留 [A-Za-z0-9._-]，无效字符替换为 -；无字母数字时回退 host-<id>。 */
-export function safeHostFileBase(host) {
+export function safeHostFileBase(host: HostIdentityLike | null | undefined): string {
   const raw = typeof host?.name === 'string' ? host.name : '';
   const replaced = raw.replace(SAFE_FILE_CHARS, '-').replace(/^[.-]+|[.-]+$/g, '');
   if (!/[A-Za-z0-9]/.test(replaced)) return `host-${Number(host?.id) || 0}`;
   return replaced.slice(0, 64);
 }
 
-export function attachmentHeader(filename) {
+export function attachmentHeader(filename: string): string {
   return `attachment; filename="${filename}"`;
 }
 
 /** POSIX 单引号转义；输入已由调用方校验，这里只做纵深防御。 */
-function quote(value) {
+function quote(value: string): string {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
 }
 
-function stripShebang(script) {
+function stripShebang(script: string): string {
   const text = String(script);
   return text.startsWith('#!') ? text.slice(text.indexOf('\n') + 1) : text;
 }
 
 /** 一次性链接兑换响应体：root 形态在线安装命令，token 内嵌。 */
-export function buildInstallBootstrap({ base, token, version = AGENT_VERSION, pingTarget }) {
+export function buildInstallBootstrap({
+  base,
+  token,
+  version = AGENT_VERSION,
+  pingTarget,
+}: InstallBootstrapInput): string {
   return `${buildInstallCommands({ base, token, version, pingTarget }).root}\n`;
 }
 
@@ -79,7 +107,7 @@ export function buildStandaloneAgentScript({
   pingTarget,
   installScript,
   offlinePackage = false,
-}) {
+}: StandaloneScriptInput): string {
   if (typeof installScript !== 'string' || !installScript.includes('run_install')) {
     throw new HttpError(503, '采集器安装脚本不可用，请确认产物已构建');
   }

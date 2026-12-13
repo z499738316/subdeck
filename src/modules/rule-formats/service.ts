@@ -6,6 +6,51 @@
  */
 import { normalizeRuleProviderYaml, splitRuleFields } from '../proxy/service.js';
 
+type RuleItem = {
+  line: number;
+  type: string;
+  payload: string;
+  policy: string;
+  raw?: string;
+  implicit?: boolean;
+};
+
+type SkippedItem = {
+  line: number;
+  type: string;
+  reason: string;
+  source?: string;
+};
+
+type ParseState = { rules: RuleItem[]; skipped: SkippedItem[] };
+
+type RuleFormatStats = {
+  format: string;
+  converted: number;
+  skipped: number;
+  total: number;
+  strategy?: string;
+};
+
+type RuleFormatResult = {
+  body: string;
+  contentType: string;
+  stats: RuleFormatStats;
+  skipped: SkippedItem[];
+};
+
+type RuleSource = { content: unknown; behavior?: unknown; label?: string };
+
+type CleanDomainResult = { error: string } | { value: string };
+
+type AdGuardState = {
+  lines: string[];
+  skipped: SkippedItem[];
+  seen: Set<string>;
+  selected: string;
+  wants: string;
+};
+
 export const RULE_FORMAT_SING_BOX = 'sing-box';
 export const RULE_FORMAT_ADGUARD = 'adguard';
 export const RULE_FORMAT_MIHOMO_TEXT = 'mihomo-text';
@@ -46,7 +91,7 @@ export const RULE_FORMAT_INFO = {
   },
 };
 
-export function normalizeRuleFormat(value) {
+export function normalizeRuleFormat(value: unknown): string {
   const raw = String(value ?? '')
     .trim()
     .toLowerCase();
@@ -65,7 +110,7 @@ export function normalizeRuleFormat(value) {
   return '';
 }
 
-export function normalizeStrategy(value) {
+export function normalizeStrategy(value: unknown): string {
   const raw = String(value ?? '')
     // eslint-disable-next-line no-control-regex -- 有意剥离策略名中的 C0 控制字符和 DEL
     .replace(/[\u0000-\u001f\u007f]/g, '')
@@ -74,7 +119,7 @@ export function normalizeStrategy(value) {
   return raw.slice(0, MAX_STRATEGY_LENGTH);
 }
 
-const SING_BOX_FIELDS = {
+const SING_BOX_FIELDS: Record<string, string> = {
   DOMAIN: 'domain',
   'DOMAIN-SUFFIX': 'domain_suffix',
   'DOMAIN-KEYWORD': 'domain_keyword',
@@ -86,7 +131,7 @@ const SING_BOX_FIELDS = {
   'SRC-PORT': 'source_port',
 };
 
-const SKIP_REASONS = {
+const SKIP_REASONS: Record<string, string> = {
   'DOMAIN-KEYWORD': 'AdGuard 无法安全表达关键词规则',
   'DOMAIN-REGEX': 'AdGuard 不支持正则域名规则',
   'IP-CIDR': 'AdGuard 不支持 IP 网段规则',
@@ -113,7 +158,7 @@ const SKIP_REASONS = {
   'IP-ASN': 'AdGuard 不支持 ASN 规则',
 };
 
-function isLogicRule(type) {
+function isLogicRule(type: string): boolean {
   return (
     type === 'AND' ||
     type === 'OR' ||
@@ -127,11 +172,11 @@ function isLogicRule(type) {
 
 const DOMAIN_SAFE_RE = /^[A-Za-z0-9._-]+$/;
 
-function skipReasonFor(type) {
+function skipReasonFor(type: string): string {
   return SKIP_REASONS[type] || `AdGuard 不支持 ${type} 规则`;
 }
 
-function parseDomainRule(trimmed, lineNumber, { rules, skipped }) {
+function parseDomainRule(trimmed: string, lineNumber: number, { rules, skipped }: ParseState) {
   if (/\s/.test(trimmed)) {
     skipped.push({
       line: lineNumber,
@@ -149,12 +194,12 @@ function parseDomainRule(trimmed, lineNumber, { rules, skipped }) {
   });
 }
 
-function parseIpCidrRule(trimmed, lineNumber, { rules }) {
+function parseIpCidrRule(trimmed: string, lineNumber: number, { rules }: ParseState) {
   const type = trimmed.includes(':') ? 'IP-CIDR6' : 'IP-CIDR';
   rules.push({ line: lineNumber, type, payload: trimmed, policy: '', implicit: true });
 }
 
-function parseClassicalRule(trimmed, lineNumber, { rules, skipped }) {
+function parseClassicalRule(trimmed: string, lineNumber: number, { rules, skipped }: ParseState) {
   const fields = splitRuleFields(trimmed);
   const type = String(fields[0] || '').toUpperCase();
   if (!type) return;
@@ -191,13 +236,16 @@ function parseClassicalRule(trimmed, lineNumber, { rules, skipped }) {
  * domain 条目按 DOMAIN-SUFFIX、ipcidr 条目按 IP-CIDR 输出；它们不带策略，
  * 因而在 AdGuard 策略筛选中会被跳过。
  */
-export function parseRuleSource(content, { behavior = 'classical' } = {}) {
+export function parseRuleSource(
+  content: unknown,
+  { behavior = 'classical' }: { behavior?: unknown } = {},
+): ParseState {
   const yaml = normalizeRuleProviderYaml(content);
   const source = yaml.converted ? yaml.content : String(content ?? '');
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
-  const rules = [];
-  const skipped = [];
-  const state = { rules, skipped };
+  const rules: RuleItem[] = [];
+  const skipped: SkippedItem[] = [];
+  const state: ParseState = { rules, skipped };
 
   lines.forEach((line, index) => {
     const lineNumber = index + 1;
@@ -220,11 +268,11 @@ export function parseRuleSource(content, { behavior = 'classical' } = {}) {
   return { rules, skipped };
 }
 
-function emptySingBox() {
+function emptySingBox(): string {
   return '{"version":1,"rules":[]}';
 }
 
-function singBoxSkipReason(type) {
+function singBoxSkipReason(type: string): string {
   if (type === 'GEOIP') return 'GEOIP 需要外部数据库，未内联转换';
   if (type === 'GEOSITE') return 'GEOSITE 需要外部数据库，未内联转换';
   if (type === 'RULE-SET') return 'RULE-SET 依赖外部规则集，无法内联输出';
@@ -237,7 +285,7 @@ function singBoxSkipReason(type) {
   return `sing-box source rule-set 不支持 ${type} 规则`;
 }
 
-function cleanDomainPayload(type, payload) {
+function cleanDomainPayload(type: string, payload: string): CleanDomainResult {
   let value = String(payload ?? '').trim();
   if (!value) return { error: '目标值为空' };
   if (type === 'DOMAIN-SUFFIX') {
@@ -255,10 +303,10 @@ function cleanDomainPayload(type, payload) {
   return { value };
 }
 
-function renderSingBox(sources) {
-  const output = [];
-  const skipped = [];
-  const seen = new Set();
+function renderSingBox(sources: RuleSource[]): RuleFormatResult {
+  const output: Array<Record<string, string[]>> = [];
+  const skipped: SkippedItem[] = [];
+  const seen = new Set<string>();
   let converted = 0;
 
   for (const source of sources) {
@@ -311,7 +359,7 @@ function renderSingBox(sources) {
 }
 
 /** 单条规则转换为 AdGuard 行；返回 1 表示计入 converted，0 表示跳过/去重。 */
-function convertAdGuardRule(rule, sourceLabel, state) {
+function convertAdGuardRule(rule: RuleItem, sourceLabel: string, state: AdGuardState): number {
   const { lines, skipped, seen, selected, wants } = state;
   if (rule.type !== 'DOMAIN' && rule.type !== 'DOMAIN-SUFFIX') {
     skipped.push({
@@ -341,7 +389,7 @@ function convertAdGuardRule(rule, sourceLabel, state) {
     return 0;
   }
   const cleaned = cleanDomainPayload(rule.type, rule.payload);
-  if (cleaned.error) {
+  if ('error' in cleaned) {
     skipped.push({
       line: rule.line,
       type: rule.type,
@@ -357,11 +405,11 @@ function convertAdGuardRule(rule, sourceLabel, state) {
   return 1;
 }
 
-function renderAdGuard(sources, strategy) {
+function renderAdGuard(sources: RuleSource[], strategy: unknown): RuleFormatResult {
   const selected = normalizeStrategy(strategy);
-  const lines = [];
-  const skipped = [];
-  const seen = new Set();
+  const lines: string[] = [];
+  const skipped: SkippedItem[] = [];
+  const seen = new Set<string>();
   let converted = 0;
   const state = { lines, skipped, seen, selected, wants: selected.toUpperCase() };
 
@@ -402,8 +450,11 @@ function renderAdGuard(sources, strategy) {
  * 将一组规则来源转换为 sing-box / AdGuard。
  * sources: [{ content, behavior, label? }]；内容按来源顺序处理，去重按最终输出项。
  */
-export function convertRuleSources(sources, { format, strategy } = {}) {
-  const list = Array.isArray(sources) ? sources : [];
+export function convertRuleSources(
+  sources: unknown,
+  { format, strategy }: { format?: unknown; strategy?: unknown } = {},
+): RuleFormatResult {
+  const list: RuleSource[] = Array.isArray(sources) ? sources : [];
   const target = normalizeRuleFormat(format);
   if (target === RULE_FORMAT_SING_BOX) return renderSingBox(list);
   if (target === RULE_FORMAT_ADGUARD) return renderAdGuard(list, strategy);

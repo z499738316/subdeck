@@ -616,6 +616,38 @@ const MIGRATED_VM_METRICS_TS = [
   'src/modules/vm-metrics/service.ts',
   'src/modules/vm-metrics/writer.ts',
 ];
+// 批次 10h：monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats/proxy/mcp-server 各 1
+// 同路径迁 .ts（7 目录收口，28/28）；目录递归 0 个 .js。
+const MIGRATED_MONITOR_BATCH_TS = [
+  'src/modules/monitor-services/assertions.ts',
+  'src/modules/monitor-services/maintenance.ts',
+  'src/modules/monitor-services/probe-http.ts',
+  'src/modules/monitor-services/probe-ping.ts',
+  'src/modules/monitor-services/probe-tcp.ts',
+  'src/modules/monitor-services/public-status-page.ts',
+  'src/modules/monitor-services/status-events.ts',
+  'src/modules/monitor-services/target-guard.ts',
+  'src/modules/monitor-services/validation.ts',
+  'src/modules/legado/core/index.ts',
+  'src/modules/legado/core/merge.ts',
+  'src/modules/legado/core/shared-deps.ts',
+  'src/modules/legado/parse/index.ts',
+  'src/modules/legado/rules/index.ts',
+  'src/modules/legado/rules/merge.ts',
+  'src/modules/notifications/delivery/deliver.ts',
+  'src/modules/notifications/delivery/errors.ts',
+  'src/modules/notifications/delivery/request.ts',
+  'src/modules/notifications/delivery/smtp.ts',
+  'src/modules/notifications/delivery/timing.ts',
+  'src/modules/monitor-hosts/install-command.ts',
+  'src/modules/monitor-hosts/install-script.ts',
+  'src/modules/monitor-hosts/offline-package.ts',
+  'src/modules/monitor-hosts/rate-limiter.ts',
+  'src/modules/monitor-hosts/validation.ts',
+  'src/modules/rule-formats/service.ts',
+  'src/modules/proxy/service.ts',
+  'src/modules/mcp-server/core/constants.ts',
+];
 MIGRATED_MODULE_TS.push(
   ...MIGRATED_LOGS_PROFILE_TS,
   ...MIGRATED_HOLIDAY_TS,
@@ -630,6 +662,7 @@ MIGRATED_MODULE_TS.push(
   ...MIGRATED_BACKUP_TS,
   ...MIGRATED_TVBOX_TS,
   ...MIGRATED_VM_METRICS_TS,
+  ...MIGRATED_MONITOR_BATCH_TS,
 );
 
 test('B7：旧入口/旧 HTTP/旧 DB 文件全部不存在；server.ts 只保留 Fastify 默认入口', () => {
@@ -656,8 +689,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    495,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g 的 495 个 modules .ts 必须全部被扫描',
+    523,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h 的 523 个 modules .ts 必须全部被扫描',
   );
   assertHttpFamiliesScanned(scanned);
   for (const rel of MIGRATED_INFRA_COMPOSITION_ENTRY_TS) {

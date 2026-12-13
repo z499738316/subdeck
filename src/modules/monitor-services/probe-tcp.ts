@@ -5,11 +5,46 @@
 import net from 'node:net';
 import { classifyError, parseTcpTarget, revalidateTarget } from './validation.js';
 
-function nowMs(deps) {
-  return typeof deps?.now === 'function' ? deps.now() : Date.now();
+export interface ProbeResult {
+  ok: boolean;
+  responseMs: number | null;
+  errorType: string;
+  httpStatus: number;
+  certExpiresAt: string | null;
+  redirects: number;
 }
 
-function failure(errorType) {
+interface ProbeTcpOptions {
+  timeoutMs?: number;
+  deps?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+interface SocketLike {
+  once(event: string, listener: (...args: unknown[]) => void): unknown;
+  destroy(): void;
+}
+
+interface ConnectOptions {
+  host: string;
+  port: number;
+  family: unknown;
+}
+
+type NetConnectFn = (options: ConnectOptions) => SocketLike;
+
+interface ConnectInput {
+  address: string;
+  port: number;
+  timeout: number;
+  deps: Record<string, unknown>;
+}
+
+function nowMs(deps: Record<string, unknown> | null | undefined): number {
+  return typeof deps?.now === 'function' ? (deps.now as () => number)() : Date.now();
+}
+
+function failure(errorType: string): ProbeResult {
   return {
     ok: false,
     responseMs: null,
@@ -20,14 +55,15 @@ function failure(errorType) {
   };
 }
 
-function connectOnce({ address, port, timeout, deps }) {
+function connectOnce({ address, port, timeout, deps }: ConnectInput): Promise<ProbeResult> {
   return new Promise((resolve) => {
-    const connect = deps?.netConnect || net.connect;
+    // 边界：注入 netConnect 为兼容 net.connect 的桩；base 直接调用真值注入。
+    const connect = (deps.netConnect || net.connect) as NetConnectFn;
     const started = nowMs(deps);
     let settled = false;
-    let timer = null;
-    let socket = null;
-    const finish = (value) => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let socket: SocketLike | null = null;
+    const finish = (value: ProbeResult): void => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
@@ -41,7 +77,7 @@ function connectOnce({ address, port, timeout, deps }) {
     timer = setTimeout(() => finish(failure('timeout')), Math.max(1, timeout));
     if (typeof timer.unref === 'function') timer.unref();
     try {
-      socket = connect({ host: address, port, family: deps?.family });
+      socket = connect({ host: address, port, family: deps.family });
       socket.once('connect', () => {
         const responseMs = Math.max(0, Math.round(nowMs(deps) - started));
         finish({
@@ -61,8 +97,14 @@ function connectOnce({ address, port, timeout, deps }) {
   });
 }
 
-export async function probeTcp(target, options = {}) {
-  const { timeoutMs = 10_000, deps = {} } = options;
+export async function probeTcp(
+  target: unknown,
+  options: Record<string, unknown> = {},
+): Promise<ProbeResult> {
+  // 边界：调用方选项为 plain object（{timeoutMs, deps}）；字段按既有默认值读取。
+  const opts = options as ProbeTcpOptions;
+  const timeoutMs = opts.timeoutMs === undefined ? 10_000 : opts.timeoutMs;
+  const deps = opts.deps || {};
   const parsed = parseTcpTarget(target);
   if (!parsed.ok) return failure('invalid_target');
   const deadline = nowMs(deps) + timeoutMs;

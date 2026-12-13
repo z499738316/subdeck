@@ -14,15 +14,44 @@ export const OFFLINE_PACKAGE_RATE_LIMIT = 5;
 export const RATE_WINDOW_MS = 60_000;
 export const RATE_MAX_ENTRIES = 10_000;
 
+interface FixedWindowLimiterOptions {
+  limit: number;
+  windowMs?: number;
+  maxEntries?: number;
+}
+
+interface LimiterBucket {
+  start: number;
+  count: number;
+}
+
+interface LimitedDecision {
+  allowed: false;
+  retryAfterSec: number;
+}
+
+interface AllowedDecision {
+  allowed: true;
+  remaining: number;
+}
+
+type ConsumeDecision = LimitedDecision | AllowedDecision;
+
+interface FixedWindowLimiter {
+  consume(ip: unknown, nowMs?: number): ConsumeDecision;
+  reset(): void;
+  entryCount(): number;
+}
+
 export function createFixedWindowLimiter({
   limit,
   windowMs = RATE_WINDOW_MS,
   maxEntries = RATE_MAX_ENTRIES,
-}) {
+}: FixedWindowLimiterOptions): FixedWindowLimiter {
   if (!Number.isInteger(limit) || limit <= 0) throw new RangeError('limit 必须是正整数');
-  const buckets = new Map();
+  const buckets = new Map<string, LimiterBucket>();
 
-  function evictOldest() {
+  function evictOldest(): void {
     while (buckets.size >= maxEntries) {
       const oldest = buckets.keys().next().value;
       if (oldest === undefined) break;
@@ -30,7 +59,7 @@ export function createFixedWindowLimiter({
     }
   }
 
-  function consume(ip, nowMs = Date.now()) {
+  function consume(ip: unknown, nowMs = Date.now()): ConsumeDecision {
     const key = typeof ip === 'string' && ip ? ip : 'unknown';
     let entry = buckets.get(key);
     if (entry && nowMs - entry.start >= windowMs) {

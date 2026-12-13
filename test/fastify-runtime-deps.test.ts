@@ -417,7 +417,7 @@ function assertRuntimeDepsConsoleAndEnv(
   }
 }
 
-// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g：modules 迁移目录与总数（495）。
+// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h：modules 迁移目录与总数（523）。
 const MIGRATED_MODULE_DIRS = Object.freeze([
   ['auth', 10],
   ['settings', 9],
@@ -437,6 +437,13 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['backup', 18],
   ['tvbox', 17],
   ['vm-metrics', 9],
+  ['monitor-services', 9],
+  ['legado', 6],
+  ['notifications', 5],
+  ['monitor-hosts', 5],
+  ['rule-formats', 1],
+  ['proxy', 1],
+  ['mcp-server', 1],
 ] as Array<[string, number]>);
 
 function assertModules4aRuntimeDeps(runtime: SSet, processEnvAllowed: SSet, nodeImportsByFile: IM) {
@@ -526,11 +533,28 @@ const TVBOX_NODE_IMPORTS: Array<[string, string[]]> = [
   ['src/modules/tvbox/core/json.ts', ['node:crypto']],
   ['src/modules/tvbox/service.ts', ['node:net']],
 ];
+// 批次 10h：monitor-services/legado/notifications/monitor-hosts 既有 node 内置逐文件登记（不全局放行）。
+const MONITOR_BATCH_NODE_IMPORTS: Array<[string, string[]]> = [
+  ['src/modules/monitor-services/probe-http.ts', ['node:http', 'node:https']],
+  ['src/modules/monitor-services/probe-ping.ts', ['node:child_process', 'node:fs']],
+  ['src/modules/monitor-services/probe-tcp.ts', ['node:net']],
+  ['src/modules/monitor-services/public-status-page.ts', ['node:crypto']],
+  ['src/modules/monitor-services/validation.ts', ['node:dns', 'node:url']],
+  ['src/modules/monitor-hosts/validation.ts', ['node:net']],
+  [
+    'src/modules/monitor-hosts/offline-package.ts',
+    ['node:crypto', 'node:fs', 'node:stream', 'node:zlib'],
+  ],
+  ['src/modules/notifications/delivery/request.ts', ['node:crypto']],
+  ['src/modules/notifications/delivery/smtp.ts', ['node:net', 'node:crypto', 'nodemailer']],
+  ['src/modules/proxy/service.ts', ['node:net']],
+  ['src/modules/mcp-server/core/constants.ts', ['node:fs']],
+];
 const VM_METRICS_PROCESS_ENV = ['src/modules/vm-metrics/config.ts'];
 
 // 既有 node:* 导入逐文件冻结：164 文件之外（含负向探针）一律只允许相对 import。
 // 批次 5a：b4 三处既有 node 内置（agent/assets、hosts/service、status-page/service）逐文件登记。
-test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b/mcp 递归 47 + b6a 递归 22 + ai-gateway 62 + ai-assistant 8 + ai-tools 42 + backup 18 + tvbox 17 + vm-metrics 9 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g）', () => {
+test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b/mcp 递归 47 + b6a 递归 22 + ai-gateway 62 + ai-assistant 8 + ai-tools 42 + backup 18 + tvbox 17 + vm-metrics 9 + monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats 1 + proxy 1 + mcp-server 1 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h）', () => {
   const runtime = new Set(
     listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
   );
@@ -585,10 +609,10 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     ...AI_GATEWAY_NODE_IMPORTS,
     ['src/modules/b6a/public/util.ts', ['node:crypto']],
     ['src/modules/b6a/public/plugin.ts', ['node:crypto', '@fastify/cors', '@fastify/etag']],
-    ...[...BACKUP_NODE_IMPORTS, ...TVBOX_NODE_IMPORTS],
+    ...[...BACKUP_NODE_IMPORTS, ...TVBOX_NODE_IMPORTS, ...MONITOR_BATCH_NODE_IMPORTS],
   ]);
   const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
-  assert.equal(scanned.length, 495, '495 个 modules .ts 必须全部纳入运行时依赖扫描');
+  assert.equal(scanned.length, 523, '523 个 modules .ts 必须全部纳入运行时依赖扫描');
 });
 
 test('白名单 helper 反例：第三个运行时依赖必须失败', () => {

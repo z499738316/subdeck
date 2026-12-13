@@ -3,7 +3,14 @@
  * ERROR_MESSAGES 与 classify* 为投递域私有；errorReason 经根门面 re-export
  * 保持公共导出（测试通知 runTest 与投递域共用同一实现）。
  */
-const ERROR_MESSAGES = {
+interface ErrorLike {
+  name?: unknown;
+  message?: unknown;
+  code?: unknown;
+  cause?: ErrorLike | null;
+}
+
+const ERROR_MESSAGES: Readonly<Record<string, string>> = {
   timeout: '连接超时',
   dns: 'DNS 解析失败',
   tls: 'TLS 握手失败',
@@ -25,17 +32,18 @@ const ERROR_MESSAGES = {
 
 export { ERROR_MESSAGES };
 
-export function errorReason(kind, { status = 0 } = {}) {
+export function errorReason(kind: string, { status = 0 }: { status?: number } = {}): string {
   if (kind === 'http_4xx' || kind === 'http_5xx') {
     return status ? `HTTP ${status}` : 'HTTP 错误';
   }
   return ERROR_MESSAGES[kind] || '发送失败';
 }
 
-export function classifyFetchError(err) {
-  const cause = err?.cause || err;
-  const code = String(cause?.code || err?.code || '').toUpperCase();
-  if (err?.name === 'AbortError' || err?.name === 'TimeoutError') return 'timeout';
+export function classifyFetchError(err: unknown): string {
+  const view = err as ErrorLike | null | undefined;
+  const cause = view?.cause || view;
+  const code = String(cause?.code || view?.code || '').toUpperCase();
+  if (view?.name === 'AbortError' || view?.name === 'TimeoutError') return 'timeout';
   if (code.includes('ENOTFOUND') || code.includes('EAI_AGAIN')) return 'dns';
   if (
     code.includes('CERT') ||
@@ -50,8 +58,9 @@ export function classifyFetchError(err) {
   return 'connect';
 }
 
-export function classifySafeUrlError(err) {
-  const message = String(err?.message || '');
+export function classifySafeUrlError(err: unknown): string {
+  const view = err as ErrorLike | null | undefined;
+  const message = String(view?.message || '');
   if (message.includes('内网') || message.includes('本地网络')) return 'blocked_private';
   if (message.includes('不合法') || message.includes('只支持') || message.includes('账号密码')) {
     return 'invalid_url';

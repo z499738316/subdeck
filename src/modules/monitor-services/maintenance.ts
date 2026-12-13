@@ -19,39 +19,99 @@ const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 // 只接受带 Z 或显式偏移的 ISO 8601 时间，避免按服务器本地时区解释。
 const ISO_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 
-export function codePointLength(value) {
+export interface ValidationIssue {
+  path: string;
+  message: string;
+}
+
+export interface ScopeValue {
+  scopeType: string;
+  monitorIds: number[];
+  group: string;
+}
+
+export interface ScopeValidation {
+  value: ScopeValue | null;
+  errors: ValidationIssue[];
+}
+
+export interface WindowValue {
+  title?: string;
+  scopeType?: string;
+  monitorIds?: number[];
+  group?: string;
+  startsAtMs?: number;
+  endsAtMs?: number;
+  note?: string;
+}
+
+export interface WindowValidation {
+  value: WindowValue;
+  errors: ValidationIssue[];
+}
+
+export interface WindowContext {
+  nowMs?: number;
+  monitorIds?: Set<number>;
+  groups?: Set<string>;
+  partial?: boolean;
+}
+
+/** 窗口字段视图：同时覆盖 3.0 存储行（starts_at）与调度行（startsAtMs）两种形态。 */
+export interface MaintenanceWindowFields {
+  startsAtMs?: unknown;
+  endsAtMs?: unknown;
+  starts_at_ms?: unknown;
+  ends_at_ms?: unknown;
+  starts_at?: unknown;
+  ends_at?: unknown;
+  scopeType?: unknown;
+  scopeMonitorIds?: unknown;
+  scopeGroup?: unknown;
+  title?: unknown;
+  endsAt?: unknown;
+  [key: string]: unknown;
+}
+
+export function codePointLength(value: unknown): number {
   return [...String(value ?? '')].length;
 }
 
-export function parseIsoTime(value) {
+export function parseIsoTime(value: unknown): number | null {
   if (typeof value !== 'string' || !ISO_PATTERN.test(value.trim())) return null;
   const time = Date.parse(value.trim());
   return Number.isFinite(time) ? time : null;
 }
 
-export function isPlainObject(value) {
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 /** 校验范围；返回 { value, errors }，errors 的 path 以 `body.` 开头。 */
-export function validateScope(input, { monitorIds, groups } = {}) {
-  const errors = [];
+export function validateScope(
+  input: Record<string, unknown>,
+  { monitorIds, groups }: { monitorIds?: Set<number>; groups?: Set<string> } = {},
+): ScopeValidation {
+  const errors: ValidationIssue[] = [];
   const scopeType = input.scopeType;
-  if (!MAINTENANCE_SCOPE_TYPES.includes(scopeType)) {
+  // 等价：非字符串在 base 的 Array.includes 同样返回 false。
+  if (typeof scopeType !== 'string' || !MAINTENANCE_SCOPE_TYPES.includes(scopeType)) {
     return {
       value: null,
       errors: [{ path: 'body.scopeType', message: '范围只能是全部服务、指定服务或分组' }],
     };
   }
-  const value = { scopeType, monitorIds: [], group: '' };
+  const value: ScopeValue = { scopeType, monitorIds: [], group: '' };
   if (scopeType === 'monitors') {
     const raw = input.scopeMonitorIds;
-    if (!Array.isArray(raw) || raw.length === 0) {
+    // 边界：外部请求体数组视图；非数组在 base 同样命中错误分支。
+    const rawList = Array.isArray(raw) ? (raw as unknown[]) : null;
+    if (!rawList || rawList.length === 0) {
       errors.push({ path: 'body.scopeMonitorIds', message: '请选择至少一个服务' });
-    } else if (raw.some((item) => !Number.isInteger(item) || item < 1)) {
+    } else if (rawList.some((item) => !Number.isInteger(item) || Number(item) < 1)) {
       errors.push({ path: 'body.scopeMonitorIds', message: '服务 id 不合法' });
     } else {
-      const ids = [...new Set(raw.map(Number))];
+      const ids = [...new Set(rawList.map(Number))];
       if (monitorIds && ids.some((id) => !monitorIds.has(id))) {
         errors.push({ path: 'body.scopeMonitorIds', message: '服务不存在，请重新选择' });
       }
@@ -71,7 +131,7 @@ export function validateScope(input, { monitorIds, groups } = {}) {
   return { value, errors };
 }
 
-function titleError(raw) {
+function titleError(raw: unknown): { title: string; error: string } {
   const title = typeof raw === 'string' ? raw.trim() : '';
   if (!title) return { title, error: '标题不能为空' };
   if (codePointLength(title) > MAX_WINDOW_TITLE_CHARS) {
@@ -81,7 +141,7 @@ function titleError(raw) {
   return { title, error: '' };
 }
 
-function noteError(raw) {
+function noteError(raw: unknown): { note: string; error: string } {
   const note = typeof raw === 'string' ? raw.trim() : '';
   if (codePointLength(note) > MAX_WINDOW_NOTE_CHARS) {
     return { note, error: `备注最多 ${MAX_WINDOW_NOTE_CHARS} 个字符` };
@@ -90,8 +150,8 @@ function noteError(raw) {
   return { note, error: '' };
 }
 
-function timeRangeErrors(startsAtMs, endsAtMs, nowMs) {
-  const errors = [];
+function timeRangeErrors(startsAtMs: number, endsAtMs: number, nowMs: number): ValidationIssue[] {
+  const errors: ValidationIssue[] = [];
   if (endsAtMs <= startsAtMs)
     errors.push({ path: 'body.endsAt', message: '结束时间需晚于开始时间' });
   else if (endsAtMs <= nowMs) {
@@ -104,33 +164,35 @@ function timeRangeErrors(startsAtMs, endsAtMs, nowMs) {
 
 /** 维护窗口输入校验；partial=true 用于编辑（只校验出现的字段）。 */
 export function validateWindowInput(
-  input = {},
-  { nowMs = Date.now(), monitorIds, groups, partial = false } = {},
-) {
-  const errors = [];
-  const value = {};
-  if (!partial || input.title !== undefined) {
-    const title = titleError(input.title);
+  input: unknown = {},
+  { nowMs = Date.now(), monitorIds, groups, partial = false }: WindowContext = {},
+): WindowValidation {
+  // 边界：调用方为对象输入（MaintenanceWindowInput / {}）；与 base 的属性读取一致。
+  const source = input as Record<string, unknown>;
+  const errors: ValidationIssue[] = [];
+  const value: WindowValue = {};
+  if (!partial || source.title !== undefined) {
+    const title = titleError(source.title);
     if (title.error) errors.push({ path: 'body.title', message: title.error });
     value.title = title.title;
   }
-  if (!partial || input.scopeType !== undefined) {
-    const scope = validateScope(input, { monitorIds, groups });
+  if (!partial || source.scopeType !== undefined) {
+    const scope = validateScope(source, { monitorIds, groups });
     errors.push(...scope.errors);
     if (scope.value) Object.assign(value, scope.value);
   }
-  if (!partial || input.startsAt !== undefined) {
-    const startsAt = parseIsoTime(input.startsAt);
+  if (!partial || source.startsAt !== undefined) {
+    const startsAt = parseIsoTime(source.startsAt);
     if (startsAt === null) errors.push({ path: 'body.startsAt', message: '开始时间不合法' });
     else value.startsAtMs = startsAt;
   }
-  if (!partial || input.endsAt !== undefined) {
-    const endsAt = parseIsoTime(input.endsAt);
+  if (!partial || source.endsAt !== undefined) {
+    const endsAt = parseIsoTime(source.endsAt);
     if (endsAt === null) errors.push({ path: 'body.endsAt', message: '结束时间不合法' });
     else value.endsAtMs = endsAt;
   }
-  if (!partial || input.note !== undefined) {
-    const note = noteError(input.note);
+  if (!partial || source.note !== undefined) {
+    const note = noteError(source.note);
     if (note.error) errors.push({ path: 'body.note', message: note.error });
     value.note = note.note;
   }
@@ -141,34 +203,41 @@ export function validateWindowInput(
 }
 
 /** 窗口状态：active / upcoming / ended（结束不含）。 */
-export function windowStatusOf(startsAtMs, endsAtMs, nowMs) {
+export function windowStatusOf(startsAtMs: number, endsAtMs: number, nowMs: number): string {
   if (nowMs >= endsAtMs) return 'ended';
   if (nowMs >= startsAtMs) return 'active';
   return 'upcoming';
 }
 
 /** 窗口是否覆盖监控（全部只覆盖启用监控；分组按当前 group_name 精确匹配）。 */
-export function windowCoversMonitor(window, monitor) {
-  if (!monitor || !monitor.enabled) return false;
-  if (window.scopeType === 'all') return true;
-  if (window.scopeType === 'monitors') {
-    return (
-      Array.isArray(window.scopeMonitorIds) && window.scopeMonitorIds.includes(Number(monitor.id))
-    );
+export function windowCoversMonitor(window: unknown, monitor: unknown): boolean {
+  // 边界：调用方为窗口行/监控行；enabled/id/group_name 为既有列读取。
+  const mon = monitor as
+    { enabled?: unknown; id?: unknown; group_name?: unknown } | null | undefined;
+  if (!mon || !mon.enabled) return false;
+  const win = window as MaintenanceWindowFields;
+  if (win.scopeType === 'all') return true;
+  if (win.scopeType === 'monitors') {
+    return Array.isArray(win.scopeMonitorIds) && win.scopeMonitorIds.includes(Number(mon.id));
   }
-  if (window.scopeType === 'group') {
-    return String(monitor.group_name || '') === String(window.scopeGroup || '');
+  if (win.scopeType === 'group') {
+    return String(mon.group_name || '') === String(win.scopeGroup || '');
   }
   return false;
 }
 
 /** 当前生效窗口（起止时间归一为毫秒；窗口数组可为 store 行）。 */
-export function activeWindowFor(monitor, windows, nowMs) {
+export function activeWindowFor<W extends object>(
+  monitor: unknown,
+  windows: readonly W[],
+  nowMs: number,
+): W | null {
   for (const window of windows) {
+    const fields = window as MaintenanceWindowFields;
     const startsAtMs = Number(
-      window.startsAtMs ?? window.starts_at_ms ?? parseIsoTime(window.starts_at),
+      fields.startsAtMs ?? fields.starts_at_ms ?? parseIsoTime(fields.starts_at),
     );
-    const endsAtMs = Number(window.endsAtMs ?? window.ends_at_ms ?? parseIsoTime(window.ends_at));
+    const endsAtMs = Number(fields.endsAtMs ?? fields.ends_at_ms ?? parseIsoTime(fields.ends_at));
     if (!Number.isFinite(startsAtMs) || !Number.isFinite(endsAtMs)) continue;
     if (!(startsAtMs <= nowMs && nowMs < endsAtMs)) continue;
     if (windowCoversMonitor(window, monitor)) return window;
@@ -177,8 +246,12 @@ export function activeWindowFor(monitor, windows, nowMs) {
 }
 
 /** 公开页维护窗覆盖集合：返回 monitorId -> window（同一监控只取一个窗口）。 */
-export function maintenanceCoverage(rows, windows, nowMs) {
-  const coverage = new Map();
+export function maintenanceCoverage<W extends object>(
+  rows: readonly { id?: unknown }[],
+  windows: readonly W[],
+  nowMs: number,
+): Map<number, W> {
+  const coverage = new Map<number, W>();
   for (const row of rows) {
     const window = activeWindowFor(row, windows, nowMs);
     if (window) coverage.set(Number(row.id), window);
@@ -187,11 +260,12 @@ export function maintenanceCoverage(rows, windows, nowMs) {
 }
 
 /** 管理端/公开页范围文案；指定服务按当前成员求交，全部删除时标记不可用。 */
-export function scopeLabel(window, currentMonitorIds = null) {
+export function scopeLabel(window: unknown, currentMonitorIds: Set<number> | null = null): string {
   if (!window) return '';
-  if (window.scopeType === 'all') return '全部服务';
-  if (window.scopeType === 'group') return `分组「${window.scopeGroup}」`;
-  const stored = Array.isArray(window.scopeMonitorIds) ? window.scopeMonitorIds.map(Number) : [];
+  const win = window as MaintenanceWindowFields;
+  if (win.scopeType === 'all') return '全部服务';
+  if (win.scopeType === 'group') return `分组「${win.scopeGroup}」`;
+  const stored = Array.isArray(win.scopeMonitorIds) ? win.scopeMonitorIds.map(Number) : [];
   const ids = currentMonitorIds ? stored.filter((id) => currentMonitorIds.has(Number(id))) : stored;
   return ids.length ? `${ids.length} 个服务` : '指定服务（不可用）';
 }

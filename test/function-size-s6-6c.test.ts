@@ -27,14 +27,14 @@ type ScanRecord = { file: string; error: string | null; functions: FunctionRecor
 
 const REFACTORED_FILES = [
   'src/shared/opml.ts',
-  'src/modules/rule-formats/service.js',
-  'src/modules/proxy/service.js',
+  'src/modules/rule-formats/service.ts',
+  'src/modules/proxy/service.ts',
 ];
 
 const REQUIRED_FUNCTIONS = {
   'src/shared/opml.ts': ['normalizeOpmlContent', 'renderOpmlXml'],
-  'src/modules/rule-formats/service.js': ['renderAdGuard', 'parseRuleSource'],
-  'src/modules/proxy/service.js': ['analyzeProxyRules'],
+  'src/modules/rule-formats/service.ts': ['renderAdGuard', 'parseRuleSource'],
+  'src/modules/proxy/service.ts': ['analyzeProxyRules'],
 };
 
 // R-08/§0.7 口径：git ls-files 枚举 src 源码（与 check:size 同源）。
@@ -118,7 +118,7 @@ function assertScannedRange(
   }
 }
 
-// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g：modules 迁移目录与文件数。
+// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h：modules 迁移目录与文件数。
 const SCANNED_MODULE_DIRS: Array<[string, number]> = [
   ['auth', 10],
   ['settings', 9],
@@ -138,6 +138,13 @@ const SCANNED_MODULE_DIRS: Array<[string, number]> = [
   ['backup', 18],
   ['tvbox', 17],
   ['vm-metrics', 9],
+  ['monitor-services', 9],
+  ['legado', 6],
+  ['notifications', 5],
+  ['monitor-hosts', 5],
+  ['rule-formats', 1],
+  ['proxy', 1],
+  ['mcp-server', 1],
 ];
 
 function assertScannedCollections(scanned: Set<string>) {
@@ -158,7 +165,7 @@ function assertScannedCollections(scanned: Set<string>) {
   );
   assertScannedRange(scanned, path.join(ROOT, 'src/shared/ai/pricing'), 9, 'src/shared/ai/pricing');
   assertScannedRange(scanned, path.join(ROOT, 'src/shared/ai'), 6, 'src/shared/ai 顶层');
-  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g 的 modules .ts 必须进入长函数扫描集合。
+  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h 的 modules .ts 必须进入长函数扫描集合。
   for (const [dir, expected] of SCANNED_MODULE_DIRS) {
     assertScannedRange(
       scanned,

@@ -218,9 +218,9 @@ test('版本位点一致性：mcp-server 兜底版本', () => {
   // mcp-server 的兜底版本必须同步，避免 package.json 读取失败时 MCP initialize 返回旧版本。
   const pattern = new RegExp(`packageInfo\\.version \\|\\| '${escapeRe(PKG_VERSION)}'`);
   assert.match(
-    read('src', 'modules', 'mcp-server', 'core', 'constants.js'),
+    read('src', 'modules', 'mcp-server', 'core', 'constants.ts'),
     pattern,
-    syncMessage("src/modules/mcp-server/core/constants.js 兜底 packageInfo.version || 'x'"),
+    syncMessage("src/modules/mcp-server/core/constants.ts 兜底 packageInfo.version || 'x'"),
   );
 });
 

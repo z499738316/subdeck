@@ -12,6 +12,14 @@ import net from 'node:net';
  * JSON 结构、字段类型等会破坏导入的问题仍由上层返回 error。
  */
 
+type YamlResult = { detected: boolean; converted: boolean; rules: number; content: string };
+type RuleCounter = { count: number; lines: number[] };
+type Issues = ReturnType<typeof createIssueCounters>;
+type Stats = Record<'lines' | 'rules' | 'comments' | 'blank', number> &
+  Record<'duplicates' | 'unknownTypes' | 'invalidPayloads', number>;
+type AnalyzeResult = { errors: string[]; warnings: string[]; stats: Stats };
+type YamlRuleList = { sawItem: boolean; invalid: boolean; rules: string[] };
+
 const KNOWN_RULE_TYPES = new Set([
   'DOMAIN',
   'DOMAIN-SUFFIX',
@@ -85,7 +93,7 @@ const EXAMPLE_LIMIT = 3;
  *   - "DOMAIN-SUFFIX,a.example,PROXY"
  * 单引号内用 '' 表示一个单引号；双引号按 JSON 字符串规则反转义。
  */
-function parseYamlRuleScalar(raw) {
+function parseYamlRuleScalar(raw: string): string {
   const value = raw.trim();
   if (!value) return '';
   if (value.startsWith("'")) {
@@ -96,7 +104,8 @@ function parseYamlRuleScalar(raw) {
     const match = value.match(/^("(?:[^"\\]|\\.)*")(?:\s*(?:#.*)?)?$/);
     if (!match) return '';
     try {
-      return JSON.parse(match[1]);
+      const parsed: unknown = JSON.parse(match[1]);
+      return typeof parsed === 'string' ? parsed : '';
     } catch {
       return '';
     }
@@ -105,14 +114,14 @@ function parseYamlRuleScalar(raw) {
   return value.replace(/\s+#.*$/, '').trim();
 }
 
-function indentOf(line) {
-  return line.match(/^\s*/)[0].length;
+function indentOf(line: string): number {
+  return line.match(/^\s*/)?.[0].length ?? 0;
 }
 
 /** 从某个 `payload:` / `rules:` header 之后提取 YAML 列表项。 */
-function extractYamlRuleList(lines, headerIndex) {
+function extractYamlRuleList(lines: string[], headerIndex: number): YamlRuleList {
   const headerIndent = indentOf(lines[headerIndex]);
-  const rules = [];
+  const rules: string[] = [];
   let sawItem = false;
   let invalid = false;
   for (let index = headerIndex + 1; index < lines.length; index += 1) {
@@ -143,12 +152,12 @@ function extractYamlRuleList(lines, headerIndex) {
  * 返回 detected 表示识别到了 YAML 规则结构；converted 表示成功提取出规则。
  * 资源保存、链接导入、公开输出与规则聚合共用这里，避免各处解析不一致。
  */
-export function normalizeRuleProviderYaml(content) {
+export function normalizeRuleProviderYaml(content: unknown): YamlResult {
   const source = String(content ?? '')
     .replace(/^\uFEFF/, '')
     .replace(/\r\n?/g, '\n');
   const lines = source.split('\n');
-  const headerIndexes = [];
+  const headerIndexes: number[] = [];
   for (const [index, line] of lines.entries()) {
     if (/^\s*(?:payload|rules)\s*:\s*(?:#.*)?$/i.test(line)) {
       headerIndexes.push(index);
@@ -179,7 +188,7 @@ export function normalizeRuleProviderYaml(content) {
   if (!meaningful.length || !meaningful.every((line) => /^\s*-\s+/.test(line))) {
     return { detected: false, converted: false, rules: 0, content: source };
   }
-  const rules = [];
+  const rules: string[] = [];
   for (const line of meaningful) {
     const match = line.match(/^\s*-\s+(.*)$/);
     const value = match ? parseYamlRuleScalar(match[1]) : '';
@@ -193,22 +202,22 @@ export function normalizeRuleProviderYaml(content) {
   };
 }
 
-function exampleLineNumbers(numbers) {
+function exampleLineNumbers(numbers: number[]): string {
   const shown = numbers.slice(0, EXAMPLE_LIMIT);
   const suffix = numbers.length > shown.length ? ' 等' : '';
   return `第 ${shown.join('、')} 行${suffix}`;
 }
 
-function makeCounter() {
+function makeCounter(): RuleCounter {
   return { count: 0, lines: [] };
 }
 
-function count(counter, lineNumber) {
+function count(counter: RuleCounter, lineNumber: number): void {
   counter.count += 1;
   if (counter.lines.length < EXAMPLE_LIMIT) counter.lines.push(lineNumber);
 }
 
-function warning(counter, message) {
+function warning(counter: RuleCounter, message: string): string {
   if (!counter.count) return '';
   return `${message}（${exampleLineNumbers(counter.lines)}，共 ${counter.count} 行）`;
 }
@@ -219,8 +228,8 @@ function warning(counter, message) {
  * AND / OR / NOT / SUB-RULE 的 payload 里会嵌套逗号，直接 split(',') 会把
  * 一条规则拆成多段。这里跟踪括号与引号深度，只拆最外层。
  */
-export function splitRuleFields(line) {
-  const fields = [];
+export function splitRuleFields(line: string): string[] {
+  const fields: string[] = [];
   let current = '';
   let depth = 0;
   let quote = '';
@@ -262,7 +271,7 @@ export function splitRuleFields(line) {
   return fields;
 }
 
-function isBalanced(value) {
+function isBalanced(value: string): boolean {
   let depth = 0;
   for (const char of value) {
     if (char === '(') depth += 1;
@@ -274,17 +283,17 @@ function isBalanced(value) {
   return depth === 0;
 }
 
-function isIpv4Part(value) {
+function isIpv4Part(value: string): boolean {
   return /^\d{1,3}$/.test(value) && Number(value) <= 255;
 }
 
-function isIpSuffix(value) {
+function isIpSuffix(value: string): boolean {
   if (isIpLike(value)) return true;
   const parts = value.split('.');
   return parts.length > 0 && parts.length <= 4 && parts.every(isIpv4Part);
 }
 
-function isIpLike(value) {
+function isIpLike(value: string): boolean {
   if (value.includes('/')) {
     const [address, prefix, ...rest] = value.split('/');
     if (rest.length || !prefix || !/^\d{1,3}$/.test(prefix)) return false;
@@ -296,7 +305,7 @@ function isIpLike(value) {
   return net.isIP(value) > 0;
 }
 
-function isPort(value) {
+function isPort(value: string): boolean {
   const match = value.match(/^(\d{1,5})(?:-(\d{1,5}))?$/);
   if (!match) return false;
   const start = Number(match[1]);
@@ -304,7 +313,7 @@ function isPort(value) {
   return start >= 1 && end <= 65535 && start <= end;
 }
 
-function isDomain(value, { wildcard = false } = {}) {
+function isDomain(value: string, { wildcard = false }: { wildcard?: boolean } = {}): boolean {
   let domain = value.trim();
   if (!domain || /[\s,/]/.test(domain) || domain.includes('://')) return false;
   domain = domain.replace(/^[+*]\./, '');
@@ -313,7 +322,7 @@ function isDomain(value, { wildcard = false } = {}) {
   return true;
 }
 
-function isRegex(value) {
+function isRegex(value: string): boolean {
   try {
     // Java 与 JavaScript 的正则语法不完全一致；这里只作为启发式提示，
     // 编译失败时返回 warning，而不是拒绝保存。
@@ -324,13 +333,13 @@ function isRegex(value) {
   }
 }
 
-function isPlainPayload(value) {
+function isPlainPayload(value: string): boolean {
   // 进程名/路径、规则集名称可能包含空格，这里只拒绝空值和逗号，
   // 避免把合法的 Windows 路径或带空格的应用名误报为格式错误。
   return Boolean(value) && !value.includes(',');
 }
 
-function isValidPayload(type, value) {
+function isValidPayload(type: string, value: string): boolean {
   if (DOMAIN_TYPES.has(type)) {
     return isDomain(value, { wildcard: type === 'DOMAIN-WILDCARD' || type === 'DOMAIN-KEYWORD' });
   }
@@ -352,7 +361,7 @@ function isValidPayload(type, value) {
   return true;
 }
 
-function analyzeClassicalLine(fields, issues, lineNumber) {
+function analyzeClassicalLine(fields: string[], issues: Issues, lineNumber: number): void {
   if (fields.length < 2) {
     count(issues.missingComma, lineNumber);
     return;
@@ -391,7 +400,7 @@ function analyzeClassicalLine(fields, issues, lineNumber) {
   }
 }
 
-function analyzeDomainLine(line, issues, lineNumber) {
+function analyzeDomainLine(line: string, issues: Issues, lineNumber: number): void {
   const fields = splitRuleFields(line);
   if (fields.length > 1) {
     count(issues.commaPayload, lineNumber);
@@ -402,7 +411,7 @@ function analyzeDomainLine(line, issues, lineNumber) {
   }
 }
 
-function analyzeIpCidrLine(line, issues, lineNumber) {
+function analyzeIpCidrLine(line: string, issues: Issues, lineNumber: number): void {
   const fields = splitRuleFields(line);
   if (fields.length > 1) {
     count(issues.commaPayload, lineNumber);
@@ -430,8 +439,8 @@ function createIssueCounters() {
   };
 }
 
-function scanProxyRuleLines(lines, behavior, stats, issues) {
-  const seenRules = new Map();
+function scanProxyRuleLines(lines: string[], behavior: unknown, stats: Stats, issues: Issues) {
+  const seenRules = new Map<string, number>();
   for (const [index, raw] of lines.entries()) {
     const lineNumber = index + 1;
     const line = raw.trim();
@@ -463,7 +472,7 @@ function scanProxyRuleLines(lines, behavior, stats, issues) {
   }
 }
 
-function collectParseWarnings(issues, behavior) {
+function collectParseWarnings(issues: Issues, behavior: unknown): string[] {
   const warnings = [];
   if (issues.unknownType.count) {
     warnings.push(
@@ -501,7 +510,7 @@ function collectParseWarnings(issues, behavior) {
   return warnings;
 }
 
-function collectPolicyWarnings(issues) {
+function collectPolicyWarnings(issues: Issues): string[] {
   const warnings = [];
   if (issues.missingPolicy.count) {
     warnings.push(
@@ -520,7 +529,12 @@ function collectPolicyWarnings(issues) {
   return warnings;
 }
 
-function collectProxyWarnings(issues, behavior, format, source) {
+function collectProxyWarnings(
+  issues: Issues,
+  behavior: unknown,
+  format: unknown,
+  source: string,
+): string[] {
   const warnings = [];
   const commentWarning = warning(
     issues.legacyComment,
@@ -550,15 +564,17 @@ function collectProxyWarnings(issues, behavior, format, source) {
 
 /**
  * 分析代理规则内容。
- * @returns {{errors: string[], warnings: string[], stats: object}}
  */
-export function analyzeProxyRules(content, { behavior = 'classical', format = 'text' } = {}) {
-  const errors = [];
+export function analyzeProxyRules(
+  content: unknown,
+  { behavior = 'classical', format = 'text' }: { behavior?: unknown; format?: unknown } = {},
+): AnalyzeResult {
+  const errors: string[] = [];
   const source = String(content ?? '')
     .replace(/^\uFEFF/, '')
     .replace(/\r\n?/g, '\n');
   const lines = source ? source.split('\n') : [];
-  const stats = {
+  const stats: Stats = {
     lines: lines.length,
     rules: 0,
     comments: 0,

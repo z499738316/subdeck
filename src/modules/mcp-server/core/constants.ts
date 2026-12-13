@@ -2,9 +2,13 @@
 // scripts/release.mjs 白名单位点在本行之下（packageInfo.version 兜底），相对深度 4 层到仓库根。
 import fs from 'node:fs';
 
+interface PackageInfo {
+  version?: string;
+}
+
 const packageInfo = JSON.parse(
   fs.readFileSync(new URL('../../../../package.json', import.meta.url), 'utf8'),
-);
+) as PackageInfo;
 
 export const MCP_SERVER_NAME = 'subdeck';
 export const MCP_SERVER_VERSION = packageInfo.version || '4.18.0';

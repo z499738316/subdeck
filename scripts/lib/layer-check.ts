@@ -61,7 +61,7 @@ export const PRIVATE_DIRS = [
   { dir: 'src/modules/holidays/parse/', owner: 'src/modules/holidays/core/shared-deps.ts' },
   { dir: 'src/modules/holidays/fetch/', owner: 'src/modules/holidays/core/shared-deps.ts' },
   { dir: 'src/modules/holidays/window/', owner: 'src/modules/holidays/core/shared-deps.ts' },
-  { dir: 'src/modules/legado/parse/', owner: 'src/modules/legado/core/shared-deps.js' },
+  { dir: 'src/modules/legado/parse/', owner: 'src/modules/legado/core/shared-deps.ts' },
   { dir: 'src/modules/settings/update/', owner: 'src/modules/settings/core/shared-deps.ts' },
   { dir: 'src/modules/auth/core/', owner: 'src/modules/auth/core/service.ts' },
   { dir: 'src/composition/', owner: 'src/composition/fastify-app.ts' },

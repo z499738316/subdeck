@@ -13,8 +13,12 @@ import { parseJsonDocument } from '../../tvbox/core/index.js';
 export const LEGADO_RULE_TYPE_REPLACE = 'replace';
 export const LEGADO_RULE_TYPE_TOC = 'toc';
 export const RULE_TYPE_PROXY = 'proxy';
-export const RULE_TYPES = [RULE_TYPE_PROXY, LEGADO_RULE_TYPE_REPLACE, LEGADO_RULE_TYPE_TOC];
-export const LEGADO_RULE_TYPES = [LEGADO_RULE_TYPE_REPLACE, LEGADO_RULE_TYPE_TOC];
+export const RULE_TYPES: string[] = [
+  RULE_TYPE_PROXY,
+  LEGADO_RULE_TYPE_REPLACE,
+  LEGADO_RULE_TYPE_TOC,
+];
+export const LEGADO_RULE_TYPES: string[] = [LEGADO_RULE_TYPE_REPLACE, LEGADO_RULE_TYPE_TOC];
 
 export const LEGADO_RULE_MAX = 5000;
 /* 缺失/重复 ID 时使用的保留段，避免与 Legado 以毫秒时间戳生成的 ID 冲突。 */
@@ -36,15 +40,69 @@ const REQUIRED_FIELD_ALIASES = {
   [LEGADO_RULE_TYPE_TOC]: ['chapterRule', 'volumeRule', 'rule'],
 };
 
-export function isLegadoRuleType(ruleType) {
-  return LEGADO_RULE_TYPES.includes(ruleType);
+type LegadoRuleType = typeof LEGADO_RULE_TYPE_REPLACE | typeof LEGADO_RULE_TYPE_TOC;
+
+type NormalizedReplaceRule = {
+  id: number;
+  name: string;
+  group: string;
+  pattern: string;
+  replacement: string;
+  scope: string;
+  scopeTitle: boolean;
+  scopeContent: boolean;
+  excludeScope: string;
+  isEnabled: boolean;
+  isRegex: boolean;
+  timeoutMillisecond: number;
+  order: number;
+  [key: string]: unknown;
+};
+
+type NormalizedTocRule = {
+  id: number;
+  name: string;
+  rule: string;
+  volumeRule: string;
+  example: string;
+  serialNumber: number;
+  enable: boolean;
+  [key: string]: unknown;
+};
+
+export type ParsedRuleItem = NormalizedReplaceRule | NormalizedTocRule;
+
+type RuleParseState = {
+  errors: string[];
+  items: ParsedRuleItem[];
+  seen: Set<string>;
+  duplicates: number;
+  missingName: number;
+  skippedDisabled: number;
+};
+
+type LegadoRuleDocumentStats = {
+  rules: number;
+  duplicates: number;
+  missingName: number;
+};
+
+type LegadoRuleDocumentResult = {
+  items: ParsedRuleItem[];
+  errors: string[];
+  warnings: string[];
+  stats: LegadoRuleDocumentStats;
+};
+
+export function isLegadoRuleType(ruleType: unknown): boolean {
+  return typeof ruleType === 'string' && LEGADO_RULE_TYPES.includes(ruleType);
 }
 
-export function normalizeRuleType(value, fallback = RULE_TYPE_PROXY) {
-  return RULE_TYPES.includes(value) ? value : fallback;
+export function normalizeRuleType(value: unknown, fallback: string = RULE_TYPE_PROXY): string {
+  return typeof value === 'string' && RULE_TYPES.includes(value) ? value : fallback;
 }
 
-export function legadoRuleLabel(ruleType) {
+export function legadoRuleLabel(ruleType: unknown): string {
   return ruleType === LEGADO_RULE_TYPE_REPLACE
     ? '书源净化规则'
     : ruleType === LEGADO_RULE_TYPE_TOC
@@ -52,7 +110,7 @@ export function legadoRuleLabel(ruleType) {
       : '代理规则';
 }
 
-function asString(value, fallback = '') {
+function asString(value: unknown, fallback: string = ''): string {
   return typeof value === 'string'
     ? value
     : value === undefined || value === null
@@ -60,26 +118,27 @@ function asString(value, fallback = '') {
       : String(value);
 }
 
-function asBoolean(value, fallback) {
+function asBoolean(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback;
 }
 
-function asInteger(value, fallback) {
+function asInteger(value: unknown, fallback: number): number {
   const n = Number(value);
   return Number.isSafeInteger(n) ? n : fallback;
 }
 
 /** 从导入内容中取出规则数组；兼容数组、单条规则和常见包装字段。 */
-function extractRuleList(parsed, ruleType, label) {
+function extractRuleList(parsed: unknown, ruleType: LegadoRuleType, label: string): unknown[] {
   if (Array.isArray(parsed)) return parsed;
   if (!isPlainObject(parsed)) {
     throw new HttpError(400, `${label}必须是规则数组或单条规则对象`);
   }
   const required = REQUIRED_FIELD[ruleType];
   if (
-    (REQUIRED_FIELD_ALIASES[ruleType] || [required]).some(
-      (key) => typeof parsed[key] === 'string' && parsed[key].trim(),
-    )
+    (REQUIRED_FIELD_ALIASES[ruleType] || [required]).some((key) => {
+      const value = parsed[key];
+      return typeof value === 'string' && value.trim();
+    })
   ) {
     return [parsed];
   }
@@ -89,7 +148,7 @@ function extractRuleList(parsed, ruleType, label) {
   throw new HttpError(400, `${label}中找不到规则数组`);
 }
 
-function normalizeReplaceRule(raw) {
+function normalizeReplaceRule(raw: Record<string, unknown>): NormalizedReplaceRule {
   const modernPattern = asString(raw.pattern).trim();
   const pattern = modernPattern || asString(raw.regex).trim();
   // 旧版 regex 字段未声明 isRegex 时，Legado 按字面量处理；新版 pattern 默认按正则处理。
@@ -111,7 +170,7 @@ function normalizeReplaceRule(raw) {
   };
 }
 
-function normalizeTocRule(raw) {
+function normalizeTocRule(raw: Record<string, unknown>): NormalizedTocRule {
   return {
     id: asInteger(raw.id, 0),
     name: asString(raw.name).trim(),
@@ -125,7 +184,7 @@ function normalizeTocRule(raw) {
 }
 
 /** 规则的去重键：字段完全一致的两条规则对 Legado 没有额外意义。 */
-export function legadoRuleKey(item, ruleType) {
+export function legadoRuleKey(item: Record<string, unknown>, ruleType: string): string {
   if (ruleType === LEGADO_RULE_TYPE_REPLACE) {
     return JSON.stringify([
       item.pattern,
@@ -147,11 +206,11 @@ export function legadoRuleKey(item, ruleType) {
  * 缺失 ID 时它又会用当前毫秒时间戳，批量导入同一毫秒内同样会冲突。
  * 因此这里始终补齐 ID，并给缺失/重复项分配 9e12 保留段。
  */
-export function ensureUniqueRuleIds(items) {
-  const used = new Set();
+export function ensureUniqueRuleIds(items: Record<string, unknown>[]): Record<string, unknown>[] {
+  const used = new Set<number>();
   let fallback = LEGADO_RULE_FALLBACK_ID_BASE;
   for (const item of items) {
-    let id = Number(item.id);
+    let id: number | null = Number(item.id);
     if (!Number.isSafeInteger(id) || id <= 0) id = null;
     if (id !== null && !used.has(id)) {
       used.add(id);
@@ -167,7 +226,12 @@ export function ensureUniqueRuleIds(items) {
 }
 
 /** 元素对象性、normalize 分派、必填缺失 / 卷规则保留 / 停用空规则跳过、竖线结尾、缺名称与内容去重。 */
-function validateRuleEntry(raw, index, ruleType, state) {
+function validateRuleEntry(
+  raw: unknown,
+  index: number,
+  ruleType: LegadoRuleType,
+  state: RuleParseState,
+): NormalizedReplaceRule | NormalizedTocRule | undefined {
   if (!isPlainObject(raw)) {
     state.errors.push(`第 ${index + 1} 条规则不是 JSON 对象`);
     return;
@@ -191,7 +255,9 @@ function validateRuleEntry(raw, index, ruleType, state) {
     }
   }
   if (ruleType === LEGADO_RULE_TYPE_REPLACE) {
-    if (item.isRegex && /(^|[^\\])\|$/.test(item.pattern)) {
+    // 边界：item 由同一 ruleType 分派 normalize 得到；判等后按 replace 归一化视图读取。
+    const replaceRule = item as NormalizedReplaceRule;
+    if (replaceRule.isRegex && /(^|[^\\])\|$/.test(replaceRule.pattern)) {
       state.errors.push(`第 ${index + 1} 条规则的正则以未转义的 | 结尾，Legado 会判定为无效`);
       return;
     }
@@ -213,36 +279,42 @@ function validateRuleEntry(raw, index, ruleType, state) {
  * - replace 必填 pattern，toc 必填 rule；
  * - 同一文档内按规则内容去重，保留第一次出现的规则。
  */
-export function parseLegadoRuleDocument(text, ruleType) {
+export function parseLegadoRuleDocument(
+  text: unknown,
+  ruleType: unknown,
+): LegadoRuleDocumentResult {
   if (!isLegadoRuleType(ruleType)) {
     throw new HttpError(400, '未知的 Legado 规则类型');
   }
-  const label = legadoRuleLabel(ruleType);
+  // 前置 isLegadoRuleType 守卫；类型层收窄，运行期仍是原值。
+  const kind = ruleType as LegadoRuleType;
+  const label = legadoRuleLabel(kind);
   const source = String(text ?? '')
     .replace(/^\uFEFF/, '')
     .trim();
   if (!source) throw new HttpError(400, `${label}内容为空`);
 
-  let parsed;
+  let parsed: ReturnType<typeof parseJsonDocument>;
   try {
     parsed = parseJsonDocument(source, label);
   } catch (err) {
-    // 内容来自用户提交或第三方导入；语法错误属于输入问题，不是上游故障。
-    throw new HttpError(400, err.message || `${label}不是合法 JSON`);
+    // 内容来自用户提交或第三方导入；异常对象边界，只读取既有 message 文案（同 base）。
+    const message = (err as { message?: string }).message;
+    throw new HttpError(400, message || `${label}不是合法 JSON`);
   }
 
-  const rawList = extractRuleList(parsed, ruleType, label);
-  const errors = [];
-  const warnings = [];
+  const rawList = extractRuleList(parsed, kind, label);
+  const errors: string[] = [];
+  const warnings: string[] = [];
   if (rawList.length > LEGADO_RULE_MAX) {
     errors.push(`${label}最多包含 ${LEGADO_RULE_MAX} 条`);
   }
 
-  const items = [];
-  const seen = new Set();
+  const items: ParsedRuleItem[] = [];
+  const seen = new Set<string>();
   const state = { errors, items, seen, duplicates: 0, missingName: 0, skippedDisabled: 0 };
   for (const [index, raw] of rawList.slice(0, LEGADO_RULE_MAX).entries()) {
-    const item = validateRuleEntry(raw, index, ruleType, state);
+    const item = validateRuleEntry(raw, index, kind, state);
     if (item) items.push(item);
   }
 
@@ -262,10 +334,6 @@ export function parseLegadoRuleDocument(text, ruleType) {
     items,
     errors,
     warnings,
-    stats: {
-      rules: items.length,
-      duplicates: state.duplicates,
-      missingName: state.missingName,
-    },
+    stats: { rules: items.length, duplicates: state.duplicates, missingName: state.missingName },
   };
 }
