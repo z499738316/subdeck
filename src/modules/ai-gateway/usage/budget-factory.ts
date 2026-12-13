@@ -21,6 +21,7 @@ import {
   tokenBudgetAppliesToAggregate,
   usageFromRow,
 } from './budget-core.js';
+import type { PlatformDatabase } from '../../../types/db.js';
 
 export {
   AI_BUDGET_SCOPE_LABELS,
@@ -32,13 +33,173 @@ export {
   usageFromRow,
 } from './budget-core.js';
 
-function budgetContext({ db, getSetting, dispatchEvent = null, now = Date.now } = {}) {
+type UsageTotals = ReturnType<typeof usageFromRow>;
+type PeriodRange = ReturnType<typeof budgetPeriodRange>;
+type BudgetEvaluation = ReturnType<typeof evaluateBudgetUsage>;
+
+/** 预算配置读取视图（聚合 config JSON / 资源行）；使用前仍由 budgetIsActive 判定。 */
+interface BudgetLike {
+  enabled?: boolean;
+  dailyTokens?: number | null;
+  monthlyTokens?: number | null;
+  dailyCost?: number | null;
+  monthlyCost?: number | null;
+  softPercent?: number;
+  hardAction?: string;
+}
+
+/** 工厂上下文：注入完成后各 seam 均可用。 */
+interface BudgetContext {
+  db: PlatformDatabase;
+  getSetting: (key: string, fallback?: unknown) => unknown;
+  dispatchEvent: ((...args: unknown[]) => unknown) | null;
+  now: () => number;
+}
+
+interface BudgetDeps {
+  db?: PlatformDatabase;
+  getSetting?: ((key: string, fallback?: unknown) => unknown) | null;
+  dispatchEvent?: ((...args: unknown[]) => unknown) | null;
+  now?: () => number;
+}
+
+/** 网关核对入参：字段来自调用方选项包，缺省/未知值由运行期归一（与原 JSON 一致）。 */
+interface BudgetScopeInput {
+  scopeType?: unknown;
+  scopeId?: unknown;
+  name?: unknown;
+  budget?: unknown;
+  current?: unknown;
+  now?: unknown;
+  enforcement?: unknown;
+  tokenBudget?: unknown;
+}
+
+interface BudgetScopeArgs {
+  scopeType?: string;
+  scopeId?: unknown;
+  name?: unknown;
+  budget?: unknown;
+  current?: number;
+  now?: number;
+  enforcement?: unknown;
+  tokenBudget?: unknown;
+}
+
+interface AggregateInput {
+  id?: unknown;
+  name?: unknown;
+  config?: { budget?: unknown } | null;
+}
+
+interface ScopePeriodStateArgs {
+  scopeType?: string;
+  scopeId?: unknown;
+  budget?: unknown;
+  periodType: string;
+  current: number;
+  enforcement: unknown;
+  tokenBudget?: unknown;
+}
+
+interface BlockForPeriodArgs {
+  scopeType?: string;
+  scopeId?: unknown;
+  name?: unknown;
+  periodType: string;
+  range: PeriodRange;
+  row?: unknown;
+  usage: UsageTotals;
+  evaluated: BudgetEvaluation;
+  current: number;
+}
+
+interface BudgetBlock {
+  scopeType: string | undefined;
+  scopeId: unknown;
+  name: string;
+  periodType: string;
+  periodKey: string;
+  metric: string;
+  used: number;
+  limit: number | null;
+  percent: number;
+  resetAtMs: number;
+  resetAt: string;
+  retryAfter: number;
+}
+
+interface DispatchAlertArgs {
+  scopeType?: string;
+  scopeId?: unknown;
+  name?: unknown;
+  budget?: unknown;
+  periodType?: string;
+  level: string;
+  metric: string;
+  used: number | null;
+  limit: number | null;
+  percent: number | null;
+  current?: number;
+  row?: unknown;
+  usage?: unknown;
+  enforcement?: unknown;
+  tokenBudget?: unknown;
+  now?: unknown;
+}
+
+interface MaybeAlertArgs {
+  scopeType: string | undefined;
+  scopeId: unknown;
+  name: unknown;
+  budget: unknown;
+  periodType: string;
+  row?: unknown;
+  usage?: UsageTotals;
+  current: number;
+  now?: number;
+  enforcement: unknown;
+  tokenBudget?: unknown;
+}
+
+/** 预算告警方法入参：字段来自调用方选项包（缺省值由运行期默认参数处理）。 */
+interface MaybeAlertInput {
+  scopeType?: string;
+  scopeId?: unknown;
+  name?: unknown;
+  budget?: unknown;
+  periodType?: string;
+  row?: unknown;
+  usage?: UsageTotals;
+  current?: unknown;
+  now?: unknown;
+  enforcement?: unknown;
+  tokenBudget?: unknown;
+}
+
+interface ActiveBlockArgs {
+  scopeType?: string;
+  scopeId?: unknown;
+  name?: unknown;
+  budget: unknown;
+  periodType: string;
+  current: number;
+  tokenBudget: unknown;
+}
+
+function budgetContext({ db, getSetting, dispatchEvent = null, now = Date.now }: BudgetDeps = {}) {
   if (!db || typeof db.prepare !== 'function') throw new Error('预算模块需要数据库连接');
   if (typeof getSetting !== 'function') throw new Error('预算模块需要 getSetting');
   return { db, getSetting, dispatchEvent, now };
 }
 
-function counterRowOf(ctx, scopeType, scopeId, periodType, periodKey) {
+function counterRowOf(
+  ctx: BudgetContext,
+  scopeType: unknown,
+  scopeId: unknown,
+  periodType: unknown,
+  periodKey: unknown,
+) {
   return ctx.db
     .prepare(
       `SELECT * FROM ai_usage_counters
@@ -47,11 +208,17 @@ function counterRowOf(ctx, scopeType, scopeId, periodType, periodKey) {
     .get(String(scopeType), Number(scopeId), String(periodType), String(periodKey));
 }
 
-function readEnforcement(ctx) {
+function readEnforcement(ctx: BudgetContext): boolean {
   return ctx.getSetting('ai_budget_enforcement', '1') !== '0';
 }
 
-function budgetUsage(ctx, scopeType, scopeId, periodType, current = ctx.now()) {
+function budgetUsage(
+  ctx: BudgetContext,
+  scopeType: unknown,
+  scopeId: unknown,
+  periodType: unknown,
+  current: number = ctx.now(),
+) {
   const range = budgetPeriodRange(periodType, current);
   return {
     ...usageFromRow(counterRowOf(ctx, scopeType, scopeId, periodType, range.key)),
@@ -62,7 +229,7 @@ function budgetUsage(ctx, scopeType, scopeId, periodType, current = ctx.now()) {
   };
 }
 
-function scopePeriodState(ctx, args) {
+function scopePeriodState(ctx: BudgetContext, args: ScopePeriodStateArgs) {
   const { scopeType, scopeId, budget, periodType, current, enforcement, tokenBudget } = args;
   const range = budgetPeriodRange(periodType, current);
   const row = counterRowOf(ctx, scopeType, scopeId, periodType, range.key);
@@ -75,7 +242,7 @@ function scopePeriodState(ctx, args) {
   return { range, row, usage, evaluated };
 }
 
-function blockForPeriod(args) {
+function blockForPeriod(args: BlockForPeriodArgs): BudgetBlock {
   const { scopeType, scopeId, name, periodType, range, usage, evaluated, current } = args;
   const metric = evaluated.worst || {
     metric: 'tokens',
@@ -99,7 +266,7 @@ function blockForPeriod(args) {
   };
 }
 
-function alertText(args) {
+function alertText(args: DispatchAlertArgs) {
   const { scopeType, name, budget, periodType, level, metric, used, limit, percent } = args;
   const label = scopeLabel(scopeType);
   const metricLabel = metric === 'cost' ? '费用' : 'token';
@@ -107,8 +274,10 @@ function alertText(args) {
   const limitText = metric === 'cost' ? `¥${formatBudgetNumber(limit)}` : formatBudgetNumber(limit);
   const percentText = formatBudgetPercent(percent);
   const isHard = level === 'hard';
+  // 边界：budget 来自聚合 config JSON/资源行（共享类型为 unknown）；预算已由
+  // budgetAlertLevel 判定为 active，这里只读取 hardAction 与 'reject' 比较。
   const actionText =
-    isHard && budget.hardAction === 'reject'
+    isHard && (budget as BudgetLike).hardAction === 'reject'
       ? '已达到硬限额，相关请求已被拒绝。'
       : isHard
         ? '已达到硬限额，当前为仅告警模式，请求继续。'
@@ -122,7 +291,7 @@ function alertText(args) {
   };
 }
 
-function dispatchBudgetAlert(ctx, args) {
+function dispatchBudgetAlert(ctx: BudgetContext, args: DispatchAlertArgs): void {
   if (typeof ctx.dispatchEvent !== 'function') return;
   const { scopeType, scopeId, name, periodType, level, current } = args;
   const text = alertText(args);
@@ -142,7 +311,22 @@ function dispatchBudgetAlert(ctx, args) {
   }
 }
 
-function ensureCounterRow(ctx, { scopeType, scopeId, periodType, range, current }) {
+function ensureCounterRow(
+  ctx: BudgetContext,
+  {
+    scopeType,
+    scopeId,
+    periodType,
+    range,
+    current,
+  }: {
+    scopeType: unknown;
+    scopeId: unknown;
+    periodType: unknown;
+    range: PeriodRange;
+    current: number;
+  },
+): void {
   ctx.db
     .prepare(
       `INSERT OR IGNORE INTO ai_usage_counters
@@ -159,7 +343,24 @@ function ensureCounterRow(ctx, { scopeType, scopeId, periodType, range, current 
     );
 }
 
-function claimAlertRow(ctx, { scopeType, scopeId, periodType, range, column, current }) {
+function claimAlertRow(
+  ctx: BudgetContext,
+  {
+    scopeType,
+    scopeId,
+    periodType,
+    range,
+    column,
+    current,
+  }: {
+    scopeType: unknown;
+    scopeId: unknown;
+    periodType: unknown;
+    range: PeriodRange;
+    column: 'hard_alert_at' | 'soft_alert_at';
+    current: number;
+  },
+): number | bigint {
   return ctx.db
     .prepare(
       `UPDATE ai_usage_counters SET ${column} = ?
@@ -175,7 +376,7 @@ function claimAlertRow(ctx, { scopeType, scopeId, periodType, range, column, cur
     ).changes;
 }
 
-function maybeDispatchAlert(ctx, args) {
+function maybeDispatchAlert(ctx: BudgetContext, args: MaybeAlertArgs): void {
   const { scopeType, scopeId, budget, periodType, row, usage, current, enforcement } = args;
   const tokenBudget = args.tokenBudget ?? true;
   if (!enforcement) return;
@@ -183,7 +384,7 @@ function maybeDispatchAlert(ctx, args) {
   if (!alert) return;
   const range = budgetPeriodRange(periodType, current);
   const column = alert.level === 'hard' ? 'hard_alert_at' : 'soft_alert_at';
-  let changed;
+  let changed: number | bigint | undefined;
   try {
     if (!row) ensureCounterRow(ctx, { scopeType, scopeId, periodType, range, current });
     changed = claimAlertRow(ctx, {
@@ -208,7 +409,7 @@ function maybeDispatchAlert(ctx, args) {
   });
 }
 
-function activeBlock(ctx, args) {
+function activeBlock(ctx: BudgetContext, args: ActiveBlockArgs): BudgetBlock | null {
   const { scopeType, scopeId, name, budget, periodType, current, tokenBudget } = args;
   const state = scopePeriodState(ctx, {
     scopeType,
@@ -232,11 +433,13 @@ function activeBlock(ctx, args) {
     enforcement: true,
     tokenBudget,
   });
-  if (budget.hardAction === 'warn') return null;
+  // 边界：budget 来自调用方选项包（共享类型为 unknown）；此处已由 budgetIsActive
+  // 判定为 active，只读取 hardAction 与 'warn' 比较（null 时与原实现同样抛错）。
+  if ((budget as BudgetLike).hardAction === 'warn') return null;
   return blockForPeriod({ scopeType, scopeId, name, periodType, ...state, current });
 }
 
-function checkBudgetScope(ctx, args = {}) {
+function checkBudgetScope(ctx: BudgetContext, args: BudgetScopeArgs = {}) {
   const { scopeType, scopeId, name, budget, current = ctx.now(), tokenBudget = true } = args;
   if (!budgetIsActive(budget)) return null;
   const enforcement =
@@ -244,7 +447,7 @@ function checkBudgetScope(ctx, args = {}) {
       ? readEnforcement(ctx)
       : Boolean(args.enforcement);
   if (!enforcement) return null;
-  let worstBlock = null;
+  let worstBlock: BudgetBlock | null = null;
   for (const periodType of ['day', 'month']) {
     const candidate = activeBlock(ctx, {
       scopeType,
@@ -263,7 +466,10 @@ function checkBudgetScope(ctx, args = {}) {
   return worstBlock;
 }
 
-function assertNonChatAggregateBudget(ctx, aggregate) {
+function assertNonChatAggregateBudget(
+  ctx: BudgetContext,
+  aggregate: AggregateInput | null | undefined,
+): void {
   const block = checkBudgetScope(ctx, {
     scopeType: 'aggregate',
     scopeId: aggregate?.id || 0,
@@ -274,19 +480,20 @@ function assertNonChatAggregateBudget(ctx, aggregate) {
   if (block) throw budgetHttpError(block);
 }
 
-export function createBudgetModule(deps = {}) {
+export function createBudgetModule(deps: BudgetDeps = {}) {
   const ctx = budgetContext(deps);
   return {
-    counterRow: (scopeType, scopeId, periodType, periodKey) =>
+    counterRow: (scopeType: unknown, scopeId: unknown, periodType: unknown, periodKey: unknown) =>
       counterRowOf(ctx, scopeType, scopeId, periodType, periodKey),
-    readAiBudgetEnforcement: () => readEnforcement(ctx),
-    getBudgetUsage: (scopeType, scopeId, periodType, current) =>
+    readAiBudgetEnforcement: (): boolean => readEnforcement(ctx),
+    getBudgetUsage: (scopeType: unknown, scopeId: unknown, periodType: unknown, current?: number) =>
       budgetUsage(ctx, scopeType, scopeId, periodType, current),
-    checkBudgetScope: (args) =>
-      checkBudgetScope(ctx, { ...args, current: args?.current ?? args?.now }),
-    maybeDispatchAlert: (args) =>
-      maybeDispatchAlert(ctx, { ...args, current: args?.current ?? args?.now }),
-    assertNonChatAggregateBudget: (aggregate) => assertNonChatAggregateBudget(ctx, aggregate),
-    readBudgetText: (text) => parseAiBudget(text),
+    checkBudgetScope: (args?: BudgetScopeInput) =>
+      checkBudgetScope(ctx, { ...args, current: args?.current ?? args?.now } as BudgetScopeArgs),
+    maybeDispatchAlert: (args: MaybeAlertInput) =>
+      maybeDispatchAlert(ctx, { ...args, current: args?.current ?? args?.now } as MaybeAlertArgs),
+    assertNonChatAggregateBudget: (aggregate: AggregateInput | null | undefined) =>
+      assertNonChatAggregateBudget(ctx, aggregate),
+    readBudgetText: (text: unknown) => parseAiBudget(text),
   };
 }

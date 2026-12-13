@@ -6,8 +6,10 @@ import {
   readSseRawBlocks,
   sseEvent,
 } from '../../../shared/ai/protocol/index.js';
+import type { AiSseEvent } from '../../../types/ai.js';
 import { AiUpstreamError } from '../errors.js';
 import { captureAnthropicSseBlock } from '../protocol/metrics.js';
+import type { createUsageMetrics } from '../protocol/metrics.js';
 import {
   isSseKeepAliveFrame,
   sanitizeOpenAiErrorChunk,
@@ -22,8 +24,42 @@ import {
   writeSyntheticSse,
 } from './common.js';
 
+/** 响应写出视窗：Node http ServerResponse 与 handler 的结构性 seam 均可传入。 */
+interface ResponseWriter {
+  writableEnded: boolean;
+  destroyed: boolean;
+  writeHead(status: number, headers: Record<string, string>): unknown;
+  write(text: string): boolean;
+  end(chunk?: string): unknown;
+  flushHeaders?(): unknown;
+  on(event: string, fn: () => void): unknown;
+  off(event: string, fn: () => void): unknown;
+}
+
+type UsageMetrics = ReturnType<typeof createUsageMetrics>;
+
+interface AnthropicStreamOptions {
+  signal?: AbortSignal;
+  redactValues?: ReadonlyArray<unknown>;
+  secrets?: ReadonlyArray<unknown>;
+  metrics?: UsageMetrics | null;
+}
+
+interface StreamOpenAiUpstreamOptions extends AnthropicStreamOptions {
+  model?: unknown;
+  requestId?: string;
+  inputTokens?: unknown;
+}
+
+interface AnthropicPumpContext {
+  signal?: AbortSignal;
+  redactValues: ReadonlyArray<unknown>;
+  secrets: ReadonlyArray<unknown>;
+  metrics: UsageMetrics | null;
+}
+
 /** Anthropic 上游流式错误帧统一用固定文案；写完即结束响应。 */
-async function writeAnthropicStreamError(res, message) {
+async function writeAnthropicStreamError(res: ResponseWriter, message: string) {
   await writeWithBackpressure(
     res,
     sseEvent('error', { type: 'error', error: { type: 'api_error', message } }),
@@ -36,7 +72,11 @@ async function writeAnthropicStreamError(res, message) {
  * 中途 error 帧打标（detail.stream_error，只记布尔不记报文）：sanitize 降级
  * 错误的输出必带 `event: error` 行；正常块的未知行剔除/注释脱敏改写不带。
  */
-async function pumpAnthropicRawSse(body, res, { signal, redactValues, secrets, metrics }) {
+async function pumpAnthropicRawSse(
+  body: ReadableStream<Uint8Array>,
+  res: ResponseWriter,
+  { signal, redactValues, secrets, metrics }: AnthropicPumpContext,
+) {
   try {
     for await (const block of readSseRawBlocks(body)) {
       captureAnthropicSseBlock(block, metrics);
@@ -58,9 +98,9 @@ async function pumpAnthropicRawSse(body, res, { signal, redactValues, secrets, m
 }
 
 export async function streamAnthropicUpstream(
-  response,
-  res,
-  { signal, redactValues = [], secrets = [], metrics = null } = {},
+  response: Response,
+  res: ResponseWriter,
+  { signal, redactValues = [], secrets = [], metrics = null }: AnthropicStreamOptions = {},
 ) {
   if (!isEventStreamResponse(response)) {
     // 上游忽略了 stream=true，返回了普通 JSON：合成 SSE。
@@ -81,10 +121,15 @@ export async function streamAnthropicUpstream(
 }
 
 /** 处理一帧 OpenAI chunk：返回 false 表示调用方应停止读取。 */
-async function handleOpenAiStreamFrame(frame, res, converter, ctx) {
+async function handleOpenAiStreamFrame(
+  frame: AiSseEvent,
+  res: ResponseWriter,
+  converter: OpenAiToAnthropicStream,
+  ctx: AnthropicPumpContext,
+) {
   ctx.metrics?.markFirstByte();
   if (ctx.signal?.aborted || res.destroyed) return false;
-  let chunk;
+  let chunk: unknown;
   try {
     chunk = JSON.parse(frame.data);
   } catch {
@@ -99,14 +144,19 @@ async function handleOpenAiStreamFrame(frame, res, converter, ctx) {
     return true;
   }
   // 不论错误字段是什么形状，都先经过白名单重建；普通 chunk 原样返回。
-  chunk = sanitizeOpenAiErrorChunk(chunk, ctx.redactValues, ctx.secrets, frame.event);
-  markOpenAiChunkMetrics(chunk, frame.event, ctx.metrics);
-  const out = converter.pushChunk(chunk);
+  const sanitized = sanitizeOpenAiErrorChunk(chunk, ctx.redactValues, ctx.secrets, frame.event);
+  markOpenAiChunkMetrics(sanitized, frame.event, ctx.metrics);
+  const out = converter.pushChunk(sanitized);
   if (out && !(await writeWithBackpressure(res, out))) return false;
   return !converter.finished;
 }
 
-async function pumpOpenAiToAnthropic(body, res, converter, ctx) {
+async function pumpOpenAiToAnthropic(
+  body: ReadableStream<Uint8Array>,
+  res: ResponseWriter,
+  converter: OpenAiToAnthropicStream,
+  ctx: AnthropicPumpContext,
+) {
   let sawFrame = false;
   let sawDone = false;
   const stream = readSseEvents(body, {
@@ -117,7 +167,7 @@ async function pumpOpenAiToAnthropic(body, res, converter, ctx) {
   });
   for await (const frame of stream) {
     sawFrame = true;
-    if (!(await handleOpenAiStreamFrame(frame, res, converter, ctx))) break;
+    if (!(await handleOpenAiStreamFrame(frame as AiSseEvent, res, converter, ctx))) break;
   }
   if (ctx.signal?.aborted || res.destroyed) return;
   if (!sawFrame && !sawDone) {
@@ -130,15 +180,25 @@ async function pumpOpenAiToAnthropic(body, res, converter, ctx) {
 }
 
 export async function streamOpenAiUpstream(
-  response,
-  res,
-  { model, requestId, inputTokens, signal, redactValues = [], secrets = [], metrics = null } = {},
+  response: Response,
+  res: ResponseWriter,
+  {
+    model,
+    requestId,
+    inputTokens,
+    signal,
+    redactValues = [],
+    secrets = [],
+    metrics = null,
+  }: StreamOpenAiUpstreamOptions = {},
 ) {
   if (!isEventStreamResponse(response)) {
     const data = await readUpstreamJson(response, { metrics, secrets, redactValues });
     metrics?.captureOpenAiUsage(data?.usage);
     metrics?.captureUpstreamModel(data?.model);
-    metrics?.captureStopReason(data?.choices?.[0]?.finish_reason);
+    metrics?.captureStopReason(
+      (data?.choices as Array<{ finish_reason?: unknown }> | null | undefined)?.[0]?.finish_reason,
+    );
     await writeSyntheticSse(res, anthropicMessageToSse(openAiResponseToAnthropic(data, { model })));
     return;
   }

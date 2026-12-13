@@ -417,7 +417,7 @@ function assertRuntimeDepsConsoleAndEnv(
   }
 }
 
-// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b：modules 迁移目录与总数（370）。
+// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c：modules 迁移目录与总数（401）。
 const MIGRATED_MODULE_DIRS = Object.freeze([
   ['auth', 10],
   ['settings', 9],
@@ -431,7 +431,7 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['b5a', 10],
   ['b5b', 47],
   ['b6a', 22],
-  ['ai-gateway', 31],
+  ['ai-gateway', 62],
 ] as Array<[string, number]>);
 
 function assertModules4aRuntimeDeps(runtime: SSet, processEnvAllowed: SSet, nodeImportsByFile: IM) {
@@ -494,14 +494,17 @@ function assertModules4aRuntimeDeps(runtime: SSet, processEnvAllowed: SSet, node
   return scanned;
 }
 
-// 批次 10b：ai-gateway 逐文件既有 node 内置登记（不全局放行）。
+// 批次 10b/10c：ai-gateway 逐文件既有 node 内置登记（不全局放行）。
 const AI_GATEWAY_NODE_IMPORTS: Array<[string, string[]]> = [
   ['src/modules/ai-gateway/abort-tracker.ts', ['node:async_hooks']],
   ['src/modules/ai-gateway/protocol/validate.ts', ['node:crypto']],
   ['src/modules/ai-gateway/providers/tts/build-request.ts', ['node:crypto']],
+  // 批次 10c：视频签名与采样写连接新增的 node 内置（逐文件登记，不全局放行）。
+  ['src/modules/ai-gateway/providers/video-signing.ts', ['node:crypto']],
+  ['src/modules/ai-gateway/sampling/store.ts', ['node:path']],
 ];
 
-test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b/mcp 递归 47 + b6a 递归 22 + ai-gateway 31 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e）', () => {
+test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b/mcp 递归 47 + b6a 递归 22 + ai-gateway 62 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c）', () => {
   const runtime = new Set(
     listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
   );
@@ -559,7 +562,7 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     ['src/modules/b6a/public/plugin.ts', ['node:crypto', '@fastify/cors', '@fastify/etag']],
   ]);
   const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
-  assert.equal(scanned.length, 370, '370 个 modules .ts 必须全部纳入运行时依赖扫描');
+  assert.equal(scanned.length, 401, '401 个 modules .ts 必须全部纳入运行时依赖扫描');
 });
 
 test('白名单 helper 反例：第三个运行时依赖必须失败', () => {

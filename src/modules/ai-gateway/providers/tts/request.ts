@@ -28,14 +28,41 @@ import {
   ttsVolcCluster,
 } from './config.js';
 
-export function ttsContentType(format) {
-  return TTS_FORMAT_CONTENT_TYPES[format] || 'audio/mpeg';
+/** 入站 TTS body 的读取视图；字段来自客户端 JSON，逐项 typeof 守卫。 */
+interface TtsRequestBodyView {
+  input?: unknown;
+  voice?: unknown;
+  response_format?: unknown;
+  speed?: unknown;
+  model?: unknown;
+}
+
+/** 资源/有效 ai 的读取视图。 */
+interface TtsAiView {
+  model?: unknown;
+}
+
+/** provider 相关音色/资源映射的入参。 */
+interface TtsVoiceArgs {
+  provider: string;
+  config: Record<string, unknown>;
+  requestedVoice: string;
+  defaultVoice: string;
+}
+
+/** 音色映射表按字符串键读取；调用前已由 Object.hasOwn 判定自有键。 */
+const TTS_OPENAI_VOICES = TTS_OPENAI_VOICE_MAP as Record<string, string>;
+const TTS_CONTENT_TYPES = TTS_FORMAT_CONTENT_TYPES as Record<string, string>;
+const TTS_V1_FORMATS = TTS_V1_FORMAT_MAP as Record<string, string>;
+
+export function ttsContentType(format: unknown) {
+  return TTS_CONTENT_TYPES[format as string] || 'audio/mpeg';
 }
 
 /** 入站 format → 网关返回的 content-type（v1/v3 有实际编码映射）。 */
-export function ttsContentTypeForProvider(provider, format) {
+export function ttsContentTypeForProvider(provider: string, format: string) {
   if (provider === 'volcengine-v1') {
-    return ttsContentType(TTS_V1_FORMAT_MAP[format] || 'mp3');
+    return ttsContentType(TTS_V1_FORMATS[format] || 'mp3');
   }
   if (provider === 'volcengine-v3') {
     return ttsContentType(format === 'opus' ? 'ogg_opus' : format);
@@ -43,8 +70,9 @@ export function ttsContentTypeForProvider(provider, format) {
   return ttsContentType(format);
 }
 
-function resolveTtsInput(body) {
-  const rawInput = body?.input;
+function resolveTtsInput(body: unknown) {
+  const view = body as TtsRequestBodyView | null | undefined;
+  const rawInput = view?.input;
   if (typeof rawInput !== 'string' || !rawInput.trim()) {
     throw new HttpError(400, 'input 必须是非空字符串');
   }
@@ -59,12 +87,13 @@ function resolveTtsInput(body) {
   return { text: rawInput, characters };
 }
 
-function resolveRequestedTtsVoice(body) {
-  if (body?.voice === undefined || body?.voice === null) return '';
-  if (typeof body.voice !== 'string') {
+function resolveRequestedTtsVoice(body: unknown) {
+  const view = body as TtsRequestBodyView | null | undefined;
+  if (view?.voice === undefined || view?.voice === null) return '';
+  if (typeof view.voice !== 'string') {
     throw new HttpError(400, 'voice 必须是字符串');
   }
-  const requestedVoice = body.voice.trim();
+  const requestedVoice = view.voice.trim();
   if (
     requestedVoice &&
     (Array.from(requestedVoice).length > 128 || TTS_CONTROL_RE.test(requestedVoice))
@@ -75,8 +104,8 @@ function resolveRequestedTtsVoice(body) {
 }
 
 /** provider 相关的音色/资源映射；旧 speaker / voices 字段彻底不再读取。 */
-function resolveTtsVoice({ provider, config, requestedVoice, defaultVoice }) {
-  let voice = requestedVoice || defaultVoice;
+function resolveTtsVoice({ provider, config, requestedVoice, defaultVoice }: TtsVoiceArgs) {
+  let voice: string = requestedVoice || defaultVoice;
   let resourceId = '';
   let authMode = '';
   let protocol = '';
@@ -84,7 +113,7 @@ function resolveTtsVoice({ provider, config, requestedVoice, defaultVoice }) {
   let apiVersion = '';
   if (provider === 'volcengine-v1') {
     // 原型链查找会让 constructor/__proto__ 等音色取到非字符串；只认自有键。
-    voice = Object.hasOwn(TTS_OPENAI_VOICE_MAP, voice) ? TTS_OPENAI_VOICE_MAP[voice] : voice;
+    voice = Object.hasOwn(TTS_OPENAI_VOICE_MAP, voice) ? TTS_OPENAI_VOICES[voice] : voice;
     cluster = ttsVolcCluster(config);
   } else if (provider === 'volcengine-v3') {
     resourceId = ttsResourceId(config);
@@ -104,7 +133,7 @@ function resolveTtsVoice({ provider, config, requestedVoice, defaultVoice }) {
         // 未知 resource：不把 1.0 别名映射成 mars 音色，回退到默认/小何 2.0。
         voice = defaultVoice || TTS_DEFAULT_VOICE;
       } else {
-        voice = TTS_OPENAI_VOICE_MAP[voice];
+        voice = TTS_OPENAI_VOICES[voice];
       }
     }
     if (!voice) voice = TTS_DEFAULT_VOICE;
@@ -120,10 +149,11 @@ function resolveTtsVoice({ provider, config, requestedVoice, defaultVoice }) {
   return { voice, resourceId, authMode, protocol, cluster, apiVersion };
 }
 
-function resolveTtsModel(ai, body, provider) {
+function resolveTtsModel(ai: unknown, body: unknown, provider: string) {
   void body;
   // 上游模型名只取命中行的 model（由 aiWithRowOverrides 注入），不再回退客户端 model。
-  const model = String(ai.model || '').trim();
+  const view = ai as TtsAiView | null | undefined;
+  const model = String(view?.model || '').trim();
   if ((provider === 'azure' || provider === 'minimax') && !model) {
     throw new HttpError(
       400,
@@ -140,12 +170,13 @@ function resolveTtsModel(ai, body, provider) {
  * effectiveAi 为命中条目的有效视图（上游映射名/行级 typeConfig），缺省用资源级配置。
  * 客户端参数错误抛 HttpError(400)；资源配置错误抛 HttpError(502)；两者都不触达上游。
  */
-export function resolveTtsRequest(resource, body, effectiveAi = null) {
+export function resolveTtsRequest(resource: unknown, body: unknown, effectiveAi: unknown = null) {
+  const resourceView = resource as { ai?: unknown } | null | undefined;
   const ai =
     effectiveAi && typeof effectiveAi === 'object'
       ? effectiveAi
-      : resource?.ai && typeof resource.ai === 'object'
-        ? resource.ai
+      : resourceView?.ai && typeof resourceView.ai === 'object'
+        ? resourceView.ai
         : {};
   const config = ttsTypeConfig(ai);
   const provider = resolveTtsProvider(ai);
@@ -181,7 +212,7 @@ export function resolveTtsRequest(resource, body, effectiveAi = null) {
 }
 
 /** 严格 base64 解码；非法输入直接 502，避免静默截断音频。 */
-export function decodeTtsBase64(value, label = 'TTS 上游') {
+export function decodeTtsBase64(value: unknown, label: unknown = 'TTS 上游') {
   const text = typeof value === 'string' ? value.trim() : '';
   if (!text || !/^[A-Za-z0-9+/]*={0,2}$/.test(text)) {
     throw new AiUpstreamError(`${label} 返回了非法的音频数据`, {

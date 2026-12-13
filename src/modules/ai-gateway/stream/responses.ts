@@ -1,6 +1,7 @@
 import { readSseRawBlocks } from '../../../shared/ai/protocol/index.js';
 import { AiUpstreamError } from '../errors.js';
 import { readResponseText } from '../http.js';
+import type { createUsageMetrics } from '../protocol/metrics.js';
 import { sanitizeSseErrorBlock } from '../sanitize.js';
 import { writeWithBackpressure } from './backpressure.js';
 import {
@@ -11,15 +12,68 @@ import {
   writeSyntheticSse,
 } from './common.js';
 
+/** 响应写出视窗：Node http ServerResponse 与 handler 的结构性 seam 均可传入。 */
+interface ResponseWriter {
+  writableEnded: boolean;
+  destroyed: boolean;
+  writeHead(status: number, headers: Record<string, string>): unknown;
+  write(text: string): boolean;
+  end(chunk?: string): unknown;
+  flushHeaders?(): unknown;
+  on(event: string, fn: () => void): unknown;
+  off(event: string, fn: () => void): unknown;
+}
+
+type UsageMetrics = ReturnType<typeof createUsageMetrics>;
+
+/** Responses usage 行视图：只用于指标采集，字段仍是不可信值。 */
+interface ResponsesUsageView {
+  input_tokens?: unknown;
+  output_tokens?: unknown;
+  cached_tokens?: unknown;
+  input_tokens_details?: { cached_tokens?: unknown } | null;
+}
+
+/** response.completed 帧视图；response 缺失时回落到事件本身（与 base 一致）。 */
+interface ResponsesBodyView {
+  usage?: ResponsesUsageView | null;
+  model?: unknown;
+}
+
+interface ResponsesSseEvent extends ResponsesBodyView {
+  response?: ResponsesBodyView | null;
+}
+
+interface ResponsesPumpContext {
+  signal?: AbortSignal;
+  redactValues: ReadonlyArray<unknown>;
+  secrets: ReadonlyArray<unknown>;
+  metrics: UsageMetrics | null;
+}
+
+interface StreamResponsesOptions {
+  signal?: AbortSignal;
+  redactValues?: ReadonlyArray<unknown>;
+  secrets?: ReadonlyArray<unknown>;
+  metrics?: UsageMetrics | null;
+}
+
+interface SendResponsesNonStreamingOptions {
+  redactValues?: ReadonlyArray<unknown>;
+  secrets?: ReadonlyArray<unknown>;
+  metrics?: UsageMetrics | null;
+}
+
 /** 从 Responses SSE 的 response.completed 帧采集 usage。 */
-function captureResponsesSseBlock(block, metrics) {
+function captureResponsesSseBlock(block: string, metrics: UsageMetrics | null) {
   if (!metrics) return;
   metrics.markFirstByte();
   if (!block.includes('"usage"') && !block.includes('response.completed')) return;
   const dataLine = block.split('\n').find((line) => line.startsWith('data:'));
   if (!dataLine) return;
   try {
-    const event = JSON.parse(dataLine.slice(5).trim());
+    // 边界：SSE 帧来自不可信 JSON；非对象与 base 的可选链访问同样不产生采集。
+    const event = JSON.parse(dataLine.slice(5).trim()) as ResponsesSseEvent;
     const response = event?.response && typeof event.response === 'object' ? event.response : event;
     metrics.captureResponsesUsage(response?.usage);
     metrics.captureUpstreamModel(response?.model);
@@ -37,7 +91,11 @@ function responsesErrorFrame() {
 }
 
 /** 逐块转发 Responses 原始 SSE：只对错误块脱敏，正常块保持原始字节形态。 */
-async function pumpResponsesPassthrough(body, res, ctx) {
+async function pumpResponsesPassthrough(
+  body: ReadableStream<Uint8Array>,
+  res: ResponseWriter,
+  ctx: ResponsesPumpContext,
+) {
   let sawFrame = false;
   for await (const block of readSseRawBlocks(body)) {
     sawFrame = true;
@@ -56,9 +114,9 @@ async function pumpResponsesPassthrough(body, res, ctx) {
  * 上游忽略 stream=true 直接返回 JSON 时，合成一个 response.completed 帧。
  */
 export async function streamResponsesPassthrough(
-  response,
-  res,
-  { signal, redactValues = [], secrets = [], metrics = null } = {},
+  response: Response,
+  res: ResponseWriter,
+  { signal, redactValues = [], secrets = [], metrics = null }: StreamResponsesOptions = {},
 ) {
   if (!isEventStreamResponse(response)) {
     const data = await readUpstreamJson(response, { metrics, secrets, redactValues });
@@ -96,9 +154,9 @@ export async function streamResponsesPassthrough(
 }
 
 export async function sendResponsesNonStreaming(
-  response,
-  res,
-  { redactValues = [], secrets = [], metrics = null } = {},
+  response: Response,
+  res: ResponseWriter,
+  { redactValues = [], secrets = [], metrics = null }: SendResponsesNonStreamingOptions = {},
 ) {
   const text = await readResponseText(response);
   metrics?.markFirstByte();

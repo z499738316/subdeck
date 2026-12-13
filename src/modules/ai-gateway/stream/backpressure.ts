@@ -15,17 +15,28 @@ const SSE_HEADERS = {
 
 const STREAM_ERROR_MESSAGE = '上游流式响应返回错误';
 
+/** 响应写出视窗：Node http ServerResponse 的写出子集（透传路径也会写二进制）。 */
+interface ResponseWriter {
+  writableEnded: boolean;
+  destroyed: boolean;
+  write(chunk: string | Uint8Array): boolean;
+  on(event: string, fn: () => void): unknown;
+  off(event: string, fn: () => void): unknown;
+}
+
 /**
  * 写入一段文本；响应已结束/已销毁时返回 false，write 返回 false 时
  * 等待 drain（继续）或 close（中断）。返回 false 表示调用方应停止转发。
  */
-async function writeWithBackpressure(res, text) {
-  if (!text || res.writableEnded || res.destroyed) return false;
-  if (res.write(text)) return true;
-  return new Promise((resolve) => {
+async function writeWithBackpressure(res: unknown, text: string | Uint8Array) {
+  // 边界：Node 响应适配；调用方 seam 只保证运行期具备 write/on/off。
+  const view = res as ResponseWriter;
+  if (!text || view.writableEnded || view.destroyed) return false;
+  if (view.write(text)) return true;
+  return new Promise<boolean>((resolve) => {
     const cleanup = () => {
-      res.off('drain', onDrain);
-      res.off('close', onClose);
+      view.off('drain', onDrain);
+      view.off('close', onClose);
     };
     const onDrain = () => {
       cleanup();
@@ -35,8 +46,8 @@ async function writeWithBackpressure(res, text) {
       cleanup();
       resolve(false);
     };
-    res.on('drain', onDrain);
-    res.on('close', onClose);
+    view.on('drain', onDrain);
+    view.on('close', onClose);
   });
 }
 

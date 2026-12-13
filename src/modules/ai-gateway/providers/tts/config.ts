@@ -23,17 +23,37 @@ export const TTS_V1_FORMAT_MAP = {
   pcm: 'pcm',
 };
 
-export function countUnicodeCodePoints(value) {
+/** typeConfig 读取视图：JSON 对象，字段保持 unknown，逐项守卫。 */
+type TtsTypeConfig = Record<string, unknown>;
+
+/** TTS 管理端点入站 body 的读取视图。 */
+interface TtsBodyView {
+  response_format?: unknown;
+  speed?: unknown;
+}
+
+/** 资源视图：只读取 ai.typeConfig。 */
+interface TtsAiView {
+  typeConfig?: unknown;
+}
+
+/** provider 格式矩阵按字符串键读取；未知键在运行期同 base 为 undefined。 */
+function formatsOf(provider: string) {
+  // 边界：provider 已由 resolveTtsProvider 的 TTS_PROVIDER_SET 校验；表索引只做类型描述。
+  return (TTS_FORMATS_BY_PROVIDER as Record<string, string[]>)[provider];
+}
+
+export function countUnicodeCodePoints(value: unknown) {
   return [...String(value ?? '')].length;
 }
 
 /** TTS 资源配置错误：上游 0 次，返回 502 且不暴露内部凭据。 */
-export function ttsConfigError(message) {
+export function ttsConfigError(message: unknown) {
   return new HttpError(502, `TTS 资源配置错误：${message}`);
 }
 
 /** 迁移未完成/不可迁移：固定 502 + error.code，要求用户重新保存资源。 */
-export function ttsResaveError(reasonText = '') {
+export function ttsResaveError(reasonText: unknown = '') {
   const suffix = reasonText ? `：${reasonText}` : '';
   return new HttpError(
     502,
@@ -42,9 +62,11 @@ export function ttsResaveError(reasonText = '') {
   );
 }
 
-export function ttsTypeConfig(ai) {
-  return ai?.typeConfig && typeof ai.typeConfig === 'object' && !Array.isArray(ai.typeConfig)
-    ? ai.typeConfig
+export function ttsTypeConfig(ai: unknown): TtsTypeConfig {
+  const view = ai as TtsAiView | null | undefined;
+  // 边界：资源 typeConfig JSON；对象/非数组守卫之后按键值读取。
+  return view?.typeConfig && typeof view.typeConfig === 'object' && !Array.isArray(view.typeConfig)
+    ? (view.typeConfig as TtsTypeConfig)
     : {};
 }
 
@@ -53,7 +75,7 @@ export function ttsTypeConfig(ai) {
  * 缺失或非法一律按“需重新保存”处理（502 + tts_resource_needs_resave），
  * 不从端点反推，也不静默降级成 openai。
  */
-export function resolveTtsProvider(ai) {
+export function resolveTtsProvider(ai: unknown) {
   const config = ttsTypeConfig(ai);
   const provider = String(config.provider ?? '')
     .trim()
@@ -65,7 +87,7 @@ export function resolveTtsProvider(ai) {
   return provider;
 }
 
-export function ttsTrimString(value, maxLength) {
+export function ttsTrimString(value: unknown, maxLength: number) {
   if (value === undefined || value === null) return '';
   if (typeof value !== 'string') return '';
   const text = value.trim();
@@ -73,7 +95,7 @@ export function ttsTrimString(value, maxLength) {
   return text;
 }
 
-export function ttsResourceText(config, key, maxLength = 128) {
+export function ttsResourceText(config: TtsTypeConfig, key: string, maxLength = 128) {
   const value = config[key];
   if (value === undefined || value === null || value === '') return '';
   const text = ttsTrimString(value, maxLength);
@@ -82,7 +104,12 @@ export function ttsResourceText(config, key, maxLength = 128) {
   return text;
 }
 
-export function ttsResourceEnum(config, key, allowed, fallback) {
+export function ttsResourceEnum(
+  config: TtsTypeConfig,
+  key: string,
+  allowed: ReadonlyArray<string>,
+  fallback: string,
+) {
   const value = config[key];
   if (value === undefined || value === null || value === '') return fallback;
   const text = String(value).trim().toLowerCase();
@@ -92,7 +119,7 @@ export function ttsResourceEnum(config, key, allowed, fallback) {
   return text;
 }
 
-export function ttsResourceSampleRate(config) {
+export function ttsResourceSampleRate(config: TtsTypeConfig) {
   const value = config.sampleRate;
   if (value === undefined || value === null || value === '') return TTS_DEFAULT_SAMPLE_RATE;
   const number = Number(value);
@@ -102,7 +129,7 @@ export function ttsResourceSampleRate(config) {
   return number;
 }
 
-export function ttsResourceId(config) {
+export function ttsResourceId(config: TtsTypeConfig) {
   const value = config.resourceId;
   if (value === undefined || value === null || value === '') return TTS_DEFAULT_RESOURCE_ID;
   const text = String(value).trim();
@@ -112,7 +139,7 @@ export function ttsResourceId(config) {
   return text;
 }
 
-export function ttsAzureApiVersion(config) {
+export function ttsAzureApiVersion(config: TtsTypeConfig) {
   const value = config.apiVersion;
   if (value === undefined || value === null || value === '') return TTS_DEFAULT_AZURE_API_VERSION;
   const text = String(value).trim();
@@ -122,7 +149,7 @@ export function ttsAzureApiVersion(config) {
   return text;
 }
 
-export function ttsVolcCluster(config) {
+export function ttsVolcCluster(config: TtsTypeConfig) {
   const value = config.cluster;
   if (value === undefined || value === null || value === '') return TTS_DEFAULT_CLUSTER;
   const text = String(value).trim();
@@ -132,7 +159,7 @@ export function ttsVolcCluster(config) {
   return text;
 }
 
-export function ttsV3Protocol(config) {
+export function ttsV3Protocol(config: TtsTypeConfig) {
   const protocol = ttsResourceEnum(
     config,
     'protocol',
@@ -145,7 +172,7 @@ export function ttsV3Protocol(config) {
   return protocol;
 }
 
-export function ttsV3AuthMode(config) {
+export function ttsV3AuthMode(config: TtsTypeConfig) {
   return ttsResourceEnum(config, 'authMode', ['new-console', 'legacy'], TTS_DEFAULT_AUTH_MODE);
 }
 
@@ -153,15 +180,16 @@ export function ttsV3AuthMode(config) {
  * 统一格式解析：请求 response_format 优先，其次资源 format，最后 mp3。
  * openai/azure 不再有透传例外；适配型 provider 按各自格式矩阵拒绝或映射。
  */
-export function ttsRequestFormat(provider, config, body) {
+export function ttsRequestFormat(provider: string, config: TtsTypeConfig, body: unknown) {
+  const view = body as TtsBodyView | null | undefined;
   let requested = '';
-  if (body?.response_format !== undefined && body?.response_format !== null) {
-    if (typeof body.response_format !== 'string') {
+  if (view?.response_format !== undefined && view?.response_format !== null) {
+    if (typeof view.response_format !== 'string') {
       throw new HttpError(400, 'response_format 必须是字符串');
     }
-    requested = body.response_format.trim().toLowerCase();
+    requested = view.response_format.trim().toLowerCase();
   }
-  const allowed = TTS_FORMATS_BY_PROVIDER[provider];
+  const allowed = formatsOf(provider);
   // 火山 v1 的 New API 口径：未知格式按 mp3 声明，不拒绝请求。
   if (provider === 'volcengine-v1' && requested && !allowed.includes(requested)) {
     requested = 'mp3';
@@ -190,17 +218,18 @@ export function ttsRequestFormat(provider, config, body) {
   return requested || configured || TTS_DEFAULT_FORMAT;
 }
 
-export function ttsRequestSpeed(provider, body) {
-  if (body?.speed === undefined || body?.speed === null) return undefined;
+export function ttsRequestSpeed(provider: string, body: unknown) {
+  const view = body as TtsBodyView | null | undefined;
+  if (view?.speed === undefined || view?.speed === null) return undefined;
   // openai/azure 维持透传，由上游校验；适配型 provider 在网关侧显式校验。
   if (provider === 'openai' || provider === 'azure') return undefined;
-  const speed = typeof body.speed === 'number' ? body.speed : Number(String(body.speed).trim());
+  const speed = typeof view.speed === 'number' ? view.speed : Number(String(view.speed).trim());
   if (!Number.isFinite(speed) || speed < 0.5 || speed > 2) {
     throw new HttpError(400, 'speed 必须是 0.5–2.0 之间的数值');
   }
   return speed;
 }
 
-export function isVolcV1Voice(value) {
+export function isVolcV1Voice(value: string) {
   return /_(mars|conversation_wvae)_bigtts$/i.test(value);
 }

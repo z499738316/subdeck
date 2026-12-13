@@ -4,11 +4,56 @@ import {
   hasPlaceholderErrorWithMessage,
 } from './internal/error-payload.js';
 import { sanitizeUpstreamError } from './http.js';
+import type { AiDynamicValue, AiOpenAiChunk } from '../../types/ai.js';
 
 const STREAM_ERROR_MESSAGE = '上游流式响应返回错误';
 const SAFE_ERROR_TYPE = /^[A-Za-z0-9_.-]{1,64}$/;
 
-function sanitizeErrorText(value, secrets, redactValues) {
+/** 白名单重建后的错误对象（只保留 type/message/code）。 */
+type SafeErrorObject = {
+  type: string;
+  message: string;
+  code?: string;
+};
+
+/** 上游错误对象的读取视图；字段仍是 unknown，逐项 typeof 守卫。 */
+interface UpstreamErrorView {
+  type?: unknown;
+  code?: unknown;
+  message?: unknown;
+}
+
+/** SSE 块形状判定结果：是否包含未知行/不安全 event 行/额外行等。 */
+interface SseBlockFlags {
+  hasUnknownLine: boolean;
+  hasUnsafeEventLine: boolean;
+  eventLineNeedsRedaction: boolean;
+  hasExtraLine: boolean;
+  hasEventLine: boolean;
+  errorEvent: boolean;
+}
+
+/** OpenAI 兼容 chunk 的读取视图；上游 JSON 不可信，字段保持 unknown。 */
+interface OpenAiChunkView {
+  error?: AiDynamicValue;
+  choices?: unknown;
+  message?: unknown;
+  type?: unknown;
+  object?: unknown;
+  [key: string]: unknown;
+}
+
+/** 兼容帧读取视图（event 行 + data 行）。 */
+interface SseFrameView {
+  event?: unknown;
+  data?: unknown;
+}
+
+function sanitizeErrorText(
+  value: unknown,
+  secrets: ReadonlyArray<unknown>,
+  redactValues: ReadonlyArray<unknown>,
+) {
   if (typeof value !== 'string' || !value.trim()) return '';
   return sanitizeUpstreamError(value, secrets, redactValues);
 }
@@ -17,26 +62,33 @@ function sanitizeErrorText(value, secrets, redactValues) {
  * 用允许列表重建上游错误对象。上游错误里的未识别字段（token、upstream、
  * 任意嵌套对象）不直接转发，避免它们绕过密钥与地址脱敏。
  */
-function sanitizeErrorObject(error, fallbackMessage, secrets, redactValues) {
+function sanitizeErrorObject(
+  error: unknown,
+  fallbackMessage: unknown,
+  secrets: ReadonlyArray<unknown>,
+  redactValues: ReadonlyArray<unknown>,
+) {
   let type = 'api_error';
   let code = '';
   let message = '';
   if (typeof error === 'string') {
     message = error;
   } else if (error && typeof error === 'object' && !Array.isArray(error)) {
-    if (typeof error.type === 'string' && SAFE_ERROR_TYPE.test(error.type)) {
-      const safeType = sanitizeErrorText(error.type, secrets, redactValues);
+    // 边界：上游 JSON 错误对象；字段读取全部紧跟 typeof/Number.isFinite 守卫。
+    const view = error as UpstreamErrorView;
+    if (typeof view.type === 'string' && SAFE_ERROR_TYPE.test(view.type)) {
+      const safeType = sanitizeErrorText(view.type, secrets, redactValues);
       if (SAFE_ERROR_TYPE.test(safeType)) type = safeType;
     }
-    if (typeof error.code === 'string' && error.code) {
-      code = sanitizeErrorText(error.code, secrets, redactValues).slice(0, 64);
-    } else if (typeof error.code === 'number' && Number.isFinite(error.code)) {
-      code = String(error.code);
+    if (typeof view.code === 'string' && view.code) {
+      code = sanitizeErrorText(view.code, secrets, redactValues).slice(0, 64);
+    } else if (typeof view.code === 'number' && Number.isFinite(view.code)) {
+      code = String(view.code);
     }
-    if (typeof error.message === 'string') message = error.message;
+    if (typeof view.message === 'string') message = view.message;
   }
   if (!message && typeof fallbackMessage === 'string') message = fallbackMessage;
-  const safe = {
+  const safe: SafeErrorObject = {
     type,
     message: sanitizeErrorText(message, secrets, redactValues) || STREAM_ERROR_MESSAGE,
   };
@@ -53,12 +105,17 @@ function genericSseErrorBlock() {
 
 // SSE 的 event 字段只应携带裸事件名；带空格、URL 或其他内容的 event 行
 // 可能夹带上游密钥/地址，按额外行处理，重写时丢弃。
-function isSafeSseEventLine(line) {
+function isSafeSseEventLine(line: string) {
   return /^event:[ \t]*[A-Za-z0-9_.-]*[ \t]*$/.test(line);
 }
 
-function collectSseBlockFlags(lines, secrets, redactValues) {
-  const isKnownLine = (line) => line.startsWith(':') || /^(event|data|id|retry):/.test(line);
+function collectSseBlockFlags(
+  lines: string[],
+  secrets: ReadonlyArray<unknown>,
+  redactValues: ReadonlyArray<unknown>,
+) {
+  const isKnownLine = (line: string) =>
+    line.startsWith(':') || /^(event|data|id|retry):/.test(line);
   // 未知字段/行在规范里会被客户端忽略，但可能被上游塞入密钥或内部地址；
   // 不能原样转发。注释与 id/retry 行同样可能夹带敏感值，需要脱敏。
   const hasUnknownLine = lines.some((line) => line.trim() !== '' && !isKnownLine(line));
@@ -86,7 +143,11 @@ function collectSseBlockFlags(lines, secrets, redactValues) {
   };
 }
 
-function rewriteUnknownSseLines(lines, secrets, redactValues) {
+function rewriteUnknownSseLines(
+  lines: string[],
+  secrets: ReadonlyArray<unknown>,
+  redactValues: ReadonlyArray<unknown>,
+) {
   return `${lines
     .filter((line) => {
       if (line.trim() === '') return false;
@@ -101,14 +162,24 @@ function rewriteUnknownSseLines(lines, secrets, redactValues) {
     .join('\n')}\n\n`;
 }
 
-function forwardKnownSseLines(lines, secrets, redactValues) {
+function forwardKnownSseLines(
+  lines: string[],
+  secrets: ReadonlyArray<unknown>,
+  redactValues: ReadonlyArray<unknown>,
+) {
   return `${lines
     .filter((line) => line.trim() !== '')
     .map((line) => sanitizeUpstreamError(line, secrets, redactValues))
     .join('\n')}\n\n`;
 }
 
-function sanitizeSseDataBlock(data, lines, flags, secrets, redactValues) {
+function sanitizeSseDataBlock(
+  data: string,
+  lines: string[],
+  flags: SseBlockFlags,
+  secrets: ReadonlyArray<unknown>,
+  redactValues: ReadonlyArray<unknown>,
+) {
   // OpenAI 风格的结束标记不是 Anthropic 事件，但也没有敏感信息，保持透传；
   // 与其他流式路径一致，任何非 error 事件下的 `[DONE]` 都按结束标记处理
   // （`event: error` + `[DONE]` 仍是矛盾形状，继续按错误降级）。
@@ -126,7 +197,7 @@ function sanitizeSseDataBlock(data, lines, flags, secrets, redactValues) {
   if (!flags.errorEvent && isKeepAliveData(data)) {
     return rewriteOrNull();
   }
-  let payload;
+  let payload: unknown;
   try {
     payload = JSON.parse(data);
   } catch {
@@ -140,14 +211,17 @@ function sanitizeSseDataBlock(data, lines, flags, secrets, redactValues) {
   if (!plainObject) {
     return genericSseErrorBlock();
   }
+  // 边界：上游 SSE data 的 JSON 对象；下游读取 type/error/message 均先经过
+  // 对象/非数组守卫，未识别字段不转发。
+  const view = payload as { type?: unknown; error?: unknown; message?: unknown };
   // 与非流式 200 判定共用同一规则：error:null/false/0/"" 是正常占位，不算错误，
   // 否则正常的 message_delta 帧会被误判并中断整个流；但占位 error 同时带顶层
   // message、且没有 choices 时，与非流式一样按错误处理，避免带 type 或非 error
   // 事件名的上游把密钥和地址原样透传。
-  const errorPayload = hasUpstreamErrorPayload(payload) || hasPlaceholderErrorWithMessage(payload);
+  const errorPayload = hasUpstreamErrorPayload(view) || hasPlaceholderErrorWithMessage(view);
   // Anthropic 事件总是带字符串 type；无 event 行又缺少 type 的 data
   // 无法确认用途，可能夹带上游密钥或地址，统一降级为通用错误。
-  const unknownDataOnly = !flags.hasEventLine && typeof payload.type !== 'string';
+  const unknownDataOnly = !flags.hasEventLine && typeof view.type !== 'string';
   if (!flags.errorEvent && !errorPayload && !unknownDataOnly) {
     // 正常事件里夹带注释、id/retry 或未知行时，只保留合法字段并脱敏非 data 行，
     // data 内容保持原样；event 名命中脱敏规则时同样重写。
@@ -155,7 +229,7 @@ function sanitizeSseDataBlock(data, lines, flags, secrets, redactValues) {
   }
   return sseEvent('error', {
     type: 'error',
-    error: sanitizeErrorObject(payload.error, payload.message, secrets, redactValues),
+    error: sanitizeErrorObject(view.error, view.message, secrets, redactValues),
   });
 }
 
@@ -166,7 +240,11 @@ function sanitizeSseDataBlock(data, lines, flags, secrets, redactValues) {
  * 没有 data 行的未知文本、正常事件中夹带的未知行不会原样转发；注释与
  * id/retry 行会脱敏后保留。
  */
-export function sanitizeSseErrorBlock(block, redactValues = [], secrets = []) {
+export function sanitizeSseErrorBlock(
+  block: unknown,
+  redactValues: ReadonlyArray<unknown> = [],
+  secrets: ReadonlyArray<unknown> = [],
+) {
   // SSE 允许 CR、LF、CRLF 三种行终止符；先归一化再解析，
   // 避免只带 CR 的错误帧被当成无法识别的块原样透传。
   const lines = String(block).replace(/\r\n?/g, '\n').split('\n');
@@ -192,7 +270,12 @@ export function sanitizeSseErrorBlock(block, redactValues = [], secrets = []) {
  * eventName 来自原始 `event:` 行：部分上游只发 `event: error` + `{message}`，
  * 数据本身没有 error/type 字段，仅看 chunk 无法识别。
  */
-export function sanitizeOpenAiErrorChunk(chunk, redactValues = [], secrets = [], eventName = '') {
+export function sanitizeOpenAiErrorChunk(
+  chunk: unknown,
+  redactValues: ReadonlyArray<unknown> = [],
+  secrets: ReadonlyArray<unknown> = [],
+  eventName: unknown = '',
+): AiOpenAiChunk {
   const normalizedEvent = String(eventName || '')
     .trim()
     .toLowerCase();
@@ -201,7 +284,7 @@ export function sanitizeOpenAiErrorChunk(chunk, redactValues = [], secrets = [],
   if (!chunk || typeof chunk !== 'object' || Array.isArray(chunk)) {
     // 无 event 行的 data-only 帧按 F-02 保持纯中继；具名事件（包括 event: error）
     // 下的标量/数组无法确认语义，可能夹带上游密钥或地址，统一降级为通用错误。
-    if (!isErrorEvent && !hasNamedEvent) return chunk;
+    if (!isErrorEvent && !hasNamedEvent) return chunk as AiOpenAiChunk;
     return {
       error: {
         type: 'api_error',
@@ -212,39 +295,37 @@ export function sanitizeOpenAiErrorChunk(chunk, redactValues = [], secrets = [],
       },
     };
   }
-  // OpenAI 标准错误块带 error；部分兼容上游只发 { type:"error", message }、
-  // { object:"error", message }，或把字段放在 `event: error` 帧里。
-  // error 为 null/false/"" 常见于正常 chunk 的占位字段，只有同时没有 choices、
-  // 且顶层带 message 时才按错误处理，避免把正常流式数据误判成错误。
+  // OpenAI 标准错误块带 error；部分兼容上游只发 { type:"error", message }、{ object:"error", message }，或把字段放在 `event: error` 帧里。error 为 null/false/"" 常见于正常 chunk 的占位字段，只有同时没有 choices、且顶层带 message 时才按错误处理，避免把正常流式数据误判成错误。
+  const view = chunk as OpenAiChunkView;
   const errorField = Object.hasOwn(chunk, 'error');
   const errorChunk =
-    chunk.type === 'error' ||
-    chunk.object === 'error' ||
-    hasMeaningfulUpstreamError(chunk.error) ||
+    view.type === 'error' ||
+    view.object === 'error' ||
+    hasMeaningfulUpstreamError(view.error) ||
     (errorField &&
-      !Array.isArray(chunk.choices) &&
-      typeof chunk.message === 'string' &&
-      chunk.message.trim() !== '');
-  if (!isErrorEvent && !errorChunk) return chunk;
-  if (typeof chunk.error === 'string') {
+      !Array.isArray(view.choices) &&
+      typeof view.message === 'string' &&
+      view.message.trim() !== '');
+  if (!isErrorEvent && !errorChunk) return chunk as AiOpenAiChunk;
+  if (typeof view.error === 'string') {
     return {
       error:
-        sanitizeErrorText(chunk.error, secrets, redactValues) ||
-        (typeof chunk.message === 'string'
-          ? sanitizeErrorText(chunk.message, secrets, redactValues)
+        sanitizeErrorText(view.error, secrets, redactValues) ||
+        (typeof view.message === 'string'
+          ? sanitizeErrorText(view.message, secrets, redactValues)
           : '') ||
         STREAM_ERROR_MESSAGE,
     };
   }
-  if (!chunk.error && chunk.type !== 'error') {
+  if (!view.error && view.type !== 'error') {
     // `event: error` + `{message}`，或 `{error:null,message}`：整个 chunk
     // 都按不透明的错误对象处理，只保留 type/code/message 白名单字段。
     return {
-      error: sanitizeErrorObject(chunk, chunk.message, secrets, redactValues),
+      error: sanitizeErrorObject(chunk, view.message, secrets, redactValues),
     };
   }
   return {
-    error: sanitizeErrorObject(chunk.error, chunk.message, secrets, redactValues),
+    error: sanitizeErrorObject(view.error, view.message, secrets, redactValues),
   };
 }
 
@@ -257,7 +338,7 @@ const SSE_KEEP_ALIVE_VALUES = new Set([
   'noop',
 ]);
 
-function isKeepAliveData(data) {
+function isKeepAliveData(data: unknown) {
   return SSE_KEEP_ALIVE_VALUES.has(
     String(data ?? '')
       .trim()
@@ -271,15 +352,16 @@ function isKeepAliveData(data) {
  * “非 JSON data 无法转换”降级，会把一条正常流截断。`event: error` 除外，
  * 错误事件里的非 JSON data 仍按错误处理。
  */
-export function isSseKeepAliveFrame(frame) {
+export function isSseKeepAliveFrame(frame: unknown) {
   if (!frame || typeof frame !== 'object') return false;
+  const view = frame as SseFrameView;
   if (
-    String(frame.event || '')
+    String(view.event || '')
       .trim()
       .toLowerCase() === 'error'
   )
     return false;
-  return isKeepAliveData(frame.data);
+  return isKeepAliveData(view.data);
 }
 
 export { sanitizeErrorText };

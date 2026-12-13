@@ -446,7 +446,7 @@ const MIGRATED_B6A_TS = [
   'src/modules/b6a/public/tvbox-builder.ts',
   'src/modules/b6a/public/util.ts',
 ];
-// 批次 10b：ai-gateway 字典序前 31 个 .js → .ts（部分迁移，其余 31 个仍为 10c 传递 JS）。
+// 批次 10b + 10c：ai-gateway 62 个 .js 全部 → .ts（收口）。
 const MIGRATED_AI_GATEWAY_TS = [
   'src/modules/ai-gateway/abort-tracker.ts',
   'src/modules/ai-gateway/b3c-admin/service.ts',
@@ -479,6 +479,37 @@ const MIGRATED_AI_GATEWAY_TS = [
   'src/modules/ai-gateway/providers/tts/collect-stream.ts',
   'src/modules/ai-gateway/providers/tts/collect-volc.ts',
   'src/modules/ai-gateway/providers/tts/collect.ts',
+  'src/modules/ai-gateway/providers/tts/config.ts',
+  'src/modules/ai-gateway/providers/tts/index.ts',
+  'src/modules/ai-gateway/providers/tts/request.ts',
+  'src/modules/ai-gateway/providers/video-signing.ts',
+  'src/modules/ai-gateway/public/usage-context-core.ts',
+  'src/modules/ai-gateway/routing/candidates.ts',
+  'src/modules/ai-gateway/routing/failover.ts',
+  'src/modules/ai-gateway/routing/nonchat-attempt.ts',
+  'src/modules/ai-gateway/routing/nonchat.ts',
+  'src/modules/ai-gateway/routing/target-candidates.ts',
+  'src/modules/ai-gateway/sampling/collector.ts',
+  'src/modules/ai-gateway/sampling/config.ts',
+  'src/modules/ai-gateway/sampling/record.ts',
+  'src/modules/ai-gateway/sampling/retention.ts',
+  'src/modules/ai-gateway/sampling/service.ts',
+  'src/modules/ai-gateway/sampling/store.ts',
+  'src/modules/ai-gateway/sanitize.ts',
+  'src/modules/ai-gateway/state.ts',
+  'src/modules/ai-gateway/stream/anthropic.ts',
+  'src/modules/ai-gateway/stream/backpressure.ts',
+  'src/modules/ai-gateway/stream/common.ts',
+  'src/modules/ai-gateway/stream/nonstream.ts',
+  'src/modules/ai-gateway/stream/openai.ts',
+  'src/modules/ai-gateway/stream/responses.ts',
+  'src/modules/ai-gateway/test-constants.ts',
+  'src/modules/ai-gateway/test-upstream.ts',
+  'src/modules/ai-gateway/test/service.ts',
+  'src/modules/ai-gateway/usage/budget-core.ts',
+  'src/modules/ai-gateway/usage/budget-factory.ts',
+  'src/modules/ai-gateway/usage/counters-factory.ts',
+  'src/modules/ai-gateway/usage/estimate.ts',
 ];
 MIGRATED_MODULE_TS.push(
   ...MIGRATED_LOGS_PROFILE_TS,
@@ -516,8 +547,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    370,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b 的 370 个 modules .ts 必须全部被扫描',
+    401,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c 的 401 个 modules .ts 必须全部被扫描',
   );
   assertHttpFamiliesScanned(scanned);
   for (const rel of MIGRATED_INFRA_COMPOSITION_ENTRY_TS) {

@@ -14,7 +14,7 @@ import {
 function createCapacityState() {
   let requests = 0;
   let bytes = 0;
-  function acquire(declaredBytes = 0) {
+  function acquire(declaredBytes: unknown = 0) {
     const declared = Number(declaredBytes);
     const reservation =
       Number.isFinite(declared) && declared > 0
@@ -43,13 +43,15 @@ function createCapacityState() {
   };
 }
 
-function createCooldownState(now) {
-  const cooldowns = new Map();
+function createCooldownState(now: () => number) {
+  // 键保持调用方传入的资源 id（数字）；这里不做 Number() 归一，避免改变
+  // 数字与数字字符串被当成不同键的既有行为。
+  const cooldowns = new Map<unknown, number>();
   return {
-    get: (id) => cooldowns.get(id) || 0,
-    set: (id, until) => cooldowns.set(id, Number(until) || 0),
-    clear: (id) => cooldowns.delete(id),
-    mark(id, status) {
+    get: (id: unknown) => cooldowns.get(id) || 0,
+    set: (id: unknown, until: unknown) => cooldowns.set(id, Number(until) || 0),
+    clear: (id: unknown) => cooldowns.delete(id),
+    mark(id: unknown, status: number) {
       const duration = status === 429 ? 30_000 : status >= 500 || !status ? 15_000 : 10_000;
       cooldowns.set(id, now() + duration);
     },
@@ -57,13 +59,13 @@ function createCooldownState(now) {
   };
 }
 
-function createCountTokensState(now) {
-  const untils = new Map();
+function createCountTokensState(now: () => number) {
+  const untils = new Map<unknown, number>();
   return {
-    mark(id) {
+    mark(id: unknown) {
       untils.set(id, now() + COUNT_TOKENS_NEGATIVE_TTL_MS);
     },
-    isUnsupported(id, current = now()) {
+    isUnsupported(id: unknown, current: number = now()) {
       const until = untils.get(id) || 0;
       if (until > current) return true;
       if (until) untils.delete(id);
@@ -73,14 +75,20 @@ function createCountTokensState(now) {
   };
 }
 
+/** 注入随机源以 typeof 守卫收窄；非函数回退 Math.random（与 base 三元式一致）。 */
+function asRandomSource(fn: unknown): (() => unknown) | null {
+  // 边界：注入的随机源函数；运行期 typeof 已校验可调用。
+  return typeof fn === 'function' ? (fn as () => unknown) : null;
+}
+
 function createRandomState() {
-  let randomSource = Math.random;
+  let randomSource: () => unknown = Math.random;
   return {
-    set(fn) {
-      randomSource = typeof fn === 'function' ? fn : Math.random;
+    set(fn: unknown) {
+      randomSource = asRandomSource(fn) ?? Math.random;
     },
     next() {
-      let value;
+      let value: number;
       try {
         value = Number(randomSource());
       } catch {
@@ -96,7 +104,7 @@ function createRandomState() {
   };
 }
 
-function createStateCore({ now = Date.now } = {}) {
+function createStateCore({ now = Date.now }: { now?: () => number } = {}) {
   const capacity = createCapacityState();
   const cooldowns = createCooldownState(now);
   const countTokens = createCountTokensState(now);
@@ -124,7 +132,7 @@ function createStateCore({ now = Date.now } = {}) {
 }
 
 /** 3.0 装配用：每个 app 一份，互不影响。 */
-export function createGatewayState(options = {}) {
+export function createGatewayState(options: { now?: () => number } = {}) {
   return createStateCore(options);
 }
 
@@ -135,19 +143,21 @@ export function createGatewayState(options = {}) {
 export const legacyGatewayState = createStateCore();
 const legacyState = legacyGatewayState;
 
-export const acquireAsrCapacity = (declaredBytes = 0) =>
+export const acquireAsrCapacity = (declaredBytes: unknown = 0) =>
   legacyState.acquireAsrCapacity(declaredBytes);
 export const asrCapacityState = () => legacyState.asrCapacityState();
-export const getCooldownUntil = (resourceId) => legacyState.getCooldownUntil(resourceId);
-export const setCooldownUntil = (resourceId, until) =>
+export const getCooldownUntil = (resourceId: unknown) => legacyState.getCooldownUntil(resourceId);
+export const setCooldownUntil = (resourceId: unknown, until: unknown) =>
   legacyState.setCooldownUntil(resourceId, until);
-export const clearCooldownUntil = (resourceId) => legacyState.clearCooldownUntil(resourceId);
-export const markCooldown = (resourceId, status) => legacyState.markCooldown(resourceId, status);
-export const clearCooldown = (resourceId) => legacyState.clearCooldown(resourceId);
-export const markCountTokensUnsupported = (resourceId) =>
+export const clearCooldownUntil = (resourceId: unknown) =>
+  legacyState.clearCooldownUntil(resourceId);
+export const markCooldown = (resourceId: unknown, status: number) =>
+  legacyState.markCooldown(resourceId, status);
+export const clearCooldown = (resourceId: unknown) => legacyState.clearCooldown(resourceId);
+export const markCountTokensUnsupported = (resourceId: unknown) =>
   legacyState.markCountTokensUnsupported(resourceId);
-export const isCountTokensUnsupported = (resourceId, now = Date.now()) =>
+export const isCountTokensUnsupported = (resourceId: unknown, now: number = Date.now()) =>
   legacyState.isCountTokensUnsupported(resourceId, now);
-export const setAiGatewayRandomSource = (fn) => legacyState.setRandomSource(fn);
+export const setAiGatewayRandomSource = (fn: unknown) => legacyState.setRandomSource(fn);
 export const nextRandom = () => legacyState.nextRandom();
 export const resetAiGatewayState = () => legacyState.reset();

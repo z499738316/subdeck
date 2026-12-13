@@ -15,8 +15,159 @@ import {
 } from './budget-core.js';
 import { estimateRequestCost, unitUsageOf } from './estimate.js';
 import { aiModelRows } from '../../../shared/ai/models.js';
+import type { AiModelRow } from '../../../types/ai.js';
+import type { PlatformDatabase } from '../../../types/db.js';
 
-function counterPayload(args) {
+type UnitUsage = ReturnType<typeof unitUsageOf>;
+type CostEstimate = ReturnType<typeof estimateRequestCost>;
+type UsageTotals = ReturnType<typeof usageFromRow>;
+
+/** 预算配置读取视图（资源行 JSON）；使用前仍由 budgetIsActive/budgetAlertLevel 判定。 */
+interface CounterBudgetConfig {
+  enabled?: boolean;
+  dailyTokens?: number | null;
+  monthlyTokens?: number | null;
+  dailyCost?: number | null;
+  monthlyCost?: number | null;
+  softPercent?: number;
+  hardAction?: string;
+}
+
+/** 非对话单位用量输入（来自网关 detail JSON；逐项由 finiteNonNegative 归一）。 */
+interface RecordUsageUnits {
+  tokens?: unknown;
+  characters?: unknown;
+  audio_seconds?: unknown;
+  audioSeconds?: unknown;
+  images?: unknown;
+  video_seconds?: unknown;
+  videoSeconds?: unknown;
+  requests?: unknown;
+}
+
+/** 记录用量的 usage 入参：字段来自不可信 detail，计费逻辑负责归一。 */
+interface RecordUsageInput {
+  units?: RecordUsageUnits | null;
+  inputTokens?: unknown;
+  outputTokens?: unknown;
+  cacheReadTokens?: unknown;
+  cacheWriteTokens?: unknown;
+  estimated?: unknown;
+  costUnknown?: unknown;
+}
+
+interface RecordUsageAggregate {
+  id?: unknown;
+  name?: unknown;
+  config?: { budget?: unknown } | null;
+}
+
+interface CounterResourceAi {
+  budget?: CounterBudgetConfig | null;
+  modelType?: string;
+  models?: unknown;
+  model?: unknown;
+}
+
+interface RecordUsageResource {
+  id?: unknown;
+  name?: unknown;
+  ai?: CounterResourceAi | null;
+}
+
+/** 计数作用域：aggregate/model 两类，预算与 token 口径随作用域。 */
+interface UsageScope {
+  scopeType: string;
+  scopeId: unknown;
+  name: unknown;
+  budget: CounterBudgetConfig | null | undefined;
+  tokenBudget: boolean;
+}
+
+interface CounterPayloadArgs {
+  scopeType: unknown;
+  scopeId: unknown;
+  periodType: unknown;
+  periodKey: unknown;
+  tokensIn: unknown;
+  tokensOut: unknown;
+  requests: unknown;
+  billableRequests: unknown;
+  cost: unknown;
+  costUnknown: unknown;
+  characters: unknown;
+  audioSeconds: unknown;
+  images: unknown;
+  videoSeconds: unknown;
+  estimatedRequests: unknown;
+  nowIso: unknown;
+}
+
+/** 预算模块 seam（结构同 budget-factory 返回；不新增运行期依赖）。 */
+interface DispatchAlertArgs {
+  scopeType: string;
+  scopeId: unknown;
+  name: unknown;
+  budget: CounterBudgetConfig | null | undefined;
+  periodType: string;
+  row: unknown;
+  usage: UsageTotals;
+  current: number;
+  enforcement: boolean;
+  tokenBudget: boolean;
+}
+
+interface CounterBudgetModule {
+  counterRow: (
+    scopeType: string,
+    scopeId: unknown,
+    periodType: string,
+    periodKey: string,
+  ) => unknown;
+  readAiBudgetEnforcement: () => boolean;
+  maybeDispatchAlert: (args: DispatchAlertArgs) => unknown;
+}
+
+interface RecordScopePeriodArgs {
+  scope: UsageScope;
+  periodType: string;
+  current: number;
+  createdAt: string;
+  tokensIn: number;
+  tokensOut: number;
+  units: UnitUsage;
+  costInfo: CostEstimate;
+  estimatedRequests: number;
+  enforcement: boolean;
+}
+
+interface RecordAiUsageInput {
+  aggregate?: RecordUsageAggregate | null;
+  resource?: RecordUsageResource | null;
+  usage?: RecordUsageInput;
+  protocol?: unknown;
+  path?: unknown;
+  model?: unknown;
+  row?: AiModelRow | null;
+  now?: number;
+}
+
+interface UsageCountersContext {
+  db: PlatformDatabase;
+  budget: CounterBudgetModule;
+  now: () => number;
+  loadHolidayCalendar: (() => unknown) | null;
+  upsert: (args: CounterPayloadArgs) => unknown;
+}
+
+interface UsageCountersDeps {
+  db?: PlatformDatabase;
+  budget?: CounterBudgetModule;
+  now?: () => number;
+  loadHolidayCalendar?: (() => unknown) | null;
+}
+
+function counterPayload(args: CounterPayloadArgs): Array<string | number> {
   return [
     String(args.scopeType),
     Number(args.scopeId),
@@ -37,7 +188,7 @@ function counterPayload(args) {
   ];
 }
 
-function createCounterUpsert(db) {
+function createCounterUpsert(db: PlatformDatabase) {
   const statement = db.prepare(
     `INSERT INTO ai_usage_counters
        (scope_type, scope_id, period_type, period_key, tokens_in, tokens_out,
@@ -58,11 +209,18 @@ function createCounterUpsert(db) {
        estimated_requests = estimated_requests + excluded.estimated_requests,
        updated_at = excluded.updated_at`,
   );
-  return (args) => statement.run(...counterPayload(args));
+  return (args: CounterPayloadArgs) => statement.run(...counterPayload(args));
 }
 
-function usageScopes({ aggregate, resource, model, row }) {
-  const scopes = [];
+interface ScopesInput {
+  aggregate: RecordUsageAggregate | null | undefined;
+  resource: RecordUsageResource | null | undefined;
+  model: string;
+  row: AiModelRow | null;
+}
+
+function usageScopes({ aggregate, resource, model, row }: ScopesInput): UsageScope[] {
+  const scopes: UsageScope[] = [];
   if (aggregate?.id) {
     scopes.push({
       scopeType: 'aggregate',
@@ -84,7 +242,7 @@ function usageScopes({ aggregate, resource, model, row }) {
   return scopes;
 }
 
-function recordScopePeriod(ctx, args) {
+function recordScopePeriod(ctx: UsageCountersContext, args: RecordScopePeriodArgs): void {
   const { scope, periodType, current, createdAt, tokensIn, tokensOut, units, costInfo } = args;
   const range = budgetPeriodRange(periodType, current);
   ctx.upsert({
@@ -121,7 +279,11 @@ function recordScopePeriod(ctx, args) {
   });
 }
 
-function resolveUsageRow(resource, requested, explicitRow) {
+function resolveUsageRow(
+  resource: RecordUsageResource | null | undefined,
+  requested: string,
+  explicitRow: AiModelRow | null,
+): AiModelRow | null {
   if (explicitRow) return explicitRow;
   if (!requested) return null;
   return (
@@ -131,7 +293,7 @@ function resolveUsageRow(resource, requested, explicitRow) {
   );
 }
 
-function createUsageRecorder(ctx) {
+function createUsageRecorder(ctx: UsageCountersContext) {
   return function recordAiUsage({
     aggregate,
     resource,
@@ -141,7 +303,7 @@ function createUsageRecorder(ctx) {
     model = '',
     row: explicitRow = null,
     now: current = ctx.now(),
-  } = {}) {
+  }: RecordAiUsageInput = {}) {
     const createdAt = new Date(current).toISOString();
     const requested = String(model || '').trim();
     const row = resolveUsageRow(resource, requested, explicitRow);
@@ -176,8 +338,8 @@ function createUsageRecorder(ctx) {
   };
 }
 
-function pruneUsageCounters(ctx, current = ctx.now()) {
-  let removed = 0;
+function pruneUsageCounters(ctx: UsageCountersContext, current: number = ctx.now()): number {
+  let removed: number = 0;
   for (const periodType of ['day', 'month']) {
     const cutoff = budgetRetentionCutoff(periodType, current);
     const result = ctx.db
@@ -193,12 +355,12 @@ export function createUsageCounters({
   budget,
   now = Date.now,
   loadHolidayCalendar = null,
-} = {}) {
+}: UsageCountersDeps = {}) {
   if (!db || typeof db.prepare !== 'function') throw new Error('计数模块需要数据库连接');
   if (!budget) throw new Error('计数模块需要预算模块');
   const ctx = { db, budget, now, loadHolidayCalendar, upsert: createCounterUpsert(db) };
   return {
     recordAiUsage: createUsageRecorder(ctx),
-    pruneAiUsageCounters: (current) => pruneUsageCounters(ctx, current),
+    pruneAiUsageCounters: (current?: number) => pruneUsageCounters(ctx, current),
   };
 }

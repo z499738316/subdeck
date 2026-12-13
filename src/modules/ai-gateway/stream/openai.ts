@@ -4,11 +4,13 @@ import {
   openAiCompletionToSse,
   readSseEvents,
 } from '../../../shared/ai/protocol/index.js';
+import type { AiAnthropicSseEvent, AiSseEvent } from '../../../types/ai.js';
 import { AiUpstreamError } from '../errors.js';
 import {
   hasPlaceholderErrorWithMessage,
   hasUpstreamErrorPayload,
 } from '../internal/error-payload.js';
+import type { createUsageMetrics } from '../protocol/metrics.js';
 import { isSseKeepAliveFrame, sanitizeErrorText, sanitizeOpenAiErrorChunk } from '../sanitize.js';
 import { STREAM_ERROR_MESSAGE, writeWithBackpressure } from './backpressure.js';
 import {
@@ -19,18 +21,56 @@ import {
   writeSyntheticSse,
 } from './common.js';
 
+/** 响应写出视窗：Node http ServerResponse 与 handler 的结构性 seam 均可传入。 */
+interface ResponseWriter {
+  writableEnded: boolean;
+  destroyed: boolean;
+  writeHead(status: number, headers: Record<string, string>): unknown;
+  write(text: string): boolean;
+  end(chunk?: string): unknown;
+  flushHeaders?(): unknown;
+  on(event: string, fn: () => void): unknown;
+  off(event: string, fn: () => void): unknown;
+}
+
+type UsageMetrics = ReturnType<typeof createUsageMetrics>;
+
+interface OpenAiPassthroughOptions {
+  signal?: AbortSignal;
+  redactValues?: ReadonlyArray<unknown>;
+  secrets?: ReadonlyArray<unknown>;
+  includeUsage?: unknown;
+  metrics?: UsageMetrics | null;
+}
+
+interface StreamAnthropicToOpenAiOptions extends OpenAiPassthroughOptions {
+  model?: unknown;
+  inputTokens?: unknown;
+}
+
+interface OpenAiPumpContext {
+  signal?: AbortSignal;
+  redactValues: ReadonlyArray<unknown>;
+  secrets: ReadonlyArray<unknown>;
+  metrics: UsageMetrics | null;
+}
+
 /** OpenAI 直通路径的错误帧：字段顺序与旧实现逐字一致。 */
-function passthroughErrorFrame(type) {
+function passthroughErrorFrame(type: string) {
   return `data: ${JSON.stringify({
     error: { message: '上游流式响应中断', type },
   })}\n\n`;
 }
 
 /** 处理一帧直通 chunk：返回 false 表示调用方应停止读取。 */
-async function handlePassthroughFrame(frame, res, ctx) {
+async function handlePassthroughFrame(
+  frame: AiSseEvent,
+  res: ResponseWriter,
+  ctx: OpenAiPumpContext,
+) {
   ctx.metrics?.markFirstByte();
   if (ctx.signal?.aborted || res.destroyed) return false;
-  let chunk;
+  let chunk: unknown;
   try {
     chunk = JSON.parse(frame.data);
   } catch {
@@ -46,12 +86,16 @@ async function handlePassthroughFrame(frame, res, ctx) {
     return true;
   }
   // 透传路径也不能信任未识别的错误形状，统一先剥离未知字段。
-  chunk = sanitizeOpenAiErrorChunk(chunk, ctx.redactValues, ctx.secrets, frame.event);
-  markOpenAiChunkMetrics(chunk, frame.event, ctx.metrics);
-  return writeWithBackpressure(res, `data: ${JSON.stringify(chunk)}\n\n`);
+  const sanitized = sanitizeOpenAiErrorChunk(chunk, ctx.redactValues, ctx.secrets, frame.event);
+  markOpenAiChunkMetrics(sanitized, frame.event, ctx.metrics);
+  return writeWithBackpressure(res, `data: ${JSON.stringify(sanitized)}\n\n`);
 }
 
-async function pumpOpenAiPassthrough(body, res, ctx) {
+async function pumpOpenAiPassthrough(
+  body: ReadableStream<Uint8Array>,
+  res: ResponseWriter,
+  ctx: OpenAiPumpContext,
+) {
   let sawFrame = false;
   let sawDone = false;
   const stream = readSseEvents(body, {
@@ -62,7 +106,7 @@ async function pumpOpenAiPassthrough(body, res, ctx) {
   });
   for await (const frame of stream) {
     sawFrame = true;
-    if (!(await handlePassthroughFrame(frame, res, ctx))) break;
+    if (!(await handlePassthroughFrame(frame as AiSseEvent, res, ctx))) break;
   }
   if (ctx.signal?.aborted || res.destroyed) return;
   if (!sawFrame && !sawDone) {
@@ -74,15 +118,23 @@ async function pumpOpenAiPassthrough(body, res, ctx) {
 }
 
 export async function streamOpenAiPassthrough(
-  response,
-  res,
-  { signal, redactValues = [], secrets = [], includeUsage = false, metrics = null } = {},
+  response: Response,
+  res: ResponseWriter,
+  {
+    signal,
+    redactValues = [],
+    secrets = [],
+    includeUsage = false,
+    metrics = null,
+  }: OpenAiPassthroughOptions = {},
 ) {
   if (!isEventStreamResponse(response)) {
     const data = await readUpstreamJson(response, { metrics, secrets, redactValues });
     metrics?.captureOpenAiUsage(data?.usage);
     metrics?.captureUpstreamModel(data?.model);
-    metrics?.captureStopReason(data?.choices?.[0]?.finish_reason);
+    metrics?.captureStopReason(
+      (data?.choices as Array<{ finish_reason?: unknown }> | null | undefined)?.[0]?.finish_reason,
+    );
     await writeSyntheticSse(res, openAiCompletionToSse(data, { includeUsage }));
     return;
   }
@@ -108,7 +160,7 @@ export async function streamOpenAiPassthrough(
  * Anthropic 事件（对象且带字符串 type）的 data 无法确认用途，可能夹带上游
  * 密钥或地址，统一降级；具名事件下的数组/标量同样不能转换。
  */
-function isAnthropicConvertibleEvent(frame, event) {
+function isAnthropicConvertibleEvent(frame: AiSseEvent, event: AiAnthropicSseEvent) {
   if (
     frame.event.toLowerCase() === 'error' ||
     event?.type === 'error' ||
@@ -123,7 +175,7 @@ function isAnthropicConvertibleEvent(frame, event) {
 }
 
 /** 从无法转换的帧里取出可脱敏的错误文案（允许列表之外的内容一律不回显）。 */
-function rawFrameErrorMessage(event) {
+function rawFrameErrorMessage(event: AiAnthropicSseEvent) {
   const error = event?.error;
   if (typeof event === 'string') return event;
   if (typeof error === 'string') return error;
@@ -140,7 +192,7 @@ function rawFrameErrorMessage(event) {
 }
 
 /** message_start 带 input/cache tokens 与实际模型名；message_delta 的 output_tokens 是累计值。 */
-function captureAnthropicEventMetrics(event, metrics) {
+function captureAnthropicEventMetrics(event: AiAnthropicSseEvent, metrics: UsageMetrics | null) {
   if (!metrics) return;
   if (event?.type === 'message_start') {
     metrics.captureAnthropicUsage(event.message?.usage);
@@ -151,13 +203,20 @@ function captureAnthropicEventMetrics(event, metrics) {
 }
 
 /** 处理一帧 Anthropic 事件：返回 false 表示调用方应停止读取。 */
-async function handleAnthropicToOpenAiFrame(frame, res, converter, ctx) {
+async function handleAnthropicToOpenAiFrame(
+  frame: AiSseEvent,
+  res: ResponseWriter,
+  converter: AnthropicToOpenAiStream,
+  ctx: OpenAiPumpContext,
+) {
   ctx.metrics?.markFirstByte();
   if (ctx.signal?.aborted || res.destroyed) return false;
-  let event;
+  // parse 失败分支必然返回，event 不会被读取；初始值只用于满足确定赋值。
+  let event: AiAnthropicSseEvent = {};
   let parsed = true;
   try {
-    event = JSON.parse(frame.data);
+    // 边界：SSE 帧来自不可信 JSON；非对象由 isAnthropicConvertibleEvent 的运行期守卫拒绝。
+    event = JSON.parse(frame.data) as AiAnthropicSseEvent;
   } catch {
     parsed = false;
   }
@@ -187,7 +246,12 @@ async function handleAnthropicToOpenAiFrame(frame, res, converter, ctx) {
   return !converter.finished;
 }
 
-async function pumpAnthropicToOpenAi(body, res, converter, ctx) {
+async function pumpAnthropicToOpenAi(
+  body: ReadableStream<Uint8Array>,
+  res: ResponseWriter,
+  converter: AnthropicToOpenAiStream,
+  ctx: OpenAiPumpContext,
+) {
   let sawFrame = false;
   let sawDone = false;
   const stream = readSseEvents(body, {
@@ -198,7 +262,7 @@ async function pumpAnthropicToOpenAi(body, res, converter, ctx) {
   });
   for await (const frame of stream) {
     sawFrame = true;
-    if (!(await handleAnthropicToOpenAiFrame(frame, res, converter, ctx))) break;
+    if (!(await handleAnthropicToOpenAiFrame(frame as AiSseEvent, res, converter, ctx))) break;
   }
   if (ctx.signal?.aborted || res.destroyed) return;
   if (!sawFrame && !sawDone) {
@@ -209,8 +273,8 @@ async function pumpAnthropicToOpenAi(body, res, converter, ctx) {
 }
 
 export async function streamAnthropicToOpenAi(
-  response,
-  res,
+  response: Response,
+  res: ResponseWriter,
   {
     model,
     inputTokens = 0,
@@ -219,7 +283,7 @@ export async function streamAnthropicToOpenAi(
     redactValues = [],
     secrets = [],
     metrics = null,
-  } = {},
+  }: StreamAnthropicToOpenAiOptions = {},
 ) {
   if (!isEventStreamResponse(response)) {
     const message = await readUpstreamJson(response, { metrics, secrets, redactValues });
