@@ -417,7 +417,7 @@ function assertRuntimeDepsConsoleAndEnv(
   }
 }
 
-// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c：modules 迁移目录与总数（401）。
+// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d：modules 迁移目录与总数（430）。
 const MIGRATED_MODULE_DIRS = Object.freeze([
   ['auth', 10],
   ['settings', 9],
@@ -432,6 +432,8 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['b5b', 47],
   ['b6a', 22],
   ['ai-gateway', 62],
+  ['ai-assistant', 8],
+  ['ai-tools', 21],
 ] as Array<[string, number]>);
 
 function assertModules4aRuntimeDeps(runtime: SSet, processEnvAllowed: SSet, nodeImportsByFile: IM) {
@@ -473,10 +475,11 @@ function assertModules4aRuntimeDeps(runtime: SSet, processEnvAllowed: SSet, node
           `${fullRel} 不得 import ${specifier}（只允许既有相对模块与逐文件登记的 node 内置）`,
         );
       }
+      // 批次 10d：裸 fetch 口径与 outbound-http-unified 对齐（io.fetch( 是成员调用；globalThis.fetch 另有独立断言）。
       assert.doesNotMatch(
         source,
-        /\bfetch\s*\(|undici|zod|typebox|\bconsole\./,
-        `${fullRel} 不得出现 fetch/undici/zod/typebox/console`,
+        /(?<![\w.])fetch\s*\(|undici|zod|typebox|\bconsole\./,
+        `${fullRel} 不得出现裸 fetch/undici/zod/typebox/console`,
       );
       if (!processEnvAllowed.has(fullRel)) {
         assert.doesNotMatch(source, /process\.env/, `${fullRel} 不得读取 process.env`);
@@ -504,7 +507,7 @@ const AI_GATEWAY_NODE_IMPORTS: Array<[string, string[]]> = [
   ['src/modules/ai-gateway/sampling/store.ts', ['node:path']],
 ];
 
-test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b/mcp 递归 47 + b6a 递归 22 + ai-gateway 62 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c）', () => {
+test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b/mcp 递归 47 + b6a 递归 22 + ai-gateway 62 + ai-assistant 8 + ai-tools 21 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d）', () => {
   const runtime = new Set(
     listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
   );
@@ -518,8 +521,8 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     'src/modules/b5a/gateway/runtime.ts',
     // 批次 6c：b5b/mcp/upstream/session-stdio 的既有 TZ（1 处）。
     'src/modules/b5b/mcp/upstream/session-stdio.ts',
-    'src/modules/b6a/lifecycle.ts',
-    'src/modules/b6a/tasks.ts',
+    ...['src/modules/b6a/lifecycle.ts', 'src/modules/b6a/tasks.ts'],
+    'src/modules/ai-assistant/budgets.ts', // 批次 10d：既有 SUB_DECK_AI_PROXY_TIMEOUT_CONFIRMED 读取
   ]);
   // 既有 node:* 导入逐文件冻结：164 文件之外（含负向探针）一律只允许相对 import。
   // 批次 5a：b4 三处既有 node 内置（agent/assets、hosts/service、status-page/service）逐文件登记。
@@ -562,7 +565,7 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     ['src/modules/b6a/public/plugin.ts', ['node:crypto', '@fastify/cors', '@fastify/etag']],
   ]);
   const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
-  assert.equal(scanned.length, 401, '401 个 modules .ts 必须全部纳入运行时依赖扫描');
+  assert.equal(scanned.length, 430, '430 个 modules .ts 必须全部纳入运行时依赖扫描');
 });
 
 test('白名单 helper 反例：第三个运行时依赖必须失败', () => {

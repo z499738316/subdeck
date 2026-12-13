@@ -26,15 +26,37 @@ import {
 import { toolListSubscriptions } from './tools/subscription.js';
 import { toolGetAppHelp, toolGetRecentIssues } from './tools/system.js';
 
-const TOOL_META = {
+/** 工具元数据视图：与注册表记录逐字段对应；describe/summarize 只读传入对象。 */
+type ToolMeta = {
+  title: string;
+  category: string;
+  risk: string;
+  scopes: string[];
+  mcpExposed?: boolean;
+  defaultEnabled?: boolean;
+  label: () => string;
+  describe: (value: unknown) => unknown;
+  summarize: (result: unknown) => unknown;
+};
+
+/*
+ * describe/summarize 的唯一调用方（executor 的 describeToolCall/summarizeToolResult）
+ * 已保证入参是对象（否则不会调用）；非对象回退空对象只在该不可达路径生效，
+ * 与 base 直接读属性抛错的既有行为等价。
+ */
+function metaPick(value: unknown): Record<string, unknown> {
+  return (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+}
+
+const TOOL_META: Record<string, ToolMeta> = {
   fetch_url: {
     title: '抓取网页',
     category: 'content',
     risk: 'network',
     scopes: ['read'],
     label: () => '抓取网页',
-    describe: (value) => String(value.url ?? ''),
-    summarize: (result) => `已抓取 ${result.bytes || 0} 字节`,
+    describe: (value) => String(metaPick(value).url ?? ''),
+    summarize: (result) => `已抓取 ${metaPick(result).bytes || 0} 字节`,
   },
   inspect_site: {
     title: '分析网站',
@@ -42,10 +64,12 @@ const TOOL_META = {
     risk: 'network',
     scopes: ['read'],
     label: () => '分析网站',
-    describe: (value) => String(value.url ?? ''),
+    describe: (value) => String(metaPick(value).url ?? ''),
     summarize: (result) => {
-      const count = Array.isArray(result.candidates) ? result.candidates.length : 0;
-      return `发现 ${count} 个接口候选${result.title ? ` · ${result.title}` : ''}`;
+      const count = Array.isArray(metaPick(result).candidates)
+        ? (metaPick(result).candidates as unknown[]).length
+        : 0;
+      return `发现 ${count} 个接口候选${metaPick(result).title ? ` · ${metaPick(result).title}` : ''}`;
     },
   },
   probe_tvbox_api: {
@@ -54,9 +78,11 @@ const TOOL_META = {
     risk: 'network',
     scopes: ['read'],
     label: () => '探测采集接口',
-    describe: (value) => String(value.url ?? ''),
+    describe: (value) => String(metaPick(value).url ?? ''),
     summarize: (result) =>
-      result.isCms ? `可用 ${result.format} CMS · ${result.total || 0} 条` : '未识别为 CMS 接口',
+      metaPick(result).isCms
+        ? `可用 ${metaPick(result).format} CMS · ${metaPick(result).total || 0} 条`
+        : '未识别为 CMS 接口',
   },
   list_tvbox_resources: {
     title: '列出 TVBox 源',
@@ -66,7 +92,7 @@ const TOOL_META = {
     label: () => '列出 TVBox 源',
     describe: () => '',
     summarize: (result) =>
-      `${Array.isArray(result.resources) ? result.resources.length : 0} 个 TVBox 源`,
+      `${Array.isArray(metaPick(result).resources) ? (metaPick(result).resources as unknown[]).length : 0} 个 TVBox 源`,
   },
   get_tvbox_resource: {
     title: '读取 TVBox 源',
@@ -74,8 +100,9 @@ const TOOL_META = {
     risk: 'read',
     scopes: ['read'],
     label: () => '读取 TVBox 源',
-    describe: (value) => value.resource_id ?? value.slug ?? '当前资源',
-    summarize: (result) => `${result.name || ''} · 站点 ${result.stats?.sites ?? 0}`,
+    describe: (value) => metaPick(value).resource_id ?? metaPick(value).slug ?? '当前资源',
+    summarize: (result) =>
+      `${metaPick(result).name || ''} · 站点 ${metaPick(metaPick(result).stats).sites ?? 0}`,
   },
   validate_tvbox_config: {
     title: '校验 TVBox 配置',
@@ -85,9 +112,9 @@ const TOOL_META = {
     label: () => '校验配置',
     describe: () => '校验 TVBox JSON',
     summarize: (result) =>
-      result.ok
-        ? `通过，${result.warnings?.length || 0} 条提醒`
-        : `发现 ${result.errors?.length || 0} 个错误`,
+      metaPick(result).ok
+        ? `通过，${(metaPick(result).warnings as unknown[] | undefined)?.length || 0} 条提醒`
+        : `发现 ${(metaPick(result).errors as unknown[] | undefined)?.length || 0} 个错误`,
   },
   propose_create_resource: {
     title: '生成创建提案',
@@ -97,8 +124,8 @@ const TOOL_META = {
     mcpExposed: false,
     defaultEnabled: false,
     label: () => '生成创建提案',
-    describe: (value) => `${value.name ?? ''}（${value.kind ?? ''}）`,
-    summarize: (result) => `待确认：${result.resource?.name || ''}`,
+    describe: (value) => `${metaPick(value).name ?? ''}（${metaPick(value).kind ?? ''}）`,
+    summarize: (result) => `待确认：${metaPick(metaPick(result).resource).name || ''}`,
   },
   propose_update_resource: {
     title: '生成修改提案',
@@ -108,8 +135,8 @@ const TOOL_META = {
     mcpExposed: false,
     defaultEnabled: false,
     label: () => '生成修改提案',
-    describe: (value) => value.resource_id ?? value.slug ?? '当前资源',
-    summarize: (result) => `待确认：${result.resource?.name || ''}`,
+    describe: (value) => metaPick(value).resource_id ?? metaPick(value).slug ?? '当前资源',
+    summarize: (result) => `待确认：${metaPick(metaPick(result).resource).name || ''}`,
   },
   propose_merge_tvbox_sites: {
     title: '生成合并提案',
@@ -120,11 +147,14 @@ const TOOL_META = {
     defaultEnabled: false,
     label: () => '生成合并提案',
     describe: (value) => {
-      const sites = Array.isArray(value.sites) ? value.sites.length : 0;
-      const lives = Array.isArray(value.lives) ? value.lives.length : 0;
-      return `站点 ${sites}、直播 ${lives}`;
+      const sites = metaPick(value).sites;
+      const lives = metaPick(value).lives;
+      const siteCount = Array.isArray(sites) ? sites.length : 0;
+      const liveCount = Array.isArray(lives) ? lives.length : 0;
+      return `站点 ${siteCount}、直播 ${liveCount}`;
     },
-    summarize: (result) => `新增站点 ${result.added?.sites ?? 0}、直播 ${result.added?.lives ?? 0}`,
+    summarize: (result) =>
+      `新增站点 ${metaPick(metaPick(result).added).sites ?? 0}、直播 ${metaPick(metaPick(result).added).lives ?? 0}`,
   },
   list_resources: {
     title: '列出资源',
@@ -132,9 +162,9 @@ const TOOL_META = {
     risk: 'read',
     scopes: ['read'],
     label: () => '列出资源',
-    describe: (value) => (value.kind ? `类型 ${value.kind}` : '全部资源'),
+    describe: (value) => (metaPick(value).kind ? `类型 ${metaPick(value).kind}` : '全部资源'),
     summarize: (result) =>
-      `${result.resources?.length ?? 0} 个资源${result.truncated ? '（已截断）' : ''}`,
+      `${(metaPick(result).resources as unknown[] | undefined)?.length ?? 0} 个资源${metaPick(result).truncated ? '（已截断）' : ''}`,
   },
   list_aggregates: {
     title: '列出聚合',
@@ -144,7 +174,7 @@ const TOOL_META = {
     label: () => '列出聚合',
     describe: () => '',
     summarize: (result) =>
-      `${result.aggregates?.length ?? 0} 个聚合${result.truncated ? '（已截断）' : ''}`,
+      `${(metaPick(result).aggregates as unknown[] | undefined)?.length ?? 0} 个聚合${metaPick(result).truncated ? '（已截断）' : ''}`,
   },
   get_aggregate: {
     title: '读取聚合',
@@ -152,8 +182,8 @@ const TOOL_META = {
     risk: 'read',
     scopes: ['read'],
     label: () => '读取聚合',
-    describe: (value) => value.aggregate_id ?? value.slug ?? '',
-    summarize: (result) => `${result.name || ''} · ${result.kind || ''}`,
+    describe: (value) => metaPick(value).aggregate_id ?? metaPick(value).slug ?? '',
+    summarize: (result) => `${metaPick(result).name || ''} · ${metaPick(result).kind || ''}`,
   },
   list_subscriptions: {
     title: '列出订阅',
@@ -162,7 +192,8 @@ const TOOL_META = {
     scopes: ['read'],
     label: () => '列出订阅',
     describe: () => '',
-    summarize: (result) => (result.configured ? `${result.total ?? 0} 个订阅` : '未配置 Sub-Store'),
+    summarize: (result) =>
+      metaPick(result).configured ? `${metaPick(result).total ?? 0} 个订阅` : '未配置 Sub-Store',
   },
   test_ai_model: {
     title: '测试 AI 模型',
@@ -170,8 +201,8 @@ const TOOL_META = {
     risk: 'network',
     scopes: ['read'],
     label: () => '测试 AI 模型',
-    describe: (value) => value.resource_id ?? value.slug ?? '',
-    summarize: (result) => `通过 · ${result.latencyMs ?? 0} ms`,
+    describe: (value) => metaPick(value).resource_id ?? metaPick(value).slug ?? '',
+    summarize: (result) => `通过 · ${metaPick(result).latencyMs ?? 0} ms`,
   },
   analyze_mihomo_rules: {
     title: '审计规则',
@@ -179,9 +210,9 @@ const TOOL_META = {
     risk: 'read',
     scopes: ['read'],
     label: () => '审计规则',
-    describe: (value) => value.resource_id ?? value.slug ?? '规则内容',
+    describe: (value) => metaPick(value).resource_id ?? metaPick(value).slug ?? '规则内容',
     summarize: (result) =>
-      `${result.stats?.entries ?? 0} 条规则 · 重复 ${result.stats?.duplicateLines ?? 0} 行、冲突 ${result.stats?.conflictCount ?? 0}`,
+      `${metaPick(metaPick(result).stats).entries ?? 0} 条规则 · 重复 ${metaPick(metaPick(result).stats).duplicateLines ?? 0} 行、冲突 ${metaPick(metaPick(result).stats).conflictCount ?? 0}`,
   },
   inspect_tvbox_resource: {
     title: '体检 TVBox 源',
@@ -189,11 +220,11 @@ const TOOL_META = {
     risk: 'network',
     scopes: ['read'],
     label: () => '体检 TVBox 源',
-    describe: (value) => value.resource_id ?? value.slug ?? '当前资源',
+    describe: (value) => metaPick(value).resource_id ?? metaPick(value).slug ?? '当前资源',
     summarize: (result) =>
-      result.multiRepo
-        ? `多仓索引 · ${result.urlCount ?? 0} 个子源`
-        : `检查 ${result.summary?.checked ?? 0} 个 · 可用 ${result.summary?.available ?? 0}、失败 ${result.summary?.failed ?? 0}`,
+      metaPick(result).multiRepo
+        ? `多仓索引 · ${metaPick(result).urlCount ?? 0} 个子源`
+        : `检查 ${metaPick(metaPick(result).summary).checked ?? 0} 个 · 可用 ${metaPick(metaPick(result).summary).available ?? 0}、失败 ${metaPick(metaPick(result).summary).failed ?? 0}`,
   },
   propose_remove_tvbox_sites: {
     title: '生成清理提案',
@@ -203,8 +234,8 @@ const TOOL_META = {
     mcpExposed: false,
     defaultEnabled: false,
     label: () => '生成清理提案',
-    describe: (value) => value.resource_id ?? value.slug ?? '当前资源',
-    summarize: (result) => `待确认：删除 ${result.removedCount ?? 0} 个站点`,
+    describe: (value) => metaPick(value).resource_id ?? metaPick(value).slug ?? '当前资源',
+    summarize: (result) => `待确认：删除 ${metaPick(result).removedCount ?? 0} 个站点`,
   },
   get_recent_issues: {
     title: '汇总访问日志',
@@ -212,8 +243,10 @@ const TOOL_META = {
     risk: 'read',
     scopes: ['read'],
     label: () => '汇总访问日志',
-    describe: (value) => `${value.range ?? '24h'}${value.kind ? ` · ${value.kind}` : ''}`,
-    summarize: (result) => `${result.total ?? 0} 次访问 · 错误 ${result.errors ?? 0}`,
+    describe: (value) =>
+      `${metaPick(value).range ?? '24h'}${metaPick(value).kind ? ` · ${metaPick(value).kind}` : ''}`,
+    summarize: (result) =>
+      `${metaPick(result).total ?? 0} 次访问 · 错误 ${metaPick(result).errors ?? 0}`,
   },
   get_app_help: {
     title: '查询功能说明',
@@ -221,8 +254,8 @@ const TOOL_META = {
     risk: 'read',
     scopes: ['read'],
     label: () => '查询功能说明',
-    describe: (value) => String(value.topic ?? ''),
-    summarize: (result) => `${result.count ?? 0} 个主题`,
+    describe: (value) => String(metaPick(value).topic ?? ''),
+    summarize: (result) => `${metaPick(result).count ?? 0} 个主题`,
   },
   fetch_raw: {
     title: '抓取原始文本',
@@ -230,9 +263,9 @@ const TOOL_META = {
     risk: 'network',
     scopes: ['read'],
     label: () => '抓取原始文本',
-    describe: (value) => String(value.url ?? ''),
+    describe: (value) => String(metaPick(value).url ?? ''),
     summarize: (result) =>
-      `已抓取 ${result.bytes || 0} 字节${result.truncated ? '（已截断）' : ''}`,
+      `已抓取 ${metaPick(result).bytes || 0} 字节${metaPick(result).truncated ? '（已截断）' : ''}`,
   },
   inspect_page_structure: {
     title: '分析页面结构',
@@ -240,10 +273,13 @@ const TOOL_META = {
     risk: 'network',
     scopes: ['read'],
     label: () => '分析页面结构',
-    describe: (value) => String(value.url ?? 'HTML 文本'),
+    describe: (value) => String(metaPick(value).url ?? 'HTML 文本'),
     summarize: (result) => {
-      const count = Array.isArray(result.api?.candidates) ? result.api.candidates.length : 0;
-      return `选择器 ${result.selectors?.classes?.length ?? 0} 个 · 接口候选 ${count} 个${result.truncated ? '（已截断）' : ''}`;
+      const api = metaPick(metaPick(result).api);
+      const count = Array.isArray(api.candidates) ? api.candidates.length : 0;
+      const selectors = metaPick(metaPick(result).selectors);
+      const classes = Array.isArray(selectors.classes) ? selectors.classes.length : 0;
+      return `选择器 ${classes} 个 · 接口候选 ${count} 个${metaPick(result).truncated ? '（已截断）' : ''}`;
     },
   },
   web_search: {
@@ -252,8 +288,9 @@ const TOOL_META = {
     risk: 'network',
     scopes: ['read'],
     label: () => '网页搜索',
-    describe: (value) => String(value.query ?? ''),
-    summarize: (result) => `${result.count ?? 0} 条结果${result.cached ? '（缓存）' : ''}`,
+    describe: (value) => String(metaPick(value).query ?? ''),
+    summarize: (result) =>
+      `${metaPick(result).count ?? 0} 条结果${metaPick(result).cached ? '（缓存）' : ''}`,
   },
   read_resource_content: {
     title: '读取资源内容',
@@ -261,9 +298,9 @@ const TOOL_META = {
     risk: 'read',
     scopes: ['read'],
     label: () => '读取资源内容',
-    describe: (value) => value.resource_id ?? value.slug ?? '当前资源',
+    describe: (value) => metaPick(value).resource_id ?? metaPick(value).slug ?? '当前资源',
     summarize: (result) =>
-      `${result.name || ''} · ${result.bytes ?? 0} 字节${result.truncated ? '（已截断）' : ''}`,
+      `${metaPick(result).name || ''} · ${metaPick(result).bytes ?? 0} 字节${metaPick(result).truncated ? '（已截断）' : ''}`,
   },
   validate_resource: {
     title: '校验资源内容',
@@ -271,11 +308,15 @@ const TOOL_META = {
     risk: 'read',
     scopes: ['read'],
     label: () => '校验资源内容',
-    describe: (value) => String(value.kind ?? ''),
+    describe: (value) => String(metaPick(value).kind ?? ''),
     summarize: (result) =>
-      result.ok
-        ? `通过${result.warnings?.length ? `，${result.warnings.length} 条提醒` : ''}`
-        : `发现 ${result.errors?.length || 0} 个错误`,
+      metaPick(result).ok
+        ? `通过${
+            (metaPick(result).warnings as unknown[] | undefined)?.length
+              ? `，${(metaPick(result).warnings as unknown[]).length} 条提醒`
+              : ''
+          }`
+        : `发现 ${(metaPick(result).errors as unknown[] | undefined)?.length || 0} 个错误`,
   },
   test_tvbox_site: {
     title: '实测 TVBox 站点',
@@ -283,8 +324,8 @@ const TOOL_META = {
     risk: 'network',
     scopes: ['read'],
     label: () => '实测 TVBox 站点',
-    describe: (value) => String(value.url ?? ''),
-    summarize: (result) => `结论：${result.verdict || '未知'}`,
+    describe: (value) => String(metaPick(value).url ?? ''),
+    summarize: (result) => `结论：${metaPick(result).verdict || '未知'}`,
   },
   test_legado_book_source: {
     title: '实测 Legado 书源',
@@ -292,13 +333,18 @@ const TOOL_META = {
     risk: 'network',
     scopes: ['read'],
     label: () => '实测 Legado 书源',
-    describe: (value) =>
-      String(value.book_source?.bookSourceName ?? value.book_source?.bookSourceUrl ?? ''),
-    summarize: (result) => `结论：${result.verdict || '未知'}`,
+    describe: (value) => {
+      const source = metaPick(metaPick(value).book_source);
+      return String(source.bookSourceName ?? source.bookSourceUrl ?? '');
+    },
+    summarize: (result) => `结论：${metaPick(result).verdict || '未知'}`,
   },
 };
 
-export const HANDLERS = {
+/** 工具处理器端口：所有 handler 由工具模块提供，运行期入参由执行器准备。 */
+type ToolHandler = (args: unknown, ctx: unknown) => unknown;
+
+export const HANDLERS: Record<string, ToolHandler> = {
   fetch_url: toolFetchUrl,
   inspect_site: toolInspectSite,
   probe_tvbox_api: toolProbeTvboxApi,
@@ -346,9 +392,15 @@ export const AI_TOOL_REGISTRY = createToolRegistry(
       scopes: meta.scopes,
       mcpExposed: meta.mcpExposed !== false,
       defaultEnabled: meta.defaultEnabled !== false,
-      label: meta.label,
-      describe: meta.describe,
-      summarize: meta.summarize,
+      /*
+       * 边界：ToolRecord 端口把 label/describe/summarize 声明为 (...args: unknown[]) => ...。
+       * 运行期唯一调用方（executor 的 describeToolCall/summarizeToolResult）已用 typeof
+       * 守卫保证对象入参，并把结果统一 String()/?? '' 归一；记录本身由 createToolRegistry
+       * 逐字段做运行期校验与冻结。
+       */
+      label: meta.label as (...args: unknown[]) => string,
+      describe: meta.describe as (...args: unknown[]) => string,
+      summarize: meta.summarize as (...args: unknown[]) => unknown,
     };
   }),
 );

@@ -165,7 +165,7 @@ test('生产调用方只 import modules/tvbox/core（不再有根门面 src/tvbo
   const files = [
     'src/modules/b3b/notifications/delivery/deliver.ts',
     'src/modules/b5b/mcp/upstream/upstream-http.ts',
-    'src/modules/ai-tools/io.js',
+    'src/modules/ai-tools/io.ts',
     'src/modules/b3b/resources/import.ts',
     'src/modules/b5b/mcp/normalize-validation.ts',
   ];

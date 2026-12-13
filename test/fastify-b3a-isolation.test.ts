@@ -357,8 +357,8 @@ const B3A_SERVICE_FILES = [
   'src/modules/b3b/resources/versions/restore.ts',
   'src/modules/b3b/resources/versions/shared.ts',
   'src/modules/b3b/resources/versions/summary.ts',
-  'src/modules/ai-assistant/chat-client.js',
-  'src/modules/ai-assistant/test-service.js',
+  'src/modules/ai-assistant/chat-client.ts',
+  'src/modules/ai-assistant/test-service.ts',
   'src/modules/audit-detail/core/settings-only.ts',
   // 批次 5g/5h：b3c 递归 51/51 入口已迁 .ts，必须仍被扫描（只增不减）。
   'src/modules/b3c/book-source/challenge.ts',

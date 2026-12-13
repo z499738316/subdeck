@@ -8,7 +8,24 @@
  */
 import { normalizeRuleType } from '../legado/rules/index.js';
 
-export function aggregatePublicPath(aggregate) {
+/** 聚合配置视图：只读取公开路径与订阅名需要的字段（其余由调用方原样持有）。 */
+type AggregateConfigView = {
+  ruleType?: unknown;
+  format?: unknown;
+  subscriptions?: unknown;
+};
+
+/** 聚合行视图：kind/slug 为运行期判定字段，config 可缺省。 */
+type AggregateView =
+  | {
+      kind?: unknown;
+      slug?: unknown;
+      config?: AggregateConfigView | null;
+    }
+  | null
+  | undefined;
+
+export function aggregatePublicPath(aggregate: AggregateView): string {
   if (aggregate?.kind === 'profile') return `/profile/${aggregate?.slug || ''}`;
   if (aggregate?.kind === 'rules') {
     const ruleType = normalizeRuleType(aggregate?.config?.ruleType);
@@ -28,13 +45,16 @@ export function aggregatePublicPath(aggregate) {
   return `/sub/${aggregate?.slug || ''}`;
 }
 
-export function aggregateSubscriptionNames(aggregate) {
+export function aggregateSubscriptionNames(aggregate: AggregateView): string[] {
   const raw = aggregate?.config?.subscriptions;
   if (!Array.isArray(raw)) return [];
-  const names = [];
+  const names: string[] = [];
   for (const item of raw) {
     const name =
-      item && typeof item === 'object' ? String(item.name ?? '').trim() : String(item ?? '').trim();
+      item && typeof item === 'object'
+        ? // 边界：订阅项既有对象形态（{ name }）；只读取既有 name 字段。
+          String((item as { name?: unknown }).name ?? '').trim()
+        : String(item ?? '').trim();
     if (name && !names.includes(name)) names.push(name);
   }
   return names;

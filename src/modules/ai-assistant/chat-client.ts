@@ -10,6 +10,106 @@ import { outboundFetch, trustedTarget } from '../../infra/outbound-http.js';
 
 export const AGENT_REQUEST_TIMEOUT_MS = 120_000;
 
+/** AI 设置视图：apiKey/model/baseUrl 由调用方注入的 readAiConfig 提供。 */
+type AiConfigView = {
+  apiKey?: unknown;
+  model?: unknown;
+  baseUrl?: unknown;
+};
+
+/** 网络异常的只读视图（code 来自底层传输/Node 错误）。 */
+type ErrorCodeView = {
+  code?: unknown;
+  cause?: { code?: unknown } | null;
+};
+
+/** 归一化后的工具调用（arguments 恒为字符串）。 */
+type NormalizedToolCall = {
+  id: string;
+  name: string;
+  arguments: string;
+};
+
+/** 上游响应体 reader 视图：done=true 时不再读取 value，循环先判 done。 */
+type ChatReader = {
+  read: () => Promise<{ done: boolean; value: Uint8Array }>;
+  cancel: () => Promise<unknown>;
+  releaseLock: () => void;
+};
+
+/** 上游响应体视图。 */
+type ChatBody = {
+  getReader: () => ChatReader;
+  cancel: () => Promise<unknown>;
+};
+
+/** 上游响应视图：注入 fetch/outboundFetch 运行期均返回该形状。 */
+type ChatResponse = {
+  status: number;
+  ok: boolean;
+  body: ChatBody | null;
+  text: () => Promise<string>;
+};
+
+/** 请求 init 视图：按既有字段宽松接收，便于注入 stub 与统一出站的 RequestInit 形态。 */
+type ChatRequestInit = {
+  method?: unknown;
+  headers?: unknown;
+  body?: unknown;
+  redirect?: unknown;
+  signal?: unknown;
+};
+
+/** 注入 fetch 端口：返回形态由传输实现决定，使用处按 ChatResponse 收窄。 */
+type ChatFetch = (input: unknown, init?: ChatRequestInit) => unknown;
+
+/** 请求载荷（键序与 base 一致）。 */
+type ChatPayload = {
+  model: unknown;
+  messages: unknown;
+  temperature: number;
+  stream: boolean;
+  max_tokens?: number;
+  tools?: unknown;
+  tool_choice?: unknown;
+};
+
+/** 上游 choices[0] 视图（只读取既有字段）。 */
+type ChatChoiceView = {
+  finish_reason?: unknown;
+  message?: {
+    content?: unknown;
+    tool_calls?: unknown;
+    reasoning_content?: unknown;
+  } | null;
+};
+
+/** 单次调用入参。 */
+type ChatCompletionRequest = {
+  messages: unknown;
+  timeoutMs?: number;
+  maxTokens?: number;
+  tools?: unknown;
+  toolChoice?: unknown;
+  signal?: AbortSignal | null;
+};
+
+/** 单次调用结果。 */
+type ChatResult = {
+  content: string;
+  toolCalls: NormalizedToolCall[];
+  finishReason: unknown;
+  usage: unknown;
+  model: unknown;
+};
+
+/** createChatClient 入参视图。 */
+type ChatClientOptions = {
+  readAiConfig?: (...args: unknown[]) => unknown;
+  maxResponseBytes?: number;
+  fetchImpl?: ChatFetch;
+};
+
 /*
  * 连接失败的固定类别（AC-H03）：只按错误码归类，不透传 cause.message，
  * 避免把端点解析地址/端口带进界面、日志或审计。
@@ -43,8 +143,12 @@ const TLS_ERROR_CODES = new Set([
 ]);
 const TLS_ERROR_PREFIXES = ['CERT_', 'ERR_TLS_', 'ERR_SSL_'];
 
-function connectionErrorLabel(err) {
-  const codes = [err?.code, err?.cause?.code].filter((code) => typeof code === 'string');
+function connectionErrorLabel(err: unknown) {
+  // 异常对象边界：base 用可选链读取 code/cause.code，这里保持读同一组字段。
+  const view = err as ErrorCodeView | null | undefined;
+  const codes = [view?.code, view?.cause?.code].filter(
+    (code): code is string => typeof code === 'string',
+  );
   if (codes.includes('ERR_TRUSTED_TARGET')) return '接口地址无效';
   if (
     codes.some(
@@ -60,7 +164,7 @@ function connectionErrorLabel(err) {
   return '其它网络错误';
 }
 
-function chatEndpoint(baseUrl) {
+function chatEndpoint(baseUrl: unknown) {
   const base = String(baseUrl || '')
     .trim()
     .replace(/\/+$/, '');
@@ -68,7 +172,7 @@ function chatEndpoint(baseUrl) {
   return `${base}/chat/completions`;
 }
 
-function normalizeToolCalls(rawCalls) {
+function normalizeToolCalls(rawCalls: unknown): NormalizedToolCall[] {
   if (!Array.isArray(rawCalls)) return [];
   return rawCalls
     .map((call, index) => {
@@ -91,7 +195,7 @@ function normalizeToolCalls(rawCalls) {
     .filter((call) => call.name);
 }
 
-function messageContent(value) {
+function messageContent(value: unknown): string {
   if (typeof value === 'string') return value;
   if (Array.isArray(value)) {
     return value
@@ -105,12 +209,13 @@ function messageContent(value) {
   return '';
 }
 
-export function addUsage(total, usage) {
+export function addUsage(total: unknown, usage: unknown) {
   if (!usage || typeof usage !== 'object') return total;
-  const next = total ? { ...total } : {};
+  // 边界：调用方传入的累计 usage 是既有累加对象（数字/原值混合），base 直接浅拷贝并按字段累加。
+  const next: Record<string, unknown> = total ? { ...(total as Record<string, unknown>) } : {};
   for (const [key, value] of Object.entries(usage)) {
     if (typeof value === 'number') {
-      next[key] = typeof next[key] === 'number' ? next[key] + value : value;
+      next[key] = typeof next[key] === 'number' ? (next[key] as number) + value : value;
     } else {
       next[key] = value;
     }
@@ -118,7 +223,7 @@ export function addUsage(total, usage) {
   return next;
 }
 
-export function isToolsUnsupported(err) {
+export function isToolsUnsupported(err: unknown) {
   if (!(err instanceof HttpError)) return false;
   const message = String(err.message || '');
   if (!/\b(400|422)\b/.test(message)) return false;
@@ -127,8 +232,20 @@ export function isToolsUnsupported(err) {
   );
 }
 
-function buildChatPayload({ config, messages, maxTokens, tools, toolChoice }) {
-  const payload = {
+function buildChatPayload({
+  config,
+  messages,
+  maxTokens,
+  tools,
+  toolChoice,
+}: {
+  config: AiConfigView;
+  messages: unknown;
+  maxTokens?: number;
+  tools?: unknown;
+  toolChoice?: unknown;
+}) {
+  const payload: ChatPayload = {
     model: config.model,
     messages,
     temperature: 0.2,
@@ -143,26 +260,34 @@ function buildChatPayload({ config, messages, maxTokens, tools, toolChoice }) {
 }
 
 function clientAbortedError() {
-  const error = new Error('客户端已断开');
+  const error: Error & { code?: string } = new Error('客户端已断开');
   error.code = 'CLIENT_ABORTED';
   return error;
 }
 
 /** 合并调用方超时与客户端断开 signal；断开时 fetch/流读取一并中止。 */
-function requestSignal(timeoutMs, signal) {
+function requestSignal(timeoutMs: number, signal?: AbortSignal | null) {
   const timeout = AbortSignal.timeout(timeoutMs);
   if (!signal) return timeout;
   return typeof AbortSignal.any === 'function' ? AbortSignal.any([timeout, signal]) : signal;
 }
 
-async function postChatCompletion(endpoint, apiKey, payload, timeoutMs, fetchImpl, signal) {
+async function postChatCompletion(
+  endpoint: unknown,
+  apiKey: unknown,
+  payload: ChatPayload,
+  timeoutMs: number,
+  fetchImpl: ChatFetch,
+  signal?: AbortSignal | null,
+): Promise<ChatResponse> {
   if (signal?.aborted) throw clientAbortedError();
-  let response;
+  let response: ChatResponse;
   try {
     // AI 上游地址来自管理员配置：沿用既有「恒允许本机/局域网」口径，
     // 由统一传输把本次解析结果绑定到连接；仍保持 redirect:'manual' 拒绝 3xx。
     const target = trustedTarget(endpoint);
-    response = await fetchImpl(target, {
+    // 边界：注入 fetch / outboundFetch 的返回形态由传输实现决定（base 同样直接读取）。
+    response = (await fetchImpl(target, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -171,11 +296,13 @@ async function postChatCompletion(endpoint, apiKey, payload, timeoutMs, fetchImp
       body: JSON.stringify(payload),
       redirect: 'manual',
       signal: requestSignal(timeoutMs, signal),
-    });
+    })) as ChatResponse;
   } catch (err) {
     // 客户端断开优先于超时/网络错误，路由层据此静默收尾、不写成功审计。
     if (signal?.aborted) throw clientAbortedError();
-    if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+    // 异常对象边界：只按既有 name 分支判定超时/中止。
+    const view = err as { name?: unknown } | null | undefined;
+    if (view?.name === 'TimeoutError' || view?.name === 'AbortError') {
       throw new HttpError(504, 'AI 接口请求超时，请检查接口地址或网络');
     }
     // 固定文案 + 固定类别：不回显原 URL、cause.message（可能含解析地址/端口）或 API Key。
@@ -189,10 +316,10 @@ async function postChatCompletion(endpoint, apiKey, payload, timeoutMs, fetchImp
   return response;
 }
 
-async function readTextLimited(response, maxBytes) {
+async function readTextLimited(response: ChatResponse, maxBytes: number) {
   if (!maxBytes || !response.body) return response.text();
   const reader = response.body.getReader();
-  const chunks = [];
+  const chunks: Uint8Array[] = [];
   let total = 0;
   try {
     for (;;) {
@@ -221,10 +348,11 @@ async function readTextLimited(response, maxBytes) {
   return new TextDecoder('utf-8').decode(merged);
 }
 
-function throwResponseError(status, text) {
-  let detail = text;
+function throwResponseError(status: number, text: string) {
+  let detail: unknown = text;
   try {
-    const parsed = JSON.parse(text);
+    // 边界：上游错误体 JSON（仅取既有 error.message/message 兜底）。
+    const parsed = JSON.parse(text) as { error?: { message?: unknown }; message?: unknown } | null;
     detail = parsed?.error?.message || parsed?.message || text;
   } catch {
     /* 保留原始文本 */
@@ -241,7 +369,17 @@ function throwResponseError(status, text) {
   throw new HttpError(502, `AI 接口返回 ${status}：${short}`);
 }
 
-function assertUsableContent({ choice, message, content, toolCalls }) {
+function assertUsableContent({
+  choice,
+  message,
+  content,
+  toolCalls,
+}: {
+  choice: ChatChoiceView | null | undefined;
+  message: NonNullable<ChatChoiceView['message']>;
+  content: string;
+  toolCalls: NormalizedToolCall[];
+}) {
   if (content.trim() || toolCalls.length) return;
   const reasoning = message.reasoning_content;
   if (choice?.finish_reason === 'length' && typeof reasoning === 'string' && reasoning.trim()) {
@@ -253,9 +391,10 @@ function assertUsableContent({ choice, message, content, toolCalls }) {
   throw new HttpError(502, 'AI 接口未返回有效内容');
 }
 
-function parseChatResponse(text, config) {
-  let data;
+function parseChatResponse(text: string, config: AiConfigView): ChatResult {
+  let data: { choices?: ChatChoiceView[]; usage?: unknown; model?: unknown };
   try {
+    // 边界：上游 Chat Completions JSON，字段由下方视图读取。
     data = JSON.parse(text);
   } catch {
     throw new HttpError(502, 'AI 接口返回了无法解析的内容');
@@ -280,7 +419,7 @@ export function createChatClient({
   readAiConfig,
   maxResponseBytes = 0,
   fetchImpl = outboundFetch,
-}) {
+}: ChatClientOptions) {
   if (typeof readAiConfig !== 'function') throw new Error('createChatClient 需要 readAiConfig');
 
   return async function callChatCompletions({
@@ -290,9 +429,10 @@ export function createChatClient({
     tools,
     toolChoice,
     signal = null,
-  }) {
+  }: ChatCompletionRequest): Promise<ChatResult> {
     if (signal?.aborted) throw clientAbortedError();
-    const config = readAiConfig();
+    // 边界：readAiConfig 由调用方注入，返回既有 AI 设置对象（apiKey/model/baseUrl）。
+    const config = readAiConfig() as AiConfigView;
     if (!config.apiKey) {
       throw new HttpError(400, '尚未配置 AI API Key，请先到「设置」中填写');
     }

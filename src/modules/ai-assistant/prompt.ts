@@ -137,7 +137,7 @@ const AGENT_SYSTEM_PROMPT = `你是订阅控制台（Sub-Deck）的内置 agent�
 - 体检、审计、日志类结果用短列表或表格；不要粘贴大段原始响应。
 - 提案提交后，用一两句话说明改了什么、验证结果如何、还需要用户确认什么。`;
 
-const TASK_PLAYBOOKS = {
+const TASK_PLAYBOOKS: Record<string, string> = {
   chat: `## 任务模式：对话（chat）
 - 预算 6 轮 / 12 次工具调用；优先用最少工具回答，避免为同一信息重复抓取。
 - 只是咨询时直接回答，不要生成提案；需要写入时遵循下方提案规则。
@@ -154,22 +154,45 @@ const TASK_PLAYBOOKS = {
 - 达到轮次或调用上限时，必须明确列出已生成的片段、未完成的条目和下一步建议，不能把半成品当成完整配置。`,
 };
 
-function buildTaskSection(task) {
-  return TASK_PLAYBOOKS[task] || TASK_PLAYBOOKS.chat;
+function buildTaskSection(task: unknown) {
+  return TASK_PLAYBOOKS[task as string] || TASK_PLAYBOOKS.chat;
 }
 
-export function buildSystemPrompt({ resource, content, desiredKind, agent = true, task = 'chat' }) {
+/** 提示词入参：resource/content/desiredKind/task 来自路由与组合根，按 unknown 接收。 */
+type SystemPromptInput = {
+  resource?: unknown;
+  content?: unknown;
+  desiredKind?: unknown;
+  agent?: boolean;
+  task?: unknown;
+};
+
+export function buildSystemPrompt({
+  resource,
+  content,
+  desiredKind,
+  agent = true,
+  task = 'chat',
+}: SystemPromptInput) {
   const parts = [agent ? AGENT_SYSTEM_PROMPT : LEGACY_SYSTEM_PROMPT];
   if (agent) parts.push(buildTaskSection(task));
   if (!resource) {
-    const kindHint = KINDS.includes(desiredKind)
-      ? `用户希望新建的资源类型是 ${desiredKind}（${KIND_INFO[desiredKind].label}）。`
-      : '用户尚未指定资源类型；请根据需求选择合适的 kind（rules / tvbox_json / legado_book_source / raw），选择 rules 时还要用 ruleType 指定 proxy / replace / toc。';
+    // 与 base 同口径：desiredKind 非字符串时 KINDS.includes 亦为 false。
+    const kindHint =
+      typeof desiredKind === 'string' && KINDS.includes(desiredKind)
+        ? `用户希望新建的资源类型是 ${desiredKind}（${KIND_INFO[desiredKind].label}）。`
+        : '用户尚未指定资源类型；请根据需求选择合适的 kind（rules / tvbox_json / legado_book_source / raw），选择 rules 时还要用 ruleType 指定 proxy / replace / toc。';
     parts.push(
       `## 本次对话模式\n新建配置。${kindHint}\n当用户明确要求生成或合并配置时，使用提案工具；如果只是咨询，正常回答即可。`,
     );
   } else {
-    parts.push(buildResourceContext(resource, content));
+    // 边界：resource 来自路由的资源视图，content 为编辑器内容（字符串或 null）。
+    parts.push(
+      buildResourceContext(
+        resource as Parameters<typeof buildResourceContext>[0],
+        content as string | null | undefined,
+      ),
+    );
     parts.push(
       '## 当前资源提示\n用户可能正在编辑器里修改尚未保存的内容，上面的内容优先于数据库版本。修改当前资源时优先调用 propose_update_resource 或 propose_merge_tvbox_sites。',
     );

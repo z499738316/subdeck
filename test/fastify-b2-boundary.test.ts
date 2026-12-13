@@ -511,6 +511,38 @@ const MIGRATED_AI_GATEWAY_TS = [
   'src/modules/ai-gateway/usage/counters-factory.ts',
   'src/modules/ai-gateway/usage/estimate.ts',
 ];
+// 批次 10d：ai-assistant 8 + ai-tools 前 21 个 .js 同路径迁 .ts（ai-assistant 收口）。
+const MIGRATED_AI_TOOLS_TS = [
+  'src/modules/ai-assistant/budgets.ts',
+  'src/modules/ai-assistant/chat-client.ts',
+  'src/modules/ai-assistant/chat.ts',
+  'src/modules/ai-assistant/core.ts',
+  'src/modules/ai-assistant/legacy.ts',
+  'src/modules/ai-assistant/prompt.ts',
+  'src/modules/ai-assistant/result.ts',
+  'src/modules/ai-assistant/test-service.ts',
+  'src/modules/ai-tools/aggregate-format.ts',
+  'src/modules/ai-tools/constants.ts',
+  'src/modules/ai-tools/core.ts',
+  'src/modules/ai-tools/data.ts',
+  'src/modules/ai-tools/definitions/admin.ts',
+  'src/modules/ai-tools/definitions/ai.ts',
+  'src/modules/ai-tools/definitions/check.ts',
+  'src/modules/ai-tools/definitions/content.ts',
+  'src/modules/ai-tools/definitions/index.ts',
+  'src/modules/ai-tools/definitions/resource.ts',
+  'src/modules/ai-tools/definitions/shared.ts',
+  'src/modules/ai-tools/definitions/subscription.ts',
+  'src/modules/ai-tools/definitions/system.ts',
+  'src/modules/ai-tools/domain-packs.ts',
+  'src/modules/ai-tools/executor.ts',
+  'src/modules/ai-tools/io.ts',
+  'src/modules/ai-tools/labels.ts',
+  'src/modules/ai-tools/read-limited.ts',
+  'src/modules/ai-tools/registry.ts',
+  'src/modules/ai-tools/resource-normalize.ts',
+  'src/modules/ai-tools/tools/admin-tvbox.ts',
+];
 MIGRATED_MODULE_TS.push(
   ...MIGRATED_LOGS_PROFILE_TS,
   ...MIGRATED_HOLIDAY_TS,
@@ -521,6 +553,7 @@ MIGRATED_MODULE_TS.push(
   ...MIGRATED_B5B_TS,
   ...MIGRATED_B6A_TS,
   ...MIGRATED_AI_GATEWAY_TS,
+  ...MIGRATED_AI_TOOLS_TS,
 );
 
 test('B7：旧入口/旧 HTTP/旧 DB 文件全部不存在；server.ts 只保留 Fastify 默认入口', () => {
@@ -547,8 +580,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    401,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c 的 401 个 modules .ts 必须全部被扫描',
+    430,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d 的 430 个 modules .ts 必须全部被扫描',
   );
   assertHttpFamiliesScanned(scanned);
   for (const rel of MIGRATED_INFRA_COMPOSITION_ENTRY_TS) {

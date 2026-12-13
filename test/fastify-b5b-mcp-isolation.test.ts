@@ -71,7 +71,7 @@ const FORBIDDEN_FILES = new Set([
 const ALLOWED_PURE_MODULES = [
   'src/shared/token-format.ts',
   'src/shared/aggregate-expiry.ts',
-  'src/modules/ai-tools/core.js',
+  'src/modules/ai-tools/core.ts',
 ];
 
 const STATIC_IMPORT_RE =
@@ -271,7 +271,7 @@ test('B5b-AC-08：B5b 组合根/路由/契约递归 import 图 0 命中旧模块
   assert.deepEqual(requireFiles, []);
   assert.equal(fs.existsSync(path.join(ROOT, 'src/modules/ai-tools/legacy-data.js')), false);
   assert.equal(fs.existsSync(path.join(ROOT, 'src/modules/ai-tools/default-data.js')), false);
-  const dataSource = fs.readFileSync(path.join(ROOT, 'src/modules/ai-tools/data.js'), 'utf8');
+  const dataSource = fs.readFileSync(path.join(ROOT, 'src/modules/ai-tools/data.ts'), 'utf8');
   assert.doesNotMatch(dataSource, /createRequire|legacy-data|default-data/);
   assert.match(dataSource, /数据未注入/);
 });

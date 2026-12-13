@@ -200,6 +200,6 @@ test('ai-tools 旧分支：未注入 data 时显式失败，不打开 DATA_DIR �
     if (previous === undefined) delete process.env.DATA_DIR;
     else process.env.DATA_DIR = previous;
   }
-  const source = fs.readFileSync(path.join(root, 'src/modules/ai-tools/data.js'), 'utf8');
+  const source = fs.readFileSync(path.join(root, 'src/modules/ai-tools/data.ts'), 'utf8');
   assert.doesNotMatch(source, /createRequire|require\(|legacy-data|default-data/);
 });

@@ -118,6 +118,25 @@ function assertScannedRange(
   }
 }
 
+// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d：modules 迁移目录与文件数。
+const SCANNED_MODULE_DIRS: Array<[string, number]> = [
+  ['auth', 10],
+  ['settings', 9],
+  ['audit-detail', 6],
+  ['logs', 13],
+  ['profile', 14],
+  ['holidays', 14],
+  ['b4', 20],
+  ['b3b', 123],
+  ['b3c', 51],
+  ['b5a', 10],
+  ['b5b/mcp', 47],
+  ['b6a', 22],
+  ['ai-gateway', 62],
+  ['ai-assistant', 8],
+  ['ai-tools', 21],
+];
+
 function assertScannedCollections(scanned: Set<string>) {
   // src/shared 顶层 25 + protocol 18 + holidays 4 + pricing 9 + ai 顶层 6（批次 2/3a/3b/3c）。
   // 负向探针（__probe_*）也进入 scanned 并参与 fn>60 判定，但不计入存量覆盖断言。
@@ -136,22 +155,8 @@ function assertScannedCollections(scanned: Set<string>) {
   );
   assertScannedRange(scanned, path.join(ROOT, 'src/shared/ai/pricing'), 9, 'src/shared/ai/pricing');
   assertScannedRange(scanned, path.join(ROOT, 'src/shared/ai'), 6, 'src/shared/ai 顶层');
-  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b/mcp 递归 47 + b6a 递归 22 + ai-gateway 62 个 .ts 必须进入长函数扫描集合。
-  for (const [dir, expected] of [
-    ['auth', 10],
-    ['settings', 9],
-    ['audit-detail', 6],
-    ['logs', 13],
-    ['profile', 14],
-    ['holidays', 14],
-    ['b4', 20],
-    ['b3b', 123],
-    ['b3c', 51],
-    ['b5a', 10],
-    ['b5b/mcp', 47],
-    ['b6a', 22],
-    ['ai-gateway', 62],
-  ] as Array<[string, number]>) {
+  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d 的 modules .ts 必须进入长函数扫描集合。
+  for (const [dir, expected] of SCANNED_MODULE_DIRS) {
     assertScannedRange(
       scanned,
       path.join(ROOT, 'src/modules', dir),

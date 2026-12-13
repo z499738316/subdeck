@@ -10,7 +10,18 @@ const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g; // eslint-disable-line no-cont
 const MAX_MODEL_LENGTH = 120;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 
-function safeModel(value, fallback) {
+/** 设置服务端口：readAiConfig 返回既有 AI 设置对象（apiKey/model/baseUrl）。 */
+type TestSettingsService = {
+  readAiConfig: () => unknown;
+};
+
+/** 连接测试服务入参。 */
+type AiTestServiceOptions = {
+  settingsService: TestSettingsService;
+  timeoutMs?: number;
+};
+
+function safeModel(value: unknown, fallback: unknown) {
   const text = String(value || fallback || '')
     .replace(CONTROL_PATTERN, ' ')
     .trim()
@@ -18,19 +29,20 @@ function safeModel(value, fallback) {
   return text;
 }
 
-export function createAiTestService({ settingsService, timeoutMs = 30000 }) {
+export function createAiTestService({ settingsService, timeoutMs = 30000 }: AiTestServiceOptions) {
   const callChatCompletions = createChatClient({
     readAiConfig: settingsService.readAiConfig,
     maxResponseBytes: MAX_RESPONSE_BYTES,
   });
 
   async function testConnection() {
-    const config = settingsService.readAiConfig();
+    // 边界：readAiConfig 返回既有 AI 设置对象；只读取 apiKey/model。
+    const config = settingsService.readAiConfig() as { apiKey?: unknown; model?: unknown };
     if (!config.apiKey || !config.model) {
       throw new HttpError(400, 'AI 功能尚未配置', { code: 'ai_not_configured' });
     }
     const started = Date.now();
-    let response;
+    let response: Awaited<ReturnType<typeof callChatCompletions>>;
     try {
       response = await callChatCompletions({
         messages: [

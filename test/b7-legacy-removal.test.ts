@@ -1221,7 +1221,7 @@ test('src/server.js/scripts 无 createRequire / require(...) 旧懒加载', () =
 });
 
 test('ai-assistant/result.js 不再包含旧 slug 懒加载兜底', () => {
-  const source = fs.readFileSync(path.join(root, 'src/modules/ai-assistant/result.js'), 'utf8');
+  const source = fs.readFileSync(path.join(root, 'src/modules/ai-assistant/result.ts'), 'utf8');
   assert.doesNotMatch(source, /createRequire|legacySlugAccess|legacySlug\b/);
   assert.match(source, /AI 结果数据未注入/);
 });

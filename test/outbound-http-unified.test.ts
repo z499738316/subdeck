@@ -241,7 +241,7 @@ function assertContractsScanned(scanned: Set<string>) {
 }
 
 function assertModules4aScanned(scanned: Set<string>) {
-  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c：401 个 modules .ts 必须全部进入出站扫描集合（仅统一出站，不裸 fetch）。
+  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d：430 个 modules .ts 必须全部进入出站扫描集合（仅统一出站，不裸 fetch）。
   for (const [dir, expected] of [
     ['auth', 10],
     ['settings', 9],
@@ -256,6 +256,8 @@ function assertModules4aScanned(scanned: Set<string>) {
     ['b5b/mcp', 47],
     ['b6a', 22],
     ['ai-gateway', 62],
+    ['ai-assistant', 8],
+    ['ai-tools', 21],
   ] as Array<[string, number]>) {
     const moduleTs = listFiles(path.join(ROOT, 'src/modules', dir))
       .filter((file) => file.endsWith('.ts') && !path.basename(file).startsWith('__probe'))
@@ -273,7 +275,7 @@ test('trustedTarget 仅允许 3 个受信调用方；生产代码零 setOutbound
   const allowed = new Set([
     'src/modules/b3b/substore-client.ts',
     'src/modules/vm-metrics/client.js',
-    'src/modules/ai-assistant/chat-client.js',
+    'src/modules/ai-assistant/chat-client.ts',
   ]);
   const callers = scan(/\btrustedTarget\s*\(/)
     .filter((hit) => hit.file !== 'src/shared/safe-target.ts')
@@ -296,8 +298,8 @@ test('组合根与模块默认 fetch 均指向统一实现，不存在全局 fet
     'src/composition/b5a-services.ts',
     'src/composition/b5b-services.ts',
     'src/modules/tvbox/core/fetch.js',
-    'src/modules/ai-tools/io.js',
-    'src/modules/ai-assistant/chat-client.js',
+    'src/modules/ai-tools/io.ts',
+    'src/modules/ai-assistant/chat-client.ts',
     'src/modules/ai-gateway/internal/upstream-fetch.ts',
     'src/modules/b3b/substore-client.ts',
     'src/modules/vm-metrics/client.js',
