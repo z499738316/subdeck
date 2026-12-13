@@ -73,8 +73,8 @@ export type QueryMetricSeries = {
 
 function resolveFetch(injected: unknown): FetchImpl {
   if (typeof injected === 'function') return injected as FetchImpl;
-  // 边界：统一出站实现运行期同形（base 直接以 outboundFetch 作为默认）。
-  return outboundFetch as FetchImpl;
+  // 统一出站实现与本地 fetch seam 同形（Response 满足 Promise<unknown>）。
+  return outboundFetch;
 }
 
 async function readLimited(response: FetchResponseView, limitBytes: number): Promise<string> {

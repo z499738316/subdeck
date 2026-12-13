@@ -378,12 +378,14 @@ test('AC-05 流式：首事件在流结束前到达（不整体缓冲）', async
     res.end();
   });
   const response = await outboundFetch(trustedTarget(`http://127.0.0.1:${server.port}/sse`));
+  assert.ok(response.body, 'SSE 响应必须带正文');
   const reader = response.body.getReader();
   try {
     const first = await Promise.race([
       reader.read(),
-      new Promise((_, reject) => setTimeout(() => reject(new Error('首块超时')), 2000)),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('首块超时')), 2000)),
     ]);
+    assert.ok(!first.done, '首块必须已读出');
     assert.match(Buffer.from(first.value).toString('utf8'), /first/);
     releaseServer();
     let rest = '';
@@ -420,8 +422,10 @@ test('AC-05/06 客户端中止：上游连接关闭且无未处理拒绝', async
     const response = await outboundFetch(trustedTarget(`http://127.0.0.1:${server.port}/sse`), {
       signal: controller.signal,
     });
+    assert.ok(response.body, 'SSE 响应必须带正文');
     const reader = response.body.getReader();
     const first = await reader.read();
+    assert.ok(!first.done, '首块必须已读出');
     assert.match(Buffer.from(first.value).toString('utf8'), /first/);
     controller.abort();
     await reader.read().catch((): null => null);
@@ -470,6 +474,7 @@ test('AC-06 超时/中止映射与连接拒绝：不悬挂、错误类别可识�
     (err: FetchFailure) => err,
   );
   assert.ok(timeoutError, '挂起上游必须超时');
+  assert.ok(timeoutError.name, '超时错误必须带 name');
   assert.ok(['TimeoutError', 'AbortError'].includes(timeoutError.name), timeoutError.name);
 
   const controller = new AbortController();

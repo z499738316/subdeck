@@ -36,7 +36,7 @@ interface FetchResponse {
   ok: boolean;
   headers?: { get?: (name: string) => string | null };
   text(): Promise<string>;
-  body?: { cancel(): Promise<void> };
+  body?: { cancel(): Promise<void> } | null;
 }
 
 interface FetchInit {

@@ -328,16 +328,13 @@ async function defaultOutboundFetch(
 
 /*
  * 测试 preload 专用替换点（p2cd 合成实例 / 真库副本隔离）；生产默认始终是 undici。
- * 类型说明：由 JS 传递模块把 `= outboundFetch` 推断为默认值，它们的调用方以
- * `Promise<unknown>` 形态注入 fetch stub；而节假日/通知等 TS 调用方要求
- * `Promise<Response>`。两种形状在类型层不可同时满足，这里以库内 JSON.parse 的
- * 宽返回类型作为调用结果 seam（运行期返回值与默认实现均不变）。
+ * 类型：默认实现、可替换实现与公开函数同为 (input, init?) => Promise<Response>；
+ * 消费方按 Response（或其结构视图）使用，测试 stub 按各自视图注入，运行期不变。
  */
-type OutboundCallResult = ReturnType<typeof JSON.parse>;
-type OutboundImpl = (input: unknown, init?: OutboundRequestInit) => OutboundCallResult;
+type OutboundImpl = (input: unknown, init?: OutboundRequestInit) => Promise<Response>;
 let impl: OutboundImpl = defaultOutboundFetch;
 
-export function outboundFetch(input: unknown, init?: OutboundRequestInit): OutboundCallResult {
+export function outboundFetch(input: unknown, init?: OutboundRequestInit): Promise<Response> {
   return impl(input, init);
 }
 
