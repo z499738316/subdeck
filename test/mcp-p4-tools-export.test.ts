@@ -248,6 +248,7 @@ test('工具注册表口径：26/22/12/21 与 7 分类', async () => {
     admin: 0,
   });
   const admin = config.categories.find((item) => item.id === 'admin');
+  assert.ok(admin, '必须包含 admin 分类');
   assert.equal(admin.triState, 'off');
   assert.equal(admin.available, false);
   assert.equal(admin.toolCount, 4);
@@ -317,7 +318,7 @@ test('分类开关：关闭立即生效、版本递增、分类压制单工具�
   const after = await getTools('关闭后读取');
   assert.equal(after.version, baseVersion + 1);
   assert.equal(after.effectiveCount, 15);
-  assert.equal(after.categories.find((item) => item.id === 'resource').triState, 'off');
+  assert.equal(after.categories.find((item) => item.id === 'resource')?.triState, 'off');
   assert.ok(after.tools.filter((tool) => tool.category === 'resource').every((t) => !t.enabled));
 
   const single = await expectJson('/api/v1/mcp/servers/0/tools', 200, '单工具重开', {
@@ -355,7 +356,7 @@ test('单工具开关与 affectedTokens：按 Token Profile 计算，非法参�
   assert.equal(networkOff.affectedTokens, 1);
   assert.equal(networkOff.effectiveCount, 20);
   const afterNetwork = await getTools('单工具关闭后读取');
-  assert.equal(afterNetwork.tools.find((tool) => tool.name === 'fetch_url').enabled, false);
+  assert.equal(afterNetwork.tools.find((tool) => tool.name === 'fetch_url')?.enabled, false);
   assert.equal(afterNetwork.version, baseVersion + 1);
 
   const readonlyOff = await putTools({ tools: { list_resources: false } }, '关闭 list_resources');
@@ -378,7 +379,7 @@ test('单工具开关与 affectedTokens：按 Token Profile 计算，非法参�
   assert.equal(finalReset.config.version, baseVersion + 3);
   assert.equal(finalReset.config.effectiveCount, TOOL_AVAILABLE);
   assert.equal(
-    finalReset.config.tools.find((tool) => tool.name === 'list_resources').enabled,
+    finalReset.config.tools.find((tool) => tool.name === 'list_resources')?.enabled,
     true,
   );
 });
@@ -644,6 +645,7 @@ test('审计：工具/内置/导出写操作均入账', async () => {
     (item) => item.action === 'mcp.tools_update' && item.detail?.version === toggle.version,
   );
   assert.ok(toolsUpdate, '缺少 mcp.tools_update 审计');
+  assert.ok(toolsUpdate.detail, 'mcp.tools_update 审计必须带 detail');
   assert.equal(toolsUpdate.targetType, 'mcp');
   // B3a 审计归一化：targetId 0 统一存 null，用 targetName 标识内置端点。
   assert.equal(toolsUpdate.targetId, null);
@@ -670,6 +672,7 @@ test('审计：工具/内置/导出写操作均入账', async () => {
       item.detail?.plaintext === false,
   );
   assert.ok(exportLog, '缺少内置导出审计');
+  assert.ok(exportLog.detail, '导出审计必须带 detail');
   assert.equal(exportLog.targetName, 'resource');
   assert.equal(exportLog.detail.format, 'claude');
   assert.equal(exportLog.detail.servers, 1);

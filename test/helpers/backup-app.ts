@@ -127,9 +127,11 @@ export async function createBackupApp({
 }: CreateBackupOptions = {}) {
   const backupAutoDeps = compact({ env, clock, fsOps, webdavDeps, createClient, runLocal, notify });
   const ctx = await createB3bApp({ withSecretKey, backupAutoDeps, ...appOptions });
+  const services = ctx.app.services;
+  if (services === null) throw new Error('备份夹具需要 app.services');
   return {
     ...ctx,
-    backupAuto: ctx.app.services.backupAuto,
+    backupAuto: services.backupAuto,
     backupDir: path.join(ctx.dir, 'backups'),
   };
 }
@@ -166,6 +168,7 @@ function defaultWebdavResponse(
     return { status: 201 };
   }
   if (method === 'MOVE') {
+    if (url.destination === undefined) throw new Error('MOVE 请求缺少 destination');
     const destination = new URL(url.destination);
     if (objects.has(destination.pathname)) return { status: 412 };
     objects.set(destination.pathname, objects.get(url.pathname) || Buffer.alloc(0));

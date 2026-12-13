@@ -52,10 +52,10 @@ type AstNode = {
 type CodedError = { code?: string; errcode?: number };
 
 type SqlStatement = {
-  run?: (...params: unknown[]) => unknown;
-  get?: (...params: unknown[]) => Record<string, unknown> | undefined;
-  all?: (...params: unknown[]) => Array<Record<string, unknown>>;
-  iterate?: (...params: unknown[]) => Iterable<Record<string, unknown>>;
+  run(...params: unknown[]): unknown;
+  get(...params: unknown[]): Record<string, unknown> | undefined;
+  all(...params: unknown[]): Array<Record<string, unknown>>;
+  iterate(...params: unknown[]): Iterable<Record<string, unknown>>;
   close?: () => void;
 };
 
@@ -111,12 +111,10 @@ function walkAst(node: unknown, visit: (node: AstNode) => void): void {
 }
 
 function isPrepareCall(node: AstNode | null | undefined): boolean {
-  return (
-    node?.type === 'CallExpression' &&
-    node.callee.type === 'MemberExpression' &&
-    !node.callee.computed &&
-    node.callee.property.name === 'prepare'
-  );
+  if (!node || node.type !== 'CallExpression') return false;
+  const callee = node.callee;
+  if (!callee || callee.type !== 'MemberExpression' || callee.computed) return false;
+  return callee.property?.name === 'prepare';
 }
 
 function lineOf(source: string, node: AstNode): number {
@@ -139,31 +137,31 @@ test('sqlite 调用点不显式传 undefined/void/可选链/布尔字面量', ()
     const { source, ast } = parse(rel);
     const statements = new Set();
     walkAst(ast, (node) => {
-      if (
-        node.type === 'VariableDeclarator' &&
-        node.id.type === 'Identifier' &&
-        isPrepareCall(node.init)
-      ) {
-        statements.add(node.id.name);
-      }
+      if (node.type !== 'VariableDeclarator') return;
+      const id = node.id;
+      if (!id || id.type !== 'Identifier' || !isPrepareCall(node.init)) return;
+      statements.add(id.name);
     });
     walkAst(ast, (node) => {
-      if (node.type !== 'CallExpression' || node.callee.type !== 'MemberExpression') return;
-      if (node.callee.computed || !SQLITE_METHODS.has(node.callee.property.name)) return;
-      const target = node.callee.object;
+      if (node.type !== 'CallExpression') return;
+      const callee = node.callee;
+      if (!callee || callee.type !== 'MemberExpression' || callee.computed) return;
+      const method = callee.property?.name;
+      if (!method || !SQLITE_METHODS.has(method)) return;
+      const target = callee.object;
+      if (!target) return;
       const fromPrepare = isPrepareCall(target);
       const fromVariable = target.type === 'Identifier' && statements.has(target.name);
       if (!fromPrepare && !fromVariable) return;
-      for (const arg of node.arguments) {
+      const args = node.arguments;
+      if (!args) return;
+      for (const arg of args) {
         const risky =
           (arg.type === 'Identifier' && arg.name === 'undefined') ||
           (arg.type === 'UnaryExpression' && arg.operator === 'void') ||
           arg.type === 'ChainExpression' ||
           (arg.type === 'Literal' && typeof arg.value === 'boolean');
-        if (risky)
-          offenders.push(
-            `${rel}:${lineOf(source, node)} .${node.callee.property.name}(${arg.type})`,
-          );
+        if (risky) offenders.push(`${rel}:${lineOf(source, node)} .${method}(${arg.type})`);
       }
     });
   }
@@ -217,7 +215,7 @@ test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f
 test('构造默认值与读取类型：外键开启、返回对象、BLOB 为 Uint8Array', () => {
   const db = new Database(':memory:');
   try {
-    assert.equal(db.prepare('PRAGMA foreign_keys').get().foreign_keys, 1);
+    assert.equal(db.prepare('PRAGMA foreign_keys').get()?.foreign_keys, 1);
     db.exec('CREATE TABLE t (id INTEGER PRIMARY KEY, value)');
     const insert: SqlStatement = db.prepare('INSERT INTO t (value) VALUES (?)');
     insert.run(null);
@@ -265,17 +263,17 @@ test('undefined 与 boolean 绑定：写 NULL / 1、0，不再抛错', () => {
 test('命名参数：$、:、@ 与 bare key 可用，未知参数抛 ERR_INVALID_STATE', () => {
   const db = new Database(':memory:');
   try {
-    assert.equal(db.prepare('SELECT :value AS v').get({ value: 7 }).v, 7);
-    assert.equal(db.prepare('SELECT @value AS v').get({ value: 8 }).v, 8);
-    assert.equal(db.prepare('SELECT $value AS v').get({ value: 9 }).v, 9);
-    assert.equal(db.prepare('SELECT :value + :value AS v').get({ value: 5 }).v, 10);
+    assert.equal(db.prepare('SELECT :value AS v').get({ value: 7 })?.v, 7);
+    assert.equal(db.prepare('SELECT @value AS v').get({ value: 8 })?.v, 8);
+    assert.equal(db.prepare('SELECT $value AS v').get({ value: 9 })?.v, 9);
+    assert.equal(db.prepare('SELECT :value + :value AS v').get({ value: 5 })?.v, 10);
     assert.throws(
       () => db.prepare('SELECT :value AS v').get({ value: 1, extra: 2 }),
       (error: CodedError) => error.code === 'ERR_INVALID_STATE',
     );
     const lenient = new Database(':memory:', { allowUnknownNamedParameters: true });
     try {
-      assert.equal(lenient.prepare('SELECT :value AS v').get({ value: 1, extra: 2 }).v, 1);
+      assert.equal(lenient.prepare('SELECT :value AS v').get({ value: 1, extra: 2 })?.v, 1);
     } finally {
       lenient.close();
     }
@@ -304,8 +302,8 @@ test('返回值形态：run/get/all/iterate 与 lastInsertRowid', () => {
 test('读取范围：默认 number，超安全整数抛 ERR_OUT_OF_RANGE，readBigInts 返回 BigInt', () => {
   const db = new Database(':memory:');
   try {
-    assert.equal(db.prepare('SELECT 1 AS n, 1.5 AS r').get().n, 1);
-    assert.equal(db.prepare('SELECT 1 AS n, 1.5 AS r').get().r, 1.5);
+    assert.equal(db.prepare('SELECT 1 AS n, 1.5 AS r').get()?.n, 1);
+    assert.equal(db.prepare('SELECT 1 AS n, 1.5 AS r').get()?.r, 1.5);
     assert.throws(
       () => db.prepare('SELECT 9223372036854775807 AS n').get(),
       (error: CodedError) => error.code === 'ERR_OUT_OF_RANGE',
@@ -315,7 +313,7 @@ test('读取范围：默认 number，超安全整数抛 ERR_OUT_OF_RANGE，readB
   }
   const big = new Database(':memory:', { readBigInts: true });
   try {
-    assert.equal(big.prepare('SELECT 1 AS n').get().n, 1n);
+    assert.equal(big.prepare('SELECT 1 AS n').get()?.n, 1n);
   } finally {
     big.close();
   }
@@ -330,14 +328,14 @@ test('事务：BEGIN IMMEDIATE / ROLLBACK / isTransaction 与异常回滚', () =
     db.prepare('INSERT INTO t (value) VALUES (?)').run('pending');
     db.exec('ROLLBACK');
     assert.equal(db.isTransaction, false);
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM t').get().count, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM t').get()?.count, 0);
     assert.throws(() => {
       db.exec('BEGIN IMMEDIATE');
       db.prepare('INSERT INTO t (value) VALUES (?)').run('rollback');
       throw new Error('boom');
     }, /boom/);
     db.exec('ROLLBACK');
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM t').get().count, 0);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM t').get()?.count, 0);
   } finally {
     db.close();
   }
@@ -350,10 +348,12 @@ test('空 SQL、关闭语义与错误码：按 Node 26 行为直接断言', () =
     (error: CodedError) => error.code === 'ERR_INVALID_ARG_VALUE',
   );
   const statement: SqlStatement = db.prepare('SELECT 1 AS n');
-  assert.equal(statement.get().n, 1);
-  statement.close();
+  assert.equal(statement.get()?.n, 1);
+  const closeStatement = statement.close;
+  assert.ok(closeStatement, 'Statement 关停方法必须存在');
+  closeStatement.call(statement);
   assert.throws(
-    () => statement.close(),
+    () => closeStatement.call(statement),
     (error: CodedError) => error.code === 'ERR_INVALID_STATE',
   );
   assert.throws(
@@ -396,8 +396,8 @@ test('备份路径：VACUUM INTO 参数绑定 + integrity_check + 只读打开',
   }
   const copy = new Database(backupPath, { readOnly: true });
   try {
-    assert.equal(copy.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
-    assert.equal(copy.prepare('SELECT value FROM t WHERE id = 1').get().value, 'snapshot');
+    assert.equal(copy.prepare('PRAGMA integrity_check').get()?.integrity_check, 'ok');
+    assert.equal(copy.prepare('SELECT value FROM t WHERE id = 1').get()?.value, 'snapshot');
   } finally {
     copy.close();
   }

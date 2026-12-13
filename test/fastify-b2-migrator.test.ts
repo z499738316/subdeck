@@ -117,7 +117,9 @@ function assertMigratedTarget(
 ) {
   assert.equal(fs.statSync(dbPath).mode & 0o777, 0o600);
   withDb(dbPath, (db) => {
-    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+    const integrity = db.prepare('PRAGMA integrity_check').get();
+    assert.ok(integrity);
+    assert.equal(integrity.integrity_check, 'ok');
     assert.equal(db.prepare('PRAGMA foreign_key_check').all().length, 0);
     const tables = db
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
@@ -126,19 +128,18 @@ function assertMigratedTarget(
     assert.equal(tables.length, 56);
     assert.equal(tables.includes('family_services'), false);
     for (const table of COPY_ORDER) {
-      assert.equal(
-        db.prepare(`SELECT COUNT(*) AS count FROM "${table}"`).get().count,
-        sourceCounts[table],
-        table,
-      );
+      const countRow = db.prepare(`SELECT COUNT(*) AS count FROM "${table}"`).get();
+      assert.ok(countRow);
+      assert.equal(countRow.count, sourceCounts[table], table);
     }
     for (const table of RESET_TABLES) {
-      assert.equal(db.prepare(`SELECT COUNT(*) AS count FROM "${table}"`).get().count, 0, table);
+      const resetRow = db.prepare(`SELECT COUNT(*) AS count FROM "${table}"`).get();
+      assert.ok(resetRow);
+      assert.equal(resetRow.count, 0, table);
     }
-    assert.equal(
-      db.prepare('SELECT COUNT(*) AS count FROM audit_logs').get().count,
-      sourceCounts.audit_logs,
-    );
+    const auditRow = db.prepare('SELECT COUNT(*) AS count FROM audit_logs').get();
+    assert.ok(auditRow);
+    assert.equal(auditRow.count, sourceCounts.audit_logs);
     const meta = Object.fromEntries(
       db
         .prepare('SELECT key, value FROM app_meta')
@@ -289,11 +290,12 @@ test('JSON 分类：资产失败阻断且不发布；派生失败重置并计数
   const reset = runCli(migrateArgs(resetFixture, targetB, ['--report', reportPath]));
   assert.equal(reset.status, 0, reset.stderr);
   withDb(path.join(targetB, 'subdeck.db'), (db) => {
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM mcp_tool_cache').get().count, 0);
-    assert.equal(
-      db.prepare('SELECT last_sample_json FROM hosts WHERE id = 1').get().last_sample_json,
-      '',
-    );
+    const cacheRow = db.prepare('SELECT COUNT(*) AS count FROM mcp_tool_cache').get();
+    assert.ok(cacheRow);
+    assert.equal(cacheRow.count, 0);
+    const hostRow = db.prepare('SELECT last_sample_json FROM hosts WHERE id = 1').get();
+    assert.ok(hostRow);
+    assert.equal(hostRow.last_sample_json, '');
   });
   const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
   assert.ok(report.derived_json.invalid >= 2);

@@ -44,6 +44,13 @@ function warnCleanup(message: string): void {
   console.warn(`${CLEANUP_PREFIX} ${message}`);
 }
 
+function errorCode(err: unknown): string {
+  if (typeof err !== 'object' || err === null) return '';
+  if ('code' in err && typeof err.code === 'string') return err.code;
+  if ('name' in err && typeof err.name === 'string') return err.name;
+  return '';
+}
+
 /**
  * 删除本测试创建的临时目录，失败只诊断不抛出。
  * 返回 { ok, skipped, error }：ok=false 时 skipped 表示未执行删除（路径不受控），
@@ -53,7 +60,7 @@ export function cleanupTempDir(
   dir: string,
   { prefix, rmSyncImpl = fs.rmSync }: CleanupTempDirOptions = {},
 ): CleanupResult {
-  if (!isManagedTempDir(dir, prefix)) {
+  if (!isManagedTempDir(dir, prefix ?? '')) {
     warnCleanup(`跳过清理不受控临时目录：${String(dir)}（不在系统临时目录内或前缀不匹配）`);
     return { ok: false, skipped: true, error: '' };
   }
@@ -61,7 +68,7 @@ export function cleanupTempDir(
     rmSyncImpl(dir, { recursive: true, force: true });
     return { ok: true, skipped: false, error: '' };
   } catch (err) {
-    const code = err?.code || err?.name || 'Error';
+    const code = errorCode(err) || 'Error';
     warnCleanup(`清理临时目录失败：${dir}（${code}）`);
     return { ok: false, skipped: false, error: code };
   }

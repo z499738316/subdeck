@@ -53,8 +53,8 @@ type CommonOutcome = {
   host?: string;
 };
 type TvboxDepsSeam = {
-  fetchImpl: (...args: unknown[]) => unknown;
-  assertSafeUrl: (...args: unknown[]) => unknown;
+  fetchImpl: (url: unknown, options?: object) => unknown;
+  assertSafeUrl: (value: unknown, options?: { allowPrivate?: boolean }) => unknown;
   safeHost: (value: unknown) => string;
   detectBookSourceChallenge?: unknown;
   getTiming: () => unknown;
@@ -92,10 +92,12 @@ async function startServer(handler: (entry: RequestEntry, res: ServerResponse) =
   const server = http.createServer(async (req: IncomingMessage, res: ServerResponse) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    const requestUrl = req.url;
+    assert.ok(requestUrl, '请求 URL 必须存在');
     const entry = {
       method: req.method,
-      url: req.url,
-      pathname: new URL(req.url, 'http://127.0.0.1').pathname,
+      url: requestUrl,
+      pathname: new URL(requestUrl, 'http://127.0.0.1').pathname,
       headers: { ...req.headers },
       body: Buffer.concat(chunks).toString('utf8'),
     };

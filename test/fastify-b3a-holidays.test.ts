@@ -14,7 +14,6 @@ import { HOLIDAY_SOURCE_RESPONSE_MAX_BYTES } from '../src/modules/holidays/const
 import type { HolidayFetchResult } from '../src/modules/holidays/fetch/document.js';
 import type { HolidayCacheSnapshot } from '../src/modules/holidays/window/snapshot.js';
 import type { HolidayCalendar } from '../src/modules/holidays/calendar.js';
-import type { HolidayCalendarDescription } from '../src/modules/holidays/describe.js';
 import {
   HOLIDAY_OVERRIDE_MAX_BYTES,
   HOLIDAY_OVERRIDE_STORE_MAX_BYTES,
@@ -230,7 +229,7 @@ test('remote_disabled 与非法年份 422', async (t) => {
 });
 
 test('并发 refresh：第二个请求 409 refresh_in_progress', async (t) => {
-  let release: (value?: unknown) => void;
+  let release: (value?: unknown) => void = () => {};
   const gate = new Promise((resolve) => {
     release = resolve;
   });
@@ -377,7 +376,10 @@ test('保存前按归一化文本校验：超过注入上限时拒绝且不落�
       buildHolidayCalendar: () => ({}) as HolidayCalendar,
       readHolidayOverrides: () => ({ value: null, raw: '', warnings: [] }),
     },
-    describer: () => ({ overrides: null, warnings: [] }) as HolidayCalendarDescription,
+    describer: () => {
+      // 本用例只走超限拒绝分支，不会调用 describer；桩保持不可调用以暴露误用。
+      throw new Error('describer 不应被调用');
+    },
     getHolidayCacheVersion: () => 0,
   });
   const result = service.saveHolidayOverrides(json);
@@ -423,16 +425,20 @@ test('source 拉取上限：3.0 实例 64KiB 拒绝，旧默认 1MB 仍按内容
       fetchImpl: oversizedFetch,
     });
     const tooBig = await modern.refreshHolidayWindow({ years: [2026], trigger: 'auto' });
-    assert.equal(tooBig.results[0].status, 'error');
-    assert.equal(tooBig.results[0].code, 'payload_too_large');
+    const modernResults = tooBig.results;
+    if (modernResults === undefined) throw new Error('refreshHolidayWindow 缺少 results');
+    assert.equal(modernResults[0].status, 'error');
+    assert.equal(modernResults[0].code, 'payload_too_large');
 
     const blank = ' '.repeat(HOLIDAY_SOURCE_RESPONSE_MAX_BYTES + 1);
     const blankFetch = async () =>
       new Response(blank, { status: 200, headers: { 'content-type': 'application/json' } });
     const legacy = createHolidayFetchService({ db, ...store, fetchImpl: blankFetch });
     const legacyResult = await legacy.refreshHolidayWindow({ years: [2027], trigger: 'auto' });
-    assert.notEqual(legacyResult.results[0].code, 'payload_too_large');
-    assert.equal(legacyResult.results[0].status, 'not_published');
+    const legacyResults = legacyResult.results;
+    if (legacyResults === undefined) throw new Error('refreshHolidayWindow 缺少 results');
+    assert.notEqual(legacyResults[0].code, 'payload_too_large');
+    assert.equal(legacyResults[0].status, 'not_published');
   } finally {
     dns.lookup = originalLookup;
   }

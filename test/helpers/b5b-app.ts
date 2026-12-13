@@ -175,7 +175,7 @@ export function sessionCookie(response: {
   payload?: string;
   headers?: Record<string, string | string[] | undefined> | null;
 }): string {
-  const raw = response.headers['set-cookie'];
+  const raw = response.headers?.['set-cookie'];
   const value = Array.isArray(raw) ? raw[0] : raw;
   return String(value || '').split(';')[0];
 }
@@ -187,7 +187,9 @@ export async function setupAdmin(
     password = 'admin-pass-123',
   }: { username?: string; password?: string } = {},
 ): Promise<{ cookie: string; username: string; password: string }> {
-  const res = await app.inject({
+  const inject = app.inject?.bind(app);
+  if (!inject) throw new Error('setupAdmin 需要 app.inject');
+  const res = await inject({
     method: 'POST',
     url: '/api/v1/auth/setup',
     headers: { 'content-type': 'application/json' },
@@ -245,19 +247,19 @@ export async function createB5bApp(options: CreateB5bOptions = {}): Promise<B5bC
     },
     async request(method, url, { body, headers = {}, origin = null }: B5bRequestOptions = {}) {
       const payload = body === undefined ? undefined : JSON.stringify(body);
+      const requestHeaders: Record<string, string | string[]> = {};
+      const cookieHeader = [cookie, csrfCookie].filter(Boolean).join('; ');
+      if (cookieHeader) requestHeaders.cookie = cookieHeader;
+      if (payload !== undefined) {
+        requestHeaders['content-type'] = 'application/json';
+        requestHeaders.origin = origin || 'http://localhost';
+        if (csrfToken) requestHeaders['x-csrf-token'] = csrfToken;
+      }
+      Object.assign(requestHeaders, headers);
       const response = await app.inject({
         method,
         url,
-        headers: {
-          ...(() => {
-            const cookieHeader = [cookie, csrfCookie].filter(Boolean).join('; ');
-            return cookieHeader ? { cookie: cookieHeader } : {};
-          })(),
-          ...(payload === undefined ? {} : { 'content-type': 'application/json' }),
-          ...(payload === undefined ? {} : { origin: origin || 'http://localhost' }),
-          ...(payload === undefined || !csrfToken ? {} : { 'x-csrf-token': csrfToken }),
-          ...headers,
-        },
+        headers: requestHeaders,
         ...(payload === undefined ? {} : { payload }),
       });
       let json;
@@ -278,10 +280,10 @@ export async function createB5bApp(options: CreateB5bOptions = {}): Promise<B5bC
 
 export async function closeB5b(context: CloseableB5b): Promise<void> {
   try {
-    await context?.app?.close();
+    await context?.app?.close?.();
   } finally {
     try {
-      context?.db?.close();
+      context?.db?.close?.();
     } finally {
       if (context?.dir) fs.rmSync(context.dir, { recursive: true, force: true });
     }
@@ -351,7 +353,7 @@ function stubToolNames(state: StubState): string[] {
 
 function handleStubToolsCall(
   state: StubState,
-  message: StubMessage,
+  message: NonNullable<StubMessage>,
   res: ServerResponse,
   headers: StubHeaders,
 ): void {
@@ -386,6 +388,10 @@ function handleStubMessage(
   }
   if (!message || message.id === undefined) {
     res.writeHead(202, headers).end();
+    return;
+  }
+  if (message.method === undefined) {
+    replyStubError(res, headers, message.id, { code: -32601, message: 'Method not found' });
     return;
   }
   state.calls.push(message.method);

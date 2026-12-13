@@ -73,7 +73,7 @@ const TOKENS = Object.freeze({
   sub: 'legacy-sub-token-0007',
 });
 
-function legacyRows(tokens: Tokens, ruleId: number) {
+function legacyRows(tokens: Tokens, ruleId: number): Array<Record<string, string | number | null>> {
   return [
     {
       slug: 'legacy-rules',
@@ -156,10 +156,16 @@ async function openApp(dataDir: string) {
     app,
     db,
     async close() {
-      await app.close();
+      await app.close?.();
       db.close();
     },
   };
+}
+
+function listItem(bySlug: Map<string, AggregateListItem>, slug: string): AggregateListItem {
+  const item = bySlug.get(slug);
+  assert.ok(item);
+  return item;
 }
 
 function keyRows(db: Db, aggregateId: number) {
@@ -331,14 +337,14 @@ test('M-03 列表只给掩码与计数；旧列不通过接口返回', async (t)
     const bySlug = new Map<string, AggregateListItem>(
       body.data.map((item: AggregateListItem) => [item.slug, item]),
     );
-    assert.equal(bySlug.get('legacy-rules').keyCount, 1);
-    assert.equal(bySlug.get('legacy-rules').enabledKeyCount, 1);
-    assert.equal(bySlug.get('legacy-open').keyCount, 0);
-    assert.equal(bySlug.get('legacy-open').enabledKeyCount, 0);
+    assert.equal(listItem(bySlug, 'legacy-rules').keyCount, 1);
+    assert.equal(listItem(bySlug, 'legacy-rules').enabledKeyCount, 1);
+    assert.equal(listItem(bySlug, 'legacy-open').keyCount, 0);
+    assert.equal(listItem(bySlug, 'legacy-open').enabledKeyCount, 0);
 
     const keys = await opened.app.inject({
       method: 'GET',
-      url: `/api/v1/aggregates/${bySlug.get('legacy-rules').id}/keys`,
+      url: `/api/v1/aggregates/${listItem(bySlug, 'legacy-rules').id}/keys`,
       headers: { cookie },
     });
     const keysBody = JSON.parse(keys.payload);

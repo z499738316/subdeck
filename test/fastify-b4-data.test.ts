@@ -83,6 +83,13 @@ function columns(db: Database, table: string) {
   );
 }
 
+// 批次 10j：单行查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(db: Database, sql: string, ...params: Array<string | number>) {
+  const row = db.prepare(sql).get(...params);
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
+}
+
 function assertBaseline(db: Database) {
   const tables = tableNames(db);
   assert.equal(tables.length, 56, tables.join(','));
@@ -131,7 +138,7 @@ function assertBaseline(db: Database) {
   assert.ok(columns(db, 'host_samples').includes('received_ms'));
   assert.ok(columns(db, 'host_install_links').includes('used_ms'));
   assert.ok(columns(db, 'service_heartbeats').includes('checked_at'));
-  const integrity = db.prepare('PRAGMA integrity_check').get();
+  const integrity = requireRow(db, 'PRAGMA integrity_check');
   assert.equal(Object.values(integrity)[0], 'ok');
 }
 
@@ -151,14 +158,14 @@ function migrateFixture(fixture: Fixture, target: string) {
 }
 
 function assertMigratedRows(db: Database, fixture: Fixture) {
-  const host = db.prepare('SELECT * FROM hosts WHERE id = 1').get();
+  const host = requireRow(db, 'SELECT * FROM hosts WHERE id = 1');
   assert.equal(host.name, 'Fixture Host');
   assert.equal(host.auto_update, 1);
   assert.equal(
     decryptCiphertext(fixture.key, host.token_cipher as string),
     'fixture-host-token-sentinel',
   );
-  const monitor = db.prepare('SELECT * FROM service_monitors WHERE id = 1').get();
+  const monitor = requireRow(db, 'SELECT * FROM service_monitors WHERE id = 1');
   assert.equal(monitor.status, 'up');
   assert.equal(
     decryptCiphertext(fixture.key, monitor.target_cipher as string),
@@ -171,7 +178,7 @@ function assertMigratedRows(db: Database, fixture: Fixture) {
   assert.equal(
     decryptCiphertext(
       fixture.key,
-      db.prepare("SELECT value FROM settings WHERE key = 'monitor_status_page_token_cipher'").get()
+      requireRow(db, "SELECT value FROM settings WHERE key = 'monitor_status_page_token_cipher'")
         .value as string,
     ),
     'fixture-status-page-token',
@@ -246,7 +253,7 @@ test('2.10.2 夹具迁移：资产保留、派生表重置、B4 API 可读且可
     assert.equal(tableCount(db, 'service_heartbeats'), 0);
     assert.equal(sha256File(fixture.dbPath), sourceSha, '迁移源库 SHA 不得变化');
   } finally {
-    if (app) await app.close();
+    if (app) await app.close?.();
     try {
       db?.close();
     } catch {
@@ -271,7 +278,7 @@ async function assertPoisonIsolation(alpha: B4Context, poison: string) {
   }
   assert.equal(fs.readdirSync(poison).length, 0, 'poison DATA_DIR 不得被创建文件');
   assert.equal(
-    Number(alpha.db.prepare("SELECT COUNT(*) AS n FROM hosts WHERE name = 'alpha-host-2'").get().n),
+    Number(requireRow(alpha.db, "SELECT COUNT(*) AS n FROM hosts WHERE name = 'alpha-host-2'").n),
     1,
     '写入必须落在注入的 alpha 库',
   );
@@ -293,7 +300,7 @@ test('双 DATA_DIR：数据、短链、限流桶互不共享；poison DATA_DIR �
   assert.equal(created.name, 'alpha-host');
   assert.deepEqual(json(await bravo.request('GET', '/api/v1/hosts')).data, []);
   assert.equal(
-    Number(bravo.db.prepare('SELECT COUNT(*) AS n FROM hosts').get().n),
+    Number(requireRow(bravo.db, 'SELECT COUNT(*) AS n FROM hosts').n),
     0,
     'A 写入不得进入 B',
   );
@@ -493,6 +500,7 @@ test('B4 import 图 0 命中旧 db/crypto/paths/logs/auth/通知/旧 HTTP/旧监
   const unresolved = [];
   while (queue.length) {
     const file = queue.shift();
+    assert.ok(file, 'import 队列为空');
     const rel = path.relative(ROOT, file).split(path.sep).join('/');
     if (seen.has(rel)) continue;
     seen.add(rel);

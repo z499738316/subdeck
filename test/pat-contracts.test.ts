@@ -85,7 +85,7 @@ test('路由 manifest：PAT 路由全部受保护、无 csrf:false/accessLog', a
   const result = initDb({ dataDir });
   const app = (await buildApp({ db: result.db, dataDir })) as AppWithInject;
   t.after(async () => {
-    await app.close();
+    await app.close?.();
     result.db.close();
     fs.rmSync(dataDir, { recursive: true, force: true });
   });

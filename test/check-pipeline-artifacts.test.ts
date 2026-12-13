@@ -72,6 +72,11 @@ function run(root: string, args: string[]) {
   return { status: result.status, stdout: result.stdout, stderr: result.stderr, payload };
 }
 
+function payloadOf(value: ArtifactPayload | null): ArtifactPayload {
+  assert.ok(value, '--json 运行时必须返回 payload');
+  return value;
+}
+
 function assertFindingShape(finding: ArtifactFinding) {
   assert.ok(['FAIL', 'WARN'].includes(finding.level));
   assert.ok(['product', 'ui', 'dev', 'test', 'deploy'].includes(finding.stage));
@@ -92,9 +97,9 @@ test('01 无 AC 编号：FAIL stage=product ac=null fix 非空，strict 退出 1
   });
   const { status, payload } = run(root, ['--task', 'case', '--stage', 'dev', '--strict', '--json']);
   assert.equal(status, 1);
-  assert.equal(payload.fails, 1);
-  assert.equal(payload.warns, 0);
-  const [finding] = payload.findings;
+  assert.equal(payloadOf(payload).fails, 1);
+  assert.equal(payloadOf(payload).warns, 0);
+  const [finding] = payloadOf(payload).findings;
   assertFindingShape(finding);
   assert.equal(finding.level, 'FAIL');
   assert.equal(finding.stage, 'product');
@@ -111,10 +116,10 @@ test('03 缺覆盖对照章节或未提及 AC：FAIL stage=dev，后者带 ac=2'
   });
   const a = run(noTable, ['--task', 'case', '--stage', 'dev', '--strict', '--json']);
   assert.equal(a.status, 1);
-  assert.equal(a.payload.fails, 1);
-  assert.equal(a.payload.findings[0].stage, 'dev');
-  assert.equal(a.payload.findings[0].file, '03-dev.md');
-  assert.match(a.payload.findings[0].message, /AC 覆盖对照/);
+  assert.equal(payloadOf(a.payload).fails, 1);
+  assert.equal(payloadOf(a.payload).findings[0].stage, 'dev');
+  assert.equal(payloadOf(a.payload).findings[0].file, '03-dev.md');
+  assert.match(payloadOf(a.payload).findings[0].message, /AC 覆盖对照/);
 
   const missing = makeRoot(t);
   makeTask(missing, 'case', {
@@ -124,10 +129,10 @@ test('03 缺覆盖对照章节或未提及 AC：FAIL stage=dev，后者带 ac=2'
   });
   const b = run(missing, ['--task', 'case', '--stage', 'dev', '--strict', '--json']);
   assert.equal(b.status, 1);
-  assert.equal(b.payload.fails, 1);
-  assert.equal(b.payload.findings[0].stage, 'dev');
-  assert.equal(b.payload.findings[0].ac, 2);
-  assertFindingShape(b.payload.findings[0]);
+  assert.equal(payloadOf(b.payload).fails, 1);
+  assert.equal(payloadOf(b.payload).findings[0].stage, 'dev');
+  assert.equal(payloadOf(b.payload).findings[0].ac, 2);
+  assertFindingShape(payloadOf(b.payload).findings[0]);
 });
 
 test('04 未提及 AC → FAIL；提及但同行无结论 → WARN 且 strict 不阻断', (t) => {
@@ -139,9 +144,9 @@ test('04 未提及 AC → FAIL；提及但同行无结论 → WARN 且 strict �
   });
   const a = run(missing, ['--task', 'case', '--stage', 'test', '--strict', '--json']);
   assert.equal(a.status, 1);
-  assert.equal(a.payload.fails, 1);
-  assert.equal(a.payload.findings[0].stage, 'test');
-  assert.equal(a.payload.findings[0].ac, 2);
+  assert.equal(payloadOf(a.payload).fails, 1);
+  assert.equal(payloadOf(a.payload).findings[0].stage, 'test');
+  assert.equal(payloadOf(a.payload).findings[0].ac, 2);
 
   const noConclusion = makeRoot(t);
   makeTask(noConclusion, 'case', {
@@ -151,11 +156,11 @@ test('04 未提及 AC → FAIL；提及但同行无结论 → WARN 且 strict �
   });
   const b = run(noConclusion, ['--task', 'case', '--stage', 'test', '--strict', '--json']);
   assert.equal(b.status, 0);
-  assert.equal(b.payload.fails, 0);
-  assert.equal(b.payload.warns, 1);
-  assert.equal(b.payload.findings[0].level, 'WARN');
-  assert.equal(b.payload.findings[0].stage, 'test');
-  assert.equal(b.payload.findings[0].ac, 2);
+  assert.equal(payloadOf(b.payload).fails, 0);
+  assert.equal(payloadOf(b.payload).warns, 1);
+  assert.equal(payloadOf(b.payload).findings[0].level, 'WARN');
+  assert.equal(payloadOf(b.payload).findings[0].stage, 'test');
+  assert.equal(payloadOf(b.payload).findings[0].ac, 2);
 });
 
 test('02-ui 仅在 UI 非 skipped/pending 且缺失时 FAIL', (t) => {
@@ -173,7 +178,7 @@ test('02-ui 仅在 UI 非 skipped/pending 且缺失时 FAIL', (t) => {
     });
     const result = run(root, ['--task', 'case', '--stage', 'dev', '--strict', '--json']);
     assert.equal(result.status, expected === 1 ? 1 : 0, status);
-    const uiFindings = result.payload.findings.filter((f) => f.file === '02-ui.md');
+    const uiFindings = payloadOf(result.payload).findings.filter((f) => f.file === '02-ui.md');
     assert.equal(uiFindings.length, expected, status);
     if (expected) {
       assert.equal(uiFindings[0].level, 'FAIL');
@@ -192,8 +197,8 @@ test('05 缺失在任何 deploy 状态都 FAIL；release 缺回滚逐项 FAIL', 
     });
     const result = run(root, ['--task', 'case', '--stage', 'deploy', '--strict', '--json']);
     assert.equal(result.status, 1, status);
-    assert.equal(result.payload.fails, 1, status);
-    const [finding] = result.payload.findings;
+    assert.equal(payloadOf(result.payload).fails, 1, status);
+    const [finding] = payloadOf(result.payload).findings;
     assert.equal(finding.level, 'FAIL');
     assert.equal(finding.stage, 'deploy');
     assert.equal(finding.file, '05-deploy.md');
@@ -208,8 +213,8 @@ test('05 缺失在任何 deploy 状态都 FAIL；release 缺回滚逐项 FAIL', 
   });
   const result = run(root, ['--task', 'case', '--stage', 'deploy', '--strict', '--json']);
   assert.equal(result.status, 1);
-  assert.equal(result.payload.fails, 1);
-  assert.match(result.payload.findings[0].message, /回滚/);
+  assert.equal(payloadOf(result.payload).fails, 1);
+  assert.match(payloadOf(result.payload).findings[0].message, /回滚/);
 });
 
 test('deploy skipped 的 05：缺跳过原因/回滚/不兼容变更 FAIL，缺备份/冒烟/digest 仅 WARN', (t) => {
@@ -221,8 +226,8 @@ test('deploy skipped 的 05：缺跳过原因/回滚/不兼容变更 FAIL，缺�
   });
   const a = run(noReason, ['--task', 'case', '--stage', 'deploy', '--strict', '--json']);
   assert.equal(a.status, 1);
-  assert.equal(a.payload.fails, 1);
-  assert.match(a.payload.findings[0].message, /跳过原因/);
+  assert.equal(payloadOf(a.payload).fails, 1);
+  assert.match(payloadOf(a.payload).findings[0].message, /跳过原因/);
 
   const warnOnly = makeRoot(t);
   makeTask(warnOnly, 'case', {
@@ -232,10 +237,12 @@ test('deploy skipped 的 05：缺跳过原因/回滚/不兼容变更 FAIL，缺�
   });
   const b = run(warnOnly, ['--task', 'case', '--stage', 'deploy', '--strict', '--json']);
   assert.equal(b.status, 0);
-  assert.equal(b.payload.fails, 0);
-  assert.equal(b.payload.warns, 3);
+  assert.equal(payloadOf(b.payload).fails, 0);
+  assert.equal(payloadOf(b.payload).warns, 3);
   assert.deepEqual(
-    b.payload.findings.map((f) => f.message).sort(),
+    payloadOf(b.payload)
+      .findings.map((f) => f.message)
+      .sort(),
     ['缺少「备份」相关内容', '缺少「冒烟」相关内容', '缺少「镜像 digest」相关内容'].sort(),
   );
 
@@ -247,8 +254,8 @@ test('deploy skipped 的 05：缺跳过原因/回滚/不兼容变更 FAIL，缺�
   });
   const c = run(full, ['--task', 'case', '--stage', 'deploy', '--strict', '--json']);
   assert.equal(c.status, 0);
-  assert.equal(c.payload.fails, 0);
-  assert.equal(c.payload.warns, 0);
+  assert.equal(payloadOf(c.payload).fails, 0);
+  assert.equal(payloadOf(c.payload).warns, 0);
 });
 
 test('JSON 旧字段保留、人读含 stage/AC/修复、退出码契约不变', (t) => {
@@ -262,11 +269,11 @@ test('JSON 旧字段保留、人读含 stage/AC/修复、退出码契约不变',
   const json = run(root, ['--task', 'case', '--stage', 'dev', '--strict', '--json']);
   assert.deepEqual(
     ['task', 'stage', 'strict', 'fails', 'warns', 'findings'].filter(
-      (key) => !Object.hasOwn(json.payload, key),
+      (key) => !Object.hasOwn(payloadOf(json.payload), key),
     ),
     [],
   );
-  for (const finding of json.payload.findings) {
+  for (const finding of payloadOf(json.payload).findings) {
     for (const key of ['level', 'file', 'message', 'stage', 'fix', 'ac']) {
       assert.ok(Object.hasOwn(finding, key), key);
     }
@@ -281,7 +288,7 @@ test('JSON 旧字段保留、人读含 stage/AC/修复、退出码契约不变',
 
   const nonStrict = run(root, ['--task', 'case', '--stage', 'dev', '--json']);
   assert.equal(nonStrict.status, 0);
-  assert.equal(nonStrict.payload.fails, 1);
+  assert.equal(payloadOf(nonStrict.payload).fails, 1);
 
   const badStage = run(root, ['--task', 'case', '--stage', 'bogus']);
   assert.equal(badStage.status, 2);

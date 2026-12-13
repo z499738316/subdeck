@@ -132,9 +132,9 @@ function seedStubChannel(db: Db, crypto: StubCrypto) {
     NOW,
     NOW,
   );
-  return Number(
-    db.prepare('SELECT id FROM notification_channels ORDER BY id DESC LIMIT 1').get().id,
-  );
+  const row = db.prepare('SELECT id FROM notification_channels ORDER BY id DESC LIMIT 1').get();
+  assert.ok(row);
+  return Number(row.id);
 }
 
 async function setupInjected(t: TestContext, overrides: StubOverrides = {}) {
@@ -173,7 +173,7 @@ async function setupInjected(t: TestContext, overrides: StubOverrides = {}) {
   t.after(async () => {
     if (savedDataDir === undefined) delete process.env.DATA_DIR;
     else process.env.DATA_DIR = savedDataDir;
-    await app.close();
+    if (app.close) await app.close();
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
     fs.rmSync(poison, { recursive: true, force: true });
@@ -204,10 +204,11 @@ test('注入 seam：db/authService/crypto 全链路生效', async (t) => {
     body: { name: 'Seam Resource', kind: 'rules', content: 'DOMAIN,seam.example.test,PROXY' },
   });
   assert.equal(created.statusCode, 201, created.payload);
-  assert.equal(
-    Number(db.prepare("SELECT COUNT(*) AS n FROM resources WHERE name = 'Seam Resource'").get().n),
-    1,
-  );
+  const createdRow = db
+    .prepare("SELECT COUNT(*) AS n FROM resources WHERE name = 'Seam Resource'")
+    .get();
+  assert.ok(createdRow);
+  assert.equal(Number(createdRow.n), 1);
   assert.deepEqual(fs.readdirSync(poison), []);
   assert.equal(fs.existsSync(path.join(dir, 'secret.key')), false);
 
@@ -218,6 +219,7 @@ test('注入 seam：db/authService/crypto 全链路生效', async (t) => {
   const keyRow = db
     .prepare('SELECT key_cipher FROM ai_upstream_keys WHERE resource_id = ?')
     .get(aiId) as { key_cipher: string } | undefined;
+  assert.ok(keyRow);
   assert.match(keyRow.key_cipher, /^stub-cipher\./);
   const beforeReveal = calls.decrypt;
   const revealed = await request('POST', `/api/v1/resources/${aiId}/secrets/ai-key/reveal`);
@@ -229,6 +231,7 @@ test('注入 seam：db/authService/crypto 全链路生效', async (t) => {
   const audit = db
     .prepare("SELECT username FROM audit_logs WHERE action = 'resource.create' ORDER BY id LIMIT 1")
     .get();
+  assert.ok(audit);
   assert.equal(audit.username, 'stub-admin');
   assert.ok(calls.getAdminUsername > 0);
 });

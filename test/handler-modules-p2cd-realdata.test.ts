@@ -36,7 +36,7 @@ type Counts = {
   [key: string]: number;
 };
 
-type InitialCounts = Counts & { visibleAggregates?: number };
+type InitialCounts = Counts & { visibleAggregates: number };
 
 type Isolation = {
   resources: { updated: number; autoUpdateEnabledAfter: number };
@@ -63,16 +63,16 @@ type ApiItem = { id: number };
 
 type ApiBody = {
   error?: { code?: string };
-  page?: number;
-  pageSize?: number;
-  total?: number;
-  items?: ApiItem[];
-  hasMore?: boolean;
-  resource?: { id?: number; slug?: string; kind?: string };
-  aggregate?: { id?: number; revision?: number; enabled?: boolean; config?: { final?: string } };
-  tokensMasked?: boolean;
-  from?: { id?: number };
-  to?: { id?: number };
+  page: number;
+  pageSize: number;
+  total: number;
+  items: ApiItem[];
+  hasMore: boolean;
+  resource: { id: number; slug: string; kind: string };
+  aggregate: { id: number; revision: number; enabled: boolean; config: { final: string } };
+  tokensMasked: boolean;
+  from: { id: number };
+  to: { id: number };
 };
 
 type ApiResponse = {
@@ -107,12 +107,27 @@ const masterDir = realtestDirFromEnv();
 const skip = masterDir ? false : `${REALTEST_DIR_ENV} 未设置（测试阶段必须设置并 0 skip）`;
 const prefix = `p2cd-${crypto.randomBytes(4).toString('hex')}-`;
 
-let real: RealCopy = null;
-let instance: RealInstance = null;
-let initial: InitialCounts = null;
+let real: RealCopy | null = null;
+let instance: RealInstance | null = null;
+let initial: InitialCounts | null = null;
 let tempDataDir = '';
 const createdResources = new Set();
 const createdAggregates = new Set();
+
+function requireReal(): RealCopy {
+  assert.ok(real, '真库副本必须已启动');
+  return real;
+}
+
+function requireInstance(): RealInstance {
+  assert.ok(instance, '实例必须已启动');
+  return instance;
+}
+
+function requireInitial(): InitialCounts {
+  assert.ok(initial, '基线计数必须已采集');
+  return initial;
+}
 
 function summarize(label: string, result: ApiResponse) {
   const code = result?.body?.error?.code;
@@ -156,11 +171,12 @@ function expectSameRealValue(actual: unknown, expected: unknown, label: string) 
 
 function dbCounts(): Counts {
   const count = (table: string) =>
-    Number(instance.query.get(`SELECT COUNT(*) AS n FROM ${table}`).n);
+    Number(requireInstance().query.get(`SELECT COUNT(*) AS n FROM ${table}`).n);
   return {
     resources: count('resources'),
     visibleResources: Number(
-      instance.query.get('SELECT COUNT(*) AS n FROM resources WHERE merged_into IS NULL').n,
+      requireInstance().query.get('SELECT COUNT(*) AS n FROM resources WHERE merged_into IS NULL')
+        .n,
     ),
     aggregates: count('aggregates'),
     resourceVersions: count('resource_versions'),
@@ -171,39 +187,42 @@ function dbCounts(): Counts {
 
 function expectBaseline(counts: Counts, label = '基线') {
   for (const [key, value] of Object.entries(counts)) {
-    assert.equal(initial[key], value, `${label} ${key}`);
+    assert.equal(requireInitial()[key], value, `${label} ${key}`);
   }
 }
 
 function prefixLeftovers(): { resources: number; aggregates: number } {
   return {
     resources: Number(
-      instance.query.get('SELECT COUNT(*) AS n FROM resources WHERE slug LIKE ?', [`${prefix}%`]).n,
+      requireInstance().query.get('SELECT COUNT(*) AS n FROM resources WHERE slug LIKE ?', [
+        `${prefix}%`,
+      ]).n,
     ),
     aggregates: Number(
-      instance.query.get('SELECT COUNT(*) AS n FROM aggregates WHERE slug LIKE ?', [`${prefix}%`])
-        .n,
+      requireInstance().query.get('SELECT COUNT(*) AS n FROM aggregates WHERE slug LIKE ?', [
+        `${prefix}%`,
+      ]).n,
     ),
   };
 }
 
 function rowFingerprint(id: number) {
-  const row = instance.query.get('SELECT * FROM resources WHERE id = ?', [id]);
+  const row = requireInstance().query.get('SELECT * FROM resources WHERE id = ?', [id]);
   assert.ok(row, '真实资源行必须存在');
   return crypto.createHash('sha256').update(JSON.stringify(row)).digest('hex');
 }
 
 async function deleteCreatedObjects(): Promise<void> {
   for (const id of [...createdAggregates]) {
-    const exists = instance.query.get('SELECT id FROM aggregates WHERE id = ?', [id]);
+    const exists = requireInstance().query.get('SELECT id FROM aggregates WHERE id = ?', [id]);
     if (!exists) continue;
-    await instance.request(`/api/aggregates/${id}`, { method: 'DELETE' });
+    await requireInstance().request(`/api/aggregates/${id}`, { method: 'DELETE' });
     createdAggregates.delete(id);
   }
   for (const id of [...createdResources]) {
-    const exists = instance.query.get('SELECT id FROM resources WHERE id = ?', [id]);
+    const exists = requireInstance().query.get('SELECT id FROM resources WHERE id = ?', [id]);
     if (!exists) continue;
-    await instance.request(`/api/resources/${id}`, { method: 'DELETE' });
+    await requireInstance().request(`/api/resources/${id}`, { method: 'DELETE' });
     createdResources.delete(id);
   }
 }
@@ -212,21 +231,22 @@ before(async () => {
   if (!masterDir) return;
   real = (await startRealCopyInstance()) as RealCopy;
   assert.ok(real, '设置环境变量后必须能启动真库副本');
-  instance = real.instance;
-  initial = { ...real.initialCounts };
-  tempDataDir = instance.dataDir;
+  instance = requireReal().instance;
+  const counts = { ...requireReal().initialCounts, visibleAggregates: 0 };
+  tempDataDir = requireInstance().dataDir;
   // 2.6.0 启动迁移：旧聚合 8 → 自动单资源聚合后 17；同 base URL 的 AI 资源合并为 1 个集群；
   // settings 写入 publish_conversion_v1 与 ai_base_url_merge_v1 各 1 行。隔离/CRUD 基线必须
-  // 取迁移后的实库计数（母本预迁移形状由 real.initialCounts 断言）。
-  Object.assign(initial, {
+  // 取迁移后的实库计数（母本预迁移形状由 requireReal().initialCounts 断言）。
+  Object.assign(counts, {
     resources: dbCounts().resources,
     visibleResources: dbCounts().visibleResources,
     aggregates: dbCounts().aggregates,
     visibleAggregates: Number(
-      instance.query.get('SELECT COUNT(*) AS n FROM aggregates WHERE hidden = 0').n,
+      requireInstance().query.get('SELECT COUNT(*) AS n FROM aggregates WHERE hidden = 0').n,
     ),
     settings: dbCounts().settings,
   });
+  initial = counts;
 });
 
 after(async () => {
@@ -237,38 +257,41 @@ after(async () => {
     assert.equal(left.resources, 0, '前缀资源零残留');
     assert.equal(left.aggregates, 0, '前缀聚合零残留');
   } finally {
-    const disposeEvidence = await real.dispose();
+    const disposeEvidence = await requireReal().dispose();
     console.error(`真库副本 dispose 证据：netAttempts=${disposeEvidence.netAttempts}`);
     assert.equal(disposeEvidence.netAttempts, 0, '真库副本不得出现被阻断的网络尝试');
     assert.equal(fs.existsSync(tempDataDir), false, '临时 DATA_DIR 必须删除');
     assert.deepEqual(
-      real.snapshotMaster(),
-      real.masterBefore,
+      requireReal().snapshotMaster(),
+      requireReal().masterBefore,
       'master DB/key SHA256、bytes、mtime 必须不变',
     );
   }
 });
 
 test('真库基线分布与 master 只读约束', { skip }, () => {
-  assert.equal(real.masterDir, masterDir);
-  assertExpectedMaster(real.masterBefore);
+  assert.equal(requireReal().masterDir, masterDir);
+  assertExpectedMaster(requireReal().masterBefore);
   assert.match(
-    real.masterBefore.keySha256,
+    requireReal().masterBefore.keySha256,
     /^[0-9a-f]{64}$/,
     'secret.key 必须提供流式 SHA256 证据（不输出值）',
   );
-  assert.equal(real.masterBefore.keyBytes, 32);
-  assert.ok(real.adminUsername.length >= 3, '管理员用户名必须从临时 DB 读取');
+  assert.equal(requireReal().masterBefore.keyBytes, 32);
+  assert.ok(requireReal().adminUsername.length >= 3, '管理员用户名必须从临时 DB 读取');
 
   const counts = dbCounts();
   const autoSingle = Number(
-    instance.query.get("SELECT COUNT(*) AS n FROM aggregates WHERE name LIKE '% · 单资源'").n,
+    requireInstance().query.get("SELECT COUNT(*) AS n FROM aggregates WHERE name LIKE '% · 单资源'")
+      .n,
   );
   // 20 个旧资源 + 1 个 AI 集群（fixture 中 9 个同 base URL 的 AI 资源合并）；旧资源归档不删。
   assert.equal(counts.resources, 21);
   assert.equal(
     Number(
-      instance.query.get('SELECT COUNT(*) AS n FROM resources WHERE merged_into IS NOT NULL').n,
+      requireInstance().query.get(
+        'SELECT COUNT(*) AS n FROM resources WHERE merged_into IS NOT NULL',
+      ).n,
     ),
     9,
     '合并后归档的旧 AI 资源数',
@@ -277,24 +300,32 @@ test('真库基线分布与 master 只读约束', { skip }, () => {
   assert.equal(counts.aggregateVersions, 0);
   // 17 行设置 + 发布转换 marker + AI base URL 合并 marker（2.6.0 启动迁移各写 1 行）。
   assert.equal(counts.settings, 19);
-  assert.equal(real.initialCounts.aggregates, 8, '母本预迁移聚合数（fixture p0-2026-11-09）');
-  assert.equal(autoSingle, 9, '迁移自动创建的单资源聚合数（fixture 来源）');
-  assert.equal(counts.aggregates, real.initialCounts.aggregates + autoSingle);
-  assert.equal(initial.resources, 21);
-  assert.equal(initial.resourceVersions, 7);
-  assert.equal(initial.aggregateVersions, 0);
-  assert.equal(initial.settings, counts.settings);
-  assert.equal(initial.aggregates, counts.aggregates, '聚合基线必须取启动迁移后的实库计数');
-  assert.ok(initial.visibleAggregates <= initial.aggregates);
   assert.equal(
-    initial.visibleAggregates,
-    Number(instance.query.get('SELECT COUNT(*) AS n FROM aggregates WHERE hidden = 0').n),
+    requireReal().initialCounts.aggregates,
+    8,
+    '母本预迁移聚合数（fixture p0-2026-11-09）',
+  );
+  assert.equal(autoSingle, 9, '迁移自动创建的单资源聚合数（fixture 来源）');
+  assert.equal(counts.aggregates, requireReal().initialCounts.aggregates + autoSingle);
+  assert.equal(requireInitial().resources, 21);
+  assert.equal(requireInitial().resourceVersions, 7);
+  assert.equal(requireInitial().aggregateVersions, 0);
+  assert.equal(requireInitial().settings, counts.settings);
+  assert.equal(
+    requireInitial().aggregates,
+    counts.aggregates,
+    '聚合基线必须取启动迁移后的实库计数',
+  );
+  assert.ok(requireInitial().visibleAggregates <= requireInitial().aggregates);
+  assert.equal(
+    requireInitial().visibleAggregates,
+    Number(requireInstance().query.get('SELECT COUNT(*) AS n FROM aggregates WHERE hidden = 0').n),
     'visibleAggregates 与临时库 hidden=0 计数一致',
   );
 });
 
 test('真库副本启动前已关闭资源自动同步与通知渠道', { skip }, (t) => {
-  const { isolation } = real;
+  const { isolation } = requireReal();
   assert.equal(
     isolation.resources.autoUpdateEnabledAfter,
     0,
@@ -310,7 +341,7 @@ test('真库副本启动前已关闭资源自动同步与通知渠道', { skip }
   assert.equal(isolation.familyServices.writes, 0, 'family_services 只记录计数，不做写入');
   assert.equal(
     dbCounts().settings,
-    initial.settings,
+    requireInitial().settings,
     'settings 行数保持启动迁移后基线（隔离写不得新增/修改 settings 行）',
   );
   t.diagnostic(
@@ -321,23 +352,24 @@ test('真库副本启动前已关闭资源自动同步与通知渠道', { skip }
 });
 
 async function expectResourceDetail(row: QueryRow): Promise<void> {
-  const detail = await instance.request(`/api/resources/${row.id}`);
+  const detail = await requireInstance().request(`/api/resources/${row.id}`);
   expectJson(detail, 200, 'GET /api/resources/:id');
   assert.equal(detail.body.resource.id, row.id);
   expectSameRealValue(detail.body.resource.slug, row.slug, '资源详情 slug 不一致：/resource/slug');
   expectSameRealValue(detail.body.resource.kind, row.kind, '资源详情 kind 不一致：/resource/kind');
 }
 
-async function expectResourceVersionPagination(row: QueryRow): Promise<ApiItem[]> {
+async function expectResourceVersionPagination(row: QueryRow): Promise<ApiItem[] | null> {
   const total = Number(
-    instance.query.get('SELECT COUNT(*) AS n FROM resource_versions WHERE resource_id = ?', [
-      row.id,
-    ]).n,
+    requireInstance().query.get(
+      'SELECT COUNT(*) AS n FROM resource_versions WHERE resource_id = ?',
+      [row.id],
+    ).n,
   );
   const pages = Math.ceil(total / 2);
-  let firstPageItems = null;
+  let firstPageItems: ApiItem[] | null = null;
   for (let page = 1; page <= pages; page += 1) {
-    const result = await instance.request(
+    const result = await requireInstance().request(
       `/api/resources/${row.id}/versions?pageSize=2&page=${page}`,
     );
     expectJson(result, 200, 'GET /api/resources/:id/versions');
@@ -348,25 +380,27 @@ async function expectResourceVersionPagination(row: QueryRow): Promise<ApiItem[]
     assert.equal(result.body.hasMore, page * 2 < total);
     if (total >= 2 && page === 1) firstPageItems = result.body.items;
   }
-  const beyond = await instance.request(
+  const beyond = await requireInstance().request(
     `/api/resources/${row.id}/versions?pageSize=2&page=${pages + 1}`,
   );
   expectJson(beyond, 200, 'GET /api/resources/:id/versions 越界页');
   assert.deepEqual(beyond.body.items, []);
   assert.equal(beyond.body.hasMore, false);
-  const invalid = await instance.request(`/api/resources/${row.id}/versions?pageSize=0`);
+  const invalid = await requireInstance().request(`/api/resources/${row.id}/versions?pageSize=0`);
   expectStatus(invalid, 400, 'GET /api/resources/:id/versions 非法分页');
   return firstPageItems;
 }
 
 test('21 个真实资源（含归档）逐个详情一致，列表只含未归档资源', { skip }, async () => {
-  const rows = instance.query.all('SELECT id, slug, name, kind FROM resources ORDER BY id');
+  const rows = requireInstance().query.all(
+    'SELECT id, slug, name, kind FROM resources ORDER BY id',
+  );
   assert.equal(rows.length, 21);
-  const visible = instance.query.all(
+  const visible = requireInstance().query.all(
     'SELECT id, slug, name, kind FROM resources WHERE merged_into IS NULL ORDER BY id',
   );
   assert.equal(visible.length, 12);
-  const list = await instance.request('/api/resources');
+  const list = await requireInstance().request('/api/resources');
   expectJson(list, 200, 'GET /api/resources');
   const listed = list.body.items.map((item) => item.id).sort((a, b) => a - b);
   assert.deepEqual(
@@ -385,7 +419,7 @@ test('21 个真实资源（含归档）逐个详情一致，列表只含未归�
   assert.ok(diffProbe, '至少一个真实资源必须有 >=2 个版本');
   const newer = diffProbe.items[0];
   const older = diffProbe.items[1];
-  const diff = await instance.request(
+  const diff = await requireInstance().request(
     `/api/resources/${diffProbe.id}/versions/diff?from=${older.id}&to=${newer.id}`,
   );
   expectJson(diff, 200, 'GET /api/resources/:id/versions/diff');
@@ -394,14 +428,14 @@ test('21 个真实资源（含归档）逐个详情一致，列表只含未归�
 });
 
 test('复制真实资源后列表 13、版本 +1，删除后 12/7 且真实行不变', { skip }, async () => {
-  const row = instance.query.get(
+  const row = requireInstance().query.get(
     "SELECT id, kind FROM resources WHERE kind = 'rules' ORDER BY id LIMIT 1",
   );
   assert.ok(row, '真库需至少一个 rules 资源用于复制');
   const fingerprint = rowFingerprint(row.id);
   const versionsBefore = dbCounts().resourceVersions;
 
-  const duplicated = await instance.request(`/api/resources/${row.id}/duplicate`, {
+  const duplicated = await requireInstance().request(`/api/resources/${row.id}/duplicate`, {
     method: 'POST',
   });
   expectJson(duplicated, 201, 'POST /api/resources/:id/duplicate');
@@ -414,19 +448,19 @@ test('复制真实资源后列表 13、版本 +1，删除后 12/7 且真实行�
     '复制体 kind 不一致：/resource/kind',
   );
 
-  const listAfter = await instance.request('/api/resources');
+  const listAfter = await requireInstance().request('/api/resources');
   expectJson(listAfter, 200, 'GET /api/resources 复制后');
   assert.equal(listAfter.body.items.length, 13);
   assert.equal(dbCounts().resourceVersions, versionsBefore + 1);
 
-  const readCopy = await instance.request(`/api/resources/${copyId}`);
+  const readCopy = await requireInstance().request(`/api/resources/${copyId}`);
   expectJson(readCopy, 200, 'GET /api/resources/:id 复制体');
 
-  const deleted = await instance.request(`/api/resources/${copyId}`, { method: 'DELETE' });
+  const deleted = await requireInstance().request(`/api/resources/${copyId}`, { method: 'DELETE' });
   expectJson(deleted, 200, 'DELETE /api/resources/:id 复制体');
   createdResources.delete(copyId);
 
-  const listRestored = await instance.request('/api/resources');
+  const listRestored = await requireInstance().request('/api/resources');
   expectJson(listRestored, 200, 'GET /api/resources 删除复制体后');
   assert.equal(listRestored.body.items.length, 12);
   assert.equal(dbCounts().resourceVersions, versionsBefore);
@@ -434,25 +468,25 @@ test('复制真实资源后列表 13、版本 +1，删除后 12/7 且真实行�
 });
 
 test('聚合列表排除 hidden、详情按 ID 可读；无 profile 时记录限制', { skip }, async (t) => {
-  const rows = instance.query.all(
+  const rows = requireInstance().query.all(
     'SELECT id, name, hidden, kind, config FROM aggregates ORDER BY id',
   );
   // 2.6.0 启动迁移：8 个旧聚合 + 9 个自动单资源聚合（见「真库基线分布」），不得丢失旧聚合。
   const autoSingle = rows.filter((row) => String(row.name).endsWith(' · 单资源')).length;
   assert.equal(autoSingle, 9, '自动单资源聚合数');
-  assert.equal(rows.length, real.initialCounts.aggregates + autoSingle);
+  assert.equal(rows.length, requireReal().initialCounts.aggregates + autoSingle);
   const visibleIds = rows.filter((row) => Number(row.hidden) === 0).map((row) => row.id);
 
-  const list = await instance.request('/api/aggregates');
+  const list = await requireInstance().request('/api/aggregates');
   expectJson(list, 200, 'GET /api/aggregates');
-  assert.equal(list.body.items.length, initial.visibleAggregates);
+  assert.equal(list.body.items.length, requireInitial().visibleAggregates);
   assert.deepEqual(
     list.body.items.map((item) => item.id).sort((a, b) => a - b),
     visibleIds.sort((a, b) => a - b),
   );
 
   for (const row of rows) {
-    const detail = await instance.request(`/api/aggregates/${row.id}`);
+    const detail = await requireInstance().request(`/api/aggregates/${row.id}`);
     expectJson(detail, 200, 'GET /api/aggregates/:id');
     assert.equal(detail.body.aggregate.id, row.id);
   }
@@ -473,16 +507,18 @@ test('聚合列表排除 hidden、详情按 ID 可读；无 profile 时记录限
     t.diagnostic('master profile 含真实订阅源：跳过预览抓取，避免访问外部地址');
     return;
   }
-  const preview = await instance.request(`/api/aggregates/${profile.id}/profile/preview`);
+  const preview = await requireInstance().request(`/api/aggregates/${profile.id}/profile/preview`);
   expectJson(preview, 200, 'GET /api/aggregates/:id/profile/preview');
   assert.equal(preview.body.tokensMasked, true);
-  const versions = await instance.request(`/api/aggregates/${profile.id}/profile/versions`);
+  const versions = await requireInstance().request(
+    `/api/aggregates/${profile.id}/profile/versions`,
+  );
   expectJson(versions, 200, 'GET /api/aggregates/:id/profile/versions');
   assert.equal(versions.body.total, 0);
 });
 
 async function createSyntheticResource(baseline: Counts): Promise<number> {
-  const resourceCreate = await instance.request('/api/resources', {
+  const resourceCreate = await requireInstance().request('/api/resources', {
     method: 'POST',
     body: {
       name: '合成规则资源',
@@ -506,7 +542,7 @@ async function createSyntheticRulesAggregate(
   resourceId: number,
   baseline: Counts,
 ): Promise<{ id: number; revision: number }> {
-  const aggregateCreate = await instance.request('/api/aggregates', {
+  const aggregateCreate = await requireInstance().request('/api/aggregates', {
     method: 'POST',
     body: {
       name: '合成规则聚合',
@@ -520,9 +556,9 @@ async function createSyntheticRulesAggregate(
   const aggregateId = aggregateCreate.body.aggregate.id;
   createdAggregates.add(aggregateId);
   assert.equal(dbCounts().aggregates, baseline.aggregates + 1);
-  const listAfterCreate = await instance.request('/api/aggregates');
+  const listAfterCreate = await requireInstance().request('/api/aggregates');
   expectJson(listAfterCreate, 200, 'GET /api/aggregates 创建后');
-  assert.equal(listAfterCreate.body.items.length, initial.visibleAggregates + 1);
+  assert.equal(listAfterCreate.body.items.length, requireInitial().visibleAggregates + 1);
   return { id: aggregateId, revision: aggregateCreate.body.aggregate.revision };
 }
 
@@ -532,20 +568,23 @@ async function updateTogglePreviewDeleteAggregate(
   baseline: Counts,
 ): Promise<void> {
   const aggregateId = aggregate.id;
-  const aggregateUpdate = await instance.request(`/api/aggregates/${aggregateId}`, {
+  const aggregateUpdate = await requireInstance().request(`/api/aggregates/${aggregateId}`, {
     method: 'PUT',
     body: { name: '合成规则聚合改', revision: aggregate.revision },
   });
   expectJson(aggregateUpdate, 200, 'PUT /api/aggregates/:id 合成规则聚合');
 
-  const aggregateToggle = await instance.request(`/api/aggregates/${aggregateId}/enabled`, {
-    method: 'PATCH',
-    body: { enabled: false, revision: aggregateUpdate.body.aggregate.revision },
-  });
+  const aggregateToggle = await requireInstance().request(
+    `/api/aggregates/${aggregateId}/enabled`,
+    {
+      method: 'PATCH',
+      body: { enabled: false, revision: aggregateUpdate.body.aggregate.revision },
+    },
+  );
   expectJson(aggregateToggle, 200, 'PATCH /api/aggregates/:id/enabled 合成规则聚合');
   assert.equal(aggregateToggle.body.aggregate.enabled, false);
 
-  const aggregatePreview = await instance.request('/api/aggregates/preview', {
+  const aggregatePreview = await requireInstance().request('/api/aggregates/preview', {
     method: 'POST',
     body: {
       name: '合成预览聚合',
@@ -557,22 +596,22 @@ async function updateTogglePreviewDeleteAggregate(
   });
   expectJson(aggregatePreview, 200, 'POST /api/aggregates/preview 合成规则聚合');
 
-  const aggregateDelete = await instance.request(`/api/aggregates/${aggregateId}`, {
+  const aggregateDelete = await requireInstance().request(`/api/aggregates/${aggregateId}`, {
     method: 'DELETE',
   });
   expectJson(aggregateDelete, 200, 'DELETE /api/aggregates/:id 合成规则聚合');
   createdAggregates.delete(aggregateId);
   assert.equal(dbCounts().aggregates, baseline.aggregates);
   assert.equal(
-    (await instance.request('/api/aggregates')).body.items.length,
-    initial.visibleAggregates,
+    (await requireInstance().request('/api/aggregates')).body.items.length,
+    requireInitial().visibleAggregates,
   );
 }
 
 async function createSyntheticProfile(
   resourceId: number,
 ): Promise<{ id: number; revision: number }> {
-  const profileCreate = await instance.request('/api/aggregates', {
+  const profileCreate = await requireInstance().request('/api/aggregates', {
     method: 'POST',
     body: {
       name: '合成整包配置',
@@ -598,11 +637,11 @@ async function readAndUpdateProfile(
   profileId: number,
   revision: number,
 ): Promise<number> {
-  const preview = await instance.request(`/api/aggregates/${profileId}/profile/preview`);
+  const preview = await requireInstance().request(`/api/aggregates/${profileId}/profile/preview`);
   expectJson(preview, 200, 'GET profile/preview');
   assert.equal(preview.body.tokensMasked, true);
 
-  const download = await instance.request(`/api/aggregates/${profileId}/profile/download`);
+  const download = await requireInstance().request(`/api/aggregates/${profileId}/profile/download`);
   expectStatus(download, 200, 'GET profile/download');
   assert.match(download.headers['content-type'], /^text\/yaml; charset=utf-8$/);
   assert.match(
@@ -617,11 +656,13 @@ async function readAndUpdateProfile(
   );
   assert.equal(download.text.includes(`${prefix}rules`), false, '下载内容不得出现资源直链/slug');
 
-  const versions1 = await instance.request(`/api/aggregates/${profileId}/profile/versions`);
+  const versions1 = await requireInstance().request(
+    `/api/aggregates/${profileId}/profile/versions`,
+  );
   expectJson(versions1, 200, 'GET profile/versions 初版');
   assert.equal(versions1.body.total, 1);
 
-  const profileUpdate = await instance.request(`/api/aggregates/${profileId}`, {
+  const profileUpdate = await requireInstance().request(`/api/aggregates/${profileId}`, {
     method: 'PUT',
     body: {
       revision,
@@ -643,25 +684,27 @@ async function restoreAndDeleteProfile(
   revision: number,
   baseline: Counts,
 ): Promise<void> {
-  const versions2 = await instance.request(`/api/aggregates/${profileId}/profile/versions`);
+  const versions2 = await requireInstance().request(
+    `/api/aggregates/${profileId}/profile/versions`,
+  );
   expectJson(versions2, 200, 'GET profile/versions 二版');
   assert.equal(versions2.body.total, 2);
   const newest = versions2.body.items[0];
   const oldest = versions2.body.items[1];
 
-  const diff = await instance.request(
+  const diff = await requireInstance().request(
     `/api/aggregates/${profileId}/profile/versions/diff?from=${oldest.id}&to=${newest.id}`,
   );
   expectJson(diff, 200, 'GET profile/versions/diff');
 
-  const restore = await instance.request(
+  const restore = await requireInstance().request(
     `/api/aggregates/${profileId}/profile/versions/${oldest.id}/restore`,
     { method: 'POST', body: { revision } },
   );
   expectJson(restore, 200, 'POST profile/versions/:version/restore');
   assert.equal(restore.body.aggregate.config.final, 'PROXY');
 
-  const profileDelete = await instance.request(`/api/aggregates/${profileId}`, {
+  const profileDelete = await requireInstance().request(`/api/aggregates/${profileId}`, {
     method: 'DELETE',
   });
   expectJson(profileDelete, 200, 'DELETE /api/aggregates/:id 合成 profile');
@@ -674,7 +717,7 @@ async function deleteSyntheticResourceAndVerify(
   resourceId: number,
   baseline: Counts,
 ): Promise<void> {
-  const resourceDelete = await instance.request(`/api/resources/${resourceId}`, {
+  const resourceDelete = await requireInstance().request(`/api/resources/${resourceId}`, {
     method: 'DELETE',
   });
   expectJson(resourceDelete, 200, 'DELETE /api/resources/:id 合成资源');
@@ -682,7 +725,7 @@ async function deleteSyntheticResourceAndVerify(
 
   expectBaseline(dbCounts(), '恢复后');
   assert.equal(
-    (await instance.request('/api/resources')).body.items.length,
+    (await requireInstance().request('/api/resources')).body.items.length,
     baseline.visibleResources,
   );
   const leftovers = prefixLeftovers();

@@ -13,6 +13,7 @@ import {
   seedAiResource,
   seedUpstreamKey,
 } from './helpers/b5a-app.ts';
+import type { RuntimeServices } from '../src/composition/runtime-services.js';
 
 type CreateB5aAppSeam = (options?: B5aOptions) => Promise<Context>;
 type B5aContext = Awaited<ReturnType<typeof createB5aApp>>;
@@ -75,6 +76,12 @@ type CallRecord = {
   body: Buffer;
 };
 
+// 批次 10j：app.services 在多入口 seam 交集下退化为 never，边界收窄到组合根 RuntimeServices。
+function requireServices(context: Context): RuntimeServices {
+  assert.ok(context.app.services, 'services 未装配');
+  return context.app.services as RuntimeServices;
+}
+
 function startUpstream(handler: UpstreamHandler) {
   const server = http.createServer(handler);
   return new Promise<{ server: http.Server; port: number }>((resolve) =>
@@ -95,6 +102,7 @@ function seedAudio(db: B5aContext['db'], key: B5aContext['key'], port: number) {
     typeConfig: { provider: 'openai' },
     baseUrl: `http://127.0.0.1:${port}`,
   } as SeedResourceOptions);
+  assert.ok(key, 'secret.key 未生成');
   seedUpstreamKey(db, key, ttsId, { key: 'sk-tts' } as SeedUpstreamKeyOptions);
   const asrId = seedAiResource(db, {
     slug: 'asr-res',
@@ -112,6 +120,7 @@ function seedAudio(db: B5aContext['db'], key: B5aContext['key'], port: number) {
     ],
     baseUrl: `http://127.0.0.1:${port}`,
   } as SeedResourceOptions);
+  assert.ok(key, 'secret.key 未生成');
   seedUpstreamKey(db, key, asrId, { key: 'sk-asr' } as SeedUpstreamKeyOptions);
   seedAiAggregate(db, {
     slug: 'audio-agg',
@@ -132,6 +141,7 @@ async function setup(t: TestContext) {
     req.on('data', (chunk) => chunks.push(chunk));
     req.on('end', () => {
       const body = Buffer.concat(chunks);
+      assert.ok(req.url, '缺少请求 url');
       calls.push({ url: req.url, headers: req.headers, body });
       if (req.url.endsWith('/audio/speech')) {
         if (ttsMode === 'json') {
@@ -203,10 +213,7 @@ test('B5a-AC-05：TTS 完整音频二进制、Content-Length、300 码点校验'
   const ok = await post({ model: 'tts-model', input: '你好', voice: 'alloy' });
   assert.equal(ok.statusCode, 200, ok.payload);
   assert.equal(ok.headers['content-type'], 'audio/mpeg');
-  assert.equal(
-    Number(ok.headers['content-length']),
-    env.setTtsBytes ? Buffer.from('ID3-audio-bytes').length : 0,
-  );
+  assert.equal(Number(ok.headers['content-length']), Buffer.from('ID3-audio-bytes').length);
   assert.equal(ok.headers['cache-control'], 'no-store');
   assert.equal(ok.rawPayload.toString(), 'ID3-audio-bytes');
   assert.equal(env.calls.length, 1);
@@ -272,9 +279,10 @@ test('B5a-AC-05：ASR 并发已满 503 + Retry-After 2', async (t) => {
   const body = multipart(boundary, 'client-model', Buffer.from('RIFF-fake-wav-bytes'));
   const base = await env.context.listen();
   const port = Number(new URL(base).port);
-  const runtime = env.context.app.services.b5a.runtime;
+  const runtime = requireServices(env.context).b5a.runtime;
   const release1 = runtime.state.acquireAsrCapacity();
   const release2 = runtime.state.acquireAsrCapacity();
+  assert.ok(release1 && release2, 'ASR 容量获取失败');
   try {
     const busy = await rawRequest(port, {
       method: 'POST',

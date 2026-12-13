@@ -27,8 +27,26 @@ type CacheRow = {
   last_failed_at: string | null;
 };
 
-let stub: Stub = null;
-let instance: Instance = null;
+let stub: Stub | null = null;
+let instance: Instance | null = null;
+
+// 批次 10j：模块级夹具在 before/after 装配；访问器给出非空视图（未启动即失败）。
+function getStub(): Stub {
+  assert.ok(stub, 'stub 未启动');
+  return stub;
+}
+
+function getInstance(): Instance {
+  assert.ok(instance, 'instance 未启动');
+  return instance;
+}
+
+// 批次 10j：快照行在用例内必存在；缺失即失败（与直接解引用等价的显式守卫）。
+function requireCacheRow(aggregateId: number, formatId: string) {
+  const row = readCacheRow(getInstance(), aggregateId, formatId);
+  assert.ok(row, `缺少快照行 ${aggregateId}/${formatId}`);
+  return row;
+}
 
 test.before(async () => {
   stub = await startSubstoreStub({
@@ -47,19 +65,19 @@ test.after(async () => {
 });
 
 async function createAndGet(slug: string) {
-  const aggregate = await createAggregateViaApi(instance, {
+  const aggregate = await createAggregateViaApi(getInstance(), {
     slug,
     name: slug,
     kind: 'substore',
     subscriptions: [SOURCE],
   });
-  const res = await instance.request(`/sub/${slug}`, { auth: false });
+  const res = await getInstance().request(`/sub/${slug}`, { auth: false });
   assert.equal(res.status, 200, res.text);
   return aggregate;
 }
 
 function installContentWriteSpy() {
-  const db = new Database(instance.dbPath);
+  const db = new Database(getInstance().dbPath);
   db.exec('PRAGMA busy_timeout = 5000');
   db.exec('CREATE TABLE cache_write_spy (n INTEGER NOT NULL)');
   db.exec('INSERT INTO cache_write_spy (n) VALUES (0)');
@@ -79,60 +97,64 @@ function installContentWriteSpy() {
 
 test('内容未变化：第二次请求只续期 cached_at，不 UPDATE content', async () => {
   const slug = 'scf-write-unchanged';
-  stub.state.downloadBody = C0;
+  getStub().state.downloadBody = C0;
   const aggregate = await createAndGet(slug);
   try {
-    const before = readCacheRow(instance, aggregate.id, 'mihomo') as CacheRow;
+    const before = readCacheRow(getInstance(), aggregate.id, 'mihomo') as CacheRow;
     const spy = installContentWriteSpy();
     try {
-      stub.resetRequests();
-      const cached = await instance.request(`/sub/${slug}`, { auth: false });
+      getStub().resetRequests();
+      const cached = await getInstance().request(`/sub/${slug}`, { auth: false });
       assert.equal(cached.status, 200, cached.text);
       assert.equal(cached.text, C0);
       assert.equal(cached.headers['x-subdeck-cache'], 'fresh');
       assert.equal(
-        stub.requestsFor('/download/collection/').length,
+        getStub().requestsFor('/download/collection/').length,
         0,
         '30 秒 TTL 内不得触达订阅引擎',
       );
       assert.equal(spy.count(), 0, 'TTL 内不得重写 content');
 
-      ageCache(instance, aggregate.id, 'mihomo');
-      const second = await instance.request(`/sub/${slug}`, { auth: false });
+      ageCache(getInstance(), aggregate.id, 'mihomo');
+      const second = await getInstance().request(`/sub/${slug}`, { auth: false });
       assert.equal(second.status, 200, second.text);
-      assert.equal(stub.requestsFor('/download/collection/').length, 1, 'TTL 过期后重新生成一次');
+      assert.equal(
+        getStub().requestsFor('/download/collection/').length,
+        1,
+        'TTL 过期后重新生成一次',
+      );
       assert.equal(spy.count(), 0, '内容未变化不得重写 content');
     } finally {
       spy.close();
     }
-    const after = readCacheRow(instance, aggregate.id, 'mihomo') as CacheRow;
+    const after = readCacheRow(getInstance(), aggregate.id, 'mihomo') as CacheRow;
     assert.equal(after.content, C0);
     assert.ok(Date.parse(after.cached_at) > Date.parse(before.cached_at), 'cached_at 续期');
   } finally {
-    stub.state.downloadBody = undefined;
-    await deleteAggregateQuietly(instance, aggregate.id);
+    getStub().state.downloadBody = undefined;
+    await deleteAggregateQuietly(getInstance(), aggregate.id);
   }
 });
 
 test('内容变化：正常重写 content 并更新快照', async () => {
   const slug = 'scf-write-changed';
-  stub.state.downloadBody = C0;
+  getStub().state.downloadBody = C0;
   const aggregate = await createAndGet(slug);
   try {
     const spy = installContentWriteSpy();
     try {
-      stub.state.downloadBody = C1;
-      ageCache(instance, aggregate.id, 'mihomo');
-      const second = await instance.request(`/sub/${slug}`, { auth: false });
+      getStub().state.downloadBody = C1;
+      ageCache(getInstance(), aggregate.id, 'mihomo');
+      const second = await getInstance().request(`/sub/${slug}`, { auth: false });
       assert.equal(second.status, 200, second.text);
       assert.equal(second.text, C1);
       assert.ok(spy.count() >= 1, '内容变化应重写 content');
     } finally {
       spy.close();
     }
-    assert.equal(readCacheRow(instance, aggregate.id, 'mihomo').content, C1);
+    assert.equal(requireCacheRow(aggregate.id, 'mihomo').content, C1);
   } finally {
-    stub.state.downloadBody = undefined;
-    await deleteAggregateQuietly(instance, aggregate.id);
+    getStub().state.downloadBody = undefined;
+    await deleteAggregateQuietly(getInstance(), aggregate.id);
   }
 });

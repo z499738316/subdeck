@@ -82,6 +82,7 @@ test('审计落库：资源名中的裸 PAT 被替换', async (t) => {
   });
   assert.equal(created.statusCode, 201, created.body);
   const row = auditRows(ctx.db, 'resource.create').at(0);
+  assert.ok(row, '缺少 resource.create 审计');
   assert.equal(row.target_name, 'pat_[REDACTED]');
   assert.equal(JSON.stringify(row.detail).includes(TOKEN), false);
 });

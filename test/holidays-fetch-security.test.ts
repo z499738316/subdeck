@@ -54,8 +54,11 @@ const BASE_DEPS = Object.freeze({
   HOLIDAY_UA,
   truncateText: (value: unknown, max = 200) => String(value ?? '').slice(0, max),
   assertSafeUrl,
-  validateFetchedDocument: (): FetchedHolidayDocument =>
-    ({ records: [], papers: [] }) as FetchedHolidayDocument,
+  validateFetchedDocument: (): FetchedHolidayDocument => ({
+    notPublished: false,
+    records: [],
+    papers: [],
+  }),
 });
 
 function deps(overrides = {}) {
@@ -245,7 +248,7 @@ test('白名单内跨 host 跟随并逐跳 manual/GET，无凭据', async (t) =>
     options(),
     deps({ HOLIDAY_MAX_BYTES: 4096 }),
   );
-  assert.equal(result.ok, true, result.code);
+  assert.equal(result.ok, true, result.code ?? '');
   assert.equal(result.host, 'raw.githubusercontent.com');
   assert.equal(calls.length, 2);
   assertRequestShape(calls);
@@ -258,6 +261,7 @@ test('白名单内跨 host 跟随并逐跳 manual/GET，无凭据', async (t) =>
 test(`HOLIDAY_MAX_REDIRECTS=${HOLIDAY_MAX_REDIRECTS}：第 4 次 302 报 redirects 且不发第 5 请求`, async (t) => {
   const calls = installFetch((url) => {
     const match = /\/r(\d+)\.json$/.exec(pathOf(url.href));
+    assert.ok(match, '重定向 URL 必须带编号');
     return redirectResponse(
       302,
       `https://cdn.jsdelivr.net/gh/NateScarlet/holiday-cn@master/r${Number(match[1]) + 1}.json`,

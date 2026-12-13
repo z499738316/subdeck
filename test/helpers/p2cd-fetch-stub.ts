@@ -2,7 +2,19 @@
 // 通过 NODE_OPTIONS=--import 注入到临时子进程，生产代码不感知。
 // 生产默认出站已改为 undici 统一传输（不读全局 fetch），因此这里同时替换
 // 统一传输的测试实现，保证合成实例仍零真实外呼。
-import { setOutboundFetchImpl } from '../../dist/src/infra/outbound-http.js';
+import { createRequire } from 'node:module';
+
+// 批次 10j：契约锁定 preload 必须引用 dist（allowJs:false 下 dist 无声明文件），
+// 改为运行时 require；require(ESM) 与静态 import 共享同一 ESM 实例。
+// 注入 seam 的结构视图：本桩只传入 fetch 同形实现，setter 运行期仅做函数判断。
+type StubFetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+type OutboundDist = { setOutboundFetchImpl: (impl: StubFetch | null) => void };
+const requireDist = createRequire(import.meta.url);
+const outboundDist: OutboundDist = requireDist('../../dist/src/infra/outbound-http.js');
+if (typeof outboundDist.setOutboundFetchImpl !== 'function') {
+  throw new Error('dist/src/infra/outbound-http.js 缺少 setOutboundFetchImpl');
+}
+const { setOutboundFetchImpl } = outboundDist;
 
 const STUB_ORIGIN = 'https://stub.example.com';
 const nativeFetch = globalThis.fetch.bind(globalThis);

@@ -46,6 +46,12 @@ type Context = Omit<B3bContext, 'request' | 'app'> & {
   app: B3bContext['app'] & { inject: (options: InjectOptions) => Promise<HttpResult> };
 };
 
+function requireKey(context: Context): Buffer {
+  const key = context.key;
+  if (key === null) throw new Error('B3b 临时实例缺少 secret.key');
+  return key;
+}
+
 const FORBIDDEN = [
   'accessToken',
   'accessTokenMask',
@@ -158,7 +164,9 @@ test('更新 If-Match 缺失/*/弱/多值一律 412，不写库不写审计', as
     assert.equal(json(res).error.code, 'precondition_failed');
   }
   assert.equal(tableCount(context.db, 'audit_logs'), auditsBefore);
-  assert.equal(context.db.prepare('SELECT name FROM resources WHERE id = ?').get(id).name, 'CAS');
+  const casRow = context.db.prepare('SELECT name FROM resources WHERE id = ?').get(id);
+  assert.ok(casRow);
+  assert.equal(casRow.name, 'CAS');
 });
 
 test('更新成功后 ETag 变化；旧 ETag/正文 revision 被拒绝', async (t) => {
@@ -202,6 +210,7 @@ test('真并发：同 ETag 两个 PUT 只成功一个，另一个 412，DB 为�
   assert.equal(winner.headers.etag, '"rev-2"');
   assert.equal(etagOf(loser), '"rev-2"');
   const row = context.db.prepare('SELECT name, revision FROM resources WHERE id = ?').get(id);
+  assert.ok(row);
   assert.equal(row.name, json(winner).data.resource.name);
   assert.equal(Number(row.revision), 2);
   assert.equal(auditRows(context.db, 'resource.update').length, auditsBefore + 1);
@@ -225,7 +234,12 @@ test('复制资源、AI 密钥密文复制与可用性', async (t) => {
   seedAiResource(context.db, { name: 'AI Source', slug: 'ai-source' });
   const id = 1;
   const { seedUpstreamKey } = await import('./helpers/b3b-seed.ts');
-  (seedUpstreamKey as SeedUpstreamKey)(context.db, context.key, id, 'fixture-ai-key-sentinel');
+  (seedUpstreamKey as SeedUpstreamKey)(
+    context.db,
+    requireKey(context),
+    id,
+    'fixture-ai-key-sentinel',
+  );
   const duplicated = await context.request('POST', `/api/v1/resources/${id}/duplicate`);
   assert.equal(duplicated.statusCode, 201, duplicated.payload);
   const copy = json(duplicated).data.resource;

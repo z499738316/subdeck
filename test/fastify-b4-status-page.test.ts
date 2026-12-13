@@ -403,7 +403,13 @@ test('非 GET/HEAD 返回 404 HTML（不是 405）', async (t) => {
   }
 });
 
-function seedPageWorld(db: Db, key: Buffer | null, nowMs: number) {
+// 批次 10j：默认 setup 生成 secret.key；缺失即失败（与直接解引用等价的显式守卫）。
+function requireKey(context: { key: Buffer | null }): Buffer {
+  assert.ok(context.key, 'secret.key 未生成');
+  return context.key;
+}
+
+function seedPageWorld(db: Db, key: Buffer, nowMs: number) {
   const main = seedMonitor(db, key, {
     name: '服务甲',
     group: 'A组',
@@ -435,7 +441,7 @@ function seedPageWorld(db: Db, key: Buffer | null, nowMs: number) {
 test('200 HTML：白名单内容/状态/可用率/50 心跳/分组/XSS 转义', async (t) => {
   const env = await setupPage(t, { listen: true });
   const view = await updatePage(env.context, { enabled: true, tokenRequired: false });
-  seedPageWorld(env.context.db, env.context.key, env.now());
+  seedPageWorld(env.context.db, requireKey(env.context), env.now());
   const html = (await page(env, view.path)).text;
   assert.match(html, /<html lang="zh-CN">/);
   assert.ok(html.includes('整体状态：异常'));
@@ -479,18 +485,24 @@ test('空数据：整体与列表都显示 暂无监控', async (t) => {
 test('整体状态：全部正常与存在检测中', async (t) => {
   const healthy = await setupPage(t, { listen: true });
   const healthyView = await updatePage(healthy.context, { enabled: true, tokenRequired: false });
-  seedMonitor(healthy.context.db, healthy.context.key, { name: '正常服务', status: 'up' });
+  seedMonitor(healthy.context.db, requireKey(healthy.context), { name: '正常服务', status: 'up' });
   assert.ok((await page(healthy, healthyView.path)).text.includes('整体状态：正常'));
   const checking = await setupPage(t, { listen: true });
   const checkingView = await updatePage(checking.context, { enabled: true, tokenRequired: false });
-  seedMonitor(checking.context.db, checking.context.key, { name: '待检服务', status: 'pending' });
+  seedMonitor(checking.context.db, requireKey(checking.context), {
+    name: '待检服务',
+    status: 'pending',
+  });
   assert.ok((await page(checking, checkingView.path)).text.includes('整体状态：检测中'));
 });
 
 test('渲染缓存 30 秒；31 秒后反映数据变化', async (t) => {
   const env = await setupPage(t, { listen: true });
   const view = await updatePage(env.context, { enabled: true, tokenRequired: false });
-  const monitor = seedMonitor(env.context.db, env.context.key, { name: '缓存甲', status: 'up' });
+  const monitor = seedMonitor(env.context.db, requireKey(env.context), {
+    name: '缓存甲',
+    status: 'up',
+  });
   const first = await page(env, view.path);
   assertHtml200(first);
   assert.ok(first.text.includes('缓存甲'));
@@ -532,15 +544,15 @@ test('两个 app 实例状态页缓存互不影响', async (t) => {
   const first = await setupPage(t, { listen: true });
   const second = await setupPage(t, { listen: true });
   for (const env of [first, second]) {
-    seedStatusPage(env.context.db, env.context.key, {
+    seedStatusPage(env.context.db, requireKey(env.context), {
       enabled: true,
       tokenRequired: true,
       slug: FIXTURE_SLUG,
       token: FIXTURE_STATUS_TOKEN,
     });
   }
-  seedMonitor(first.context.db, first.context.key, { name: '实例甲', status: 'up' });
-  seedMonitor(second.context.db, second.context.key, { name: '实例乙', status: 'up' });
+  seedMonitor(first.context.db, requireKey(first.context), { name: '实例甲', status: 'up' });
+  seedMonitor(second.context.db, requireKey(second.context), { name: '实例乙', status: 'up' });
   const requestPath = `/status/${FIXTURE_SLUG}?token=${FIXTURE_STATUS_TOKEN}`;
   const pageA = await page(first, requestPath);
   const pageB = await page(second, requestPath);
@@ -591,7 +603,7 @@ test('已有 token 但 key 缺失/不可解密：PUT 返回 503，不写设置/�
       b4Crypto: crypto,
     });
     t.after(() => closeB4(context));
-    seedStatusPage(context.db, null, {
+    seedStatusPage(context.db, context.key ?? Buffer.alloc(0), {
       enabled: true,
       tokenRequired: true,
       slug: FIXTURE_SLUG,

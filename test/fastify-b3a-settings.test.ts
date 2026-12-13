@@ -325,7 +325,7 @@ test('设置写入事务：中途失败回滚已写字段（不产生半写）',
   const values = new Map([['ai_model', 'old-model']]);
   let writes = 0;
   const service = createSettingsService({
-    getSetting: (key, fallback) => (values.has(key) ? values.get(key) : fallback),
+    getSetting: (key: string, fallback = '') => values.get(key) ?? fallback,
     setSetting: (key, value) => {
       writes += 1;
       if (writes === 2) throw new Error('simulated write failure');

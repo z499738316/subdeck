@@ -67,10 +67,12 @@ function listen(server: http.Server) {
 }
 
 async function waitForServer(timeoutMs = 30_000) {
+  const running = child;
+  assert.ok(running);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
+    if (running.exitCode !== null) {
+      throw new Error(`临时服务提前退出（${running.exitCode}）：\n${serverLog}`);
     }
     try {
       const response = await fetch(`${base}/api/v1/auth/me`);
@@ -172,13 +174,13 @@ function readBudgetCounter(aggregateId: number) {
 function readNotificationCounts() {
   const database = openDb();
   try {
+    const deliveries = database.prepare('SELECT COUNT(*) AS n FROM notification_deliveries').get();
+    const eventState = database.prepare('SELECT COUNT(*) AS n FROM notification_event_state').get();
+    assert.ok(deliveries);
+    assert.ok(eventState);
     return {
-      deliveries: Number(
-        database.prepare('SELECT COUNT(*) AS n FROM notification_deliveries').get().n,
-      ),
-      eventState: Number(
-        database.prepare('SELECT COUNT(*) AS n FROM notification_event_state').get().n,
-      ),
+      deliveries: Number(deliveries.n),
+      eventState: Number(eventState.n),
     };
   } finally {
     database.close();
@@ -328,6 +330,8 @@ test.before(async () => {
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  assert.ok(child.stdout);
+  assert.ok(child.stderr);
   child.stdout.on('data', (chunk) => {
     serverLog += chunk;
   });
@@ -354,20 +358,22 @@ test.before(async () => {
 });
 
 test.after(async () => {
-  if (child && child.exitCode === null) {
-    child.kill('SIGTERM');
+  const running = child;
+  if (running && running.exitCode === null) {
+    running.kill('SIGTERM');
     await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, 3000);
-      child.once('exit', () => {
+      running.once('exit', () => {
         clearTimeout(timer);
         resolve();
       });
     });
-    if (child.exitCode === null) child.kill('SIGKILL');
+    if (running.exitCode === null) running.kill('SIGKILL');
   }
-  if (mock) {
-    mock.close();
-    await new Promise((resolve) => mock.once('close', resolve));
+  const mockServer = mock;
+  if (mockServer) {
+    mockServer.close();
+    await new Promise((resolve) => mockServer.once('close', resolve));
   }
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
@@ -538,6 +544,7 @@ test('AC-05：管理端流量统计与 AI 消耗接口不含探测行', async ()
     database.close();
   }
 
+  assert.ok(expected);
   const result = await api('/api/v1/stats/traffic?range=7d');
   assert.equal(result.response.status, 200, result.text);
   assert.equal(result.json.data.totals.requests, Number(expected.requests));

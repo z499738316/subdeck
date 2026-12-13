@@ -75,10 +75,12 @@ function sleep(ms: number) {
 }
 
 async function waitForServer(timeoutMs = 30_000) {
+  const running = child;
+  assert.ok(running);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
+    if (running.exitCode !== null) {
+      throw new Error(`临时服务提前退出（${running.exitCode}）：\n${serverLog}`);
     }
     try {
       const response = await fetch(`${base}/api/v1/auth/me`);
@@ -254,6 +256,8 @@ async function startAlertsE2eServer() {
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
+  assert.ok(child.stdout);
+  assert.ok(child.stderr);
   child.stdout.on('data', (chunk) => {
     serverLog += chunk;
   });
@@ -354,12 +358,15 @@ test.before(async () => {
 });
 
 test.after(async () => {
-  if (child && child.exitCode === null) {
-    child.kill('SIGKILL');
-    await new Promise((resolve) => child.once('exit', resolve));
+  const running = child;
+  if (running && running.exitCode === null) {
+    running.kill('SIGKILL');
+    await new Promise((resolve) => running.once('exit', resolve));
   }
-  if (upstream) await new Promise((resolve) => upstream.close(resolve));
-  if (receiver) await new Promise((resolve) => receiver.close(resolve));
+  const upstreamServer = upstream;
+  if (upstreamServer) await new Promise((resolve) => upstreamServer.close(resolve));
+  const alertsReceiver = receiver;
+  if (alertsReceiver) await new Promise((resolve) => alertsReceiver.close(resolve));
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 

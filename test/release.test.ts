@@ -174,15 +174,16 @@ test('计划：6 类位点各恰好 1 处，lock 只改根与 packages[""] 两�
     ];
     expected.push('package.json:3', 'src/modules/mcp-server/core/constants.ts:2');
     assert.deepEqual(sites, expected.sort());
-    const lock = changedLines(FIXTURE['package-lock.json'], plan.files.get('package-lock.json'));
+    const lockFile = plan.files.get('package-lock.json');
+    assert.ok(lockFile);
+    const lock = changedLines(FIXTURE['package-lock.json'], lockFile);
     assert.deepEqual(lock, [
       ['  "version": "1.2.3",', '  "version": "1.3.0",'],
       ['      "version": "1.2.3",', '      "version": "1.3.0",'],
     ]);
-    const mcp = changedLines(
-      FIXTURE['src/modules/mcp-server/core/constants.ts'],
-      plan.files.get('src/modules/mcp-server/core/constants.ts'),
-    );
+    const mcpFile = plan.files.get('src/modules/mcp-server/core/constants.ts');
+    assert.ok(mcpFile);
+    const mcp = changedLines(FIXTURE['src/modules/mcp-server/core/constants.ts'], mcpFile);
     assert.deepEqual(mcp, [
       [
         "export const V = packageInfo.version || '1.2.3';",
@@ -195,6 +196,7 @@ test('计划：6 类位点各恰好 1 处，lock 只改根与 packages[""] 两�
 test('CHANGELOG：插在第一个 ### 段之前，格式与占位齐全，旧段不改', () => {
   withFixture({}, (dir) => {
     const text = planRelease({ root: dir, version: '1.3.0', date: DATE }).files.get('CHANGELOG.md');
+    assert.ok(text);
     const lines = text.split('\n');
     assert.deepEqual(lines.slice(0, 4), FIXTURE['CHANGELOG.md'].split('\n').slice(0, 4));
     assert.equal(lines[4], '### 1.3.0（2030-01-02）');
@@ -226,6 +228,7 @@ test('CHANGELOG：有 ### 未发布 时合并进新版本段并移除未发布�
   withFixture({ 'CHANGELOG.md': changelog }, (dir) => {
     const plan = planRelease({ root: dir, version: '1.3.0', date: DATE });
     const text = plan.files.get('CHANGELOG.md');
+    assert.ok(text);
     assert.ok(plan.changelog.removeEnd != null);
     assert.match(text, /### 1\.3\.0（2030-01-02）\n\n- \*\*改动 A\*\*：内容 A/);
     assert.doesNotMatch(text, /### 未发布/);

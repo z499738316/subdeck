@@ -49,6 +49,14 @@ type LookupCallbackArgs = [
 ];
 type LookupOptionsLike = { all?: unknown; family?: unknown };
 
+type SafeTargetView = NonNullable<ReturnType<typeof readSafeTarget>>;
+
+function safeTargetOf(value: unknown): SafeTargetView {
+  const safe = readSafeTarget(value);
+  assert.ok(safe, '目标必须携带安全解析结果');
+  return safe;
+}
+
 function sentinelMapper(address: string) {
   return address === SENTINEL_PUBLIC ? '127.0.0.1' : address;
 }
@@ -76,7 +84,7 @@ test('AC-01 HTTP：连接只用校验时解析出的地址，二次解析私网�
       lookup: lookup.lookup,
     });
     assert.deepEqual(
-      readSafeTarget(target).addresses.map((item) => item.address),
+      safeTargetOf(target).addresses?.map((item) => item.address),
       [SENTINEL_PUBLIC],
     );
     const response = await outboundFetch(target);
@@ -86,8 +94,8 @@ test('AC-01 HTTP：连接只用校验时解析出的地址，二次解析私网�
       recorder.records.map((item) => item.addresses),
       [[SENTINEL_PUBLIC]],
     );
-    assert.equal(privateMock.hits.length, 0, '私网 mock 零请求');
-    assert.equal(publicMock.hits.length, 1);
+    assert.equal(privateMock.hits?.length ?? 0, 0, '私网 mock 零请求');
+    assert.equal(publicMock.hits?.length ?? 0, 1);
   } finally {
     recorder.restore();
     await closeAll(privateMock, publicMock);
@@ -121,10 +129,12 @@ test(
       const response = await outboundFetch(target);
       assert.equal(await response.text(), 'tls-body');
       assert.deepEqual(publicMock.sni, ['outbound-test.example']);
-      assert.equal(publicMock.hits[0].headers.host, `outbound-test.example:${publicMock.port}`);
+      const publicHit = publicMock.hits?.[0];
+      assert.ok(publicHit, 'HTTPS mock 必须收到请求');
+      assert.equal(publicHit.headers.host, `outbound-test.example:${publicMock.port}`);
       assert.equal(lookup.calls.length, 1);
       assert.deepEqual(recorder.records[0].addresses, [SENTINEL_PUBLIC]);
-      assert.equal(privateMock.hits.length, 0);
+      assert.equal(privateMock.hits?.length ?? 0, 0);
     } finally {
       ca.restore();
       recorder.restore();
@@ -152,7 +162,8 @@ test('AC-03 证书不匹配必须失败，不回退为跳过校验', { skip: !HA
     try {
       await outboundFetch(target, { signal: AbortSignal.timeout(2000) });
     } catch (err) {
-      failure = err;
+      // 边界：catch 变量是 unknown，异常对象按失败视图读取。
+      failure = err as FetchFailure;
     } finally {
       recorder.restore();
     }
@@ -161,7 +172,7 @@ test('AC-03 证书不匹配必须失败，不回退为跳过校验', { skip: !HA
       String(failure.code || failure.cause?.code || failure.message),
       /CERT|SSL|TLS|altnames/i,
     );
-    assert.equal(server.hits.length, 0, 'TLS 未通过时不得到达 HTTP handler');
+    assert.equal(server.hits?.length ?? 0, 0, 'TLS 未通过时不得到达 HTTP handler');
   } finally {
     ca.restore();
     await server.close();
@@ -179,7 +190,9 @@ test('AC-03 字面量 IP 不发送 SNI；Host 为 IP:端口', { skip: !HAS_OPENS
     const response = await outboundFetch(trustedTarget(`https://127.0.0.1:${server.port}/`));
     assert.equal(await response.text(), 'ip-body');
     assert.deepEqual(server.sni, []);
-    assert.equal(server.hits[0].headers.host, `127.0.0.1:${server.port}`);
+    const serverHit = server.hits?.[0];
+    assert.ok(serverHit, 'HTTPS mock 必须收到请求');
+    assert.equal(serverHit.headers.host, `127.0.0.1:${server.port}`);
   } finally {
     ca.restore();
     await server.close();
@@ -320,6 +333,7 @@ test('AC-H02 trustedTarget：仅接受 http/https 且无 userinfo，仍跳过私
       () => trustedTarget(value),
       (err: FetchFailure) => {
         assert.equal(err.code, 'ERR_TRUSTED_TARGET');
+        assert.ok(err.message, '拒绝信息必须存在');
         assert.match(err.message, /只支持 http\/https 地址/);
         assert.equal(err.message.includes(value), false, '拒绝信息不得回显原 URL');
         return true;
@@ -333,22 +347,26 @@ test('AC-H02 trustedTarget：仅接受 http/https 且无 userinfo，仍跳过私
   try {
     trustedTarget(`http://admin:${secret}@example.test/x`);
   } catch (err) {
-    userinfoError = err;
+    // 边界：catch 变量是 unknown，异常对象按失败视图读取。
+    userinfoError = err as FetchFailure;
   }
   assert.equal(userinfoError?.code, 'ERR_TRUSTED_TARGET');
+  assert.ok(userinfoError, '必须抛出受信目标错误');
+  assert.ok(userinfoError.message, '拒绝信息必须存在');
   assert.match(userinfoError.message, /不能包含账号密码/);
   assert.equal(userinfoError.message.includes(secret), false, '拒绝信息不得包含密码');
   assert.equal(userinfoError.message.includes('admin'), false, '拒绝信息不得包含用户名');
 
   // 受信目标仍跳过私网/DNS 校验：回环/局域网字面量与域名都可接受。
   const loopback = trustedTarget('http://127.0.0.1:9/x');
-  assert.equal(readSafeTarget(loopback).allowPrivate, true);
-  assert.equal(readSafeTarget(loopback).addresses, null);
+  assert.equal(safeTargetOf(loopback).allowPrivate, true);
+  assert.equal(safeTargetOf(loopback).addresses, null);
   assert.equal(trustedTarget('https://example.test/x').href, 'https://example.test/x');
 });
 
 test('AC-05 流式：首事件在流结束前到达（不整体缓冲）', async () => {
-  let releaseServer: () => void;
+  // Promise executor 同步执行，首个读取前 releaseServer 必已赋值；占位仅满足 TS2454。
+  let releaseServer: () => void = () => {};
   const firstSeen = new Promise<void>((resolve) => {
     releaseServer = resolve;
   });
@@ -432,11 +450,12 @@ test('FormData：Node 内置 FormData 按 multipart 转发到上游（ASR 兼容
       body: form,
     });
     assert.equal(response.status, 200);
-    const hit = server.hits[0];
-    assert.match(hit.headers['content-type'], /^multipart\/form-data; boundary=/i);
-    assert.match(hit.body, /name="model"\r\n\r\nasr-model/);
-    assert.match(hit.body, /name="file"; filename="a.wav"/);
-    assert.ok(hit.body.includes('wav-bytes'));
+    const hit = server.hits?.[0];
+    assert.ok(hit, 'ASR mock 必须收到请求');
+    assert.match(String(hit.headers['content-type'] ?? ''), /^multipart\/form-data; boundary=/i);
+    assert.match(hit.body ?? '', /name="model"\r\n\r\nasr-model/);
+    assert.match(hit.body ?? '', /name="file"; filename="a.wav"/);
+    assert.ok((hit.body ?? '').includes('wav-bytes'));
   } finally {
     await server.close();
   }
@@ -516,7 +535,7 @@ test('AC-06 无悬挂句柄：一次超时请求后子进程自然退出', async
 test('AC-07 代理环境变量被忽略：直连成功、代理服务零连接', async () => {
   const proxyHits: string[] = [];
   const proxy = await startHttpServer((req: IncomingMessage, res: ServerResponse) => {
-    proxyHits.push(req.url);
+    proxyHits.push(req.url ?? '');
     res.end('proxied');
   });
   const target = await startHttpServer((req: IncomingMessage, res: ServerResponse) =>
@@ -544,7 +563,7 @@ test('AC-07/08 fake-IP：域名解析结果放行，字面量仍拒绝，混合�
   const fakeV4 = makeLookup({ 'fake.example.test': [{ address: '198.18.0.5', family: 4 }] });
   const allowed = await resolveSafeTarget('http://fake.example.test/x', { lookup: fakeV4.lookup });
   assert.deepEqual(
-    readSafeTarget(allowed).addresses.map((item) => item.address),
+    safeTargetOf(allowed).addresses?.map((item) => item.address),
     ['198.18.0.5'],
   );
 
@@ -555,7 +574,7 @@ test('AC-07/08 fake-IP：域名解析结果放行，字面量仍拒绝，混合�
     lookup: fakeV6.lookup,
   });
   assert.deepEqual(
-    readSafeTarget(allowedV6).addresses.map((item) => item.address),
+    safeTargetOf(allowedV6).addresses?.map((item) => item.address),
     ['fdfe:dcba:9876::1'],
   );
 
@@ -614,8 +633,8 @@ test('AC-08 表驱动：各私网/元数据段默认拒绝，allowPrivate 放行
     );
   }
   const allowed = await resolveSafeTarget(`http://${ten}/`, { allowPrivate: true });
-  assert.equal(readSafeTarget(allowed).allowPrivate, true);
-  assert.equal(readSafeTarget(allowed).addresses, null);
+  assert.equal(safeTargetOf(allowed).allowPrivate, true);
+  assert.equal(safeTargetOf(allowed).addresses, null);
 });
 
 test('AC-08/13 私网拒绝与错误文案：只含用户输入 host，不含解析 IP', async () => {
@@ -654,7 +673,8 @@ test('AC-08/13 私网拒绝与错误文案：只含用户输入 host，不含解
       lookup: async () => [{ address: '127.0.0.2', family: 4 }],
     });
   } catch (err) {
-    message = String(err.message);
+    // 边界：catch 变量是 unknown，只读取异常对象 message。
+    message = String((err as { message?: unknown }).message);
   }
   assert.ok(message.includes('private.example.test'));
   assert.equal(message.includes('127.0.0.2'), false, '错误文案不得包含解析 IP');
@@ -693,7 +713,7 @@ test('AC-01 公网地址不可达：返回网络错误，不回退到后解析�
     assert.ok(error, '不可达目标必须失败');
     assert.equal(lookup.calls.length, 1);
     assert.deepEqual(recorder.records[0].addresses, [SENTINEL_PUBLIC]);
-    assert.equal(privateMock.hits.length, 0, '不得回退连接私网 mock');
+    assert.equal(privateMock.hits?.length ?? 0, 0, '不得回退连接私网 mock');
   } finally {
     recorder.restore();
     await privateMock.close();
@@ -710,7 +730,7 @@ test('AC-04/07 受信目标单次解析并绑定（localhost 回环）', async (
       signal: AbortSignal.timeout(3000),
     });
     assert.equal(await response.text(), 'loopback');
-    assert.equal(server.hits.length, 1);
+    assert.equal(server.hits?.length ?? 0, 1);
   } finally {
     await server.close();
   }

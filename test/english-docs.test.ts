@@ -126,6 +126,7 @@ test('English documents have valid, unique frontmatter', () => {
     }
     assert.equal(data.status, 'current', `${file}: status must be current`);
     assert.equal(data.owner, 'dev', `${file}: owner must be dev`);
+    assert.ok(typeof data.updated === 'string', `${file}: missing updated`);
     assert.match(data.updated, /^\d{4}-\d{2}-\d{2}$/, `${file}: invalid updated date`);
     assert.ok(Array.isArray(data.canonical_for) && data.canonical_for.length > 0);
     assert.ok(Array.isArray(data.supersedes));

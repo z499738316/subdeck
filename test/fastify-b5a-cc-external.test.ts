@@ -71,6 +71,7 @@ async function setup(t: TestContext) {
     fetchImpl: noUpstream(),
     seed: ({ db, key }) => {
       const resourceId = seedAiResource(db, { slug: 'ext-res' } as SeedResourceOptions);
+      assert.ok(key, 'secret.key 未生成');
       seedUpstreamKey(db, key, resourceId);
       seedAiAggregate(db, {
         slug: 'ext-agg',
@@ -268,7 +269,8 @@ test('B5a-AC-10：旧 /cc 与外部 /ai 不进 OpenAPI/前端类型，契约只�
   const types = fs.readFileSync(path.join(ROOT, 'web/src/lib/contracts/generated.ts'), 'utf8');
   assert.ok(!openapi.includes('/cc'));
   assert.ok(!types.includes('/cc'));
-  const doc = JSON.parse(openapi);
+  const doc: { paths: Record<string, Record<string, Record<string, unknown>>> } =
+    JSON.parse(openapi);
   assert.equal(Object.hasOwn(doc.paths, '/ai'), false);
   assert.equal(Object.hasOwn(doc.paths, '/ai/*'), false);
   assert.ok(doc.paths['/api/v1/ai/chat']);

@@ -19,7 +19,13 @@ function json(response: { body: string }) {
 }
 
 let seq = 0;
-let stub: StubEngine = null;
+let stub: StubEngine | null = null;
+
+// 批次 10j：模块级夹具在 before 装配；访问器给出非空视图（未启动即失败）。
+function getStub(): StubEngine {
+  assert.ok(stub, 'stub 未启动');
+  return stub;
+}
 
 test.before(async () => {
   stub = await startSubstoreStub();
@@ -54,7 +60,7 @@ function seedPoint(db: Database, aggregateId: number, format = 'mihomo') {
 }
 
 test('H-20 列表/详情返回最小摘要与完整统计，字段只含计数', async (t) => {
-  const ctx = await createPatContext(t, { substoreBaseUrl: stub.origin });
+  const ctx = await createPatContext(t, { substoreBaseUrl: getStub().origin });
   const aggregate = createAggregate(ctx);
   seedPoint(ctx.db, aggregate.id);
   seedPoint(ctx.db, aggregate.id, 'singbox');
@@ -84,7 +90,7 @@ test('H-20 列表/详情返回最小摘要与完整统计，字段只含计数',
 });
 
 test('AC-04 权限：管理员/只读 PAT 可读，匿名 401/404，只读 PAT 写配置 403', async (t) => {
-  const ctx = await createPatContext(t, { substoreBaseUrl: stub.origin });
+  const ctx = await createPatContext(t, { substoreBaseUrl: getStub().origin });
   const aggregate = createAggregate(ctx);
   seedPoint(ctx.db, aggregate.id);
   const readonly = await ctx.createToken({ permission: 'readonly' });
@@ -111,7 +117,7 @@ test('AC-04 权限：管理员/只读 PAT 可读，匿名 401/404，只读 PAT �
 });
 
 test('N-16 API：开启时非法阈值 422 且字段路径可见，关闭时保留值不阻断', async (t) => {
-  const ctx = await createPatContext(t, { substoreBaseUrl: stub.origin });
+  const ctx = await createPatContext(t, { substoreBaseUrl: getStub().origin });
   const aggregate = createAggregate(ctx);
   const url = `/api/v1/aggregates/${aggregate.id}`;
   const update = (nodeDrop: unknown) =>
@@ -144,7 +150,7 @@ test('N-16 API：开启时非法阈值 422 且字段路径可见，关闭时保�
 });
 
 test('AC-04 隐藏聚合与其他 kind 不返回统计', async (t) => {
-  const ctx = await createPatContext(t, { substoreBaseUrl: stub.origin });
+  const ctx = await createPatContext(t, { substoreBaseUrl: getStub().origin });
   const aggregate = createAggregate(ctx);
   seedPoint(ctx.db, aggregate.id);
   ctx.db.prepare('UPDATE aggregates SET hidden = 1 WHERE id = ?').run(aggregate.id);

@@ -233,16 +233,29 @@ function hostSnapshot(ctx: B4Context, hostId: number) {
   };
 }
 
+// 批次 10j：B4 上下文默认生成 secret.key；缺失即失败（与直接解引用等价的显式守卫）。
+function requireKey(ctx: B4Context): Buffer {
+  assert.ok(ctx.key, 'secret.key 未生成');
+  return ctx.key;
+}
+
+// 批次 10j：单行查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(ctx: B4Context, sql: string, ...params: Array<string | number>) {
+  const row = ctx.db.prepare(sql).get(...params);
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
+}
+
 function assertHostUnchanged(ctx: B4Context, hostId: number, snapshot: unknown) {
   assert.deepEqual(hostSnapshot(ctx, hostId), snapshot);
 }
 
 function assertHostRow(ctx: B4Context, hostId: number) {
-  const row = ctx.db
-    .prepare(
-      'SELECT last_seen_ms, last_ts, last_seen_at, last_sample_json, last_agent_version FROM hosts WHERE id = ?',
-    )
-    .get(hostId);
+  const row = requireRow(
+    ctx,
+    'SELECT last_seen_ms, last_ts, last_seen_at, last_sample_json, last_agent_version FROM hosts WHERE id = ?',
+    hostId,
+  );
   assert.equal(row.last_seen_ms, CLOCK);
   assert.equal(row.last_ts, ts());
   assert.equal(row.last_seen_at, new Date(CLOCK).toISOString());
@@ -280,6 +293,21 @@ function paddedPayload(payload: ReportPayload, size: number) {
   return text + ' '.repeat(padding);
 }
 
+// 批次 10j：chunked 响应收尾与连接重置判定抽成小函数（行为不变，控制函数体长度）。
+function rawHttpResult(
+  statusCode: number | undefined,
+  headers: http.IncomingHttpHeaders,
+  raw: Buffer,
+): RawHttpResult {
+  return { status: statusCode ?? 0, headers, raw, text: raw.toString('utf8') };
+}
+
+function isConnectionReset(error: NodeJS.ErrnoException): boolean {
+  return (
+    error.code !== undefined && ['EPIPE', 'ECONNRESET', 'ERR_STREAM_DESTROYED'].includes(error.code)
+  );
+}
+
 function chunkedRequest(
   port: number,
   { path: requestPath, headers, chunks, timeoutMs = 10_000 }: ChunkedOptions,
@@ -307,13 +335,13 @@ function chunkedRequest(
         res.on('data', (chunk) => out.push(chunk));
         res.on('end', () => {
           const raw = Buffer.concat(out);
-          finish({ status: res.statusCode, headers: res.headers, raw, text: raw.toString('utf8') });
+          finish(rawHttpResult(res.statusCode, res.headers, raw));
         });
       },
     );
     req.on('error', (error: NodeJS.ErrnoException) => {
       if (settled) return;
-      if (['EPIPE', 'ECONNRESET', 'ERR_STREAM_DESTROYED'].includes(error.code)) return;
+      if (isConnectionReset(error)) return;
       settled = true;
       clearTimeout(timer);
       reject(error);
@@ -378,7 +406,11 @@ test('合法上报：200 原始体逐字节、响应头、写采样与 last_*、
     b4Clock: () => CLOCK,
     b4ReportEnqueue: (...args) => calls.push(args),
   });
-  const host = seedHost(ctx.db, ctx.key, { name: 'b4-report-main', group: 'lab', token: TOKEN });
+  const host = seedHost(ctx.db, requireKey(ctx), {
+    name: 'b4-report-main',
+    group: 'lab',
+    token: TOKEN,
+  });
   const response = await postReport(port, { token: TOKEN, body: validPayload() });
   assert.equal(response.status, 200, response.text);
   assertBareOk(response);
@@ -395,7 +427,7 @@ test('指标入队抛错不影响上报：仍 200 且采样已提交', async (t)
       throw new Error('enqueue down');
     },
   });
-  seedHost(ctx.db, ctx.key, { token: TOKEN });
+  seedHost(ctx.db, requireKey(ctx), { token: TOKEN });
   const response = await postReport(port, { token: TOKEN, body: validPayload() });
   assert.equal(response.status, 200, response.text);
   assertBareOk(response);
@@ -404,7 +436,7 @@ test('指标入队抛错不影响上报：仍 200 且采样已提交', async (t)
 
 test('根路径唯一：旧 /api/host/report 与 /deck/api/v1/host/report 一律 404，不写采样', async (t) => {
   const { ctx, port } = await startApp(t, { b4Clock: () => CLOCK });
-  seedHost(ctx.db, ctx.key, { token: TOKEN });
+  seedHost(ctx.db, requireKey(ctx), { token: TOKEN });
   for (const legacyPath of ['/api/host/report', '/deck/api/v1/host/report']) {
     const legacy = await postReport(port, {
       token: TOKEN,
@@ -426,9 +458,15 @@ test('401 矩阵：无头/格式错/随机/轮换后/删除后/Basic/query/x-api
   const { ctx, port } = await startApp(t, { b4Clock: () => CLOCK });
   const rotatedToken = `hk_${'R'.repeat(32)}`;
   const deletedToken = `hk_${'D'.repeat(32)}`;
-  seedHost(ctx.db, ctx.key, { token: TOKEN });
-  const rotatedHost = seedHost(ctx.db, ctx.key, { name: 'b4-rotated', token: rotatedToken });
-  const deletedHost = seedHost(ctx.db, ctx.key, { name: 'b4-deleted', token: deletedToken });
+  seedHost(ctx.db, requireKey(ctx), { token: TOKEN });
+  const rotatedHost = seedHost(ctx.db, requireKey(ctx), {
+    name: 'b4-rotated',
+    token: rotatedToken,
+  });
+  const deletedHost = seedHost(ctx.db, requireKey(ctx), {
+    name: 'b4-deleted',
+    token: deletedToken,
+  });
   ctx.db
     .prepare('UPDATE hosts SET token_hash = ? WHERE id = ?')
     .run(hashHostToken(`hk_${'N'.repeat(32)}`), rotatedHost.id);
@@ -460,7 +498,7 @@ test('401 矩阵：无头/格式错/随机/轮换后/删除后/Basic/query/x-api
 
 test('401/405/415 只发请求头即返回：校验前不读取 body', async (t) => {
   const { ctx, port } = await startApp(t, { b4Clock: () => CLOCK });
-  seedHost(ctx.db, ctx.key, { token: TOKEN });
+  seedHost(ctx.db, requireKey(ctx), { token: TOKEN });
   const unauthorized = await headersOnlyRequest(port, {
     path: '/api/v1/host/report',
     headers: { 'content-type': 'application/json' },
@@ -489,7 +527,7 @@ test('401/405/415 只发请求头即返回：校验前不读取 body', async (t)
 
 test('非 POST 六方法 405 + Allow: POST + 旧体；不消耗 per-IP 限流', async (t) => {
   const { ctx, port } = await startApp(t, { b4Clock: () => CLOCK });
-  seedHost(ctx.db, ctx.key, { token: TOKEN });
+  seedHost(ctx.db, requireKey(ctx), { token: TOKEN });
   const methods = ['GET', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'HEAD'];
   for (const method of methods) {
     const response = await (rawRequest as RawRequest)(port, {
@@ -537,7 +575,7 @@ test('非 POST 六方法只发请求头也立即 405：声明 body 但从未读�
 
 test('per-IP 限流：120 次未鉴权 401 后第 121 次 429；XFF 不改桶；旧路径不进桶', async (t) => {
   const { ctx, port } = await startApp(t, { b4Clock: () => CLOCK });
-  seedHost(ctx.db, ctx.key, { token: TOKEN });
+  seedHost(ctx.db, requireKey(ctx), { token: TOKEN });
   for (let index = 0; index < 120; index += 1) {
     const response = await postReport(port, { rawBody: '{}' });
     assert.equal(response.status, 401);
@@ -571,8 +609,12 @@ test('per-IP 限流：120 次未鉴权 401 后第 121 次 429；XFF 不改桶；
 test('同 token 15 秒去重：429 真实整数 Retry-After；15 秒后接受；不同 host 独立', async (t) => {
   let clock = CLOCK;
   const { ctx, port } = await startApp(t, { b4Clock: () => clock });
-  const hostA = seedHost(ctx.db, ctx.key, { token: TOKEN, lastSeenMs: clock - 5000, lastTs: 0 });
-  seedHost(ctx.db, ctx.key, { name: 'b4-dedup-b', token: DECK_TOKEN });
+  const hostA = seedHost(ctx.db, requireKey(ctx), {
+    token: TOKEN,
+    lastSeenMs: clock - 5000,
+    lastTs: 0,
+  });
+  seedHost(ctx.db, requireKey(ctx), { name: 'b4-dedup-b', token: DECK_TOKEN });
   const tooFast = await postReport(port, { token: TOKEN, body: validPayload() });
   assertError(tooFast, 429, OLD_ERRORS.tooFrequent);
   assert.equal(tooFast.headers['retry-after'], '10');
@@ -593,7 +635,7 @@ test('同 token 15 秒去重：429 真实整数 Retry-After；15 秒后接受；
 
 test('时间戳窗口 -600s/+60s 边界接受；超窗/缺失/非整数 400；ts<=last_ts 409 先于 429', async (t) => {
   const { ctx, port } = await startApp(t, { b4Clock: () => CLOCK });
-  const host = seedHost(ctx.db, ctx.key, { token: TOKEN });
+  const host = seedHost(ctx.db, requireKey(ctx), { token: TOKEN });
   const nowSec = ts();
   const cases = [
     { payload: validPayload(nowSec - 600), status: 200 },
@@ -611,7 +653,10 @@ test('时间戳窗口 -600s/+60s 边界接受；超窗/缺失/非整数 400；ts
   for (const item of cases) {
     const response = await sendFresh(ctx, port, host, item.payload);
     if (item.status === 200) assertBareOk(response);
-    else assertError(response, item.status, item.message);
+    else {
+      assert.ok(item.message, '400 用例缺少期望文案');
+      assertError(response, item.status, item.message);
+    }
   }
   const acceptedSamples = tableCount(ctx.db, 'host_samples');
   ctx.db
@@ -628,7 +673,7 @@ test('时间戳窗口 -600s/+60s 边界接受；超窗/缺失/非整数 400；ts
 
 test('请求体白名单/语法：非法 JSON、未知字段、缺失、数组、字符串数字、NaN 一律 400', async (t) => {
   const { ctx, port } = await startApp(t, { b4Clock: () => CLOCK });
-  const host = seedHost(ctx.db, ctx.key, { token: TOKEN });
+  const host = seedHost(ctx.db, requireKey(ctx), { token: TOKEN });
   const cases = [
     { raw: '{not json', message: '请求体不是合法 JSON' },
     { raw: '[]', message: '请求体必须是 JSON 对象' },
@@ -657,7 +702,7 @@ test('请求体白名单/语法：非法 JSON、未知字段、缺失、数组�
 
 test('请求体边界：used>total、回环 ip、virt/packet_loss/agent_version 非法 400 且不写采样', async (t) => {
   const { ctx, port } = await startApp(t, { b4Clock: () => CLOCK });
-  const host = seedHost(ctx.db, ctx.key, { token: TOKEN });
+  const host = seedHost(ctx.db, requireKey(ctx), { token: TOKEN });
   const cases = [
     { mem_used_bytes: 9_000_000_000 },
     { disk_used_bytes: 200_000_000_000 },
@@ -686,7 +731,7 @@ test('请求体边界：used>total、回环 ip、virt/packet_loss/agent_version 
 
 test('upgrade_result 非法：整条忽略但上报仍 200，不写 last_upgrade_*', async (t) => {
   const { ctx, port } = await startApp(t, { b4Clock: () => CLOCK });
-  const host = seedHost(ctx.db, ctx.key, { token: TOKEN });
+  const host = seedHost(ctx.db, requireKey(ctx), { token: TOKEN });
   const invalid = { from: '2.8', to: AGENT_VERSION, status: 'success' };
   const response = await sendFresh(
     ctx,
@@ -712,7 +757,7 @@ test('upgrade_result 非法：整条忽略但上报仍 200，不写 last_upgrade
 
 test('请求体上限：声明 32769 不读 body 即 413；chunked 超限 413；恰好 32768 接受', async (t) => {
   const { ctx, port } = await startApp(t, { b4Clock: () => CLOCK });
-  const host = seedHost(ctx.db, ctx.key, { token: TOKEN });
+  const host = seedHost(ctx.db, requireKey(ctx), { token: TOKEN });
   const declared = await headersOnlyRequest(port, {
     path: '/api/v1/host/report',
     headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
@@ -735,7 +780,7 @@ test('请求体上限：声明 32769 不读 body 即 413；chunked 超限 413；
 
 test('Content-Type 必须 application/json：text/plain/ld+json/缺失 415；参数与大小写变体接受', async (t) => {
   const { ctx, port } = await startApp(t, { b4Clock: () => CLOCK });
-  const host = seedHost(ctx.db, ctx.key, { token: TOKEN });
+  const host = seedHost(ctx.db, requireKey(ctx), { token: TOKEN });
   const body = JSON.stringify(validPayload());
   for (const contentType of [
     'text/plain',
@@ -772,7 +817,7 @@ test('升级对象：资产齐全 + auto_update=1 + HTTPS 根基地址时逐字�
     b4Clock: () => CLOCK,
   });
   setSetting(ctx.db, 'public_base_url', 'https://example.test');
-  seedHost(ctx.db, ctx.key, { name: 'b4-upgrade-root', token: TOKEN, autoUpdate: true });
+  seedHost(ctx.db, requireKey(ctx), { name: 'b4-upgrade-root', token: TOKEN, autoUpdate: true });
   const expected = expectedUpgrade(root, 'linux-amd64');
   const rootResponse = await postReport(port, {
     token: TOKEN,
@@ -787,7 +832,7 @@ test('升级 fail closed：public_base_url 带 /deck 前缀时 200 且无 upgrad
   seedAgentAssets(root, AGENT_VERSION);
   const { ctx, port } = await startApp(t, { agentAssetRoots: [root], b4Clock: () => CLOCK });
   setSetting(ctx.db, 'public_base_url', 'https://example.test/deck');
-  seedHost(ctx.db, ctx.key, { token: TOKEN, autoUpdate: true });
+  seedHost(ctx.db, requireKey(ctx), { token: TOKEN, autoUpdate: true });
   const response = await postReport(port, {
     token: TOKEN,
     body: validPayload(ts(), { agent_version: '2.9.0', arch: 'aarch64' }),
@@ -808,7 +853,7 @@ test('升级 URL 信任边界：未配置时可信代理 + HTTPS 生成，直连
     'x-forwarded-proto': 'https',
     'x-forwarded-host': 'proxy.example.test',
   };
-  const rootHost = seedHost(trusted.ctx.db, trusted.ctx.key, {
+  const rootHost = seedHost(trusted.ctx.db, requireKey(trusted.ctx), {
     name: 'b4-upgrade-proxy',
     token: TOKEN,
     autoUpdate: true,
@@ -843,7 +888,7 @@ test('升级 URL 信任边界：不可信代理的 X-Forwarded-* 与伪造 Host 
     b4Clock: () => CLOCK,
     b4Env: { TRUST_PROXY: '', PROXY_SECRET: '' },
   });
-  const host = seedHost(untrusted.ctx.db, untrusted.ctx.key, {
+  const host = seedHost(untrusted.ctx.db, requireKey(untrusted.ctx), {
     name: 'b4-upgrade-untrusted',
     token: TOKEN,
     autoUpdate: true,
@@ -872,7 +917,7 @@ test('升级省略：auto_update=0、HTTP 基地址、缺 .sig、清单不匹配
   const root = makeAssetRoot(t);
   seedAgentAssets(root, AGENT_VERSION);
   const { ctx, port } = await startApp(t, { agentAssetRoots: [root], b4Clock: () => CLOCK });
-  const host = seedHost(ctx.db, ctx.key, { token: TOKEN, autoUpdate: false });
+  const host = seedHost(ctx.db, requireKey(ctx), { token: TOKEN, autoUpdate: false });
   const upgradePayload = validPayload(ts(), { agent_version: '2.9.0', arch: 'amd64' });
   const expectBare = async (payload: ReportPayload) =>
     assertBareOk(await sendFresh(ctx, port, host, payload));
@@ -907,7 +952,7 @@ test('503：secret.key 不可用 → 旧安全文案，不读 body、不写库�
     },
   };
   const { ctx, port } = await startApp(t, { b4Crypto: stubCrypto, b4Clock: () => CLOCK });
-  const host = seedHost(ctx.db, ctx.key, { token: TOKEN });
+  const host = seedHost(ctx.db, requireKey(ctx), { token: TOKEN });
   const response = await headersOnlyRequest(port, {
     path: '/api/v1/host/report',
     headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
@@ -929,7 +974,11 @@ test('503：secret.key 不可用 → 旧安全文案，不读 body、不写库�
 
 test('失败不写采样：401/409/429/413/415 后 host_samples 与 last_* 不变', async (t) => {
   const { ctx, port } = await startApp(t, { b4Clock: () => CLOCK });
-  const host = seedHost(ctx.db, ctx.key, { token: TOKEN, lastSeenMs: CLOCK - 30_000, lastTs: 100 });
+  const host = seedHost(ctx.db, requireKey(ctx), {
+    token: TOKEN,
+    lastSeenMs: CLOCK - 30_000,
+    lastTs: 100,
+  });
   const initial = hostSnapshot(ctx, host.id);
   const unauthorized = await postReport(port, {
     token: `hk_${'Q'.repeat(32)}`,
@@ -968,7 +1017,7 @@ test('失败不写采样：401/409/429/413/415 后 host_samples 与 last_* 不�
 
 test('响应与数据库文件不含完整 token 明文', async (t) => {
   const { ctx, port } = await startApp(t, { b4Clock: () => CLOCK });
-  seedHost(ctx.db, ctx.key, { token: TOKEN });
+  seedHost(ctx.db, requireKey(ctx), { token: TOKEN });
   const response = await postReport(port, { token: TOKEN, body: validPayload() });
   assertBareOk(response);
   assert.equal(response.text.includes(TOKEN), false);

@@ -97,7 +97,7 @@ for (const [name, mutate, expected] of CASES) {
     const repo = makeRepo();
     mutate(repo);
     const result = (detectWebChanges as DetectWebChanges)({ cwd: repo.cwd, env: repo.env });
-    assert.ok(result.ok, result.error);
+    if (!result.ok) throw new Error(result.error);
     assert.equal(result.files.length > 0, expected === 1, JSON.stringify(result.files));
     assert.equal(result.source, 'GATE_BASE_REF');
     assert.equal(result.base, repo.base);
@@ -145,7 +145,9 @@ test('改了 web/：执行 ui:check，打印序号、base 与改动数；通过�
   const { rc, log } = runWithLog(repo, [okStep, uiStep(repo)]);
   assert.equal(rc, 0);
   assert.ok(fs.existsSync(marker(repo)), 'ui:check 应执行');
-  const short = repo.base.slice(0, 7);
+  const base = repo.base;
+  assert.ok(base, 'base 必须存在');
+  const short = base.slice(0, 7);
   assert.match(log, new RegExp(`2/2 ui:check：相对 base ${short}（来源 GATE_BASE_REF）`));
   assert.match(log, /检测到 1 个 web\/ 改动/);
   assert.match(log, /2\/2 ui:check: /, '打印实际执行的命令');
@@ -162,7 +164,9 @@ test('没改 web/：跳过 ui:check 并打印原因，其余步骤照常，写�
   const { rc, log } = runWithLog(repo, [okStep, uiStep(repo)]);
   assert.equal(rc, 0);
   assert.equal(fs.existsSync(marker(repo)), false, 'ui:check 不应执行');
-  const short = repo.base.slice(0, 7);
+  const base = repo.base;
+  assert.ok(base, 'base 必须存在');
+  const short = base.slice(0, 7);
   assert.match(
     log,
     new RegExp(`ui:check 跳过：相对 base ${short}（来源 GATE_BASE_REF）未改动 web/`),

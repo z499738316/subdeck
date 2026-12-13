@@ -102,9 +102,12 @@ test('buildHostSamples：名称含反斜杠/引号时行格式不破坏、可还
   const lines = buildHostSamples({ id: 1, name: 'a\\b"c', group_name: '' }, hostPayload());
   assert.equal(lines.length, 14);
   const cpu = lines.find((line) => line.startsWith(HOST_METRICS.cpu));
+  assert.ok(cpu);
   assert.ok(cpu.includes('host_name="a\\\\b\\"c"'));
   assert.equal(cpu.split('\n').length, 1);
-  assert.equal(cpu.match(/"/g).length, 7);
+  const quotes = cpu.match(/"/g);
+  assert.ok(quotes);
+  assert.equal(quotes.length, 7);
 });
 
 type ServiceResult = {

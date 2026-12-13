@@ -15,7 +15,7 @@ const OLD = new Date(NOW - 2 * 3600_000).toISOString();
 type FetchImpl = (url: string) => Promise<unknown>;
 type SetupOptions = { fetchImpl?: FetchImpl; content?: string };
 type ResourceRow = {
-  content?: string;
+  content: string;
   revision: number;
   source_synced_at?: string | null;
   source_checked_at?: string | null;
@@ -72,11 +72,11 @@ test('内容未变化：推进 source_synced_at/source_checked_at，不 bump rev
   assert.ok(after.source_checked_at, '内容未变化也要记录检查时间');
   assert.equal(after.source_error, '');
   assert.equal(after.revision, before.revision, '内容未变化不得 bump revision');
-  assert.equal(
-    ctx.db.prepare('SELECT COUNT(*) AS n FROM resource_versions WHERE resource_id = ?').get(id).n,
-    0,
-    '内容未变化不得写版本历史',
-  );
+  const unchangedVersions = ctx.db
+    .prepare('SELECT COUNT(*) AS n FROM resource_versions WHERE resource_id = ?')
+    .get(id);
+  assert.ok(unchangedVersions);
+  assert.equal(unchangedVersions.n, 0, '内容未变化不得写版本历史');
 });
 
 test('内容变化：更新内容、revision+1 并写版本历史', async (t) => {
@@ -94,10 +94,11 @@ test('内容变化：更新内容、revision+1 并写版本历史', async (t) =>
   assert.equal(after.revision, before.revision + 1);
   assert.ok(after.source_synced_at);
   assert.ok(after.source_checked_at);
-  assert.equal(
-    ctx.db.prepare('SELECT COUNT(*) AS n FROM resource_versions WHERE resource_id = ?').get(id).n,
-    1,
-  );
+  const changedVersions = ctx.db
+    .prepare('SELECT COUNT(*) AS n FROM resource_versions WHERE resource_id = ?')
+    .get(id);
+  assert.ok(changedVersions);
+  assert.equal(changedVersions.n, 1);
 });
 
 test('拉取失败：记录检查时间与脱敏错误，不推进成功同步时间', async (t) => {

@@ -11,10 +11,16 @@ import test from 'node:test';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-rules-path-test-'));
 
-let child: ChildProcess = null;
+let child: ChildProcess | null = null;
 let base = '';
 let cookie = '';
 let serverLog = '';
+
+// 批次 10j：子进程在 before 装配；访问器给出非空视图（未启动即失败）。
+function getChild(): ChildProcess {
+  assert.ok(child, 'child 未启动');
+  return child;
+}
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -30,8 +36,8 @@ function freePort(): Promise<number> {
 async function waitForServer(timeoutMs = 30_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
+    if (getChild().exitCode !== null) {
+      throw new Error(`临时服务提前退出（${getChild().exitCode}）：\n${serverLog}`);
     }
     try {
       const response = await fetch(`${base}/api/v1/auth/me`);
@@ -85,10 +91,10 @@ test.before(async () => {
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
-  child.stdout.on('data', (chunk) => {
+  getChild().stdout?.on('data', (chunk) => {
     serverLog += chunk;
   });
-  child.stderr.on('data', (chunk) => {
+  getChild().stderr?.on('data', (chunk) => {
     serverLog += chunk;
   });
 

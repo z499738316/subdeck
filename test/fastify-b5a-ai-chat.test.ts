@@ -51,6 +51,19 @@ type ChatResult = {
   actions: Array<{ type: string }>;
   newResource: { name: string; slug: string } | null;
 };
+// 批次 10j：单值查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(db: B5aContext['db'], sql: string) {
+  const row = db.prepare(sql).get();
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
+}
+
+// 批次 10j：回调内装配的 signal 在使用前显式收窄（未收到即失败）。
+function requireSignal(value: unknown, label: string): AbortSignal {
+  assert.ok(value instanceof AbortSignal, label);
+  return value;
+}
+
 type UpstreamPayload = {
   messages: Array<{ role: string; content: string }>;
   tools: unknown[];
@@ -66,7 +79,8 @@ type RunChatOptions = {
   signal?: AbortSignal;
 };
 
-function startUpstream(handler: UpstreamHandler) {
+function startUpstream(handler: UpstreamHandler | undefined) {
+  assert.ok(handler, '缺少上游 handler');
   const server = http.createServer(handler);
   return new Promise<{ server: http.Server; port: number }>((resolve) =>
     server.listen(0, '127.0.0.1', () =>
@@ -106,6 +120,7 @@ async function setup(
         db.prepare('INSERT INTO settings (key,value) VALUES (?,?)').run(name, value);
       set('ai_base_url', `http://127.0.0.1:${upstream.port}/v1`);
       set('ai_model', 'mock-model');
+      assert.ok(key, 'secret.key 未生成');
       set('ai_api_key', encryptCiphertext(key, 'sk-assistant'));
       void now;
     },
@@ -191,7 +206,7 @@ test('B5a-AC-08：鉴权/CSRF/限流/旧路径 404', async (t) => {
 });
 
 test('B5a-AC-08：成功 JSON 顶层字段、system 忽略、截断、422/404 与审计', async (t) => {
-  let lastPayload: UpstreamPayload = null;
+  let lastPayload: UpstreamPayload | null = null;
   const env = await setup(t, {
     handler: (req, res) => {
       let body = '';
@@ -233,11 +248,13 @@ test('B5a-AC-08：成功 JSON 顶层字段、system 忽略、截断、422/404 �
   assert.equal(result.newResource, null);
   assert.ok(Array.isArray(result.actions));
   assert.equal(result.budget.task, 'chat');
-  assert.equal(lastPayload.messages.length, 25, 'system 被忽略，24 条上限 + 服务端 system');
-  assert.equal(lastPayload.messages[0].role, 'system');
+  assert.ok(lastPayload, '上游未收到请求');
+  const payload: UpstreamPayload = lastPayload;
+  assert.equal(payload.messages.length, 25, 'system 被忽略，24 条上限 + 服务端 system');
+  assert.equal(payload.messages[0].role, 'system');
   assert.equal(messages.filter((m) => m.role !== 'system')[0].content.length, 13003);
-  assert.equal(lastPayload.messages[1].content.length, 12000, '每条消息截断到 12000 字符');
-  assert.equal(lastPayload.tools.length, 26, '助手始终发送 26 个工具');
+  assert.equal(payload.messages[1].content.length, 12000, '每条消息截断到 12000 字符');
+  assert.equal(payload.tools.length, 26, '助手始终发送 26 个工具');
 });
 
 test('B5a-AC-08：空消息/未知字段/非法 task 422、resourceId 404 与审计', async (t) => {
@@ -275,9 +292,10 @@ function assertToolOutcome(result: ChatResult, db: B5aContext['db']) {
   assert.equal(result.steps[1].name, 'propose_create_resource');
   assert.equal(result.actions.length, 1);
   assert.equal(result.actions[0].type, 'create');
+  assert.ok(result.newResource, '缺少新建资源提案');
   assert.equal(result.newResource.name, '测试规则');
   assert.match(result.newResource.slug, /^rules-/);
-  assert.equal(Number(db.prepare('SELECT COUNT(*) AS n FROM resources').get().n), 0);
+  assert.equal(Number(requireRow(db, 'SELECT COUNT(*) AS n FROM resources').n), 0);
 }
 
 test('B5a-AC-08：工具调用（get_recent_issues / propose_create_resource）与提案语义', async (t) => {
@@ -404,9 +422,10 @@ test('B5a-AC-08：客户端断开不写成功审计、访问日志记 499', asyn
     }, 60);
   });
   await new Promise((resolve) => setTimeout(resolve, 500));
-  const audits = env.context.db
-    .prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'ai.chat'")
-    .get();
+  const audits = requireRow(
+    env.context.db,
+    "SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'ai.chat'",
+  );
   assert.equal(Number(audits.n), 0);
   const aborted = env.accessLogs.find(
     (record) => record.status === 499 && record.path === '/api/v1/ai/chat',
@@ -465,17 +484,18 @@ test('B5a-AC-08：上游超时固定 504 timeout', async (t) => {
 });
 
 test('B5a-AC-08/R-04：chat client 断开 signal 中止上游 fetch', async () => {
-  let seenSignal: AbortSignal = null;
+  let seenSignal: AbortSignal | null = null;
   const callChatCompletions = createChatClient({
     readAiConfig: () => ({
       apiKey: 'sk-test',
       model: 'mock-model',
       baseUrl: 'http://127.0.0.1:1/v1',
     }),
-    fetchImpl: (url, init: { signal: AbortSignal }) =>
-      new Promise((resolve, reject) => {
-        seenSignal = init.signal;
-        init.signal.addEventListener(
+    fetchImpl: (url, init) =>
+      new Promise<Response>((resolve, reject) => {
+        const signal = requireSignal(init?.signal, '缺少 signal');
+        seenSignal = signal;
+        signal.addEventListener(
           'abort',
           () => {
             const error = new Error('aborted');
@@ -492,26 +512,27 @@ test('B5a-AC-08/R-04：chat client 断开 signal 中止上游 fetch', async () =
     signal: controller.signal,
   });
   await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.ok(seenSignal, 'fetch 必须收到合并后的 signal');
-  assert.equal(seenSignal.aborted, false);
+  const received = requireSignal(seenSignal, 'fetch 必须收到合并后的 signal');
+  assert.equal(received.aborted, false);
   controller.abort();
   await assert.rejects(pending, (error: { code?: string }) => error.code === 'CLIENT_ABORTED');
-  assert.equal(seenSignal.aborted, true);
+  assert.equal(received.aborted, true);
 });
 
 test('B5a-AC-08/R-04：runAiChat 把断开 signal 传给 chat 上游并停止后续轮次', async () => {
   const controller = new AbortController();
   let fetches = 0;
-  let seenSignal: AbortSignal = null;
+  let seenSignal: AbortSignal | null = null;
   const callChatCompletions = createChatClient({
     readAiConfig: () => ({
       apiKey: 'sk-test',
       model: 'mock-model',
       baseUrl: 'http://127.0.0.1:1/v1',
     }),
-    fetchImpl: async (url, init: { signal: AbortSignal }) => {
+    fetchImpl: async (url, init) => {
       fetches += 1;
-      seenSignal = init.signal;
+      const signal = requireSignal(init?.signal, '缺少 signal');
+      seenSignal = signal;
       controller.abort();
       const error = new Error('aborted');
       error.name = 'AbortError';
@@ -527,7 +548,7 @@ test('B5a-AC-08/R-04：runAiChat 把断开 signal 传给 chat 上游并停止后
     (error: { code?: string }) => error.code === 'CLIENT_ABORTED',
   );
   assert.equal(fetches, 1, '断开后不得再发起模型请求');
-  assert.equal(seenSignal.aborted, true);
+  assert.equal(requireSignal(seenSignal, '缺少 signal').aborted, true);
 });
 
 test('B5a-AC-08：未配置 AI Key 固定 400 ai_not_configured', async (t) => {

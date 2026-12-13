@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { closeB5b, createB5bApp, startMcpStub } from './helpers/b5b-app.ts';
+import type { RuntimeServices } from '../src/composition/runtime-services.js';
 
 type B5bContext = Awaited<ReturnType<typeof createB5bApp>>;
 type Stub = Awaited<ReturnType<typeof startMcpStub>>;
@@ -17,6 +18,19 @@ type Context = Omit<B5bContext, 'request'> & {
 };
 type Aggregation = { id: number; slug: string; name: string };
 type Member = { id: number; slug: string };
+
+// 批次 10j：单行查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(db: Context['db'], sql: string, ...params: Array<string | number>) {
+  const row = db.prepare(sql).get(...params);
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
+}
+
+// 批次 10j：app.services 在多入口 seam 交集下退化为 never，边界收窄到组合根 RuntimeServices。
+function requireServices(context: Context): RuntimeServices {
+  assert.ok(context.app.services, 'services 未装配');
+  return context.app.services as RuntimeServices;
+}
 
 async function setup(t: TestContext, stubOptions: StubOptions = {}) {
   const stub = await startMcpStub(stubOptions);
@@ -179,6 +193,7 @@ test('B5b-AC-02 聚合 Token 与删除级联：撤销 Token/清成员/清工具/
     headers: { authorization: `Bearer ${token.json.data.plaintext}` },
   });
   assert.equal(authedStream.status, 200);
+  assert.ok(authedStream.body, '缺少 SSE 响应体');
   const reader = authedStream.body.getReader();
   const first = new TextDecoder().decode((await reader.read()).value);
   assert.match(first, /event: endpoint/);
@@ -190,18 +205,21 @@ test('B5b-AC-02 聚合 Token 与删除级联：撤销 Token/清成员/清工具/
   );
   assert.equal(deleted.status, 204, deleted.text);
   const counts = {
-    aggregation: ctx.db.prepare('SELECT COUNT(*) AS n FROM mcp_aggregations').get().n,
-    member: ctx.db.prepare('SELECT COUNT(*) AS n FROM mcp_aggregation_servers').get().n,
-    tools: ctx.db.prepare('SELECT COUNT(*) AS n FROM mcp_aggregation_tools').get().n,
-    cache: ctx.db.prepare('SELECT COUNT(*) AS n FROM mcp_tool_cache').get().n,
-    activeTokens: ctx.db
-      .prepare('SELECT COUNT(*) AS n FROM mcp_tokens WHERE revoked_at IS NULL')
-      .get().n,
+    aggregation: requireRow(ctx.db, 'SELECT COUNT(*) AS n FROM mcp_aggregations').n,
+    member: requireRow(ctx.db, 'SELECT COUNT(*) AS n FROM mcp_aggregation_servers').n,
+    tools: requireRow(ctx.db, 'SELECT COUNT(*) AS n FROM mcp_aggregation_tools').n,
+    cache: requireRow(ctx.db, 'SELECT COUNT(*) AS n FROM mcp_tool_cache').n,
+    activeTokens: requireRow(
+      ctx.db,
+      'SELECT COUNT(*) AS n FROM mcp_tokens WHERE revoked_at IS NULL',
+    ).n,
   };
   assert.deepEqual(counts, { aggregation: 0, member: 0, tools: 0, cache: 0, activeTokens: 0 });
-  const revoked = ctx.db
-    .prepare('SELECT revoked_at, enabled FROM mcp_tokens WHERE id = ?')
-    .get(tokenId);
+  const revoked = requireRow(
+    ctx.db,
+    'SELECT revoked_at, enabled FROM mcp_tokens WHERE id = ?',
+    tokenId,
+  );
   assert.ok(revoked.revoked_at);
   assert.equal(revoked.enabled, 0);
   const after = await fetch(`${base}/mcp/g/${aggregation.slug}`, {
@@ -228,10 +246,10 @@ test('B5b-AC-02 删除事务失败回滚：触发器失败时不留半套', asyn
     `/api/v1/mcp/aggregations/${aggregation.id}?confirm=true`,
   );
   assert.equal(failed.status, 500, failed.text);
-  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM mcp_aggregations').get().n, 1);
-  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM mcp_aggregation_servers').get().n, 1);
+  assert.equal(requireRow(ctx.db, 'SELECT COUNT(*) AS n FROM mcp_aggregations').n, 1);
+  assert.equal(requireRow(ctx.db, 'SELECT COUNT(*) AS n FROM mcp_aggregation_servers').n, 1);
   assert.equal(
-    ctx.db.prepare('SELECT COUNT(*) AS n FROM mcp_tokens WHERE revoked_at IS NULL').get().n,
+    requireRow(ctx.db, 'SELECT COUNT(*) AS n FROM mcp_tokens WHERE revoked_at IS NULL').n,
     1,
   );
   ctx.db.exec('DROP TRIGGER b5b_block_delete');
@@ -240,7 +258,7 @@ test('B5b-AC-02 删除事务失败回滚：触发器失败时不留半套', asyn
     `/api/v1/mcp/aggregations/${aggregation.id}?confirm=true`,
   );
   assert.equal(retried.status, 204, retried.text);
-  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM mcp_aggregations').get().n, 0);
+  assert.equal(requireRow(ctx.db, 'SELECT COUNT(*) AS n FROM mcp_aggregations').n, 0);
   void member;
 });
 
@@ -299,7 +317,7 @@ function auditCounts(ctx: Context, actions: string[]) {
   return Object.fromEntries(
     actions.map((action) => [
       action,
-      ctx.db.prepare('SELECT COUNT(*) AS n FROM audit_logs WHERE action = ?').get(action).n,
+      requireRow(ctx.db, 'SELECT COUNT(*) AS n FROM audit_logs WHERE action = ?', action).n,
     ]),
   );
 }
@@ -310,7 +328,7 @@ async function expectAggregationUpdateFailure(ctx: Context, aggregation: Aggrega
   });
   assert.equal(renamed.status, 503, renamed.text);
   assert.equal(renamed.json.error.code, 'unavailable');
-  const row = ctx.db.prepare('SELECT name FROM mcp_aggregations WHERE id = ?').get(aggregation.id);
+  const row = requireRow(ctx.db, 'SELECT name FROM mcp_aggregations WHERE id = ?', aggregation.id);
   assert.equal(row.name, 'B5b 聚合');
 }
 
@@ -325,7 +343,7 @@ async function expectToolsUpdateFailure(
   });
   assert.equal(tools.status, 503, tools.text);
   assert.equal(
-    ctx.db.prepare('SELECT COUNT(*) AS n FROM mcp_aggregation_tools').get().n,
+    requireRow(ctx.db, 'SELECT COUNT(*) AS n FROM mcp_aggregation_tools').n,
     prefsBefore,
   );
 }
@@ -337,7 +355,7 @@ async function expectMemberDeleteFailure(ctx: Context, aggregation: Aggregation,
   );
   assert.equal(removed.status, 503, removed.text);
   assert.equal(
-    ctx.db.prepare('SELECT COUNT(*) AS n FROM mcp_aggregation_servers WHERE id = ?').get(memberId)
+    requireRow(ctx.db, 'SELECT COUNT(*) AS n FROM mcp_aggregation_servers WHERE id = ?', memberId)
       .n,
     1,
   );
@@ -349,8 +367,9 @@ test('B5b-AC-02 写前解密校验：坏密文时聚合/成员/工具开关与 S
   const member = await createMember(ctx, aggregation.id, stub);
   const names = await enableAggregationTools(ctx, aggregation.id);
   assert.ok(names.length > 0);
-  const prefsBefore = ctx.db.prepare('SELECT COUNT(*) AS n FROM mcp_aggregation_tools').get()
-    .n as number;
+  const prefsBefore = Number(
+    requireRow(ctx.db, 'SELECT COUNT(*) AS n FROM mcp_aggregation_tools').n,
+  );
   const auditActions = ['mcp.aggregation_update', 'mcp.member_delete', 'mcp.tools_update'];
   const auditBefore = auditCounts(ctx, auditActions);
   const token = await ctx.request('POST', `/api/v1/mcp/aggregations/${aggregation.id}/tokens`, {
@@ -362,9 +381,10 @@ test('B5b-AC-02 写前解密校验：坏密文时聚合/成员/工具开关与 S
     headers: { authorization: `Bearer ${token.json.data.plaintext}` },
   });
   assert.equal(stream.status, 200);
+  assert.ok(stream.body, '缺少 SSE 响应体');
   const reader = stream.body.getReader();
   await reader.read();
-  assert.equal(ctx.app.services.b5b.gateway.streamCount(), 1);
+  assert.equal(requireServices(ctx).b5b.gateway.streamCount(), 1);
 
   ctx.db
     .prepare('UPDATE mcp_aggregation_servers SET config_cipher = ? WHERE id = ?')
@@ -372,7 +392,7 @@ test('B5b-AC-02 写前解密校验：坏密文时聚合/成员/工具开关与 S
   await expectAggregationUpdateFailure(ctx, aggregation);
   await expectToolsUpdateFailure(ctx, aggregation, names[0], prefsBefore);
   await expectMemberDeleteFailure(ctx, aggregation, member.id);
-  assert.equal(ctx.app.services.b5b.gateway.streamCount(), 1);
+  assert.equal(requireServices(ctx).b5b.gateway.streamCount(), 1);
   assert.deepEqual(auditCounts(ctx, auditActions), auditBefore);
   await reader.cancel();
 });

@@ -47,7 +47,7 @@ function frontmatter(text: string) {
     match[1]
       .split('\n')
       .map((line) => line.match(/^([\w-]+):\s*(.*)$/))
-      .filter(Boolean)
+      .filter((match): match is RegExpMatchArray => match !== null)
       .map((match) => [match[1], match[2].trim().replace(/^\[|\]$/g, '')]),
   );
 }
@@ -68,7 +68,11 @@ test('package 元数据：组织占位、无个人邮箱、保留 private', () =
   assert.match(pkg.bugs.url, /^https:\/\/github\.com\/your-org\/subdeck\/issues$/);
   assert.ok(Array.isArray(pkg.keywords) && pkg.keywords.length >= 5);
   const emails = JSON.stringify(pkg).match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || [];
-  for (const email of emails) assert.match(email.split('@').at(-1), /(^|\.)example\.(com|test)$/);
+  for (const email of emails) {
+    const domain = email.split('@').at(-1);
+    assert.ok(domain, `${email} 必须包含域名`);
+    assert.match(domain, /(^|\.)example\.(com|test)$/);
+  }
   assert.equal(typeof pkg.scripts['licenses:check'], 'string');
   assert.equal(typeof pkg.scripts['public:check'], 'string');
 });
@@ -121,7 +125,7 @@ test('社区/安全/行为准则文件无个人邮箱', () => {
   for (const file of ['CONTRIBUTING.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md', 'CLA.md']) {
     const emails = read(file).match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || [];
     for (const email of emails) {
-      const domain = email.split('@').at(-1).toLowerCase();
+      const domain = (email.split('@').at(-1) ?? '').toLowerCase();
       assert.ok(/(^|\.)example\.(com|test)$/.test(domain), `${file} 出现非示例邮箱域：${domain}`);
     }
   }

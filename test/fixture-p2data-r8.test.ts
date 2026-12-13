@@ -129,7 +129,7 @@ function readResourceModel(outDir: string) {
   }
 }
 
-let shared: ReturnType<typeof buildIntegration> = null;
+let shared: ReturnType<typeof buildIntegration> | null = null;
 async function integration() {
   if (!shared) shared = buildIntegration();
   return shared;

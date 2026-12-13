@@ -17,10 +17,10 @@ import {
 type RealCopy = NonNullable<Awaited<ReturnType<typeof startRealCopyInstance>>>;
 type Instance = RealCopy['instance'];
 type StubState = {
-  subscriptions: Array<{ name?: string; source?: string; url?: string }>;
-  requests: Array<{ method: string; pathname: string; search: string }>;
-  downloadBody: string;
-  downloadBodies: Record<string, string>;
+  subscriptions: Array<Record<string, unknown>>;
+  requests: Array<{ method: string | undefined; pathname: string; search: string }>;
+  downloadBody?: string;
+  downloadBodies?: Record<string, string>;
 };
 type Stub = Omit<Awaited<ReturnType<typeof startSubstoreStub>>, 'state'> & { state: StubState };
 type Counts = Record<string, number>;
@@ -73,12 +73,34 @@ const SUB_FORMAT_ALIASES = [
 const createdSubscriptions = new Set<string>();
 const createdLinkPaths = new Set<string>();
 
-let stub: Stub = null;
-let real: RealCopy = null;
-let instance: Instance = null;
-let initial: Counts = null;
-let baselineRows: Fingerprint = null;
+let stub: Stub | null = null;
+let real: RealCopy | null = null;
+let instance: Instance | null = null;
+let initial: Counts = {};
+let baselineRows: Fingerprint = { resources: [], aggregates: [] };
 let tempDataDir = '';
+
+// 批次 10j：模块级夹具在 before 装配；访问器给出非空视图（未启动即失败）。
+function getStub(): Stub {
+  assert.ok(stub, 'stub 未启动');
+  return stub;
+}
+
+function getReal(): RealCopy {
+  assert.ok(real, 'real 未启动');
+  return real;
+}
+
+function getInstance(): Instance {
+  assert.ok(instance, 'instance 未启动');
+  return instance;
+}
+
+// 批次 10j：downloadBodies 在 before 装配；缺失即失败（与直接解引用等价的显式守卫）。
+function requireDownloadBodies(stubValue: Stub): Record<string, string> {
+  assert.ok(stubValue.state.downloadBodies, 'downloadBodies 未设置');
+  return stubValue.state.downloadBodies;
+}
 
 function digest(value: unknown) {
   return crypto
@@ -94,7 +116,7 @@ function expectSameRealValue(actual: unknown, expected: unknown, label: string) 
 
 function dbCounts() {
   const count = (table: string, where = '') =>
-    Number(instance.query.get(`SELECT COUNT(*) AS n FROM ${table} ${where}`).n);
+    Number(getInstance().query.get(`SELECT COUNT(*) AS n FROM ${table} ${where}`).n);
   return {
     resources: count('resources'),
     aggregates: count('aggregates'),
@@ -116,8 +138,8 @@ function expectBaseline(counts: Counts, label = '基线') {
 
 function tableFingerprint() {
   const pick = (table: string) =>
-    instance.query
-      .all(`SELECT * FROM ${table} ORDER BY id`)
+    getInstance()
+      .query.all(`SELECT * FROM ${table} ORDER BY id`)
       .map((row: Record<string, unknown>) => `${row.id}:${digest(row)}`);
   return {
     resources: pick('resources'),
@@ -128,22 +150,26 @@ function tableFingerprint() {
 function prefixLeftovers() {
   return {
     resources: Number(
-      instance.query.get('SELECT COUNT(*) AS n FROM resources WHERE slug LIKE ?', [`${prefix}%`]).n,
-    ),
-    aggregates: Number(
-      instance.query.get('SELECT COUNT(*) AS n FROM aggregates WHERE slug LIKE ?', [`${prefix}%`])
-        .n,
-    ),
-    subscriptions: Number(
-      instance.query.get('SELECT COUNT(*) AS n FROM subscription_access_tokens WHERE name LIKE ?', [
+      getInstance().query.get('SELECT COUNT(*) AS n FROM resources WHERE slug LIKE ?', [
         `${prefix}%`,
       ]).n,
+    ),
+    aggregates: Number(
+      getInstance().query.get('SELECT COUNT(*) AS n FROM aggregates WHERE slug LIKE ?', [
+        `${prefix}%`,
+      ]).n,
+    ),
+    subscriptions: Number(
+      getInstance().query.get(
+        'SELECT COUNT(*) AS n FROM subscription_access_tokens WHERE name LIKE ?',
+        [`${prefix}%`],
+      ).n,
     ),
   };
 }
 
 async function publicGet(pathname: string, options: PublicGetOptions = {}) {
-  return instance.request(pathname, { auth: false, ...options });
+  return getInstance().request(pathname, { auth: false, ...options });
 }
 
 function expectPublicOk(result: PublicResult, label: string) {
@@ -157,6 +183,7 @@ function expectPublicOk(result: PublicResult, label: string) {
   assert.equal(result.headers['access-control-allow-origin'], '*', `${label} CORS`);
   assert.equal(result.headers['x-content-type-options'], 'nosniff', `${label} nosniff`);
   assert.ok(result.headers.etag, `${label} etag`);
+  assert.ok(result.buffer, `${label} 缺少响应正文`);
   assert.equal(Number(result.headers['content-length']), result.buffer.length, `${label} length`);
 }
 
@@ -175,9 +202,9 @@ function expectPublicPathMatches(publicPath: string, slug: string) {
 
 async function deleteCreatedSubscriptions() {
   for (const name of [...createdSubscriptions]) {
-    const exists = stub.state.subscriptions.some((item) => item.name === name);
+    const exists = getStub().state.subscriptions.some((item) => item.name === name);
     if (exists) {
-      await instance.request(`/api/substore/subscriptions/${encodeURIComponent(name)}`, {
+      await getInstance().request(`/api/substore/subscriptions/${encodeURIComponent(name)}`, {
         method: 'DELETE',
       });
     }
@@ -231,11 +258,11 @@ function expectTextError(result: PublicResult, status: number, text: string, lab
 async function expectFormatMatrix(base: string, token: string) {
   const headers = { 'x-access-token': token };
   for (const [id, target] of SUB_FORMATS) {
-    stub.resetRequests();
+    getStub().resetRequests();
     const result = await publicGet(`${base}?target=${encodeURIComponent(id)}`, { headers });
     assert.equal(result.status, 200, `格式 ${id}`);
     assert.equal(result.headers['x-subdeck-format'], id, `格式 ${id} 响应头`);
-    const request = stub.requestsFor('/download/collection/').at(-1);
+    const request = getStub().requestsFor('/download/collection/').at(-1);
     assert.ok(request, `格式 ${id} 必须调用本机桩引擎`);
     assert.equal(
       new URLSearchParams(request.search).get('target') || '',
@@ -244,11 +271,12 @@ async function expectFormatMatrix(base: string, token: string) {
     );
   }
   for (const [alias, id, target] of SUB_FORMAT_ALIASES) {
-    stub.resetRequests();
+    getStub().resetRequests();
     const result = await publicGet(`${base}?target=${encodeURIComponent(alias)}`, { headers });
     assert.equal(result.status, 200, `别名 ${alias}`);
     assert.equal(result.headers['x-subdeck-format'], id, `别名 ${alias} 归一化`);
-    const request = stub.requestsFor('/download/collection/').at(-1);
+    const request = getStub().requestsFor('/download/collection/').at(-1);
+    assert.ok(request, `别名 ${alias} 必须调用本机桩引擎`);
     assert.equal(
       new URLSearchParams(request.search).get('target') || '',
       target,
@@ -299,7 +327,7 @@ test.before(async () => {
     }));
   stub.state.downloadBody = `proxies:\n  - {"name":"node-a","type":"ss","server":"1.2.3.4","port":443,"cipher":"aes-128-gcm","password":"synthetic"}\n`;
   // V2Ray target 的 base64 正文只用于 shadowrocket/v2ray 解码一致性断言（合成节点）。
-  stub.state.downloadBodies.V2Ray = Buffer.from(
+  requireDownloadBodies(stub).V2Ray = Buffer.from(
     [
       'vless://11111111-2222-3333-4444-555555555555@example.test:443?security=reality&sni=example.test#node-vless',
       'hysteria2://synthetic-pass@example.test:8443?sni=example.test#node-hy2',
@@ -326,41 +354,45 @@ test.after(async () => {
     assert.deepEqual(rows.resources, baselineRows.resources, '真实资源行哈希必须不变');
     assert.deepEqual(rows.aggregates, baselineRows.aggregates, '真实聚合行哈希必须不变');
   } finally {
-    const evidence = await real.dispose();
+    const evidence = await getReal().dispose();
     assert.equal(evidence.netAttempts, 0, '真库副本不得出现被阻断的网络尝试');
     assert.equal(fs.existsSync(tempDataDir), false, '临时 DATA_DIR 必须删除');
     // 只比较一致性布尔值：失败时不打印 DB/key 的 SHA256 或 mtime。
     assert.ok(
-      JSON.stringify(real.snapshotMaster()) === JSON.stringify(real.masterBefore),
+      JSON.stringify(getReal().snapshotMaster()) === JSON.stringify(getReal().masterBefore),
       'master DB/key SHA256、bytes、mtime 必须不变',
     );
-    if (stub) await stub.close();
+    if (stub) await getStub().close();
   }
 });
 
 test('真库基线约束：master 只读、副本隔离、隐藏链接与订阅密钥计数', { skip }, () => {
-  assert.equal(real.masterDir, masterDir);
-  assertExpectedMaster(real.masterBefore);
-  assert.ok(/^[0-9a-f]{64}$/.test(real.masterBefore.keySha256), 'master key 摘要格式');
-  assert.equal(real.masterBefore.keyBytes, 32);
+  assert.equal(getReal().masterDir, masterDir);
+  assertExpectedMaster(getReal().masterBefore);
+  assert.ok(/^[0-9a-f]{64}$/.test(getReal().masterBefore.keySha256), 'master key 摘要格式');
+  assert.equal(getReal().masterBefore.keyBytes, 32);
   assert.equal(initial.resources, 21);
-  assert.equal(real.initialCounts.aggregates, 8, '母本预迁移聚合数（fixture p0-2026-11-09）');
+  assert.equal(getReal().initialCounts.aggregates, 8, '母本预迁移聚合数（fixture p0-2026-11-09）');
   // 2.6.0 发布口径转换：本 fixture（20 资源 / 8 旧聚合）中迁移创建 9 个单资源聚合，
   // 迁移后聚合数 = 8 + 9 = 17（与生产只读快照 11→24 同一转换路径，非测试新增）。
   const autoSingle = Number(
-    instance.query.get("SELECT COUNT(*) AS n FROM aggregates WHERE name LIKE '% · 单资源'").n,
+    getInstance().query.get("SELECT COUNT(*) AS n FROM aggregates WHERE name LIKE '% · 单资源'").n,
   );
   assert.equal(autoSingle, 9, '迁移自动创建的单资源聚合数（fixture 来源）');
-  assert.equal(initial.aggregates, real.initialCounts.aggregates + autoSingle);
+  assert.equal(initial.aggregates, getReal().initialCounts.aggregates + autoSingle);
   assert.equal(initial.hiddenAggregates, 2);
-  assert.equal(real.isolation.resources.autoUpdateEnabledAfter, 0, '副本资源自动同步必须全部关闭');
-  assert.equal(real.isolation.notificationChannels.enabledAfter, 0, '副本通知渠道必须全部关闭');
+  const isolationResources = getReal().isolation.resources;
+  assert.ok(isolationResources, '缺少资源隔离统计');
+  assert.equal(isolationResources.autoUpdateEnabledAfter, 0, '副本资源自动同步必须全部关闭');
+  const isolationChannels = getReal().isolation.notificationChannels;
+  assert.ok(isolationChannels, '缺少通知渠道隔离统计');
+  assert.equal(isolationChannels.enabledAfter, 0, '副本通知渠道必须全部关闭');
   assert.equal(dbCounts().subscriptionTokens, 2, '真实订阅密钥行数');
   assert.equal(dbCounts().subscriptionStates, 1, '真实订阅启停状态行数');
 });
 
 test('真实资源/聚合公开端点只读矩阵：聚合按原口径、资源直链一律 404', { skip }, async (t) => {
-  const aggregates = instance.query.all(
+  const aggregates = getInstance().query.all(
     'SELECT id, slug, kind, hidden, enabled, access_token, config FROM aggregates ORDER BY id',
   );
   let publicAggregates = 0;
@@ -393,7 +425,7 @@ test('真实资源/聚合公开端点只读矩阵：聚合按原口径、资源�
   }
   assert.ok(publicAggregates >= 6, '至少 6 个真实聚合可做公开矩阵');
 
-  const resources = instance.query.all(
+  const resources = getInstance().query.all(
     'SELECT id, slug, kind, rule_type, enabled, access_token FROM resources ORDER BY id',
   );
   let publicResources = 0;
@@ -416,10 +448,10 @@ test('真实资源/聚合公开端点只读矩阵：聚合按原口径、资源�
 });
 
 test('真实隐藏链接与订阅密钥：管理列表掩码、公开路径匿名/错 token 404', { skip }, async (t) => {
-  const tokenRows = instance.query.all(
+  const tokenRows = getInstance().query.all(
     'SELECT name, secret_encrypted FROM subscription_access_tokens ORDER BY name',
   );
-  const hiddenRows = instance.query.all(
+  const hiddenRows = getInstance().query.all(
     "SELECT id, slug, name, config, access_token FROM aggregates WHERE kind = 'substore' AND hidden = 1 ORDER BY id",
   );
   assert.equal(hiddenRows.length, 2);
@@ -432,7 +464,7 @@ test('真实隐藏链接与订阅密钥：管理列表掩码、公开路径匿�
   }
   assert.equal(byName.size, 2, '真实隐藏链接必须能按订阅名归属');
 
-  const list = await instance.request('/api/substore/subscriptions');
+  const list = await getInstance().request('/api/substore/subscriptions');
   assert.equal(list.status, 200);
   assert.ok(Array.isArray(list.body.items));
   assert.ok(!list.text.includes('secret_encrypted'));
@@ -449,7 +481,7 @@ test('真实隐藏链接与订阅密钥：管理列表掩码、公开路径匿�
     expectPublicPathMatches(item.link.publicPath, link.slug);
     assert.ok(!JSON.stringify(item.link).includes('token='), '隐藏链接不得带明文 token');
   }
-  assert.ok(stub.requestsFor('/api/subs').length >= 1, '列表必须调用本机桩引擎');
+  assert.ok(getStub().requestsFor('/api/subs').length >= 1, '列表必须调用本机桩引擎');
 
   for (const row of hiddenRows) {
     const label = '真实隐藏链接公开路径';
@@ -466,11 +498,11 @@ test('真实隐藏链接与订阅密钥：管理列表掩码、公开路径匿�
 });
 
 test('真实订阅详情/预览：名称只比较摘要、密钥密文不回传', { skip }, async () => {
-  const tokenRows = instance.query.all(
+  const tokenRows = getInstance().query.all(
     'SELECT name, secret_encrypted FROM subscription_access_tokens ORDER BY name',
   );
   const detailRow = tokenRows[0];
-  const detail = await instance.request(
+  const detail = await getInstance().request(
     `/api/substore/subscriptions/${encodeURIComponent(detailRow.name)}`,
   );
   assert.equal(detail.status, 200);
@@ -481,7 +513,7 @@ test('真实订阅详情/预览：名称只比较摘要、密钥密文不回传'
   );
   assert.equal(detail.body.subscription.hasAccessToken, true);
   assert.ok(!detail.text.includes(detailRow.secret_encrypted));
-  const preview = await instance.request('/api/substore/subscriptions/preview', {
+  const preview = await getInstance().request('/api/substore/subscriptions/preview', {
     method: 'POST',
     body: { name: detailRow.name, url: `https://upstream.example/${prefix}preview` },
   });
@@ -494,7 +526,7 @@ test(
   { skip },
   async (t) => {
     const profileCount = Number(
-      instance.query.get("SELECT COUNT(*) AS n FROM aggregates WHERE kind = 'profile'").n,
+      getInstance().query.get("SELECT COUNT(*) AS n FROM aggregates WHERE kind = 'profile'").n,
     );
     assert.equal(profileCount, 0, '真实 profile 聚合行数');
     expectNotFound(await publicGet('/profile/real-missing-profile.yaml'), '真实未知 profile 匿名');
@@ -504,7 +536,7 @@ test(
     );
 
     const setting = (key: string) =>
-      instance.query.get('SELECT value FROM settings WHERE key = ?', [key])?.value || '';
+      getInstance().query.get('SELECT value FROM settings WHERE key = ?', [key])?.value || '';
     const enabled = setting('family_status_page_enabled') === '1';
     const slug = setting('family_status_page_slug');
     if (!enabled || !slug) {
@@ -536,10 +568,10 @@ test(
   '真实隐藏链接正确 token 与 14 种格式：stub 200、格式头与 target 精确转发',
   { skip },
   async (t) => {
-    const hiddenRows = instance.query.all(
+    const hiddenRows = getInstance().query.all(
       "SELECT id, slug, config FROM aggregates WHERE kind = 'substore' AND hidden = 1 ORDER BY id",
     );
-    const tokenRows = instance.query.all(
+    const tokenRows = getInstance().query.all(
       'SELECT name, secret_encrypted FROM subscription_access_tokens ORDER BY name',
     );
     const tokens = await decryptRealTokens(tokenRows);
@@ -550,24 +582,25 @@ test(
       const token = tokens.get(name);
       if (!token) continue;
       const base = `/sub/${row.slug}`;
-      stub.resetRequests();
+      getStub().resetRequests();
       const yaml = await publicGet(base, { headers: { 'x-access-token': token } });
       expectPublicOk(yaml, '真实隐藏链接正确 token');
       assert.equal(yaml.headers['x-subdeck-format'], 'mihomo');
       assert.equal(yaml.headers['x-subdeck-mode'], 'passthrough');
-      const first = stub.requestsFor('/download/collection/').at(-1);
+      const first = getStub().requestsFor('/download/collection/').at(-1);
+      assert.ok(first, '正确 token 必须调用本机桩引擎');
       assert.equal(new URLSearchParams(first.search).get('target'), 'ClashMeta');
       assert.ok(
         first.pathname.endsWith(`/download/collection/__subdeck_agg_${row.id}`),
         '公开链接必须使用隐藏聚合对应的 collection',
       );
       // 旧 .yaml 路径即使带正确密钥也必须 404，且不触发引擎转换。
-      stub.resetRequests();
+      getStub().resetRequests();
       expectNotFound(
         await publicGet(`${base}.yaml?token=${encodeURIComponent(token)}`),
         '真实隐藏链接正确 token 旧 .yaml',
       );
-      assert.equal(stub.requestsFor('/download/collection/').length, 0, '旧 .yaml 不触发引擎');
+      assert.equal(getStub().requestsFor('/download/collection/').length, 0, '旧 .yaml 不触发引擎');
       await expectFormatMatrix(base, token);
       const shadow = await publicGet(`${base}?target=shadowrocket`, {
         headers: { 'x-access-token': token },
@@ -597,7 +630,7 @@ test(
 );
 
 async function createAndLink(name: string, baseline: Counts) {
-  const create = await instance.request('/api/substore/subscriptions', {
+  const create = await getInstance().request('/api/substore/subscriptions', {
     method: 'POST',
     body: { name, url: `https://upstream.example/${prefix}sub`, accessToken: TOKEN },
   });
@@ -607,13 +640,13 @@ async function createAndLink(name: string, baseline: Counts) {
   assert.ok(!create.text.includes(TOKEN));
   assert.equal(dbCounts().subscriptionTokens, baseline.subscriptionTokens + 1);
 
-  const duplicate = await instance.request('/api/substore/subscriptions', {
+  const duplicate = await getInstance().request('/api/substore/subscriptions', {
     method: 'POST',
     body: { name, url: `https://upstream.example/${prefix}dup` },
   });
   assert.equal(duplicate.status, 409);
 
-  const link = await instance.request(
+  const link = await getInstance().request(
     `/api/substore/subscriptions/${encodeURIComponent(name)}/link`,
     { method: 'POST', body: {} },
   );
@@ -646,7 +679,7 @@ async function createAndLink(name: string, baseline: Counts) {
 }
 
 async function toggleSubscription(name: string, linkPath: string) {
-  const disabled = await instance.request(
+  const disabled = await getInstance().request(
     `/api/substore/subscriptions/${encodeURIComponent(name)}/enabled`,
     { method: 'PATCH', body: { enabled: false } },
   );
@@ -654,7 +687,7 @@ async function toggleSubscription(name: string, linkPath: string) {
   const disabledPublic = await publicGet(linkPath);
   assert.equal(disabledPublic.status, 503, '临时订阅停用后公开链接');
   assert.ok(disabledPublic.text === 'All Subscriptions Disabled', '临时订阅停用文案');
-  const enabled = await instance.request(
+  const enabled = await getInstance().request(
     `/api/substore/subscriptions/${encodeURIComponent(name)}/enabled`,
     { method: 'PATCH', body: { enabled: true } },
   );
@@ -663,10 +696,13 @@ async function toggleSubscription(name: string, linkPath: string) {
 }
 
 async function renameAndDelete(name: string, renamed: string, linkPath: string, baseline: Counts) {
-  const rename = await instance.request(`/api/substore/subscriptions/${encodeURIComponent(name)}`, {
-    method: 'PUT',
-    body: { name: renamed },
-  });
+  const rename = await getInstance().request(
+    `/api/substore/subscriptions/${encodeURIComponent(name)}`,
+    {
+      method: 'PUT',
+      body: { name: renamed },
+    },
+  );
   assert.equal(rename.status, 200, '订阅改名失败');
   createdSubscriptions.delete(name);
   createdSubscriptions.add(renamed);
@@ -675,7 +711,7 @@ async function renameAndDelete(name: string, renamed: string, linkPath: string, 
   assert.equal(dbCounts().hiddenAggregates, baseline.hiddenAggregates + 1);
   expectPublicOk(await publicGet(linkPath), '临时订阅改名后公开链接');
 
-  const remove = await instance.request(
+  const remove = await getInstance().request(
     `/api/substore/subscriptions/${encodeURIComponent(renamed)}`,
     { method: 'DELETE' },
   );
@@ -686,7 +722,7 @@ async function renameAndDelete(name: string, renamed: string, linkPath: string, 
 }
 
 function expectAuditTrail() {
-  const audits = instance.query.all(
+  const audits = getInstance().query.all(
     'SELECT action, target_name, detail FROM audit_logs WHERE target_name LIKE ? ORDER BY id',
     [`${prefix}%`],
   );

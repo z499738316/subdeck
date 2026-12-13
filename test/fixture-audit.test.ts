@@ -58,6 +58,23 @@ type AuditChecks = {
   tmp_dirs?: { ok: boolean };
   preserved_columns?: { ok: boolean; violations: Array<{ table: string; column: string }> };
 };
+type AuditChecksStrict = {
+  raw_content: { rows_checked: number; violations: unknown[] };
+  json_columns: { ok: boolean; values_checked: number; violations: Array<{ category: string }> };
+  key_names: { count: number };
+  fixture_shapes: { hits: number };
+  ai_endpoints: { violations: Array<{ keys: string[] }> };
+  manifest: { fields: Record<string, boolean>; binding_error?: string };
+  structure: {
+    rows: { ok: boolean };
+    undeclared: { undeclared_columns: number; undeclared_dirty: number };
+  };
+  ciphertext: { ok: boolean; skipped: boolean; reason: string };
+  permissions: { ok: boolean };
+  gitignore: { ok: boolean };
+  tmp_dirs: { ok: boolean };
+  preserved_columns: { ok: boolean; violations: Array<{ table: string; column: string }> };
+};
 type AuditReport = {
   ok: boolean;
   exit_code: number;
@@ -118,6 +135,14 @@ function audit(dir: string, extraDeps: Record<string, unknown> = {}): AuditRepor
     outDir: dir,
     deps: { ...DEPS, ...extraDeps },
   }) as AuditReport;
+}
+
+// 工具侧 AuditReport.checks 声明为 Record<string, { ok: boolean }>，实际由 assembleChecks
+// 固定装配全部字段；此处按真实结构收窄一次，运行期先确认 checks 存在。
+function checksOf(report: AuditReport): AuditChecksStrict {
+  const checks = report.checks;
+  if (checks === undefined) throw new Error('审计报告缺少 checks');
+  return checks as AuditChecksStrict;
 }
 
 function editManifest(dir: string, fn: (manifest: FixtureManifest) => void) {
@@ -187,7 +212,7 @@ function tvboxShape(): TvboxShape {
 }
 
 function categories(report: AuditReport) {
-  return report.checks.json_columns.violations.map((item) => item.category);
+  return checksOf(report).json_columns.violations.map((item) => item.category);
 }
 
 test('合规夹具：全部检查通过，exit 0', () => {
@@ -195,10 +220,10 @@ test('合规夹具：全部检查通过，exit 0', () => {
   assert.equal(report.ok, true);
   assert.equal(report.exit_code, EXIT_OK);
   assert.deepEqual(report.violations, []);
-  assert.equal(report.checks.raw_content.rows_checked, 0);
-  assert.ok(report.checks.json_columns.values_checked > 0);
-  assert.equal(report.checks.key_names.count, 0);
-  assert.equal(report.checks.fixture_shapes.hits, 0);
+  assert.equal(checksOf(report).raw_content.rows_checked, 0);
+  assert.ok(checksOf(report).json_columns.values_checked > 0);
+  assert.equal(checksOf(report).key_names.count, 0);
+  assert.equal(checksOf(report).fixture_shapes.hits, 0);
 });
 
 test('raw 残留 token 与未知结构键名：exit 2，输出不含原值', () => {
@@ -210,7 +235,7 @@ test('raw 残留 token 与未知结构键名：exit 2，输出不含原值', () 
   });
   const report = audit(dir);
   assert.equal(report.exit_code, EXIT_AUDIT);
-  assert.ok(report.checks.raw_content.violations.length >= 1);
+  assert.ok(checksOf(report).raw_content.violations.length >= 1);
   assert.ok(report.unknown_keys.some((entry) => entry.key === 'privateKeyName'));
   const text = JSON.stringify(report);
   for (const value of ['Alice', 'Smith', 'SECRETVALUE9']) assert.ok(!text.includes(value));
@@ -261,7 +286,7 @@ test('fixture 子串但非严格哨兵：fixture_shapes 命中', () => {
     db.prepare('UPDATE audit_logs SET username = ? WHERE id = 1').run('MyFixtureNode');
   });
   const report = audit(dir);
-  assert.equal(report.checks.fixture_shapes.hits, 1);
+  assert.equal(checksOf(report).fixture_shapes.hits, 1);
   assert.ok(!JSON.stringify(report).includes('MyFixtureNode'));
 });
 
@@ -275,7 +300,7 @@ test('新 sk- 真实值：raw 残留审计 exit 2 且不回显；精确哨兵形
   });
   const report = audit(dir);
   assert.equal(report.exit_code, EXIT_AUDIT);
-  assert.ok(report.checks.raw_content.violations.length >= 1);
+  assert.ok(checksOf(report).raw_content.violations.length >= 1);
   assert.ok(!JSON.stringify(report).includes(token));
 
   const sentinelDir = copyOut('sk-sentinel');
@@ -286,7 +311,7 @@ test('新 sk- 真实值：raw 残留审计 exit 2 且不回显；精确哨兵形
   });
   refreshDbDigest(sentinelDir);
   const sentinelReport = audit(sentinelDir);
-  assert.equal(sentinelReport.checks.fixture_shapes.hits, 0);
+  assert.equal(checksOf(sentinelReport).fixture_shapes.hits, 0);
   assert.equal(sentinelReport.exit_code, EXIT_OK);
 });
 
@@ -305,7 +330,7 @@ test('ai_endpoints 追加未声明键：只输出键集合，不输出值', () =
     );
   });
   const report = audit(dir);
-  const violation = report.checks.ai_endpoints.violations[0];
+  const violation = checksOf(report).ai_endpoints.violations[0];
   assert.deepEqual(violation.keys, ['headers', 'method', 'path', 'type']);
   assert.ok(!JSON.stringify(report).includes('SECRET9'));
 });
@@ -319,10 +344,10 @@ test('manifest 等值/扫描证据非 0 或行数不一致：exit 2', () => {
   });
   const report = audit(dir);
   assert.equal(report.exit_code, EXIT_AUDIT);
-  const failed = report.checks.manifest.fields;
+  const failed = checksOf(report).manifest.fields;
   assert.equal(failed.masking_equality_hits, false);
   assert.equal(failed.scan_hits, false);
-  assert.equal(report.checks.structure.rows.ok, false);
+  assert.equal(checksOf(report).structure.rows.ok, false);
 });
 
 test('权限、gitignore、临时目录检查失败：exit 2', () => {
@@ -334,9 +359,9 @@ test('权限、gitignore、临时目录检查失败：exit 2', () => {
     listToolTmpDirs: () => ['/tmp/subdeck-fixture-staging-x'],
   });
   assert.equal(report.exit_code, EXIT_AUDIT);
-  assert.equal(report.checks.permissions.ok, false);
-  assert.equal(report.checks.gitignore.ok, false);
-  assert.equal(report.checks.tmp_dirs.ok, false);
+  assert.equal(checksOf(report).permissions.ok, false);
+  assert.equal(checksOf(report).gitignore.ok, false);
+  assert.equal(checksOf(report).tmp_dirs.ok, false);
 });
 
 test('未声明列未清空：undeclared_columns 违规', () => {
@@ -346,8 +371,8 @@ test('未声明列未清空：undeclared_columns 违规', () => {
     db.prepare("UPDATE resources SET legacy_private = 'LEGACYVALUE' WHERE id = 1").run();
   });
   const report = audit(dir);
-  assert.equal(report.checks.structure.undeclared.undeclared_columns, 1);
-  assert.equal(report.checks.structure.undeclared.undeclared_dirty, 1);
+  assert.equal(checksOf(report).structure.undeclared.undeclared_columns, 1);
+  assert.equal(checksOf(report).structure.undeclared.undeclared_dirty, 1);
   assert.ok(!JSON.stringify(report).includes('LEGACYVALUE'));
 });
 
@@ -358,10 +383,10 @@ test('manifest 绑定 DB：DB SHA 不一致 exit 2，密文检查 fail-closed', 
   });
   const report = audit(dir);
   assert.equal(report.exit_code, EXIT_AUDIT);
-  assert.equal(report.checks.manifest.fields.db_sha256, false);
-  assert.equal(report.checks.ciphertext.ok, false);
-  assert.equal(report.checks.ciphertext.skipped, true);
-  assert.equal(report.checks.ciphertext.reason, 'db_sha256');
+  assert.equal(checksOf(report).manifest.fields.db_sha256, false);
+  assert.equal(checksOf(report).ciphertext.ok, false);
+  assert.equal(checksOf(report).ciphertext.skipped, true);
+  assert.equal(checksOf(report).ciphertext.reason, 'db_sha256');
 });
 
 test('key 缺失/SHA 不一致/长度或权限不符：exit 2，且不使用不可信 key 解密', () => {
@@ -370,9 +395,9 @@ test('key 缺失/SHA 不一致/长度或权限不符：exit 2，且不使用不�
   fs.rmSync(missingKey);
   const missingReport = audit(missing);
   assert.equal(missingReport.exit_code, EXIT_AUDIT);
-  assert.equal(missingReport.checks.manifest.fields.secret_key_regular_file, false);
-  assert.equal(missingReport.checks.ciphertext.reason, 'secret_key_regular_file');
-  assert.equal(missingReport.checks.permissions.ok, false);
+  assert.equal(checksOf(missingReport).manifest.fields.secret_key_regular_file, false);
+  assert.equal(checksOf(missingReport).ciphertext.reason, 'secret_key_regular_file');
+  assert.equal(checksOf(missingReport).permissions.ok, false);
 
   const wrongSha = copyOut('wrong-key-sha');
   const wrongShaKey = keyPathOf(wrongSha);
@@ -380,8 +405,8 @@ test('key 缺失/SHA 不一致/长度或权限不符：exit 2，且不使用不�
   fs.chmodSync(wrongShaKey, 0o600);
   const wrongShaReport = audit(wrongSha);
   assert.equal(wrongShaReport.exit_code, EXIT_AUDIT);
-  assert.equal(wrongShaReport.checks.manifest.fields.secret_key_sha256, false);
-  assert.equal(wrongShaReport.checks.ciphertext.skipped, true);
+  assert.equal(checksOf(wrongShaReport).manifest.fields.secret_key_sha256, false);
+  assert.equal(checksOf(wrongShaReport).ciphertext.skipped, true);
 
   const wrongBytes = copyOut('wrong-key-bytes');
   const wrongBytesKey = keyPathOf(wrongBytes);
@@ -389,14 +414,14 @@ test('key 缺失/SHA 不一致/长度或权限不符：exit 2，且不使用不�
   fs.chmodSync(wrongBytesKey, 0o600);
   const wrongBytesReport = audit(wrongBytes);
   assert.equal(wrongBytesReport.exit_code, EXIT_AUDIT);
-  assert.equal(wrongBytesReport.checks.manifest.fields.secret_key_bytes, false);
+  assert.equal(checksOf(wrongBytesReport).manifest.fields.secret_key_bytes, false);
 
   const wrongMode = copyOut('wrong-key-mode');
   fs.chmodSync(keyPathOf(wrongMode), 0o644);
   const wrongModeReport = audit(wrongMode);
   assert.equal(wrongModeReport.exit_code, EXIT_AUDIT);
-  assert.equal(wrongModeReport.checks.manifest.fields.secret_key_mode, false);
-  assert.equal(wrongModeReport.checks.ciphertext.skipped, true);
+  assert.equal(checksOf(wrongModeReport).manifest.fields.secret_key_mode, false);
+  assert.equal(checksOf(wrongModeReport).ciphertext.skipped, true);
 });
 
 test('manifest 目录外默认拒绝，显式 allow 才放行', () => {
@@ -412,10 +437,10 @@ test('manifest 目录外默认拒绝，显式 allow 才放行', () => {
   };
   const rejected = auditFixture(options) as AuditReport;
   assert.equal(rejected.exit_code, EXIT_AUDIT);
-  assert.equal(rejected.checks.manifest.fields.manifest_in_db_dir, false);
+  assert.equal(checksOf(rejected).manifest.fields.manifest_in_db_dir, false);
   const allowed = auditFixture({ ...options, allowManifestOutside: true }) as AuditReport;
   assert.equal(allowed.exit_code, EXIT_OK);
-  assert.equal(allowed.checks.manifest.fields.manifest_in_db_dir, true);
+  assert.equal(checksOf(allowed).manifest.fields.manifest_in_db_dir, true);
 });
 
 test('manifest 指向源库/key 别名：拒绝覆盖，exit 2', () => {
@@ -425,7 +450,7 @@ test('manifest 指向源库/key 别名：拒绝覆盖，exit 2', () => {
   });
   const sourceReport = audit(sourceAlias);
   assert.equal(sourceReport.exit_code, EXIT_AUDIT);
-  assert.equal(sourceReport.checks.manifest.fields.source_not_output, false);
+  assert.equal(checksOf(sourceReport).manifest.fields.source_not_output, false);
 
   const keyAlias = copyOut('key-alias');
   editManifest(keyAlias, (manifest) => {
@@ -433,7 +458,7 @@ test('manifest 指向源库/key 别名：拒绝覆盖，exit 2', () => {
   });
   const keyReport = audit(keyAlias);
   assert.equal(keyReport.exit_code, EXIT_AUDIT);
-  assert.equal(keyReport.checks.manifest.fields.secret_key_distinct, false);
+  assert.equal(checksOf(keyReport).manifest.fields.secret_key_distinct, false);
 });
 
 test('manifest 或 DB 为符号链接：CLI exit 2 且只输出错误类别', () => {
@@ -482,9 +507,9 @@ test('P1 保留列自由值：preserved_columns 违规 exit 2，输出不含值'
   });
   const report = audit(dir);
   assert.equal(report.exit_code, EXIT_AUDIT);
-  assert.equal(report.checks.preserved_columns.ok, false);
+  assert.equal(checksOf(report).preserved_columns.ok, false);
   assert.ok(
-    report.checks.preserved_columns.violations.some(
+    checksOf(report).preserved_columns.violations.some(
       (item) => item.table === 'settings' && item.column === 'key',
     ),
   );
@@ -503,7 +528,7 @@ test('Legado/TVBox 真实形状内容审计通过，未知键 exit 2', () => {
   refreshDbDigest(dir);
   const report = audit(dir);
   assert.equal(report.exit_code, EXIT_OK);
-  assert.equal(report.checks.json_columns.ok, true);
+  assert.equal(checksOf(report).json_columns.ok, true);
   assert.equal(report.unknown_keys.length, 0);
 
   const unknownDir = copyOut('legado-unknown');
@@ -527,11 +552,11 @@ test('只有脱敏库：可运行但证据缺失 exit 2；显式 manifest/库缺
     deps: DEPS,
   }) as AuditReport;
   assert.equal(report.exit_code, EXIT_AUDIT);
-  assert.equal(report.checks.manifest.fields.present, false);
-  assert.equal(report.checks.manifest.binding_error, 'manifest_missing');
-  assert.equal(report.checks.ciphertext.ok, false);
-  assert.equal(report.checks.ciphertext.skipped, true);
-  assert.equal(report.checks.ciphertext.reason, 'manifest_missing');
+  assert.equal(checksOf(report).manifest.fields.present, false);
+  assert.equal(checksOf(report).manifest.binding_error, 'manifest_missing');
+  assert.equal(checksOf(report).ciphertext.ok, false);
+  assert.equal(checksOf(report).ciphertext.skipped, true);
+  assert.equal(checksOf(report).ciphertext.reason, 'manifest_missing');
   assert.throws(() => auditFixture({ dbPath: path.join(dir, 'missing.db') }), /db_unreadable/);
   assert.throws(
     () =>

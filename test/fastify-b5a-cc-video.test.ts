@@ -71,6 +71,13 @@ type StreamOptions = { maxBytes?: number; fallbackContentType?: string };
 type ChunkStream = AsyncGenerator<Buffer, void, unknown> & { cancel?: () => Promise<void> };
 type CallRecord = { method: string; url: string };
 
+// 批次 10j：单值查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(db: B5aContext['db'], sql: string) {
+  const row = db.prepare(sql).get();
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
+}
+
 function startUpstream(handler: UpstreamHandler) {
   const server = http.createServer(handler);
   return new Promise<{ server: http.Server; port: number }>((resolve) =>
@@ -98,6 +105,7 @@ function seedMedia(db: B5aContext['db'], key: B5aContext['key'], port: number) {
     ],
     baseUrl: `http://127.0.0.1:${port}`,
   } as SeedResourceOptions);
+  assert.ok(key, 'secret.key 未生成');
   seedUpstreamKey(db, key, imageId, { key: 'sk-image' } as SeedUpstreamKeyOptions);
   const videoId = seedAiResource(db, {
     slug: 'video-res',
@@ -108,6 +116,7 @@ function seedMedia(db: B5aContext['db'], key: B5aContext['key'], port: number) {
     endpoints: [{ name: 'video', type: 'openai-video', path: '/v1/videos', method: 'POST' }],
     baseUrl: `http://127.0.0.1:${port}`,
   } as SeedResourceOptions);
+  assert.ok(key, 'secret.key 未生成');
   seedUpstreamKey(db, key, videoId, { key: 'sk-video' } as SeedUpstreamKeyOptions);
   seedAiAggregate(db, {
     slug: 'media-agg',
@@ -122,8 +131,10 @@ function seedMedia(db: B5aContext['db'], key: B5aContext['key'], port: number) {
 async function setup(t: TestContext) {
   const calls: CallRecord[] = [];
   const contentBytes = Buffer.from('fake-mp4-content');
-  let contentDeclared: number = null;
+  let contentDeclared: number | null = null;
   const upstream = await startUpstream((req, res) => {
+    assert.ok(req.url, '缺少请求 url');
+    assert.ok(req.method, '缺少请求 method');
     calls.push({ method: req.method, url: req.url });
     if (req.url.startsWith('/v1/images/generations')) {
       req.resume();
@@ -216,7 +227,9 @@ test('B5a-AC-06：视频创建签名/URL 改写、查询/下载 GET-only、篡�
   const expectedUrl = `/ai/media-agg/v1/videos/${payload.id}/content`;
   assert.equal(payload.url, expectedUrl);
   assert.equal(payload.content_url, expectedUrl);
+  assert.ok(env.context.key, 'secret.key 未生成');
   const decoded = decodeVideoId(payload.id, deriveVideoSigningKey(env.context.key));
+  assert.ok(decoded, '视频 id 解码失败');
   assert.equal(decoded.u, 'up-video-1');
 
   const query = await env.context.app.inject({
@@ -278,7 +291,7 @@ test('B5a-AC-06：视频 content 背压等待可被 close 中断（真实端口�
     headers: { get: (name: string) => (name === 'content-type' ? 'video/mp4' : null) },
     body,
   };
-  let resolveHandler: (value?: unknown) => void = null;
+  let resolveHandler: (value?: unknown) => void = () => {};
   const handlerDone = new Promise((resolve) => (resolveHandler = resolve));
   const server = http.createServer(async (req, res) => {
     try {
@@ -371,8 +384,5 @@ test('B5a-AC-06：缺 secret.key 创建视频返回固定 503，不签发 sdv1',
   assert.equal(body.error.type, 'server_error');
   assert.match(body.error.message, /视频签名不可用/);
   assert.doesNotMatch(response.payload, /secret\.key|sdv1\./);
-  assert.equal(
-    Number(context.db.prepare('SELECT COUNT(*) AS n FROM ai_usage_counters').get().n),
-    0,
-  );
+  assert.equal(Number(requireRow(context.db, 'SELECT COUNT(*) AS n FROM ai_usage_counters').n), 0);
 });

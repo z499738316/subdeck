@@ -113,6 +113,7 @@ test('AC-03 合法值保存持久化；只更新分组不重置告警配置', as
   assert.ok(Number(row.alert_enabled_at_ms) > 0, '开启时记录起算时间');
 
   const audit = auditRows(context.db, 'host.update').at(-1);
+  assert.ok(audit, 'host.update 审计必须存在');
   const detail = detailOf(audit);
   for (const key of ALERT_KEYS) assert.ok(detail.fields.includes(key), `审计缺 ${key}`);
   assert.ok(!audit.detail.includes('hk_'), '审计不得含 token');
@@ -158,7 +159,7 @@ test('AC-03 关闭保留上次值并清理阈值状态；再次开启重新计�
     Number(
       context.db
         .prepare('SELECT COUNT(*) AS c FROM host_alert_state WHERE host_id = ?')
-        .get(host.id).c,
+        .get(host.id)?.c,
     ),
     0,
     '关闭时清理阈值冷却状态',
@@ -305,7 +306,7 @@ test('AC-03 删除主机清理告警去重状态（外键级联）', async (t) =
     Number(
       context.db
         .prepare('SELECT COUNT(*) AS c FROM host_alert_state WHERE host_id = ?')
-        .get(host.id).c,
+        .get(host.id)?.c,
     ),
     0,
   );

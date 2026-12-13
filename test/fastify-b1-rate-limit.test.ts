@@ -75,7 +75,7 @@ const realApp = await (buildApp as BuildAppSeam)({ authService: realAuthService 
 after(async () => {
   await stubApp.close();
   await realApp.close();
-  realAuthService.dispose();
+  if (realAuthService.dispose) realAuthService.dispose();
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 

@@ -64,6 +64,12 @@ function normalize(input: ChannelInput, existing: ExistingChannel | null = null)
   return normalizeChannelFields(input, existing, NORMALIZE_DEPS);
 }
 
+function normalizedValue(result: ReturnType<typeof normalize>) {
+  const value = result.value;
+  assert.ok(value, `归一化必须成功：${result.errors.join('；')}`);
+  return value;
+}
+
 async function startReceiver() {
   const requests: ReceivedRequest[] = [];
   const server = http.createServer(async (req, res) => {
@@ -84,19 +90,19 @@ async function startReceiver() {
 test('归一化：自定义模板保存、留空保留、清除与错误矩阵', () => {
   const created = normalize(webhookInput({ bodyFormat: 'custom', bodyTemplate: TEMPLATE }));
   assert.deepEqual(created.errors, []);
-  assert.equal(created.value.config.bodyFormat, 'custom');
-  assert.equal(created.value.config.bodyTemplate, TEMPLATE);
+  assert.equal(normalizedValue(created).config.bodyFormat, 'custom');
+  assert.equal(normalizedValue(created).config.bodyTemplate, TEMPLATE);
 
-  const kept = normalize(webhookInput({ bodyFormat: 'custom' }), created.value);
+  const kept = normalize(webhookInput({ bodyFormat: 'custom' }), normalizedValue(created));
   assert.deepEqual(kept.errors, []);
-  assert.equal(kept.value.config.bodyTemplate, TEMPLATE);
+  assert.equal(normalizedValue(kept).config.bodyTemplate, TEMPLATE);
 
   const cleared = normalize(
     webhookInput({ bodyFormat: 'custom', clearBodyTemplate: true }),
-    created.value,
+    normalizedValue(created),
   );
   assert.deepEqual(cleared.errors, []);
-  assert.equal(cleared.value.config.bodyTemplate, undefined);
+  assert.equal(normalizedValue(cleared).config.bodyTemplate, undefined);
 
   const missing = normalize(webhookInput({ bodyFormat: 'custom' }));
   assert.ok(missing.errors.includes('自定义模板不能为空'));
@@ -129,6 +135,7 @@ test('公开投影：返回 bodyFormat 与是否已有模板，不返回模板�
     created_at: '2026-01-01T00:00:00.000Z',
     updated_at: '2026-01-01T00:00:00.000Z',
   });
+  assert.ok(view, '公开投影必须返回渠道视图');
   assert.equal(view.meta.bodyFormat, 'custom');
   assert.equal(view.meta.hasBodyTemplate, true);
   assert.ok(!JSON.stringify(view).includes('{{title}}'));
@@ -151,7 +158,9 @@ test('投递：飞书预设与自定义模板的 body 均按配置发送，签�
         },
       });
       assert.equal(feishu.ok, true, `impl ${index}`);
-      const feishuBody = JSON.parse(receiver.requests.at(-1).body);
+      const feishuRequest = receiver.requests.at(-1);
+      assert.ok(feishuRequest, '必须收到飞书预置请求');
+      const feishuBody = JSON.parse(feishuRequest.body);
       assert.deepEqual(feishuBody, { msg_type: 'text', content: { text: '标题\n正文' } });
     }
 
@@ -169,6 +178,7 @@ test('投递：飞书预设与自定义模板的 body 均按配置发送，签�
     });
     assert.equal(custom.ok, true);
     const request = receiver.requests.at(-1);
+    assert.ok(request, '必须收到自定义模板请求');
     const body = JSON.parse(request.body);
     assert.deepEqual(body, { text: '标题\n正文', event: 'service_down' });
     const timestamp = request.headers[TIMESTAMP_HEADER.toLowerCase()];

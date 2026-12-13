@@ -76,6 +76,7 @@ test('AdGuard 只输出所选策略的域名规则，跳过项包含行号与原
   assert.equal(result.stats.converted, 3);
   assert.ok(result.stats.skipped >= 13);
   const keyword = result.skipped.find((item) => item.type === 'DOMAIN-KEYWORD');
+  assert.ok(keyword);
   assert.equal(keyword.line, 3);
   assert.match(keyword.reason, /关键词/);
   const geo = result.skipped.find((item) => item.type === 'GEOIP');

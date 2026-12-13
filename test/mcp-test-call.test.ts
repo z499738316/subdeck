@@ -31,7 +31,7 @@ type AuditDetail = {
   errorCode?: string;
   tool?: string;
   truncated?: boolean;
-  argumentKeys?: string[];
+  argumentKeys: string[];
   serverId?: number;
 };
 type AuditRecord = {
@@ -206,7 +206,7 @@ function expectCode(result: HttpResult, status: number, code: string, label: str
 }
 
 function call(pathname: string, options: RequestOptions = {}) {
-  return instance.request(pathname, options);
+  return requireInstance().request(pathname, options);
 }
 
 async function expectInvalidParams(body: unknown, label: string, pathSuffix = 'tool') {
@@ -252,8 +252,24 @@ async function expectTimeoutInvalid(timeoutMs: unknown, label: string) {
   return body;
 }
 
+function requireInstance(): InstanceWithRequest {
+  assert.ok(instance, '实例必须已启动');
+  return instance;
+}
+
+function requireMock(): MockServer {
+  assert.ok(mock, 'mock 必须已启动');
+  return mock;
+}
+
+function requireAudit(): AuditRecord {
+  const audit = latestAudit();
+  assert.ok(audit, '必须存在 mcp.test_call 审计');
+  return audit;
+}
+
 function latestAudit(): AuditRecord | null {
-  const row = instance.query.get(
+  const row = requireInstance().query.get(
     "SELECT action, target_type, target_id, target_name, detail FROM audit_logs WHERE action = 'mcp.test_call' ORDER BY id DESC LIMIT 1",
   );
   if (!row) return null;
@@ -268,7 +284,9 @@ function latestAudit(): AuditRecord | null {
 
 function auditCount() {
   return Number(
-    instance.query.get("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'mcp.test_call'").n,
+    requireInstance().query.get(
+      "SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'mcp.test_call'",
+    ).n,
   );
 }
 
@@ -280,7 +298,7 @@ function expectDeniedAudit(
   }: { errorCode: string; tool?: string; argumentKeys?: string[] },
   label = 'denied',
 ) {
-  const audit = latestAudit();
+  const audit = requireAudit();
   assert.ok(audit, `${label} 审计`);
   assert.equal(audit.detail.status, 'denied', label);
   assert.equal(audit.detail.errorCode, errorCode, label);
@@ -307,7 +325,7 @@ async function renewInstance() {
 
 test.before(async () => {
   mock = await startMock();
-  origin = mock.url.replace(/\/mcp$/, '');
+  origin = requireMock().url.replace(/\/mcp$/, '');
   instanceDir = instanceDataDir();
   instance = await startInstance();
   await instance.login();
@@ -317,7 +335,7 @@ test.before(async () => {
       name: `试调用资源 ${suffix}`,
       slug: `tc-${suffix}`,
       transport: 'http',
-      url: mock.url,
+      url: requireMock().url,
       allowPrivate: true,
       directEnabled: true,
       timeout: 2,
@@ -433,7 +451,7 @@ test('试调用参数边界：非法 JSON / 数组 / null / 超限请求体', as
 
 test('timeoutMs 上界由服务夹取；非法类型/低于下界由契约 422 拒绝', async () => {
   await renewInstance();
-  const beforeCalls = mock.calls.length;
+  const beforeCalls = requireMock().calls.length;
   const capped = expectJson(
     await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
       method: 'POST',
@@ -443,7 +461,7 @@ test('timeoutMs 上界由服务夹取；非法类型/低于下界由契约 422 �
     '上界 300001',
   );
   assert.equal(capped.data.ok, true);
-  assert.equal(mock.calls.length, beforeCalls + 1, '上界夹取后仍应发起上游调用');
+  assert.equal(requireMock().calls.length, beforeCalls + 1, '上界夹取后仍应发起上游调用');
   for (const [label, timeoutMs] of [
     ['下界 0', 0],
     ['负整数', -100],
@@ -454,12 +472,12 @@ test('timeoutMs 上界由服务夹取；非法类型/低于下界由契约 422 �
   ] as const) {
     await expectTimeoutInvalid(timeoutMs, label);
   }
-  assert.equal(mock.calls.length, beforeCalls + 1, '被契约拒绝的请求不得调用上游');
+  assert.equal(requireMock().calls.length, beforeCalls + 1, '被契约拒绝的请求不得调用上游');
 });
 
 test('试调用工具校验：未知 / 未启用不发起上游调用', async () => {
   await renewInstance();
-  const beforeCalls = mock.calls.length;
+  const beforeCalls = requireMock().calls.length;
   expectCode(
     await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
       method: 'POST',
@@ -478,7 +496,7 @@ test('试调用工具校验：未知 / 未启用不发起上游调用', async ()
     'tool_disabled',
     '未启用工具',
   );
-  assert.equal(mock.calls.length, beforeCalls, '校验失败不得调用上游');
+  assert.equal(requireMock().calls.length, beforeCalls, '校验失败不得调用上游');
 });
 
 test('未被有效资源定位的请求不写试调用审计：401 / 内置 id=0 / 未知 id', async () => {
@@ -541,7 +559,7 @@ test('请求体解析/契约校验拒绝不写试调用审计', async () => {
 
 test('工具/确认校验被拒写 denied 审计，参数键名截断且值不泄漏', async () => {
   await renewInstance();
-  const beforeCalls = mock.calls.length;
+  const beforeCalls = requireMock().calls.length;
   const secret = 'should-not-leak';
   const longKey = 'k'.repeat(70);
   const manyArgs = { [longKey]: secret };
@@ -555,7 +573,7 @@ test('工具/确认校验被拒写 denied 审计，参数键名截断且值不�
     'confirmation_required',
     '参数键名上限',
   );
-  const audit = latestAudit();
+  const audit = requireAudit();
   assert.equal(audit.detail.status, 'denied');
   assert.equal(audit.detail.tool, 'sum');
   assert.equal(audit.detail.argumentKeys.length, 12, '最多记录 12 个参数键');
@@ -583,8 +601,8 @@ test('工具/确认校验被拒写 denied 审计，参数键名截断且值不�
     );
     expectDeniedAudit({ errorCode, tool }, label);
   }
-  assert.deepEqual(latestAudit().detail.argumentKeys, ['a', 'b'], '确认拒绝仍记录键名');
-  assert.equal(mock.calls.length, beforeCalls, '所有被拒请求不得调用上游');
+  assert.deepEqual(requireAudit().detail.argumentKeys, ['a', 'b'], '确认拒绝仍记录键名');
+  assert.equal(requireMock().calls.length, beforeCalls, '所有被拒请求不得调用上游');
 });
 
 test('成功试调用仍写 ok 审计，不被 denied 逻辑覆盖', async () => {
@@ -598,7 +616,7 @@ test('成功试调用仍写 ok 审计，不被 denied 逻辑覆盖', async () =>
     '成功试调用',
   );
   assert.equal(ok.data.ok, true);
-  let audit = latestAudit();
+  let audit = requireAudit();
   assert.equal(audit.detail.status, 'ok');
   assert.equal(audit.detail.errorCode, '');
   assert.equal(audit.detail.truncated, false);
@@ -613,7 +631,7 @@ test('成功试调用仍写 ok 审计，不被 denied 逻辑覆盖', async () =>
     'tool_not_found',
     '被拒后',
   );
-  audit = latestAudit();
+  audit = requireAudit();
   assert.equal(audit.detail.status, 'denied');
 
   assert.equal(
@@ -626,14 +644,14 @@ test('成功试调用仍写 ok 审计，不被 denied 逻辑覆盖', async () =>
     200,
     '再次成功',
   );
-  audit = latestAudit();
+  audit = requireAudit();
   assert.equal(audit.detail.status, 'ok');
   assert.deepEqual(audit.detail.argumentKeys, []);
 });
 
 test('非只读工具必须 confirm，确认后成功；只读工具免确认', async () => {
   await renewInstance();
-  const beforeCalls = mock.calls.length;
+  const beforeCalls = requireMock().calls.length;
   expectCode(
     await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
       method: 'POST',
@@ -643,7 +661,7 @@ test('非只读工具必须 confirm，确认后成功；只读工具免确认', 
     'confirmation_required',
     '写工具未确认',
   );
-  assert.equal(mock.calls.length, beforeCalls, '未确认不得调用上游');
+  assert.equal(requireMock().calls.length, beforeCalls, '未确认不得调用上游');
 
   const confirmed = expectJson(
     await call(`/api/v1/mcp/servers/${resourceId}/actions/test-call`, {
@@ -669,7 +687,7 @@ test('非只读工具必须 confirm，确认后成功；只读工具免确认', 
   assert.equal(readonly.data.ok, true);
   assert.equal(readonly.data.tool.name, 'echo');
 
-  const audit = latestAudit();
+  const audit = requireAudit();
   assert.ok(audit, '试调用必须写审计');
   assert.equal(audit.action, 'mcp.test_call');
   assert.equal(audit.target_type, 'mcp');
@@ -683,7 +701,7 @@ test('非只读工具必须 confirm，确认后成功；只读工具免确认', 
   assert.equal(audit.detail.argumentKeys.includes('hello-secret-value'), false);
   assert.equal(String(audit.detail.argumentKeys).includes('hello-secret-value'), false);
   assert.equal(JSON.stringify(audit.detail).includes('hello-secret-value'), false);
-  assert.equal(JSON.stringify(audit.detail).includes(mock.url), false);
+  assert.equal(JSON.stringify(audit.detail).includes(requireMock().url), false);
 });
 
 test('试调用超时返回 200 结果码并审计 timeout', async () => {
@@ -709,7 +727,7 @@ test('试调用超时返回 200 结果码并审计 timeout', async () => {
     assert.equal(result.data.errorCode, 'timeout');
     assert.ok(result.data.durationMs >= 900, `timeoutMs=${timeoutMs} 应夹到 1000ms 后触发超时`);
   }
-  const audit = latestAudit();
+  const audit = requireAudit();
   assert.equal(audit.detail.status, 'timeout');
   assert.equal(audit.detail.errorCode, 'timeout');
 });
@@ -737,7 +755,7 @@ test('结果默认截断到 20,000 字符，审计只记 truncated', async () =>
   assert.ok(result.data.resultChars >= 70 * 1024);
   assert.equal(String(result.data.result).length, 20_000);
   assert.match(result.data.notice, /20000 字符/);
-  const audit = latestAudit();
+  const audit = requireAudit();
   assert.equal(audit.detail.truncated, true);
   assert.equal(JSON.stringify(audit.detail).includes('xxxxxxxxxx'), false);
 });
@@ -807,15 +825,18 @@ test('服务器停用不阻断试调用，且试调用不更新 Token 使用时�
     '停用后试调用',
   );
   assert.equal(result.data.ok, true);
-  const token = instance.query.get('SELECT last_used_at FROM mcp_tokens WHERE id = ?', [tokenId]);
+  const token = requireInstance().query.get('SELECT last_used_at FROM mcp_tokens WHERE id = ?', [
+    tokenId,
+  ]);
   assert.equal(token.last_used_at, null);
 });
 
 test('外部 Token 工具范围：未启用/未知工具 400，Token 不创建', async () => {
   await renewInstance();
   const before = Number(
-    instance.query.get('SELECT COUNT(*) AS n FROM mcp_tokens WHERE endpoint_id = ?', [resourceId])
-      .n,
+    requireInstance().query.get('SELECT COUNT(*) AS n FROM mcp_tokens WHERE endpoint_id = ?', [
+      resourceId,
+    ]).n,
   );
   const disabled = expectCode(
     await call(`/api/v1/mcp/servers/${resourceId}/tokens`, {
@@ -838,15 +859,16 @@ test('外部 Token 工具范围：未启用/未知工具 400，Token 不创建',
   );
   assert.equal(unknown.error.fieldErrors[0].path, 'body.toolScope');
   const after = Number(
-    instance.query.get('SELECT COUNT(*) AS n FROM mcp_tokens WHERE endpoint_id = ?', [resourceId])
-      .n,
+    requireInstance().query.get('SELECT COUNT(*) AS n FROM mcp_tokens WHERE endpoint_id = ?', [
+      resourceId,
+    ]).n,
   );
   assert.equal(after, before, '校验失败不得创建 Token');
 });
 
 test('空白 toolScope 由契约 422 拒绝：资源与聚合均不创建 Token', async () => {
   const resourceBefore = Number(
-    instance.query.get(
+    requireInstance().query.get(
       'SELECT COUNT(*) AS n FROM mcp_tokens WHERE endpoint_type = ? AND endpoint_id = ?',
       ['resource', resourceId],
     ).n,
@@ -865,7 +887,7 @@ test('空白 toolScope 由契约 422 拒绝：资源与聚合均不创建 Token'
     '资源空白范围字段定位',
   );
   const resourceAfter = Number(
-    instance.query.get(
+    requireInstance().query.get(
       'SELECT COUNT(*) AS n FROM mcp_tokens WHERE endpoint_type = ? AND endpoint_id = ?',
       ['resource', resourceId],
     ).n,
@@ -895,7 +917,7 @@ test('空白 toolScope 由契约 422 拒绝：资源与聚合均不创建 Token'
     '聚合空白范围字段定位',
   );
   const aggregationAfter = Number(
-    instance.query.get(
+    requireInstance().query.get(
       'SELECT COUNT(*) AS n FROM mcp_tokens WHERE endpoint_type = ? AND endpoint_id = ?',
       ['aggregation', aggregationId],
     ).n,

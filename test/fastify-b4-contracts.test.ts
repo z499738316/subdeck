@@ -414,6 +414,6 @@ test('buildApp() 无 db 不注册 B4 路由', async () => {
       false,
     );
   } finally {
-    await app.close();
+    await app.close?.();
   }
 });

@@ -29,7 +29,7 @@ const VIDEO_BYTES = Buffer.concat([Buffer.from(VIDEO_MARKER), Buffer.alloc(2048,
 const AUDIO_BYTES = Buffer.alloc(512, 0x33);
 
 type FakeServer = Awaited<ReturnType<typeof startFakeServer>>;
-type UpstreamRequestEntry = { headers: Record<string, string> };
+type UpstreamRequestEntry = Record<string, unknown>;
 type SlowAsrResponse = { status: number; text: string };
 type RawMultipartPart = { headers: string[]; body: Buffer | string };
 type EndpointSpec = { type: string; path: string; method: string };
@@ -140,12 +140,13 @@ function openSlowAsr(rawBody: Buffer, splitAt: number, slug = 'nonchat-speech') 
       (res) => {
         const chunks: Buffer[] = [];
         res.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
-        res.on('end', () =>
+        res.on('end', () => {
+          assert.ok(res.statusCode);
           resolve({
             status: res.statusCode,
             text: Buffer.concat(chunks).toString('utf8'),
-          }),
-        );
+          });
+        });
       },
     );
     req.setTimeout(10_000, () => req.destroy(new Error('slow ASR request timeout')));
@@ -172,7 +173,7 @@ function openSlowAsr(rawBody: Buffer, splitAt: number, slug = 'nonchat-speech') 
   };
 }
 
-let mock: FakeServer | null = null;
+let mock: FakeServer;
 let child: ChildProcess | null = null;
 let base = '';
 let cookie = '';
@@ -194,10 +195,12 @@ function freePort() {
 }
 
 async function waitForServer(timeoutMs = 30_000) {
+  const running = child;
+  assert.ok(running);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
+    if (running.exitCode !== null) {
+      throw new Error(`临时服务提前退出（${running.exitCode}）：\n${serverLog}`);
     }
     try {
       const response = await fetch(`${base}/api/v1/auth/me`);
@@ -258,6 +261,7 @@ function handleNonChatUpstream(
   body: string,
   entry: UpstreamRequestEntry,
 ) {
+  assert.ok(req.url);
   if (req.url === '/v1/embeddings' && req.method === 'POST') {
     sendJson(res, 200, {
       object: 'list',
@@ -297,6 +301,7 @@ function handleNonChatUpstreamSlowAzure(
   body: string,
   entry: UpstreamRequestEntry,
 ) {
+  assert.ok(req.url);
   if (req.url.startsWith('/openai/deployments/azure-slow/audio/speech?')) {
     let timer: NodeJS.Timeout | null = null;
     let sent = 0;
@@ -336,7 +341,11 @@ function handleNonChatUpstreamMedia(
   entry: UpstreamRequestEntry,
 ) {
   if (req.url === '/v1/audio/transcriptions' && req.method === 'POST') {
-    assert.match(entry.headers['content-type'], /^multipart\/form-data; boundary=/i);
+    const headers = entry.headers;
+    assert.ok(headers && typeof headers === 'object');
+    const contentType = 'content-type' in headers ? headers['content-type'] : undefined;
+    assert.ok(typeof contentType === 'string');
+    assert.match(contentType, /^multipart\/form-data; boundary=/i);
     sendJson(res, 200, {
       text: TRANSCRIPT_MARKER,
       speakers: [{ speaker_id: SPEAKER_MARKER }],
@@ -440,6 +449,8 @@ async function startNonChatHttpServer() {
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
+  assert.ok(child.stdout);
+  assert.ok(child.stderr);
   child.stdout.on('data', (chunk) => {
     serverLog += chunk;
   });
@@ -643,16 +654,17 @@ test.before(async () => {
 });
 
 test.after(async () => {
-  if (child && child.exitCode === null) {
-    child.kill('SIGTERM');
+  const running = child;
+  if (running && running.exitCode === null) {
+    running.kill('SIGTERM');
     await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, 3000);
-      child.once('exit', () => {
+      running.once('exit', () => {
         clearTimeout(timer);
         resolve();
       });
     });
-    if (child.exitCode === null) child.kill('SIGKILL');
+    if (running.exitCode === null) running.kill('SIGKILL');
   }
   if (mock) await mock.close();
   try {
@@ -709,6 +721,7 @@ test('非对话入口：向量/重排/图像/审核/语音全部走真实 HTTP �
   assert.ok(seen.includes('POST /v1/moderations'));
   assert.ok(seen.includes('POST /v1/audio/speech'));
   const upstream = mock.requests.find((entry) => entry.url === '/v1/embeddings');
+  assert.ok(upstream);
   assert.equal(upstream.headers.authorization, `Bearer ${UPSTREAM_KEY}`);
 });
 
@@ -722,6 +735,7 @@ test('非对话入口主备：未知 model 名称仍按 targets 顺序路由', a
   assert.deepEqual(unknown.json.data[0].embedding, [0.1, 0.2]);
   assert.equal(mock.requests.length, baseline + 1, '未知名称不再被 404 拦截');
   const upstream = mock.requests.at(-1);
+  assert.ok(upstream);
   assert.equal(upstream.url, '/v1/embeddings');
   assert.equal(JSON.parse(upstream.body).model, 'embedding-model', '上游使用命中行的上游模型名');
 });
@@ -794,8 +808,11 @@ test('ASR：multipart 原始字节与 boundary 到达上游，响应 JSON 透传
   assert.equal(result.json.text, TRANSCRIPT_MARKER);
   assert.equal(mock.requests.length, baseline + 1);
   const upstream = mock.requests.at(-1);
+  assert.ok(upstream);
   assert.equal(upstream.url, '/v1/audio/transcriptions');
-  assert.match(upstream.headers['content-type'], /^multipart\/form-data; boundary=/i);
+  const upstreamContentType = upstream.headers['content-type'];
+  assert.ok(typeof upstreamContentType === 'string');
+  assert.match(upstreamContentType, /^multipart\/form-data; boundary=/i);
   assert.equal(upstreamModelValue(upstream.rawBody), 'asr-model');
   assert.ok(upstream.rawBody.includes(wav));
 });
@@ -811,7 +828,10 @@ test('ASR：first 策略把客户端 model 改写为选中上游模型，重复 
   assert.equal(rewritten.response.status, 200, rewritten.text);
   assert.equal(mock.requests.length, baseline + 1);
   const upstream = mock.requests.at(-1);
-  assert.match(upstream.headers['content-type'], /^multipart\/form-data; boundary=/i);
+  assert.ok(upstream);
+  const upstreamContentType = upstream.headers['content-type'];
+  assert.ok(typeof upstreamContentType === 'string');
+  assert.match(upstreamContentType, /^multipart\/form-data; boundary=/i);
   assert.ok(!upstream.rawBody.includes(Buffer.from('asr-public')));
   assert.equal(upstreamModelValue(upstream.rawBody), 'asr-model');
 
@@ -852,6 +872,7 @@ test('ASR：HTTP 层头块歧义不能绕过 model 改写，省略 model 时由�
   assert.equal(rewritten.response.status, 200, rewritten.text);
   assert.equal(mock.requests.length, baseline + 1);
   const upstream = mock.requests.at(-1);
+  assert.ok(upstream);
   assert.equal(upstreamModelValue(upstream.rawBody), 'asr-model');
   assert.ok(!upstream.rawBody.includes(Buffer.from('asr-public')));
   assert.ok(upstream.rawBody.includes(AUDIO_MARKER));
@@ -866,7 +887,9 @@ test('ASR：HTTP 层头块歧义不能绕过 model 改写，省略 model 时由�
     contentType: `multipart/form-data; boundary=${BOUNDARY}`,
   });
   assert.equal(injectedResult.response.status, 200, injectedResult.text);
-  assert.equal(upstreamModelValue(mock.requests.at(-1).rawBody), 'asr-model');
+  const lastUpstream = mock.requests.at(-1);
+  assert.ok(lastUpstream);
+  assert.equal(upstreamModelValue(lastUpstream.rawBody), 'asr-model');
 
   const bad = buildRawMultipart([
     { headers: ['Content-Disposition: form-data; name = "model"'], body: 'asr-model' },
@@ -879,7 +902,9 @@ test('ASR：HTTP 层头块歧义不能绕过 model 改写，省略 model 时由�
   });
   // @fastify/multipart 对歧义头更宽松：接受解析，但 model 仍必须被改写。
   assert.equal(badResult.response.status, 200, badResult.text);
-  assert.equal(upstreamModelValue(mock.requests.at(-1).rawBody), 'asr-model');
+  const badUpstream = mock.requests.at(-1);
+  assert.ok(badUpstream);
+  assert.equal(upstreamModelValue(badUpstream.rawBody), 'asr-model');
 });
 
 async function expectAcceptedAsrContentTypes(cases: Array<[string, string, Buffer<ArrayBuffer>]>) {
@@ -892,7 +917,9 @@ async function expectAcceptedAsrContentTypes(cases: Array<[string, string, Buffe
     });
     assert.equal(result.response.status, 200, `${label}: ${result.text}`);
     assert.equal(mock.requests.length, baseline + 1, `${label} 应触达上游`);
-    assert.equal(upstreamModelValue(mock.requests.at(-1).rawBody), 'asr-model', label);
+    const lastUpstream = mock.requests.at(-1);
+    assert.ok(lastUpstream);
+    assert.equal(upstreamModelValue(lastUpstream.rawBody), 'asr-model', label);
   }
 }
 
@@ -966,7 +993,10 @@ async function runAsrCanonicalContentTypeCase(rawWith: RawWith) {
   assert.equal(ok.response.status, 200, ok.text);
   assert.equal(mock.requests.length, baseline + 1);
   const upstream = mock.requests.at(-1);
-  assert.match(upstream.headers['content-type'], /^multipart\/form-data; boundary=/i);
+  assert.ok(upstream);
+  const upstreamContentType = upstream.headers['content-type'];
+  assert.ok(typeof upstreamContentType === 'string');
+  assert.match(upstreamContentType, /^multipart\/form-data; boundary=/i);
   assert.equal(upstreamModelValue(upstream.rawBody), 'asr-model');
   assert.ok(!upstream.rawBody.includes(Buffer.from('asr-public')));
   assert.ok(upstream.rawBody.includes(AUDIO_MARKER));
@@ -1008,9 +1038,12 @@ test('ASR：25MB 请求体可成功转发，boundary 与原始字节保持不变
   assert.equal(result.response.status, 200, result.text);
   assert.equal(mock.requests.length, baseline + 1);
   const upstream = mock.requests.at(-1);
+  assert.ok(upstream);
   assert.ok(upstream.rawBody.includes(wav));
   assert.equal(upstreamModelValue(upstream.rawBody), 'asr-model');
-  assert.match(upstream.headers['content-type'], /^multipart\/form-data; boundary=/i);
+  const upstreamContentType = upstream.headers['content-type'];
+  assert.ok(typeof upstreamContentType === 'string');
+  assert.match(upstreamContentType, /^multipart\/form-data; boundary=/i);
 });
 
 test('ASR：并发准入满时第三个上传可读 503，释放后恢复', async () => {
@@ -1132,7 +1165,9 @@ test('视频：创建/查询/下载全链路，URL 改写为签名 ID 且 GET on
   assert.equal(content.response.headers.get('content-type'), 'video/mp4');
   assert.deepEqual(content.buffer, VIDEO_BYTES);
 
-  const upstream = mock.requests.filter((entry) => entry.url.startsWith('/v1/videos'));
+  const upstream = mock.requests.filter(
+    (entry) => typeof entry.url === 'string' && entry.url.startsWith('/v1/videos'),
+  );
   assert.deepEqual(
     upstream.map((entry) => `${entry.method} ${entry.url}`),
     [
@@ -1183,7 +1218,9 @@ test('视频：HEAD/篡改 ID/未知路径/方法错误的状态与 Allow 头', 
     headers: auth,
   });
   assert.equal(unknown.response.status, 404, unknown.text);
-  assert.match(unknown.response.headers.get('content-type'), /application\/json/);
+  const unknownContentType = unknown.response.headers.get('content-type');
+  assert.ok(unknownContentType);
+  assert.match(unknownContentType, /application\/json/);
   assert.ok(unknown.json.error);
 });
 

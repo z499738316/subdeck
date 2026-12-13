@@ -28,36 +28,36 @@ const SCHEMA_NAMES = Object.keys(API_SCHEMAS);
 
 type SchemaNode = {
   [key: string]: unknown;
-  required?: string[];
-  properties?: Record<string, SchemaNode>;
+  required: string[];
+  properties: Record<string, SchemaNode>;
   items?: SchemaNode;
   type?: string;
   enum?: unknown[];
   minimum?: number;
   maximum?: number;
 };
-type ContentNode = { [key: string]: unknown; schema?: SchemaNode };
-type ResponseNode = { [key: string]: unknown; content?: Record<string, ContentNode> };
+type ContentNode = { [key: string]: unknown; schema: SchemaNode };
+type ResponseNode = { [key: string]: unknown; content: Record<string, ContentNode> };
 type OperationNode = {
   [key: string]: unknown;
   operationId?: string;
-  requestBody?: { content: Record<string, ContentNode> };
-  responses?: Record<string, ResponseNode>;
+  requestBody: { content: Record<string, ContentNode> };
+  responses: Record<string, ResponseNode>;
 };
 type PathItemNode = {
   [key: string]: unknown;
-  post?: OperationNode;
-  get?: OperationNode;
-  put?: OperationNode;
-  delete?: OperationNode;
+  post: OperationNode;
+  get: OperationNode;
+  put: OperationNode;
+  delete: OperationNode;
 };
 type OpenApiDocument = {
   [key: string]: unknown;
-  openapi?: string;
-  info?: { [key: string]: unknown; title?: string; version?: string };
+  openapi: string;
+  info: { title: string; version: string };
   servers?: unknown;
-  paths?: Record<string, PathItemNode>;
-  components?: { [key: string]: unknown; schemas?: Record<string, SchemaNode> };
+  paths: Record<string, PathItemNode>;
+  components: { schemas: Record<string, SchemaNode> };
 };
 type GeneratorRun = { openApiText: string; typesText: string; typesFiles: string[] };
 // B3a+B3b+B3c+B4+B5a 96 路径 / 120 操作；B5b MCP 管理面新增 24 路径 / 37 操作；

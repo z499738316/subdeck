@@ -103,10 +103,12 @@ async function api(
 }
 
 async function waitForServer(timeoutMs = 30_000) {
+  const running = child;
+  assert.ok(running);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
+    if (running.exitCode !== null) {
+      throw new Error(`临时服务提前退出（${running.exitCode}）：\n${serverLog}`);
     }
     try {
       const response = await fetch(`${base}/api/v1/auth/me`);
@@ -210,6 +212,8 @@ async function startTestServer() {
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
+  assert.ok(child.stdout);
+  assert.ok(child.stderr);
   child.stdout.on('data', (chunk) => {
     serverLog += chunk;
   });
@@ -307,6 +311,7 @@ async function abortAfterFirstFrame() {
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-type') || '', /text\/event-stream/);
   await waitFor(() => mockRequests.length >= 1);
+  assert.ok(response.body);
   const reader = response.body.getReader();
   const first = await reader.read();
   assert.ok(first.value && first.value.length > 0, '应读到上游首帧');
@@ -365,20 +370,24 @@ test.before(async () => {
 test.after(async () => {
   for (const timer of pendingTimers) clearTimeout(timer);
   pendingTimers.clear();
-  if (child && child.exitCode === null) {
-    child.kill('SIGTERM');
+  const running = child;
+  if (running && running.exitCode === null) {
+    running.kill('SIGTERM');
     await new Promise<void>((resolve) => {
       const timer = setTimeout(() => {
-        if (child.exitCode === null) child.kill('SIGKILL');
+        if (running.exitCode === null) running.kill('SIGKILL');
         resolve();
       }, 3000);
-      child.once('exit', () => {
+      running.once('exit', () => {
         clearTimeout(timer);
         resolve();
       });
     });
   }
-  await new Promise((resolve) => mock.close(resolve)).catch(() => {});
+  const upstreamServer = mock;
+  if (upstreamServer) {
+    await new Promise((resolve) => upstreamServer.close(resolve)).catch(() => {});
+  }
   try {
     fs.rmSync(dataDir, { recursive: true, force: true });
   } catch {

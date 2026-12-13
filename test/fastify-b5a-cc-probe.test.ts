@@ -89,6 +89,7 @@ async function setupReprobe(t: TestContext, options: SetupReprobeOptions = {}) {
         slug: 'probe-res',
         model: 'claude-test',
       } as SeedResourceOptions);
+      assert.ok(key, 'secret.key 未生成');
       seedUpstreamKey(db, key, resourceId, { key: 'sk-probe' } as SeedUpstreamKeyOptions);
       seedAiAggregate(db, {
         slug: 'probe-agg',
@@ -104,11 +105,12 @@ async function setupReprobe(t: TestContext, options: SetupReprobeOptions = {}) {
 
 test('B5a-AC-01：info/models/hello 探测、CORS 五头、request-id 不采信入站', async (t) => {
   const ctx = await setupReprobe(t);
-  for (const credentials of [
+  const credentialCases: Array<Record<string, string>> = [
     { 'x-api-key': 'probe-token' },
     { authorization: 'Bearer probe-token' },
     { 'x-access-token': 'probe-token' },
-  ]) {
+  ];
+  for (const credentials of credentialCases) {
     const info = await ctx.app.inject({
       method: 'GET',
       url: '/ai/probe-agg',
@@ -249,6 +251,7 @@ test('B5a-AC-01：聚合 401 先于未知路径、OPTIONS 不记日志、探测�
   const rows: AccessRow[] = accessLogRows(ctx.db, { slug: 'probe-agg' });
   assert.ok(rows.some((row) => row.variant === '/api/hello' && row.status === 200));
   const usage = ctx.db.prepare('SELECT COUNT(*) AS n FROM ai_usage_counters').get();
+  assert.ok(usage, '缺少用量统计行');
   assert.equal(Number(usage.n), 0, '探测/信息不写用量');
 });
 
@@ -328,6 +331,7 @@ test('B5a-AC-01：聚合停用/到期/无 token 一律 404，且不带 CORS 之�
     fetchImpl: noUpstream(),
     seed: ({ db, key }) => {
       const resourceId = seedAiResource(db, { slug: 'r2' } as SeedResourceOptions);
+      assert.ok(key, 'secret.key 未生成');
       seedUpstreamKey(db, key, resourceId);
       const target = [{ resourceId, model: 'claude-test', type: 'chat', priority: 10, weight: 10 }];
       seedAiAggregate(db, {

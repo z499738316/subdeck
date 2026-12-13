@@ -95,7 +95,9 @@ test('主机名归一化去尾点/小写/方括号；非法写法 fail-closed', 
   assert.equal(classifyIpAddress('::gggg').allowed, false);
   assert.equal(parseIpv4('1.2.3.4'), 0x01020304);
   assert.deepEqual(parseIpv6('::'), [0, 0, 0, 0, 0, 0, 0, 0]);
-  assert.equal(parseIpv6('::1').length, 8);
+  const loopback = parseIpv6('::1');
+  assert.ok(loopback, '::1 必须可解析');
+  assert.equal(loopback.length, 8);
 });
 
 test('解析结果混合地址：任一受禁即拒绝', () => {

@@ -22,7 +22,7 @@ type DisableResult = { ok?: boolean; reason?: string };
 function memorySettings() {
   const map = new Map<string, string>();
   return {
-    get: (key: string) => (map.has(key) ? map.get(key) : null),
+    get: (key: string) => map.get(key) ?? '',
     set: (key: string, value: string) => map.set(key, String(value)),
     transaction: (fn: () => void) => fn(),
     values: () => [...map.values()].join('\n'),
@@ -66,9 +66,12 @@ function enabledTwoFactor() {
 test('启用流程：secret 与恢复码不落明文，状态与剩余数量正确', () => {
   const { twoFactor, settings, setup, confirmed } = enabledTwoFactor();
   assert.equal(setup.ok, true);
+  assert.ok(setup.secret);
+  assert.ok(setup.otpauthUrl);
   assert.match(setup.secret, /^[A-Z2-7]{32}$/);
   assert.match(setup.otpauthUrl, /^otpauth:\/\/totp\//);
   assert.equal(confirmed.ok, true);
+  assert.ok(confirmed.recoveryCodes);
   assert.equal(confirmed.recoveryCodes.length, 10);
   assert.ok(!settings.values().includes(setup.secret), 'settings 不得出现明文 TOTP secret');
   assert.ok(!settings.values().includes(confirmed.recoveryCodes[0]), 'settings 不得出现明文恢复码');
@@ -91,6 +94,7 @@ test('确认码错误不启用；未请求 setup 时返回 no_pending', () => {
   assert.equal((twoFactor.confirmSetup('000000') as ConfirmResult).reason, 'invalid_code');
   assert.equal(twoFactor.status().enabled, false);
   assert.equal(twoFactor.status().pending, true);
+  assert.ok(setup.secret);
   assert.match(setup.secret, /^[A-Z2-7]{32}$/);
 });
 
@@ -149,6 +153,7 @@ test('单挑战连续失败 5 次作废，后续返回 invalid_challenge', () =>
 
 test('恢复码：一次有效并扣减剩余，重复使用返回 invalid_code', () => {
   const context = enabledTwoFactor();
+  assert.ok(context.confirmed.recoveryCodes);
   const [firstCode, secondCode] = context.confirmed.recoveryCodes;
 
   const first: LoginResult = context.twoFactor.verifyLogin(
@@ -179,6 +184,7 @@ test('关闭：错误验证码拒绝；TOTP 或恢复码成功关闭并清空配
   const context = enabledTwoFactor();
   assert.equal((context.twoFactor.disable('000000') as DisableResult).reason, 'invalid_code');
   assert.equal(context.twoFactor.status().enabled, true);
+  assert.ok(context.confirmed.recoveryCodes);
   assert.equal(context.twoFactor.disable(context.confirmed.recoveryCodes[0]).ok, true);
   const status = context.twoFactor.status();
   assert.equal(status.enabled, false);

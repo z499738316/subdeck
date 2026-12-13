@@ -107,7 +107,7 @@ async function rawRequest(
           text += chunk;
         });
         response.on('end', () =>
-          resolve({ status: response.statusCode, text, headers: response.headers }),
+          resolve({ status: response.statusCode ?? 0, text, headers: response.headers }),
         );
       },
     );

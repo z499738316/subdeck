@@ -108,7 +108,7 @@ for (const [relation, [fromUrl, toUrl]] of Object.entries(ORIGINS)) {
             next.body === undefined ? undefined : SYSTEM['content-type'],
           );
         } else {
-          const expected = { ...credentialHeaders() };
+          const expected: Record<string, string | undefined> = { ...credentialHeaders() };
           if (toGet) delete expected['content-type'];
           assert.deepEqual(next.headers, expected, '同源保留全部原头');
         }

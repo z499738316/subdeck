@@ -33,6 +33,47 @@ function sha256(buffer: Buffer) {
   return crypto.createHash('sha256').update(buffer).digest('hex');
 }
 
+// 批次 10j：默认 setup 生成 secret.key；缺失即失败（与直接解引用等价的显式守卫）。
+// 批次 10j：HEAD 用例临时替换 fs 读取入口，抽成 helper（行为不变，控制测试体长度）。
+function trackAssetReads(openedStreams: string[], assetReads: string[]): () => void {
+  const originalCreateReadStream = fs.createReadStream;
+  const originalReadFileSync = fs.readFileSync;
+  fs.createReadStream = function patchedCreateReadStream(
+    file: fs.PathLike,
+    options?: BufferEncoding | fs.ReadStreamOptions,
+  ) {
+    openedStreams.push(String(file));
+    return originalCreateReadStream.call(fs, file, options);
+  };
+  const patchedReadFileSync = function (
+    file: fs.PathOrFileDescriptor,
+    options?: fs.ReadFileSyncOptions,
+  ) {
+    if (String(file).includes('subdeck-b4-stream-')) assetReads.push(String(file));
+    return options === undefined ? originalReadFileSync(file) : originalReadFileSync(file, options);
+  };
+  Object.defineProperty(fs, 'readFileSync', {
+    value: patchedReadFileSync,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+  return () => {
+    fs.createReadStream = originalCreateReadStream;
+    Object.defineProperty(fs, 'readFileSync', {
+      value: originalReadFileSync,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  };
+}
+
+function requireKey(context: { key: Buffer | null }): Buffer {
+  assert.ok(context.key, 'secret.key 未生成');
+  return context.key;
+}
+
 function parseTar(buffer: Buffer) {
   const entries: Array<{ name: string; size: number; content: Buffer }> = [];
   let offset = 0;
@@ -60,7 +101,7 @@ async function setupStream(t: TestContext) {
     await closeB4(context);
     fs.rmSync(root, { recursive: true, force: true });
   });
-  const host = seedHost(context.db, context.key, { name: 'stream-host' });
+  const host = seedHost(context.db, requireKey(context), { name: 'stream-host' });
   const port = Number(new URL(await context.listen()).port);
   return { context, host, port, big, arm };
 }
@@ -120,16 +161,22 @@ test('offline tar.gz：chunked 无 Content-Length，首块早于整包，4 条�
   );
   const amd = entries.find((entry) => entry.name === 'linux-amd64');
   const arm = entries.find((entry) => entry.name === 'linux-arm64');
+  assert.ok(amd, '缺少 linux-amd64 条目');
+  assert.ok(arm, '缺少 linux-arm64 条目');
   assert.equal(amd.size, BIG_BYTES);
   assert.equal(sha256(amd.content), sha256(env.big));
   assert.equal(arm.size, SMALL_BYTES);
   assert.equal(sha256(arm.content), sha256(env.arm));
-  const sums = entries.find((entry) => entry.name === 'SHA256SUMS').content.toString('utf8');
+  const sumsEntry = entries.find((entry) => entry.name === 'SHA256SUMS');
+  assert.ok(sumsEntry, '缺少 SHA256SUMS 条目');
+  const sums = sumsEntry.content.toString('utf8');
   const lines = sums.trim().split('\n');
   assert.equal(lines.length, 3);
   for (const line of lines) {
     const [hash, name] = line.split('  ');
-    assert.equal(sha256(entries.find((entry) => entry.name === name).content), hash, name);
+    const target = entries.find((entry) => entry.name === name);
+    assert.ok(target, `缺少 tar 条目 ${name}`);
+    assert.equal(sha256(target.content), hash, name);
   }
   assert.ok(entries[0].content.toString('utf8').includes('SUBDECK_AGENT_OFFLINE_PACKAGE=1'));
 
@@ -166,12 +213,12 @@ test('install-script GET/HEAD：Content-Length 精确、HEAD 空 body', async (t
 
 test('status-page GET/HEAD：HEAD Content-Length 等于 GET 字节数', async (t) => {
   const env = await setupStream(t);
-  seedStatusPage(env.context.db, env.context.key, {
+  seedStatusPage(env.context.db, requireKey(env.context), {
     enabled: true,
     tokenRequired: false,
     slug: STATUS_SLUG,
   });
-  const monitor = seedMonitor(env.context.db, env.context.key, {
+  const monitor = seedMonitor(env.context.db, requireKey(env.context), {
     name: '状态页监控',
     status: 'up',
   });
@@ -194,30 +241,14 @@ test('offline tar.gz HEAD 只 stat：不读取/不哈希二进制，头与 GET �
   const headers = { cookie: env.context.cookie, 'x-subdeck-base': BASE };
   const packagePath = `/api/v1/hosts/${env.host.id}/offline-package`;
 
-  const originalCreateReadStream = fs.createReadStream;
-  const originalReadFileSync = fs.readFileSync;
   const openedStreams: string[] = [];
   const assetReads: string[] = [];
-  fs.createReadStream = function patchedCreateReadStream(
-    file: string | Buffer | URL,
-    ...args: unknown[]
-  ) {
-    openedStreams.push(String(file));
-    return originalCreateReadStream.call(fs, file, ...args);
-  };
-  fs.readFileSync = function patchedReadFileSync(
-    file: string | Buffer | URL | number,
-    ...args: unknown[]
-  ) {
-    if (String(file).includes('subdeck-b4-stream-')) assetReads.push(String(file));
-    return originalReadFileSync.call(fs, file, ...args);
-  };
+  const restoreFs = trackAssetReads(openedStreams, assetReads);
   let head;
   try {
     head = await rawRequest(env.port, { method: 'HEAD', path: packagePath, headers });
   } finally {
-    fs.createReadStream = originalCreateReadStream;
-    fs.readFileSync = originalReadFileSync;
+    restoreFs();
   }
   assert.equal(head.status, 200);
   assert.equal(head.raw.length, 0);
@@ -240,10 +271,9 @@ test('offline tar.gz HEAD 只 stat：不读取/不哈希二进制，头与 GET �
     entries.map((entry) => entry.name),
     ['install.sh', 'linux-amd64', 'linux-arm64', 'SHA256SUMS'],
   );
-  assert.equal(
-    sha256(entries.find((entry) => entry.name === 'linux-amd64').content),
-    sha256(env.big),
-  );
+  const amdEntry = entries.find((entry) => entry.name === 'linux-amd64');
+  assert.ok(amdEntry, '缺少 linux-amd64 条目');
+  assert.equal(sha256(amdEntry.content), sha256(env.big));
 });
 
 test('首块后中断：服务仍健康、无未捕获异常', async (t) => {

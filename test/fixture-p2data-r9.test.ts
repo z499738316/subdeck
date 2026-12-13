@@ -83,7 +83,7 @@ function closeAndClean(db: Database, file: string) {
   for (const suffix of ['-wal', '-shm', '-journal']) fs.rmSync(`${file}${suffix}`, { force: true });
 }
 
-let shared: ReturnType<typeof buildIntegration> = null;
+let shared: ReturnType<typeof buildIntegration> | null = null;
 async function integration() {
   if (!shared) shared = buildIntegration();
   return shared;
@@ -295,8 +295,12 @@ function assertQueryKeyPolicy() {
   assert.equal(parsed.searchParams.has(mapped), true, '未知 query 键名映射为 qk<8hex>');
   assert.equal(parsed.searchParams.has(SECRET_PARAM), false);
   assert.equal(parsed.searchParams.has('type'), true, '公开 query 键保留');
-  assert.match(parsed.searchParams.get('type'), /^q[0-9a-f]{8}$/, '公开键的值仍按哨兵映射');
-  assert.match(parsed.searchParams.get(mapped), /^q[0-9a-f]{8}$/, 'query 值仍按哨兵映射');
+  const typeValue = parsed.searchParams.get('type');
+  assert.ok(typeValue);
+  assert.match(typeValue, /^q[0-9a-f]{8}$/, '公开键的值仍按哨兵映射');
+  const mappedValue = parsed.searchParams.get(mapped);
+  assert.ok(mappedValue);
+  assert.match(mappedValue, /^q[0-9a-f]{8}$/, 'query 值仍按哨兵映射');
 
   const duplicate = new URL(sanitizeUrl('https://private.example.org/p?a=1&a=2', 'r9-dup'));
   const keys = [...duplicate.searchParams.keys()];

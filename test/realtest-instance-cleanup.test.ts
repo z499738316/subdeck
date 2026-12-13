@@ -126,6 +126,7 @@ test('dispose 停进程失败时仍删除临时副本目录', async () => {
   });
   try {
     const real = await startRealCopyInstance({ overrides });
+    assert.ok(real);
     await assert.rejects(real.dispose(), /injected-dispose-failure/);
     assert.equal(fs.existsSync(copy.dataDir), false, 'dispose 失败后临时目录必须删除');
   } finally {
@@ -140,6 +141,7 @@ test('master 快照断言失败时仍删除临时副本目录', async () => {
   });
   try {
     const real = await startRealCopyInstance({ overrides });
+    assert.ok(real);
     await assert.rejects(real.dispose(), /在测试期间发生变化/);
     assert.equal(fs.existsSync(copy.dataDir), false, '快照失败后临时目录必须删除');
   } finally {
@@ -153,6 +155,7 @@ test('netAttempts > 0 时报错且临时副本目录仍删除', async () => {
   });
   try {
     const real = await startRealCopyInstance({ overrides });
+    assert.ok(real);
     fs.appendFileSync(real.netLogPath, 'x');
     await assert.rejects(real.dispose(), /真库副本发生被阻断的网络尝试/);
     assert.equal(fs.existsSync(copy.dataDir), false, 'netAttempts 报错后临时目录必须删除');

@@ -28,8 +28,8 @@ const SLUG = 'ai-models-http';
 const AGG = 'ai-models-http-agg';
 
 type RecordedRequest = {
-  method?: string;
-  url?: string;
+  method: string;
+  url: string;
   body: { model?: string } | null;
 };
 type AccessLogEntry = { path?: string; model?: string; upstreamModel?: string };
@@ -57,6 +57,18 @@ let base = '';
 let cookie = '';
 let serverLog = '';
 const requests: RecordedRequest[] = [];
+
+function entryOf(modelMap: Map<string, ModelEntry>, id: string): ModelEntry {
+  const entry = modelMap.get(id);
+  assert.ok(entry);
+  return entry;
+}
+
+function lastRequest(): RecordedRequest {
+  const entry = requests.at(-1);
+  assert.ok(entry);
+  return entry;
+}
 
 function sendJson(res: http.ServerResponse, status: number, value: unknown) {
   const text = JSON.stringify(value);
@@ -86,10 +98,12 @@ function listen(server: http.Server) {
 }
 
 async function waitForServer(timeoutMs: number = 30_000) {
+  const running = child;
+  assert.ok(running);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
+    if (running.exitCode !== null) {
+      throw new Error(`临时服务提前退出（${running.exitCode}）：\n${serverLog}`);
     }
     try {
       const response = await fetch(`${base}/api/v1/auth/me`);
@@ -149,6 +163,8 @@ function handleMockEnd(req: http.IncomingMessage, res: http.ServerResponse, raw:
   } catch {
     body = raw;
   }
+  assert.ok(req.url);
+  assert.ok(req.method);
   requests.push({ method: req.method, url: req.url, body });
   if (req.url === '/v1/chat/completions' || req.url === '/custom/chat') {
     sendJson(res, 200, {
@@ -206,6 +222,8 @@ async function startServer() {
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
+  assert.ok(child.stdout);
+  assert.ok(child.stderr);
   child.stdout.on('data', (chunk) => {
     serverLog += chunk;
   });
@@ -391,7 +409,7 @@ async function findAccessRow(
   return null;
 }
 
-let multiResource: { id: number } = null;
+let multiResource: { id: number };
 
 async function assertMultiResourceSaved() {
   multiResource = await createMultiResource();
@@ -411,9 +429,11 @@ async function assertChatMappingForwarding() {
     body: { model: 'chat-logical', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
   });
   assert.equal(chat.response.status, 200, chat.text);
-  assert.equal(requests.at(-1).url, '/v1/chat/completions');
-  assert.equal(requests.at(-1).method, 'POST');
-  assert.equal(requests.at(-1).body.model, 'chat-up');
+  assert.equal(lastRequest().url, '/v1/chat/completions');
+  assert.equal(lastRequest().method, 'POST');
+  const chatBody = lastRequest().body;
+  assert.ok(chatBody);
+  assert.equal(chatBody.model, 'chat-up');
   const chatRow = await findAccessRow(`/ai/${AGG}/v1/chat/completions`);
   assert.ok(chatRow, '成功请求应写入访问日志');
   assert.equal(chatRow.model, 'chat-logical');
@@ -429,8 +449,8 @@ async function assertChatMappingForwarding() {
     },
   });
   assert.equal(alias.response.status, 200, alias.text);
-  assert.equal(requests.at(-1).url, '/custom/chat');
-  assert.equal(requests.at(-1).body, null, 'GET 端点不携带请求体');
+  assert.equal(lastRequest().url, '/custom/chat');
+  assert.equal(lastRequest().body, null, 'GET 端点不携带请求体');
   const aliasRow = await findAccessRow(
     `/ai/${AGG}/v1/chat/completions`,
     (entry) => entry.model === 'chat-alt-alias',
@@ -450,9 +470,9 @@ async function assertChatAltAndDisabledRows() {
     },
   });
   assert.equal(alt.response.status, 200, alt.text);
-  assert.equal(requests.at(-1).url, '/custom/chat');
-  assert.equal(requests.at(-1).method, 'GET');
-  assert.equal(requests.at(-1).body, null, 'GET 端点不携带请求体');
+  assert.equal(lastRequest().url, '/custom/chat');
+  assert.equal(lastRequest().method, 'GET');
+  assert.equal(lastRequest().body, null, 'GET 端点不携带请求体');
   const altRow = await findAccessRow(
     `/ai/${AGG}/v1/chat/completions`,
     (entry) => entry.model === 'chat-alt-logical',
@@ -485,8 +505,10 @@ async function assertCountTokensRowEndpoints() {
   });
   assert.equal(count.response.status, 200, count.text);
   assert.equal(count.json.input_tokens, 5);
-  assert.equal(requests.at(-1).url, '/v1/messages/count_tokens');
-  assert.equal(requests.at(-1).body.model, 'chat-up');
+  assert.equal(lastRequest().url, '/v1/messages/count_tokens');
+  const countBody = lastRequest().body;
+  assert.ok(countBody);
+  assert.equal(countBody.model, 'chat-up');
   // chat-alt 行只有 OpenAI 端点：0 次上游，回退本地估算
   const beforeEstimate = requests.length;
   const estimated = await gateway('/v1/messages/count_tokens?token=' + TOKEN, {
@@ -507,9 +529,10 @@ async function assertEmbeddingMappingAndModels() {
     slug: 'ai-models-emb',
   });
   assert.equal(emb.response.status, 200, emb.text);
-  assert.equal(requests.at(-1).url, '/custom/embeddings');
-  assert.equal(requests.at(-1).method, 'POST');
-  assert.equal(requests.at(-1).body.model, 'emb-up');
+  const embReq = lastRequest();
+  assert.equal(embReq.url, '/custom/embeddings');
+  assert.equal(embReq.method, 'POST');
+  assert.equal(embReq.body?.model, 'emb-up');
   const embRow = await findAccessRow('/ai/ai-models-emb/v1/embeddings');
   assert.ok(embRow, 'embedding 请求应写入访问日志');
   assert.equal(embRow.model, 'emb-logical');
@@ -527,13 +550,13 @@ async function assertEmbeddingMappingAndModels() {
   const modelsById = new Map<string, ModelEntry>(
     models.json.data.map((item: ModelEntry): [string, ModelEntry] => [item.id, item]),
   );
-  assert.deepEqual(modelsById.get('chat-logical').supported_endpoint_types, [
+  assert.deepEqual(entryOf(modelsById, 'chat-logical').supported_endpoint_types, [
     'openai',
     'anthropic',
   ]);
-  assert.deepEqual(modelsById.get('chat-alt-logical').supported_endpoint_types, ['openai']);
-  assert.deepEqual(modelsById.get('chat-alt-alias').supported_endpoint_types, ['openai']);
-  assert.deepEqual(modelsById.get('emb-logical').supported_endpoint_types, ['embeddings']);
+  assert.deepEqual(entryOf(modelsById, 'chat-alt-logical').supported_endpoint_types, ['openai']);
+  assert.deepEqual(entryOf(modelsById, 'chat-alt-alias').supported_endpoint_types, ['openai']);
+  assert.deepEqual(entryOf(modelsById, 'emb-logical').supported_endpoint_types, ['embeddings']);
   // 旧 scene 不再过滤：embedding 别名聚合同样暴露该资源的全部模型行。
   const embModels = await gateway('/v1/models?token=' + TOKEN, { slug: 'ai-models-emb' });
   assert.deepEqual(
@@ -543,8 +566,8 @@ async function assertEmbeddingMappingAndModels() {
   const embById = new Map<string, ModelEntry>(
     embModels.json.data.map((item: ModelEntry): [string, ModelEntry] => [item.id, item]),
   );
-  assert.equal(embById.get('emb-logical').model_type, 'embedding');
-  assert.deepEqual(embById.get('emb-logical').supported_endpoint_types, ['embeddings']);
+  assert.equal(entryOf(embById, 'emb-logical').model_type, 'embedding');
+  assert.deepEqual(entryOf(embById, 'emb-logical').supported_endpoint_types, ['embeddings']);
 
   // 2.6.0 /info 不再下发 models[]/scene：只给 targets 的对外名/类型摘要，不泄露内部 id/权重。
   const info = await gateway('/?token=' + TOKEN);
@@ -567,7 +590,9 @@ async function assertLegacyResourceEquivalent() {
     body: { model: 'legacy-model', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
   });
   assert.equal(legacyReq.response.status, 200, legacyReq.text);
-  assert.equal(requests.at(-1).body.model, 'legacy-model');
+  const legacyBody = lastRequest().body;
+  assert.ok(legacyBody);
+  assert.equal(legacyBody.model, 'legacy-model');
 
   // 公开 /v1/models 的单模型 id 与升级前一致（映射默认同名，上游名不出现）。
   const legacyModels = await gateway('/v1/models?token=' + TOKEN, {

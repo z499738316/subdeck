@@ -39,7 +39,7 @@ export interface IsolationNotificationChannels {
   status: string;
   total: number;
   updated: number;
-  enabledAfter: number;
+  enabledAfter: number | null;
 }
 
 export interface TestIsolation {
@@ -262,6 +262,13 @@ function countRows(dbPath: string, table: string): number {
   return Number(readOnlyRows(dbPath, `SELECT COUNT(*) AS n FROM ${table}`)[0].n);
 }
 
+// 边界：node:sqlite 的 get() 可能返回 undefined；COUNT 查询固定返回单行。
+function countOf(db: Database, sql: string): number {
+  const row = db.prepare(sql).get();
+  if (row === undefined) throw new Error('计数查询无返回行');
+  return Number(row.n);
+}
+
 function applyNotificationChannelIsolation(db: Database): IsolationNotificationChannels {
   const table = db
     .prepare(
@@ -273,13 +280,14 @@ function applyNotificationChannelIsolation(db: Database): IsolationNotificationC
     .prepare('PRAGMA table_info(notification_channels)')
     .all()
     .map((column) => column.name);
-  const total = Number(db.prepare('SELECT COUNT(*) AS n FROM notification_channels').get().n);
+  const total = countOf(db, 'SELECT COUNT(*) AS n FROM notification_channels');
   if (!columns.includes('enabled')) {
     return { status: 'skipped:no-enabled-column', total, updated: 0, enabledAfter: null };
   }
   const update = db.prepare('UPDATE notification_channels SET enabled = 0').run();
-  const enabledAfter = Number(
-    db.prepare('SELECT COUNT(*) AS n FROM notification_channels WHERE enabled <> 0').get().n,
+  const enabledAfter = countOf(
+    db,
+    'SELECT COUNT(*) AS n FROM notification_channels WHERE enabled <> 0',
   );
   return { status: 'disabled', total, updated: Number(update.changes), enabledAfter };
 }
@@ -290,7 +298,7 @@ function countFamilyServices(db: Database): number {
       "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name = 'family_services'",
     )
     .get();
-  return table ? Number(db.prepare('SELECT COUNT(*) AS n FROM family_services').get().n) : 0;
+  return table ? countOf(db, 'SELECT COUNT(*) AS n FROM family_services') : 0;
 }
 
 /*
@@ -303,8 +311,9 @@ function applyIsolationWrites(dbPath: string): TestIsolation {
   const db = new Database(dbPath);
   try {
     const resources = db.prepare('UPDATE resources SET source_auto_update = 0').run();
-    const resourcesOn = Number(
-      db.prepare('SELECT COUNT(*) AS n FROM resources WHERE source_auto_update <> 0').get().n,
+    const resourcesOn = countOf(
+      db,
+      'SELECT COUNT(*) AS n FROM resources WHERE source_auto_update <> 0',
     );
     return {
       resources: {
@@ -383,11 +392,14 @@ function createRealCopyDispose({
   snapshot: (masterDir: string) => MasterSnapshot;
 }) {
   let disposed = false;
-  let disposeEvidence: DisposeEvidence = null;
+  let disposeEvidence: DisposeEvidence | null = null;
   return async function dispose(): Promise<DisposeEvidence> {
-    if (disposed) return disposeEvidence;
+    if (disposed) {
+      if (disposeEvidence === null) throw new Error('dispose 状态不一致');
+      return disposeEvidence;
+    }
     disposed = true;
-    let disposeError: Error = null;
+    let disposeError: unknown = null;
     try {
       await instance.dispose();
     } catch (err) {
@@ -430,7 +442,7 @@ export async function startRealCopyInstance({
   const snapshot = overrides.snapshotMaster || snapshotMaster;
   const copy = copyMaster(masterDir);
   const netLogPath = path.join(copy.dataDir, NET_LOG_NAME);
-  let instance: SyntheticInstance = null;
+  let instance: SyntheticInstance | null = null;
   let adminUsername: string;
   try {
     adminUsername = readAdminUsername(copy.dbPath);
@@ -458,6 +470,7 @@ export async function startRealCopyInstance({
     }
     throw err;
   }
+  if (instance === null) throw new Error('真实副本实例未启动');
   const dispose = createRealCopyDispose({ instance, copy, masterDir, netLogPath, snapshot });
   return {
     masterDir,

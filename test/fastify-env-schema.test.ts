@@ -55,7 +55,7 @@ function withEnv(t: TestContext, values: Record<string, string>) {
 
 async function closeQuietly(app: TestApp) {
   try {
-    await app?.close();
+    await app?.close?.();
   } catch {
     /* 启动失败/已关闭 */
   }

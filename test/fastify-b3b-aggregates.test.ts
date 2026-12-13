@@ -62,6 +62,18 @@ function aggregateRow(db: Db, id: number) {
     AggregateRow | undefined;
 }
 
+function requireAggregateRow(db: Db, id: number): AggregateRow {
+  const row = aggregateRow(db, id);
+  if (row === undefined) throw new Error('聚合行不存在');
+  return row;
+}
+
+function requireKey(context: Context): Buffer {
+  const key = context.key;
+  if (key === null) throw new Error('B3b 临时实例缺少 secret.key');
+  return key;
+}
+
 async function appWithSubstore(t: TestContext, stubOptions: SubstoreStubOptions = {}) {
   const stub = await startSubstoreStub(stubOptions);
   const context = (await createB3bApp({ substoreBaseUrl: stub.url })) as Context;
@@ -214,7 +226,7 @@ test('A5 更新 If-Match/412 不写库/kind 不可变', async (t) => {
   });
   assert.equal(missing.statusCode, 412);
   assert.equal(etagOf(missing), `"rev-${revision}"`);
-  assert.equal(aggregateRow(db, id).name, 'Rules One');
+  assert.equal(requireAggregateRow(db, id).name, 'Rules One');
   assert.equal(auditRows(db, 'aggregate.update').length, auditsBefore);
 
   const wrong = await call(
@@ -374,11 +386,11 @@ test('A8/A9 prepare-links 幂等、下载头与审计脱敏', async (t) => {
   const { context } = await appWithSubstore(t, {
     subscriptions: [{ name: 'Sub One', source: 'remote', url: 'https://sub.example.test/a' }],
   });
-  const { request, db, key } = context;
+  const { request, db } = context;
   const call = (method: string, url: string, body?: unknown, options: RequestOptions = {}) =>
     request(method, url, { ...options, ...(body !== undefined ? { body } : {}) });
   seedSubscriptionState(db, 'Sub One', 1);
-  seedSubscriptionAccessToken(db, key, 'Sub One', 'sub-token-sentinel');
+  seedSubscriptionAccessToken(db, requireKey(context), 'Sub One', 'sub-token-sentinel');
   const id = seedAggregate(db, {
     slug: 'profile-fixture',
     name: 'Profile Fixture',
@@ -537,7 +549,7 @@ test('A13/A14 预算读取/校验/更新', async (t) => {
     body: { budget: { enabled: true, dailyCost: 20 } },
   });
   assert.equal(put.statusCode, 200, put.payload);
-  assert.equal(aggregateRow(db, aiId).config.includes('"dailyCost":20'), true);
+  assert.equal(requireAggregateRow(db, aiId).config.includes('"dailyCost":20'), true);
   assert.ok(auditRows(db, 'aggregate.ai_budget_update').length >= 1);
 });
 
@@ -562,7 +574,7 @@ test('A5 真并发：同 ETag 两个 PUT 只成功一个，另一个 412', async
   const loser = first.statusCode === 412 ? first : second;
   assert.equal(json(loser).error.code, 'precondition_failed');
   assert.equal(etagOf(loser), '"rev-2"');
-  const row = aggregateRow(db, id);
+  const row = requireAggregateRow(db, id);
   assert.equal(row.name, json(winner).data.aggregate.name);
   assert.equal(Number(row.revision), 2);
   assert.equal(auditRows(db, 'aggregate.update').length, auditsBefore + 1);
@@ -584,7 +596,7 @@ test('A15 真并发：同 ETag 两个启停只成功一个，另一个 412', asy
     }),
   ]);
   assert.deepEqual([first.statusCode, second.statusCode].sort(), [200, 412]);
-  assert.equal(Number(aggregateRow(db, id).revision), 2);
+  assert.equal(Number(requireAggregateRow(db, id).revision), 2);
   assert.equal(auditRows(db, 'aggregate.disable').length, 1);
 });
 
@@ -609,13 +621,13 @@ test('A14 并发预算更新：只改 budget 字段，非预算 config 保留', 
   ]);
   assert.equal(first.statusCode, 200, first.payload);
   assert.equal(second.statusCode, 200, second.payload);
-  const config = JSON.parse(aggregateRow(db, aiId).config);
+  const config = JSON.parse(requireAggregateRow(db, aiId).config);
   assert.equal(config.mode, 'primary_backup');
   assert.deepEqual(config.targets, [{ modelRowId: 1 }]);
   assert.deepEqual(config.keep, { flag: true });
   assert.equal(config.budget.enabled, true);
   assert.ok(config.budget.dailyCost === 11 || config.budget.monthlyCost === 22);
-  assert.equal(Number(aggregateRow(db, aiId).revision), 3);
+  assert.equal(Number(requireAggregateRow(db, aiId).revision), 3);
   assert.equal(auditRows(db, 'aggregate.ai_budget_update').length, 2);
 });
 
@@ -630,6 +642,7 @@ test('A14 字段级 CAS：陈旧 revision 不覆盖并发改动，budget 可增�
   });
   const repo = createAggregateRepository(db);
   const before = repo.findRowById(id);
+  assert.ok(before);
   // 模拟另一个写者在预算请求读取后更新了非预算 config 并 +revision。
   db.prepare(
     `UPDATE aggregates SET config = json_set(config, '$.keep', json('2')),
@@ -644,11 +657,14 @@ test('A14 字段级 CAS：陈旧 revision 不覆盖并发改动，budget 可增�
     now,
   );
   assert.equal(Number(stale.changes), 0);
-  let config = JSON.parse(repo.findRowById(id).config);
+  const staleRow = repo.findRowById(id);
+  assert.ok(staleRow);
+  let config = JSON.parse(staleRow.config);
   assert.equal(config.keep, 2);
   assert.deepEqual(config.budget, { enabled: false });
 
   const current = repo.findRowById(id);
+  assert.ok(current);
   const applied = repo.updateBudgetCas(
     id,
     current.revision,
@@ -657,15 +673,20 @@ test('A14 字段级 CAS：陈旧 revision 不覆盖并发改动，budget 可增�
     now,
   );
   assert.equal(Number(applied.changes), 1);
-  config = JSON.parse(repo.findRowById(id).config);
+  const appliedRow = repo.findRowById(id);
+  assert.ok(appliedRow);
+  config = JSON.parse(appliedRow.config);
   assert.equal(config.mode, 'keep-mode');
   assert.equal(config.keep, 2);
   assert.equal(config.budget.dailyCost, 5);
 
   const latest = repo.findRowById(id);
+  assert.ok(latest);
   const removed = repo.updateBudgetCas(id, latest.revision, null, false, now);
   assert.equal(Number(removed.changes), 1);
-  config = JSON.parse(repo.findRowById(id).config);
+  const removedRow = repo.findRowById(id);
+  assert.ok(removedRow);
+  config = JSON.parse(removedRow.config);
   assert.equal(Object.hasOwn(config, 'budget'), false);
   assert.equal(config.keep, 2);
 });
@@ -684,6 +705,7 @@ test('审计 targetName 剥离 C0/DEL 控制字符', async (t) => {
   });
   assert.equal(created.statusCode, 201, created.payload);
   const audit = auditRows(db, 'aggregate.create').at(-1);
+  assert.ok(audit);
   assert.equal(audit.target_name, 'Evil Name Line');
   // eslint-disable-next-line no-control-regex -- 断言审计已剥 C0/DEL
   assert.equal(/[\u0000-\u001f\u007f]/.test(audit.target_name), false);
@@ -719,7 +741,7 @@ test('A15/A16 启停严格布尔与内容缓存', async (t) => {
   assert.equal(repeat.statusCode, 204);
   assert.ok(auditRows(db, 'aggregate.content_cache_clear').length === 2);
 
-  const revision = aggregateRow(db, substoreId).revision;
+  const revision = requireAggregateRow(db, substoreId).revision;
   const invalidEnabled = await request('PUT', `/api/v1/aggregates/${substoreId}/enabled`, {
     body: { enabled: 'true' },
     ifMatch: `"rev-${revision}"`,
@@ -731,7 +753,7 @@ test('A15/A16 启停严格布尔与内容缓存', async (t) => {
   });
   assert.equal(disabled.statusCode, 200, disabled.payload);
   assert.equal(json(disabled).data.aggregate.enabled, false);
-  assert.equal(aggregateRow(db, substoreId).enabled, 0);
+  assert.equal(requireAggregateRow(db, substoreId).enabled, 0);
 });
 test('审计脱敏：aggregate 动作 detail 不含 token', async (t) => {
   const { context } = await appWithSubstore(t);

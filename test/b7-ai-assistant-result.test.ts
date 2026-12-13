@@ -98,9 +98,11 @@ test('注入完整 seam：显式 slug 原样保留，未提交时生成 <prefix>
     },
   });
   const kept = normalizeNewResource({ kind: 'raw', content: 'x', slug: ' ai-demo ' }, data);
+  assert.ok(kept, '显式 slug 必须归一化成功');
   assert.equal(kept.slug, 'ai-demo');
   assert.deepEqual(submitted, ['ai-demo']);
   const generated = normalizeNewResource({ kind: 'raw', content: 'x' }, data);
+  assert.ok(generated, '未提交 slug 必须生成成功');
   assert.match(generated.slug, GENERATED_SLUG);
   assert.ok(taken.includes(generated.slug), '生成时必须经 resourceSlugTaken 判重');
 });
@@ -144,8 +146,12 @@ test('仅注入 resourceSlugTaken：语法/保留字/冲突校验与生成语义
     () => normalizeNewResource({ content: 'x', slug: 'ai-demo' }, data),
     (err: AgentError) => err.status === 409 && err.message === '该公开链接已被使用',
   );
-  assert.equal(normalizeNewResource({ content: 'x', slug: 'ai-free' }, data).slug, 'ai-free');
-  assert.match(normalizeNewResource({ content: 'x' }, data).slug, GENERATED_SLUG);
+  const free = normalizeNewResource({ content: 'x', slug: 'ai-free' }, data);
+  assert.ok(free, 'ai-free slug 必须通过');
+  assert.equal(free.slug, 'ai-free');
+  const generated = normalizeNewResource({ content: 'x' }, data);
+  assert.ok(generated, '未提交 slug 必须生成成功');
+  assert.match(generated.slug, GENERATED_SLUG);
 });
 
 test('SLUG_COLLISION_EXHAUSTED → 409 固定文案不变', () => {
@@ -176,6 +182,7 @@ test('finalizeAgentResult 的 create 动作已校验 slug，不依赖 seam', () 
     resource: null,
     data: null,
   });
+  assert.ok(result.newResource, '必须生成 newResource');
   assert.equal(result.newResource.slug, 'ai-x');
 });
 
@@ -183,5 +190,6 @@ test('toLegacyResult 注入 seam 时正常生成 newResource', () => {
   const parsed = { reply: 'ok', new_resource: { kind: 'raw', name: 'n', content: 'c' } };
   const raw = JSON.stringify(parsed);
   const result = toLegacyResult(parsed, raw, { resource: null, data: fullSeam() });
+  assert.ok(result.newResource, '必须生成 newResource');
   assert.match(result.newResource.slug, GENERATED_SLUG);
 });

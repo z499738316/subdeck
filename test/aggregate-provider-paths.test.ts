@@ -29,16 +29,16 @@ type Fixtures = Awaited<ReturnType<typeof seedRulesAndProfile>> &
 type StubState = {
   subscriptions: Array<Record<string, unknown>>;
   collections: Array<Record<string, unknown>>;
-  requests: Array<{ method: string; pathname: string; search: string; body: unknown }>;
+  requests: Array<{ method: string | undefined; pathname: string; search: string; body: unknown }>;
   behavior: unknown;
-  downloadBody: string;
-  downloadBodies: Record<string, string>;
+  downloadBody?: string;
+  downloadBodies?: Record<string, string>;
 };
 type Stub = Omit<Awaited<ReturnType<typeof startSubstoreStub>>, 'state'> & { state: StubState };
 type PublicResponse = {
   status: number;
   text: string;
-  headers: Record<string, string | undefined>;
+  headers: Record<string, string>;
 };
 type JsonBody = {
   data: {
@@ -46,7 +46,7 @@ type JsonBody = {
     aggregate?: Aggregate;
     config?: AggregateConfig;
     tokensMasked?: boolean;
-    content?: string;
+    content: string;
     kind?: string;
     stats?: { providers?: number; skipped?: number };
   };
@@ -63,10 +63,10 @@ type Context = Omit<Awaited<ReturnType<typeof startSyntheticInstance>>, 'request
   request: (pathname: string, options?: RequestOptions) => Promise<HttpResult>;
 };
 
-let stub: Stub | null = null;
-let instance: Context | null = null;
-let db: Database | null = null;
-let fixtures: Fixtures | null = null;
+let stub: Stub;
+let instance: Context;
+let db: Database;
+let fixtures: Fixtures;
 
 async function publicGet(
   pathname: string,
@@ -230,12 +230,14 @@ test.after(async () => {
 async function createResource(body: unknown): Promise<Resource> {
   const result = await instance.request('/api/v1/resources', { method: 'POST', body });
   assert.equal(result.status, 201, result.text);
+  assert.ok(result.body.data.resource);
   return result.body.data.resource;
 }
 
 async function createAggregate(body: unknown): Promise<Aggregate> {
   const result = await instance.request('/api/v1/aggregates', { method: 'POST', body });
   assert.equal(result.status, 201, result.text);
+  assert.ok(result.body.data.aggregate);
   return result.body.data.aggregate;
 }
 
@@ -322,6 +324,7 @@ test('profile provider：未知 key / 缺失 token / 错误 token / 停用 profi
 test('profile 停用成员：provider 被跳过，旧 URL 404；重新启用后恢复', async () => {
   const { profile, ruleResourceTwo } = fixtures;
   const currentProfile = await instance.request(`/api/v1/aggregates/${profile.id}`);
+  assert.ok(profile.config.rules);
   const updated = await instance.request(`/api/v1/aggregates/${profile.id}`, {
     method: 'PUT',
     headers: { 'if-match': currentProfile.headers.etag },
@@ -387,6 +390,7 @@ test('profile token 轮换：重新下载得到新 URL，旧 token 立即 404', 
     },
   });
   assert.equal(rotated.status, 200, rotated.text);
+  assert.ok(rotated.body.data.aggregate);
   const after = await downloadProfile(profile.id);
   const newPaths = providerPaths(after.text);
   assert.equal(newPaths.length, oldPaths.length);
@@ -536,6 +540,7 @@ test('订阅聚合预览不生成 rule-providers / 资源直链 / 资源 token',
   assert.ok(!preview.body.data.content.includes('/rules/proxy/'), '预览不得出现资源直链');
   assert.ok(!preview.body.data.content.includes(fixtures.ruleResource.slug));
   assert.ok(!preview.body.data.content.includes('r3-aggregate-source-token'));
+  assert.ok(preview.body.data.stats);
   assert.equal(preview.body.data.stats.providers, 0);
   assert.equal(preview.body.data.stats.skipped, 0);
 });

@@ -74,6 +74,14 @@ type DirectServiceInput = {
   notify?: (payload: BackupNotice) => void;
 };
 
+type BackupAuto = NonNullable<Context['backupAuto']>;
+
+function backupAutoOf(ctx: Context): BackupAuto {
+  const service = ctx.backupAuto;
+  assert.ok(service, 'backupAuto 必须存在');
+  return service;
+}
+
 function localTime(day: number, hour: number, minute: number) {
   return new Date(2026, 11, day, hour, minute, 0, 0).getTime();
 }
@@ -125,8 +133,14 @@ function directService({
   };
   const crypto = {
     key,
-    encryptSecret: (plain: string) => encryptCiphertext(key, plain),
-    decryptSecret: (payload: string) => decryptCiphertext(key, payload),
+    encryptSecret: (plain: string) => {
+      assert.ok(key, '加密需要 secret.key');
+      return encryptCiphertext(key, plain);
+    },
+    decryptSecret: (payload: string) => {
+      assert.ok(key, '解密需要 secret.key');
+      return decryptCiphertext(key, payload);
+    },
     maskSecret: () => '****',
   };
   return (createBackupAutoService as CreateBackupAutoService)({
@@ -200,7 +214,7 @@ test('AC-02 定时/手动：每计划日一份、同秒不覆盖、四件内容�
   const ctx = await (createBackupApp as CreateBackupApp)({ env: {}, clock });
   t.after(() => closeB3b(ctx));
   await save(ctx, { autoEnabled: true, scheduleTime: '03:00', localRetention: 5 });
-  const service = ctx.backupAuto;
+  const service = backupAutoOf(ctx);
   assert.equal((await service.tick(clock())).run, false);
   clock.set(localTime(1, 3, 0));
   assert.equal((await service.tick(clock())).run, true);
@@ -230,7 +244,9 @@ test('AC-02 定时/手动：每计划日一份、同秒不覆盖、四件内容�
   assert.ok(audit);
   assert.ok(!JSON.stringify(audit.detail).includes(ctx.dir));
 
-  await assertPackageContent(ctx, backupFiles(ctx.backupDir).at(-1));
+  const newest = backupFiles(ctx.backupDir).at(-1);
+  assert.ok(newest, '必须存在最新备份包');
+  await assertPackageContent(ctx, newest);
 });
 
 test('AC-02 排除目录与数据库一致：包内只有四项，不含 substore/VM/MCP/backups', async (t) => {
@@ -242,8 +258,9 @@ test('AC-02 排除目录与数据库一致：包内只有四项，不含 substor
   }
   fs.mkdirSync(path.join(ctx.dir, 'backups'), { recursive: true });
   fs.writeFileSync(path.join(ctx.dir, 'backups', 'sentinel.bin'), Buffer.alloc(64));
-  const result = await ctx.backupAuto.runNow({ source: 'manual' });
+  const result = await backupAutoOf(ctx).runNow({ source: 'manual' });
   assert.equal(result.outcome, 'succeeded');
+  assert.ok(result.filename, '成功备份必须有文件名');
   const file = path.join(ctx.backupDir, result.filename);
   const entries = entriesMap(await readPackageEntries(file));
   assert.deepEqual(Object.keys(entries).sort(), [
@@ -257,11 +274,11 @@ test('AC-02 排除目录与数据库一致：包内只有四项，不含 substor
     .prepare(
       "SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
     )
-    .get().n;
+    .get()?.n;
   assert.equal(manifest.table_count, tables);
   assert.equal(
     manifest.row_counts.settings,
-    Number(ctx.db.prepare('SELECT COUNT(*) AS n FROM settings').get().n),
+    Number(ctx.db.prepare('SELECT COUNT(*) AS n FROM settings').get()?.n),
   );
 });
 
@@ -269,21 +286,22 @@ test('AC-02 key 缺失/不匹配：本次失败、无最终包与临时文件、
   const ctx = await (createBackupApp as CreateBackupApp)({ env: {} });
   t.after(() => closeB3b(ctx));
   // 制造一条密文，要求 key 必须存在且匹配
+  assert.ok(ctx.key, '夹具必须生成 secret.key');
   ctx.db
     .prepare("INSERT INTO settings (key, value) VALUES ('ai_api_key', ?)")
     .run(encryptCiphertext(ctx.key, 'sentinel-api-key'));
-  const good = await ctx.backupAuto.runNow({ source: 'manual' });
+  const good = await backupAutoOf(ctx).runNow({ source: 'manual' });
   assert.equal(good.outcome, 'succeeded');
   const before = backupFiles(ctx.backupDir);
   const keyPath = path.join(ctx.dir, 'secret.key');
   const original = fs.readFileSync(keyPath);
   fs.rmSync(keyPath);
-  const missing = await ctx.backupAuto.runNow({ source: 'manual' });
+  const missing = await backupAutoOf(ctx).runNow({ source: 'manual' });
   assert.equal(missing.outcome, 'failed');
   assert.equal(missing.category, 'key_missing');
   assert.deepEqual(backupFiles(ctx.backupDir), before);
   fs.writeFileSync(keyPath, Buffer.alloc(32, 9), { mode: 0o600 });
-  const mismatch = await ctx.backupAuto.runNow({ source: 'manual' });
+  const mismatch = await backupAutoOf(ctx).runNow({ source: 'manual' });
   assert.equal(mismatch.category, 'key_missing');
   assert.deepEqual(backupFiles(ctx.backupDir), before);
   const leftovers = fs
@@ -308,6 +326,7 @@ test('AC-02 无密文且无 key：允许生成并带警告，通知说明未包�
   });
   const result = await service.runNow({ source: 'manual' });
   assert.equal(result.outcome, 'succeeded');
+  assert.ok(result.filename, '成功备份必须有文件名');
   assert.equal(result.keyWarning, true);
   assert.equal(notices.length, 1);
   assert.match(notices[0].message, /未包含密钥/);
@@ -324,7 +343,7 @@ test('AC-03 滚动保留：只删本功能前缀、先发布后删除、删除�
   const failing = { value: false };
   const fsOps = {
     ...defaultFsOps,
-    rmSync(target: string, options: unknown) {
+    rmSync(target: string, options: { recursive?: boolean; force?: boolean }) {
       const name = path.basename(String(target));
       if (failing.value && FINAL_PATTERN.test(name)) {
         const error: Error & { code?: string } = new Error('inject EACCES');
@@ -338,7 +357,7 @@ test('AC-03 滚动保留：只删本功能前缀、先发布后删除、删除�
   t.after(() => closeB3b(ctx));
   await save(ctx, { localRetention: 3 });
   seedRetentionDecoys(ctx.backupDir);
-  const service = ctx.backupAuto;
+  const service = backupAutoOf(ctx);
   const created = [];
   for (let index = 0; index < 5; index += 1) {
     clock.set(localTime(1, 5, index));
@@ -377,17 +396,18 @@ test('AC-03 新包失败不删除任何旧包；手动导出不影响自动包',
   const ctx = await (createBackupApp as CreateBackupApp)({ env: {} });
   t.after(() => closeB3b(ctx));
   await save(ctx, { localRetention: 1 });
-  const first = await ctx.backupAuto.runNow({ source: 'manual' });
-  const second = await ctx.backupAuto.runNow({ source: 'manual' });
+  const first = await backupAutoOf(ctx).runNow({ source: 'manual' });
+  const second = await backupAutoOf(ctx).runNow({ source: 'manual' });
   const before = backupFiles(ctx.backupDir);
   assert.equal(before.length, 1);
   const keyPath = path.join(ctx.dir, 'secret.key');
   const original = fs.readFileSync(keyPath);
   fs.rmSync(keyPath);
+  assert.ok(ctx.key, '夹具必须生成 secret.key');
   ctx.db
     .prepare("INSERT INTO settings (key, value) VALUES ('ai_api_key', ?)")
     .run(encryptCiphertext(ctx.key, 'sentinel'));
-  const failed = await ctx.backupAuto.runNow({ source: 'manual' });
+  const failed = await backupAutoOf(ctx).runNow({ source: 'manual' });
   assert.equal(failed.outcome, 'failed');
   assert.deepEqual(backupFiles(ctx.backupDir), before);
   fs.writeFileSync(keyPath, original, { mode: 0o600 });
@@ -406,14 +426,16 @@ test('AC-03 新包失败不删除任何旧包；手动导出不影响自动包',
 });
 
 test('AC-10 并发：运行中第二次 409、定时跳过、/health 与管理 API 正常、运行中可关闭自动备份', async (t) => {
-  let release: () => void;
+  // Promise executor 同步执行，调用 await gate 前 release 必已赋值；占位仅满足 TS2454。
+  let release: () => void = () => {};
   const gate = new Promise((resolve) => {
     release = resolve as () => void;
   });
   const realRun = (await import('../src/modules/backup/pipeline.js')).runLocalBackup;
-  const runLocal = async (input: Parameters<typeof realRun>[0]) => {
+  const runLocal = async (input: unknown) => {
     await gate;
-    return realRun(input);
+    // 边界：注入 seam 只透传 runLocalBackup 的输入，运行期形状由备份管线保证。
+    return realRun(input as Parameters<typeof realRun>[0]);
   };
   const ctx = await (createBackupApp as CreateBackupApp)({ env: {}, runLocal });
   t.after(() => closeB3b(ctx));
@@ -427,7 +449,7 @@ test('AC-10 并发：运行中第二次 409、定时跳过、/health 与管理 A
     rule_ids: JSON.stringify([resourceId]),
     config: JSON.stringify({ ruleType: 'proxy', behavior: 'classical', format: 'text' }),
   });
-  const service = ctx.backupAuto;
+  const service = backupAutoOf(ctx);
   const first = await ctx.request('POST', '/api/v1/settings/backup/auto/run', { body: {} });
   assert.equal(first.statusCode, 202, first.payload);
   const second = await ctx.request('POST', '/api/v1/settings/backup/auto/run', { body: {} });
@@ -462,7 +484,7 @@ test('AC-10 时钟：首次开启不立即补跑、错过后补跑一次、回�
   const ctx = await (createBackupApp as CreateBackupApp)({ env: {}, clock });
   t.after(() => closeB3b(ctx));
   await save(ctx, { autoEnabled: true, scheduleTime: '03:00' });
-  const service = ctx.backupAuto;
+  const service = backupAutoOf(ctx);
   assert.equal((await service.tick(clock())).run, false, '首次开启晚于计划时间不立即跑');
   clock.set(localTime(2, 4, 0));
   assert.equal((await service.tick(clock())).run, true, '次日过期补跑一次');
@@ -544,7 +566,7 @@ test('AC-10 磁盘满/目录变符号链接：本次失败、无半成品、主�
   await save(ctx, { localDir: custom });
   fs.renameSync(custom, path.join(ctx.dir, 'custom-real'));
   fs.symlinkSync(path.join(ctx.dir, 'custom-real'), custom);
-  const linked = await ctx.backupAuto.runNow({ source: 'manual' });
+  const linked = await backupAutoOf(ctx).runNow({ source: 'manual' });
   assert.equal(linked.outcome, 'failed');
   assert.equal(linked.category, 'permission');
   assert.deepEqual(backupFiles(ctx.backupDir), []);

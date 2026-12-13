@@ -100,6 +100,7 @@ function idOf(name: string) {
 async function makeContext(t: TestContext, options: Record<string, unknown> = {}) {
   const stub = await startSubstoreStub({ subscriptions: SUBSCRIPTIONS });
   const ctx = (await createB3bApp({ substoreBaseUrl: stub.url, ...options })) as Context;
+  assert.ok(ctx.key);
   (seedSubscriptionState as (db: Db, name: string, enabled?: number | boolean) => void)(
     ctx.db,
     'overview',
@@ -281,6 +282,7 @@ test('S3 token 写语义：设置后 hasAccessToken=true 且响应无明文/掩�
   const row = ctx.db
     .prepare('SELECT secret_encrypted FROM subscription_access_tokens WHERE name = ?')
     .get('token-sub') as { secret_encrypted: string } | undefined;
+  assert.ok(row);
   assert.match(row.secret_encrypted, /^v1\./);
   assert.ok(!row.secret_encrypted.includes('fixture-token-abc'));
 });
@@ -334,6 +336,7 @@ test('S6 token 更新：set/clear 落库且隐藏链接同步', async (t) => {
   });
   assert.equal(link.statusCode, 200, link.payload);
   const hiddenBefore = ctx.db.prepare('SELECT access_token FROM aggregates WHERE hidden = 1').get();
+  assert.ok(hiddenBefore);
   assert.equal(hiddenBefore.access_token, TOKEN);
 
   const cleared = await ctx.request('PUT', `/api/v1/subscriptions/${id}`, {
@@ -343,6 +346,7 @@ test('S6 token 更新：set/clear 落库且隐藏链接同步', async (t) => {
   assert.equal(json(cleared).data.subscription.hasAccessToken, false);
   assert.equal(tableCount(ctx.db, 'subscription_access_tokens'), 0);
   const hiddenAfter = ctx.db.prepare('SELECT access_token FROM aggregates WHERE hidden = 1').get();
+  assert.ok(hiddenAfter);
   assert.equal(hiddenAfter.access_token, null);
 
   const set = await ctx.request('PUT', `/api/v1/subscriptions/${id}`, {
@@ -355,18 +359,20 @@ test('S6 token 更新：set/clear 落库且隐藏链接同步', async (t) => {
     body: { enabled: false },
   });
   assert.equal(toggle.statusCode, 200);
-  assert.equal(
-    ctx.db.prepare('SELECT enabled FROM subscription_states WHERE name = ?').get('overview')
-      .enabled,
-    0,
-  );
+  const stateRow = ctx.db
+    .prepare('SELECT enabled FROM subscription_states WHERE name = ?')
+    .get('overview');
+  assert.ok(stateRow);
+  assert.equal(stateRow.enabled, 0);
 });
 
 test('S7 delete：204、清 states/tokens/隐藏链接/体检/引用缓存，审计脱敏', async (t) => {
   const { stub, ctx } = await makeContext(t);
   const id = idOf('overview');
   await ctx.request('POST', `/api/v1/subscriptions/${id}/actions/create-link`, { body: {} });
-  const hiddenId = ctx.db.prepare('SELECT id FROM aggregates WHERE hidden = 1').get().id;
+  const hiddenRow = ctx.db.prepare('SELECT id FROM aggregates WHERE hidden = 1').get();
+  assert.ok(hiddenRow);
+  const hiddenId = hiddenRow.id;
   ctx.db
     .prepare(
       `INSERT INTO aggregates
@@ -379,7 +385,9 @@ test('S7 delete：204、清 states/tokens/隐藏链接/体检/引用缓存，审
       '2026-01-02T03:04:05.000Z',
       '2026-01-02T03:04:05.000Z',
     );
-  const normalId = ctx.db.prepare('SELECT id FROM aggregates WHERE slug = ?').get('normal-agg').id;
+  const normalRow = ctx.db.prepare('SELECT id FROM aggregates WHERE slug = ?').get('normal-agg');
+  assert.ok(normalRow);
+  const normalId = normalRow.id;
   ctx.db
     .prepare(
       `INSERT INTO subscription_content_cache

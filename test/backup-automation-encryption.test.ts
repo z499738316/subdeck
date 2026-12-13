@@ -40,6 +40,14 @@ type PayloadResponse = {
   payload: string;
 };
 
+type BackupAuto = NonNullable<BackupContext['backupAuto']>;
+
+function backupAutoOf(ctx: BackupContext): BackupAuto {
+  const service = ctx.backupAuto;
+  assert.ok(service, 'backupAuto 必须存在');
+  return service;
+}
+
 function json(response: PayloadResponse) {
   return JSON.parse(response.payload);
 }
@@ -56,18 +64,21 @@ function headerOf(file: string) {
 }
 
 test('AC-04 加密包：单文件 .enc、无明文、每次新 salt/nonce、可解密还原四件', async (t) => {
-  const env = { BACKUP_PASSPHRASE: PASS };
+  const env: Record<string, string | undefined> = { BACKUP_PASSPHRASE: PASS };
   const notices: unknown[] = [];
   const ctx = (await createBackupApp({
     env,
     notify: (payload) => notices.push(payload),
   } as BackupAppOptions)) as BackupContext;
   t.after(() => closeB3b(ctx));
+  assert.ok(ctx.key, '夹具必须生成 secret.key');
   await save(ctx, { encryptionEnabled: true, localRetention: 5 });
-  const first = await ctx.backupAuto.runNow({ source: 'manual' });
-  const second = await ctx.backupAuto.runNow({ source: 'manual' });
+  const first = await backupAutoOf(ctx).runNow({ source: 'manual' });
+  const second = await backupAutoOf(ctx).runNow({ source: 'manual' });
   assert.equal(first.outcome, 'succeeded');
   assert.equal(second.outcome, 'succeeded');
+  assert.ok(first.filename, '成功备份必须有文件名');
+  assert.ok(second.filename, '成功备份必须有文件名');
   assert.ok(first.filename.endsWith('.tar.gz.enc'));
   assert.ok(second.filename.endsWith('.tar.gz.enc'));
   const files = backupFiles(ctx.backupDir);
@@ -142,48 +153,50 @@ async function assertWrongPasswordAndTamper(
 }
 
 test('AC-04 运行期口令缺失/过弱：失败关闭、不生成未加密包、恢复后成功', async (t) => {
-  const env = { BACKUP_PASSPHRASE: PASS };
+  const env: Record<string, string | undefined> = { BACKUP_PASSPHRASE: PASS };
   const ctx = (await createBackupApp({ env } as BackupAppOptions)) as BackupContext;
   t.after(() => closeB3b(ctx));
   await save(ctx, { encryptionEnabled: true });
-  const ok = await ctx.backupAuto.runNow({ source: 'manual' });
+  const ok = await backupAutoOf(ctx).runNow({ source: 'manual' });
   assert.equal(ok.outcome, 'succeeded');
   const before = backupFiles(ctx.backupDir);
   assert.equal(before.length, 1);
   assert.ok(before[0].endsWith('.enc'));
 
   delete env.BACKUP_PASSPHRASE;
-  const missing = await ctx.backupAuto.runNow({ source: 'manual' });
+  const missing = await backupAutoOf(ctx).runNow({ source: 'manual' });
   assert.equal(missing.outcome, 'failed');
   assert.equal(missing.stage, 'encrypt');
   assert.equal(missing.category, 'passphrase_missing');
   assert.deepEqual(backupFiles(ctx.backupDir), before, '不得生成未加密包，也不得删除旧包');
-  const status = ctx.backupAuto.statusView();
+  const status = backupAutoOf(ctx).statusView();
   assert.equal(status.state, 'failed');
   assert.equal(status.recentRuns[0].stage, 'encrypt');
 
   env.BACKUP_PASSPHRASE = 'short';
-  const weak = await ctx.backupAuto.runNow({ source: 'manual' });
+  const weak = await backupAutoOf(ctx).runNow({ source: 'manual' });
   assert.equal(weak.category, 'passphrase_weak');
   assert.deepEqual(backupFiles(ctx.backupDir), before);
 
   env.BACKUP_PASSPHRASE = PASS;
-  const recovered = await ctx.backupAuto.runNow({ source: 'manual' });
+  const recovered = await backupAutoOf(ctx).runNow({ source: 'manual' });
   assert.equal(recovered.outcome, 'succeeded');
   assert.equal(backupFiles(ctx.backupDir).length, 2);
 });
 
 test('AC-04 关闭加密：新包为 .tar.gz，旧 .enc 保留且不重加密', async (t) => {
-  const env = { BACKUP_PASSPHRASE: PASS };
+  const env: Record<string, string | undefined> = { BACKUP_PASSPHRASE: PASS };
   const ctx = (await createBackupApp({ env } as BackupAppOptions)) as BackupContext;
   t.after(() => closeB3b(ctx));
   await save(ctx, { encryptionEnabled: true });
-  const encrypted = await ctx.backupAuto.runNow({ source: 'manual' });
+  const encrypted = await backupAutoOf(ctx).runNow({ source: 'manual' });
+  assert.ok(encrypted.filename, '成功备份必须有文件名');
   const encryptedPath = path.join(ctx.backupDir, encrypted.filename);
   const original = fs.readFileSync(encryptedPath);
   await save(ctx, { encryptionEnabled: false });
-  const plain = await ctx.backupAuto.runNow({ source: 'manual' });
+  const plain = await backupAutoOf(ctx).runNow({ source: 'manual' });
   assert.equal(plain.outcome, 'succeeded');
+  assert.ok(plain.filename, '成功备份必须有文件名');
   assert.ok(plain.filename.endsWith('.tar.gz'));
   assert.ok(!plain.filename.endsWith('.enc'));
   assert.equal(fs.existsSync(encryptedPath), true);
@@ -191,7 +204,7 @@ test('AC-04 关闭加密：新包为 .tar.gz，旧 .enc 保留且不重加密', 
 });
 
 test('AC-04 口令零泄露：DB/审计/通知/响应/错误体均无口令值', async (t) => {
-  const env = { BACKUP_PASSPHRASE: PASS };
+  const env: Record<string, string | undefined> = { BACKUP_PASSPHRASE: PASS };
   const notices: unknown[] = [];
   const ctx = (await createBackupApp({
     env,
@@ -207,8 +220,8 @@ test('AC-04 口令零泄露：DB/审计/通知/响应/错误体均无口令值',
   });
   assert.equal(denied.statusCode, 422);
   assert.ok(!denied.payload.includes(PASS));
-  await ctx.backupAuto.runNow({ source: 'manual' });
-  const failed = await ctx.backupAuto.runNow({ source: 'manual' });
+  await backupAutoOf(ctx).runNow({ source: 'manual' });
+  const failed = await backupAutoOf(ctx).runNow({ source: 'manual' });
   assert.equal(failed.outcome, 'succeeded');
   const dump = JSON.stringify(ctx.db.prepare('SELECT key, value FROM settings').all());
   const audits = JSON.stringify(ctx.db.prepare('SELECT action, detail FROM audit_logs').all());

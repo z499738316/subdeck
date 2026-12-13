@@ -4,9 +4,66 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { encryptCiphertext, sha256Hex } from '../../dist/src/platform/crypto.js';
-import { hashHostToken } from '../../dist/src/shared/host-token.js';
-import { sha256Hex as sha256Text } from '../../dist/src/shared/base62.js';
+
+/** 夹具与生产共用 dist 产物：dist 说明符由 ts-build-path-contract 锁定，不得改用源码说明符。 */
+type CryptoDist = {
+  encryptCiphertext: (key: Buffer, plain: string) => string;
+  sha256Hex: (value: string | Uint8Array) => string;
+};
+type HostTokenDist = { hashHostToken: (token: unknown) => string };
+type Base62Dist = { sha256Hex: (value: unknown) => string };
+
+const DIST_BUILD_HINT = 'dist 测试模块不可用：请先运行 npm run build:backend';
+
+function isModuleNamespace(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function assertFunctionExport(
+  namespace: Record<string, unknown>,
+  file: string,
+  name: string,
+): void {
+  if (typeof namespace[name] !== 'function') {
+    throw new Error(`${DIST_BUILD_HINT}（${file} 缺少导出 ${name}）`);
+  }
+}
+
+function assertCryptoDist(value: unknown): asserts value is CryptoDist {
+  if (!isModuleNamespace(value)) throw new Error(`${DIST_BUILD_HINT}（platform/crypto.js）`);
+  assertFunctionExport(value, 'platform/crypto.js', 'encryptCiphertext');
+  assertFunctionExport(value, 'platform/crypto.js', 'sha256Hex');
+}
+
+function assertHostTokenDist(value: unknown): asserts value is HostTokenDist {
+  if (!isModuleNamespace(value)) throw new Error(`${DIST_BUILD_HINT}（shared/host-token.js）`);
+  assertFunctionExport(value, 'shared/host-token.js', 'hashHostToken');
+}
+
+function assertBase62Dist(value: unknown): asserts value is Base62Dist {
+  if (!isModuleNamespace(value)) throw new Error(`${DIST_BUILD_HINT}（shared/base62.js）`);
+  assertFunctionExport(value, 'shared/base62.js', 'sha256Hex');
+}
+
+// 批次 10j：allowJs:false 下 dist 产物无声明文件（TS7016）；顶层 await import 非字面量 URL
+// 使 tsc 不解析无声明产物，且与静态 import 共享同一 ESM 实例（Playwright 下 require(ESM)
+// 会与后续 e2e 的 import(dist) 产生循环导出差异）。导出缺失时在此失败关闭（构建缺失）。
+const cryptoDist: unknown = await import(
+  new URL('../../dist/src/platform/crypto.js', import.meta.url).href
+);
+assertCryptoDist(cryptoDist);
+const hostTokenDist: unknown = await import(
+  new URL('../../dist/src/shared/host-token.js', import.meta.url).href
+);
+assertHostTokenDist(hostTokenDist);
+const base62Dist: unknown = await import(
+  new URL('../../dist/src/shared/base62.js', import.meta.url).href
+);
+assertBase62Dist(base62Dist);
+
+const { encryptCiphertext, sha256Hex } = cryptoDist;
+const { hashHostToken } = hostTokenDist;
+const { sha256Hex: sha256Text } = base62Dist;
 
 /** 夹具只用到 prepare().run()，以结构类型避开对 node:sqlite 具体类的依赖。 */
 type FixtureStatement = {

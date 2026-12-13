@@ -44,8 +44,12 @@ test('50% 不产生告警；软/硬告警级别不变', () => {
   const usage = (percent: number) => ({ tokens: percent * 10, cost: 0, periodType: 'day' });
   assert.equal(budgetAlertLevel(BUDGET, usage(50), { enforcement: true }), null);
   assert.equal(budgetAlertLevel(BUDGET, usage(79), { enforcement: true }), null);
-  assert.equal(budgetAlertLevel(BUDGET, usage(80), { enforcement: true }).level, 'soft');
-  assert.equal(budgetAlertLevel(BUDGET, usage(100), { enforcement: true }).level, 'hard');
+  const soft = budgetAlertLevel(BUDGET, usage(80), { enforcement: true });
+  const hard = budgetAlertLevel(BUDGET, usage(100), { enforcement: true });
+  assert.ok(soft);
+  assert.ok(hard);
+  assert.equal(soft.level, 'soft');
+  assert.equal(hard.level, 'hard');
   assert.equal(
     budgetAlertLevel({ ...BUDGET, enabled: false }, usage(100), { enforcement: true }),
     null,

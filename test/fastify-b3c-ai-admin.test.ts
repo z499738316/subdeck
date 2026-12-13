@@ -61,6 +61,12 @@ type UsageBody = {
   pagination: Record<string, unknown>;
 };
 
+function requireCrypto(ctx: B3cContext): NonNullable<B3cContext['crypto']> {
+  const crypto = ctx.crypto;
+  if (crypto === undefined) throw new Error('B3c 实例缺少 crypto');
+  return crypto;
+}
+
 async function makeApp(t: TestContext, fetchImpl?: FetchStub['fetchImpl']): Promise<B3cContext> {
   const stub = fetchImpl || createFetchStub(() => responseJson({ data: [] })).fetchImpl;
   const ctx: B3cContext = await createB3cApp({
@@ -146,7 +152,9 @@ function assertUsageShape(body: UsageBody) {
   assert.equal(body.data.length, 1);
   assert.equal(body.data[0].scope, 'aggregate');
   assert.equal(body.data[0].name, 'AI 聚合');
-  assert.equal(body.data[0].limits.cost, 10);
+  const limits = body.data[0].limits;
+  assert.ok(limits);
+  assert.equal(limits.cost, 10);
   assert.equal(body.data[0].cost, 9);
   assert.equal(body.pagination.totalPages, 1);
   for (const key of USAGE_ITEM_KEYS) assert.ok(Object.hasOwn(body.data[0], key), `缺少 ${key}`);
@@ -198,7 +206,7 @@ test('AI 模型测试：成功、密钥缺失 422、资源不存在 404、非 AI
   });
   const ctx = await makeApp(t, fetch.fetchImpl);
   const modelId = seedAiModel(ctx.db, { name: '模型一' });
-  seedAiKey(ctx.db, ctx.crypto, modelId, 'sk-test-secret');
+  seedAiKey(ctx.db, requireCrypto(ctx), modelId, 'sk-test-secret');
   const before = tableCount(ctx.db, 'ai_usage_counters');
   const auditBefore = tableCount(ctx.db, 'audit_logs');
   const ok = await ctx.request('POST', '/api/v1/ai/models/actions/test', {
@@ -233,7 +241,7 @@ test('AI 模型测试：成功、密钥缺失 422、资源不存在 404、非 AI
   const authFetch = createFetchStub(() => responseJson({ error: 'no' }, 401));
   const authCtx = await makeApp(t, authFetch.fetchImpl);
   const errModel = seedAiModel(authCtx.db, { name: '模型二' });
-  seedAiKey(authCtx.db, authCtx.crypto, errModel, 'sk-secret-two');
+  seedAiKey(authCtx.db, requireCrypto(authCtx), errModel, 'sk-secret-two');
   const fail = await authCtx.request('POST', '/api/v1/ai/models/actions/test', {
     body: { resourceId: errModel },
   });

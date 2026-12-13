@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { closeB5b, createB5bApp, startMcpStub, streamReader } from './helpers/b5b-app.ts';
+import type { RuntimeServices } from '../src/composition/runtime-services.js';
 
 type B5bContext = Awaited<ReturnType<typeof createB5bApp>>;
 type Stub = Awaited<ReturnType<typeof startMcpStub>>;
@@ -15,6 +16,25 @@ type RequestOptions = {
 type Context = Omit<B5bContext, 'request'> & {
   request: (method: string, url: string, options?: RequestOptions) => Promise<HttpResult>;
 };
+
+// 批次 10j：单行查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(db: Context['db'], sql: string, ...params: Array<string | number>) {
+  const row = db.prepare(sql).get(...params);
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
+}
+
+// 批次 10j：app.services 在多入口 seam 交集下退化为 never，边界收窄到组合根 RuntimeServices。
+function requireServices(context: Context): RuntimeServices {
+  assert.ok(context.app.services, 'services 未装配');
+  return context.app.services as RuntimeServices;
+}
+
+// 批次 10j：SSE 响应体必存在；缺失即失败（与直接解引用等价的显式守卫）。
+function requireBody(response: Response): { body: ReadableStream<Uint8Array> } {
+  assert.ok(response.body, '缺少 SSE 响应体');
+  return { body: response.body };
+}
 
 async function setup(t: TestContext, appOptions: AppOptions = {}) {
   const stub = await startMcpStub();
@@ -62,7 +82,7 @@ async function openStream(base: string, pathName: string, token: string) {
   const response = await fetch(`${base}${pathName}`, {
     headers: { authorization: `Bearer ${token}` },
   });
-  return { response, reader: streamReader(response) };
+  return { response, reader: streamReader(requireBody(response)) };
 }
 
 type OpenedStream = Awaited<ReturnType<typeof openStream>>;
@@ -105,7 +125,7 @@ test('B5b-AC-04 SSE 三路径：四头逐字、首帧路径、Accept 忽略', as
     headers: { authorization: `Bearer ${builtin.plaintext}`, accept: 'application/json' },
   });
   assert.equal(accepted.status, 200);
-  const plainAccept = streamReader(accepted);
+  const plainAccept = streamReader(requireBody(accepted));
   await plainAccept.readUntil('event: endpoint', 3000);
   assert.match(plainAccept.text, /text\/event-stream|event: endpoint/);
   await plainAccept.close();
@@ -129,7 +149,7 @@ test('B5b-AC-04 SSE 认证/绑定/停用矩阵：401/403 且不建流', async (t
     assert.equal(response.headers.get('www-authenticate'), 'Bearer');
     assert.match(await response.text(), /unauthorized/);
   }
-  assert.equal(ctx.app.services.b5b.gateway.streamCount(), 0);
+  assert.equal(requireServices(ctx).b5b.gateway.streamCount(), 0);
   const binding = await fetch(`${base}/mcp/s/${server.slug}`, {
     headers: { authorization: `Bearer ${builtin.plaintext}` },
   });
@@ -167,7 +187,7 @@ test('B5b-AC-04 SSE 撤销/轮换/停用/删除关流：先 message 再 EOF，re
   await reader.readUntil('token_rotated', 3000);
   assert.match(reader.text, /"reason":"token_rotated"/);
   await reader.pump(200);
-  assert.equal(ctx.app.services.b5b.gateway.streamCount(), 0);
+  assert.equal(requireServices(ctx).b5b.gateway.streamCount(), 0);
 
   const revokeToken = await resourceToken(ctx, server.id);
   const revoked = await openStream(base, `/mcp/s/${server.slug}`, revokeToken.plaintext);
@@ -176,7 +196,7 @@ test('B5b-AC-04 SSE 撤销/轮换/停用/删除关流：先 message 再 EOF，re
   await revoked.reader.readUntil('token_revoked', 3000);
   assert.match(revoked.reader.text, /"reason":"token_revoked"/);
   await revoked.reader.pump(200);
-  assert.equal(ctx.app.services.b5b.gateway.streamCount(), 0);
+  assert.equal(requireServices(ctx).b5b.gateway.streamCount(), 0);
 });
 
 test('B5b-AC-04 SSE 端点停用/删除关流：endpoint_disabled/endpoint_deleted', async (t: TestContext) => {
@@ -190,7 +210,7 @@ test('B5b-AC-04 SSE 端点停用/删除关流：endpoint_disabled/endpoint_delet
   await first.reader.readUntil('endpoint_disabled', 3000);
   assert.match(first.reader.text, /"reason":"endpoint_disabled"/);
   await first.reader.pump(200);
-  assert.equal(ctx.app.services.b5b.gateway.streamCount(), 0);
+  assert.equal(requireServices(ctx).b5b.gateway.streamCount(), 0);
 
   const secondToken = await resourceToken(ctx, server.id);
   await ctx.request('PUT', `/api/v1/mcp/servers/${server.id}`, { body: { enabled: true } });
@@ -200,7 +220,7 @@ test('B5b-AC-04 SSE 端点停用/删除关流：endpoint_disabled/endpoint_delet
   await second.reader.readUntil('endpoint_deleted', 3000);
   assert.match(second.reader.text, /"reason":"endpoint_deleted"/);
   await second.reader.pump(200);
-  assert.equal(ctx.app.services.b5b.gateway.streamCount(), 0);
+  assert.equal(requireServices(ctx).b5b.gateway.streamCount(), 0);
 });
 
 test('B5b-AC-04 SSE 断开清理/重连/广播只到注册流/并发 5 条', async (t: TestContext) => {
@@ -213,11 +233,11 @@ test('B5b-AC-04 SSE 断开清理/重连/广播只到注册流/并发 5 条', asy
     await opened.reader.readUntil('event: endpoint', 3000);
     streams.push(opened);
   }
-  assert.equal(ctx.app.services.b5b.gateway.streamCount(), 5);
+  assert.equal(requireServices(ctx).b5b.gateway.streamCount(), 5);
   for (const opened of streams) await opened.reader.close();
   await new Promise((resolve) => setTimeout(resolve, 300));
-  assert.equal(ctx.app.services.b5b.gateway.streamCount(), 0);
-  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM access_logs').get().n, 0);
+  assert.equal(requireServices(ctx).b5b.gateway.streamCount(), 0);
+  assert.equal(requireRow(ctx.db, 'SELECT COUNT(*) AS n FROM access_logs').n, 0);
 
   const first = await openStream(base, '/mcp', token.plaintext);
   await first.reader.readUntil('event: endpoint', 3000);
@@ -270,12 +290,12 @@ test('B5b-AC-04 聚合自然到期：心跳周期按 endpoint_disabled 关流', 
   );
   assert.equal(response.status, 200);
   await reader.readUntil('event: endpoint', 3000);
-  assert.equal(ctx.app.services.b5b.gateway.streamCount(), 1);
+  assert.equal(requireServices(ctx).b5b.gateway.streamCount(), 1);
 
   now += 61_000;
   await reader.readUntil('endpoint_disabled', 3000);
   assert.match(reader.text, /"reason":"endpoint_disabled"/);
   await reader.pump(200);
-  assert.equal(ctx.app.services.b5b.gateway.streamCount(), 0);
+  assert.equal(requireServices(ctx).b5b.gateway.streamCount(), 0);
   await reader.close();
 });

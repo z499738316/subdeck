@@ -71,7 +71,11 @@ test('assertSafeUrl：回环/私网/元数据/阻塞主机名/userinfo/非 http(
     'not-a-url',
   ];
   for (const url of blocked) {
-    await assert.rejects(() => assertSafeUrl(url), undefined, url);
+    await assert.rejects(
+      () => assertSafeUrl(url),
+      (err: unknown) => err instanceof Error,
+      url,
+    );
   }
   const ok = await assertSafeUrl('http://93.184.216.34/path');
   assert.equal(ok.hostname, '93.184.216.34');

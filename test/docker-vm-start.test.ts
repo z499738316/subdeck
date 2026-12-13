@@ -191,7 +191,7 @@ function runSupervisor(
   });
   t.after(() => {
     try {
-      process.kill(-child.pid, 'SIGKILL');
+      if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL');
     } catch {
       // 已退出
     }
@@ -397,11 +397,13 @@ test('VM 运行中退出时记录日志、不自动重启，Node 继续运行', 
   env.VM_LISTEN_ADDR = `127.0.0.1:${await freePort()}`;
   const run = runSupervisor(t, dir, vm, node, env);
   await waitFor(() => run.output().includes('VictoriaMetrics 已就绪'));
-  const pid = Number(/pid (\d+)/.exec(read(env.FAKE_VM_LOG))[1]);
+  const pidMatch = /pid (\d+)/.exec(read(env.FAKE_VM_LOG));
+  assert.ok(pidMatch, 'VM 日志必须包含 pid');
+  const pid = Number(pidMatch[1]);
   process.kill(pid, 'SIGTERM');
   await waitFor(() => run.output().includes('已退出（不自动重启）'));
   assert.equal(run.child.exitCode, null);
-  assert.equal(read(env.FAKE_VM_LOG).match(/^start /gm).length, 1);
+  assert.equal((read(env.FAKE_VM_LOG).match(/^start /gm) ?? []).length, 1);
   run.child.kill('SIGTERM');
   const { code } = await run.closed;
   assert.equal(code, 0);
@@ -412,7 +414,9 @@ test('Node 被 SIGKILL 时容器退出码 137，VM 随之终止', async (t) => {
   env.VM_LISTEN_ADDR = `127.0.0.1:${await freePort()}`;
   const run = runSupervisor(t, dir, vm, node, env);
   await waitFor(() => fs.existsSync(env.FAKE_NODE_LOG));
-  const pid = Number(/start (\d+)/.exec(read(env.FAKE_NODE_LOG))[1]);
+  const pidMatch = /start (\d+)/.exec(read(env.FAKE_NODE_LOG));
+  assert.ok(pidMatch, 'Node 日志必须包含 pid');
+  const pid = Number(pidMatch[1]);
   process.kill(pid, 'SIGKILL');
   const { code } = await run.closed;
   assert.equal(code, 137);

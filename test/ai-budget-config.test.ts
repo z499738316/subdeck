@@ -151,6 +151,7 @@ function assertBudgetThresholds(budget: unknown) {
     { tokens: 900, cost: 0, periodType: 'day' },
     { enforcement: true },
   );
+  assert.ok(alert);
   assert.equal(alert.level, 'soft');
   assert.equal(
     budgetAlertLevel(budget, { tokens: 900, cost: 0, periodType: 'day' }, { enforcement: false }),

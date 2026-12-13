@@ -64,7 +64,7 @@ function fakeResponse({
   res.dataEvents = 0;
   const rawEmit = res.emit.bind(res);
   res.emit = (event, ...args) => {
-    if (event === 'data') res.dataEvents += 1;
+    if (event === 'data') res.dataEvents = (res.dataEvents ?? 0) + 1;
     return rawEmit(event, ...args);
   };
   res.destroy = () => {
@@ -129,7 +129,9 @@ test('断言配置校验：六类断言合法值回显与计数', () => {
   );
   assert.deepEqual(result.errors, []);
   assert.equal(assertionCountOf(result.value), 5);
+  assert.ok(result.value.header, '必须回显 header 断言');
   assert.equal(result.value.header.name, 'x-health');
+  assert.ok(result.value.json, '必须回显 json 断言');
   assert.equal(result.value.json.value, 3);
 });
 
@@ -270,8 +272,8 @@ test('探测：状态码不符优先，不读取正文', async () => {
   assert.equal(result.failureReason, '');
   assert.equal(fake.calls.length, 1);
   // 响应对象在响应头阶段即被 destroy，桩未向探测端交付任何正文 data 事件。
-  assert.equal(fake.calls[0].spec.res.destroyed, true);
-  assert.equal(fake.calls[0].spec.res.dataEvents, 0);
+  assert.equal(fake.calls[0].spec.res?.destroyed, true);
+  assert.equal(fake.calls[0].spec.res?.dataEvents, 0);
   assert.equal(result.ok, false);
 });
 
@@ -287,8 +289,9 @@ test('探测：响应时间超限记 slow，且不读取正文', async () => {
   assert.equal(result.ok, false);
   assert.equal(result.errorType, 'slow');
   assert.equal(result.slowLimitMs, 1000);
+  assert.ok(result.responseMs !== null, '慢探测必须记录响应时间');
   assert.ok(result.responseMs >= 1500);
-  assert.equal(fake.calls[0].spec.res.dataEvents, 0);
+  assert.equal(fake.calls[0].spec.res?.dataEvents, 0);
 });
 
 test('探测：JSON 等值/缺失/非法、响应头、仅头断言不读正文', async () => {
@@ -314,7 +317,7 @@ test('探测：JSON 等值/缺失/非法、响应头、仅头断言不读正文'
     assertions: { header: { name: 'x-a', value: 'ok' } },
   });
   assert.equal(headerResult.ok, true);
-  assert.equal(headerOnly.fake.calls[0].spec.chunks.length, 1);
+  assert.equal(headerOnly.fake.calls[0].spec.chunks?.length, 1);
 });
 
 test('探测：正文超限、压缩、二进制不可解码不保存正文', async () => {

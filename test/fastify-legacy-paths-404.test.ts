@@ -84,7 +84,7 @@ test('AC-01 /deck 全方法 404，不跳转、不返回工作台 HTML、不设�
     authService: createStubAuthService(),
   })) as InjectedApp;
   t.after(async () => {
-    await app.close();
+    await app.close?.();
     fixture.cleanup();
   });
   for (const url of DECK_URLS) {
@@ -105,7 +105,7 @@ test('AC-01 /deck/api/v1/auth/login 不建立会话、无 Set-Cookie', async (t)
     authService: createStubAuthService(),
   })) as InjectedApp;
   t.after(async () => {
-    await app.close();
+    await app.close?.();
     fixture.cleanup();
   });
   const response = await app.inject({
@@ -124,7 +124,7 @@ test('AC-01 旧 /cc 任意方法 404，不触达上游、不写 AI 访问日志'
       upstreamCalls += 1;
       throw new Error('旧 /cc 不应触达上游');
     },
-    seed: ({ db, key }: { db: B5aContextBase['db']; key: Buffer }) => {
+    seed: ({ db, key }: { db: B5aContextBase['db']; key: B5aContextBase['key'] }) => {
       const resourceId = seedAiResource(db, { slug: 'legacy-cc-res' } as SeedResourceOptions);
       void key;
       seedAiAggregate(db, {
@@ -160,11 +160,11 @@ test('AC-01 旧 /cc 任意方法 404，不触达上游、不写 AI 访问日志'
 test('AC-01 旧 /api/host/* 404，不写采样、不更新 last_seen、不下发产物', async (t) => {
   const ctx = (await createB4App()) as B4Context;
   t.after(() => closeB4(ctx));
-  const host = seedHost(ctx.db, ctx.key, { name: 'legacy-host' });
+  const host = seedHost(ctx.db, requireKey(ctx), { name: 'legacy-host' });
   const { token } = host;
   const before = {
-    samples: Number(ctx.db.prepare('SELECT COUNT(*) AS c FROM host_samples').get().c),
-    lastSeen: ctx.db.prepare('SELECT last_seen_ms FROM hosts WHERE id = ?').get(host.id)
+    samples: Number(requireRow(ctx.db, 'SELECT COUNT(*) AS c FROM host_samples').c),
+    lastSeen: requireRow(ctx.db, 'SELECT last_seen_ms FROM hosts WHERE id = ?', host.id)
       .last_seen_ms,
   };
   const report = await ctx.app.inject({
@@ -182,12 +182,25 @@ test('AC-01 旧 /api/host/* 404，不写采样、不更新 last_seen、不下发
     assertLegacy404(asset, `GET /api/host/agent/${ctx.agentVersion}/${file}`);
   }
   const after = {
-    samples: Number(ctx.db.prepare('SELECT COUNT(*) AS c FROM host_samples').get().c),
-    lastSeen: ctx.db.prepare('SELECT last_seen_ms FROM hosts WHERE id = ?').get(host.id)
+    samples: Number(requireRow(ctx.db, 'SELECT COUNT(*) AS c FROM host_samples').c),
+    lastSeen: requireRow(ctx.db, 'SELECT last_seen_ms FROM hosts WHERE id = ?', host.id)
       .last_seen_ms,
   };
   assert.deepEqual(after, before, '旧上报不得写采样或更新最后采样时间');
 });
+
+// 批次 10j：单行查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(db: B4Context['db'], sql: string, ...params: Array<string | number>) {
+  const row = db.prepare(sql).get(...params);
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
+}
+
+// 批次 10j：B4 上下文默认生成 secret.key；缺失即失败（与直接解引用等价的显式守卫）。
+function requireKey(context: { key: Buffer | null }): Buffer {
+  assert.ok(context.key, 'secret.key 未生成');
+  return context.key;
+}
 
 function assertRawLegacy404(response: RawResponse, label: string) {
   assert.equal(response.status, 404, `${label} 必须 404`);
@@ -207,7 +220,7 @@ async function createInstallLink(ctx: B4Context, hostId: number) {
 test('AC-01 旧 /i/<id> 404 且不消耗短链；/install/<id> 仍为一次性兑换', async (t) => {
   const ctx = (await createB4App()) as B4Context;
   t.after(() => closeB4(ctx));
-  const host = seedHost(ctx.db, ctx.key, { name: 'legacy-link-host' });
+  const host = seedHost(ctx.db, requireKey(ctx), { name: 'legacy-link-host' });
   const id = await createInstallLink(ctx, host.id);
   const port = Number(new URL(await ctx.listen()).port);
   for (const method of ['GET', 'HEAD']) {

@@ -29,6 +29,7 @@ function oldMigrationsDir(t: TestContext) {
     const name = fs
       .readdirSync(SQL_DIR)
       .find((entry) => entry.startsWith(`${version}_`) && entry.endsWith('.sql'));
+    assert.ok(name);
     fs.copyFileSync(path.join(SQL_DIR, name), path.join(dir, name));
   }
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -46,9 +47,11 @@ test('空库应用 007：表/索引/CHECK、记录与幂等', (t) => {
     );
     const columns = first.db.prepare('PRAGMA table_info(ai_request_samples)').all();
     assert.equal(columns.length, 33);
-    const sql = first.db
+    const sqlRow = first.db
       .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='ai_request_samples'")
-      .get().sql as string;
+      .get();
+    assert.ok(sqlRow);
+    const sql = sqlRow.sql as string;
     for (const keyword of [
       '"body"',
       '"detail"',
@@ -69,7 +72,9 @@ test('空库应用 007：表/索引/CHECK、记录与幂等', (t) => {
       .all()
       .map((row) => row.name);
     assert.deepEqual(indexes, ['idx_ai_request_samples_created', 'idx_ai_request_samples_request']);
-    assert.equal(first.db.prepare('SELECT COUNT(*) AS n FROM ai_request_samples').get().n, 0);
+    const firstCount = first.db.prepare('SELECT COUNT(*) AS n FROM ai_request_samples').get();
+    assert.ok(firstCount);
+    assert.equal(firstCount.n, 0);
   } finally {
     first.db.close();
   }
@@ -130,7 +135,9 @@ test('4.10.0 等价库升级：只应用 007，既有数据逐行不变、新表
     assert.deepEqual(upgraded.db.prepare('SELECT * FROM aggregates ORDER BY id').all(), aggregates);
     assert.deepEqual(upgraded.db.prepare('SELECT * FROM settings ORDER BY key').all(), settings);
     assert.deepEqual(upgraded.db.prepare('SELECT * FROM access_logs ORDER BY id').all(), access);
-    assert.equal(upgraded.db.prepare('SELECT COUNT(*) AS n FROM ai_request_samples').get().n, 0);
+    const upgradedCount = upgraded.db.prepare('SELECT COUNT(*) AS n FROM ai_request_samples').get();
+    assert.ok(upgradedCount);
+    assert.equal(upgradedCount.n, 0);
   } finally {
     upgraded.db.close();
   }
@@ -179,7 +186,9 @@ test('备份/恢复含采样表：恢复后样本保留、服务可继续初始�
   restoreBackup({ backupDir: path.join(backupRoot, 'bundle'), dataDir: target, force: true });
   const restored = initDb({ dataDir: target });
   try {
-    assert.equal(restored.db.prepare('SELECT COUNT(*) AS n FROM ai_request_samples').get().n, 1);
+    const restoredCount = restored.db.prepare('SELECT COUNT(*) AS n FROM ai_request_samples').get();
+    assert.ok(restoredCount);
+    assert.equal(restoredCount.n, 1);
   } finally {
     restored.db.close();
   }

@@ -171,7 +171,9 @@ test('setup 校验、201 Cookie、重复 409 与审计', async (t) => {
   assert.ok(rows[0].request_id);
   assert.ok(!String(rows[0].detail).includes('admin-pass-123'));
   // 会话持久化：setup 成功后写一条 auth_sessions（只存 token 哈希）。
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get().n, 1);
+  const sessionRow = db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get();
+  assert.ok(sessionRow);
+  assert.equal(sessionRow.n, 1);
 });
 
 test('setup 跨站 Origin 403 csrf_origin_mismatch', async (t) => {
@@ -318,7 +320,7 @@ test('真实回环端口：setup Cookie 与 login 429 头一致', async (t) => {
 test('3.0 auth 服务按 TTL 清理会话：定时 prune 与手动 prune', async () => {
   function settingsStore(values: SettingsValues = new Map()): TestSettingsStore {
     return {
-      get: (key: string, fallback?: string) => (values.has(key) ? values.get(key) : fallback),
+      get: (key: string, fallback = '') => values.get(key) ?? fallback,
       set: (key: string, value: string) => values.set(key, String(value)),
     };
   }
@@ -337,7 +339,7 @@ test('3.0 auth 服务按 TTL 清理会话：定时 prune 与手动 prune', async
     assert.equal(timed.getSession(token), null);
     assert.deepEqual(timed.prune(), { sessions: 0, attempts: 0 }, '定时器已按 TTL 清理');
   } finally {
-    timed.dispose();
+    if (timed.dispose) timed.dispose();
   }
 
   let manualNow = 0;
@@ -346,5 +348,5 @@ test('3.0 auth 服务按 TTL 清理会话：定时 prune 与手动 prune', async
   manualNow = SESSION_TTL + 1;
   assert.deepEqual(manual.prune(), { sessions: 1, attempts: 0 });
   assert.equal(manual.getSession(token), null);
-  manual.dispose();
+  if (manual.dispose) manual.dispose();
 });

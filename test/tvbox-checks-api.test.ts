@@ -48,10 +48,12 @@ function freePort() {
 }
 
 async function waitForServer(timeoutMs = 30_000) {
+  const proc = child;
+  if (proc === null) throw new Error('临时服务未启动');
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
+    if (proc.exitCode !== null) {
+      throw new Error(`临时服务提前退出（${proc.exitCode}）：\n${serverLog}`);
     }
     try {
       const response = await fetch(`${base}/api/v1/auth/me`);
@@ -92,6 +94,11 @@ async function publicGet(pathname: string, headers: Record<string, string> = {})
   return { response, text };
 }
 
+function requireDb(): Database {
+  assert.ok(db, '测试数据库必须已打开');
+  return db;
+}
+
 function insertTvbox(
   content: string,
   { name = 'API TVBox', slug = '', templates = {} }: TvboxInsertOptions = {},
@@ -99,7 +106,7 @@ function insertTvbox(
   resourceCounter += 1;
   const now = new Date().toISOString();
   const finalSlug = slug || `api-tvbox-${resourceCounter}`;
-  const info = db
+  const info = requireDb()
     .prepare(
       `INSERT INTO resources
         (slug, name, kind, behavior, format, interval, description, content,
@@ -149,10 +156,10 @@ test.before(async () => {
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
-  child.stdout.on('data', (chunk) => {
+  child.stdout?.on('data', (chunk) => {
     serverLog += chunk;
   });
-  child.stderr.on('data', (chunk) => {
+  child.stderr?.on('data', (chunk) => {
     serverLog += chunk;
   });
   await waitForServer();
@@ -169,10 +176,11 @@ test.before(async () => {
     .join('; ');
   assert.ok(cookie);
 
-  db = new Database(path.join(dataDir, 'subdeck.db'));
-  db.exec('PRAGMA journal_mode = WAL;');
+  const database = new Database(path.join(dataDir, 'subdeck.db'));
+  database.exec('PRAGMA journal_mode = WAL;');
   // 临时服务进程也在写同一个库（审计/访问日志），全量并行时避免瞬时 SQLITE_BUSY。
-  db.exec('PRAGMA busy_timeout = 5000;');
+  database.exec('PRAGMA busy_timeout = 5000;');
+  db = database;
 });
 
 test.after(async () => {
@@ -181,16 +189,17 @@ test.after(async () => {
   } catch {
     /* ignore */
   }
-  if (child && child.exitCode === null) {
-    child.kill('SIGTERM');
+  const proc = child;
+  if (proc && proc.exitCode === null) {
+    proc.kill('SIGTERM');
     await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, 3000);
-      child.once('exit', () => {
+      proc.once('exit', () => {
         clearTimeout(timer);
         resolve();
       });
     });
-    if (child.exitCode === null) child.kill('SIGKILL');
+    if (proc.exitCode === null) proc.kill('SIGKILL');
   }
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
@@ -242,11 +251,13 @@ async function assertTvboxTemplateValidationAndSave(resource: TvboxResource) {
     { logoTemplate: 'http://127.0.0.1/{name}.png', field: 'logoTemplate' },
   ];
   const current = await api(`/api/v1/resources/${resource.id}`);
+  const currentEtag = current.response.headers.get('etag');
+  assert.ok(currentEtag, '详情响应必须带 ETag');
   for (const item of invalidCases) {
     const { field, ...payload } = item;
     const result = await api(`/api/v1/resources/${resource.id}/tvbox-templates`, {
       method: 'PUT',
-      headers: { 'if-match': current.response.headers.get('etag') },
+      headers: { 'if-match': currentEtag },
       body: payload,
     });
     assert.equal(result.response.status, 422, result.text);
@@ -260,7 +271,7 @@ async function assertTvboxTemplateValidationAndSave(resource: TvboxResource) {
 
   const saved = await api(`/api/v1/resources/${resource.id}/tvbox-templates`, {
     method: 'PUT',
-    headers: { 'if-match': current.response.headers.get('etag') },
+    headers: { 'if-match': currentEtag },
     body: {
       epgTemplate: 'https://epg.example/{name}.xml?token=secret',
       logoTemplate: 'https://logo.example/{name}.png',
@@ -296,7 +307,7 @@ async function assertTvboxTemplateApplied(
   });
   assert.equal(notModified.response.status, 304);
 
-  const nonTvbox = db
+  const nonTvbox = requireDb()
     .prepare(
       `INSERT INTO resources
         (slug, name, kind, behavior, format, interval, description, content,
@@ -306,9 +317,11 @@ async function assertTvboxTemplateApplied(
     .run(new Date().toISOString(), new Date().toISOString());
   const rawId = Number(nonTvbox.lastInsertRowid);
   const rawDetail = await api(`/api/v1/resources/${rawId}`);
+  const rawEtag = rawDetail.response.headers.get('etag');
+  assert.ok(rawEtag, '详情响应必须带 ETag');
   const wrong = await api(`/api/v1/resources/${rawId}/tvbox-templates`, {
     method: 'PUT',
-    headers: { 'if-match': rawDetail.response.headers.get('etag') },
+    headers: { 'if-match': rawEtag },
     body: { epgTemplate: 'https://epg.example/{name}.xml' },
   });
   // 非 TVBox 资源是类型不匹配（400 validation_failed），不是字段校验 422。
@@ -410,21 +423,25 @@ async function seedTvboxChannelCache() {
   });
   const now = new Date().toISOString();
   const runId = 'api-cache-run';
-  db.prepare(
-    `INSERT INTO tvbox_check_runs
+  requireDb()
+    .prepare(
+      `INSERT INTO tvbox_check_runs
       (run_id, started_at, finished_at, total, checked, passed, suspect, unknown,
        live_lists, channels, bad_lines, duration_ms, created_at)
      VALUES (?, ?, ?, 1, 1, 1, 0, 0, 1, 25, 0, 20, ?)`,
-  ).run(runId, now, now, now);
-  db.prepare(
-    `INSERT INTO tvbox_checks
+    )
+    .run(runId, now, now, now);
+  requireDb()
+    .prepare(
+      `INSERT INTO tvbox_checks
       (run_id, resource_id, resource_name, target_hash, target_type, target_name,
        host, status, reason_code, http_status, elapsed_ms, channel_count,
        group_count, bad_line_count, parse_status, checked_at, created_at)
      VALUES (?, ?, ?, 'cache-target', 'live', '直播', 'live.example', 'pass', '',
              200, 12, 25, 2, 0, 'ok', ?, ?)`,
-  ).run(runId, resource.id, resource.name, now, now);
-  const stmt = db.prepare(
+    )
+    .run(runId, resource.id, resource.name, now, now);
+  const stmt = requireDb().prepare(
     `INSERT INTO tvbox_live_channels
       (resource_id, target_hash, run_id, channel_index, channel_name, group_name,
        tvg_id, host, reachable, checked_at, created_at)

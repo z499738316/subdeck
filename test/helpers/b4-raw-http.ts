@@ -199,7 +199,7 @@ export function readFirstChunkThenAbort(
           const firstByteMs = Number(process.hrtime.bigint() - startedAt) / 1e6;
           req.destroy();
           resolve({
-            status: res.statusCode,
+            status: res.statusCode ?? 0,
             headers: res.headers as Record<string, string>,
             firstChunkBytes: chunk.length,
             firstByteMs,

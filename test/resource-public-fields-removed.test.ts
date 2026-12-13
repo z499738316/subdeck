@@ -27,7 +27,7 @@ type SyntheticInstance = Omit<BaseInstance, 'request'> & {
   ) => ReturnType<BaseInstance['request']>;
 };
 
-let instance: SyntheticInstance = null;
+let instance: SyntheticInstance;
 
 function findForbidden(value: unknown, path = '$', hits: string[] = []) {
   if (Array.isArray(value)) {

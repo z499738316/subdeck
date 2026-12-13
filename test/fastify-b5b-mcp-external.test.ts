@@ -7,6 +7,7 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { rawRequest } from './helpers/b4-raw-http.ts';
 import { closeB5b, createB5bApp } from './helpers/b5b-app.ts';
+import type { RuntimeServices } from '../src/composition/runtime-services.js';
 
 type B5bContext = Awaited<ReturnType<typeof createB5bApp>>;
 type AppOptions = Parameters<typeof createB5bApp>[0];
@@ -98,23 +99,37 @@ function assertExternalHeaders(headers: RawResponse['headers']) {
   assert.equal(headers['location'], undefined);
 }
 
+// 批次 10j：单行查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(db: B5bContext['db'], sql: string) {
+  const row = db.prepare(sql).get();
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
+}
+
+// 批次 10j：app.services 在多入口 seam 交集下退化为 never，边界收窄到组合根 RuntimeServices。
+function requireServices(context: B5bContext): RuntimeServices {
+  assert.ok(context.app.services, 'services 未装配');
+  return context.app.services as RuntimeServices;
+}
+
 function createBuiltinToken(ctx: B5bContext) {
-  return ctx.app.services.b5b.admin.tokens.create(
+  return requireServices(ctx).b5b.admin.tokens.create(
     { name: 'b5b-external-test' },
     { endpointType: 'resource', endpointId: 0 },
   ).plaintext;
 }
 
 function accessLogCount(ctx: B5bContext) {
-  return ctx.db.prepare('SELECT COUNT(*) AS n FROM access_logs').get().n;
+  return requireRow(ctx.db, 'SELECT COUNT(*) AS n FROM access_logs').n;
 }
 
 test('B5b-AC-06：/mcp 七方法——GET/POST 进入协议，其余 405，HEAD 空体', async (t: TestContext) => {
   const { port } = await setup(t);
-  for (const [method, body] of [
+  const methodCases: Array<[string, string | undefined]> = [
     ['GET', undefined],
     ['POST', '{}'],
-  ]) {
+  ];
+  for (const [method, body] of methodCases) {
     const result = await request(port, method, '/mcp', body, { 'content-type': JSON_TYPE });
     assertJsonRpc(result, 401, UNAUTHORIZED);
     assert.equal(result.headers['www-authenticate'], 'Bearer');

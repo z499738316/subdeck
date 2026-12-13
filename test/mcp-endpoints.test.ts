@@ -254,10 +254,10 @@ test.before(async () => {
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  child.stdout.on('data', (chunk) => {
+  child.stdout?.on('data', (chunk) => {
     serverLog += chunk;
   });
-  child.stderr.on('data', (chunk) => {
+  child.stderr?.on('data', (chunk) => {
     serverLog += chunk;
   });
   const deadline = Date.now() + 30_000;
@@ -584,7 +584,7 @@ test('资源直连：外部工具默认关闭、开启后 tools/list 与 tools/c
 
   const config = await enableResourceTools(server.id);
   assert.equal(config.toolCount, 2);
-  assert.equal(config.notice.includes('默认关闭'), true);
+  assert.equal((config.notice ?? '').includes('默认关闭'), true);
 
   const tokenInfo = await createToken('resource', server.id);
   const pathName = `/mcp/s/${server.slug}`;
@@ -987,7 +987,7 @@ async function assertStdioConfigRejections() {
   assert.equal(escape.json.error.code, 'invalid_config');
   assert.ok(
     escape.json.error.fieldErrors.some(
-      (item: FieldError) => item.path.endsWith('cwd') && item.message.includes('cwd'),
+      (item: FieldError) => item.path.endsWith('cwd') && item.message?.includes('cwd') === true,
     ),
     escape.text,
   );
@@ -1116,6 +1116,7 @@ test('GET 端点 SSE：endpoint 事件、工具变更广播、撤销 Token 关�
   assert.match(response.headers.get('content-type') || '', /text\/event-stream/);
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.equal(response.headers.get('x-accel-buffering'), 'no');
+  assert.ok(response.body, 'SSE 响应必须有 body');
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';

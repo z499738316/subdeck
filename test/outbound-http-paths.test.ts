@@ -85,7 +85,7 @@ test('AC-01/09 TVBox 路径：默认传输只用校验地址（HTTP + HTTPS）',
       recorder.records.map((item) => item.addresses),
       [[SENTINEL]],
     );
-    assert.equal(privateMock.hits.length, 0);
+    assert.equal(privateMock.hits?.length ?? 0, 0);
   } finally {
     recorder.restore();
     await publicMock.close();
@@ -110,10 +110,12 @@ test('AC-01/09 TVBox 路径：默认传输只用校验地址（HTTP + HTTPS）',
     } as RemoteFetchOptions);
     assert.equal(result.text, 'tvbox-tls');
     assert.deepEqual(tlsServer.sni, ['tvbox.example.test']);
-    assert.equal(tlsServer.hits[0].headers.host, `tvbox.example.test:${tlsServer.port}`);
+    const tlsHit = tlsServer.hits?.[0];
+    assert.ok(tlsHit, 'TLS 服务必须收到请求');
+    assert.equal(tlsHit.headers.host, `tvbox.example.test:${tlsServer.port}`);
     assert.equal(tlsLookup.calls.length, 1);
     assert.deepEqual(tlsRecorder.records[0].addresses, [SENTINEL]);
-    assert.equal(privateTls.hits.length, 0);
+    assert.equal(privateTls.hits?.length ?? 0, 0);
   } finally {
     ca.restore();
     tlsRecorder.restore();
@@ -139,7 +141,7 @@ test('AC-01/09 AI 工具抓取路径：默认传输固定校验地址', async ()
     assert.equal(result.text, 'tool-body');
     assert.equal(lookup.calls.length, 1);
     assert.deepEqual(recorder.records[0].addresses, [SENTINEL]);
-    assert.equal(privateMock.hits.length, 0);
+    assert.equal(privateMock.hits?.length ?? 0, 0);
   } finally {
     recorder.restore();
     await server.close();
@@ -162,7 +164,9 @@ test('AC-02/09 MCP 路径：每跳独立校验并固定；私网跳发出前拒�
       MCP_PROTOCOL_VERSION,
       MCP_UPSTREAM_BODY_LIMIT: 4 * 1024 * 1024,
       MCP_SERVER_VERSION: '0.0.0-test',
-      fetchImpl: outboundFetch,
+      // 边界：UpstreamDeps 的 fetch seam 形参为 unknown，运行期转交同一 outboundFetch。
+      fetchImpl: (url: unknown, init?: unknown) =>
+        outboundFetch(url, init as Parameters<typeof outboundFetch>[1]),
       dnsLookup: lookup.lookup,
     };
     const error = await fetchUpstream(deps, `http://mcp.example.test:${server.port}/start`, {
@@ -175,7 +179,7 @@ test('AC-02/09 MCP 路径：每跳独立校验并固定；私网跳发出前拒�
       (err: FetchFailure) => err,
     );
     assert.equal(error?.code, 'upstream_unavailable');
-    assert.equal(privateMock.hits.length, 0, '私网跳零请求');
+    assert.equal(privateMock.hits?.length ?? 0, 0, '私网跳零请求');
     assert.equal(lookup.calls.length, 1);
     assert.deepEqual(recorder.records[0].addresses, [SENTINEL]);
   } finally {
@@ -203,7 +207,7 @@ test('AC-02/09 AI 网关路径：默认传输 3xx 拒绝，Key 不发往第二�
     );
     assert.equal(error?.status, 502);
     assert.match(String(error?.message), /重定向/);
-    assert.equal(second.hits.length, 0, '第二个目标零请求');
+    assert.equal(second.hits?.length ?? 0, 0, '第二个目标零请求');
   } finally {
     await first.close();
     await second.close();
@@ -222,7 +226,7 @@ test('AC-09 通知投递路径：默认出站交付到本机 Webhook', async () 
         },
       );
       assert.equal(result.ok, true, JSON.stringify(result));
-      assert.equal(server.hits.length, 1);
+      assert.equal(server.hits?.length ?? 0, 1);
     },
   );
 });
@@ -247,7 +251,11 @@ test('AC-01/09 节假日路径：注入校验器 + 默认传输只连校验地�
     HOLIDAY_UA,
     truncateText: (value: unknown, max = 200) => String(value ?? '').slice(0, max),
     assertSafeUrl: createSafeUrl({ lookup: lookup.lookup }),
-    validateFetchedDocument: () => ({ records: [], papers: [] }) as FetchedHolidayDocument,
+    validateFetchedDocument: (): FetchedHolidayDocument => ({
+      notPublished: false,
+      records: [],
+      papers: [],
+    }),
   };
   try {
     const result = await fetchHolidayDocument(
@@ -296,7 +304,7 @@ test('I1 生产默认装配：buildApp 不传 fetchImpl，书源体检仍固定�
       recorder.records.map((item) => item.addresses),
       [[SENTINEL]],
     );
-    assert.equal(privateMock.hits.length, 0, '生产默认装配不得回退私网');
+    assert.equal(privateMock.hits?.length ?? 0, 0, '生产默认装配不得回退私网');
   } finally {
     recorder.restore();
     await publicMock.close();

@@ -53,7 +53,7 @@ function tableNames(db: PlatformDatabase) {
       "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
     )
     .all()
-    .map((row) => row.name);
+    .map((row) => String(row.name));
 }
 
 function seedOldSchema(t: TestContext) {
@@ -98,10 +98,10 @@ test('004 只新增表/索引：旧表/旧数据不变，重复执行幂等', (t
   );
   assert.deepEqual(tableColumns(upgraded.db, 'resources'), resourcesColumns);
   assert.deepEqual(tableColumns(upgraded.db, 'aggregates'), aggregatesColumns);
-  assert.equal(
-    upgraded.db.prepare("SELECT value FROM settings WHERE key = 'pat_migration_probe'").get().value,
-    'keep-me',
-  );
+  const probeSql = "SELECT value FROM settings WHERE key = 'pat_migration_probe'";
+  const probe = upgraded.db.prepare(probeSql).get();
+  assert.ok(probe, '缺少 pat_migration_probe 设置行');
+  assert.equal(probe.value, 'keep-me');
   assert.deepEqual(tableColumns(upgraded.db, 'pat_tokens'), [
     'id',
     'name',
@@ -115,7 +115,7 @@ test('004 只新增表/索引：旧表/旧数据不变，重复执行幂等', (t
   const indexes = upgraded.db
     .prepare('PRAGMA index_list("pat_tokens")')
     .all()
-    .map((row) => row.name)
+    .map((row) => String(row.name))
     .filter((name: string) => !name.startsWith('sqlite_autoindex_'))
     .sort();
   assert.deepEqual(indexes, [
@@ -148,10 +148,11 @@ test('旧迁移集面对已迁移库：MIGRATION_FILE_MISSING fail-fast，不改
   const check = initDb({ dataDir });
   assert.equal(check.applied.length, 0);
   assert.equal(check.skipped.length, 7);
-  assert.equal(
-    check.db.prepare("SELECT COUNT(*) AS c FROM schema_migrations WHERE version = '004'").get().c,
-    1,
-  );
+  const countRow = check.db
+    .prepare("SELECT COUNT(*) AS c FROM schema_migrations WHERE version = '004'")
+    .get();
+  assert.ok(countRow, '缺少 schema_migrations 计数行');
+  assert.equal(countRow.c, 1);
   assert.equal(tableNames(check.db).includes('pat_tokens'), true);
   check.db.close();
 });

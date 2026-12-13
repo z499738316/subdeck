@@ -133,7 +133,7 @@ export function sessionCookie(response: {
   payload?: string;
   headers?: Record<string, string | string[] | undefined> | null;
 }): string {
-  const raw = response.headers['set-cookie'];
+  const raw = response.headers?.['set-cookie'];
   const value = Array.isArray(raw) ? raw[0] : raw;
   return String(value || '').split(';')[0];
 }
@@ -142,7 +142,9 @@ export async function setupAdmin(
   app: SetupApp,
   { username = 'admin', password = 'admin-pass-123' }: AdminOptions = {},
 ): Promise<{ cookie: string; username: string; password: string }> {
-  const res = await app.inject({
+  const inject = app.inject?.bind(app);
+  if (!inject) throw new Error('setupAdmin 需要 app.inject');
+  const res = await inject({
     method: 'POST',
     url: '/api/v1/auth/setup',
     headers: { 'content-type': 'application/json' },
@@ -153,8 +155,10 @@ export async function setupAdmin(
 }
 
 export function requestWith(app: RequestingApp, cookie: string): Request {
+  const inject = app.inject?.bind(app);
+  if (!inject) throw new Error('requestWith 需要 app.inject');
   return (method, url, { body, headers = {}, contentType }: RequestOptions = {}) =>
-    app.inject({
+    inject({
       method,
       url,
       headers: {
@@ -208,10 +212,10 @@ export async function createB4App(options: CreateB4Options = {}): Promise<B4Cont
 
 export async function closeB4(context: CloseableB4): Promise<void> {
   try {
-    await context?.app?.close();
+    await context?.app?.close?.();
   } finally {
     try {
-      context?.db?.close();
+      context?.db?.close?.();
     } finally {
       if (context?.dir) fs.rmSync(context.dir, { recursive: true, force: true });
     }
@@ -223,7 +227,9 @@ export function json(response: { payload: string }): ReturnType<typeof JSON.pars
 }
 
 export function tableCount(db: PlatformDatabase, table: string): number {
-  return Number(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n);
+  const row = db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get();
+  if (row === undefined) throw new Error(`tableCount(${table}) 查询无结果`);
+  return Number(row.n);
 }
 
 export function auditRows(db: PlatformDatabase, action: string): AuditRow[] {

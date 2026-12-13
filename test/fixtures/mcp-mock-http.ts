@@ -104,7 +104,7 @@ function rpc(message: RpcMessage) {
 const streams = new Map<string, ServerResponse>();
 
 const server = http.createServer(async (req, res) => {
-  if (req.method === 'GET' && mode === 'sse' && req.url.startsWith('/sse')) {
+  if (req.method === 'GET' && mode === 'sse' && req.url?.startsWith('/sse')) {
     handleSseStream(req, res);
     return;
   }
@@ -154,8 +154,9 @@ async function handlePostRequest(req: IncomingMessage, res: ServerResponse): Pro
     return;
   }
   if (mode === 'sse') {
-    const url = new URL(req.url, 'http://127.0.0.1');
-    const stream = streams.get(url.searchParams.get('session'));
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const session = url.searchParams.get('session');
+    const stream = session === null ? undefined : streams.get(session);
     if (!stream) {
       res.writeHead(404).end();
       return;

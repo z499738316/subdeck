@@ -13,6 +13,7 @@ import {
   seedAiResource,
   seedUpstreamKey,
 } from './helpers/b5a-app.ts';
+import type { RuntimeServices } from '../src/composition/runtime-services.js';
 
 type CreateB5aAppSeam = (options?: B5aOptions) => Promise<Context>;
 type B5aContext = Awaited<ReturnType<typeof createB5aApp>>;
@@ -31,6 +32,12 @@ type AppWithInject = B5aContext['app'] & {
   inject: (options: InjectOptions) => Promise<InjectResult>;
 };
 type Context = Omit<B5aContext, 'app'> & { app: AppWithInject };
+
+// 批次 10j：app.services 在多入口 seam 交集下退化为 never，边界收窄到组合根 RuntimeServices。
+function requireServices(context: Context): RuntimeServices {
+  assert.ok(context.app.services, 'services 未装配');
+  return context.app.services as RuntimeServices;
+}
 type UpstreamHandler = (req: IncomingMessage, res: ServerResponse) => void;
 type B5aSeedEnv = { db: B5aContext['db']; key: B5aContext['key'] };
 type B5aOptions = {
@@ -92,6 +99,7 @@ function seedNonchat(db: B5aContext['db'], key: B5aContext['key'], port: number)
       endpoints: [{ name: type, type: endpointType, path: `/v1/${endpointType}`, method: 'POST' }],
       baseUrl: `http://127.0.0.1:${port}`,
     } as SeedResourceOptions);
+    assert.ok(key, 'secret.key 未生成');
     seedUpstreamKey(db, key, resourceId, { key: `sk-${type}` } as SeedUpstreamKeyOptions);
     return resourceId;
   };
@@ -200,7 +208,7 @@ test('B5a-AC-04：非对话上游错误映射与 405/非法 JSON/32MB', async (t
     });
   const resetCooldowns = () => {
     env.context.db.prepare('UPDATE ai_upstream_keys SET cooldown_until = NULL').run();
-    env.context.app.services.b5a.runtime.state.reset();
+    requireServices(env.context).b5a.runtime.state.reset();
   };
   resetCooldowns();
   env.setMode(400);

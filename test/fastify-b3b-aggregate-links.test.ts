@@ -106,10 +106,12 @@ async function assertKindLink(
     config,
     accessToken: TOKEN,
   });
-  const slug = context.db.prepare('SELECT slug FROM aggregates WHERE id = ?').get(id)
-    .slug as string;
-  const revisionBefore = context.db.prepare('SELECT revision FROM aggregates WHERE id = ?').get(id)
-    .revision as number;
+  const slugRow = context.db.prepare('SELECT slug FROM aggregates WHERE id = ?').get(id);
+  assert.ok(slugRow);
+  const slug = slugRow.slug as string;
+  const revisionRow = context.db.prepare('SELECT revision FROM aggregates WHERE id = ?').get(id);
+  assert.ok(revisionRow);
+  const revisionBefore = revisionRow.revision as number;
   const result = await request('POST', `/api/v1/aggregates/${id}/links`, {});
   assert.equal(result.statusCode, 200, `${kind}: ${result.payload}`);
   assert.equal(result.headers['cache-control'], 'no-store');
@@ -120,10 +122,9 @@ async function assertKindLink(
   assert.doesNotMatch(data.publicPath, /\.(?:ya?ml|list|json|xml|txt)(?:[?#]|$)/, kind);
   assert.ok(data.url.startsWith('http'));
   assert.ok(data.url.includes(`token=${encodeURIComponent(TOKEN)}`));
-  assert.equal(
-    context.db.prepare('SELECT revision FROM aggregates WHERE id = ?').get(id).revision,
-    revisionBefore,
-  );
+  const afterRow = context.db.prepare('SELECT revision FROM aggregates WHERE id = ?').get(id);
+  assert.ok(afterRow);
+  assert.equal(afterRow.revision, revisionBefore);
 }
 
 test('A17 各 kind 公开路径与 token 规则（4.1 全部无后缀）', async (t) => {

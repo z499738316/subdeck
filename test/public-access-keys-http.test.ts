@@ -230,7 +230,8 @@ async function assertBasicAuth(context: Context, fixtures: Fixtures) {
 
 async function assertCredentialHeaders(context: Context, fixtures: Fixtures) {
   const path = `/rules/proxy/${fixtures.rules.slug}`;
-  for (const headers of [{ 'x-access-token': A }, { 'x-token': A }]) {
+  const headerVariants: Array<Record<string, string>> = [{ 'x-access-token': A }, { 'x-token': A }];
+  for (const headers of headerVariants) {
     const response = await context.app.inject({ method: 'GET', url: path, headers });
     assert.equal(response.statusCode, 200, JSON.stringify(headers));
   }
@@ -258,6 +259,7 @@ async function assertDisabledKeys(context: Context, fixtures: Fixtures) {
   const path = `/rules/proxy/${fixtures.rules.slug}`;
   const keys: AccessKeyRef[] = json(await context.request('GET', url)).data;
   const second = keys.find((item) => item.name === '第二枚');
+  assert.ok(second, '缺少第二枚密钥');
   await context.request('PATCH', `${url}/${second.id}/enabled`, { body: { enabled: false } });
   expectNotFound(await publicGet(context, `${path}?token=${B}`), '停用密钥');
   assert.equal((await publicGet(context, `${path}?token=${A}`)).statusCode, 200);
@@ -356,15 +358,19 @@ async function assertKeyStats(context: Context, aggregateId: number) {
     await context.request('GET', `/api/v1/aggregates/${aggregateId}/keys`),
   ).data;
   const defaultKey = keys.find((item) => item.isLegacy);
+  assert.ok(defaultKey, '缺少默认密钥');
   const second = keys.find((item) => !item.isLegacy);
+  assert.ok(second, '缺少第二枚密钥');
   const row = context.db
     .prepare('SELECT last_used_at, request_count FROM aggregate_access_keys WHERE id = ?')
     .get(defaultKey.id);
+  assert.ok(row, '缺少默认密钥统计行');
   assert.ok(Number(row.request_count) >= 2);
   assert.match(String(row.last_used_at), /^\d{4}-\d{2}-\d{2}T/);
   const secondRow = context.db
     .prepare('SELECT request_count, last_used_at FROM aggregate_access_keys WHERE id = ?')
     .get(second.id);
+  assert.ok(secondRow, '缺少第二枚密钥统计行');
   assert.equal(Number(secondRow.request_count), 0);
   assert.equal(secondRow.last_used_at, null);
   return { keys, defaultKey };
@@ -383,8 +389,8 @@ async function assertAccessLogs(
       return matched.length ? matched : null;
     })) || [];
   assert.ok(logRecords.length >= 2);
-  assert.ok(logRecords.some((record) => record.context.detail.access_key_id === defaultKey.id));
-  assert.ok(logRecords.some((record) => record.context.detail.access_key_name === '默认密钥'));
+  assert.ok(logRecords.some((record) => record.context?.detail?.access_key_id === defaultKey.id));
+  assert.ok(logRecords.some((record) => record.context?.detail?.access_key_name === '默认密钥'));
   const serialized = JSON.stringify(records);
   assert.equal(serialized.includes(A), false, '访问日志不含明文');
   assert.equal(serialized.includes(B), false);
@@ -459,9 +465,11 @@ test('PK-04 单条订阅隐藏链接继续按旧单密钥工作', async (t) => {
       '2026-01-02T03:04:05.000Z',
     );
   const aggregate = context.db.prepare("SELECT id FROM aggregates WHERE slug = 'hidden-pk'").get();
+  assert.ok(aggregate, '缺少 hidden-pk 聚合');
   const row = context.db
     .prepare('SELECT access_keys_migrated, access_token FROM aggregates WHERE id = ?')
     .get(aggregate.id);
+  assert.ok(row, '缺少隐藏聚合行');
   assert.equal(row.access_keys_migrated, 0, '隐藏聚合不迁移');
   assert.equal(row.access_token, hiddenToken);
   // 隐藏链接仍需旧 token；错误/空 token 404（无订阅引擎导致 502/503 不作为判定）

@@ -59,7 +59,7 @@ test('静态层：备份包/密钥扩展名即使误放进 public/ 也 404', asy
   const { db } = initDb({ dataDir: dir });
   const app = (await buildApp({ db, dataDir: dir, staticRoot: fixture.root })) as InjectedApp;
   t.after(async () => {
-    await app.close();
+    await app.close?.();
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
@@ -147,7 +147,7 @@ test('访问日志/错误体不回显远程密码与口令', async (t) => {
     backupAutoDeps: { env: {} },
   })) as InjectedApp;
   t.after(async () => {
-    await app.close();
+    await app.close?.();
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });

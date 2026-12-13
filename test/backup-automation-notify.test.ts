@@ -25,8 +25,16 @@ type BackupAppOptions = {
   withSecretKey?: boolean;
   env?: Record<string, string | undefined>;
   clock?: () => number;
-  notify?: (payload: NotificationPayload) => unknown;
+  notify?: (payload: unknown) => unknown;
 };
+
+type BackupAuto = NonNullable<BackupContext['backupAuto']>;
+
+function backupAutoOf(ctx: BackupContext): BackupAuto {
+  const service = ctx.backupAuto;
+  assert.ok(service, 'backupAuto 必须存在');
+  return service;
+}
 
 type BackupRequestOptions = {
   body?: unknown;
@@ -70,11 +78,13 @@ test('AC-08 成功通知：每次运行一条，含 basename/大小/耗时/加�
   const notices: NotificationPayload[] = [];
   const ctx = (await createBackupApp({
     env: {},
-    notify: (payload) => notices.push(payload),
+    // 边界：通知 seam 的负载由生产侧构造；测试记录视图在这里收窄。
+    notify: (payload) => notices.push(payload as NotificationPayload),
   } as BackupAppOptions)) as BackupContext;
   t.after(() => closeB3b(ctx));
   await save(ctx, { localRetention: 5 });
-  const result = await ctx.backupAuto.runNow({ source: 'manual' });
+  const result = await backupAutoOf(ctx).runNow({ source: 'manual' });
+  assert.ok(result.filename, '成功备份必须有文件名');
   assert.equal(notices.length, 1);
   const payload = notices[0];
   assert.equal(payload.eventType, 'backup_succeeded');
@@ -95,12 +105,14 @@ test('AC-08 失败通知：阶段/类别/本地包/下次计划；6 小时冷却
     env: {},
     clock,
     notify: async (payload) => {
-      notices.push(payload);
+      // 边界：通知 seam 的负载由生产侧构造；测试记录视图在这里收窄。
+      notices.push(payload as NotificationPayload);
       if (rejectNotify) throw new Error('delivery down');
     },
   } as BackupAppOptions)) as BackupContext;
   t.after(() => closeB3b(ctx));
   await save(ctx, { autoEnabled: true, scheduleTime: '03:00' });
+  assert.ok(ctx.key, '夹具必须生成 secret.key');
   const keyPath = path.join(ctx.dir, 'secret.key');
   const original = Buffer.from(ctx.key);
   ctx.db
@@ -108,7 +120,7 @@ test('AC-08 失败通知：阶段/类别/本地包/下次计划；6 小时冷却
     .run(encryptCiphertext(ctx.key, 'sentinel'));
   fs.rmSync(keyPath);
 
-  const first = await ctx.backupAuto.runNow({ source: 'manual', nowMs: clock() });
+  const first = await backupAutoOf(ctx).runNow({ source: 'manual', nowMs: clock() });
   assert.equal(first.outcome, 'failed');
   assert.equal(notices.length, 1);
   const failure = notices[0];
@@ -120,12 +132,12 @@ test('AC-08 失败通知：阶段/类别/本地包/下次计划；6 小时冷却
   assert.ok(!failure.message.includes(ctx.dir));
 
   clock.advance(60 * 60 * 1000);
-  await ctx.backupAuto.runNow({ source: 'manual', nowMs: clock() });
+  await backupAutoOf(ctx).runNow({ source: 'manual', nowMs: clock() });
   assert.equal(notices.length, 1, '6 小时内重复失败被冷却');
 
   clock.advance(7 * 60 * 60 * 1000);
   rejectNotify = true;
-  const afterCooldown = await ctx.backupAuto.runNow({ source: 'manual', nowMs: clock() });
+  const afterCooldown = await backupAutoOf(ctx).runNow({ source: 'manual', nowMs: clock() });
   assert.equal(afterCooldown.outcome, 'failed');
   assert.equal(notices.length, 2, '7 小时后再次通知');
   assert.equal(afterCooldown.localFileExists, false, '投递失败不影响备份结果');
@@ -136,7 +148,8 @@ test('AC-08 手动导出不触发备份事件；成功通知不受 6 小时冷�
   const notices: NotificationPayload[] = [];
   const ctx = (await createBackupApp({
     env: {},
-    notify: (payload) => notices.push(payload),
+    // 边界：通知 seam 的负载由生产侧构造；测试记录视图在这里收窄。
+    notify: (payload) => notices.push(payload as NotificationPayload),
   } as BackupAppOptions)) as BackupContext;
   t.after(() => closeB3b(ctx));
   const exported = await ctx.request('POST', '/api/v1/settings/backup/export', {
@@ -144,8 +157,8 @@ test('AC-08 手动导出不触发备份事件；成功通知不受 6 小时冷�
   });
   assert.equal(exported.statusCode, 200);
   assert.equal(notices.length, 0);
-  await ctx.backupAuto.runNow({ source: 'manual' });
-  await ctx.backupAuto.runNow({ source: 'manual' });
+  await backupAutoOf(ctx).runNow({ source: 'manual' });
+  await backupAutoOf(ctx).runNow({ source: 'manual' });
   assert.equal(notices.length, 2);
   assert.ok(notices.every((payload) => payload.eventType === 'backup_succeeded'));
 });

@@ -106,6 +106,7 @@ function assertBaseline(db: Db) {
   assert.ok(columns(db, 'audit_logs').includes('request_id'));
   assert.ok(columns(db, 'access_logs').includes('request_id'));
   const integrity = db.prepare('PRAGMA integrity_check').get();
+  assert.ok(integrity);
   assert.equal(Object.values(integrity)[0], 'ok');
 }
 
@@ -159,18 +160,21 @@ function assertMigratedAssets(db: Db, fixture: Fixture) {
   const aggregate = db
     .prepare('SELECT id, slug, access_token FROM aggregates ORDER BY id LIMIT 1')
     .get();
+  assert.ok(aggregate);
   assert.equal(Number(aggregate.id), 1);
   assert.equal(aggregate.slug, 'fixture-aggregate');
   assert.equal(aggregate.access_token, 'fix-agg');
   const keyRow = db
     .prepare('SELECT key_cipher, key_prefix FROM ai_upstream_keys WHERE resource_id = 2')
     .get() as { key_prefix: string; key_cipher: string } | undefined;
+  assert.ok(keyRow);
   assert.equal(keyRow.key_prefix, 'fixt');
   assert.equal(decryptCiphertext(fixture.key, keyRow.key_cipher), 'fixture-upstream-key-sentinel');
-  assert.equal(
-    db.prepare("SELECT enabled FROM subscription_states WHERE name = 'Fixture Sub'").get().enabled,
-    1,
-  );
+  const enabledRow = db
+    .prepare("SELECT enabled FROM subscription_states WHERE name = 'Fixture Sub'")
+    .get();
+  assert.ok(enabledRow);
+  assert.equal(enabledRow.enabled, 1);
   assert.ok(
     db
       .prepare("SELECT secret_encrypted FROM subscription_access_tokens WHERE name = 'Fixture Sub'")
@@ -238,7 +242,7 @@ test('2.10.2 夹具迁移：ID/slug/token/密文/订阅名保持，API 可读且
     await assertMigratedApi(requestWith(app, cookie));
     assert.equal(sha256File(fixture.dbPath), sourceSha, '迁移源库 SHA 不得变化');
   } finally {
-    if (ctx?.app) await ctx.app.close();
+    if (ctx?.app.close) await ctx.app.close();
     try {
       ctx?.db?.close();
     } catch {
@@ -261,6 +265,7 @@ test('双 DATA_DIR 隔离：A 写入不可见 B；poison DATA_DIR 不被读写',
   seedResource(alpha.db, { slug: 'alpha-resource', name: 'Alpha Resource' });
   seedAggregate(alpha.db, { slug: 'alpha-aggregate', name: 'Alpha Aggregate' });
   seedSubscriptionState(alpha.db, 'Alpha Sub');
+  assert.ok(alpha.key);
   seedChannel(alpha.db, alpha.key, { name: 'Alpha Channel' });
   const savedDataDir = process.env.DATA_DIR;
   process.env.DATA_DIR = poison;
@@ -279,15 +284,16 @@ test('双 DATA_DIR 隔离：A 写入不可见 B；poison DATA_DIR 不被读写',
   );
   const bravoList = json(await bravo.request('GET', '/api/v1/resources')).data;
   assert.ok(alphaList.includes('alpha-resource'));
-  assert.equal(
-    alpha.db.prepare("SELECT COUNT(*) AS n FROM resources WHERE name = 'Alpha Created'").get().n,
-    1,
-    '写入必须落在注入的 alpha 库',
-  );
-  assert.equal(
-    bravo.db.prepare("SELECT COUNT(*) AS n FROM resources WHERE name = 'Alpha Created'").get().n,
-    0,
-  );
+  const alphaCount = alpha.db
+    .prepare("SELECT COUNT(*) AS n FROM resources WHERE name = 'Alpha Created'")
+    .get();
+  assert.ok(alphaCount);
+  assert.equal(alphaCount.n, 1, '写入必须落在注入的 alpha 库');
+  const bravoCount = bravo.db
+    .prepare("SELECT COUNT(*) AS n FROM resources WHERE name = 'Alpha Created'")
+    .get();
+  assert.ok(bravoCount);
+  assert.equal(bravoCount.n, 0);
   assert.deepEqual(bravoList, []);
   assert.deepEqual(json(await bravo.request('GET', '/api/v1/aggregates')).data, []);
   assert.deepEqual(json(await bravo.request('GET', '/api/v1/notification-channels')).data, []);
@@ -341,6 +347,7 @@ function scanImportGraph(
   ];
   while (queue.length) {
     const file = queue.shift();
+    if (file === undefined) break;
     const rel = path.relative(ROOT, file).split(path.sep).join('/');
     if (seen.has(rel)) continue;
     seen.add(rel);

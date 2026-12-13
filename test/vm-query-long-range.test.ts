@@ -19,7 +19,7 @@ type StartWorldOptions = { env?: Record<string, string> };
 type WorldRequestOptions = {
   method?: string;
   body?: unknown;
-  rawBody?: unknown;
+  rawBody?: string | Buffer;
   headers?: Record<string, string>;
   auth?: boolean;
 };
@@ -30,7 +30,7 @@ type HostData = {
   range?: string;
   step?: number;
   enabled?: boolean;
-  series?: Series[];
+  series: Series[];
 };
 type WorldResponse = {
   status: number;
@@ -48,6 +48,11 @@ type World = {
 const vm = await startRealVm({ retention: '1d', latencyOffset: '30s' });
 let world: World | null = null;
 let vmStopped = false;
+
+function requireWorld(): World {
+  if (world === null) throw new Error('world 尚未初始化');
+  return world;
+}
 const keyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-vm-long-key-'));
 const keyFile = path.join(keyDir, 'secret.key');
 generateSecretKey(keyFile);
@@ -90,6 +95,7 @@ async function createReportableHost(world: World, name: string) {
   });
   assert.equal(created.status, 201, created.text);
   const id = created.body.data.id;
+  if (id === undefined) throw new Error('创建主机响应缺少 id');
   const token = await world.request(`/api/v1/hosts/${id}/secrets/token/reveal`, {
     method: 'POST',
     body: {},
@@ -142,10 +148,10 @@ async function waitApiVisible(world: World, hostId: number) {
 
 test('AC-04 单样本：24h/7d/30d 默认 step 均返回非空且数值正确', async (t) => {
   if (!vm) return t.skip('真实 VM 不可用');
-  const host = await createReportableHost(world, 'T2-LONG-SINGLE');
+  const host = await createReportableHost(requireWorld(), 'T2-LONG-SINGLE');
   const ts = Math.floor(Date.now() / 1000) - 120;
   await report(
-    world,
+    requireWorld(),
     host,
     buildReportPayload({
       ts,
@@ -154,10 +160,12 @@ test('AC-04 单样本：24h/7d/30d 默认 step 均返回非空且数值正确', 
       net_tx_total_bytes: 2000,
     }),
   );
-  await waitApiVisible(world, host.id);
+  await waitApiVisible(requireWorld(), host.id);
 
   for (const { range, step, seconds } of RANGES) {
-    const response = await world.request(`/api/v1/hosts/${host.id}/metrics?range=${range}`);
+    const response = await requireWorld().request(
+      `/api/v1/hosts/${host.id}/metrics?range=${range}`,
+    );
     assert.equal(response.status, 200, response.text);
     assert.equal(response.body.data.range, range);
     assert.equal(response.body.data.step, step);
@@ -175,7 +183,7 @@ test('AC-04 单样本：24h/7d/30d 默认 step 均返回非空且数值正确', 
 
 test('AC-04 连续样本：24h/7d/30d 返回连续点且网络速率无异常', async (t) => {
   if (!vm) return t.skip('真实 VM 不可用');
-  const host = await createReportableHost(world, 'T2-LONG-SERIES');
+  const host = await createReportableHost(requireWorld(), 'T2-LONG-SERIES');
   const now = Math.floor(Date.now() / 1000);
   const samples = [
     { ts: now - 240, cpu: 11 },
@@ -184,7 +192,7 @@ test('AC-04 连续样本：24h/7d/30d 返回连续点且网络速率无异常', 
   ];
   for (const [index, sample] of samples.entries()) {
     await report(
-      world,
+      requireWorld(),
       host,
       buildReportPayload({
         ts: sample.ts,
@@ -194,10 +202,12 @@ test('AC-04 连续样本：24h/7d/30d 返回连续点且网络速率无异常', 
       }),
     );
   }
-  await waitApiVisible(world, host.id);
+  await waitApiVisible(requireWorld(), host.id);
 
   for (const { range } of RANGES) {
-    const response = await world.request(`/api/v1/hosts/${host.id}/metrics?range=${range}`);
+    const response = await requireWorld().request(
+      `/api/v1/hosts/${host.id}/metrics?range=${range}`,
+    );
     assert.equal(response.status, 200, response.text);
     const cpu = cpuSeries(response.body.data);
     assertPoints(cpu, [11, 22, 33], range);
@@ -212,7 +222,7 @@ test('AC-04 连续样本：24h/7d/30d 返回连续点且网络速率无异常', 
   }
 
   // 更细的 step 下应看到多个时间点（连续样本），而不是只有单点。
-  const fine = await world.request(`/api/v1/hosts/${host.id}/metrics?range=24h&step=120`);
+  const fine = await requireWorld().request(`/api/v1/hosts/${host.id}/metrics?range=24h&step=120`);
   assert.equal(fine.status, 200, fine.text);
   assert.ok(cpuSeries(fine.body.data).points.length >= 2, '连续样本应返回多个点');
 });

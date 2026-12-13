@@ -80,17 +80,19 @@ function assertBudget({
 }) {
   const totalMs = Date.now() - startedAt;
   const peakRss = rss.stop();
+  const profile = generated.report.profile;
+  if (profile === undefined) throw new Error('性能报告缺少 profile');
   assert.equal(ctx.columns, 435, '合成源列数必须与真实规模一致');
   assert.equal(ctx.rows, 137291, '合成源总行数必须与真实规模一致');
-  assert.equal(generated.report.profile.stats.rows, 137291);
-  assert.ok(generated.report.profile.stats.text_cells > 1_000_000);
+  assert.equal(profile.stats.rows, 137291);
+  assert.ok(profile.stats.text_cells > 1_000_000);
   assert.equal(generated.report.ok, true, generated.report.errors.join('; '));
   assert.equal(generated.report.scan.hits, 0);
   assert.equal(generated.report.sensitive_equality_hits, 0);
   assert.equal(audit.ok, true, JSON.stringify(audit.violations));
   assert.equal(audit.checks.ciphertext.ok, true);
-  assert.ok(generated.report.profile.timings_ms.output_scan < 300_000, 'verify 输出扫描应 <5min');
-  assert.ok(generated.report.profile.timings_ms.total < 300_000, 'verify 总计应 <5min');
+  assert.ok(profile.timings_ms.output_scan < 300_000, 'verify 输出扫描应 <5min');
+  assert.ok(profile.timings_ms.total < 300_000, 'verify 总计应 <5min');
   assert.ok(totalMs < 600_000, '生成+自检+C1 应 <10min');
   assert.ok(peakRss < 1.5 * 1024 * 1024 * 1024, '峰值 RSS 应 <=1.5GiB');
   console.log(
@@ -99,9 +101,9 @@ function assertBudget({
       total_ms: totalMs,
       audit_ms: auditMs,
       peak_rss_mb: Math.round(peakRss / 1024 / 1024),
-      verify: generated.report.profile.timings_ms,
-      stats: generated.report.profile.stats,
-      token_counts: generated.report.profile.token_counts,
+      verify: profile.timings_ms,
+      stats: profile.stats,
+      token_counts: profile.token_counts,
       scan_hits: generated.report.scan.hits,
       equality_hits: generated.report.sensitive_equality_hits,
       audit_ok: audit.ok,

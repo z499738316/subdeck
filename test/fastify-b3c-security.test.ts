@@ -98,7 +98,9 @@ test('SSRF：私网 DNS/回环/非 http(s)/userinfo 被阻止，不触发 fetch�
     assert.equal(String(row.detail).includes('token='), false);
   }
   assert.equal(notification.calls.length, 0);
-  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM notification_deliveries').get().n, 0);
+  const deliveryRow = ctx.db.prepare('SELECT COUNT(*) AS n FROM notification_deliveries').get();
+  assert.ok(deliveryRow);
+  assert.equal(deliveryRow.n, 0);
 });
 
 async function singleCheckByName(ctx: B3cContext, byName: Map<string, string>, name: string) {
@@ -131,7 +133,7 @@ async function assertSlowTimeout(ctx: B3cContext, byName: Map<string, string>) {
 
 test('书源：重定向到内网被拒绝、2MB 截断、超时固定 incomplete、响应无 URL/正文', async (t) => {
   const big = 'x'.repeat(2 * 1024 * 1024 + 100);
-  const pending = (init: { signal?: AbortSignal } = {}): Promise<Response> =>
+  const pending = (init: RequestInit = {}): Promise<Response> =>
     new Promise((resolve, reject) => {
       if (init.signal?.aborted) {
         reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
@@ -143,7 +145,7 @@ test('书源：重定向到内网被拒绝、2MB 截断、超时固定 incomplet
         { once: true },
       );
     });
-  const handler = (url: string, init: { signal?: AbortSignal }) => {
+  const handler = (url: string, init: RequestInit) => {
     if (url.includes('/redirect')) {
       return new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/secret' } });
     }
@@ -237,16 +239,19 @@ test('AI：上游回显 key/URL/正文不进入响应，0 全局 fetch，0 DNS�
   assert.equal(fetchRes.payload.includes('body fragment'), false);
   assert.deepEqual(dns.calls, [], 'AI allowPrivate 不应解析 DNS');
   assert.deepEqual(globalFetchTrails, [], '不得使用全局 fetch');
-  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM ai_usage_counters').get().n, 0);
-  assert.equal(
-    ctx.db.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action LIKE 'ai.%'").get().n,
-    0,
-  );
+  const usageRow = ctx.db.prepare('SELECT COUNT(*) AS n FROM ai_usage_counters').get();
+  assert.ok(usageRow);
+  assert.equal(usageRow.n, 0);
+  const aiAuditRow = ctx.db
+    .prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action LIKE 'ai.%'")
+    .get();
+  assert.ok(aiAuditRow);
+  assert.equal(aiAuditRow.n, 0);
 });
 
 test('作业失败固定错误码：超时/中断不含主机或上游信息', async (t) => {
   const fetch = (createFetchStub as FetchStub)(
-    (url: string, init: { signal?: AbortSignal }): Promise<Response> =>
+    (url: string, init: RequestInit): Promise<Response> =>
       new Promise((resolve, reject) => {
         if (init.signal?.aborted) {
           reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));

@@ -180,6 +180,26 @@ function auditDetail(row: Record<string, unknown>) {
   return JSON.parse(row.detail as string);
 }
 
+// 批次 10j：B4 上下文默认生成 secret.key；缺失即失败（与直接解引用等价的显式守卫）。
+function requireKey(ctx: B4Context): Buffer {
+  assert.ok(ctx.key, 'secret.key 未生成');
+  return ctx.key;
+}
+
+// 批次 10j：单行查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(ctx: B4Context, sql: string, ...params: Array<string | number>) {
+  const row = ctx.db.prepare(sql).get(...params);
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
+}
+
+// 批次 10j：审计动作在用例内必存在；缺失即失败（与直接解引用等价的显式守卫）。
+function requireAudit(ctx: B4Context, action: string) {
+  const audit = auditRows(ctx.db, action).at(-1);
+  assert.ok(audit, `缺少审计 ${action}`);
+  return audit;
+}
+
 /* ---------- 创建 ---------- */
 
 function assertCreateCase(
@@ -219,9 +239,11 @@ function assertCreateCase(
     assert.equal(res.payload.includes('probe=1'), false);
   }
 
-  const row = ctx.db
-    .prepare('SELECT target_cipher, target_summary_cipher FROM service_monitors WHERE id = ?')
-    .get(data.id);
+  const row = requireRow(
+    ctx,
+    'SELECT target_cipher, target_summary_cipher FROM service_monitors WHERE id = ?',
+    data.id,
+  );
   assert.ok(row.target_cipher);
   assert.notEqual(row.target_cipher, item.target);
   assert.notEqual(row.target_summary_cipher, item.summary);
@@ -229,7 +251,7 @@ function assertCreateCase(
     assert.equal((row.target_cipher as string).includes('create-secret-path'), false);
   }
 
-  const audit = auditRows(ctx.db, 'monitor.create').at(-1);
+  const audit = requireAudit(ctx, 'monitor.create');
   assert.equal(audit.action, 'monitor.create');
   assert.equal(audit.target_type, 'monitor');
   assert.equal(audit.target_id, data.id);
@@ -307,7 +329,7 @@ test('B4-AC-04 monitors 创建：http/tcp/ping 201+Location、默认值、摘要
 
 test('B4-AC-04 monitors 创建校验：重名 409、非法类型/受禁目标/越界/未知字段 422', async (t) => {
   const ctx = await startApp(t);
-  seedMonitor(ctx.db, ctx.key, {
+  seedMonitor(ctx.db, requireKey(ctx), {
     name: 'Existing',
     type: 'http',
     target: 'http://192.0.2.7:8123/existing',
@@ -334,7 +356,7 @@ test('B4-AC-04 monitors 上限：已 50 条时创建 422（DB 直接 seed，不�
   const ctx = await startApp(t);
   for (let index = 1; index <= 50; index += 1) {
     const port = 8000 + index;
-    seedMonitor(ctx.db, ctx.key, {
+    seedMonitor(ctx.db, requireKey(ctx), {
       name: `cap-${index}`,
       type: 'tcp',
       target: `192.0.2.7:${port}`,
@@ -466,7 +488,7 @@ function expectedSummaryOf(specs: ListSpec[]) {
 function seedListWorld(ctx: B4Context) {
   const specs = buildListSpecs();
   const seeded = specs.map((spec) =>
-    seedMonitor(ctx.db, ctx.key, {
+    seedMonitor(ctx.db, requireKey(ctx), {
       name: spec.name,
       type: 'http',
       target: `http://192.0.2.7:${spec.port}/page`,
@@ -478,7 +500,12 @@ function seedListWorld(ctx: B4Context) {
   );
   const slug = `sp-${'b4'.repeat(16)}`;
   const statusToken = 'spt_B4fixtureStatusToken0123456789';
-  seedStatusPage(ctx.db, ctx.key, { enabled: true, tokenRequired: true, token: statusToken, slug });
+  seedStatusPage(ctx.db, requireKey(ctx), {
+    enabled: true,
+    tokenRequired: true,
+    token: statusToken,
+    slug,
+  });
   ctx.db
     .prepare(
       `INSERT INTO notification_channels
@@ -562,7 +589,7 @@ test('B4-AC-04 monitors 列表：55 条分页/id 升序/summary/statusPage/心�
 
 test('B4-AC-04 monitors notifyMissing：渠道存在 false、无渠道 true、key 不可用 false', async (t) => {
   const ctx = await startApp(t);
-  seedMonitor(ctx.db, ctx.key, {
+  seedMonitor(ctx.db, requireKey(ctx), {
     name: 'notify-on',
     type: 'http',
     target: 'http://192.0.2.7:8123/notify',
@@ -596,7 +623,7 @@ test('B4-AC-04 monitors notifyMissing：渠道存在 false、无渠道 true、ke
 
   // key 不可用时 notifyMissing 固定 false（无法确认解密/配置）。
   const noKey = await startApp(t, { b4Crypto: { ...KEY_UNAVAILABLE } });
-  seedMonitor(noKey.db, noKey.key, {
+  seedMonitor(noKey.db, requireKey(noKey), {
     name: 'notify-no-key',
     type: 'http',
     target: 'http://192.0.2.7:8123/no-key',
@@ -612,7 +639,7 @@ test('B4-AC-04 monitors notifyMissing：渠道存在 false、无渠道 true、ke
 /* ---------- 详情 ---------- */
 
 function seedDetailWorld(ctx: B4Context, NOW: number) {
-  const monitor = seedMonitor(ctx.db, ctx.key, {
+  const monitor = seedMonitor(ctx.db, requireKey(ctx), {
     name: 'detail-monitor',
     type: 'http',
     target: 'http://192.0.2.7:8123/detail-secret-path',
@@ -687,7 +714,7 @@ test('B4-AC-04 monitors 详情：chart 24h/5 分钟桶仅 up、lastNotification 
   assert.equal(data.heartbeats.length, 6);
 
   // 非法/未知通知结果降级为 none。
-  const odd = seedMonitor(ctx.db, ctx.key, {
+  const odd = seedMonitor(ctx.db, requireKey(ctx), {
     name: 'detail-odd-notify',
     type: 'tcp',
     target: '192.0.2.7:8124',
@@ -705,7 +732,7 @@ test('B4-AC-04 monitors 详情：chart 24h/5 分钟桶仅 up、lastNotification 
 
 function seedUpdateMonitor(ctx: B4Context) {
   const NOW = Date.parse('2026-01-05T12:00:00.000Z');
-  const monitor = seedMonitor(ctx.db, ctx.key, {
+  const monitor = seedMonitor(ctx.db, requireKey(ctx), {
     name: 'update-target',
     type: 'http',
     target: 'http://192.0.2.7:8123/update-old',
@@ -756,10 +783,7 @@ test('B4-AC-04 monitors 更新：字段更新、enabled 422、目标变更 409/�
   assert.equal(data.group, 'new-group');
   assert.equal(data.heartbeats.length, 2);
   assert.equal(auditRows(ctx.db, 'monitor.update').length, 1);
-  assert.deepEqual(auditDetail(auditRows(ctx.db, 'monitor.update').at(-1)).fields, [
-    'name',
-    'group',
-  ]);
+  assert.deepEqual(auditDetail(requireAudit(ctx, 'monitor.update')).fields, ['name', 'group']);
 
   // enabled 只允许专用端点。
   res = await ctx.request('PUT', `/api/v1/monitors/${monitor.id}`, { body: { enabled: true } });
@@ -774,7 +798,7 @@ test('B4-AC-04 monitors 更新：字段更新、enabled 422、目标变更 409/�
   assertApiError(res, 409, 'conflict');
   assert.equal(tableCount(ctx.db, 'service_heartbeats'), 2);
   assert.equal(
-    ctx.db.prepare('SELECT target_version FROM service_monitors WHERE id = ?').get(monitor.id)
+    requireRow(ctx, 'SELECT target_version FROM service_monitors WHERE id = ?', monitor.id)
       .target_version,
     3,
   );
@@ -801,7 +825,7 @@ test('B4-AC-04 monitors 目标变更确认：清心跳/可用率/last_*，target
   assert.equal(data.availability30d, null);
   assert.deepEqual(data.heartbeats, []);
 
-  const row = ctx.db.prepare('SELECT * FROM service_monitors WHERE id = ?').get(monitor.id);
+  const row = requireRow(ctx, 'SELECT * FROM service_monitors WHERE id = ?', monitor.id);
   assert.equal(row.target_version, 4);
   assert.equal(row.status, 'pending');
   assert.equal(row.last_checked_at, null);
@@ -817,7 +841,7 @@ test('B4-AC-04 monitors 目标变更确认：清心跳/可用率/last_*，target
   assert.equal(row.last_notified_status, '');
   assert.equal(tableCount(ctx.db, 'service_heartbeats'), 0);
 
-  const updateAudit = auditRows(ctx.db, 'monitor.update').at(-1);
+  const updateAudit = requireAudit(ctx, 'monitor.update');
   const fields = auditDetail(updateAudit).fields;
   assert.ok(fields.includes('type'));
   assert.ok(fields.includes('target'));
@@ -838,9 +862,11 @@ test('B4-AC-04 monitors 更新事务化：目标替换与字段更新同事务�
     },
   });
   assertApiError(failed, 500, 'internal_error');
-  const row = ctx.db
-    .prepare('SELECT name, target_version, status FROM service_monitors WHERE id = ?')
-    .get(monitor.id);
+  const row = requireRow(
+    ctx,
+    'SELECT name, target_version, status FROM service_monitors WHERE id = ?',
+    monitor.id,
+  );
   assert.equal(row.name, 'update-target');
   assert.equal(row.target_version, 3);
   assert.equal(row.status, 'up');
@@ -856,9 +882,11 @@ test('B4-AC-04 monitors 更新事务化：目标替换与字段更新同事务�
     },
   });
   assert.equal(ok.statusCode, 200, ok.payload);
-  const updated = ctx.db
-    .prepare('SELECT name, target_version, status FROM service_monitors WHERE id = ?')
-    .get(monitor.id);
+  const updated = requireRow(
+    ctx,
+    'SELECT name, target_version, status FROM service_monitors WHERE id = ?',
+    monitor.id,
+  );
   assert.equal(updated.name, 'tx-renamed');
   assert.equal(updated.target_version, 4);
   assert.equal(updated.status, 'pending');
@@ -868,7 +896,7 @@ test('B4-AC-04 monitors 更新事务化：目标替换与字段更新同事务�
 test('B4-AC-04 monitors enabled：true/false/同值幂等/非布尔 422', async (t) => {
   const ctx = await startApp(t);
   const checkedAt = iso(Date.parse('2026-01-05T12:00:00.000Z'));
-  const monitor = seedMonitor(ctx.db, ctx.key, {
+  const monitor = seedMonitor(ctx.db, requireKey(ctx), {
     name: 'enabled-monitor',
     type: 'http',
     target: 'http://192.0.2.7:8123/enabled',
@@ -886,7 +914,7 @@ test('B4-AC-04 monitors enabled：true/false/同值幂等/非布尔 422', async 
   assert.equal(data.enabled, false);
   assert.equal(data.status, 'paused');
   assert.equal(auditRows(ctx.db, 'monitor.enabled').length, 1);
-  assert.deepEqual(auditDetail(auditRows(ctx.db, 'monitor.enabled').at(-1)).enabled, false);
+  assert.deepEqual(auditDetail(requireAudit(ctx, 'monitor.enabled')).enabled, false);
 
   // 同值幂等：200 且不写审计。
   res = await ctx.request('PUT', `/api/v1/monitors/${monitor.id}/enabled`, {
@@ -906,7 +934,7 @@ test('B4-AC-04 monitors enabled：true/false/同值幂等/非布尔 422', async 
   assert.equal(data.status, 'pending');
   assert.equal(data.lastCheckedAt, null);
   assert.equal(auditRows(ctx.db, 'monitor.enabled').length, 2);
-  assert.deepEqual(auditDetail(auditRows(ctx.db, 'monitor.enabled').at(-1)).enabled, true);
+  assert.deepEqual(auditDetail(requireAudit(ctx, 'monitor.enabled')).enabled, true);
 
   res = await ctx.request('PUT', `/api/v1/monitors/${monitor.id}/enabled`, {
     body: { enabled: true },
@@ -921,7 +949,7 @@ test('B4-AC-04 monitors enabled：true/false/同值幂等/非布尔 422', async 
   }
   assert.equal(auditRows(ctx.db, 'monitor.enabled').length, 2);
   assert.equal(
-    ctx.db.prepare('SELECT enabled FROM service_monitors WHERE id = ?').get(monitor.id).enabled,
+    requireRow(ctx, 'SELECT enabled FROM service_monitors WHERE id = ?', monitor.id).enabled,
     1,
   );
 });
@@ -931,7 +959,7 @@ test('B4-AC-04 monitors enabled：true/false/同值幂等/非布尔 422', async 
 test('B4-AC-04 monitors reveal target：200 明文、no-store、审计不含目标', async (t) => {
   const ctx = await startApp(t);
   const target = 'http://192.0.2.7:8123/reveal-secret-target?token=abc';
-  const monitor = seedMonitor(ctx.db, ctx.key, {
+  const monitor = seedMonitor(ctx.db, requireKey(ctx), {
     name: 'reveal-monitor',
     type: 'http',
     target,
@@ -944,7 +972,7 @@ test('B4-AC-04 monitors reveal target：200 明文、no-store、审计不含目�
   assert.deepEqual(json(res), { data: { target } });
   assert.equal(res.headers['cache-control'], 'no-store');
 
-  const audit = auditRows(ctx.db, 'monitor.reveal_target').at(-1);
+  const audit = requireAudit(ctx, 'monitor.reveal_target');
   assert.ok(audit);
   assert.equal(audit.target_id, monitor.id);
   assert.equal(audit.request_id, res.headers['x-request-id']);
@@ -960,7 +988,7 @@ test('B4-AC-04 monitors reveal target：200 明文、no-store、审计不含目�
 test('B4-AC-04 monitors key 不可用：reveal/create 503 unavailable 固定文案', async (t) => {
   const ctx = await startApp(t, { b4Crypto: { ...KEY_UNAVAILABLE } });
   const target = 'http://192.0.2.7:8123/key-unavailable-secret';
-  const monitor = seedMonitor(ctx.db, ctx.key, {
+  const monitor = seedMonitor(ctx.db, requireKey(ctx), {
     name: 'no-key-monitor',
     type: 'http',
     target,
@@ -986,7 +1014,7 @@ test('B4-AC-04 monitors key 不可用：reveal/create 503 unavailable 固定文�
 test('B4-AC-04 monitors 删除：confirmName 不匹配 422、匹配 204、级联心跳、审计', async (t) => {
   const ctx = await startApp(t);
   const target = 'http://192.0.2.7:8123/delete-secret-target';
-  const monitor = seedMonitor(ctx.db, ctx.key, {
+  const monitor = seedMonitor(ctx.db, requireKey(ctx), {
     name: 'deletable',
     type: 'http',
     target,
@@ -1020,7 +1048,7 @@ test('B4-AC-04 monitors 删除：confirmName 不匹配 422、匹配 204、级联
   assert.equal(tableCount(ctx.db, 'service_monitors'), 0);
   assert.equal(tableCount(ctx.db, 'service_heartbeats'), 0);
 
-  const audit = auditRows(ctx.db, 'monitor.delete').at(-1);
+  const audit = requireAudit(ctx, 'monitor.delete');
   assert.ok(audit);
   assert.equal(audit.target_id, monitor.id);
   assert.equal(audit.target_name, 'deletable');
@@ -1078,7 +1106,7 @@ test('B4-AC-04 monitors metrics：VM 关闭 200 enabled:false 且不调用 fetch
     throw new Error('VM 关闭时不应调用 fetch');
   };
   const ctx = await startApp(t, { fetchImpl });
-  const monitor = seedMonitor(ctx.db, ctx.key, {
+  const monitor = seedMonitor(ctx.db, requireKey(ctx), {
     name: 'metrics-disabled',
     type: 'http',
     target: 'http://192.0.2.7:8123/metrics',
@@ -1147,7 +1175,7 @@ test('B4-AC-04 monitors metrics：VM 不可达 503 vm_unavailable 固定文案�
       latencyOffsetSeconds: 10,
     },
   });
-  const monitor = seedMonitor(ctx.db, ctx.key, {
+  const monitor = seedMonitor(ctx.db, requireKey(ctx), {
     name: 'metrics-unreachable',
     type: 'http',
     target: 'http://192.0.2.7:8123/metrics',
@@ -1164,7 +1192,7 @@ test('B4-AC-04 monitors metrics：VM 不可达 503 vm_unavailable 固定文案�
 });
 
 function seedMetricsWorld(ctx: B4Context) {
-  const monitor = seedMonitor(ctx.db, ctx.key, {
+  const monitor = seedMonitor(ctx.db, requireKey(ctx), {
     name: 'metrics-normal',
     type: 'http',
     target: 'http://192.0.2.7:8123/metrics-normal',
@@ -1182,10 +1210,15 @@ function assertMetricSeries(first: { series: MetricSeriesItem[] }, TS: number) {
   for (const item of first.series) {
     assert.ok(SERVICE_METRIC_WHITELIST.includes(item.metric), `未知指标 ${item.metric}`);
   }
-  assert.deepEqual(byMetric.get('subdeck_service_availability_percent').points, [[TS, 99.5]]);
-  assert.deepEqual(byMetric.get('subdeck_service_latency_ms').points, [[TS, 123.4]]);
-  assert.deepEqual(byMetric.get('subdeck_service_http_status').points, [[TS, 201]]);
-  assert.deepEqual(byMetric.get('subdeck_service_cert_expires_timestamp_seconds').points, [
+  const seriesOf = (metric: string) => {
+    const series = byMetric.get(metric);
+    assert.ok(series, `缺少指标 ${metric}`);
+    return series;
+  };
+  assert.deepEqual(seriesOf('subdeck_service_availability_percent').points, [[TS, 99.5]]);
+  assert.deepEqual(seriesOf('subdeck_service_latency_ms').points, [[TS, 123.4]]);
+  assert.deepEqual(seriesOf('subdeck_service_http_status').points, [[TS, 201]]);
+  assert.deepEqual(seriesOf('subdeck_service_cert_expires_timestamp_seconds').points, [
     [TS, 1767225600],
   ]);
 }
@@ -1206,7 +1239,7 @@ async function assertMetricsCache(
   });
   assert.equal(update.statusCode, 200, update.payload);
   assert.equal(
-    ctx.db.prepare('SELECT target_version FROM service_monitors WHERE id = ?').get(monitor.id)
+    requireRow(ctx, 'SELECT target_version FROM service_monitors WHERE id = ?', monitor.id)
       .target_version,
     8,
   );
@@ -1271,10 +1304,7 @@ test('B4-AC-04 monitors 审计 request_id 与响应头一致；成功响应 no-s
   assert.equal(create.statusCode, 201);
   assertJsonSuccess(create);
   const id = json(create).data.id;
-  assert.equal(
-    auditRows(ctx.db, 'monitor.create').at(-1).request_id,
-    create.headers['x-request-id'],
-  );
+  assert.equal(requireAudit(ctx, 'monitor.create').request_id, create.headers['x-request-id']);
   const list = await ctx.request('GET', '/api/v1/monitors');
   assertJsonSuccess(list);
   const detail = await ctx.request('GET', `/api/v1/monitors/${id}`);
@@ -1285,26 +1315,20 @@ test('B4-AC-04 monitors 审计 request_id 与响应头一致；成功响应 no-s
   });
   assert.equal(update.statusCode, 200);
   assertJsonSuccess(update);
-  assert.equal(
-    auditRows(ctx.db, 'monitor.update').at(-1).request_id,
-    update.headers['x-request-id'],
-  );
+  assert.equal(requireAudit(ctx, 'monitor.update').request_id, update.headers['x-request-id']);
 
   const enabled = await ctx.request('PUT', `/api/v1/monitors/${id}/enabled`, {
     body: { enabled: false },
   });
   assert.equal(enabled.statusCode, 200);
   assertJsonSuccess(enabled);
-  assert.equal(
-    auditRows(ctx.db, 'monitor.enabled').at(-1).request_id,
-    enabled.headers['x-request-id'],
-  );
+  assert.equal(requireAudit(ctx, 'monitor.enabled').request_id, enabled.headers['x-request-id']);
 
   const reveal = await ctx.request('POST', `/api/v1/monitors/${id}/secrets/target/reveal`);
   assert.equal(reveal.statusCode, 200);
   assertJsonSuccess(reveal);
   assert.equal(
-    auditRows(ctx.db, 'monitor.reveal_target').at(-1).request_id,
+    requireAudit(ctx, 'monitor.reveal_target').request_id,
     reveal.headers['x-request-id'],
   );
 
@@ -1318,8 +1342,5 @@ test('B4-AC-04 monitors 审计 request_id 与响应头一致；成功响应 no-s
   );
   assert.equal(removed.statusCode, 204);
   assertNoStore(assert, removed);
-  assert.equal(
-    auditRows(ctx.db, 'monitor.delete').at(-1).request_id,
-    removed.headers['x-request-id'],
-  );
+  assert.equal(requireAudit(ctx, 'monitor.delete').request_id, removed.headers['x-request-id']);
 });

@@ -72,7 +72,7 @@ type SetupApp = {
 type CreatePatOptions = {
   clock?: Clock;
   dataDir?: string;
-  fetchImpl?: typeof fetch;
+  fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
   substoreBaseUrl?: string;
   b5bSpawnImpl?: unknown;
   backupAutoDeps?: unknown;
@@ -144,13 +144,15 @@ export function createClock(start = BASE_CLOCK): Clock {
 }
 
 async function setupAdmin(app: SetupApp): Promise<string> {
-  const response = await app.inject({
+  const inject = app.inject?.bind(app);
+  if (!inject) throw new Error('setupAdmin 需要 app.inject');
+  const response = await inject({
     method: 'POST',
     url: '/api/v1/auth/setup',
     headers: { 'content-type': 'application/json' },
     payload: JSON.stringify({ username: 'admin', password: 'secret123' }),
   });
-  return String(response.headers['set-cookie'] || '').split(';')[0];
+  return String(response.headers?.['set-cookie'] || '').split(';')[0];
 }
 
 let seq = 0;
@@ -211,7 +213,7 @@ export async function createPatContext(
     inject: (method, url, extra = {}) => inject(ctx.app, method, url, extra),
     request: (method, url, extra = {}) => request(ctx.app, method, url, { cookie, ...extra }),
     async restart() {
-      await ctx.app.close();
+      await ctx.app.close?.();
       ctx.app = await build();
     },
     async createPat(overrides = {}) {
@@ -230,7 +232,7 @@ export async function createPatContext(
     },
   };
   t.after(async () => {
-    await ctx.app.close();
+    await ctx.app.close?.();
     result.db.close();
     fs.rmSync(dataDir, { recursive: true, force: true });
   });
@@ -278,5 +280,5 @@ export function auditRows(db: PlatformDatabase, action: string) {
       'SELECT action, target_type, target_id, target_name, detail, username FROM audit_logs WHERE action = ? ORDER BY id',
     )
     .all(action)
-    .map((row: SqlAuditRow) => ({ ...row, detail: JSON.parse(row.detail) }));
+    .map((row: SqlAuditRow) => ({ ...row, detail: JSON.parse(String(row.detail)) }));
 }

@@ -19,7 +19,7 @@ const SUB_ID = subscriptionIdForName(SUB_SOURCE);
 type RequestOptions = {
   method?: string;
   body?: unknown;
-  rawBody?: unknown;
+  rawBody?: string | Buffer;
   headers?: Record<string, string>;
   auth?: boolean;
 };
@@ -55,10 +55,10 @@ type Instance = Omit<InstanceBase, 'request'> & {
 type StubState = {
   subscriptions: Array<Record<string, unknown>>;
   collections: Array<Record<string, unknown>>;
-  requests: Array<{ method: string; pathname: string; search: string; body: unknown }>;
+  requests: Array<{ method: string | undefined; pathname: string; search: string; body: unknown }>;
   behavior: unknown;
-  downloadBody: string;
-  downloadBodies: Record<string, string>;
+  downloadBody?: string;
+  downloadBodies?: Record<string, string>;
 };
 
 type Stub = Omit<Awaited<ReturnType<typeof startSubstoreStub>>, 'state'> & { state: StubState };
@@ -75,13 +75,40 @@ let stub: Stub | null = null;
 let instance: Instance | null = null;
 let fixtures: Fixtures | null = null;
 
+// 批次 10j：模块级夹具在 before/after 装配；访问器给出非空视图（未启动即失败）。
+function getStub(): Stub {
+  assert.ok(stub, 'stub 未启动');
+  return stub;
+}
+
+function getInstance(): Instance {
+  assert.ok(instance, 'instance 未启动');
+  return instance;
+}
+
+function getFixtures(): Fixtures {
+  assert.ok(fixtures, 'fixtures 未初始化');
+  return fixtures;
+}
+
+// 边界：stub 启动时固定初始化 downloadBodies；测试写入前给出非空视图。
+function stubDownloadBodies(): Record<string, string> {
+  const bodies = getStub().state.downloadBodies;
+  if (!bodies) throw new Error('stub downloadBodies 未初始化');
+  return bodies;
+}
+
 async function publicGet(
   pathname: string,
   { method = 'GET', headers = {}, ifNoneMatch }: PublicGetOptions = {},
 ) {
   const requestHeaders = { ...headers };
   if (ifNoneMatch) requestHeaders['if-none-match'] = ifNoneMatch;
-  const res = await instance.request(pathname, { method, auth: false, headers: requestHeaders });
+  const res = await getInstance().request(pathname, {
+    method,
+    auth: false,
+    headers: requestHeaders,
+  });
   res.byteLength = res.buffer.length;
   return res;
 }
@@ -161,7 +188,7 @@ function expectNoSecret(res: HttpResult, secret: string, label: string) {
 
 /** 直接清临时库快照：模拟「无快照」路径，保持既有 502 断言不被快照回退覆盖。 */
 function clearContentCache(aggregateId: number) {
-  const db = new Database(instance.dbPath);
+  const db = new Database(getInstance().dbPath);
   try {
     // 服务进程同时写缓存/访问日志；全量并行时等待锁而不是直接抛 SQLITE_BUSY。
     db.exec('PRAGMA busy_timeout = 5000');
@@ -177,20 +204,20 @@ test.before(async () => {
   stub = await startSubstoreStub();
   instance = await startSyntheticInstance({
     preload: false,
-    env: { SUBSTORE_API_URL: stub.origin },
+    env: { SUBSTORE_API_URL: getStub().origin },
   });
-  await instance.login();
-  fixtures = await seedPublicFixtures(instance, stub);
+  await getInstance().login();
+  fixtures = await seedPublicFixtures(getInstance(), getStub());
 });
 
 test.after(async () => {
-  if (instance) await instance.dispose();
-  if (stub) await stub.close();
+  if (instance) await getInstance().dispose();
+  if (stub) await getStub().close();
 });
 
 test.afterEach(() => {
-  stub.setBehavior(null);
-  stub.resetRequests();
+  getStub().setBehavior(null);
+  getStub().resetRequests();
 });
 
 test('家族 2：/profile/<slug> 强制 Token、ETag/304 与 x-access-token 头', async () => {
@@ -222,8 +249,8 @@ test('家族 2：/profile/<slug> 强制 Token、ETag/304 与 x-access-token 头'
 });
 
 test('家族 3：/profile/<slug>/rule/<key> 无后缀成功，旧 .list/.json 一律 404', async () => {
-  const profile = fixtures.aggregates.profileAgg;
-  const key = aggregateProviderKey(profile.id, 'resource', fixtures.resources.ruleProxy.id);
+  const profile = getFixtures().aggregates.profileAgg;
+  const key = aggregateProviderKey(profile.id, 'resource', getFixtures().resources.ruleProxy.id);
   assert.match(key, /^[0-9a-f]{16}$/);
   const providerPath = `/profile/${profile.slug}/rule/${key}`;
 
@@ -324,9 +351,10 @@ test('家族 3/4：/sub 格式、非法格式与方法边界', async () => {
 });
 
 test('家族 3/4：格式选项透传与引擎 502/503 映射', async () => {
-  stub.resetRequests();
+  getStub().resetRequests();
   await publicGet('/sub/sub-open?prettyYaml=true&noFlow=1&includeUnsupportedProxy=yes');
-  const request = stub.requestsFor('/download/collection/').at(-1);
+  const request = getStub().requestsFor('/download/collection/').at(-1);
+  assert.ok(request, '必须调用引擎下载');
   assert.equal(request.search.includes('prettyYaml=true'), true);
   assert.equal(request.search.includes('noFlow=true'), true);
   assert.equal(request.search.includes('includeUnsupportedProxy=true'), true);
@@ -336,12 +364,12 @@ test('家族 3/4：格式选项透传与引擎 502/503 映射', async () => {
     '正常生成不忽略成员',
   );
 
-  stub.setBehavior({ kind: 'http-error', status: 500, pathPrefix: '/download/collection/' });
-  clearContentCache(fixtures.aggregates.subOpen.id);
+  getStub().setBehavior({ kind: 'http-error', status: 500, pathPrefix: '/download/collection/' });
+  clearContentCache(getFixtures().aggregates.subOpen.id);
   expectTextError(await publicGet('/sub/sub-open'), 502, 'Format Unavailable', 'sub 引擎 500');
-  stub.setBehavior(null);
+  getStub().setBehavior(null);
 
-  const disable = await instance.request(`/api/v1/subscriptions/${SUB_ID}/enabled`, {
+  const disable = await getInstance().request(`/api/v1/subscriptions/${SUB_ID}/enabled`, {
     method: 'PUT',
     body: { enabled: false },
   });
@@ -354,7 +382,7 @@ test('家族 3/4：格式选项透传与引擎 502/503 映射', async () => {
       'sub 全停用',
     );
   } finally {
-    await instance.request(`/api/v1/subscriptions/${SUB_ID}/enabled`, {
+    await getInstance().request(`/api/v1/subscriptions/${SUB_ID}/enabled`, {
       method: 'PUT',
       body: { enabled: true },
     });
@@ -362,9 +390,9 @@ test('家族 3/4：格式选项透传与引擎 502/503 映射', async () => {
 });
 
 test('无快照且单个成员失效：容错重试发布其余成员并写入快照', async () => {
-  clearContentCache(fixtures.aggregates.subOpen.id);
-  stub.resetRequests();
-  stub.setBehavior({
+  clearContentCache(getFixtures().aggregates.subOpen.id);
+  getStub().resetRequests();
+  getStub().setBehavior({
     kind: 'http-error',
     status: 500,
     pathPrefix: '/download/collection/',
@@ -377,7 +405,7 @@ test('无快照且单个成员失效：容错重试发布其余成员并写入�
       '容错生成',
     );
     assert.equal(res.headers['x-subdeck-cache'], 'fresh');
-    const requests = stub.requestsFor('/download/collection/');
+    const requests = getStub().requestsFor('/download/collection/');
     assert.equal(requests.length, 2, '严格失败后只重试一次');
     assert.equal(
       new URLSearchParams(requests[0].search).get('ignoreFailedRemoteSub'),
@@ -391,14 +419,14 @@ test('无快照且单个成员失效：容错重试发布其余成员并写入�
     );
 
     // 快照已写入：后续严格生成失败时回退 stale，不再 502。
-    stub.setBehavior({ kind: 'http-error', status: 500, pathPrefix: '/download/collection/' });
-    ageCache(instance, fixtures.aggregates.subOpen.id, 'mihomo');
+    getStub().setBehavior({ kind: 'http-error', status: 500, pathPrefix: '/download/collection/' });
+    ageCache(getInstance(), getFixtures().aggregates.subOpen.id, 'mihomo');
     const cached = await publicGet('/sub/sub-open');
     assert.equal(cached.status, 200);
     assert.equal(cached.headers['x-subdeck-cache'], 'stale');
     assert.ok(Number(cached.headers['x-subdeck-cache-age']) >= 0);
   } finally {
-    clearContentCache(fixtures.aggregates.subOpen.id);
+    clearContentCache(getFixtures().aggregates.subOpen.id);
   }
 });
 
@@ -457,17 +485,18 @@ async function assertSubLegacySuffixMatrix() {
 }
 
 test('AC-01 /sub 旧后缀任意 token/target/方法一律 404 且不查引擎', async () => {
-  stub.resetRequests();
+  getStub().resetRequests();
   await assertSubLegacySuffixMatrix();
-  const list = await instance.request('/api/v1/aggregates');
+  const list = await getInstance().request('/api/v1/aggregates');
   assert.equal(list.status, 200);
   const shadow = list.body.meta.formats.find((format) => format.id === 'shadowrocket');
+  assert.ok(shadow, '缺少 shadowrocket 格式');
   assert.equal(shadow.ext, 'txt', 'shadowrocket ext');
   assert.equal(shadow.contentType, 'text/plain; charset=utf-8', 'shadowrocket content-type');
   assert.match(shadow.description, /Base64/, 'shadowrocket 描述');
   assert.equal(shadow.aggregate, false);
   assert.equal(
-    stub.requestsFor('/download/collection/').length,
+    getStub().requestsFor('/download/collection/').length,
     0,
     '旧 .yaml/.yml 路径不得触发引擎转换',
   );
@@ -475,22 +504,24 @@ test('AC-01 /sub 旧后缀任意 token/target/方法一律 404 且不查引擎',
 
 async function assertAllFormats(formats: PublicFormat[]) {
   // 防御前序用例失败留下的失败冷却：本组必须走到引擎拿 fresh。
-  clearContentCache(fixtures.aggregates.subOpen.id);
-  stub.resetRequests();
+  clearContentCache(getFixtures().aggregates.subOpen.id);
+  getStub().resetRequests();
   const def = expectPublicContent(await publicGet('/sub/sub-open'), 'text/yaml', '无 target');
   assert.equal(def.headers['x-subdeck-format'], 'mihomo');
   assert.equal(def.headers['x-subdeck-mode'], 'passthrough');
   assert.equal(def.headers['x-subdeck-cache'], 'fresh');
   assert.equal(def.headers['x-subdeck-cache-age'], undefined);
   assert.ok(def.text.includes('proxies:'));
+  const defRequest = getStub().requestsFor('/download/collection/').at(-1);
+  assert.ok(defRequest, '无 target 必须调用引擎');
   assert.equal(
-    new URLSearchParams(stub.requestsFor('/download/collection/').at(-1).search).get('target'),
+    new URLSearchParams(defRequest.search).get('target'),
     'ClashMeta',
     '无 target 引擎请求 ClashMeta',
   );
   for (const format of formats) {
-    stub.resetRequests();
-    ageCache(instance, fixtures.aggregates.subOpen.id, format.id);
+    getStub().resetRequests();
+    ageCache(getInstance(), getFixtures().aggregates.subOpen.id, format.id);
     const res = expectPublicContent(
       await publicGet(`/sub/sub-open?target=${encodeURIComponent(format.id)}`),
       format.contentType,
@@ -499,7 +530,7 @@ async function assertAllFormats(formats: PublicFormat[]) {
     assert.equal(res.headers['x-subdeck-format'], format.id, `target=${format.id} 格式头`);
     assert.equal(res.headers['x-subdeck-mode'], 'passthrough', `target=${format.id} 模式头`);
     assert.equal(res.headers['x-subdeck-cache'], 'fresh', `target=${format.id} fresh 头`);
-    const request = stub.requestsFor('/download/collection/').at(-1);
+    const request = getStub().requestsFor('/download/collection/').at(-1);
     assert.ok(request, `target=${format.id} 必须调用引擎`);
     const engineTarget = new URLSearchParams(request.search).get('target');
     if (format.id === 'default') assert.equal(engineTarget, null, 'default 不发送 target');
@@ -515,7 +546,7 @@ async function assertAllFormats(formats: PublicFormat[]) {
 }
 
 test('AC-02 /sub/<slug> 无 target 默认 mihomo，14 种 target 全部命中格式与 content-type', async () => {
-  const list = await instance.request('/api/v1/aggregates');
+  const list = await getInstance().request('/api/v1/aggregates');
   assert.equal(list.status, 200, list.text);
   const formats = list.body.meta.formats;
   assert.deepEqual(
@@ -589,15 +620,15 @@ async function expectShadowrocketAccess(etag: string) {
   );
   assert.equal(tokenShadow.headers['x-subdeck-cache'], 'fresh', 'shadowrocket fresh 头');
   expectNotFound(await publicGet('/sub/sub-disabled?target=shadowrocket'), 'shadowrocket 停用');
-  stub.setBehavior({ kind: 'http-error', status: 500, pathPrefix: '/download/collection/' });
-  clearContentCache(fixtures.aggregates.subOpen.id);
+  getStub().setBehavior({ kind: 'http-error', status: 500, pathPrefix: '/download/collection/' });
+  clearContentCache(getFixtures().aggregates.subOpen.id);
   expectTextError(
     await publicGet('/sub/sub-open?target=shadowrocket'),
     502,
     'Format Unavailable',
     'shadowrocket 引擎失败',
   );
-  stub.setBehavior(null);
+  getStub().setBehavior(null);
 }
 
 test('AC-03 shadowrocket 输出 Base64 URI 列表，可解码且节点集合与 v2ray 一致', async () => {
@@ -606,10 +637,10 @@ test('AC-03 shadowrocket 输出 Base64 URI 列表，可解码且节点集合与 
     'hysteria2://synthetic-pass@example.test:8443?sni=example.test&insecure=1#node-hy2',
     'ss://YWVzLTEyOC1nY206c3ludGhldGljLXNlY3JldA==@example.test:8388#node-ss',
   ];
-  stub.state.downloadBodies.V2Ray = Buffer.from(`${uris.join('\n')}\n`, 'utf8').toString('base64');
+  stubDownloadBodies().V2Ray = Buffer.from(`${uris.join('\n')}\n`, 'utf8').toString('base64');
   try {
-    clearContentCache(fixtures.aggregates.subOpen.id);
-    stub.resetRequests();
+    clearContentCache(getFixtures().aggregates.subOpen.id);
+    getStub().resetRequests();
     const res = expectPublicContent(
       await publicGet('/sub/sub-open?target=shadowrocket'),
       'text/plain; charset=utf-8',
@@ -617,7 +648,8 @@ test('AC-03 shadowrocket 输出 Base64 URI 列表，可解码且节点集合与 
     );
     assert.equal(res.headers['x-subdeck-format'], 'shadowrocket');
     assert.equal(res.headers['x-subdeck-cache'], 'fresh');
-    const request = stub.requestsFor('/download/collection/').at(-1);
+    const request = getStub().requestsFor('/download/collection/').at(-1);
+    assert.ok(request, 'shadowrocket 必须调用引擎');
     assert.equal(
       new URLSearchParams(request.search).get('target'),
       'V2Ray',
@@ -627,9 +659,11 @@ test('AC-03 shadowrocket 输出 Base64 URI 列表，可解码且节点集合与 
     const v2 = await publicGet('/sub/sub-open?target=v2ray');
     assert.equal(v2.status, 200);
     assert.deepEqual([...lines].sort(), decodeBase64Lines(v2.text).sort(), '节点集合与 v2ray 一致');
-    await expectShadowrocketAccess(res.headers.etag);
+    const resEtag = res.headers.etag;
+    assert.ok(resEtag, 'shadowrocket 响应缺少 ETag');
+    await expectShadowrocketAccess(resEtag);
   } finally {
-    delete stub.state.downloadBodies.V2Ray;
+    delete stubDownloadBodies().V2Ray;
   }
 });
 
@@ -756,7 +790,7 @@ test('家族 8：/tvbox 多仓/单仓、资源回落、停用不回落', async (
 });
 
 test('家族 8：停用/鉴权失败的聚合不回落同名资源（直接构造历史冲突数据）', async () => {
-  const db = new Database(instance.dbPath);
+  const db = new Database(getInstance().dbPath);
   const now = new Date().toISOString();
   const insertResource = db.prepare(
     `INSERT INTO resources
@@ -786,7 +820,10 @@ test('家族 8：停用/鉴权失败的聚合不回落同名资源（直接构�
     insertAggregate.run(
       'shadow-auth',
       'Shadow Auth Agg',
-      JSON.stringify({ sources: [], customResourceIds: [fixtures.resources.tvboxResource.id] }),
+      JSON.stringify({
+        sources: [],
+        customResourceIds: [getFixtures().resources.tvboxResource.id],
+      }),
       'auth-token-value',
       1,
       now,
@@ -813,7 +850,7 @@ test('家族 8：停用/鉴权失败的聚合不回落同名资源（直接构�
 });
 
 async function createFileAggregate(body: unknown) {
-  const result = await instance.request('/api/v1/aggregates', { method: 'POST', body });
+  const result = await getInstance().request('/api/v1/aggregates', { method: 'POST', body });
   assert.equal(result.status, 201, result.text);
   return result.body.data.aggregate;
 }
@@ -855,7 +892,7 @@ async function assertOpmlFileAggregate() {
     name: '合成 OPML 文件聚合',
     slug: 'opml-file-agg',
     kind: 'file',
-    config: { format: 'opml', resourceIds: [fixtures.resources.opmlResource.id] },
+    config: { format: 'opml', resourceIds: [getFixtures().resources.opmlResource.id] },
   });
   const opml = expectPublicContent(
     await publicGet('/opml/opml-file-agg'),
@@ -873,7 +910,7 @@ async function assertRawFileAggregates() {
     name: '合成 raw 文件聚合',
     slug: 'raw-file-agg',
     kind: 'file',
-    config: { format: 'raw', resourceIds: [fixtures.resources.rawResource.id] },
+    config: { format: 'raw', resourceIds: [getFixtures().resources.rawResource.id] },
   });
   const raw = expectPublicContent(
     await publicGet('/raw/raw-file-agg'),
@@ -887,7 +924,7 @@ async function assertRawFileAggregates() {
     name: '合成受保护 raw 文件聚合',
     slug: 'raw-token-file-agg',
     kind: 'file',
-    config: { format: 'raw', resourceIds: [fixtures.resources.rawToken.id] },
+    config: { format: 'raw', resourceIds: [getFixtures().resources.rawToken.id] },
     accessToken: PUBLIC_TOKEN,
   });
   expectNotFound(await publicGet('/raw/raw-token-file-agg'), '文件聚合 token 匿名');
@@ -909,7 +946,7 @@ async function assertRawFileAggregates() {
     name: '合成自定义 sk- 文件聚合',
     slug: 'raw-sk-file-agg',
     kind: 'file',
-    config: { format: 'raw', resourceIds: [fixtures.resources.rawToken.id] },
+    config: { format: 'raw', resourceIds: [getFixtures().resources.rawToken.id] },
     accessToken: SK_CUSTOM,
   });
   expectNotFound(await publicGet('/raw/raw-sk-file-agg'), '自定义 sk- 匿名');
@@ -936,7 +973,7 @@ test('家族 9/10：/booksource 聚合、/opml /raw 文件聚合与资源直链 
 });
 
 test('家族 2：整包无可用成员映射 409；未知格式与方法边界', async () => {
-  const profile = await instance.request('/api/v1/aggregates', {
+  const profile = await getInstance().request('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: '空整包',
@@ -951,7 +988,7 @@ test('家族 2：整包无可用成员映射 409；未知格式与方法边界',
     },
   });
   assert.equal(profile.status, 201, profile.text);
-  await instance.request(`/api/v1/subscriptions/${SUB_ID}/enabled`, {
+  await getInstance().request(`/api/v1/subscriptions/${SUB_ID}/enabled`, {
     method: 'PUT',
     body: { enabled: false },
   });
@@ -963,7 +1000,7 @@ test('家族 2：整包无可用成员映射 409；未知格式与方法边界',
       'profile 无可用成员',
     );
   } finally {
-    await instance.request(`/api/v1/subscriptions/${SUB_ID}/enabled`, {
+    await getInstance().request(`/api/v1/subscriptions/${SUB_ID}/enabled`, {
       method: 'PUT',
       body: { enabled: true },
     });
@@ -982,8 +1019,12 @@ test('家族 2：整包无可用成员映射 409；未知格式与方法边界',
 });
 
 test('AC-01 10 个公开家族 × 旧后缀统一 404（含大小写与正确/错误 token）', async () => {
-  const profile = fixtures.aggregates.profileAgg;
-  const providerKey = aggregateProviderKey(profile.id, 'resource', fixtures.resources.ruleProxy.id);
+  const profile = getFixtures().aggregates.profileAgg;
+  const providerKey = aggregateProviderKey(
+    profile.id,
+    'resource',
+    getFixtures().resources.ruleProxy.id,
+  );
   const families = [
     ['/sub/<slug>', '/sub/sub-open'],
     ['/profile/<slug>', '/profile/profile-agg'],
@@ -998,7 +1039,7 @@ test('AC-01 10 个公开家族 × 旧后缀统一 404（含大小写与正确/�
   ];
   const token = encodeURIComponent(PUBLIC_TOKEN);
   const shapes = new Set();
-  stub.resetRequests();
+  getStub().resetRequests();
   for (const [label, base] of families) {
     for (const suffix of LEGACY_SUFFIXES) {
       const res = await publicGet(`${base}${suffix}?token=${token}`);
@@ -1016,14 +1057,14 @@ test('AC-01 10 个公开家族 × 旧后缀统一 404（含大小写与正确/�
   }
   assert.equal(shapes.size, 1, '10 个家族旧后缀 404 形状必须一致');
   assert.equal(
-    stub.requestsFor('/download/collection/').length,
+    getStub().requestsFor('/download/collection/').length,
     0,
     '任何旧后缀路径都不得触发 Sub-Store 引擎',
   );
 });
 
 test('AC-01 异常 slug：数据库存在字面 guard-sub.yaml 时 /sub/guard-sub.yaml 仍 404', async () => {
-  const db = new Database(instance.dbPath);
+  const db = new Database(getInstance().dbPath);
   try {
     db.exec('PRAGMA busy_timeout = 5000');
     seedAggregate(db, {

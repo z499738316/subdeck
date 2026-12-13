@@ -188,9 +188,11 @@ test('并发创建同类型恰好一个 202、一个 409', async (t) => {
   ]);
   const statuses = results.map((res) => res.statusCode).sort();
   assert.deepEqual(statuses, [202, 409], results.map((res) => res.payload) as string & string[]);
+  const accepted = results.find((res) => res.statusCode === 202);
+  assert.ok(accepted);
   const cancelled = await ctx.request(
     'POST',
-    `/api/v1/check-runs/${json(results.find((res) => res.statusCode === 202)).data.id}/actions/cancel`,
+    `/api/v1/check-runs/${json(accepted).data.id}/actions/cancel`,
   );
   assert.equal(cancelled.statusCode, 200);
 });

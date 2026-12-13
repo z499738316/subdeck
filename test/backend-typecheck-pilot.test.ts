@@ -4,8 +4,8 @@
  *
  * 批次 4b 起 `checkJs:false`：typecheck 只检查已迁移的 `.ts`；未迁移 JS 仍会被
  * `allowJs:true` 作为模块依赖载入 program（`--listFiles` 可见），但不再被类型检查，
- * 也不为传递 JS 补注解。批次 10a 已开后端 strict；`allowJs:false` 与 base/test/scripts
- * 的 strict 收口留批次 10b。
+ * 也不为传递 JS 补注解。批次 10a/10i/10j 已开后端/scripts/test strict；
+ * base strict 与 CI 禁 JS 留批次 10k。
  *
  * 只读仓库文件；末段会实际运行 typecheck:backend（native tsc，约 0.2 秒）与
  * 三次小型探针编译（本地声明不可省略 + checkJs:false 只查 TS 的反证）。
@@ -21,8 +21,10 @@ import { GATE_DEV_STEPS, GATE_TEST_STEPS } from '../scripts/lib/gate-steps.ts';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const TSC = path.join(ROOT, 'node_modules', '.bin', 'tsc');
 // 批次 9c：tools/** 41 个 .ts 全部纳入 typecheck:scripts（program 85），tools .mjs 归零。
-function assertScriptsStrictConfig(config: { compilerOptions: Record<string, unknown> }): void {
-  // 批次 10i：scripts program 显式开启 strict 家族并 allowJs:false（checkJs 在 allowJs:false 下无效）。
+function assertStrictFamily(
+  config: { compilerOptions: Record<string, unknown> },
+  label: string,
+): void {
   for (const key of [
     'strict',
     'strictNullChecks',
@@ -33,11 +35,25 @@ function assertScriptsStrictConfig(config: { compilerOptions: Record<string, unk
     'useUnknownInCatchVariables',
     'noImplicitAny',
   ])
-    assert.equal(
-      config.compilerOptions[key],
-      true,
-      `tsconfig.scripts compilerOptions.${key} 应为 true`,
-    );
+    assert.equal(config.compilerOptions[key], true, `${label} compilerOptions.${key} 应为 true`);
+}
+
+function assertTestTypecheckContract(config: {
+  extends?: string;
+  compilerOptions: Record<string, unknown>;
+  include: string[];
+}): void {
+  assert.equal(config.extends, './tsconfig.base.json');
+  // 批次 10j：test program 显式开启 strict 家族并 allowJs:false（checkJs 在 allowJs:false 下无效）。
+  assertStrictFamily(config, 'tsconfig.test');
+  assert.equal(config.compilerOptions.allowJs, false, '批次 10j 起 allowJs:false');
+  assert.equal(config.compilerOptions.noEmit, true);
+  assert.ok(config.include.includes('test/**/*.ts'));
+}
+
+function assertScriptsStrictConfig(config: { compilerOptions: Record<string, unknown> }): void {
+  // 批次 10i：scripts program 显式开启 strict 家族并 allowJs:false（checkJs 在 allowJs:false 下无效）。
+  assertStrictFamily(config, 'tsconfig.scripts');
   assert.equal(config.compilerOptions.allowJs, false, '批次 10i 起 allowJs:false');
 }
 
@@ -1723,11 +1739,7 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   assert.match(script, /tsconfig\.test\.json/);
   assert.match(script, /7\.0\.2/);
   const testConfig = readJson('tsconfig.test.json');
-  assert.equal(testConfig.extends, './tsconfig.base.json');
-  assert.equal(testConfig.compilerOptions.allowJs, true);
-  assert.equal(testConfig.compilerOptions.checkJs, false);
-  assert.equal(testConfig.compilerOptions.noEmit, true);
-  assert.ok(testConfig.include.includes('test/**/*.ts'));
+  assertTestTypecheckContract(testConfig);
   // 批次 9a/9c：program 含 scripts 44 + tools 41 个 .ts；tools .mjs 归零。
   assert.equal(pkg.scripts['typecheck:scripts'], 'tsc -p tsconfig.scripts.json --noEmit');
   const scriptsConfig = readJson('tsconfig.scripts.json');

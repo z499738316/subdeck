@@ -68,7 +68,7 @@ function whichBinary(): string | null {
   return result.status === 0 && file && isExecutable(file) ? file : null;
 }
 
-let extractedDir: string = null;
+let extractedDir: string | null = null;
 process.once('exit', () => {
   if (extractedDir) fs.rmSync(extractedDir, { recursive: true, force: true });
 });
@@ -102,7 +102,7 @@ function extractFromDocker(): string | null {
   }
 }
 
-let cachedBinary: string;
+let cachedBinary: string | null | undefined;
 
 /** 返回可执行文件路径；找不到返回 null。结果按进程缓存。 */
 export function resolveVmBinary(): string | null {
@@ -226,6 +226,7 @@ export async function vmQueryRange(
   // HTTP JSON 边界的类型收窄（undici Response.json() 返回 unknown）。
   const payload = (await response.json()) as VmQueryPayload;
   if (payload.status !== 'success') throw new Error(`VM 查询失败：${JSON.stringify(payload)}`);
+  if (payload.data === undefined) throw new Error('VM 查询失败：响应缺少 data');
   return payload.data.result;
 }
 
@@ -250,6 +251,7 @@ export async function vmHasMetric(
   promql: string,
   { start, end, step = 60 }: VmRangeOptions = {},
 ): Promise<boolean> {
+  if (start === undefined || end === undefined) throw new Error('vmHasMetric 需要 start/end');
   const result = await vmQueryRange(url, promql, { start, end, step });
   return result.some((series) => (series.values || []).length > 0);
 }

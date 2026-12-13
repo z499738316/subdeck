@@ -75,9 +75,27 @@ const masterDir = realtestDirFromEnv();
 const skip = masterDir ? false : `${REALTEST_DIR_ENV} 未设置（真库套件条件跳过）`;
 const gaps: string[] = [];
 const evidence: Evidence = {};
-let real: RealCopy = null;
-let instance: RealCopy['instance'] = null;
-let aiAggregate: AiAggregateRow = null;
+let real: RealCopy | null = null;
+let instance: RealCopy['instance'] | null = null;
+let aiAggregate: AiAggregateRow | null = null;
+
+function realCopy(): RealCopy {
+  const copy = real;
+  if (!copy) throw new Error('真库副本未启动');
+  return copy;
+}
+
+function realInstance(): NonNullable<RealCopy['instance']> {
+  const current = instance;
+  if (!current) throw new Error('真库副本实例未启动');
+  return current;
+}
+
+function aggregateRow(): AiAggregateRow {
+  const row = aiAggregate;
+  if (!row) throw new Error('真库缺少启用且带访问密钥的 AI 聚合');
+  return row;
+}
 
 const CORS_EXPECT = {
   'access-control-allow-origin': '*',
@@ -123,15 +141,15 @@ function assertSameWithoutValue(actual: unknown, expected: unknown, label: strin
 }
 
 function gateway(pathname: string, extra: GatewayOptions = {}) {
-  return instance.request(pathname, { method: 'GET', auth: false, ...extra });
+  return realInstance().request(pathname, { method: 'GET', auth: false, ...extra });
 }
 
 function token() {
-  return aiAggregate.access_token;
+  return aggregateRow().access_token;
 }
 
 function slugPath(suffix: string = '', query: string = '') {
-  return `/ai/${aiAggregate.slug}${suffix}${query}`;
+  return `/ai/${aggregateRow().slug}${suffix}${query}`;
 }
 
 function tokenQuery() {
@@ -139,15 +157,16 @@ function tokenQuery() {
 }
 
 function countTable(table: string) {
-  return Number(instance.query.get(`SELECT COUNT(*) AS n FROM ${table}`).n);
+  return Number(realInstance().query.get(`SELECT COUNT(*) AS n FROM ${table}`).n);
 }
 
 before(async () => {
-  real = await startRealCopyInstance();
-  if (!real) return;
-  instance = real.instance;
+  const started = await startRealCopyInstance();
+  if (!started) return;
+  real = started;
+  instance = started.instance;
   aiAggregate =
-    instance.query.get(
+    realInstance().query.get(
       `SELECT id, slug, name, access_token, config FROM aggregates
         WHERE kind = 'ai' AND enabled = 1 AND hidden = 0
           AND access_token IS NOT NULL AND access_token <> ''
@@ -159,8 +178,12 @@ before(async () => {
 
 after(async () => {
   if (!real) return;
-  assertSnapshotUnchanged(real.masterBefore, real.snapshotMaster(), '真库 master（用例结束）');
-  const dataDir = instance.dataDir;
+  assertSnapshotUnchanged(
+    realCopy().masterBefore,
+    realCopy().snapshotMaster(),
+    '真库 master（用例结束）',
+  );
+  const dataDir = realInstance().dataDir;
   const disposeEvidence = await real.dispose();
   assert.equal(fs.existsSync(dataDir), false, '临时副本目录未删除');
   assert.equal(disposeEvidence.netAttempts, 0, '真库副本不得有网络尝试');
@@ -172,27 +195,39 @@ after(async () => {
 
 test('R01 master 快照：DB/key SHA256、bytes、mtime 未被修改', { skip }, () => {
   requireReal();
-  assertSnapshotUnchanged(real.masterBefore, real.snapshotMaster(), '真库 master（R01）');
+  assertSnapshotUnchanged(
+    realCopy().masterBefore,
+    realCopy().snapshotMaster(),
+    '真库 master（R01）',
+  );
   assert.equal(
-    path.resolve(instance.dataDir) === path.resolve(masterDir),
+    path.resolve(realInstance().dataDir) === path.resolve(masterDir),
     false,
     'master 不得作为 DATA_DIR',
   );
-  assert.equal(instance.dataDir.startsWith(path.join(os.tmpdir(), 'subdeck-p2cd-real-')), true);
+  assert.equal(
+    realInstance().dataDir.startsWith(path.join(os.tmpdir(), 'subdeck-p2cd-real-')),
+    true,
+  );
   evidence.masterSnapshotChecked = true;
 });
 
 test('R02 隔离与 preload：副本启动、隔离写生效、网络日志为空', { skip }, () => {
   requireReal();
   assert.equal(evidence.copyStarted, true);
-  assert.equal(real.isolation.resources.autoUpdateEnabledAfter, 0, '资源自动同步未隔离');
-  const channels = real.isolation.notificationChannels;
+  const isolationResources = realCopy().isolation.resources;
+  assert.ok(isolationResources);
+  assert.equal(isolationResources.autoUpdateEnabledAfter, 0, '资源自动同步未隔离');
+  const channels = realCopy().isolation.notificationChannels;
+  assert.ok(channels);
   if (channels.status === 'disabled') {
     assert.equal(channels.enabledAfter, 0, '通知渠道未隔离');
   } else {
     gaps.push('notification_channels:isolated-skip');
   }
-  const netBytes = fs.existsSync(real.netLogPath) ? fs.statSync(real.netLogPath).size : 0;
+  const netBytes = fs.existsSync(realCopy().netLogPath)
+    ? fs.statSync(realCopy().netLogPath).size
+    : 0;
   assert.equal(netBytes, 0, '真库副本出现被阻断的网络尝试');
   const stubLog = String(process.env.SUBDECK_REALTEST_STUB_LOG || '');
   assert.equal(stubLog ? fs.existsSync(stubLog) && fs.statSync(stubLog).size > 0 : false, false);
@@ -201,7 +236,7 @@ test('R02 隔离与 preload：副本启动、隔离写生效、网络日志为�
 
 test('R03 /ai 鉴权矩阵：四种凭据成功，缺失/错误 401，未知/停用/无密钥 404', { skip }, async () => {
   requireAggregate();
-  const headers = [
+  const headers: Array<Record<string, string>> = [
     { 'x-api-key': token() },
     { authorization: `Bearer ${token()}` },
     { 'x-access-token': token() },
@@ -223,11 +258,11 @@ test('R03 /ai 鉴权矩阵：四种凭据成功，缺失/错误 401，未知/停
   const unknownSlug = `p5-unknown-${crypto.randomBytes(6).toString('hex')}`;
   expectStatus(await gateway(`/ai/${unknownSlug}`), 404, '未知 slug');
   const disabled =
-    instance.query.get(
+    realInstance().query.get(
       "SELECT slug FROM aggregates WHERE kind = 'ai' AND enabled = 0 AND hidden = 0 LIMIT 1",
     ) || null;
   const noToken =
-    instance.query.get(
+    realInstance().query.get(
       `SELECT slug FROM aggregates WHERE kind = 'ai' AND hidden = 0
         AND (access_token IS NULL OR access_token = '') LIMIT 1`,
     ) || null;
@@ -244,7 +279,7 @@ test('R04 /ai 信息与模型列表结构合法、未知模型 404、不含访�
   expectJson(info, '网关信息');
   assert.equal(info.body.kind, 'ai');
   assert.equal(typeof info.body.slug, 'string', '信息响应 slug 字段类型不合法');
-  assertSameWithoutValue(info.body.slug, aiAggregate.slug, '信息响应 slug 与公开聚合不一致');
+  assertSameWithoutValue(info.body.slug, aggregateRow().slug, '信息响应 slug 与公开聚合不一致');
   assert.equal(typeof info.body.endpoints?.models, 'string');
   // 2.6.0 /info 契约：mode + targets（对外名/类型）；不再返回 models 或 priority/weight。
   assert.equal(Object.hasOwn(info.body, 'models'), false, '信息响应不应再返回 models');
@@ -289,7 +324,7 @@ test('R05 方法与 CORS/415：OPTIONS 204、405 Allow、未知子路径 404、A
   const options = await gateway(slugPath(), { method: 'OPTIONS', headers: auth });
   expectStatus(options, 204, 'OPTIONS');
   expectCors(options, 'OPTIONS');
-  const optionsUnknown = await gateway(`/ai/${aiAggregate.slug}/p5-unknown`, {
+  const optionsUnknown = await gateway(`/ai/${aggregateRow().slug}/p5-unknown`, {
     method: 'OPTIONS',
     headers: auth,
   });
@@ -312,7 +347,7 @@ test('R05 方法与 CORS/415：OPTIONS 204、405 Allow、未知子路径 404、A
 
 test('R06 管理端读取：资源仅 hasKey、聚合与预算可读、上游 Key 仅掩码', { skip }, async () => {
   requireReal();
-  const resources = await instance.request('/api/v1/resources');
+  const resources = await realInstance().request('/api/v1/resources');
   expectJson(resources, '资源列表');
   assert.equal(Array.isArray(resources.body.data), true);
   assert.equal(resources.text.includes('"ai_key"'), false, '资源列表泄露 ai_key');
@@ -323,16 +358,23 @@ test('R06 管理端读取：资源仅 hasKey、聚合与预算可读、上游 Ke
   if (aiModels.length === 0) gaps.push('resources:no-ai-model');
   for (const item of aiModels) assert.equal(typeof item.ai?.hasKey, 'boolean');
   const resourceWithKey =
-    instance.query.get(
+    realInstance().query.get(
       "SELECT id FROM resources WHERE kind = 'ai_model' AND EXISTS (SELECT 1 FROM ai_upstream_keys k WHERE k.resource_id = resources.id) ORDER BY id LIMIT 1",
-    ) || instance.query.get("SELECT id FROM resources WHERE kind = 'ai_model' ORDER BY id LIMIT 1");
+    ) ||
+    realInstance().query.get(
+      "SELECT id FROM resources WHERE kind = 'ai_model' ORDER BY id LIMIT 1",
+    );
   if (resourceWithKey) {
-    const budget = await instance.request(`/api/v1/resources/${resourceWithKey.id}/ai-budget`);
+    const budget = await realInstance().request(
+      `/api/v1/resources/${resourceWithKey.id}/ai-budget`,
+    );
     expectJson(budget, '资源预算');
     for (const period of ['day', 'month']) {
       assert.equal(typeof budget.body.data.usage?.[period]?.tokens, 'number');
     }
-    const keys = await instance.request(`/api/v1/resources/${resourceWithKey.id}/ai-upstream-keys`);
+    const keys = await realInstance().request(
+      `/api/v1/resources/${resourceWithKey.id}/ai-upstream-keys`,
+    );
     expectJson(keys, '上游 Key 列表');
     // 2.6.0 去掉默认密钥概念：只返回有序密钥列表（sort ASC, id ASC）与计数。
     assert.equal(
@@ -366,17 +408,19 @@ test('R06 管理端读取：资源仅 hasKey、聚合与预算可读、上游 Ke
 test('R06b 管理端读取：AI 聚合与预算可读', { skip }, async () => {
   requireReal();
   if (aiAggregate) {
-    const list = await instance.request('/api/v1/aggregates');
+    const list = await realInstance().request('/api/v1/aggregates');
     expectJson(list, '聚合列表');
     assert.equal(
       list.body.data.some(
-        (item: { id: number; kind: string }) => item.id === aiAggregate.id && item.kind === 'ai',
+        (item: { id: number; kind: string }) => item.id === aggregateRow().id && item.kind === 'ai',
       ),
       true,
     );
-    const detail = await instance.request(`/api/v1/aggregates/${aiAggregate.id}`);
+    const detail = await realInstance().request(`/api/v1/aggregates/${aggregateRow().id}`);
     expectJson(detail, '聚合详情');
-    const budget = await instance.request(`/api/v1/aggregates/${aiAggregate.id}/ai-budget`);
+    const budget = await realInstance().request(
+      `/api/v1/aggregates/${aggregateRow().id}/ai-budget`,
+    );
     expectJson(budget, '聚合预算');
     assert.equal(typeof budget.body.data.usage?.day?.tokens, 'number');
   } else {
@@ -386,7 +430,7 @@ test('R06b 管理端读取：AI 聚合与预算可读', { skip }, async () => {
 
 test('R07 设置读取：aiApiKeySet/Mask 不含明文、节假日只读成功', { skip }, async () => {
   requireReal();
-  const settings = await instance.request('/api/v1/settings');
+  const settings = await realInstance().request('/api/v1/settings');
   expectJson(settings, '设置');
   const value = settings.body.data.settings;
   assert.equal(typeof value, 'object');
@@ -395,7 +439,7 @@ test('R07 设置读取：aiApiKeySet/Mask 不含明文、节假日只读成功',
   assert.equal(typeof value.aiApiKeyMask, 'string');
   assert.equal(Object.hasOwn(value, 'aiApiKey'), false);
   assert.equal(Object.hasOwn(value, 'apiKey'), false);
-  const holidays = await instance.request('/api/v1/settings/ai-holidays');
+  const holidays = await realInstance().request('/api/v1/settings/ai-holidays');
   expectJson(holidays, '节假日');
   assert.equal(typeof holidays.body, 'object');
   assert.notEqual(holidays.body, null);
@@ -406,7 +450,9 @@ test('R08 用量报表：aggregate/model × day/month 结构合法', { skip }, a
   requireReal();
   for (const scope of ['aggregate', 'model']) {
     for (const period of ['day', 'month']) {
-      const result = await instance.request(`/api/v1/ai/usage?scope=${scope}&period=${period}`);
+      const result = await realInstance().request(
+        `/api/v1/ai/usage?scope=${scope}&period=${period}`,
+      );
       expectJson(result, '用量报表');
       assert.equal(result.body.meta.scope, scope);
       assert.equal(result.body.meta.period, period);
@@ -437,13 +483,13 @@ test('R09 真实数据分布：计数/字段分布可读，缺口只记录不 sk
     assert.equal(Number.isInteger(value) && value >= 0, true, `${key} 计数`);
     if (value === 0) gaps.push(key);
   }
-  const protocols = instance.query.all(
+  const protocols = realInstance().query.all(
     "SELECT ai_protocol AS value, COUNT(*) AS n FROM resources WHERE kind = 'ai_model' GROUP BY ai_protocol",
   );
-  const modelTypes = instance.query.all(
+  const modelTypes = realInstance().query.all(
     "SELECT ai_model_type AS value, COUNT(*) AS n FROM resources WHERE kind = 'ai_model' GROUP BY ai_model_type",
   );
-  const scopes = instance.query.all(
+  const scopes = realInstance().query.all(
     'SELECT scope_type AS value, COUNT(*) AS n FROM ai_usage_counters GROUP BY scope_type',
   );
   for (const rows of [protocols, modelTypes, scopes]) {
@@ -470,8 +516,14 @@ test('R09 真实数据分布：计数/字段分布可读，缺口只记录不 sk
 
 test('R10 清理前复核：master 快照不变、网络日志为空', { skip }, () => {
   requireReal();
-  assertSnapshotUnchanged(real.masterBefore, real.snapshotMaster(), '真库 master（R10）');
-  const netBytes = fs.existsSync(real.netLogPath) ? fs.statSync(real.netLogPath).size : 0;
+  assertSnapshotUnchanged(
+    realCopy().masterBefore,
+    realCopy().snapshotMaster(),
+    '真库 master（R10）',
+  );
+  const netBytes = fs.existsSync(realCopy().netLogPath)
+    ? fs.statSync(realCopy().netLogPath).size
+    : 0;
   assert.equal(netBytes, 0, '真库副本出现被阻断的网络尝试');
   evidence.preCleanupChecked = true;
 });

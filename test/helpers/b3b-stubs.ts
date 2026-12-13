@@ -80,7 +80,7 @@ export async function startFakeServer(handler: FakeHandler): Promise<{
   const requests: FakeRequestRecord[] = [];
   const server = http.createServer(async (req, res) => {
     const body = await readBody(req);
-    const url = new URL(req.url, 'http://127.0.0.1');
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const record: FakeRequestRecord = {
       method: req.method,
       path: url.pathname,
@@ -92,7 +92,9 @@ export async function startFakeServer(handler: FakeHandler): Promise<{
     try {
       writeResponse(res, await handler(req, { url, body }));
     } catch (err) {
-      writeResponse(res, { status: 500, body: String(err?.message || 'stub error') });
+      const message =
+        typeof err === 'object' && err !== null && 'message' in err ? err.message : undefined;
+      writeResponse(res, { status: 500, body: String(message || 'stub error') });
     }
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));

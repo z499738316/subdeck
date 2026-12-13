@@ -41,13 +41,13 @@ type AuditEntry = { action?: string; detail: { reason?: string; path?: string } 
 type AuditRow = {
   action?: string;
   target_name?: string;
-  username?: string;
+  username?: string | null;
   detail: { reason?: string; path?: string };
 };
 type AggregateRow = { id: number; name: string; config: unknown };
 type S09Ids = { httpId: number; stdioId: number; aggId?: number; memberId?: number };
 type FetchCall = { url: string; body: string; headers: Record<string, string> };
-type StubInit = { body?: string; headers?: Record<string, string> };
+type StubInit = { body?: unknown; headers?: unknown };
 type PatAuth = { kind?: string; permission?: string; tokenId?: number; tokenName?: string };
 type PatHandlerRequest = {
   method?: string;
@@ -58,7 +58,9 @@ type PatHandlerRequest = {
   raw?: { url: string; headers: Record<string, string> };
   headers?: Record<string, string>;
 };
-type ToolHandler = (context: unknown, request: unknown, reply: unknown) => Promise<unknown>;
+type ToolHandler = {
+  handler(context: unknown, request: unknown, reply: unknown): Promise<unknown>;
+}['handler'];
 type OutboundCase = [string, string, unknown?];
 type FetchHandler = (url: string) => Response;
 type CreateFetchStub = (handler?: FetchHandler) => ReturnType<typeof createFetchStub>;
@@ -649,7 +651,9 @@ test('06-03 补修：AI 模型拉取/资源同步/可用性仅 Cookie，PAT 403 
       : responseText('DOMAIN,pat-sync.example.test,PROXY\n'),
   );
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = fetch.fetchImpl;
+  // 边界：测试 fetch 桩只接受 string URL；包装后与 globalThis.fetch 的输入形态一致。
+  const stubFetch: typeof globalThis.fetch = (input, init) => fetch.fetchImpl(String(input), init);
+  globalThis.fetch = stubFetch;
   t.after(() => {
     globalThis.fetch = originalFetch;
   });
@@ -687,7 +691,11 @@ function mcpJsonRpcFetch() {
   const calls: FetchCall[] = [];
   const headers = { 'content-type': 'application/json', 'mcp-session-id': 's09-stub' };
   const impl = async (url: unknown, init: StubInit = {}) => {
-    calls.push({ url: String(url), body: String(init.body || ''), headers: init.headers || {} });
+    calls.push({
+      url: String(url),
+      body: String(init.body || ''),
+      headers: (init.headers || {}) as Record<string, string>,
+    });
     let message: { id?: unknown; method?: string } = {};
     try {
       message = JSON.parse(String(init.body || '{}'));
@@ -766,6 +774,12 @@ async function createS09Aggregation(ctx: PatContext) {
   return { aggId: id, memberId: json(member).data.server.id };
 }
 
+function countFrom(db: PlatformDatabase, sql: string): number {
+  const row = db.prepare(sql).get();
+  if (row === undefined) throw new Error('COUNT 查询无返回行');
+  return Number(row.c);
+}
+
 function mcpConfigSnapshot(db: PlatformDatabase) {
   return {
     servers: db
@@ -786,8 +800,8 @@ function mcpConfigSnapshot(db: PlatformDatabase) {
         'SELECT server_kind, server_id, tool_count, last_seen_at FROM mcp_tool_cache ORDER BY server_kind, server_id',
       )
       .all(),
-    resourcePrefs: db.prepare('SELECT COUNT(*) AS c FROM mcp_tool_prefs').get().c,
-    aggregationPrefs: db.prepare('SELECT COUNT(*) AS c FROM mcp_aggregation_tools').get().c,
+    resourcePrefs: countFrom(db, 'SELECT COUNT(*) AS c FROM mcp_tool_prefs'),
+    aggregationPrefs: countFrom(db, 'SELECT COUNT(*) AS c FROM mcp_aggregation_tools'),
   };
 }
 
@@ -1115,7 +1129,9 @@ async function directPatOutcome(fn: () => unknown) {
     await fn();
     return { result: 'resolved' };
   } catch (err) {
-    return { status: err.status, code: err.extra?.code };
+    // 边界：异常对象形状由被测 handler 固定为 { status, extra.code }。
+    const failure = err as { status?: number; extra?: { code?: string } };
+    return { status: failure.status, code: failure.extra?.code };
   }
 }
 
@@ -1174,7 +1190,9 @@ test('06-01 PAT 共享 seam：403 forbidden + reason、readwrite 放行、60 秒
     status: 403,
     code: 'forbidden',
   });
-  assert.equal(audits.at(-1).detail.reason, 'readonly');
+  const lastAudit = audits.at(-1);
+  assert.ok(lastAudit, '缺少拒绝审计');
+  assert.equal(lastAudit.detail.reason, 'readonly');
   const bodyFields = ['accessToken', 'clearAccessToken'];
   const hit = directPatRequest({ body: { accessToken: 'x' } });
   assert.deepEqual(await directPatOutcome(() => denyPatBodyFields(context, hit, bodyFields)), {

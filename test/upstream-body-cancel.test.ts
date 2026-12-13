@@ -50,8 +50,22 @@ function cancelProbe(): Probe {
 
 function probeResponse(status: number, contentType = 'application/json'): ProbeResponse {
   const probe = cancelProbe();
-  const headers = contentType ? { 'content-type': contentType } : {};
+  const headers: Record<string, string> = contentType ? { 'content-type': contentType } : {};
   return { response: new Response(probe.stream, { status, headers }), state: probe.state };
+}
+
+function mcpConfig(overrides: Partial<McpConfig> = {}): McpConfig {
+  return {
+    command: '',
+    args: [],
+    url: TARGET,
+    env: [],
+    headers: [],
+    allowPrivate: false,
+    cwd: '',
+    timeout: 1000,
+    ...overrides,
+  };
 }
 
 function mcpDeps(fetchImpl: (url: unknown, init?: unknown) => Promise<unknown>): UpstreamDeps {
@@ -75,7 +89,7 @@ test('H01 MCP HTTP 400/404/非 2xx：抛错前取消正文，错误语义不变'
     const session = new (HttpSession as HttpSessionCtor)(
       mcpDeps(async () => response),
       TARGET,
-      { headers: [], allowPrivate: true } as McpConfig,
+      mcpConfig({ allowPrivate: true }),
       1000,
     );
     const error = await session.sendRaw({ jsonrpc: '2.0', id: 1, method: 'initialize' }).then(
@@ -104,12 +118,10 @@ test('H01 MCP HTTP 成功路径：正文仍正常读取，不被误取消', asyn
   const session = new (HttpSession as HttpSessionCtor)(
     mcpDeps(async () => response),
     TARGET,
-    {
-      headers: [],
-      allowPrivate: true,
-    } as McpConfig,
+    mcpConfig({ allowPrivate: true }),
   );
   const message = await session.sendRaw({ jsonrpc: '2.0', id: 1, method: 'initialize' });
+  assert.ok(message);
   assert.deepEqual(message.result, { ok: true });
 });
 
@@ -120,10 +132,7 @@ test('H01 MCP SSE POST 非 2xx：抛错前取消正文，错误文案不变', as
   const session = new (SseSession as SseSessionCtor)(
     mcpDeps(async () => response),
     TARGET,
-    {
-      headers: [],
-      allowPrivate: true,
-    } as McpConfig,
+    mcpConfig({ allowPrivate: true }),
   );
   session.postUrl = 'http://unit.example.test/messages';
   session.streamActive = true;
@@ -144,10 +153,7 @@ test('H01 MCP SSE POST 成功但非 JSON：取消正文后继续等事件流结�
   const session = new (SseSession as SseSessionCtor)(
     mcpDeps(async () => response),
     TARGET,
-    {
-      headers: [],
-      allowPrivate: true,
-    } as McpConfig,
+    mcpConfig({ allowPrivate: true }),
   );
   session.postUrl = 'http://unit.example.test/messages';
   session.streamActive = true;
@@ -167,10 +173,7 @@ test('H01 MCP SSE 事件流非 2xx / 非事件流 / 无正文：抛错前取消�
     const session = new (SseSession as SseSessionCtor)(
       mcpDeps(async () => probe.response),
       TARGET,
-      {
-        headers: [],
-        allowPrivate: true,
-      } as McpConfig,
+      mcpConfig({ allowPrivate: true }),
     );
     const error = await session.openStream(500).then(
       (): null => null,
@@ -197,10 +200,7 @@ test('H01 MCP SSE 事件流非 2xx / 非事件流 / 无正文：抛错前取消�
   const session = new (SseSession as SseSessionCtor)(
     mcpDeps(async () => response),
     TARGET,
-    {
-      headers: [],
-      allowPrivate: true,
-    } as McpConfig,
+    mcpConfig({ allowPrivate: true }),
   );
   const error = await session.openStream(500).then(
     (): null => null,

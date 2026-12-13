@@ -207,8 +207,23 @@ function toolCallResult(id: number | undefined, params: RpcParams | undefined) {
 
 /* --------------------------- 实例 API 封装 --------------------------- */
 
+function requireInstance(): InstanceWithRequest {
+  assert.ok(instance, '实例必须已启动');
+  return instance;
+}
+
+function requireCustomHttp(): CustomServer {
+  assert.ok(customHttp, '自定义 HTTP 服务必须已启动');
+  return customHttp;
+}
+
+function requireCustomWs(): CustomServer {
+  assert.ok(customWs, '自定义 WS 服务必须已启动');
+  return customWs;
+}
+
 async function api(pathname: string, options: RequestOptions = {}) {
-  return instance.request(pathname, options);
+  return requireInstance().request(pathname, options);
 }
 
 async function createResource(body: { name: string; [key: string]: unknown }) {
@@ -258,7 +273,7 @@ async function callTool(
   args: Record<string, unknown> = {},
   id = 1,
 ) {
-  const response = await fetch(`${instance.baseUrl}/mcp/s/${server.slug}`, {
+  const response = await fetch(`${requireInstance().baseUrl}/mcp/s/${server.slug}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
     body: JSON.stringify({
@@ -450,7 +465,7 @@ async function handleSseDropPost(req: IncomingMessage, res: ServerResponse) {
 }
 
 async function handleCustomHttp(req: IncomingMessage, res: ServerResponse) {
-  const { pathname } = new URL(req.url, 'http://127.0.0.1');
+  const { pathname } = new URL(req.url ?? '', 'http://127.0.0.1');
   if (pathname === '/mcp-session') return handleSessionRoute(req, res);
   if (pathname === '/mcp-404') {
     await readBody(req);
@@ -590,7 +605,7 @@ function handleWsUpgrade(req: IncomingMessage, socket: Duplex) {
       'Connection: Upgrade\r\n' +
       `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
   );
-  const { pathname } = new URL(req.url, 'http://127.0.0.1');
+  const { pathname } = new URL(req.url ?? '', 'http://127.0.0.1');
   let buffer: Buffer = Buffer.alloc(0);
   socket.on('data', (chunk) => {
     buffer = Buffer.concat([buffer, chunk]);
@@ -832,11 +847,11 @@ async function cleanup() {
 }
 
 function customHttpUrl(pathname: string) {
-  return `http://127.0.0.1:${customHttp.port}${pathname}`;
+  return `http://127.0.0.1:${requireCustomHttp().port}${pathname}`;
 }
 
 function customWsUrl(pathname: string) {
-  return `ws://127.0.0.1:${customWs.port}${pathname}`;
+  return `ws://127.0.0.1:${requireCustomWs().port}${pathname}`;
 }
 
 test.before(async () => {
@@ -1179,8 +1194,8 @@ test('stdio 上游：env 白名单隔离宿主变量，cwd 限定数据目录', 
   assert.equal(values.MOCK_ALLOWED, 'yes');
   assert.equal(values.MOCK_PARENT_SECRET, undefined, '宿主敏感变量不得传入 stdio');
   assert.equal(values.PATH, '/usr/local/bin:/usr/bin:/bin');
-  assert.equal(values.HOME, path.join(instance.dataDir, 'mcp-home'));
-  const cwdDir = path.join(instance.dataDir, 'p4-custom-cwd');
+  assert.equal(values.HOME, path.join(requireInstance().dataDir, 'mcp-home'));
+  const cwdDir = path.join(requireInstance().dataDir, 'p4-custom-cwd');
   fs.mkdirSync(cwdDir, { recursive: true });
   const cwdServer = await createResource({
     name: 'P4 stdio cwd',

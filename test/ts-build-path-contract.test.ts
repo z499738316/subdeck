@@ -18,14 +18,11 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const readJson = (rel: string) => JSON.parse(read(rel));
 const runtimeStage = (text: string) => text.slice(text.lastIndexOf('\nFROM ') + 1);
 
-// 批次 9a/9b：typecheck:scripts 直接调用本地 tsc，配置覆盖 scripts/**/*.ts 与 tools/**/*.ts 并允许 .ts 说明符。
-function assertScriptsTypecheckContract(pkgScripts: Record<string, string>): void {
-  assert.equal(pkgScripts['typecheck:scripts'], 'tsc -p tsconfig.scripts.json --noEmit');
-  const scriptsConfig = readJson('tsconfig.scripts.json');
-  assert.equal(scriptsConfig.extends, './tsconfig.base.json');
-  assert.equal(scriptsConfig.compilerOptions.noEmit, true);
-  assert.equal(scriptsConfig.compilerOptions.allowImportingTsExtensions, true);
-  // 批次 10i：scripts program 显式开启 strict 家族并 allowJs:false（checkJs 在 allowJs:false 下无效）。
+// 批次 10i/10j：scripts/test program 显式开启 strict 家族（checkJs 在 allowJs:false 下无效）。
+function assertStrictFamily(
+  config: { compilerOptions: Record<string, unknown> },
+  label: string,
+): void {
   for (const key of [
     'strict',
     'strictNullChecks',
@@ -36,11 +33,17 @@ function assertScriptsTypecheckContract(pkgScripts: Record<string, string>): voi
     'useUnknownInCatchVariables',
     'noImplicitAny',
   ])
-    assert.equal(
-      scriptsConfig.compilerOptions[key],
-      true,
-      `tsconfig.scripts compilerOptions.${key} 应为 true`,
-    );
+    assert.equal(config.compilerOptions[key], true, `${label} compilerOptions.${key} 应为 true`);
+}
+
+// 批次 9a/9b：typecheck:scripts 直接调用本地 tsc，配置覆盖 scripts/**/*.ts 与 tools/**/*.ts 并允许 .ts 说明符。
+function assertScriptsTypecheckContract(pkgScripts: Record<string, string>): void {
+  assert.equal(pkgScripts['typecheck:scripts'], 'tsc -p tsconfig.scripts.json --noEmit');
+  const scriptsConfig = readJson('tsconfig.scripts.json');
+  assert.equal(scriptsConfig.extends, './tsconfig.base.json');
+  assert.equal(scriptsConfig.compilerOptions.noEmit, true);
+  assert.equal(scriptsConfig.compilerOptions.allowImportingTsExtensions, true);
+  assertStrictFamily(scriptsConfig, 'tsconfig.scripts');
   assert.equal(scriptsConfig.compilerOptions.allowJs, false, '批次 10i 起 allowJs:false');
   assert.ok(scriptsConfig.include.includes('scripts/**/*.ts'));
   assert.ok(!scriptsConfig.include.includes('scripts/**/*.js'));
@@ -232,17 +235,16 @@ test('tsconfig：base/build/test/scripts 存在且构建配置锁死在 dist', (
   assert.equal(base.target, 'es2022');
   assert.equal(base.verbatimModuleSyntax, true);
   assert.equal(base.noImplicitAny, true);
-  // 批次 8a：测试 tsconfig 纳入 .ts 测试并保持 allowJs/checkJs:false（未迁移 JS 只载入不检查）。
+  // 批次 10j：测试 tsconfig 显式开启 strict 家族并 allowJs:false（dist 产物走运行时 seam）。
   const testConfig = readJson('tsconfig.test.json');
   assert.equal(testConfig.extends, './tsconfig.base.json');
-  assert.equal(testConfig.compilerOptions.allowJs, true);
-  assert.equal(testConfig.compilerOptions.checkJs, false);
+  assertStrictFamily(testConfig, 'tsconfig.test');
+  assert.equal(testConfig.compilerOptions.allowJs, false, '批次 10j 起 allowJs:false');
   assert.equal(testConfig.compilerOptions.noEmit, true);
   assert.ok(
     testConfig.include.includes('test/**/*.ts'),
     'tsconfig.test.json 必须纳入 test/**/*.ts',
   );
-  assert.ok(testConfig.include.includes('test/**/*.js'), 'tsconfig.test.json 仍纳入 test/**/*.js');
   assert.ok(
     testConfig.exclude.includes('dist') && testConfig.exclude.includes('web'),
     'tsconfig.test.json 必须排除 dist/web',

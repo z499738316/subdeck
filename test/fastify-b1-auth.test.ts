@@ -35,7 +35,6 @@ type InjectedApp = Awaited<ReturnType<typeof buildApp>> & {
 };
 type BuildAppSeam = (options: object) => Promise<InjectedApp>;
 type PlainResponse = { text?: string; payload?: string };
-type RawResponse = http.IncomingMessage & { headers: Record<string, string> };
 
 /*
  * B1-AC-03：认证、Cookie、登录限流与公开白名单（真实回环端口 + 临时 DATA_DIR）。
@@ -78,7 +77,7 @@ before(async () => {
 
 after(async () => {
   await app.close();
-  authService.dispose();
+  if (authService.dispose) authService.dispose();
   fixture.cleanup();
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
@@ -105,8 +104,10 @@ async function injectLogin(remoteAddress: string, password: string) {
   });
 }
 
-function payloadOf(response: PlainResponse) {
-  return response.text ?? response.payload;
+function payloadOf(response: PlainResponse): string {
+  const payload = response.text ?? response.payload;
+  if (payload === undefined) throw new Error('响应缺少 payload');
+  return payload;
 }
 
 function errorCode(response: PlainResponse) {
@@ -154,7 +155,7 @@ test('setup 校验失败 422 validation_failed，fieldErrors 指向 body', async
   );
 });
 
-let sessionCookie: string = null;
+let sessionCookie = '';
 
 test('setup 成功 201 + Cookie；重复 setup 409 already_initialized', async () => {
   const res = await send('/api/v1/auth/setup', {
@@ -171,6 +172,7 @@ test('setup 成功 201 + Cookie；重复 setup 409 already_initialized', async (
   assert.match(cookie.raw, /SameSite=Lax/);
   assert.match(cookie.raw, /Path=\//);
   const maxAge = /Max-Age=(\d+)/.exec(cookie.raw);
+  assert.ok(maxAge);
   assert.ok(Number(maxAge[1]) > 0);
   assert.doesNotMatch(cookie.raw, /Domain=/);
   assert.doesNotMatch(cookie.raw, /Secure/);
@@ -215,6 +217,7 @@ test('logout 204 + 清 Cookie 且幂等', async () => {
   assert.equal(first.status, 204);
   assert.equal(first.text, '');
   const cleared = readCookie(first.headers['set-cookie']);
+  assert.ok(cleared);
   assert.match(cleared.raw, /Max-Age=0/);
   const me = await send('/api/v1/auth/me', { headers: { cookie: cookieHeader(sessionCookie) } });
   assert.equal(me.json().data.authenticated, false);
@@ -282,7 +285,13 @@ test('未认证大 body 先 401，不是 413/422', async () => {
         response.on('data', (chunk) => {
           payload += chunk;
         });
-        response.on('end', () => resolve({ status: response.statusCode, payload }));
+        response.on('end', () => {
+          if (response.statusCode === undefined) {
+            reject(new Error('回环 HTTP 响应缺少 statusCode'));
+            return;
+          }
+          resolve({ status: response.statusCode, payload });
+        });
       },
     );
     outgoing.on('error', reject);
@@ -301,14 +310,18 @@ test('可信代理 HTTPS 时 Cookie 带 Secure，不可信时不带', async () =
       headers: { ...jsonBody(), 'x-forwarded-proto': 'https' },
       body: setupBody(),
     });
-    assert.doesNotMatch(readCookie(plain.headers['set-cookie']).raw, /Secure/);
+    const plainCookie = readCookie(plain.headers['set-cookie']);
+    assert.ok(plainCookie);
+    assert.doesNotMatch(plainCookie.raw, /Secure/);
     process.env.TRUST_PROXY = '127.0.0.1';
     const secure = await send('/api/v1/auth/login', {
       method: 'POST',
       headers: { ...jsonBody(), 'x-forwarded-proto': 'https' },
       body: setupBody(),
     });
-    assert.match(readCookie(secure.headers['set-cookie']).raw, /Secure/);
+    const secureCookie = readCookie(secure.headers['set-cookie']);
+    assert.ok(secureCookie);
+    assert.match(secureCookie.raw, /Secure/);
   } finally {
     if (previous === undefined) delete process.env.TRUST_PROXY;
     else process.env.TRUST_PROXY = previous;
@@ -328,7 +341,9 @@ test('配置了合法 COOKIE_DOMAIN 时 Cookie 带 Domain', async () => {
       payload: setupBody(),
     });
     assert.equal(res.statusCode, 200);
-    assert.match(readCookie(res.headers['set-cookie']).raw, /Domain=\.example\.test/);
+    const domainCookie = readCookie(res.headers['set-cookie']);
+    assert.ok(domainCookie);
+    assert.match(domainCookie.raw, /Domain=\.example\.test/);
   } finally {
     await stubApp.close();
   }
@@ -413,7 +428,7 @@ test('登录限流先于 body 解析：锁定后带 8MiB Content-Length 直接 4
         headers: { 'content-type': 'application/json', 'content-length': String(total) },
         agent: false,
       },
-      (response: RawResponse) => {
+      (response: http.IncomingMessage) => {
         let payload = '';
         response.setEncoding('utf8');
         response.on('data', (chunk) => {
@@ -421,9 +436,13 @@ test('登录限流先于 body 解析：锁定后带 8MiB Content-Length 直接 4
         });
         response.on('end', () => {
           clearTimeout(timer);
+          if (response.statusCode === undefined) {
+            reject(new Error('回环 HTTP 响应缺少 statusCode'));
+            return;
+          }
           resolve({
             status: response.statusCode,
-            headers: response.headers,
+            headers: response.headers as Record<string, string>,
             payload,
           });
         });

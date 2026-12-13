@@ -44,13 +44,13 @@ test('重启后会话仍有效：同一 DATA_DIR 重建 app，旧 Cookie 继续�
   assert.ok(hash, '登录后必须写 auth_sessions');
   assert.match(hash, /^[0-9a-f]{64}$/);
   assert.ok(!cookie.includes(hash), '数据库不得保存明文 token');
-  await app1.close();
+  await app1.close?.();
   first.db.close();
 
   const second = initDb({ dataDir: dir });
   t.after(() => second.db.close());
   const app2 = (await buildApp({ db: second.db, dataDir: dir })) as InjectedApp;
-  t.after(() => app2.close());
+  t.after(() => app2.close?.());
   const me = await app2.inject({
     method: 'GET',
     url: '/api/v1/auth/me',
@@ -86,30 +86,32 @@ test('createDbSessions：滑动续期节流、过期清理与 destroyAll', () =>
   });
   const token = store.create();
   assert.equal(token, 'fixture-session-token');
-  const firstSeen = db.prepare('SELECT last_seen_at FROM auth_sessions').get().last_seen_at;
+  const firstSeenRow = db.prepare('SELECT last_seen_at FROM auth_sessions').get();
+  assert.ok(firstSeenRow);
+  const firstSeen = firstSeenRow.last_seen_at;
 
   nowMs += 30_000;
   assert.ok(store.get(token), '未过期会话应命中');
-  assert.equal(
-    db.prepare('SELECT last_seen_at FROM auth_sessions').get().last_seen_at,
-    firstSeen,
-    '60 秒内不得重复写 last_seen_at',
-  );
+  const unchangedRow = db.prepare('SELECT last_seen_at FROM auth_sessions').get();
+  assert.ok(unchangedRow);
+  assert.equal(unchangedRow.last_seen_at, firstSeen, '60 秒内不得重复写 last_seen_at');
   nowMs += 40_000;
   store.get(token);
-  assert.notEqual(
-    db.prepare('SELECT last_seen_at FROM auth_sessions').get().last_seen_at,
-    firstSeen,
-    '超过 60 秒应滑动续期',
-  );
+  const renewedRow = db.prepare('SELECT last_seen_at FROM auth_sessions').get();
+  assert.ok(renewedRow);
+  assert.notEqual(renewedRow.last_seen_at, firstSeen, '超过 60 秒应滑动续期');
 
   nowMs += 8 * 24 * 3600 * 1000;
   assert.equal(store.get(token), null, '过期会话必须拒绝');
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get().n, 0);
+  const expiredRow = db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get();
+  assert.ok(expiredRow);
+  assert.equal(expiredRow.n, 0);
 
   store.create();
   store.destroyAll();
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get().n, 0);
+  const destroyedRow = db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get();
+  assert.ok(destroyedRow);
+  assert.equal(destroyedRow.n, 0);
   db.close();
 });
 
@@ -119,7 +121,7 @@ test('会话 Cookie 常量与登录响应保持一致', async (t) => {
   const { db } = initDb({ dataDir: dir });
   t.after(() => db.close());
   const app = (await buildApp({ db, dataDir: dir })) as InjectedApp;
-  t.after(() => app.close());
+  t.after(() => app.close?.());
   const res = await app.inject({
     method: 'POST',
     url: '/api/v1/auth/setup',
@@ -128,5 +130,7 @@ test('会话 Cookie 常量与登录响应保持一致', async (t) => {
   });
   assert.equal(res.statusCode, 201);
   assert.match(sessionCookie(res), /^cd_session=/);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get().n, 1);
+  const sessionCount = db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get();
+  assert.ok(sessionCount);
+  assert.equal(sessionCount.n, 1);
 });

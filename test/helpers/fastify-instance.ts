@@ -52,7 +52,7 @@ export async function startTestApp(
     app,
     port,
     async close(): Promise<void> {
-      await app.close();
+      await app.close?.();
     },
   };
 }
@@ -120,7 +120,7 @@ export function request(port: number, options: RequestOptions = {}): Promise<Htt
           clearTimeout(timer);
           const raw = Buffer.concat(chunks);
           resolve({
-            status: res.statusCode,
+            status: res.statusCode ?? 0,
             // 边界：Node 的 IncomingHttpHeaders 允许数组值；测试契约按单值字符串读取。
             headers: res.headers as Record<string, string>,
             raw,
@@ -153,7 +153,9 @@ export function readCookie(
 ): CookieInfo | null {
   const list: string[] = Array.isArray(setCookieHeader)
     ? setCookieHeader
-    : [setCookieHeader].filter(Boolean);
+    : setCookieHeader === undefined
+      ? []
+      : [setCookieHeader];
   for (const item of list) {
     const [pair] = item.split(';');
     const index = pair.indexOf('=');

@@ -78,6 +78,24 @@ function channelRow(db: Db, id: number) {
     ChannelRow | undefined;
 }
 
+function requireKey(context: Context): Buffer {
+  const key = context.key;
+  if (key === null) throw new Error('B3b 临时实例缺少 secret.key');
+  return key;
+}
+
+function requireChannelRow(db: Db, id: number): ChannelRow {
+  const row = channelRow(db, id);
+  if (row === undefined) throw new Error('通知渠道行不存在');
+  return row;
+}
+
+function decryptOrThrow(key: Buffer, payload: string): string {
+  const plain = decryptCiphertext(key, payload);
+  if (plain === null) throw new Error('通知渠道密文解密失败');
+  return plain;
+}
+
 async function withStub(options: StubOptions = {}) {
   const calls: ChannelCall[] = [];
   const stub = async (channel: unknown, payload: unknown) => {
@@ -91,9 +109,9 @@ async function withStub(options: StubOptions = {}) {
 test('N1 列表：掩码/无 config/旧类型不可用；未登录 401；no-store', async (t) => {
   const context = await withStub();
   t.after(() => closeB3b(context));
-  const { db, key } = context;
-  const webhook = seedChannel(db, key, { name: 'Hook Webhook' });
-  seedChannel(db, key, {
+  const { db } = context;
+  const webhook = seedChannel(db, requireKey(context), { name: 'Hook Webhook' });
+  seedChannel(db, requireKey(context), {
     name: 'Hook Legacy',
     type: 'slack',
     config: { type: 'slack', url: 'https://legacy.example.test/hook' },
@@ -154,7 +172,7 @@ async function assertChannelLimit(context: Context, db: Db) {
 test('N2 创建：201+Location/密文可解/409 上限与重名/422 严格类型', async (t) => {
   const context = await withStub();
   t.after(() => closeB3b(context));
-  const { db, key } = context;
+  const { db } = context;
   const created = await context.request('POST', '/api/v1/notification-channels', {
     body: {
       name: 'Hook A',
@@ -170,11 +188,13 @@ test('N2 创建：201+Location/密文可解/409 上限与重名/422 严格类型
   const payload = json(created);
   assertNoSecrets(payload);
   assert.equal(payload.data.channel.hasSecret, true);
-  const row = channelRow(db, payload.data.channel.id);
+  const row = requireChannelRow(db, payload.data.channel.id);
   assert.ok(row.config_encrypted.startsWith('v1.'));
   assert.ok(!row.config_encrypted.includes(SENTINELS.notificationHeader));
   assert.ok(
-    decryptCiphertext(key, row.config_encrypted).includes(SENTINELS.notificationHeader),
+    decryptOrThrow(requireKey(context), row.config_encrypted).includes(
+      SENTINELS.notificationHeader,
+    ),
     '密文必须可用本库 key 解密',
   );
 
@@ -198,15 +218,17 @@ test('N2 创建：201+Location/密文可解/409 上限与重名/422 严格类型
 test('N3 局部更新：secret 留空保留/clear* 清除/换类型停用/404/409', async (t) => {
   const context = await withStub();
   t.after(() => closeB3b(context));
-  const { db, key } = context;
-  const { id } = seedChannel(db, key, { name: 'Hook Update' });
+  const { db } = context;
+  const { id } = seedChannel(db, requireKey(context), { name: 'Hook Update' });
 
   const renamed = await context.request('PUT', `/api/v1/notification-channels/${id}`, {
     body: { name: 'Hook Update 2' },
   });
   assert.equal(renamed.statusCode, 200, renamed.payload);
   assert.equal(json(renamed).data.channel.hasSecret, true, '留空 secret 必须保留');
-  const kept = JSON.parse(decryptCiphertext(key, channelRow(db, id).config_encrypted));
+  const kept = JSON.parse(
+    decryptOrThrow(requireKey(context), requireChannelRow(db, id).config_encrypted),
+  );
   assert.equal(kept.headerValue, SENTINELS.notificationHeader);
 
   const cleared = await context.request('PUT', `/api/v1/notification-channels/${id}`, {
@@ -214,7 +236,9 @@ test('N3 局部更新：secret 留空保留/clear* 清除/换类型停用/404/40
   });
   assert.equal(cleared.statusCode, 200, cleared.payload);
   assert.equal(json(cleared).data.channel.hasSecret, false);
-  const clearedConfig = JSON.parse(decryptCiphertext(key, channelRow(db, id).config_encrypted));
+  const clearedConfig = JSON.parse(
+    decryptOrThrow(requireKey(context), requireChannelRow(db, id).config_encrypted),
+  );
   assert.equal(clearedConfig.headerValue, '');
 
   const converted = await context.request('PUT', `/api/v1/notification-channels/${id}`, {
@@ -229,14 +253,14 @@ test('N3 局部更新：secret 留空保留/clear* 清除/换类型停用/404/40
   assert.equal(converted.statusCode, 200, converted.payload);
   assert.equal(json(converted).data.channel.type, 'email');
   assert.equal(json(converted).data.channel.enabled, false, '换类型默认停用');
-  assert.equal(channelRow(db, id).enabled, 0);
+  assert.equal(requireChannelRow(db, id).enabled, 0);
 
   const missing = await context.request('PUT', '/api/v1/notification-channels/9999', {
     body: { name: 'Nope' },
   });
   assert.equal(missing.statusCode, 404);
 
-  const { id: otherId } = seedChannel(db, key, { name: 'Hook Other' });
+  const { id: otherId } = seedChannel(db, requireKey(context), { name: 'Hook Other' });
   const duplicate = await context.request('PUT', `/api/v1/notification-channels/${otherId}`, {
     body: { name: 'Hook Update 2' },
   });
@@ -246,8 +270,8 @@ test('N3 局部更新：secret 留空保留/clear* 清除/换类型停用/404/40
 test('N4/N5 删除保留投递；启停严格布尔与旧类型 409', async (t) => {
   const context = await withStub();
   t.after(() => closeB3b(context));
-  const { db, key } = context;
-  const { id } = seedChannel(db, key, { name: 'Hook Delete' });
+  const { db } = context;
+  const { id } = seedChannel(db, requireKey(context), { name: 'Hook Delete' });
   seedDelivery(db, { channelId: id, channelName: 'Hook Delete' });
 
   const loose = await context.request('PUT', `/api/v1/notification-channels/${id}/enabled`, {
@@ -259,9 +283,9 @@ test('N4/N5 删除保留投递；启停严格布尔与旧类型 409', async (t) 
   });
   assert.equal(disabled.statusCode, 200);
   assert.equal(json(disabled).data.channel.enabled, false);
-  assert.equal(channelRow(db, id).enabled, 0);
+  assert.equal(requireChannelRow(db, id).enabled, 0);
 
-  const legacy = seedChannel(db, key, {
+  const legacy = seedChannel(db, requireKey(context), {
     name: 'Hook Legacy Enable',
     type: 'slack',
     config: { type: 'slack', url: 'https://legacy.example.test/hook' },
@@ -286,8 +310,8 @@ test('N6/N7 测试：注入 stub 1 次、0 真实外发、失败仍 200、429 �
   let now = 1_000_000;
   const context = await withStub({ app: { rateLimitNow: () => now } });
   t.after(() => closeB3b(context));
-  const { db, key, calls } = context;
-  const { id } = seedChannel(db, key, { name: 'Hook Test' });
+  const { db, calls } = context;
+  const { id } = seedChannel(db, requireKey(context), { name: 'Hook Test' });
   const poison = poisonFetch();
   t.after(() => poison.restore());
 
@@ -297,7 +321,7 @@ test('N6/N7 测试：注入 stub 1 次、0 真实外发、失败仍 200、429 �
   assert.equal(calls.length, 1);
   assert.equal(poison.calls.length, 0);
   assert.equal(tableCount(db, 'notification_deliveries'), 1);
-  assert.ok(channelRow(db, id).last_test_at);
+  assert.ok(requireChannelRow(db, id).last_test_at);
 
   const draft = await context.request('POST', '/api/v1/notification-channels/actions/test', {
     body: {
@@ -344,8 +368,8 @@ test('失败投递：200 {ok:false}、delivery failed、reason 脱敏', async (t
     }),
   });
   t.after(() => closeB3b(context));
-  const { db, key, calls } = context;
-  const { id } = seedChannel(db, key, { name: 'Hook Fail' });
+  const { db, calls } = context;
+  const { id } = seedChannel(db, requireKey(context), { name: 'Hook Fail' });
   const res = await context.request('POST', `/api/v1/notification-channels/${id}/actions/test`);
   assert.equal(res.statusCode, 200);
   const body = json(res);
@@ -356,6 +380,7 @@ test('失败投递：200 {ok:false}、delivery failed、reason 脱敏', async (t
   const delivery = db
     .prepare('SELECT * FROM notification_deliveries ORDER BY id DESC LIMIT 1')
     .get();
+  assert.ok(delivery);
   assert.equal(delivery.result, 'failed');
   assert.ok(!String(delivery.reason).includes('secret.example.test'));
 });
@@ -363,8 +388,8 @@ test('失败投递：200 {ok:false}、delivery failed、reason 脱敏', async (t
 test('N8 投递分页：默认 50、meta.retentionDays、limit 422、空 totalPages=1、删除渠道保留快照名', async (t) => {
   const context = await withStub();
   t.after(() => closeB3b(context));
-  const { db, key } = context;
-  seedChannel(db, key, { name: 'Hook Deliveries' });
+  const { db } = context;
+  seedChannel(db, requireKey(context), { name: 'Hook Deliveries' });
   const nowIso = new Date().toISOString();
   for (let index = 0; index < 55; index += 1) {
     seedDelivery(db, { created_at: nowIso, channelName: `Snapshot ${index}` });
@@ -389,7 +414,7 @@ test('N8 投递分页：默认 50、meta.retentionDays、limit 422、空 totalPa
   assert.equal(limit.statusCode, 422);
   assert.equal(json(limit).error.code, 'unknown_query_parameter');
 
-  const { id } = seedChannel(db, key, { name: 'Hook Gone' });
+  const { id } = seedChannel(db, requireKey(context), { name: 'Hook Gone' });
   seedDelivery(db, { created_at: nowIso, channelId: id, channelName: 'Gone Snapshot' });
   await context.request('DELETE', `/api/v1/notification-channels/${id}`);
   const afterDelete = await context.request('GET', '/api/v1/notification-deliveries?pageSize=200');
@@ -410,8 +435,8 @@ test('N8 投递分页：默认 50、meta.retentionDays、limit 422、空 totalPa
 test('旧 PATCH 方法 405 + Allow；无 PATCH 契约', async (t) => {
   const context = await withStub();
   t.after(() => closeB3b(context));
-  const { db, key } = context;
-  const { id } = seedChannel(db, key, { name: 'Hook Patch' });
+  const { db } = context;
+  const { id } = seedChannel(db, requireKey(context), { name: 'Hook Patch' });
   const patched = await context.request('PATCH', `/api/v1/notification-channels/${id}/enabled`, {
     body: { enabled: true },
   });

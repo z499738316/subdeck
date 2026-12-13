@@ -79,10 +79,16 @@ function assertHtml404(response: RawResponse, expectedBody?: Buffer): void {
   if (expectedBody) assert.deepEqual(response.raw, expectedBody);
 }
 
+// 批次 10j：B4 上下文默认生成 secret.key；缺失即失败（与直接解引用等价的显式守卫）。
+function requireKey(context: Awaited<ReturnType<typeof createB4App>>): Buffer {
+  assert.ok(context.key, 'secret.key 未生成');
+  return context.key;
+}
+
 async function setup(t: TestContext, extra: Record<string, unknown> = {}) {
   const context = await createB4App(extra);
   t.after(() => closeB4(context));
-  seedStatusPage(context.db, context.key, {
+  seedStatusPage(context.db, requireKey(context), {
     enabled: true,
     tokenRequired: false,
     slug: FIXTURE_SLUG,
@@ -209,6 +215,7 @@ test('状态页 URL 解析兜底也带全局安全头（C3）', async () => {
   assert.equal(captured.headers['x-request-id'], 'fallback-request-id');
   assert.equal(captured.headers['Cache-Control'], 'no-store');
   assert.ok(captured.headers['Permissions-Policy']);
+  assert.ok(captured.body, '缺少兜底响应正文');
   assert.equal(String(captured.headers['Content-Length']), String(captured.body.length));
   assert.ok(captured.body.toString('utf8').includes('页面不存在'));
 });
@@ -222,7 +229,7 @@ test('外部路由未预期异常：纯文本 500 + 安全头，不返回 3.0 JS
     },
   });
   t.after(() => closeB4(context));
-  seedStatusPage(context.db, context.key, {
+  seedStatusPage(context.db, requireKey(context), {
     enabled: true,
     tokenRequired: false,
     slug: FIXTURE_SLUG,

@@ -31,8 +31,8 @@ interface SubstoreStubState {
   collections: SubstoreRecord[];
   requests: SubstoreRequestEntry[];
   behavior: SubstoreBehavior | null;
-  downloadBody: string;
-  downloadBodies: Record<string, string>;
+  downloadBody?: string;
+  downloadBodies?: Record<string, string>;
 }
 
 function sendJson(res: http.ServerResponse, status: number, data: unknown) {
@@ -91,7 +91,7 @@ function delay(ms: number): Promise<void> {
 async function applyBehavior(behavior: SubstoreBehavior | null, res: http.ServerResponse) {
   if (!behavior) return false;
   if (behavior.kind === 'delay') {
-    await delay(behavior.delayMs);
+    await delay(behavior.delayMs ?? 0);
     return false;
   }
   if (behavior.kind === 'http-error') {
@@ -135,6 +135,10 @@ async function handleSubscriptions(
     return true;
   }
   if (method === 'POST' && pathname === '/api/subs') {
+    if (body === null) {
+      sendJson(res, 400, { status: 'failed', error: { message: 'missing body' } });
+      return true;
+    }
     state.subscriptions.push(body);
     sendJson(res, 200, { status: 'success', data: body });
     return true;
@@ -176,6 +180,10 @@ function handleCollections(
     return true;
   }
   if (method === 'POST' && pathname === '/api/collections') {
+    if (body === null) {
+      sendJson(res, 400, { status: 'failed', error: { message: 'missing body' } });
+      return true;
+    }
     if (!state.collections.some((entry) => entry.name === body.name)) {
       state.collections.push(body);
     }
@@ -228,7 +236,7 @@ function handleDownload(
 function createStubRequestHandler(state: SubstoreStubState) {
   return async (req: http.IncomingMessage, res: http.ServerResponse) => {
     try {
-      const url = new URL(req.url, 'http://127.0.0.1');
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1');
       const pathname = decodeURIComponent(url.pathname);
       let body: SubstoreRecord | null = null;
       if (req.method === 'POST' || req.method === 'PATCH' || req.method === 'PUT') {
@@ -243,7 +251,10 @@ function createStubRequestHandler(state: SubstoreStubState) {
       if (handleDownload(req, res, pathname, url, state)) return;
       sendJson(res, 404, { status: 'failed', error: { message: `unhandled ${pathname}` } });
     } catch (err) {
-      sendJson(res, 500, { status: 'failed', error: { message: err.message } });
+      sendJson(res, 500, {
+        status: 'failed',
+        error: { message: err instanceof Error ? err.message : undefined },
+      });
     }
   };
 }

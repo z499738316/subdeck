@@ -44,11 +44,21 @@ let instance: InstanceWithRequest | null = null;
 let db: Database | null = null;
 const createdResourceIds = [];
 
+function requireInstance(): InstanceWithRequest {
+  if (instance === null) throw new Error('instance 尚未初始化');
+  return instance;
+}
+
+function requireDb(): Database {
+  if (db === null) throw new Error('db 尚未初始化');
+  return db;
+}
+
 async function publicRequest(
   pathname: string,
   { method = 'GET', headers = {} }: PublicGetOptions = {},
 ) {
-  const response = await instance.request(pathname, { method, auth: false, headers });
+  const response = await requireInstance().request(pathname, { method, auth: false, headers });
   return response;
 }
 
@@ -76,22 +86,26 @@ function expectPublicOk(response: HttpResult, contentTypePart: string, label: st
   return response;
 }
 
-async function createResource(body: Record<string, unknown>) {
-  const result = await instance.request('/api/v1/resources', { method: 'POST', body });
+async function createResource(body: Record<string, unknown>): Promise<Resource> {
+  const result = await requireInstance().request('/api/v1/resources', { method: 'POST', body });
   assert.equal(result.status, 201, result.text);
-  createdResourceIds.push(result.body.data.resource.id);
-  return result.body.data.resource;
+  const resource = result.body.data.resource;
+  if (resource === undefined) throw new Error('资源创建响应缺少 resource');
+  createdResourceIds.push(resource.id);
+  return resource;
 }
 
-async function createAggregate(body: Record<string, unknown>) {
-  const result = await instance.request('/api/v1/aggregates', { method: 'POST', body });
+async function createAggregate(body: Record<string, unknown>): Promise<Aggregate> {
+  const result = await requireInstance().request('/api/v1/aggregates', { method: 'POST', body });
   assert.equal(result.status, 201, result.text);
-  return result.body.data.aggregate;
+  const aggregate = result.body.data.aggregate;
+  if (aggregate === undefined) throw new Error('聚合创建响应缺少 aggregate');
+  return aggregate;
 }
 
 function insertRawResource({ slug, name, kind, content, enabled = 1 }: InsertRawOptions) {
   const now = new Date().toISOString();
-  const result = db
+  const result = requireDb()
     .prepare(
       `INSERT INTO resources
         (slug, name, kind, behavior, format, interval, description, content,
@@ -121,8 +135,8 @@ const OPML_B = JSON.stringify({
 
 test.before(async () => {
   instance = (await startSyntheticInstance({ preload: false })) as InstanceWithRequest;
-  await instance.login();
-  db = new Database(instance.dbPath);
+  await requireInstance().login();
+  db = new Database(requireInstance().dbPath);
   db.exec('PRAGMA busy_timeout = 5000');
   db.exec('PRAGMA journal_mode = WAL');
 });
@@ -181,6 +195,7 @@ test('OPML 多资源：按选择顺序合并、xmlUrl 首次去重、title 仍�
   );
   assert.ok(response.text.includes('<title>文件聚合 OPML 合并</title>'));
   const occurrences = response.text.match(/xmlUrl="https:\/\/b\.example\/feed\.xml\?a=1&amp;b=2"/g);
+  assert.ok(occurrences);
   assert.equal(occurrences.length, 1, '重复 xmlUrl 只保留首次出现');
   assert.ok(response.text.includes('title="Feed B 重复"'));
   assert.ok(!response.text.includes('title="Feed B"'));
@@ -384,8 +399,8 @@ test('停用/缺失成员跳过并 partial；全部不可用 502', async () => {
     kind: 'file',
     config: { format: 'raw', resourceIds: [enabled.id] },
   });
-  const detail = await instance.request(`/api/v1/resources/${enabled.id}`);
-  const deleted = await instance.request(`/api/v1/resources/${enabled.id}`, {
+  const detail = await requireInstance().request(`/api/v1/resources/${enabled.id}`);
+  const deleted = await requireInstance().request(`/api/v1/resources/${enabled.id}`, {
     method: 'DELETE',
     headers: { 'if-match': detail.headers.etag },
   });
@@ -504,8 +519,8 @@ test('访问密钥：query / X-Access-Token / X-Token；错误缺失 404，停�
   assert.equal(viaXToken.status, 200);
 
   // 停用聚合 → 404，即使 token 正确。
-  const detail = await instance.request(`/api/v1/aggregates/${aggregate.id}`);
-  const disabled = await instance.request(`/api/v1/aggregates/${aggregate.id}/enabled`, {
+  const detail = await requireInstance().request(`/api/v1/aggregates/${aggregate.id}`);
+  const disabled = await requireInstance().request(`/api/v1/aggregates/${aggregate.id}/enabled`, {
     method: 'PUT',
     headers: { 'if-match': detail.headers.etag },
     body: { enabled: false },

@@ -213,10 +213,12 @@ function ehloLines(ctx: SmtpStubContext): string[] {
 function upgradeToTls(ctx: SmtpStubContext): string {
   const plain = ctx.current;
   send(ctx, 220, ['Ready to start TLS']);
-  plain.removeListener('data', ctx.onData);
+  if (ctx.onData) plain.removeListener('data', ctx.onData);
   ctx.upgraded = true;
   ctx.session.tls = true;
-  const secure = new tls.TLSSocket(plain, { isServer: true, secureContext: ctx.secureContext });
+  const secureContext = ctx.secureContext;
+  if (!secureContext) throw new Error('STARTTLS 需要 tls 证书');
+  const secure = new tls.TLSSocket(plain, { isServer: true, secureContext });
   secure.on('secure', () => {
     ctx.session.servername = secure.servername || '';
   });
@@ -402,6 +404,17 @@ function closeStub(
   });
 }
 
+/** SNI 回调：仅测试进程内按会话记录 servername 并复用同一测试证书。 */
+function sniCallback(
+  sni: string[],
+  tlsOptions: SmtpTlsOptions,
+): (name: string, callback: (err: Error | null, context: tls.SecureContext) => void) => void {
+  return (name, callback) => {
+    sni.push(name);
+    callback(null, tls.createSecureContext({ key: tlsOptions.key, cert: tlsOptions.cert }));
+  };
+}
+
 export async function startSmtpStub(options: SmtpStubOptions = {}): Promise<{
   port: number;
   sessions: SmtpSession[];
@@ -436,14 +449,12 @@ export async function startSmtpStub(options: SmtpStubOptions = {}): Promise<{
   let server: net.Server;
   if (options.secure) {
     if (!options.tls) throw new Error('startSmtpStub: secure 需要 tls {key, cert}');
+    const tlsOptions = options.tls;
     server = tls.createServer(
       {
-        key: options.tls.key,
-        cert: options.tls.cert,
-        SNICallback: (name, callback) => {
-          sni.push(name);
-          callback(null, tls.createSecureContext({ key: options.tls.key, cert: options.tls.cert }));
-        },
+        key: tlsOptions.key,
+        cert: tlsOptions.cert,
+        SNICallback: sniCallback(sni, tlsOptions),
       },
       (socket) => handleConnection(socket, true),
     );

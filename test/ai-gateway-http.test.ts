@@ -33,8 +33,8 @@ interface MockRequestBody {
 }
 
 interface RecordedRequest {
-  method?: string;
-  url?: string;
+  method: string;
+  url: string;
   headers: http.IncomingHttpHeaders;
   body: RequestBody;
 }
@@ -83,6 +83,12 @@ let base = '';
 let cookie = '';
 let serverLog = '';
 const requests: RecordedRequest[] = [];
+
+function lastRequest(): RecordedRequest {
+  const entry = requests.at(-1);
+  assert.ok(entry);
+  return entry;
+}
 let upstreamMode = 'ok';
 // 常规策略（normal）专用资源/聚合金句：避免与既有测试的 slug、路径互相影响。
 const normal: {
@@ -118,10 +124,12 @@ function listen(server: http.Server) {
 }
 
 async function waitForServer(timeoutMs = 30_000) {
+  const running = child;
+  assert.ok(running);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
+    if (running.exitCode !== null) {
+      throw new Error(`临时服务提前退出（${running.exitCode}）：\n${serverLog}`);
     }
     try {
       const response = await fetch(`${base}/api/v1/auth/me`);
@@ -157,6 +165,7 @@ async function api(pathname: string, { method = 'GET', body, headers = {} }: Api
 async function updateResource(id: string, patch: RequestBody) {
   const current = await api(`/api/v1/resources/${id}`);
   const etag = current.response.headers.get('etag');
+  assert.ok(etag);
   return api(`/api/v1/resources/${id}`, {
     method: 'PUT',
     headers: { 'if-match': etag },
@@ -200,6 +209,8 @@ function handleMockEnd(req: http.IncomingMessage, res: http.ServerResponse, raw:
   } catch {
     body = raw;
   }
+  assert.ok(req.url);
+  assert.ok(req.method);
   requests.push({ method: req.method, url: req.url, headers: req.headers, body });
   if (req.url.startsWith('/normal/')) {
     handleMockNormal(req, res);
@@ -226,6 +237,7 @@ function handleMockEnd(req: http.IncomingMessage, res: http.ServerResponse, raw:
 }
 
 function handleMockNormal(req: http.IncomingMessage, res: http.ServerResponse) {
+  assert.ok(req.url);
   const rest = req.url.slice('/normal/'.length);
   const [tag] = rest.split('/');
   if (rest.endsWith('/v1/messages/count_tokens')) {
@@ -1112,6 +1124,8 @@ async function startHttpGateway() {
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
+  assert.ok(child.stdout);
+  assert.ok(child.stderr);
   child.stdout.on('data', (chunk) => {
     serverLog += chunk;
   });
@@ -1369,20 +1383,22 @@ test.before(async () => {
 });
 
 test.after(async () => {
-  if (child && child.exitCode === null) {
-    child.kill('SIGTERM');
+  const running = child;
+  if (running && running.exitCode === null) {
+    running.kill('SIGTERM');
     await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, 3000);
-      child.once('exit', () => {
+      running.once('exit', () => {
         clearTimeout(timer);
         resolve();
       });
     });
-    if (child.exitCode === null) child.kill('SIGKILL');
+    if (running.exitCode === null) running.kill('SIGKILL');
   }
-  if (mock) {
-    mock.close();
-    await new Promise((resolve) => mock.once('close', resolve));
+  const mockServer = mock;
+  if (mockServer) {
+    mockServer.close();
+    await new Promise((resolve) => mockServer.once('close', resolve));
   }
   try {
     fs.rmSync(dataDir, { recursive: true, force: true });
@@ -1555,8 +1571,8 @@ test('HTTP 网关：预算过小时补 disabled，显式设置保持原样', asy
   });
   assert.equal(message.response.status, 200, message.text);
   assert.equal(message.json.type, 'message');
-  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
-  assert.equal(requests.at(-1).headers['x-api-key'], UPSTREAM_KEY);
+  assert.deepEqual(lastRequest().body.thinking, { type: 'disabled' });
+  assert.equal(lastRequest().headers['x-api-key'], UPSTREAM_KEY);
 
   const explicit = { type: 'enabled', budget_tokens: 50 };
   const thinking = await gateway('/v1/messages', {
@@ -1565,7 +1581,7 @@ test('HTTP 网关：预算过小时补 disabled，显式设置保持原样', asy
     body: { ...baseMessage, thinking: explicit },
   });
   assert.equal(thinking.response.status, 200, thinking.text);
-  assert.deepEqual(requests.at(-1).body.thinking, explicit);
+  assert.deepEqual(lastRequest().body.thinking, explicit);
 });
 
 test('HTTP 网关：预算足够大时不注入 thinking，强制工具选择仍注入', async () => {
@@ -1579,7 +1595,7 @@ test('HTTP 网关：预算足够大时不注入 thinking，强制工具选择仍
     messages: [{ role: 'user', content: 'hello' }],
   });
   assert.equal(small.response.status, 200, small.text);
-  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
+  assert.deepEqual(lastRequest().body.thinking, { type: 'disabled' });
 
   // max_tokens 达到阈值 → 不注入，保留上游默认（客户端才能看到思考流）。
   const large = await post({
@@ -1588,7 +1604,7 @@ test('HTTP 网关：预算足够大时不注入 thinking，强制工具选择仍
     messages: [{ role: 'user', content: 'hello' }],
   });
   assert.equal(large.response.status, 200, large.text);
-  assert.equal(requests.at(-1).body.thinking, undefined);
+  assert.equal(lastRequest().body.thinking, undefined);
 
   // 预算够大但强制工具选择 → 仍然注入：在默认开思考的中转类上游上于强制工具调用前
   // 抑制思考、省预算与时延。对真 Anthropic 上游结果中性（官方语义：强制工具选择下
@@ -1600,7 +1616,7 @@ test('HTTP 网关：预算足够大时不注入 thinking，强制工具选择仍
     tool_choice: { type: 'any' },
   });
   assert.equal(forced.response.status, 200, forced.text);
-  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
+  assert.deepEqual(lastRequest().body.thinking, { type: 'disabled' });
 });
 
 test('HTTP 网关：上游拒绝 thinking.disabled 时去掉字段重试，system role 正常透传', async () => {
@@ -1654,10 +1670,10 @@ test('HTTP 网关：count_tokens 转发并去掉生成参数，非法返回值�
   });
   assert.equal(count.response.status, 200, count.text);
   assert.deepEqual(count.json, { input_tokens: 231 });
-  assert.equal(requests.at(-1).url, '/v1/messages/count_tokens');
-  assert.equal(requests.at(-1).body.max_tokens, undefined);
-  assert.equal(requests.at(-1).body.stream, undefined);
-  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
+  assert.equal(lastRequest().url, '/v1/messages/count_tokens');
+  assert.equal(lastRequest().body.max_tokens, undefined);
+  assert.equal(lastRequest().body.stream, undefined);
+  assert.deepEqual(lastRequest().body.thinking, { type: 'disabled' });
 
   upstreamMode = 'count-invalid';
   const fallback = await gateway('/v1/messages/count_tokens', {
@@ -2725,7 +2741,7 @@ async function runThinkingOverrideChecks(
   // 基线：不覆盖 → 预算足够大时不注入，保留上游默认推理。
   const before = await post(largeBody);
   assert.equal(before.response.status, 200, before.text);
-  assert.equal(requests.at(-1).body.thinking, undefined, '默认下大预算不该注入');
+  assert.equal(lastRequest().body.thinking, undefined, '默认下大预算不该注入');
 
   // always：大预算、客户端未显式提供 thinking 也注入 disabled。子进程是
   // AI_THINKING_MODE=off + 默认阈值 1024 起来的，4096 远高于阈值，所以这一步
@@ -2733,13 +2749,13 @@ async function runThinkingOverrideChecks(
   assert.equal((await putOverride('always')).aiThinkingOverride, 'always');
   const forced = await post(largeBody);
   assert.equal(forced.response.status, 200, forced.text);
-  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
+  assert.deepEqual(lastRequest().body.thinking, { type: 'disabled' });
 
   // never：小预算（100 < 1024）也不注入，覆盖优先级高于阈值。
   assert.equal((await putOverride('never')).aiThinkingOverride, 'never');
   const small = await post(smallBody);
   assert.equal(small.response.status, 200, small.text);
-  assert.equal(requests.at(-1).body.thinking, undefined, 'never 时小预算也不该注入');
+  assert.equal(lastRequest().body.thinking, undefined, 'never 时小预算也不该注入');
 
   // 白名单外的值由契约 422 拒绝，并且不能把已有设置写坏（仍是 never）。
   const bogus = await api('/api/v1/settings', {
@@ -2750,14 +2766,14 @@ async function runThinkingOverrideChecks(
   assert.equal(bogus.json.error.code, 'validation_failed');
   const afterBogus = await post(smallBody);
   assert.equal(afterBogus.response.status, 200, afterBogus.text);
-  assert.equal(requests.at(-1).body.thinking, undefined, '非法值不该改变生效中的策略');
+  assert.equal(lastRequest().body.thinking, undefined, '非法值不该改变生效中的策略');
 
   // 客户端显式意图优先于紧急覆盖：always 也不能覆盖 adaptive。
   assert.equal((await putOverride('always')).aiThinkingOverride, 'always');
   const explicit = { type: 'adaptive' };
   const passthrough = await post({ ...largeBody, thinking: explicit });
   assert.equal(passthrough.response.status, 200, passthrough.text);
-  assert.deepEqual(requests.at(-1).body.thinking, explicit, '客户端显式 thinking 不该被覆盖');
+  assert.deepEqual(lastRequest().body.thinking, explicit, '客户端显式 thinking 不该被覆盖');
 }
 
 test('HTTP 管理端：thinking 紧急覆盖可单独翻动，网关立即生效且无需重启', async () => {
@@ -2794,10 +2810,10 @@ test('HTTP 管理端：thinking 紧急覆盖可单独翻动，网关立即生效
   assert.equal((await putOverride('none')).aiThinkingOverride, 'none');
   const restoredSmall = await post(smallBody);
   assert.equal(restoredSmall.response.status, 200, restoredSmall.text);
-  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
+  assert.deepEqual(lastRequest().body.thinking, { type: 'disabled' });
   const restoredLarge = await post(largeBody);
   assert.equal(restoredLarge.response.status, 200, restoredLarge.text);
-  assert.equal(requests.at(-1).body.thinking, undefined);
+  assert.equal(lastRequest().body.thinking, undefined);
 });
 
 /*
@@ -2872,11 +2888,11 @@ async function runThinkingModeSwitchChecks(
   );
   const r = await post(smallBody);
   assert.equal(r.response.status, 200, r.text);
-  assert.equal(requests.at(-1).body.thinking, undefined, 'passthrough 下小预算不该注入');
+  assert.equal(lastRequest().body.thinking, undefined, 'passthrough 下小预算不该注入');
   // 模式翻回 off：小预算重新注入（证明可来回翻、立即生效、无需重启）。
   assert.equal((await putSettings({ aiThinkingMode: 'off' })).aiThinkingMode, 'off');
   await post(smallBody);
-  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
+  assert.deepEqual(lastRequest().body.thinking, { type: 'disabled' });
   // 白名单外的模式由契约 422 拒绝，且不写坏现有设置（仍是 off，小预算仍注入）。
   const badMode = await api('/api/v1/settings', {
     method: 'PUT',
@@ -2884,7 +2900,7 @@ async function runThinkingModeSwitchChecks(
   });
   assert.equal(badMode.response.status, 422, badMode.text);
   await post(smallBody);
-  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
+  assert.deepEqual(lastRequest().body.thinking, { type: 'disabled' });
   // 清空模式（回落 env=off），改测阈值。
   assert.equal((await putSettings({ aiThinkingMode: '' })).aiThinkingMode, '');
 }
@@ -2901,7 +2917,7 @@ async function runThinkingThresholdChecks(
     '999999',
   );
   await post(largeBody);
-  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' }, '大阈值下大预算应注入');
+  assert.deepEqual(lastRequest().body.thinking, { type: 'disabled' }, '大阈值下大预算应注入');
   // 非法阈值/超长数字串由契约 422 拒绝，不写坏现有设置（仍是 999999）。
   for (const value of ['abc', '99999999999999999999']) {
     const bad = await api('/api/v1/settings', {
@@ -2915,7 +2931,7 @@ async function runThinkingThresholdChecks(
   // 阈值 0：小预算也从不注入。
   assert.equal((await putSettings({ aiThinkingMinMaxTokens: '0' })).aiThinkingMinMaxTokens, '0');
   await post(smallBody);
-  assert.equal(requests.at(-1).body.thinking, undefined, '阈值 0 下小预算不该注入');
+  assert.equal(lastRequest().body.thinking, undefined, '阈值 0 下小预算不该注入');
   // 阈值 0 对 count_tokens 路径同样生效。
   const ct = await gateway('/v1/messages/count_tokens', {
     method: 'POST',
@@ -2923,7 +2939,7 @@ async function runThinkingThresholdChecks(
     body: largeBody,
   });
   assert.equal(ct.response.status, 200, ct.text);
-  assert.equal(requests.at(-1).body.thinking, undefined, '阈值 0 下 count_tokens 也不该注入');
+  assert.equal(lastRequest().body.thinking, undefined, '阈值 0 下 count_tokens 也不该注入');
   // 清空阈值，改测优先级链。
   assert.equal((await putSettings({ aiThinkingMinMaxTokens: '' })).aiThinkingMinMaxTokens, '');
 }
@@ -2941,16 +2957,16 @@ async function runThinkingModeChecksB(
   await putSettings({ aiThinkingMinMaxTokens: '999999' });
   await putSettings({ aiThinkingOverride: 'never' });
   await post(largeBody);
-  assert.equal(requests.at(-1).body.thinking, undefined, 'override=never 应压过 DB 阈值');
+  assert.equal(lastRequest().body.thinking, undefined, 'override=never 应压过 DB 阈值');
   await putSettings({ aiThinkingOverride: 'none' });
 
   // 每资源策略压过设置页阈值：阈值 999999（会令 auto 大预算注入）下 never 资源不注入。
   r = await post(largeBody, neverSlug);
   assert.equal(r.response.status, 200, r.text);
-  assert.equal(requests.at(-1).body.thinking, undefined, 'per-resource never 应压过 DB 阈值');
+  assert.equal(lastRequest().body.thinking, undefined, 'per-resource never 应压过 DB 阈值');
   // auto 资源在同样阈值下应注入，佐证上一步的差异来自 per-resource 策略。
   await post(largeBody);
-  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
+  assert.deepEqual(lastRequest().body.thinking, { type: 'disabled' });
   await putSettings({ aiThinkingMinMaxTokens: '' });
 
   // 每资源策略压过设置页模式：模式 passthrough（会令 auto 不注入）下 always 资源仍注入。
@@ -2958,13 +2974,13 @@ async function runThinkingModeChecksB(
   r = await post(largeBody, alwaysSlug);
   assert.equal(r.response.status, 200, r.text);
   assert.deepEqual(
-    requests.at(-1).body.thinking,
+    lastRequest().body.thinking,
     { type: 'disabled' },
     'per-resource always 应压过 DB passthrough',
   );
   // auto 资源在 passthrough 下不注入，佐证差异来自 per-resource 策略。
   await post(smallBody);
-  assert.equal(requests.at(-1).body.thinking, undefined);
+  assert.equal(lastRequest().body.thinking, undefined);
 }
 
 async function runThinkingModeSettingsTest() {
@@ -2998,9 +3014,9 @@ async function runThinkingModeSettingsTest() {
   assert.equal(initial.json.data.settings.aiThinkingMinMaxTokens, '');
   let r = await post(largeBody);
   assert.equal(r.response.status, 200, r.text);
-  assert.equal(requests.at(-1).body.thinking, undefined, '基线大预算不该注入');
+  assert.equal(lastRequest().body.thinking, undefined, '基线大预算不该注入');
   await post(smallBody);
-  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' }, '基线小预算应注入');
+  assert.deepEqual(lastRequest().body.thinking, { type: 'disabled' }, '基线小预算应注入');
   const { neverSlug, alwaysSlug } = await createThinkingModeResources();
   try {
     await runThinkingModeChecksA(post, putSettings, largeBody, smallBody);
@@ -3015,10 +3031,10 @@ async function runThinkingModeSettingsTest() {
   // 恢复现场：清空三个键后，基线阈值行为完全回来（小预算注入、大预算不注入）。
   r = await post(smallBody);
   assert.equal(r.response.status, 200, r.text);
-  assert.deepEqual(requests.at(-1).body.thinking, { type: 'disabled' });
+  assert.deepEqual(lastRequest().body.thinking, { type: 'disabled' });
   r = await post(largeBody);
   assert.equal(r.response.status, 200, r.text);
-  assert.equal(requests.at(-1).body.thinking, undefined);
+  assert.equal(lastRequest().body.thinking, undefined);
 }
 
 test('HTTP 管理端：thinking 模式/阈值可单独翻动，DB 压过 env，紧急覆盖与每资源策略仍压过它', async () => {
@@ -3215,6 +3231,7 @@ async function runAiLogUsageErrors(
   assert.ok(failed.response.status >= 500, failed.text);
   const failRow = await findAccessRow(messagesPath, (entry) => entry.detail?.error?.code === 500);
   assert.ok(failRow, '上游 500 应写入访问日志');
+  assert.ok(failRow.detail.error);
   assert.equal(failRow.detail.error.type, 'upstream_error');
   assert.equal(failRow.detail.error.status_code, failed.response.status);
   assertNoSecrets(failRow);
@@ -3532,7 +3549,7 @@ async function runXUsageNonStreamChecks() {
     },
   });
   assert.equal(plain.response.status, 200, plain.text);
-  assert.equal(requests.at(-1).body.stream_options, undefined, '非流式不该注入 stream_options');
+  assert.equal(lastRequest().body.stream_options, undefined, '非流式不该注入 stream_options');
 
   // ③ 对照组：OpenAI→OpenAI 透传是纯中继，客户端没要 include_usage 就不注入。
   upstreamMode = 'chat-sse-usage-penultimate';
@@ -3547,7 +3564,7 @@ async function runXUsageNonStreamChecks() {
     },
   });
   assert.equal(passthrough.response.status, 200, passthrough.text);
-  assert.equal(requests.at(-1).body.stream_options, undefined, '透传路径不该注入 include_usage');
+  assert.equal(lastRequest().body.stream_options, undefined, '透传路径不该注入 include_usage');
 }
 
 test('HTTP 网关：Anthropic→OpenAI 流式转换主动请求 usage，透传路径不注入', async () => {
@@ -3568,9 +3585,9 @@ test('HTTP 网关：Anthropic→OpenAI 流式转换主动请求 usage，透传�
     },
   });
   assert.equal(streamed.response.status, 200, streamed.text);
-  assert.equal(requests.at(-1).body.stream, true);
+  assert.equal(lastRequest().body.stream, true);
   assert.deepEqual(
-    requests.at(-1).body.stream_options,
+    lastRequest().body.stream_options,
     { include_usage: true },
     '转换路径流式应注入 include_usage',
   );
@@ -3702,6 +3719,7 @@ async function runObsHostileClientModelCheck(
     (entry) => entry.detail?.client_model === expectedClientModel,
   );
   assert.ok(ctrlRow, '含控制字符的超长 model 应写入截断后的 client_model');
+  assert.ok(ctrlRow.detail.client_model);
   assert.equal(ctrlRow.detail.client_model.length, 120, 'client_model 只按 120 截断');
   assert.equal(ctrlRow.model, 'mock-model', '列 model 不被客户端名称覆盖');
   assert.equal(ctrlRow.upstreamModel, 'mock-model', 'upstream_model 不被客户端名称覆盖');
@@ -3814,6 +3832,7 @@ async function runObsFailureChecks(
   );
   assert.ok(failRow, '上游 500 throw 路径应保留 client_model');
   assert.equal(failRow.detail.has_safeguards, true, 'throw 路径也应保留 has_safeguards');
+  assert.ok(failRow.detail.error);
   assert.equal(failRow.detail.error.type, 'upstream_error');
   assertNoSecrets(failRow);
 
@@ -3949,7 +3968,7 @@ test('HTTP 网关：/v1/responses 非流式直通并改写上游模型', async (
   assert.equal(result.response.status, 200, result.text);
   assert.equal(result.json.id, 'resp_mock');
   assert.equal(result.json.model, 'resp-upstream-model');
-  const upstream = requests.at(-1);
+  const upstream = lastRequest();
   assert.equal(upstream.url, '/v1/responses');
   assert.equal(upstream.headers.authorization, `Bearer ${UPSTREAM_KEY}`);
   assert.equal(upstream.body.model, 'resp-model');
@@ -3980,7 +3999,7 @@ test('HTTP 网关：/v1/responses/compact 只在配置该端点时可用', async
   });
   assert.equal(compact.response.status, 200, compact.text);
   assert.equal(compact.json.id, 'resp_compact_mock');
-  assert.equal(requests.at(-1).url, '/v1/responses/compact');
+  assert.equal(lastRequest().url, '/v1/responses/compact');
 
   const missing = await gateway('/v1/responses/compact', {
     method: 'POST',
@@ -4057,7 +4076,7 @@ test('HTTP 网关：代理共享密钥与客户端 XFF 不会转发给上游', a
   });
   assert.equal(result.response.status, 200, result.text);
   assert.equal(requests.length, before + 1);
-  const headers = requests.at(-1).headers;
+  const headers = lastRequest().headers;
   // 上游请求头按白名单构造，代理密钥和客户端 XFF 都不应透传。
   assert.equal(headers['x-subdeck-proxy-token'], undefined);
   assert.equal(headers['x-forwarded-for'], undefined);
@@ -4222,11 +4241,11 @@ async function runLegacyAuthReadCase(childDb: Database) {
   const fetched = await api(`/api/v1/resources/${readLegacyId}`);
   assert.equal(fetched.response.status, 200, fetched.text);
   assert.equal(fetched.json.data.ai.auth, 'auto');
-  assert.equal(
-    childDb.prepare('SELECT ai_auth FROM resources WHERE id = ?').get(readLegacyId).ai_auth,
-    'bearer',
-    '读取归一不应回写数据库',
-  );
+  const legacyAuthRow = childDb
+    .prepare('SELECT ai_auth FROM resources WHERE id = ?')
+    .get(readLegacyId);
+  assert.ok(legacyAuthRow);
+  assert.equal(legacyAuthRow.ai_auth, 'bearer', '读取归一不应回写数据库');
   return readLegacyId;
 }
 
@@ -4255,7 +4274,7 @@ async function runLegacyAuthGatewayCase(childDb: Database, readLegacyId: number)
     },
   });
   assert.equal(legacyCall.response.status, 200, legacyCall.text);
-  const legacyUpstream = requests.at(-1);
+  const legacyUpstream = lastRequest();
   assert.equal(legacyUpstream.headers['x-api-key'], UPSTREAM_KEY);
   assert.equal(legacyUpstream.headers.authorization, undefined);
   // 验证完旧行行为后恢复，便于最后检查“通过 API 保存的值”集合。
@@ -4318,7 +4337,7 @@ async function runNoneAuthGatewayCase(noneResourceId: number) {
     },
   });
   assert.equal(noneGateway.response.status, 200, noneGateway.text);
-  const noneUpstream = requests.at(-1);
+  const noneUpstream = lastRequest();
   assert.equal(noneUpstream.headers['x-api-key'], undefined);
   assert.equal(noneUpstream.headers.authorization, undefined);
   assert.equal(noneGateway.text.includes(UPSTREAM_KEY), false);

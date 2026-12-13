@@ -167,19 +167,25 @@ test('报行号并按行升序，行注释、块注释与 JSX 块注释都算', 
   );
 });
 
+function directiveMessage(directive: string, body: string): string {
+  const message = judgeDirective(directive, body);
+  assert.ok(message, `judgeDirective(${directive}, ${body}) 必须返回消息`);
+  return message;
+}
+
 test('judgeDirective 与扫描器同口径：多短横理由、成对引号、例外仅 next-line + 非空理由', () => {
-  assert.match(judgeDirective('eslint-disable', ' '), /未写规则名/);
-  assert.match(judgeDirective('eslint-disable-next-line', ' "no-console"'), /no-console/);
-  assert.match(judgeDirective('eslint-disable-next-line', ' no-console --- 理由'), /no-console/);
+  assert.match(directiveMessage('eslint-disable', ' '), /未写规则名/);
+  assert.match(directiveMessage('eslint-disable-next-line', ' "no-console"'), /no-console/);
+  assert.match(directiveMessage('eslint-disable-next-line', ' no-console --- 理由'), /no-console/);
   assert.equal(judgeDirective('eslint-disable-next-line', ' jsx-a11y/no-autofocus -- 理由'), null);
   assert.match(
-    judgeDirective('eslint-disable-next-line', ' jsx-a11y/no-autofocus'),
+    directiveMessage('eslint-disable-next-line', ' jsx-a11y/no-autofocus'),
     /no-autofocus/,
   );
   assert.notEqual(judgeDirective('eslint-disable-line', ' jsx-a11y/no-autofocus -- 理由'), null);
   assert.equal(judgeDirective('eslint', ' no-unused-vars: off'), null);
   assert.match(
-    judgeDirective('eslint', ' "jsx-a11y/no-autofocus": "off"'),
+    directiveMessage('eslint', ' "jsx-a11y/no-autofocus": "off"'),
     /jsx-a11y\/no-autofocus/,
   );
 });

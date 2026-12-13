@@ -12,6 +12,12 @@ import {
 
 type WebhookValidation = { error?: string; value?: string };
 
+function validationError(template: string): string {
+  const result = validateWebhookTemplate(template);
+  assert.ok('error' in result);
+  return result.error;
+}
+
 const PAYLOAD = { eventType: 'service_down', objectName: '主机 A' };
 const TITLE = '服务离线 · 主机 A';
 const MESSAGE = '对象：主机 A\n类别：连接失败';
@@ -55,20 +61,11 @@ test('自定义模板替换占位符并保持 JSON 合法；值中的引号/换�
 });
 
 test('模板校验拒绝非 JSON、未知占位符、非字符串位置、空与超长', () => {
-  assert.match((validateWebhookTemplate('') as WebhookValidation).error, /不能为空/);
-  assert.match((validateWebhookTemplate('not json') as WebhookValidation).error, /合法 JSON/);
-  assert.match(
-    (validateWebhookTemplate('{"x":"{{unknown}}"}') as WebhookValidation).error,
-    /不支持占位符/,
-  );
-  assert.match(
-    (validateWebhookTemplate('{"x":{{title}}}') as WebhookValidation).error,
-    /合法 JSON/,
-  );
-  assert.match(
-    (validateWebhookTemplate(`{"x":"${'a'.repeat(8192)}"}`) as WebhookValidation).error,
-    /不能超过/,
-  );
+  assert.match(validationError(''), /不能为空/);
+  assert.match(validationError('not json'), /合法 JSON/);
+  assert.match(validationError('{"x":"{{unknown}}"}'), /不支持占位符/);
+  assert.match(validationError('{"x":{{title}}}'), /合法 JSON/);
+  assert.match(validationError(`{"x":"${'a'.repeat(8192)}"}`), /不能超过/);
   assert.equal(
     (validateWebhookTemplate('{"x":"{{title}}"}') as WebhookValidation).value,
     '{"x":"{{title}}"}',

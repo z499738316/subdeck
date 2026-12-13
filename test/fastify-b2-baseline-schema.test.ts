@@ -107,9 +107,11 @@ const BOOLEAN_COLUMNS = {
 
 function assertBooleanChecks(db: Db, failures: string[]) {
   for (const [table, columns] of Object.entries(BOOLEAN_COLUMNS)) {
-    const sql = db
+    const schemaRow = db
       .prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name = ?")
-      .get(table).sql as string;
+      .get(table);
+    if (schemaRow === undefined) throw new Error(`sqlite_master 缺少表 ${table}`);
+    const sql = schemaRow.sql as string;
     for (const column of columns) {
       const pattern = new RegExp(
         `\\b${column}\\b\\s+INTEGER\\s+NOT NULL(?:\\s+DEFAULT\\s+\\S+)?[^,]*CHECK\\s*\\(\\s*${column}\\s+IN\\s*\\(\\s*0\\s*,\\s*1\\s*\\)\\s*\\)`,
@@ -247,6 +249,7 @@ test('baseline：空库一次应用、schema_migrations 记录与完整性', (t)
     assert.equal(record[6].name, 'ai_request_samples');
     assert.match(record[0].applied_at as string, /^\d{4}-\d{2}-\d{2}T/);
     const integrity = result.db.prepare('PRAGMA integrity_check').get();
+    assert.ok(integrity);
     assert.equal(integrity.integrity_check, 'ok');
     assert.equal(result.db.prepare('PRAGMA foreign_key_check').all().length, 0);
   } finally {
@@ -274,7 +277,9 @@ test('baseline：表集合/关键列/legacy 列/family_* 与三张新表', (t) =
     assert.equal(tableInfo(result.db, 'audit_logs').length, 11);
     assert.equal(tableInfo(result.db, 'hosts').length, 34);
     assert.equal(tableInfo(result.db, 'service_monitors').length, 33);
-    assert.equal(result.db.prepare('SELECT COUNT(*) AS count FROM auth_sessions').get().count, 0);
+    const authCount = result.db.prepare('SELECT COUNT(*) AS count FROM auth_sessions').get();
+    assert.ok(authCount);
+    assert.equal(authCount.count, 0);
     const authColumns = tableInfo(result.db, 'auth_sessions').map((row) => row.name);
     assert.deepEqual(authColumns, [
       'id',

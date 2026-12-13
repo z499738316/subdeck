@@ -15,11 +15,13 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
 const dockerfile = read('Dockerfile');
 // 内部工具目录名来自公开清单的排除规则，公开测试不写死内部目录名。
-const internalDir = loadManifest()
-  .exclude.find((entry: { reason: string; pattern: string }) =>
-    entry.reason.includes('内部 AI 流水线'),
-  )
-  .pattern.replace(/\/\*\*$/, '');
+const manifest = loadManifest();
+assert.ok(manifest.exclude, '公开清单必须包含 exclude 规则');
+const internalRule = manifest.exclude.find(
+  (entry) => entry.reason?.includes('内部 AI 流水线') === true,
+);
+assert.ok(internalRule, '公开清单必须包含内部 AI 流水线排除规则');
+const internalDir = internalRule.pattern.replace(/\/\*\*$/, '');
 
 function stageOf(text: string, name: string) {
   const lines = text.split('\n');

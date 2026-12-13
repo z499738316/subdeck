@@ -66,6 +66,7 @@ function copyInstructions(stage: string) {
       const fromToken = tokens.find((token) => token.startsWith('--from='));
       const operands = tokens.filter((token) => !token.startsWith('--'));
       const destination = operands.at(-1);
+      assert.ok(destination, 'COPY 指令必须包含目标路径');
       return {
         sources: operands.slice(0, -1),
         destination,

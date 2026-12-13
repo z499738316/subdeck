@@ -191,8 +191,8 @@ test('Location 指向 /api/v1 当前前缀', async (t) => {
 test('OpenAPI：148 路径/195 操作（B3c 17 路径/18 操作）、无 /deck、CSV content、pricing 恰一条', () => {
   const doc = JSON.parse(fs.readFileSync(path.join(ROOT, 'contracts/openapi.json'), 'utf8'));
   assert.match(doc.openapi, /^3\.1/);
-  const operations = Object.values(doc.paths).reduce(
-    (sum: number, item: Record<string, unknown>) => sum + Object.keys(item).length,
+  const operations = Object.keys(doc.paths).reduce(
+    (sum: number, pathname: string) => sum + Object.keys(doc.paths[pathname]).length,
     0,
   );
   assert.equal(Object.keys(doc.paths).length, 148);

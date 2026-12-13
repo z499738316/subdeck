@@ -250,6 +250,7 @@ function parseSetCookieHeader(header: string | string[] | undefined): SetCookieI
       .split(';')
       .map((item) => item.trim());
     const pair = parts.shift();
+    assert.ok(pair, 'Set-Cookie 缺少 name=value');
     const eq = pair.indexOf('=');
     const name = pair.slice(0, eq);
     const value = pair.slice(eq + 1);
@@ -264,13 +265,17 @@ function parseSetCookieHeader(header: string | string[] | undefined): SetCookieI
 }
 
 function sessionCookieOf(response: CookieResponse, name = SESSION_COOKIE) {
-  return parseSetCookieHeader(response.headers['set-cookie']).find((item) => item.name === name);
+  const cookie = parseSetCookieHeader(response.headers['set-cookie']).find(
+    (item) => item.name === name,
+  );
+  assert.ok(cookie, `缺少 Cookie ${name}`);
+  return cookie;
 }
 
 /** 值必须可 URL 解码一次且不含 Cookie 分隔符/控制字符（不打印值）。 */
 function assertCookieValueEncodedOnce(value: string) {
   assert.equal(typeof value, 'string');
-  let decoded: string;
+  let decoded = '';
   assert.doesNotThrow(() => {
     decoded = decodeURIComponent(value);
   }, 'Cookie 值必须可 URL 解码');

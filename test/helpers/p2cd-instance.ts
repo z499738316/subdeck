@@ -197,7 +197,8 @@ function makeRequester(baseUrl: string, state: SyntheticRequestState) {
         signal: AbortSignal.timeout(15_000),
       });
     } catch (err) {
-      throw new Error(requestFailureMessage(method, err), { cause: err });
+      const cause = err instanceof Error ? err : new Error(String(err));
+      throw new Error(requestFailureMessage(method, cause), { cause: err });
     }
     const buffer = Buffer.from(await response.arrayBuffer());
     const text = buffer.toString('utf8');
@@ -245,8 +246,8 @@ function collectLogs(child: ChildProcess): () => string {
     logs.push(String(chunk));
     if (logs.join('').length > 8000) logs.splice(0, logs.length - 4);
   };
-  child.stdout.on('data', append);
-  child.stderr.on('data', append);
+  child.stdout?.on('data', append);
+  child.stderr?.on('data', append);
   return () => logs.join('').slice(-4000);
 }
 
@@ -295,7 +296,7 @@ function buildInstanceEnv({
     }
     childEnv.SUBDECK_REALTEST_NET_LOG = netLogPath;
   }
-  return { ...childEnv, ...pickInstanceEnv(env) };
+  return { ...childEnv, ...pickInstanceEnv(env ?? {}) };
 }
 
 function makeDisposer(child: ChildProcess, cleanup: boolean, dataDir: string) {

@@ -65,6 +65,7 @@ test('pat.create / pat.revoke / pat.write_denied 字段与零敏感值', async (
     expiresInDays: 7,
   });
   const createAudit = auditRows(ctx.db, 'pat.create').at(-1);
+  assert.ok(createAudit, '缺少 pat.create 审计');
   assert.equal(createAudit.target_type, 'pat_token');
   assert.equal(Number(createAudit.target_id), created.item.id);
   assert.equal(createAudit.target_name, '审计令牌');
@@ -79,6 +80,7 @@ test('pat.create / pat.revoke / pat.write_denied 字段与零敏感值', async (
 
   await ctx.request('DELETE', `/api/v1/settings/access-tokens/${created.item.id}`);
   const revokeAudit = auditRows(ctx.db, 'pat.revoke').at(-1);
+  assert.ok(revokeAudit, '缺少 pat.revoke 审计');
   assert.deepEqual(revokeAudit.detail, { result: 'success', previousStatus: 'active' });
   await ctx.request('DELETE', `/api/v1/settings/access-tokens/${created.item.id}`);
   assert.equal(auditRows(ctx.db, 'pat.revoke').length, 1, '重复吊销不重复写成功审计');
@@ -86,6 +88,7 @@ test('pat.create / pat.revoke / pat.write_denied 字段与零敏感值', async (
   const readonly = await ctx.createToken({ name: 'R' });
   await ctx.inject('PUT', '/api/v1/settings', { headers: patAuth(readonly.token), body: {} });
   const denied = auditRows(ctx.db, 'pat.write_denied').at(-1);
+  assert.ok(denied, '缺少 pat.write_denied 审计');
   assert.equal(denied.target_name, 'R');
   assert.deepEqual(denied.detail, {
     method: 'PUT',
@@ -105,6 +108,7 @@ test('经 PAT 的业务写：保留原 action/target，补 via=pat/tokenId/token
   });
   assert.equal(response.statusCode, 200);
   const update = auditRows(ctx.db, 'settings.update').at(-1);
+  assert.ok(update, '缺少 settings.update 审计');
   assert.equal(update.username, 'admin');
   assert.equal(update.detail.via, 'pat');
   assert.equal(update.detail.tokenId, token.item.id);
@@ -172,6 +176,8 @@ test('S-06 拒绝审计节流：同令牌+方法+路径+原因 60 秒只留首�
   assert.equal(write.statusCode, 403);
   const rows = auditRows(ctx.db, 'pat.write_denied');
   assert.equal(rows.length, 3);
-  assert.equal(rows.at(-1).detail.reason, 'readonly');
-  assert.equal(rows.at(-1).detail.path, '/api/v1/resources');
+  const lastRow = rows.at(-1);
+  assert.ok(lastRow, '缺少 pat.write_denied 审计');
+  assert.equal(lastRow.detail.reason, 'readonly');
+  assert.equal(lastRow.detail.path, '/api/v1/resources');
 });

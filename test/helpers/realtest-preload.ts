@@ -11,9 +11,18 @@
 // 写入 SUBDECK_REALTEST_NET_LOG 指定文件，未设置时只阻断不落盘。
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
-import { setOutboundFetchImpl } from '../../dist/src/infra/outbound-http.js';
 
 const require = createRequire(import.meta.url);
+// 批次 10j：契约锁定 preload 必须引用 dist（allowJs:false 下 dist 无声明文件），
+// 改为运行时 require；require(ESM) 与静态 import 共享同一 ESM 实例。
+// 注入 seam 的结构视图：本 preload 只传入 fetch 同形实现，setter 运行期仅做函数判断。
+type StubFetch = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+type OutboundDist = { setOutboundFetchImpl: (impl: StubFetch | null) => void };
+const outboundDist: OutboundDist = require('../../dist/src/infra/outbound-http.js');
+if (typeof outboundDist.setOutboundFetchImpl !== 'function') {
+  throw new Error('dist/src/infra/outbound-http.js 缺少 setOutboundFetchImpl');
+}
+const { setOutboundFetchImpl } = outboundDist;
 // 避免依赖 ESLint 未为 test/**/*.mjs 声明的 process 全局；运行期仍然存在。
 const NET_LOG = String(globalThis.process?.env?.SUBDECK_REALTEST_NET_LOG || '');
 const STUB_LOG = String(globalThis.process?.env?.SUBDECK_REALTEST_STUB_LOG || '');

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// 测试类型检查门禁（批次 8a）：TS 7.0.2（@typescript/native）+ allowJs + noImplicitAny。
-// 只检查已迁移的 `.test.ts`（tsconfig.test.json include），未迁移 `.js`/`.mjs` 由 allowJs
-// 作为模块依赖载入但不检查（checkJs:false）；测试运行期仍由 Node 26 原生 type stripping。
+// 测试类型检查门禁（批次 8a；批次 10j strict 收口）：TS 7.0.2 + strict 家族 8 项 + allowJs:false。
+// 只检查 `tsconfig.test.json` include 的 `test/**/*.ts`；测试运行期仍由 Node 26 原生 type stripping。
+// dist 产物通过测试侧运行时 seam 引用，不生成 dist 声明，也不回退源码说明符。
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 

@@ -243,7 +243,7 @@ test('B3 --force 只覆盖带有效工具 manifest 的目录，混合文件拒�
 });
 
 test('B3 子进程环境清除宿主代理/飞书密钥变量', () => {
-  const saved: Record<string, string> = {};
+  const saved: Record<string, string | undefined> = {};
   for (const key of [
     'PROXY_SECRET',
     'TRUSTED_PROXY_SOCKET',

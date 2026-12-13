@@ -61,11 +61,24 @@ function portOf(baseUrl: string): number {
   return Number(new URL(baseUrl).port);
 }
 
+// 批次 10j：默认 setup 生成 secret.key；缺失即失败（与直接解引用等价的显式守卫）。
+function requireKey(context: AppContext): Buffer {
+  assert.ok(context.key, 'secret.key 未生成');
+  return context.key;
+}
+
+// 批次 10j：单行查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(db: AppContext['db'], sql: string, ...params: Array<string | number>) {
+  const row = db.prepare(sql).get(...params);
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
+}
+
 async function setupLinks(t: TestContext): Promise<LinkEnv> {
   let clock = Date.now();
   const context = (await createB4App({ b4Clock: () => clock })) as AppContext;
   t.after(() => closeB4(context));
-  const host = seedHost(context.db, context.key, { name: 'link-host' });
+  const host = seedHost(context.db, requireKey(context), { name: 'link-host' });
   const port = portOf(await context.listen());
   return {
     context,
@@ -93,7 +106,7 @@ function createLink(env: LinkEnv) {
 
 function seedExtraHost(env: LinkEnv, name: string): SeededHost {
   const token = `hk_${crypto.randomBytes(16).toString('hex')}`;
-  return seedHost(env.context.db, env.context.key, { name, token });
+  return seedHost(env.context.db, requireKey(env.context), { name, token });
 }
 
 function assertNotFound(response: RawResponse): void {
@@ -360,9 +373,10 @@ test('数据库只存 SHA-256：文件字节不含完整 id/token', async (t) =>
     assert.equal(bytes.includes(Buffer.from(link.id)), false, `${name} 含完整短链 id`);
     assert.equal(bytes.includes(Buffer.from(env.host.token)), false, `${name} 含明文 token`);
   }
-  const row = env.context.db
-    .prepare('SELECT id_hash, token_hash, host_id FROM host_install_links')
-    .get();
+  const row = requireRow(
+    env.context.db,
+    'SELECT id_hash, token_hash, host_id FROM host_install_links',
+  );
   assert.equal(row.id_hash, crypto.createHash('sha256').update(link.id).digest('hex'));
   assert.equal(row.host_id, env.host.id);
   assert.notEqual(row.id_hash, link.id);

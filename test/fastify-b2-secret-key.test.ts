@@ -299,10 +299,11 @@ test('夹具：密文与 key 配对（平台加密路径与 2.10.2 格式一致�
   const key = crypto.randomBytes(32);
   const dataDir = buildDbWithLocations([{ table: 'hosts', column: 'token_cipher' }], key);
   try {
-    const cipher = withDb(
-      dataDir,
-      (db) => db.prepare('SELECT token_cipher FROM hosts WHERE id = 1').get().token_cipher,
-    ) as string;
+    const cipher = withDb(dataDir, (db) => {
+      const row = db.prepare('SELECT token_cipher FROM hosts WHERE id = 1').get();
+      if (row === undefined) throw new Error('hosts 缺少 token_cipher 行');
+      return row.token_cipher;
+    }) as string;
     assert.match(cipher, /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
     writeKey(dataDir, key);
     const result = initDb({ dataDir });

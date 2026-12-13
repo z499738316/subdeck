@@ -47,23 +47,27 @@ function corruptJsonColumn(db: Database, table: string, column: string, id: numb
 }
 
 function assertJsonColumnsMinimized(output: Database) {
-  assert.equal(output.prepare('SELECT config FROM aggregates WHERE id = 1').get().config, '{}');
-  assert.equal(
-    output.prepare('SELECT config_json FROM aggregate_versions WHERE id = 1').get().config_json,
-    '{}',
-  );
+  const aggregateRow = output.prepare('SELECT config FROM aggregates WHERE id = 1').get();
+  assert.ok(aggregateRow);
+  assert.equal(aggregateRow.config, '{}');
+  const versionRow = output
+    .prepare('SELECT config_json FROM aggregate_versions WHERE id = 1')
+    .get();
+  assert.ok(versionRow);
+  assert.equal(versionRow.config_json, '{}');
   const cache = output.prepare('SELECT tools_json, tool_count FROM mcp_tool_cache').get();
+  assert.ok(cache);
   assert.equal(cache.tools_json, '[]');
   assert.equal(cache.tool_count, 0);
-  assert.equal(
-    output.prepare('SELECT scope_names FROM book_source_check_runs').get().scope_names,
-    '[]',
-  );
-  assert.equal(
-    output.prepare('SELECT ai_limits FROM resources WHERE id = 1').get().ai_limits,
-    '{}',
-  );
-  assert.equal(output.prepare('SELECT detail FROM access_logs').get().detail, '{}');
+  const runRow = output.prepare('SELECT scope_names FROM book_source_check_runs').get();
+  assert.ok(runRow);
+  assert.equal(runRow.scope_names, '[]');
+  const limitsRow = output.prepare('SELECT ai_limits FROM resources WHERE id = 1').get();
+  assert.ok(limitsRow);
+  assert.equal(limitsRow.ai_limits, '{}');
+  const logRow = output.prepare('SELECT detail FROM access_logs').get();
+  assert.ok(logRow);
+  assert.equal(logRow.detail, '{}');
   for (const row of output.prepare('SELECT detail FROM audit_logs').all())
     assert.equal(row.detail, '{}');
 }
@@ -221,10 +225,9 @@ test('非阻断：detail 未知键统一映射，query 非对象转 {} 且不残
 test('B4 源敏感值出现在保留列时被残留检查发现，且报告只含表/列/计数', () => {
   const source = copySource('leak-source');
   const db = open(source);
-  assert.equal(
-    db.prepare('SELECT access_token FROM resources WHERE id = 1').get().access_token,
-    'REAL_ACCESS_TOKEN',
-  );
+  const tokenRow = db.prepare('SELECT access_token FROM resources WHERE id = 1').get();
+  assert.ok(tokenRow);
+  assert.equal(tokenRow.access_token, 'REAL_ACCESS_TOKEN');
   db.prepare("UPDATE resources SET behavior = 'REAL_ACCESS_TOKEN' WHERE id = 1").run();
   db.close();
   const out = path.join(ctx.root, 'leak-out');

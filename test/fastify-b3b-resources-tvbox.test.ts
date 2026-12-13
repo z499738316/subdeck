@@ -211,6 +211,7 @@ test('预览抓取上限：最多 20 个直播源 + 总 deadline，不拖死请�
     { body: {} },
   );
   assert.equal(limitedRes.statusCode, 200, limitedRes.payload);
+  assert.ok(limitedFetch.calls);
   assert.equal(limitedFetch.calls.length, 20);
   assert.ok(
     json(limitedRes).data.warnings.some((item: string) => item.includes('仅预览前 20 个')),

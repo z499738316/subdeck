@@ -41,7 +41,7 @@ const SINGBOX_BODY = JSON.stringify({
 type RequestOptions = {
   method?: string;
   body?: unknown;
-  rawBody?: unknown;
+  rawBody?: string | Buffer;
   headers?: Record<string, string>;
   auth?: boolean;
 };
@@ -75,10 +75,15 @@ type Instance = Omit<Awaited<ReturnType<typeof startSyntheticInstance>>, 'reques
 type StubState = {
   subscriptions: Array<Record<string, unknown>>;
   collections: Array<Record<string, unknown>>;
-  requests: Array<{ method: string; pathname: string; search: string; body: unknown }>;
-  behavior: unknown;
-  downloadBody: string;
-  downloadBodies: Record<string, string>;
+  requests: Array<{
+    method: string | undefined;
+    pathname: string;
+    search: string;
+    body: Record<string, unknown> | null;
+  }>;
+  behavior: { kind?: string; status?: number; body?: string; message?: string } | null;
+  downloadBody?: string;
+  downloadBodies?: Record<string, string>;
 };
 
 type Stub = Omit<Awaited<ReturnType<typeof startSubstoreStub>>, 'state'> & { state: StubState };
@@ -88,6 +93,23 @@ type StatsRow = Record<string, unknown>;
 let stub: Stub | null = null;
 let instance: Instance | null = null;
 const created: Aggregate[] = [];
+
+// 批次 10j：模块级夹具在 before/after 装配；访问器给出非空视图（未启动即失败）。
+function getStub(): Stub {
+  assert.ok(stub, 'stub 未启动');
+  return stub;
+}
+
+function getInstance(): Instance {
+  assert.ok(instance, 'instance 未启动');
+  return instance;
+}
+
+// 批次 10j：downloadBodies 在 setup 中装配；缺失即失败（与直接解引用等价的显式守卫）。
+function requireDownloadBodies(stubValue: Stub): Record<string, string> {
+  assert.ok(stubValue.state.downloadBodies, 'downloadBodies 未设置');
+  return stubValue.state.downloadBodies;
+}
 
 async function setup() {
   stub = await startSubstoreStub({ subscriptions: [{ name: SOURCE }] });
@@ -101,7 +123,7 @@ async function setup() {
 }
 
 async function request(path: string, options: RequestOptions = {}) {
-  return instance.request(path, options);
+  return getInstance().request(path, options);
 }
 
 async function createAggregate(name: string, extra: Record<string, unknown> = {}) {
@@ -115,7 +137,7 @@ async function createAggregate(name: string, extra: Record<string, unknown> = {}
 }
 
 function readRows(sql: string, params: SQLInputValue[]) {
-  const db = new Database(instance.dbPath, { readOnly: true });
+  const db = new Database(getInstance().dbPath, { readOnly: true });
   try {
     db.exec('PRAGMA busy_timeout = 5000');
     return db.prepare(sql).all(...params);
@@ -179,10 +201,10 @@ test.after(async () => {
 });
 
 test.afterEach(() => {
-  stub.setBehavior(null);
-  stub.state.downloadBody = MIHOMO_BODY;
-  stub.state.downloadBodies = { singbox: SINGBOX_BODY, ClashMeta: MIHOMO_BODY };
-  stub.resetRequests();
+  getStub().setBehavior(null);
+  getStub().state.downloadBody = MIHOMO_BODY;
+  getStub().state.downloadBodies = { singbox: SINGBOX_BODY, ClashMeta: MIHOMO_BODY };
+  getStub().resetRequests();
 });
 
 test('H-01 默认 mihomo：公开正文/头不变，统计 8 节点且不新增公开头', async () => {
@@ -205,15 +227,10 @@ test('H-01 默认 mihomo：公开正文/头不变，统计 8 节点且不新增�
   const quality = detail.body.data.quality;
   assert.equal(quality.latest.format, 'mihomo');
   assert.equal(quality.latest.nodeCount, 8);
-  assert.equal(
-    quality.formats.find((item: QualityFormat) => item.format === 'mihomo').change.kind,
-    'first',
-  );
-  assert.equal(
-    quality.formats.find((item: QualityFormat) => item.format === 'mihomo').latest.protocolCounts
-      .ss,
-    3,
-  );
+  const mihomoFormat = quality.formats.find((item: QualityFormat) => item.format === 'mihomo');
+  assert.ok(mihomoFormat, '缺少 mihomo 格式统计');
+  assert.equal(mihomoFormat.change.kind, 'first');
+  assert.equal(mihomoFormat.latest.protocolCounts.ss, 3);
 });
 
 test('H-02/H-03 sing-box 独立统计；clash/meta/ClashMeta 归 mihomo 不新增行', async () => {
@@ -230,6 +247,7 @@ test('H-02/H-03 sing-box 独立统计；clash/meta/ClashMeta 归 mihomo 不新�
   const rows = statsRows(aggregate.id);
   assert.deepEqual(rows.map((row) => row.format).sort(), ['mihomo', 'singbox']);
   const singbox = rows.find((row) => row.format === 'singbox');
+  assert.ok(singbox, '缺少 singbox 统计行');
   assert.equal(singbox.node_count, 2);
   assert.equal(singbox.protocol_counts, JSON.stringify({ ss: 1, trojan: 1 }));
 });
@@ -289,7 +307,7 @@ test('H-05 未知 target/停用/过期/全停用/引擎失败不统计', async (
   });
 
   for (const status of [400, 401, 404, 503]) {
-    stub.setBehavior({ kind: 'http-error', status });
+    getStub().setBehavior({ kind: 'http-error', status });
     const failed = await publicGet(`/sub/${disabledSource.slug}`);
     assert.ok([400, 502].includes(failed.status), `${status} -> ${failed.status}`);
   }
@@ -310,8 +328,8 @@ test('H-06/H-07 stale/fresh/304/HEAD 不新增统计', async () => {
   assert.equal(ifNoneMatch.status, 304);
   const head = await publicGet(`/sub/${aggregate.slug}`, { method: 'HEAD' });
   assert.equal(head.status, 200);
-  stub.setBehavior({ kind: 'http-error', status: 503 });
-  ageCache(instance, aggregate.id, 'mihomo', 60_000);
+  getStub().setBehavior({ kind: 'http-error', status: 503 });
+  ageCache(getInstance(), aggregate.id, 'mihomo', 60_000);
   const stale = await publicGet(`/sub/${aggregate.slug}`);
   assert.equal(stale.headers['x-subdeck-cache'], 'stale');
   assert.ok(Number(stale.headers['x-subdeck-cache-age']) >= 60);
@@ -321,7 +339,7 @@ test('H-06/H-07 stale/fresh/304/HEAD 不新增统计', async () => {
 
 test('H-09 部分结果：标记 partial 且不触发骤降', async () => {
   const aggregate = await createAggregate(`${PREFIX}部分`);
-  stub.setBehavior({ kind: 'http-error', status: 500, skipWhenIgnoreFailedRemoteSub: true });
+  getStub().setBehavior({ kind: 'http-error', status: 500, skipWhenIgnoreFailedRemoteSub: true });
   const response = await publicGet(`/sub/${aggregate.slug}`);
   assert.equal(response.status, 200, response.text);
   assert.equal(response.text, MIHOMO_BODY);
@@ -332,14 +350,15 @@ test('H-09 部分结果：标记 partial 且不触发骤降', async () => {
   const view = detail.body.data.quality.formats.find(
     (item: QualityFormat) => item.format === 'mihomo',
   );
+  assert.ok(view, '缺少 mihomo 格式统计');
   assert.equal(view.latest.partial, true);
   assert.equal(view.dropped, false);
 });
 
 test('H-10 非法 YAML：公开 200 原样返回，统计 parse_failed 且不写历史点', async () => {
   const aggregate = await createAggregate(`${PREFIX}非法`);
-  stub.state.downloadBody = 'proxies: [unclosed\n';
-  stub.state.downloadBodies.ClashMeta = 'proxies: [unclosed\n';
+  getStub().state.downloadBody = 'proxies: [unclosed\n';
+  requireDownloadBodies(getStub()).ClashMeta = 'proxies: [unclosed\n';
   const response = await publicGet(`/sub/${aggregate.slug}`);
   assert.equal(response.status, 200, response.text);
   assert.equal(response.text, 'proxies: [unclosed\n');
@@ -352,15 +371,17 @@ test('H-10 非法 YAML：公开 200 原样返回，统计 parse_failed 且不写
     }
     return rows;
   })();
-  assert.equal(failures.find((row) => row.format === 'mihomo').last_failure, 'parse_failed');
+  const mihomoFailure = failures.find((row) => row.format === 'mihomo');
+  assert.ok(mihomoFailure, '缺少 mihomo 失败行');
+  assert.equal(mihomoFailure.last_failure, 'parse_failed');
   assert.equal(statsRows(aggregate.id).length, 0);
 });
 
 test('H-11 超过 5 MiB：too_large，不解析且公开正文不变', async () => {
   const aggregate = await createAggregate(`${PREFIX}超大`);
   const huge = `proxies: []\n# ${'x'.repeat(5 * 1024 * 1024)}\n`;
-  stub.state.downloadBody = huge;
-  stub.state.downloadBodies.ClashMeta = huge;
+  getStub().state.downloadBody = huge;
+  requireDownloadBodies(getStub()).ClashMeta = huge;
   const response = await publicGet(`/sub/${aggregate.slug}`);
   assert.equal(response.status, 200);
   assert.equal(response.text, huge);
@@ -370,7 +391,9 @@ test('H-11 超过 5 MiB：too_large，不解析且公开正文不变', async () 
     await new Promise((resolve) => setTimeout(resolve, 25));
     rows = failureRows(aggregate.id);
   }
-  assert.equal(rows.find((row) => row.format === 'mihomo').last_failure, 'too_large');
+  const tooLarge = rows.find((row) => row.format === 'mihomo');
+  assert.ok(tooLarge, '缺少 mihomo 失败行');
+  assert.equal(tooLarge.last_failure, 'too_large');
   assert.equal(statsRows(aggregate.id).length, 0);
 });
 
@@ -395,7 +418,7 @@ test('H-14 并发触发：同组合只产生一个统计点，不额外请求引
   const rows = await waitForStats(aggregate.id);
   assert.equal(rows.length, 1);
   assert.equal(rows[0].node_count, 8);
-  const downloads = stub.requestsFor('/download/collection/');
+  const downloads = getStub().requestsFor('/download/collection/');
   assert.ok(downloads.length <= options.length);
 });
 
@@ -403,8 +426,8 @@ test('H-17 统计不额外请求订阅引擎', async () => {
   const aggregate = await createAggregate(`${PREFIX}计数`);
   await publicGet(`/sub/${aggregate.slug}`);
   await waitForStats(aggregate.id);
-  const initial = stub.requestsFor('/download/collection/').length;
+  const initial = getStub().requestsFor('/download/collection/').length;
   await new Promise((resolve) => setTimeout(resolve, 100));
-  assert.equal(stub.requestsFor('/download/collection/').length, initial);
+  assert.equal(getStub().requestsFor('/download/collection/').length, initial);
   assert.equal(initial, 1);
 });

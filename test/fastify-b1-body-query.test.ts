@@ -229,6 +229,10 @@ function sendChunkedOverLimit(total: number): Promise<ChunkedResult> {
         });
         res.on('end', () => {
           req.destroy();
+          if (res.statusCode === undefined) {
+            reject(new Error('回环 HTTP 响应缺少 statusCode'));
+            return;
+          }
           finish({ status: res.statusCode, payload });
         });
       },

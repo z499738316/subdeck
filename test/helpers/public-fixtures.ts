@@ -25,8 +25,8 @@ type FixtureBody = {
 
 type FixtureHttpResult = {
   status: number;
-  text?: string;
-  body?: FixtureBody;
+  text: string;
+  body: FixtureBody;
   [key: string]: unknown;
 };
 
@@ -97,6 +97,7 @@ async function createResource(
     body,
   });
   assert.equal(result.status, 201, result.text);
+  assert.ok(payload.resource);
   return payload.resource;
 }
 
@@ -111,6 +112,7 @@ async function createAggregate(
     { method: 'POST', body },
   );
   assert.equal(result.status, 201, result.text);
+  assert.ok(payload.aggregate);
   return payload.aggregate;
 }
 

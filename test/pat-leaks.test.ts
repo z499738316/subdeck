@@ -56,6 +56,9 @@ test('响应矩阵：创建之外任何响应都不含明文/哈希', async (t) 
   assertNoSecretText(failure.body, '500');
   assert.equal(ctx.internalErrors.length > 0, true);
   for (const record of ctx.internalErrors) {
+    if (typeof record !== 'object' || record === null) {
+      throw new Error('内部错误记录必须是对象');
+    }
     assert.deepEqual(Object.keys(record).sort(), ['code', 'name', 'requestId']);
     assertNoSecretText(JSON.stringify(record), '内部错误日志');
   }

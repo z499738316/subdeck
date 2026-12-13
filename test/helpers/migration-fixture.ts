@@ -283,7 +283,9 @@ export function rowCounts(dbPath: string) {
       .all() as Array<{ name: string }>;
     const counts: Record<string, number> = {};
     for (const { name } of tables) {
-      counts[name] = Number(db.prepare(`SELECT COUNT(*) AS count FROM "${name}"`).get().count);
+      const row = db.prepare(`SELECT COUNT(*) AS count FROM "${name}"`).get();
+      if (row === undefined) throw new Error('COUNT 查询无返回行');
+      counts[name] = Number(row.count);
     }
     return counts;
   } finally {

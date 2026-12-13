@@ -37,6 +37,10 @@ type AuditChecks = {
   settings_values?: { ok: boolean; values_checked: number; violations: Array<{ key: string }> };
   manifest?: { fields: Record<string, boolean> };
 };
+type AuditChecksStrict = {
+  settings_values: { ok: boolean; values_checked: number; violations: Array<{ key: string }> };
+  manifest: { fields: Record<string, boolean> };
+};
 type AuditReport = {
   ok: boolean;
   exit_code: number;
@@ -200,6 +204,13 @@ function assertNoLeaks(text: unknown, label: string) {
   }
 }
 
+// 工具侧 checks 声明为宽松 Record，实际由 assembleChecks 固定装配；按真实结构收窄。
+function checksOf(report: AuditReport): AuditChecksStrict {
+  const checks = report.checks;
+  if (checks === undefined) throw new Error('审计报告缺少 checks');
+  return checks as AuditChecksStrict;
+}
+
 test('R7-A JSON 包裹/嵌套/数组未知键混合文本整值映射，结构保持', async () => {
   const direct = sanitizeJsonValue(
     {
@@ -288,8 +299,8 @@ function assertSettingsAuditOk(out: string) {
     deps: DEPS,
   }) as AuditReport;
   assert.equal(report.exit_code, EXIT_OK);
-  assert.equal(report.checks.settings_values.ok, true);
-  assert.equal(report.checks.settings_values.values_checked, 2);
+  assert.equal(checksOf(report).settings_values.ok, true);
+  assert.equal(checksOf(report).settings_values.values_checked, 2);
 }
 
 function assertSettingsAuditBlocks(root: string, out: string) {
@@ -311,8 +322,8 @@ function assertSettingsAuditBlocks(root: string, out: string) {
     deps: DEPS,
   }) as AuditReport;
   assert.equal(report.exit_code, EXIT_AUDIT);
-  assert.equal(report.checks.settings_values.ok, false);
-  const keys = report.checks.settings_values.violations.map((item) => item.key);
+  assert.equal(checksOf(report).settings_values.ok, false);
+  const keys = checksOf(report).settings_values.violations.map((item) => item.key);
   assert.ok(keys.includes('client_labels[0].label'));
   assert.ok(keys.includes('ai_model'));
   const serialized = JSON.stringify(report);
@@ -352,10 +363,13 @@ test('R7-C content_type 只保留公共 MIME 白名单，规范值不再自命�
   const output = new Database(path.join(out, 'subdeck.db'), { readOnly: true });
   const sourceDb = new Database(source, { readOnly: true });
   try {
-    const valueOf = (label: string) =>
-      output
+    const valueOf = (label: string) => {
+      const row = output
         .prepare('SELECT content_type FROM subscription_checks WHERE id = ?')
-        .get(checkIds[label]).content_type;
+        .get(checkIds[label]);
+      if (row === undefined) throw new Error(`subscription_checks 缺少 ${label}`);
+      return row.content_type;
+    };
     assert.equal(valueOf('nameMime'), 'application/octet-stream');
     assert.equal(valueOf('privateMime'), 'application/octet-stream');
     assert.equal(valueOf('dotMime'), 'application/octet-stream');
@@ -386,9 +400,9 @@ test('R7-D C1 manifest 版本必须等于当前工具常量，旧版本 exit 2',
     deps: DEPS,
   }) as AuditReport;
   assert.equal(okReport.exit_code, EXIT_OK);
-  assert.equal(okReport.checks.manifest.fields.tool_version, true);
-  assert.equal(okReport.checks.manifest.fields.masking_rules_version, true);
-  assert.equal(okReport.checks.manifest.fields.patterns_version, true);
+  assert.equal(checksOf(okReport).manifest.fields.tool_version, true);
+  assert.equal(checksOf(okReport).manifest.fields.masking_rules_version, true);
+  assert.equal(checksOf(okReport).manifest.fields.patterns_version, true);
 
   const old = copyOut((await integration()).ctx.root, out, 'r7-old-manifest');
   editManifest(old, (manifest) => {
@@ -403,7 +417,7 @@ test('R7-D C1 manifest 版本必须等于当前工具常量，旧版本 exit 2',
     deps: DEPS,
   }) as AuditReport;
   assert.equal(oldReport.exit_code, EXIT_AUDIT);
-  assert.equal(oldReport.checks.manifest.fields.tool_version, false);
-  assert.equal(oldReport.checks.manifest.fields.masking_rules_version, false);
-  assert.equal(oldReport.checks.manifest.fields.patterns_version, false);
+  assert.equal(checksOf(oldReport).manifest.fields.tool_version, false);
+  assert.equal(checksOf(oldReport).manifest.fields.masking_rules_version, false);
+  assert.equal(checksOf(oldReport).manifest.fields.patterns_version, false);
 });

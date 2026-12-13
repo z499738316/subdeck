@@ -79,6 +79,8 @@ async function startServer(
   const server = http.createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
+    assert.ok(req.method);
+    assert.ok(req.url);
     const entry = {
       method: req.method,
       url: req.url,
@@ -111,9 +113,11 @@ async function startServer(
 }
 
 function recordingFetch(calls: FetchCall[]) {
-  return async (url: string | URL | Request, init: RequestInit = {}) => {
-    calls.push({ url: String(url), init });
-    return REAL_FETCH(String(url), init);
+  return async (url: unknown, init: unknown = {}) => {
+    // 边界：注入 fetch seam 的 init 由调用方（chat-client/tool-io）构造，运行期与 RequestInit 同形。
+    const requestInit = (init && typeof init === 'object' ? init : {}) as RequestInit;
+    calls.push({ url: String(url), init: requestInit });
+    return REAL_FETCH(String(url), requestInit);
   };
 }
 
@@ -133,7 +137,7 @@ function textResponse(
 
 /** 仅放行给定 origin 的校验包装；其余继续走真实 assertSafeUrl（拒绝分支不退化）。 */
 function originAllowlist(origins: string[]) {
-  return async (value: string, options: SafeUrlOptions) => {
+  return async (value: string, options?: SafeUrlOptions) => {
     const parsed = new URL(String(value));
     if (origins.includes(parsed.origin)) return parsed;
     return realAssertSafeUrl(value, options);
@@ -141,13 +145,13 @@ function originAllowlist(origins: string[]) {
 }
 
 /** 仅放行回环地址的包装；169.254/10/其它 host 走真实 assertSafeUrl。 */
-function loopbackOnly(value: string, options: SafeUrlOptions) {
+function loopbackOnly(value: string, options?: SafeUrlOptions) {
   const parsed = new URL(String(value));
   if (parsed.hostname === '127.0.0.1') return parsed;
   return realAssertSafeUrl(value, options);
 }
 
-function makeIo(calls: FetchCall[], assertSafeUrl: AssertSafeUrl = null) {
+function makeIo(calls: FetchCall[], assertSafeUrl: AssertSafeUrl | null = null) {
   const overrides: ToolIoOverrides = { fetch: recordingFetch(calls) };
   if (assertSafeUrl) overrides.assertSafeUrl = assertSafeUrl;
   return createToolIo(overrides);
@@ -358,7 +362,7 @@ test('fetch_raw 允许回环链路：真实 fetch 逐跳 manual 并返回正文'
   const calls: FetchCall[] = [];
   const io = makeIo(calls, loopbackOnly);
   const result: ToolOutcome = await toolFetchRaw({ url: `${server.url}/a` }, { io });
-  assert.equal(result.ok, true, result.error);
+  assert.equal(result.ok, true, result.error ?? '');
   assert.equal(result.content, 'loopback-body');
   assert.equal(calls.length, 2);
   assertManualEveryHop(calls, 'fetch_raw');
@@ -535,7 +539,8 @@ test('toolWebSearch 允许回环链路：逐跳 manual 且最多跟随 3 次重�
     { query: 'b7-sec-hops' },
     searchCtx(`${success.url}/search`, makeIo(successCalls, loopbackOnly)),
   );
-  assert.equal(successResult.ok, true, successResult.error);
+  assert.equal(successResult.ok, true, successResult.error ?? '');
+  assert.ok(successResult.results);
   assert.equal(successResult.results[0].title, '三跳');
   assert.equal(successCalls.length, 4, '初始 + 3 次跟随');
   assertManualEveryHop(successCalls, 'searxng 三跳');
@@ -548,6 +553,7 @@ test('toolWebSearch 允许回环链路：逐跳 manual 且最多跟随 3 次重�
   );
   assert.equal(loopResult.ok, false);
   assert.equal(loopResult.error_code, 'upstream_error');
+  assert.ok(loopResult.error);
   assert.match(loopResult.error, /重定向次数过多/);
   assert.equal(loopCalls.length, 4, '第 4 次 302 报错且不发第 5 个请求');
   assertManualEveryHop(loopCalls, 'searxng 超限');

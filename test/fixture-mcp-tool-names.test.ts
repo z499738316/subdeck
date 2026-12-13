@@ -50,19 +50,14 @@ const TOOL_NAMES = Array.from(
   (_, index) => `mcp_tool_${String(index + 1).padStart(2, '0')}`,
 );
 const NOW = '2026-11-10T00:00:00.000Z';
-const PROFILE_SPECS = [
+const PROFILE_SPEC_ROWS: Array<[string, string, string, number, number]> = [
   ['readonly', '只读', '只能读取本地数据，不发起外部网络请求。', 0, 22],
   ['builder', '构建', '读取数据，并允许抓取网页、搜索、探测与实测。', 2, 20],
   ['full', '完整', '全部非写工具（P0 与构建档相同，写操作仍走网页确认）。', 4, 20],
   ['admin', '管理', 'P0 与完整档相同；不会获得 propose_* 或任何写工具。', 6, 16],
-].map(
-  ([key, name, description, offset, count]: [
-    string,
-    string,
-    string,
-    number,
-    number,
-  ]): ProfileSpec => ({
+];
+const PROFILE_SPECS = PROFILE_SPEC_ROWS.map(
+  ([key, name, description, offset, count]): ProfileSpec => ({
     key,
     name,
     description,
@@ -238,6 +233,7 @@ function readMapping(sourceDb: Database, outputDb: Database) {
   const mapping = new Map<string, string>();
   for (const row of sourceRows) {
     const masked = outputByRid.get(row.rid);
+    assert.ok(masked);
     assert.match(masked, TOOL_SENTINEL_RE, `profile_tools 哨兵形状异常：${row.tool_name}`);
     if (mapping.has(row.tool_name)) {
       assert.equal(
@@ -294,7 +290,11 @@ function assertProfileShape(sourceDb: Database, mapping: Map<string, string>) {
     TOOL_NAMES.length,
     '不同原始工具名不得映射成同一哨兵',
   );
-  for (const name of TOOL_NAMES) assert.match(mapping.get(name), TOOL_SENTINEL_RE, name);
+  for (const name of TOOL_NAMES) {
+    const mapped = mapping.get(name);
+    assert.ok(mapped);
+    assert.match(mapped, TOOL_SENTINEL_RE, name);
+  }
 }
 
 function assertPrefsAndAggregationTools(
@@ -315,6 +315,7 @@ function assertPrefsAndAggregationTools(
   );
   for (const source of sourcePrefs) {
     const mapped = outputPrefs.get(source.rid);
+    assert.ok(mapped);
     assert.equal(mapped.server_id, source.server_id);
     assert.equal(mapped.tool_name, mapping.get(source.tool_name));
   }
@@ -332,6 +333,7 @@ function assertPrefsAndAggregationTools(
   );
   for (const source of sourceTools) {
     const mapped = outputTools.get(source.rid);
+    assert.ok(mapped);
     assert.equal(mapped.aggregation_id, source.aggregation_id);
     assert.equal(mapped.server_id, source.server_id);
     assert.equal(mapped.tool_name, mapping.get(source.tool_name));
@@ -356,7 +358,9 @@ function assertToolCaches(sourceDb: Database, outputDb: Database, mapping: Map<s
   );
   for (const source of sourceCaches) {
     const sourceTools = JSON.parse(source.tools_json);
-    const outputTools = JSON.parse(outputCaches.get(source.rid));
+    const cachedTools = outputCaches.get(source.rid);
+    assert.ok(cachedTools);
+    const outputTools = JSON.parse(cachedTools);
     assert.equal(outputTools.length, sourceTools.length);
     for (let index = 0; index < sourceTools.length; index += 1) {
       assert.equal(outputTools[index].name, mapping.get(sourceTools[index].name));
@@ -383,6 +387,7 @@ function assertTokenScopes(sourceDb: Database, outputDb: Database, mapping: Map<
   );
   for (const source of sourceTokens) {
     const mapped = outputTokens.get(source.rid);
+    assert.ok(mapped);
     const expected = JSON.parse(source.tool_scope).map((item: string) =>
       expectedScopeItem(item, source.endpoint_type, mapping, memberSlug),
     );

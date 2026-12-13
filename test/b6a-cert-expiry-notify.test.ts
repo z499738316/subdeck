@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import type { NotifyPayload } from '../src/modules/b6a/monitor-notify.js';
 
 process.env.VM_ENABLED = '0';
 
@@ -20,12 +21,12 @@ type World = ReturnType<typeof createWorld>;
 type CertOptions = NonNullable<Parameters<typeof runCertNoticeCycle>[0]>;
 type CertDispatch = NonNullable<CertOptions['dispatch']>;
 type CertPayload = {
-  eventType?: string;
-  eventKey?: string;
-  objectName?: string;
-  title?: string;
-  message?: string;
-  onSettled?: ((outcome: { delivered: boolean }) => void) | null;
+  eventType: string;
+  eventKey: string;
+  objectName: string;
+  title: string;
+  message: string;
+  onSettled?: ((outcome: { delivered?: boolean }) => void) | null;
 };
 type MonitorOverrides = {
   name?: string;
@@ -93,8 +94,9 @@ function iso(ms: number) {
 function recorder({ delivered = true }: { delivered?: boolean } = {}) {
   const calls: CertPayload[] = [];
   const state = { delivered };
-  const dispatch = (payload: CertPayload) => {
-    calls.push(payload);
+  const dispatch = (payload: NotifyPayload) => {
+    // 边界：派发 seam 的负载取自生产固定形状；测试记录视图在这里收窄。
+    calls.push(payload as CertPayload);
     Promise.resolve().then(() => payload.onSettled?.({ delivered: state.delivered }));
     return { matched: 1, queued: 1 };
   };
@@ -230,7 +232,7 @@ test('只处理启用且开启通知的 HTTPS 监控；删除/暂停不发送', 
   await flush();
   assert.equal(rec.calls.length, 0);
   assert.equal(notifyOff.id > 0 && http.id > 0 && paused.id > 0, true);
-  assert.equal(world.db.prepare('SELECT COUNT(*) AS c FROM service_cert_notice_state').get().c, 0);
+  assert.equal(world.db.prepare('SELECT COUNT(*) AS c FROM service_cert_notice_state').get()?.c, 0);
 });
 
 test('AC-07 正文脱敏：不含目标/URL/IP/token；投递失败 30 分钟退避', async (t) => {

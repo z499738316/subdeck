@@ -39,10 +39,12 @@ function freePort() {
 }
 
 async function waitForServer(timeoutMs = 30_000) {
+  const running = child;
+  assert.ok(running);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
+    if (running.exitCode !== null) {
+      throw new Error(`临时服务提前退出（${running.exitCode}）：\n${serverLog}`);
     }
     try {
       const response = await fetch(`${base}/api/v1/auth/me`);
@@ -72,6 +74,8 @@ async function startServer() {
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
+  assert.ok(child.stdout);
+  assert.ok(child.stderr);
   child.stdout.on('data', (chunk) => {
     serverLog += chunk;
   });
@@ -133,7 +137,9 @@ async function gateway(pathname: string) {
 async function updateResource(id: number, body: Record<string, unknown>) {
   const current = await api(`/api/v1/resources/${id}`);
   assert.equal(current.response.status, 200, current.text);
-  const headers = { 'if-match': current.response.headers.get('etag') };
+  const etag = current.response.headers.get('etag');
+  assert.ok(etag);
+  const headers = { 'if-match': etag };
   return api(`/api/v1/resources/${id}`, {
     method: 'PUT',
     headers,
@@ -182,7 +188,7 @@ test.before(async () => {
 });
 
 async function startPricingApiMock() {
-  mock = http.createServer((req, res) => {
+  const mockServer = http.createServer((req, res) => {
     // 请求体内容不用，但要读完才会触发 end。
     req.on('data', () => {});
     req.on('end', () => {
@@ -202,8 +208,9 @@ async function startPricingApiMock() {
       res.end(text);
     });
   });
-  await new Promise<void>((resolve) => mock.listen(0, '127.0.0.1', resolve));
-  mockPort = (mock.address() as { port: number }).port;
+  mock = mockServer;
+  await new Promise<void>((resolve) => mockServer.listen(0, '127.0.0.1', resolve));
+  mockPort = (mockServer.address() as { port: number }).port;
 }
 
 async function seedPricingApiResource() {
@@ -278,8 +285,9 @@ async function seedPricingApiAggregate() {
 
 test.after(async () => {
   await stopServer();
-  if (mock) {
-    await new Promise((resolve) => mock.close(resolve));
+  const mockServer = mock;
+  if (mockServer) {
+    await new Promise((resolve) => mockServer.close(resolve));
   }
   fs.rmSync(dataDir, { recursive: true, force: true });
 });

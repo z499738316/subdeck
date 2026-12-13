@@ -52,7 +52,9 @@ export async function startFakeServer(handler: FakeHandler): Promise<{
       if (!res.headersSent) {
         res.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
       }
-      if (!res.writableEnded) res.end(`fake server error: ${err.message}`);
+      if (!res.writableEnded) {
+        res.end(`fake server error: ${err instanceof Error ? err.message : String(err)}`);
+      }
     }
   });
   await new Promise<void>((resolve, reject) => {

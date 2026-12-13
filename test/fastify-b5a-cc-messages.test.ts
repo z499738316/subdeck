@@ -14,6 +14,7 @@ import {
   seedAiResource,
   seedUpstreamKey,
 } from './helpers/b5a-app.ts';
+import type { RuntimeServices } from '../src/composition/runtime-services.js';
 
 type CreateB5aAppSeam = (options?: B5aOptions) => Promise<Context>;
 type B5aContext = Awaited<ReturnType<typeof createB5aApp>>;
@@ -32,6 +33,19 @@ type AppWithInject = B5aContext['app'] & {
   inject: (options: InjectOptions) => Promise<InjectResult>;
 };
 type Context = Omit<B5aContext, 'app'> & { app: AppWithInject };
+
+// 批次 10j：app.services 在多入口 seam 交集下退化为 never，边界收窄到组合根 RuntimeServices。
+function requireServices(context: Context): RuntimeServices {
+  assert.ok(context.app.services, 'services 未装配');
+  return context.app.services as RuntimeServices;
+}
+
+// 批次 10j：单值查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(db: B5aContext['db'], sql: string) {
+  const row = db.prepare(sql).get();
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
+}
 type UpstreamHandler = (req: IncomingMessage, res: ServerResponse) => void;
 type B5aSeedEnv = { db: B5aContext['db']; key: B5aContext['key'] };
 type B5aOptions = {
@@ -122,6 +136,7 @@ async function setup(t: TestContext, handler: UpstreamHandler) {
         mappings: ['claude-test'],
         baseUrl: `http://127.0.0.1:${upstream.port}`,
       } as SeedResourceOptions);
+      assert.ok(key, 'secret.key 未生成');
       seedUpstreamKey(db, key, resourceId, { key: 'sk-up' } as SeedUpstreamKeyOptions);
       seedAiAggregate(db, {
         slug: 'msg-agg',
@@ -193,7 +208,7 @@ test('B5a-AC-02：messages 上游状态映射、校验与 32MB 上限', async (t
   });
   const resetCooldowns = () => {
     env.context.db.prepare('UPDATE ai_upstream_keys SET cooldown_until = NULL').run();
-    env.context.app.services.b5a.runtime.state.reset();
+    requireServices(env.context).b5a.runtime.state.reset();
   };
   const request = (body: unknown) =>
     env.context.app.inject({
@@ -354,7 +369,7 @@ test('B5a-AC-02：count_tokens 上游成功与本地估算回退、不计费', a
   assert.equal(fallback.headers['x-subdeck-token-estimate'], '1');
   assert.ok(Number(JSON.parse(fallback.payload).input_tokens) > 0);
   assert.equal(
-    Number(env.context.db.prepare('SELECT COUNT(*) AS n FROM ai_usage_counters').get().n),
+    Number(requireRow(env.context.db, 'SELECT COUNT(*) AS n FROM ai_usage_counters').n),
     0,
   );
   const logs = accessLogRows(env.context.db, { slug: 'msg-agg' });
@@ -434,7 +449,7 @@ test('B5a-AC-02：客户端首帧后断开记 499，取消上游且日志不写�
   assert.equal(Object.hasOwn(detail, 'upstream_attempts'), false);
   assert.doesNotMatch(row.detail, /SECRET-BODY/);
   assert.equal(
-    Number(env.context.db.prepare('SELECT COUNT(*) AS n FROM ai_usage_counters').get().n),
+    Number(requireRow(env.context.db, 'SELECT COUNT(*) AS n FROM ai_usage_counters').n),
     0,
     '客户端断开不得写 ai_usage_counters',
   );

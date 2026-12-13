@@ -27,7 +27,12 @@ const UPSTREAM_SECRETS = [
   'sk-good-extra-key',
 ];
 
-type UpstreamRequest = { method: string; url: string; key: string; body: unknown };
+type UpstreamRequest = {
+  method: string | undefined;
+  url: string | undefined;
+  key: string;
+  body: unknown;
+};
 type UsageEntry = {
   scopeId: number;
   tokens: number;
@@ -135,11 +140,11 @@ function messageBody() {
   };
 }
 
-async function waitForServer(timeoutMs: number = 30_000) {
+async function waitForServer(running: ChildProcess, timeoutMs: number = 30_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
+    if (running.exitCode !== null) {
+      throw new Error(`临时服务提前退出（${running.exitCode}）：\n${serverLog}`);
     }
     try {
       const response = await fetch(`${base}/api/v1/auth/me`);
@@ -207,7 +212,7 @@ let warnAggregate: { id: number };
 async function startServer() {
   const port = await freePort();
   base = `http://127.0.0.1:${port}`;
-  child = spawn(process.execPath, ['--no-warnings', 'dist/server.js'], {
+  const running = spawn(process.execPath, ['--no-warnings', 'dist/server.js'], {
     cwd: root,
     env: {
       ...process.env,
@@ -223,13 +228,16 @@ async function startServer() {
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
-  child.stdout.on('data', (chunk) => {
+  child = running;
+  assert.ok(running.stdout);
+  assert.ok(running.stderr);
+  running.stdout.on('data', (chunk) => {
     serverLog += chunk;
   });
-  child.stderr.on('data', (chunk) => {
+  running.stderr.on('data', (chunk) => {
     serverLog += chunk;
   });
-  await waitForServer();
+  await waitForServer(running);
 }
 
 async function stopServer() {
@@ -253,7 +261,7 @@ test.before(async () => {
 });
 
 async function startBudgetMockServer() {
-  mock = http.createServer((req: http.IncomingMessage, res: http.ServerResponse) => {
+  const created = http.createServer((req: http.IncomingMessage, res: http.ServerResponse) => {
     let raw = '';
     req.on('data', (chunk) => {
       raw += chunk;
@@ -291,11 +299,12 @@ async function startBudgetMockServer() {
       sendJson(res, 404, { error: { message: 'not found' } });
     });
   });
+  mock = created;
   await new Promise((resolve: (value?: unknown) => void, reject) => {
-    mock.once('error', reject);
-    mock.listen(0, '127.0.0.1', resolve);
+    created.once('error', reject);
+    created.listen(0, '127.0.0.1', resolve);
   });
-  mockPort = (mock.address() as { port: number }).port;
+  mockPort = (created.address() as { port: number }).port;
 }
 
 async function seedBudgetE2eEntities() {
@@ -336,8 +345,9 @@ async function seedBudgetE2eEntities() {
 
 test.after(async () => {
   await stopServer();
-  if (mock) {
-    await new Promise((resolve) => mock.close(resolve));
+  const mockServer = mock;
+  if (mockServer) {
+    await new Promise((resolve) => mockServer.close(resolve));
   }
   try {
     fs.rmSync(dataDir, { recursive: true, force: true });
@@ -551,6 +561,7 @@ test('并发 5 个请求：全部完成，计数等于实际完成数并落盘',
          WHERE scope_type = 'aggregate' AND scope_id = ? AND period_type = 'day'`,
       )
       .get(plainAggregate.id);
+    assert.ok(row);
     assert.equal(Number(row.requests) - baseRequests, 5);
     assert.equal(Number(row.tokens_in) - baseTokensIn, 50);
     assert.equal(Number(row.tokens_out) - baseTokensOut, 25);

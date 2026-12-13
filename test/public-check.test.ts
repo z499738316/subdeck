@@ -24,10 +24,10 @@ import {
  */
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const manifest = loadManifest();
-type ManifestEntry = { pattern: string; reason: string };
-const internalExclude = manifest.exclude.find((entry: ManifestEntry) =>
-  entry.reason.includes('内部 AI 流水线'),
-);
+const excluded = manifest.exclude;
+assert.ok(excluded, 'manifest.exclude 缺失');
+const internalExclude = excluded.find((entry) => entry.reason?.includes('内部 AI 流水线'));
+assert.ok(internalExclude, '缺少内部 AI 流水线排除项');
 const internalPrefix = internalExclude.pattern.replace(/\/\*\*$/, '');
 
 function makeTree(files: Record<string, string | Buffer>) {
@@ -172,7 +172,9 @@ test('非 PNG 二进制按可读字符串检查高信号类别', () => {
 
 test('清单正则写错时 fail-closed，不静默忽略', () => {
   const broken = structuredClone(manifest);
-  broken.allowlist.paths.forbidden.push({ pattern: '([', reason: 'invalid' });
+  const forbidden = broken.allowlist?.paths?.forbidden;
+  assert.ok(forbidden, '清单缺少 allowlist.paths.forbidden');
+  forbidden.push({ pattern: '([', reason: 'invalid' });
   const dir = makeTree({ 'note.md': 'plain' });
   try {
     assert.throws(() => scanTree(dir, broken), /allowlist\.paths\.forbidden 含无效正则/);
@@ -381,5 +383,7 @@ test('真实仓库 public:check 通过且末行 hits=0 export_failures=0', () =>
   });
   assert.equal(result.status, 0, result.stderr || result.stdout);
   const lines = result.stdout.trim().split('\n');
-  assert.match(lines.at(-1), /^scanned=\d+ hits=0 export_failures=0$/);
+  const lastLine = lines.at(-1);
+  assert.ok(lastLine, 'public:check 无输出');
+  assert.match(lastLine, /^scanned=\d+ hits=0 export_failures=0$/);
 });

@@ -8,8 +8,8 @@ import type { PlatformDatabase } from '../src/types/db.js';
 import { startSyntheticInstance } from './helpers/p2cd-instance.ts';
 
 const LEGACY_TOKEN = 'r3-legacy-resource-token';
-let instance: Awaited<ReturnType<typeof startSyntheticInstance>> = null;
-let db: PlatformDatabase = null;
+let instance: Awaited<ReturnType<typeof startSyntheticInstance>> | null = null;
+let db: PlatformDatabase | null = null;
 
 type LegacyResourceInput = {
   slug: string;
@@ -65,7 +65,7 @@ function insertLegacyResource({
   enabled = 1,
 }: LegacyResourceInput) {
   const stamp = now();
-  const result = db
+  const result = getDb()
     .prepare(
       `INSERT INTO resources
         (slug, name, kind, rule_type, behavior, format, interval, description, content,
@@ -86,29 +86,31 @@ function insertAggregateRow({
   enabled = 1,
 }: LegacyAggregateInput) {
   const stamp = now();
-  db.prepare(
-    `INSERT INTO aggregates
+  getDb()
+    .prepare(
+      `INSERT INTO aggregates
       (slug, name, kind, collection, config, rule_ids, rule_policies, options,
        access_token, enabled, hidden, revision, created_at, updated_at)
      VALUES (?, ?, ?, '', ?, ?, '{}', '{}', ?, ?, 0, 1, ?, ?)`,
-  ).run(
-    slug,
-    name,
-    kind,
-    JSON.stringify(config),
-    JSON.stringify(ruleIds),
-    accessToken,
-    enabled,
-    stamp,
-    stamp,
-  );
+    )
+    .run(
+      slug,
+      name,
+      kind,
+      JSON.stringify(config),
+      JSON.stringify(ruleIds),
+      accessToken,
+      enabled,
+      stamp,
+      stamp,
+    );
 }
 
 async function publicRequest(
   pathname: string,
   { method = 'GET', headers = {} }: { method?: string; headers?: Record<string, string> } = {},
 ): Promise<PublicResponse> {
-  return instance.request(pathname, { method, auth: false, headers });
+  return getInstance().request(pathname, { method, auth: false, headers });
 }
 
 function expectNotFound(
@@ -139,7 +141,23 @@ async function expectPathNotFound(pathname: string, label: string) {
   });
 }
 
-let fixtures: LegacyFixtures = null;
+let fixtures: LegacyFixtures | null = null;
+
+// 批次 10j：模块级夹具在 before 装配；访问器给出非空视图（未初始化即失败）。
+function getInstance(): Awaited<ReturnType<typeof startSyntheticInstance>> {
+  assert.ok(instance, 'instance 未启动');
+  return instance;
+}
+
+function getDb(): PlatformDatabase {
+  assert.ok(db, 'db 未打开');
+  return db;
+}
+
+function getFixtures(): LegacyFixtures {
+  assert.ok(fixtures, 'fixtures 未初始化');
+  return fixtures;
+}
 
 function insertLegacyRuleResources() {
   const item = (slug: string, name: string, ruleType: string, content: string, enabled = 1) =>
@@ -219,10 +237,10 @@ function insertLegacyContentResources() {
 
 test.before(async () => {
   instance = await startSyntheticInstance({ preload: false });
-  await instance.login();
-  db = new Database(instance.dbPath);
-  db.exec('PRAGMA busy_timeout = 5000');
-  db.exec('PRAGMA journal_mode = WAL');
+  await getInstance().login();
+  db = new Database(getInstance().dbPath);
+  getDb().exec('PRAGMA busy_timeout = 5000');
+  getDb().exec('PRAGMA journal_mode = WAL');
   fixtures = { ...insertLegacyRuleResources(), ...insertLegacyContentResources() };
 });
 
@@ -232,7 +250,7 @@ test.after(async () => {
   } catch {
     /* ignore */
   }
-  if (instance) await instance.dispose();
+  if (instance) await getInstance().dispose();
 });
 
 test('rules proxy/replace/toc 旧资源路径：GET/HEAD/旧 token/启停全部 404', async () => {
@@ -295,7 +313,7 @@ async function assertRuleAggregateStillPublished() {
     name: '规则聚合',
     kind: 'rules',
     config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
-    ruleIds: [fixtures.ruleEnabled],
+    ruleIds: [getFixtures().ruleEnabled],
     accessToken: 'r3-agg-token-rules',
   });
   const rules = await publicRequest(
@@ -317,7 +335,7 @@ async function assertTvboxAggregateStillPublished() {
     slug: 'r3-agg-tvbox',
     name: 'TVBox 聚合',
     kind: 'tvbox',
-    config: { sources: [], customResourceIds: [fixtures.tvboxId] },
+    config: { sources: [], customResourceIds: [getFixtures().tvboxId] },
   });
   const single = await publicRequest('/tvbox/r3-agg-tvbox?format=single');
   assert.equal(single.status, 200, single.text);
@@ -335,7 +353,7 @@ async function assertBookAndFileAggregatesStillPublished() {
     slug: 'r3-agg-book',
     name: '书源聚合',
     kind: 'book_source',
-    config: { mode: 'selected', resourceIds: [fixtures.bookId], healthFilter: 'all' },
+    config: { mode: 'selected', resourceIds: [getFixtures().bookId], healthFilter: 'all' },
   });
   const book = await publicRequest('/booksource/r3-agg-book');
   assert.equal(book.status, 200, book.text);
@@ -346,7 +364,7 @@ async function assertBookAndFileAggregatesStillPublished() {
     slug: 'r3-agg-file-opml',
     name: '文件聚合一',
     kind: 'file',
-    config: { format: 'opml', resourceIds: [fixtures.opmlId] },
+    config: { format: 'opml', resourceIds: [getFixtures().opmlId] },
   });
   const opml = await publicRequest('/opml/r3-agg-file-opml');
   assert.equal(opml.status, 200, opml.text);
@@ -356,11 +374,11 @@ async function assertBookAndFileAggregatesStillPublished() {
     slug: 'r3-agg-file-raw',
     name: '文件聚合二',
     kind: 'file',
-    config: { format: 'raw', resourceIds: [fixtures.rawId] },
+    config: { format: 'raw', resourceIds: [getFixtures().rawId] },
   });
   const raw = await publicRequest('/raw/r3-agg-file-raw');
   assert.equal(raw.status, 200, raw.text);
-  assert.equal(raw.text, fixtures.rawContent);
+  assert.equal(raw.text, getFixtures().rawContent);
   expectPathNotFound('/raw/r3-agg-file-raw.txt', 'raw 聚合旧 .txt');
 }
 

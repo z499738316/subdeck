@@ -189,10 +189,12 @@ async function gateway(
 }
 
 async function waitForServer(timeoutMs = 30_000) {
+  const running = child;
+  assert.ok(running);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
+    if (running.exitCode !== null) {
+      throw new Error(`临时服务提前退出（${running.exitCode}）：\n${serverLog}`);
     }
     try {
       const response = await fetch(`${base}/api/v1/auth/me`);
@@ -205,14 +207,16 @@ async function waitForServer(timeoutMs = 30_000) {
   throw new Error(`临时服务未就绪：\n${serverLog}`);
 }
 
-async function findAccessRow(requestId: string, attempts = 80) {
+async function findAccessRow(requestId: string | null, attempts = 80) {
+  assert.ok(requestId);
+  const id = requestId;
   for (let index = 0; index < attempts; index += 1) {
     const listed = await api(
       `/api/v1/logs/access?kind=ai&range=24h&pageSize=100&q=${encodeURIComponent(RUN)}`,
     );
     assert.equal(listed.response.status, 200, listed.text);
     const row = (listed.json?.data || []).find(
-      (entry: { detail?: { request_id?: string } }) => entry.detail?.request_id === requestId,
+      (entry: { detail?: { request_id?: string } }) => entry.detail?.request_id === id,
     );
     if (row) return row;
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -240,7 +244,7 @@ function handleMockEnd(req: http.IncomingMessage, res: http.ServerResponse, raw:
   } catch {
     body = raw;
   }
-  mockRequests.push({ url: req.url, headers: req.headers, body });
+  mockRequests.push({ url: String(req.url), headers: req.headers, body });
   if (failKeys.has(upstreamKeyOf(req))) {
     sendJson(res, 500, { error: { message: 'forced upstream failure' } });
     return;
@@ -435,6 +439,8 @@ async function startTestServer() {
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
+  assert.ok(child.stdout);
+  assert.ok(child.stderr);
   child.stdout.on('data', (chunk) => {
     serverLog += chunk;
   });
@@ -619,13 +625,13 @@ async function setupNoKeyAndNameResources() {
   });
   const database2 = new Database(dbPath);
   try {
-    nameKeyId = Number(
-      database2
-        .prepare(
-          'SELECT id FROM ai_upstream_keys WHERE resource_id = ? ORDER BY sort ASC, id ASC LIMIT 1',
-        )
-        .get(nameRes.id).id,
-    );
+    const nameKeyRow = database2
+      .prepare(
+        'SELECT id FROM ai_upstream_keys WHERE resource_id = ? ORDER BY sort ASC, id ASC LIMIT 1',
+      )
+      .get(nameRes.id);
+    assert.ok(nameKeyRow);
+    nameKeyId = Number(nameKeyRow.id);
   } finally {
     database2.close();
   }
@@ -763,22 +769,24 @@ test.before(async () => {
 });
 
 test.after(async () => {
-  if (child && child.exitCode === null) {
-    child.kill('SIGTERM');
+  const running = child;
+  if (running && running.exitCode === null) {
+    running.kill('SIGTERM');
     await new Promise<void>((resolve) => {
       const timer = setTimeout(() => {
-        if (child.exitCode === null) child.kill('SIGKILL');
+        if (running.exitCode === null) running.kill('SIGKILL');
         resolve();
       }, 3000);
-      child.once('exit', () => {
+      running.once('exit', () => {
         clearTimeout(timer);
         resolve();
       });
     });
   }
-  if (mock) {
-    mock.close();
-    await new Promise<void>((resolve) => mock.once('close', resolve));
+  const mockServer = mock;
+  if (mockServer) {
+    mockServer.close();
+    await new Promise<void>((resolve) => mockServer.once('close', resolve));
   }
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
@@ -1073,6 +1081,7 @@ test(
       });
       assert.equal(response.status, 200);
       const requestId = response.headers.get('request-id');
+      assert.ok(response.body);
       const reader = response.body.getReader();
       const first = await reader.read();
       assert.ok(first.value && first.value.length > 0, '应读到上游首帧');
@@ -1114,6 +1123,7 @@ test('AC-03：多次尝试后断开 → 499 记最后一次尝试的候选与密
     });
     assert.equal(response.status, 200);
     const requestId = response.headers.get('request-id');
+    assert.ok(response.body);
     const reader = response.body.getReader();
     const first = await reader.read();
     assert.ok(first.value && first.value.length > 0, '应读到上游首帧');
@@ -1140,6 +1150,7 @@ test(
   { timeout: 30_000 },
   async () => {
     const keyRow = openKeyRow(keyFailAId);
+    assert.ok(keyRow);
     const secrets = [
       ['fake-key', KEY_FAIL_A],
       ['mask', keyRow.key_prefix],

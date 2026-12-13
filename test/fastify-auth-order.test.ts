@@ -49,6 +49,7 @@ const app = await (buildApp as BuildAppSeam)({
   contentTypeParsers: {
     'application/x-b1-probe': (request: unknown, body: string, done?: BodyProbeReply) => {
       parseCount += 1;
+      if (done === undefined) throw new Error('contentTypeParsers 缺少 done 回调');
       try {
         done(null, JSON.parse(String(body || '{}')));
       } catch {
@@ -187,6 +188,11 @@ function sendLargeBody(port: number, total: number) {
         headers: { 'content-type': PROBE_TYPE, 'content-length': String(total) },
       },
       (response) => {
+        if (response.statusCode === undefined) {
+          clearTimeout(timer);
+          reject(new Error('回环 HTTP 响应缺少 statusCode'));
+          return;
+        }
         status = response.statusCode;
         response.setEncoding('utf8');
         response.on('data', (chunk) => {

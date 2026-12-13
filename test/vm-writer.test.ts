@@ -53,12 +53,12 @@ function restoreEnv() {
 
 function deferredFetch() {
   const calls: Array<{ url: string; body: string }> = [];
-  let resolve: (value: unknown) => void;
+  let resolve: (value: unknown) => void = () => {};
   const promise = new Promise((r) => {
     resolve = r;
   });
   function fetch(url: string, options: { body?: string } = {}) {
-    calls.push({ url: String(url), body: options.body });
+    calls.push({ url: String(url), body: options.body ?? '' });
     return promise;
   }
   return { fetch, calls, resolve };

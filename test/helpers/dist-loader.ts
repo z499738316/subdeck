@@ -89,7 +89,10 @@ export function registerDistLoader({
             return nextResolve(specifier, context);
           } catch (err) {
             if (
-              err?.code === 'ERR_MODULE_NOT_FOUND' &&
+              typeof err === 'object' &&
+              err !== null &&
+              'code' in err &&
+              err.code === 'ERR_MODULE_NOT_FOUND' &&
               (specifier.startsWith('./') || specifier.startsWith('../'))
             ) {
               throw missingTargetError(

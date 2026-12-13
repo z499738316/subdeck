@@ -12,10 +12,10 @@ const ORDER = ['product', 'ui', 'dev', 'test'];
 const FAKE_PAT = `pat_${'FAKEfake1234'.repeat(4)}`;
 
 type GateAttempt = {
-  exit_code?: number;
-  timed_out?: boolean;
-  duration_ms?: number;
-  log_file?: string;
+  exit_code: number;
+  timed_out: boolean;
+  duration_ms: number;
+  log_file: string;
   output_tail: string[];
   output?: string;
 };
@@ -23,7 +23,7 @@ type GateAttempt = {
 type GateState = {
   command?: string;
   last_status?: string;
-  attempts?: GateAttempt[];
+  attempts: GateAttempt[];
   error?: string;
 };
 
@@ -32,7 +32,7 @@ type StageState = {
   finished_at?: string | null;
   started_at?: string;
   started_at_ms?: number;
-  gate?: GateState;
+  gate: GateState;
 };
 
 type PipelineState = {
@@ -91,6 +91,12 @@ function runTool(cwd: string, args: string[], options: ToolOptions = {}): ToolRe
 
 function readState(file: string): PipelineState {
   return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+function lastAttempt(gate: GateState): GateAttempt {
+  const attempt = gate.attempts.at(-1);
+  if (!attempt) throw new Error('缺少门禁尝试记录');
+  return attempt;
 }
 
 function writeGates(dir: string, config: string | Record<string, unknown>) {
@@ -183,7 +189,7 @@ test('门禁通过后 done 并记录 passed', (t) => {
   const state = readState(task.stateFile);
   assert.equal(state.stages.dev.status, 'done');
   assert.equal(state.stages.dev.gate.last_status, 'passed');
-  const attempt = state.stages.dev.gate.attempts.at(-1);
+  const attempt = lastAttempt(state.stages.dev.gate);
   assert.equal(attempt.exit_code, 0);
   assert.equal(attempt.timed_out, false);
   assert.ok(attempt.duration_ms >= 0);
@@ -207,7 +213,7 @@ test('门禁失败阻断、脱敏，修复后可重试', (t) => {
   assert.equal(state.stages.dev.status, 'running');
   assert.equal(state.stages.dev.finished_at, null);
   assert.equal(state.stages.dev.gate.last_status, 'failed');
-  const attempt = state.stages.dev.gate.attempts.at(-1);
+  const attempt = lastAttempt(state.stages.dev.gate);
   assert.equal(attempt.exit_code, 7);
   assert.ok(attempt.output_tail.join('\n').includes('[REDACTED]'));
   assert.ok(attempt.output_tail.join('\n').includes('pat_[REDACTED]'));
@@ -243,7 +249,7 @@ test('超时终止进程组并阻断', async (t) => {
   assert.match(result.output, /超时/);
   const state = readState(task.stateFile);
   assert.equal(state.stages.dev.status, 'running');
-  assert.equal(state.stages.dev.gate.attempts.at(-1).timed_out, true);
+  assert.equal(lastAttempt(state.stages.dev.gate).timed_out, true);
   await wait(3000);
   assert.equal(fs.existsSync(path.join(dir, 'survivor.txt')), false);
 });
@@ -284,7 +290,7 @@ test('rework 清理 gate 记录但保留日志', (t) => {
   const task = prepareTask(dir, 'dev');
   finish(dir, task.id, 'dev');
   const failed = readState(task.stateFile);
-  const logFile = path.join(dir, failed.stages.dev.gate.attempts.at(-1).log_file);
+  const logFile = path.join(dir, lastAttempt(failed.stages.dev.gate).log_file);
   const rework = runTool(dir, ['rework', 'dev', '--reason', '修复门禁问题']);
   assert.equal(rework.status, 0, rework.output);
   const state = readState(task.stateFile);
@@ -336,7 +342,7 @@ test('output_tail 总量不超过 8KB 且清理 CR', (t) => {
   const result = finish(dir, task.id, 'dev');
   assert.notEqual(result.status, 0, result.output);
   const state = readState(task.stateFile);
-  const attempt = state.stages.dev.gate.attempts.at(-1);
+  const attempt = lastAttempt(state.stages.dev.gate);
   const tail = attempt.output_tail.join('\n');
   assert.ok(
     Buffer.byteLength(tail, 'utf8') <= 8 * 1024,

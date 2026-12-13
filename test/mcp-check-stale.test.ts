@@ -19,6 +19,7 @@ type CacheFixture = {
   getToolCache: (...args: unknown[]) => unknown;
   saveToolCache: (...args: unknown[]) => unknown;
 };
+type CacheRecorder = CacheFixture & { saves: unknown[][] };
 type UpstreamFixture = { checkUpstream: (...args: unknown[]) => Promise<unknown> };
 type ServiceOptions = {
   repo?: ReturnType<typeof createMcpRepository>;
@@ -61,7 +62,7 @@ function makeService(
   key: Buffer,
   { mutateDuringCheck }: { mutateDuringCheck?: MutateDuringCheck } = {},
 ) {
-  const cache: CacheFixture = {
+  const cache: CacheRecorder = {
     saves: [],
     getToolCache: () => null,
     saveToolCache: (...args) => cache.saves.push(args),
@@ -102,7 +103,7 @@ test('检查期间配置被修改：不覆盖状态、不写缓存、不删除�
   await service.checkResource(1);
 
   const row = rowOf(db);
-  assert.equal(row.last_check_status, '', '旧检查结果不得覆盖新配置的状态');
+  assert.equal(row?.last_check_status, '', '旧检查结果不得覆盖新配置的状态');
   assert.equal(cache.saves.length, 0, '丢弃的结果不得写工具缓存');
   assert.deepEqual(notifications, [], '丢弃的结果不得发工具变更通知');
 });
@@ -131,8 +132,8 @@ test('配置未变：正常写入状态、缓存和工具变更通知', async (t
   await service.checkResource(1);
 
   const row = rowOf(db);
-  assert.equal(row.last_check_status, 'on');
-  assert.equal(row.last_check_at, '2026-12-07T00:00:00.000Z');
+  assert.equal(row?.last_check_status, 'on');
+  assert.equal(row?.last_check_at, '2026-12-07T00:00:00.000Z');
   assert.equal(cache.saves.length, 1);
   assert.equal(notifications[0]?.eventType, 'mcp_tools_changed');
 });

@@ -219,7 +219,9 @@ function countRows(db: Database): number {
   for (const { name } of db
     .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
     .all()) {
-    total += Number(db.prepare(`SELECT COUNT(*) AS n FROM "${name}"`).get().n);
+    const row = db.prepare(`SELECT COUNT(*) AS n FROM "${name}"`).get();
+    if (row === undefined) throw new Error('COUNT 查询无返回行');
+    total += Number(row.n);
   }
   return total;
 }

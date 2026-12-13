@@ -292,7 +292,9 @@ test('pricing：成功形状、非法表达式 details、非法 usage、非法 J
       years: { 2026: { holidays: ['2026-01-05'], workdays: [] } },
     }),
   });
-  const beforeAudit = db.prepare('SELECT COUNT(*) AS n FROM audit_logs').get().n;
+  const beforeRow = db.prepare('SELECT COUNT(*) AS n FROM audit_logs').get();
+  assert.ok(beforeRow);
+  const beforeAudit = beforeRow.n;
   const ok = await request('POST', '/api/v1/ai/pricing/preview', {
     expression: 'p * 2 + c',
     usage: { input: 1000000, output: 500000 },
@@ -304,7 +306,9 @@ test('pricing：成功形状、非法表达式 details、非法 usage、非法 J
   assert.equal(data.holiday, true, '3.0 节假日覆盖应注入试算');
   assert.equal(typeof data.variables, 'object');
   assert.equal(typeof data.usage.billableInput, 'number');
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM audit_logs').get().n, beforeAudit);
+  const afterRow = db.prepare('SELECT COUNT(*) AS n FROM audit_logs').get();
+  assert.ok(afterRow);
+  assert.equal(afterRow.n, beforeAudit);
 });
 
 test('pricing：非法表达式 details/非法 usage/非法 JSON/超长', async (t) => {
@@ -346,8 +350,8 @@ test('pricing：内部/日历异常映射 500 internal_error，不误映射 422'
   const request = inject(app, cookie);
 
   db.close();
-  context.db = null; // closeB3a 不再重复关闭
-  t.after(() => closeB3a(context));
+  // 已关闭：用 null db 的副本交给 closeB3a，避免重复关闭。
+  t.after(() => closeB3a({ ...context, db: null }));
 
   const failed = await request('POST', '/api/v1/ai/pricing/preview', {
     expression: 'p * 2',

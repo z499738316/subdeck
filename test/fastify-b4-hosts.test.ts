@@ -133,6 +133,26 @@ function jsonOf(response: { payload: string }) {
   return JSON.parse(response.payload);
 }
 
+// 批次 10j：默认 setup 生成 secret.key；缺失即失败（与直接解引用等价的显式守卫）。
+function requireKey(context: AppContext): Buffer {
+  assert.ok(context.key, 'secret.key 未生成');
+  return context.key;
+}
+
+// 批次 10j：单行查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(context: AppContext, sql: string, ...params: Array<string | number>) {
+  const row = context.db.prepare(sql).get(...params);
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
+}
+
+// 批次 10j：审计动作在用例内必存在；缺失即失败（与直接解引用等价的显式守卫）。
+function requireAudit(context: AppContext, action: string) {
+  const audit = auditRows(context.db, action).at(-1);
+  assert.ok(audit, `缺少审计 ${action}`);
+  return audit;
+}
+
 async function setup(
   t: TestContext,
   {
@@ -272,7 +292,7 @@ function seedHostGrid(context: AppContext): void {
   for (let index = 1; index <= 60; index += 1) {
     const online = index === 56;
     const offline = index >= 31 && index <= 55;
-    seedHost(context.db, context.key, {
+    seedHost(context.db, requireKey(context), {
       name: `bulk-${String(index).padStart(2, '0')}`,
       token: bulkToken(index),
       lastSeenMs: online ? now - 30_000 : offline ? now - 600_000 : 0,
@@ -347,6 +367,7 @@ test('B4-AC-01 创建：201 + Location（根路径唯一）+ HostView 白名单 
   const rootAudit = audits.find(
     (row: { target_id: unknown }) => row.target_id === rootBody.data.id,
   );
+  assert.ok(rootAudit, '缺少 host.create 审计');
   assert.equal(rootAudit.request_id, rootCreate.headers['x-request-id']);
   assert.deepEqual(detailOf(rootAudit), { group: 'g1', expiresAt: null, tags: ['alpha'] });
   assertNoSecret(detailOf(rootAudit), 'host.create detail');
@@ -482,15 +503,17 @@ test('B4-AC-01 更新：各字段生效且审计 detail 不含密钥', async (t)
     },
     { name: 'edited', group: 'G1', expiresAt: '2030-01-01', tags: ['x', 'y'] },
   );
-  const row = context.db
-    .prepare('SELECT name, name_key, group_name, expires_at, tags FROM hosts WHERE id = ?')
-    .get(host.id);
+  const row = requireRow(
+    context,
+    'SELECT name, name_key, group_name, expires_at, tags FROM hosts WHERE id = ?',
+    host.id,
+  );
   assert.equal(row.name_key, 'edited');
   assert.equal(row.group_name, 'G1');
   assert.equal(row.expires_at, '2030-01-01');
   assert.deepEqual(JSON.parse(row.tags as string), ['x', 'y']);
 
-  const audit = auditRows(context.db, 'host.update').at(-1);
+  const audit = requireAudit(context, 'host.update');
   assert.equal(audit.request_id, response.headers['x-request-id']);
   const detail = detailOf(audit);
   assert.deepEqual([...detail.fields].sort(), ['expiresAt', 'group', 'name', 'tags']);
@@ -534,7 +557,7 @@ test('B4-AC-01 autoUpdate：实际变化才写 host.auto_update，enabled 422', 
   const error = assertErrorBody(enabled, 422, 'validation_failed');
   assert.equal(error.fieldErrors[0].path, 'body.enabled');
   assert.equal(autoRows().length, 2);
-  const row = context.db.prepare('SELECT auto_update FROM hosts WHERE id = ?').get(host.id);
+  const row = requireRow(context, 'SELECT auto_update FROM hosts WHERE id = ?', host.id);
   assert.equal(row.auto_update, 0);
 });
 
@@ -549,7 +572,7 @@ test('B4-AC-01 reveal：完整 token、no-store 与审计不含 token', async (t
   assert.equal(response.headers['cache-control'], 'no-store');
   assert.equal(host.tokenHint, `hk_••••${token.slice(-4)}`);
 
-  const audit = auditRows(context.db, 'host.reveal_token').at(-1);
+  const audit = requireAudit(context, 'host.reveal_token');
   assert.equal(audit.request_id, response.headers['x-request-id']);
   assert.equal(JSON.stringify(audit).includes(token), false);
   assert.equal((await context.request('GET', '/api/v1/hosts')).payload.includes(token), false);
@@ -587,7 +610,7 @@ test('B4-AC-01 rotate：lastRotatedAt 无 token，旧 token 与旧短链立即�
   const linkResponse = await context.app.inject({ method: 'GET', url: `/install/${linkId}` });
   assert.equal(linkResponse.statusCode, 404);
   assert.equal(linkResponse.payload, 'Not Found');
-  const redeem = auditRows(context.db, 'host.install_link.redeem').at(-1);
+  const redeem = requireAudit(context, 'host.install_link.redeem');
   assert.deepEqual(detailOf(redeem), { result: 'token_mismatch' });
 });
 
@@ -610,7 +633,7 @@ test('B4-AC-01 install-command：命令结构、版本、非法 base 与审计',
   }
   assert.notEqual(body.data.root, body.data.sudo);
 
-  const audit = auditRows(context.db, 'host.install_command').at(-1);
+  const audit = requireAudit(context, 'host.install_command');
   assert.equal(audit.request_id, response.headers['x-request-id']);
   assert.deepEqual(detailOf(audit), { version: AGENT_VERSION });
   assert.equal(JSON.stringify(audit).includes(WRITE_BASE), false);
@@ -770,7 +793,7 @@ test('B4-AC-01 更新原子性：普通字段与 autoUpdate 单条 UPDATE，失�
     body: { name: 'atomic-renamed', autoUpdate: true },
   });
   assertErrorBody(failed, 500, 'internal_error');
-  const row = context.db.prepare('SELECT name, auto_update FROM hosts WHERE id = ?').get(host.id);
+  const row = requireRow(context, 'SELECT name, auto_update FROM hosts WHERE id = ?', host.id);
   assert.equal(row.name, 'atomic-host');
   assert.equal(row.auto_update, 0);
   assert.equal(auditRows(context.db, 'host.update').length, 0);
@@ -808,7 +831,7 @@ test('B4-AC-01 删除：confirmName 不匹配 422、匹配 204 与级联', async
   assert.equal(tableCount(context.db, 'host_install_links'), 0);
   assertErrorBody(await context.request('GET', `/api/v1/hosts/${host.id}`), 404, 'not_found');
 
-  const audit = auditRows(context.db, 'host.delete').at(-1);
+  const audit = requireAudit(context, 'host.delete');
   assert.equal(audit.target_id, host.id);
   assert.deepEqual(detailOf(audit), {});
 });

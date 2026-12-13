@@ -36,20 +36,20 @@ type UpstreamKeyView = {
   lastUsedAt: string;
 };
 type InstanceData = {
-  resource?: { id: number };
-  key?: { id: number };
-  items?: UpstreamKeyView[];
-  ok?: boolean;
-  durationMs?: number;
-  status?: number;
-  errorKind?: string;
-  ai?: unknown;
+  resource: { id: number };
+  key: { id: number };
+  items: UpstreamKeyView[];
+  ok: boolean;
+  durationMs: number;
+  status: number;
+  errorKind: string;
+  ai: unknown;
 };
 type InstanceResponse = {
   status: number;
   headers: Record<string, string | string[] | undefined>;
   text: string;
-  body: { data?: InstanceData; error?: { code?: string } };
+  body: { data: InstanceData; error: { code?: string } };
 };
 type InstanceRequestOptions = { method?: string; body?: unknown; auth?: boolean };
 type Instance = Omit<Awaited<ReturnType<typeof startSyntheticInstance>>, 'request'> & {
@@ -62,8 +62,8 @@ type RunTestAiUpstreamKeyFn = (options: {
   timeoutMs?: number;
 }) => Promise<{ ok: boolean; errorKind?: string }>;
 
-let instance: Instance = null;
-let writeDb: SqliteDatabase = null;
+let instance: Instance;
+let writeDb: SqliteDatabase;
 let sequence = 0;
 
 const CHAT_MODEL = {
@@ -126,6 +126,12 @@ async function listKeys(resourceId: number): Promise<UpstreamKeyView[]> {
   const response = await instance.request(`/api/v1/resources/${resourceId}/ai-upstream-keys`);
   assert.equal(response.status, 200, response.text);
   return response.body.data.items;
+}
+
+function findKey(items: UpstreamKeyView[], id: number): UpstreamKeyView {
+  const found = items.find((item) => item.id === id);
+  assert.ok(found);
+  return found;
 }
 
 function setCooldown(keyId: number, resourceId: number) {
@@ -229,7 +235,7 @@ test('通过：只发一次请求、用指定密钥、清该密钥冷却且不�
     const keyA = await addKey(resource.id, 'A', 'sk-r1-t-key-a-0001');
     const keyB = await addKey(resource.id, 'B', 'sk-r1-t-key-b-0001');
     setCooldown(keyB.id, resource.id);
-    const beforeB = (await listKeys(resource.id)).find((item) => item.id === keyB.id);
+    const beforeB = findKey(await listKeys(resource.id), keyB.id);
     assert.notEqual(beforeB.cooldownUntil, '');
     assert.equal(beforeB.failureCount, 1);
 
@@ -267,8 +273,8 @@ test('通过：只发一次请求、用指定密钥、清该密钥冷却且不�
     assert.ok(!response.text.includes('127.0.0.1'), '响应不得含上游主机');
 
     const items = await listKeys(resource.id);
-    const afterB = items.find((item) => item.id === keyB.id);
-    const afterA = items.find((item) => item.id === keyA.id);
+    const afterB = findKey(items, keyB.id);
+    const afterA = findKey(items, keyA.id);
     assert.equal(afterB.cooldownUntil, '');
     assert.equal(afterB.failureCount, 0);
     assert.equal(afterB.enabled, true);
@@ -302,6 +308,7 @@ test('失败：401/429/500 只返回状态码，不改密钥状态', async () =>
       assert.ok(!response.text.includes('upstream-secret-body'), '不回显上游响应体');
       assert.ok(!response.text.includes('127.0.0.1'), '不回显上游主机');
       const item = (await listKeys(resource.id)).find((row: UpstreamKeyView) => row.id === key.id);
+      assert.ok(item);
       assert.equal(item.cooldownUntil, '');
       assert.equal(item.failureCount, 0);
       assert.equal(item.enabled, true);
@@ -327,6 +334,7 @@ test('失败：网络错误与超时不改状态（超时用服务层短超时�
   assert.equal(response.body.data.ok, false);
   assert.equal(response.body.data.errorKind, 'network');
   const item = (await listKeys(resource.id)).find((row: UpstreamKeyView) => row.id === key.id);
+  assert.ok(item);
   assert.equal(item.failureCount, 0);
   assert.equal(item.cooldownUntil, '');
 
@@ -367,6 +375,7 @@ test('auth=none：即使库中存在密钥也拒绝单密钥测试，0 上游请
     assert.equal(response.body.error.code, 'upstream_key_unavailable');
     assert.equal(calls, 0, 'auth=none 时不得向上游发请求，避免「通过但未验证密钥」');
     const item = (await listKeys(resource.id)).find((row: UpstreamKeyView) => row.id === key.id);
+    assert.ok(item);
     assert.equal(item.failureCount, 0);
   } finally {
     await upstream.close();

@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import type { NotifyPayload } from '../src/modules/b6a/monitor-notify.js';
 
 process.env.VM_ENABLED = '0';
 
@@ -28,11 +29,11 @@ type CycleContext = CycleOptions & {
   log: { warn: () => void };
 };
 type ExpiryPayload = {
-  eventType?: string;
-  objectName?: string;
-  title?: string;
-  message?: string;
-  onSettled?: ((outcome: { delivered: boolean }) => void) | null;
+  eventType: string;
+  objectName: string;
+  title: string;
+  message: string;
+  onSettled?: ((outcome: { delivered?: boolean }) => void) | null;
 };
 type SeedOverrides = {
   name?: string;
@@ -137,12 +138,21 @@ function makeCtx(world: World, dispatch: Dispatch, extra: CtxExtra = {}) {
 function recorder({ delivered = true }: { delivered?: boolean } = {}) {
   const calls: ExpiryPayload[] = [];
   const state = { delivered };
-  const dispatch = (payload: ExpiryPayload) => {
-    calls.push(payload);
+  const dispatch = (payload: NotifyPayload) => {
+    // 边界：派发 seam 的负载由生产侧构造；测试记录视图在这里收窄。
+    calls.push(payload as ExpiryPayload);
     Promise.resolve().then(() => payload.onSettled?.({ delivered: state.delivered }));
     return { matched: 1, queued: 1 };
   };
   return { dispatch, calls, state };
+}
+
+/** 边界：dispatcher seam 接受 SQL 值；该列运行期恒为 TEXT，按字符串解密。 */
+function notificationCrypto(world: World) {
+  const crypto = createB3bCrypto(world.keyPath);
+  return {
+    decryptSecret: (payload: unknown) => crypto.decryptSecret(String(payload)),
+  };
 }
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
@@ -278,14 +288,14 @@ test('AC-07 无订阅渠道：不写投递、不报错；停用与审计照旧',
   const k = seedAgg(world, { expiresAt: iso(BASE - DAY) });
   const dispatcher = createNotificationDispatcher({
     db: world.db,
-    crypto: createB3bCrypto(world.keyPath),
+    crypto: notificationCrypto(world),
   });
   const ctx = makeCtx(world, dispatcher.dispatch);
   runAggregateExpiryCycle(ctx, BASE);
   await dispatcher.flush(5000);
   assert.equal(Number(aggRow(world, k).enabled), 0);
   assert.equal(auditRows(ctx, 'aggregate.expire').length, 1);
-  assert.equal(world.db.prepare('SELECT COUNT(*) AS c FROM notification_deliveries').get().c, 0);
+  assert.equal(world.db.prepare('SELECT COUNT(*) AS c FROM notification_deliveries').get()?.c, 0);
 });
 
 test('AC-05/07 MCP 聚合到期：closeAll 与审计不变；正文不含 slug 与 token', async (t) => {
@@ -307,7 +317,7 @@ test('AC-05/07 MCP 聚合到期：closeAll 与审计不变；正文不含 slug �
     assert.equal(expired[0].title.includes(forbidden), false, `标题不得含 ${forbidden}`);
   }
   assert.equal(
-    world.db.prepare('SELECT enabled FROM mcp_aggregations WHERE id = ?').get(id).enabled,
+    world.db.prepare('SELECT enabled FROM mcp_aggregations WHERE id = ?').get(id)?.enabled,
     0,
   );
 });
@@ -345,7 +355,7 @@ test('AC-07 投递失败：业务只停用一次，不重复通知', async (t) =
   // 已停用行不再补发。
   const dispatcher = createNotificationDispatcher({
     db: world.db,
-    crypto: createB3bCrypto(world.keyPath),
+    crypto: notificationCrypto(world),
   });
   const again = makeCtx(world, dispatcher.dispatch);
   runAggregateExpiryCycle(again, BASE + 60_000);
@@ -355,7 +365,7 @@ test('AC-07 投递失败：业务只停用一次，不重复通知', async (t) =
       .prepare(
         "SELECT COUNT(*) AS c FROM notification_deliveries WHERE event_type = 'aggregate_expired'",
       )
-      .get().c,
+      .get()?.c,
     0,
   );
 });
@@ -377,11 +387,11 @@ test('F-01 同刻批量到期：单 tick 最多 20 条到期通知，下一轮�
   assert.equal(auditRows(ctx, 'aggregate.expire').length, 18, '停用不受通知上限影响');
   assert.equal(auditRows(ctx, 'mcp.aggregation_expire').length, 7);
   assert.equal(
-    world.db.prepare('SELECT COUNT(*) AS c FROM aggregates WHERE enabled = 0').get().c,
+    world.db.prepare('SELECT COUNT(*) AS c FROM aggregates WHERE enabled = 0').get()?.c,
     18,
   );
   assert.equal(
-    world.db.prepare('SELECT COUNT(*) AS c FROM mcp_aggregations WHERE enabled = 0').get().c,
+    world.db.prepare('SELECT COUNT(*) AS c FROM mcp_aggregations WHERE enabled = 0').get()?.c,
     7,
   );
 

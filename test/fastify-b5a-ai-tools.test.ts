@@ -33,6 +33,12 @@ type AppWithInject = B5aContext['app'] & {
 };
 type Context = Omit<B5aContext, 'app'> & { app: AppWithInject };
 type UpstreamHandler = (req: IncomingMessage, res: ServerResponse) => void;
+// 批次 10j：注入 fetch 的 signal 在使用前显式收窄（未收到即失败）。
+function requireSignal(value: AbortSignal | null | undefined, label: string): AbortSignal {
+  assert.ok(value, label);
+  return value;
+}
+
 type B5aSeedEnv = { db: B5aContext['db']; key: B5aContext['key'] };
 type B5aOptions = {
   withAdmin?: boolean;
@@ -98,8 +104,10 @@ async function setup(t: TestContext, upstreamHandler: UpstreamHandler) {
     if (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') {
       return nativeFetch(url, init);
     }
-    if (parsed.origin === PUBLIC && fileResponses.has(parsed.href)) {
-      return new Response(fileResponses.get(parsed.href), {
+    if (parsed.origin === PUBLIC) {
+      const fileBody = fileResponses.get(parsed.href);
+      assert.ok(fileBody, `缺少合成响应 ${parsed.href}`);
+      return new Response(fileBody, {
         status: 200,
         headers: { 'content-type': 'text/html; charset=utf-8' },
       });
@@ -114,6 +122,7 @@ async function setup(t: TestContext, upstreamHandler: UpstreamHandler) {
         db.prepare('INSERT INTO settings (key,value) VALUES (?,?)').run(name, value);
       set('ai_base_url', `http://127.0.0.1:${upstream.port}/v1`);
       set('ai_model', 'mock-model');
+      assert.ok(key, 'secret.key 未生成');
       set('ai_api_key', encryptCiphertext(key, 'sk-assistant'));
     },
   });
@@ -207,7 +216,7 @@ test('B5a-AC-08：poisoned global fetch 下联网工具仍走注入 fetch', asyn
 test('B5a-AC-09：工具 io 注入 fetch 与客户端断开 signal', async () => {
   const controller = new AbortController();
   controller.abort();
-  let seenSignal: AbortSignal = null;
+  let seenSignal: AbortSignal | null | undefined = null;
   const io = createToolIo({
     fetch: async (url: string | URL | Request, init?: RequestInit) => {
       seenSignal = init?.signal;
@@ -216,8 +225,8 @@ test('B5a-AC-09：工具 io 注入 fetch 与客户端断开 signal', async () =>
     signal: controller.signal,
   });
   await io.fetch(`${PUBLIC}/x`, {});
-  assert.ok(seenSignal, '注入 signal 必须合并到 fetch init');
-  assert.equal(seenSignal.aborted, true);
+  const received = requireSignal(seenSignal, '注入 signal 必须合并到 fetch init');
+  assert.equal(received.aborted, true);
   assert.equal(io.signal, controller.signal);
 
   const okIo = createToolIo({
@@ -228,7 +237,7 @@ test('B5a-AC-09：工具 io 注入 fetch 与客户端断开 signal', async () =>
     signal: new AbortController().signal,
   });
   await okIo.fetch(`${PUBLIC}/x`, {});
-  assert.equal(seenSignal.aborted, false);
+  assert.equal(requireSignal(seenSignal, '注入 signal 必须合并到 fetch init').aborted, false);
 });
 
 test('B5a-AC-09：fetch_raw 超 4 MiB 固定错误且不整包缓冲', async () => {
@@ -242,6 +251,7 @@ test('B5a-AC-09：fetch_raw 超 4 MiB 固定错误且不整包缓冲', async () 
   assert.equal(result.ok, false);
   // 上游响应过大是 upstream_error，不是参数错误。
   assert.equal(result.error_code, 'upstream_error');
+  assert.ok(result.error, '缺少错误文案');
   assert.match(result.error, /源内容超过 4 MB/);
   assert.doesNotMatch(JSON.stringify(result), /93\.184\.216\.34|tool-page-marker/);
   assert.ok(huge.pulled() <= 5 * 1024 * 1024, `实际拉取 ${huge.pulled()}`);
@@ -261,6 +271,7 @@ test('B5a-AC-09：fetch_raw 超 4 MiB 固定错误且不整包缓冲', async () 
   );
   assert.equal(declared.ok, false);
   assert.equal(declared.error_code, 'upstream_error');
+  assert.ok(declared.error, '缺少错误文案');
   assert.match(declared.error, /源内容超过 4 MB/);
   assert.doesNotMatch(JSON.stringify(declared), /93\.184\.216\.34|<html>small<\/html>/);
   assert.equal(pullCount, 1);
@@ -289,6 +300,7 @@ test('B5a-AC-09：searxng/tvbox 体检读取超限固定错误', async () => {
   );
   assert.equal(search.ok, false);
   assert.equal(search.error_code, 'upstream_error');
+  assert.ok(search.error, '缺少错误文案');
   assert.match(search.error, /源内容超过 4 MB/);
 
   const tvboxIo = createToolIo({
@@ -297,5 +309,6 @@ test('B5a-AC-09：searxng/tvbox 体检读取超限固定错误', async () => {
   });
   const stage = await fetchStageText(`${PUBLIC}/tvbox`, { io: tvboxIo });
   assert.equal(stage.ok, false);
+  assert.ok(stage.error, '缺少错误文案');
   assert.match(stage.error, /源内容超过 4 MB/);
 });

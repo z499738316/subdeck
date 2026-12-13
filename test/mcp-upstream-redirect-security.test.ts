@@ -58,7 +58,7 @@ type TestDeps = {
   MCP_PROTOCOL_VERSION: string;
   MCP_UPSTREAM_BODY_LIMIT: number;
   MCP_SERVER_VERSION: string;
-  fetchImpl: (url: string | URL, options: RequestInit) => Promise<Response>;
+  fetchImpl: (url: unknown, options?: unknown) => Promise<Response>;
   dnsLookup?: (host: string) => Promise<{ address: string; family: number }[]>;
 };
 type TestServer = {
@@ -74,8 +74,9 @@ function makeDeps(calls: FetchCall[]): TestDeps {
     MCP_UPSTREAM_BODY_LIMIT: 4 * 1024 * 1024,
     MCP_SERVER_VERSION: '0.0.0-test',
     fetchImpl: async (url, options) => {
-      calls.push({ url: String(url), options });
-      return fetch(url, options);
+      // 边界：上游 seam 形参为 unknown；本文件只记录 redirect 并转交真实 fetch。
+      calls.push({ url: String(url), options: options as { redirect?: string } });
+      return fetch(url as string | URL, options as RequestInit | undefined);
     },
   };
 }
@@ -117,6 +118,30 @@ async function startServer(name: string, handler: RequestHandler): Promise<TestS
   };
 }
 
+function requireServer(server: TestServer | null): TestServer {
+  assert.ok(server, '目标服务必须已启动');
+  return server;
+}
+
+/** 按注册顺序关闭测试服务（与逐个 await 等价）。 */
+async function closeServers(...servers: TestServer[]): Promise<void> {
+  for (const server of servers) await server.close();
+}
+
+function httpSessionConfig(): McpConfig {
+  // HttpSession 只读取 headers/allowPrivate；其余字段补齐配置形状，运行期不参与。
+  return {
+    command: '',
+    args: [],
+    url: '',
+    env: [],
+    headers: [],
+    allowPrivate: true,
+    cwd: '',
+    timeout: 3000,
+  };
+}
+
 function redirect(res: ServerResponse, status: number, location?: string) {
   res.writeHead(status, location === undefined ? {} : { location }).end();
 }
@@ -137,23 +162,20 @@ test('跨源 A→B（307×2）：凭据全部剥离且后续同源/回源都不�
   let b: TestServer | null = null;
   const calls: FetchCall[] = [];
   const a = await startServer('A', (req, res, entry) => {
-    if (entry.path === '/start') return redirect(res, 307, `${b.url}/step`);
-    if (entry.path === '/to-b') return redirect(res, 307, `${b.url}/back`);
+    if (entry.path === '/start') return redirect(res, 307, `${requireServer(b).url}/step`);
+    if (entry.path === '/to-b') return redirect(res, 307, `${requireServer(b).url}/back`);
     if (entry.path === '/home') return responseJson(res);
     return responseJson(res);
   });
   b = await startServer('B', (req, res, entry) => {
-    if (entry.path === '/step') return redirect(res, 307, `${b.url}/final`);
+    if (entry.path === '/step') return redirect(res, 307, `${requireServer(b).url}/final`);
     if (entry.path === '/final') return responseJson(res);
     if (entry.path === '/back') return redirect(res, 307, `${a.url}/home`);
     return responseJson(res);
   });
-  t.after(async () => {
-    await a.close();
-    await b.close();
-  });
-  const deps = makeDeps(calls);
+  t.after(() => closeServers(a, requireServer(b)));
 
+  const deps = makeDeps(calls);
   const { response } = await fetchUpstream(deps, `${a.url}/start`, {
     allowPrivate: true,
     method: 'POST',
@@ -167,6 +189,7 @@ test('跨源 A→B（307×2）：凭据全部剥离且后续同源/回源都不�
     '每跳 redirect 必须为 manual',
   );
   const first = a.hits.find((hit) => hit.path === '/start');
+  assert.ok(first, 'A 必须收到 /start');
   assert.deepEqual(
     CREDENTIAL_HEADERS.filter((key) => first.headers[key] !== undefined).sort(),
     [...CREDENTIAL_HEADERS].sort(),
@@ -174,6 +197,8 @@ test('跨源 A→B（307×2）：凭据全部剥离且后续同源/回源都不�
   );
   const step = b.hits.find((hit) => hit.path === '/step');
   const final = b.hits.find((hit) => hit.path === '/final');
+  assert.ok(step, 'B 必须收到 /step');
+  assert.ok(final, 'B 必须收到 /final');
   noCredentials(step, 'B /step');
   noCredentials(final, 'B /final（同源后续跳）');
   assert.equal(step.method, 'POST', '307 保持方法');
@@ -189,6 +214,7 @@ test('跨源 A→B（307×2）：凭据全部剥离且后续同源/回源都不�
     body: '{"jsonrpc":"2.0","method":"initialize","id":2}',
   });
   const home = a.hits.find((hit) => hit.path === '/home');
+  assert.ok(home, 'A 必须收到 /home');
   noCredentials(home, '回源 A /home');
 });
 
@@ -221,7 +247,7 @@ test('跨源 301/302/303 改 GET 丢 body，307/308 保持方法/body', async (t
   const calls: FetchCall[] = [];
   const b = await startServer('B', (req, res) => responseJson(res));
   const a = await startServer('A', (req, res, entry) => {
-    const status = Number(/^\/m-(\d{3})$/.exec(entry.path)?.[1]);
+    const status = Number(/^\/m-(\d{3})$/.exec(entry.path ?? '')?.[1]);
     return redirect(res, status, `${b.url}/hit-${status}`);
   });
   t.after(async () => {
@@ -257,7 +283,7 @@ test('跨源 301/302/303 改 GET 丢 body，307/308 保持方法/body', async (t
 test(`MCP_REDIRECT_LIMIT=${MCP_REDIRECT_LIMIT}：第 N 次重定向后的响应可成功，第 N+1 次不发请求`, async (t) => {
   const calls: FetchCall[] = [];
   const a = await startServer('A', (req, res, entry) => {
-    const match = /^\/(ok|bad)-(\d+)$/.exec(entry.path);
+    const match = /^\/(ok|bad)-(\d+)$/.exec(entry.path ?? '');
     if (!match) return responseJson(res);
     const step = Number(match[2]);
     if (match[1] === 'ok' && step === MCP_REDIRECT_LIMIT) return responseJson(res);
@@ -353,9 +379,10 @@ test('fetchUpstream：下一跳被安全策略拒绝时该跳不发出，错误�
       host === publicHost ? [{ address: '93.184.216.34', family: 4 }] : [],
   };
   deps.fetchImpl = async (url, options) => {
-    calls.push({ url: String(url), options });
+    // 边界：上游 seam 形参为 unknown；本文件只记录 redirect 并转交真实 fetch。
+    calls.push({ url: String(url), options: options as { redirect?: string } });
     const parsed = new URL(String(url));
-    return fetch(`${a.url}${parsed.pathname}`, options);
+    return fetch(`${a.url}${parsed.pathname}`, options as RequestInit | undefined);
   };
   const base = `http://${publicHost}:${a.port}`;
   for (const path of ['/private', '/loopback']) {
@@ -409,7 +436,7 @@ test('同源跳转后的 mcp-session-id 可采纳并用于后续请求', async (
   const session = new HttpSession(
     await sessionDeps(calls),
     `${a.url}/mcp`,
-    { headers: [], allowPrivate: true } as McpConfig,
+    httpSessionConfig(),
     3000,
   );
   await session.initialize(3000);
@@ -417,6 +444,7 @@ test('同源跳转后的 mcp-session-id 可采纳并用于后续请求', async (
   const notification = a.hits.find(
     (hit) => JSON.parse(hit.body || '{}').method === 'notifications/initialized',
   );
+  assert.ok(notification, '必须收到 notifications/initialized');
   assert.equal(notification.headers['mcp-session-id'], 'sess-same', '后续请求带上会话 ID');
 });
 
@@ -425,7 +453,7 @@ test('跨源跳转后的 mcp-session-id 不采纳也不回填', async (t) => {
   let b: TestServer | null = null;
   const a = await startServer('A', (req, res, entry) => {
     const message = JSON.parse(entry.body || '{}');
-    if (message.method === 'initialize') return redirect(res, 307, `${b.url}/next`);
+    if (message.method === 'initialize') return redirect(res, 307, `${requireServer(b).url}/next`);
     res.writeHead(202).end();
   });
   b = await startServer('B', (req, res, entry) => {
@@ -440,7 +468,7 @@ test('跨源跳转后的 mcp-session-id 不采纳也不回填', async (t) => {
   const session = new HttpSession(
     await sessionDeps(calls),
     `${a.url}/mcp`,
-    { headers: [], allowPrivate: true } as McpConfig,
+    httpSessionConfig(),
     3000,
   );
   await session.initialize(3000);
@@ -448,6 +476,7 @@ test('跨源跳转后的 mcp-session-id 不采纳也不回填', async (t) => {
   const notification = a.hits.find(
     (hit) => JSON.parse(hit.body || '{}').method === 'notifications/initialized',
   );
+  assert.ok(notification, '必须收到 notifications/initialized');
   assert.equal(notification.headers['mcp-session-id'], undefined, '后续请求不得回填跨源会话 ID');
   const evil = b.hits[0];
   assert.equal(evil.headers['mcp-session-id'], undefined, '跨源首跳不带原会话 ID');

@@ -169,12 +169,13 @@ test('AK-02 名称/备注/自定义值校验与字段级冲突', async (t) => {
     assert.equal(keysOf(duplicate).error.fieldErrors[0].path, 'body.name');
   }
   const before = tableCount(context.db, 'aggregate_access_keys');
-  for (const [name, value] of [
+  const invalidBodies: Array<[string, string | undefined]> = [
     ['', undefined],
     ['x'.repeat(41), undefined],
     ['bad\u0000name', undefined],
     ['备注超长', 'y'.repeat(121)],
-  ]) {
+  ];
+  for (const [name, value] of invalidBodies) {
     const body: { name: string; remark?: string } = { name };
     if (value !== undefined) body.name = '备注检查';
     if (value !== undefined) body.remark = value;
@@ -317,7 +318,9 @@ test('AK-04b 配额变更写审计，详情含数值且不含明文', async (t) 
   assert.equal(updated.statusCode, 200, updated.payload);
   const audits = auditRows(context.db, 'aggregate.key_update');
   assert.ok(audits.length >= 1);
-  const detail = JSON.parse(audits.at(-1).detail);
+  const lastAudit = audits.at(-1);
+  assert.ok(lastAudit);
+  const detail = JSON.parse(lastAudit.detail);
   assert.equal(detail.keyName, '审计配额');
   assert.deepEqual(detail.quota, { enabled: true, rpm: 12, tpm: 345, concurrency: 2 });
   assert.equal(JSON.stringify(audits).includes(created.secret), false);
@@ -350,6 +353,7 @@ test('AK-05 轮换/启停立即影响公开链接；轮换重置最后使用', a
   const rotatedRow = context.db
     .prepare('SELECT name, remark, enabled FROM aggregate_access_keys WHERE id = ?')
     .get(keyId);
+  assert.ok(rotatedRow);
   assert.equal(rotatedRow.name, '轮换对象');
   assert.equal(rotatedRow.enabled, 1);
 
@@ -499,11 +503,11 @@ test('AK-09 已迁移聚合编辑保存不产生影子令牌；镜像始终对�
     body: { enabled: false },
   });
   assert.equal(disabled.statusCode, 200, disabled.payload);
-  assert.equal(
-    context.db.prepare('SELECT access_token FROM aggregates WHERE id = ?').get(ai.id).access_token,
-    null,
-    '全部停用后镜像为 NULL',
-  );
+  const mirrorRow = context.db
+    .prepare('SELECT access_token FROM aggregates WHERE id = ?')
+    .get(ai.id);
+  assert.ok(mirrorRow);
+  assert.equal(mirrorRow.access_token, null, '全部停用后镜像为 NULL');
 
   let detail = json(await context.request('GET', `/api/v1/aggregates/${ai.id}`));
   assert.equal(detail.data.hasAccessToken, false);
@@ -514,11 +518,11 @@ test('AK-09 已迁移聚合编辑保存不产生影子令牌；镜像始终对�
     body: { name: 'AK AI 改名', config: detail.data.config },
   });
   assert.equal(update.statusCode, 200, update.payload);
-  assert.equal(
-    context.db.prepare('SELECT access_token FROM aggregates WHERE id = ?').get(ai.id).access_token,
-    null,
-    '全部停用后编辑保存不得写入影子令牌',
-  );
+  const savedRow = context.db
+    .prepare('SELECT access_token FROM aggregates WHERE id = ?')
+    .get(ai.id);
+  assert.ok(savedRow);
+  assert.equal(savedRow.access_token, null, '全部停用后编辑保存不得写入影子令牌');
   assert.equal(tableCount(context.db, 'aggregate_access_keys'), 1, '编辑保存不改密钥表');
   const updatedView = json(update).data.aggregate;
   assert.equal(updatedView.hasAccessToken, false);
@@ -531,11 +535,11 @@ test('AK-09 已迁移聚合编辑保存不产生影子令牌；镜像始终对�
     body: { name: 'AK AI 空密钥', config: detail.data.config },
   });
   assert.equal(update.statusCode, 200, update.payload);
-  assert.equal(
-    context.db.prepare('SELECT access_token FROM aggregates WHERE id = ?').get(ai.id).access_token,
-    null,
-    '零密钥编辑保存仍为 NULL',
-  );
+  const emptyRow = context.db
+    .prepare('SELECT access_token FROM aggregates WHERE id = ?')
+    .get(ai.id);
+  assert.ok(emptyRow);
+  assert.equal(emptyRow.access_token, null, '零密钥编辑保存仍为 NULL');
   assert.equal(tableCount(context.db, 'aggregate_access_keys'), 0);
   assert.equal(json(update).data.aggregate.hasAccessToken, false);
 });
@@ -554,10 +558,11 @@ test('AK-09b 未迁移旧聚合编辑保存保持原自动生成行为', async (
     body: { name: 'AK AI 旧聚合', config: detail.data.config },
   });
   assert.equal(update.statusCode, 200, update.payload);
-  assert.ok(
-    context.db.prepare('SELECT access_token FROM aggregates WHERE id = ?').get(ai.id).access_token,
-    '未迁移旧聚合仍按旧行为自动生成',
-  );
+  const generatedRow = context.db
+    .prepare('SELECT access_token FROM aggregates WHERE id = ?')
+    .get(ai.id);
+  assert.ok(generatedRow);
+  assert.ok(generatedRow.access_token, '未迁移旧聚合仍按旧行为自动生成');
   assert.equal(tableCount(context.db, 'aggregate_access_keys'), 0, '自动生成不直接写密钥表');
 });
 

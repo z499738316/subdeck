@@ -34,6 +34,7 @@ type ToolsListAdmin = {
 function hasControl(value: unknown) {
   for (const ch of String(value)) {
     const code = ch.codePointAt(0);
+    if (code === undefined) continue;
     if (code <= 0x1f || code === 0x7f) return true;
   }
   return false;
@@ -131,6 +132,7 @@ test('B5b 硬化：聚合 tools/list 成员并发不超过上限', async () => {
     token: {},
     params: {},
   } as GatewayRequestContext);
+  assert.ok(result.result, '缺少工具列表结果');
   assert.deepEqual(result.result.tools, []);
   assert.ok(
     maxActive <= MCP_AGGREGATION_TOOLS_CONCURRENCY,

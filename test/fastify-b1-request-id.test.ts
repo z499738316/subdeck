@@ -41,6 +41,18 @@ type RawResult = { status: number; headers: Record<string, string>; payload: str
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const accessLogs: AccessLogRecord[] = [];
 const internalErrors: InternalRecord[] = [];
+
+function lastAccessLog(): AccessLogRecord {
+  const record = accessLogs.at(-1);
+  if (record === undefined) throw new Error('访问日志为空');
+  return record;
+}
+
+function lastInternalError(): InternalRecord {
+  const record = internalErrors.at(-1);
+  if (record === undefined) throw new Error('内部错误日志为空');
+  return record;
+}
 const app = await (buildApp as BuildAppSeam)({
   authService: createStubAuthService(),
   accessLogSink: (record: AccessLogRecord) => accessLogs.push(record),
@@ -143,11 +155,11 @@ test('旧 /deck/health 一律 404，但同样带 request-id 头', async () => {
 test('访问日志与内部错误日志收到同一 ID', async () => {
   const res = await app.inject({ method: 'GET', url: '/api/v1/__rid/ok' });
   const id = res.headers['x-request-id'];
-  assert.equal(accessLogs.at(-1).requestId, id);
+  assert.equal(lastAccessLog().requestId, id);
   const failed = await app.inject({ method: 'GET', url: '/api/v1/__rid/throw' });
   const failedId = failed.headers['x-request-id'];
-  assert.equal(internalErrors.at(-1).requestId, failedId);
-  assert.equal(accessLogs.at(-1).requestId, failedId);
+  assert.equal(lastInternalError().requestId, failedId);
+  assert.equal(lastAccessLog().requestId, failedId);
 });
 
 test('非法入站值不进入访问日志', async () => {
@@ -157,7 +169,7 @@ test('非法入站值不进入访问日志', async () => {
     url: '/api/v1/__rid/ok',
     headers: { 'x-request-id': invalid },
   });
-  const record = accessLogs.at(-1);
+  const record = lastAccessLog();
   assert.equal(record.requestId, res.headers['x-request-id']);
   assert.notEqual(record.requestId, invalid);
   assert.doesNotMatch(JSON.stringify(record), /bad value|drop/);
@@ -167,19 +179,24 @@ function rawRequest(port: number, options: RawRequestOptions): Promise<RawResult
   return new Promise((resolve, reject) => {
     const req = http.request(
       { host: '127.0.0.1', port, method: 'GET', agent: false, ...options },
-      (res: RawResponse) => {
+      (res) => {
+        const response = res as RawResponse;
         let payload = '';
-        res.setEncoding('utf8');
-        res.on('data', (chunk) => {
+        response.setEncoding('utf8');
+        response.on('data', (chunk) => {
           payload += chunk;
         });
-        res.on('end', () =>
+        response.on('end', () => {
+          if (response.statusCode === undefined) {
+            reject(new Error('回环 HTTP 响应缺少 statusCode'));
+            return;
+          }
           resolve({
-            status: res.statusCode,
-            headers: res.headers,
+            status: response.statusCode,
+            headers: response.headers,
             payload,
-          }),
-        );
+          });
+        });
       },
     );
     req.on('error', reject);

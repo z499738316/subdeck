@@ -20,6 +20,7 @@ const bookSourceNotify = await import('../src/modules/b3c/book-source/notify.js'
 const tvboxNotify = await import('../src/modules/b3c/tvbox/notify.js');
 import type { DispatchFn } from '../src/modules/b6a/host-alert-dispatch.js';
 import type {
+  SubscriptionProbeFn,
   SubscriptionProbeOutcome,
   SubscriptionUserInfo,
 } from '../src/modules/b3c/subscription/probe.js';
@@ -31,7 +32,14 @@ type CapturedPayload = {
   title?: string;
   message?: string;
 };
-type RecordedCall = CapturedPayload & { wrong?: boolean };
+type RecordedCall = {
+  eventType: string;
+  eventKey: string;
+  objectName: string;
+  title: string;
+  message: string;
+  wrong?: boolean;
+};
 type SeamServices = { notificationDelivery?: object };
 type SeamContext = Parameters<typeof notifySourceSyncFailure>[0];
 
@@ -55,7 +63,10 @@ function createDb() {
 
 test('B5b 适配器：mcp_check_failed/mcp_tools_changed 转 dispatcher payload 并清洗名称', () => {
   const calls: RecordedCall[] = [];
-  const notify = createB5bNotificationAdapter((payload: CapturedPayload) => calls.push(payload));
+  // 边界：记录视图字段由生产侧保证；回调入参是宽松负载形状。
+  const notify = createB5bNotificationAdapter((payload: CapturedPayload) =>
+    calls.push(payload as RecordedCall),
+  );
   notify({
     eventType: 'mcp_check_failed',
     eventKey: 'resource:7',
@@ -88,7 +99,7 @@ test('B5b 适配器：mcp_check_failed/mcp_tools_changed 转 dispatcher payload 
   notify({ eventType: 'mcp_tools_changed', eventKey: 'k', name: 'x', added: [], removed: [] });
   assert.equal(calls.length, 2);
   createB5bNotificationAdapter(null)({ eventType: 'mcp_check_failed', eventKey: 'k', name: 'x' });
-  createB5bNotificationAdapter({ deliverOnce: () => calls.push({ wrong: true }) })({
+  createB5bNotificationAdapter({ deliverOnce: () => calls.push({ wrong: true } as RecordedCall) })({
     eventType: 'mcp_check_failed',
     eventKey: 'k',
     name: 'x',
@@ -98,9 +109,9 @@ test('B5b 适配器：mcp_check_failed/mcp_tools_changed 转 dispatcher payload 
 
 test('来源同步：失败派发只含错误类别与 host，成功后清理事件去重状态', () => {
   const world = createDb();
-  const calls: CapturedPayload[] = [];
+  const calls: RecordedCall[] = [];
   const ctx = {
-    dispatch: ((payload: CapturedPayload) => calls.push(payload)) as DispatchFn,
+    dispatch: ((payload: CapturedPayload) => calls.push(payload as RecordedCall)) as DispatchFn,
     log: { warn() {} } as SeamContext['log'],
     services: {
       notificationDelivery: {
@@ -145,7 +156,7 @@ test('来源同步：失败派发只含错误类别与 host，成功后清理事
         'SELECT COUNT(*) AS n FROM notification_event_state WHERE event_type = ? AND event_key = ?',
       )
       .get('source_sync_failed', '7');
-    assert.equal(Number(left.n), 0, '同步成功后应清理去重状态');
+    assert.equal(Number(left?.n), 0, '同步成功后应清理去重状态');
   } finally {
     world.cleanup();
   }
@@ -159,8 +170,8 @@ test('订阅阈值：流量/到期命中派发 subscription_threshold，noFlow �
   world.db
     .prepare('INSERT INTO settings (key, value) VALUES (?, ?)')
     .run('subscription_check_expire_days', '7');
-  const calls: CapturedPayload[] = [];
-  const dispatch = (payload: CapturedPayload) => calls.push(payload);
+  const calls: RecordedCall[] = [];
+  const dispatch = (payload: CapturedPayload) => calls.push(payload as RecordedCall);
   const entry = { name: 'sub-a', displayName: '订阅甲' };
   try {
     notifySubscriptionThreshold({
@@ -207,9 +218,9 @@ test('订阅阈值：流量/到期命中派发 subscription_threshold，noFlow �
   }
 });
 
-function subscriptionProbeStub() {
-  return async (url: string) =>
-    url.endsWith('/ok')
+function subscriptionProbeStub(): SubscriptionProbeFn {
+  return async (url: unknown) =>
+    String(url).endsWith('/ok')
       ? {
           status: 'ok',
           kind: '',
@@ -245,7 +256,7 @@ test('订阅体检 run 接线：成功且命中阈值的检查派发，失败检
     .prepare('INSERT INTO settings (key, value) VALUES (?, ?)')
     .run('subscription_check_flow_threshold', '50');
   const { createSubscriptionRuns } = await import('../src/modules/b3c/subscription/run.js');
-  const calls: CapturedPayload[] = [];
+  const calls: RecordedCall[] = [];
   const directory = {
     list: async () => [
       {
@@ -273,7 +284,7 @@ test('订阅体检 run 接线：成功且命中阈值的检查派发，失败检
       db: world.db,
       directory,
       probe: subscriptionProbeStub(),
-      notify: (payload: CapturedPayload) => calls.push(payload),
+      notify: (payload: CapturedPayload) => calls.push(payload as RecordedCall),
       runBudgetMs: 5000,
     });
     const state = await runs.start({ scope: { mode: 'all' } });

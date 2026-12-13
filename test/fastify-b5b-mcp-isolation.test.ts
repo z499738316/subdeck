@@ -14,6 +14,7 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { closeB5b, createB5bApp, rpc } from './helpers/b5b-app.ts';
+import type { RuntimeServices } from '../src/composition/runtime-services.js';
 
 type RpcSeam = (
   base: string,
@@ -78,6 +79,19 @@ const STATIC_IMPORT_RE =
   /(?:^|\n)\s*(?:import\s+(?:[^;]*?\s+from\s+)?|export\s+(?:[^;]*?\s+from\s+)?)["']([^"']+)["']/g;
 const DYNAMIC_IMPORT_RE = /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g;
 
+// 批次 10j：单行查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(db: Context['db'], sql: string, ...params: Array<string | number>) {
+  const row = db.prepare(sql).get(...params);
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
+}
+
+// 批次 10j：app.services 在多入口 seam 交集下退化为 never，边界收窄到组合根 RuntimeServices。
+function requireServices(context: Context): RuntimeServices {
+  assert.ok(context.app.services, 'services 未装配');
+  return context.app.services as RuntimeServices;
+}
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function toRepoPath(absolutePath: string) {
@@ -118,13 +132,20 @@ function scanImportGraph(entries: string[]): ImportGraph {
   const unresolved: ImportGraph['unresolved'] = [];
   while (queue.length) {
     const file = queue.shift();
+    assert.ok(file, '导入图队列为空');
     if (seen.has(file)) continue;
     seen.add(file);
     const absolute = path.join(ROOT, file);
     const text = fs.readFileSync(absolute, 'utf8');
     const specifiers = new Set<string>();
-    for (const match of text.matchAll(STATIC_IMPORT_RE)) specifiers.add(match[1]);
-    for (const match of text.matchAll(DYNAMIC_IMPORT_RE)) specifiers.add(match[1]);
+    for (const match of text.matchAll(STATIC_IMPORT_RE)) {
+      assert.ok(match[1], '静态 import 说明符缺失');
+      specifiers.add(match[1]);
+    }
+    for (const match of text.matchAll(DYNAMIC_IMPORT_RE)) {
+      assert.ok(match[1], '动态 import 说明符缺失');
+      specifiers.add(match[1]);
+    }
     for (const specifier of specifiers) {
       if (!specifier.startsWith('.')) continue; // 包导入与 node: 内置模块不参与图解析
       const resolved = resolveRelativeSpecifier(specifier, file);
@@ -155,6 +176,7 @@ async function openSse(base: string, token: string) {
   });
   assert.equal(response.status, 200);
   assert.match(String(response.headers.get('content-type')), /^text\/event-stream/);
+  assert.ok(response.body, '缺少 SSE 响应体');
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   const state = { text: '', done: false };
@@ -196,7 +218,7 @@ async function openSse(base: string, token: string) {
 }
 
 function createBuiltinToken(ctx: Context, name: string, extra: Record<string, unknown> = {}) {
-  return ctx.app.services.b5b.admin.tokens.create(
+  return requireServices(ctx).b5b.admin.tokens.create(
     { name, ...extra },
     { endpointType: 'resource', endpointId: 0 },
   );
@@ -330,12 +352,12 @@ async function assertServerListIsolation(appA: Context, appB: Context) {
   assert.ok(slugsB.includes('iso-b-server'));
   assert.equal(slugsB.includes('iso-a-server'), false);
   assert.equal(
-    appB.db.prepare('SELECT COUNT(*) AS count FROM mcp_servers WHERE slug = ?').get('iso-a-server')
+    requireRow(appB.db, 'SELECT COUNT(*) AS count FROM mcp_servers WHERE slug = ?', 'iso-a-server')
       .count,
     0,
   );
   assert.equal(
-    appA.db.prepare('SELECT COUNT(*) AS count FROM mcp_servers WHERE slug = ?').get('iso-b-server')
+    requireRow(appA.db, 'SELECT COUNT(*) AS count FROM mcp_servers WHERE slug = ?', 'iso-b-server')
       .count,
     0,
   );
@@ -357,18 +379,18 @@ async function assertStreamIsolation(
   readers.push(streamB);
   assert.equal(await streamA.readUntil('event: endpoint', 2000), true);
   assert.equal(await streamB.readUntil('event: endpoint', 2000), true);
-  assert.equal(appA.app.services.b5b.gateway.streamCount(), 1);
-  assert.equal(appB.app.services.b5b.gateway.streamCount(), 1);
+  assert.equal(requireServices(appA).b5b.gateway.streamCount(), 1);
+  assert.equal(requireServices(appB).b5b.gateway.streamCount(), 1);
 
   // 撤销 A Token：A 流收 token_revoked 并 EOF；B 流保持打开。
   const revoke = await appA.request('DELETE', `/api/v1/mcp/tokens/${tokenA.item.id}`);
   assert.equal(revoke.status, 204);
   assert.equal(await streamA.readUntil('token_revoked', 3000), true);
   assert.equal(await streamA.waitDone(3000), true);
-  assert.equal(appA.app.services.b5b.gateway.streamCount(), 0);
+  assert.equal(requireServices(appA).b5b.gateway.streamCount(), 0);
   assert.equal(streamB.state.done, false);
   assert.equal(streamB.state.text.includes('token_revoked'), false);
-  assert.equal(appB.app.services.b5b.gateway.streamCount(), 1);
+  assert.equal(requireServices(appB).b5b.gateway.streamCount(), 1);
 
   // B 自己 PUT 工具开关只广播给 B 的流。
   const toggle = await appB.request('PUT', '/api/v1/mcp/tools', {
@@ -377,7 +399,7 @@ async function assertStreamIsolation(
   assert.equal(toggle.status, 200);
   assert.equal(await streamB.readUntil('notifications/tools/list_changed', 3000), true);
   assert.equal(streamB.state.done, false);
-  assert.equal(appB.app.services.b5b.gateway.streamCount(), 1);
+  assert.equal(requireServices(appB).b5b.gateway.streamCount(), 1);
 }
 
 test('B5b-AC-08：双 DATA_DIR 的 Token、管理列表、SSE 与限流隔离', async (t) => {
@@ -451,7 +473,7 @@ test('B5b-AC-08：缺 secret.key 时创建 MCP 服务器固定 503 且无半套�
   assert.equal(created.json.error.code, 'unavailable');
   assert.equal(fs.existsSync(keyPath), false);
   assert.equal(
-    ctx.db.prepare('SELECT COUNT(*) AS count FROM mcp_servers').get().count,
+    requireRow(ctx.db, 'SELECT COUNT(*) AS count FROM mcp_servers').count,
     0,
     '缺 key 失败后不得留下半套 mcp_servers 行',
   );
@@ -469,7 +491,7 @@ test('B5b-AC-08：缺 secret.key 时 Token 创建/轮换固定 503 且不写库'
   });
   assert.equal(created.status, 503, created.text);
   assert.equal(created.json.error.code, 'unavailable');
-  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM mcp_tokens').get().n, 0);
+  assert.equal(requireRow(ctx.db, 'SELECT COUNT(*) AS n FROM mcp_tokens').n, 0);
 
   const now = new Date().toISOString();
   const info = ctx.db
@@ -486,9 +508,11 @@ test('B5b-AC-08：缺 secret.key 时 Token 创建/轮换固定 503 且不写库'
   );
   assert.equal(rotated.status, 503, rotated.text);
   assert.equal(rotated.json.error.code, 'unavailable');
-  const row = ctx.db
-    .prepare('SELECT token_hash, token_prefix FROM mcp_tokens WHERE id = ?')
-    .get(info.lastInsertRowid);
+  const row = requireRow(
+    ctx.db,
+    'SELECT token_hash, token_prefix FROM mcp_tokens WHERE id = ?',
+    Number(info.lastInsertRowid),
+  );
   assert.equal(row.token_hash, 'a'.repeat(64));
   assert.equal(row.token_prefix, 'sdk_legacy_b');
   assert.equal(fs.existsSync(path.join(ctx.dir, 'secret.key')), false);

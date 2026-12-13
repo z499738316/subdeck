@@ -43,7 +43,7 @@ type RouteMeta = {
   method: string;
   operationId: string;
   url?: string;
-  success: { status: number; schema?: string; contentType?: string };
+  success: { status: number; schema?: string | null; contentType?: string };
 };
 type RouteLike =
   | { url: string; methods?: readonly unknown[]; path?: string; method?: string }
@@ -117,7 +117,9 @@ function generate(outDir: string) {
 function operationSet(routes: RouteLike[], prefix = ''): Set<string> {
   return new Set(
     routes.map((route) => {
-      const pathName = stripConstraint(route.url ?? route.path);
+      const rawPath = route.url ?? route.path;
+      assert.ok(rawPath, '路由缺少 path');
+      const pathName = stripConstraint(rawPath);
       const relative =
         prefix && pathName.startsWith(prefix) ? pathName.slice(prefix.length) : pathName;
       const method = String(route.methods?.[0] ?? route.method).toUpperCase();

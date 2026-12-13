@@ -14,6 +14,7 @@ import {
   readCooldownHours,
 } from '../src/modules/b6a/resource-changed.js';
 import type { ChangeSummary } from '../src/modules/b6a/resource-changed.js';
+import type { NotifyPayload } from '../src/modules/b6a/monitor-notify.js';
 import { runResourceSyncCycle } from '../src/modules/b6a/tasks.js';
 import {
   DEFAULT_CHANNEL_EVENTS,
@@ -41,11 +42,11 @@ type AppContext = Omit<B4Context, 'request'> & {
 };
 type NotifyOutcome = { delivered?: boolean; matched?: number; queued?: number };
 type CapturedPayload = {
-  eventType?: string;
-  eventKey?: string;
-  objectName?: string;
-  title?: string;
-  message?: string;
+  eventType: string;
+  eventKey: string;
+  objectName: string;
+  title: string;
+  message: string;
   minIntervalMinutes?: number;
   onSettled?: ((outcome: NotifyOutcome) => void) | null;
 };
@@ -100,8 +101,9 @@ function capture(): Capture {
   const payloads: CapturedPayload[] = [];
   return {
     payloads,
-    dispatch: (payload: CapturedPayload) => {
-      payloads.push(payload);
+    dispatch: (payload: NotifyPayload) => {
+      // 边界：派发 seam 的负载由生产侧构造；测试记录视图在这里收窄。
+      payloads.push(payload as CapturedPayload);
       payload.onSettled?.({ delivered: true, matched: 1, queued: 1 });
       return { queued: 1, matched: 1 };
     },
@@ -221,7 +223,7 @@ test('未订阅（queued=0）不记录冷却；内容未变/无摘要/冲突不�
     false,
   );
   assert.equal(
-    Number(ctx.db.prepare('SELECT COUNT(*) AS n FROM resource_change_notify_state').get().n),
+    Number(ctx.db.prepare('SELECT COUNT(*) AS n FROM resource_change_notify_state').get()?.n),
     0,
   );
   const { payloads, dispatch } = capture();

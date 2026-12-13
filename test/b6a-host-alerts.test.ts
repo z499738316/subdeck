@@ -11,6 +11,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import type { NotifyPayload } from '../src/modules/b6a/monitor-notify.js';
 
 process.env.VM_ENABLED = '0';
 
@@ -28,11 +29,11 @@ type CycleOptions = NonNullable<Parameters<typeof runHostAlertCycle>[0]>;
 type HostDispatch = NonNullable<CycleOptions['dispatch']>;
 type HostState = NonNullable<CycleOptions['state']>;
 type AlertPayload = {
-  eventType?: string;
-  eventKey?: string;
-  objectName?: string;
-  title?: string;
-  message?: string;
+  eventType: string;
+  eventKey: string;
+  objectName: string;
+  title: string;
+  message: string;
   onSettled?:
     ((outcome: { delivered?: boolean; matched?: number; queued?: number }) => void) | null;
 };
@@ -154,7 +155,17 @@ function series(
 }
 
 function hostRow(world: World, id: number) {
-  return world.db.prepare('SELECT * FROM hosts WHERE id = ?').get(Number(id));
+  const row = world.db.prepare('SELECT * FROM hosts WHERE id = ?').get(Number(id));
+  assert.ok(row, 'host 行必须存在');
+  return row;
+}
+
+/** 边界：dispatcher seam 接受 SQL 值；该列运行期恒为 TEXT，按字符串解密。 */
+function notificationCrypto(world: World) {
+  const crypto = createB3bCrypto(world.keyPath);
+  return {
+    decryptSecret: (payload: unknown) => crypto.decryptSecret(String(payload)),
+  };
 }
 
 /** 记录型 dispatch：可控制投递结果；onSettled 在 dispatch 返回后异步执行。 */
@@ -164,8 +175,9 @@ function recorder({
 }: { delivered?: boolean; matched?: number } = {}) {
   const calls: AlertPayload[] = [];
   const state = { delivered, matched };
-  const dispatch = (payload: AlertPayload) => {
-    calls.push(payload);
+  const dispatch = (payload: NotifyPayload) => {
+    // 边界：派发 seam 的负载由生产侧构造；测试记录视图在这里收窄。
+    calls.push(payload as AlertPayload);
     if (state.matched > 0) {
       Promise.resolve().then(() =>
         payload.onSettled?.({
@@ -316,7 +328,7 @@ test('AC-01 从未上报与在线主机不产生通知；删除后不再通知�
   world.db.prepare('DELETE FROM hosts WHERE id = ?').run(deleted.id);
   assert.equal(
     world.db.prepare('SELECT COUNT(*) AS c FROM host_alert_state WHERE host_id = ?').get(deleted.id)
-      .c,
+      ?.c,
     0,
     '删除主机级联清理阈值状态',
   );
@@ -331,13 +343,13 @@ test('AC-01/07 真实派发：无订阅渠道不写投递、不标记已发', as
   const host = makeHost(world, { lastSeenMs: BASE - 6 * MINUTE, name: uniqueName('noch') });
   const dispatcher = createNotificationDispatcher({
     db: world.db,
-    crypto: createB3bCrypto(world.keyPath),
+    crypto: notificationCrypto(world),
   });
   await run(world, createHostAlertState(), BASE, dispatcher.dispatch);
   await dispatcher.flush(5000);
   assert.equal(hostRow(world, host.id).offline_notified, 0, '无渠道不标记已发');
   assert.equal(
-    world.db.prepare('SELECT COUNT(*) AS c FROM notification_deliveries').get().c,
+    world.db.prepare('SELECT COUNT(*) AS c FROM notification_deliveries').get()?.c,
     0,
     '无渠道不写失败投递',
   );
@@ -350,7 +362,7 @@ test('AC-01/07 真实派发：订阅后收到一次离线且正文脱敏', async
   world.db.prepare('UPDATE hosts SET group_name = ? WHERE id = ?').run('核心\n组', host.id);
   const dispatcher = createNotificationDispatcher({
     db: world.db,
-    crypto: createB3bCrypto(world.keyPath),
+    crypto: notificationCrypto(world),
   });
   const bodies: string[] = [];
   const server = await new Promise<http.Server>((resolve, reject) => {
@@ -515,6 +527,7 @@ test('AC-02 多指标独立、缺核心数跳过负载、边界 >= 与自定义�
     ['CPU 使用率', '内存使用率', '磁盘使用率', '每核负载（1 分钟）'].sort(),
   );
   const load = thresholdEvents(rec.calls).find((call) => call.title.includes('每核负载'));
+  assert.ok(load, '必须包含每核负载告警');
   assert.match(load.message, /当前值：2\.0/);
   assert.match(load.message, /阈值：2\.0/);
   assert.match(load.message, /持续时间：10 分钟/);
@@ -635,7 +648,7 @@ test('AC-07 全部渠道失败：写失败投递、原因脱敏、30 分钟内�
   const host = makeHost(world, { lastSeenMs: BASE - 6 * MINUTE, name: uniqueName('fail') });
   const dispatcher = createNotificationDispatcher({
     db: world.db,
-    crypto: createB3bCrypto(world.keyPath),
+    crypto: notificationCrypto(world),
   });
   const server = await new Promise<http.Server>((resolve, reject) => {
     const srv = http.createServer((req, res) => {
@@ -673,5 +686,5 @@ test('AC-07 全部渠道失败：写失败投递、原因脱敏、30 分钟内�
   const after = world.db
     .prepare("SELECT COUNT(*) AS c FROM notification_deliveries WHERE event_type = 'host_offline'")
     .get();
-  assert.equal(after.c, 1, '30 分钟内不重试');
+  assert.equal(after?.c, 1, '30 分钟内不重试');
 });

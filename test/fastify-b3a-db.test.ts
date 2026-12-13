@@ -35,6 +35,18 @@ type InjectedApp = Awaited<ReturnType<typeof buildApp>> & {
   inject: (options: InjectOptions) => Promise<InjectResponse>;
 };
 
+function countOf(db: Db, table: string) {
+  const row = db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get();
+  if (row === undefined) throw new Error(`统计 ${table} 行数失败`);
+  return row.n;
+}
+
+function settingValue(db: Db, key: string) {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+  if (row === undefined) throw new Error(`设置 ${key} 缺失`);
+  return row.value;
+}
+
 function tableNames(db: Db) {
   return db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
@@ -61,8 +73,12 @@ function assertBaselineShape(db: Db) {
   assert.equal(aggregates.includes('cached_at'), false);
   assert.ok(columnNames(db, 'audit_logs').includes('request_id'));
   assert.ok(columnNames(db, 'access_logs').includes('request_id'));
-  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
-  const migrations = db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get().n;
+  const integrity = db.prepare('PRAGMA integrity_check').get();
+  assert.ok(integrity);
+  assert.equal(integrity.integrity_check, 'ok');
+  const migrationsRow = db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get();
+  assert.ok(migrationsRow);
+  const migrations = migrationsRow.n;
   assert.ok(Number(migrations) >= 1);
 }
 
@@ -80,11 +96,11 @@ test('空 baseline：三域主路径落在 3.0 库，auth_sessions 0 行，审�
   const audit = db
     .prepare("SELECT request_id FROM audit_logs WHERE action = 'settings.update'")
     .get();
+  assert.ok(audit);
   assert.equal(audit.request_id, requestId);
-  assert.equal(
-    db.prepare("SELECT value FROM settings WHERE key = 'ai_model'").get().value,
-    'db-test-model',
-  );
+  const modelRow = db.prepare("SELECT value FROM settings WHERE key = 'ai_model'").get();
+  assert.ok(modelRow);
+  assert.equal(modelRow.value, 'db-test-model');
 
   const logs = await request('GET', '/api/v1/logs/access');
   assert.equal(logs.statusCode, 200);
@@ -98,7 +114,9 @@ test('空 baseline：三域主路径落在 3.0 库，auth_sessions 0 行，审�
     newPassword: 'admin-pass-456',
   });
   assert.equal(changed.statusCode, 200);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get().n, 0);
+  const sessionCount = db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get();
+  assert.ok(sessionCount);
+  assert.equal(sessionCount.n, 0);
 });
 
 test('2.10.2 夹具迁移：表 46、无 legacy 列、密文可解、audit 可读、派生表为空', async (t) => {
@@ -131,8 +149,7 @@ test('2.10.2 夹具迁移：表 46、无 legacy 列、密文可解、audit 可�
   const { db, dataDir } = initDb({ dataDir: target });
   try {
     assertBaselineShape(db);
-    const cipher = db.prepare("SELECT value FROM settings WHERE key = 'ai_api_key'").get()
-      .value as string;
+    const cipher = settingValue(db, 'ai_api_key') as string;
     assert.equal(decryptCiphertext(fixture.key, cipher), 'fixture-ai-api-key-sentinel');
 
     const auditRows = db.prepare('SELECT action, username FROM audit_logs ORDER BY id').all();
@@ -142,9 +159,9 @@ test('2.10.2 夹具迁移：表 46、无 legacy 列、密文可解、audit 可�
       true,
     );
 
-    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM access_logs').get().n, 0);
-    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM holiday_cache').get().n, 0);
-    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM holiday_fetch_state').get().n, 0);
+    assert.equal(countOf(db, 'access_logs'), 0);
+    assert.equal(countOf(db, 'holiday_cache'), 0);
+    assert.equal(countOf(db, 'holiday_fetch_state'), 0);
 
     const app = (await buildApp({ db, dataDir })) as InjectedApp;
     try {
@@ -154,7 +171,7 @@ test('2.10.2 夹具迁移：表 46、无 legacy 列、密文可解、audit 可�
       assert.equal(me.statusCode, 200);
       assert.equal(JSON.parse(me.payload).data.initialized, false);
     } finally {
-      await app.close();
+      if (app.close) await app.close();
     }
   } finally {
     db.close();

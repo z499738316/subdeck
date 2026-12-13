@@ -61,7 +61,7 @@ test.before(async () => {
 
 test.after(async () => {
   try {
-    await app?.close();
+    await app?.close?.();
   } finally {
     try {
       db?.close();

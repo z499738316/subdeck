@@ -8,12 +8,32 @@ import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
+import type {
+  createTempRegistry as createTempRegistryType,
+  installSignalCleanup as installSignalCleanupType,
+} from '../scripts/backup-decrypt.ts';
 import { closeB3b } from './helpers/b3b-app.ts';
 import { createBackupApp } from './helpers/backup-app.ts';
 import { initDb } from '../src/platform/db.js';
-import { createTempRegistry, installSignalCleanup } from '../dist/scripts/backup-decrypt.js';
+
+// 批次 10j：测试必须走 dist CLI（allowJs:false 下 dist 无声明文件），改为运行时 require；
+// require(ESM) 与静态 import 共享同一 ESM 实例，且 CLI 有 isMainModule 守卫不执行 main。
+const requireDist = createRequire(import.meta.url);
+type BackupDecryptDist = {
+  createTempRegistry: typeof createTempRegistryType;
+  installSignalCleanup: typeof installSignalCleanupType;
+};
+const backupDecryptDist: BackupDecryptDist = requireDist('../dist/scripts/backup-decrypt.js');
+if (
+  typeof backupDecryptDist.createTempRegistry !== 'function' ||
+  typeof backupDecryptDist.installSignalCleanup !== 'function'
+) {
+  throw new Error('dist/scripts/backup-decrypt.js 导出不完整：请先运行 npm run build:backend');
+}
+const { createTempRegistry, installSignalCleanup } = backupDecryptDist;
 
 const REPO_ROOT = path.resolve(import.meta.dirname, '..');
 const CLI = path.join(REPO_ROOT, 'dist', 'scripts', 'backup-decrypt.js');
@@ -46,6 +66,14 @@ type BackupContext = Omit<Awaited<ReturnType<typeof createBackupApp>>, 'request'
   ) => Promise<{ statusCode: number; payload: string }>;
 };
 
+type BackupAuto = NonNullable<BackupContext['backupAuto']>;
+
+function backupAutoOf(ctx: BackupContext): BackupAuto {
+  const service = ctx.backupAuto;
+  assert.ok(service, 'backupAuto 必须存在');
+  return service;
+}
+
 function leftovers(dir: string) {
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir).filter((name) => name.startsWith('.subdeck-restore-'));
@@ -70,8 +98,9 @@ async function makeEncryptedPackage(t: TestContext) {
     body: { encryptionEnabled: true },
   });
   assert.equal(saved.statusCode, 200, saved.payload);
-  const result = await ctx.backupAuto.runNow({ source: 'manual' });
+  const result = await backupAutoOf(ctx).runNow({ source: 'manual' });
   assert.equal(result.outcome, 'succeeded');
+  assert.ok(result.filename, '成功备份必须有文件名');
   return { ctx, pack: path.join(ctx.backupDir, result.filename) };
 }
 
@@ -102,7 +131,7 @@ test('AC-05 正确口令：输出四件 0600、SHA256SUMS/完整性校验通过�
   assert.equal(restore.status, 0, `${restore.stdout}\n${restore.stderr}`);
   const { db } = initDb({ dataDir: target });
   try {
-    const integrity = db.prepare('PRAGMA integrity_check').get().integrity_check;
+    const integrity = db.prepare('PRAGMA integrity_check').get()?.integrity_check;
     assert.equal(integrity, 'ok');
     assert.ok((db.prepare('SELECT COUNT(*) AS n FROM settings').get() as { n: number }).n >= 1);
   } finally {

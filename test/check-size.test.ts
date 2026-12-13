@@ -530,11 +530,17 @@ test('size-exempt 函数级 maxLines 放大或新增同样受约束', (t) => {
   t.after(() => cleanup(dir));
   const env = { SIZE_EXEMPT_TASK: 'S3-6c' };
   const grown = structuredClone(exempt);
-  grown['src/legacy-fn.js'].functions['legacyFn#0'].maxLines = 80;
+  const grownEntry = grown['src/legacy-fn.js'];
+  assert.ok(grownEntry, 'exempt 条目必须存在');
+  const grownFunctions = grownEntry.functions;
+  assert.ok(grownFunctions, '函数级条目必须存在');
+  const grownFn = grownFunctions['legacyFn#0'];
+  assert.ok(grownFn, '函数条目必须存在');
+  grownFn.maxLines = 80;
   writeExempt(dir, grown);
   expectGuard(dir, base, env, 1, 'functions["legacyFn#0"].maxLines（72 → 80）');
   // 函数级 task 优先于文件级；带当前任务且等于实际函数行数（70）时通过。
-  grown['src/legacy-fn.js'].functions['legacyFn#0'] = { maxLines: 70, task: 'S3-6c', reason: 't' };
+  grownFunctions['legacyFn#0'] = { maxLines: 70, task: 'S3-6c', reason: 't' };
   writeExempt(dir, grown);
   expectGuard(dir, base, env, 0);
 });

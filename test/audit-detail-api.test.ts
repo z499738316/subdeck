@@ -26,12 +26,12 @@ type AuditDetail = {
   keyAdded?: boolean;
   keyCleared?: number;
   sourceId?: number;
-  contentBytes?: number;
+  contentBytes: number;
   bytes?: number;
-  changes?: AuditChange[];
-  fields?: string[];
+  changes: AuditChange[];
+  fields: string[];
   aiKeyChanged?: boolean;
-  summary?: string;
+  summary: string;
   source?: number | string;
   accessTokenChange?: string;
   displayNameChanged?: boolean;
@@ -119,10 +119,12 @@ function json(res: http.ServerResponse, status: number, data: unknown) {
 }
 
 async function waitForServer(timeoutMs: number = 30_000) {
+  const running = child;
+  assert.ok(running);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null)
-      throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
+    if (running.exitCode !== null)
+      throw new Error(`临时服务提前退出（${running.exitCode}）：\n${serverLog}`);
     try {
       const response = await fetch(`${base}/api/v1/auth/me`);
       if (response.ok) return;
@@ -165,9 +167,17 @@ async function auditRows(query: string = ''): Promise<AuditRow[]> {
 }
 
 function latest(rows: AuditRow[], action: string, targetName: string = '') {
-  return rows.find(
-    (row) => row.action === action && (!targetName || row.targetName === targetName),
+  const row = rows.find(
+    (item) => item.action === action && (!targetName || item.targetName === targetName),
   );
+  assert.ok(row);
+  return row;
+}
+
+function changeOf(changes: AuditChange[], field: string): AuditChange {
+  const change = changes.find((entry) => entry.field === field);
+  assert.ok(change);
+  return change;
 }
 
 function assertNoSecrets(detail: unknown, markers: string[]) {
@@ -181,8 +191,9 @@ async function startAuditFakeEngine() {
   const enginePort = await freePort();
   engineBase = `http://127.0.0.1:${enginePort}`;
   const subscriptions: Array<Record<string, unknown>> = [];
-  engine = http.createServer(async (req, res) => {
+  const engineServer = http.createServer(async (req, res) => {
     try {
+      assert.ok(req.url);
       const url = new URL(req.url, 'http://127.0.0.1');
       const pathname = decodeURIComponent(url.pathname);
       if (req.method === 'GET' && pathname === '/api/subs') {
@@ -220,10 +231,14 @@ async function startAuditFakeEngine() {
         error: { message: `unhandled ${req.method} ${pathname}` },
       });
     } catch (err) {
-      json(res, 500, { status: 'failed', error: { message: err.message } });
+      json(res, 500, {
+        status: 'failed',
+        error: { message: err instanceof Error ? err.message : String(err) },
+      });
     }
   });
-  await new Promise<void>((resolve) => engine.listen(enginePort, '127.0.0.1', resolve));
+  engine = engineServer;
+  await new Promise<void>((resolve) => engineServer.listen(enginePort, '127.0.0.1', resolve));
 }
 
 async function startAuditServerProcess() {
@@ -245,6 +260,8 @@ async function startAuditServerProcess() {
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
+  assert.ok(child.stdout);
+  assert.ok(child.stderr);
   child.stdout.on('data', (chunk) => {
     serverLog += chunk;
   });
@@ -270,11 +287,13 @@ test.before(async () => {
 });
 
 test.after(async () => {
-  if (child) {
-    child.kill('SIGTERM');
-    await new Promise((resolve) => child.once('exit', resolve));
+  const running = child;
+  if (running) {
+    running.kill('SIGTERM');
+    await new Promise((resolve) => running.once('exit', resolve));
   }
-  if (engine) await new Promise((resolve) => engine.close(resolve));
+  const engineServer = engine;
+  if (engineServer) await new Promise((resolve) => engineServer.close(resolve));
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
@@ -463,13 +482,14 @@ async function updateAuditSettings() {
   assert.equal(settings.response.status, 200, settings.text);
   const rows = await auditRows();
   const settingsDetail = latest(rows, 'settings.update').detail;
-  const settingsField = (field: string) =>
-    settingsDetail.changes.find((entry) => entry.field === field);
+  const settingsField = (field: string) => changeOf(settingsDetail.changes, field);
   assert.equal(settingsField('aiModel').to, 'settings-audit-model');
   assert.equal(settingsField('publicBaseUrl').to, 'https://audit.example.com/base');
   assert.equal(settingsField('logRetentionDays').to, '30');
   assert.equal(settingsField('aiApiKey').secret, true);
-  assert.ok(['set', 'updated'].includes(settingsField('aiApiKey').change));
+  const aiKeyChange = settingsField('aiApiKey').change;
+  assert.ok(aiKeyChange);
+  assert.ok(['set', 'updated'].includes(aiKeyChange));
   assert.equal(settingsDetail.aiKeyChanged, true);
   assert.deepEqual(
     settingsDetail.fields.sort(),
@@ -487,11 +507,8 @@ async function updateAuditSettingsSameKey() {
   const rows = await auditRows();
   const sameSettingsDetail = latest(rows, 'settings.update').detail;
   // 相同密钥再次提交仍按“密钥已更新”记录，不写明文。
-  assert.equal(sameSettingsDetail.changes.find((entry) => entry.field === 'aiApiKey').secret, true);
-  assert.equal(
-    sameSettingsDetail.changes.find((entry) => entry.field === 'logRetentionDays').to,
-    '31',
-  );
+  assert.equal(changeOf(sameSettingsDetail.changes, 'aiApiKey').secret, true);
+  assert.equal(changeOf(sameSettingsDetail.changes, 'logRetentionDays').to, '31');
   assert.equal(sameSettingsDetail.aiKeyChanged, true);
   assertNoSecrets(sameSettingsDetail, ['sk-SETTINGS_SECRET_MARKER_ONE']);
 }
@@ -504,7 +521,7 @@ async function clearAuditSettingsKey() {
   assert.equal(clearSettingsKey.response.status, 200, clearSettingsKey.text);
   const rows = await auditRows();
   const clearDetail = latest(rows, 'settings.update').detail;
-  assert.equal(clearDetail.changes.find((entry) => entry.field === 'aiApiKey').change, 'cleared');
+  assert.equal(changeOf(clearDetail.changes, 'aiApiKey').change, 'cleared');
   assertNoSecrets(clearDetail, ['sk-SETTINGS_SECRET_MARKER_ONE']);
 }
 
@@ -575,7 +592,7 @@ async function updateCheckSettings() {
 
   const rows = await auditRows();
   const detail = latest(rows, 'settings.update').detail;
-  const change = (field: string) => detail.changes.find((entry) => entry.field === field);
+  const change = (field: string) => changeOf(detail.changes, field);
   const auto = change('checkAutoEnabled');
   assert.equal(auto.type, 'bool');
   assert.equal(auto.label, '订阅自动体检');
@@ -680,7 +697,9 @@ async function createAggregateRuleResources() {
 async function aggregateEtag(id: number) {
   const current = await api(`/api/v1/aggregates/${id}`);
   assert.equal(current.response.status, 200, current.text);
-  return current.response.headers.get('etag');
+  const etag = current.response.headers.get('etag');
+  assert.ok(etag);
+  return etag;
 }
 
 async function createAuditAggregate(resourceA: IdResource) {
@@ -964,9 +983,9 @@ async function changeAuditCredentials() {
 
   const rows = await auditRows();
   const detail = latest(rows, 'auth.credentials_update').detail;
-  assert.equal(detail.changes.find((entry) => entry.field === 'username').from, 'audittest');
-  assert.equal(detail.changes.find((entry) => entry.field === 'username').to, 'auditadmin');
-  assert.equal(detail.changes.find((entry) => entry.field === 'password').change, 'updated');
+  assert.equal(changeOf(detail.changes, 'username').from, 'audittest');
+  assert.equal(changeOf(detail.changes, 'username').to, 'auditadmin');
+  assert.equal(changeOf(detail.changes, 'password').change, 'updated');
   assert.equal(detail.usernameChanged, true);
   assert.equal(detail.passwordChanged, true);
   assertNoSecrets(detail, ['NEW-PASSWORD-SECRET-MARKER']);
@@ -980,8 +999,8 @@ async function changeAuditUsernameOnly() {
   assert.equal(usernameOnly.response.status, 200, usernameOnly.text);
   const rows = await auditRows();
   const detail = latest(rows, 'auth.credentials_update').detail;
-  assert.equal(detail.changes.find((entry) => entry.field === 'username').from, 'auditadmin');
-  assert.equal(detail.changes.find((entry) => entry.field === 'username').to, 'auditadmin2');
+  assert.equal(changeOf(detail.changes, 'username').from, 'auditadmin');
+  assert.equal(changeOf(detail.changes, 'username').to, 'auditadmin2');
   assert.equal(
     detail.changes.find((entry) => entry.field === 'password'),
     undefined,
@@ -1015,7 +1034,7 @@ async function changeAuditPasswordOnly() {
     detail.changes.find((entry) => entry.field === 'username'),
     undefined,
   );
-  assert.equal(detail.changes.find((entry) => entry.field === 'password').change, 'updated');
+  assert.equal(changeOf(detail.changes, 'password').change, 'updated');
   assert.equal(detail.usernameChanged, false);
   assert.equal(detail.passwordChanged, true);
   assertNoSecrets(detail, ['NEW-PASSWORD-SECRET-MARKER', 'FINAL-PASSWORD-SECRET-MARKER']);

@@ -24,6 +24,12 @@ import {
 import { profileVersionText } from '../tools/fixture/mask-aggregates.ts';
 import { fileDigest } from '../tools/fixture/manifest.ts';
 
+function decryptOrThrow(key: Buffer, payload: string): string {
+  const plain = decryptWithKey(key, payload);
+  if (plain === null) throw new Error('密文解密失败');
+  return plain;
+}
+
 type SyntheticSource = {
   root: string;
   source: string;
@@ -203,6 +209,7 @@ test('AC-01/AC-02 每个矩阵敏感列均被替换、清空或重算', () => {
           if (row.v === null || row.v === '') continue;
           const next = after.get(row.rid);
           if (table === 'holiday_fetch_state' && column === 'last_error_host') {
+            assert.ok(next);
             assert.ok(
               [
                 'cdn.jsdelivr.net',
@@ -269,7 +276,7 @@ function assertResourcePayload(db: Database, key: Buffer) {
   );
   assert.match(hashes.content_hash, /^[a-f0-9]{64}$/);
   assert.equal(hashes.payload_encrypted.startsWith('v1.'), true);
-  const payload = JSON.parse(decryptWithKey(key, hashes.payload_encrypted));
+  const payload = JSON.parse(decryptOrThrow(key, hashes.payload_encrypted));
   assert.equal(payload.v, 1);
   assert.equal(payload.kind, 'tvbox_json');
   assert.equal(payload.fixture, true);
@@ -398,7 +405,7 @@ test('AC-02 跨表一致性与夹具 key 可解', () => {
     const family = one(outputDb, 'SELECT url_host, url_cipher FROM family_services');
     assert.equal(decryptWithKey(key, family.url_cipher), `https://${family.url_host}/fixture`);
     const channel = one(outputDb, 'SELECT type, config_encrypted FROM notification_channels');
-    const channelConfig = JSON.parse(decryptWithKey(key, channel.config_encrypted));
+    const channelConfig = JSON.parse(decryptOrThrow(key, channel.config_encrypted));
     assert.equal(channelConfig.type, 'webhook');
     assert.ok(new URL(channelConfig.url).hostname.endsWith('.example.test'));
     const mcp = one(outputDb, 'SELECT slug FROM mcp_aggregation_servers');
@@ -426,7 +433,9 @@ test('AC-04 输出/日志/manifest 无敏感残留', () => {
     for (const marker of MARKERS) assert.ok(!logText.includes(marker));
     assert.ok(!logText.includes('http'));
     assert.equal(runLogs.filter((line) => line.startsWith('table ')).length, 41);
-    assert.match(runLogs.at(-1), /scan_hits=0/);
+    const lastLog = runLogs.at(-1);
+    assert.ok(lastLog);
+    assert.match(lastLog, /scan_hits=0/);
     assert.equal(quietLogs.length, 1, 'quiet 模式只输出汇总行');
     assert.match(quietLogs[0], /tables=41 scan_hits=0 equality_hits=0/);
     const scan = generated.report.scan;

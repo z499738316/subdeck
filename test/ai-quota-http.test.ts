@@ -57,7 +57,7 @@ type AiResourceSeed = {
 type AiAggregateSeed = {
   slug: string;
   token: string;
-  budget: BudgetSeed;
+  budget: BudgetSeed | null;
   targets: Array<{
     resourceId: number;
     model: string;
@@ -83,7 +83,7 @@ type Handler = (req: http.IncomingMessage, res: http.ServerResponse) => unknown;
 type SetupOptions = {
   handler: Handler;
   clock: () => number;
-  budget?: BudgetSeed;
+  budget?: BudgetSeed | null;
 };
 
 type CallOptions = {
@@ -135,7 +135,7 @@ function seedQuota({
   db: B5aContext['db'];
   key: Buffer;
   port: number;
-  budget: BudgetSeed;
+  budget: BudgetSeed | null;
 }) {
   const resourceId = seedAiResource(db, {
     slug: 'quota-res',
@@ -226,7 +226,8 @@ async function setup(t: TestContext, { handler, clock, budget = null }: SetupOpt
     withAdmin: true,
     b5aClock: () => clock(),
     fetchImpl: loopback.fetchImpl,
-    seed: (env: B5aContext) => {
+    seed: (env) => {
+      assert.ok(env.key);
       aggregateId = seedQuota({ db: env.db, key: env.key, port, budget });
     },
   })) as Context;
@@ -237,6 +238,8 @@ async function setup(t: TestContext, { handler, clock, budget = null }: SetupOpt
     await new Promise((resolve) => upstream.close(resolve));
   });
   const admin = makeAdmin(context);
+  const services = context.app.services;
+  assert.ok(services);
   return {
     context,
     upstream,
@@ -245,7 +248,7 @@ async function setup(t: TestContext, { handler, clock, budget = null }: SetupOpt
     aggregateId: () => aggregateId,
     defaultKey: () => defaultKeyOf(admin, aggregateId),
     setQuota: (keyId: number, quota: unknown) => setQuotaOf(admin, aggregateId, keyId, quota),
-    quotaState: () => context.app.services.b5a.quotaState,
+    quotaState: () => services.b5a.quotaState,
     base,
   };
 }
@@ -322,7 +325,7 @@ test('Q-02 并发=1：第二个 429；释放后恢复；客户端中断也释放
   const key = await h.defaultKey();
   await h.setQuota(key.id, { enabled: true, rpm: null, tpm: null, concurrency: 1 });
 
-  let release: () => void;
+  let release: () => void = () => {};
   gate = { promise: new Promise<void>((resolve) => (release = resolve)) };
   const slow = h.call('/v1/chat/completions', { method: 'POST', body: chatBody() });
   await new Promise((resolve) => setTimeout(resolve, 30));
@@ -365,6 +368,7 @@ test('Q-03 TPM=1000：首请求 1100 完成、第二次 429；count_tokens 不�
     clock,
     handler: (req, res) => {
       calls += 1;
+      assert.ok(req.url);
       if (req.url.includes('count_tokens')) {
         req.resume();
         sendJson(res, 200, { input_tokens: 3 });
@@ -655,10 +659,11 @@ test('Q-08 新进程/新实例配额计数清零，不产生误拦截；统计�
     (await h.call('/v1/chat/completions', { method: 'POST', body: chatBody() })).response.status,
     429,
   );
-  const requestCount = Number(
-    h.context.db.prepare('SELECT request_count FROM aggregate_access_keys WHERE id = ?').get(key.id)
-      .request_count,
-  );
+  const requestRow = h.context.db
+    .prepare('SELECT request_count FROM aggregate_access_keys WHERE id = ?')
+    .get(key.id);
+  assert.ok(requestRow);
+  const requestCount = Number(requestRow.request_count);
   assert.ok(requestCount >= 1, '密钥统计落库');
 
   const restarted = (await buildApp({
@@ -666,7 +671,7 @@ test('Q-08 新进程/新实例配额计数清零，不产生误拦截；统计�
     dataDir: h.context.dir,
     fetchImpl: globalThis.fetch,
   })) as Context['app'];
-  t.after(() => restarted.close());
+  t.after(() => restarted.close?.());
   const response = await restarted.inject({
     method: 'POST',
     url: '/ai/quota-agg/v1/chat/completions',
@@ -722,7 +727,7 @@ test('Q-09b 关闭配额立即清理并发计数；旧在途请求释放不影�
   const key = await h.defaultKey();
   const post = () => h.call('/v1/chat/completions', { method: 'POST', body: chatBody() });
   await h.setQuota(key.id, { enabled: true, rpm: null, tpm: null, concurrency: 1 });
-  let releaseSlow1: () => void;
+  let releaseSlow1: () => void = () => {};
   gate = { promise: new Promise<void>((resolve) => (releaseSlow1 = resolve)) };
   const slow1 = post();
   await new Promise((resolve) => setTimeout(resolve, 30));
@@ -732,7 +737,7 @@ test('Q-09b 关闭配额立即清理并发计数；旧在途请求释放不影�
   await h.setQuota(key.id, { enabled: false, rpm: null, tpm: null, concurrency: 1 });
   assert.equal(h.quotaState().snapshot(key.id), null, '关闭配额立即丢弃并发计数');
   await h.setQuota(key.id, { enabled: true, rpm: null, tpm: null, concurrency: 1 });
-  let releaseSlow2: () => void;
+  let releaseSlow2: () => void = () => {};
   gate = { promise: new Promise<void>((resolve) => (releaseSlow2 = resolve)) };
   const slow2 = post();
   await new Promise((resolve) => setTimeout(resolve, 30));

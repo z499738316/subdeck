@@ -53,8 +53,12 @@ test('备份下载：返回 tar.gz，包含数据库/密钥/清单并写审计',
   assert.ok(entries.has('secret.key'));
   assert.ok(entries.has('manifest.json'));
   assert.ok(entries.has('SHA256SUMS'));
-  assert.equal(entries.get('subdeck.db').subarray(0, 16).toString(), 'SQLite format 3\0');
-  assert.equal(entries.get('secret.key').length, 32);
+  const dbEntry = entries.get('subdeck.db');
+  assert.ok(dbEntry, '包内必须有 subdeck.db');
+  assert.equal(dbEntry.subarray(0, 16).toString(), 'SQLite format 3\0');
+  const keyEntry = entries.get('secret.key');
+  assert.ok(keyEntry, '包内必须有 secret.key');
+  assert.equal(keyEntry.length, 32);
 
   const audit = ctx.db
     .prepare(
@@ -75,7 +79,8 @@ test('备份下载：必须显式确认，未确认返回 4xx 且不生成备份
   });
   assert.equal(rejected.statusCode, 400, rejected.payload);
   assert.equal(
-    ctx.db.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'backup.download'").get().n,
+    ctx.db.prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'backup.download'").get()
+      ?.n,
     0,
   );
 });

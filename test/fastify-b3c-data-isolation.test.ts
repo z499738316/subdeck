@@ -149,9 +149,13 @@ test('baseline 49 表 + 体检表初始 0 行 + 不新增表', async (t) => {
   assert.equal(tableNames(db).length, 56);
   assert.equal(tableNames(db).includes('check_runs'), false);
   for (const table of CHECK_TABLES) {
-    assert.equal(Number(db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get().n), 0, table);
+    const countRow = db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get();
+    assert.ok(countRow);
+    assert.equal(Number(countRow.n), 0, table);
   }
-  assert.equal(Number(db.prepare('SELECT COUNT(*) AS n FROM notification_deliveries').get().n), 0);
+  const deliveryRow = db.prepare('SELECT COUNT(*) AS n FROM notification_deliveries').get();
+  assert.ok(deliveryRow);
+  assert.equal(Number(deliveryRow.n), 0);
 });
 
 test('双 DATA_DIR：A 的作业/导出在 B 不可见，A ID 在 B 404，表集合不变', async (t) => {
@@ -201,12 +205,12 @@ test('双 DATA_DIR：A 的作业/导出在 B 不可见，A ID 在 B 404，表集
   const createAudit = a.db
     .prepare("SELECT request_id FROM audit_logs WHERE action = 'check_run.create'")
     .get();
+  assert.ok(createAudit);
   assert.ok(createAudit.request_id);
   assert.equal(createA.headers['x-request-id'], createAudit.request_id);
-  assert.equal(
-    Number(a.db.prepare('SELECT COUNT(*) AS n FROM notification_deliveries').get().n),
-    0,
-  );
+  const aDeliveryRow = a.db.prepare('SELECT COUNT(*) AS n FROM notification_deliveries').get();
+  assert.ok(aDeliveryRow);
+  assert.equal(Number(aDeliveryRow.n), 0);
   assert.equal(tableNames(a.db).length, 56);
   assert.equal(tableNames(b.db).length, 56);
 });
@@ -222,7 +226,9 @@ test('GET /ai/usage 只读：不删不改计数、不写 aggregates/resources/se
        VALUES ('a', 'A', 'x', 'ai', ?, '2026-01-01', '2026-01-01')`,
     )
     .run(JSON.stringify({ budget: { enabled: true, dailyCost: 1 } }));
-  const aggregateId = Number(ctx.db.prepare('SELECT id FROM aggregates').get().id);
+  const aggregateRow = ctx.db.prepare('SELECT id FROM aggregates').get();
+  assert.ok(aggregateRow);
+  const aggregateId = Number(aggregateRow.id);
   seedUsageCounter(ctx.db, { scopeId: aggregateId, periodKey: now, values: { cost: 1 } });
   seedUsageCounter(ctx.db, { scopeId: aggregateId, periodKey: '2024-01-01', values: { cost: 9 } });
   const snapshot = ctx.db.prepare('SELECT * FROM ai_usage_counters ORDER BY period_key').all();

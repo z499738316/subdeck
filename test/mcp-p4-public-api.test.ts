@@ -10,21 +10,21 @@ import { generateSecretKey } from '../src/platform/crypto.js';
 
 type Instance = Awaited<ReturnType<typeof startSyntheticInstance>>;
 type TokenItem = {
-  id?: number;
-  tokenPrefix?: string;
-  expiresAt?: string;
-  status?: string;
-  enabled?: boolean;
-  revokedAt?: string;
+  id: number;
+  tokenPrefix: string;
+  expiresAt: string;
+  status: string;
+  enabled: boolean;
+  revokedAt: string;
 };
 type TokenPayload = TokenItem & {
-  plaintext?: string;
+  plaintext: string;
   prefix?: string;
   previousPrefix?: string;
   token?: unknown;
   tokenHash?: unknown;
   token_hash?: unknown;
-  item?: TokenItem;
+  item: TokenItem;
 };
 type Resource = { id: number; slug: string };
 type Aggregation = { id: number; slug: string };
@@ -35,23 +35,23 @@ type DataPayload = TokenPayload &
   };
 type ResultPayload = {
   protocolVersion?: string;
-  capabilities?: { tools?: { listChanged?: boolean } };
-  serverInfo?: { name?: string; version?: string };
-  tools?: Array<{ name?: string; inputSchema?: { type?: string } }>;
+  capabilities: { tools: { listChanged: boolean } };
+  serverInfo: { name: string; version: string };
+  tools: Array<{ name: string; inputSchema?: { type?: string } }>;
   isError?: boolean;
-  content?: Array<{ text?: string }>;
-  structuredContent?: { ok?: boolean };
+  content: Array<{ text: string }>;
+  structuredContent: { ok?: boolean };
 };
 type ErrorPayload = {
   code?: number | string;
-  data?: { error_code?: string; retry_after?: number };
+  data: { error_code: string; retry_after?: number };
 };
 type JsonBody = {
   jsonrpc?: string;
   id?: unknown;
-  data?: DataPayload;
-  result?: ResultPayload;
-  error?: ErrorPayload;
+  data: DataPayload;
+  result: ResultPayload;
+  error: ErrorPayload;
 };
 type HttpResult = {
   status: number;
@@ -75,7 +75,7 @@ type PostOptions = {
   path?: string;
   headers?: Record<string, string>;
   rawBody?: string | Buffer;
-  contentType?: string;
+  contentType?: string | null;
 };
 type OpenSseOptions = { token?: string; headers?: Record<string, string> };
 type SseStream = {
@@ -257,7 +257,7 @@ async function readUntilSse(
 async function closeSse(stream: SseStream): Promise<void> {
   stream.controller.abort();
   try {
-    await stream.reader.cancel();
+    if (stream.reader) await stream.reader.cancel();
   } catch {
     /* 连接已中止 */
   }
@@ -284,14 +284,18 @@ test.before(async () => {
     },
   });
   assert.equal(created.status, 201, created.text);
-  resource = created.body.data.server;
+  const createdServer = created.body.data.server;
+  assert.ok(createdServer, '资源创建响应必须带 server');
+  resource = createdServer;
 
   const aggregationCreated = await inst.request('/api/v1/mcp/aggregations', {
     method: 'POST',
     body: { name: 'P4 公开端点聚合', slug: 'p4-public-agg' },
   });
   assert.equal(aggregationCreated.status, 201, aggregationCreated.text);
-  aggregation = aggregationCreated.body.data.aggregation;
+  const createdAggregation = aggregationCreated.body.data.aggregation;
+  assert.ok(createdAggregation, '聚合创建响应必须带 aggregation');
+  aggregation = createdAggregation;
 
   builtinToken = await createToken('resource', 0);
   resourceToken = await createToken('resource', resource.id);
@@ -467,7 +471,7 @@ test('Token 认证分支：无/错/query/撤销/过期 Token 401 + WWW-Authentic
 /* --------------------------- 端点绑定与启停 --------------------------- */
 
 test('Token 与端点绑定不匹配：403 token_endpoint_mismatch', async () => {
-  const mismatches = [
+  const mismatches: Array<[string, string, string]> = [
     ['/mcp', resourceToken.plaintext, '资源 Token 访问内置'],
     ['/mcp', aggregationToken.plaintext, '聚合 Token 访问内置'],
     [`/mcp/s/${resource.slug}`, builtinToken.plaintext, '内置 Token 访问资源'],
@@ -587,7 +591,8 @@ test('GET SSE：各入口 200 text/event-stream，首帧 endpoint，Accept 不�
     },
   ];
   for (const target of targets) {
-    const headers = target.accept ? { accept: target.accept } : {};
+    const headers: Record<string, string> = {};
+    if (target.accept) headers.accept = target.accept;
     const stream = await openSse(target.path, { token: target.token, headers });
     try {
       assert.equal(stream.response.status, 200, target.path);
@@ -598,6 +603,7 @@ test('GET SSE：各入口 200 text/event-stream，首帧 endpoint，Accept 不�
       );
       assert.equal(stream.response.headers.get('cache-control'), 'no-store', target.path);
       assert.equal(stream.response.headers.get('x-accel-buffering'), 'no', target.path);
+      assert.ok(stream.reader, 'SSE 流必须有 reader');
       const buffer = await readFirstSseEvent(stream.reader);
       assert.match(buffer, /event: endpoint/, `${target.path}: 首帧事件`);
       assert.ok(buffer.includes(`data: ${target.path}`), `${target.path}: ${buffer}`);
@@ -620,6 +626,7 @@ test('GET SSE：25 秒发送 keep-alive 心跳帧', { timeout: 40_000 }, async (
   const stream = await openSse('/mcp', { token: builtinToken.plaintext });
   try {
     assert.equal(stream.response.status, 200);
+    assert.ok(stream.reader, 'SSE 流必须有 reader');
     const buffer = await readUntilSse(stream.reader, ': keep-alive', 32_000);
     assert.match(buffer, /: keep-alive/, '25 秒内必须收到 SSE 心跳帧');
   } finally {
@@ -893,6 +900,7 @@ test('Token 吊销：撤销后 401，已撤销 Token 不可轮换', async () => 
   assert.equal(revoked.status, 204, revoked.text);
   const afterRevoke = await inst.request('/api/v1/mcp/servers/0/tokens');
   const revokedItem = afterRevoke.body.data.find((entry) => entry.id === created.item.id);
+  assert.ok(revokedItem, '列表必须包含已吊销 Token');
   assert.equal(revokedItem.status, 'revoked');
   assert.equal(revokedItem.enabled, false);
   assert.ok(revokedItem.revokedAt);
@@ -921,6 +929,7 @@ test('DELETE /api/v1/mcp/tokens/:id 吊销且幂等', async () => {
   assert.equal(reRevoke.status, 204, reRevoke.text);
   const listed = await inst.request('/api/v1/mcp/servers/0/tokens');
   const item = listed.body.data.find((entry) => entry.id === created.item.id);
+  assert.ok(item, '列表必须包含重复吊销的 Token');
   assert.equal(item.status, 'revoked', '重复吊销必须幂等');
 });
 

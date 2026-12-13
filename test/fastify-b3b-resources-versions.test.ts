@@ -208,6 +208,7 @@ test('来源同步：无来源 409、变化写版本/审计、无变化不写、
     ifMatch: '"rev-99"',
   });
   assert.equal(stale.statusCode, 412);
+  assert.ok(fetchImpl.calls);
   assert.equal(fetchImpl.calls.length, 0);
 
   const changed = await context.request('POST', `/api/v1/resources/${id}/actions/sync`, {
@@ -253,10 +254,9 @@ test('同步失败：502/504 保留旧内容', async (t) => {
       ifMatch: detail.headers.etag,
     });
     assert.equal(res.statusCode, status, `${name}: ${res.payload}`);
-    assert.equal(
-      context.db.prepare('SELECT content FROM resources WHERE id = ?').get(id).content,
-      'DOMAIN,keep.example.test,PROXY\n',
-    );
+    const contentRow = context.db.prepare('SELECT content FROM resources WHERE id = ?').get(id);
+    assert.ok(contentRow);
+    assert.equal(contentRow.content, 'DOMAIN,keep.example.test,PROXY\n');
     assert.equal(auditRows(context.db, 'resource.sync').length, 0);
   }
 });

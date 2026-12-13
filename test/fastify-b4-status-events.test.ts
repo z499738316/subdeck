@@ -31,6 +31,13 @@ type AppContext = Omit<B4Context, 'request' | 'app'> & {
   app: InjectedApp;
 };
 
+// 批次 10j：单行查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(context: AppContext, sql: string, ...params: Array<string | number>) {
+  const row = context.db.prepare(sql).get(...params);
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
+}
+
 async function start(t: TestContext): Promise<AppContext> {
   const ctx = (await createB4App()) as AppContext;
   t.after(() => closeB4(ctx));
@@ -100,7 +107,7 @@ test('回退/终态更新/已恢复编辑均 422 且不写库', async (t) => {
   });
   assert.equal(edit.statusCode, 409);
   assert.equal(
-    ctx.db.prepare('SELECT title FROM status_page_events WHERE id = ?').get(event.id).title,
+    requireRow(ctx, 'SELECT title FROM status_page_events WHERE id = ?', event.id).title,
     'A',
   );
 });
@@ -185,9 +192,11 @@ test('删除确认、列表顺序与分页、只读 PAT 与审计脱敏', async 
   assert.equal(deleted.statusCode, 204);
   assert.equal(
     Number(
-      ctx.db
-        .prepare('SELECT COUNT(*) AS n FROM status_page_event_updates WHERE event_id = ?')
-        .get(first.id).n,
+      requireRow(
+        ctx,
+        'SELECT COUNT(*) AS n FROM status_page_event_updates WHERE event_id = ?',
+        first.id,
+      ).n,
     ),
     0,
     '删除级联时间线',
@@ -283,9 +292,11 @@ test('50 条上限：计数与插入同一事务，并发不突破上限，resol
 
   const countOf = () =>
     Number(
-      ctx.db
-        .prepare('SELECT COUNT(*) AS n FROM status_page_event_updates WHERE event_id = ?')
-        .get(event.id).n,
+      requireRow(
+        ctx,
+        'SELECT COUNT(*) AS n FROM status_page_event_updates WHERE event_id = ?',
+        event.id,
+      ).n,
     );
   assert.equal(countOf(), 50);
 

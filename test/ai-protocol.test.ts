@@ -34,9 +34,9 @@ type AnthropicContentBlock = {
   tool_use_id?: unknown;
 };
 type OpenAiToolCall = {
-  id?: string;
+  id: string;
   type?: string;
-  function: { name?: string; arguments?: string };
+  function: { name: string; arguments: string };
 };
 type ConvertedOpenAiRequest = {
   model?: unknown;
@@ -46,9 +46,9 @@ type ConvertedOpenAiRequest = {
   top_p?: unknown;
   stop?: unknown;
   user?: unknown;
-  tools?: Array<{ function: { name?: string } }>;
+  tools?: Array<{ function: { name: string } }>;
   tool_choice?: unknown;
-  messages: Array<{ role?: unknown; content?: unknown; tool_calls?: OpenAiToolCall[] }>;
+  messages: Array<{ role?: unknown; content?: unknown; tool_calls: OpenAiToolCall[] }>;
 };
 type ConvertedAnthropicRequest = {
   model?: unknown;
@@ -64,7 +64,7 @@ type ConvertedAnthropicRequest = {
   tool_choice?: unknown;
 };
 type ConvertedAnthropicMessage = {
-  id?: string;
+  id: string;
   type?: string;
   role?: string;
   model?: string;
@@ -97,8 +97,8 @@ type ConvertedOpenAiCompletion = {
   };
 };
 type ParsedSseData = {
-  message?: { id?: string; usage?: { input_tokens?: number; output_tokens?: number } };
-  delta?: {
+  message: { id: string; usage: { input_tokens: number; output_tokens: number } };
+  delta: {
     type?: string;
     text?: string;
     partial_json?: string;
@@ -106,13 +106,13 @@ type ParsedSseData = {
     stop_reason?: string;
   };
   index?: number;
-  content_block?: { type?: string; id?: string; name?: string };
-  error?: { type?: string; message?: string };
-  usage?: { output_tokens?: number };
+  content_block: { type?: string; id?: string; name?: string };
+  error: { type?: string; message?: string };
+  usage: { output_tokens?: number };
 };
 type ParsedSseEvent = { event: string | undefined; data: ParsedSseData };
 type SseChunk = {
-  choices?: Array<{
+  choices: Array<{
     delta?: {
       role?: string;
       content?: string;
@@ -273,6 +273,7 @@ function assertAnthropicRequestConversion(request: ConvertedOpenAiRequest) {
     content: '晴，26 度',
   });
   assert.deepEqual(request.messages[4], { role: 'user', content: '谢谢' });
+  assert.ok(request.tools);
   assert.equal(request.tools[0].function.name, 'weather');
   assert.equal(request.tool_choice, 'auto');
   assert.equal(request.max_tokens, 1024);
@@ -419,8 +420,10 @@ function assertOpenAiToAnthropicEvents(events: ParsedSseEvent[]) {
   const toolDelta = events.find(
     (item) => item.event === 'content_block_delta' && item.data.delta.type === 'input_json_delta',
   );
+  assert.ok(toolDelta);
   assert.equal(toolDelta.data.delta.partial_json, '{"q":"hello"}');
   const delta = events.find((item) => item.event === 'message_delta');
+  assert.ok(delta);
   assert.equal(delta.data.delta.stop_reason, 'tool_use');
   assert.equal(delta.data.usage.output_tokens, 20);
   assert.equal(events[events.length - 1].event, 'message_stop');
@@ -454,13 +457,16 @@ test('anthropicMessageToSse 把非流式响应包装成完整事件序列', () =
   const events = parseSse(text);
   assert.equal(events[0].event, 'message_start');
   assert.equal(events[0].data.message.id, 'msg_test');
-  assert.equal(events.find((item) => item.event === 'content_block_delta').data.delta.text, 'hi');
+  const textDelta = events.find((item) => item.event === 'content_block_delta');
+  assert.ok(textDelta);
+  assert.equal(textDelta.data.delta.text, 'hi');
   const toolDelta = events.find((item) => item.data?.delta?.type === 'input_json_delta');
+  assert.ok(toolDelta);
+  assert.ok(toolDelta.data.delta.partial_json);
   assert.deepEqual(JSON.parse(toolDelta.data.delta.partial_json), { a: 1 });
-  assert.equal(
-    events.find((item) => item.event === 'message_delta').data.delta.stop_reason,
-    'tool_use',
-  );
+  const messageDelta = events.find((item) => item.event === 'message_delta');
+  assert.ok(messageDelta);
+  assert.equal(messageDelta.data.delta.stop_reason, 'tool_use');
   assert.equal(events[events.length - 1].event, 'message_stop');
 });
 
@@ -805,6 +811,7 @@ function assertOpenAiAnthropicRequest(request: ConvertedAnthropicRequest) {
   assert.deepEqual(request.stop_sequences, ['END']);
   assert.deepEqual(request.metadata, { user_id: 'user-1' });
   assert.equal(request.stream, true);
+  assert.ok(request.system);
   assert.match(request.system, /系统提示/);
   assert.match(request.system, /valid JSON object/);
   assert.deepEqual(request.messages[0], {
@@ -884,6 +891,8 @@ test('openAiToAnthropicRequest 兼容旧版 function_call 的 tool_use_id', () =
   }) as ConvertedAnthropicRequest;
   const toolUse = request.messages[1].content.find((block) => block.type === 'tool_use');
   const toolResult = request.messages[2].content[0];
+  assert.ok(toolUse);
+  assert.ok(toolUse.id);
   assert.match(toolUse.id, /^toolu_legacy_/);
   assert.equal(toolUse.name, 'weather');
   assert.deepEqual(toolUse.input, { city: '上海' });
@@ -1295,7 +1304,9 @@ function assertEndpointTypeNormalization() {
   // 自定义类型名恰好是原型属性时不能被误判为内置类型。
   assert.equal(aiEndpointInfo('constructor'), null);
   assert.equal(aiEndpointInfo('__proto__'), null);
-  assert.equal(aiEndpointInfo('anthropic').label, 'Anthropic Messages');
+  const anthropicInfo = aiEndpointInfo('anthropic');
+  assert.ok(anthropicInfo);
+  assert.equal(anthropicInfo.label, 'Anthropic Messages');
   assert.equal(aiEndpointSemantic({ type: 'constructor', path: '/v1/messages' }), 'anthropic');
   assert.equal(aiEndpointSemantic({ type: 'constructor', path: '/v1/unknown' }), null);
 }

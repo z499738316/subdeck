@@ -54,7 +54,7 @@ const CONTENT_TYPES = {
 
 type Integration = ReturnType<typeof buildIntegration>;
 
-let shared: Integration = null;
+let shared: Integration | null = null;
 async function integration() {
   if (!shared) shared = buildIntegration();
   return shared;
@@ -211,10 +211,13 @@ test('R6-B content_type 移出公开枚举并按 MIME 归一化，等值仍可�
   const output = new Database(path.join(out, 'subdeck.db'), { readOnly: true });
   const sourceDb = new Database(source, { readOnly: true });
   try {
-    const valueOf = (label: string) =>
-      output
+    const valueOf = (label: string) => {
+      const row = output
         .prepare('SELECT content_type FROM subscription_checks WHERE id = ?')
-        .get(checkIds[label]).content_type;
+        .get(checkIds[label]);
+      if (row === undefined) throw new Error(`subscription_checks 缺少 ${label}`);
+      return row.content_type;
+    };
     assert.equal(valueOf('canonical'), 'application/json; charset=utf-8');
     assert.equal(valueOf('mixedCase'), 'application/json; charset=utf-8');
     assert.equal(valueOf('param'), 'text/plain');
@@ -232,7 +235,9 @@ test('R6-B content_type 移出公开枚举并按 MIME 归一化，等值仍可�
     fs.copyFileSync(path.join(out, 'subdeck.db'), probe);
     const probeDb = new Database(probe);
     try {
-      const anyLogId = Number(probeDb.prepare('SELECT MIN(id) AS id FROM access_logs').get().id);
+      const anyLogRow = probeDb.prepare('SELECT MIN(id) AS id FROM access_logs').get();
+      if (anyLogRow === undefined) throw new Error('access_logs 缺少可探测行');
+      const anyLogId = Number(anyLogRow.id);
       probeDb.prepare('UPDATE access_logs SET variant = ? WHERE id = ?').run(HEX_TOKEN, anyLogId);
       const equality = countSensitiveEquality(sourceDb, probeDb);
       assert.ok(equality.hits >= 1, 'content_type 内长 token 泄漏到其他列时应命中');

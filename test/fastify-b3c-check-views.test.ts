@@ -211,6 +211,7 @@ test('订阅详情/引擎不可用回退/严格参数：404 与 422', async (t) 
     404,
   );
 
+  assert.ok(ctx.substore);
   ctx.substore.subscriptions = [];
   ctx.substore.listSubscriptions = async () => {
     throw new Error('down');
@@ -392,12 +393,11 @@ test('书源单条复检：成功写行+审计、停用 409、冷却 429、未�
   assert.equal(ok.statusCode, 200, ok.payload);
   assert.equal(json(ok).data.statusLabel, '通过');
   assert.equal(tableCount(ctx.db, 'book_source_checks'), 2);
-  assert.equal(
-    ctx.db
-      .prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'book_source.check_single'")
-      .get().n,
-    1,
-  );
+  const auditRow = ctx.db
+    .prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'book_source.check_single'")
+    .get();
+  assert.ok(auditRow);
+  assert.equal(auditRow.n, 1);
   const again = await ctx.request(
     'POST',
     `/api/v1/book-source-checks/${enabled.hash}/actions/check`,

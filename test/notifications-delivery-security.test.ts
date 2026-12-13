@@ -196,7 +196,7 @@ for (const [index, impl] of DELIVERY_IMPLS.entries()) {
 
   test(`[${label}] 同源 301/302/303 改 GET 丢 body 与签名，307/308 保留方法/body/签名`, async (t: TestContext) => {
     const server = await startServer((entry) => {
-      const match = /^\/same-(\d{3})$/.exec(entry.url);
+      const match = /^\/same-(\d{3})$/.exec(entry.url ?? '');
       if (match) return { status: Number(match[1]), headers: { location: '/final' }, body: '' };
       return { status: 200, body: '{}' };
     });
@@ -236,7 +236,7 @@ for (const [index, impl] of DELIVERY_IMPLS.entries()) {
       return { status: 200, body: '{}' };
     });
     const source = await startServer((entry) => {
-      const match = /^\/cross-(\d{3})$/.exec(entry.url);
+      const match = /^\/cross-(\d{3})$/.exec(entry.url ?? '');
       if (match) {
         return { status: Number(match[1]), headers: { location: `${target.url}/final` }, body: '' };
       }
@@ -364,7 +364,9 @@ test('签名密钥长度 16–256 与保留头大小写不敏感拒绝', () => {
       NORMALIZE_DEPS,
     );
     assert.deepEqual(result.errors, [], `${length} 个字符允许`);
-    assert.equal(result.value.config.signingSecret, 's'.repeat(length));
+    const value = result.value;
+    assert.ok(value, '签名配置必须通过归一化');
+    assert.equal(value.config.signingSecret, 's'.repeat(length));
   }
   for (const length of [1, 15, 257]) {
     const result = normalizeChannelFields(

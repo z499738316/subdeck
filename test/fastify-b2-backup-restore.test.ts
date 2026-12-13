@@ -46,7 +46,9 @@ function withDb<T>(dbPath: string, fn: (db: Database) => T): T {
 }
 
 function countRows(db: Database, table: string) {
-  return Number(db.prepare(`SELECT COUNT(*) AS count FROM "${table}"`).get().count);
+  const row = db.prepare(`SELECT COUNT(*) AS count FROM "${table}"`).get();
+  if (row === undefined) throw new Error(`统计 ${table} 行数失败`);
+  return Number(row.count);
 }
 
 function createLiveDataDir() {
@@ -241,7 +243,11 @@ test('非空目标：无 --force 退出 2；--force 先 pre-restore 再替换并
   assert.equal(restoredCounts.resources, manifest.row_counts.resources);
   assert.equal(restoredCounts.audit_logs, manifest.row_counts.audit_logs);
   assert.equal(
-    withDb(targetDb, (db) => db.prepare('PRAGMA integrity_check').get().integrity_check),
+    withDb(targetDb, (db) => {
+      const integrity = db.prepare('PRAGMA integrity_check').get();
+      if (integrity === undefined) throw new Error('integrity_check 无结果行');
+      return integrity.integrity_check;
+    }),
     'ok',
   );
   assert.equal(sha256File(path.join(target, 'secret.key')), manifest.secret_key.sha256);
@@ -282,7 +288,9 @@ test('回滚演练：备份 2.10.2 → 迁移成功 → 恢复旧备份', (t) =>
   assert.equal(rollback.status, 0, rollback.stderr);
   assert.equal(sha256FixtureFile(fixture.dbPath), fixtureSha);
   withDb(path.join(target, 'subdeck.db'), (db) => {
-    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+    const integrity = db.prepare('PRAGMA integrity_check').get();
+    assert.ok(integrity);
+    assert.equal(integrity.integrity_check, 'ok');
     assert.equal(countRows(db, 'family_services'), manifest.row_counts.family_services);
     assert.equal(db.prepare('PRAGMA table_info(resources)').all().length, 51);
   });

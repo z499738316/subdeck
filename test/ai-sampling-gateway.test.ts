@@ -101,7 +101,8 @@ async function setup(
   const context = (await createB5aApp({
     fetchImpl: globalThis.fetch,
     ...appOptions,
-    seed: ({ db, key }: { db: Db; key: Buffer }) => {
+    seed: ({ db, key }) => {
+      assert.ok(key);
       const resourceId = seedAiResource(db, {
         slug: 'sampling-res',
         name: '采样资源',
@@ -146,8 +147,14 @@ function call(
   });
 }
 
+function servicesOf(context: Context): NonNullable<B5aContextBase['app']['services']> {
+  const services = context.app.services;
+  assert.ok(services);
+  return services;
+}
+
 function enableSampling(context: Context, overrides: Record<string, unknown> = {}) {
-  return context.app.services.b5a.sampling.updateConfig({
+  return servicesOf(context).b5a.sampling.updateConfig({
     enabled: true,
     ratioPercent: 100,
     maxPerHour: 1000,
@@ -217,6 +224,7 @@ test('默认关闭零采样；100% 采样成功请求的字段快照', async (t)
   const access = context.db
     .prepare('SELECT request_id FROM access_logs ORDER BY id DESC LIMIT 1')
     .get();
+  assert.ok(access);
   assert.equal(row.request_id, access.request_id);
 });
 
@@ -262,7 +270,7 @@ test('每小时上限按北京时间自然小时；并发与超限都丢弃但�
   assert.equal((await waitForSamples(context.db, 3)).length, 3, '整点重置后可继续采样');
 
   clock += 1_000;
-  context.app.services.b5a.sampling.updateConfig({
+  servicesOf(context).b5a.sampling.updateConfig({
     enabled: true,
     ratioPercent: 100,
     maxPerHour: 5,
@@ -273,11 +281,13 @@ test('每小时上限按北京时间自然小时；并发与超限都丢弃但�
   );
   assert.ok(responses.every((res) => res.statusCode === 200));
   await settle();
-  const thisHour = context.db
+  const thisHourRow = context.db
     .prepare(
       "SELECT COUNT(*) AS n FROM ai_request_samples WHERE created_at >= '2026-12-08T05:00:00.000Z' AND created_at < '2026-12-08T06:00:00.000Z'",
     )
-    .get().n;
+    .get();
+  assert.ok(thisHourRow);
+  const thisHour = thisHourRow.n;
   assert.ok(Number(thisHour) <= 5, `并发突破上限：${thisHour}`);
 });
 
@@ -285,7 +295,12 @@ test('排除矩阵：探活/元数据/OPTIONS/鉴权失败/未知 slug/视频 GE
   const { context } = await setup(t);
   enableSampling(context);
   const token = TOKEN;
-  const cases = [
+  const cases: Array<{
+    method: string;
+    path: string;
+    headers: Record<string, string>;
+    body?: unknown;
+  }> = [
     { method: 'GET', path: '/api/hello', headers: {} },
     { method: 'GET', path: '/v1/models', headers: { 'x-api-key': token } },
     { method: 'HEAD', path: '/api/hello', headers: {} },
@@ -349,7 +364,7 @@ function assertNoCanaries(context: Context, canaries: Canaries) {
   ]) {
     assert.equal(columns.includes(forbidden), false, `样本表不允许列 ${forbidden}`);
   }
-  const listText = JSON.stringify(context.app.services.b5a.sampling.list({}));
+  const listText = JSON.stringify(servicesOf(context).b5a.sampling.list({}));
   for (const canary of Object.values(canaries)) assert.equal(listText.includes(canary), false);
 }
 
@@ -405,6 +420,7 @@ test('写入失败只丢样本：响应、访问日志、用量计数不受影�
   await settle();
   assert.equal(calls, 1);
   const access = context.db.prepare('SELECT * FROM access_logs ORDER BY id DESC LIMIT 1').get();
+  assert.ok(access);
   assert.equal(access.status, 200);
   const counter = context.db
     .prepare("SELECT * FROM ai_usage_counters WHERE scope_type = 'aggregate'")
@@ -430,10 +446,11 @@ test('异步写入拒绝也只丢样本，不产生未处理 rejection', async (
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(calls, 1);
   assert.equal(sampleRows(context.db).length, 0);
-  assert.equal(
-    context.db.prepare('SELECT status FROM access_logs ORDER BY id DESC LIMIT 1').get().status,
-    200,
-  );
+  const statusRow = context.db
+    .prepare('SELECT status FROM access_logs ORDER BY id DESC LIMIT 1')
+    .get();
+  assert.ok(statusRow);
+  assert.equal(statusRow.status, 200);
 });
 
 test('关闭采样零写入：注入 sink 不被调用', async (t) => {
@@ -460,7 +477,11 @@ test('S-02 超大 model：cleanName 有界截断且不做全量 Array.from', () 
     ...rest: unknown[]
   ) {
     if (typeof iterable === 'string' && iterable.length > 4096) hugeFromCalls += 1;
-    return originalFrom.call(this, iterable, ...rest);
+    const [mapFn, thisArg] = rest;
+    if (typeof mapFn === 'function') {
+      return Reflect.apply(originalFrom, this, [iterable, mapFn, thisArg]);
+    }
+    return Reflect.apply(originalFrom, this, [iterable]);
   };
   try {
     const huge = 'x'.repeat(4 * 1024 * 1024);

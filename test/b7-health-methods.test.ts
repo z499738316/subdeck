@@ -44,7 +44,7 @@ test.before(async () => {
   port = (app.server.address() as AddressInfo).port;
 });
 test.after(async () => {
-  await app.close();
+  await app.close?.();
   fixture.cleanup();
 });
 

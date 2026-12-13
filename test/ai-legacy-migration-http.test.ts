@@ -211,11 +211,11 @@ type ApiResult = Awaited<ReturnType<typeof api>>;
 interface LegacyCtx {
   dataDir: string;
   handle: ServerHandle | null;
-  base?: string;
-  port?: number;
-  cookie?: string;
-  bgeId?: number;
-  gptId?: number;
+  base: string;
+  port: number;
+  cookie: string;
+  bgeId: number;
+  gptId: number;
   firstGet?: ApiResult;
   currentEtag?: string;
   descriptionResource?: LegacyResource;
@@ -226,12 +226,18 @@ async function runLegacyMigrationHttpFlow() {
   const ctx: LegacyCtx = {
     dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-legacy-http-')),
     handle: null,
+    base: '',
+    port: 0,
+    cookie: '',
+    bgeId: 0,
+    gptId: 0,
   };
   // 3.0 空库不生成 secret.key；写 API Key 需要配对 key（见 schema-3.0 §9）。
   generateSecretKey(path.join(ctx.dataDir, 'secret.key'));
   try {
     await createLegacyMigrationResources(ctx);
     await migrateLegacyChatResource(ctx);
+    assert.ok(ctx.firstGet);
     await assertDescriptionSave(ctx, ctx.firstGet);
     await assertFullPayloadSave(ctx);
     await assertLegacyControlAndDatabase(ctx);
@@ -336,10 +342,13 @@ async function migrateLegacyChatResource(ctx: LegacyCtx) {
     '重复启动不应改变迁移结果',
   );
   ctx.firstGet = firstGet;
-  ctx.currentEtag = secondGet.headers.get('etag');
+  const secondEtag = secondGet.headers.get('etag');
+  assert.ok(secondEtag);
+  ctx.currentEtag = secondEtag;
 }
 
 async function assertDescriptionSave(ctx: LegacyCtx, firstGet: ApiResult) {
+  assert.ok(ctx.currentEtag);
   // AC-08：仅改描述保存。
   const descriptionSave = await api(ctx.base, ctx.cookie, `/api/v1/resources/${ctx.bgeId}`, {
     method: 'PUT',
@@ -358,12 +367,15 @@ async function assertDescriptionSave(ctx: LegacyCtx, firstGet: ApiResult) {
     '仅改描述不得丢失端点/Key/计费/预算/密钥策略',
   );
   ctx.descriptionResource = descriptionSave.data.data.resource;
-  ctx.descriptionEtag = descriptionSave.headers.get('etag');
+  const descriptionEtag = descriptionSave.headers.get('etag');
+  assert.ok(descriptionEtag);
+  ctx.descriptionEtag = descriptionEtag;
 }
 
 async function assertFullPayloadSave(ctx: LegacyCtx) {
   // 按 UI 实际提交的完整资源再保存一次。
   const before = ctx.descriptionResource;
+  assert.ok(before);
   const fullBody = {
     name: before.name,
     slug: before.slug,
@@ -386,6 +398,7 @@ async function assertFullPayloadSave(ctx: LegacyCtx) {
       thinkingPolicy: before.ai.thinkingPolicy,
     },
   };
+  assert.ok(ctx.descriptionEtag);
   const fullSave = await api(ctx.base, ctx.cookie, `/api/v1/resources/${ctx.bgeId}`, {
     method: 'PUT',
     headers: { 'if-match': ctx.descriptionEtag },
@@ -409,9 +422,11 @@ async function assertLegacyControlAndDatabase(ctx: LegacyCtx) {
   const gptGet = await api(ctx.base, ctx.cookie, `/api/v1/resources/${ctx.gptId}`);
   assert.equal(gptGet.status, 200, gptGet.text);
   assert.equal(gptGet.data.data.ai.modelType, 'chat');
+  const gptEtag = gptGet.headers.get('etag');
+  assert.ok(gptEtag);
   const gptSave = await api(ctx.base, ctx.cookie, `/api/v1/resources/${ctx.gptId}`, {
     method: 'PUT',
-    headers: { 'if-match': gptGet.headers.get('etag') },
+    headers: { 'if-match': gptEtag },
     body: { name: gptGet.data.data.name, description: 'control edited' },
   });
   assert.equal(gptSave.status, 200, gptSave.text);

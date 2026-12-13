@@ -163,7 +163,7 @@ test('mihomo_rules 别名已删除：HTTP 导入 422，导入函数 400', async 
         fetchImpl: fetchReturning('DOMAIN,alias.example.test,PROXY\n'),
       }),
     (err: { status?: number; message?: string }) =>
-      err.status === 400 && /未知的资源类型/.test(err.message),
+      err.status === 400 && typeof err.message === 'string' && /未知的资源类型/.test(err.message),
   );
 });
 

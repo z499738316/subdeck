@@ -11,28 +11,7 @@ import { generateSecretKey } from '../src/platform/crypto.js';
 import { buildReportPayload, startHostsWorld } from './helpers/monitor-hosts-world.ts';
 
 type StartWorldOptions = { env?: Record<string, string> };
-type WorldRequestOptions = {
-  method?: string;
-  body?: unknown;
-  rawBody?: unknown;
-  headers?: Record<string, string>;
-  auth?: boolean;
-};
-type WorldBody = { data: { id: number; token: string } };
-type WorldResponse = {
-  status: number;
-  headers: Record<string, string>;
-  buffer: Buffer;
-  text: string;
-  body: WorldBody;
-};
-type World = {
-  request: (pathname: string, options?: WorldRequestOptions) => Promise<WorldResponse>;
-  get: (sql: string, params?: Array<string | number>) => { n: number };
-  run: (sql: string, params?: Array<string | number>) => unknown;
-  getLog: () => string;
-  dispose: () => Promise<void>;
-};
+type World = Awaited<ReturnType<typeof startHostsWorld>>;
 
 // 3.0 空库不自动生成 secret.key（B4 口径）：主机创建/凭据加解密需要显式 key。
 const keyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-vm-failure-key-'));
@@ -84,7 +63,7 @@ async function createHost(world: World, label: string) {
 }
 
 function sampleCount(world: World, hostId: number) {
-  return Number(world.get('SELECT COUNT(*) AS n FROM host_samples WHERE host_id = ?', [hostId]).n);
+  return Number(world.get('SELECT COUNT(*) AS n FROM host_samples WHERE host_id = ?', [hostId])?.n);
 }
 
 async function waitLog(world: World, needle: string, timeoutMs = 8000) {
@@ -152,7 +131,9 @@ test('AC-03 假 500：上报仍 200、SQLite 仍写、日志不含敏感值；�
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   assert.ok(bodies.length >= 2, '恢复后发送新批次');
-  assert.match(bodies.at(-1), /subdeck_host_cpu_percent/);
+  const lastBody = bodies.at(-1);
+  assert.ok(lastBody, '必须有最近一批上报');
+  assert.match(lastBody, /subdeck_host_cpu_percent/);
 });
 
 test('AC-03 黑洞上游：上报 1 秒内 200，SQLite 正常，2s 超时后记失败', async (t: TestContext) => {

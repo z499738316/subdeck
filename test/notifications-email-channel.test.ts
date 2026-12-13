@@ -55,6 +55,12 @@ function normalize(input: ChannelInput, existing: ExistingChannel | null = null)
   return normalizeChannelFields(input, existing, NORMALIZE_DEPS);
 }
 
+function normalizedValue(result: ReturnType<typeof normalize>) {
+  const value = result.value;
+  assert.ok(value, `归一化必须成功：${result.errors.join('；')}`);
+  return value;
+}
+
 function emailInput(stub: StubPort, extra: Record<string, unknown> = {}) {
   return {
     type: 'email',
@@ -74,8 +80,8 @@ test('归一化：合法配置、密码留空保留、clearPassword 清除', () 
   const stub = { port: 2525 };
   const created = normalize(emailInput(stub, { username: 'bot', password: 'pass-123' }));
   assert.deepEqual(created.errors, []);
-  assert.equal(created.value.type, 'email');
-  assert.deepEqual(created.value.config, {
+  assert.equal(normalizedValue(created).type, 'email');
+  assert.deepEqual(normalizedValue(created).config, {
     type: 'email',
     host: '127.0.0.1',
     port: 2525,
@@ -89,11 +95,11 @@ test('归一化：合法配置、密码留空保留、clearPassword 清除', () 
 
   const kept = normalize(
     { type: 'email', name: '邮件通知', host: '127.0.0.1', port: 2525, from: FROM, to: [TO] },
-    created.value,
+    normalizedValue(created),
   );
   assert.deepEqual(kept.errors, []);
-  assert.equal(kept.value.config.password, 'pass-123');
-  assert.equal(kept.value.config.username, 'bot');
+  assert.equal(normalizedValue(kept).config.password, 'pass-123');
+  assert.equal(normalizedValue(kept).config.username, 'bot');
 
   const cleared = normalize(
     {
@@ -105,10 +111,10 @@ test('归一化：合法配置、密码留空保留、clearPassword 清除', () 
       to: [TO],
       clearPassword: true,
     },
-    created.value,
+    normalizedValue(created),
   );
   assert.deepEqual(cleared.errors, []);
-  assert.equal(cleared.value.config.password, undefined);
+  assert.equal(normalizedValue(cleared).config.password, undefined);
 });
 
 test('归一化：host/port/发件人/收件人/密码用户名校验', () => {
@@ -128,7 +134,7 @@ test('归一化：host/port/发件人/收件人/密码用户名校验', () => {
   }
   const list = normalize(emailInput(stub, { to: `${TO}, second@example.test` }));
   assert.deepEqual(list.errors, []);
-  assert.deepEqual(list.value.config.to, [TO, 'second@example.test']);
+  assert.deepEqual(normalizedValue(list).config.to, [TO, 'second@example.test']);
 });
 
 test('公开投影：maskedTarget 为 host:port，meta 回显非敏感字段，不返回密码', () => {
@@ -154,6 +160,7 @@ test('公开投影：maskedTarget 为 host:port，meta 回显非敏感字段，�
     created_at: '2026-01-01T00:00:00.000Z',
     updated_at: '2026-01-01T00:00:00.000Z',
   });
+  assert.ok(view, '公开投影必须返回渠道视图');
   assert.equal(view.maskedTarget, '127.0.0.1:2525');
   assert.equal(view.hasSecret, true);
   assert.equal(view.meta.host, '127.0.0.1');

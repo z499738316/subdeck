@@ -78,7 +78,7 @@ async function waitForReady(child: ChildProcess, base: string, logText: () => st
   throw new Error(`临时服务未就绪：\n${logText()}`);
 }
 
-async function stopServer(child: ChildProcess) {
+async function stopServer(child: ChildProcess | null) {
   if (!child || child.exitCode !== null) return;
   child.kill('SIGTERM');
   await new Promise<void>((resolve) => {

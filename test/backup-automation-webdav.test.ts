@@ -34,7 +34,7 @@ type BackupAppOptions = {
   withSecretKey?: boolean;
 };
 type CreateBackupApp = (options?: BackupAppOptions) => Promise<Context>;
-type StatusInfo = { method: string; attempt?: number; pathname?: string };
+type StatusInfo = { method: string; attempt: number; pathname: string };
 type StatusResult = {
   status?: number;
   headers?: Record<string, string>;
@@ -42,6 +42,14 @@ type StatusResult = {
 } | null;
 type FakeWebdavOptions = { statusFor?: (info: StatusInfo) => StatusResult; dir?: string };
 type FakeWebdav = ReturnType<typeof createFakeWebdav>;
+
+type BackupAuto = NonNullable<Context['backupAuto']>;
+
+function backupAutoOf(ctx: Context): BackupAuto {
+  const service = ctx.backupAuto;
+  assert.ok(service, 'backupAuto 必须存在');
+  return service;
+}
 type CreateFakeWebdav = (options?: FakeWebdavOptions) => FakeWebdav;
 type StubRequest = Writable & { setTimeout: (ms?: number, callback?: () => void) => void };
 type StubResponse = Readable & { statusCode: number; headers: Record<string, string> };
@@ -87,7 +95,7 @@ test('AC-06 上传：临时名 → MOVE 正式名、字节一致、Basic Auth、
   const notices: BackupNotice[] = [];
   const ctx = await harness.create({ notify: (payload: BackupNotice) => notices.push(payload) });
   await saveRemote(ctx);
-  const result = await ctx.backupAuto.runNow({ source: 'manual' });
+  const result = await backupAutoOf(ctx).runNow({ source: 'manual' });
   assert.equal(result.outcome, 'succeeded');
   assert.equal(result.remoteResult, 'uploaded');
   const requests = harness.fake.requests;
@@ -98,19 +106,18 @@ test('AC-06 上传：临时名 → MOVE 正式名、字节一致、Basic Auth、
     ['PUT', 'MOVE'],
   );
   const put = requests.find((item) => item.method === 'PUT');
+  assert.ok(put, '必须先 PUT 临时对象');
   assert.match(put.pathname, /\.tar\.gz\.tmp-[0-9a-f]{8}$/);
   assert.equal(
     put.headers.authorization,
     `Basic ${Buffer.from(`${USER}:${PASSWORD}`).toString('base64')}`,
   );
+  assert.ok(result.filename, '成功备份必须有文件名');
   const finalPath = `${new URL(DAV_DIR).pathname}${result.filename}`;
   assert.deepEqual([...harness.fake.objects.keys()], [finalPath]);
-  assert.equal(
-    harness.fake.objects
-      .get(finalPath)
-      .equals(fs.readFileSync(path.join(ctx.backupDir, result.filename))),
-    true,
-  );
+  const uploaded = harness.fake.objects.get(finalPath);
+  assert.ok(uploaded, '远程对象必须存在');
+  assert.equal(uploaded.equals(fs.readFileSync(path.join(ctx.backupDir, result.filename))), true);
   assert.equal(notices.length, 1);
   assert.equal(notices[0].eventType, 'backup_succeeded');
   assert.match(notices[0].message, /已上传|上传成功/);
@@ -134,7 +141,7 @@ test('AC-06 确定性错误 401/403/404/413 不重试，分类正确，本地包
     try {
       const ctx = await harness.create();
       await saveRemote(ctx);
-      const result = await ctx.backupAuto.runNow({ source: 'manual' });
+      const result = await backupAutoOf(ctx).runNow({ source: 'manual' });
       assert.equal(result.outcome, 'failed');
       assert.equal(result.stage, 'remote');
       assert.equal(result.category, category);
@@ -161,7 +168,7 @@ test('AC-06 429/5xx/408/网络最多 3 次，间隔 30s/120s；重试成功只�
         notify: (payload: BackupNotice) => notices.push(payload),
       });
       await saveRemote(ctx);
-      const result = await ctx.backupAuto.runNow({ source: 'manual' });
+      const result = await backupAutoOf(ctx).runNow({ source: 'manual' });
       assert.equal(result.outcome, 'succeeded', `HTTP ${status}`);
       assert.equal(harness.fake.count('PUT'), 3);
       assert.deepEqual(harness.fake.sleeps, [30_000, 120_000]);
@@ -176,7 +183,7 @@ test('AC-06 429/5xx/408/网络最多 3 次，间隔 30s/120s；重试成功只�
   try {
     const ctx = await always.create();
     await saveRemote(ctx);
-    const result = await ctx.backupAuto.runNow({ source: 'manual' });
+    const result = await backupAutoOf(ctx).runNow({ source: 'manual' });
     assert.equal(result.outcome, 'failed');
     assert.equal(result.category, 'server');
     assert.equal(always.fake.count('PUT'), 3);
@@ -195,7 +202,7 @@ test('AC-06 网络错误：最多 3 次重试，成功后只发一次成功通�
   try {
     const ctx = await network.create();
     await saveRemote(ctx);
-    const result = await ctx.backupAuto.runNow({ source: 'manual' });
+    const result = await backupAutoOf(ctx).runNow({ source: 'manual' });
     assert.equal(result.outcome, 'succeeded');
     assert.equal(network.fake.count('PUT'), 2);
     assert.deepEqual(network.fake.sleeps, [30_000]);
@@ -216,7 +223,7 @@ test('AC-07 重定向：跨源/降级不跟随且不泄露凭据；同源 307 �
     try {
       const ctx = await harness.create();
       await saveRemote(ctx);
-      const result = await ctx.backupAuto.runNow({ source: 'manual' });
+      const result = await backupAutoOf(ctx).runNow({ source: 'manual' });
       assert.equal(result.outcome, 'failed');
       assert.equal(result.category, 'unsafe_redirect');
       assert.equal(result.localFileExists, true);
@@ -238,7 +245,7 @@ test('AC-07 重定向：跨源/降级不跟随且不泄露凭据；同源 307 �
   try {
     const ctx = await sameOrigin.create();
     await saveRemote(ctx);
-    const result = await ctx.backupAuto.runNow({ source: 'manual' });
+    const result = await backupAutoOf(ctx).runNow({ source: 'manual' });
     assert.equal(result.outcome, 'succeeded');
     assert.equal(sameOrigin.fake.count('PUT'), 2);
     const urls = sameOrigin.fake.requests
@@ -271,7 +278,7 @@ test('AC-07 DNS rebinding：每次请求重新解析，第二次解析到私网�
   });
   t.after(() => closeB3b(ctx));
   await saveRemote(ctx);
-  const result = await ctx.backupAuto.runNow({ source: 'manual' });
+  const result = await backupAutoOf(ctx).runNow({ source: 'manual' });
   assert.equal(result.outcome, 'failed');
   assert.equal(result.category, 'network');
   assert.equal(fake.count('MOVE'), 0, '第二次解析到私网后不得发出 MOVE');
@@ -289,17 +296,20 @@ test('AC-06 本地失败不上传；远程失败保留本地包；下一次只�
   try {
     const ctx = await harness.create();
     await saveRemote(ctx);
-    const first = await ctx.backupAuto.runNow({ source: 'manual' });
+    const first = await backupAutoOf(ctx).runNow({ source: 'manual' });
     assert.equal(first.outcome, 'failed');
     failing.value = false;
     assert.equal(backupFiles(ctx.backupDir).length, 1);
     harness.fake.reset();
-    const second = await ctx.backupAuto.runNow({ source: 'manual' });
+    const firstFilename = first.filename;
+    assert.ok(firstFilename, '失败前本地包必须有文件名');
+    const second = await backupAutoOf(ctx).runNow({ source: 'manual' });
     assert.equal(second.outcome, 'succeeded');
+    assert.ok(second.filename, '成功备份必须有文件名');
     const uploaded = [...harness.fake.objects.keys()];
     assert.equal(uploaded.length, 1);
     assert.ok(uploaded[0].endsWith(second.filename));
-    assert.ok(!harness.fake.requests.some((item) => item.href.includes(first.filename)));
+    assert.ok(!harness.fake.requests.some((item) => item.href.includes(firstFilename)));
   } finally {
     await harness.cleanup();
   }
@@ -314,7 +324,7 @@ test('AC-06 本地失败不上传；远程失败保留本地包；下一次只�
       .prepare("INSERT INTO settings (key, value) VALUES ('ai_api_key', ?)")
       .run('v1.invalid.invalid.invalid');
     fs.rmSync(keyPath);
-    const result = await ctx.backupAuto.runNow({ source: 'manual' });
+    const result = await backupAutoOf(ctx).runNow({ source: 'manual' });
     assert.equal(result.outcome, 'failed');
     assert.equal(result.stage, 'local');
     assert.equal(local.fake.requests.length, 0, '本地失败不得发起远程请求');
@@ -346,8 +356,9 @@ test('AC-03/06 远程保留：只删本功能前缀最旧对象，其他对象�
     `${dirPath}subdeck-backup-20260103T030000Z-cccccc.tar.gz.tmp-dead`,
     Buffer.from('tmp'),
   );
-  const result = await ctx.backupAuto.runNow({ source: 'manual' });
+  const result = await backupAutoOf(ctx).runNow({ source: 'manual' });
   assert.equal(result.outcome, 'succeeded');
+  assert.ok(result.filename, '成功备份必须有文件名');
   const names = [...harness.fake.objects.keys()].map((item) => item.slice(dirPath.length)).sort();
   assert.ok(names.includes('notes.txt'));
   assert.ok(names.includes('subdeck-backup-20260103T030000Z-cccccc.tar.gz.tmp-dead'));
@@ -370,7 +381,7 @@ test('AC-03/06 远程列举/删除失败：不删除、成功通知带清理未�
       `${dirPath}subdeck-backup-20260101T030000Z-aaaaaa.tar.gz`,
       Buffer.from('old'),
     );
-    const result = await ctx.backupAuto.runNow({ source: 'manual' });
+    const result = await backupAutoOf(ctx).runNow({ source: 'manual' });
     assert.equal(result.outcome, 'succeeded');
     assert.equal(result.cleanupWarning, true);
     assert.equal(
@@ -395,7 +406,7 @@ test('AC-03/06 远程列举/删除失败：不删除、成功通知带清理未�
       `${dirPath}subdeck-backup-20260101T030000Z-aaaaaa.tar.gz`,
       Buffer.from('old'),
     );
-    const result = await ctx.backupAuto.runNow({ source: 'manual' });
+    const result = await backupAutoOf(ctx).runNow({ source: 'manual' });
     assert.equal(result.outcome, 'succeeded');
     assert.equal(result.cleanupWarning, true);
     assert.equal(
@@ -411,7 +422,7 @@ test('AC-06 远程未启用不发起任何请求', async (t) => {
   const harness = makeCtx(t);
   t.after(harness.cleanup);
   const ctx = await harness.create();
-  const result = await ctx.backupAuto.runNow({ source: 'manual' });
+  const result = await backupAutoOf(ctx).runNow({ source: 'manual' });
   assert.equal(result.outcome, 'succeeded');
   assert.equal(result.remoteResult, 'not_configured');
   assert.equal(harness.fake.requests.length, 0);
@@ -437,7 +448,7 @@ test('P3 总 deadline：注入时钟耗尽后中止重试并归类 timeout', asy
   });
   t.after(() => closeB3b(ctx));
   await saveRemote(ctx);
-  const result = await ctx.backupAuto.runNow({ source: 'manual' });
+  const result = await backupAutoOf(ctx).runNow({ source: 'manual' });
   assert.equal(result.outcome, 'failed');
   assert.equal(result.category, 'timeout');
   assert.equal(fake.count('PUT'), 1, '总 deadline 耗尽后不得继续重试');
@@ -484,8 +495,9 @@ test('P3 响应体超限：销毁响应，PROPFIND 截断记 list_failed 且不�
   });
   t.after(() => closeB3b(ctx));
   await saveRemote(ctx);
-  const result = await ctx.backupAuto.runNow({ source: 'manual' });
+  const result = await backupAutoOf(ctx).runNow({ source: 'manual' });
   assert.equal(result.outcome, 'succeeded');
+  assert.ok(result.filename, '成功备份必须有文件名');
   assert.equal(result.remoteResult, 'uploaded');
   assert.equal(result.cleanupWarning, true);
   assert.ok(

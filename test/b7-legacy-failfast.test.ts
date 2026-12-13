@@ -172,7 +172,7 @@ test('鉴权无注入时 fail-closed 500，不回退旧 auth/旧 DB，不生成 
     assert.equal(health.statusCode, 200);
     assert.deepEqual(fs.readdirSync(dataDir), [], '不得创建旧 DB/key 副作用');
   } finally {
-    await app?.close();
+    await app?.close?.();
     fixture.cleanup();
     if (previous === undefined) delete process.env.DATA_DIR;
     else process.env.DATA_DIR = previous;

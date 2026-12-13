@@ -87,6 +87,7 @@ test('Fastify 500：internalErrorSink 只记 name/code/requestId，不记 stack/
     assert.ok(!text.includes('stack'), '不得记录 stack');
     assertRedacted([text]);
   } finally {
+    assert.ok(app.close);
     await app.close();
   }
 });

@@ -60,6 +60,13 @@ function tableColumns(db: Database, table: string) {
     .map((row) => row.name);
 }
 
+// 批次 10j：计数/单值查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(db: Database, sql: string) {
+  const row = db.prepare(sql).get();
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
+}
+
 test('M-01/M-04 空库应用 005：新表为空、幂等、SQL 无事务控制', (t) => {
   const dataDir = makeTempDir(t);
   const first = initDb({ dataDir });
@@ -90,9 +97,9 @@ test('M-01/M-04 空库应用 005：新表为空、幂等、SQL 无事务控制',
     'last_notified_at',
     'member_epoch',
   ]);
-  assert.equal(first.db.prepare('SELECT COUNT(*) AS n FROM subscription_node_stats').get().n, 0);
+  assert.equal(requireRow(first.db, 'SELECT COUNT(*) AS n FROM subscription_node_stats').n, 0);
   assert.equal(
-    first.db.prepare('SELECT COUNT(*) AS n FROM subscription_node_stats_state').get().n,
+    requireRow(first.db, 'SELECT COUNT(*) AS n FROM subscription_node_stats_state').n,
     0,
   );
   assert.equal(tableNames(first.db).includes('subscription_node_stats'), true);
@@ -150,17 +157,17 @@ test('M-02/M-03 4.8.0 状态库升级：只追加、既有数据不变、不回�
     ].sort(),
   );
   assert.equal(
-    upgraded.db.prepare("SELECT value FROM settings WHERE key = 'node_stats_probe'").get().value,
+    requireRow(upgraded.db, "SELECT value FROM settings WHERE key = 'node_stats_probe'").value,
     'keep-me',
   );
   assert.equal(
-    upgraded.db.prepare('SELECT COUNT(*) AS n FROM subscription_content_cache').get().n,
+    requireRow(upgraded.db, 'SELECT COUNT(*) AS n FROM subscription_content_cache').n,
     1,
   );
-  assert.equal(upgraded.db.prepare('SELECT COUNT(*) AS n FROM subscription_node_stats').get().n, 0);
-  assert.equal(upgraded.db.prepare('SELECT COUNT(*) AS n FROM notification_deliveries').get().n, 0);
+  assert.equal(requireRow(upgraded.db, 'SELECT COUNT(*) AS n FROM subscription_node_stats').n, 0);
+  assert.equal(requireRow(upgraded.db, 'SELECT COUNT(*) AS n FROM notification_deliveries').n, 0);
   assert.equal(
-    upgraded.db.prepare("SELECT COUNT(*) AS n FROM aggregates WHERE slug = 'nqs-upgrade'").get().n,
+    requireRow(upgraded.db, "SELECT COUNT(*) AS n FROM aggregates WHERE slug = 'nqs-upgrade'").n,
     1,
   );
   upgraded.db.close();
@@ -178,7 +185,7 @@ test('M-05 旧迁移集面对已迁移库：MIGRATION_FILE_MISSING fail-fast', (
   assert.equal(check.applied.length, 0);
   assert.equal(check.skipped.length, 7);
   assert.equal(
-    check.db.prepare("SELECT COUNT(*) AS c FROM schema_migrations WHERE version = '005'").get().c,
+    requireRow(check.db, "SELECT COUNT(*) AS c FROM schema_migrations WHERE version = '005'").c,
     1,
   );
   check.db.close();
@@ -207,9 +214,9 @@ test('M-06 备份/恢复含新表：恢复后统计保留且可继续启动', (t
   fs.mkdirSync(target, { recursive: true });
   restoreBackup({ backupDir, dataDir: target, force: true });
   const restored = initDb({ dataDir: target });
-  assert.equal(restored.db.prepare('SELECT COUNT(*) AS n FROM subscription_node_stats').get().n, 1);
+  assert.equal(requireRow(restored.db, 'SELECT COUNT(*) AS n FROM subscription_node_stats').n, 1);
   assert.equal(
-    restored.db.prepare('SELECT node_count FROM subscription_node_stats').get().node_count,
+    requireRow(restored.db, 'SELECT node_count FROM subscription_node_stats').node_count,
     3,
   );
   restored.db.close();

@@ -41,6 +41,12 @@ const pems = HAS_OPENSSL
   ? createTestCert('IP:127.0.0.1,DNS:localhost,DNS:smtp.example.test')
   : null;
 const skipTls = HAS_OPENSSL ? false : 'openssl 不可用';
+
+// 批次 10j：证书仅在 openssl 可用时装配；缺失即失败（与直接解引用等价的显式守卫）。
+function requirePems(): NonNullable<typeof pems> {
+  assert.ok(pems, '测试证书不可用');
+  return pems;
+}
 test.after(() => pems?.cleanup());
 
 type SmtpCommandLogItem = { line: string; tls: boolean };
@@ -72,7 +78,7 @@ type TransportOptions = {
   tls?: { servername: string };
   auth?: { user: string; pass: string };
   forceAuth?: boolean;
-  customAuth?: { PLAIN: (options: unknown) => unknown };
+  customAuth?: { PLAIN: (...args: never[]) => unknown };
   [key: string]: unknown;
 };
 
@@ -81,7 +87,7 @@ function config(stub: SmtpStub, extra: Record<string, unknown> = {}) {
 }
 
 async function withTestCa(run: () => Promise<unknown>) {
-  const patched = withTlsCa(pems.cert);
+  const patched = withTlsCa(requirePems().cert);
   try {
     return await run();
   } finally {
@@ -769,6 +775,7 @@ test('AC-15 选项契约：secure/requireTLS/auth/SNI/超时', () => {
   assert.equal(options.ignoreTLS, false);
   assert.equal(options.opportunisticTLS, false);
   assert.equal(options.name, 'subdeck.local');
+  assert.ok(options.tls, '缺少 TLS 选项');
   assert.equal(options.tls.servername, 'smtp.example.test');
   assert.deepEqual(options.auth, { user: USERNAME, pass: PASSWORD });
   assert.equal(options.forceAuth, true);
@@ -788,6 +795,7 @@ test('AC-15 选项契约：secure/requireTLS/auth/SNI/超时', () => {
   assert.equal(secure.secure, true);
   assert.equal(secure.requireTLS, false);
   assert.equal('tls' in secure, true);
+  assert.ok(secure.tls, '缺少 TLS 选项');
   assert.equal(secure.tls.servername, 'smtp.example.test');
 
   const anonymous: TransportOptions = buildTransportOptions(
@@ -819,6 +827,7 @@ test('AC-15 邮件选项：base64 正文、单 Message-ID、无 Bcc、不访问�
   const mail = buildMailOptions(target, '标题', '正文');
   assert.equal(mail.encoding, 'base64');
   assert.equal(mail.xMailer, false);
+  assert.ok(mail.messageId, '缺少 Message-ID');
   assert.match(mail.messageId, /^<[0-9a-f-]{36}@subdeck\.local>$/);
   assert.deepEqual(mail.to, [TO]);
   assert.equal(mail.from, FROM);

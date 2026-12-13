@@ -124,8 +124,12 @@ test('会话隔离：各自 Cookie 只在本实例有效，跨实例受保护接
   });
   assert.equal(crossSettings.statusCode, 401, '旧实例会话不得在新 app 通过');
   // 会话持久化：各自实例的 setup 会话只写本库，各 1 条。
-  assert.equal(alpha.db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get().n, 1);
-  assert.equal(bravo.db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get().n, 1);
+  const alphaSessions = alpha.db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get();
+  assert.ok(alphaSessions);
+  assert.equal(alphaSessions.n, 1);
+  const bravoSessions = bravo.db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get();
+  assert.ok(bravoSessions);
+  assert.equal(bravoSessions.n, 1);
 });
 
 test('设置与密钥隔离：写入/密文/视图/reveal 均只读本库', async (t) => {
@@ -151,10 +155,14 @@ test('设置与密钥隔离：写入/密文/视图/reveal 均只读本库', asyn
 
   const alphaView = readJson(await inject(alpha.app, alpha.cookie)('GET', '/api/v1/settings'));
   const bravoView = readJson(await inject(bravo.app, bravo.cookie)('GET', '/api/v1/settings'));
-  assert.equal(alphaView.data.settings.aiModel, 'model-alpha');
-  assert.equal(alphaView.data.settings.aiApiKeySet, false);
-  assert.equal(bravoView.data.settings.aiModel, 'model-bravo');
-  assert.equal(bravoView.data.settings.aiApiKeySet, true);
+  const alphaSettings = alphaView.data.settings;
+  assert.ok(alphaSettings);
+  const bravoSettings = bravoView.data.settings;
+  assert.ok(bravoSettings);
+  assert.equal(alphaSettings.aiModel, 'model-alpha');
+  assert.equal(alphaSettings.aiApiKeySet, false);
+  assert.equal(bravoSettings.aiModel, 'model-bravo');
+  assert.equal(bravoSettings.aiApiKeySet, true);
 
   const revealPath = '/api/v1/settings/secrets/ai-key/reveal';
   const alphaReveal = await inject(alpha.app, alpha.cookie)('POST', revealPath);

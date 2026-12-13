@@ -67,6 +67,7 @@ function waitForExit(proc: ChildProcess, timeoutMs: number): Promise<number | nu
 async function waitForHealth(timeoutMs = 30_000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    assert.ok(child, '服务尚未启动');
     if (child.exitCode !== null) throw new Error(`临时服务提前退出（${child.exitCode}）`);
     try {
       const response = await fetch(`${base}/health`);
@@ -123,7 +124,7 @@ function rawRequest(
         res.on('data', (chunk) => chunks.push(chunk));
         res.on('end', () =>
           resolve({
-            status: res.statusCode,
+            status: res.statusCode ?? 0,
             headers: res.headers,
             text: Buffer.concat(chunks).toString('utf8'),
           }),

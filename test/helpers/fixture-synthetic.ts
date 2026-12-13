@@ -35,12 +35,12 @@ export const MARKERS = [
 ];
 
 interface SyntheticTokens {
-  hiddenToken?: string;
-  resourceSlug?: string;
-  subscription?: string;
-  runId?: string;
-  tvRunId?: string;
-  targetHash?: string;
+  hiddenToken: string;
+  resourceSlug: string;
+  subscription: string;
+  runId: string;
+  tvRunId: string;
+  targetHash: string;
 }
 
 function insertSettings(db: Database, prodKey: Buffer): void {
@@ -274,7 +274,14 @@ export function populateSyntheticSource(
   { prodKey }: { prodKey: Buffer },
 ): SyntheticTokens {
   const db = new Database(dbPath);
-  const tokens: SyntheticTokens = {};
+  const tokens: SyntheticTokens = {
+    hiddenToken: '',
+    resourceSlug: '',
+    subscription: '',
+    runId: '',
+    tvRunId: '',
+    targetHash: '',
+  };
   try {
     db.exec('PRAGMA foreign_keys = ON');
     insertCore(db, prodKey, tokens);

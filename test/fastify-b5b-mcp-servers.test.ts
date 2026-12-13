@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { closeB5b, createB5bApp, startMcpStub } from './helpers/b5b-app.ts';
+import type { RuntimeServices } from '../src/composition/runtime-services.js';
 
 type B5bContext = Awaited<ReturnType<typeof createB5bApp>>;
 type Stub = Awaited<ReturnType<typeof startMcpStub>>;
@@ -20,6 +21,19 @@ type SetupOptions = {
   stub?: Parameters<typeof startMcpStub>[0];
   app?: Parameters<typeof createB5bApp>[0];
 };
+
+// 批次 10j：单行查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(db: Context['db'], sql: string, ...params: Array<string | number>) {
+  const row = db.prepare(sql).get(...params);
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
+}
+
+// 批次 10j：app.services 在多入口 seam 交集下退化为 never，边界收窄到组合根 RuntimeServices。
+function requireServices(context: Context): RuntimeServices {
+  assert.ok(context.app.services, 'services 未装配');
+  return context.app.services as RuntimeServices;
+}
 
 async function setup(t: TestContext, options: SetupOptions = {}) {
   const stub = await startMcpStub(options.stub);
@@ -267,7 +281,7 @@ test('B5b-AC-01 管理面 CSRF 与写/读限流：403/429 + Retry-After', async 
   assert.equal(csrf.status, 403);
   assert.equal(json(csrf).error.code, 'csrf_origin_mismatch');
   assert.equal(
-    ctx.db.prepare("SELECT COUNT(*) AS n FROM mcp_servers WHERE name = 'evil'").get().n,
+    requireRow(ctx.db, "SELECT COUNT(*) AS n FROM mcp_servers WHERE name = 'evil'").n,
     0,
   );
 
@@ -283,7 +297,7 @@ test('B5b-AC-01 管理面 CSRF 与写/读限流：403/429 + Retry-After', async 
   assert.equal(limited.status, 429);
   assert.equal(json(limited).error.code, 'rate_limited');
   assert.match(String(limited.headers['retry-after']), /^\d+$/);
-  const row = ctx.db.prepare('SELECT name FROM mcp_servers WHERE id = ?').get(server.id);
+  const row = requireRow(ctx.db, 'SELECT name FROM mcp_servers WHERE id = ?', server.id);
   assert.equal(row.name, 'rename-29');
 });
 
@@ -364,9 +378,10 @@ test('B5b-AC-07 删除资源前解密失败：503 且资源/Token/SSE 不变', a
     headers: { authorization: `Bearer ${token.json.data.plaintext}` },
   });
   assert.equal(stream.status, 200);
+  assert.ok(stream.body, '缺少 SSE 响应体');
   const reader = stream.body.getReader();
   await reader.read();
-  assert.equal(ctx.app.services.b5b.gateway.streamCount(), 1);
+  assert.equal(requireServices(ctx).b5b.gateway.streamCount(), 1);
 
   ctx.db
     .prepare('UPDATE mcp_servers SET config_cipher = ? WHERE id = ?')
@@ -375,18 +390,21 @@ test('B5b-AC-07 删除资源前解密失败：503 且资源/Token/SSE 不变', a
   assert.equal(deleted.status, 503, deleted.text);
   assert.equal(deleted.json.error.code, 'unavailable');
   assert.equal(
-    ctx.db.prepare('SELECT COUNT(*) AS n FROM mcp_servers WHERE id = ?').get(server.id).n,
+    requireRow(ctx.db, 'SELECT COUNT(*) AS n FROM mcp_servers WHERE id = ?', server.id).n,
     1,
   );
-  const tokenRow = ctx.db
-    .prepare('SELECT revoked_at, enabled FROM mcp_tokens WHERE id = ?')
-    .get(token.json.data.item.id);
+  const tokenRow = requireRow(
+    ctx.db,
+    'SELECT revoked_at, enabled FROM mcp_tokens WHERE id = ?',
+    Number(token.json.data.item.id),
+  );
   assert.equal(tokenRow.revoked_at, null);
   assert.equal(tokenRow.enabled, 1);
-  assert.equal(ctx.app.services.b5b.gateway.streamCount(), 1);
-  const auditCount = ctx.db
-    .prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'mcp.delete'")
-    .get().n;
+  assert.equal(requireServices(ctx).b5b.gateway.streamCount(), 1);
+  const auditCount = requireRow(
+    ctx.db,
+    "SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'mcp.delete'",
+  ).n;
   assert.equal(auditCount, 0);
   await reader.cancel();
 });
@@ -412,7 +430,7 @@ test('B5b-AC-07 缺 secret.key 删除资源：503 且数据不变、不生成 ke
   assert.equal(deleted.status, 503, deleted.text);
   assert.equal(deleted.json.error.code, 'unavailable');
   assert.equal(
-    ctx.db.prepare('SELECT COUNT(*) AS n FROM mcp_servers').get().n,
+    requireRow(ctx.db, 'SELECT COUNT(*) AS n FROM mcp_servers').n,
     1,
     '失败后资源行必须保留',
   );

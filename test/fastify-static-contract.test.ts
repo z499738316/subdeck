@@ -23,7 +23,7 @@ const app = await (buildApp as BuildAppSeam)({
 });
 
 test.after(async () => {
-  await app.close();
+  await app.close?.();
   fixture.cleanup();
 });
 

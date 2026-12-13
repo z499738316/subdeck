@@ -84,7 +84,15 @@ function collectSets(dbPath: string) {
 }
 
 function countRows(db: Database, table: string) {
-  return Number(db.prepare(`SELECT COUNT(*) AS count FROM "${table}"`).get().count);
+  const row = db.prepare(`SELECT COUNT(*) AS count FROM "${table}"`).get();
+  if (row === undefined) throw new Error(`统计 ${table} 行数失败`);
+  return Number(row.count);
+}
+
+function integrityOf(db: Database) {
+  const row = db.prepare('PRAGMA integrity_check').get();
+  if (row === undefined) throw new Error('integrity_check 无结果行');
+  return row.integrity_check;
 }
 
 function hostnames(text: string) {
@@ -114,7 +122,7 @@ test('脱敏 41 表副本：计数/集合/源 SHA/完整性/清理', (t) => {
       sourceTables.map((table) => [table, countRows(sourceDb, table)]),
     );
     assert.equal(sourceTables.length, 41);
-    assert.equal(sourceDb.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+    assert.equal(integrityOf(sourceDb), 'ok');
     assert.equal(sourceTables.includes('family_services'), true);
     assert.equal(sourceDb.prepare('PRAGMA table_info(resources)').all().length, 51);
   } finally {
@@ -137,7 +145,7 @@ test('脱敏 41 表副本：计数/集合/源 SHA/完整性/清理', (t) => {
 
   const targetDb = openFixture(path.join(target, 'subdeck.db'));
   try {
-    assert.equal(targetDb.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+    assert.equal(integrityOf(targetDb), 'ok');
     assert.equal(targetDb.prepare('PRAGMA foreign_key_check').all().length, 0);
     const targetTables = listTables(targetDb);
     assert.equal(targetTables.length, 56);
@@ -216,15 +224,15 @@ test('复制表密文逐字节保留（逐值 SHA256 集合一致）', (t) => {
     const rows = db
       .prepare('SELECT payload_encrypted FROM resource_versions ORDER BY id')
       .all()
-      .map((row: { payload_encrypted: string }) =>
-        crypto.createHash('sha256').update(row.payload_encrypted).digest('hex'),
+      .map((row) =>
+        crypto.createHash('sha256').update(String(row.payload_encrypted)).digest('hex'),
       );
     const source = openFixture(fixture.dbPath);
     const sourceRows = source
       .prepare('SELECT payload_encrypted FROM resource_versions ORDER BY id')
       .all()
-      .map((row: { payload_encrypted: string }) =>
-        crypto.createHash('sha256').update(row.payload_encrypted).digest('hex'),
+      .map((row) =>
+        crypto.createHash('sha256').update(String(row.payload_encrypted)).digest('hex'),
       );
     source.close();
     assert.deepEqual(rows, sourceRows);

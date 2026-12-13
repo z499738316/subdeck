@@ -22,7 +22,7 @@ const auth = createAuthService({ settings: memorySettings, dataDir, env: {} });
 const { beginLoginAttempt, finishLoginAttempt, abandonLoginAttempt, clearLoginFailures } = auth;
 
 test.after(() => {
-  auth.dispose();
+  auth.dispose?.();
   try {
     fs.rmSync(dataDir, { recursive: true, force: true });
   } catch {

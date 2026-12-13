@@ -32,7 +32,7 @@ function scanOf(text: string) {
 }
 
 // src/db.js 的模块单例只能打开一次，多个用例共用一份合成源库上下文。
-let sharedCtx: SyntheticSource = null;
+let sharedCtx: SyntheticSource | null = null;
 function getCtx() {
   if (!sharedCtx) sharedCtx = createSyntheticSource();
   return sharedCtx;

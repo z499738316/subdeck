@@ -88,7 +88,9 @@ test('ai.models 缺失/损坏回退 ai.model 单行（mappings=[ai.model]）', (
   assert.equal(parseAiModelsColumn('[]'), null);
   assert.equal(parseAiModelsColumn('{bad'), null);
   assert.equal(parseAiModelsColumn(''), null);
-  const parsed = parseAiModelsColumn('[{"model":"m"}]')[0];
+  const parsedRows = parseAiModelsColumn('[{"model":"m"}]');
+  assert.ok(parsedRows);
+  const parsed = parsedRows[0];
   assert.equal(parsed.enabled, true);
   assert.deepEqual(parsed.mappings, ['m']);
 });
@@ -128,6 +130,7 @@ test('resolveAiModelRow：映射命中优先、跨类型不兼容、回退首个
     { model: 'up-off', mappings: ['alias-off'], type: 'chat', enabled: false },
   ]);
   const chat = resolveAiModelRow(ai, { clientModel: 'alias-a2', types: ['chat'] });
+  assert.ok(chat);
   assert.equal(chat.row.model, 'up-a');
   assert.deepEqual(chat.row.mappings, ['alias-a1', 'alias-a2']);
   assert.equal(chat.matched, true);
@@ -135,20 +138,24 @@ test('resolveAiModelRow：映射命中优先、跨类型不兼容、回退首个
 
   // 上游名本身不参与客户端匹配
   const upstreamName = resolveAiModelRow(ai, { clientModel: 'up-a', types: ['chat'] });
+  assert.ok(upstreamName);
   assert.equal(upstreamName.matched, false);
   assert.equal(upstreamName.row.model, 'up-a');
 
   const crossType = resolveAiModelRow(ai, { clientModel: 'alias-e', types: ['chat'] });
+  assert.ok(crossType);
   assert.equal(crossType.row.model, 'up-e');
   assert.equal(crossType.matched, true);
   assert.equal(crossType.compatible, false);
 
   const fallback = resolveAiModelRow(ai, { clientModel: 'unknown', types: ['chat'] });
+  assert.ok(fallback);
   assert.equal(fallback.row.model, 'up-a');
   assert.equal(fallback.matched, false);
   assert.equal(fallback.compatible, true);
 
   const disabledHit = resolveAiModelRow(ai, { clientModel: 'alias-off', types: ['chat'] });
+  assert.ok(disabledHit);
   assert.equal(disabledHit.row.model, 'up-a');
   assert.equal(disabledHit.matched, false);
 

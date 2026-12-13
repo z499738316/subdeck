@@ -75,7 +75,9 @@ async function outcome(fn: () => unknown) {
   try {
     return { ok: true, value: await fn() };
   } catch (err) {
-    return { ok: false, name: err?.name, status: err?.status, message: err?.message };
+    // 边界：catch 变量是 unknown，只读取异常对象既有字段。
+    const view = err as { name?: unknown; status?: unknown; message?: unknown } | null;
+    return { ok: false, name: view?.name, status: view?.status, message: view?.message };
   }
 }
 
@@ -96,7 +98,7 @@ function resource(id: number, config: unknown, overrides: Record<string, unknown
 
 const resolverOf =
   (...list: Array<{ id: number }>) =>
-  (id: number) =>
+  (id: unknown) =>
     list.find((item) => item.id === id) ?? null;
 
 /* ------------------------------------------------------------------ */

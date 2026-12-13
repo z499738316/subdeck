@@ -40,7 +40,7 @@ interface ConnectionRecord {
 
 type LookupCallbackFn = (
   err: Error | null,
-  address?: string | Array<{ address: string; family: number }>,
+  address?: string | Array<{ address: string; family?: number }>,
   family?: number,
 ) => void;
 
@@ -212,6 +212,9 @@ type ConnectRecorderOptions = { mapAddress?: ((address: string) => string) | nul
 /** 包装 net.Socket#connect：记录传输层 lookup 返回的地址；mapAddress 可改写连接目标。 */
 export function withConnectRecorder({ mapAddress = null }: ConnectRecorderOptions = {}) {
   const original = net.Socket.prototype.connect;
+  // 边界：connect 是重载方法，统一以 Reflect.apply 转发原始参数，运行期调用形态不变。
+  const callOriginal = (thisArg: net.Socket, args: unknown[]): net.Socket =>
+    Reflect.apply(original, thisArg, args);
   const records: ConnectionRecord[] = [];
   net.Socket.prototype.connect = function patched(this: net.Socket, ...args: unknown[]) {
     // net.connect() 内部把参数归一化成数组后调用 socket.connect(normalized)；
@@ -219,7 +222,7 @@ export function withConnectRecorder({ mapAddress = null }: ConnectRecorderOption
     const normalized = Array.isArray(args[0]);
     const opts = (normalized ? (args[0] as unknown[])[0] : args[0]) as ConnectOptions;
     if (!opts || typeof opts !== 'object' || opts.path || typeof opts.lookup !== 'function') {
-      return original.apply(this, args);
+      return callOriginal(this, args);
     }
     const inner = opts.lookup;
     const next: ConnectOptions = { ...opts };
@@ -232,6 +235,10 @@ export function withConnectRecorder({ mapAddress = null }: ConnectRecorderOption
       }
       inner(hostname, options, (err, address, family) => {
         if (err) return done(err);
+        if (address === undefined) {
+          done(new Error('lookup 未返回地址'));
+          return;
+        }
         const list = Array.isArray(address)
           ? address.map((item) => ({ address: item.address, family: item.family }))
           : [{ address, family }];
@@ -251,13 +258,9 @@ export function withConnectRecorder({ mapAddress = null }: ConnectRecorderOption
     if (normalized) {
       // 保留 Node 的 normalizedArgsSymbol（slice 会丢非索引属性），原地替换 options。
       (args[0] as unknown[])[0] = next;
-      return original.call(this, args[0] as net.NetConnectOpts);
+      return callOriginal(this, [args[0]]);
     }
-    return original.call(
-      this,
-      next as net.NetConnectOpts,
-      ...(args.slice(1) as [connectionListener?: () => void]),
-    );
+    return callOriginal(this, [next, ...args.slice(1)]);
   };
   return {
     records,
@@ -270,15 +273,14 @@ export function withConnectRecorder({ mapAddress = null }: ConnectRecorderOption
 /** 仅测试进程：给 tls.connect 注入测试 CA（生产代码不提供跳过/注入开关）。 */
 export function withTlsCa(ca: Buffer) {
   const original = tls.connect;
+  // 边界：tls.connect 是重载方法，统一以 Reflect.apply 转发原始参数，运行期调用形态不变。
+  const callOriginal = (args: unknown[]): tls.TLSSocket => Reflect.apply(original, tls, args);
   tls.connect = function patched(...args: unknown[]): tls.TLSSocket {
     const options = args[0];
     if (options && typeof options === 'object') {
-      return original.call(tls, { ...options, ca }, args[1] as (() => void) | undefined);
+      return callOriginal([{ ...options, ca }, args[1]]);
     }
-    return original.apply(
-      tls,
-      args as [number, string, tls.ConnectionOptions, (() => void) | undefined],
-    );
+    return callOriginal(args);
   };
   return {
     restore() {

@@ -137,6 +137,12 @@ function assertNoDiff(route: RegistryRoute, component: string, expected: unknown
 }
 
 /** resources 域：OpenAPI `integer, minimum 1` ↔ 运行期字符串 pattern（06 裁决 2）。 */
+// 批次 10j：B4 上下文默认生成 secret.key；缺失即失败（与直接解引用等价的显式守卫）。
+function requireKey(context: { key: Buffer | null }): Buffer {
+  assert.ok(context.key, 'secret.key 未生成');
+  return context.key;
+}
+
 function assertIntegerPathParam(
   route: RegistryRoute,
   name: string,
@@ -186,12 +192,14 @@ function assertPathParams(route: RegistryRoute, runtimeParams: unknown) {
       properties: undefined,
     },
   );
-  const expectedNames = Object.keys(expected.properties || {}).sort();
-  const runtimeNames = Object.keys(runtime.properties || {}).sort();
+  const expectedProperties = expected.properties || {};
+  const runtimeProperties = runtime.properties || {};
+  const expectedNames = Object.keys(expectedProperties).sort();
+  const runtimeNames = Object.keys(runtimeProperties).sort();
   assert.deepEqual(runtimeNames, expectedNames, `${routeLabel(route)} params 属性集合不一致`);
   for (const name of expectedNames) {
-    const expectedProperty = expected.properties[name];
-    const runtimeProperty = runtime.properties[name];
+    const expectedProperty = expectedProperties[name];
+    const runtimeProperty = runtimeProperties[name];
     if (expectedProperty.type === 'integer') {
       assertIntegerPathParam(route, name, expectedProperty, runtimeProperty);
       continue;
@@ -319,8 +327,8 @@ test('4.14.0 运行期校验：metrics 存在实体非法 query 422，未知 id 
     b4VmConfig: { enabled: false, latencyOffsetSeconds: 10 },
   });
   t.after(() => closeB4(context));
-  const host = seedHost(context.db, context.key, { name: 'drift-metrics-host' });
-  const monitor = seedMonitor(context.db, context.key, {
+  const host = seedHost(context.db, requireKey(context), { name: 'drift-metrics-host' });
+  const monitor = seedMonitor(context.db, requireKey(context), {
     name: 'drift-metrics-monitor',
     type: 'http',
     target: 'http://192.0.2.7:8123/metrics',

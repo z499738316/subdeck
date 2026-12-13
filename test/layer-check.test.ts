@@ -204,6 +204,7 @@ test('目录私有：owner 桥接与目录内部引用通过，同前缀目录�
   );
   assert.equal(privateDirViolation('src/foo.js', 'src/modules/tvbox/config-x/a.js'), null);
   const blocked = privateDirViolation('src/foo.js', 'src/modules/tvbox/config/build.js');
+  assert.ok(blocked, '必须拦截私有目录引用');
   assert.equal(blocked.rule, TVBOX_CONFIG_RULE);
 });
 
@@ -219,6 +220,7 @@ test('目录私有：组装根、入口、路径变体都被拦截，白名单�
     `${TVBOX_CONFIG_RULE}: src/foo.js -> src/modules/tvbox/config/load.js`,
   ]);
   const edge = privateDirViolation('src/foo.js', 'src/modules/tvbox/config/build.js');
+  assert.ok(edge, '必须拦截私有目录引用');
   const allow = [entry(edge)];
   const result = (evaluateLayers as EvaluateLayers)({
     violations: [edge],
@@ -324,7 +326,9 @@ test('禁用注释拦截：关键规则与 jsx-a11y 各种写法都拦，其他�
     '// eslint-disable-next-line No-Console',
   ];
   for (const line of allowed) assert.deepEqual(scanDisableComments(`${line}\n`), [], line);
-  assert.match(judgeDirective('eslint-disable', ' '), /未写规则名/);
+  const directive = judgeDirective('eslint-disable', ' ');
+  assert.ok(directive, 'eslint-disable 必须返回未写规则名');
+  assert.match(directive, /未写规则名/);
   const found = scanDisableComments('const x = 1;\n\n// eslint-disable-next-line no-console\n');
   assert.deepEqual(
     found.map((item) => item.line),

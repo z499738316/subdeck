@@ -62,6 +62,21 @@ let builtinToken = '';
 let resourceToken = '';
 let disposeEvidence: DisposeEvidence | null = null;
 
+function requireInstance(): InstanceWithRequest {
+  assert.ok(instance, '实例必须已启动');
+  return instance;
+}
+
+function requireBaseline(): Snapshot {
+  assert.ok(baseline, '基线快照必须已采集');
+  return baseline;
+}
+
+function requireReal(): RealCopy {
+  assert.ok(real, '真库副本必须已启动');
+  return real;
+}
+
 function digest(value: unknown): string {
   return crypto
     .createHash('sha256')
@@ -72,7 +87,7 @@ function digest(value: unknown): string {
 function tableSnapshot(): Snapshot {
   const result: Snapshot = {};
   for (const table of TABLES) {
-    const rows = instance.query.all(`SELECT * FROM ${table} ORDER BY rowid`);
+    const rows = requireInstance().query.all(`SELECT * FROM ${table} ORDER BY rowid`);
     result[table] = { count: rows.length, digest: digest(rows) };
   }
   return result;
@@ -93,7 +108,7 @@ async function api(
   pathname: string,
   { method = 'GET', body, auth = true }: RequestOptions = {},
 ): Promise<HttpResult> {
-  return instance.request(pathname, { method, body, auth });
+  return requireInstance().request(pathname, { method, body, auth });
 }
 
 function expectStatus(result: HttpResult, status: number, label: string) {
@@ -108,7 +123,9 @@ function expectOkJson(result: HttpResult, label: string) {
 function prefixLeftovers() {
   const count = (table: string, column: string, pattern: string) =>
     Number(
-      instance.query.get(`SELECT COUNT(*) AS n FROM ${table} WHERE ${column} LIKE ?`, [pattern]).n,
+      requireInstance().query.get(`SELECT COUNT(*) AS n FROM ${table} WHERE ${column} LIKE ?`, [
+        pattern,
+      ]).n,
     );
   return {
     servers: count('mcp_servers', 'slug', `${prefix}%`),
@@ -119,7 +136,7 @@ function prefixLeftovers() {
 }
 
 function assertNoTokenHashes(result: HttpResult, label: string) {
-  const hashes = instance.query.all('SELECT token_hash FROM mcp_tokens');
+  const hashes = requireInstance().query.all('SELECT token_hash FROM mcp_tokens');
   for (const row of hashes) {
     assert.equal(result.text.includes(row.token_hash), false, `${label} 泄露 token_hash`);
   }
@@ -127,7 +144,7 @@ function assertNoTokenHashes(result: HttpResult, label: string) {
 }
 
 function writeCopy(sql: string, params: string[] = []) {
-  const db = new Database(instance.dbPath);
+  const db = new Database(requireInstance().dbPath);
   try {
     db.exec('PRAGMA busy_timeout=5000');
     return db.prepare(sql).run(...params);
@@ -199,11 +216,11 @@ before(async () => {
   if (!real) return;
   instance = real.instance;
   realResource =
-    instance.query.get(
+    requireInstance().query.get(
       'SELECT id, slug FROM mcp_servers WHERE builtin = 0 AND enabled = 1 AND direct_enabled = 1 ORDER BY id LIMIT 1',
     ) || null;
   realAggregation =
-    instance.query.get(
+    requireInstance().query.get(
       'SELECT id, slug FROM mcp_aggregations WHERE enabled = 1 ORDER BY id LIMIT 1',
     ) || null;
   baseline = tableSnapshot();
@@ -226,13 +243,13 @@ after(async () => {
 test('真库副本启动后 9 张 MCP 表可读且真实对象只读分布一致', { skip }, () => {
   assert.equal(prefixLeftovers().servers, 0);
   for (const table of TABLES) {
-    const rows = instance.query.all(`SELECT * FROM ${table}`);
+    const rows = requireInstance().query.all(`SELECT * FROM ${table}`);
     assert.ok(Array.isArray(rows), `${table} 可读`);
   }
-  assert.equal(baseline.mcp_profiles.count, 4, '4 个 Profile');
+  assert.equal(requireBaseline().mcp_profiles.count, 4, '4 个 Profile');
   for (const table of TABLES) {
-    assert.ok(Number.isInteger(baseline[table].count), `${table} 行数`);
-    assert.match(baseline[table].digest, /^[0-9a-f]{64}$/, `${table} digest`);
+    assert.ok(Number.isInteger(requireBaseline()[table].count), `${table} 行数`);
+    assert.match(requireBaseline()[table].digest, /^[0-9a-f]{64}$/, `${table} digest`);
   }
 });
 
@@ -280,7 +297,7 @@ test('真实对象管理 API 只读访问、未登录 401、响应不含内部�
     expectOkJson(tokens, '真实聚合 Token 列表');
     assertNoTokenHashes(tokens, '真实聚合 Token 列表');
   }
-  expectSameSnapshot(tableSnapshot(), baseline, '只读阶段');
+  expectSameSnapshot(tableSnapshot(), requireBaseline(), '只读阶段');
 });
 
 test(
@@ -293,7 +310,7 @@ test(
     });
     expectStatus(token, 201, '副本创建内置 Token');
     builtinToken = token.body.data.plaintext;
-    const init = await instance.request('/mcp', {
+    const init = await requireInstance().request('/mcp', {
       method: 'POST',
       auth: false,
       body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
@@ -301,14 +318,14 @@ test(
     });
     expectStatus(init, 200, '内置 initialize 任意 Accept');
     assert.equal(init.body.result.serverInfo.name, 'subdeck');
-    const ping = await instance.request('/mcp', {
+    const ping = await requireInstance().request('/mcp', {
       method: 'POST',
       auth: false,
       body: { jsonrpc: '2.0', id: 2, method: 'ping' },
       headers: { authorization: `Bearer ${builtinToken}` },
     });
     expectStatus(ping, 200, '内置 ping');
-    const list = await instance.request('/mcp', {
+    const list = await requireInstance().request('/mcp', {
       method: 'POST',
       auth: false,
       body: { jsonrpc: '2.0', id: 3, method: 'tools/list' },
@@ -316,7 +333,7 @@ test(
     });
     expectStatus(list, 200, '内置 tools/list');
     assert.ok(Array.isArray(list.body.result.tools));
-    const bad = await instance.request('/mcp', {
+    const bad = await requireInstance().request('/mcp', {
       method: 'POST',
       auth: false,
       body: { jsonrpc: '2.0', id: 4, method: 'ping' },
@@ -324,15 +341,17 @@ test(
     });
     expectStatus(bad, 401, '坏 Token');
     const controller = new AbortController();
-    const response = await fetch(`${instance.baseUrl}/mcp`, {
+    const response = await fetch(`${requireInstance().baseUrl}/mcp`, {
       headers: { authorization: `Bearer ${builtinToken}`, accept: 'application/json' },
       signal: controller.signal,
     });
     assert.equal(response.status, 200);
     assert.match(response.headers.get('content-type') || '', /^text\/event-stream/);
+    assert.ok(response.body, 'SSE 响应必须有 body');
     const reader = response.body.getReader();
     const first = await reader.read();
     controller.abort();
+    assert.ok(first.value, '首帧必须包含数据');
     assert.match(Buffer.from(first.value).toString('utf8'), /event: endpoint/);
   },
 );
@@ -344,19 +363,25 @@ test('公开 MCP：真实资源/聚合 initialize 与绑定不匹配 403', { ski
       body: { name: `${prefix}token-real-res`, profile: 'full' },
     });
     expectStatus(token, 201, '真实资源 Token');
-    const init = await instance.request(`/mcp/s/${encodeURIComponent(realResource.slug)}`, {
-      method: 'POST',
-      auth: false,
-      body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
-      headers: { authorization: `Bearer ${token.body.data.plaintext}` },
-    });
+    const init = await requireInstance().request(
+      `/mcp/s/${encodeURIComponent(realResource.slug)}`,
+      {
+        method: 'POST',
+        auth: false,
+        body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
+        headers: { authorization: `Bearer ${token.body.data.plaintext}` },
+      },
+    );
     expectStatus(init, 200, '真实资源 initialize');
-    const mismatch = await instance.request(`/mcp/s/${encodeURIComponent(realResource.slug)}`, {
-      method: 'POST',
-      auth: false,
-      body: { jsonrpc: '2.0', id: 2, method: 'ping' },
-      headers: { authorization: `Bearer ${builtinToken}` },
-    });
+    const mismatch = await requireInstance().request(
+      `/mcp/s/${encodeURIComponent(realResource.slug)}`,
+      {
+        method: 'POST',
+        auth: false,
+        body: { jsonrpc: '2.0', id: 2, method: 'ping' },
+        headers: { authorization: `Bearer ${builtinToken}` },
+      },
+    );
     expectStatus(mismatch, 403, '内置 Token 绑定不匹配');
     assert.equal(mismatch.body.error.data.error_code, 'token_endpoint_mismatch');
   }
@@ -366,12 +391,15 @@ test('公开 MCP：真实资源/聚合 initialize 与绑定不匹配 403', { ski
       body: { name: `${prefix}token-real-agg`, profile: 'full' },
     });
     expectStatus(token, 201, '真实聚合 Token');
-    const init = await instance.request(`/mcp/g/${encodeURIComponent(realAggregation.slug)}`, {
-      method: 'POST',
-      auth: false,
-      body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
-      headers: { authorization: `Bearer ${token.body.data.plaintext}` },
-    });
+    const init = await requireInstance().request(
+      `/mcp/g/${encodeURIComponent(realAggregation.slug)}`,
+      {
+        method: 'POST',
+        auth: false,
+        body: { jsonrpc: '2.0', id: 1, method: 'initialize', params: {} },
+        headers: { authorization: `Bearer ${token.body.data.plaintext}` },
+      },
+    );
     expectStatus(init, 200, '真实聚合 initialize');
   }
 });
@@ -397,15 +425,19 @@ test('副本写操作：创建-读取-删除全链路并清理，master 六字�
     { servers: 0, aggregations: 0, members: 0, tokens: 0 },
     '清理后零残留',
   );
-  assertSnapshotUnchanged(real.masterBefore, real.snapshotMaster(), '写阶段 master');
-  expectSameSnapshot(tableSnapshot(), baseline, '清理后');
+  assertSnapshotUnchanged(
+    requireReal().masterBefore,
+    requireReal().snapshotMaster(),
+    '写阶段 master',
+  );
+  expectSameSnapshot(tableSnapshot(), requireBaseline(), '清理后');
 });
 
 test('真实字段未外泄：响应/审计不含 token_hash 或 config_cipher', { skip }, () => {
-  const hashes = readOnlyRows(instance.dbPath, 'SELECT token_hash FROM mcp_tokens').map(
+  const hashes = readOnlyRows(requireInstance().dbPath, 'SELECT token_hash FROM mcp_tokens').map(
     (row) => row.token_hash,
   ) as string[];
-  const audits = instance.query.all('SELECT action, detail FROM audit_logs');
+  const audits = requireInstance().query.all('SELECT action, detail FROM audit_logs');
   for (const row of audits) {
     const detail = String(row.detail || '');
     assert.doesNotMatch(detail, /config_cipher|token_hash/, row.action);

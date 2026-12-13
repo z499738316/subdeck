@@ -96,12 +96,22 @@ function makeCtx(
     notificationDelivery?: MonitorServices['notificationDelivery'];
   } = {},
 ): MonitorCycleContext {
+  // 边界：B4 store 的行类型与 B6a seam 的行视图形参不同，运行期同一行对象。
+  const store = world.store;
+  const services: MonitorServices = {
+    b4: {
+      monitors: {
+        store: {
+          decryptMonitorTarget: (row) =>
+            store.decryptMonitorTarget(row as Parameters<typeof store.decryptMonitorTarget>[0]),
+        },
+      },
+    },
+    notificationDelivery,
+  };
   return {
     db: world.db,
-    services: {
-      b4: { monitors: { store: world.store } },
-      notificationDelivery,
-    } as MonitorServices,
+    services,
     monitorProbeDeps: {
       now: TIME,
       // 默认不触发真实 ping 能力检测；Ping 用例显式覆盖。
@@ -118,6 +128,14 @@ function makeCtx(
     stopped: new Set<string>(),
     timers: new Map<string, NodeJS.Timeout>(),
   } as MonitorCycleContext;
+}
+
+/** 边界：dispatcher seam 接受 SQL 值；该列运行期恒为 TEXT，按字符串解密。 */
+function notificationCrypto(world: World) {
+  const crypto = createB3bCrypto(world.keyPath);
+  return {
+    decryptSecret: (payload: unknown) => crypto.decryptSecret(String(payload)),
+  };
 }
 
 function startHttpServer(
@@ -185,7 +203,7 @@ async function setupHttpNotifyWorld(t: TestContext, { mode = 500 }: { mode?: num
   t.after(() => hook.close());
   const dispatcher = createNotificationDispatcher({
     db: world.db,
-    crypto: createB3bCrypto(world.keyPath),
+    crypto: notificationCrypto(world),
   });
   seedChannel(world.db, world.key, {
     name: uniqueName('hook'),

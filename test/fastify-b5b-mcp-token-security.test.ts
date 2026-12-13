@@ -22,6 +22,13 @@ type Context = Omit<B5bContext, 'request'> & {
 };
 type RpcOptions = { token?: string; headers?: Record<string, string>; method?: string };
 
+// 批次 10j：单行查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(db: Context['db'], sql: string, ...params: Array<string | number>) {
+  const row = db.prepare(sql).get(...params);
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
+}
+
 async function setup(t: TestContext) {
   const stub = await startMcpStub();
   const ctx = (await createB5bApp({ withAdmin: true })) as Context;
@@ -157,7 +164,7 @@ test('B5b-AC-07 旧 sdk_ Token 仍可认证；轮换后旧值 401、只改目标
     },
   );
   assert.equal(newValue.response.status, 200, newValue.text);
-  const other = ctx.db.prepare('SELECT token_hash FROM mcp_tokens WHERE name = ?').get('legacy');
+  const other = requireRow(ctx.db, 'SELECT token_hash FROM mcp_tokens WHERE name = ?', 'legacy');
   assert.equal(other.token_hash, legacyHash);
 });
 
@@ -184,6 +191,7 @@ test('B5b-AC-07 删除端点撤销其全部 Token 并关流', async (t: TestCont
     headers: { authorization: `Bearer ${token.json.data.plaintext}` },
   });
   assert.equal(stream.status, 200);
+  assert.ok(stream.body, '缺少 SSE 响应体');
   const reader = stream.body.getReader();
   await reader.read();
   const deleted = await ctx.request('DELETE', `/api/v1/mcp/servers/${server.id}`);
@@ -195,9 +203,11 @@ test('B5b-AC-07 删除端点撤销其全部 Token 并关流', async (t: TestCont
     text += new TextDecoder().decode(chunk.value);
   }
   assert.match(text, /endpoint_deleted/);
-  const row = ctx.db
-    .prepare('SELECT revoked_at, enabled FROM mcp_tokens WHERE id = ?')
-    .get(token.json.data.item.id);
+  const row = requireRow(
+    ctx.db,
+    'SELECT revoked_at, enabled FROM mcp_tokens WHERE id = ?',
+    Number(token.json.data.item.id),
+  );
   assert.ok(row.revoked_at);
   assert.equal(row.enabled, 0);
   const ping = await (rpc as RpcSeam)(
@@ -222,16 +232,18 @@ test('B5b-AC-07 审计 targetName 剥控制字符、detail 只含键名不含参
     },
   });
   assert.equal(created.status, 201, created.text);
-  const row = ctx.db
-    .prepare(
-      "SELECT target_name FROM audit_logs WHERE action = 'mcp.create' ORDER BY id DESC LIMIT 1",
-    )
-    .get() as { target_name: string };
-  assert.ok(row);
-  assert.equal(hasControlChar(row.target_name), false);
-  assert.equal(row.target_name.length <= 100, true);
-  const detail = ctx.db
-    .prepare("SELECT detail FROM audit_logs WHERE action = 'mcp.create' ORDER BY id DESC LIMIT 1")
-    .get().detail as string;
+  const row = requireRow(
+    ctx.db,
+    "SELECT target_name FROM audit_logs WHERE action = 'mcp.create' ORDER BY id DESC LIMIT 1",
+  );
+  const targetName = String(row.target_name);
+  assert.equal(hasControlChar(targetName), false);
+  assert.equal(targetName.length <= 100, true);
+  const detail = String(
+    requireRow(
+      ctx.db,
+      "SELECT detail FROM audit_logs WHERE action = 'mcp.create' ORDER BY id DESC LIMIT 1",
+    ).detail,
+  );
   assert.equal(detail.includes('value-sentinel'), false);
 });

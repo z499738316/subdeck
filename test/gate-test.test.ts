@@ -91,7 +91,8 @@ function makeRepo(): Repo {
 
 const fp = (repo: Repo, env: NodeJS.ProcessEnv = repo.env): string => {
   const result = (computeGateFingerprint as ComputeGateFingerprint)({ cwd: repo.cwd, env });
-  assert.ok(result.ok, result.error);
+  if (!result.ok) throw new Error(result.error);
+  assert.ok(result.fingerprint, 'computeGateFingerprint 成功时必须返回指纹');
   return result.fingerprint;
 };
 const write = (repo: Repo, rel: string, text: string) =>
@@ -184,6 +185,7 @@ test('记录：写入字段齐全且无多余字段，explain 判定复用', () 
   assert.equal(git(repo.cwd, 'status', '--porcelain'), '', '记录文件被 .tmp-* 忽略');
   const decision = (explainGateReuse as ExplainGateReuse)({ cwd: repo.cwd, env });
   assert.equal(decision.reuse, true);
+  assert.ok(decision.record, '复用时必须带记录');
   assert.equal(decision.record.recordedAt, '2026-11-14T00:00:00.000Z');
   const other = (explainGateReuse as ExplainGateReuse)({ cwd: repo.cwd, env: {} });
   assert.equal(other.reuse, false);
@@ -337,7 +339,7 @@ const readTestRecord = (repo: Repo) => JSON.parse(fs.readFileSync(testRecordFile
 
 function seedDevRecord(repo: Repo) {
   const current = (computeGateFingerprint as ComputeGateFingerprint)({ cwd: repo.cwd, env: {} });
-  assert.ok(current.ok, current.error);
+  if (!current.ok) throw new Error(current.error);
   writeGateRecord(path.join(repo.cwd, GATE_RECORD_FILE), current);
 }
 
@@ -346,7 +348,7 @@ function seedTestRecord(
   { env = {}, logPath = '.quality/logs/seed.log' }: SeedTestRecordOptions = {},
 ) {
   const current = (computeGateFingerprint as ComputeGateFingerprint)({ cwd: repo.cwd, env });
-  assert.ok(current.ok, current.error);
+  if (!current.ok) throw new Error(current.error);
   writeGateTestRecord(testRecordFile(repo), current, logPath);
 }
 

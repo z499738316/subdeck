@@ -33,8 +33,8 @@ type BackupAppOptions = {
   withSecretKey?: boolean;
 };
 type CreateBackupApp = (options?: BackupAppOptions) => Promise<Context>;
-type RequestOnly = {
-  request: (method: string, url: string, options?: RequestOptions) => Promise<HttpResponse>;
+type WaitIdleContext = {
+  request: (method: string, url: string) => Promise<{ payload: string }>;
 };
 type SettingsRow = { key: string; value: string };
 
@@ -227,6 +227,7 @@ function assertStoredCredentials(ctx: Context, valid: HttpResponse) {
       "SELECT detail FROM audit_logs WHERE action = 'backup.config_update' ORDER BY id DESC LIMIT 1",
     )
     .get();
+  assert.ok(audit, 'backup.config_update 审计必须存在');
   const detail = JSON.stringify(audit.detail);
   assert.ok(detail.includes('https://dav.example.com'));
   assert.ok(!detail.includes('/dav/backups/'), '审计不得记录路径');
@@ -275,7 +276,7 @@ test('AC-07 凭据：省略保持、空串清除、clear 显式；缺用户名�
       "SELECT COUNT(*) AS n FROM settings WHERE key LIKE 'backup_remote_%_cipher' AND value <> ''",
     )
     .get();
-  assert.equal(count.n, 0);
+  assert.equal(count?.n, 0);
 });
 
 test('AC-04 加密：口令缺失/过弱 422，合法才可开启；关闭可保存', async (t) => {
@@ -309,7 +310,7 @@ test('AC-04 加密：口令缺失/过弱 422，合法才可开启；关闭可保
   assert.equal(json(disable).data.config.encryptionEnabled, false);
 });
 
-async function waitIdle(ctx: RequestOnly) {
+async function waitIdle(ctx: WaitIdleContext) {
   for (let index = 0; index < 100; index += 1) {
     const res = await ctx.request('GET', '/api/v1/settings/backup/auto/status');
     if (JSON.parse(res.payload).data.state !== 'running_local') return;

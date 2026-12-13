@@ -61,6 +61,17 @@ type Fixtures = {
 type PublicGetOptions = { method?: string; headers?: Record<string, string> };
 
 let instance: InstanceWithRequest | null = null;
+let fixtures: Fixtures | null = null;
+
+function requireInstance(): InstanceWithRequest {
+  if (instance === null) throw new Error('instance 尚未初始化');
+  return instance;
+}
+
+function requireFixtures(): Fixtures {
+  if (fixtures === null) throw new Error('fixtures 尚未初始化');
+  return fixtures;
+}
 
 function aggPath(aggregate: Aggregate) {
   return aggregate.publicPath;
@@ -70,19 +81,23 @@ async function publicGet(
   pathname: string,
   { method = 'GET', headers = {} }: PublicGetOptions = {},
 ) {
-  return instance.request(pathname, { method, auth: false, headers });
+  return requireInstance().request(pathname, { method, auth: false, headers });
 }
 
 async function createResource(body: Record<string, unknown>) {
-  const result = await instance.request('/api/v1/resources', { method: 'POST', body });
+  const result = await requireInstance().request('/api/v1/resources', { method: 'POST', body });
   assert.equal(result.status, 201, result.text);
-  return result.body.data.resource;
+  const resource = result.body.data.resource;
+  if (resource === undefined) throw new Error('资源创建响应缺少 resource');
+  return resource;
 }
 
 async function createAggregate(body: Record<string, unknown>) {
-  const result = await instance.request('/api/v1/aggregates', { method: 'POST', body });
+  const result = await requireInstance().request('/api/v1/aggregates', { method: 'POST', body });
   assert.equal(result.status, 201, result.text);
-  return result.body.data.aggregate;
+  const aggregate = result.body.data.aggregate;
+  if (aggregate === undefined) throw new Error('聚合创建响应缺少 aggregate');
+  return aggregate;
 }
 
 function expectRejected(
@@ -113,11 +128,9 @@ const OPML_B = JSON.stringify({
 const RAW_A = 'alpha\nbeta';
 const RAW_B = 'gamma\n';
 
-let fixtures: Fixtures | null = null;
-
 test.before(async () => {
   instance = (await startSyntheticInstance({ preload: false })) as InstanceWithRequest;
-  await instance.login();
+  await requireInstance().login();
   const opmlA = await createResource({ name: '文件聚合 OPML A', kind: 'opml', content: OPML_A });
   const opmlB = await createResource({ name: '文件聚合 OPML B', kind: 'opml', content: OPML_B });
   const rawA = await createResource({ name: '文件聚合 raw A', kind: 'raw', content: RAW_A });
@@ -153,14 +166,14 @@ test('创建 OPML 单资源：公开路径、slug、默认启停与统计', asyn
   const aggregate = await createAggregate({
     name: '文件聚合 OPML 单资源',
     kind: 'file',
-    config: { format: 'opml', resourceIds: [fixtures.opmlA.id] },
+    config: { format: 'opml', resourceIds: [requireFixtures().opmlA.id] },
   });
   assert.match(aggregate.slug, /^file-[a-z0-9]{8}$/);
   assert.equal(aggregate.publicPath, aggPath(aggregate));
   assert.equal(aggregate.publicPath, `/opml/${aggregate.slug}`);
   assert.equal(aggregate.enabled, true);
   assert.equal(aggregate.hidden, false);
-  assert.deepEqual(aggregate.config, { format: 'opml', resourceIds: [fixtures.opmlA.id] });
+  assert.deepEqual(aggregate.config, { format: 'opml', resourceIds: [requireFixtures().opmlA.id] });
   assert.equal(aggregate.stats.format, 'opml');
   assert.equal(aggregate.stats.resources, 1);
   assert.equal(aggregate.stats.enabledResources, 1);
@@ -173,9 +186,15 @@ test('创建 OPML 多资源：保持选择顺序，feeds 按 xmlUrl 去重计数
   const aggregate = await createAggregate({
     name: '文件聚合 OPML 多资源',
     kind: 'file',
-    config: { format: 'opml', resourceIds: [fixtures.opmlB.id, fixtures.opmlA.id] },
+    config: {
+      format: 'opml',
+      resourceIds: [requireFixtures().opmlB.id, requireFixtures().opmlA.id],
+    },
   });
-  assert.deepEqual(aggregate.config.resourceIds, [fixtures.opmlB.id, fixtures.opmlA.id]);
+  assert.deepEqual(aggregate.config.resourceIds, [
+    requireFixtures().opmlB.id,
+    requireFixtures().opmlA.id,
+  ]);
   assert.equal(aggregate.stats.resources, 2);
   assert.equal(aggregate.stats.enabledResources, 2);
   // A: [a,b] + B: [b,c] → 合并去重后 3 个 xmlUrl。
@@ -187,7 +206,7 @@ test('创建 raw 单/多资源：公开路径与字节统计', async () => {
   const single = await createAggregate({
     name: '文件聚合 raw 单资源',
     kind: 'file',
-    config: { format: 'raw', resourceIds: [fixtures.rawA.id] },
+    config: { format: 'raw', resourceIds: [requireFixtures().rawA.id] },
   });
   assert.match(single.slug, /^file-[a-z0-9]{8}$/);
   assert.equal(single.publicPath, `/raw/${single.slug}`);
@@ -200,9 +219,12 @@ test('创建 raw 单/多资源：公开路径与字节统计', async () => {
   const multi = await createAggregate({
     name: '文件聚合 raw 多资源',
     kind: 'file',
-    config: { format: 'raw', resourceIds: [fixtures.rawB.id, fixtures.rawA.id] },
+    config: { format: 'raw', resourceIds: [requireFixtures().rawB.id, requireFixtures().rawA.id] },
   });
-  assert.deepEqual(multi.config.resourceIds, [fixtures.rawB.id, fixtures.rawA.id]);
+  assert.deepEqual(multi.config.resourceIds, [
+    requireFixtures().rawB.id,
+    requireFixtures().rawA.id,
+  ]);
   assert.equal(multi.stats.resources, 2);
   assert.equal(
     multi.stats.bytes,
@@ -211,17 +233,17 @@ test('创建 raw 单/多资源：公开路径与字节统计', async () => {
 });
 
 async function postInvalidFileAggregate(config: unknown) {
-  return instance.request('/api/v1/aggregates', {
+  return requireInstance().request('/api/v1/aggregates', {
     method: 'POST',
     body: { name: '文件聚合 非法', kind: 'file', config },
   });
 }
 
 test('拒绝空选择、重复 id、错 kind、混选与非法格式，且不写库', async () => {
-  const before = await instance.request('/api/v1/aggregates?kind=file');
+  const before = await requireInstance().request('/api/v1/aggregates?kind=file');
   const countBefore = before.body.data.length;
-  const a = fixtures.opmlA.id;
-  const raw = fixtures.rawA.id;
+  const a = requireFixtures().opmlA.id;
+  const raw = requireFixtures().rawA.id;
   const cases: Array<[Record<string, unknown>, RegExp, string]> = [
     [{ format: 'opml', resourceIds: [] }, /至少选择一个 OPML 资源|config\.resourceIds/, '空选择'],
     [{ format: 'opml', resourceIds: [a, a] }, /资源不能重复选择/, '重复 id'],
@@ -239,7 +261,7 @@ test('拒绝空选择、重复 id、错 kind、混选与非法格式，且不写
   for (const [config, pattern, label] of cases) {
     expectRejected(await postInvalidFileAggregate(config), pattern, label);
   }
-  const after = await instance.request('/api/v1/aggregates?kind=file');
+  const after = await requireInstance().request('/api/v1/aggregates?kind=file');
   assert.equal(after.body.data.length, countBefore, '非法输入不得写库');
 });
 
@@ -247,34 +269,34 @@ test('格式创建后不可更改：编辑改 format 返回 400 且原配置不�
   const aggregate = await createAggregate({
     name: '文件聚合 格式锁定',
     kind: 'file',
-    config: { format: 'opml', resourceIds: [fixtures.opmlA.id] },
+    config: { format: 'opml', resourceIds: [requireFixtures().opmlA.id] },
   });
-  const current = await instance.request(`/api/v1/aggregates/${aggregate.id}`);
-  const changed = await instance.request(`/api/v1/aggregates/${aggregate.id}`, {
+  const current = await requireInstance().request(`/api/v1/aggregates/${aggregate.id}`);
+  const changed = await requireInstance().request(`/api/v1/aggregates/${aggregate.id}`, {
     method: 'PUT',
     headers: { 'if-match': current.headers.etag },
     body: {
       name: aggregate.name,
-      config: { format: 'raw', resourceIds: [fixtures.rawA.id] },
+      config: { format: 'raw', resourceIds: [requireFixtures().rawA.id] },
     },
   });
   expectRejected(changed, /文件格式创建后不可更改/, '编辑改格式');
-  const readBack = await instance.request(`/api/v1/aggregates/${aggregate.id}`);
+  const readBack = await requireInstance().request(`/api/v1/aggregates/${aggregate.id}`);
   assert.equal(readBack.status, 200);
   assert.deepEqual(readBack.body.data.config, {
     format: 'opml',
-    resourceIds: [fixtures.opmlA.id],
+    resourceIds: [requireFixtures().opmlA.id],
   });
   assert.equal(readBack.body.data.revision, aggregate.revision);
 });
 
 test('访问密钥：5 位拒绝、16 位通过且公开路径受保护', async () => {
-  const short = await instance.request('/api/v1/aggregates', {
+  const short = await requireInstance().request('/api/v1/aggregates', {
     method: 'POST',
     body: {
       name: '文件聚合 短密钥',
       kind: 'file',
-      config: { format: 'raw', resourceIds: [fixtures.rawA.id] },
+      config: { format: 'raw', resourceIds: [requireFixtures().rawA.id] },
       accessToken: '12345',
     },
   });
@@ -283,7 +305,7 @@ test('访问密钥：5 位拒绝、16 位通过且公开路径受保护', async 
   const aggregate = await createAggregate({
     name: '文件聚合 受保护',
     kind: 'file',
-    config: { format: 'raw', resourceIds: [fixtures.rawA.id] },
+    config: { format: 'raw', resourceIds: [requireFixtures().rawA.id] },
     accessToken: 'abc1234567890123',
   });
   assert.equal(aggregate.hasAccessToken, true);
@@ -301,7 +323,7 @@ test('访问密钥：5 位拒绝、16 位通过且公开路径受保护', async 
   const custom = await createAggregate({
     name: '文件聚合 自定义 sk- 密钥',
     kind: 'file',
-    config: { format: 'raw', resourceIds: [fixtures.rawA.id] },
+    config: { format: 'raw', resourceIds: [requireFixtures().rawA.id] },
     accessToken: skCustom,
   });
   assert.equal(custom.hasAccessToken, true);
@@ -313,19 +335,19 @@ test('访问密钥：5 位拒绝、16 位通过且公开路径受保护', async 
 });
 
 test('列表包含文件聚合：?kind=file 只返回文件类型，路径/统计/启停字段完整', async () => {
-  const list = await instance.request('/api/v1/aggregates?kind=file');
+  const list = await requireInstance().request('/api/v1/aggregates?kind=file');
   assert.equal(list.status, 200, list.text);
   const fileItems = list.body.data;
   assert.ok(fileItems.length >= 5, `file 聚合数量 ${fileItems.length}`);
   for (const item of fileItems) {
     assert.equal(item.kind, 'file');
-    assert.ok(['opml', 'raw'].includes(item.config.format));
+    assert.ok(['opml', 'raw'].includes(item.config.format ?? ''));
     assert.match(item.publicPath, /^\/(opml|raw)\/file-[a-z0-9]{8}$/);
     assert.equal(typeof item.enabled, 'boolean');
     assert.equal(typeof item.stats.resources, 'number');
     assert.ok(Object.hasOwn(item.stats, 'feeds') || Object.hasOwn(item.stats, 'bytes'));
   }
-  const plain = await instance.request('/api/v1/aggregates');
+  const plain = await requireInstance().request('/api/v1/aggregates');
   assert.ok(
     plain.body.data.some((item) => item.kind !== 'file'),
     '未带 kind 的列表仍包含其他聚合类型',
@@ -341,10 +363,10 @@ test('停用聚合：公开路径 404（no-store，无 ETag/重定向），启�
   const aggregate = await createAggregate({
     name: '文件聚合 停用测试',
     kind: 'file',
-    config: { format: 'raw', resourceIds: [fixtures.rawA.id] },
+    config: { format: 'raw', resourceIds: [requireFixtures().rawA.id] },
   });
-  const detail = await instance.request(`/api/v1/aggregates/${aggregate.id}`);
-  const disabled = await instance.request(`/api/v1/aggregates/${aggregate.id}/enabled`, {
+  const detail = await requireInstance().request(`/api/v1/aggregates/${aggregate.id}`);
+  const disabled = await requireInstance().request(`/api/v1/aggregates/${aggregate.id}/enabled`, {
     method: 'PUT',
     headers: { 'if-match': detail.headers.etag },
     body: { enabled: false },
@@ -357,7 +379,7 @@ test('停用聚合：公开路径 404（no-store，无 ETag/重定向），启�
 
   assert.equal(denied.headers.location, undefined);
 
-  const enabled = await instance.request(`/api/v1/aggregates/${aggregate.id}/enabled`, {
+  const enabled = await requireInstance().request(`/api/v1/aggregates/${aggregate.id}/enabled`, {
     method: 'PUT',
     headers: { 'if-match': disabled.headers.etag },
     body: { enabled: true },

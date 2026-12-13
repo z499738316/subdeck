@@ -499,7 +499,10 @@ test('allocateSlug：maxLength 与参数校验', () => {
   assert.throws(() => allocateSlug({ prefix, maxLength: 32, exists: () => false }), TypeError);
   assert.throws(() => allocateSlug({ prefix: 'Bad', exists: () => false }), TypeError);
   assert.throws(() => allocateSlug({ prefix: '', exists: () => false }), TypeError);
-  assert.throws(() => allocateSlug({ prefix: 'raw', exists: null }), TypeError);
+  assert.throws(
+    () => Reflect.apply(allocateSlug, undefined, [{ prefix: 'raw', exists: null }]),
+    TypeError,
+  );
   assert.throws(
     () =>
       allocateSlug({
@@ -555,7 +558,7 @@ for (const { label, args, expected } of RESOURCE_PREFIX_CASES) {
 test('resourceSlugPrefix：未知资源类型抛 TypeError', () => {
   assert.throws(() => resourceSlugPrefix('unknown', ''), TypeError);
   assert.throws(() => resourceSlugPrefix('', ''), TypeError);
-  assert.throws(() => resourceSlugPrefix(null, ''), TypeError);
+  assert.throws(() => Reflect.apply(resourceSlugPrefix, undefined, [null, '']), TypeError);
 });
 
 const AGGREGATE_PREFIX_CASES: PrefixCase[] = [
@@ -579,7 +582,7 @@ for (const { label, args, expected } of AGGREGATE_PREFIX_CASES) {
 test('aggregateSlugPrefix：未知聚合类型抛 TypeError', () => {
   assert.throws(() => aggregateSlugPrefix('unknown', ''), TypeError);
   assert.throws(() => aggregateSlugPrefix('', ''), TypeError);
-  assert.throws(() => aggregateSlugPrefix(null, ''), TypeError);
+  assert.throws(() => Reflect.apply(aggregateSlugPrefix, undefined, [null, '']), TypeError);
 });
 
 test('planSlugAssignments：按 id 升序，keep/update 与 reason 正确', () => {
@@ -766,7 +769,7 @@ test('isValidSlug：非字符串一律 false', () => {
 test('C15 需要回退但缺少或传错参数时抛 TypeError', () => {
   assert.throws(() => buildSlug({ name: '中文' }), TypeError);
   assert.throws(() => ensureUnique('Bad', () => false), TypeError);
-  assert.throws(() => ensureUnique('ok', null), TypeError);
+  assert.throws(() => Reflect.apply(ensureUnique, undefined, ['ok', null]), TypeError);
 });
 
 const INVALID_BUILD_OPTIONS = [
@@ -798,7 +801,7 @@ const INVALID_BUILD_OPTIONS = [
 
 for (const { label, options } of INVALID_BUILD_OPTIONS) {
   test(`buildSlug 参数错误：${label}`, () => {
-    assert.throws(() => buildSlug(options), TypeError);
+    assert.throws(() => Reflect.apply(buildSlug, undefined, [options]), TypeError);
   });
 }
 
@@ -807,7 +810,7 @@ const INVALID_ENSURE_CALLS = [
   { label: 'base 为空串', call: () => ensureUnique('', () => false) },
   { label: 'base 非字符串', call: () => ensureUnique(42 as number & string, () => false) },
   { label: 'base 超过 56 字符', call: () => ensureUnique('a'.repeat(57), () => false) },
-  { label: 'exists 为 null', call: () => ensureUnique('ok', null) },
+  { label: 'exists 为 null', call: () => Reflect.apply(ensureUnique, undefined, ['ok', null]) },
   {
     label: 'exists 为字符串',
     call: () => ensureUnique('ok', 'nope' as string & (() => boolean)),
@@ -819,7 +822,10 @@ const INVALID_ENSURE_CALLS = [
     label: 'maxLength 非数字',
     call: () => ensureUnique('ok', () => false, { maxLength: '49' as string & number }),
   },
-  { label: 'options 为 null', call: () => ensureUnique('ok', () => false, null) },
+  {
+    label: 'options 为 null',
+    call: () => Reflect.apply(ensureUnique, undefined, ['ok', () => false, null]),
+  },
 ];
 
 for (const { label, call } of INVALID_ENSURE_CALLS) {

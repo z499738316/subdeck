@@ -171,7 +171,7 @@ export function sessionCookie(response: {
   payload?: string;
   headers?: Record<string, string | string[] | undefined> | null;
 }): string {
-  const raw = response.headers['set-cookie'];
+  const raw = response.headers?.['set-cookie'];
   const value = Array.isArray(raw) ? raw[0] : raw;
   return String(value || '').split(';')[0];
 }
@@ -183,7 +183,9 @@ export async function setupAdmin(
     password = 'admin-pass-123',
   }: { username?: string; password?: string } = {},
 ): Promise<{ cookie: string; username: string; password: string }> {
-  const res = await app.inject({
+  const inject = app.inject?.bind(app);
+  if (!inject) throw new Error('setupAdmin 需要 app.inject');
+  const res = await inject({
     method: 'POST',
     url: '/api/v1/auth/setup',
     headers: { 'content-type': 'application/json' },
@@ -302,6 +304,7 @@ export function seedAiAggregate(
 ): number {
   const now = new Date().toISOString();
   const config = { mode, targets, ...(budget ? { budget } : {}) };
+  if (slug === undefined) throw new Error('seedAiAggregate 需要 slug');
   const result = db
     .prepare(
       `INSERT INTO aggregates
@@ -360,10 +363,10 @@ export async function createB5aApp(options: CreateB5aOptions = {}): Promise<B5aC
 
 export async function closeB5a(context: CloseableB5a): Promise<void> {
   try {
-    await context?.app?.close();
+    await context?.app?.close?.();
   } finally {
     try {
-      context?.db?.close();
+      context?.db?.close?.();
     } finally {
       if (context?.dir) fs.rmSync(context.dir, { recursive: true, force: true });
     }

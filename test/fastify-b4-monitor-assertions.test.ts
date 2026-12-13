@@ -31,6 +31,13 @@ type AppContext = Omit<B4Context, 'request' | 'app'> & {
   app: InjectedApp;
 };
 
+// 批次 10j：单行查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(context: AppContext, sql: string, ...params: Array<string | number>) {
+  const row = context.db.prepare(sql).get(...params);
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
+}
+
 async function start(t: TestContext): Promise<AppContext> {
   const ctx = (await createB4App()) as AppContext;
   t.after(() => closeB4(ctx));
@@ -96,7 +103,7 @@ test('编辑断言：合法值保存并回显，变更不影响历史心跳', as
   assert.equal(updated.statusCode, 200, updated.payload);
   assert.equal(json(updated).data.assertionCount, 1);
   assert.equal(
-    Number(ctx.db.prepare('SELECT COUNT(*) AS n FROM service_heartbeats').get().n),
+    Number(requireRow(ctx, 'SELECT COUNT(*) AS n FROM service_heartbeats').n),
     1,
     '断言变更不清空历史心跳',
   );
@@ -126,7 +133,7 @@ test('非法断言 422 且字段路径可见、不写库', async (t) => {
     );
     assert.equal(JSON.stringify(errorOf(res)).includes('__proto__'), false);
   }
-  assert.equal(Number(ctx.db.prepare('SELECT COUNT(*) AS n FROM service_monitors').get().n), 0);
+  assert.equal(Number(requireRow(ctx, 'SELECT COUNT(*) AS n FROM service_monitors').n), 0);
 });
 
 test('HEAD 配置正文断言 422；HEAD 头/时间允许', async (t) => {
@@ -293,9 +300,11 @@ test('超时变更重校验存量响应时间阈值：不合法 422 不写库，
     ),
     bad.payload,
   );
-  const row = ctx.db
-    .prepare('SELECT timeout_seconds, assertions_json FROM service_monitors WHERE id = ?')
-    .get(id);
+  const row = requireRow(
+    ctx,
+    'SELECT timeout_seconds, assertions_json FROM service_monitors WHERE id = ?',
+    id,
+  );
   assert.equal(Number(row.timeout_seconds), 10);
   assert.equal(JSON.parse(row.assertions_json as string).maxResponseMs, 5000);
 

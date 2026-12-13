@@ -14,6 +14,7 @@ import {
   seedAiResource,
   seedUpstreamKey,
 } from './helpers/b5a-app.ts';
+import type { RuntimeServices } from '../src/composition/runtime-services.js';
 
 type CreateB5aAppSeam = (options?: B5aOptions) => Promise<Context>;
 type B5aContext = Awaited<ReturnType<typeof createB5aApp>>;
@@ -100,10 +101,74 @@ function sendJson(res: ServerResponse, status: number, body: unknown, headers = 
   res.end(payload);
 }
 
+// 批次 10j：app.services 在多入口 seam 交集下退化为 never，边界收窄到组合根 RuntimeServices。
+function requireServices(context: Context): RuntimeServices {
+  assert.ok(context.app.services, 'services 未装配');
+  return context.app.services as RuntimeServices;
+}
+
+// 批次 10j：单行查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(db: B5aContext['db'], sql: string, ...params: Array<string | number>) {
+  const row = db.prepare(sql).get(...params);
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
+}
+
+// 批次 10j：chat 夹具播种抽成 helper（行为不变，控制 setup 函数体长度）。
+function seedChatWorld(
+  { db, key }: B5aSeedEnv,
+  keyCount: number,
+  targets: TargetSeed[] | null,
+  port: number,
+) {
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const r1 = seedAiResource(db, {
+    slug: 'chat-res-1',
+    name: '资源一',
+    model: 'up-one',
+    mappings: ['model-one'],
+    protocol: 'openai',
+    endpoints: [
+      { name: 'chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+      { name: 'responses', type: 'openai-response', path: '/v1/responses', method: 'POST' },
+      {
+        name: 'compact',
+        type: 'openai-response-compact',
+        path: '/v1/responses/compact',
+        method: 'POST',
+      },
+    ],
+    baseUrl,
+  } as SeedResourceOptions);
+  for (let index = 0; index < keyCount; index += 1) {
+    assert.ok(key, 'secret.key 未生成');
+    seedUpstreamKey(db, key, r1, { key: `sk-${index}`, name: `k${index}`, sort: index });
+  }
+  const r2 = seedAiResource(db, {
+    slug: 'chat-res-2',
+    name: '资源二',
+    model: 'up-two',
+    mappings: ['model-two'],
+    protocol: 'openai',
+    baseUrl,
+  } as SeedResourceOptions);
+  assert.ok(key, 'secret.key 未生成');
+  seedUpstreamKey(db, key, r2, { key: 'sk-two', name: 'k-two' });
+  seedAiAggregate(db, {
+    slug: 'chat-agg',
+    token: 'chat-token',
+    targets: targets || [
+      { resourceId: r1, model: 'up-one', type: 'chat', priority: 10, weight: 10 },
+      { resourceId: r2, model: 'up-two', type: 'chat', priority: 10, weight: 10 },
+    ],
+  } as SeedAggregateOptions);
+}
+
 async function setup(
   t: TestContext,
   { handler, fetchImpl, keyCount = 1, now = () => Date.now(), targets = null }: SetupOptions,
 ) {
+  assert.ok(handler, '缺少上游 handler');
   const upstream = await startUpstream(handler);
   const loopback = createLoopbackFetch((url, init) =>
     fetchImpl ? fetchImpl(url, init) : globalThis.fetch(url, init),
@@ -111,46 +176,7 @@ async function setup(
   const context = await (createB5aApp as CreateB5aAppSeam)({
     fetchImpl: loopback.fetchImpl,
     b5aClock: now,
-    seed: ({ db, key }) => {
-      const r1 = seedAiResource(db, {
-        slug: 'chat-res-1',
-        name: '资源一',
-        model: 'up-one',
-        mappings: ['model-one'],
-        protocol: 'openai',
-        endpoints: [
-          { name: 'chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' },
-          { name: 'responses', type: 'openai-response', path: '/v1/responses', method: 'POST' },
-          {
-            name: 'compact',
-            type: 'openai-response-compact',
-            path: '/v1/responses/compact',
-            method: 'POST',
-          },
-        ],
-        baseUrl: `http://127.0.0.1:${upstream.port}`,
-      } as SeedResourceOptions);
-      for (let index = 0; index < keyCount; index += 1) {
-        seedUpstreamKey(db, key, r1, { key: `sk-${index}`, name: `k${index}`, sort: index });
-      }
-      const r2 = seedAiResource(db, {
-        slug: 'chat-res-2',
-        name: '资源二',
-        model: 'up-two',
-        mappings: ['model-two'],
-        protocol: 'openai',
-        baseUrl: `http://127.0.0.1:${upstream.port}`,
-      } as SeedResourceOptions);
-      seedUpstreamKey(db, key, r2, { key: 'sk-two', name: 'k-two' });
-      seedAiAggregate(db, {
-        slug: 'chat-agg',
-        token: 'chat-token',
-        targets: targets || [
-          { resourceId: r1, model: 'up-one', type: 'chat', priority: 10, weight: 10 },
-          { resourceId: r2, model: 'up-two', type: 'chat', priority: 10, weight: 10 },
-        ],
-      } as SeedAggregateOptions);
-    },
+    seed: (env) => seedChatWorld(env, keyCount, targets, upstream.port),
   });
   t.after(async () => {
     upstream.server.closeAllConnections?.();
@@ -244,6 +270,7 @@ test('B5a-AC-03：候选故障转移与候选序号', async (t) => {
   assert.equal(response.statusCode, 200, response.payload);
   assert.equal(JSON.parse(response.payload).choices[0].message.content, 'second');
   const row = accessLogRows(env.context.db, { slug: 'chat-agg' }).at(-1);
+  assert.ok(row, '缺少访问日志');
   const detail = JSON.parse(row.detail);
   assert.equal(detail.candidate_index, 2);
   assert.equal(detail.upstream_attempts, 2);
@@ -315,12 +342,14 @@ test('B5a-AC-03：同候选多密钥轮换，401 冷却 300s、成功清冷却',
     .prepare(
       'SELECT name, cooldown_until, failure_count FROM ai_upstream_keys WHERE resource_id = ? ORDER BY sort',
     )
-    .all(env.context.db.prepare("SELECT id FROM resources WHERE slug='chat-res-1'").get().id);
+    .all(requireRow(env.context.db, "SELECT id FROM resources WHERE slug='chat-res-1'").id);
   assert.ok(keyRows[0].cooldown_until);
   assert.ok(Date.parse(keyRows[0].cooldown_until as string) >= now + 300_000 - 1000);
   assert.equal(keyRows[0].failure_count, 1);
   assert.equal(keyRows[1].cooldown_until, null);
-  const detail = JSON.parse(accessLogRows(env.context.db, { slug: 'chat-agg' }).at(-1).detail);
+  const lastLog = accessLogRows(env.context.db, { slug: 'chat-agg' }).at(-1);
+  assert.ok(lastLog, '缺少访问日志');
+  const detail = JSON.parse(lastLog.detail);
   assert.equal(detail.upstream_key_id > 0, true);
   now += 1;
   const again = await makeRequest();
@@ -376,7 +405,7 @@ test('B5a-AC-03：chat SSE 首帧后断开记 499 且不写用量计数', async 
   }
   assert.ok(aborted, '应记录 499');
   assert.equal(
-    Number(env.context.db.prepare('SELECT COUNT(*) AS n FROM ai_usage_counters').get().n),
+    Number(requireRow(env.context.db, 'SELECT COUNT(*) AS n FROM ai_usage_counters').n),
     0,
     '断开不得写 ai_usage_counters',
   );
@@ -402,7 +431,7 @@ test('B5a-AC-03：目标冷却使用注入 clock（fake clock 下冷却目标跳
   });
   const action = (index: number) => ({
     resourceId: Number(
-      env.context.db.prepare('SELECT id FROM resources WHERE slug = ?').get(`chat-res-${index}`).id,
+      requireRow(env.context.db, 'SELECT id FROM resources WHERE slug = ?', `chat-res-${index}`).id,
     ),
   });
   const targets = [
@@ -450,10 +479,12 @@ test('B5a-AC-03：常规模式权重抽样使用每实例随机源', async (t) =
     },
   });
   const id = (slug: string) =>
-    Number(env.context.db.prepare('SELECT id FROM resources WHERE slug = ?').get(slug).id);
-  const r2 = env.context.db
-    .prepare('SELECT ai_models FROM resources WHERE slug = ?')
-    .get('chat-res-2');
+    Number(requireRow(env.context.db, 'SELECT id FROM resources WHERE slug = ?', slug).id);
+  const r2 = requireRow(
+    env.context.db,
+    'SELECT ai_models FROM resources WHERE slug = ?',
+    'chat-res-2',
+  );
   const models = JSON.parse(r2.ai_models as string);
   models[0].mappings = ['model-one'];
   env.context.db
@@ -469,7 +500,7 @@ test('B5a-AC-03：常规模式权重抽样使用每实例随机源', async (t) =
 
   const { setAiGatewayRandomSource } = await import('../src/modules/ai-gateway/state.js');
   setAiGatewayRandomSource(() => 0); // 旧全局随机源先选第一个候选
-  env.context.app.services.b5a.runtime.state.setRandomSource(() => 0.99); // 每实例随机源选最后一个
+  requireServices(env.context).b5a.runtime.state.setRandomSource(() => 0.99); // 每实例随机源选最后一个
   try {
     const response = await env.context.app.inject({
       method: 'POST',
@@ -511,5 +542,6 @@ test('B5a-AC-03：chat SSE 结束 data: [DONE]，非 POST 405', async (t) => {
   assert.equal(response.headers['content-type'], 'text/event-stream; charset=utf-8');
   assert.match(response.text, /data: \[DONE\]/);
   const log = accessLogRows(env.context.db, { slug: 'chat-agg' }).at(-1);
+  assert.ok(log, '缺少访问日志');
   assert.equal(log.is_stream, 1);
 });

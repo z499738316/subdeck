@@ -11,6 +11,7 @@ import type { TestContext } from 'node:test';
 import { runMonitorCycle } from '../src/modules/b6a/tasks-monitor.js';
 import { runCertNoticeCycle } from '../src/modules/b6a/cert-notices.js';
 import { closeB4, createB4App, json } from './helpers/b4-app.ts';
+import type { NotifyPayload } from '../src/modules/b6a/monitor-notify.js';
 import type { SqlValue } from '../src/types/db.js';
 
 const TARGET = 'http://192.0.2.7:8080/';
@@ -40,11 +41,11 @@ type FakeCallback = (response: FakeResponse) => void;
 type HttpRequest = (options: unknown, callback: FakeCallback) => FakeRequest;
 type NotifyOutcome = { delivered?: boolean; matched?: number; queued?: number };
 type CapturedPayload = {
-  eventType?: string;
-  eventKey?: string;
-  objectName?: string;
-  title?: string;
-  message?: string;
+  eventType: string;
+  eventKey: string;
+  objectName: string;
+  title: string;
+  message: string;
   minIntervalMinutes?: number;
   onSettled?: ((outcome: NotifyOutcome) => void) | null;
 };
@@ -72,17 +73,37 @@ function fakeHttp(status: number = 200): HttpRequest {
   };
 }
 
+function servicesSeamOf(ctx: AppContext): MonitorCycleContext['services'] {
+  const store = ctx.app.services?.b4.monitors.store;
+  if (!store) return undefined;
+  return {
+    b4: {
+      monitors: {
+        // 边界：B4 store 的行类型与 B6a seam 的行视图形参不同，运行期同一行对象。
+        store: {
+          decryptMonitorTarget: (row) =>
+            store.decryptMonitorTarget(row as Parameters<typeof store.decryptMonitorTarget>[0]),
+        },
+      },
+    },
+  };
+}
+
 function makeCycle(ctx: AppContext, clockRef: { value: number }, payloads: CapturedPayload[]) {
   const statusRef = { value: 200 };
-  const dispatch = ((payload: CapturedPayload) => {
-    payloads.push(payload);
+  const dispatch = (payload: NotifyPayload) => {
+    // 边界：派发 seam 的负载由生产侧构造；测试记录视图在这里收窄。
+    payloads.push(payload as CapturedPayload);
     payload.onSettled?.({ delivered: true, matched: 1, queued: 1 });
     return { queued: 1, matched: 1 };
-  }) as MonitorCycleContext['dispatch'];
+  };
   return {
     ctx: {
       db: ctx.db,
-      services: ctx.app.services as MonitorCycleContext['services'],
+      // 直接调用 runMonitorCycle 不经调度器；补齐调度上下文占位字段。
+      stopped: new Set<string>(),
+      timers: new Map<string, NodeJS.Timeout>(),
+      services: servicesSeamOf(ctx),
       dispatch,
       clock: () => clockRef.value,
       monitorProbeDeps: {
@@ -146,13 +167,13 @@ test('维护中离线不通知；结束后仍离线补发一次并注明维护�
   assert.equal(
     Number(
       ctx.db.prepare('SELECT pending_down FROM monitor_maintenance_notify_state').get()
-        .pending_down,
+        ?.pending_down,
     ),
     1,
   );
   assert.equal(
     ctx.db.prepare('SELECT last_notified_status FROM service_monitors WHERE id = 1').get()
-      .last_notified_status,
+      ?.last_notified_status,
     '',
   );
   const [window] = ctx.db.prepare('SELECT id FROM monitor_maintenance_windows').all();
@@ -182,14 +203,14 @@ test('维护中恢复静默置正常；结束后不补发恢复', async (t) => {
   const row = ctx.db
     .prepare('SELECT last_notified_status FROM service_monitors WHERE id = 1')
     .get();
-  assert.equal(row.last_notified_status, 'up', '静默置为正常');
+  assert.equal(row?.last_notified_status, 'up', '静默置为正常');
   const [window] = ctx.db.prepare('SELECT id FROM monitor_maintenance_windows').all();
   endWindow(ctx, window.id);
   harness.advance();
   await runMonitorCycle(harness.ctx);
   assert.equal(payloads.length, 0, '维护结束后不补发恢复');
   assert.equal(
-    Number(ctx.db.prepare('SELECT COUNT(*) AS n FROM monitor_maintenance_notify_state').get().n),
+    Number(ctx.db.prepare('SELECT COUNT(*) AS n FROM monitor_maintenance_notify_state').get()?.n),
     0,
   );
 });
@@ -249,8 +270,9 @@ test('维护中证书提醒抑制，结束后下一轮补发', async (t) => {
   await createMonitor(ctx);
   const expiresAt = new Date(Date.now() + 5 * 86_400_000).toISOString();
   ctx.db.prepare('UPDATE service_monitors SET cert_expires_at = ? WHERE id = 1').run(expiresAt);
-  const dispatch = (payload: CapturedPayload) => {
-    payloads.push(payload);
+  const dispatch = (payload: NotifyPayload) => {
+    // 边界：派发 seam 的负载由生产侧构造；测试记录视图在这里收窄。
+    payloads.push(payload as CapturedPayload);
     payload.onSettled?.({ delivered: true, matched: 1, queued: 1 });
     return { queued: 1, matched: 1 };
   };
@@ -258,7 +280,7 @@ test('维护中证书提醒抑制，结束后下一轮补发', async (t) => {
   const during = runCertNoticeCycle({ db: ctx.db, dispatch, nowMs: Date.now() });
   assert.equal(during.dispatched, 0);
   assert.equal(
-    Number(ctx.db.prepare('SELECT COUNT(*) AS n FROM service_cert_notice_state').get().n),
+    Number(ctx.db.prepare('SELECT COUNT(*) AS n FROM service_cert_notice_state').get()?.n),
     0,
     '维护中不写 sent_at/last_attempt_at',
   );
@@ -291,5 +313,5 @@ test('维护范围：指定服务/分组只抑制覆盖对象，全部只覆盖�
   const covered = ctx.db
     .prepare('SELECT pending_down FROM monitor_maintenance_notify_state WHERE monitor_id = 1')
     .get();
-  assert.equal(Number(covered.pending_down), 1);
+  assert.equal(Number(covered?.pending_down), 1);
 });

@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Database } from 'node:sqlite';
+import type { SQLInputValue } from 'node:sqlite';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { initDb } from '../src/platform/db.js';
@@ -39,6 +40,14 @@ function insertAt(db: ReturnType<typeof initDb>['db'], createdAt: string, index 
 }
 
 const NOW = Date.parse('2026-12-08T12:00:00.000Z');
+
+type PreparedStatement = ReturnType<Database['prepare']>;
+
+function countRows(statement: PreparedStatement, ...params: SQLInputValue[]): number {
+  const row = statement.get(...params);
+  assert.ok(row && typeof row === 'object' && 'n' in row);
+  return Number(row.n);
+}
 
 test('保留 1 小时边界：早于阈值删除、恰等于阈值保留', (t) => {
   const { db, store } = makeStore(t);
@@ -79,7 +88,7 @@ test('保留 72 小时边界与修改保留期后下一轮生效', (t) => {
     >[0]),
     1,
   );
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ai_request_samples').get().n, 1);
+  assert.equal(countRows(db.prepare('SELECT COUNT(*) AS n FROM ai_request_samples')), 1);
 });
 
 test('总量 20,100：最旧优先删除到 20,000', (t) => {
@@ -96,14 +105,16 @@ test('总量 20,100：最旧优先删除到 20,000', (t) => {
     maxTotal: 20_000,
   } as Parameters<typeof runSamplingRetention>[0]);
   assert.equal(deleted, 100);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ai_request_samples').get().n, 20_000);
-  const oldest = db
-    .prepare("SELECT COUNT(*) AS n FROM ai_request_samples WHERE request_id = 'req-0-' || ?")
-    .get(new Date(NOW - 20_100 * 1000).toISOString()).n;
+  assert.equal(countRows(db.prepare('SELECT COUNT(*) AS n FROM ai_request_samples')), 20_000);
+  const oldest = countRows(
+    db.prepare("SELECT COUNT(*) AS n FROM ai_request_samples WHERE request_id = 'req-0-' || ?"),
+    new Date(NOW - 20_100 * 1000).toISOString(),
+  );
   assert.equal(Number(oldest), 0, '最旧样本已删除');
-  const newest = db
-    .prepare('SELECT COUNT(*) AS n FROM ai_request_samples WHERE request_id = ?')
-    .get(`req-20099-${new Date(NOW - 1000).toISOString()}`).n;
+  const newest = countRows(
+    db.prepare('SELECT COUNT(*) AS n FROM ai_request_samples WHERE request_id = ?'),
+    `req-20099-${new Date(NOW - 1000).toISOString()}`,
+  );
   assert.equal(Number(newest), 1, '最新样本保留');
 });
 
@@ -152,14 +163,17 @@ test('写入路径自保：已满 20,000 时插入新样本会删最旧一条', 
     { maxPerHour: 1000, maxTotal: 20_000, now: NOW },
   );
   assert.equal(result.inserted, true);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ai_request_samples').get().n, 20_000);
+  assert.equal(countRows(db.prepare('SELECT COUNT(*) AS n FROM ai_request_samples')), 20_000);
   assert.equal(
-    db.prepare("SELECT COUNT(*) AS n FROM ai_request_samples WHERE request_id = 'newest'").get().n,
+    countRows(
+      db.prepare("SELECT COUNT(*) AS n FROM ai_request_samples WHERE request_id = 'newest'"),
+    ),
     1,
   );
   assert.equal(
-    db.prepare("SELECT COUNT(*) AS n FROM ai_request_samples WHERE request_id LIKE 'req-0-%'").get()
-      .n,
+    countRows(
+      db.prepare("SELECT COUNT(*) AS n FROM ai_request_samples WHERE request_id LIKE 'req-0-%'"),
+    ),
     0,
   );
 });
@@ -229,7 +243,7 @@ test('S-03 清理锁等待：短 busy_timeout 快速放弃，释放锁后下一�
     2,
     '锁释放后下一轮继续清理',
   );
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ai_request_samples').get().n, 0);
+  assert.equal(countRows(db.prepare('SELECT COUNT(*) AS n FROM ai_request_samples')), 0);
 });
 
 test('清空只删采样表', (t) => {
@@ -244,8 +258,8 @@ test('清空只删采样表', (t) => {
              '/v1/chat/completions', 200, 1, 1, '127.0.0.1', 'UA', '{}', 'm', 'm', 1, 1, 0, 1, 'r')`,
   ).run(new Date(NOW).toISOString());
   assert.equal(store.clear(), 1);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ai_request_samples').get().n, 0);
-  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM access_logs').get().n, 1);
+  assert.equal(countRows(db.prepare('SELECT COUNT(*) AS n FROM ai_request_samples')), 0);
+  assert.equal(countRows(db.prepare('SELECT COUNT(*) AS n FROM access_logs')), 1);
 });
 
 test('小时上限由 DB 派生：重建实例（模拟重启）后同一小时不突破', (t) => {

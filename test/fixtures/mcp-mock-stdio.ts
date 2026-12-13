@@ -72,7 +72,7 @@ function handle(message: JsonRpcMessage): void {
   write({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } });
 }
 
-function writeInitialize(id: string | number | null): void {
+function writeInitialize(id: string | number | null | undefined): void {
   write({
     jsonrpc: '2.0',
     id,
@@ -84,11 +84,11 @@ function writeInitialize(id: string | number | null): void {
   });
 }
 
-function writeToolsList(id: string | number | null): void {
+function writeToolsList(id: string | number | null | undefined): void {
   write({ jsonrpc: '2.0', id, result: { tools: TOOLS } });
 }
 
-function handleToolCall(id: string | number | null, params?: JsonRpcParams): void {
+function handleToolCall(id: string | number | null | undefined, params?: JsonRpcParams): void {
   const name = params?.name;
   const args: Record<string, unknown> = params?.arguments || {};
   if (name === 'slow') return; // 永不返回

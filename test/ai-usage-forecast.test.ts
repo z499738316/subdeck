@@ -148,11 +148,15 @@ test('HTTP：用量响应附加 prediction，且 GET 不写计数/审计/设置'
     periodKey: budgetPeriodRange('day', NOON).key,
     values: { tokensIn: 600, tokensOut: 0 },
   });
-  const snapshot = () => ({
-    counters: ctx.db.prepare('SELECT * FROM ai_usage_counters').all(),
-    audits: ctx.db.prepare('SELECT COUNT(*) AS n FROM audit_logs').get().n,
-    settings: ctx.db.prepare('SELECT * FROM settings ORDER BY key').all(),
-  });
+  const snapshot = () => {
+    const auditRow = ctx.db.prepare('SELECT COUNT(*) AS n FROM audit_logs').get();
+    assert.ok(auditRow);
+    return {
+      counters: ctx.db.prepare('SELECT * FROM ai_usage_counters').all(),
+      audits: auditRow.n,
+      settings: ctx.db.prepare('SELECT * FROM settings ORDER BY key').all(),
+    };
+  };
   const before = snapshot();
   const res = await ctx.request('GET', '/api/v1/ai/usage?scope=aggregate&period=day');
   assert.equal(res.statusCode, 200, res.payload);

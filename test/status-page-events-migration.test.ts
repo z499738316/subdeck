@@ -20,6 +20,13 @@ function tempDir(t: TestContext) {
   return dir;
 }
 
+// 批次 10j：单行查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(db: Database, sql: string) {
+  const row = db.prepare(sql).get();
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
+}
+
 function tableNames(db: Database) {
   return db
     .prepare(
@@ -74,10 +81,12 @@ test('空库应用迁移：新增表/列/索引，旧列默认空', (t) => {
   assert.ok(names.includes('assertions_json'));
   assert.ok(names.includes('last_failure_reason'));
   const assertions = columnsOf.find((column) => column.name === 'assertions_json');
+  assert.ok(assertions, '缺少 assertions_json 列');
   assert.equal(assertions.dflt_value, "'{}'");
   const reason = columnsOf.find((column) => column.name === 'last_failure_reason');
+  assert.ok(reason, '缺少 last_failure_reason 列');
   assert.equal(reason.dflt_value, "''");
-  assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+  assert.equal(requireRow(db, 'PRAGMA integrity_check').integrity_check, 'ok');
   const fk = db.prepare('PRAGMA foreign_key_check').all();
   assert.deepEqual(fk, []);
 });
@@ -90,5 +99,5 @@ test('幂等：二次初始化应用 0 个迁移，表数不变', (t) => {
   const second = initDb({ dataDir: dir });
   t.after(() => second.db.close());
   assert.equal(tableNames(second.db).length, before);
-  assert.equal(Number(second.db.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get().n), 7);
+  assert.equal(Number(requireRow(second.db, 'SELECT COUNT(*) AS n FROM schema_migrations').n), 7);
 });

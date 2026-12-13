@@ -143,6 +143,8 @@ test('normalizeHostSeries：网络累计值转为 B/s 派生序列', () => {
   const transmit = series.find(
     (item) => item.metric === 'subdeck_host_network_transmit_bytes_per_second',
   );
+  assert.ok(receive);
+  assert.ok(transmit);
   assert.deepEqual(receive.points, [[60, 100]]);
   assert.deepEqual(transmit.points, [[60, 2000 / 60]]);
   assert.ok(!series.some((item) => item.metric === HOST_METRICS.networkReceiveTotal));

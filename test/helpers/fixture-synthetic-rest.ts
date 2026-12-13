@@ -4,12 +4,12 @@ import { encryptWithKey } from '../../tools/fixture/crypto.ts';
 import { insert } from './fixture-synthetic-insert.ts';
 
 interface SyntheticTokens {
-  hiddenToken?: string;
-  resourceSlug?: string;
-  subscription?: string;
-  runId?: string;
-  tvRunId?: string;
-  targetHash?: string;
+  hiddenToken: string;
+  resourceSlug: string;
+  subscription: string;
+  runId: string;
+  tvRunId: string;
+  targetHash: string;
 }
 
 interface McpKeyValue {

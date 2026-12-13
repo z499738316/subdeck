@@ -79,9 +79,10 @@ export async function deleteAggregateQuietly(instance: CacheInstance, id: number
   if (!id) return;
   try {
     const detail = await instance.request(`/api/v1/aggregates/${id}`);
+    const etag = detail.headers.etag;
     await instance.request(`/api/v1/aggregates/${id}`, {
       method: 'DELETE',
-      headers: { 'if-match': detail.headers.etag },
+      headers: etag === undefined ? {} : { 'if-match': etag },
     });
   } catch {
     /* 清理失败不改变断言结论 */

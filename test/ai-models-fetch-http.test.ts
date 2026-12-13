@@ -42,9 +42,11 @@ function freePort() {
 }
 
 async function waitForServer(timeoutMs = 30_000) {
+  const running = child;
+  assert.ok(running);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) throw new Error(`临时服务提前退出：\n${serverLog}`);
+    if (running.exitCode !== null) throw new Error(`临时服务提前退出：\n${serverLog}`);
     try {
       const response = await fetch(`${base}/api/v1/auth/me`);
       if (response.ok) return;
@@ -140,9 +142,10 @@ function aiBase(overrides: Record<string, unknown> = {}) {
 }
 
 test.before(async () => {
-  mock = http.createServer(mockHandler);
-  await new Promise<void>((resolve) => mock.listen(0, '127.0.0.1', resolve));
-  mockPort = (mock.address() as { port: number }).port;
+  const mockServer = http.createServer(mockHandler);
+  mock = mockServer;
+  await new Promise<void>((resolve) => mockServer.listen(0, '127.0.0.1', resolve));
+  mockPort = (mockServer.address() as { port: number }).port;
   const port = await freePort();
   child = spawn(process.execPath, ['dist/server.js'], {
     cwd: root,
@@ -154,6 +157,8 @@ test.before(async () => {
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
+  assert.ok(child.stdout);
+  assert.ok(child.stderr);
   child.stdout.on('data', (chunk) => (serverLog += chunk));
   child.stderr.on('data', (chunk) => (serverLog += chunk));
   base = `http://127.0.0.1:${port}`;
@@ -168,11 +173,13 @@ test.before(async () => {
 });
 
 test.after(async () => {
-  if (child) {
-    child.kill('SIGTERM');
-    await new Promise((resolve) => child.once('exit', resolve));
+  const running = child;
+  if (running) {
+    running.kill('SIGTERM');
+    await new Promise((resolve) => running.once('exit', resolve));
   }
-  if (mock) await new Promise((resolve) => mock.close(resolve));
+  const mockServer = mock;
+  if (mockServer) await new Promise((resolve) => mockServer.close(resolve));
   fs.rmSync(dataDir, { recursive: true, force: true });
 });
 
@@ -196,6 +203,7 @@ test('auth=none：GET /v1/models，去重/trim，空 ID 忽略；不写资源/�
   const db = new Database(path.join(dataDir, 'subdeck.db'));
   const counters = db.prepare('SELECT COUNT(*) AS count FROM ai_usage_counters').get();
   db.close();
+  assert.ok(counters);
   assert.equal(Number(counters.count), 0, 'FetchModels 不写用量');
 });
 

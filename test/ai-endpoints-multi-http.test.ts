@@ -38,10 +38,12 @@ function freePort() {
 }
 
 async function waitForServer(timeoutMs = 30_000) {
+  const running = child;
+  assert.ok(running);
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      throw new Error(`临时服务提前退出（${child.exitCode}）：\n${serverLog}`);
+    if (running.exitCode !== null) {
+      throw new Error(`临时服务提前退出（${running.exitCode}）：\n${serverLog}`);
     }
     try {
       const response = await fetch(`${base}/api/v1/auth/me`);
@@ -125,10 +127,13 @@ test.before(async () => {
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
   });
-  child.stdout.on('data', (chunk) => {
+  const running = child;
+  assert.ok(running.stdout);
+  assert.ok(running.stderr);
+  running.stdout.on('data', (chunk) => {
     serverLog += chunk;
   });
-  child.stderr.on('data', (chunk) => {
+  running.stderr.on('data', (chunk) => {
     serverLog += chunk;
   });
 
@@ -146,11 +151,12 @@ test.before(async () => {
 });
 
 test.after(async () => {
-  if (child) {
-    child.kill('SIGTERM');
+  const running = child;
+  if (running) {
+    running.kill('SIGTERM');
     await new Promise<void>((resolve) => {
       const timer = setTimeout(resolve, 5000);
-      child.once('exit', () => {
+      running.once('exit', () => {
         clearTimeout(timer);
         resolve();
       });
@@ -272,6 +278,7 @@ test('HTTP：单端点对话模型创建与读取不回归', async () => {
   assert.deepEqual(read.json.data.ai.endpoints, endpoints);
 
   const etag = read.response.headers.get('etag');
+  assert.ok(etag);
   const removed = await api(`/api/v1/resources/${id}`, {
     method: 'DELETE',
     headers: { 'if-match': etag },

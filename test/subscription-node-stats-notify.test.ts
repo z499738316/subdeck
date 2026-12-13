@@ -33,7 +33,7 @@ type AggregateValue = {
 };
 type ContextState = {
   now: number;
-  next: { error?: Error; summary?: NodeSummary };
+  next: { error?: Error; summary?: NodeSummary } | null;
   calls: DispatchPayload[];
 };
 type PushOptions = { format?: string; aggregateValue?: AggregateValue; partial?: boolean };
@@ -89,14 +89,31 @@ function createContext(
     db,
     clock: () => state.now,
     isSubscriptionEnabled: () => true,
-    dispatch: (payload: DispatchPayload) => {
-      state.calls.push(payload);
+    dispatch: (payload) => {
+      // 批次 10j：服务端 dispatch 声明为 Record<string, unknown>；按通知载荷契约收窄。
+      if (
+        typeof payload.eventType !== 'string' ||
+        typeof payload.eventKey !== 'string' ||
+        typeof payload.title !== 'string' ||
+        typeof payload.message !== 'string'
+      ) {
+        throw new Error('通知载荷字段缺失');
+      }
+      state.calls.push({
+        eventType: payload.eventType,
+        eventKey: payload.eventKey,
+        title: payload.title,
+        message: payload.message,
+      });
       if (throwOnDispatch) throw new Error('nqs channel down');
       return { matched: queued, queued };
     },
     parse: async () => {
-      if (state.next?.error) throw state.next.error;
-      return state.next.summary;
+      const next = state.next;
+      assert.ok(next, '缺少注入摘要');
+      if (next.error) throw next.error;
+      assert.ok(next.summary, '缺少注入摘要');
+      return next.summary;
     },
     minIntervalMs: 0,
     schedule: (start) => start(),
@@ -124,6 +141,13 @@ function rows(db: Database) {
   return db
     .prepare('SELECT node_count, stats_at FROM subscription_node_stats ORDER BY id ASC')
     .all();
+}
+
+// 批次 10j：单值查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(db: Database, sql: string) {
+  const row = db.prepare(sql).get();
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
 }
 
 for (const [previous, current, expected, label] of [
@@ -170,9 +194,10 @@ test('N-03 开启但无渠道订阅：queued=0 不外发、不占冷却', async 
   assert.equal(ctx.state.calls.length, 1);
   await push(ctx, summary(10));
   assert.equal(ctx.state.calls.length, 2);
-  const notified = ctx.db
-    .prepare('SELECT last_notified_at FROM subscription_node_stats_state WHERE aggregate_id = 1')
-    .get();
+  const notified = requireRow(
+    ctx.db,
+    'SELECT last_notified_at FROM subscription_node_stats_state WHERE aggregate_id = 1',
+  );
   assert.equal(notified.last_notified_at, null);
 });
 
@@ -227,9 +252,10 @@ test('N-09 部分结果不触发骤降，仍记录点', async (t) => {
   await push(ctx, summary(100));
   await push(ctx, summary(20), { partial: true });
   assert.equal(ctx.state.calls.length, 0);
-  const row = ctx.db
-    .prepare('SELECT partial FROM subscription_node_stats ORDER BY id DESC LIMIT 1')
-    .get();
+  const row = requireRow(
+    ctx.db,
+    'SELECT partial FROM subscription_node_stats ORDER BY id DESC LIMIT 1',
+  );
   assert.equal(row.partial, 1);
 });
 
@@ -292,9 +318,10 @@ test('N-14 dispatcher 抛错不影响统计，仍写统计点', async (t) => {
   await push(ctx, summary(20));
   assert.equal(ctx.state.calls.length, 1);
   assert.equal(rows(ctx.db).length, 2);
-  const notified = ctx.db
-    .prepare('SELECT last_notified_at FROM subscription_node_stats_state WHERE aggregate_id = 1')
-    .get();
+  const notified = requireRow(
+    ctx.db,
+    'SELECT last_notified_at FROM subscription_node_stats_state WHERE aggregate_id = 1',
+  );
   assert.equal(notified.last_notified_at, null);
 });
 

@@ -32,6 +32,13 @@ type AppContext = Omit<B4Context, 'request' | 'app'> & {
   request: (method: string, url: string, options?: RequestOptions) => Promise<HttpResult>;
   app: InjectedApp;
 };
+
+// 批次 10j：单行查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(context: AppContext, sql: string, ...params: Array<string | number>) {
+  const row = context.db.prepare(sql).get(...params);
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
+}
 type WindowView = { id: unknown; scopeLabel: string; scopeMonitorIds: unknown[] };
 
 async function start(t: TestContext, options: Record<string, unknown> = {}): Promise<AppContext> {
@@ -147,7 +154,7 @@ test('维护窗口非法值 422 且字段可见', async (t) => {
     );
   }
   assert.equal(
-    Number(ctx.db.prepare('SELECT COUNT(*) AS n FROM monitor_maintenance_windows').get().n),
+    Number(requireRow(ctx, 'SELECT COUNT(*) AS n FROM monitor_maintenance_windows').n),
     0,
   );
 });
@@ -266,7 +273,7 @@ test('公开页：维护横幅/维护中标签/整体状态/删除后恢复异�
     {},
   );
   assert.equal(
-    Number(ctx.db.prepare('SELECT COUNT(*) AS n FROM monitor_maintenance_windows').get().n),
+    Number(requireRow(ctx, 'SELECT COUNT(*) AS n FROM monitor_maintenance_windows').n),
     0,
   );
   // 30 秒渲染缓存：推进注入时钟后重新渲染，维护窗口已删除 → 离线条目恢复"异常"。
@@ -343,7 +350,7 @@ test('指定服务被删除：按当前成员求交，全部删除保留窗口�
   assert.equal(list.length, 1);
   assert.equal(list[0].scopeLabel, '指定服务（不可用）');
   assert.equal(
-    Number(ctx.db.prepare('SELECT COUNT(*) AS n FROM monitor_maintenance_windows').get().n),
+    Number(requireRow(ctx, 'SELECT COUNT(*) AS n FROM monitor_maintenance_windows').n),
     1,
   );
 

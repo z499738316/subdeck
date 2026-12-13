@@ -11,6 +11,7 @@ import {
   seedAiResource,
   seedUpstreamKey,
 } from './helpers/b5a-app.ts';
+import type { RuntimeServices } from '../src/composition/runtime-services.js';
 
 type CreateB5aAppSeam = (options?: B5aOptions) => Promise<Context>;
 type B5aContext = Awaited<ReturnType<typeof createB5aApp>>;
@@ -68,6 +69,21 @@ type VideoRuntime = {
   ) => string;
   verifyVideoId: (token: string, aggregate: unknown) => unknown;
 };
+
+// 批次 10j：模块级夹具在 createB5aApp 装配；访问器给出非空视图（未启动即失败）。
+// 批次 10j：模块级夹具在 createB5aApp 装配；访问器给出非空视图（未启动即失败）。
+// app.services 在多入口 seam 交集下退化为 never，边界收窄到组合根 RuntimeServices。
+function requireServices(context: Context): RuntimeServices {
+  assert.ok(context.app.services, 'services 未装配');
+  return context.app.services as RuntimeServices;
+}
+
+// 批次 10j：单值查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(db: Context['db'], sql: string) {
+  const row = db.prepare(sql).get();
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
+}
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -148,6 +164,7 @@ function reachableFiles() {
   const stack = ENTRY_POINTS.map((rel) => path.join(ROOT, rel));
   while (stack.length) {
     const file = stack.pop();
+    assert.ok(file, '入口栈为空');
     if (seen.has(file)) continue;
     seen.add(file);
     let source;
@@ -188,6 +205,7 @@ test('B5a-AC-09：双实例状态/用量/访问日志隔离', async (t) => {
       slug: 'iso-res',
       baseUrl: 'http://127.0.0.1:1',
     } as SeedResourceOptions);
+    assert.ok(key, 'secret.key 未生成');
     seedUpstreamKey(db, key, resourceId);
     seedAiAggregate(db, {
       slug: 'iso-agg',
@@ -211,14 +229,14 @@ test('B5a-AC-09：双实例状态/用量/访问日志隔离', async (t) => {
     await closeB5a(a);
     await closeB5a(b);
   });
-  assert.notEqual(a.app.services.b5a.runtime.state, b.app.services.b5a.runtime.state);
-  assert.notEqual(a.app.services.b5a.runtime, b.app.services.b5a.runtime);
+  assert.notEqual(requireServices(a).b5a.runtime.state, requireServices(b).b5a.runtime.state);
+  assert.notEqual(requireServices(a).b5a.runtime, requireServices(b).b5a.runtime);
 
-  const release1 = a.app.services.b5a.runtime.state.acquireAsrCapacity(25 * 1024 * 1024);
-  const release2 = a.app.services.b5a.runtime.state.acquireAsrCapacity(25 * 1024 * 1024);
+  const release1 = requireServices(a).b5a.runtime.state.acquireAsrCapacity(25 * 1024 * 1024);
+  const release2 = requireServices(a).b5a.runtime.state.acquireAsrCapacity(25 * 1024 * 1024);
   assert.ok(release1 && release2);
-  assert.equal(a.app.services.b5a.runtime.state.acquireAsrCapacity(), null);
-  assert.ok(b.app.services.b5a.runtime.state.acquireAsrCapacity());
+  assert.equal(requireServices(a).b5a.runtime.state.acquireAsrCapacity(), null);
+  assert.ok(requireServices(b).b5a.runtime.state.acquireAsrCapacity());
   release1();
   release2();
 
@@ -228,13 +246,13 @@ test('B5a-AC-09：双实例状态/用量/访问日志隔离', async (t) => {
     headers: { 'x-api-key': 'iso-token' },
   });
   assert.equal(hello.statusCode, 200);
-  const logsA = a.db.prepare('SELECT COUNT(*) AS n FROM access_logs').get().n;
-  const logsB = b.db.prepare('SELECT COUNT(*) AS n FROM access_logs').get().n;
+  const logsA = requireRow(a.db, 'SELECT COUNT(*) AS n FROM access_logs').n;
+  const logsB = requireRow(b.db, 'SELECT COUNT(*) AS n FROM access_logs').n;
   assert.equal(Number(logsA), 1);
   assert.equal(Number(logsB), 0, 'A 的访问日志不得进入 B');
   assert.equal(
-    Number(a.db.prepare('SELECT COUNT(*) AS n FROM ai_usage_counters').get().n),
-    Number(b.db.prepare('SELECT COUNT(*) AS n FROM ai_usage_counters').get().n),
+    Number(requireRow(a.db, 'SELECT COUNT(*) AS n FROM ai_usage_counters').n),
+    Number(requireRow(b.db, 'SELECT COUNT(*) AS n FROM ai_usage_counters').n),
   );
 });
 
@@ -283,7 +301,7 @@ test('B5a-AC-09：无可用密钥/解密失败固定 503，不 500 泄漏；视�
   assert.match(body.error.message, /不可用/);
   assert.doesNotMatch(chat.payload, /key_cipher|http:\/\/|sk-/);
 
-  const runtime = context.app.services.b5a.runtime as VideoRuntime;
+  const runtime = requireServices(context).b5a.runtime as VideoRuntime;
   assert.throws(
     () => runtime.signVideoId(1, 'up-1'),
     (err: { status?: number; message: string }) =>
@@ -294,8 +312,8 @@ test('B5a-AC-09：无可用密钥/解密失败固定 503，不 500 泄漏；视�
 
 test('B5a-AC-09：注入 fetch 只接受回环，响应/日志 0 命中密钥/上游地址', async (t) => {
   const seen: string[] = [];
-  const handler = async (url: string) => {
-    seen.push(String(url));
+  const handler = async (input: URL | RequestInfo) => {
+    seen.push(String(input));
     return new Response(
       JSON.stringify({
         choices: [{ message: { content: 'pong' }, finish_reason: 'stop' }],
@@ -315,6 +333,7 @@ test('B5a-AC-09：注入 fetch 只接受回环，响应/日志 0 命中密钥/�
         model: 'up-secret-model',
         mappings: ['public-model'],
       } as SeedResourceOptions);
+      assert.ok(key, 'secret.key 未生成');
       seedUpstreamKey(db, key, resourceId, { key: 'sk-super-secret' } as SeedUpstreamKeyOptions);
       seedAiAggregate(db, {
         slug: 'leak-agg',

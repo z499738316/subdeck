@@ -297,6 +297,7 @@ test('HTTP 预算导出：响应头/BOM/CRLF/转义/审计/与 API 一致', asyn
       "SELECT detail FROM audit_logs WHERE action = 'ai_usage.export' ORDER BY id DESC LIMIT 1",
     )
     .get();
+  assert.ok(audit);
   const detail = JSON.parse(audit.detail as string);
   assert.deepEqual(Object.keys(detail).sort(), ['period', 'rows', 'scope', 'section', 'truncated']);
   assert.ok(!(audit.detail as string).includes('聚合'));
@@ -416,10 +417,11 @@ test('限流：每 IP 每分钟 6 次，第 7 次 429 + Retry-After', async (t) 
   const limited = await ctx.request('GET', '/api/v1/ai/usage/export?section=budget');
   assert.equal(limited.statusCode, 429);
   assert.ok(Number(limited.headers['retry-after']) >= 1);
-  const audits = ctx.db
+  const auditsRow = ctx.db
     .prepare("SELECT COUNT(*) AS n FROM audit_logs WHERE action = 'ai_usage.export'")
-    .get().n;
-  assert.equal(Number(audits), 6, '429 不写审计');
+    .get();
+  assert.ok(auditsRow);
+  assert.equal(Number(auditsRow.n), 6, '429 不写审计');
 });
 
 test('路由级 20,000 行截断：X-Export-Rows/Truncated 与完整行', async (t) => {
@@ -444,7 +446,9 @@ test('路由级 20,000 行截断：X-Export-Rows/Truncated 与完整行', async 
   assert.equal(res.headers['x-export-truncated'], 'true');
   const rows = parseCsv(res.payload);
   assert.equal(rows.length, 20_001);
-  assert.equal(rows.at(-1).length, BUDGET_HEADERS.length);
+  const lastRow = rows.at(-1);
+  assert.ok(lastRow);
+  assert.equal(lastRow.length, BUDGET_HEADERS.length);
   const files = fs.readdirSync(ctx.dir).filter((name) => !name.startsWith('subdeck.db'));
   assert.ok(!files.some((name) => name.endsWith('.csv')), '不得写临时 CSV 文件');
 });
@@ -452,11 +456,15 @@ test('路由级 20,000 行截断：X-Export-Rows/Truncated 与完整行', async 
 test('导出 SQL 参数化：注入 payload 422 且无副作用', async (t) => {
   const ctx = await createB3cApp();
   t.after(() => closeB3c(ctx));
-  const before = ctx.db.prepare('SELECT COUNT(*) AS n FROM aggregates').get().n;
+  const beforeRow = ctx.db.prepare('SELECT COUNT(*) AS n FROM aggregates').get();
+  assert.ok(beforeRow);
+  const before = beforeRow.n;
   const url =
     '/api/v1/ai/usage/export?section=channels&range=24h&channel=%27%20OR%201%3D1%20--&model=x';
   const res = await ctx.request('GET', url);
   assert.ok([200, 422].includes(res.statusCode), res.payload);
-  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM aggregates').get().n, before);
+  const afterRow = ctx.db.prepare('SELECT COUNT(*) AS n FROM aggregates').get();
+  assert.ok(afterRow);
+  assert.equal(afterRow.n, before);
   assert.equal(path.basename(ctx.dir).startsWith('subdeck-b3c-'), true);
 });

@@ -39,8 +39,10 @@ function captureHandler(
   },
 ) {
   return (req: IncomingMessage, res: ServerResponse) => {
+    const requestUrl = req.url;
+    assert.ok(requestUrl, '请求 URL 必须存在');
     requests.push({
-      url: req.url,
+      url: requestUrl,
       method: req.method,
       headers: req.headers as Record<string, string>,
     });
@@ -52,7 +54,9 @@ test('HTTP 探测：200/204/500/HEAD 与期望状态码', { skip: !PRIVATE_IP },
   const requests: RequestRecord[] = [];
   await withHttp(
     captureHandler(requests, (req, res) => {
-      const code = Number(new URL(req.url, 'http://localhost').searchParams.get('code') || 200);
+      const code = Number(
+        new URL(req.url ?? '', 'http://localhost').searchParams.get('code') || 200,
+      );
       res.writeHead(code, { 'content-type': 'text/plain' });
       res.end('body');
     }),
@@ -77,7 +81,9 @@ test('HTTP 探测：200/204/500/HEAD 与期望状态码', { skip: !PRIVATE_IP },
         timeoutMs: 3000,
       });
       assert.equal(head.ok, true);
-      assert.equal(requests.at(-1).method, 'HEAD');
+      const headRequest = requests.at(-1);
+      assert.ok(headRequest, '必须收到 HEAD 请求');
+      assert.equal(headRequest.method, 'HEAD');
     },
   );
 });
@@ -93,7 +99,8 @@ test(
         deps: {},
       });
       const entry = requests.at(-1);
-      assert.match(entry.headers['user-agent'], /^Subdeck-Monitor\//);
+      assert.ok(entry, '必须收到请求');
+      assert.match(entry.headers['user-agent'] ?? '', /^Subdeck-Monitor\//);
       assert.equal(entry.headers.accept, '*/*');
       assert.equal(entry.headers.cookie, undefined);
       assert.equal(entry.headers.authorization, undefined);
@@ -106,7 +113,7 @@ test(
 test('HTTP 探测：302→200、5 跳成功、6 跳判 redirect', { skip: !PRIVATE_IP }, async () => {
   await withHttp(
     (req, res) => {
-      const match = /^\/(chain(\d)|one)\/(\d+)$/.exec(req.url);
+      const match = /^\/(chain(\d)|one)\/(\d+)$/.exec(req.url ?? '');
       if (!match) {
         res.writeHead(200);
         res.end('ok');

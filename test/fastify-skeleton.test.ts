@@ -23,7 +23,7 @@ async function withApp(fn: (app: TestApp) => Promise<unknown>) {
   try {
     return await fn(app);
   } finally {
-    await app.close();
+    await app.close?.();
   }
 }
 

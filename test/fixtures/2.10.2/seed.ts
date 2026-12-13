@@ -842,7 +842,9 @@ export function listTables(db: Database): string[] {
 export function tableCounts(db: Database): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const table of listTables(db)) {
-    counts[table] = Number(db.prepare(`SELECT COUNT(*) AS count FROM "${table}"`).get().count);
+    const row = db.prepare(`SELECT COUNT(*) AS count FROM "${table}"`).get();
+    if (row === undefined) throw new Error('COUNT 查询无返回行');
+    counts[table] = Number(row.count);
   }
   return counts;
 }

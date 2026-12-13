@@ -166,7 +166,7 @@ test('非法 token 按字面拒绝，不执行且不留文件', (t: TestContext)
 
 test('非法基地址/版本/探测目标在下载/写入前拒绝', (t: TestContext) => {
   const sandbox = makeSandbox(t);
-  const cases = [
+  const cases: Array<{ env: Record<string, string>; pattern: RegExp; detail?: string }> = [
     { env: { SUBDECK_AGENT_BASE_URL: 'ftp://example.com' }, pattern: /https/ },
     {
       env: { SUBDECK_AGENT_BASE_URL: 'http://example.com' },

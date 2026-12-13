@@ -13,7 +13,7 @@ type StartWorldOptions = { env?: Record<string, string>; providedDataDir?: strin
 type WorldRequestOptions = {
   method?: string;
   body?: unknown;
-  rawBody?: unknown;
+  rawBody?: string | Buffer;
   headers?: Record<string, string>;
   auth?: boolean;
 };
@@ -41,7 +41,7 @@ type World = {
   getLog: () => string;
   dispose: () => Promise<void>;
 };
-type SharedState = { world: World; hostId: number; body: WorldData };
+type SharedState = { world: World; hostId: number; body: WorldData | null };
 
 // 3.0 空库不自动生成 secret.key（B4 口径）：主机创建/凭据加解密需要显式 key。
 const keyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-vm-api-key-'));
@@ -74,12 +74,12 @@ if (!vm) {
 }
 
 const RELAXED = { VM_ENABLED: '1', VM_QUEUE_MAX: '500' };
-const shared: SharedState = { world: null, hostId: 0, body: null };
+let shared: SharedState;
 
 test.before(async () => {
   if (!vm) return;
-  shared.world = await startWorld({ env: { ...RELAXED, VM_URL: vm.url } });
-  const world = shared.world;
+  const world = await startWorld({ env: { ...RELAXED, VM_URL: vm.url } });
+  shared = { world, hostId: 0, body: null };
   const created = await world.request('/api/v1/hosts', {
     method: 'POST',
     body: { name: 'T2VM-API', group: 'G' },
@@ -117,8 +117,11 @@ test.before(async () => {
   await waitForValue(
     async () => {
       const response = await world.request(`/api/v1/hosts/${shared.hostId}/metrics?range=1h`);
-      shared.body = response.body?.data;
-      return response.status === 200 && shared.body?.series.length > 0 ? shared.body : null;
+      const bodyData = response.body?.data;
+      shared.body = bodyData;
+      return response.status === 200 && bodyData !== undefined && bodyData.series.length > 0
+        ? bodyData
+        : null;
     },
     { label: '查询 API 可见' },
   );
@@ -131,6 +134,7 @@ test.after(async () => {
 
 test('AC-04 主机指标：200 结构、序列派生、无标签、延迟秒数默认 10', () => {
   const body = shared.body;
+  assert.ok(body);
   assert.equal(body.enabled, true);
   assert.equal(body.range, '1h');
   assert.equal(body.step, 60);
@@ -153,6 +157,7 @@ test('AC-04 主机指标：200 结构、序列派生、无标签、延迟秒数�
   const rate = body.series.find(
     (item) => item.metric === 'subdeck_host_network_receive_bytes_per_second',
   );
+  assert.ok(rate);
   assert.ok(
     rate.points.some(([, value]) => value > 0 && value < 1000),
     `网络速率应为正 B/s 且无异常尖峰：${JSON.stringify(rate.points)}`,

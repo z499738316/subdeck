@@ -146,12 +146,11 @@ test('并发两个 runner：只有一个真正应用，无重复/半套', async 
   ).length;
   assert.equal(appliedCount, 1);
   assert.equal(appliedVersions(path.join(dataDir, 'subdeck.db')).length, 1);
-  assert.equal(
-    withDb(path.join(dataDir, 'subdeck.db'), (db) =>
-      db.prepare('SELECT COUNT(*) AS count FROM probe_one').get(),
-    ).count,
-    1,
+  const probeRow = withDb(path.join(dataDir, 'subdeck.db'), (db) =>
+    db.prepare('SELECT COUNT(*) AS count FROM probe_one').get(),
   );
+  if (probeRow === undefined) throw new Error('probe_one 统计缺失');
+  assert.equal(probeRow.count, 1);
 });
 
 test('busy_timeout：持锁时快速失败且错误清晰，不挂死', (t) => {

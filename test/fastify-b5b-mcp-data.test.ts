@@ -10,12 +10,14 @@ import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { Database } from 'node:sqlite';
+import type { SQLInputValue } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { buildApp } from '../src/composition/fastify-app.js';
 import { decryptCiphertext } from '../src/platform/crypto.js';
 import { initDb } from '../src/platform/db.js';
 import { closeB5b, createB5bApp } from './helpers/b5b-app.ts';
 import { createFixture, removeDir, sha256File, sha256Text } from './fixtures/2.10.2/seed.ts';
+import type { RuntimeServices } from '../src/composition/runtime-services.js';
 
 type B5bContext = Awaited<ReturnType<typeof createB5bApp>>;
 type HttpResult = Awaited<ReturnType<B5bContext['request']>>;
@@ -86,6 +88,19 @@ const MCP_COPY_TABLES = Object.freeze([
   'mcp_aggregation_tools',
 ]);
 
+// 批次 10j：单行查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(db: Database, sql: string, ...params: SQLInputValue[]) {
+  const row = db.prepare(sql).get(...params);
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
+}
+
+// 批次 10j：app.services 在多入口 seam 交集下退化为 never，边界收窄到组合根 RuntimeServices。
+function requireServices(context: Context): RuntimeServices {
+  assert.ok(context.app.services, 'services 未装配');
+  return context.app.services as RuntimeServices;
+}
+
 function makeTempDir(t: TestContext, prefix: string) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -98,18 +113,18 @@ function listTables(db: Database): string[] {
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
     )
     .all()
-    .map((row: { name: string }) => row.name);
+    .map((row) => String(row.name));
 }
 
 function tableColumns(db: Database, table: string): string[] {
   return db
     .prepare(`PRAGMA table_info("${table}")`)
     .all()
-    .map((row: { name: string }) => row.name);
+    .map((row) => String(row.name));
 }
 
 function tableCount(db: Database, table: string) {
-  return Number(db.prepare(`SELECT COUNT(*) AS count FROM "${table}"`).get().count);
+  return Number(requireRow(db, `SELECT COUNT(*) AS count FROM "${table}"`).count);
 }
 
 function copyTableCounts(db: Database) {
@@ -140,7 +155,7 @@ test('B5b-AC-08：3.0 baseline 49 表、9 张 mcp 表列数与 integrity_check',
     for (const [table, expected] of Object.entries(MCP_TABLE_COLUMNS)) {
       assert.equal(tableColumns(db, table).length, expected, table);
     }
-    assert.equal(db.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+    assert.equal(requireRow(db, 'PRAGMA integrity_check').integrity_check, 'ok');
   } finally {
     db.close();
   }
@@ -214,9 +229,10 @@ function assertMigratedServer(targetDb: Database, fixture: Fixture) {
 }
 
 function assertMigratedProfiles(targetDb: Database) {
-  const profile = targetDb
-    .prepare('SELECT id, key, name, readonly, created_at, updated_at FROM mcp_profiles')
-    .get();
+  const profile = requireRow(
+    targetDb,
+    'SELECT id, key, name, readonly, created_at, updated_at FROM mcp_profiles',
+  );
   assert.equal(profile.id, 1);
   assert.equal(profile.key, 'readonly');
   assert.equal(profile.name, 'Read Only');
@@ -224,16 +240,18 @@ function assertMigratedProfiles(targetDb: Database) {
   assert.equal(profile.created_at, '2026-01-01T00:00:00.000Z');
   assert.equal(profile.updated_at, '2026-01-02T03:04:05.000Z');
 
-  const profileTool = targetDb
-    .prepare('SELECT profile_key, tool_name, enabled FROM mcp_profile_tools')
-    .get();
+  const profileTool = requireRow(
+    targetDb,
+    'SELECT profile_key, tool_name, enabled FROM mcp_profile_tools',
+  );
   assert.equal(profileTool.profile_key, 'readonly');
   assert.equal(profileTool.tool_name, 'fixture_tool');
   assert.equal(profileTool.enabled, 1);
 
-  const pref = targetDb
-    .prepare('SELECT server_id, tool_name, enabled, updated_at FROM mcp_tool_prefs')
-    .get();
+  const pref = requireRow(
+    targetDb,
+    'SELECT server_id, tool_name, enabled, updated_at FROM mcp_tool_prefs',
+  );
   assert.equal(pref.server_id, 0);
   assert.equal(pref.tool_name, 'fixture_tool');
   assert.equal(pref.enabled, 1);
@@ -241,14 +259,13 @@ function assertMigratedProfiles(targetDb: Database) {
 }
 
 function assertMigratedToken(targetDb: Database) {
-  const token = targetDb
-    .prepare(
-      `SELECT id, name, endpoint_type, endpoint_id, profile, token_hash, token_prefix,
+  const token = requireRow(
+    targetDb,
+    `SELECT id, name, endpoint_type, endpoint_id, profile, token_hash, token_prefix,
               scopes, tool_scope, rate_limit, expires_at, last_used_at, enabled, revoked_at,
               created_at
          FROM mcp_tokens`,
-    )
-    .get();
+  );
   assert.equal(token.id, 1);
   assert.equal(token.name, 'Fixture Token');
   assert.equal(token.endpoint_type, 'resource');
@@ -267,11 +284,10 @@ function assertMigratedToken(targetDb: Database) {
 }
 
 function assertMigratedAggregation(targetDb: Database, fixture: Fixture) {
-  const aggregation = targetDb
-    .prepare(
-      'SELECT id, name, slug, enabled, expires_at, created_at, updated_at FROM mcp_aggregations',
-    )
-    .get();
+  const aggregation = requireRow(
+    targetDb,
+    'SELECT id, name, slug, enabled, expires_at, created_at, updated_at FROM mcp_aggregations',
+  );
   assert.equal(aggregation.id, 1);
   assert.equal(aggregation.name, 'Fixture MCP Aggregation');
   assert.equal(aggregation.slug, 'fixture-mcp-aggregation');
@@ -298,9 +314,10 @@ function assertMigratedAggregation(targetDb: Database, fixture: Fixture) {
     '{"command":"fixture-member"}',
   );
 
-  const aggregationTool = targetDb
-    .prepare('SELECT aggregation_id, server_id, tool_name, enabled FROM mcp_aggregation_tools')
-    .get();
+  const aggregationTool = requireRow(
+    targetDb,
+    'SELECT aggregation_id, server_id, tool_name, enabled FROM mcp_aggregation_tools',
+  );
   assert.equal(aggregationTool.aggregation_id, 1);
   assert.equal(aggregationTool.server_id, 1);
   assert.equal(aggregationTool.tool_name, 'fixture_tool');
@@ -346,7 +363,7 @@ function assertMigratedDerived(targetDb: Database, fixture: Fixture) {
 test('B5b-AC-08：2.10.2 迁移保留 8 张 mcp 资产表、重置缓存与 marker、密文可解', (t: TestContext) => {
   const { fixture, targetDb, fixtureDb } = migrateFixture(t);
   assert.equal(listTables(targetDb).length, 56);
-  assert.equal(targetDb.prepare('PRAGMA integrity_check').get().integrity_check, 'ok');
+  assert.equal(requireRow(targetDb, 'PRAGMA integrity_check').integrity_check, 'ok');
 
   // 8 张 copy 表计数与源一致。
   assert.deepEqual(copyTableCounts(targetDb), copyTableCounts(fixtureDb));
@@ -362,7 +379,7 @@ function assertSeededProfiles(ctx: Context) {
   const profileKeys = ctx.db
     .prepare('SELECT key FROM mcp_profiles ORDER BY id')
     .all()
-    .map((row: { key: string }) => row.key);
+    .map((row) => String(row.key));
   assert.deepEqual(profileKeys, ['readonly', 'builder', 'full', 'admin']);
   const profileCount = tableCount(ctx.db, 'mcp_profiles');
   const profileToolCount = tableCount(ctx.db, 'mcp_profile_tools');
@@ -377,11 +394,11 @@ async function assertReseedIdempotent(
 ) {
   // 重复 buildApp：INSERT OR IGNORE 不得重复行或覆盖已有内容。
   ctx.db.prepare('UPDATE mcp_profiles SET name = ? WHERE key = ?').run('自定义只读', 'readonly');
-  const sampleTool = ctx.db
-    .prepare(
-      'SELECT tool_name FROM mcp_profile_tools WHERE profile_key = ? ORDER BY tool_name LIMIT 1',
-    )
-    .get('readonly').tool_name;
+  const sampleTool = requireRow(
+    ctx.db,
+    'SELECT tool_name FROM mcp_profile_tools WHERE profile_key = ? ORDER BY tool_name LIMIT 1',
+    'readonly',
+  ).tool_name;
   ctx.db
     .prepare('UPDATE mcp_profile_tools SET enabled = 0 WHERE profile_key = ? AND tool_name = ?')
     .run('readonly', sampleTool);
@@ -395,17 +412,20 @@ async function assertReseedIdempotent(
     assert.equal(tableCount(ctx.db, 'mcp_profiles'), profileCount);
     assert.equal(tableCount(ctx.db, 'mcp_profile_tools'), profileToolCount);
     assert.equal(
-      ctx.db.prepare('SELECT name FROM mcp_profiles WHERE key = ?').get('readonly').name,
+      requireRow(ctx.db, 'SELECT name FROM mcp_profiles WHERE key = ?', 'readonly').name,
       '自定义只读',
     );
     assert.equal(
-      ctx.db
-        .prepare('SELECT enabled FROM mcp_profile_tools WHERE profile_key = ? AND tool_name = ?')
-        .get('readonly', sampleTool).enabled,
+      requireRow(
+        ctx.db,
+        'SELECT enabled FROM mcp_profile_tools WHERE profile_key = ? AND tool_name = ?',
+        'readonly',
+        sampleTool,
+      ).enabled,
       0,
     );
   } finally {
-    await secondApp.close();
+    await secondApp.close?.();
   }
 }
 
@@ -428,26 +448,26 @@ async function assertBuiltinVirtualServer(ctx: Context) {
 
 async function assertBuiltinToggle(ctx: Context) {
   // settings 默认生效值为 '1'；PUT 关闭/开启可切回。
-  assert.equal(ctx.app.services.b5b.admin.setting('mcp_builtin_enabled', '1'), '1');
-  assert.equal(ctx.app.services.b5b.admin.builtinConfig.getMcpBuiltinEnabled(), true);
+  assert.equal(requireServices(ctx).b5b.admin.setting('mcp_builtin_enabled', '1'), '1');
+  assert.equal(requireServices(ctx).b5b.admin.builtinConfig.getMcpBuiltinEnabled(), true);
 
   const off = await ctx.request('PUT', '/api/v1/mcp/servers/0', { body: { enabled: false } });
   assert.equal(off.status, 200);
   assert.equal(off.json.data.server.enabled, false);
   assert.equal(
-    ctx.db.prepare('SELECT value FROM settings WHERE key = ?').get('mcp_builtin_enabled').value,
+    requireRow(ctx.db, 'SELECT value FROM settings WHERE key = ?', 'mcp_builtin_enabled').value,
     '0',
   );
-  assert.equal(ctx.app.services.b5b.admin.builtinConfig.getMcpBuiltinEnabled(), false);
+  assert.equal(requireServices(ctx).b5b.admin.builtinConfig.getMcpBuiltinEnabled(), false);
 
   const on = await ctx.request('PUT', '/api/v1/mcp/servers/0', { body: { enabled: true } });
   assert.equal(on.status, 200);
   assert.equal(on.json.data.server.enabled, true);
   assert.equal(
-    ctx.db.prepare('SELECT value FROM settings WHERE key = ?').get('mcp_builtin_enabled').value,
+    requireRow(ctx.db, 'SELECT value FROM settings WHERE key = ?', 'mcp_builtin_enabled').value,
     '1',
   );
-  assert.equal(ctx.app.services.b5b.admin.builtinConfig.getMcpBuiltinEnabled(), true);
+  assert.equal(requireServices(ctx).b5b.admin.builtinConfig.getMcpBuiltinEnabled(), true);
 }
 
 test('B5b-AC-08：内置 Profile 播种幂等、id=0 不落盘、内置开关默认与切换', async (t) => {

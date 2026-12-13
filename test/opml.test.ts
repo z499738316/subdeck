@@ -63,6 +63,7 @@ test('合法清单归一化：去重保留首次、去空白、分类/URL 可选
   assert.deepEqual(result.errors, []);
   assert.equal(result.duplicates, 1);
   assert.match(result.warnings.join(''), /去重 1 条/);
+  assert.ok(result.value, '规范化必须成功');
   const parsed = JSON.parse(result.value);
   assert.equal(parsed.version, 1);
   assert.equal(parsed.feeds.length, 2);

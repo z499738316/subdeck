@@ -6,16 +6,16 @@ import { createStubAuthService } from './helpers/fastify-test-app.ts';
 import { sanitizeAccessPath } from '../src/http/fastify/access-log.js';
 
 type AccessLogRecord = {
-  method?: string;
-  status?: number;
-  bytes?: number;
-  durationMs?: number;
-  ip?: string;
-  userAgent?: string;
-  requestId?: string;
-  firstByteMs?: number;
-  createdAt?: string;
-  path?: string;
+  method: string;
+  status: number;
+  bytes: number;
+  durationMs: number;
+  ip: string;
+  userAgent: string;
+  requestId: string;
+  firstByteMs: number | null;
+  createdAt: string;
+  path: string;
 };
 type SinkErrorRecord = { name?: string; requestId?: string };
 type Waiter = {
@@ -70,7 +70,7 @@ function waitForRecord(
   timeoutMs = 3000,
 ): Promise<AccessLogRecord> {
   return new Promise((resolve, reject) => {
-    const waiter = { predicate, resolve };
+    const waiter: Waiter = { predicate, resolve };
     waiters.push(waiter);
     const timer = setTimeout(() => {
       const index = waiters.indexOf(waiter);
@@ -154,7 +154,13 @@ function rawGet(pathname: string, headers: Record<string, string> = {}): Promise
       { host: '127.0.0.1', port, path: pathname, method: 'GET', headers, agent: false },
       (res) => {
         res.resume();
-        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers }));
+        res.on('end', () => {
+          if (res.statusCode === undefined) {
+            reject(new Error('回环 HTTP 响应缺少 statusCode'));
+            return;
+          }
+          resolve({ status: res.statusCode, headers: res.headers });
+        });
       },
     );
     req.on('error', reject);
@@ -269,6 +275,7 @@ test('sink 抛错不影响响应，只记内部错误（含 requestId，不含�
   const response = await rawGet('/__log/sink-throw');
   assert.equal(response.status, 200);
   const record = sinkErrors.at(-1);
+  assert.ok(record);
   assert.deepEqual(Object.keys(record).sort(), ['name', 'requestId']);
   assert.equal(record.name, 'AccessLogSinkError');
   assert.equal(record.requestId, response.headers['x-request-id']);

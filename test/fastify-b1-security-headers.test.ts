@@ -51,19 +51,24 @@ function rawRequest(pathname: string, headers: Record<string, string> = {}): Pro
   return new Promise((resolve, reject) => {
     const req = http.request(
       { host: '127.0.0.1', port, path: pathname, method: 'GET', headers, agent: false },
-      (res: RawResponse) => {
+      (res) => {
+        const response = res as RawResponse;
         let payload = '';
-        res.setEncoding('utf8');
-        res.on('data', (chunk) => {
+        response.setEncoding('utf8');
+        response.on('data', (chunk) => {
           payload += chunk;
         });
-        res.on('end', () =>
+        response.on('end', () => {
+          if (response.statusCode === undefined) {
+            reject(new Error('回环 HTTP 响应缺少 statusCode'));
+            return;
+          }
           resolve({
-            status: res.statusCode,
-            headers: res.headers,
+            status: response.statusCode,
+            headers: response.headers,
             payload,
-          }),
-        );
+          });
+        });
       },
     );
     req.on('error', reject);
@@ -162,7 +167,9 @@ test('可信代理 HTTPS 才带 HSTS（max-age≥15552000，无 preload），HTT
   );
   const hsts = secure.headers['strict-transport-security'] || '';
   assert.match(hsts, /max-age=(\d+)/);
-  const maxAge = Number(/max-age=(\d+)/.exec(hsts)[1]);
+  const maxAgeMatch = /max-age=(\d+)/.exec(hsts);
+  assert.ok(maxAgeMatch);
+  const maxAge = Number(maxAgeMatch[1]);
   assert.ok(maxAge >= 15_552_000);
   assert.doesNotMatch(hsts, /preload/);
   const plain = await withTrustedProxy('127.0.0.1', () =>

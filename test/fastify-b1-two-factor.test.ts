@@ -47,22 +47,20 @@ type TwoFactorState = {
   password: string;
 };
 
-const state: TwoFactorState = {
-  app: null,
-  db: null,
-  dir: null,
-  cookie: '',
-  secret: '',
-  recoveryCodes: [],
-  challenge: '',
-  password: 'admin-pass-123',
-};
+let state: TwoFactorState;
 
 test.before(async () => {
   const ctx = (await createB3aApp()) as TwoFactorContext;
-  state.app = ctx.app;
-  state.db = ctx.db;
-  state.dir = ctx.dir;
+  state = {
+    app: ctx.app,
+    db: ctx.db,
+    dir: ctx.dir,
+    cookie: '',
+    secret: '',
+    recoveryCodes: [],
+    challenge: '',
+    password: 'admin-pass-123',
+  };
   const admin = await setupAdmin(state.app, { password: state.password });
   state.cookie = admin.cookie;
   const request = inject(state.app, state.cookie);
@@ -74,14 +72,18 @@ test.before(async () => {
   const setup = await request('POST', '/api/v1/settings/2fa/setup');
   assert.equal(setup.statusCode, 200, setup.payload);
   assert.equal(setup.headers['cache-control'], 'no-store');
-  state.secret = setup.json().data.secret;
+  const secret = setup.json().data.secret;
+  if (secret === undefined) throw new Error('2FA setup 响应缺少 secret');
+  state.secret = secret;
   assert.match(state.secret, /^[A-Z2-7]{32}$/);
 
   const enabled = await request('POST', '/api/v1/settings/2fa/enable', {
     code: totpCode(state.secret),
   });
   assert.equal(enabled.statusCode, 200, enabled.payload);
-  state.recoveryCodes = enabled.json().data.recoveryCodes;
+  const recoveryCodes = enabled.json().data.recoveryCodes;
+  if (recoveryCodes === undefined) throw new Error('2FA 启用响应缺少 recoveryCodes');
+  state.recoveryCodes = recoveryCodes;
   assert.equal(state.recoveryCodes.length, 10);
   assert.equal(enabled.headers['cache-control'], 'no-store');
 });

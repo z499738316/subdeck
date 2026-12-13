@@ -218,6 +218,7 @@ test('500 internal_error：固定文案，日志只记 name/code/requestId', asy
   assert.equal(error.message, '服务器内部错误');
   assert.equal(internalErrors.length, before + 1);
   const record = internalErrors.at(-1);
+  assert.ok(record);
   assert.deepEqual(Object.keys(record).sort(), ['code', 'name', 'requestId']);
   assert.equal(record.requestId, response.headers['x-request-id']);
   assert.doesNotMatch(JSON.stringify(record), /sk-|\/data\/|SELECT|secret/i);

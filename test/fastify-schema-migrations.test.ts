@@ -48,6 +48,13 @@ function withDb(dbPath: string, fn: (db: Database) => unknown) {
   }
 }
 
+// 批次 10j：单行查询必有结果；缺失即失败（与直接解引用等价的显式守卫）。
+function requireRow(db: Database, sql: string) {
+  const row = db.prepare(sql).get();
+  assert.ok(row, `查询无结果：${sql}`);
+  return row;
+}
+
 function tableNames(db: Database) {
   return db
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
@@ -89,7 +96,9 @@ test('首次应用：建 schema_migrations、应用 baseline 并记录文件校�
       'name',
       'version',
     ]);
-    assert.equal(columns.find((column) => column.name === 'version').pk, 1);
+    const versionColumn = columns.find((column) => column.name === 'version');
+    assert.ok(versionColumn, '缺少 version 列');
+    assert.equal(versionColumn.pk, 1);
     assert.throws(() =>
       db
         .prepare(
@@ -122,7 +131,7 @@ test('重复执行：幂等，记录数与 applied_at 不变且 baseline 表不�
   assert.match(second.stdout, /applied=0 skipped=7/);
   assert.deepEqual(readAppliedRows(dbPath), before);
   withDb(dbPath, (db) => {
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM schema_migrations').get().count, 7);
+    assert.equal(requireRow(db, 'SELECT COUNT(*) AS count FROM schema_migrations').count, 7);
     assert.equal(tableNames(db).length, 56);
   });
 });
@@ -149,7 +158,7 @@ test('中途失败：事务回滚，002 的表与记录都不残留', (t) => {
   const dbPath = path.join(dataDir, 'subdeck.db');
   withDb(dbPath, (db) => {
     assert.equal(tableNames(db).includes('b0_partial'), false);
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM b0_probe').get().count, 1);
+    assert.equal(requireRow(db, 'SELECT COUNT(*) AS count FROM b0_probe').count, 1);
     const rows = db.prepare('SELECT version FROM schema_migrations ORDER BY version').all();
     assert.deepEqual(
       rows.map((row) => row.version),

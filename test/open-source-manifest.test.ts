@@ -13,27 +13,32 @@ import { globToRegExp, loadManifest, scanTree } from '../scripts/public-check.ts
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 type ManifestExclusion = { pattern: string; reason?: string };
 const manifest = loadManifest();
-const internalExclude = manifest.exclude.find((entry: ManifestExclusion) =>
-  entry.reason.includes('内部 AI 流水线'),
+const excludes = manifest.exclude;
+assert.ok(excludes, '清单必须包含 exclude 规则');
+const allowlist = manifest.allowlist;
+assert.ok(allowlist, '清单必须包含 allowlist');
+const allowlistPaths = allowlist.paths;
+assert.ok(allowlistPaths, '清单必须包含 allowlist.paths');
+const forbiddenPaths = allowlistPaths.forbidden;
+assert.ok(forbiddenPaths, '清单必须包含 allowlist.paths.forbidden');
+const internalExclude = excludes.find((entry: ManifestExclusion) =>
+  entry.reason?.includes('内部 AI 流水线'),
 );
+assert.ok(internalExclude, '缺少内部 AI 流水线排除');
 const internalPrefix = internalExclude.pattern.replace(/\/\*\*$/, '');
 
 test('manifest：版本、include 与内部/历史排除集', () => {
   assert.equal(manifest.version, 1);
   assert.deepEqual(manifest.include, ['**']);
-  assert.ok(internalExclude, '缺少内部 AI 流水线排除');
-  const patterns = manifest.exclude.map((entry: ManifestExclusion) => entry.pattern);
+  const patterns = excludes.map((entry: ManifestExclusion) => entry.pattern);
   for (const required of ['docs/archive/**'])
     assert.ok(patterns.includes(required), `缺少排除 ${required}`);
   assert.equal(new Set(patterns).size, patterns.length, '排除集不得重复');
-  for (const entry of manifest.exclude)
-    assert.ok(entry.reason?.trim(), `${entry.pattern} 缺少理由`);
+  for (const entry of excludes) assert.ok(entry.reason?.trim(), `${entry.pattern} 缺少理由`);
 });
 
 test('manifest：排除集 glob 命中内部路径且不误伤公开文件', () => {
-  const exclude: RegExp[] = manifest.exclude.map((entry: ManifestExclusion) =>
-    globToRegExp(entry.pattern),
-  );
+  const exclude: RegExp[] = excludes.map((entry: ManifestExclusion) => globToRegExp(entry.pattern));
   const excluded = [
     `${internalPrefix}/pipeline/x/03-dev.md`,
     'docs/archive/old.md',
@@ -61,7 +66,7 @@ test('manifest：排除集 glob 命中内部路径且不误伤公开文件', () 
 
 test('manifest：allowlist host/ip/secret 每条都带理由且无重复', () => {
   for (const key of ['hosts', 'ips', 'secretAllowPatterns']) {
-    const entries = manifest.allowlist[key];
+    const entries: unknown = allowlist[key];
     assert.ok(Array.isArray(entries) && entries.length > 0, `${key} 不能为空`);
     for (const entry of entries) {
       assert.ok(entry.pattern?.trim(), `${key} 条目缺少 pattern`);
@@ -70,8 +75,8 @@ test('manifest：allowlist host/ip/secret 每条都带理由且无重复', () =>
     const patterns = entries.map((entry) => entry.pattern);
     assert.equal(new Set(patterns).size, patterns.length, `${key} 不得重复`);
   }
-  assert.ok(manifest.allowlist.paths.forbidden.length > 0);
-  for (const entry of manifest.allowlist.paths.forbidden)
+  assert.ok(forbiddenPaths.length > 0);
+  for (const entry of forbiddenPaths)
     assert.ok(entry.pattern && entry.reason, 'forbidden path 需要 pattern/reason');
 });
 
