@@ -1,15 +1,44 @@
 import { isTvboxMultiRepo, parseTvboxJson } from '../../../tvbox/core/index.js';
 import { HEALTH_CONCURRENCY, HEALTH_DEFAULT_SITES, HEALTH_MAX_SITES } from '../../constants.js';
-import { probeCmsSite } from '../cms.js';
+import { probeCmsSite, type CmsProbeResult } from '../cms.js';
 import {
   isHttpUrl,
   mapLimit,
   resolveTargetResource,
   safeHost,
   safeUrlForModel,
+  type ResourceView,
+  type ToolContextView,
 } from '../shared.js';
 
-function loadInspectTarget(args, ctx) {
+/** TVBox 配置视图：多仓分支由 isTvboxMultiRepo 保证 urls 为数组（同 base 读取）。 */
+type TvboxConfigView = {
+  urls: unknown[];
+  sites?: unknown[];
+  [key: string]: unknown;
+};
+
+/** 站点视图：体检只读取 key/name/type/api。 */
+type TvboxSiteView = {
+  key?: unknown;
+  name?: unknown;
+  type?: unknown;
+  api?: unknown;
+};
+
+type InspectTarget =
+  { error: string } | { target: ResourceView; fromEditor: boolean; config: TvboxConfigView };
+
+type MultiRepoBase = {
+  ok: true;
+  id: unknown;
+  name: string | undefined;
+  slug: unknown;
+  revision: unknown;
+  fromEditor: boolean;
+};
+
+function loadInspectTarget(args: unknown, ctx: ToolContextView): InspectTarget {
   const target = resolveTargetResource(args, ctx);
   if (!target) {
     return { error: '找不到目标 TVBox 源，请先调用 list_resources 确认 id' };
@@ -19,25 +48,34 @@ function loadInspectTarget(args, ctx) {
   }
   const fromEditor =
     ctx?.currentResource?.id === target.id && typeof ctx.currentContent === 'string';
-  const content = fromEditor ? ctx.currentContent : String(target.content || '');
-  let config;
+  // 与 base 等价：fromEditor 为真时 currentContent 已是 string（条件内已 typeof 判定）。
+  const content =
+    fromEditor && typeof ctx.currentContent === 'string'
+      ? ctx.currentContent
+      : String(target.content || '');
+  let config: TvboxConfigView;
   try {
-    config = parseTvboxJson(content, 'TVBox 配置');
+    // 边界：parseTvboxJson 运行期返回解析后的配置对象（非法内容抛 HttpError）。
+    config = parseTvboxJson(content, 'TVBox 配置') as TvboxConfigView;
   } catch (err) {
-    return { error: err.message };
+    // 异常对象边界：只按既有 message 分支读取（运行期原值透传，同 base）。
+    const failureView = err as { message: string };
+    return { error: failureView.message };
   }
   return { target, fromEditor, config };
 }
 
-function buildMultiRepoResult(base, config) {
+function buildMultiRepoResult(base: MultiRepoBase, config: TvboxConfigView) {
   const urls = config.urls.slice(0, 50).map((item) => {
     if (typeof item === 'string') {
       return { name: '', host: safeHost(item), url: safeUrlForModel(item) };
     }
+    // 边界：urls 元素为外部 JSON 值；按既有字段读取（同 base）。
+    const itemView = (item || {}) as { name?: unknown; url?: unknown };
     return {
-      name: String(item?.name || ''),
-      host: safeHost(item?.url),
-      url: safeUrlForModel(item?.url),
+      name: String(itemView.name || ''),
+      host: safeHost(itemView.url),
+      url: safeUrlForModel(itemView.url),
     };
   });
   return {
@@ -51,9 +89,10 @@ function buildMultiRepoResult(base, config) {
   };
 }
 
-function selectInspectCandidates(allSites, args) {
+function selectInspectCandidates(allSites: TvboxSiteView[], args: unknown) {
+  const view = args as { site_keys?: unknown; limit?: unknown };
   const wantedKeys = new Set(
-    (Array.isArray(args.site_keys) ? args.site_keys : []).map((key) => String(key)),
+    (Array.isArray(view.site_keys) ? view.site_keys : []).map((key) => String(key)),
   );
   let candidates = allSites.filter(
     (site) => site && (Number(site.type) === 0 || Number(site.type) === 1) && isHttpUrl(site.api),
@@ -63,7 +102,7 @@ function selectInspectCandidates(allSites, args) {
   if (wantedKeys.size) {
     candidates = candidates.filter((site) => wantedKeys.has(String(site.key || '')));
   }
-  const limit = Math.min(HEALTH_MAX_SITES, Math.max(1, Number(args.limit) || HEALTH_DEFAULT_SITES));
+  const limit = Math.min(HEALTH_MAX_SITES, Math.max(1, Number(view.limit) || HEALTH_DEFAULT_SITES));
   const selected = candidates.slice(0, limit);
   return {
     candidates,
@@ -74,10 +113,10 @@ function selectInspectCandidates(allSites, args) {
   };
 }
 
-async function probeSelectedSites(selected, ctx) {
+async function probeSelectedSites(selected: TvboxSiteView[], ctx: ToolContextView) {
   const uniqueApis = [...new Set(selected.map((site) => String(site.api).trim()))];
-  const probeMap = new Map();
-  await mapLimit(uniqueApis, HEALTH_CONCURRENCY, async (api) => {
+  const probeMap = new Map<string, CmsProbeResult>();
+  await mapLimit(uniqueApis, HEALTH_CONCURRENCY, async (api): Promise<null> => {
     probeMap.set(api, await probeCmsSite(api, ctx));
     return null;
   });
@@ -94,12 +133,13 @@ async function probeSelectedSites(selected, ctx) {
   });
 }
 
-export async function toolInspectTvboxResource(args, ctx) {
-  const loaded = loadInspectTarget(args, ctx);
-  if (loaded.error) return { ok: false, error: loaded.error };
+export async function toolInspectTvboxResource(args: unknown, ctx: unknown) {
+  const context = ctx as ToolContextView;
+  const loaded = loadInspectTarget(args, context);
+  if ('error' in loaded) return { ok: false, error: loaded.error };
   const { target, fromEditor, config } = loaded;
 
-  const base = {
+  const base: MultiRepoBase = {
     ok: true,
     id: target.id,
     name: target.name,
@@ -110,10 +150,11 @@ export async function toolInspectTvboxResource(args, ctx) {
 
   if (isTvboxMultiRepo(config)) return buildMultiRepoResult(base, config);
 
-  const allSites = Array.isArray(config.sites) ? config.sites : [];
+  // 边界：sites 元素为外部 JSON 站点；按体检视图读取（同 base）。
+  const allSites = (Array.isArray(config.sites) ? config.sites : []) as TvboxSiteView[];
   const selection = selectInspectCandidates(allSites, args);
   const { candidates, spiderSites, skippedInvalid, selected, notChecked } = selection;
-  const sites = await probeSelectedSites(selected, ctx);
+  const sites = await probeSelectedSites(selected, context);
   const checked = sites.length;
   const available = sites.filter((site) => site.ok).length;
   const failed = checked - available;

@@ -1,6 +1,6 @@
 import { isLegadoRuleType, RULE_TYPE_PROXY } from '../../legado/rules/index.js';
 import { KINDS } from '../../b3b/resources/constants.js';
-import { computeStats } from '../../b3b/resources/content.js';
+import { computeStats, type ResourceStats } from '../../b3b/resources/content.js';
 import { parseTvboxJson, validateTvboxConfig } from '../../tvbox/core/index.js';
 import {
   FETCH_MAX_BYTES,
@@ -20,10 +20,50 @@ import {
   safeHost,
   sanitizeKeyValue,
   tvboxStats,
+  type ResourceView,
+  type ToolContextView,
+  type ToolDataView,
 } from './shared.js';
 import { clipText, htmlToText } from './text.js';
 
-async function fetchCmsProbe(rawUrl, ctx) {
+/** TVBox 配置视图：只读取 sites/lives。 */
+type TvboxConfigView = {
+  sites?: unknown[];
+  lives?: unknown[];
+};
+
+/** 探测站点建议视图（与 toolProbeTvboxApi 输出同形）。 */
+type SuggestedSite = {
+  key: string;
+  name: string;
+  type: number;
+  api: string;
+  searchable: number;
+  quickSearch: number;
+  filterable: number;
+};
+
+/** 资源列表项：stats 之后可能按需追加 source 摘要。 */
+type ResourceListItem = {
+  id: unknown;
+  name: string | undefined;
+  slug: unknown;
+  kind: string | undefined;
+  ruleType: unknown;
+  enabled: unknown;
+  revision: unknown;
+  description: string;
+  bytes: number;
+  stats: unknown;
+  source?: {
+    host: string;
+    autoUpdate: unknown;
+    intervalSeconds: unknown;
+    lastError: string;
+  };
+};
+
+async function fetchCmsProbe(rawUrl: string, ctx: ToolContextView) {
   const probeUrl = withAcList(rawUrl);
   const response = await resolveToolIo(ctx).fetchRemoteText(probeUrl, {
     maxBytes: FETCH_MAX_BYTES,
@@ -37,7 +77,7 @@ async function fetchCmsProbe(rawUrl, ctx) {
   return { probeUrl, response, text, detected: detectCmsResponse(text) };
 }
 
-function buildProbeSite(rawUrl, format, finalUrl) {
+function buildProbeSite(rawUrl: string, format: string, finalUrl: string): SuggestedSite {
   const hostname = new URL(finalUrl).hostname.replace(/^www\./i, '');
   return {
     key: sanitizeKeyValue(hostname, 'ai_site'),
@@ -50,23 +90,15 @@ function buildProbeSite(rawUrl, format, finalUrl) {
   };
 }
 
-export async function toolProbeTvboxApi(args, ctx) {
-  const rawUrl = String(args.url ?? '').trim();
+export async function toolProbeTvboxApi(args: unknown, ctx: unknown) {
+  const view = args as { url?: unknown };
+  const rawUrl = String(view.url ?? '').trim();
   if (!rawUrl) return { ok: false, error: '缺少 url' };
   if (!isHttpUrl(rawUrl)) return { ok: false, error: 'url 必须是 http/https 地址' };
-  const { probeUrl, response, text, detected } = await fetchCmsProbe(rawUrl, ctx);
-
-  if (detected?.tvbox) {
-    return {
-      ok: false,
-      url: rawUrl,
-      probeUrl,
-      finalUrl: response.finalUrl,
-      isCms: false,
-      looksLikeTvboxConfig: true,
-      error: '这个地址返回的是 TVBox 配置，不是 CMS 采集接口',
-    };
-  }
+  const { probeUrl, response, text, detected } = await fetchCmsProbe(
+    rawUrl,
+    ctx as ToolContextView,
+  );
 
   if (!detected) {
     return {
@@ -78,6 +110,18 @@ export async function toolProbeTvboxApi(args, ctx) {
       format: '',
       preview: clipText(htmlToText(text), 1500),
       error: '响应既不是 CMS JSON，也不是可识别的 XML；请确认这是采集接口而不是普通网页',
+    };
+  }
+
+  if (detected.tvbox) {
+    return {
+      ok: false,
+      url: rawUrl,
+      probeUrl,
+      finalUrl: response.finalUrl,
+      isCms: false,
+      looksLikeTvboxConfig: true,
+      error: '这个地址返回的是 TVBox 配置，不是 CMS 采集接口',
     };
   }
 
@@ -103,12 +147,13 @@ export async function toolProbeTvboxApi(args, ctx) {
   };
 }
 
-export function toolListTvboxResources(args, ctx) {
-  const data = resolveToolData(ctx);
+export function toolListTvboxResources(args: unknown, ctx: unknown) {
+  const data = resolveToolData(ctx as ToolContextView) as ToolDataView;
+  const context = ctx as ToolContextView;
   const rows = data.listTvboxResources(MAX_LISTED_RESOURCES);
   return {
     ok: true,
-    currentResourceId: ctx?.currentResource?.id ?? null,
+    currentResourceId: context?.currentResource?.id ?? null,
     resources: rows.map((row) => ({
       ...resourceInfo(row),
       contentBytes: Buffer.byteLength(String(row.content || ''), 'utf8'),
@@ -118,34 +163,49 @@ export function toolListTvboxResources(args, ctx) {
   };
 }
 
-export function toolGetTvboxResource(args, ctx) {
-  const data = resolveToolData(ctx);
-  const target = resolveTargetResource(args, ctx, data);
+export function toolGetTvboxResource(args: unknown, ctx: unknown) {
+  const data = resolveToolData(ctx as ToolContextView) as ToolDataView;
+  const context = ctx as ToolContextView;
+  const target = resolveTargetResource(args, context, data);
   if (!target) return { ok: false, error: '资源不存在，请先调用 list_tvbox_resources 确认 id' };
   if (target.kind !== 'tvbox_json') {
     return { ok: false, error: `资源「${target.name}」不是 TVBox 源（${target.kind}）` };
   }
   // 编辑器里可能还有未保存的改动；当前资源优先使用编辑器内容，避免 AI 基于旧版本生成提案。
   const fromEditor =
-    ctx?.currentResource?.id === target.id && typeof ctx.currentContent === 'string';
-  const content = fromEditor ? ctx.currentContent : String(target.content || '');
-  let parsed = null;
-  let parseError = '';
+    context?.currentResource?.id === target.id && typeof context.currentContent === 'string';
+  const content =
+    fromEditor && typeof context.currentContent === 'string'
+      ? context.currentContent
+      : String(target.content || '');
+  let parsed: unknown = null,
+    parseError = '';
   try {
     parsed = parseTvboxJson(content, 'TVBox 配置');
   } catch (err) {
-    parseError = err.message;
+    // 异常对象边界：parseTvboxJson 抛 HttpError，只读取既有 message 文案。
+    parseError = (err as { message: string }).message;
   }
-  const sites = Array.isArray(parsed?.sites)
-    ? parsed.sites.slice(0, 200).map((site) => ({
-        key: site?.key ?? '',
-        name: site?.name ?? '',
-        type: site?.type ?? '',
-        api: site?.api ?? '',
-      }))
+  // 边界：解析结果在非法内容时已走 catch；这里按既有字段读取（同 base）。
+  const config = parsed as TvboxConfigView | null;
+  const sites = Array.isArray(config?.sites)
+    ? config.sites.slice(0, 200).map((site) => {
+        // 边界：站点项为外部 JSON 值；按既有字段读取（`|| {}` 与 base 的 `site?.` 输出等价）。
+        const siteView = (site || {}) as Record<string, unknown>;
+        return {
+          key: siteView.key ?? '',
+          name: siteView.name ?? '',
+          type: siteView.type ?? '',
+          api: siteView.api ?? '',
+        };
+      })
     : [];
-  const lives = Array.isArray(parsed?.lives)
-    ? parsed.lives.slice(0, 100).map((live) => ({ name: live?.name ?? '', url: live?.url ?? '' }))
+  const lives = Array.isArray(config?.lives)
+    ? config.lives.slice(0, 100).map((live) => {
+        // 边界：直播项为外部 JSON 值；`|| {}` 与 base 的 `live?.` 输出等价。
+        const liveView = (live || {}) as { name?: unknown; url?: unknown };
+        return { name: liveView.name ?? '', url: liveView.url ?? '' };
+      })
     : [];
   return {
     ok: true,
@@ -164,17 +224,19 @@ export function toolGetTvboxResource(args, ctx) {
 }
 
 /** 站点 api/key 重复提醒；顺序与旧实现一致。 */
-function collectTvboxDuplicateWarnings(sites) {
-  const warnings = [];
-  const seenApis = new Map();
-  const seenKeys = new Map();
+function collectTvboxDuplicateWarnings(sites: unknown[]): string[] {
+  const warnings: string[] = [];
+  const seenApis = new Map<string, number>();
+  const seenKeys = new Map<string, number>();
   for (const [index, site] of sites.entries()) {
     if (!site || typeof site !== 'object') continue;
-    const api = String(site.api ?? '')
+    // 边界：站点项为外部 JSON 对象；按既有动态字段读取（同 base）。
+    const siteView = site as Record<string, unknown>;
+    const api = String(siteView.api ?? '')
       .trim()
       .replace(/\/+$/, '')
       .toLowerCase();
-    const key = String(site.key ?? '')
+    const key = String(siteView.key ?? '')
       .trim()
       .toLowerCase();
     if (api) {
@@ -195,25 +257,29 @@ function collectTvboxDuplicateWarnings(sites) {
   return warnings;
 }
 
-export function toolValidateTvboxConfig(args, ctx) {
-  const content = typeof args.content === 'string' ? args.content : '';
+export function toolValidateTvboxConfig(args: unknown, ctx: unknown) {
+  const view = args as { content?: unknown };
+  const content = typeof view.content === 'string' ? view.content : '';
   if (!content.trim()) return { ok: false, error: '缺少 content' };
   if (content.length > 4 * 1024 * 1024) {
     return { ok: false, error: '配置超过 4 MB，无法校验' };
   }
-  let config;
+  let config: unknown;
   try {
     config = parseTvboxJson(content, 'TVBox 配置');
   } catch (err) {
-    return { ok: false, errors: [err.message], warnings: [], stats: null };
+    // 异常对象边界：parseTvboxJson 抛 HttpError，只读取既有 message 文案。
+    const failureView = err as { message: string };
+    return { ok: false, errors: [failureView.message], warnings: [], stats: null };
   }
 
-  const errors = [];
-  const warnings = [];
+  const errors: string[] = [];
+  const warnings: string[] = [];
   try {
     validateTvboxConfig(config, 'TVBox 配置', { allowMultiRepo: true });
   } catch (err) {
-    errors.push(err.message);
+    // 异常对象边界：validateTvboxConfig 抛 HttpError，只读取既有 message 文案。
+    errors.push((err as { message: string }).message);
   }
 
   const normalized = normalizeResourceInput(
@@ -224,12 +290,14 @@ export function toolValidateTvboxConfig(args, ctx) {
       content,
     },
     null,
-    resolveToolData(ctx),
+    resolveToolData(ctx as ToolContextView),
   );
   errors.push(...normalized.errors);
   warnings.push(...normalized.warnings);
 
-  const sites = Array.isArray(config.sites) ? config.sites : [];
+  // 边界：config 解析成功时为配置对象；按既有 sites 字段读取（同 base）。
+  const configView = config as TvboxConfigView;
+  const sites = Array.isArray(configView.sites) ? configView.sites : [];
   warnings.push(...collectTvboxDuplicateWarnings(sites));
 
   const uniqueErrors = [...new Set(errors.filter(Boolean))];
@@ -240,8 +308,8 @@ export function toolValidateTvboxConfig(args, ctx) {
     warnings: uniqueWarnings.slice(0, 40),
     stats: {
       ...tvboxStats(content),
-      siteTypes: sites.reduce((acc, site) => {
-        const type = String(site?.type ?? '');
+      siteTypes: sites.reduce<Record<string, number>>((acc, site) => {
+        const type = String((site as { type?: unknown } | null | undefined)?.type ?? '');
         if (type) acc[type] = (acc[type] || 0) + 1;
         return acc;
       }, {}),
@@ -249,7 +317,7 @@ export function toolValidateTvboxConfig(args, ctx) {
   };
 }
 
-function resourceSummaryStats(resource, stats) {
+function resourceSummaryStats(resource: ResourceView, stats: ResourceStats) {
   if (resource.kind === 'tvbox_json') {
     return {
       sites: stats.sites,
@@ -291,9 +359,9 @@ function resourceSummaryStats(resource, stats) {
   return { entries: stats.entries };
 }
 
-function resourceListItem(resource) {
+function resourceListItem(resource: ResourceView): ResourceListItem {
   const stats = computeStats(resource);
-  const item = {
+  const item: ResourceListItem = {
     id: resource.id,
     name: resource.name,
     slug: resource.slug,
@@ -316,9 +384,12 @@ function resourceListItem(resource) {
   return item;
 }
 
-export function toolListResources(args, ctx) {
-  const data = resolveToolData(ctx);
-  const kind = KINDS.includes(args.kind) ? args.kind : '';
+export function toolListResources(args: unknown, ctx: unknown) {
+  const data = resolveToolData(ctx as ToolContextView) as ToolDataView;
+  const context = ctx as ToolContextView;
+  const view = args as { kind?: string };
+  const kinds: readonly string[] = KINDS;
+  const kind = kinds.includes(view.kind ?? '') ? (view.kind ?? '') : '';
   // data.listResources 只读取有上限的行并只统计 merged_into IS NULL，避免资源很多时全量载入。
   const { total, resources: rows } = data.listResources({
     kind,
@@ -327,7 +398,7 @@ export function toolListResources(args, ctx) {
   const items = rows.map((resource) => resourceListItem(resource));
   return {
     ok: true,
-    currentResourceId: ctx?.currentResource?.id ?? null,
+    currentResourceId: context?.currentResource?.id ?? null,
     total,
     resources: items,
     truncated: total > items.length,
@@ -336,17 +407,18 @@ export function toolListResources(args, ctx) {
   };
 }
 
-export async function toolReadResourceContent(args, ctx) {
-  const data = resolveToolData(ctx);
-  const id = Number(args.resource_id);
-  let resource = null;
+export async function toolReadResourceContent(args: unknown, ctx: unknown) {
+  const data = resolveToolData(ctx as ToolContextView) as ToolDataView;
+  const view = args as { resource_id?: unknown; slug?: string; max_chars?: unknown };
+  const id = Number(view.resource_id);
+  let resource: ResourceView | null = null;
   if (Number.isInteger(id) && id > 0) {
     resource = data.findResourceById(id);
-  } else if (args.slug) {
-    resource = data.findResourceBySlug(String(args.slug).trim());
+  } else if (view.slug) {
+    resource = data.findResourceBySlug(String(view.slug).trim());
   }
   if (!resource) return toolError('not_found', '资源不存在');
-  const maxChars = clampInt(args.max_chars, 1000, 50000, 20000);
+  const maxChars = clampInt(view.max_chars, 1000, 50000, 20000);
   const content = redactSecrets(resource.content || '');
   const truncated = content.length > maxChars;
   return {

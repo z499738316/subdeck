@@ -620,7 +620,7 @@ const AI_ASSISTANT_FILES = [
   'src/modules/ai-assistant/result.ts',
   'src/modules/ai-assistant/test-service.ts',
 ];
-// 批次 10d：ai-tools 按路径排序前 21 个同路径迁 .ts；余 21 个 .js 留批次 10e。
+// 批次 10d 前 21 + 批次 10e 其余 21：ai-tools 递归 42/42 全部迁 .ts（收口）。
 const AI_TOOLS_FILES = [
   'src/modules/ai-tools/aggregate-format.ts',
   'src/modules/ai-tools/constants.ts',
@@ -643,31 +643,30 @@ const AI_TOOLS_FILES = [
   'src/modules/ai-tools/registry.ts',
   'src/modules/ai-tools/resource-normalize.ts',
   'src/modules/ai-tools/tools/admin-tvbox.ts',
+  'src/modules/ai-tools/tools/admin.ts',
+  'src/modules/ai-tools/tools/ai.ts',
+  'src/modules/ai-tools/tools/check.ts',
+  'src/modules/ai-tools/tools/check/inspect-tvbox.ts',
+  'src/modules/ai-tools/tools/check/legado-book-source.ts',
+  'src/modules/ai-tools/tools/check/legado-search.ts',
+  'src/modules/ai-tools/tools/check/legado-stages.ts',
+  'src/modules/ai-tools/tools/check/legado-state.ts',
+  'src/modules/ai-tools/tools/check/tvbox-site.ts',
+  'src/modules/ai-tools/tools/check/validate-resource.ts',
+  'src/modules/ai-tools/tools/cms.ts',
+  'src/modules/ai-tools/tools/content.ts',
+  'src/modules/ai-tools/tools/domain.ts',
+  'src/modules/ai-tools/tools/fetch.ts',
+  'src/modules/ai-tools/tools/html.ts',
+  'src/modules/ai-tools/tools/resource.ts',
+  'src/modules/ai-tools/tools/rules-audit.ts',
+  'src/modules/ai-tools/tools/shared.ts',
+  'src/modules/ai-tools/tools/subscription.ts',
+  'src/modules/ai-tools/tools/system.ts',
+  'src/modules/ai-tools/tools/text.ts',
 ];
-// 批次 10d：ai-tools 余下 21 个 .js（批次 10e 冻结清单），必须与本批边界一致。
-const AI_TOOLS_REMAINING_JS = [
-  'src/modules/ai-tools/tools/admin.js',
-  'src/modules/ai-tools/tools/ai.js',
-  'src/modules/ai-tools/tools/check.js',
-  'src/modules/ai-tools/tools/check/inspect-tvbox.js',
-  'src/modules/ai-tools/tools/check/legado-book-source.js',
-  'src/modules/ai-tools/tools/check/legado-search.js',
-  'src/modules/ai-tools/tools/check/legado-stages.js',
-  'src/modules/ai-tools/tools/check/legado-state.js',
-  'src/modules/ai-tools/tools/check/tvbox-site.js',
-  'src/modules/ai-tools/tools/check/validate-resource.js',
-  'src/modules/ai-tools/tools/cms.js',
-  'src/modules/ai-tools/tools/content.js',
-  'src/modules/ai-tools/tools/domain.js',
-  'src/modules/ai-tools/tools/fetch.js',
-  'src/modules/ai-tools/tools/html.js',
-  'src/modules/ai-tools/tools/resource.js',
-  'src/modules/ai-tools/tools/rules-audit.js',
-  'src/modules/ai-tools/tools/shared.js',
-  'src/modules/ai-tools/tools/subscription.js',
-  'src/modules/ai-tools/tools/system.js',
-  'src/modules/ai-tools/tools/text.js',
-];
+// 批次 10e：ai-tools 余下 21 个 .js 已全部迁 .ts（目录收口，0 个 .js）。
+const AI_TOOLS_REMAINING_JS: string[] = [];
 MODULES_FILES.push(
   ...LOGS_FILES,
   ...PROFILE_FILES,
@@ -683,7 +682,7 @@ MODULES_FILES.push(
   ...AI_TOOLS_FILES,
 );
 // 批次 7a/7b：src/http/fastify/contracts 49/49 全部迁 .ts（7a 前 25 + 7b 其余 24），目录 0 .js。
-// contracts 属 src/http，不并入 MODULES_FILES（modules 现为 430）。
+// contracts 属 src/http，不并入 MODULES_FILES（modules 现为 451）。
 const CONTRACTS_FILES = [
   'src/http/fastify/contracts/access-token-contracts.ts',
   'src/http/fastify/contracts/aggregates-contracts.ts',
@@ -915,29 +914,7 @@ const TRANSITIVE_MODULE_JS = [
   'src/modules/rule-formats/service.js',
   // 批次 5h：b3c/ai/models.ts 的 ai-gateway 管理门面在批次 10b 已迁 .ts（并入受检集合），不再列入传递 JS。
   // 批次 6a：b5a 10 个 .ts 新拉入的传递 JS 逐名登记（b5a 自身不在传递清单）。
-  // 批次 10d：ai-assistant 8 + ai-tools 21（前 21 收敛为受检 .ts）迁出传递清单；
-  // 余下 ai-tools 21 个 JS（10e）继续按传递依赖载入。
-  'src/modules/ai-tools/tools/admin.js',
-  'src/modules/ai-tools/tools/ai.js',
-  'src/modules/ai-tools/tools/check.js',
-  'src/modules/ai-tools/tools/check/inspect-tvbox.js',
-  'src/modules/ai-tools/tools/check/legado-book-source.js',
-  'src/modules/ai-tools/tools/check/legado-search.js',
-  'src/modules/ai-tools/tools/check/legado-stages.js',
-  'src/modules/ai-tools/tools/check/legado-state.js',
-  'src/modules/ai-tools/tools/check/tvbox-site.js',
-  'src/modules/ai-tools/tools/check/validate-resource.js',
-  'src/modules/ai-tools/tools/cms.js',
-  'src/modules/ai-tools/tools/content.js',
-  'src/modules/ai-tools/tools/domain.js',
-  'src/modules/ai-tools/tools/fetch.js',
-  'src/modules/ai-tools/tools/html.js',
-  'src/modules/ai-tools/tools/resource.js',
-  'src/modules/ai-tools/tools/rules-audit.js',
-  'src/modules/ai-tools/tools/shared.js',
-  'src/modules/ai-tools/tools/subscription.js',
-  'src/modules/ai-tools/tools/system.js',
-  'src/modules/ai-tools/tools/text.js',
+  // 批次 10d/10e：ai-assistant 8 + ai-tools 42 全部收敛为受检 .ts，移出传递清单。
   // 批次 7b：common-contracts/resources-schemas/two-factor-contracts 已迁 .ts 并移出传递清单，
   // 传递 JS 由 170 降为 167（11 infra + 156 modules + 0 contracts）。
 ];
@@ -1357,7 +1334,7 @@ function assertInfraCompositionEntryCoverage() {
   assert.equal(
     INFRA_COMPOSITION_ENTRY_FILES.length,
     20,
-    'infra/composition/entry 必须恰为 20（11 + 8 + 1），不得并入 modules 430 或 http 112',
+    'infra/composition/entry 必须恰为 20（11 + 8 + 1），不得并入 modules 451 或 http 112',
   );
 }
 
@@ -1380,10 +1357,10 @@ function assertAiGatewayMigrationClosed() {
   }
 }
 
-// 批次 10d：ai-assistant 8/8 收口；ai-tools 21/42（前 21 受检 .ts + 余 21 个 .js 留 10e）。
+// 批次 10d/10e：ai-assistant 8/8 收口；ai-tools 42/42 收口（42 受检 .ts + 0 .js）。
 function assertAiToolsAssistantMigrationState() {
   assert.equal(AI_ASSISTANT_FILES.length, 8, 'ai-assistant 受检 TS 必须恰为 8（批次 10d）');
-  assert.equal(AI_TOOLS_FILES.length, 21, 'ai-tools 受检 TS 必须恰为 21（批次 10d 前 21 个）');
+  assert.equal(AI_TOOLS_FILES.length, 42, 'ai-tools 受检 TS 必须恰为 42（批次 10e 收口）');
   assert.deepEqual(
     listAiAssistantTsFiles(),
     [...AI_ASSISTANT_FILES].sort(),
@@ -1393,13 +1370,14 @@ function assertAiToolsAssistantMigrationState() {
   assert.deepEqual(
     listAiToolsTsFiles(),
     [...AI_TOOLS_FILES].sort(),
-    'ai-tools 21 个受检 .ts 必须与磁盘一致（批次 10d）',
+    'ai-tools 42 个受检 .ts 必须与磁盘一致（批次 10e 收口）',
   );
   assert.deepEqual(
     listAiToolsJsFiles(),
     [...AI_TOOLS_REMAINING_JS].sort(),
-    'ai-tools 余 21 个 .js 必须与批次 10e 冻结清单一致',
+    'ai-tools 目录不得残留 .js（批次 10e 收口，余量清单为空）',
   );
+  assert.equal(AI_TOOLS_REMAINING_JS.length, 0, 'ai-tools 余量 .js 清单必须为空（批次 10e）');
   for (const rel of [...AI_ASSISTANT_FILES, ...AI_TOOLS_FILES]) {
     const oldJs = rel.replace(/\.ts$/, '.js');
     assert.equal(
@@ -1414,7 +1392,7 @@ function assertAiToolsAssistantMigrationState() {
 function assertModuleFileCounts() {
   assert.equal(AI_GATEWAY_FILES.length, 62, 'ai-gateway 受检 TS 必须恰为 62（批次 10c：收口）');
   assert.equal(AI_ASSISTANT_FILES.length, 8, 'ai-assistant 受检 TS 必须恰为 8（批次 10d：收口）');
-  assert.equal(AI_TOOLS_FILES.length, 21, 'ai-tools 受检 TS 必须恰为 21（批次 10d：前 21）');
+  assert.equal(AI_TOOLS_FILES.length, 42, 'ai-tools 受检 TS 必须恰为 42（批次 10e：收口）');
   assert.equal(LOGS_FILES.length, 13, 'logs 受检 TS 必须恰为 13');
   assert.equal(PROFILE_FILES.length, 14, 'profile 受检 TS 必须恰为 14');
   assert.equal(HOLIDAY_FILES.length, 14, 'holidays 受检 TS 必须恰为 14');
@@ -1653,7 +1631,7 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   assertToolsTypecheckProgram(scriptsList.stdout, scriptsConfig, scriptTs.length);
 });
 
-test('tsconfig.backend.json：extends base，选项冻结、include = 根入口 server.ts + 62 shared TS（3 试点 + 22 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 430 modules TS + 112 http TS（49 contracts + 41 routes + 22 fastify 顶层）+ 20 infra/composition/entry TS（11 + 8 + 1）+ 本地声明 + src/types 骨架 = 645', () => {
+test('tsconfig.backend.json：extends base，选项冻结、include = 根入口 server.ts + 62 shared TS（3 试点 + 22 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 451 modules TS + 112 http TS（49 contracts + 41 routes + 22 fastify 顶层）+ 20 infra/composition/entry TS（11 + 8 + 1）+ 本地声明 + src/types 骨架 = 666', () => {
   const raw = readJson('tsconfig.backend.json');
   assert.equal(raw.extends, './tsconfig.base.json', '后端配置必须继承 tsconfig.base.json');
   const shown = runTsc(['-p', 'tsconfig.backend.json', '--showConfig']);
@@ -1688,22 +1666,22 @@ test('tsconfig.backend.json：extends base，选项冻结、include = 根入口 
   );
   assert.equal(
     raw.include.length,
-    645,
-    'include 必须恰为 645 = 640 受检 TS（根入口 server.ts + 62 shared + 15 platform + 430 modules + 112 http = 49 contracts + 41 routes + 22 fastify 顶层 + 20 infra/composition/entry = 11 + 8 + 1）+ 4 src/types + 1 本地声明',
+    666,
+    'include 必须恰为 666 = 661 受检 TS（根入口 server.ts + 62 shared + 15 platform + 451 modules + 112 http = 49 contracts + 41 routes + 22 fastify 顶层 + 20 infra/composition/entry = 11 + 8 + 1）+ 4 src/types + 1 本地声明',
   );
 });
 
-test('受检计数冻结：640 受检 TS = 根入口 server.ts + 62 shared + 15 platform + 430 modules + 112 http（49 contracts + 41 routes + 22 fastify 顶层）+ 20 infra/composition/entry（11 + 8 + 1）；logs/profile/holidays/b4/b3b/b3c/b5a/b5b/b6a/ai-gateway/ai-assistant/ai-tools 全在集合；92 个传递 JS 只载入不检查', () => {
+test('受检计数冻结：661 受检 TS = 根入口 server.ts + 62 shared + 15 platform + 451 modules + 112 http（49 contracts + 41 routes + 22 fastify 顶层）+ 20 infra/composition/entry（11 + 8 + 1）；logs/profile/holidays/b4/b3b/b3c/b5a/b5b/b6a/ai-gateway/ai-assistant/ai-tools 全在集合；71 个传递 JS 只载入不检查', () => {
   const raw = readJson('tsconfig.backend.json');
   assert.equal(
     CHECKED_FILES.length,
-    640,
-    '受检 TS 必须恰为 640（根入口 server.ts + 62 + 15 + 430 + 112 + 20 = 49 contracts + 41 routes + 22 fastify 顶层 + 11 infra + 8 composition + 1 entry）',
+    661,
+    '受检 TS 必须恰为 661（根入口 server.ts + 62 + 15 + 451 + 112 + 20 = 49 contracts + 41 routes + 22 fastify 顶层 + 11 infra + 8 composition + 1 entry）',
   );
   assert.equal(
     MODULES_FILES.length,
-    430,
-    'modules 受检 TS 必须恰为 430（auth 10 + settings 9 + audit 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b 47 + b6a 22 + ai-gateway 62 + ai-assistant 8 + ai-tools 21）',
+    451,
+    'modules 受检 TS 必须恰为 451（auth 10 + settings 9 + audit 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b 47 + b6a 22 + ai-gateway 62 + ai-assistant 8 + ai-tools 42）',
   );
   assertModuleFileCounts();
   assertContractsCoverage();
@@ -1730,8 +1708,8 @@ test('受检计数冻结：640 受检 TS = 根入口 server.ts + 62 shared + 15 
   }
   assert.equal(
     TRANSITIVE_JS.length,
-    92,
-    '传递 JS 闭包必须恰为 92（0 infra + 75 modules + 0 http + 0 routes + 17 composition；批次 7f 后 10c 迁出 31 个 ai-gateway、10d 迁出 28 modules + 1 composition）',
+    71,
+    '传递 JS 闭包必须恰为 71（0 infra + 54 modules + 0 http + 0 routes + 17 composition；批次 7f 后 10c 迁出 31 个 ai-gateway、10d 迁出 28 modules + 1 composition、10e 迁出 21 modules）',
   );
   for (const rel of PILOT_FILES) {
     assert.ok(raw.include.includes(rel), `试点文件 ${rel} 必须仍在检查范围内`);
@@ -1871,7 +1849,7 @@ test(`node:sqlite 本地声明：等价上游 ${DATABASE_SYNC}，并写明复核
   assert.match(text, /移除条件/);
 });
 
-test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 全部 .ts，b3b 123、b3c 51、b5a 10、b5b/mcp 递归 47、b6a 递归 22、ai-assistant 8（收口）、ai-tools 21（10e 余 21 .js）个 .ts', () => {
+test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 全部 .ts，b3b 123、b3c 51、b5a 10、b5b/mcp 递归 47、b6a 递归 22、ai-assistant 8（收口）、ai-tools 42（收口）个 .ts', () => {
   assertTsOnly(listModuleSourceFiles('auth'), 10, 'src/modules/auth');
   assertTsOnly(listModuleSourceFiles('settings'), 9, 'src/modules/settings');
   assertTsOnly(listModuleSourceFiles('audit-detail'), 6, 'src/modules/audit-detail');
@@ -1933,7 +1911,7 @@ function assertInfraCompositionEntryInProgram(repoFiles: string[]) {
   }
 }
 
-test('受检范围冻结：--listFiles = 640 受检 TS（根入口 server.ts + 62 shared + 15 platform + 430 modules + 112 http + 20 infra/composition/entry）+ 4 个 src/types 骨架 + 本地声明 + 92 个传递加载 JS（0 infra + 75 modules + 0 http + 0 routes + 17 composition，checkJs:false 不检查）= 737 项', () => {
+test('受检范围冻结：--listFiles = 661 受检 TS（根入口 server.ts + 62 shared + 15 platform + 451 modules + 112 http + 20 infra/composition/entry）+ 4 个 src/types 骨架 + 本地声明 + 71 个传递加载 JS（0 infra + 54 modules + 0 http + 0 routes + 17 composition，checkJs:false 不检查）= 737 项', () => {
   const result = runTsc(['-p', 'tsconfig.backend.json', '--noEmit', '--listFiles']);
   assert.equal(result.status, 0, `${result.stderr}${result.stdout}`);
   const repoFiles = result.stdout
@@ -1950,7 +1928,7 @@ test('受检范围冻结：--listFiles = 640 受检 TS（根入口 server.ts + 6
   assert.equal(
     repoFiles.length,
     737,
-    '受检范围必须恰 737 项（640 受检 TS + 4 types + 1 声明 + 92 个传递加载 JS）',
+    '受检范围必须恰 737 项（661 受检 TS + 4 types + 1 声明 + 71 个传递加载 JS）',
   );
   // checkJs:false 下 JS 只作为模块依赖载入，不进 include、不被检查（不得再为它们补注解）。
   for (const rel of TRANSITIVE_JS) {
@@ -1961,7 +1939,7 @@ test('受检范围冻结：--listFiles = 640 受检 TS（根入口 server.ts + 6
   assert.deepEqual(EXCLUDED_SHARED_AI_FILES, [], 'ai 排除清单必须为空（0 个 ai .js）');
   assert.deepEqual(EXCLUDED_MODULE_FILES, [], 'modules 排除清单必须为空（0 个 modules .js）');
   for (const rel of MODULES_FILES) {
-    assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（modules 430/430 受检）`);
+    assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（modules 451/451 受检）`);
   }
   for (const rel of CONTRACTS_FILES) {
     assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（contracts 49/49 受检）`);

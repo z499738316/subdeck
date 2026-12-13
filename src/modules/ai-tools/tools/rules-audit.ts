@@ -1,15 +1,64 @@
 import { normalizeRuleProviderYaml, splitRuleFields } from '../../proxy/service.js';
 import { clipText } from './text.js';
 
+/** 规则条目（按 type\0payload\0policy\0options 去重后的首行与全部行号）。 */
+type RuleEntry = {
+  type: string;
+  payload: string;
+  policy: string;
+  options: string;
+  lines: number[];
+};
+
+type PayloadHit = { policy: string; line: number };
+
+type DuplicateGroup = {
+  type: string;
+  payload: string;
+  policy: string;
+  lines: number[];
+  count: number;
+};
+
+type ConflictGroup = {
+  type: string;
+  payload: string;
+  policies: Array<{ policy: string; lines: number[] }>;
+};
+
+type MalformedEntry = { line: number; text: string };
+
+/** 审计中间状态：只由本模块构造与读取。 */
+type AuditState = {
+  typeCounts: Map<string, number>;
+  policyCounts: Map<string, number>;
+  exact: Map<string, RuleEntry>;
+  byPayload: Map<string, PayloadHit[]>;
+  malformed: MalformedEntry[];
+  duplicates: DuplicateGroup[];
+  conflicts: ConflictGroup[];
+  entries: number;
+  comments: number;
+  blank: number;
+};
+
+/** 逐行归一结果：blank/comment 早退，line 继续解析。 */
+type NormalizedRuleLine = { kind: 'blank' } | { kind: 'comment' } | { kind: 'line'; line: string };
+
+/** 规则拆解结果：malformed 分支只有 type。 */
+type ParsedRuleParts =
+  | { type: string; malformed: true }
+  | { type: string; payload: string; policy: string; options: string };
+
 const COMPLEX_RULE_TYPES = new Set(['AND', 'OR', 'NOT', 'SUB-RULE']);
 
-function pushCount(map, key) {
+function pushCount(map: Map<string, number>, key: string | undefined) {
   if (!key) return;
   map.set(key, (map.get(key) || 0) + 1);
 }
 
 /** 去掉 YAML 列表前缀与引号，区分空白行和注释行。 */
-function normalizeRuleLine(raw) {
+function normalizeRuleLine(raw: string): NormalizedRuleLine {
   let line = raw.trim();
   if (!line) return { kind: 'blank' };
   if (
@@ -27,7 +76,7 @@ function normalizeRuleLine(raw) {
       (line.startsWith("'") && line.endsWith("'"))
     ) {
       try {
-        const parsed = JSON.parse(line);
+        const parsed: unknown = JSON.parse(line);
         if (typeof parsed === 'string') line = parsed;
       } catch {
         line = line.slice(1, -1);
@@ -38,11 +87,12 @@ function normalizeRuleLine(raw) {
 }
 
 /** 按规则类型拆分 payload / policy / options；格式不完整时返回 malformed。 */
-function parseRuleParts(line) {
+function parseRuleParts(line: string): ParsedRuleParts {
   const parts = splitRuleFields(line);
   const type = String(parts[0] || '').toUpperCase();
   let payload = '';
-  let policy;
+  // 所有成功分支都会在返回前赋值 policy（base 同样无初值；malformed 分支不读取）。
+  let policy: string;
   let options = '';
   if (type === 'MATCH') {
     if (parts.length < 2 || !parts[1]) {
@@ -67,15 +117,20 @@ function parseRuleParts(line) {
   return { type, payload, policy, options };
 }
 
-function recordRuleEntry(state, index, parsed) {
+function recordRuleEntry(
+  state: AuditState,
+  index: number,
+  parsed: { type: string; payload: string; policy: string; options: string },
+) {
   const { type, payload, policy, options } = parsed;
   state.entries += 1;
   pushCount(state.typeCounts, type);
   pushCount(state.policyCounts, policy);
 
   const identity = `${type}\u0000${payload}\u0000${policy}\u0000${options}`;
-  if (state.exact.has(identity)) {
-    state.exact.get(identity).lines.push(index + 1);
+  const existing = state.exact.get(identity);
+  if (existing) {
+    existing.lines.push(index + 1);
   } else {
     state.exact.set(identity, {
       type,
@@ -89,11 +144,12 @@ function recordRuleEntry(state, index, parsed) {
   if (type !== 'MATCH') {
     const payloadKey = `${type}\u0000${payload.toLowerCase()}`;
     if (!state.byPayload.has(payloadKey)) state.byPayload.set(payloadKey, []);
-    state.byPayload.get(payloadKey).push({ policy, line: index + 1 });
+    // 上一行已保证该 key 存在（与 base 相同）。
+    state.byPayload.get(payloadKey)?.push({ policy, line: index + 1 });
   }
 }
 
-function processRuleLine(raw, index, state) {
+function processRuleLine(raw: string, index: number, state: AuditState) {
   const normalized = normalizeRuleLine(raw);
   if (normalized.kind === 'blank') {
     state.blank += 1;
@@ -104,14 +160,14 @@ function processRuleLine(raw, index, state) {
     return;
   }
   const parsed = parseRuleParts(normalized.line);
-  if (parsed.malformed) {
+  if ('malformed' in parsed) {
     state.malformed.push({ line: index + 1, text: clipText(raw.trim(), 160) });
     return;
   }
   recordRuleEntry(state, index, parsed);
 }
 
-function collectDuplicateGroups(exact, duplicates) {
+function collectDuplicateGroups(exact: Map<string, RuleEntry>, duplicates: DuplicateGroup[]) {
   let duplicateCount = 0;
   let duplicateGroups = 0;
   for (const item of exact.values()) {
@@ -131,13 +187,14 @@ function collectDuplicateGroups(exact, duplicates) {
   return { duplicateCount, duplicateGroups };
 }
 
-function collectConflicts(byPayload, conflicts) {
+function collectConflicts(byPayload: Map<string, PayloadHit[]>, conflicts: ConflictGroup[]) {
   let conflictCount = 0;
   for (const [key, hits] of byPayload) {
-    const policies = new Map();
+    const policies = new Map<string, number[]>();
     for (const hit of hits) {
       if (!policies.has(hit.policy)) policies.set(hit.policy, []);
-      policies.get(hit.policy).push(hit.line);
+      // 上一行已保证该 key 存在（与 base 相同）。
+      policies.get(hit.policy)?.push(hit.line);
     }
     if (policies.size < 2) continue;
     conflictCount += 1;
@@ -156,24 +213,24 @@ function collectConflicts(byPayload, conflicts) {
   return conflictCount;
 }
 
-function sortedCounts(map) {
+function sortedCounts(map: Map<string, number>): Record<string, number> {
   return [...map.entries()]
     .sort((a, b) => b[1] - a[1])
     .slice(0, 20)
-    .reduce((acc, [key, value]) => {
+    .reduce<Record<string, number>>((acc, [key, value]) => {
       acc[key] = value;
       return acc;
     }, {});
 }
 
 /** 审计规则文本，返回重复、冲突和格式问题的位置信息。 */
-export function analyzeRuleText(content) {
+export function analyzeRuleText(content: unknown) {
   // 与资源保存共用同一套 YAML 转换和顶层逗号拆分，避免 AND/OR 的嵌套
   // 逗号被误判、YAML payload 被当成分隔符混乱的规则行。
   const yaml = normalizeRuleProviderYaml(content);
   const source = yaml.converted ? yaml.content : String(content ?? '');
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
-  const state = {
+  const state: AuditState = {
     typeCounts: new Map(),
     policyCounts: new Map(),
     exact: new Map(),

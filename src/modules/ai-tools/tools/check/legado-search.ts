@@ -2,9 +2,9 @@ import { resolveToolIo } from '../../io.js';
 import { redactSecrets } from '../fetch.js';
 import { LegadoUnsupportedRule, resolveLegadoVars, runLegadoRule } from '../html.js';
 import { fetchStageText } from './tvbox-site.js';
-import { legadoRuleFromList, noteSelector } from './legado-state.js';
+import { legadoRuleFromList, noteSelector, type LegadoState } from './legado-state.js';
 
-function runSearchRules(state, text) {
+function runSearchRules(state: LegadoState, text: string) {
   const source = state.source;
   const keyword = state.keyword;
   const bookListRule = legadoRuleFromList(source.ruleSearch?.bookList);
@@ -20,7 +20,7 @@ function runSearchRules(state, text) {
   let searchOk = true;
   const first = listResult.values[0];
   const fields = source.ruleSearch || {};
-  const pick = (name) => {
+  const pick = (name: string) => {
     const rule = legadoRuleFromList(fields[name]);
     if (!rule) return '';
     try {
@@ -37,19 +37,28 @@ function runSearchRules(state, text) {
     }
   };
   if (typeof first === 'object' && first !== null) {
-    searchOk = Boolean(first.name || first.bookName || first.bookUrl);
+    // 边界：列表项为外部 JSON 对象；按既有动态字段读取（同 base）。
+    const firstView = first as Record<string, unknown>;
+    searchOk = Boolean(firstView.name || firstView.bookName || firstView.bookUrl);
   }
+  // 边界：typeof 分支内按既有动态字段读取（base 同样未对 null 单独判空）。
+  const fallback = first as Record<string, unknown>;
   const firstBook = {
     name:
-      pick('name') || (typeof first === 'object' ? String(first.name || first.bookName || '') : ''),
+      pick('name') ||
+      (typeof first === 'object' ? String(fallback.name || fallback.bookName || '') : ''),
     author: pick('author'),
-    bookUrl: pick('bookUrl') || (typeof first === 'object' ? String(first.bookUrl || '') : ''),
+    bookUrl: pick('bookUrl') || (typeof first === 'object' ? String(fallback.bookUrl || '') : ''),
     coverUrl: pick('coverUrl'),
   };
   return { searchOk, firstBook, itemCount };
 }
 
-export async function runSearchStage(state, searchUrlTemplate, io = resolveToolIo()) {
+export async function runSearchStage(
+  state: LegadoState,
+  searchUrlTemplate: unknown,
+  io = resolveToolIo(undefined),
+) {
   const source = state.source;
   const searchUrl = resolveLegadoVars(searchUrlTemplate, {
     key: encodeURIComponent(state.keyword),
@@ -60,7 +69,8 @@ export async function runSearchStage(state, searchUrlTemplate, io = resolveToolI
   const searchFetch = await fetchStageText(searchUrl, { io });
   let searchOk = false;
   let searchError = '';
-  let firstBook = null;
+  let firstBook: { name?: string; author?: string; bookUrl?: string; coverUrl?: string } | null =
+    null;
   let itemCount = 0;
   if (!searchFetch.ok) {
     searchError = searchFetch.error;
@@ -78,7 +88,9 @@ export async function runSearchStage(state, searchUrlTemplate, io = resolveToolI
         state.unsupportedRule = err.rule;
         searchError = '规则包含 @js 等不支持的能力';
       } else {
-        searchError = err?.message || '搜索规则执行失败';
+        // 异常对象边界：只按既有 message 分支读取（运行期原值透传，同 base）。
+        const failureView = err as { message?: string } | null | undefined;
+        searchError = failureView?.message || '搜索规则执行失败';
       }
     }
   }

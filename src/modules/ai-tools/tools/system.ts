@@ -1,7 +1,8 @@
 import { ACCESS_KINDS } from '../constants.js';
 import { resolveToolData } from '../data.js';
+import type { ToolContextView, ToolDataView } from './shared.js';
 
-const APP_HELP_SECTIONS = [
+const APP_HELP_SECTIONS: Array<{ topic: string; body: string }> = [
   {
     topic: '资源',
     body: '资源分为规则、TVBox 源、书源合集、OPML 订阅清单、通用文件和 AI 模型。资源不再直接发布，没有资源级公开链接或访问密钥；公开链接只在聚合中创建。规则、TVBox、书源、OPML、通用文件分别通过对应聚合发布，AI 模型通过 AI 聚合发布网关。AI 助手只能创建或修改前五种资源，不能修改 AI 模型资源。',
@@ -36,9 +37,14 @@ const APP_HELP_SECTIONS = [
   },
 ];
 
-function resolveIssuesRange(args) {
-  const range = ['24h', '7d', '30d'].includes(args.range) ? args.range : '24h';
-  const kind = ACCESS_KINDS.includes(args.kind) ? args.kind : '';
+/** 诊断入参视图：模型参数按既有字段读取（同 base）。 */
+type IssuesArgsView = { range?: string; kind?: string };
+
+function resolveIssuesRange(args: IssuesArgsView) {
+  const ranges: readonly string[] = ['24h', '7d', '30d'];
+  const range = ranges.includes(args.range ?? '') ? (args.range ?? '') : '24h';
+  const kinds: readonly string[] = ACCESS_KINDS;
+  const kind = kinds.includes(args.kind ?? '') ? (args.kind ?? '') : '';
   const spanMs =
     range === '7d'
       ? 7 * 24 * 60 * 60 * 1000
@@ -47,7 +53,7 @@ function resolveIssuesRange(args) {
         : 24 * 60 * 60 * 1000;
   const cutoff = new Date(Date.now() - spanMs).toISOString();
   const where = ['created_at >= ?'];
-  const params = [cutoff];
+  const params: unknown[] = [cutoff];
   if (kind) {
     where.push('kind = ?');
     params.push(kind);
@@ -55,7 +61,7 @@ function resolveIssuesRange(args) {
   return { range, kind, cutoff, whereSql: where.join(' AND '), params };
 }
 
-function queryIssueTotals(db, whereSql, params) {
+function queryIssueTotals(db: ToolDataView['db'], whereSql: string, params: unknown[]) {
   return db
     .prepare(
       `SELECT COUNT(*) AS total,
@@ -67,7 +73,7 @@ function queryIssueTotals(db, whereSql, params) {
     .get(...params);
 }
 
-function queryIssueByKind(db, whereSql, params) {
+function queryIssueByKind(db: ToolDataView['db'], whereSql: string, params: unknown[]) {
   return db
     .prepare(
       `SELECT kind, COUNT(*) AS total, COALESCE(SUM(status >= 400), 0) AS errors
@@ -77,7 +83,7 @@ function queryIssueByKind(db, whereSql, params) {
     .all(...params);
 }
 
-function queryIssueStatusCounts(db, whereSql, params) {
+function queryIssueStatusCounts(db: ToolDataView['db'], whereSql: string, params: unknown[]) {
   return db
     .prepare(
       `SELECT status, COUNT(*) AS count
@@ -87,7 +93,7 @@ function queryIssueStatusCounts(db, whereSql, params) {
     .all(...params);
 }
 
-function queryIssueTopErrors(db, whereSql, params) {
+function queryIssueTopErrors(db: ToolDataView['db'], whereSql: string, params: unknown[]) {
   return db
     .prepare(
       `SELECT kind, path, status, COUNT(*) AS count,
@@ -98,7 +104,7 @@ function queryIssueTopErrors(db, whereSql, params) {
     .all(...params);
 }
 
-function queryIssueModels(db, whereSql, params) {
+function queryIssueModels(db: ToolDataView['db'], whereSql: string, params: unknown[]) {
   return db
     .prepare(
       `SELECT model, COUNT(*) AS total,
@@ -110,9 +116,9 @@ function queryIssueModels(db, whereSql, params) {
     .all(...params);
 }
 
-export function toolGetRecentIssues(args, ctx) {
-  const data = resolveToolData(ctx);
-  const { range, kind, cutoff, whereSql, params } = resolveIssuesRange(args);
+export function toolGetRecentIssues(args: unknown, ctx: unknown) {
+  const data = resolveToolData(ctx as ToolContextView) as ToolDataView;
+  const { range, kind, cutoff, whereSql, params } = resolveIssuesRange(args as IssuesArgsView);
   data.flushAccessLogs();
 
   const totals = queryIssueTotals(data.db, whereSql, params);
@@ -143,8 +149,9 @@ export function toolGetRecentIssues(args, ctx) {
   };
 }
 
-export function toolGetAppHelp(args) {
-  const topic = String(args.topic ?? '')
+export function toolGetAppHelp(args: unknown) {
+  const view = args as { topic?: unknown };
+  const topic = String(view.topic ?? '')
     .trim()
     .toLowerCase();
   const sections = topic

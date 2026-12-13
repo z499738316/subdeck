@@ -2,11 +2,26 @@ import { resolveToolIo } from '../../io.js';
 import { redactSecrets } from '../fetch.js';
 import { LegadoUnsupportedRule, runLegadoRule } from '../html.js';
 import { fetchStageText } from './tvbox-site.js';
-import { legadoRuleFromList, noteSelector } from './legado-state.js';
+import { legadoRuleFromList, noteSelector, type LegadoState } from './legado-state.js';
 
-function parseDetailBook(state, text, firstBook) {
+/** 详情书籍视图：字段由既有规则输出或首条命中构造。 */
+type LegadoBookView = {
+  name?: string;
+  author?: string;
+  bookUrl?: string;
+  coverUrl?: string;
+  intro?: string;
+};
+
+/** 搜索命中视图：进入详情阶段前已由守卫确认 bookUrl 非空。 */
+type SearchHitView = LegadoBookView & { bookUrl: string };
+
+/** 章节视图：目录阶段产出的 name/url。 */
+type LegadoChapterView = { name?: string; url?: string };
+
+function parseDetailBook(state: LegadoState, text: string, firstBook: SearchHitView) {
   const info = state.source.ruleBookInfo || {};
-  const pick = (name) => {
+  const pick = (name: string) => {
     const rule = legadoRuleFromList(info[name]);
     if (!rule) return '';
     try {
@@ -21,7 +36,7 @@ function parseDetailBook(state, text, firstBook) {
       return '';
     }
   };
-  const detailBook = {
+  const detailBook: LegadoBookView = {
     ...firstBook,
     name: pick('name') || firstBook.name,
     author: pick('author') || firstBook.author,
@@ -37,7 +52,7 @@ function parseDetailBook(state, text, firstBook) {
   };
 }
 
-export async function runDetailStage(state, io = resolveToolIo()) {
+export async function runDetailStage(state: LegadoState, io = resolveToolIo(undefined)) {
   state.detailBook = state.firstBook || {};
   if (!(state.searchOk && state.firstBook?.bookUrl)) {
     state.stages.push({
@@ -53,11 +68,12 @@ export async function runDetailStage(state, io = resolveToolIo()) {
     });
     return;
   }
-  const firstBook = state.firstBook;
+  // 边界：上一行守卫已确认 firstBook.bookUrl 非空（base 同一条件后才读取）。
+  const firstBook = state.firstBook as SearchHitView;
   const detailStarted = Date.now();
   const detailFetch = await fetchStageText(firstBook.bookUrl, { io });
   let detailOk = false;
-  let detailError;
+  let detailError: string;
   let tocUrl = '';
   if (!detailFetch.ok) {
     detailError = detailFetch.error;
@@ -85,7 +101,7 @@ export async function runDetailStage(state, io = resolveToolIo()) {
   });
 }
 
-function runTocRules(state, text, tocUrl) {
+function runTocRules(state: LegadoState, text: string, tocUrl: string) {
   const source = state.source;
   const listRule = legadoRuleFromList(source.ruleToc?.chapterList);
   if (!listRule) throw new Error('缺少 ruleToc.chapterList');
@@ -100,7 +116,7 @@ function runTocRules(state, text, tocUrl) {
   const first = listResult.values[0];
   const pickName = legadoRuleFromList(source.ruleToc?.chapterName);
   const pickUrl = legadoRuleFromList(source.ruleToc?.chapterUrl);
-  const run = (rule, item = first) => {
+  const run = (rule: string, item: unknown = first) => {
     if (!rule) return '';
     try {
       const result = runLegadoRule(typeof item === 'object' ? item : text, rule, {
@@ -114,13 +130,15 @@ function runTocRules(state, text, tocUrl) {
       return '';
     }
   };
-  const firstChapter = {
+  // 边界：列表项为外部 JSON 对象；按既有动态字段读取（base 同样未对 null 单独判空）。
+  const firstView = first as Record<string, unknown>;
+  const firstChapter: LegadoChapterView = {
     name:
       run(pickName) ||
-      (typeof first === 'object' ? String(first.name || first.chapterName || '') : ''),
+      (typeof first === 'object' ? String(firstView.name || firstView.chapterName || '') : ''),
     url:
       run(pickUrl) ||
-      (typeof first === 'object' ? String(first.url || first.chapterUrl || '') : ''),
+      (typeof first === 'object' ? String(firstView.url || firstView.chapterUrl || '') : ''),
   };
   const tocSample = listResult.values
     .slice(0, state.maxItems)
@@ -128,7 +146,9 @@ function runTocRules(state, text, tocUrl) {
       const name = typeof item === 'object' && item !== null ? run(pickName, item) : '';
       if (name) return name;
       if (typeof item === 'object' && item !== null) {
-        return String(item.name || item.chapterName || '');
+        // 边界：列表项为外部 JSON 对象；按既有动态字段读取（同 base）。
+        const itemView = item as Record<string, unknown>;
+        return String(itemView.name || itemView.chapterName || '');
       }
       return String(item || '').trim();
     })
@@ -141,7 +161,7 @@ function runTocRules(state, text, tocUrl) {
   };
 }
 
-export async function runTocStage(state, io = resolveToolIo()) {
+export async function runTocStage(state: LegadoState, io = resolveToolIo(undefined)) {
   if (!(state.detailOk && state.tocUrl)) {
     state.stages.push({
       stage: 'toc',
@@ -161,8 +181,8 @@ export async function runTocStage(state, io = resolveToolIo()) {
   const tocFetch = await fetchStageText(tocUrl, { io });
   let tocOk = false;
   let tocError = '';
-  let tocSample = [];
-  let firstChapter = null;
+  let tocSample: string[] = [];
+  let firstChapter: LegadoChapterView | null = null;
   let itemCount = 0;
   if (!tocFetch.ok) {
     tocError = tocFetch.error;
@@ -181,7 +201,9 @@ export async function runTocStage(state, io = resolveToolIo()) {
         state.earlyUnsupported = err.rule;
         return;
       }
-      tocError = err?.message || '目录规则执行失败';
+      // 异常对象边界：只按既有 message 分支读取（运行期原值透传，同 base）。
+      const failureView = err as { message?: string } | null | undefined;
+      tocError = failureView?.message || '目录规则执行失败';
     }
   }
   state.tocOk = tocOk;
@@ -199,7 +221,7 @@ export async function runTocStage(state, io = resolveToolIo()) {
   });
 }
 
-function runContentRules(state, text, contentUrl) {
+function runContentRules(state: LegadoState, text: string, contentUrl: string) {
   const rule = legadoRuleFromList(state.source.ruleContent?.content);
   if (!rule) throw new Error('缺少 ruleContent.content');
   const result = runLegadoRule(text, rule, {
@@ -214,7 +236,7 @@ function runContentRules(state, text, contentUrl) {
   return { contentOk: contentSample.length > 0, contentSample };
 }
 
-export async function runContentStage(state, io = resolveToolIo()) {
+export async function runContentStage(state: LegadoState, io = resolveToolIo(undefined)) {
   if (!(state.tocOk && state.firstChapter?.url)) {
     state.stages.push({
       stage: 'content',
@@ -229,7 +251,9 @@ export async function runContentStage(state, io = resolveToolIo()) {
     });
     return;
   }
-  const contentUrl = state.firstChapter.url;
+  // 边界：上一行守卫已确认 firstChapter.url 非空（base 同一条件后才读取）。
+  const chapter = state.firstChapter as LegadoChapterView & { url: string };
+  const contentUrl = chapter.url;
   const contentStarted = Date.now();
   const contentFetch = await fetchStageText(contentUrl, { io });
   let contentOk = false;
@@ -250,7 +274,9 @@ export async function runContentStage(state, io = resolveToolIo()) {
         state.earlyUnsupported = err.rule;
         return;
       }
-      contentError = err?.message || '正文规则执行失败';
+      // 异常对象边界：只按既有 message 分支读取（运行期原值透传，同 base）。
+      const failureView = err as { message?: string } | null | undefined;
+      contentError = failureView?.message || '正文规则执行失败';
     }
   }
   state.stages.push({

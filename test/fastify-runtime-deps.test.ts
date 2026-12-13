@@ -417,7 +417,7 @@ function assertRuntimeDepsConsoleAndEnv(
   }
 }
 
-// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d：modules 迁移目录与总数（430）。
+// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e：modules 迁移目录与总数（451）。
 const MIGRATED_MODULE_DIRS = Object.freeze([
   ['auth', 10],
   ['settings', 9],
@@ -433,7 +433,7 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['b6a', 22],
   ['ai-gateway', 62],
   ['ai-assistant', 8],
-  ['ai-tools', 21],
+  ['ai-tools', 42],
 ] as Array<[string, number]>);
 
 function assertModules4aRuntimeDeps(runtime: SSet, processEnvAllowed: SSet, nodeImportsByFile: IM) {
@@ -507,7 +507,7 @@ const AI_GATEWAY_NODE_IMPORTS: Array<[string, string[]]> = [
   ['src/modules/ai-gateway/sampling/store.ts', ['node:path']],
 ];
 
-test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b/mcp 递归 47 + b6a 递归 22 + ai-gateway 62 + ai-assistant 8 + ai-tools 21 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d）', () => {
+test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b/mcp 递归 47 + b6a 递归 22 + ai-gateway 62 + ai-assistant 8 + ai-tools 42 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e）', () => {
   const runtime = new Set(
     listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
   );
@@ -565,7 +565,7 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     ['src/modules/b6a/public/plugin.ts', ['node:crypto', '@fastify/cors', '@fastify/etag']],
   ]);
   const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
-  assert.equal(scanned.length, 430, '430 个 modules .ts 必须全部纳入运行时依赖扫描');
+  assert.equal(scanned.length, 451, '451 个 modules .ts 必须全部纳入运行时依赖扫描');
 });
 
 test('白名单 helper 反例：第三个运行时依赖必须失败', () => {

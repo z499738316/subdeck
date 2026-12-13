@@ -5,13 +5,36 @@ import { parseRuleSource } from '../../../rule-formats/service.js';
 import { getDomainPack } from '../../domain-packs.js';
 import { toolError } from '../fetch.js';
 
-function validateProxyRules(content, ruleType, args) {
-  const errors = [];
-  const warnings = [];
-  const behavior = ['classical', 'domain', 'ipcidr'].includes(args.behavior)
-    ? args.behavior
-    : 'classical';
-  const parsed = parseRuleSource(content, { behavior });
+/** 校验入参视图：模型参数按既有字段读取（同 base）。 */
+type ValidateArgsView = {
+  kind?: unknown;
+  content?: unknown;
+  rule_type?: unknown;
+  behavior?: unknown;
+};
+
+/** 规则解析结果视图：parseRuleSource / parseLegadoRuleDocument 的运行期返回。 */
+type ParsedSourceView = {
+  rules: unknown[];
+  skipped?: Array<{ line: unknown; reason: unknown }>;
+};
+
+type ParsedLegadoView = {
+  items?: unknown[];
+  warnings?: string[];
+  errors?: string[];
+};
+
+function validateProxyRules(content: string, ruleType: string, args: ValidateArgsView) {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const behaviors: readonly string[] = ['classical', 'domain', 'ipcidr'];
+  // 非字符串不可能命中白名单（includes 只比较同值），typeof 守卫与 base 判定等价。
+  const behavior =
+    typeof args.behavior === 'string' && behaviors.includes(args.behavior)
+      ? args.behavior
+      : 'classical';
+  const parsed = parseRuleSource(content, { behavior }) as ParsedSourceView;
   warnings.push(
     ...(parsed.skipped || []).map((item) => `第 ${item.line} 行已跳过：${item.reason}`),
   );
@@ -27,10 +50,10 @@ function validateProxyRules(content, ruleType, args) {
   };
 }
 
-function validateLegadoRules(content, ruleType) {
-  const errors = [];
-  const warnings = [];
-  const parsed = parseLegadoRuleDocument(content, ruleType);
+function validateLegadoRules(content: string, ruleType: string) {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const parsed = parseLegadoRuleDocument(content, ruleType) as ParsedLegadoView;
   warnings.push(...(parsed.warnings || []));
   errors.push(...(parsed.errors || []));
   if (!parsed.items?.length) errors.push('没有解析到任何规则');
@@ -44,7 +67,7 @@ function validateLegadoRules(content, ruleType) {
   };
 }
 
-function validateRules(content, args) {
+function validateRules(content: string, args: ValidateArgsView) {
   const ruleType = normalizeRuleType(String(args.rule_type ?? ''));
   if (!args.rule_type) {
     return toolError('invalid_arguments', '校验规则时必须提供 rule_type');
@@ -53,26 +76,36 @@ function validateRules(content, args) {
   return validateLegadoRules(content, ruleType);
 }
 
-function validateAiModel(content) {
-  const errors = [];
-  const warnings = [];
-  let parsed;
+function validateAiModel(content: string) {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  let parsed: unknown;
   try {
     parsed = JSON.parse(content);
   } catch (err) {
-    return { ok: false, kind: 'ai_model', errors: [`JSON 解析失败：${err.message}`], warnings };
+    // 异常对象边界：只按既有 message 分支读取（运行期原值透传，同 base）。
+    const failureView = err as { message?: string };
+    return {
+      ok: false,
+      kind: 'ai_model',
+      errors: [`JSON 解析失败：${failureView.message}`],
+      warnings,
+    };
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { ok: false, kind: 'ai_model', errors: ['AI 模型配置必须是 JSON 对象'], warnings };
   }
-  if (!String(parsed.baseUrl || '').trim()) errors.push('缺少 baseUrl');
-  if (!String(parsed.model || '').trim()) errors.push('缺少 model');
+  // 边界：上面已判定为非数组对象；按既有动态字段读取（同 base）。
+  const parsedView = parsed as Record<string, unknown>;
+  if (!String(parsedView.baseUrl || '').trim()) errors.push('缺少 baseUrl');
+  if (!String(parsedView.model || '').trim()) errors.push('缺少 model');
   return { ok: errors.length === 0, kind: 'ai_model', errors, warnings };
 }
 
-export async function toolValidateResource(args) {
-  const kind = String(args.kind ?? '').trim();
-  const content = String(args.content ?? '');
+export async function toolValidateResource(args: unknown) {
+  const view = args as ValidateArgsView;
+  const kind = String(view.kind ?? '').trim();
+  const content = String(view.content ?? '');
   const pack = getDomainPack(kind);
   const genericKinds = ['rules', 'opml', 'raw', 'ai_model'];
   if (!pack && !genericKinds.includes(kind)) {
@@ -81,14 +114,14 @@ export async function toolValidateResource(args) {
   if (!content.trim() && kind !== 'raw') {
     return toolError('invalid_arguments', 'content 不能为空');
   }
-  const errors = [];
-  const warnings = [];
+  const errors: string[] = [];
+  const warnings: string[] = [];
   try {
     if (pack) {
       const result = await pack.validate({ content, args });
       return result && typeof result === 'object' ? result : { ok: true, kind, errors, warnings };
     }
-    if (kind === 'rules') return validateRules(content, args);
+    if (kind === 'rules') return validateRules(content, view);
     if (kind === 'opml') {
       const parsed = normalizeOpmlContent(content);
       errors.push(...parsed.errors);
@@ -101,6 +134,8 @@ export async function toolValidateResource(args) {
     if (err instanceof HttpError) {
       return { ok: false, kind, errors: [err.message], warnings };
     }
-    return { ok: false, kind, errors: [err?.message || '校验失败'], warnings };
+    // 异常对象边界：只按既有 message 分支读取（运行期原值透传，同 base）。
+    const failureView = err as { message?: string } | null | undefined;
+    return { ok: false, kind, errors: [failureView?.message || '校验失败'], warnings };
   }
 }

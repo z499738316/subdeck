@@ -1,8 +1,40 @@
 import { HEALTH_MAX_BYTES, HEALTH_TIMEOUT_MS } from '../constants.js';
 import { resolveToolIo } from '../io.js';
 import { clipText, decodeHtmlEntities, htmlToText } from './text.js';
+import type { ToolContextView } from './shared.js';
 
-function scoreApiCandidate(url, evidence) {
+/** CMS 响应摘要：字段由 summarizeCmsJson/summarizeCmsXml 归一产出。 */
+type CmsSummary = {
+  isCms: boolean;
+  classes: string[];
+  total: number;
+  sampleTitles: string[];
+  playFroms: string[];
+  fields: string[];
+};
+
+/** 识别结果：tvbox=true 表示看起来是 TVBox 配置；否则给出 CMS 摘要与格式。 */
+type CmsDetection =
+  | { tvbox: true; summary?: CmsSummary; format?: string }
+  | { tvbox?: false; summary: CmsSummary; format: string };
+
+/** 单站点探测结果：成功/失败分支共用同一对象形状（键集与 base 一致）。 */
+export type CmsProbeResult = {
+  ok: boolean;
+  latencyMs?: number;
+  bytes?: number;
+  error?: string;
+  format?: string;
+  total?: number;
+  classes?: string[];
+  sampleTitles?: string[];
+  playFroms?: string[];
+};
+
+/** 候选接口视图：url/evidence/score 由 extractApiCandidates 产出（note 仅供展示字段读取）。 */
+type ApiCandidate = { url: string; evidence: string; score: number; note?: unknown };
+
+function scoreApiCandidate(url: string, evidence: string): number {
   const haystack = `${url} ${evidence}`;
   let score = 0;
   if (/provide\/vod/i.test(url)) score += 6;
@@ -16,17 +48,18 @@ function scoreApiCandidate(url, evidence) {
   return score;
 }
 
-export function extractApiCandidates(html, baseUrl) {
+export function extractApiCandidates(html: unknown, baseUrl: unknown): ApiCandidate[] {
   const source = decodeHtmlEntities(String(html ?? ''));
-  const found = new Map();
+  const found = new Map<string, ApiCandidate>();
 
-  const add = (rawValue, evidence = '') => {
+  const add = (rawValue: unknown, evidence = '') => {
     const raw = String(rawValue ?? '').trim();
     if (!raw || raw.length > 2048) return;
     if (!/api|vod|provide|collect|caiji|json|xml/i.test(`${raw} ${evidence}`)) return;
-    let resolved;
+    let resolved: URL;
     try {
-      resolved = new URL(raw, baseUrl);
+      // 边界：baseUrl 为调用方传入的页面地址（base 同样直接交给 URL 构造器；非法值由 catch 回落）。
+      resolved = new URL(raw, baseUrl as string | URL);
     } catch {
       return;
     }
@@ -46,7 +79,7 @@ export function extractApiCandidates(html, baseUrl) {
   };
 
   const attrRe = /\b(?:href|src|data-[\w-]+)\s*=\s*["']([^"']+)["']/gi;
-  let match;
+  let match: RegExpExecArray | null;
   while ((match = attrRe.exec(source))) {
     add(match[1], source.slice(Math.max(0, match.index - 80), match.index + match[0].length + 80));
   }
@@ -67,10 +100,10 @@ export function extractApiCandidates(html, baseUrl) {
     .map(({ url, evidence, score }) => ({ url, evidence, score }));
 }
 
-export function commonApiGuesses(finalUrl) {
-  let origin;
+export function commonApiGuesses(finalUrl: unknown): Array<{ url: string; note: string }> {
+  let origin: string;
   try {
-    origin = new URL(finalUrl).origin;
+    origin = new URL(String(finalUrl)).origin;
   } catch {
     return [];
   }
@@ -81,19 +114,20 @@ export function commonApiGuesses(finalUrl) {
   ].map((url) => ({ url, note: '常见苹果CMS 路径，需探测确认，不能直接当作可用接口' }));
 }
 
-export function withAcList(rawUrl) {
+export function withAcList(rawUrl: string): string {
   const url = new URL(rawUrl);
   if (!url.searchParams.has('ac')) url.searchParams.set('ac', 'list');
   return url.href;
 }
 
-export function parseCmsJson(text) {
-  const value = JSON.parse(text);
+export function parseCmsJson(text: string): Record<string, unknown> | null {
+  const value: unknown = JSON.parse(text);
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  return value;
+  // 边界：JSON.parse 结果已判定为非数组对象；按既有动态字段读取（同 base）。
+  return value as Record<string, unknown>;
 }
 
-export function summarizeCmsJson(data) {
+export function summarizeCmsJson(data: Record<string, unknown>): CmsSummary {
   const classes = Array.isArray(data.class)
     ? data.class
     : Array.isArray(data.classes)
@@ -110,7 +144,7 @@ export function summarizeCmsJson(data) {
     .map((item) => String(item).trim())
     .filter(Boolean)
     .slice(0, 10);
-  const playFroms = [];
+  const playFroms: string[] = [];
   for (const item of list) {
     const value = item && (item.vod_play_from || item.play_from);
     if (!value) continue;
@@ -130,18 +164,18 @@ export function summarizeCmsJson(data) {
   };
 }
 
-export function summarizeCmsXml(text) {
+export function summarizeCmsXml(text: unknown): CmsSummary | null {
   const source = String(text ?? '');
   const looksLikeXml = /<\s*(rss|list|xml|videos?)\b/i.test(source.slice(0, 3000));
   if (!looksLikeXml) return null;
-  const classes = [];
+  const classes: string[] = [];
   const classRe = /<\s*ty\b[^>]*>([\s\S]*?)<\s*\/\s*ty\s*>/gi;
-  let match;
+  let match: RegExpExecArray | null;
   while ((match = classRe.exec(source)) && classes.length < 40) {
     const name = htmlToText(match[1]).trim();
     if (name) classes.push(name);
   }
-  const titles = [];
+  const titles: string[] = [];
   const nameRe = /<\s*name\b[^>]*>([\s\S]*?)<\s*\/\s*name\s*>/gi;
   while ((match = nameRe.exec(source)) && titles.length < 10) {
     const name = htmlToText(match[1]).trim();
@@ -162,7 +196,7 @@ export function summarizeCmsXml(text) {
  * 识别 CMS JSON/XML 响应。返回 { tvbox: true }、{ summary, format } 或 null。
  * 与旧 toolProbeTvboxApi / probeCmsSite 的内联分支完全一致。
  */
-export function detectCmsResponse(text) {
+export function detectCmsResponse(text: string): CmsDetection | null {
   if (text.startsWith('{') || text.startsWith('[')) {
     try {
       const data = parseCmsJson(text);
@@ -181,11 +215,11 @@ export function detectCmsResponse(text) {
 }
 
 /** 对单个 TVBox 采集接口做可用性探测；不抛出业务错误。 */
-export async function probeCmsSite(api, ctx) {
+export async function probeCmsSite(api: string, ctx: unknown): Promise<CmsProbeResult> {
   const started = Date.now();
   let response;
   try {
-    response = await resolveToolIo(ctx).fetchRemoteText(withAcList(api), {
+    response = await resolveToolIo(ctx as ToolContextView).fetchRemoteText(withAcList(api), {
       maxBytes: HEALTH_MAX_BYTES,
       timeoutMs: HEALTH_TIMEOUT_MS,
       userAgent: 'Sub-Deck AI Assistant',
@@ -194,24 +228,30 @@ export async function probeCmsSite(api, ctx) {
       },
     });
   } catch (err) {
-    return { ok: false, latencyMs: Date.now() - started, error: clipText(err.message, 200) };
+    // 异常对象边界：只读取既有 message（运行期原值透传，同 base）。
+    const failureView = err as { message: unknown };
+    return {
+      ok: false,
+      latencyMs: Date.now() - started,
+      error: clipText(failureView.message, 200),
+    };
   }
 
   const text = response.text.trim();
   const detected = detectCmsResponse(text);
-  if (detected?.tvbox) {
-    return {
-      ok: false,
-      latencyMs: Date.now() - started,
-      error: '返回的是 TVBox 配置，不是 CMS 采集接口',
-    };
-  }
   if (!detected) {
     return {
       ok: false,
       latencyMs: Date.now() - started,
       bytes: response.bytes,
       error: '响应不是可识别的 CMS JSON/XML',
+    };
+  }
+  if (detected.tvbox) {
+    return {
+      ok: false,
+      latencyMs: Date.now() - started,
+      error: '返回的是 TVBox 配置，不是 CMS 采集接口',
     };
   }
   const { summary, format } = detected;

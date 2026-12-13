@@ -5,12 +5,41 @@ import { MAX_LISTED_AGGREGATES, MAX_RESOURCE_REFS } from '../constants.js';
 import { aggregatePublicPath, aggregateSubscriptionNames } from '../aggregate-format.js';
 import { resolveToolData } from '../data.js';
 import { resolveToolIo } from '../io.js';
-import { resolveTargetResource, safeHost } from './shared.js';
+import {
+  resolveTargetResource,
+  safeHost,
+  type AggregateRowView,
+  type ToolContextView,
+  type ToolDataView,
+} from './shared.js';
 import { clipText } from './text.js';
 
-function aggregateSummary(aggregate, data) {
-  const config = aggregate.config || {};
-  const item = {
+/** 聚合配置子视图（来自 AggregateRowView['config']）。 */
+type AggregateConfig = NonNullable<AggregateRowView['config']>;
+
+/** 聚合摘要项：按现有分支动态追加字段。 */
+type AggregateSummaryItem = Record<string, unknown>;
+
+/** 资源引用（缺失/类型不符/停用提示共用同一形状）。 */
+type ResourceRef = {
+  id: unknown;
+  missing?: boolean;
+  name?: string;
+  slug?: unknown;
+  kind?: string;
+  enabled?: unknown;
+  wrongKind?: boolean;
+};
+
+/** 聚合详情视图：按 kind 动态追加子段。 */
+type AggregateResult = Record<string, unknown>;
+
+/** 规则标签表按字符串索引读取（表本身只有具名键）。 */
+const RULE_TYPE_LABEL_INDEX: Record<string, string> = RULE_TYPE_LABELS;
+
+function aggregateSummary(aggregate: AggregateRowView, data: ToolDataView): AggregateSummaryItem {
+  const config: AggregateConfig = aggregate.config || {};
+  const item: AggregateSummaryItem = {
     id: aggregate.id,
     name: aggregate.name,
     slug: aggregate.slug,
@@ -21,21 +50,23 @@ function aggregateSummary(aggregate, data) {
     updatedAt: aggregate.updatedAt || '',
   };
   if (aggregate.kind === 'substore') {
-    item.subscriptions = aggregateSubscriptionNames(aggregate);
-    item.subscriptionCount = item.subscriptions.length;
+    const subscriptions = aggregateSubscriptionNames(aggregate);
+    item.subscriptions = subscriptions;
+    item.subscriptionCount = subscriptions.length;
   } else if (aggregate.kind === 'rules') {
     const ruleType = normalizeRuleType(config.ruleType);
     item.ruleType = ruleType;
-    item.ruleTypeLabel = RULE_TYPE_LABELS[ruleType] || ruleType;
+    item.ruleTypeLabel = RULE_TYPE_LABEL_INDEX[ruleType] || ruleType;
     item.ruleCount = aggregate.ruleIds.length;
     if (ruleType === RULE_TYPE_PROXY) {
       item.behavior = config.behavior || 'classical';
       item.format = config.format || 'text';
     }
   } else if (aggregate.kind === 'tvbox') {
-    item.sourceCount = Array.isArray(config.sources) ? config.sources.length : 0;
-    item.enabledSourceCount = Array.isArray(config.sources)
-      ? config.sources.filter((source) => source && source.enabled !== false).length
+    const sources = config.sources;
+    item.sourceCount = Array.isArray(sources) ? sources.length : 0;
+    item.enabledSourceCount = Array.isArray(sources)
+      ? sources.filter((source) => source && source.enabled !== false).length
       : 0;
     item.customResourceCount = Array.isArray(config.customResourceIds)
       ? config.customResourceIds.length
@@ -53,8 +84,8 @@ function aggregateSummary(aggregate, data) {
   return item;
 }
 
-export function toolListAggregates(args, ctx) {
-  const data = resolveToolData(ctx);
+export function toolListAggregates(args: unknown, ctx: unknown) {
+  const data = resolveToolData(ctx as ToolContextView) as ToolDataView;
   const aggregates = data.listAggregates();
   const items = aggregates
     .slice(0, MAX_LISTED_AGGREGATES)
@@ -68,9 +99,9 @@ export function toolListAggregates(args, ctx) {
   };
 }
 
-function resolvedResourceRefs(ids, expectedKind, data) {
+function resolvedResourceRefs(ids: unknown, expectedKind: string | undefined, data: ToolDataView) {
   const list = Array.isArray(ids) ? ids : [];
-  return list.slice(0, MAX_RESOURCE_REFS).map((raw) => {
+  return list.slice(0, MAX_RESOURCE_REFS).map((raw): ResourceRef => {
     const id = Number(raw);
     const resource = data.findResourceById(id);
     if (!resource) return { id, missing: true };
@@ -85,27 +116,35 @@ function resolvedResourceRefs(ids, expectedKind, data) {
   });
 }
 
-function appendSubstore(result, aggregate) {
+function appendSubstore(result: AggregateResult, aggregate: AggregateRowView) {
+  const options = aggregate.options;
   result.subscriptions = aggregateSubscriptionNames(aggregate);
   result.options = {
-    mixedPort: aggregate.options?.mixedPort ?? 7890,
-    allowLan: Boolean(aggregate.options?.allowLan),
-    ipv6: Boolean(aggregate.options?.ipv6),
-    dns: aggregate.options?.dns || 'fake-ip',
+    mixedPort: options?.mixedPort ?? 7890,
+    allowLan: Boolean(options?.allowLan),
+    ipv6: Boolean(options?.ipv6),
+    dns: options?.dns || 'fake-ip',
   };
 }
 
-function appendRules(result, aggregate, config, warnings, data) {
+function appendRules(
+  result: AggregateResult,
+  aggregate: AggregateRowView,
+  config: AggregateConfig,
+  warnings: string[],
+  data: ToolDataView,
+) {
   const ruleType = normalizeRuleType(config.ruleType);
-  const typeLabel = RULE_TYPE_LABELS[ruleType] || ruleType;
+  const typeLabel = RULE_TYPE_LABEL_INDEX[ruleType] || ruleType;
   const behavior = config.behavior || 'classical';
   const ruleIds = Array.isArray(aggregate.ruleIds) ? aggregate.ruleIds : [];
   result.config =
     ruleType === RULE_TYPE_PROXY
       ? { ruleType, behavior, format: config.format || 'text' }
       : { ruleType };
-  result.rulesTruncated = ruleIds.length > MAX_RESOURCE_REFS;
-  if (result.rulesTruncated) {
+  const rulesTruncated = ruleIds.length > MAX_RESOURCE_REFS;
+  result.rulesTruncated = rulesTruncated;
+  if (rulesTruncated) {
     warnings.push(`规则成员超过 ${MAX_RESOURCE_REFS} 个，只展示前 ${MAX_RESOURCE_REFS} 个`);
   }
   result.rules = resolvedResourceRefs(ruleIds, 'rules', data).map((ref) => {
@@ -127,17 +166,23 @@ function appendRules(result, aggregate, config, warnings, data) {
   });
 }
 
-function appendTvboxOptions(result, aggregate, config) {
+function appendTvboxOptions(
+  result: AggregateResult,
+  aggregate: AggregateRowView,
+  config: AggregateConfig,
+) {
+  const options = config.options;
+  const custom = config.custom;
   result.options = {
-    cacheTtl: config.options?.cacheTtl ?? 300,
-    dedupe: config.options?.dedupe || 'smart',
-    tagNames: Boolean(config.options?.tagNames),
+    cacheTtl: options?.cacheTtl ?? 300,
+    dedupe: options?.dedupe || 'smart',
+    tagNames: Boolean(options?.tagNames),
   };
-  result.custom = config.custom
+  result.custom = custom
     ? {
-        sites: Array.isArray(config.custom.sites) ? config.custom.sites.length : 0,
-        lives: Array.isArray(config.custom.lives) ? config.custom.lives.length : 0,
-        parses: Array.isArray(config.custom.parses) ? config.custom.parses.length : 0,
+        sites: Array.isArray(custom.sites) ? custom.sites.length : 0,
+        lives: Array.isArray(custom.lives) ? custom.lives.length : 0,
+        parses: Array.isArray(custom.parses) ? custom.parses.length : 0,
       }
     : null;
   result.cache = {
@@ -148,15 +193,23 @@ function appendTvboxOptions(result, aggregate, config) {
   };
 }
 
-function appendTvbox(result, aggregate, config, warnings, data) {
+function appendTvbox(
+  result: AggregateResult,
+  aggregate: AggregateRowView,
+  config: AggregateConfig,
+  warnings: string[],
+  data: ToolDataView,
+) {
   const sources = Array.isArray(config.sources) ? config.sources : [];
   const customIds = Array.isArray(config.customResourceIds) ? config.customResourceIds : [];
-  result.sourcesTruncated = sources.length > 50;
-  result.customResourcesTruncated = customIds.length > MAX_RESOURCE_REFS;
-  if (result.sourcesTruncated) {
+  const sourcesTruncated = sources.length > 50;
+  const customResourcesTruncated = customIds.length > MAX_RESOURCE_REFS;
+  result.sourcesTruncated = sourcesTruncated;
+  result.customResourcesTruncated = customResourcesTruncated;
+  if (sourcesTruncated) {
     warnings.push('第三方来源超过 50 个，只展示前 50 个');
   }
-  if (result.customResourcesTruncated) {
+  if (customResourcesTruncated) {
     warnings.push(`自定义 TVBox 源超过 ${MAX_RESOURCE_REFS} 个，只展示前 ${MAX_RESOURCE_REFS} 个`);
   }
   result.sources = sources.slice(0, 50).map((source) => ({
@@ -184,10 +237,16 @@ function appendTvbox(result, aggregate, config, warnings, data) {
   warnings.push('第三方来源 URL 已脱敏，仅保留 host；不要在回答中猜测完整地址。');
 }
 
-function appendBookSource(result, config, warnings, data) {
+function appendBookSource(
+  result: AggregateResult,
+  config: AggregateConfig,
+  warnings: string[],
+  data: ToolDataView,
+) {
   const resourceIds = Array.isArray(config.resourceIds) ? config.resourceIds : [];
-  result.resourcesTruncated = resourceIds.length > MAX_RESOURCE_REFS;
-  if (result.resourcesTruncated) {
+  const resourcesTruncated = resourceIds.length > MAX_RESOURCE_REFS;
+  result.resourcesTruncated = resourcesTruncated;
+  if (resourcesTruncated) {
     warnings.push(`书源资源成员超过 ${MAX_RESOURCE_REFS} 个，只展示前 ${MAX_RESOURCE_REFS} 个`);
   }
   result.resources = resolvedResourceRefs(resourceIds, 'legado_book_source', data).map((ref) => {
@@ -203,16 +262,23 @@ function appendBookSource(result, config, warnings, data) {
   warnings.push('生成时会按 bookSourceUrl 去重，先出现的书源优先。');
 }
 
-function appendAi(result, config, warnings, data) {
+function appendAi(
+  result: AggregateResult,
+  config: AggregateConfig,
+  warnings: string[],
+  data: ToolDataView,
+) {
   const resolved = resolveAggregateTargets(config, data.findResourceById);
-  result.modelsTruncated = resolved.targets.length > MAX_RESOURCE_REFS;
-  if (result.modelsTruncated) {
+  const modelsTruncated = resolved.targets.length > MAX_RESOURCE_REFS;
+  result.modelsTruncated = modelsTruncated;
+  if (modelsTruncated) {
     warnings.push(`AI 聚合目标超过 ${MAX_RESOURCE_REFS} 个，只展示前 ${MAX_RESOURCE_REFS} 个`);
   }
   result.models = resolved.targets.slice(0, MAX_RESOURCE_REFS).map((target) => {
     const resource = data.findResourceById(target.resourceId);
     const hit = resolveTargetRow(target, resource);
-    if (!hit.ok) {
+    // resource/hit.row 缺失已包含在 !hit.ok（resolveTargetRow 的不变量）；一并收窄不可达路径。
+    if (!hit.ok || !resource || !hit.row) {
       warnings.push(`AI 目标 #${target.resourceId} 已失效，请到聚合编辑器修复`);
       return {
         id: Number(target.resourceId),
@@ -249,28 +315,29 @@ function appendAi(result, config, warnings, data) {
   result.failover = true;
 }
 
-function resolveAggregate(args, data) {
-  let aggregate = null;
-  const id = args.aggregate_id ?? args.aggregateId;
+function resolveAggregate(args: unknown, data: ToolDataView): AggregateRowView | null {
+  const view = args as { aggregate_id?: unknown; aggregateId?: unknown; slug?: unknown };
+  let aggregate: AggregateRowView | null = null;
+  const id = view.aggregate_id ?? view.aggregateId;
   if (id !== undefined && id !== null && id !== '') {
     aggregate = data.findAggregateById(id);
   } else {
-    const slug = String(args.slug ?? '').trim();
+    const slug = String(view.slug ?? '').trim();
     if (slug) aggregate = data.findAggregateBySlug(slug);
   }
   return aggregate;
 }
 
-export function toolGetAggregate(args, ctx) {
-  const data = resolveToolData(ctx);
+export function toolGetAggregate(args: unknown, ctx: unknown) {
+  const data = resolveToolData(ctx as ToolContextView) as ToolDataView;
   const aggregate = resolveAggregate(args, data);
   if (!aggregate || aggregate.hidden) {
     return { ok: false, error: '聚合配置不存在，请先调用 list_aggregates 确认 id' };
   }
 
-  const config = aggregate.config || {};
-  const warnings = [];
-  const result = {
+  const config: AggregateConfig = aggregate.config || {};
+  const warnings: string[] = [];
+  const result: AggregateResult = {
     ok: true,
     id: aggregate.id,
     name: aggregate.name,
@@ -298,9 +365,10 @@ export function toolGetAggregate(args, ctx) {
   return result;
 }
 
-export async function toolTestAiModel(args, ctx) {
-  const data = resolveToolData(ctx);
-  const target = resolveTargetResource(args, ctx, data);
+export async function toolTestAiModel(args: unknown, ctx: unknown) {
+  const data = resolveToolData(ctx as ToolContextView) as ToolDataView;
+  const context = ctx as ToolContextView;
+  const target = resolveTargetResource(args, context, data);
   if (!target) {
     return {
       ok: false,
@@ -327,7 +395,7 @@ export async function toolTestAiModel(args, ctx) {
     const result = await data.testAiUpstream({
       resource: target,
       ai: target.ai,
-      signal: resolveToolIo(ctx).signal,
+      signal: resolveToolIo(context).signal,
     });
     return {
       ok: true,
@@ -338,10 +406,12 @@ export async function toolTestAiModel(args, ctx) {
       results: result.results,
     };
   } catch (err) {
+    // 异常对象边界：只按既有 message 分支读取（运行期原值透传，同 base）。
+    const failureView = err as { message?: string } | null | undefined;
     return {
       ok: false,
       ...summary,
-      error: clipText(err.message || '上游测试失败', 500),
+      error: clipText(failureView?.message || '上游测试失败', 500),
     };
   }
 }

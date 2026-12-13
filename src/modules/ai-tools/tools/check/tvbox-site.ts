@@ -4,8 +4,90 @@ import { TOOL_RESPONSE_HARD_LIMIT_BYTES, readResponseBuffer } from '../../read-l
 import { parseCmsJson, summarizeCmsJson, summarizeCmsXml } from '../cms.js';
 import { redactSecrets, toolError } from '../fetch.js';
 import { htmlToText } from '../text.js';
+import type { ToolContextView } from '../shared.js';
 
-async function readStageBuffer(response, maxBytes) {
+/** CMS JSON 列表项视图：只读取搜索/详情/播放需要的既有字段。 */
+type CmsItemView = {
+  id?: unknown;
+  vod_id?: unknown;
+  name?: unknown;
+  vod_name?: unknown;
+  play_url?: unknown;
+  vod_play_url?: unknown;
+  vod_play_from_url?: unknown;
+};
+
+type CmsJsonView = { list?: CmsItemView[]; data?: CmsItemView[] } | null;
+
+/** 单阶段结果（三阶段共用同一键集）。 */
+type TvboxStage = {
+  stage: string;
+  ok: boolean;
+  url: string;
+  status: number;
+  elapsed_ms: number;
+  item_count: number;
+  sample: string[];
+  error: string;
+};
+
+/** fetchStageText 成功/失败分支（实现内部使用）。 */
+type StageTextOk = {
+  ok: true;
+  status: number;
+  contentType: string;
+  text: string;
+  finalUrl: string;
+};
+
+type StageTextFail = { ok: false; error: string; blocked?: boolean };
+
+/**
+ * 调用方可见的读取视图：字段由各分支按需提供；读取方只在对应分支读取
+ * （与 base 的直接字段读取一致，缺失字段运行期仍为 undefined，不新增默认值）。
+ */
+type StageTextView = {
+  ok: boolean;
+  error: string;
+  status: number;
+  contentType: string;
+  text: string;
+  finalUrl: string;
+  blocked?: boolean;
+};
+
+type ToolIo = ReturnType<typeof resolveToolIo>;
+
+type StageOptions = {
+  timeoutMs?: number;
+  maxBytes?: number;
+  io?: ToolIo;
+};
+
+/** 单跳响应视图（注入 fetch/生产 outboundFetch 运行期均返回该形状）。 */
+type StageBody = {
+  getReader: () => {
+    read: () => Promise<{ done: boolean; value: Uint8Array }>;
+    cancel: () => Promise<unknown>;
+    releaseLock?: () => void;
+  };
+  cancel: () => Promise<unknown>;
+};
+
+type StageWireResponse = {
+  status: number;
+  headers: { get: (name: string) => string | null };
+  body: StageBody | null;
+  arrayBuffer: () => Promise<ArrayBuffer>;
+};
+
+/** 搜索项：summaryXids 产出的 id/name 恒为字符串，其余字段按 CMS 形状透传。 */
+type SearchItem = CmsItemView & { id: string; name: string };
+
+async function readStageBuffer(
+  response: StageWireResponse,
+  maxBytes: number,
+): Promise<{ buffer: Buffer } | { error: string }> {
   try {
     const { buffer } = await readResponseBuffer(response, {
       maxBytes,
@@ -17,11 +99,12 @@ async function readStageBuffer(response, maxBytes) {
   }
 }
 
+export function fetchStageText(url: string, options?: StageOptions): Promise<StageTextView>;
 export async function fetchStageText(
-  url,
-  { timeoutMs = 12000, maxBytes = 512 * 1024, io = resolveToolIo() } = {},
-) {
-  let current;
+  url: string,
+  { timeoutMs = 12000, maxBytes = 512 * 1024, io = resolveToolIo(undefined) }: StageOptions = {},
+): Promise<StageTextView | StageTextOk | StageTextFail> {
+  let current: URL;
   try {
     current = await io.assertSafeUrl(url);
   } catch (err) {
@@ -37,15 +120,18 @@ export async function fetchStageText(
     if (remaining <= 0) return { ok: false, error: '请求超时' };
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), remaining);
-    let response;
+    let response: StageWireResponse;
     try {
-      response = await io.fetch(current, {
+      // 边界：注入 fetch / outboundFetch 的返回形态由传输实现决定（base 同样直接读取）。
+      response = (await io.fetch(current, {
         redirect: 'manual',
         headers: { 'user-agent': 'Sub-Deck-MCP/1.0', accept: '*/*' },
         signal: controller.signal,
-      });
+      })) as StageWireResponse;
     } catch (err) {
-      return { ok: false, error: err?.name === 'AbortError' ? '请求超时' : '网络请求失败' };
+      // 异常对象边界：只按既有 name 分支判定 abort（同 base）。
+      const failureView = err as { name?: unknown } | null | undefined;
+      return { ok: false, error: failureView?.name === 'AbortError' ? '请求超时' : '网络请求失败' };
     } finally {
       clearTimeout(timer);
     }
@@ -61,7 +147,7 @@ export async function fetchStageText(
       continue;
     }
     const read = await readStageBuffer(response, maxBytes);
-    if (read.error) return { ok: false, error: read.error };
+    if ('error' in read) return { ok: false, error: read.error };
     return {
       ok: true,
       status: response.status,
@@ -73,7 +159,7 @@ export async function fetchStageText(
   return { ok: false, error: '重定向次数过多' };
 }
 
-function cmsApiUrl(rawUrl, params) {
+function cmsApiUrl(rawUrl: string, params: Record<string, unknown>): string {
   const url = new URL(rawUrl);
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== null && value !== '')
@@ -82,8 +168,10 @@ function cmsApiUrl(rawUrl, params) {
   return url.href;
 }
 
-function pickFirstPlayUrl(item) {
-  const value = item?.vod_play_url || item?.play_url || item?.vod_play_from_url || '';
+function pickFirstPlayUrl(item: unknown): string {
+  // 边界：详情项来自外部 JSON；按既有动态字段读取（同 base）。
+  const view = (item || {}) as CmsItemView;
+  const value = view.vod_play_url || view.play_url || view.vod_play_from_url || '';
   for (const group of String(value).split('$$$')) {
     for (const part of group.split('#')) {
       const index = part.indexOf('$');
@@ -94,19 +182,20 @@ function pickFirstPlayUrl(item) {
   return '';
 }
 
-function parseCmsJsonSafe(text) {
+function parseCmsJsonSafe(text: string): CmsJsonView {
   try {
-    return parseCmsJson(text);
+    // 边界：JSON.parse 结果在 cms.parseCmsJson 内已判定为对象；按既有动态字段读取（同 base）。
+    return parseCmsJson(text) as CmsJsonView;
   } catch {
     return null;
   }
 }
 
-function summaryXids(text) {
-  const items = [];
-  let json;
+function summaryXids(text: string): SearchItem[] {
+  const items: SearchItem[] = [];
+  let json: CmsJsonView;
   try {
-    json = JSON.parse(text);
+    json = parseCmsJson(text) as CmsJsonView;
   } catch {
     json = null;
   }
@@ -121,7 +210,7 @@ function summaryXids(text) {
     return items.filter((item) => item.id);
   }
   const itemRe = /<\s*video\b[^>]*>([\s\S]*?)<\s*\/\s*video\s*>/gi;
-  let match;
+  let match: RegExpExecArray | null;
   while ((match = itemRe.exec(text)) && items.length < 10) {
     const idMatch = match[1].match(/<\s*id\b[^>]*>([\s\S]*?)<\s*\/\s*id\s*>/i);
     const nameMatch = match[1].match(/<\s*name\b[^>]*>([\s\S]*?)<\s*\/\s*name\s*>/i);
@@ -131,11 +220,11 @@ function summaryXids(text) {
   return items.filter((item) => item.id);
 }
 
-async function runSearchStage(url, keyword, io) {
+async function runSearchStage(url: string, keyword: string, io: ReturnType<typeof resolveToolIo>) {
   const searchUrl = cmsApiUrl(url, { ac: 'list', wd: keyword });
   const searchStarted = Date.now();
   const searchFetch = await fetchStageText(searchUrl, { io });
-  let items = [];
+  let items: SearchItem[] = [];
   let searchOk = false;
   let searchError = '';
   if (!searchFetch.ok) {
@@ -144,7 +233,8 @@ async function runSearchStage(url, keyword, io) {
     searchError = `HTTP ${searchFetch.status}`;
   } else {
     const summary =
-      summarizeCmsXml(searchFetch.text) || summarizeCmsJson(parseCmsJsonSafe(searchFetch.text));
+      summarizeCmsXml(searchFetch.text) ||
+      summarizeCmsJson(parseCmsJsonSafe(searchFetch.text) as Record<string, unknown>);
     if (summary && summary.isCms) {
       searchOk = true;
       items = summaryXids(searchFetch.text);
@@ -152,30 +242,36 @@ async function runSearchStage(url, keyword, io) {
       searchError = '响应不是可识别的 CMS 搜索结构';
     }
   }
+  const stage: TvboxStage = {
+    stage: 'search',
+    ok: searchOk,
+    url: redactSecrets(searchUrl),
+    status: searchFetch.status || 0,
+    elapsed_ms: Date.now() - searchStarted,
+    item_count: items.length,
+    sample: items
+      .slice(0, 3)
+      .map((item) => item.name)
+      .filter(Boolean),
+    error: searchError,
+  };
   return {
     searchOk,
     items,
-    stage: {
-      stage: 'search',
-      ok: searchOk,
-      url: redactSecrets(searchUrl),
-      status: searchFetch.status || 0,
-      elapsed_ms: Date.now() - searchStarted,
-      item_count: items.length,
-      sample: items
-        .slice(0, 3)
-        .map((item) => item.name)
-        .filter(Boolean),
-      error: searchError,
-    },
+    stage,
   };
 }
 
-async function runDetailStage(url, searchOk, items, io) {
+async function runDetailStage(
+  url: string,
+  searchOk: boolean,
+  items: SearchItem[],
+  io: ReturnType<typeof resolveToolIo>,
+) {
   let detailOk = false;
   let detailError = '';
-  let detailItem = null;
-  let stage;
+  let detailItem: CmsItemView | null = null;
+  let stage: TvboxStage;
   if (searchOk && items.length) {
     const detailUrl = cmsApiUrl(url, { ac: 'detail', ids: items[0].id });
     const detailStarted = Date.now();
@@ -215,11 +311,11 @@ async function runDetailStage(url, searchOk, items, io) {
   return { detailOk, detailItem, stage };
 }
 
-async function runPlayStage(detailOk, detailItem, io) {
+async function runPlayStage(detailOk: boolean, detailItem: unknown, io: ToolIo) {
   let playOk = false;
   let playError = '';
   let playUrl = '';
-  let stage;
+  let stage: TvboxStage;
   if (detailOk && detailItem) {
     playUrl = pickFirstPlayUrl(detailItem);
     if (playUrl) {
@@ -273,7 +369,7 @@ async function runPlayStage(detailOk, detailItem, io) {
   return { playOk, playUrl, stage };
 }
 
-function testTvboxHint(verdict) {
+function testTvboxHint(verdict: string): string {
   if (verdict === 'pass') {
     return '搜索、详情、播放地址均可达；播放地址可能有时效性，建议再用客户端验证。';
   }
@@ -283,10 +379,12 @@ function testTvboxHint(verdict) {
   return '搜索阶段失败，站点不可用或接口不是标准 CMS。';
 }
 
-export async function toolTestTvboxSite(args, ctx) {
-  const url = String(args.url ?? '').trim();
-  const type = Number(args.type ?? 0);
-  const io = resolveToolIo(ctx);
+export async function toolTestTvboxSite(args: unknown, ctx: unknown) {
+  // 边界：模型参数与执行器 ctx 由工具契约提供；按既有字段读取（同 base）。
+  const view = args as { url?: unknown; type?: unknown; keyword?: unknown };
+  const url = String(view.url ?? '').trim();
+  const type = Number(view.type ?? 0);
+  const io = resolveToolIo(ctx as ToolContextView);
   if (!url) return toolError('invalid_arguments', '缺少 url');
   if (type === 1) {
     return toolError('unsupported_type', 'type=1 的 JSON 爬虫站点需要专用 Spider，P0 不支持实测');
@@ -300,8 +398,8 @@ export async function toolTestTvboxSite(args, ctx) {
   } catch (err) {
     return toolError('target_blocked', err instanceof HttpError ? err.message : '目标地址被阻止');
   }
-  const keyword = String(args.keyword || '测试').trim();
-  const stages = [];
+  const keyword = String(view.keyword || '测试').trim();
+  const stages: TvboxStage[] = [];
   const started = Date.now();
 
   const search = await runSearchStage(url, keyword, io);

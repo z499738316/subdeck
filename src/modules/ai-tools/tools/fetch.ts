@@ -14,12 +14,96 @@ import { resolveToolData } from '../data.js';
 import { resolveToolIo } from '../io.js';
 import { TOOL_RESPONSE_HARD_LIMIT_BYTES, readResponseBuffer } from '../read-limited.js';
 import { clipText, extractTitle, htmlToText } from './text.js';
+import type { ToolContextView, ToolDataView } from './shared.js';
 
-export function toolError(errorCode, errorText, hint = '') {
+/** 单跳响应体视图（与 read-limited 同形）；远程读取只经 readResponseBuffer。 */
+type WireBody = {
+  getReader: () => {
+    read: () => Promise<{ done: boolean; value: Uint8Array }>;
+    cancel: () => Promise<unknown>;
+    releaseLock?: () => void;
+  };
+  cancel: () => Promise<unknown>;
+};
+
+/** 单跳响应视图：注入 fetch/生产 outboundFetch 运行期均返回该形状。 */
+type WireResponse = {
+  status: number;
+  ok: boolean;
+  headers: { get: (name: string) => string | null };
+  body: WireBody | null;
+  arrayBuffer: () => Promise<ArrayBuffer>;
+};
+
+/** 出站端口视图：与 io.resolveToolIo 的返回结构一致（fetch 返回形态读取处按 WireResponse 收窄）。 */
+type Transport = ReturnType<typeof resolveToolIo>;
+
+type ToolFailure = { ok: false; error_code: string; error: string; hint?: string };
+
+type TextFetchSuccess = {
+  ok: true;
+  url: string;
+  status: number;
+  contentType: string;
+  bytes: number;
+  truncated: boolean;
+  content: string;
+};
+
+export type TextFetchResult = ToolFailure | TextFetchSuccess;
+
+type FetchTextOptions = {
+  timeoutMs?: number;
+  maxBytes?: number;
+  io?: ReturnType<typeof resolveToolIo>;
+};
+
+type FetchArgsView = {
+  url?: unknown;
+  max_chars?: unknown;
+  timeout_ms?: unknown;
+  max_bytes?: unknown;
+};
+
+type WebSearchArgsView = {
+  query?: unknown;
+  count?: unknown;
+  site?: unknown;
+  freshness?: string;
+};
+
+type SearchResult = {
+  title: string;
+  url: string;
+  snippet: string;
+  publishedAt: unknown;
+};
+
+type SearchSuccess = {
+  ok: true;
+  provider: string;
+  query: string;
+  count: number;
+  cached: boolean;
+  elapsed_ms: number;
+  results: SearchResult[];
+  notice: string;
+};
+
+type WebSearchParams = { query: string; count: number; site: string; freshness: string };
+
+type WebSearchOptions = { endpoint: string; io: ReturnType<typeof resolveToolIo> };
+
+type WebSearchProvider = (
+  params: WebSearchParams,
+  options: WebSearchOptions,
+) => Promise<SearchResult[]>;
+
+export function toolError(errorCode: string, errorText: string, hint = ''): ToolFailure {
   return { ok: false, error_code: errorCode, error: errorText, hint };
 }
 
-export function clampInt(value, min, max, fallback) {
+export function clampInt(value: unknown, min: number, max: number, fallback: number): number {
   const number = Number(value);
   if (!Number.isFinite(number)) return fallback;
   return Math.min(max, Math.max(min, Math.round(number)));
@@ -34,7 +118,7 @@ const SECRET_PATTERNS = [
   /\bsk-[A-Za-z0-9_-]{12,}\b/g,
 ];
 
-export function redactSecrets(value) {
+export function redactSecrets(value: unknown): string {
   let text = String(value ?? '');
   for (const pattern of SECRET_PATTERNS) {
     text = text.replace(pattern, (match, prefix) =>
@@ -44,11 +128,16 @@ export function redactSecrets(value) {
   return text;
 }
 
-async function fetchWithDeadline(current, remaining, io) {
+async function fetchWithDeadline(
+  current: URL,
+  remaining: number,
+  io: Transport,
+): Promise<{ response: WireResponse } | { error: ToolFailure }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), remaining);
   try {
-    const response = await io.fetch(current, {
+    // 边界：注入 fetch / outboundFetch 的返回形态由传输实现决定（base 同样直接读取）。
+    const response = (await io.fetch(current, {
       method: 'GET',
       redirect: 'manual',
       headers: {
@@ -56,7 +145,7 @@ async function fetchWithDeadline(current, remaining, io) {
         accept: 'text/html,application/json,application/xml,text/plain,*/*',
       },
       signal: controller.signal,
-    });
+    })) as WireResponse;
     return { response };
   } catch (err) {
     return { error: fetchNetworkError(err) };
@@ -65,14 +154,20 @@ async function fetchWithDeadline(current, remaining, io) {
   }
 }
 
-function fetchNetworkError(err) {
-  if (err && err.name === 'AbortError') {
+function fetchNetworkError(err: unknown): ToolFailure {
+  const view = err as { name?: unknown } | null | undefined;
+  if (err && view?.name === 'AbortError') {
     return { ok: false, error_code: 'timeout', error: '请求超时' };
   }
   return { ok: false, error_code: 'upstream_error', error: '无法连接目标地址' };
 }
 
-async function followRedirect(response, current, attempt, io) {
+async function followRedirect(
+  response: WireResponse,
+  current: URL,
+  attempt: number,
+  io: Transport,
+): Promise<{ done: ToolFailure } | { next: URL }> {
   if (response.body) await response.body.cancel().catch(() => {});
   const location = response.headers.get('location');
   if (!location) {
@@ -94,7 +189,11 @@ async function followRedirect(response, current, attempt, io) {
   }
 }
 
-async function readTextResponse(response, current, maxBytes) {
+async function readTextResponse(
+  response: WireResponse,
+  current: URL,
+  maxBytes: number,
+): Promise<TextFetchResult> {
   const contentType = response.headers.get('content-type') || '';
   const binary = /^(image|audio|video|font)\/|application\/(?:octet-stream|zip|pdf|gzip)/i.test(
     contentType,
@@ -125,21 +224,25 @@ async function readTextResponse(response, current, maxBytes) {
 }
 
 export async function fetchTextWithSafety(
-  rawUrl,
-  { timeoutMs = FETCH_TIMEOUT_MS, maxBytes = FETCH_RAW_DEFAULT_BYTES, io = resolveToolIo() } = {},
-) {
+  rawUrl: string,
+  {
+    timeoutMs = FETCH_TIMEOUT_MS,
+    maxBytes = FETCH_RAW_DEFAULT_BYTES,
+    io = resolveToolIo(undefined),
+  }: FetchTextOptions = {},
+): Promise<TextFetchResult> {
   const deadline = Date.now() + timeoutMs;
   let current = await io.assertSafeUrl(rawUrl);
   for (let attempt = 0; attempt <= FETCH_RAW_MAX_REDIRECTS; attempt += 1) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) return { ok: false, error_code: 'timeout', error: '请求超时' };
     const fetched = await fetchWithDeadline(current, remaining, io);
-    if (fetched.error) return fetched.error;
+    if ('error' in fetched) return fetched.error;
     const { response } = fetched;
 
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const redirect = await followRedirect(response, current, attempt, io);
-      if (redirect.done) return redirect.done;
+      if ('done' in redirect) return redirect.done;
       current = redirect.next;
       continue;
     }
@@ -149,11 +252,12 @@ export async function fetchTextWithSafety(
   return { ok: false, error_code: 'upstream_error', error: '重定向次数过多' };
 }
 
-export async function toolFetchUrl(args, ctx) {
-  const url = String(args.url ?? '').trim();
+export async function toolFetchUrl(args: unknown, ctx: unknown) {
+  const view = args as FetchArgsView;
+  const url = String(view.url ?? '').trim();
   if (!url) return { ok: false, error: '缺少 url' };
-  const io = resolveToolIo(ctx);
-  const maxChars = Math.min(30000, Math.max(1000, Number(args.max_chars) || 12000));
+  const io = resolveToolIo(ctx as ToolContextView);
+  const maxChars = Math.min(30000, Math.max(1000, Number(view.max_chars) || 12000));
   const response = await io.fetchRemoteText(url, {
     maxBytes: FETCH_MAX_BYTES,
     timeoutMs: FETCH_TIMEOUT_MS,
@@ -177,15 +281,16 @@ export async function toolFetchUrl(args, ctx) {
   };
 }
 
-export async function toolFetchRaw(args, ctx) {
-  const url = String(args.url ?? '').trim();
+export async function toolFetchRaw(args: unknown, ctx: unknown) {
+  const view = args as FetchArgsView;
+  const url = String(view.url ?? '').trim();
   if (!url) return toolError('invalid_arguments', '缺少 url');
-  const io = resolveToolIo(ctx);
-  let result;
+  const io = resolveToolIo(ctx as ToolContextView);
+  let result: TextFetchResult;
   try {
     result = await fetchTextWithSafety(url, {
-      timeoutMs: clampInt(args.timeout_ms, 1000, 60000, FETCH_TIMEOUT_MS),
-      maxBytes: clampInt(args.max_bytes, 1024, FETCH_RAW_MAX_BYTES, FETCH_RAW_DEFAULT_BYTES),
+      timeoutMs: clampInt(view.timeout_ms, 1000, 60000, FETCH_TIMEOUT_MS),
+      maxBytes: clampInt(view.max_bytes, 1024, FETCH_RAW_MAX_BYTES, FETCH_RAW_DEFAULT_BYTES),
       io,
     });
   } catch (err) {
@@ -197,7 +302,9 @@ export async function toolFetchRaw(args, ctx) {
       }
       return toolError(err.status >= 500 ? 'upstream_error' : 'invalid_arguments', err.message);
     }
-    return toolError('upstream_error', err?.message || '抓取失败');
+    // 异常对象边界：只按既有 message 分支读取（运行期原值透传，同 base）。
+    const failureView = err as { message?: string } | null | undefined;
+    return toolError('upstream_error', failureView?.message || '抓取失败');
   }
   if (!result.ok) return result;
   if (result.status >= 400) {
@@ -217,8 +324,8 @@ export async function toolFetchRaw(args, ctx) {
 
 /* ------------------------------ web_search ------------------------------ */
 
-const webSearchProviders = new Map();
-const webSearchCache = new Map();
+const webSearchProviders = new Map<string, WebSearchProvider>();
+const webSearchCache = new Map<string, { expiresAt: number; value: SearchSuccess }>();
 
 /** searxng 手动跟随上限：初始请求 + 最多 3 次跟随（共最多 4 个请求）。 */
 const SEARXNG_MAX_REDIRECTS = 3;
@@ -228,35 +335,38 @@ const SEARXNG_REQUEST_HEADERS = Object.freeze({
 });
 /** 跳转目标被 io.assertSafeUrl 拒绝时的冻结文案（不透传原 message 中的 host/IP）。 */
 const REDIRECT_BLOCKED_MESSAGE = '重定向目标属于内网或非法地址，已阻止';
+/** freshness 白名单（toolWebSearch 入参过滤）。 */
+const FRESHNESS: readonly string[] = ['day', 'week', 'month', 'year'];
 
 /** 测试或部署时可注入 Provider；生产默认只有 searxng 适配位。 */
-export function registerWebSearchProvider(name, searchFn) {
+export function registerWebSearchProvider(name: unknown, searchFn: unknown) {
   if (!name || typeof searchFn !== 'function') return;
-  webSearchProviders.set(String(name), searchFn);
+  // 边界：typeof 守卫已确认可调用；形参/返回由 Provider 自身契约承担（base 同样直接调用）。
+  webSearchProviders.set(String(name), searchFn as WebSearchProvider);
 }
 
 export function clearWebSearchCache() {
   webSearchCache.clear();
 }
 
-function webSearchSettings(data) {
+function webSearchSettings(data: ToolDataView) {
   return {
     provider: String(data.getSetting('web_search_provider', '') || '').trim(),
     endpoint: String(data.getSetting('web_search_endpoint', '') || '').trim(),
   };
 }
 
-async function discardResponseBody(response) {
+async function discardResponseBody(response: WireResponse) {
   if (response.body) await response.body.cancel().catch(() => {});
 }
 
-function searxngRedirectLocation(response) {
+function searxngRedirectLocation(response: WireResponse) {
   const location = response.headers.get('location');
   if (!location) throw new Error('搜索服务重定向缺少 Location');
   return location;
 }
 
-function resolveSearxngRedirect(location, current) {
+function resolveSearxngRedirect(location: string, current: URL) {
   try {
     return new URL(location, current);
   } catch {
@@ -265,7 +375,7 @@ function resolveSearxngRedirect(location, current) {
 }
 
 /** 跳转目标逐跳校验；任何错误类型统一包装为固定文案（Q1 严格口径，不回显 host）。 */
-async function assertSearxngRedirect(target, io) {
+async function assertSearxngRedirect(target: URL, io: Transport) {
   try {
     return await io.assertSafeUrl(target.href);
   } catch {
@@ -277,19 +387,20 @@ async function assertSearxngRedirect(target, io) {
  * 手动逐跳跟随 searxng 重定向：每跳 redirect:'manual'、先校验再发请求，
  * 跨源按 shared/redirect-headers.js 剥离且不恢复；同一 AbortSignal 贯穿所有跳。
  */
-async function fetchSearxngResponse(initial, io) {
+async function fetchSearxngResponse(initial: URL, io: Transport) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), WEB_SEARCH_TIMEOUT_MS);
   let current = initial;
-  let headers = { ...SEARXNG_REQUEST_HEADERS };
+  let headers: Record<string, string> = { ...SEARXNG_REQUEST_HEADERS };
   try {
     for (let attempt = 0; ; attempt += 1) {
-      const response = await io.fetch(current, {
+      // 边界：注入 fetch / outboundFetch 的返回形态由传输实现决定（base 同样直接读取）。
+      const response = (await io.fetch(current, {
         method: 'GET',
         redirect: 'manual',
         headers,
         signal: controller.signal,
-      });
+      })) as WireResponse;
       if (!isFollowableRedirect(response.status)) return response;
       await discardResponseBody(response);
       const location = searxngRedirectLocation(response);
@@ -313,18 +424,21 @@ async function fetchSearxngResponse(initial, io) {
 }
 
 async function searxngSearch(
-  { query, count, site, freshness },
-  { endpoint, io = resolveToolIo() },
+  { query, count, site, freshness }: WebSearchParams,
+  { endpoint, io = resolveToolIo(undefined) }: WebSearchOptions,
 ) {
   const url = new URL(endpoint);
   url.searchParams.set('q', site ? `${query} site:${site}` : query);
   url.searchParams.set('format', 'json');
   url.searchParams.set('categories', 'general');
   if (freshness) {
-    url.searchParams.set(
-      'time_range',
-      { day: 'day', week: 'week', month: 'month', year: 'year' }[freshness] || '',
-    );
+    const ranges: Record<string, string> = {
+      day: 'day',
+      week: 'week',
+      month: 'month',
+      year: 'year',
+    };
+    url.searchParams.set('time_range', ranges[freshness] || '');
   }
   const safe = await io.assertSafeUrl(url.href);
   const response = await fetchSearxngResponse(safe, io);
@@ -333,13 +447,14 @@ async function searxngSearch(
     maxBytes: TOOL_RESPONSE_HARD_LIMIT_BYTES,
     hardLimitBytes: TOOL_RESPONSE_HARD_LIMIT_BYTES,
   });
-  let data;
+  let data: unknown;
   try {
     data = JSON.parse(buffer.toString('utf8'));
   } catch {
     throw new Error('搜索服务返回了无法解析的 JSON');
   }
-  const results = (Array.isArray(data.results) ? data.results : [])
+  const parsed = data as { results?: unknown };
+  const results = (Array.isArray(parsed.results) ? parsed.results : [])
     .slice(0, count)
     .map((item) => ({
       title: String(item.title || '').trim(),
@@ -353,8 +468,11 @@ async function searxngSearch(
   return results;
 }
 
-/** 校验搜索配置；返回错误结果或 null。 */
-function checkWebSearchSettings(settings) {
+/** 校验搜索配置并取出 Provider；返回错误结果或可调用的 Provider。 */
+function resolveWebSearchProvider(settings: {
+  provider: string;
+  endpoint: string;
+}): WebSearchProvider | ToolFailure {
   if (!settings.provider) {
     return toolError(
       'search_unconfigured',
@@ -369,30 +487,32 @@ function checkWebSearchSettings(settings) {
   if (settings.provider === 'searxng' && !settings.endpoint) {
     return toolError('search_unconfigured', 'SearXNG 地址未配置');
   }
-  return null;
+  return providerFn;
 }
 
-function writeWebSearchCache(cacheKey, value) {
+function writeWebSearchCache(cacheKey: string, value: SearchSuccess) {
   webSearchCache.set(cacheKey, { expiresAt: Date.now() + WEB_SEARCH_CACHE_TTL_MS, value });
   if (webSearchCache.size > WEB_SEARCH_CACHE_MAX) {
     const oldest = webSearchCache.keys().next().value;
-    webSearchCache.delete(oldest);
+    // 判空只为类型收窄：size 超上限时必然至少有一个 key（base 直接 delete，undefined 亦为 no-op）。
+    if (oldest !== undefined) webSearchCache.delete(oldest);
   }
 }
 
-export async function toolWebSearch(args, ctx) {
-  const query = String(args.query ?? '').trim();
+export async function toolWebSearch(args: unknown, ctx: unknown) {
+  const view = args as WebSearchArgsView;
+  const query = String(view.query ?? '').trim();
   if (!query) return toolError('invalid_arguments', '缺少 query');
-  const io = resolveToolIo(ctx);
-  const count = clampInt(args.count, 1, 10, 5);
-  const site = String(args.site ?? '')
+  const io = resolveToolIo(ctx as ToolContextView);
+  const count = clampInt(view.count, 1, 10, 5);
+  const site = String(view.site ?? '')
     .trim()
     .slice(0, 200);
-  const freshness = ['day', 'week', 'month', 'year'].includes(args.freshness) ? args.freshness : '';
-  const settings = webSearchSettings(resolveToolData(ctx));
-  const configError = checkWebSearchSettings(settings);
-  if (configError) return configError;
-  const providerFn = webSearchProviders.get(settings.provider);
+  const freshness = FRESHNESS.includes(view.freshness ?? '') ? (view.freshness ?? '') : '';
+  const settings = webSearchSettings(resolveToolData(ctx as ToolContextView) as ToolDataView);
+  const providerOrError = resolveWebSearchProvider(settings);
+  if (typeof providerOrError !== 'function') return providerOrError;
+  const providerFn = providerOrError;
 
   const cacheKey = JSON.stringify([
     settings.provider,
@@ -413,7 +533,7 @@ export async function toolWebSearch(args, ctx) {
       { query, count, site, freshness },
       { endpoint: settings.endpoint, io },
     );
-    const value = {
+    const value: SearchSuccess = {
       ok: true,
       provider: settings.provider,
       query,
@@ -431,12 +551,15 @@ export async function toolWebSearch(args, ctx) {
       const blocked = err.status === 400 || err.status === 403;
       return toolError(blocked ? 'target_blocked' : 'upstream_error', err.message);
     }
+    // 异常对象边界：只按既有 message 分支读取（运行期原值透传，同 base）。
     return toolError(
       'upstream_error',
-      `搜索服务请求失败：${err?.message || '网络错误'}`,
+      `搜索服务请求失败：${(err as { message?: string } | null | undefined)?.message || '网络错误'}`,
       '请检查搜索服务地址与可用性后重试。',
     );
   }
 }
 
-registerWebSearchProvider('searxng', (params, options) => searxngSearch(params, options));
+registerWebSearchProvider('searxng', (params: WebSearchParams, options: WebSearchOptions) =>
+  searxngSearch(params, options),
+);

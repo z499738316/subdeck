@@ -511,7 +511,7 @@ const MIGRATED_AI_GATEWAY_TS = [
   'src/modules/ai-gateway/usage/counters-factory.ts',
   'src/modules/ai-gateway/usage/estimate.ts',
 ];
-// 批次 10d：ai-assistant 8 + ai-tools 前 21 个 .js 同路径迁 .ts（ai-assistant 收口）。
+// 批次 10d/10e：ai-assistant 8 + ai-tools 42 个 .js 全部同路径迁 .ts（两目录收口）。
 const MIGRATED_AI_TOOLS_TS = [
   'src/modules/ai-assistant/budgets.ts',
   'src/modules/ai-assistant/chat-client.ts',
@@ -542,6 +542,27 @@ const MIGRATED_AI_TOOLS_TS = [
   'src/modules/ai-tools/registry.ts',
   'src/modules/ai-tools/resource-normalize.ts',
   'src/modules/ai-tools/tools/admin-tvbox.ts',
+  'src/modules/ai-tools/tools/admin.ts',
+  'src/modules/ai-tools/tools/ai.ts',
+  'src/modules/ai-tools/tools/check.ts',
+  'src/modules/ai-tools/tools/check/inspect-tvbox.ts',
+  'src/modules/ai-tools/tools/check/legado-book-source.ts',
+  'src/modules/ai-tools/tools/check/legado-search.ts',
+  'src/modules/ai-tools/tools/check/legado-stages.ts',
+  'src/modules/ai-tools/tools/check/legado-state.ts',
+  'src/modules/ai-tools/tools/check/tvbox-site.ts',
+  'src/modules/ai-tools/tools/check/validate-resource.ts',
+  'src/modules/ai-tools/tools/cms.ts',
+  'src/modules/ai-tools/tools/content.ts',
+  'src/modules/ai-tools/tools/domain.ts',
+  'src/modules/ai-tools/tools/fetch.ts',
+  'src/modules/ai-tools/tools/html.ts',
+  'src/modules/ai-tools/tools/resource.ts',
+  'src/modules/ai-tools/tools/rules-audit.ts',
+  'src/modules/ai-tools/tools/shared.ts',
+  'src/modules/ai-tools/tools/subscription.ts',
+  'src/modules/ai-tools/tools/system.ts',
+  'src/modules/ai-tools/tools/text.ts',
 ];
 MIGRATED_MODULE_TS.push(
   ...MIGRATED_LOGS_PROFILE_TS,
@@ -580,8 +601,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    430,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d 的 430 个 modules .ts 必须全部被扫描',
+    451,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e 的 451 个 modules .ts 必须全部被扫描',
   );
   assertHttpFamiliesScanned(scanned);
   for (const rel of MIGRATED_INFRA_COMPOSITION_ENTRY_TS) {

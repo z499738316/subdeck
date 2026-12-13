@@ -3,13 +3,13 @@
  *
  * 从旧 src/ai-tools.js 原样搬运，行为保持不变。
  */
-export function clipText(value, max) {
+export function clipText(value: unknown, max: number): string {
   const text = String(value ?? '');
   if (text.length <= max) return text;
   return `${text.slice(0, max)}\n\n…（内容已截断，共 ${text.length} 字符）`;
 }
 
-export function decodeHtmlEntities(value) {
+export function decodeHtmlEntities(value: unknown): string {
   return String(value ?? '')
     .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
       const code = Number.parseInt(hex, 16);
@@ -28,7 +28,7 @@ export function decodeHtmlEntities(value) {
     .replace(/&amp;/gi, '&');
 }
 
-export function htmlToText(html) {
+export function htmlToText(html: unknown): string {
   const text = String(html ?? '')
     .replace(/<!--[\s\S]*?-->/g, ' ')
     .replace(/<(script|style|noscript|template|svg)\b[\s\S]*?<\/\1>/gi, ' ')
@@ -42,7 +42,7 @@ export function htmlToText(html) {
     .trim();
 }
 
-export function extractTitle(html) {
+export function extractTitle(html: unknown): string {
   const match = String(html ?? '').match(/<title[^>]*>([\s\S]*?)<\/title>/i);
   if (match) {
     const title = decodeHtmlEntities(htmlToText(match[1])).replace(/\s+/g, ' ').trim();
@@ -54,10 +54,10 @@ export function extractTitle(html) {
   return og ? decodeHtmlEntities(og[1]).slice(0, 200) : '';
 }
 
-export function detectCms(html) {
+export function detectCms(html: unknown): string[] {
   const source = String(html ?? '');
-  const hits = [];
-  const signatures = [
+  const hits: string[] = [];
+  const signatures: Array<[string, RegExp]> = [
     ['苹果CMS / maccms', /maccms|mac_cms|苹果cms|苹果 CMS/i],
     ['苹果CMS V10 采集接口', /provide\/vod|api\.php\/provide/i],
     ['海洋CMS / seacms', /seacms|海洋cms|海洋 CMS/i],

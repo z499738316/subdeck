@@ -1,18 +1,35 @@
 import { MAX_LISTED_RESOURCES } from '../constants.js';
 import { resolveToolData } from '../data.js';
 import { clipText } from './text.js';
+import type { ToolContextView, ToolDataView } from './shared.js';
 
-export async function toolListSubscriptions(args, ctx) {
-  const data = resolveToolData(ctx);
-  let items;
+/** 订阅列表结果：失败/未配置分支共用同一形状（键集与 base 一致）。 */
+type SubscriptionsResult = {
+  ok: boolean;
+  configured: boolean;
+  subscriptions: unknown[];
+  total?: number;
+  truncated?: boolean;
+  error?: unknown;
+  notice?: string;
+};
+
+export async function toolListSubscriptions(
+  args: unknown,
+  ctx: unknown,
+): Promise<SubscriptionsResult> {
+  const data = resolveToolData(ctx as ToolContextView) as ToolDataView;
+  let items: unknown;
   try {
     items = await data.listSubscriptions();
   } catch (err) {
+    // 异常对象边界：只按既有 message 分支读取（运行期原值透传，同 base）。
+    const failureView = err as { message?: unknown };
     return {
       ok: false,
       configured: true,
       subscriptions: [],
-      error: clipText(err.message || '无法连接订阅引擎', 300),
+      error: clipText(failureView.message || '无法连接订阅引擎', 300),
     };
   }
   if (!Array.isArray(items)) {

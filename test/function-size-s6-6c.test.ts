@@ -118,7 +118,7 @@ function assertScannedRange(
   }
 }
 
-// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d：modules 迁移目录与文件数。
+// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e：modules 迁移目录与文件数。
 const SCANNED_MODULE_DIRS: Array<[string, number]> = [
   ['auth', 10],
   ['settings', 9],
@@ -134,7 +134,7 @@ const SCANNED_MODULE_DIRS: Array<[string, number]> = [
   ['b6a', 22],
   ['ai-gateway', 62],
   ['ai-assistant', 8],
-  ['ai-tools', 21],
+  ['ai-tools', 42],
 ];
 
 function assertScannedCollections(scanned: Set<string>) {
@@ -155,7 +155,7 @@ function assertScannedCollections(scanned: Set<string>) {
   );
   assertScannedRange(scanned, path.join(ROOT, 'src/shared/ai/pricing'), 9, 'src/shared/ai/pricing');
   assertScannedRange(scanned, path.join(ROOT, 'src/shared/ai'), 6, 'src/shared/ai 顶层');
-  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d 的 modules .ts 必须进入长函数扫描集合。
+  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e 的 modules .ts 必须进入长函数扫描集合。
   for (const [dir, expected] of SCANNED_MODULE_DIRS) {
     assertScannedRange(
       scanned,

@@ -7,9 +7,20 @@ import { toolTestTvboxSite } from './check/tvbox-site.js';
 import { redactSecrets } from './fetch.js';
 import { legadoRuleUnsupported } from './html.js';
 
-function validateTvboxResourceContent(content) {
-  const errors = [];
-  const warnings = [];
+/** 不带规则字段的静态校验结果（tvbox/legado 两种 kind 共用字段）。 */
+type StaticValidateResult = {
+  ok: boolean;
+  kind: string;
+  errors: string[];
+  warnings: string[];
+  sites?: number;
+  lives?: number;
+  count?: number;
+};
+
+function validateTvboxResourceContent(content: unknown): StaticValidateResult {
+  const errors: string[] = [];
+  const warnings: string[] = [];
   try {
     const parsed = parseTvboxJson(content, 'TVBox 配置');
     validateTvboxConfig(parsed, 'TVBox 配置', { allowMultiRepo: true });
@@ -25,7 +36,12 @@ function validateTvboxResourceContent(content) {
     return {
       ok: false,
       kind: 'tvbox_json',
-      errors: [err instanceof HttpError ? err.message : err?.message || '校验失败'],
+      // 异常对象边界：只按既有 message 分支读取（运行期原值透传，同 base）。
+      errors: [
+        err instanceof HttpError
+          ? err.message
+          : (err as { message?: string } | null | undefined)?.message || '校验失败',
+      ],
       warnings,
     };
   }
@@ -33,9 +49,11 @@ function validateTvboxResourceContent(content) {
 
 const LEGADO_STATIC_RULE_FIELDS = ['searchUrl', 'exploreUrl', 'loginUrl', 'header', 'headers'];
 
-function collectUnsupportedLegadoRules(item) {
-  const hits = [];
-  const visit = (value, fieldPath) => {
+type UnsupportedRuleHit = { path: string; rule: string };
+
+function collectUnsupportedLegadoRules(item: unknown): UnsupportedRuleHit[] {
+  const hits: UnsupportedRuleHit[] = [];
+  const visit = (value: unknown, fieldPath: string) => {
     if (typeof value === 'string') {
       if (legadoRuleUnsupported(value)) hits.push({ path: fieldPath, rule: value });
       return;
@@ -57,11 +75,15 @@ function collectUnsupportedLegadoRules(item) {
   return hits;
 }
 
-function validateLegadoResourceContent(content) {
-  const errors = [];
-  const warnings = [];
+function validateLegadoResourceContent(content: unknown): StaticValidateResult {
+  const errors: string[] = [];
+  const warnings: string[] = [];
   try {
-    const parsed = parseBookSourceDocument(content, '书源合集');
+    const parsed = parseBookSourceDocument(content, '书源合集') as {
+      items?: unknown[];
+      warnings?: string[];
+      errors?: string[];
+    };
     warnings.push(...(parsed.warnings || []));
     errors.push(...(parsed.errors || []));
     if (!parsed.items?.length) errors.push('没有解析到任何书源');
@@ -85,7 +107,11 @@ function validateLegadoResourceContent(content) {
       ok: false,
       kind: 'legado_book_source',
       count: 0,
-      errors: [err instanceof HttpError ? err.message : err?.message || '校验失败'],
+      errors: [
+        err instanceof HttpError
+          ? err.message
+          : (err as { message?: string } | null | undefined)?.message || '校验失败',
+      ],
       warnings,
     };
   }
@@ -95,7 +121,7 @@ registerDomainPack({
   kind: 'tvbox_json',
   label: 'TVBox 配置',
   description: 'TVBox 单仓/多仓 JSON 静态校验与站点实测',
-  validate: ({ content }) => validateTvboxResourceContent(content),
+  validate: ({ content }: { content?: unknown }) => validateTvboxResourceContent(content),
   test: toolTestTvboxSite,
   templates: [
     { id: 'tvbox-multi', label: '多仓索引', description: 'urls 数组形式的 TVBox 多仓索引' },
@@ -107,7 +133,7 @@ registerDomainPack({
   kind: 'legado_book_source',
   label: 'Legado 书源',
   description: 'Legado 书源合集静态校验与 search/detail/toc/content 四段实测',
-  validate: ({ content }) => validateLegadoResourceContent(content),
+  validate: ({ content }: { content?: unknown }) => validateLegadoResourceContent(content),
   test: toolTestLegadoBookSource,
   templates: [
     { id: 'legado-css', label: 'CSS 书源', description: '使用 @css: 选择器的 Legado 书源' },
