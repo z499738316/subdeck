@@ -1,16 +1,37 @@
 /* 最小 ustar + gzip 打包（仅普通文件）：备份下载用，无外部依赖。 */
 import { gzipSync } from 'node:zlib';
 
+export type TarEntryInput = {
+  name: string;
+  data: Buffer | string;
+  mode?: number;
+  mtime?: number;
+};
+export type TarEntry = {
+  name: string;
+  size: number;
+  chunks: AsyncIterable<Buffer>;
+};
+export type TarStreamOptions = {
+  allowedNames?: readonly string[] | null;
+  maxTotalBytes?: number;
+  onEntry?: (entry: TarEntry) => void | Promise<void>;
+};
+export type TarEntriesOptions = {
+  allowedNames?: readonly string[] | null;
+  maxEntryBytes?: number;
+};
+
 const BLOCK = 512;
 
-function writeOctal(buffer, value, offset, length) {
+function writeOctal(buffer: Buffer, value: number, offset: number, length: number): void {
   const text = Math.max(0, Math.floor(value))
     .toString(8)
     .padStart(length - 1, '0');
   buffer.write(`${text}\0`, offset, length, 'ascii');
 }
 
-function header(name, size, mode, mtime) {
+function header(name: unknown, size: number, mode: number, mtime: number): Buffer {
   const buffer = Buffer.alloc(BLOCK);
   const encoded = Buffer.from(String(name), 'utf8');
   if (encoded.length > 100) throw new Error('归档文件名过长');
@@ -34,9 +55,12 @@ function header(name, size, mode, mtime) {
  * entries: [{ name, data: Buffer, mode?: number, mtime?: number }]
  * 返回 gzip 压缩后的 tar Buffer（ustar，文件权限默认 0600）。
  */
-export function createTarGz(entries, { mtime = Math.floor(Date.now() / 1000) } = {}) {
-  const parts = [];
-  for (const entry of entries) {
+export function createTarGz(
+  entries: unknown,
+  { mtime = Math.floor(Date.now() / 1000) }: { mtime?: number } = {},
+): Buffer {
+  const parts: Buffer[] = [];
+  for (const entry of entries as TarEntryInput[]) {
     const data = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data ?? '');
     parts.push(header(entry.name, data.length, entry.mode ?? 0o600, entry.mtime ?? mtime));
     parts.push(data);
@@ -53,20 +77,24 @@ export function createTarGz(entries, { mtime = Math.floor(Date.now() / 1000) } =
  * ------------------------------------------------------------------------- */
 
 export class TarArchiveError extends Error {
-  constructor(message) {
+  constructor(message: string) {
     super(message);
     this.name = 'TarArchiveError';
   }
 }
 
 class ChunkReader {
-  constructor(iterator) {
+  declare iterator: AsyncIterator<Buffer>;
+  declare buffer: Buffer;
+  declare done: boolean;
+
+  constructor(iterator: AsyncIterator<Buffer>) {
     this.iterator = iterator;
     this.buffer = Buffer.alloc(0);
     this.done = false;
   }
 
-  async fill(min) {
+  async fill(min: number): Promise<number> {
     while (this.buffer.length < min && !this.done) {
       const next = await this.iterator.next();
       if (next.done) {
@@ -79,7 +107,7 @@ class ChunkReader {
     return this.buffer.length;
   }
 
-  async readExact(size) {
+  async readExact(size: number): Promise<Buffer | null> {
     const available = await this.fill(size);
     if (available < size) return null;
     const value = this.buffer.subarray(0, size);
@@ -87,7 +115,7 @@ class ChunkReader {
     return value;
   }
 
-  async readSome(max) {
+  async readSome(max: number): Promise<Buffer | null> {
     if (this.buffer.length === 0) {
       const next = await this.iterator.next();
       if (next.done) return null;
@@ -100,14 +128,14 @@ class ChunkReader {
   }
 }
 
-function parseOctal(buffer) {
+function parseOctal(buffer: Buffer): number {
   const text = buffer.toString('ascii').replace(/\0.*$/, '').trim();
   if (text === '') return 0;
   if (!/^[0-7]+$/.test(text)) throw new TarArchiveError('归档头字段非法');
   return Number.parseInt(text, 8);
 }
 
-function verifyChecksum(block) {
+function verifyChecksum(block: Buffer): void {
   const expected = parseOctal(block.subarray(148, 156));
   let sum = 0;
   for (let index = 0; index < block.length; index += 1) {
@@ -116,7 +144,7 @@ function verifyChecksum(block) {
   if (sum !== expected) throw new TarArchiveError('归档校验和失败');
 }
 
-function readName(block) {
+function readName(block: Buffer): string {
   const name = block.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
   const prefix = block.subarray(345, 500).toString('utf8').replace(/\0.*$/, '');
   if (prefix) throw new TarArchiveError('不接受 ustar 前缀扩展');
@@ -134,9 +162,9 @@ function readName(block) {
  * onEntry({name, size, chunks})：必须在回调内消费完全部 chunks。
  */
 export async function readTarGzStream(
-  stream,
-  { allowedNames = null, maxTotalBytes = 4 * 1024 * 1024 * 1024, onEntry } = {},
-) {
+  stream: AsyncIterable<Buffer>,
+  { allowedNames = null, maxTotalBytes = 4 * 1024 * 1024 * 1024, onEntry }: TarStreamOptions = {},
+): Promise<void> {
   if (typeof onEntry !== 'function') throw new TarArchiveError('缺少条目处理函数');
   const allowed = allowedNames ? new Set(allowedNames) : null;
   const reader = new ChunkReader(stream[Symbol.asyncIterator]());
@@ -162,9 +190,9 @@ export async function readTarGzStream(
     count += 1;
     let remaining = size;
     const chunks = {
-      [Symbol.asyncIterator]() {
+      [Symbol.asyncIterator](): AsyncIterator<Buffer> {
         return {
-          async next() {
+          async next(): Promise<IteratorResult<Buffer>> {
             if (remaining <= 0) return { done: true, value: undefined };
             const chunk = await reader.readSome(Math.min(64 * 1024, remaining));
             if (!chunk) throw new TarArchiveError('归档条目被截断');
@@ -187,17 +215,17 @@ export async function readTarGzStream(
 
 /** 便利封装：把 tar.gz 字节流收集为 Map<string, Buffer>（仅测试/小包使用）。 */
 export async function readTarGzEntries(
-  stream,
-  { allowedNames = null, maxEntryBytes = 64 * 1024 * 1024 } = {},
-) {
-  const entries = new Map();
+  stream: AsyncIterable<Buffer>,
+  { allowedNames = null, maxEntryBytes = 64 * 1024 * 1024 }: TarEntriesOptions = {},
+): Promise<Map<string, Buffer>> {
+  const entries = new Map<string, Buffer>();
   let total = 0;
   await readTarGzStream(stream, {
     allowedNames,
     maxTotalBytes: maxEntryBytes * 8,
     async onEntry({ name, size, chunks }) {
       if (size > maxEntryBytes) throw new TarArchiveError('归档条目过大');
-      const parts = [];
+      const parts: Buffer[] = [];
       for await (const chunk of chunks) {
         total += chunk.length;
         if (total > maxEntryBytes * 8) throw new TarArchiveError('归档解压体积超限');

@@ -8,8 +8,11 @@
 import crypto from 'node:crypto';
 import https from 'node:https';
 import { parseFinalName, selectDeletions, compareOldestFirst } from '../retention.js';
+import type { FinalName, RetentionWarning } from '../retention.js';
 import { defaultFsOps } from '../fs-ops.js';
+import type { FsOps } from '../fs-ops.js';
 import { objectUrl, sameOrigin, validateRemoteUrl, lookupAddresses } from './url.js';
+import type { LookupFn } from './url.js';
 import {
   BackupRemoteError,
   DEFAULT_TOTAL_TIMEOUT_MS,
@@ -19,6 +22,42 @@ import {
   deadlineError,
   assertWithinDeadline,
 } from './transport.js';
+import type { Deadline, RequestFn, TransportClient, TransportResponse } from './transport.js';
+
+export type UploadArgs = {
+  dirUrl: URL;
+  filename: string;
+  filePath: string;
+  size: number;
+  username: string;
+  password: string;
+};
+export type UploadResult = { ok: boolean; category: string | null; status: number };
+export type ListArgs = { dirUrl: URL; username: string; password: string };
+export type PruneArgs = {
+  dirUrl: URL;
+  retention: number;
+  currentName: string;
+  username: string;
+  password: string;
+};
+export type PruneResult = { deleted: string[]; warnings: RetentionWarning[] };
+export type WebdavDeps = TransportClient & {
+  sleep: (ms: number) => unknown;
+  retryDelaysMs: readonly number[];
+  fsOps: FsOps;
+};
+export type WebdavClientOptions = {
+  request?: unknown;
+  lookup?: LookupFn;
+  sleep?: (ms: number) => unknown;
+  timeoutMs?: number;
+  retryDelaysMs?: readonly number[];
+  totalTimeoutMs?: number;
+  now?: () => number;
+  fsOps?: FsOps;
+};
+export type BackupWebdavClient = ReturnType<typeof createWebdavClient>;
 
 export const RETRY_DELAYS_MS = Object.freeze([30_000, 120_000]);
 const RETRY_CATEGORIES = new Set(['rate_limited', 'server', 'network']);
@@ -27,7 +66,7 @@ const MAX_LIST_ENTRIES = 1000;
 
 export { BackupRemoteError, DEFAULT_TOTAL_TIMEOUT_MS };
 
-export function classifyStatus(status) {
+export function classifyStatus(status: unknown): string {
   const code = Number(status) || 0;
   if (code === 401 || code === 403) return 'auth';
   if (code === 404) return 'not_found';
@@ -38,25 +77,27 @@ export function classifyStatus(status) {
   return 'unknown';
 }
 
-export function isRetryable(category) {
-  return RETRY_CATEGORIES.has(category);
+export function isRetryable(category: unknown): boolean {
+  return RETRY_CATEGORIES.has(category as string);
 }
 
-function basicAuth(username, password) {
+function basicAuth(username: string, password: string): string {
   return `Basic ${Buffer.from(`${username}:${password}`, 'utf8').toString('base64')}`;
 }
 
-function sleepDefault(ms) {
+function sleepDefault(ms: number): Promise<void> {
   return new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms);
+    const timer = setTimeout(resolve as () => void, ms);
     timer.unref?.();
   });
 }
 
-function decodeXml(value) {
+function decodeXml(value: unknown): string {
   return String(value)
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(Number.parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number(dec)))
+    .replace(/&#x([0-9a-f]+);/gi, (_match: string, hex: string) =>
+      String.fromCodePoint(Number.parseInt(hex, 16)),
+    )
+    .replace(/&#(\d+);/g, (_match: string, dec: string) => String.fromCodePoint(Number(dec)))
     .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
@@ -65,8 +106,11 @@ function decodeXml(value) {
 }
 
 /** 从 PROPFIND 响应提取 href（大小写不敏感，忽略命名空间前缀）；超条目上限时标记 truncated。 */
-export function parsePropfindHrefs(body, limit = MAX_LIST_ENTRIES) {
-  const hrefs = [];
+export function parsePropfindHrefs(
+  body: unknown,
+  limit = MAX_LIST_ENTRIES,
+): { hrefs: string[]; truncated: boolean } {
+  const hrefs: string[] = [];
   let truncated = false;
   const pattern = /<(?:\w+:)?href\b[^>]*>([\s\S]*?)<\/(?:\w+:)?href>/gi;
   for (const match of String(body || '').matchAll(pattern)) {
@@ -82,8 +126,8 @@ export function parsePropfindHrefs(body, limit = MAX_LIST_ENTRIES) {
 }
 
 /** 把服务器 href 映射为配置目录下的单层最终包名；跨源/目录外/临时名一律忽略。 */
-export function nameFromHref(href, dirUrl) {
-  let url;
+export function nameFromHref(href: string, dirUrl: URL): string | null {
+  let url: URL;
   try {
     url = new URL(href, dirUrl);
   } catch {
@@ -91,8 +135,8 @@ export function nameFromHref(href, dirUrl) {
   }
   if (!sameOrigin(url, dirUrl)) return null;
   if (url.search || url.hash) return null;
-  let pathname;
-  let dirPath;
+  let pathname: string;
+  let dirPath: string;
   try {
     pathname = decodeURIComponent(url.pathname);
     dirPath = decodeURIComponent(dirUrl.pathname);
@@ -106,17 +150,22 @@ export function nameFromHref(href, dirUrl) {
   return parseFinalName(rest) ? rest : null;
 }
 
-async function withRetry(deps, deadline, run) {
-  let last;
+async function withRetry<T>(
+  deps: WebdavDeps,
+  deadline: Deadline | undefined,
+  run: (attempt: number) => Promise<T>,
+): Promise<T> {
+  let last: BackupRemoteError | undefined;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     assertWithinDeadline(deps, deadline);
     try {
       return await run(attempt);
     } catch (err) {
-      const category = err?.category || 'network';
+      const category = (err as { category?: string } | null)?.category || 'network';
       last =
         err instanceof BackupRemoteError ? err : new BackupRemoteError(category, '网络或证书错误');
-      if (err?.retryable === false || !isRetryable(category) || attempt >= 2) throw last;
+      const retryable = (err as { retryable?: unknown } | null)?.retryable;
+      if (retryable === false || !isRetryable(category) || attempt >= 2) throw last;
       const remaining = remainingMs(deps, deadline);
       if (remaining <= 0) throw deadlineError();
       const delay = deps.retryDelaysMs[Math.min(attempt, deps.retryDelaysMs.length - 1)];
@@ -126,7 +175,12 @@ async function withRetry(deps, deadline, run) {
   throw last;
 }
 
-function deleteUrlRaw(deps, url, headers, deadline) {
+function deleteUrlRaw(
+  deps: WebdavDeps,
+  url: URL,
+  headers: Record<string, string>,
+  deadline: Deadline | undefined,
+): Promise<TransportResponse & { url: URL }> {
   return requestWithRedirects(
     deps,
     { url, method: 'DELETE', headers: { ...headers, 'content-length': 0 } },
@@ -134,11 +188,30 @@ function deleteUrlRaw(deps, url, headers, deadline) {
   );
 }
 
-function deleteObjectRaw(deps, dirUrl, name, headers, deadline) {
+function deleteObjectRaw(
+  deps: WebdavDeps,
+  dirUrl: URL,
+  name: string,
+  headers: Record<string, string>,
+  deadline: Deadline | undefined,
+): Promise<TransportResponse & { url: URL }> {
   return deleteUrlRaw(deps, objectUrl(dirUrl, name), headers, deadline);
 }
 
-function movePlaced(deps, { url, destination, headers, deadline }) {
+function movePlaced(
+  deps: WebdavDeps,
+  {
+    url,
+    destination,
+    headers,
+    deadline,
+  }: {
+    url: URL;
+    destination: string;
+    headers: Record<string, string>;
+    deadline: Deadline | undefined;
+  },
+): Promise<TransportResponse & { url: URL }> {
   return requestWithRedirects(
     deps,
     {
@@ -150,17 +223,17 @@ function movePlaced(deps, { url, destination, headers, deadline }) {
   );
 }
 
-async function uploadWith(deps, { dirUrl, filename, filePath, size, username, password }) {
-  const parsed = validateRemoteUrl(dirUrl.href);
-  const finalUrl = objectUrl(parsed, filename);
-  const tempName = `${filename}.tmp-${crypto.randomBytes(4).toString('hex')}`;
+async function uploadWith(deps: WebdavDeps, args: UploadArgs): Promise<UploadResult> {
+  const parsed = validateRemoteUrl(args.dirUrl.href);
+  const finalUrl = objectUrl(parsed, args.filename);
+  const tempName = `${args.filename}.tmp-${crypto.randomBytes(4).toString('hex')}`;
   const tempUrl = objectUrl(parsed, tempName);
   const baseHeaders = {
-    authorization: basicAuth(username, password),
+    authorization: basicAuth(args.username, args.password),
     'user-agent': 'subdeck-backup/1',
   };
   const deadline = startDeadline(deps);
-  return withRetry(deps, deadline, async () => {
+  return withRetry<UploadResult>(deps, deadline, async (): Promise<UploadResult> => {
     const put = await requestWithRedirects(
       deps,
       {
@@ -169,15 +242,15 @@ async function uploadWith(deps, { dirUrl, filename, filePath, size, username, pa
         headers: {
           ...baseHeaders,
           'content-type': 'application/octet-stream',
-          'content-length': String(size),
+          'content-length': String(args.size),
         },
-        bodyFactory: () => deps.fsOps.createReadStream(filePath),
+        bodyFactory: () => deps.fsOps.createReadStream(args.filePath),
       },
       { deadline },
     );
     const putUrl = put.url || tempUrl;
     if (put.status < 200 || put.status >= 300) {
-      await deleteUrlRaw(deps, putUrl, baseHeaders, deadline).catch(() => null);
+      await deleteUrlRaw(deps, putUrl, baseHeaders, deadline).catch((): null => null);
       throw new BackupRemoteError(classifyStatus(put.status), '上传请求失败', {
         status: put.status,
       });
@@ -189,7 +262,7 @@ async function uploadWith(deps, { dirUrl, filename, filePath, size, username, pa
       deadline,
     });
     if (move.status < 200 || move.status >= 300) {
-      await deleteUrlRaw(deps, putUrl, baseHeaders, deadline).catch(() => null);
+      await deleteUrlRaw(deps, putUrl, baseHeaders, deadline).catch((): null => null);
       throw new BackupRemoteError(
         move.status === 412 ? 'server' : classifyStatus(move.status),
         '重命名远程对象失败',
@@ -199,12 +272,16 @@ async function uploadWith(deps, { dirUrl, filename, filePath, size, username, pa
     return { ok: true, category: null, status: move.status };
   }).catch((err) => ({
     ok: false,
-    category: err?.category || 'network',
-    status: Number(err?.status) || 0,
+    category: (err as { category?: string } | null)?.category || 'network',
+    status: Number((err as { status?: unknown } | null)?.status) || 0,
   }));
 }
 
-async function listWith(deps, { dirUrl, username, password }, deadline = startDeadline(deps)) {
+async function listWith(
+  deps: WebdavDeps,
+  { dirUrl, username, password }: ListArgs,
+  deadline: Deadline = startDeadline(deps),
+): Promise<FinalName[]> {
   const parsed = validateRemoteUrl(dirUrl.href);
   const response = await requestWithRedirects(
     deps,
@@ -230,8 +307,8 @@ async function listWith(deps, { dirUrl, username, password }, deadline = startDe
   if (response.status !== 207 && (response.status < 200 || response.status >= 300)) {
     throw new BackupRemoteError('list_failed', '远程列表读取失败', { status: response.status });
   }
-  const seen = new Set();
-  const files = [];
+  const seen = new Set<string>();
+  const files: FinalName[] = [];
   const listed = parsePropfindHrefs(response.body);
   if (listed.truncated) {
     throw new BackupRemoteError('list_failed', '远程列表读取失败', {
@@ -249,18 +326,22 @@ async function listWith(deps, { dirUrl, username, password }, deadline = startDe
   return files.sort(compareOldestFirst);
 }
 
-async function pruneWith(deps, { dirUrl, retention, currentName, username, password }) {
+async function pruneWith(deps: WebdavDeps, args: PruneArgs): Promise<PruneResult> {
   const deadline = startDeadline(deps);
-  let files;
+  let files: FinalName[];
   try {
-    files = await listWith(deps, { dirUrl, username, password }, deadline);
+    files = await listWith(
+      deps,
+      { dirUrl: args.dirUrl, username: args.username, password: args.password },
+      deadline,
+    );
   } catch {
     return { deleted: [], warnings: [{ category: 'list_failed' }] };
   }
-  const targets = selectDeletions(files, retention, currentName);
-  const parsed = validateRemoteUrl(dirUrl.href);
-  const headers = { authorization: basicAuth(username, password) };
-  const deleted = [];
+  const targets = selectDeletions(files, args.retention, args.currentName);
+  const parsed = validateRemoteUrl(args.dirUrl.href);
+  const headers = { authorization: basicAuth(args.username, args.password) };
+  const deleted: string[] = [];
   let failed = 0;
   for (const target of targets) {
     try {
@@ -277,11 +358,6 @@ async function pruneWith(deps, { dirUrl, retention, currentName, username, passw
   return { deleted, warnings: failed ? [{ category: 'delete_failed', count: failed }] : [] };
 }
 
-/**
- * @param {{request?:Function, lookup?:Function, sleep?:Function, timeoutMs?:number,
- *          retryDelaysMs?:number[], totalTimeoutMs?:number, now?:Function,
- *          fsOps?:object}} deps
- */
 export function createWebdavClient({
   request = https.request,
   lookup = lookupAddresses,
@@ -291,8 +367,26 @@ export function createWebdavClient({
   totalTimeoutMs = DEFAULT_TOTAL_TIMEOUT_MS,
   now = Date.now,
   fsOps = defaultFsOps,
-} = {}) {
-  const deps = { request, lookup, sleep, timeoutMs, retryDelaysMs, totalTimeoutMs, now, fsOps };
+}: WebdavClientOptions = {}): {
+  upload(args: UploadArgs): Promise<UploadResult>;
+  list(args: ListArgs, deadline?: Deadline): Promise<FinalName[]>;
+  prune(args: PruneArgs): Promise<PruneResult>;
+  deleteObjectRaw(
+    dirUrl: URL,
+    name: string,
+    headers: Record<string, string>,
+  ): Promise<TransportResponse & { url: URL }>;
+} {
+  const deps: WebdavDeps = {
+    request: request as RequestFn,
+    lookup,
+    sleep,
+    timeoutMs,
+    retryDelaysMs,
+    totalTimeoutMs,
+    now,
+    fsOps,
+  };
   return {
     upload: (args) => uploadWith(deps, args),
     list: (args) => listWith(deps, args),

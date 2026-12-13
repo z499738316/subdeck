@@ -328,7 +328,7 @@ function assertRoutesScanned(scanned: Set<string>) {
   assert.equal(routeFiles.length, 41, 'routes 必须恰为 41 个 .ts（批次 7d 收口）');
 }
 
-test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e：451 个 modules .ts 进入禁用注释扫描集合；既有 no-control-regex 带理由保留', () => {
+test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f：469 个 modules .ts 进入禁用注释扫描集合；既有 no-control-regex 带理由保留', () => {
   const scanned = new Set(
     listSourceFiles(repoRoot, ['src']).map((file) =>
       path.relative(repoRoot, file).split(path.sep).join('/'),
@@ -400,7 +400,7 @@ test('仓库现状：src + web/src 0 违规，10 处 jsx-a11y 例外全部放行
   ]);
 });
 
-// 451 个 modules .ts 进入禁用注释扫描集合（批次 4a–6e、10b/10c/10d/10e）。
+// 469 个 modules .ts 进入禁用注释扫描集合（批次 4a–6e、10b/10c/10d/10e、10f）。
 function assertModulesScanned(scanned: Set<string>) {
   const moduleFiles = [];
   for (const dir of [
@@ -419,6 +419,7 @@ function assertModulesScanned(scanned: Set<string>) {
     'ai-gateway',
     'ai-assistant',
     'ai-tools',
+    'backup',
   ]) {
     for (const entry of fs.readdirSync(path.join(repoRoot, 'src/modules', dir), {
       recursive: true,
@@ -431,7 +432,7 @@ function assertModulesScanned(scanned: Set<string>) {
   }
   assert.equal(
     moduleFiles.length,
-    451,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e 的 451 个 modules .ts 必须全部被禁用注释扫描',
+    469,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f 的 469 个 modules .ts 必须全部被禁用注释扫描',
   );
 }

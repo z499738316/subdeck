@@ -5,11 +5,17 @@
 import { BackupCryptoError } from './encryption.js';
 import { BackupPathError, resolveBackupDir } from './local-dir.js';
 import { BackupRunError, categorizeBackupError, cleanupStaleTemp } from './pipeline.js';
+import type { LocalBackupResult, RunLocalBackupInput } from './pipeline.js';
 import { cleanupLocal } from './retention.js';
+import type { RetentionWarning } from './retention.js';
 import { inspectPassphrase } from './passphrase.js';
 import { readConfig, readCredential, readState, recordRun, writeState } from './state.js';
+import type { BackupConfig, BackupState, CryptoLike, SettingsLike } from './state.js';
 import { validateRemoteUrl } from './webdav/url.js';
 import { buildFailurePayload, buildSuccessPayload } from './notify.js';
+import type { NotifyPayload, NotifyRun } from './notify.js';
+import type { FsOps } from './fs-ops.js';
+import type { BackupWebdavClient } from './webdav/client.js';
 import {
   BACKUP_REMOTE_PASSWORD_KEY,
   BACKUP_REMOTE_USERNAME_KEY,
@@ -17,7 +23,46 @@ import {
 } from './constants.js';
 import { nextScheduledRun } from './schedule.js';
 
-function mapError(err) {
+type EnvLike = { [key: string]: string | undefined };
+type NotifyDispatch = (payload: NotifyPayload) => unknown;
+type LoggerLike = {
+  warn?: (message: string, detail?: unknown) => unknown;
+  debug?: (message: string) => unknown;
+};
+export type BackupRunMeta = { startedAt: string; startedMs: number; source: string };
+export type RunContext = {
+  settings: SettingsLike;
+  crypto: CryptoLike;
+  dataDir: string;
+  repoRoot: string;
+  staticRoot: string;
+  appVersion: string;
+  env: EnvLike;
+  clock: () => number;
+  logger: LoggerLike | null;
+  fsOps: FsOps;
+  runLocal: (input: RunLocalBackupInput) => Promise<LocalBackupResult>;
+  notify: NotifyDispatch | null;
+  createClient: () => BackupWebdavClient;
+};
+export type BackupRunResult = {
+  startedAt: string;
+  finishedAt: string | null;
+  outcome: 'succeeded' | 'failed' | 'interrupted';
+  stage: 'local' | 'encrypt' | 'remote';
+  category: string | null;
+  httpStatus: number | null;
+  filename: string | null;
+  sizeBytes: number | null;
+  durationMs: number | null;
+  encrypted: boolean;
+  remoteResult: 'not_configured' | 'uploaded' | 'failed';
+  localFileExists: boolean;
+  cleanupWarning: boolean;
+  keyWarning: boolean;
+};
+
+function mapError(err: unknown): { stage: string; category: string } {
   if (err instanceof BackupRunError) return { stage: err.stage, category: err.category };
   if (err instanceof BackupPathError) return { stage: 'local', category: err.code };
   if (err instanceof BackupCryptoError) {
@@ -29,22 +74,29 @@ function mapError(err) {
   return categorizeBackupError(err);
 }
 
-function dispatch(ctx, payload) {
+function dispatch(ctx: RunContext, payload: NotifyPayload): void {
   if (typeof ctx.notify !== 'function') return;
   try {
-    const result = ctx.notify(payload);
+    const result = ctx.notify(payload) as
+      { catch?: (fn: () => void) => unknown } | null | undefined;
     if (result && typeof result.catch === 'function') result.catch(() => {});
   } catch {
     /* 通知失败不影响备份结果 */
   }
 }
 
-function failureCooldownActive(state, nowMs) {
+function failureCooldownActive(state: BackupState, nowMs: number): boolean {
   const last = Date.parse(String(state.lastFailureNotifiedAt || ''));
   return Number.isFinite(last) && nowMs - last < FAILURE_NOTIFY_COOLDOWN_MS;
 }
 
-export function notifyFailure(ctx, state, run, config, nowMs) {
+export function notifyFailure(
+  ctx: RunContext,
+  state: BackupState,
+  run: NotifyRun,
+  config: BackupConfig,
+  nowMs: number,
+): void {
   if (failureCooldownActive(state, nowMs)) return;
   state.lastFailureNotifiedAt = new Date(nowMs).toISOString();
   const nextAt = nextScheduledRun({
@@ -57,16 +109,21 @@ export function notifyFailure(ctx, state, run, config, nowMs) {
   dispatch(ctx, buildFailurePayload(run, { nextRunAt: nextAt }));
 }
 
-function markRunning(ctx, state, stage) {
+function markRunning(ctx: RunContext, state: BackupState, stage: string): void {
   state.state = stage === 'remote' ? 'running_remote' : 'running_local';
   state.running = { ...(state.running || {}), stage };
   writeState(ctx.settings, state);
 }
 
-async function runRemote(ctx, config, local, result) {
+async function runRemote(
+  ctx: RunContext,
+  config: BackupConfig,
+  local: LocalBackupResult,
+  result: BackupRunResult,
+): Promise<RetentionWarning[] | undefined> {
   result.remoteResult = 'failed';
   result.stage = 'remote';
-  let dirUrl;
+  let dirUrl: URL;
   try {
     dirUrl = validateRemoteUrl(config.remoteUrl);
   } catch {
@@ -104,7 +161,7 @@ async function runRemote(ctx, config, local, result) {
   return prune.warnings;
 }
 
-function createResult(config, meta) {
+function createResult(config: BackupConfig, meta: BackupRunMeta): BackupRunResult {
   return {
     startedAt: meta.startedAt,
     finishedAt: null,
@@ -123,7 +180,11 @@ function createResult(config, meta) {
   };
 }
 
-async function createLocal(ctx, config, meta) {
+async function createLocal(
+  ctx: RunContext,
+  config: BackupConfig,
+  meta: BackupRunMeta,
+): Promise<{ local: LocalBackupResult; localDir: string }> {
   const localDir = resolveBackupDir({
     value: config.localDir,
     dataDir: ctx.dataDir,
@@ -132,7 +193,7 @@ async function createLocal(ctx, config, meta) {
     fsOps: ctx.fsOps,
   });
   cleanupStaleTemp(localDir, ctx.fsOps);
-  let passphrase = null;
+  let passphrase: string | null = null;
   if (config.encryptionEnabled) {
     const inspected = inspectPassphrase(ctx.env);
     if (inspected.status !== 'configured') {
@@ -156,7 +217,7 @@ async function createLocal(ctx, config, meta) {
   return { local, localDir };
 }
 
-function applyLocalResult(result, local) {
+function applyLocalResult(result: BackupRunResult, local: LocalBackupResult): void {
   result.filename = local.filename;
   result.sizeBytes = local.sizeBytes;
   result.encrypted = local.encrypted;
@@ -166,8 +227,14 @@ function applyLocalResult(result, local) {
   );
 }
 
-async function runRemoteAndRetention(ctx, config, local, localDir, result) {
-  const cleanupWarnings = [];
+async function runRemoteAndRetention(
+  ctx: RunContext,
+  config: BackupConfig,
+  local: LocalBackupResult,
+  localDir: string,
+  result: BackupRunResult,
+): Promise<void> {
+  const cleanupWarnings: RetentionWarning[] = [];
   try {
     if (config.remoteEnabled) {
       markRunning(ctx, readState(ctx.settings), 'remote');
@@ -188,7 +255,12 @@ async function runRemoteAndRetention(ctx, config, local, localDir, result) {
   }
 }
 
-function finishRun(ctx, config, result, meta) {
+function finishRun(
+  ctx: RunContext,
+  config: BackupConfig,
+  result: BackupRunResult,
+  meta: BackupRunMeta,
+): void {
   const finishedMs = ctx.clock();
   result.finishedAt = new Date(finishedMs).toISOString();
   result.durationMs = Math.max(0, finishedMs - meta.startedMs);
@@ -208,11 +280,9 @@ function finishRun(ctx, config, result, meta) {
 }
 
 /**
- * @param {object} ctx 由 service 组装：settings/crypto/env/clock/fsOps/runLocal/notify/
- *   createClient/dataDir/staticRoot/repoRoot/appVersion/logger
- * @param {{startedAt:string, startedMs:number, source:string}} meta
+ * executeRun 由 service 组装 ctx 后调用；meta 含本次运行起点。
  */
-export async function executeRun(ctx, meta) {
+export async function executeRun(ctx: RunContext, meta: BackupRunMeta): Promise<BackupRunResult> {
   const config = readConfig(ctx.settings);
   const result = createResult(config, meta);
   try {
@@ -222,7 +292,7 @@ export async function executeRun(ctx, meta) {
   } catch (err) {
     const mapped = mapError(err);
     result.outcome = 'failed';
-    result.stage = mapped.stage;
+    result.stage = mapped.stage as BackupRunResult['stage'];
     result.category = mapped.category;
     result.localFileExists = Boolean(result.localFileExists);
   }

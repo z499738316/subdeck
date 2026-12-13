@@ -72,7 +72,7 @@ test('undici 只在统一出站入口导入；无代理/全局 dispatcher/关闭
 test('不纳入路径保持原实现：服务探测/WebDAV/SMTP 不 import 统一出站', () => {
   const files = [
     'src/modules/monitor-services/probe-http.js',
-    'src/modules/backup/webdav/transport.js',
+    'src/modules/backup/webdav/transport.ts',
     'src/modules/notifications/delivery/smtp.js',
   ];
   for (const rel of files) {
@@ -241,7 +241,7 @@ function assertContractsScanned(scanned: Set<string>) {
 }
 
 function assertModules4aScanned(scanned: Set<string>) {
-  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e：451 个 modules .ts 必须全部进入出站扫描集合（仅统一出站，不裸 fetch）。
+  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f：469 个 modules .ts 必须全部进入出站扫描集合（仅统一出站，不裸 fetch）。
   for (const [dir, expected] of [
     ['auth', 10],
     ['settings', 9],
@@ -258,6 +258,7 @@ function assertModules4aScanned(scanned: Set<string>) {
     ['ai-gateway', 62],
     ['ai-assistant', 8],
     ['ai-tools', 42],
+    ['backup', 18],
   ] as Array<[string, number]>) {
     const moduleTs = listFiles(path.join(ROOT, 'src/modules', dir))
       .filter((file) => file.endsWith('.ts') && !path.basename(file).startsWith('__probe'))

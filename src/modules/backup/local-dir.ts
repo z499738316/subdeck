@@ -9,31 +9,48 @@
 import path from 'node:path';
 import { FORBIDDEN_DATA_DIR_PREFIXES } from '../../platform/database-file.js';
 import { defaultFsOps } from './fs-ops.js';
+import type { FsOps } from './fs-ops.js';
 
 // eslint-disable-next-line no-control-regex -- 有意拒绝控制字符
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/;
 
 export class BackupPathError extends Error {
-  constructor(code, message) {
+  declare code: string;
+
+  constructor(code: string, message: string) {
     super(message);
     this.name = 'BackupPathError';
     this.code = code;
   }
 }
 
-function isSameOrInside(candidate, parent) {
+export type ResolveBackupDirInput = {
+  value?: string;
+  dataDir: string;
+  repoRoot?: string;
+  staticRoot?: string;
+  create?: boolean;
+  fsOps?: FsOps;
+};
+
+type ForbiddenRoots = { dataDir: string; repoRoot: string; staticRoot: string };
+
+function isSameOrInside(candidate: string, parent: string): boolean {
   const relative = path.relative(parent, candidate);
   return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 }
 
-function realpathAllowMissing(target, fsOps) {
+function realpathAllowMissing(target: string, fsOps: FsOps): string {
   let current = target;
-  const missing = [];
+  const missing: string[] = [];
   for (;;) {
     try {
       return path.join(fsOps.realpathSync(current), ...missing.reverse());
     } catch (err) {
-      if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') {
+      if (
+        (err as { code?: unknown } | null)?.code !== 'ENOENT' &&
+        (err as { code?: unknown } | null)?.code !== 'ENOTDIR'
+      ) {
         throw new BackupPathError('permission', '目录不可访问');
       }
       const parent = path.dirname(current);
@@ -45,12 +62,12 @@ function realpathAllowMissing(target, fsOps) {
 }
 
 /** 逐级检查已有祖先目录不是符号链接。 */
-function assertNoSymlinkAncestors(target, fsOps) {
+function assertNoSymlinkAncestors(target: string, fsOps: FsOps): void {
   const segments = path.resolve(target).split(path.sep).filter(Boolean);
-  let current = path.sep;
+  let current: string = path.sep;
   for (const segment of segments) {
     current = path.join(current, segment);
-    let stat;
+    let stat: ReturnType<FsOps['lstatSync']>;
     try {
       stat = fsOps.lstatSync(current);
     } catch {
@@ -60,7 +77,7 @@ function assertNoSymlinkAncestors(target, fsOps) {
   }
 }
 
-function assertNotForbidden(candidate, { dataDir, repoRoot, staticRoot }) {
+function assertNotForbidden(candidate: string, { dataDir, repoRoot, staticRoot }: ForbiddenRoots) {
   if (candidate === path.parse(candidate).root) {
     throw new BackupPathError('permission', '目录不能是文件系统根');
   }
@@ -83,8 +100,8 @@ function assertNotForbidden(candidate, { dataDir, repoRoot, staticRoot }) {
   }
 }
 
-function assertDirectoryUsable(target, fsOps) {
-  let stat;
+function assertDirectoryUsable(target: string, fsOps: FsOps): void {
+  let stat: ReturnType<FsOps['lstatSync']>;
   try {
     stat = fsOps.lstatSync(target);
   } catch {
@@ -99,17 +116,17 @@ function assertDirectoryUsable(target, fsOps) {
 
 /**
  * 校验并（可选）创建本地备份目录，返回真实绝对路径。
- * @param {{value?:string, dataDir:string, repoRoot?:string, staticRoot?:string,
- *          create?:boolean, fsOps?:object}} input
  */
-export function resolveBackupDir({
-  value = '',
-  dataDir,
-  repoRoot = '',
-  staticRoot = '',
-  create = true,
-  fsOps = defaultFsOps,
-} = {}) {
+export function resolveBackupDir(
+  {
+    value = '',
+    dataDir,
+    repoRoot = '',
+    staticRoot = '',
+    create = true,
+    fsOps = defaultFsOps,
+  }: ResolveBackupDirInput = {} as ResolveBackupDirInput,
+): string {
   const raw = String(value ?? '');
   if (CONTROL_PATTERN.test(raw)) throw new BackupPathError('permission', '目录包含控制字符');
   if (raw !== '' && !path.isAbsolute(raw)) {

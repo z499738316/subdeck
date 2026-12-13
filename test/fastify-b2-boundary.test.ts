@@ -564,6 +564,27 @@ const MIGRATED_AI_TOOLS_TS = [
   'src/modules/ai-tools/tools/system.ts',
   'src/modules/ai-tools/tools/text.ts',
 ];
+// 批次 10f：backup 18 个 .js 同路径迁 .ts（目录收口，0 个 .js）。
+const MIGRATED_BACKUP_TS = [
+  'src/modules/backup/constants.ts',
+  'src/modules/backup/encryption.ts',
+  'src/modules/backup/format.ts',
+  'src/modules/backup/fs-ops.ts',
+  'src/modules/backup/local-dir.ts',
+  'src/modules/backup/notify.ts',
+  'src/modules/backup/passphrase.ts',
+  'src/modules/backup/pipeline.ts',
+  'src/modules/backup/retention.ts',
+  'src/modules/backup/run.ts',
+  'src/modules/backup/schedule.ts',
+  'src/modules/backup/service.ts',
+  'src/modules/backup/state.ts',
+  'src/modules/backup/tar.ts',
+  'src/modules/backup/validate.ts',
+  'src/modules/backup/webdav/client.ts',
+  'src/modules/backup/webdav/transport.ts',
+  'src/modules/backup/webdav/url.ts',
+];
 MIGRATED_MODULE_TS.push(
   ...MIGRATED_LOGS_PROFILE_TS,
   ...MIGRATED_HOLIDAY_TS,
@@ -575,6 +596,7 @@ MIGRATED_MODULE_TS.push(
   ...MIGRATED_B6A_TS,
   ...MIGRATED_AI_GATEWAY_TS,
   ...MIGRATED_AI_TOOLS_TS,
+  ...MIGRATED_BACKUP_TS,
 );
 
 test('B7：旧入口/旧 HTTP/旧 DB 文件全部不存在；server.ts 只保留 Fastify 默认入口', () => {
@@ -601,8 +623,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    451,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e 的 451 个 modules .ts 必须全部被扫描',
+    469,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f 的 469 个 modules .ts 必须全部被扫描',
   );
   assertHttpFamiliesScanned(scanned);
   for (const rel of MIGRATED_INFRA_COMPOSITION_ENTRY_TS) {

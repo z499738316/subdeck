@@ -18,8 +18,24 @@
 import crypto from 'node:crypto';
 import { promisify } from 'node:util';
 import { defaultFsOps } from './fs-ops.js';
+import type { FsOps } from './fs-ops.js';
 
-const scryptAsync = promisify(crypto.scrypt);
+export type KdfParams = { N: number; r: number; p: number; keyLen: number; maxmem?: number };
+export type ParsedHeader = { kdf: KdfParams; salt: Buffer; nonce: Buffer };
+export type CryptoFileOptions = {
+  inputPath: string;
+  outputPath: string;
+  passphrase: unknown;
+  kdf?: KdfParams;
+  fsOps?: FsOps;
+};
+
+const scryptAsync = promisify(crypto.scrypt) as (
+  password: string | Buffer,
+  salt: string | Buffer,
+  keylen: number,
+  options: crypto.ScryptOptions,
+) => Promise<Buffer>;
 
 export const ENCRYPTED_MAGIC = 'SDBAKENC';
 export const ENCRYPTION_VERSION = 1;
@@ -27,7 +43,7 @@ export const HEADER_BYTES = 64;
 export const TAG_BYTES = 16;
 export const SALT_BYTES = 16;
 export const NONCE_BYTES = 12;
-export const DEFAULT_KDF = Object.freeze({
+export const DEFAULT_KDF: KdfParams = Object.freeze({
   N: 1 << 17,
   r: 8,
   p: 1,
@@ -39,14 +55,24 @@ const R_BOUNDS = { min: 1, max: 16 };
 const P_BOUNDS = { min: 1, max: 16 };
 
 export class BackupCryptoError extends Error {
-  constructor(code, message) {
+  declare code: string;
+
+  constructor(code: string, message: string) {
     super(message);
     this.name = 'BackupCryptoError';
     this.code = code;
   }
 }
 
-export function buildHeader({ salt, nonce, kdf = DEFAULT_KDF }) {
+export function buildHeader({
+  salt,
+  nonce,
+  kdf = DEFAULT_KDF,
+}: {
+  salt: Buffer;
+  nonce: Buffer;
+  kdf?: KdfParams;
+}): Buffer {
   const header = Buffer.alloc(HEADER_BYTES);
   header.write(ENCRYPTED_MAGIC, 0, 'ascii');
   header.writeUInt8(ENCRYPTION_VERSION, 8);
@@ -60,7 +86,7 @@ export function buildHeader({ salt, nonce, kdf = DEFAULT_KDF }) {
   return header;
 }
 
-export function parseHeader(buffer) {
+export function parseHeader(buffer: Buffer): ParsedHeader {
   if (!Buffer.isBuffer(buffer) || buffer.length !== HEADER_BYTES) {
     throw new BackupCryptoError('format', '加密包头部不完整');
   }
@@ -94,7 +120,7 @@ export function parseHeader(buffer) {
   };
 }
 
-async function deriveKey(passphrase, salt, kdf) {
+async function deriveKey(passphrase: unknown, salt: Buffer, kdf: KdfParams): Promise<Buffer> {
   return scryptAsync(String(passphrase), salt, kdf.keyLen, {
     N: kdf.N,
     r: kdf.r,
@@ -103,7 +129,7 @@ async function deriveKey(passphrase, salt, kdf) {
   });
 }
 
-function writeFully(fsOps, fd, buffer) {
+function writeFully(fsOps: FsOps, fd: number, buffer: Buffer): void {
   let offset = 0;
   while (offset < buffer.length) {
     offset += fsOps.writeSync(fd, buffer, offset, buffer.length - offset, null);
@@ -119,7 +145,7 @@ export async function encryptFile({
   passphrase,
   kdf = DEFAULT_KDF,
   fsOps = defaultFsOps,
-}) {
+}: CryptoFileOptions): Promise<{ bytes: number }> {
   if (typeof passphrase !== 'string' || passphrase.length === 0) {
     throw new BackupCryptoError('passphrase', '缺少加密口令');
   }
@@ -127,7 +153,7 @@ export async function encryptFile({
   const nonce = crypto.randomBytes(NONCE_BYTES);
   const header = buildHeader({ salt, nonce, kdf });
   const key = await deriveKey(passphrase, salt, kdf);
-  let fd = null;
+  let fd: number | null = null;
   try {
     fd = fsOps.openSync(outputPath, 'wx', 0o600);
     writeFully(fsOps, fd, header);
@@ -167,8 +193,8 @@ export async function encryptFile({
   }
 }
 
-function inspectEncryptedInput(inputPath, fsOps) {
-  let stat;
+function inspectEncryptedInput(inputPath: string, fsOps: FsOps): { size: number } {
+  let stat: ReturnType<FsOps['lstatSync']>;
   try {
     stat = fsOps.lstatSync(inputPath);
   } catch {
@@ -183,7 +209,11 @@ function inspectEncryptedInput(inputPath, fsOps) {
   return stat;
 }
 
-function readHeaderAndTag(inputPath, stat, fsOps) {
+function readHeaderAndTag(
+  inputPath: string,
+  stat: { size: number },
+  fsOps: FsOps,
+): { header: Buffer; tag: Buffer } & ParsedHeader {
   const fd = fsOps.openSync(inputPath, 'r');
   try {
     const header = Buffer.alloc(HEADER_BYTES);
@@ -199,8 +229,28 @@ function readHeaderAndTag(inputPath, stat, fsOps) {
   }
 }
 
-async function decryptStream({ inputPath, outputPath, header, tag, key, nonce, size, fsOps }) {
-  let out;
+type DecryptStreamOptions = {
+  inputPath: string;
+  outputPath: string;
+  header: Buffer;
+  tag: Buffer;
+  key: Buffer;
+  nonce: Buffer;
+  size: number;
+  fsOps: FsOps;
+};
+
+async function decryptStream({
+  inputPath,
+  outputPath,
+  header,
+  tag,
+  key,
+  nonce,
+  size,
+  fsOps,
+}: DecryptStreamOptions): Promise<void> {
+  let out: number;
   try {
     out = fsOps.openSync(outputPath, 'wx', 0o600);
   } catch {
@@ -249,7 +299,12 @@ async function decryptStream({ inputPath, outputPath, header, tag, key, nonce, s
  * 解密加密包到 outputPath（0600、wx 不覆盖）。先完成 GCM 认证再原子发布：
  * 认证失败时删除输出、不留下任何明文。
  */
-export async function decryptFile({ inputPath, outputPath, passphrase, fsOps = defaultFsOps }) {
+export async function decryptFile({
+  inputPath,
+  outputPath,
+  passphrase,
+  fsOps = defaultFsOps,
+}: CryptoFileOptions): Promise<{ bytes: number }> {
   if (typeof passphrase !== 'string' || passphrase.length === 0) {
     throw new BackupCryptoError('passphrase', '缺少解密口令');
   }

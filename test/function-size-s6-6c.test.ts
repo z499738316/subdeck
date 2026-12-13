@@ -118,7 +118,7 @@ function assertScannedRange(
   }
 }
 
-// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e：modules 迁移目录与文件数。
+// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f：modules 迁移目录与文件数。
 const SCANNED_MODULE_DIRS: Array<[string, number]> = [
   ['auth', 10],
   ['settings', 9],
@@ -135,6 +135,7 @@ const SCANNED_MODULE_DIRS: Array<[string, number]> = [
   ['ai-gateway', 62],
   ['ai-assistant', 8],
   ['ai-tools', 42],
+  ['backup', 18],
 ];
 
 function assertScannedCollections(scanned: Set<string>) {

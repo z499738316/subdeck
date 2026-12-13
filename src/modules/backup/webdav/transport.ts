@@ -3,12 +3,75 @@
  * 响应体硬上限（超限即销毁请求）与单次操作总 deadline（可注入时钟）。
  */
 import { pinAddress } from './url.js';
+import type { BackupReadStream } from '../fs-ops.js';
+import type { LookupFn, PinnedAddress } from './url.js';
+
+export type ResponseView = {
+  statusCode?: number;
+  headers?: Record<string, unknown>;
+  on(event: 'data', listener: (chunk: Buffer | string) => void): unknown;
+  on(event: 'end' | 'error' | 'close', listener: () => void): unknown;
+  destroy(): unknown;
+};
+export type RequestView = {
+  on(event: 'error', listener: (err: Error) => void): unknown;
+  setTimeout(ms: number, callback: () => void): unknown;
+  destroy(error?: Error): unknown;
+  end(): unknown;
+};
+export type RequestHeaders = Record<string, string | number>;
+export type RequestOptionsView = {
+  timeout: number;
+  rejectUnauthorized: boolean;
+  servername?: string;
+  method?: string;
+  headers?: Record<string, string | number | string[] | undefined>;
+  lookup(
+    hostname: string,
+    lookupOptions: { all?: boolean },
+    callback: (err: Error | null, address: string | PinnedAddress[], family?: number) => void,
+  ): void;
+};
+export type RequestFn = (
+  url: URL,
+  options: RequestOptionsView,
+  callback: (response: ResponseView) => void,
+) => RequestView;
+export type Deadline = { at: number };
+export type TransportClient = {
+  request: RequestFn;
+  lookup: LookupFn;
+  timeoutMs: number;
+  totalTimeoutMs: number;
+  now: () => number;
+};
+export type TransportResponse = {
+  status: number;
+  headers: Record<string, unknown>;
+  body: string;
+  truncated: boolean;
+};
+export type RedirectOptions = {
+  url: URL;
+  method: string;
+  headers: RequestHeaders;
+  bodyFactory?: (() => BackupReadStream) | undefined;
+  deadline?: Deadline;
+};
 
 export const DEFAULT_TOTAL_TIMEOUT_MS = 10 * 60_000;
 export const MAX_RESPONSE_BYTES = 1024 * 1024;
 
 export class BackupRemoteError extends Error {
-  constructor(category, message, { status = 0, retryable = true } = {}) {
+  declare category: string;
+  declare status: number;
+  declare retryable: boolean;
+
+  constructor(
+    category: string,
+    message: string,
+    { status = 0, retryable = true }: { status?: number; retryable?: boolean } = {},
+  ) {
     super(message);
     this.name = 'BackupRemoteError';
     this.category = category;
@@ -17,28 +80,37 @@ export class BackupRemoteError extends Error {
   }
 }
 
-export function startDeadline(deps) {
+export function startDeadline(deps: { now: () => number; totalTimeoutMs: number }): Deadline {
   return { at: deps.now() + deps.totalTimeoutMs };
 }
 
-export function remainingMs(deps, deadline) {
+export function remainingMs(
+  deps: { now: () => number },
+  deadline: Deadline | null | undefined,
+): number {
   return deadline ? deadline.at - deps.now() : Number.POSITIVE_INFINITY;
 }
 
-export function deadlineError() {
+export function deadlineError(): BackupRemoteError {
   return new BackupRemoteError('timeout', '远程操作超时', { retryable: false });
 }
 
-export function assertWithinDeadline(deps, deadline) {
+export function assertWithinDeadline(
+  deps: { now: () => number },
+  deadline: Deadline | null | undefined,
+): number {
   const remaining = remainingMs(deps, deadline);
   if (remaining <= 0) throw deadlineError();
   return remaining;
 }
 
 /** 收集响应体；达到上限立即销毁响应/中止传输，并标记 truncated（不再继续消费）。 */
-export function collectBody(response, limit) {
+export function collectBody(
+  response: ResponseView,
+  limit: number,
+): Promise<{ body: string; truncated: boolean }> {
   return new Promise((resolve) => {
-    const chunks = [];
+    const chunks: Buffer[] = [];
     let size = 0;
     let truncated = false;
     let done = false;
@@ -47,7 +119,7 @@ export function collectBody(response, limit) {
       done = true;
       resolve({ body: Buffer.concat(chunks).toString('utf8'), truncated });
     };
-    response.on('data', (chunk) => {
+    response.on('data', (chunk: Buffer | string) => {
       if (done) return;
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
       if (size + buffer.length <= limit) {
@@ -68,7 +140,11 @@ export function collectBody(response, limit) {
   });
 }
 
-function buildRequestOptions(url, pinned, timeoutMs) {
+function buildRequestOptions(
+  url: URL,
+  pinned: PinnedAddress,
+  timeoutMs: number,
+): RequestOptionsView {
   const host = url.hostname.replace(/^\[|\]$/g, '');
   return {
     timeout: timeoutMs,
@@ -87,10 +163,18 @@ function buildRequestOptions(url, pinned, timeoutMs) {
   };
 }
 
-function armDeadline(req, state, timeoutMs) {
+type RequestState = {
+  settled: boolean;
+  timer: ReturnType<typeof setTimeout> | null;
+  deadlineHit: boolean;
+  stream: BackupReadStream | null;
+  response: ResponseView | null;
+};
+
+function armDeadline(req: RequestView, state: RequestState, timeoutMs: number): void {
   state.timer = setTimeout(() => {
     state.deadlineHit = true;
-    const err = new Error('backup deadline');
+    const err = new Error('backup deadline') as Error & { code?: string };
     err.code = 'BACKUP_DEADLINE';
     try {
       state.response?.destroy();
@@ -102,7 +186,12 @@ function armDeadline(req, state, timeoutMs) {
   state.timer.unref?.();
 }
 
-function pipeBody(req, state, bodyFactory, rejectWith) {
+function pipeBody(
+  req: RequestView,
+  state: RequestState,
+  bodyFactory: (() => BackupReadStream) | undefined,
+  rejectWith: (err: unknown) => void,
+): void {
   if (!bodyFactory) {
     req.end();
     return;
@@ -118,16 +207,33 @@ function pipeBody(req, state, bodyFactory, rejectWith) {
   state.stream.pipe(req);
 }
 
-function sendPinnedRequest({ request, url, options, method, headers, bodyFactory, timeoutMs }) {
+type SendPinnedRequestArgs = {
+  request: RequestFn;
+  url: URL;
+  options: RequestOptionsView;
+  method: string;
+  headers: RequestHeaders;
+  bodyFactory: (() => BackupReadStream) | undefined;
+  timeoutMs: number;
+};
+
+function sendPinnedRequest(args: SendPinnedRequestArgs): Promise<TransportResponse> {
+  const { request, url, options, method, headers, bodyFactory, timeoutMs } = args;
   return new Promise((resolve, reject) => {
-    const state = { settled: false, timer: null, deadlineHit: false, stream: null, response: null };
-    const settle = (fn, value) => {
+    const state: RequestState = {
+      settled: false,
+      timer: null,
+      deadlineHit: false,
+      stream: null,
+      response: null,
+    };
+    const settle = <T>(fn: (value: T) => void, value: T): void => {
       if (state.settled) return;
       state.settled = true;
       if (state.timer) clearTimeout(state.timer);
       fn(value);
     };
-    const rejectWith = (err) => {
+    const rejectWith = (err: unknown): void => {
       try {
         state.stream?.destroy();
       } catch {
@@ -138,13 +244,10 @@ function sendPinnedRequest({ request, url, options, method, headers, bodyFactory
         err instanceof BackupRemoteError ? err : new BackupRemoteError('network', '网络或证书错误'),
       );
     };
-    const onResponse = (response) => {
+    const onResponse = (response: ResponseView): void => {
       state.response = response;
       collectBody(response, MAX_RESPONSE_BYTES).then(({ body, truncated }) => {
-        if (state.deadlineHit) {
-          settle(reject, deadlineError());
-          return;
-        }
+        if (state.deadlineHit) return settle(reject, deadlineError());
         settle(resolve, {
           status: Number(response.statusCode) || 0,
           headers: response.headers || {},
@@ -153,7 +256,7 @@ function sendPinnedRequest({ request, url, options, method, headers, bodyFactory
         });
       });
     };
-    let req;
+    let req: RequestView;
     try {
       req = request(url, { ...options, method, headers }, onResponse);
     } catch {
@@ -161,7 +264,11 @@ function sendPinnedRequest({ request, url, options, method, headers, bodyFactory
       return;
     }
     req.on('error', (err) => {
-      rejectWith(state.deadlineHit || err?.code === 'BACKUP_DEADLINE' ? deadlineError() : err);
+      rejectWith(
+        state.deadlineHit || (err as Error & { code?: string })?.code === 'BACKUP_DEADLINE'
+          ? deadlineError()
+          : err,
+      );
     });
     req.setTimeout(timeoutMs, () => req.destroy(new Error('timeout')));
     armDeadline(req, state, timeoutMs);
@@ -170,13 +277,16 @@ function sendPinnedRequest({ request, url, options, method, headers, bodyFactory
 }
 
 /*** 单次请求：解析 DNS 并把连接固定到已校验地址；不跟随重定向。 */
-async function requestOnce(client, { url, method, headers, bodyFactory, deadline }) {
-  let pinned;
+async function requestOnce(
+  client: TransportClient,
+  { url, method, headers, bodyFactory, deadline }: RedirectOptions,
+): Promise<TransportResponse> {
+  let pinned: PinnedAddress;
   try {
     pinned = await pinAddress(url, { lookup: client.lookup });
   } catch (err) {
     // 解析到私网/内部地址是确定性拒绝，不重试（避免 30s/120s 空等）。
-    if (err?.name === 'BackupUrlError') {
+    if ((err as { name?: unknown } | null)?.name === 'BackupUrlError') {
       throw new BackupRemoteError('network', '网络或证书错误', { retryable: false });
     }
     throw err;
@@ -195,7 +305,7 @@ async function requestOnce(client, { url, method, headers, bodyFactory, deadline
   });
 }
 
-function isRedirect(status) {
+function isRedirect(status: number): boolean {
   return status === 301 || status === 302 || status === 303 || status === 307 || status === 308;
 }
 
@@ -203,7 +313,11 @@ function isRedirect(status) {
  * 请求并逐跳复检重定向：只允许同源 https；任何跨源/降级/私网跳转按 unsafe_redirect 失败。
  * 凭据只会发送给配置 origin；每跳都受同一总 deadline 约束。
  */
-export async function requestWithRedirects(client, options, { maxRedirects = 3, deadline } = {}) {
+export async function requestWithRedirects(
+  client: TransportClient,
+  options: RedirectOptions,
+  { maxRedirects = 3, deadline }: { maxRedirects?: number; deadline?: Deadline } = {},
+): Promise<TransportResponse & { url: URL }> {
   let current = options.url;
   const baseOrigin = options.url.origin;
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
@@ -215,7 +329,7 @@ export async function requestWithRedirects(client, options, { maxRedirects = 3, 
         status: response.status,
       });
     }
-    let next;
+    let next: URL;
     try {
       next = new URL(location, current);
     } catch {

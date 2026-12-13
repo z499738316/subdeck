@@ -53,7 +53,7 @@ function assertAiTopLevelScanned(scanned: Set<string>) {
 }
 
 function assertModules4aScanned(scanned: Set<string>) {
-  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e：451 个 modules .ts 必须全部进入扫描集合（不写 Cookie）。
+  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f：469 个 modules .ts 必须全部进入扫描集合（不写 Cookie）。
   for (const [dir, expected] of [
     ['auth', 10],
     ['settings', 9],
@@ -70,6 +70,7 @@ function assertModules4aScanned(scanned: Set<string>) {
     ['ai-gateway', 62],
     ['ai-assistant', 8],
     ['ai-tools', 42],
+    ['backup', 18],
   ] as Array<[string, number]>) {
     const moduleTs = listJsFiles(path.join(ROOT, 'src/modules', dir))
       .filter((file) => file.endsWith('.ts') && !path.basename(file).startsWith('__probe'))

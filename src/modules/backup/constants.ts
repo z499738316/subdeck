@@ -103,6 +103,6 @@ export const BUNDLE_ENTRIES = Object.freeze([
   'SHA256SUMS',
 ]);
 
-export function isCategory(value) {
+export function isCategory(value: PropertyKey): boolean {
   return Object.hasOwn(CATEGORY_LABELS, value);
 }

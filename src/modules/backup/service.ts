@@ -5,9 +5,13 @@
  */
 import { HttpError } from '../../infra/errors.js';
 import { createWebdavClient } from './webdav/client.js';
+import type { BackupWebdavClient, WebdavClientOptions } from './webdav/client.js';
 import { cleanupStaleTemp, runLocalBackup } from './pipeline.js';
-import { executeRun } from './run.js';
+import type { LocalBackupResult, RunLocalBackupInput } from './pipeline.js';
+import { executeRun, notifyFailure } from './run.js';
+import type { BackupRunMeta, BackupRunResult, RunContext } from './run.js';
 import { defaultFsOps } from './fs-ops.js';
+import type { FsOps } from './fs-ops.js';
 import { inspectPassphrase } from './passphrase.js';
 import {
   buildConfigView,
@@ -19,32 +23,103 @@ import {
   writeConfig,
   writeState,
 } from './state.js';
+import type {
+  BackupConfig,
+  BackupState,
+  BackupStatusView,
+  CryptoLike,
+  SettingsLike,
+} from './state.js';
 import { validateUpdate } from './validate.js';
+import type { CredentialActions, ValidationError } from './validate.js';
 import { resolveBackupDir } from './local-dir.js';
 import { shouldRunScheduled } from './schedule.js';
-import { notifyFailure } from './run.js';
 import { BACKUP_REMOTE_PASSWORD_KEY, BACKUP_REMOTE_USERNAME_KEY } from './constants.js';
 
-function validationFailed(errors) {
+type EnvLike = { [key: string]: string | undefined };
+type LoggerLike = {
+  warn?: (message: string, detail?: unknown) => unknown;
+  debug?: (message: string) => unknown;
+};
+type NotifyDispatch = (payload: unknown) => unknown;
+type RuntimeState = { running: BackupRunMeta | null; recovered: boolean };
+type UpdateConfigView = ReturnType<typeof buildConfigView>;
+export type BackupConfigAudit = {
+  changed: string[];
+  remoteOrigin: string;
+  autoEnabled: boolean;
+  encryptionEnabled: boolean;
+  remoteEnabled: boolean;
+  scheduleTime: string;
+  localRetention: number;
+  remoteRetention: number;
+};
+export type CreateBackupAutoServiceOptions = {
+  dataDir?: string;
+  settings: SettingsLike;
+  crypto: CryptoLike;
+  appVersion?: string;
+  env?: EnvLike;
+  clock?: () => number;
+  logger?: LoggerLike | null;
+  fsOps?: FsOps;
+  repoRoot?: string;
+  staticRoot?: string;
+  webdavDeps?: unknown;
+  createClient?: (() => BackupWebdavClient) | null;
+  runLocal?: (input: RunLocalBackupInput) => Promise<LocalBackupResult>;
+  notify?: unknown;
+};
+export type BackupAutoService = {
+  configView(): UpdateConfigView;
+  statusView(): BackupStatusView;
+  updateConfig(input?: Record<string, unknown>): {
+    view: UpdateConfigView;
+    audit: BackupConfigAudit;
+  };
+  startManual(): BackupStatusView;
+  runNow(options?: { source?: string; nowMs?: number }): Promise<BackupRunResult>;
+  tick(nowMs?: number): Promise<{ run: boolean; skipped?: boolean; result?: BackupRunResult }>;
+  recover(): { interrupted: boolean };
+  isRunning(): boolean;
+};
+
+function validationFailed(errors: ValidationError[]): HttpError {
   return new HttpError(422, '请求参数校验未通过', {
     code: 'validation_failed',
     fieldErrors: errors.slice(0, 20),
   });
 }
 
-function conflict() {
+function conflict(): HttpError {
   return new HttpError(409, '已有备份在进行中，请等待本次完成。', { code: 'conflict' });
 }
 
-function normalizeNotify(notify) {
-  if (typeof notify === 'function') return notify;
-  if (notify && typeof notify.dispatch === 'function') return (payload) => notify.dispatch(payload);
-  if (notify && typeof notify.handle === 'function') return (payload) => notify.handle(payload);
+function normalizeNotify(notify: unknown): NotifyDispatch | null {
+  if (typeof notify === 'function') {
+    const fn = notify as (payload: unknown) => unknown;
+    return (payload) => fn(payload);
+  }
+  const view = notify as
+    | {
+        dispatch?: (payload: unknown) => unknown;
+        handle?: (payload: unknown) => unknown;
+      }
+    | null
+    | undefined;
+  if (view && typeof view.dispatch === 'function') {
+    const dispatcher = view as { dispatch: (payload: unknown) => unknown };
+    return (payload) => dispatcher.dispatch(payload);
+  }
+  if (view && typeof view.handle === 'function') {
+    const handler = view as { handle: (payload: unknown) => unknown };
+    return (payload) => handler.handle(payload);
+  }
   return null;
 }
 
-function changedFields(before, after) {
-  const keys = [
+function changedFields(before: BackupConfig, after: BackupConfig): string[] {
+  const keys: Array<keyof BackupConfig> = [
     'autoEnabled',
     'scheduleTime',
     'localRetention',
@@ -55,7 +130,7 @@ function changedFields(before, after) {
   return keys.filter((key) => before[key] !== after[key]);
 }
 
-function originOf(value) {
+function originOf(value: unknown): string {
   try {
     const url = new URL(String(value || ''));
     return `${url.protocol}//${url.host}`;
@@ -64,11 +139,11 @@ function originOf(value) {
   }
 }
 
-function passphraseStatus(ctx) {
+function passphraseStatus(ctx: RunContext): string {
   return inspectPassphrase(ctx.env).status;
 }
 
-function configViewOf(ctx) {
+function configViewOf(ctx: RunContext): UpdateConfigView {
   return buildConfigView({
     config: readConfig(ctx.settings),
     hasUsername: hasCredential(ctx.settings, ctx.crypto, BACKUP_REMOTE_USERNAME_KEY),
@@ -78,7 +153,7 @@ function configViewOf(ctx) {
   });
 }
 
-function statusViewOf(ctx) {
+function statusViewOf(ctx: RunContext): BackupStatusView {
   return buildStatusView({
     state: readState(ctx.settings),
     config: readConfig(ctx.settings),
@@ -86,7 +161,7 @@ function statusViewOf(ctx) {
   });
 }
 
-function applyCredentials(ctx, actions) {
+function applyCredentials(ctx: RunContext, actions: CredentialActions): void {
   const { settings, crypto } = ctx;
   if (actions.clear) {
     settings.set(BACKUP_REMOTE_USERNAME_KEY, '');
@@ -107,14 +182,17 @@ function applyCredentials(ctx, actions) {
   }
 }
 
-function applyEnabledAt(ctx, before, after) {
+function applyEnabledAt(ctx: RunContext, before: BackupConfig, after: BackupConfig): void {
   if (before.autoEnabled === after.autoEnabled) return;
   const state = readState(ctx.settings);
   state.enabledAt = after.autoEnabled ? new Date(ctx.clock()).toISOString() : null;
   writeState(ctx.settings, state);
 }
 
-function updateConfigOf(ctx, input = {}) {
+function updateConfigOf(
+  ctx: RunContext,
+  input: Record<string, unknown> = {},
+): { view: UpdateConfigView; audit: BackupConfigAudit } {
   const before = readConfig(ctx.settings);
   const { config, credentialActions, errors } = validateUpdate({
     input,
@@ -147,7 +225,12 @@ function updateConfigOf(ctx, input = {}) {
   };
 }
 
-function beginRun(runtime, ctx, source, nowMs = ctx.clock()) {
+function beginRun(
+  runtime: RuntimeState,
+  ctx: RunContext,
+  source: string,
+  nowMs: number = ctx.clock(),
+): BackupRunMeta {
   if (runtime.running) throw conflict();
   const startedAt = new Date(nowMs).toISOString();
   const state = readState(ctx.settings);
@@ -155,21 +238,27 @@ function beginRun(runtime, ctx, source, nowMs = ctx.clock()) {
   state.running = { startedAt, stage: 'local', source };
   state.lastAttemptAt = startedAt;
   writeState(ctx.settings, state);
-  runtime.running = { startedAt, startedMs: nowMs, source };
-  return runtime.running;
+  const running: BackupRunMeta = { startedAt, startedMs: nowMs, source };
+  runtime.running = running;
+  return running;
 }
 
-function endRun(runtime) {
+function endRun(runtime: RuntimeState): void {
   runtime.running = null;
 }
 
-function logError(ctx, scope, err) {
+function logError(ctx: RunContext, scope: string, err: unknown): void {
+  const view = err as { category?: unknown; code?: unknown; name?: unknown } | null | undefined;
   ctx.logger?.warn?.(scope, {
-    category: err?.category || err?.code || err?.name || 'unknown',
+    category: view?.category || view?.code || view?.name || 'unknown',
   });
 }
 
-async function runNowOf(runtime, ctx, { source = 'manual', nowMs = ctx.clock() } = {}) {
+async function runNowOf(
+  runtime: RuntimeState,
+  ctx: RunContext,
+  { source = 'manual', nowMs = ctx.clock() }: { source?: string; nowMs?: number } = {},
+): Promise<BackupRunResult> {
   const meta = beginRun(runtime, ctx, source, nowMs);
   try {
     return await executeRun(ctx, meta);
@@ -178,7 +267,7 @@ async function runNowOf(runtime, ctx, { source = 'manual', nowMs = ctx.clock() }
   }
 }
 
-function startManualOf(runtime, ctx) {
+function startManualOf(runtime: RuntimeState, ctx: RunContext): BackupStatusView {
   const meta = beginRun(runtime, ctx, 'manual');
   void executeRun(ctx, meta)
     .catch((err) => logError(ctx, '手动备份异常', err))
@@ -186,7 +275,7 @@ function startManualOf(runtime, ctx) {
   return statusViewOf(ctx);
 }
 
-function markInterrupted(ctx) {
+function markInterrupted(ctx: RunContext): void {
   const nowMs = ctx.clock();
   const state = readState(ctx.settings);
   const startedAt =
@@ -212,7 +301,7 @@ function markInterrupted(ctx) {
   }
 }
 
-function cleanupBeforeStart(ctx) {
+function cleanupBeforeStart(ctx: RunContext): void {
   const config = readConfig(ctx.settings);
   try {
     const dir = resolveBackupDir({
@@ -225,14 +314,15 @@ function cleanupBeforeStart(ctx) {
     });
     cleanupStaleTemp(dir, ctx.fsOps);
   } catch (err) {
+    const view = err as { category?: unknown; code?: unknown; name?: unknown } | null | undefined;
     ctx.logger?.warn?.('备份启动清理失败', {
-      category: err?.category || err?.code || err?.name || 'unknown',
+      category: view?.category || view?.code || view?.name || 'unknown',
     });
   }
 }
 
 /** 启动恢复：清理本功能临时文件；持久化状态为 running 时标记 interrupted 并通知一次。 */
-function recoverOf(runtime, ctx) {
+function recoverOf(runtime: RuntimeState, ctx: RunContext): { interrupted: boolean } {
   if (runtime.recovered) return { interrupted: false };
   runtime.recovered = true;
   cleanupBeforeStart(ctx);
@@ -241,13 +331,17 @@ function recoverOf(runtime, ctx) {
   return { interrupted: true };
 }
 
-async function tickOf(runtime, ctx, nowMs = ctx.clock()) {
+async function tickOf(
+  runtime: RuntimeState,
+  ctx: RunContext,
+  nowMs: number = ctx.clock(),
+): Promise<{ run: boolean; skipped?: boolean; result?: BackupRunResult }> {
   if (runtime.running) {
     ctx.logger?.debug?.('已有备份运行，跳过本次定时');
     return { run: false, skipped: true };
   }
   const config = readConfig(ctx.settings);
-  const state = readState(ctx.settings);
+  const state: BackupState = readState(ctx.settings);
   const decision = shouldRunScheduled({
     nowMs,
     autoEnabled: config.autoEnabled,
@@ -268,24 +362,26 @@ async function tickOf(runtime, ctx, nowMs = ctx.clock()) {
   }
 }
 
-export function createBackupAutoService({
-  dataDir = '',
-  settings,
-  crypto,
-  appVersion = '',
-  env = process.env,
-  clock = Date.now,
-  logger = null,
-  fsOps = defaultFsOps,
-  repoRoot = '',
-  staticRoot = '',
-  webdavDeps = {},
-  createClient = null,
-  runLocal = runLocalBackup,
-  notify = null,
-} = {}) {
+export function createBackupAutoService(
+  {
+    dataDir = '',
+    settings,
+    crypto,
+    appVersion = '',
+    env = process.env,
+    clock = Date.now,
+    logger = null,
+    fsOps = defaultFsOps,
+    repoRoot = '',
+    staticRoot = '',
+    webdavDeps = {},
+    createClient = null,
+    runLocal = runLocalBackup,
+    notify = null,
+  }: CreateBackupAutoServiceOptions = {} as CreateBackupAutoServiceOptions,
+): BackupAutoService {
   if (!settings) throw new Error('createBackupAutoService 需要 settings');
-  const ctx = {
+  const ctx: RunContext = {
     settings,
     crypto,
     dataDir,
@@ -298,9 +394,9 @@ export function createBackupAutoService({
     fsOps,
     runLocal,
     notify: normalizeNotify(notify),
-    createClient: createClient || (() => createWebdavClient(webdavDeps)),
+    createClient: createClient || (() => createWebdavClient(webdavDeps as WebdavClientOptions)),
   };
-  const runtime = { running: null, recovered: false };
+  const runtime: RuntimeState = { running: null, recovered: false };
   return {
     configView: () => configViewOf(ctx),
     statusView: () => statusViewOf(ctx),

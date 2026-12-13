@@ -6,8 +6,24 @@
 import path from 'node:path';
 import { FINAL_NAME_PATTERN, MIN_RETENTION, MAX_RETENTION } from './constants.js';
 import { defaultFsOps } from './fs-ops.js';
+import type { FsOps } from './fs-ops.js';
 
-export function parseFinalName(name) {
+export type FinalName = {
+  name: string;
+  timestamp: string;
+  suffix: string;
+  encrypted: boolean;
+};
+export type LocalBackupFile = FinalName & { path: string; size: number };
+export type RetentionWarning = { category: string; count?: number };
+export type CleanupLocalInput = {
+  dir: string;
+  retention: unknown;
+  currentName?: string;
+  fsOps?: FsOps;
+};
+
+export function parseFinalName(name: unknown): FinalName | null {
   const match = FINAL_NAME_PATTERN.exec(String(name || ''));
   if (!match) return null;
   return {
@@ -18,21 +34,21 @@ export function parseFinalName(name) {
   };
 }
 
-export function compareOldestFirst(left, right) {
+export function compareOldestFirst(left: FinalName, right: FinalName): number {
   if (left.timestamp !== right.timestamp) return left.timestamp < right.timestamp ? -1 : 1;
   return left.name < right.name ? -1 : left.name > right.name ? 1 : 0;
 }
 
 /** 读取备份目录中的本功能最终文件；目录不存在视为空。 */
-export function listLocalBackups(dir, fsOps = defaultFsOps) {
-  let names;
+export function listLocalBackups(dir: string, fsOps: FsOps = defaultFsOps): LocalBackupFile[] {
+  let names: ReturnType<FsOps['readdirSync']>;
   try {
     names = fsOps.readdirSync(dir, { withFileTypes: true });
   } catch (err) {
-    if (err?.code === 'ENOENT') return [];
+    if ((err as { code?: unknown } | null)?.code === 'ENOENT') return [];
     throw err;
   }
-  const files = [];
+  const files: LocalBackupFile[] = [];
   for (const entry of names) {
     const name = typeof entry === 'string' ? entry : entry.name;
     const parsed = parseFinalName(name);
@@ -51,7 +67,11 @@ export function listLocalBackups(dir, fsOps = defaultFsOps) {
 }
 
 /** 选出超出保留份数的最旧文件；currentName 永不参与删除。 */
-export function selectDeletions(files, retention, currentName = '') {
+export function selectDeletions<T extends FinalName>(
+  files: T[],
+  retention: unknown,
+  currentName = '',
+): T[] {
   const keep = Math.min(MAX_RETENTION, Math.max(MIN_RETENTION, Math.trunc(Number(retention) || 0)));
   const candidates = files.filter((file) => file.name !== currentName).sort(compareOldestFirst);
   const excess = files.length - keep;
@@ -61,12 +81,16 @@ export function selectDeletions(files, retention, currentName = '') {
 
 /**
  * 执行本地保留清理。
- * @returns {{deleted:string[], warnings:Array<{category:string,count:number}>}}
  */
-export function cleanupLocal({ dir, retention, currentName, fsOps = defaultFsOps }) {
+export function cleanupLocal({
+  dir,
+  retention,
+  currentName,
+  fsOps = defaultFsOps,
+}: CleanupLocalInput): { deleted: string[]; warnings: RetentionWarning[] } {
   const files = listLocalBackups(dir, fsOps);
   const targets = selectDeletions(files, retention, currentName);
-  const deleted = [];
+  const deleted: string[] = [];
   let failed = 0;
   for (const file of targets) {
     try {

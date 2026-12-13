@@ -6,13 +6,41 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { createBackup } from '../../platform/backup.js';
+import type { BackupWarning } from '../../platform/backup.js';
 import { createTarGz } from './tar.js';
+import type { TarEntryInput } from './tar.js';
 import { encryptFile, BackupCryptoError } from './encryption.js';
 import { defaultFsOps } from './fs-ops.js';
+import type { FsOps } from './fs-ops.js';
 import { TEMP_PREFIX, WORK_PREFIX } from './constants.js';
 
+export type ErrorCategory = { stage: string; category: string };
+export type LocalBackupResult = {
+  ok: true;
+  filename: string;
+  path: string;
+  sizeBytes: number;
+  encrypted: boolean;
+  warnings: BackupWarning[];
+};
+export type RunLocalBackupInput = {
+  dataDir: string;
+  dbPath?: string;
+  localDir: string;
+  encryptionEnabled?: boolean;
+  passphrase?: string | null;
+  appVersion?: string;
+  nowMs?: number;
+  fsOps?: FsOps;
+};
+type WorkState = { workDir: string; bundleDir: string; tarPath: string; outputPath: string };
+type ErrorLike = { code?: unknown; cause?: ErrorLike | null } | null | undefined;
+
 export class BackupRunError extends Error {
-  constructor(stage, category, message) {
+  declare stage: string;
+  declare category: string;
+
+  constructor(stage: string, category: string, message: string) {
     super(message);
     this.name = 'BackupRunError';
     this.stage = stage;
@@ -20,14 +48,14 @@ export class BackupRunError extends Error {
   }
 }
 
-function writeFully(fsOps, fd, buffer) {
+function writeFully(fsOps: FsOps, fd: number, buffer: Buffer): void {
   let offset = 0;
   while (offset < buffer.length) {
     offset += fsOps.writeSync(fd, buffer, offset, buffer.length - offset, null);
   }
 }
 
-function writeFileExclusive(fsOps, target, data) {
+function writeFileExclusive(fsOps: FsOps, target: string, data: Buffer): void {
   const fd = fsOps.openSync(target, 'wx', 0o600);
   try {
     writeFully(fsOps, fd, data);
@@ -42,8 +70,8 @@ function writeFileExclusive(fsOps, target, data) {
   }
 }
 
-function fsCategory(err) {
-  const code = String(err?.code || '');
+function fsCategory(err: unknown): string {
+  const code = String((err as ErrorLike)?.code || '');
   if (code === 'ENOSPC' || code === 'EDQUOT') return 'disk_full';
   if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS' || code === 'ENOTDIR') {
     return 'permission';
@@ -52,10 +80,13 @@ function fsCategory(err) {
 }
 
 /** 平台备份错误 → 固定类别（不回显路径/密文）。 */
-export function categorizeBackupError(err) {
-  const fsMapped = fsCategory(err?.cause) || fsCategory(err);
+export function categorizeBackupError(err: unknown): ErrorCategory {
+  const view = err as ErrorLike;
+  const fsMapped = fsCategory(view?.cause) || fsCategory(err);
   if (fsMapped) return { stage: 'local', category: fsMapped };
-  const code = String(err?.code || err?.cause?.code || '');
+  const code = String(
+    (view?.code as string | undefined) || (view?.cause?.code as string | undefined) || '',
+  );
   if (
     code === 'SECRET_KEY_MISSING' ||
     code === 'SECRET_KEY_INVALID' ||
@@ -74,7 +105,7 @@ export function categorizeBackupError(err) {
   return { stage: 'local', category: 'unknown' };
 }
 
-function utcStamp(ms) {
+function utcStamp(ms: number): string {
   return new Date(ms)
     .toISOString()
     .replace(/[-:]/g, '')
@@ -86,13 +117,17 @@ export function buildFinalName({
   nowMs,
   encrypted,
   suffix = crypto.randomBytes(3).toString('hex'),
-}) {
+}: {
+  nowMs: number;
+  encrypted: boolean;
+  suffix?: string;
+}): string {
   return `subdeck-backup-${utcStamp(nowMs)}-${suffix}.tar.gz${encrypted ? '.enc' : ''}`;
 }
 
-function readBundleEntries(fsOps, bundleDir) {
+function readBundleEntries(fsOps: FsOps, bundleDir: string): TarEntryInput[] {
   const names = ['subdeck.db', 'secret.key', 'manifest.json', 'SHA256SUMS'];
-  const entries = [];
+  const entries: TarEntryInput[] = [];
   for (const name of names) {
     const target = path.join(bundleDir, name);
     try {
@@ -109,7 +144,7 @@ function readBundleEntries(fsOps, bundleDir) {
   return entries;
 }
 
-function syncDirectory(fsOps, dir) {
+function syncDirectory(fsOps: FsOps, dir: string): void {
   try {
     const fd = fsOps.openSync(dir, 'r');
     try {
@@ -122,7 +157,17 @@ function syncDirectory(fsOps, dir) {
   }
 }
 
-function chooseFinalPath({ localDir, nowMs, encrypted, fsOps }) {
+function chooseFinalPath({
+  localDir,
+  nowMs,
+  encrypted,
+  fsOps,
+}: {
+  localDir: string;
+  nowMs: number;
+  encrypted: boolean;
+  fsOps: FsOps;
+}): { finalPath: string; filename: string } {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const filename = buildFinalName({ nowMs, encrypted });
     const finalPath = path.join(localDir, filename);
@@ -135,7 +180,7 @@ function chooseFinalPath({ localDir, nowMs, encrypted, fsOps }) {
   throw new BackupRunError('local', 'permission', '备份目标已存在，拒绝覆盖');
 }
 
-function createWorkDir(localDir, fsOps) {
+function createWorkDir(localDir: string, fsOps: FsOps): string {
   const workDir = path.join(localDir, `${WORK_PREFIX}${crypto.randomBytes(6).toString('hex')}`);
   try {
     fsOps.mkdirSync(workDir, { recursive: false, mode: 0o700 });
@@ -146,9 +191,21 @@ function createWorkDir(localDir, fsOps) {
   return workDir;
 }
 
-function createArchive({ dataDir, dbPath, appVersion, workDir, fsOps }) {
+function createArchive({
+  dataDir,
+  dbPath,
+  appVersion,
+  workDir,
+  fsOps,
+}: {
+  dataDir: string;
+  dbPath?: string;
+  appVersion: string;
+  workDir: string;
+  fsOps: FsOps;
+}): { tarPath: string; info: { warnings?: BackupWarning[] }; bundleDir: string } {
   const bundleDir = path.join(workDir, 'bundle');
-  let info;
+  let info: ReturnType<typeof createBackup>;
   try {
     info = createBackup({ dataDir, backupDir: bundleDir, dbPath, appVersion });
   } catch (err) {
@@ -168,7 +225,17 @@ function createArchive({ dataDir, dbPath, appVersion, workDir, fsOps }) {
   return { tarPath, info, bundleDir };
 }
 
-async function encryptArchive({ tarPath, workDir, passphrase, fsOps }) {
+async function encryptArchive({
+  tarPath,
+  workDir,
+  passphrase,
+  fsOps,
+}: {
+  tarPath: string;
+  workDir: string;
+  passphrase: string;
+  fsOps: FsOps;
+}): Promise<string> {
   const outputPath = path.join(
     workDir,
     `${TEMP_PREFIX}encrypted-${crypto.randomBytes(4).toString('hex')}.tar.gz.enc`,
@@ -186,7 +253,19 @@ async function encryptArchive({ tarPath, workDir, passphrase, fsOps }) {
   return outputPath;
 }
 
-function publishArchive({ finalTemp, localDir, nowMs, encrypted, fsOps }) {
+function publishArchive({
+  finalTemp,
+  localDir,
+  nowMs,
+  encrypted,
+  fsOps,
+}: {
+  finalTemp: string;
+  localDir: string;
+  nowMs: number;
+  encrypted: boolean;
+  fsOps: FsOps;
+}): { finalPath: string; filename: string } {
   const { finalPath, filename } = chooseFinalPath({ localDir, nowMs, encrypted, fsOps });
   try {
     fsOps.renameSync(finalTemp, finalPath);
@@ -197,7 +276,7 @@ function publishArchive({ finalTemp, localDir, nowMs, encrypted, fsOps }) {
   return { finalPath, filename };
 }
 
-function cleanupWork({ ws, fsOps }) {
+function cleanupWork({ ws, fsOps }: { ws: WorkState; fsOps: FsOps }): void {
   for (const temp of [ws.tarPath, ws.outputPath]) {
     if (!temp) continue;
     try {
@@ -218,9 +297,6 @@ function cleanupWork({ ws, fsOps }) {
 
 /**
  * 生成一份本地备份包。
- * @returns {Promise<{ok:true, filename:string, path:string, sizeBytes:number,
- *          encrypted:boolean, warnings:Array<object>}>}
- * @throws {BackupRunError|BackupCryptoError}
  */
 export async function runLocalBackup({
   dataDir,
@@ -231,8 +307,8 @@ export async function runLocalBackup({
   appVersion = '',
   nowMs = Date.now(),
   fsOps = defaultFsOps,
-}) {
-  const ws = { workDir: '', bundleDir: '', tarPath: '', outputPath: '' };
+}: RunLocalBackupInput): Promise<LocalBackupResult> {
+  const ws: WorkState = { workDir: '', bundleDir: '', tarPath: '', outputPath: '' };
   try {
     ws.workDir = createWorkDir(localDir, fsOps);
     const archive = createArchive({ dataDir, dbPath, appVersion, workDir: ws.workDir, fsOps });
@@ -274,8 +350,11 @@ export async function runLocalBackup({
 }
 
 /** 清理上次进程遗留的本功能临时文件/工作目录（不碰最终包与其他文件）。 */
-export function cleanupStaleTemp(localDir, fsOps = defaultFsOps) {
-  let entries;
+export function cleanupStaleTemp(
+  localDir: string,
+  fsOps: FsOps = defaultFsOps,
+): { removed: number } {
+  let entries: ReturnType<FsOps['readdirSync']>;
   try {
     entries = fsOps.readdirSync(localDir, { withFileTypes: true });
   } catch {

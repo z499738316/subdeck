@@ -7,8 +7,15 @@ import { PASSPHRASE_ENV, PASSPHRASE_MAX, PASSPHRASE_MIN } from './constants.js';
 // eslint-disable-next-line no-control-regex -- 有意拒绝 C0 控制字符与 DEL
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/;
 
-/** @returns {{status:'configured'|'missing'|'invalid', value:string|null, reason:string}} */
-export function inspectPassphrase(env = process.env) {
+export type PassphraseInspectionStatus = 'configured' | 'missing' | 'invalid';
+export type PassphraseInspection = {
+  status: PassphraseInspectionStatus;
+  value: string | null;
+  reason: string;
+};
+type EnvLike = { [key: string]: string | undefined };
+
+export function inspectPassphrase(env: EnvLike = process.env): PassphraseInspection {
   const raw = env?.[PASSPHRASE_ENV];
   if (raw === undefined || raw === null || raw === '') {
     return { status: 'missing', value: null, reason: '未配置' };
@@ -21,6 +28,6 @@ export function inspectPassphrase(env = process.env) {
   return { status: 'configured', value, reason: '' };
 }
 
-export function passphraseStatus(env = process.env) {
+export function passphraseStatus(env: EnvLike = process.env): PassphraseInspectionStatus {
   return inspectPassphrase(env).status;
 }

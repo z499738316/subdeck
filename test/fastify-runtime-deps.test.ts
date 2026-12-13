@@ -417,7 +417,7 @@ function assertRuntimeDepsConsoleAndEnv(
   }
 }
 
-// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e：modules 迁移目录与总数（451）。
+// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f：modules 迁移目录与总数（469）。
 const MIGRATED_MODULE_DIRS = Object.freeze([
   ['auth', 10],
   ['settings', 9],
@@ -434,6 +434,7 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['ai-gateway', 62],
   ['ai-assistant', 8],
   ['ai-tools', 42],
+  ['backup', 18],
 ] as Array<[string, number]>);
 
 function assertModules4aRuntimeDeps(runtime: SSet, processEnvAllowed: SSet, nodeImportsByFile: IM) {
@@ -506,8 +507,22 @@ const AI_GATEWAY_NODE_IMPORTS: Array<[string, string[]]> = [
   ['src/modules/ai-gateway/providers/video-signing.ts', ['node:crypto']],
   ['src/modules/ai-gateway/sampling/store.ts', ['node:path']],
 ];
+// 批次 10f：backup 既有 node 内置与既有 process.env 默认读取逐文件登记（不全局放行）。
+const BACKUP_NODE_IMPORTS: Array<[string, string[]]> = [
+  ['src/modules/backup/pipeline.ts', ['node:crypto', 'node:path']],
+  ['src/modules/backup/retention.ts', ['node:path']],
+  ['src/modules/backup/local-dir.ts', ['node:path']],
+  ['src/modules/backup/fs-ops.ts', ['node:fs']],
+  ['src/modules/backup/encryption.ts', ['node:crypto', 'node:util']],
+  ['src/modules/backup/tar.ts', ['node:zlib']],
+  ['src/modules/backup/webdav/url.ts', ['node:dns', 'node:net', 'node:util']],
+  ['src/modules/backup/webdav/client.ts', ['node:crypto', 'node:https']],
+];
+const BACKUP_PROCESS_ENV = ['src/modules/backup/passphrase.ts', 'src/modules/backup/service.ts'];
 
-test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b/mcp 递归 47 + b6a 递归 22 + ai-gateway 62 + ai-assistant 8 + ai-tools 42 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e）', () => {
+// 既有 node:* 导入逐文件冻结：164 文件之外（含负向探针）一律只允许相对 import。
+// 批次 5a：b4 三处既有 node 内置（agent/assets、hosts/service、status-page/service）逐文件登记。
+test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b/mcp 递归 47 + b6a 递归 22 + ai-gateway 62 + ai-assistant 8 + ai-tools 42 + backup 18 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f）', () => {
   const runtime = new Set(
     listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
   );
@@ -523,9 +538,8 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     'src/modules/b5b/mcp/upstream/session-stdio.ts',
     ...['src/modules/b6a/lifecycle.ts', 'src/modules/b6a/tasks.ts'],
     'src/modules/ai-assistant/budgets.ts', // 批次 10d：既有 SUB_DECK_AI_PROXY_TIMEOUT_CONFIRMED 读取
+    ...BACKUP_PROCESS_ENV,
   ]);
-  // 既有 node:* 导入逐文件冻结：164 文件之外（含负向探针）一律只允许相对 import。
-  // 批次 5a：b4 三处既有 node 内置（agent/assets、hosts/service、status-page/service）逐文件登记。
   const nodeImportsByFile = new Map([
     ['src/modules/auth/core/session-store.ts', ['node:crypto']],
     ['src/modules/auth/core/totp.ts', ['node:crypto']],
@@ -563,9 +577,10 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     ...AI_GATEWAY_NODE_IMPORTS,
     ['src/modules/b6a/public/util.ts', ['node:crypto']],
     ['src/modules/b6a/public/plugin.ts', ['node:crypto', '@fastify/cors', '@fastify/etag']],
+    ...BACKUP_NODE_IMPORTS,
   ]);
   const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
-  assert.equal(scanned.length, 451, '451 个 modules .ts 必须全部纳入运行时依赖扫描');
+  assert.equal(scanned.length, 469, '469 个 modules .ts 必须全部纳入运行时依赖扫描');
 });
 
 test('白名单 helper 反例：第三个运行时依赖必须失败', () => {
