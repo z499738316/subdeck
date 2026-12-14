@@ -28,7 +28,8 @@
 #
 # 多架构：agent 阶段固定 linux-amd64 Go 工具链并交叉编译 linux-arm64，因此该阶段
 # 必须运行在 linux/amd64（buildx 下用 BUILDPLATFORM 固定该阶段），其余阶段按目标
-# 平台。当前只验证 linux/amd64 构建，不实际推送多架构镜像；Node.js/Alpine 与 VictoriaMetrics 基础镜像按 digest 固定。
+# 平台。公开镜像支持 linux/amd64 与 linux/arm64；Node.js/Alpine 与 VictoriaMetrics
+# 基础镜像按 digest 固定。
 
 # ---------------------------------------------------------------------------
 # 内嵌订阅转换核心
@@ -95,7 +96,7 @@ RUN node --no-warnings scripts/build-backend.ts
 # ---------------------------------------------------------------------------
 # Go 采集器（构建期下载固定工具链并校验 SHA-256；运行镜像不含 Go）
 # ---------------------------------------------------------------------------
-FROM node:26.13.0-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS agent
+FROM --platform=$BUILDPLATFORM node:26.13.0-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS agent
 
 RUN apk add --no-cache libc6-compat tar
 WORKDIR /app

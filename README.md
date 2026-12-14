@@ -29,6 +29,8 @@ docker run -d --name subdeck \
   z499738316/subdeck:latest
 ```
 
+公开镜像支持 `linux/amd64` 与 `linux/arm64`。
+
 打开 `http://127.0.0.1:8787`：若设置了 `ADMIN_PASSWORD`，用该密码登录（账号 `admin`），每次启动都会把管理员密码同步为该值，可用于找回密码，确认后从环境变量中移除；未设置时首次访问由初始化页面创建管理员账号与密码。首次启动会初始化数据库并生成 `data/secret.key`；`data/` 与 `substore-data/` 必须一起备份，丢失 `secret.key` 将无法解密已保存的密钥与配置。`ADMIN_PASSWORD` 必须替换为强口令，不要把示例占位用于可从网络访问的实例；对外部署前先按 [`docs/usage.md`](docs/usage.md) 配置反向代理与 HTTPS。
 
 从源码构建镜像分两条路径：
