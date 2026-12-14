@@ -210,7 +210,7 @@ npm start
 
 ### 内置 VictoriaMetrics（仅 Docker）
 
-Docker 镜像内置固定版本 VictoriaMetrics（`v1.157.0`，Apache-2.0），容器入口默认把它作为第二个进程启动，只监听容器内 `127.0.0.1:8428`。不新增容器、不新增宿主机端口映射，`docker port` 仍只看到 `8787/tcp`；本地 `npm start` / `npm run dev` 不启动 VM。
+Docker 镜像内置固定版本 VictoriaMetrics（`v1.158.0`，Apache-2.0），容器入口默认把它作为第二个进程启动，只监听容器内 `127.0.0.1:8428`。不新增容器、不新增宿主机端口映射，`docker port` 仍只看到 `8787/tcp`；本地 `npm start` / `npm run dev` 不启动 VM。
 
 - **数据目录**：默认 `/data/victoriametrics`（跟随 `DATA_DIR`），与 `subdeck.db`、`secret.key` 同在 `/data` 卷；不要指向 `/data` 根、`substore/`、`mcp-work/` 等已有数据目录，启动脚本会拒绝并回退默认目录。
 - **保留期与磁盘**：默认保留 `90d`（`VM_RETENTION_PERIOD` 可改）；2.10.0 起写入主机与服务长期指标，磁盘占用随指标量和保留期增长，估算见下文「长期指标」。

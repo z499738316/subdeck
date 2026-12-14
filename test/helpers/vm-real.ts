@@ -7,13 +7,13 @@ import os from 'node:os';
 import path from 'node:path';
 
 /*
- * 真实 VictoriaMetrics v1.157.0 测试进程（不是 mock）。
+ * 真实 VictoriaMetrics v1.158.0 测试进程（不是 mock）。
  * 解析顺序：VM_TEST_BINARY → /usr/local/bin/victoria-metrics → PATH → 本地 Docker
  * 官方镜像提取到临时目录。都不可用时返回 null，调用方必须 skip 并记环境阻塞。
  * 端口随机 loopback、storage 临时目录；结束时 SIGTERM 并删除目录。
  */
-export const VM_IMAGE = 'victoriametrics/victoria-metrics:v1.157.0';
-export const VM_VERSION = 'v1.157.0';
+export const VM_IMAGE = 'victoriametrics/victoria-metrics:v1.158.0';
+export const VM_VERSION = 'v1.158.0';
 
 interface VmSeries {
   metric?: Record<string, string>;

@@ -28,8 +28,6 @@ const PUBLIC_TREE =
     cwd: ROOT,
     stdio: 'ignore',
   }).status === 0;
-const expectedCount = (privateCount: number, publicCount: number): number =>
-  PUBLIC_TREE ? publicCount : privateCount;
 // 批次 9c：tools/** 41 个 .ts 全部纳入 typecheck:scripts（program 85），tools .mjs 归零。
 const STRICT_FAMILY_KEYS: readonly string[] = [
   'strict',
@@ -95,6 +93,7 @@ function assertToolsTypecheckProgram(
   stdout: string,
   scriptsConfig: { include: string[] },
   scriptTsCount: number,
+  scriptDiskTsCount: number,
 ): void {
   assert.ok(scriptsConfig.include.includes('tools/**/*.ts'));
   assert.equal(
@@ -107,29 +106,25 @@ function assertToolsTypecheckProgram(
     .map((line) => line.trim())
     .filter((line) => line.startsWith(path.join(ROOT, 'tools') + path.sep));
   const toolTs = toolFiles.filter((line) => line.endsWith('.ts'));
-  assert.equal(
-    toolTs.length,
-    expectedCount(41, 39),
-    'tsconfig.scripts.json program 应含 tools/**/*.ts（私有 41 / 公开 39）',
-  );
+  const toolDisk = fs
+    .readdirSync(path.join(ROOT, 'tools'), { recursive: true })
+    .map((name) => String(name).split(path.sep).join('/'));
+  const toolDiskTs = toolDisk.filter((name) => name.endsWith('.ts'));
+  // 公开树按 open-source-manifest 排除内部流水线工具，不能写死私有计数；
+  // 通用断言只用磁盘实际数量校验 program 不缩水/不遗漏，私有树另保留冻结计数。
+  assert.ok(toolDiskTs.length > 0);
+  assert.equal(toolTs.length, toolDiskTs.length, 'tools/**/*.ts program 必须覆盖磁盘文件');
   assert.equal(
     toolFiles.filter((line) => line.endsWith('.mjs')).length,
     0,
     'tools/** 不得再载入 .mjs',
   );
-  assert.equal(
-    scriptTsCount + toolTs.length,
-    expectedCount(85, 82),
-    'program 应为 scripts + tools 合计（私有 44+41=85 / 公开 43+39=82）',
-  );
-  const toolDisk = fs
-    .readdirSync(path.join(ROOT, 'tools'), { recursive: true })
-    .map((name) => String(name).split(path.sep).join('/'));
-  assert.equal(
-    toolDisk.filter((name) => name.endsWith('.ts')).length,
-    expectedCount(41, 39),
-    '磁盘应有 tools .ts（私有 41 / 公开 39）',
-  );
+  assert.equal(scriptTsCount, scriptDiskTsCount, 'scripts/**/*.ts program 必须覆盖磁盘文件');
+  if (!PUBLIC_TREE) {
+    assert.equal(toolTs.length, 41);
+    assert.equal(scriptTsCount, 44);
+    assert.equal(scriptTsCount + toolTs.length, 85);
+  }
   assert.equal(
     toolDisk.filter((name) => name.endsWith('.mjs')).length,
     0,
@@ -148,11 +143,6 @@ function assertScriptsTypecheckProgram(stdout: string, scriptsConfig: { include:
     .map((line) => line.trim())
     .filter((line) => line.startsWith(path.join(ROOT, 'scripts') + path.sep));
   const scriptTs = scriptFiles.filter((line) => line.endsWith('.ts'));
-  assert.equal(
-    scriptTs.length,
-    expectedCount(44, 43),
-    'tsconfig.scripts.json program 应含 scripts/**/*.ts（私有 44 / 公开 43）',
-  );
   assert.deepEqual(
     scriptFiles.filter((line) => /\.(js|mjs)$/.test(line)),
     [],
@@ -161,17 +151,15 @@ function assertScriptsTypecheckProgram(stdout: string, scriptsConfig: { include:
   const scriptDisk = fs
     .readdirSync(path.join(ROOT, 'scripts'), { recursive: true })
     .map((name) => String(name).split(path.sep).join('/'));
-  assert.equal(
-    scriptDisk.filter((name) => name.endsWith('.ts')).length,
-    expectedCount(44, 43),
-    '磁盘应有 scripts .ts（私有 44 / 公开 43）',
-  );
+  const scriptDiskTs = scriptDisk.filter((name) => name.endsWith('.ts'));
+  assert.ok(scriptDiskTs.length > 0);
+  assert.equal(scriptTs.length, scriptDiskTs.length, 'scripts/**/*.ts program 必须覆盖磁盘文件');
   assert.deepEqual(
     scriptDisk.filter((name) => /\.(js|mjs|cjs)$/.test(name)),
     [],
     'scripts/** 不得残留 .js/.mjs/.cjs',
   );
-  assertToolsTypecheckProgram(stdout, scriptsConfig, scriptTs.length);
+  assertToolsTypecheckProgram(stdout, scriptsConfig, scriptTs.length, scriptDiskTs.length);
 }
 
 const PILOT_FILES = ['src/shared/net-guard.ts', 'src/shared/safe-target.ts', 'src/shared/csv.ts'];
@@ -2209,11 +2197,12 @@ test('typecheck:backend 可运行且声明所用配置', () => {
     .map((name) => String(name))
     .sort();
   const diskTs = diskEntries.filter((name) => name.endsWith('.ts'));
-  assert.equal(
-    diskTs.length,
-    expectedCount(370, 368),
-    '磁盘上应有 test/**/*.ts（私有 370 / 公开 368）',
+  assert.ok(diskTs.length > 0);
+  if (!PUBLIC_TREE) assert.equal(diskTs.length, 370);
+  const listedTestTs = [...listed].filter(
+    (file) => file.startsWith(path.join(ROOT, 'test') + path.sep) && file.endsWith('.ts'),
   );
+  assert.equal(listedTestTs.length, diskTs.length, 'test/**/*.ts program 必须覆盖磁盘文件');
   assert.deepEqual(
     diskEntries.filter((name) => /\.(js|mjs)$/.test(name)),
     [],
