@@ -62,7 +62,6 @@ jobs:
           set -euo pipefail
           DATA_DIR="$(mktemp -d)"
           SMOKE_REASON=''
-          KEEP_CONTAINER=0
           SMOKE_RUN_LOG=/tmp/subdeck-smoke-run.log
           : > "$SMOKE_RUN_LOG"
           cleanup() {
@@ -80,7 +79,8 @@ jobs:
               msg="$(printf '%s' "$log" | base64 -w0 | cut -c1-3000)"
               echo "::error title=Docker smoke failed::${SMOKE_REASON:-unknown}; logs_base64: ${msg}"
             fi
-            if [ "$KEEP_CONTAINER" = "0" ]; then
+            # 失败时保留容器给诊断步骤；成功时才清理。
+            if [ "$rc" -eq 0 ]; then
               docker rm -f subdeck-ci-smoke >/dev/null 2>&1 || true
             fi
             rm -rf "$DATA_DIR"
@@ -88,7 +88,6 @@ jobs:
           trap cleanup EXIT
           fail_smoke() {
             SMOKE_REASON="$1"
-            KEEP_CONTAINER=1
             marker="$(printf '%s' "$SMOKE_REASON" | base64 -w0 | cut -c1-1200)"
             echo "::error title=Docker smoke reached::reason_base64=${marker}"
             exit 1
@@ -100,12 +99,14 @@ jobs:
           fi
           for _ in $(seq 1 90); do
             if docker exec subdeck-ci-smoke node -e \
-              "fetch('http://127.0.0.1:8787/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; then
+              "fetch('http://127.0.0.1:8787/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" 2>>"$SMOKE_RUN_LOG"; then
               if docker exec subdeck-ci-smoke node -e \
-                "fetch('http://127.0.0.1:8787/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; then
+                "fetch('http://127.0.0.1:8787/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" 2>>"$SMOKE_RUN_LOG"; then
                 exit 0
               fi
               fail_smoke 'root request failed'
+            else
+              echo "health check failed" >> "$SMOKE_RUN_LOG"
             fi
             sleep 1
           done
