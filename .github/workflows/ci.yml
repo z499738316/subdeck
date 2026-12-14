@@ -59,10 +59,10 @@ jobs:
         run: |
           set +e
           if [ "$(id -u)" -eq 0 ]; then
-            npm test 2>&1 | tee /tmp/backend-test.log
+            npm test -- --test-concurrency=2 2>&1 | tee /tmp/backend-test.log
             rc=${PIPESTATUS[0]}
           else
-            sudo env "PATH=$PATH" npm test 2>&1 | tee /tmp/backend-test.log
+            sudo env "PATH=$PATH" npm test -- --test-concurrency=2 2>&1 | tee /tmp/backend-test.log
             rc=${PIPESTATUS[0]}
           fi
           if [ "$rc" -ne 0 ]; then
