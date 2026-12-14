@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-09
+updated: 2026-12-14
 canonical_for: ["runtime-architecture"]
 supersedes: []
 ---
@@ -36,7 +36,7 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 
 | 路径 | 内容 |
 | --- | --- |
-| `DATA_DIR` | 运行数据根目录；未显式设置时按运行入口解析（源码直跑为仓库 `data/`，dist 运行为仓库 `dist/data`），两者都会被 3.0 `initDb` 拒绝；本地/容器运行必须显式指定仓库外目录，容器内标准路径为 `/data` |
+| `DATA_DIR` | 运行数据根目录；未显式设置时默认入口（构建产物）算到仓库 `dist/data`（历史源码直跑为仓库 `data/`），两者都会被 3.0 `initDb` 拒绝；本地/容器运行必须显式指定仓库外目录，容器内标准路径为 `/data` |
 | `DATA_DIR/subdeck.db` | 资源、聚合、版本历史、设置、体检、主机与服务监控、MCP、AI 用量、通知等 SQLite 数据；3.0 baseline 共 56 张表（含 `app_meta` / `auth_sessions`，4.6.0 新增 `aggregate_access_keys`，4.7.0 新增 `pat_tokens`，4.9.0 新增 `subscription_node_stats` / `subscription_node_stats_state`，4.10.0 新增 `monitor_maintenance_windows` / `monitor_maintenance_notify_state` / `status_page_events` / `status_page_event_updates` / `resource_change_notify_state`，4.11.0 新增 `ai_request_samples`；`family_services` / `family_service_checks` 只在 2.10.2 备份中，迁移跳过）；监控表为 `hosts` / `host_samples` / `host_install_links` / `service_monitors` / `service_heartbeats`，状态页设置键为 `monitor_status_page_*`；服务监控还保存 `assertions_json`/`last_failure_reason` 追加列；维护窗口与状态页事件只存范围类型/监控 id/分组名，不存目标；`host_install_links` 只存短链接 id 的 SHA-256、token 哈希、基地址、TTL 与已用时间 |
 | `DATA_DIR/secret.key` | AES-256-GCM 密钥，解密 AI Key、通知配置、MCP 配置、主机 token、服务监控目标、服务状态页 token 等；2.10.2 备份中的旧家庭服务 URL 不迁移到 3.0；必须与 DB 一起备份 |
 | `DATA_DIR/substore/` | 内置订阅转换引擎数据；Compose 可额外映射到 `./substore-data` |
@@ -67,7 +67,7 @@ src/entry/                Fastify 入口编排：initDb/buildApp/TRUST_PROXY/内
 src/composition/         fastify-app.ts 装配根 + runtime-services + b3a/b3b/b3c/b4/b5a/b5b services
 src/http/fastify/        Fastify 横切与路由：auth/csrf/request-guards/rate-limit/errors/static/health
   contracts/             /api/v1 路由契约模块（195 操作；API_ROUTES/API_SCHEMAS 是契约单一事实来源）
-  routes/                按领域拆分的路由插件（b3c/b4/b5a/b5b/资源/聚合/订阅/通知/日志/设置）
+  routes/                按领域拆分的路由注册函数（b3c/b4/b5a/b5b/资源/聚合/订阅/通知/日志/设置）
 contracts/openapi.json   生成的 OpenAPI 契约（148 路径 / 195 操作）
 src/platform/            3.0 数据基线：db.ts(initDb)、migrations、migrator、backup/restore、crypto
 src/infra/               配置、客户端 IP/TRUST_PROXY、日志、代理 socket、内嵌 Sub-Store、banners、
@@ -96,7 +96,7 @@ DESIGN.md                 视觉契约（值以 web/src/styles/tokens.css 为准
 npm ci
 npm run dev                 # 后端，长驻
 npm run dev:web             # 前端 Vite，长驻
-npm run typecheck:test      # 测试类型检查（tsconfig.test.json；批次 8a–8i 起 test/** 全部 .ts：373 个（323 用例 + 44 helpers + 6 fixtures），test/** 的 .js/.mjs 为 0；批次 10j 起 allowJs:false，批次 10k 起 strict 家族继承 tsconfig.base（单一事实来源），strict 错误 3,264 → 0）
+npm run typecheck:test      # 测试类型检查（tsconfig.test.json；批次 8a–8i 起 test/** 全部 .ts：370 个（323 用例 + 43 helpers + 4 fixtures），test/** 的 .js/.mjs 为 0；批次 10j 起 allowJs:false，批次 10k 起 strict 家族继承 tsconfig.base（单一事实来源），strict 错误 3,264 → 0）
 npm run typecheck:scripts   # scripts/tools 类型检查（tsconfig.scripts.json；批次 9a/9c 起收范围，批次 10i 起 allowJs:false、10k 起 strict 家族继承 tsconfig.base：scripts/** 44 个 .ts + tools/** 41 个 .ts = program 85，strict 错误 283 → 0，tools 无 .mjs）
 npm test                    # 后端 node:test：先 build:backend，再用 dist loader 跑 dist（需先 build:web；发现 .test.js + .test.ts）
 npm run test:web            # 前端 Vitest

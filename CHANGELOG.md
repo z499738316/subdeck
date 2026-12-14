@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-09
+updated: 2026-12-14
 canonical_for: ["changelog"]
 supersedes: []
 ---
@@ -154,6 +154,7 @@ supersedes: []
 
 - **批次 10l（移除 outboundFetch 语义 any 宽 seam）**：`src/infra/outbound-http.ts` 删除 `OutboundCallResult = ReturnType<typeof JSON.parse>` 宽 seam 与宽 `OutboundImpl`，`outboundFetch`/`OutboundImpl`/`defaultOutboundFetch`/`setOutboundFetchImpl` 统一精确 `(input, init?) => Promise<Response>`，注释同步；`defaultOutboundFetch`/`bindDispatcher`/`resolveConnection`/`resolveSafeTarget`/`createPinnedLookup`/`normalizeFormData` 函数体、默认值、参数、常量与错误文案零变化（变更文件 removeComments 转译与 `b0bfdfaa` 逐字节一致），SSRF/DNS 固定连接/每请求 Agent/redirect/`allowPrivate`/abort 语义不变，`setOutboundFetchImpl` 仍只由测试 preload 调用。消费方 `typeof outboundFetch` 别名（b3b/b3c/b5a/runtime）自动精确；`src/modules/b3b/substore-client.ts` 的 `FetchResponse.body` 补 `| null`（Response 正文可空，运行期同一 `?.cancel()` 读取）；`src/modules/vm-metrics/client.ts` 删除仅因宽 seam 存在的 `outboundFetch as FetchImpl` 桥；`b5b-services.ts`/`runtime-services.ts` 的 `as UpstreamFetchImpl`（`init?: unknown` 逆变）与 `b3b-services.ts` 资源 seam 既有 `as` 保留并登记；`as` 总数 2,947 → 2,946（新增 0），`any`/压制/非空断言新增 0；`test/outbound-http-core.test.ts` 仅 5 行空值/联合类型窄化（`assert.ok(response.body)`、`assert.ok(!first.done)`、`assert.ok(timeoutError.name)` 与超时 Promise `Promise<never>` 标注），`test()` 2,598/skip 35 不变。三条 typecheck 0（733/737/738/738/0、test 373、scripts 85）、`npm test` 2745/2710/0/35、`test:web` 203/2007、`gate:dev` 14/14、出站/消费方定向 71 + 253 全绿；版本保持 4.18.0，不发布。
 - **批次 10l 不兼容变更（旧 → 新）**：`outboundFetch` 返回类型 `ReturnType<typeof JSON.parse>`（语义 any）→ `Promise<Response>`，依赖隐式 any 的赋值/窄化不再成立，消费方按 Response 或其既有结构视图显式使用；内部实现 seam 由 `OutboundCallResult`/宽 `OutboundImpl` → 与公开函数同型的 `Promise<Response>`（`setOutboundFetchImpl` 仍接受同型函数或 `null` 恢复默认）；消费方 `fetchImpl` 由「靠 any 同时满足 `Promise<unknown>` 与 `Promise<Response>`」→ 显式类型对齐（测试 stub 按各模块结构视图注入）。仅开发面类型约束变化：公开链接、管理 API、契约、DB schema、前端、e2e、构建产物与运行期行为无变化；无新增依赖；回滚 = 整体 revert 到 `b0bfdfaa`，无数据迁移/schema/`secret.key` 变更。
+- **发布汇总（2026-12-13）**：4.18.0 于 2026-12-13 发布（tag `v4.18.0`，发布提交 `2e52c137`）。全量迁移完成：`src/**`、`test/**`、`scripts/**`、`tools/**`、`e2e/**`、`web/src/**` 源文件全部为 `.ts`/`.tsx`，源码目录 0 个 `.js/.mjs/.cjs`；仅保留根 `eslint.config.js`（ESLint 配置）与 `web/public/theme-init.js`（首屏主题静态脚本）两个非业务 JS；JSDoc 类型标签全仓 0，`typecheck:backend`/`typecheck:test`/`typecheck:scripts` 与 `check:no-new-js` 通过。冻结期进入发布后观察，解冻由用户决定。回滚点 4.17.0（`79df9c73`）。
 
 ### 4.17.0（2026-12-10）
 

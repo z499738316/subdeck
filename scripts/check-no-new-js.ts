@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /*
- * 全量 TS 迁移期规则（批次 0 起）：
+ * 冻结期规则（批次 0 起；全量 TS 已随 4.18.0 完成）：
  *   仓库根文件（含 server.*）、src/**、web/src/**、test/**、scripts/**、tools/**
  *   只允许新增 .ts/.tsx/.d.ts 等 TS 源文件；新增 .js/.jsx/.mjs/.cjs 直接失败。
  *   基线中已存在的 JS（含根配置文件）可修改、可 rename 为 .ts。
@@ -19,7 +19,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runGit, toPosix } from './lib/gate-common.ts';
 
-// 批次 0 基线（4.17.0 发布提交）：迁移期内不得上调/漂移，直到全量 TS 完成。
+// 批次 0 基线（4.17.0 发布提交）：冻结期内不得上调/漂移；基线路径集合仅用于放行既有非业务 JS。
 export const MIGRATION_BASELINE = '79df9c73be8dc20ce8d52691cec3cbcac12665cd';
 // 测试夹具覆盖基线用；生产/CI 环境不设置。
 export const BASELINE_ENV = 'GATE_JS_BASELINE_REF';
@@ -164,18 +164,18 @@ export function main(argv: string[] = process.argv.slice(2)): number {
   const baseline = resolveBaseline(cwd);
   if (!baseline.ok) {
     console.error(
-      `[${RULE_NAME}] 无法解析迁移基线 ${MIGRATION_BASELINE.slice(0, 12)}（fail closed，exit 2）：需要完整 git 历史（fetch-depth: 0）`,
+      `[${RULE_NAME}] 无法解析冻结基线 ${MIGRATION_BASELINE.slice(0, 12)}（fail closed，exit 2）：需要完整 git 历史（fetch-depth: 0）`,
     );
     return 2;
   }
   const result = findNewBusinessJs({ cwd, baseline: baseline.baseline });
   if (!result.ok) {
-    console.error(`[${RULE_NAME}] 读取迁移基线/工作区失败（fail closed，exit 2）`);
+    console.error(`[${RULE_NAME}] 读取冻结基线/工作区失败（fail closed，exit 2）`);
     return 2;
   }
   if (!result.violations.length) {
     console.log(
-      `[${RULE_NAME}] 通过：${SCANNED_SCOPES.join('、')} 无迁移基线后的新增业务 JS（基线 ${baseline.baseline.slice(0, 12)}）`,
+      `[${RULE_NAME}] 通过：${SCANNED_SCOPES.join('、')} 无冻结基线后的新增业务 JS（基线 ${baseline.baseline.slice(0, 12)}）`,
     );
     return 0;
   }

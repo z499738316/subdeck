@@ -22,8 +22,8 @@ if (build.error || build.status !== 0) {
   process.exit(typeof build.status === 'number' && build.status !== 0 ? build.status : 1);
 }
 
-// 批次 8a 起测试源码同时存在 `.test.js`（未迁移）与 `.test.ts`（已迁移，Node 26 原生
-// type stripping 直接执行）；两种后缀都发现，排序稳定。
+// 全量 TS 完成后测试源码均为 `.test.ts`（当前 `.test.js` 为 0）；两种后缀都发现，
+// 仅为防止旧分支合并时 `.test.js` 被静默漏跑；冻结期规则禁止新增 `.test.js`。
 const testFiles = fs
   .readdirSync(path.join(ROOT, 'test'))
   .filter((name) => name.endsWith('.test.js') || name.endsWith('.test.ts'))

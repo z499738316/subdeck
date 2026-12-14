@@ -2184,7 +2184,7 @@ test('typecheck:backend 可运行且声明所用配置', () => {
     .map((name) => String(name))
     .sort();
   const diskTs = diskEntries.filter((name) => name.endsWith('.ts'));
-  assert.equal(diskTs.length, 373, '磁盘上应有 373 个 test/**/*.ts');
+  assert.equal(diskTs.length, 370, '磁盘上应有 370 个 test/**/*.ts');
   assert.deepEqual(
     diskEntries.filter((name) => /\.(js|mjs)$/.test(name)),
     [],

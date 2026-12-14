@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-09
+updated: 2026-12-14
 canonical_for: ["coding-standards"]
 supersedes: []
 ---
@@ -64,7 +64,7 @@ server.ts                 # 进程入口：只动态加载 src/entry/fastify-ent
 src/
   entry/                  # Fastify 入口编排（initDb/buildApp/listen/关闭）
   composition/            # fastify-app 装配根 + runtime-services + b3a..b5b services
-  http/fastify/           # 横切插件、routes/ 路由插件、contracts/ 契约与 schema
+  http/fastify/           # 横切插件与守卫、routes/ 路由注册、contracts/ 契约与 schema
   platform/               # db.js(initDb)/migrations/migrator/backup/restore/crypto
   infra/                  # 配置、客户端 IP、日志、代理 socket、内嵌 Sub-Store
   modules/
@@ -114,7 +114,7 @@ public               # 只存构建产物，不手写页面代码
 
 | 对象 | 规则 | 示例 |
 |---|---|---|
-| 文件 | kebab-case | `ai-gateway.js`、`status-page.js` |
+| 文件 | kebab-case | `ai-gateway.ts`、`status-page.ts` |
 | 目录 | kebab-case | `ai-gateway/`、`book-source/` |
 | 函数/变量 | camelCase | `normalizeResourceInput` |
 | 常量 | UPPER_SNAKE_CASE | `MAX_ASR_BODY_BYTES` |
@@ -127,7 +127,7 @@ public               # 只存构建产物，不手写页面代码
 | JSON/API 字段 | camelCase | `publicPath` |
 
 - 禁止拼音缩写、无意义缩写（`tmp`、`data2`、`obj`、`res2`）。
-- 禁止 `utils.js` 这种无边界文件名；按能力命名。
+- 禁止 `utils.ts` 这种无边界文件名；按能力命名。
 - 变量名不要带类型前缀（`strName`、`arrItems`）。
 
 ---
@@ -216,7 +216,7 @@ async function handleCreateResource(request, reply) {
 ## 7. HTTP API
 
 - 管理 API 唯一前缀 `/api/v1`；旧 `/api` 与 4.0 的 `/deck/api/v1` 管理路径均 404（4.1 起 `/deck` 前缀整体移除）。公开文件路径与 API 路径不得互相遮蔽。
-- 路由以 Fastify 插件注册在 `src/http/fastify/routes/**`，契约与 OpenAPI schema 在 `src/http/fastify/contracts/**`；新增路由必须同时登记契约（method/path/operationId/schema）并通过 `npm run contract:check`。
+- 路由在 `surface` 插件内注册，注册函数位于 `src/http/fastify/routes/**`，契约与 OpenAPI schema 在 `src/http/fastify/contracts/**`；新增路由必须同时登记契约（method/path/operationId/schema）并通过 `npm run contract:check`。
 - `contracts/index.ts` 的 `API_ROUTES`/`API_SCHEMAS` 是 `/api/v1` 契约单一事实来源；运行期路由 schema 必须引用 registry，不得在路由文件内联同义定义。全局 `coerceTypes:false` 下，资源路径参数使用 `contracts/runtime-params.ts` 的共享字符串 pattern（语义等价 OpenAPI `integer ≥1`：规范十进制正整数、1–12 位、无前导零）；hosts/monitors 的 metrics 保留「未知 id 先 404、存在 id + 非法 query 才 422」的校验顺序（路由 `preValidation` 提前查实体），由 `test/fastify-contract-drift.test.ts` 与 B4 路由测试锁定。
 - 路径参数用 Fastify schema `params`；禁止在 handler 里手工 `split('/')` 解析路径。
 - 响应格式（冻结）：
@@ -305,12 +305,12 @@ async function handleCreateResource(request, reply) {
 
 ## 11. 后端测试
 
-- 使用 `node:test` + `node:assert/strict`；测试文件 `test/<module>.test.ts`（批次 8i 起 `test/**` 全部 `.ts`：323 个用例 + 44 个 helpers + 6 个 fixtures，`test/**` 的 `.js`/`.mjs` 为 0；`.json`/`.sql` 夹具不迁）。
+- 使用 `node:test` + `node:assert/strict`；测试文件 `test/<module>.test.ts`（批次 8i 起 `test/**` 全部 `.ts`：323 个用例 + 43 个 helpers + 4 个 fixtures，`test/**` 的 `.js`/`.mjs` 为 0；`.json`/`.sql` 夹具不迁）。
 - 每个新模块至少覆盖：正常路径、边界值、错误路径、权限/鉴权。
 - Bug 修复必须先补回归用例，再改代码。
 - 数据库测试使用临时目录/临时库；**禁止连接生产数据**。
 - 网络测试使用本地 mock server 或注入 fetch；不得依赖真实外网。
-- 测试必须可重复、可并行（`--test-concurrency=2`）；不得依赖执行顺序。
+- 测试必须可重复、可并行（`--test-concurrency=4`）；不得依赖执行顺序。
 - 并行子代理测试时共用父角色启动的**一个**服务实例（固定端口、临时 `DATA_DIR`），用唯一前缀隔离测试数据；worker 不得各自 `spawn dist/server.js`。
 - 关键纯函数（slug、计费表达式、协议转换）必须有表驱动测试。
 - 测试断言行为，不断言实现细节；避免过度 mock。
@@ -327,11 +327,11 @@ async function handleCreateResource(request, reply) {
 | 多供应商 TTS/ASR/图片/视频 | Strategy + Registry | `modules/ai-gateway/providers/` |
 | 资源类型渲染/校验/公开路径 | Factory + Registry | `src/modules/b3b/resources/`（`kind-info.ts`/`content.ts`） |
 | 聚合输出格式（mihomo/sing-box/JSON...） | Strategy | `src/modules/b3b/aggregates/`（`links.ts`/`config-build/`） |
-| 数据库访问 | Repository | `modules/*/repository.js` |
+| 数据库访问 | Repository | `modules/*/repository.ts` |
 | 请求鉴权/限流/日志 | Plugin hooks | `src/http/fastify/`（`auth.ts`/`csrf.ts`/`request-guards.ts`/`access-log.ts`） |
 | 路由注册 | Registry | `src/http/fastify/surface.ts` + `routes/` |
 | MCP 工具定义 | Registry | `modules/mcp/tools/` |
-| AI 工具定义 | Registry | `modules/ai-tools/registry.js` |
+| AI 工具定义 | Registry | `modules/ai-tools/registry.ts` |
 
 禁止：
 
@@ -591,7 +591,7 @@ npm run lint          # ESLint（后端 + 前端）
 npm run format:check  # Prettier check
 npm run typecheck     # tsc --noEmit（web/）
 npm run typecheck:backend # tsc --noEmit（后端类型检查，批次 4b 起 TS-only：62 个 shared .ts（25 非 ai + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 个 platform .ts + 523 个 modules .ts（auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b/mcp 递归 47 + b6a 递归 22 + ai-gateway 62：批次 10b 前 31 个 + 批次 10c 收口；ai-assistant 8 + ai-tools 42：批次 10d/10e；backup 18：批次 10f 收口；tvbox 17 + vm-metrics 9：批次 10g 收口；monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats/proxy/mcp-server 各 1：批次 10h 收口）+ 112 个 http TS（49 contracts + 41 routes + 22 fastify 顶层）；733 个受检 TS（根入口 server.ts + 62 + 15 + 523 + 112 + 20 个 infra/composition/entry TS：infra 11 + composition 8 + entry 1） + 4 个 src/types 骨架 = 737 个仓库 TS；include 738；--listFiles 738（0 个传递加载 JS；src/** 递归 0 .js；批次 10k 起 backend `allowJs:false`、移除 `checkJs`））
-npm run typecheck:test # tsc --noEmit（测试类型检查，批次 8a–8i 起：tsconfig.test.json 检查 `test/**/*.ts` 373 个（323 用例 + 44 helpers + 6 fixtures）；批次 10j 起 `allowJs:false`、移除 `checkJs`，批次 10k 起 strict 家族继承 base（单一事实来源），strict 错误 3,264 → 0；`test/**` 无 `.js`/`.mjs`）
+npm run typecheck:test # tsc --noEmit（测试类型检查，批次 8a–8i 起：tsconfig.test.json 检查 `test/**/*.ts` 370 个（323 用例 + 43 helpers + 4 fixtures）；批次 10j 起 `allowJs:false`、移除 `checkJs`，批次 10k 起 strict 家族继承 base（单一事实来源），strict 错误 3,264 → 0；`test/**` 无 `.js`/`.mjs`）
 npm run typecheck:scripts # tsc -p tsconfig.scripts.json --noEmit（批次 9a/9c 起收范围，批次 10i 起 `allowJs:false`、移除 `checkJs`，10k 起 strict 家族继承 base：scripts/** 44 个 `.ts` + tools/** 41 个 `.ts` = program 85，strict 错误 283 → 0；tools 无 `.mjs`；`allowImportingTsExtensions: true`）
 npm run build:web     # vite build（输出 public/）
 npm run build:backend # tsc -> dist（生产启动入口）
@@ -622,7 +622,7 @@ npm run e2e           # Playwright 真实 Chromium
 以上规则不变；本节只说明落地方式。
 
 - 工具：pinned devDependencies（ESLint flat config、Prettier、TypeScript、Vite、Vitest、React Testing Library、Playwright、espree、globals）+ `scripts/` 下的变更集/规模检查脚本；`npm ci` 可复现。
-- 门禁命令：`npm run gate:dev`（`scripts/gate-dev.ts`）= `git diff --check HEAD` → `docs:check` → `lint`（变更集 0 error + 全图导入环 + 全图分层检查 + `src/**` + `web/src/**` 关键规则禁用注释拦截（含全部 `jsx-a11y/*`，例外仅 3 类带理由 next-line），口径见第 2.2 节；含 `src/**` 的 `no-console` 与 `max-statements-per-line: 1`，允许清单见第 10 节）→ `lint:all`（全量 `eslint .` 0 error，warning 不阻断）→ `format:check` → `contract:check` → `check:no-new-js`（批次 0 起；批次 10k 起覆盖仓库根、`src/**`、`web/src/**`、`test/**`、`scripts/**`、`tools/**` 新增业务 JS，无目录豁免，固定基线 `79df9c73`）→ `typecheck:backend`（批次 4b 起 TS-only：62 个 `src/shared` `.ts`（25 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 个 `src/platform` `.ts` + 523 个 `src/modules` `.ts`（auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123：notifications 10 + subscriptions 6 + 顶层 8 + aggregates 54 + resources 45；b3c 51：book-source 14 + subscription 9 + tvbox 17 + ai 4 + check-runs 1 + 顶层 6；b5a 10：ai-chat 2 + gateway 8；b5b/mcp 递归 47：顶层 23 + gateway 13 + upstream 11 + b6a 递归 22：顶层 15 + public 7；ai-gateway 62：批次 10b 前 31 个 + 批次 10c 收口；ai-assistant 8 收口 + ai-tools 42：批次 10e 收口 + backup 18：批次 10f 收口 + tvbox 17 + vm-metrics 9：批次 10g 收口 + monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats/proxy/mcp-server 各 1：批次 10h 收口）+ **112 个 http TS**（49 contracts：access-token 1 + aggregates 5 + ai-sampling 1 + auth 1 + b3c 8 + b4 7 + b5a-ai-chat 1 + b5b 8 + backup-auto 1 + common 1 + holiday 1 + index 1 + logs 1 + notifications 1 + resources 4 + runtime-params 1 + settings 1 + subscriptions 3 + traffic 1 + two-factor 1；41 routes：批次 7c 前 21（access-token 1 + aggregates 4 + ai-sampling 1 + audit-helper 1 + b3b-helpers 1 + b3c 3 + b4 8 + b5a-ai-chat 1 + b5b-mcp-aggregations-handlers 1）+ 批次 7d 其余 20：b5b-mcp 6 + backup-auto 1 + holiday 1 + logs 1 + notifications 1 + pat-cookie-only 1 + resources 5（ai/route-utils/routes/tvbox/version）+ route-helpers 1 + settings 1 + subscriptions 1 + two-factor 1 + fastify 顶层 22：批次 7e 全部 22 个横切模块）+ **20 个 infra/composition/entry `.ts`（批次 7f：infra 11 + composition 8 + entry 1）+ 根入口 `server.ts` = 733 个受检 TS** + 4 个 `src/types` 骨架 = 737 个仓库 TS，include 738；`--listFiles` 738（0 个未迁移 JS；`src/**` 递归 0 `.js`）；`src/shared` 62/62、`src/modules` 基础域/资源监控域/b3b（aggregates 递归 54/54、resources 递归 45/45）、b3c 递归 51/51、b5a 递归 10/10、b5b/mcp 递归 47/47、b6a 递归 22/22、**ai-assistant 8/8（批次 10d 收口）、ai-tools 42/42（批次 10e 收口）、backup 18/18（批次 10f 收口）、tvbox 17/17 与 vm-metrics 9/9（批次 10g 收口）、monitor-services 9/9、legado 6/6、notifications 5/5、monitor-hosts 5/5、rule-formats/proxy/mcp-server 各 1/1（批次 10h 收口）**、**contracts 49/49 全部 `.ts`**、**routes 41/41 已迁 `.ts`（routes 收口）**、**fastify 顶层 22/22 已迁 `.ts`（批次 7e 收口；`src/http/fastify` 递归 112/112）**（b3c 批次 5h 收口、b5a 批次 6a 收口、b5b/mcp 批次 6c 收口、b6a 顶层批次 6d 收口、b6a/public 批次 6e 收口、contracts 批次 7b 收口、routes 批次 7c 前 21 个 + 批次 7d 其余 20 个迁移、fastify 顶层批次 7e 迁移；contracts 目录 49 `.ts`/0 `.js`、routes 目录 41 `.ts`/0 `.js`、fastify 顶层 22 `.ts`/0 `.js`；infra/composition/entry 批次 7f 已迁 `.ts`（infra 11/11、composition 8/8、entry 1/1）；test/** 全部 `.ts`（批次 8a–8i：323 个用例 + 44 个 helpers + 6 个 fixtures，`test/**` 的 JS/MJS 为 0）、scripts 批次 9a 起 44 个全部 `.ts`（根 27 + lib 14 + contract 3；`scripts/**` 的 `.js`/`.mjs` 为 0）、tools 批次 9c 起 41 个全部 `.ts`（根 4 + fixture 37；`tools/**` 的 `.js`/`.mjs` 为 0；根业务入口 `server.ts`））；`tsconfig.backend.json`）→ `typecheck:test`（批次 8 起（8a–8i）：`tsconfig.test.json` 检查 `test/**/*.ts`，批次 10j 起 `allowJs:false`、批次 10k 起 strict 家族继承 base 且移除 `checkJs`，373 个 `.ts` 在 program（323 用例 + 44 helpers + 6 fixtures；a* 38 + b* 33 + c 7 + d 8 + e 2 + f* 124 + g 2 + h 2 + l 8 + m 20 + n 5 + o 6 + p 18 + r 6 + s 22 + t 7 + u 1 + v 12 + w 2），`test/**` 无 `.js`/`.mjs`；`gate:test` 不新增独立步骤）→ `typecheck:scripts`（批次 9a/9c：`tsc -p tsconfig.scripts.json --noEmit`，gate:dev 第 10 步；批次 10i 起 `allowJs:false`、10k 起 strict 家族继承 base 且移除 `checkJs`；`scripts/**` 44 个 `.ts` + tools/** 41 个 `.ts` 在 program、0 个 scripts `.js`/`.mjs`、tools 无 `.mjs`；`gate:test` 不新增独立步骤）→ `build:web`（内含 typecheck）→ `build:backend`（tsc → `dist`）→ `check:size`（含 size-exempt 只减不增，见第 5 章）→ `ui:check`（条件步骤，见下文“布局自检”）；`npm run gate:test`（`scripts/gate-test.ts`）= gate:dev（或复用）→ `check:no-new-js`（复用路径也重跑）→ `licenses:check` → `public:check` → 后端全量 `npm test` → 前端 `test:web` → `e2e`。步骤清单唯一来源 `scripts/lib/gate-steps.ts`，契约测试按该清单做结构断言。流水线通过项目根内部门禁配置（不随公开仓库发布）opt-in，失败即阻断 `finish`。
+- 门禁命令：`npm run gate:dev`（`scripts/gate-dev.ts`）= `git diff --check HEAD` → `docs:check` → `lint`（变更集 0 error + 全图导入环 + 全图分层检查 + `src/**` + `web/src/**` 关键规则禁用注释拦截（含全部 `jsx-a11y/*`，例外仅 3 类带理由 next-line），口径见第 2.2 节；含 `src/**` 的 `no-console` 与 `max-statements-per-line: 1`，允许清单见第 10 节）→ `lint:all`（全量 `eslint .` 0 error，warning 不阻断）→ `format:check` → `contract:check` → `check:no-new-js`（批次 0 起；批次 10k 起覆盖仓库根、`src/**`、`web/src/**`、`test/**`、`scripts/**`、`tools/**` 新增业务 JS，无目录豁免，固定基线 `79df9c73`）→ `typecheck:backend`（批次 4b 起 TS-only：62 个 `src/shared` `.ts`（25 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 个 `src/platform` `.ts` + 523 个 `src/modules` `.ts`（auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123：notifications 10 + subscriptions 6 + 顶层 8 + aggregates 54 + resources 45；b3c 51：book-source 14 + subscription 9 + tvbox 17 + ai 4 + check-runs 1 + 顶层 6；b5a 10：ai-chat 2 + gateway 8；b5b/mcp 递归 47：顶层 23 + gateway 13 + upstream 11 + b6a 递归 22：顶层 15 + public 7；ai-gateway 62：批次 10b 前 31 个 + 批次 10c 收口；ai-assistant 8 收口 + ai-tools 42：批次 10e 收口 + backup 18：批次 10f 收口 + tvbox 17 + vm-metrics 9：批次 10g 收口 + monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats/proxy/mcp-server 各 1：批次 10h 收口）+ **112 个 http TS**（49 contracts：access-token 1 + aggregates 5 + ai-sampling 1 + auth 1 + b3c 8 + b4 7 + b5a-ai-chat 1 + b5b 8 + backup-auto 1 + common 1 + holiday 1 + index 1 + logs 1 + notifications 1 + resources 4 + runtime-params 1 + settings 1 + subscriptions 3 + traffic 1 + two-factor 1；41 routes：批次 7c 前 21（access-token 1 + aggregates 4 + ai-sampling 1 + audit-helper 1 + b3b-helpers 1 + b3c 3 + b4 8 + b5a-ai-chat 1 + b5b-mcp-aggregations-handlers 1）+ 批次 7d 其余 20：b5b-mcp 6 + backup-auto 1 + holiday 1 + logs 1 + notifications 1 + pat-cookie-only 1 + resources 5（ai/route-utils/routes/tvbox/version）+ route-helpers 1 + settings 1 + subscriptions 1 + two-factor 1 + fastify 顶层 22：批次 7e 全部 22 个横切模块）+ **20 个 infra/composition/entry `.ts`（批次 7f：infra 11 + composition 8 + entry 1）+ 根入口 `server.ts` = 733 个受检 TS** + 4 个 `src/types` 骨架 = 737 个仓库 TS，include 738；`--listFiles` 738（0 个未迁移 JS；`src/**` 递归 0 `.js`）；`src/shared` 62/62、`src/modules` 基础域/资源监控域/b3b（aggregates 递归 54/54、resources 递归 45/45）、b3c 递归 51/51、b5a 递归 10/10、b5b/mcp 递归 47/47、b6a 递归 22/22、**ai-assistant 8/8（批次 10d 收口）、ai-tools 42/42（批次 10e 收口）、backup 18/18（批次 10f 收口）、tvbox 17/17 与 vm-metrics 9/9（批次 10g 收口）、monitor-services 9/9、legado 6/6、notifications 5/5、monitor-hosts 5/5、rule-formats/proxy/mcp-server 各 1/1（批次 10h 收口）**、**contracts 49/49 全部 `.ts`**、**routes 41/41 已迁 `.ts`（routes 收口）**、**fastify 顶层 22/22 已迁 `.ts`（批次 7e 收口；`src/http/fastify` 递归 112/112）**（b3c 批次 5h 收口、b5a 批次 6a 收口、b5b/mcp 批次 6c 收口、b6a 顶层批次 6d 收口、b6a/public 批次 6e 收口、contracts 批次 7b 收口、routes 批次 7c 前 21 个 + 批次 7d 其余 20 个迁移、fastify 顶层批次 7e 迁移；contracts 目录 49 `.ts`/0 `.js`、routes 目录 41 `.ts`/0 `.js`、fastify 顶层 22 `.ts`/0 `.js`；infra/composition/entry 批次 7f 已迁 `.ts`（infra 11/11、composition 8/8、entry 1/1）；test/** 全部 `.ts`（批次 8a–8i：323 个用例 + 43 个 helpers + 4 个 fixtures，`test/**` 的 JS/MJS 为 0）、scripts 批次 9a 起 44 个全部 `.ts`（根 27 + lib 14 + contract 3；`scripts/**` 的 `.js`/`.mjs` 为 0）、tools 批次 9c 起 41 个全部 `.ts`（根 4 + fixture 37；`tools/**` 的 `.js`/`.mjs` 为 0；根业务入口 `server.ts`））；`tsconfig.backend.json`）→ `typecheck:test`（批次 8 起（8a–8i）：`tsconfig.test.json` 检查 `test/**/*.ts`，批次 10j 起 `allowJs:false`、批次 10k 起 strict 家族继承 base 且移除 `checkJs`，370 个 `.ts` 在 program（323 用例 + 43 helpers + 4 fixtures；a* 38 + b* 33 + c 7 + d 8 + e 2 + f* 124 + g 2 + h 2 + l 8 + m 20 + n 5 + o 6 + p 18 + r 6 + s 22 + t 7 + u 1 + v 12 + w 2），`test/**` 无 `.js`/`.mjs`；`gate:test` 不新增独立步骤）→ `typecheck:scripts`（批次 9a/9c：`tsc -p tsconfig.scripts.json --noEmit`，gate:dev 第 10 步；批次 10i 起 `allowJs:false`、10k 起 strict 家族继承 base 且移除 `checkJs`；`scripts/**` 44 个 `.ts` + tools/** 41 个 `.ts` 在 program、0 个 scripts `.js`/`.mjs`、tools 无 `.mjs`；`gate:test` 不新增独立步骤）→ `build:web`（内含 typecheck）→ `build:backend`（tsc → `dist`）→ `check:size`（含 size-exempt 只减不增，见第 5 章）→ `ui:check`（条件步骤，见下文“布局自检”）；`npm run gate:test`（`scripts/gate-test.ts`）= gate:dev（或复用）→ `check:no-new-js`（复用路径也重跑）→ `licenses:check` → `public:check` → 后端全量 `npm test` → 前端 `test:web` → `e2e`。步骤清单唯一来源 `scripts/lib/gate-steps.ts`，契约测试按该清单做结构断言。流水线通过项目根内部门禁配置（不随公开仓库发布）opt-in，失败即阻断 `finish`。
 - gate:dev 结果复用（S2a）：gate:dev 全部步骤成功且运行前后指纹不变时写 `.tmp-gate-dev.json`（被 `.tmp-*` 忽略；只含指纹哈希、HEAD、base ref、base commit、环境指纹（关键测试环境变量与 uid 的 sha256，不含明文）、时间戳）。指纹 = HEAD + 解析出的 base commit（S6-Opt-6b 归一化：`GATE_BASE_REF` 原值不参与指纹，同 commit 的完整/短 sha/tag/空=merge-base 写法等价；baseRef 仍写入记录供查）+ 关键测试环境指纹（`VM_ENABLED`、`VM_URL`、`VM_TEST_BINARY`、`SUBDECK_REALTEST_DIR`、`E2E_VM_URL`、`E2E_VM_ENABLED`、`E2E_SHARDS`、`HOST_AGENT_ASSET_DIR` 的值 sha256 与 uid，不含明文）+ 工作区相对 HEAD 的 diff + 暂存区 diff + 未跟踪且未忽略文件的路径与内容哈希；gitignored 文件不计入。gate:test 指纹一致时打印“复用 gate:dev 结果（HEAD、记录时间）”并跳过 gate:dev 步骤；HEAD、任一已跟踪/暂存/删除/未跟踪文件内容、解析出的 base commit 变化或记录缺失/损坏/失败未写时一律全跑。测试步骤任何情况下都不跳过，任一步失败即停止并返回非 0。`node scripts/gate-test.ts --explain` 只打印判定。
 - 后端本地类型声明维护：`types/node-sqlite.d.ts` 只补 `@types/node` 缺失的 `node:sqlite` `Database`（运行期等价 `DatabaseSync`），不复制上游签名，不用 `any`/压制指令；Node 或 `@types/node` 升级后按声明头复核（复核基线 Node v26.13.0、@types/node 26.6.7），上游一旦声明 `Database` 即删除该文件与 `tsconfig.backend.json` 的 include。契约测试 `test/backend-typecheck-pilot.test.ts` 锁定声明必须存在、不可省略（移除后类型检查必须失败）与受检范围。
 - gate:test 结果复用（S6-Opt-6）：全量 `gate:test` 全部步骤成功、运行前后指纹一致且 `git status --porcelain` 为空时写 `.tmp-gate-test.json`（同 dev 记录字段 + `logPath`，均 gitignored）；全量输出 tee 到内部流水线日志目录（不随公开仓库发布），记录里 `logPath` 为仓库根相对路径。复用前提 = 记录存在且格式/version 合法 + 指纹/HEAD/base 与当前一致 + 工作区干净（ignored 文件不算脏）；工作区脏时 `--explain` 明确输出“不复用（工作区不干净）”。记录缺失/损坏/版本不符/缺 `logPath`、上次失败、指纹无法计算（非 git 目录/无效 `GATE_BASE_REF`）一律不复用全跑且不抛异常；失败/工作区脏/指纹失败不写记录，退出码原样透传、后续步骤不执行。`--explain` 同时打印 gate:dev 与 gate:test 两级判定，exit 0，不执行步骤、不写记录、不建日志；复用路径不新建日志、不改记录。复用不跳过任何测试步骤：test 记录等价于该指纹下 `gate:test` 全量（含 `ui:check` 口径）已通过；`gate:dev` 记录与复用语义不变（仍含 `envHash`、无 `logPath`、脏工作区可写可用）。
@@ -683,10 +683,10 @@ npm run e2e           # Playwright 真实 Chromium
 
 - 工具只在 `src/modules/ai-tools/` 注册一次；助手、MCP、前端不得另维护工具清单。
 - 每个工具必须同时提供：
-  1. `definitions/<分类>.js`：OpenAI schema。`name` 匹配 `^[a-z][a-z0-9_]{1,63}$`，`description` ≥ 20 字，`inputSchema.type === 'object'`。
-  2. `definitions/index.js` 的 `TOOL_SPEC_ORDER`：加入工具名，顺序与数量必须一致。
-  3. `registry.js` 的 `TOOL_META`：`title`、`category`、`risk`、`scopes`、`label`、`describe`、`summarize`。
-  4. `registry.js` 的 `HANDLERS`：执行函数；业务逻辑复用所属模块 service，不在工具里重写。
+  1. `definitions/<分类>.ts`：OpenAI schema。`name` 匹配 `^[a-z][a-z0-9_]{1,63}$`，`description` ≥ 20 字，`inputSchema.type === 'object'`。
+  2. `definitions/index.ts` 的 `TOOL_SPEC_ORDER`：加入工具名，顺序与数量必须一致。
+  3. `registry.ts` 的 `TOOL_META`：`title`、`category`、`risk`、`scopes`、`label`、`describe`、`summarize`。
+  4. `registry.ts` 的 `HANDLERS`：执行函数；业务逻辑复用所属模块 service，不在工具里重写。
 - `createToolRegistry` 在启动 / 测试时校验并冻结；缺声明、缺元数据、缺 handler 直接报错，禁止“声明了但执行不到”。
 - 工具参数统一 `additionalProperties: false`；密钥、Token、Cookie、完整 URL 不进入 schema、结果或日志。
 
@@ -729,7 +729,7 @@ npm run e2e           # Playwright 真实 Chromium
 
 ### 27.2 tsconfig 分层
 
-- `tsconfig.base.json`：`module/moduleResolution: nodenext`、`target: es2022`、`verbatimModuleSyntax: true`；批次 10k 起统一 `strict: true` + `strictNullChecks`/`strictFunctionTypes`/`strictBindCallApply`/`strictPropertyInitialization`/`noImplicitThis`/`useUnknownInCatchVariables`/`noImplicitAny` 全 true（单一事实来源，派生配置不再重复覆盖）；`backend` 继承并对 `.ts` 做类型检查（批次 4b 起 TS-only；批次 10b–10h 已迁完 `src/modules`；批次 10k 起 `allowJs:false`、移除 `checkJs`，program 733 受检/738 `--listFiles`/0 传递 JS），`build` 用 `noEmitOnError + sourceMap` 产出 `dist`（批次 10k 起 `allowJs:false`、include 无 `src/**/*.js`）；`test` 批次 8 起（8a–8i）纳入、批次 10j 起 `allowJs:false`、10k 起 strict 继承 base（`checkJs` 在 `allowJs:false` 下无效已移除；strict 错误 3,264 → 0），检查 `test/**/*.ts` 373 个（323 用例 + 44 helpers + 6 fixtures；a* 38 + b* 33 + c 7 + d 8 + e 2 + f* 124 + g 2 + h 2 + l 8 + m 20 + n 5 + o 6 + p 18 + r 6 + s 22 + t 7 + u 1 + v 12 + w 2），`test/**` 无 `.js`/`.mjs`；`npm run typecheck:test` + `gate:dev` 第 9 步），`scripts` 批次 9a 起 `tsconfig.scripts.json` 纳入 44 个 `.ts`（`allowImportingTsExtensions: true`、`noEmit: true`，program 44 个 scripts `.ts`/0 个 scripts JS，`gate:dev` 第 10 步）；批次 10i 起该配置 `allowJs:false`，10k 起 strict 继承 base（`checkJs` 已移除；strict 错误 283 → 0）；`tools` 批次 9c 起 41 个 `.ts` 全部纳入（program 85），tools 无 `.mjs`；根入口 `server.ts` 纳入 `tsconfig.backend.json`（733/737/738/738，10h 后 0 个传递 JS）。
+- `tsconfig.base.json`：`module/moduleResolution: nodenext`、`target: es2022`、`verbatimModuleSyntax: true`；批次 10k 起统一 `strict: true` + `strictNullChecks`/`strictFunctionTypes`/`strictBindCallApply`/`strictPropertyInitialization`/`noImplicitThis`/`useUnknownInCatchVariables`/`noImplicitAny` 全 true（单一事实来源，派生配置不再重复覆盖）；`backend` 继承并对 `.ts` 做类型检查（批次 4b 起 TS-only；批次 10b–10h 已迁完 `src/modules`；批次 10k 起 `allowJs:false`、移除 `checkJs`，program 733 受检/738 `--listFiles`/0 传递 JS），`build` 用 `noEmitOnError + sourceMap` 产出 `dist`（批次 10k 起 `allowJs:false`、include 无 `src/**/*.js`）；`test` 批次 8 起（8a–8i）纳入、批次 10j 起 `allowJs:false`、10k 起 strict 继承 base（`checkJs` 在 `allowJs:false` 下无效已移除；strict 错误 3,264 → 0），检查 `test/**/*.ts` 370 个（323 用例 + 43 helpers + 4 fixtures；a* 38 + b* 33 + c 7 + d 8 + e 2 + f* 124 + g 2 + h 2 + l 8 + m 20 + n 5 + o 6 + p 18 + r 6 + s 22 + t 7 + u 1 + v 12 + w 2），`test/**` 无 `.js`/`.mjs`；`npm run typecheck:test` + `gate:dev` 第 9 步），`scripts` 批次 9a 起 `tsconfig.scripts.json` 纳入 44 个 `.ts`（`allowImportingTsExtensions: true`、`noEmit: true`，program 44 个 scripts `.ts`/0 个 scripts JS，`gate:dev` 第 10 步）；批次 10i 起该配置 `allowJs:false`，10k 起 strict 继承 base（`checkJs` 已移除；strict 错误 283 → 0）；`tools` 批次 9c 起 41 个 `.ts` 全部纳入（program 85），tools 无 `.mjs`；根入口 `server.ts` 纳入 `tsconfig.backend.json`（733/737/738/738，10h 后 0 个传递 JS）。
 - strict 批次收口（10k 完成）：批次 10a 开 backend、10i 开 scripts、10j 开 test；批次 10k 起统一收口到 `tsconfig.base.json` 的 strict 家族 8 项 true，backend/test/scripts/build 均继承且不重复声明；backend/build `allowJs:false`、移除 `checkJs`。禁止未登记的一次性放宽、禁止全局 `any`/`@ts-ignore`/`@ts-nocheck`、禁止按文件关闭 strict；`.ts` 文件禁用 JSDoc 类型标签（`@type`/`@param`/`@returns`/`@typedef`/`@property`）与补充类型的注释，全仓 0。
 - `src/types/{contracts,db,ai,mcp}.ts` 只放共享类型：不得 import 运行期模块、不得有副作用；批次 3/6/7 随领域迁移填充，不得各域重复手写两套。
 
@@ -742,10 +742,11 @@ npm run e2e           # Playwright 真实 Chromium
 ### 27.4 冻结期
 
 - 开始：4.18.0 批次 0 合入；结束：方案 Definition of Done 全部满足，且全量 TS 版本观察一个发布周期无回滚、无类型相关线上故障后由用户解冻。
+- 进度：批次 0–10l 已完成，并随 4.18.0 于 2026-12-13 发布（tag `v4.18.0`）；源目录 0 个 `.js/.mjs/.cjs`（仅根 `eslint.config.js` 与 `web/public/theme-init.js` 两个非业务 JS），JSDoc 类型标签全仓 0。当前处于发布后观察期，解冻由用户决定。
 - 禁止：新功能、新页面、新 API、新业务能力、新运行时依赖、无关重构、非必要 schema 变更、UI 改版。
 - 允许：TS 迁移与类型化、测试/文档/门禁/CI 调整、必要 bug 修复与安全修复（最小改动、恢复既有行为）、发布与回滚。
 - 例外只有用户能批准，并在任务产物记录批准来源；新需求登记 backlog（`docs/tech-debt.md` §6）不实现；紧急安全修复单独任务、单独发布、写回滚。
-- 迁移规则：先 rename 再补类型；不改行为/文案/契约；每批独立发布、行为等价、可回滚；测试与业务同批迁移，最晚批次 8。批次 10a 已完成后端 strict 收口；批次 10b/10c 已完成 ai-gateway 62 个 `.js → .ts`（62/62 收口），批次 10d 已完成 ai-assistant 8 个 `.js → .ts`（8/8 收口）与 ai-tools 前 21 个 `.ts`，批次 10e 已完成 ai-tools 其余 21 个 `.js → .ts`（42/42 收口），批次 10f 已完成 backup 18 个 `.js → .ts`（18/18 收口），批次 10g 已完成 tvbox 17 + vm-metrics 9 个 `.js → .ts`（17/17、9/9 收口），批次 10h 已完成 monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats/proxy/mcp-server 各 1 个 `.js → .ts`（28/28 收口，`src/modules` 全 TS、`src/**` 递归 0 `.js`）；strict 直接 0 错误，733 受检/523 modules/737 仓库 TS/738 include/738 `--listFiles`/0 传递 JS；`tsconfig.test` 批次 10j 起 `allowJs:false`（3,264 → 0，program 373）；批次 10k 已完成 base strict 家族 8 项统一、backend/build `allowJs:false`、`check-no-new-js` 覆盖 test/scripts/tools 与 CI 显式检查、JSDoc 类型标签全仓 0（迁移终点）。
+- 迁移规则：先 rename 再补类型；不改行为/文案/契约；每批独立发布、行为等价、可回滚；测试与业务同批迁移，最晚批次 8。批次 10a 已完成后端 strict 收口；批次 10b/10c 已完成 ai-gateway 62 个 `.js → .ts`（62/62 收口），批次 10d 已完成 ai-assistant 8 个 `.js → .ts`（8/8 收口）与 ai-tools 前 21 个 `.ts`，批次 10e 已完成 ai-tools 其余 21 个 `.js → .ts`（42/42 收口），批次 10f 已完成 backup 18 个 `.js → .ts`（18/18 收口），批次 10g 已完成 tvbox 17 + vm-metrics 9 个 `.js → .ts`（17/17、9/9 收口），批次 10h 已完成 monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats/proxy/mcp-server 各 1 个 `.js → .ts`（28/28 收口，`src/modules` 全 TS、`src/**` 递归 0 `.js`）；strict 直接 0 错误，733 受检/523 modules/737 仓库 TS/738 include/738 `--listFiles`/0 传递 JS；`tsconfig.test` 批次 10j 起 `allowJs:false`（3,264 → 0，program 370）；批次 10k 已完成 base strict 家族 8 项统一、backend/build `allowJs:false`、`check-no-new-js` 覆盖 test/scripts/tools 与 CI 显式检查、JSDoc 类型标签全仓 0；批次 10l 已完成 `outboundFetch` 语义 any 宽 seam 清理（迁移终点）。
 - 门禁步骤清单唯一来源是 `scripts/lib/gate-steps.ts`；新增/删除步骤必须同步契约测试，防止静默删除。
 
 ---

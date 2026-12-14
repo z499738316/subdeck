@@ -16,7 +16,7 @@ import {
 } from '../scripts/check-no-new-js.ts';
 
 /*
- * 全量 TS 迁移期「禁止新增业务 JS」契约（批次 0；批次 10k 起 test/scripts/tools 纳入）：
+ * 冻结期「禁止新增业务 JS」契约（批次 0；批次 10k 起 test/scripts/tools 纳入）：
  * scope = 仓库根（含 server.*）、src/**、web/src/**、test/**、scripts/**、tools/**，无豁免目录。
  * 判定固定使用批次 0 基线 79df9c73，不随门禁 base（含 push-to-main 的 HEAD）漂移；
  * 叠加文件系统扫描（含 gitignore 隐藏与符号链接），不依赖 renamed/A。
@@ -142,7 +142,7 @@ test('固定基线提交存在于本地历史（CI 需 fetch-depth: 0）', () =>
   const result = spawnSync('git', ['cat-file', '-e', `${MIGRATION_BASELINE}^{commit}`], {
     cwd: REPO,
   });
-  assert.equal(result.status, 0, '迁移基线提交不在本地历史中；CI 需要完整历史（fetch-depth: 0）');
+  assert.equal(result.status, 0, '冻结基线提交不在本地历史中；CI 需要完整历史（fetch-depth: 0）');
 });
 
 test('gate:dev 与 gate:test 必含非条件 check:no-new-js 步骤', () => {
@@ -304,6 +304,6 @@ test('fail closed：基线不可解析（无效 ref / 夹具缺少固定基线�
 
   const missing = run(cwd, {});
   assert.equal(missing.status, 2, missing.output);
-  assert.match(missing.output, /迁移基线/);
+  assert.match(missing.output, /冻结基线/);
   assert.match(missing.output, /fetch-depth: 0/);
 });

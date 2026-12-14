@@ -59,33 +59,12 @@ const step = (name: string, cmd: string, args: readonly string[], when?: string)
   Object.freeze({ name, cmd, args: Object.freeze(args), ...(when ? { when } : {}) });
 
 // git diff --check HEAD → docs:check → lint（变更集）→ lint:all（全量 eslint . 0 error）→ format:check
-// → contract:check → check:no-new-js（全量 TS 迁移期：新增业务 JS 阻断）→ typecheck:backend
-// （批次 4b 起 TS-only：62 个 shared `.ts`（25 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）
-// + 15 个 platform `.ts` + 339 个 modules `.ts`（auth 10 + settings 9 + audit-detail 6 + logs 13
-// + profile 14 + holidays 14 + b4 20 + b3b 123：notifications 10 + subscriptions 6 + 顶层 8
-// + aggregates 54 + resources 45 + b3c 51 + b5a 10：ai-chat 2 + gateway 8
-// + b5b/mcp 递归 47：顶层 23 + gateway 13 + upstream 11 + b6a 递归 22：顶层 15 + public 7）
-// + contracts 49（批次 7a/7b：access-token 1 + aggregates 5 + ai-sampling 1 + auth 1 + b3c 8
-// + b4 7 + b5a-ai-chat 1 + b5b 8 + backup-auto 1 + common 1 + holiday 1 + index 1 + logs 1
-// + notifications 1 + resources 4 + runtime-params 1 + settings 1 + subscriptions 3
-// + traffic 1 + two-factor 1）
-// + routes 41（批次 7c 前 21：access-token 1 + aggregates 4 + ai-sampling 1 + audit-helper 1
-// + b3b-helpers 1 + b3c 3 + b4 8 + b5a-ai-chat 1 + b5b-mcp-aggregations-handlers 1；
-// 批次 7d 其余 20：b5b-mcp 6 + backup-auto 1 + holiday 1 + logs 1 + notifications 1
-// + pat-cookie-only 1 + resources 5 + route-helpers 1 + settings 1 + subscriptions 1 + two-factor 1）
-// + fastify 顶层 22（批次 7e：access-log、auth、auth-routes、csrf、error-details、errors、
-// external-framework、health、json-parser、pat-audit、pat-auth、pat-rate-limit、query-parser、
-// query-semantics、rate-limit、request-guards、request-id、route-path、security、static、surface、text）
-// + infra 11 + composition 8 + entry 1（批次 7f：infra/composition/entry 收口）
-// = 548 个受检 TS；
-// +4 骨架 = 552 个仓库 TS；include 553；
-// --listFiles 736（183 个传递加载 JS：0 infra + 159 modules + 0 http + 0 routes
-// + 24 个 composition 新拉入，不检查））
-// → typecheck:test（批次 8a：已迁移的 `test/*.test.ts` 由 tsconfig.test.json 检查，
-//   未迁移 `.js`/`.mjs` 只载入不检查；测试运行期仍走 Node 26 原生 type stripping）
-// → typecheck:scripts（批次 9a：`scripts/**` 44 个 `.ts` 由 tsconfig.scripts.json 检查）
-// → build:web（内含 typecheck）
-// → build:backend（tsc -> dist）→ check:size → ui:check（仅改了 web/ 时；排在 build:web 之后）。
+// → contract:check → check:no-new-js（冻结期：新增业务 JS 阻断；固定基线 `79df9c73` 放行既有路径）
+// → typecheck:backend（TS-only：src/** 全 .ts，0 传递加载 JS；计数以 backend-typecheck-pilot 为准）
+// → typecheck:test（`test/**/*.ts` 全部纳入，`allowJs:false`）
+// → typecheck:scripts（`scripts/**` 与 `tools/**` 全部 `.ts`，`allowJs:false`）
+// → build:web（内含 typecheck）→ build:backend（tsc -> dist）→ check:size
+// → ui:check（仅改了 web/ 时；排在 build:web 之后）。
 export const GATE_DEV_STEPS: readonly GateStep[] = Object.freeze([
   step('diff-check', 'git', ['diff', '--check', 'HEAD']),
   step('docs:check', 'npm', ['run', 'docs:check']),

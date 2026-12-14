@@ -191,14 +191,14 @@ test('子进程与运行期读取：测试不 spawn 源码 server/DB CLI，迁�
     });
   }
   assert.deepEqual(offenders, [], offenders.join('\n'));
-  assert.equal(files.filter((file) => file.endsWith('.ts')).length, 373, 'test/** 应有 373 个 .ts');
+  assert.equal(files.filter((file) => file.endsWith('.ts')).length, 370, 'test/** 应有 370 个 .ts');
   assert.deepEqual(
     files.filter((file) => /\.(js|mjs)$/.test(file)),
     [],
     'test/** 不得残留 .js/.mjs',
   );
-  assert.equal(files.filter((file) => /[/\\]helpers[/\\][^/\\]+\.ts$/.test(file)).length, 44);
-  assert.equal(files.filter((file) => /[/\\]fixtures[/\\].*\.ts$/.test(file)).length, 6);
+  assert.equal(files.filter((file) => /[/\\]helpers[/\\][^/\\]+\.ts$/.test(file)).length, 43);
+  assert.equal(files.filter((file) => /[/\\]fixtures[/\\].*\.ts$/.test(file)).length, 4);
 
   const runtimeReads = [];
   for (const file of files) {

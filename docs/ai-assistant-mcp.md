@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-02
+updated: 2026-12-14
 canonical_for: ["ai-assistant-mcp"]
 supersedes: []
 ---
@@ -23,22 +23,22 @@ supersedes: []
 网页 AI 助手走的是进程内 function calling，不是 MCP：
 
 1. 浏览器调用管理 API `POST /api/v1/ai/chat`。
-2. 路由在 `src/http/fastify/routes/b5a-ai-chat-routes.js` 以 Fastify 插件注册，契约在 `src/http/fastify/contracts/b3c-contracts.ts`；默认 `auth: true`，先经过会话 guard。
-3. `src/http/fastify/routes/b5a-ai-chat-routes.js` 的 `handleChat` 通过 `src/modules/b5a/ai-chat/service.ts` 调用 `runAiChat`。
-4. `src/modules/ai-assistant/chat.js` 的 `runAiChat` → `requestAgentResponse` 把 `AI_TOOL_SPECS` 作为 OpenAI `tools` 发给助手配置的上游模型；模型返回 `tool_calls` 后，循环调用 `executeAiTool(name, arguments, ctx)`。
-5. `src/modules/ai-tools/executor.js` 的 `executeAiTool` 直接在同进程内调用 `HANDLERS[name]`，把结果作为 `role: "tool"` 消息回填给模型。
+2. 路由在 `src/http/fastify/routes/b5a-ai-chat-routes.ts` 由 surface 插件统一注册，契约在 `src/http/fastify/contracts/b3c-contracts.ts`；默认 `auth: true`，先经过会话 guard。
+3. `src/http/fastify/routes/b5a-ai-chat-routes.ts` 的 `handleChat` 通过 `src/modules/b5a/ai-chat/service.ts` 调用 `runAiChat`。
+4. `src/modules/ai-assistant/chat.ts` 的 `runAiChat` → `requestAgentResponse` 把 `AI_TOOL_SPECS` 作为 OpenAI `tools` 发给助手配置的上游模型；模型返回 `tool_calls` 后，循环调用 `executeAiTool(name, arguments, ctx)`。
+5. `src/modules/ai-tools/executor.ts` 的 `executeAiTool` 直接在同进程内调用 `HANDLERS[name]`，把结果作为 `role: "tool"` 消息回填给模型。
 
 这条链路上没有 MCP 客户端、没有 JSON-RPC 传输、没有对 `/mcp*` 的 HTTP 调用：
 
 - `src/modules/ai-assistant/` 与 `src/modules/ai-tools/` 中没有 `mcp-gateway`、`mcp-server`、`mcp-tokens` 的导入；出现的 `mcpExposed` 只是工具注册表的暴露标记，`Sub-Deck-MCP/1.0` 只是部分工具请求上游时使用的 User-Agent 字符串。
-- 助手能访问外部网络的工具（`fetch_url`、`fetch_raw`、`web_search` 等）使用 `src/modules/ai-tools/io.js` 注入的 `assertSafeUrl`（实现来自 `src/modules/tvbox/core/index.js`），默认拦截本机 / 内网地址，不携带浏览器 Cookie 或管理端会话。
-- 上游模型不支持 function calling 时，`chat.js` 会回退到 `runLegacyAiChat` 的单次 JSON 协议；这仍然不是 MCP。
+- 助手能访问外部网络的工具（`fetch_url`、`fetch_raw`、`web_search` 等）使用 `src/modules/ai-tools/io.ts` 注入的 `assertSafeUrl`（实现来自 `src/modules/tvbox/core/index.ts`），默认拦截本机 / 内网地址，不携带浏览器 Cookie 或管理端会话。
+- 上游模型不支持 function calling 时，`chat.ts` 会回退到 `runLegacyAiChat` 的单次 JSON 协议；这仍然不是 MCP。
 
 ## 2. 与内置 MCP 的共用关系
 
 两条入口共用同一份工具定义与同一套执行函数：
 
-- `src/modules/ai-tools/registry.js` 用 `AI_TOOL_SPEC_DEFINITIONS` + `TOOL_META` + `HANDLERS` 构造 `AI_TOOL_REGISTRY`，再由 `toOpenAiSpec` 派生 `AI_TOOL_SPECS`。
+- `src/modules/ai-tools/registry.ts` 用 `AI_TOOL_SPEC_DEFINITIONS` + `TOOL_META` + `HANDLERS` 构造 `AI_TOOL_REGISTRY`，再由 `toOpenAiSpec` 派生 `AI_TOOL_SPECS`。
 - 每条注册记录同时声明：OpenAI schema、MCP schema（`toMcpTool`）、处理器、中文名、调用描述、结果摘要、分类、风险、Scope、是否对 MCP 暴露、默认开关。
 - 内置 MCP（`src/modules/b5b/mcp/builtin-config.ts` 与 `profiles.ts`）使用 `AI_TOOL_REGISTRY`，用 `getEffectiveTools`、Profile、工具开关与依赖状态生成 `tools/list`。
 - MCP 网关（`src/modules/b5b/mcp/gateway/tools-call.ts`）的 `executeBuiltinCall` 在鉴权、Profile、工具开关、参数与限流校验通过后，调用同一个 `executeAiTool(name, args, createAiToolContext({ data }))`。
@@ -126,9 +126,9 @@ Subdeck 生成的 `sk-` 令牌用于访问 Subdeck 自身（MCP 端点 / 公开�
 
 ### 5.1 AI 助手不计入 AI 网关计费 / 预算
 
-- 助手使用「AI 助手 → AI 设置」中单独保存的上游配置（`src/modules/b5a/ai-chat/service.ts` 注入的 `readAiConfig`，请求构造在 `src/modules/ai-assistant/chat-client.js`），与「资源配置 → AI 模型」和 `/ai/<slug>` 网关是两套配置。
-- 助手调用不经过 AI 网关（`src/modules/ai-gateway/`），不会写入 `ai_usage_counters`（计费 / 预算计数由 `src/modules/ai-gateway/usage/counters-factory.js` 的 `recordAiUsage` 负责），也不受聚合 / 模型日 / 月预算拦截。
-- 助手只有任务级预算：`src/modules/ai-assistant/budgets.js` 的 `AI_TASK_BUDGETS`：
+- 助手使用「AI 助手 → AI 设置」中单独保存的上游配置（`src/modules/b5a/ai-chat/service.ts` 注入的 `readAiConfig`，请求构造在 `src/modules/ai-assistant/chat-client.ts`），与「资源配置 → AI 模型」和 `/ai/<slug>` 网关是两套配置。
+- 助手调用不经过 AI 网关（`src/modules/ai-gateway/`），不会写入 `ai_usage_counters`（计费 / 预算计数由 `src/modules/ai-gateway/usage/counters-factory.ts` 的 `recordAiUsage` 负责），也不受聚合 / 模型日 / 月预算拦截。
+- 助手只有任务级预算：`src/modules/ai-assistant/budgets.ts` 的 `AI_TASK_BUDGETS`：
   - `chat`：6 轮 / 12 次工具调用 / 170s；
   - `diagnose`：10 轮 / 20 次 / 240s；
   - `generate_source`：16 轮 / 30 次 / 300s（未确认代理超时前压到同步上限 180s）。
@@ -143,8 +143,8 @@ Subdeck 生成的 `sk-` 令牌用于访问 Subdeck 自身（MCP 端点 / 公开�
 ## 6. 安全边界
 
 1. **AI 助手拿不到 MCP Token。**
-   - 助手的工具集中没有 MCP Token 工具；`src/modules/ai-tools/` 与 `src/modules/ai-assistant/` 没有引用 `mcp-tokens.js`。
-   - MCP Token 管理 API（`/api/v1/mcp/tokens` 等，`src/http/fastify/routes/b5b-mcp-tokens-routes.js`）全部 `auth: true`，只接受管理员 session；Token 明文只在创建 / 轮换响应出现一次，列表只返回前缀。
+   - 助手的工具集中没有 MCP Token 工具；`src/modules/ai-tools/` 与 `src/modules/ai-assistant/` 没有引用 MCP Token 模块（`src/modules/b5b/mcp/token-service.ts` 等）。
+   - MCP Token 管理 API（`/api/v1/mcp/tokens` 等，`src/http/fastify/routes/b5b-mcp-tokens-routes.ts`）全部 `auth: true`，只接受管理员 session；Token 明文只在创建 / 轮换响应出现一次，列表只返回前缀。
    - 即使模型要求抓取管理 API，助手可用的 `fetch_url` / `fetch_raw` 走 `assertSafeUrl`，默认阻断本机 / 内网，且不带 `cd_session` Cookie 或 `Authorization`，无法完成 session 鉴权。
 2. **写操作只能生成提案。**
    - 4 个 `propose_*` 工具只把动作写入 `ctx.actions`；用户必须在网页确认后才走普通资源 API 落库。
@@ -182,20 +182,20 @@ Subdeck 生成的 `sk-` 令牌用于访问 Subdeck 自身（MCP 端点 / 公开�
 
 | 事实 | 代码位置 / 符号 |
 | --- | --- |
-| AI 工具定义与注册表 | `src/modules/ai-tools/registry.js`：`AI_TOOL_REGISTRY`、`AI_TOOL_SPECS`、`HANDLERS` |
-| AI 助手 function calling | `src/modules/ai-assistant/chat.js`：`AI_TOOL_SPECS`、`executeAiTool`、`requestAgentResponse`、`runAgentLoop`、`runLegacyAiChat` |
-| 工具执行器 | `src/modules/ai-tools/executor.js`：`executeAiTool`、`createAiToolContext` |
+| AI 工具定义与注册表 | `src/modules/ai-tools/registry.ts`：`AI_TOOL_REGISTRY`、`AI_TOOL_SPECS`、`HANDLERS` |
+| AI 助手 function calling | `src/modules/ai-assistant/chat.ts`：`AI_TOOL_SPECS`、`executeAiTool`、`requestAgentResponse`、`runAgentLoop`、`runLegacyAiChat` |
+| 工具执行器 | `src/modules/ai-tools/executor.ts`：`executeAiTool`、`createAiToolContext` |
 | 注册表 / MCP schema | `src/shared/tool-registry.ts`：`createToolRegistry`、`toOpenAiSpec`、`toMcpTool` |
 | 内置 MCP 工具过滤 | `src/modules/b5b/mcp/builtin-config.ts`/`profiles.ts`：`getEffectiveTools`、`profileAllows`、`isToolEnabled`、`toolDependencyStatus`、`builtinToolStats`、`getMcpToolConfigForClient` |
 | MCP 端点与调用 | `src/modules/b5b/mcp/gateway/**`：`parseMcpPath`、`handleMcpEndpoint`、`listBuiltinTools`、`executeBuiltinCall`（调用 `executeAiTool`） |
 | MCP Token | `src/modules/b5b/mcp/token-service.ts`：`generateToken`、`authenticateMcpRequest`、`normalizeMcpRateLimit`、`normalizeToolScope`、`MCP_TOKEN_RATE_*` |
 | MCP 巡检 / 工具 diff | `src/modules/b5b/mcp/check-service.ts`：`createCheckService`、`sanitizeCheckError`、`computeToolDiff` |
 | MCP 后台巡检 | `src/modules/b6a/tasks.ts`：`startMcpBackgroundRefresh`（首跑 30 秒、复用 5 分钟定时器）；`src/modules/b5b/mcp/check-service.ts`：`checkResource`、`checkMember` |
-| 工具试调用 | `src/modules/b5b/mcp/test-call-service.ts`：`handleTestCallMcpServer`；路由 `src/http/fastify/routes/b5b-mcp-servers-routes.js` |
-| AI 聊天路由与会话 | `src/http/fastify/routes/b5a-ai-chat-routes.js`、`src/modules/b5a/gateway/**`、`src/modules/auth/core/service.ts`（`SESSION_COOKIE = 'cd_session'`） |
-| AI 助手任务预算 | `src/modules/ai-assistant/budgets.js`：`AI_TASK_BUDGETS`、`getAiTaskBudget` |
-| 联网工具 SSRF | `src/modules/ai-tools/io.js`（`assertSafeUrl` 来自 `src/modules/tvbox/core/index.js`） |
-| AI 网关计费 | `src/modules/ai-gateway/usage/counters-factory.js`：`recordAiUsage`（MCP 网关与 AI 助手均未调用） |
+| 工具试调用 | `src/modules/b5b/mcp/test-call-service.ts`：`handleTestCallMcpServer`；路由 `src/http/fastify/routes/b5b-mcp-servers-routes.ts` |
+| AI 聊天路由与会话 | `src/http/fastify/routes/b5a-ai-chat-routes.ts`、`src/modules/b5a/gateway/**`、`src/modules/auth/core/service.ts`（`SESSION_COOKIE = 'cd_session'`） |
+| AI 助手任务预算 | `src/modules/ai-assistant/budgets.ts`：`AI_TASK_BUDGETS`、`getAiTaskBudget` |
+| 联网工具 SSRF | `src/modules/ai-tools/io.ts`（`assertSafeUrl` 来自 `src/modules/tvbox/core/index.ts`） |
+| AI 网关计费 | `src/modules/ai-gateway/usage/counters-factory.ts`：`recordAiUsage`（MCP 网关与 AI 助手均未调用） |
 
 ## 9. 文档口径变化（旧 → 新）
 

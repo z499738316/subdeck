@@ -1,8 +1,8 @@
 /*
  * B7 返工：MCP 上游重定向安全集成测试（06-decision-02「安全测试只改指不删除」）。
  *
- * 目标实现：src/modules/b5b/mcp/upstream/upstream-http.js#fetchUpstream / assertSafeTarget
- * 与 session-http.js 的 mcp-session-id 采纳口径。
+ * 目标实现：src/modules/b5b/mcp/upstream/upstream-http.ts#fetchUpstream / assertSafeTarget
+ * 与 session-http.ts 的 mcp-session-id 采纳口径。
  *
  * 只使用 127.0.0.1 随机端口真实 node:http 双服务（A=原上游，B=第三方源）与真实 fetch，
  * allowPrivate:true 仅用于回环集成；断言失败信息只输出头名/计数，不输出头值。

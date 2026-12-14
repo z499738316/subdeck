@@ -67,7 +67,7 @@ DATA_DIR=/tmp/subdeck-data npm run dev
 npm run dev:web
 ```
 
-3.0 的 `initDb` 拒绝仓库内 `data/`，本地运行必须用仓库外目录（上例 `/tmp/subdeck-data`）；容器内使用挂载的 `/data`。生产启动运行 `dist/server.js`（开发用 `npm run dev`，会先构建再运行 dist），运行镜像只包含构建产物（`dist/` + `public/`）、生产 `node_modules` 与运行期资产，不含源码；默认入口仍是 Fastify（源码 `server.ts` → `src/entry/fastify-entry.js`），无旧 HTTP 回退；2.10.2 数据需先经 `npm run db:migrate:2.10.2` 迁移到 3.0（未迁移库由入口 fail-fast）。
+3.0 的 `initDb` 拒绝仓库内 `data/`，本地运行必须用仓库外目录（上例 `/tmp/subdeck-data`）；容器内使用挂载的 `/data`。生产启动运行 `dist/server.js`（开发用 `npm run dev`，会先构建再运行 dist），运行镜像只包含构建产物（`dist/` + `public/`）、生产 `node_modules` 与运行期资产，不含源码；默认入口仍是 Fastify（源码 `server.ts` → `src/entry/fastify-entry.ts`），无旧 HTTP 回退；2.10.2 数据需先经 `npm run db:migrate:2.10.2` 迁移到 3.0（未迁移库由入口 fail-fast）。
 
 ### 环境变量（常用）
 
