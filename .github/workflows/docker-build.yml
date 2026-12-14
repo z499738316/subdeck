@@ -57,3 +57,38 @@ jobs:
             test -f /app/dist/scripts/db-migrate.js &&
             test -f /app/dist/src/platform/migrations/sql/001_baseline_3_0.sql &&
             test ! -e /app/node_modules/.bin/tsc'
+      - name: Smoke test runtime image (no registry push)
+        run: |
+          set +e
+          docker rm -f subdeck-ci-smoke >/dev/null 2>&1 || true
+          timeout 180 docker run --rm --name subdeck-ci-smoke \
+            -e VM_ENABLED=0 \
+            sub-deck:dev-test \
+            sh -c '
+              node --no-warnings dist/server.js &
+              pid=$!
+              trap "kill $pid 2>/dev/null || true" EXIT
+              for _ in $(seq 1 60); do
+                if node -e "fetch(\"http://127.0.0.1:8787/health\").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; then
+                  if node -e "fetch(\"http://127.0.0.1:8787/\").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; then
+                    exit 0
+                  fi
+                fi
+                sleep 1
+              done
+              echo "smoke timeout" >&2
+              exit 1
+            ' > /tmp/subdeck-smoke.log 2>&1
+          rc=$?
+          cat /tmp/subdeck-smoke.log
+          if [ "$rc" -ne 0 ]; then
+            {
+              echo '### Docker smoke failed'
+              echo '```'
+              cat /tmp/subdeck-smoke.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Docker smoke failed::$(tail -c 3000 /tmp/subdeck-smoke.log | base64 -w0)"
+          fi
+          docker rm -f subdeck-ci-smoke >/dev/null 2>&1 || true
+          exit "$rc"

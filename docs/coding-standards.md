@@ -310,7 +310,7 @@ async function handleCreateResource(request, reply) {
 - Bug 修复必须先补回归用例，再改代码。
 - 数据库测试使用临时目录/临时库；**禁止连接生产数据**。
 - 网络测试使用本地 mock server 或注入 fetch；不得依赖真实外网。
-- 测试必须可重复、可并行（`--test-concurrency=4`）；不得依赖执行顺序。
+- 测试必须可重复、可并行（默认 `--test-concurrency=4`；2 核 CI runner 可用 `SUB_DECK_TEST_CONCURRENCY=2` 显式降并发）；不得依赖执行顺序。
 - 并行子代理测试时共用父角色启动的**一个**服务实例（固定端口、临时 `DATA_DIR`），用唯一前缀隔离测试数据；worker 不得各自 `spawn dist/server.js`。
 - 关键纯函数（slug、计费表达式、协议转换）必须有表驱动测试。
 - 测试断言行为，不断言实现细节；避免过度 mock。
