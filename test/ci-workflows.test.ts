@@ -8,10 +8,21 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
-const WORKFLOWS = ['ci.yml', 'e2e.yml', 'codeql.yml', 'dependency-review.yml', 'docker-build.yml'];
+const CI_WORKFLOWS = [
+  'ci.yml',
+  'e2e.yml',
+  'codeql.yml',
+  'dependency-review.yml',
+  'docker-build.yml',
+];
+const RELEASE_WORKFLOWS = ['docker-publish.yml'];
+const WORKFLOWS = [...CI_WORKFLOWS, ...RELEASE_WORKFLOWS];
 const read = (relative: string) => fs.readFileSync(path.join(root, relative), 'utf8');
 const workflows = Object.fromEntries(
   WORKFLOWS.map((name) => [name, read(`.github/workflows/${name}`)]),
+);
+const ciWorkflows = Object.fromEntries(
+  CI_WORKFLOWS.map((name) => [name, read(`.github/workflows/${name}`)]),
 );
 const pkg = JSON.parse(read('package.json'));
 
@@ -45,7 +56,7 @@ test('每个 workflow 有顶层只读权限', () => {
   }
 });
 
-test('workflow 不含禁用写法', () => {
+test('CI workflow 不含禁用写法', () => {
   const forbidden = [
     'pull_request_target',
     'secrets.',
@@ -58,7 +69,7 @@ test('workflow 不含禁用写法', () => {
     'docker push',
     'docker/login-action',
   ];
-  for (const [name, text] of Object.entries(workflows))
+  for (const [name, text] of Object.entries(ciWorkflows))
     for (const needle of forbidden)
       assert.ok(!text.includes(needle), `${name} 含禁用写法：${needle}`);
 });
@@ -98,9 +109,29 @@ test('CI 覆盖静态检查/测试/门禁/审计命令', () => {
   ])
     assert.ok(ci.includes(command), `ci.yml 缺少命令：${command}`);
   assert.match(ci, /uses: actions\/upload-artifact@v4/);
+  // npm sbom 需要已安装依赖；审计 job 必须先 npm ci，否则干净 checkout 会 ESBOMPROBLEMS。
+  const auditJob = ci.slice(ci.indexOf('  audit:'), ci.indexOf('\n  audit:') + 5000);
+  assert.match(auditJob, /^ {6}- run: npm ci$/m);
   // 批次 10k：禁 JS 规则在静态检查 job 内显式执行（不依赖 gate:dev 复用）。
   const docsStatic = ci.slice(ci.indexOf('  docs-static:'), ci.indexOf('\n  backend-test:'));
   assert.match(docsStatic, /^ {6}- run: npm run check:no-new-js$/m);
+});
+
+test('发布 workflow 只允许受控 secret、tag/手动触发与多架构推送', () => {
+  const release = workflows['docker-publish.yml'];
+  assert.match(release, /^on:\s*\n\s+push:\s*\n\s+tags: \['v\*'\]\s*\n\s+workflow_dispatch:/m);
+  assert.match(release, /^permissions:\s*\n\s+contents: read\s*$/m);
+  assert.match(release, /docker\/login-action@[0-9a-f]{40}/);
+  assert.match(release, /push: true/);
+  assert.match(release, /platforms: linux\/amd64,linux\/arm64/);
+  assert.doesNotMatch(release, /pull_request/);
+  assert.doesNotMatch(release, /contents: write|packages: write|id-token: write/);
+  const secretRefs = [...new Set([...release.matchAll(/secrets\.([A-Z0-9_]+)/g)].map((m) => m[1]))];
+  assert.deepEqual(secretRefs.sort(), [
+    'AGENT_SIGNING_KEY',
+    'DOCKERHUB_TOKEN',
+    'DOCKERHUB_USERNAME',
+  ]);
 });
 
 test('e2e workflow 安装 Chromium 并跑并行 e2e', () => {

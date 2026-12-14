@@ -8,6 +8,7 @@
  *
  * 基线固定为批次 0 起点 4.17.0（79df9c73），不读取 GATE_BASE_REF/merge-base：
  * 即使门禁 base=HEAD（CI push 到 main），基线之后新增的 JS 仍会被识别。
+ * 公开仓库的全新历史不含 79df9c73，回退到公开快照根提交（见 PUBLIC_BASELINE）。
  * GATE_JS_BASELINE_REF 仅供测试夹具覆盖基线提交；流水线与 CI 不得设置。
  *
  * 判定 = 基线跟踪路径集合 + 当前文件系统扫描（含 .gitignore 隐藏文件、符号链接本身），
@@ -21,6 +22,10 @@ import { runGit, toPosix } from './lib/gate-common.ts';
 
 // 批次 0 基线（4.17.0 发布提交）：冻结期内不得上调/漂移；基线路径集合仅用于放行既有非业务 JS。
 export const MIGRATION_BASELINE = '79df9c73be8dc20ce8d52691cec3cbcac12665cd';
+// 公开仓库从 2026-12-14 起使用全新单提交历史，不包含私有 4.17.0 基线；
+// 公开克隆回退到公开快照根提交，仍按「根提交时已存在的 JS 放行、之后新增 JS 阻断」判定。
+// 私有历史同时含两条基线时优先 MIGRATION_BASELINE，行为不变。
+export const PUBLIC_BASELINE = 'f356d681b04ff20d6147a2d31571be9e0a2de906';
 // 测试夹具覆盖基线用；生产/CI 环境不设置。
 export const BASELINE_ENV = 'GATE_JS_BASELINE_REF';
 export const BLOCKED_EXTENSIONS = Object.freeze(['.js', '.jsx', '.mjs', '.cjs']);
@@ -131,10 +136,18 @@ export function resolveBaseline(
   env: NodeJS.ProcessEnv = process.env,
 ): { ok: true; ref: string; baseline: string } | { ok: false; ref: string; baseline?: string } {
   const envRef = String(env[BASELINE_ENV] || '').trim();
-  const ref = envRef || MIGRATION_BASELINE;
-  const verify = runGit(cwd, ['rev-parse', '--verify', `${ref}^{commit}`]);
-  if (!verify.ok) return { ok: false, ref };
-  return { ok: true, ref, baseline: verify.stdout.trim() };
+  // 显式覆盖只认一个 ref：用于测试夹具/特殊仓库；无效时 fail closed，不回退。
+  if (envRef) {
+    const verify = runGit(cwd, ['rev-parse', '--verify', `${envRef}^{commit}`]);
+    if (!verify.ok) return { ok: false, ref: envRef };
+    return { ok: true, ref: envRef, baseline: verify.stdout.trim() };
+  }
+  // 私有历史用 4.17.0 基线；公开全新历史没有该提交时回退到公开快照根提交。
+  for (const ref of [MIGRATION_BASELINE, PUBLIC_BASELINE]) {
+    const verify = runGit(cwd, ['rev-parse', '--verify', `${ref}^{commit}`]);
+    if (verify.ok) return { ok: true, ref, baseline: verify.stdout.trim() };
+  }
+  return { ok: false, ref: MIGRATION_BASELINE };
 }
 
 export function findNewBusinessJs({
@@ -156,7 +169,7 @@ export function findNewBusinessJs({
 export function main(argv: string[] = process.argv.slice(2)): number {
   if (argv.includes('--help') || argv.includes('-h')) {
     console.log(
-      `用法：node scripts/check-no-new-js.ts\n范围：${SCANNED_SCOPES.join('、')}；阻断扩展名：${BLOCKED_EXTENSIONS.join('、')}；固定基线：${MIGRATION_BASELINE.slice(0, 12)}`,
+      `用法：node scripts/check-no-new-js.ts\n范围：${SCANNED_SCOPES.join('、')}；阻断扩展名：${BLOCKED_EXTENSIONS.join('、')}；固定基线：${MIGRATION_BASELINE.slice(0, 12)}（私有）/ ${PUBLIC_BASELINE.slice(0, 12)}（公开）`,
     );
     return 0;
   }
@@ -164,7 +177,7 @@ export function main(argv: string[] = process.argv.slice(2)): number {
   const baseline = resolveBaseline(cwd);
   if (!baseline.ok) {
     console.error(
-      `[${RULE_NAME}] 无法解析冻结基线 ${MIGRATION_BASELINE.slice(0, 12)}（fail closed，exit 2）：需要完整 git 历史（fetch-depth: 0）`,
+      `[${RULE_NAME}] 无法解析冻结基线 ${MIGRATION_BASELINE.slice(0, 12)} / ${PUBLIC_BASELINE.slice(0, 12)}（fail closed，exit 2）：需要完整 git 历史（fetch-depth: 0）`,
     );
     return 2;
   }
