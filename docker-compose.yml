@@ -1,0 +1,80 @@
+name: sub-deck
+
+# 开发默认只运行本地镜像，不要求任何生产签名私钥：
+#   1. 先按文档用 Dockerfile 构建本地镜像（开发/测试构建用临时 key）：
+#        docker build --build-arg AGENT_TEST_BUILD=1 \
+#          --build-arg AGENT_TEST_PUBLIC_KEY_B64="$PUB" \
+#          --secret id=agent_signing_key,src="$KEY_DIR/agent.key" \
+#          -t sub-deck:latest .
+#   2. 再运行：docker compose up -d
+# 也可用 SUB_DECK_IMAGE 指定已发布的镜像。测试签名构建的采集器自动升级不可用，
+# 不用于生产发布；compose 不包含 build/secrets，无法直接构建镜像。
+services:
+  sub-deck:
+    image: ${SUB_DECK_IMAGE:-sub-deck:latest}
+    container_name: sub-deck
+    restart: unless-stopped
+    ports:
+      # 单入口：登录、工作台与订阅管理都在这个端口
+      - '${PORT:-8787}:${PORT:-8787}'
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      PORT: ${PORT:-8787}
+      # 可选：设置后每次启动都会把管理员密码同步为该值（可用于找回密码）
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # 转换核心在容器内以 127.0.0.1:3100 运行，不占用或暴露额外端口
+      SUBSTORE_EMBEDDED: 'true'
+      SUBSTORE_EMBED_PORT: '3100'
+      SUBSTORE_BUNDLE_PATH: /app/dist/substore/sub-store.bundle.cjs
+      SUBSTORE_DATA_DIR: /data/substore
+      # 内置 VictoriaMetrics：默认开启，只监听容器内 127.0.0.1:8428，不额外映射端口。
+      # 不需要时序库时设 VM_ENABLED=0 完全回到单进程行为。
+      VM_ENABLED: ${VM_ENABLED:-1}
+      VM_RETENTION_PERIOD: ${VM_RETENTION_PERIOD:-90d}
+      VM_MEMORY_LIMIT: ${VM_MEMORY_LIMIT:-256MB}
+      # 指标延迟可见窗口：默认 10s，允许 1s–300s（整数 + s/m/h）；非法值回退 10s。
+      VM_LATENCY_OFFSET: ${VM_LATENCY_OFFSET:-10s}
+      # Node 侧写入/查询地址：未设置时默认 loopback；显式空值（VM_URL=）禁用集成，
+      # 与 VM_ENABLED=0 等效的软关闭。注意用单横线 ${VM_URL-default}，
+      # 双横线 ${VM_URL:-default} 会把空值也替换成默认地址，导致空值无法禁用。
+      VM_URL: ${VM_URL-http://127.0.0.1:8428}
+      VM_QUEUE_MAX: ${VM_QUEUE_MAX:-2000}
+      # 反向代理使用不同子域名时，可设置共享登录 Cookie 的父域
+      COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
+      # 可选：Anthropic 上游 thinking 策略；off（默认）或 passthrough
+      AI_THINKING_MODE: ${AI_THINKING_MODE:-off}
+      # 可选：max_tokens 低于该阈值时给未显式提供 thinking 的 Anthropic 请求补 disabled；
+      # 设为 0 表示消息与 count_tokens 两条路径都从不注入。
+      # 留空则由代码取默认值 1024（单一事实来源，改默认值时不必同步这里）
+      AI_THINKING_MIN_MAX_TOKENS: ${AI_THINKING_MIN_MAX_TOKENS:-}
+      # 可选：可信反向代理（逗号分隔 IP、CIDR 或主机名）；默认不信任 X-Forwarded-For。
+      # 主机名（如 router.example.com）会定期解析，容器重建换 IP 后无需改配置。
+      TRUST_PROXY: ${TRUST_PROXY:-}
+      # 可选：反向代理专用 Unix socket。只有该 socket 上的连接才解析
+      # X-Forwarded-For；TCP 直连（包括 nginx 自身）一律记录 socket 对端地址。
+      PROXY_SOCKET: ${PROXY_SOCKET:-}
+      # 可选：反向代理共享密钥（与 PROXY_SOCKET 二选一）。nginx 需在请求头
+      # X-Subdeck-Proxy-Token 中携带同一密钥，匹配时才解析 X-Forwarded-For。
+      PROXY_SECRET: ${PROXY_SECRET:-}
+    volumes:
+      - ./data:/data
+      # 沿用现有 Sub-Store 数据目录，升级后订阅无需迁移
+      - ./substore-data:/data/substore
+      # 与 nginx 容器共享的 socket 目录；未使用 PROXY_SOCKET 时可删除
+      - ./proxy:/run/subdeck-proxy
+    # 容器日志轮转：避免长期运行或启动失败循环写满宿主磁盘。
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+    # 可选加固（按需取消注释）：入口以 root 做一次数据目录 chown，随后 su-exec node；
+    # 因此保留 CHOWN/SETUID/SETGID 能力并禁止提权，其余能力全部丢弃。
+    # security_opt:
+    #   - no-new-privileges:true
+    # cap_drop:
+    #   - ALL
+    # cap_add:
+    #   - CHOWN
+    #   - SETUID
+    #   - SETGID

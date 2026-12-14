@@ -1,0 +1,405 @@
+/*
+ * B5a 测试底座：临时 3.0 库 + secret.key + buildApp + 管理员会话 + 聚合/资源/密钥种子。
+ * 所有目录在 /tmp 下，close 时删除；不读写仓库 data/ 或生产 secret.key。
+ */
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { initDb } from '../../src/platform/db.js';
+import { encryptCiphertext, generateSecretKey } from '../../src/platform/crypto.js';
+import { buildApp } from '../../src/composition/fastify-app.js';
+import type { BuiltApp } from '../../src/composition/fastify-app.js';
+import type { PlatformDatabase } from '../../src/types/db.js';
+
+type InjectOptions = {
+  method: string;
+  url: string;
+  headers?: Record<string, string>;
+  payload?: unknown;
+  remoteAddress?: string;
+};
+
+type RawInjectOptions = {
+  method: string;
+  url: string;
+  headers?: Record<string, string | string[]>;
+  payload?: string;
+};
+
+type InjectCall = {
+  (options: InjectOptions): Promise<HttpResult>;
+  (options: RawInjectOptions): Promise<HttpResult>;
+};
+
+type HttpResult = {
+  statusCode: number;
+  payload: string;
+  body: string;
+  rawPayload: Buffer;
+  headers: Record<string, string>;
+  json(): ReturnType<typeof JSON.parse>;
+};
+
+type TestApp = Omit<BuiltApp, 'listen'> & {
+  inject: InjectCall;
+  listen(options: unknown): Promise<string>;
+};
+
+type SetupInjectOptions = {
+  method: string;
+  url: string;
+  headers?: Record<string, string>;
+  payload?: string;
+};
+
+type SetupApp = {
+  services?: unknown;
+  inject?: (options: SetupInjectOptions) => Promise<{ statusCode: number; payload: string }>;
+};
+
+type SeedAppEnv = {
+  app: TestApp;
+  db: PlatformDatabase;
+  dir: string;
+  key: Buffer | null;
+};
+
+type CreateB5aOptions = {
+  withSecretKey?: boolean;
+  withAdmin?: boolean;
+  seed?: ((env: SeedAppEnv) => unknown) | null;
+  fetchImpl?: typeof fetch;
+  [key: string]: unknown;
+};
+
+type B5aContext = {
+  app: TestApp;
+  db: PlatformDatabase;
+  dir: string;
+  key: Buffer | null;
+  cookie: string;
+  listen(): Promise<string>;
+};
+
+type CloseableB5a = {
+  app?: { close?: () => Promise<unknown> } | null;
+  db?: { close?: () => unknown } | null;
+  dir?: string | null;
+};
+
+type SeedAiResourceOptions = {
+  slug?: string;
+  name?: string;
+  model?: string;
+  mappings?: string[];
+  type?: string;
+  protocol?: string;
+  baseUrl?: string;
+  enabled?: boolean;
+  typeConfig?: Record<string, unknown>;
+  pricing?: unknown;
+  models?: unknown;
+  endpoints?: unknown;
+  [key: string]: unknown;
+};
+
+type SeedUpstreamKeyOptions = {
+  key?: string;
+  name?: string;
+  enabled?: boolean;
+  sort?: number;
+  cooldownUntil?: string | null;
+  [key: string]: unknown;
+};
+
+type SeedAiAggregateOptions = {
+  slug?: string;
+  name?: string;
+  targets?: unknown[];
+  mode?: string;
+  token?: string;
+  enabled?: boolean;
+  expiresAt?: string | null;
+  budget?: unknown;
+  [key: string]: unknown;
+};
+
+type AccessLogRow = {
+  id: number;
+  created_at: string;
+  kind: string;
+  target_type: string;
+  target_id: number | null;
+  target_name: string;
+  slug: string;
+  variant: string;
+  method: string;
+  path: string;
+  status: number;
+  bytes: number;
+  duration_ms: number;
+  ip: string;
+  user_agent: string;
+  model: string;
+  upstream_model: string;
+  input_tokens: number;
+  output_tokens: number;
+  is_stream: number;
+  first_byte_ms: number;
+  detail: string;
+  request_id: string;
+  [key: string]: unknown;
+};
+
+type AccessLogFilter = {
+  slug?: string;
+};
+
+type LoopbackFetch = {
+  fetchImpl: typeof fetch;
+  calls: string[];
+};
+
+export function makeTempDir(prefix = 'subdeck-b5a-'): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  fs.chmodSync(dir, 0o700);
+  return dir;
+}
+
+export function sessionCookie(response: {
+  statusCode?: number;
+  payload?: string;
+  headers?: Record<string, string | string[] | undefined> | null;
+}): string {
+  const raw = response.headers?.['set-cookie'];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return String(value || '').split(';')[0];
+}
+
+export async function setupAdmin(
+  app: SetupApp,
+  {
+    username = 'admin',
+    password = 'admin-pass-123',
+  }: { username?: string; password?: string } = {},
+): Promise<{ cookie: string; username: string; password: string }> {
+  const inject = app.inject?.bind(app);
+  if (!inject) throw new Error('setupAdmin 需要 app.inject');
+  const res = await inject({
+    method: 'POST',
+    url: '/api/v1/auth/setup',
+    headers: { 'content-type': 'application/json' },
+    payload: JSON.stringify({ username, password }),
+  });
+  if (res.statusCode !== 201) throw new Error(`setup 失败：${res.statusCode} ${res.payload}`);
+  return { cookie: sessionCookie(res), username, password };
+}
+
+export function seedAiResource(
+  db: PlatformDatabase,
+  {
+    slug,
+    name = 'AI 资源',
+    model = 'claude-test',
+    mappings = [model],
+    type = 'chat',
+    protocol = 'anthropic',
+    baseUrl = 'http://127.0.0.1:1',
+    enabled = true,
+    typeConfig = {},
+    pricing = null,
+    models = null,
+    endpoints = null,
+  }: SeedAiResourceOptions = {},
+): number {
+  const now = new Date().toISOString();
+  const modelsJson = JSON.stringify(
+    models || [
+      {
+        model,
+        mappings,
+        enabled: true,
+        weight: 10,
+        type,
+        typeConfig,
+        limits: {},
+        ...(pricing ? { pricing } : {}),
+      },
+    ],
+  );
+  const result = db
+    .prepare(
+      `INSERT INTO resources
+        (slug,name,kind,enabled,revision,created_at,updated_at,ai_protocol,ai_base_url,ai_model,
+         ai_models,ai_auth,ai_model_type,ai_endpoints,ai_type_config,ai_limits,ai_capabilities)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    )
+    .run(
+      slug || `ai-${Math.random().toString(36).slice(2, 10)}`,
+      name,
+      'ai_model',
+      enabled ? 1 : 0,
+      1,
+      now,
+      now,
+      protocol,
+      baseUrl,
+      model,
+      modelsJson,
+      'auto',
+      type,
+      JSON.stringify(endpoints || []),
+      JSON.stringify(typeConfig || {}),
+      '{}',
+      '[]',
+    );
+  return Number(result.lastInsertRowid);
+}
+
+export function seedUpstreamKey(
+  db: PlatformDatabase,
+  secretKey: Buffer,
+  resourceId: number | string,
+  {
+    key = 'sk-test',
+    name = 'k1',
+    enabled = true,
+    sort = 0,
+    cooldownUntil = null,
+  }: SeedUpstreamKeyOptions = {},
+): number {
+  const now = new Date().toISOString();
+  const result = db
+    .prepare(
+      `INSERT INTO ai_upstream_keys
+        (resource_id,name,key_cipher,key_prefix,enabled,weight,sort,created_at,cooldown_until)
+       VALUES (?,?,?,?,?,?,?,?,?)`,
+    )
+    .run(
+      Number(resourceId),
+      name,
+      encryptCiphertext(secretKey, key),
+      'sk-test',
+      enabled ? 1 : 0,
+      10,
+      sort,
+      now,
+      cooldownUntil,
+    );
+  return Number(result.lastInsertRowid);
+}
+
+export function seedAiAggregate(
+  db: PlatformDatabase,
+  {
+    slug,
+    name = 'AI 聚合',
+    targets = [],
+    mode = 'primary_backup',
+    token = 'tok-test',
+    enabled = true,
+    expiresAt = null,
+    budget = null,
+  }: SeedAiAggregateOptions = {},
+): number {
+  const now = new Date().toISOString();
+  const config = { mode, targets, ...(budget ? { budget } : {}) };
+  if (slug === undefined) throw new Error('seedAiAggregate 需要 slug');
+  const result = db
+    .prepare(
+      `INSERT INTO aggregates
+        (slug,name,kind,collection,config,access_token,enabled,hidden,revision,expires_at,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+    )
+    .run(
+      slug,
+      name,
+      'ai',
+      '',
+      JSON.stringify(config),
+      token,
+      enabled ? 1 : 0,
+      0,
+      1,
+      expiresAt,
+      now,
+      now,
+    );
+  return Number(result.lastInsertRowid);
+}
+
+export async function createB5aApp(options: CreateB5aOptions = {}): Promise<B5aContext> {
+  const {
+    withSecretKey = true,
+    withAdmin = false,
+    seed = null,
+    fetchImpl = globalThis.fetch,
+    ...appOptions
+  } = options;
+  const dir = makeTempDir();
+  let key = null;
+  if (withSecretKey) key = generateSecretKey(path.join(dir, 'secret.key'));
+  const { db } = initDb({ dataDir: dir });
+  // 边界：buildApp 的公开类型只声明结构 seam，运行期返回真实 Fastify 实例。
+  const app = (await buildApp({
+    db,
+    dataDir: dir,
+    fetchImpl,
+    ...appOptions,
+  })) as TestApp;
+  const env = { app, db, dir, key };
+  if (seed) await seed(env);
+  let cookie = '';
+  if (withAdmin) ({ cookie } = await setupAdmin(app));
+  return {
+    ...env,
+    cookie,
+    async listen(): Promise<string> {
+      const address = await app.listen({ port: 0, host: '127.0.0.1' });
+      return address.replace(/\/+$/, '');
+    },
+  };
+}
+
+export async function closeB5a(context: CloseableB5a): Promise<void> {
+  try {
+    await context?.app?.close?.();
+  } finally {
+    try {
+      context?.db?.close?.();
+    } finally {
+      if (context?.dir) fs.rmSync(context.dir, { recursive: true, force: true });
+    }
+  }
+}
+
+/** 只允许回环地址的 fetch 守卫：证明测试 0 真实外网。 */
+export function createLoopbackFetch(handler: typeof fetch = globalThis.fetch): LoopbackFetch {
+  const calls: string[] = [];
+  const fetchImpl = async (url: string | URL | Request, init?: RequestInit) => {
+    const parsed = new URL(String(url));
+    calls.push(parsed.href);
+    if (parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost') {
+      throw new Error(`测试禁止真实外网：${parsed.hostname}`);
+    }
+    return handler(url, init);
+  };
+  return { fetchImpl, calls };
+}
+
+export function json(response: { payload: string }): ReturnType<typeof JSON.parse> {
+  return JSON.parse(response.payload);
+}
+
+export function accessLogRows(
+  db: PlatformDatabase,
+  { slug = '' }: AccessLogFilter = {},
+): AccessLogRow[] {
+  if (slug) {
+    // 边界：node:sqlite 行形状为 Record<string, SQLOutputValue>；access_logs 列形状由 3.0 schema 固定。
+    return db
+      .prepare('SELECT * FROM access_logs WHERE slug = ? ORDER BY id ASC')
+      .all(slug) as AccessLogRow[];
+  }
+  return db.prepare('SELECT * FROM access_logs ORDER BY id ASC').all() as AccessLogRow[];
+}

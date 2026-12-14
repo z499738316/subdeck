@@ -1,0 +1,318 @@
+/*
+ * 通知单次投递域（S4-15 自 src/notifications.js 原样移出）。
+ * 最多 5 次重定向、逐跳 SSRF 校验、Webhook 跨源剥离鉴权/签名头、非 Webhook
+ * 跨源直接失败、单次尝试共享 deadline、响应体两道 64KB 上限均逐字保持；
+ * 为满足新函数 ≤60 行，把每跳 fetch 抽为 fetchHop、3xx 处理抽为 resolveRedirectHop、
+ * 终态响应解释抽为 interpretFinalResponse，控制流与返回值顺序不变。
+ * 301/302/303 仅对 Webhook 改为 GET 且丢弃 body（body 头与签名头同跳移除），
+ * 307/308 保持当前跳的方法与 body；非 Webhook 保持原有 POST + 原 body 口径。
+ */
+import { assertSafeUrl } from '../../tvbox/core/index.js';
+import { outboundFetch } from '../../../infra/outbound-http.js';
+import { timing } from './timing.js';
+import { ERROR_MESSAGES, classifyFetchError, classifySafeUrlError, errorReason } from './errors.js';
+import { buildChannelRequestWithDeps } from './request.js';
+import type { ChannelRequest, NotificationChannel, NotificationPayload } from './request.js';
+import { sendSmtpMail } from './smtp.js';
+
+type FetchImpl = (target: URL, init: RequestInit) => Promise<Response>;
+type Lookup = (hostname: string) => Promise<{ address: string; family: number }[]>;
+
+interface Deps {
+  clampText: (value: unknown, max?: number) => string;
+  fetchImpl?: FetchImpl;
+  lookup?: Lookup;
+}
+
+interface Args {
+  channel: NotificationChannel;
+  payload: NotificationPayload;
+}
+
+interface Result {
+  ok: boolean;
+  kind: string;
+  status: number;
+  message: string;
+}
+
+interface Hop {
+  headers: Record<string, string>;
+  method: string;
+  body: string | undefined;
+  allowPrivate: boolean;
+}
+
+interface FetchHopArgs {
+  target: URL;
+  method: string;
+  headers: Record<string, string>;
+  body?: string;
+  deadline: number;
+  fetchImpl?: FetchImpl;
+}
+
+type FetchOutcome =
+  { error: Result; response?: undefined } | { response: Response; error?: undefined };
+
+interface RedirectArgs {
+  channel: NotificationChannel;
+  request: ChannelRequest;
+  hop: Hop;
+  current: URL;
+  response: Response;
+  attempt: number;
+  deps: Deps;
+}
+
+type RedirectOutcome =
+  { error: Result; next?: undefined; hop?: undefined } | { error?: undefined; next: URL; hop: Hop };
+
+interface LimitedBody {
+  tooLarge: boolean;
+  text: string;
+}
+
+interface NextHop {
+  method: string;
+  body: string | undefined;
+  dropBody: boolean;
+}
+
+const REDIRECT_LIMIT = 5;
+const MAX_RESPONSE_BYTES = 64 * 1024;
+const WEBHOOK_GET_STATUSES = Object.freeze([301, 302, 303]);
+const REQUEST_BODY_HEADERS = Object.freeze([
+  'content-type',
+  'content-length',
+  'content-encoding',
+  'content-language',
+  'content-location',
+]);
+
+/** 大小写不敏感地删除请求头，返回新对象；被剥离的头随跳传递，后续不恢复。 */
+function withoutHeaders(
+  headers: Record<string, string>,
+  names: readonly string[],
+): Record<string, string> {
+  const drop = new Set(names.map((name) => String(name).toLowerCase()));
+  const result: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    if (!drop.has(key.toLowerCase())) result[key] = value;
+  }
+  return result;
+}
+
+/** Webhook 下一跳：301/302/303 改 GET 并丢 body；307/308 保持当前方法与 body。 */
+function nextWebhookHop(status: number, method: string, body: string | undefined): NextHop {
+  if (WEBHOOK_GET_STATUSES.includes(Number(status))) {
+    return { method: 'GET', body: undefined, dropBody: true };
+  }
+  return { method, body, dropBody: false };
+}
+
+async function readResponseLimited(response: Response): Promise<LimitedBody> {
+  const declared = Number(response.headers.get('content-length') || 0);
+  if (declared > MAX_RESPONSE_BYTES) {
+    if (response.body) await response.body.cancel().catch(() => {});
+    return { tooLarge: true, text: '' };
+  }
+  if (!response.body) return { tooLarge: false, text: '' };
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value?.byteLength || 0;
+      if (total > MAX_RESPONSE_BYTES) {
+        await reader.cancel().catch(() => {});
+        return { tooLarge: true, text: '' };
+      }
+      if (value?.byteLength) chunks.push(Buffer.from(value));
+    }
+  } finally {
+    if (typeof reader.releaseLock === 'function') reader.releaseLock();
+  }
+  return { tooLarge: false, text: Buffer.concat(chunks).toString('utf8') };
+}
+
+function interpretFinalResponse(status: number): Result {
+  if (status >= 200 && status < 300) return { ok: true, kind: '', status, message: '' };
+  const kind = status >= 500 ? 'http_5xx' : 'http_4xx';
+  return {
+    ok: false,
+    kind,
+    status,
+    message: errorReason(kind, { status }),
+  };
+}
+
+/** 单跳 fetch：共享本次投递的剩余 deadline，超时/网络异常归类后原样返回。 */
+async function fetchHop({
+  target,
+  method,
+  headers,
+  body,
+  deadline,
+  fetchImpl = outboundFetch,
+}: FetchHopArgs): Promise<FetchOutcome> {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) {
+    return { error: { ok: false, kind: 'timeout', status: 0, message: ERROR_MESSAGES.timeout } };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), remaining);
+  let response: Response;
+  try {
+    response = await fetchImpl(target, {
+      method,
+      redirect: 'manual',
+      headers,
+      body,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    clearTimeout(timer);
+    const kind = classifyFetchError(err);
+    return { error: { ok: false, kind, status: 0, message: errorReason(kind) } };
+  } finally {
+    clearTimeout(timer);
+  }
+  return { response };
+}
+
+/** 3xx 跳处理：取消响应体、复检 Location SSRF、跨源剥离/阻断；返回下一跳或错误。 */
+async function resolveRedirectHop({
+  channel,
+  request,
+  hop,
+  current,
+  response,
+  attempt,
+  deps,
+}: RedirectArgs): Promise<RedirectOutcome> {
+  if (response.body) await response.body.cancel().catch(() => {});
+  const location = response.headers.get('location');
+  if (!location || attempt >= REDIRECT_LIMIT) {
+    return {
+      error: {
+        ok: false,
+        kind: 'redirects',
+        status: response.status,
+        message: ERROR_MESSAGES.redirects,
+      },
+    };
+  }
+  const nextUrl = new URL(location, current).href;
+  // 每一跳按实际目标 URL 重新计算，且权限只收不放：官方域名即使从自建地址跳转过来
+  // 也强制禁止内网；官方地址出发的链路后续跳转同样不得放宽到内网（AC-19）。
+  const nextAllowPrivate = hop.allowPrivate && resolveAllowPrivate(channel);
+  let next: URL;
+  try {
+    next = await assertSafeUrl(nextUrl, { allowPrivate: nextAllowPrivate, lookup: deps.lookup });
+  } catch (err) {
+    const kind = classifySafeUrlError(err);
+    return { error: { ok: false, kind, status: 0, message: errorReason(kind) } };
+  }
+  let { headers, method, body } = hop;
+  if (next.origin !== current.origin) {
+    if (channel.type !== 'webhook') {
+      return {
+        error: {
+          ok: false,
+          kind: 'redirects',
+          status: response.status,
+          message: '跨源重定向已阻止',
+        },
+      };
+    }
+    // 鉴权头与签名头可能只对原站有效，跨源重定向一律丢弃（大小写不敏感），避免泄露。
+    headers = withoutHeaders(headers, [...request.authHeaders, ...request.signatureHeaders]);
+  }
+  if (channel.type === 'webhook') {
+    const rewrite = nextWebhookHop(response.status, method, body);
+    ({ method, body } = rewrite);
+    // 301/302/303 丢掉 body 时，body 相关头与签名头从这一跳起不再发送。
+    if (rewrite.dropBody) {
+      headers = withoutHeaders(headers, [...REQUEST_BODY_HEADERS, ...request.signatureHeaders]);
+    }
+  }
+  return { next, hop: { headers, method, body, allowPrivate: nextAllowPrivate } };
+}
+
+/** 单跳请求：把注入的 fetch/lookup 与共享 deadline 传给 fetchHop。 */
+function requestHop(deps: Deps, current: URL, hop: Hop, deadline: number): Promise<FetchOutcome> {
+  return fetchHop({ target: current, ...hop, deadline, fetchImpl: deps.fetchImpl });
+}
+
+/** Webhook 默认放行内网/本机；邮件（SMTP）不经过 HTTP 投递链。 */
+function resolveAllowPrivate(channel: NotificationChannel): boolean {
+  return channel.type === 'webhook';
+}
+
+/**
+ * 发送一次通知（S4-15 起实现移入本域）；公共入口由根门面保持。
+ * 最多 5 次重定向，逐跳做 SSRF 校验；Webhook 跨源重定向丢弃自定义鉴权头；
+ * 单次尝试 10s 超时；响应体最多读 64KB。
+ */
+export async function deliverOnceWithDeps(deps: Deps, { channel, payload }: Args): Promise<Result> {
+  if (channel.type === 'email') {
+    return sendSmtpMail({
+      config: channel.config || {},
+      title: payload.title,
+      message: payload.message,
+      deadline: Date.now() + timing.timeoutMs,
+    });
+  }
+  const request = buildChannelRequestWithDeps(deps, channel, payload);
+  if (!request.url) {
+    return { ok: false, kind: 'invalid_url', status: 0, message: ERROR_MESSAGES.invalid_url };
+  }
+  const allowPrivate = resolveAllowPrivate(channel);
+  const deadline = Date.now() + timing.timeoutMs;
+  let current: URL;
+  try {
+    current = await assertSafeUrl(request.url, { allowPrivate, lookup: deps.lookup });
+  } catch (err) {
+    const kind = classifySafeUrlError(err);
+    return { ok: false, kind, status: 0, message: errorReason(kind) };
+  }
+
+  let hop: Hop;
+  hop = { headers: { ...request.headers }, method: 'POST', body: request.body, allowPrivate };
+  for (let attempt = 0; attempt <= REDIRECT_LIMIT; attempt += 1) {
+    const fetched = await requestHop(deps, current, hop, deadline);
+    if (fetched.error) return fetched.error;
+    const response = fetched.response;
+
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const redirect = await resolveRedirectHop({
+        channel,
+        request,
+        hop,
+        current,
+        response,
+        attempt,
+        deps,
+      });
+      if (redirect.error) return redirect.error;
+      current = redirect.next;
+      hop = redirect.hop;
+      continue;
+    }
+
+    const limited = await readResponseLimited(response);
+    if (limited.tooLarge) {
+      return {
+        ok: false,
+        kind: 'too_large',
+        status: response.status,
+        message: ERROR_MESSAGES.too_large,
+      };
+    }
+    return interpretFinalResponse(response.status);
+  }
+  return { ok: false, kind: 'redirects', status: 0, message: ERROR_MESSAGES.redirects };
+}

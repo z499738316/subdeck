@@ -1,0 +1,427 @@
+/*
+ * 2.6.1 壳层 v4 + 表面材质：居中 body frame / body 内 sticky 玻璃菜单卡 / chrome / 导航 /
+ * 面板/井/统计 tile，以及列表卡片的材质与布局骨架；颜色/字号/间距全部来自 tokens.css。
+ * 2.6.6：右内容列包一层与菜单卡同语言的表面玻璃框（sd-shell-content-frame）。
+ * 无会话标签条；场景头/粒子/聚光/漂移/视差/控制台带全部移除。
+ */
+
+.sd-card {
+  min-height: var(--sd-card-min-h);
+  min-width: 0;
+  overflow: clip;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--sd-card-pad);
+  border-radius: var(--radius-md);
+  background: linear-gradient(180deg, var(--color-surface-raised) 0%, var(--color-surface) 120px);
+  box-shadow: var(--shadow-card);
+  transition:
+    transform var(--duration-base) var(--ease-out),
+    box-shadow var(--duration-base) var(--ease-out),
+    border-color var(--duration-base) var(--ease-out);
+}
+
+.sd-card > * {
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+@media (hover: hover) {
+  .sd-card:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-card-hover);
+  }
+}
+
+.sd-card-desc {
+  /* 固定 2 行 × 24px：0/1 行内容也占位，同行卡片状态行与操作栏对齐。 */
+  height: var(--sd-card-desc-h);
+  line-height: 24px;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.sd-card-meta {
+  height: var(--sd-card-meta-h);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.sd-card-facts {
+  display: grid;
+  /* 固定 3 等分：1–2 项时右侧留空轨道，保证同行卡数据格宽度一致。 */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  min-width: 0;
+  min-height: var(--sd-card-facts-h);
+}
+
+.sd-card-facts > div {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--sd-inner-radius);
+  border: 1px solid var(--sd-inner-border);
+  background: var(--sd-inner-bg);
+  padding: var(--space-2) var(--space-2-5);
+}
+
+/*
+ * 1200–约 1350 的三列卡内容盒 <260px：数据格 padding 收到 8×6，
+ * 保证「合并结果」等 4 字 label 不被截断；数值仍单行截断。
+ */
+@container (width < 260px) {
+  .sd-card-facts > div {
+    padding: var(--space-2) var(--space-1-5);
+  }
+}
+
+/* 健康格底 2px 进度条：数值始终可见，进度条只作辅助（aria-hidden）。 */
+.sd-card-fact-progress {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 2px;
+}
+
+.sd-card-actions {
+  margin-top: auto;
+  flex: 0 0 var(--sd-card-actions-h);
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-2);
+  border-top: 1px solid var(--color-border-soft);
+  padding-top: var(--space-2);
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.sd-card-actions-left,
+.sd-card-actions-right {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.sd-card-actions-left {
+  flex: 0 0 auto;
+}
+
+.sd-card-actions-right {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sd-card,
+  .sd-card:hover {
+    transform: none;
+    transition: none;
+  }
+}
+
+/* ---------- 壳层 v3（02-ui §15）：浮动玻璃菜单卡 / chrome / 导航 / 表面分级 ---------- */
+
+@layer components {
+  /*
+   * 画布：深蓝黑底 + 左上青蓝/右上蓝双径向光晕，静态、无动画；
+   * 直接在根节点做多层背景，避免额外 fixed 层和 z-index 竞争。
+   */
+  .sd-shell-backdrop {
+    background-color: var(--color-bg);
+    background-image:
+      radial-gradient(ellipse 900px 520px at 18% -8%, var(--sd-halo), transparent 70%),
+      radial-gradient(ellipse 1100px 640px at 92% 0%, var(--sd-glow), transparent 72%);
+    background-repeat: no-repeat;
+  }
+
+  /* ---------- 壳层 v4（2.6.1）：居中 body frame + body 内 sticky 菜单卡 ---------- */
+
+  /*
+   * 居中双栏体：菜单卡 + 内容列作为一个整体水平居中；宽度 = body-max，
+   * 视口更宽时左右留白均分。stretch 让内容短时也撑满视口高度。
+   * 2.6.3 固定壳：body 是 100dvh flex 列中的弹性行，必须允许收缩（min-height:0），
+   * 高度变化只由顶栏/页脚/安全区决定，不再随内容增长。
+   */
+  .sd-shell-body {
+    display: flex;
+    align-items: stretch;
+    gap: var(--layout-shell-gap);
+    flex: 1 1 auto;
+    min-height: 0;
+    width: 100%;
+    max-width: var(--layout-shell-body-max);
+    min-width: 0;
+    margin-inline: auto;
+    padding: var(--layout-shell-body-top) var(--layout-shell-inset) 0;
+    box-sizing: border-box;
+  }
+
+  /* 顶栏/页脚内部 frame：与 body 同一宽度、同一左/右 inset，保证品牌/操作/备案对齐。 */
+  .sd-shell-frame {
+    width: 100%;
+    max-width: var(--layout-shell-body-max);
+    margin-inline: auto;
+    padding-inline: max(var(--layout-shell-inset), var(--space-4));
+    box-sizing: border-box;
+  }
+
+  /*
+   * 2.6.6 内容列框：包住右内容列，与菜单卡同语言（1px 边 + 18 圆角 + 玻璃底 + 软阴影）。
+   * 2.6.3：框固定高度、不随内容增长；overflow:hidden 只裁剪 18px 圆角区，
+   * 滚动交给框内容盒内唯一的 .sd-shell-scroll（见下）。
+   * 1px 边框补偿：桌面 border 1 + padding 15 = 内容内缘 16；<900 margin 8 + border 1 +
+   * padding 7 = 16。max-w 类由 React 提供；这里不写 width:100% 之类的 definite 宽度，
+   * 避免 flex stretch 叠加横向 margin 后溢出（390 会横滚）。
+   */
+  .sd-shell-content-frame {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    margin-bottom: var(--layout-gutter);
+    padding: calc(var(--layout-gutter) - 1px);
+    padding-left: max(calc(var(--layout-gutter) - 1px), env(safe-area-inset-left, 0px));
+    padding-right: max(calc(var(--layout-gutter) - 1px), env(safe-area-inset-right, 0px));
+    border: 1px solid var(--sd-content-border);
+    border-radius: var(--sd-content-radius);
+    background: var(--sd-content-bg);
+    box-shadow: var(--sd-content-shadow);
+    backdrop-filter: blur(var(--sd-shell-blur));
+  }
+
+  /*
+   * 固定框内唯一纵向滚动容器（2.6.3）：填满框内容盒；左右各外扩/内缩 4px，
+   * 给 2px 焦点环 + 2px offset 留缓冲，正文左右缘仍从框内容内缘开始。
+   * scrollbar-gutter:stable 让短/长页与滚动条出现前后正文宽度一致（Chromium 槽 10px）；
+   * 滚动条由原生细样式渲染，位于框右侧内边距内，不覆盖正文。
+   */
+  .sd-shell-scroll {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+    scroll-padding-block-start: calc(var(--layout-appbar) + var(--space-2));
+    scroll-padding-block-end: var(--space-4);
+    margin-inline: calc(-1 * var(--space-1));
+    padding-inline: var(--space-1);
+  }
+
+  /* 子页 sticky 页头相对滚动容器吸顶：视口位置 = 框内容顶（1440 为 96）。 */
+  .sd-shell-scroll > .sd-page-enter {
+    min-height: 100%;
+  }
+
+  /* <900：框左右外留 8、内边距左右 7（+1px 边框 = 内容仍从 16 开始）；底边留 8 接静态页脚。 */
+  @media (width < 900px) {
+    .sd-shell-content-frame {
+      width: auto;
+      margin: 0 var(--space-2) var(--space-2);
+      padding-top: calc(var(--layout-gutter) - 1px);
+      padding-bottom: calc(var(--layout-gutter) - 1px);
+      padding-left: max(calc(var(--space-2) - 1px), env(safe-area-inset-left, 0px));
+      padding-right: max(calc(var(--space-2) - 1px), env(safe-area-inset-right, 0px));
+    }
+  }
+
+  /* 菜单卡：固定壳层行内卡（不再依赖 sticky），高度 = 视口 − 顶栏 − body-top − 页脚 − 16。 */
+  .sd-shell-card {
+    align-self: flex-start;
+    width: var(--layout-shell-width);
+    flex: 0 0 var(--layout-shell-width);
+    height: calc(
+      100dvh - var(--layout-appbar) - var(--layout-shell-body-top) - var(--layout-footer) -
+        env(safe-area-inset-bottom, 0px) - var(--space-4)
+    );
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border-radius: var(--radius-shell);
+    border: 1px solid var(--color-sidebar-border);
+    background: var(--color-sidebar-bg);
+    box-shadow: var(--sd-shell-shadow);
+    backdrop-filter: blur(var(--sd-shell-blur));
+    color: var(--color-sidebar-text);
+    z-index: var(--z-sidebar);
+  }
+
+  /* 玻璃 chrome：只给顶栏/页脚，内容卡不使用模糊。 */
+  .sd-chrome {
+    background: var(--sd-chrome-bg);
+    backdrop-filter: blur(var(--sd-chrome-blur));
+  }
+
+  /* 顶栏底部一条渐变淡出的分隔线（不是实底边框）。 */
+  .sd-chrome-topbar {
+    position: relative;
+  }
+
+  .sd-chrome-topbar::after {
+    content: '';
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    height: 1px;
+    pointer-events: none;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      var(--sd-chrome-border) 12%,
+      var(--sd-chrome-border) 88%,
+      transparent
+    );
+  }
+
+  /* 菜单项：44 高、10 圆角，只留名称；激活 = 渐变底 + 青条 + 图标 + 文字多通道。 */
+  .sd-nav-item {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    height: var(--layout-nav-item);
+    min-width: 0;
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    padding: 0 10px;
+    color: var(--color-sidebar-text);
+    transition:
+      background-color var(--duration-base) var(--ease-out),
+      border-color var(--duration-base) var(--ease-out),
+      color var(--duration-base) var(--ease-out);
+  }
+
+  .sd-nav-item[data-active='true'] {
+    border-color: var(--sd-nav-active-border);
+    background: var(--sd-nav-active-bg);
+    box-shadow:
+      inset 3px 0 0 var(--color-sidebar-accent),
+      var(--sd-nav-active-shadow);
+    color: var(--color-sidebar-active-text);
+  }
+
+  .sd-nav-icon {
+    display: grid;
+    flex: 0 0 auto;
+    place-items: center;
+    width: var(--layout-nav-icon);
+    height: var(--layout-nav-icon);
+    border-radius: var(--radius-xs);
+    border: 1px solid var(--sd-icon-border);
+    background: var(--sd-icon-bg);
+    color: var(--color-sidebar-text);
+    transition:
+      background-color var(--duration-base) var(--ease-out),
+      border-color var(--duration-base) var(--ease-out),
+      color var(--duration-base) var(--ease-out);
+  }
+
+  .sd-nav-item[data-active='true'] .sd-nav-icon {
+    border-color: var(--color-accent-border);
+    background: var(--color-accent-soft);
+    color: var(--color-sidebar-accent);
+  }
+
+  .sd-nav-item[data-active='true'] .sd-nav-count {
+    color: var(--color-sidebar-accent);
+  }
+
+  /* 壳面板 18：渐变 + 描边 + 深阴影（02-ui §15.6.1）。 */
+  .sd-panel {
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--sd-panel-border);
+    background: var(--sd-panel-bg);
+    box-shadow: var(--sd-panel-shadow);
+  }
+
+  .sd-panel-header {
+    background: var(--sd-panel-header-bg);
+  }
+
+  /* 内容卡 12：顶光渐变 + 细边 + shadow-card（02-ui §15.6.1）。 */
+  .sd-surface-card {
+    border-radius: var(--radius-md);
+    border: 1px solid var(--sd-border-soft);
+    background: linear-gradient(180deg, var(--color-surface-raised) 0%, var(--color-surface) 120px);
+    box-shadow: var(--shadow-card);
+  }
+
+  /* 内嵌井 10：无阴影、无模糊。 */
+  .sd-inner {
+    border-radius: var(--sd-inner-radius);
+    border: 1px solid var(--sd-inner-border);
+    background: var(--sd-inner-bg);
+  }
+
+  /* 统计 tile：内嵌井 + 顶部 2px tone 线；最小高统一（有无图标/hint 均等高），只兜底不裁剪。 */
+  .sd-stat-tile {
+    position: relative;
+    overflow: hidden;
+    min-height: var(--stat-tile-min-h);
+    border-radius: var(--sd-inner-radius);
+    border: 1px solid var(--sd-inner-border);
+    background: var(--sd-inner-bg);
+  }
+
+  .sd-stat-tile::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    height: 2px;
+    background: var(--pod-tone, var(--color-accent));
+    opacity: 0.8;
+  }
+}
+
+/* <900 按钮命中区 40：1 边框 + 7 内边距 + 40 = 48，操作槽高度不随断点变化。 */
+@media (width < 900px) {
+  .sd-card-actions {
+    padding-top: 7px;
+  }
+}
+
+@media (hover: hover) {
+  .sd-nav-item:hover:not([data-active='true']) {
+    background: var(--color-sidebar-hover);
+    border-color: var(--color-sidebar-border);
+    color: var(--color-sidebar-active-text);
+  }
+}
+
+/*
+ * 玻璃降级：不支持 backdrop-filter 时一律用实底 token，文字不得叠在内容上。
+ * 阴影保留，模糊与透明关闭。
+ */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .sd-shell-card {
+    background: var(--sd-shell-solid);
+    backdrop-filter: none;
+  }
+
+  .sd-shell-content-frame {
+    background: var(--sd-content-solid);
+    backdrop-filter: none;
+  }
+
+  .sd-chrome {
+    background: var(--sd-chrome-solid);
+    backdrop-filter: none;
+  }
+}

@@ -1,0 +1,128 @@
+# 公共 CI：静态检查、后端/前端单测、开发门禁与依赖审计。
+# 安全基线：顶层只读权限；不使用 secrets、不自托管、不发布/推送任何产物。
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: 'ci-${{ github.workflow }}-${{ github.ref }}'
+  cancel-in-progress: true
+
+jobs:
+  docs-static:
+    name: Docs and static checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.13.0'
+          cache: npm
+      - run: npm ci
+      - run: npm run docs:check
+      - run: npm run licenses:check
+      - run: npm run public:check
+      - run: npm run contract:check
+      - run: npm run check:size
+      # 冻结期规则：不依赖 gate:dev 复用，静态检查阶段显式执行。
+      - run: npm run check:no-new-js
+
+  backend-test:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.13.0'
+          cache: npm
+      - run: npm ci
+      # w4-version 校验 Vite 构建产物（public/index.html）；public/ 是 gitignored 构建产物，
+      # 新克隆必须先构建，否则该用例直接失败（不是跳过）。
+      - run: npm run build:web
+      - run: npm test
+
+  agent-test:
+    name: Collector tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.13.0'
+          cache: npm
+      - run: npm ci
+      # 下载固定 Go 工具链并运行 go mod verify + go test ./...
+      - run: npm run build:agent -- --test
+
+  web-test:
+    name: Web tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.13.0'
+          cache: npm
+      - run: npm ci
+      - run: npm run test:web
+
+  gate-dev:
+    name: Development gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.13.0'
+          cache: npm
+      - run: npm ci
+      # gate:dev 在 web/ 变更时执行 ui:check（Playwright）；托管 runner 默认没有浏览器。
+      - run: npx playwright install --with-deps chromium
+      - run: npm run gate:dev
+
+  audit:
+    name: Dependency audit and SBOM
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.13.0'
+          cache: npm
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npm sbom --omit=dev --sbom-format=cyclonedx > sbom.cdx.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom-cyclonedx
+          path: sbom.cdx.json
+          if-no-files-found: error

@@ -1,0 +1,35 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "allowJs": false,
+    "noEmit": false,
+    "outDir": "dist",
+    "rootDir": ".",
+    "declaration": false,
+    "sourceMap": true,
+    "inlineSources": false,
+    "noEmitOnError": true
+  },
+  "include": [
+    "server.ts",
+    "src/**/*.ts",
+    "types/**/*.d.ts",
+    "scripts/db-migrate.ts",
+    "scripts/db-backup.ts",
+    "scripts/db-restore.ts",
+    "scripts/backup-decrypt.ts",
+    "scripts/migrate-2.10.2-to-3.0.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "dist",
+    "test",
+    "web",
+    "e2e",
+    "tools",
+    "public",
+    ".testdata",
+    "data",
+    "coverage"
+  ]
+}

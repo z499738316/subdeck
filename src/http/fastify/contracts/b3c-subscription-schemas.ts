@@ -1,0 +1,265 @@
+/* 订阅体检视图契约（纯常量）。 */
+import {
+  arr,
+  bool,
+  int,
+  nullable,
+  num,
+  obj,
+  str,
+  CHECK_RUN_VIEW_REF,
+  PAGINATION_REF,
+} from './b3c-view-common.js';
+const SUBSCRIPTION_LATEST = {
+  type: ['object', 'null'],
+  additionalProperties: false,
+  required: [
+    'id',
+    'name',
+    'displayName',
+    'trigger',
+    'status',
+    'statusLabel',
+    'httpStatus',
+    'ttfbMs',
+    'errorKind',
+    'errorLabel',
+    'errorCode',
+    'host',
+    'contentType',
+    'upload',
+    'download',
+    'total',
+    'expire',
+    'userinfoPresent',
+    'noFlow',
+    'configSignature',
+    'checkedAt',
+  ],
+  properties: {
+    id: int({ minimum: 0 }),
+    name: str(),
+    displayName: str(),
+    trigger: str(),
+    status: str(),
+    statusLabel: str(),
+    httpStatus: int({ minimum: 0 }),
+    ttfbMs: int({ minimum: 0 }),
+    errorKind: str(),
+    errorLabel: str(),
+    errorCode: str(),
+    host: str(),
+    contentType: str(),
+    upload: nullable(int({ minimum: 0 })),
+    download: nullable(int({ minimum: 0 })),
+    total: nullable(int({ minimum: 0 })),
+    expire: nullable(int({ minimum: 0 })),
+    userinfoPresent: bool(),
+    noFlow: bool(),
+    configSignature: str(),
+    checkedAt: str(),
+  },
+};
+
+const SUBSCRIPTION_ATTENTION = obj(
+  {
+    flowHit: bool(),
+    expireHit: bool(),
+    any: bool(),
+    reasons: arr(str()),
+  },
+  ['flowHit', 'expireHit', 'any', 'reasons'],
+);
+
+export const SUBSCRIPTION_CHECK_ITEM = obj(
+  {
+    subscriptionId: str(),
+    name: str(),
+    displayName: str(),
+    remark: str(),
+    source: str({ enum: ['local', 'remote'] }),
+    host: str(),
+    enabled: bool(),
+    multiAddress: bool(),
+    noFlow: bool(),
+    engineReady: bool(),
+    running: bool(),
+    status: str({ enum: ['ok', 'failed', 'unknown', 'local'] }),
+    statusLabel: str(),
+    checkState: str({
+      enum: ['checked', 'local', 'running', 'never', 'config_changed', 'failed', 'unknown'],
+    }),
+    latest: SUBSCRIPTION_LATEST,
+    lastSuccessAt: str(),
+    configChanged: bool(),
+    currentSignature: str(),
+    ttfb: obj(
+      {
+        recent: nullable(int({ minimum: 0 })),
+        median: nullable(int({ minimum: 0 })),
+        sampleCount: int({ minimum: 0 }),
+        sampleLimit: int({ minimum: 0 }),
+        medianAt: str(),
+      },
+      ['recent', 'median', 'sampleCount', 'sampleLimit', 'medianAt'],
+    ),
+    traffic: obj(
+      {
+        noFlow: bool(),
+        present: bool(),
+        upload: nullable(int({ minimum: 0 })),
+        download: nullable(int({ minimum: 0 })),
+        used: nullable(int({ minimum: 0 })),
+        total: nullable(int({ minimum: 0 })),
+        percent: nullable(num({ minimum: 0 })),
+        stale: bool(),
+        sourceAt: str(),
+      },
+      ['noFlow', 'present', 'upload', 'download', 'used', 'total', 'percent', 'stale', 'sourceAt'],
+    ),
+    expire: obj(
+      {
+        value: nullable(int({ minimum: 0 })),
+        known: bool(),
+        expired: bool(),
+        daysLeft: nullable(int({ minimum: 0 })),
+        noExpiry: bool(),
+        stale: bool(),
+        sourceAt: str(),
+      },
+      ['value', 'known', 'expired', 'daysLeft', 'stale', 'sourceAt'],
+    ),
+    attention: SUBSCRIPTION_ATTENTION,
+  },
+  [
+    'subscriptionId',
+    'name',
+    'displayName',
+    'remark',
+    'source',
+    'host',
+    'enabled',
+    'multiAddress',
+    'noFlow',
+    'engineReady',
+    'running',
+    'status',
+    'statusLabel',
+    'checkState',
+    'latest',
+    'lastSuccessAt',
+    'configChanged',
+    'currentSignature',
+    'ttfb',
+    'traffic',
+    'expire',
+    'attention',
+  ],
+);
+
+const SUBSCRIPTION_SUMMARY = obj({
+  total: int({ minimum: 0 }),
+  ok: int({ minimum: 0 }),
+  failed: int({ minimum: 0 }),
+  unknown: int({ minimum: 0 }),
+  local: int({ minimum: 0 }),
+  attention: int({ minimum: 0 }),
+  flowWarn: int({ minimum: 0 }),
+  expireWarn: int({ minimum: 0 }),
+  never: int({ minimum: 0 }),
+  configChanged: int({ minimum: 0 }),
+  running: int({ minimum: 0 }),
+});
+
+const SUBSCRIPTION_SETTINGS = obj(
+  {
+    autoEnabled: bool(),
+    intervalHours: int({ minimum: 1 }),
+    flowThreshold: int({ minimum: 1 }),
+    expireDays: int({ minimum: 1 }),
+  },
+  ['autoEnabled', 'intervalHours', 'flowThreshold', 'expireDays'],
+);
+
+export const SUBSCRIPTION_OVERVIEW_QUERY = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    status: str({ enum: ['all', 'ok', 'failed', 'unknown', 'local'] }),
+    q: str({ maxLength: 100 }),
+    page: int({ minimum: 1, maximum: 1_000_000 }),
+    pageSize: int({ minimum: 1, maximum: 200 }),
+  },
+};
+
+export const SUBSCRIPTION_OVERVIEW_RESPONSE = obj(
+  {
+    data: arr(SUBSCRIPTION_CHECK_ITEM),
+    pagination: PAGINATION_REF,
+    meta: obj(
+      {
+        engineReady: bool(),
+        summary: SUBSCRIPTION_SUMMARY,
+        lastCheckedAt: str(),
+        settings: SUBSCRIPTION_SETTINGS,
+        auto: obj(
+          {
+            enabled: bool(),
+            intervalHours: int({ minimum: 1 }),
+            lastRunAt: str(),
+            nextRunAt: str(),
+            dueInSeconds: nullable(int({ minimum: 0 })),
+          },
+          ['enabled', 'intervalHours', 'lastRunAt', 'nextRunAt', 'dueInSeconds'],
+        ),
+        activeRun: { anyOf: [CHECK_RUN_VIEW_REF, { type: 'null' }] },
+        generatedAt: str(),
+      },
+      ['engineReady', 'summary', 'lastCheckedAt', 'settings', 'auto', 'activeRun', 'generatedAt'],
+    ),
+  },
+  ['data', 'pagination', 'meta'],
+);
+
+export const SUBSCRIPTION_ID_PARAMS = obj({ id: str({ maxLength: 64 }) }, ['id']);
+
+export const SUBSCRIPTION_DETAIL_RESPONSE = obj(
+  {
+    data: obj(
+      {
+        engineReady: bool(),
+        item: SUBSCRIPTION_CHECK_ITEM,
+        history: arr(
+          obj({
+            id: int({ minimum: 0 }),
+            name: str(),
+            displayName: str(),
+            trigger: str(),
+            status: str(),
+            statusLabel: str(),
+            httpStatus: int({ minimum: 0 }),
+            ttfbMs: int({ minimum: 0 }),
+            errorKind: str(),
+            errorLabel: str(),
+            errorCode: str(),
+            host: str(),
+            contentType: str(),
+            upload: nullable(int({ minimum: 0 })),
+            download: nullable(int({ minimum: 0 })),
+            total: nullable(int({ minimum: 0 })),
+            expire: nullable(int({ minimum: 0 })),
+            userinfoPresent: bool(),
+            noFlow: bool(),
+            configSignature: str(),
+            checkedAt: str(),
+            configChanged: bool(),
+          }),
+        ),
+        settings: SUBSCRIPTION_SETTINGS,
+        hint: str(),
+      },
+      ['engineReady', 'item', 'history', 'settings', 'hint'],
+    ),
+  },
+  ['data'],
+);

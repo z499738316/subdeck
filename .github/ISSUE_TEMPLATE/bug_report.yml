@@ -1,0 +1,63 @@
+name: Bug 报告
+description: 报告可复现的问题（安全漏洞请走私密渠道，不要用公开 issue）
+title: '[Bug] '
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。提交前请先搜索已有 issue。
+        安全漏洞请按 SECURITY.md 的私密渠道报告，不要在本 issue 中公开利用细节或真实生产信息。
+  - type: input
+    id: version
+    attributes:
+      label: Subdeck 版本
+      description: 设置页或关于页显示的版本号
+      placeholder: 3.0.0
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: 部署方式
+      options:
+        - Docker 镜像
+        - Docker Compose
+        - 源码（node server.js）
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+      description: 最小、稳定的步骤；涉及的数据请先脱敏
+      placeholder: |
+        1. 打开 ...
+        2. 点击 ...
+        3. 观察到 ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志与截图（可选）
+      description: 粘贴前请脱敏：不要贴 token、密钥、secret.key、生产 URL、数据库转储或真实用户数据。
+      render: shell
+  - type: input
+    id: environment
+    attributes:
+      label: 运行环境（可选）
+      placeholder: Debian 13 / Node.js 26.13 / 反向代理 / 浏览器版本

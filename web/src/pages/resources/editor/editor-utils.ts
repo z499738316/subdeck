@@ -1,0 +1,67 @@
+import type { CodeLanguage } from '@/components/common/code-editor';
+import type { ResourceView } from '@/lib/contracts/generated';
+
+const MAX_IMPORT_BYTES = 4 * 1024 * 1024;
+
+export function languageForResource(resource: ResourceView): CodeLanguage {
+  if (resource.kind === 'opml') return 'xml';
+  if (resource.kind === 'tvbox_json' || resource.kind === 'legado_book_source') return 'json';
+  if (resource.kind === 'rules') return resource.format === 'yaml' ? 'yaml' : 'text';
+  return 'text';
+}
+
+export function isOpmlResource(resource: ResourceView): boolean {
+  return resource.kind === 'opml';
+}
+
+/** 下载文件名内的格式后缀；不再从公开路径取文件名。 */
+function extensionForResource(resource: ResourceView): string {
+  if (resource.kind === 'opml') return 'xml';
+  if (
+    resource.kind === 'tvbox_json' ||
+    resource.kind === 'legado_book_source' ||
+    resource.kind === 'ai_model'
+  ) {
+    return 'json';
+  }
+  if (resource.kind === 'rules' && resource.format === 'yaml') return 'yaml';
+  return 'txt';
+}
+
+export function filenameForResource(resource: ResourceView): string {
+  return `${resource.slug || resource.name || 'resource'}.${extensionForResource(resource)}`;
+}
+
+export function extensionForRuleFormat(format: string): string {
+  if (format === 'mihomo-yaml') return 'yaml';
+  if (format === 'sing-box') return 'sing-box.json';
+  if (format === 'adguard') return 'adguard.txt';
+  return 'list';
+}
+
+export function downloadText(filename: string, content: string, type = 'text/plain'): boolean {
+  if (typeof document === 'undefined') return false;
+  const blob = new Blob([content], { type: `${type};charset=utf-8` });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.rel = 'noopener';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return true;
+}
+
+export async function readTextFile(file: File): Promise<string> {
+  if (file.size > MAX_IMPORT_BYTES) {
+    throw new Error('文件超过 4 MB，请先在本地精简后再导入');
+  }
+  return file.text();
+}
+
+export function errorMessageOf(error: unknown): string {
+  if (error instanceof Error && error.message) return error.message;
+  return '操作失败，请稍后重试';
+}

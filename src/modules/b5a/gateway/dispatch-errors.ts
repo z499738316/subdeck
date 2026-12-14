@@ -1,0 +1,44 @@
+/* `/ai` 错误响应封装：预算头、429 Retry-After 与脱敏详情。 */
+import { HttpError } from '../../../infra/errors.js';
+import { AI_CORS_HEADERS, AiUpstreamError, sanitizeUpstreamError } from '../../ai-gateway/core.js';
+
+/** 网关错误发送 seam（dispatch 的 buildGatewayContext 注入，运行期签名不变）。 */
+export type SendGatewayError = (
+  status: number,
+  message: unknown,
+  headers?: Record<string, string>,
+  errorExtra?: unknown,
+) => void;
+
+/** HttpError.extra 的局部视图：只在 instanceof 守卫后读取既有预算头/错误码。 */
+interface HttpErrorExtra {
+  headers?: Record<string, string>;
+  error?: unknown;
+}
+
+export function createSendFailure(nonChatInbound: boolean, sendGatewayError: SendGatewayError) {
+  return (err: unknown, fallbackMessage = '网关内部错误') => {
+    if (err instanceof AiUpstreamError || err instanceof HttpError) {
+      const budgetHeaders: Record<string, string> =
+        (err?.extra as HttpErrorExtra | undefined)?.headers || {};
+      const errorExtra = (err?.extra as HttpErrorExtra | undefined)?.error || null;
+      const detail =
+        nonChatInbound && err instanceof AiUpstreamError && err.detail
+          ? sanitizeUpstreamError(String(err.detail), [], [], 2048)
+          : '';
+      const message = detail ? `${err.message}：${detail}` : err.message;
+      const retryHeader: Record<string, string> =
+        err instanceof AiUpstreamError && err.status === 429 && err.retryAfter
+          ? { 'Retry-After': err.retryAfter }
+          : {};
+      sendGatewayError(
+        err.status,
+        message,
+        { ...AI_CORS_HEADERS, ...retryHeader, ...budgetHeaders },
+        errorExtra,
+      );
+      return;
+    }
+    sendGatewayError(500, fallbackMessage, AI_CORS_HEADERS);
+  };
+}

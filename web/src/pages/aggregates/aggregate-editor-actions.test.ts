@@ -1,0 +1,179 @@
+import { QueryClient } from '@tanstack/react-query';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AggregateListResponse } from '@/lib/contracts/generated';
+import type { Aggregate, JsonObject } from '@/pages/aggregates/aggregate-types';
+import { ApiError } from '@/lib/errors';
+import { queryKeys } from '@/lib/query-keys';
+import { createAggregateForm } from './aggregate-model';
+import { deleteAggregateEditor, saveAggregateEditor } from './aggregate-editor-actions';
+import { toast } from '@/lib/toast';
+
+const mocks = vi.hoisted(() => ({
+  updateAggregate: vi.fn(),
+  createAggregate: vi.fn(),
+  deleteAggregate: vi.fn(),
+}));
+
+vi.mock('@/lib/api', () => ({ api: mocks }));
+vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+const queryClient = new QueryClient();
+
+function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
+  return {
+    id: 41,
+    slug: 'rules-demo',
+    name: '规则聚合',
+    kind: 'rules',
+    collection: 'default',
+    config: {},
+    ruleIds: [1],
+    rulePolicies: {},
+    options: {},
+    enabled: true,
+    hidden: false,
+    revision: 3,
+    createdAt: '2026-11-01T00:00:00.000Z',
+    updatedAt: '2026-11-10T00:00:00.000Z',
+    subscriptions: [],
+    publicPath: '/rules/rules-demo',
+    hasAccessToken: false,
+    stats: {},
+    ...overrides,
+  };
+}
+
+type SaveArgs = Parameters<typeof saveAggregateEditor>[0];
+
+function saveOptions(
+  form: SaveArgs['form'],
+  existing: Aggregate,
+  overrides: Partial<SaveArgs> = {},
+): SaveArgs {
+  return {
+    form,
+    existing,
+    queryClient,
+    navigate: vi.fn(),
+    onOpenChange: vi.fn(),
+    setSaving: vi.fn(),
+    setErrors: vi.fn(),
+    setDirty: vi.fn(),
+    setConflictOpen: vi.fn(),
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  mocks.updateAggregate.mockReset();
+  mocks.createAggregate.mockReset();
+  mocks.deleteAggregate.mockReset();
+});
+
+describe('saveAggregateEditor 契约与 If-Match', () => {
+  it('更新带 revision；读取 data.aggregate 与 data.warnings', async () => {
+    const existing = aggregate();
+    const form = createAggregateForm(existing);
+    form.tokenEnabled = false;
+    form.tokenKind = 'clear';
+    mocks.updateAggregate.mockResolvedValue({
+      data: { aggregate: { ...existing, revision: 4 }, warnings: ['已更新'] },
+    });
+    const options = saveOptions(form, existing);
+
+    await saveAggregateEditor(options);
+
+    expect(mocks.updateAggregate).toHaveBeenCalledTimes(1);
+    expect(mocks.updateAggregate.mock.calls[0][0]).toBe(existing.id);
+    const payload = mocks.updateAggregate.mock.calls[0][1] as JsonObject;
+    expect(payload).not.toHaveProperty('accessToken');
+    expect(payload).not.toHaveProperty('revision');
+    expect(payload).not.toHaveProperty('force');
+    expect(mocks.updateAggregate.mock.calls[0][2]).toBe(3);
+    expect(options.onOpenChange).toHaveBeenCalledWith(false);
+    expect(options.setDirty).toHaveBeenCalledWith(false);
+  });
+
+  it('冲突重试使用列表缓存的最新 revision，body 仍不含 force', async () => {
+    const existing = aggregate();
+    const form = createAggregateForm(existing);
+    queryClient.setQueryData<AggregateListResponse>(queryKeys.aggregates, {
+      data: [{ ...existing, revision: 9 }],
+      pagination: { page: 1, pageSize: 200, total: 1, totalPages: 1, hasMore: false },
+      meta: { formats: [] },
+    } as AggregateListResponse);
+    mocks.updateAggregate.mockResolvedValue({
+      data: { aggregate: { ...existing, revision: 10 }, warnings: [] },
+    });
+    const options = saveOptions(form, existing, { conflictRetry: true });
+
+    await saveAggregateEditor(options);
+
+    const payload = mocks.updateAggregate.mock.calls[0][1] as JsonObject;
+    expect(payload).not.toHaveProperty('force');
+    expect(payload).not.toHaveProperty('revision');
+    expect(mocks.updateAggregate.mock.calls[0][2]).toBe(9);
+  });
+
+  it('412 视为冲突，不写入普通错误', async () => {
+    const existing = aggregate();
+    const form = createAggregateForm(existing);
+    mocks.updateAggregate.mockRejectedValue(
+      new ApiError({ message: '版本已变化', status: 412, code: 'precondition_failed' }),
+    );
+    const options = saveOptions(form, existing);
+
+    await saveAggregateEditor(options);
+
+    expect(options.setConflictOpen).toHaveBeenCalledWith(true);
+    expect(options.setErrors).toHaveBeenLastCalledWith([]);
+    expect(options.onOpenChange).not.toHaveBeenCalled();
+  });
+});
+
+describe('saveAggregateEditor 字段与删除', () => {
+  it('客户端校验失败时展示错误、toast 首条且不发请求', async () => {
+    const existing = aggregate();
+    const form = createAggregateForm(existing);
+    form.name = '';
+    const options = saveOptions(form, existing);
+
+    await saveAggregateEditor(options);
+
+    expect(options.setErrors).toHaveBeenCalledWith(['名称不能为空']);
+    expect(toast.error).toHaveBeenCalledWith('名称不能为空');
+    expect(mocks.updateAggregate).not.toHaveBeenCalled();
+  });
+
+  it('字段错误按 fieldErrors[].message 展示', async () => {
+    const existing = aggregate();
+    const form = createAggregateForm(existing);
+    mocks.updateAggregate.mockRejectedValue(
+      new ApiError({
+        message: '请求参数校验未通过',
+        status: 422,
+        code: 'validation_failed',
+        fieldErrors: [{ path: 'body.name', message: '名称不能为空' }],
+      }),
+    );
+    const options = saveOptions(form, existing);
+
+    await saveAggregateEditor(options);
+
+    expect(options.setErrors).toHaveBeenCalledWith(['名称不能为空']);
+  });
+
+  it('删除带 revision', async () => {
+    const existing = aggregate();
+    const options = {
+      existing,
+      queryClient,
+      onOpenChange: vi.fn(),
+      setDeleting: vi.fn(),
+      setDeleteOpen: vi.fn(),
+      setDirty: vi.fn(),
+    };
+    await deleteAggregateEditor(options);
+    expect(mocks.deleteAggregate).toHaveBeenCalledWith(existing.id, 3);
+  });
+});

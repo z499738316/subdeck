@@ -1,0 +1,34 @@
+node_modules/
+data/
+/dist/
+*.tsbuildinfo
+.tmp-*
+tmp/
+.shots/
+.env
+*.log
+.claude/pipeline/
+.quality/logs/
+.quality/visual/
+.DS_Store
+substore-data/
+substore/sub-store.bundle.cjs
+substore/sub-store.bundle.js
+.deploy-tmp/
+.testdata/
+.testdata/**/*.key
+.testdata.tmp-*
+.testdata.old-*
+/public/
+/web/dist/
+/test-results/
+/playwright-report/
+coverage/
+sbom.cdx.json
+
+# 历史归档备份：仅本地保留，禁止误提交（docs/README.md 已登记）
+docs/archive/*.bak-*
+.cache/
+
+# Go 测试/构建产物
+/a.out

@@ -1,0 +1,350 @@
+---
+status: current
+owner: dev
+updated: 2026-12-06
+canonical_for: ["en-deployment"]
+supersedes: []
+---
+
+# Deployment
+
+This document covers Docker, Compose, reverse proxying, backup, the 2.10.2 to 3.0 upgrade, rollback, multi-architecture builds, collector signing and image metadata. The Chinese documents [`docs/usage.md`](../usage.md) and [`docs/migrations/3.0-upgrade.md`](../migrations/3.0-upgrade.md) remain the source of truth; this page mirrors their deployment-related facts in English.
+
+## 1. Runtime shape
+
+- One Node.js 26.13+ container serves the admin UI, the `/api/v1` API, public aggregates, the AI gateway, MCP endpoints and monitoring endpoints.
+- The default entry point is Fastify (`server.ts` to `src/entry/fastify-entry.ts`); there is no legacy HTTP fallback. Admin APIs are available under `/api/v1`; the 4.0 `/deck/api/v1` prefix was removed in 4.1.
+- Data is SQLite plus `secret.key` under `DATA_DIR`; the container uses `/data`.
+- The image embeds the Sub-Store conversion core and VictoriaMetrics. Both run on loopback only; the only exposed port is `8787`.
+- `GET /health` returns `{"status":"ok","version":"<version>"}` and is used by the container health check.
+
+## 2. Docker run
+
+```bash
+docker run -d --name subdeck \
+  -p 8787:8787 \
+  -v "$PWD/data:/data" \
+  -v "$PWD/substore-data:/data/substore" \
+  subdeck:latest
+```
+
+- `subdeck` is the image name; add your registry prefix when publishing.
+- The admin UI is served from the site root; open `http://<server>:8787/`.
+- There is no default password. On first start the database is initialized and a setup page asks you to create the administrator account and password.
+- `data/secret.key` is created on first initialization. It encrypts saved AI keys, notification channels, MCP configuration, host tokens, service-monitor targets and status-page tokens. `data/` and `substore-data/` must be backed up together; losing `secret.key` makes existing ciphertext unrecoverable.
+- Optional environment variables:
+
+```bash
+docker run -d --name subdeck \
+  -p 8787:8787 \
+  -e ADMIN_PASSWORD='<strong-password>' \
+  -e VM_ENABLED=0 \
+  -v "$PWD/data:/data" \
+  -v "$PWD/substore-data:/data/substore" \
+  subdeck:latest
+```
+
+`ADMIN_PASSWORD` synchronizes the administrator password on every start and is visible through `docker inspect`; remove it after setup or password recovery. `VM_ENABLED=0` disables the embedded VictoriaMetrics integration and returns to single-process behavior.
+
+- The image is built for the Node.js runtime only; it does not need npm dependencies installed on the host.
+- Files under `/data` include `subdeck.db`, `secret.key`, `substore/`, `victoriametrics/`, `mcp-work/` and `mcp-home/`.
+
+## 3. Docker Compose
+
+The repository Compose file does not build images. Build the local image first, then start the stack:
+
+```bash
+KEY_DIR=$(mktemp -d)
+openssl genpkey -algorithm ed25519 -out "$KEY_DIR/agent.key"
+chmod 600 "$KEY_DIR/agent.key"
+PUB=$(openssl pkey -in "$KEY_DIR/agent.key" -pubout -outform DER | tail -c 32 | base64 -w0)
+docker build \
+  --build-arg AGENT_TEST_BUILD=1 \
+  --build-arg AGENT_TEST_PUBLIC_KEY_B64="$PUB" \
+  --build-arg VERSION="$(node -p "require('./package.json').version")" \
+  --build-arg REVISION="$(git rev-parse --short HEAD)" \
+  --secret id=agent_signing_key,src="$KEY_DIR/agent.key" \
+  -t sub-deck:latest .
+rm -rf "$KEY_DIR"
+docker compose up -d
+```
+
+- The temporary Ed25519 key is a development/test key. Collectors built with it cannot auto-upgrade; this build path must not be used for a production release. See section 8.
+- To use an already published image instead, set `SUB_DECK_IMAGE`:
+
+```bash
+SUB_DECK_IMAGE=subdeck:latest docker compose up -d
+```
+
+- Compose maps `./data` to `/data` and `./substore-data` to `/data/substore`, and mounts `./proxy` for the optional Unix socket. `docker compose down` keeps the host data directories.
+- Stop and start:
+
+```bash
+docker compose down
+docker compose up -d
+```
+
+- Logs: `docker compose logs -f sub-deck`.
+
+## 4. Reverse proxy and HTTPS
+
+Run Subdeck behind a TLS-terminating reverse proxy. The application itself listens on plain HTTP and assumes it is mounted at the site root; sub-path reverse proxying is not supported.
+
+Nginx example:
+
+```nginx
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name router.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/router.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/router.example.com/privkey.pem;
+
+    # Normal imports are limited to 8 MiB; AI gateway requests to 32 MiB.
+    # Keep the proxy limit slightly higher so the application can return its JSON error.
+    client_max_body_size 34m;
+
+    location / {
+        proxy_pass http://127.0.0.1:8787;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+
+        # AI gateway SSE: disable buffering and allow long reads.
+        proxy_buffering off;
+        proxy_read_timeout 300s;
+    }
+}
+```
+
+- Set `TRUST_PROXY=127.0.0.1,::1` when nginx runs on the same host, or the actual proxy IP/CIDR/hostname. Without it, `X-Forwarded-For` is ignored and login/audit/access logs record the proxy address for every client.
+- `TRUST_PROXY` supports IPs, CIDRs and hostnames. Hostnames are resolved at startup and refreshed about every 30 seconds; a failed resolution means the hostname is not trusted.
+- For a multi-level proxy chain, list every proxy hop that should be skipped when resolving the client IP. Prefer resolvable hostnames over fixed addresses.
+- Docker on a host with nginx usually sees the Docker bridge gateway rather than `127.0.0.1`; set `TRUST_PROXY` to the actual proxy address or let nginx and the container share the host network.
+- Do not expose port `8787` directly to the public internet. Only the reverse proxy should reach it.
+- Set `X-Forwarded-Proto: https` in the proxy; the session cookie then receives the `Secure` attribute and HSTS is emitted for trusted HTTPS requests.
+- `COOKIE_DOMAIN=.example.com` can share the login cookie between subdomains; both sites must use the same protocol.
+
+### Unix socket for the proxy
+
+When nginx and Subdeck share a directory, use a Unix socket instead of a trusted IP:
+
+```yaml
+services:
+  sub-deck:
+    environment:
+      PROXY_SOCKET: /run/subdeck-proxy/subdeck.sock
+    volumes:
+      - ./proxy:/run/subdeck-proxy
+```
+
+```nginx
+location / {
+    proxy_pass http://unix:/run/subdeck-proxy/subdeck.sock:;
+}
+```
+
+Only connections on this socket trust `X-Forwarded-For`. The entrypoint prepares the socket directory for the `node` user and the application creates the socket with mode `0666`. Do not mount the shared directory as `0700`.
+
+### Shared proxy secret
+
+If nginx and Subdeck cannot share a directory, set `PROXY_SECRET` on both sides and have nginx send the same value in `X-Subdeck-Proxy-Token`:
+
+```nginx
+proxy_set_header X-Subdeck-Proxy-Token "<shared-secret>";
+```
+
+The secret is never written to logs or forwarded to AI upstreams. Rotate it on both sides together.
+
+## 5. Backup and restore
+
+All persistent state is under `DATA_DIR`:
+
+| Path | Content |
+| --- | --- |
+| `subdeck.db` | Resources, aggregates, versions, settings, password hash, encrypted keys/configuration, checks, monitoring, MCP, AI usage and notification records. |
+| `secret.key` | AES-256-GCM key for saved ciphertext. Must be backed up with the database. |
+| `substore/` | Embedded subscription engine data (mapped to `substore-data/` on the host in the Compose example). |
+| `victoriametrics/` | Embedded VictoriaMetrics data. Ignored by older images but must be included in a full backup. |
+
+Cold backup is the safest option because VictoriaMetrics files copied from a running container may be inconsistent:
+
+```bash
+docker compose stop
+STAMP=$(date +%F-%H%M%S)
+mkdir -p backups
+cp -a data "backups/subdeck-$STAMP"
+cp -a substore-data "backups/substore-$STAMP"
+docker compose start
+```
+
+- The backup list must include `subdeck.db`, `secret.key` and `victoriametrics/`.
+- Restore by putting the backed-up contents back into `./data` and `./substore-data` and starting the container.
+- Backups contain the password hash and the encryption key. Store them with restrictive permissions.
+- `npm run db:backup -- --data-dir <DATA_DIR> --out <BACKUP_DIR>` creates a `VACUUM INTO` snapshot with `manifest.json` and `SHA256SUMS`; `npm run db:restore -- --backup <BACKUP_DIR> --data-dir <DATA_DIR> --force` restores it and keeps a pre-restore backup.
+
+### Automated local backups and WebDAV replicas (4.8.0)
+
+Settings → Service and integrations → Automated backup and off-site replica can create a single-file snapshot every day (off by default, default 03:00 server local time; set `TZ` on the container). Each run writes `subdeck-backup-<UTC timestamp>-<random>.tar.gz` into `DATA_DIR/backups` (or a configured absolute directory; directory 0700, package 0600). The package contains only `subdeck.db` (consistent `VACUUM INTO` snapshot), `secret.key`, `manifest.json` and `SHA256SUMS`; `substore/`, `victoriametrics/`, `mcp-work/`, `mcp-home/` and collector assets are **not** included, so the cold backup above is still required for a full restore. Local retention is 1–30 (default 7): the new package is published before the oldest matching files are removed, and only regular files matching the feature prefix/extension are ever deleted. Manual "Back up now" shares the same retention set, is limited to 3 runs per 10 minutes, and returns 409 while another run is in progress.
+
+Encryption is off by default. When enabled, the passphrase is read only from the `BACKUP_PASSPHRASE` environment variable (12–128 characters): it is never stored in the database, settings, package, logs, audit, notifications or the UI. Packages are a single `.tar.gz.enc` (AES-256-GCM with scrypt, fresh salt and nonce per package). A missing or weak passphrase fails the run closed; it never falls back to an unencrypted package. Losing the passphrase means the encrypted packages cannot be recovered. Unencrypted packages contain `secret.key` and the admin password hash — treat them as credentials.
+
+The optional off-site replica supports WebDAV over HTTPS with Basic Auth only (no S3 in this release). The URL must point to an existing directory; loopback, private, link-local, CGNAT and cloud metadata addresses and `.local/.internal/.lan` hostnames are rejected, DNS is re-resolved and pinned for every request, and redirects are revalidated per hop without cross-origin following. Credentials are encrypted with `secret.key` and the API only reports whether they are configured. There is no connectivity test button: save the configuration and use "Back up now" to verify. Disabling the replica or changing the URL does not migrate or delete files in the old directory. `backup_succeeded` / `backup_failed` notification events are available but not subscribed by default.
+
+The admin UI does not offer restore, decryption or package download. Restore path: stop the service, retrieve the package, decrypt and verify it offline, then run `db-restore.js`:
+
+```bash
+# Read the passphrase from the environment or a hidden terminal prompt; do not pass it as an argument
+read -r -s BACKUP_PASSPHRASE; export BACKUP_PASSPHRASE
+node dist/scripts/backup-decrypt.js <package.tar.gz.enc> <new-empty-directory>
+node dist/scripts/db-restore.js --backup <new-empty-directory> --data-dir <DATA_DIR>
+```
+
+The CLI writes the decrypted stream to a `0600` temporary file with a `.partial` suffix inside the new `0700` output directory, and publishes the four final files only after GCM authentication, package structure, `SHA256SUMS`, database integrity and DB/key pairing have all passed. Wrong passphrase, tampering, missing entries or a non-empty output directory fails and removes the temporary plaintext together with the directory created for this run. It never accepts a command-line passphrase. `SIGINT`, `SIGTERM` and `SIGHUP` also remove the temporary file before exiting. If the process is killed with `SIGKILL` or the host loses power after decryption has started, a `.partial` plaintext archive can remain in the output directory (file `0600`, directory `0700`); delete that directory or any `.subdeck-restore-*` entry before retrying. The next run cleans a directory that contains only such temporary entries and reuses it. Unencrypted packages can be verified with `SHA256SUMS` and restored directly. Packages encrypted with an older passphrase still need that old passphrase. Rolling back to 4.7.0 only requires the previous image: this release has no new database migrations, automated backups stop, and existing local/remote files are kept.
+
+## 6. Upgrade from 2.10.2 to 3.0
+
+3.0 does not read a 2.10.2 database in place. The default entry point fails fast with `DATABASE_NOT_EMPTY_UNMIGRATED` until the data is migrated.
+
+1. Stop the 2.10.2 service and confirm there are no writers. Remove or checkpoint stale `-wal`/`-shm`/`-journal` files if present.
+2. Cold-back up the database and `secret.key`:
+
+```bash
+node dist/scripts/db-backup.js --data-dir <OLD_DATA_DIR> --out <BACKUP_DIR>
+```
+
+3. Use a copy for the migration; keep the original untouched:
+
+```bash
+npm run db:migrate:2.10.2 -- \
+  --source-db <COPY_DIR>/subdeck.db \
+  --key-file <COPY_DIR>/secret.key \
+  --data-dir <NEW_DATA_DIR> \
+  --report <REPORT_FILE>
+```
+
+4. The migrator does not write the target `secret.key`. Place the original 32-byte key in `<NEW_DATA_DIR>/secret.key` with mode `0600`.
+5. Start the current release (3.0+ baseline) with `DATA_DIR=<NEW_DATA_DIR>` and run `GET /health`. Check the public links, MCP tokens, AI upstreams and monitoring targets before switching traffic.
+6. Keep the old 2.10.2 data directory and the backup until the new instance has been stable.
+
+Verification and exit codes:
+
+- `npm run db:migrate -- apply --data-dir <NEW_DATA_DIR>` initializes or applies the 3.0 baseline for a fresh data directory.
+- Migration success returns `0`; a repeated run from the same source returns `already_migrated`.
+- Check `PRAGMA integrity_check` is `ok`, `PRAGMA foreign_key_check` is empty, and the source database SHA-256 is unchanged after migration.
+- The report records copied table counts and field hashes but never prints secret values.
+- Sessions are process-memory only and are not migrated; users must log in again after the switch.
+
+## 7. Rollback
+
+- 3.0 does not support an in-place downgrade. Rollback means restoring the 2.10.2 database and `secret.key` and running the 2.10.2 image again.
+- **Stop the container/service before restoring.** Never restore into a live data directory.
+- If a 3.0 data directory already exists, restore the whole backup:
+
+```bash
+# Host-side restore (data directory outside the repository)
+node dist/scripts/db-restore.js --backup <BACKUP_DIR> --data-dir <DATA_DIR> --force
+
+# Inside the default Compose layout (/data) run as the node user and allow the data root
+docker exec -u node <container> node /app/scripts/db-restore.js \
+  --backup <BACKUP_DIR> --data-dir /data --force --allow-data-root
+```
+
+`--allow-data-root` only lifts the `/data` and repository `data/` restriction; system directories and the filesystem root remain rejected. `--force` first creates a `backups/pre-restore-*` copy, clears stale `-wal`/`-shm`/`-journal` files, then atomically replaces the database and key. Without `--force`, restoring into a non-empty directory exits with code `2` and changes nothing.
+
+- Image rollback alone is not sufficient after a successful 3.0 migration: restore the matching database and key as a pair.
+- If migration fails, the target is not published and the source remains unchanged; continue using 2.10.2.
+
+## 8. Multi-architecture builds
+
+This repository currently validates the `linux/amd64` build only and does not push multi-architecture images. The collector stage must run on `linux/amd64` because it downloads a fixed `linux-amd64` Go toolchain and cross-compiles `linux-arm64`.
+
+The current `Dockerfile` does not force `--platform` on the agent stage, so a multi-architecture build additionally requires changing that stage to `FROM --platform=$BUILDPLATFORM node:26.13.0-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS agent` (or an equivalent amd64 build host) before running buildx. The Dockerfile leaves the stage unchanged and validates amd64 only. Other stages follow the target platform. VictoriaMetrics is copied from its official multi-architecture image, and the Node.js base image supports both architectures. Node.js/Alpine and VictoriaMetrics base images are pinned by digest in the `Dockerfile`.
+
+The commands below reuse `KEY_DIR`, `PUB` and the temporary `agent.key` generated in section 9. Generate them first if you start from this section.
+
+Single-architecture verification build:
+
+```bash
+docker buildx build --platform linux/amd64 \
+  --build-arg AGENT_TEST_BUILD=1 \
+  --build-arg AGENT_TEST_PUBLIC_KEY_B64="$PUB" \
+  --secret id=agent_signing_key,src="$KEY_DIR/agent.key" \
+  --load -t sub-deck:dev .
+```
+
+Multi-architecture build pattern (requires a registry output; not performed by default):
+
+```bash
+docker buildx build --platform linux/amd64,linux/arm64 \
+  --build-arg AGENT_TEST_BUILD=1 \
+  --build-arg AGENT_TEST_PUBLIC_KEY_B64="$PUB" \
+  --secret id=agent_signing_key,src="$KEY_DIR/agent.key" \
+  --output type=image,push=true \
+  -t subdeck:<version> .
+```
+
+## 9. Collector signing paths
+
+The image build always requires the BuildKit secret `agent_signing_key`; an unsigned collector build fails.
+
+### Development/test build
+
+```bash
+KEY_DIR=$(mktemp -d)
+openssl genpkey -algorithm ed25519 -out "$KEY_DIR/agent.key"
+chmod 600 "$KEY_DIR/agent.key"
+PUB=$(openssl pkey -in "$KEY_DIR/agent.key" -pubout -outform DER | tail -c 32 | base64 -w0)
+docker build \
+  --build-arg AGENT_TEST_BUILD=1 \
+  --build-arg AGENT_TEST_PUBLIC_KEY_B64="$PUB" \
+  --secret id=agent_signing_key,src="$KEY_DIR/agent.key" \
+  -t sub-deck:dev .
+rm -rf "$KEY_DIR"
+```
+
+- The temporary key is generated outside the repository and passed only as a BuildKit secret.
+- Collectors built with `AGENT_TEST_BUILD=1` embed the test public key. Automatic upgrade is unavailable for them; this build is not for production release.
+
+### Official release build
+
+- Use a repository-external Ed25519 private key with mode `0600`, owned by the release operator.
+- Mount it read-only as the BuildKit secret `agent_signing_key` (`--secret id=agent_signing_key,src=<key-file>`). Do not copy it into the image, do not pass it through `ARG`/`ENV`, and never commit it.
+- The signing key must match the production public key embedded in `agent/upgrade_trust.go`; the build asserts this.
+- Official builds are performed only by maintainers, with `VERSION` and `REVISION` build arguments.
+- This repository does not sign or push a production image without an explicit maintainer release.
+
+## 10. Non-root execution
+
+- The image entrypoint starts as root only to validate `DATA_DIR` (absolute, under `/data` by default, no `/`, `.` or `..` segments), create it, fix ownership of the resolved path and prepare the optional `PROXY_SOCKET` under `/run/subdeck-proxy`. The allowed roots can be narrowed or replaced with `SUB_DECK_DATA_ROOTS` / `SUB_DECK_PROXY_SOCKET_DIRS` (colon-separated absolute paths).
+- It then runs the application as the unprivileged `node` user through `su-exec`.
+- PID 1 is the `subdeck-vm-start` supervisor; with `VM_ENABLED=0` it directly executes Node.
+- The application creates the proxy socket with mode `0666` so nginx workers running as another user can connect.
+
+## 11. OCI labels
+
+The image sets the following OCI labels:
+
+| Label | Value |
+| --- | --- |
+| `org.opencontainers.image.title` | `Sub-Deck` |
+| `org.opencontainers.image.description` | `Self-hosted subscription aggregation and AI gateway console` |
+| `org.opencontainers.image.source` | `https://github.com/z499738316/subdeck` |
+| `org.opencontainers.image.licenses` | `AGPL-3.0-only` |
+| `org.opencontainers.image.version` | `VERSION` build argument |
+| `org.opencontainers.image.revision` | `REVISION` build argument |
+
+## 12. Troubleshooting
+
+| Symptom | Action |
+| --- | --- |
+| Container exits with `DATABASE_NOT_EMPTY_UNMIGRATED` | The data directory contains an unmigrated 2.10.2 database; migrate it or point `DATA_DIR` at a fresh directory. |
+| `SECRET_KEY_MISSING` / `SECRET_KEY_INVALID` / `SECRET_KEY_MISMATCH` | Restore the matching `secret.key` from the same backup. Do not generate a new key over existing ciphertext. |
+| Setup page is still shown | The administrator has not been created yet; complete setup before exposing the instance. |
+| Login/audit logs show the proxy address | Set `TRUST_PROXY` (or use `PROXY_SOCKET`/`PROXY_SECRET`) and confirm the proxy sends `X-Forwarded-For`. |
+| Subscription engine is not ready | The embedded Sub-Store bundle is missing or failed to start. Rules, TVBox, imports, AI assistant and AI gateway still work; check `docker logs sub-deck`. |
+| `8428` should not be reachable from the host | VictoriaMetrics listens only on container loopback; do not add a port mapping for it. |

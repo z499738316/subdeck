@@ -1,0 +1,75 @@
+# 仅验证镜像可构建：不登录任何 registry、不推送、不引用仓库密钥。
+# 正式发布镜像名称：subdeck（本工作流只做本地构建）。
+# 测试签名私钥在 job 内用 openssl 临时生成（600，仓库外），只经 BuildKit secret 传入。
+name: Docker build (no push)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: 'docker-${{ github.workflow }}-${{ github.ref }}'
+  cancel-in-progress: true
+
+jobs:
+  # push: false — build only; no registry login, no image publish.
+  build:
+    name: Build test image
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.13.0'
+          cache: npm
+      - name: Build image with temporary test key
+        run: |
+          KEY_DIR="$(mktemp -d)"
+          trap 'rm -rf "$KEY_DIR"' EXIT
+          chmod 700 "$KEY_DIR"
+          openssl genpkey -algorithm ed25519 -out "$KEY_DIR/agent.key"
+          chmod 600 "$KEY_DIR/agent.key"
+          openssl pkey -in "$KEY_DIR/agent.key" -pubout -outform DER -out "$KEY_DIR/agent.pub.der"
+          PUB="$(tail -c 32 "$KEY_DIR/agent.pub.der" | base64 -w 0)"
+          DOCKER_BUILDKIT=1 docker build \
+            --build-arg VERSION="$(node -p "require('./package.json').version")" \
+            --build-arg REVISION="${{ github.sha }}" \
+            --build-arg AGENT_TEST_BUILD=1 \
+            --build-arg AGENT_TEST_PUBLIC_KEY_B64="$PUB" \
+            --secret id=agent_signing_key,src="$KEY_DIR/agent.key" \
+            -t sub-deck:dev-test .
+      - name: Verify licenses in image
+        run: docker run --rm --entrypoint ls sub-deck:dev-test /app/licenses
+      - name: Verify dist-only runtime layout
+        run: |
+          docker run --rm --entrypoint sh sub-deck:dev-test -c '
+            test ! -e /app/src &&
+            test ! -e /app/server.js &&
+            test -d /app/dist/src &&
+            test -d /app/dist/public &&
+            test -f /app/dist/scripts/db-migrate.js &&
+            test -f /app/dist/src/platform/migrations/sql/001_baseline_3_0.sql &&
+            test ! -e /app/node_modules/.bin/tsc'
+      - name: Smoke test runtime image (no registry push)
+        run: |
+          set -euo pipefail
+          DATA_DIR="$(mktemp -d)"
+          trap 'docker rm -f subdeck-ci-smoke >/dev/null 2>&1 || true; rm -rf "$DATA_DIR"' EXIT
+          docker run -d --name subdeck-ci-smoke \
+            -e VM_ENABLED=0 -v "$DATA_DIR":/data -p 127.0.0.1:18788:8787 sub-deck:dev-test
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:18788/health; then
+              curl -fsS -o /dev/null http://127.0.0.1:18788/
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs subdeck-ci-smoke
+          exit 1

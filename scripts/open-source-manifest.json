@@ -1,0 +1,443 @@
+{
+  "version": 1,
+  "description": "Subdeck 公开树唯一清单：public:check 从 git 跟踪/待提交文件构建临时树，排除内部目录，运行结构不变式与导出树只读验证；allowlist 只允许保留占位与公开上游地址，每条带理由。",
+  "include": ["**"],
+  "exclude": [
+    {
+      "pattern": ".claude/**",
+      "reason": "内部 AI 流水线（角色/技能/任务产物/部署事实），不随公开仓库发布"
+    },
+    {
+      "pattern": "docs/archive/**",
+      "reason": "历史归档，不作为当前规范，可能含旧域名/路径"
+    },
+    {
+      "pattern": "tools/feishu-pipeline*.ts",
+      "reason": "内部 AI 流水线状态机/统计 CLI，不随公开仓库发布"
+    },
+    {
+      "pattern": "scripts/check-pipeline-artifacts.ts",
+      "reason": "内部流水线产物衔接检查，不随公开仓库发布"
+    },
+    {
+      "pattern": "test/pipeline-gates.test.ts",
+      "reason": "内部流水线状态机测试，随内部 CLI 一起排除"
+    },
+    {
+      "pattern": "test/check-pipeline-artifacts.test.ts",
+      "reason": "内部产物衔接检查测试，随内部 CLI 一起排除"
+    }
+  ],
+  "allowlist": {
+    "hosts": [
+      {
+        "pattern": "subdeck_proxy",
+        "reason": "容器编排/nginx 文档中的 upstream 占位名"
+      },
+      {
+        "pattern": "unix",
+        "reason": "nginx / docker 文档中的 Unix socket 占位 host"
+      },
+      {
+        "pattern": "*.internal",
+        "reason": "ICANN 私有用途保留域，合成测试主机名"
+      },
+      {
+        "pattern": "*.local",
+        "reason": "RFC 6762 mDNS 保留域，合成测试主机名"
+      },
+      {
+        "pattern": "example.com",
+        "reason": "RFC 2606 示例域名（含子域）"
+      },
+      {
+        "pattern": "example.org",
+        "reason": "RFC 2606 示例域名（含子域）"
+      },
+      {
+        "pattern": "example.net",
+        "reason": "RFC 2606 示例域名（含子域）"
+      },
+      {
+        "pattern": "*.test",
+        "reason": "RFC 6761 保留 .test，合成夹具/测试使用"
+      },
+      {
+        "pattern": "*.example",
+        "reason": "RFC 6761 保留 .example，合成夹具/测试使用"
+      },
+      {
+        "pattern": "*.invalid",
+        "reason": "RFC 6761 保留 .invalid，负向测试使用"
+      },
+      {
+        "pattern": "localhost",
+        "reason": "回环主机名"
+      },
+      {
+        "pattern": "*.localhost",
+        "reason": "回环主机名"
+      },
+      {
+        "pattern": "metadata.google.internal",
+        "reason": "云元数据阻断测试主机名"
+      },
+      {
+        "pattern": "registry.npmjs.org",
+        "reason": "npm 公共 registry"
+      },
+      {
+        "pattern": "github.com",
+        "reason": "公开源码/issue/发布托管"
+      },
+      {
+        "pattern": "gow.cc",
+        "reason": "维护者公开联系邮箱域名"
+      },
+      {
+        "pattern": "raw.githubusercontent.com",
+        "reason": "公开源码原始文件（Sub-Store 许可/构建输入）"
+      },
+      {
+        "pattern": "ghcr.io",
+        "reason": "公开容器镜像仓库（文档示例）"
+      },
+      {
+        "pattern": "nodejs.org",
+        "reason": "Node.js 官方站点"
+      },
+      {
+        "pattern": "go.dev",
+        "reason": "Go 官方站点/工具链下载"
+      },
+      {
+        "pattern": "fsf.org",
+        "reason": "FSF 许可证站点"
+      },
+      {
+        "pattern": "www.gnu.org",
+        "reason": "GNU 许可证站点"
+      },
+      {
+        "pattern": "www.apache.org",
+        "reason": "Apache 许可证站点"
+      },
+      {
+        "pattern": "opensource.org",
+        "reason": "OSI 许可证站点"
+      },
+      {
+        "pattern": "eslint.org",
+        "reason": "公开工具文档"
+      },
+      {
+        "pattern": "www.w3.org",
+        "reason": "公开标准文档"
+      },
+      {
+        "pattern": "www.contributor-covenant.org",
+        "reason": "Contributor Covenant 行为准则站点"
+      },
+      {
+        "pattern": "www.ruanyifeng.com",
+        "reason": "公开技术文章参考"
+      },
+      {
+        "pattern": "sspai.com",
+        "reason": "公开技术文章参考"
+      },
+      {
+        "pattern": "tidelift.com",
+        "reason": "npm 依赖的 funding 元数据"
+      },
+      {
+        "pattern": "opencollective.com",
+        "reason": "npm 依赖的 funding 元数据"
+      },
+      {
+        "pattern": "polar.sh",
+        "reason": "npm 依赖的 funding 元数据"
+      },
+      {
+        "pattern": "cdn.jsdelivr.net",
+        "reason": "公开 CDN（文档/测试示例）"
+      },
+      {
+        "pattern": "www.gstatic.com",
+        "reason": "公开连通性检查地址，生成配置夹具使用"
+      },
+      {
+        "pattern": "api.deepseek.com",
+        "reason": "文档中的公开 AI 上游"
+      },
+      {
+        "pattern": "api.openai.com",
+        "reason": "文档中的公开 AI 上游"
+      },
+      {
+        "pattern": "api.anthropic.com",
+        "reason": "文档中的公开 AI 上游"
+      },
+      {
+        "pattern": "api.moonshot.cn",
+        "reason": "文档中的公开 AI 上游"
+      },
+      {
+        "pattern": "api.minimax.chat",
+        "reason": "文档中的公开 AI 上游"
+      },
+      {
+        "pattern": "resource.openai.azure.com",
+        "reason": "文档中的公开 Azure OpenAI 端点示例"
+      },
+      {
+        "pattern": "open.feishu.cn",
+        "reason": "飞书机器人官方公开端点"
+      },
+      {
+        "pattern": "www.pushplus.plus",
+        "reason": "PushPlus 官方公开端点"
+      },
+      {
+        "pattern": "ntfy.sh",
+        "reason": "ntfy 官方公开端点"
+      },
+      {
+        "pattern": "api.day.app",
+        "reason": "Bark 官方公开端点"
+      },
+      {
+        "pattern": "timor.tech",
+        "reason": "公开节假日数据接口"
+      },
+      {
+        "pattern": "beian.miit.gov.cn",
+        "reason": "工信部备案公开查询站点"
+      },
+      {
+        "pattern": "beian.mps.gov.cn",
+        "reason": "公安备案公开查询站点"
+      },
+      {
+        "pattern": "openspeech.bytedance.com",
+        "reason": "文档中的公开语音上游"
+      },
+      {
+        "pattern": "victoriametrics.com",
+        "reason": "VictoriaMetrics 上游项目站点"
+      },
+      {
+        "pattern": "jsdelivr.net",
+        "reason": "公开 CDN（cdn/fastly 子域，文档/测试示例）"
+      },
+      {
+        "pattern": "blueoakcouncil.org",
+        "reason": "Blue Oak 许可证官方 URL（许可证文本必须保留）"
+      }
+    ],
+    "ips": [
+      {
+        "pattern": "192.0.2.0/24",
+        "reason": "TEST-NET-1（RFC 5737）"
+      },
+      {
+        "pattern": "198.51.100.0/24",
+        "reason": "TEST-NET-2（RFC 5737）"
+      },
+      {
+        "pattern": "203.0.113.0/24",
+        "reason": "TEST-NET-3（RFC 5737）"
+      },
+      {
+        "pattern": "127.0.0.0/8",
+        "reason": "IPv4 回环段"
+      },
+      {
+        "pattern": "0.0.0.0/32",
+        "reason": "监听默认值"
+      },
+      {
+        "pattern": "198.18.0.0/15",
+        "reason": "mihomo fake-ip / 基准测试保留段"
+      },
+      {
+        "pattern": "169.254.169.254/32",
+        "reason": "云元数据阻断测试地址"
+      },
+      {
+        "pattern": "169.254.170.2/32",
+        "reason": "ECS 元数据阻断测试地址"
+      },
+      {
+        "pattern": "100.100.100.200/32",
+        "reason": "云元数据阻断测试地址"
+      },
+      {
+        "pattern": "100.100.100.201/32",
+        "reason": "云元数据阻断测试地址"
+      },
+      {
+        "pattern": "8.8.8.8/32",
+        "reason": "公开 DNS 示例/测试用公网地址"
+      },
+      {
+        "pattern": "1.1.1.1/32",
+        "reason": "公开 DNS 示例/测试用公网地址"
+      },
+      {
+        "pattern": "223.5.5.5/32",
+        "reason": "生成配置中的公开 DNS 默认值"
+      },
+      {
+        "pattern": "119.29.29.29/32",
+        "reason": "生成配置中的公开 DNS 默认值"
+      },
+      {
+        "pattern": "1.2.3.4/32",
+        "reason": "通用测试占位公网地址（非项目基础设施）"
+      },
+      {
+        "pattern": "5.6.7.8/32",
+        "reason": "通用测试占位公网地址（非项目基础设施）"
+      },
+      {
+        "pattern": "93.184.216.34/32",
+        "reason": "example.com 的公网地址，测试上游示例"
+      },
+      {
+        "pattern": "11.11.11.204/32",
+        "reason": "测试 fetch stub 源地址（非项目基础设施）"
+      },
+      {
+        "pattern": "224.0.0.0/4",
+        "reason": "组播/保留地址阻断测试"
+      },
+      {
+        "pattern": "239.0.0.0/8",
+        "reason": "组播/保留地址阻断测试"
+      },
+      {
+        "pattern": "255.255.255.255/32",
+        "reason": "广播地址阻断测试"
+      },
+      {
+        "pattern": "2001:db8::/32",
+        "reason": "TEST-NET IPv6（RFC 3849）"
+      },
+      {
+        "pattern": "64:ff9b::/96",
+        "reason": "NAT64 保留前缀（RFC 6052），IP 阻断测试"
+      },
+      {
+        "pattern": "2002::/16",
+        "reason": "6to4 保留前缀（RFC 3056），IP 阻断测试"
+      },
+      {
+        "pattern": "2001::/32",
+        "reason": "Teredo 保留前缀（RFC 4380），IP 阻断测试"
+      },
+      {
+        "pattern": "fdfe:dcba:9876::/48",
+        "reason": "mihomo fake-ip IPv6 段（校验/测试示例）"
+      },
+      {
+        "pattern": "fec0::/10",
+        "reason": "已废弃的站点本地前缀（RFC 3879），IP 阻断测试"
+      },
+      {
+        "pattern": "fd00:ec2::254/128",
+        "reason": "云元数据 IPv6 阻断测试地址（RFC 4193 ULA 内固定地址）"
+      },
+      {
+        "pattern": "2606:4700:4700::1111/128",
+        "reason": "公开 DNS 示例/测试用公网 IPv6 地址"
+      },
+      {
+        "pattern": "::1/128",
+        "reason": "IPv6 回环"
+      }
+    ],
+    "paths": {
+      "forbidden": [
+        {
+          "pattern": "(^|[^A-Za-z0-9._-])/opt(?=/)",
+          "reason": "生产/内部部署路径前缀"
+        },
+        {
+          "pattern": "(^|[^A-Za-z0-9._-])/root(?=/)",
+          "reason": "root 家目录/凭据路径"
+        },
+        {
+          "pattern": "(^|[^A-Za-z0-9._-])/data(?=/(?!(?:substore|victoriametrics|agent-assets)/)[A-Za-z0-9._-]+/)",
+          "reason": "内部工作目录/嵌套数据路径（公开文档只使用 /data 根与已登记子目录）"
+        },
+        {
+          "pattern": "/var/lib(?=/[A-Za-z0-9._-]+)",
+          "reason": "内部系统数据目录"
+        },
+        {
+          "pattern": "/etc(?=/feishu(?:-|/))",
+          "reason": "内部桥接配置目录"
+        },
+        {
+          "pattern": "/home(?=/(?!node\\b)[A-Za-z0-9._-]+/)",
+          "reason": "非容器标准用户家目录"
+        },
+        {
+          "pattern": "(?<![A-Za-z0-9])[A-Za-z]:\\\\\\\\[A-Za-z0-9._-]",
+          "reason": "Windows 绝对路径"
+        }
+      ],
+      "allowedExamples": [
+        "/data",
+        "/tmp",
+        "/app",
+        "/run",
+        "/home/node",
+        "/usr/local/bin",
+        "/etc/nginx",
+        "/etc/ssl"
+      ]
+    },
+    "secretAllowPatterns": [
+      {
+        "pattern": "sk-(fixture|sentinel|test|mock|dummy|fake|example)-",
+        "reason": "测试哨兵密钥"
+      },
+      {
+        "pattern": "sk-[A-Za-z0-9_-]*sentinel[A-Za-z0-9_-]*",
+        "reason": "测试哨兵密钥"
+      },
+      {
+        "pattern": "sk-[A-Za-z0-9_-]*should-not[A-Za-z0-9_-]*",
+        "reason": "负向渲染测试哨兵"
+      },
+      {
+        "pattern": "sk-[A-Za-z0-9_-]*should-never[A-Za-z0-9_-]*",
+        "reason": "负向渲染测试哨兵"
+      },
+      {
+        "pattern": "sk-r1-t-key-",
+        "reason": "e2e 测试密钥前缀"
+      },
+      {
+        "pattern": "sk-b3a-",
+        "reason": "测试哨兵密钥前缀"
+      },
+      {
+        "pattern": "sk-s4[45]-",
+        "reason": "测试哨兵密钥前缀"
+      },
+      {
+        "pattern": "Bearer [A-Za-z0-9._~+/=-]*(?:secret|sentinel|fake|fixture|canary)[A-Za-z0-9._~+/=-]*",
+        "reason": "测试哨兵 Bearer"
+      }
+    ]
+  },
+  "notes": [
+    "public:check 从 git 跟踪与待提交（非 ignored）文件构建临时树，并运行导出树结构不变式测试；不公开/不重写 git 历史。",
+    "清单文件本身也在扫描范围内，不得写入真实内部路径；需要精确 denylist 时用环境变量 SUB_DECK_PUBLIC_DENY_PATHS（JSON 数组，元素为正则字符串或 {pattern, reason}）在仓库外注入。",
+    "新增允许 host/IP 必须写明理由并复核；真实生产域名/IP、个人邮箱、内部路径不得加入 allowlist。",
+    "扫描命中只输出文件/行/类别，不输出命中值。"
+  ]
+}

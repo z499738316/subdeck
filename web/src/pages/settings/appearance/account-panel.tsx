@@ -1,0 +1,55 @@
+import { useQueryClient } from '@tanstack/react-query';
+import { LogOut } from 'lucide-react';
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { SectionPanel } from '@/components/common/section-panel';
+import { Button } from '@/components/ui/button';
+import { api } from '@/lib/api';
+import { toast } from '@/lib/toast';
+
+export function AccountPanel({ username }: { username: string }) {
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [loading, setLoading] = useState(false);
+
+  const logout = async () => {
+    setLoading(true);
+    try {
+      await api.logout();
+    } catch {
+      toast.warn('退出请求未完成，本地会话已清理');
+    } finally {
+      queryClient.clear();
+      setLoading(false);
+      navigate('/login', { replace: true });
+    }
+  };
+
+  return (
+    <SectionPanel title="登录状态" data-testid="panel-account">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p
+          className="min-w-0 truncate text-body font-semibold text-text"
+          title={username || undefined}
+        >
+          {username || '—'}
+        </p>
+        <Button
+          type="button"
+          variant="secondary"
+          loading={loading}
+          onClick={() => void logout()}
+          data-testid="action-logout"
+        >
+          <LogOut aria-hidden className="size-3.5" />
+          退出登录
+        </Button>
+      </div>
+      {username ? null : (
+        <p role="alert" className="mt-2 text-meta text-danger">
+          当前账号信息读取失败，可刷新页面重试。
+        </p>
+      )}
+    </SectionPanel>
+  );
+}

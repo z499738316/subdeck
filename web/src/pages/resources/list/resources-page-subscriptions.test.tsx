@@ -1,0 +1,447 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { screen, waitFor, within } from '@testing-library/react';
+import { useLocation } from 'react-router-dom';
+import userEvent from '@testing-library/user-event';
+import ResourcesPage from '@/pages/resources/resources-page';
+import { RESOURCE_CARD_GRID_CLASS } from '@/components/common/resource-card-grid';
+import { renderWithProviders } from '@/test/utils';
+
+const apiMocks = vi.hoisted(() => ({
+  resources: vi.fn(),
+  settings: vi.fn(),
+  subscriptionChecks: vi.fn(),
+  validateResources: vi.fn(),
+  mcpServers: vi.fn(),
+  createSubscription: vi.fn(),
+  subscription: vi.fn(),
+  setSubscriptionEnabled: vi.fn(),
+  runSubscriptionCheck: vi.fn(),
+  deleteSubscription: vi.fn(),
+}));
+
+vi.mock('@/lib/api', () => ({ api: apiMocks }));
+vi.mock('@/lib/toast', () => ({
+  toast: { success: vi.fn(), error: vi.fn(), warn: vi.fn(), info: vi.fn() },
+}));
+
+/** 本地 2027-03-15 中午，避免时区把日期推到前后一天。 */
+const EXPIRE_MS = new Date(2027, 2, 15, 12, 0, 0).getTime();
+
+const subscriptionItem = {
+  subscriptionId: 'sub_01home',
+  name: 'sub-home',
+  displayName: '家庭订阅',
+  source: 'remote',
+  host: 'sub.example.com',
+  enabled: true,
+  status: 'ok',
+  statusLabel: '正常',
+  checkState: 'ok',
+  attention: { any: false, flowHit: false, expireHit: false, reasons: [] },
+  traffic: { noFlow: false, present: true, used: 1024, total: 2048, percent: 50, stale: false },
+  expire: {
+    known: true,
+    expired: false,
+    daysLeft: 12,
+    noExpiry: false,
+    stale: false,
+    value: EXPIRE_MS,
+  },
+  ttfb: { recent: 120, median: 120, sampleCount: 3 },
+  lastSuccessAt: new Date(Date.now() - 3_600_000).toISOString(),
+  latest: null,
+};
+
+const PAGINATION = { page: 1, pageSize: 200, total: 0, totalPages: 0, hasMore: false };
+
+function checksPayloadOf(
+  items: unknown[],
+  summary: Record<string, number> = { total: items.length },
+) {
+  return {
+    data: items,
+    pagination: { ...PAGINATION, total: items.length },
+    meta: {
+      engineReady: true,
+      summary,
+      lastCheckedAt: '2026-11-26T08:00:00.000Z',
+      settings: { autoEnabled: false, intervalHours: 24, flowThreshold: 80, expireDays: 3 },
+      auto: { enabled: false, intervalHours: 24, lastRunAt: '', nextRunAt: '', dueInSeconds: null },
+      activeRun: null,
+      generatedAt: '2026-11-26T08:00:00.000Z',
+    },
+  };
+}
+
+const checksPayload = checksPayloadOf([subscriptionItem], { total: 1, ok: 1 });
+
+function resetDefaults(): void {
+  vi.clearAllMocks();
+  apiMocks.resources.mockResolvedValue({
+    data: [],
+    pagination: { ...PAGINATION, total: 0 },
+  });
+  apiMocks.settings.mockResolvedValue({ data: { settings: {} } });
+  apiMocks.subscriptionChecks.mockResolvedValue(checksPayload);
+  apiMocks.validateResources.mockResolvedValue({
+    data: [],
+    pagination: PAGINATION,
+    meta: { summary: {} },
+  });
+  apiMocks.mcpServers.mockResolvedValue({
+    data: [],
+    pagination: { ...PAGINATION, total: 0 },
+    meta: {
+      baseUrl: 'https://deck.example.com',
+      urlSource: 'setting',
+      publicUrlAvailable: true,
+      warning: null,
+      configuredInvalid: false,
+      builtin: undefined,
+      builtinCount: 0,
+      serverCount: 0,
+    },
+  });
+  apiMocks.createSubscription.mockResolvedValue({
+    data: { subscription: { name: 'new-sub' } },
+  });
+  apiMocks.subscription.mockResolvedValue({
+    data: {
+      id: 'sub-home',
+      name: 'sub-home',
+      displayName: '家庭订阅',
+      source: 'remote',
+      host: 'sub.example.com',
+      enabled: true,
+      hasAccessToken: false,
+      processCount: 0,
+    },
+  });
+  apiMocks.setSubscriptionEnabled.mockResolvedValue({ data: { subscription: {} } });
+  apiMocks.runSubscriptionCheck.mockResolvedValue({
+    data: { id: 'run-1', status: 'queued', progress: { percent: 0 } },
+  });
+  apiMocks.deleteSubscription.mockResolvedValue(undefined);
+}
+
+function LocationProbe() {
+  const location = useLocation();
+  return <span data-testid="location">{`${location.pathname}${location.search}`}</span>;
+}
+
+function renderSubscriptions(route: string) {
+  return renderWithProviders(
+    <>
+      <ResourcesPage />
+      <LocationProbe />
+    </>,
+    { route },
+  );
+}
+
+function expectSharedGridClass(element: Element | null): void {
+  expect(element).not.toBeNull();
+  for (const token of RESOURCE_CARD_GRID_CLASS.split(' ')) {
+    expect(element?.classList.contains(token), `栅格包含共享类 ${token}`).toBe(true);
+  }
+}
+
+/** 订阅卡 footer：启停在卡头，体检/删除/编辑直接可点；不再跳聚合或体检页。 */
+function expectSubscriptionCardActions(card: HTMLElement): void {
+  const check = within(card).getByRole('button', { name: '体检订阅 家庭订阅' });
+  expect(check.getAttribute('title')).toBe('体检');
+  expect(check.querySelector('svg')?.getAttribute('class')).toContain('size-4');
+  expect(within(card).getByRole('button', { name: '删除订阅 家庭订阅' })).toBeInTheDocument();
+  const edit = within(card).getByRole('link', { name: '编辑订阅 家庭订阅' });
+  expect(edit).toHaveAttribute('href', '/subscriptions/sub_01home');
+  const toggle = within(card).getByRole('switch', { name: '停用订阅 家庭订阅' });
+  expect(toggle).toHaveAttribute('aria-checked', 'true');
+  expect(within(card).queryByRole('link', { name: /管理订阅|查看订阅体检/ })).toBeNull();
+}
+
+describe('/subscriptions 订阅卡', () => {
+  beforeEach(resetDefaults);
+
+  it('顶部渲染订阅卡，显示流量/到期日期/响应/最近成功，与资源卡同栅格', async () => {
+    renderSubscriptions('/subscriptions');
+    const cards = await screen.findByTestId('subscriptions-cards-grid');
+    const card = screen.getByTestId('subscription-card-sub-home');
+    expectSharedGridClass(cards);
+    expect(cards.contains(card)).toBe(true);
+    expect(card.classList.contains('sd-card')).toBe(true);
+    expect(card).toHaveAttribute('data-kind', 'subscription');
+    expect(card.textContent).toContain('家庭订阅');
+    expect(card.textContent).toContain('sub.example.com');
+    expect(card.textContent).toContain('1.0 KB / 2.0 KB · 50.0%');
+    expect(card.textContent).toContain('2027/03/15');
+    expect(card.textContent).toContain('120 ms');
+    expect(card.textContent).toContain('最近成功');
+    expect(card.textContent).toContain('正常');
+
+    const facts = screen.getByTestId('subscription-facts-sub-home');
+    expect(within(facts).getByText('流量')).toBeInTheDocument();
+    expect(within(facts).getByText('到期')).toBeInTheDocument();
+    expect(within(facts).getByText('响应')).toBeInTheDocument();
+    expect(within(facts).getByText('2027/03/15')).toHaveAttribute('title', '12 天后到期');
+    // 旧下方面板/表格不再渲染，信息只在卡片与顶部统计。
+    expect(screen.queryByTestId('subscription-checks-panel')).toBeNull();
+    expect(screen.queryByTestId('subscription-checks-table')).toBeNull();
+    expect(screen.queryByText('代理订阅体检')).toBeNull();
+
+    expectSubscriptionCardActions(card);
+  });
+
+  it('本地订阅无 host 时显示「本地订阅」，不展示内部标识', async () => {
+    apiMocks.subscriptionChecks.mockResolvedValue(
+      checksPayloadOf(
+        [
+          {
+            ...subscriptionItem,
+            name: 'local-secret',
+            displayName: '本地节点',
+            source: 'local',
+            host: '',
+          },
+        ],
+        { total: 1, ok: 1 },
+      ),
+    );
+    renderSubscriptions('/subscriptions');
+    const card = await screen.findByTestId('subscription-card-local-secret');
+    expect(card.textContent).toContain('本地节点');
+    expect(card.textContent).toContain('本地订阅');
+    expect(card.textContent).not.toContain('local-secret');
+  });
+});
+
+describe('/subscriptions 新建入口', () => {
+  beforeEach(resetDefaults);
+
+  it('页头唯一新建入口进入 /subscriptions/new 独立页面', async () => {
+    const user = userEvent.setup();
+    renderSubscriptions('/subscriptions');
+    await screen.findByTestId('subscription-card-sub-home');
+    expect(screen.queryByRole('link', { name: 'AI 生成' })).toBeNull();
+    const creates = screen.getAllByTestId('action-new-resource');
+    expect(creates).toHaveLength(1);
+    expect(creates[0].textContent).toBe('');
+    expect(creates[0]).toHaveAttribute('aria-label', '新建代理订阅');
+    expect(creates[0]).toHaveAttribute('title', '新建代理订阅');
+    await user.click(creates[0]);
+    await waitFor(() =>
+      expect(screen.getByTestId('location').textContent).toBe('/subscriptions/new'),
+    );
+    expect(screen.queryByTestId('sheet-subscription')).toBeNull();
+    // 类型页直达本类型创建：不出现资源类型选择器。
+    expect(screen.queryByTestId('dialog-type-picker')).toBeNull();
+  });
+
+  it('?new=1 规范化到 /subscriptions/new 页面', async () => {
+    renderSubscriptions('/subscriptions?new=1');
+    await waitFor(() =>
+      expect(screen.getByTestId('location').textContent).toBe('/subscriptions/new'),
+    );
+    expect(screen.queryByTestId('sheet-subscription')).toBeNull();
+  });
+});
+
+const secondItem = {
+  ...subscriptionItem,
+  subscriptionId: 'sub_02office',
+  name: 'sub-office',
+  displayName: '办公室订阅',
+  host: 'office.example.net',
+};
+
+function withTwoItems(): void {
+  apiMocks.subscriptionChecks.mockResolvedValue(
+    checksPayloadOf([subscriptionItem, secondItem], { total: 2, ok: 2 }),
+  );
+}
+
+describe('/subscriptions 搜索', () => {
+  beforeEach(resetDefaults);
+
+  it('搜索行提供名称/host 过滤与结果数，创建仍在右侧', async () => {
+    withTwoItems();
+    renderSubscriptions('/subscriptions');
+    expect(await screen.findByTestId('subscription-card-sub-home')).toBeInTheDocument();
+    expect(screen.getByTestId('subscription-card-sub-office')).toBeInTheDocument();
+    expect(screen.getByRole('searchbox', { name: '搜索代理订阅' })).toHaveAttribute(
+      'placeholder',
+      '搜索名称或 host',
+    );
+    expect(screen.getByText('2 个订阅')).toBeInTheDocument();
+    expect(screen.getAllByTestId('action-new-resource')).toHaveLength(1);
+    expect(screen.getByTestId('action-refresh-toolbar')).toBeInTheDocument();
+  });
+
+  it('按名称过滤只保留命中卡片并同步结果数', async () => {
+    withTwoItems();
+    renderSubscriptions('/subscriptions?q=办公室');
+    expect(await screen.findByTestId('subscription-card-sub-office')).toBeInTheDocument();
+    expect(screen.queryByTestId('subscription-card-sub-home')).toBeNull();
+    expect(screen.getByText('1 个订阅')).toBeInTheDocument();
+  });
+
+  it('按内部名称与 host 同样命中', async () => {
+    withTwoItems();
+    const first = renderSubscriptions('/subscriptions?q=sub-home');
+    expect(await screen.findByTestId('subscription-card-sub-home')).toBeInTheDocument();
+    expect(screen.queryByTestId('subscription-card-sub-office')).toBeNull();
+    first.unmount();
+
+    const second = renderSubscriptions('/subscriptions?q=office.example.net');
+    expect(await screen.findByTestId('subscription-card-sub-office')).toBeInTheDocument();
+    expect(screen.queryByTestId('subscription-card-sub-home')).toBeNull();
+    second.unmount();
+  });
+
+  it('搜索无命中显示明确空态，清除搜索恢复全部卡片且不重复创建入口', async () => {
+    const user = userEvent.setup();
+    withTwoItems();
+    renderSubscriptions('/subscriptions?q=no-such-sub');
+    const empty = await screen.findByTestId('state-filtered-empty');
+    expect(empty.textContent).toContain('没有匹配的代理订阅。');
+    expect(screen.queryByTestId('subscriptions-cards-grid')).toBeNull();
+    expect(screen.queryByTestId('empty-state-panel')).toBeNull();
+    expect(screen.getAllByTestId('action-new-resource')).toHaveLength(1);
+
+    await user.click(screen.getByTestId('action-clear-subscription-search'));
+    expect(await screen.findByTestId('subscription-card-sub-home')).toBeInTheDocument();
+    expect(screen.getByTestId('subscription-card-sub-office')).toBeInTheDocument();
+    expect(screen.queryByTestId('state-filtered-empty')).toBeNull();
+  });
+});
+
+describe('/subscriptions 卡片直连操作', () => {
+  beforeEach(resetDefaults);
+
+  it('卡头开关停用订阅并刷新订阅体检数据', async () => {
+    const user = userEvent.setup();
+    renderSubscriptions('/subscriptions');
+    const card = await screen.findByTestId('subscription-card-sub-home');
+    const before = apiMocks.subscriptionChecks.mock.calls.length;
+    await user.click(within(card).getByRole('switch', { name: '停用订阅 家庭订阅' }));
+    await waitFor(() =>
+      expect(apiMocks.setSubscriptionEnabled).toHaveBeenCalledWith('sub_01home', false),
+    );
+    await waitFor(() =>
+      expect(apiMocks.subscriptionChecks.mock.calls.length).toBeGreaterThan(before),
+    );
+    expect(apiMocks.deleteSubscription).not.toHaveBeenCalled();
+  });
+
+  it('启停请求进行中开关禁用并标记 aria-busy', async () => {
+    const user = userEvent.setup();
+    let resolveToggle!: (value: unknown) => void;
+    apiMocks.setSubscriptionEnabled.mockReturnValue(
+      new Promise((resolve) => {
+        resolveToggle = resolve;
+      }),
+    );
+    renderSubscriptions('/subscriptions');
+    const card = await screen.findByTestId('subscription-card-sub-home');
+    const toggle = within(card).getByRole('switch', { name: '停用订阅 家庭订阅' });
+    await user.click(toggle);
+    await waitFor(() => expect(toggle).toBeDisabled());
+    expect(toggle).toHaveAttribute('aria-busy', 'true');
+    resolveToggle({ ok: true });
+    await waitFor(() => expect(toggle).toBeEnabled());
+  });
+});
+
+describe('/subscriptions 卡片体检、编辑与删除', () => {
+  beforeEach(resetDefaults);
+
+  it('体检按钮直接运行体检并刷新订阅数据', async () => {
+    const user = userEvent.setup();
+    renderSubscriptions('/subscriptions');
+    const card = await screen.findByTestId('subscription-card-sub-home');
+    const before = apiMocks.subscriptionChecks.mock.calls.length;
+    await user.click(within(card).getByRole('button', { name: '体检订阅 家庭订阅' }));
+    await waitFor(() => expect(apiMocks.runSubscriptionCheck).toHaveBeenCalledWith('sub_01home'));
+    await waitFor(() =>
+      expect(apiMocks.subscriptionChecks.mock.calls.length).toBeGreaterThan(before),
+    );
+  });
+
+  it('编辑跳转到独立编辑页面，不再打开 Sheet', async () => {
+    const user = userEvent.setup();
+    renderSubscriptions('/subscriptions');
+    const card = await screen.findByTestId('subscription-card-sub-home');
+    await user.click(within(card).getByRole('link', { name: '编辑订阅 家庭订阅' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('location').textContent).toBe('/subscriptions/sub_01home'),
+    );
+    expect(screen.queryByTestId('sheet-subscription')).toBeNull();
+    expect(apiMocks.subscription).not.toHaveBeenCalled();
+  });
+
+  it('删除先确认，确认后调用删除并关闭确认框', async () => {
+    const user = userEvent.setup();
+    renderSubscriptions('/subscriptions');
+    const card = await screen.findByTestId('subscription-card-sub-home');
+    await user.click(within(card).getByRole('button', { name: '删除订阅 家庭订阅' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('删除订阅「家庭订阅」？');
+    await user.click(within(dialog).getByRole('button', { name: '删除订阅' }));
+    await waitFor(() => expect(apiMocks.deleteSubscription).toHaveBeenCalledWith('sub_01home'));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  });
+});
+
+describe('/subscriptions 刷新', () => {
+  beforeEach(resetDefaults);
+
+  it('页面刷新按钮重新查询订阅体检数据', async () => {
+    const user = userEvent.setup();
+    renderSubscriptions('/subscriptions');
+    await screen.findByTestId('subscription-card-sub-home');
+    const before = apiMocks.subscriptionChecks.mock.calls.length;
+    await user.click(screen.getByTestId('action-refresh-toolbar'));
+    await waitFor(() =>
+      expect(apiMocks.subscriptionChecks.mock.calls.length).toBeGreaterThan(before),
+    );
+  });
+});
+
+describe('/subscriptions 加载、失败与空态', () => {
+  beforeEach(resetDefaults);
+
+  it('加载中显示卡片骨架，失败显示错误与重试，不渲染下方面板', async () => {
+    apiMocks.subscriptionChecks.mockReturnValue(new Promise(() => {}));
+    const view = renderSubscriptions('/subscriptions');
+    const loading = await screen.findByTestId('state-loading');
+    expect(loading.getAttribute('aria-busy')).toBe('true');
+    expect(loading.getAttribute('aria-label')).toBe('正在加载代理订阅');
+    expect(screen.queryByTestId('state-empty')).toBeNull();
+    view.unmount();
+
+    apiMocks.subscriptionChecks.mockReset();
+    apiMocks.subscriptionChecks.mockRejectedValue(new Error('sub-down'));
+    renderSubscriptions('/subscriptions');
+    expect(await screen.findByText('代理订阅加载失败')).toBeInTheDocument();
+    expect(screen.getByText(/sub-down/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument();
+    expect(screen.queryByText('代理订阅体检')).toBeNull();
+  });
+
+  it('空列表显示页面内空态，不出现第二个创建入口', async () => {
+    apiMocks.subscriptionChecks.mockResolvedValue(checksPayloadOf([], { total: 0 }));
+    renderSubscriptions('/subscriptions');
+    expect(await screen.findByTestId('state-empty')).toBeInTheDocument();
+    expect(screen.getByText('暂无代理订阅。')).toBeInTheDocument();
+    expect(
+      screen.getByText('点击右上角 + 新建代理订阅；卡片上可启停、体检、编辑或删除。'),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('subscriptions-cards-grid')).toBeNull();
+    expect(screen.queryByTestId('subscription-checks-table')).toBeNull();
+    expect(screen.getAllByTestId('action-new-resource')).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: '新建订阅' })).toBeNull();
+    expect(screen.getByRole('link', { name: '前往聚合配置' })).toHaveAttribute(
+      'href',
+      '/aggregates?kind=substore',
+    );
+  });
+});

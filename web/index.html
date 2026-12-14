@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" data-theme-mode="auto">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#0a1220" />
+    <meta name="description" content="subdeck：自托管订阅聚合、规则与 AI 网关管理台。" />
+    <meta name="application-name" content="subdeck" />
+    <title>subdeck</title>
+    <link rel="icon" type="image/svg+xml" href="%BASE_URL%favicon.svg" sizes="any" />
+    <script src="theme-init.js"></script>
+    <style>
+      #boot {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        background: var(--color-bg, #0a1220);
+        color: var(--color-text, #eff7ff);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 12px;
+        letter-spacing: 0.08em;
+      }
+      #boot .boot-brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      #boot .boot-logo {
+        display: block;
+        width: 32px;
+        height: 32px;
+        border-radius: 22%;
+      }
+      #boot .boot-word {
+        display: inline-flex;
+        align-items: baseline;
+        white-space: nowrap;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif;
+        font-size: 14px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        line-height: 1;
+      }
+      /* 不支持 background-clip:text 时保留段末实色；浅色由下方覆盖。 */
+      #boot .boot-word-sub {
+        color: #5c9cff;
+      }
+      #boot .boot-word-deck {
+        color: #b49bff;
+      }
+      @supports ((background-clip: text) or (-webkit-background-clip: text)) {
+        #boot .boot-word-sub,
+        #boot .boot-word-deck {
+          background-clip: text;
+          -webkit-background-clip: text;
+          -webkit-text-fill-color: transparent;
+          color: transparent;
+        }
+        #boot .boot-word-sub {
+          background-image: linear-gradient(90deg, #5ee7ff, #5c9cff);
+        }
+        #boot .boot-word-deck {
+          background-image: linear-gradient(90deg, #5c9cff, #b49bff);
+        }
+      }
+      #boot .boot-line {
+        width: 160px;
+        height: 1px;
+        overflow: hidden;
+        background: #223a58;
+      }
+      #boot .boot-line::after {
+        content: '';
+        display: block;
+        width: 50%;
+        height: 1px;
+        background: #35e4ff;
+        animation: boot-sweep 1.1s ease-in-out infinite;
+      }
+      #boot .boot-hint {
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif;
+        color: #8fa3bc;
+        font-size: 13px;
+        line-height: 1.4;
+        letter-spacing: 0;
+      }
+      /* 浅色首帧兜底：tokens.css 加载前也不闪深色或旧暖色。 */
+      :root[data-theme='light'] #boot {
+        background: #dbe8f2;
+        color: #10222f;
+      }
+      :root[data-theme='light'] #boot .boot-word-sub {
+        color: #1b46c8;
+      }
+      :root[data-theme='light'] #boot .boot-word-deck {
+        color: #5b21b6;
+      }
+      @supports ((background-clip: text) or (-webkit-background-clip: text)) {
+        :root[data-theme='light'] #boot .boot-word-sub {
+          background-image: linear-gradient(90deg, #00566a, #1b46c8);
+        }
+        :root[data-theme='light'] #boot .boot-word-deck {
+          background-image: linear-gradient(90deg, #1b46c8, #5b21b6);
+        }
+      }
+      :root[data-theme='light'] #boot .boot-hint {
+        color: #435a6e;
+      }
+      :root[data-theme='light'] #boot .boot-line {
+        background: #cfdfec;
+      }
+      :root[data-theme='light'] #boot .boot-line::after {
+        background: #0a5f75;
+      }
+      @keyframes boot-sweep {
+        0% { transform: translateX(-100%); }
+        100% { transform: translateX(200%); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #boot .boot-line::after { animation: none; width: 100%; opacity: 0.6; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <div id="boot" aria-hidden="true">
+      <div class="boot-brand">
+        <img class="boot-logo" src="%BASE_URL%favicon.svg" width="32" height="32" alt="" />
+        <span class="boot-word"><span class="boot-word-sub">sub</span><span class="boot-word-deck">deck</span></span>
+      </div>
+      <div class="boot-line"></div>
+      <div class="boot-hint">正在启动 subdeck</div>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

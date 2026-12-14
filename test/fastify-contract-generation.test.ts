@@ -1,0 +1,430 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { API_SCHEMAS } from '../src/http/fastify/contracts/index.js';
+import { QUOTA_ERROR_CODE_LIST } from '../src/modules/b5a/gateway/quota.js';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SECRET_PATTERNS = ['hk_', 'spt_', 'sk-', 'Bearer '];
+const LEGACY_ROUTE_MARKERS = [
+  '/api/hosts',
+  '/api/monitors',
+  '/api/monitors/status-page',
+  '/api/resources',
+  '/api/aggregates',
+  '/api/auth/',
+  '/api/settings',
+  '/api/logs/',
+  '/api/stats/',
+  '/api/v1/ping',
+  '/api/v1/secure',
+];
+const SCHEMA_NAMES = Object.keys(API_SCHEMAS);
+
+type SchemaNode = {
+  [key: string]: unknown;
+  required: string[];
+  properties: Record<string, SchemaNode>;
+  items?: SchemaNode;
+  type?: string;
+  enum?: unknown[];
+  minimum?: number;
+  maximum?: number;
+};
+type ContentNode = { [key: string]: unknown; schema: SchemaNode };
+type ResponseNode = { [key: string]: unknown; content: Record<string, ContentNode> };
+type OperationNode = {
+  [key: string]: unknown;
+  operationId?: string;
+  requestBody: { content: Record<string, ContentNode> };
+  responses: Record<string, ResponseNode>;
+};
+type PathItemNode = {
+  [key: string]: unknown;
+  post: OperationNode;
+  get: OperationNode;
+  put: OperationNode;
+  delete: OperationNode;
+};
+type OpenApiDocument = {
+  [key: string]: unknown;
+  openapi: string;
+  info: { title: string; version: string };
+  servers?: unknown;
+  paths: Record<string, PathItemNode>;
+  components: { schemas: Record<string, SchemaNode> };
+};
+type GeneratorRun = { openApiText: string; typesText: string; typesFiles: string[] };
+// B3a+B3b+B3c+B4+B5a 96 路径 / 120 操作；B5b MCP 管理面新增 24 路径 / 37 操作；
+// 4.8.0 备份自动化新增 3 路径 / 4 操作；4.11.0 AI 导出与采样新增 5 路径 / 6 操作；共 148 路径 / 195 操作。
+const B3_PATHS = [
+  '/api/v1/ai/chat',
+  '/api/v1/ai/usage/export',
+  '/api/v1/ai/sampling/config',
+  '/api/v1/ai/sampling/samples',
+  '/api/v1/ai/sampling/samples/{id}',
+  '/api/v1/ai/sampling/clear',
+  '/api/v1/settings/access-tokens',
+  '/api/v1/settings/access-tokens/{id}',
+  '/api/v1/settings/backup/auto',
+  '/api/v1/settings/backup/auto/run',
+  '/api/v1/settings/backup/auto/status',
+  '/api/v1/hosts',
+  '/api/v1/hosts/{id}',
+  '/api/v1/hosts/{id}/actions/install-command',
+  '/api/v1/hosts/{id}/actions/install-link',
+  '/api/v1/hosts/{id}/actions/rotate-token',
+  '/api/v1/hosts/{id}/install-script',
+  '/api/v1/hosts/{id}/metrics',
+  '/api/v1/hosts/{id}/offline-package',
+  '/api/v1/hosts/{id}/secrets/token/reveal',
+  '/api/v1/monitors',
+  '/api/v1/monitors/{id}',
+  '/api/v1/monitors/{id}/enabled',
+  '/api/v1/monitors/{id}/metrics',
+  '/api/v1/monitors/{id}/secrets/target/reveal',
+  '/api/v1/monitor-maintenance-windows',
+  '/api/v1/monitor-maintenance-windows/{id}',
+  '/api/v1/monitor-maintenance-windows/{id}/actions/end',
+  '/api/v1/status-page-events',
+  '/api/v1/status-page-events/{id}',
+  '/api/v1/status-page-events/{id}/actions/progress',
+  '/api/v1/status-pages/current',
+  '/api/v1/status-pages/current/actions/reset-slug',
+  '/api/v1/status-pages/current/actions/rotate-token',
+  '/api/v1/status-pages/current/secrets/token/reveal',
+  '/api/v1/aggregates',
+  '/api/v1/aggregates/preview',
+  '/api/v1/aggregates/{id}',
+  '/api/v1/aggregates/{id}/actions/prepare-links',
+  '/api/v1/aggregates/{id}/ai-budget',
+  '/api/v1/aggregates/{id}/content-cache',
+  '/api/v1/aggregates/{id}/enabled',
+  '/api/v1/aggregates/{id}/keys',
+  '/api/v1/aggregates/{id}/keys/{keyId}',
+  '/api/v1/aggregates/{id}/keys/{keyId}/enabled',
+  '/api/v1/aggregates/{id}/keys/{keyId}/rotate',
+  '/api/v1/aggregates/{id}/keys/{keyId}/link',
+  '/api/v1/aggregates/{id}/links',
+  '/api/v1/aggregates/{id}/profile/download',
+  '/api/v1/aggregates/{id}/profile/preview',
+  '/api/v1/aggregates/{id}/profile/versions',
+  '/api/v1/aggregates/{id}/profile/versions/diff',
+  '/api/v1/aggregates/{id}/profile/versions/{versionId}/actions/restore',
+  '/api/v1/ai/pricing/preview',
+  '/api/v1/auth/login',
+  '/api/v1/auth/login/2fa',
+  '/api/v1/auth/logout',
+  '/api/v1/auth/me',
+  '/api/v1/auth/setup',
+  '/api/v1/ai/models/actions/fetch',
+  '/api/v1/ai/models/actions/test',
+  '/api/v1/ai/usage',
+  '/api/v1/book-source-checks',
+  '/api/v1/book-source-checks/aggregate-preview',
+  '/api/v1/book-source-checks/estimate',
+  '/api/v1/book-source-checks/{hash}',
+  '/api/v1/book-source-checks/{hash}/actions/check',
+  '/api/v1/check-runs',
+  '/api/v1/check-runs/{id}',
+  '/api/v1/check-runs/{id}/actions/cancel',
+  '/api/v1/check-runs/{id}/export',
+  '/api/v1/subscription-checks/overview',
+  '/api/v1/subscription-checks/{id}',
+  '/api/v1/tvbox-checks/summary',
+  '/api/v1/tvbox/preview',
+  '/api/v1/logs/access',
+  '/api/v1/logs/audit',
+  '/api/v1/logs/audit/export',
+  '/api/v1/notification-channels',
+  '/api/v1/notification-channels/actions/test',
+  '/api/v1/notification-channels/{id}',
+  '/api/v1/notification-channels/{id}/actions/test',
+  '/api/v1/notification-channels/{id}/enabled',
+  '/api/v1/notification-deliveries',
+  '/api/v1/resources',
+  '/api/v1/resources/import',
+  '/api/v1/resources/validation',
+  '/api/v1/resources/{id}',
+  '/api/v1/resources/{id}/actions/sync',
+  '/api/v1/resources/{id}/ai-budget',
+  '/api/v1/resources/{id}/ai-upstream-keys',
+  '/api/v1/resources/{id}/ai-upstream-keys/order',
+  '/api/v1/resources/{id}/ai-upstream-keys/{keyId}',
+  '/api/v1/resources/{id}/ai-upstream-keys/{keyId}/actions/test',
+  '/api/v1/resources/{id}/availability',
+  '/api/v1/resources/{id}/duplicate',
+  '/api/v1/resources/{id}/secrets/ai-key/reveal',
+  '/api/v1/resources/{id}/tvbox-templates',
+  '/api/v1/resources/{id}/tvbox-templates/preview',
+  '/api/v1/resources/{id}/versions',
+  '/api/v1/resources/{id}/versions/diff',
+  '/api/v1/resources/{id}/versions/{versionId}/actions/restore',
+  '/api/v1/rule-formats/preview',
+  '/api/v1/settings',
+  '/api/v1/settings/backup/export',
+  '/api/v1/settings/2fa',
+  '/api/v1/settings/2fa/setup',
+  '/api/v1/settings/2fa/enable',
+  '/api/v1/settings/2fa/disable',
+  '/api/v1/settings/ai-holidays',
+  '/api/v1/settings/ai-holidays/cache',
+  '/api/v1/settings/ai-holidays/refresh',
+  '/api/v1/settings/ai-holidays/reset',
+  '/api/v1/settings/ai-holidays/source',
+  '/api/v1/settings/ai/test',
+  '/api/v1/settings/password',
+  '/api/v1/settings/secrets/ai-key/reveal',
+  '/api/v1/stats/traffic',
+  '/api/v1/subscriptions',
+  '/api/v1/subscriptions/overview',
+  '/api/v1/subscriptions/preview',
+  '/api/v1/subscriptions/{id}',
+  '/api/v1/subscriptions/{id}/actions/create-link',
+  '/api/v1/subscriptions/{id}/enabled',
+  // B5b MCP 管理面（24 路径 / 37 操作）
+  '/api/v1/mcp/aggregations',
+  '/api/v1/mcp/aggregations/{id}',
+  '/api/v1/mcp/aggregations/{id}/actions/check',
+  '/api/v1/mcp/aggregations/{id}/servers',
+  '/api/v1/mcp/aggregations/{id}/servers/{sid}',
+  '/api/v1/mcp/aggregations/{id}/servers/{sid}/actions/check',
+  '/api/v1/mcp/aggregations/{id}/tokens',
+  '/api/v1/mcp/aggregations/{id}/tools',
+  '/api/v1/mcp/export',
+  '/api/v1/mcp/preview',
+  '/api/v1/mcp/profiles',
+  '/api/v1/mcp/public-url',
+  '/api/v1/mcp/servers',
+  '/api/v1/mcp/servers/{id}',
+  '/api/v1/mcp/servers/{id}/actions/check',
+  '/api/v1/mcp/servers/{id}/actions/test-call',
+  '/api/v1/mcp/servers/{id}/tokens',
+  '/api/v1/mcp/servers/{id}/tools',
+  '/api/v1/mcp/tokens',
+  '/api/v1/mcp/tokens/{id}',
+  '/api/v1/mcp/tokens/{id}/actions/rotate',
+  '/api/v1/mcp/tokens/{id}/tools',
+  '/api/v1/mcp/tools',
+  '/api/v1/mcp/tools/actions/reset',
+];
+
+let tempDirs: string[] = [];
+let runs: GeneratorRun[] = [];
+
+function runGenerator(outDir: string) {
+  return spawnSync(process.execPath, ['scripts/contract/generate.ts', '--out', outDir], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+  });
+}
+
+function sha256(text: string) {
+  return createHash('sha256').update(text).digest('hex');
+}
+
+function readText(file: string) {
+  return fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
+}
+
+before(() => {
+  tempDirs = [0, 1].map(() => fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-contract-')));
+  runs = tempDirs.map((dir) => {
+    const result = runGenerator(dir);
+    assert.equal(result.status, 0, result.stderr);
+    const typesFiles = fs
+      .readdirSync(dir)
+      .filter((name) => name.endsWith('.ts'))
+      .sort();
+    return {
+      openApiText: fs.readFileSync(path.join(dir, 'openapi.json'), 'utf8'),
+      typesText: typesFiles.map((name) => fs.readFileSync(path.join(dir, name), 'utf8')).join('\n'),
+      typesFiles,
+    };
+  });
+});
+
+after(() => {
+  for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('两次生成产物逐字节一致', () => {
+  const [first, second] = runs;
+  assert.equal(sha256(first.openApiText), sha256(second.openApiText));
+  assert.equal(sha256(first.typesText), sha256(second.typesText));
+  for (const run of runs) {
+    assert.ok(run.openApiText.endsWith('\n'), 'openapi.json 需以换行结尾');
+    assert.ok(run.typesText.endsWith('\n'), 'generated.ts 需以换行结尾');
+  }
+});
+
+function assertOpenApiPaths(doc: OpenApiDocument) {
+  assert.match(doc.openapi, /^3\.1/);
+  const pkg = JSON.parse(readText('package.json'));
+  assert.equal(doc.info.title, 'Subdeck API (v1)');
+  assert.equal(doc.info.version, pkg.version);
+  assert.equal(doc.servers, undefined);
+  assert.deepEqual(Object.keys(doc.paths).sort(), [...B3_PATHS].sort());
+  const operationCount = Object.values(doc.paths).reduce(
+    (sum, pathItem) => sum + Object.keys(pathItem).length,
+    0,
+  );
+  assert.equal(operationCount, 195, 'B3a+B3b+B3c+B4+B5a+B5b 必须恰有 195 条操作（148 条路径）');
+  assert.equal(
+    Object.keys(doc.paths).some((path) => path.startsWith('/deck')),
+    false,
+  );
+  for (const legacy of LEGACY_ROUTE_MARKERS) {
+    assert.equal(doc.paths[legacy], undefined, `不应生成旧业务/PoC 路由 ${legacy}`);
+  }
+  const setup = doc.paths['/api/v1/auth/setup'].post;
+  assert.equal(setup.operationId, 'authSetup');
+  assert.deepEqual(setup.requestBody.content['application/json'].schema, {
+    $ref: '#/components/schemas/SetupRequest',
+  });
+  assert.deepEqual(setup.responses['201'].content['application/json'].schema, {
+    $ref: '#/components/schemas/AuthUserResponse',
+  });
+  assert.deepEqual(setup.responses['409'].content['application/json'].schema, {
+    $ref: '#/components/schemas/ApiError',
+  });
+  const logout = doc.paths['/api/v1/auth/logout'].post;
+  assert.equal(logout.responses['204'].content, undefined, 'logout 204 不得有响应体');
+  const me = doc.paths['/api/v1/auth/me'].get;
+  assert.deepEqual(me.responses['200'].content['application/json'].schema, {
+    $ref: '#/components/schemas/MeResponse',
+  });
+}
+
+function assertOpenApiComponents(doc: OpenApiDocument) {
+  for (const name of SCHEMA_NAMES) {
+    assert.ok(doc.components.schemas[name], `缺少 components.schemas.${name}`);
+  }
+  const apiError = doc.components.schemas.ApiError.properties.error;
+  assert.deepEqual(apiError.required, ['code', 'message', 'fieldErrors', 'requestId']);
+  assert.equal(apiError.properties.fieldErrors.type, 'array');
+  assert.deepEqual(apiError.properties.fieldErrors.items, {
+    $ref: '#/components/schemas/FieldError',
+  });
+  assert.deepEqual(Object.keys(apiError.properties.details.properties).sort(), [
+    'activeRunId',
+    'index',
+    'length',
+    'missing',
+    'nextAllowedAt',
+    'parameter',
+    'reason',
+    'reasons',
+    'status',
+    'tool',
+    'type',
+  ]);
+  const meData = doc.components.schemas.MeResponse.properties.data;
+  assert.ok(meData.required.includes('icpNumber'));
+  assert.ok(meData.required.includes('policeNumber'));
+  for (const name of [
+    'SetupRequest',
+    'LoginRequest',
+    'AuthUserResponse',
+    'MeResponse',
+    'SettingsResponse',
+    'HolidayCalendar',
+    'AccessLogsResponse',
+    'TrafficResponse',
+  ]) {
+    assert.ok(doc.components.schemas[name], `缺少 schema ${name}`);
+  }
+  const settings = doc.paths['/api/v1/settings'];
+  assert.deepEqual(settings.get.responses['200'].content['application/json'].schema, {
+    $ref: '#/components/schemas/SettingsResponse',
+  });
+  assert.deepEqual(settings.get.responses['401'].content['application/json'].schema, {
+    $ref: '#/components/schemas/ApiError',
+  });
+  assert.equal(
+    settings.put.requestBody.content['application/json'].schema.$ref,
+    '#/components/schemas/SettingsUpdate',
+  );
+  const cache = doc.paths['/api/v1/settings/ai-holidays/cache'];
+  assert.equal(cache.delete.responses['204'].content, undefined, 'DELETE cache 204 不得有响应体');
+  // AC-12：公开 AI 网关配额错误码与 retryAfter 进入契约（公开 /ai 路径不在管理面 OpenAPI）。
+  const quotaError = doc.components.schemas.AiGatewayQuotaError;
+  assert.ok(quotaError, '缺少 AiGatewayQuotaError schema');
+  assert.deepEqual(quotaError.properties.code.enum, [...QUOTA_ERROR_CODE_LIST]);
+  assert.deepEqual(quotaError.required, ['code', 'retryAfter']);
+  assert.equal(quotaError.properties.retryAfter.type, 'integer');
+  assert.equal(quotaError.properties.retryAfter.minimum, 1);
+  assert.equal(quotaError.properties.retryAfter.maximum, 60);
+}
+
+test('OpenAPI 3.1 只包含 B3a+B3b+B3c+B4+B5a+B5b 195 条路由与错误契约', () => {
+  const doc = JSON.parse(runs[0].openApiText);
+  assertOpenApiPaths(doc);
+  assertOpenApiComponents(doc);
+});
+
+test('前端类型由 OpenAPI 生成并覆盖全部管理面 schema', () => {
+  const types = runs[0].typesText;
+  assert.match(types, /contracts\/openapi\.json/);
+  assert.match(types, /npm run contract:generate/);
+  for (const name of SCHEMA_NAMES) {
+    assert.ok(
+      types.includes(`export interface ${name} `) || types.includes(`export type ${name} `),
+      `缺少类型 ${name}`,
+    );
+  }
+  assert.match(types, /username: string/);
+  assert.match(types, /password: string/);
+  assert.match(types, /username: string \| null;/);
+  assert.match(types, /icpNumber: string;/);
+  assert.match(types, /policeNumber: string;/);
+  assert.match(types, /index\?: number;/);
+  assert.match(types, /hasMore: boolean/);
+  assert.match(types, /fieldErrors: Array<FieldError>;/);
+  assert.match(types, /requestId: string;/);
+  for (const legacy of LEGACY_ROUTE_MARKERS) {
+    assert.ok(!types.includes(legacy), `前端类型不应含旧业务/PoC 路由 ${legacy}`);
+  }
+});
+
+test('产物不含疑似密钥模式', () => {
+  for (const run of runs) {
+    for (const text of [run.openApiText, run.typesText]) {
+      for (const pattern of SECRET_PATTERNS) {
+        assert.ok(!text.includes(pattern), `产物命中疑似密钥模式 ${pattern}`);
+      }
+    }
+  }
+});
+
+test('web tsconfig 的 include 覆盖生成类型目录', () => {
+  const tsconfig = JSON.parse(readText('web/tsconfig.json'));
+  assert.ok(Array.isArray(tsconfig.include));
+  assert.ok(tsconfig.include.includes('src'));
+});
+
+test('生产依赖符合运行时白名单', () => {
+  const pkg = JSON.parse(readText('package.json'));
+  assert.deepEqual(Object.keys(pkg.dependencies).sort(), [
+    '@fastify/cookie',
+    '@fastify/cors',
+    '@fastify/csrf-protection',
+    '@fastify/env',
+    '@fastify/error',
+    '@fastify/etag',
+    '@fastify/helmet',
+    '@fastify/multipart',
+    '@fastify/rate-limit',
+    '@fastify/request-context',
+    '@fastify/static',
+    'fastify',
+    'nodemailer',
+    'pino',
+    'undici',
+  ]);
+});

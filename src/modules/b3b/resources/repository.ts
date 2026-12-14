@@ -1,0 +1,414 @@
+/*
+ * B3b resources 行级数据访问（注入 3.0 baseline 连接）。
+ * 显式列白名单：不读取/写入 legacy 列（resources.ai_key / access_token）。
+ * 所有写入使用参数绑定；单资源写入由调用方提供 revision 条件（CAS）。
+ */
+import {
+  allocateSlug,
+  isReservedSlug,
+  isValidSlug,
+  resourceSlugPrefix,
+} from '../../../shared/slug.js';
+import { HttpError } from '../../../infra/errors.js';
+import { budgetPeriodRange } from '../../../shared/ai/budget-config.js';
+import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
+
+/** resources 49 列（显式白名单，SELECT/INSERT 顺序即契约）。 */
+export interface ResourceRow extends SqlRow {
+  id: number;
+  slug: string;
+  name: string;
+  kind: string;
+  behavior: string | null;
+  format: string | null;
+  interval: number | null;
+  description: string | null;
+  content: string | null;
+  enabled: number | null;
+  revision: number | null;
+  created_at: string | null;
+  updated_at: string | null;
+  source_url: string | null;
+  source_auto_update: number | null;
+  source_interval: number | null;
+  source_synced_at: string | null;
+  source_checked_at: string | null;
+  source_error: string | null;
+  rule_type: string | null;
+  ai_protocol: string | null;
+  ai_endpoints: string | null;
+  ai_base_url: string | null;
+  ai_model: string | null;
+  ai_models: string | null;
+  ai_model_type: string | null;
+  ai_capabilities: string | null;
+  ai_type_config: string | null;
+  ai_limits: string | null;
+  ai_auth: string | null;
+  ai_thinking_policy: string | null;
+  ai_price_input: number | null;
+  ai_price_output: number | null;
+  ai_price_cache_write: number | null;
+  ai_price_cache_read: number | null;
+  ai_price_request: number | null;
+  ai_multiplier: number | null;
+  ai_pricing_configured: number | null;
+  ai_billing_mode: string | null;
+  ai_billing_expression: string | null;
+  ai_billing_unit: string | null;
+  ai_billing_unit_size: number | null;
+  ai_billing_unit_price: number | null;
+  ai_budget: string | null;
+  tvbox_epg_template: string | null;
+  tvbox_logo_template: string | null;
+  merged_into: number | null;
+}
+
+export interface ResourceListQuery {
+  kind?: string;
+  q?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface SlugScope {
+  resourceId?: number | null;
+  aggregateId?: number | null;
+}
+
+export interface AllocateSlugOptions {
+  kind?: string;
+  ruleType?: string;
+  exists?: ((candidate: string) => boolean) | null;
+}
+
+export interface BudgetUsage {
+  tokensIn: number;
+  tokensOut: number;
+  tokens: number;
+  requests: number;
+  billableRequests: number;
+  cost: number;
+  costUnknown: number;
+  characters: number;
+  audioSeconds: number;
+  images: number;
+  videoSeconds: number;
+  estimatedRequests: number;
+  softAlertAt: unknown;
+  hardAlertAt: unknown;
+  updatedAt: unknown;
+  periodType?: unknown;
+  periodKey?: string;
+  resetAtMs?: number;
+}
+
+export interface TvboxLiveChannelRow extends SqlRow {
+  id: number;
+  resource_id: number;
+  channel_name: string | null;
+  group_name: string | null;
+  tvg_id: string | null;
+  created_at: string | null;
+}
+
+export interface AggregatePreviewRow extends SqlRow {
+  id: number;
+  slug: string;
+  name: string;
+  kind: string;
+  rule_ids: string | null;
+  config: string | null;
+  enabled: number | null;
+  updated_at: string | null;
+}
+
+export interface RuleRow extends SqlRow {
+  id: number;
+  name: string;
+  slug: string;
+  kind: string;
+  rule_type: string | null;
+  content: string | null;
+  enabled: number | null;
+  updated_at: string | null;
+}
+
+export const RESOURCE_COLUMNS = Object.freeze([
+  'id',
+  'slug',
+  'name',
+  'kind',
+  'behavior',
+  'format',
+  'interval',
+  'description',
+  'content',
+  'enabled',
+  'revision',
+  'created_at',
+  'updated_at',
+  'source_url',
+  'source_auto_update',
+  'source_interval',
+  'source_synced_at',
+  'source_checked_at',
+  'source_error',
+  'rule_type',
+  'ai_protocol',
+  'ai_endpoints',
+  'ai_base_url',
+  'ai_model',
+  'ai_models',
+  'ai_model_type',
+  'ai_capabilities',
+  'ai_type_config',
+  'ai_limits',
+  'ai_auth',
+  'ai_thinking_policy',
+  'ai_price_input',
+  'ai_price_output',
+  'ai_price_cache_write',
+  'ai_price_cache_read',
+  'ai_price_request',
+  'ai_multiplier',
+  'ai_pricing_configured',
+  'ai_billing_mode',
+  'ai_billing_expression',
+  'ai_billing_unit',
+  'ai_billing_unit_size',
+  'ai_billing_unit_price',
+  'ai_budget',
+  'tvbox_epg_template',
+  'tvbox_logo_template',
+  'merged_into',
+]);
+
+const SELECT_LIST = RESOURCE_COLUMNS.join(', ');
+
+function escapeLike(value: unknown) {
+  return String(value).replace(/[\\%_]/g, (char) => `\\${char}`);
+}
+
+export function findResourceRow(db: PlatformDatabase, id: unknown): ResourceRow | null {
+  return (
+    (db.prepare(`SELECT ${SELECT_LIST} FROM resources WHERE id = ?`).get(Number(id)) as
+      ResourceRow | undefined) || null
+  );
+}
+
+export function listResourceRows(
+  db: PlatformDatabase,
+  { kind = '', q = '', limit = 50, offset = 0 }: ResourceListQuery = {},
+): ResourceRow[] {
+  const where = ['merged_into IS NULL'];
+  const params = [];
+  if (kind) {
+    where.push('kind = ?');
+    params.push(String(kind));
+  }
+  if (q) {
+    const like = `%${escapeLike(q)}%`;
+    where.push("(name LIKE ? ESCAPE '\\' OR slug LIKE ? ESCAPE '\\')");
+    params.push(like, like);
+  }
+  return db
+    .prepare(
+      `SELECT ${SELECT_LIST} FROM resources WHERE ${where.join(' AND ')}
+       ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`,
+    )
+    .all(...params, Number(limit), Number(offset)) as ResourceRow[];
+}
+
+export function countResourceRows(
+  db: PlatformDatabase,
+  { kind = '', q = '' }: { kind?: string; q?: string } = {},
+): number {
+  const where = ['merged_into IS NULL'];
+  const params = [];
+  if (kind) {
+    where.push('kind = ?');
+    params.push(String(kind));
+  }
+  if (q) {
+    const like = `%${escapeLike(q)}%`;
+    where.push("(name LIKE ? ESCAPE '\\' OR slug LIKE ? ESCAPE '\\')");
+    params.push(like, like);
+  }
+  return Number(
+    db.prepare(`SELECT COUNT(*) AS n FROM resources WHERE ${where.join(' AND ')}`).get(...params)
+      ?.n,
+  );
+}
+
+/** 资源/聚合共享公开命名空间。 */
+export function resourceSlugTaken(
+  db: PlatformDatabase,
+  slug: unknown,
+  { resourceId = null, aggregateId = null }: SlugScope = {},
+): boolean {
+  const resource = db
+    .prepare('SELECT id FROM resources WHERE slug = ? AND id <> ?')
+    .get(String(slug), resourceId === null ? -1 : Number(resourceId));
+  if (resource) return true;
+  const aggregate = db
+    .prepare('SELECT id FROM aggregates WHERE slug = ? AND id <> ?')
+    .get(String(slug), aggregateId === null ? -1 : Number(aggregateId));
+  return Boolean(aggregate);
+}
+
+export function assertSlugAvailable(
+  db: PlatformDatabase,
+  slug: unknown,
+  options: SlugScope = {},
+): void {
+  if (resourceSlugTaken(db, slug, options)) {
+    throw new HttpError(409, '该公开链接已被使用', {
+      code: 'conflict',
+      fieldErrors: [{ path: 'body.slug', message: '公开链接已被使用' }],
+    });
+  }
+}
+
+/** 未提交 slug 时随机生成 `prefix-8位base36`；冲突耗尽 409。 */
+export function allocateResourceSlugV3(
+  db: PlatformDatabase,
+  { kind, ruleType = '', exists = null }: AllocateSlugOptions = {},
+): string {
+  const taken = (candidate: string) =>
+    (typeof exists === 'function' ? exists(candidate) : false) || resourceSlugTaken(db, candidate);
+  try {
+    return allocateSlug({ prefix: resourceSlugPrefix(kind ?? '', ruleType), exists: taken });
+  } catch (err) {
+    const error = err as { code?: unknown } | null | undefined;
+    if (error?.code === 'SLUG_COLLISION_EXHAUSTED') {
+      throw new HttpError(409, '公开链接生成冲突过多，请稍后重试', {
+        code: 'conflict',
+      });
+    }
+    throw err;
+  }
+}
+
+/** 校验显式 slug（语法/保留字）；返回去空白后的值。 */
+export function validateSubmittedSlug(slug: unknown, errors: string[]): string {
+  const value = String(slug ?? '').trim();
+  if (!value) return '';
+  if (!isValidSlug(value) || isReservedSlug(value)) {
+    errors.push('公开链接只能包含小写字母、数字和短横线，且不超过 56 个字符');
+  }
+  return value;
+}
+
+function jsonString(value: string | null | undefined, fallback: unknown): unknown {
+  if (value === null || value === undefined) return fallback;
+  try {
+    const parsed = JSON.parse(value);
+    return parsed === null || parsed === undefined ? fallback : parsed;
+  } catch {
+    return fallback;
+  }
+}
+
+export function resourceContentStatsBytes(row: { content?: unknown } | null | undefined): number {
+  return Buffer.byteLength(String(row?.content || ''), 'utf8');
+}
+
+export function parseJsonColumn(
+  value: string | null | undefined,
+  fallback: Record<string, unknown>,
+): Record<string, unknown>;
+export function parseJsonColumn(value: string | null | undefined, fallback: unknown): unknown;
+export function parseJsonColumn(value: string | null | undefined, fallback: unknown): unknown {
+  return jsonString(value, fallback);
+}
+
+/** AI 用量（day/month），周期按北京时间；无数据返回零结构。 */
+export function readBudgetUsage(
+  db: PlatformDatabase,
+  scopeType: unknown,
+  scopeId: unknown,
+  periodType: unknown,
+  now = Date.now(),
+): BudgetUsage {
+  const range = budgetPeriodRange(periodType, now);
+  const row = db
+    .prepare(
+      `SELECT * FROM ai_usage_counters
+        WHERE scope_type = ? AND scope_id = ? AND period_type = ? AND period_key = ?`,
+    )
+    .get(String(scopeType), Number(scopeId), String(periodType), String(range.key));
+  return { ...usageFromRow(row), periodType, periodKey: range.key, resetAtMs: range.resetAtMs };
+}
+
+function finite(value: unknown): number {
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : 0;
+}
+
+function usageFromRow(
+  row: Record<string, SqlRow[string]> | null | undefined,
+): Omit<BudgetUsage, 'periodType' | 'periodKey' | 'resetAtMs'> {
+  const tokensIn = finite(row?.tokens_in);
+  const tokensOut = finite(row?.tokens_out);
+  return {
+    tokensIn,
+    tokensOut,
+    tokens: tokensIn + tokensOut,
+    requests: finite(row?.requests),
+    billableRequests: finite(row?.billable_requests),
+    cost: finite(row?.cost),
+    costUnknown: finite(row?.cost_unknown),
+    characters: finite(row?.characters),
+    audioSeconds: finite(row?.audio_seconds),
+    images: finite(row?.images),
+    videoSeconds: finite(row?.video_seconds),
+    estimatedRequests: finite(row?.estimated_requests),
+    softAlertAt: row?.soft_alert_at || '',
+    hardAlertAt: row?.hard_alert_at || '',
+    updatedAt: row?.updated_at || '',
+  };
+}
+
+/** 24h 内 TVBox 直播频道缓存行（派生表，读取不写业务表）。 */
+export function listCachedTvboxChannels(
+  db: PlatformDatabase,
+  resourceId: unknown,
+  now = Date.now(),
+): TvboxLiveChannelRow[] {
+  const since = new Date(Number(now) - 24 * 60 * 60 * 1000).toISOString();
+  return db
+    .prepare(
+      `SELECT * FROM tvbox_live_channels
+        WHERE resource_id = ? AND created_at >= ?
+        ORDER BY id ASC`,
+    )
+    .all(Number(resourceId), since) as TvboxLiveChannelRow[];
+}
+
+/** 规则格式预览需要的最小聚合行（只读，不含 token 的返回由路由负责）。 */
+export function findAggregateRowForPreview(
+  db: PlatformDatabase,
+  id: unknown,
+): AggregatePreviewRow | null {
+  return (
+    (db
+      .prepare(
+        `SELECT id, slug, name, kind, rule_ids, config, enabled, updated_at
+           FROM aggregates WHERE id = ?`,
+      )
+      .get(Number(id)) as AggregatePreviewRow | undefined) || null
+  );
+}
+
+export function listRuleRowsByIds(db: PlatformDatabase, ids: unknown): RuleRow[] {
+  const list = Array.isArray(ids) ? ids.map(Number).filter((id) => id > 0) : [];
+  if (!list.length) return [];
+  const placeholders = list.map(() => '?').join(',');
+  return db
+    .prepare(
+      `SELECT id, name, slug, kind, rule_type, content, enabled, updated_at
+         FROM resources WHERE id IN (${placeholders}) ORDER BY id ASC`,
+    )
+    .all(...list) as RuleRow[];
+}

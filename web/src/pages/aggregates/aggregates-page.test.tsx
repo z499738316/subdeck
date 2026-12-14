@@ -1,0 +1,732 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useLocation } from 'react-router-dom';
+import type { Aggregate, AiModelEntry, Resource } from '@/pages/aggregates/aggregate-types';
+import type { MCP_AGGREGATION_LIST_RESPONSE, McpAggregationView } from '@/lib/contracts/generated';
+import { renderWithProviders } from '@/test/utils';
+import AggregatesPage from './aggregates-page';
+
+const apiMocks = vi.hoisted(() => ({
+  aggregates: vi.fn(),
+  mcpAggregations: vi.fn(),
+  subscriptions: vi.fn(),
+  resources: vi.fn(),
+  substoreOverview: vi.fn(),
+  createMcpAggregation: vi.fn(),
+  updateMcpAggregation: vi.fn(),
+  deleteMcpAggregation: vi.fn(),
+  checkMcpAggregation: vi.fn(),
+}));
+
+vi.mock('@/lib/api', () => ({ api: apiMocks }));
+vi.mock('@/lib/toast', () => ({
+  toast: { success: vi.fn(), error: vi.fn(), warn: vi.fn(), info: vi.fn() },
+}));
+
+function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
+  return {
+    id: 101,
+    slug: 'demo-a',
+    name: '聚合 A',
+    kind: 'substore',
+    collection: 'default',
+    config: {},
+    ruleIds: [],
+    rulePolicies: {},
+    options: {},
+    enabled: true,
+    hidden: false,
+    revision: 1,
+    cachedAt: '2026-11-11T00:00:00Z',
+    createdAt: '2026-11-01T00:00:00Z',
+    updatedAt: '2026-11-10T00:00:00Z',
+    subscriptions: ['节点'],
+    publicPath: '/sub/demo-a',
+    stats: { hasAccessToken: true },
+    hasAccessToken: true,
+    cachedBytes: 2048,
+    ...overrides,
+  };
+}
+
+function mcpAggregation(overrides: Partial<McpAggregationView> = {}): McpAggregationView {
+  const id = overrides.id ?? 201;
+  const name = overrides.name ?? 'MCP 聚合 C';
+  const slug = overrides.slug ?? 'demo-deck';
+  return {
+    id,
+    name,
+    slug,
+    description: '演示 MCP 聚合',
+    enabled: true,
+    expiresAt: null,
+    path: `/mcp/g/${slug}`,
+    directPath: `/mcp/g/${slug}`,
+    url: `https://deck.example.com/mcp/g/${slug}`,
+    urlSource: 'setting',
+    publicUrlAvailable: true,
+    warning: null,
+    serverCount: 2,
+    enabledServerCount: 2,
+    toolCount: 5,
+    health: {
+      status: 'on',
+      lastCheckAt: '2026-11-11T00:00:00Z',
+      lastError: '',
+      toolCount: 5,
+    },
+    tokenCount: 2,
+    activeTokenCount: 1,
+    expiredTokenCount: 0,
+    revokedTokenCount: 0,
+    members: [],
+    createdAt: '2026-11-01T00:00:00Z',
+    updatedAt: '2026-11-10T00:00:00Z',
+    ...overrides,
+  };
+}
+
+function normalItems(): Aggregate[] {
+  return [
+    aggregate({ id: 101 }),
+    aggregate({
+      id: 102,
+      slug: 'demo-b',
+      name: '聚合 B',
+      kind: 'rules',
+      config: { ruleType: 'proxy' },
+      ruleIds: [1],
+      enabled: false,
+      hasAccessToken: false,
+      stats: {},
+      cachedBytes: 0,
+      expiresAt: '2026-11-01T00:00:00Z',
+      publicPath: '/rules/demo-b',
+      subscriptions: [],
+    }),
+  ];
+}
+
+function mcpItems(): McpAggregationView[] {
+  return [
+    mcpAggregation(),
+    mcpAggregation({
+      id: 202,
+      name: 'MCP 聚合 D',
+      slug: 'demo-mcp-d',
+      enabled: false,
+      serverCount: 1,
+      enabledServerCount: 0,
+      toolCount: 0,
+      tokenCount: 0,
+      activeTokenCount: 0,
+      expiresAt: '2026-11-02T00:00:00Z',
+      health: { status: 'idle', lastCheckAt: '', lastError: '', toolCount: 0 },
+    }),
+  ];
+}
+
+function aiEntry(partial: Partial<AiModelEntry>): AiModelEntry {
+  const model = partial.model ?? 'gpt-4o';
+  return { model, mappings: [model], enabled: true, type: 'chat', ...partial };
+}
+
+function aiResource(): Resource {
+  return {
+    id: 301,
+    slug: 'ai-301',
+    name: 'AI 资源 301',
+    kind: 'ai_model',
+    ruleType: '',
+    behavior: 'classical',
+    format: 'text',
+    interval: 0,
+    description: '',
+    sourceUrl: '',
+    sourceAutoUpdate: false,
+    sourceInterval: 0,
+    sourceSyncedAt: '',
+    sourceCheckedAt: '',
+    sourceError: '',
+    ai: {
+      protocol: 'openai',
+      endpoints: [],
+      baseUrl: 'https://api.example.com',
+      model: 'gpt-4o',
+      models: [
+        aiEntry({ model: 'gpt-4o', mappings: ['gpt-4o', 'chat-fast'], type: 'chat' }),
+        aiEntry({ model: 'embed-x', mappings: ['emb-x'], type: 'embedding' }),
+      ],
+      modelType: 'chat',
+      capabilities: [],
+      typeConfig: {},
+      limits: {},
+      auth: 'bearer',
+      allowPrivate: false,
+      thinkingPolicy: '',
+      hasKey: true,
+      budget: {},
+      pricing: {},
+    },
+    tvbox: null,
+    enabled: true,
+    revision: 1,
+    createdAt: '',
+    updatedAt: '',
+    stats: {},
+  } as unknown as Resource;
+}
+
+function aiAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
+  return {
+    id: 301,
+    slug: 'demo-ai',
+    name: '家庭 AI 聚合',
+    kind: 'ai',
+    collection: 'default',
+    config: {
+      mode: 'primary_backup',
+      scene: 'all',
+      targets: [
+        { resourceId: 301, model: 'gpt-4o', type: 'chat', priority: 10, weight: 10 },
+        { resourceId: 301, model: 'embed-x', type: 'embedding', priority: 10, weight: 10 },
+      ],
+    },
+    ruleIds: [],
+    rulePolicies: {},
+    options: {},
+    enabled: true,
+    hidden: false,
+    revision: 1,
+    cachedAt: '',
+    createdAt: '2026-11-01T00:00:00Z',
+    updatedAt: '2026-11-10T00:00:00Z',
+    subscriptions: [],
+    publicPath: '/ai/demo-ai',
+    hasAccessToken: true,
+    stats: { hasAccessToken: true },
+    ...overrides,
+  };
+}
+
+function aggregatesPayload(items: Aggregate[] = normalItems()) {
+  return {
+    data: items,
+    pagination: { page: 1, pageSize: 200, total: items.length, totalPages: 1, hasMore: false },
+    meta: { formats: [] },
+  };
+}
+
+function mcpPayload(
+  items: McpAggregationView[] = mcpItems(),
+  overrides: Partial<MCP_AGGREGATION_LIST_RESPONSE['meta']> = {},
+): MCP_AGGREGATION_LIST_RESPONSE {
+  return {
+    data: items,
+    pagination: { page: 1, pageSize: 200, total: items.length, totalPages: 1, hasMore: false },
+    meta: {
+      baseUrl: 'https://deck.example.com',
+      urlSource: 'setting',
+      publicUrlAvailable: true,
+      warning: null,
+      configuredInvalid: false,
+      aggregationCount: items.length,
+      ...overrides,
+    },
+  };
+}
+
+function LocationProbe() {
+  const location = useLocation();
+  return (
+    <output data-testid="location">
+      {location.pathname}
+      {location.search}
+      {location.hash}
+    </output>
+  );
+}
+
+function renderPage(route = '/aggregates') {
+  return renderWithProviders(
+    <>
+      <AggregatesPage />
+      <LocationProbe />
+    </>,
+    { route },
+  );
+}
+
+function statValue(label: string): string {
+  const toolbar = screen.getByRole('toolbar', { name: '聚合筛选与统计' });
+  const node = within(toolbar).getByText(label);
+  return node.nextElementSibling?.textContent ?? '';
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  apiMocks.aggregates.mockResolvedValue(aggregatesPayload());
+  apiMocks.mcpAggregations.mockResolvedValue(mcpPayload());
+  apiMocks.subscriptions.mockResolvedValue({
+    data: [],
+    pagination: { page: 1, pageSize: 200, total: 0, totalPages: 0, hasMore: false },
+  });
+  apiMocks.resources.mockResolvedValue({
+    data: [],
+    pagination: { page: 1, pageSize: 200, total: 0, totalPages: 0, hasMore: false },
+  });
+  apiMocks.substoreOverview.mockResolvedValue({
+    data: [],
+    pagination: { page: 1, pageSize: 200, total: 0, totalPages: 0, hasMore: false },
+    meta: {
+      engineReady: true,
+      summary: {},
+      lastCheckedAt: '',
+      settings: { autoEnabled: false, intervalHours: 24, flowThreshold: 80, expireDays: 7 },
+      auto: { enabled: false, intervalHours: 24, lastRunAt: '', nextRunAt: '', dueInSeconds: null },
+      activeRun: null,
+      generatedAt: '',
+    },
+  });
+  apiMocks.createMcpAggregation.mockResolvedValue({
+    aggregation: mcpAggregation({ id: 203, name: 'MCP 聚合 E', slug: 'demo-e' }),
+  });
+  apiMocks.updateMcpAggregation.mockResolvedValue({
+    aggregation: mcpAggregation(),
+  });
+  apiMocks.deleteMcpAggregation.mockResolvedValue({ ok: true });
+  apiMocks.checkMcpAggregation.mockResolvedValue({ results: [] });
+});
+
+describe('聚合列表页双源渲染', () => {
+  it('renders normal and MCP cards together on /aggregates', async () => {
+    renderPage();
+    expect(await screen.findByTestId('card-substore-101')).toBeInTheDocument();
+    expect(await screen.findByTestId('card-rules-102')).toBeInTheDocument();
+    expect(await screen.findByTestId('card-mcp-201')).toBeInTheDocument();
+    expect(await screen.findByTestId('card-mcp-202')).toBeInTheDocument();
+    expect(screen.getByTestId('card-mcp-201')).toHaveAttribute('aria-label', 'MCP 聚合 C MCP 聚合');
+    expect(screen.getByTestId('card-substore-101')).toHaveAttribute('aria-label', '聚合 A 聚合');
+  });
+
+  it('shows only MCP cards on /aggregates?kind=mcp', async () => {
+    renderPage('/aggregates?kind=mcp');
+    expect(await screen.findByTestId('card-mcp-201')).toBeInTheDocument();
+    expect(screen.getByTestId('card-mcp-202')).toBeInTheDocument();
+    expect(screen.queryByTestId('card-substore-101')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('card-rules-102')).not.toBeInTheDocument();
+    expect(screen.getByTestId('filter-mcp')).toHaveAttribute('aria-pressed', 'true');
+  });
+});
+
+describe('聚合列表页页头与工具条', () => {
+  it('renders the compact page header, four stats and the new chip labels', async () => {
+    renderPage();
+    await screen.findByTestId('card-substore-101');
+
+    expect(screen.getByRole('heading', { name: '聚合' })).toBeInTheDocument();
+    expect(screen.queryByText('公开链接与访问密钥在此创建。')).toBeNull();
+
+    const toolbar = screen.getByRole('toolbar', { name: '聚合筛选与统计' });
+    for (const label of ['聚合总数', '已发布', '受保护', '已到期']) {
+      expect(within(toolbar).getByText(label)).toBeInTheDocument();
+    }
+    expect(within(toolbar).getByTestId('filter-ai')).toHaveTextContent('AI 聚合');
+    expect(toolbar.textContent).not.toContain('AI 网关');
+    expect(toolbar.textContent).not.toContain('网关场景');
+  });
+});
+
+describe('聚合列表页筛选与搜索', () => {
+  it('matches the MCP name, slug and description through the URL query', async () => {
+    renderPage('/aggregates?q=demo-deck');
+    expect(await screen.findByTestId('card-mcp-201')).toBeInTheDocument();
+    expect(screen.queryByTestId('card-mcp-202')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('card-substore-101')).not.toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('q=demo-deck');
+  });
+
+  it('shows the filtered empty state and clears filters back to all cards', async () => {
+    const user = userEvent.setup();
+    renderPage('/aggregates?q=不存在的聚合');
+    expect(await screen.findByTestId('state-filtered-empty')).toBeInTheDocument();
+    expect(screen.queryByTestId('card-mcp-201')).not.toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('q=');
+
+    await user.click(
+      within(screen.getByTestId('state-filtered-empty')).getByRole('button', { name: '清除筛选' }),
+    );
+    expect(await screen.findByTestId('card-mcp-201')).toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('/aggregates');
+    expect(screen.getByTestId('location').textContent).not.toContain('q=');
+  });
+});
+
+describe('聚合列表页公开地址 warning', () => {
+  const warning = {
+    code: 'public_url_unavailable',
+    message: '无法生成绝对地址，请使用相对路径或配置对外地址',
+  };
+
+  it('renders an object warning once above the grid and never inside the cards', async () => {
+    apiMocks.mcpAggregations.mockResolvedValue(
+      mcpPayload(
+        mcpItems().map((item) => ({
+          ...item,
+          warning,
+          publicUrlAvailable: false,
+          urlSource: 'relative',
+          url: item.path,
+        })),
+        { warning, publicUrlAvailable: false, urlSource: 'relative' },
+      ),
+    );
+    renderPage();
+    const card = await screen.findByTestId('card-mcp-201');
+    const banners = screen.getAllByTestId('mcp-warning');
+    expect(banners).toHaveLength(1);
+    expect(banners[0]).toHaveTextContent(warning.message);
+    expect(card.textContent).not.toContain(warning.message);
+    expect(card.textContent).not.toContain('[object Object]');
+    expect(document.body.textContent).not.toContain('[object Object]');
+    expect(within(card).getByText('/mcp/g/demo-deck')).toHaveAttribute('title', '/mcp/g/demo-deck');
+  });
+
+  it('disables the card copy action when only a relative address is available', async () => {
+    apiMocks.mcpAggregations.mockResolvedValue(
+      mcpPayload(
+        mcpItems().map((item) => ({
+          ...item,
+          publicUrlAvailable: false,
+          urlSource: 'relative',
+          url: item.path,
+        })),
+        { publicUrlAvailable: false, urlSource: 'relative' },
+      ),
+    );
+    renderPage();
+    const card = await screen.findByTestId('card-mcp-201');
+    const copy = within(card).getByTestId('action-copy-201');
+    expect(copy).toBeDisabled();
+    expect(copy).toHaveAttribute('title', '对外地址未配置');
+    expect(screen.getByTestId('action-copy-202')).toBeDisabled();
+  });
+});
+
+describe('聚合列表页双源错误隔离', () => {
+  it('keeps normal cards and offers a scoped retry when the MCP source fails', async () => {
+    const user = userEvent.setup();
+    apiMocks.mcpAggregations.mockRejectedValueOnce(new Error('boom'));
+    renderPage();
+    expect(await screen.findByTestId('card-substore-101')).toBeInTheDocument();
+    const inline = await screen.findByTestId('error-mcp-inline');
+    expect(inline).toHaveTextContent('MCP 聚合加载失败');
+    expect(screen.queryByTestId('error-normal-inline')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('card-mcp-201')).not.toBeInTheDocument();
+
+    apiMocks.mcpAggregations.mockResolvedValue(mcpPayload());
+    await user.click(within(inline).getByRole('button', { name: '重试' }));
+    await waitFor(() => expect(apiMocks.mcpAggregations).toHaveBeenCalledTimes(2));
+    expect(apiMocks.aggregates).toHaveBeenCalledTimes(1);
+    expect(await screen.findByTestId('card-mcp-201')).toBeInTheDocument();
+  });
+
+  it('keeps MCP cards and offers a scoped retry when the normal source fails', async () => {
+    const user = userEvent.setup();
+    apiMocks.aggregates.mockRejectedValueOnce(new Error('boom'));
+    renderPage();
+    expect(await screen.findByTestId('card-mcp-201')).toBeInTheDocument();
+    const inline = await screen.findByTestId('error-normal-inline');
+    expect(inline).toHaveTextContent('普通聚合加载失败');
+    expect(screen.queryByTestId('error-mcp-inline')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('card-substore-101')).not.toBeInTheDocument();
+
+    apiMocks.aggregates.mockResolvedValue(aggregatesPayload());
+    await user.click(within(inline).getByRole('button', { name: '重试' }));
+    await waitFor(() => expect(apiMocks.aggregates).toHaveBeenCalledTimes(2));
+    expect(apiMocks.mcpAggregations).toHaveBeenCalledTimes(1);
+    expect(await screen.findByTestId('card-substore-101')).toBeInTheDocument();
+  });
+});
+
+function expectSixTypePicker(picker: HTMLElement) {
+  expect(within(picker).getByText('新建聚合')).toBeInTheDocument();
+  expect(within(picker).getByText('选择类型后创建；类型创建后不可更改。')).toBeInTheDocument();
+  const optionIds = [...picker.querySelectorAll('[data-testid^="type-option-"]')]
+    .map((node) => node.getAttribute('data-testid'))
+    .sort();
+  expect(optionIds).toEqual(
+    ['rules', 'tvbox', 'book_source', 'ai', 'profile', 'file']
+      .map((kind) => `type-option-${kind}`)
+      .sort(),
+  );
+  for (const label of ['规则聚合', 'TVBox 聚合', '书源聚合', 'AI 聚合', '整包配置', '文件聚合']) {
+    expect(within(picker).getByText(label)).toBeInTheDocument();
+  }
+  expect(picker.textContent).not.toContain('AI 网关');
+  expect(within(picker).queryByTestId('type-option-mcp')).not.toBeInTheDocument();
+  expect(within(picker).queryByTestId('type-option-substore')).not.toBeInTheDocument();
+}
+
+function expectLockedRulesEditor(editor: HTMLElement) {
+  expect(within(editor).getByText('新建规则聚合')).toBeInTheDocument();
+  expect(within(editor).getByText('规则聚合')).toBeInTheDocument();
+  expect(within(editor).getByText(/类型创建后不可更改/)).toBeInTheDocument();
+  expect(within(editor).queryByRole('radiogroup', { name: '聚合类型' })).not.toBeInTheDocument();
+}
+
+describe('聚合列表页唯一创建入口', () => {
+  it('opens the six-type picker from the only create action and enters the chosen editor', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByTestId('card-mcp-201');
+    expect(screen.getAllByTestId('action-new-aggregate')).toHaveLength(1);
+    expect(screen.getByTestId('action-new-aggregate')).toHaveAttribute('aria-label', '新建');
+    expect(screen.getByTestId('action-new-aggregate').textContent).toBe('');
+
+    await user.click(screen.getByTestId('action-new-aggregate'));
+    const picker = await screen.findByTestId('dialog-type-picker');
+    expectSixTypePicker(picker);
+    expect(screen.queryByTestId('dialog-aggregate')).not.toBeInTheDocument();
+
+    await user.click(within(picker).getByTestId('type-option-rules'));
+    const editor = await screen.findByTestId('dialog-aggregate');
+    await waitFor(() => expect(screen.queryByTestId('dialog-type-picker')).not.toBeInTheDocument());
+    expectLockedRulesEditor(editor);
+    expect(screen.getByTestId('location').textContent).toBe('/aggregates');
+  });
+
+  it('opens the MCP editor in place from the MCP type page without navigating', async () => {
+    const user = userEvent.setup();
+    renderPage('/aggregates?kind=mcp');
+    await screen.findByTestId('card-mcp-201');
+    expect(screen.getByTestId('filter-mcp')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('action-new-aggregate')).toHaveAttribute(
+      'aria-label',
+      '新建 MCP 聚合',
+    );
+
+    await user.click(screen.getByTestId('action-new-aggregate'));
+    expect(await screen.findByTestId('dialog-mcp-aggregate-editor')).toBeInTheDocument();
+    expect(screen.queryByTestId('dialog-aggregate')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('dialog-type-picker')).not.toBeInTheDocument();
+    expect(screen.getByTestId('location').textContent).toBe('/aggregates?kind=mcp');
+    expect(screen.getByTestId('location').textContent).not.toContain('/aggregates/mcp/');
+  });
+
+  it('keeps kind=mcp after creating an MCP aggregation', async () => {
+    const user = userEvent.setup();
+    renderPage('/aggregates?kind=mcp');
+    await screen.findByTestId('card-mcp-201');
+    await user.click(screen.getByTestId('action-new-aggregate'));
+    const mcpEditor = await screen.findByTestId('dialog-mcp-aggregate-editor');
+
+    await user.type(within(mcpEditor).getByPlaceholderText('例如：团队工具聚合'), 'MCP 聚合 E');
+    await user.click(within(mcpEditor).getByRole('button', { name: '创建聚合' }));
+
+    await waitFor(() => expect(apiMocks.createMcpAggregation).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('kind=mcp'));
+    expect(screen.getByTestId('location')).not.toHaveTextContent('/aggregates/mcp');
+    expect(screen.queryByTestId('card-substore-101')).not.toBeInTheDocument();
+    expect(await screen.findByTestId('card-mcp-201')).toBeInTheDocument();
+  });
+});
+
+describe('聚合列表页 MCP 删除确认', () => {
+  it('asks for confirmation with member/token counts and does not delete on cancel', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByTestId('card-mcp-201');
+
+    await user.click(screen.getByTestId('action-delete-201'));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText('删除 MCP 聚合？')).toBeInTheDocument();
+    expect(dialog).toHaveTextContent('2 个成员、2 个 Token');
+    expect(dialog).toHaveTextContent('此操作不可恢复');
+    expect(dialog).toHaveTextContent('我了解公开地址立即失效且成员与 Token 全部删除');
+    expect(within(dialog).getByRole('button', { name: '删除聚合' })).toBeDisabled();
+
+    await user.click(within(dialog).getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(apiMocks.deleteMcpAggregation).not.toHaveBeenCalled();
+  });
+});
+
+describe('聚合列表页统计口径', () => {
+  it('counts 已到期 across normal and MCP by expiresAt without waiting for enabled rewrite', async () => {
+    renderPage();
+    await screen.findByTestId('card-mcp-201');
+    expect(statValue('聚合总数')).toBe('4');
+    expect(statValue('已发布')).toBe('2');
+    expect(statValue('受保护')).toBe('2');
+    // 102（普通）与 202（MCP）都已到期：一处停用、一处后台尚未改写 enabled 也计入。
+    expect(statValue('已到期')).toBe('2');
+    expect(screen.getByTestId('page-aggregates').textContent).not.toContain('有缓存');
+    expect(screen.getByTestId('page-aggregates').querySelectorAll('.sd-scene-pill')).toHaveLength(
+      0,
+    );
+  });
+
+  it('counts an expired but still-enabled aggregate and drops MCP protected count', async () => {
+    apiMocks.aggregates.mockResolvedValue(
+      aggregatesPayload([
+        aggregate({ id: 101, expiresAt: '2026-11-03T00:00:00Z' }),
+        ...normalItems().slice(1),
+      ]),
+    );
+    apiMocks.mcpAggregations.mockResolvedValue(
+      mcpPayload(mcpItems().map((item) => ({ ...item, activeTokenCount: 0 }))),
+    );
+    renderPage();
+    await screen.findByTestId('card-mcp-201');
+    expect(statValue('受保护')).toBe('1');
+    expect(statValue('已到期')).toBe('3');
+    // 已过期但 enabled=true：卡片第一行显示到期停止，开关按关渲染。
+    const card = screen.getByTestId('card-substore-101');
+    expect(within(card).getByTestId('card-expiry-101').textContent).toBe('到期停止');
+    expect(within(card).getByRole('switch')).not.toBeChecked();
+    expect(card.textContent).toContain('停用');
+  });
+});
+
+function renderAiPage(route = '/aggregates?kind=ai') {
+  apiMocks.aggregates.mockResolvedValue(aggregatesPayload([aiAggregate()]));
+  apiMocks.resources.mockResolvedValue({
+    data: [aiResource()],
+    pagination: { page: 1, pageSize: 200, total: 1, totalPages: 1, hasMore: false },
+  });
+  return renderPage(route);
+}
+
+describe('AI 聚合页（kind=ai）', () => {
+  it('uses the AI header and overview, hides generic stats/URL note, renders AI cards', async () => {
+    renderAiPage();
+    expect(await screen.findByTestId('card-ai-301')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'AI 聚合' })).toBeInTheDocument();
+    expect(screen.queryByText('一个地址接入多类模型；用 model 选择。')).toBeNull();
+    expect(screen.getByTestId('action-new-aggregate')).toHaveAttribute(
+      'aria-label',
+      '新建 AI 聚合',
+    );
+    // 2026-11-30 界面批：9 个页签统一显示 URL 提示（<720 由 CSS 隐藏）。
+    expect(screen.getByText('筛选与搜索会写入 URL，可直接分享。')).toBeInTheDocument();
+    expect(screen.queryByText('聚合总数')).toBeNull();
+
+    const overview = await screen.findByTestId('ai-aggregates-overview');
+    await waitFor(() =>
+      expect(within(overview).getByTestId('ai-overview-targets')).toHaveTextContent('2'),
+    );
+    expect(within(overview).getByTestId('ai-overview-names')).toHaveTextContent('3');
+    expect(within(overview).getByTestId('ai-overview-health')).toHaveTextContent('2/2');
+    expect(overview.textContent).toContain('覆盖：对话 1 · 向量 1');
+
+    const card = screen.getByTestId('card-ai-301');
+    // 统一骨架：描述两行（描述 + 模式），目标/对外名/健康在数据区一行 3 格。
+    const desc = card.querySelector('[data-slot="desc"]')!;
+    expect(desc.textContent).toContain('主备');
+    const facts = card.querySelector('[data-testid="card-facts-301"]')!;
+    expect(facts.textContent).toContain('目标');
+    expect(facts.textContent).toContain('对外名');
+    expect(facts.textContent).toContain('健康');
+    expect(facts.textContent).toContain('2/2');
+    expect(card.textContent).toContain('AI 聚合');
+    expect(card.textContent).toContain('受保护');
+    expect(within(card).getByTestId('action-access-ai-301')).toBeInTheDocument();
+    expect(within(card).queryByTestId('action-connect-301')).toBeNull();
+    expect(within(card).queryByTestId('action-gateway-301')).toBeNull();
+  });
+
+  it('keeps overview counts independent from search and shows the AI filtered empty state', async () => {
+    renderAiPage('/aggregates?kind=ai&q=不存在的聚合');
+    expect(await screen.findByTestId('state-filtered-empty')).toHaveTextContent(
+      '没有匹配的 AI 聚合。',
+    );
+    const overview = await screen.findByTestId('ai-aggregates-overview');
+    await waitFor(() =>
+      expect(within(overview).getByTestId('ai-overview-targets')).toHaveTextContent('2'),
+    );
+    expect(screen.queryByTestId('card-ai-301')).not.toBeInTheDocument();
+  });
+});
+
+describe('AI 聚合页状态与接入', () => {
+  it('shows the AI empty state without a duplicate create action or overview', async () => {
+    apiMocks.aggregates.mockResolvedValue(aggregatesPayload([]));
+    renderPage('/aggregates?kind=ai');
+    const empty = await screen.findByTestId('state-ai-empty');
+    expect(empty.textContent).toContain('还没有 AI 聚合。');
+    expect(empty.textContent).toContain('点击右上角 + 新建 AI 聚合。');
+    expect(empty.querySelectorAll('button')).toHaveLength(0);
+    expect(screen.queryByTestId('ai-aggregates-overview')).toBeNull();
+  });
+
+  it('hides the overview while the aggregate query fails and shows the list error', async () => {
+    apiMocks.aggregates.mockRejectedValue(new Error('boom'));
+    apiMocks.resources.mockResolvedValue({
+      data: [aiResource()],
+      pagination: { page: 1, pageSize: 200, total: 1, totalPages: 1, hasMore: false },
+    });
+    renderPage('/aggregates?kind=ai');
+    expect(await screen.findByTestId('state-error')).toBeInTheDocument();
+    expect(screen.queryByTestId('ai-aggregates-overview')).toBeNull();
+  });
+
+  it('opens the access dialog from the AI card with the loaded resources', async () => {
+    const user = userEvent.setup();
+    renderAiPage();
+    await screen.findByTestId('card-ai-301');
+    await user.click(screen.getByTestId('action-access-ai-301'));
+    const dialog = await screen.findByTestId('ai-access-dialog');
+    expect(dialog.textContent).toContain('AI 聚合接入');
+    expect(dialog.textContent).toContain('家庭 AI 聚合');
+    expect(dialog.textContent).toContain('/ai/demo-ai/v1');
+    expect(dialog.textContent).toContain('chat-fast');
+    expect(dialog.textContent).not.toContain('AI 网关');
+  });
+});
+
+describe('聚合列表页新建入口随筛选直达', () => {
+  it('kind=file 时新建直接进入文件表单，编辑器内无类型选择器', async () => {
+    const user = userEvent.setup();
+    renderPage('/aggregates?kind=file');
+    expect(await screen.findByTestId('filter-file')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('action-new-aggregate')).toHaveAttribute(
+      'aria-label',
+      '新建文件聚合',
+    );
+    await user.click(screen.getByTestId('action-new-aggregate'));
+    const editor = await screen.findByTestId('dialog-aggregate');
+    expect(screen.queryByTestId('dialog-type-picker')).not.toBeInTheDocument();
+    expect(within(editor).getByRole('heading', { name: '新建文件聚合' })).toBeInTheDocument();
+    expect(within(editor).getByRole('radiogroup', { name: '文件格式' })).toBeInTheDocument();
+    expect(within(editor).getByText(/类型创建后不可更改/)).toBeInTheDocument();
+    expect(within(editor).queryByRole('radiogroup', { name: '聚合类型' })).not.toBeInTheDocument();
+  });
+
+  it('全部筛选先选类型，选择书源后打开书源编辑器', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByTestId('card-mcp-201');
+    await user.click(screen.getByTestId('action-new-aggregate'));
+    const picker = await screen.findByTestId('dialog-type-picker');
+    await user.click(within(picker).getByTestId('type-option-book_source'));
+    const editor = await screen.findByTestId('dialog-aggregate');
+    expect(within(editor).getByRole('heading', { name: '新建书源聚合' })).toBeInTheDocument();
+    expect(within(editor).queryByRole('radiogroup', { name: '聚合类型' })).not.toBeInTheDocument();
+  });
+
+  it('kind=substore 类型页直接打开代理订阅聚合创建', async () => {
+    const user = userEvent.setup();
+    renderPage('/aggregates?kind=substore');
+    expect(await screen.findByTestId('filter-substore')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByTestId('action-new-aggregate')).toHaveAttribute(
+      'aria-label',
+      '新建代理订阅聚合',
+    );
+    await user.click(screen.getByTestId('action-new-aggregate'));
+    const editor = await screen.findByTestId('dialog-aggregate');
+    expect(screen.queryByTestId('dialog-type-picker')).not.toBeInTheDocument();
+    expect(within(editor).getByRole('heading', { name: '新建代理订阅聚合' })).toBeInTheDocument();
+  });
+});

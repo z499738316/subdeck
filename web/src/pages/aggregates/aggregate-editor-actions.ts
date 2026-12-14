@@ -1,0 +1,115 @@
+import type { QueryClient } from '@tanstack/react-query';
+import type { NavigateFunction } from 'react-router-dom';
+import type { AggregateListResponse } from '@/lib/contracts/generated';
+import type { Aggregate, JsonObject, Resource } from './aggregate-types';
+import { toAggregate } from './aggregate-types';
+import { api } from '@/lib/api';
+import { ApiError, errorMessage } from '@/lib/errors';
+import { invalidateByResource, queryKeys } from '@/lib/query-keys';
+import { toast } from '@/lib/toast';
+import {
+  buildAggregatePayload,
+  validateAggregateForm,
+  type AggregateFormState,
+} from './aggregate-model';
+
+interface SaveOptions {
+  form: AggregateFormState;
+  existing?: Aggregate | null;
+  /** 冲突弹窗确认后的重试：读取列表缓存里的最新 revision，不发送 force。 */
+  conflictRetry?: boolean;
+  queryClient: QueryClient;
+  navigate: NavigateFunction;
+  onOpenChange: (open: boolean) => void;
+  onSaved?: (aggregate: Aggregate, warnings: string[]) => void;
+  setSaving: (value: boolean) => void;
+  setErrors: (errors: string[]) => void;
+  setDirty: (dirty: boolean) => void;
+  setConflictOpen: (open: boolean) => void;
+  /** 已加载资源；文件聚合用于删除/不匹配校验，null/缺失表示未加载。 */
+  resources?: Resource[] | null;
+}
+
+/** 412/409 后的显式重试使用列表缓存中的最新 revision；缺失时回退当前快照。 */
+function latestRevision(queryClient: QueryClient, id: number, fallback: number): number {
+  const cached = queryClient.getQueryData<AggregateListResponse>(queryKeys.aggregates);
+  const item = cached?.data.find((entry) => entry.id === id);
+  return item?.revision ?? fallback;
+}
+
+/** 契约 fieldErrors → 行内错误列表；没有字段错误时回退通用错误文案。 */
+function errorList(err: unknown): string[] {
+  if (err instanceof ApiError) {
+    const found = err.fieldErrors
+      .map((item) => item.message)
+      .filter((message): message is string => Boolean(message));
+    if (found.length) return found;
+  }
+  return [errorMessage(err)];
+}
+
+export async function saveAggregateEditor(options: SaveOptions) {
+  const { form, existing, conflictRetry, queryClient, navigate, onOpenChange, onSaved } = options;
+  const found = validateAggregateForm(form, existing, options.resources);
+  if (found.length) {
+    options.setErrors(found);
+    // 错误列表在弹窗顶部，长表单滚动后可能看不到；用 toast 保证保存动作有可见反馈。
+    toast.error(found[0]);
+    return;
+  }
+  options.setSaving(true);
+  options.setErrors([]);
+  const payload: JsonObject = { ...buildAggregatePayload(form, existing) };
+  try {
+    const response = existing
+      ? await api.updateAggregate(
+          existing.id,
+          payload,
+          conflictRetry
+            ? latestRevision(queryClient, existing.id, existing.revision)
+            : existing.revision,
+        )
+      : await api.createAggregate(payload);
+    const aggregate = toAggregate(response.data.aggregate);
+    await invalidateByResource(queryClient, 'aggregates');
+    toast.success(existing ? '聚合配置已保存' : '聚合配置已创建', response.data.warnings?.[0]);
+    options.setDirty(false);
+    onSaved?.(aggregate, response.data.warnings || []);
+    onOpenChange(false);
+    if (aggregate.kind === 'profile') navigate(`/profile/${aggregate.id}`);
+  } catch (err) {
+    // 412/409：If-Match 失效或版本冲突，先刷新服务端最新 revision，再让用户重试。
+    if (err instanceof ApiError && (err.status === 409 || err.status === 412)) {
+      await invalidateByResource(queryClient, 'aggregates');
+      options.setConflictOpen(true);
+    } else {
+      options.setErrors(errorList(err));
+    }
+  } finally {
+    options.setSaving(false);
+  }
+}
+
+export async function deleteAggregateEditor(options: {
+  existing?: Aggregate | null;
+  queryClient: QueryClient;
+  onOpenChange: (open: boolean) => void;
+  setDeleting: (value: boolean) => void;
+  setDeleteOpen: (open: boolean) => void;
+  setDirty: (dirty: boolean) => void;
+}) {
+  if (!options.existing) return;
+  options.setDeleting(true);
+  try {
+    await api.deleteAggregate(options.existing.id, options.existing.revision);
+    await invalidateByResource(options.queryClient, 'aggregates');
+    toast.success('聚合配置已删除');
+    options.setDeleteOpen(false);
+    options.setDirty(false);
+    options.onOpenChange(false);
+  } catch (err) {
+    toast.error('删除失败', errorMessage(err));
+  } finally {
+    options.setDeleting(false);
+  }
+}

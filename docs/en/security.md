@@ -1,0 +1,151 @@
+---
+status: current
+owner: dev
+updated: 2026-12-08
+canonical_for: ["en-security"]
+supersedes: []
+---
+
+# Security
+
+This page describes the security model of the current Subdeck release and the deployment assumptions behind it. The Chinese documents [`docs/usage.md`](../usage.md) and [`docs/architecture.md`](../architecture.md) remain the source of truth; where behavior is not covered here, the code and tests are authoritative.
+
+## 1. Threat model
+
+Subdeck is designed for a single administrator on a single self-hosted instance:
+
+- There is one administrator account and one security boundary. Anyone who can log in to the admin session can read and change all configuration, including encrypted secrets through the UI.
+- There is no multi-tenancy, no role-based access control and no per-user isolation. Do not give accounts to untrusted users or expose the admin UI to the public internet without additional controls.
+- Public aggregate, AI gateway, MCP, collector and status-page endpoints are separate from the admin session. Protect public endpoints with access tokens where the content is sensitive.
+- Personal access tokens (PAT, 4.7.0) are optional automation credentials for the admin API. They cannot replace public aggregate, MCP, host `hk_` or status-page credentials, and they cannot manage their own lifecycle, change the admin password or disable 2FA.
+- The administrator is trusted to configure notification targets, AI upstreams, MCP servers and monitoring targets. Those configuration surfaces intentionally allow some private-network access (see section 8).
+
+Deployment assumptions:
+
+- The instance is reached through an HTTPS reverse proxy with a valid certificate.
+- The `8787` port is reachable only by the reverse proxy, not directly from the internet.
+- The data directory and backups are readable only by the operator and trusted processes.
+- The operator keeps the image and Node.js runtime up to date.
+
+## 2. Transport and reverse proxy
+
+- The application itself listens on plain HTTP. Terminate TLS at a reverse proxy such as nginx or Caddy.
+- The application assumes it is mounted at the site root. Sub-path reverse proxying is not supported.
+- `X-Forwarded-For` is ignored by default. Set `TRUST_PROXY` to the proxy address/CIDR/hostname, use `PROXY_SOCKET`, or use `PROXY_SECRET` with `X-Subdeck-Proxy-Token`. Otherwise every client appears as the proxy address and rate-limit/audit behavior is degraded.
+- Only trusted proxy requests provide `X-Forwarded-Proto`; an untrusted header cannot force HTTPS-only behavior.
+- `COOKIE_DOMAIN` may be set to share the login cookie between subdomains. Both sites must use the same protocol.
+
+## 3. Authentication, cookies and secrets
+
+- There is no default password. On a fresh instance the setup page asks the first visitor to create the administrator account and password. Complete setup before exposing the instance.
+- `ADMIN_PASSWORD` is optional and, when set, synchronizes the administrator password on every container start. Environment variables are visible to anyone who can run `docker inspect`; remove it after setup or password recovery.
+- The admin session uses an HTTP-only cookie with `SameSite=Lax` and `Path=/`. The `Secure` attribute is added when the request is HTTPS (direct TLS or trusted proxy `X-Forwarded-Proto: https`).
+- Sessions are persisted in SQLite (`auth_sessions`) as SHA-256 token hashes; the plaintext token exists only in the cookie. Restarting the process does not invalidate sessions. Logout, password change and explicit session revocation delete the stored rows. Upgrading from 2.10.2 still requires one fresh login because the old process-memory sessions cannot be migrated.
+- Passwords are stored as hashes, not plaintext.
+- Personal access tokens (PAT, 4.7.0) authenticate the admin API with `Authorization: Bearer pat_<48 base62>`. Only a SHA-256 hash is stored in `pat_tokens`; plaintext is shown once in the create response and never returned by list, audit, logs, errors or the UI. Tokens can be `readonly` (GET/HEAD only) or `readwrite`, expire after an optional 1-365 days, and are revoked immediately. Any `Authorization` header on a protected `/api/v1` route enters the PAT channel; invalid, expired, revoked or malformed tokens return 401 and never fall back to the session cookie. PAT requests do not create, refresh or clear sessions and do not set cookies. All PATs, including `readwrite`, are rejected on high-sensitivity session-only routes: backup export, every secrets reveal, token/access-key create/rotate/delete (MCP, hosts, aggregates, status page, PAT itself), host install script/offline package/install link/install command, profile plaintext downloads, protected link generation (aggregate/subscription links containing stored access tokens), MCP plaintext export, subscription access-token writes, credential-outbound test/check endpoints (AI, resource keys, notification channels, MCP check/test-call, book-source checks), MCP server/aggregation create/update/delete (including members) and tools list read/refresh, password and 2FA changes, and access-token management. PAT authentication failures are counted per IP (30/60s) and successful requests are limited per token (600/60s) and per IP (1200/60s); counters are process-local and reset on restart. The database query failing is a 500 fail-closed, not a 401.
+- `DATA_DIR/secret.key` is an AES-256-GCM key used for AI provider keys, AI assistant keys, notification channel configuration, resource version payloads, profile version snapshots, host tokens, service-monitor targets/summaries, status-page tokens, MCP configuration and aggregate access keys. The `aggregate_access_keys.key_cipher` column is ciphertext only; the key digest is an HMAC-SHA256 bound to `secret.key`, and the key hint stores only a short mask. The legacy `aggregates.access_token` column remains only as a 4.5.0 rollback mirror of the first enabled key and is not an authentication source for the multi-key model.
+- `secret.key` and `subdeck.db` must be backed up together. Anyone who obtains both can decrypt the saved ciphertext; backups are sensitive and should be protected accordingly.
+- API responses never return saved provider keys or notification secrets in plaintext. Lists show masked values; editing a saved key does not echo it back.
+- Losing `secret.key` is not a security bypass: existing ciphertext becomes unreadable and affected features return errors instead of silently generating a new key.
+
+## 4. CSRF and request validation
+
+- Non-`GET`/`HEAD` requests to `/api/v1` are checked against the `Origin` header and, when present, `Sec-Fetch-Site`.
+- The check accepts same-origin browser requests and non-browser clients without an `Origin` header; cross-site browser requests with a conflicting `Origin` are rejected with `403 csrf_origin_mismatch`.
+- `Host` and `Origin` must be well-formed; userinfo, paths, queries and multiple values are rejected. Untrusted `X-Forwarded-Host`/`X-Forwarded-Proto` values are ignored.
+- Request bodies and queries are parsed with size and shape limits. Normal bodies are limited to 8 MiB; AI gateway bodies are limited to 32 MiB.
+- PAT write requests skip the CSRF token (a PAT is not an ambient browser credential) but still require the same `Origin`/`Sec-Fetch-Site` check. Cookie-authenticated writes keep the exact CSRF and Origin behavior described above.
+- Public aggregate endpoints are not CSRF-protected because they are token-protected, read-oriented protocol endpoints; they are subject to their own access-token and rate checks.
+
+## 5. Security headers
+
+All responses include:
+
+- `X-Content-Type-Options: nosniff`
+- `Referrer-Policy: no-referrer`
+- `X-Frame-Options: DENY`
+- `Permissions-Policy` with a restrictive default
+
+HTML responses additionally receive a Content Security Policy with `default-src 'self'`, `script-src 'self'`, `frame-ancestors 'none'` and related restrictions (inline styles are allowed because the UI uses them). HSTS is emitted only when the request is HTTPS and the proxy is trusted; the application does not emit HSTS on plain HTTP or on untrusted forwarded headers.
+
+## 6. Rate limiting and lockout
+
+- Login attempts are limited per client IP: at most 6 in-flight password checks per IP; after 6 consecutive failures the IP is locked for 1 minute. The check is applied before password verification so concurrent attempts cannot bypass the lock.
+- Selected API routes and public download/install endpoints have per-route limits. Responses use `429` with `Retry-After`.
+- PAT traffic has its own fixed 60-second windows: 600 requests per token, 1200 per IP, and 30 failed authentications per IP (checked before the database lookup, so a full failure bucket also blocks a valid PAT from the same IP). Cookie sessions are not counted. The PAT rate limit stacks with route-level limits.
+- There is no global API-wide rate limit. A deployment exposed directly to the internet relies on the reverse proxy or an external gateway for overall request shaping.
+- Rate limits are keyed by client IP (or by a hashed authorization value where the route is subject-keyed). Behind a proxy, configure `TRUST_PROXY`/`PROXY_SOCKET`/`PROXY_SECRET` correctly; otherwise all clients share one bucket.
+
+## 7. Public endpoints and CORS
+
+- Public aggregate endpoints (`/rules/*`, `/tvbox/*`, `/booksource/*`, `/sub/*`, `/profile/*`, `/opml/*`, `/raw/*`), the AI gateway (`/ai/*`), monitoring endpoints (`/api/v1/host/*`, `/install/*`, `/status/*`) and MCP endpoints are reachable without the admin session.
+- Access tokens can be supplied as `?token=`, `X-Access-Token`, or for the AI gateway as `x-api-key`/`Authorization: Bearer`. The AI gateway requires an access token.
+- Each visible aggregate can hold up to 20 named access keys with enable/disable, rotation and deletion. Disabling, deleting or rotating a key takes effect on the next request; in-flight requests finish. Key lists return only name, remark, mask, state and usage counters; the full secret or protected link is returned once on create/rotate and on an explicit copy action (`no-store`, audited without the value).
+- AI aggregate keys can set per-key RPM, TPM and concurrency limits. Quota is off by default; when exceeded the gateway returns 429 with `Retry-After` and one of `ai_rpm_exceeded`, `ai_tpm_exceeded`, `ai_concurrency_exceeded`. Quota counters are process-local, cleared immediately when the quota is disabled or the key is deleted, and reset on restart.
+- Access logs for authenticated public requests record the key id and name only, never the secret or mask; historical log rows keep the id/name after the key is deleted.
+- Public aggregates return CORS `Access-Control-Allow-Origin: *` so browser-based clients can read them. Do not put confidential data in an aggregate unless it has an access token.
+- Tokens placed in URLs can appear in browser history, reverse-proxy logs, CDN logs and screenshots. Prefer request headers where the client supports them.
+- Disabled, expired, missing or wrong-token public aggregates return `404` with `Cache-Control: no-store`; disabled MCP aggregates return `403 endpoint_disabled`. Public responses support ETag/304 for caching.
+- Subscription aggregates may contain node credentials; anyone with the link can read the content when no token is configured.
+- The AI gateway logs do not store upstream API keys, request bodies, prompts or authenticated upstream URLs; they do store metadata such as aggregate/model name, request ID, status and usage.
+- Optional AI request sampling (4.11.0) is off by default. When enabled it stores only whitelisted, redacted metadata (request ID, aggregate/resource names, models, protocol/endpoint, candidate/attempt counts, upstream/client status, latency, token counts, request counters, normalized stop reason and error category) with a 1–72 hour retention and a 20,000-row cap. It never stores prompts, response bodies, SSE frames, tool names/arguments, media bytes, Authorization/Cookie values, access keys, upstream key identifiers, IP addresses, User-Agents or upstream URLs. Configuration, samples and clear are Cookie-session only; PATs receive 403. Samples live in the main SQLite database and therefore remain in DB/WebDAV backups until overwritten; the retention window applies to the live database only.
+
+## 8. SSRF and outbound request boundaries
+
+Subdeck has several outbound request surfaces with different trust rules. The administrator is trusted to configure targets; the goal is to prevent a compromised or misconfigured target from reaching unexpected infrastructure, not to restrict the administrator's own choices.
+
+All fetch-based HTTP(S) egress goes through one undici transport (4.12.0). Address checks and the TCP/TLS connection share the same DNS answer: the validated address set is pinned to the connection via a per-request `lookup`, redirects are re-validated and pinned per hop, and a failed lookup or private result fails closed. TLS SNI/Host and certificate verification are preserved, URL hostnames are never rewritten to IPs, and no proxy agent or global dispatcher is installed.
+
+- **AI upstreams**: loopback and private-network addresses are explicitly allowed (for example a local Ollama or LM Studio server). Only `http`/`https` is accepted, URLs with credentials are rejected, and redirects are never followed automatically, so a provider key cannot be forwarded to another host. Every request revalidates the address.
+- **Notification channels**: webhook, ntfy, Bark and Gotify targets allow loopback/private addresses by default. Feishu/Lark and PushPlus are pinned to their official services and never allow private addresses; official hosted ntfy/Bark services always block private addresses even if DNS resolves to a private IP. Redirects are limited to 5 hops and validated per hop; cross-origin redirects for fixed-host channels fail.
+- **Third-party import and source sync**: link imports and scheduled source/TVBox/book-source updates block loopback, private, link-local, CGNAT, unspecified, multicast and broadcast addresses, including DNS results, and re-check every redirect.
+- **Health checks**: book-source, proxy-subscription and TVBox/live-source checks only fetch network metadata. They block loopback/private/link-local/CGNAT targets, re-check redirects, and store only host, status, timing and reason codes, not full URLs or sensitive headers.
+- **Service monitoring**: private-network targets are allowed, but cloud metadata endpoints (including well-known link-local and provider metadata addresses and hostnames), loopback, link-local, unspecified, multicast and broadcast addresses are always rejected. The metadata check takes precedence over the private-network allowance; DNS answers and every redirect are re-checked.
+- **MCP upstream servers**: each server has an explicit `allowPrivate` setting. Private access is off by default; when enabled, URL protocol and credential checks still apply.
+- **AI assistant fetch tool**: blocks private and cloud-metadata addresses and re-checks redirects. The assistant cannot bypass the same boundaries as the underlying tools.
+- **Automated backup WebDAV**: HTTPS only, no userinfo/query/fragment. The host must resolve to public addresses only (loopback, RFC1918, link-local, CGNAT, multicast, reserved, cloud metadata and `localhost`/`.local`/`.internal`/`.lan` are rejected); DNS is re-resolved and the connection pinned for every request. Redirects are re-checked per hop; cross-origin or HTTP downgrade redirects fail as `unsafe_redirect` and never receive the Basic credentials. The implementation deliberately does not reuse the fake-IP exception used by other import/check surfaces.
+
+## 9. Logging and data exposure
+
+- The structured logger redacts credential-like keys and sanitizes URL query strings and userinfo. Logs do not contain API keys, passwords, session tokens or full notification URLs.
+- Access logs, audit logs and gateway logs store metadata needed for operations (route, status, timing, request ID, object name, host). They do not store request bodies, prompts, provider keys or authenticated upstream URLs.
+- Notification messages contain object names, hosts and error categories only; they do not include full URLs, tokens or subscription contents.
+- Health-check and monitoring records store hosts, reason codes, status and timing, not full source URLs or headers.
+- Automated backup encryption uses `BACKUP_PASSPHRASE` only. The passphrase is never stored in the database, settings, backup package, logs, audit records, notifications, URLs or browser storage; the settings API only reports `configured`, `missing` or `invalid`. A missing or weak passphrase fails the run instead of silently producing an unencrypted package.
+- WebDAV credentials are encrypted with `secret.key`; the API returns only whether a username/password is configured. Remote uploads use a temporary object and a final rename, never overwrite existing objects, and remote deletion is restricted to the configured origin, directory and backup filename prefix. There is no connectivity test endpoint, so the WebDAV surface cannot be used as a general-purpose probe.
+- The data directory still contains the database, ciphertext, password hash and `secret.key`. Protect it like a credential store.
+- Avoid putting secrets or personal data in resource/aggregate/model names; names are displayed in the UI, audit logs and notification titles.
+
+## 10. Vulnerability disclosure
+
+Please do not open a public issue for a security vulnerability.
+
+- Preferred: use GitHub Security Advisories for the repository at `https://github.com/z499738316/subdeck`.
+- Email: `godofwar@gow.cc`.
+- Include the affected version, deployment mode (Docker/local), steps to reproduce, impact and any suggested fix. Do not include production credentials, real customer data or live tokens.
+- The maintainers will acknowledge the report and coordinate a fix and disclosure. There is no bug bounty program.
+
+## 11. Supported versions
+
+- Security fixes are provided for the current 4.19.x line.
+- Pre-release builds are suitable for evaluation and controlled self-hosting, not for high-assurance production without an operator risk decision.
+- Older versions are not supported after the supported upgrade path is published.
+
+## 12. Source code and AGPL-3.0
+
+Subdeck is licensed under AGPL-3.0-only. The corresponding source is available at `https://github.com/z499738316/subdeck`. If you run a modified version as a network service, section 13 of AGPL-3.0 requires you to offer the corresponding source to the users of that service. Security fixes should be contributed upstream when possible.
+
+## 13. Known limitations
+
+- No MFA, RBAC, multi-tenancy or per-user permissions. The single administrator account is the security boundary.
+- No global API rate limit; only selected routes have per-route limits.
+- Public aggregate and AI gateway endpoints use CORS `*`.
+- Access tokens may be placed in URLs and can leak through logs, history or screenshots.
+- AI upstreams and some notification/MCP targets intentionally allow private-network access when configured; do not treat Subdeck as a network segmentation boundary.
+- MCP WebSocket (`ws`/`wss`) upstream handshakes are not covered by the pinned-address transport; a malicious MCP WebSocket hostname can still rebind between the check and the handshake. Use HTTP/SSE upstreams when the target is not fully trusted (tracked in `docs/tech-debt.md` §4).
+- An externally configured Sub-Store API URL (`SUBSTORE_API_URL`) is treated as administrator-trusted and is not subject to private-network rejection; it is still resolved once and pinned per request.
+- Outbound HTTP(S) proxy environment variables (`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`) are not supported or read; route traffic through a TUN/intercepting proxy if needed.
+- Per-key AI quota counters are in-process only; multiple replicas or restarts count independently, so quota is not a hard cross-instance guarantee.
+- Session state is in process memory; a restart logs everyone out, and horizontal scaling is not supported.
+- The web UI and built-in operational messages are currently Simplified Chinese only.
+- The application stores encrypted secrets that are decryptable by anyone with the data directory and `secret.key`; filesystem permissions and backup handling are part of the security boundary.

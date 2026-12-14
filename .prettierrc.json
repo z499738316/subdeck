@@ -1,0 +1,18 @@
+{
+  "singleQuote": true,
+  "semi": true,
+  "trailingComma": "all",
+  "printWidth": 100,
+  "tabWidth": 2,
+  "useTabs": false,
+  "arrowParens": "always",
+  "endOfLine": "lf",
+  "overrides": [
+    {
+      "files": "web/src/lib/contracts/generated.ts",
+      "options": {
+        "printWidth": 20000
+      }
+    }
+  ]
+}

@@ -1,0 +1,352 @@
+import {
+  e2eApiContext,
+  expect,
+  test,
+  type APIRequestContext,
+  type Page,
+} from '../helpers/playwright';
+import {
+  cleanupFixtures,
+  expectNoFixtureResidue,
+  gotoHash,
+  loginApi,
+  seedFixtures,
+  uniqueSuffix,
+  type Fixtures,
+} from '../helpers/e2e-helpers';
+
+/*
+ * 02 §9.4 关键交互路径。F01 登录/初始化由 r1-routes 覆盖，F06 MCP 由
+ * r1-security SEC-07/08/09 覆盖，F10 横切由 r1-keyboard / r1-responsive /
+ * r1-security 覆盖；本文件覆盖 F02–F05、F07–F09。
+ * 所有对象均为 R1-T- 前缀测试自建对象，afterAll 统一删除。
+ */
+
+const PREFIX = `R1-T-F-${uniqueSuffix()}-`;
+let api: APIRequestContext;
+let fixtures: Fixtures;
+
+test.beforeAll(async ({ playwright, baseURL }) => {
+  api = await e2eApiContext(playwright, baseURL);
+  await loginApi(api);
+  fixtures = await seedFixtures(api, PREFIX);
+});
+
+test.afterAll(async () => {
+  if (fixtures) {
+    const leftovers = await cleanupFixtures(api, fixtures);
+    expect(leftovers, '清理失败项').toEqual([]);
+    await expectNoFixtureResidue(api, PREFIX);
+  }
+  await api?.dispose();
+});
+
+async function openPage(page: Page, hash: string, testId: string): Promise<void> {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await loginApi(page.request);
+  await gotoHash(page, hash);
+  await expect(page.getByTestId(testId)).toBeVisible();
+}
+
+async function openAggregateEditor(page: Page, kind: string, id: number) {
+  const card = page.getByTestId(`card-${kind}-${id}`);
+  await expect(card).toBeVisible();
+  await card.getByTestId(`action-edit-${id}`).click();
+  const dialog = page.getByTestId('dialog-aggregate');
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+test('F02 规则编辑：脏标记、保存、历史版本、去聚合发布', async ({ page }) => {
+  await openPage(page, `#/r/${fixtures.ruleProxy.id}`, 'page-editor');
+  const marker = `R1-T-EDIT-${uniqueSuffix()}`;
+  await page.getByTestId('editor-codemirror').locator('.cm-content').click();
+  await page.keyboard.type(`\nDOMAIN,${marker},PROXY\n`);
+  await expect(page.getByTestId('editor-dirty')).toBeVisible();
+  await expect(page.getByTestId('editor-save')).toBeEnabled();
+  await page.getByTestId('editor-save').click();
+  await expect(page.getByTestId('editor-dirty')).toBeHidden();
+  await expect(page.getByTestId('editor-codemirror')).toContainText(marker);
+
+  await page.getByTestId('action-more').click();
+  await page.getByRole('menuitem', { name: '历史版本' }).click();
+  const versions = page.getByTestId('dialog-version-history');
+  await expect(versions).toBeVisible();
+  await expect(versions.getByRole('heading', { name: '历史版本' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(versions).toBeHidden();
+
+  await expect(page.getByTestId('action-copy-public-link')).toHaveCount(0);
+  await expect(page.getByTestId('action-editor-aggregate')).toBeVisible();
+  await page.getByTestId('action-more').click();
+  const aggregateItem = page.getByRole('menuitem', { name: '去聚合发布' });
+  await expect(aggregateItem).toBeVisible();
+  await aggregateItem.click();
+  await expect(page.getByTestId('page-aggregates')).toBeVisible();
+});
+
+test('F03 聚合发布：停用返回 404，恢复后带 token 返回 200', async ({ page }) => {
+  const publicPath = `/rules/proxy/${fixtures.aggRules.slug}`;
+  const withToken = `?token=${encodeURIComponent(fixtures.aggRules.accessToken)}`;
+  await openPage(page, '#/aggregates', 'page-aggregates');
+  const dialog = await openAggregateEditor(page, 'rules', fixtures.aggRules.id);
+  const publish = dialog.getByRole('checkbox', { name: '发布到公开链接' });
+  await expect(publish).toBeChecked();
+  await publish.click();
+  // 02 §2.3.3：发布开关为关时按钮文案为「保存」。
+  await dialog.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect((await api.get(`${publicPath}${withToken}`)).status(), '停用后应 404').toBe(404);
+
+  await openAggregateEditor(page, 'rules', fixtures.aggRules.id);
+  await expect(publish).not.toBeChecked();
+  await publish.click();
+  await dialog.getByRole('button', { name: '保存并发布' }).click();
+  await expect(dialog).toBeHidden();
+  expect((await api.get(`${publicPath}${withToken}`)).status(), '恢复后应 200').toBe(200);
+});
+
+test('F04 书源体检分区与公开书源链接', async ({ page }) => {
+  await openPage(page, `#/r/${fixtures.bookSource.id}`, 'resource-editor-header');
+  const panel = page.getByTestId('panel-book-source-checks');
+  // 默认在「内容」分区，体检面板未挂载；体检是渐进披露的第二分区。
+  await expect(page.getByTestId('tab-content')).toHaveAttribute('data-state', 'active');
+  await expect(panel).toHaveCount(0);
+  await page.getByTestId('tab-checks').click();
+  await expect(panel).toBeVisible();
+  await page.getByTestId('tab-content').click();
+  await expect(panel).toBeHidden();
+  // 工具栏入口同样切到体检分区。
+  await page.getByTestId('action-open-book-source-checks').click();
+  await expect(panel).toBeVisible();
+  // 资源直链已停用；书源通过书源聚合发布，聚合链接仍是公开出口。
+  const resourceLink = await api.get(`/booksource/${fixtures.bookSource.slug}.json`);
+  expect(resourceLink.status(), '资源直链应 404').toBe(404);
+  const aggregateLink = await api.get(
+    `/booksource/${fixtures.aggBookSource.slug}?token=${encodeURIComponent(
+      fixtures.aggBookSource.accessToken,
+    )}`,
+  );
+  expect(aggregateLink.status(), '书源聚合链接应 200').toBe(200);
+});
+
+test('F05a AI 集群编辑器：三个 Tab、模型卡片与模型映射可达', async ({ page }) => {
+  await openPage(page, `#/r/${fixtures.aiModel.id}`, 'page-ai-cluster-editor');
+  // 默认模型 Tab：卡片网格；连接区在「基础信息」Tab，不再常驻模型页。
+  await expect(page.getByTestId('model-card-grid')).toBeVisible();
+  await expect(page.getByTestId('model-table')).toHaveCount(0);
+  await expect(page.getByTestId('connection-panel')).toHaveCount(0);
+  await expect(page.getByTestId('tab-connection')).toHaveCount(0);
+  await expect(page.getByTestId('tab-billing')).toHaveCount(0);
+  await expect(page.getByTestId('tab-basic')).toContainText('基础信息');
+  await expect(page.getByTestId('tab-models')).toContainText('模型');
+  await expect(page.getByTestId('tab-mappings')).toContainText('模型映射');
+  await expect(page.getByTestId('tab-test')).toHaveCount(0);
+  await page.getByTestId('tab-basic').click();
+  await expect(page.getByTestId('connection-panel')).toBeVisible();
+  await expect(page.getByTestId('key-panel')).toBeVisible();
+  await expect(page.getByTestId('key-panel')).toBeVisible();
+  await expect(page.getByTestId('budget-panel')).toHaveCount(0);
+  await expect(page.getByTestId('cluster-pricing-panel')).toHaveCount(0);
+  for (const legacyText of [
+    '计费与预算',
+    '集群默认计费',
+    '高级（旧数据兼容）',
+    '协议（只读）',
+    '允许访问本机与局域网',
+    '类型配置',
+    '上游映射',
+    '集群旧默认类型',
+    '计费作用域',
+    '上游密钥池',
+  ]) {
+    await expect(page.getByText(legacyText), `旧文案不应出现：${legacyText}`).toHaveCount(0);
+  }
+  await expect(page.getByTestId('test-run')).toHaveCount(0);
+  await page.getByTestId('tab-mappings').click();
+  await expect(page.getByTestId('mapping-tab')).toBeVisible();
+  await expect(page.getByTestId('mapping-search')).toBeVisible();
+  await expect(page.getByTestId('mapping-row-0')).toBeVisible();
+  await expect(page.getByTestId('mapping-original-0')).toBeVisible();
+  await page.getByTestId('tab-models').click();
+  await expect(page.getByTestId('model-card-grid')).toBeVisible();
+  // 测试连接在模型卡片上，不再有测试 Tab/页头快捷入口。
+  await expect(page.getByTestId('action-go-test')).toHaveCount(0);
+  await expect(page.getByTestId('model-test-0')).toBeVisible();
+  await page.getByTestId('model-test-0').click();
+  await expect(page.getByTestId('model-test-dialog')).toBeVisible();
+  await page.getByTestId('model-test-close').click();
+  // 旧深链不兼容：?tab=billing / ?tab=connection 回退到模型 Tab。
+  await gotoHash(page, `#/r/${fixtures.aiModel.id}?tab=billing`);
+  await expect(page.getByTestId('model-card-grid')).toBeVisible();
+  await expect(page).not.toHaveURL(/tab=/);
+  await gotoHash(page, `#/r/${fixtures.aiModel.id}?tab=connection`);
+  await expect(page.getByTestId('model-card-grid')).toBeVisible();
+  // 新深链直达：?tab=mappings。
+  await gotoHash(page, `#/r/${fixtures.aiModel.id}?tab=mappings`);
+  await expect(page.getByTestId('mapping-tab')).toBeVisible();
+});
+
+test('F05b AI 聚合：接入弹窗不回显密钥，密钥面板轮换立即生效', async ({ page }) => {
+  await openPage(page, '#/aggregates?kind=ai', 'page-aggregates');
+  const card = page.getByTestId(`card-ai-${fixtures.aggAi.id}`);
+  await card.getByRole('button', { name: /接入信息/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'AI 聚合接入' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('访问密钥（必填）');
+  await expect(dialog).not.toContainText(fixtures.aggAi.accessToken);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+
+  const editor = await openAggregateEditor(page, 'ai', fixtures.aggAi.id);
+  await expect(editor).toContainText('默认密钥');
+  await editor.getByRole('button', { name: '轮换密钥「默认密钥」' }).click();
+  const rotate = page.getByRole('alertdialog').filter({ hasText: '轮换密钥「默认密钥」？' });
+  await expect(rotate).toBeVisible();
+  await rotate.getByRole('button', { name: '轮换密钥' }).click();
+  const result = page.getByTestId('dialog-key-secret');
+  await expect(result).toBeVisible();
+  await expect(result).toContainText('密钥轮换成功');
+  await expect(result).not.toContainText(fixtures.aggAi.accessToken);
+  await result.getByRole('button', { name: '完成', exact: true }).click();
+  const closeConfirm = page.getByRole('alertdialog').filter({ hasText: '尚未复制密钥' });
+  await expect(closeConfirm).toBeVisible();
+  await closeConfirm.getByRole('button', { name: '仍然关闭' }).click();
+  await editor.getByRole('button', { name: '取消', exact: true }).click();
+  await expect(editor).toBeHidden();
+});
+
+test('F05c AI 聚合接入复制失败时提示检查剪贴板权限', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: () => Promise.reject(new Error('R1-T clipboard denied')) },
+    });
+    Object.defineProperty(document, 'execCommand', {
+      configurable: true,
+      value: () => false,
+    });
+  });
+  await openPage(page, '#/aggregates?kind=ai', 'page-aggregates');
+  const card = page.getByTestId(`card-ai-${fixtures.aggAi.id}`);
+  await card.getByRole('button', { name: /接入信息/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'AI 聚合接入' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: '复制 Base URL' }).click();
+  await expect(
+    page.locator('[data-sonner-toast]').filter({ hasText: '复制失败，请检查浏览器剪贴板权限' }),
+  ).toBeVisible();
+});
+
+test('F05d 强制密钥聚合编辑器显示访问密钥面板，旧单密钥开关已移除', async ({ page }) => {
+  await openPage(page, '#/aggregates', 'page-aggregates');
+  for (const [kind, id] of [
+    ['ai', fixtures.aggAi.id],
+    ['profile', fixtures.aggProfile.id],
+  ] as const) {
+    const dialog = await openAggregateEditor(page, kind, id);
+    await expect(dialog).toContainText('默认密钥');
+    await expect(dialog.getByRole('button', { name: '轮换密钥「默认密钥」' })).toBeVisible();
+    await expect(dialog.getByRole('switch', { name: '启用访问密钥' })).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  }
+});
+
+test('F08 日志：访问/操作详情与日志设置', async ({ page }) => {
+  const seeded = await api.get(
+    `/rules/proxy/${fixtures.aggRules.slug}?token=${encodeURIComponent(
+      fixtures.aggRules.accessToken,
+    )}`,
+  );
+  expect(seeded.status(), '造访问日志应成功').toBe(200);
+  await openPage(page, '#/logs?tab=access', 'page-logs');
+  const accessRow = page.getByRole('button', { name: /查看访问日志 #/ }).first();
+  await expect(accessRow).toBeVisible();
+  await accessRow.click();
+  await expect(page.getByTestId('sheet-access-log')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('sheet-access-log')).toBeHidden();
+
+  await page.getByTestId('logs-tab-audit').click();
+  await expect(page.getByTestId('tab-audit')).toBeVisible();
+  const auditRow = page.getByRole('button', { name: /查看操作日志 #/ }).first();
+  await expect(auditRow).toBeVisible();
+  await auditRow.click();
+  await expect(page.getByTestId('sheet-audit-log')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('sheet-audit-log')).toBeHidden();
+
+  await page.getByTestId('logs-tab-notify').click();
+  await expect(page.getByTestId('tab-notify')).toBeVisible();
+  await page.getByRole('button', { name: '日志设置' }).click();
+  await expect(page.getByTestId('dialog-log-settings')).toBeVisible();
+  await expect(page.getByTestId('field-logRetentionDays')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('dialog-log-settings')).toBeHidden();
+});
+
+test('F11 写路径：TVBox 新建与已保存通知渠道编辑真实返回 201/200', async ({ page }) => {
+  const name = `${PREFIX}TVBOX-${uniqueSuffix()}`;
+  await openPage(page, '#/tvbox', 'page-resources');
+  await page.getByTestId('action-new-resource').click();
+  const dialog = page.getByTestId('dialog-new-resource');
+  await expect(dialog).toBeVisible();
+  await page.getByTestId('field-name').fill(name);
+  const [created] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.url().includes('/api/v1/resources') && response.request().method() === 'POST',
+    ),
+    dialog.getByRole('button', { name: /创建并编辑/ }).click(),
+  ]);
+  expect(created.status(), await created.text()).toBe(201);
+  const createdBody = (await created.json()) as { data: { resource: { id: number } } };
+  const resourceId = createdBody.data.resource.id;
+  await expect(page).toHaveURL(new RegExp(`#/r/${resourceId}`));
+
+  const detail = await api.get(`/api/v1/resources/${resourceId}`);
+  expect(detail.status()).toBe(200);
+  const revision = ((await detail.json()) as { data: { revision: number } }).data.revision;
+  const deleted = await api.delete(`/api/v1/resources/${resourceId}`, {
+    headers: { 'If-Match': `"rev-${revision}"` },
+  });
+  expect([200, 204], '清理新建资源').toContain(deleted.status());
+
+  await gotoHash(page, '#/settings?section=notify');
+  await expect(page.getByTestId('section-notify')).toBeVisible();
+  await page.getByTestId(`action-edit-channel-${fixtures.channel.channelId}`).click();
+  const channel = page.getByTestId('dialog-channel');
+  await expect(channel).toBeVisible();
+  const [updated] = await Promise.all([
+    page.waitForResponse(
+      (response) =>
+        response.url().includes(`/api/v1/notification-channels/${fixtures.channel.channelId}`) &&
+        response.request().method() === 'PUT',
+    ),
+    channel.getByTestId('action-save-channel').click(),
+  ]);
+  expect(updated.status(), await updated.text()).toBe(200);
+  await expect(channel).toBeHidden();
+});
+
+test('F09 设置：公开地址校验、通知渠道、安全面板', async ({ page }) => {
+  await openPage(page, '#/settings?section=service', 'page-settings');
+  await expect(page.getByTestId('form-public-base')).toBeVisible();
+  await page.getByTestId('action-run-validation').click();
+  await expect(page.getByTestId('validation-summary')).toBeVisible({ timeout: 20_000 });
+
+  await gotoHash(page, '#/settings?section=notify');
+  await expect(page.getByTestId('section-notify')).toBeVisible();
+  await page.getByTestId('action-add-channel').click();
+  const channel = page.getByTestId('dialog-channel');
+  await expect(channel).toBeVisible();
+  await expect(channel.getByTestId('field-channel-name')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(channel).toBeHidden();
+
+  await gotoHash(page, '#/settings?section=appearance');
+  await expect(page.getByTestId('panel-theme')).toBeVisible();
+  await expect(page.getByTestId('panel-password')).toBeVisible();
+  await expect(page.getByTestId('action-save-password')).toBeVisible();
+});
