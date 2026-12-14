@@ -74,8 +74,8 @@ jobs:
                 printf '%s\n' "$log"
                 echo '```'
               } >> "$GITHUB_STEP_SUMMARY"
-              msg="$(printf '%s' "$log" | tr '\r\n' '  ' | cut -c1-3000)"
-              echo "::error::Docker smoke failed: ${SMOKE_REASON:-unknown}; logs: ${msg}"
+              msg="$(printf '%s' "$log" | base64 -w0 | cut -c1-3000)"
+              echo "::error::Docker smoke failed: ${SMOKE_REASON:-unknown}; logs_base64: ${msg}"
             fi
             docker rm -f subdeck-ci-smoke >/dev/null 2>&1 || true
             rm -rf "$DATA_DIR"
@@ -83,6 +83,7 @@ jobs:
           trap cleanup EXIT
           fail_smoke() {
             SMOKE_REASON="$1"
+            echo "::error::Docker smoke reached: ${SMOKE_REASON}"
             exit 1
           }
           # 从容器内部探活，不依赖宿主端口映射/端口冲突。
