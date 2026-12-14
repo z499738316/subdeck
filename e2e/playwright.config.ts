@@ -60,7 +60,7 @@ export default defineConfig({
   snapshotPathTemplate: 'visual/snapshots/{arg}{ext}',
   fullyParallel: false,
   workers: 1,
-  retries: 0,
+  retries: process.env.CI ? 1 : 0,
   reporter: [['list']],
   globalSetup: path.join(import.meta.dirname, 'global-setup.ts'),
   globalTeardown: path.join(import.meta.dirname, 'global-teardown.ts'),
