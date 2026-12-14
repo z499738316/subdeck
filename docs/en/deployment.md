@@ -261,9 +261,7 @@ docker exec -u node <container> node /app/scripts/db-restore.js \
 
 ## 8. Multi-architecture builds
 
-This repository currently validates the `linux/amd64` build only and does not push multi-architecture images. The collector stage must run on `linux/amd64` because it downloads a fixed `linux-amd64` Go toolchain and cross-compiles `linux-arm64`.
-
-The current `Dockerfile` does not force `--platform` on the agent stage, so a multi-architecture build additionally requires changing that stage to `FROM --platform=$BUILDPLATFORM node:26.13.0-alpine@sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216 AS agent` (or an equivalent amd64 build host) before running buildx. The Dockerfile leaves the stage unchanged and validates amd64 only. Other stages follow the target platform. VictoriaMetrics is copied from its official multi-architecture image, and the Node.js base image supports both architectures. Node.js/Alpine and VictoriaMetrics base images are pinned by digest in the `Dockerfile`.
+The published Docker Hub image supports `linux/amd64` and `linux/arm64`. The agent stage is pinned to `FROM --platform=$BUILDPLATFORM ... AS agent`, so it runs on the amd64 builder and cross-compiles both collector binaries; all other stages follow the target platform. Building arm64 on an amd64 host requires QEMU/binfmt support (for example `docker run --privileged --rm tonistiigi/binfmt --install arm64`). VictoriaMetrics is copied from its official multi-architecture image, and the Node.js base image supports both architectures. Node.js/Alpine and VictoriaMetrics base images are pinned by digest in the `Dockerfile`.
 
 The commands below reuse `KEY_DIR`, `PUB` and the temporary `agent.key` generated in section 9. Generate them first if you start from this section.
 
@@ -277,7 +275,7 @@ docker buildx build --platform linux/amd64 \
   --load -t sub-deck:dev .
 ```
 
-Multi-architecture build pattern (requires a registry output; not performed by default):
+Multi-architecture build pattern (requires a registry output):
 
 ```bash
 docker buildx build --platform linux/amd64,linux/arm64 \

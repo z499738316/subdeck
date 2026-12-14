@@ -65,4 +65,4 @@ git merge-base --is-ancestor <公开基线> HEAD   # 历史未被重写
 2. 版权人/组织地址/镜像地址/安全联系：`godofwar` / `https://github.com/z499738316/subdeck` / `z499738316/subdeck` / `godofwar@gow.cc`。
 3. CLA/双许可：已确认，按当前 CLA 与 AGPL-3.0-only + 商业双许可文本执行。
 4. git 历史：新建单提交公开历史，旧历史不发布。
-5. 公开镜像：发布到 Docker Hub `z499738316/subdeck`。
+5. 公开镜像：发布到 Docker Hub `z499738316/subdeck`，支持 `linux/amd64` 与 `linux/arm64`。

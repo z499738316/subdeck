@@ -40,6 +40,8 @@ docker run -d --name subdeck \
   z499738316/subdeck:latest
 ```
 
+The published image supports `linux/amd64` and `linux/arm64`.
+
 Open `http://127.0.0.1:8787/`. There is no default password: the first visit shows a setup page where you create the administrator account and password. The data directory is `/data` inside the container: `data/` holds `subdeck.db`, `secret.key`, the embedded subscription engine data and VictoriaMetrics data; `substore-data/` is the optional host mount for the subscription engine.
 
 `ADMIN_PASSWORD` is optional. When set, it synchronizes the administrator password on every container start and is therefore visible to anyone who can run `docker inspect`. Remove it after the initial setup or password recovery. The image embeds VictoriaMetrics (loopback only, `127.0.0.1:8428`); set `VM_ENABLED=0` to disable it.

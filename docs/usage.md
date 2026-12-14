@@ -70,6 +70,7 @@ P8-R1 起管理端为 React 界面：左侧导航分为资源、聚合、AI 助�
 ```bash
 # 推荐：直接使用已发布镜像
 SUB_DECK_IMAGE=z499738316/subdeck:latest docker compose up -d
+# 公开镜像支持 linux/amd64 与 linux/arm64
 # 或按 README 的 Docker 构建步骤生成本地镜像后：
 # docker compose up -d
 docker compose logs -f sub-deck
