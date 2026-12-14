@@ -4,7 +4,7 @@
 # 收到 TERM/INT 时转发给 Node 与 VM，Node 退出后终止 VM 并透传退出码。
 
 VM_BIN=/usr/local/bin/victoria-metrics
-VM_VERSION=v1.157.0
+VM_VERSION=v1.158.0
 DEFAULT_VM_ADDR=127.0.0.1:8428
 DEFAULT_VM_LATENCY=10s
 

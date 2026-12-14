@@ -108,7 +108,7 @@ test('CI 覆盖静态检查/测试/门禁/审计命令', () => {
     'npm sbom --omit=dev --sbom-format=cyclonedx',
   ])
     assert.ok(ci.includes(command), `ci.yml 缺少命令：${command}`);
-  assert.match(ci, /uses: actions\/upload-artifact@v4/);
+  assert.match(ci, /uses: actions\/upload-artifact@v7/);
   // npm sbom 需要已安装依赖；审计 job 必须先 npm ci，否则干净 checkout 会 ESBOMPROBLEMS。
   const auditJob = ci.slice(ci.indexOf('  audit:'), ci.indexOf('\n  audit:') + 5000);
   assert.match(auditJob, /^ {6}- run: npm ci$/m);
@@ -138,7 +138,7 @@ test('e2e workflow 安装 Chromium 并跑并行 e2e', () => {
   const e2e = workflows['e2e.yml'];
   assert.match(e2e, /npx playwright install --with-deps chromium/);
   assert.match(e2e, /npm run e2e:sharded/);
-  assert.match(e2e, /uses: actions\/upload-artifact@v4/);
+  assert.match(e2e, /uses: actions\/upload-artifact@v7/);
   assert.match(e2e, /path: test-results\//);
   assert.match(e2e, /if: failure\(\)/);
 });
@@ -168,8 +168,8 @@ test('第三方 action 固定完整 commit SHA', () => {
 
 test('CodeQL 权限最小化', () => {
   const codeql = workflows['codeql.yml'];
-  assert.match(codeql, /github\/codeql-action\/init@v3/);
-  assert.match(codeql, /github\/codeql-action\/analyze@v3/);
+  assert.match(codeql, /github\/codeql-action\/init@v4/);
+  assert.match(codeql, /github\/codeql-action\/analyze@v4/);
   assert.match(codeql, /languages: javascript-typescript/);
   assert.match(codeql, /schedule:/);
   assert.match(codeql, /security-events: write/);
@@ -182,7 +182,7 @@ test('CodeQL 权限最小化', () => {
 test('dependency-review 高危阻断且只读', () => {
   const review = workflows['dependency-review.yml'];
   assert.match(review, /^ {2}pull_request:/m);
-  assert.match(review, /uses: actions\/dependency-review-action@v4/);
+  assert.match(review, /uses: actions\/dependency-review-action@v5/);
   assert.match(review, /fail-on-severity: high/);
   assert.doesNotMatch(review, /pull-requests:\s*write/);
 });

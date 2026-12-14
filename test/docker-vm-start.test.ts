@@ -344,7 +344,7 @@ test('默认启动 VM 与 Node，TERM 转发给两者并返回 Node 退出码', 
   await waitFor(
     () => fs.existsSync(env.FAKE_NODE_LOG) && run.output().includes('VictoriaMetrics 已就绪'),
   );
-  assert.match(run.output(), /v1\.157\.0/);
+  assert.match(run.output(), /v1\.158\.0/);
   assert.match(run.output(), new RegExp(env.VM_LISTEN_ADDR.replace('.', '\\.')));
   assert.match(read(env.FAKE_VM_LOG), /-httpListenAddr=127\.0\.0\.1:\d+/);
   run.child.kill('SIGTERM');

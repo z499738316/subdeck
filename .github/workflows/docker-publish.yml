@@ -34,14 +34,15 @@ jobs:
   publish:
     name: Publish multi-arch image
     if: github.repository == 'z499738316/subdeck'
+    environment: dockerhub
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '26.13.0'
 
@@ -95,6 +96,56 @@ jobs:
           umask 077
           printf '%s' "$AGENT_SIGNING_KEY" > "$RUNNER_TEMP/agent-signing-key"
           test -s "$RUNNER_TEMP/agent-signing-key"
+
+      - name: Build amd64 image for smoke
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: sub-deck:release-smoke
+          build-args: |
+            VERSION=${{ steps.version.outputs.version }}
+            REVISION=${{ github.sha }}
+          secrets: |
+            agent_signing_key=${{ runner.temp }}/agent-signing-key
+
+      - name: Smoke test release image
+        run: |
+          set +e
+          docker rm -f subdeck-release-smoke >/dev/null 2>&1 || true
+          timeout 180 docker run --rm --name subdeck-release-smoke \
+            -e VM_ENABLED=0 \
+            sub-deck:release-smoke \
+            sh -c '
+              node --no-warnings dist/server.js &
+              pid=$!
+              trap "kill $pid 2>/dev/null || true" EXIT
+              for _ in $(seq 1 60); do
+                if node -e "fetch(\"http://127.0.0.1:8787/health\").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; then
+                  if node -e "fetch(\"http://127.0.0.1:8787/\").then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; then
+                    exit 0
+                  fi
+                fi
+                sleep 1
+              done
+              echo "smoke timeout" >&2
+              exit 1
+            ' > /tmp/release-smoke.log 2>&1
+          rc=$?
+          cat /tmp/release-smoke.log
+          if [ "$rc" -ne 0 ]; then
+            {
+              echo '### Docker publish smoke failed'
+              echo '```'
+              cat /tmp/release-smoke.log
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=Docker publish smoke failed::$(tail -c 3000 /tmp/release-smoke.log | base64 -w0)"
+          fi
+          docker rm -f subdeck-release-smoke >/dev/null 2>&1 || true
+          exit "$rc"
 
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
