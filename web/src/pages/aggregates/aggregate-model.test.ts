@@ -51,6 +51,19 @@ function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
   };
 }
 
+function expectLocalEndOfDay(expiresAt: unknown): void {
+  const end = new Date(expiresAt as string);
+  expect([
+    end.getFullYear(),
+    end.getMonth(),
+    end.getDate(),
+    end.getHours(),
+    end.getMinutes(),
+    end.getSeconds(),
+    end.getMilliseconds(),
+  ]).toEqual([2026, 11, 30, 23, 59, 59, 999]);
+}
+
 function aiTarget(overrides: Partial<AiTargetForm> = {}): AiTargetForm {
   return {
     resourceId: 61,
@@ -508,7 +521,8 @@ describe('聚合有效期表单与保存（AC-01）', () => {
     custom.expiry = { preset: 'custom', date: '2026-12-30' };
     const customPayload = buildAggregatePayload(custom, aggregate());
     expect(customPayload.expiresAt).toBe(new Date(endOfLocalDay('2026-12-30')!).toISOString());
-    expect(customPayload.expiresAt).toMatch(/T15:59:59\.999Z$/);
+    // 固定断言本地 23:59:59.999，不写死 UTC 偏移，避免 CI runner 时区不同导致误报。
+    expectLocalEndOfDay(customPayload.expiresAt);
   });
 
   it('不改有效期再次保存时按已保存时刻原样提交，不顺延', () => {

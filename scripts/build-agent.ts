@@ -85,22 +85,36 @@ function toolchainMatches() {
 }
 
 async function downloadToolchain(archive: string): Promise<void> {
-  const response = await fetch(GO_DIST_URL, {
-    redirect: 'follow',
-    signal: AbortSignal.timeout(300000),
-  });
-  if (!response.ok || !response.body) {
-    throw new Error(`Go 工具链下载失败：HTTP ${response.status}`);
+  let lastError: Error = new Error('Go 工具链下载失败');
+  // 托管 runner 到 go.dev/dl.google.com 偶发瞬时断连；下载+校验整体重试，避免 CI 单次抖动。
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      const response = await fetch(GO_DIST_URL, {
+        redirect: 'follow',
+        signal: AbortSignal.timeout(300000),
+      });
+      if (!response.ok || !response.body) {
+        throw new Error(`Go 工具链下载失败：HTTP ${response.status}`);
+      }
+      await pipeline(
+        Readable.fromWeb(response.body as import('node:stream/web').ReadableStream),
+        fs.createWriteStream(archive, { mode: 0o600 }),
+      );
+      const actual = sha256File(archive);
+      if (actual !== GO_DIST_SHA256) {
+        throw new Error('Go 工具链 SHA-256 校验失败，拒绝解压');
+      }
+      return;
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error(String(error));
+      fs.rmSync(archive, { force: true });
+      if (attempt < 3) {
+        console.log(`Go 工具链下载失败（第 ${attempt}/3 次）：${lastError.message}，稍后重试...`);
+        await new Promise((resolve) => setTimeout(resolve, attempt * 2000));
+      }
+    }
   }
-  await pipeline(
-    Readable.fromWeb(response.body as import('node:stream/web').ReadableStream),
-    fs.createWriteStream(archive, { mode: 0o600 }),
-  );
-  const actual = sha256File(archive);
-  if (actual !== GO_DIST_SHA256) {
-    fs.rmSync(archive, { force: true });
-    throw new Error('Go 工具链 SHA-256 校验失败，拒绝解压');
-  }
+  throw lastError;
 }
 
 function extractToolchain(archive: string): void {

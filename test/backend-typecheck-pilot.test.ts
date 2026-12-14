@@ -17,9 +17,19 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { GATE_DEV_STEPS, GATE_TEST_STEPS } from '../scripts/lib/gate-steps.ts';
+import { PUBLIC_BASELINE } from '../scripts/check-no-new-js.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const TSC = path.join(ROOT, 'node_modules', '.bin', 'tsc');
+// 公开树是独立单提交历史：公开快照根提交是 HEAD 的祖先；私有 main 不含该提交。
+// 公开树按 open-source-manifest 排除内部流水线 CLI/测试后，scripts/tools/test 计数相应减少。
+const PUBLIC_TREE =
+  spawnSync('git', ['merge-base', '--is-ancestor', PUBLIC_BASELINE, 'HEAD'], {
+    cwd: ROOT,
+    stdio: 'ignore',
+  }).status === 0;
+const expectedCount = (privateCount: number, publicCount: number): number =>
+  PUBLIC_TREE ? publicCount : privateCount;
 // 批次 9c：tools/** 41 个 .ts 全部纳入 typecheck:scripts（program 85），tools .mjs 归零。
 const STRICT_FAMILY_KEYS: readonly string[] = [
   'strict',
@@ -97,20 +107,28 @@ function assertToolsTypecheckProgram(
     .map((line) => line.trim())
     .filter((line) => line.startsWith(path.join(ROOT, 'tools') + path.sep));
   const toolTs = toolFiles.filter((line) => line.endsWith('.ts'));
-  assert.equal(toolTs.length, 41, 'tsconfig.scripts.json program 应含 41 个 tools/**/*.ts');
+  assert.equal(
+    toolTs.length,
+    expectedCount(41, 39),
+    'tsconfig.scripts.json program 应含 tools/**/*.ts（私有 41 / 公开 39）',
+  );
   assert.equal(
     toolFiles.filter((line) => line.endsWith('.mjs')).length,
     0,
     'tools/** 不得再载入 .mjs',
   );
-  assert.equal(scriptTsCount + toolTs.length, 85, 'program 应为 scripts 44 + tools 41 = 85 个 .ts');
+  assert.equal(
+    scriptTsCount + toolTs.length,
+    expectedCount(85, 82),
+    'program 应为 scripts + tools 合计（私有 44+41=85 / 公开 43+39=82）',
+  );
   const toolDisk = fs
     .readdirSync(path.join(ROOT, 'tools'), { recursive: true })
     .map((name) => String(name).split(path.sep).join('/'));
   assert.equal(
     toolDisk.filter((name) => name.endsWith('.ts')).length,
-    41,
-    '磁盘应有 41 个 tools .ts',
+    expectedCount(41, 39),
+    '磁盘应有 tools .ts（私有 41 / 公开 39）',
   );
   assert.equal(
     toolDisk.filter((name) => name.endsWith('.mjs')).length,
@@ -122,6 +140,38 @@ function assertToolsTypecheckProgram(
     [],
     'tools/** 不得残留 .js/.cjs',
   );
+}
+
+function assertScriptsTypecheckProgram(stdout: string, scriptsConfig: { include: string[] }): void {
+  const scriptFiles = stdout
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith(path.join(ROOT, 'scripts') + path.sep));
+  const scriptTs = scriptFiles.filter((line) => line.endsWith('.ts'));
+  assert.equal(
+    scriptTs.length,
+    expectedCount(44, 43),
+    'tsconfig.scripts.json program 应含 scripts/**/*.ts（私有 44 / 公开 43）',
+  );
+  assert.deepEqual(
+    scriptFiles.filter((line) => /\.(js|mjs)$/.test(line)),
+    [],
+    'tsconfig.scripts.json program 不得含 scripts .js/.mjs',
+  );
+  const scriptDisk = fs
+    .readdirSync(path.join(ROOT, 'scripts'), { recursive: true })
+    .map((name) => String(name).split(path.sep).join('/'));
+  assert.equal(
+    scriptDisk.filter((name) => name.endsWith('.ts')).length,
+    expectedCount(44, 43),
+    '磁盘应有 scripts .ts（私有 44 / 公开 43）',
+  );
+  assert.deepEqual(
+    scriptDisk.filter((name) => /\.(js|mjs|cjs)$/.test(name)),
+    [],
+    'scripts/** 不得残留 .js/.mjs/.cjs',
+  );
+  assertToolsTypecheckProgram(stdout, scriptsConfig, scriptTs.length);
 }
 
 const PILOT_FILES = ['src/shared/net-guard.ts', 'src/shared/safe-target.ts', 'src/shared/csv.ts'];
@@ -1782,32 +1832,7 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
     maxBuffer: 64 * 1024 * 1024,
   });
   assert.equal(scriptsList.status, 0, scriptsList.stderr);
-  const scriptFiles = scriptsList.stdout
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line.startsWith(path.join(ROOT, 'scripts') + path.sep));
-  const scriptTs = scriptFiles.filter((line) => line.endsWith('.ts'));
-  assert.equal(scriptTs.length, 44, 'tsconfig.scripts.json program 应含 44 个 scripts/**/*.ts');
-  assert.deepEqual(
-    scriptFiles.filter((line) => /\.(js|mjs)$/.test(line)),
-    [],
-    'tsconfig.scripts.json program 不得含 scripts .js/.mjs',
-  );
-  const scriptDisk = fs
-    .readdirSync(path.join(ROOT, 'scripts'), { recursive: true })
-    .map((name) => String(name).split(path.sep).join('/'));
-  assert.equal(
-    scriptDisk.filter((name) => name.endsWith('.ts')).length,
-    44,
-    '磁盘应有 44 个 scripts .ts',
-  );
-  assert.deepEqual(
-    scriptDisk.filter((name) => /\.(js|mjs|cjs)$/.test(name)),
-    [],
-    'scripts/** 不得残留 .js/.mjs/.cjs',
-  );
-  // 批次 9c：tools/** 41 个 .ts 全部纳入 program；tools .mjs 归零。
-  assertToolsTypecheckProgram(scriptsList.stdout, scriptsConfig, scriptTs.length);
+  assertScriptsTypecheckProgram(scriptsList.stdout, scriptsConfig);
 });
 
 test('tsconfig.backend.json：extends base，选项冻结、include = 根入口 server.ts + 62 shared TS（3 试点 + 22 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 523 modules TS + 112 http TS（49 contracts + 41 routes + 22 fastify 顶层）+ 20 infra/composition/entry TS（11 + 8 + 1）+ 本地声明 + src/types 骨架 = 738', () => {
@@ -2184,7 +2209,11 @@ test('typecheck:backend 可运行且声明所用配置', () => {
     .map((name) => String(name))
     .sort();
   const diskTs = diskEntries.filter((name) => name.endsWith('.ts'));
-  assert.equal(diskTs.length, 370, '磁盘上应有 370 个 test/**/*.ts');
+  assert.equal(
+    diskTs.length,
+    expectedCount(370, 368),
+    '磁盘上应有 test/**/*.ts（私有 370 / 公开 368）',
+  );
   assert.deepEqual(
     diskEntries.filter((name) => /\.(js|mjs)$/.test(name)),
     [],

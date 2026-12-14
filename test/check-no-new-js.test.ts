@@ -10,6 +10,7 @@ import {
   BLOCKED_EXTENSIONS,
   EXEMPT_SCOPES,
   MIGRATION_BASELINE,
+  PUBLIC_BASELINE,
   SCANNED_SCOPES,
   inScope,
   isBlockedExtension,
@@ -19,6 +20,7 @@ import {
  * 冻结期「禁止新增业务 JS」契约（批次 0；批次 10k 起 test/scripts/tools 纳入）：
  * scope = 仓库根（含 server.*）、src/**、web/src/**、test/**、scripts/**、tools/**，无豁免目录。
  * 判定固定使用批次 0 基线 79df9c73，不随门禁 base（含 push-to-main 的 HEAD）漂移；
+ * 公开全新历史无该提交时回退到公开快照根提交 f356d681，判定口径不变。
  * 叠加文件系统扫描（含 gitignore 隐藏与符号链接），不依赖 renamed/A。
  */
 const REPO = path.resolve(import.meta.dirname, '..');
@@ -109,6 +111,7 @@ test('规则常量：scope/豁免/扩展名/固定基线冻结', () => {
   assert.deepEqual(BLOCKED_EXTENSIONS, ['.js', '.jsx', '.mjs', '.cjs']);
   assert.equal(BASELINE_ENV, 'GATE_JS_BASELINE_REF');
   assert.equal(MIGRATION_BASELINE, '79df9c73be8dc20ce8d52691cec3cbcac12665cd');
+  assert.equal(PUBLIC_BASELINE, 'f356d681b04ff20d6147a2d31571be9e0a2de906');
   for (const ext of BLOCKED_EXTENSIONS)
     assert.equal(isBlockedExtension(`a/b${ext.toUpperCase()}`), true);
   assert.equal(isBlockedExtension('src/types/a.d.ts'), false);
@@ -139,10 +142,14 @@ test('规则常量：scope/豁免/扩展名/固定基线冻结', () => {
 });
 
 test('固定基线提交存在于本地历史（CI 需 fetch-depth: 0）', () => {
-  const result = spawnSync('git', ['cat-file', '-e', `${MIGRATION_BASELINE}^{commit}`], {
-    cwd: REPO,
-  });
-  assert.equal(result.status, 0, '冻结基线提交不在本地历史中；CI 需要完整历史（fetch-depth: 0）');
+  const candidates = [MIGRATION_BASELINE, PUBLIC_BASELINE];
+  const found = candidates.filter(
+    (ref) => spawnSync('git', ['cat-file', '-e', `${ref}^{commit}`], { cwd: REPO }).status === 0,
+  );
+  assert.ok(
+    found.length > 0,
+    '私有/公开冻结基线提交均不在本地历史中；CI 需要完整历史（fetch-depth: 0）',
+  );
 });
 
 test('gate:dev 与 gate:test 必含非条件 check:no-new-js 步骤', () => {
