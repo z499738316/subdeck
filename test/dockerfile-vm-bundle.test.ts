@@ -49,16 +49,16 @@ function exposedPorts(text: string) {
   return [...text.matchAll(/^EXPOSE\s+(.+)$/gm)].map((match) => match[1].trim());
 }
 
-test('VM 构建阶段固定官方 v1.157.0，按目标平台解析且只复制二进制', () => {
+test('VM 构建阶段固定官方 v1.158.0，按目标平台解析且只复制二进制', () => {
   const vmStage = stageOf(dockerfile, 'vm');
   assert.match(
     vmStage,
-    /^FROM victoriametrics\/victoria-metrics:v1\.157\.0@sha256:[0-9a-f]{64} AS vm$/m,
+    /^FROM victoriametrics\/victoria-metrics:v1\.158\.0@sha256:[0-9a-f]{64} AS vm$/m,
   );
   assert.doesNotMatch(dockerfile, /victoria-metrics:latest/, '禁止 latest');
   assert.doesNotMatch(
     dockerfile,
-    /victoriametrics\/[^:\s]+:(?!v1\.157\.0)/,
+    /victoriametrics\/[^:\s]+:(?!v1\.158\.0)/,
     'VM 阶段只能用固定版本',
   );
   assert.doesNotMatch(vmStage, /--platform=\$BUILDPLATFORM/, '不得固定构建平台');
@@ -105,7 +105,7 @@ test('监督脚本：固定二进制/版本、兼容 POSIX sh、无调试与注�
   const script = read('docker-vm-start.sh');
   assert.match(script, /^#!\/bin\/sh\n/);
   assert.match(script, /^VM_BIN=\/usr\/local\/bin\/victoria-metrics$/m);
-  assert.match(script, /^VM_VERSION=v1\.157\.0$/m);
+  assert.match(script, /^VM_VERSION=v1\.158\.0$/m);
   assert.match(script, /\[ "\$\{VM_ENABLED\+x\}" = "x" \]/, '区分未设置与显式空值');
   assert.match(script, /0\) exec "\$@" ;;/, 'VM_ENABLED=0 在任何 mkdir/日志前直接 exec');
   assert.match(script, /VM_ENABLED 值非法，按默认启用/);
@@ -151,9 +151,9 @@ test('许可证、第三方声明与文档记录内置 VM 与备份口径', () =
   const notices = read('THIRD_PARTY_NOTICES.md');
   for (const pattern of [
     /VictoriaMetrics/,
-    /v1\.157\.0/,
+    /v1\.158\.0/,
     /Apache-2\.0/,
-    /victoriametrics\/victoria-metrics:v1\.157\.0/,
+    /victoriametrics\/victoria-metrics:v1\.158\.0/,
     /未修改/,
     /127\.0\.0\.1:8428/,
     /\/data\/victoriametrics/,

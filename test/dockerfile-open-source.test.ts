@@ -71,11 +71,11 @@ test('基础镜像按 digest 固定，禁止浮动 tag', () => {
   for (const line of froms) {
     assert.match(line, /@sha256:[0-9a-f]{64}(?: AS [a-z]+)?$/, `基础镜像必须固定 digest：${line}`);
   }
-  assert.match(dockerfile, /^FROM node:26\.13\.0-alpine@sha256:[0-9a-f]{64} AS substore$/m);
-  assert.match(dockerfile, /^FROM node:26\.13\.0-alpine@sha256:[0-9a-f]{64} AS backend$/m);
+  assert.match(dockerfile, /^FROM node:26\.15\.0-alpine@sha256:[0-9a-f]{64} AS substore$/m);
+  assert.match(dockerfile, /^FROM node:26\.15\.0-alpine@sha256:[0-9a-f]{64} AS backend$/m);
   assert.match(
     dockerfile,
-    /^FROM victoriametrics\/victoria-metrics:v1\.157\.0@sha256:[0-9a-f]{64} AS vm$/m,
+    /^FROM victoriametrics\/victoria-metrics:v1\.158\.0@sha256:[0-9a-f]{64} AS vm$/m,
   );
 });
 

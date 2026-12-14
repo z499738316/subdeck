@@ -34,8 +34,8 @@ Sub-Store 的版权归其上游作者所有，并继续适用其自身许可证�
 ## VictoriaMetrics
 
 - 项目：<https://github.com/VictoriaMetrics/VictoriaMetrics>
-- 使用版本：`v1.157.0`
-- 来源：官方多架构镜像 `victoriametrics/victoria-metrics:v1.157.0`（索引 digest `sha256:322a7a92fdcc269280e9c38af94c83bc76827a31b792acbc60e44394e7f29c20`）
+- 使用版本：`v1.158.0`
+- 来源：官方多架构镜像 `victoriametrics/victoria-metrics:v1.158.0`（索引 digest `sha256:ba4d76cc1259e3cd11333778b303a9ba3e0929c7d6331888596abb056b31e4af`）
 - 发行文件：镜像内 `/victoria-metrics-prod`，构建时原样复制为 `/usr/local/bin/victoria-metrics`
 - 许可证：Apache-2.0，原文随镜像保存在 `licenses/Apache-2.0.txt`
 - 上游仓库未提供额外的 NOTICE 文件
@@ -48,7 +48,7 @@ Sub-Deck 在构建镜像时从上述固定版本官方镜像复制 VictoriaMetri
 
 - 项目：<https://nodejs.org/>
 - 许可证：MIT，原文见 `licenses/MIT.txt`
-- 使用方式：Docker 镜像基于官方 `node:26.13.0-alpine` 构建（索引 digest `sha256:8996bb5821d62a8fd9bb27c1cb07462f3fdce6e47d640c6a881ead0b064ce216`），未修改 Node.js 运行时。
+- 使用方式：Docker 镜像基于官方 `node:26.15.0-alpine` 构建（索引 digest `sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e`），未修改 Node.js 运行时。
 - Alpine 基础镜像及镜像内系统软件包的版权与许可证归各自作者所有，具体文本可从官方镜像和对应上游项目获取。
 
 ## 构建期依赖（不随运行 bundle 分发）
@@ -142,7 +142,7 @@ Sub-Deck 在构建镜像时从上述固定版本官方镜像复制 VictoriaMetri
 | `@radix-ui/react-radio-group` | `1.5.1` | `MIT` |
 | `@radix-ui/react-roving-focus` | `1.2.1` | `MIT` |
 | `@radix-ui/react-select` | `2.4.1` | `MIT` |
-| `@radix-ui/react-slot` | `1.5.0` | `MIT` |
+| `@radix-ui/react-slot` | `1.5.3` | `MIT` |
 | `@radix-ui/react-switch` | `1.4.1` | `MIT` |
 | `@radix-ui/react-tabs` | `1.2.1` | `MIT` |
 | `@radix-ui/react-tooltip` | `1.4.1` | `MIT` |
@@ -155,6 +155,7 @@ Sub-Deck 在构建镜像时从上述固定版本官方镜像复制 VictoriaMetri
 | `@radix-ui/react-use-size` | `1.1.5` | `MIT` |
 | `@radix-ui/react-visually-hidden` | `1.2.13` | `MIT` |
 | `@radix-ui/rect` | `1.1.3` | `MIT` |
+| `@radix-ui/utils` | `0.0.5` | `MIT` |
 | `@reduxjs/toolkit` | `2.14.0` | `MIT` |
 | `@standard-schema/spec` | `1.1.0` | `MIT` |
 | `@standard-schema/utils` | `0.3.0` | `MIT` |
@@ -230,11 +231,11 @@ Sub-Deck 在构建镜像时从上述固定版本官方镜像复制 VictoriaMetri
 | `json-schema-traverse` | `1.0.0` | `MIT` |
 | `light-my-request` | `6.8.1` | `BSD-3-Clause` |
 | `lru-cache` | `11.5.4` | `BlueOak-1.0.0` |
-| `lucide-react` | `1.79.0` | `ISC` |
+| `lucide-react` | `1.89.0` | `ISC` |
 | `mime` | `3.0.0` | `MIT` |
 | `minimatch` | `11.0.9` | `BlueOak-1.0.0` |
 | `minipass` | `7.1.3` | `BlueOak-1.0.0` |
-| `nodemailer` | `10.6.5` | `MIT-0` |
+| `nodemailer` | `10.6.6` | `MIT-0` |
 | `on-exit-leak-free` | `2.1.2` | `MIT` |
 | `path-scurry` | `3.0.3` | `BlueOak-1.0.0` |
 | `pino` | `10.4.0` | `MIT` |

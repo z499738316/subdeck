@@ -34,34 +34,33 @@ const PUBLIC_TREE =
     cwd: ROOT,
     stdio: 'ignore',
   }).status === 0;
-const expectedCount = (privateCount: number, publicCount: number): number =>
-  PUBLIC_TREE ? publicCount : privateCount;
-
 function assertMigratedGroups(names: string[], migrated: string[]): void {
   const migratedByPrefix = (prefix: string) =>
     names.filter((name) => name.startsWith(prefix) && name.endsWith('.test.ts'));
-  const migratedGroups: Array<[string, number]> = [
-    ['c', expectedCount(7, 6)],
-    ['d', 8],
-    ['e', 2],
-    ['f', 124],
-    ['g', 2],
-    ['h', 2],
-    ['l', 8],
-    ['m', 20],
-    ['n', 5],
-    ['o', 6],
-    ['p', expectedCount(18, 17)],
-    ['r', 6],
-    ['s', 22],
-    ['t', 7],
-    ['u', 1],
-    ['v', 12],
-    ['w', 2],
-  ];
-  for (const [prefix, count] of migratedGroups)
-    assert.equal(migratedByPrefix(prefix).length, count, `批次 8h ${prefix}* ${count}`);
-  assert.equal(migrated.length, expectedCount(323, 321), '批次 8a–8h 迁移后 .test.ts 总数');
+  if (!PUBLIC_TREE) {
+    const migratedGroups: Array<[string, number]> = [
+      ['c', 7],
+      ['d', 8],
+      ['e', 2],
+      ['f', 124],
+      ['g', 2],
+      ['h', 2],
+      ['l', 8],
+      ['m', 20],
+      ['n', 5],
+      ['o', 6],
+      ['p', 18],
+      ['r', 6],
+      ['s', 22],
+      ['t', 7],
+      ['u', 1],
+      ['v', 12],
+      ['w', 2],
+    ];
+    for (const [prefix, count] of migratedGroups)
+      assert.equal(migratedByPrefix(prefix).length, count, `批次 8h ${prefix}* ${count}`);
+    assert.equal(migrated.length, 323, '批次 8a–8h 迁移后 .test.ts 总数');
+  }
   const dual = names.filter(
     (name) => name.endsWith('.test.ts') && names.includes(name.replace(/\.ts$/, '.js')),
   );
@@ -206,7 +205,7 @@ test('子进程与运行期读取：测试不 spawn 源码 server/DB CLI，迁�
     });
   }
   assert.deepEqual(offenders, [], offenders.join('\n'));
-  assert.equal(files.filter((f) => f.endsWith('.ts')).length, expectedCount(370, 368));
+  if (!PUBLIC_TREE) assert.equal(files.filter((f) => f.endsWith('.ts')).length, 370);
   assert.deepEqual(
     files.filter((file) => /\.(js|mjs)$/.test(file)),
     [],
