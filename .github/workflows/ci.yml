@@ -54,6 +54,8 @@ jobs:
       # w4-version 校验 Vite 构建产物（public/index.html）；public/ 是 gitignored 构建产物，
       # 新克隆必须先构建，否则该用例直接失败（不是跳过）。
       - run: npm run build:web
+      # 真实 VictoriaMetrics 用例需要本地镜像；托管 runner 预拉取，避免 vm=null 时整文件用例失败。
+      - run: docker pull victoriametrics/victoria-metrics:v1.157.0
       # 后端测试包含 root 权限相关用例（与生产部署用户一致）；托管 runner 默认非 root，用 sudo。
       - name: Run backend tests
         run: |
