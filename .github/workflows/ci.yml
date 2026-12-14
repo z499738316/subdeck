@@ -54,7 +54,25 @@ jobs:
       # w4-version 校验 Vite 构建产物（public/index.html）；public/ 是 gitignored 构建产物，
       # 新克隆必须先构建，否则该用例直接失败（不是跳过）。
       - run: npm run build:web
-      - run: npm test
+      # 后端测试包含 root 权限相关用例（与生产部署用户一致）；托管 runner 默认非 root，用 sudo。
+      - name: Run backend tests
+        run: |
+          set +e
+          if [ "$(id -u)" -eq 0 ]; then
+            npm test 2>&1 | tee /tmp/backend-test.log
+            rc=${PIPESTATUS[0]}
+          else
+            sudo env "PATH=$PATH" npm test 2>&1 | tee /tmp/backend-test.log
+            rc=${PIPESTATUS[0]}
+          fi
+          if [ "$rc" -ne 0 ]; then
+            log="$(tail -c 6000 /tmp/backend-test.log)"
+            log="${log//'%'/'%25'}"
+            log="${log//$'\r'/}"
+            log="${log//$'\n'/'%0A'}"
+            echo "::error title=Backend tests failed::${log}"
+          fi
+          exit "$rc"
 
   agent-test:
     name: Collector tests
