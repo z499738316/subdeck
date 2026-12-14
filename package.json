@@ -144,7 +144,7 @@
     "@fastify/request-context": "7.0.6",
     "@fastify/static": "11.0.0",
     "fastify": "^5.12.8",
-    "nodemailer": "10.6.5",
+    "nodemailer": "10.6.6",
     "pino": "10.4.0",
     "undici": "8.14.1"
   }
