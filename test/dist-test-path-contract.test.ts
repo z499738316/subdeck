@@ -24,8 +24,51 @@ import {
   REPO_DATA_DIR,
   REPO_ROOT as PLATFORM_REPO_ROOT,
 } from '../src/platform/database-file.js';
+import { PUBLIC_BASELINE } from '../scripts/check-no-new-js.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+// 公开树是独立单提交历史：公开快照根提交是 HEAD 的祖先；私有 main 不含该提交。
+// 排除内部流水线测试后，总数与 c*/p* 前缀计数相应减少；私有树仍按冻结计数断言。
+const PUBLIC_TREE =
+  spawnSync('git', ['merge-base', '--is-ancestor', PUBLIC_BASELINE, 'HEAD'], {
+    cwd: ROOT,
+    stdio: 'ignore',
+  }).status === 0;
+const expectedCount = (privateCount: number, publicCount: number): number =>
+  PUBLIC_TREE ? publicCount : privateCount;
+
+function assertMigratedGroups(names: string[], migrated: string[]): void {
+  const migratedByPrefix = (prefix: string) =>
+    names.filter((name) => name.startsWith(prefix) && name.endsWith('.test.ts'));
+  const migratedGroups: Array<[string, number]> = [
+    ['c', expectedCount(7, 6)],
+    ['d', 8],
+    ['e', 2],
+    ['f', 124],
+    ['g', 2],
+    ['h', 2],
+    ['l', 8],
+    ['m', 20],
+    ['n', 5],
+    ['o', 6],
+    ['p', expectedCount(18, 17)],
+    ['r', 6],
+    ['s', 22],
+    ['t', 7],
+    ['u', 1],
+    ['v', 12],
+    ['w', 2],
+  ];
+  for (const [prefix, count] of migratedGroups)
+    assert.equal(migratedByPrefix(prefix).length, count, `批次 8h ${prefix}* ${count}`);
+  assert.equal(migrated.length, expectedCount(323, 321), '批次 8a–8h 迁移后 .test.ts 总数');
+  const dual = names.filter(
+    (name) => name.endsWith('.test.ts') && names.includes(name.replace(/\.ts$/, '.js')),
+  );
+  assert.deepEqual(dual, [], '同基名不得同时存在 .test.js/.test.ts');
+  for (const name of migrated)
+    assert.ok(/^[abcdefghlmnoprstuvw]/.test(name), `批次 8a–8h 前缀不匹配：${name}`);
+}
 const TEST_PARENT = pathToFileURL(path.join(ROOT, 'test', 'sample.test.js')).href;
 const HELPER_PARENT = pathToFileURL(path.join(ROOT, 'test', 'helpers', 'sample.js')).href;
 
@@ -134,37 +177,8 @@ test('npm test 构建前置：runner 先 build:backend，构建失败不启动�
   // 批次 8b：33 个 `test/b*.test.ts`（含 b3c/b4/b6a/b7/backend/background/backup）全部存在。
   const migratedB = names.filter((name) => /^b/.test(name) && name.endsWith('.test.ts'));
   assert.equal(migratedB.length, 33, '批次 8b 应有 33 个 b* .test.ts');
-  // 批次 8c–8h：c/d/e/f/g/h/l/m/n/o/p/r/s/t/u/v/w 共 323 个 .test.ts 全部存在（8i 另迁 helpers/fixtures）。
-  const migratedByPrefix = (prefix: string) =>
-    names.filter((name) => name.startsWith(prefix) && name.endsWith('.test.ts'));
-  const migratedGroups: Array<[string, number]> = [
-    ['c', 7],
-    ['d', 8],
-    ['e', 2],
-    ['f', 124],
-    ['g', 2],
-    ['h', 2],
-    ['l', 8],
-    ['m', 20],
-    ['n', 5],
-    ['o', 6],
-    ['p', 18],
-    ['r', 6],
-    ['s', 22],
-    ['t', 7],
-    ['u', 1],
-    ['v', 12],
-    ['w', 2],
-  ];
-  for (const [prefix, count] of migratedGroups)
-    assert.equal(migratedByPrefix(prefix).length, count, `批次 8h ${prefix}* ${count}`);
-  assert.equal(migrated.length, 323, '批次 8a–8h 迁移后应有 323 个 .test.ts');
-  const dual = names.filter(
-    (name) => name.endsWith('.test.ts') && names.includes(name.replace(/\.ts$/, '.js')),
-  );
-  assert.deepEqual(dual, [], '同基名不得同时存在 .test.js/.test.ts');
-  for (const name of migrated)
-    assert.ok(/^[abcdefghlmnoprstuvw]/.test(name), `批次 8a–8h 前缀不匹配：${name}`);
+  // 批次 8c–8h：c/d/e/f/g/h/l/m/n/o/p/r/s/t/u/v/w 全部存在（8i 另迁 helpers/fixtures）。
+  assertMigratedGroups(names, migrated);
 });
 
 test('子进程与运行期读取：测试不 spawn 源码 server/DB CLI，迁移 SQL 读 dist', () => {
@@ -191,7 +205,7 @@ test('子进程与运行期读取：测试不 spawn 源码 server/DB CLI，迁�
     });
   }
   assert.deepEqual(offenders, [], offenders.join('\n'));
-  assert.equal(files.filter((file) => file.endsWith('.ts')).length, 370, 'test/** 应有 370 个 .ts');
+  assert.equal(files.filter((f) => f.endsWith('.ts')).length, expectedCount(370, 368));
   assert.deepEqual(
     files.filter((file) => /\.(js|mjs)$/.test(file)),
     [],

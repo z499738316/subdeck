@@ -45,7 +45,7 @@ node dist/scripts/db-restore.js --backup <目录> --data-dir <绝对目录> [--f
 - 跨主机破坏性操作（PVE/CT 销毁、存储销毁、NAS 系统变更）必须先向用户确认命令、影响、回滚方式。
 - 不删除历史文档；只归档。`docs/archive/` 下的内容不得作为当前规范。
 - 不手改构建产物；不 force-push；不做旧版兼容，替代旧功能时在产物与汇报中列「不兼容变更（旧 → 新）」。
-- 全量 TS 冻结期（至用户解冻前）：不做新功能/新页面/新 API/新业务能力；仓库根（含 `server.*`，基线中已有根配置除外）、`src/**`、`web/src/**`、`test/**`、`scripts/**`、`tools/**` 不得新增 `.js/.jsx/.mjs/.cjs`（批次 10k 起无目录豁免；固定基线 `79df9c73` 中已存在的路径仍放行；根业务入口 `server.ts`，`tools/**` 41/41 `.ts`）；`dist/` 不提交、不进公开树。
+- 全量 TS 冻结期（至用户解冻前）：不做新功能/新页面/新 API/新业务能力；仓库根（含 `server.*`，基线中已有根配置除外）、`src/**`、`web/src/**`、`test/**`、`scripts/**`、`tools/**` 不得新增 `.js/.jsx/.mjs/.cjs`（批次 10k 起无目录豁免；固定基线 `79df9c73` 中已存在的路径仍放行，公开仓库无该私有基线时回退到公开快照根提交 `f356d681`；根业务入口 `server.ts`，`tools/**` 41/41 `.ts`）；`dist/` 不提交、不进公开树。
 - 公开仓库前必须通过 `npm run public:check`（0 命中）、`npm run licenses:check` 与 `docs:check`；不公开真实域名/IP/邮箱/凭据路径。
 
 ## 仓库地图

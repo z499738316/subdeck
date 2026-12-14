@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 
 const FROM_RE =
-  /^FROM (?:node:26\.13\.0-alpine|victoriametrics\/victoria-metrics:v1\.157\.0)@sha256:[0-9a-f]{64}(?: AS [a-z]+)?$/;
+  /^FROM (?:--platform=\$BUILDPLATFORM )?(?:node:26\.13\.0-alpine|victoriametrics\/victoria-metrics:v1\.157\.0)@sha256:[0-9a-f]{64}(?: AS [a-z]+)?$/;
 
 export function dockerfileFromLines(text: string): string[] {
   return text.split('\n').filter((line) => line.startsWith('FROM '));
@@ -31,6 +31,12 @@ export function assertDockerRuntimeContract(dockerfile: string) {
   const froms = dockerfileFromLines(dockerfile);
   assert.equal(froms.length, 7, '构建阶段数量：6 个基线 + 批次 0 backend 构建阶段');
   for (const line of froms) assert.match(line, FROM_RE, `基础镜像必须固定 digest：${line}`);
+  // agent 阶段用 BUILDPLATFORM 固定 linux-amd64 Go 工具链，其余阶段仍按目标平台。
+  assert.match(
+    stageHeader(dockerfile, 'agent'),
+    /^FROM --platform=\$BUILDPLATFORM /,
+    'agent 阶段必须固定 BUILDPLATFORM',
+  );
 
   const deps = stageSlice(dockerfile, 'deps');
   assert.match(
