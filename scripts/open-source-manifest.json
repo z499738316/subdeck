@@ -88,7 +88,11 @@
       },
       {
         "pattern": "github.com",
-        "reason": "公开源码/issue/发布托管（含占位组织）"
+        "reason": "公开源码/issue/发布托管"
+      },
+      {
+        "pattern": "gow.cc",
+        "reason": "维护者公开联系邮箱域名"
       },
       {
         "pattern": "raw.githubusercontent.com",
@@ -96,7 +100,7 @@
       },
       {
         "pattern": "ghcr.io",
-        "reason": "公开镜像地址占位 ghcr.io/your-org/subdeck"
+        "reason": "公开容器镜像仓库（文档示例）"
       },
       {
         "pattern": "nodejs.org",

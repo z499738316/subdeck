@@ -24,7 +24,7 @@
 #        --secret id=agent_signing_key,src=/run/secrets/agent_signing_key \
 #        --build-arg VERSION="$(node -p "require('./package.json').version")" \
 #        --build-arg REVISION="$(git rev-parse --short HEAD)" \
-#        -t ghcr.io/your-org/subdeck:<version> .
+#        -t subdeck:<version> .
 #
 # 多架构：agent 阶段固定 linux-amd64 Go 工具链并交叉编译 linux-arm64，因此该阶段
 # 必须运行在 linux/amd64（buildx 下用 BUILDPLATFORM 固定该阶段），其余阶段按目标
@@ -145,7 +145,7 @@ ARG VERSION=
 ARG REVISION=
 LABEL org.opencontainers.image.title="Sub-Deck" \
       org.opencontainers.image.description="Self-hosted subscription aggregation and AI gateway console" \
-      org.opencontainers.image.source="https://github.com/your-org/subdeck" \
+      org.opencontainers.image.source="https://github.com/z499738316/subdeck" \
       org.opencontainers.image.licenses="AGPL-3.0-only" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"

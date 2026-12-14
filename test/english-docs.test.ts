@@ -14,7 +14,7 @@ const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const exists = (rel: string) => fs.existsSync(path.join(ROOT, rel));
 
 const ALLOWED_DOMAINS = ['example.com', 'example.test'];
-const ALLOWED_EMAILS = new Set(['security@example.com', 'conduct@example.com']);
+const ALLOWED_EMAILS = new Set(['godofwar@gow.cc', 'security@example.com', 'conduct@example.com']);
 const ALLOWED_IPV4 = [
   /^127\.0\.0\.1$/,
   /^0\.0\.0\.0$/,
@@ -77,8 +77,18 @@ function scanText(text: string, source: string) {
     const trimmed = raw.replace(/[.,;:]+$/, '');
     const url = new URL(trimmed);
     assertAllowedHost(url.hostname, source);
-    if (url.hostname === 'github.com' || url.hostname === 'ghcr.io') {
-      assert.ok(url.pathname.startsWith('/your-org/'), `${source}: unexpected registry path`);
+    if (url.hostname === 'github.com') {
+      assert.ok(
+        url.pathname.startsWith('/z499738316/subdeck') ||
+          url.pathname.startsWith('/sub-store-org/Sub-Store'),
+        `${source}: unexpected repository path`,
+      );
+    }
+    if (url.hostname === 'ghcr.io') {
+      assert.ok(
+        url.pathname.startsWith('/godofwar/subdeck'),
+        `${source}: unexpected registry path`,
+      );
     }
     return '';
   });
@@ -94,9 +104,13 @@ function scanText(text: string, source: string) {
   for (const match of withoutUrls.matchAll(BARE_DOMAIN)) {
     const domain = match[0].toLowerCase();
     assertAllowedHost(domain, source);
-    if (domain === 'github.com' || domain === 'ghcr.io') {
+    if (domain === 'github.com') {
       const tail = withoutUrls.slice(match.index, match.index + 80);
-      assert.ok(tail.includes(`${domain}/your-org/`), `${source}: unexpected registry path`);
+      assert.ok(tail.includes('github.com/z499738316/subdeck'), `${source}: unexpected repo path`);
+    }
+    if (domain === 'ghcr.io') {
+      const tail = withoutUrls.slice(match.index, match.index + 80);
+      assert.ok(tail.includes('ghcr.io/godofwar/subdeck'), `${source}: unexpected registry path`);
     }
   }
 }

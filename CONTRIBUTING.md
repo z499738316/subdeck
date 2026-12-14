@@ -42,7 +42,7 @@ npm run public:check    # 公开仓库内容检查
 2. 在 PR 描述里勾选 CLA 复选框。
 3. 在 PR 评论中回复固定语句：`I have read the CLA and agree to its terms.`
 
-企业贡献者（雇主拥有贡献的知识产权等）请先联系维护者（占位：`security@example.com`，公开前替换），另行签署企业 CLA。
+企业贡献者（雇主拥有贡献的知识产权等）请先联系维护者 `godofwar@gow.cc`，另行签署企业 CLA。
 
 ## 文档与提交信息
 

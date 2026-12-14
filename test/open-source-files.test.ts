@@ -54,18 +54,18 @@ function frontmatter(text: string) {
 
 test('LICENSE：AGPL-3.0 原文 + 项目版权行 + 许可证副本一致', () => {
   const license = read('LICENSE');
-  assert.match(license, /Copyright \(C\) 2026 Subdeck Contributors/);
+  assert.match(license, /Copyright \(C\) 2026 godofwar/);
   assert.match(license, /GNU AFFERO GENERAL PUBLIC LICENSE/);
   assert.equal(license, read('licenses/Sub-Deck-AGPL-3.0.txt'));
 });
 
-test('package 元数据：组织占位、无个人邮箱、保留 private', () => {
+test('package 元数据：组织/仓库固定、无个人邮箱、保留 private', () => {
   assert.equal(pkg.license, 'AGPL-3.0-only');
   assert.equal(pkg.private, true);
-  assert.equal(pkg.author, 'Subdeck Contributors');
-  assert.match(pkg.repository.url, /^https:\/\/github\.com\/your-org\/subdeck(?:\.git)?$/);
-  assert.match(pkg.homepage, /^https:\/\/github\.com\/your-org\/subdeck/);
-  assert.match(pkg.bugs.url, /^https:\/\/github\.com\/your-org\/subdeck\/issues$/);
+  assert.equal(pkg.author, 'godofwar');
+  assert.match(pkg.repository.url, /^https:\/\/github\.com\/z499738316\/subdeck(?:\.git)?$/);
+  assert.match(pkg.homepage, /^https:\/\/github\.com\/z499738316\/subdeck/);
+  assert.match(pkg.bugs.url, /^https:\/\/github\.com\/z499738316\/subdeck\/issues$/);
   assert.ok(Array.isArray(pkg.keywords) && pkg.keywords.length >= 5);
   const emails = JSON.stringify(pkg).match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || [];
   for (const email of emails) {
@@ -104,8 +104,8 @@ test('社区文件齐全且关键条款可执行', () => {
   const security = read('SECURITY.md');
   for (const text of [
     'Security Advisories',
-    'security@example.com',
-    '4.1.x',
+    'godofwar@gow.cc',
+    '4.19.x',
     'best effort',
     'secret.key',
     'HTTPS',
@@ -117,16 +117,19 @@ test('社区文件齐全且关键条款可执行', () => {
   const template = read('.github/PULL_REQUEST_TEMPLATE.md');
   assert.match(template, /CLA/);
   assert.match(template, /I have read the CLA and agree to its terms\./);
-  assert.match(read('.github/CODEOWNERS'), /@your-org\/maintainers/);
+  assert.match(read('.github/CODEOWNERS'), /@z499738316/);
   assert.match(read('.github/ISSUE_TEMPLATE/config.yml'), /blank_issues_enabled: false/);
 });
 
-test('社区/安全/行为准则文件无个人邮箱', () => {
+test('社区/安全/行为准则文件只允许示例或维护者联系邮箱', () => {
   for (const file of ['CONTRIBUTING.md', 'SECURITY.md', 'CODE_OF_CONDUCT.md', 'CLA.md']) {
     const emails = read(file).match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || [];
     for (const email of emails) {
       const domain = (email.split('@').at(-1) ?? '').toLowerCase();
-      assert.ok(/(^|\.)example\.(com|test)$/.test(domain), `${file} 出现非示例邮箱域：${domain}`);
+      assert.ok(
+        /(^|\.)example\.(com|test)$/.test(domain) || domain === 'gow.cc',
+        `${file} 出现非允许邮箱域：${domain}`,
+      );
     }
   }
 });
@@ -165,14 +168,7 @@ test('英文文档与索引：版本一致、frontmatter 完整', () => {
     topics.set(topic, file);
   }
   const deployment = read('docs/en/deployment.md');
-  for (const text of [
-    'Backup',
-    'Upgrade',
-    'Rollback',
-    'buildx',
-    'AGENT_TEST_BUILD',
-    'ghcr.io/your-org/subdeck',
-  ])
+  for (const text of ['Backup', 'Upgrade', 'Rollback', 'buildx', 'AGENT_TEST_BUILD', 'subdeck'])
     assert.ok(deployment.includes(text), `英文部署缺少 ${text}`);
   const security = read('docs/en/security.md');
   for (const text of [

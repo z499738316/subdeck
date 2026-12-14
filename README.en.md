@@ -30,14 +30,14 @@ Resources are aggregation sources only. They no longer have resource-level publi
 
 ### Docker (recommended)
 
-Pull the published image (registry path is a placeholder in this repository):
+Pull the published image (image name `subdeck`; add your registry prefix when publishing):
 
 ```bash
 docker run -d --name subdeck \
   -p 8787:8787 \
   -v "$PWD/data:/data" \
   -v "$PWD/substore-data:/data/substore" \
-  ghcr.io/your-org/subdeck:latest
+  subdeck:latest
 ```
 
 Open `http://127.0.0.1:8787/`. There is no default password: the first visit shows a setup page where you create the administrator account and password. The data directory is `/data` inside the container: `data/` holds `subdeck.db`, `secret.key`, the embedded subscription engine data and VictoriaMetrics data; `substore-data/` is the optional host mount for the subscription engine.
@@ -117,7 +117,7 @@ Monitoring endpoints, collector artifacts, one-time install links and status pag
 
 Code created by the Subdeck project is licensed under the **GNU Affero General Public License v3.0 only (AGPL-3.0-only)**. See [`LICENSE`](LICENSE).
 
-Copyright (C) 2026 Subdeck Contributors.
+Copyright (C) 2026 godofwar.
 
 - You may use, modify and distribute the project, but redistributed modified versions must keep the same license and provide the complete corresponding source.
 - If a modified version is offered as a network service, section 13 of AGPL-3.0 requires providing the corresponding source to those users.

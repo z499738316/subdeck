@@ -49,8 +49,8 @@ test('SECURITY 提供私密报告、支持版本与边界', () => {
   const text = read('SECURITY.md');
   for (const needle of [
     'security/advisories',
-    'security@example.com',
-    '4.1.x',
+    'godofwar@gow.cc',
+    '4.19.x',
     'best effort',
     '3 个工作日',
     'secret.key',
@@ -63,7 +63,7 @@ test('SECURITY 提供私密报告、支持版本与边界', () => {
 test('CLA 含版权/再许可/专利/担保要点', () => {
   const text = read('CLA.md');
   for (const needle of [
-    'Copyright (C) 2026 Subdeck Contributors',
+    'Copyright (C) 2026 godofwar',
     'AGPL-3.0-only',
     '商业许可',
     '再许可',
@@ -100,17 +100,17 @@ test('Issue 模板覆盖复现、动机与脱敏提醒', () => {
 test('行为准则使用 Contributor Covenant 占位联系渠道', () => {
   const text = read('CODE_OF_CONDUCT.md');
   assert.ok(text.includes('Contributor Covenant 2.1'));
-  assert.ok(text.includes('conduct@example.com'));
+  assert.ok(text.includes('godofwar@gow.cc'));
 });
 
-test('社区文件不含个人邮箱（只允许 example.com/test 占位）', () => {
+test('社区文件只允许示例邮箱与维护者公开联系邮箱', () => {
   const email = /[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g;
   for (const file of COMMUNITY_FILES) {
     for (const match of read(file).matchAll(email)) {
       const domain = match[1].toLowerCase();
       assert.ok(
-        domain === 'example.com' || domain === 'example.test',
-        `${file} 含非占位邮箱域名：${domain}`,
+        domain === 'example.com' || domain === 'example.test' || domain === 'gow.cc',
+        `${file} 含非允许邮箱域名：${domain}`,
       );
     }
   }

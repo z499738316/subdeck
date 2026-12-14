@@ -58,7 +58,7 @@ test('运行时依赖符合白名单', () => {
 
 test('LICENSE 保留 AGPL-3.0 原文并带项目版权行；镜像许可证目录齐全', () => {
   const license = read('LICENSE');
-  assert.match(license, /Copyright \(C\) 2026 Subdeck Contributors/);
+  assert.match(license, /Copyright \(C\) 2026 godofwar/);
   assert.match(license, /GNU AFFERO GENERAL PUBLIC LICENSE/);
   assert.equal(license, read('licenses/Sub-Deck-AGPL-3.0.txt'));
   for (const file of [

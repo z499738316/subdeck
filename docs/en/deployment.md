@@ -25,10 +25,10 @@ docker run -d --name subdeck \
   -p 8787:8787 \
   -v "$PWD/data:/data" \
   -v "$PWD/substore-data:/data/substore" \
-  ghcr.io/your-org/subdeck:latest
+  subdeck:latest
 ```
 
-- `ghcr.io/your-org/subdeck` is a placeholder registry path in this repository.
+- `subdeck` is the image name; add your registry prefix when publishing.
 - The admin UI is served from the site root; open `http://<server>:8787/`.
 - There is no default password. On first start the database is initialized and a setup page asks you to create the administrator account and password.
 - `data/secret.key` is created on first initialization. It encrypts saved AI keys, notification channels, MCP configuration, host tokens, service-monitor targets and status-page tokens. `data/` and `substore-data/` must be backed up together; losing `secret.key` makes existing ciphertext unrecoverable.
@@ -41,7 +41,7 @@ docker run -d --name subdeck \
   -e VM_ENABLED=0 \
   -v "$PWD/data:/data" \
   -v "$PWD/substore-data:/data/substore" \
-  ghcr.io/your-org/subdeck:latest
+  subdeck:latest
 ```
 
 `ADMIN_PASSWORD` synchronizes the administrator password on every start and is visible through `docker inspect`; remove it after setup or password recovery. `VM_ENABLED=0` disables the embedded VictoriaMetrics integration and returns to single-process behavior.
@@ -73,7 +73,7 @@ docker compose up -d
 - To use an already published image instead, set `SUB_DECK_IMAGE`:
 
 ```bash
-SUB_DECK_IMAGE=ghcr.io/your-org/subdeck:latest docker compose up -d
+SUB_DECK_IMAGE=subdeck:latest docker compose up -d
 ```
 
 - Compose maps `./data` to `/data` and `./substore-data` to `/data/substore`, and mounts `./proxy` for the optional Unix socket. `docker compose down` keeps the host data directories.
@@ -285,7 +285,7 @@ docker buildx build --platform linux/amd64,linux/arm64 \
   --build-arg AGENT_TEST_PUBLIC_KEY_B64="$PUB" \
   --secret id=agent_signing_key,src="$KEY_DIR/agent.key" \
   --output type=image,push=true \
-  -t ghcr.io/your-org/subdeck:<version> .
+  -t subdeck:<version> .
 ```
 
 ## 9. Collector signing paths
@@ -333,7 +333,7 @@ The image sets the following OCI labels:
 | --- | --- |
 | `org.opencontainers.image.title` | `Sub-Deck` |
 | `org.opencontainers.image.description` | `Self-hosted subscription aggregation and AI gateway console` |
-| `org.opencontainers.image.source` | `https://github.com/your-org/subdeck` (placeholder) |
+| `org.opencontainers.image.source` | `https://github.com/z499738316/subdeck` |
 | `org.opencontainers.image.licenses` | `AGPL-3.0-only` |
 | `org.opencontainers.image.version` | `VERSION` build argument |
 | `org.opencontainers.image.revision` | `REVISION` build argument |

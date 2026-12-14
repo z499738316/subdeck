@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: 安全漏洞（私密报告）
-    url: https://github.com/your-org/subdeck/security/advisories/new
+    url: https://github.com/z499738316/subdeck/security/advisories/new
     about: 请勿用公开 issue 报告安全问题；渠道细节见 SECURITY.md
   - name: 贡献指南
-    url: https://github.com/your-org/subdeck/blob/main/CONTRIBUTING.md
+    url: https://github.com/z499738316/subdeck/blob/main/CONTRIBUTING.md
     about: 提交 issue 或 PR 前请先阅读贡献指南与 CLA 说明

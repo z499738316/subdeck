@@ -120,20 +120,20 @@ All fetch-based HTTP(S) egress goes through one undici transport (4.12.0). Addre
 
 Please do not open a public issue for a security vulnerability.
 
-- Preferred: use GitHub Security Advisories for the repository at `https://github.com/your-org/subdeck` (placeholder; replace with the final repository before publication).
-- Email: `security@example.com` (placeholder; replace before publication).
+- Preferred: use GitHub Security Advisories for the repository at `https://github.com/z499738316/subdeck`.
+- Email: `godofwar@gow.cc`.
 - Include the affected version, deployment mode (Docker/local), steps to reproduce, impact and any suggested fix. Do not include production credentials, real customer data or live tokens.
 - The maintainers will acknowledge the report and coordinate a fix and disclosure. There is no bug bounty program.
 
 ## 11. Supported versions
 
-- Security fixes are provided for the current 4.1.x line.
+- Security fixes are provided for the current 4.19.x line.
 - Pre-release builds are suitable for evaluation and controlled self-hosting, not for high-assurance production without an operator risk decision.
 - Older versions are not supported after the supported upgrade path is published.
 
 ## 12. Source code and AGPL-3.0
 
-Subdeck is licensed under AGPL-3.0-only. The corresponding source is available at `https://github.com/your-org/subdeck` (placeholder). If you run a modified version as a network service, section 13 of AGPL-3.0 requires you to offer the corresponding source to the users of that service. Security fixes should be contributed upstream when possible.
+Subdeck is licensed under AGPL-3.0-only. The corresponding source is available at `https://github.com/z499738316/subdeck`. If you run a modified version as a network service, section 13 of AGPL-3.0 requires you to offer the corresponding source to the users of that service. Security fixes should be contributed upstream when possible.
 
 ## 13. Known limitations
 

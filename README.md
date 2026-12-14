@@ -26,7 +26,7 @@ docker run -d --name subdeck \
   -e ADMIN_PASSWORD='<强口令>' \
   -v "$PWD/data:/data" \
   -v "$PWD/substore-data:/data/substore" \
-  ghcr.io/your-org/subdeck:latest
+  subdeck:latest
 ```
 
 打开 `http://127.0.0.1:8787`：若设置了 `ADMIN_PASSWORD`，用该密码登录（账号 `admin`），每次启动都会把管理员密码同步为该值，可用于找回密码，确认后从环境变量中移除；未设置时首次访问由初始化页面创建管理员账号与密码。首次启动会初始化数据库并生成 `data/secret.key`；`data/` 与 `substore-data/` 必须一起备份，丢失 `secret.key` 将无法解密已保存的密钥与配置。`ADMIN_PASSWORD` 必须替换为强口令，不要把示例占位用于可从网络访问的实例；对外部署前先按 [`docs/usage.md`](docs/usage.md) 配置反向代理与 HTTPS。
@@ -47,7 +47,7 @@ docker build --build-arg VERSION="$(node -p "require('./package.json').version")
 rm -rf "$KEY_DIR"
 ```
 
-- **官方签名构建（仅维护者）**：使用仓库外 600 权限的生产 Ed25519 key，不传 `AGENT_TEST_BUILD`，key 必须与 `agent/upgrade_trust.go` 内置公钥一致；私钥不进仓库/构建上下文/镜像/日志。公开镜像地址占位 `ghcr.io/your-org/subdeck`，本仓库不推送镜像。详见 `Dockerfile` 头部注释与 [`docs/en/deployment.md`](docs/en/deployment.md)。
+- **官方签名构建（仅维护者）**：使用仓库外 600 权限的生产 Ed25519 key，不传 `AGENT_TEST_BUILD`，key 必须与 `agent/upgrade_trust.go` 内置公钥一致；私钥不进仓库/构建上下文/镜像/日志。公开镜像名称 `subdeck`（不带 registry 前缀；推送时由发布者加仓库前缀），本仓库不推送镜像。详见 `Dockerfile` 头部注释与 [`docs/en/deployment.md`](docs/en/deployment.md)。
 
 `docker-compose.yml` 默认使用本地镜像 `sub-deck:latest`（`SUB_DECK_IMAGE` 可覆盖），不包含 `build:`/生产 key；把上面的 `-t sub-deck:dev-test` 改为 `-t sub-deck:latest` 后再 `docker compose up -d`，或设置 `SUB_DECK_IMAGE=sub-deck:dev-test` 使用测试 tag。
 
@@ -187,7 +187,7 @@ npm run public:check    # 公开树构建、docs:check 与脱敏扫描（末行 
 
 ## 开源许可
 
-本仓库中由 Sub-Deck 项目创作的代码以 **GNU Affero General Public License v3.0 only（AGPL-3.0-only）** 发布，版权行 `Copyright (C) 2026 Subdeck Contributors`，完整条款见 [`LICENSE`](LICENSE)。对应源码地址占位：<https://github.com/your-org/subdeck>（公开前替换为真实组织地址）。
+本仓库中由 Sub-Deck 项目创作的代码以 **GNU Affero General Public License v3.0 only（AGPL-3.0-only）** 发布，版权行 `Copyright (C) 2026 godofwar`，完整条款见 [`LICENSE`](LICENSE)。对应源码地址：<https://github.com/z499738316/subdeck>。
 
 - 你可以使用、修改和分发本项目，但分发修改版时必须保留同一许可证并提供完整的对应源码。
 - 如果修改后的版本作为网络服务向他人提供，AGPL-3.0 第 13 条要求向这些用户提供对应源码。

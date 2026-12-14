@@ -9,10 +9,10 @@
 ## Sub-Deck
 
 - 许可证：**GNU Affero General Public License v3.0 only（AGPL-3.0-only）**
-- 版权：`Copyright (C) 2026 Subdeck Contributors`
+- 版权：`Copyright (C) 2026 godofwar`
 - 许可证原文：[`LICENSE`](LICENSE)，镜像内同时保存在 `licenses/Sub-Deck-AGPL-3.0.txt`
 - 适用范围：本仓库中由 Sub-Deck 项目创作的源代码、样式、脚本与文档
-- 对应源码：<https://github.com/your-org/subdeck>（占位，公开前替换为真实组织地址）
+- 对应源码：<https://github.com/z499738316/subdeck>
 
 AGPL-3.0 允许使用、修改和分发本项目。分发修改版时需要保留同一许可证并提供完整的对应源码；如果将修改后的版本作为网络服务提供，还需要按第 13 条向用户提供对应源码。项目按「现状」提供，不附带任何担保。
 

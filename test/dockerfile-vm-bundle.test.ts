@@ -131,7 +131,7 @@ test('运行阶段 OCI 标签与版本构建参数（不烘焙静态版本）', 
   for (const label of [
     'org.opencontainers.image.title="Sub-Deck"',
     'org.opencontainers.image.description=',
-    'org.opencontainers.image.source="https://github.com/your-org/subdeck"',
+    'org.opencontainers.image.source="https://github.com/z499738316/subdeck"',
     'org.opencontainers.image.licenses="AGPL-3.0-only"',
     'org.opencontainers.image.version="${VERSION}"',
     'org.opencontainers.image.revision="${REVISION}"',

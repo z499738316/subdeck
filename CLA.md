@@ -1,6 +1,6 @@
 # 个人贡献者许可协议（CLA）
 
-Copyright (C) 2026 Subdeck Contributors
+Copyright (C) 2026 godofwar
 
 本协议适用于你向 Subdeck 项目提交的贡献。签署方式：在 Pull Request 中勾选 PR 模板的 CLA 复选框，并在 PR 评论中回复固定语句：`I have read the CLA and agree to its terms.`
 
@@ -32,7 +32,7 @@ Copyright (C) 2026 Subdeck Contributors
 
 ## 7. 企业贡献者
 
-若你的雇主对贡献拥有知识产权，请先联系维护者（占位：`security@example.com`，公开前替换），另行签署企业贡献者许可协议。
+若你的雇主对贡献拥有知识产权，请先联系维护者`godofwar@gow.cc`，另行签署企业贡献者许可协议。
 
 ## 8. 记录
 

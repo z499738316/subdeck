@@ -2,18 +2,18 @@
 
 ## 报告漏洞
 
-优先使用 GitHub Security Advisories 私密报告（占位链接，公开前替换为真实仓库）：
+优先使用 GitHub Security Advisories 私密报告：
 
-`https://github.com/your-org/subdeck/security/advisories/new`
+`https://github.com/z499738316/subdeck/security/advisories/new`
 
-也可邮件联系 `security@example.com`（占位，公开前替换）。请不要在公开 issue、讨论区或群聊披露未修复漏洞的细节、利用代码或真实生产信息；项目不要求先开公开 issue。
+也可邮件联系 `godofwar@gow.cc`。请不要在公开 issue、讨论区或群聊披露未修复漏洞的细节、利用代码或真实生产信息；项目不要求先开公开 issue。
 
 ## 支持版本
 
 | 版本 | 安全支持 |
 | --- | --- |
-| 4.1.x | 是 |
-| 4.1 之前的版本 | 否（请先升级到 4.1.x） |
+| 4.19.x | 是 |
+| 4.19 之前的版本 | 否（请先升级到 4.19.x） |
 
 ## 范围与边界
 
