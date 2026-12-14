@@ -189,6 +189,7 @@ function expectNoSecret(res: HttpResult, secret: string, label: string) {
 /** 直接清临时库快照：模拟「无快照」路径，保持既有 502 断言不被快照回退覆盖。 */
 function clearContentCache(aggregateId: number) {
   const db = new Database(getInstance().dbPath);
+  db.exec('PRAGMA busy_timeout = 5000');
   try {
     // 服务进程同时写缓存/访问日志；全量并行时等待锁而不是直接抛 SQLITE_BUSY。
     db.exec('PRAGMA busy_timeout = 5000');
@@ -791,6 +792,7 @@ test('家族 8：/tvbox 多仓/单仓、资源回落、停用不回落', async (
 
 test('家族 8：停用/鉴权失败的聚合不回落同名资源（直接构造历史冲突数据）', async () => {
   const db = new Database(getInstance().dbPath);
+  db.exec('PRAGMA busy_timeout = 5000');
   const now = new Date().toISOString();
   const insertResource = db.prepare(
     `INSERT INTO resources
@@ -1065,6 +1067,7 @@ test('AC-01 10 个公开家族 × 旧后缀统一 404（含大小写与正确/�
 
 test('AC-01 异常 slug：数据库存在字面 guard-sub.yaml 时 /sub/guard-sub.yaml 仍 404', async () => {
   const db = new Database(getInstance().dbPath);
+  db.exec('PRAGMA busy_timeout = 5000');
   try {
     db.exec('PRAGMA busy_timeout = 5000');
     seedAggregate(db, {

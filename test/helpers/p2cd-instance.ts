@@ -151,6 +151,7 @@ function makeReadOnlyQuery(dbPath: string): SyntheticQuery {
     all<TRow = ParsedJson>(sql: string, params: SQLInputValue[] = []): TRow[] {
       const db = new Database(dbPath, { readOnly: true });
       try {
+        db.exec('PRAGMA busy_timeout=5000');
         db.exec('PRAGMA query_only=ON');
         return db.prepare(sql).all(...params) as TRow[];
       } finally {
@@ -160,6 +161,7 @@ function makeReadOnlyQuery(dbPath: string): SyntheticQuery {
     get<TRow = ParsedJson>(sql: string, params: SQLInputValue[] = []): TRow | undefined {
       const db = new Database(dbPath, { readOnly: true });
       try {
+        db.exec('PRAGMA busy_timeout=5000');
         db.exec('PRAGMA query_only=ON');
         return db.prepare(sql).get(...params) as TRow | undefined;
       } finally {
