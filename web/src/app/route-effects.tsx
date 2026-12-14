@@ -24,10 +24,22 @@ function saveScroll(key: string, value: number) {
  * 因此在 DOM 更新后不能重新读取；内容变短（scrollHeight 缩小）导致的回退不是用户滚动，
  * 忽略它，避免离开长页时丢失滚动位置。
  */
+interface ScrollState {
+  top: number;
+  height: number;
+  restoreFrame: number | null;
+}
+
+function cancelRestoreFrame(state: ScrollState): void {
+  if (state.restoreFrame !== null) {
+    cancelAnimationFrame(state.restoreFrame);
+    state.restoreFrame = null;
+  }
+}
+
 function useTrackScrollPosition(
   scrollRef: RefObject<HTMLDivElement | null>,
-  lastScrollTop: RefObject<number>,
-  lastScrollHeight: RefObject<number>,
+  state: ScrollState,
 ): void {
   useEffect(() => {
     const scroller = scrollRef.current;
@@ -35,13 +47,16 @@ function useTrackScrollPosition(
     const onScroll = () => {
       const top = scroller.scrollTop;
       const height = scroller.scrollHeight;
-      const clampedByShrink = height < lastScrollHeight.current - 1 && top < lastScrollTop.current;
-      if (!clampedByShrink) lastScrollTop.current = top;
-      lastScrollHeight.current = height;
+      const clampedByShrink = height < state.height - 1 && top < state.top;
+      if (!clampedByShrink) state.top = top;
+      state.height = height;
     };
     scroller.addEventListener('scroll', onScroll, { passive: true });
-    return () => scroller.removeEventListener('scroll', onScroll);
-  }, [scrollRef, lastScrollTop, lastScrollHeight]);
+    return () => {
+      scroller.removeEventListener('scroll', onScroll);
+      cancelRestoreFrame(state);
+    };
+  }, [scrollRef, state]);
 }
 
 /**
@@ -52,16 +67,17 @@ function applyScrollTarget(
   scrollRef: RefObject<HTMLDivElement | null>,
   navigationType: string,
   key: string,
-  lastScrollTop: RefObject<number>,
-  lastScrollHeight: RefObject<number>,
+  state: ScrollState,
 ): void {
+  cancelRestoreFrame(state);
   const target = navigationType === 'POP' ? (scrollPositions.get(key) ?? 0) : 0;
   const scroller = scrollRef.current;
   if (scroller) scroller.scrollTop = target;
-  lastScrollTop.current = target;
-  lastScrollHeight.current = scroller?.scrollHeight ?? 0;
+  state.top = target;
+  state.height = scroller?.scrollHeight ?? 0;
   if (navigationType === 'POP' && target > 0) {
-    requestAnimationFrame(() => {
+    state.restoreFrame = requestAnimationFrame(() => {
+      state.restoreFrame = null;
       const node = scrollRef.current;
       if (node && node.scrollTop < target) node.scrollTop = target;
     });
@@ -83,20 +99,19 @@ export function RouteEffects({
   const navigationType = useNavigationType();
   const previousKey = useRef<string | null>(null);
   const previousPathname = useRef<string | null>(null);
-  const lastScrollTop = useRef(0);
-  const lastScrollHeight = useRef(0);
+  const scrollState = useRef<ScrollState>({ top: 0, height: 0, restoreFrame: null }).current;
   const [progressKey, setProgressKey] = useState<string | null>(null);
 
-  useTrackScrollPosition(scrollRef, lastScrollTop, lastScrollHeight);
+  useTrackScrollPosition(scrollRef, scrollState);
 
   useLayoutEffect(() => {
     const key = routeKey(location.pathname, location.search, location.hash);
     // 离开当前 key：取滚动监听记录与当前 scrollTop 的较大值（新页面更短时 DOM 已被夹小）。
     if (previousKey.current !== null) {
       const current = scrollRef.current?.scrollTop ?? 0;
-      saveScroll(previousKey.current, Math.max(lastScrollTop.current, current));
+      saveScroll(previousKey.current, Math.max(scrollState.top, current));
     }
-    applyScrollTarget(scrollRef, navigationType, key, lastScrollTop, lastScrollHeight);
+    applyScrollTarget(scrollRef, navigationType, key, scrollState);
     // 仅页面切换时把焦点移到 main；?tab= 等查询参数更新不抢焦点（K-04）。
     const pathnameChanged =
       previousPathname.current !== null && previousPathname.current !== location.pathname;
