@@ -70,11 +70,17 @@ jobs:
           cache: npm
       - run: npm ci
       # 下载固定 Go 工具链并运行 go mod verify + go test ./...
+      # 采集器升级测试要求 root 所有的安装目录/目标文件；托管 runner 默认非 root，用 sudo 保持与生产一致。
       - name: Run collector tests
         run: |
           set +e
-          npm run build:agent -- --test 2>&1 | tee /tmp/collector-test.log
-          rc=${PIPESTATUS[0]}
+          if [ "$(id -u)" -eq 0 ]; then
+            npm run build:agent -- --test 2>&1 | tee /tmp/collector-test.log
+            rc=${PIPESTATUS[0]}
+          else
+            sudo env "PATH=$PATH" npm run build:agent -- --test 2>&1 | tee /tmp/collector-test.log
+            rc=${PIPESTATUS[0]}
+          fi
           if [ "$rc" -ne 0 ]; then
             log="$(tail -c 4000 /tmp/collector-test.log)"
             log="${log//'%'/'%25'}"

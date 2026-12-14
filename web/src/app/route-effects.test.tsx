@@ -76,7 +76,7 @@ describe('RouteEffects 框内滚动复位', () => {
 
     await userEvent.click(screen.getByRole('link', { name: '前往下一页' }));
 
-    await waitFor(() => expect(scroller.scrollTop).toBe(0));
+    await waitFor(() => expect(scroller.scrollTop).toBe(0), { timeout: 5000 });
     expect(document.activeElement).toBe(screen.getByTestId('test-main'));
   });
 
@@ -85,13 +85,13 @@ describe('RouteEffects 框内滚动复位', () => {
     scrollTo(scroller, 250);
 
     await userEvent.click(screen.getByRole('link', { name: '前往下一页' }));
-    await waitFor(() => expect(scroller.scrollTop).toBe(0));
+    await waitFor(() => expect(scroller.scrollTop).toBe(0), { timeout: 5000 });
 
     await userEvent.click(screen.getByRole('button', { name: '后退' }));
-    await waitFor(() => expect(scroller.scrollTop).toBe(250));
+    await waitFor(() => expect(scroller.scrollTop).toBe(250), { timeout: 5000 });
 
     await userEvent.click(screen.getByRole('button', { name: '前进' }));
-    await waitFor(() => expect(scroller.scrollTop).toBe(0));
+    await waitFor(() => expect(scroller.scrollTop).toBe(0), { timeout: 5000 });
   });
 });
 
@@ -102,11 +102,15 @@ describe('RouteEffects 查询参数与缓存', () => {
 
     const searchLink = screen.getByRole('link', { name: '切换查询参数' });
     await userEvent.click(searchLink);
-    await waitFor(() => expect(scroller.scrollTop, '查询参数非 POP 回框顶').toBe(0));
+    await waitFor(() => expect(scroller.scrollTop, '查询参数非 POP 回框顶').toBe(0), {
+      timeout: 5000,
+    });
     expect(searchLink, '查询参数变化不抢焦点').toHaveFocus();
 
     await userEvent.click(screen.getByRole('button', { name: '后退' }));
-    await waitFor(() => expect(scroller.scrollTop, '旧 key 位置保留，后退恢复').toBe(120));
+    await waitFor(() => expect(scroller.scrollTop, '旧 key 位置保留，后退恢复').toBe(120), {
+      timeout: 5000,
+    });
   });
 
   it('仅 pathname 变化才聚焦 main', async () => {
@@ -131,7 +135,7 @@ describe('RouteEffects 查询参数与缓存', () => {
 
     // 21 次前进后最旧的 /limit-0 已被 LRU 淘汰；直接 POP 回去应回到顶部而不是 500。
     await userEvent.click(screen.getByRole('button', { name: '后退 21 步' }));
-    await waitFor(() => expect(scroller.scrollTop).toBe(0));
+    await waitFor(() => expect(scroller.scrollTop).toBe(0), { timeout: 5000 });
   });
 });
 

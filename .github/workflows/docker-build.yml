@@ -61,24 +61,28 @@ jobs:
         run: |
           set -euo pipefail
           DATA_DIR="$(mktemp -d)"
-          trap 'docker rm -f subdeck-ci-smoke >/dev/null 2>&1 || true; rm -rf "$DATA_DIR"' EXIT
+          SMOKE_REASON=''
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              log="$(docker logs subdeck-ci-smoke 2>&1 || true)"
+              {
+                echo '### Docker smoke failed'
+                echo
+                echo "原因：${SMOKE_REASON:-unknown}"
+                echo '```'
+                printf '%s\n' "$log"
+                echo '```'
+              } >> "$GITHUB_STEP_SUMMARY"
+              msg="$(printf '%s' "$log" | tr '\r\n' '  ' | cut -c1-3000)"
+              echo "::error::Docker smoke failed: ${SMOKE_REASON:-unknown}; logs: ${msg}"
+            fi
+            docker rm -f subdeck-ci-smoke >/dev/null 2>&1 || true
+            rm -rf "$DATA_DIR"
+          }
+          trap cleanup EXIT
           fail_smoke() {
-            local reason="$1"
-            local log one
-            log="$(docker logs subdeck-ci-smoke 2>&1 || true)"
-            {
-              echo '### Docker smoke failed'
-              echo
-              echo "原因：${reason}"
-              echo '```'
-              printf '%s\n' "$log"
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-            printf '%s\n' "$log" >&2 || true
-            one="${log//'%'/'%25'}"
-            one="${one//$'\r'/}"
-            one="${one//$'\n'/'%0A'}"
-            echo "::error title=Docker smoke failed::${reason}%0A${one:0:4000}"
+            SMOKE_REASON="$1"
             exit 1
           }
           # 从容器内部探活，不依赖宿主端口映射/端口冲突。
