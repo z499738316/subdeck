@@ -29,7 +29,7 @@ supersedes: []
 | IP | TEST-NET `192.0.2.0/24`、`198.51.100.0/24`、`203.0.113.0/24`；`2001:db8::/32`；`127.0.0.0/8`；`0.0.0.0`；清单中带理由的公开 DNS/元数据测试地址 |
 | 邮箱 | `*@example.com`、`*@example.test` 等示例域；维护者公开联系邮箱 `godofwar@gow.cc` |
 | 凭据/路径 | `<token>`、`<强口令>`、`<slug>`、`<仓库外 600 文件>`、容器标准 `/data`、`/tmp`、`/run`、`/home/node` |
-| 镜像/仓库 | `subdeck`、`https://github.com/z499738316/subdeck` |
+| 镜像/仓库 | `z499738316/subdeck`、`https://github.com/z499738316/subdeck` |
 
 禁止：真实生产域名/子域、内网域名（含 `.lan`）、私网地址（10/8、172.16/12、192.168/16、100.64/10）、除清单中维护者公开联系邮箱外的个人/公司邮箱、生产凭据路径（`/opt`、`/root`、`/var/lib` 等前缀与 `/data/<非公开子目录>/`）、真实 slug/公开链接/私钥。
 
@@ -59,10 +59,10 @@ npm audit --omit=dev --audit-level=high
 git merge-base --is-ancestor <公开基线> HEAD   # 历史未被重写
 ```
 
-## 待用户确认
+## 公开决策状态（2026-12-14）
 
-1. 公开树范围与 `.claude/**` 取舍（默认排除）。
-2. 版权人/组织地址/镜像地址/安全联系（当前：`godofwar` / `https://github.com/z499738316/subdeck` / `subdeck` / `godofwar@gow.cc`；如需调整请在公开前提出）。
-3. CLA/双许可最终文本与法务确认。
-4. git 历史：保留现有历史还是新建全新历史（不可逆）。
-5. 是否推送公开镜像/多架构产物。
+1. 公开树范围：`.claude/**`、`docs/archive/**`、内部流水线 CLI 与测试默认排除。
+2. 版权人/组织地址/镜像地址/安全联系：`godofwar` / `https://github.com/z499738316/subdeck` / `z499738316/subdeck` / `godofwar@gow.cc`。
+3. CLA/双许可：已确认，按当前 CLA 与 AGPL-3.0-only + 商业双许可文本执行。
+4. git 历史：新建单提交公开历史，旧历史不发布。
+5. 公开镜像：发布到 Docker Hub `z499738316/subdeck`。

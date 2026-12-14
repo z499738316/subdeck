@@ -1,5 +1,5 @@
 # 仅验证镜像可构建：不登录任何 registry、不推送、不引用仓库密钥。
-# 正式发布镜像名称：subdeck（本工作流只做本地构建）。
+# 正式发布镜像：z499738316/subdeck（本工作流只做本地构建）。
 # 测试签名私钥在 job 内用 openssl 临时生成（600，仓库外），只经 BuildKit secret 传入。
 name: Docker build (no push)
 

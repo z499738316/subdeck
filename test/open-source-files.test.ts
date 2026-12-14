@@ -212,6 +212,6 @@ test('公开树文档齐全', () => {
       .replace(/["']/g, ''),
     'open-source',
   );
-  for (const text of ['open-source-manifest.json', 'public:check', 'exclude', '待用户确认'])
+  for (const text of ['open-source-manifest.json', 'public:check', 'exclude', '公开决策状态'])
     assert.ok(openSource.includes(text), `open-source.md 缺少 ${text}`);
 });
