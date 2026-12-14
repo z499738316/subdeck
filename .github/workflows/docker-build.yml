@@ -62,6 +62,7 @@ jobs:
           set -euo pipefail
           DATA_DIR="$(mktemp -d)"
           SMOKE_REASON=''
+          KEEP_CONTAINER=0
           cleanup() {
             rc=$?
             if [ "$rc" -ne 0 ]; then
@@ -75,15 +76,18 @@ jobs:
                 echo '```'
               } >> "$GITHUB_STEP_SUMMARY"
               msg="$(printf '%s' "$log" | base64 -w0 | cut -c1-3000)"
-              echo "::error::Docker smoke failed: ${SMOKE_REASON:-unknown}; logs_base64: ${msg}"
+              echo "::error title=Docker smoke failed::${SMOKE_REASON:-unknown}; logs_base64: ${msg}"
             fi
-            docker rm -f subdeck-ci-smoke >/dev/null 2>&1 || true
+            if [ "$KEEP_CONTAINER" = "0" ]; then
+              docker rm -f subdeck-ci-smoke >/dev/null 2>&1 || true
+            fi
             rm -rf "$DATA_DIR"
           }
           trap cleanup EXIT
           fail_smoke() {
             SMOKE_REASON="$1"
-            echo "::error::Docker smoke reached: ${SMOKE_REASON}"
+            KEEP_CONTAINER=1
+            echo "::error title=Docker smoke reached::${SMOKE_REASON}"
             exit 1
           }
           # 从容器内部探活，不依赖宿主端口映射/端口冲突。
@@ -103,3 +107,14 @@ jobs:
             sleep 1
           done
           fail_smoke 'health check timeout'
+
+      - name: Docker smoke diagnostics
+        if: failure()
+        run: |
+          echo '### Docker smoke diagnostics' >> "$GITHUB_STEP_SUMMARY"
+          docker ps -a >> "$GITHUB_STEP_SUMMARY" 2>&1 || true
+          log="$(docker logs subdeck-ci-smoke 2>&1 || true)"
+          printf '%s\n' "$log" >> "$GITHUB_STEP_SUMMARY"
+          msg="$(printf '%s' "$log" | base64 -w0 | cut -c1-3500)"
+          echo "::error title=Docker smoke diagnostics::logs_base64=${msg}"
+          docker rm -f subdeck-ci-smoke >/dev/null 2>&1 || true
