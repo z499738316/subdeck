@@ -56,14 +56,20 @@ jobs:
       - run: npm run build:web
       # 真实 VictoriaMetrics 用例需要本地镜像；托管 runner 预拉取，避免 vm=null 时整文件用例失败。
       - run: docker pull victoriametrics/victoria-metrics:v1.157.0
-      # 后端测试按普通 runner 用户运行；并发由 runner 的 SUB_DECK_TEST_CONCURRENCY 控制。
+      # 后端 install.sh 用例要求 root 权限；托管 runner 默认非 root，用 sudo 保持测试语义。
+      # 并发由 runner 的 SUB_DECK_TEST_CONCURRENCY 显式控制（默认 4，CI 2 核用 2）。
       - name: Run backend tests
         env:
           SUB_DECK_TEST_CONCURRENCY: '2'
         run: |
           set +e
-          npm test 2>&1 | tee /tmp/backend-test.log
-          rc=${PIPESTATUS[0]}
+          if [ "$(id -u)" -eq 0 ]; then
+            npm test 2>&1 | tee /tmp/backend-test.log
+            rc=${PIPESTATUS[0]}
+          else
+            sudo env "PATH=$PATH" SUB_DECK_TEST_CONCURRENCY=2 npm test 2>&1 | tee /tmp/backend-test.log
+            rc=${PIPESTATUS[0]}
+          fi
           if [ "$rc" -ne 0 ]; then
             log="$(tail -c 6000 /tmp/backend-test.log)"
             log="${log//'%'/'%25'}"
