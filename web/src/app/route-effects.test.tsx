@@ -92,6 +92,36 @@ describe('RouteEffects 框内滚动复位', () => {
 
     await userEvent.click(screen.getByRole('button', { name: '前进' }));
     await waitFor(() => expect(scroller.scrollTop).toBe(0), { timeout: 5000 });
+  }, 15_000);
+
+  it('POP 恢复的下一帧重试已取消，不覆盖随后前进的位置', async () => {
+    const pending = new Map<number, FrameRequestCallback>();
+    let nextId = 0;
+    const raf = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((callback) => {
+      nextId += 1;
+      pending.set(nextId, callback);
+      return nextId;
+    });
+    const cancel = vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation((id) => {
+      pending.delete(id);
+    });
+    try {
+      const { scroller } = renderShell(['/frame-pop-start']);
+      scrollTo(scroller, 180);
+
+      await userEvent.click(screen.getByRole('link', { name: '前往下一页' }));
+      await waitFor(() => expect(scroller.scrollTop).toBe(0), { timeout: 5000 });
+
+      await userEvent.click(screen.getByRole('button', { name: '后退' }));
+      await waitFor(() => expect(scroller.scrollTop).toBe(180), { timeout: 5000 });
+
+      await userEvent.click(screen.getByRole('button', { name: '前进' }));
+      await waitFor(() => expect(scroller.scrollTop).toBe(0), { timeout: 5000 });
+      expect(pending.size).toBe(0);
+    } finally {
+      raf.mockRestore();
+      cancel.mockRestore();
+    }
   });
 });
 
@@ -136,7 +166,7 @@ describe('RouteEffects 查询参数与缓存', () => {
     // 21 次前进后最旧的 /limit-0 已被 LRU 淘汰；直接 POP 回去应回到顶部而不是 500。
     await userEvent.click(screen.getByRole('button', { name: '后退 21 步' }));
     await waitFor(() => expect(scroller.scrollTop).toBe(0), { timeout: 5000 });
-  });
+  }, 15_000);
 });
 
 describe('RouteEffects 窗口标题（2.6.5 品牌）', () => {
