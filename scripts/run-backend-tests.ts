@@ -12,6 +12,15 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const REGISTER = path.join(ROOT, 'test', 'helpers', 'dist-register.ts');
+// 默认 4；CI 在 2 核 runner 上可显式降到 2，避免 SQLite/VM 用例过度并发。
+const testConcurrency = (() => {
+  const raw = String(process.env.SUB_DECK_TEST_CONCURRENCY || '4').trim();
+  if (!/^[1-9]\d*$/.test(raw)) {
+    console.error('SUB_DECK_TEST_CONCURRENCY 必须是正整数');
+    process.exit(1);
+  }
+  return raw;
+})();
 
 const build = spawnSync(process.execPath, ['--no-warnings', 'scripts/build-backend.ts'], {
   cwd: ROOT,
@@ -42,7 +51,7 @@ const args = [
   '--import',
   pathToFileURL(REGISTER).href,
   '--test',
-  '--test-concurrency=4',
+  `--test-concurrency=${testConcurrency}`,
   ...passthrough,
   ...testFiles,
 ];

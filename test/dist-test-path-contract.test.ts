@@ -163,7 +163,8 @@ test('npm test 构建前置：runner 先 build:backend，构建失败不启动�
   // 批次 8a：runner 同时发现 `.test.js` 与 `.test.ts`，且不丢构建前置/失败关闭。
   assert.match(runner, /name\.endsWith\('\.test\.js'\)/, 'runner 必须发现 .test.js');
   assert.match(runner, /name\.endsWith\('\.test\.ts'\)/, 'runner 必须发现 .test.ts');
-  assert.match(runner, /--test-concurrency=4/);
+  assert.match(runner, /SUB_DECK_TEST_CONCURRENCY/);
+  assert.match(runner, /--test-concurrency=\$\{testConcurrency\}/);
   assert.match(runner, /mkdtempSync/);
   assert.match(runner, /rmSync\(tempDir/);
   // 文件面：批次 8a–8i 已迁移 .test.ts 存在；同基名不得残留 .js 双轨/兼容副本。
