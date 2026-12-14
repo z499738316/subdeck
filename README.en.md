@@ -30,14 +30,14 @@ Resources are aggregation sources only. They no longer have resource-level publi
 
 ### Docker (recommended)
 
-Pull the published image (image name `subdeck`; add your registry prefix when publishing):
+Pull the published image from Docker Hub (`z499738316/subdeck`):
 
 ```bash
 docker run -d --name subdeck \
   -p 8787:8787 \
   -v "$PWD/data:/data" \
   -v "$PWD/substore-data:/data/substore" \
-  subdeck:latest
+  z499738316/subdeck:latest
 ```
 
 Open `http://127.0.0.1:8787/`. There is no default password: the first visit shows a setup page where you create the administrator account and password. The data directory is `/data` inside the container: `data/` holds `subdeck.db`, `secret.key`, the embedded subscription engine data and VictoriaMetrics data; `substore-data/` is the optional host mount for the subscription engine.
