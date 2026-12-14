@@ -48,7 +48,6 @@ function legacyFixture(): ResourceView {
         softPercent: 80,
         hardAction: 'reject',
       },
-      keyStrategy: 'first',
       pricing: {
         mode: 'usage',
         expression: '',

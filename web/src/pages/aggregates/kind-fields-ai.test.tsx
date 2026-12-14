@@ -48,7 +48,6 @@ function ai(partial: Record<string, unknown>): Resource['ai'] {
     thinkingPolicy: '',
     hasKey: true,
     budget: {},
-    keyStrategy: '',
     pricing: {},
     ...partial,
   } as unknown as Resource['ai'];

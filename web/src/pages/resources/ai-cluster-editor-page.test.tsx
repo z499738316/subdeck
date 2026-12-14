@@ -758,7 +758,6 @@ function expectSavedModelPayload(ai: Record<string, unknown>): void {
     'allowPrivate',
     'pricing',
     'budget',
-    'keyStrategy',
     'apiKey',
     'clearKey',
   ]);

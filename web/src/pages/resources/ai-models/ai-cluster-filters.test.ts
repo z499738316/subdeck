@@ -34,7 +34,6 @@ function ai(partial: Partial<ResourceAi> = {}): ResourceAi {
       softPercent: 80,
       hardAction: 'reject',
     },
-    keyStrategy: 'rotate',
     pricing: {
       mode: 'usage',
       expression: '',

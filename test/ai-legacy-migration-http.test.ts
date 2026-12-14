@@ -155,7 +155,6 @@ function legacyAi(model: string, apiKey: string) {
     model,
     auth: 'bearer',
     apiKey,
-    allowPrivate: true,
     pricing: { mode: 'per_request', request: 0.02, multiplier: 1.5 },
   };
 }

@@ -200,9 +200,9 @@ test('dist/scripts DB CLI 闭包完整：临时空库连续 apply 幂等', (t) =
     );
   const first = run();
   assert.equal(first.status, 0, `${first.stdout}${first.stderr}`);
-  assert.match(`${first.stdout}${first.stderr}`, /applied=7/);
+  assert.match(`${first.stdout}${first.stderr}`, /applied=8/);
   const second = run();
   assert.equal(second.status, 0, `${second.stdout}${second.stderr}`);
-  assert.match(`${second.stdout}${second.stderr}`, /skipped=7/);
+  assert.match(`${second.stdout}${second.stderr}`, /skipped=8/);
   assert.ok(fs.existsSync(path.join(dbDir, 'subdeck.db')));
 });

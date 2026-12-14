@@ -34,8 +34,6 @@ export interface MonitorRow extends SqlRow {
   last_error_type: string;
   last_http_status: number;
   cert_expires_at: string | null;
-  last_redirects: number;
-  last_attempts: number;
   last_notified_status: string;
   last_notified_at: string | null;
   last_notify_result: string;
@@ -137,8 +135,6 @@ const UPDATABLE_COLUMNS = new Set([
   'last_error_type',
   'last_http_status',
   'cert_expires_at',
-  'last_redirects',
-  'last_attempts',
   'last_notified_status',
   'last_notified_at',
   'last_notify_result',
@@ -339,8 +335,8 @@ export function replaceMonitorTarget(
     `UPDATE service_monitors SET
        type = ?, target_cipher = ?, target_summary_cipher = ?, status = 'pending',
        last_checked_at = NULL, last_up_at = NULL, last_down_at = NULL, last_response_ms = NULL,
-       last_error_type = '', last_http_status = 0, cert_expires_at = NULL, last_redirects = 0,
-       last_attempts = 0, last_notified_status = '', last_notified_at = NULL,
+       last_error_type = '', last_http_status = 0, cert_expires_at = NULL,
+       last_notified_status = '', last_notified_at = NULL,
        last_notify_result = '', last_notify_detail = '',
        last_failure_reason = '',
        assertions_json = CASE WHEN ? THEN '{}' ELSE assertions_json END,

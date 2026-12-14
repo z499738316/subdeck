@@ -102,7 +102,6 @@ async function createAiResource({
         model: 's416-key-model',
         baseUrl,
         auth,
-        allowPrivate: true,
         ...(auth === 'none' ? {} : { apiKey: `sk-r1-t-key-initial-${sequence}-0001` }),
         models,
       },

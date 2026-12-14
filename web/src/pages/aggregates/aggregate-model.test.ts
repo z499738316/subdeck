@@ -582,7 +582,6 @@ function aiResource(
       thinkingPolicy: '',
       hasKey: true,
       budget: {},
-      keyStrategy: '',
       pricing: {},
       ...ai,
     },

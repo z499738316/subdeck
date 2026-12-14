@@ -84,11 +84,11 @@ function columnIndexed(db: Db, table: string, column: string): boolean {
 }
 
 const BOOLEAN_COLUMNS = {
-  resources: ['enabled', 'source_auto_update', 'ai_allow_private', 'ai_pricing_configured'],
+  resources: ['enabled', 'source_auto_update', 'ai_pricing_configured'],
   aggregates: ['enabled', 'hidden'],
   ai_upstream_keys: ['enabled'],
   subscription_states: ['enabled'],
-  notification_channels: ['enabled', 'allow_private'],
+  notification_channels: ['enabled'],
   hosts: ['auto_update', 'alert_enabled', 'offline_notified', 'offline_suppressed'],
   service_monitors: ['notify_enabled', 'enabled'],
   mcp_servers: ['enabled', 'direct_enabled', 'builtin', 'locked'],
@@ -221,7 +221,7 @@ test('baseline：空库一次应用、schema_migrations 记录与完整性', (t)
   const result = initDb({ dataDir });
   const dbPath = path.join(dataDir, 'subdeck.db');
   try {
-    assert.equal(result.applied.length, 7);
+    assert.equal(result.applied.length, 8);
     assert.equal(result.applied[0].version, '001');
     assert.equal(result.applied[1].version, '002');
     assert.equal(result.applied[2].version, '003');
@@ -234,7 +234,7 @@ test('baseline：空库一次应用、schema_migrations 记录与完整性', (t)
     const record = result.db
       .prepare('SELECT version, name, checksum, applied_at FROM schema_migrations')
       .all();
-    assert.equal(record.length, 7);
+    assert.equal(record.length, 8);
     assert.equal(record[0].version, '001');
     assert.equal(record[0].name, 'baseline_3_0');
     assert.equal(record[1].version, '002');
@@ -262,8 +262,8 @@ test('baseline：表集合/关键列/legacy 列/family_* 与三张新表', (t) =
   const result = initDb({ dataDir });
   try {
     const tables = listTables(result.db);
-    assert.equal(tables.length, 56);
-    assert.equal(tables.filter((name) => name !== 'schema_migrations').length, 55);
+    assert.equal(tables.length, 55);
+    assert.equal(tables.filter((name) => name !== 'schema_migrations').length, 54);
     for (const table of NEW_TABLES) assert.equal(tables.includes(table), true);
     assert.equal(tables.includes('family_services'), false);
     assert.equal(tables.includes('family_service_checks'), false);
@@ -271,12 +271,12 @@ test('baseline：表集合/关键列/legacy 列/family_* 与三张新表', (t) =
       const names = tableInfo(result.db, table).map((row) => row.name);
       assert.equal(names.includes(column), false, `${table}.${column} 不应进入 baseline`);
     }
-    assert.equal(tableInfo(result.db, 'resources').length, 49);
+    assert.equal(tableInfo(result.db, 'resources').length, 47);
     assert.equal(tableInfo(result.db, 'aggregates').length, 17);
     assert.equal(tableInfo(result.db, 'access_logs').length, 23);
     assert.equal(tableInfo(result.db, 'audit_logs').length, 11);
     assert.equal(tableInfo(result.db, 'hosts').length, 34);
-    assert.equal(tableInfo(result.db, 'service_monitors').length, 33);
+    assert.equal(tableInfo(result.db, 'service_monitors').length, 31);
     const authCount = result.db.prepare('SELECT COUNT(*) AS count FROM auth_sessions').get();
     assert.ok(authCount);
     assert.equal(authCount.count, 0);

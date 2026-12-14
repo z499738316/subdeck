@@ -123,8 +123,8 @@ function seedStubChannel(db: Db, crypto: StubCrypto) {
   };
   db.prepare(
     `INSERT INTO notification_channels
-      (name, type, enabled, events, allow_private, config_encrypted, created_at, updated_at)
-     VALUES (?, 'webhook', 1, ?, 0, ?, ?, ?)`,
+      (name, type, enabled, events, config_encrypted, created_at, updated_at)
+     VALUES (?, 'webhook', 1, ?, ?, ?, ?)`,
   ).run(
     'Seam Channel',
     JSON.stringify(['source_sync_failed']),

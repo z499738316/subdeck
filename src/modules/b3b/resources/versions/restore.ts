@@ -241,7 +241,7 @@ function restoreAiResource(
     `UPDATE resources SET
        ai_protocol = ?, ai_endpoints = ?, ai_base_url = ?, ai_model = ?, ai_models = ?, ai_auth = ?,
        ai_model_type = ?, ai_capabilities = ?, ai_type_config = ?, ai_limits = ?,
-       ai_allow_private = ?, ai_thinking_policy = ?,
+       ai_thinking_policy = ?,
        ai_price_input = ?, ai_price_output = ?, ai_price_cache_write = ?, ai_price_cache_read = ?,
        ai_price_request = ?, ai_multiplier = ?, ai_pricing_configured = ?,
        ai_billing_mode = ?, ai_billing_expression = ?,
@@ -260,7 +260,6 @@ function restoreAiResource(
     JSON.stringify(Array.isArray(ai.capabilities) ? ai.capabilities : []),
     JSON.stringify(clonePlainObject(ai.typeConfig)),
     JSON.stringify(clonePlainObject(ai.limits)),
-    ai.allowPrivate ? 1 : 0,
     String(ai.thinkingPolicy || 'auto'),
     Number(pricing.input) || 0,
     Number(pricing.output) || 0,

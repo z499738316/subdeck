@@ -272,7 +272,6 @@ async function seedOtherResources(
       model: 'r1-test-model',
       baseUrl: 'https://api.example.com/v1',
       auth: 'none',
-      allowPrivate: true,
     },
     enabled: true,
   });

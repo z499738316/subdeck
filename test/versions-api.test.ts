@@ -642,7 +642,6 @@ async function createAiResourceFixture() {
         model: 'gpt-4o',
         auth: 'x-api-key',
         apiKey: 'sk-api-secret-key',
-        allowPrivate: false,
       },
     },
   });

@@ -171,7 +171,6 @@ async function createModel(slug: string, key: string) {
         model: 'mock-model',
         models: [{ model: 'mock-model', mappings: ['mock-model', 'client-model'], type: 'chat' }],
         auth: 'x-api-key',
-        allowPrivate: true,
         apiKey: key,
       },
     },

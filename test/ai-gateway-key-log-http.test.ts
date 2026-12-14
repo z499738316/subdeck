@@ -375,7 +375,6 @@ async function createResource(spec: ResourceSpec) {
         models: rows,
         endpoints,
         auth,
-        allowPrivate: true,
         ...(apiKey ? { apiKey } : {}),
         ...(thinkingPolicy ? { thinkingPolicy } : {}),
       },

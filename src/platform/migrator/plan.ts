@@ -22,7 +22,6 @@ const json = (
 ): Readonly<JsonColumnSpec> => Object.freeze({ column, kind, ...extra });
 
 export const RESET_TABLES = Object.freeze([
-  'tvbox_cache',
   'aggregate_tvbox_cache',
   'subscription_content_cache',
   'subscription_checks',
@@ -55,7 +54,6 @@ export const LEGACY_SETTING_MARKERS = Object.freeze([
  */
 export const DERIVED_JSON_COLUMNS: Readonly<Record<string, readonly JsonColumnSpec[]>> =
   Object.freeze({
-    tvbox_cache: [json('content', 'any')],
     aggregate_tvbox_cache: [json('content', 'any')],
     book_source_check_runs: [
       json('scope_resource_ids', 'array'),

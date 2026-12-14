@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-08
+updated: 2026-12-14
 canonical_for: ["ai-model-types"]
 supersedes: []
 ---
@@ -233,7 +233,7 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
 
 ## 5. 资源字段与版本快照
 
-`ai_models` 每项：`{model(上游名), mappings(原始/对外名数组≥1，资源内唯一，默认[model]), enabled, type, endpoints:[{name,type,path,method}], pricing?, budget?}`；无 `upstream`/`capabilities`/行 `typeConfig`。资源级 `ai_model_type`/`ai_capabilities`/`ai_type_config`/`ai_limits`/`ai_pricing_*`/`ai_budget`/`ai_key_strategy` 列保留为旧数据回退；`ai_upstream_keys.sort` 列保留。
+`ai_models` 每项：`{model(上游名), mappings(原始/对外名数组≥1，资源内唯一，默认[model]), enabled, type, endpoints:[{name,type,path,method}], pricing?, budget?}`；无 `upstream`/`capabilities`/行 `typeConfig`。资源级 `ai_model_type`/`ai_capabilities`/`ai_type_config`/`ai_limits`/`ai_pricing_*`/`ai_budget` 列保留为旧数据回退；`ai_upstream_keys.sort` 列保留。
 
 - 旧资源启动迁移：旧条目 `{model:逻辑名, upstream}` → `{model: upstream||逻辑名, mappings:[逻辑名], ...}`；空列用 `ai_model` 回填单行单映射；旧资源级端点复制到首行并补 `name`；旧资源级 `configured=true` 价格复制到迁移行；`ai_model` 镜像=首启用行首映射、`ai_endpoints` 镜像=首启用行端点；连续两次启动结果一致。
 - 版本快照的 `ai.models[]` 含 `model/mappings/enabled/type/endpoints(name)/pricing?/budget?`；恢复旧快照按同一迁移规则转换并复制旧价，无 budget 补空；恢复新快照不丢映射/行价/预算；模型改名/单行多映射变化都会出现在 diff。

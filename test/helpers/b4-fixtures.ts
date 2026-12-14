@@ -275,13 +275,12 @@ export function seedHostSample(
   const ts = sample.ts ?? Math.floor(receivedMs / 1000);
   db.prepare(
     `INSERT INTO host_samples
-       (host_id, sampled_at, received_ms, ts, cpu_pct, mem_total_bytes, mem_used_bytes,
+       (host_id, received_ms, ts, cpu_pct, mem_total_bytes, mem_used_bytes,
         disk_total_bytes, disk_used_bytes, net_rx_total_bytes, net_tx_total_bytes,
         load1, load5, load15, uptime_seconds, ip)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     hostId,
-    new Date(receivedMs).toISOString(),
     receivedMs,
     ts,
     sample.cpuPct ?? 10,

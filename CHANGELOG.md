@@ -13,6 +13,16 @@ supersedes: []
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
 
+### 4.19.0（2026-12-14）
+
+兼容清理：删除当前代码不再读写的数据库字段/表，并从资源 AI 请求契约移除两个无效字段；行为、公开链接与其余功能不变。
+
+- **数据库迁移 008**：新增 `008_remove_unused_columns.sql`，删除表 `tvbox_cache`（生产 0 行、业务 0 引用）与列 `notification_channels.allow_private`、`host_samples.sampled_at`、`service_monitors.last_attempts`、`service_monitors.last_redirects`、`host_install_links.created_ms`、`resources.ai_key_strategy`、`resources.ai_allow_private`；迁移器同步 `dropped` 列与 reset 表清单。3.0 表数 56 → 55，迁移数 7 → 8。
+- **资源 AI 契约**：删除 `ai.allowPrivate` 与 `ai.keyStrategy` 两个只写不读字段（AI 上游仍恒允许私网，通知 Webhook 私网策略不变）；OpenAPI 与前端生成契约同步；资源写入、版本恢复与列清单不再引用。
+- **保留**：`aggregates.access_token`/`access_keys_migrated`（hidden substore 聚合仍依赖旧 token）；`ai_price_*`/`ai_model_type`/`ai_capabilities`/`ai_type_config`/`ai_limits`/`ai_budget`/`ai_base_url` 等旧 AI 回退列（代码仍读取回退）。
+- **不兼容变更（旧 → 新）**：数据库 `tvbox_cache` 表与上述 7 列删除；资源创建/更新请求中的 `ai.allowPrivate`、`ai.keyStrategy` 从 schema 移除，旧客户端继续发送会得到 422 `validation_failed`；回滚到 4.18.0 需同时恢复发布前 `subdeck.db` 与 `secret.key`（旧镜像遇到 008 会 fail-fast）。
+- **版本**：`package.json`、`package-lock.json`、`src/modules/mcp-server/core/constants.ts` 兜底、`README.md`、`README.en.md` 统一为 4.19.0；`/health` 返回 `{"status":"ok","version":"4.19.0"}`，MCP `serverInfo.version` 同步。
+
 ### 4.18.0（2026-12-10）
 
 全量 TypeScript 迁移批次 0（基建，不迁业务代码）：A/B 构建 spike 后选定 **B（tsc → `dist/`）**，生产与 Docker 改为运行构建产物；建立 tsconfig 分层与 `src/types/` 骨架，工具链支持 `.ts`，新增「禁止新增业务 JS」门禁，并进入全量 TS 完成的冻结期。无运行期行为、公开链接、API/字段/错误体、数据库 schema/迁移 SQL、前端与依赖变化。

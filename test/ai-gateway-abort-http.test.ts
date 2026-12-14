@@ -257,7 +257,6 @@ async function setupAggregate() {
           },
         ],
         auth: 'x-api-key',
-        allowPrivate: true,
         apiKey: UPSTREAM_KEY,
       },
     },

@@ -90,7 +90,6 @@ type AiSeed = {
   model: string;
   auth: string;
   apiKey: string;
-  allowPrivate: boolean;
   endpoints?: Array<{ name: string; type: string; path: string; method: string }>;
 };
 
@@ -104,7 +103,6 @@ function baseAi(overrides: Partial<AiSeed> = {}): AiSeed {
     model: 'multi-endpoint-model',
     auth: 'auto',
     apiKey: 'http-test-key-not-real',
-    allowPrivate: false,
     ...overrides,
   };
 }

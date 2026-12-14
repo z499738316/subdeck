@@ -445,7 +445,6 @@ export function recordHostReport(
   { hostRow, payload, receivedMs }: RecordHostReportInput,
 ): void {
   const receivedAt = new Date(receivedMs).toISOString();
-  const sampledAt = new Date(payload.ts * 1000).toISOString();
   const agentVersion =
     payload.agentVersion === undefined ? hostRow.last_agent_version || '' : payload.agentVersion;
   const upgrade = upgradeUpdate(payload.upgradeResult, receivedAt);
@@ -454,13 +453,12 @@ export function recordHostReport(
     const sample = payload.sample;
     db.prepare(
       `INSERT INTO host_samples
-         (host_id, sampled_at, received_ms, ts, cpu_pct, mem_total_bytes, mem_used_bytes,
+         (host_id, received_ms, ts, cpu_pct, mem_total_bytes, mem_used_bytes,
           disk_total_bytes, disk_used_bytes, net_rx_total_bytes, net_tx_total_bytes,
           load1, load5, load15, uptime_seconds, ip)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       hostRow.id,
-      sampledAt,
       receivedMs,
       payload.ts,
       sample.cpuPct,

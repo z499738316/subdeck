@@ -302,7 +302,6 @@ async function createAlertModel(index: number) {
         model: 'mock-model',
         models: [{ model: 'mock-model', mappings: ALERT_MAPPINGS, type: 'chat' }],
         auth: 'x-api-key',
-        allowPrivate: true,
         apiKey: UPSTREAM_KEY,
       },
     },

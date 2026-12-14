@@ -836,8 +836,6 @@ test('B4-AC-04 monitors 目标变更确认：清心跳/可用率/last_*，target
   assert.equal(row.last_notify_result, '');
   assert.equal(row.last_notify_detail, '');
   assert.equal(row.last_notified_at, null);
-  assert.equal(row.last_redirects, 0);
-  assert.equal(row.last_attempts, 0);
   assert.equal(row.last_notified_status, '');
   assert.equal(tableCount(ctx.db, 'service_heartbeats'), 0);
 

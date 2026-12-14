@@ -239,7 +239,6 @@ async function seedPricingApiResource() {
         baseUrl: `http://127.0.0.1:${mockPort}`,
         model: 'api-mock-model',
         auth: 'none',
-        allowPrivate: true,
         pricing: {
           mode: 'usage',
           configured: true,
@@ -402,7 +401,6 @@ async function createExpressionPricingResource() {
         baseUrl: `http://127.0.0.1:${mockPort}`,
         model: 'api-mock-model',
         auth: 'none',
-        allowPrivate: true,
         pricing: {
           mode: 'expression',
           expression: EXPRESSION,
@@ -847,7 +845,6 @@ test('测试连接不受计费输入影响', async () => {
         baseUrl: `http://127.0.0.1:${mockPort}`,
         model: 'api-mock-model',
         auth: 'none',
-        allowPrivate: true,
         // 非法表达式在“测试连接”路径不参与校验（validatePricing:false）。
         pricing: { mode: 'expression', expression: 'not valid +' },
       },

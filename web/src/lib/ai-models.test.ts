@@ -27,11 +27,9 @@ function ai(partial: Partial<ResourceAi>): ResourceAi {
     typeConfig: {},
     limits: {},
     auth: 'auto',
-    allowPrivate: true,
     thinkingPolicy: 'auto',
     hasKey: true,
     budget: {} as ResourceAi['budget'],
-    keyStrategy: '',
     pricing: {} as ResourceAi['pricing'],
     ...partial,
   } as ResourceAi;

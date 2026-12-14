@@ -65,9 +65,16 @@ function seedOldSchema(t: TestContext) {
   );
   const oldTables = tableNames(before.db).filter(
     (name: string) =>
-      !['pat_tokens', 'subscription_node_stats', 'subscription_node_stats_state'].includes(name),
+      ![
+        'pat_tokens',
+        'subscription_node_stats',
+        'subscription_node_stats_state',
+        'tvbox_cache',
+      ].includes(name),
   );
-  const resourcesColumns = tableColumns(before.db, 'resources');
+  const resourcesColumns = tableColumns(before.db, 'resources').filter(
+    (name) => !['ai_allow_private', 'ai_key_strategy'].includes(String(name)),
+  );
   const aggregatesColumns = tableColumns(before.db, 'aggregates');
   before.db
     .prepare('INSERT INTO settings (key, value) VALUES (?, ?)')
@@ -81,7 +88,7 @@ test('004 只新增表/索引：旧表/旧数据不变，重复执行幂等', (t
   const upgraded = initDb({ dataDir });
   assert.deepEqual(
     upgraded.applied.map((item) => item.version),
-    ['004', '005', '006', '007'],
+    ['004', '005', '006', '007', '008'],
   );
   assert.deepEqual(
     tableNames(upgraded.db).filter(
@@ -132,7 +139,7 @@ test('004 只新增表/索引：旧表/旧数据不变，重复执行幂等', (t
   assert.deepEqual(again.applied, []);
   assert.deepEqual(
     again.skipped.map((item) => item.version),
-    ['001', '002', '003', '004', '005', '006', '007'],
+    ['001', '002', '003', '004', '005', '006', '007', '008'],
   );
   again.db.close();
 });
@@ -147,7 +154,7 @@ test('旧迁移集面对已迁移库：MIGRATION_FILE_MISSING fail-fast，不改
   );
   const check = initDb({ dataDir });
   assert.equal(check.applied.length, 0);
-  assert.equal(check.skipped.length, 7);
+  assert.equal(check.skipped.length, 8);
   const countRow = check.db
     .prepare("SELECT COUNT(*) AS c FROM schema_migrations WHERE version = '004'")
     .get();

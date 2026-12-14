@@ -47,7 +47,6 @@ test.beforeAll(async ({ playwright, baseURL }) => {
       baseUrl: 'https://api.example.com/v1',
       auth: 'bearer',
       apiKey: aiKeyValue,
-      allowPrivate: true,
     },
     enabled: true,
   });

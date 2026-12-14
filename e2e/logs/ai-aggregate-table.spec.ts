@@ -50,7 +50,6 @@ async function createGatewayFixtures(request: APIRequestContext) {
       model: 'mock-agg-model',
       baseUrl: 'https://api.example.com/v1',
       auth: 'none',
-      allowPrivate: true,
     },
     enabled: true,
   });

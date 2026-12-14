@@ -20,11 +20,9 @@ export interface ResourceWriteAi {
   typeConfig?: Record<string, unknown> | null;
   limits?: Record<string, unknown> | null;
   auth?: string | null;
-  allowPrivate?: boolean | number | null;
   thinkingPolicy?: string | null;
   pricing?: Record<string, unknown> | null;
   budget?: unknown;
-  keyStrategy?: string | null;
   [key: string]: unknown;
 }
 
@@ -55,10 +53,10 @@ const BASE_COLUMNS =
   'source_url, source_auto_update, source_interval, enabled, revision, created_at, updated_at';
 const AI_COLUMNS =
   'ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_models, ai_model_type, ' +
-  'ai_capabilities, ai_type_config, ai_limits, ai_auth, ai_allow_private, ai_thinking_policy, ' +
+  'ai_capabilities, ai_type_config, ai_limits, ai_auth, ai_thinking_policy, ' +
   'ai_price_input, ai_price_output, ai_price_cache_write, ai_price_cache_read, ai_price_request, ' +
   'ai_multiplier, ai_pricing_configured, ai_billing_mode, ai_billing_expression, ' +
-  'ai_billing_unit, ai_billing_unit_size, ai_billing_unit_price, ai_budget, ai_key_strategy';
+  'ai_billing_unit, ai_billing_unit_size, ai_billing_unit_price, ai_budget';
 
 function list(value: unknown) {
   return JSON.stringify(Array.isArray(value) ? value : []);
@@ -81,7 +79,6 @@ function aiModelValues(kind: string | undefined, ai: ResourceWriteAi, models: Ai
     kind === 'ai_model' ? object(ai.typeConfig) : '{}',
     kind === 'ai_model' ? object(ai.limits) : '{}',
     kind === 'ai_model' ? normalizeAiAuthMode(ai.auth) : ai.auth || '',
-    ai.allowPrivate ? 1 : 0,
     ai.thinkingPolicy || 'auto',
   ];
 }
@@ -102,7 +99,6 @@ function aiPricingValues(kind: string | undefined, ai: ResourceWriteAi) {
     Number(pricing.unitSize) || 0,
     Number(pricing.unitPrice) || 0,
     kind === 'ai_model' ? serializeAiBudget(ai.budget) : '',
-    ai.keyStrategy === 'first' ? 'first' : 'rotate',
   ];
 }
 

@@ -87,9 +87,9 @@ export function createInstallLinkRow(
     db.prepare('DELETE FROM host_install_links WHERE host_id = ?').run(hostId);
     db.prepare(
       `INSERT INTO host_install_links
-         (id_hash, host_id, token_hash, base_url, created_ms, expires_ms)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-    ).run(sha256Hex(id), hostId, tokenHash, baseUrl, created, expires);
+         (id_hash, host_id, token_hash, base_url, expires_ms)
+       VALUES (?, ?, ?, ?, ?)`,
+    ).run(sha256Hex(id), hostId, tokenHash, baseUrl, expires);
     db.exec('COMMIT');
   } catch (error) {
     rollbackQuietly(db);

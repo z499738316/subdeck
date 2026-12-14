@@ -116,7 +116,6 @@ async function seedResources(): Promise<Record<string, ResourceFixture>> {
       model: 'r6-test-model',
       baseUrl: 'https://api.example.com/v1',
       auth: 'none',
-      allowPrivate: true,
     },
     enabled: true,
   });

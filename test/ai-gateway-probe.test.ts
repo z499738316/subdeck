@@ -237,7 +237,6 @@ async function createResource() {
         model: 'probe-model',
         models: [{ model: 'probe-model', mappings: ['probe-model', 'client-model'], type: 'chat' }],
         auth: 'x-api-key',
-        allowPrivate: true,
         apiKey: 'probe-upstream-key',
       },
     },

@@ -94,7 +94,6 @@ type SeedChannelOptions = {
   type?: string;
   enabled?: number | boolean;
   events?: string[];
-  allow_private?: number | boolean;
   config?: SeedChannelConfig;
   config_encrypted?: string;
   last_test_at?: string | null;
@@ -279,7 +278,6 @@ export function seedChannel(
     type: overrides.type || 'webhook',
     enabled: overrides.enabled === undefined ? 1 : overrides.enabled ? 1 : 0,
     events: JSON.stringify(overrides.events || ['source_sync_failed']),
-    allow_private: 0,
     config_encrypted: overrides.config_encrypted || encryptCiphertext(key, JSON.stringify(config)),
     last_test_at: null,
     created_at: NOW,

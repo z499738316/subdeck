@@ -319,7 +319,7 @@ export function applyProbeResultTx(db: PlatformDatabase, input: ProbeInput): App
     db.prepare(
       `UPDATE service_monitors SET
          status = ?, last_checked_at = ?, last_response_ms = ?, last_error_type = ?,
-         last_http_status = ?, cert_expires_at = ?, last_redirects = ?, last_attempts = ?,
+         last_http_status = ?, cert_expires_at = ?,
          last_failure_reason = ?,
          last_up_at = CASE WHEN ? = 'up' THEN ? ELSE last_up_at END,
          last_down_at = CASE WHEN ? = 'down' THEN ? ELSE last_down_at END,
@@ -332,8 +332,6 @@ export function applyProbeResultTx(db: PlatformDatabase, input: ProbeInput): App
       String(input.errorType || ''),
       Number(input.httpStatus) || 0,
       input.certExpiresAt || null,
-      Number(input.redirects) || 0,
-      Number(input.attempts) || 1,
       String(input.failureReason || ''),
       input.status,
       input.checkedAt,

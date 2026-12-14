@@ -45,7 +45,6 @@ export interface ResourceRow extends SqlRow {
   ai_type_config: string | null;
   ai_limits: string | null;
   ai_auth: string | null;
-  ai_allow_private: number | null;
   ai_thinking_policy: string | null;
   ai_price_input: number | null;
   ai_price_output: number | null;
@@ -60,7 +59,6 @@ export interface ResourceRow extends SqlRow {
   ai_billing_unit_size: number | null;
   ai_billing_unit_price: number | null;
   ai_budget: string | null;
-  ai_key_strategy: string | null;
   tvbox_epg_template: string | null;
   tvbox_logo_template: string | null;
   merged_into: number | null;
@@ -167,7 +165,6 @@ export const RESOURCE_COLUMNS = Object.freeze([
   'ai_type_config',
   'ai_limits',
   'ai_auth',
-  'ai_allow_private',
   'ai_thinking_policy',
   'ai_price_input',
   'ai_price_output',
@@ -182,7 +179,6 @@ export const RESOURCE_COLUMNS = Object.freeze([
   'ai_billing_unit_size',
   'ai_billing_unit_price',
   'ai_budget',
-  'ai_key_strategy',
   'tvbox_epg_template',
   'tvbox_logo_template',
   'merged_into',

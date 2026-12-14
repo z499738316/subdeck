@@ -24,7 +24,6 @@ function resourceBody(suffix: string) {
       model: 'r1-t-aiedit-model',
       baseUrl: 'https://api.example.test/v1',
       auth: 'none',
-      allowPrivate: true,
     },
     enabled: true,
   };

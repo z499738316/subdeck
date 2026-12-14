@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-08
+updated: 2026-12-14
 canonical_for: ["schema-3.0"]
 supersedes: []
 ---
@@ -70,7 +70,6 @@ supersedes: []
 | `subscription_node_stats` | derived | — | 订阅节点质量统计（只存计数摘要，4.9.0 新增，重置） |
 | `subscription_node_stats_state` | derived | — | 订阅节点统计失败/通知冷却状态（4.9.0 新增，重置） |
 | `subscription_states` | config | copy | 订阅启停 |
-| `tvbox_cache` | derived | reset | TVBox 缓存（重置） |
 | `tvbox_check_runs` | derived | reset | TVBox 体检批次（重置） |
 | `tvbox_checks` | derived | reset | TVBox 体检（重置） |
 | `tvbox_live_channels` | derived | reset | 直播频道缓存（重置） |
@@ -83,7 +82,7 @@ supersedes: []
 - **derived**：可重建或有过期语义的数据，保留结构但迁移默认重置（见 §7）。
 - **metadata**：`app_meta`/`auth_sessions`/`settings`。`auth_sessions` 保存管理员会话的 token 哈希，进程重启后登录态仍有效。
 
-主要关系：`resources 1—N resource_versions / ai_upstream_keys / tvbox_cache`；`aggregates 1—N aggregate_versions / aggregate_tvbox_cache / subscription_content_cache`；`hosts 1—N host_samples / host_install_links`；`service_monitors 1—N service_heartbeats`、`service_monitors 1—N monitor_maintenance_notify_state`、`status_page_events 1—N status_page_event_updates`；`mcp_aggregations 1—N mcp_aggregation_servers`。非外键弱引用列（`resources.merged_into`、`tvbox_checks.resource_id`、`notification_deliveries.channel_id`、`mcp_tokens.endpoint_id`、`mcp_tool_prefs.server_id`、`mcp_profile_tools.profile_key`、日志 `target_id`）在 §5 登记例外。
+主要关系：`resources 1—N resource_versions / ai_upstream_keys`；`aggregates 1—N aggregate_versions / aggregate_tvbox_cache / subscription_content_cache`；`hosts 1—N host_samples / host_install_links`；`service_monitors 1—N service_heartbeats`、`service_monitors 1—N monitor_maintenance_notify_state`、`status_page_events 1—N status_page_event_updates`；`mcp_aggregations 1—N mcp_aggregation_servers`。非外键弱引用列（`resources.merged_into`、`tvbox_checks.resource_id`、`notification_deliveries.channel_id`、`mcp_tokens.endpoint_id`、`mcp_tool_prefs.server_id`、`mcp_profile_tools.profile_key`、日志 `target_id`）在 §5 登记例外。
 
 ## 4. 表结构
 
@@ -427,7 +426,6 @@ supersedes: []
 | host_id | INTEGER | 是 | — | FK → hosts(id) ON DELETE CASCADE |
 | token_hash | TEXT | 是 | — | — |
 | base_url | TEXT | 是 | — | — |
-| created_ms | INTEGER | 是 | — | epoch 毫秒/秒（_at 命名例外） |
 | expires_ms | INTEGER | 是 | — | epoch 毫秒/秒（_at 命名例外） |
 | used_ms | INTEGER | 否 | — | epoch 毫秒/秒（_at 命名例外） |
 
@@ -442,7 +440,6 @@ supersedes: []
 | --- | --- | --- | --- | --- |
 | id | INTEGER | 否 | — | PK |
 | host_id | INTEGER | 是 | — | FK → hosts(id) ON DELETE CASCADE |
-| sampled_at | TEXT | 是 | — | — |
 | received_ms | INTEGER | 是 | — | epoch 毫秒/秒（_at 命名例外） |
 | ts | INTEGER | 是 | — | epoch 毫秒/秒（_at 命名例外） |
 | cpu_pct | REAL | 是 | — | — |
@@ -683,7 +680,6 @@ supersedes: []
 | type | TEXT | 是 | — | — |
 | enabled | INTEGER | 是 | 1 | — |
 | events | TEXT | 是 | '["source_sync_failed","subscription_threshold"]' | JSON：JSON 数组（事件类型） |
-| allow_private | INTEGER | 是 | 0 | — |
 | config_encrypted | TEXT | 是 | '' | AES-256-GCM 密文 |
 | last_test_at | TEXT | 否 | — | — |
 | created_at | TEXT | 是 | — | — |
@@ -797,7 +793,6 @@ supersedes: []
 | ai_base_url | TEXT | 是 | '' | — |
 | ai_model | TEXT | 是 | '' | — |
 | ai_auth | TEXT | 是 | '' | — |
-| ai_allow_private | INTEGER | 是 | 0 | — |
 | ai_thinking_policy | TEXT | 是 | 'auto' | — |
 | ai_endpoints | TEXT | 是 | '[]' | JSON：JSON 数组 [{type,path,method}] |
 | ai_price_input | REAL | 是 | 0 | — |
@@ -813,7 +808,6 @@ supersedes: []
 | ai_billing_unit_size | INTEGER | 是 | 0 | — |
 | ai_billing_unit_price | REAL | 是 | 0 | — |
 | ai_budget | TEXT | 是 | '' | JSON：JSON 对象；空串 = 未配置 |
-| ai_key_strategy | TEXT | 是 | 'rotate' | — |
 | ai_model_type | TEXT | 是 | '' | — |
 | ai_capabilities | TEXT | 是 | '[]' | JSON：JSON 数组（模型能力枚举） |
 | ai_type_config | TEXT | 是 | '{}' | JSON：JSON 对象（按 ai_model_type 的字段） |
@@ -874,8 +868,6 @@ supersedes: []
 | last_error_type | TEXT | 是 | '' | — |
 | last_http_status | INTEGER | 是 | 0 | — |
 | cert_expires_at | TEXT | 否 | — | — |
-| last_redirects | INTEGER | 是 | 0 | — |
-| last_attempts | INTEGER | 是 | 0 | — |
 | last_notified_status | TEXT | 是 | '' | — |
 | last_notified_at | TEXT | 否 | — | — |
 | last_notify_result | TEXT | 是 | '' | — |
@@ -1092,21 +1084,6 @@ supersedes: []
 索引：无
 外键：无
 
-### tvbox_cache
-
-> 领域：derived；2.10.2 迁移：reset
-
-| 列 | 类型 | 非空 | 默认 | 键/备注 |
-| --- | --- | --- | --- | --- |
-| resource_id | INTEGER | 否 | — | PK；FK → resources(id) ON DELETE CASCADE |
-| content | TEXT | 是 | — | JSON：JSON 或文本内容（派生） |
-| cached_at | TEXT | 是 | — | — |
-| signature | TEXT | 是 | '' | — |
-| last_error | TEXT | 否 | — | — |
-
-索引：无
-外键：`resource_id` → `resources`(id) ON DELETE CASCADE
-
 ### tvbox_check_runs
 
 > 领域：derived；2.10.2 迁移：reset
@@ -1245,7 +1222,6 @@ supersedes: []
 | `notification_channels.events` | JSON 数组（事件类型） |
 | `hosts.tags` | JSON 数组（标签） |
 | `hosts.last_sample_json` | JSON 对象或空串（派生/可空/可重建） |
-| `tvbox_cache.content` | JSON 或文本内容（派生） |
 | `aggregate_tvbox_cache.content` | JSON 或文本内容（派生） |
 | `book_source_check_runs.scope_resource_ids` | JSON 数组（派生） |
 | `book_source_check_runs.scope_names` | JSON 数组（派生） |
@@ -1365,7 +1341,7 @@ supersedes: []
 
 ## 7. 派生/可重建列与表
 
-- 独立派生表：`tvbox_cache`、`aggregate_tvbox_cache`、`subscription_content_cache`、`subscription_checks`、`book_source_checks`、`book_source_check_runs`、`tvbox_checks`、`tvbox_check_runs`、`tvbox_live_channels`、`host_samples`、`host_install_links`、`service_heartbeats`、`access_logs`、`mcp_tool_cache`、`holiday_cache`、`holiday_fetch_state`、`notification_deliveries`。它们保留结构以便 3.0 重新生成，2.10.2 → 3.0 迁移默认置空。
+- 独立派生表：`aggregate_tvbox_cache`、`subscription_content_cache`、`subscription_checks`、`book_source_checks`、`book_source_check_runs`、`tvbox_checks`、`tvbox_check_runs`、`tvbox_live_channels`、`host_samples`、`host_install_links`、`service_heartbeats`、`access_logs`、`mcp_tool_cache`、`holiday_cache`、`holiday_fetch_state`、`notification_deliveries`。它们保留结构以便 3.0 重新生成，2.10.2 → 3.0 迁移默认置空。
 - 保留在资产表中的派生列：`hosts.last_sample_json`（最后一次被接受的采样快照，可空、可重建，不作为业务事实源）；`hosts.last_seen_at`/`last_seen_ms`/`last_ts` 与 `service_monitors.last_*` 是展示缓存，可由心跳/采样重建，但作为运维便利列保留。
 - `mcp_tool_cache.tools_json`、`holiday_cache.*_json`、`book_source_check_runs.scope_*`、`tvbox_check_runs.scope_*`、`access_logs.detail` 属派生 JSON；迁移只扫描计数。
 
