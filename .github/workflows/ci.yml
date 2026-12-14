@@ -70,7 +70,19 @@ jobs:
           cache: npm
       - run: npm ci
       # 下载固定 Go 工具链并运行 go mod verify + go test ./...
-      - run: npm run build:agent -- --test
+      - name: Run collector tests
+        run: |
+          set +e
+          npm run build:agent -- --test 2>&1 | tee /tmp/collector-test.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            log="$(tail -c 4000 /tmp/collector-test.log)"
+            log="${log//'%'/'%25'}"
+            log="${log//$'\r'/}"
+            log="${log//$'\n'/'%0A'}"
+            echo "::error title=Collector tests failed::${log}"
+          fi
+          exit "$rc"
 
   web-test:
     name: Web tests

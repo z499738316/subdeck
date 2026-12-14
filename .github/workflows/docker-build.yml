@@ -62,42 +62,39 @@ jobs:
           set -euo pipefail
           DATA_DIR="$(mktemp -d)"
           trap 'docker rm -f subdeck-ci-smoke >/dev/null 2>&1 || true; rm -rf "$DATA_DIR"' EXIT
-          # 让 Docker 分配空闲宿主端口，避免托管 runner 上的固定端口冲突。
+          fail_smoke() {
+            local reason="$1"
+            local log one
+            log="$(docker logs subdeck-ci-smoke 2>&1 || true)"
+            {
+              echo '### Docker smoke failed'
+              echo
+              echo "原因：${reason}"
+              echo '```'
+              printf '%s\n' "$log"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            printf '%s\n' "$log" >&2 || true
+            one="${log//'%'/'%25'}"
+            one="${one//$'\r'/}"
+            one="${one//$'\n'/'%0A'}"
+            echo "::error title=Docker smoke failed::${reason}%0A${one:0:4000}"
+            exit 1
+          }
+          # 从容器内部探活，不依赖宿主端口映射/端口冲突。
           if ! docker run -d --name subdeck-ci-smoke \
-            -e VM_ENABLED=0 -v "$DATA_DIR":/data -p 127.0.0.1::8787 sub-deck:dev-test; then
-            {
-              echo '### Docker smoke failed'
-              echo '```'
-              echo 'docker run failed'
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-          HOST_PORT="$(docker port subdeck-ci-smoke 8787/tcp 2>/dev/null | head -n1 | sed 's/.*://' || true)"
-          if [ -z "$HOST_PORT" ]; then
-            {
-              echo '### Docker smoke failed'
-              echo '```'
-              docker logs subdeck-ci-smoke 2>&1 || true
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-            exit 1
+            -e VM_ENABLED=0 -v "$DATA_DIR":/data sub-deck:dev-test; then
+            fail_smoke 'docker run failed'
           fi
           for _ in $(seq 1 90); do
-            if curl -fsS "http://127.0.0.1:${HOST_PORT}/health"; then
-              if curl -fsS -o /dev/null "http://127.0.0.1:${HOST_PORT}/"; then
+            if docker exec subdeck-ci-smoke node -e \
+              "fetch('http://127.0.0.1:8787/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; then
+              if docker exec subdeck-ci-smoke node -e \
+                "fetch('http://127.0.0.1:8787/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"; then
                 exit 0
               fi
-              echo "root request failed" >&2
-              break
+              fail_smoke 'root request failed'
             fi
             sleep 1
           done
-          {
-            echo '### Docker smoke failed'
-            echo '```'
-            docker logs subdeck-ci-smoke 2>&1 || true
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          docker logs subdeck-ci-smoke 2>&1 || true
-          exit 1
+          fail_smoke 'health check timeout'
