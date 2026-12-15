@@ -34,6 +34,7 @@ import type { AccessKeyContext, AccessKeyQuotaState } from './support.js';
 import { bootstrapAggregate, ensureMigrated, migrateAll, syncLegacyToken } from './migrate.js';
 import type { AccessKeyRepository, AggregateKeyRow } from './repository.js';
 import type { B3bCrypto } from '../../crypto.js';
+import type { LinkOptionsInput } from '../links.js';
 
 const LOG_MODULE = 'aggregate-access-keys';
 
@@ -46,6 +47,8 @@ export interface KeyInput {
 
 interface KeyMutationOptions {
   baseUrl?: unknown;
+  /** 订阅聚合链接选项（format/格式开关）；缺省按默认 mihomo。 */
+  input?: LinkOptionsInput;
 }
 
 export interface AccessKeyServiceDeps {
@@ -339,7 +342,7 @@ function link(
   ctx: AccessKeyContext,
   aggregateId: unknown,
   keyId: unknown,
-  { baseUrl = '' }: KeyMutationOptions = {},
+  { baseUrl = '', input }: KeyMutationOptions = {},
 ): KeyLinkResult {
   const aggregate = requireAggregate(ctx, aggregateId);
   const row = ctx.repository.findRow(aggregate.id, keyId);
@@ -356,7 +359,10 @@ function link(
   }
   const value = ctx.crypto.decryptSecret(row.key_cipher);
   if (!value) throw secretKeyMissing();
-  return { url: keyUrl(ctx, aggregate.id, value, baseUrl), audit: auditKey(row, aggregate, []) };
+  return {
+    url: keyUrl(ctx, aggregate.id, value, baseUrl, input),
+    audit: auditKey(row, aggregate, []),
+  };
 }
 
 function defaultSecret(ctx: AccessKeyContext, aggregateId: unknown): string {

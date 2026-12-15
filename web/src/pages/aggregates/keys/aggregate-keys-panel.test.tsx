@@ -8,6 +8,7 @@ import { renderWithProviders } from '@/test/utils';
 import { AggregateKeysPanel } from './aggregate-keys-panel';
 
 const apiMocks = vi.hoisted(() => ({
+  aggregates: vi.fn(),
   aggregateKeys: vi.fn(),
   createAggregateKey: vi.fn(),
   updateAggregateKey: vi.fn(),
@@ -80,6 +81,35 @@ function renderPanel(overrides: Partial<Aggregate> = {}) {
   return renderWithProviders(<AggregateKeysPanel aggregate={aggregate(overrides)} />);
 }
 
+function linkFormats() {
+  return [
+    {
+      id: 'json',
+      label: 'Plain JSON',
+      ext: 'json',
+      contentType: 'application/json; charset=utf-8',
+      aggregate: false,
+      description: '节点对象数组，便于自行处理',
+    },
+    {
+      id: 'mihomo',
+      label: 'Clash.Meta (mihomo)',
+      ext: 'yaml',
+      contentType: 'text/yaml; charset=utf-8',
+      aggregate: false,
+      description: 'Clash.Meta / mihomo 配置',
+    },
+    {
+      id: 'singbox',
+      label: 'sing-box',
+      ext: 'json',
+      contentType: 'application/json; charset=utf-8',
+      aggregate: false,
+      description: 'sing-box 配置',
+    },
+  ];
+}
+
 async function openConfirm(trigger: HTMLElement) {
   fireEvent.click(trigger);
   return screen.findByRole('alertdialog');
@@ -87,6 +117,7 @@ async function openConfirm(trigger: HTMLElement) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  apiMocks.aggregates.mockResolvedValue({ data: [], meta: { formats: linkFormats() } });
   apiMocks.aggregateKeys.mockResolvedValue(keysPayload([keyView()]));
   apiMocks.createAggregateKey.mockResolvedValue({
     data: { key: keyView({ id: 5, name: '平板' }), secret: 'sk-new-secret-1234567890', url: '' },
@@ -242,22 +273,14 @@ describe('访问密钥面板操作', () => {
 });
 
 describe('访问密钥面板操作 · 复制与结果', () => {
-  it('复制受保护链接二次确认后只复制 URL，不渲染到 DOM', async () => {
-    renderPanel();
+  it('非订阅聚合密钥复制仍二次确认后直接复制', async () => {
+    renderPanel({ kind: 'ai' });
     const dialog = await openConfirm(await screen.findByTestId('key-copy-1'));
     expect(dialog.textContent).toContain('链接包含访问密钥，请勿公开分享；复制会写入审计。');
     fireEvent.click(within(dialog).getByRole('button', { name: '复制链接' }));
-    await waitFor(() => expect(apiMocks.copyAggregateKeyLink).toHaveBeenCalledWith(33, 1));
-    await waitFor(() =>
-      expect(copyText).toHaveBeenCalledWith(
-        'https://deck.example.com/sub/demo?token=secret-token',
-        { sensitive: true },
-      ),
-    );
-    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
-    expect(document.body.textContent).not.toContain('secret-token');
+    await waitFor(() => expect(apiMocks.copyAggregateKeyLink).toHaveBeenCalledWith(33, 1, {}));
+    expect(screen.queryByTestId('dialog-key-link')).toBeNull();
   });
-
   it('轮换确认成功后打开一次性结果', async () => {
     renderPanel();
     const dialog = await openConfirm(await screen.findByTestId('key-rotate-1'));
@@ -295,5 +318,61 @@ describe('访问密钥面板操作 · 复制与结果', () => {
     const calls = apiMocks.aggregateKeys.mock.calls.length;
     fireEvent.click(screen.getByTestId('keys-refresh'));
     await waitFor(() => expect(apiMocks.aggregateKeys.mock.calls.length).toBeGreaterThan(calls));
+  });
+});
+
+describe('访问密钥面板操作 · 订阅密钥链接类型选择', () => {
+  it('订阅聚合复制密钥链接先弹出类型选择，确认后只复制 URL，不渲染到 DOM', async () => {
+    renderPanel();
+    fireEvent.click(await screen.findByTestId('key-copy-1'));
+    const dialog = await screen.findByTestId('dialog-key-link');
+    expect(dialog.textContent).toContain('密钥「手机」· 演示聚合');
+    expect(dialog.textContent).toContain('链接包含访问密钥');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    const select = (await within(dialog).findByLabelText('输出格式')) as HTMLSelectElement;
+    expect(select.value).toBe('mihomo');
+    fireEvent.click(within(dialog).getByRole('button', { name: '复制链接' }));
+    await waitFor(() =>
+      expect(apiMocks.copyAggregateKeyLink).toHaveBeenCalledWith(33, 1, { format: 'mihomo' }),
+    );
+    await waitFor(() =>
+      expect(copyText).toHaveBeenCalledWith(
+        'https://deck.example.com/sub/demo?token=secret-token',
+        { sensitive: true },
+      ),
+    );
+    await waitFor(() => expect(screen.queryByTestId('dialog-key-link')).toBeNull());
+    expect(toast.success).toHaveBeenCalledWith('复制成功');
+    expect(document.body.textContent).not.toContain('secret-token');
+  });
+
+  it('切换输出类型与格式选项后按所选参数复制', async () => {
+    renderPanel();
+    fireEvent.click(await screen.findByTestId('key-copy-1'));
+    const dialog = await screen.findByTestId('dialog-key-link');
+    const select = await within(dialog).findByLabelText('输出格式');
+    expect(within(dialog).getByText('Clash.Meta / mihomo 配置')).not.toBeNull();
+    fireEvent.change(select, { target: { value: 'singbox' } });
+    expect(within(dialog).getByText('sing-box 配置')).not.toBeNull();
+    fireEvent.click(within(dialog).getByLabelText('更易读的 YAML'));
+    fireEvent.click(within(dialog).getByRole('button', { name: '复制链接' }));
+    await waitFor(() =>
+      expect(apiMocks.copyAggregateKeyLink).toHaveBeenCalledWith(33, 1, {
+        format: 'singbox',
+        prettyYaml: true,
+      }),
+    );
+  });
+
+  it('复制失败时保留弹窗并显示中文原因', async () => {
+    apiMocks.copyAggregateKeyLink.mockRejectedValueOnce(new Error('生成链接失败'));
+    renderPanel();
+    fireEvent.click(await screen.findByTestId('key-copy-1'));
+    const dialog = await screen.findByTestId('dialog-key-link');
+    await within(dialog).findByLabelText('输出格式');
+    fireEvent.click(within(dialog).getByRole('button', { name: '复制链接' }));
+    expect(await within(dialog).findByText('生成链接失败')).not.toBeNull();
+    expect(screen.getByTestId('dialog-key-link')).not.toBeNull();
+    expect(copyText).not.toHaveBeenCalled();
   });
 });

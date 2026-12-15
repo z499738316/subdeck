@@ -35,7 +35,7 @@ interface AccessKeyServiceLike {
   link(
     id: number,
     keyId: number,
-    options: { baseUrl: string },
+    options: { baseUrl: string; input: Record<string, unknown> },
   ): {
     url: unknown;
     audit: Record<string, unknown>;
@@ -172,6 +172,7 @@ export async function handleKeyDelete(ctx: HandlerCtx, request: RouteRequest, re
 export async function handleKeyLink(ctx: HandlerCtx, request: RouteRequest, reply: RouteReply) {
   const result = ctx.service.accessKeys.link(idOf(request), Number(request.params.keyId), {
     baseUrl: publicBase(ctx.context, request),
+    input: request.body || {},
   });
   await auditKey(ctx, request, 'aggregate.key_link_copy', result.audit);
   return sendData(reply, { url: result.url });

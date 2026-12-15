@@ -59,7 +59,19 @@ describe('聚合卡访问密钥入口', () => {
     expect(onKeys).toHaveBeenCalledWith(expect.objectContaining({ id: 81 }));
   });
 
-  it('AI 卡入口位于复制与接入之间', () => {
+  it('订阅卡不再渲染直接复制入口，只保留密钥与格式弹窗入口', () => {
+    renderCard();
+    const card = screen.getByTestId('card-substore-81');
+    const left = within(card)
+      .getByTestId('card-actions-81')
+      .querySelector('.sd-card-actions-left')!;
+    expect(
+      [...left.querySelectorAll('[data-testid]')].map((node) => node.getAttribute('data-testid')),
+    ).toEqual(['action-keys-81', 'action-formats-81']);
+    expect(screen.queryByTestId('action-copy-81')).toBeNull();
+  });
+
+  it('AI 卡不再渲染直接复制入口，只保留密钥与接入弹窗入口', () => {
     renderCard({ kind: 'ai', config: {} });
     const card = screen.getByTestId('card-ai-81');
     const left = within(card)
@@ -67,7 +79,13 @@ describe('聚合卡访问密钥入口', () => {
       .querySelector('.sd-card-actions-left')!;
     expect(
       [...left.querySelectorAll('[data-testid]')].map((node) => node.getAttribute('data-testid')),
-    ).toEqual(['action-copy-81', 'action-keys-81', 'action-access-ai-81']);
+    ).toEqual(['action-keys-81', 'action-access-ai-81']);
+    expect(within(card).queryByTestId('action-copy-81')).toBeNull();
+  });
+
+  it('其他类型卡片仍保留直接复制入口', () => {
+    renderCard({ kind: 'rules', config: { ruleType: 'proxy' }, publicPath: '/rules/proxy/demo' });
+    expect(screen.getByTestId('action-copy-81')).toHaveAccessibleName('复制受保护链接：演示聚合');
   });
 });
 
@@ -77,30 +95,26 @@ describe('聚合卡受保护与复制禁用', () => {
     expect(screen.getByTestId('card-substore-81').textContent).toContain('受保护');
   });
 
-  it('有密钥但全部停用时复制禁用并说明原因', () => {
+  it('有密钥但全部停用时显示无启用密钥并隐藏受保护徽标', () => {
     renderCard({ keyCount: 2, enabledKeyCount: 0 });
     const card = screen.getByTestId('card-substore-81');
     expect(card.textContent).not.toContain('受保护');
-    const copy = screen.getByTestId('action-copy-81');
-    expect(copy).toBeDisabled();
-    expect(copy).toHaveAttribute('title', '没有启用的密钥');
-    const reasonId = copy.getAttribute('aria-describedby')!;
-    expect(document.getElementById(reasonId)?.textContent).toBe('没有启用的密钥');
+    expect(screen.queryByTestId('action-copy-81')).toBeNull();
     expect(card.querySelector('[data-slot="meta"]')!.textContent).toContain('无启用密钥');
   });
 
-  it('普通聚合无密钥保持公开链接可复制（匿名可读）', () => {
+  it('普通聚合无密钥匿名可读，卡片状态行不提示无启用密钥', () => {
     renderCard({ keyCount: 0, enabledKeyCount: 0, hasAccessToken: false });
     const card = screen.getByTestId('card-substore-81');
     expect(card.querySelector('[data-slot="meta"]')!.textContent).not.toContain('无启用密钥');
-    expect(screen.getByTestId('action-copy-81')).not.toBeDisabled();
-    expect(screen.getByTestId('action-copy-81')).toHaveAccessibleName('复制链接：演示聚合');
+    expect(screen.queryByTestId('action-copy-81')).toBeNull();
   });
 
-  it('AI 聚合无启用密钥时复制禁用', () => {
+  it('AI 聚合无启用密钥时状态行提示，且卡片不渲染直接复制', () => {
     renderCard({ kind: 'ai', config: {}, keyCount: 1, enabledKeyCount: 0, hasAccessToken: false });
-    expect(screen.getByTestId('action-copy-81')).toBeDisabled();
-    expect(screen.getByTestId('action-copy-81')).toHaveAttribute('title', '没有启用的密钥');
+    const card = screen.getByTestId('card-ai-81');
+    expect(card.querySelector('[data-slot="meta"]')!.textContent).toContain('无启用密钥');
+    expect(screen.queryByTestId('action-copy-81')).toBeNull();
   });
 });
 

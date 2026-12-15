@@ -1,6 +1,7 @@
 /* 访问密钥服务共享小工具：错误、加解密、默认镜像、链接与审计字段。 */
 import { HttpError } from '../../../../infra/errors.js';
 import { buildAggregateLink } from '../links.js';
+import type { LinkOptionsInput } from '../links.js';
 import { LEGACY_KEY_NAME, maskSecret } from './model.js';
 import type {
   AccessKeyRepository,
@@ -126,6 +127,7 @@ export function keyUrl(
   aggregateId: unknown,
   value: unknown,
   baseUrl: unknown,
+  input: LinkOptionsInput = {},
 ): string {
   const aggregate = aggregateForLink(ctx, aggregateId);
   return buildAggregateLink({
@@ -138,7 +140,7 @@ export function keyUrl(
       config: parseConfig(aggregate.config),
       accessToken: value,
     },
-    input: {},
+    input,
   }).url;
 }
 

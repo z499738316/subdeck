@@ -97,6 +97,17 @@ describe('一次性密钥结果', () => {
   });
 });
 
+describe('一次性密钥结果 · 订阅聚合链接', () => {
+  it('订阅聚合转交格式选择弹窗时不直接调用复制确认', () => {
+    const onRequestLink = vi.fn();
+    const { onCopyLink } = renderResult({ onRequestLink });
+    fireEvent.click(screen.getByRole('button', { name: '复制受保护链接' }));
+    expect(onRequestLink).toHaveBeenCalledWith(9, '手机');
+    expect(onCopyLink).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+});
+
 describe('一次性密钥结果 · 关闭确认', () => {
   it('未复制密钥关闭时二次确认，取消留在结果', async () => {
     const { onOpenChange } = renderResult();

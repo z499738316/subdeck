@@ -111,7 +111,7 @@ function registerKeyRemoveRoutes(app: RouteApp, ctx: KeyCtx) {
       schema: {
         querystring: EMPTY_QUERY,
         params: S.AggregateKeyParams,
-        body: S.AggregateKeyEmptyBody,
+        body: S.AggregateLinkRequest,
         response: { 200: S.AggregateKeyLinkResponse },
       },
     },

@@ -584,7 +584,7 @@ describe('AggregateCard 统一标准卡', () => {
     const right = actions.querySelector('.sd-card-actions-right')!;
     expect(
       [...left.querySelectorAll('[data-testid]')].map((node) => node.getAttribute('data-testid')),
-    ).toEqual(['action-copy-12', 'action-keys-12', 'action-formats-12']);
+    ).toEqual(['action-keys-12', 'action-formats-12']);
     expect([...right.children].map((node) => node.getAttribute('data-testid'))).toEqual([
       'action-delete-12',
       'action-edit-12',
@@ -594,20 +594,28 @@ describe('AggregateCard 统一标准卡', () => {
       'border-danger',
     );
     expect(container.querySelector('[data-testid^="action-more-aggregate-"]')).toBeNull();
-    expect(container.querySelector('[aria-label="复制受保护链接：演示聚合"]')).not.toBeNull();
+    // 订阅卡改用格式弹窗选择类型，不再提供卡片直接复制。
+    expect(container.querySelector('[aria-label="复制受保护链接：演示聚合"]')).toBeNull();
   });
 
-  it('exposes copy, delete and switch accessible names with the aggregate name', () => {
+  it('exposes delete and switch accessible names with the aggregate name', () => {
     const container = mountCard();
-    expect(container.querySelector('[aria-label="复制受保护链接：演示聚合"]')).not.toBeNull();
     expect(container.querySelector('[aria-label="删除聚合 演示聚合"]')).not.toBeNull();
     expect(container.querySelector('[aria-label="停用聚合 演示聚合"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="复制受保护链接：演示聚合"]')).toBeNull();
   });
 
-  it('uses the public copy label without a token', () => {
-    const container = mountCard({ hasAccessToken: false, stats: {} });
-    expect(container.querySelector('[aria-label="复制链接：演示聚合"]')).not.toBeNull();
-    expect(container.querySelector('[aria-label="复制受保护链接：演示聚合"]')).toBeNull();
+  it('keeps the copy accessible names on non-subscription cards', () => {
+    const protectedCard = mountCard({ kind: 'rules', config: { ruleType: 'proxy' } });
+    expect(protectedCard.querySelector('[aria-label="复制受保护链接：演示聚合"]')).not.toBeNull();
+    const publicCard = mountCard({
+      kind: 'rules',
+      config: { ruleType: 'proxy' },
+      hasAccessToken: false,
+      stats: {},
+    });
+    expect(publicCard.querySelector('[aria-label="复制链接：演示聚合"]')).not.toBeNull();
+    expect(publicCard.querySelector('[aria-label="复制受保护链接：演示聚合"]')).toBeNull();
   });
 });
 
@@ -1110,13 +1118,19 @@ describe('AggregationCard MCP 关键操作', () => {
 });
 
 describe('AggregateCard 复制公开链接', () => {
-  it('confirms then copies the server-generated URL', async () => {
-    const existing = aggregate({ id: 44, hasAccessToken: true });
+  it('confirms then copies the server-generated URL for non-subscription cards', async () => {
+    const existing = aggregate({
+      id: 44,
+      kind: 'rules',
+      config: { ruleType: 'proxy' },
+      publicPath: '/rules/proxy/demo',
+      hasAccessToken: true,
+    });
     vi.mocked(api.aggregateLink).mockResolvedValue({
       data: {
-        url: 'https://deck.example.com/sub/demo?token=card-fetched-token',
-        publicPath: '/sub/demo',
-        kind: 'substore',
+        url: 'https://deck.example.com/rules/proxy/demo?token=card-fetched-token',
+        publicPath: '/rules/proxy/demo',
+        kind: 'rules',
         hasAccessToken: true,
       },
     });
@@ -1138,7 +1152,14 @@ describe('AggregateCard 复制公开链接', () => {
     click(findButton('复制链接', dialog)!);
     await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
     expect(api.aggregateLink).toHaveBeenCalledWith(44, {});
-    expect(vi.mocked(copyText).mock.calls[0][0]).toContain('/sub/demo?token=card-fetched-token');
+    expect(vi.mocked(copyText).mock.calls[0][0]).toContain(
+      '/rules/proxy/demo?token=card-fetched-token',
+    );
+  });
+
+  it('does not render a direct copy action on subscription cards', () => {
+    const container = mountCard({ id: 45 });
+    expect(container.querySelector('[data-testid="action-copy-45"]')).toBeNull();
   });
 });
 

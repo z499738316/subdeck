@@ -17,6 +17,7 @@ import { KeyCreateDialog } from './key-create-dialog';
 import { KeyEditDialog } from './key-edit-dialog';
 import { KeySecretResultDialog } from './key-secret-result';
 import { KeyActionConfirmDialog } from './key-action-confirms';
+import { KeyLinkDialog } from './key-link-dialog';
 
 type Panel = AggregateKeysPanelController;
 
@@ -86,6 +87,41 @@ function KeysToolbar({ panel, limitReached }: { panel: Panel; limitReached: bool
   );
 }
 
+function KeyLinkLayer({ panel }: { panel: Panel }) {
+  const { aggregate, mutations, state } = panel;
+  return (
+    <KeyLinkDialog
+      open={Boolean(state.linkTarget)}
+      onOpenChange={(open) => (!open ? state.setLinkTarget(null) : undefined)}
+      aggregate={aggregate}
+      keyView={state.linkTarget}
+      onCopy={(input) =>
+        state.linkTarget ? mutations.copyKeyLink(state.linkTarget.id, input) : Promise.resolve('')
+      }
+    />
+  );
+}
+
+function KeySecretDialog({ panel }: { panel: Panel }) {
+  const { aggregate, mutations, state } = panel;
+  return (
+    <KeySecretResultDialog
+      open={Boolean(state.secret)}
+      onOpenChange={(open) => (!open ? state.setSecret(null) : undefined)}
+      mode={state.secret?.mode ?? 'create'}
+      keyId={state.secret?.keyId ?? 0}
+      keyName={state.secret?.keyName ?? ''}
+      secret={state.secret?.secret ?? ''}
+      onCopyLink={mutations.copyKeyLink}
+      onRequestLink={
+        aggregate.kind === 'substore'
+          ? (keyId, keyName) => state.setLinkTarget({ id: keyId, name: keyName })
+          : undefined
+      }
+    />
+  );
+}
+
 function KeysDialogs({ panel }: { panel: Panel }) {
   const { aggregate, query, mutations, state, toggle, copy, rotate, remove, forms } = panel;
   const keys = query.data?.keys ?? [];
@@ -120,15 +156,7 @@ function KeysDialogs({ panel }: { panel: Panel }) {
         onSave={(input) => (editing ? forms.save(editing, input) : Promise.resolve())}
         onRotate={(key) => rotate.requestRotate(key)}
       />
-      <KeySecretResultDialog
-        open={Boolean(state.secret)}
-        onOpenChange={(open) => (!open ? state.setSecret(null) : undefined)}
-        mode={state.secret?.mode ?? 'create'}
-        keyId={state.secret?.keyId ?? 0}
-        keyName={state.secret?.keyName ?? ''}
-        secret={state.secret?.secret ?? ''}
-        onCopyLink={mutations.copyKeyLink}
-      />
+      <KeySecretDialog panel={panel} />
       <KeyActionConfirmDialog
         action={state.confirm?.kind ?? null}
         keyView={confirmKey}
@@ -140,6 +168,7 @@ function KeysDialogs({ panel }: { panel: Panel }) {
         onOpenChange={(open) => (!open ? state.setConfirm(null) : undefined)}
         onConfirm={confirmHandler}
       />
+      <KeyLinkLayer panel={panel} />
     </>
   );
 }
