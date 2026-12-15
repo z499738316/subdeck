@@ -108,7 +108,7 @@ jobs:
           build-args: |
             VERSION=${{ steps.version.outputs.version }}
             REVISION=${{ github.sha }}
-          secrets: |
+          secret-files: |
             agent_signing_key=${{ runner.temp }}/agent-signing-key
 
       - name: Smoke test release image
@@ -158,7 +158,7 @@ jobs:
           build-args: |
             VERSION=${{ steps.version.outputs.version }}
             REVISION=${{ github.sha }}
-          secrets: |
+          secret-files: |
             agent_signing_key=${{ runner.temp }}/agent-signing-key
           provenance: true
           sbom: true
