@@ -32,8 +32,8 @@ function copyDisabledReason(props: {
   aggregateExpired: boolean;
 }): string {
   if (!props.enabled) return '启用密钥后可复制';
-  if (!props.aggregateEnabled) return '启用聚合后可复制';
   if (props.aggregateExpired) return '聚合到期，链接不可用';
+  if (!props.aggregateEnabled) return '启用聚合后可复制';
   return '';
 }
 

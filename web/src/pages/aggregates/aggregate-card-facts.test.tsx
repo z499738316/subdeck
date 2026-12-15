@@ -392,7 +392,7 @@ describe('AggregateCard 第一行到期徽标（AC-02）', () => {
 });
 
 describe('AggregateCard 第一行到期徽标（AC-02）到期/停用态', () => {
-  it('已到期：danger 到期停止，开关显示为关且不遮挡', () => {
+  it('已到期：danger 到期停止，开关显示为关且不遮挡；订阅聚合状态为到期', () => {
     renderCard(aggregate({ id: 96, expiresAt: iso(NOW - 1000), stats: { formats: 1 } }), null, NOW);
     const badge = screen.getByTestId('card-expiry-96');
     expect(badge.textContent).toBe('到期停止');
@@ -402,8 +402,9 @@ describe('AggregateCard 第一行到期徽标（AC-02）到期/停用态', () =>
     expect(toggle.getAttribute('aria-checked')).toBe('false');
     expect(toggle.getAttribute('aria-label')).toBe('启用聚合 演示聚合');
     const meta = screen.getByTestId('card-substore-96').querySelector('[data-slot="meta"]')!;
-    expect(meta.textContent).toContain('停用');
-    expect(meta.textContent).toContain('链接不可用');
+    expect(meta.textContent).toContain('到期');
+    expect(meta.textContent).not.toContain('停用');
+    expect(meta.textContent).not.toContain('链接不可用');
   });
 
   it('停用且未到期 / 永久：不显示到期徽标', () => {

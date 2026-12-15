@@ -45,7 +45,7 @@ import {
   aggregateHasKeysButNoneEnabled,
 } from './aggregate-token';
 import { ExpiryBadge } from './aggregate-expiry';
-import { effectiveEnabled, expiryBadgeView, expiryFact } from './aggregate-expiry-model';
+import { effectiveEnabled, expiryBadgeView, expiryFact, isExpired } from './aggregate-expiry-model';
 import { AiCardContent } from './ai-card-content';
 import { formatLabel } from './aggregate-quality-model';
 import { useAggregateLinkCopy } from './use-aggregate-link-copy';
@@ -237,9 +237,15 @@ interface AggregateStatusView {
   unavailable: boolean;
 }
 
-/** 启用且未到期 = 已发布（success）；停用或已到期 = 停用（neutral）。 */
+/** 启用且未到期 = 已发布；订阅聚合到期 = 到期（返回到期占位节点）；其余停用/到期 = 停用。 */
 function aggregateStatus(aggregate: Aggregate, now: number): AggregateStatusView {
-  if (!effectiveEnabled(aggregate.enabled, aggregate.expiresAt, now)) {
+  if (!aggregate.enabled) {
+    return { tone: 'neutral', label: '停用', unavailable: true };
+  }
+  if (isExpired(aggregate.expiresAt, now)) {
+    if (aggregate.kind === 'substore') {
+      return { tone: 'neutral', label: '到期', unavailable: false };
+    }
     return { tone: 'neutral', label: '停用', unavailable: true };
   }
   return { tone: 'success', label: '已发布', unavailable: false };
