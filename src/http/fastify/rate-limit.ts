@@ -163,6 +163,7 @@ function createSharedWindowStore(clock: () => number) {
 }
 
 function sha256(value: unknown) {
+  // codeql[js/insufficient-password-hash] 限流键哈希，不是密码存储
   return createHash('sha256').update(String(value)).digest('hex');
 }
 
