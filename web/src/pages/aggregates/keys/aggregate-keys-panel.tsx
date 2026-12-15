@@ -21,9 +21,14 @@ import { KeyActionConfirmDialog } from './key-action-confirms';
 type Panel = AggregateKeysPanelController;
 
 function KeysPanelAlert({ aggregate }: { aggregate: Aggregate }) {
-  const unusable = !aggregate.enabled || isExpired(aggregate.expiresAt, Date.now());
-  if (!unusable) return null;
-  return <Alert tone="warn">聚合停用，公开链接返回 404。</Alert>;
+  if (!aggregate.enabled) {
+    return <Alert tone="warn">聚合停用，公开链接返回 404。</Alert>;
+  }
+  if (!isExpired(aggregate.expiresAt, Date.now())) return null;
+  if (aggregate.kind === 'substore') {
+    return <Alert tone="warn">订阅到期，公开链接返回「当前订阅已到期停止」占位节点。</Alert>;
+  }
+  return <Alert tone="warn">聚合到期，公开链接返回 404。</Alert>;
 }
 
 function CreateKeyButton({ panel, limitReached }: { panel: Panel; limitReached: boolean }) {

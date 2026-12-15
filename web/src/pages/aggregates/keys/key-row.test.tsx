@@ -111,6 +111,8 @@ describe('KeyRow 操作', () => {
     expect(screen.getByTestId('key-copy-7')).toHaveAttribute('title', '启用聚合后可复制');
     renderRow({}, { aggregateExpired: true });
     expect(screen.getAllByTestId('key-copy-7')[1]).toHaveAttribute('title', '聚合到期，链接不可用');
+    renderRow({}, { aggregateEnabled: false, aggregateExpired: true });
+    expect(screen.getAllByTestId('key-copy-7')[2]).toHaveAttribute('title', '聚合到期，链接不可用');
   });
 
   it('mutation 中行内操作与开关禁用并标记 aria-busy', () => {

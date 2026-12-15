@@ -188,6 +188,23 @@ describe('访问密钥面板状态 · 错误与停用', () => {
     expect(await screen.findByText('聚合停用，公开链接返回 404。')).not.toBeNull();
     expect(await screen.findByTestId('key-copy-1')).toHaveAttribute('title', '启用聚合后可复制');
   });
+
+  it('订阅聚合到期提示占位节点，不再提示 404', async () => {
+    renderPanel({ expiresAt: '2000-01-01T00:00:00.000Z' });
+    expect(
+      await screen.findByText('订阅到期，公开链接返回「当前订阅已到期停止」占位节点。'),
+    ).not.toBeNull();
+    expect(screen.queryByText('聚合停用，公开链接返回 404。')).toBeNull();
+    expect(await screen.findByTestId('key-copy-1')).toHaveAttribute(
+      'title',
+      '聚合到期，链接不可用',
+    );
+  });
+
+  it('非订阅聚合到期仍提示 404', async () => {
+    renderPanel({ kind: 'rules', expiresAt: '2000-01-01T00:00:00.000Z' });
+    expect(await screen.findByText('聚合到期，公开链接返回 404。')).not.toBeNull();
+  });
 });
 
 describe('访问密钥面板操作', () => {

@@ -582,11 +582,12 @@ describe('聚合列表页统计口径', () => {
     await screen.findByTestId('card-mcp-201');
     expect(statValue('受保护')).toBe('1');
     expect(statValue('已到期')).toBe('3');
-    // 已过期但 enabled=true：卡片第一行显示到期停止，开关按关渲染。
+    // 已过期但 enabled=true：卡片第一行显示到期停止，开关按关渲染，状态为到期。
     const card = screen.getByTestId('card-substore-101');
     expect(within(card).getByTestId('card-expiry-101').textContent).toBe('到期停止');
     expect(within(card).getByRole('switch')).not.toBeChecked();
-    expect(card.textContent).toContain('停用');
+    expect(card.textContent).toContain('到期');
+    expect(card.textContent).not.toContain('链接不可用');
   });
 });
 
