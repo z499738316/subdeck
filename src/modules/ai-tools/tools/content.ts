@@ -208,6 +208,7 @@ function buildInspectSelectors(html: string): InspectSelectors {
 
 function buildInspectScripts(html: string): InspectScript[] {
   const scripts: InspectScript[] = [];
+  // codeql[js/bad-tag-filter] 仅提取脚本元信息，不执行/不渲染
   const scriptRe = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
   let match: RegExpExecArray | null;
   while ((match = scriptRe.exec(html)) && scripts.length < 30) {

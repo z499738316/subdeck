@@ -171,8 +171,10 @@ export function detectBookSourceChallenge(
   ) {
     return 'login_or_captcha';
   }
+  // codeql[js/incomplete-multi-character-sanitization] 仅用于挑战页分类，不渲染/不输出
   const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(sample);
   const titleText = titleMatch ? titleMatch[1].replace(/<[^>]*>/g, '').trim() : '';
+  // codeql[js/bad-tag-filter] 仅用于挑战页分类，不渲染/不输出
   const visible = sample
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')

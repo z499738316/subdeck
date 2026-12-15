@@ -92,17 +92,28 @@ function sleepDefault(ms: number): Promise<void> {
   });
 }
 
+const XML_ENTITY = /&(?:(#x[0-9a-f]+)|(#\d+)|(amp|lt|gt|quot|apos));/gi;
+
 function decodeXml(value: unknown): string {
-  return String(value)
-    .replace(/&#x([0-9a-f]+);/gi, (_match: string, hex: string) =>
-      String.fromCodePoint(Number.parseInt(hex, 16)),
-    )
-    .replace(/&#(\d+);/g, (_match: string, dec: string) => String.fromCodePoint(Number(dec)))
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'");
+  // 单次扫描解码，避免先解数字实体、再解 &amp; 造成的双重解码。
+  return String(value).replace(XML_ENTITY, (match, hex, dec, named) => {
+    if (hex) return String.fromCodePoint(Number.parseInt(hex, 16));
+    if (dec) return String.fromCodePoint(Number.parseInt(dec, 10));
+    switch (String(named).toLowerCase()) {
+      case 'amp':
+        return '&';
+      case 'lt':
+        return '<';
+      case 'gt':
+        return '>';
+      case 'quot':
+        return '"';
+      case 'apos':
+        return "'";
+      default:
+        return match;
+    }
+  });
 }
 
 /** 从 PROPFIND 响应提取 href（大小写不敏感，忽略命名空间前缀）；超条目上限时标记 truncated。 */

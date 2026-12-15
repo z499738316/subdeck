@@ -4,7 +4,7 @@
  * 成功一次即作废、单挑战失败 5 次作废。
  * 所有失败只返回固定 reason，不区分过期/篡改/用过的挑战，避免探测。
  */
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomInt, randomBytes, timingSafeEqual } from 'node:crypto';
 import { findTotpStep, generateTotpSecret, otpauthUrl, verifyTotp, TOTP_ISSUER } from './totp.js';
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
@@ -140,9 +140,11 @@ function sameHash(left: string, right: string): boolean {
 function createRecoveryCodes(): string[] {
   const codes: string[] = [];
   for (let index = 0; index < RECOVERY_COUNT; index += 1) {
-    const bytes = randomBytes(RECOVERY_LENGTH);
     let text = '';
-    for (const byte of bytes) text += RECOVERY_ALPHABET[byte % RECOVERY_ALPHABET.length];
+    for (let position = 0; position < RECOVERY_LENGTH; position += 1) {
+      // randomInt 在 [0, alphabet.length) 上均匀取值，避免字节取模的偏差。
+      text += RECOVERY_ALPHABET[randomInt(0, RECOVERY_ALPHABET.length)];
+    }
     codes.push(`${text.slice(0, 4)}-${text.slice(4, 8)}-${text.slice(8, 12)}-${text.slice(12)}`);
   }
   return codes;
