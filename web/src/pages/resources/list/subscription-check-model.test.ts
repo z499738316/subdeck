@@ -19,6 +19,7 @@ function rawItem(overrides: Record<string, unknown> = {}): Record<string, unknow
     name: 'main',
     displayName: '主订阅',
     source: 'remote',
+    mergeSources: '',
     host: 'example.com',
     enabled: true,
     status: 'ok',
@@ -90,6 +91,7 @@ describe('normalizeSubscriptionChecks', () => {
     expect(checks.activeRun).toBe(false);
     const item = checks.items[0];
     expect(item.displayName).toBe('主订阅');
+    expect(item.mergeSources).toBe('');
     expect(item.traffic).toEqual({
       noFlow: false,
       present: true,
@@ -102,6 +104,13 @@ describe('normalizeSubscriptionChecks', () => {
     expect(item.expire.value).toBe(EXPIRE_MS);
     expect(item.attention.reasons).toEqual(['流量已用 50.0%']);
     expect(item.latest?.httpStatus).toBe(200);
+  });
+
+  it('解析合并优先级并忽略非法值', () => {
+    expect(view({ mergeSources: 'localFirst' }).mergeSources).toBe('localFirst');
+    expect(view({ mergeSources: 'remoteFirst' }).mergeSources).toBe('remoteFirst');
+    expect(view({ mergeSources: 'both' }).mergeSources).toBe('');
+    expect(view({ mergeSources: undefined }).mergeSources).toBe('');
   });
 
   it('keeps empty lists and zero summary', () => {

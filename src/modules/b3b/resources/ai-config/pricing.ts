@@ -347,7 +347,7 @@ function resolvePricingUnitSize(
 }
 
 function applyPricingNumbers(
-  { errors, pick, addError, fieldPrefix }: AiPricingContext,
+  { errors, errorDetails, pick, addError, fieldPrefix }: AiPricingContext,
   fallback: AiPricingFallback,
   pricing: Record<string, unknown>,
 ) {
@@ -392,9 +392,12 @@ function applyPricingNumbers(
       fallback: key === 'multiplier' ? 1 : 0,
     });
     if (result.error) {
-      // 行级计费（fieldPrefix）需要字段级定位；资源级保持既有「只进 errors」。
+      // 行级计费（fieldPrefix）需要字段级定位；资源级补齐明细保持 errors/errorDetails 对齐。
       if (key === 'unitPrice' || fieldPrefix) addError(result.error, `ai.pricing.${key}`);
-      else errors.push(result.error);
+      else {
+        errors.push(result.error);
+        errorDetails.push({ field: `ai.pricing.${key}`, message: result.error });
+      }
     } else {
       pricing[key] = result.value;
     }

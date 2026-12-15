@@ -1,7 +1,11 @@
 /* 书源体检行/健康查询（注入 db；只存 hash/host/状态/指标，不存 URL/正文）。 */
 import { BOOK_SOURCE_EXPIRE_DAYS } from './constants.js';
-import { hashOf } from './universe.js';
+import { filterBookSourcesByHealth } from './health-filter.js';
+import type { BookSourceHealthStats } from './health-filter.js';
 import type { PlatformDatabase } from '../../../types/db.js';
+
+/** 最小查询 seam：公开内容注入的 db 只声明 prepare，运行期仍是完整连接。 */
+export type BookSourceQueryDb = { prepare(sql: string): unknown };
 
 /** 体检结果写入形状：探针结果全量字段；失败记录允许只带部分列。 */
 export interface BookSourceCheckResult {
@@ -174,14 +178,14 @@ export function insertCheckRow(
   return Number(info.lastInsertRowid);
 }
 
-export function latestRows(db: PlatformDatabase): BookSourceCheckRow[] {
-  return db
-    .prepare(
+export function latestRows(db: BookSourceQueryDb): BookSourceCheckRow[] {
+  return (
+    db.prepare(
       `SELECT c.* FROM book_source_checks c
        JOIN (SELECT source_hash, MAX(id) AS id FROM book_source_checks GROUP BY source_hash) m
          ON m.id = c.id`,
-    )
-    .all() as BookSourceCheckRow[];
+    ) as { all(): unknown[] }
+  ).all() as BookSourceCheckRow[];
 }
 
 export function latestSingleRows(db: PlatformDatabase): BookSourceCheckRow[] {
@@ -203,7 +207,7 @@ export function rowIsExpired(row: BookSourceCheckRow, now = Date.now()): boolean
 }
 
 export function healthMap(
-  db: PlatformDatabase,
+  db: BookSourceQueryDb,
   now = Date.now(),
 ): Map<string, { status: string; reasonCode: string; checkedAt: string; expired: boolean }> {
   const map = new Map();
@@ -220,50 +224,14 @@ export function healthMap(
 
 /** 聚合预览统计：停用条目永不排除；同 URL 去重。 */
 export function summarizeBookSourceHealthForUrls(
-  db: PlatformDatabase,
+  db: BookSourceQueryDb,
   entries: unknown,
   now = Date.now(),
-): {
-  merged: number;
-  excluded: number;
-  retained: number;
-  unknown: number;
-  unchecked: number;
-  expired: number;
-} {
-  const map = healthMap(db, now);
-  let excluded = 0;
-  let unknown = 0;
-  let unchecked = 0;
-  let expired = 0;
-  const seen = new Set();
-  for (const value of Array.isArray(entries) ? entries : []) {
-    const isItem = value !== null && typeof value === 'object';
-    const url = isItem ? (value.bookSourceUrl ?? value.url) : value;
-    const disabled = isItem && value.enabled === false;
-    const hash = hashOf(url);
-    if (seen.has(hash)) continue;
-    seen.add(hash);
-    const health = map.get(hash);
-    if (!health) {
-      unchecked += 1;
-      continue;
-    }
-    if (health.expired) expired += 1;
-    if (!disabled && health.status === 'suspect' && !health.expired) excluded += 1;
-    if (health.status === 'unknown' || health.expired) unknown += 1;
-  }
-  return {
-    merged: seen.size,
-    excluded,
-    retained: seen.size - excluded,
-    unknown,
-    unchecked,
-    expired,
-  };
+): BookSourceHealthStats {
+  return filterBookSourcesByHealth(entries, healthMap(db, now)).stats;
 }
 
-export function latestMap(db: PlatformDatabase): Map<string, BookSourceCheckRow> {
+export function latestMap(db: BookSourceQueryDb): Map<string, BookSourceCheckRow> {
   const map = new Map<string, BookSourceCheckRow>();
   for (const row of latestRows(db)) map.set(row.source_hash, row);
   return map;

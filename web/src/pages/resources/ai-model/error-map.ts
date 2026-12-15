@@ -2,6 +2,7 @@ import type { FieldErrors, FieldPath } from 'react-hook-form';
 import type { FormErrorItem } from '@/components/common/form-error-summary';
 import type { SectionKey } from './constants';
 import type { AiModelFormValues } from './schema';
+import { TTS_FIELD_LABELS } from './tts-config';
 
 const FIELD_LABELS: Record<string, string> = {
   name: '名称',
@@ -96,6 +97,12 @@ function labelForPath(path: string, values?: AiModelFormValues | null): string {
     return `${prefix} · ${MODEL_ROW_FIELD_LABELS[leaf] ?? '字段'}`;
   }
   if (head === 'endpoints') return '端点（旧资源级）';
+  if (head === 'tts') {
+    const field = parts[1];
+    return field
+      ? `TTS 上游配置 · ${TTS_FIELD_LABELS[field as keyof typeof TTS_FIELD_LABELS] ?? field}`
+      : 'TTS 上游配置';
+  }
   return FIELD_LABELS[head] ?? path;
 }
 
@@ -135,7 +142,12 @@ export function mapServerFieldPath(field: string): string | null {
     return `models.${index}`;
   }
   if (path.startsWith('endpoints')) return 'models.0.endpoints';
-  if (path.startsWith('capabilities') || path.startsWith('typeConfig')) return null;
+  if (path === 'typeConfig') return 'tts';
+  if (path.startsWith('typeConfig.')) {
+    const field = path.slice('typeConfig.'.length).split('.')[0] ?? '';
+    return field in TTS_FIELD_LABELS ? `tts.${field}` : null;
+  }
+  if (path.startsWith('capabilities')) return null;
   if (path === 'pricing' || path.startsWith('pricing.')) return null;
   const head = path.split('.')[0];
   if (head in FIELD_LABELS) return head;

@@ -25,6 +25,7 @@ import type {
   AiRowPricingValues,
   BudgetFormValues,
 } from './schema';
+import { emptyTtsConfig, hasTtsRows, readTtsConfigFromTypeConfig } from './tts-config';
 
 export interface BudgetUsageView {
   day?: Record<string, number | string>;
@@ -243,7 +244,7 @@ function readModelRows(ai: ResourceAi | null | undefined): AiModelRowValues[] {
 
 export function resourceToForm(resource: ResourceView): AiModelFormValues {
   const ai = resource.ai;
-  return {
+  const values: AiModelFormValues = {
     name: String(resource.name ?? ''),
     description: String(resource.description ?? ''),
     enabled: Boolean(resource.enabled),
@@ -253,6 +254,9 @@ export function resourceToForm(resource: ResourceView): AiModelFormValues {
     models: readModelRows(ai),
     auth: ai?.auth === 'none' ? 'none' : 'auto',
   };
+  // 仅含 TTS 行时回读资源级 typeConfig 白名单；非 TTS 保持只读旧值、不进表单。
+  values.tts = hasTtsRows(values) ? readTtsConfigFromTypeConfig(ai?.typeConfig) : emptyTtsConfig();
+  return values;
 }
 
 export function numberText(value: unknown): string {

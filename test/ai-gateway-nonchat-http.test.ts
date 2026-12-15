@@ -6,7 +6,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { Database } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { generateSecretKey } from '../src/platform/crypto.js';
@@ -502,19 +501,7 @@ async function createResource(
   return created.json.data.resource;
 }
 
-/* 行/资源级 typeConfig 已冻结：新保存不再写资源级 TTS 配置；这里直接写旧列模拟升级前 TTS 资源。 */
-function setLegacyTypeConfig(key: string, typeConfig: unknown) {
-  const database = new Database(path.join(dataDir, 'subdeck.db'));
-  try {
-    database.exec('PRAGMA busy_timeout = 5000');
-    database
-      .prepare('UPDATE resources SET ai_type_config = ? WHERE id = ?')
-      .run(JSON.stringify(typeConfig), ids[key]);
-  } finally {
-    database.close();
-  }
-}
-
+/* TTS 资源级配置通过保存 API 提交（P0-5）；旧资源兼容在专用测试中用 DB 构造。 */
 async function createNonChatResources() {
   await createResource('embedding', 'embedding', 'embedding-model', [
     { type: 'embeddings', path: '/v1/embeddings', method: 'POST' },
@@ -522,10 +509,13 @@ async function createNonChatResources() {
   await createResource('rerank', 'rerank', 'rerank-model', [
     { type: 'jina-rerank', path: '/v1/rerank', method: 'POST' },
   ]);
-  await createResource('tts', 'tts', 'tts-model', [
-    { type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' },
-  ]);
-  setLegacyTypeConfig('tts', { provider: 'openai', defaultVoice: 'alloy' });
+  await createResource(
+    'tts',
+    'tts',
+    'tts-model',
+    [{ type: 'audio-speech', path: '/v1/audio/speech', method: 'POST' }],
+    { typeConfig: { provider: 'openai', defaultVoice: 'alloy' } },
+  );
   await createResource(
     'asr',
     'asr',
@@ -545,14 +535,26 @@ async function createNonChatResources() {
   await createResource('chat', 'chat', 'chat-model', [
     { type: 'openai', path: '/v1/chat/completions', method: 'POST' },
   ]);
-  await createResource('azure', 'tts', 'azure-deploy', [
-    { type: 'audio-speech', path: '/openai/deployments/azure-deploy/audio/speech', method: 'POST' },
-  ]);
-  setLegacyTypeConfig('azure', { provider: 'azure', defaultVoice: 'alloy' });
-  await createResource('azureslow', 'tts', 'azure-slow', [
-    { type: 'audio-speech', path: '/openai/deployments/azure-slow/audio/speech', method: 'POST' },
-  ]);
-  setLegacyTypeConfig('azureslow', { provider: 'azure', defaultVoice: 'alloy' });
+  await createResource(
+    'azure',
+    'tts',
+    'azure-deploy',
+    [
+      {
+        type: 'audio-speech',
+        path: '/openai/deployments/azure-deploy/audio/speech',
+        method: 'POST',
+      },
+    ],
+    { typeConfig: { provider: 'azure', defaultVoice: 'alloy' } },
+  );
+  await createResource(
+    'azureslow',
+    'tts',
+    'azure-slow',
+    [{ type: 'audio-speech', path: '/openai/deployments/azure-slow/audio/speech', method: 'POST' }],
+    { typeConfig: { provider: 'azure', defaultVoice: 'alloy' } },
+  );
 }
 
 async function createNonChatVolcResource() {
@@ -572,18 +574,18 @@ async function createNonChatVolcResource() {
         auth: 'bearer',
         apiKey: 'appid-test|token-test',
         endpoints: [{ type: 'audio-speech', path: '/api/v1/tts', method: 'POST' }],
+        typeConfig: {
+          provider: 'volcengine-v1',
+          defaultVoice: 'zh_male_custom_bigtts',
+          format: 'mp3',
+          sampleRate: 24000,
+          cluster: 'volcano_tts',
+        },
       },
     },
   });
   assert.equal(volcTts.response.status, 201, volcTts.text);
   ids.volcTts = volcTts.json.data.resource.id;
-  setLegacyTypeConfig('volcTts', {
-    provider: 'volcengine-v1',
-    defaultVoice: 'zh_male_custom_bigtts',
-    format: 'mp3',
-    sampleRate: 24000,
-    cluster: 'volcano_tts',
-  });
 }
 
 async function createNonChatAggregates() {

@@ -35,14 +35,14 @@ interface MonitorViewLike {
 }
 
 interface MonitorServiceLike {
-  list(input: { page: number; pageSize: number; offset: number }): {
+  list(input: { page: number; pageSize: number; offset: number }): Promise<{
     items: unknown[];
     total: unknown;
     summary: unknown;
     pingSupported: unknown;
     notifyMissing: unknown;
     statusPage: unknown;
-  };
+  }>;
   create(body: Record<string, unknown>): Promise<{ view: MonitorViewLike }>;
   get(id: number): { view: MonitorViewLike; chart: unknown; lastNotification: unknown };
   update(
@@ -119,7 +119,7 @@ function idOf(request: RouteRequest) {
 
 async function handleList(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const { page, pageSize, offset } = readPagination(request.query);
-  const result = context.b4.monitors.list({ page, pageSize, offset });
+  const result = await context.b4.monitors.list({ page, pageSize, offset });
   return sendList(reply, result.items, paginationOf({ page, pageSize, total: result.total }), {
     summary: result.summary,
     pingSupported: result.pingSupported,

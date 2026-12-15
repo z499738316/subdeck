@@ -167,6 +167,7 @@ const MIGRATED_B4_TS = [
   'src/modules/b4/metrics/service.ts',
   'src/modules/b4/monitors/service.ts',
   'src/modules/b4/monitors/store.ts',
+  'src/modules/b4/monitors/targets.ts',
   'src/modules/b4/report/service.ts',
   'src/modules/b4/report/upgrade.ts',
   'src/modules/b4/status-events/service.ts',
@@ -175,7 +176,7 @@ const MIGRATED_B4_TS = [
   'src/modules/b4/status-page/store.ts',
 ];
 // 批次 5b/5c/5d/5e/5f：b3b notifications 10 + subscriptions 6 + 顶层 8 + aggregates 54
-// + resources 45（123 个 .ts）必须仍在本测试的扫描集合内。
+// + resources 46（124 个 .ts）必须仍在本测试的扫描集合内。
 const MIGRATED_B3B_TS = [
   'src/modules/b3b/notifications/channels.ts',
   'src/modules/b3b/notifications/delivery.ts',
@@ -280,7 +281,7 @@ const MIGRATED_B3B_TS = [
   'src/modules/b3b/resources/view.ts',
   'src/modules/b3b/resources/window.ts',
   'src/modules/b3b/resources/write.ts',
-  // 批次 5f：resources 子目录 22 个 .ts（b3b 123/123）。
+  // 批次 5f：resources 子目录 23 个 .ts（b3b 124/124）。
   'src/modules/b3b/resources/ai-config/common.ts',
   'src/modules/b3b/resources/ai-config/endpoint-fields.ts',
   'src/modules/b3b/resources/ai-config/endpoints.ts',
@@ -290,6 +291,7 @@ const MIGRATED_B3B_TS = [
   'src/modules/b3b/resources/ai-config/models.ts',
   'src/modules/b3b/resources/ai-config/pricing-number.ts',
   'src/modules/b3b/resources/ai-config/pricing.ts',
+  'src/modules/b3b/resources/ai-config/tts-config.ts',
   'src/modules/b3b/resources/ai-config/type-config-specs.ts',
   'src/modules/b3b/resources/normalize/ai-model.ts',
   'src/modules/b3b/resources/normalize/checks.ts',
@@ -311,6 +313,7 @@ const MIGRATED_B3C_TS = [
   'src/modules/b3c/book-source/execute.ts',
   'src/modules/b3c/book-source/export.ts',
   'src/modules/b3c/book-source/fetch.ts',
+  'src/modules/b3c/book-source/health-filter.ts',
   'src/modules/b3c/book-source/notify.ts',
   'src/modules/b3c/book-source/outcome.ts',
   'src/modules/b3c/book-source/probe.ts',
@@ -689,8 +692,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    523,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h 的 523 个 modules .ts 必须全部被扫描',
+    526,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h 的 526 个 modules .ts 必须全部被扫描',
   );
   assertHttpFamiliesScanned(scanned);
   for (const rel of MIGRATED_INFRA_COMPOSITION_ENTRY_TS) {

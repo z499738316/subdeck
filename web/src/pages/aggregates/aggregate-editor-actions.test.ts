@@ -177,3 +177,22 @@ describe('saveAggregateEditor 字段与删除', () => {
     expect(mocks.deleteAggregate).toHaveBeenCalledWith(existing.id, 3);
   });
 });
+describe('规则聚合成员顺序保存', () => {
+  it('调整成员顺序后保存：payload.ruleIds 为新数组且 If-Match 走第三参', async () => {
+    const existing = aggregate({ ruleIds: [1, 2] });
+    const form = createAggregateForm(existing);
+    form.ruleIds = [3, 2, 1];
+    mocks.updateAggregate.mockResolvedValue({
+      data: { aggregate: { ...existing, ruleIds: [3, 2, 1], revision: 4 }, warnings: [] },
+    });
+    const options = saveOptions(form, existing);
+
+    await saveAggregateEditor(options);
+
+    const payload = mocks.updateAggregate.mock.calls[0][1] as JsonObject;
+    expect(payload.ruleIds).toEqual([3, 2, 1]);
+    expect(payload).not.toHaveProperty('force');
+    expect(payload).not.toHaveProperty('rulePolicies');
+    expect(mocks.updateAggregate.mock.calls[0][2]).toBe(3);
+  });
+});

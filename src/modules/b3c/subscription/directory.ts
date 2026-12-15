@@ -30,6 +30,8 @@ export interface SubscriptionLike {
   url: string;
   ua: string;
   noFlow: boolean;
+  /** 合并来源优先级（localFirst/remoteFirst），空表示不合并。 */
+  mergeSources?: string;
   enabled?: boolean;
   host?: string;
 }
@@ -41,6 +43,7 @@ interface SubstoreItemLike {
   displayName?: unknown;
   'display-name'?: unknown;
   remark?: unknown;
+  source?: unknown;
   ua?: unknown;
   noFlow?: unknown;
   mergeSources?: string;
@@ -61,12 +64,21 @@ function mapSubscription(
 ): SubscriptionDirectoryItem {
   const name = text(raw?.name);
   const url = text(raw?.url);
+  // 本地模式可保留历史 URL 以便切回合并/远程：优先使用显式 source，旧数据再按 URL 推断。
+  const source =
+    raw?.source === 'local'
+      ? 'local'
+      : raw?.source === 'remote'
+        ? 'remote'
+        : url
+          ? 'remote'
+          : 'local';
   return {
     subscriptionId: subscriptionIdForName(name),
     name,
     displayName: text(raw?.displayName || raw?.['display-name']),
     remark: text(raw?.remark),
-    source: url ? 'remote' : 'local',
+    source,
     url,
     ua: text(raw?.ua),
     noFlow: Boolean(raw?.noFlow),

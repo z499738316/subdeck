@@ -24,7 +24,11 @@ describe('编辑器错误映射 · 服务端路径', () => {
     expect(mapServerFieldPath('ai.model')).toBe('models.0.model');
     expect(mapServerFieldPath('ai.budget.dailyTokens')).toBeNull();
     expect(mapServerFieldPath('ai.capabilities')).toBeNull();
-    expect(mapServerFieldPath('ai.typeConfig.provider')).toBeNull();
+    expect(mapServerFieldPath('ai.typeConfig.provider')).toBe('tts.provider');
+    expect(mapServerFieldPath('typeConfig.format')).toBe('tts.format');
+    expect(mapServerFieldPath('ai.typeConfig.protocol')).toBe('tts.protocol');
+    expect(mapServerFieldPath('ai.typeConfig')).toBe('tts');
+    expect(mapServerFieldPath('ai.typeConfig.unknown')).toBeNull();
     expect(mapServerFieldPath('ai.pricing.input')).toBeNull();
     expect(mapServerFieldPath('ai.endpoints')).toBe('models.0.endpoints');
   });
@@ -92,6 +96,30 @@ describe('编辑器错误映射 · 摘要标签', () => {
         { field: 'baseUrl', label: '接口地址', message: '接口地址不能为空' },
       ]),
     );
+  });
+});
+
+describe('编辑器错误映射 · TTS 字段', () => {
+  it('tts 错误归入基础信息并以「TTS 上游配置 · 字段」展示', () => {
+    expect(sectionForField('tts.provider')).toBe('basic');
+    const errors = {
+      tts: {
+        provider: { type: 'manual', message: '请选择上游供应商' },
+        format: { type: 'manual', message: '默认格式不受当前供应商支持，请重新选择' },
+      },
+    } as unknown as FieldErrors<AiModelFormValues>;
+    expect(flattenFormErrors(errors)).toEqual([
+      {
+        field: 'tts.provider',
+        label: 'TTS 上游配置 · 上游供应商',
+        message: '请选择上游供应商',
+      },
+      {
+        field: 'tts.format',
+        label: 'TTS 上游配置 · 默认格式',
+        message: '默认格式不受当前供应商支持，请重新选择',
+      },
+    ]);
   });
 });
 

@@ -31477,7 +31477,7 @@
           },
           "accessToken": {
             "type": "string",
-            "maxLength": 128
+            "maxLength": 4096
           },
           "clearAccessToken": {
             "type": "boolean"
@@ -31547,7 +31547,7 @@
           },
           "accessToken": {
             "type": "string",
-            "maxLength": 128
+            "maxLength": 4096
           },
           "clearAccessToken": {
             "type": "boolean"
@@ -31618,7 +31618,7 @@
           },
           "accessToken": {
             "type": "string",
-            "maxLength": 128
+            "maxLength": 4096
           },
           "clearAccessToken": {
             "type": "boolean"
@@ -32147,6 +32147,7 @@
                 "displayName",
                 "remark",
                 "source",
+                "mergeSources",
                 "host",
                 "enabled",
                 "multiAddress",
@@ -32181,6 +32182,10 @@
                 "source": {
                   "type": "string",
                   "enum": ["local", "remote"]
+                },
+                "mergeSources": {
+                  "type": "string",
+                  "enum": ["", "localFirst", "remoteFirst"]
                 },
                 "host": {
                   "type": "string"
@@ -32921,6 +32926,7 @@
                   "displayName",
                   "remark",
                   "source",
+                  "mergeSources",
                   "host",
                   "enabled",
                   "multiAddress",
@@ -32955,6 +32961,10 @@
                   "source": {
                     "type": "string",
                     "enum": ["local", "remote"]
+                  },
+                  "mergeSources": {
+                    "type": "string",
+                    "enum": ["", "localFirst", "remoteFirst"]
                   },
                   "host": {
                     "type": "string"
@@ -35632,6 +35642,7 @@
           "displayName",
           "remark",
           "source",
+          "mergeSources",
           "host",
           "enabled",
           "multiAddress",
@@ -35666,6 +35677,10 @@
           "source": {
             "type": "string",
             "enum": ["local", "remote"]
+          },
+          "mergeSources": {
+            "type": "string",
+            "enum": ["", "localFirst", "remoteFirst"]
           },
           "host": {
             "type": "string"

@@ -7,13 +7,14 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {
-  ResourceEditorHeader,
-  type ResourceEditorSaveState,
-} from '@/pages/resources/shell/resource-editor-header';
+import { ResourceEditorHeader } from '@/pages/resources/shell/resource-editor-header';
 import { ResourceEditorShell } from '@/pages/resources/shell/resource-editor-shell';
 import { ResourceSaveBar } from '@/pages/resources/shell/resource-save-bar';
-import { summaryTitle, type SubscriptionSummary } from '@/pages/aggregates/subscription-model';
+import {
+  sourceKindLabel,
+  summaryTitle,
+  type SubscriptionSummary,
+} from '@/pages/aggregates/subscription-model';
 import {
   useSubscriptionEditor,
   type SubscriptionEditorState,
@@ -28,6 +29,7 @@ import {
   subscriptionMessages,
   subscriptionSaveState,
   subscriptionSections,
+  useSubscriptionErrorFocus,
 } from '@/components/subscription-editor/subscription-editor-model';
 
 function SubscriptionSheetHeader({
@@ -47,7 +49,7 @@ function SubscriptionSheetHeader({
     <ResourceEditorHeader
       variant="sheet"
       title={title}
-      badges={<SubscriptionEditorBadges source={form.source} />}
+      badges={<SubscriptionEditorBadges kind={form.sourceKind} mergeSources={form.mergeSources} />}
       status={<SubscriptionEditorStatus enabled={enabled} />}
       summary={`${title} · ${processCount(form.process)} 个流程`}
     />
@@ -66,12 +68,9 @@ export function SubscriptionEditorSheet(props: SubscriptionEditorSheetProps) {
   const { open, onOpenChange, subscription, onSaved } = props;
   const editor = useSubscriptionEditor(open, onOpenChange, subscription, onSaved);
   const [activeSection, setActiveSection] = React.useState('basic');
+  useSubscriptionErrorFocus(editor, activeSection, setActiveSection);
   const { form } = editor.state;
-  const saveState: ResourceEditorSaveState = subscriptionSaveState(
-    editor.saving,
-    editor.state.dirty,
-    subscription === null,
-  );
+  const saveState = subscriptionSaveState(editor.saving, editor.state.dirty, subscription === null);
   return (
     <>
       <Dialog open={open} onOpenChange={(next) => (next ? undefined : editor.requestClose())}>
@@ -104,7 +103,7 @@ export function SubscriptionEditorSheet(props: SubscriptionEditorSheetProps) {
                 <ResourceSaveBar
                   testId="sheet-save-bar"
                   className="mt-auto -mx-6 -mb-6"
-                  stats={`${form.source === 'remote' ? '远程' : '本地'} · ${processCount(form.process)} 个流程`}
+                  stats={`${sourceKindLabel(form.sourceKind)} · ${processCount(form.process)} 个流程`}
                   state={saveState}
                   save={{
                     onClick: editor.save,

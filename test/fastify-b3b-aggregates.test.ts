@@ -48,7 +48,14 @@ type Context = Omit<B3bContext, 'request' | 'app'> & {
   request: Request;
   app: B3bContext['app'] & { inject: (options: InjectOptions) => Promise<HttpResult> };
 };
-type AggregateRow = { name: string; config: string; revision: number; enabled: number };
+type AggregateRow = {
+  name: string;
+  config: string;
+  revision: number;
+  enabled: number;
+  rule_ids?: string;
+  rule_policies?: string;
+};
 type SubstoreStubOptions = {
   subscriptions?: Array<{ name: string; source?: string; url?: string }>;
 };
@@ -777,4 +784,354 @@ test('审计脱敏：aggregate 动作 detail 不含 token', async (t) => {
       assert.ok(!row.target_name.includes('secret-token-xyz'));
     }
   }
+});
+
+async function publicGet(context: Context, url: string) {
+  return context.app.inject({ method: 'GET', url });
+}
+
+function revisionEtag(res: { payload: string }) {
+  return `"rev-${json(res).data.aggregate.revision}"`;
+}
+
+function seedRuleResource(
+  db: Db,
+  name: string,
+  content: string,
+  overrides: Record<string, unknown> = {},
+) {
+  return seedResource(db, {
+    name,
+    kind: 'rules',
+    rule_type: 'proxy',
+    behavior: 'classical',
+    format: 'text',
+    content,
+    ...overrides,
+  });
+}
+
+async function createRulesAggregate(
+  context: Context,
+  slug: string,
+  name: string,
+  config: Record<string, unknown>,
+  ruleIds: number[],
+) {
+  const res = await context.request('POST', '/api/v1/aggregates', {
+    body: { name, slug, kind: 'rules', config, ruleIds },
+  });
+  assert.equal(res.statusCode, 201, res.payload);
+  return res;
+}
+
+async function putRulesAggregate(
+  context: Context,
+  id: number,
+  name: string,
+  config: Record<string, unknown>,
+  ifMatch: string,
+  ruleIds?: number[],
+) {
+  const body: Record<string, unknown> = { name, config };
+  if (ruleIds !== undefined) body.ruleIds = ruleIds;
+  return context.request('PUT', `/api/v1/aggregates/${id}`, { body, ifMatch });
+}
+
+async function seedValidationAggregate(db: Db) {
+  const ruleA = seedRuleResource(db, '规则A', 'DOMAIN-SUFFIX,a.example,PROXY\n');
+  const ruleB = seedRuleResource(db, '规则B', 'DOMAIN-SUFFIX,b.example,PROXY\n');
+  const cross = seedRuleResource(
+    db,
+    '净化规则',
+    JSON.stringify([{ pattern: 'a+', replacement: 'b' }]),
+    {
+      rule_type: 'replace',
+    },
+  );
+  const nonRule = seedResource(db, { name: '非规则', kind: 'raw', content: 'raw\n' });
+  const id = seedAggregate(db, {
+    slug: 'p03-rules-validation',
+    name: 'P0-3 校验聚合',
+    kind: 'rules',
+    config: JSON.stringify({ ruleType: 'proxy', behavior: 'classical', format: 'text' }),
+    rule_ids: JSON.stringify([ruleA, ruleB]),
+    rule_policies: JSON.stringify({ [ruleA]: 'keep-policy' }),
+    revision: 5,
+  });
+  return { id, ruleA, ruleB, cross, nonRule };
+}
+
+function assertValidationUnchanged(
+  db: Db,
+  id: number,
+  ruleA: number,
+  ruleB: number,
+  auditsBefore: number,
+) {
+  const row = requireAggregateRow(db, id);
+  assert.equal(Number(row.revision), 5);
+  assert.deepEqual(JSON.parse(row.rule_ids || '[]'), [ruleA, ruleB]);
+  assert.equal(auditRows(db, 'aggregate.update').length, auditsBefore);
+}
+
+test('P0-3 代理规则聚合 PUT 更新成员与顺序：详情与审计', async (t) => {
+  const { context } = await appWithSubstore(t);
+  const { request, db } = context;
+  const ruleA = seedRuleResource(db, '规则A', 'DOMAIN-SUFFIX,a.example,PROXY\n');
+  const ruleB = seedRuleResource(db, '规则B', 'DOMAIN-SUFFIX,b.example,PROXY\n');
+  const ruleC = seedRuleResource(db, '规则C', 'DOMAIN-SUFFIX,c.example,PROXY\n');
+  const config = { ruleType: 'proxy', behavior: 'classical', format: 'text' };
+  const created = await createRulesAggregate(context, 'p03-proxy-agg', 'P0-3 代理聚合', config, [
+    ruleA,
+    ruleB,
+  ]);
+  const id = json(created).data.aggregate.id;
+
+  const updated = await putRulesAggregate(
+    context,
+    id,
+    'P0-3 代理聚合',
+    config,
+    revisionEtag(created),
+    [ruleC, ruleB],
+  );
+  assert.equal(updated.statusCode, 200, updated.payload);
+  assert.deepEqual(json(updated).data.aggregate.ruleIds, [ruleC, ruleB]);
+  assert.equal(json(updated).data.aggregate.ruleCount, 2);
+  const detail = json(await request('GET', `/api/v1/aggregates/${id}`));
+  assert.deepEqual(detail.data.ruleIds, [ruleC, ruleB]);
+
+  const updateAudit = auditRows(db, 'aggregate.update').at(-1);
+  assert.ok(updateAudit);
+  assert.equal(JSON.parse(updateAudit.detail).ruleCount, 2);
+  assert.ok(!updateAudit.detail.includes('"ruleCount":1'));
+});
+
+async function assertProxyPublicOutputs(context: Context, slug: string) {
+  const list = await publicGet(context, `/rules/proxy/${slug}`);
+  assert.equal(list.statusCode, 200, list.payload);
+  assert.equal(list.headers['x-subdeck-rule-type'], 'proxy');
+  assert.equal(list.headers['x-subdeck-rules'], '2');
+  assert.ok(list.payload.includes('DOMAIN-SUFFIX,c.example,PROXY'));
+  assert.ok(list.payload.includes('DOMAIN-SUFFIX,b.example,PROXY'));
+  assert.ok(!list.payload.includes('a.example'));
+  assert.ok(
+    list.payload.indexOf('DOMAIN-SUFFIX,c.example,PROXY') <
+      list.payload.indexOf('DOMAIN-SUFFIX,b.example,PROXY'),
+  );
+  const singBox = await publicGet(context, `/rules/proxy/${slug}.sing-box.json`);
+  assert.equal(singBox.statusCode, 200, singBox.payload);
+  assert.deepEqual(JSON.parse(singBox.payload).rules, [
+    { domain_suffix: ['c.example'] },
+    { domain_suffix: ['b.example'] },
+  ]);
+  const adguard = await publicGet(context, `/rules/proxy/${slug}.adguard.txt?strategy=PROXY`);
+  assert.equal(adguard.statusCode, 200, adguard.payload);
+  assert.ok(adguard.payload.includes('||c.example^'));
+  assert.ok(adguard.payload.includes('||b.example^'));
+  assert.ok(!adguard.payload.includes('a.example'));
+  assert.ok(adguard.payload.indexOf('||c.example^') < adguard.payload.indexOf('||b.example^'));
+}
+
+test('P0-3 代理规则聚合公开输出与顺序：文本/sing-box/adguard', async (t) => {
+  const { context } = await appWithSubstore(t);
+  const { db } = context;
+  const ruleA = seedRuleResource(db, '规则A', 'DOMAIN-SUFFIX,a.example,PROXY\n');
+  const ruleB = seedRuleResource(db, '规则B', 'DOMAIN-SUFFIX,b.example,PROXY\n');
+  const ruleC = seedRuleResource(db, '规则C', 'DOMAIN-SUFFIX,c.example,PROXY\n');
+  const config = { ruleType: 'proxy', behavior: 'classical', format: 'text' };
+  const created = await createRulesAggregate(context, 'p03-proxy-agg', 'P0-3 代理聚合', config, [
+    ruleA,
+    ruleB,
+  ]);
+  const id = json(created).data.aggregate.id;
+  const updated = await putRulesAggregate(
+    context,
+    id,
+    'P0-3 代理聚合',
+    config,
+    revisionEtag(created),
+    [ruleC, ruleB],
+  );
+  assert.equal(updated.statusCode, 200, updated.payload);
+  await assertProxyPublicOutputs(context, 'p03-proxy-agg');
+  const reordered = await putRulesAggregate(context, id, 'P0-3 代理聚合', config, etagOf(updated), [
+    ruleB,
+    ruleC,
+  ]);
+  assert.equal(reordered.statusCode, 200, reordered.payload);
+  assert.deepEqual(json(reordered).data.aggregate.ruleIds, [ruleB, ruleC]);
+  const reorderedList = await publicGet(context, '/rules/proxy/p03-proxy-agg');
+  assert.equal(reorderedList.statusCode, 200, reorderedList.payload);
+  assert.ok(
+    reorderedList.payload.indexOf('DOMAIN-SUFFIX,b.example,PROXY') <
+      reorderedList.payload.indexOf('DOMAIN-SUFFIX,c.example,PROXY'),
+  );
+});
+
+test('P0-3 规则聚合 PUT 空/非法/跨子类型 422 与 412 不写库不写审计', async (t) => {
+  const { context } = await appWithSubstore(t);
+  const { request, db } = context;
+  const { id, ruleA, ruleB, cross, nonRule } = await seedValidationAggregate(db);
+  const auditsBefore = auditRows(db, 'aggregate.update').length;
+  const config = { ruleType: 'proxy', behavior: 'classical', format: 'text' };
+  for (const ruleIds of [
+    [],
+    [999999],
+    [cross],
+    [nonRule],
+    [999999, cross, nonRule],
+    [1.5, -2, 0],
+  ]) {
+    const res = await putRulesAggregate(context, id, 'P0-3 校验聚合', config, '"rev-5"', ruleIds);
+    assert.equal(res.statusCode, 422, `${JSON.stringify(ruleIds)} → ${res.payload}`);
+    assert.equal(json(res).error.code, 'validation_failed');
+    assertValidationUnchanged(db, id, ruleA, ruleB, auditsBefore);
+  }
+  const badFormat = await request('PUT', `/api/v1/aggregates/${id}`, {
+    body: { name: 'P0-3 校验聚合', config, ruleIds: 'not-an-array' },
+    ifMatch: '"rev-5"',
+  });
+  assert.equal(badFormat.statusCode, 422, badFormat.payload);
+  assertValidationUnchanged(db, id, ruleA, ruleB, auditsBefore);
+
+  const stale = await putRulesAggregate(context, id, 'P0-3 校验聚合', config, '"rev-999"', [
+    ruleB,
+    ruleA,
+  ]);
+  assert.equal(stale.statusCode, 412, stale.payload);
+  assertValidationUnchanged(db, id, ruleA, ruleB, auditsBefore);
+});
+
+test('P0-3 规则聚合 PUT 混合有效 warning、保留 rulePolicies、未提交保留成员', async (t) => {
+  const { context } = await appWithSubstore(t);
+  const { db } = context;
+  const { id, ruleA, ruleB, cross, nonRule } = await seedValidationAggregate(db);
+  const config = { ruleType: 'proxy', behavior: 'classical', format: 'text' };
+  const mixed = await putRulesAggregate(context, id, 'P0-3 校验聚合', config, '"rev-5"', [
+    ruleB,
+    999999,
+    cross,
+    nonRule,
+    ruleB,
+  ]);
+  assert.equal(mixed.statusCode, 200, mixed.payload);
+  assert.deepEqual(json(mixed).data.aggregate.ruleIds, [ruleB]);
+  assert.ok(
+    json(mixed).data.warnings.some((item: string) => item.includes('不存在')),
+    '非法成员按既有 warning 忽略',
+  );
+  assert.ok(json(mixed).data.warnings.some((item: string) => item.includes('不是')));
+  assert.deepEqual(JSON.parse(requireAggregateRow(db, id).rule_policies || '{}'), {
+    [ruleA]: 'keep-policy',
+  });
+  const mixedAudit = auditRows(db, 'aggregate.update').at(-1);
+  assert.ok(mixedAudit);
+  assert.equal(JSON.parse(mixedAudit.detail).ruleCount, 1);
+
+  const omitted = await putRulesAggregate(
+    context,
+    id,
+    'P0-3 校验聚合（改名）',
+    config,
+    etagOf(mixed),
+  );
+  assert.equal(omitted.statusCode, 200, omitted.payload);
+  assert.deepEqual(json(omitted).data.aggregate.ruleIds, [ruleB]);
+  const omittedAudit = auditRows(db, 'aggregate.update').at(-1);
+  assert.ok(omittedAudit);
+  assert.equal(JSON.parse(omittedAudit.detail).ruleCount, 1, '未提交 ruleIds 的 PUT 保留旧成员');
+  const publicList = await publicGet(context, '/rules/proxy/p03-rules-validation');
+  assert.equal(publicList.statusCode, 200, publicList.payload);
+  assert.ok(publicList.payload.includes('DOMAIN-SUFFIX,b.example,PROXY'));
+  assert.ok(!publicList.payload.includes('a.example'));
+});
+
+test('P0-3 净化规则聚合 PUT 成员与公开输出', async (t) => {
+  const { context } = await appWithSubstore(t);
+  const { db } = context;
+  const ruleA = seedRuleResource(
+    db,
+    '净化A',
+    JSON.stringify([{ name: 'replace-a', pattern: 'a+', replacement: 'b' }]),
+    { rule_type: 'replace' },
+  );
+  const ruleB = seedRuleResource(
+    db,
+    '净化B',
+    JSON.stringify([{ name: 'replace-b', pattern: 'c+', replacement: 'd' }]),
+    { rule_type: 'replace' },
+  );
+  const config = { ruleType: 'replace' };
+  const created = await createRulesAggregate(context, 'p03-replace-agg', 'P0-3 净化聚合', config, [
+    ruleA,
+  ]);
+  const id = json(created).data.aggregate.id;
+  const updated = await putRulesAggregate(
+    context,
+    id,
+    'P0-3 净化聚合',
+    config,
+    revisionEtag(created),
+    [ruleB, ruleA],
+  );
+  assert.equal(updated.statusCode, 200, updated.payload);
+  assert.deepEqual(json(updated).data.aggregate.ruleIds, [ruleB, ruleA]);
+  const publicOne = await publicGet(context, '/rules/replacerule/p03-replace-agg');
+  assert.equal(publicOne.statusCode, 200, publicOne.payload);
+  assert.equal(publicOne.headers['x-subdeck-rule-type'], 'replace');
+  assert.deepEqual(
+    JSON.parse(publicOne.payload).map((item: { name?: string }) => item.name),
+    ['replace-b', 'replace-a'],
+  );
+  const removed = await putRulesAggregate(context, id, 'P0-3 净化聚合', config, etagOf(updated), [
+    ruleB,
+  ]);
+  assert.equal(removed.statusCode, 200, removed.payload);
+  const publicTwo = await publicGet(context, '/rules/replacerule/p03-replace-agg');
+  assert.equal(publicTwo.statusCode, 200, publicTwo.payload);
+  assert.deepEqual(
+    JSON.parse(publicTwo.payload).map((item: { name?: string }) => item.name),
+    ['replace-b'],
+  );
+});
+
+test('P0-3 目录规则聚合 PUT 成员与公开输出', async (t) => {
+  const { context } = await appWithSubstore(t);
+  const { db } = context;
+  const ruleA = seedRuleResource(
+    db,
+    '目录A',
+    JSON.stringify([{ name: 'toc-a', rule: '<div class="a">' }]),
+    { rule_type: 'toc' },
+  );
+  const ruleB = seedRuleResource(
+    db,
+    '目录B',
+    JSON.stringify([{ name: 'toc-b', rule: '<div class="b">' }]),
+    { rule_type: 'toc' },
+  );
+  const config = { ruleType: 'toc' };
+  const created = await createRulesAggregate(context, 'p03-toc-agg', 'P0-3 目录聚合', config, [
+    ruleA,
+  ]);
+  const id = json(created).data.aggregate.id;
+  const updated = await putRulesAggregate(
+    context,
+    id,
+    'P0-3 目录聚合',
+    config,
+    revisionEtag(created),
+    [ruleB, ruleA],
+  );
+  assert.equal(updated.statusCode, 200, updated.payload);
+  assert.deepEqual(json(updated).data.aggregate.ruleIds, [ruleB, ruleA]);
+  const publicOne = await publicGet(context, '/rules/tocrule/p03-toc-agg');
+  assert.equal(publicOne.statusCode, 200, publicOne.payload);
+  assert.equal(publicOne.headers['x-subdeck-rule-type'], 'toc');
+  assert.deepEqual(
+    JSON.parse(publicOne.payload).map((item: { name?: string }) => item.name),
+    ['toc-b', 'toc-a'],
+  );
 });

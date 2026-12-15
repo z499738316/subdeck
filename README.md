@@ -49,7 +49,7 @@ docker build --build-arg VERSION="$(node -p "require('./package.json').version")
 rm -rf "$KEY_DIR"
 ```
 
-- **官方签名构建（仅维护者）**：使用仓库外 600 权限的生产 Ed25519 key，不传 `AGENT_TEST_BUILD`，key 必须与 `agent/upgrade_trust.go` 内置公钥一致；私钥不进仓库/构建上下文/镜像/日志。公开镜像为 Docker Hub `z499738316/subdeck`（`4.20.0` / `latest`）。详见 `Dockerfile` 头部注释与 [`docs/en/deployment.md`](docs/en/deployment.md)。
+- **官方签名构建（仅维护者）**：使用仓库外 600 权限的生产 Ed25519 key，不传 `AGENT_TEST_BUILD`，key 必须与 `agent/upgrade_trust.go` 内置公钥一致；私钥不进仓库/构建上下文/镜像/日志。公开镜像为 Docker Hub `z499738316/subdeck`（`4.22.0` / `latest`）。详见 `Dockerfile` 头部注释与 [`docs/en/deployment.md`](docs/en/deployment.md)。
 
 `docker-compose.yml` 默认使用本地镜像 `sub-deck:latest`（`SUB_DECK_IMAGE` 可覆盖），不包含 `build:`/生产 key；把上面的 `-t sub-deck:dev-test` 改为 `-t sub-deck:latest` 后再 `docker compose up -d`，或设置 `SUB_DECK_IMAGE=sub-deck:dev-test` 使用测试 tag。
 

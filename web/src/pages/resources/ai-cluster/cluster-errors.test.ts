@@ -64,6 +64,13 @@ describe('clusterFieldLabel', () => {
     expect(clusterFieldLabel('budget.dailyTokens', rows)).toBe('资源预算 · 每日 Token 上限');
     expect(clusterFieldLabel('unknown', rows)).toBe('unknown');
   });
+
+  it('TTS 上游配置字段标签', () => {
+    expect(clusterFieldLabel('tts.provider', rows)).toBe('TTS 上游配置 · 上游供应商');
+    expect(clusterFieldLabel('tts.protocol', rows)).toBe('TTS 上游配置 · 协议');
+    expect(clusterFieldLabel('tts.apiVersion', rows)).toBe('TTS 上游配置 · API 版本');
+    expect(clusterFieldLabel('tts', rows)).toBe('TTS 上游配置');
+  });
 });
 
 describe('clusterTargetForPath', () => {
@@ -134,6 +141,18 @@ describe('clusterTargetForPath · 非模型字段', () => {
     });
     expect(clusterTargetForPath('budget.dailyTokens')).toEqual({ tab: 'models' });
     expect(clusterTargetForPath('pricing.input')).toEqual({ tab: 'models' });
+  });
+
+  it('TTS 字段定位到基础信息 Tab 与 #tts-field-<name>', () => {
+    expect(clusterTargetForPath('tts.provider')).toEqual({
+      tab: 'basic',
+      ttsField: 'provider',
+    });
+    expect(clusterTargetForPath('tts.protocol')).toEqual({
+      tab: 'basic',
+      ttsField: 'protocol',
+    });
+    expect(clusterTargetForPath('tts')).toEqual({ tab: 'basic', ttsField: 'provider' });
   });
 });
 

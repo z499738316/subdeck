@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { MonitorItem, MonitorMutationInput } from '../monitor-types';
 import {
@@ -136,9 +136,11 @@ describe('服务监控表单 · 提交与目标变更', () => {
   it('编辑改目标先弹确认，确认后带 confirmTargetChange 提交', async () => {
     const user = userEvent.setup();
     const monitor = makeMonitor();
-    const { props } = renderForm({
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    renderForm({
       monitor,
       initialTarget: 'https://nas.example.com:5001/health',
+      onSave,
     });
     const target = screen.getByTestId('field-monitor-target');
     await waitFor(() => expect(target).toHaveValue('https://nas.example.com:5001/health'));
@@ -146,18 +148,17 @@ describe('服务监控表单 · 提交与目标变更', () => {
     await user.type(target, 'https://nas.example.com:5002/health');
     await user.click(screen.getByTestId('action-save-monitor'));
     expect(screen.getByTestId('dialog-target-confirm')).toBeInTheDocument();
-    expect(props.onSave).not.toHaveBeenCalled();
+    expect(onSave).not.toHaveBeenCalled();
     await user.click(screen.getByTestId('action-confirm-target-change'));
-    await waitFor(() =>
-      expect(props.onSave).toHaveBeenCalledWith(
-        expect.objectContaining({
-          target: 'https://nas.example.com:5002/health',
-          confirmTargetChange: true,
-        }),
-      ),
-    );
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    const submitted = onSave.mock.calls[0][0] as MonitorMutationInput;
+    expect(submitted.target).toBe('https://nas.example.com:5002/health');
+    expect(submitted.confirmTargetChange).toBe(true);
+    expect('type' in submitted).toBe(false);
   });
+});
 
+describe('服务监控表单 · 非目标字段保存', () => {
   it('仅改名称不弹确认，提交不带 confirmTargetChange', async () => {
     const user = userEvent.setup();
     const onSave = vi.fn().mockResolvedValue(undefined);
@@ -175,6 +176,192 @@ describe('服务监控表单 · 提交与目标变更', () => {
     const submitted = onSave.mock.calls[0][0] as MonitorMutationInput;
     expect(submitted.confirmTargetChange).toBeUndefined();
     expect(submitted.name).toBe('NAS 面板 2');
+    expect('target' in submitted).toBe(false);
+    expect('type' in submitted).toBe(false);
+  });
+});
+
+describe('服务监控表单 · 非目标字段保存（多字段）', () => {
+  it('编辑仅改名称/分组/间隔等非目标字段：不弹确认，payload 不含 target/type', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    renderForm({
+      monitor: makeMonitor(),
+      initialTarget: 'https://nas.example.com:5001/health',
+      onSave,
+    });
+    const target = screen.getByTestId('field-monitor-target');
+    await waitFor(() => expect(target).toHaveValue('https://nas.example.com:5001/health'));
+    await user.clear(screen.getByTestId('field-monitor-name'));
+    await user.type(screen.getByTestId('field-monitor-name'), 'NAS 面板 2');
+    await user.clear(screen.getByTestId('field-monitor-group'));
+    await user.type(screen.getByTestId('field-monitor-group'), '新分组');
+    await user.selectOptions(screen.getByTestId('field-monitor-interval'), '120');
+    await user.click(screen.getByTestId('action-save-monitor'));
+    expect(screen.queryByTestId('dialog-target-confirm')).toBeNull();
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    const submitted = onSave.mock.calls[0][0] as MonitorMutationInput;
+    expect('target' in submitted).toBe(false);
+    expect('type' in submitted).toBe(false);
+    expect(submitted.confirmTargetChange).toBeUndefined();
+    expect(submitted).toMatchObject({
+      name: 'NAS 面板 2',
+      group: '新分组',
+      intervalSeconds: 120,
+    });
+  });
+});
+
+describe('服务监控表单 · 非目标字段保存（超时/通知）', () => {
+  it('编辑仅改超时/重试/通知/启停：不弹确认，payload 不含 target/type', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    renderForm({
+      monitor: makeMonitor(),
+      initialTarget: 'https://nas.example.com:5001/health',
+      onSave,
+    });
+    const target = screen.getByTestId('field-monitor-target');
+    await waitFor(() => expect(target).toHaveValue('https://nas.example.com:5001/health'));
+    const timeout = screen.getByTestId('field-monitor-timeout');
+    await user.clear(timeout);
+    await user.type(timeout, '20');
+    const retries = screen.getByTestId('field-monitor-retries');
+    await user.clear(retries);
+    await user.type(retries, '4');
+    await user.click(screen.getByLabelText('通知'));
+    await user.click(screen.getByLabelText('启用'));
+    await user.click(screen.getByTestId('action-save-monitor'));
+    expect(screen.queryByTestId('dialog-target-confirm')).toBeNull();
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    const submitted = onSave.mock.calls[0][0] as MonitorMutationInput;
+    expect('target' in submitted).toBe(false);
+    expect('type' in submitted).toBe(false);
+    expect(submitted).toMatchObject({
+      timeoutSeconds: 20,
+      retries: 4,
+      notifyEnabled: false,
+      enabled: false,
+    });
+  });
+});
+
+describe('服务监控表单 · 规范化等价目标', () => {
+  it('规范化等价 HTTP 目标（大小写/默认端口/空白）不弹确认、不提交 target', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    renderForm({
+      monitor: makeMonitor(),
+      initialTarget: 'https://nas.example.com/health',
+      onSave,
+    });
+    const target = screen.getByTestId('field-monitor-target');
+    await waitFor(() => expect(target).toHaveValue('https://nas.example.com/health'));
+    await user.clear(target);
+    await user.type(target, '  HTTPS://NAS.EXAMPLE.COM:443/health  ');
+    await user.click(screen.getByTestId('action-save-monitor'));
+    expect(screen.queryByTestId('dialog-target-confirm')).toBeNull();
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    const submitted = onSave.mock.calls[0][0] as MonitorMutationInput;
+    expect(submitted.confirmTargetChange).toBeUndefined();
+    expect('target' in submitted).toBe(false);
+    expect('type' in submitted).toBe(false);
+  });
+});
+
+describe('服务监控表单 · 规范化等价 TCP/Ping 目标', () => {
+  it('规范化等价 TCP 目标（主机大小写/空白）不弹确认、不提交 target', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    renderForm({
+      monitor: makeMonitor({ type: 'tcp', targetSummary: 'db.example.com:3306' }),
+      initialTarget: 'db.example.com:3306',
+      onSave,
+    });
+    const target = screen.getByTestId('field-monitor-target');
+    await waitFor(() => expect(target).toHaveValue('db.example.com:3306'));
+    await user.clear(target);
+    await user.type(target, '  DB.EXAMPLE.COM:3306  ');
+    await user.click(screen.getByTestId('action-save-monitor'));
+    expect(screen.queryByTestId('dialog-target-confirm')).toBeNull();
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    const submitted = onSave.mock.calls[0][0] as MonitorMutationInput;
+    expect(submitted.confirmTargetChange).toBeUndefined();
+    expect('target' in submitted).toBe(false);
+    expect('type' in submitted).toBe(false);
+  });
+
+  it('规范化等价 Ping 目标（主机大小写/空白）不弹确认、不提交 target', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    renderForm({
+      monitor: makeMonitor({ type: 'ping', targetSummary: 'nas.example.com' }),
+      initialTarget: 'nas.example.com',
+      onSave,
+    });
+    const target = screen.getByTestId('field-monitor-target');
+    await waitFor(() => expect(target).toHaveValue('nas.example.com'));
+    await user.clear(target);
+    await user.type(target, '  NAS.EXAMPLE.COM  ');
+    await user.click(screen.getByTestId('action-save-monitor'));
+    expect(screen.queryByTestId('dialog-target-confirm')).toBeNull();
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    const submitted = onSave.mock.calls[0][0] as MonitorMutationInput;
+    expect(submitted.confirmTargetChange).toBeUndefined();
+    expect('target' in submitted).toBe(false);
+    expect('type' in submitted).toBe(false);
+  });
+});
+
+describe('服务监控表单 · 真实变化确认', () => {
+  it('编辑切换类型弹确认，确认后提交 type/target 与 confirmTargetChange', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    renderForm({
+      monitor: makeMonitor(),
+      initialTarget: 'https://nas.example.com:5001/health',
+      onSave,
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('field-monitor-target')).toHaveValue(
+        'https://nas.example.com:5001/health',
+      ),
+    );
+    await user.click(screen.getByRole('radio', { name: /TCP/ }));
+    await user.type(screen.getByTestId('field-monitor-target'), '192.0.2.7:8123');
+    await user.click(screen.getByTestId('action-save-monitor'));
+    expect(screen.getByTestId('dialog-target-confirm')).toBeInTheDocument();
+    expect(onSave).not.toHaveBeenCalled();
+    await user.click(screen.getByTestId('action-confirm-target-change'));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0][0]).toMatchObject({
+      type: 'tcp',
+      target: '192.0.2.7:8123',
+      confirmTargetChange: true,
+    });
+  });
+
+  it('目标变更确认取消：不保存、保留输入', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    renderForm({
+      monitor: makeMonitor(),
+      initialTarget: 'https://nas.example.com:5001/health',
+      onSave,
+    });
+    const target = screen.getByTestId('field-monitor-target');
+    await waitFor(() => expect(target).toHaveValue('https://nas.example.com:5001/health'));
+    await user.clear(target);
+    await user.type(target, 'https://nas.example.com:5002/health');
+    await user.click(screen.getByTestId('action-save-monitor'));
+    const confirm = screen.getByTestId('dialog-target-confirm');
+    expect(confirm).toBeInTheDocument();
+    await user.click(within(confirm).getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(screen.queryByTestId('dialog-target-confirm')).toBeNull());
+    expect(onSave).not.toHaveBeenCalled();
+    expect(screen.getByTestId('field-monitor-target')).toHaveValue(
+      'https://nas.example.com:5002/health',
+    );
   });
 });
 

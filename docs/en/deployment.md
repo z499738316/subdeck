@@ -28,7 +28,7 @@ docker run -d --name subdeck \
   z499738316/subdeck:latest
 ```
 
-- Published image: Docker Hub `z499738316/subdeck` (`4.20.0` / `latest`).
+- Published image: Docker Hub `z499738316/subdeck` (`4.22.0` / `latest`).
 - The admin UI is served from the site root; open `http://<server>:8787/`.
 - There is no default password. On first start the database is initialized and a setup page asks you to create the administrator account and password.
 - `data/secret.key` is created on first initialization. It encrypts saved AI keys, notification channels, MCP configuration, host tokens, service-monitor targets and status-page tokens. `data/` and `substore-data/` must be backed up together; losing `secret.key` makes existing ciphertext unrecoverable.
@@ -237,7 +237,7 @@ Verification and exit codes:
 - Migration success returns `0`; a repeated run from the same source returns `already_migrated`.
 - Check `PRAGMA integrity_check` is `ok`, `PRAGMA foreign_key_check` is empty, and the source database SHA-256 is unchanged after migration.
 - The report records copied table counts and field hashes but never prints secret values.
-- Sessions are process-memory only and are not migrated; users must log in again after the switch.
+- 2.10.2 sessions were process-memory only and are not migrated; users must log in again after the switch. Sessions created by 3.0+ are stored in SQLite (`auth_sessions`).
 
 ## 7. Rollback
 

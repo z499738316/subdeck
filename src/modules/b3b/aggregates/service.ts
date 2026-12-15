@@ -333,7 +333,7 @@ async function update(ctx: Ctx, id: unknown, input: Inp = {}, expectedRevision: 
       ...safeValue,
       hidden: existing.hidden,
       collection: existing.collection,
-      ruleIds: existing.ruleIds,
+      ruleIds: existing.kind === 'rules' ? safeValue.ruleIds : existing.ruleIds,
       rulePolicies: existing.rulePolicies,
     },
     new Date(ctx.clock()).toISOString(),

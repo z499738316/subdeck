@@ -32,6 +32,7 @@ const subscriptionItem = {
   name: 'sub-home',
   displayName: '家庭订阅',
   source: 'remote',
+  mergeSources: '',
   host: 'sub.example.com',
   enabled: true,
   status: 'ok',
@@ -211,6 +212,81 @@ describe('/subscriptions 订阅卡', () => {
     expect(card.textContent).toContain('本地节点');
     expect(card.textContent).toContain('本地订阅');
     expect(card.textContent).not.toContain('local-secret');
+  });
+});
+
+describe('/subscriptions 三态来源（本地/合并）', () => {
+  beforeEach(resetDefaults);
+
+  it('本地保留 host/URL 时仍显示本地徽标与「本地订阅」', async () => {
+    apiMocks.subscriptionChecks.mockResolvedValue(
+      checksPayloadOf(
+        [
+          {
+            ...subscriptionItem,
+            name: 'local-secret',
+            displayName: '本地节点',
+            source: 'local',
+            host: 'local.example.com',
+          },
+        ],
+        { total: 1, ok: 1 },
+      ),
+    );
+    renderSubscriptions('/subscriptions');
+    const card = await screen.findByTestId('subscription-card-local-secret');
+    expect(within(card).getByText('本地')).toBeInTheDocument();
+    expect(card.textContent).toContain('本地订阅');
+    expect(card.textContent).not.toContain('远程');
+  });
+
+  it('合并订阅显示合并徽标、优先级描述与 host 路径', async () => {
+    apiMocks.subscriptionChecks.mockResolvedValue(
+      checksPayloadOf(
+        [
+          {
+            ...subscriptionItem,
+            name: 'merged',
+            displayName: '合并订阅',
+            source: 'remote',
+            mergeSources: 'remoteFirst',
+            host: 'merge.example.com',
+          },
+        ],
+        { total: 1, ok: 1 },
+      ),
+    );
+    renderSubscriptions('/subscriptions');
+    const card = await screen.findByTestId('subscription-card-merged');
+    expect(within(card).getByText('合并')).toBeInTheDocument();
+    expect(card.textContent).toContain('合并来源（远程优先）');
+    expect(card.textContent).toContain('merge.example.com');
+  });
+});
+
+describe('/subscriptions 合并无 host 路径', () => {
+  beforeEach(resetDefaults);
+
+  it('合并无 host 时路径显示「合并来源」并保留优先级', async () => {
+    apiMocks.subscriptionChecks.mockResolvedValue(
+      checksPayloadOf(
+        [
+          {
+            ...subscriptionItem,
+            name: 'merged',
+            displayName: '合并订阅',
+            source: 'remote',
+            mergeSources: 'localFirst',
+            host: '',
+          },
+        ],
+        { total: 1, ok: 1 },
+      ),
+    );
+    renderSubscriptions('/subscriptions');
+    const card = await screen.findByTestId('subscription-card-merged');
+    expect(card.textContent).toContain('合并来源（本地优先）');
+    expect(card.textContent).toContain('合并来源');
   });
 });
 

@@ -181,6 +181,45 @@ test('English docs state the frozen runtime facts', () => {
   assert.match(readme, /Simplified Chinese/);
 });
 
+test('English security and deployment docs match current auth and image facts', () => {
+  const pkg = JSON.parse(read('package.json')) as { version: string };
+  const [major, minor] = pkg.version.split('.');
+  const security = read('docs/en/security.md');
+  const deployment = read('docs/en/deployment.md');
+
+  assert.match(security, /TOTP/);
+  assert.match(security, /2FA/);
+  assert.match(security, /persisted in SQLite \(`auth_sessions`\)/);
+  assert.match(security, /Restarting the process does not invalidate sessions/);
+  assert.match(security, /auth_sessions/);
+  assert.match(security, /SQLite/);
+  assert.match(security, /fail closed/i);
+  assert.match(security, /recovery codes/i);
+  assert.match(security, /two_factor_unavailable/);
+  assert.doesNotMatch(security, /No MFA/i, 'security.md 不得再声明 No MFA');
+  assert.doesNotMatch(
+    security,
+    /Session state is in process memory/i,
+    'security.md 不得再声明会话在进程内存',
+  );
+  assert.match(
+    security,
+    new RegExp(`current ${major}\\.${minor}\\.x line`),
+    'security.md 支持版本应跟随 package.json 的 major.minor',
+  );
+  assert.doesNotMatch(security, /4\.20\.x/, 'security.md 仍残留 4.20.x');
+
+  const versionPattern = pkg.version.replaceAll('.', '\\.');
+  assert.match(
+    deployment,
+    new RegExp(`Docker Hub \`z499738316/subdeck\` \\(\`${versionPattern}\` / \`latest\`\\)`),
+    'deployment.md 镜像版本应与 package.json 一致',
+  );
+  assert.doesNotMatch(deployment, /4\.20\.0/, 'deployment.md 仍残留 4.20.0');
+  assert.match(read('README.md'), new RegExp(`（\`${versionPattern}\` / \`latest\`）`));
+  assert.doesNotMatch(read('README.md'), /（`4\.20\.0`/);
+});
+
 test('screenshots exist and are valid PNG files', () => {
   const names = ['resources', 'aggregates', 'editor', 'settings', 'ai', 'mobile'];
   for (const name of names) {

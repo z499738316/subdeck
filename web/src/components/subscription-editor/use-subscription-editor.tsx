@@ -8,6 +8,7 @@ import {
   newSubscriptionForm,
   subscriptionForm,
   type SubscriptionDetail,
+  type SubscriptionFieldErrors,
   type SubscriptionFormState,
   type SubscriptionSummary,
 } from '@/pages/aggregates/subscription-model';
@@ -55,6 +56,7 @@ function useSubscriptionFormState(
 ) {
   const [form, setForm] = React.useState<SubscriptionFormState>(() => newSubscriptionForm());
   const [errors, setErrors] = React.useState<string[]>([]);
+  const [fieldErrors, setFieldErrors] = React.useState<SubscriptionFieldErrors>({});
   const [dirty, setDirty] = React.useState(false);
   const [preview, setPreview] = React.useState('');
   const [previewing, setPreviewing] = React.useState(false);
@@ -63,6 +65,7 @@ function useSubscriptionFormState(
     if (subscription && !detail) return;
     setForm(subscription ? subscriptionForm(detail) : newSubscriptionForm());
     setErrors([]);
+    setFieldErrors({});
     setDirty(false);
     setPreview('');
   }, [open, subscription, detail]);
@@ -75,6 +78,8 @@ function useSubscriptionFormState(
     patch,
     errors,
     setErrors,
+    fieldErrors,
+    setFieldErrors,
     dirty,
     setDirty,
     preview,
@@ -111,6 +116,7 @@ export function useSubscriptionEditor(
     void previewSubscription({
       form: state.form,
       setErrors: state.setErrors,
+      setFieldErrors: state.setFieldErrors,
       setPreviewing: state.setPreviewing,
       setPreview: state.setPreview,
     });
@@ -123,6 +129,7 @@ export function useSubscriptionEditor(
       hasStored,
       setSaving,
       setErrors: state.setErrors,
+      setFieldErrors: state.setFieldErrors,
       setDirty: state.setDirty,
       onSaved,
       onOpenChange,

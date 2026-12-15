@@ -6,6 +6,7 @@
 import type { FieldErrors } from 'react-hook-form';
 import type { FormErrorItem } from '@/components/common/form-error-summary';
 import type { AiModelRowView } from '@/lib/ai-models';
+import { TTS_FIELD_LABELS } from '../ai-model/tts-config';
 import type { AiModelFormValues } from '../ai-model/schema';
 import type { ClusterTab, DrawerField, DrawerSection, DrawerTarget, EndpointField } from './types';
 
@@ -19,6 +20,7 @@ const TOP_LABELS: Record<string, string> = {
   auth: '鉴权方式',
   apiKey: '默认密钥',
   clearKey: '清除默认密钥',
+  tts: 'TTS 上游配置',
 };
 
 const ROW_LABELS: Record<string, string> = {
@@ -70,6 +72,8 @@ export interface ClusterErrorTarget {
   focus?: string;
   connection?: boolean;
   settings?: boolean;
+  /** TTS 上游配置字段：聚焦 #tts-field-<name>。 */
+  ttsField?: string;
   /** 映射错误：清搜索后聚焦扁平行（data-model-index/data-mapping-index）。 */
   modelIndex?: number;
   mappingIndex?: number;
@@ -122,6 +126,11 @@ export function clusterFieldLabel(path: string, rows: AiModelRowView[]): string 
   if (head === 'budget') {
     const field = parts[1];
     return field ? `资源预算 · ${BUDGET_LABELS[field] ?? field}` : '资源预算';
+  }
+  if (head === 'tts') {
+    const field = parts[1];
+    const label = field ? TTS_FIELD_LABELS[field as keyof typeof TTS_FIELD_LABELS] : undefined;
+    return field ? `TTS 上游配置 · ${label ?? field}` : 'TTS 上游配置';
   }
   return TOP_LABELS[head] ?? path;
 }
@@ -195,6 +204,7 @@ export function clusterTargetForPath(path: string): ClusterErrorTarget {
   if (head.startsWith('pricing') || head.startsWith('budget')) return { tab: 'models' };
   if (SETTINGS_FIELDS.has(head)) return { tab: 'models', settings: true, focus: head };
   if (CONNECTION_FIELDS.has(head)) return { tab: 'basic', connection: true, focus: head };
+  if (head === 'tts') return { tab: 'basic', ttsField: parts[1] || 'provider' };
   if (head === 'modelType') return { tab: 'basic' };
   return { tab: 'models', focus: path };
 }

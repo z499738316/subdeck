@@ -20,6 +20,9 @@ import { cardEntryStyle } from '@/components/common/card-entry';
 import {
   asCheckItem,
   checkTone,
+  sourceKindLabel,
+  sourceKindTitle,
+  subscriptionSourceKind,
   summaryTitle,
   type SubscriptionSummary,
 } from './subscription-model';
@@ -35,12 +38,15 @@ export interface SubscriptionRowProps {
   onToggle: (subscription: SubscriptionSummary, enabled: boolean) => void;
 }
 
-/** 头部徽标 ≤3：远程/本地 → 受保护 → 停用。 */
+/** 头部徽标 ≤3：远程/本地/合并 → 受保护 → 停用。 */
 function SubscriptionBadges({ subscription }: { subscription: SubscriptionSummary }) {
+  const kind = subscriptionSourceKind(subscription);
   return (
     <>
       <TypeBadge
-        code={subscription.source === 'local' ? 'local' : 'remote'}
+        code={sourceKindTitle(kind, subscription.mergeSources)}
+        label={sourceKindLabel(kind)}
+        mono={false}
         className="shrink-0 overflow-hidden"
       />
       {subscription.hasAccessToken ? (
@@ -59,7 +65,9 @@ function SubscriptionBadges({ subscription }: { subscription: SubscriptionSummar
 }
 
 function subscriptionDesc(subscription: SubscriptionSummary): string {
+  const kind = subscriptionSourceKind(subscription);
   return [
+    kind === 'merge' ? sourceKindTitle(kind, subscription.mergeSources) : '',
     subscription.host,
     `流程 ${subscription.processCount}`,
     ...subscription.tag,
@@ -83,7 +91,9 @@ function SubscriptionMeta({ check }: { check?: JsonObject }) {
 }
 
 function subscriptionPath(subscription: SubscriptionSummary): string {
-  return subscription.host || (subscription.source === 'local' ? '本地订阅' : '远程订阅');
+  const kind = subscriptionSourceKind(subscription);
+  if (kind === 'local') return '本地订阅';
+  return subscription.host || (kind === 'merge' ? '合并来源' : '远程订阅');
 }
 
 /** 「打开」只在订阅与隐藏链接都启用、且链接公开时渲染；受保护链接的完整 URL 只走复制。 */

@@ -107,6 +107,7 @@ export function EditorSaveDialogs({
   onDismissConflict,
   onReloadConflict,
   onOverwrite,
+  onRetryConflict,
   guard,
 }: {
   resource: ResourceView;
@@ -115,6 +116,7 @@ export function EditorSaveDialogs({
   onDismissConflict: () => void;
   onReloadConflict: () => void;
   onOverwrite: () => void;
+  onRetryConflict: () => void;
   guard: DirtyGuard;
 }) {
   return (
@@ -122,11 +124,18 @@ export function EditorSaveDialogs({
       <SaveConflictDialog
         open={Boolean(conflict)}
         onOpenChange={(open) => (!open ? onDismissConflict() : undefined)}
+        localRevision={conflict?.localRevision ?? resource.revision}
         serverResource={conflict?.serverResource ?? null}
-        localRevision={resource.revision}
+        serverLoading={conflict?.serverLoading ?? false}
+        serverError={conflict?.serverError ?? null}
+        serverDeleted={conflict?.serverDeleted ?? false}
+        reconflictedFrom={conflict?.reconflictedFrom ?? null}
+        reloading={conflict?.reloading ?? false}
+        saveError={conflict?.saveError ?? null}
         saving={saving}
         onReload={onReloadConflict}
         onOverwrite={onOverwrite}
+        onRetryServer={onRetryConflict}
       />
       <DirtyGuardDialog open={guard.open} onStay={guard.stay} onDiscard={guard.discard} />
     </>

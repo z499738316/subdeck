@@ -20,6 +20,11 @@ import { createMonitorServices } from '../modules/b4/monitors/service.js';
 import { createMaintenanceServices } from '../modules/b4/maintenance/service.js';
 import { createStatusEventServices } from '../modules/b4/status-events/service.js';
 import { validateWindowInput } from '../modules/monitor-services/maintenance.js';
+import {
+  CAPABILITY_TTL_MS,
+  ensurePingCapability,
+  getPingCapability,
+} from '../modules/monitor-services/probe-ping.js';
 import { createReportServices } from '../modules/b4/report/service.js';
 import { buildUpgradeCommand } from '../modules/b4/report/upgrade.js';
 import { createStatusPageServices } from '../modules/b4/status-page/service.js';
@@ -43,6 +48,24 @@ type StatusPagesPort = ReturnType<typeof createStatusPageServices>;
 function resolveKeyPath(keyPath: string, dataDir: string): string {
   if (keyPath) return keyPath;
   return dataDir ? path.join(dataDir, 'secret.key') : '';
+}
+
+/**
+ * 默认 Ping 能力：与 b6a 调度器共用 probe-ping 的全局 60s 缓存/单飞检测
+ * （固定候选路径二进制 + 127.0.0.1），未检测/过期时等待检测完成。
+ */
+async function resolveSharedPingCapability(): Promise<{ supported: boolean }> {
+  const current = getPingCapability();
+  if (current.checked && Date.now() - current.checkedAt < CAPABILITY_TTL_MS) return current;
+  try {
+    return await ensurePingCapability();
+  } catch {
+    return getPingCapability();
+  }
+}
+
+function defaultPingCapabilitySource(): NonNullable<PingCapabilityPort> {
+  return { supported: false, resolve: resolveSharedPingCapability };
 }
 
 interface DefaultAgentAssetRootsOptions {
@@ -242,7 +265,7 @@ export function createB4Services({
     installLinks: agentLayer.installLinks,
     vmConfig: vmConfig || readVmConfig(env),
     fetchImpl,
-    pingCapability,
+    pingCapability: pingCapability ?? defaultPingCapabilitySource(),
     dnsLookup,
   });
   const reportLayer = buildReportLayer({

@@ -82,6 +82,9 @@ interface FixtureOptions {
   model?: string;
   endpoints?: AiEndpoint[];
   name?: string;
+  modelType?: string;
+  baseUrl?: string;
+  typeConfig?: unknown;
   auth?: 'auto' | 'none';
   hasKey?: boolean;
   pricingConfigured?: boolean;
@@ -128,11 +131,11 @@ function fixtureAi(options: FixtureOptions = {}): NonNullable<ResourceView['ai']
   const ai: NonNullable<ResourceView['ai']> = {
     protocol: 'anthropic',
     endpoints: options.endpoints ?? [chatEndpoint],
-    baseUrl: 'https://api.example.com/v1',
+    baseUrl: options.baseUrl ?? 'https://api.example.com/v1',
     model: options.model ?? 'gpt-4o',
-    modelType: 'chat',
+    modelType: options.modelType ?? 'chat',
     capabilities: [],
-    typeConfig: {},
+    typeConfig: options.typeConfig ?? {},
     limits: {},
     auth: options.auth ?? 'auto',
     thinkingPolicy: 'auto',
@@ -201,6 +204,35 @@ function legacyFixture(): ResourceView {
     models: null,
     model: 'legacy-chat',
     endpoints: [{ name: 'Chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' }],
+  });
+}
+
+const ttsEndpoint: AiEndpoint = {
+  name: 'Speech',
+  type: 'audio-speech',
+  path: '/v1/audio/speech',
+  method: 'POST',
+};
+
+function ttsModel(overrides: Partial<FixtureModel> = {}): FixtureModel {
+  return {
+    model: 'tts-1',
+    mappings: ['tts-1'],
+    enabled: true,
+    type: 'tts',
+    endpoints: [ttsEndpoint],
+    ...overrides,
+  };
+}
+
+function ttsFixture(options: FixtureOptions = {}): ResourceView {
+  return fixture({
+    models: [ttsModel()],
+    model: 'tts-1',
+    modelType: 'tts',
+    baseUrl: 'https://api.openai.com',
+    typeConfig: { provider: 'openai' },
+    ...options,
   });
 }
 
@@ -301,6 +333,14 @@ async function renderPage(
   return router;
 }
 
+async function rerenderPage(resource: ResourceView): Promise<void> {
+  await act(async () => {
+    root.unmount();
+  });
+  root = createRoot(container);
+  await renderPage(resource);
+}
+
 function element<T extends Element = HTMLElement>(testId: string): T {
   const found = container.querySelector<T>(`[data-testid="${testId}"]`);
   if (!found) throw new Error(`缺少元素：${testId}`);
@@ -357,6 +397,113 @@ async function setInput(input: HTMLInputElement, value: string): Promise<void> {
     input.dispatchEvent(new Event('change', { bubbles: true }));
   });
   await flush();
+}
+
+async function setSelect(select: HTMLSelectElement, value: string): Promise<void> {
+  const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set;
+  await act(async () => {
+    setter?.call(select, value);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await flush();
+}
+
+function ttsField<T extends HTMLElement = HTMLInputElement>(name: string): T {
+  const found = container.querySelector<T>(`#tts-field-${name}`);
+  if (!found) throw new Error(`缺少 TTS 字段：${name}`);
+  return found;
+}
+
+function queryTtsField(name: string): HTMLElement | null {
+  return container.querySelector(`#tts-field-${name}`);
+}
+
+const TTS_PROVIDER_CASES = [
+  {
+    provider: 'openai',
+    fields: ['provider', 'defaultVoice', 'format'],
+    formats: ['', 'mp3', 'opus', 'aac', 'flac', 'wav', 'pcm'],
+  },
+  {
+    provider: 'azure',
+    fields: ['provider', 'defaultVoice', 'format', 'apiVersion'],
+    formats: ['', 'mp3', 'opus', 'aac', 'flac', 'wav', 'pcm'],
+  },
+  {
+    provider: 'volcengine-v1',
+    fields: ['provider', 'defaultVoice', 'format', 'sampleRate', 'cluster'],
+    formats: ['', 'mp3', 'opus', 'aac', 'flac', 'wav', 'pcm'],
+  },
+  {
+    provider: 'volcengine-v3',
+    fields: [
+      'provider',
+      'defaultVoice',
+      'format',
+      'sampleRate',
+      'authMode',
+      'resourceId',
+      'protocol',
+    ],
+    formats: ['', 'mp3', 'pcm', 'opus', 'ogg_opus'],
+  },
+  {
+    provider: 'minimax',
+    fields: ['provider', 'defaultVoice', 'format', 'sampleRate'],
+    formats: ['', 'mp3', 'pcm', 'flac', 'wav'],
+  },
+];
+
+const TTS_OPTIONAL_FIELDS = [
+  'defaultVoice',
+  'format',
+  'sampleRate',
+  'authMode',
+  'resourceId',
+  'protocol',
+  'cluster',
+  'apiVersion',
+];
+
+async function expectTtsProviderCase(
+  item: (typeof TTS_PROVIDER_CASES)[number],
+  first: boolean,
+): Promise<void> {
+  const resource = ttsFixture({ typeConfig: { provider: item.provider } });
+  if (first) await renderPage(resource);
+  else await rerenderPage(resource);
+  await clickTab('tab-basic');
+  expect(ttsField<HTMLSelectElement>('provider').value).toBe(item.provider);
+  if (item.provider === 'openai') {
+    const labels = Array.from(ttsField<HTMLSelectElement>('provider').options).map(
+      (option) => option.textContent,
+    );
+    expect(labels).toEqual([
+      '请选择供应商',
+      'OpenAI',
+      'Azure',
+      '火山引擎 v1',
+      '火山引擎 v3',
+      'MiniMax',
+    ]);
+  }
+  for (const name of TTS_OPTIONAL_FIELDS) {
+    expect(Boolean(queryTtsField(name)), `${item.provider} ${name}`).toBe(
+      item.fields.includes(name),
+    );
+  }
+  const formatSelect = ttsField<HTMLSelectElement>('format');
+  expect(Array.from(formatSelect.options).map((option) => option.value)).toEqual(item.formats);
+  if (item.provider === 'volcengine-v3') {
+    const protocol = ttsField<HTMLSelectElement>('protocol');
+    expect(Array.from(protocol.options).map((option) => option.value)).toEqual([
+      '',
+      'http-chunked',
+    ]);
+    expect(ttsField('defaultVoice').placeholder).toBe('默认 zh_female_xiaohe_uranus_bigtts');
+  } else {
+    expect(ttsField('defaultVoice').placeholder).toBe('留空时需请求带 voice');
+  }
 }
 
 async function openRowDrawer(index = 0): Promise<void> {
@@ -565,7 +712,7 @@ describe('统一编辑器壳·分区挂载', () => {
 });
 
 describe('三分区与旧深链', () => {
-  it('恰好三 Tab、默认模型、基础信息无预算面板', async () => {
+  it('恰好三 Tab、默认模型、非 TTS 基础信息无预算与 TTS 面板', async () => {
     await renderPage();
     expect(element('model-card-grid')).toBeTruthy();
     expect(query('tab-connection')).toBeNull();
@@ -578,6 +725,7 @@ describe('三分区与旧深链', () => {
     expect(element('connection-panel')).toBeTruthy();
     expect(element('key-panel')).toBeTruthy();
     expect(query('budget-panel')).toBeNull();
+    expect(query('tts-config-panel')).toBeNull();
     for (const legacy of [
       '计费与预算',
       '集群默认计费',
@@ -643,7 +791,7 @@ describe('模型卡片与抽屉', () => {
 });
 
 describe('模型抽屉', () => {
-  it('抽屉无对外名/映射输入/能力/typeConfig；端点两列与价格/预算可见', async () => {
+  it('非 TTS 抽屉无对外名/映射输入/能力/typeConfig；端点两列与价格/预算可见', async () => {
     await renderPage();
     await openRowDrawer();
     const name = docEl<HTMLInputElement>('model-drawer-name');
@@ -751,16 +899,18 @@ function expectSavedModelPayload(ai: Record<string, unknown>): void {
     { name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' },
   ]);
   expect(ai.model).toBe('gpt-4o');
-  expectNoLegacyAiKeys(ai, [
+  const legacyKeys = [
     'capabilities',
-    'typeConfig',
     'thinkingPolicy',
     'allowPrivate',
     'pricing',
     'budget',
     'apiKey',
     'clearKey',
-  ]);
+  ];
+  expectNoLegacyAiKeys(ai, legacyKeys);
+  // 非 TTS 资源不写 typeConfig（TTS 资源见下方 TTS 用例）。
+  expectNoLegacyAiKeys(ai, ['typeConfig']);
 }
 
 describe('保存与测试连接', () => {
@@ -890,5 +1040,355 @@ describe('旧单模型资源', () => {
     expect(element('editor-dirty').textContent).toBe('clean');
     await clickTab('tab-mappings');
     expect(element('mapping-original-0')).toHaveProperty('value', 'legacy-chat');
+  });
+});
+
+describe('TTS 上游配置 · 显示条件', () => {
+  it('非 TTS 资源不显示面板且保存 payload 不带 typeConfig', async () => {
+    await renderPage(fixture({ typeConfig: { provider: 'openai', format: 'mp3' } }));
+    await clickTab('tab-basic');
+    expect(query('tts-config-panel')).toBeNull();
+    await click(docEl('cluster-enabled'));
+    await click(element('action-save-cluster'));
+    await waitFor(() => apiMocks.updateResource.mock.calls.length === 1, '非 TTS 保存');
+    expect(savedAiPayload()).not.toHaveProperty('typeConfig');
+  });
+
+  it('含 TTS 模型行的混合资源显示面板', async () => {
+    await renderPage(
+      fixture({
+        models: [defaultModels()[0], ttsModel()],
+        typeConfig: { provider: 'openai' },
+      }),
+    );
+    await clickTab('tab-basic');
+    expect(query('tts-config-panel')).toBeTruthy();
+    expect(element('tts-config-panel').textContent).toContain('TTS 上游配置');
+    expect(element('tts-config-panel').textContent).toContain('资源级配置');
+  });
+});
+
+describe('TTS 上游配置 · 旧合法 provider 回读', () => {
+  it('旧合法 provider 回读并保存白名单；保存后按响应重置', async () => {
+    const typeConfig = {
+      provider: 'volcengine-v3',
+      defaultVoice: 'voice-x',
+      format: 'ogg_opus',
+      sampleRate: 24000,
+      authMode: 'legacy',
+      resourceId: 'seed-tts-2.0',
+      protocol: 'http-chunked',
+    };
+    const saved = ttsFixture({
+      baseUrl: 'https://openspeech.bytedance.com',
+      typeConfig,
+    });
+    apiMocks.updateResource.mockResolvedValue({ data: { resource: saved, warnings: [] } });
+    await renderPage(ttsFixture({ baseUrl: 'https://openspeech.bytedance.com', typeConfig }));
+    await clickTab('tab-basic');
+    const panel = element('tts-config-panel');
+    expect(panel.textContent).not.toContain('需重新保存');
+    expect(ttsField<HTMLSelectElement>('provider').value).toBe('volcengine-v3');
+    expect(ttsField('defaultVoice').value).toBe('voice-x');
+    expect(ttsField<HTMLSelectElement>('format').value).toBe('ogg_opus');
+    expect(ttsField<HTMLSelectElement>('sampleRate').value).toBe('24000');
+    expect(ttsField<HTMLSelectElement>('authMode').value).toBe('legacy');
+    expect(panel.textContent).toContain('appid|access_token 两段 Key');
+    expect(ttsField('resourceId').value).toBe('seed-tts-2.0');
+    expect(ttsField<HTMLSelectElement>('protocol').value).toBe('http-chunked');
+    expect(queryTtsField('cluster')).toBeNull();
+    expect(queryTtsField('apiVersion')).toBeNull();
+    await click(docEl('cluster-enabled'));
+    await click(element('action-save-cluster'));
+    await waitFor(() => apiMocks.updateResource.mock.calls.length === 1, 'TTS 保存');
+    const payload = savedAiPayload();
+    expect(payload.typeConfig).toEqual(typeConfig);
+    await waitFor(() => element('editor-dirty').textContent === 'clean', '保存后重置');
+    expect(ttsField<HTMLSelectElement>('provider').value).toBe('volcengine-v3');
+    expect(ttsField('defaultVoice').value).toBe('voice-x');
+  });
+});
+
+describe('TTS 上游配置 · 五 provider 条件字段', () => {
+  it('五 provider 按条件显示字段与格式选项', async () => {
+    let first = true;
+    for (const item of TTS_PROVIDER_CASES) {
+      await expectTtsProviderCase(item, first);
+      first = false;
+    }
+  });
+});
+
+describe('TTS 上游配置 · 缺 provider 告警', () => {
+  it('缺 provider 显示需重新保存告警、徽标与状态并阻止保存', async () => {
+    await renderPage(ttsFixture({ typeConfig: {} }));
+    expect(element('resource-editor-header').textContent).toContain('配置不完整');
+    await clickTab('tab-basic');
+    expect(element('tab-basic').textContent).toContain('TTS 配置不完整');
+    const panel = element('tts-config-panel');
+    expect(panel.textContent).toContain('需重新保存');
+    expect(panel.textContent).toContain(
+      'TTS 资源缺少上游供应商，语音接口会返回 502；请选择供应商并保存。',
+    );
+    expect(ttsField<HTMLSelectElement>('provider').value).toBe('');
+    expect(queryTtsField('format')).toBeNull();
+    await setInput(ttsField('defaultVoice'), 'alloy');
+    await click(element('action-save-cluster'));
+    await flush(20);
+    expect(apiMocks.updateResource).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('TTS 上游配置 · 上游供应商：请选择上游供应商');
+    await waitFor(
+      () => ttsField('provider').getAttribute('aria-invalid') === 'true',
+      'provider 字段错误态',
+    );
+    const summaryButton = Array.from(container.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('TTS 上游配置 · 上游供应商'),
+    );
+    expect(summaryButton).toBeTruthy();
+    await click(summaryButton as Element);
+    await waitFor(
+      () => container.ownerDocument.activeElement === ttsField('provider'),
+      '聚焦 TTS provider',
+    );
+  });
+
+  it('非法 provider 追加截断 32 字符的告警', async () => {
+    const longInvalid = 'x'.repeat(40);
+    await renderPage(ttsFixture({ typeConfig: { provider: longInvalid } }));
+    await clickTab('tab-basic');
+    const text = element('tts-config-panel').textContent;
+    expect(text).toContain('TTS 资源缺少上游供应商，语音接口会返回 502；请选择供应商并保存。');
+    expect(text).toContain(`当前上游供应商「${'x'.repeat(32)}」不受支持；请重新选择并保存。`);
+    expect(text).not.toContain('x'.repeat(40));
+    expect(ttsField<HTMLSelectElement>('provider').value).toBe('');
+  });
+});
+
+describe('TTS 上游配置 · 历史 sse 拦截', () => {
+  it('历史 sse 协议顶部与字段提示并阻止保存，改选后可保存', async () => {
+    const config = { provider: 'volcengine-v3', format: 'mp3', protocol: 'sse' };
+    apiMocks.updateResource.mockResolvedValue({
+      data: {
+        resource: ttsFixture({
+          baseUrl: 'https://openspeech.bytedance.com',
+          typeConfig: { ...config, protocol: 'http-chunked' },
+        }),
+        warnings: [],
+      },
+    });
+    await renderPage(
+      ttsFixture({ baseUrl: 'https://openspeech.bytedance.com', typeConfig: config }),
+    );
+    await clickTab('tab-basic');
+    const message = '当前协议 sse 本版本不支持，请选择 http-chunked 后保存。';
+    expect(element('tts-config-panel').textContent).toContain(message);
+    expect(ttsField('protocol').getAttribute('aria-invalid')).toBe('true');
+    await click(docEl('cluster-enabled'));
+    await click(element('action-save-cluster'));
+    await flush(20);
+    expect(apiMocks.updateResource).not.toHaveBeenCalled();
+    expect(container.textContent).toContain(`TTS 上游配置 · 协议：${message}`);
+    await setSelect(ttsField<HTMLSelectElement>('protocol'), 'http-chunked');
+    expect(element('tts-config-panel').textContent).not.toContain(message);
+    await click(element('action-save-cluster'));
+    await waitFor(() => apiMocks.updateResource.mock.calls.length === 1, '修正 sse 后保存');
+    expect(savedAiPayload().typeConfig).toMatchObject({
+      provider: 'volcengine-v3',
+      format: 'mp3',
+      protocol: 'http-chunked',
+    });
+  });
+});
+
+describe('TTS 上游配置 · 服务端错误映射', () => {
+  it('服务端 typeConfig 字段错误映射到 tts.* 并保留已填内容', async () => {
+    apiMocks.updateResource.mockRejectedValue(
+      new ApiError({
+        message: '参数错误',
+        status: 422,
+        fieldErrors: [
+          { path: 'ai.typeConfig.provider', message: '供应商不可用' },
+          { path: 'typeConfig.format', message: '格式不可用' },
+        ],
+      }),
+    );
+    await renderPage(ttsFixture({ typeConfig: { provider: 'openai', format: 'mp3' } }));
+    await click(docEl('cluster-enabled'));
+    await click(element('action-save-cluster'));
+    await waitFor(
+      () => container.textContent?.includes('TTS 上游配置 · 上游供应商：供应商不可用') || false,
+      '服务端字段错误摘要',
+    );
+    expect(container.textContent).toContain('TTS 上游配置 · 默认格式：格式不可用');
+    expect(element('cluster-save-error').textContent).toContain('参数错误');
+    await waitFor(() => Boolean(query('tts-config-panel')), '切到基础信息');
+    expect(ttsField<HTMLSelectElement>('provider').value).toBe('openai');
+    expect(ttsField<HTMLSelectElement>('format').value).toBe('mp3');
+    expect(ttsField('provider').getAttribute('aria-invalid')).toBe('true');
+    expect(ttsField('format').getAttribute('aria-invalid')).toBe('true');
+    const summaryButton = Array.from(container.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('TTS 上游配置 · 上游供应商'),
+    );
+    expect(summaryButton).toBeTruthy();
+    await click(summaryButton as Element);
+    await waitFor(
+      () => container.ownerDocument.activeElement === queryTtsField('provider'),
+      '点击错误条目后聚焦服务端错误字段',
+      5000,
+    );
+  });
+
+  it('未映射的服务端字段错误进入保存错误横幅', async () => {
+    apiMocks.updateResource.mockRejectedValue(
+      new ApiError({
+        message: '参数错误',
+        status: 422,
+        fieldErrors: [{ path: 'ai.typeConfig.unknownKey', message: '未知配置项' }],
+      }),
+    );
+    await renderPage(ttsFixture());
+    await click(docEl('cluster-enabled'));
+    await click(element('action-save-cluster'));
+    await waitFor(() => Boolean(query('cluster-save-error')), '保存错误横幅');
+    expect(element('cluster-save-error').textContent).toContain('参数错误：未知配置项');
+  });
+});
+
+describe('TTS 上游配置 · provider 切换', () => {
+  it('切换需确认：取消保留旧值与旧 provider；确认应用并提示、保存不残留旧字段', async () => {
+    const baseUrl = 'https://openspeech.bytedance.com';
+    apiMocks.updateResource.mockResolvedValue({
+      data: {
+        resource: ttsFixture({
+          baseUrl,
+          typeConfig: { provider: 'minimax', format: 'mp3' },
+        }),
+        warnings: [],
+      },
+    });
+    await renderPage(
+      ttsFixture({
+        baseUrl,
+        typeConfig: { provider: 'volcengine-v1', format: 'aac', cluster: 'legacy-cluster' },
+      }),
+    );
+    await clickTab('tab-basic');
+    await setSelect(ttsField<HTMLSelectElement>('provider'), 'minimax');
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('切换 TTS 供应商？');
+    expect(dialog.textContent).toContain(
+      '切换到 MiniMax 后，默认格式重置为 mp3；已清除 Cluster；默认音色与接口地址保留。',
+    );
+    expect(ttsField<HTMLSelectElement>('provider').value).toBe('volcengine-v1');
+    expect(ttsField('cluster').value).toBe('legacy-cluster');
+    const user = userEvent.setup();
+    await user.click(within(dialog).getByRole('button', { name: '取消' }));
+    await waitFor(
+      () => !container.ownerDocument.querySelector('[role="alertdialog"]'),
+      '取消关闭确认',
+    );
+    expect(ttsField<HTMLSelectElement>('provider').value).toBe('volcengine-v1');
+    expect(ttsField('cluster').value).toBe('legacy-cluster');
+    expect(ttsField<HTMLSelectElement>('format').value).toBe('aac');
+    expect(container.textContent).not.toContain('已切换为 MiniMax');
+
+    await setSelect(ttsField<HTMLSelectElement>('provider'), 'minimax');
+    const confirmDialog = await screen.findByRole('alertdialog');
+    await user.click(within(confirmDialog).getByRole('button', { name: '切换供应商' }));
+    await waitFor(() => !container.ownerDocument.querySelector('[role="alertdialog"]'), '确认关闭');
+    expect(ttsField<HTMLSelectElement>('provider').value).toBe('minimax');
+    expect(ttsField<HTMLSelectElement>('format').value).toBe('mp3');
+    expect(queryTtsField('cluster')).toBeNull();
+    const notice = Array.from(container.querySelectorAll('[role="status"]')).find((node) =>
+      node.textContent?.includes('已切换为 MiniMax'),
+    );
+    expect(notice?.textContent).toBe('已切换为 MiniMax：默认格式重置为 mp3；已清除 Cluster。');
+    expect(notice?.getAttribute('aria-live')).toBe('polite');
+    await click(element('action-save-cluster'));
+    await waitFor(() => apiMocks.updateResource.mock.calls.length === 1, '切换后保存');
+    expect(savedAiPayload().typeConfig).toEqual({ provider: 'minimax', format: 'mp3' });
+  });
+});
+
+describe('TTS 上游配置 · 切换直接应用', () => {
+  it('无需清理时直接应用并提示；纯 TTS 默认地址 host 与 Azure 即时必填', async () => {
+    await renderPage(ttsFixture({ baseUrl: '', typeConfig: { provider: 'openai' } }));
+    const header = element('resource-editor-header');
+    expect(header.textContent).toContain('api.openai.com');
+    expect(header.textContent).not.toContain('未填写接口地址');
+    expect(header.textContent).toContain('配置完整');
+    await clickTab('tab-basic');
+    const baseInput = container.querySelector(
+      '[data-connection-field="baseUrl"]',
+    ) as HTMLInputElement;
+    expect(baseInput.placeholder).toBe('https://api.openai.com');
+    expect(element('connection-panel').textContent).toContain('留空使用默认地址');
+    await setSelect(ttsField<HTMLSelectElement>('provider'), 'azure');
+    expect(container.ownerDocument.querySelector('[role="alertdialog"]')).toBeNull();
+    expect(ttsField<HTMLSelectElement>('provider').value).toBe('azure');
+    const notice = Array.from(container.querySelectorAll('[role="status"]')).find((node) =>
+      node.textContent?.includes('已切换为 Azure'),
+    );
+    expect(notice?.textContent).toBe('已切换为 Azure：保留兼容配置。');
+    expect(baseInput.placeholder).toBe('https://<resource>.cognitiveservices.azure.com');
+    expect(element('connection-panel').textContent).toContain('Azure 无默认地址，填写资源域名');
+    await waitFor(
+      () => container.textContent?.includes('Azure 需要填写资源域名') || false,
+      'Azure 接口地址错误',
+    );
+    expect(baseInput.getAttribute('aria-invalid')).toBe('true');
+    expect(element('resource-editor-header').textContent).toContain('配置不完整');
+  });
+});
+
+describe('TTS 上游配置 · 历史非法格式', () => {
+  it('不兼容格式立即字段报错并阻止保存', async () => {
+    await renderPage(
+      ttsFixture({
+        baseUrl: 'https://api.minimax.chat',
+        typeConfig: { provider: 'minimax', format: 'opus' },
+      }),
+    );
+    await clickTab('tab-basic');
+    expect(ttsField('format').getAttribute('aria-invalid')).toBe('true');
+    expect(element('tts-config-panel').textContent).toContain(
+      '默认格式不受当前供应商支持，请重新选择',
+    );
+    await click(docEl('cluster-enabled'));
+    await click(element('action-save-cluster'));
+    await flush(20);
+    expect(apiMocks.updateResource).not.toHaveBeenCalled();
+  });
+});
+
+describe('TTS 上游配置 · Azure 资源域名必填', () => {
+  it('保存失败在错误摘要定位，点击条目切到基础信息并聚焦接口地址', async () => {
+    await renderPage(ttsFixture({ baseUrl: '', typeConfig: { provider: 'azure' } }));
+    await clickTab('tab-basic');
+    await setInput(ttsField('defaultVoice'), 'alloy');
+    await click(element('action-save-cluster'));
+    await flush(20);
+    expect(apiMocks.updateResource).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('接口地址：Azure 需要填写资源域名');
+    const summary = container.querySelector<HTMLElement>('[role="alert"]');
+    expect(summary?.textContent).toContain('接口地址：Azure 需要填写资源域名');
+    const nav = Array.from(summary?.querySelectorAll('button') ?? []).find((button) =>
+      button.textContent?.includes('接口地址：Azure 需要填写资源域名'),
+    );
+    expect(nav).toBeTruthy();
+    await act(async () => {
+      nav?.click();
+    });
+    await flush(20);
+    const baseInput = container.querySelector<HTMLInputElement>(
+      '[data-connection-field="baseUrl"]',
+    );
+    expect(baseInput).toBeTruthy();
+    await waitFor(
+      () => container.ownerDocument.activeElement === baseInput,
+      '点击错误条目后聚焦基础信息接口地址',
+      5000,
+    );
+    expect(element('resource-editor-header').textContent).toContain('配置不完整');
   });
 });

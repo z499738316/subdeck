@@ -34,6 +34,7 @@ export interface SubscriptionCheckView {
   name: string;
   displayName: string;
   source: string;
+  mergeSources: '' | 'localFirst' | 'remoteFirst';
   host: string;
   enabled: boolean;
   noFlow: boolean;
@@ -123,11 +124,16 @@ function itemOf(raw: unknown): SubscriptionCheckView {
   const attention = recordOf(record.attention);
   const ttfb = recordOf(record.ttfb);
   const latest = record.latest ? latestOf(record.latest) : null;
+  const mergeSources: SubscriptionCheckView['mergeSources'] =
+    record.mergeSources === 'localFirst' || record.mergeSources === 'remoteFirst'
+      ? record.mergeSources
+      : '';
   return {
     id: str(record.subscriptionId) || str(record.id),
     name: str(record.name),
     displayName: str(record.displayName) || str(record.name),
     source: str(record.source),
+    mergeSources,
     host: str(record.host),
     enabled: record.enabled !== false,
     noFlow: bool(record.noFlow),

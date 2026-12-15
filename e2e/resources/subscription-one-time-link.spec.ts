@@ -123,8 +123,10 @@ test('保存后留在编辑页并收敛到 ID 地址，返回列表不弹确认'
   await expect(page).toHaveURL(new RegExp(`#/subscriptions/${CREATED_ID}$`));
   await expect(page.getByTestId('subscription-editor-title')).toHaveText('编辑代理订阅');
   await expect(page.getByTestId('page-subscription')).toBeVisible();
-  // 3.0 不再有一次性链接面板；密钥不回到页面。
+  // 3.0 不再有一次性链接面板；密钥不回到页面，提示统一 16–128。
   await expect(page.getByText('一次性订阅链接')).toHaveCount(0);
+  await expect(page.getByText(/一次性面板/)).toHaveCount(0);
+  await expect(page.getByText(/(?<!1)6–128/)).toHaveCount(0);
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
 
   await page.getByTestId('action-back').click();

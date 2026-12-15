@@ -272,7 +272,9 @@ export function duplicate(ctx: ResourcesContext, id: unknown) {
   const existing = viewOf(ctx.db, row);
   if (!existing) throw notFound();
   const slug = allocateResourceSlugV3(ctx.db, { kind: row.kind, ruleType: row.rule_type || '' });
-  const copy = { ...existing, slug, name: `${existing.name} 副本`, revision: 1 };
+  // 副本是新资源：不复制旧资源级 ai_budget（只读历史列，仅保留在源资源）。
+  const copyAi = existing.ai ? { ...existing.ai, budget: null } : existing.ai;
+  const copy = { ...existing, slug, name: `${existing.name} 副本`, revision: 1, ai: copyAi };
   const newId = insertResourceRow(ctx.db, copy, { now: new Date(ctx.clock()).toISOString() });
   copyKeys(ctx, row.id, newId);
   const resource = viewOf(ctx.db, findResourceRow(ctx.db, newId));

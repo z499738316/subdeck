@@ -6,7 +6,6 @@ import {
   groupTools,
   groupsAllTools,
   isDirty,
-  resetToDefaults,
   setAllTools,
   toolKey,
   visibleTools,
@@ -16,8 +15,24 @@ import {
 } from './tools-model';
 import { buildReadOnlyPreset, type ReadOnlyPreset } from './tools-readonly';
 import { listEndpointTools } from './endpoint';
-import { useToolsSave } from './use-tools-save';
+import { useToolsSave, type ToolsResetOutcome } from './use-tools-save';
 import type { McpEndpointRef } from './types';
+
+function applyResetOutcome(
+  outcome: ToolsResetOutcome,
+  refetch: () => void,
+  setDraft: (next: EnabledMap) => void,
+  setSaved: (next: EnabledMap) => void,
+) {
+  if (outcome.builtin) {
+    void refetch();
+    return;
+  }
+  if (outcome.defaults) {
+    setDraft(outcome.defaults);
+    setSaved(outcome.defaults);
+  }
+}
 
 function useToolsEditor(
   endpoint: McpEndpointRef,
@@ -29,6 +44,7 @@ function useToolsEditor(
   const [draft, setDraft] = React.useState<EnabledMap>({});
   const [saved, setSaved] = React.useState<EnabledMap>({});
   const [saveError, setSaveError] = React.useState<string | null>(null);
+  const [resetError, setResetError] = React.useState<string | null>(null);
   React.useEffect(() => {
     if (!data) return;
     const next = enabledMap(visibleTools(data.tools ?? []));
@@ -46,15 +62,8 @@ function useToolsEditor(
       onSavedExtra();
     },
     onError: setSaveError,
-    onResetDraft: () => {
-      if (builtin) {
-        void refetch();
-        return;
-      }
-      const next = resetToDefaults(entries);
-      setDraft(next);
-      setSaved(next);
-    },
+    onResetSuccess: (outcome) => applyResetOutcome(outcome, refetch, setDraft, setSaved),
+    onResetError: setResetError,
   });
   const toggleTool = (tool: ToolEntry, enabled: boolean) =>
     setDraft((prev) => ({ ...prev, [toolKey(tool)]: enabled }));
@@ -68,12 +77,14 @@ function useToolsEditor(
     draft,
     saved,
     saveError,
+    resetError,
     builtin,
     saveMutation,
     resetMutation,
     toggleTool,
     toggleGroup,
     resetDraft,
+    clearResetError: () => setResetError(null),
     restoreDraft: setDraft,
   };
 }
@@ -179,10 +190,15 @@ export function useToolsDialogActions(options: {
   };
   const requestClose = () => (state.dirty ? setDiscardOpen(true) : onOpenChange(false));
   const confirmReset = () => {
-    setResetOpen(false);
     presetActions.clearPreset();
-    if (editor.builtin) editor.resetMutation.mutate();
-    else editor.resetDraft(resetToDefaults(state.entries));
+    if (editor.builtin) {
+      setResetOpen(false);
+      editor.resetMutation.mutate();
+      return;
+    }
+    editor.resetMutation.mutate(undefined, {
+      onSuccess: () => setResetOpen(false),
+    });
   };
   const confirmDiscard = () => {
     setDiscardOpen(false);

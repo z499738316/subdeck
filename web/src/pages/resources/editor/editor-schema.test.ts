@@ -106,6 +106,7 @@ describe('buildUpdatePayload', () => {
     expect(payload).not.toHaveProperty('accessToken');
     expect(payload).not.toHaveProperty('tokenAction');
     expect(payload).not.toHaveProperty('force');
+    expect(payload).not.toHaveProperty('override');
     expect(payload.content).toBe('abc');
   });
 
@@ -113,6 +114,7 @@ describe('buildUpdatePayload', () => {
     const base = { resource: detail(), form: formFromResource(detail()), content: '' };
     expect(buildUpdatePayload({ ...base, force: true })).not.toHaveProperty('force');
     expect(buildUpdatePayload({ ...base, force: false })).not.toHaveProperty('force');
+    expect(buildUpdatePayload({ ...base, force: true })).not.toHaveProperty('override');
   });
 });
 

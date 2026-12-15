@@ -22,6 +22,7 @@ export interface ToolsDialogBodyProps {
   saved: EnabledMap;
   preset: PresetSummary | null;
   saveError: string | null;
+  saving: boolean;
   onRetry: () => void;
   onSelectAll: (tools: ToolEntry[]) => void;
   onSelectNone: (tools: ToolEntry[]) => void;

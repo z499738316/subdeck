@@ -18,9 +18,11 @@ import { HttpError } from '../../../infra/errors.js';
 import { paginationOf, readPagination } from '../service.js';
 import { resolveSubscriptionName } from '../service.js';
 import {
+  effectiveSubscriptionState,
   normalizeSubscriptionInput,
   readAccessTokenChange,
   readSubscriptionName,
+  validateSubscriptionState,
 } from './input.js';
 import { createSubscriptionEngine } from './engine.js';
 import { createSubscriptionRepository } from './repository.js';
@@ -294,6 +296,14 @@ async function update(
   assertSubmittedName(input, name);
   const body: SubscriptionPayload = normalizeSubscriptionInput(input, { create: false });
   delete body.name;
+  // 更新按最终有效状态校验：未提交的来源/URL/内容/优先级字段沿用既有 raw。
+  const effective = effectiveSubscriptionState(raw, body);
+  validateSubscriptionState(effective);
+  const rawUrl = typeof raw.url === 'string' ? raw.url.trim() : '';
+  if (body.url === undefined && effective.url !== rawUrl) {
+    // 存量多行 URL 随本次更新统一为 LF，与 SubStore 消费口径一致。
+    body.url = effective.url;
+  }
   const change = readAccessTokenChange(input);
   const beforeToken = repo.getToken(name);
   const data = await engine.update(name, body);

@@ -40,7 +40,8 @@ const PROCESS_LIST = arr({}, { maxItems: 200 });
 /** 订阅名称：1–128，不含 / 与 C0/DEL 控制字符。 */
 const NAME_PATTERN = '^[^/\\u0000-\\u001f\\u007f]+$';
 
-const TOKEN_FIELD = str({ maxLength: 128 });
+// 上限放宽到 4096，让 129+ 由业务层统一返回「访问密钥需为 16–128 个字符」；16–128 精确边界由 handlers 校验。
+const TOKEN_FIELD = str({ maxLength: 4096 });
 
 const CREATE_FIELDS = {
   name: str({ minLength: 1, maxLength: 128, pattern: NAME_PATTERN }),

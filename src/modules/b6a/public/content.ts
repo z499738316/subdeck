@@ -8,8 +8,10 @@ import { buildRulesAggregateContentWithDeps } from '../../b3b/aggregates/config-
 import { buildFileAggregateContentWithDeps } from '../../b3b/aggregates/config-build/file-content-core.js';
 import { resolveAggregateCollectionWithDeps } from '../../b3b/aggregates/config-build/collection-core.js';
 import { renderAggregateContent } from '../../b3b/aggregates/config-build/yaml.js';
-import { mergeBookSources } from '../../legado/core/index.js';
+import { mergeBookSources, stringifyBookSources } from '../../legado/core/index.js';
 import { convertRuleSources } from '../../rule-formats/service.js';
+import { filterBookSourcesByHealth } from '../../b3c/book-source/health-filter.js';
+import { healthMap } from '../../b3c/book-source/rows.js';
 import { createResourceAggregateLinks } from '../../../shared/resource-aggregate-links.js';
 import { RULE_TYPE_PROXY, normalizeRuleType } from '../../legado/rules/index.js';
 import { normalizeStrategy } from '../../rule-formats/service.js';
@@ -173,10 +175,23 @@ function buildBookSource(ctx: PublicContentContext, aggregate: PublicAggregate) 
   const result = mergeBookSources(resources, {
     label: `书源订阅「${aggregate.name || '未命名'}」`,
   });
+  let body = result.content;
+  let bookSources = result.stats.bookSources;
+  if (config.healthFilter === 'reachable') {
+    const merged = JSON.parse(result.content) as unknown;
+    const filtered = filterBookSourcesByHealth(merged, healthMap(ctx.db, Date.now()));
+    if (!filtered.items.length) {
+      throw new HttpError(502, 'Book Source Aggregate Unavailable', {
+        code: 'aggregate_unavailable',
+      });
+    }
+    body = stringifyBookSources(filtered.items);
+    bookSources = filtered.items.length;
+  }
   return {
-    body: result.content,
+    body,
     contentType: result.contentType,
-    stats: result.stats,
+    stats: { ...result.stats, bookSources },
     lastModified: latestUpdatedAt(resources),
     skipped: result.skipped || [],
   };

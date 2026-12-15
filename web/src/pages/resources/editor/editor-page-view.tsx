@@ -142,6 +142,7 @@ function EditorPageDialogs({
         onDismissConflict={page.dismissConflict}
         onReloadConflict={() => void page.reloadConflict()}
         onOverwrite={() => void page.overwrite()}
+        onRetryConflict={() => void page.retryConflict()}
         guard={page.guard}
       />
       <EditorSettingsDialogs

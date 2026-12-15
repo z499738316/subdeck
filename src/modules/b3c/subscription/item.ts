@@ -5,6 +5,7 @@ import {
   median,
   signatureOf,
   STATUS_LABELS,
+  urlLines,
   usedBytes,
 } from './helpers.js';
 import type { ExpireInfo } from './helpers.js';
@@ -151,6 +152,7 @@ interface SubscriptionItemContext {
   name: string;
   displayName: string;
   source: string;
+  mergeSources: string;
   local: boolean;
   noFlow: boolean;
   host: string;
@@ -182,6 +184,10 @@ function itemContext(input: SubscriptionItemInput): SubscriptionItemContext {
   const name = subscription?.name || latest?.subscription_name || '';
   const displayName = subscription?.displayName || latest?.display_name || name;
   const source = subscription?.source || 'remote';
+  const mergeSources =
+    subscription?.mergeSources === 'localFirst' || subscription?.mergeSources === 'remoteFirst'
+      ? subscription.mergeSources
+      : '';
   const local = source === 'local';
   const noFlow = Boolean(subscription?.noFlow ?? latest?.no_flow);
   const host = latest?.host || subscription?.host || '';
@@ -203,6 +209,7 @@ function itemContext(input: SubscriptionItemInput): SubscriptionItemContext {
     name,
     displayName,
     source,
+    mergeSources,
     local,
     noFlow,
     host,
@@ -223,6 +230,7 @@ export interface SubscriptionItem {
   displayName: string;
   remark: string;
   source: string;
+  mergeSources: string;
   host: string;
   enabled: boolean;
   multiAddress: boolean;
@@ -248,6 +256,7 @@ export function buildSubscriptionItem(input: SubscriptionItemInput): Subscriptio
     name,
     displayName,
     source,
+    mergeSources,
     local,
     noFlow,
     host,
@@ -266,13 +275,10 @@ export function buildSubscriptionItem(input: SubscriptionItemInput): Subscriptio
     displayName,
     remark: subscription?.remark || '',
     source,
+    mergeSources,
     host,
     enabled: subscription ? subscription.enabled !== false : true,
-    multiAddress: subscription
-      ? String(subscription.url || '')
-          .split(/\r?\n/)
-          .filter((line) => line.trim()).length > 1
-      : false,
+    multiAddress: subscription ? urlLines(subscription.url).length > 1 : false,
     noFlow,
     engineReady,
     running,

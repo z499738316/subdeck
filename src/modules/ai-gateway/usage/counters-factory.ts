@@ -235,7 +235,8 @@ function usageScopes({ aggregate, resource, model, row }: ScopesInput): UsageSco
       scopeType: 'model',
       scopeId: resource.id,
       name: resource.name,
-      budget: resource.ai?.budget || null,
+      // 旧资源级 budget 只保留不执行：model scope 不再用它触发预算告警/拦截。
+      budget: null,
       tokenBudget: tokenBudgetAppliesToModel(resource, model, row),
     });
   }

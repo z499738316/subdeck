@@ -63,6 +63,7 @@ export function ToolsDialogView(props: ToolsDialogViewProps) {
           saved={props.saved}
           preset={props.preset}
           saveError={props.saveError}
+          saving={props.saving}
           onRetry={props.onRetry}
           onSelectAll={props.onSelectAll}
           onSelectNone={props.onSelectNone}

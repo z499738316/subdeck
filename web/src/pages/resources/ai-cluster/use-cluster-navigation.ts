@@ -72,11 +72,18 @@ export function useClusterDialogs() {
 }
 
 function focusSelector(selector: string): void {
-  window.setTimeout(() => {
+  let attempts = 0;
+  const tryFocus = (): void => {
     const element = document.querySelector<HTMLElement>(selector);
-    element?.scrollIntoView({ block: 'nearest' });
-    element?.focus();
-  }, 0);
+    if (!element) {
+      attempts += 1;
+      if (attempts < 30) window.setTimeout(tryFocus, 10);
+      return;
+    }
+    element.scrollIntoView({ block: 'nearest' });
+    element.focus();
+  };
+  window.setTimeout(tryFocus, 0);
 }
 
 function focusTestId(testId: string): void {
@@ -115,6 +122,11 @@ export function useClusterNavigation(input: NavigationInput): (path: string) => 
       }
       if (target.connection) {
         focusSelector(`[data-connection-field="${path}"]`);
+        return;
+      }
+      if (target.ttsField) {
+        const field = /^[A-Za-z0-9_-]+$/.test(target.ttsField) ? target.ttsField : '';
+        focusSelector(field ? `#tts-field-${field}` : '[data-testid="tts-config-panel"]');
         return;
       }
       if (target.drawer) {

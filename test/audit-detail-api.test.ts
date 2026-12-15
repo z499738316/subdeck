@@ -728,7 +728,11 @@ async function createAuditAggregate(resourceA: IdResource) {
   return created.data.data.aggregate;
 }
 
-async function updateAuditAggregate(aggregate: IdResource) {
+async function updateAuditAggregate(
+  aggregate: IdResource,
+  resourceA: IdResource,
+  resourceB: IdResource,
+) {
   const updated = await api(`/api/v1/aggregates/${aggregate.id}`, {
     method: 'PUT',
     headers: { 'if-match': await aggregateEtag(aggregate.id) },
@@ -737,14 +741,16 @@ async function updateAuditAggregate(aggregate: IdResource) {
       kind: 'rules',
       slug: 'audit-rules-agg',
       config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
+      ruleIds: [resourceB.id, resourceA.id],
       enabled: true,
     },
   });
   assert.equal(updated.response.status, 200, updated.text);
+  assert.deepEqual(updated.data.data.aggregate.ruleIds, [resourceB.id, resourceA.id]);
   const rows = await auditRows();
   const updateDetail = latest(rows, 'aggregate.update', '审计规则聚合').detail;
-  // 3.0 PUT 不改变成员（ruleIds 由既有值保持）；detail 只记录数量与密钥状态。
-  assert.equal(updateDetail.ruleCount, 1);
+  // PUT 更新成员生效：审计记录更新后的成员数量，不残留旧值（1 → 2）。
+  assert.equal(updateDetail.ruleCount, 2);
   assert.equal(updateDetail.hasAccessToken, true);
   assertNoSecrets(updateDetail, ['AGG_ACCESS_SECRET_MARKER']);
   return updated.data.data.aggregate;
@@ -769,14 +775,14 @@ async function toggleAndDeleteAuditAggregate(aggregate: IdResource) {
   rows = await auditRows();
   const deleteDetail = latest(rows, 'aggregate.delete', '审计规则聚合').detail;
   assert.equal(deleteDetail.kind, 'rules');
-  assert.equal(deleteDetail.ruleCount, 1);
+  assert.equal(deleteDetail.ruleCount, 2);
   assertNoSecrets(deleteDetail, ['AGG_ACCESS_SECRET_MARKER']);
 }
 
 test('聚合创建/更新/启停/删除记录成员数量与安全配置状态', async () => {
-  const { resourceA } = await createAggregateRuleResources();
+  const { resourceA, resourceB } = await createAggregateRuleResources();
   const created = await createAuditAggregate(resourceA);
-  const updated = await updateAuditAggregate(created);
+  const updated = await updateAuditAggregate(created, resourceA, resourceB);
   await toggleAndDeleteAuditAggregate(updated);
 });
 

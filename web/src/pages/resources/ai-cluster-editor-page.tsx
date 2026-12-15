@@ -36,6 +36,7 @@ import {
   clusterEnabledStats,
   clusterHost,
   clusterKeyLabel,
+  clusterTtsIncomplete,
 } from './ai-cluster/connection-status';
 import { useClusterEditor, type ClusterEditor } from './ai-cluster/use-cluster-editor';
 import {
@@ -51,10 +52,11 @@ import type { ResourceEditorPageProps } from './types';
 
 function basicTabBadge(editor: ClusterEditor) {
   if (!clusterConnectionView(editor).incomplete) return null;
+  const ttsIncomplete = clusterTtsIncomplete(editor);
   return (
     <>
       <span aria-hidden className="size-1.5 rounded-full bg-warn" />
-      <span className="sr-only">配置不完整</span>
+      <span className="sr-only">{ttsIncomplete ? 'TTS 配置不完整' : '配置不完整'}</span>
     </>
   );
 }

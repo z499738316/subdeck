@@ -117,6 +117,18 @@ describe('AI assistant task selection', () => {
     );
     expect(await screen.findByTestId('ai-desired-kind')).toBeInTheDocument();
   });
+
+  it('sends the currently selected task in the chat request', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<AiAssistantPage />, { route: '/ai' });
+    await ready();
+    await user.click(screen.getAllByTestId('ai-task-diagnose')[0]);
+    await user.type(screen.getByLabelText('给 AI 发送消息'), '诊断一下');
+    await user.click(screen.getByTestId('action-send-ai'));
+    await waitFor(() => expect(apiMocks.aiChat).toHaveBeenCalledTimes(1));
+    expect(apiMocks.aiChat.mock.calls[0][0]).toMatchObject({ task: 'diagnose' });
+    expect(await screen.findByText('好的，我来处理。')).toBeInTheDocument();
+  });
 });
 
 describe('AI assistant suggestions', () => {

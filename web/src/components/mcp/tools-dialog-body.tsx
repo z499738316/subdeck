@@ -32,6 +32,7 @@ interface ToolsToolbarProps {
   onlyEnabled: boolean;
   onOnlyEnabledChange: (value: boolean) => void;
   disabled: boolean;
+  busy: boolean;
   selectDisabled: boolean;
   onSelectAll: () => void;
   onSelectNone: () => void;
@@ -83,7 +84,7 @@ function ToolsToolbar(props: ToolsToolbarProps) {
         <Button
           size="sm"
           variant="secondary"
-          disabled={props.disabled || props.selectDisabled}
+          disabled={props.disabled || props.busy || props.selectDisabled}
           aria-label={filtered ? '全选当前筛选结果' : '全选全部工具'}
           onClick={props.onSelectAll}
         >
@@ -92,7 +93,7 @@ function ToolsToolbar(props: ToolsToolbarProps) {
         <Button
           size="sm"
           variant="secondary"
-          disabled={props.disabled || props.selectDisabled}
+          disabled={props.disabled || props.busy || props.selectDisabled}
           aria-label={filtered ? '全不选当前筛选结果' : '全不选全部工具'}
           onClick={props.onSelectNone}
         >
@@ -101,13 +102,18 @@ function ToolsToolbar(props: ToolsToolbarProps) {
         <Button
           size="sm"
           variant="secondary"
-          disabled={props.disabled}
+          disabled={props.disabled || props.busy}
           onClick={props.onApplyPreset}
         >
           <ShieldCheck aria-hidden className="size-3.5" />
           只读预设
         </Button>
-        <Button size="sm" variant="ghost" disabled={props.disabled} onClick={props.onReset}>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={props.disabled || props.busy}
+          onClick={props.onReset}
+        >
           <RotateCcw aria-hidden className="size-3.5" />
           恢复默认
         </Button>
@@ -215,6 +221,7 @@ function ToolsBodyContent(props: {
         onlyEnabled={body.onlyEnabled}
         onOnlyEnabledChange={body.onOnlyEnabledChange}
         disabled={allTools.length === 0}
+        busy={body.saving}
         selectDisabled={shownTools.length === 0}
         onSelectAll={() => body.onSelectAll(shownTools)}
         onSelectNone={() => body.onSelectNone(shownTools)}
@@ -312,7 +319,7 @@ interface ToolsDialogFooterProps {
 export function ToolsDialogFooter(props: ToolsDialogFooterProps) {
   return (
     <DialogFooter>
-      <Button variant="secondary" onClick={props.onClose}>
+      <Button variant="secondary" disabled={props.saving} onClick={props.onClose}>
         关闭
       </Button>
       <Button

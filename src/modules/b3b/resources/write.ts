@@ -149,6 +149,13 @@ export function updateResourceRow(
   expectedRevision: unknown,
   { now }: WriteClock,
 ): boolean {
+  /*
+   * 资源级 ai_budget 是旧只读列：PUT/PATCH 保存一律不写该列，从 DB 既有行保留
+   * 原值（含损坏/空文本），避免旧预算在任意 AI 资源保存时被清空。
+   * INSERT 新建仍写该列（新建归一化不产出资源级预算 → 空串）。
+   */
+  const aiColumns = AI_COLUMNS.split(', ').filter((col) => col !== 'ai_budget');
+  const aiValuesForUpdate = aiValues(value.kind, value.ai || {}).slice(0, aiColumns.length);
   const assignments = [
     'slug = ?',
     'name = ?',
@@ -163,19 +170,13 @@ export function updateResourceRow(
     'source_auto_update = ?',
     'source_interval = ?',
     'enabled = ?',
-    ...AI_COLUMNS.split(', ').map((col) => `${col} = ?`),
+    ...aiColumns.map((col) => `${col} = ?`),
     'revision = revision + 1',
     'updated_at = ?',
   ];
   const result = db
     .prepare(`UPDATE resources SET ${assignments.join(', ')} WHERE id = ? AND revision = ?`)
-    .run(
-      ...baseValues(value),
-      ...aiValues(value.kind, value.ai || {}),
-      now,
-      Number(id),
-      Number(expectedRevision),
-    );
+    .run(...baseValues(value), ...aiValuesForUpdate, now, Number(id), Number(expectedRevision));
   return Number(result.changes) > 0;
 }
 

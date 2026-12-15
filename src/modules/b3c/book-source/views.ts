@@ -461,7 +461,8 @@ function aggregatePreviewFor(
       includeDisabledResources: false,
     });
     const items = mergedItems(deps.db, mode, resourceIds);
-    const result = summarizeBookSourceHealthForUrls(deps.db, items);
+    // 预览与公开输出共用同一健康过滤纯函数（P0-4），并复用注入时钟保证过期口径一致。
+    const result = summarizeBookSourceHealthForUrls(deps.db, items, deps.clock());
     const warnings: string[] = [];
     if (items.length - result.unchecked === 0) {
       warnings.push('尚无体检结果，链接会包含全部书源；建议先体检。');

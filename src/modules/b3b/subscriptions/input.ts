@@ -8,6 +8,10 @@ import { HttpError } from '../../../infra/errors.js';
 import { isBlockedHostname, isPrivateIp } from '../../../shared/net-guard.js';
 
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/; // eslint-disable-line no-control-regex -- 拒绝 C0/DEL
+// 多行文本（remark/content）允许 \t \n \r，仍拒绝其余 C0/DEL 控制字符。
+const MULTILINE_CONTROL_PATTERN = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/; // eslint-disable-line no-control-regex
+// 订阅 URL 仅允许换行（统一为 \n），禁止 \t 等其余 C0/DEL 控制字符。
+const URL_CONTROL_PATTERN = /[\u0000-\u0009\u000b-\u001f\u007f]/; // eslint-disable-line no-control-regex
 const NAME_MAX = 128;
 const DISPLAY_NAME_MAX = 200;
 const REMARK_MAX = 2000;
@@ -37,6 +41,14 @@ export type SubscriptionPayload = {
 
 export type AccessTokenChange = { clear?: boolean; token?: string };
 
+/** 订阅来源三态的有效状态（source + mergeSources 组合；不新增 source 枚举）。 */
+export type SubscriptionEffectiveState = {
+  source: string;
+  mergeSources: string;
+  url: string;
+  content: string;
+};
+
 interface ReadTextOptions {
   trim?: boolean;
   allowNewlines?: boolean;
@@ -60,7 +72,7 @@ function readText(
   const value = trim ? input[field].trim() : input[field];
   if (value.length > max) throw fail(field, `不能超过 ${max} 个字符`);
   const control = allowNewlines
-    ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value) // eslint-disable-line no-control-regex
+    ? MULTILINE_CONTROL_PATTERN.test(value)
     : CONTROL_PATTERN.test(value);
   if (control) throw fail(field, '不能包含控制字符');
   return value;
@@ -83,9 +95,21 @@ export function readSubscriptionName(
   return name;
 }
 
+/** URL 换行统一为 LF（\r\n 与单独 \r 均归一）。 */
+function normalizeUrlLines(value: string): string {
+  return String(value || '').replace(/\r\n?/g, '\n');
+}
+
+/** 入库/校验前的 URL 归一化：统一换行并拒绝非行分隔控制字符。 */
+function normalizeUrl(value: string): string {
+  const normalized = normalizeUrlLines(value);
+  if (URL_CONTROL_PATTERN.test(normalized)) throw fail('url', '不能包含控制字符');
+  return normalized;
+}
+
 function assertSubscriptionUrls(value: string): string[] {
-  const lines = String(value || '')
-    .split(/\r?\n/)
+  const lines = normalizeUrlLines(value)
+    .split('\n')
     .map((line) => line.trim())
     .filter(Boolean);
   for (const [index, line] of lines.entries()) {
@@ -150,12 +174,14 @@ function applyCommon(data: SubscriptionPayload, input: Record<string, unknown>):
     if (source !== 'local' && source !== 'remote') throw fail('source', '未知的订阅来源类型');
     data.source = source;
   }
-  const url = readText(input, 'url', URL_MAX, { trim: true });
-  if (url !== undefined) {
+  const rawUrl = readText(input, 'url', URL_MAX, { trim: true, allowNewlines: true });
+  if (rawUrl !== undefined) {
+    const url = normalizeUrl(rawUrl);
     data.url = url;
     if (url) assertSubscriptionUrls(url);
   }
-  const content = readText(input, 'content', CONTENT_MAX);
+  // 本地订阅内容是多行文本（YAML/配置）：允许换行/制表，仍拒绝其余控制字符。
+  const content = readText(input, 'content', CONTENT_MAX, { allowNewlines: true });
   if (content !== undefined) {
     if (Buffer.byteLength(content, 'utf8') > CONTENT_MAX) {
       throw fail('content', '内容不能超过 4 MiB');
@@ -181,7 +207,63 @@ function applyCommon(data: SubscriptionPayload, input: Record<string, unknown>):
   }
 }
 
-/** 创建/更新共用的归一化；create 时必须带 name，且远程订阅需 url/mergeSources。 */
+function validateEffectiveContent(content: string): void {
+  if (content.length > CONTENT_MAX) throw fail('content', `不能超过 ${CONTENT_MAX} 个字符`);
+  if (Buffer.byteLength(content, 'utf8') > CONTENT_MAX) {
+    throw fail('content', '内容不能超过 4 MiB');
+  }
+  if (MULTILINE_CONTROL_PATTERN.test(content)) throw fail('content', '不能包含控制字符');
+}
+
+function validateEffectiveUrl(url: string): void {
+  const normalized = normalizeUrl(url);
+  if (normalized.length > URL_MAX) throw fail('url', `不能超过 ${URL_MAX} 个字符`);
+  assertSubscriptionUrls(normalized);
+}
+
+/** 服务端最终校验：对合并后的有效状态做完整性/URL/内容/优先级校验。 */
+export function validateSubscriptionState(state: SubscriptionEffectiveState): void {
+  const { source, mergeSources, url, content } = state;
+  if (mergeSources && source === 'local') {
+    throw fail('mergeSources', '本地内容模式不能配置合并来源');
+  }
+  if (url) validateEffectiveUrl(url);
+  validateEffectiveContent(content);
+  if (mergeSources) {
+    if (!url) throw fail('url', '合并来源必须填写订阅地址');
+    if (!content.trim()) throw fail('content', '合并来源必须填写本地内容');
+    return;
+  }
+  if (source === 'remote' && !url) throw fail('url', '远程订阅必须填写订阅地址');
+}
+
+function rawSource(value: unknown): string {
+  return value === 'local' ? 'local' : 'remote';
+}
+
+function rawMergeSources(value: unknown): string {
+  return value === 'localFirst' || value === 'remoteFirst' ? value : '';
+}
+
+function rawText(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+/** 更新：把提交 patch 与既有 raw 合并为最终有效状态（未提交字段沿用 raw）。 */
+export function effectiveSubscriptionState(
+  raw: Record<string, unknown> = {},
+  patch: SubscriptionPayload = {},
+): SubscriptionEffectiveState {
+  return {
+    source: patch.source !== undefined ? patch.source : rawSource(raw.source),
+    mergeSources:
+      patch.mergeSources !== undefined ? patch.mergeSources : rawMergeSources(raw.mergeSources),
+    url: patch.url !== undefined ? patch.url : normalizeUrlLines(rawText(raw.url).trim()),
+    content: patch.content !== undefined ? patch.content : rawText(raw.content),
+  };
+}
+
+/** 创建/预览/更新共用的归一化；create 时必须带 name，并校验最终有效状态。 */
 export function normalizeSubscriptionInput(
   input: Record<string, unknown> = {},
   { create = false }: { create?: boolean } = {},
@@ -193,14 +275,17 @@ export function normalizeSubscriptionInput(
   if (create) {
     data.source = data.source || 'remote';
     data.process = data.process || [];
-    if (data.source === 'remote' && !data.url && !data.mergeSources) {
-      throw fail('url', '远程订阅必须填写订阅地址');
-    }
+    validateSubscriptionState({
+      source: data.source,
+      mergeSources: data.mergeSources || '',
+      url: data.url || '',
+      content: data.content || '',
+    });
   }
   return data;
 }
 
-/** token 写语义：clearAccessToken 优先；空/未提供=保留；非空须 6–128。 */
+/** token 写语义：clearAccessToken 优先；空/未提供=保留；非空须 16–128。 */
 export function readAccessTokenChange(
   input: Record<string, unknown> = {},
 ): AccessTokenChange | null {

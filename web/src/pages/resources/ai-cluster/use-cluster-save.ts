@@ -40,20 +40,38 @@ interface SaveFailureInput {
   setConflict: (value: boolean) => void;
 }
 
-function applyFieldIssues(input: SaveFailureInput): string | null {
+interface AppliedFieldIssues {
+  targetPath: string | null;
+  unmapped: string[];
+}
+
+function applyFieldIssues(input: SaveFailureInput): AppliedFieldIssues {
   const { error, form, options } = input;
-  let firstModelPath: string | null = null;
+  let targetPath: string | null = null;
+  const unmapped: string[] = [];
   for (const issue of fieldIssuesOf(error)) {
     const mapped = mapServerFieldPath(issue.field);
-    if (!mapped) continue;
+    if (!mapped) {
+      unmapped.push(issue.message);
+      continue;
+    }
     form.setError(mapped as FieldPath<AiModelFormValues>, {
       type: 'server',
       message: issue.message,
     });
-    if (!firstModelPath && /^models\.\d+(\.|$)/.test(mapped)) firstModelPath = mapped;
+    if (!targetPath && (/^models\.\d+(\.|$)/.test(mapped) || /^tts(\.|$)/.test(mapped))) {
+      targetPath = mapped;
+    }
   }
-  if (firstModelPath) options.goToField(firstModelPath);
-  return firstModelPath;
+  if (targetPath) options.goToField(targetPath);
+  return { targetPath, unmapped };
+}
+
+function saveErrorMessage(error: unknown, unmapped: string[]): string {
+  const message = localizeAiTerm(errorMessage(error));
+  if (!unmapped.length) return message;
+  const suffix = unmapped.join('；');
+  return message ? `${message}：${suffix}` : suffix;
 }
 
 function handleSaveFailure(input: SaveFailureInput): void {
@@ -66,8 +84,8 @@ function handleSaveFailure(input: SaveFailureInput): void {
     toast.error('保存失败', '配置已被其他页面更新');
     return;
   }
-  applyFieldIssues(input);
-  const message = localizeAiTerm(errorMessage(input.error));
+  const applied = applyFieldIssues(input);
+  const message = saveErrorMessage(input.error, applied.unmapped);
   input.setSaveError(message);
   toast.error('保存失败', message);
 }

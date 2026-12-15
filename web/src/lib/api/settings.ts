@@ -24,6 +24,31 @@ import { request, requestFile } from './client';
 
 type Body = Record<string, unknown>;
 
+/**
+ * AI 助手前端超时（毫秒），与后端 `src/modules/ai-assistant/budgets.ts`
+ * 的 `AI_TASK_BUDGETS` 对齐：chat 170s / diagnose 240s / generate_source 300s。
+ * generate_source 在代理超时未确认时后端会按 180s 上限提前返回预算提示，
+ * 前端仍保留声明的 300s 等待预算；不再使用固定 120s 提前中止。
+ */
+export const AI_CHAT_TIMEOUT_MS: Readonly<Record<'chat' | 'diagnose' | 'generate_source', number>> =
+  Object.freeze({
+    chat: 170_000,
+    diagnose: 240_000,
+    generate_source: 300_000,
+  });
+export const AI_CHAT_MAX_TIMEOUT_MS = 300_000;
+
+/** 未提供/未知任务按 chat 处理（与后端 normalizeAiTask 空值默认一致）。 */
+export function aiChatTimeoutForTask(task?: unknown): number {
+  if (typeof task === 'string') {
+    const key = task.trim();
+    if (Object.hasOwn(AI_CHAT_TIMEOUT_MS, key)) {
+      return AI_CHAT_TIMEOUT_MS[key as keyof typeof AI_CHAT_TIMEOUT_MS];
+    }
+  }
+  return AI_CHAT_TIMEOUT_MS.chat;
+}
+
 /** 设置/通知/节假日/AI 计费与助手：错误字段统一 fieldErrors，密钥只 reveal。 */
 export const settingsApi = {
   backupAutoConfig: (signal?: AbortSignal) =>
@@ -111,7 +136,12 @@ export const settingsApi = {
   clearAiHolidayCache: () => request<void>('holidaysClearCache', { method: 'DELETE' }),
 
   aiChat: (input: AiChatRequest, signal?: AbortSignal) =>
-    request<AiChatResponse>('aiChat', { method: 'POST', body: input, signal, timeoutMs: 120_000 }),
+    request<AiChatResponse>('aiChat', {
+      method: 'POST',
+      body: input,
+      signal,
+      timeoutMs: aiChatTimeoutForTask(input?.task),
+    }),
   ruleFormatPreview: (params: Record<string, unknown>) =>
     request<RuleFormatPreviewResponse>('resourcesRuleFormatPreview', {
       query: {

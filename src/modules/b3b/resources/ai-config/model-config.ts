@@ -18,6 +18,7 @@ import { normalizeAiBaseUrl } from './endpoints.js';
 import { normalizeAiLimits } from './model-fields.js';
 import { normalizeAiModels, resolveAiModelsInput } from './models.js';
 import { normalizeAiPricing } from './pricing.js';
+import { normalizeTtsTypeConfig } from './tts-config.js';
 import { TTS_PROVIDER_BASE_URLS } from './type-config-specs.js';
 import type {
   AiHolidayCalendar,
@@ -123,6 +124,8 @@ type AiShapeResult = {
   fallbackAi: AiModelResource;
   capabilities: unknown[];
   typeConfig: Record<string, unknown>;
+  typeConfigProvider: string;
+  pureTts: boolean;
   limits: Record<string, unknown>;
 };
 
@@ -147,6 +150,22 @@ type AiKeyInputState = {
   requireKey: boolean;
 };
 
+function modelRowEffectiveType(row: NormalizedModelRow, modelType: string) {
+  return row.type || modelType;
+}
+
+function hasTtsModelRows(modelType: string, models: NormalizedModelRow[]) {
+  return (
+    modelType === 'tts' || models.some((row) => modelRowEffectiveType(row, modelType) === 'tts')
+  );
+}
+
+function isPureTtsShape(modelType: string, models: NormalizedModelRow[]) {
+  if (!hasTtsModelRows(modelType, models)) return false;
+  if (!models.length) return true;
+  return models.every((row) => modelRowEffectiveType(row, modelType) === 'tts');
+}
+
 /*
  * 模型类型先于端点归一：端点留空时的默认值、兼容矩阵与能力白名单都依赖
  * 它。未提交时保留旧类型；新建/旧客户端未提交时默认 chat，保证 1.32.2
@@ -170,6 +189,77 @@ function resolveAiModelType(
   return modelType;
 }
 
+function resolveAiProtocolFallback(
+  raw: AiConfigInput,
+  existingAi: AiConfigExisting | null,
+  ctx: AiShapeContext,
+) {
+  if (raw.protocol !== undefined && raw.protocol !== null && raw.protocol !== '') {
+    const protocol = String(raw.protocol).trim();
+    if (!AI_PROTOCOLS.includes(protocol)) {
+      ctx.errors.push('未知的上游协议');
+      ctx.errorDetails.push({ field: 'ai.protocol', message: '未知的上游协议' });
+    }
+  }
+  const fallback = String(raw.protocol ?? existingAi?.protocol ?? 'anthropic').trim();
+  return fallback || 'anthropic';
+}
+
+function resolveAiTypeConfigShape(
+  rawTypeConfig: unknown,
+  existingTypeConfigRaw: unknown,
+  fallbackTypeConfig: Record<string, unknown>,
+  modelType: string,
+  models: NormalizedModelRow[],
+  addTypeError: AiAddError,
+) {
+  let typeConfig = fallbackTypeConfig;
+  let typeConfigProvider = '';
+  let pureTts = false;
+  if (hasTtsModelRows(modelType, models)) {
+    const tts = normalizeTtsTypeConfig(existingTypeConfigRaw, rawTypeConfig);
+    typeConfig = tts.value;
+    typeConfigProvider = tts.provider;
+    pureTts = isPureTtsShape(modelType, models);
+    for (const item of tts.issues) addTypeError(item.message, item.field);
+  }
+  return { typeConfig, typeConfigProvider, pureTts };
+}
+
+function resolveShapeModels(
+  modelsInput: AiModelsInput,
+  modelType: string,
+  existingAi: AiConfigExisting | null,
+  existingTypeConfig: Record<string, unknown>,
+  fallbackAi: AiModelResource,
+  shapeCtx: AiShapeContext,
+) {
+  const legacyPricing =
+    modelsInput.legacyInput && existingAi?.pricing?.configured === true ? existingAi.pricing : null;
+  const modelErrors: AiErrorDetail[] = [];
+  const modelsResult = normalizeAiModels(
+    modelsInput,
+    {
+      modelType,
+      typeConfig: existingTypeConfig,
+      fallbackAi,
+      existingModels: existingAi?.models,
+      validatePricing: shapeCtx.validatePricing,
+      copyLegacyPricing: modelsInput.legacyInput,
+      legacyPricing,
+    },
+    (message, field, extra) => {
+      if (String(field).includes('.endpoints')) {
+        shapeCtx.errors.push(message);
+        shapeCtx.errorDetails.push({ field, message, ...(extra || {}) });
+      } else {
+        modelErrors.push({ field, message, ...(extra || {}) });
+      }
+    },
+  );
+  return { modelsResult, modelErrors };
+}
+
 /*
  * 错误顺序保持：端点错误先于 baseUrl，模型名/类型等错误留在原位
  * （baseUrl 之后）。因此这里一次归一，把端点类错误提前、其余延后合并。
@@ -181,54 +271,46 @@ function resolveAiModelShape(
   ctx: AiShapeContext,
   addTypeError: AiAddError,
 ): AiShapeResult {
-  const { validatePricing } = ctx;
   const modelType = resolveAiModelType(raw, existingAi, addTypeError);
   const modelsInput = resolveAiModelsInput(raw, existingAi);
   // 端点属于模型行：顶层 endpoints 只在旧客户端（未提交 models）时写入单行；
   // 行缺端点时的物化回退仍按资源级 protocol 选择 chat 默认协议。
-  if (raw.protocol !== undefined && raw.protocol !== null && raw.protocol !== '') {
-    const protocol = String(raw.protocol).trim();
-    if (!AI_PROTOCOLS.includes(protocol)) ctx.errors.push('未知的上游协议');
-  }
-  const protocolFallback = String(raw.protocol ?? existingAi?.protocol ?? 'anthropic').trim();
-  const fallbackAi = { ...(existingAi || {}), protocol: protocolFallback || 'anthropic' };
-  // 能力/行 typeConfig 已冻结移除：资源级旧 capabilities/typeConfig 只保留读取回退，
-  // 新保存不写新值（由 DB 层保留旧列）；limits 仍按旧字段透传。
+  const protocolFallback = resolveAiProtocolFallback(raw, existingAi, ctx);
+  const fallbackAi = { ...(existingAi || {}), protocol: protocolFallback };
+  // 能力/行 typeConfig 已冻结移除：非 TTS 资源级旧 capabilities/typeConfig 只保留读取回退，
+  // 新保存不写新值（由 DB 层保留旧列）；TTS 资源按白名单写入资源级 typeConfig。
   const capabilities = Array.isArray(existingAi?.capabilities) ? existingAi.capabilities : [];
-  const typeConfig = isPlainObjectValue(existingAi?.typeConfig) ? existingAi.typeConfig : {};
+  const existingTypeConfig = isPlainObjectValue(existingAi?.typeConfig)
+    ? existingAi.typeConfig
+    : {};
   const limits = normalizeAiLimits(raw.limits, existingAi, addTypeError);
-  const legacyPricing =
-    modelsInput.legacyInput && existingAi?.pricing?.configured === true ? existingAi.pricing : null;
-  const modelErrors: AiErrorDetail[] = [];
-  const modelsResult = normalizeAiModels(
+  const { modelsResult, modelErrors } = resolveShapeModels(
     modelsInput,
-    {
-      modelType,
-      typeConfig,
-      fallbackAi,
-      existingModels: existingAi?.models,
-      validatePricing,
-      copyLegacyPricing: modelsInput.legacyInput,
-      legacyPricing,
-    },
-    (message, field, extra) => {
-      if (String(field).includes('.endpoints')) {
-        ctx.errors.push(message);
-        ctx.errorDetails.push({ field, message, ...(extra || {}) });
-      } else {
-        modelErrors.push({ field, message, ...(extra || {}) });
-      }
-    },
+    modelType,
+    existingAi,
+    existingTypeConfig,
+    fallbackAi,
+    ctx,
+  );
+  const ttsShape = resolveAiTypeConfigShape(
+    raw.typeConfig,
+    existingAi?.typeConfig,
+    existingTypeConfig,
+    modelType,
+    modelsResult.models,
+    addTypeError,
   );
   return {
     modelType,
     modelsInput,
     modelsResult,
     modelErrors,
-    protocolFallback: fallbackAi.protocol,
+    protocolFallback,
     fallbackAi,
     capabilities,
-    typeConfig,
+    typeConfig: ttsShape.typeConfig,
+    typeConfigProvider: ttsShape.typeConfigProvider,
+    pureTts: ttsShape.pureTts,
     limits,
   };
 }
@@ -236,21 +318,36 @@ function resolveAiModelShape(
 function resolveAiBaseUrl(
   raw: AiConfigInput,
   existingAi: AiConfigExisting | null,
-  modelType: string,
-  typeConfig: Record<string, unknown>,
+  shape: AiShapeResult,
   errors: string[],
-) {
-  // TTS 的 baseUrl 可按 provider 取默认值；azure 没有默认，必须填写资源域名。
+  errorDetails: AiErrorDetail[],
+): ReturnType<typeof normalizeAiBaseUrl> {
+  // 纯 TTS 资源：仅 Azure 必须填写资源域名；其他 provider 在空 baseUrl 时保存默认地址。
   let baseUrlInput = raw.baseUrl ?? existingAi?.baseUrl ?? '';
-  if (modelType === 'tts') {
-    const provider = typeof typeConfig.provider === 'string' ? typeConfig.provider : '';
-    if (!String(baseUrlInput ?? '').trim() && TTS_PROVIDER_BASE_URLS[provider]) {
-      baseUrlInput = TTS_PROVIDER_BASE_URLS[provider];
+  const empty = !String(baseUrlInput ?? '').trim();
+  let defaultBaseUrl = '';
+  if (shape.pureTts) {
+    if (!shape.typeConfigProvider) {
+      // provider 缺失/非法已产生 typeConfig 字段错误，空 baseUrl 不再重复报错。
+      if (empty) return { value: '' };
+    } else if (
+      shape.typeConfigProvider !== 'azure' &&
+      Object.hasOwn(TTS_PROVIDER_BASE_URLS, shape.typeConfigProvider)
+    ) {
+      if (empty) {
+        defaultBaseUrl = TTS_PROVIDER_BASE_URLS[shape.typeConfigProvider];
+        baseUrlInput = defaultBaseUrl;
+      }
     }
   }
   const baseResult = normalizeAiBaseUrl(baseUrlInput);
   if (baseResult.error) {
     errors.push(baseResult.error);
+    errorDetails.push({ field: 'ai.baseUrl', message: baseResult.error });
+  }
+  // normalizeAiBaseUrl 会给纯域名补 '/'；默认地址按 TTS_PROVIDER_BASE_URLS 原值保存。
+  if (defaultBaseUrl && baseResult.value === `${defaultBaseUrl}/`) {
+    return { ...baseResult, value: defaultBaseUrl };
   }
   return baseResult;
 }
@@ -259,10 +356,12 @@ function resolveAiThinkingPolicy(
   raw: AiConfigInput,
   existingAi: AiConfigExisting | null,
   errors: string[],
+  errorDetails: AiErrorDetail[],
 ) {
   let thinkingPolicy = String(raw.thinkingPolicy ?? existingAi?.thinkingPolicy ?? 'auto').trim();
   if (!AI_THINKING_POLICIES.includes(thinkingPolicy)) {
     errors.push('未知的 thinking 策略');
+    errorDetails.push({ field: 'ai.thinkingPolicy', message: '未知的 thinking 策略' });
     thinkingPolicy = 'auto';
   }
   return thinkingPolicy;
@@ -284,15 +383,24 @@ function readAiKeyInput(
   return { auth, clearKey, submittedKey, existingHasKey, requireKey };
 }
 
-function resolveAiApiKey(keyInput: AiKeyInputState, errors: string[], warnings: string[]) {
+function resolveAiApiKey(
+  keyInput: AiKeyInputState,
+  errors: string[],
+  warnings: string[],
+  errorDetails: AiErrorDetail[],
+) {
   const { auth, clearKey, submittedKey, existingHasKey, requireKey } = keyInput;
+  const fail = (message: string, field: string) => {
+    errors.push(message);
+    errorDetails.push({ field, message });
+  };
   if (clearKey && submittedKey) {
-    errors.push('不能同时保存并清除 API Key');
+    fail('不能同时保存并清除 API Key', 'ai.clearKey');
   }
   if (submittedKey.length > AI_MAX_KEY_LENGTH) {
-    errors.push(`API Key 不能超过 ${AI_MAX_KEY_LENGTH} 个字符`);
+    fail(`API Key 不能超过 ${AI_MAX_KEY_LENGTH} 个字符`, 'ai.apiKey');
   } else if (/\s/.test(submittedKey)) {
-    errors.push('API Key 不能包含空白字符');
+    fail('API Key 不能包含空白字符', 'ai.apiKey');
   }
 
   let apiKey: string | undefined;
@@ -301,11 +409,11 @@ function resolveAiApiKey(keyInput: AiKeyInputState, errors: string[], warnings: 
       warnings.push('当前选择「上游不需要鉴权」，填写的 API Key 不会被使用');
     }
   } else if (clearKey) {
-    errors.push('清除 API Key 前请先勾选「上游不需要鉴权」');
+    fail('清除 API Key 前请先勾选「上游不需要鉴权」', 'ai.clearKey');
   } else if (submittedKey) {
     apiKey = submittedKey;
   } else if (!existingHasKey && requireKey) {
-    errors.push('请填写 API Key，或勾选「上游不需要鉴权」');
+    fail('请填写 API Key，或勾选「上游不需要鉴权」', 'ai.apiKey');
   }
   return apiKey;
 }
@@ -317,7 +425,7 @@ function resolveAiConnection(
   errors: string[],
   errorDetails: AiErrorDetail[],
 ): AiConnectionResult {
-  const baseResult = resolveAiBaseUrl(raw, existingAi, shape.modelType, shape.typeConfig, errors);
+  const baseResult = resolveAiBaseUrl(raw, existingAi, shape, errors, errorDetails);
   // 模型名/上游/类型等错误保持在 baseUrl 之后；端点类错误已在 shape 阶段提前。
   for (const item of shape.modelErrors) {
     errors.push(item.message);
@@ -333,7 +441,7 @@ function resolveAiConnection(
    * （当前为 none 则保持 none）。
    */
   const auth = normalizeAiAuthMode(raw.auth, existingAi?.auth);
-  const thinkingPolicy = resolveAiThinkingPolicy(raw, existingAi, errors);
+  const thinkingPolicy = resolveAiThinkingPolicy(raw, existingAi, errors, errorDetails);
   // 2026-11-26 用户口径：AI 上游恒允许本机/局域网，不再因缺省/历史/显式值回落为 false。
   const allowPrivate = true;
   return {
@@ -346,6 +454,17 @@ function resolveAiConnection(
     thinkingPolicy,
     allowPrivate,
   };
+}
+
+function appendTypeErrors(
+  typeErrors: AiErrorDetail[],
+  errors: string[],
+  errorDetails: AiErrorDetail[],
+) {
+  for (const item of typeErrors) {
+    errors.push(item.message);
+    errorDetails.push(item);
+  }
 }
 
 /**
@@ -363,10 +482,9 @@ export function normalizeAiModelConfig(
   // 与 base 一致：null/非对象输入归一为 {}（HTTP schema 已拒绝非对象，此守卫仅内部调用路径）。
   const raw: AiConfigInput = input && typeof input === 'object' ? input : {};
   const errorDetails: AiErrorDetail[] = [];
-  const typeErrors: string[] = [];
+  const typeErrors: AiErrorDetail[] = [];
   const addTypeError: AiAddError = (message, field) => {
-    typeErrors.push(message);
-    errorDetails.push({ field, message });
+    typeErrors.push({ field, message });
   };
   const errorTarget = { errors, errorDetails, validatePricing };
   const shape = resolveAiModelShape(raw, existingAi, errorTarget, addTypeError);
@@ -385,9 +503,9 @@ export function normalizeAiModelConfig(
   warnings.push(...pricingResult.warnings);
   errorDetails.push(...(pricingResult.errorDetails || []));
   // 类型/能力/端点/typeConfig/limits 的错误统一并回 errors，保持原有顺序。
-  errors.push(...typeErrors);
+  appendTypeErrors(typeErrors, errors, errorDetails);
   const keyInput = readAiKeyInput(raw, existingAi, conn.auth, requireKey);
-  const apiKey = resolveAiApiKey(keyInput, errors, warnings);
+  const apiKey = resolveAiApiKey(keyInput, errors, warnings, errorDetails);
 
   return {
     errors,

@@ -136,7 +136,7 @@ function useMonitorFormActions(options: {
     setSubmitting(true);
     setServerError(null);
     try {
-      const input = buildMonitorInput(values);
+      const input = buildMonitorInput(values, original);
       // GET→HEAD 清空正文断言时显式提交空断言对象，避免服务端 422（D2 / 06-02）；
       // 只在已读取到存量断言时这样做，详情读取失败时保持原配置不动。
       if (

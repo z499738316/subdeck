@@ -9,17 +9,23 @@ import {
   validateAssertions,
 } from '../../monitor-services/assertions.js';
 import {
-  formatTargetSummary,
   validateGroup,
   validateMonitorOptions,
   validateName,
-  validateTargetForSave,
   validateType,
 } from '../../monitor-services/validation.js';
 import type { MaintenanceWindow } from '../maintenance/store.js';
 import type { StatusPageSettings } from '../status-page/store.js';
 import type { MonitorRow, MonitorStore } from './store.js';
 import { createMonitorStore } from './store.js';
+import {
+  decryptExistingTarget,
+  encryptFields,
+  ensurePingSupported,
+  prepareTargetChange,
+  resolveNewTarget,
+} from './targets.js';
+import type { PingCapability } from './targets.js';
 
 /*
  * 3.0-B4 服务监控管理服务（注入 db/crypto/clock/能力探测）。
@@ -54,10 +60,6 @@ interface MaintenanceAccess {
   activeFor(monitor: MonitorRow): MaintenanceWindow | null;
 }
 
-interface PingCapability {
-  supported: unknown;
-}
-
 interface StatusPageStoreAccess {
   readStatusPageSettings(): StatusPageSettings;
 }
@@ -81,19 +83,6 @@ interface MonitorServiceDeps {
   maintenance?: MaintenanceAccess | null;
   pingCapability?: PingCapability | null;
   dnsLookup?: unknown;
-}
-
-interface TargetSaveResult {
-  ok: boolean;
-  canonical?: string;
-  message?: string;
-}
-
-interface TargetChange {
-  type: string;
-  targetCipher: string;
-  targetSummaryCipher: string;
-  clearAssertions: boolean;
 }
 
 interface MonitorListQuery {
@@ -149,73 +138,12 @@ export function buildMonitorsSummary(rows: MonitorRow[]) {
   return { ...summary, overall };
 }
 
-function targetValidation(error: string): HttpError {
-  return validationFailed(error, 'body.target', error);
-}
-
-function targetField(result: TargetSaveResult, key: 'canonical' | 'message'): string {
-  const value = result[key];
-  if (value === undefined) throw new TypeError(`目标校验结果缺少 ${key}`);
-  return value;
-}
 function nowMs(state: MonitorServiceState): number {
   return Number(state.clock());
 }
 
 function nowIso(state: MonitorServiceState): string {
   return new Date(nowMs(state)).toISOString();
-}
-
-function assertCanEncrypt(state: MonitorServiceState): void {
-  const sample =
-    (
-      state.db
-        .prepare("SELECT target_cipher FROM service_monitors WHERE target_cipher <> '' LIMIT 1")
-        .get() as { target_cipher: string } | undefined
-    )?.target_cipher || state.statusPageStore.readStatusPageSettings().tokenCipher;
-  if (!state.crypto.keyPresent) throw new HttpError(503, '服务不可用', { code: 'unavailable' });
-  if (sample && state.crypto.decrypt(sample) === null) {
-    throw new HttpError(503, '服务不可用', { code: 'unavailable' });
-  }
-}
-
-function decryptExistingTarget(state: MonitorServiceState, row: MonitorRow): string {
-  const target = state.store.decryptMonitorTarget(row);
-  if (target === null) throw new HttpError(503, '服务不可用', { code: 'unavailable' });
-  return target;
-}
-
-function ensurePingSupported(state: MonitorServiceState): boolean {
-  return Boolean(state.pingCapability?.supported);
-}
-
-async function resolveNewTarget(
-  state: MonitorServiceState,
-  type: string,
-  rawTarget: unknown,
-): Promise<{ canonical: string; summary: string }> {
-  const result: TargetSaveResult = await validateTargetForSave(type, String(rawTarget ?? ''), {
-    resolver: state.dnsLookup,
-  });
-  if (!result.ok) throw targetValidation(targetField(result, 'message'));
-  if (type === 'ping' && !(await ensurePingSupported(state))) {
-    throw validationFailed('当前环境不支持 Ping，可使用 HTTP/TCP 监控', 'body.type', 'Ping 不支持');
-  }
-  assertCanEncrypt(state);
-  const canonical = targetField(result, 'canonical');
-  return { canonical, summary: formatTargetSummary(type, canonical) };
-}
-
-function encryptFields(
-  state: MonitorServiceState,
-  canonical: string,
-  summary: string,
-): { targetCipher: string; targetSummaryCipher: string } {
-  assertCanEncrypt(state);
-  return {
-    targetCipher: state.crypto.encrypt(String(canonical)),
-    targetSummaryCipher: state.crypto.encrypt(String(summary)),
-  };
 }
 
 function buildMonitorItem(
@@ -301,14 +229,15 @@ function assertNameAvailable(
   }
 }
 
-function listMonitors(state: MonitorServiceState, { pageSize, offset }: MonitorListQuery) {
+async function listMonitors(state: MonitorServiceState, { pageSize, offset }: MonitorListQuery) {
+  const pingSupported = await ensurePingSupported(state);
   const rows = state.store.listMonitorRows();
   const items = rows.map((row) => buildMonitorItem(state, row));
   return {
     items: items.slice(offset, offset + pageSize),
     total: rows.length,
     summary: buildMonitorsSummary(rows),
-    pingSupported: Boolean(state.pingCapability?.supported),
+    pingSupported,
     notifyMissing: notifyMissing(state, rows),
     statusPage: statusPageState(state),
   };
@@ -483,32 +412,6 @@ function assertExistingAssertionsCompatible(
       '响应时间阈值需小于超时',
     );
   }
-}
-
-async function prepareTargetChange(
-  state: MonitorServiceState,
-  input: MonitorInput,
-  row: MonitorRow,
-): Promise<TargetChange | null> {
-  const typeResult = input.type === undefined ? null : validateType(input.type);
-  if (typeResult?.error) throw validationFailed(typeResult.error, 'body.type', typeResult.error);
-  const nextType = typeResult ? typeResult.value : row.type;
-  const changing =
-    (input.type !== undefined && nextType !== row.type) || input.target !== undefined;
-  if (!changing) return null;
-  if (input.confirmTargetChange !== true) {
-    throw conflict('修改类型或目标会清空历史心跳，需确认后重试');
-  }
-  const rawTarget =
-    input.target !== undefined ? String(input.target) : decryptExistingTarget(state, row);
-  const resolved = await resolveNewTarget(state, nextType, rawTarget);
-  const cipher = encryptFields(state, resolved.canonical, resolved.summary);
-  return {
-    type: nextType,
-    targetCipher: cipher.targetCipher,
-    targetSummaryCipher: cipher.targetSummaryCipher,
-    clearAssertions: nextType !== row.type,
-  };
 }
 
 async function updateMonitor(state: MonitorServiceState, id: unknown, input: MonitorInput) {

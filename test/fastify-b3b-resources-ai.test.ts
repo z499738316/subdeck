@@ -560,3 +560,246 @@ test('R23 并发：同 key 409 in_flight，全局 4 在途 busy', async (t) => {
   assert.equal(json(busy).error.code, 'upstream_key_test_busy');
   assert.ok(!JSON.stringify(results.map((res) => res.payload)).includes('sk-fixture-resource-key'));
 });
+
+/* A2 旧资源级 ai_budget：任意 AI PUT 保留原值、模型行预算不变、旧预算不告警/不拦截。 */
+const LEGACY_BUDGET = {
+  enabled: true,
+  dailyTokens: 1000,
+  monthlyTokens: 20000,
+  dailyCost: 10,
+  monthlyCost: 100,
+  softPercent: 80,
+  hardAction: 'reject',
+};
+const LEGACY_ROW_BUDGET = {
+  enabled: true,
+  dailyTokens: 50,
+  monthlyTokens: 500,
+  dailyCost: 2,
+  monthlyCost: 20,
+  softPercent: 80,
+  hardAction: 'warn',
+};
+
+function seedLegacyBudgetAi(context: Context, slug: string): number {
+  const id = seedAiResource(context.db, {
+    name: 'Legacy Budget AI',
+    slug,
+    ai_budget: JSON.stringify(LEGACY_BUDGET),
+    ai_models: JSON.stringify([
+      {
+        model: 'fixture-model',
+        mappings: ['fixture-model'],
+        enabled: true,
+        type: 'chat',
+        endpoints: [{ name: 'Chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' }],
+        budget: LEGACY_ROW_BUDGET,
+      },
+    ]),
+  });
+  seedUpstream(context, id, 'sk-budget-fixture');
+  return id;
+}
+
+async function assertLegacyBudgetIntact(context: Context, id: number, rawBudget: string) {
+  const row = context.db
+    .prepare('SELECT ai_budget, ai_models FROM resources WHERE id = ?')
+    .get(id) as { ai_budget: string; ai_models: string };
+  assert.equal(row.ai_budget, rawBudget, 'ai_budget 原始列必须保留');
+  const detail = await context.request('GET', `/api/v1/resources/${id}`);
+  assert.equal(detail.statusCode, 200, detail.payload);
+  assert.deepEqual(json(detail).data.ai.budget, LEGACY_BUDGET);
+  const readOnly = await context.request('GET', `/api/v1/resources/${id}/ai-budget`);
+  assert.equal(readOnly.statusCode, 200, readOnly.payload);
+  assert.equal(json(readOnly).data.readOnly, true);
+  assert.deepEqual(json(readOnly).data.budget, LEGACY_BUDGET);
+  assert.deepEqual(JSON.parse(row.ai_models)[0]?.budget, LEGACY_ROW_BUDGET);
+}
+
+async function putBudgetPreserving(
+  context: Context,
+  id: number,
+  body: Record<string, unknown>,
+  rawBudget: string,
+) {
+  const detail = await context.request('GET', `/api/v1/resources/${id}`);
+  assert.equal(detail.statusCode, 200, detail.payload);
+  const res = await context.request('PUT', `/api/v1/resources/${id}`, {
+    body: { name: json(detail).data.name, ...body },
+    ifMatch: detail.headers.etag,
+  });
+  assert.equal(res.statusCode, 200, res.payload);
+  await assertLegacyBudgetIntact(context, id, rawBudget);
+  return res;
+}
+
+test('A2 多写路径 PUT 保留旧资源级 ai_budget 与模型行预算', async (t) => {
+  const context = (await createB3bApp()) as Context;
+  t.after(() => closeB3b(context));
+  const id = seedLegacyBudgetAi(context, 'legacy-budget-ai');
+  const rawBudget = JSON.stringify(LEGACY_BUDGET);
+  await assertLegacyBudgetIntact(context, id, rawBudget);
+  const models = [
+    {
+      model: 'fixture-model-2',
+      mappings: ['fixture-model-2'],
+      enabled: true,
+      type: 'chat',
+      endpoints: [
+        { name: 'Chat', type: 'openai', path: '/v1/chat/completions', method: 'POST' },
+        { name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' },
+      ],
+    },
+  ];
+  const cases: Array<Record<string, unknown>> = [
+    { name: 'Legacy Budget Renamed', description: 'renamed path' },
+    { ai: { models, pricing: { configured: true, input: 1, output: 2 } } },
+    { ai: { apiKey: 'sk-budget-new-key-999' } },
+    { ai: { auth: 'none', clearKey: true } },
+    { enabled: false },
+    { ai: { thinkingPolicy: 'always', limits: { maxOutputTokens: 128 } } },
+  ];
+  for (const body of cases) await putBudgetPreserving(context, id, body, rawBudget);
+});
+
+test('A2 新建 AI 资源无资源级预算；损坏旧 ai_budget 保存不清空', async (t) => {
+  const context = (await createB3bApp()) as Context;
+  t.after(() => closeB3b(context));
+  const created = await context.request('POST', '/api/v1/resources', { body: AI_BODY });
+  assert.equal(created.statusCode, 201, created.payload);
+  const newId = json(created).data.resource.id;
+  const newRow = context.db.prepare('SELECT ai_budget FROM resources WHERE id = ?').get(newId) as {
+    ai_budget: string;
+  };
+  assert.equal(newRow.ai_budget, '');
+  const newBudget = await context.request('GET', `/api/v1/resources/${newId}/ai-budget`);
+  assert.equal(newBudget.statusCode, 200, newBudget.payload);
+  assert.equal(json(newBudget).data.budget, null);
+  assert.equal(json(newBudget).data.readOnly, true);
+
+  const corruptId = seedAiResource(context.db, {
+    name: 'Corrupt Budget AI',
+    slug: 'corrupt-budget-ai',
+    ai_budget: '{broken-budget-json',
+  });
+  seedUpstream(context, corruptId, 'sk-corrupt-budget-key');
+  const detail = await context.request('GET', `/api/v1/resources/${corruptId}`);
+  const saved = await context.request('PUT', `/api/v1/resources/${corruptId}`, {
+    body: { name: json(detail).data.name, description: 'corrupt preserved' },
+    ifMatch: detail.headers.etag,
+  });
+  assert.equal(saved.statusCode, 200, saved.payload);
+  const row = context.db.prepare('SELECT ai_budget FROM resources WHERE id = ?').get(corruptId) as {
+    ai_budget: string;
+  };
+  assert.equal(row.ai_budget, '{broken-budget-json');
+});
+
+const OLD_BUDGET_RESOURCE_BODY = {
+  name: 'Old Budget HTTP',
+  slug: 'old-budget-http',
+  kind: 'ai_model',
+  enabled: true,
+  ai: {
+    protocol: 'openai',
+    baseUrl: 'https://api.example.test',
+    model: 'fixture-model',
+    modelType: 'chat',
+    auth: 'bearer',
+    apiKey: 'sk-old-budget-fixture',
+    models: [
+      {
+        model: 'fixture-model',
+        mappings: ['fixture-model'],
+        type: 'chat',
+        endpoints: [{ type: 'openai', path: '/v1/chat/completions', method: 'POST' }],
+      },
+    ],
+  },
+};
+
+async function seedOldBudgetHttpWorld(context: Context) {
+  const created = await context.request('POST', '/api/v1/resources', {
+    body: OLD_BUDGET_RESOURCE_BODY,
+  });
+  assert.equal(created.statusCode, 201, created.payload);
+  const resourceId = json(created).data.resource.id as number;
+  context.db
+    .prepare('UPDATE resources SET ai_budget = ? WHERE id = ?')
+    .run(JSON.stringify(LEGACY_BUDGET), resourceId);
+  const aggregate = await context.request('POST', '/api/v1/aggregates', {
+    body: {
+      name: 'Old Budget Agg',
+      slug: 'old-budget-agg',
+      kind: 'ai',
+      enabled: true,
+      accessToken: 'old-budget-agg-token',
+      config: { modelIds: [resourceId], strategy: 'first', failover: false },
+    },
+  });
+  assert.equal(aggregate.statusCode, 201, aggregate.payload);
+  return { resourceId, aggregateId: json(aggregate).data.aggregate.id as number };
+}
+
+function oldBudgetCall(context: Context) {
+  return context.app.inject({
+    method: 'POST',
+    url: '/ai/old-budget-agg/v1/chat/completions',
+    headers: { 'x-api-key': 'old-budget-agg-token', 'content-type': 'application/json' },
+    payload: JSON.stringify({
+      model: 'fixture-model',
+      messages: [{ role: 'user', content: 'hi' }],
+    }),
+  });
+}
+
+function assertModelCounterAlertFree(context: Context, resourceId: number) {
+  const modelRow = context.db
+    .prepare(
+      "SELECT * FROM ai_usage_counters WHERE scope_type = 'model' AND scope_id = ? AND period_type = 'day' ORDER BY updated_at DESC LIMIT 1",
+    )
+    .get(resourceId) as {
+    tokens_in: number;
+    soft_alert_at: string | null;
+    hard_alert_at: string | null;
+  };
+  assert.ok(modelRow);
+  assert.equal(Number(modelRow.tokens_in), 10);
+  assert.equal(modelRow.soft_alert_at, null);
+  assert.equal(modelRow.hard_alert_at, null);
+}
+
+function oldBudgetFakeFetch(state: { calls: number }) {
+  return async () => {
+    state.calls += 1;
+    const payload = JSON.stringify({
+      id: 'chatcmpl-old-budget',
+      object: 'chat.completion',
+      model: 'fixture-model',
+      choices: [{ index: 0, message: { role: 'assistant', content: 'ok' }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 10, completion_tokens: 5 },
+    });
+    return new Response(payload, {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+}
+
+test('A2 旧资源级预算不触发 model scope 告警/拦截，聚合预算回归', async (t) => {
+  const state = { calls: 0 };
+  const context = (await createB3bApp({ fetchImpl: oldBudgetFakeFetch(state) })) as Context;
+  t.after(() => closeB3b(context));
+  const { resourceId, aggregateId } = await seedOldBudgetHttpWorld(context);
+  const first = await oldBudgetCall(context);
+  assert.equal(first.statusCode, 200, first.payload);
+  assert.equal(state.calls, 1);
+  assertModelCounterAlertFree(context, resourceId);
+  const budgetUpdate = await context.request('PUT', `/api/v1/aggregates/${aggregateId}/ai-budget`, {
+    body: { budget: { enabled: true, dailyTokens: 1 } },
+  });
+  assert.equal(budgetUpdate.statusCode, 200, budgetUpdate.payload);
+  const limited = await oldBudgetCall(context);
+  assert.equal(limited.statusCode, 429, limited.payload);
+  assert.equal(state.calls, 1);
+});

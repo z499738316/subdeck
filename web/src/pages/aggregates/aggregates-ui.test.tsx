@@ -1332,6 +1332,59 @@ describe('SubscriptionList 统一卡片', () => {
   });
 });
 
+it('远程/本地/合并徽标与路径区分，合并在描述保留优先级', () => {
+  const remote = mountSubscriptionList({});
+  const remoteCard = remote.querySelector<HTMLElement>('[data-testid="subscription-card-sub-a"]')!;
+  expect(within(remoteCard).getByText('远程')).toBeTruthy();
+  expect(remoteCard.textContent).toContain('example.com');
+
+  const local = mountSubscriptionList({
+    subscription: {
+      name: 'sub-local',
+      displayName: '本地节点',
+      source: 'local',
+      host: 'local.example.com',
+    },
+  });
+  const localCard = local.querySelector<HTMLElement>(
+    '[data-testid="subscription-card-sub-local"]',
+  )!;
+  expect(within(localCard).getByText('本地')).toBeTruthy();
+  expect(localCard.textContent).toContain('本地订阅');
+  expect(localCard.textContent).not.toContain('远程');
+
+  const merged = mountSubscriptionList({
+    subscription: {
+      name: 'sub-merge',
+      displayName: '合并节点',
+      source: 'remote',
+      mergeSources: 'remoteFirst',
+      host: 'merge.example.com',
+    },
+  });
+  const mergedCard = merged.querySelector<HTMLElement>(
+    '[data-testid="subscription-card-sub-merge"]',
+  )!;
+  expect(within(mergedCard).getByText('合并')).toBeTruthy();
+  expect(mergedCard.textContent).toContain('合并来源（远程优先）');
+  expect(mergedCard.textContent).toContain('merge.example.com');
+});
+
+it('合并无 host 时路径显示「合并来源」并保留优先级', () => {
+  const container = mountSubscriptionList({
+    subscription: {
+      name: 'sub-merge',
+      displayName: '合并节点',
+      source: 'remote',
+      mergeSources: 'localFirst',
+      host: '',
+    },
+  });
+  const card = container.querySelector<HTMLElement>('[data-testid="subscription-card-sub-merge"]')!;
+  expect(card.textContent).toContain('合并来源（本地优先）');
+  expect(card.textContent).toContain('合并来源');
+});
+
 it('公开且启用的隐藏链接用服务端 publicPath 渲染「打开」，不出现 .yaml', () => {
   const container = mountSubscriptionList({
     subscription: { hasAccessToken: false },

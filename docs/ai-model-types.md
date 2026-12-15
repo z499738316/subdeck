@@ -17,7 +17,7 @@ supersedes: []
 - **模型类型 `modelType`**：这个模型「做什么任务」。固定 8 类，创建后不可修改：
   `chat`、`embedding`、`rerank`、`tts`、`asr`、`image`、`video`、`moderation`。
 - **端点 `endpoints[]`**：这个上游「说什么协议」。端点属于模型行（`resources.ai_models[i].endpoints`），存储为 `{name, type, path, method}`；编辑器每行两列「名称 + 单行 JSON」，JSON 只含 `path`/`method`/可选 `type`，无预览/无独立 type 输入；内置预设自带 `type`（全量 11 种，按模型类型禁用不兼容项）。端点可选：留空表示未配置、按有效类型+协议自动使用默认端点；非空时非对话最多 1 条、chat ≤16 条。资源级 `ai_endpoints` 仅保留为旧数据读取回退与保存镜像（首启用行有效端点），界面不再单独配置。
-- 类型只决定：端点兼容矩阵、默认端点与默认计费单位；能力（capabilities）与行 `typeConfig` 已冻结移除，旧字段仅后端读取回退，不展示/不写新值。
+- 类型只决定：端点兼容矩阵、默认端点与默认计费单位；除 TTS 资源的资源级供应商/专属配置外，`capabilities` 与行级 `typeConfig` 仍冻结移除，旧字段仅后端读取回退，不展示/不写新值。
 
 ### 1.1 类型与默认单位
 
@@ -32,7 +32,7 @@ supersedes: []
 | `video` | 视频生成 | `video_seconds` |
 | `moderation` | 内容审核 | `tokens` |
 
-模型行只保留 `type`（8 类之一）；旧 `capabilities`/行 `typeConfig` 不再读写、不参与路由/端点/聚合/计费。公开 `/v1/models`、`/info` 的 `capabilities` 字段保留但恒为 `[]`，避免旧客户端解析失败。
+模型行只保留 `type`（8 类之一）；旧 `capabilities`/行 `typeConfig` 不再读写、不参与路由/端点/聚合/计费（TTS 资源级 `typeConfig` 白名单字段除外，见 §3.2）。公开 `/v1/models`、`/info` 的 `capabilities` 字段保留但恒为 `[]`，避免旧客户端解析失败。
 
 ### 1.2 端点兼容矩阵
 
@@ -97,7 +97,7 @@ AI 聚合 `config = { mode, targets[], budget? }`：
 ### 3.2 ASR 与 TTS
 
 - ASR：只接受 `multipart/form-data`（否则 415）；请求体上限 25MB，超限 413；两种情况都不触达上游。原始字节、boundary 与字段值原样转发。响应 JSON 原样返回；日志不写音频内容、转写文本或 `speakers[].speaker_id`。
-- TTS：端点类型固定 `audio-speech`，由 `typeConfig.provider` 选择 `openai` / `azure` / `volcengine-v1` / `volcengine-v3` / `minimax`。五 provider 全部走同一条适配链路：网关负责路径、鉴权、请求字段与响应二进制化；完整音频缓冲成功后才返回，不返回半截音频、不落盘、不转码。成功响应只包含音频字节，没有 JSON 包装/base64 文本/302。
+- TTS：端点类型固定 `audio-speech`，由资源级 `typeConfig.provider` 选择 `openai` / `azure` / `volcengine-v1` / `volcengine-v3` / `minimax`。仅当资源类型为 `tts` 或至少一行模型的有效类型为 `tts` 时，编辑器在「基础信息」显示资源级「TTS 上游配置」并可读写白名单字段；非 TTS 资源不显示、不写 `typeConfig` 并保留旧值。`provider` 必选且五选一；可选字段 `defaultVoice`、`format`、`sampleRate`、`authMode`、`resourceId`、`protocol`、`cluster`、`apiVersion` 按 provider 生效（字段范围与默认值：`format` openai/azure/volcengine-v1 支持 `mp3/opus/aac/flac/wav/pcm`，volcengine-v3 支持 `mp3/pcm/opus/ogg_opus`，minimax 支持 `mp3/pcm/flac/wav`；`sampleRate` 8000/16000/22050/24000/32000/44100/48000；`authMode` new-console/legacy；`resourceId` 默认 `seed-tts-2.0`；`cluster` 默认 `volcano_tts`；`apiVersion` 默认 `2024-02-15-preview`；`defaultVoice` ≤128 字符且无控制字符）。`protocol` 仅支持 `http-chunked`，不支持 `sse`：不提供 `sse` 可选项，提交 `sse` 保存时拒绝并给出字段错误。五 provider 全部走同一条适配链路：网关负责路径、鉴权、请求字段与响应二进制化；完整音频缓冲成功后才返回，不返回半截音频、不落盘、不转码。成功响应只包含音频字节，没有 JSON 包装/base64 文本/302。
 - TTS provider 摘要：OpenAI 用 Bearer 与 `/v1/audio/speech`；Azure 用 `api-key` 与 deployment URL；火山 v1 用 `appid|access_token` 与 `/api/v1/tts`；火山 v3 用 `X-Api-Key`（new-console 仅单 Key）或 `X-Api-App-Id`+`X-Api-Access-Key`（legacy）、`X-Api-Resource-Id` 与 NDJSON 结束码 `20000000`；MiniMax 用 `voice_setting` / `audio_setting`，响应 hex 音频解码，http(s) URL 统一返回 502 且 0 计费。
 - TTS 限额：所有 provider 统一 `input` ≤300 个 Unicode 码点；空/纯空白或超限返回 400，均不触达上游。超时 120 秒（504）、音频 32MB / 原始响应 48MB / NDJSON 单行 8MB（502）。缺少/未知 `provider`、迁移未完成与 provider 专属字段非法均显式 4xx/502（重存场景固定 `error.code=tts_resource_needs_resave`），不静默降级。
 - TTS 计费：按 `characters` 计费；MiniMax 优先 `extra_info.usage_characters`（异常放大按 300 夹取）。五 provider 都只在完整音频成功产出后计费一次；失败、空音频、超时、解析失败、配置错误、迁移未完成与客户端断开均 0 计费。openai/azure 也必须完整缓冲后才计费。
@@ -105,7 +105,7 @@ AI 聚合 `config = { mode, targets[], budget? }`：
 - TTS 音色：请求 `voice` 优先，空白回退 `typeConfig.defaultVoice`；不拉取音色列表，未知音色透传。v3 2.0 资源下 OpenAI 别名回落到默认音色（小何 2.0），默认音色明显为 1.0 时返回 502 且不触达上游。
 - 管理员连接测试：TTS 固定用「你好，这是 Subdeck TTS 试听」（20 码点）与资源 `defaultVoice` 发起一次上游请求；成功时 `POST /api/v1/ai/models/actions/test` 复用该响应返回 `result.audio`（标准 Base64，无 `data:` 前缀/换行）、`result.audioContentType` 与 `result.audioBytes`，不二次合成。解码后音频 ≤2MiB 才返回 Base64；超限仍 HTTP 200 并返回 `audioBytes` 与 `result.audioError.code=tts_test_audio_too_large`，不返回半截音频；空音频/解码失败返回 502 `tts_test_audio_empty` / `tts_test_audio_invalid`。测试响应 `cache-control: no-store`，不写用量/审计/版本，不记录音频、Base64、Key 或 `Authorization`，也不计费。
 - 管理页试听：仅 TTS 连接测试成功且带 `result.audio` 时显示「试听」；点击后才在浏览器内 Base64→Blob 并挂 `<audio controls>`，不自动播放、不下载/保存/转存，不走 `localStorage`/`sessionStorage`/页面 URL。重测、关闭编辑器、路由离开、`pagehide`/`unload` 时移除播放器、清 `src` 并 `URL.revokeObjectURL`。超过 2MiB 禁用试听并提示，空/非法/播放失败显示可读提示；管理页 CSP 以 `media-src 'self' blob:` 允许本地 Blob 音频。公开 `/ai/<slug>/v1/audio/speech` 的二进制契约、32MB 上限、计费与失败切换不变。
-- 旧 `volc-tts` 端点类型、`voices/formats/sampleRates/strictVoices/speaker` 字段不再读取或归一。启动迁移会为旧资源回填 `provider=openai`、把 `voices[0]` 转为 `defaultVoice` 并清理旧字段；不可迁移资源保留原值，编辑页显示「需重新保存」，公开请求 502。
+- 旧 `volc-tts` 端点类型不再接受；`voices/formats/sampleRates/strictVoices/speaker` 废弃字段不再读取、渲染或写回。TTS 资源保存时仅合并白名单字段，未知旧键原样保留；已有合法 `provider` 的旧资源无需重填继续工作，缺失/非法 `provider` 或含旧单厂商结构的资源保持「需重新保存」状态（公开请求 502 `tts_resource_needs_resave`），在编辑器补选 `provider` 并保存后恢复；保存与启动不会自动猜测或回填 `provider`。
 - 视频内容、音频内容、声纹、上游 Key / 管理员凭据不写入日志、数据库、审计、版本快照或导出。
 - AI 网关访问日志：每次真正向上游发请求前记录本次密钥的 ID 与名称（落库取最后一次尝试），`detail.upstream_key_id` 为 `ai_upstream_keys.id`（上游「不需要鉴权」记 0），`detail.upstream_key_name` 为清洗后的名称（≤60 码点，id=0 时不写）；非 499 行另记 `detail.candidate_index`（最后被发出的候选序号，1 起）与 `detail.upstream_attempts`（实际发出的上游请求数，含换密钥与 thinking 重试）。499 行只写 `upstream_key_*`，候选与次数看 `abort_candidate_index` / `abort_upstream_attempts`，`abort_*` 四键不变。未触达上游的行不写这 4 个键。只记 ID 与名称，不记密钥内容、打码值或上游地址；详情面板以「AI 模型 / 实际模型 / 命中候选 / 上游密钥」等中文行展示，`target_type` 不单独显示。
 
@@ -170,7 +170,7 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
   - embedding / rerank / moderation 的 tokens 模式；
   - 非 token 类型在预算编辑器中隐藏 token 输入，已保存的 token 限额保留但不参与拦截 / 告警；
   - `per_request`、`expression`、非 tokens 的 `per_unit` 不参与 token 预算。
-- 资源级预算自 P1a 1a 起停止配置与执行：`GET /api/v1/resources/:id/ai-budget` 只读保留旧值，`PUT` 返回 400；UI 不提供资源级预算入口，网关不按资源预算拦截。
+- 资源级预算自 P1a 1a 起停止配置与执行：`GET /api/v1/resources/:id/ai-budget` 只读保留旧值，`PUT` 返回 405 与 `Allow: GET`（只读拒绝）；UI 不提供资源级预算入口，网关不按资源预算拦截。
 - 模型级预算 `ai_models[i].budget` 本轮只保存/回读/版本/审计，**不执行**；`ai_usage_counters` 结构不变。
 - 聚合预算继续执行：硬限额 429、`warn` 只告警、全局执行开关不变。
 
@@ -233,7 +233,7 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
 
 ## 5. 资源字段与版本快照
 
-`ai_models` 每项：`{model(上游名), mappings(原始/对外名数组≥1，资源内唯一，默认[model]), enabled, type, endpoints:[{name,type,path,method}], pricing?, budget?}`；无 `upstream`/`capabilities`/行 `typeConfig`。资源级 `ai_model_type`/`ai_capabilities`/`ai_type_config`/`ai_limits`/`ai_pricing_*`/`ai_budget` 列保留为旧数据回退；`ai_upstream_keys.sort` 列保留。
+`ai_models` 每项：`{model(上游名), mappings(原始/对外名数组≥1，资源内唯一，默认[model]), enabled, type, endpoints:[{name,type,path,method}], pricing?, budget?}`；无 `upstream`/`capabilities`/行 `typeConfig`。资源级 `ai_type_config` 用于 TTS 资源级白名单配置（非 TTS 资源保留旧数据只读回退）；`ai_model_type`/`ai_capabilities`/`ai_limits`/`ai_pricing_*`/`ai_budget` 列保留为旧数据回退；`ai_upstream_keys.sort` 列保留。
 
 - 旧资源启动迁移：旧条目 `{model:逻辑名, upstream}` → `{model: upstream||逻辑名, mappings:[逻辑名], ...}`；空列用 `ai_model` 回填单行单映射；旧资源级端点复制到首行并补 `name`；旧资源级 `configured=true` 价格复制到迁移行；`ai_model` 镜像=首启用行首映射、`ai_endpoints` 镜像=首启用行端点；连续两次启动结果一致。
 - 版本快照的 `ai.models[]` 含 `model/mappings/enabled/type/endpoints(name)/pricing?/budget?`；恢复旧快照按同一迁移规则转换并复制旧价，无 budget 补空；恢复新快照不丢映射/行价/预算；模型改名/单行多映射变化都会出现在 diff。

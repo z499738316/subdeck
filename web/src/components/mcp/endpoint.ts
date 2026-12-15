@@ -43,9 +43,12 @@ export function saveEndpointTools(endpoint: McpEndpointRef, input: JsonObject) {
     : api.saveMcpServerTools(endpoint.id, input);
 }
 
-/** 只有内置端点有服务端“恢复默认”接口；外部/聚合恢复默认只回填草稿。 */
+/** 只有内置端点有服务端“恢复默认”接口；外部/聚合恢复默认走按端点保存工具开关。 */
 export function resetEndpointTools(endpoint: McpEndpointRef) {
-  return isBuiltinEndpoint(endpoint) ? api.resetMcpTools() : Promise.resolve(null);
+  if (!isBuiltinEndpoint(endpoint)) {
+    return Promise.reject(new Error('仅内置 MCP 端点支持立即恢复默认'));
+  }
+  return api.resetMcpTools();
 }
 
 /** Token 轮换/撤销走全局端点（server/aggregation 共用）。 */

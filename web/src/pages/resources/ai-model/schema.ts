@@ -7,6 +7,7 @@ import {
   NAME_MAX,
 } from './constants';
 import { modelRowsSchema } from './schema-models';
+import { ttsBaseUrlRule, ttsValidationIssues } from './tts-config';
 import { validateModelRows } from './validation';
 
 export interface KeyIssue {
@@ -14,9 +15,9 @@ export interface KeyIssue {
   message: string;
 }
 
-function baseUrlError(value: string): string | null {
+function baseUrlFormatError(value: string): string | null {
   const raw = value.trim();
-  if (!raw) return '接口地址不能为空';
+  if (!raw) return null;
   if (raw.length > 2048) return '接口地址不能超过 2048 个字符';
   const withScheme = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(raw) ? raw : `https://${raw}`;
   let parsed: URL;
@@ -36,13 +37,24 @@ function baseUrlError(value: string): string | null {
 const baseUrlSchema = z
   .string()
   .trim()
-  .min(1, '接口地址不能为空')
   .superRefine((value, ctx) => {
-    const error = baseUrlError(value);
+    const error = baseUrlFormatError(value);
     if (error) ctx.addIssue({ code: 'custom', message: error });
   });
 
-/** 表单值（P1a 1a）：连接 + 模型行；密钥在独立有序列表中即时保存，不进入表单。 */
+const ttsConfigFormSchema = z.object({
+  provider: z.string().optional(),
+  defaultVoice: z.string().optional(),
+  format: z.string().optional(),
+  sampleRate: z.string().optional(),
+  authMode: z.string().optional(),
+  resourceId: z.string().optional(),
+  protocol: z.string().optional(),
+  cluster: z.string().optional(),
+  apiVersion: z.string().optional(),
+});
+
+/** 表单值（P1a 1a）：连接 + 模型行 + TTS 资源级配置；密钥在独立有序列表中即时保存。 */
 export const aiModelFormSchema = z
   .object({
     name: z.string().trim().min(1, '名称不能为空').max(NAME_MAX, `名称不能超过 ${NAME_MAX} 个字符`),
@@ -54,9 +66,22 @@ export const aiModelFormSchema = z
     baseUrl: baseUrlSchema,
     models: modelRowsSchema,
     auth: z.enum(['auto', 'none']),
+    /** TTS 资源级配置：仅 hasTtsRows 时参与校验/提交；非 TTS 忽略。 */
+    tts: ttsConfigFormSchema.optional(),
   })
   .superRefine((values, ctx) => {
+    const baseRule = ttsBaseUrlRule(values);
+    if (!String(values.baseUrl ?? '').trim() && baseRule.required) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['baseUrl'],
+        message: baseRule.emptyError || '接口地址不能为空',
+      });
+    }
     validateModelRows(values, ctx);
+    for (const issue of ttsValidationIssues(values)) {
+      ctx.addIssue({ code: 'custom', path: ['tts', issue.field], message: issue.message });
+    }
   });
 
 export type AiModelFormValues = z.infer<typeof aiModelFormSchema>;

@@ -5,6 +5,7 @@ import { hasRowBudgetValues, rowBudgetToPayload } from '@/lib/ai-model-budget';
 import { defaultBillingUnit, defaultUnitSize, deriveProtocol } from './constants';
 import { formModelRows } from './form-models';
 import type { AiModelFormValues, AiRowPricingValues, BudgetFormValues } from './schema';
+import { hasTtsRows, ttsConfigToPayload } from './tts-config';
 
 export function parseOptionalNumber(text: string, fallback = 0): number {
   const raw = String(text ?? '').trim();
@@ -101,15 +102,17 @@ export function modelRowsPayload(values: AiModelFormValues): JsonObject[] {
   });
 }
 
-/** 保存 payload：模型行（含行预算）、连接与密钥；不写资源级预算/key 策略。 */
+/** 保存 payload：模型行（含行预算）、连接与密钥；仅含 TTS 行时写资源级 TTS typeConfig。 */
 export function buildAiPayload(values: AiModelFormValues): JsonObject {
   const models = modelRowsPayload(values);
-  return {
+  const ai: JsonObject = {
     baseUrl: normalizeBaseUrlValue(values.baseUrl),
     models,
     model: primaryMappingOfRows(values.models),
     auth: values.auth,
   };
+  if (hasTtsRows(values)) ai.typeConfig = ttsConfigToPayload(values.tts);
+  return ai;
 }
 
 /** 保存 payload：只含资源字段与 AI 配置；修订号由调用方通过 If-Match 发送。 */
@@ -126,7 +129,7 @@ export function buildUpdatePayload(values: AiModelFormValues): JsonObject {
  * 测试连接：后端仍是单模型契约，前端按选中行合成单模型请求。
  * - ai.model = 选中行 model（上游模型名）；
  * - ai.modelType = 行有效类型；ai.endpoints = 行有效端点（带 name）；
- * - 不发 mappings/pricing/budget/capabilities/typeConfig。
+ * - 不发 mappings/pricing/budget/capabilities/typeConfig（测试连接保存后使用已存配置）。
  */
 export function buildTestPayload(
   resource: ResourceView,
