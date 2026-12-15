@@ -132,6 +132,7 @@ export function RouteEffects({
     navigationType,
     mainRef,
     scrollRef,
+    scrollState,
   ]);
 
   return progressKey ? (

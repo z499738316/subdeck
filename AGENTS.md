@@ -5,7 +5,7 @@ Subdeck（订阅控制台）是自托管的订阅聚合与 AI 网关管理台：
 ## 技术栈
 
 - 运行时：Node.js 26（以 `package.json` 的 `engines` 为准），ESM；运行时依赖白名单 `fastify`、`@fastify/cookie`、`@fastify/cors`、`@fastify/csrf-protection`、`@fastify/env`、`@fastify/error`、`@fastify/etag`、`@fastify/helmet`、`@fastify/multipart`、`@fastify/rate-limit`、`@fastify/request-context`、`@fastify/static`、`nodemailer`（4.13.0 起）、`pino`（3.0.1 起）、`undici`（4.12.0 起）。默认入口是 Fastify（`server.ts` → `src/entry/fastify-entry.ts` → `src/composition/fastify-app.ts`），无旧 HTTP 回退。
-- 后端：`server.ts`、`src/entry/`、`src/composition/`、`src/http/fastify/`（路由/插件）、`src/platform/`（DB/迁移/密钥）、`src/shared/`、`src/infra/`、`src/modules/`（领域模块）、`node:sqlite`。全量 TS 迁移完成（批次 0–10l，4.18.0 起）：生产用 `npm run build:backend` 的 `dist/` 产物启动，新业务源文件必须 `.ts`；当前处于发布后冻结观察期，解冻由用户决定；细则见 `docs/coding-standards.md` §27。
+- 后端：`server.ts`、`src/entry/`、`src/composition/`、`src/http/fastify/`（路由/插件）、`src/platform/`（DB/迁移/密钥）、`src/shared/`、`src/infra/`、`src/modules/`（领域模块）、`node:sqlite`。全量 TS 迁移完成（批次 0–10l，4.18.0 起）：生产用 `npm run build:backend` 的 `dist/` 产物启动，新业务源文件必须 `.ts`；冻结观察期已于 2026-12-15 由用户解冻，新功能/新页面/新 API/新业务能力恢复；细则见 `docs/coding-standards.md` §27。
 - 前端：`web/`（Vite + React 19 + TypeScript + Tailwind CSS v4 + shadcn/ui/Radix），构建产物写入 `public/`。
 - 测试：`node:test`、Vitest + React Testing Library、Playwright。
 - 数据：SQLite `subdeck.db` + `secret.key`；测试必须用临时 `DATA_DIR`，不得碰仓库 `data/`。
@@ -45,7 +45,7 @@ node dist/scripts/db-restore.js --backup <目录> --data-dir <绝对目录> [--f
 - 跨主机破坏性操作（PVE/CT 销毁、存储销毁、NAS 系统变更）必须先向用户确认命令、影响、回滚方式。
 - 不删除历史文档；只归档。`docs/archive/` 下的内容不得作为当前规范。
 - 不手改构建产物；不 force-push；不做旧版兼容，替代旧功能时在产物与汇报中列「不兼容变更（旧 → 新）」。
-- 全量 TS 冻结期（至用户解冻前）：不做新功能/新页面/新 API/新业务能力；仓库根（含 `server.*`，基线中已有根配置除外）、`src/**`、`web/src/**`、`test/**`、`scripts/**`、`tools/**` 不得新增 `.js/.jsx/.mjs/.cjs`（批次 10k 起无目录豁免；固定基线 `79df9c73` 中已存在的路径仍放行，公开仓库无该私有基线时回退到公开快照根提交 `f356d681`；根业务入口 `server.ts`，`tools/**` 41/41 `.ts`）；`dist/` 不提交、不进公开树。
+- 新代码必须 `.ts`（2026-12-15 已解冻，不再冻结新功能）：仓库根（含 `server.*`，基线中已有根配置除外）、`src/**`、`web/src/**`、`test/**`、`scripts/**`、`tools/**` 不得新增 `.js/.jsx/.mjs/.cjs`（批次 10k 起无目录豁免；固定基线 `79df9c73` 中已存在的路径仍放行，公开仓库无该私有基线时回退到公开快照根提交 `f356d681`；根业务入口 `server.ts`，`tools/**` 41/41 `.ts`）；`dist/` 不提交、不进公开树。
 - 公开仓库前必须通过 `npm run public:check`（0 命中）、`npm run licenses:check` 与 `docs:check`；不公开真实域名/IP/邮箱/凭据路径。
 
 ## 仓库地图

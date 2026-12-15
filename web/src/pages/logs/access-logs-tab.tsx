@@ -143,16 +143,27 @@ function AccessFiltersSection(props: AccessFiltersSectionProps) {
   );
 }
 
-function buildAccessQuery(
-  range: AccessRange,
-  kind: (typeof KIND_VALUES)[number],
-  status: (typeof STATUS_VALUES)[number],
-  q: string,
-  combo: string,
-  stream: boolean,
-  accessKeyId: number | null,
-  page: number,
-): AccessLogQuery {
+interface AccessQueryInput {
+  range: AccessRange;
+  kind: (typeof KIND_VALUES)[number];
+  status: (typeof STATUS_VALUES)[number];
+  q: string;
+  combo: string;
+  stream: boolean;
+  accessKeyId: number | null;
+  page: number;
+}
+
+function buildAccessQuery({
+  range,
+  kind,
+  status,
+  q,
+  combo,
+  stream,
+  accessKeyId,
+  page,
+}: AccessQueryInput): AccessLogQuery {
   const queryParams: AccessLogQuery = {
     range,
     kind: kind === 'all' ? undefined : kind,
@@ -184,7 +195,7 @@ export function AccessLogsTab() {
   const stats = useTraffic(statsRange, kind === 'ai');
   const settings = useSettingsQuery();
   const query = useAccessLogs(
-    buildAccessQuery(range, kind, status, q, combo, stream, accessKeyId, page),
+    buildAccessQuery({ range, kind, status, q, combo, stream, accessKeyId, page }),
   );
   const data = query.data;
   const retentionDays = settings.data?.data.settings.logRetentionDays || '90';

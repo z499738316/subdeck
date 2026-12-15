@@ -5,32 +5,12 @@ import type { dataTableFeatures } from '@/components/common/data-table-features'
 import { StatusChip } from '@/components/common/status-chip';
 import type { AiSamplingSampleView } from '@/lib/contracts/generated';
 import { formatDateTime } from '@/lib/format';
-import {
-  ENDPOINT_LABELS,
-  PROTOCOL_LABELS,
-  SAMPLING_ERROR_LABELS,
-  abortStageLabel,
-  formatMs,
-  resultOf,
-} from './ai-sampling-model';
+import { PROTOCOL_LABELS, SAMPLING_ERROR_LABELS, formatMs } from './ai-sampling-model';
+import { statusText, statusTone } from './ai-sampling-status';
 
 type SampleColumn = ColumnDef<typeof dataTableFeatures, AiSamplingSampleView>;
 
-function statusTone(status: number): 'success' | 'danger' | 'warn' | 'neutral' {
-  if (status === 499) return 'warn';
-  if (status >= 200 && status < 400) return 'success';
-  if (status >= 400) return 'danger';
-  return 'neutral';
-}
-
-function statusText(status: number): string {
-  if (status === 499) return '499 中断';
-  if (status >= 200 && status < 400) return `${status} 成功`;
-  if (status >= 400) return `${status} 失败`;
-  return String(status);
-}
-
-export const samplingColumns: SampleColumn[] = [
+const samplingColumns: SampleColumn[] = [
   {
     header: '时间',
     meta: { mobileLabel: '时间' },
@@ -147,12 +127,6 @@ export const samplingColumns: SampleColumn[] = [
   },
 ];
 
-export function samplingRowLabel(row: AiSamplingSampleView): string {
-  return `采样 ${formatDateTime(row.createdAt)} · ${row.aggregateName || '未知聚合'} · ${
-    ENDPOINT_LABELS[row.endpointType] || row.endpointType || ''
-  } · ${abortStageLabel(row.abortStage) || ''} · ${resultOf(row)}`;
-}
-
 export function SamplingList({
   data,
   isLoading,
@@ -202,5 +176,3 @@ export function SamplingList({
     </div>
   );
 }
-
-export { statusText };

@@ -12,7 +12,7 @@ import { LoadingState } from '@/components/common/loading-state';
 import { KEY_MAX_COUNT, firstEnabledKeyId } from './keys-model';
 import { KeyRow } from './key-row';
 import type { AggregateKeysData } from './use-aggregate-keys';
-import type { AggregateKeysPanelController } from './aggregate-keys-panel';
+import type { AggregateKeysPanelController } from './use-aggregate-keys-panel';
 
 export function KeysHints({
   data,

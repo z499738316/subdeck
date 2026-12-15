@@ -91,3 +91,59 @@ export function rawQuery(rawUrl: string) {
     return new URLSearchParams();
   }
 }
+
+/** 已到期订阅聚合的占位订阅（按 target 格式返回只含提示节点的合法内容）。 */
+export const EXPIRED_SUBSCRIPTION_NODE_NAME = '当前订阅已到期停止';
+
+const EXPIRED_SS_USERINFO = Buffer.from('aes-128-gcm:expired', 'utf8').toString('base64url');
+const EXPIRED_SS_URI = `ss://${EXPIRED_SS_USERINFO}@127.0.0.1:1#${encodeURIComponent(EXPIRED_SUBSCRIPTION_NODE_NAME)}`;
+const EXPIRED_URI_LIST_BODY = `${EXPIRED_SS_URI}\n`;
+const EXPIRED_BASE64_URI_LIST_BODY = Buffer.from(EXPIRED_URI_LIST_BODY, 'utf8').toString('base64');
+const EXPIRED_CLASH_YAML_BODY = `proxies:
+  - name: "${EXPIRED_SUBSCRIPTION_NODE_NAME}"
+    type: socks5
+    server: 127.0.0.1
+    port: 1
+`;
+const EXPIRED_JSON_BODY = `${JSON.stringify([
+  {
+    name: EXPIRED_SUBSCRIPTION_NODE_NAME,
+    type: 'socks5',
+    server: '127.0.0.1',
+    port: 1,
+  },
+])}\n`;
+const EXPIRED_SINGBOX_BODY = `${JSON.stringify({
+  outbounds: [
+    {
+      type: 'socks',
+      tag: EXPIRED_SUBSCRIPTION_NODE_NAME,
+      server: '127.0.0.1',
+      server_port: 1,
+    },
+  ],
+})}\n`;
+const EXPIRED_SURGE_BODY = `${EXPIRED_SUBSCRIPTION_NODE_NAME} = socks5, 127.0.0.1, 1, username=expired, password=expired\n`;
+const EXPIRED_LOON_BODY = `${EXPIRED_SUBSCRIPTION_NODE_NAME} = Socks5, 127.0.0.1, 1, expired, expired\n`;
+const EXPIRED_QX_BODY = `shadowsocks=127.0.0.1:1, method=aes-128-gcm, password=expired, tag=${EXPIRED_SUBSCRIPTION_NODE_NAME}\n`;
+
+const EXPIRED_BODIES: Readonly<Record<string, string>> = Object.freeze({
+  mihomo: EXPIRED_CLASH_YAML_BODY,
+  stash: EXPIRED_CLASH_YAML_BODY,
+  egern: EXPIRED_CLASH_YAML_BODY,
+  json: EXPIRED_JSON_BODY,
+  singbox: EXPIRED_SINGBOX_BODY,
+  surge: EXPIRED_SURGE_BODY,
+  surgemac: EXPIRED_SURGE_BODY,
+  surfboard: EXPIRED_SURGE_BODY,
+  loon: EXPIRED_LOON_BODY,
+  quantumultx: EXPIRED_QX_BODY,
+  uri: EXPIRED_URI_LIST_BODY,
+  v2ray: EXPIRED_BASE64_URI_LIST_BODY,
+  shadowrocket: EXPIRED_BASE64_URI_LIST_BODY,
+  default: EXPIRED_BASE64_URI_LIST_BODY,
+});
+
+export function buildExpiredSubscription(formatId: unknown): string {
+  return EXPIRED_BODIES[String(formatId || '')] || EXPIRED_CLASH_YAML_BODY;
+}

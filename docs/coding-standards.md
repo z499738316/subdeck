@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-14
+updated: 2026-12-15
 canonical_for: ["coding-standards"]
 supersedes: []
 ---
@@ -17,6 +17,7 @@ supersedes: []
 - v3.2 变更（2026-11-25）：S6-7b 把单 render 函数上限由 80 收紧为 60，与单函数统一取严（`scripts/check-size.js`、`test/check-size.test.js` 同批；第 5 节）
 - v3.3 变更（2026-11-25）：S6-7c 把 `tools/**` 单函数上限由 90 收紧为 60，与单函数统一取严（`scripts/check-size.js`、`test/check-size.test.js`、`test/function-size-s6-7b.test.ts` 同批；第 5 节）
 - v3.4 变更（2026-12-10）：全量 TS 批次 0；生产构建改为 tsc → `dist/`，新增「新代码必须 `.ts`」与冻结期规则（第 27 节）
+- v3.4 解冻记录（2026-12-15）：用户决定解除全量 TS 冻结观察期（第 27.4 节）；第 27.1–27.3 的构建/启动、tsconfig 与「新代码必须 `.ts`」规则继续有效
 - 继承：v2 的后端模块边界、密钥强制、slug 唯一实现、不兼容变更清单、质量门禁原则继续有效
 
 ---
@@ -718,7 +719,7 @@ npm run e2e           # Playwright 真实 Chromium
 
 ---
 
-## 27. 全量 TypeScript 迁移（4.18.0 起，冻结期）
+## 27. 全量 TypeScript 迁移（4.18.0 起）
 
 ### 27.1 构建与启动（唯一路径）
 
@@ -735,17 +736,17 @@ npm run e2e           # Playwright 真实 Chromium
 
 ### 27.3 新代码必须 `.ts`
 
-- 冻结期内仓库根（含 `server.*`）、`src/**`、`web/src/**`、`test/**`、`scripts/**`、`tools/**` 不得新增 `.js`/`.jsx`/`.mjs`/`.cjs`；判定固定以批次 0 基线 `79df9c73`（4.17.0）为准，不随门禁 base/CI push 事件漂移，基线中已存在的根配置（如 `eslint.config.js`）允许修改；公开仓库的全新历史不含该私有基线时回退到公开快照根提交 `f356d681`，判定口径不变；`npm run check:no-new-js` 在 `gate:dev` 与 `gate:test` 中阻断，CI 静态检查阶段显式执行（含 `.gitignore` 隐藏文件与符号链接），两条基线都不可解析时 fail closed。`GATE_JS_BASELINE_REF` 仅供测试夹具覆盖基线，流水线与 CI 不得设置。
+- 仓库根（含 `server.*`）、`src/**`、`web/src/**`、`test/**`、`scripts/**`、`tools/**` 不得新增 `.js`/`.jsx`/`.mjs`/`.cjs`；判定固定以批次 0 基线 `79df9c73`（4.17.0）为准，不随门禁 base/CI push 事件漂移，基线中已存在的根配置（如 `eslint.config.js`）允许修改；公开仓库的全新历史不含该私有基线时回退到公开快照根提交 `f356d681`，判定口径不变；`npm run check:no-new-js` 在 `gate:dev` 与 `gate:test` 中阻断，CI 静态检查阶段显式执行（含 `.gitignore` 隐藏文件与符号链接），两条基线都不可解析时 fail closed。`GATE_JS_BASELINE_REF` 仅供测试夹具覆盖基线，流水线与 CI 不得设置。
 - 存量 JS 可以修改、可以 rename 为 `.ts`；`.d.ts`、`.mts`、`.cts` 与生成物放行；批次 10k 起 `test/**`、`scripts/**`、`tools/**` 不再豁免（目录豁免清单为空，只减不增；基线路径仍按路径集合放行）。
 - JSDoc 类型标注只在把该文件迁移到 `.ts` 时删除；批次 4b 起 `checkJs: false` 期间未迁移 JS 不再被类型检查，也不再为其新增/维护 JSDoc 类型注解；批次 10k 起 `allowJs:false`、全仓 `.ts` JSDoc 类型标签为 0。
 
-### 27.4 冻结期
+### 27.4 冻结期（2026-12-15 已解冻）
 
-- 开始：4.18.0 批次 0 合入；结束：方案 Definition of Done 全部满足，且全量 TS 版本观察一个发布周期无回滚、无类型相关线上故障后由用户解冻。
-- 进度：批次 0–10l 已完成，并随 4.18.0 于 2026-12-13 发布（tag `v4.18.0`）；源目录 0 个 `.js/.mjs/.cjs`（仅根 `eslint.config.js` 与 `web/public/theme-init.js` 两个非业务 JS），JSDoc 类型标签全仓 0。当前处于发布后观察期，解冻由用户决定。
-- 禁止：新功能、新页面、新 API、新业务能力、新运行时依赖、无关重构、非必要 schema 变更、UI 改版。
-- 允许：TS 迁移与类型化、测试/文档/门禁/CI 调整、必要 bug 修复与安全修复（最小改动、恢复既有行为）、发布与回滚。
-- 例外只有用户能批准，并在任务产物记录批准来源；新需求登记 backlog（`docs/tech-debt.md` §6）不实现；紧急安全修复单独任务、单独发布、写回滚。
+- 开始：4.18.0 批次 0 合入；结束：2026-12-15 用户决定解冻（全量 TS 随 4.18.0 于 2026-12-13 发布，观察期内无回滚、无类型相关线上故障）。
+- 进度：批次 0–10l 已完成，并随 4.18.0 于 2026-12-13 发布（tag `v4.18.0`）；源目录 0 个 `.js/.mjs/.cjs`（仅根 `eslint.config.js` 与 `web/public/theme-init.js` 两个非业务 JS），JSDoc 类型标签全仓 0。2026-12-15 用户解冻，冻结观察期结束。
+- 冻结期内（已结束）禁止：新功能、新页面、新 API、新业务能力、新运行时依赖、无关重构、非必要 schema 变更、UI 改版。
+- 冻结期内（已结束）允许：TS 迁移与类型化、测试/文档/门禁/CI 调整、必要 bug 修复与安全修复（最小改动、恢复既有行为）、发布与回滚。
+- 冻结期内（已结束）例外只有用户能批准，并在任务产物记录批准来源；新需求登记 backlog（`docs/tech-debt.md` §6）不实现；紧急安全修复单独任务、单独发布、写回滚。解冻后新功能/新页面/新 API/新业务能力按正常流程与风险分级实施，§27.1–§27.3 的构建/启动、tsconfig 与「新代码必须 `.ts`」规则继续有效。
 - 迁移规则：先 rename 再补类型；不改行为/文案/契约；每批独立发布、行为等价、可回滚；测试与业务同批迁移，最晚批次 8。批次 10a 已完成后端 strict 收口；批次 10b/10c 已完成 ai-gateway 62 个 `.js → .ts`（62/62 收口），批次 10d 已完成 ai-assistant 8 个 `.js → .ts`（8/8 收口）与 ai-tools 前 21 个 `.ts`，批次 10e 已完成 ai-tools 其余 21 个 `.js → .ts`（42/42 收口），批次 10f 已完成 backup 18 个 `.js → .ts`（18/18 收口），批次 10g 已完成 tvbox 17 + vm-metrics 9 个 `.js → .ts`（17/17、9/9 收口），批次 10h 已完成 monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats/proxy/mcp-server 各 1 个 `.js → .ts`（28/28 收口，`src/modules` 全 TS、`src/**` 递归 0 `.js`）；strict 直接 0 错误，733 受检/523 modules/737 仓库 TS/738 include/738 `--listFiles`/0 传递 JS；`tsconfig.test` 批次 10j 起 `allowJs:false`（3,264 → 0，program 370）；批次 10k 已完成 base strict 家族 8 项统一、backend/build `allowJs:false`、`check-no-new-js` 覆盖 test/scripts/tools 与 CI 显式检查、JSDoc 类型标签全仓 0；批次 10l 已完成 `outboundFetch` 语义 any 宽 seam 清理（迁移终点）。
 - 门禁步骤清单唯一来源是 `scripts/lib/gate-steps.ts`；新增/删除步骤必须同步契约测试，防止静默删除。
 

@@ -2,7 +2,7 @@
 
 Subdeck is a self-hosted subscription aggregation and AI gateway console. It manages proxy rules, TVBox sources, Legado book sources, proxy subscriptions, AI models, MCP endpoints and host/service monitoring in one instance, and publishes fixed public URLs for clients such as Nikki/mihomo, TVBox, Legado/Reader and Claude Code/CC Switch.
 
-Current version: **4.20.0** (source of truth: `package.json`).
+Current version: **4.21.0** (source of truth: `package.json`).
 
 - One Node.js process, one Docker image, SQLite storage. Runtime dependencies are limited to `fastify`, `@fastify/cookie`, `@fastify/cors`, `@fastify/csrf-protection`, `@fastify/env`, `@fastify/error`, `@fastify/etag`, `@fastify/helmet`, `@fastify/multipart`, `@fastify/rate-limit`, `@fastify/request-context`, `@fastify/static`, `nodemailer`, `pino`, and `undici`; the default entry point is Fastify.
 - React 19 + Vite + Tailwind CSS v4 frontend with dark/light themes and a usable 390px mobile layout.
@@ -22,7 +22,7 @@ Resources are aggregation sources only. They no longer have resource-level publi
 - **AI gateway**: `/ai/<slug>` exposes chat, embedding, rerank, TTS, ASR, image, video and moderation through one address. Targets map to model rows with primary/backup or regular modes (higher priority first, weighted peers), failover, cooldown, SSE streaming, tool calls, `/v1/models`, `count_tokens`, budgets and usage logs.
 - **MCP**: resource-level `/mcp/s/<slug>`, aggregate-level `/mcp/g/<slug>` and the built-in `subdeck` endpoint. Tokens are bound to endpoints, with tool toggles and rate limits.
 - **AI assistant**: built into the web UI and compatible with OpenAI Chat Completions. Tools can fetch, probe and diagnose resources, aggregates, TVBox, rules, AI endpoints and logs; write operations are proposals until approved. It does not use the MCP transport; it only shares the MCP tool registry and executor.
-- **Observability**: traffic statistics, AI usage, access logs, audit logs and notification records. Notifications support Feishu/Lark bot, PushPlus, generic webhook, ntfy, Bark and Gotify.
+- **Observability**: traffic statistics, AI usage, access logs, audit logs and notification records. Notifications support generic webhooks (standard JSON, Feishu text or custom templates) and email (SMTP), covering 20 event types.
 - **Monitoring**: host management with a one-command Go collector (`hk_` token, public report endpoint, expiry/tags, artifact download with SHA-256, optional signed auto-upgrade), plus service availability monitoring over HTTP/TCP/Ping with heartbeats, 24h/30d availability, certificates, notifications and an optional public status page.
 - **Health checks**: network-level checks for book sources, proxy subscriptions and TVBox/live sources. Results never store full URLs or sensitive headers.
 

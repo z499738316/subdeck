@@ -124,20 +124,30 @@ function markAccessKey(
   });
 }
 
+interface ResolvePublicAggregateInput {
+  ctx: { aggregates: PublicAggregates };
+  request: PublicRequest;
+  reply: PublicReply;
+  slug: unknown;
+  kind: unknown;
+  allowExpired?: boolean;
+}
+
 /**
  * 返回本次请求可用的聚合：命中密钥时用浅拷贝把 accessToken 替换为本次凭据，
  * 供 TVBox/profile 派生链接与内容缓存做按密钥隔离；未命中或匿名时保持原值。
  */
-export function getPublicAggregate(
-  ctx: { aggregates: PublicAggregates },
-  request: PublicRequest,
-  reply: PublicReply,
-  slug: unknown,
-  query: unknown,
-  kind: unknown,
-) {
+function resolvePublicAggregate({
+  ctx,
+  request,
+  reply,
+  slug,
+  kind,
+  allowExpired = false,
+}: ResolvePublicAggregateInput) {
   const aggregate = findAggregate(ctx.aggregates, slug, kind);
-  if (!aggregate || !aggregate.enabled || isAggregateExpired(aggregate.expiresAt)) return null;
+  if (!aggregate || !aggregate.enabled) return null;
+  if (!allowExpired && isAggregateExpired(aggregate.expiresAt)) return null;
   if (!ctx.aggregates.accessKeyAuth) {
     // 兼容测试桩/最小装配：无密钥服务时退回单 token 语义。
     if (aggregate.accessToken) {
@@ -160,6 +170,29 @@ export function getPublicAggregate(
     accessKeyId: Number(result.key.id),
     accessKeyName: cleanKeyName(result.key.name),
   };
+}
+
+export function getPublicAggregate(
+  ctx: { aggregates: PublicAggregates },
+  request: PublicRequest,
+  reply: PublicReply,
+  slug: unknown,
+  query: unknown,
+  kind: unknown,
+) {
+  return resolvePublicAggregate({ ctx, request, reply, slug, kind });
+}
+
+/** 订阅聚合到期后仍需通过鉴权并返回占位内容；其余聚合维持到期不可访问。 */
+export function getPublicAggregateAllowExpired(
+  ctx: { aggregates: PublicAggregates },
+  request: PublicRequest,
+  reply: PublicReply,
+  slug: unknown,
+  query: unknown,
+  kind: unknown,
+) {
+  return resolvePublicAggregate({ ctx, request, reply, slug, kind, allowExpired: true });
 }
 
 export function mark(ctx: unknown, reply: PublicReply, patch: Record<string, unknown>) {

@@ -33,6 +33,7 @@ interface ExpirySource {
   objectTable: string;
   stateTable: string;
   idColumn: string;
+  kindColumn?: string;
 }
 
 const SOURCES: Readonly<Record<string, ExpirySource>> = Object.freeze({
@@ -42,6 +43,7 @@ const SOURCES: Readonly<Record<string, ExpirySource>> = Object.freeze({
     objectTable: 'aggregates',
     stateTable: 'aggregate_expiry_notice_state',
     idColumn: 'aggregate_id',
+    kindColumn: 'kind',
   },
   mcp_aggregations: {
     label: 'MCP 聚合',
@@ -62,6 +64,7 @@ interface ExpiryObjectRow extends SqlRow {
   id: number;
   name: string;
   expires_at: string;
+  kind: string;
 }
 
 interface ExpiryContext {
@@ -172,6 +175,10 @@ export function pruneExpiryState(
   }
 }
 
+function isSubstoreRow(source: ExpirySource, row: ExpiryObjectRow): boolean {
+  return source.objectTable === 'aggregates' && row.kind === 'substore';
+}
+
 function buildExpiringPayload({
   source,
   row,
@@ -186,6 +193,9 @@ function buildExpiringPayload({
   nowMs: number;
 }): NotifyPayload {
   const name = cleanText(row.name, 60) || `${source.label} ${row.id}`;
+  const hint = isSubstoreRow(source, row)
+    ? '提示：请在到期前续期，到期后订阅链接会返回到期占位节点。'
+    : '提示：请在到期前续期，到期后公开链接会失效。';
   return {
     eventType: 'aggregate_expiring',
     eventKey: stateKeyOf(source, row.id, row.expires_at, 'expiring'),
@@ -196,7 +206,7 @@ function buildExpiringPayload({
       `对象类型：${source.label}`,
       `到期时间：${formatLocalTime(expiresAt)}`,
       `剩余天数：${days} 天`,
-      '提示：请在到期前续期，到期后公开链接会失效。',
+      hint,
       `时间：${formatLocalTime(nowMs)}`,
     ].join('\n'),
     minIntervalMinutes: 0,
@@ -215,6 +225,7 @@ function buildExpiredPayload({
   nowMs: number;
 }): NotifyPayload {
   const name = cleanText(row.name, 60) || `${source.label} ${row.id}`;
+  const substore = isSubstoreRow(source, row);
   return {
     eventType: 'aggregate_expired',
     eventKey: stateKeyOf(source, row.id, row.expires_at, 'expired'),
@@ -224,8 +235,10 @@ function buildExpiredPayload({
       `名称：${name}`,
       `对象类型：${source.label}`,
       `到期时间：${formatLocalTime(expiresAt)}`,
-      '说明：到期后已自动停用，原公开链接已失效。',
-      '提示：续期后重新启用可恢复访问。',
+      substore
+        ? '说明：订阅已到期，公开链接返回「当前订阅已到期停止」占位节点。'
+        : '说明：到期后已自动停用，原公开链接已失效。',
+      substore ? '提示：续期后自动恢复访问。' : '提示：续期后重新启用可恢复访问。',
       `时间：${formatLocalTime(nowMs)}`,
     ].join('\n'),
     minIntervalMinutes: 0,
@@ -289,9 +302,10 @@ export function runAggregateExpiringNotices({
   let checked = 0;
   for (const table of Object.keys(SOURCES)) {
     const source = SOURCES[table];
+    const kindSelect = source.kindColumn ? `, ${source.kindColumn} AS kind` : ", '' AS kind";
     const rows = db
       .prepare(
-        `SELECT id, name, expires_at FROM ${table}
+        `SELECT id, name, expires_at${kindSelect} FROM ${table}
           WHERE enabled = 1 AND expires_at IS NOT NULL AND expires_at <> ''`,
       )
       .all() as ExpiryObjectRow[];
@@ -315,9 +329,9 @@ export function runAggregateExpiringNotices({
 }
 
 /**
- * 到期自动停用成功后登记「到期通知待发」（只在 UPDATE 命中 enabled=1 时调用）。
+ * 登记「到期通知待发」并返回是否首次登记（ON CONFLICT DO NOTHING，changes=1）。
  * 真正的派发由 runAggregateExpiredNotices 限量完成（F-01）；同一记录同一到期时间
- * 只登记一次（ON CONFLICT DO NOTHING），重新启用再停用也不重复通知。
+ * 只登记一次，重新启用再停用也不重复通知。订阅聚合到期不停用，也以首次登记去重审计。
  */
 export function markAggregateExpiredPending({
   db,
@@ -335,13 +349,15 @@ export function markAggregateExpiredPending({
   const expiresAt = parseTime(row.expires_at);
   if (!expiresAt) return false;
   try {
-    db.prepare(
-      `INSERT INTO ${source.stateTable}
-         (${source.idColumn}, expires_at, kind, last_attempt_at, sent_at)
-       VALUES (?, ?, 'expired', '', '')
-       ON CONFLICT(${source.idColumn}, expires_at, kind) DO NOTHING`,
-    ).run(Number(row.id), String(row.expires_at));
-    return true;
+    const result = db
+      .prepare(
+        `INSERT INTO ${source.stateTable}
+           (${source.idColumn}, expires_at, kind, last_attempt_at, sent_at)
+         VALUES (?, ?, 'expired', '', '')
+         ON CONFLICT(${source.idColumn}, expires_at, kind) DO NOTHING`,
+      )
+      .run(Number(row.id), String(row.expires_at));
+    return Number(result.changes) === 1;
   } catch (err) {
     log?.warn?.('聚合到期通知登记失败', { id: Number(row.id), error: errText(errLike(err)) });
     return false;
@@ -353,15 +369,19 @@ function pendingExpiredRows(
   source: ExpirySource,
   limit: number,
 ): ExpiryObjectRow[] {
+  const kindSelect = source.kindColumn ? `, obj.${source.kindColumn} AS kind` : ", '' AS kind";
+  const enabledSql = source.kindColumn
+    ? "(obj.enabled = 0 OR obj.kind = 'substore')"
+    : 'obj.enabled = 0';
   return db
     .prepare(
-      `SELECT obj.id, obj.name, obj.expires_at
+      `SELECT obj.id, obj.name, obj.expires_at${kindSelect}
          FROM ${source.objectTable} AS obj
          JOIN ${source.stateTable} AS state
            ON state.${source.idColumn} = obj.id
           AND state.expires_at = obj.expires_at
           AND state.kind = 'expired'
-        WHERE obj.enabled = 0
+        WHERE ${enabledSql}
           AND state.last_attempt_at = ''
           AND state.sent_at = ''
         ORDER BY obj.expires_at ASC, obj.id ASC
@@ -426,4 +446,97 @@ export function runAggregateExpiredNotices({
     }
   }
   return { dispatched };
+}
+
+/** 到期扫描上下文：只读 db，审计与 MCP 关流走 services，日志可选。 */
+export interface ExpirySweepContext {
+  db: PlatformDatabase;
+  log?: { warn: (message: string, fields?: Record<string, unknown>) => void } | null;
+  services?: unknown;
+}
+
+type ExpireRow = SqlRow & {
+  id: number;
+  name?: string;
+  slug?: string;
+  expires_at?: string;
+  kind?: string;
+};
+
+interface SweepServices {
+  auditWriter?: { write?: (entry: Record<string, unknown>) => unknown };
+  b5b?: { gateway?: { state?: { closeAll?: (reason: string) => unknown } } };
+}
+
+function sweepServicesOf(ctx: ExpirySweepContext): SweepServices {
+  return (ctx.services && typeof ctx.services === 'object' ? ctx.services : {}) as SweepServices;
+}
+
+function writeExpireAudit(ctx: ExpirySweepContext, table: string, row: ExpireRow): void {
+  try {
+    sweepServicesOf(ctx).auditWriter?.write?.({
+      action: table === 'aggregates' ? 'aggregate.expire' : 'mcp.aggregation_expire',
+      targetType: table === 'aggregates' ? 'aggregate' : 'mcp_aggregation',
+      targetId: Number(row.id),
+      targetName: row.name || '',
+      username: 'system',
+      detail: {
+        source: 'expiry',
+        slug: row.slug || '',
+        expiresAt: /^[0-9T:.+Z-]{1,40}$/.test(String(row.expires_at || ''))
+          ? String(row.expires_at)
+          : 'invalid',
+      },
+    });
+  } catch {
+    /* 审计失败不影响停用 */
+  }
+}
+
+function markExpiredNotice(ctx: ExpirySweepContext, table: string, row: ExpireRow): boolean {
+  try {
+    return markAggregateExpiredPending({ db: ctx.db, table, row, log: ctx.log });
+  } catch (err) {
+    ctx.log?.warn?.('聚合到期通知登记异常', { id: Number(row.id), error: errText(errLike(err)) });
+    return false;
+  }
+}
+
+function expireRow(ctx: ExpirySweepContext, table: string, row: ExpireRow, now: number): void {
+  const at = Date.parse(String(row.expires_at));
+  if (!Number.isFinite(at) || at > now) return;
+  // 订阅聚合到期不自动停用：公开链接改为返回占位订阅；仅首次登记通知/审计。
+  if (table === 'aggregates' && row.kind === 'substore') {
+    if (!markExpiredNotice(ctx, table, row)) return;
+    writeExpireAudit(ctx, table, row);
+    return;
+  }
+  const changed = ctx.db
+    .prepare(`UPDATE ${table} SET enabled = 0, updated_at = ? WHERE id = ? AND enabled = 1`)
+    .run(isoOf(now), Number(row.id));
+  if (Number(changed.changes) !== 1) return;
+  if (table === 'mcp_aggregations') {
+    try {
+      sweepServicesOf(ctx).b5b?.gateway?.state?.closeAll?.('endpoint_disabled');
+    } catch {
+      /* 关闭在途流是尽力而为 */
+    }
+  }
+  writeExpireAudit(ctx, table, row);
+  // 停用成功后只登记「到期通知待发」；派发由 runAggregateExpiredNotices 每 tick
+  // 限量 20 条完成，异常吞掉，不影响停用与审计（F-01）。
+  markExpiredNotice(ctx, table, row);
+}
+
+export function expireAggregateRows(ctx: ExpirySweepContext, table: string, now: number): void {
+  const columns =
+    table === 'aggregates'
+      ? 'id, name, slug, expires_at, kind'
+      : "id, name, slug, expires_at, '' AS kind";
+  const rows = ctx.db
+    .prepare(
+      `SELECT ${columns} FROM ${table} WHERE enabled = 1 AND expires_at IS NOT NULL AND expires_at <> ''`,
+    )
+    .all() as ExpireRow[];
+  for (const row of rows) expireRow(ctx, table, row, now);
 }

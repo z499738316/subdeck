@@ -18,7 +18,7 @@ import { Input } from '@/components/ui/input';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { copyText } from '@/lib/copy';
 import { toast } from '@/lib/toast';
-import { copyLinkConfirmText } from './key-action-confirms';
+import { copyLinkConfirmText } from './key-confirm-text';
 
 export interface KeySecretResultDialogProps {
   open: boolean;
