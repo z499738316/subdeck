@@ -74,8 +74,8 @@ Sub-Deck 在构建镜像时从上述固定版本官方镜像复制 VictoriaMetri
 | `@codemirror/lang-xml` | `6.1.0` | `MIT` |
 | `@codemirror/lang-yaml` | `6.1.3` | `MIT` |
 | `@codemirror/language` | `6.13.1` | `MIT` |
-| `@codemirror/merge` | `6.12.3` | `MIT` |
-| `@codemirror/search` | `6.7.2` | `MIT` |
+| `@codemirror/merge` | `6.13.0` | `MIT` |
+| `@codemirror/search` | `6.7.3` | `MIT` |
 | `@codemirror/state` | `6.7.6` | `MIT` |
 | `@codemirror/streamparser` | `6.0.0` | `MIT` |
 | `@codemirror/view` | `6.43.15` | `MIT` |
@@ -134,7 +134,7 @@ Sub-Deck 在构建镜像时从上述固定版本官方镜像复制 VictoriaMetri
 | `@radix-ui/react-id` | `1.1.4` | `MIT` |
 | `@radix-ui/react-label` | `2.1.17` | `MIT` |
 | `@radix-ui/react-menu` | `2.2.1` | `MIT` |
-| `@radix-ui/react-popover` | `1.3.1` | `MIT` |
+| `@radix-ui/react-popover` | `1.3.4` | `MIT` |
 | `@radix-ui/react-popper` | `1.4.0` | `MIT` |
 | `@radix-ui/react-portal` | `1.2.0` | `MIT` |
 | `@radix-ui/react-presence` | `1.1.11` | `MIT` |
@@ -253,7 +253,7 @@ Sub-Deck 在构建镜像时从上述固定版本官方镜像复制 VictoriaMetri
 | `react-router-dom` | `7.18.7` | `MIT` |
 | `react-style-singleton` | `2.2.3` | `MIT` |
 | `real-require` | `1.0.0` | `MIT` |
-| `recharts` | `3.11.1` | `MIT` |
+| `recharts` | `3.11.3` | `MIT` |
 | `redux` | `5.0.1` | `MIT` |
 | `redux-thunk` | `3.1.0` | `MIT` |
 | `require-from-string` | `2.0.2` | `MIT` |
@@ -284,7 +284,7 @@ Sub-Deck 在构建镜像时从上述固定版本官方镜像复制 VictoriaMetri
 | `use-callback-ref` | `1.3.3` | `MIT` |
 | `use-sidecar` | `1.1.3` | `MIT` |
 | `use-sync-external-store` | `1.7.0` | `MIT` |
-| `victory-vendor` | `37.4.1` | `MIT AND ISC AND BSD-3-Clause` |
+| `victory-vendor` | `38.2.0` | `MIT AND ISC AND BSD-3-Clause` |
 | `w3c-keyname` | `2.2.8` | `MIT` |
 | `zod` | `4.6.7` | `MIT` |
 <!-- END LICENSE INVENTORY -->
