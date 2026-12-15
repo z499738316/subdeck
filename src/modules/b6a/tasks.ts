@@ -12,11 +12,8 @@ import {
 import { maybeNotifyResourceChanged } from './resource-changed.js';
 import { startHostAlertScheduler } from './host-alerts.js';
 import { startCertNoticeScheduler } from './cert-notices.js';
-import {
-  markAggregateExpiredPending,
-  runAggregateExpiredNotices,
-  runAggregateExpiringNotices,
-} from './expiry-notices.js';
+import { runAggregateExpiredNotices, runAggregateExpiringNotices } from './expiry-notices.js';
+import { expireAggregateRows } from './expiry-sweep.js';
 import { startMonitorScheduler as startMonitorSchedulerImpl } from './tasks-monitor.js';
 import {
   DAY,
@@ -324,56 +321,6 @@ function startMcpBackgroundRefresh(ctx: TaskContext): void {
   );
 }
 
-/** 聚合/MCP 聚合到期行：只需 id（其余列经 SqlRow 读取）。 */
-type ExpireRow = SqlRow & { id: number };
-function expireRows(ctx: TaskContext, table: string, now: number): void {
-  const rows = ctx.db
-    .prepare(
-      `SELECT id, name, slug, expires_at FROM ${table} WHERE enabled = 1 AND expires_at IS NOT NULL AND expires_at <> ''`,
-    )
-    .all() as ExpireRow[];
-  for (const row of rows) {
-    const at = Date.parse(String(row.expires_at));
-    if (!Number.isFinite(at) || at > now) continue;
-    const changed = ctx.db
-      .prepare(`UPDATE ${table} SET enabled = 0, updated_at = ? WHERE id = ? AND enabled = 1`)
-      .run(iso(now), Number(row.id));
-    if (Number(changed.changes) !== 1) continue;
-    if (table === 'mcp_aggregations') {
-      try {
-        ctx.services.b5b?.gateway?.state?.closeAll?.('endpoint_disabled');
-      } catch {
-        /* 关闭在途流是尽力而为 */
-      }
-    }
-    try {
-      ctx.services.auditWriter?.write?.({
-        action: table === 'aggregates' ? 'aggregate.expire' : 'mcp.aggregation_expire',
-        targetType: table === 'aggregates' ? 'aggregate' : 'mcp_aggregation',
-        targetId: Number(row.id),
-        targetName: row.name || '',
-        username: 'system',
-        detail: {
-          source: 'expiry',
-          slug: row.slug || '',
-          expiresAt: /^[0-9T:.+Z-]{1,40}$/.test(String(row.expires_at || ''))
-            ? String(row.expires_at)
-            : 'invalid',
-        },
-      });
-    } catch {
-      /* 审计失败不影响停用 */
-    }
-    // 停用成功后只登记「到期通知待发」；派发由 runAggregateExpiredNotices 每 tick
-    // 限量 20 条完成，异常吞掉，不影响停用与审计（F-01）。
-    try {
-      markAggregateExpiredPending({ db: ctx.db, table, row, log: ctx.log });
-    } catch (err) {
-      ctx.log?.warn?.('聚合到期通知登记异常', { id: Number(row.id), error: errText(err as Err) });
-    }
-  }
-}
-
 function reminderDaysOf(ctx: TaskContext): unknown {
   try {
     return ctx.services?.settingsService?.readAggregateExpiryReminderDays?.();
@@ -394,8 +341,8 @@ export function runAggregateExpiryCycle(
     reminderDays: reminderDaysOf(ctx),
     log: ctx.log,
   });
-  expireRows(ctx, 'aggregates', now);
-  expireRows(ctx, 'mcp_aggregations', now);
+  expireAggregateRows(ctx, 'aggregates', now);
+  expireAggregateRows(ctx, 'mcp_aggregations', now);
   // 到期通知单 tick 最多 20 条（普通 + MCP 聚合共享额度），剩余留到下一轮（F-01）。
   runAggregateExpiredNotices({
     db: ctx.db,

@@ -1,7 +1,7 @@
 /*
  * 4.5.0 聚合/MCP 聚合到期提醒（AC-05、AC-07、AC-08）。
  * 直接驱动到期扫描（runAggregateExpiryCycle）与记录型 dispatch；不真实外发。
- * 断言停用行为与审计不变，通知为纯追加；正文不含 slug。
+ * 非订阅聚合断言停用行为与审计不变；订阅聚合到期不停用并返回占位订阅；正文不含 slug。
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -40,6 +40,7 @@ type SeedOverrides = {
   slug?: string;
   enabled?: number;
   expiresAt?: string | null;
+  kind?: string;
 };
 type CtxExtra = { reminderDays?: number };
 type AggregateRow = { name: string; enabled: number };
@@ -83,6 +84,7 @@ function seedAgg(world: World, overrides: SeedOverrides = {}) {
   return seedAggregate(world.db, {
     name: overrides.name || uniqueName('agg'),
     slug: overrides.slug || `alert-agg-${process.pid}-${++sequence}`,
+    kind: overrides.kind ?? 'rules',
     enabled: overrides.enabled ?? 1,
     expires_at: overrides.expiresAt ?? null,
   });
@@ -404,6 +406,58 @@ test('F-01 同刻批量到期：单 tick 最多 20 条到期通知，下一轮�
   runAggregateExpiryCycle(ctx, BASE + 30_000);
   await flush();
   assert.equal(eventsOf(rec.calls, 'aggregate_expired').length, 25, '不重复通知');
+});
+
+test('订阅聚合到期：不自动停用，通知与审计各一次，续期后重新计档', async (t) => {
+  const world = createWorld();
+  t.after(() => world.cleanup());
+  const row = seedAgg(world, { kind: 'substore', expiresAt: iso(BASE - DAY) });
+  const rec = recorder();
+  const ctx = makeCtx(world, rec.dispatch);
+  runAggregateExpiryCycle(ctx, BASE);
+  await flush();
+  assert.equal(Number(aggRow(world, row).enabled), 1, '订阅聚合到期不自动停用');
+  const expired = eventsOf(rec.calls, 'aggregate_expired');
+  assert.equal(expired.length, 1);
+  assert.match(expired[0].message, /当前订阅已到期停止/);
+  assert.match(expired[0].message, /续期后自动恢复访问/);
+  assert.equal(auditRows(ctx, 'aggregate.expire').length, 1);
+
+  runAggregateExpiryCycle(ctx, BASE + 15_000);
+  await flush();
+  assert.equal(eventsOf(rec.calls, 'aggregate_expired').length, 1, '同一到期时间只通知一次');
+  assert.equal(auditRows(ctx, 'aggregate.expire').length, 1, '不重复审计');
+
+  world.db
+    .prepare('UPDATE aggregates SET expires_at = ? WHERE id = ?')
+    .run(iso(BASE + 10 * DAY), row);
+  runAggregateExpiryCycle(ctx, BASE + 15_000);
+  const state = world.db
+    .prepare('SELECT COUNT(*) AS c FROM aggregate_expiry_notice_state WHERE aggregate_id = ?')
+    .get(row) as { c: number };
+  assert.equal(Number(state.c), 0, '续期清理旧到期去重状态');
+  world.db.prepare('UPDATE aggregates SET expires_at = ? WHERE id = ?').run(iso(BASE + 5_000), row);
+  runAggregateExpiryCycle(ctx, BASE + 20_000);
+  await flush();
+  assert.equal(eventsOf(rec.calls, 'aggregate_expired').length, 2, '新到期时间重新通知');
+  assert.equal(auditRows(ctx, 'aggregate.expire').length, 2);
+});
+
+test('订阅聚合临期通知提示占位节点', async (t) => {
+  const world = createWorld();
+  t.after(() => world.cleanup());
+  seedAgg(world, { kind: 'substore', expiresAt: iso(BASE + 3 * DAY) });
+  const rec = recorder();
+  runAggregateExpiringNotices({
+    db: world.db,
+    dispatch: rec.dispatch,
+    nowMs: BASE,
+    reminderDays: 7,
+    log: { warn() {} },
+  });
+  await flush();
+  assert.equal(rec.calls.length, 1);
+  assert.match(rec.calls[0].message, /到期占位节点/);
 });
 
 test('expiring 通知构造：剩余天数与续期提示正确', async (t) => {

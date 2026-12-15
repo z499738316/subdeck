@@ -20,7 +20,15 @@ import { aggregateProviderKey } from '../../../shared/aggregate-provider-key.js'
 import { RULE_TYPE_PROXY, normalizeRuleType } from '../../legado/rules/index.js';
 import { resolveAggregateFormat } from '../../b3b/aggregates/links.js';
 import { renderPublicContent } from '../../b3b/resources/content.js';
-import { findAggregate, getPublicAggregate, mark, notFound, rulesAggregateFor } from './access.js';
+import {
+  findAggregate,
+  getPublicAggregate,
+  getPublicAggregateAllowExpired,
+  mark,
+  notFound,
+  rulesAggregateFor,
+} from './access.js';
+import { buildExpiredSubscription } from './expired.js';
 import { handleSource } from './source.js';
 import { RULE_FORMAT_ADGUARD, RULE_FORMAT_SING_BOX } from '../../rule-formats/service.js';
 import { rawPathname, rawQuery, sendPublicContent, sendPublicText } from './util.js';
@@ -322,6 +330,18 @@ async function handleProfileRuleProvider(
   }
 }
 
+function sendExpiredSubscription(
+  request: PublicRequest,
+  reply: PublicReply,
+  format: { id: string; contentType: string },
+) {
+  sendPublicContent(request, reply, buildExpiredSubscription(format.id), format.contentType, {
+    'X-SubDeck-Format': String(format.id),
+    'X-SubDeck-Mode': 'expired',
+    'X-SubDeck-Expired': '1',
+  });
+}
+
 // 参数类型化后保持单行签名以维持函数 ≤60 行；格式指令不改变运行期与类型语义。
 // prettier-ignore
 async function handleSub(ctx: PublicPluginContext, request: PublicRequest, reply: PublicReply, slug: string, query: URLSearchParams) {
@@ -332,7 +352,7 @@ async function handleSub(ctx: PublicPluginContext, request: PublicRequest, reply
     slug,
     variant: String(target || 'mihomo').slice(0, 80),
   });
-  const aggregate = getPublicAggregate(ctx, request, reply, slug, query, 'substore');
+  const aggregate = getPublicAggregateAllowExpired(ctx, request, reply, slug, query, 'substore');
   if (!aggregate) {
     notFound(reply);
     return;
@@ -355,6 +375,10 @@ async function handleSub(ctx: PublicPluginContext, request: PublicRequest, reply
     slug: aggregate.slug,
     variant: format.id,
   });
+  if (isAggregateExpired(aggregate.expiresAt)) {
+    sendExpiredSubscription(request, reply, format);
+    return;
+  }
   const options = {
     includeUnsupportedProxy: truthyFlag(query.get('includeUnsupportedProxy')),
     prettyYaml: truthyFlag(query.get('prettyYaml')),

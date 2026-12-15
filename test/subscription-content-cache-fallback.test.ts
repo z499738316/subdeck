@@ -445,7 +445,13 @@ async function runPrecheckCases(cases: PrecheckCases) {
   assertFresh(await publicGet(`/sub/${cases.expiredSlug}`), C0, '过期前快照');
   setAggregateExpired(getInstance(), cases.expiredAggregate.id);
   getStub().resetRequests();
-  expectNoCacheHeaders(await publicGet(`/sub/${cases.expiredSlug}`), '聚合过期');
+  const expiredRes = await publicGet(`/sub/${cases.expiredSlug}`);
+  assert.equal(expiredRes.status, 200, '聚合过期返回占位订阅');
+  assert.match(expiredRes.text, /当前订阅已到期停止/);
+  assert.equal(expiredRes.headers['x-subdeck-mode'], 'expired');
+  assert.equal(expiredRes.headers['x-subdeck-expired'], '1');
+  expectNoCacheHeaders(expiredRes, '聚合过期');
+  assert.equal(getStub().requestsFor('/download/collection/').length, 0, '到期不触达引擎');
   expectNoCacheHeaders(await publicGet(`/sub/${cases.kindSlug}`), '类型不匹配');
   const noMembers = await publicGet(`/sub/${cases.noMembersSlug}`);
   assert.equal(noMembers.status, 502);
