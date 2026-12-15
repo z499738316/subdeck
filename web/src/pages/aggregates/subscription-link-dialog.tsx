@@ -14,83 +14,15 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { NativeSelect } from '@/components/ui/input';
 import { CopyButton } from '@/components/common/copy-button';
 import { DEFAULT_LINK_FORMAT_ID } from './link-format';
+import { LinkOptions } from './link-options';
 import { summaryTitle, type SubscriptionSummary } from './subscription-model';
 import { Alert, InlineNote } from './ui-bits';
-
-const OPTIONS = [
-  { key: 'includeUnsupportedProxy', label: '含不支持的协议' },
-  { key: 'prettyYaml', label: '更易读的 YAML' },
-  { key: 'noFlow', label: '不查询订阅流量' },
-] as const;
-
-const FORMAT_DESC_ID = 'subscription-link-format-desc';
 
 /** 展示用掩码：完整 URL 只在生成结果与剪贴板中出现。 */
 function maskTokenUrl(url: string): string {
   return url.replace(/([?&]token=)[^&]*/i, '$1****');
-}
-
-function LinkOptions({
-  target,
-  options,
-  formats,
-  disabled,
-  onTarget,
-  onOptions,
-}: {
-  target: string;
-  options: Record<string, boolean>;
-  formats: RuleFormat[];
-  disabled: boolean;
-  onTarget: (value: string) => void;
-  onOptions: (value: Record<string, boolean>) => void;
-}) {
-  const current = formats.find((format) => format.id === target);
-  return (
-    <div className="grid gap-3 md:grid-cols-2">
-      <div className="flex flex-col gap-1">
-        <label className="flex flex-col gap-1 text-label">
-          输出格式
-          <NativeSelect
-            value={target}
-            disabled={disabled}
-            aria-describedby={FORMAT_DESC_ID}
-            onChange={(event) => onTarget(event.target.value)}
-          >
-            {formats.map((format) => (
-              <option key={format.id} value={format.id}>
-                {format.label}
-              </option>
-            ))}
-          </NativeSelect>
-        </label>
-        <p id={FORMAT_DESC_ID} className="text-meta text-muted">
-          {current?.description}
-        </p>
-      </div>
-      <div
-        role="group"
-        aria-label="格式选项"
-        className="flex flex-wrap items-center gap-3 text-meta text-text-soft"
-      >
-        {OPTIONS.map((option) => (
-          <label key={option.key} className="flex min-h-10 items-center gap-1.5">
-            <input
-              type="checkbox"
-              className="size-4 accent-[var(--color-accent-fill)]"
-              checked={Boolean(options[option.key])}
-              disabled={disabled}
-              onChange={(event) => onOptions({ ...options, [option.key]: event.target.checked })}
-            />
-            {option.label}
-          </label>
-        ))}
-      </div>
-    </div>
-  );
 }
 
 function LinkResult({ result }: { result: SubscriptionLinkResponse['data'] }) {

@@ -9250,7 +9250,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AggregateKeyEmptyBody"
+                "$ref": "#/components/schemas/AggregateLinkRequest"
               }
             }
           }

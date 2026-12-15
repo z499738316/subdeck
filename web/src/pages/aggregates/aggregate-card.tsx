@@ -251,13 +251,6 @@ function aggregateStatus(aggregate: Aggregate, now: number): AggregateStatusView
   return { tone: 'success', label: '已发布', unavailable: false };
 }
 
-function useCardCopy(aggregate: Aggregate) {
-  return useAggregateLinkCopy(aggregate, {
-    disabledReason: aggregateCopyDisabledReason(aggregate),
-    protected: aggregateHasEnabledKey(aggregate),
-  });
-}
-
 function profileEditorAction(aggregate: Aggregate, backState: ListBackState) {
   return (
     <Button
@@ -351,26 +344,37 @@ function KeysAction({ aggregate, onKeys }: Pick<AggregateCardProps, 'aggregate' 
   );
 }
 
+/** 其余类型卡片直接复制默认公开链接；订阅聚合改用「格式」弹窗按类型复制。 */
+function CardDirectCopyAction({ aggregate }: { aggregate: Aggregate }) {
+  const copy = useAggregateLinkCopy(aggregate, {
+    disabledReason: aggregateCopyDisabledReason(aggregate),
+    protected: aggregateHasEnabledKey(aggregate),
+  });
+  return (
+    <ProtectedCopyButton
+      copy={copy}
+      protectedLabel="复制受保护链接"
+      publicLabel="复制链接"
+      objectLabel={aggregate.name}
+      iconOnly
+      hideReason
+      variant="ghost"
+      size="icon-sm"
+      data-testid={`action-copy-${aggregate.id}`}
+    />
+  );
+}
+
 function CardContentActions({
   aggregate,
   onKeys,
   onFormats,
   onTvboxCheck,
 }: Pick<AggregateCardProps, 'aggregate' | 'onKeys' | 'onFormats' | 'onTvboxCheck'>) {
-  const copy = useCardCopy(aggregate);
   return (
     <>
-      <ProtectedCopyButton
-        copy={copy}
-        protectedLabel="复制受保护链接"
-        publicLabel="复制链接"
-        objectLabel={aggregate.name}
-        iconOnly
-        hideReason
-        variant="ghost"
-        size="icon-sm"
-        data-testid={`action-copy-${aggregate.id}`}
-      />
+      {/* 订阅聚合已有「格式」弹窗可按类型复制，卡片不再直接复制默认链接。 */}
+      {aggregate.kind === 'substore' ? null : <CardDirectCopyAction aggregate={aggregate} />}
       <KeysAction aggregate={aggregate} onKeys={onKeys} />
       <AggregateTypeAction
         aggregate={aggregate}

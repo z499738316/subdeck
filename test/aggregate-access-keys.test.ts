@@ -10,6 +10,7 @@ import {
   requestWith,
   tableCount,
 } from './helpers/b3b-app.ts';
+import { seedAggregate } from './helpers/b3b-seed.ts';
 
 const TOKEN = 'ak-admin-default-token-0001';
 
@@ -440,6 +441,47 @@ test('AK-06 跨聚合 keyId 越权返回 404；复制链接返回 no-store 且�
   const audits = auditRows(context.db, 'aggregate.key_link_copy');
   assert.equal(audits.length, 1);
   assert.equal(JSON.stringify(audits).includes('token='), false, '审计不落完整链接');
+});
+
+test('AK-06b 订阅聚合密钥链接支持格式与选项，非法格式返回 422', async (t) => {
+  const context = (await createB3bApp()) as Context;
+  t.after(() => closeB3b(context));
+  const aggregateId = seedAggregate(context.db, {
+    name: 'AK 订阅聚合',
+    slug: 'ak-sub-link',
+    kind: 'substore',
+    config: JSON.stringify({ subscriptions: ['Sub One'] }),
+    access_token: TOKEN,
+  });
+  const keys = keysOf(await context.request('GET', `/api/v1/aggregates/${aggregateId}/keys`))
+    .data as Array<{ id: number }>;
+  const key = keys[0];
+
+  const defaultLink = await context.request(
+    'POST',
+    `/api/v1/aggregates/${aggregateId}/keys/${key.id}/link`,
+    { body: {} },
+  );
+  assert.equal(defaultLink.statusCode, 200, defaultLink.payload);
+  assert.ok(keysOf(defaultLink).data.url.includes('/sub/ak-sub-link?token='));
+
+  const stash = await context.request(
+    'POST',
+    `/api/v1/aggregates/${aggregateId}/keys/${key.id}/link`,
+    { body: { format: 'stash', prettyYaml: true } },
+  );
+  assert.equal(stash.statusCode, 200, stash.payload);
+  const stashUrl = keysOf(stash).data.url;
+  assert.ok(stashUrl.includes('/sub/ak-sub-link?target=stash'));
+  assert.ok(stashUrl.includes('prettyYaml=true'));
+  assert.ok(stashUrl.includes('token='));
+
+  const badFormat = await context.request(
+    'POST',
+    `/api/v1/aggregates/${aggregateId}/keys/${key.id}/link`,
+    { body: { format: 'nope' } },
+  );
+  assert.equal(badFormat.statusCode, 422, badFormat.payload);
 });
 
 test('AK-07 旧接口显式 accessToken 同步为默认密钥轮换（无 shadow key）', async (t) => {

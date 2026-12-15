@@ -141,11 +141,11 @@ export const aggregatesApi = {
     }),
   deleteAggregateKey: (id: Id, keyId: Id) =>
     request<void>('aggregateKeyDelete', { method: 'DELETE', params: { id, keyId } }),
-  copyAggregateKeyLink: (id: Id, keyId: Id) =>
+  copyAggregateKeyLink: (id: Id, keyId: Id, input: AggregateLinkRequest = {}) =>
     request<AggregateKeyLinkResponse>('aggregateKeyLink', {
       method: 'POST',
       params: { id, keyId },
-      body: {},
+      body: input,
     }),
   aggregateLink: (id: Id, input: AggregateLinkRequest = {}) =>
     request<AggregateLinkResponse>('aggregateLink', {

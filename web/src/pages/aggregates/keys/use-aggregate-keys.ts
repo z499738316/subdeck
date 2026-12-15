@@ -9,6 +9,7 @@ import type {
   AggregateKeyEnabledUpdate,
   AggregateKeyUpdate,
   AggregateKeyView,
+  AggregateLinkRequest,
 } from '@/lib/contracts/generated';
 import type { Aggregate } from '@/pages/aggregates/aggregate-types';
 import { api } from '@/lib/api';
@@ -83,7 +84,7 @@ export interface AggregateKeyMutations {
   /** 该行有 mutation 进行中时返回 true（行内操作与 Switch 禁用）。 */
   isKeyPending: (keyId: number) => boolean;
   /** 复制该密钥的受保护链接：URL 只写剪贴板，返回错误文案（空串成功）。 */
-  copyKeyLink: (keyId: number) => Promise<string>;
+  copyKeyLink: (keyId: number, input?: AggregateLinkRequest) => Promise<string>;
 }
 
 type KeyMutationVariables = { keyId: number };
@@ -101,9 +102,13 @@ function useInvalidateKeys(aggregateId: number | null) {
 }
 
 /** 复制受保护链接：服务端生成（no-store、写审计），完整 URL 只进剪贴板。 */
-async function writeKeyLink(aggregateId: number, keyId: number): Promise<string> {
+async function writeKeyLink(
+  aggregateId: number,
+  keyId: number,
+  input: AggregateLinkRequest = {},
+): Promise<string> {
   try {
-    const response = await api.copyAggregateKeyLink(aggregateId, keyId);
+    const response = await api.copyAggregateKeyLink(aggregateId, keyId, input);
     const result = await copyText(response.data.url, { sensitive: true });
     if (result.ok) {
       toast.success('复制成功');
@@ -172,6 +177,6 @@ export function useAggregateKeyMutations(aggregateId: number | null): AggregateK
     },
     remove: (keyId) => deleteMutation.mutateAsync({ keyId }).then(() => undefined),
     isKeyPending: (keyId) => pendingIds.includes(keyId),
-    copyKeyLink: (keyId) => writeKeyLink(aggregateId ?? 0, keyId),
+    copyKeyLink: (keyId, input = {}) => writeKeyLink(aggregateId ?? 0, keyId, input),
   };
 }

@@ -248,7 +248,7 @@ export const ROUTES = Object.freeze([
     summary: '复制密钥专属受保护链接（写审计）',
     query: 'AggregateEmptyQuery',
     params: 'AggregateKeyParams',
-    body: 'AggregateKeyEmptyBody',
+    body: 'AggregateLinkRequest',
     success: data('AggregateKeyLinkResponse'),
     errors: [401, 403, 404, 405, 409, 413, 415, 422, 429, 500],
   },

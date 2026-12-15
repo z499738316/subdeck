@@ -8,7 +8,7 @@ import type {
   AggregateKeyUpdate,
   AggregateKeyView,
 } from '@/lib/contracts/generated';
-import type { Aggregate } from '@/pages/aggregates/aggregate-types';
+import type { Aggregate, AggregateKind } from '@/pages/aggregates/aggregate-types';
 import { errorMessage } from '@/lib/errors';
 import { toast } from '@/lib/toast';
 import {
@@ -32,10 +32,16 @@ interface ConfirmState {
   keyView: AggregateKeyView;
 }
 
+interface LinkTarget {
+  id: number;
+  name: string;
+}
+
 function useKeysPanelState() {
   const [dialog, setDialog] = React.useState<KeyDialogState>(null);
   const [secret, setSecret] = React.useState<SecretState | null>(null);
   const [confirm, setConfirm] = React.useState<ConfirmState | null>(null);
+  const [linkTarget, setLinkTarget] = React.useState<LinkTarget | null>(null);
   const [confirmPending, setConfirmPending] = React.useState(false);
   const [confirmError, setConfirmError] = React.useState('');
   return {
@@ -45,6 +51,8 @@ function useKeysPanelState() {
     setSecret,
     confirm,
     setConfirm,
+    linkTarget,
+    setLinkTarget,
     confirmPending,
     setConfirmPending,
     confirmError,
@@ -87,9 +95,13 @@ function useToggleActions(mutations: AggregateKeyMutations, state: PanelState) {
   return { requestToggle, confirmDisable };
 }
 
-function useCopyActions(mutations: AggregateKeyMutations, state: PanelState) {
+function useCopyActions(mutations: AggregateKeyMutations, state: PanelState, kind: AggregateKind) {
   const requestCopy = (keyView: AggregateKeyView) => {
     state.setConfirmError('');
+    if (kind === 'substore') {
+      state.setLinkTarget(keyView);
+      return;
+    }
     state.setConfirm({ kind: 'copy', keyView });
   };
   const confirmCopy = async () => {
@@ -182,7 +194,7 @@ export function useAggregateKeysPanel(aggregate: Aggregate) {
   const mutations = useAggregateKeyMutations(aggregate.id);
   const state = useKeysPanelState();
   const toggle = useToggleActions(mutations, state);
-  const copy = useCopyActions(mutations, state);
+  const copy = useCopyActions(mutations, state, aggregate.kind);
   const rotate = useRotateActions(mutations, state);
   const remove = useDeleteActions(mutations, state);
   const forms = useFormActions(mutations, state);

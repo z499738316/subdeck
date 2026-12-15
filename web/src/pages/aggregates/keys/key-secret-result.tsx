@@ -28,6 +28,8 @@ export interface KeySecretResultDialogProps {
   keyName: string;
   secret: string;
   onCopyLink: (keyId: number) => Promise<string>;
+  /** 订阅聚合：转交格式选择弹窗，不直接复制默认格式链接。 */
+  onRequestLink?: (keyId: number, keyName: string) => void;
 }
 
 function maskSecret(value: string): string {
@@ -256,9 +258,13 @@ export function KeySecretResultDialog({
   keyName,
   secret,
   onCopyLink,
+  onRequestLink,
 }: KeySecretResultDialogProps) {
   const copy = useSecretCopy(secret, open);
-  const link = useCopyLinkAction(keyId, onCopyLink);
+  const copyLink = useCopyLinkAction(keyId, onCopyLink);
+  const link = onRequestLink
+    ? { ...copyLink, request: () => onRequestLink(keyId, keyName) }
+    : copyLink;
   const guard = useResultClose(Boolean(secret) && !copy.copied);
   const close = () => onOpenChange(false);
   const requestOpenChange = (next: boolean) => {

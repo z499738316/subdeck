@@ -1,5 +1,5 @@
 import { MemoryRouter } from 'react-router-dom';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Aggregate, AiModelEntry, Resource } from '@/pages/aggregates/aggregate-types';
@@ -155,16 +155,6 @@ function factsOf(aggregateId: number): Array<[string, string]> {
   ]);
 }
 
-function findDialog(title: string) {
-  return waitFor(() => {
-    const dialog = [...document.querySelectorAll<HTMLElement>('[role="alertdialog"]')].find(
-      (candidate) => candidate.textContent?.includes(title),
-    );
-    expect(dialog).toBeTruthy();
-    return dialog!;
-  });
-}
-
 beforeEach(() => {
   vi.mocked(copyText).mockReset();
   vi.mocked(copyText).mockResolvedValue({ ok: true });
@@ -211,7 +201,7 @@ describe('AI 聚合卡片内容', () => {
     expect(card.textContent).not.toContain('text-embedding-3');
   });
 
-  it('keeps exactly copy + access on the left and delete/edit on the right', () => {
+  it('keeps keys + access on the left and delete/edit on the right', () => {
     const onAiInfo = vi.fn();
     renderAiCard({ onAiInfo });
     const card = screen.getByTestId('card-ai-51');
@@ -220,7 +210,7 @@ describe('AI 聚合卡片内容', () => {
     const right = actions.querySelector('.sd-card-actions-right')!;
     expect(
       [...left.querySelectorAll('[data-testid]')].map((node) => node.getAttribute('data-testid')),
-    ).toEqual(['action-copy-51', 'action-keys-51', 'action-access-ai-51']);
+    ).toEqual(['action-keys-51', 'action-access-ai-51']);
     expect([...right.children].map((node) => node.getAttribute('data-testid'))).toEqual([
       'action-delete-51',
       'action-edit-51',
@@ -368,18 +358,10 @@ describe('AI 聚合卡片停用与复制', () => {
     expect(within(card).getByRole('switch')).toHaveAttribute('aria-label', '启用聚合 家庭 AI 聚合');
   });
 
-  it('confirms before copying a server-generated protected link and never renders the token', async () => {
+  it('hides the direct copy action so URL and key are copied from the access dialog', () => {
     cardElement(aiAggregate(), [chatResource]);
     const card = screen.getByTestId('card-ai-51');
-    within(card).getByTestId('action-copy-51').click();
-    const dialog = await findDialog('复制受保护的链接？');
+    expect(within(card).queryByTestId('action-copy-51')).toBeNull();
     expect(card.innerHTML).not.toContain('card-token');
-    const confirm = [...dialog.querySelectorAll('button')].find((button) =>
-      button.textContent?.includes('复制链接'),
-    )!;
-    confirm.click();
-    await waitFor(() => expect(copyText).toHaveBeenCalledTimes(1));
-    expect(api.aggregateLink).toHaveBeenCalledWith(51, {});
-    expect(vi.mocked(copyText).mock.calls[0][0]).toContain('/ai/demo-ai?token=card-token');
   });
 });

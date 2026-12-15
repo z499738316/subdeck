@@ -11,7 +11,6 @@ import { Switch } from '@/components/ui/switch';
 import { TypeBadge } from '@/components/common/type-badge';
 import { StatusChip } from '@/components/common/status-chip';
 import { IconPod } from '@/components/common/icon-pod';
-import { ProtectedCopyButton } from '@/components/common/copy-button';
 import { CardFacts } from '@/components/common/card-facts';
 import {
   CardActions,
@@ -23,12 +22,11 @@ import {
 import { formatRelative } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { AggregateResourcesState } from './aggregate-model';
-import { aggregateCopyDisabledReason, aggregateHasEnabledKey } from './aggregate-token';
+import { aggregateHasEnabledKey } from './aggregate-token';
 import { ExpiryBadge } from './aggregate-expiry';
 import { effectiveEnabled, expiryBadgeView } from './aggregate-expiry-model';
 import { aiHealthText } from './ai-aggregate-model';
 import { aiCardSummary, type AiCardSummary } from './ai-card-summary';
-import { useAggregateLinkCopy } from './use-aggregate-link-copy';
 
 export interface AiCardContentProps {
   aggregate: Aggregate;
@@ -156,13 +154,6 @@ function AiCardMeta({ aggregate, summary }: { aggregate: Aggregate; summary: AiC
   );
 }
 
-function useAiCardCopy(aggregate: Aggregate) {
-  return useAggregateLinkCopy(aggregate, {
-    disabledReason: aggregateCopyDisabledReason(aggregate),
-    protected: aggregateHasEnabledKey(aggregate),
-  });
-}
-
 function AiKeysAction({ aggregate, onKeys }: Pick<AiCardContentProps, 'aggregate' | 'onKeys'>) {
   return (
     <Button
@@ -183,20 +174,9 @@ function AiCardLeftActions({
   onAccess,
   onKeys,
 }: Pick<AiCardContentProps, 'aggregate' | 'onAccess' | 'onKeys'>) {
-  const copy = useAiCardCopy(aggregate);
   return (
     <>
-      <ProtectedCopyButton
-        copy={copy}
-        protectedLabel="复制受保护链接"
-        publicLabel="复制链接"
-        objectLabel={aggregate.name}
-        iconOnly
-        hideReason
-        variant="ghost"
-        size="icon-sm"
-        data-testid={`action-copy-${aggregate.id}`}
-      />
+      {/* 接入信息弹窗可分别复制 URL 与密钥，卡片不再直接复制受保护链接。 */}
       <AiKeysAction aggregate={aggregate} onKeys={onKeys} />
       <Button
         variant="ghost"
