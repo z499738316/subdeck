@@ -53,6 +53,7 @@ export function buildSubscriptionThresholdPayload(
   objectName: string;
   title: string;
   message: string;
+  minIntervalMinutes: number;
 } {
   const name = String(entry.name || '');
   const displayName = String(entry.displayName || name);
@@ -72,6 +73,7 @@ export function buildSubscriptionThresholdPayload(
     objectName: name,
     title: `订阅需关注：${displayName}`,
     message: `订阅「${displayName}」${parts.join('，')}。请及时处理。`,
+    minIntervalMinutes: 24 * 60,
   };
 }
 

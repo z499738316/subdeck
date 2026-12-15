@@ -437,6 +437,7 @@ const MIGRATED_B6A_TS = [
   'src/modules/b6a/maintenance-notify.ts',
   'src/modules/b6a/monitor-notify.ts',
   'src/modules/b6a/notifications.ts',
+  'src/modules/b6a/notify-delivery-queue.ts',
   'src/modules/b6a/resource-changed.ts',
   'src/modules/b6a/tasks-monitor.ts',
   'src/modules/b6a/tasks-support.ts',
@@ -692,8 +693,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    526,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h 的 526 个 modules .ts 必须全部被扫描',
+    527,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h 与 B 批 2/3 新增的 527 个 modules .ts 必须全部被扫描',
   );
   assertHttpFamiliesScanned(scanned);
   for (const rel of MIGRATED_INFRA_COMPOSITION_ENTRY_TS) {

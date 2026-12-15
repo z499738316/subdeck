@@ -7,7 +7,6 @@ import {
   readEmailAddress,
   readEmailList,
   readHttpUrl,
-  readOptionalSecret,
   readOptionalText,
   readSecretValue,
   readSmtpHost,
@@ -154,26 +153,32 @@ function applyWebhookBody(
   }
 }
 
-function applyWebhookChannel(
-  config: ChannelConfig,
+function resolveWebhookUrl(
+  input: ChannelInput,
+  oldConfig: ChannelConfig | null,
+  errors: string[],
+): string {
+  const urlInput = input.url;
+  const urlBlank = urlInput === undefined || String(urlInput).trim() === '';
+  const clearUrl = Boolean(input.clearUrl);
+  if (urlBlank && clearUrl) return '';
+  if (urlBlank && oldConfig?.url) return oldConfig.url.replace(/\/+$/, '');
+  const urlResult = readHttpUrl(urlBlank ? '' : urlInput, { required: true });
+  if (urlResult.error) errors.push(urlResult.error);
+  return urlResult.value ? urlResult.value.replace(/\/+$/, '') : '';
+}
+
+function webhookHeaderName(
   input: ChannelInput,
   oldConfig: ChannelConfig | null,
   errors: string[],
   deps: NormalizeDeps,
-): void {
+): string {
   const { clampText, reservedWebhookHeaders } = deps;
-  const urlInput = input.url;
-  const urlBlank = urlInput === undefined || String(urlInput).trim() === '';
-  const urlResult = readHttpUrl(urlBlank ? oldConfig?.url || '' : urlInput, {
-    required: true,
-  });
-  if (urlResult.error) errors.push(urlResult.error);
-  config.url = urlResult.value ? urlResult.value.replace(/\/+$/, '') : '';
-
-  const headerName = clampText(
-    input.headerName !== undefined ? input.headerName : oldConfig?.headerName,
-    100,
-  );
+  const clear = Boolean(input.clearHeaderName);
+  const source =
+    input.headerName !== undefined ? input.headerName : clear ? '' : oldConfig?.headerName;
+  const headerName = clampText(source, 100);
   if (headerName && !/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(headerName)) {
     errors.push('鉴权头名称包含非法字符');
   }
@@ -182,10 +187,60 @@ function applyWebhookChannel(
       '鉴权头名称不能使用保留头 X-SubDeck-Signature 或 X-SubDeck-Timestamp（不区分大小写）',
     );
   }
-  config.headerName = headerName;
-  config.headerValue = readOptionalSecret(input, 'headerValue', oldConfig?.headerValue, {
-    clear: Boolean(input.clearHeaderValue),
-  });
+  return headerName;
+}
+
+// eslint-disable-next-line no-control-regex -- 拒绝鉴权头值中的 C0 控制字符和 CR/LF
+const HEADER_VALUE_CONTROL = /[\u0000-\u001f\u007f]/;
+
+function webhookHeaderValue(
+  input: ChannelInput,
+  oldConfig: ChannelConfig | null,
+  clearHeaderName: boolean,
+  headerName: string,
+  errors: string[],
+): string {
+  const raw = typeof input.headerValue === 'string' ? input.headerValue.trim() : '';
+  if (clearHeaderName) {
+    if (!raw) return '';
+    if (!headerName) {
+      errors.push('填写鉴权头值前请先填写鉴权头名称');
+      return '';
+    }
+    if (HEADER_VALUE_CONTROL.test(raw)) {
+      errors.push('鉴权头值不能包含控制字符');
+      return '';
+    }
+    return raw;
+  }
+  if (raw) {
+    if (HEADER_VALUE_CONTROL.test(raw)) {
+      errors.push('鉴权头值不能包含控制字符');
+      return '';
+    }
+    return raw;
+  }
+  if (input.clearHeaderValue) return '';
+  return oldConfig?.headerValue || '';
+}
+
+function applyWebhookChannel(
+  config: ChannelConfig,
+  input: ChannelInput,
+  oldConfig: ChannelConfig | null,
+  errors: string[],
+  deps: NormalizeDeps,
+): void {
+  config.url = resolveWebhookUrl(input, oldConfig, errors);
+  const clearHeaderName = Boolean(input.clearHeaderName);
+  config.headerName = webhookHeaderName(input, oldConfig, errors, deps);
+  config.headerValue = webhookHeaderValue(
+    input,
+    oldConfig,
+    clearHeaderName,
+    config.headerName || '',
+    errors,
+  );
 
   // 签名密钥：留空保持原值；clearSigningSecret 显式清除；只对 webhook 生效。
   const signingRaw = typeof input.signingSecret === 'string' ? input.signingSecret.trim() : '';

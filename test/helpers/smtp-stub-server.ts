@@ -57,6 +57,7 @@ interface SmtpStubOptions {
   tls?: SmtpTlsOptions | null;
   silent?: boolean;
   greeting?: string;
+  transientMailReject?: { times?: number; code?: number; text?: string };
 }
 
 interface SmtpStubContext {
@@ -89,6 +90,7 @@ interface SmtpStubContext {
   authUser: string;
   onData: ((chunk: Buffer) => void) | null;
   noiseTimer?: NodeJS.Timeout | null;
+  transientMailReject: { remaining: number; code: number; text: string };
 }
 
 function send(ctx: SmtpStubContext, code: number, lines: string[] = ['']) {
@@ -237,6 +239,11 @@ function handleEnvelope(ctx: SmtpStubContext, line: string, upper: string) {
   }
   if (upper.startsWith('MAIL FROM:')) {
     ctx.session.mailFrom = line.slice(10).trim();
+    if (ctx.transientMailReject.remaining > 0) {
+      ctx.transientMailReject.remaining -= 1;
+      send(ctx, ctx.transientMailReject.code, [ctx.transientMailReject.text]);
+      return;
+    }
     if (ctx.rejectMail) send(ctx, 550, ['5.1.0 Sender rejected']);
     else send(ctx, 250, ['2.1.0 Ok']);
     return;
@@ -335,6 +342,7 @@ function sessionContext(
   socket: net.Socket,
   sessions: SmtpSession[],
   sockets: Set<net.Socket>,
+  transientMailReject: { remaining: number; code: number; text: string },
 ): SmtpStubContext {
   const session: SmtpSession = {
     commands: [],
@@ -383,6 +391,7 @@ function sessionContext(
     authStage: '',
     authUser: '',
     onData: null,
+    transientMailReject,
   };
   return ctx;
 }
@@ -415,6 +424,14 @@ function sniCallback(
   };
 }
 
+function transientMailConfig(options: SmtpStubOptions) {
+  return {
+    remaining: Number(options.transientMailReject?.times) || 0,
+    code: Number(options.transientMailReject?.code) || 451,
+    text: options.transientMailReject?.text || '4.3.0 Temporary failure',
+  };
+}
+
 export async function startSmtpStub(options: SmtpStubOptions = {}): Promise<{
   port: number;
   sessions: SmtpSession[];
@@ -426,10 +443,11 @@ export async function startSmtpStub(options: SmtpStubOptions = {}): Promise<{
   const sockets = new Set<net.Socket>();
   const contexts: SmtpStubContext[] = [];
   const sni: string[] = [];
+  const transientMailReject = transientMailConfig(options);
 
   const handleConnection = (socket: net.Socket, secureConnection = false) => {
     sockets.add(socket);
-    const ctx = sessionContext(options, socket, sessions, sockets);
+    const ctx = sessionContext(options, socket, sessions, sockets, transientMailReject);
     contexts.push(ctx);
     socket.on('close', () => {
       sockets.delete(socket);

@@ -1,7 +1,7 @@
 import type { UseFormReturn } from 'react-hook-form';
 import { FormField } from '@/components/common/form-field';
 import { Button } from '@/components/ui/button';
-import { Input, NativeSelect, Textarea } from '@/components/ui/input';
+import { NativeSelect, Textarea } from '@/components/ui/input';
 import type { NotificationChannelView } from '@/lib/contracts/generated';
 import { ChannelSecretField } from './channel-secret-field';
 import { errorOf, metaFlag, savedMask, type Shared } from './channel-type-shared';
@@ -32,12 +32,22 @@ function WebhookTemplateActions({
   return (
     <div>
       {clear.bodyTemplate ? (
-        <Button type="button" variant="ghost" onClick={() => onCancelClear('bodyTemplate')}>
+        <Button
+          type="button"
+          variant="ghost"
+          aria-label="取消清除请求体模板"
+          onClick={() => onCancelClear('bodyTemplate')}
+        >
           取消清除
         </Button>
       ) : (
-        <Button type="button" variant="ghost" onClick={() => onRequestClear('bodyTemplate')}>
-          清除已保存模板…
+        <Button
+          type="button"
+          variant="ghost"
+          aria-label="清除保存的请求体模板"
+          onClick={() => onRequestClear('bodyTemplate')}
+        >
+          清除模板…
         </Button>
       )}
     </div>
@@ -81,9 +91,9 @@ function WebhookBodyFields({ form, channel, saved, clear, onRequestClear, onCanc
             onChange={(event) => form.setValue('bodyTemplate', event.target.value)}
             placeholder={
               clear.bodyTemplate
-                ? '保存后将清除已保存模板'
+                ? '保存后清除模板，可重新填写'
                 : savedTemplate
-                  ? '已保存模板，留空保持不变'
+                  ? '当前模板，留空保持不变'
                   : '{"text":"{{title}}\n{{message}}"}'
             }
           />
@@ -101,39 +111,72 @@ function WebhookBodyFields({ form, channel, saved, clear, onRequestClear, onCanc
   );
 }
 
-function WebhookAuthFields({ form, channel, saved, clear, onRequestClear, onCancelClear }: Shared) {
+function WebhookHeaderNameField({
+  form,
+  channel,
+  saved,
+  clear,
+  onRequestClear,
+  onCancelClear,
+}: Shared) {
+  const savedHeaderName = saved ? String(channel?.meta?.headerName ?? '') : '';
+  return (
+    <ChannelSecretField
+      id="channel-header-name"
+      testId="field-channel-header-name"
+      label="鉴权头名称"
+      secret={false}
+      value={form.watch('headerName')}
+      onChange={(value) => form.setValue('headerName', value)}
+      saved={Boolean(savedHeaderName)}
+      clear={clear.headerName}
+      onRequestClear={() => onRequestClear('headerName')}
+      onCancelClear={() => onCancelClear('headerName')}
+      error={errorOf(form, 'headerName')}
+      hint={savedHeaderName ? '留空保持原值；清除点右侧按钮。' : '可选，例如 Authorization。'}
+      newPlaceholder=""
+      savedPlaceholder={`当前 ${savedHeaderName || '****'}，留空保持不变`}
+      clearPlaceholder="保存后清除鉴权头，可重新填写"
+      maxLength={100}
+    />
+  );
+}
+
+function WebhookHeaderValueField({
+  form,
+  channel,
+  saved,
+  clear,
+  onRequestClear,
+  onCancelClear,
+}: Shared) {
+  const cleared = clear.headerName;
+  const savedHeaderValue = saved && metaFlag(channel, 'hasHeaderValue');
+  return (
+    <ChannelSecretField
+      id="channel-header-value"
+      testId="field-channel-header-value"
+      label="鉴权头值"
+      value={form.watch('headerValue')}
+      onChange={(value) => form.setValue('headerValue', value)}
+      saved={savedHeaderValue && !cleared}
+      clear={clear.headerValue && !cleared}
+      disabled={cleared}
+      onRequestClear={() => onRequestClear('headerValue')}
+      onCancelClear={() => onCancelClear('headerValue')}
+      error={cleared ? undefined : errorOf(form, 'headerValue')}
+      hint={cleared ? '随鉴权头名称清除' : '可选，值会加密保存。'}
+      newPlaceholder={cleared ? '随鉴权头名称清除' : '可选，加密保存'}
+      maxLength={2048}
+    />
+  );
+}
+
+function WebhookAuthFields(props: Shared) {
   return (
     <div className="grid gap-3 sm:grid-cols-2">
-      <FormField
-        label="鉴权头名称"
-        htmlFor="channel-header-name"
-        error={errorOf(form, 'headerName')}
-        hint="可选，例如 Authorization。"
-      >
-        <Input
-          id="channel-header-name"
-          data-testid="field-channel-header-name"
-          maxLength={100}
-          autoComplete="off"
-          spellCheck={false}
-          {...form.register('headerName')}
-        />
-      </FormField>
-      <ChannelSecretField
-        id="channel-header-value"
-        testId="field-channel-header-value"
-        label="鉴权头值"
-        value={form.watch('headerValue')}
-        onChange={(value) => form.setValue('headerValue', value)}
-        saved={saved && metaFlag(channel, 'hasHeaderValue')}
-        clear={clear.headerValue}
-        onRequestClear={() => onRequestClear('headerValue')}
-        onCancelClear={() => onCancelClear('headerValue')}
-        error={errorOf(form, 'headerValue')}
-        hint="可选，值会加密保存。"
-        newPlaceholder="可选，加密保存"
-        maxLength={2048}
-      />
+      <WebhookHeaderNameField {...props} />
+      <WebhookHeaderValueField {...props} />
     </div>
   );
 }
@@ -156,7 +199,8 @@ function WebhookFields({ form, channel, saved, clear, onRequestClear, onCancelCl
         error={errorOf(form, 'url')}
         hint="只发 POST JSON；不会发送订阅地址、token 或完整 URL。"
         newPlaceholder="https://example.com/hooks/subdeck"
-        savedPlaceholder={`已保存 ${savedMask(channel) || '****'}，留空保持不变`}
+        savedPlaceholder={`当前 ${savedMask(channel) || '****'}，留空保持不变`}
+        clearPlaceholder="保存后清除地址；重新填写前无法发送"
         maxLength={2048}
       />
       <WebhookBodyFields

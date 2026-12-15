@@ -447,7 +447,7 @@ function assertModulesScanned(scanned: Set<string>) {
   }
   assert.equal(
     moduleFiles.length,
-    526,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h 的 526 个 modules .ts 必须全部被禁用注释扫描',
+    527,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h 与 B 批 2/3 新增的 527 个 modules .ts 必须全部被禁用注释扫描',
   );
 }

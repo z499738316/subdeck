@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderWithProviders } from '@/test/utils';
+import type { NotificationChannelView } from '@/lib/contracts/generated';
 import { makeChannel } from '../settings-fixtures';
 import { ChannelPanel } from './channel-panel';
 
@@ -215,37 +216,347 @@ describe('通知渠道面板 · 事件布局', () => {
   });
 });
 
-describe('通知渠道面板 · 编辑凭据', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    apiMocks.notificationChannels.mockResolvedValue({ data: [] });
-  });
+type User = ReturnType<typeof userEvent.setup>;
 
-  it('编辑已保存渠道清除凭据需确认，保存提交 clearUrl', async () => {
+function showChannels(channels: NotificationChannelView[]) {
+  vi.clearAllMocks();
+  apiMocks.notificationChannels.mockResolvedValue({ data: channels });
+  renderWithProviders(<ChannelPanel />);
+}
+
+async function openEdit(user: User, channel: NotificationChannelView) {
+  showChannels([channel]);
+  apiMocks.updateNotificationChannel.mockResolvedValue({ data: { channel } });
+  await user.click(await screen.findByTestId(`action-edit-channel-${channel.id}`));
+}
+
+async function confirmClear(user: User, requestName: string) {
+  await user.click(screen.getByRole('button', { name: requestName }));
+  const dialog = await screen.findByRole('alertdialog');
+  await user.click(within(dialog).getByRole('button', { name: '确认清除' }));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+}
+
+describe('通知渠道面板 · URL 清除确认', () => {
+  it('确认清除后清空占位、禁用草稿测试并提交 clearUrl', async () => {
     const user = userEvent.setup();
-    apiMocks.notificationChannels.mockResolvedValue({ data: [makeChannel()] });
-    apiMocks.updateNotificationChannel.mockResolvedValue({ data: { channel: makeChannel() } });
-    renderWithProviders(<ChannelPanel />);
-    await user.click(await screen.findByTestId('action-edit-channel-1'));
-    expect(screen.getByTestId('field-channel-url')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '清除已保存…' }));
-
-    expect(await screen.findByText('清除已保存的凭据？')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '标记为清除' }));
-    expect(screen.getByTestId('field-channel-url')).toHaveAttribute(
+    await openEdit(user, makeChannel());
+    const urlInput = screen.getByTestId('field-channel-url');
+    expect(urlInput).toHaveAttribute(
       'placeholder',
-      '保存后将清除已保存值，请重新填写',
+      '当前 https://hooks.example.com/****，留空保持不变',
     );
+    await user.click(screen.getByRole('button', { name: '清除保存的Webhook URL' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText('清除保存的内容？')).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        '保存后删除保存的地址；重新填写前该渠道无法发送通知。取消清除可撤回。',
+      ),
+    ).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: '确认清除' }));
+
+    expect(urlInput).toHaveValue('');
+    expect(urlInput).toHaveAttribute('placeholder', '保存后清除地址；重新填写前无法发送');
+    expect(screen.getByRole('button', { name: '取消清除Webhook URL' })).toBeInTheDocument();
+    const draftTest = screen.getByTestId('action-test-draft-channel');
+    expect(draftTest).toBeDisabled();
+    expect(draftTest).toHaveAttribute('title', '未配置地址，无法发送');
     await user.click(screen.getByTestId('action-save-channel'));
 
+    await waitFor(() => expect(apiMocks.updateNotificationChannel).toHaveBeenCalledTimes(1));
+    expect(apiMocks.updateNotificationChannel).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({ type: 'webhook', name: '运维 Webhook', clearUrl: true }),
+    );
+    const payload = apiMocks.updateNotificationChannel.mock.calls[0][1] as Record<string, unknown>;
+    expect(payload).not.toHaveProperty('url');
+    expect(payload).not.toHaveProperty('allowPrivate');
+    expect(payload).not.toHaveProperty('id');
+    expect(Object.keys(payload).sort()).toEqual([
+      'bodyFormat',
+      'clearUrl',
+      'enabled',
+      'events',
+      'name',
+      'type',
+    ]);
+    await waitFor(() => expect(toastMocks.success).toHaveBeenCalledWith('通知渠道保存成功'));
+  });
+});
+
+describe('通知渠道面板 · URL 清除取消', () => {
+  it('确认框默认焦点在取消，Esc 与取消均不产生标记', async () => {
+    const user = userEvent.setup();
+    await openEdit(user, makeChannel());
+    await user.click(screen.getByRole('button', { name: '清除保存的Webhook URL' }));
+    let dialog = await screen.findByRole('alertdialog');
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: '取消' })).toHaveFocus());
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+
+    await user.click(screen.getByRole('button', { name: '清除保存的Webhook URL' }));
+    dialog = await screen.findByRole('alertdialog');
+    await user.click(within(dialog).getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(screen.getByTestId('field-channel-url')).toHaveAttribute(
+      'placeholder',
+      '当前 https://hooks.example.com/****，留空保持不变',
+    );
+    expect(screen.getByRole('button', { name: '清除保存的Webhook URL' })).toBeInTheDocument();
+  });
+
+  it('取消清除或重新输入 URL 自动撤回标记，重新输入后提交新地址', async () => {
+    const user = userEvent.setup();
+    await openEdit(user, makeChannel());
+    await confirmClear(user, '清除保存的Webhook URL');
+    await user.click(screen.getByRole('button', { name: '取消清除Webhook URL' }));
+    expect(screen.getByTestId('field-channel-url')).toHaveAttribute(
+      'placeholder',
+      '当前 https://hooks.example.com/****，留空保持不变',
+    );
+
+    await confirmClear(user, '清除保存的Webhook URL');
+    expect(screen.getByTestId('action-test-draft-channel')).toBeDisabled();
+    await user.type(screen.getByTestId('field-channel-url'), 'https://hooks.example.com/new');
+    expect(screen.getByTestId('action-test-draft-channel')).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: '清除保存的Webhook URL' })).toBeInTheDocument();
+    await user.click(screen.getByTestId('action-save-channel'));
+
+    await waitFor(() => expect(apiMocks.updateNotificationChannel).toHaveBeenCalledTimes(1));
+    const payload = apiMocks.updateNotificationChannel.mock.calls[0][1] as Record<string, unknown>;
+    expect(payload).toMatchObject({ url: 'https://hooks.example.com/new' });
+    expect(payload).not.toHaveProperty('clearUrl');
+    expect(Object.keys(payload).sort()).toEqual([
+      'bodyFormat',
+      'enabled',
+      'events',
+      'name',
+      'type',
+      'url',
+    ]);
+  });
+});
+
+describe('通知渠道面板 · 缺失地址状态', () => {
+  it('行显示警告、无掩码、发送测试禁用；再次编辑不填 URL 被拦截', async () => {
+    const user = userEvent.setup();
+    const cleared = makeChannel({
+      maskedTarget: '',
+      sendable: false,
+      configAvailable: true,
+      meta: {},
+    });
+    apiMocks.updateNotificationChannel.mockResolvedValue({ data: { channel: cleared } });
+    showChannels([cleared]);
+
+    expect(await screen.findByText('未配置地址，无法发送')).toBeInTheDocument();
+    const row = screen.getByTestId('channel-row-1');
+    expect(within(row).queryByText('https://hooks.example.com/****')).not.toBeInTheDocument();
+    const rowTest = screen.getByTestId('action-test-channel-1');
+    expect(rowTest).toBeDisabled();
+    expect(rowTest).toHaveAttribute('title', '未配置地址，无法发送');
+    expect(screen.getByTestId('action-edit-channel-1')).not.toBeDisabled();
+    expect(screen.getByTestId('action-delete-channel-1')).not.toBeDisabled();
+
+    await user.click(screen.getByTestId('action-edit-channel-1'));
+    await user.click(screen.getByTestId('action-save-channel'));
+    expect(await screen.findByText('Webhook URL 不能为空')).toBeInTheDocument();
+    expect(apiMocks.updateNotificationChannel).not.toHaveBeenCalled();
+
+    await user.type(screen.getByTestId('field-channel-url'), 'https://hooks.example.com/recover');
+    await user.click(screen.getByTestId('action-save-channel'));
     await waitFor(() =>
       expect(apiMocks.updateNotificationChannel).toHaveBeenCalledWith(
         1,
-        expect.objectContaining({ type: 'webhook', name: '运维 Webhook', clearUrl: true }),
+        expect.objectContaining({ url: 'https://hooks.example.com/recover' }),
       ),
     );
-    expect(apiMocks.updateNotificationChannel.mock.calls[0][1]).not.toHaveProperty('allowPrivate');
-    expect(apiMocks.updateNotificationChannel.mock.calls[0][1]).not.toHaveProperty('id');
+  });
+
+  it('旧类型行保持既有文案与状态，不显示缺失地址警告', async () => {
+    showChannels([
+      makeChannel({
+        id: 2,
+        name: '旧渠道',
+        type: 'legacy',
+        typeLabel: '旧类型（已下线）',
+        legacy: true,
+        configAvailable: true,
+        maskedTarget: '',
+        sendable: false,
+      }),
+    ]);
+
+    expect(await screen.findByText('旧类型（已下线）')).toBeInTheDocument();
+    expect(screen.getByText('旧类型已下线，请删除或重建')).toBeInTheDocument();
+    expect(screen.queryByText('未配置地址，无法发送')).not.toBeInTheDocument();
+  });
+});
+
+describe('通知渠道面板 · 鉴权头名称清除确认', () => {
+  const withHeader = (meta: NotificationChannelView['meta']) =>
+    makeChannel({ meta: { headerName: 'Authorization', ...meta } });
+
+  it('有头值时描述同时提及名称和头值；取消与 Esc 不标记', async () => {
+    const user = userEvent.setup();
+    await openEdit(user, withHeader({ hasHeaderValue: true }));
+    expect(screen.getByTestId('field-channel-header-name')).toHaveValue('Authorization');
+    expect(screen.getByText('留空保持原值；清除点右侧按钮。')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '清除保存的鉴权头名称' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(
+      within(dialog).getByText('保存后删除保存的鉴权头名称和鉴权头值，无法恢复。取消清除可撤回。'),
+    ).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(screen.getByTestId('field-channel-header-name')).toHaveValue('Authorization');
+
+    await user.click(screen.getByRole('button', { name: '清除保存的鉴权头名称' }));
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(screen.getByTestId('field-channel-header-name')).toHaveValue('Authorization');
+  });
+
+  it('原无鉴权头值时描述只提鉴权头名称', async () => {
+    const user = userEvent.setup();
+    await openEdit(user, withHeader({}));
+    await user.click(screen.getByRole('button', { name: '清除保存的鉴权头名称' }));
+    const dialog = await screen.findByRole('alertdialog');
+    const description = within(dialog).getByText(/保存后删除/);
+    expect(description).toHaveTextContent('保存后删除保存的鉴权头名称，无法恢复。取消清除可撤回。');
+    expect(description.textContent).not.toContain('鉴权头值');
+  });
+});
+
+describe('通知渠道面板 · 鉴权头名称清除保存', () => {
+  const authChannel = () =>
+    makeChannel({ meta: { headerName: 'Authorization', hasHeaderValue: true } });
+
+  it('确认清除后清空名称并禁用头值，保存提交 clearHeaderName', async () => {
+    const user = userEvent.setup();
+    await openEdit(user, authChannel());
+    await confirmClear(user, '清除保存的鉴权头名称');
+
+    const nameInput = screen.getByTestId('field-channel-header-name');
+    const valueInput = screen.getByTestId('field-channel-header-value');
+    expect(nameInput).toHaveValue('');
+    expect(nameInput).toHaveAttribute('placeholder', '保存后清除鉴权头，可重新填写');
+    expect(valueInput).toHaveValue('');
+    expect(valueInput).toBeDisabled();
+    expect(valueInput).toHaveAttribute('placeholder', '随鉴权头名称清除');
+    expect(screen.getByText('随鉴权头名称清除', { selector: 'p' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '清除保存的鉴权头值' })).toBeNull();
+    expect(screen.getByRole('button', { name: '取消清除鉴权头名称' })).toBeInTheDocument();
+    await user.click(screen.getByTestId('action-save-channel'));
+
+    await waitFor(() => expect(apiMocks.updateNotificationChannel).toHaveBeenCalledTimes(1));
+    const payload = apiMocks.updateNotificationChannel.mock.calls[0][1] as Record<string, unknown>;
+    expect(payload).toMatchObject({ type: 'webhook', clearHeaderName: true });
+    expect(payload).not.toHaveProperty('headerName');
+    expect(payload).not.toHaveProperty('headerValue');
+    expect(payload).not.toHaveProperty('clearHeaderValue');
+    expect(Object.keys(payload).sort()).toEqual([
+      'bodyFormat',
+      'clearHeaderName',
+      'enabled',
+      'events',
+      'name',
+      'type',
+    ]);
+    await waitFor(() => expect(toastMocks.success).toHaveBeenCalledWith('通知渠道保存成功'));
+  });
+
+  it('取消清除恢复原名称与头值保存态', async () => {
+    const user = userEvent.setup();
+    await openEdit(user, authChannel());
+    await confirmClear(user, '清除保存的鉴权头名称');
+    await user.click(screen.getByRole('button', { name: '取消清除鉴权头名称' }));
+
+    expect(screen.getByTestId('field-channel-header-name')).toHaveValue('Authorization');
+    const valueInput = screen.getByTestId('field-channel-header-value');
+    expect(valueInput).not.toBeDisabled();
+    expect(valueInput).toHaveAttribute('placeholder', '当前 ****，留空保持不变');
+    expect(screen.getByRole('button', { name: '清除保存的鉴权头名称' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '清除保存的鉴权头值' })).toBeInTheDocument();
+  });
+});
+
+describe('通知渠道面板 · 鉴权头名称重新输入与联动', () => {
+  const authChannel = () =>
+    makeChannel({ meta: { headerName: 'Authorization', hasHeaderValue: true } });
+
+  it('重新输入新名称自动取消清除并恢复头值字段，保存按新值生效', async () => {
+    const user = userEvent.setup();
+    await openEdit(user, authChannel());
+    await confirmClear(user, '清除保存的鉴权头名称');
+    const valueInput = screen.getByTestId('field-channel-header-value');
+    expect(valueInput).toBeDisabled();
+
+    await user.type(screen.getByTestId('field-channel-header-name'), 'X-New');
+    expect(valueInput).not.toBeDisabled();
+    await user.type(valueInput, 'secret');
+    expect(screen.getByRole('button', { name: '清除保存的鉴权头名称' })).toBeInTheDocument();
+    await user.click(screen.getByTestId('action-save-channel'));
+
+    await waitFor(() => expect(apiMocks.updateNotificationChannel).toHaveBeenCalledTimes(1));
+    const payload = apiMocks.updateNotificationChannel.mock.calls[0][1] as Record<string, unknown>;
+    expect(payload).toMatchObject({ headerName: 'X-New', headerValue: 'secret' });
+    expect(payload).not.toHaveProperty('clearHeaderName');
+    expect(Object.keys(payload).sort()).toEqual([
+      'bodyFormat',
+      'enabled',
+      'events',
+      'headerName',
+      'headerValue',
+      'name',
+      'type',
+    ]);
+  });
+
+  it('清除鉴权头名称时复位头值清除标记', async () => {
+    const user = userEvent.setup();
+    await openEdit(user, authChannel());
+    await confirmClear(user, '清除保存的鉴权头值');
+    const valueInput = screen.getByTestId('field-channel-header-value');
+    expect(valueInput).toHaveAttribute('placeholder', '保存后清除保存的值，请重新填写');
+
+    await confirmClear(user, '清除保存的鉴权头名称');
+    expect(valueInput).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: '取消清除鉴权头名称' }));
+    expect(valueInput).not.toBeDisabled();
+    expect(valueInput).toHaveAttribute('placeholder', '当前 ****，留空保持不变');
+    expect(screen.getByRole('button', { name: '清除保存的鉴权头值' })).toBeInTheDocument();
+  });
+});
+
+describe('通知渠道面板 · 模板清除文案', () => {
+  it('模板按钮使用新文案与确认框描述，确认后提交 clearBodyTemplate', async () => {
+    const user = userEvent.setup();
+    const channel = makeChannel({ meta: { bodyFormat: 'custom', hasBodyTemplate: true } });
+    await openEdit(user, channel);
+    const clearButton = screen.getByRole('button', { name: '清除保存的请求体模板' });
+    expect(clearButton).toHaveTextContent('清除模板…');
+    await user.click(clearButton);
+    const dialog = await screen.findByRole('alertdialog');
+    expect(
+      within(dialog).getByText('保存后删除保存的请求体模板，无法恢复。取消清除可撤回。'),
+    ).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: '确认清除' }));
+    expect(screen.getByTestId('field-channel-body-template')).toHaveAttribute(
+      'placeholder',
+      '保存后清除模板，可重新填写',
+    );
+    expect(screen.getByRole('button', { name: '取消清除请求体模板' })).toHaveTextContent(
+      '取消清除',
+    );
+    await user.click(screen.getByTestId('action-save-channel'));
+    await waitFor(() =>
+      expect(apiMocks.updateNotificationChannel).toHaveBeenCalledWith(
+        1,
+        expect.objectContaining({ clearBodyTemplate: true }),
+      ),
+    );
   });
 });
 

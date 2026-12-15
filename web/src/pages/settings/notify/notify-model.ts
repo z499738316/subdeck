@@ -121,6 +121,7 @@ function channelTypeLabel(type: string): string {
 export interface ClearFlags {
   url: boolean;
   bodyTemplate: boolean;
+  headerName: boolean;
   headerValue: boolean;
   signingSecret: boolean;
   password: boolean;
@@ -129,10 +130,22 @@ export interface ClearFlags {
 export const EMPTY_CLEAR_FLAGS: ClearFlags = {
   url: false,
   bodyTemplate: false,
+  headerName: false,
   headerValue: false,
   signingSecret: false,
   password: false,
 };
+
+export interface WebhookUrlState {
+  type?: string;
+  configAvailable?: boolean;
+  maskedTarget?: string;
+}
+
+/** Webhook 渠道配置可用但没有保存地址（地址被显式清空或从未保存）：不可发送。 */
+export function missingWebhookUrl(view: WebhookUrlState): boolean {
+  return view.type === 'webhook' && view.configAvailable === true && !view.maskedTarget;
+}
 
 export function isWebhookBodyFormat(value: string): value is WebhookBodyFormat {
   return (WEBHOOK_BODY_FORMATS as readonly string[]).includes(value);
@@ -303,9 +316,15 @@ export function buildChannelPayload(values: ChannelFormValues, clear: ClearFlags
     }
     const headerName = values.headerName.trim();
     const headerValue = values.headerValue.trim();
-    if (headerName) payload.headerName = headerName;
-    if (headerValue) payload.headerValue = headerValue;
-    if (clear.headerValue) payload.clearHeaderValue = true;
+    if (clear.headerName) {
+      payload.clearHeaderName = true;
+      if (headerName) payload.headerName = headerName;
+      if (headerName && headerValue) payload.headerValue = headerValue;
+    } else {
+      if (headerName) payload.headerName = headerName;
+      if (headerValue) payload.headerValue = headerValue;
+      if (clear.headerValue) payload.clearHeaderValue = true;
+    }
     const signingSecret = values.signingSecret.trim();
     if (signingSecret) payload.signingSecret = signingSecret;
     if (clear.signingSecret) payload.clearSigningSecret = true;

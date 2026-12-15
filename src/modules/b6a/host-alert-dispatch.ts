@@ -8,6 +8,10 @@ export const HOST_ALERT_MAX_DISPATCH_PER_TICK = 20;
 
 export interface DispatchResult {
   queued?: unknown;
+  matched?: unknown;
+  skipped?: unknown;
+  deduped?: unknown;
+  closing?: unknown;
 }
 
 export type DispatchFn = (payload: NotifyPayload) => DispatchResult | null | undefined;

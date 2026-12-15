@@ -12,6 +12,7 @@ import { queryKeys } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
 import {
   NOTIFICATION_EVENT_LABELS,
+  missingWebhookUrl,
   readTestResult,
   toChannelView,
   type ChannelView,
@@ -84,6 +85,9 @@ function ChannelSummary({ view, toggling, note, onToggle }: SummaryProps) {
           ) : !view.configAvailable ? (
             <span className="text-meta text-warning">凭据不可用，请重新填写</span>
           ) : null}
+          {missingWebhookUrl(view) ? (
+            <span className="text-meta text-warning">未配置地址，无法发送</span>
+          ) : null}
         </div>
         <span className="flex items-center gap-2 text-meta text-muted">
           {view.enabled ? '启用' : '停用'}
@@ -134,6 +138,7 @@ function ChannelRowActions({
   onTest: () => void;
   onDelete: () => void;
 }) {
+  const noUrl = missingWebhookUrl(view);
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2">
       <Button
@@ -149,8 +154,8 @@ function ChannelRowActions({
         variant="ghost"
         size="sm"
         loading={testing}
-        disabled={testing || cooldown || view.legacy}
-        title={cooldown ? '10 秒内只能测试一次' : undefined}
+        disabled={testing || cooldown || view.legacy || noUrl}
+        title={noUrl ? '未配置地址，无法发送' : cooldown ? '10 秒内只能测试一次' : undefined}
         onClick={onTest}
         data-testid={`action-test-channel-${view.id}`}
       >

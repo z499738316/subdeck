@@ -16,13 +16,18 @@ import {
   formatHeartbeatTime,
 } from './services-model';
 
-function notificationText(notification?: MonitorLastNotification, loading = false): string {
+export function notificationText(notification?: MonitorLastNotification, loading = false): string {
   if (loading) return '最近通知：加载中…';
   if (!notification) return '最近通知：未发送';
   const time = notification.at ? ` · ${formatHeartbeatTime(notification.at)}` : '';
-  if (notification.result === 'success') return `最近通知：发送成功${time}`;
-  if (notification.result === 'failed') return `最近通知：发送失败${time}`;
-  if (notification.result === 'skipped') return `最近通知：未发送（通知开关关闭）${time}`;
+  const result = String(notification.result ?? '')
+    .trim()
+    .toLowerCase();
+  const detail = (notification.detail ?? '').trim();
+  const detailText = detail ? `（${detail}）` : '';
+  if (result === 'success' || result === 'sent') return `最近通知：发送成功${time}`;
+  if (result === 'failed') return `最近通知：发送失败${detailText}${time}`;
+  if (result === 'skipped') return `最近通知：未发送${detailText}${time}`;
   return `最近通知：未发送${time}`;
 }
 
@@ -322,10 +327,13 @@ export function MonitorDetailNotification({
   notification?: MonitorLastNotification;
   loading: boolean;
 }) {
+  const text = notificationText(notification, loading);
   return (
     <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border-soft pt-3 text-meta text-muted">
       <Bell aria-hidden className="size-4 text-info" />
-      <span>{notificationText(notification, loading)}</span>
+      <span className="min-w-0 break-words" title={text}>
+        {text}
+      </span>
       <Link
         to="/settings?section=notify"
         className="ml-auto font-semibold text-accent underline-offset-4 hover:underline"

@@ -199,10 +199,10 @@ function recordTestDelivery(ctx: ServiceContext, fields: TestDeliveryFields): nu
     objectName: '',
     channelId: fields.channelId,
     channelName: fields.channelName,
-    result: fields.ok ? 'success' : 'failed',
+    result: fields.ok ? 'sent' : 'failed',
     reason: fields.ok ? '' : sanitizeReason(fields.reason || fields.message, 200),
     attempts: 1,
-    durationMs: fields.durationMs,
+    durationMs: Math.max(0, Math.round(Number(fields.durationMs) || 0)),
   });
   repo.pruneDeliveries({
     cutoff: new Date(ctx.clock() - DELIVERY_RETENTION_DAYS * 86400_000).toISOString(),

@@ -22,6 +22,8 @@ type BackgroundTasks = ReturnType<typeof createBackgroundTasks>;
 const LOG_MODULE = 'b6a-lifecycle';
 export const SHUTDOWN_FORCE_MS = 5000;
 const NOTIFY_FLUSH_MS = 500;
+// 通知关闭预算耗尽后，为同步中止在途任务并写入终态记录留出的固定余量。
+const NOTIFY_SETTLE_GRACE_MS = 50;
 
 interface TrustProxyReport {
   hosts: string[];
@@ -59,7 +61,10 @@ interface ShutdownContext {
   db?: PlatformDatabase | null;
   tasks?: ShutdownTasksPort | null;
   services?: ShutdownServicePort | null;
-  notifier?: { flush?: (timeoutMs: number) => unknown } | null;
+  notifier?: {
+    flush?: (timeoutMs: number) => unknown;
+    close?: (timeoutMs: number) => unknown;
+  } | null;
   logger?: unknown;
   stopEmbedded?: (() => unknown) | null;
   flushVm?: (() => unknown) | null;
@@ -324,9 +329,16 @@ export function forceCleanupResources({
   closeDb(db);
 }
 
+function shutdownNotifier(notifier: ShutdownContext['notifier'], timeoutMs: number): unknown {
+  if (!notifier) return undefined;
+  if (typeof notifier.close === 'function') return notifier.close(timeoutMs);
+  if (typeof notifier.flush === 'function') return notifier.flush(timeoutMs);
+  return undefined;
+}
+
 /**
  * 统一清理链（正常关闭与启动失败共用）：
- * stopAll → app.close → 停内嵌 → flush 通知 → flush VM → 关代理 socket/unlink → 关库。
+ * stopAll → app.close → 停内嵌 → 关闭/等待通知 → flush VM → 关代理 socket/unlink → 关库。
  * 总预算 budgetMs；每步最多等到 deadline，不抛错、不产生未处理 rejection。
  */
 export async function cleanupResources(
@@ -363,10 +375,11 @@ export async function cleanupResources(
     deadline,
     (err) => logError(log, '停止内嵌订阅引擎失败', err),
   );
+  const notifyBudget = Math.max(0, Math.min(NOTIFY_FLUSH_MS, deadline - Date.now()));
   await settleWithin(
-    () => notifier?.flush?.(NOTIFY_FLUSH_MS),
-    deadline,
-    (err) => logError(log, '通知 flush 失败', err),
+    () => shutdownNotifier(notifier, notifyBudget),
+    deadline + NOTIFY_SETTLE_GRACE_MS,
+    (err) => logError(log, '通知关闭失败', err),
   );
   await settleWithin(
     () => flushVm?.(),

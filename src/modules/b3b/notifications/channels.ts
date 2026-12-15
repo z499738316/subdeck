@@ -255,7 +255,7 @@ export function publicChannel(
     type: row.type,
     typeLabel: legacy ? LEGACY_TYPE_LABEL : TYPE_LABELS[row.type] || row.type,
     legacy,
-    sendable: !legacy && Boolean(config),
+    sendable: !legacy && config !== null && (row.type !== 'webhook' || Boolean(config.url)),
     enabled: legacy ? false : Boolean(row.enabled),
     events: parseEvents(row.events),
     configAvailable: Boolean(config),

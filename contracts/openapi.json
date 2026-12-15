@@ -33764,6 +33764,9 @@
           "clearBodyTemplate": {
             "type": "boolean"
           },
+          "clearHeaderName": {
+            "type": "boolean"
+          },
           "clearHeaderValue": {
             "type": "boolean"
           },

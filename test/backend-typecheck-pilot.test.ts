@@ -628,6 +628,7 @@ const B6A_TOP_LEVEL_FILES = [
   'src/modules/b6a/maintenance-notify.ts',
   'src/modules/b6a/monitor-notify.ts',
   'src/modules/b6a/notifications.ts',
+  'src/modules/b6a/notify-delivery-queue.ts',
   'src/modules/b6a/resource-changed.ts',
   'src/modules/b6a/tasks-monitor.ts',
   'src/modules/b6a/tasks-support.ts',
@@ -1636,8 +1637,8 @@ function assertModuleFileCounts() {
   );
   assert.equal(
     B6A_FILES.length,
-    22,
-    'b6a 受检 TS 必须恰为 22（批次 6e：顶层 15 + public 7，b6a 收口）',
+    23,
+    'b6a 受检 TS 必须恰为 23（B 批 2/3 新增 notify-delivery-queue.ts）',
   );
 }
 
@@ -1724,9 +1725,9 @@ function assertB6aMigratedDirs() {
   assert.deepEqual(
     listB6aTopLevelFiles(),
     [...B6A_TOP_LEVEL_FILES].sort(),
-    'b6a 顶层 15 个 .ts 必须与受检集合一致',
+    'b6a 顶层 16 个 .ts 必须与受检集合一致',
   );
-  assertTsOnly(listB6aTopLevelFiles(), 15, 'src/modules/b6a 顶层');
+  assertTsOnly(listB6aTopLevelFiles(), 16, 'src/modules/b6a 顶层');
   assert.deepEqual(
     listB6aPublicFiles(),
     [...B6A_PUBLIC_FILES].sort(),
@@ -1736,9 +1737,9 @@ function assertB6aMigratedDirs() {
   assert.deepEqual(
     listB6aMigratedFiles(),
     [...B6A_FILES].sort(),
-    'b6a 递归 22 个 .ts 必须与受检集合一致（顶层 15 + public 7）',
+    'b6a 递归 23 个 .ts 必须与受检集合一致（顶层 16 + public 7）',
   );
-  assertTsOnly(listB6aMigratedFiles(), 22, 'src/modules/b6a 递归');
+  assertTsOnly(listB6aMigratedFiles(), 23, 'src/modules/b6a 递归');
   const recursive = fs.readdirSync(path.join(ROOT, 'src/modules/b6a'), { recursive: true });
   assert.equal(
     recursive.filter((entry) => String(entry).endsWith('.js')).length,
@@ -1852,8 +1853,8 @@ test('tsconfig.backend.json：extends base，选项冻结、include = 根入口 
   );
   assert.equal(
     raw.include.length,
-    741,
-    'include 必须恰为 741 = 736 受检 TS（根入口 server.ts + 62 shared + 15 platform + 526 modules + 112 http = 49 contracts + 41 routes + 22 fastify 顶层 + 20 infra/composition/entry = 11 + 8 + 1）+ 4 src/types + 1 本地声明',
+    742,
+    'include 必须恰为 742 = 737 受检 TS（根入口 server.ts + 62 shared + 15 platform + 527 modules + 112 http = 49 contracts + 41 routes + 22 fastify 顶层 + 20 infra/composition/entry = 11 + 8 + 1）+ 4 src/types + 1 本地声明',
   );
 });
 
@@ -1861,13 +1862,13 @@ test('受检计数冻结：736 受检 TS = 根入口 server.ts + 62 shared + 15 
   const raw = readJson('tsconfig.backend.json');
   assert.equal(
     CHECKED_FILES.length,
-    736,
+    737,
     '受检 TS 必须恰为 736（根入口 server.ts + 62 + 15 + 526 + 112 + 20 = 49 contracts + 41 routes + 22 fastify 顶层 + 11 infra + 8 composition + 1 entry）',
   );
   assert.equal(
     MODULES_FILES.length,
-    526,
-    'modules 受检 TS 必须恰为 526（auth 10 + settings 9 + audit 6 + logs 13 + profile 14 + holidays 14 + b4 21 + b3b 124 + b3c 52 + b5a 10 + b5b 47 + b6a 22 + ai-gateway 62 + ai-assistant 8 + ai-tools 42 + backup 18 + tvbox 17 + vm-metrics 9 + monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats 1 + proxy 1 + mcp-server 1）',
+    527,
+    'modules 受检 TS 必须恰为 527（auth 10 + settings 9 + audit 6 + logs 13 + profile 14 + holidays 14 + b4 21 + b3b 124 + b3c 52 + b5a 10 + b5b 47 + b6a 23 + ai-gateway 62 + ai-assistant 8 + ai-tools 42 + backup 18 + tvbox 17 + vm-metrics 9 + monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats 1 + proxy 1 + mcp-server 1）',
   );
   assertModuleFileCounts();
   assertContractsCoverage();
@@ -2116,8 +2117,8 @@ test('受检范围冻结：--listFiles = 736 受检 TS（根入口 server.ts + 6
   );
   assert.equal(
     repoFiles.length,
-    741,
-    '受检范围必须恰 741 项（736 受检 TS + 4 types + 1 声明 + 0 个传递加载 JS）',
+    742,
+    '受检范围必须恰 742 项（737 受检 TS + 4 types + 1 声明 + 0 个传递加载 JS）',
   );
   // 批次 10k：allowJs:false 后 program 不得再载入任何传递 JS；0 传递清单必须为空。
   assert.equal(TRANSITIVE_JS.length, 0, '批次 10k 起传递加载 JS 必须为 0');
@@ -2201,7 +2202,7 @@ test('typecheck:backend 可运行且声明所用配置', () => {
     .sort();
   const diskTs = diskEntries.filter((name) => name.endsWith('.ts'));
   assert.ok(diskTs.length > 0);
-  if (!PUBLIC_TREE) assert.equal(diskTs.length, 387);
+  if (!PUBLIC_TREE) assert.equal(diskTs.length, 398);
   const listedTestTs = [...listed].filter(
     (file) => file.startsWith(path.join(ROOT, 'test') + path.sep) && file.endsWith('.ts'),
   );

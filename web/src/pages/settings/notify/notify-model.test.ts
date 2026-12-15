@@ -5,9 +5,11 @@ import {
   EMPTY_CLEAR_FLAGS,
   buildChannelPayload,
   channelFormDefaults,
+  missingWebhookUrl,
   readTestResult,
   toChannelView,
 } from './notify-model';
+import { buildChannelSchema, type ChannelSchemaOptions } from './notify-validation';
 
 describe('通知渠道模型 · 不再有允许内网开关', () => {
   it('旧渠道保存过的 allowPrivate 不再读入视图或表单', () => {
@@ -244,6 +246,195 @@ const EVENT_LABEL_EXPECTATIONS = {
   subscription_nodes_dropped: '订阅节点骤降',
   resource_changed: '资源内容变更',
 };
+
+function makeWebhookValues() {
+  return channelFormDefaults(
+    makeChannel({
+      type: 'webhook',
+      maskedTarget: 'https://hooks.example.com/****',
+      meta: { headerName: 'Authorization', hasHeaderValue: true },
+    }),
+  );
+}
+
+describe('通知渠道模型 · clearHeaderName payload', () => {
+  it('EMPTY_CLEAR_FLAGS 包含 headerName=false', () => {
+    expect(EMPTY_CLEAR_FLAGS.headerName).toBe(false);
+  });
+
+  it('clearHeaderName 且无新名称/值时只提交 clearHeaderName', () => {
+    const payload = buildChannelPayload(
+      { ...makeWebhookValues(), headerName: '', headerValue: '' },
+      { ...EMPTY_CLEAR_FLAGS, headerName: true },
+    );
+    expect(payload).toMatchObject({ clearHeaderName: true });
+    expect(Object.keys(payload).sort()).toEqual([
+      'bodyFormat',
+      'clearHeaderName',
+      'enabled',
+      'events',
+      'name',
+      'type',
+    ]);
+  });
+
+  it('同时提供新 name+value 时以新值提交；单独清除头值仍兼容', () => {
+    const payload = buildChannelPayload(
+      { ...makeWebhookValues(), headerName: 'X-New', headerValue: 'secret' },
+      { ...EMPTY_CLEAR_FLAGS, headerName: true },
+    );
+    expect(payload).toMatchObject({
+      clearHeaderName: true,
+      headerName: 'X-New',
+      headerValue: 'secret',
+    });
+    expect(payload).not.toHaveProperty('clearHeaderValue');
+
+    const replacing = buildChannelPayload(
+      { ...makeWebhookValues(), headerName: 'X-New', headerValue: 'secret' },
+      { ...EMPTY_CLEAR_FLAGS, headerValue: true },
+    );
+    expect(replacing).toMatchObject({ headerName: 'X-New', headerValue: 'secret' });
+    expect(replacing).not.toHaveProperty('clearHeaderName');
+  });
+});
+
+describe('通知渠道模型 · clearUrl payload', () => {
+  it('clearUrl 允许不带 url 提交；同时提供新 URL 时两者都提交', () => {
+    const cleared = buildChannelPayload(
+      { ...makeWebhookValues(), url: '', headerName: '', headerValue: '' },
+      { ...EMPTY_CLEAR_FLAGS, url: true },
+    );
+    expect(cleared).toMatchObject({ clearUrl: true });
+    expect(cleared).not.toHaveProperty('url');
+
+    const replaced = buildChannelPayload(
+      {
+        ...makeWebhookValues(),
+        url: 'https://hooks.example.com/new',
+        headerName: '',
+        headerValue: '',
+      },
+      { ...EMPTY_CLEAR_FLAGS, url: true },
+    );
+    expect(replaced).toMatchObject({
+      url: 'https://hooks.example.com/new',
+      clearUrl: true,
+    });
+  });
+});
+
+describe('通知渠道模型 · missingWebhookUrl', () => {
+  it('仅 Webhook 且配置可用且无掩码地址时为 true', () => {
+    expect(
+      missingWebhookUrl(makeChannel({ type: 'webhook', configAvailable: true, maskedTarget: '' })),
+    ).toBe(true);
+    expect(missingWebhookUrl(toChannelView(makeChannel({ maskedTarget: '' })))).toBe(true);
+    expect(missingWebhookUrl(makeChannel({ maskedTarget: 'https://hooks.example.com/****' }))).toBe(
+      false,
+    );
+    expect(missingWebhookUrl(makeChannel({ configAvailable: false, maskedTarget: '' }))).toBe(
+      false,
+    );
+    expect(missingWebhookUrl(makeChannel({ type: 'email', maskedTarget: '' }))).toBe(false);
+    expect(missingWebhookUrl(makeChannel({ type: 'legacy', maskedTarget: '' }))).toBe(false);
+  });
+});
+
+function makeWebhookFormValues() {
+  return {
+    ...channelFormDefaults(makeChannel({ type: 'webhook', meta: {} })),
+    name: '新 Webhook',
+  };
+}
+
+function buildTestChannelSchema(overrides: Partial<ChannelSchemaOptions> = {}) {
+  return buildChannelSchema({
+    savedSameType: false,
+    hasSavedUrl: false,
+    existingNames: [],
+    clear: EMPTY_CLEAR_FLAGS,
+    ...overrides,
+  });
+}
+
+function channelSchemaMessage(
+  values: ReturnType<typeof makeWebhookFormValues>,
+  options: Partial<ChannelSchemaOptions> = {},
+): string | undefined {
+  const result = buildTestChannelSchema(options).safeParse(values);
+  return result.success ? undefined : result.error.issues[0]?.message;
+}
+
+describe('通知渠道模型 · Webhook URL 校验', () => {
+  it('新建必须填合法 URL；编辑有保存 URL 时留空可保存', () => {
+    const values = makeWebhookFormValues();
+    expect(channelSchemaMessage(values)).toBe('Webhook URL 不能为空');
+    expect(channelSchemaMessage({ ...values, url: 'ftp://example.com/hook' })).toBe(
+      'Webhook URL 必须是 http/https 地址，且不能包含账号密码',
+    );
+    expect(
+      channelSchemaMessage(values, { savedSameType: true, hasSavedUrl: true }),
+    ).toBeUndefined();
+    expect(channelSchemaMessage(values, { savedSameType: true, hasSavedUrl: false })).toBe(
+      'Webhook URL 不能为空',
+    );
+    expect(
+      channelSchemaMessage(values, { clear: { ...EMPTY_CLEAR_FLAGS, url: true } }),
+    ).toBeUndefined();
+  });
+
+  it('清空后再次编辑缺 URL 时拦截，填入合法 URL 可保存', () => {
+    const values = makeWebhookFormValues();
+    expect(channelSchemaMessage(values, { savedSameType: true, hasSavedUrl: false })).toBe(
+      'Webhook URL 不能为空',
+    );
+    expect(
+      channelSchemaMessage(
+        { ...values, url: 'https://hooks.example.com/recover' },
+        { savedSameType: true, hasSavedUrl: false },
+      ),
+    ).toBeUndefined();
+  });
+});
+
+describe('通知渠道模型 · 鉴权头校验', () => {
+  it('clearHeaderName 无新名称允许保存且不要求头值', () => {
+    const values = makeWebhookFormValues();
+    const options: Partial<ChannelSchemaOptions> = {
+      savedSameType: true,
+      hasSavedUrl: true,
+      clear: { ...EMPTY_CLEAR_FLAGS, headerName: true },
+    };
+    expect(channelSchemaMessage(values, options)).toBeUndefined();
+    expect(
+      channelSchemaMessage({ ...values, headerName: 'X-Custom', headerValue: 'secret' }, options),
+    ).toBeUndefined();
+  });
+
+  it('保留头大小写不敏感拒绝；非法字符报错；新填名称缺头值仍拦截', () => {
+    const values = makeWebhookFormValues();
+    const savedUrl = { savedSameType: true, hasSavedUrl: true };
+    for (const headerName of ['X-SubDeck-Signature', 'x-subdeck-timestamp']) {
+      expect(channelSchemaMessage({ ...values, headerName, headerValue: 'secret' }, savedUrl)).toBe(
+        '鉴权头名称不能使用保留头 X-SubDeck-Signature 或 X-SubDeck-Timestamp',
+      );
+    }
+    expect(
+      channelSchemaMessage(
+        { ...values, headerName: 'Bad Header', headerValue: 'secret' },
+        savedUrl,
+      ),
+    ).toBe('鉴权头名称包含非法字符');
+    expect(
+      channelSchemaMessage({
+        ...values,
+        url: 'https://hooks.example.com/hook',
+        headerName: 'X-Custom',
+      }),
+    ).toBe('请填写鉴权头值，或清空鉴权头名称');
+  });
+});
 
 describe('通知事件 · 20 项与默认集合', () => {
   it('共 20 项；原 10 项顺序不变，新 10 项追加在后且都有中文标签', async () => {

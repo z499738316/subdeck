@@ -51,6 +51,16 @@ describe('通知记录首屏与分页', () => {
 });
 
 describe('通知记录刷新与状态', () => {
+  it('加载中展示骨架且刷新按钮处于 loading', () => {
+    apiMocks.notificationDeliveries.mockImplementation(() => new Promise(() => {}));
+    renderWithProviders(<NotificationLogsTab />, { route: '/logs?tab=notify' });
+
+    const refresh = screen.getByRole('button', { name: /刷新/ });
+    expect(refresh).toBeDisabled();
+    expect(refresh).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getAllByTestId('mobile-skeleton-card').length).toBeGreaterThan(0);
+  });
+
   it('刷新令牌变化后回到首屏 20 条', async () => {
     const user = userEvent.setup();
     const { rerender } = renderWithProviders(<NotificationLogsTab refreshToken={0} />, {
@@ -82,6 +92,112 @@ describe('通知记录刷新与状态', () => {
     await user.click(screen.getByRole('button', { name: /重试/ }));
     await waitFor(() => expect(apiMocks.notificationDeliveries).toHaveBeenCalledTimes(2));
     expect(await screen.findByText('已显示 20 / 25 条（最多 100 条）')).toBeInTheDocument();
+  });
+});
+
+const OUTCOME_ROWS = [
+  { id: 1, result: 'sent', attempts: 1, durationMs: 120, reason: '', eventLabel: '事件 A' },
+  {
+    id: 2,
+    result: 'success',
+    attempts: 2,
+    durationMs: 1249,
+    reason: '旧数据',
+    eventLabel: '事件 B',
+  },
+  {
+    id: 3,
+    result: 'failed',
+    attempts: 3,
+    durationMs: 5120,
+    reason: '连接超时',
+    eventLabel: '事件 C',
+  },
+  {
+    id: 4,
+    result: 'skipped',
+    attempts: 0,
+    durationMs: 0,
+    reason: '队列已满',
+    eventLabel: '事件 D',
+  },
+  { id: 5, result: '', reason: '服务关闭', eventLabel: '事件 E' },
+  { id: 6, result: 'unexpected', attempts: 1, durationMs: 999, reason: '', eventLabel: '事件 F' },
+  { id: 7, result: 'SUCCESS', attempts: 2, durationMs: 1000, reason: '', eventLabel: '事件 G' },
+].map((item) => ({
+  createdAt: '2026-12-07T10:00:00+08:00',
+  eventType: 'resource.update',
+  objectName: '对象',
+  channelId: 1,
+  channelName: '主渠道',
+  ...item,
+}));
+
+describe('通知记录 · 结果中文映射与六列', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    apiMocks.notificationDeliveries.mockResolvedValue({
+      data: OUTCOME_ROWS,
+      pagination: {
+        page: 1,
+        pageSize: 20,
+        total: OUTCOME_ROWS.length,
+        totalPages: 1,
+        hasMore: false,
+      },
+      meta: { retentionDays: 30 },
+    });
+  });
+
+  it('六列不变，结果全部为中文，未知与空值不显示英文原值', async () => {
+    renderWithProviders(<NotificationLogsTab />, { route: '/logs?tab=notify' });
+
+    expect(await screen.findByText('已显示 7 / 7 条（最多 100 条）')).toBeInTheDocument();
+    expect(screen.getAllByRole('columnheader')).toHaveLength(6);
+    expect(
+      screen.getByText('通知记录，包含事件、对象、渠道、结果、尝试次数、耗时与原因'),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText('成功')).toHaveLength(6);
+    expect(screen.getAllByText('失败')).toHaveLength(2);
+    expect(screen.getAllByText('跳过')).toHaveLength(4);
+    expect(screen.getAllByText('未知')).toHaveLength(2);
+    for (const raw of ['sent', 'success', 'SUCCESS', 'failed', 'skipped', 'unexpected']) {
+      expect(screen.queryByText(raw)).not.toBeInTheDocument();
+    }
+  });
+});
+
+describe('通知记录 · 耗时与尝试次数展示', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    apiMocks.notificationDeliveries.mockResolvedValue({
+      data: OUTCOME_ROWS,
+      pagination: {
+        page: 1,
+        pageSize: 20,
+        total: OUTCOME_ROWS.length,
+        totalPages: 1,
+        hasMore: false,
+      },
+      meta: { retentionDays: 30 },
+    });
+  });
+
+  it('展示耗时与尝试次数，原因保留完整 title', async () => {
+    renderWithProviders(<NotificationLogsTab />, { route: '/logs?tab=notify' });
+
+    expect((await screen.findAllByText('耗时 120 ms · 尝试 1 次')).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('耗时 1.2 s · 尝试 2 次').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('耗时 5.1 s · 尝试 3 次').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('耗时 — · 尝试 0 次').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('耗时 999 ms · 尝试 1 次').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('耗时 1.0 s · 尝试 2 次').length).toBeGreaterThan(0);
+    for (const element of screen.getAllByText('队列已满')) {
+      expect(element).toHaveAttribute('title', '队列已满');
+    }
+    for (const element of screen.getAllByText('服务关闭')) {
+      expect(element).toHaveAttribute('title', '服务关闭');
+    }
   });
 });
 

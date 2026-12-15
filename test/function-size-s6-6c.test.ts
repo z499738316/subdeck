@@ -131,7 +131,7 @@ const SCANNED_MODULE_DIRS: Array<[string, number]> = [
   ['b3c', 52],
   ['b5a', 10],
   ['b5b/mcp', 47],
-  ['b6a', 22],
+  ['b6a', 23],
   ['ai-gateway', 62],
   ['ai-assistant', 8],
   ['ai-tools', 42],

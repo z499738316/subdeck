@@ -92,11 +92,12 @@ test('阈值：4 次不触发、第 5 次触发一次；非失败请求不清零
   assert.equal(row.event_type, AI_EVENT);
   assert.equal(row.result, 'failed');
   assert.equal(JSON.stringify(row).includes('requestId'), false);
-  // 冷却内再次累计到 5 次：事件去重状态命中，不再派发。
+  // 冷却内再次累计到 5 次：事件去重状态命中（新键含渠道），不再派发。
+  const coolingKey = dispatcher.__test.eventChannelKey(1, '1|m');
   db.prepare(
     `INSERT OR REPLACE INTO notification_event_state
        (event_type, event_key, object_name, last_dispatched_at) VALUES (?, ?, '', ?)`,
-  ).run(AI_EVENT, '1|m', new Date(nowRef.value).toISOString());
+  ).run(AI_EVENT, coolingKey, new Date(nowRef.value).toISOString());
   for (let index = 0; index < 5; index += 1) dispatcher.handle(failureFor(1, 'm'));
   await dispatcher.flush(300);
   assert.equal(deliveryCount(db), 1, '30 分钟冷却窗口内不重复派发');

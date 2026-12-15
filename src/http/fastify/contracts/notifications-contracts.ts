@@ -69,6 +69,7 @@ const CHANNEL_UPDATE = obj({
   ...CHANNEL_FIELDS,
   clearUrl: bool(),
   clearBodyTemplate: bool(),
+  clearHeaderName: bool(),
   clearHeaderValue: bool(),
   clearSigningSecret: bool(),
   clearPassword: bool(),

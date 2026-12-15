@@ -6,7 +6,9 @@ import type { B4MaintenanceWindowView } from '@/lib/contracts/generated';
 import type { MonitorItem } from '../monitor-types';
 import { StatusScopeFields } from './status-scope-fields';
 import {
+  existingMonitorIds,
   fromLocalInput,
+  prepareScope,
   scopeError,
   toLocalInput,
   validateWindowDraft,
@@ -35,20 +37,42 @@ interface WindowDraft {
   startsAt: string;
   endsAt: string;
   note: string;
+  scopeTouched: boolean;
+  missingCount: number;
+  retainedCount: number;
+  persistedUnavailable: boolean;
 }
 
-function initialDraft(window?: B4MaintenanceWindowView): WindowDraft {
+function initialDraft(
+  window: B4MaintenanceWindowView | undefined,
+  monitors: MonitorItem[],
+): WindowDraft {
   if (window) {
+    const prepared = prepareScope(windowScopeFor(window), monitors);
     return {
       title: window.title,
-      scope: windowScopeFor(window),
+      scope: prepared.scope,
       startsAt: toLocalInput(window.startsAt),
       endsAt: toLocalInput(window.endsAt),
       note: window.note,
+      scopeTouched: false,
+      missingCount: prepared.missingCount,
+      retainedCount: prepared.retainedCount,
+      persistedUnavailable: prepared.persistedUnavailable,
     };
   }
   const startsAt = defaultStart();
-  return { title: '', scope: EMPTY_SCOPE, startsAt, endsAt: defaultEnd(startsAt), note: '' };
+  return {
+    title: '',
+    scope: { ...EMPTY_SCOPE, scopeMonitorIds: [] },
+    startsAt,
+    endsAt: defaultEnd(startsAt),
+    note: '',
+    scopeTouched: false,
+    missingCount: 0,
+    retainedCount: 0,
+    persistedUnavailable: false,
+  };
 }
 
 function WindowPublicNote() {
@@ -188,7 +212,10 @@ function WindowFields({
         monitors={monitors}
         groups={groups}
         error={errors.scope}
-        onChange={(scope) => update({ scope })}
+        missingCount={draft.missingCount}
+        retainedCount={draft.retainedCount}
+        persistedUnavailable={draft.persistedUnavailable}
+        onChange={(scope) => update({ scope, scopeTouched: true })}
       />
       <WindowTimeFields draft={draft} errors={errors} update={update} />
       <WindowNoteField draft={draft} error={errors.note} update={update} />
@@ -196,18 +223,28 @@ function WindowFields({
   );
 }
 
-function windowErrors(draft: WindowDraft) {
-  return { ...validateWindowDraft(draft), scope: scopeError(draft.scope) ?? undefined };
+function windowErrors(draft: WindowDraft, groups: string[]) {
+  const allowEmptyDeleted =
+    !draft.scopeTouched &&
+    draft.retainedCount === 0 &&
+    (draft.missingCount > 0 || draft.persistedUnavailable);
+  return {
+    ...validateWindowDraft(draft),
+    scope: scopeError(draft.scope, { groups, allowEmptyDeleted }) ?? undefined,
+  };
 }
 
-function windowPayload(draft: WindowDraft): Record<string, unknown> | null {
+function windowPayload(
+  draft: WindowDraft,
+  monitors: MonitorItem[],
+): Record<string, unknown> | null {
   const startsAt = fromLocalInput(draft.startsAt);
   const endsAt = fromLocalInput(draft.endsAt);
   if (!startsAt || !endsAt) return null;
   return {
     title: draft.title.trim(),
     scopeType: draft.scope.scopeType,
-    scopeMonitorIds: draft.scope.scopeMonitorIds,
+    scopeMonitorIds: existingMonitorIds(draft.scope.scopeMonitorIds, monitors),
     scopeGroup: draft.scope.scopeGroup,
     startsAt,
     endsAt,
@@ -217,9 +254,11 @@ function windowPayload(draft: WindowDraft): Record<string, unknown> | null {
 
 function useMaintenanceForm(
   window: B4MaintenanceWindowView | undefined,
+  monitors: MonitorItem[],
+  groups: string[],
   onSubmit: (input: Record<string, unknown>) => Promise<void>,
 ) {
-  const [draft, setDraft] = useState<WindowDraft>(() => initialDraft(window));
+  const [draft, setDraft] = useState<WindowDraft>(() => initialDraft(window, monitors));
   const [errors, setErrors] = useState<{
     title?: string;
     startsAt?: string;
@@ -233,7 +272,7 @@ function useMaintenanceForm(
   };
   const submit = async (formEvent: FormEvent) => {
     formEvent.preventDefault();
-    const nextErrors = windowErrors(draft);
+    const nextErrors = windowErrors(draft, groups);
     if (
       nextErrors.title ||
       nextErrors.startsAt ||
@@ -244,7 +283,7 @@ function useMaintenanceForm(
       setErrors(nextErrors);
       return;
     }
-    const payload = windowPayload(draft);
+    const payload = windowPayload(draft, monitors);
     if (payload) await onSubmit(payload);
   };
   return { draft, errors, update, submit };
@@ -293,7 +332,7 @@ export function MaintenanceForm({
   onSubmit: (input: Record<string, unknown>) => Promise<void>;
   onCancel: () => void;
 }) {
-  const form = useMaintenanceForm(window, onSubmit);
+  const form = useMaintenanceForm(window, monitors, groups, onSubmit);
   return (
     <form onSubmit={form.submit} className="flex flex-col gap-3" noValidate>
       {serverError ? (

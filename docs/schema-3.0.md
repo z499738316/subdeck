@@ -700,10 +700,10 @@ supersedes: []
 | object_name | TEXT | 是 | '' | — |
 | channel_id | INTEGER | 否 | — | — |
 | channel_name | TEXT | 是 | '' | — |
-| result | TEXT | 是 | — | — |
+| result | TEXT | 是 | — | 新写入统一 `sent` / `failed` / `skipped`；旧 `success` 兼容读取 |
 | reason | TEXT | 是 | '' | — |
-| attempts | INTEGER | 是 | 0 | — |
-| duration_ms | INTEGER | 是 | 0 | — |
+| attempts | INTEGER | 是 | 0 | 实际尝试次数（正式 1–3、测试 1、未尝试 0） |
+| duration_ms | INTEGER | 是 | 0 | 首次尝试到最终结果的实际耗时（含重试等待；未尝试为 0） |
 
 索引：`idx_notification_deliveries_created` (created_at ASC)
 外键：无
@@ -715,7 +715,7 @@ supersedes: []
 | 列 | 类型 | 非空 | 默认 | 键/备注 |
 | --- | --- | --- | --- | --- |
 | event_type | TEXT | 是 | — | PK |
-| event_key | TEXT | 是 | — | PK |
+| event_key | TEXT | 是 | — | PK；含渠道编码 `ch<channelId>\|<encodeURIComponent(baseKey)>`（旧键不迁移） |
 | object_name | TEXT | 是 | '' | — |
 | last_dispatched_at | TEXT | 是 | — | — |
 
@@ -909,7 +909,7 @@ supersedes: []
 | --- | --- | --- | --- | --- |
 | monitor_id | INTEGER | 否 | — | PK；FK → service_monitors(id) ON DELETE CASCADE |
 | pending_down | INTEGER | 是 | 0 | CHECK：0 / 1 |
-| updated_at | TEXT | 是 | — | — |
+| updated_at | TEXT | 是 | — | 维护结束补发内部状态（最近尝试时间与部分成功渠道） |
 
 索引：无
 外键：`monitor_id` → `service_monitors`(id) ON DELETE CASCADE

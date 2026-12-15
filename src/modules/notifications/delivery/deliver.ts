@@ -22,11 +22,13 @@ interface Deps {
   clampText: (value: unknown, max?: number) => string;
   fetchImpl?: FetchImpl;
   lookup?: Lookup;
+  now?: () => number;
 }
 
 interface Args {
   channel: NotificationChannel;
   payload: NotificationPayload;
+  signal?: AbortSignal;
 }
 
 interface Result {
@@ -50,6 +52,7 @@ interface FetchHopArgs {
   body?: string;
   deadline: number;
   fetchImpl?: FetchImpl;
+  signal?: AbortSignal;
 }
 
 type FetchOutcome =
@@ -149,6 +152,19 @@ function interpretFinalResponse(status: number): Result {
   };
 }
 
+async function finalResultOf(response: Response): Promise<Result> {
+  const limited = await readResponseLimited(response);
+  if (limited.tooLarge) {
+    return {
+      ok: false,
+      kind: 'too_large',
+      status: response.status,
+      message: ERROR_MESSAGES.too_large,
+    };
+  }
+  return interpretFinalResponse(response.status);
+}
+
 /** 单跳 fetch：共享本次投递的剩余 deadline，超时/网络异常归类后原样返回。 */
 async function fetchHop({
   target,
@@ -157,12 +173,15 @@ async function fetchHop({
   body,
   deadline,
   fetchImpl = outboundFetch,
+  signal,
 }: FetchHopArgs): Promise<FetchOutcome> {
   const remaining = deadline - Date.now();
-  if (remaining <= 0) {
+  if (remaining <= 0 || signal?.aborted) {
     return { error: { ok: false, kind: 'timeout', status: 0, message: ERROR_MESSAGES.timeout } };
   }
   const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), remaining);
   let response: Response;
   try {
@@ -175,10 +194,12 @@ async function fetchHop({
     });
   } catch (err) {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
     const kind = classifyFetchError(err);
     return { error: { ok: false, kind, status: 0, message: errorReason(kind) } };
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
   }
   return { response };
 }
@@ -243,8 +264,20 @@ async function resolveRedirectHop({
 }
 
 /** 单跳请求：把注入的 fetch/lookup 与共享 deadline 传给 fetchHop。 */
-function requestHop(deps: Deps, current: URL, hop: Hop, deadline: number): Promise<FetchOutcome> {
-  return fetchHop({ target: current, ...hop, deadline, fetchImpl: deps.fetchImpl });
+function requestHop(
+  deps: Deps,
+  current: URL,
+  hop: Hop,
+  deadline: number,
+  signal?: AbortSignal,
+): Promise<FetchOutcome> {
+  return fetchHop({
+    target: current,
+    ...hop,
+    deadline,
+    fetchImpl: deps.fetchImpl,
+    signal,
+  });
 }
 
 /** Webhook 默认放行内网/本机；邮件（SMTP）不经过 HTTP 投递链。 */
@@ -257,13 +290,17 @@ function resolveAllowPrivate(channel: NotificationChannel): boolean {
  * 最多 5 次重定向，逐跳做 SSRF 校验；Webhook 跨源重定向丢弃自定义鉴权头；
  * 单次尝试 10s 超时；响应体最多读 64KB。
  */
-export async function deliverOnceWithDeps(deps: Deps, { channel, payload }: Args): Promise<Result> {
+export async function deliverOnceWithDeps(
+  deps: Deps,
+  { channel, payload, signal }: Args,
+): Promise<Result> {
   if (channel.type === 'email') {
     return sendSmtpMail({
       config: channel.config || {},
       title: payload.title,
       message: payload.message,
       deadline: Date.now() + timing.timeoutMs,
+      signal,
     });
   }
   const request = buildChannelRequestWithDeps(deps, channel, payload);
@@ -283,7 +320,7 @@ export async function deliverOnceWithDeps(deps: Deps, { channel, payload }: Args
   let hop: Hop;
   hop = { headers: { ...request.headers }, method: 'POST', body: request.body, allowPrivate };
   for (let attempt = 0; attempt <= REDIRECT_LIMIT; attempt += 1) {
-    const fetched = await requestHop(deps, current, hop, deadline);
+    const fetched = await requestHop(deps, current, hop, deadline, signal);
     if (fetched.error) return fetched.error;
     const response = fetched.response;
 
@@ -303,16 +340,7 @@ export async function deliverOnceWithDeps(deps: Deps, { channel, payload }: Args
       continue;
     }
 
-    const limited = await readResponseLimited(response);
-    if (limited.tooLarge) {
-      return {
-        ok: false,
-        kind: 'too_large',
-        status: response.status,
-        message: ERROR_MESSAGES.too_large,
-      };
-    }
-    return interpretFinalResponse(response.status);
+    return finalResultOf(response);
   }
   return { ok: false, kind: 'redirects', status: 0, message: ERROR_MESSAGES.redirects };
 }

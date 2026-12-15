@@ -643,6 +643,7 @@
     "src/modules/b6a/maintenance-notify.ts",
     "src/modules/b6a/monitor-notify.ts",
     "src/modules/b6a/notifications.ts",
+    "src/modules/b6a/notify-delivery-queue.ts",
     "src/modules/b6a/resource-changed.ts",
     "src/modules/b6a/tasks-monitor.ts",
     "src/modules/b6a/tasks-support.ts",

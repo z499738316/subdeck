@@ -245,6 +245,37 @@ describe('服务 tab · 汇总与筛选', () => {
   });
 });
 
+describe('服务 tab · 事件与维护入口加载守卫（M16）', () => {
+  it('首次加载中禁用并提示加载中', () => {
+    apiMocks.monitors.mockReturnValue(new Promise(() => {}));
+    renderTab();
+    const button = screen.getByTestId('action-status-events');
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('title', '监控列表加载中');
+    expect(button).toHaveAttribute('aria-label', '事件与维护');
+  });
+
+  it('首次加载失败禁用并提示读取失败', async () => {
+    apiMocks.monitors.mockRejectedValue(new Error('服务不可用'));
+    renderTab();
+    await screen.findByText('监控列表加载失败');
+    const button = screen.getByTestId('action-status-events');
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('title', '监控列表读取失败');
+    expect(button).toHaveAttribute('aria-label', '事件与维护');
+  });
+
+  it('加载成功但 0 条仍可打开', async () => {
+    apiMocks.monitors.mockResolvedValue(makeResponse());
+    renderTab();
+    await screen.findByTestId('monitor-empty');
+    const button = screen.getByTestId('action-status-events');
+    expect(button).toBeEnabled();
+    expect(button).not.toHaveAttribute('title');
+    expect(button).toHaveAttribute('aria-label', '事件与维护');
+  });
+});
+
 describe('服务 tab · 上限', () => {
   it('50 项上限禁用新增并提示 title', async () => {
     const items = Array.from({ length: 50 }, (_, index) =>

@@ -854,7 +854,7 @@ function assertB6aMigratedDirs() {
     .map((entry) => entry.name);
   const topTs = entries.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length;
   assert.deepEqual(topJs, [], 'b6a 顶层不得残留 .js（无兼容文件/双轨）');
-  assert.equal(topTs, 15, 'b6a 顶层必须恰为 15 个 .ts（批次 6d 收口）');
+  assert.equal(topTs, 16, 'b6a 顶层必须恰为 16 个 .ts（B 批 2/3 新增 notify-delivery-queue.ts）');
   const publicEntries = fs.readdirSync(path.join(dir, 'public'), { withFileTypes: true });
   const publicJs = publicEntries
     .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
@@ -873,8 +873,8 @@ function assertB6aMigratedDirs() {
   );
   assert.equal(
     recursive.filter((entry) => String(entry).endsWith('.ts')).length,
-    22,
-    'b6a 递归 .ts 必须恰为 22 个（顶层 15 + public 7）',
+    23,
+    'b6a 递归 .ts 必须恰为 23 个（顶层 16 + public 7）',
   );
 }
 

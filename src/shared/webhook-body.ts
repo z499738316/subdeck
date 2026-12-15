@@ -71,11 +71,12 @@ export function buildWebhookBody(
   payload?: WebhookPayload | null,
   title?: unknown,
   message?: unknown,
+  nowMs?: number,
 ): Record<string, unknown> {
   const bodyFormat = config?.bodyFormat;
   const format =
     bodyFormat !== undefined && WEBHOOK_BODY_FORMATS.includes(bodyFormat) ? bodyFormat : 'standard';
-  const timestamp = new Date().toISOString();
+  const timestamp = new Date(Number.isFinite(nowMs) ? Number(nowMs) : Date.now()).toISOString();
   if (format === 'feishu') {
     return {
       msg_type: 'text',

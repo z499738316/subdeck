@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/dialog';
 import type { NotificationChannelView } from '@/lib/contracts/generated';
 import type { ChannelFormValues, ClearFlags } from './notify-model';
-import { EMPTY_CLEAR_FLAGS } from './notify-model';
+import { EMPTY_CLEAR_FLAGS, missingWebhookUrl } from './notify-model';
 import { ChannelFields } from './channel-fields';
 import {
   useChannelDialogState,
@@ -25,6 +25,7 @@ import {
 const CLEAR_LABELS: Record<keyof ClearFlags, string> = {
   url: '地址',
   bodyTemplate: '请求体模板',
+  headerName: '鉴权头名称',
   headerValue: '鉴权头值',
   signingSecret: '签名密钥',
   password: 'SMTP 密码',
@@ -72,12 +73,14 @@ function ChannelDialogFooter({
   channel,
   saving,
   testing,
+  testDisabled,
   onClose,
   onTest,
 }: {
   channel: NotificationChannelView | null;
   saving: boolean;
   testing: boolean;
+  testDisabled: boolean;
   onClose: () => void;
   onTest: () => void;
 }) {
@@ -92,6 +95,8 @@ function ChannelDialogFooter({
         size="lg"
         onClick={onTest}
         loading={testing}
+        disabled={testDisabled}
+        title={testDisabled ? '未配置地址，无法发送' : undefined}
         data-testid="action-test-draft-channel"
       >
         发送测试
@@ -110,36 +115,62 @@ function ChannelDialogFooter({
   );
 }
 
+function clearConfirmDescription(field: keyof ClearFlags, hasSavedHeaderValue: boolean): string {
+  if (field === 'url') {
+    return '保存后删除保存的地址；重新填写前该渠道无法发送通知。取消清除可撤回。';
+  }
+  if (field === 'headerName') {
+    return hasSavedHeaderValue
+      ? '保存后删除保存的鉴权头名称和鉴权头值，无法恢复。取消清除可撤回。'
+      : '保存后删除保存的鉴权头名称，无法恢复。取消清除可撤回。';
+  }
+  return `保存后删除保存的${CLEAR_LABELS[field]}，无法恢复。取消清除可撤回。`;
+}
+
+function applyPendingClear(
+  field: keyof ClearFlags,
+  setClear: (updater: (previous: ClearFlags) => ClearFlags) => void,
+  form: UseFormReturn<ChannelFormValues>,
+) {
+  setClear((previous) => ({
+    ...previous,
+    [field]: true,
+    ...(field === 'headerName' ? { headerValue: false } : {}),
+  }));
+  form.setValue(field, '');
+  form.clearErrors(field);
+  if (field === 'headerName') {
+    form.setValue('headerValue', '');
+    form.clearErrors('headerValue');
+  }
+}
+
 function ChannelClearConfirm({
   pendingClear,
   setPendingClear,
   setClear,
   form,
+  channel,
 }: {
   pendingClear: keyof ClearFlags | null;
   setPendingClear: (field: keyof ClearFlags | null) => void;
   setClear: (updater: (previous: ClearFlags) => ClearFlags) => void;
   form: UseFormReturn<ChannelFormValues>;
+  channel: NotificationChannelView | null;
 }) {
+  const hasSavedHeaderValue = Boolean(channel?.meta?.hasHeaderValue);
   return (
     <ConfirmDialog
       open={pendingClear !== null}
       onOpenChange={(open) => {
         if (!open) setPendingClear(null);
       }}
-      title="清除已保存的凭据？"
-      description={
-        pendingClear
-          ? `保存后将删除已保存的${CLEAR_LABELS[pendingClear]}，且无法恢复。确认前可点「取消清除」撤回。`
-          : ''
-      }
-      confirmLabel="标记为清除"
+      title="清除保存的内容？"
+      description={pendingClear ? clearConfirmDescription(pendingClear, hasSavedHeaderValue) : ''}
+      confirmLabel="确认清除"
       tone="danger"
       onConfirm={() => {
-        if (pendingClear) {
-          setClear((previous) => ({ ...previous, [pendingClear]: true }));
-          form.setValue(pendingClear, '');
-        }
+        if (pendingClear) applyPendingClear(pendingClear, setClear, form);
         setPendingClear(null);
       }}
     />
@@ -167,6 +198,29 @@ function changeChannelType(
   state.setNote(null);
 }
 
+function isDraftTestDisabled(
+  form: UseFormReturn<ChannelFormValues>,
+  channel: NotificationChannelView | null,
+  clear: ClearFlags,
+): boolean {
+  if (form.watch('type') !== 'webhook' || form.watch('url').trim()) return false;
+  return clear.url || (channel !== null && missingWebhookUrl(channel));
+}
+
+function cancelChannelClear(
+  form: UseFormReturn<ChannelFormValues>,
+  channel: NotificationChannelView | null,
+  setClear: (updater: (previous: ClearFlags) => ClearFlags) => void,
+  field: keyof ClearFlags,
+) {
+  if (field === 'headerName' && channel) {
+    form.setValue('headerName', String(channel.meta?.headerName ?? ''));
+    form.clearErrors('headerName');
+    form.clearErrors('headerValue');
+  }
+  setClear((previous) => ({ ...previous, [field]: false }));
+}
+
 function ChannelDialogForm({
   channel,
   existingNames,
@@ -189,6 +243,7 @@ function ChannelDialogForm({
     setNote: state.setNote,
   });
   const runDraftTest = useDraftTestChannel(form, channel, state.setTesting, state.setNote);
+  const draftTestDisabled = isDraftTestDisabled(form, channel, state.clear);
 
   return (
     <>
@@ -200,13 +255,14 @@ function ChannelDialogForm({
           clear={state.clear}
           note={state.note}
           onRequestClear={state.setPendingClear}
-          onCancelClear={(field) => state.setClear((previous) => ({ ...previous, [field]: false }))}
+          onCancelClear={(field) => cancelChannelClear(form, channel, state.setClear, field)}
           onTypeChange={() => changeChannelType(state, resetTypeFields)}
         />
         <ChannelDialogFooter
           channel={channel}
           saving={state.saving}
           testing={state.testing}
+          testDisabled={draftTestDisabled}
           onClose={onClose}
           onTest={() => void runDraftTest()}
         />
@@ -216,6 +272,7 @@ function ChannelDialogForm({
         setPendingClear={state.setPendingClear}
         setClear={state.setClear}
         form={form}
+        channel={channel}
       />
     </>
   );

@@ -2,7 +2,7 @@ import * as React from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Link } from 'react-router-dom';
-import { Badge, type BadgeProps } from '@/components/ui/badge';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DataTable } from '@/components/common/data-table';
 import type { dataTableFeatures } from '@/components/common/data-table-features';
@@ -13,18 +13,20 @@ import { formatDateTime } from '@/lib/format';
 import { queryKeys } from '@/lib/query-keys';
 import { useNotificationDeliveries } from './logs-queries';
 import type { NotifyLog } from './log-model';
+import { formatNotifyOutcomeMeta, notifyResultMeta } from './notify-log-display';
 
 type NotifyColumn = ColumnDef<typeof dataTableFeatures, NotifyLog>;
 
-const RESULT_META: Record<string, { label: string; tone: BadgeProps['tone'] }> = {
-  success: { label: '成功', tone: 'success' },
-  failed: { label: '失败', tone: 'danger' },
-  skipped: { label: '跳过', tone: 'warn' },
-};
-
-function resultBadge(result: string) {
-  const meta = RESULT_META[result] || { label: result || '未知', tone: 'neutral' as const };
-  return <Badge tone={meta.tone}>{meta.label}</Badge>;
+function resultBadge(result: string, attempts: number, durationMs: number) {
+  const meta = notifyResultMeta(result);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Badge tone={meta.tone}>{meta.label}</Badge>
+      <span className="text-meta text-muted num">
+        {formatNotifyOutcomeMeta(durationMs, attempts)}
+      </span>
+    </div>
+  );
 }
 
 const notifyColumns: NotifyColumn[] = [
@@ -57,13 +59,17 @@ const notifyColumns: NotifyColumn[] = [
   {
     header: '结果',
     meta: { mobileLabel: '结果' },
-    cell: ({ row }) => resultBadge(row.original.result),
+    cell: ({ row }) =>
+      resultBadge(row.original.result, row.original.attempts, row.original.durationMs),
   },
   {
     header: '原因',
     meta: { mobileLabel: '原因' },
     cell: ({ row }) => (
-      <span className="block max-w-[280px] truncate text-meta text-muted">
+      <span
+        className="block max-w-[280px] truncate text-meta text-muted"
+        title={row.original.reason || undefined}
+      >
         {row.original.reason || '—'}
       </span>
     ),
@@ -178,7 +184,7 @@ export function NotificationLogsTab({ refreshToken = 0 }: { refreshToken?: numbe
             getRowId={(row) => String(row.id)}
             empty={<NotifyEmpty />}
             ariaLabel="通知记录"
-            caption="通知记录，包含事件、对象、渠道、结果与原因"
+            caption="通知记录，包含事件、对象、渠道、结果、尝试次数、耗时与原因"
             testId="notification-logs-table"
           />
           {notifyListFooter({
