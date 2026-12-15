@@ -28,10 +28,15 @@ import {
   notFound,
   rulesAggregateFor,
 } from './access.js';
-import { buildExpiredSubscription } from './expired.js';
 import { handleSource } from './source.js';
 import { RULE_FORMAT_ADGUARD, RULE_FORMAT_SING_BOX } from '../../rule-formats/service.js';
-import { rawPathname, rawQuery, sendPublicContent, sendPublicText } from './util.js';
+import {
+  buildExpiredSubscription,
+  rawPathname,
+  rawQuery,
+  sendPublicContent,
+  sendPublicText,
+} from './util.js';
 import type { PublicAggregates, PublicAggregate } from './access.js';
 import type { PublicContent } from './content.js';
 import type { PublicReply, PublicRequest } from './util.js';

@@ -12,8 +12,11 @@ import {
 import { maybeNotifyResourceChanged } from './resource-changed.js';
 import { startHostAlertScheduler } from './host-alerts.js';
 import { startCertNoticeScheduler } from './cert-notices.js';
-import { runAggregateExpiredNotices, runAggregateExpiringNotices } from './expiry-notices.js';
-import { expireAggregateRows } from './expiry-sweep.js';
+import {
+  expireAggregateRows,
+  runAggregateExpiredNotices,
+  runAggregateExpiringNotices,
+} from './expiry-notices.js';
 import { startMonitorScheduler as startMonitorSchedulerImpl } from './tasks-monitor.js';
 import {
   DAY,
