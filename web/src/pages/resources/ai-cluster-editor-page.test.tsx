@@ -1392,3 +1392,41 @@ describe('TTS 上游配置 · Azure 资源域名必填', () => {
     expect(element('resource-editor-header').textContent).toContain('配置不完整');
   });
 });
+
+describe('0 模型集群与只读标识（R1/R19）', () => {
+  it('允许删除最后一个模型，确认提示 0 模型，保存提交空模型数组', async () => {
+    const user = userEvent.setup();
+    const single = fixture({ models: [defaultModels()[0]] });
+    apiMocks.updateResource.mockResolvedValueOnce({
+      data: {
+        resource: { ...single, revision: 5, ai: { ...single.ai, models: [] } },
+        warnings: [],
+      },
+    });
+    await renderPage(single);
+    expect(element('tab-models').textContent).toContain('模型 1');
+    await user.click(element('model-more-0'));
+    await user.click(await screen.findByRole('menuitem', { name: '删除模型' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain(
+      '移除最后一个模型后集群为 0 模型，网关不会转发；保存集群后生效。',
+    );
+    await user.click(within(dialog).getByRole('button', { name: '删除模型' }));
+    await waitFor(() => Boolean(element('tab-models').textContent?.includes('模型 0')), '模型 0');
+    expect(toastMocks.success).toHaveBeenCalledWith('模型删除成功，共 0 个');
+    await click(element('action-save-cluster'));
+    await waitFor(() => apiMocks.updateResource.mock.calls.length === 1, '保存请求');
+    const payload = apiMocks.updateResource.mock.calls[0][1] as { ai?: { models?: unknown[] } };
+    expect(payload.ai?.models).toEqual([]);
+  });
+
+  it('模型设置展示只读内部标识与固定提示', async () => {
+    await renderPage();
+    await click(element('action-cluster-edit-name'));
+    await waitFor(() => Boolean(docQuery('cluster-settings-dialog')), '设置弹窗');
+    const slug = docEl<HTMLInputElement>('cluster-settings-slug');
+    expect(slug.readOnly).toBe(true);
+    expect(slug.value).toBe('demo-cluster');
+    expect(docEl('cluster-settings-dialog').textContent).toContain('创建后固定，不可修改。');
+  });
+});

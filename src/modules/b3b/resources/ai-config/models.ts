@@ -130,7 +130,12 @@ export function resolveAiModelsInput(
   if (source.models !== undefined && source.models !== null) {
     return { models: [], submitted: true, legacyInput: false, invalidFormat: true };
   }
-  if (source.model === undefined && Array.isArray(existingAi?.models) && existingAi.models.length) {
+  if (
+    source.model === undefined &&
+    source.endpoints === undefined &&
+    Array.isArray(existingAi?.models) &&
+    (existingAi.models.length > 0 || !trimText(existingAi?.model))
+  ) {
     return {
       models: existingAi.models.map(entryFromRaw),
       submitted: false,

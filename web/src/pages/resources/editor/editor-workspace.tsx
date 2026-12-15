@@ -20,6 +20,7 @@ export function EditorWorkspace({
   content,
   setContent,
   stats,
+  contentError,
   onOpenVersions,
   onSave,
 }: {
@@ -27,6 +28,7 @@ export function EditorWorkspace({
   content: string;
   setContent: (value: string) => void;
   stats: ContentStats;
+  contentError?: string;
   onOpenVersions: () => void;
   onSave: () => void;
 }) {
@@ -35,7 +37,12 @@ export function EditorWorkspace({
     <div className="grid grid-cols-1 gap-3 min-[1200px]:grid-cols-[minmax(0,1fr)_340px]">
       <div className="flex min-w-0 flex-col">
         {isOpmlResource(resource) ? (
-          <OpmlWorkspace resource={resource} content={content} setContent={setContent} />
+          <OpmlWorkspace
+            resource={resource}
+            content={content}
+            contentError={contentError}
+            setContent={setContent}
+          />
         ) : (
           <div data-testid="editor-codemirror" className="min-w-0">
             <CodeEditor
@@ -70,10 +77,12 @@ export function EditorWorkspace({
 function OpmlWorkspace({
   resource,
   content,
+  contentError,
   setContent,
 }: {
   resource: ResourceView;
   content: string;
+  contentError?: string;
   setContent: (value: string) => void;
 }) {
   const [previewOpen, setPreviewOpen] = React.useState(false);
@@ -89,6 +98,7 @@ function OpmlWorkspace({
       <OpmlEditor
         doc={doc}
         issues={issues}
+        contentError={contentError}
         onChange={change}
         onPreview={() => setPreviewOpen(true)}
       />

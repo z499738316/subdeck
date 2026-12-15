@@ -96,11 +96,12 @@ function isHttpUrl(value: string): boolean {
 }
 
 export function validateOpmlDoc(doc: OpmlDoc): string[] {
+  // 空清单是合法空态（R1）：不显示空态校验；显式清空已有清单由编辑器清空守卫处理。
+  if (doc.feeds.length === 0) return [];
   const issues: string[] = [];
   const title = doc.title.trim();
   if (!title) issues.push('标题不能为空');
   if (title.length > OPML_TITLE_MAX) issues.push(`标题不能超过 ${OPML_TITLE_MAX} 个字符`);
-  if (!doc.feeds.length) issues.push('至少需要一个 feed');
   if (doc.feeds.length > OPML_MAX_FEEDS) issues.push(`feed 最多 ${OPML_MAX_FEEDS} 条`);
   const seen = new Set<string>();
   doc.feeds.forEach((feed, index) => {

@@ -154,7 +154,8 @@ export function AiBaseFields({
       </FormField>
       {existing ? (
         <InlineNote>
-          公开地址 <code className="break-all font-mono">{existing.publicPath}</code> 创建后固定
+          公开地址 <code className="break-all font-mono">{existing.publicPath}</code>{' '}
+          创建后固定，不可修改
         </InlineNote>
       ) : null}
       <div className="grid gap-3 md:grid-cols-2">

@@ -166,7 +166,11 @@ function buildB3bRuntime(
   });
 }
 
-function buildB3cRuntime(db: PlatformDatabase, options: RuntimeServiceOptions) {
+function buildB3cRuntime(
+  db: PlatformDatabase,
+  options: RuntimeServiceOptions,
+  reconcilePending?: (() => Promise<unknown>) | null,
+) {
   return createB3cServices({
     db,
     dataDir: options.dataDir,
@@ -181,6 +185,7 @@ function buildB3cRuntime(db: PlatformDatabase, options: RuntimeServiceOptions) {
     clock: options.b3cClock,
     dnsLookup: options.dnsLookup,
     timing: options.b3cTiming,
+    reconcilePending: reconcilePending ?? null,
   });
 }
 
@@ -419,6 +424,7 @@ export function createRuntimeServices(options: RuntimeServiceOptions): RuntimeSe
     resolveResource: ((id: unknown) => b3b.aggregates.findPublicResource(id)) as Parameters<
       typeof createTvboxBuilder
     >[0]['resolveResource'],
+    now: runtime.b3bClock ?? Date.now,
   });
   const b6a = {
     publicContent: createPublicContent({
@@ -432,9 +438,10 @@ export function createRuntimeServices(options: RuntimeServiceOptions): RuntimeSe
       publicSubstore: b3b.aggregates.publicSubstore,
     }),
   };
+  const b3c = buildB3cRuntime(runtime.db, runtime, () => b3b.subscriptions.reconcilePending());
   return {
     ...b3a,
-    b3c: buildB3cRuntime(runtime.db, runtime),
+    b3c,
     b3b,
     b4,
     b5a,

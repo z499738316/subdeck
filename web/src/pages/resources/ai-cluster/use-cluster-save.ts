@@ -68,10 +68,17 @@ function applyFieldIssues(input: SaveFailureInput): AppliedFieldIssues {
 }
 
 function saveErrorMessage(error: unknown, unmapped: string[]): string {
-  const message = localizeAiTerm(errorMessage(error));
-  if (!unmapped.length) return message;
-  const suffix = unmapped.join('；');
-  return message ? `${message}：${suffix}` : suffix;
+  const base = localizeAiTerm(errorMessage(error));
+  if (!unmapped.length) return base;
+  const slugMessages = fieldIssuesOf(error)
+    .filter((issue) => issue.field === 'slug')
+    .map((issue) => issue.message);
+  const suffix = slugMessages.length
+    ? [...new Set(slugMessages)].join('；')
+    : [...new Set(unmapped.filter(Boolean))].join('；');
+  if (!suffix) return base;
+  if (slugMessages.length) return suffix;
+  return base ? `${base}：${suffix}` : suffix;
 }
 
 function handleSaveFailure(input: SaveFailureInput): void {

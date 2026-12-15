@@ -3,6 +3,12 @@ import { useQueryClient } from '@tanstack/react-query';
 import type { Aggregate } from '@/pages/aggregates/aggregate-types';
 import { api } from '@/lib/api';
 import { ApiError, errorMessage } from '@/lib/errors';
+import {
+  aggregateErrorDescription,
+  isEngineUnavailableError,
+  isProfileNoMembersError,
+  mapAggregateWarnings,
+} from '@/lib/aggregate-error-copy';
 import { queryKeys } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
 import {
@@ -66,7 +72,17 @@ export function useProfileSaveState(
         queryKey: queryKeys.aggregateVersions(aggregate.id, 1),
       });
       setDirty(false);
-      toast.success('整包配置已保存', response.data.warnings?.[0]);
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.aggregateProfilePreview(aggregate.id),
+      });
+      const mappedWarnings = mapAggregateWarnings(response.data.warnings || []);
+      if ((response.data.warnings || []).includes('substore_sync_failed')) {
+        toast.warn('整包配置保存成功', '订阅引擎集合同步失败；再次保存可重试。');
+      } else if (mappedWarnings.length) {
+        toast.warn('整包配置保存成功，有提醒', mappedWarnings.join('；'));
+      } else {
+        toast.success('整包配置保存成功');
+      }
     } catch (err) {
       if (err instanceof ApiError && (err.status === 409 || err.status === 412)) {
         // 修订号冲突：刷新详情与列表，让用户基于最新 revision 重新保存或放弃修改。
@@ -104,10 +120,18 @@ export async function downloadProfile(aggregate: Aggregate): Promise<void> {
     const file = await api.downloadAggregateProfile(aggregate.id, `${aggregate.slug}.yaml`);
     saveBlob(file.blob, file.filename);
   } catch (err) {
+    if (isEngineUnavailableError(err)) {
+      toast.error('下载失败', '订阅引擎不可用，暂时无法准备订阅链接；请稍后重试。');
+      return;
+    }
+    if (isProfileNoMembersError(err)) {
+      toast.error('无法下载整包配置', '没有可用成员；请检查订阅与规则集后重试。');
+      return;
+    }
     if (err instanceof ApiError && err.status === 409) {
       toast.error('订阅链接准备失败', '可重试；仍失败时先保存整包配置。');
       return;
     }
-    toast.error('下载失败', errorMessage(err));
+    toast.error('下载失败', aggregateErrorDescription(err, 'download'));
   }
 }

@@ -78,7 +78,7 @@ describe('聚合编辑器公开地址文案', () => {
     const body = document.body.textContent ?? '';
     expect(body).toContain('公开地址');
     expect(body).toContain('/sub/sub-7k2m9q1x');
-    expect(body).toContain('创建后固定，重命名和成员调整不会改变');
+    expect(body).toContain('创建后固定，不可修改；重命名和成员调整不会改变');
     expect(body).not.toContain('slug');
   });
 });
@@ -130,7 +130,7 @@ describe('文件聚合编辑器公开链接', () => {
     const body = document.body.textContent ?? '';
     expect(body).toContain('公开链接');
     expect(body).toContain('/opml/file-7k2m9q1x.xml');
-    expect(body).toContain('创建后固定，重命名和成员调整不会改变');
+    expect(body).toContain('创建后固定，不可修改；重命名和成员调整不会改变');
     expect(body).not.toContain('公开地址');
     expect(screen.getByRole('button', { name: '复制链接：演示文件' })).toBeEnabled();
   });

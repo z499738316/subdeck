@@ -288,7 +288,7 @@ describe('FilePublicLinkNote 编辑态公开链接', () => {
       </MemoryRouter>,
     );
     expect(screen.getByText('/opml/file-7k2m9q1x.xml')).not.toBeNull();
-    expect(screen.getByText('创建后固定，重命名和成员调整不会改变。')).not.toBeNull();
+    expect(screen.getByText('创建后固定，不可修改；重命名和成员调整不会改变。')).not.toBeNull();
     expect(screen.getByRole('button', { name: '复制链接：演示文件' })).toBeEnabled();
 
     render(

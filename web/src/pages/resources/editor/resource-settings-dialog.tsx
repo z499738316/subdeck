@@ -54,6 +54,20 @@ function useSettingsDialogState(props: ResourceSettingsDialogProps) {
   return { local, update, errors, submit };
 }
 
+function SyncConfirmDialog({ sync }: { sync: SourceSync }) {
+  return (
+    <ConfirmDialog
+      open={sync.confirmOpen}
+      onOpenChange={sync.setConfirmOpen}
+      title="立即从来源同步？"
+      description="会用来源内容覆盖当前编辑内容并生成新版本；未保存修改会丢失。"
+      tone="danger"
+      confirmLabel="开始同步"
+      onConfirm={sync.run}
+    />
+  );
+}
+
 export function ResourceSettingsDialog(props: ResourceSettingsDialogProps) {
   const state = useSettingsDialogState(props);
   return (
@@ -69,7 +83,12 @@ export function ResourceSettingsDialog(props: ResourceSettingsDialogProps) {
               <DialogDescription>保存设置会同时保存编辑区内容。</DialogDescription>
             </DialogHeader>
             <DialogBody className="flex flex-col gap-5">
-              <SettingsBasics local={state.local} errors={state.errors} update={state.update} />
+              <SettingsBasics
+                resource={props.resource}
+                local={state.local}
+                errors={state.errors}
+                update={state.update}
+              />
               <SettingsSource
                 resource={props.resource}
                 local={state.local}
@@ -98,24 +117,39 @@ export function ResourceSettingsDialog(props: ResourceSettingsDialogProps) {
         </DialogContent>
       </Dialog>
       {/* 确认弹窗与工具栏共享：放在设置弹窗外，设置关闭时也能从工具栏触发。 */}
-      <ConfirmDialog
-        open={props.sync.confirmOpen}
-        onOpenChange={props.sync.setConfirmOpen}
-        title="立即从来源同步？"
-        description="会用来源内容覆盖当前编辑内容并生成新版本；未保存修改会丢失。"
-        tone="danger"
-        confirmLabel="开始同步"
-        onConfirm={props.sync.run}
-      />
+      <SyncConfirmDialog sync={props.sync} />
     </>
   );
 }
 
+function ReadonlySlugField({ slug, error }: { slug: string; error?: string }) {
+  return (
+    <FormField
+      label="内部标识"
+      error={error}
+      hint="创建后固定，不可修改。"
+      className="lg:col-span-2"
+    >
+      <Input
+        value={slug}
+        readOnly
+        title={slug}
+        aria-label="内部标识"
+        className="font-mono"
+        data-testid="field-slug"
+        aria-invalid={Boolean(error) || undefined}
+      />
+    </FormField>
+  );
+}
+
 function SettingsBasics({
+  resource,
   local,
   errors,
   update,
 }: {
+  resource: ResourceView;
   local: EditorForm;
   errors: EditorFieldErrors;
   update: (patch: Partial<EditorForm>) => void;
@@ -130,6 +164,7 @@ function SettingsBasics({
           data-testid="field-name"
         />
       </FormField>
+      <ReadonlySlugField slug={resource.slug} error={errors.slug} />
       <FormField
         label="描述"
         error={errors.description}
@@ -239,7 +274,7 @@ function sourceIntervalFields({
       <FormField
         label="自动更新间隔（分钟）"
         error={errors.sourceIntervalMinutes}
-        hint="5–43200 分钟。"
+        hint="5–43200 分钟；失败按同间隔重试。"
       >
         <Input
           type="number"
@@ -292,7 +327,7 @@ function SourceFields({
       <SwitchRow
         id="field-source-auto-update"
         title="自动更新来源"
-        description="按间隔抓取来源并生成新版本。"
+        description="按间隔抓取来源并生成新版本；失败后按此间隔重试。"
         checked={local.sourceAutoUpdate}
         onCheckedChange={(checked) => update({ sourceAutoUpdate: checked })}
       />

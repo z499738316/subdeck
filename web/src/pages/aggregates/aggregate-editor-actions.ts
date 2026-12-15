@@ -5,6 +5,7 @@ import type { Aggregate, JsonObject, Resource } from './aggregate-types';
 import { toAggregate } from './aggregate-types';
 import { api } from '@/lib/api';
 import { ApiError, errorMessage } from '@/lib/errors';
+import { mapAggregateWarnings } from '@/lib/aggregate-error-copy';
 import { invalidateByResource, queryKeys } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
 import {
@@ -72,9 +73,17 @@ export async function saveAggregateEditor(options: SaveOptions) {
       : await api.createAggregate(payload);
     const aggregate = toAggregate(response.data.aggregate);
     await invalidateByResource(queryClient, 'aggregates');
-    toast.success(existing ? '聚合配置已保存' : '聚合配置已创建', response.data.warnings?.[0]);
+    const rawWarnings = response.data.warnings || [];
+    const mappedWarnings = mapAggregateWarnings(rawWarnings);
+    if (rawWarnings.includes('substore_sync_failed')) {
+      toast.warn('配置保存成功，集合同步失败', '再次保存可重试；公开链接待同步后更新');
+    } else if (mappedWarnings.length) {
+      toast.warn('配置保存成功，有提醒', mappedWarnings.join('；'));
+    } else {
+      toast.success(existing ? '聚合配置保存成功' : '聚合配置创建成功');
+    }
     options.setDirty(false);
-    onSaved?.(aggregate, response.data.warnings || []);
+    onSaved?.(aggregate, mappedWarnings);
     onOpenChange(false);
     if (aggregate.kind === 'profile') navigate(`/profile/${aggregate.id}`);
   } catch (err) {
@@ -83,7 +92,9 @@ export async function saveAggregateEditor(options: SaveOptions) {
       await invalidateByResource(queryClient, 'aggregates');
       options.setConflictOpen(true);
     } else {
-      options.setErrors(errorList(err));
+      const messages = errorList(err);
+      options.setErrors(messages);
+      if (messages[0]) toast.error('保存失败', messages[0]);
     }
   } finally {
     options.setSaving(false);

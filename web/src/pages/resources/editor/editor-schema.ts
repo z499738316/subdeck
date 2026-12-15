@@ -16,7 +16,7 @@ export interface EditorForm {
 }
 
 export type EditorField = keyof EditorForm;
-export type EditorFieldErrors = Partial<Record<EditorField, string>>;
+export type EditorFieldErrors = Partial<Record<EditorField | 'slug' | 'content', string>>;
 
 export interface EditorSaveOptions {
   patch?: Partial<EditorForm>;
@@ -25,8 +25,19 @@ export interface EditorSaveOptions {
 
 const MIN_SOURCE_INTERVAL_MINUTES = 5;
 const MAX_SOURCE_INTERVAL_MINUTES = 43200;
+const DEFAULT_SOURCE_INTERVAL_MINUTES = 360;
 const MIN_PULL_INTERVAL_SECONDS = 60;
 const MAX_PULL_INTERVAL_SECONDS = 30 * 24 * 3600;
+
+function sourceIntervalMinutesOf(value: unknown): number {
+  const seconds = Number(value);
+  if (!Number.isFinite(seconds) || seconds <= 0) return DEFAULT_SOURCE_INTERVAL_MINUTES;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < MIN_SOURCE_INTERVAL_MINUTES || minutes > MAX_SOURCE_INTERVAL_MINUTES) {
+    return DEFAULT_SOURCE_INTERVAL_MINUTES;
+  }
+  return minutes;
+}
 
 export function formFromResource(resource: ResourceView): EditorForm {
   return {
@@ -34,10 +45,7 @@ export function formFromResource(resource: ResourceView): EditorForm {
     description: resource.description || '',
     sourceUrl: resource.sourceUrl || '',
     sourceAutoUpdate: resource.sourceAutoUpdate !== false,
-    sourceIntervalMinutes: Math.max(
-      MIN_SOURCE_INTERVAL_MINUTES,
-      Math.round((Number(resource.sourceInterval) || 3600) / 60),
-    ),
+    sourceIntervalMinutes: sourceIntervalMinutesOf(resource.sourceInterval),
     interval: Number(resource.interval) || 86400,
     behavior: (resource.behavior as ResourceBehavior) || 'classical',
     format: (resource.format as ResourceFormat) || 'text',

@@ -104,7 +104,7 @@ function suggestedNameFromUrl(finalUrl: string): string {
   }
 }
 
-function looksLikeHtml(text: unknown): boolean {
+export function looksLikeHtml(text: unknown): boolean {
   const head = String(text || '')
     .trimStart()
     .slice(0, 200)
@@ -141,6 +141,70 @@ export function convertRuleImportContent(text: unknown): string {
   return source.endsWith('\n') ? source : `${source}\n`;
 }
 
+function convertImportedContent(
+  result: ImportBaseResult,
+  fetched: FetchedText,
+  resourceKind: string,
+  resourceRuleType: string,
+): ImportedResource {
+  if (resourceKind === 'tvbox_json') {
+    return importTvboxContent(result, fetched);
+  }
+
+  if (resourceKind === 'rules') {
+    return importRulesContent(result, fetched, resourceRuleType);
+  }
+
+  if (resourceKind === LEGADO_BOOK_SOURCE_KIND) {
+    return importBookSourceContent(result, fetched);
+  }
+
+  if (looksLikeHtml(fetched.text)) {
+    throw new HttpError(502, '链接返回的是网页，不是可导入的文本');
+  }
+  return { ...result, content: fetched.text };
+}
+
+export interface RawImportSource {
+  kind: string;
+  ruleType?: string;
+  bytes: number | undefined;
+  finalUrl: string;
+  suggestedName: string;
+  text: string;
+}
+
+/** 来源同步：只走上游拉取链路（SSRF/重定向/体积/超时），内容交给手动保存同套归一化校验。 */
+export async function fetchRawImportSource({
+  url,
+  kind,
+  ruleType,
+  fetchImpl,
+  maxBytes,
+  signal,
+}: ImportResourceOptions = {}): Promise<RawImportSource> {
+  const sourceUrl = normalizeImportUrl(url);
+  if (!sourceUrl) throw new HttpError(400, '请填写第三方链接');
+  const resourceKind = String(kind || '');
+  if (!KINDS.includes(resourceKind)) throw new HttpError(400, '未知的资源类型');
+  const resourceRuleType =
+    resourceKind === 'rules' ? normalizeRuleType(String(ruleType || RULE_TYPE_PROXY)) : '';
+  const fetched = await fetchRemoteText(sourceUrl, {
+    userAgent: 'Sub-Deck ResourceImport',
+    ...(fetchImpl ? { fetchImpl } : {}),
+    ...(maxBytes ? { maxBytes } : {}),
+    ...(signal ? { signal } : {}),
+  });
+  return {
+    kind: resourceKind,
+    ...(resourceKind === 'rules' ? { ruleType: resourceRuleType } : {}),
+    bytes: fetched.bytes,
+    finalUrl: fetched.finalUrl,
+    suggestedName: suggestedNameFromUrl(fetched.finalUrl),
+    text: String(fetched.text ?? ''),
+  };
+}
+
 export async function importResourceFromUrl({
   url,
   kind,
@@ -171,22 +235,7 @@ export async function importResourceFromUrl({
     suggestedName: suggestedNameFromUrl(fetched.finalUrl),
   };
 
-  if (resourceKind === 'tvbox_json') {
-    return importTvboxContent(result, fetched);
-  }
-
-  if (resourceKind === 'rules') {
-    return importRulesContent(result, fetched, resourceRuleType);
-  }
-
-  if (resourceKind === LEGADO_BOOK_SOURCE_KIND) {
-    return importBookSourceContent(result, fetched);
-  }
-
-  if (looksLikeHtml(fetched.text)) {
-    throw new HttpError(502, '链接返回的是网页，不是可导入的文本');
-  }
-  return { ...result, content: fetched.text };
+  return convertImportedContent(result, fetched, resourceKind, resourceRuleType);
 }
 
 function importTvboxContent(result: ImportBaseResult, fetched: FetchedText): ImportedResource {

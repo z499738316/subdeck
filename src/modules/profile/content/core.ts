@@ -22,6 +22,7 @@ interface BuildProfileContentOptions {
   maskTokens?: boolean;
   createLinks?: boolean;
   normalize?: boolean;
+  allowSoftSkipped?: boolean;
 }
 
 export interface ProfileContentStats {
@@ -54,13 +55,18 @@ interface ContentStatsInput {
 function assertHasMembers(
   configuredMembers: number,
   { warnings, skipped }: ProfileContentReport,
+  allowSoftSkipped = false,
 ): void {
   if (configuredMembers > 0 && skipped.length >= configuredMembers) {
-    throw new HttpError(409, '没有可用成员，无法生成整包配置', {
-      code: 'profile_no_members',
-      warnings,
-      skipped,
-    });
+    const onlyMissingLinks =
+      allowSoftSkipped && skipped.every((item) => item.reason === '订阅链接尚未创建');
+    if (!onlyMissingLinks) {
+      throw new HttpError(409, '没有可用成员，无法生成整包配置', {
+        code: 'profile_no_members',
+        warnings,
+        skipped,
+      });
+    }
   }
   if (configuredMembers === 0) {
     throw new HttpError(409, '还没有配置订阅或规则集，无法生成整包配置', {
@@ -97,6 +103,7 @@ export function buildProfileContentCore(
     maskTokens = false,
     createLinks = true,
     normalize = true,
+    allowSoftSkipped = false,
   }: BuildProfileContentOptions = {},
   deps: ProfileContentDeps,
 ): ProfileContentResult {
@@ -122,7 +129,7 @@ export function buildProfileContentCore(
     report,
     deps,
   );
-  assertHasMembers(configuredMembers, report);
+  assertHasMembers(configuredMembers, report, allowSoftSkipped);
 
   const { emitted, emittedGroups } = planGroups(config, providers, warnings);
   const { finalPolicy, rulePolicy } = resolvePolicies(config, emitted, warnings);

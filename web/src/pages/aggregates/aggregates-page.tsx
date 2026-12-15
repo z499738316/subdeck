@@ -1,7 +1,9 @@
 import { useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query-keys';
 import { errorMessage } from '@/lib/errors';
+import { Alert } from './ui-bits';
 import { AggregateToolbar } from './aggregate-toolbar';
 import { AggregateTypePicker } from './aggregate-type-picker';
 import { AggregateGrid } from './aggregate-grid';
@@ -76,13 +78,14 @@ function AggregatesPageDialogs({
   targets,
   mutations,
   mcpMutations,
+  onEditorSaved,
 }: {
   data: AggregatesData;
   targets: AggregatesTargets;
   mutations: AggregatesMutations;
   mcpMutations: McpMutations;
+  onEditorSaved: (aggregate?: unknown, warnings?: string[]) => void;
 }) {
-  const queryClient = useQueryClient();
   const resourcesState = data.resourcesState;
   return (
     <>
@@ -96,7 +99,7 @@ function AggregatesPageDialogs({
         resourcesState={resourcesState}
         subscriptions={data.subscriptions.data?.data || []}
         overview={data.overview.data}
-        onSaved={() => void queryClient.invalidateQueries({ queryKey: queryKeys.aggregates })}
+        onSaved={onEditorSaved}
         onSwitchToMcp={() => targets.openMcpEditor(null)}
         formatsTarget={targets.formatsTarget}
         onFormatsClose={() => targets.setFormatsTarget(null)}
@@ -152,22 +155,63 @@ function aggregatesToolbar({ data, onCreate }: { data: AggregatesData; onCreate:
 }
 
 /** 工具栏与聚合网格。 */
+function SaveWarningsBanner({
+  warnings,
+  onDismiss,
+}: {
+  warnings: string[];
+  onDismiss: () => void;
+}) {
+  if (!warnings.length) return null;
+  const syncFailed = warnings.some((item) => item.includes('集合同步失败'));
+  return (
+    <Alert
+      tone="warn"
+      title={syncFailed ? '配置保存成功，部分同步未完成' : '配置保存成功，有提醒'}
+      className="mb-2"
+      actions={
+        <button
+          type="button"
+          aria-label="关闭保存提醒"
+          className="inline-flex size-10 items-center justify-center rounded-sm text-muted hover:text-text"
+          onClick={onDismiss}
+        >
+          <X aria-hidden className="size-4" />
+        </button>
+      }
+    >
+      <ul className="list-disc pl-4">
+        {warnings.map((item, index) => (
+          <li key={`${item}-${index}`} className="break-words">
+            {item}
+          </li>
+        ))}
+      </ul>
+    </Alert>
+  );
+}
+
 function aggregatesMain({
   data,
   targets,
   mutations,
   mcpMutations,
   onCreate,
+  saveWarnings,
+  onDismissSaveWarnings,
 }: {
   data: AggregatesData;
   targets: AggregatesTargets;
   mutations: AggregatesMutations;
   mcpMutations: McpMutations;
   onCreate: () => void;
+  saveWarnings: string[];
+  onDismissSaveWarnings: () => void;
 }) {
   return (
     <div className="flex flex-col">
       {aggregatesToolbar({ data, onCreate })}
+      <SaveWarningsBanner warnings={saveWarnings} onDismiss={onDismissSaveWarnings} />
       <AggregateGrid
         aggregates={data.filtered}
         mcpAggregations={data.filteredMcp}
@@ -205,11 +249,37 @@ function aggregatesMain({
   );
 }
 
+function openAggregateCreate(
+  kind: AggregatesData['kind'],
+  createTriggerRef: { current: HTMLElement | null },
+  setTypePickerOpen: (open: boolean) => void,
+  targets: AggregatesTargets,
+): void {
+  if (kind === 'all') {
+    createTriggerRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setTypePickerOpen(true);
+    return;
+  }
+  if (kind === 'mcp') {
+    targets.openMcpEditor(null);
+    return;
+  }
+  targets.openEditor(null, kind);
+}
+
 export default function AggregatesPage() {
   const queryClient = useQueryClient();
   const data = useAggregatesData();
   const targets = useAggregateTargets();
   const [typePickerOpen, setTypePickerOpen] = useState(false);
+  const [saveWarnings, setSaveWarnings] = useState<string[]>([]);
+  const onEditorSaved = (aggregate?: unknown, warnings?: string[]) => {
+    setSaveWarnings(Array.isArray(warnings) ? warnings : []);
+    if (aggregate && typeof aggregate === 'object' && 'id' in aggregate) {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.aggregates });
+    }
+  };
   const createTriggerRef = useRef<HTMLElement | null>(null);
   const mutations = useAggregateMutations(
     () => queryClient.invalidateQueries({ queryKey: queryKeys.aggregates }),
@@ -217,22 +287,19 @@ export default function AggregatesPage() {
     targets.setDeleteTarget,
   );
   const mcpMutations = useMcpAggregationMutations(() => targets.setMcpDeleteTarget(null));
-  const openCreate = () => {
-    if (data.kind === 'all') {
-      createTriggerRef.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      setTypePickerOpen(true);
-      return;
-    }
-    if (data.kind === 'mcp') {
-      targets.openMcpEditor(null);
-      return;
-    }
-    targets.openEditor(null, data.kind);
-  };
+  const openCreate = () =>
+    openAggregateCreate(data.kind, createTriggerRef, setTypePickerOpen, targets);
   return (
     <div data-testid="page-aggregates" className="flex flex-col gap-3">
-      {aggregatesMain({ data, targets, mutations, mcpMutations, onCreate: openCreate })}
+      {aggregatesMain({
+        data,
+        targets,
+        mutations,
+        mcpMutations,
+        onCreate: openCreate,
+        saveWarnings,
+        onDismissSaveWarnings: () => setSaveWarnings([]),
+      })}
       <AggregateTypePicker
         open={typePickerOpen}
         onOpenChange={setTypePickerOpen}
@@ -250,6 +317,7 @@ export default function AggregatesPage() {
         targets={targets}
         mutations={mutations}
         mcpMutations={mcpMutations}
+        onEditorSaved={onEditorSaved}
       />
     </div>
   );

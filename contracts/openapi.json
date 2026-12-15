@@ -30949,7 +30949,7 @@
           "data": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["created", "links"],
+            "required": ["created", "links", "warnings"],
             "properties": {
               "created": {
                 "type": "integer",
@@ -30987,6 +30987,12 @@
                       "type": "boolean"
                     }
                   }
+                }
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "string"
                 }
               }
             }
@@ -31139,9 +31145,7 @@
           },
           "subscriptions": {
             "type": "array",
-            "items": {
-              "type": "string"
-            }
+            "items": {}
           },
           "ruleIds": {
             "type": "array",
@@ -31155,7 +31159,7 @@
       "AggregateUpdate": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "config"],
+        "required": ["name"],
         "properties": {
           "name": {
             "type": "string",
@@ -31258,9 +31262,7 @@
           },
           "subscriptions": {
             "type": "array",
-            "items": {
-              "type": "string"
-            }
+            "items": {}
           },
           "ruleIds": {
             "type": "array",
@@ -33446,6 +33448,12 @@
                   "hasAccessToken": {
                     "type": "boolean"
                   }
+                }
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "string"
                 }
               }
             }

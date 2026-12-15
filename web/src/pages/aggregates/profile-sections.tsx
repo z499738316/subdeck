@@ -89,7 +89,7 @@ export function ProfileBaseSection({
         <FormField
           label="公开路径"
           htmlFor="profile-path"
-          hint="公开路径不可修改；一次性全量迁移会将其重随机，旧链接将失效。"
+          hint="公开路径创建后固定，不可修改；一次性全量迁移会重新生成，旧链接失效。"
         >
           <Input
             id="profile-path"

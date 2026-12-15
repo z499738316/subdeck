@@ -1,6 +1,6 @@
-import * as React from 'react';
+import type { BookSourceAggregateResponse } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
-import { errorMessage } from '@/lib/errors';
+import { aggregateErrorDescription } from '@/lib/aggregate-error-copy';
 import type { Resource } from '@/pages/aggregates/aggregate-types';
 import type { AggregateFormState } from './aggregate-model';
 import { Button } from '@/components/ui/button';
@@ -8,6 +8,7 @@ import { FormField } from '@/components/common/form-field';
 import { NativeSelect } from '@/components/ui/input';
 import { SelectorList, type SelectorOption } from './selector-list';
 import { Alert, InlineNote } from './ui-bits';
+import { usePreviewTask } from './use-preview-task';
 
 type Patch = (next: Partial<AggregateFormState>) => void;
 
@@ -45,12 +46,14 @@ function BookSourceModes({ form, patch }: { form: AggregateFormState; patch: Pat
 }
 
 function BookPreview({
-  preview,
+  summary,
+  warnings,
   error,
   busy,
   onPreview,
 }: {
-  preview: string;
+  summary: string;
+  warnings: string[];
   error: string;
   busy: boolean;
   onPreview: () => void;
@@ -68,11 +71,28 @@ function BookPreview({
           {error}
         </Alert>
       ) : null}
-      {preview ? (
-        <pre className="max-h-52 overflow-auto rounded-sm border border-border-soft bg-code-bg p-3 font-mono text-meta text-text-soft">
-          {preview}
-        </pre>
+      {busy ? (
+        <p role="status" className="text-meta text-muted">
+          正在生成预览…
+        </p>
       ) : null}
+      {summary ? (
+        <div className="flex flex-col gap-2">
+          <p className="text-meta text-text-soft">{summary}</p>
+          {warnings.length ? (
+            <Alert tone="warn" title="生成警告">
+              <ul className="list-disc pl-4">
+                {warnings.map((item, index) => (
+                  <li key={`${item}-${index}`} className="break-words">
+                    {item}
+                  </li>
+                ))}
+              </ul>
+            </Alert>
+          ) : null}
+        </div>
+      ) : null}
+      {!summary && !error && !busy ? <InlineNote>还没有预览结果。</InlineNote> : null}
     </>
   );
 }
@@ -102,8 +122,9 @@ function bookSourceSelection(form: AggregateFormState, patch: Patch, options: Se
         selected={form.bookSourceIds}
         onChange={(next) => patch({ bookSourceIds: next.map(Number) })}
         testId="aggregate-book-sources"
+        reorderable
       />
-      <InlineNote>按资源内部 ID 关联；重命名不影响成员。</InlineNote>
+      <InlineNote>按选择顺序合并；重复合集只保留首次。</InlineNote>
     </div>
   );
 }
@@ -117,36 +138,41 @@ export function BookSourceFields({
   patch: Patch;
   resources: Resource[];
 }) {
-  const [preview, setPreview] = React.useState('');
-  const [busy, setBusy] = React.useState(false);
-  const [error, setError] = React.useState('');
   const options: SelectorOption[] = bookSourceOptions(resources);
-
-  const runPreview = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      const result = await api.bookSourceAggregatePreview({
-        mode: form.bookSourceMode,
-        resourceIds: form.bookSourceIds.join(','),
-        healthFilter: form.bookSourceHealth,
-      });
-      setPreview(JSON.stringify(result.data, null, 2));
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const inputKey = `${form.bookSourceMode}|${form.bookSourceHealth}|${form.bookSourceIds.join(',')}`;
+  const previewTask = usePreviewTask<BookSourceAggregateResponse['data']>(inputKey);
+  const runPreview = () =>
+    previewTask.run(
+      async () =>
+        (
+          await api.bookSourceAggregatePreview({
+            mode: form.bookSourceMode,
+            resourceIds: form.bookSourceIds,
+            healthFilter: form.bookSourceHealth,
+          })
+        ).data,
+    );
+  const stats = previewTask.result?.stats;
+  const merged = Number(stats?.merged) || 0;
+  const excluded = Number(stats?.excluded) || 0;
+  const expired = Number(stats?.expired) || 0;
+  const summary = previewTask.result
+    ? `合并 ${merged} 个书源 · 排除 ${excluded} 个${expired > 0 ? ` · 到期 ${expired}` : ''}`
+    : '';
+  const warnings = Array.isArray(previewTask.result?.warnings)
+    ? previewTask.result.warnings.map(String)
+    : [];
+  const error = previewTask.error ? aggregateErrorDescription(previewTask.error, 'preview') : '';
 
   return (
     <div className="flex flex-col gap-3">
       <BookSourceModes form={form} patch={patch} />
       {bookSourceSelection(form, patch, options)}
       <BookPreview
-        preview={preview}
+        summary={summary}
+        warnings={warnings}
         error={error}
-        busy={busy}
+        busy={previewTask.busy}
         onPreview={() => void runPreview()}
       />
     </div>

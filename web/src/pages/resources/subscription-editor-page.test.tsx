@@ -9,6 +9,7 @@ import {
 } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/lib/errors';
+import { toast } from '@/lib/toast';
 import SubscriptionEditorPage from './subscription-editor-page';
 
 const apiMocks = vi.hoisted(() => ({
@@ -541,5 +542,128 @@ describe('代理订阅编辑页返回', () => {
     expect(router.state.location.pathname).toBe('/subscriptions');
     // 来路被白名单拒绝后不 POP（否则会回到不可信的上一条），按无来路 REPLACE 回静态 fallback。
     expect(list).toHaveAttribute('data-navigation-type', 'REPLACE');
+  });
+});
+
+describe('代理订阅编辑页 503 降级（R22）', () => {
+  it('保存 503 显示未保存 Alert，保留表单，点重试保存成功后恢复', async () => {
+    const user = userEvent.setup();
+    apiMocks.updateSubscription.mockRejectedValueOnce(
+      new ApiError({
+        message: '订阅引擎不可达，修改未保存',
+        status: 503,
+        code: 'unavailable',
+      }),
+    );
+    const router = renderPage('/subscriptions/sub-home');
+    await screen.findByTestId('page-subscription');
+    await waitFor(() => expect(visibleNameInput()).toHaveValue('家庭订阅'));
+    await user.clear(visibleNameInput());
+    await user.type(visibleNameInput(), '待重试名称');
+    await user.click(screen.getByTestId('action-save-subscription'));
+
+    expect(await screen.findByText('订阅引擎不可达，修改未保存')).toBeInTheDocument();
+    expect(
+      screen.getByText('请检查订阅引擎或稍后重新保存；当前表单内容保留。'),
+    ).toBeInTheDocument();
+    expect(visibleNameInput()).toHaveValue('待重试名称');
+    expect(router.state.location.pathname).toBe('/subscriptions/sub-home');
+
+    apiMocks.updateSubscription.mockResolvedValueOnce({ data: { subscription: detail } });
+    await user.click(screen.getByTestId('action-retry-save-subscription'));
+    await waitFor(() => expect(apiMocks.updateSubscription).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/subscriptions'));
+  });
+});
+
+describe('代理订阅编辑页 503 降级 · 新建/详情/预览（R22）', () => {
+  it('新建保存 503 使用创建未保存标题且不写缓存', async () => {
+    const user = userEvent.setup();
+    apiMocks.createSubscription.mockRejectedValueOnce(
+      new ApiError({ message: '订阅引擎不可达，修改未保存', status: 503, code: 'unavailable' }),
+    );
+    const router = renderPage('/subscriptions/new');
+    await screen.findByTestId('page-subscription');
+    await user.type(visibleNameInput(), '新订阅');
+    await user.click(screen.getByRole('tab', { name: '来源' }));
+    await user.type(screen.getByLabelText(/订阅地址/), 'https://example.com/sub');
+    await user.click(screen.getByTestId('action-save-subscription'));
+    expect(await screen.findByText('订阅引擎不可达，创建未保存')).toBeInTheDocument();
+    expect(visibleNameInput()).toHaveValue('新订阅');
+    expect(router.state.location.pathname).toBe('/subscriptions/new');
+  });
+
+  it('详情加载 503 显示订阅引擎不可用与重试/返回', async () => {
+    apiMocks.subscription.mockRejectedValueOnce(
+      new ApiError({ message: '订阅引擎尚未启动', status: 503, code: 'unavailable' }),
+    );
+    renderPage('/subscriptions/sub-home');
+    expect(await screen.findByText('订阅引擎不可用')).toBeInTheDocument();
+    expect(
+      screen.getByText('暂时无法读取订阅详情；启停与删除仍可在列表操作。'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '返回代理订阅' })).toBeInTheDocument();
+  });
+
+  it('预览解析 503 提示固定文案且保留表单', async () => {
+    const user = userEvent.setup();
+    apiMocks.previewSubscription.mockRejectedValueOnce(
+      new ApiError({ message: '订阅引擎尚未启动', status: 503, code: 'unavailable' }),
+    );
+    renderPage('/subscriptions/sub-home');
+    await screen.findByTestId('page-subscription');
+    await waitFor(() => expect(visibleNameInput()).toHaveValue('家庭订阅'));
+    await user.click(screen.getByRole('tab', { name: '来源' }));
+    await user.click(screen.getByRole('button', { name: '预览解析' }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith('预览失败', '订阅引擎不可用，请稍后重试。'),
+    );
+    expect(screen.getByText('订阅引擎不可用，请稍后重试。')).toBeInTheDocument();
+    expect(visibleNameInput()).toHaveValue('家庭订阅');
+  });
+});
+
+describe('代理订阅编辑页 502 降级 · 新建/详情/预览（R22）', () => {
+  it('详情加载 502/upstream_error 同样显示订阅引擎不可用', async () => {
+    apiMocks.subscription.mockRejectedValueOnce(
+      new ApiError({ message: '订阅引擎返回异常', status: 502, code: 'upstream_error' }),
+    );
+    renderPage('/subscriptions/sub-home');
+    expect(await screen.findByText('订阅引擎不可用')).toBeInTheDocument();
+    expect(
+      screen.getByText('暂时无法读取订阅详情；启停与删除仍可在列表操作。'),
+    ).toBeInTheDocument();
+  });
+
+  it('预览解析 502/upstream_error 同样提示固定降级文案', async () => {
+    const user = userEvent.setup();
+    apiMocks.previewSubscription.mockRejectedValueOnce(
+      new ApiError({ message: '订阅引擎返回异常', status: 502, code: 'upstream_error' }),
+    );
+    renderPage('/subscriptions/sub-home');
+    await screen.findByTestId('page-subscription');
+    await waitFor(() => expect(visibleNameInput()).toHaveValue('家庭订阅'));
+    await user.click(screen.getByRole('tab', { name: '来源' }));
+    await user.click(screen.getByRole('button', { name: '预览解析' }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith('预览失败', '订阅引擎不可用，请稍后重试。'),
+    );
+    expect(screen.getByText('订阅引擎不可用，请稍后重试。')).toBeInTheDocument();
+  });
+
+  it('新建保存 502/upstream_error 同样使用创建未保存标题', async () => {
+    const user = userEvent.setup();
+    apiMocks.createSubscription.mockRejectedValueOnce(
+      new ApiError({ message: '订阅引擎返回异常', status: 502, code: 'upstream_error' }),
+    );
+    renderPage('/subscriptions/new');
+    await screen.findByTestId('page-subscription');
+    await user.type(visibleNameInput(), '新订阅');
+    await user.click(screen.getByRole('tab', { name: '来源' }));
+    await user.type(screen.getByLabelText(/订阅地址/), 'https://example.com/sub');
+    await user.click(screen.getByTestId('action-save-subscription'));
+    expect(await screen.findByText('订阅引擎不可达，创建未保存')).toBeInTheDocument();
+    expect(visibleNameInput()).toHaveValue('新订阅');
   });
 });

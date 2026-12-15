@@ -2,8 +2,7 @@ import * as React from 'react';
 import type { Aggregate, RuleFormat } from '@/pages/aggregates/aggregate-types';
 import type { RuleFormatPreviewResponse } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
-import { errorMessage } from '@/lib/errors';
-import { toast } from '@/lib/toast';
+import { aggregateErrorDescription, mapAggregateWarnings } from '@/lib/aggregate-error-copy';
 import {
   Dialog,
   DialogBody,
@@ -21,6 +20,7 @@ import { AggregateContentQualitySection } from './aggregate-content-quality';
 import { DEFAULT_LINK_FORMAT_ID, orderLinkFormats } from './link-format';
 import { Alert, InlineNote } from './ui-bits';
 import { useAggregateLinkCopy } from './use-aggregate-link-copy';
+import { usePreviewTask } from './use-preview-task';
 
 const RULE_FORMATS = [
   { value: 'mihomo-text', label: 'mihomo text' },
@@ -124,14 +124,27 @@ function SubstoreOptionToggles({
   );
 }
 
+function PreviewWarnings({ warnings }: { warnings: string[] }) {
+  if (!warnings.length) return null;
+  return (
+    <Alert tone="warn" title="生成警告">
+      <ul className="list-disc pl-4">
+        {warnings.map((warning, index) => (
+          <li key={`${warning}-${index}`} className="break-words">
+            {warning}
+          </li>
+        ))}
+      </ul>
+    </Alert>
+  );
+}
+
 function SubstorePreview({ aggregate }: { aggregate: Aggregate }) {
-  const [preview, setPreview] = React.useState('');
-  const [error, setError] = React.useState('');
-  const [busy, setBusy] = React.useState(false);
-  const runPreview = async () => {
-    setBusy(true);
-    setError('');
-    try {
+  const previewTask = usePreviewTask<{ content: string; warnings: string[] }>(
+    `${aggregate.id}|${aggregate.revision}|${aggregate.slug}`,
+  );
+  const runPreview = () =>
+    previewTask.run(async () => {
       const result = await api.previewAggregate({
         kind: aggregate.kind,
         name: aggregate.name,
@@ -139,32 +152,45 @@ function SubstorePreview({ aggregate }: { aggregate: Aggregate }) {
         subscriptions: aggregate.subscriptions,
         config: aggregate.config,
       });
-      setPreview(String(result.data.content || '(空)'));
-    } catch (err) {
-      const message = errorMessage(err);
-      setError(message);
-      toast.error('预览失败', message);
-    } finally {
-      setBusy(false);
-    }
-  };
+      const warnings = Array.isArray(result.data.warnings)
+        ? mapAggregateWarnings(result.data.warnings)
+        : [];
+      return { content: String(result.data.content || '(空)'), warnings };
+    });
+  const error = previewTask.error ? aggregateErrorDescription(previewTask.error, 'preview') : '';
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="secondary" size="sm" loading={busy} onClick={() => void runPreview()}>
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={previewTask.busy}
+          onClick={() => void runPreview()}
+        >
           预览默认输出
         </Button>
         <InlineNote>预览不包含 token；复制含 token 链接需二次确认。</InlineNote>
       </div>
+      {previewTask.busy ? (
+        <p role="status" className="text-meta text-muted">
+          正在生成预览…
+        </p>
+      ) : null}
       {error ? (
         <Alert tone="danger" title="预览失败">
           {error}
         </Alert>
       ) : null}
-      {preview ? (
-        <pre className="max-h-64 overflow-auto rounded-sm border border-border-soft bg-code-bg p-3 font-mono text-meta">
-          {preview}
-        </pre>
+      {previewTask.result ? (
+        <>
+          <PreviewWarnings warnings={previewTask.result.warnings} />
+          <pre className="max-h-64 overflow-auto rounded-sm border border-border-soft bg-code-bg p-3 font-mono text-meta">
+            {previewTask.result.content}
+          </pre>
+        </>
+      ) : null}
+      {!previewTask.busy && !error && !previewTask.result ? (
+        <InlineNote>还没有预览结果。</InlineNote>
       ) : null}
     </div>
   );
@@ -241,25 +267,21 @@ function RulePreviewControls({
 function RulesPreview({ aggregate }: { aggregate: Aggregate }) {
   const [format, setFormat] = React.useState('mihomo-text');
   const [strategy, setStrategy] = React.useState('merge');
-  const [result, setResult] = React.useState<RuleFormatPreviewResponse['data'] | null>(null);
-  const [error, setError] = React.useState('');
-  const [busy, setBusy] = React.useState(false);
-  const run = async () => {
-    setBusy(true);
-    setError('');
-    try {
+  const previewTask = usePreviewTask<RuleFormatPreviewResponse['data']>(
+    `${aggregate.id}|${format}|${strategy}`,
+  );
+  const run = () =>
+    previewTask.run(async () => {
       const response = await api.ruleFormatPreview({
         aggregateId: aggregate.id,
         format: format as 'mihomo-text' | 'mihomo-yaml' | 'sing-box' | 'adguard',
         strategy,
       });
-      setResult(response.data);
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  };
+      return response.data;
+    });
+  const error = previewTask.error ? aggregateErrorDescription(previewTask.error, 'preview') : '';
+  const result = previewTask.result;
+  const skipped = Number(result?.stats?.skipped) || 0;
   return (
     <div className="flex flex-col gap-3">
       <RulePreviewControls
@@ -269,11 +291,20 @@ function RulesPreview({ aggregate }: { aggregate: Aggregate }) {
         onStrategyChange={setStrategy}
       />
       <div>
-        <Button variant="secondary" size="sm" loading={busy} onClick={() => void run()}>
+        <Button variant="secondary" size="sm" loading={previewTask.busy} onClick={() => void run()}>
           生成预览
         </Button>
       </div>
-      {error ? <Alert tone="danger">{error}</Alert> : null}
+      {previewTask.busy ? (
+        <p role="status" className="text-meta text-muted">
+          正在生成预览…
+        </p>
+      ) : null}
+      {error ? (
+        <Alert tone="danger" title="预览失败">
+          {error}
+        </Alert>
+      ) : null}
       {result ? (
         <>
           <pre className="max-h-64 overflow-auto rounded-sm border border-border-soft bg-code-bg p-3 font-mono text-meta">
@@ -282,12 +313,13 @@ function RulesPreview({ aggregate }: { aggregate: Aggregate }) {
           <div className="flex items-center justify-between gap-2">
             <span className="text-meta text-muted">
               格式 {String(result.format || format)} · 转换 {String(result.stats?.converted ?? '—')}{' '}
-              条
+              条{skipped > 0 ? ` · 跳过 ${skipped} 条` : ''}
             </span>
             <CopyButton getValue={() => String(result.content || '')} label="复制内容" />
           </div>
         </>
       ) : null}
+      {!previewTask.busy && !error && !result ? <InlineNote>还没有预览结果。</InlineNote> : null}
     </div>
   );
 }

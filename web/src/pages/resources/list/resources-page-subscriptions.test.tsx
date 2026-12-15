@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import ResourcesPage from '@/pages/resources/resources-page';
 import { RESOURCE_CARD_GRID_CLASS } from '@/components/common/resource-card-grid';
 import { renderWithProviders } from '@/test/utils';
+import { toast } from '@/lib/toast';
 
 const apiMocks = vi.hoisted(() => ({
   resources: vi.fn(),
@@ -122,7 +123,7 @@ function resetDefaults(): void {
   apiMocks.runSubscriptionCheck.mockResolvedValue({
     data: { id: 'run-1', status: 'queued', progress: { percent: 0 } },
   });
-  apiMocks.deleteSubscription.mockResolvedValue(undefined);
+  apiMocks.deleteSubscription.mockResolvedValue({ engineSyncPending: false });
 }
 
 function LocationProbe() {
@@ -518,6 +519,62 @@ describe('/subscriptions 加载、失败与空态', () => {
     expect(screen.getByRole('link', { name: '前往聚合配置' })).toHaveAttribute(
       'href',
       '/aggregates?kind=substore',
+    );
+  });
+});
+
+describe('/subscriptions 引擎不可用降级与信号（R22）', () => {
+  beforeEach(resetDefaults);
+
+  it('engineReady=false 且已有列表时显示引擎横幅与设置链接，卡片字段保留', async () => {
+    apiMocks.subscriptionChecks.mockResolvedValue({
+      ...checksPayload,
+      meta: { ...checksPayload.meta, engineReady: false },
+    });
+    renderSubscriptions('/subscriptions');
+    const card = await screen.findByTestId('subscription-card-sub-home');
+    expect(screen.getByText('订阅引擎不可用')).toBeInTheDocument();
+    expect(screen.getByText('启停与删除只在本地生效；编辑需等引擎恢复。')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '去设置检查' })).toHaveAttribute(
+      'href',
+      '/settings?section=service',
+    );
+    expect(within(card).getByText('家庭订阅')).toBeInTheDocument();
+    expect(within(card).getByText(/sub\.example\.com/)).toBeInTheDocument();
+  });
+
+  it('启停返回本地降级 warning 时显示 warn 提示并按响应更新卡片启用状态', async () => {
+    const user = userEvent.setup();
+    apiMocks.setSubscriptionEnabled.mockResolvedValueOnce({
+      data: { subscription: { enabled: false }, warnings: ['engine_unavailable_local_only'] },
+    });
+    renderSubscriptions('/subscriptions');
+    const card = await screen.findByTestId('subscription-card-sub-home');
+    await user.click(within(card).getByRole('switch', { name: '停用订阅 家庭订阅' }));
+    await waitFor(() =>
+      expect(toast.warn).toHaveBeenCalledWith('订阅停用', '启停状态只在本地生效，引擎恢复后同步'),
+    );
+    await waitFor(() =>
+      expect(within(card).getByRole('switch', { name: '启用订阅 家庭订阅' })).toHaveAttribute(
+        'aria-checked',
+        'false',
+      ),
+    );
+  });
+
+  it('删除返回待清理信号时提示引擎恢复后清理引擎副本', async () => {
+    const user = userEvent.setup();
+    apiMocks.deleteSubscription.mockResolvedValueOnce({ engineSyncPending: true });
+    renderSubscriptions('/subscriptions');
+    const card = await screen.findByTestId('subscription-card-sub-home');
+    await user.click(within(card).getByRole('button', { name: '删除订阅 家庭订阅' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain(
+      '本地配置、隐藏公开链接与体检历史会删除，并从聚合与整包配置移除；引擎恢复后再清理引擎副本。',
+    );
+    await user.click(within(dialog).getByRole('button', { name: '删除订阅' }));
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith('订阅删除成功', '引擎恢复后清理引擎副本'),
     );
   });
 });

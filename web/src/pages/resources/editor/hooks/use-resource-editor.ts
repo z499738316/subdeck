@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObjec
 import type { ResourceView } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
+import { toast } from '@/lib/toast';
 import {
   buildUpdatePayload,
   formFromResource,
@@ -11,6 +12,7 @@ import {
   type EditorForm,
   type EditorSaveOptions,
 } from '../editor-schema';
+import { mapResourceSaveError, opmlClearBlockMessage } from '../editor-save-errors';
 import { conflictLoadError, isConflictError, mapConflictFieldErrors } from '../save-conflict-model';
 import { useEditorForm, useResourceContent } from './use-editor-form';
 
@@ -43,6 +45,21 @@ export function useResourceEditor(resource: ResourceView, reload: () => Promise<
   );
   const save = useResourceSave(resource, reload, state);
   return { form, patch, content, setContent, ...save };
+}
+
+function useClearContentFieldError(state: EditorState, request: ReturnType<typeof useSaveRequest>) {
+  const previousContent = useRef(state.content);
+  useEffect(() => {
+    if (previousContent.current === state.content) return;
+    previousContent.current = state.content;
+    if (!request.fieldErrors.content) return;
+    request.setFieldErrors((previous) => {
+      if (!previous.content) return previous;
+      const next = { ...previous };
+      delete next.content;
+      return next;
+    });
+  }, [request.fieldErrors.content, request.setFieldErrors, state.content]);
 }
 
 function useResourceSave(
@@ -91,6 +108,7 @@ function useResourceSave(
     conflictTokenRef,
     loadServerState,
   });
+  useClearContentFieldError(state, request);
   return {
     ...request,
     save: runner.save,
@@ -235,6 +253,28 @@ async function finishSaveSuccess(
   await reload();
 }
 
+function prepareResourceSaveRequest(
+  resource: ResourceView,
+  state: EditorState,
+  options: EditorSaveOptions,
+  request: ReturnType<typeof useSaveRequest>,
+): { nextForm: EditorForm; content: string } | null {
+  const clearMessage = opmlClearBlockMessage(resource.kind, resource.content, state.content);
+  if (clearMessage) {
+    request.setFieldErrors({ content: clearMessage });
+    request.setError(clearMessage);
+    toast.error('保存失败', clearMessage);
+    return null;
+  }
+  const prepared = prepareSave(state.form, options);
+  request.setFieldErrors(prepared.fieldErrors);
+  if (prepared.error) {
+    request.setError(prepared.error);
+    return null;
+  }
+  return { nextForm: prepared.nextForm, content: state.content };
+}
+
 function useSaveRunner(
   resource: ResourceView,
   reload: () => Promise<unknown>,
@@ -247,12 +287,8 @@ function useSaveRunner(
   const save = useCallback(
     async (options: EditorSaveOptions = {}) => {
       if (request.saving) return false;
-      const prepared = prepareSave(state.form, options);
-      request.setFieldErrors(prepared.fieldErrors);
-      if (prepared.error) {
-        request.setError(prepared.error);
-        return false;
-      }
+      const prepared = prepareResourceSaveRequest(resource, state, options, request);
+      if (!prepared) return false;
       request.setSaving(true);
       request.setError(null);
       request.setConflict(null);
@@ -260,7 +296,7 @@ function useSaveRunner(
       try {
         const response = await api.updateResource(
           resource.id,
-          conflictPayload(resource, prepared.nextForm, state.content),
+          conflictPayload(resource, prepared.nextForm, prepared.content),
           baseRevision,
         );
         await finishSaveSuccess(request, commitSaved, reload, response);
@@ -270,7 +306,11 @@ function useSaveRunner(
           request.setConflict(openConflictState(baseRevision, options));
           void loadServerState(null);
         } else {
-          request.setError(errorMessage(error));
+          const mapped = mapResourceSaveError(error);
+          request.setFieldErrors(mapped.fieldErrors);
+          const summary = mapped.messages.join('；') || errorMessage(error);
+          request.setError(summary);
+          toast.error('保存失败', mapped.messages[0] || summary);
         }
         return false;
       } finally {

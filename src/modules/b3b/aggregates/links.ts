@@ -4,6 +4,8 @@
  */
 import { HttpError } from '../../../infra/errors.js';
 import { normalizeRuleType } from '../../legado/rules/index.js';
+import { sha1Text } from '../../b3c/hash.js';
+import { subscriptionMemberName } from '../subscription-id.js';
 
 export interface AggregateFormat {
   id: string;
@@ -377,4 +379,90 @@ export function safeDownloadName(slug: unknown): string {
     .replace(/[^A-Za-z0-9._-]/g, '')
     .slice(0, 56);
   return safe || 'profile';
+}
+
+export interface ProfileConfigLike {
+  subscriptions?: { length?: number } | null;
+  rules?: { length?: number } | null;
+  groups?: { length?: number } | null;
+  settings?: object | null;
+  final?: unknown;
+  [key: string]: unknown;
+}
+
+function versionOwnText(value: unknown, key: string): string {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return '';
+  const record = value as Record<string, unknown>;
+  if (!Object.hasOwn(record, key)) return '';
+  const field = record[key];
+  return typeof field === 'string' ? field.trim() : '';
+}
+
+function versionOwnNumber(value: unknown, key: string, fallback: number): number {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return fallback;
+  const record = value as Record<string, unknown>;
+  if (!Object.hasOwn(record, key)) return fallback;
+  return Number(record[key]) || fallback;
+}
+
+export function profileVersionText(config: ProfileConfigLike | null | undefined): string {
+  const raw: ProfileConfigLike =
+    config && typeof config === 'object' && !Array.isArray(config) ? config : {};
+  const safe = {
+    subscriptions: Array.isArray(raw.subscriptions)
+      ? raw.subscriptions.map((item) => ({
+          name: subscriptionMemberName(item),
+          interval: versionOwnNumber(item, 'interval', 3600),
+        }))
+      : [],
+    rules: Array.isArray(raw.rules)
+      ? raw.rules.map((item) => ({
+          type: versionOwnText(item, 'type') === 'aggregate' ? 'aggregate' : 'resource',
+          id: versionOwnNumber(item, 'id', 0),
+          name: subscriptionMemberName(item),
+          interval: versionOwnNumber(item, 'interval', 86400),
+        }))
+      : [],
+    groups: Array.isArray(raw.groups)
+      ? raw.groups.map((group) => ({
+          name: subscriptionMemberName(group),
+          type: versionOwnText(group, 'type') || 'select',
+          builtin:
+            Boolean(group && typeof group === 'object' && !Array.isArray(group)) &&
+            Boolean((group as { builtin?: unknown }).builtin),
+          members: Array.isArray(group?.members)
+            ? group.members.map((member: { type?: unknown; name?: unknown } | null) => ({
+                type: versionOwnText(member, 'type'),
+                name: subscriptionMemberName(member),
+              }))
+            : [],
+          testUrl: versionOwnText(group, 'testUrl'),
+          interval: versionOwnNumber(group, 'interval', 300),
+        }))
+      : [],
+    settings: { ...(raw.settings || {}) },
+    final: versionOwnText(raw, 'final') || 'DIRECT',
+  };
+  return `${JSON.stringify(safe, null, 2)}\n`;
+}
+
+export function profileVersionHash(config: ProfileConfigLike | null | undefined): string {
+  return sha1Text(profileVersionText(config));
+}
+
+export function summarizeProfileVersion(
+  previousConfig: ProfileConfigLike | null | undefined,
+  nextConfig: ProfileConfigLike | null | undefined,
+) {
+  const changed: string[] = [];
+  for (const key of ['subscriptions', 'rules', 'groups', 'settings', 'final']) {
+    if (JSON.stringify(previousConfig?.[key]) !== JSON.stringify(nextConfig?.[key]))
+      changed.push(key);
+  }
+  return {
+    subscriptions: nextConfig?.subscriptions?.length || 0,
+    rules: nextConfig?.rules?.length || 0,
+    groups: nextConfig?.groups?.length || 0,
+    changed,
+  };
 }

@@ -168,7 +168,9 @@ export const SUBSCRIPTION_LIST_RESPONSE = obj(
 export const SUBSCRIPTION_OVERVIEW_RESPONSE = obj({ data: SUBSCRIPTION_OVERVIEW }, ['data']);
 export const SUBSCRIPTION_DETAIL_RESPONSE = obj({ data: SUBSCRIPTION_DETAIL }, ['data']);
 export const SUBSCRIPTION_MUTATION_RESPONSE = obj(
-  { data: obj({ subscription: SUBSCRIPTION_SUMMARY }, ['subscription']) },
+  {
+    data: obj({ subscription: SUBSCRIPTION_SUMMARY, warnings: arr(str()) }, ['subscription']),
+  },
   ['data'],
 );
 export const SUBSCRIPTION_PREVIEW_RESPONSE = obj(

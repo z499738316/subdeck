@@ -13,6 +13,7 @@ import {
   focusSubscriptionField,
   subscriptionFieldSection,
 } from '@/pages/aggregates/subscription-editor-state';
+import { Button } from '@/components/ui/button';
 import { Alert } from '@/pages/aggregates/ui-bits';
 
 function renderErrorList(errors: string[]) {
@@ -55,7 +56,34 @@ export function subscriptionEditorSummary(editor: SubscriptionEditorState): stri
 }
 
 export function subscriptionMessages(editor: SubscriptionEditorState) {
-  return renderErrorList(editor.state.errors);
+  const unavailable = editor.state.engineUnavailable;
+  return (
+    <>
+      {unavailable ? (
+        <Alert
+          tone="danger"
+          title={
+            unavailable === 'edit' ? '订阅引擎不可达，修改未保存' : '订阅引擎不可达，创建未保存'
+          }
+          actions={
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={editor.saving}
+              onClick={editor.save}
+              className="max-md:w-full"
+              data-testid="action-retry-save-subscription"
+            >
+              重试保存
+            </Button>
+          }
+        >
+          请检查订阅引擎或稍后重新保存；当前表单内容保留。
+        </Alert>
+      ) : null}
+      {renderErrorList(editor.state.errors)}
+    </>
+  );
 }
 
 export function subscriptionSections(

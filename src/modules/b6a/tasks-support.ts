@@ -1,6 +1,6 @@
 /* B6a 后台任务公共 helper：设置读取/定时器/版本清理/体检调度。 */
 import { errText } from '../../infra/logger.js';
-import type { PlatformDatabase, SqlValue } from '../../types/db.js';
+import type { PlatformDatabase, SqlRow, SqlValue } from '../../types/db.js';
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -442,4 +442,60 @@ async function drainTasks(
   const outcome = await Promise.race([done, timeout]);
   if (timer) clearTimeout(timer);
   return { settled: outcome === 'done', pending: ctx.pending.size };
+}
+
+/** 资源自动同步到期行（SELECT 列见 resourceSyncDueRows）。 */
+export interface SyncRow extends SqlRow {
+  id: number;
+  revision: number;
+  source_synced_at: string | null;
+}
+
+/**
+ * 有效期区间与默认间隔（与 resources/intervals.ts 同口径）：
+ * 5 分钟–30 天；NULL/非数值/非正数回退默认 6 小时。纯常量 SQL，不拼接设置值。
+ */
+const EFFECTIVE_SOURCE_INTERVAL_SQL = `(
+  CASE
+    WHEN source_interval IS NOT NULL AND CAST(source_interval AS REAL) > 0
+      THEN MIN(2592000.0, MAX(300.0, CAST(source_interval AS REAL)))
+    ELSE 21600.0
+  END
+)`;
+
+/**
+ * 资源自动同步的到期查询：到期条件与 LIMIT 必须同一条 SQL。
+ * 成功（source_error 为空）按 source_synced_at + 有效间隔；失败按 source_checked_at + 有效间隔。
+ */
+export function resourceSyncDueRows(db: PlatformDatabase, now = Date.now(), limit = 20): SyncRow[] {
+  const nowIso = new Date(now).toISOString();
+  return db
+    .prepare(
+      `SELECT id, name, kind, source_url, revision, source_interval, source_synced_at
+         FROM resources
+        WHERE source_auto_update = 1 AND enabled = 1 AND merged_into IS NULL
+          AND source_url <> ''
+          AND (
+            (
+              COALESCE(source_error, '') = ''
+              AND (
+                source_synced_at IS NULL OR source_synced_at = ''
+                OR julianday(source_synced_at) IS NULL
+                OR julianday(source_synced_at) + ${EFFECTIVE_SOURCE_INTERVAL_SQL} / 86400.0
+                   <= julianday(?)
+              )
+            )
+            OR (
+              COALESCE(source_error, '') <> ''
+              AND (
+                source_checked_at IS NULL OR source_checked_at = ''
+                OR julianday(source_checked_at) IS NULL
+                OR julianday(source_checked_at) + ${EFFECTIVE_SOURCE_INTERVAL_SQL} / 86400.0
+                   <= julianday(?)
+              )
+            )
+          )
+        ORDER BY id ASC LIMIT ?`,
+    )
+    .all(nowIso, nowIso, limit) as SyncRow[];
 }

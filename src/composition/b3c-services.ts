@@ -65,6 +65,7 @@ interface CreateCheckDomainsOptions {
   dispatch: DispatchSeamPort;
   clock: () => number;
   timing: B3cTiming | null;
+  reconcilePending: (() => Promise<unknown>) | null;
 }
 
 function createCheckDomains({
@@ -75,6 +76,7 @@ function createCheckDomains({
   dispatch,
   clock,
   timing,
+  reconcilePending,
 }: CreateCheckDomainsOptions) {
   const subscription = createSubscriptionServices({
     db,
@@ -86,6 +88,7 @@ function createCheckDomains({
     probeTimeoutMs: timing?.subscriptionProbeTimeoutMs,
     runBudgetMs: timing?.subscriptionRunBudgetMs,
     runTtlMs: timing?.subscriptionRunTtlMs,
+    reconcilePending,
   });
   const bookSource = createBookSourceServices({
     db,
@@ -138,6 +141,7 @@ interface CreateB3cOptions {
   clock?: () => number;
   dnsLookup?: LookupPort;
   timing?: B3cTiming | null;
+  reconcilePending?: (() => Promise<unknown>) | null;
 }
 
 export function createB3cServices({
@@ -152,6 +156,7 @@ export function createB3cServices({
   clock = Date.now,
   dnsLookup = undefined,
   timing = null,
+  reconcilePending = null,
 }: CreateB3cOptions = {}) {
   if (!db) throw new Error('createB3cServices 需要 db');
   const cryptoAdapter = crypto || createB3bCrypto(resolveKeyPath(keyPath, dataDir));
@@ -169,6 +174,7 @@ export function createB3cServices({
     dispatch,
     clock,
     timing,
+    reconcilePending,
   });
   const ai = createAiDomain({ db, cryptoAdapter, fetchImpl, clock, timing });
   const checkRuns = createCheckRunService({

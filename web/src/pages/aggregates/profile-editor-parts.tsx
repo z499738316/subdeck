@@ -135,17 +135,11 @@ function profileConfigSection(options: {
   subscriptionNames: string[];
   onConfig: (config: ProfileConfig) => void;
   onDownload: () => void;
+  downloading?: boolean;
 }) {
-  const {
-    section,
-    config,
-    aggregate,
-    resources,
-    aggregates,
-    subscriptionNames,
-    onConfig,
-    onDownload,
-  } = options;
+  const { section, config, aggregate, resources, aggregates, subscriptionNames, onConfig } =
+    options;
+  const { onDownload, downloading = false } = options;
   if (section === 'subscriptions') {
     return (
       <ProfileSubscriptionsSection
@@ -180,7 +174,14 @@ function profileConfigSection(options: {
       <ProfileFinalSection config={config} onChange={(final) => onConfig({ ...config, final })} />
     );
   }
-  return <ProfilePreviewSection aggregate={aggregate} active onDownload={onDownload} />;
+  return (
+    <ProfilePreviewSection
+      aggregate={aggregate}
+      active
+      downloading={downloading}
+      onDownload={onDownload}
+    />
+  );
 }
 
 function ProfileSectionContent({
@@ -193,6 +194,7 @@ function ProfileSectionContent({
   onDraft,
   onConfig,
   onDownload,
+  downloading = false,
 }: {
   section: ProfileSection;
   aggregate: Aggregate;
@@ -203,6 +205,7 @@ function ProfileSectionContent({
   onDraft: (next: Partial<ProfileDraft>) => void;
   onConfig: (config: ProfileConfig) => void;
   onDownload: () => void;
+  downloading?: boolean;
 }) {
   const config = draft.config;
   if (section === 'base') {
@@ -225,6 +228,7 @@ function ProfileSectionContent({
     subscriptionNames,
     onConfig,
     onDownload,
+    downloading,
   });
 }
 
@@ -253,6 +257,7 @@ export function ProfileEditorGrid({
   onDraft,
   onConfig,
   onDownload,
+  downloading = false,
 }: {
   section: ProfileSection;
   onSectionChange: (section: ProfileSection) => void;
@@ -264,6 +269,7 @@ export function ProfileEditorGrid({
   onDraft: (next: Partial<ProfileDraft>) => void;
   onConfig: (config: ProfileConfig) => void;
   onDownload: () => void;
+  downloading?: boolean;
 }) {
   const stats = profileStats(draft.config);
   return (
@@ -287,6 +293,7 @@ export function ProfileEditorGrid({
           onDraft={onDraft}
           onConfig={onConfig}
           onDownload={onDownload}
+          downloading={downloading}
         />
         {section === 'subscriptions' ? (
           <div className="mt-3">

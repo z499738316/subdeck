@@ -1,4 +1,5 @@
 /* 订阅体检 DB 行（注入 3.0 db；SQL 与旧实现一致，只写 subscription_checks）。 */
+import { pendingCleanupNames } from '../../b3b/subscriptions/repository.js';
 import type { PlatformDatabase } from '../../../types/db.js';
 import type { SubscriptionUserInfo } from './probe.js';
 
@@ -127,6 +128,7 @@ export function insertCheckRow(
   result: SubscriptionCheckInsert,
   { now = Date.now() }: { now?: number } = {},
 ): number {
+  if (pendingCleanupNames(db).has(String(result.name))) return 0;
   const at = new Date(now).toISOString();
   const info = db
     .prepare(

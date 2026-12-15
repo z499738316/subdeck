@@ -8,6 +8,7 @@ import { HttpError } from '../../../infra/errors.js';
 import { newCheckRunId } from '../ids.js';
 import { firstUrlLine, hostOf, signatureOf } from './helpers.js';
 import { notifySubscriptionThreshold } from './notify.js';
+import { pendingCleanupNames } from '../../b3b/subscriptions/repository.js';
 import { insertCheckRow } from './rows.js';
 import type { PlatformDatabase } from '../../../types/db.js';
 import type { SubscriptionLike } from './directory.js';
@@ -151,16 +152,19 @@ function localSelected(index: number): HttpError {
 function selectTargets(
   subscriptions: SubscriptionLike[],
   scope: SubscriptionScope,
+  pending: Set<string>,
 ): SubscriptionLike[] {
   if (scope.mode === 'all') {
-    return subscriptions.filter((item) => item.enabled && item.source !== 'local');
+    return subscriptions.filter(
+      (item) => item.enabled && item.source !== 'local' && !pending.has(item.name),
+    );
   }
   const byId = new Map(subscriptions.map((item) => [itemId(item), item]));
   const selected: SubscriptionLike[] = [];
   const seen = new Set();
   for (const [index, id] of scope.subscriptionIds.entries()) {
     const subscription = byId.get(id);
-    if (!subscription) throw invalidSelected(index);
+    if (!subscription || pending.has(subscription.name)) throw invalidSelected(index);
     if (subscription.source === 'local') throw localSelected(index);
     if (seen.has(subscription.name)) continue;
     seen.add(subscription.name);
@@ -225,6 +229,16 @@ function recordOutcome(
   now: number,
 ): boolean {
   if (state.finished) return false;
+  if (pendingCleanupNames(db).has(entry.name)) {
+    const pendingItem = state.summary.items.find((candidate) => candidate.name === entry.name);
+    if (pendingItem) {
+      pendingItem.status = 'skipped';
+      pendingItem.reason = '已跳过';
+    }
+    state.checked += 1;
+    state.summary.incomplete += 1;
+    return false;
+  }
   const item = state.summary.items.find((candidate) => candidate.name === entry.name);
   const ok = outcome.probe.status === 'ok';
   if (item) {
@@ -429,7 +443,7 @@ async function startRun(
   ctx.runs.set(state.id, state);
   try {
     const subscriptions = await ctx.directory.list();
-    const selected = selectTargets(subscriptions, scope);
+    const selected = selectTargets(subscriptions, scope, pendingCleanupNames(ctx.db));
     if (!selected.length) {
       throw new HttpError(409, '没有可体检的订阅', { code: 'check_scope_empty' });
     }

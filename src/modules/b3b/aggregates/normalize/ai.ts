@@ -43,16 +43,62 @@ function targetResourceOf(resource: ResourceLike | null | undefined) {
   };
 }
 
+const AI_CONFIG_KEYS = [
+  'mode',
+  'targets',
+  'budget',
+  'modelIds',
+  'strategy',
+  'failover',
+  'modelWeights',
+] as const;
+const AI_TARGET_KEYS = ['resourceId', 'model', 'type', 'priority', 'weight'];
+
+function safeTargetField(key: string): string {
+  return key.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 80); // eslint-disable-line no-control-regex -- 字段路径剥离控制字符
+}
+
+function validateSubmittedTargets(
+  targets: unknown[],
+  prefix: string,
+  errors: string[],
+  fieldErrors: NormalizeContext['fieldErrors'],
+): void {
+  targets.forEach((raw, index) => {
+    if (!isPlainObject(raw)) return;
+    for (const key of Object.keys(raw)) {
+      if (AI_TARGET_KEYS.includes(key)) continue;
+      errors.push('AI 目标包含不支持的字段');
+      fieldErrors.push({
+        field: `${prefix}.${index}.${safeTargetField(key)}`,
+        message: '不支持的配置字段',
+      });
+    }
+  });
+}
+
 function readAiSourceConfig(
   input: AggregateNormalizeInputLike,
   existing: ExistingAggregateLike | null,
   errors: string[],
+  fieldErrors: NormalizeContext['fieldErrors'],
 ): Record<string, unknown> {
-  const rawConfig = input.config ?? (existing?.kind === 'ai' ? existing.config : {});
-  if (rawConfig && !isPlainObject(rawConfig)) {
+  const rawConfig = input.config;
+  if (rawConfig !== undefined && rawConfig !== null && !isPlainObject(rawConfig)) {
     errors.push('AI 聚合配置格式不正确');
+    fieldErrors.push({ field: 'config', message: 'AI 聚合配置格式不正确' });
+    return existing?.kind === 'ai' && isPlainObject(existing.config) ? existing.config : {};
   }
-  return isPlainObject(rawConfig) ? rawConfig : {};
+  const existingConfig =
+    existing?.kind === 'ai' && isPlainObject(existing.config) ? existing.config : {};
+  if (isPlainObject(rawConfig)) {
+    const merged: Record<string, unknown> = { ...existingConfig };
+    for (const key of AI_CONFIG_KEYS) {
+      if (Object.hasOwn(rawConfig, key)) merged[key] = rawConfig[key];
+    }
+    return merged;
+  }
+  return existingConfig;
 }
 
 function legacyIdsOf(
@@ -222,8 +268,22 @@ export function normalizeAi(
   existing: ExistingAggregateLike | null,
   ctx: NormalizeContext,
 ): void {
-  const { errors, warnings, deps } = ctx;
-  const sourceConfig = readAiSourceConfig(input, existing, errors);
+  const { errors, warnings, deps, fieldErrors } = ctx;
+  const sourceConfig = readAiSourceConfig(input, existing, errors, fieldErrors);
+  const explicitTargets =
+    input.targets !== undefined
+      ? input.targets
+      : isPlainObject(input.config) && Object.hasOwn(input.config, 'targets')
+        ? input.config.targets
+        : undefined;
+  const targetsPrefix = input.targets !== undefined ? 'targets' : 'config.targets';
+  if (explicitTargets !== undefined && !Array.isArray(explicitTargets)) {
+    errors.push('AI 目标列表格式不正确');
+    fieldErrors.push({ field: targetsPrefix, message: 'targets 必须是数组' });
+  }
+  if (Array.isArray(explicitTargets)) {
+    validateSubmittedTargets(explicitTargets, targetsPrefix, errors, fieldErrors);
+  }
   const submittedTargets = input.targets ?? sourceConfig.targets;
   let mode: unknown;
   let targets: AiTarget[];

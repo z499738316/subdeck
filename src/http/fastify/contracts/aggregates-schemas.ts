@@ -275,7 +275,8 @@ const CREATE_BODY = obj(
     expiresAt: nullableString,
     config: CONFIG,
     accessToken: str({ minLength: 6 }),
-    subscriptions: arr(str()),
+    // 2.x 兼容：成员可以是字符串或旧 {name, interval} 对象，由归一化统一解析。
+    subscriptions: arr(anyObject),
     ruleIds: arr(int()),
     options: anyObject,
   },
@@ -290,11 +291,12 @@ const UPDATE_BODY = obj(
     expiresAt: nullableString,
     config: CONFIG,
     accessToken: nullableString,
-    subscriptions: arr(str()),
+    // 2.x 兼容：成员可以是字符串或旧 {name, interval} 对象，由归一化统一解析。
+    subscriptions: arr(anyObject),
     ruleIds: arr(int()),
     options: anyObject,
   },
-  ['name', 'config'],
+  ['name'],
 );
 const ENABLED_BODY = obj({ enabled: bool() }, ['enabled']);
 const BUDGET_BODY = obj({ budget: anyObject }, ['budget']);

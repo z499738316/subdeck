@@ -3,6 +3,7 @@
  * 逻辑与旧 modules/aggregates/core/content-cache.js 同口径，SQL 直接走 3.0 连接；
  * 只使用公开所需字段，不读旧 db/旧 crypto。
  */
+import { normalizeSubscriptionNames } from '../../b3b/subscription-id.js';
 import { sha1 } from './util.js';
 import type { PublicAggregate, PublicAggregateConfig } from './access.js';
 
@@ -55,6 +56,9 @@ export interface CacheTouchInput {
   aggregateId: unknown;
   formatId: unknown;
   cachedAt: unknown;
+  signature?: unknown;
+  expectedCachedAt?: unknown;
+  expectedLastFailedAt?: unknown;
 }
 
 export interface CacheFailureInput {
@@ -85,23 +89,11 @@ function enabledMembers(
   config: PublicAggregateConfig | null | undefined,
   isSubscriptionEnabled: (name: string) => boolean,
 ) {
-  const raw = Array.isArray(config?.subscriptions) ? config.subscriptions : [];
-  const names: string[] = [];
-  for (const item of raw) {
-    const name = String(item && typeof item === 'object' ? item.name : (item ?? '')).trim();
-    if (name && !names.includes(name)) names.push(name);
-  }
-  return names.filter((name) => isSubscriptionEnabled(name));
+  return allMemberNames(config).filter((name) => isSubscriptionEnabled(name));
 }
 
 export function allMemberNames(config: PublicAggregateConfig | null | undefined) {
-  const raw = Array.isArray(config?.subscriptions) ? config.subscriptions : [];
-  const names: string[] = [];
-  for (const item of raw) {
-    const name = String(item && typeof item === 'object' ? item.name : (item ?? '')).trim();
-    if (name && !names.includes(name)) names.push(name);
-  }
-  return names;
+  return normalizeSubscriptionNames(config?.subscriptions);
 }
 
 export function aggregateContentMembership(
@@ -235,15 +227,45 @@ export function saveAggregateContentCache(
  */
 export function touchAggregateContentCache(
   db: CacheDb,
-  { aggregateId, formatId, cachedAt }: CacheTouchInput,
+  {
+    aggregateId,
+    formatId,
+    cachedAt,
+    signature,
+    expectedCachedAt,
+    expectedLastFailedAt,
+  }: CacheTouchInput,
 ) {
   try {
+    const guarded =
+      signature !== undefined ||
+      expectedCachedAt !== undefined ||
+      expectedLastFailedAt !== undefined;
+    if (!guarded) {
+      const info = db
+        .prepare(
+          `UPDATE subscription_content_cache
+              SET cached_at = ?, last_failed_at = NULL, last_error = NULL
+            WHERE aggregate_id = ? AND format_id = ?`,
+        )
+        .run(cachedAt, Number(aggregateId), String(formatId));
+      return Number(info.changes) > 0;
+    }
     const info = db
       .prepare(
-        `UPDATE subscription_content_cache SET cached_at = ?
-          WHERE aggregate_id = ? AND format_id = ?`,
+        `UPDATE subscription_content_cache
+            SET cached_at = ?, last_failed_at = NULL, last_error = NULL
+          WHERE aggregate_id = ? AND format_id = ?
+            AND signature = ? AND cached_at = ? AND last_failed_at IS ?`,
       )
-      .run(cachedAt, Number(aggregateId), String(formatId));
+      .run(
+        cachedAt,
+        Number(aggregateId),
+        String(formatId),
+        String(signature ?? ''),
+        String(expectedCachedAt ?? ''),
+        expectedLastFailedAt ?? null,
+      );
     return Number(info.changes) > 0;
   } catch {
     return false;

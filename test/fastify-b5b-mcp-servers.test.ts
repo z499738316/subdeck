@@ -340,6 +340,8 @@ test('B5b-AC-07 审计 detail 白名单：创建/更新不含上游 host/URL/凭
     'enabled',
     'envCount',
     'headerCount',
+    'slug',
+    'slugChanged',
     'transport',
   ]);
   for (const canary of ['192.0.2.7', '7777']) {

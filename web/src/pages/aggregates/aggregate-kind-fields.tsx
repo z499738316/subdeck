@@ -22,17 +22,10 @@ export interface GenericKindProps {
   errors?: string[];
 }
 
-export function AggregateKindFields({
-  form,
-  patch,
-  resources,
-  subscriptions,
-  overview,
-  existing,
-  resourcesState,
-  showErrors,
-  errors,
-}: GenericKindProps) {
+function kindFieldsView(props: GenericKindProps) {
+  const { form, patch, resources, subscriptions, overview, existing, resourcesState } = props;
+  const showErrors = props.showErrors;
+  const errors = props.errors;
   switch (form.kind) {
     case 'substore':
       return (
@@ -46,7 +39,14 @@ export function AggregateKindFields({
     case 'rules':
       return <RulesFields form={form} patch={patch} resources={resources} existing={existing} />;
     case 'tvbox':
-      return <TvboxFields form={form} patch={patch} resources={resources} />;
+      return (
+        <TvboxFields
+          form={form}
+          patch={patch}
+          resources={resources}
+          resourcesState={resourcesState}
+        />
+      );
     case 'book_source':
       return <BookSourceFields form={form} patch={patch} resources={resources} />;
     case 'ai':
@@ -77,4 +77,8 @@ export function AggregateKindFields({
     default:
       return null;
   }
+}
+
+export function AggregateKindFields(props: GenericKindProps) {
+  return kindFieldsView(props);
 }

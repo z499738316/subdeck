@@ -163,6 +163,16 @@ async function makePublicApp(
     password: 'w13-password-123',
   });
   seed(counting.db, key);
+  // B3 起引擎可达时以引擎订阅名为准：夹具同时把本地订阅状态/令牌对应的名称放入引擎，
+  // 保留「本地有状态/令牌但无隐藏链接」的 W1-3 夹具语义。
+  const localNames = counting.db.prepare('SELECT name FROM subscription_states').all() as Array<{
+    name: string;
+  }>;
+  stub.state.subscriptions = localNames.map(({ name }) => ({
+    name,
+    source: 'remote',
+    url: `https://upstream.example/${encodeURIComponent(name)}`,
+  }));
   counting.statements.length = 0;
   t.after(async () => {
     try {

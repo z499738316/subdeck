@@ -1,9 +1,10 @@
 /* B3b aggregates profile 内容/隐藏链接：只读预览与显式 prepare-links 写路径。 */
-import { createHash } from 'node:crypto';
 import { normalizeProfileConfigCore } from '../../profile/service.js';
 import { buildProfileContentCore } from '../../profile/service.js';
 import { subscriptionIdForName } from '../service.js';
+import { subscriptionMemberName } from '../subscription-id.js';
 import { collectProfileRuleIds, hiddenLinkMap, parseJson } from './repository.js';
+import { profileVersionHash, profileVersionText, summarizeProfileVersion } from './links.js';
 import type { ProfileContentResult } from '../../profile/content/core.js';
 import type { B3bCrypto } from '../crypto.js';
 import type { AggregateRow } from './repository.js';
@@ -14,15 +15,6 @@ import type {
   ResourceRow,
 } from './repository-data.js';
 import type { AggregateReadOverrides, InternalAggregate, ResourceView } from './views.js';
-
-interface ProfileConfigLike {
-  subscriptions?: { length?: number } | null;
-  rules?: { length?: number } | null;
-  groups?: { length?: number } | null;
-  settings?: object | null;
-  final?: unknown;
-  [key: string]: unknown;
-}
 
 interface ProfileHelpersRepository {
   isSubscriptionEnabled(name: unknown): boolean;
@@ -38,6 +30,9 @@ interface ProfileHelpersRepository {
   findResourceRowsByIds(ids: number[]): Map<number, ResourceRow>;
   findAggregateRowsByIds(ids: number[]): Map<number, AggregateRow>;
   listEnabledUpstreamKeyCounts(ids: number[]): Map<number, number>;
+  listLocalSubscriptionNames(): string[];
+  listPendingCleanupNames(): string[];
+  listSubscriptionCheckNames(): string[];
 }
 
 interface ProfileHelpersViews {
@@ -67,66 +62,6 @@ interface ProfileHelpersDeps {
   clock?: () => number;
 }
 
-export function profileVersionText(config: ProfileConfigLike | null | undefined): string {
-  const raw: ProfileConfigLike =
-    config && typeof config === 'object' && !Array.isArray(config) ? config : {};
-  const safe = {
-    subscriptions: Array.isArray(raw.subscriptions)
-      ? raw.subscriptions.map((item) => ({
-          name: String(item?.name || ''),
-          interval: Number(item?.interval) || 3600,
-        }))
-      : [],
-    rules: Array.isArray(raw.rules)
-      ? raw.rules.map((item) => ({
-          type: item?.type === 'aggregate' ? 'aggregate' : 'resource',
-          id: Number(item?.id) || 0,
-          name: String(item?.name || ''),
-          interval: Number(item?.interval) || 86400,
-        }))
-      : [],
-    groups: Array.isArray(raw.groups)
-      ? raw.groups.map((group) => ({
-          name: String(group?.name || ''),
-          type: String(group?.type || 'select'),
-          builtin: Boolean(group?.builtin),
-          members: Array.isArray(group?.members)
-            ? group.members.map((member: { type?: unknown; name?: unknown } | null) => ({
-                type: String(member?.type || ''),
-                name: String(member?.name || ''),
-              }))
-            : [],
-          testUrl: String(group?.testUrl || ''),
-          interval: Number(group?.interval) || 300,
-        }))
-      : [],
-    settings: { ...(raw.settings || {}) },
-    final: String(raw.final || 'DIRECT'),
-  };
-  return `${JSON.stringify(safe, null, 2)}\n`;
-}
-
-export function profileVersionHash(config: ProfileConfigLike | null | undefined): string {
-  return createHash('sha1').update(profileVersionText(config)).digest('hex');
-}
-
-export function summarizeProfileVersion(
-  previousConfig: ProfileConfigLike | null | undefined,
-  nextConfig: ProfileConfigLike | null | undefined,
-) {
-  const changed: string[] = [];
-  for (const key of ['subscriptions', 'rules', 'groups', 'settings', 'final']) {
-    if (JSON.stringify(previousConfig?.[key]) !== JSON.stringify(nextConfig?.[key]))
-      changed.push(key);
-  }
-  return {
-    subscriptions: nextConfig?.subscriptions?.length || 0,
-    rules: nextConfig?.rules?.length || 0,
-    groups: nextConfig?.groups?.length || 0,
-    changed,
-  };
-}
-
 function readAggregateRow(ctx: ProfileHelpersContext, id: unknown) {
   const aggregate = ctx.views.findAggregateById(id);
   if (!aggregate) return null;
@@ -137,6 +72,7 @@ function readAggregateRow(ctx: ProfileHelpersContext, id: unknown) {
     kind: aggregate.kind,
     config: aggregate.config,
     enabled: aggregate.enabled,
+    expiresAt: aggregate.expiresAt ?? null,
     accessToken: aggregate.accessToken,
   };
 }
@@ -194,18 +130,26 @@ function configuredSubscriptionNames(
   const list = Array.isArray(config?.subscriptions) ? config.subscriptions : [];
   const names: string[] = [];
   for (const item of list) {
-    const name = String(item?.name || item || '').trim();
+    const name = subscriptionMemberName(item);
     if (name && !names.includes(name)) names.push(name);
   }
+  return names;
+}
+
+function localExistingSubscriptionNames(ctx: ProfileHelpersContext): Set<string> {
+  const names = new Set(ctx.repository.listLocalSubscriptionNames());
+  for (const pending of ctx.repository.listPendingCleanupNames()) names.delete(pending);
   return names;
 }
 
 function enabledSubscriptionNames(
   ctx: ProfileHelpersContext,
   config: { subscriptions?: unknown } | null | undefined,
+  existing?: Set<string> | null,
 ): string[] {
-  return configuredSubscriptionNames(config).filter((name) =>
-    ctx.repository.isSubscriptionEnabled(name),
+  const exists = existing ?? localExistingSubscriptionNames(ctx);
+  return configuredSubscriptionNames(config).filter(
+    (name) => exists.has(name) && ctx.repository.isSubscriptionEnabled(name),
   );
 }
 
@@ -228,23 +172,41 @@ function subscriptionLinkInfo(
   if (existing) {
     return { slug: existing.slug, publicPath: existing.publicPath, accessToken, created: false };
   }
-  return { slug: '', publicPath: '/sub/', accessToken, created: false };
+  // 缺失隐藏链接不输出 /sub/? 占位 provider；调用方按「订阅链接尚未创建」跳过。
+  return null;
 }
 
 function buildProfileContent(
   ctx: ProfileHelpersContext,
   aggregate: InternalAggregate,
-  options: { baseUrl?: unknown; maskTokens?: boolean; createLinks?: boolean } = {},
+  options: {
+    baseUrl?: unknown;
+    maskTokens?: boolean;
+    createLinks?: boolean;
+    existingSubscriptions?: Set<string> | null;
+    allowSoftSkipped?: boolean;
+  } = {},
 ): ProfileContentResult {
-  return buildProfileContentCore(aggregate, options, {
-    normalizeProfileConfig: (raw: unknown, opts: { strict?: boolean } | undefined) =>
-      normalizeProfileConfig(ctx, raw, opts),
-    findResourceById: ctx.views.findResourceById,
-    isSubscriptionEnabled: ctx.repository.isSubscriptionEnabled,
-    readAggregateRow: (id: unknown) => readAggregateRow(ctx, id),
-    subscriptionLinkInfo: (name: string, opts: { create?: boolean } | undefined) =>
-      subscriptionLinkInfo(ctx, name, opts),
-  });
+  const existing = options.existingSubscriptions ?? localExistingSubscriptionNames(ctx);
+  return buildProfileContentCore(
+    aggregate,
+    {
+      baseUrl: options.baseUrl,
+      maskTokens: options.maskTokens,
+      createLinks: options.createLinks,
+      allowSoftSkipped: options.allowSoftSkipped,
+    },
+    {
+      normalizeProfileConfig: (raw: unknown, opts: { strict?: boolean } | undefined) =>
+        normalizeProfileConfig(ctx, raw, opts),
+      findResourceById: ctx.views.findResourceById,
+      isSubscriptionEnabled: ctx.repository.isSubscriptionEnabled,
+      readAggregateRow: (id: unknown) => readAggregateRow(ctx, id),
+      subscriptionLinkInfo: (name: string, opts: { create?: boolean } | undefined) =>
+        subscriptionLinkInfo(ctx, name, opts),
+      subscriptionExists: (name: string) => existing.has(name),
+    },
+  );
 }
 
 interface ProfileRequestStore {
@@ -260,6 +222,7 @@ interface ProfileRequestStore {
   aggregateViews: Map<number, InternalAggregate | null>;
   aggregateIds: Set<number>;
   updatedLinkIds: Set<number>;
+  existingNames: Set<string>;
   isEnabled(name: unknown): boolean;
 }
 
@@ -291,9 +254,28 @@ function createProfileRequestStore(
   const aggregateRows = ruleIds.aggregateIds.length
     ? ctx.repository.findAggregateRowsByIds(ruleIds.aggregateIds)
     : new Map<number, AggregateRow>();
+  const hiddenByName = hiddenLinkMap(hiddenEntries);
+  const checkNames = names.length
+    ? new Set(ctx.repository.listSubscriptionCheckNames())
+    : new Set<string>();
+  const pendingNames = names.length
+    ? new Set(ctx.repository.listPendingCleanupNames())
+    : new Set<string>();
+  const existingNames = new Set<string>();
+  for (const name of names) {
+    if (pendingNames.has(name)) continue;
+    if (
+      states.has(name) ||
+      tokenCiphers.has(name) ||
+      hiddenByName.has(name) ||
+      checkNames.has(name)
+    ) {
+      existingNames.add(name);
+    }
+  }
   return {
     hiddenEntries,
-    hiddenByName: hiddenLinkMap(hiddenEntries),
+    hiddenByName,
     tokenCiphers,
     plainTokens: new Map<string, string>(),
     resourceRows,
@@ -304,8 +286,10 @@ function createProfileRequestStore(
     aggregateViews: new Map<number, InternalAggregate | null>(),
     aggregateIds: new Set(ruleIds.aggregateIds),
     updatedLinkIds: new Set<number>(),
+    existingNames,
     isEnabled: (name: unknown) => {
       const key = String(name ?? '');
+      if (pendingNames.has(key)) return false;
       return states.has(key) ? states.get(key) === true : true;
     },
   };
@@ -382,7 +366,9 @@ function syncProfileRequestLinks(
   config: { subscriptions?: unknown } | null | undefined,
 ): void {
   const enabled = new Set(
-    configuredSubscriptionNames(config).filter((name) => store.isEnabled(name)),
+    configuredSubscriptionNames(config).filter(
+      (name) => store.existingNames.has(name) && store.isEnabled(name),
+    ),
   );
   if (!enabled.size) return;
   for (const entry of store.hiddenEntries) {
@@ -435,6 +421,7 @@ function buildProfileRequestContent(
       isSubscriptionEnabled,
       readAggregateRow,
       subscriptionLinkInfo: (name: string) => linkInfo(name),
+      subscriptionExists: (name: string) => store.existingNames.has(name),
     },
   );
 }
@@ -496,8 +483,9 @@ function openProfileRequest(ctx: ProfileHelpersContext, row: AggregateRow): Prof
 function linksPrepared(
   ctx: ProfileHelpersContext,
   config: { subscriptions?: unknown } | null | undefined,
+  existing?: Set<string> | null,
 ): boolean {
-  return enabledSubscriptionNames(ctx, config).every((name) =>
+  return enabledSubscriptionNames(ctx, config, existing).every((name) =>
     Boolean(ctx.repository.findHiddenLink(name)),
   );
 }
@@ -505,8 +493,9 @@ function linksPrepared(
 function missingLinks(
   ctx: ProfileHelpersContext,
   config: { subscriptions?: unknown } | null | undefined,
+  existing?: Set<string> | null,
 ): string[] {
-  return enabledSubscriptionNames(ctx, config)
+  return enabledSubscriptionNames(ctx, config, existing)
     .filter((name) => !ctx.repository.findHiddenLink(name))
     .map((name) => subscriptionIdForName(name));
 }
@@ -514,7 +503,9 @@ function missingLinks(
 function prepareLinks(
   ctx: ProfileHelpersContext,
   config: { subscriptions?: unknown } | null | undefined,
+  existing?: Set<string> | null,
 ) {
+  const exists = existing ?? localExistingSubscriptionNames(ctx);
   const links: Array<{
     subscriptionId: string;
     subscriptionName: string;
@@ -523,8 +514,14 @@ function prepareLinks(
     created: boolean;
     hasAccessToken: boolean;
   }> = [];
+  const warnings: string[] = [];
   let created = 0;
-  for (const name of enabledSubscriptionNames(ctx, config)) {
+  for (const name of configuredSubscriptionNames(config)) {
+    if (!exists.has(name)) {
+      warnings.push(`代理订阅「${name}」已删除或不可用，已跳过`);
+      continue;
+    }
+    if (!ctx.repository.isSubscriptionEnabled(name)) continue;
     const result = ensureLink(ctx, name);
     if (result.created) created += 1;
     links.push({
@@ -536,7 +533,7 @@ function prepareLinks(
       hasAccessToken: Boolean(result.accessToken),
     });
   }
-  return { created, links };
+  return { created, links, warnings };
 }
 
 export function createProfileHelpers({
@@ -556,7 +553,13 @@ export function createProfileHelpers({
     buildProfileContent: (
       ...args: [
         aggregate: InternalAggregate,
-        options?: { baseUrl?: unknown; maskTokens?: boolean; createLinks?: boolean },
+        options?: {
+          baseUrl?: unknown;
+          maskTokens?: boolean;
+          createLinks?: boolean;
+          existingSubscriptions?: Set<string> | null;
+          allowSoftSkipped?: boolean;
+        },
       ]
     ) => buildProfileContent(ctx, ...args),
     buildPublicProfileContent: (
@@ -565,14 +568,30 @@ export function createProfileHelpers({
     openProfileRequest: (...args: [row: AggregateRow]) => openProfileRequest(ctx, ...args),
     subscriptionLinkInfo: (...args: [name: unknown, options?: { create?: boolean }]) =>
       subscriptionLinkInfo(ctx, ...args),
-    linksPrepared: (...args: [config: { subscriptions?: unknown } | null | undefined]) =>
-      linksPrepared(ctx, ...args),
-    missingLinks: (...args: [config: { subscriptions?: unknown } | null | undefined]) =>
-      missingLinks(ctx, ...args),
-    prepareLinks: (...args: [config: { subscriptions?: unknown } | null | undefined]) =>
-      prepareLinks(ctx, ...args),
+    linksPrepared: (
+      ...args: [
+        config: { subscriptions?: unknown } | null | undefined,
+        existing?: Set<string> | null,
+      ]
+    ) => linksPrepared(ctx, ...args),
+    missingLinks: (
+      ...args: [
+        config: { subscriptions?: unknown } | null | undefined,
+        existing?: Set<string> | null,
+      ]
+    ) => missingLinks(ctx, ...args),
+    prepareLinks: (
+      ...args: [
+        config: { subscriptions?: unknown } | null | undefined,
+        existing?: Set<string> | null,
+      ]
+    ) => prepareLinks(ctx, ...args),
     configuredSubscriptionNames,
-    enabledSubscriptionNames: (...args: [config: { subscriptions?: unknown } | null | undefined]) =>
-      enabledSubscriptionNames(ctx, ...args),
+    enabledSubscriptionNames: (
+      ...args: [
+        config: { subscriptions?: unknown } | null | undefined,
+        existing?: Set<string> | null,
+      ]
+    ) => enabledSubscriptionNames(ctx, ...args),
   };
 }

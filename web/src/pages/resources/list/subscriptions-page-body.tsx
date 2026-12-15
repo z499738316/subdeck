@@ -14,7 +14,7 @@ import type { useResourcePageData } from './use-resource-page-data';
 import { useListBackState } from '@/app/use-list-back-state';
 import { ResourceCreateAction } from './resource-create-action';
 import { ResourceListShell } from './resource-list-shell';
-import { SubscriptionCardGrid } from './subscription-cards';
+import { SubscriptionCardGrid, SubscriptionEngineBanner } from './subscription-cards';
 import { subscriptionMatchesQuery } from './subscription-check-model';
 
 type ResourcePageData = ReturnType<typeof useResourcePageData>;
@@ -226,6 +226,7 @@ export function SubscriptionsBody({
         />
       }
     >
+      <SubscriptionEngineBanner view={view} />
       <SubscriptionsContent
         data={data}
         view={view}

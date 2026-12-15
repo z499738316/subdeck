@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { ApiError } from '@/lib/errors';
 import { renderWithProviders } from '@/test/utils';
 import type { Aggregate } from '@/pages/aggregates/aggregate-types';
 import { ProfilePreviewSection } from './profile-preview-section';
@@ -101,4 +102,56 @@ it('linksPrepared=true 不显示引导块，其它生成警告仍列出', async 
   expect(await screen.findByText('生成警告')).toBeInTheDocument();
   expect(screen.getByText('订阅停用，已跳过')).toBeInTheDocument();
   expect(screen.queryByText('订阅链接尚未全部创建')).toBeNull();
+});
+
+describe('整包预览跳过项与错误映射（R3/R18/R23）', () => {
+  it('结构化 skipped 格式化为订阅/规则集名称与归一化原因，标题为跳过项', async () => {
+    apiMocks.aggregateProfilePreview.mockResolvedValue(
+      preview({
+        linksPrepared: true,
+        warnings: [],
+        skipped: [
+          { type: 'subscription', name: '家庭订阅', reason: '已删除或不可用' },
+          { type: 'rule', name: '基础规则', reason: '已到期' },
+          '原样跳过项',
+        ],
+      }),
+    );
+    renderWithProviders(
+      <ProfilePreviewSection aggregate={AGGREGATE} active onDownload={vi.fn()} />,
+    );
+    expect(await screen.findByText('跳过项')).toBeInTheDocument();
+    expect(screen.getByText('订阅「家庭订阅」：不存在或不可用')).toBeInTheDocument();
+    expect(screen.getByText('规则集「基础规则」：到期')).toBeInTheDocument();
+    expect(screen.getByText('原样跳过项')).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('[object Object]');
+  });
+
+  it('全停用与无可用成员错误映射为中文标题和预览原因', async () => {
+    apiMocks.aggregateProfilePreview.mockRejectedValueOnce(
+      new ApiError({
+        message: 'All Subscriptions Disabled',
+        status: 503,
+        code: 'aggregate_members_all_disabled',
+      }),
+    );
+    const allDisabled = renderWithProviders(
+      <ProfilePreviewSection aggregate={AGGREGATE} active onDownload={vi.fn()} />,
+    );
+    expect(await screen.findByText('生成失败')).toBeInTheDocument();
+    expect(
+      screen.getByText('所有成员都停用，无法生成预览；启用任一订阅后重试。'),
+    ).toBeInTheDocument();
+    expect(allDisabled.queryByText('All Subscriptions Disabled')).toBeNull();
+    allDisabled.unmount();
+
+    apiMocks.aggregateProfilePreview.mockRejectedValueOnce(
+      new ApiError({ message: '无可用成员', status: 409, code: 'profile_no_members' }),
+    );
+    renderWithProviders(
+      <ProfilePreviewSection aggregate={AGGREGATE} active onDownload={vi.fn()} />,
+    );
+    expect(await screen.findByText('没有可用成员')).toBeInTheDocument();
+    expect(screen.getByText('没有可用成员；请检查订阅与规则集后重试。')).toBeInTheDocument();
+  });
 });

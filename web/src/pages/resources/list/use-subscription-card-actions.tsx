@@ -1,10 +1,16 @@
 import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
-import { queryKeys } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
+import {
+  invalidateSubscriptionQueries,
+  runSubscriptionDelete,
+  runSubscriptionToggle,
+  subscriptionDeleteFailureText,
+  subscriptionToggleFailureText,
+} from '@/pages/aggregates/subscription-actions';
 import type { SubscriptionCheckView } from './subscription-check-model';
 import { SubscriptionDeleteDialog } from './subscription-delete-dialog';
 
@@ -23,33 +29,6 @@ export interface SubscriptionCardActions {
   requestDelete: () => void;
   /** 删除确认框；编辑改为独立页面，不再在卡片上挂载 Sheet。 */
   dialogs: ReactNode;
-}
-
-/** 启停/体检/删除成功后统一失效订阅、体检与聚合查询。 */
-function useSubscriptionInvalidate(queryClient: QueryClient): () => Promise<void> {
-  return async () => {
-    await queryClient.invalidateQueries({ queryKey: queryKeys.subscriptionChecks });
-    await queryClient.invalidateQueries({ queryKey: queryKeys.subscriptions });
-    await queryClient.invalidateQueries({ queryKey: queryKeys.aggregates });
-  };
-}
-
-function toggleSubscription(
-  item: SubscriptionCheckView,
-  invalidate: () => Promise<void>,
-  setBusy: SetBusy,
-  enabled: boolean,
-): void {
-  setBusy('toggle');
-  // 3.0 订阅路由身份是不可变 ID（sub_...）；name 只用于展示/搜索。
-  void api
-    .setSubscriptionEnabled(item.id, enabled)
-    .then(async () => {
-      await invalidate();
-      toast.success(enabled ? '订阅启用' : '订阅停用');
-    })
-    .catch((err: unknown) => toast.error('切换失败', errorMessage(err)))
-    .finally(() => setBusy(null));
 }
 
 function runSubscriptionCheck(
@@ -74,38 +53,40 @@ function runSubscriptionCheck(
     .finally(() => setBusy(null));
 }
 
-function deleteSubscription(
-  item: SubscriptionCheckView,
-  invalidate: () => Promise<void>,
-  setBusy: SetBusy,
-  onDeleted: () => void,
-): void {
-  setBusy('delete');
-  void api
-    .deleteSubscription(item.id)
-    .then(async () => {
-      await invalidate();
-      toast.success('订阅已删除');
-      onDeleted();
-    })
-    .catch((err: unknown) => toast.error('删除失败', errorMessage(err)))
-    .finally(() => setBusy(null));
-}
-
 /** 订阅卡直接操作：启停、体检、删除走现有 API；编辑跳到独立编辑页。 */
 export function useSubscriptionCardActions(item: SubscriptionCheckView): SubscriptionCardActions {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [busy, setBusy] = useState<SubscriptionCardBusy>(null);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const invalidate = useSubscriptionInvalidate(queryClient);
-  const remove = () => deleteSubscription(item, invalidate, setBusy, () => setDeleteOpen(false));
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const invalidate = () => invalidateSubscriptionQueries(queryClient);
+  const toggle = (enabled: boolean) => {
+    setBusy('toggle');
+    void runSubscriptionToggle(queryClient, item.id, enabled)
+      .catch((err: unknown) => {
+        toast.error('切换失败', subscriptionToggleFailureText(err));
+      })
+      .finally(() => setBusy(null));
+  };
+  const remove = () => {
+    setBusy('delete');
+    setDeleteError(null);
+    void runSubscriptionDelete(queryClient, item.id)
+      .then(() => setDeleteOpen(false))
+      .catch((err: unknown) => setDeleteError(subscriptionDeleteFailureText(err)))
+      .finally(() => setBusy(null));
+  };
   const dialogs = (
     <SubscriptionDeleteDialog
       item={item}
       open={deleteOpen}
-      onOpenChange={setDeleteOpen}
+      onOpenChange={(open) => {
+        if (!open) setDeleteError(null);
+        setDeleteOpen(open);
+      }}
       deleting={busy === 'delete'}
+      error={deleteError}
       onDelete={remove}
     />
   );
@@ -114,10 +95,13 @@ export function useSubscriptionCardActions(item: SubscriptionCheckView): Subscri
     toggling: busy === 'toggle',
     checking: busy === 'check',
     deleting: busy === 'delete',
-    toggle: (enabled) => toggleSubscription(item, invalidate, setBusy, enabled),
+    toggle,
     check: () => runSubscriptionCheck(item, invalidate, setBusy),
     requestEdit: () => navigate(`/subscriptions/${encodeURIComponent(item.id)}`),
-    requestDelete: () => setDeleteOpen(true),
+    requestDelete: () => {
+      setDeleteError(null);
+      setDeleteOpen(true);
+    },
     dialogs,
   };
 }

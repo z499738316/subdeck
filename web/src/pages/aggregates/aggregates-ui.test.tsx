@@ -1182,7 +1182,7 @@ describe('ProfileBaseSection', () => {
     expect(path.readOnly).toBe(true);
     expect(path.value).toBe('/profile/demo.yaml');
     expect(container.textContent).toContain(
-      '公开路径不可修改；一次性全量迁移会将其重随机，旧链接将失效。',
+      '公开路径创建后固定，不可修改；一次性全量迁移会重新生成，旧链接失效。',
     );
     expect(within(container).getByLabelText(/发布到公开链接/)).toHaveAttribute(
       'id',

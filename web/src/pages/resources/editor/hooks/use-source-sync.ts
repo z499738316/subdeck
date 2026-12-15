@@ -1,8 +1,8 @@
 import * as React from 'react';
 import type { ResourceView } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
-import { errorMessage } from '@/lib/errors';
 import { toast } from '@/lib/toast';
+import { syncFailureMessage } from '../editor-save-errors';
 
 /**
  * 来源同步（编辑器工具栏与「资源设置」弹窗共用）：确认弹窗、进行中态与错误都由本 hook 持有。
@@ -18,11 +18,12 @@ export function useSourceSync(resource: ResourceView, onSynced: () => Promise<un
     setError(null);
     try {
       const result = await api.syncResource(resource.id, undefined, resource.revision);
-      toast.success(result.data.changed ? '来源已同步并生成新版本' : '来源已检查，内容无变化');
+      toast.success('来源同步完成', result.data.changed ? '内容有变化，生成新版本' : '内容无变化');
       await onSynced();
     } catch (err) {
-      setError(errorMessage(err));
-      toast.error('同步失败', errorMessage(err));
+      const message = syncFailureMessage(err);
+      setError(message);
+      toast.error('同步失败', message);
     } finally {
       setSyncing(false);
     }

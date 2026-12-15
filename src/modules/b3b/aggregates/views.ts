@@ -8,7 +8,9 @@ import { mapRowToAggregate } from './stats/rows.js';
 import { aggregateStats } from './stats/stats.js';
 import { legacyAggregatePath, getFormats } from './links.js';
 import { paginationOf } from '../service.js';
+import { orderBookSourceResources } from '../../legado/core/index.js';
 import { aggregateSubscriptionNames, collectRowNeeds, matchesListQuery } from './repository.js';
+import { subscriptionMemberName } from '../subscription-id.js';
 import type { AggregateRow, ListPageNeeds, ListPageQuery } from './repository.js';
 export { aggregateSubscriptionNames };
 import type {
@@ -235,8 +237,7 @@ function filterBookSourceResources(
 ): ResourceView[] {
   const config: Record<string, unknown> = aggregate.config || {};
   if (config.mode === 'all') return all;
-  const ids = new Set(Array.isArray(config.resourceIds) ? config.resourceIds.map(Number) : []);
-  return all.filter((resource) => ids.has(Number(resource.id)));
+  return orderBookSourceResources(all, config.resourceIds);
 }
 
 function listBookSourceAggregateResources(
@@ -454,7 +455,7 @@ function buildListEnrich(ctx: AggregateViewsContext, rows: AggregateRow[]): Aggr
   if (needs.needStates) {
     const states = ctx.repository.listSubscriptionStates();
     enrich.isSubscriptionEnabled = (name: unknown) => {
-      const key = String(name ?? '');
+      const key = subscriptionMemberName(name);
       return states.has(key) ? states.get(key) === true : true;
     };
   }

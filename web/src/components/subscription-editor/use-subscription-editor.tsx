@@ -60,6 +60,7 @@ function useSubscriptionFormState(
   const [dirty, setDirty] = React.useState(false);
   const [preview, setPreview] = React.useState('');
   const [previewing, setPreviewing] = React.useState(false);
+  const [engineUnavailable, setEngineUnavailable] = React.useState<'edit' | 'create' | null>(null);
   React.useEffect(() => {
     if (!open) return;
     if (subscription && !detail) return;
@@ -68,6 +69,7 @@ function useSubscriptionFormState(
     setFieldErrors({});
     setDirty(false);
     setPreview('');
+    setEngineUnavailable(null);
   }, [open, subscription, detail]);
   const patch = (next: Partial<SubscriptionFormState>) => {
     setForm((current) => ({ ...current, ...next }));
@@ -86,6 +88,8 @@ function useSubscriptionFormState(
     setPreview,
     previewing,
     setPreviewing,
+    engineUnavailable,
+    setEngineUnavailable,
   };
 }
 
@@ -131,6 +135,7 @@ export function useSubscriptionEditor(
       setErrors: state.setErrors,
       setFieldErrors: state.setFieldErrors,
       setDirty: state.setDirty,
+      setEngineUnavailable: state.setEngineUnavailable,
       onSaved,
       onOpenChange,
       closeOnSave,

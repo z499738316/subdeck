@@ -60,6 +60,7 @@ interface McpAdminLike {
   repo: {
     listAggregationRows(): unknown[];
     getAggregationRow(id: unknown): unknown;
+    getMemberRow(aggregationId: unknown, serverId: unknown): MemberViewLike | null;
   };
   aggregations: {
     assertExists(id: unknown): AggregationViewLike;
@@ -388,6 +389,7 @@ export async function handleUpdateMember(
 ) {
   const id = paramsId(request);
   const sid = paramsSid(request);
+  const before = context.b5b.admin.repo.getMemberRow(id, sid);
   const member = context.b5b.admin.aggregations.updateMember(id, sid, request.body || {});
   context.b5b.gateway.broadcastToolsChanged('aggregation', id);
   await audit(context, request, 'mcp.member_update', {
@@ -397,6 +399,7 @@ export async function handleUpdateMember(
     detail: {
       aggregationId: id,
       slug: member.slug,
+      slugChanged: Boolean(before) && before?.slug !== member.slug,
       transport: member.transport,
       enabled: member.enabled,
       envCount: member.envCount,

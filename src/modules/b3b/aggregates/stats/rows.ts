@@ -12,6 +12,7 @@ import {
   normalizeTarget,
   resolveAggregateTargets,
 } from '../../../../shared/ai/aggregate-targets.js';
+import { normalizeSubscriptionNames } from '../../subscription-id.js';
 import type { AggregateRow } from '../repository.js';
 
 interface RowsResourceLike {
@@ -136,6 +137,9 @@ function normalizeRowConfig(
           ]
         : [],
     };
+  } else if (kind === 'substore' && Array.isArray(config.subscriptions)) {
+    // 旧 {name} 对象成员按统一规则解析，读取路径不出现 [object Object]。
+    config = { ...config, subscriptions: normalizeSubscriptionNames(config.subscriptions) };
   }
   return config;
 }

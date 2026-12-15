@@ -201,6 +201,7 @@ export function ResourcesPageList({
   return (
     <>
       {refreshBanner}
+      {subscriptions?.banner}
       {content}
     </>
   );

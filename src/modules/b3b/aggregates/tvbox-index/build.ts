@@ -26,6 +26,7 @@ export interface TvboxIndexStats {
   urls: number;
   bytes: number;
   sourceErrors: number;
+  skipped: number;
 }
 
 export interface TvboxIndexResult {
@@ -36,6 +37,7 @@ export interface TvboxIndexResult {
   warnings: string[];
   sourceErrors: SourceError[];
   sources: IndexSource[];
+  partial: boolean;
 }
 
 export interface TvboxIndexDeps {
@@ -89,7 +91,19 @@ export function buildTvboxIndex(
  */
 function addLegacySources(ctx: IndexContext): void {
   for (const source of ctx.value.sources) {
-    if (!source.enabled) continue;
+    if (!source.enabled) {
+      const label = source.name || 'TVBox 源';
+      ctx.warnings.push(`「${label}」已停用，已跳过`);
+      ctx.sources.push({
+        name: source.name,
+        kind: 'remote',
+        enabled: false,
+        multiRepo: false,
+        urls: 0,
+        bytes: 0,
+      });
+      continue;
+    }
     if (
       addEntry(ctx, source.name, source.url, {
         kind: 'remote',
@@ -124,6 +138,11 @@ function finishIndex(ctx: IndexContext): TvboxIndexResult {
     urls: entries.map((entry) => ({ name: entry.name, url: entry.url })),
   };
   const body = JSON.stringify(config);
+  const disabledSources = sources.filter((source) => source.enabled === false).length;
+  const partial =
+    sourceErrors.length > 0 ||
+    disabledSources > 0 ||
+    counts.selectedResources > counts.enabledResources;
   const stats: TvboxIndexStats = {
     sources: sources.length,
     resources: counts.selectedResources,
@@ -134,7 +153,8 @@ function finishIndex(ctx: IndexContext): TvboxIndexResult {
     urls: entries.length,
     bytes: Buffer.byteLength(body, 'utf8'),
     sourceErrors: sourceErrors.length,
+    skipped: sourceErrors.length + disabledSources,
   };
 
-  return { config, body, entries, stats, warnings, sourceErrors, sources };
+  return { config, body, entries, stats, warnings, sourceErrors, sources, partial };
 }

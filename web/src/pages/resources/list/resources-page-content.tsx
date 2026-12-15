@@ -40,6 +40,7 @@ import type { ResourceCardHandlers } from './resource-card';
 import {
   SubscriptionCard,
   SubscriptionCardsInlineStatus,
+  SubscriptionEngineBanner,
   type ResourceListSubscriptionSection,
 } from './subscription-cards';
 import { subscriptionMatchesQuery } from './subscription-check-model';
@@ -370,6 +371,7 @@ function buildAllSubscriptionSection(
       : null,
     count: include ? items.length : 0,
     hasItems: include,
+    banner: data.resources.isPending ? null : <SubscriptionEngineBanner view={view} />,
     status: data.resources.isPending ? null : (
       <SubscriptionCardsInlineStatus
         pending={data.subscriptions.isPending}

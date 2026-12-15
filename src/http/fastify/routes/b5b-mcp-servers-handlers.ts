@@ -18,6 +18,7 @@ import { denyPatQueryFlag, denyPatRequest } from './pat-cookie-only.js';
 interface ServerViewLike {
   id: unknown;
   name: unknown;
+  slug: unknown;
   transport: unknown;
   enabled: unknown;
   directEnabled: unknown;
@@ -278,6 +279,7 @@ export async function handleUpdateServer(
       server: context.b5b.admin.builtinConfig.builtinMcpServerItem(info),
     });
   }
+  const before = context.b5b.admin.repo.getResourceRow(id);
   const server = context.b5b.admin.resources.update(id, request.body || {}, info);
   if (server.enabled && server.directEnabled) {
     context.b5b.gateway.broadcastToolsChanged('resource', id);
@@ -289,6 +291,8 @@ export async function handleUpdateServer(
     targetId: server.id,
     targetName: server.name,
     detail: {
+      slug: server.slug,
+      slugChanged: Boolean(before) && before?.slug !== server.slug,
       transport: server.transport,
       enabled: server.enabled,
       directEnabled: server.directEnabled,

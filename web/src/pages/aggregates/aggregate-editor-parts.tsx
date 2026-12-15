@@ -82,7 +82,7 @@ function editorExistingNote(form: AggregateFormState, existing?: Aggregate | nul
   return (
     <InlineNote>
       公开地址 <code className="break-all">{existing.publicPath}</code>{' '}
-      创建后固定，重命名和成员调整不会改变。
+      创建后固定，不可修改；重命名和成员调整不会改变。
     </InlineNote>
   );
 }

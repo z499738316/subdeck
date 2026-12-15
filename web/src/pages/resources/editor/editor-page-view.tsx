@@ -85,6 +85,7 @@ function contentRender(
         content={page.content}
         setContent={page.setContent}
         stats={page.stats}
+        contentError={page.fieldErrors.content}
         onOpenVersions={openVersions}
         onSave={() => void page.save()}
       />

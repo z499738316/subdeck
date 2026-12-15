@@ -92,7 +92,7 @@ describe('资源选择器关联说明与 #id', () => {
     form.bookSourceMode = 'selected';
     form.bookSourceIds = [31];
     render(<BookSourceFields form={form} patch={vi.fn()} resources={[bookSource]} />);
-    expect(screen.getByText('按资源内部 ID 关联；重命名不影响成员。')).not.toBeNull();
+    expect(screen.getByText('按选择顺序合并；重复合集只保留首次。')).not.toBeNull();
     expect(screen.getByTestId('aggregate-book-sources').textContent).toContain('#31');
   });
 });

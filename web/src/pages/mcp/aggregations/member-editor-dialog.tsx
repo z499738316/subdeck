@@ -14,7 +14,7 @@ import { useMemberEditor } from './use-member-editor';
 
 type Editor = ReturnType<typeof useMemberEditor>;
 
-function MemberEditorConfirmations({
+export function MemberEditorConfirmations({
   editor,
   member,
 }: {
@@ -38,7 +38,7 @@ function MemberEditorConfirmations({
         open={editor.slugConfirmOpen}
         onOpenChange={editor.setSlugConfirmOpen}
         title="修改成员 slug？"
-        description={`旧工具名前缀「${member?.slug ?? ''}__」会失效，聚合工具开关需要重新确认；已分发的客户端需要更新。`}
+        description={`旧工具名前缀「${member?.slug ?? ''}__」会立即失效，聚合工具开关需要重新确认；客户端需要更新配置。`}
         tone="danger"
         confirmLabel="确认修改"
         requireCheckbox="我了解旧工具名前缀会失效"

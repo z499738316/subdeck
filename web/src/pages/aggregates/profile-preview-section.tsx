@@ -4,6 +4,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Aggregate, JsonObject } from '@/pages/aggregates/aggregate-types';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
+import {
+  aggregateErrorDescription,
+  formatSkippedItem,
+  profileErrorTitle,
+} from '@/lib/aggregate-error-copy';
 import { queryKeys } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
@@ -36,11 +41,13 @@ function Stats({ stats }: { stats: JsonObject }) {
 
 function previewToolbar({
   fetching,
+  downloading,
   content,
   onRefresh,
   onDownload,
 }: {
   fetching: boolean;
+  downloading: boolean;
   content?: string;
   onRefresh: () => void;
   onDownload: () => void;
@@ -51,7 +58,13 @@ function previewToolbar({
         <RefreshCw aria-hidden className="size-3.5" />
         刷新预览
       </Button>
-      <Button variant="secondary" size="sm" onClick={onDownload}>
+      <Button
+        variant="secondary"
+        size="sm"
+        loading={downloading}
+        aria-busy={downloading || undefined}
+        onClick={onDownload}
+      >
         <Download aria-hidden className="size-3.5" />
         下载完整 YAML
       </Button>
@@ -73,8 +86,10 @@ function warningList(warnings: unknown[]) {
   );
 }
 
-function visibleWarnings(warnings: unknown[]) {
-  return warnings.filter((warning) => !String(warning).startsWith('link_not_prepared'));
+function visibleWarnings(warnings: unknown[]): string[] {
+  return warnings
+    .map((warning) => String(warning))
+    .filter((warning) => !warning.startsWith('link_not_prepared'));
 }
 
 function LinksNotPreparedAlert({
@@ -140,23 +155,68 @@ function usePrepareProfileLinks(aggregateId: number) {
 
 function skippedList(items: unknown[]) {
   return (
-    <Alert tone="info" title="已跳过">
+    <Alert tone="info" title="跳过项">
       <ul className="list-disc pl-4">
         {items.map((item, index) => (
-          <li key={index}>{String(item)}</li>
+          <li key={index} className="break-words">
+            {formatSkippedItem(item)}
+          </li>
         ))}
       </ul>
     </Alert>
   );
 }
 
+function ProfilePreviewResult({
+  data,
+  warnings,
+  links,
+}: {
+  data: NonNullable<ReturnType<typeof useProfilePreviewData>>;
+  warnings: string[];
+  links: ReturnType<typeof usePrepareProfileLinks>;
+}) {
+  return (
+    <>
+      <Stats stats={(data.stats as JsonObject) || {}} />
+      {warnings.length ? warningList(warnings) : null}
+      {Array.isArray(data.skipped) && data.skipped.length ? skippedList(data.skipped) : null}
+      {!data.linksPrepared ? (
+        <LinksNotPreparedAlert
+          preparing={links.preparing}
+          error={links.error}
+          onPrepare={links.prepare}
+        />
+      ) : null}
+      <CodeEditor
+        language="yaml"
+        value={String(data.content || '')}
+        readOnly
+        height={480}
+        ariaLabel="整包配置脱敏预览"
+      />
+    </>
+  );
+}
+
+function useProfilePreviewData(aggregateId: number, active: boolean) {
+  const preview = useQuery({
+    queryKey: queryKeys.aggregateProfilePreview(aggregateId),
+    queryFn: () => api.aggregateProfilePreview(aggregateId),
+    enabled: active,
+  });
+  return preview.data?.data;
+}
+
 export function ProfilePreviewSection({
   aggregate,
   active,
+  downloading = false,
   onDownload,
 }: {
   aggregate: Aggregate;
   active: boolean;
+  downloading?: boolean;
   onDownload: () => void;
 }) {
   const preview = useQuery({
@@ -165,41 +225,27 @@ export function ProfilePreviewSection({
     enabled: active,
   });
   const links = usePrepareProfileLinks(aggregate.id);
-  const data = preview.data?.data;
+  const data = useProfilePreviewData(aggregate.id, active);
   const warnings = data ? visibleWarnings(data.warnings) : [];
   return (
     <div className="flex flex-col gap-3">
       {previewToolbar({
         fetching: preview.isFetching,
+        downloading,
         content: data?.content ? String(data.content) : undefined,
         onRefresh: () => void preview.refetch(),
         onDownload,
       })}
       {preview.isPending ? <LoadingState variant="form" rows={5} /> : null}
       {preview.isError ? (
-        <ErrorState compact error={preview.error} onRetry={() => void preview.refetch()} />
+        <ErrorState
+          compact
+          title={profileErrorTitle(preview.error)}
+          message={aggregateErrorDescription(preview.error, 'preview')}
+          onRetry={() => void preview.refetch()}
+        />
       ) : null}
-      {data ? (
-        <>
-          <Stats stats={(data.stats as JsonObject) || {}} />
-          {warnings.length ? warningList(warnings) : null}
-          {Array.isArray(data.skipped) && data.skipped.length ? skippedList(data.skipped) : null}
-          {!data.linksPrepared ? (
-            <LinksNotPreparedAlert
-              preparing={links.preparing}
-              error={links.error}
-              onPrepare={links.prepare}
-            />
-          ) : null}
-          <CodeEditor
-            language="yaml"
-            value={String(data.content || '')}
-            readOnly
-            height={480}
-            ariaLabel="整包配置脱敏预览"
-          />
-        </>
-      ) : null}
+      {data ? <ProfilePreviewResult data={data} warnings={warnings} links={links} /> : null}
     </div>
   );
 }

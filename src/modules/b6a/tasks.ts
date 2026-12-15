@@ -30,6 +30,7 @@ import {
   runHostRetentionCycle,
   runLogRetention,
   runMonitorRetentionCycle,
+  resourceSyncDueRows,
   scheduleInitial,
   setTimer,
   startChecks,
@@ -40,7 +41,7 @@ import type { DispatchFn } from './host-alert-dispatch.js';
 import type { DispatchSeam } from './monitor-notify.js';
 import type { ProbeDeps } from './tasks-monitor.js';
 import type { ChangeSummary } from './resource-changed.js';
-import type { PlatformDatabase, SqlRow } from '../../types/db.js';
+import type { PlatformDatabase } from '../../types/db.js';
 
 export {
   RETENTION_BATCH_SIZE,
@@ -49,6 +50,7 @@ export {
   VERSION_RETENTION_MAX_BATCHES,
 } from './tasks-support.js';
 export { runLogRetention, runHostRetentionCycle, runMonitorRetentionCycle };
+export { resourceSyncDueRows } from './tasks-support.js';
 
 const LOG = 'b6a-tasks';
 export const BACKGROUND_TASK_NAMES = Object.freeze([
@@ -134,12 +136,6 @@ interface TaskContext {
   pending: Set<Promise<void>>;
   trackPromise: (promise: Promise<unknown>) => void;
 }
-/** 资源自动同步到期行（SELECT 列见 resourceSyncDueRows）。 */
-interface SyncRow extends SqlRow {
-  id: number;
-  revision: number;
-  source_synced_at: string | null;
-}
 /** 来源同步失败通知行：复用 buildSourceSyncFailurePayload 的入参视图。 */
 type SourceSyncRow = NonNullable<Parameters<typeof buildSourceSyncFailurePayload>[0]>;
 type Err = { message?: unknown } | null | undefined;
@@ -161,42 +157,6 @@ export function notifySourceSyncFailure(ctx: TaskContext, row: SourceSyncRow, er
 
 export function clearSourceSyncFailureState(ctx: TaskContext, id: unknown): void {
   clearSourceSyncEventState(ctx.services?.notificationDelivery, id);
-}
-
-/**
- * 来源同步失败后的最小重试间隔：失败会写 source_checked_at + source_error，
- * 在退避窗口内不再进入到期集，避免每分钟重试打爆上游。
- */
-export const SOURCE_SYNC_FAILURE_RETRY_MS = 5 * 60 * 1000;
-
-/**
- * 资源自动同步的到期查询：到期条件与 LIMIT 必须同一条 SQL。
- * 若先取 20 行再在 JS 过滤，未到期的前 20 行会挡住后续所有到期资源。
- * 成功同步（无论内容是否变化）都会推进 source_synced_at；失败只推进 source_checked_at，
- * 并按 SOURCE_SYNC_FAILURE_RETRY_MS 退避后重试。
- */
-export function resourceSyncDueRows(db: PlatformDatabase, now = Date.now(), limit = 20): SyncRow[] {
-  const nowIso = new Date(now).toISOString();
-  return db
-    .prepare(
-      `SELECT id, name, kind, source_url, revision, source_interval, source_synced_at
-         FROM resources
-        WHERE source_auto_update = 1 AND enabled = 1 AND merged_into IS NULL
-          AND source_url <> ''
-          AND (
-            source_synced_at IS NULL OR source_synced_at = ''
-            OR julianday(source_synced_at) IS NULL
-            OR julianday(source_synced_at) + COALESCE(source_interval, 0) / 86400.0
-               <= julianday(?)
-          )
-          AND (
-            source_checked_at IS NULL OR source_checked_at = ''
-            OR julianday(source_checked_at) IS NULL
-            OR julianday(source_checked_at) + ? / 86400000.0 <= julianday(?)
-          )
-        ORDER BY id ASC LIMIT ?`,
-    )
-    .all(nowIso, SOURCE_SYNC_FAILURE_RETRY_MS, nowIso, limit) as SyncRow[];
 }
 
 /** 一轮资源自动同步（导出供测试注入；不依赖定时器/sleep）。 */

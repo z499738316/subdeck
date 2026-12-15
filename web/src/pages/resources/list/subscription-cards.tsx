@@ -1,8 +1,10 @@
 import type { CSSProperties, ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { Pencil, Radar, RadioTower, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
+import { Alert } from '@/pages/aggregates/ui-bits';
 import {
   CardActions,
   CardDescLines,
@@ -47,6 +49,30 @@ export interface ResourceListSubscriptionSection {
   hasItems: boolean;
   /** 加载/失败提示（资源未加载完时不展示）。 */
   status?: ReactNode;
+  /** 列表顶部横幅（引擎不可用本地降级提示）。 */
+  banner?: ReactNode;
+}
+
+/** 引擎不可达时列表顶部提示；有订阅数据且 engineReady=false 才显示。 */
+export function SubscriptionEngineBanner({
+  view,
+}: {
+  view: { engineReady: boolean; items: SubscriptionCheckView[] } | null | undefined;
+}) {
+  if (!view || view.engineReady || !view.items.length) return null;
+  return (
+    <Alert
+      tone="warn"
+      title="订阅引擎不可用"
+      actions={
+        <Button asChild variant="secondary" size="sm" className="max-md:w-full">
+          <Link to="/settings?section=service">去设置检查</Link>
+        </Button>
+      }
+    >
+      启停与删除只在本地生效；编辑需等引擎恢复。
+    </Alert>
+  );
 }
 
 function SubscriptionBadges({ item }: { item: SubscriptionCheckView }) {

@@ -51,6 +51,7 @@ export function createSubscriptionServices({
   probeTimeoutMs = 10_000,
   runBudgetMs,
   runTtlMs,
+  reconcilePending = null,
 }: {
   db?: PlatformDatabase;
   substore?: SubstoreClientLike | null;
@@ -61,9 +62,10 @@ export function createSubscriptionServices({
   probeTimeoutMs?: number;
   runBudgetMs?: number;
   runTtlMs?: number;
+  reconcilePending?: (() => Promise<unknown> | unknown) | null;
 } = {}): SubscriptionServices {
   if (!db) throw new Error('订阅体检服务需要 db');
-  const directory = createSubscriptionDirectory({ db, substore });
+  const directory = createSubscriptionDirectory({ db, substore, reconcilePending, clock });
   const probe = createSubscriptionProbe({ fetchImpl, assertSafeUrl, timeoutMs: probeTimeoutMs });
   const runs = createSubscriptionRuns({
     db,

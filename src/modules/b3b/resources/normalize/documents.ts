@@ -36,16 +36,23 @@ export function applyOpml(
   state.behavior = 'classical';
   state.format = 'text';
   state.interval = 86400;
+  const submitted = Boolean(state.contentSubmitted);
+  if (!submitted && existing) {
+    // 未提交 content（启停/局部编辑）时保留既有清单原状，包括合法的空 OPML 空态。
+    return;
+  }
   if (state.content.trim()) {
     const result = normalizeOpmlContent(state.content, { fallbackTitle: state.name });
     errors.push(...result.errors);
     errorDetails.push(...(result.errorDetails || []));
     warnings.push(...result.warnings);
     if (result.value) state.content = result.value;
-  } else if (existing) {
-    // 已存在的清单被清空时拒绝保存；新建资源允许空内容以便进入编辑器。
+  } else if (existing && String(existing.content ?? '').trim()) {
+    // 已有非空清单被显式清空时拒绝保存；新建或本来就空的清单允许空态。
     errors.push('订阅清单至少需要 1 个 feed');
-    errorDetails.push({ field: 'feeds', message: '订阅清单至少需要 1 个 feed' });
+    errorDetails.push({ field: 'content', message: '订阅清单至少需要 1 个 feed' });
+  } else {
+    state.content = '';
   }
 }
 

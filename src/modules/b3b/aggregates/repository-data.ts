@@ -1,4 +1,9 @@
 /* B3b aggregates 3.0 repository（隐藏链接/订阅状态/版本/缓存/资源读取）。 */
+import { normalizeSubscriptionNames } from '../subscription-id.js';
+import {
+  localSubscriptionNames as readLocalSubscriptionNames,
+  pendingCleanupNames as readPendingCleanupNames,
+} from '../subscriptions/repository.js';
 import { chunksOf, cleanIds, parseJson } from './repository.js';
 import { bindRepo } from './bind.js';
 import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
@@ -119,13 +124,9 @@ export interface HiddenLinkInput {
 
 function subscriptionLinkNames(row: HiddenAggregateRow): string[] {
   const config = parseJson(row?.config, {});
-  const list = Array.isArray(config.subscriptions) ? config.subscriptions : [];
-  return list
-    .map((item: { name?: unknown } | string | null | undefined) =>
-      item && typeof item === 'object' ? item.name : item,
-    )
-    .map((name: unknown) => String(name ?? '').trim())
-    .filter(Boolean);
+  return normalizeSubscriptionNames(
+    Array.isArray(config.subscriptions) ? config.subscriptions : [],
+  );
 }
 
 function hiddenRows(db: PlatformDatabase): HiddenAggregateRow[] {
@@ -241,10 +242,26 @@ function listSubscriptionStates(db: PlatformDatabase): Map<string, boolean> {
 }
 
 function isSubscriptionEnabled(db: PlatformDatabase, name: unknown): boolean {
-  const row = db
-    .prepare('SELECT enabled FROM subscription_states WHERE name = ?')
-    .get(String(name)) as { enabled?: number } | undefined;
+  const key = String(name);
+  if (readPendingCleanupNames(db).has(key)) return false;
+  const row = db.prepare('SELECT enabled FROM subscription_states WHERE name = ?').get(key) as
+    { enabled?: number } | undefined;
   return row ? Boolean(row.enabled) : true;
+}
+
+function listLocalSubscriptionNames(db: PlatformDatabase): string[] {
+  return [...readLocalSubscriptionNames(db)];
+}
+
+function listPendingCleanupNames(db: PlatformDatabase): string[] {
+  return [...readPendingCleanupNames(db)];
+}
+
+function listSubscriptionCheckNames(db: PlatformDatabase): string[] {
+  const rows = db
+    .prepare('SELECT DISTINCT subscription_name AS name FROM subscription_checks')
+    .all() as Array<{ name?: string }>;
+  return rows.map((row) => String(row.name ?? '')).filter(Boolean);
 }
 
 function findSubscriptionAccessToken(db: PlatformDatabase, name: unknown): string {
@@ -445,7 +462,7 @@ function listSubscriptionContentCache(
 ): ContentCacheRow[] {
   return db
     .prepare(
-      'SELECT format_id, length(content) AS bytes, cached_at, last_failed_at, last_error FROM subscription_content_cache WHERE aggregate_id = ? ORDER BY format_id ASC',
+      'SELECT format_id, length(CAST(content AS BLOB)) AS bytes, cached_at, last_failed_at, last_error FROM subscription_content_cache WHERE aggregate_id = ? ORDER BY format_id ASC',
     )
     .all(Number(aggregateId)) as ContentCacheRow[];
 }
@@ -461,7 +478,7 @@ function clearSubscriptionContentCache(db: PlatformDatabase, aggregateId: unknow
 function getTvboxCacheInfo(db: PlatformDatabase, aggregateId: unknown): TvboxCacheInfo {
   const row = db
     .prepare(
-      'SELECT cached_at, length(content) AS bytes, last_error FROM aggregate_tvbox_cache WHERE aggregate_id = ?',
+      'SELECT cached_at, length(CAST(content AS BLOB)) AS bytes, last_error FROM aggregate_tvbox_cache WHERE aggregate_id = ?',
     )
     .get(Number(aggregateId)) as
     { cached_at?: string; bytes?: number; last_error?: string } | undefined;
@@ -479,7 +496,7 @@ function listTvboxCacheInfo(db: PlatformDatabase, ids: unknown): Map<number, Tvb
     const marks = group.map(() => '?').join(',');
     const rows = db
       .prepare(
-        `SELECT aggregate_id, cached_at, length(content) AS bytes, last_error FROM aggregate_tvbox_cache WHERE aggregate_id IN (${marks})`,
+        `SELECT aggregate_id, cached_at, length(CAST(content AS BLOB)) AS bytes, last_error FROM aggregate_tvbox_cache WHERE aggregate_id IN (${marks})`,
       )
       .all(...group) as Array<{
       aggregate_id: number;
@@ -517,6 +534,9 @@ const STATE_FNS = {
   isSubscriptionEnabled,
   findSubscriptionAccessToken,
   findSubscriptionAccessTokens,
+  listLocalSubscriptionNames,
+  listPendingCleanupNames,
+  listSubscriptionCheckNames,
 };
 const RESOURCE_FNS = {
   listResourceRowsByKind,

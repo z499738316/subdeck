@@ -116,11 +116,11 @@ test('拉取失败：记录检查时间与脱敏错误，不推进成功同步�
   assert.equal(after.revision, before.revision);
 });
 
-test('失败退避：5 分钟内不再到期，超过 5 分钟重新到期', async () => {
+test('失败重试按 source_interval（默认 6 小时）退避，不再固定 5 分钟', async () => {
   const ctx = await createB3bApp();
   try {
     const checkedAt = new Date(NOW - 60_000).toISOString();
-    // 上次成功同步已是 7 小时前（间隔 6 小时），主到期条件已满足；只应由失败退避挡住。
+    // 上次成功同步已是 7 小时前（间隔 6 小时），主到期条件已满足；失败后只按 checked_at + 间隔。
     const syncedAt = new Date(NOW - 7 * 3600_000).toISOString();
     seedResource(ctx.db, {
       source_url: PUBLIC_TEST_URL,
@@ -128,10 +128,21 @@ test('失败退避：5 分钟内不再到期，超过 5 分钟重新到期', asy
       source_interval: 21600,
       source_synced_at: syncedAt,
       source_checked_at: checkedAt,
-      source_error: '源请求失败：fetch failed',
+      source_error: '源请求失败：网络或上游异常',
     });
-    assert.deepEqual(resourceSyncDueRows(ctx.db, NOW), [], '失败后 1 分钟应处于退避期');
-    assert.equal(resourceSyncDueRows(ctx.db, NOW + 5 * 60_000).length, 1, '退避 5 分钟后应重试');
+    assert.deepEqual(resourceSyncDueRows(ctx.db, NOW), [], '失败后未到 6 小时间隔不应到期');
+    assert.equal(resourceSyncDueRows(ctx.db, NOW + 5 * 60_000).length, 0, '5 分钟后仍不到期');
+    const checkedMs = Date.parse(checkedAt);
+    assert.equal(
+      resourceSyncDueRows(ctx.db, checkedMs + 21600 * 1000 - 1).length,
+      0,
+      '间隔边界前 1 秒不到期',
+    );
+    assert.equal(
+      resourceSyncDueRows(ctx.db, checkedMs + 21600 * 1000).length,
+      1,
+      '到点按设置间隔重试',
+    );
   } finally {
     await closeB3b(ctx);
   }

@@ -86,7 +86,15 @@ export function paramsSid(request: RouteRequest) {
  */
 export const B5B_AUDIT_DETAIL_KEYS: Readonly<Record<string, string[]>> = Object.freeze({
   'mcp.create': ['transport', 'directEnabled', 'envCount', 'headerCount'],
-  'mcp.update': ['transport', 'enabled', 'directEnabled', 'envCount', 'headerCount'],
+  'mcp.update': [
+    'slug',
+    'slugChanged',
+    'transport',
+    'enabled',
+    'directEnabled',
+    'envCount',
+    'headerCount',
+  ],
   'mcp.delete': ['transport', 'revokedTokens'],
   'mcp.builtin_toggle': ['enabled'],
   'mcp.check': ['status', 'toolCount', 'errorCode'],
@@ -116,7 +124,15 @@ export const B5B_AUDIT_DETAIL_KEYS: Readonly<Record<string, string[]>> = Object.
   'mcp.aggregation_delete': ['members', 'revokedTokens'],
   'mcp.aggregation_check': ['checked'],
   'mcp.member_create': ['aggregationId', 'slug', 'transport', 'envCount', 'headerCount'],
-  'mcp.member_update': ['aggregationId', 'slug', 'transport', 'enabled', 'envCount', 'headerCount'],
+  'mcp.member_update': [
+    'aggregationId',
+    'slug',
+    'slugChanged',
+    'transport',
+    'enabled',
+    'envCount',
+    'headerCount',
+  ],
   'mcp.member_delete': ['aggregationId', 'slug'],
   'mcp.member_check': ['aggregationId', 'status', 'toolCount', 'errorCode'],
 });

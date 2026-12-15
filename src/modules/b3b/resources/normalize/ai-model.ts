@@ -44,6 +44,14 @@ export function applyAiModel(
   deps: AiModelDeps,
 ) {
   const { normalizeAiModelConfig, SOURCE_SYNC_DEFAULT_INTERVAL } = deps;
+  if (Object.hasOwn(input, 'ai') && input.ai !== undefined) {
+    const candidate = input.ai;
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
+      ctx.errors.push('AI 配置格式不正确');
+      ctx.errorDetails.push({ field: 'ai', message: 'AI 配置格式不正确' });
+      return;
+    }
+  }
   // AI 模型资源是一份上游连接配置，不保存文本内容、来源链接或访问密钥。
   state.content = '';
   state.sourceUrl = '';

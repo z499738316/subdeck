@@ -73,12 +73,12 @@ CREATE TABLE IF NOT EXISTS subscription_content_cache (
 3. 读取 `(aggregate_id, format_id)` 快照行：行存在、内容非空且签名匹配，且 `last_failed_at` 距现在 `< 300 秒` → 直接返回快照（stale），不请求上游、不更新失败字段。
 4. 否则实时生成：
    - 成功 → 覆盖快照并返回 fresh。
-   - 生成阶段失败 → 行存在且签名匹配时更新 `last_failed_at`/`last_error` 并返回快照（stale）；否则（无快照/签名失配）先按 `ignoreFailedRemoteSub=true` 重试一次（仅限引擎内容错误 502），成功则覆盖快照并返回 fresh；重试仍失败则按现有错误返回（典型 502；引擎未启动 503）。
+   - 生成阶段失败 → 行存在且签名匹配时更新 `last_failed_at`/`last_error` 并返回快照（stale）；否则（无快照/签名失配）先按 `ignoreFailedRemoteSub=true` 重试一次（仅限引擎内容错误 502），成功则覆盖快照并返回 fresh；重试仍失败则按现有错误返回（引擎未配置/不可达/未启动/超时/5xx 等统一 502 `Format Unavailable`；400/404 等路由/鉴权错误保持原语义）。
 5. 快照读失败按无快照继续生成；快照写失败不改变成功响应（照常 fresh，后续请求重试）。
 
 | 类别 | 是否回退 | 说明 |
 | --- | --- | --- |
-| 上游/引擎 404、超时、连接失败、非 2xx（含映射的 400/404/409/413/422）、解析失败、空内容、HTML/JSON 错误页、引擎未启动 503、引擎自身 503（映射为 502） | 可回退 | 前提：行存在且签名匹配 |
+| 上游/引擎 404、超时、连接失败、非 2xx（含映射的 400/404/409/413/422）、解析失败、空内容、HTML/JSON 错误页、引擎未配置/不可达/未启动/引擎自身 503（映射为 502） | 可回退 | 前提：行存在且签名匹配；无匹配快照返回 502（不再把引擎未启动映射为 503） |
 | 公开鉴权/路由 404（slug 不存在、令牌错误、聚合停用/过期、类型不匹配） | 不回退 | 路由层先返回 404，不读快照 |
 | 不支持的 `target` → 400 | 不回退 | 路由层格式校验 |
 | 无成员且无 collection（内部 400） | 不回退 | 公开维持 502 |
@@ -106,7 +106,7 @@ CREATE TABLE IF NOT EXISTS subscription_content_cache (
 - 常量 300 秒，按「聚合 × 格式」独立；固定窗口，不滑动续期。
 - `last_failed_at` 只在真正尝试生成并失败时写入；窗口内直接 stale 的请求不更新。
 - 判定：`now - last_failed_at < 300s` 不触达上游；`>= 300s` 允许尝试。窗口过后失败刷新 300 秒窗口。
-- 成功清空 `last_error` 与 `last_failed_at`，响应 fresh、无 Age。
+- 成功（含同内容续期只刷新 `cached_at`）清空 `last_error` 与 `last_failed_at`，响应 fresh、无 Age；后续失败仍写脱敏错误与冷却。
 
 ## 响应头
 
@@ -157,10 +157,10 @@ CREATE TABLE IF NOT EXISTS subscription_content_cache (
 6. 管理端：订阅聚合无缓存信息/清除入口 → 对话框显示缓存元数据，并提供带审计的「清除内容快照」。
 7. 管理 API：`GET /api/v1/aggregates/:id` 订阅聚合新增 `contentCache`；新增 `DELETE /api/v1/aggregates/:id/content-cache`。
 8. 访问日志：stale 请求 `detail` 新增 `cache: "stale"`；fresh/错误不变。
-9. 引擎未启动：有快照时由 503 → 200 stale；无快照时维持 503 文案。
+9. 引擎未启动/不可达：有快照时由 503 → 200 stale；无快照时由 503 `All Subscriptions Disabled` 改为 502 `Format Unavailable`（全部成员停用仍固定 503 `All Subscriptions Disabled`，不读快照）。
 10. 全部停用：维持 503、不使用快照。
-11. 数据库：新增 `subscription_content_cache` 表；发布迁移清空一次；旧版本不读取。
+11. 数据库：新增 `subscription_content_cache` 表；发布迁移清空一次；旧版本不读取。管理端 `bytes` 改为 UTF-8 字节数（SQL `length(CAST(content AS BLOB))`），中文/emoji 数值不再偏小。
 12. 参数变体：同一聚合 × 格式只保留最后成功的一行；切换参数后旧变体不回退。
-13. 删除代理订阅后，引用该订阅名的聚合快照：旧快照保留（源故障时持续 stale 下发已删订阅节点）→ 联动清空全部格式行；受影响公开链接在用户编辑聚合前按生成失败返回（典型 502）。
+13. 删除代理订阅后，引用该订阅名的聚合快照：旧快照保留（源故障时持续 stale 下发已删订阅节点）→ 联动清空全部格式行；受影响公开链接在用户编辑聚合前按生成失败返回（典型 502）。引擎不可达时删除改为本地删除 + 待清理标记（`X-SubDeck-Engine-Sync: pending`），恢复后按待删名称对账清理引擎副本并防止同名重建被旧任务误删；删除也清理 profile 引用。
 14. `subscription.delete` 审计 detail：无联动信息 → 新增 `clearedAggregates` 数值（始终写入，含 0）。
 15. 4.0.3 无快照容错：无快照且首次生成 502 时 → 自动忽略失效远端子订阅重试一次；成功则 200（其余成员）并写快照，仍失败维持原错误。有快照时行为不变。

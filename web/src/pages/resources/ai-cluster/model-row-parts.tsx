@@ -123,7 +123,6 @@ export function ModelMoreMenu({
   onDeleteModel: (index: number) => void;
 }) {
   const atLimit = total >= AI_MODEL_MAX;
-  const lastRow = total <= 1;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -144,12 +143,7 @@ export function ModelMoreMenu({
         >
           复制模型
         </DropdownMenuItem>
-        <DropdownMenuItem
-          destructive
-          disabled={lastRow}
-          title={lastRow ? '集群至少保留 1 个模型；如不再使用请停用集群。' : undefined}
-          onSelect={() => onDeleteModel(view.index)}
-        >
+        <DropdownMenuItem destructive onSelect={() => onDeleteModel(view.index)}>
           删除模型
         </DropdownMenuItem>
       </DropdownMenuContent>

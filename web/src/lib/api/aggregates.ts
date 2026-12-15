@@ -28,7 +28,7 @@ import type {
   SubscriptionPreviewResponse,
 } from '../contracts/generated';
 import type { FileResult } from './client';
-import { request, requestFile } from './client';
+import { request, requestFile, requestWithHeaders } from './client';
 
 type Body = Record<string, unknown>;
 type Id = number | string;
@@ -184,8 +184,15 @@ export const aggregatesApi = {
       params: { id },
       body: input,
     }),
-  deleteSubscription: (id: string) =>
-    request<void>('subscriptionsDelete', { method: 'DELETE', params: { id } }),
+  deleteSubscription: async (id: string): Promise<{ engineSyncPending: boolean }> => {
+    const result = await requestWithHeaders<void>('subscriptionsDelete', {
+      method: 'DELETE',
+      params: { id },
+    });
+    return {
+      engineSyncPending: result.headers.get('x-subdeck-engine-sync') === 'pending',
+    };
+  },
   setSubscriptionEnabled: (id: string, enabled: boolean) =>
     request<SubscriptionMutationResponse>('subscriptionsSetEnabled', {
       method: 'PUT',

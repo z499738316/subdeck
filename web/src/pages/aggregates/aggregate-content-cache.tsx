@@ -184,7 +184,7 @@ function CacheSectionBody({
   now: number;
 }) {
   if (query.isPending) return <LoadingRows />;
-  if (query.isError) {
+  if (query.isError && entries.length === 0) {
     return (
       <InlineError
         message={`内容快照加载失败：${errorMessage(query.error)}`}
@@ -195,16 +195,29 @@ function CacheSectionBody({
   if (entries.length === 0) {
     return <EmptyState compact title="暂无内容快照" description="公开链接生成成功后写入。" />;
   }
-  return <CacheList entries={entries} formats={formats} now={now} />;
+  return (
+    <>
+      {query.isError ? (
+        <p role="status" className="mb-1 text-meta text-warn">
+          刷新失败，显示上次结果。
+        </p>
+      ) : null}
+      <CacheList entries={entries} formats={formats} now={now} />
+    </>
+  );
 }
 
 function CacheSectionHeader({
   unavailable,
   onClear,
+  onRefresh,
+  refreshing,
   triggerRef,
 }: {
   unavailable: boolean;
   onClear: () => void;
+  onRefresh: () => void;
+  refreshing: boolean;
   triggerRef: React.RefObject<HTMLButtonElement | null>;
 }) {
   return (
@@ -215,16 +228,28 @@ function CacheSectionHeader({
         </h3>
         <p className="text-meta text-muted">源故障时公开链接回退使用。</p>
       </div>
-      <Button
-        ref={triggerRef}
-        variant="danger-outline"
-        size="sm"
-        aria-disabled={unavailable || undefined}
-        className="aria-disabled:opacity-60"
-        onClick={onClear}
-      >
-        清除内容快照
-      </Button>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={refreshing}
+          aria-label="刷新内容快照"
+          title="重新读取快照与失败信息"
+          onClick={onRefresh}
+        >
+          刷新
+        </Button>
+        <Button
+          ref={triggerRef}
+          variant="danger-outline"
+          size="sm"
+          aria-disabled={unavailable || undefined}
+          className="aria-disabled:opacity-60"
+          onClick={onClear}
+        >
+          清除内容快照
+        </Button>
+      </div>
     </div>
   );
 }
@@ -233,6 +258,21 @@ function CacheSectionHeader({
  * 订阅聚合「订阅链接」对话框内的内容快照区（2.7.0）。
  * 只展示元数据与后端脱敏的 lastError；不读取/展示正文或签名。
  */
+function cacheEntriesOf(data: unknown): AggregateContentCacheEntry[] {
+  const raw =
+    data && typeof data === 'object' ? (data as { contentCache?: unknown }).contentCache : [];
+  return (Array.isArray(raw) ? raw : []).map((item) => {
+    const entry = item as Partial<AggregateContentCacheEntry>;
+    return {
+      formatId: String(entry.formatId || ''),
+      bytes: Number(entry.bytes) || 0,
+      cachedAt: String(entry.cachedAt || ''),
+      lastFailedAt: entry.lastFailedAt ?? null,
+      lastError: String(entry.lastError || ''),
+    };
+  });
+}
+
 export function AggregateContentCacheSection({
   aggregate,
   formats,
@@ -250,15 +290,7 @@ export function AggregateContentCacheSection({
     if (wasConfirmOpen.current && !confirmOpen) triggerRef.current?.focus();
     wasConfirmOpen.current = confirmOpen;
   }, [confirmOpen]);
-  const entries: AggregateContentCacheEntry[] = (query.data?.data?.contentCache ?? []).map(
-    (entry) => ({
-      formatId: String(entry.formatId || ''),
-      bytes: Number(entry.bytes) || 0,
-      cachedAt: String(entry.cachedAt || ''),
-      lastFailedAt: entry.lastFailedAt ?? null,
-      lastError: String(entry.lastError || ''),
-    }),
-  );
+  const entries = cacheEntriesOf(query.data?.data);
   const unavailable = query.isPending || query.isError || entries.length === 0;
   const openConfirm = () => {
     if (unavailable) return;
@@ -267,7 +299,13 @@ export function AggregateContentCacheSection({
   };
   return (
     <section aria-labelledby={SECTION_TITLE_ID} className="border-t border-border-soft pt-4">
-      <CacheSectionHeader unavailable={unavailable} onClear={openConfirm} triggerRef={triggerRef} />
+      <CacheSectionHeader
+        unavailable={unavailable}
+        onClear={openConfirm}
+        onRefresh={() => void query.refetch()}
+        refreshing={query.isFetching}
+        triggerRef={triggerRef}
+      />
       <div className="mt-2">
         <CacheSectionBody query={query} entries={entries} formats={formats} now={Date.now()} />
       </div>

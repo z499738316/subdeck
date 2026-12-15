@@ -19,6 +19,7 @@ import { isAggregateExpired } from '../../../shared/aggregate-expiry.js';
 import { aggregateProviderKey } from '../../../shared/aggregate-provider-key.js';
 import { RULE_TYPE_PROXY, normalizeRuleType } from '../../legado/rules/index.js';
 import { resolveAggregateFormat } from '../../b3b/aggregates/links.js';
+import { ALL_MEMBERS_DISABLED_CODE } from '../../b3b/aggregates/config-build/collection-core.js';
 import { renderPublicContent } from '../../b3b/resources/content.js';
 import {
   findAggregate,
@@ -273,7 +274,8 @@ function ruleProviderContent(ctx: PublicPluginContext, entry: ProfileRuleEntry |
       !aggregate ||
       aggregate.kind !== 'rules' ||
       normalizeRuleType(aggregate.config?.ruleType) !== RULE_TYPE_PROXY ||
-      !aggregate.enabled
+      !aggregate.enabled ||
+      isAggregateExpired(aggregate.expiresAt)
     ) {
       return null;
     }
@@ -315,7 +317,7 @@ async function handleProfileRuleProvider(
   const aggregate = profileRequest
     ? profileRequest.aggregate
     : findAggregate(ctx.aggregates, slug, 'profile');
-  if (!aggregate || !aggregate.enabled) {
+  if (!aggregate || !aggregate.enabled || isAggregateExpired(aggregate.expiresAt)) {
     notFound(reply);
     return;
   }
@@ -360,7 +362,40 @@ function sendExpiredSubscription(
 
 // 参数类型化后保持单行签名以维持函数 ≤60 行；格式指令不改变运行期与类型语义。
 // prettier-ignore
-async function handleSub(ctx: PublicPluginContext, request: PublicRequest, reply: PublicReply, slug: string, query: URLSearchParams) {
+function sendSubFailure(reply: PublicReply, err: unknown): boolean {
+  if (!(err instanceof HttpError)) return false;
+  const code = String((err as { extra?: { code?: unknown } }).extra?.code || '');
+  if (err.status === 503 && code === ALL_MEMBERS_DISABLED_CODE) {
+    sendPublicText(reply, 503, 'All Subscriptions Disabled');
+  } else if (err.status === 400) {
+    sendPublicText(reply, 400, 'Unsupported Format');
+  } else {
+    sendPublicText(reply, 502, 'Format Unavailable');
+  }
+  return true;
+}
+
+function subResponseHeaders(
+  format: { id: string },
+  result: { cache?: string; cacheAgeSeconds?: number },
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    'X-SubDeck-Format': String(format.id),
+    'X-SubDeck-Mode': 'passthrough',
+    'X-SubDeck-Cache': result.cache || 'fresh',
+  };
+  if (result.cache === 'stale')
+    headers['X-SubDeck-Cache-Age'] = String(result.cacheAgeSeconds || 0);
+  return headers;
+}
+
+async function handleSub(
+  ctx: PublicPluginContext,
+  request: PublicRequest,
+  reply: PublicReply,
+  slug: string,
+  query: URLSearchParams,
+) {
   const target = query.get('target');
   mark(ctx, reply, {
     kind: 'subscription',
@@ -403,19 +438,15 @@ async function handleSub(ctx: PublicPluginContext, request: PublicRequest, reply
   try {
     const result = await ctx.content.buildSub(aggregate, format, options);
     if (result.cache === 'stale') mark(ctx, reply, { detail: { cache: 'stale' } });
-    const headers: Record<string, string> = {
-      'X-SubDeck-Format': String(format.id),
-      'X-SubDeck-Mode': 'passthrough',
-      'X-SubDeck-Cache': result.cache || 'fresh',
-    };
-    if (result.cache === 'stale')
-      headers['X-SubDeck-Cache-Age'] = String(result.cacheAgeSeconds || 0);
-    sendPublicContent(request, reply, result.body, result.contentType, headers);
+    sendPublicContent(
+      request,
+      reply,
+      result.body,
+      result.contentType,
+      subResponseHeaders(format, result),
+    );
   } catch (err) {
-    if (!(err instanceof HttpError)) throw err;
-    if (err.status === 503) sendPublicText(reply, 503, 'All Subscriptions Disabled');
-    else if (err.status === 400) sendPublicText(reply, 400, 'Unsupported Format');
-    else sendPublicText(reply, 502, 'Format Unavailable');
+    if (!sendSubFailure(reply, err)) throw err;
   }
 }
 

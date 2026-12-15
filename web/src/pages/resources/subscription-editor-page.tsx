@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import { RadioTower } from 'lucide-react';
+import { isSubscriptionEngineUnavailableError } from '@/lib/aggregate-error-copy';
 import { ApiError } from '@/lib/errors';
 import { Button } from '@/components/ui/button';
 import { DirtyGuardDialog } from '@/components/common/dirty-guard-dialog';
@@ -48,9 +49,13 @@ function invalidId(id: string): boolean {
 
 function DetailErrorState({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   const notFound = error instanceof ApiError && error.status === 404;
+  const engineUnavailable = isSubscriptionEngineUnavailableError(error);
   return (
     <ResourceEditorErrorState
-      title={notFound ? '代理订阅不存在' : '代理订阅加载失败'}
+      title={
+        notFound ? '代理订阅不存在' : engineUnavailable ? '订阅引擎不可用' : '代理订阅加载失败'
+      }
+      message={engineUnavailable ? '暂时无法读取订阅详情；启停与删除仍可在列表操作。' : undefined}
       error={error}
       onRetry={onRetry}
       retryLabel={notFound ? '返回代理订阅' : '重试'}

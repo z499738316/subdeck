@@ -1,3 +1,4 @@
+import { useEffect, useRef, type RefObject } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/common/empty-state';
@@ -19,6 +20,7 @@ import {
 export interface OpmlEditorProps {
   doc: OpmlDoc;
   issues: string[];
+  contentError?: string;
   onChange: (doc: OpmlDoc) => void;
   onPreview?: () => void;
 }
@@ -48,8 +50,14 @@ function opmlFeedsHeader({
             variant="secondary"
             size="sm"
             onClick={onPreview}
-            disabled={issueCount > 0}
-            title={issueCount ? '请先修正 OPML 问题' : '预览 XML'}
+            disabled={issueCount > 0 || feedCount === 0}
+            title={
+              feedCount === 0
+                ? '添加 Feed 后可预览'
+                : issueCount
+                  ? '请先修正 OPML 问题'
+                  : '预览 XML'
+            }
             data-testid="action-preview-opml"
           >
             预览
@@ -70,14 +78,39 @@ function opmlFeedsHeader({
   );
 }
 
-export function OpmlEditor({ doc, issues, onChange, onPreview }: OpmlEditorProps) {
+function OpmlContentError({
+  message,
+  errorRef,
+}: {
+  message: string;
+  errorRef: RefObject<HTMLDivElement | null>;
+}) {
+  return (
+    <div
+      ref={errorRef}
+      role="alert"
+      tabIndex={-1}
+      data-testid="opml-content-error"
+      className="rounded-sm border border-danger/40 bg-danger-soft px-3 py-2 text-meta text-danger"
+    >
+      {message}
+    </div>
+  );
+}
+
+export function OpmlEditor({ doc, issues, contentError, onChange, onPreview }: OpmlEditorProps) {
   const update = (patch: Partial<OpmlDoc>) => onChange({ ...doc, ...patch });
   const changeFeed = (index: number, patch: Partial<OpmlFeed>) =>
     onChange(updateOpmlFeed(doc, index, patch));
+  const clearErrorRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (contentError) clearErrorRef.current?.focus();
+  }, [contentError]);
   return (
     <div className="flex flex-col gap-3">
       <OmplTitle doc={doc} onChange={update} />
       <OpmlIssues issues={issues} />
+      {contentError ? <OpmlContentError message={contentError} errorRef={clearErrorRef} /> : null}
       {opmlFeedsHeader({
         feedCount: doc.feeds.length,
         issueCount: issues.length,

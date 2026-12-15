@@ -34,7 +34,12 @@ import type { AggregateLinkResult, LinkOptionsInput } from './links.js';
 import { createNodeStatsService } from './node-stats/service.js';
 import { normalizeProfileConfigCore } from '../../profile/service.js';
 import { readVersionRetention } from '../service.js';
-import { createAggregateProfileService } from './service-profile.js';
+import {
+  appendPublicLinkDisabledWarning,
+  createAggregateProfileService,
+  prepareUpdatedProfileVersion,
+  resolveExistingSubscriptionNames,
+} from './service-profile.js';
 import { createAggregateMutationService } from './service-mutations.js';
 import type { SubstoreClient, SubstoreRequestOptions } from '../substore-client.js';
 import type { B3bCrypto } from '../crypto.js';
@@ -70,6 +75,7 @@ interface AggregateRuntimeContext {
   normalizeDeps: ReturnType<typeof buildAggregateNormalizeDeps>;
   preview: (input: unknown, baseUrl: unknown) => Promise<Record<string, unknown>>;
   requireInternal: (id: unknown) => InternalAggregate;
+  resolveExistingSubscriptions: (names: string[]) => Promise<Set<string>>;
 }
 export interface AggregateServiceDeps {
   db?: PlatformDatabase;
@@ -88,7 +94,12 @@ type BuildLinkArgs = [id: unknown, input: LinkOptionsInput | null | undefined, b
 type GatewayArgs = [
   name: unknown,
   subscriptions: unknown,
-  options?: { displayName?: unknown; force?: boolean },
+  options?: {
+    displayName?: unknown;
+    force?: boolean;
+    revision?: unknown;
+    readCurrentRevision?: (() => unknown) | null;
+  },
 ];
 type ProfileContentOptions = { baseUrl?: unknown; maskTokens?: boolean; createLinks?: boolean };
 type Agg = InternalAggregate;
@@ -196,17 +207,13 @@ function applyMirrorInvariant(
   return true;
 }
 
-async function ensureSubstoreCollection(
-  ctx: AggregateRuntimeContext,
-  id: unknown,
-  value: InternalAggregate,
-): Promise<void> {
+// prettier-ignore
+async function ensureSubstoreCollection(ctx: AggregateRuntimeContext, id: unknown, value: InternalAggregate, force = false): Promise<void> {
   if (value.kind !== 'substore' || !aggregateSubscriptionNames(value).length) return;
-  await ctx.gateway.ensureAggregateCollection(
-    ctx.gateway.aggregateCollectionName(id),
-    aggregateSubscriptionNames(value),
-    { displayName: value.name },
-  );
+  const revision = () => ctx.repository.findRowById(id)?.revision;
+  const options = { displayName: value.name, force, revision: revision(), readCurrentRevision: revision };
+  const collection = ctx.gateway.aggregateCollectionName(id);
+  await ctx.gateway.ensureAggregateCollection(collection, aggregateSubscriptionNames(value), options);
 }
 
 function list(ctx: AggregateRuntimeContext, query: ListQuery = {}) {
@@ -251,7 +258,10 @@ async function create(ctx: AggregateRuntimeContext, input: AggregateNormalizeInp
     warnings.push('access_key_migrate_failed');
   }
   if (aggregate.kind === 'profile') {
-    ctx.content.prepareLinks(aggregate.config);
+    const names = ctx.content.configuredSubscriptionNames(aggregate.config);
+    const existing = await ctx.resolveExistingSubscriptions(names);
+    const prepared = ctx.content.prepareLinks(aggregate.config, existing);
+    warnings.push(...prepared.warnings);
     const version = ctx.versions.recordSafe(aggregate, { source: 'manual', actor: 'admin' });
     if (version.warning) warnings.push(version.warning);
   }
@@ -278,8 +288,7 @@ function syncUpdatedAccessToken(
   } catch (err) {
     const error = err as { extra?: { code?: unknown } } | null | undefined;
     if (error?.extra?.code === 'secret_key_missing') {
-      // 没有 secret.key 时无法加密新密钥：保持旧列回退（marker=0），
-      // 单密钥语义与升级前一致；新密钥 API 仍会 503 拒绝。
+      // 无 secret.key 时无法加密新密钥：保持旧列回退；新密钥 API 仍 503。
       ctx.accessKeyRepository.setMigrated(id, false);
     } else {
       ctx.accessKeyRepository.setLegacyMirror(id, existing.accessToken || null);
@@ -302,7 +311,6 @@ async function update(ctx: Ctx, id: unknown, input: Inp = {}, expectedRevision: 
   const mirrorManagedByKeys = applyMirrorInvariant(existing, input, normalized, value);
   if (ctx.repository.slugTaken(value.slug, { excludeId: id })) throw slugConflict();
   const safeValue = applyUpdateExpiry(existing, value, normalized.warnings);
-  await ensureSubstoreCollection(ctx, id, safeValue);
   const result = ctx.repository.updateAggregateCas(
     id,
     expectedRevision,
@@ -316,6 +324,12 @@ async function update(ctx: Ctx, id: unknown, input: Inp = {}, expectedRevision: 
     new Date(ctx.clock()).toISOString(),
   );
   if (Number(result.changes || 0) !== 1) return conflictResult(ctx.repository.findRowById(id));
+  // CAS 成功后才同步 Sub-Store 集合；同步失败不回滚本地，给出可恢复告警。
+  try {
+    await ensureSubstoreCollection(ctx, id, safeValue, true);
+  } catch {
+    normalized.warnings.push('substore_sync_failed');
+  }
   syncUpdatedAccessToken(ctx, id, existing, input, safeValue, normalized.warnings);
   // 保存后由密钥表重写镜像（第一枚启用密钥；零启用= NULL），修复历史影子令牌。
   if (mirrorManagedByKeys) ctx.accessKeys.refreshMirror(id);
@@ -324,22 +338,15 @@ async function update(ctx: Ctx, id: unknown, input: Inp = {}, expectedRevision: 
   ctx.repository.clearTvboxCache(id);
   let updated = internalOf(ctx, ctx.repository.findRowById(id));
   if (!updated) throw new TypeError('聚合回读失败');
-  if (updated.kind === 'profile') {
-    ctx.content.prepareLinks(updated.config);
-    const version = ctx.versions.recordSafe(updated, {
-      source: 'manual',
-      actor: 'admin',
-      previousConfig: existing.config,
-    });
-    if (version.warning) normalized.warnings.push(version.warning);
-  }
-  if (
-    !updated.accessToken &&
-    (input.accessToken === null || input.accessToken === '') &&
-    (updated.kind === 'profile' || updated.kind === 'ai')
-  ) {
-    normalized.warnings.push('public_link_disabled：公开链接将不可用，请重新设置访问密钥');
-  }
+  await prepareUpdatedProfileVersion({
+    content: ctx.content,
+    versions: ctx.versions,
+    resolveExistingSubscriptions: ctx.resolveExistingSubscriptions,
+    existing,
+    updated,
+    warnings: normalized.warnings,
+  });
+  appendPublicLinkDisabledWarning(updated, input.accessToken, normalized.warnings);
   updated = internalOf(ctx, ctx.repository.findRowById(id));
   if (!updated) throw new TypeError('聚合回读失败');
   return {
@@ -424,7 +431,7 @@ type RuntimeDeps = {
   notificationDelivery: NotificationDeliveryLike | null;
 };
 
-function createRuntime(deps: RuntimeDeps) {
+function buildRuntimeParts(deps: RuntimeDeps) {
   const { db, crypto, substore, clock, quotaState, notificationDelivery } = deps;
   const repository = Object.freeze({
     ...createAggregateRepository(db),
@@ -440,8 +447,9 @@ function createRuntime(deps: RuntimeDeps) {
   const accessKeyAuth = createAccessKeyAuth({ repository: accessKeyRepository, crypto });
   const gateway = createSubstoreGateway(substore);
   const nodeStats = createRuntimeNodeStats({ db, clock, repository, notificationDelivery });
-  // prettier-ignore
-  const qualityReader = { read: (aggregate: Agg, options: DetailOpts) => nodeStats.qualityView(aggregate, options) };
+  const qualityReader = {
+    read: (aggregate: Agg, options: DetailOpts) => nodeStats.qualityView(aggregate, options),
+  };
   const views = createAggregateViews(repository, {
     AGGREGATE_KINDS,
     DEFAULT_AGGREGATE_OPTIONS,
@@ -459,18 +467,29 @@ function createRuntime(deps: RuntimeDeps) {
     clock,
     readRetention: () => readVersionRetention(db),
   });
-  const ctx: AggregateRuntimeContext = {
-    db,
+  return {
     repository,
     accessKeyRepository,
     accessKeys,
     accessKeyAuth,
+    gateway,
+    nodeStats,
     views,
     content,
     versions,
-    gateway,
+  };
+}
+
+function createRuntime(deps: RuntimeDeps) {
+  const { db, substore, clock } = deps;
+  const parts = buildRuntimeParts(deps);
+  const { repository, accessKeys, gateway, views, content } = parts;
+  const resolveExistingSubscriptions = (names: string[]) =>
+    resolveExistingSubscriptionNames({ repository, substore }, names);
+  const ctx: AggregateRuntimeContext = {
+    db,
+    ...parts,
     clock,
-    nodeStats,
     normalizeDeps: buildAggregateNormalizeDeps({ repository, views }),
     preview: createAggregatePreview({
       views,
@@ -478,8 +497,10 @@ function createRuntime(deps: RuntimeDeps) {
       content,
       substore: gateway,
       normalizeRaw: (input: Inp) => normalizeAggregateInputV3(input, null, ctx.normalizeDeps),
+      resolveExistingSubscriptions: (names: string[]) => resolveExistingSubscriptions(names),
     }),
     requireInternal: (id: unknown) => requireInternal(ctx, id),
+    resolveExistingSubscriptions,
   };
   accessKeys.migrateAll();
   return ctx;
@@ -502,6 +523,7 @@ function createChildServices({
     versions: ctx.versions,
     requireInternal: ctx.requireInternal,
     accessKeys: ctx.accessKeys,
+    resolveExistingSubscriptions: ctx.resolveExistingSubscriptions,
   });
   const mutations = createAggregateMutationService({
     db,

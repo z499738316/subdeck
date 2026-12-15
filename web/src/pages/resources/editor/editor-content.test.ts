@@ -141,7 +141,7 @@ describe('OPML 解析与序列化', () => {
 
 describe('OPML 校验与编辑操作', () => {
   it('校验标题、feed 地址、重复与凭据', () => {
-    expect(validateOpmlDoc(emptyOpml())).toEqual(['标题不能为空', '至少需要一个 feed']);
+    expect(validateOpmlDoc(emptyOpml())).toEqual([]);
     const issues = validateOpmlDoc({
       version: 1,
       title: 'ok',

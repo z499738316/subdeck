@@ -3,6 +3,7 @@
  * 只存指纹；成员增删/启停/collection 变化会换序列，改名/到期/密钥/通知配置不会。
  */
 import { createHash } from 'node:crypto';
+import { normalizeSubscriptionNames } from '../../subscription-id.js';
 
 interface SequenceConfig {
   subscriptions?: unknown;
@@ -20,15 +21,9 @@ export function enabledMemberNames(
   aggregate: SequenceAggregate | null | undefined,
   isSubscriptionEnabled: SubscriptionEnabled,
 ): string[] {
-  const raw = Array.isArray(aggregate?.config?.subscriptions) ? aggregate.config.subscriptions : [];
-  const names: string[] = [];
-  for (const item of raw) {
-    const name = String(item && typeof item === 'object' ? (item.name ?? '') : (item ?? '')).trim();
-    if (!name || names.includes(name)) continue;
-    if (typeof isSubscriptionEnabled === 'function' && !isSubscriptionEnabled(name)) continue;
-    names.push(name);
-  }
-  return names;
+  const names = normalizeSubscriptionNames(aggregate?.config?.subscriptions);
+  if (typeof isSubscriptionEnabled !== 'function') return names;
+  return names.filter((name) => isSubscriptionEnabled(name));
 }
 
 /** 删除被引用代理订阅时由订阅服务递增 epoch，使旧序列失效、下一次成功生成换新序列。 */

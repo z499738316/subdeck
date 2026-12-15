@@ -116,13 +116,31 @@ export function normalizeResourceFields(
    * 显式提交的 slug 必须符合统一规则（小写/数字/连字符，1-56）且非保留字；
    * 未提交（undefined/null/空串）时：更新沿用 existing.slug，新建随机生成 `<prefix>-<8 位 base36>`。
    */
-  const slug = deps.resolveResourceSlugInput(input, existing, kind, ruleType, errors, deps.KINDS);
+  const submittedSlug =
+    input?.slug === undefined || input?.slug === null ? '' : String(input.slug).trim();
+  const slugChanged = Boolean(existing && submittedSlug && submittedSlug !== existing.slug);
+  let slug: string;
+  const slugErrors: string[] = [];
+  if (slugChanged) {
+    slug = String(existing?.slug || '');
+  } else {
+    slug = deps.resolveResourceSlugInput(input, existing, kind, ruleType, slugErrors, deps.KINDS);
+  }
+  if (slugChanged) {
+    errors.push('公开链接创建后不可修改');
+    errorDetails.push({ field: 'slug', message: '公开链接创建后不可修改' });
+  }
+  for (const message of slugErrors) {
+    errors.push(message);
+    errorDetails.push({ field: 'slug', message });
+  }
   if (!deps.KINDS.includes(kind)) errors.push('未知的资源类型');
 
   const state: NormalizeState = {
     name,
     kind,
     ruleType,
+    contentSubmitted: input?.content !== undefined,
     ...resolveBehaviorFormat(input, existing, { kind, ruleType }, warnings, deps),
     ...resolveCommonFields(input, existing, deps),
     ai: null,

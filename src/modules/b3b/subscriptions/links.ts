@@ -5,6 +5,7 @@
 import { HttpError } from '../../../infra/errors.js';
 import type { SubscriptionEngine } from './engine.js';
 import type { SubscriptionLinkRecord, SubscriptionRepository } from './repository.js';
+import type { PlatformDatabase } from '../../../types/db.js';
 
 export interface SubscriptionFormat {
   id: string;
@@ -175,3 +176,48 @@ export function isSubscriptionDisabled(repo: SubscriptionRepository, name: strin
 }
 
 export { OPTION_KEYS };
+
+export interface LocalRemoveResult {
+  hiddenIds: number[];
+  referencedAggregateIds: number[];
+  clearedAggregates: number;
+  profilesUpdated: number;
+}
+
+/** 本地删除订阅数据与引用（事务原子）；引擎待清理标记随本地删除一起写入。 */
+export function removeLocalSubscriptionData(
+  db: PlatformDatabase,
+  repo: SubscriptionRepository,
+  name: string,
+): LocalRemoveResult {
+  const result: LocalRemoveResult = {
+    hiddenIds: [],
+    referencedAggregateIds: [],
+    clearedAggregates: 0,
+    profilesUpdated: 0,
+  };
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    repo.deleteState(name);
+    repo.setToken(name, '');
+    repo.deleteCheckData(name);
+    result.hiddenIds = repo.deleteHiddenLinks(name);
+    const pending = repo.pendingCleanup();
+    repo.savePendingCleanup({
+      names: [...pending.names, name],
+      hiddenIds: [...pending.hiddenIds, ...result.hiddenIds],
+    });
+    result.referencedAggregateIds = repo.listReferencedAggregateIds(name);
+    result.clearedAggregates = repo.clearReferencedContentCaches(name);
+    result.profilesUpdated = repo.cleanProfileReferences(name);
+    db.exec('COMMIT');
+    return result;
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* 忽略回滚失败 */
+    }
+    throw err;
+  }
+}

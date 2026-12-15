@@ -11,6 +11,7 @@ interface AggregateConfigInput {
   id?: unknown;
   name?: unknown;
   collection?: string;
+  revision?: unknown;
   options?: Record<string, unknown> | null;
 }
 
@@ -24,7 +25,11 @@ interface GenerateConfigDeps {
   ensureAggregateCollection(
     name: string,
     subscriptions: string[],
-    options: { displayName?: unknown },
+    options: {
+      displayName?: unknown;
+      revision?: unknown;
+      readCurrentRevision?: (() => unknown) | null;
+    },
   ): Promise<unknown>;
   aggregateCollectionName(aggregateId: unknown): string;
 }

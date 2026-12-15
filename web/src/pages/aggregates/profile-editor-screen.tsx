@@ -41,6 +41,7 @@ function ProfileEditorOverlays({
   onHistoryOpenChange,
   downloadOpen,
   onDownloadOpenChange,
+  onDownloadConfirm,
   saveState,
   dirtyGuard,
   onRefresh,
@@ -50,6 +51,7 @@ function ProfileEditorOverlays({
   onHistoryOpenChange: (open: boolean) => void;
   downloadOpen: boolean;
   onDownloadOpenChange: (open: boolean) => void;
+  onDownloadConfirm: () => void;
   saveState: ReturnType<typeof useProfileSaveState>;
   dirtyGuard: ReturnType<typeof useDirtyGuard>;
   onRefresh: () => void;
@@ -67,7 +69,7 @@ function ProfileEditorOverlays({
       onRestored={onRefresh}
       onConfirmDownload={() => {
         onDownloadOpenChange(false);
-        downloadProfile(aggregate);
+        onDownloadConfirm();
       }}
       onForceSave={() => {
         saveState.setConflictOpen(false);
@@ -96,6 +98,7 @@ function profileEditorMain(options: {
   onDraft: (next: Partial<ProfileDraft>) => void;
   onConfig: (config: ProfileDraft['config']) => void;
   onDownload: () => void;
+  downloading?: boolean;
 }) {
   const {
     aggregate,
@@ -108,6 +111,7 @@ function profileEditorMain(options: {
     onDraft,
     onConfig,
     onDownload,
+    downloading = false,
   } = options;
   return (
     <>
@@ -122,6 +126,7 @@ function profileEditorMain(options: {
         onDraft={onDraft}
         onConfig={onConfig}
         onDownload={onDownload}
+        downloading={downloading}
       />
       <ProfileEditorFooter
         draft={draft}
@@ -132,6 +137,14 @@ function profileEditorMain(options: {
       />
     </>
   );
+}
+
+function runProfileDownload(
+  aggregate: AggregateDetail,
+  setDownloading: (value: boolean) => void,
+): void {
+  setDownloading(true);
+  void downloadProfile(aggregate).finally(() => setDownloading(false));
 }
 
 export function ProfileEditorScreen({
@@ -151,6 +164,7 @@ export function ProfileEditorScreen({
   const saveState = useProfileSaveState(aggregate, draftState.draft, draftState.setDirty);
   const [historyOpen, setHistoryOpen] = React.useState(false);
   const [downloadOpen, setDownloadOpen] = React.useState(false);
+  const [downloading, setDownloading] = React.useState(false);
   const dirtyGuard = useDirtyGuard(draftState.dirty);
   if (!draftState.draft) return null;
   return (
@@ -175,6 +189,7 @@ export function ProfileEditorScreen({
         onDraft: draftState.patch,
         onConfig: (config) => draftState.patch({ config }),
         onDownload: () => setDownloadOpen(true),
+        downloading,
       })}
       <ProfileEditorOverlays
         aggregate={aggregate}
@@ -182,6 +197,7 @@ export function ProfileEditorScreen({
         onHistoryOpenChange={setHistoryOpen}
         downloadOpen={downloadOpen}
         onDownloadOpenChange={setDownloadOpen}
+        onDownloadConfirm={() => runProfileDownload(aggregate, setDownloading)}
         saveState={saveState}
         dirtyGuard={dirtyGuard}
         onRefresh={onRefresh}

@@ -97,6 +97,9 @@ const SAFE_5XX_CODES = new Set([
   'vm_unavailable',
   'two_factor_unavailable',
 ]);
+// 允许 503 unavailable 使用少量预定义固定文案（非用户输入、无敏感信息），
+// 其余 5xx 仍强制按 code 固定文案。
+const SAFE_5XX_FIXED_TEXTS = new Set(['订阅引擎不可达，修改未保存', '订阅引擎不可用或订阅不存在']);
 
 const BUILTIN_ERRORS: Readonly<Record<string, [number, string]>> = Object.freeze({
   FST_ERR_CTP_BODY_TOO_LARGE: [413, 'payload_too_large'],
@@ -319,6 +322,19 @@ function logErrorSafely(sink: unknown, error: ErrorLike, request: ErrorRequest) 
   }
 }
 
+function httpErrorMessage(error: ErrorLike, status: number, code: string): string {
+  if (status < 500) return sanitizeText(error.message, 200);
+  if (
+    status === 503 &&
+    code === 'unavailable' &&
+    typeof error.message === 'string' &&
+    SAFE_5XX_FIXED_TEXTS.has(error.message)
+  ) {
+    return error.message;
+  }
+  return ERROR_MESSAGES[code] || ERROR_MESSAGES.internal_error;
+}
+
 function normalizeError(error: ErrorLike): NormalizedError {
   if (Array.isArray(error?.validation) && error.validation.length > 0) {
     return {
@@ -338,10 +354,7 @@ function normalizeError(error: ErrorLike): NormalizedError {
     return {
       status,
       code: status >= 500 ? safe5xx : code,
-      message:
-        status >= 500
-          ? ERROR_MESSAGES[safe5xx] || ERROR_MESSAGES.internal_error
-          : sanitizeText(error.message, 200),
+      message: httpErrorMessage(error, status, safe5xx),
       fieldErrors: sanitizeFieldErrors(error.extra?.fieldErrors),
       details: error.extra?.details,
       // 429 统一通过 Retry-After 头给整数秒；domain 429 可用 retryAfterSeconds。

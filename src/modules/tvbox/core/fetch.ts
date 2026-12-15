@@ -200,9 +200,10 @@ async function requestOnce(
     return { response, cleanup: cleanupAbort };
   } catch (err) {
     cleanupAbort();
-    const view = err as { name?: unknown; message?: unknown } | null | undefined;
+    if (err instanceof HttpError) throw err;
+    const view = err as { name?: unknown } | null | undefined;
     if (view && view.name === 'AbortError') throw new HttpError(502, '源请求超时');
-    throw new HttpError(502, `源请求失败：${view && view.message ? view.message : '网络错误'}`);
+    throw new HttpError(502, '源请求失败');
   }
 }
 

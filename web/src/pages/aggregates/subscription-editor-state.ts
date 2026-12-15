@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { JsonObject } from '@/pages/aggregates/aggregate-types';
 import { api } from '@/lib/api';
+import { isSubscriptionEngineUnavailableError } from '@/lib/aggregate-error-copy';
 import { ApiError, errorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
@@ -147,6 +148,13 @@ export async function previewSubscription(options: {
       `解析完成：原始 ${Number(result.originalCount) || 0} 个，处理后 ${Number(result.processedCount) || 0} 个节点。`,
     );
   } catch (err) {
+    if (isSubscriptionEngineUnavailableError(err)) {
+      const message = '订阅引擎不可用，请稍后重试。';
+      setErrors([message]);
+      setFieldErrors({});
+      toast.error('预览失败', message);
+      return;
+    }
     setErrors(serverErrorList(err));
     setFieldErrors(serverFieldErrors(err));
   } finally {
@@ -154,7 +162,7 @@ export async function previewSubscription(options: {
   }
 }
 
-export async function saveSubscription(options: {
+export interface SaveSubscriptionOptions {
   queryClient: QueryClient;
   subscription: SubscriptionSummary | null;
   form: SubscriptionFormState;
@@ -163,11 +171,14 @@ export async function saveSubscription(options: {
   setErrors: (errors: string[]) => void;
   setFieldErrors: (errors: SubscriptionFieldErrors) => void;
   setDirty: (value: boolean) => void;
+  setEngineUnavailable?: (kind: 'edit' | 'create' | null) => void;
   onSaved: (subscription: SubscriptionSummary) => void;
   onOpenChange: (open: boolean) => void;
   /** 新建页保存后不关闭（由调用方收敛到编辑地址）；Sheet 保持关闭。 */
   closeOnSave?: boolean;
-}) {
+}
+
+export async function saveSubscription(options: SaveSubscriptionOptions) {
   const { queryClient, subscription, form, onSaved, onOpenChange } = options;
   const validation = validateSubscriptionFormFields(
     form,
@@ -175,6 +186,7 @@ export async function saveSubscription(options: {
     Boolean(options.hasStored),
   );
   if (validation.errors.length) {
+    options.setEngineUnavailable?.(null);
     options.setErrors(validation.errors);
     options.setFieldErrors(validation.fieldErrors);
     return;
@@ -196,11 +208,19 @@ export async function saveSubscription(options: {
     if (subscription) {
       await queryClient.invalidateQueries({ queryKey: queryKeys.subscription(subscription.id) });
     }
+    options.setEngineUnavailable?.(null);
     toast.success(subscription ? '订阅已保存' : '订阅已创建');
     options.setDirty(false);
     onSaved(saved);
     if (options.closeOnSave !== false) onOpenChange(false);
   } catch (err) {
+    if (isSubscriptionEngineUnavailableError(err)) {
+      options.setEngineUnavailable?.(subscription ? 'edit' : 'create');
+      options.setErrors([]);
+      options.setFieldErrors({});
+      return;
+    }
+    options.setEngineUnavailable?.(null);
     options.setErrors(serverErrorList(err));
     options.setFieldErrors(serverFieldErrors(err));
   } finally {

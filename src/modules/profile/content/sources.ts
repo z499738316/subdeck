@@ -2,6 +2,7 @@
  * 整包配置的 proxy-providers 与 rule-providers：跳过停用/不可用成员并记录 warnings/skipped，
  * 生成去重后的 provider 名称与客户端落盘路径；URL 中的 token 按 maskTokens 掩码。
  */
+import { isAggregateExpired } from '../../../shared/aggregate-expiry.js';
 import { normalizeRuleType, RULE_TYPE_PROXY } from '../../legado/rules/index.js';
 import { normalizeInterval } from '../interval.js';
 import {
@@ -40,6 +41,7 @@ export interface ProfileContentReport {
 
 interface RuleSource {
   enabled: boolean;
+  expired?: boolean;
   name?: string;
   behavior: string;
   format: string;
@@ -58,6 +60,7 @@ function resolveRuleSource(entry: ProfileRule, deps: ProfileContentDeps): RuleSo
     }
     return {
       enabled: Boolean(aggregate.enabled),
+      expired: isAggregateExpired(aggregate.expiresAt),
       name: aggregate.name,
       behavior: aggregate.config?.behavior || 'classical',
       format: aggregate.config?.format || 'text',
@@ -94,6 +97,11 @@ export function buildProxyProviders(
   const providers: ProxyProvider[] = [];
   const usedProviderPaths = new Set<string>();
   for (const subscription of config.subscriptions || []) {
+    if (deps.subscriptionExists && !deps.subscriptionExists(subscription.name)) {
+      skipped.push({ type: 'subscription', name: subscription.name, reason: '已删除或不可用' });
+      warnings.push(`代理订阅「${subscription.name}」已删除或不可用，已跳过`);
+      continue;
+    }
     if (!deps.isSubscriptionEnabled(subscription.name)) {
       skipped.push({ type: 'subscription', name: subscription.name, reason: '已停用' });
       warnings.push(`代理订阅「${subscription.name}」停用，已跳过`);
@@ -135,6 +143,11 @@ function skipRuleSource(
       reason: '已删除或不可用',
     });
     warnings.push(`规则集「${entry.name || `#${entry.id}`}」不存在或不可用，已跳过`);
+    return true;
+  }
+  if (source.expired) {
+    skipped.push({ type: 'rule', name: source.name, reason: '已到期' });
+    warnings.push(`规则集「${source.name}」已到期，已跳过`);
     return true;
   }
   if (!source.enabled) {

@@ -1,5 +1,6 @@
 /* B3b aggregates 3.0 repository（聚合主表）：显式列、参数绑定、无 cached_*。 */
 import { allocateSlug } from '../../../shared/slug.js';
+import { normalizeSubscriptionNames, subscriptionMemberName } from '../subscription-id.js';
 import { legacyAggregatePath } from './links.js';
 import { bindRepo } from './bind.js';
 import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
@@ -71,15 +72,7 @@ export function parseJsonArray(value: string | null | undefined): unknown[] {
 export function aggregateSubscriptionNames(
   aggregate: { config?: Record<string, unknown> | null } | null | undefined,
 ): string[] {
-  const raw = aggregate?.config?.subscriptions;
-  if (!Array.isArray(raw)) return [];
-  const names: string[] = [];
-  for (const item of raw) {
-    const name =
-      item && typeof item === 'object' ? String(item.name ?? '').trim() : String(item ?? '').trim();
-    if (name && !names.includes(name)) names.push(name);
-  }
-  return names;
+  return normalizeSubscriptionNames(aggregate?.config?.subscriptions);
 }
 
 export function hiddenLinkMap(entries: HiddenLinkEntry[]): Map<string, HiddenLinkView[]> {
@@ -154,12 +147,7 @@ function profileSearchSubscriptions(config: Record<string, unknown>): string[] {
   const raw = Array.isArray(config.subscriptions) ? config.subscriptions.slice(0, 20) : [];
   const names: string[] = [];
   for (const item of raw) {
-    const value =
-      item && typeof item === 'object' && !Array.isArray(item)
-        ? String((item as Record<string, unknown>).name ?? '').trim()
-        : typeof item === 'string'
-          ? item.trim()
-          : '';
+    const value = subscriptionMemberName(item);
     if (validSearchName(value) && !names.includes(value)) names.push(value);
   }
   return names;

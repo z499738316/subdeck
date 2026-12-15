@@ -42,6 +42,7 @@ import {
   type NodeDropForm,
 } from './aggregate-node-drop-model';
 import { formatBytes } from '@/lib/format';
+import { memberNameOf } from '@/lib/aggregate-error-copy';
 
 export * from './aggregate-options';
 export * from './ai-aggregate-model';
@@ -109,7 +110,12 @@ export function asNumberArray(value: unknown): number[] {
 
 export function asStringArray(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
-  return [...new Set(value.map((item) => String(item ?? '').trim()).filter(Boolean))];
+  const names: string[] = [];
+  for (const item of value) {
+    const name = memberNameOf(item);
+    if (name && !names.includes(name)) names.push(name);
+  }
+  return names;
 }
 
 export function toText(value: unknown, fallback = ''): string {

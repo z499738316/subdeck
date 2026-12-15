@@ -5,18 +5,12 @@
 import type { PlatformDatabase } from '../../../types/db.js';
 import type { SubstoreClient, UpstreamRecord } from '../substore-client.js';
 import type { PreviewResult, SubscriptionEngine } from './engine.js';
-import type { AccessTokenChange, SubscriptionPayload } from './input.js';
+import type { SubscriptionPayload } from './input.js';
 import type { LinkOptions, SubscriptionFormat } from './links.js';
 import type { SubscriptionCrypto, SubscriptionRepository } from './repository.js';
-import type {
-  CollectionView,
-  SubscriptionContext,
-  SubscriptionDetail,
-  SubscriptionFields,
-} from './views.js';
+import type { CollectionView, SubscriptionDetail, SubscriptionFields } from './views.js';
 import { HttpError } from '../../../infra/errors.js';
 import { paginationOf, readPagination } from '../service.js';
-import { resolveSubscriptionName } from '../service.js';
 import {
   effectiveSubscriptionState,
   normalizeSubscriptionInput,
@@ -24,25 +18,39 @@ import {
   readSubscriptionName,
   validateSubscriptionState,
 } from './input.js';
-import { createSubscriptionEngine } from './engine.js';
+import {
+  activeRawName,
+  cleanupRemovedEngine,
+  createSubscriptionEngine,
+  engineSnapshot,
+  reconcilePendingCleanup,
+} from './engine.js';
 import { createSubscriptionRepository } from './repository.js';
 import {
+  applyTokenChange,
   collectionView,
+  contextOf,
   filterSubscriptions,
+  localSubscriptions,
   subscriptionDetail,
-  subscriptionSummary,
+  summaryOf,
+  tokenChangeLabel,
 } from './views.js';
 import {
   ensureSubscriptionLink,
   readFormatOptions,
+  removeLocalSubscriptionData,
   resolveLinkFormat,
   subscriptionLinkUrl,
 } from './links.js';
 
 interface ServiceContext {
+  db: PlatformDatabase;
   repo: SubscriptionRepository;
   engine: SubscriptionEngine;
+  clock: () => number;
   onMembersRemoved?: ((aggregateIds: number[]) => void) | null;
+  lock: { tail: Promise<unknown> };
 }
 
 export interface SubscriptionsOverview {
@@ -65,6 +73,7 @@ export interface SubscriptionMutationResult {
     source: 'local' | 'remote';
     accessTokenChange: string;
   };
+  warnings?: string[];
 }
 
 export interface SubscriptionUpdateResult {
@@ -81,11 +90,14 @@ export interface SubscriptionRemoveResult {
   displayName: string;
   clearedAggregates: number;
   hiddenIds: number[];
+  profilesUpdated: number;
+  engineSyncPending: boolean;
 }
 
 export interface SubscriptionEnabledResult {
   subscription: SubscriptionFields;
-  audit: { enabled: boolean };
+  audit: { enabled: boolean; localOnly?: boolean };
+  warnings?: string[];
 }
 
 export interface SubscriptionLinkResult {
@@ -131,6 +143,7 @@ export interface SubscriptionsServices {
     input: Record<string, unknown>,
     baseUrl: string,
   ): Promise<SubscriptionLinkResult>;
+  reconcilePending(): Promise<void>;
   dispose(): void;
 }
 
@@ -155,116 +168,149 @@ function disabled(): HttpError {
   });
 }
 
-function contextOf(repo: SubscriptionRepository, raw: UpstreamRecord): SubscriptionContext {
-  const name = String(raw?.name || '');
-  return {
-    enabled: repo.isEnabled(name),
-    link: repo.findHiddenLink(name),
-    hasAccessToken: repo.hasToken(name),
-  };
+function unavailableUnknown(): HttpError {
+  return new HttpError(503, '订阅引擎不可用或订阅不存在', { code: 'unavailable' });
 }
 
-function summaryOf(repo: SubscriptionRepository, raw: UpstreamRecord): SubscriptionFields {
-  return subscriptionSummary(raw, contextOf(repo, raw));
+function unavailableEdit(): HttpError {
+  return new HttpError(503, '订阅引擎不可达，修改未保存', { code: 'unavailable' });
 }
 
-function applyTokenChange(
-  repo: SubscriptionRepository,
-  name: string,
-  change: AccessTokenChange | null,
-): void {
-  if (!change) return;
-  const token = change.clear ? '' : change.token || '';
-  repo.setToken(name, token);
-  repo.syncHiddenToken(name, token);
+function errorCodeOf(err: unknown): string {
+  const extra = (err as { extra?: { code?: unknown } } | null | undefined)?.extra;
+  return String(extra?.code || '');
 }
 
-function tokenChangeLabel(before: string, after: string): string {
-  if (before === after) return '';
-  if (!before) return 'set';
-  if (!after) return 'cleared';
-  return 'updated';
+function isEngineNetworkError(err: unknown): boolean {
+  if (!(err instanceof HttpError)) return true;
+  if (err.status === 404) return false;
+  const code = errorCodeOf(err);
+  return (
+    err.status >= 500 || code === 'unavailable' || code === 'upstream_error' || code === 'timeout'
+  );
 }
 
-async function resolveRaw(
-  { engine }: ServiceContext,
+function withLock<T>(ctx: ServiceContext, fn: () => Promise<T>): Promise<T> {
+  const next = ctx.lock.tail.then(fn, fn);
+  ctx.lock.tail = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
+async function reconcileLocked(ctx: ServiceContext): Promise<void> {
+  await reconcilePendingCleanup(ctx.repo, ctx.engine);
+}
+
+async function resolveActiveRaw(
+  ctx: ServiceContext,
   id: string,
 ): Promise<{ name: string; raw: UpstreamRecord }> {
-  const name = resolveSubscriptionName(id, await engine.names());
-  if (!name) throw notFound();
-  return { name, raw: await engine.requireRaw(name) };
+  const raws = await ctx.engine.listRaw();
+  const hit = activeRawName(ctx.repo, raws)(id);
+  if (!hit) throw notFound();
+  return hit;
 }
 
-async function overview({ repo, engine }: ServiceContext): Promise<SubscriptionsOverview> {
-  if (!engine.configured) {
-    return { configured: false, reachable: false, collections: [], subscriptions: [], error: '' };
-  }
-  const [collectionsResult, subscriptionsResult] = await Promise.allSettled([
-    engine.listCollections(),
-    engine.listRaw(),
-  ]);
-  const collections =
-    collectionsResult.status === 'fulfilled'
-      ? collectionsResult.value.map(collectionView).filter((item) => item.name)
-      : [];
-  const subscriptions =
-    subscriptionsResult.status === 'fulfilled'
-      ? subscriptionsResult.value.filter((raw) => raw?.name).map((raw) => summaryOf(repo, raw))
-      : [];
-  return {
-    configured: true,
-    reachable: collectionsResult.status === 'fulfilled',
-    collections,
-    subscriptions,
-    error:
-      collectionsResult.status === 'rejected' || subscriptionsResult.status === 'rejected'
-        ? '无法连接订阅引擎'
-        : '',
-  };
+async function overview(ctx: ServiceContext): Promise<SubscriptionsOverview> {
+  return withLock(ctx, async () => {
+    await reconcileLocked(ctx);
+    const { repo, engine } = ctx;
+    if (!engine.configured) {
+      return {
+        configured: false,
+        reachable: false,
+        collections: [],
+        subscriptions: localSubscriptions(ctx.repo),
+        error: '',
+      };
+    }
+    const pending = new Set(repo.pendingCleanup().names);
+    const [collectionsResult, subscriptionsResult] = await Promise.allSettled([
+      engine.listCollections(),
+      engine.listRaw(),
+    ]);
+    const collections =
+      collectionsResult.status === 'fulfilled'
+        ? collectionsResult.value.map(collectionView).filter((item) => item.name)
+        : [];
+    const subscriptions =
+      subscriptionsResult.status === 'fulfilled'
+        ? subscriptionsResult.value
+            .filter((raw) => {
+              const name = String(raw?.name || '').trim();
+              return Boolean(name && !pending.has(name));
+            })
+            .map((raw) => summaryOf(repo, raw))
+        : localSubscriptions(ctx.repo);
+    const reached =
+      collectionsResult.status === 'fulfilled' && subscriptionsResult.status === 'fulfilled';
+    return {
+      configured: true,
+      reachable: reached,
+      collections,
+      subscriptions,
+      error: reached ? '' : '无法连接订阅引擎',
+    };
+  });
 }
 
 async function list(
-  { repo, engine }: ServiceContext,
+  ctx: ServiceContext,
   query: Record<string, unknown> = {},
 ): Promise<SubscriptionsListResult> {
-  if (!engine.configured) throw unavailable();
-  const { page, pageSize } = readPagination(query);
-  const raws = (await engine.listRaw()).filter((raw) => raw?.name);
-  const items = filterSubscriptions(
-    raws.map((raw) => ({ raw, view: summaryOf(repo, raw) })),
-    query,
-  );
-  const slice = items.slice((page - 1) * pageSize, page * pageSize).map((item) => item.view);
-  return { items: slice, pagination: paginationOf({ page, pageSize, total: items.length }) };
+  if (!ctx.engine.configured) throw unavailable();
+  return withLock(ctx, async () => {
+    await reconcileLocked(ctx);
+    const { repo, engine } = ctx;
+    const pending = new Set(repo.pendingCleanup().names);
+    const { page, pageSize } = readPagination(query);
+    const raws = (await engine.listRaw()).filter((raw) => {
+      const name = String(raw?.name || '').trim();
+      return Boolean(name && !pending.has(name));
+    });
+    const items = filterSubscriptions(
+      raws.map((raw) => ({ raw, view: summaryOf(repo, raw) })),
+      query,
+    );
+    const slice = items.slice((page - 1) * pageSize, page * pageSize).map((item) => item.view);
+    return { items: slice, pagination: paginationOf({ page, pageSize, total: items.length }) };
+  });
 }
 
 async function create(
-  { repo, engine }: ServiceContext,
+  ctx: ServiceContext,
   input: Record<string, unknown> = {},
 ): Promise<SubscriptionMutationResult> {
-  if (!engine.configured) throw unavailable();
-  const body: SubscriptionPayload = normalizeSubscriptionInput(input, { create: true });
-  const requestedName = body.name;
-  if (requestedName === undefined) {
-    // create:true 的归一化已要求 name；缺失属归一化契约被破坏，与 base 后续读取抛错同为 5xx。
-    throw new TypeError('订阅名称缺失');
-  }
-  if ((await engine.names()).has(requestedName)) {
-    throw new HttpError(409, `订阅「${body.name}」已存在`, { code: 'conflict' });
-  }
-  const change = readAccessTokenChange(input);
-  const data = await engine.create(body);
-  const name = String(data?.name || body.name);
-  applyTokenChange(repo, name, change);
-  const raw: UpstreamRecord = { ...data, name };
-  return {
-    subscription: summaryOf(repo, raw),
-    audit: {
-      enabled: repo.isEnabled(name),
-      source: raw.source === 'local' ? 'local' : 'remote',
-      accessTokenChange: change ? (change.clear ? 'cleared' : 'set') : '',
-    },
-  };
+  if (!ctx.engine.configured) throw unavailable();
+  return withLock(ctx, async () => {
+    const { repo, engine } = ctx;
+    // 同名重建先与待删标记对账，禁止旧待清理任务误删新建副本。
+    await reconcileLocked(ctx);
+    const body: SubscriptionPayload = normalizeSubscriptionInput(input, { create: true });
+    const requestedName = body.name;
+    if (requestedName === undefined) {
+      // create:true 的归一化已要求 name；缺失属归一化契约被破坏，与 base 后续读取抛错同为 5xx。
+      throw new TypeError('订阅名称缺失');
+    }
+    if ((await engine.names()).has(requestedName)) {
+      throw new HttpError(409, `订阅「${body.name}」已存在`, { code: 'conflict' });
+    }
+    const change = readAccessTokenChange(input);
+    const data = await engine.create(body);
+    const name = String(data?.name || body.name);
+    applyTokenChange(repo, name, change);
+    const raw: UpstreamRecord = { ...data, name };
+    return {
+      subscription: summaryOf(repo, raw),
+      audit: {
+        enabled: repo.isEnabled(name),
+        source: raw.source === 'local' ? 'local' : 'remote',
+        accessTokenChange: change ? (change.clear ? 'cleared' : 'set') : '',
+      },
+    };
+  });
 }
 
 async function preview(
@@ -275,10 +321,13 @@ async function preview(
   return engine.preview(normalizeSubscriptionInput(input, { create: true }));
 }
 
-async function get({ repo, engine }: ServiceContext, id: string): Promise<SubscriptionDetail> {
-  if (!engine.configured) throw unavailable();
-  const { raw } = await resolveRaw({ repo, engine }, id);
-  return subscriptionDetail(raw, contextOf(repo, raw));
+async function get(ctx: ServiceContext, id: string): Promise<SubscriptionDetail> {
+  if (!ctx.engine.configured) throw unavailable();
+  return withLock(ctx, async () => {
+    await reconcileLocked(ctx);
+    const { raw } = await resolveActiveRaw(ctx, id);
+    return subscriptionDetail(raw, contextOf(ctx.repo, raw));
+  });
 }
 
 function assertSubmittedName(input: Record<string, unknown>, name: string): void {
@@ -287,135 +336,187 @@ function assertSubmittedName(input: Record<string, unknown>, name: string): void
 }
 
 async function update(
-  { repo, engine }: ServiceContext,
+  ctx: ServiceContext,
   id: string,
   input: Record<string, unknown> = {},
 ): Promise<SubscriptionUpdateResult> {
-  if (!engine.configured) throw unavailable();
-  const { name, raw } = await resolveRaw({ repo, engine }, id);
-  assertSubmittedName(input, name);
-  const body: SubscriptionPayload = normalizeSubscriptionInput(input, { create: false });
-  delete body.name;
-  // 更新按最终有效状态校验：未提交的来源/URL/内容/优先级字段沿用既有 raw。
-  const effective = effectiveSubscriptionState(raw, body);
-  validateSubscriptionState(effective);
-  const rawUrl = typeof raw.url === 'string' ? raw.url.trim() : '';
-  if (body.url === undefined && effective.url !== rawUrl) {
-    // 存量多行 URL 随本次更新统一为 LF，与 SubStore 消费口径一致。
-    body.url = effective.url;
-  }
-  const change = readAccessTokenChange(input);
-  const beforeToken = repo.getToken(name);
-  const data = await engine.update(name, body);
-  if (String(data?.name || name) !== name) {
-    throw new HttpError(409, '订阅名称已被外部修改，请刷新后重试', { code: 'conflict' });
-  }
-  applyTokenChange(repo, name, change);
-  const merged: UpstreamRecord = { ...raw, ...data, name };
-  return {
-    subscription: summaryOf(repo, merged),
-    audit: {
-      accessTokenChange: tokenChangeLabel(beforeToken, repo.getToken(name)),
-      accessTokenRequested: Boolean(change),
-      displayNameChanged: String(merged.displayName || '') !== String(raw.displayName || ''),
-    },
-  };
+  if (!ctx.engine.configured) throw unavailableEdit();
+  return withLock(ctx, async () => {
+    await reconcileLocked(ctx);
+    const { repo, engine } = ctx;
+    let hit: { name: string; raw: UpstreamRecord };
+    try {
+      hit = await resolveActiveRaw(ctx, id);
+    } catch (err) {
+      if (isEngineNetworkError(err)) throw unavailableEdit();
+      throw err;
+    }
+    const { name, raw } = hit;
+    assertSubmittedName(input, name);
+    const body: SubscriptionPayload = normalizeSubscriptionInput(input, { create: false });
+    delete body.name;
+    // 更新按最终有效状态校验：未提交的来源/URL/内容/优先级字段沿用既有 raw。
+    const effective = effectiveSubscriptionState(raw, body);
+    validateSubscriptionState(effective);
+    const rawUrl = typeof raw.url === 'string' ? raw.url.trim() : '';
+    if (body.url === undefined && effective.url !== rawUrl) {
+      // 存量多行 URL 随本次更新统一为 LF，与 SubStore 消费口径一致。
+      body.url = effective.url;
+    }
+    const change = readAccessTokenChange(input);
+    const beforeToken = repo.getToken(name);
+    let data: UpstreamRecord;
+    try {
+      data = await engine.update(name, body);
+    } catch (err) {
+      if (isEngineNetworkError(err)) throw unavailableEdit();
+      throw err;
+    }
+    if (String(data?.name || name) !== name) {
+      throw new HttpError(409, '订阅名称已被外部修改，请刷新后重试', { code: 'conflict' });
+    }
+    applyTokenChange(repo, name, change);
+    const merged: UpstreamRecord = { ...raw, ...data, name };
+    return {
+      subscription: summaryOf(repo, merged),
+      audit: {
+        accessTokenChange: tokenChangeLabel(beforeToken, repo.getToken(name)),
+        accessTokenRequested: Boolean(change),
+        displayNameChanged: String(merged.displayName || '') !== String(raw.displayName || ''),
+      },
+    };
+  });
 }
 
-async function remove(
-  { repo, engine, onMembersRemoved }: ServiceContext,
+function resolveRemovalTarget(
+  snapshot: { reachable: boolean; raws: UpstreamRecord[] },
+  repo: SubscriptionRepository,
   id: string,
-): Promise<SubscriptionRemoveResult> {
-  if (!engine.configured) throw unavailable();
-  let name: string;
-  let raw: UpstreamRecord | null = null;
-  try {
-    ({ name, raw } = await resolveRaw({ repo, engine }, id));
-  } catch (err) {
-    // 引擎不可达时按本地引用反查名称（与旧降级口径一致）；查不到才按 404/502 处理。
-    const fallbackName = repo.findNameById?.(id) || null;
-    if (!fallbackName) throw err;
-    name = fallbackName;
+  localName: string | null,
+): { name: string; raw: UpstreamRecord | null; nameInEngine: boolean } {
+  if (snapshot.reachable) {
+    const engineHit = activeRawName(repo, snapshot.raws)(id);
+    if (engineHit) return { name: engineHit.name, raw: engineHit.raw, nameInEngine: true };
+    if (localName) return { name: localName, raw: null, nameInEngine: false };
+    throw notFound();
   }
-  await engine.remove(name);
-  repo.deleteState(name);
-  repo.setToken(name, '');
-  repo.deleteCheckData(name);
-  const hiddenIds = repo.deleteHiddenLinks(name);
-  const referencedAggregateIds = repo.listReferencedAggregateIds(name);
-  const clearedAggregates = repo.clearReferencedContentCaches(name);
-  // 统计序列失效为 best-effort：失败不影响订阅删除。
+  if (!localName) throw unavailableUnknown();
+  return { name: localName, raw: null, nameInEngine: false };
+}
+
+async function removeLocked(ctx: ServiceContext, id: string): Promise<SubscriptionRemoveResult> {
+  await reconcileLocked(ctx);
+  const { repo, engine, db } = ctx;
+  const snapshot = await engineSnapshot(ctx);
+  const target = resolveRemovalTarget(snapshot, repo, id, repo.findNameById(id));
+  const local = removeLocalSubscriptionData(db, repo, target.name);
   try {
-    onMembersRemoved?.(referencedAggregateIds);
+    ctx.onMembersRemoved?.(local.referencedAggregateIds);
   } catch {
     /* 统计域失效失败不阻塞删除 */
   }
-  for (const aggregateId of hiddenIds) {
-    try {
-      await engine.deleteCollection(`__subdeck_agg_${aggregateId}`);
-    } catch {
-      /* 引擎集合清理 best-effort，不回滚本地删除 */
-    }
+  if (snapshot.reachable) {
+    await cleanupRemovedEngine(repo, engine, target.name, target.nameInEngine, local.hiddenIds);
   }
+  const pendingFinal = repo.pendingCleanup();
+  const pendingStill =
+    !snapshot.reachable ||
+    pendingFinal.names.includes(target.name) ||
+    local.hiddenIds.some((item) => pendingFinal.hiddenIds.includes(item));
   return {
-    name,
-    displayName: String(raw?.displayName || ''),
-    clearedAggregates,
-    hiddenIds,
+    name: target.name,
+    displayName: String(target.raw?.displayName || ''),
+    clearedAggregates: local.clearedAggregates,
+    hiddenIds: local.hiddenIds,
+    profilesUpdated: local.profilesUpdated,
+    engineSyncPending: pendingStill,
+  };
+}
+
+async function remove(ctx: ServiceContext, id: string): Promise<SubscriptionRemoveResult> {
+  return withLock(ctx, () => removeLocked(ctx, id));
+}
+
+function localSetEnabled(
+  ctx: ServiceContext,
+  id: string,
+  enabled: boolean,
+): SubscriptionEnabledResult {
+  const name = ctx.repo.findNameById(id);
+  if (!name) throw unavailableUnknown();
+  ctx.repo.setState(name, enabled);
+  const raw: UpstreamRecord = { name };
+  return {
+    subscription: summaryOf(ctx.repo, raw),
+    audit: { enabled: Boolean(enabled), localOnly: true },
+    warnings: ['engine_unavailable_local_only'],
   };
 }
 
 async function setEnabled(
-  { repo, engine }: ServiceContext,
+  ctx: ServiceContext,
   id: string,
   enabled: boolean,
 ): Promise<SubscriptionEnabledResult> {
-  if (!engine.configured) throw unavailable();
-  const { name, raw } = await resolveRaw({ repo, engine }, id);
-  repo.setState(name, enabled);
-  return { subscription: summaryOf(repo, raw), audit: { enabled: Boolean(enabled) } };
+  return withLock(ctx, async () => {
+    await reconcileLocked(ctx);
+    if (!ctx.engine.configured) return localSetEnabled(ctx, id, enabled);
+    const snapshot = await engineSnapshot(ctx);
+    if (!snapshot.reachable) return localSetEnabled(ctx, id, enabled);
+    const hit = activeRawName(ctx.repo, snapshot.raws)(id);
+    if (!hit) throw notFound();
+    ctx.repo.setState(hit.name, enabled);
+    return {
+      subscription: summaryOf(ctx.repo, hit.raw),
+      audit: { enabled: Boolean(enabled) },
+    };
+  });
 }
 
 async function createLink(
-  { repo, engine }: ServiceContext,
+  ctx: ServiceContext,
   id: string,
   input: Record<string, unknown> = {},
   baseUrl = '',
 ): Promise<SubscriptionLinkResult> {
-  if (!engine.configured) throw unavailable();
-  const { name, raw } = await resolveRaw({ repo, engine }, id);
-  if (!repo.isEnabled(name)) throw disabled();
-  // 格式/选项必须在任何写操作之前校验，错误请求不得产生副作用。
-  const format: SubscriptionFormat = resolveLinkFormat(input);
-  const options: LinkOptions = readFormatOptions(input);
-  const token = repo.getToken(name);
-  const { link, created } = await ensureSubscriptionLink({
-    repo,
-    engine,
-    name,
-    token,
-    displayName: String(raw?.displayName || name),
-  });
-  repo.syncHiddenToken(name, token);
-  return {
-    url: subscriptionLinkUrl(baseUrl, link, token, format, options),
-    hasAccessToken: Boolean(token),
-    link: {
-      id: Number(link.id),
-      slug: link.slug,
-      name: link.name,
-      publicPath: link.publicPath,
-    },
-    format: { id: format.id, label: format.label },
-    audit: {
-      created,
+  if (!ctx.engine.configured) throw unavailable();
+  return withLock(ctx, async () => {
+    await reconcileLocked(ctx);
+    const { repo, engine } = ctx;
+    const { name, raw } = await resolveActiveRaw(ctx, id);
+    if (!repo.isEnabled(name)) throw disabled();
+    // 格式/选项必须在任何写操作之前校验，错误请求不得产生副作用。
+    const format: SubscriptionFormat = resolveLinkFormat(input);
+    const options: LinkOptions = readFormatOptions(input);
+    const token = repo.getToken(name);
+    const { link, created } = await ensureSubscriptionLink({
+      repo,
+      engine,
+      name,
+      token,
+      displayName: String(raw?.displayName || name),
+    });
+    repo.syncHiddenToken(name, token);
+    return {
+      url: subscriptionLinkUrl(baseUrl, link, token, format, options),
       hasAccessToken: Boolean(token),
-      target: format.id,
-      includeUnsupportedProxy: options.includeUnsupportedProxy,
-      prettyYaml: options.prettyYaml,
-      noFlow: options.noFlow,
-    },
-  };
+      link: {
+        id: Number(link.id),
+        slug: link.slug,
+        name: link.name,
+        publicPath: link.publicPath,
+      },
+      format: { id: format.id, label: format.label },
+      audit: {
+        created,
+        hasAccessToken: Boolean(token),
+        target: format.id,
+        includeUnsupportedProxy: options.includeUnsupportedProxy,
+        prettyYaml: options.prettyYaml,
+        noFlow: options.noFlow,
+      },
+    };
+  });
 }
 
 export function createSubscriptionsServices({
@@ -427,9 +528,12 @@ export function createSubscriptionsServices({
 }: CreateSubscriptionsServicesOptions): SubscriptionsServices {
   if (!db) throw new Error('createSubscriptionsServices 需要 db');
   const ctx: ServiceContext = {
+    db,
     repo: createSubscriptionRepository({ db, crypto, clock }),
     engine: createSubscriptionEngine(substore),
+    clock,
     onMembersRemoved,
+    lock: { tail: Promise.resolve() },
   };
   return {
     configured: ctx.engine.configured,
@@ -442,6 +546,7 @@ export function createSubscriptionsServices({
     remove: (id) => remove(ctx, id),
     setEnabled: (id, enabled) => setEnabled(ctx, id, enabled),
     createLink: (id, input, baseUrl) => createLink(ctx, id, input, baseUrl),
+    reconcilePending: () => withLock(ctx, () => reconcileLocked(ctx)),
     dispose() {},
   };
 }

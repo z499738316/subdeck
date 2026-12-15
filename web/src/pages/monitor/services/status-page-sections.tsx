@@ -205,7 +205,7 @@ function StatusPageAddressSection({
   );
 }
 
-function StatusPageDangerZone({
+export function StatusPageDangerZone({
   enabled,
   dangerSaving,
   onReset,
@@ -219,7 +219,7 @@ function StatusPageDangerZone({
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-sm border border-danger/30 bg-danger-soft px-3 py-2 text-meta text-text-soft">
       <span className="min-w-0">
-        重置地址后旧地址立即 404，无法恢复；轮换 token 后已分享链接失效。
+        重置地址后旧地址立即 404，无法恢复；轮换 token 后分发出去的链接失效。
       </span>
       <div className="ml-auto flex gap-2">
         <Button

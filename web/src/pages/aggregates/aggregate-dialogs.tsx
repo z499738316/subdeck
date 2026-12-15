@@ -27,7 +27,7 @@ export interface AggregateDialogsProps {
   resourcesState?: AggregateResourcesState;
   subscriptions: SubscriptionSummary[];
   overview?: SubscriptionEngineEnvelope;
-  onSaved: () => void;
+  onSaved: (aggregate?: Aggregate, warnings?: string[]) => void;
   onSwitchToMcp: () => void;
   formatsTarget: Aggregate | null;
   onFormatsClose: () => void;

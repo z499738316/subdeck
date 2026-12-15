@@ -303,6 +303,7 @@ export async function sync(
   const result = await syncResource(ctx.db, row, expectedRevision, {
     fetchImpl: ctx.fetchImpl,
     clock: ctx.clock,
+    normalizeDeps: ctx.normalizeDeps,
     ...(options.signal ? { signal: options.signal } : {}),
   });
   if (options.signal?.aborted) return { changed: false, warnings: [] };

@@ -1,6 +1,8 @@
 /* B3b aggregates 预览接线：只读，不写本地库/不建隐藏链接，token 一律掩码。 */
+import { secureToken } from '../../b3c/hash.js';
 import { HttpError } from '../../../infra/errors.js';
-import { mergeBookSources } from '../../legado/core/index.js';
+import { moduleLogger } from '../../../infra/logger.js';
+import { mergeBookSources, orderBookSourceResources } from '../../legado/core/index.js';
 import { previewConfigFromInput } from './config-build/preview-core.js';
 import type { NormalizedAggregateValue, PreviewConfigDeps } from './config-build/preview-core.js';
 import type { AggregateNormalizeInput } from './normalize.js';
@@ -15,7 +17,13 @@ import type { ResourceRow } from './repository-data.js';
 import type { UpstreamRecord } from '../substore-client.js';
 import type { ProfileContentResult } from '../../profile/content/core.js';
 
-type ProfileContentOptions = { baseUrl?: unknown; maskTokens: boolean; createLinks: boolean };
+type ProfileContentOptions = {
+  baseUrl?: unknown;
+  maskTokens: boolean;
+  createLinks: boolean;
+  existingSubscriptions?: Set<string> | null;
+  allowSoftSkipped?: boolean;
+};
 
 function profileContentAggregate(aggregate: NormalizedAggregateValue): InternalAggregate {
   return {
@@ -44,7 +52,7 @@ interface PreviewRepository {
 interface PreviewContent {
   buildProfileContent(
     aggregate: InternalAggregate,
-    options: { baseUrl?: unknown; maskTokens?: boolean; createLinks?: boolean },
+    options: ProfileContentOptions,
   ): ProfileContentResult;
 }
 
@@ -54,8 +62,14 @@ interface PreviewSubstore {
   ensureAggregateCollection(
     name: string,
     subscriptions: string[],
-    options: { displayName?: unknown },
+    options: {
+      displayName?: unknown;
+      force?: boolean;
+      revision?: unknown;
+      readCurrentRevision?: (() => unknown) | null;
+    },
   ): Promise<unknown>;
+  deleteAggregateCollection(name: string): Promise<void>;
 }
 
 interface PreviewNormalizeResult {
@@ -71,6 +85,7 @@ interface CreateAggregatePreviewDeps {
   content: PreviewContent;
   substore: PreviewSubstore;
   normalizeRaw: (input: AggregateNormalizeInput) => PreviewNormalizeResult;
+  resolveExistingSubscriptions?: (names: string[]) => Promise<Set<string>>;
 }
 
 function previewErrors(errors: string[], fieldErrors?: PreviewFieldError[]): HttpError {
@@ -97,8 +112,7 @@ function enabledBookSourceResources(
     .map((row) => views.rowToResource(row))
     .filter((resource): resource is ResourceView => resource !== null);
   if (config.mode === 'all') return all;
-  const ids = new Set(Array.isArray(config.resourceIds) ? config.resourceIds.map(Number) : []);
-  return all.filter((resource) => ids.has(Number(resource.id)));
+  return orderBookSourceResources(all, config.resourceIds);
 }
 
 function buildBookSourceContent(
@@ -135,14 +149,53 @@ function buildTvboxPreview(value: NormalizedAggregateValue, baseUrl: string, vie
   };
 }
 
-export function createAggregatePreview({
+function createTempCollectionBuilder(
+  views: PreviewViews,
+  repository: PreviewRepository,
+  substore: PreviewSubstore,
+) {
+  return async (aggregate: NormalizedAggregateValue, innerDeps: PreviewConfigDeps) => {
+    // 每次预览使用服务端随机临时集合，并发请求互不共享，结束后在 finally 清理。
+    const tempName = `__subdeck_preview_${secureToken(16)}`;
+    let cleanupNeeded = false;
+    try {
+      return await buildAggregateConfigWithDeps(aggregate, {
+        ...innerDeps,
+        aggregateSubscriptionNames: views.aggregateSubscriptionNames,
+        DEFAULT_AGGREGATE_OPTIONS,
+        fetchCollectionProxies: (name: string) => substore.fetchCollectionProxies(name),
+        isSubscriptionEnabled: repository.isSubscriptionEnabled,
+        aggregateCollectionName: () => tempName,
+        ensureAggregateCollection: (
+          name: string,
+          subs: string[],
+          options: { displayName?: unknown },
+        ) => {
+          cleanupNeeded = true;
+          return substore.ensureAggregateCollection(tempName, subs, options);
+        },
+      });
+    } finally {
+      if (cleanupNeeded) {
+        try {
+          await substore.deleteAggregateCollection(tempName);
+        } catch {
+          moduleLogger('aggregate-preview').warn('预览临时集合清理失败', {});
+        }
+      }
+    }
+  };
+}
+
+function createPreviewDeps({
   views,
   repository,
   content,
   substore,
   normalizeRaw,
+  resolveExistingSubscriptions,
 }: CreateAggregatePreviewDeps) {
-  const deps = Object.freeze({
+  return Object.freeze({
     normalizeAggregateInput: normalizeRaw,
     normalizeError: previewErrors,
     buildRulesAggregateContent: (aggregate: NormalizedAggregateValue) =>
@@ -160,29 +213,20 @@ export function createAggregatePreview({
     ) => buildTvboxPreview({ ...aggregate, config }, baseUrl, views),
     buildProfileContent: (aggregate: NormalizedAggregateValue, options: ProfileContentOptions) =>
       content.buildProfileContent(profileContentAggregate(aggregate), options),
+    resolveExistingSubscriptions,
     buildFileAggregateContent: (aggregate: NormalizedAggregateValue) =>
       buildFileAggregateContentWithDeps(aggregate, {
         findResourceById: views.findResourceById,
       }),
-    buildAggregateConfig: (aggregate: NormalizedAggregateValue, innerDeps: PreviewConfigDeps) =>
-      buildAggregateConfigWithDeps(aggregate, {
-        ...innerDeps,
-        aggregateSubscriptionNames: views.aggregateSubscriptionNames,
-        DEFAULT_AGGREGATE_OPTIONS,
-        fetchCollectionProxies: (name: string) => substore.fetchCollectionProxies(name),
-        isSubscriptionEnabled: repository.isSubscriptionEnabled,
-        aggregateCollectionName: (id: unknown) => substore.aggregateCollectionName(id),
-        ensureAggregateCollection: (
-          name: string,
-          subs: string[],
-          options: { displayName?: unknown },
-        ) => substore.ensureAggregateCollection(name, subs, options),
-      }),
+    buildAggregateConfig: createTempCollectionBuilder(views, repository, substore),
     renderAggregateContent,
     findResourceById: views.findResourceById,
   });
+}
 
+export function createAggregatePreview(deps: CreateAggregatePreviewDeps) {
+  const built = createPreviewDeps(deps);
   return function preview(input: unknown, baseUrl: unknown) {
-    return previewConfigFromInput(input, baseUrl, deps);
+    return previewConfigFromInput(input, baseUrl, built);
   };
 }

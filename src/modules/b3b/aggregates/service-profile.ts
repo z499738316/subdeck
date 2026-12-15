@@ -41,15 +41,32 @@ interface ProfileVersionApi {
 }
 
 interface ProfileContentApi {
-  linksPrepared(config: { subscriptions?: unknown } | null | undefined): boolean;
+  configuredSubscriptionNames(config: { subscriptions?: unknown } | null | undefined): string[];
+  linksPrepared(
+    config: { subscriptions?: unknown } | null | undefined,
+    existing?: Set<string> | null,
+  ): boolean;
   buildProfileContent(
     aggregate: InternalAggregate,
-    options: { baseUrl?: unknown; maskTokens?: boolean; createLinks?: boolean },
+    options: {
+      baseUrl?: unknown;
+      maskTokens?: boolean;
+      createLinks?: boolean;
+      existingSubscriptions?: Set<string> | null;
+      allowSoftSkipped?: boolean;
+    },
   ): ProfileContentResult;
-  missingLinks(config: { subscriptions?: unknown } | null | undefined): string[];
-  prepareLinks(config: { subscriptions?: unknown } | null | undefined): {
+  missingLinks(
+    config: { subscriptions?: unknown } | null | undefined,
+    existing?: Set<string> | null,
+  ): string[];
+  prepareLinks(
+    config: { subscriptions?: unknown } | null | undefined,
+    existing?: Set<string> | null,
+  ): {
     created: number;
     links: unknown[];
+    warnings: string[];
   };
 }
 
@@ -65,6 +82,7 @@ interface ProfileServiceContext {
   versions: ProfileVersionApi;
   requireInternal: (id: unknown) => InternalAggregate;
   accessKeys: ProfileAccessKeys;
+  resolveExistingSubscriptions: (names: string[]) => Promise<Set<string>>;
 }
 
 interface ProfileServiceDeps {
@@ -75,6 +93,7 @@ interface ProfileServiceDeps {
   versions: ProfileVersionApi;
   requireInternal: (id: unknown) => InternalAggregate;
   accessKeys: ProfileAccessKeys;
+  resolveExistingSubscriptions: (names: string[]) => Promise<Set<string>>;
 }
 
 function parseOptionalInteger(value: unknown): number | null {
@@ -90,14 +109,18 @@ function requireProfile(aggregate: InternalAggregate): void {
   }
 }
 
-function profilePreview(ctx: ProfileServiceContext, id: unknown, baseUrl: unknown) {
+async function profilePreview(ctx: ProfileServiceContext, id: unknown, baseUrl: unknown) {
   const aggregate = ctx.requireInternal(id);
   requireProfile(aggregate);
-  const linksPrepared = ctx.content.linksPrepared(aggregate.config);
+  const names = ctx.content.configuredSubscriptionNames(aggregate.config);
+  const existing = await ctx.resolveExistingSubscriptions(names);
+  const linksPrepared = ctx.content.linksPrepared(aggregate.config, existing);
   const result = ctx.content.buildProfileContent(aggregate, {
     baseUrl,
     maskTokens: true,
     createLinks: false,
+    existingSubscriptions: existing,
+    allowSoftSkipped: true,
   });
   return {
     kind: 'profile',
@@ -114,10 +137,12 @@ function profilePreview(ctx: ProfileServiceContext, id: unknown, baseUrl: unknow
   };
 }
 
-function profileDownload(ctx: ProfileServiceContext, id: unknown, baseUrl: unknown) {
+async function profileDownload(ctx: ProfileServiceContext, id: unknown, baseUrl: unknown) {
   const aggregate = ctx.requireInternal(id);
   requireProfile(aggregate);
-  const missing = ctx.content.missingLinks(aggregate.config);
+  const names = ctx.content.configuredSubscriptionNames(aggregate.config);
+  const existing = await ctx.resolveExistingSubscriptions(names);
+  const missing = ctx.content.missingLinks(aggregate.config, existing);
   if (missing.length) {
     throw new HttpError(409, '部分订阅链接尚未创建，请先执行 prepare-links', {
       code: 'links_not_prepared',
@@ -134,6 +159,7 @@ function profileDownload(ctx: ProfileServiceContext, id: unknown, baseUrl: unkno
       baseUrl,
       maskTokens: false,
       createLinks: false,
+      existingSubscriptions: existing,
     },
   );
   return {
@@ -143,12 +169,14 @@ function profileDownload(ctx: ProfileServiceContext, id: unknown, baseUrl: unkno
   };
 }
 
-function prepareLinks(ctx: ProfileServiceContext, id: unknown) {
+async function prepareLinks(ctx: ProfileServiceContext, id: unknown) {
   const aggregate = ctx.requireInternal(id);
   if (aggregate.kind !== 'profile') {
     throw new HttpError(409, '只有整包配置支持 prepare-links', { code: 'conflict' });
   }
-  return { ...ctx.content.prepareLinks(aggregate.config), aggregate };
+  const names = ctx.content.configuredSubscriptionNames(aggregate.config);
+  const existing = await ctx.resolveExistingSubscriptions(names);
+  return { ...ctx.content.prepareLinks(aggregate.config, existing), aggregate };
 }
 
 function listProfileVersions(
@@ -178,7 +206,7 @@ function diffProfileVersions(ctx: ProfileServiceContext, id: unknown, from: unkn
   return ctx.versions.diff(aggregate, parseOptionalInteger(from), parseOptionalInteger(to));
 }
 
-function restoreProfileVersion(
+async function restoreProfileVersion(
   ctx: ProfileServiceContext,
   id: unknown,
   versionId: unknown,
@@ -193,7 +221,9 @@ function restoreProfileVersion(
   const updated = ctx.views.rowToAggregate(result.updated ?? null);
   // 恢复成功即目标行存在；缺行属数据库异常，与 base 读空行抛 TypeError 同走 5xx。
   if (!updated) throw new TypeError('聚合配置不存在');
-  ctx.content.prepareLinks(updated.config);
+  const names = ctx.content.configuredSubscriptionNames(updated.config);
+  const existing = await ctx.resolveExistingSubscriptions(names);
+  ctx.content.prepareLinks(updated.config, existing);
   const recorded = ctx.versions.recordSafe(updated, {
     source: 'restore',
     actor: 'admin',
@@ -209,6 +239,76 @@ function restoreProfileVersion(
   };
 }
 
+export async function resolveExistingSubscriptionNames(
+  deps: {
+    repository: {
+      listLocalSubscriptionNames(): string[];
+      listPendingCleanupNames(): string[];
+    };
+    substore: {
+      configured: boolean;
+      subscriptionNames(): Promise<Set<string>>;
+    };
+  },
+  names: string[],
+): Promise<Set<string>> {
+  const local = new Set(deps.repository.listLocalSubscriptionNames());
+  const pending = new Set(deps.repository.listPendingCleanupNames());
+  let engine: Set<string> | null = null;
+  if (deps.substore.configured) {
+    try {
+      engine = await deps.substore.subscriptionNames();
+    } catch {
+      engine = null;
+    }
+  }
+  // 引擎可达时以引擎订阅名为准；仅未配置或调用失败时回退本地显式记录（排除待删）。
+  const source = engine ?? local;
+  const result = new Set<string>();
+  for (const name of names) {
+    if (pending.has(name)) continue;
+    if (source.has(name)) result.add(name);
+  }
+  return result;
+}
+
+export function appendPublicLinkDisabledWarning(
+  updated: InternalAggregate,
+  accessToken: unknown,
+  warnings: string[],
+): void {
+  const clearedToken = accessToken === null || accessToken === '';
+  if (
+    !updated.accessToken &&
+    clearedToken &&
+    (updated.kind === 'profile' || updated.kind === 'ai')
+  ) {
+    warnings.push('public_link_disabled：公开链接将不可用，请重新设置访问密钥');
+  }
+}
+
+export async function prepareUpdatedProfileVersion(args: {
+  content: Pick<ProfileContentApi, 'configuredSubscriptionNames' | 'prepareLinks'>;
+  versions: Pick<ProfileVersionApi, 'recordSafe'>;
+  resolveExistingSubscriptions: (names: string[]) => Promise<Set<string>>;
+  existing: InternalAggregate;
+  updated: InternalAggregate;
+  warnings: string[];
+}): Promise<void> {
+  const { content, versions, resolveExistingSubscriptions, existing, updated, warnings } = args;
+  if (updated.kind !== 'profile') return;
+  const names = content.configuredSubscriptionNames(updated.config);
+  const existingNames = await resolveExistingSubscriptions(names);
+  const prepared = content.prepareLinks(updated.config, existingNames);
+  warnings.push(...prepared.warnings);
+  const version = versions.recordSafe(updated, {
+    source: 'manual',
+    actor: 'admin',
+    previousConfig: existing.config,
+  });
+  if (version.warning) warnings.push(version.warning);
+}
+
 export function createAggregateProfileService({
   db,
   repository,
@@ -217,6 +317,7 @@ export function createAggregateProfileService({
   versions,
   requireInternal,
   accessKeys,
+  resolveExistingSubscriptions,
 }: ProfileServiceDeps) {
   const ctx: ProfileServiceContext = {
     db,
@@ -226,6 +327,7 @@ export function createAggregateProfileService({
     versions,
     requireInternal,
     accessKeys,
+    resolveExistingSubscriptions,
   };
   return {
     profilePreview: (...args: [id: unknown, baseUrl: unknown]) => profilePreview(ctx, ...args),

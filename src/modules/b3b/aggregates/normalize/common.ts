@@ -7,6 +7,7 @@
  * errors / warnings / fieldErrors 始终是同一组数组；buildNormalizeResult 是 value 的唯一出口。
  */
 import { normalizeExpiryInput } from '../../../../shared/aggregate-expiry.js';
+import { subscriptionMemberName } from '../../subscription-id.js';
 import { AGGREGATE_KINDS, DEFAULT_AGGREGATE_OPTIONS } from './constants.js';
 
 export type AggregateConfigLike = Record<string, unknown> & { format?: string };
@@ -124,7 +125,7 @@ function readSubscriptionNames(value: unknown, errors: string[]): string[] | nul
   }
   const names: string[] = [];
   for (const raw of value) {
-    const name = String(raw ?? '').trim();
+    const name = subscriptionMemberName(raw);
     if (!name) continue;
     if (name.includes('/')) {
       errors.push('代理订阅名称不能包含 /');
@@ -191,7 +192,21 @@ export function createNormalizeContext(
   if (!name) errors.push('名称不能为空');
   if (name.length > 80) errors.push('名称不能超过 80 个字符');
 
-  const slug = deps.resolveAggregateSlugInput(input, existing, kind, errors, AGGREGATE_KINDS);
+  const submittedSlug =
+    input.slug === undefined || input.slug === null ? '' : String(input.slug).trim();
+  let slug: string;
+  if (existing && submittedSlug && submittedSlug !== existing.slug) {
+    slug = String(existing.slug || '');
+    errors.push('公开链接创建后不可修改');
+    fieldErrors.push({ field: 'slug', message: '公开链接创建后不可修改' });
+  } else {
+    const slugErrors: string[] = [];
+    slug = deps.resolveAggregateSlugInput(input, existing, kind, slugErrors, AGGREGATE_KINDS);
+    for (const message of slugErrors) {
+      errors.push(message);
+      fieldErrors.push({ field: 'slug', message });
+    }
+  }
   if (!AGGREGATE_KINDS.includes(kind)) errors.push('未知的聚合类型');
   // 只校验本次显式提交的新密钥；编辑时沿用已有短密钥不重新判长度（避免存量被锁死）。
   const tokenInput = input.accessToken === undefined ? '' : String(input.accessToken ?? '').trim();

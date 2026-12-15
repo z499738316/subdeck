@@ -32,6 +32,13 @@ import { SubscriptionEditorSheet } from './subscription-editor-sheet';
 import { SubscriptionLinkDialog } from './subscription-link-dialog';
 import { SubscriptionChecksDialog } from './subscription-checks-dialog';
 import { InlineNote } from './ui-bits';
+import {
+  invalidateSubscriptionQueries,
+  runSubscriptionDelete,
+  runSubscriptionToggle,
+  subscriptionDeleteFailureText,
+  subscriptionToggleFailureText,
+} from './subscription-actions';
 
 function SubscriptionsBody({
   loading,
@@ -118,9 +125,7 @@ function useSubscriptionsData(open: boolean) {
 }
 
 async function invalidateSubscriptions(queryClient: ReturnType<typeof useQueryClient>) {
-  await queryClient.invalidateQueries({ queryKey: queryKeys.subscriptions });
-  await queryClient.invalidateQueries({ queryKey: queryKeys.subscriptionChecks });
-  await queryClient.invalidateQueries({ queryKey: queryKeys.aggregates });
+  await invalidateSubscriptionQueries(queryClient);
 }
 
 function useSubscriptionActions(
@@ -128,16 +133,19 @@ function useSubscriptionActions(
   deleteTarget: SubscriptionSummary | null,
   setDeleteTarget: (value: SubscriptionSummary | null) => void,
 ) {
+  const queryClient = useQueryClient();
   const [busyName, setBusyName] = React.useState('');
   const [deleting, setDeleting] = React.useState(false);
+  const [deleteError, setDeleteError] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (deleteTarget) setDeleteError(null);
+  }, [deleteTarget]);
   const toggle = async (subscription: SubscriptionSummary, enabled: boolean) => {
     setBusyName(subscription.id);
     try {
-      await api.setSubscriptionEnabled(subscription.id, enabled);
-      await invalidate();
-      toast.success(enabled ? '订阅启用' : '订阅停用');
+      await runSubscriptionToggle(queryClient, subscription.id, enabled);
     } catch (err) {
-      toast.error('切换失败', errorMessage(err));
+      toast.error('切换失败', subscriptionToggleFailureText(err));
     } finally {
       setBusyName('');
     }
@@ -167,18 +175,17 @@ function useSubscriptionActions(
   const remove = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
+    setDeleteError(null);
     try {
-      await api.deleteSubscription(deleteTarget.id);
-      await invalidate();
-      toast.success('订阅已删除');
+      await runSubscriptionDelete(queryClient, deleteTarget.id);
       setDeleteTarget(null);
     } catch (err) {
-      toast.error('删除失败', errorMessage(err));
+      setDeleteError(subscriptionDeleteFailureText(err));
     } finally {
       setDeleting(false);
     }
   };
-  return { busyName, deleting, toggle, runCheck, remove };
+  return { busyName, deleting, deleteError, setDeleteError, toggle, runCheck, remove };
 }
 
 function SubscriptionsToolbar({
@@ -270,11 +277,12 @@ function SubscriptionRelatedDialogs({
         open={Boolean(manager.deleteTarget)}
         onOpenChange={(next) => (next ? undefined : manager.setDeleteTarget(null))}
         title={`删除订阅「${manager.deleteTarget ? summaryTitle(manager.deleteTarget) : ''}」？`}
-        description="订阅会从 Sub-Store、聚合成员和整包配置中移除，相关体检历史也会删除。"
+        description="本地配置、隐藏公开链接与体检历史会删除，并从聚合与整包配置移除；引擎恢复后再清理引擎副本。"
         tone="danger"
         confirmLabel="删除订阅"
-        requireCheckbox="我了解该订阅、隐藏公开链接与体检历史都会删除"
+        requireCheckbox="我了解本地配置、隐藏链接与体检历史会删除"
         loading={manager.actions.deleting}
+        error={manager.actions.deleteError}
         onConfirm={() => void manager.actions.remove()}
       />
     </>

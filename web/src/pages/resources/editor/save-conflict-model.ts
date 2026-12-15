@@ -9,7 +9,7 @@ export const CONFLICT_SERVER_DELETED_MESSAGE = '资源已被删除，无法覆�
 export const CONFLICT_WARNING_MESSAGE =
   '覆盖保存会丢弃服务端的新修改；重新加载会丢弃你当前的未保存修改。';
 
-const EDITOR_FIELDS: readonly EditorField[] = [
+const EDITOR_FIELDS: readonly (EditorField | 'slug' | 'content')[] = [
   'name',
   'description',
   'sourceUrl',
@@ -19,6 +19,8 @@ const EDITOR_FIELDS: readonly EditorField[] = [
   'behavior',
   'format',
   'enabled',
+  'slug',
+  'content',
 ];
 
 /** 409/412 表示资源 revision 已变化（服务端 CAS 冲突）。 */
@@ -39,7 +41,7 @@ export function mapConflictFieldErrors(error: unknown): EditorFieldErrors {
   if (!(error instanceof ApiError)) return {};
   const result: EditorFieldErrors = {};
   for (const item of error.fieldErrors) {
-    const key = String(item.path || '').replace(/^body\./, '') as EditorField;
+    const key = String(item.path || '').replace(/^body\./, '') as EditorField | 'slug' | 'content';
     if (EDITOR_FIELDS.includes(key) && item.message && !result[key]) result[key] = item.message;
   }
   return result;

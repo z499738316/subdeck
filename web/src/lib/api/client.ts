@@ -238,8 +238,16 @@ async function ensureCsrfToken(): Promise<void> {
   }
 }
 
-/** JSON 管理请求：基址/查询序列化/错误/CSRF/超时/401/ETag 唯一出口。 */
-export async function request<T>(op: ApiOperationId, options: RequestOptions = {}): Promise<T> {
+/** JSON 管理请求（含响应头）：基址/查询序列化/错误/CSRF/超时/401/ETag 唯一出口。 */
+export interface ResponseWithHeaders<T> {
+  data: T;
+  headers: Headers;
+}
+
+export async function requestWithHeaders<T>(
+  op: ApiOperationId,
+  options: RequestOptions = {},
+): Promise<ResponseWithHeaders<T>> {
   if (WRITE_METHODS.has((options.method || 'GET').toUpperCase())) await ensureCsrfToken();
   const url = appendQuery(apiUrl(op, options.params), options.query);
   const body =
@@ -268,7 +276,12 @@ export async function request<T>(op: ApiOperationId, options: RequestOptions = {
   if (isRecord(payload) && isRecord(payload.data) && typeof payload.data.csrfToken === 'string') {
     csrfToken = payload.data.csrfToken;
   }
-  return payload as T;
+  return { data: payload as T, headers: response.headers };
+}
+
+/** JSON 管理请求：仅返回响应体 data。 */
+export async function request<T>(op: ApiOperationId, options: RequestOptions = {}): Promise<T> {
+  return (await requestWithHeaders<T>(op, options)).data;
 }
 
 /** 文件名安全化：去掉路径分隔符、控制字符与 `..`，避免 `Content-Disposition` 注入穿越。 */
