@@ -105,7 +105,7 @@ test('社区文件齐全且关键条款可执行', () => {
   for (const text of [
     'Security Advisories',
     'godofwar@gow.cc',
-    '4.19.x',
+    '4.20.x',
     'best effort',
     'secret.key',
     'HTTPS',

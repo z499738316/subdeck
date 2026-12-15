@@ -28,7 +28,7 @@ docker run -d --name subdeck \
   z499738316/subdeck:latest
 ```
 
-- Published image: Docker Hub `z499738316/subdeck` (`4.19.0` / `latest`).
+- Published image: Docker Hub `z499738316/subdeck` (`4.20.0` / `latest`).
 - The admin UI is served from the site root; open `http://<server>:8787/`.
 - There is no default password. On first start the database is initialized and a setup page asks you to create the administrator account and password.
 - `data/secret.key` is created on first initialization. It encrypts saved AI keys, notification channels, MCP configuration, host tokens, service-monitor targets and status-page tokens. `data/` and `substore-data/` must be backed up together; losing `secret.key` makes existing ciphertext unrecoverable.
