@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -49,18 +50,29 @@ function exposedPorts(text: string) {
   return [...text.matchAll(/^EXPOSE\s+(.+)$/gm)].map((match) => match[1].trim());
 }
 
-test('VM 构建阶段固定官方 v1.158.0，按目标平台解析且只复制二进制', () => {
+function vmPin(): { image: string; version: string; digest: string } {
+  const match =
+    /^FROM (victoriametrics\/victoria-metrics:(v\d+\.\d+\.\d+))@sha256:([0-9a-f]{64}) AS vm$/m.exec(
+      dockerfile,
+    );
+  assert.ok(match, 'Dockerfile 缺少固定版本的 VM 阶段');
+  return { image: match[1], version: match[2], digest: match[3] };
+}
+
+test('VM 构建阶段固定官方版本，按目标平台解析且只复制二进制', () => {
+  const { image, digest } = vmPin();
   const vmStage = stageOf(dockerfile, 'vm');
   assert.match(
     vmStage,
-    /^FROM victoriametrics\/victoria-metrics:v1\.158\.0@sha256:[0-9a-f]{64} AS vm$/m,
+    /^FROM victoriametrics\/victoria-metrics:v\d+\.\d+\.\d+@sha256:[0-9a-f]{64} AS vm$/m,
+  );
+  const vmFromLines = dockerfile.split('\n').filter((line) => line.includes('victoriametrics/'));
+  assert.deepEqual(
+    vmFromLines,
+    [`FROM ${image}@sha256:${digest} AS vm`],
+    'VM 阶段只能使用唯一固定版本',
   );
   assert.doesNotMatch(dockerfile, /victoria-metrics:latest/, '禁止 latest');
-  assert.doesNotMatch(
-    dockerfile,
-    /victoriametrics\/[^:\s]+:(?!v1\.158\.0)/,
-    'VM 阶段只能用固定版本',
-  );
   assert.doesNotMatch(vmStage, /--platform=\$BUILDPLATFORM/, '不得固定构建平台');
   assert.doesNotMatch(vmStage, /^RUN\s/m, 'VM 阶段不得安装/修改内容');
   assert.match(
@@ -103,9 +115,10 @@ test('入口与监督脚本接线：两个分支都进入 subdeck-vm-start', () 
 
 test('监督脚本：固定二进制/版本、兼容 POSIX sh、无调试与注入面', () => {
   const script = read('docker-vm-start.sh');
+  const { version } = vmPin();
   assert.match(script, /^#!\/bin\/sh\n/);
   assert.match(script, /^VM_BIN=\/usr\/local\/bin\/victoria-metrics$/m);
-  assert.match(script, /^VM_VERSION=v1\.158\.0$/m);
+  assert.match(script, new RegExp(`^VM_VERSION=${version.replaceAll('.', '\\.')}$`, 'm'));
   assert.match(script, /\[ "\$\{VM_ENABLED\+x\}" = "x" \]/, '区分未设置与显式空值');
   assert.match(script, /0\) exec "\$@" ;;/, 'VM_ENABLED=0 在任何 mkdir/日志前直接 exec');
   assert.match(script, /VM_ENABLED 值非法，按默认启用/);
@@ -149,17 +162,23 @@ test('许可证、第三方声明与文档记录内置 VM 与备份口径', () =
   assert.match(dockerfile, /^COPY THIRD_PARTY_NOTICES\.md \.\/licenses\/THIRD_PARTY_NOTICES\.md$/m);
   assert.match(dockerfile, /^COPY LICENSE \.\/licenses\/Sub-Deck-AGPL-3\.0\.txt$/m);
   const notices = read('THIRD_PARTY_NOTICES.md');
+  const { version, digest } = vmPin();
+  const nodePin =
+    /^FROM (?:--platform=\$BUILDPLATFORM )?node:([^@\s]+)@sha256:([0-9a-f]{64})/m.exec(dockerfile);
+  assert.ok(nodePin, 'Dockerfile 缺少固定的 node 基础镜像');
   for (const pattern of [
     /VictoriaMetrics/,
-    /v1\.158\.0/,
     /Apache-2\.0/,
-    /victoriametrics\/victoria-metrics:v1\.158\.0/,
     /未修改/,
     /127\.0\.0\.1:8428/,
     /\/data\/victoriametrics/,
   ]) {
     assert.match(notices, pattern);
   }
+  assert.ok(notices.includes(`victoriametrics/victoria-metrics:${version}`), '通知缺少 VM 镜像');
+  assert.ok(notices.includes(`sha256:${digest}`), '通知缺少 VM digest');
+  assert.ok(notices.includes(`node:${nodePin[1]}`), '通知缺少 Node 镜像');
+  assert.ok(notices.includes(`sha256:${nodePin[2]}`), '通知缺少 Node digest');
   const usage = read('docs/usage.md');
   for (const key of [
     'VM_ENABLED',
@@ -201,4 +220,53 @@ test('Compose/.env.example 透传六个 VM 变量，不加端口或 host 网络'
   assert.match(envExample, /非 loopback 地址会被拒绝并禁用集成/);
   assert.match(envExample, /VM_QUEUE_MAX=2000/);
   assert.match(envExample, /VM_ENABLED=0/);
+});
+
+test('基础镜像版本同步脚本只更新 Docker 相关引用', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-docker-pins-'));
+  try {
+    const files = [
+      'Dockerfile',
+      'THIRD_PARTY_NOTICES.md',
+      'docker-vm-start.sh',
+      'docs/architecture.md',
+      'docs/usage.md',
+    ];
+    for (const rel of files) {
+      const target = path.join(dir, rel);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, read(rel));
+    }
+    const bumped = read('Dockerfile')
+      .replace(/node:[^@\s]+@sha256:[0-9a-f]{64}/g, `node:99.1.0-alpine@sha256:${'1'.repeat(64)}`)
+      .replace(
+        /victoriametrics\/victoria-metrics:v[^@\s]+@sha256:[0-9a-f]{64}/g,
+        `victoriametrics/victoria-metrics:v9.9.9@sha256:${'2'.repeat(64)}`,
+      );
+    fs.writeFileSync(path.join(dir, 'Dockerfile'), bumped);
+    const result = spawnSync(
+      process.execPath,
+      ['--no-warnings', path.join(root, 'scripts', 'check-licenses.ts'), '--write-docker'],
+      { cwd: root, env: { ...process.env, SUB_DECK_LICENSE_ROOT: dir }, encoding: 'utf8' },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const notice = fs.readFileSync(path.join(dir, 'THIRD_PARTY_NOTICES.md'), 'utf8');
+    assert.match(notice, /- 使用版本：`2\.44\.2`\n- 发行文件：`sub-store/);
+    assert.match(notice, /v9\.9\.9/);
+    assert.match(notice, /node:99\.1\.0-alpine/);
+    assert.match(
+      fs.readFileSync(path.join(dir, 'docker-vm-start.sh'), 'utf8'),
+      /^VM_VERSION=v9\.9\.9$/m,
+    );
+    assert.match(
+      fs.readFileSync(path.join(dir, 'docs', 'architecture.md'), 'utf8'),
+      /VictoriaMetrics（固定 `v9\.9\.9`/,
+    );
+    assert.match(
+      fs.readFileSync(path.join(dir, 'docs', 'usage.md'), 'utf8'),
+      /VictoriaMetrics（`v9\.9\.9`/,
+    );
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

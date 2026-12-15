@@ -15,6 +15,8 @@
  * 用法：
  *   node scripts/check-licenses.ts           # 校验
  *   node scripts/check-licenses.ts --list    # 打印清单表格行（用于维护通知文件）
+ *   node scripts/check-licenses.ts --write        # 按当前依赖闭包重写清单块
+ *   node scripts/check-licenses.ts --write-docker # 按 Dockerfile 同步基础镜像版本引用
  *
  * 测试夹具可用 SUB_DECK_LICENSE_ROOT 指向另一个根（须含 package.json、package-lock.json、
  * THIRD_PARTY_NOTICES.md、licenses/、web/src）；node_modules 与 npm ls 始终使用脚本所在仓库。
@@ -301,6 +303,79 @@ function check(): number {
   return 0;
 }
 
+function writeInventory(): number {
+  const components = componentInventory();
+  const text = fs.readFileSync(NOTICES, 'utf8');
+  const begin = text.indexOf('<!-- BEGIN LICENSE INVENTORY');
+  const beginLineEnd = text.indexOf('\n', begin);
+  const end = text.indexOf('<!-- END LICENSE INVENTORY -->');
+  if (begin < 0 || beginLineEnd < 0 || end < begin)
+    throw new Error('THIRD_PARTY_NOTICES.md 缺少 LICENSE INVENTORY 标记块');
+  const rows = components.map(
+    (item) => `| \`${item.name}\` | \`${item.version}\` | \`${item.license}\` |`,
+  );
+  const block = ['| Package | Version | License |', '| --- | --- | --- |', ...rows, ''].join('\n');
+  const updated = `${text.slice(0, beginLineEnd + 1)}${block}${text.slice(end)}`;
+  fs.writeFileSync(NOTICES, updated);
+  console.log(`licenses:write — ${components.length} components`);
+  return 0;
+}
+
+function syncDockerPins(): number {
+  const dockerfile = fs.readFileSync(path.join(CHECK_ROOT, 'Dockerfile'), 'utf8');
+  const nodePins = [
+    ...dockerfile.matchAll(
+      /^FROM (?:--platform=\$BUILDPLATFORM )?node:([^@\s]+)@sha256:([0-9a-f]{64})(?: AS [a-z]+)?$/gm,
+    ),
+  ].map((match) => ({ tag: match[1], digest: match[2] }));
+  const node = nodePins[0];
+  if (!node || nodePins.some((pin) => pin.tag !== node.tag || pin.digest !== node.digest))
+    throw new Error('Dockerfile 必须使用唯一固定的 node:<tag>@sha256:<digest>');
+  const vmMatch =
+    /^FROM victoriametrics\/victoria-metrics:(v\d+\.\d+\.\d+)@sha256:([0-9a-f]{64}) AS vm$/m.exec(
+      dockerfile,
+    );
+  if (!vmMatch) throw new Error('Dockerfile 缺少固定版本的 VM 阶段');
+  const vm = { tag: vmMatch[1], digest: vmMatch[2] };
+  const updateFile = (file: string, replacements: [RegExp, string][]): void => {
+    const before = fs.readFileSync(file, 'utf8');
+    let after = before;
+    for (const [pattern, replacement] of replacements) {
+      if (!pattern.test(after)) throw new Error(`${file} 缺少可同步的版本行：${pattern}`);
+      after = after.replace(pattern, replacement);
+    }
+    if (after !== before) fs.writeFileSync(file, after);
+  };
+  updateFile(path.join(CHECK_ROOT, 'docker-vm-start.sh'), [
+    [/^VM_VERSION=.*$/m, `VM_VERSION=${vm.tag}`],
+  ]);
+  updateFile(NOTICES, [
+    [
+      /^- 使用版本：`[^`]+`(?=\n- 来源：官方多架构镜像 `victoriametrics\/victoria-metrics:)/m,
+      `- 使用版本：\`${vm.tag}\``,
+    ],
+    [
+      /^- 来源：官方多架构镜像 `victoriametrics\/victoria-metrics:[^`]+`（索引 digest `sha256:[0-9a-f]{64}`）$/m,
+      `- 来源：官方多架构镜像 \`victoriametrics/victoria-metrics:${vm.tag}\`（索引 digest \`sha256:${vm.digest}\`）`,
+    ],
+    [
+      /^- 使用方式：Docker 镜像基于官方 `node:[^`]+` 构建（索引 digest `sha256:[0-9a-f]{64}`），未修改 Node\.js 运行时。$/m,
+      `- 使用方式：Docker 镜像基于官方 \`node:${node.tag}\` 构建（索引 digest \`sha256:${node.digest}\`），未修改 Node.js 运行时。`,
+    ],
+  ]);
+  updateFile(path.join(CHECK_ROOT, 'docs', 'architecture.md'), [
+    [/VictoriaMetrics（固定 `[^`]+`/, `VictoriaMetrics（固定 \`${vm.tag}\``],
+  ]);
+  updateFile(path.join(CHECK_ROOT, 'docs', 'usage.md'), [
+    [
+      /Docker 镜像内置固定版本 VictoriaMetrics（`[^`]+`/,
+      `Docker 镜像内置固定版本 VictoriaMetrics（\`${vm.tag}\``,
+    ],
+  ]);
+  console.log(`docker-pins:write — node:${node.tag} / victoriametrics:${vm.tag}`);
+  return 0;
+}
+
 function main(argv: string[] = process.argv.slice(2)): number {
   if (argv.includes('--list')) {
     const components = componentInventory();
@@ -310,6 +385,8 @@ function main(argv: string[] = process.argv.slice(2)): number {
     return 0;
   }
   try {
+    if (argv.includes('--write-docker')) return syncDockerPins();
+    if (argv.includes('--write')) return writeInventory();
     return check();
   } catch (error) {
     const message =

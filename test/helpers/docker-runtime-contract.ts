@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 
 const FROM_RE =
-  /^FROM (?:--platform=\$BUILDPLATFORM )?(?:node:26\.15\.0-alpine|victoriametrics\/victoria-metrics:v1\.158\.0)@sha256:[0-9a-f]{64}(?: AS [a-z]+)?$/;
+  /^FROM (?:--platform=\$BUILDPLATFORM )?(?:node:\d+\.\d+\.\d+-alpine|victoriametrics\/victoria-metrics:v\d+\.\d+\.\d+)@sha256:[0-9a-f]{64}(?: AS [a-z]+)?$/;
 
 export function dockerfileFromLines(text: string): string[] {
   return text.split('\n').filter((line) => line.startsWith('FROM '));

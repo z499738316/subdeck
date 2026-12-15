@@ -1,0 +1,119 @@
+# Dependabot PR 自动同步仓库内派生版本引用，并重新触发完整检查。
+# - npm 依赖 PR：重写 THIRD_PARTY_NOTICES.md 许可证清单块。
+# - Docker 基础镜像 PR：按 Dockerfile 同步 VM/Node 版本引用与声明。
+# 安全约束：pull_request_target 仅允许同仓 dependabot[bot] PR；校验相对 base 的改动
+# 仅限允许文件后才运行仓库脚本；npm ci 使用 --ignore-scripts；仅使用默认 GITHUB_TOKEN。
+name: Dependabot notices
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: 'dependabot-notices-${{ github.event.pull_request.number }}'
+  cancel-in-progress: true
+
+jobs:
+  sync-notices:
+    name: Sync license notices
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.0'
+          cache: npm
+
+      - name: Detect Dependabot change set
+        id: detect
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"
+          changed="$(git diff --name-only "origin/${BASE_REF}...HEAD")"
+          npm_change=0
+          docker_change=0
+          unexpected=""
+          while IFS= read -r file; do
+            [ -n "$file" ] || continue
+            case "$file" in
+              package.json|package-lock.json) npm_change=1 ;;
+              Dockerfile) docker_change=1 ;;
+              *) unexpected="${unexpected} ${file}" ;;
+            esac
+          done <<< "$changed"
+          mode=skip
+          if [ "$npm_change" -eq 1 ] && [ "$docker_change" -eq 0 ] && [ -z "$unexpected" ]; then
+            mode=npm
+          elif [ "$docker_change" -eq 1 ] && [ "$npm_change" -eq 0 ] && [ -z "$unexpected" ]; then
+            mode=docker
+          elif [ "$npm_change" -eq 0 ] && [ "$docker_change" -eq 0 ]; then
+            echo "No package or Dockerfile changes; skipping sync"
+          else
+            echo "::error::unexpected files in Dependabot PR:${changed//$'\n'/ }"
+            exit 1
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+      - name: Sync npm license notices
+        if: steps.detect.outputs.mode == 'npm'
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          node --no-warnings scripts/check-licenses.ts --write
+          git diff -- THIRD_PARTY_NOTICES.md
+          npm run licenses:check
+
+      - name: Sync Docker base image pins
+        if: steps.detect.outputs.mode == 'docker'
+        run: |
+          set -euo pipefail
+          node --no-warnings scripts/check-licenses.ts --write-docker
+          git diff -- docker-vm-start.sh docs/architecture.md docs/usage.md THIRD_PARTY_NOTICES.md
+
+      - name: Commit sync changes and retrigger checks
+        if: steps.detect.outputs.mode == 'npm' || steps.detect.outputs.mode == 'docker'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HEAD_REF: ${{ github.head_ref }}
+          MODE: ${{ steps.detect.outputs.mode }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet; then
+            echo "No files need syncing"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -u
+          if [ "$MODE" = "docker" ]; then
+            message="chore(docker): 同步基础镜像版本引用"
+          else
+            message="chore(licenses): 同步第三方许可证通知"
+          fi
+          git commit -m "$message"
+          git -c http.extraHeader="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+            push origin "HEAD:refs/heads/${HEAD_REF}"
+          for workflow in ci.yml e2e.yml docker-build.yml codeql.yml; do
+            curl -fsS -X POST \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/dispatches" \
+              -d "{\"ref\":\"${HEAD_REF}\"}"
+          done
