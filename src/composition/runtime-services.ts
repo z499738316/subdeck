@@ -46,6 +46,7 @@ const SERVICE_OPTION_KEYS = [
   'keyPath',
   'holidaysFetchForYear',
   'onRetentionChange',
+  'runRetentionCleanup',
   'aiTestTimeoutMs',
   'substoreBaseUrl',
   'substoreClient',
@@ -81,7 +82,7 @@ const SERVICE_OPTION_KEYS = [
   'backupAutoDeps',
 ];
 
-/** 组合根服务选项：37 个 SERVICE_OPTION_KEYS + authService，字段类型来自各域工厂 seam。 */
+/** 组合根服务选项：38 个 SERVICE_OPTION_KEYS + authService，字段类型来自各域工厂 seam。 */
 export interface RuntimeServiceOptions {
   db?: PlatformDatabase | null;
   dataDir?: string;
@@ -91,6 +92,7 @@ export interface RuntimeServiceOptions {
     Parameters<typeof createB3aServices>[0]
   >['holidaysFetchForYear'];
   onRetentionChange?: (() => void) | null;
+  runRetentionCleanup?: (() => { deleted?: number; error?: unknown }) | null;
   aiTestTimeoutMs?: number;
   substoreBaseUrl?: string;
   substoreClient?: SubstoreClientPort;
@@ -135,6 +137,7 @@ function buildB3aRuntime(db: PlatformDatabase, options: RuntimeServiceOptions) {
     authService: options.authService,
     holidaysFetchForYear: options.holidaysFetchForYear,
     onRetentionChange: options.onRetentionChange,
+    runRetentionCleanup: options.runRetentionCleanup,
     aiTestTimeoutMs: options.aiTestTimeoutMs,
     patClock: options.patClock,
     staticRoot: options.staticRoot,
@@ -224,6 +227,7 @@ interface CoreRuntimeOptions {
     Parameters<typeof createB3aServices>[0]
   >['holidaysFetchForYear'];
   onRetentionChange: (() => void) | null;
+  runRetentionCleanup: (() => { deleted?: number; error?: unknown }) | null;
   aiTestTimeoutMs: number;
   substoreBaseUrl: string;
   substoreClient: SubstoreClientPort;
@@ -246,6 +250,7 @@ function coreRuntimeOptions(options: RuntimeServiceOptions): CoreRuntimeOptions 
     patClock: options.patClock ?? Date.now,
     holidaysFetchForYear: options.holidaysFetchForYear ?? null,
     onRetentionChange: options.onRetentionChange ?? null,
+    runRetentionCleanup: options.runRetentionCleanup ?? null,
     aiTestTimeoutMs: options.aiTestTimeoutMs ?? 30000,
     substoreBaseUrl: options.substoreBaseUrl ?? '',
     substoreClient: options.substoreClient ?? null,

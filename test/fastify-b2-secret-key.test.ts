@@ -295,6 +295,34 @@ test('密文可解密但不是本库 key：初始化不监听端口、不修改�
   }
 });
 
+test('密钥 fail-fast 先于 WAL：DELETE 库错 key 后库头不变且无 sidecar', () => {
+  const key = crypto.randomBytes(32);
+  const dataDir = buildDbWithLocations([{ table: 'hosts', column: 'token_cipher' }], key);
+  const dbPath = path.join(dataDir, 'subdeck.db');
+  try {
+    const raw = new Database(dbPath);
+    try {
+      raw.prepare('PRAGMA journal_mode = DELETE').get();
+    } finally {
+      raw.close();
+    }
+    const before = sha256File(dbPath);
+    writeKey(dataDir, crypto.randomBytes(32));
+    assert.throws(
+      () => initDb({ dataDir }),
+      (error: { code?: string }) => error.code === 'SECRET_KEY_MISMATCH',
+    );
+    assert.equal(sha256File(dbPath), before);
+    assert.equal(fs.existsSync(`${dbPath}-wal`), false);
+    assert.equal(fs.existsSync(`${dbPath}-shm`), false);
+    const bytes = fs.readFileSync(dbPath);
+    assert.equal(bytes[18], 1);
+    assert.equal(bytes[19], 1);
+  } finally {
+    cleanup(dataDir);
+  }
+});
+
 test('夹具：密文与 key 配对（平台加密路径与 2.10.2 格式一致）', () => {
   const key = crypto.randomBytes(32);
   const dataDir = buildDbWithLocations([{ table: 'hosts', column: 'token_cipher' }], key);

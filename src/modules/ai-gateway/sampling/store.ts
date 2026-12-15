@@ -162,6 +162,12 @@ function iso(ms: number) {
   return new Date(ms).toISOString();
 }
 
+/** 保留期下界：保留 createdAt >= cutoff（含边界），与清理删除 < cutoff 同一口径。 */
+function retentionCutoffIso(now: number, retentionHours: number) {
+  const hours = Number.isFinite(retentionHours) && retentionHours > 0 ? retentionHours : 24;
+  return iso(now - hours * 3_600_000);
+}
+
 /** 北京时间自然小时窗口：[startIso, endIso)。 */
 export function beijingHourWindow(now: number) {
   const offset = 8 * 60 * 60 * 1000;
@@ -169,9 +175,9 @@ export function beijingHourWindow(now: number) {
   return { startIso: iso(start), endIso: iso(start + 3_600_000) };
 }
 
-function buildFilters(query: SampleListQueryView, now: number) {
-  const where: string[] = [];
-  const params: SqlValue[] = [];
+function buildFilters(query: SampleListQueryView, now: number, retentionHours: number) {
+  const where: string[] = ['created_at >= ?'];
+  const params: SqlValue[] = [retentionCutoffIso(now, retentionHours)];
   const range = query.range;
   const hours = range ? RANGE_HOURS[range] : undefined;
   if (hours) {
@@ -298,7 +304,8 @@ function listSamples(
 ) {
   // 边界：管理端 query 来自外部 JSON（已由 schema 校验）；保持原属性读取语义。
   const view = query as SampleListQueryView;
-  const { clause, params } = buildFilters(view, now);
+  const cutoff = retentionCutoffIso(now, retentionHours);
+  const { clause, params } = buildFilters(view, now, retentionHours);
   const pageSize = Math.min(200, Math.max(1, Math.floor(Number(view.pageSize) || 50)));
   const total = Number(
     (db.prepare(`SELECT COUNT(*) AS n FROM ai_request_samples ${clause}`).get(...params) as SqlRow)
@@ -315,21 +322,23 @@ function listSamples(
   const aggregates = db
     .prepare(
       `SELECT DISTINCT aggregate_name AS name FROM ai_request_samples
-       WHERE aggregate_name <> '' ORDER BY aggregate_name ASC LIMIT 100`,
+       WHERE created_at >= ? AND aggregate_name <> '' ORDER BY aggregate_name ASC LIMIT 100`,
     )
-    .all()
+    .all(cutoff)
     .map((row) => row.name);
   const models = db
     .prepare(
       `SELECT DISTINCT client_model AS name FROM ai_request_samples
-       WHERE client_model <> '' ORDER BY client_model ASC LIMIT 100`,
+       WHERE created_at >= ? AND client_model <> '' ORDER BY client_model ASC LIMIT 100`,
     )
-    .all()
+    .all(cutoff)
     .map((row) => row.name);
   // 边界：COUNT/MIN 聚合行恒存在；保留原 `.total`/`.earliest` 读取语义。
   const summary = db
-    .prepare('SELECT COUNT(*) AS total, MIN(created_at) AS earliest FROM ai_request_samples')
-    .get() as SqlRow;
+    .prepare(
+      'SELECT COUNT(*) AS total, MIN(created_at) AS earliest FROM ai_request_samples WHERE created_at >= ?',
+    )
+    .get(cutoff) as SqlRow;
   return {
     items: rows.map(rowToView),
     pagination: { page, pageSize, total, totalPages, hasMore: page < totalPages },
@@ -347,7 +356,7 @@ function deleteExpiredRows(
   db: PlatformDatabase,
   { now, retentionHours, maxTotal }: { now: number; retentionHours: number; maxTotal: number },
 ) {
-  const cutoff = iso(now - retentionHours * 3_600_000);
+  const cutoff = retentionCutoffIso(now, retentionHours);
   let deleted: number = Number(
     db.prepare('DELETE FROM ai_request_samples WHERE created_at < ?').run(cutoff).changes,
   );
@@ -381,12 +390,15 @@ export function createSampleStore({
         maxTotal: options.maxTotal ?? 20_000,
       });
     },
-    get(id: unknown) {
+    get(id: unknown, options: ListOptions = {}) {
       const numeric = Number(id);
       if (!Number.isSafeInteger(numeric) || numeric <= 0) return null;
+      const cutoff = retentionCutoffIso(options.now ?? Date.now(), options.retentionHours ?? 24);
       const row = database
-        .prepare(`SELECT ${SELECT_COLUMNS} FROM ai_request_samples WHERE id = ?`)
-        .get(numeric);
+        .prepare(
+          `SELECT ${SELECT_COLUMNS} FROM ai_request_samples WHERE id = ? AND created_at >= ?`,
+        )
+        .get(numeric, cutoff);
       return row ? rowToView(row) : null;
     },
     clear() {

@@ -1,14 +1,14 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-14
+updated: 2026-12-15
 canonical_for: ["schema-3.0"]
 supersedes: []
 ---
 
 # Subdeck 3.0 数据库 schema
 
-> 本文件是 3.0 baseline 的唯一 schema 事实源。SQL 在 `src/platform/migrations/sql/001_baseline_3_0.sql`；runner 另建 `schema_migrations(version,name,checksum,applied_at)`。2.10.2 → 3.0 的逐表/逐列映射见内部审计报告（不随公开仓库发布），升级步骤见 `docs/migrations/3.0-upgrade.md`。
+> 本文件是 3.0 baseline 的唯一 schema 事实源。基线 SQL 在 `src/platform/migrations/sql/001_baseline_3_0.sql`，后续迁移 `002`–`008` 在该目录登记（清单见 §10）；runner 另建 `schema_migrations(version,name,checksum,applied_at)`。2.10.2 → 3.0 的逐表/逐列映射见内部审计报告（不随公开仓库发布），升级步骤见 `docs/migrations/3.0-upgrade.md`。
 
 ## 1. 约定
 
@@ -1362,4 +1362,18 @@ supersedes: []
 - 迁移目录 `src/platform/migrations/sql/NNN_name.sql`；只执行 SQL，`.js` 迁移拒绝（`MIGRATION_JS_UNSUPPORTED`）。
 - `schema_migrations(version TEXT PRIMARY KEY, name, checksum, applied_at)`；checksum 为文件原始字节 SHA-256；每步 `BEGIN IMMEDIATE` 内执行 SQL + 写记录并提交，失败回滚。
 - 已应用版本缺文件/checksum 不匹配在应用新步骤前失败；写锁内重读已应用集合，并发 runner 只有一个应用；`busy_timeout` 默认 5000ms。
+- 写连接统一 `journal_mode=WAL` + `synchronous=FULL`（`DELETE` 回退见 `docs/usage.md`）；`busy_timeout=5000`、业务连接 `foreign_keys=ON`。
 - 初始化只在显式 `initDb()`/CLI 发生；import 平台模块无副作用。
+
+### 迁移清单（001–008）
+
+| 版本 | 名称 | 内容摘要 |
+| --- | --- | --- |
+| 001 | `baseline_3_0` | 3.0 baseline 全部表/列/约束/索引（本文件主体） |
+| 002 | `monitoring_alerts` | 监控告警冷却/去重状态与维护相关派生表 |
+| 003 | `aggregate_access_keys` | 聚合多访问密钥（密文）与迁移标记 |
+| 004 | `pat_tokens` | 管理 API 个人访问令牌（只存 SHA-256） |
+| 005 | `subscription_node_stats` | 订阅节点质量统计与状态 |
+| 006 | `monitoring_assertions_events` | 监控断言失败原因、维护窗口与状态页事件 |
+| 007 | `ai_request_samples` | AI 请求采样脱敏摘要与索引 |
+| 008 | `remove_unused_columns` | 删除不再读写的死表 `tvbox_cache` 与死列（`notification_channels.allow_private`、`host_samples.sampled_at`、`service_monitors.last_attempts`/`last_redirects`、`host_install_links.created_ms`、`resources.ai_key_strategy`/`ai_allow_private`）；当前 schema 与文档均不再包含这些对象 |

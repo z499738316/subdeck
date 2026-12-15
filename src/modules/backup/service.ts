@@ -42,8 +42,16 @@ type LoggerLike = {
   debug?: (message: string) => unknown;
 };
 type NotifyDispatch = (payload: unknown) => unknown;
-type RuntimeState = { running: BackupRunMeta | null; recovered: boolean };
+type RuntimeState = {
+  running: BackupRunMeta | null;
+  recovered: boolean;
+  stopping: boolean;
+  controller: AbortController | null;
+  current: { meta: BackupRunMeta; promise: Promise<unknown> } | null;
+};
 type UpdateConfigView = ReturnType<typeof buildConfigView>;
+const SHUTDOWN_BUDGET_MS = 1000;
+export type BackupShutdownResult = { waited: boolean; interrupted: boolean };
 export type BackupConfigAudit = {
   changed: string[];
   remoteOrigin: string;
@@ -81,6 +89,7 @@ export type BackupAutoService = {
   runNow(options?: { source?: string; nowMs?: number }): Promise<BackupRunResult>;
   tick(nowMs?: number): Promise<{ run: boolean; skipped?: boolean; result?: BackupRunResult }>;
   recover(): { interrupted: boolean };
+  shutdown(options?: { budgetMs?: number } | number): Promise<BackupShutdownResult>;
   isRunning(): boolean;
 };
 
@@ -93,6 +102,10 @@ function validationFailed(errors: ValidationError[]): HttpError {
 
 function conflict(): HttpError {
   return new HttpError(409, '已有备份在进行中，请等待本次完成。', { code: 'conflict' });
+}
+
+function shuttingDown(): HttpError {
+  return new HttpError(409, '服务正在关闭，不能启动备份', { code: 'conflict' });
 }
 
 function normalizeNotify(notify: unknown): NotifyDispatch | null {
@@ -231,6 +244,7 @@ function beginRun(
   source: string,
   nowMs: number = ctx.clock(),
 ): BackupRunMeta {
+  if (runtime.stopping) throw shuttingDown();
   if (runtime.running) throw conflict();
   const startedAt = new Date(nowMs).toISOString();
   const state = readState(ctx.settings);
@@ -238,13 +252,33 @@ function beginRun(
   state.running = { startedAt, stage: 'local', source };
   state.lastAttemptAt = startedAt;
   writeState(ctx.settings, state);
-  const running: BackupRunMeta = { startedAt, startedMs: nowMs, source };
+  const controller = new AbortController();
+  const running: BackupRunMeta = {
+    startedAt,
+    startedMs: nowMs,
+    source,
+    signal: controller.signal,
+    control: { finalized: false },
+  };
   runtime.running = running;
+  runtime.controller = controller;
   return running;
 }
 
-function endRun(runtime: RuntimeState): void {
-  runtime.running = null;
+function endRun(runtime: RuntimeState, meta: BackupRunMeta): void {
+  if (runtime.running === meta) runtime.running = null;
+  if (runtime.current?.meta === meta) runtime.current = null;
+  if (runtime.controller?.signal === meta.signal) runtime.controller = null;
+}
+
+function trackRun(
+  runtime: RuntimeState,
+  meta: BackupRunMeta,
+  work: Promise<BackupRunResult>,
+): Promise<BackupRunResult> {
+  const tracked = work.finally(() => endRun(runtime, meta));
+  runtime.current = { meta, promise: tracked };
+  return tracked;
 }
 
 function logError(ctx: RunContext, scope: string, err: unknown): void {
@@ -260,18 +294,13 @@ async function runNowOf(
   { source = 'manual', nowMs = ctx.clock() }: { source?: string; nowMs?: number } = {},
 ): Promise<BackupRunResult> {
   const meta = beginRun(runtime, ctx, source, nowMs);
-  try {
-    return await executeRun(ctx, meta);
-  } finally {
-    endRun(runtime);
-  }
+  return trackRun(runtime, meta, executeRun(ctx, meta));
 }
 
 function startManualOf(runtime: RuntimeState, ctx: RunContext): BackupStatusView {
   const meta = beginRun(runtime, ctx, 'manual');
-  void executeRun(ctx, meta)
-    .catch((err) => logError(ctx, '手动备份异常', err))
-    .finally(() => endRun(runtime));
+  const tracked = trackRun(runtime, meta, executeRun(ctx, meta));
+  void tracked.catch((err) => logError(ctx, '手动备份异常', err));
   return statusViewOf(ctx);
 }
 
@@ -336,6 +365,7 @@ async function tickOf(
   ctx: RunContext,
   nowMs: number = ctx.clock(),
 ): Promise<{ run: boolean; skipped?: boolean; result?: BackupRunResult }> {
+  if (runtime.stopping) return { run: false, skipped: true };
   if (runtime.running) {
     ctx.logger?.debug?.('已有备份运行，跳过本次定时');
     return { run: false, skipped: true };
@@ -355,11 +385,103 @@ async function tickOf(
   state.lastAttemptAt = new Date(nowMs).toISOString();
   writeState(ctx.settings, state);
   const meta = beginRun(runtime, ctx, 'schedule', nowMs);
-  try {
-    return { run: true, result: await executeRun(ctx, meta) };
-  } finally {
-    endRun(runtime);
+  const result = await trackRun(runtime, meta, executeRun(ctx, meta));
+  return { run: true, result };
+}
+
+function shutdownBudget(options?: { budgetMs?: number } | number): number {
+  const raw = typeof options === 'number' ? options : options?.budgetMs;
+  if (raw === undefined) return SHUTDOWN_BUDGET_MS;
+  const value = Number(raw);
+  return Number.isFinite(value) ? Math.max(0, value) : SHUTDOWN_BUDGET_MS;
+}
+
+type ShutdownWait = { settled: boolean; interrupted: boolean };
+
+async function waitCurrentWithin(
+  current: { meta: BackupRunMeta; promise: Promise<unknown> } | null,
+  deadline: number,
+): Promise<ShutdownWait> {
+  if (!current) return { settled: true, interrupted: false };
+  if (Date.now() >= deadline) {
+    void current.promise.catch(() => {});
+    return { settled: false, interrupted: false };
   }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<ShutdownWait>((resolve) => {
+    timer = setTimeout(
+      () => resolve({ settled: false, interrupted: false }),
+      Math.max(0, deadline - Date.now()),
+    );
+    timer.unref?.();
+  });
+  const work = current.promise.then(
+    (value) => ({
+      settled: true,
+      interrupted: (value as BackupRunResult | undefined)?.outcome === 'interrupted',
+    }),
+    (): ShutdownWait => ({ settled: true, interrupted: false }),
+  );
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function forceShutdownInterrupted(
+  runtime: RuntimeState,
+  ctx: RunContext,
+  current: { meta: BackupRunMeta; promise: Promise<unknown> } | null,
+  meta: BackupRunMeta,
+): BackupShutdownResult {
+  if (meta.control) meta.control.finalized = true;
+  let interrupted = false;
+  try {
+    if (readState(ctx.settings).running) {
+      markInterrupted(ctx);
+      interrupted = true;
+    }
+  } catch {
+    /* DB 已关闭/不可写时仍清理内存状态并按中断返回 */
+  }
+  runtime.running = null;
+  runtime.current = null;
+  runtime.controller = null;
+  cleanupBeforeStart(ctx);
+  void current?.promise.catch(() => {});
+  return { waited: false, interrupted };
+}
+
+async function shutdownOf(
+  runtime: RuntimeState,
+  ctx: RunContext,
+  options?: { budgetMs?: number } | number,
+): Promise<BackupShutdownResult> {
+  runtime.stopping = true;
+  const budgetMs = shutdownBudget(options);
+  const deadline = Date.now() + budgetMs;
+  const current = runtime.current;
+  const meta = current?.meta ?? runtime.running;
+  if (!meta) {
+    runtime.running = null;
+    runtime.current = null;
+    runtime.controller = null;
+    return { waited: false, interrupted: false };
+  }
+  try {
+    runtime.controller?.abort();
+  } catch {
+    /* ignore */
+  }
+  if (budgetMs <= 0) return forceShutdownInterrupted(runtime, ctx, current, meta);
+  const wait = await waitCurrentWithin(current, deadline);
+  if (!wait.settled) return forceShutdownInterrupted(runtime, ctx, current, meta);
+  runtime.running = null;
+  runtime.current = null;
+  runtime.controller = null;
+  cleanupBeforeStart(ctx);
+  return { waited: true, interrupted: wait.interrupted };
 }
 
 export function createBackupAutoService(
@@ -396,7 +518,13 @@ export function createBackupAutoService(
     notify: normalizeNotify(notify),
     createClient: createClient || (() => createWebdavClient(webdavDeps as WebdavClientOptions)),
   };
-  const runtime: RuntimeState = { running: null, recovered: false };
+  const runtime: RuntimeState = {
+    running: null,
+    recovered: false,
+    stopping: false,
+    controller: null,
+    current: null,
+  };
   return {
     configView: () => configViewOf(ctx),
     statusView: () => statusViewOf(ctx),
@@ -405,6 +533,7 @@ export function createBackupAutoService(
     runNow: (options) => runNowOf(runtime, ctx, options),
     tick: (nowMs) => tickOf(runtime, ctx, nowMs),
     recover: () => recoverOf(runtime, ctx),
+    shutdown: (options) => shutdownOf(runtime, ctx, options),
     isRunning: () => Boolean(runtime.running),
   };
 }

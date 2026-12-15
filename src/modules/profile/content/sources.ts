@@ -100,6 +100,11 @@ export function buildProxyProviders(
       continue;
     }
     const link = deps.subscriptionLinkInfo(subscription.name, { create: createLinks });
+    if (!link) {
+      skipped.push({ type: 'subscription', name: subscription.name, reason: '订阅链接尚未创建' });
+      warnings.push(`代理订阅「${subscription.name}」链接尚未创建，已跳过`);
+      continue;
+    }
     let providerPath = `./proxy-providers/${sanitizeFilePart(subscription.name, 'subscription')}.yaml`;
     let pathSuffix = 2;
     while (usedProviderPaths.has(providerPath)) {

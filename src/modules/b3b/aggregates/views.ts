@@ -7,8 +7,17 @@ import { parseAiModelsColumn } from '../../../shared/ai/models.js';
 import { mapRowToAggregate } from './stats/rows.js';
 import { aggregateStats } from './stats/stats.js';
 import { legacyAggregatePath, getFormats } from './links.js';
-import type { AggregateRow } from './repository.js';
-import type { AggregateKeyCount, ContentCacheRow, ResourceRow } from './repository-data.js';
+import { paginationOf } from '../service.js';
+import { aggregateSubscriptionNames, collectRowNeeds, matchesListQuery } from './repository.js';
+import type { AggregateRow, ListPageNeeds, ListPageQuery } from './repository.js';
+export { aggregateSubscriptionNames };
+import type {
+  AggregateKeyCount,
+  ContentCacheRow,
+  NodeStatsSummary,
+  ResourceRow,
+  TvboxCacheInfo,
+} from './repository-data.js';
 
 export interface InternalAggregate {
   id?: number;
@@ -63,12 +72,36 @@ export interface ResourceView {
 export interface AggregateViewsRepository {
   countEnabledUpstreamKeys(resourceId: unknown): number;
   findResourceRow(id: unknown): ResourceRow | null;
+  findResourceRowsByIds(ids: unknown): Map<number, ResourceRow>;
+  findAggregateRowsByIds(ids: unknown): Map<number, AggregateRow>;
   listResourceRowsByKind(kind: unknown): ResourceRow[];
   findRowById(id: unknown): AggregateRow | null;
   isSubscriptionEnabled(name: unknown): boolean;
+  listSubscriptionStates(): Map<string, boolean>;
   listSubscriptionContentCache(aggregateId: unknown): ContentCacheRow[];
   countAggregateKeys(aggregateId: unknown): AggregateKeyCount;
-  getTvboxCacheInfo(aggregateId: unknown): { cachedAt: string; bytes: number; lastError: string };
+  listAggregateKeyCounts(ids: unknown): Map<number, AggregateKeyCount>;
+  listEnabledUpstreamKeyCounts(ids: unknown): Map<number, number>;
+  getTvboxCacheInfo(aggregateId: unknown): TvboxCacheInfo;
+  listTvboxCacheInfo(ids: unknown): Map<number, TvboxCacheInfo>;
+  listLatestNodeStats(ids: unknown): Map<number, NodeStatsSummary>;
+}
+
+export interface AggregateReadOverrides {
+  findResourceById?(id: unknown): ResourceView | null;
+  isSubscriptionEnabled?(name: unknown): boolean;
+  readAggregateRow?(id: unknown): InternalAggregate | null;
+  findAggregateById?(id: unknown): InternalAggregate | null;
+}
+
+export interface AggregateEnrichContext {
+  isSubscriptionEnabled?(name: unknown): boolean;
+  findResourceById?(id: unknown): ResourceView | null;
+  findAggregateById?(id: unknown): InternalAggregate | null;
+  bookSourceResources?: ResourceView[];
+  keyCounts?: Map<number, AggregateKeyCount>;
+  tvboxCache?: Map<number, TvboxCacheInfo>;
+  nodeStatsLatest?: Map<number, NodeStatsSummary>;
 }
 
 interface AggregateViewsDeps {
@@ -117,20 +150,6 @@ interface AggregateView {
   quality?: unknown;
   cache?: unknown;
   contentCache?: unknown;
-}
-
-export function aggregateSubscriptionNames(
-  aggregate: { config?: Record<string, unknown> | null } | null | undefined,
-): string[] {
-  const raw = aggregate?.config?.subscriptions;
-  if (!Array.isArray(raw)) return [];
-  const names: string[] = [];
-  for (const item of raw) {
-    const name =
-      item && typeof item === 'object' ? String(item.name ?? '').trim() : String(item ?? '').trim();
-    if (name && !names.includes(name)) names.push(name);
-  }
-  return names;
 }
 
 function parseJson(value: string | null | undefined, fallback: unknown) {
@@ -191,10 +210,18 @@ function mapResourceForAggregate(row: ResourceRow | null, hasKey: boolean): Reso
   };
 }
 
-function rowToResource(ctx: AggregateViewsContext, row: ResourceRow | null): ResourceView | null {
+function rowToResource(
+  ctx: AggregateViewsContext,
+  row: ResourceRow | null,
+  upstreamKeyCounts?: Map<number, number>,
+): ResourceView | null {
   if (!row) return null;
   const hasKey =
-    row.kind === 'ai_model' ? ctx.repository.countEnabledUpstreamKeys(row.id) > 0 : false;
+    row.kind === 'ai_model'
+      ? upstreamKeyCounts
+        ? (upstreamKeyCounts.get(Number(row.id)) || 0) > 0
+        : ctx.repository.countEnabledUpstreamKeys(row.id) > 0
+      : false;
   return mapResourceForAggregate(row, hasKey);
 }
 
@@ -202,35 +229,49 @@ function findResourceById(ctx: AggregateViewsContext, id: unknown): ResourceView
   return rowToResource(ctx, ctx.repository.findResourceRow(id));
 }
 
-function listBookSourceAggregateResources(
-  ctx: AggregateViewsContext,
+function filterBookSourceResources(
   aggregate: InternalAggregate,
+  all: ResourceView[],
 ): ResourceView[] {
   const config: Record<string, unknown> = aggregate.config || {};
-  const all = ctx.repository
-    .listResourceRowsByKind('legado_book_source')
-    .map((row) => rowToResource(ctx, row))
-    .filter((resource): resource is ResourceView => resource !== null);
   if (config.mode === 'all') return all;
   const ids = new Set(Array.isArray(config.resourceIds) ? config.resourceIds.map(Number) : []);
   return all.filter((resource) => ids.has(Number(resource.id)));
 }
 
+function listBookSourceAggregateResources(
+  ctx: AggregateViewsContext,
+  aggregate: InternalAggregate,
+): ResourceView[] {
+  const all = ctx.repository
+    .listResourceRowsByKind('legado_book_source')
+    .map((row) => rowToResource(ctx, row))
+    .filter((resource): resource is ResourceView => resource !== null);
+  return filterBookSourceResources(aggregate, all);
+}
+
 function rowToAggregate(
   ctx: AggregateViewsContext,
   row: AggregateRow | null,
+  overrides?: AggregateReadOverrides,
 ): InternalAggregate | null {
+  const findRes = overrides?.findResourceById ?? ((id: unknown) => findResourceById(ctx, id));
+  const isSub = overrides?.isSubscriptionEnabled ?? ctx.repository.isSubscriptionEnabled;
+  const readAgg =
+    overrides?.readAggregateRow ??
+    overrides?.findAggregateById ??
+    ((id: unknown) => findAggregateById(ctx, id));
   return mapRowToAggregate(row, {
     AGGREGATE_KINDS: ctx.deps.AGGREGATE_KINDS,
     DEFAULT_AGGREGATE_OPTIONS: ctx.deps.DEFAULT_AGGREGATE_OPTIONS,
     normalizeAiStrategy: ctx.deps.normalizeAiStrategy,
     normalizeAiModelWeights: ctx.deps.normalizeAiModelWeights,
-    findResourceById: (id: unknown) => findResourceById(ctx, id),
+    findResourceById: findRes,
     normalizeProfileConfig: (raw: unknown, options: unknown) =>
       ctx.deps.normalizeProfileConfig(raw, options, {
-        findResourceById: (id: unknown) => findResourceById(ctx, id),
-        isSubscriptionEnabled: ctx.repository.isSubscriptionEnabled,
-        readAggregateRow: (id: unknown) => findAggregateById(ctx, id),
+        findResourceById: findRes,
+        isSubscriptionEnabled: isSub,
+        readAggregateRow: readAgg,
       }),
     BEHAVIORS: ctx.deps.BEHAVIORS,
     FORMATS: ctx.deps.FORMATS,
@@ -251,23 +292,68 @@ function contentCacheInfo(ctx: AggregateViewsContext, aggregateId: unknown) {
   }));
 }
 
+function statsFor(
+  ctx: AggregateViewsContext,
+  aggregate: InternalAggregate,
+  enrich?: AggregateEnrichContext,
+): Record<string, unknown> {
+  const findRes = enrich?.findResourceById ?? ((id: unknown) => findResourceById(ctx, id));
+  const findAgg = enrich?.findAggregateById ?? ((id: unknown) => findAggregateById(ctx, id));
+  const stats: Record<string, unknown> = aggregateStats(aggregate, {
+    findAggregateById: findAgg,
+    aggregateSubscriptionNames,
+    listBookSourceAggregateResources: (item: InternalAggregate) =>
+      enrich?.bookSourceResources
+        ? filterBookSourceResources(item, enrich.bookSourceResources)
+        : listBookSourceAggregateResources(ctx, item),
+    normalizeAiStrategy: ctx.deps.normalizeAiStrategy,
+    findResourceById: findRes,
+    isSubscriptionEnabled: enrich?.isSubscriptionEnabled ?? ctx.repository.isSubscriptionEnabled,
+  });
+  delete stats.hasAccessToken;
+  return stats;
+}
+
+function keyCountsFor(
+  ctx: AggregateViewsContext,
+  aggregate: InternalAggregate,
+  enrich?: AggregateEnrichContext,
+) {
+  if (enrich?.keyCounts) return enrich.keyCounts.get(Number(aggregate.id)) || {};
+  return ctx.repository.countAggregateKeys(aggregate.id);
+}
+
+function qualityFor(
+  ctx: AggregateViewsContext,
+  aggregate: InternalAggregate,
+  detail: boolean,
+  enrich?: AggregateEnrichContext,
+) {
+  if (enrich?.nodeStatsLatest && !detail) {
+    return { latest: enrich.nodeStatsLatest.get(Number(aggregate.id)) || null };
+  }
+  return ctx.deps.qualityView?.(aggregate, { detail }) || { latest: null };
+}
+
+function cacheInfoFor(
+  ctx: AggregateViewsContext,
+  aggregate: InternalAggregate,
+  enrich?: AggregateEnrichContext,
+): TvboxCacheInfo {
+  if (enrich?.tvboxCache) {
+    return enrich.tvboxCache.get(Number(aggregate.id)) || { cachedAt: '', bytes: 0, lastError: '' };
+  }
+  return ctx.repository.getTvboxCacheInfo(aggregate.id);
+}
+
 function serializeView(
   ctx: AggregateViewsContext,
   aggregate: InternalAggregate | null,
-  { detail = false }: { detail?: boolean } = {},
+  { detail = false, enrich }: { detail?: boolean; enrich?: AggregateEnrichContext } = {},
 ): AggregateView | null {
   if (!aggregate) return null;
-  const stats: Record<string, unknown> = aggregateStats(aggregate, {
-    findAggregateById: (id: unknown) => findAggregateById(ctx, id),
-    aggregateSubscriptionNames,
-    listBookSourceAggregateResources: (item: InternalAggregate) =>
-      listBookSourceAggregateResources(ctx, item),
-    normalizeAiStrategy: ctx.deps.normalizeAiStrategy,
-    findResourceById: (id: unknown) => findResourceById(ctx, id),
-    isSubscriptionEnabled: ctx.repository.isSubscriptionEnabled,
-  });
-  delete stats.hasAccessToken;
-  const keyCounts = ctx.repository.countAggregateKeys(aggregate.id);
+  const stats = statsFor(ctx, aggregate, enrich);
+  const keyCounts = keyCountsFor(ctx, aggregate, enrich);
   // 未迁移（如迁移失败/缺 key）时旧单密钥仍可用：视图按 1 枚启用密钥兼容卡片与复制判定。
   const legacyFallback = !aggregate.accessKeysMigrated && aggregate.accessToken ? 1 : 0;
   const view: AggregateView = {
@@ -295,12 +381,113 @@ function serializeView(
     ruleCount: Array.isArray(aggregate.ruleIds) ? aggregate.ruleIds.length : 0,
   };
   if (aggregate.kind === 'substore') {
-    view.quality = ctx.deps.qualityView?.(aggregate, { detail }) || { latest: null };
+    view.quality = qualityFor(ctx, aggregate, detail, enrich);
   }
-  if (aggregate.kind === 'tvbox') view.cache = ctx.repository.getTvboxCacheInfo(aggregate.id);
-  if (detail && aggregate.kind === 'substore')
+  if (aggregate.kind === 'tvbox') view.cache = cacheInfoFor(ctx, aggregate, enrich);
+  if (detail && aggregate.kind === 'substore') {
     view.contentCache = contentCacheInfo(ctx, aggregate.id);
+  }
   return view;
+}
+
+function buildResourceEnrich(
+  ctx: AggregateViewsContext,
+  needs: ListPageNeeds,
+  enrich: AggregateEnrichContext,
+): { findResourceById(id: unknown): ResourceView | null } {
+  const ids = [...needs.resourceIds];
+  const rows = ids.length
+    ? ctx.repository.findResourceRowsByIds(ids)
+    : new Map<number, ResourceRow>();
+  const counts = ids.length
+    ? ctx.repository.listEnabledUpstreamKeyCounts(ids)
+    : new Map<number, number>();
+  const views = new Map<number, ResourceView | null>();
+  for (const row of rows.values()) views.set(Number(row.id), rowToResource(ctx, row, counts));
+  if (needs.needBookSources) {
+    enrich.bookSourceResources = ctx.repository
+      .listResourceRowsByKind('legado_book_source')
+      .map((row) => rowToResource(ctx, row, counts))
+      .filter((resource): resource is ResourceView => resource !== null);
+  }
+  return {
+    findResourceById(id: unknown): ResourceView | null {
+      const key = Number(id);
+      if (views.has(key)) return views.get(key) ?? null;
+      if (needs.resourceIds.has(key)) return null;
+      const value = findResourceById(ctx, id);
+      views.set(key, value);
+      return value;
+    },
+  };
+}
+
+function readEnrichedAggregate(
+  ctx: AggregateViewsContext,
+  enrich: AggregateEnrichContext,
+  cache: Map<number, InternalAggregate | null>,
+  rows: Map<number, AggregateRow>,
+  needs: ListPageNeeds,
+  id: unknown,
+): InternalAggregate | null {
+  const key = Number(id);
+  if (cache.has(key)) return cache.get(key) ?? null;
+  let value: InternalAggregate | null;
+  if (rows.has(key)) value = rowToAggregate(ctx, rows.get(key) || null, enrich);
+  else if (needs.aggregateIds.has(key)) value = null;
+  else value = findAggregateById(ctx, id);
+  cache.set(key, value);
+  return value;
+}
+
+function buildListEnrich(ctx: AggregateViewsContext, rows: AggregateRow[]): AggregateEnrichContext {
+  const needs: ListPageNeeds = {
+    resourceIds: new Set(),
+    aggregateIds: new Set(),
+    substoreIds: [],
+    tvboxIds: [],
+    needBookSources: false,
+    needStates: false,
+  };
+  for (const row of rows) collectRowNeeds(ctx, row, needs);
+  const enrich: AggregateEnrichContext = {};
+  if (needs.needStates) {
+    const states = ctx.repository.listSubscriptionStates();
+    enrich.isSubscriptionEnabled = (name: unknown) => {
+      const key = String(name ?? '');
+      return states.has(key) ? states.get(key) === true : true;
+    };
+  }
+  const resources = buildResourceEnrich(ctx, needs, enrich);
+  enrich.findResourceById = resources.findResourceById;
+  const aggRows = needs.aggregateIds.size
+    ? ctx.repository.findAggregateRowsByIds([...needs.aggregateIds])
+    : new Map<number, AggregateRow>();
+  const aggCache = new Map<number, InternalAggregate | null>();
+  enrich.findAggregateById = (id: unknown) =>
+    readEnrichedAggregate(ctx, enrich, aggCache, aggRows, needs, id);
+  if (needs.substoreIds.length) {
+    enrich.nodeStatsLatest = ctx.repository.listLatestNodeStats(needs.substoreIds);
+  }
+  if (needs.tvboxIds.length) enrich.tvboxCache = ctx.repository.listTvboxCacheInfo(needs.tvboxIds);
+  enrich.keyCounts = ctx.repository.listAggregateKeyCounts(rows.map((row) => Number(row.id)));
+  return enrich;
+}
+
+function listPage(ctx: AggregateViewsContext, rows: AggregateRow[], query: ListPageQuery) {
+  const filtered = rows.filter((row) => matchesListQuery(ctx, row, query));
+  const total = filtered.length;
+  const offset = (query.page - 1) * query.pageSize;
+  const pageRows = filtered.slice(offset, offset + query.pageSize);
+  const enrich = pageRows.length ? buildListEnrich(ctx, pageRows) : undefined;
+  const items = pageRows
+    .map((row) => serializeView(ctx, rowToAggregate(ctx, row, enrich), { enrich }))
+    .filter((view): view is AggregateView => view !== null);
+  return {
+    items,
+    pagination: paginationOf({ page: query.page, pageSize: query.pageSize, total }),
+    meta: { formats: getFormats() },
+  };
 }
 
 export function createAggregateViews(
@@ -309,14 +496,20 @@ export function createAggregateViews(
 ) {
   const ctx: AggregateViewsContext = { repository, deps };
   return {
-    rowToAggregate: (...args: [row: AggregateRow | null]) => rowToAggregate(ctx, ...args),
+    rowToAggregate: (...args: [row: AggregateRow | null, overrides?: AggregateReadOverrides]) =>
+      rowToAggregate(ctx, ...args),
     aggregateSubscriptionNames,
     findAggregateById: (...args: [id: unknown]) => findAggregateById(ctx, ...args),
     findResourceById: (...args: [id: unknown]) => findResourceById(ctx, ...args),
-    rowToResource: (...args: [row: ResourceRow | null]) => rowToResource(ctx, ...args),
+    rowToResource: (...args: [row: ResourceRow | null, upstreamKeyCounts?: Map<number, number>]) =>
+      rowToResource(ctx, ...args),
     serializeView: (
-      ...args: [aggregate: InternalAggregate | null, options?: { detail?: boolean }]
+      ...args: [
+        aggregate: InternalAggregate | null,
+        options?: { detail?: boolean; enrich?: AggregateEnrichContext },
+      ]
     ) => serializeView(ctx, ...args),
+    listPage: (...args: [rows: AggregateRow[], query: ListPageQuery]) => listPage(ctx, ...args),
     getFormats,
     contentCacheInfo: (...args: [aggregateId: unknown]) => contentCacheInfo(ctx, ...args),
   };

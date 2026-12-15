@@ -64,8 +64,13 @@ test('1440 深色：恢复说明打开与关闭、无横向溢出', async ({ pag
   await expect(dialog).toBeVisible();
   await expect(dialog).toContainText('恢复说明');
   await expect(dialog).toContainText('管理端不提供恢复或解密下载。');
-  await expect(dialog).toContainText('用 scripts/db-restore.mjs 恢复到数据目录。');
-  await expect(dialog).toContainText('不含 substore/ 与 victoriametrics/');
+  await expect(dialog).toContainText('node dist/scripts/db-restore.js');
+  await expect(dialog).toContainText('--force');
+  await expect(dialog).toContainText('完整冷备');
+  await expect(dialog).toContainText(
+    '包内包含 subdeck.db、secret.key、manifest.json 与 SHA256SUMS；不含 substore/ 与 victoriametrics/。',
+  );
+  await expect(dialog).not.toContainText('db-restore.mjs');
   await expectNoPageOverflow(page);
   await dialog.getByTestId('action-backup-restore-close').click();
   await expect(dialog).not.toBeVisible();

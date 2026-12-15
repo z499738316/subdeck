@@ -12,6 +12,7 @@ import { BackupRecentRuns } from './backup-recent-runs';
 import { BackupRemoteFields } from './backup-remote-fields';
 import { BackupRestoreDialog } from './backup-restore-dialog';
 import { BackupRunResult } from './backup-run-result';
+import { BackupScopeNote } from './backup-scope-note';
 import { BackupScheduleFields } from './backup-schedule-fields';
 import {
   FIELD_LABELS,
@@ -94,10 +95,7 @@ function SummarySection({ vm }: { vm: BackupPanelVm }) {
         statusError={vm.statusQuery.isError}
         onRetryStatus={vm.statusQuery.refetch}
       />
-      <div className="flex flex-col gap-1 text-meta text-dim">
-        <p>包内只有数据库、密钥与校验清单。</p>
-        <p>不含订阅引擎与监控数据；完整冷备仍按部署流程执行。</p>
-      </div>
+      <BackupScopeNote />
     </>
   );
 }

@@ -133,6 +133,8 @@ interface MonitorCycleContext {
   stopped: Set<string>;
   timers: Map<string, NodeJS.Timeout>;
   services?: MonitorServicesSeam;
+  signal?: AbortSignal;
+  trackPromise?: (promise: Promise<unknown>) => void;
 }
 
 interface MonitorCycle {
@@ -413,12 +415,17 @@ async function notifyAfterProbe(
   });
 }
 
+function monitorStopped(ctx: MonitorCycleContext): boolean {
+  return Boolean(ctx.signal?.aborted || ctx.stopped?.has?.('monitor-scheduler'));
+}
+
 async function runOne(cycle: MonitorCycle, row: MonitorRow): Promise<number> {
   const target = cycle.ctx.services?.b4?.monitors?.store?.decryptMonitorTarget?.(row);
   if (!target) return 0;
   const spec = probeSpec(row, target, cycle.deps, cycle.capability);
   if (!spec) return 0;
   const result = await runWithRetries(spec.probe, spec.target, spec.options, row.retries);
+  if (monitorStopped(cycle.ctx)) return 0;
   // 用探测完成时间，而不是轮次起点：慢探测/重试不会把心跳记到过去。
   const checkedAt = iso(nowOf(cycle.ctx));
   if (result.unsupported) return markMonitorUnsupported(cycle.db, row, checkedAt) ? 1 : 0;
@@ -466,6 +473,7 @@ export async function runMonitorCycle(ctx: MonitorCycleContext): Promise<number>
   const nowMs = nowOf(ctx);
   const deps = probeDepsOf(ctx);
   const capability = await resolveCapability(deps);
+  if (monitorStopped(ctx)) return 0;
   const dispatch = createDispatchSeam(ctx.services?.notificationDelivery) || ctx.dispatch || null;
   const cycle: MonitorCycle = {
     ctx,
@@ -520,7 +528,7 @@ function startMonitorScheduler(ctx: MonitorCycleContext): void {
   if (ctx.stopped.has('monitor-scheduler')) return;
   let running = false;
   const tick = async () => {
-    if (running || ctx.stopped.has('monitor-scheduler')) return;
+    if (running || monitorStopped(ctx)) return;
     running = true;
     try {
       await runMonitorCycle(ctx);
@@ -530,12 +538,12 @@ function startMonitorScheduler(ctx: MonitorCycleContext): void {
       running = false;
     }
   };
-  void tick();
-  setTimer(
-    ctx,
-    'monitor-scheduler',
-    setInterval(() => void tick(), TICK_MS),
-  );
+  const launch = () => {
+    if (monitorStopped(ctx)) return;
+    ctx.trackPromise?.(tick());
+  };
+  launch();
+  setTimer(ctx, 'monitor-scheduler', setInterval(launch, TICK_MS));
 }
 
 export { startMonitorScheduler };

@@ -28,14 +28,17 @@ export interface CheckRunExportQuery {
   status?: string;
 }
 
-interface SubscriptionDomain {
+type DisposeOptions = { budgetMs?: number } | number;
+type DisposableDomain = { dispose?: (options?: DisposeOptions) => unknown };
+
+interface SubscriptionDomain extends DisposableDomain {
   startRun(input: { scope: unknown }): Promise<RunStateLike>;
   getRun(id: unknown): CheckRunView | null;
   listRuns(): RunStateLike[];
   cancelRun(id: unknown): { state: RunStateLike; firstTime: boolean };
 }
 
-interface BookSourceDomain {
+interface BookSourceDomain extends DisposableDomain {
   startRun(input: { scope: unknown }): {
     state: RunStateBase;
     remaining: number;
@@ -52,7 +55,7 @@ interface BookSourceDomain {
   ): unknown;
 }
 
-interface TvboxDomain {
+interface TvboxDomain extends DisposableDomain {
   startRun(input: { scope: unknown }): {
     state: RunStateBase;
     remaining: number;
@@ -246,6 +249,20 @@ function exportRun(
 }
 
 export function createCheckRunService(domains: Partial<CheckRunDomains> = {}) {
+  async function dispose(options?: DisposeOptions): Promise<void> {
+    const candidates = [domains.subscription, domains.bookSource, domains.tvbox];
+    await Promise.all(
+      candidates.map(async (domain) => {
+        const stop = (domain as DisposableDomain | undefined)?.dispose;
+        if (typeof stop !== 'function') return;
+        try {
+          await stop.call(domain, options);
+        } catch {
+          /* 单个域停止失败不阻断其他域 */
+        }
+      }),
+    );
+  }
   return {
     create: (input?: CheckRunCreateInput) => createRun(domains, input),
     get: (id: unknown) => getRun(domains, id),
@@ -253,6 +270,7 @@ export function createCheckRunService(domains: Partial<CheckRunDomains> = {}) {
     list: (query?: CheckRunListQuery) => listRuns(domains, query),
     cancel: (id: unknown) => cancelRun(domains, id),
     exportRun: (id: unknown, query?: CheckRunExportQuery) => exportRun(domains, id, query),
+    dispose,
     statusOf: (id: unknown) => {
       const view = getRun(domains, id);
       // base 直接读 view.status；null 时由 V8 抛同型 TypeError（该路径未被路由使用）。

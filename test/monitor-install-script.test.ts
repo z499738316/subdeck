@@ -95,6 +95,17 @@ test('install.sh 不含被禁止的危险写法', () => {
   }
 });
 
+test('install.sh 卸载/清理路径覆盖 .prev 与临时 .prev-*，不使用宽泛删除', () => {
+  const source = fs.readFileSync(script, 'utf8');
+  assert.ok(source.includes('"$BIN_PATH.prev"'), '卸载/清理必须包含固定 .prev 名称');
+  assert.match(
+    source,
+    /for prev_tmp in "\$BIN_DIR"\/\.prev-\*;\s*do/,
+    '必须按固定前缀清理临时 .prev-*',
+  );
+  assert.doesNotMatch(source, /rm\s+-rf\s+"?\$BIN_DIR/);
+});
+
 test('install.sh 包含关键安全与调度约束', () => {
   const source = fs.readFileSync(script, 'utf8');
   for (const expected of [

@@ -16,6 +16,7 @@ import { PlatformError } from './errors.js';
 import {
   assertAbsolutePath,
   assertAllowedDataDirPath,
+  openDatabaseCopyForReadCheck,
   openPlatformDatabase,
   validateBusyTimeout,
 } from './database-file.js';
@@ -44,9 +45,21 @@ export type InitDbResult = {
   skipped: MigrationEntry[];
 };
 
+function restrictDataDir(dataDir: string): void {
+  try {
+    fs.chmodSync(dataDir, 0o700);
+  } catch (err) {
+    throw new PlatformError('DATA_DIR_INVALID', '数据目录权限无法设置为 0700', { cause: err });
+  }
+}
+
 function makeDataDir(dataDir: string): void {
-  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
-  fs.chmodSync(dataDir, 0o700);
+  try {
+    fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  } catch (err) {
+    throw new PlatformError('DATA_DIR_INVALID', '数据目录不可创建', { cause: err });
+  }
+  restrictDataDir(dataDir);
 }
 
 function resolveDataDir(dataDir: string, allowDataRoot: boolean): string {
@@ -56,6 +69,7 @@ function resolveDataDir(dataDir: string, allowDataRoot: boolean): string {
     allowDataRoot: allowDataRoot === true,
   });
   if (!existed) makeDataDir(literal);
+  else restrictDataDir(literal);
   return fs.realpathSync(literal);
 }
 
@@ -85,12 +99,14 @@ export function initDb({
   const resolvedKeyPath = keyPath ?? path.join(resolvedDataDir, SECRET_KEY_FILE_NAME);
   validateKeyPath(resolvedKeyPath);
 
-  let check: { db: PlatformDatabase } | undefined;
+  let check: { db: PlatformDatabase; cleanup: () => void } | null = null;
   try {
-    check = openPlatformDatabase(dbPath, { busyTimeoutMs: timeout });
-    assertSecretKeyMatchesDatabase({ db: check.db, keyPath: resolvedKeyPath });
+    // W1-1/M1：密钥 fail-fast 先于任何 WAL/synchronous 写库操作；在受控副本上校验，
+    // 不 checkpoint/改写源库，也不删除或新增 sidecar。源库不存在时无密文可校验。
+    check = openDatabaseCopyForReadCheck(dbPath, { busyTimeoutMs: timeout });
+    if (check) assertSecretKeyMatchesDatabase({ db: check.db, keyPath: resolvedKeyPath });
   } finally {
-    check?.db.close();
+    check?.cleanup();
   }
 
   const applied = applyMigrations({

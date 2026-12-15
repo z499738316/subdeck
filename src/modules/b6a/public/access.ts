@@ -88,11 +88,20 @@ export interface PublicProfileContentResult {
   content: string;
 }
 
+export interface PublicProfileRequest {
+  aggregate: PublicAggregate;
+  buildProfile(
+    aggregate: PublicAggregate,
+    options: { baseUrl?: unknown; maskTokens?: boolean },
+  ): PublicProfileContentResult;
+}
+
 export interface PublicAggregates {
   findInternalBySlug: (slug: unknown) => PublicAggregate | null;
   findInternalById: (id: unknown) => PublicAggregate | null;
   findPublicResource: (id: unknown) => PublicResource | null;
   listPublicResourcesByKind: (kind: unknown) => PublicResource[];
+  createProfileRequest?: (slug: unknown) => PublicProfileRequest | null;
   preparePublicProfileLinks: (config: unknown) => unknown;
   buildPublicProfileContent: (
     aggregate: PublicAggregate,
@@ -131,6 +140,7 @@ interface ResolvePublicAggregateInput {
   slug: unknown;
   kind: unknown;
   allowExpired?: boolean;
+  preloaded?: PublicAggregate | null;
 }
 
 /**
@@ -144,8 +154,12 @@ function resolvePublicAggregate({
   slug,
   kind,
   allowExpired = false,
+  preloaded = null,
 }: ResolvePublicAggregateInput) {
-  const aggregate = findAggregate(ctx.aggregates, slug, kind);
+  const aggregate =
+    preloaded && (!kind || preloaded.kind === kind)
+      ? preloaded
+      : findAggregate(ctx.aggregates, slug, kind);
   if (!aggregate || !aggregate.enabled) return null;
   if (!allowExpired && isAggregateExpired(aggregate.expiresAt)) return null;
   if (!ctx.aggregates.accessKeyAuth) {
@@ -179,8 +193,9 @@ export function getPublicAggregate(
   slug: unknown,
   query: unknown,
   kind: unknown,
+  preloaded?: PublicAggregate | null,
 ) {
-  return resolvePublicAggregate({ ctx, request, reply, slug, kind });
+  return resolvePublicAggregate({ ctx, request, reply, slug, kind, preloaded });
 }
 
 /** 订阅聚合到期后仍需通过鉴权并返回占位内容；其余聚合维持到期不可访问。 */

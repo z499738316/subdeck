@@ -33,6 +33,7 @@ export interface HolidayRefreshOptions {
   trigger?: string;
   now?: number;
   logger?: HolidayLogger;
+  signal?: AbortSignal;
 }
 
 /** 刷新窗口结果：既有响应字段全部保留，skipped 只在并发自动刷新时出现。 */
@@ -324,7 +325,9 @@ export async function autoRefreshTick(
   deps: HolidayWindowDeps,
   now = Date.now(),
   logger: HolidayLogger = deps.holidayLogger,
+  signal?: AbortSignal,
 ): Promise<void> {
+  if (signal?.aborted) return;
   const config = deps.readHolidayRemoteConfig();
   if (!config.enabled || deps.refreshState.running) return;
   const states = deps.listHolidayFetchStates();
@@ -362,8 +365,9 @@ export async function autoRefreshTick(
   }
   if (!due.length) return;
   try {
-    await deps.refreshHolidayWindow({ years: due, trigger: 'auto', now, logger });
+    await deps.refreshHolidayWindow({ years: due, trigger: 'auto', now, logger, signal });
   } catch (err) {
+    if (signal?.aborted) return;
     // 后台失败只记录脱敏原因（错误码优先，message 去 URL），不影响服务运行。
     const detail = err as { code?: unknown; message?: unknown } | null | undefined;
     const error = redactUrls(detail?.code || detail?.message || 'unknown');
@@ -414,14 +418,21 @@ function prepareRefresh(
   return requested;
 }
 
-export async function refreshHolidayWindow(
-  deps: HolidayWindowDeps,
-  { years, trigger, now = Date.now(), logger = deps.holidayLogger }: HolidayRefreshOptions = {},
-): Promise<HolidayRefreshResult> {
-  const config = deps.readHolidayRemoteConfig();
+function requireRemoteEnabled(config: HolidayRemoteConfig): void {
   if (!config.enabled) {
     throw new HttpError(409, '远程节假日拉取已关闭', { code: 'remote_disabled' });
   }
+}
+
+export async function refreshHolidayWindow(
+  deps: HolidayWindowDeps,
+  options: HolidayRefreshOptions = {},
+): Promise<HolidayRefreshResult> {
+  const { years, trigger, now = Date.now(), signal } = options;
+  const logger = options.logger ?? deps.holidayLogger;
+  if (signal?.aborted) return { skipped: true };
+  const config = deps.readHolidayRemoteConfig();
+  requireRemoteEnabled(config);
   // 边界：并发跳过分支返回对象（非数组），类型层用交叉兼容两种既有运行期形状。
   const prepared = prepareRefresh(deps, {
     years,
@@ -435,11 +446,11 @@ export async function refreshHolidayWindow(
   deps.refreshState.running = true;
   const deadline = now + deps.HOLIDAY_REFRESH_TOTAL_MS;
   try {
+    const fetchOptions = { now, deadline, refreshHours: config.refreshHours, signal };
     const fetched = await Promise.all(
-      requested.map((year) =>
-        deps.fetchForYear(year, { now, deadline, refreshHours: config.refreshHours }),
-      ),
+      requested.map((year) => deps.fetchForYear(year, fetchOptions)),
     );
+    if (signal?.aborted) return { skipped: true };
     for (const result of fetched) logRefreshResult(result, logger, deps);
 
     // 跨年冲突检测：同一天在两个年份文件里 offDay 相反时，该日期所属年份

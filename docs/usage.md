@@ -37,9 +37,9 @@ P8-R1 起管理端为 React 界面：左侧导航分为资源、聚合、AI 助�
 - **资源来源标记**：资源卡片会标出「自定义」或「第三方链接」，自动更新失败时显示「更新失败」及原因。
 - **在线编辑**：行号、草稿自动保存、版本冲突保护、导入 / 导出、复制资源、版本历史与一键恢复。常用操作（资源设置、同步、创建副本、删除资源）直接放在编辑器操作区，不需要展开二级菜单。所有资源编辑器（规则 / TVBox / 书源 / OPML / 通用 / AI / 代理订阅）共用同一标签式外壳：页头（返回 / 标题 / 类型与状态 / 启用 / 复制链接 / 保存 / 更多）、错误与草稿横幅、分区标签、单一保存入口；TVBox 与书源体检改为「体检」分区，默认打开「内容」，访问过的分区保持挂载；单分区类型不显示多余标签。列表统一为 1 / 2 / 3 列轻卡，桌面表格视图仅在 ≥900 显示，更窄视口固定卡片。
 - **代理订阅发布**：保存即生效，支持 ETag / 304 与 CORS；资源、规则聚合和 TVBox 聚合还会返回 Last-Modified，Nikki 定时拉取更省流量。
-- **统计与日志**：侧栏独立页面分为「流量统计 / AI 消耗 / AI 采样 / 访问日志 / 操作日志 / 通知记录」六个标签，按 24 小时 / 7 天 / 30 天查看公开代理订阅、规则（代理 / 净化 / 目录）、TVBox、书源、通用文件与 AI 网关的请求量、响应流量、失败数和热门目标；AI 请求仍计入流量统计的总请求数，但 token 详情只在「AI 消耗」展示。Claude Code 等客户端进程启动时的连接预热探测（`/api/hello`）只在访问日志里可查，不计入流量统计、AI 消耗与任何客户端统计，历史探测记录同样不计入。访问日志可按类型、状态、关键词与访问密钥筛选（密钥维度只记 id/名称，不记明文或掩码），AI 网关日志还可按渠道、模型与「只看流式」过滤，记录命中的聚合 / 资源、输出格式、来源 IP 与状态码，不记录查询参数和 token。AI 网关的每条日志（含失败请求与 token 计数）额外记录模型名、上游实际模型、输入 / 输出 token 数、缓存用量、流式标记、首字耗时与失败原因分类，点击日志行可打开详情抽屉查看完整信息；「AI 消耗」标签展示 Token 总量 / 输入（非缓存）/ 输出 / 缓存读取 / 缓存写入五卡、调用数、计费请求数、失败数、token 消耗趋势图、按「聚合」明细、按「渠道 + 模型」明细、总预估费用与明细预估费用列、流式占比与平均首字耗时，预估费用 = 计费请求完成时写入 `detail.cost` 的定格金额之和（改价不影响历史，无法定格的计费行按「费用未知」计、不按当前价回算），请求列可含失败与 token 计数请求、费用只计成功推理请求，同模型不同渠道分行；按「聚合」明细按请求数降序展示全部聚合（请求 / 失败 / Token 合计 / 定格预估费用 / 最近调用，费用沿同一定格口径），停用、到期或无密钥聚合的 404 请求仍并入该聚合行，无法归属聚合的请求不进聚合明细、调用数仍包含；无法归属渠道的历史请求不出现在 AI 消耗明细与筛选项，但调用数、token 总量与趋势仍包含它们，访问日志仍保留原始记录与「未记录渠道」筛选；模型可用性则在各 AI 模型卡片的「可用性」按钮中按资源查看。token 消耗趋势图按与上方图表相同的时区分桶，柱高为输入（非缓存）+ 输出 + 缓存读取 + 缓存写入四项之和，悬停和数据表可拆分四项，同样不含 token 计数请求。token 总量口径说明：input_tokens 随上游协议计数——OpenAI 的 prompt_tokens 含缓存命中部分，Anthropic 的 input_tokens 不含 cache_read / cache_creation（缓存量单独记录在日志的 cache 明细中）；统计页展示时 OpenAI 输入已扣除缓存读取，缓存读取 / 写入单列，不重复计入输入；历史记录未采集缓存明细时按 0 展示；token 计数请求（count_tokens）免费且高频，其 token 不计入总量，只计入调用数。后台操作（登录、资源 / 聚合 / 代理订阅 / 通知渠道的增删改与启停、设置变更、账号密码更新、AI 密钥查看与网关调用）写入操作日志；写操作记录字段级安全明细，详情列显示摘要，整行可点击或用 Enter / Space 打开右侧抽屉查看旧值 → 新值、成员增删、正文版本摘要与密钥状态，密码、密钥、完整 URL、请求头与正文原文不会保存，超过 8000 字符按优先级裁剪且保持 JSON 合法，旧版日志仍按原摘要展示。访问日志在请求结束时写入 SQLite，超长 detail 会降级为合法摘要；日志写入失败只记告警，不影响请求响应。访问日志默认保留 90 天，可在「统计与日志 → 日志设置」弹窗调整为 7-365 天（留空恢复默认 90 天）；操作日志保留 365 天，启动与每 6 小时自动清理；支持按当前时间范围与搜索词导出 CSV（最多 10,000 条，每 IP 每分钟 6 次，导出动作写入 `audit.export` 审计，不记录搜索词）。「通知记录」按事件标签展示推送结果与失败原因，事件包括来源同步失败、订阅阈值、订阅节点骤降、书源大面积失效、AI 网关批量报错、TVBox 体检失败、MCP 巡检失败、MCP 工具变更、AI 预算告警、服务离线、服务恢复、主机离线、主机恢复、主机资源告警、服务证书即将到期、聚合即将到期、聚合到期、备份成功、备份失败与资源内容变更（共 20 类，其中 4.5.0 新增 6 类、4.8.0 新增 2 类备份事件、4.9.0 新增订阅节点骤降、4.10.0 新增资源内容变更）。
+- **统计与日志**：侧栏独立页面分为「流量统计 / AI 消耗 / AI 采样 / 访问日志 / 操作日志 / 通知记录」六个标签，按 24 小时 / 7 天 / 30 天查看公开代理订阅、规则（代理 / 净化 / 目录）、TVBox、书源、通用文件与 AI 网关的请求量、响应流量、失败数和热门目标；AI 请求仍计入流量统计的总请求数，但 token 详情只在「AI 消耗」展示。Claude Code 等客户端进程启动时的连接预热探测（`/api/hello`）只在访问日志里可查，不计入流量统计、AI 消耗与任何客户端统计，历史探测记录同样不计入。访问日志可按类型、状态、关键词与访问密钥筛选（密钥维度只记 id/名称，不记明文或掩码），AI 网关日志还可按渠道、模型与「只看流式」过滤，记录命中的聚合 / 资源、输出格式、来源 IP 与状态码，不记录查询参数和 token。AI 网关的每条日志（含失败请求与 token 计数）额外记录模型名、上游实际模型、输入 / 输出 token 数、缓存用量、流式标记、首字耗时与失败原因分类，点击日志行可打开详情抽屉查看完整信息；「AI 消耗」标签展示 Token 总量 / 输入（非缓存）/ 输出 / 缓存读取 / 缓存写入五卡、调用数、计费请求数、失败数、token 消耗趋势图、按「聚合」明细、按「渠道 + 模型」明细、总预估费用与明细预估费用列、流式占比与平均首字耗时，预估费用 = 计费请求完成时写入 `detail.cost` 的定格金额之和（改价不影响历史，无法定格的计费行按「费用未知」计、不按当前价回算），请求列可含失败与 token 计数请求、费用只计成功推理请求，同模型不同渠道分行；按「聚合」明细按请求数降序展示全部聚合（请求 / 失败 / Token 合计 / 定格预估费用 / 最近调用，费用沿同一定格口径），停用、到期或无密钥聚合的 404 请求仍并入该聚合行，无法归属聚合的请求不进聚合明细、调用数仍包含；无法归属渠道的历史请求不出现在 AI 消耗明细与筛选项，但调用数、token 总量与趋势仍包含它们，访问日志仍保留原始记录与「未记录渠道」筛选；模型可用性则在各 AI 模型卡片的「可用性」按钮中按资源查看。token 消耗趋势图按与上方图表相同的时区分桶，柱高为输入（非缓存）+ 输出 + 缓存读取 + 缓存写入四项之和，悬停和数据表可拆分四项，同样不含 token 计数请求。token 总量口径说明：input_tokens 随上游协议计数——OpenAI 的 prompt_tokens 含缓存命中部分，Anthropic 的 input_tokens 不含 cache_read / cache_creation（缓存量单独记录在日志的 cache 明细中）；统计页展示时 OpenAI 输入已扣除缓存读取，缓存读取 / 写入单列，不重复计入输入；历史记录未采集缓存明细时按 0 展示；token 计数请求（count_tokens）免费且高频，其 token 不计入总量，只计入调用数。后台操作（登录、资源 / 聚合 / 代理订阅 / 通知渠道的增删改与启停、设置变更、账号密码更新、AI 密钥查看与网关调用）写入操作日志；写操作记录字段级安全明细，详情列显示摘要，整行可点击或用 Enter / Space 打开右侧抽屉查看旧值 → 新值、成员增删、正文版本摘要与密钥状态，密码、密钥、完整 URL、请求头与正文原文不会保存，超过 8000 字符按优先级裁剪且保持 JSON 合法，旧版日志仍按原摘要展示。访问日志在请求结束时同步逐条写入 SQLite（复用预编译语句、不用有界队列或异步丢弃，启用 SQLite WAL 持久化），超长 detail 会降级为合法摘要；写入失败只记脱敏告警（name/code），不影响请求响应。访问日志默认保留 90 天，可在「统计与日志 → 日志设置」弹窗调整为 7-365 天（留空恢复默认 90 天）；查询范围固定提供 24 小时 / 7 天 / 30 天 / 90 天，当前保留期达到 180 天时追加 180 天、达到 365 天时追加 365 天；请求超过当前保留期的范围会返回 422 `invalid_range`，调小保留期后超出范围自动收窄。操作日志保留 365 天，启动与每 6 小时自动清理；支持按当前时间范围与搜索词导出 CSV（最多 10,000 条，每 IP 每分钟 6 次，导出动作写入 `audit.export` 审计，不记录搜索词）。「通知记录」按事件标签展示推送结果与失败原因，事件包括来源同步失败、订阅阈值、订阅节点骤降、书源大面积失效、AI 网关批量报错、TVBox 体检失败、MCP 巡检失败、MCP 工具变更、AI 预算告警、服务离线、服务恢复、主机离线、主机恢复、主机资源告警、服务证书即将到期、聚合即将到期、聚合到期、备份成功、备份失败与资源内容变更（共 20 类，其中 4.5.0 新增 6 类、4.8.0 新增 2 类备份事件、4.9.0 新增订阅节点骤降、4.10.0 新增资源内容变更）。
 - **AI 用量导出与预测（4.11.0）**：「AI 消耗」页「预算与限额」「渠道与模型明细」两张表标题栏各新增「导出 CSV」，按当前筛选（预算：聚合/模型 + 日/月；渠道：24 小时/7 天/30 天 + 可选渠道·模型）导出全部行，不受页面分页与「前 12 组」限制。文件为 UTF-8 BOM + CRLF，含逗号/引号/换行/公式前缀的单元格按 RFC 4180 转义并前置单引号；响应头带 `X-Export-Rows`/`X-Export-Truncated`，超过 20,000 行只保留前 20,000 行；导出按行流式生成、不落临时文件，每 IP 每分钟 6 次，成功写入 `ai_usage.export` 审计（只含 section/scope/period/range/rows/truncated）。导出需管理员会话或读写 PAT，只读 PAT 403、匿名 401。预算表新增「预测」列：按北京时间当前周期已过时间线性外推期末 Token/费用、预测使用率与预计达到限额时间，只展示、不写库、不告警、不影响 429/warn；周期已过不足 5% 显示「预测不可用（周期刚开始）」，零额度或已超限显示「已耗尽」，无限额/非 token 计费不参与。进度条增加 50% 提示、软阈值与 100% 硬限额三档刻度；50% 仅视觉提示，不改变状态、不发通知，告警仍按软阈值与 100% 硬限额各一次。
-- **AI 请求采样（4.11.0）**：「统计与日志」第 3 个标签「AI 采样」提供默认关闭的请求摘要采样，用于排查上游协议兼容问题。开启后按比例（1–100%，默认 10%）与每小时上限（1–1000，默认 100，按北京时间自然小时）记录脱敏摘要，保留 1–72 小时（默认 24），总量上限 20,000 条、超限最旧优先删除，清理任务启动即执行一次并每小时运行。只采样鉴权通过的 `/ai` 推理请求（messages / chat / responses / embeddings / rerank / moderations / tts / asr / image / video POST），不采样 `/api/hello`、`/v1/models`、`/info`、OPTIONS、鉴权失败与视频查询/下载。样本只含请求 ID、聚合/资源名称与 id、客户端/上游 model、协议/端点/传输方式、候选/尝试、上游/客户端状态、响应类型、用量来源、首字节/总耗时、四个 token 数、消息数/是否带 system/工具数量/max_tokens、stop_reason 与错误类别；不存 prompt、响应正文、SSE 帧、工具名/参数、媒体字节、Authorization/Cookie、访问密钥或上游 key、IP、User-Agent、上游 URL/host/query。写入在响应结束后经独立连接完成，失败或超限直接丢样本，不影响响应、SSE、访问日志、用量与预算；关闭时不查询也不写入。配置、列表、详情与清空仅管理员会话可用（只读/读写 PAT 均 403，匿名 401，写操作走 CSRF/同源），采样键不进入通用 `/api/v1/settings` 的读写范围；修改写 `ai_sampling.update`，清空写 `ai_sampling.clear`（只记配置值或删除行数）。样本随 `subdeck.db` 与 WebDAV 备份保留，保留期只作用于活库。
+- **AI 请求采样（4.11.0）**：「统计与日志」第 3 个标签「AI 采样」提供默认关闭的请求摘要采样，用于排查上游协议兼容问题。开启后按比例（1–100%，默认 10%）与每小时上限（1–1000，默认 100，按北京时间自然小时）记录脱敏摘要，保留 1–72 小时（默认 24），总量上限 20,000 条、超限最旧优先删除，清理任务启动即执行一次并每小时运行；列表、分页、汇总、最早时间与筛选项（聚合/模型）都只统计当前保留期内的样本，调小保留期立即生效，过期样本详情不可见。只采样鉴权通过的 `/ai` 推理请求（messages / chat / responses / embeddings / rerank / moderations / tts / asr / image / video POST），不采样 `/api/hello`、`/v1/models`、`/info`、OPTIONS、鉴权失败与视频查询/下载。样本只含请求 ID、聚合/资源名称与 id、客户端/上游 model、协议/端点/传输方式、候选/尝试、上游/客户端状态、响应类型、用量来源、首字节/总耗时、四个 token 数、消息数/是否带 system/工具数量/max_tokens、stop_reason 与错误类别；不存 prompt、响应正文、SSE 帧、工具名/参数、媒体字节、Authorization/Cookie、访问密钥或上游 key、IP、User-Agent、上游 URL/host/query。写入在响应结束后经独立连接完成，失败或超限直接丢样本，不影响响应、SSE、访问日志、用量与预算；关闭时不查询也不写入。配置、列表、详情与清空仅管理员会话可用（只读/读写 PAT 均 403，匿名 401，写操作走 CSRF/同源），采样键不进入通用 `/api/v1/settings` 的读写范围；修改写 `ai_sampling.update`，清空写 `ai_sampling.clear`（只记配置值或删除行数）。样本随 `subdeck.db` 与 WebDAV 备份保留，保留期只作用于活库。
 - **访问密钥**：只为聚合开启 token 保护（资源不再有访问密钥），通过 `?token=` 或 `x-access-token` / `x-token` 请求头校验。代理订阅还可单独设置访问密钥：公开订阅链接按同一套参数校验，访问密钥长度为 16–128 个字符；读取接口只返回是否已设置密钥，不回显密钥或掩码；页面保存后仅显示掩码，请在保存前复制保存，丢失只能重新生成并保存。复制链接时先选择客户端格式（mihomo / sing-box / Stash 等，mihomo 为默认），完整链接只在登录后生成链接的操作中返回并写入剪贴板，页面仅显示掩码、不进入 DOM / 日志；清除密钥后链接恢复公开。订阅密钥只影响该订阅的独立公开链接，不改动引用它的普通聚合 token。受保护链接统一复制完整 URL（含 `?token=`）；订阅聚合的访问密钥链接先选择输出格式与格式选项（mihomo 默认），其他聚合复制前二次确认「链接包含访问密钥，请勿公开分享」；已保存明文 token 不回显、不进入 DOM / URL / 存储 / 日志 / 截图，Toast 只提示「已复制」。AI 网关已存密钥区只提供「轮换」「复制」两个独立动作（不再有「轮换并复制」）；聚合编辑器已存密钥提供「复制受保护链接」。任何入口拿不到生效 token 时最多 refetch 一次，仍失败就阻止复制并说明原因，绝不静默复制无 token 链接。
 - **聚合配置（七种类型）**：
   - **订阅**：直接勾选资源配置里的代理订阅，发布为固定公开链接，支持多种客户端格式透传。
@@ -114,10 +114,12 @@ docker compose up -d
 # 3. 冒烟：/health、登录、公开链接、AI 网关、监控页
 curl -fsS http://127.0.0.1:8787/health
 
-# 4. 回滚（升级失败时）：停容器，恢复备份目录，再启动上一版镜像
+# 4. 回滚（升级失败时）：停容器，用重命名保留旧目录后恢复备份，再启动上一版镜像
 docker compose stop
-rm -rf data && cp -a "backups/subdeck-$STAMP" data
-rm -rf substore-data && cp -a "backups/substore-$STAMP" substore-data
+mv data "data.bak-$STAMP"
+mv substore-data "substore-data.bak-$STAMP"
+cp -a "backups/subdeck-$STAMP" data
+cp -a "backups/substore-$STAMP" substore-data
 docker compose up -d
 ```
 
@@ -184,6 +186,7 @@ npm start
 | `SUBSTORE_API_URL` | 空 | 外部 Sub-Store 后端地址；仅在关闭内置引擎时使用 |
 | `AI_THINKING_MODE` | `off` | Anthropic 上游未显式收到 `thinking` 时按 `max_tokens` 阈值补 `disabled`；设为 `passthrough` 完全不注入，保留上游默认行为。只对 thinking 策略为「跟随全局阈值」（`auto`，默认）的模型资源生效；设置页的「紧急覆盖」、单个资源的策略与设置页保存的模式优先级更高（设置页留空时才回落到本 env） |
 | `AI_THINKING_MIN_MAX_TOKENS` | `1024` | `max_tokens` 达到该值且不是强制工具选择时不注入 `thinking`；设为 `0` 表示两条路径都从不注入（等价于 `passthrough` 的效果），非法值回落默认。同样只作用于 `auto` 策略的资源；设置页保存的阈值优先于本 env |
+| `SUB_DECK_SQLITE_JOURNAL_MODE` | `wal` | SQLite 日志模式：`wal`（默认，配合 `synchronous=FULL`）或 `delete`（回退到 DELETE + FULL）；其他值启动失败。数据目录必须位于本地文件系统/本地卷，WAL 不支持 NFS/SMB/CIFS |
 | `SUB_DECK_HOLIDAY_SCHEDULER` | 空（启用） | 设为 `0` 时关闭节假日远程定时刷新（启动后首次检查与 60 秒 tick 均不执行）；设置页手动刷新仍可用，求值继续使用已有缓存 / 内置表。`npm test` 默认设置该值为 `0`。D8 的预算执行开关不是环境变量，位于「设置 → AI 计费 → AI 预算执行」，默认开启 |
 | `TRUST_PROXY` | 空 | 可信反向代理（逗号分隔的 IP、CIDR 或主机名，如 `nginx,router.example.com`）。默认不信任 `X-Forwarded-For`；主机名会定期重新解析 |
 | `PROXY_SOCKET` | 空 | 反向代理专用 Unix socket 路径。只有该 socket 上的连接才解析 `X-Forwarded-For`；TCP 直连（包括 nginx 自身）一律记录 socket 对端地址。Docker 入口只允许 `/run/subdeck-proxy/` 下的文件名 |
@@ -688,7 +691,7 @@ https://subdeck.example.com/ai/<slug>
 - 示例：`fixed(0.01) + p * 2 + c * 8 + cr * 0.04 + cc * 2`；`len <= 32000 ? tier("short", fixed(0.01)) : tier("long", fixed(0.05))`；`weekday >= 1 && weekday <= 5 && !holiday ? tier("peak", p * 2 + c * 8) : tier("offpeak", p * 1 + c * 4)`。
 - 限制：trim 后最多 2,000 个 Unicode 字符、AST 最多 500 个节点、嵌套深度最多 32、字面量不超过 `1e9`、单次求值最多 20,000 步；结果必须在 0–1,000,000 之间且为有限数字。除零、负数、`Infinity` / `NaN`、未知变量或函数、属性访问、下标、注释、反引号、转义和科学计数法都会被拒绝；错误消息带中文说明与位置，编辑器会选中对应片段。
 
-设置页「AI 计费 → 中国法定节假日」展示远程数据来源、最近更新时间、覆盖年份与失败原因，可启用 / 关闭远程拉取、调整刷新间隔（6–168 小时，默认 24 小时）、手动刷新与清除缓存；手动 JSON 覆盖仍然保留且优先级最高。远程数据按年写入 `holiday_cache`：主源为 holiday-cn 静态 JSON（jsDelivr，失败回退 `raw.githubusercontent.com`），备用源为 timor.tech；仅 HTTPS、固定 host 白名单、10 秒超时、1 MB 上限、最多 3 次重定向并逐跳 SSRF 校验。评估、保存、预览与 AI 请求只读本地缓存，不会实时调用外部接口；外部接口失败时依次回退到上次成功缓存、内置 2026–2027 表、周一至周五规则。覆盖 JSON 顶层仍为 `{version, source, years}`，每个年份可配置 `holidays` 与 `workdays`（`YYYY-MM-DD`），覆盖年份整体替换远程 / 内置年份。未知年份按非节假日、周一至周五处理；一个日期不能同时出现在两个集合中。错误只记录错误码与 host，不写响应原文；覆盖与缓存数据只影响请求完成时的表达式计费估算，不影响统计读数、公开接口，且只对管理员可见。启动后 5 秒做首次检查、之后每 60 秒 tick；`SUB_DECK_HOLIDAY_SCHEDULER=0` 可关闭定时刷新，手动刷新仍可用。
+设置页「AI 计费 → 中国法定节假日」展示远程数据来源、最近更新时间、覆盖年份与失败原因，可启用 / 关闭远程拉取、调整刷新间隔（6–168 小时，默认 24 小时）、手动刷新与清除缓存；手动 JSON 覆盖仍然保留且优先级最高。远程数据按年写入 `holiday_cache`：主源为 holiday-cn 静态 JSON（jsDelivr，失败回退 `raw.githubusercontent.com`），备用源为 timor.tech；仅 HTTPS、固定 host 白名单、10 秒超时、1 MB 上限、最多 3 次重定向并逐跳 SSRF 校验。评估、保存、预览与 AI 请求只读本地缓存，不会实时调用外部接口；外部接口失败时依次回退到上次成功缓存、内置 2026–2027 表、周一至周五规则。覆盖 JSON 顶层仍为 `{version, source, years}`，每个年份可配置 `holidays` 与 `workdays`（`YYYY-MM-DD`），覆盖年份整体替换远程 / 内置年份。未知年份按非节假日、周一至周五处理；一个日期不能同时出现在两个集合中。错误只记录错误码与 host，不写响应原文；覆盖与缓存数据只影响请求完成时的表达式计费估算，不影响统计读数、公开接口，且只对管理员可见。启动后 5 秒做首次检查、之后每 60 秒 tick；运行中在设置页开启/关闭远程刷新或修改刷新间隔无需重启即生效（`SUB_DECK_HOLIDAY_SCHEDULER=0` 可关闭定时刷新），手动刷新仍可用。
 
 统计中的表达式费用只按计费行定格 `detail.cost` 求和，不在查询时逐条求值，也没有行数 / 时长上限；无键行与 `cost_unknown` 行按「费用未知」计入未知数、不回算。请求完成时的表达式估算仍按保存的表达式与本地节假日缓存计算一次并定格。原用于统计侧回算的六个表达式上限环境变量已随代码删除，不再生效。
 
@@ -1022,6 +1025,7 @@ GET /api/v1/resources/validation
 - **采集器构建与产物**：`npm run build:agent` 固定下载并校验 Go 1.25.5，`CGO_ENABLED=0`，产出 `linux-amd64`、`linux-arm64`、`install.sh`、`SHA256SUMS` 四个公开文件与两个 `linux-amd64.sig`/`linux-arm64.sig` 签名文件（共 6 个，SHA256SUMS 仍只列 install.sh 与两个二进制），写入 `public/agent/<version>/`，不提交 git；生产镜像只从构建阶段复制，不含 Go。构建必须以仓库外 600 的 Ed25519 私钥（`AGENT_SIGNING_KEY` 文件路径 / BuildKit secret `agent_signing_key`）签名，缺少 key 或与采集器源码内置生产公钥不一致时构建失败，私钥不进镜像/日志/argv；`.sig` 只由服务端内部读取，不公开下载、不进入离线包或清单。版本化路径不可变，四件公开产物与清单可经根路径 `/api/v1/host/agent/<version>/...` 公开下载，清单使用标准 `sha256sum` 格式。可选设置 `HOST_AGENT_ASSET_DIR` 指向只读目录（如 `/data/agent-assets`），按 `<version>/` 子目录保留旧版本产物；查找顺序为先 `public/agent` 再该目录，两处都没有返回 404，旧版本长命令与卸载命令因此仍可下载；旧版本目录可只有 4 件（不参与自动升级）。
 - **安装与卸载**：`sh install.sh` 安装，`sh install.sh --uninstall` 卸载；重复安装幂等（升级＝用新版本命令重装），只保留一套调度。下载的 `.sh` 直接执行安装/卸载；离线包解压后执行包内 `install.sh`，其首部带显式离线包标记，只读取包内产物与清单校验（不联网下载二进制），在线 `.sh` 与公开 `install.sh` 始终从 Subdeck 下载；共享同一卸载逻辑。系统矩阵：Debian 12/13、Ubuntu LTS、CentOS 7+/Stream（systemd timer/service）；OpenWrt 优先 procd、不可用时 cron（root 直接执行，不要求 sudo，无 bash 时用卡片默认兼容命令或 `sh` 执行 `.sh`）；群晖 DSM 7/6 使用 cron（`/tmp` 常为 noexec，由安装脚本自动改用私有可执行目录，必要时按输出用 `TMPDIR=/可写卷` 重试）。仅 64 位 Linux（x86_64 → linux-amd64、aarch64 → linux-arm64），32 位 ARM 与非 Linux 明确拒绝；需要 `sha256sum` 或 `openssl` 之一（离线模式不需要 curl/wget）；在线下载强制 HTTPS 并校验证书、禁止重定向，只支持 curl 或 GNU wget（busybox wget、uclient-fetch 能力不足时拒绝并提示安装 curl/GNU wget）；非 root 且无 sudo 时提示需要 root 或 sudo 权限并非零退出。首次试报 401（token 已轮换/主机已删除）会清理本次安装并提示重新生成；试报 400 保留调度并提示校正 NTP/系统时间；试报 429 输出「已跳过试报，定时任务将在下一周期重试」并保留调度，不再误报为网络/服务不可用；其他失败仍提示网络或服务暂不可用并保留调度。
 - **采集器上报错误提示（2.9.1）**：非 2xx 输出一行 `report failed: HTTP <状态码> <分类>`，分类为 401 token 无效或已轮换、400 载荷无效或时钟偏差、409 采样时间戳重复或乱序、429 上报过于频繁（约 60 秒周期，稍后重试）、5xx 服务暂不可用、其他未预期响应；仅追加服务端 JSON 的 `error.message` → `error` → `message` 第一个字符串字段（去控制字符与零宽/方向控制字符等 Unicode Cf、压成单行、自身 token 替换为 `***`、最多 200 字符），不回显 HTML/完整响应体/URL。网络、超时、TLS、重定向统一输出 `report failed: network error`，可选细分 `：timeout`/`：connection`/`：tls`/`：redirect`，不打印 Go 原始错误。退出码保持 401→3、400→4、其余→2；请求、重试与上报周期不变。
+- **采集器本地配置与清理**：手工维护 `/etc/subdeck-agent/config` 时必须是 root 所有的普通文件、权限严格 `0600`（拒绝符号链接、非 root 属主与过宽权限），`base` 仅接受 HTTPS；采集器主机 IP 优先取默认路由接口地址（虚拟网卡不作为首选），无默认路由时回退跳过常见虚拟接口前缀。卸载、安装失败或试报撤销会清理安装目录内 `subdeck-agent.prev` 与 `.prev-*` 临时文件（不跟随符号链接、不删无关文件、空目录才移除），正常自动升级成功仍保留一代 `subdeck-agent.prev` 供回退。
 - **默认行为**：采集器默认每 60 秒上报一次；默认 ICMP 目标 `223.5.5.5`，每周期 3 包、单包超时 1 秒、总预算 ≤5 秒；延迟探测需要 root 或 `CAP_NET_RAW`，权限不足时延迟/丢包显示「—」，其他指标照常上报。旧采集器缺少延迟/虚拟化字段时同样显示「—」，重装后恢复。
 - **上报端点**：`POST /api/v1/host/report` 只接受 `Authorization: Bearer hk_...`，请求体 ≤32 KiB；同一 token 15 秒内只接受一次，时间戳重复/乱序返回 409。端点仅写该主机的采样与最后状态，不提供远程执行。2.9.0 起请求可带可选 `upgrade_result{from,to,status,error}`（白名单/枚举/长度校验，非法整条忽略但仍 200），服务端只保留最近一条枚举/版本/服务端时间；成功响应可按主机开关附带可选 `upgrade`，既有 `ok`、状态码、鉴权、限流与 `no-store` 不变，旧采集器忽略新字段。
 
@@ -1290,13 +1294,20 @@ location / {
 
 数据目录与 SQLite 文件可在 Windows 与 Linux 之间直接迁移：停止服务后整体复制数据目录即可，`secret.key` 必须与 `subdeck.db` 一起复制。
 
-也可以在「设置 → 服务与集成 → 数据备份」下载在线快照：生成 `tar.gz`（含 `subdeck.db`、`secret.key`、`manifest.json` 与 `SHA256SUMS`），需勾选确认，每 IP 每 5 分钟最多 2 次，并写入备份下载操作日志。在线快照不包含 `substore/` 与 `victoriametrics/`，完整冷备仍按下面的命令执行。
+#### SQLite 存储模式（WAL + FULL）
+
+- 服务对 `subdeck.db` 使用 `journal_mode=WAL` + `synchronous=FULL`（不使用会丢失已提交事务的 `NORMAL`）；运行期数据目录会出现 `subdeck.db-wal` 与 `subdeck.db-shm`，它们与 `subdeck.db` 同属数据目录且权限收紧为 0600。停止服务（最后连接关闭）会 checkpoint 并移除伴随文件。
+- 数据目录必须位于本地文件系统/本地 Docker 卷（类型与 `subdeck.db` 一致，`DATA_DIR` 0700）。**WAL 不支持 NFS、SMB/CIFS 等共享或网络文件系统**；不要放在网络挂载上运行。
+- 在线备份统一使用 `db-backup`（`VACUUM INTO` 一致性快照）或自动备份，包内包含单个 `subdeck.db` 快照（不含 `-wal`/`-shm`）；不要直接复制运行中的 `subdeck.db` 作为备份。冷备份或恢复前先停止服务，恢复后不要保留旧库的 `-wal`/`-shm`/`-journal`（`db-restore.js --force` 会清理，并在失败时回滚到恢复前状态）。
+- 回退到 `DELETE` 模式：停止服务后对目标库执行 checkpoint 并切换模式，确认目录下无 `-wal`/`-shm`（例如 `node --input-type=module -e "import { Database } from 'node:sqlite'; const db = new Database(process.argv[1]); db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); console.log(db.prepare('PRAGMA journal_mode=DELETE').get()); db.close();" /绝对路径/DATA_DIR/subdeck.db`）；如需持续以 `DELETE` 运行，启动服务时设置环境变量 `SUB_DECK_SQLITE_JOURNAL_MODE=delete`（默认 `wal`，仍为 `synchronous=FULL`）。切换后数据、密文与 `db-backup`/`db-restore`/`db-migrate` CLI 均保持可用。
+
+也可以在「设置 → 服务与集成 → 数据备份」下载在线快照：生成 `tar.gz`（含 `subdeck.db`、`secret.key`、`manifest.json` 与 `SHA256SUMS`），需勾选确认，每 IP 每 5 分钟最多 2 次，并写入备份下载操作日志。在线导出、自动备份与恢复说明统一提示：包内包含 subdeck.db、secret.key、manifest.json 与 SHA256SUMS；不含 substore/ 与 victoriametrics/。完整冷备与恢复步骤见部署文档「数据、备份与恢复」；恢复前先停止服务（下方「完整冷备与恢复」给出可执行步骤）。
 
 #### 自动备份与异地副本（4.8.0）
 
 「设置 → 服务与集成 → 自动备份与异地副本」可开启每日自动备份（默认关闭，默认 03:00，按服务器本地时区解释；容器可用 `TZ` 调整）。每次生成一个单文件包并写入本地目录（默认 `DATA_DIR/backups`，也可配置为其他绝对路径，目录按 0700 创建、包为 0600）：
 
-- 包内只有 `subdeck.db`（`VACUUM INTO` 在线一致快照）、`secret.key`、`manifest.json` 与 `SHA256SUMS`；不含 `substore/`、`victoriametrics/`、`mcp-work/`、`mcp-home/`、备份目录自身或外部采集器产物。恢复后订阅引擎与长期指标不随之恢复，完整冷备仍按本节上面的命令执行。
+- 包内包含 `subdeck.db`（`VACUUM INTO` 在线一致快照）、`secret.key`、`manifest.json` 与 `SHA256SUMS`；不含 `substore/`、`victoriametrics/`、`mcp-work/`、`mcp-home/`、备份目录自身或外部采集器产物。恢复后订阅引擎与长期指标不随之恢复，完整冷备与恢复步骤见下方「完整冷备与恢复」。
 - 文件名形如 `subdeck-backup-YYYYMMDDTHHMMSSZ-<随机>.tar.gz`，使用 UTC 时间；同一秒重复执行不会覆盖已有文件。本地保留 1–30 份（默认 7），先成功发布新包再删除最旧的本功能文件；只删除匹配前缀与扩展名的普通文件，不删除目录、符号链接、`backup-*`、`web-export-*` 或其他文件。删除失败保留多余文件并在通知/最近记录中提示「清理未完成」。
 - 手动「立即备份」与定时共用同一保留集合，不受自动备份开关限制；运行中再次触发返回 409，手动触发限 3 次/10 分钟。
 - 加密默认关闭。开启后口令只从环境变量 `BACKUP_PASSPHRASE` 读取（页面不收集、不保存）；包为单个 `.tar.gz.enc`（AES-256-GCM + scrypt，每包新 salt/nonce）。口令丢失即无法恢复，旧包不会重新加密；关闭加密只影响之后生成的包。未加密包包含 `secret.key` 与管理员密码哈希，拿到包即可解密全部已保存凭据，请只在可信位置保存。
@@ -1311,11 +1322,15 @@ node dist/scripts/backup-decrypt.js <绝对路径/备份包.tar.gz.enc> <绝对�
 node dist/scripts/db-restore.js --backup <绝对路径/新建空目录> --data-dir <绝对路径/DATA_DIR> --force
 ```
 
-`backup-decrypt.js` 的输出目录须不存在，或为空目录/仅含本工具上次中断残留的临时文件；`db-restore.js` 的 `--backup` 与 `--data-dir` 必须都是绝对路径且目标数据目录须已存在，目标数据目录非空时默认拒绝（退出码 2），需显式 `--force`（先创建 `backups/pre-restore-*` 备份、清理陈旧 `-wal`/`-shm`/`-journal` 后原子替换），空目录可省略 `--force`；`/data` 与仓库内 `data/` 默认禁止，容器内恢复 `/data` 时以 `node` 用户并加 `--allow-data-root`。解密 CLI 会先验证 GCM 认证、包结构、`SHA256SUMS`、数据库完整性与 DB/key 配对，再写出 `subdeck.db`、`secret.key`、`manifest.json`、`SHA256SUMS`（0600）。错误口令、篡改、缺文件或输出目录已存在且非上次中断残留的临时文件都会失败且不留半成品。未加密包无需解密，校验 `SHA256SUMS` 后可直接用 `db-restore.js` 恢复。换过口令的旧包必须使用当时的旧口令；丢失口令没有找回或后门。
+`backup-decrypt.js` 的输出目录须不存在，或为空目录/仅含本工具上次中断残留的临时文件；`db-restore.js` 的 `--backup` 与 `--data-dir` 必须都是绝对路径且目标数据目录须已存在，目标数据目录非空时默认拒绝（退出码 2），需显式 `--force`（先创建 `backups/pre-restore-*` 备份、清理陈旧 `-wal`/`-shm`/`-journal` 后原子替换），空目录可省略 `--force`；`/data` 与仓库内 `data/` 默认禁止；`--allow-data-root` 仅解除容器标准数据根 `/data` 的限制（仓库 `data/`、系统目录与文件系统根仍拒绝），容器内恢复 `/data` 时以 `node` 用户并加 `--allow-data-root`。解密 CLI 会先验证 GCM 认证、包结构、`SHA256SUMS`、数据库完整性与 DB/key 配对，再写出 `subdeck.db`、`secret.key`、`manifest.json`、`SHA256SUMS`（0600）。错误口令、篡改、缺文件或输出目录已存在且非上次中断残留的临时文件都会失败且不留半成品。未加密包无需解密，校验 `SHA256SUMS` 后可直接用 `db-restore.js` 恢复。换过口令的旧包必须使用当时的旧口令；丢失口令没有找回或后门。
 
-> 回退到 4.7.0 只需换回镜像：本期没有新增数据库迁移，自动备份停止，已有本地/远程文件保留但不自动清理；重新升级后配置与最近结果仍在。
+> 回退旧版本不能只换镜像：3.0 起的数据库迁移逐版登记在 `schema_migrations`，旧镜像遇到更高的未知迁移版本会拒绝启动；回退前必须停止服务，并用同一备份点的 `subdeck.db` 与 `secret.key` 成对恢复（`db-restore.js --force`，同时恢复数据库与密钥），自动备份配置与最近结果随数据库恢复；仅替换镜像不足以回滚。
 
-备份（建议先停止容器，保证 SQLite 文件一致）：
+#### 完整冷备与恢复
+
+在线导出与自动备份的包内包含 `subdeck.db`、`secret.key`、`manifest.json` 与 `SHA256SUMS`，不含 `substore/` 与 `victoriametrics/`（统一提示：包内包含 subdeck.db、secret.key、manifest.json 与 SHA256SUMS；不含 substore/ 与 victoriametrics/）。需要连同订阅引擎数据与长期监控指标一起恢复时，按以下步骤执行完整冷备/恢复：
+
+1. **完整冷备**：停止服务后复制整个数据目录 `./data`（含 `subdeck.db`、`secret.key` 与 `victoriametrics/`）以及 `./substore-data`（含 `substore/`）；保持 `data` 目录 0700、`subdeck.db`/`secret.key` 0600，不要只复制运行中的 `subdeck.db`。
 
 ```bash
 docker compose stop
@@ -1326,11 +1341,31 @@ cp -a substore-data "backups/substore-$STAMP"
 docker compose start
 ```
 
-> 容器运行中直接 `tar`/复制 `/data` 时，VictoriaMetrics 的 `victoriametrics/` 可能处于不一致状态，恢复后可能无法读取或丢失最近数据；最稳的是上面的停容器冷备份。备份清单必须包含 `subdeck.db`、`secret.key` 与 `victoriametrics/`；旧镜像回滚时忽略该目录，不要手工删除。
+> `victoriametrics/` 位于 `data/` 下、`substore/` 位于 `substore-data/` 下；备份清单必须包含 `subdeck.db`、`secret.key` 与 `victoriametrics/` 以及 `substore/`。容器运行中直接 `tar`/复制 `/data` 时，VictoriaMetrics 的 `victoriametrics/` 可能处于不一致状态，恢复后可能无法读取或丢失最近数据；最稳的是上面的停容器冷备份。旧镜像回滚时忽略该目录，不要手工删除。
 
-恢复时把备份目录内容放回 `./data` / `./substore-data` 再启动即可。`secret.key` 必须与数据库一起备份，否则已保存的 AI 助手 Key、AI 模型上游 Key、通知渠道配置、资源版本 payload、整包配置版本、主机 token、服务监控目标/摘要、服务状态页 token 与 MCP 配置都无法解密（可在「AI 设置」、AI 模型资源、通知渠道、监控页或 MCP 页面重新填写；历史版本内容无法恢复）。
+2. **完整恢复**：停止服务后把备份的 `data` 内容与 `substore-data` 内容分别放回 `./data` 与 `./substore-data`（保持 `subdeck.db` 与 `secret.key` 成对、数据目录 0700、文件 0600），启动服务后检查公开链接、密钥、监控与 VM 长期历史。`secret.key` 必须与数据库一起备份，否则已保存的 AI 助手 Key、AI 模型上游 Key、通知渠道配置、资源版本 payload、整包配置版本、主机 token、服务监控目标/摘要、服务状态页 token 与 MCP 配置都无法解密（可在「AI 设置」、AI 模型资源、通知渠道、监控页或 MCP 页面重新填写；历史版本内容无法恢复）。
 
-资源版本历史保存在 `subdeck.db` 的 `resource_versions` 表中；整包配置的版本快照保存在 `aggregate_versions` 表中。资源导出只包含当前内容，不包含版本历史；需要保留可回滚的历史时请备份整个 `data/`（含 `secret.key`）。版本清理只删除超出保留策略的记录，不影响当前资源与公开链接；整包配置默认保留 50 个版本 / 180 天，可在设置页调整。
+```bash
+docker compose stop
+# 先校验备份完整：关键文件齐全；若备份含 manifest.json/SHA256SUMS，先校验哈希
+test -f "backups/subdeck-$STAMP/subdeck.db" && test -f "backups/subdeck-$STAMP/secret.key"
+if [ -f "backups/subdeck-$STAMP/SHA256SUMS" ]; then
+  (cd "backups/subdeck-$STAMP" && sha256sum -c SHA256SUMS)
+fi
+# 用重命名保留旧目录（不要直接 rm -rf）；确认恢复成功后再手动清理旧目录
+mv data "data.bak-$STAMP"
+mv substore-data "substore-data.bak-$STAMP"
+cp -a "backups/subdeck-$STAMP" data
+cp -a "backups/substore-$STAMP" substore-data
+docker compose start
+# 检查服务、公开链接、密钥与长期历史正常后，再删除 data.bak-$STAMP 与 substore-data.bak-$STAMP
+```
+
+> `SUB_DECK_SQLITE_JOURNAL_MODE` 必须与服务启动配置一致：恢复、迁移、备份 CLI 与服务使用同一值（默认 `wal`；回退 `delete` 时请同时设置 `delete`）。默认 `wal` 下对仍为 DELETE 的库执行 `db-backup` 会把源连接切到 WAL；如需保持 DELETE，服务与 CLI 都需设置 `SUB_DECK_SQLITE_JOURNAL_MODE=delete`。
+
+在线快照/自动备份包恢复（`db-restore.js --force`）只恢复数据库与密钥，不含 `substore/` 与 `victoriametrics/`，恢复后订阅引擎与长期指标不随之恢复；需要两者时使用上面的完整冷备。
+
+资源版本历史保存在 `subdeck.db` 的 `resource_versions` 表中；整包配置的版本快照保存在 `aggregate_versions` 表中。资源导出只包含当前内容，不包含版本历史；需要保留可回滚的历史时请备份整个 `data/`（含 `secret.key`）。版本清理只删除超出保留策略的记录，不影响当前资源与公开链接；整包配置默认保留 50 个版本 / 180 天，可在设置页调整。保存新的保留数量或天数后会立即清理一次旧版本（每个资源与聚合至少保留最新 1 个）；清理失败不影响保存生效，界面会显示告警并可「重试清理」或等下次定时清理。
 
 数据库还保存以下数据，均不需要单独备份文件：`holiday_cache` / `holiday_fetch_state`（节假日缓存与拉取状态，按年覆盖 4 年窗口）、`tvbox_check_runs` / `tvbox_checks` / `tvbox_live_channels`（TVBox 体检批次、结果与 24 小时频道缓存，批次保留 200 次 / 90 天）、`ai_upstream_keys`（上游 key 密文与掩码）、`ai_usage_counters`（日 / 月用量，保留 13 个月）、`aggregate_versions`（整包配置版本）、`mcp_servers`（MCP 配置密文）。
 

@@ -109,6 +109,7 @@ interface SurfaceOptions {
   getFilingNumbers?: NonNullable<AuthRoutesOptions['getFilingNumbers']>;
   services?: SurfaceServices;
   staticRoot?: string;
+  internalErrorSink?: unknown;
 }
 
 /** 未注入 auth 服务时保持 base 的 fail-closed：调用即抛 TypeError（500 固定错误体）。 */
@@ -181,7 +182,11 @@ export async function registerSurface(app: SurfaceApp, options: SurfaceOptions =
       registerNotificationsRoutes(app, b3bContext);
     }
     if (options.services.b4) {
-      const b4Context = { ...routeContext, b4: options.services.b4 };
+      const b4Context = {
+        ...routeContext,
+        b4: options.services.b4,
+        internalErrorSink: options.internalErrorSink,
+      };
       registerB4HostsRoutes(app, b4Context);
       registerB4MonitorsRoutes(app, b4Context);
       registerB4StatusPagesRoutes(app, b4Context);

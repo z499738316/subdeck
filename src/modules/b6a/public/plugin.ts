@@ -219,12 +219,20 @@ async function handleProfile(
   query: URLSearchParams,
 ) {
   mark(ctx, reply, { kind: 'subscription', targetType: 'aggregate', slug, variant: 'profile' });
-  const aggregate = findAggregate(ctx.aggregates, slug, 'profile');
-  if (!aggregate || !aggregate.enabled || isAggregateExpired(aggregate.expiresAt)) {
+  const profileRequest = ctx.aggregates.createProfileRequest?.(slug) || null;
+  const aggregate = profileRequest
+    ? profileRequest.aggregate
+    : findAggregate(ctx.aggregates, slug, 'profile');
+  if (
+    !aggregate ||
+    aggregate.kind !== 'profile' ||
+    !aggregate.enabled ||
+    isAggregateExpired(aggregate.expiresAt)
+  ) {
     notFound(reply);
     return;
   }
-  const allowed = getPublicAggregate(ctx, request, reply, slug, query, 'profile');
+  const allowed = getPublicAggregate(ctx, request, reply, slug, query, 'profile', aggregate);
   if (!allowed) {
     notFound(reply);
     return;
@@ -237,7 +245,7 @@ async function handleProfile(
   });
   try {
     const baseUrl = ctx.publicBase ? ctx.publicBase(request.raw) : '';
-    const result = ctx.content.buildProfile(allowed, baseUrl);
+    const result = ctx.content.buildProfile(allowed, baseUrl, profileRequest);
     sendPublicContent(request, reply, result.body, result.contentType);
   } catch (err) {
     if (err instanceof HttpError && err.status === 409) {
@@ -303,12 +311,15 @@ async function handleProfileRuleProvider(
   key: string,
   query: URLSearchParams,
 ) {
-  const aggregate = findAggregate(ctx.aggregates, slug, 'profile');
+  const profileRequest = ctx.aggregates.createProfileRequest?.(slug) || null;
+  const aggregate = profileRequest
+    ? profileRequest.aggregate
+    : findAggregate(ctx.aggregates, slug, 'profile');
   if (!aggregate || !aggregate.enabled) {
     notFound(reply);
     return;
   }
-  if (!getPublicAggregate(ctx, request, reply, slug, query, 'profile')) {
+  if (!getPublicAggregate(ctx, request, reply, slug, query, 'profile', aggregate)) {
     notFound(reply);
     return;
   }

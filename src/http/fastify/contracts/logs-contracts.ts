@@ -4,7 +4,7 @@
  */
 import { PAGINATION } from './common-contracts.js';
 
-export const ACCESS_LOG_RANGES = ['24h', '7d', '30d', '90d'];
+export const ACCESS_LOG_RANGES = ['24h', '7d', '30d', '90d', '180d', '365d'];
 export const ACCESS_LOG_KINDS = [
   'subscription',
   'rules',

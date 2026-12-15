@@ -99,7 +99,7 @@ export interface ProfileContentDeps extends ProfileNormalizeDeps {
   subscriptionLinkInfo(
     name: string,
     options?: { create?: boolean },
-  ): { publicPath: string; accessToken?: string };
+  ): { publicPath: string; accessToken?: string } | null;
 }
 
 export interface ProfilePortSetting {

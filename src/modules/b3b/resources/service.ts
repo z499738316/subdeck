@@ -83,7 +83,7 @@ export interface ResourcesServices {
   remove(id: unknown, revision: unknown): unknown;
   duplicate(id: unknown): unknown;
   availability(id: unknown, query: AvailabilityOptions): unknown;
-  sync(id: unknown, revision: unknown): Promise<unknown>;
+  sync(id: unknown, revision: unknown, options?: { signal?: AbortSignal }): Promise<unknown>;
   import(body: ImportPreviewInput): Promise<unknown>;
   previewRuleFormat(query: PreviewQuery): unknown;
   listVersions(id: unknown, query: PaginationQuery): unknown;
@@ -171,7 +171,8 @@ export function createResourcesServices({
     remove: (id: unknown, revision: unknown) => remove(ctx, id, revision),
     duplicate: (id: unknown) => duplicate(ctx, id),
     availability: (id: unknown, query: AvailabilityOptions) => availability(ctx, id, query),
-    sync: (id: unknown, revision: unknown) => sync(ctx, id, revision),
+    sync: (id: unknown, revision: unknown, options?: { signal?: AbortSignal }) =>
+      sync(ctx, id, revision, options),
     import: (body: ImportPreviewInput) => importOnce(ctx, body),
     previewRuleFormat: (query: PreviewQuery) => ruleFormat(ctx, query),
     listVersions: (id: unknown, query: PaginationQuery) => versionsList(ctx, id, query),

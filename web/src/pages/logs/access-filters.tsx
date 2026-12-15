@@ -10,7 +10,6 @@ import { SearchInput } from '@/components/common/search-input';
 import { cn } from '@/lib/utils';
 import {
   ACCESS_KIND_OPTIONS,
-  ACCESS_RANGES,
   ACCESS_STATUS_OPTIONS,
   rangeLabel,
   type AccessKind,
@@ -149,6 +148,7 @@ function accessSearchClear({
 
 export interface AccessFiltersProps {
   range: AccessRange;
+  rangeOptions: readonly AccessRange[];
   kind: AccessKind;
   status: AccessStatus;
   q: string;
@@ -177,7 +177,7 @@ export function AccessFilters(props: AccessFiltersProps) {
   return (
     <PageToolbar ariaLabel="访问日志筛选" className="flex-col items-stretch md:flex-col">
       <div className="flex flex-wrap items-center gap-2" data-testid="access-filters">
-        <RangeChips value={props.range} options={ACCESS_RANGES} onChange={props.onRange} />
+        <RangeChips value={props.range} options={props.rangeOptions} onChange={props.onRange} />
         <span className="text-meta text-dim">范围 {rangeLabel(props.range)}</span>
         {typeof props.total === 'number' ? (
           <span className="text-meta text-muted">结果 {props.total} 条</span>

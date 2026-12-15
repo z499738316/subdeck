@@ -13,7 +13,7 @@ type InjectOptions = {
   remoteAddress?: string;
 };
 type InjectResult = { statusCode: number; payload: string; headers: Record<string, string> };
-type InternalRecord = { code?: string; name?: string; requestId?: string };
+type InternalRecord = { code?: string; name?: string; requestId?: string; message?: string };
 type RouteRequest = { body: unknown };
 type TestHandler = (...args: never[]) => unknown;
 type RouteRegistrar = {
@@ -211,7 +211,7 @@ test('429 rate_limited：Retry-After 只在响应头', async () => {
   assert.equal(limited.headers['set-cookie'], undefined);
 });
 
-test('500 internal_error：固定文案，日志只记 name/code/requestId', async () => {
+test('500 internal_error：固定文案，日志脱敏 name/message/code/requestId', async () => {
   const before = internalErrors.length;
   const response = await inject({ method: 'GET', url: '/api/v1/__errors/server' });
   const error = assertErrorResponse(response, 500, 'internal_error');
@@ -219,9 +219,12 @@ test('500 internal_error：固定文案，日志只记 name/code/requestId', asy
   assert.equal(internalErrors.length, before + 1);
   const record = internalErrors.at(-1);
   assert.ok(record);
-  assert.deepEqual(Object.keys(record).sort(), ['code', 'name', 'requestId']);
+  assert.deepEqual(Object.keys(record).sort(), ['code', 'message', 'name', 'requestId']);
+  assert.equal(record.name, 'Error');
+  assert.equal(record.code, '');
+  assert.equal(record.message, '[REDACTED] [REDACTED] [path] [sql]');
   assert.equal(record.requestId, response.headers['x-request-id']);
-  assert.doesNotMatch(JSON.stringify(record), /sk-|\/data\/|SELECT|secret/i);
+  assert.doesNotMatch(JSON.stringify(record), /sk-|\/srv\/|\/data\/|SELECT|secret/i);
 });
 
 test('成功响应不出现 error，错误响应不出现 data', async () => {

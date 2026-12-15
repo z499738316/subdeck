@@ -17,6 +17,7 @@ import { defaultFsOps } from '../src/modules/backup/fs-ops.js';
 import { decryptCiphertext, encryptCiphertext } from '../src/platform/crypto.js';
 import { seedAggregate, seedResource } from './helpers/b3b-seed.ts';
 import { createBackupAutoService } from '../src/modules/backup/service.js';
+import { categorizeBackupError } from '../src/modules/backup/pipeline.js';
 
 const FINAL_PATTERN = /^subdeck-backup-\d{8}T\d{6}Z-[0-9a-f]{6}\.tar\.gz(?:\.enc)?$/;
 
@@ -570,4 +571,19 @@ test('AC-10 磁盘满/目录变符号链接：本次失败、无半成品、主�
   assert.equal(linked.outcome, 'failed');
   assert.equal(linked.category, 'permission');
   assert.deepEqual(backupFiles(ctx.backupDir), []);
+});
+
+test('AC-11 备份错误分类：外键冲突映射为 local/integrity，不回落 unknown', () => {
+  const conflict = Object.assign(new Error('foreign key conflict'), {
+    code: 'BACKUP_FOREIGN_KEY_CONFLICT',
+  });
+  assert.deepEqual(categorizeBackupError(conflict), { stage: 'local', category: 'integrity' });
+  assert.deepEqual(categorizeBackupError({ cause: conflict }), {
+    stage: 'local',
+    category: 'integrity',
+  });
+  assert.deepEqual(categorizeBackupError({ code: 'BACKUP_INTEGRITY_FAILED' }), {
+    stage: 'local',
+    category: 'integrity',
+  });
 });

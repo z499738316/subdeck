@@ -50,6 +50,7 @@ export interface HolidayDocumentDeps {
 export interface HolidayDocumentOptions {
   deadline: number;
   cacheRow?: HolidayCacheRow | null;
+  signal?: AbortSignal;
 }
 
 type CheckedSourceUrl = { error: string } | { url: URL; host: string };
@@ -414,11 +415,26 @@ async function parseResponse(
   return successResult(response, document, currentHost, rawBytes, { source, year, started, deps });
 }
 
+function failureFor(code: string, host: string, started: number): HolidayFetchResult {
+  return failure(code, { host, durationMs: Date.now() - started });
+}
+
+function bindAbort(controller: AbortController, signal?: AbortSignal): () => void {
+  if (!signal) return () => {};
+  if (signal.aborted) {
+    controller.abort();
+    return () => {};
+  }
+  const onAbort = () => controller.abort();
+  signal.addEventListener('abort', onAbort, { once: true });
+  return () => signal.removeEventListener('abort', onAbort);
+}
+
 async function fetchFromTarget(
   target: URL,
   source: string,
   year: number,
-  { deadline, cacheRow = null }: HolidayDocumentOptions,
+  { deadline, cacheRow = null, signal }: HolidayDocumentOptions,
   deps: HolidayDocumentDeps,
   started: number,
 ): Promise<HolidayFetchResult> {
@@ -426,15 +442,15 @@ async function fetchFromTarget(
   let currentHost = current.hostname.replace(/^\[|\]$/g, '').toLowerCase();
   const context = { source, year, started, cacheRow, deps };
   for (let redirect = 0; redirect <= deps.HOLIDAY_MAX_REDIRECTS; redirect += 1) {
+    if (signal?.aborted) return failureFor('aborted', currentHost, started);
     const remaining = deadline - Date.now();
-    if (remaining <= 0) {
-      return failure('timeout', { host: currentHost, durationMs: Date.now() - started });
-    }
+    if (remaining <= 0) return failureFor('timeout', currentHost, started);
     const controller = new AbortController();
     const timer = setTimeout(
       () => controller.abort(),
       Math.min(deps.HOLIDAY_FETCH_TIMEOUT_MS, remaining),
     );
+    const unbindAbort = bindAbort(controller, signal);
     try {
       const request = await fetchOnce(current, currentHost, controller, context);
       if (request.failure) return request.failure;
@@ -462,15 +478,14 @@ async function fetchFromTarget(
       return await parseResponse(response, source, year, currentHost, started, deps);
     } catch (err) {
       const detail = err as { name?: unknown } | null | undefined;
-      if (detail?.name === 'AbortError') {
-        return failure('timeout', { host: currentHost, durationMs: Date.now() - started });
-      }
+      if (detail?.name === 'AbortError') return failureFor('timeout', currentHost, started);
       throw err;
     } finally {
       clearTimeout(timer);
+      unbindAbort();
     }
   }
-  return failure('redirects', { host: currentHost, durationMs: Date.now() - started });
+  return failureFor('redirects', currentHost, started);
 }
 
 export async function fetchHolidayDocument(

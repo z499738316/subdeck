@@ -6,16 +6,25 @@
  * - dataDir 策略（B2 返工 M2）：字面路径与 realpath 都不得是文件系统根、/data
  *   或仓库 data；dataDir 自身不允许是符号链接，父级符号链接按 realpath 复检。
  * - busy_timeout 只在显式打开时设置，默认 5000ms。
+ * - W1-1：非只读写连接统一 journal_mode=WAL + synchronous=FULL（读回校验，
+ *   失败 fail-fast，不静默降级）；SUB_DECK_SQLITE_JOURNAL_MODE=delete 可回退
+ *   DELETE+FULL；只读连接不改模式、不创建 sidecar。
  * - 错误信息不含绝对路径，便于 CLI 输出脱敏。
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Database } from 'node:sqlite';
 import type { PlatformDatabase } from '../types/db.js';
 import { PlatformError } from './errors.js';
 
 export const DEFAULT_BUSY_TIMEOUT_MS = 5000;
+export const SQLITE_JOURNAL_MODE = 'wal';
+export const SQLITE_SYNCHRONOUS_FULL = 2;
+export const SQLITE_JOURNAL_MODE_ENV = 'SUB_DECK_SQLITE_JOURNAL_MODE';
+export type SqliteJournalMode = 'wal' | 'delete';
+const SQLITE_SIDECAR_SUFFIXES = ['-wal', '-shm', '-journal'] as const;
 
 const PLATFORM_DIR = path.dirname(fileURLToPath(import.meta.url));
 // 源码布局 <repo>/src/platform 与构建布局 <repo>/dist/src/platform 都要解析到真实仓库根：
@@ -214,26 +223,206 @@ function setBusyTimeout(db: PlatformDatabase, busyTimeoutMs: number): void {
   }
 }
 
+function pragmaScalar(db: PlatformDatabase, statement: string): string {
+  const row = db.prepare(statement).get() as Record<string, unknown> | undefined;
+  if (row === undefined) return '';
+  const value = Object.values(row)[0];
+  return value === undefined || value === null ? '' : String(value);
+}
+
+/** 读取回退开关：默认 WAL；SUB_DECK_SQLITE_JOURNAL_MODE=delete 切回 DELETE+FULL。 */
+export function resolveSqliteJournalMode(env: NodeJS.ProcessEnv = process.env): SqliteJournalMode {
+  const raw = String(env[SQLITE_JOURNAL_MODE_ENV] ?? '')
+    .trim()
+    .toLowerCase();
+  if (!raw) return SQLITE_JOURNAL_MODE;
+  if (raw === 'wal' || raw === 'delete') return raw;
+  throw new PlatformError(
+    'DATABASE_MODE_UNSUPPORTED',
+    `${SQLITE_JOURNAL_MODE_ENV} 只支持 wal 或 delete`,
+  );
+}
+
+function enableJournalMode(db: PlatformDatabase, mode: SqliteJournalMode): void {
+  const target = mode === 'wal' ? 'WAL' : 'DELETE';
+  let readback: string;
+  try {
+    const changed = db.prepare(`PRAGMA journal_mode = ${target}`).get() as
+      Record<string, unknown> | undefined;
+    readback = String(changed?.journal_mode ?? '').toLowerCase();
+    if (readback === mode) readback = pragmaScalar(db, 'PRAGMA journal_mode').toLowerCase();
+  } catch (err) {
+    throw new PlatformError(
+      'DATABASE_MODE_UNSUPPORTED',
+      mode === 'wal'
+        ? '数据库无法启用 WAL 日志模式；请使用本地文件系统'
+        : '数据库无法切换到 DELETE 日志模式；请确认没有活动连接',
+      { cause: err },
+    );
+  }
+  if (readback !== mode) {
+    throw new PlatformError(
+      'DATABASE_MODE_UNSUPPORTED',
+      mode === 'wal'
+        ? '数据库不支持 WAL 日志模式；请使用本地文件系统'
+        : '数据库未能切换到 DELETE 日志模式；请确认没有活动连接',
+    );
+  }
+}
+
+function enforceFullSynchronous(db: PlatformDatabase): void {
+  try {
+    db.prepare('PRAGMA synchronous = FULL').get();
+    if (Number(pragmaScalar(db, 'PRAGMA synchronous')) === SQLITE_SYNCHRONOUS_FULL) return;
+  } catch (err) {
+    throw new PlatformError('DATABASE_MODE_UNSUPPORTED', '数据库无法启用 synchronous=FULL', {
+      cause: err,
+    });
+  }
+  throw new PlatformError('DATABASE_MODE_UNSUPPORTED', '数据库 synchronous=FULL 未生效');
+}
+
+/** -wal/-shm/-journal 不得被 group/other 读写；发现过宽权限时收紧为 0600。 */
+export function tightenSqliteSidecars(databasePath: string): void {
+  for (const suffix of SQLITE_SIDECAR_SUFFIXES) {
+    const sidecar = `${databasePath}${suffix}`;
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(sidecar);
+    } catch {
+      continue;
+    }
+    if (stat.isSymbolicLink() || !stat.isFile()) continue;
+    if ((stat.mode & 0o077) === 0) continue;
+    try {
+      fs.chmodSync(sidecar, 0o600);
+    } catch (err) {
+      throw new PlatformError('DATABASE_PERMISSIONS_FAILED', '数据库日志文件权限收紧失败', {
+        cause: err,
+      });
+    }
+  }
+}
+
+/** 写连接统一模式：busy_timeout + WAL/DELETE + synchronous=FULL，读回校验失败即 fail-fast。 */
+export function configureWriteConnection(
+  db: PlatformDatabase,
+  databasePath: string,
+  busyTimeoutMs: number = DEFAULT_BUSY_TIMEOUT_MS,
+  mode: SqliteJournalMode = resolveSqliteJournalMode(),
+): void {
+  const timeout = validateBusyTimeout(busyTimeoutMs);
+  setBusyTimeout(db, timeout);
+  enableJournalMode(db, mode);
+  enforceFullSynchronous(db);
+  tightenSqliteSidecars(databasePath);
+}
+
+/** 以 immutable 只读打开快照：不创建 -wal/-shm，不写源目录。 */
+export function openImmutableSnapshot(databasePath: string): PlatformDatabase {
+  try {
+    return new Database(`${pathToFileURL(databasePath).href}?immutable=1`, { readOnly: true });
+  } catch (err) {
+    throw new PlatformError('DATABASE_OPEN_FAILED', '无法只读打开数据库快照', { cause: err });
+  }
+}
+
+function hasSidecarFile(databasePath: string): boolean {
+  return SQLITE_SIDECAR_SUFFIXES.some((suffix) => fs.existsSync(`${databasePath}${suffix}`));
+}
+
+/**
+ * 受控临时副本校验连接（M1）：把源库与已有 sidecar 复制到 0700 临时目录后再打开，
+ * 校验失败或关闭都不触碰源文件（不改写库头、不 checkpoint、不删除/新增 sidecar）。
+ * 源库不存在或无法复制时返回 null 或抛错；调用方负责在 finally 调用 cleanup。
+ */
+export function openDatabaseCopyForReadCheck(
+  databasePath: string,
+  { busyTimeoutMs }: { busyTimeoutMs?: number } = {},
+): { db: PlatformDatabase; cleanup: () => void } | null {
+  const timeout = validateBusyTimeout(busyTimeoutMs);
+  const { existed } = assertDatabaseTarget(databasePath);
+  if (!existed) return null;
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-check-'));
+  try {
+    fs.chmodSync(tempDir, 0o700);
+    const tempDbPath = path.join(tempDir, path.basename(databasePath));
+    fs.copyFileSync(databasePath, tempDbPath, fs.constants.COPYFILE_EXCL);
+    fs.chmodSync(tempDbPath, 0o600);
+    for (const suffix of SQLITE_SIDECAR_SUFFIXES) {
+      const source = `${databasePath}${suffix}`;
+      let stat: fs.Stats;
+      try {
+        stat = fs.lstatSync(source);
+      } catch {
+        continue;
+      }
+      if (stat.isSymbolicLink() || !stat.isFile()) continue;
+      const target = `${tempDbPath}${suffix}`;
+      fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
+      fs.chmodSync(target, 0o600);
+    }
+    const { db } = openPlatformDatabase(tempDbPath, { busyTimeoutMs: timeout, applyMode: false });
+    let closed = false;
+    return {
+      db,
+      cleanup: () => {
+        if (closed) return;
+        closed = true;
+        try {
+          db.close();
+        } catch {
+          /* ignore */
+        }
+        try {
+          fs.rmSync(tempDir, { recursive: true, force: true });
+        } catch {
+          /* ignore */
+        }
+      },
+    };
+  } catch (err) {
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
+    throw err;
+  }
+}
+
 /**
  * 打开平台数据库。是否建库/迁移由调用方决定；本函数只做目标校验、
- * 新文件 0600 与 busy_timeout，不执行任何迁移。
+ * 新文件 0600、busy_timeout，以及默认对非只读连接应用 WAL+FULL（或 env 回退 DELETE+FULL）。
+ * applyMode=false 仅供不写库的校验连接使用（密钥/迁移预检走副本校验）：
+ * 只设 busy_timeout，避免在密钥校验前改写库头/创建 sidecar。
  */
 export function openPlatformDatabase(
   databasePath: string,
-  { busyTimeoutMs, readOnly = false }: { busyTimeoutMs?: number; readOnly?: boolean } = {},
+  {
+    busyTimeoutMs,
+    readOnly = false,
+    applyMode = true,
+  }: { busyTimeoutMs?: number; readOnly?: boolean; applyMode?: boolean } = {},
 ): { db: PlatformDatabase; existed: boolean } {
   const timeout = validateBusyTimeout(busyTimeoutMs);
   const { existed } = assertDatabaseTarget(databasePath);
   let db: PlatformDatabase;
   try {
-    db = readOnly ? new Database(databasePath, { readOnly: true }) : new Database(databasePath);
+    if (readOnly && !hasSidecarFile(databasePath)) {
+      db = openImmutableSnapshot(databasePath);
+    } else {
+      db = readOnly ? new Database(databasePath, { readOnly: true }) : new Database(databasePath);
+    }
   } catch (err) {
+    if (err instanceof PlatformError) throw err;
     throw new PlatformError('DATABASE_OPEN_FAILED', '无法打开数据库', { cause: err });
   }
   try {
     // 目标库强制 0600（新建与既有库都收紧），readOnly 不改变源文件权限。
     if (!readOnly) fs.chmodSync(databasePath, 0o600);
-    setBusyTimeout(db, timeout);
+    if (readOnly || !applyMode) setBusyTimeout(db, timeout);
+    else configureWriteConnection(db, databasePath, timeout);
   } catch (err) {
     db.close();
     if (err instanceof PlatformError) throw err;

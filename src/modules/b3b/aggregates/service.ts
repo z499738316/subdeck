@@ -1,6 +1,6 @@
 /* B3b aggregates 3.0 管理服务：CRUD/预览/链接 + profile/预算子服务。 */
 import { HttpError } from '../../../infra/errors.js';
-import { readPagination, paginationOf } from '../service.js';
+import { readPagination } from '../service.js';
 import type { PageQuery } from '../pagination.js';
 import { isAggregateExpired } from '../../../shared/aggregate-expiry.js';
 import {
@@ -29,7 +29,7 @@ import { createProfileHelpers } from './content.js';
 import { createProfileVersionStore } from './versions.js';
 import { createAggregatePreview } from './preview.js';
 import { createSubstoreGateway } from './gateway.js';
-import { buildAggregateLink, getFormats, legacyAggregatePath } from './links.js';
+import { buildAggregateLink } from './links.js';
 import type { AggregateLinkResult, LinkOptionsInput } from './links.js';
 import { createNodeStatsService } from './node-stats/service.js';
 import { normalizeProfileConfigCore } from '../../profile/service.js';
@@ -216,30 +216,7 @@ function list(ctx: AggregateRuntimeContext, query: ListQuery = {}) {
   const q = String(query.q || '')
     .trim()
     .slice(0, 100);
-  let rows = ctx.repository
-    .listRows()
-    .map((row) => internalOf(ctx, row))
-    .filter((aggregate): aggregate is InternalAggregate => aggregate !== null);
-  if (kind) rows = rows.filter((aggregate) => aggregate.kind === kind);
-  if (q) {
-    rows = rows.filter((aggregate) =>
-      [
-        aggregate.name,
-        aggregate.slug,
-        legacyAggregatePath(aggregate),
-        ...aggregateSubscriptionNames(aggregate),
-      ]
-        .join('\n')
-        .includes(q),
-    );
-  }
-  const total = rows.length;
-  const slice = rows.slice((page - 1) * pageSize, page * pageSize);
-  return {
-    items: slice.map((aggregate) => ctx.views.serializeView(aggregate)),
-    pagination: paginationOf({ page, pageSize, total }),
-    meta: { formats: getFormats() },
-  };
+  return ctx.views.listPage(ctx.repository.listRows(), { kind, q, page, pageSize });
 }
 
 function get(ctx: AggregateRuntimeContext, id: unknown) {
@@ -567,8 +544,13 @@ export function createAggregatesServices({
     // 公开订阅输出（B6a）复用同一套内部聚合/视图/链接生成逻辑，不直接读旧 db。
     findInternalBySlug: (slug: unknown) => internalOf(ctx, ctx.repository.findRowBySlug(slug)),
     findInternalById: (id: unknown) => internalOf(ctx, ctx.repository.findRowById(id)),
+    createProfileRequest: (slug: unknown) => {
+      const row = ctx.repository.findRowBySlug(slug);
+      if (!row || row.kind !== 'profile') return null;
+      return ctx.content.openProfileRequest(row);
+    },
     buildPublicProfileContent: (aggregate: InternalAggregate, options: ProfileContentOptions) =>
-      ctx.content.buildProfileContent(aggregate, options),
+      ctx.content.buildPublicProfileContent(aggregate, options),
     preparePublicProfileLinks: (config: { subscriptions?: unknown } | null | undefined) =>
       ctx.content.prepareLinks(config),
     findPublicResource: (id: unknown) => ctx.views.findResourceById(id),

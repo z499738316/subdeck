@@ -14,7 +14,12 @@ import path from 'node:path';
 import { Database } from 'node:sqlite';
 import type { PlatformDatabase, SqlValue } from '../types/db.js';
 import { PlatformError } from './errors.js';
-import { assertAbsolutePath, validateBusyTimeout } from './database-file.js';
+import {
+  assertAbsolutePath,
+  configureWriteConnection,
+  openImmutableSnapshot,
+  validateBusyTimeout,
+} from './database-file.js';
 import {
   assertKeyBufferMatchesDatabase,
   collectCiphertextSamples,
@@ -24,6 +29,8 @@ import {
 
 export const BACKUP_MANIFEST_SCHEMA = 'subdeck.backup';
 export const BACKUP_MANIFEST_VERSION = 1;
+export const BACKUP_FOREIGN_KEY_CONFLICT_MESSAGE =
+  '备份快照 foreign_key_check 发现外键冲突，拒绝创建备份';
 
 export type BackupWarning = { code: string; message: string };
 
@@ -77,10 +84,6 @@ export type BackupSummary = {
 };
 
 type KeyState = { present: boolean; key?: Buffer; warning?: BackupWarning };
-
-function quoteSqlString(value: unknown): string {
-  return `'${String(value).replace(/'/g, "''")}'`;
-}
 
 /**
  * 备份父目录只校验、不无条件收紧权限：仅对本次新建的目录 chmod 0700。
@@ -179,7 +182,7 @@ function inspectSnapshot(snapshotPath: string): {
   integrity: IntegrityReport;
   rowCounts: Record<string, number>;
 } {
-  const db = new Database(snapshotPath, { readOnly: true });
+  const db = openImmutableSnapshot(snapshotPath);
   try {
     db.exec('PRAGMA query_only = ON');
     return { integrity: integrityReport(db), rowCounts: tableCounts(db) };
@@ -188,15 +191,11 @@ function inspectSnapshot(snapshotPath: string): {
   }
 }
 
-function vacuumInto(dbPath: string, snapshotPath: string, busyTimeoutMs: number): string {
-  const db = new Database(dbPath);
+function vacuumInto(sourceDb: PlatformDatabase, snapshotPath: string): string {
   try {
-    db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`);
-    db.exec(`VACUUM INTO ${quoteSqlString(snapshotPath)}`);
+    sourceDb.prepare('VACUUM INTO ?').run(snapshotPath);
   } catch (err) {
     throw new PlatformError('BACKUP_SNAPSHOT_FAILED', 'VACUUM INTO 生成快照失败', { cause: err });
-  } finally {
-    db.close();
   }
   fs.chmodSync(snapshotPath, 0o600);
   return sha256File(snapshotPath);
@@ -298,25 +297,24 @@ function resolveKeyState({
 function createManifestAndBundle({
   bundleDir,
   sourceDb,
-  sourceDbPath,
   sourceKeyPath,
   appVersion,
-  timeout,
   keyState,
 }: {
   bundleDir: string;
   sourceDb: PlatformDatabase;
-  sourceDbPath: string;
   sourceKeyPath: string;
   appVersion: string;
-  timeout: number;
   keyState: KeyState;
 }): BackupManifest {
   const snapshotPath = path.join(bundleDir, 'subdeck.db');
-  const dbSha256 = vacuumInto(sourceDbPath, snapshotPath, timeout);
+  const dbSha256 = vacuumInto(sourceDb, snapshotPath);
   const snapshot = inspectSnapshot(snapshotPath);
   if (snapshot.integrity.integrity !== 'ok') {
     throw new PlatformError('BACKUP_INTEGRITY_FAILED', '备份快照 integrity_check 未通过');
+  }
+  if (snapshot.integrity.foreign_keys !== 'ok') {
+    throw new PlatformError('BACKUP_FOREIGN_KEY_CONFLICT', BACKUP_FOREIGN_KEY_CONFLICT_MESSAGE);
   }
   const stat = fs.statSync(snapshotPath);
   // 无 key 分支的 KeyState 与 manifest.secret_key 同形（present + 可选 warning）；
@@ -381,7 +379,7 @@ export function createBackup({
   let sourceDb: PlatformDatabase | undefined;
   try {
     sourceDb = new Database(sourceDbPath);
-    sourceDb.exec(`PRAGMA busy_timeout = ${timeout}`);
+    configureWriteConnection(sourceDb, sourceDbPath, timeout);
     const samples = collectCiphertextSamples(sourceDb);
     const keyState = resolveKeyState({
       sourceDb,
@@ -392,10 +390,8 @@ export function createBackup({
     const manifest = createManifestAndBundle({
       bundleDir,
       sourceDb,
-      sourceDbPath,
       sourceKeyPath,
       appVersion,
-      timeout,
       keyState,
     });
     publishBundle(bundleDir, backupDir);

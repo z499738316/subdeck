@@ -93,24 +93,52 @@ it('订阅示例使用无后缀 /sub/example，不再显示 .yaml', () => {
   expect(screen.queryByText(/\.yaml/)).toBeNull();
 });
 
-describe('版本保留策略', () => {
+function settingsWithCleanup(
+  overrides: Parameters<typeof makeSettingsResponse>[0],
+  cleanup: { status: 'done' | 'failed'; deleted: number; error?: string },
+) {
+  const base = makeSettingsResponse(overrides);
+  return { ...base, data: { ...base.data, retentionCleanup: cleanup } };
+}
+
+async function enterRetention(
+  user: ReturnType<typeof userEvent.setup>,
+  values: { count?: string; days?: string },
+) {
+  if (values.count !== undefined) {
+    await user.clear(screen.getByTestId('field-retention-count'));
+    await user.type(screen.getByTestId('field-retention-count'), values.count);
+  }
+  if (values.days !== undefined) {
+    await user.clear(screen.getByTestId('field-retention-days'));
+    await user.type(screen.getByTestId('field-retention-days'), values.days);
+  }
+}
+
+describe('版本保留策略·保存与清理结果', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it('降低保留值需危险确认后才保存', async () => {
+  it('降低保留值需危险确认后才保存，并展示新确认文案与清理结果', async () => {
     const user = userEvent.setup();
     apiMocks.saveSettings.mockResolvedValue(
-      makeSettingsResponse({ versionRetentionCount: 20, versionRetentionDays: 100 }),
+      settingsWithCleanup(
+        { versionRetentionCount: 20, versionRetentionDays: 100 },
+        { status: 'done', deleted: 3 },
+      ),
     );
     renderWithProviders(<RetentionPanel settings={makeSettings()} />);
-    await user.clear(screen.getByTestId('field-retention-count'));
-    await user.type(screen.getByTestId('field-retention-count'), '20');
-    await user.clear(screen.getByTestId('field-retention-days'));
-    await user.type(screen.getByTestId('field-retention-days'), '100');
+    expect(screen.getByText('每资源与聚合版本保留策略')).toBeInTheDocument();
+    await enterRetention(user, { count: '20', days: '100' });
     await user.click(screen.getByTestId('action-save-retention'));
 
     expect(await screen.findByText('保存保留策略')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        '保存后立即按新策略清理一次旧版本；超出保留数量或天数的版本会被删除且无法恢复（每个资源与聚合至少保留最新 1 个版本）。继续保存？',
+      ),
+    ).toBeInTheDocument();
     expect(apiMocks.saveSettings).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: '保存并清理' }));
     await waitFor(() =>
@@ -119,6 +147,72 @@ describe('版本保留策略', () => {
         versionRetentionDays: 100,
       }),
     );
+    expect(await screen.findByText('保存成功，清理 3 个旧版本。')).toBeInTheDocument();
+    expect(toastMocks.success).toHaveBeenCalledWith('版本保留策略保存成功');
+  });
+
+  it('清理 0 个旧版本显示无超出文案', async () => {
+    const user = userEvent.setup();
+    apiMocks.saveSettings.mockResolvedValue(
+      settingsWithCleanup(
+        { versionRetentionCount: 60, versionRetentionDays: 180 },
+        { status: 'done', deleted: 0 },
+      ),
+    );
+    renderWithProviders(<RetentionPanel settings={makeSettings()} />);
+    await enterRetention(user, { count: '60' });
+    await user.click(screen.getByTestId('action-save-retention'));
+    expect(await screen.findByText('保存成功，没有超出保留策略的旧版本。')).toBeInTheDocument();
+  });
+});
+
+describe('版本保留策略·清理失败与错误', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('清理失败显示告警块，重试清理同值触发并可恢复成功', async () => {
+    const user = userEvent.setup();
+    apiMocks.saveSettings
+      .mockResolvedValueOnce(
+        settingsWithCleanup(
+          { versionRetentionDays: 60 },
+          { status: 'failed', deleted: 0, error: '清理旧版本失败，请稍后重试' },
+        ),
+      )
+      .mockResolvedValueOnce(
+        settingsWithCleanup({ versionRetentionDays: 60 }, { status: 'done', deleted: 2 }),
+      );
+    renderWithProviders(<RetentionPanel settings={makeSettings()} />);
+    await enterRetention(user, { days: '60' });
+    await user.click(screen.getByTestId('action-save-retention'));
+    await user.click(await screen.findByRole('button', { name: '保存并清理' }));
+
+    expect(await screen.findByText('保留策略保存成功，旧版本清理失败')).toBeInTheDocument();
+    expect(
+      screen.getByText('清理旧版本失败，请稍后重试。可点「重试清理」，或等下次定时清理。'),
+    ).toBeInTheDocument();
+    await user.click(screen.getByTestId('action-retry-retention-cleanup'));
+    await waitFor(() => expect(apiMocks.saveSettings).toHaveBeenCalledTimes(2));
+    expect(apiMocks.saveSettings).toHaveBeenLastCalledWith({
+      versionRetentionCount: 50,
+      versionRetentionDays: 60,
+    });
+    expect(await screen.findByText('保存成功，清理 2 个旧版本。')).toBeInTheDocument();
+    expect(screen.queryByText('保留策略保存成功，旧版本清理失败')).toBeNull();
+  });
+
+  it('恢复默认提示与保存失败保留输入', async () => {
+    const user = userEvent.setup();
+    apiMocks.saveSettings.mockRejectedValueOnce(new ApiError({ message: '保存失败', status: 500 }));
+    renderWithProviders(<RetentionPanel settings={makeSettings()} />);
+    await enterRetention(user, { count: '30' });
+    await user.click(screen.getByTestId('action-save-retention'));
+    await user.click(await screen.findByRole('button', { name: '保存并清理' }));
+    expect(await screen.findByText('保存失败')).toBeInTheDocument();
+    expect(screen.getByTestId('field-retention-count')).toHaveValue(30);
+    await user.click(screen.getByTestId('action-reset-retention'));
+    expect(screen.getByText('恢复默认值，点击保存后生效。')).toBeInTheDocument();
   });
 });
 

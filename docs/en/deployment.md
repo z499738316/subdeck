@@ -182,10 +182,28 @@ cp -a substore-data "backups/substore-$STAMP"
 docker compose start
 ```
 
-- The backup list must include `subdeck.db`, `secret.key` and `victoriametrics/`.
-- Restore by putting the backed-up contents back into `./data` and `./substore-data` and starting the container.
-- Backups contain the password hash and the encryption key. Store them with restrictive permissions.
-- `npm run db:backup -- --data-dir <DATA_DIR> --out <BACKUP_DIR>` creates a `VACUUM INTO` snapshot with `manifest.json` and `SHA256SUMS`; `npm run db:restore -- --backup <BACKUP_DIR> --data-dir <DATA_DIR> --force` restores it and keeps a pre-restore backup.
+- The backup list must include `subdeck.db`, `secret.key` and `victoriametrics/`, plus `substore/` (inside `substore-data`).
+- Restore by putting the backed-up `data` contents back into `./data` and `substore-data` contents back into `./substore-data`, then start the container and check public links, keys, monitoring and VM history. The online/automated package contains `subdeck.db`, `secret.key`, `manifest.json` and `SHA256SUMS` only; `substore/` and `victoriametrics/` are not included, so a full restore requires the cold backup steps above (stop the service; keep `DATA_DIR` 0700 and `subdeck.db`/`secret.key` 0600; keep the database and `secret.key` paired).
+
+```bash
+docker compose stop
+# Verify the backup before restoring: required files exist; verify hashes when manifest/SHA256SUMS are present
+test -f "backups/subdeck-$STAMP/subdeck.db" && test -f "backups/subdeck-$STAMP/secret.key"
+if [ -f "backups/subdeck-$STAMP/SHA256SUMS" ]; then
+  (cd "backups/subdeck-$STAMP" && sha256sum -c SHA256SUMS)
+fi
+# Rename the old directories instead of deleting them; remove them only after a successful restore
+mv data "data.bak-$STAMP"
+mv substore-data "substore-data.bak-$STAMP"
+cp -a "backups/subdeck-$STAMP" data
+cp -a "backups/substore-$STAMP" substore-data
+docker compose start
+# Check the service, public links, keys and VM history, then remove data.bak-$STAMP and substore-data.bak-$STAMP
+```
+
+- Keep `SUB_DECK_SQLITE_JOURNAL_MODE` consistent between the service and the backup/restore/migrate CLIs (default `wal`; set `delete` on both when rolling back to DELETE). In default `wal` mode, running `db-backup` against a database still in DELETE mode switches the source connection to WAL; set `SUB_DECK_SQLITE_JOURNAL_MODE=delete` on both the service and the CLI if it must stay DELETE.
+- Backups contain the password hash and the encryption key. Store them with restrictive permissions (0600 files, 0700 directory).
+- `npm run db:backup -- --data-dir <DATA_DIR> --out <BACKUP_DIR>` creates a `VACUUM INTO` snapshot with `manifest.json` and `SHA256SUMS`; `npm run db:restore -- --backup <BACKUP_DIR> --data-dir <DATA_DIR> --force` restores it and keeps a pre-restore backup. Both refuse a database with foreign-key conflicts; restore also rejects historical packages carrying a conflict marker.
 
 ### Automated local backups and WebDAV replicas (4.8.0)
 
@@ -204,7 +222,14 @@ node dist/scripts/backup-decrypt.js <package.tar.gz.enc> <new-empty-directory>
 node dist/scripts/db-restore.js --backup <new-empty-directory> --data-dir <DATA_DIR>
 ```
 
-The CLI writes the decrypted stream to a `0600` temporary file with a `.partial` suffix inside the new `0700` output directory, and publishes the four final files only after GCM authentication, package structure, `SHA256SUMS`, database integrity and DB/key pairing have all passed. Wrong passphrase, tampering, missing entries or a non-empty output directory fails and removes the temporary plaintext together with the directory created for this run. It never accepts a command-line passphrase. `SIGINT`, `SIGTERM` and `SIGHUP` also remove the temporary file before exiting. If the process is killed with `SIGKILL` or the host loses power after decryption has started, a `.partial` plaintext archive can remain in the output directory (file `0600`, directory `0700`); delete that directory or any `.subdeck-restore-*` entry before retrying. The next run cleans a directory that contains only such temporary entries and reuses it. Unencrypted packages can be verified with `SHA256SUMS` and restored directly. Packages encrypted with an older passphrase still need that old passphrase. Rolling back to 4.7.0 only requires the previous image: this release has no new database migrations, automated backups stop, and existing local/remote files are kept.
+The CLI writes the decrypted stream to a `0600` temporary file with a `.partial` suffix inside the new `0700` output directory, and publishes the four final files only after GCM authentication, package structure, `SHA256SUMS`, database integrity and DB/key pairing have all passed. Wrong passphrase, tampering, missing entries or a non-empty output directory fails and removes the temporary plaintext together with the directory created for this run. It never accepts a command-line passphrase. `SIGINT`, `SIGTERM` and `SIGHUP` also remove the temporary file before exiting. If the process is killed with `SIGKILL` or the host loses power after decryption has started, a `.partial` plaintext archive can remain in the output directory (file `0600`, directory `0700`); delete that directory or any `.subdeck-restore-*` entry before retrying. The next run cleans a directory that contains only such temporary entries and reuses it. Unencrypted packages can be verified with `SHA256SUMS` and restored directly. Packages encrypted with an older passphrase still need that old passphrase. Rolling back to an older image cannot be done by swapping the image alone: starting from 3.0, every database migration is recorded in `schema_migrations`, and an older image refuses to start when it meets a newer unknown migration. Stop the service and restore the matching `subdeck.db` and `secret.key` as a pair from the same backup point (`db-restore.js --force`); automated backup settings and recent runs travel with the database. Keep `substore/` and `victoriametrics/` in a full cold backup: the online/automated package contains only `subdeck.db`, `secret.key`, `manifest.json` and `SHA256SUMS`, never `substore/` or `victoriametrics/`.
+
+### SQLite storage mode (WAL + FULL)
+
+- `subdeck.db` runs with `journal_mode=WAL` and `synchronous=FULL` (never `NORMAL`, which can lose the last committed transaction). During runtime the data directory contains `subdeck.db-wal` and `subdeck.db-shm` with mode 0600; stopping the service checkpoints and removes them.
+- Keep `DATA_DIR` (0700) on a local filesystem or local Docker volume. **WAL does not support NFS, SMB/CIFS or other shared/network filesystems.**
+- Use `db-backup` (`VACUUM INTO`) or automated backups for online snapshots; the package contains only `subdeck.db` without `-wal`/`-shm`. Do not copy a live `subdeck.db` as a backup. Stop the service before cold backup or restore, and never keep stale `-wal`/`-shm`/`-journal` files next to a restored database (`db-restore.js --force` clears them and rolls back on failure).
+- Rollback to `DELETE`: stop the service, run `PRAGMA wal_checkpoint(TRUNCATE)` then `PRAGMA journal_mode=DELETE` on `DATA_DIR/subdeck.db` via `node:sqlite`, and confirm no `-wal`/`-shm` sidecar remains. To keep running in `DELETE` mode set `SUB_DECK_SQLITE_JOURNAL_MODE=delete` when starting the service (default `wal`, still `synchronous=FULL`). Data, ciphertext, `db-backup`, `db-restore` and `db-migrate` keep working after the switch.
 
 ## 6. Upgrade from 2.10.2 to 3.0
 
@@ -254,7 +279,7 @@ docker exec -u node <container> node /app/scripts/db-restore.js \
   --backup <BACKUP_DIR> --data-dir /data --force --allow-data-root
 ```
 
-`--allow-data-root` only lifts the `/data` and repository `data/` restriction; system directories and the filesystem root remain rejected. `--force` first creates a `backups/pre-restore-*` copy, clears stale `-wal`/`-shm`/`-journal` files, then atomically replaces the database and key. Without `--force`, restoring into a non-empty directory exits with code `2` and changes nothing.
+`--allow-data-root` only lifts the container data-root `/data` restriction; the repository `data/` directory, system directories and the filesystem root remain rejected. `--force` first creates a `backups/pre-restore-*` copy, clears stale `-wal`/`-shm`/`-journal` files, then atomically replaces the database and key; if any step fails after replacement starts, the previous database, key and sidecars are restored. Without `--force`, restoring into a non-empty directory exits with code `2` and changes nothing.
 
 - Image rollback alone is not sufficient after a successful 3.0 migration: restore the matching database and key as a pair.
 - If migration fails, the target is not published and the source remains unchanged; continue using 2.10.2.

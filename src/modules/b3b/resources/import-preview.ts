@@ -48,6 +48,7 @@ export interface RuleFormatPreview {
 export interface SyncDeps {
   fetchImpl?: FetchLike | null;
   clock?: () => number;
+  signal?: AbortSignal;
 }
 
 export interface PreviewQuery {
@@ -168,12 +169,13 @@ export async function syncResource(
   db: PlatformDatabase,
   row: ResourceRow,
   expectedRevision: unknown,
-  { fetchImpl = outboundFetch, clock = Date.now }: SyncDeps = {},
+  { fetchImpl = outboundFetch, clock = Date.now, signal }: SyncDeps = {},
 ) {
   const sourceUrl = String(row.source_url || '').trim();
   if (!sourceUrl) {
     throw new HttpError(409, '该资源没有配置来源链接', { code: 'resource_no_source' });
   }
+  if (signal?.aborted) return { changed: false, warnings: [] };
   let result;
   try {
     result = await importResourceFromUrl({
@@ -182,19 +184,24 @@ export async function syncResource(
       ruleType: row.kind === 'rules' ? row.rule_type : '',
       fetchImpl,
       maxBytes: FETCH_MAX_BYTES,
+      ...(signal ? { signal } : {}),
     });
   } catch (err) {
+    if (signal?.aborted) return { changed: false, warnings: [] };
     const mapped = mapFetchError(err as { message?: unknown; status?: unknown } | null | undefined);
     noteSyncFailure(db, row, expectedRevision, clock, mapped);
     throw mapped;
   }
+  if (signal?.aborted) return { changed: false, warnings: [] };
   try {
     if (Number(result.bytes) > CONTENT_MAX_BYTES) throw contentTooLarge();
     assertConvertedContentLimit(result);
   } catch (err) {
+    if (signal?.aborted) return { changed: false, warnings: [] };
     noteSyncFailure(db, row, expectedRevision, clock, err);
     throw err;
   }
+  if (signal?.aborted) return { changed: false, warnings: [] };
   const changed = String(result.content) !== String(row.content ?? '');
   const nowIso = new Date(clock()).toISOString();
   if (changed) {

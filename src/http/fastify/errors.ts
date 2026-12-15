@@ -8,13 +8,14 @@
  * - 404/405 用“去 query → 解码一次”的 pathname 判定，405 只匹配显式 API 路由。
  */
 import { HttpError } from '../../infra/errors.js';
-import { moduleLogger } from '../../infra/logger.js';
 import { applyRequestIdHeader } from './request-id.js';
 import { applySecurityHeaders } from './security.js';
 import { normalizeDetails } from './error-details.js';
 import { sanitizeText } from './text.js';
 import { decodePathname, isApiPath, isExternalPath, matchApiRoute } from './route-path.js';
 import { externalFrameworkKind, sendExternalFrameworkError } from './external-framework.js';
+import { logInternalError } from './routes/b4-external-helpers.js';
+export { logInternalError };
 
 export { sanitizeText };
 export {
@@ -40,7 +41,6 @@ declare module '../../infra/errors.js' {
   }
 }
 
-const LOG_MODULE = 'http-errors';
 const CODE_PATTERN = /^[a-z][a-z0-9_]{1,63}$/;
 
 export const ERROR_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
@@ -311,15 +311,9 @@ function validationFieldErrors(validation: ValidationEntry[], error: ErrorLike) 
   });
 }
 
-function logInternalError(sink: unknown, error: ErrorLike, request: ErrorRequest) {
-  const record = {
-    name: sanitizeText(error?.name || 'Error', 64) || 'Error',
-    code: sanitizeText(error?.code || '', 64),
-    requestId: sanitizeText(request?.id || '', 128),
-  };
+function logErrorSafely(sink: unknown, error: ErrorLike, request: ErrorRequest) {
   try {
-    if (typeof sink === 'function') sink(record);
-    else moduleLogger(LOG_MODULE).error('未处理的错误', record);
+    logInternalError(sink, error, request);
   } catch {
     // 日志失败不影响错误响应；不再递归记录。
   }
@@ -459,7 +453,7 @@ export function createFrameworkErrors({ internalErrorSink }: { internalErrorSink
     } else if (error?.code !== 'FST_ERR_BAD_URL') {
       status = 500;
       code = 'internal_error';
-      logInternalError(internalErrorSink, error, request);
+      logErrorSafely(internalErrorSink, error, request);
     }
     try {
       sendApiError(reply, request, { status, code });
@@ -517,6 +511,7 @@ export function registerErrorHandling(
     // 外部冻结面不被 3.0 错误体改写；路由应自行输出协议原生错误，这里只做兜底。
     if (request.routeOptions?.config?.external === true) {
       if (reply.raw?.headersSent) {
+        logErrorSafely(internalErrorSink, error, request);
         try {
           reply.raw.destroy();
         } catch {
@@ -534,11 +529,12 @@ export function registerErrorHandling(
           .type('text/plain; charset=utf-8');
         return reply.send('Too Many Requests');
       }
+      logErrorSafely(internalErrorSink, error, request);
       reply.code(500).header('Cache-Control', 'no-store').type('text/plain; charset=utf-8');
       return reply.send('Internal Server Error');
     }
     const normalized = normalizeError(error);
-    if (normalized.log) logInternalError(internalErrorSink, error, request);
+    if (normalized.log) logErrorSafely(internalErrorSink, error, request);
     sendApiError(reply, request, normalized);
   });
 

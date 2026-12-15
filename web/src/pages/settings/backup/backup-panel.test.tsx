@@ -102,6 +102,18 @@ beforeEach(() => {
   apiMocks.runBackupAuto.mockResolvedValue(makeStatus({ state: 'running_local' }));
 });
 
+it('自动备份面板备份范围说明与在线导出、恢复说明共用文案', async () => {
+  await renderPanel();
+  const note = screen.getByTestId('backup-scope-note');
+  expect(note).toHaveTextContent(
+    '包内包含 subdeck.db、secret.key、manifest.json 与 SHA256SUMS；不含 substore/ 与 victoriametrics/。',
+  );
+  expect(note).toHaveTextContent(
+    '完整冷备与恢复步骤见部署文档「数据、备份与恢复」；恢复前先停止服务。',
+  );
+  expect(screen.queryByText('包内只有数据库、密钥与校验清单。')).toBeNull();
+});
+
 describe('自动备份面板 · 默认与口令状态', () => {
   it('默认关闭、未配置、未加密警告常驻，口令未配置时加密开关禁用', async () => {
     await renderPanel();
@@ -643,9 +655,28 @@ describe('恢复说明', () => {
     expect(within(dialog).getByText(/离线解密 CLI/)).toBeInTheDocument();
     expect(within(dialog).getByText(/不接受命令行参数/)).toBeInTheDocument();
     expect(
-      within(dialog).getByText('用 scripts/db-restore.mjs 恢复到数据目录。'),
+      within(dialog).getByText(
+        'node dist/scripts/db-restore.js --backup <绝对路径/备份目录> --data-dir <绝对路径/DATA_DIR> --force',
+      ),
     ).toBeInTheDocument();
-    expect(within(dialog).getByText(/不含 substore\/ 与 victoriametrics\//)).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        'node dist/scripts/backup-decrypt.js <绝对路径/备份包.tar.gz.enc> <绝对路径/新建空目录>',
+      ),
+    ).toBeInTheDocument();
+    expect(dialog.textContent).not.toContain('db-restore.mjs');
+    expect(
+      within(dialog).getByText(
+        '包内包含 subdeck.db、secret.key、manifest.json 与 SHA256SUMS；不含 substore/ 与 victoriametrics/。',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        '完整冷备与恢复步骤见部署文档「数据、备份与恢复」；恢复前先停止服务。',
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText('完整冷备')).toBeInTheDocument();
+    expect(within(dialog).getByText(/停止服务后复制整个数据目录/)).toBeInTheDocument();
     expect(within(dialog).queryByText(/上传备份包/)).toBeNull();
   });
 });

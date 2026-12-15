@@ -10,6 +10,7 @@ import {
   makeSettingsResponse,
   makeTraffic,
 } from './logs-fixtures';
+import { ApiError } from '@/lib/errors';
 import { AccessLogsTab } from './access-logs-tab';
 
 const apiMocks = vi.hoisted(() => ({
@@ -196,6 +197,78 @@ describe('访问日志详情与状态', () => {
     await user.click(screen.getAllByRole('button', { name: /重试/ })[0]);
     expect((await screen.findAllByText('主订阅')).length).toBeGreaterThan(0);
     await waitFor(() => expect(apiMocks.accessLogs).toHaveBeenCalledTimes(3));
+  });
+});
+
+describe('访问日志保留期范围选项', () => {
+  it('保留期 365 时显示 180/365 天选项并可请求；traffic 映射 30d', async () => {
+    apiMocks.settings.mockResolvedValue(makeSettingsResponse('365'));
+    const user = userEvent.setup();
+    renderAccess('/logs?tab=access&kind=ai');
+    await waitFor(() => expect(apiMocks.settings).toHaveBeenCalled());
+    expect(await screen.findByRole('button', { name: '180 天' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '365 天' })).toBeInTheDocument();
+    expect(screen.getByText(/访问日志保留 365 天/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '365 天' }));
+    await waitFor(() =>
+      expect(apiMocks.accessLogs).toHaveBeenCalledWith(expect.objectContaining({ range: '365d' })),
+    );
+    expect(screen.getByTestId('location').textContent).toContain('range=365d');
+    await waitFor(() => expect(apiMocks.trafficStats).toHaveBeenLastCalledWith({ range: '30d' }));
+  });
+});
+
+describe('访问日志保留期收敛与错误', () => {
+  it('保留期 90 时隐藏 180/365；URL 365d 先等待设置再收敛到 90d', async () => {
+    let resolveSettings: (value: unknown) => void = () => {};
+    apiMocks.settings.mockImplementationOnce(
+      () => new Promise((resolve) => (resolveSettings = resolve)),
+    );
+    renderAccess('/logs?tab=access&range=365d');
+    expect(screen.queryByTestId('location')?.textContent).toContain('range=365d');
+    expect(apiMocks.accessLogs).not.toHaveBeenCalled();
+    resolveSettings(makeSettingsResponse('90'));
+    await waitFor(() =>
+      expect(apiMocks.accessLogs).toHaveBeenCalledWith(expect.objectContaining({ range: '90d' })),
+    );
+    expect(apiMocks.accessLogs).not.toHaveBeenCalledWith(
+      expect.objectContaining({ range: '365d' }),
+    );
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('range=90d'));
+    expect(screen.queryByRole('button', { name: '180 天' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '365 天' })).toBeNull();
+  });
+
+  it('设置读取失败按 90 天选项运行且不阻塞查询', async () => {
+    apiMocks.settings.mockRejectedValueOnce(new Error('settings down'));
+    renderAccess();
+    await waitFor(() =>
+      expect(apiMocks.accessLogs).toHaveBeenCalledWith(expect.objectContaining({ range: '7d' })),
+    );
+    expect(screen.queryByRole('button', { name: '180 天' })).toBeNull();
+    expect(screen.getByText(/访问日志保留 90 天/)).toBeInTheDocument();
+  });
+
+  it('invalid_range 展示可执行错误文案与重试', async () => {
+    apiMocks.settings.mockResolvedValue(makeSettingsResponse('365'));
+    const message = '查询范围超过当前保留期（90 天）；改选较小范围，或到「日志设置」调整保留期。';
+    apiMocks.accessLogs
+      .mockRejectedValueOnce(new ApiError({ message, status: 422, code: 'invalid_range' }))
+      .mockResolvedValueOnce(makeAccessPage({ items: [makeAccessLog()] }));
+    const user = userEvent.setup();
+    renderAccess('/logs?tab=access&range=365d');
+    expect((await screen.findAllByText(message)).length).toBeGreaterThan(0);
+    await user.click(screen.getAllByRole('button', { name: /重试/ })[0]);
+    expect((await screen.findAllByText('主订阅')).length).toBeGreaterThan(0);
+  });
+
+  it('非法 range 参数回落 7d 并从 URL 清除', async () => {
+    renderAccess('/logs?tab=access&range=bad');
+    await waitFor(() =>
+      expect(apiMocks.accessLogs).toHaveBeenCalledWith(expect.objectContaining({ range: '7d' })),
+    );
+    await waitFor(() => expect(screen.getByTestId('location').textContent).not.toContain('range='));
   });
 });
 

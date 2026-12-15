@@ -1,5 +1,5 @@
 /* B3b aggregates 3.0 repository（隐藏链接/订阅状态/版本/缓存/资源读取）。 */
-import { parseJson } from './repository.js';
+import { chunksOf, cleanIds, parseJson } from './repository.js';
 import { bindRepo } from './bind.js';
 import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
 
@@ -19,6 +19,21 @@ export interface HiddenLinkView {
   publicPath: string;
   accessToken: string;
   revision: number;
+}
+export interface HiddenLinkEntry {
+  link: HiddenLinkView;
+  subscriptionNames: string[];
+}
+export interface NodeStatsSummary {
+  format: string;
+  nodeCount: number;
+  statsAt: string;
+  partial: boolean;
+}
+export interface TvboxCacheInfo {
+  cachedAt: string;
+  bytes: number;
+  lastError: string;
 }
 
 export interface ResourceRow extends SqlRow {
@@ -141,6 +156,13 @@ function listHiddenLinks(db: PlatformDatabase): HiddenLinkView[] {
   return hiddenRows(db).map(linkView);
 }
 
+function listHiddenLinkEntries(db: PlatformDatabase): HiddenLinkEntry[] {
+  return hiddenRows(db).map((row) => ({
+    link: linkView(row),
+    subscriptionNames: subscriptionLinkNames(row),
+  }));
+}
+
 function updateHiddenLinkToken(
   db: PlatformDatabase,
   name: unknown,
@@ -156,6 +178,18 @@ function updateHiddenLinkToken(
     );
   }
   return rows.length;
+}
+
+function updateHiddenLinkTokenById(
+  db: PlatformDatabase,
+  id: unknown,
+  token: string | null | undefined,
+  now: string,
+): number {
+  const result = db
+    .prepare('UPDATE aggregates SET access_token = ?, updated_at = ? WHERE id = ?')
+    .run(token || null, now, Number(id));
+  return Number(result.changes || 0);
 }
 
 function insertHiddenLink(
@@ -223,6 +257,21 @@ function findSubscriptionAccessToken(db: PlatformDatabase, name: unknown): strin
   );
 }
 
+function findSubscriptionAccessTokens(db: PlatformDatabase, names: unknown): Map<string, string> {
+  const out = new Map<string, string>();
+  const clean = [...new Set((Array.isArray(names) ? names : []).map(String))];
+  for (const group of chunksOf(clean)) {
+    const marks = group.map(() => '?').join(',');
+    const rows = db
+      .prepare(
+        `SELECT name, secret_encrypted FROM subscription_access_tokens WHERE name IN (${marks})`,
+      )
+      .all(...group) as Array<{ name: string; secret_encrypted: string | null }>;
+    for (const row of rows) out.set(String(row.name), row.secret_encrypted || '');
+  }
+  return out;
+}
+
 function countAggregateKeys(db: PlatformDatabase, aggregateId: unknown): AggregateKeyCount {
   return db
     .prepare(
@@ -242,6 +291,26 @@ function findResourceRow(db: PlatformDatabase, id: unknown): ResourceRow | null 
   return (
     (db.prepare('SELECT * FROM resources WHERE id = ?').get(Number(id)) as ResourceRow) || null
   );
+}
+
+function listAggregateKeyCounts(
+  db: PlatformDatabase,
+  ids: unknown,
+): Map<number, AggregateKeyCount> {
+  const out = new Map<number, AggregateKeyCount>();
+  for (const group of chunksOf(cleanIds(ids))) {
+    const marks = group.map(() => '?').join(',');
+    const rows = db
+      .prepare(
+        `SELECT aggregate_id, COUNT(*) AS total, COALESCE(SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END), 0) AS enabled
+           FROM aggregate_access_keys WHERE aggregate_id IN (${marks}) GROUP BY aggregate_id`,
+      )
+      .all(...group) as Array<{ aggregate_id: number; total: number; enabled: number }>;
+    for (const row of rows) {
+      out.set(Number(row.aggregate_id), { total: row.total, enabled: row.enabled });
+    }
+  }
+  return out;
 }
 
 function countEnabledUpstreamKeys(db: PlatformDatabase, resourceId: unknown): number {
@@ -389,10 +458,7 @@ function clearSubscriptionContentCache(db: PlatformDatabase, aggregateId: unknow
   );
 }
 
-function getTvboxCacheInfo(
-  db: PlatformDatabase,
-  aggregateId: unknown,
-): { cachedAt: string; bytes: number; lastError: string } {
+function getTvboxCacheInfo(db: PlatformDatabase, aggregateId: unknown): TvboxCacheInfo {
   const row = db
     .prepare(
       'SELECT cached_at, length(content) AS bytes, last_error FROM aggregate_tvbox_cache WHERE aggregate_id = ?',
@@ -407,6 +473,31 @@ function getTvboxCacheInfo(
   };
 }
 
+function listTvboxCacheInfo(db: PlatformDatabase, ids: unknown): Map<number, TvboxCacheInfo> {
+  const out = new Map<number, TvboxCacheInfo>();
+  for (const group of chunksOf(cleanIds(ids))) {
+    const marks = group.map(() => '?').join(',');
+    const rows = db
+      .prepare(
+        `SELECT aggregate_id, cached_at, length(content) AS bytes, last_error FROM aggregate_tvbox_cache WHERE aggregate_id IN (${marks})`,
+      )
+      .all(...group) as Array<{
+      aggregate_id: number;
+      cached_at?: string;
+      bytes?: number;
+      last_error?: string;
+    }>;
+    for (const row of rows) {
+      out.set(Number(row.aggregate_id), {
+        cachedAt: row.cached_at || '',
+        bytes: Number(row.bytes) || 0,
+        lastError: row.last_error || '',
+      });
+    }
+  }
+  return out;
+}
+
 function clearTvboxCache(db: PlatformDatabase, aggregateId: unknown): void {
   db.prepare('DELETE FROM aggregate_tvbox_cache WHERE aggregate_id = ?').run(Number(aggregateId));
 }
@@ -414,15 +505,23 @@ function clearTvboxCache(db: PlatformDatabase, aggregateId: unknown): void {
 const HIDDEN_FNS = {
   findHiddenLink,
   listHiddenLinks,
+  listHiddenLinkEntries,
   updateHiddenLinkToken,
+  updateHiddenLinkTokenById,
   insertHiddenLink,
   countHiddenLinksForSubscription,
   deleteHiddenLinksForSubscription,
 };
-const STATE_FNS = { listSubscriptionStates, isSubscriptionEnabled, findSubscriptionAccessToken };
+const STATE_FNS = {
+  listSubscriptionStates,
+  isSubscriptionEnabled,
+  findSubscriptionAccessToken,
+  findSubscriptionAccessTokens,
+};
 const RESOURCE_FNS = {
   listResourceRowsByKind,
   findResourceRow,
+  listAggregateKeyCounts,
   countEnabledUpstreamKeys,
   countAggregateKeys,
 };
@@ -441,6 +540,7 @@ const CACHE_FNS = {
   listSubscriptionContentCache,
   clearSubscriptionContentCache,
   getTvboxCacheInfo,
+  listTvboxCacheInfo,
   clearTvboxCache,
 };
 

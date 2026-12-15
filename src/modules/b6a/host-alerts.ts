@@ -14,7 +14,7 @@
  * - 正文只含名称、分组、指标、当前值、阈值、持续时间与本地时间。
  */
 import { errText } from '../../infra/logger.js';
-import { setTimer } from './tasks-support.js';
+import { scheduleInitial, setTimer } from './tasks-support.js';
 import { formatLocalTime } from './monitor-notify.js';
 import { HOST_ALERT_MAX_DISPATCH_PER_TICK, dispatchWithCap } from './host-alert-dispatch.js';
 import { alertGroupOf, alertNameOf } from './host-alert-format.js';
@@ -106,6 +106,7 @@ interface HostAlertSchedulerContext {
   log?: LogSink | null;
   stopped: Set<string>;
   timers: Map<string, NodeJS.Timeout>;
+  signal?: AbortSignal;
 }
 
 function parseTime(value: unknown): number {
@@ -423,7 +424,7 @@ export function startHostAlertScheduler(ctx: HostAlertSchedulerContext): void {
   const state = createHostAlertState();
   let running = false;
   const tick = () => {
-    if (running || ctx.stopped.has('host-alerts')) return;
+    if (running || ctx.signal?.aborted || ctx.stopped.has('host-alerts')) return;
     running = true;
     try {
       runHostAlertCycle({
@@ -439,8 +440,7 @@ export function startHostAlertScheduler(ctx: HostAlertSchedulerContext): void {
       running = false;
     }
   };
-  const first = setTimeout(tick, 20_000);
-  if (first.unref) first.unref();
+  scheduleInitial(ctx, 'host-alerts', tick, 20_000);
   setTimer(ctx, 'host-alerts', setInterval(tick, 30_000));
 }
 

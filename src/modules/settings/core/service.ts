@@ -4,6 +4,7 @@
  * 本文件不 import 旧 src/db.js、src/settings.js、src/infra/crypto.js 或 src/infra/paths.js。
  */
 import { HttpError } from '../../../infra/errors.js';
+import { moduleLogger } from '../../../infra/logger.js';
 import { resolvePublicUrl } from '../../../infra/public-url.js';
 import { createSettingsReadService } from './read-service.js';
 import { validateUpdate } from './validate-update.js';
@@ -34,6 +35,28 @@ type GetSetting = (key: string, fallback?: string) => string;
 type SettingsReader = ReturnType<typeof createSettingsReadService>;
 type PublicRequest = Parameters<typeof resolvePublicUrl>[0];
 
+const RETENTION_CLEANUP_FAILED_MESSAGE = '清理旧版本失败，请稍后重试';
+
+interface WarningLogger {
+  warn?: (message?: unknown, context?: unknown) => void;
+}
+
+type RetentionCleanupResult = { deleted?: number; error?: unknown };
+type RetentionCleanupFn = () => RetentionCleanupResult | null | undefined;
+
+interface RetentionCleanupOutcome {
+  status: 'done' | 'failed';
+  deleted: number;
+  error?: string;
+}
+
+let fallbackLog: WarningLogger | null = null;
+
+function cleanupLogger(): WarningLogger {
+  if (!fallbackLog) fallbackLog = moduleLogger('settings');
+  return fallbackLog;
+}
+
 interface SettingsServiceDeps {
   getSetting: GetSetting;
   setSetting: (key: string, value: string) => void;
@@ -42,6 +65,8 @@ interface SettingsServiceDeps {
   maskSecret?: (secret: string) => string;
   env?: NodeJS.ProcessEnv;
   onRetentionChange?: (() => void) | null;
+  runRetentionCleanup?: RetentionCleanupFn | null;
+  logger?: WarningLogger | null;
   transaction?: (<T>(fn: () => T) => T) | null;
 }
 
@@ -50,6 +75,8 @@ interface SettingsServiceContext {
   writerDeps: SettingsWriteDeps;
   onRetentionChange: (() => void) | null;
   encryptSecret: (plain: string) => string;
+  runRetentionCleanup: RetentionCleanupFn | null;
+  log: WarningLogger | null;
   transaction: (<T>(fn: () => T) => T) | null;
 }
 
@@ -91,6 +118,43 @@ function publicBaseOf(reader: SettingsReader, rawRequest: PublicRequest) {
   };
 }
 
+function cleanupErrorMeta(err: unknown) {
+  const source = err && typeof err === 'object' ? (err as { name?: unknown; code?: unknown }) : {};
+  return {
+    name: typeof source.name === 'string' && source.name ? source.name : 'Error',
+    code: typeof source.code === 'string' ? source.code : '',
+  };
+}
+
+function cleanupFailed(ctx: SettingsServiceContext, err: unknown): RetentionCleanupOutcome {
+  try {
+    const log = ctx.log || cleanupLogger();
+    log.warn?.('版本保留清理失败', cleanupErrorMeta(err));
+  } catch {
+    /* 日志失败不影响设置保存 */
+  }
+  return { status: 'failed', deleted: 0, error: RETENTION_CLEANUP_FAILED_MESSAGE };
+}
+
+function performRetentionCleanup(ctx: SettingsServiceContext): RetentionCleanupOutcome {
+  const cleanup = ctx.runRetentionCleanup;
+  if (typeof cleanup !== 'function') return { status: 'done', deleted: 0 };
+  try {
+    const result = cleanup();
+    if (result && typeof result === 'object' && result.error != null) {
+      return cleanupFailed(ctx, result.error);
+    }
+    const raw = result && typeof result === 'object' ? result.deleted : undefined;
+    const deleted = Number(raw);
+    return {
+      status: 'done',
+      deleted: Number.isSafeInteger(deleted) && deleted > 0 ? deleted : 0,
+    };
+  } catch (err) {
+    return cleanupFailed(ctx, err);
+  }
+}
+
 function applyUpdate(ctx: SettingsServiceContext, input: unknown) {
   const validation = validateUpdate(input);
   if (validation.ok === false) {
@@ -109,6 +173,7 @@ function applyUpdate(ctx: SettingsServiceContext, input: unknown) {
   }
   const write = () => updateSettingsWithDeps(ctx.writerDeps, validation.mapped);
   const after = ctx.transaction ? ctx.transaction(write) : write();
+  const retentionCleanup = validation.retentionChanged ? performRetentionCleanup(ctx) : null;
   const onRetentionChange = ctx.onRetentionChange;
   if (validation.retentionChanged && typeof onRetentionChange === 'function') {
     setImmediate(() => {
@@ -119,7 +184,11 @@ function applyUpdate(ctx: SettingsServiceContext, input: unknown) {
       }
     });
   }
-  return { before, after };
+  return {
+    before,
+    after,
+    ...(retentionCleanup ? { retentionCleanup } : {}),
+  };
 }
 
 export function createSettingsService(deps: SettingsServiceDeps) {
@@ -131,11 +200,21 @@ export function createSettingsService(deps: SettingsServiceDeps) {
     maskSecret,
     env = process.env,
     onRetentionChange = null,
+    runRetentionCleanup = null,
+    logger = null,
     transaction = null,
   } = deps;
   const reader = createSettingsReadService({ getSetting, decryptSecret, maskSecret, env });
   const writerDeps = buildWriterDeps({ setSetting, encryptSecret }, reader);
-  const ctx = { reader, writerDeps, onRetentionChange, encryptSecret, transaction };
+  const ctx = {
+    reader,
+    writerDeps,
+    onRetentionChange,
+    encryptSecret,
+    runRetentionCleanup,
+    log: logger,
+    transaction,
+  };
 
   return {
     view: reader.getSettingsForClient,

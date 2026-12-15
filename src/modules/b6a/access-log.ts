@@ -49,17 +49,22 @@ function clean(value: unknown, max = 200): string {
   return text.slice(0, max);
 }
 
+const ACCESS_LOG_INSERT_SQL = `INSERT INTO access_logs
+  (created_at, kind, target_type, target_id, target_name, slug, variant, method, path,
+   status, bytes, duration_ms, ip, user_agent, detail, first_byte_ms, request_id)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
 export function createAccessLogSink(db: PlatformDatabase) {
   const log = moduleLogger(LOG_MODULE);
+  let insert: ReturnType<PlatformDatabase['prepare']> | null = null;
+  const statement = () => {
+    if (!insert) insert = db.prepare(ACCESS_LOG_INSERT_SQL);
+    return insert;
+  };
   return (record: AccessLogRecord) => {
     const context = record.context || {};
     try {
-      db.prepare(
-        `INSERT INTO access_logs
-           (created_at, kind, target_type, target_id, target_name, slug, variant, method, path,
-            status, bytes, duration_ms, ip, user_agent, detail, first_byte_ms, request_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(
+      statement().run(
         record.createdAt,
         clean(context.kind || 'http', 32),
         clean(context.targetType || 'public', 32),
@@ -79,6 +84,8 @@ export function createAccessLogSink(db: PlatformDatabase) {
         clean(record.requestId, 100),
       );
     } catch (err) {
+      // 连接关闭/锁/表不可写后丢弃缓存，下次写入重新 prepare；告警只保留 name/code。
+      insert = null;
       const error = errLike(err);
       log.warn('访问日志写入失败', { name: error?.name, code: error?.code });
     }

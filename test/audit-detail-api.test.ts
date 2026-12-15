@@ -659,6 +659,81 @@ test('系统设置记录订阅体检四项旧值→新值，未变化不写条�
   await assertCheckSettingsSearchAndPartial(next);
 });
 
+async function assertCooldownAuditChange(before: number, target: number) {
+  const updated = await api('/api/v1/settings', {
+    method: 'PUT',
+    body: { resourceChangeCooldownHours: target },
+  });
+  assert.equal(updated.response.status, 200, updated.text);
+  assert.equal(updated.data.data.settings.resourceChangeCooldownHours, target);
+  const current = await api('/api/v1/settings');
+  assert.equal(current.data.data.settings.resourceChangeCooldownHours, target, 'DB 键同步更新');
+  const detail = latest(await auditRows(), 'settings.update').detail;
+  const change = changeOf(detail.changes, 'resourceChangeCooldownHours');
+  assert.equal(change.label, '资源变更通知冷却小时数');
+  assert.equal(change.type, 'number');
+  assert.equal(change.from, before);
+  assert.equal(change.to, target);
+  assert.ok(detail.fields.includes('resourceChangeCooldownHours'));
+  assert.ok(detail.summary.includes('资源变更通知冷却小时数'));
+  assert.ok(
+    (await auditRows('resourceChangeCooldownHours')).some(
+      (row) => row.action === 'settings.update',
+    ),
+  );
+  assert.ok(
+    (await auditRows('资源变更通知冷却小时数')).some((row) => row.action === 'settings.update'),
+  );
+  const unchanged = await api('/api/v1/settings', {
+    method: 'PUT',
+    body: { resourceChangeCooldownHours: target },
+  });
+  assert.equal(unchanged.response.status, 200, unchanged.text);
+  const unchangedDetail = latest(await auditRows(), 'settings.update').detail;
+  assert.deepEqual(unchangedDetail.changes, []);
+  assert.equal(unchangedDetail.summary, '无字段变化');
+}
+
+async function assertCooldownValidation(target: number) {
+  const beforeRows = (await auditRows()).filter((row) => row.action === 'settings.update').length;
+  const beforeView = await api('/api/v1/settings');
+  const keeperModel = beforeView.data.data.settings.aiModel;
+  for (const value of [0, 169, 1.5, '7']) {
+    const res = await api('/api/v1/settings', {
+      method: 'PUT',
+      body: { resourceChangeCooldownHours: value, aiModel: 'should-not-save-cooldown' },
+    });
+    assert.equal(res.response.status, 422, `${String(value)} -> ${res.text}`);
+    assert.equal(res.data.error.code, 'validation_failed');
+    assert.ok(
+      res.data.error.fieldErrors.some(
+        (entry: { path: string }) => entry.path === 'body.resourceChangeCooldownHours',
+      ),
+      res.text,
+    );
+  }
+  const alias = await api('/api/v1/settings', {
+    method: 'PUT',
+    body: { resource_change_cooldown_hours: 9 },
+  });
+  assert.equal(alias.response.status, 422, alias.text);
+  const afterView = await api('/api/v1/settings');
+  assert.equal(afterView.data.data.settings.resourceChangeCooldownHours, target);
+  assert.equal(afterView.data.data.settings.aiModel, keeperModel);
+  const afterRows = (await auditRows()).filter((row) => row.action === 'settings.update').length;
+  assert.equal(afterRows, beforeRows, '非法值不写审计');
+}
+
+test('系统设置记录 resourceChangeCooldownHours 审计，未变更/非法值不写', async () => {
+  const initial = await api('/api/v1/settings');
+  assert.equal(initial.response.status, 200, initial.text);
+  const before = initial.data.data.settings.resourceChangeCooldownHours;
+  assert.equal(typeof before, 'number');
+  const target = before === 8 ? 9 : 8;
+  await assertCooldownAuditChange(before, target);
+  await assertCooldownValidation(target);
+});
+
 async function createAggregateRuleResources() {
   const resourceA = await api('/api/v1/resources', {
     method: 'POST',

@@ -200,7 +200,7 @@ export function seedUpstreamKey(
   db: SeedDatabase,
   key: Buffer,
   resourceId: number,
-  plain = SENTINELS.upstreamKey,
+  plain: string = SENTINELS.upstreamKey,
   overrides: SeedUpstreamKeyOptions = {},
 ): { id: number; cipher: string; prefix: string } {
   const cipher = encryptCiphertext(key, plain);

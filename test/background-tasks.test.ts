@@ -142,24 +142,28 @@ test('资源自动同步：到期过滤与 LIMIT 同一条 SQL，超过 20 行�
 });
 
 test('createBackgroundTasks 返回全部 start/stop 与 stopAll，stop 幂等且不抛错', () => {
-  const tasks: Record<string, () => unknown> = (createBackgroundTasks as CreateBackgroundTasksSeam)(
-    { db: {}, services: {}, env: {} },
-  );
+  const tasks: Record<string, unknown> = (createBackgroundTasks as CreateBackgroundTasksSeam)({
+    db: {},
+    services: {},
+    env: {},
+  }) as unknown as Record<string, unknown>;
   for (const name of BACKGROUND_TASK_NAMES) {
-    assert.equal(typeof tasks[name], 'function', `缺少 ${name}`);
+    const start = tasks[name];
+    assert.equal(typeof start, 'function', `缺少 ${name}`);
     const stopName = name.replace(/^start/, 'stop');
-    assert.equal(typeof tasks[stopName], 'function', `缺少 ${stopName}`);
-    tasks[stopName]();
-    tasks[stopName]();
+    const stop = tasks[stopName];
+    assert.equal(typeof stop, 'function', `缺少 ${stopName}`);
+    (stop as () => unknown)();
+    (stop as () => unknown)();
   }
   assert.equal(typeof tasks.stopAll, 'function');
-  tasks.stopAll();
+  (tasks.stopAll as () => unknown)();
 });
 
-test('启动顺序固定；假日开关关闭时不启动假日调度', async () => {
-  {
+test('启动顺序固定；假日调度始终注册（读配置后无条件启动）', async () => {
+  for (const holidayEnabled of [true, false]) {
     const events: string[] = [];
-    const { tasks, calls } = spyTasks({ holidayEnabled: true });
+    const { tasks, calls } = spyTasks({ holidayEnabled });
     await (startFastifyServer as StartFastifyServerSeam)({
       app: fakeApp(events),
       port: 0,
@@ -168,19 +172,6 @@ test('启动顺序固定；假日开关关闭时不启动假日调度', async ()
     });
     assert.deepEqual(calls, EXPECTED_ORDER);
     assert.deepEqual(events, ['ensureAdminPassword', 'listen:0:127.0.0.1']);
-  }
-  {
-    const { tasks, calls } = spyTasks({ holidayEnabled: false });
-    await (startFastifyServer as StartFastifyServerSeam)({
-      app: fakeApp([]),
-      port: 0,
-      host: '127.0.0.1',
-      tasks,
-    });
-    assert.deepEqual(
-      calls,
-      EXPECTED_ORDER.filter((name) => name !== 'startHolidayRefreshScheduler'),
-    );
   }
 });
 

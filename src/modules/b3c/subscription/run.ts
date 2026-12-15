@@ -17,6 +17,7 @@ const RUN_STATE_TTL_MS = 10 * 60 * 1000;
 const RUN_BUDGET_MS = 90 * 1000;
 const PROBE_TIMEOUT_MS = 10 * 1000;
 const CONCURRENCY = 3;
+const DISPOSE_BUDGET_MS = 1000;
 
 type DispatchFn = (payload: { [key: string]: unknown }) => unknown;
 
@@ -81,8 +82,10 @@ interface SubscriptionRunsContext {
   notify: DispatchFn | null;
   clock: () => number;
   runs: Map<string, SubscriptionRunState>;
+  workers: Map<string, Promise<void>>;
   budget: number;
   ttl: number;
+  stopping: boolean;
 }
 
 interface SubscriptionWorkerContext {
@@ -102,6 +105,7 @@ export interface SubscriptionRuns {
   list(): SubscriptionRunState[];
   active(): SubscriptionRunState | null;
   prune(now?: number): void;
+  dispose(options?: { budgetMs?: number } | number): Promise<void>;
   runs: Map<string, SubscriptionRunState>;
 }
 
@@ -388,12 +392,18 @@ function completeStart(
   };
   const queue = entries.slice();
   const workers = Math.min(CONCURRENCY, queue.length);
-  Promise.all(Array.from({ length: workers }, () => runWorker(workerCtx, state, queue)))
+  const workerPromise = Promise.all(
+    Array.from({ length: workers }, () => runWorker(workerCtx, state, queue)),
+  )
     .then(() => {
       if (state.finished) return;
       setTerminal(state, 'finished', ctx.clock());
     })
     .catch(() => failState(state, 'internal_error', ctx.clock()));
+  ctx.workers.set(state.id, workerPromise);
+  void workerPromise.then(() => {
+    if (ctx.workers.get(state.id) === workerPromise) ctx.workers.delete(state.id);
+  });
   return state;
 }
 
@@ -401,6 +411,8 @@ async function startRun(
   ctx: SubscriptionRunsContext,
   input: { scope?: { mode?: unknown; subscriptionIds?: unknown } } = {},
 ): Promise<SubscriptionRunState> {
+  if (ctx.stopping)
+    throw new HttpError(409, '服务正在关闭，不能启动体检批次', { code: 'conflict' });
   const now = ctx.clock();
   pruneRuns(ctx, now);
   const active = activeState(ctx);
@@ -431,6 +443,16 @@ async function startRun(
   }
 }
 
+function cancelState(state: SubscriptionRunState, now: number): boolean {
+  if (state.finished) return false;
+  for (const item of state.summary.items) {
+    if (item.status === 'pending' || item.status === 'running') item.status = 'skipped';
+  }
+  state.cancelled = true;
+  setTerminal(state, 'cancelled', now);
+  return true;
+}
+
 function cancelRun(
   ctx: SubscriptionRunsContext,
   id: unknown,
@@ -443,11 +465,43 @@ function cancelRun(
       details: { status: state.status },
     });
   }
-  for (const item of state.summary.items) {
-    if (item.status === 'pending' || item.status === 'running') item.status = 'skipped';
-  }
-  setTerminal(state, 'cancelled', ctx.clock());
+  cancelState(state, ctx.clock());
   return { state, firstTime: true };
+}
+
+function disposeBudget(options?: { budgetMs?: number } | number): number {
+  const raw = typeof options === 'number' ? options : options?.budgetMs;
+  if (raw === undefined) return DISPOSE_BUDGET_MS;
+  const value = Number(raw);
+  return Number.isFinite(value) ? Math.max(0, value) : DISPOSE_BUDGET_MS;
+}
+
+async function waitSettled(promises: Promise<unknown>[], budgetMs: number): Promise<void> {
+  const tasks = promises.map((item) => Promise.resolve(item).catch(() => {}));
+  if (!tasks.length || budgetMs <= 0) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, budgetMs);
+    timer.unref?.();
+  });
+  try {
+    await Promise.race([Promise.all(tasks).then(() => undefined), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function disposeRuns(
+  ctx: SubscriptionRunsContext,
+  options?: { budgetMs?: number } | number,
+): Promise<void> {
+  if (ctx.stopping) return;
+  ctx.stopping = true;
+  const now = ctx.clock();
+  for (const state of [...ctx.runs.values()]) {
+    if (!state.finished) cancelState(state, now);
+  }
+  await waitSettled([...ctx.workers.values()], disposeBudget(options));
 }
 
 export function createSubscriptionRuns({
@@ -477,8 +531,10 @@ export function createSubscriptionRuns({
     notify: typeof notify === 'function' ? notify : null,
     clock,
     runs: new Map(),
+    workers: new Map(),
     budget: Number(runBudgetMs) || RUN_BUDGET_MS,
     ttl: Number(runTtlMs) || RUN_STATE_TTL_MS,
+    stopping: false,
   };
   return {
     start: (input) => startRun(ctx, input),
@@ -490,6 +546,7 @@ export function createSubscriptionRuns({
     },
     active: () => activeState(ctx),
     prune: (now) => pruneRuns(ctx, now),
+    dispose: (options) => disposeRuns(ctx, options),
     runs: ctx.runs,
   };
 }

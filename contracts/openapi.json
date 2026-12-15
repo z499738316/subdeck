@@ -2697,7 +2697,7 @@
             "required": false,
             "schema": {
               "type": "string",
-              "enum": ["24h", "7d", "30d", "90d"]
+              "enum": ["24h", "7d", "30d", "90d", "180d", "365d"]
             }
           },
           {
@@ -51085,6 +51085,24 @@
                     "type": "boolean"
                   }
                 }
+              },
+              "retentionCleanup": {
+                "type": "object",
+                "required": ["status", "deleted"],
+                "additionalProperties": false,
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": ["done", "failed"]
+                  },
+                  "deleted": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "error": {
+                    "type": "string"
+                  }
+                }
               }
             }
           }
@@ -53224,7 +53242,7 @@
           },
           "range": {
             "type": "string",
-            "enum": ["24h", "7d", "30d", "90d"]
+            "enum": ["24h", "7d", "30d", "90d", "180d", "365d"]
           },
           "kind": {
             "type": "string",

@@ -105,7 +105,7 @@ export async function downloadProfile(aggregate: Aggregate): Promise<void> {
     saveBlob(file.blob, file.filename);
   } catch (err) {
     if (err instanceof ApiError && err.status === 409) {
-      toast.error('订阅链接尚未准备完成', '请重试；若仍失败，先保存整包配置。');
+      toast.error('订阅链接准备失败', '可重试；仍失败时先保存整包配置。');
       return;
     }
     toast.error('下载失败', errorMessage(err));

@@ -1,7 +1,14 @@
 /* B3b aggregates 3.0 repository（聚合主表）：显式列、参数绑定、无 cached_*。 */
 import { allocateSlug } from '../../../shared/slug.js';
+import { legacyAggregatePath } from './links.js';
 import { bindRepo } from './bind.js';
 import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
+import type {
+  HiddenLinkEntry,
+  HiddenLinkView,
+  NodeStatsSummary,
+  ResourceRow,
+} from './repository-data.js';
 
 export interface AggregateRow extends SqlRow {
   id: number;
@@ -61,7 +68,182 @@ export function parseJsonArray(value: string | null | undefined): unknown[] {
   return Array.isArray(parsed) ? parsed : [];
 }
 
-const AGGREGATE_COLUMNS =
+export function aggregateSubscriptionNames(
+  aggregate: { config?: Record<string, unknown> | null } | null | undefined,
+): string[] {
+  const raw = aggregate?.config?.subscriptions;
+  if (!Array.isArray(raw)) return [];
+  const names: string[] = [];
+  for (const item of raw) {
+    const name =
+      item && typeof item === 'object' ? String(item.name ?? '').trim() : String(item ?? '').trim();
+    if (name && !names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+export function hiddenLinkMap(entries: HiddenLinkEntry[]): Map<string, HiddenLinkView[]> {
+  const map = new Map<string, HiddenLinkView[]>();
+  for (const entry of entries) {
+    for (const name of entry.subscriptionNames) {
+      const list = map.get(name) || [];
+      if (!list.includes(entry.link)) list.push(entry.link);
+      map.set(name, list);
+    }
+  }
+  return map;
+}
+
+function ruleEntryId(entry: unknown): { type: 'resource' | 'aggregate'; id: number } | null {
+  if (typeof entry === 'number' || (typeof entry === 'string' && /^\d+$/.test(entry.trim()))) {
+    const id = Number(entry);
+    return Number.isInteger(id) && id > 0 ? { type: 'resource', id } : null;
+  }
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+  const record = entry as Record<string, unknown>;
+  const id = Number(record.id);
+  if (!Number.isInteger(id) || id <= 0) return null;
+  return { type: record.type === 'aggregate' ? 'aggregate' : 'resource', id };
+}
+
+export function collectProfileRuleIds(config: { rules?: unknown } | null | undefined) {
+  const resourceIds: number[] = [];
+  const aggregateIds: number[] = [];
+  for (const entry of Array.isArray(config?.rules) ? config.rules : []) {
+    const hit = ruleEntryId(entry);
+    if (!hit) continue;
+    const list = hit.type === 'aggregate' ? aggregateIds : resourceIds;
+    if (!list.includes(hit.id)) list.push(hit.id);
+  }
+  return { resourceIds, aggregateIds };
+}
+
+export interface ListPageQuery {
+  kind: string;
+  q: string;
+  page: number;
+  pageSize: number;
+}
+
+export interface ListPageNeeds {
+  resourceIds: Set<number>;
+  aggregateIds: Set<number>;
+  substoreIds: number[];
+  tvboxIds: number[];
+  needBookSources: boolean;
+  needStates: boolean;
+}
+
+export function effectiveKind(
+  ctx: { deps: { AGGREGATE_KINDS: readonly string[] } },
+  row: AggregateRow,
+): string {
+  return ctx.deps.AGGREGATE_KINDS.includes(row.kind) ? row.kind : 'substore';
+}
+
+function validSearchName(name: string): boolean {
+  if (!name || Array.from(name).length > 128) return false;
+  for (const char of name) {
+    const code = char.codePointAt(0) || 0;
+    if (code <= 0x1f || code === 0x7f || char === ',') return false;
+  }
+  return true;
+}
+
+function profileSearchSubscriptions(config: Record<string, unknown>): string[] {
+  const raw = Array.isArray(config.subscriptions) ? config.subscriptions.slice(0, 20) : [];
+  const names: string[] = [];
+  for (const item of raw) {
+    const value =
+      item && typeof item === 'object' && !Array.isArray(item)
+        ? String((item as Record<string, unknown>).name ?? '').trim()
+        : typeof item === 'string'
+          ? item.trim()
+          : '';
+    if (validSearchName(value) && !names.includes(value)) names.push(value);
+  }
+  return names;
+}
+
+function listSearchText(
+  ctx: { deps: { AGGREGATE_KINDS: readonly string[] } },
+  row: AggregateRow,
+): string {
+  const kind = effectiveKind(ctx, row);
+  const config = parseJson(row.config, {}) as Record<string, unknown>;
+  const path = legacyAggregatePath({ slug: row.slug, kind, config });
+  const names =
+    kind === 'profile'
+      ? profileSearchSubscriptions(config)
+      : aggregateSubscriptionNames({ config });
+  return [row.name, row.slug, path, ...names].join('\n');
+}
+
+export function matchesListQuery(
+  ctx: { deps: { AGGREGATE_KINDS: readonly string[] } },
+  row: AggregateRow,
+  query: ListPageQuery,
+): boolean {
+  if (query.kind && effectiveKind(ctx, row) !== query.kind) return false;
+  return !query.q || listSearchText(ctx, row).includes(query.q);
+}
+
+function addPositiveId(set: Set<number>, value: unknown): void {
+  const id = Number(value);
+  if (Number.isInteger(id) && id > 0) set.add(id);
+}
+
+function collectProfileRuleNeeds(config: Record<string, unknown>, needs: ListPageNeeds): void {
+  const rules = Array.isArray(config.rules) ? config.rules : [];
+  for (const entry of rules) {
+    const hit = ruleEntryId(entry);
+    if (!hit) continue;
+    addPositiveId(hit.type === 'aggregate' ? needs.aggregateIds : needs.resourceIds, hit.id);
+  }
+}
+
+function collectAiNeeds(config: Record<string, unknown>, needs: ListPageNeeds): void {
+  for (const target of Array.isArray(config.targets) ? config.targets : []) {
+    if (target && typeof target === 'object') {
+      addPositiveId(needs.resourceIds, (target as Record<string, unknown>).resourceId);
+    }
+  }
+  for (const id of Array.isArray(config.modelIds) ? config.modelIds : []) {
+    addPositiveId(needs.resourceIds, id);
+  }
+}
+
+export function collectRowNeeds(
+  ctx: { deps: { AGGREGATE_KINDS: readonly string[] } },
+  row: AggregateRow,
+  needs: ListPageNeeds,
+): void {
+  const id = Number(row.id);
+  const kind = effectiveKind(ctx, row);
+  const config = parseJson(row.config, {}) as Record<string, unknown>;
+  if (kind === 'profile') {
+    needs.needStates = true;
+    collectProfileRuleNeeds(config, needs);
+  } else if (kind === 'rules') {
+    for (const ruleId of parseJsonArray(row.rule_ids)) addPositiveId(needs.resourceIds, ruleId);
+  } else if (kind === 'ai') {
+    collectAiNeeds(config, needs);
+  } else if (kind === 'file') {
+    for (const rid of Array.isArray(config.resourceIds) ? config.resourceIds : []) {
+      addPositiveId(needs.resourceIds, rid);
+    }
+  } else if (kind === 'tvbox') {
+    needs.tvboxIds.push(id);
+    const ids = Array.isArray(config.customResourceIds) ? config.customResourceIds : [];
+    for (const rid of ids) addPositiveId(needs.resourceIds, rid);
+  } else if (kind === 'book_source') {
+    needs.needBookSources = true;
+  } else if (kind === 'substore') {
+    needs.substoreIds.push(id);
+  }
+}
+
+export const AGGREGATE_COLUMNS =
   'id, slug, name, collection, rule_ids, rule_policies, options, access_token, access_keys_migrated, enabled, revision, expires_at, created_at, updated_at, kind, config, hidden';
 
 function listRows(db: PlatformDatabase): AggregateRow[] {
@@ -234,6 +416,88 @@ function deleteAggregateCas(
     .run(Number(id), Number(expectedRevision));
 }
 
+export function chunksOf<T>(items: T[], size = 100): T[][] {
+  const out: T[][] = [];
+  for (let index = 0; index < items.length; index += size) {
+    out.push(items.slice(index, index + size));
+  }
+  return out;
+}
+
+export function cleanIds(ids: unknown): number[] {
+  const list = (Array.isArray(ids) ? ids : []).map(Number);
+  return [...new Set(list.filter((id) => Number.isInteger(id) && id > 0))];
+}
+
+function findResourceRowsByIds(db: PlatformDatabase, ids: unknown): Map<number, ResourceRow> {
+  const out = new Map<number, ResourceRow>();
+  for (const group of chunksOf(cleanIds(ids))) {
+    const marks = group.map(() => '?').join(',');
+    const rows = db
+      .prepare(`SELECT * FROM resources WHERE id IN (${marks})`)
+      .all(...group) as ResourceRow[];
+    for (const row of rows) out.set(Number(row.id), row);
+  }
+  return out;
+}
+
+function findAggregateRowsByIds(db: PlatformDatabase, ids: unknown): Map<number, AggregateRow> {
+  const out = new Map<number, AggregateRow>();
+  for (const group of chunksOf(cleanIds(ids))) {
+    const marks = group.map(() => '?').join(',');
+    const rows = db
+      .prepare(`SELECT ${AGGREGATE_COLUMNS} FROM aggregates WHERE id IN (${marks})`)
+      .all(...group) as AggregateRow[];
+    for (const row of rows) out.set(Number(row.id), row);
+  }
+  return out;
+}
+
+function listEnabledUpstreamKeyCounts(db: PlatformDatabase, ids: unknown): Map<number, number> {
+  const out = new Map<number, number>();
+  for (const group of chunksOf(cleanIds(ids))) {
+    const marks = group.map(() => '?').join(',');
+    const rows = db
+      .prepare(
+        `SELECT resource_id, COUNT(*) AS n FROM ai_upstream_keys WHERE enabled = 1 AND resource_id IN (${marks}) GROUP BY resource_id`,
+      )
+      .all(...group) as Array<{ resource_id: number; n: number }>;
+    for (const row of rows) out.set(Number(row.resource_id), Number(row.n) || 0);
+  }
+  return out;
+}
+
+function listLatestNodeStats(db: PlatformDatabase, ids: unknown): Map<number, NodeStatsSummary> {
+  const out = new Map<number, NodeStatsSummary>();
+  for (const group of chunksOf(cleanIds(ids))) {
+    const marks = group.map(() => '?').join(',');
+    const rows = db
+      .prepare(
+        `SELECT aggregate_id, format, stats_at, node_count, partial FROM subscription_node_stats
+          WHERE aggregate_id IN (${marks})
+          ORDER BY stats_at DESC, CASE format WHEN 'mihomo' THEN 0 ELSE 1 END, id DESC`,
+      )
+      .all(...group) as Array<{
+      aggregate_id: number;
+      format: string;
+      stats_at: string;
+      node_count: number;
+      partial: number;
+    }>;
+    for (const row of rows) {
+      const id = Number(row.aggregate_id);
+      if (out.has(id)) continue;
+      out.set(id, {
+        format: String(row.format),
+        nodeCount: Number(row.node_count),
+        statsAt: String(row.stats_at),
+        partial: Boolean(row.partial),
+      });
+    }
+  }
+  return out;
+}
+
 function transaction<T>(db: PlatformDatabase, fn: () => T): T {
   db.exec('BEGIN IMMEDIATE');
   try {
@@ -267,6 +531,10 @@ export function createAggregateRepository(db: PlatformDatabase) {
     updateConfigCas,
     updateBudgetCas,
     deleteAggregateCas,
+    findResourceRowsByIds,
+    findAggregateRowsByIds,
+    listEnabledUpstreamKeyCounts,
+    listLatestNodeStats,
     transaction,
     allocateSubscriptionSlug,
   });

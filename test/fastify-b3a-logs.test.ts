@@ -5,6 +5,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { closeB3a, createB3aApp, inject, setupAdmin } from './helpers/b3a-app.ts';
+import { ACCESS_LOG_RANGES as CONTRACT_ACCESS_RANGES } from '../src/http/fastify/contracts/logs-contracts.js';
+import { ACCESS_LOG_RANGES as QUERY_ACCESS_RANGES } from '../src/modules/logs/queries/filters.js';
 import type { PlatformDatabase } from '../src/types/db.js';
 
 const NOW = Date.now();
@@ -340,6 +342,8 @@ test('traffic：空库零值/桶数/tzMinutes 与 range 严格校验', async (t)
 
   for (const query of [
     'range=90d',
+    'range=180d',
+    'range=365d',
     'range=bad',
     'tzMinutes=1440',
     'tzMinutes=-1440',
@@ -370,4 +374,195 @@ test('空 access/audit 集合 totalPages=1、hasMore=false', async (t) => {
     assert.equal(body.pagination.hasMore, false);
     assert.equal(body.pagination.page, 1);
   }
+});
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** B1：跨 7/90/180/365 天边界的访问日志行（id 101–110）。 */
+function seedRetentionAccessRows(db: PlatformDatabase): void {
+  const rows: Array<[number, number, string, number]> = [
+    [101, 100, 'ai', 200],
+    [102, 200, 'ai', 500],
+    [103, 300, 'subscription', 200],
+    [104, 360, 'subscription', 200],
+    [105, 89, 'ai', 200],
+    [106, 91, 'subscription', 200],
+    [107, 6, 'ai', 500],
+    [108, 8, 'subscription', 200],
+    [109, 2, 'ai', 200],
+    [110, 0, 'ai', 200],
+  ];
+  for (const [id, days, kind, status] of rows) {
+    const createdAt = id === 110 ? iso(2 * 60 * 60 * 1000) : iso(days * DAY_MS);
+    insertAccess(db, {
+      id,
+      createdAt,
+      kind,
+      targetName: `retention-${id}`,
+      slug: `retention-${id}`,
+      method: 'GET',
+      path: `/retention/${id}`,
+      status,
+      bytes: 10,
+      durationMs: 5,
+      ip: '192.0.2.20',
+      model: kind === 'ai' ? `m-${id}` : '',
+      inputTokens: 0,
+      outputTokens: 0,
+      isStream: false,
+      firstByteMs: 0,
+      detail: '{}',
+      requestId: `ret-${id}`,
+    });
+  }
+}
+
+function accessIds(body: { data: Array<{ id: number }> }): number[] {
+  return body.data.map((item) => item.id);
+}
+
+function invalidRangeMessage(days: number): string {
+  return `查询范围超过当前保留期（${days} 天）；改选较小范围，或到「日志设置」调整保留期。`;
+}
+
+function assertInvalidRange(res: HttpResult, days: number): void {
+  assert.equal(res.statusCode, 422, res.payload);
+  const error = JSON.parse(res.payload).error;
+  assert.equal(error.code, 'invalid_range');
+  assert.equal(error.message, invalidRangeMessage(days));
+}
+
+test('B1 访问日志范围枚举契约与查询实现一致', () => {
+  const expected = ['24h', '7d', '30d', '90d', '180d', '365d'];
+  assert.deepEqual([...CONTRACT_ACCESS_RANGES], expected);
+  assert.deepEqual([...QUERY_ACCESS_RANGES], expected);
+});
+
+test('B1 保留期 365：180d/365d 可查、返回 90 天前记录且过滤分页正常', async (t) => {
+  const context = await createB3aApp();
+  t.after(() => closeB3a(context));
+  const { app, db } = context;
+  seedRetentionAccessRows(db);
+  const { cookie } = await setupAdmin(app);
+  const request = inject(app, cookie);
+
+  const put = await request('PUT', '/api/v1/settings', { logRetentionDays: '365' });
+  assert.equal(put.statusCode, 200, put.payload);
+
+  const year = await request('GET', '/api/v1/logs/access?range=365d&pageSize=200');
+  assert.equal(year.statusCode, 200, year.payload);
+  const yearBody = JSON.parse(year.payload);
+  assert.equal(yearBody.pagination.total, 10);
+  assert.equal(yearBody.retentionDays, undefined, '不新增响应字段');
+  assert.deepEqual(
+    accessIds(yearBody).sort((a: number, b: number) => a - b),
+    [101, 102, 103, 104, 105, 106, 107, 108, 109, 110],
+  );
+
+  const half = await request('GET', '/api/v1/logs/access?range=180d&pageSize=200');
+  assert.equal(half.statusCode, 200, half.payload);
+  const halfBody = JSON.parse(half.payload);
+  assert.equal(halfBody.pagination.total, 7);
+  const halfIds = accessIds(halfBody);
+  assert.ok(halfIds.includes(101), '100 天前记录在 180 天内');
+  assert.ok(!halfIds.includes(102), '200 天前记录不在 180 天内');
+
+  const filtered = await request(
+    'GET',
+    '/api/v1/logs/access?range=365d&kind=ai&status=error&pageSize=1',
+  );
+  assert.equal(filtered.statusCode, 200, filtered.payload);
+  const filteredBody = JSON.parse(filtered.payload);
+  assert.equal(filteredBody.pagination.total, 2);
+  assert.equal(filteredBody.pagination.totalPages, 2);
+  assert.equal(filteredBody.pagination.hasMore, true);
+  assert.equal(filteredBody.data[0].id, 107, '新到旧排序');
+  const nextPage = await request(
+    'GET',
+    '/api/v1/logs/access?range=365d&kind=ai&status=error&pageSize=1&page=2',
+  );
+  assert.equal(JSON.parse(nextPage.payload).data[0].id, 102);
+});
+
+test('B1 保留期 180：180d 可查、365d 返回 invalid_range', async (t) => {
+  const context = await createB3aApp();
+  t.after(() => closeB3a(context));
+  const { app, db } = context;
+  seedRetentionAccessRows(db);
+  const { cookie } = await setupAdmin(app);
+  const request = inject(app, cookie);
+  await request('PUT', '/api/v1/settings', { logRetentionDays: '180' });
+
+  const ok = await request('GET', '/api/v1/logs/access?range=180d');
+  assert.equal(ok.statusCode, 200, ok.payload);
+  assert.equal(JSON.parse(ok.payload).pagination.total, 7);
+
+  const denied = await request('GET', '/api/v1/logs/access?range=365d');
+  assert.equal(denied.statusCode, 422, denied.payload);
+  const error = JSON.parse(denied.payload).error;
+  assert.equal(error.code, 'invalid_range');
+  assert.equal(error.message, invalidRangeMessage(180));
+  assert.equal(
+    error.fieldErrors.some(
+      (entry: { path: string; message: string }) =>
+        entry.path === 'query.range' && entry.message === invalidRangeMessage(180),
+    ),
+    true,
+  );
+});
+
+test('B1 保留期即时生效：7/90 原范围正常、越界 422 不 500、非法设置回落 90', async (t) => {
+  const context = await createB3aApp();
+  t.after(() => closeB3a(context));
+  const { app, db } = context;
+  seedRetentionAccessRows(db);
+  const { cookie } = await setupAdmin(app);
+  const request = inject(app, cookie);
+
+  // 默认 90 天：原四档可用，180d/365d 明确 422。
+  for (const range of ['24h', '7d', '30d', '90d']) {
+    const res = await request('GET', `/api/v1/logs/access?range=${range}&pageSize=200`);
+    assert.equal(res.statusCode, 200, `${range} -> ${res.payload}`);
+  }
+  assert.equal(
+    JSON.parse((await request('GET', '/api/v1/logs/access?range=90d&pageSize=200')).payload)
+      .pagination.total,
+    5,
+  );
+  for (const range of ['180d', '365d']) {
+    const res = await request('GET', `/api/v1/logs/access?range=${range}`);
+    assertInvalidRange(res, 90);
+  }
+
+  // 调高到 365 后 365d 可查；立即调回 90 后旧大范围立即被拒绝。
+  await request('PUT', '/api/v1/settings', { logRetentionDays: '365' });
+  assert.equal(
+    (await request('GET', '/api/v1/logs/access?range=365d&pageSize=200')).statusCode,
+    200,
+  );
+  await request('PUT', '/api/v1/settings', { logRetentionDays: '90' });
+  const lowered = await request('GET', '/api/v1/logs/access?range=365d');
+  assertInvalidRange(lowered, 90);
+
+  // 保留期 7：24h/7d 正常，其余越界 422（不出现 500）。
+  await request('PUT', '/api/v1/settings', { logRetentionDays: '7' });
+  const day = await request('GET', '/api/v1/logs/access?range=24h&pageSize=200');
+  assert.equal(day.statusCode, 200, day.payload);
+  assert.equal(JSON.parse(day.payload).pagination.total, 1);
+  const week = await request('GET', '/api/v1/logs/access?range=7d&pageSize=200');
+  assert.equal(week.statusCode, 200, week.payload);
+  assert.equal(JSON.parse(week.payload).pagination.total, 3);
+  for (const range of ['30d', '90d', '180d', '365d']) {
+    const res = await request('GET', `/api/v1/logs/access?range=${range}`);
+    assertInvalidRange(res, 7);
+  }
+
+  // 设置值非法时回落默认 90 天。
+  db.prepare(
+    `INSERT INTO settings (key, value) VALUES ('log_retention_days', 'abc')
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+  ).run();
+  assert.equal((await request('GET', '/api/v1/logs/access?range=90d')).statusCode, 200);
+  const fallback = await request('GET', '/api/v1/logs/access?range=180d');
+  assertInvalidRange(fallback, 90);
 });

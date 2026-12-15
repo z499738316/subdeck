@@ -5,12 +5,8 @@ import { AccessLogDetail } from './access-log-detail';
 import { AccessFilters } from './access-filters';
 import { comboQuery } from './access-combo';
 import { accessColumns } from './access-log-columns';
-import {
-  ACCESS_KIND_OPTIONS,
-  ACCESS_RANGES,
-  ACCESS_STATUS_OPTIONS,
-  type AccessRange,
-} from './logs-labels';
+import { ACCESS_KIND_OPTIONS, ACCESS_STATUS_OPTIONS, type AccessRange } from './logs-labels';
+import { accessRangeOptions, parseRetentionDays, resolveAccessRange } from './access-range-model';
 import { useAccessLogs, useSettingsQuery, useTraffic } from './logs-queries';
 import {
   enumParam,
@@ -27,6 +23,12 @@ import type { AiAccessChannel } from './traffic-model';
 
 const KIND_VALUES = ACCESS_KIND_OPTIONS.map(([value]) => value);
 const STATUS_VALUES = ACCESS_STATUS_OPTIONS.map(([value]) => value);
+const EXTRA_RANGES = new Set<string>(['180d', '365d']);
+
+function trafficRangeFor(range: AccessRange): '24h' | '7d' | '30d' {
+  if (range === '24h' || range === '7d' || range === '30d') return range;
+  return '30d';
+}
 
 function AccessLogTable({
   data,
@@ -77,6 +79,7 @@ function AccessLogTable({
 
 interface AccessFiltersSectionProps {
   range: AccessRange;
+  rangeOptions: readonly AccessRange[];
   kind: (typeof KIND_VALUES)[number];
   status: (typeof STATUS_VALUES)[number];
   q: string;
@@ -117,6 +120,7 @@ function AccessFiltersSection(props: AccessFiltersSectionProps) {
   return (
     <AccessFilters
       range={props.range}
+      rangeOptions={props.rangeOptions}
       kind={props.kind}
       status={props.status}
       q={props.q}
@@ -178,9 +182,42 @@ function buildAccessQuery({
   return queryParams;
 }
 
+function useAccessRange(
+  params: URLSearchParams,
+  patch: (changes: LogsPatch, options?: { replace?: boolean }) => void,
+  settings: ReturnType<typeof useSettingsQuery>,
+) {
+  const rawRange = params.get('range');
+  const settingsReady = !settings.isPending;
+  const retentionDays = parseRetentionDays(settings.data?.data.settings.logRetentionDays);
+  const rangeOptions = accessRangeOptions(retentionDays);
+  const resolved = resolveAccessRange(rawRange, retentionDays);
+  const waitingForSettings = !settingsReady && EXTRA_RANGES.has(rawRange || '');
+  React.useEffect(() => {
+    if (!settingsReady || !resolved.converged) return;
+    patch({ range: resolved.range === '7d' ? null : resolved.range }, { replace: true });
+  }, [settingsReady, resolved.converged, resolved.range, patch]);
+  return { range: resolved.range, rangeOptions, waitingForSettings, retentionDays };
+}
+
+function AccessRetentionNote({ days }: { days: number }) {
+  return (
+    <p className="text-meta text-muted">
+      访问日志保留 {days}{' '}
+      天；可查询范围随保留期扩展（可在「日志设置」调整）。查询参数不会记录，公开链接中的 token
+      不会进入日志。点击「查看」可打开完整详情。
+    </p>
+  );
+}
+
 export function AccessLogsTab() {
   const { params, patch } = useLogsSearch();
-  const range = enumParam(params, 'range', ACCESS_RANGES, '7d');
+  const settings = useSettingsQuery();
+  const { range, rangeOptions, waitingForSettings, retentionDays } = useAccessRange(
+    params,
+    patch,
+    settings,
+  );
   const kind = enumParam(params, 'kind', KIND_VALUES, 'all');
   const status = enumParam(params, 'status', STATUS_VALUES, 'all');
   const q = stringParam(params, 'accessQ');
@@ -190,20 +227,18 @@ export function AccessLogsTab() {
   const page = pageParam(params);
   const fromSample = params.get('fromSample') === '1';
   const [selected, setSelected] = React.useState<AccessLog | null>(null);
-
-  const statsRange = range === '90d' ? '30d' : range;
-  const stats = useTraffic(statsRange, kind === 'ai');
-  const settings = useSettingsQuery();
+  const stats = useTraffic(trafficRangeFor(range), kind === 'ai');
   const query = useAccessLogs(
     buildAccessQuery({ range, kind, status, q, combo, stream, accessKeyId, page }),
+    !waitingForSettings,
   );
   const data = query.data;
-  const retentionDays = settings.data?.data.settings.logRetentionDays || '90';
 
   return (
     <div className="flex flex-col gap-3" data-testid="tab-access">
       <AccessFiltersSection
         range={range}
+        rangeOptions={rangeOptions}
         kind={kind}
         status={status}
         q={q}
@@ -217,7 +252,7 @@ export function AccessLogsTab() {
       />
       <AccessLogTable
         data={data}
-        isLoading={query.isLoading}
+        isLoading={waitingForSettings || query.isLoading}
         error={query.isError ? query.error : null}
         onRetry={() => void query.refetch()}
         onRowOpen={setSelected}
@@ -230,10 +265,7 @@ export function AccessLogsTab() {
           </span>
         }
       />
-      <p className="text-meta text-muted">
-        访问日志保留 {retentionDays} 天（可在「日志设置」调整）；查询参数不会记录， 公开链接中的
-        token 不会进入日志。点击「查看」可打开完整详情。
-      </p>
+      <AccessRetentionNote days={retentionDays} />
       <AccessLogDetail log={selected} onOpenChange={(open) => !open && setSelected(null)} />
     </div>
   );

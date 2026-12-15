@@ -9,6 +9,7 @@ import { installLinkIdFromPath } from '../../../modules/b4/install-links/store.j
 import { sendStatusPageNotFound } from '../../../modules/monitor-services/public-status-page.js';
 import {
   externalBaseHeaders,
+  logInternalError,
   sendInternalErrorExternal,
   sendJsonOld,
   sendTextExternal,
@@ -120,6 +121,7 @@ interface B4ExternalContext {
     ): Promise<unknown>;
   };
   auditWriter?: { write(entry: Record<string, unknown>): unknown };
+  internalErrorSink?: unknown;
 }
 
 function registerRawRoute(
@@ -127,6 +129,7 @@ function registerRawRoute(
   methods: string | string[],
   url: string,
   handler: RawHandler,
+  internalErrorSink?: unknown,
 ) {
   app.route({
     method: methods,
@@ -137,7 +140,8 @@ function registerRawRoute(
       reply.hijack();
       try {
         await handler(request, reply);
-      } catch {
+      } catch (err) {
+        logInternalError(internalErrorSink, err as Parameters<typeof logInternalError>[1], request);
         sendInternalErrorExternal(request, reply.raw);
       }
     },
@@ -148,6 +152,7 @@ async function handleReport(
   request: ExternalRequest,
   reply: ExternalReply,
   b4: B4ExternalContext['b4'],
+  context: B4ExternalContext,
 ) {
   const raw = reply.raw;
   if (String(request.method).toUpperCase() !== 'POST') {
@@ -167,6 +172,10 @@ async function handleReport(
   const headers: Record<string, unknown> = {};
   if (result.status === 429) {
     headers['Retry-After'] = retryAfterHeader(result.retryAfterSec);
+  }
+  if (result.status >= 500) {
+    const error = Object.assign(new Error('主机上报处理失败'), { name: 'HostReportError' });
+    logInternalError(context.internalErrorSink, error, request);
   }
   const message = result.message || (result.status === 401 ? '主机凭据无效' : '服务器内部错误');
   sendJsonOld(request, raw, result.status, { error: { message } }, headers);
@@ -312,42 +321,34 @@ export async function handleStatusPage(
 
 export function registerB4ExternalRoutes(app: ExternalApp, context: B4ExternalContext) {
   const b4 = context.b4;
+  const add = (methods: string | string[], url: string, handler: RawHandler) =>
+    registerRawRoute(app, methods, url, handler, context.internalErrorSink);
   for (const method of EXTERNAL_METHODS) {
-    registerRawRoute(app, method, '/api/v1/host/report', (request, reply) =>
-      handleReport(request, reply, b4),
+    add(method, '/api/v1/host/report', (request, reply) =>
+      handleReport(request, reply, b4, context),
     );
   }
-  registerRawRoute(app, EXTERNAL_METHODS, '/api/v1/host/report/*', handleReportNotFound);
+  add(EXTERNAL_METHODS, '/api/v1/host/report/*', handleReportNotFound);
 
   for (const method of EXTERNAL_METHODS) {
-    registerRawRoute(app, method, '/api/v1/host/agent/:version/:file', (request, reply) =>
+    add(method, '/api/v1/host/agent/:version/:file', (request, reply) =>
       handleAgentAsset(request, reply, b4),
     );
   }
-  registerRawRoute(app, EXTERNAL_METHODS, '/api/v1/host/agent', handleAgentNotFound);
-  registerRawRoute(app, EXTERNAL_METHODS, '/api/v1/host/agent/*', handleAgentNotFound);
+  add(EXTERNAL_METHODS, '/api/v1/host/agent', handleAgentNotFound);
+  add(EXTERNAL_METHODS, '/api/v1/host/agent/*', handleAgentNotFound);
 
   for (const method of EXTERNAL_METHODS) {
-    registerRawRoute(app, method, '/install', (request, reply) =>
-      handleInstallLink(request, reply, b4, context),
-    );
-    registerRawRoute(app, method, '/install/:id', (request, reply) =>
-      handleInstallLink(request, reply, b4, context),
-    );
+    add(method, '/install', (request, reply) => handleInstallLink(request, reply, b4, context));
+    add(method, '/install/:id', (request, reply) => handleInstallLink(request, reply, b4, context));
   }
-  registerRawRoute(app, EXTERNAL_METHODS, '/install/*', (request, reply) =>
+  add(EXTERNAL_METHODS, '/install/*', (request, reply) =>
     handleInstallLink(request, reply, b4, context),
   );
 
   for (const method of EXTERNAL_METHODS) {
-    registerRawRoute(app, method, '/status', (request, reply) =>
-      handleStatusPage(request, reply, b4),
-    );
-    registerRawRoute(app, method, '/status/:slug', (request, reply) =>
-      handleStatusPage(request, reply, b4),
-    );
+    add(method, '/status', (request, reply) => handleStatusPage(request, reply, b4));
+    add(method, '/status/:slug', (request, reply) => handleStatusPage(request, reply, b4));
   }
-  registerRawRoute(app, EXTERNAL_METHODS, '/status/*', (request, reply) =>
-    handleStatusPage(request, reply, b4),
-  );
+  add(EXTERNAL_METHODS, '/status/*', (request, reply) => handleStatusPage(request, reply, b4));
 }

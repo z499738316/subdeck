@@ -12,14 +12,14 @@ import type { HolidayCacheSnapshot } from './snapshot.js';
 export interface HolidayWindowDomain {
   refreshHolidayWindow: (options: HolidayRefreshOptions) => Promise<HolidayRefreshResult>;
   readHolidayCacheSnapshot: (options?: { now?: number }) => HolidayCacheSnapshot;
-  autoRefreshTick: (now?: number, logger?: HolidayLogger) => Promise<void>;
+  autoRefreshTick: (now?: number, logger?: HolidayLogger, signal?: AbortSignal) => Promise<void>;
 }
 
 export function createHolidayWindowDomain(deps: HolidayWindowDeps): HolidayWindowDomain {
   return {
     refreshHolidayWindow: (options = {}) => refreshHolidayWindow(deps, options),
     readHolidayCacheSnapshot: (options = {}) => readHolidayCacheSnapshot(deps, options),
-    autoRefreshTick: (now = Date.now(), logger = deps.holidayLogger) =>
-      autoRefreshTick(deps, now, logger),
+    autoRefreshTick: (now = Date.now(), logger = deps.holidayLogger, signal?: AbortSignal) =>
+      autoRefreshTick(deps, now, logger, signal),
   };
 }

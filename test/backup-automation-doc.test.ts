@@ -40,11 +40,12 @@ test('AC-11 文档覆盖：自动备份/WebDAV/加密口令/恢复 CLI/冷备边
     '口令丢失',
     'substore/',
     'victoriametrics/',
-    '回退到 4.7.0',
+    '回退旧版本不能只换镜像',
     '清理未完成',
   ]) {
     assert.ok(usage.includes(term), `usage.md 缺少「${term}」`);
   }
+  assert.ok(!usage.includes('回退到 4.7.0 只需换回镜像'), 'usage.md 不得保留旧回退文案');
   const architecture = read('docs/architecture.md');
   assert.ok(architecture.includes('startBackupAuto'));
   assert.ok(architecture.includes('18 项'));
@@ -73,6 +74,55 @@ test('AC-11 文档覆盖：自动备份/WebDAV/加密口令/恢复 CLI/冷备边
     assert.ok(enSecurity.includes(term), `en/security.md 缺少「${term}」`);
   }
   assert.ok(read('docs/schema-3.0.md').includes('backup_remote_password_cipher'));
+});
+
+test('B10/W1-1/M21 文档同步：WAL、冷备范围、008 登记与 allow-data-root', () => {
+  const usage = read('docs/usage.md');
+  for (const stale of ['scripts/db-restore.mjs', '只解除 `/data` 与仓库 `data/` 的路径限制']) {
+    assert.ok(!usage.includes(stale), `usage.md 仍残留过时内容：${stale}`);
+  }
+  for (const term of [
+    'journal_mode=WAL',
+    'NFS',
+    'SMB',
+    'SUB_DECK_SQLITE_JOURNAL_MODE=delete',
+    '完整冷备与恢复',
+    '包内包含 subdeck.db、secret.key、manifest.json 与 SHA256SUMS；不含 substore/ 与 victoriametrics/。',
+  ]) {
+    assert.ok(usage.includes(term), `usage.md 缺少 WAL/冷备说明「${term}」`);
+  }
+  const enDeployment = read('docs/en/deployment.md');
+  for (const term of [
+    'SQLite storage mode (WAL + FULL)',
+    'NFS',
+    'SMB',
+    'SUB_DECK_SQLITE_JOURNAL_MODE=delete',
+    'does not support',
+  ]) {
+    assert.ok(enDeployment.includes(term), `en/deployment.md 缺少「${term}」`);
+  }
+  assert.ok(
+    !enDeployment.includes('Rolling back to 4.7.0 only requires the previous image'),
+    'en/deployment.md 不得保留旧回退文案',
+  );
+  assert.ok(
+    !enDeployment.includes('only lifts the `/data` and repository `data/` restriction'),
+    'en/deployment.md 不得声称 --allow-data-root 解除仓库 data 限制',
+  );
+  const schemaDoc = read('docs/schema-3.0.md');
+  for (const term of [
+    '008',
+    'remove_unused_columns',
+    'tvbox_cache',
+    '001–008',
+    'schema_migrations',
+  ]) {
+    assert.ok(schemaDoc.includes(term), `schema-3.0.md 缺少 008 登记「${term}」`);
+  }
+  assert.ok(
+    !read('docs/migrations/3.0-upgrade.md').includes('只解除 `/data` 与仓库 `data/`'),
+    '3.0-upgrade.md 不得声称 --allow-data-root 解除仓库 data 限制',
+  );
 });
 
 test('AC-05/AC-11 契约与管理端入口：四个新操作、无恢复/解密/下载/浏览、无 S3', () => {

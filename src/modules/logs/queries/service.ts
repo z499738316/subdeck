@@ -35,10 +35,16 @@ function envelope(result: EnvelopeSource) {
   };
 }
 
-export function createLogQueryService({ db }: { db: PlatformDatabase }) {
+interface LogQueryServiceOptions {
+  db: PlatformDatabase;
+  readRetentionDays?: () => number;
+}
+
+export function createLogQueryService({ db, readRetentionDays }: LogQueryServiceOptions) {
   if (!db) throw new Error('createLogQueryService 需要 db');
   const access = createAccessLogQuery({
     db,
+    readRetentionDays,
     pageSizeMin: 1,
     pageSizeMax: 200,
     emptyTotalPages: 1,

@@ -10,10 +10,11 @@ import { createLogger } from '../src/infra/logger.js';
 import { createStaticFixture } from './helpers/static-fixture.ts';
 import { createStubAuthService } from './helpers/fastify-test-app.ts';
 
-type InternalRecord = { code?: string; name?: string; requestId?: string };
+type InternalRecord = { code?: string; name?: string; requestId?: string; message?: string };
 type InjectOptions = { method: string; url: string };
 type InjectResult = {
   statusCode: number;
+  headers: Record<string, string>;
   json: () => { error: { code: string; message: string } };
 };
 type TestHandler = (...args: never[]) => unknown;
@@ -61,7 +62,7 @@ function assertRedacted(lines: string[]) {
   assert.ok(!text.includes('evil.s36b.example/p'), '不得包含假域名完整路径');
 }
 
-test('Fastify 500：internalErrorSink 只记 name/code/requestId，不记 stack/URL/token；响应固定文案', async () => {
+test('Fastify 500：internalErrorSink 记脱敏 name/message/code/requestId，不记 stack/URL/token；响应固定文案', async () => {
   const internalErrors: InternalRecord[] = [];
   const app = await (buildApp as BuildAppSeam)({
     staticRoot: fixture.root,
@@ -79,8 +80,11 @@ test('Fastify 500：internalErrorSink 只记 name/code/requestId，不记 stack/
     assert.equal(body.error.message, '服务器内部错误');
     assert.equal(internalErrors.length, 1);
     const record = internalErrors[0];
-    assert.deepEqual(Object.keys(record).sort(), ['code', 'name', 'requestId']);
+    assert.deepEqual(Object.keys(record).sort(), ['code', 'message', 'name', 'requestId']);
     assert.equal(record.name, 'TypeError');
+    assert.equal(record.code, '');
+    assert.equal(record.message, '读取 [url] 失败');
+    assert.equal(record.requestId, response.headers['x-request-id']);
     const text = JSON.stringify(record);
     assert.ok(!text.includes(PATH_TOKEN), '不得包含路径 token');
     assert.ok(!text.includes(QUERY_TOKEN), '不得包含 query token');

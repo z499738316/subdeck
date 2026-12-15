@@ -9,7 +9,7 @@
 import type { PlatformDatabase } from '../../../types/db.js';
 import { normalizeRange } from '../traffic-stats/window.js';
 
-export const ACCESS_LOG_RANGES = ['24h', '7d', '30d', '90d'];
+export const ACCESS_LOG_RANGES = ['24h', '7d', '30d', '90d', '180d', '365d'];
 export const ACCESS_KINDS = [
   'subscription',
   'rules',
@@ -22,11 +22,25 @@ export const ACCESS_KINDS = [
   'family',
 ];
 
+/** 时间范围对应的天数（24h 记为 1 天，仅用于与保留期天数比较）。 */
+export const ACCESS_RANGE_DAYS: Readonly<Record<string, number>> = {
+  '24h': 1,
+  '7d': 7,
+  '30d': 30,
+  '90d': 90,
+  '180d': 180,
+  '365d': 365,
+};
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 const RANGE_MS: Record<string, number> = {
   '24h': 24 * 60 * 60 * 1000,
-  '7d': 7 * 24 * 60 * 60 * 1000,
-  '30d': 30 * 24 * 60 * 60 * 1000,
-  '90d': 90 * 24 * 60 * 60 * 1000,
+  '7d': 7 * DAY_MS,
+  '30d': 30 * DAY_MS,
+  '90d': 90 * DAY_MS,
+  '180d': 180 * DAY_MS,
+  '365d': 365 * DAY_MS,
 };
 
 type SqlParam = string | number;
@@ -68,6 +82,12 @@ interface AccessFilters {
 export function sinceFor(range: string, now: number): string | null {
   const ms = RANGE_MS[range];
   return ms ? new Date(now - ms).toISOString() : null;
+}
+
+/** 已知范围的保留期天数；未知范围返回 null（schema 已拦截，运行期仍做守卫）。 */
+export function rangeDays(range: unknown): number | null {
+  const value = String(range || '');
+  return Object.hasOwn(ACCESS_RANGE_DAYS, value) ? ACCESS_RANGE_DAYS[value] : null;
 }
 
 export function likePattern(q: unknown): string {

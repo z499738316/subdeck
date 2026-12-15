@@ -16,6 +16,7 @@ export type FetchRemoteTextOptions = {
   timeoutMs?: number;
   fetchImpl?: unknown;
   lookup?: unknown;
+  signal?: AbortSignal;
 };
 
 export type FetchedText = {
@@ -82,19 +83,31 @@ export async function fetchRemoteText(
     timeoutMs = TVBOX_FETCH_TIMEOUT_MS,
     fetchImpl = outboundFetch,
     lookup,
+    signal,
   }: FetchRemoteTextOptions = {},
 ): Promise<FetchedText> {
   const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? Math.round(maxBytes) : TVBOX_MAX_BYTES;
   const timeout =
     Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.round(timeoutMs) : TVBOX_FETCH_TIMEOUT_MS;
   const deadline = Date.now() + timeout;
+  if (signal?.aborted) throw new HttpError(502, '源请求已取消');
   let current = await assertSafeUrl(url, { lookup });
   let requestHeaders = { ...headers };
 
   for (let attempt = 0; attempt <= MAX_REDIRECTS; attempt += 1) {
+    if (signal?.aborted) throw new HttpError(502, '源请求已取消');
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new HttpError(502, '源请求超时');
-    const hop = await fetchHop(current, userAgent, requestHeaders, remaining, limit, fetchImpl);
+    const hop = await fetchHop(
+      current,
+      userAgent,
+      requestHeaders,
+      remaining,
+      limit,
+      fetchImpl,
+      signal,
+    );
+    if (signal?.aborted) throw new HttpError(502, '源请求已取消');
     // 边界：无 redirect 时 fetchHop 返回完整正文对象，base 直接返回同一对象。
     if (!hop.redirect) return hop as FetchedText;
     if (attempt >= MAX_REDIRECTS) throw new HttpError(502, '源重定向次数过多');
@@ -114,6 +127,7 @@ async function fetchHop(
   remaining: number,
   limit: number,
   fetchImpl: unknown,
+  signal?: AbortSignal,
 ): Promise<HopResult> {
   const { response, cleanup } = await requestOnce(
     target,
@@ -121,6 +135,7 @@ async function fetchHop(
     requestHeaders,
     remaining,
     fetchImpl,
+    signal,
   );
   try {
     if (isFollowableRedirect(response.status)) {
@@ -157,9 +172,19 @@ async function requestOnce(
   requestHeaders: Record<string, string>,
   remaining: number,
   fetchImpl: unknown = outboundFetch,
+  signal?: AbortSignal,
 ): Promise<{ response: FetchResponse; cleanup: () => void }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), remaining);
+  const onAbort = () => controller.abort();
+  const cleanupAbort = () => {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  };
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener('abort', onAbort, { once: true });
+  }
   try {
     // 边界：注入 fetch / 统一出站运行期返回同形响应；base 直接调用传入值。
     const response = (await (fetchImpl as FetchImpl)(target, {
@@ -172,9 +197,9 @@ async function requestOnce(
       },
       signal: controller.signal,
     })) as FetchResponse;
-    return { response, cleanup: () => clearTimeout(timer) };
+    return { response, cleanup: cleanupAbort };
   } catch (err) {
-    clearTimeout(timer);
+    cleanupAbort();
     const view = err as { name?: unknown; message?: unknown } | null | undefined;
     if (view && view.name === 'AbortError') throw new HttpError(502, '源请求超时');
     throw new HttpError(502, `源请求失败：${view && view.message ? view.message : '网络错误'}`);

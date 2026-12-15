@@ -63,54 +63,70 @@ func createUpgradeTempDir(installDir string) (string, *upgradeError) {
 	return dir, nil
 }
 
-// backupCurrentBinary 先把当前二进制复制为 subdeck-agent.prev（仅一代，root-only 0700）。
-// 任何失败都不动当前二进制。
-func (m *UpgradeManager) backupCurrentBinary(tempDir string) *upgradeError {
+// stagePreviousBinary 把当前二进制复制到 tempDir 下的 .prev-* 临时文件（root-only 0700），
+// 暂不发布为 subdeck-agent.prev；任何失败都不动当前二进制与已有 .prev。
+// 返回临时文件路径与原二进制权限，供发布失败时回滚保持可执行权限。
+func (m *UpgradeManager) stagePreviousBinary(tempDir string) (string, os.FileMode, *upgradeError) {
 	source, err := os.OpenFile(m.binaryPath, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
 	if err != nil {
-		return mapWriteError(err)
+		return "", 0, mapWriteError(err)
 	}
 	defer source.Close()
+	sourceInfo, err := source.Stat()
+	if err != nil {
+		return "", 0, mapWriteError(err)
+	}
+	originalMode := sourceInfo.Mode().Perm()
 	temp, err := os.CreateTemp(tempDir, ".prev-")
 	if err != nil {
-		return mapWriteError(err)
+		return "", 0, mapWriteError(err)
 	}
 	tempPath := temp.Name()
-	renamed := false
-	defer func() {
+	cleanup := func() {
 		_ = temp.Close()
-		if !renamed {
-			_ = os.Remove(tempPath)
-		}
-	}()
+		_ = os.Remove(tempPath)
+	}
 	if err := temp.Chmod(0o600); err != nil {
-		return mapWriteError(err)
+		cleanup()
+		return "", 0, mapWriteError(err)
 	}
 	if _, err := io.Copy(temp, source); err != nil {
-		return mapWriteError(err)
+		cleanup()
+		return "", 0, mapWriteError(err)
 	}
 	if err := temp.Sync(); err != nil {
-		return mapReplaceError(err)
+		cleanup()
+		return "", 0, mapReplaceError(err)
 	}
 	if err := temp.Chmod(0o700); err != nil {
-		return mapWriteError(err)
+		cleanup()
+		return "", 0, mapWriteError(err)
 	}
 	if err := temp.Close(); err != nil {
-		return mapReplaceError(err)
+		_ = os.Remove(tempPath)
+		return "", 0, mapReplaceError(err)
 	}
-	if err := os.Rename(tempPath, filepath.Join(m.installDir, previousBinaryName)); err != nil {
-		return mapReplaceError(err)
-	}
-	renamed = true
-	return nil
+	return tempPath, originalMode, nil
 }
 
-// installNewBinary 先保留上一版本，再原子 rename 覆盖目标；不删除旧版、不跨文件系统。
+// installNewBinary 先把旧二进制暂存到临时文件，再原子 rename 覆盖目标；
+// 只有目标替换成功后才发布 subdeck-agent.prev。替换失败时目标与已有 .prev 均不变，
+// 发布 .prev 失败时尽力用旧二进制回滚目标，不留下新增 .prev 或临时文件。
 func (m *UpgradeManager) installNewBinary(tempDir, newPath string) *upgradeError {
-	if err := m.backupCurrentBinary(tempDir); err != nil {
+	prevTemp, originalMode, err := m.stagePreviousBinary(tempDir)
+	if err != nil {
 		return err
 	}
 	if err := os.Rename(newPath, m.binaryPath); err != nil {
+		_ = os.Remove(prevTemp)
+		return mapReplaceError(err)
+	}
+	if err := os.Rename(prevTemp, filepath.Join(m.installDir, previousBinaryName)); err != nil {
+		if rollbackErr := os.Rename(prevTemp, m.binaryPath); rollbackErr == nil {
+			_ = os.Chmod(m.binaryPath, originalMode)
+		} else {
+			_ = os.Remove(prevTemp)
+		}
 		return mapReplaceError(err)
 	}
 	if dir, err := os.Open(m.installDir); err == nil {

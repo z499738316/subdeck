@@ -55,11 +55,11 @@ function assertMigratedGroups(names: string[], migrated: string[]): void {
       ['t', 7],
       ['u', 1],
       ['v', 12],
-      ['w', 2],
+      ['w', 11],
     ];
     for (const [prefix, count] of migratedGroups)
       assert.equal(migratedByPrefix(prefix).length, count, `批次 8h ${prefix}* ${count}`);
-    assert.equal(migrated.length, 328, '批次 8a–8h 迁移后 .test.ts 总数');
+    assert.equal(migrated.length, 340, '批次 8a–8h 迁移后 .test.ts 总数');
   }
   const dual = names.filter(
     (name) => name.endsWith('.test.ts') && names.includes(name.replace(/\.ts$/, '.js')),
@@ -176,7 +176,7 @@ test('npm test 构建前置：runner 先 build:backend，构建失败不启动�
   assert.ok(fs.existsSync(path.join(testDir, 'ai-assistant-mcp-doc.test.ts')));
   // 批次 8b：33 个 `test/b*.test.ts`（含 b3c/b4/b6a/b7/backend/background/backup）全部存在。
   const migratedB = names.filter((name) => /^b/.test(name) && name.endsWith('.test.ts'));
-  assert.equal(migratedB.length, 33, '批次 8b 应有 33 个 b* .test.ts');
+  assert.equal(migratedB.length, 36, '批次 8b 应有 36 个 b* .test.ts');
   // 批次 8c–8h：c/d/e/f/g/h/l/m/n/o/p/r/s/t/u/v/w 全部存在（8i 另迁 helpers/fixtures）。
   assertMigratedGroups(names, migrated);
 });
@@ -205,7 +205,7 @@ test('子进程与运行期读取：测试不 spawn 源码 server/DB CLI，迁�
     });
   }
   assert.deepEqual(offenders, [], offenders.join('\n'));
-  if (!PUBLIC_TREE) assert.equal(files.filter((f) => f.endsWith('.ts')).length, 375);
+  if (!PUBLIC_TREE) assert.equal(files.filter((f) => f.endsWith('.ts')).length, 387);
   assert.deepEqual(
     files.filter((file) => /\.(js|mjs)$/.test(file)),
     [],

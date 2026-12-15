@@ -28,6 +28,7 @@ export interface TvboxChannelSampleContext {
 
 export interface TvboxChannelSampleState {
   liveResults: Array<{ channels: Array<TvboxLiveChannel & { id?: number }> }>;
+  finished?: boolean;
   cancelled: boolean;
   timedOut: boolean;
   hostNext?: Map<string, number>;
@@ -91,7 +92,7 @@ async function probeChannel(
   let current = url;
   let redirects = 0;
   while (redirects <= MAX_REDIRECTS) {
-    if (signal?.aborted || ctx.now() >= deadlineAt) return 'unknown';
+    if (state.finished || signal?.aborted || ctx.now() >= deadlineAt) return 'unknown';
     if (state.requestCount >= state.requestLimit) {
       state.capReached = true;
       return 'unknown';
@@ -126,7 +127,7 @@ export async function runChannelSampling(
   const sampled: Array<{ id: number; url: string; reachable: string }> = [];
   let total = 0;
   for (const list of state.liveResults) {
-    if (state.cancelled || state.timedOut) break;
+    if (state.finished || state.cancelled || state.timedOut) break;
     let perList = 0;
     for (const channel of list.channels) {
       if (total >= ctx.sampleMax || perList >= ctx.samplePerList) break;
@@ -142,7 +143,7 @@ export async function runChannelSampling(
   const workers = Math.min(4, queue.length);
   const worker = async () => {
     while (queue.length) {
-      if (state.cancelled || state.timedOut) return;
+      if (state.finished || state.cancelled || state.timedOut) return;
       const item = queue.shift();
       if (!item) return;
       item.reachable = await probeChannel(
@@ -152,6 +153,7 @@ export async function runChannelSampling(
         state.controller.signal,
         deadlineAt,
       );
+      if (state.finished || state.cancelled || state.timedOut) return;
       try {
         ctx.db
           .prepare('UPDATE tvbox_live_channels SET reachable = ? WHERE id = ?')

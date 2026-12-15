@@ -1,4 +1,5 @@
 /* S4-23 C2：fetch 域组合点；deps 由根门面冻结注入，不反引根、不引用 parse/window。 */
+import { HttpError } from '../../../infra/errors.js';
 import type { PlatformDatabase } from '../../../types/db.js';
 import { fetchHolidayDocument } from './document.js';
 import type { HolidayDocumentDeps, HolidayFetchResult } from './document.js';
@@ -16,6 +17,7 @@ export interface HolidayFetchForYearOptions {
   now: number;
   deadline: number;
   refreshHours: number;
+  signal?: AbortSignal;
 }
 
 /** fetch 域依赖：文档拉取 + DB/版本/状态写入。 */
@@ -51,10 +53,14 @@ function sourceUrls(
   return [`https://timor.tech/api/holiday/year/${year}`];
 }
 
+function abortedRefresh(): HttpError {
+  return new HttpError(503, '节假日刷新已取消', { code: 'unavailable' });
+}
+
 async function fetchPrimaryForYear(
   deps: HolidayFetchDomainDeps,
   year: number,
-  { deadline }: HolidayFetchForYearOptions,
+  { deadline, signal }: HolidayFetchForYearOptions,
 ): Promise<{
   primaryResult: HolidayFetchResult | null;
   primaryError: HolidayFetchResult | null;
@@ -65,13 +71,15 @@ async function fetchPrimaryForYear(
   let primaryError: HolidayFetchResult | null = null;
   let primaryResult: HolidayFetchResult | null = null;
   for (const url of sourceUrls(deps.HOLIDAY_PRIMARY_SOURCE, year, deps)) {
+    if (signal?.aborted) throw abortedRefresh();
     const result = await fetchHolidayDocument(
       deps.HOLIDAY_PRIMARY_SOURCE,
       url,
       year,
-      { deadline, cacheRow: conditional },
+      { deadline, cacheRow: conditional, signal },
       deps,
     );
+    if (signal?.aborted) throw abortedRefresh();
     if (result.ok || result.notPublished) {
       primaryResult = result;
       break;
@@ -86,17 +94,19 @@ async function fetchBackupForYear(
   year: number,
   primaryError: HolidayFetchResult | null,
   conditional: HolidayCacheRow | null,
-  { now, deadline, refreshHours }: HolidayFetchForYearOptions,
+  { now, deadline, refreshHours, signal }: HolidayFetchForYearOptions,
 ): Promise<HolidayFetchResult> {
   let backupError: HolidayFetchResult | null = null;
   for (const url of sourceUrls(deps.HOLIDAY_BACKUP_SOURCE, year, deps)) {
+    if (signal?.aborted) throw abortedRefresh();
     const result = await fetchHolidayDocument(
       deps.HOLIDAY_BACKUP_SOURCE,
       url,
       year,
-      { deadline, cacheRow: conditional },
+      { deadline, cacheRow: conditional, signal },
       deps,
     );
+    if (signal?.aborted) throw abortedRefresh();
     if (result.ok || result.notPublished) {
       writeFetchState(
         deps.db,
@@ -138,9 +148,11 @@ async function fetchBackupForYear(
 async function fetchForYear(
   deps: HolidayFetchDomainDeps,
   year: number,
-  { now, deadline, refreshHours }: HolidayFetchForYearOptions,
+  { now, deadline, refreshHours, signal }: HolidayFetchForYearOptions,
 ): Promise<HolidayFetchResult> {
-  const primary = await fetchPrimaryForYear(deps, year, { now, deadline, refreshHours });
+  if (signal?.aborted) throw abortedRefresh();
+  const primary = await fetchPrimaryForYear(deps, year, { now, deadline, refreshHours, signal });
+  if (signal?.aborted) throw abortedRefresh();
   const { primaryResult, primaryError, conditional } = primary;
   if (primaryResult) {
     writeFetchState(
@@ -165,7 +177,13 @@ async function fetchForYear(
     now,
     refreshHours,
   });
-  return fetchBackupForYear(deps, year, primaryError, conditional, { now, deadline, refreshHours });
+  if (signal?.aborted) throw abortedRefresh();
+  return fetchBackupForYear(deps, year, primaryError, conditional, {
+    now,
+    deadline,
+    refreshHours,
+    signal,
+  });
 }
 
 export function createHolidayFetchDomain(deps: HolidayFetchDomainDeps): HolidayFetchDomain {

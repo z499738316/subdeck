@@ -59,7 +59,7 @@ test('响应矩阵：创建之外任何响应都不含明文/哈希', async (t) 
     if (typeof record !== 'object' || record === null) {
       throw new Error('内部错误记录必须是对象');
     }
-    assert.deepEqual(Object.keys(record).sort(), ['code', 'name', 'requestId']);
+    assert.deepEqual(Object.keys(record).sort(), ['code', 'message', 'name', 'requestId']);
     assertNoSecretText(JSON.stringify(record), '内部错误日志');
   }
   assert.equal(list.body.includes(hash), false);

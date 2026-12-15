@@ -200,10 +200,22 @@ function payload(result: McpUpstreamResult, checkedAt: string, diff: ToolDiff | 
   };
 }
 
-async function checkResource(ctx: CheckContext, id: unknown) {
+function assertCheckActive(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new HttpError(503, '服务正在关闭，已取消检查', { code: 'unavailable' });
+  }
+}
+
+async function checkResource(
+  ctx: CheckContext,
+  id: unknown,
+  options: { signal?: AbortSignal } = {},
+) {
+  assertCheckActive(options.signal);
   const row = ctx.repo.getResourceRow(id);
   if (!row) throw new HttpError(404, 'MCP 服务器不存在', { code: 'not_found' });
   const result = await ctx.upstream.checkUpstream(upstreamRowOf(ctx.crypto, row));
+  assertCheckActive(options.signal);
   const checkedAt = new Date(Number(ctx.clock())).toISOString();
   const applied = applyResult(ctx, {
     serverKind: 'resource',
@@ -236,12 +248,19 @@ function requireMember(
   return row;
 }
 
-async function checkMember(ctx: CheckContext, aggregationId: unknown, serverId: unknown) {
+async function checkMember(
+  ctx: CheckContext,
+  aggregationId: unknown,
+  serverId: unknown,
+  options: { signal?: AbortSignal } = {},
+) {
+  assertCheckActive(options.signal);
   const aggregation = ctx.repo.getAggregationRow(aggregationId);
   if (!aggregation) throw new HttpError(404, '聚合不存在', { code: 'not_found' });
   const row = ctx.repo.getMemberRow(aggregationId, serverId);
   if (!row) throw new HttpError(404, '聚合内 MCP 不存在', { code: 'not_found' });
   const result = await ctx.upstream.checkUpstream(upstreamRowOf(ctx.crypto, row));
+  assertCheckActive(options.signal);
   const checkedAt = new Date(Number(ctx.clock())).toISOString();
   const applied = applyResult(ctx, {
     serverKind: 'aggregation_server',
@@ -263,12 +282,17 @@ async function checkMember(ctx: CheckContext, aggregationId: unknown, serverId: 
   };
 }
 
-async function checkAggregation(ctx: CheckContext, aggregationId: unknown) {
+async function checkAggregation(
+  ctx: CheckContext,
+  aggregationId: unknown,
+  options: { signal?: AbortSignal } = {},
+) {
   const aggregation = ctx.repo.getAggregationRow(aggregationId);
   if (!aggregation) throw new HttpError(404, '聚合不存在', { code: 'not_found' });
   const results = [];
   for (const member of ctx.repo.listMemberRows(aggregationId)) {
-    results.push(await checkMember(ctx, aggregationId, member.id));
+    assertCheckActive(options.signal);
+    results.push(await checkMember(ctx, aggregationId, member.id, options));
   }
   return { aggregation: { id: Number(aggregation.id), name: aggregation.name }, results };
 }
@@ -297,10 +321,12 @@ export function createCheckService({
     throw new Error('createCheckService 需要 repo 与 upstream');
   const ctx: CheckContext = { repo, crypto, cache, upstream, clock, notify };
   return {
-    checkResource: (id: unknown) => checkResource(ctx, id),
-    checkMember: (aggregationId: unknown, serverId: unknown) =>
-      checkMember(ctx, aggregationId, serverId),
-    checkAggregation: (aggregationId: unknown) => checkAggregation(ctx, aggregationId),
+    checkResource: (id: unknown, options?: { signal?: AbortSignal }) =>
+      checkResource(ctx, id, options),
+    checkMember: (aggregationId: unknown, serverId: unknown, options?: { signal?: AbortSignal }) =>
+      checkMember(ctx, aggregationId, serverId, options),
+    checkAggregation: (aggregationId: unknown, options?: { signal?: AbortSignal }) =>
+      checkAggregation(ctx, aggregationId, options),
   };
 }
 

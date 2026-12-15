@@ -56,6 +56,8 @@ export interface BookSourceServices {
   ): { csv: string; rows: number; truncated: boolean; disposition: string };
   getRunState(id: unknown): BookSourceRunState | null;
   timing: BookSourceTiming;
+  dispose(options?: { budgetMs?: number } | number): Promise<void>;
+  stopActiveRuns(options?: { budgetMs?: number } | number): Promise<void>;
 }
 
 function isRetryable(result: BookSourceOutcome): boolean {
@@ -195,5 +197,7 @@ export function createBookSourceServices({
     exportRun: (run, options) => exporter(run, options),
     getRunState: (id) => runs.activeRuns.get(String(id)) || null,
     timing,
+    dispose: (options) => runs.dispose(options),
+    stopActiveRuns: (options) => runs.dispose(options),
   };
 }

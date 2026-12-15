@@ -44,6 +44,7 @@ export interface ImportResourceOptions {
   ruleType?: unknown;
   fetchImpl?: FetchLike | null;
   maxBytes?: number;
+  signal?: AbortSignal;
 }
 
 export interface FetchedText {
@@ -146,6 +147,7 @@ export async function importResourceFromUrl({
   ruleType,
   fetchImpl,
   maxBytes,
+  signal,
 }: ImportResourceOptions = {}): Promise<ImportedResource> {
   const sourceUrl = normalizeImportUrl(url);
   if (!sourceUrl) throw new HttpError(400, '请填写第三方链接');
@@ -159,6 +161,7 @@ export async function importResourceFromUrl({
     userAgent: 'Sub-Deck ResourceImport',
     ...(fetchImpl ? { fetchImpl } : {}),
     ...(maxBytes ? { maxBytes } : {}),
+    ...(signal ? { signal } : {}),
   });
   const result = {
     kind: resourceKind,

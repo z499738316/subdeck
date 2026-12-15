@@ -26,6 +26,7 @@ import type {
   PublicAggregate,
   PublicAggregateConfig,
   PublicAggregates,
+  PublicProfileRequest,
   PublicResource,
 } from './access.js';
 import type { createTvboxBuilder } from './tvbox-builder.js';
@@ -72,7 +73,11 @@ export interface PublicContent {
   ) => PublicContentResult;
   buildBookSource: (aggregate: PublicAggregate) => PublicContentResult;
   buildFile: (aggregate: PublicAggregate) => PublicContentResult;
-  buildProfile: (aggregate: PublicAggregate, baseUrl: unknown) => PublicProfileContentResult;
+  buildProfile: (
+    aggregate: PublicAggregate,
+    baseUrl: unknown,
+    request?: PublicProfileRequest | null,
+  ) => PublicProfileContentResult;
   buildSub: (
     aggregate: PublicAggregate,
     format: FormatLike,
@@ -209,15 +214,21 @@ function buildFile(ctx: PublicContentContext, aggregate: PublicAggregate) {
   };
 }
 
-function buildProfile(ctx: PublicContentContext, aggregate: PublicAggregate, baseUrl: unknown) {
-  const prepared = ctx.aggregates.preparePublicProfileLinks(aggregate.config);
+function buildProfile(
+  ctx: PublicContentContext,
+  aggregate: PublicAggregate,
+  baseUrl: unknown,
+  request?: PublicProfileRequest | null,
+) {
   try {
-    const result = ctx.aggregates.buildPublicProfileContent(aggregate, {
-      baseUrl,
-      maskTokens: false,
-      createLinks: true,
-    });
-    return { body: result.content, contentType: 'text/yaml; charset=utf-8', prepared };
+    const result = request
+      ? request.buildProfile(aggregate, { baseUrl, maskTokens: false })
+      : ctx.aggregates.buildPublicProfileContent(aggregate, {
+          baseUrl,
+          maskTokens: false,
+          createLinks: false,
+        });
+    return { body: result.content, contentType: 'text/yaml; charset=utf-8' };
   } catch (err) {
     if (err instanceof HttpError && err.status === 409) {
       throw new HttpError(409, 'No Usable Members', { code: 'no_usable_members' });
@@ -468,8 +479,11 @@ export function createPublicContent({
       buildRuleFormat(ctx, aggregate, format, strategy),
     buildBookSource: (aggregate: PublicAggregate) => buildBookSource(ctx, aggregate),
     buildFile: (aggregate: PublicAggregate) => buildFile(ctx, aggregate),
-    buildProfile: (aggregate: PublicAggregate, baseUrl: unknown) =>
-      buildProfile(ctx, aggregate, baseUrl),
+    buildProfile: (
+      aggregate: PublicAggregate,
+      baseUrl: unknown,
+      request?: PublicProfileRequest | null,
+    ) => buildProfile(ctx, aggregate, baseUrl, request),
     buildSub: (
       aggregate: PublicAggregate,
       format: FormatLike,

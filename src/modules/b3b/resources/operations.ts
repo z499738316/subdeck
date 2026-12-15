@@ -289,7 +289,12 @@ export function availability(ctx: ResourcesContext, id: unknown, query: Availabi
   return queryAvailability(ctx.db, row, { ...query, now: ctx.clock() });
 }
 
-export async function sync(ctx: ResourcesContext, id: unknown, expectedRevision: unknown) {
+export async function sync(
+  ctx: ResourcesContext,
+  id: unknown,
+  expectedRevision: unknown,
+  options: { signal?: AbortSignal } = {},
+) {
   const row = findResourceRow(ctx.db, id);
   if (!row) throw notFound();
   if (!String(row.source_url || '').trim()) {
@@ -298,7 +303,9 @@ export async function sync(ctx: ResourcesContext, id: unknown, expectedRevision:
   const result = await syncResource(ctx.db, row, expectedRevision, {
     fetchImpl: ctx.fetchImpl,
     clock: ctx.clock,
+    ...(options.signal ? { signal: options.signal } : {}),
   });
+  if (options.signal?.aborted) return { changed: false, warnings: [] };
   if (result.conflict) return conflictRow(ctx, id);
   let version = null;
   let resource = null;

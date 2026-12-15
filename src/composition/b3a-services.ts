@@ -27,6 +27,7 @@ import { HOLIDAY_OVERRIDE_STORE_MAX_BYTES } from '../shared/ai/holidays/index.js
 import { createAiTestService } from '../modules/ai-assistant/test-service.js';
 import { createPricingService } from '../modules/settings/pricing-service.js';
 import { createBackupAutoService } from '../modules/backup/service.js';
+import { cleanupVersionTable } from '../modules/b6a/tasks-support.js';
 import type { TwoFactorCrypto } from '../modules/auth/core/two-factor.js';
 import type { PlatformDatabase } from '../types/db.js';
 
@@ -110,7 +111,20 @@ interface BuildSettingsAndAuthOptions {
   keyPath: string;
   injectedAuthService?: AuthServicePort;
   onRetentionChange?: (() => void) | null;
+  runRetentionCleanup?: RetentionCleanupFn | null;
   patClock?: () => number;
+}
+
+type RetentionCleanupResult = { deleted?: number; error?: unknown };
+type RetentionCleanupFn = () => RetentionCleanupResult | null | undefined;
+
+/** 默认版本保留清理：保存后立即按新策略清理资源版本与整包聚合版本两张表。 */
+function defaultRetentionCleanup(db: PlatformDatabase): RetentionCleanupFn {
+  return () => ({
+    deleted:
+      Number(cleanupVersionTable({ db }, 'resource_versions', 'resource_id')) +
+      Number(cleanupVersionTable({ db }, 'aggregate_versions', 'aggregate_id')),
+  });
 }
 
 function buildSettingsAndAuth({
@@ -119,10 +133,13 @@ function buildSettingsAndAuth({
   keyPath,
   injectedAuthService,
   onRetentionChange,
+  runRetentionCleanup = null,
   patClock,
 }: BuildSettingsAndAuthOptions) {
   const settings = createSettingsStore(db);
   const crypto = createCrypto({ keyPath });
+  const retentionCleanup =
+    typeof runRetentionCleanup === 'function' ? runRetentionCleanup : defaultRetentionCleanup(db);
   const authService =
     injectedAuthService ||
     createAuthService({
@@ -145,6 +162,7 @@ function buildSettingsAndAuth({
     maskSecret: crypto.maskSecret,
     env: process.env,
     onRetentionChange,
+    runRetentionCleanup: retentionCleanup,
   });
   const patService = createPatService({ db, clock: patClock });
   return { settings, crypto, authService, settingsService, patService };
@@ -304,7 +322,10 @@ function buildLogsAndAi({
     cacheEnabled: true,
   });
   return {
-    logsQueryService: createLogQueryService({ db }),
+    logsQueryService: createLogQueryService({
+      db,
+      readRetentionDays: () => settingsService.readLogRetentionDays(),
+    }),
     trafficStatsService,
     auditWriter: createAuditWriter({ db }),
     aiTestService: createAiTestService({ settingsService, timeoutMs: aiTestTimeoutMs }),
@@ -326,6 +347,7 @@ interface CreateB3aOptions {
   authService?: AuthServicePort;
   holidaysFetchForYear?: HolidayFetchForYearPort | null;
   onRetentionChange?: (() => void) | null;
+  runRetentionCleanup?: RetentionCleanupFn | null;
   aiTestTimeoutMs?: number;
   patClock?: () => number;
   staticRoot?: string;
@@ -341,6 +363,7 @@ export function createB3aServices({
   authService: injectedAuthService,
   holidaysFetchForYear = null,
   onRetentionChange = null,
+  runRetentionCleanup = null,
   aiTestTimeoutMs = 30000,
   patClock = Date.now,
   staticRoot = '',
@@ -355,6 +378,7 @@ export function createB3aServices({
     keyPath: resolveKeyPath(keyPath, dataDir),
     injectedAuthService,
     onRetentionChange,
+    runRetentionCleanup,
     patClock,
   });
   const holidays = buildHolidayServices({
@@ -384,9 +408,7 @@ export function createB3aServices({
       notificationDelivery,
       backupAutoDeps,
     }),
-    dispose() {
-      base.authService.dispose?.();
-    },
+    dispose: () => base.authService.dispose?.(),
     getFilingNumbers: () => ({
       icpNumber: base.settingsService.getIcpNumber(),
       policeNumber: base.settingsService.getPoliceNumber(),

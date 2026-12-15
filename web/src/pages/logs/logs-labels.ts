@@ -6,7 +6,7 @@ export type LogTab = (typeof LOG_TABS)[number];
 
 export const TRAFFIC_RANGES = ['24h', '7d', '30d'] as const;
 export type TrafficRange = (typeof TRAFFIC_RANGES)[number];
-export const ACCESS_RANGES = ['24h', '7d', '30d', '90d'] as const;
+export const ACCESS_RANGES = ['24h', '7d', '30d', '90d', '180d', '365d'] as const;
 export type AccessRange = (typeof ACCESS_RANGES)[number];
 export const AUDIT_RANGES = ['7d', '30d', '90d', 'all'] as const;
 export type AuditRange = (typeof AUDIT_RANGES)[number];
@@ -19,6 +19,8 @@ const RANGE_LABELS: Record<string, string> = {
   '30d': '30 天',
   '72h': '72 小时',
   '90d': '90 天',
+  '180d': '180 天',
+  '365d': '365 天',
   all: '全部时间',
 };
 

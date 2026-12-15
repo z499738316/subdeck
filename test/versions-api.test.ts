@@ -1119,23 +1119,20 @@ async function assertRetentionCleanupAfterLowering() {
   });
   assert.equal(lowered.response.status, 200, lowered.text);
   assert.equal(lowered.data.data.settings.versionRetentionCount, 10);
-  // 3.0 保留策略在版本写入时执行修剪（设置变更本身不立刻清理）。
-  const saved = await api(`/api/v1/resources/${requireRetentionResource().id}`, {
-    method: 'PUT',
-    body: { content: 'content-17\n' },
-  });
-  assert.equal(saved.response.status, 200, saved.text);
+  assert.equal(lowered.data.data.retentionCleanup.status, 'done');
+  assert.equal(lowered.data.data.retentionCleanup.deleted, 5, '保存后立即清理 5 个超限旧版本');
+  // 保存响应返回时已清理完毕，不再依赖后续资源写入触发。
   const cleaned = await waitForTotal(requireRetentionResource().id, 10);
   assert.equal(cleaned.data.pagination.total, 10);
-  assert.equal(cleaned.data.data[0].versionNo, 17);
-  assert.equal(cleaned.data.meta.currentVersionNo, 17);
+  assert.equal(cleaned.data.data[0].versionNo, 16);
+  assert.equal(cleaned.data.meta.currentVersionNo, 16);
   assert.equal(
-    cleaned.data.data.every((item: { versionNo: number }) => item.versionNo > 7),
+    cleaned.data.data.every((item: { versionNo: number }) => item.versionNo > 6),
     true,
   );
   const publicContent = await publicGet(RETENTION_FILE_PATH);
   assert.equal(publicContent.response.status, 200);
-  assert.equal(publicContent.text, 'content-17\n');
+  assert.equal(publicContent.text, 'content-16\n');
 }
 
 async function assertRetentionDefaultsRestored() {
@@ -1178,7 +1175,7 @@ test('AC-D6-08 重复启动幂等，版本与保留设置保留', async () => {
   const list = await api(
     `/api/v1/resources/${requireRetentionResource().id}/versions?pageSize=200`,
   );
-  assert.equal(list.data.meta.currentVersionNo, 18);
+  assert.equal(list.data.meta.currentVersionNo, 17);
   assert.equal(list.data.data[0].summary.mode, 'lines');
   const publicContent = await publicGet(RETENTION_FILE_PATH);
   assert.equal(publicContent.text, 'after-restart\n');

@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { HOST, PORT, PROXY_SOCKET } from '../infra/config.js';
-import { moduleLogger } from '../infra/logger.js';
+import { internalErrorLogFields, moduleLogger } from '../infra/logger.js';
 import { initDb } from '../platform/db.js';
 import { buildApp } from '../composition/fastify-app.js';
 import type { BuiltApp } from '../composition/fastify-app.js';
@@ -41,6 +41,7 @@ type ProxySocketServer = Awaited<ReturnType<typeof startFastifyServer>>['proxySo
 type EntryConnection = ReturnType<typeof initDb> & {
   notifier?: EntryNotificationDispatcher | null;
 };
+type EntryServices = NonNullable<Parameters<typeof cleanupResources>[0]>['services'];
 
 interface EntryState {
   app: BuiltApp | null;
@@ -48,15 +49,14 @@ interface EntryState {
   proxySocket: string;
   db: EntryConnection['db'];
   tasks: ReturnType<typeof createBackgroundTasks> | null;
+  services: EntryServices;
   notifier: EntryNotificationDispatcher | null;
   shuttingDown: boolean;
 }
 
 function fail(message: string, err?: unknown): never {
   const log = moduleLogger(LOG);
-  // 边界：catch/启动异常按既有 name/code 视图读取（断言不改变运行期取值）。
-  const error = err as { name?: unknown; code?: unknown } | null | undefined;
-  log.error(message, { name: error?.name, code: error?.code });
+  log.error(message, internalErrorLogFields(err));
   // 管道下 stdout 是异步写，process.exit 可能丢日志；固定错误文案用同步 stderr 兜底。
   try {
     fs.writeSync(2, `${message}\n`);
@@ -97,10 +97,7 @@ async function startEmbedded(): Promise<EmbeddedStartup> {
   try {
     embeddedUrl = (await startEmbeddedSubStore()) || '';
   } catch (err) {
-    // 边界：catch 变量按既有 name 视图读取（断言不改变运行期取值）。
-    moduleLogger(LOG).error('内嵌订阅引擎启动失败', {
-      name: (err as { name?: unknown } | null | undefined)?.name,
-    });
+    moduleLogger(LOG).error('内嵌订阅引擎启动失败', internalErrorLogFields(err));
   }
   const substoreBaseUrl = (embeddedUrl || process.env.SUBSTORE_API_URL || '').trim();
   return { embeddedUrl, substoreBaseUrl };
@@ -166,6 +163,7 @@ export async function runFastifyEntry(): Promise<void> {
     proxySocket: PROXY_SOCKET,
     db: connection.db,
     tasks: null,
+    services: null,
     notifier: null,
     shuttingDown: false,
   };
@@ -177,6 +175,7 @@ export async function runFastifyEntry(): Promise<void> {
     const app = await buildApplication(connection, paths, substoreBaseUrl);
     if (state.shuttingDown) return;
     state.app = app;
+    state.services = app.services as object as EntryServices;
     state.notifier = connection.notifier || null;
     const tasks = createBackgroundTasks({
       db: connection.db,

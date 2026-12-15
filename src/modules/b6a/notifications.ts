@@ -12,10 +12,11 @@ import type { NotifyPayload } from './monitor-notify.js';
 
 const LOG = 'b6a-notify';
 const AI_EVENT = 'ai_gateway_error_burst';
-const AI_WINDOW_MS = 10 * 60 * 1000;
-const AI_THRESHOLD = 5;
-const AI_COOLDOWN_MINUTES = 30;
-const MAX_ENTRIES = 200;
+export const AI_FAILURE_WINDOW_MS = 10 * 60 * 1000;
+export const AI_FAILURE_THRESHOLD = 5;
+export const AI_FAILURE_COOLDOWN_MINUTES = 30;
+export const AI_FAILURE_MAX_ENTRIES = 200;
+export const AI_FAILURE_MAX_KEYS = 500;
 
 const CATEGORY_LABELS: Record<string, string> = {
   stream_error: '流式中途错误',
@@ -92,6 +93,7 @@ interface NotifierContext {
   db: PlatformDatabase;
   crypto?: CryptoSeam | null;
   log: NotifierLog;
+  now: () => number;
   pending: Set<Promise<unknown>>;
   failures: Map<string, FailureEntry[]>;
   durationMs?: number;
@@ -151,7 +153,7 @@ function recordDelivery(
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
-        new Date().toISOString(),
+        new Date(ctx.now()).toISOString(),
         String(eventType),
         clampText(objectName, 200),
         Number(channel?.id) || null,
@@ -171,7 +173,7 @@ async function deliverOnce(
   channel: DeliveryChannel,
   payload: Record<string, unknown>,
 ): Promise<DeliveryResult> {
-  const started = Date.now();
+  const started = ctx.now();
   let result;
   try {
     result = await deliverOnceWithDeps(DELIVERY_DEPS, { channel, payload });
@@ -184,7 +186,7 @@ async function deliverOnce(
     channel,
     result: result.ok ? 'sent' : 'failed',
     reason: result.ok ? '' : result.message,
-    durationMs: Date.now() - started,
+    durationMs: ctx.now() - started,
   });
   return result;
 }
@@ -216,7 +218,7 @@ function markEventDispatched(
          object_name = excluded.object_name,
          last_dispatched_at = excluded.last_dispatched_at`,
     )
-    .run(type, key, clampText(objectName, 200), new Date().toISOString());
+    .run(type, key, clampText(objectName, 200), new Date(ctx.now()).toISOString());
 }
 
 /** 清理某事件类型的去重状态（对象恢复/同步成功后调用）；异常吞掉。 */
@@ -268,7 +270,7 @@ function dispatch(
     if (minIntervalMinutes > 0) {
       const state = readEventState(ctx, type, key);
       const last = Date.parse(String(state?.last_dispatched_at || ''));
-      if (Number.isFinite(last) && Date.now() - last < minIntervalMinutes * 60_000) {
+      if (Number.isFinite(last) && ctx.now() - last < minIntervalMinutes * 60_000) {
         return { matched: 0, queued: 0, deduped: true };
       }
     }
@@ -370,17 +372,35 @@ function buildAlertPayload(failure: AiFailureInput, list: FailureEntry[]): Notif
     objectName: `${agg} / ${modelName}`,
     title: `AI 网关批量报错：${agg} / ${modelName}`.slice(0, TITLE_MAX),
     message: lines.join('\n').slice(0, 1000),
-    minIntervalMinutes: AI_COOLDOWN_MINUTES,
+    minIntervalMinutes: AI_FAILURE_COOLDOWN_MINUTES,
     eventKey: `${Number(failure.aggregateId) || 0}|${alertName(failure.model)}`,
   };
 }
 
+function pruneFailures(ctx: NotifierContext, now: number): void {
+  for (const [key, list] of ctx.failures) {
+    const kept = list.filter((item) => now - item.at < AI_FAILURE_WINDOW_MS);
+    if (kept.length) ctx.failures.set(key, kept);
+    else ctx.failures.delete(key);
+  }
+}
+
+/** 全局上限：按各 key 最后活跃时间升序淘汰（同时间按 key 字典序），确定性。 */
+function evictFailureKeys(ctx: NotifierContext, maxKeys: number): void {
+  if (ctx.failures.size <= maxKeys) return;
+  const ranked = [...ctx.failures.entries()]
+    .map(([key, list]) => ({ key, lastAt: list[list.length - 1]?.at ?? 0 }))
+    .sort((a, b) => a.lastAt - b.lastAt || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  for (const item of ranked.slice(0, ctx.failures.size - maxKeys)) ctx.failures.delete(item.key);
+}
+
 function handleAiFailure(ctx: NotifierContext, failure: AiFailureInput = {}): void {
+  const now = ctx.now();
+  pruneFailures(ctx, now);
   const category = categorize(failure);
   if (!category) return;
   const key = `${Number(failure.aggregateId) || 0}|${alertName(failure.model)}`;
-  const now = Date.now();
-  const list = (ctx.failures.get(key) || []).filter((item) => now - item.at < AI_WINDOW_MS);
+  const list = (ctx.failures.get(key) || []).filter((item) => now - item.at < AI_FAILURE_WINDOW_MS);
   list.push({
     at: now,
     category,
@@ -389,8 +409,9 @@ function handleAiFailure(ctx: NotifierContext, failure: AiFailureInput = {}): vo
     streamError: Boolean(failure.streamError),
     requestId: String(failure.requestId || ''),
   });
-  ctx.failures.set(key, list.slice(-MAX_ENTRIES));
-  if (list.length < AI_THRESHOLD) return;
+  ctx.failures.set(key, list.slice(-AI_FAILURE_MAX_ENTRIES));
+  evictFailureKeys(ctx, AI_FAILURE_MAX_KEYS);
+  if (list.length < AI_FAILURE_THRESHOLD) return;
   dispatch(ctx, buildAlertPayload(failure, list));
 }
 
@@ -414,14 +435,17 @@ async function flush(ctx: NotifierContext, timeoutMs = 2000): Promise<void> {
 export function createNotificationDispatcher({
   db,
   crypto,
+  clock,
 }: {
   db: PlatformDatabase;
   crypto?: CryptoSeam | null;
+  clock?: () => number;
 }) {
-  const ctx = {
+  const ctx: NotifierContext = {
     db,
     crypto,
     log: moduleLogger(LOG),
+    now: typeof clock === 'function' ? clock : () => Date.now(),
     pending: new Set<Promise<unknown>>(),
     failures: new Map<string, FailureEntry[]>(),
   };
@@ -436,6 +460,8 @@ export function createNotificationDispatcher({
     __test: {
       buildChannelRequest: (channel: DeliveryChannel, payload: Record<string, unknown>) =>
         buildChannelRequestWithDeps(DELIVERY_DEPS, channel, payload),
+      failureKeyCount: () => ctx.failures.size,
+      failureKeys: () => [...ctx.failures.keys()],
     },
   };
 }

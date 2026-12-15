@@ -65,7 +65,7 @@ interface SampleListResult {
 interface SamplingStoreApi {
   insert(record: SamplingRecordRow, limits: SamplingLimits): unknown;
   list(query: unknown, options?: SamplingListOptions): SampleListResult;
-  get(id: unknown): unknown;
+  get(id: unknown, options?: SamplingListOptions): unknown;
   clear(): unknown;
   deleteExpired(options: SamplingListOptions): unknown;
   dispose?(): unknown;
@@ -172,6 +172,11 @@ function listSamples({ configStore, store, now }: ListDeps, query: unknown) {
   });
 }
 
+function getSample({ configStore, store, now }: ListDeps, id: unknown) {
+  const config = configStore.read();
+  return store.get(id, { now: now(), retentionHours: config.retentionHours });
+}
+
 function runRetention({ configStore, store, now }: ListDeps) {
   const config = configStore.read();
   return runSamplingRetention({
@@ -190,7 +195,7 @@ function createSamplingApi(deps: ApiDeps) {
     updateConfig: (input: unknown) => updateConfig(configStore, input),
     begin: (context: Record<string, unknown>) => beginSample(deps, context),
     list: (query: unknown) => listSamples(deps, query),
-    get: (id: unknown) => store.get(id),
+    get: (id: unknown) => getSample(deps, id),
     clear: () => store.clear(),
     runRetention: () => runRetention(deps),
     dispose: () => store.dispose?.(),

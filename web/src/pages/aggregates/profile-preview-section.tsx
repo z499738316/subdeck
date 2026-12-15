@@ -1,8 +1,11 @@
 import { RefreshCw, Download } from 'lucide-react';
-import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Aggregate, JsonObject } from '@/pages/aggregates/aggregate-types';
 import { api } from '@/lib/api';
+import { errorMessage } from '@/lib/errors';
 import { queryKeys } from '@/lib/query-keys';
+import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
 import { CopyButton } from '@/components/common/copy-button';
 import { CodeEditor } from '@/components/common/code-editor';
@@ -70,6 +73,71 @@ function warningList(warnings: unknown[]) {
   );
 }
 
+function visibleWarnings(warnings: unknown[]) {
+  return warnings.filter((warning) => !String(warning).startsWith('link_not_prepared'));
+}
+
+function LinksNotPreparedAlert({
+  preparing,
+  error,
+  onPrepare,
+}: {
+  preparing: boolean;
+  error: string;
+  onPrepare: () => void;
+}) {
+  return (
+    <Alert
+      tone="warn"
+      title="订阅链接尚未全部创建"
+      actions={
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          loading={preparing}
+          loadingLabel="准备中…"
+          data-testid="action-prepare-profile-links"
+          className="max-md:w-full"
+          onClick={onPrepare}
+        >
+          准备订阅链接
+        </Button>
+      }
+    >
+      <p>公开访问不会自动创建缺失的订阅链接；先点「准备订阅链接」或保存整包配置。</p>
+      {error ? (
+        <p role="alert" className="mt-1 text-meta text-danger">
+          {error.replace(/[。.]$/, '')}；可重试或保存整包配置。
+        </p>
+      ) : null}
+    </Alert>
+  );
+}
+
+function usePrepareProfileLinks(aggregateId: number) {
+  const queryClient = useQueryClient();
+  const [preparing, setPreparing] = useState(false);
+  const [error, setError] = useState('');
+  const prepare = async () => {
+    setPreparing(true);
+    setError('');
+    try {
+      const response = await api.prepareAggregateLinks(aggregateId);
+      const created = Number(response.data.created || 0);
+      toast.success('订阅链接准备完成', created > 0 ? `新建 ${created} 个订阅链接` : undefined);
+      await queryClient.invalidateQueries({
+        queryKey: queryKeys.aggregateProfilePreview(aggregateId),
+      });
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setPreparing(false);
+    }
+  };
+  return { preparing, error, prepare: () => void prepare() };
+}
+
 function skippedList(items: unknown[]) {
   return (
     <Alert tone="info" title="已跳过">
@@ -96,11 +164,14 @@ export function ProfilePreviewSection({
     queryFn: () => api.aggregateProfilePreview(aggregate.id),
     enabled: active,
   });
+  const links = usePrepareProfileLinks(aggregate.id);
+  const data = preview.data?.data;
+  const warnings = data ? visibleWarnings(data.warnings) : [];
   return (
     <div className="flex flex-col gap-3">
       {previewToolbar({
         fetching: preview.isFetching,
-        content: preview.data?.data.content ? String(preview.data.data.content) : undefined,
+        content: data?.content ? String(data.content) : undefined,
         onRefresh: () => void preview.refetch(),
         onDownload,
       })}
@@ -108,19 +179,21 @@ export function ProfilePreviewSection({
       {preview.isError ? (
         <ErrorState compact error={preview.error} onRetry={() => void preview.refetch()} />
       ) : null}
-      {preview.data ? (
+      {data ? (
         <>
-          <Stats stats={(preview.data.data.stats as JsonObject) || {}} />
-          {preview.data.data.warnings.length ? warningList(preview.data.data.warnings) : null}
-          {Array.isArray(preview.data.data.skipped) && preview.data.data.skipped.length
-            ? skippedList(preview.data.data.skipped)
-            : null}
-          {!preview.data.data.linksPrepared ? (
-            <InlineNote>部分订阅链接尚未创建；下载完整 YAML 前会在服务端自动补建。</InlineNote>
+          <Stats stats={(data.stats as JsonObject) || {}} />
+          {warnings.length ? warningList(warnings) : null}
+          {Array.isArray(data.skipped) && data.skipped.length ? skippedList(data.skipped) : null}
+          {!data.linksPrepared ? (
+            <LinksNotPreparedAlert
+              preparing={links.preparing}
+              error={links.error}
+              onPrepare={links.prepare}
+            />
           ) : null}
           <CodeEditor
             language="yaml"
-            value={String(preview.data.data.content || '')}
+            value={String(data.content || '')}
             readOnly
             height={480}
             ariaLabel="整包配置脱敏预览"
