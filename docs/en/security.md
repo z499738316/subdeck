@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-08
+updated: 2026-12-15
 canonical_for: ["en-security"]
 supersedes: []
 ---
@@ -30,7 +30,7 @@ Deployment assumptions:
 ## 2. Transport and reverse proxy
 
 - The application itself listens on plain HTTP. Terminate TLS at a reverse proxy such as nginx or Caddy.
-- The application assumes it is mounted at the site root. Sub-path reverse proxying is not supported.
+- The application assumes it is mounted at the site root by default. Sub-path reverse proxying is supported when the frontend is built with `VITE_BASE_PATH` (for example `/subdeck/`) and the reverse proxy strips the prefix and forwards `X-Forwarded-Prefix`; health checks and public links then carry the prefix. The login Cookie `Path` remains `/`.
 - `X-Forwarded-For` is ignored by default. Set `TRUST_PROXY` to the proxy address/CIDR/hostname, use `PROXY_SOCKET`, or use `PROXY_SECRET` with `X-Subdeck-Proxy-Token`. Otherwise every client appears as the proxy address and rate-limit/audit behavior is degraded.
 - Only trusted proxy requests provide `X-Forwarded-Proto`; an untrusted header cannot force HTTPS-only behavior.
 - `COOKIE_DOMAIN` may be set to share the login cookie between subdomains. Both sites must use the same protocol.
@@ -97,7 +97,7 @@ Subdeck has several outbound request surfaces with different trust rules. The ad
 All fetch-based HTTP(S) egress goes through one undici transport (4.12.0). Address checks and the TCP/TLS connection share the same DNS answer: the validated address set is pinned to the connection via a per-request `lookup`, redirects are re-validated and pinned per hop, and a failed lookup or private result fails closed. TLS SNI/Host and certificate verification are preserved, URL hostnames are never rewritten to IPs, and no proxy agent or global dispatcher is installed.
 
 - **AI upstreams**: loopback and private-network addresses are explicitly allowed (for example a local Ollama or LM Studio server). Only `http`/`https` is accepted, URLs with credentials are rejected, and redirects are never followed automatically, so a provider key cannot be forwarded to another host. Every request revalidates the address.
-- **Notification channels**: webhook, ntfy, Bark and Gotify targets allow loopback/private addresses by default. Feishu/Lark and PushPlus are pinned to their official services and never allow private addresses; official hosted ntfy/Bark services always block private addresses even if DNS resolves to a private IP. Redirects are limited to 5 hops and validated per hop; cross-origin redirects for fixed-host channels fail.
+- **Notification channels**: only generic webhooks and email (SMTP) are supported; legacy chat-app channel types are rejected on write and no longer send. Webhook targets allow loopback/private addresses by default; redirects are limited to 5 hops and validated per hop, and cross-origin redirects drop custom auth headers, signatures and timestamps. SMTP supports implicit TLS and STARTTLS; when a password is configured, plaintext authentication requires an explicit opt-in.
 - **Third-party import and source sync**: link imports and scheduled source/TVBox/book-source updates block loopback, private, link-local, CGNAT, unspecified, multicast and broadcast addresses, including DNS results, and re-check every redirect.
 - **Health checks**: book-source, proxy-subscription and TVBox/live-source checks only fetch network metadata. They block loopback/private/link-local/CGNAT targets, re-check redirects, and store only host, status, timing and reason codes, not full URLs or sensitive headers.
 - **Service monitoring**: private-network targets are allowed, but cloud metadata endpoints (including well-known link-local and provider metadata addresses and hostnames), loopback, link-local, unspecified, multicast and broadcast addresses are always rejected. The metadata check takes precedence over the private-network allowance; DNS answers and every redirect are re-checked.

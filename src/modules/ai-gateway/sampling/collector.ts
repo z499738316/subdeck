@@ -271,6 +271,69 @@ function thenableOf(value: unknown): ThenableLike | null {
     : null;
 }
 
+function snapshotOf(
+  tracker: unknown,
+  response: ResponseView,
+  isStream: boolean,
+): TrackerSnapshotView {
+  return trackerSnapshotOf(
+    trackerViewOf(tracker)?.snapshot?.({ clientStarted: Boolean(response?.headersSent), isStream }),
+  );
+}
+
+function outcomeFieldsOf(
+  usage: UsageState | null,
+  response: ResponseView,
+  snapshot: TrackerSnapshotView,
+  aborted: boolean,
+) {
+  const clientStatus = aborted ? 499 : Number(response?.statusCode) || 0;
+  const upstreamStatus = Number(snapshot.upstreamStatus) || 0;
+  const attempts = Number(snapshot.attempts) || 0;
+  return {
+    clientStatus,
+    upstreamStatus,
+    attempts,
+    candidateIndex: Number(snapshot.candidateIndex) || 0,
+    errorCategory: errorCategoryOf({
+      aborted,
+      streamError: Boolean(usage?.streamError),
+      clientStatus,
+      upstreamStatus,
+      attempts,
+    }),
+    upstreamErrorStatus: clientStatus >= 400 && upstreamStatus >= 400 ? upstreamStatus : 0,
+    abortStage: aborted ? String(snapshot.stage || 'unknown') : '',
+  };
+}
+
+function usageFieldsOf(
+  usage: UsageState | null,
+  snapshot: TrackerSnapshotView,
+  hrtime: () => bigint,
+  startedAt: bigint,
+) {
+  return {
+    firstByteMs: Math.max(0, Number(usage?.firstByteMs) || 0, Number(snapshot.firstByteMs) || 0),
+    durationMs: Math.round(Number(hrtime() - startedAt) / 1e6),
+    inputTokens: usage?.inputTokens || 0,
+    outputTokens: usage?.outputTokens || 0,
+    cacheReadTokens: usage?.cacheReadTokens || 0,
+    cacheWriteTokens: usage?.cacheWriteTokens || 0,
+    stopReason: usage?.stopReason || '',
+    streamError: Boolean(usage?.streamError),
+  };
+}
+
+function summaryFieldsOf(summary: Partial<BodySummary>) {
+  return {
+    messageCount: summary.messageCount || 0,
+    hasSystem: Boolean(summary.hasSystem),
+    toolCount: summary.toolCount || 0,
+    maxTokens: summary.maxTokens || 0,
+  };
+}
+
 function buildRecord(
   state: SampleState,
   { res, aborted, tracker, startedAt, hrtime, clock }: BuildRecordContext,
@@ -278,12 +341,7 @@ function buildRecord(
   const usage = state.usage;
   const response = responseViewOf(res);
   const isStream = Boolean(usage?.isStream || state.isStream);
-  const snapshot = trackerSnapshotOf(
-    trackerViewOf(tracker)?.snapshot?.({ clientStarted: Boolean(response?.headersSent), isStream }),
-  );
-  const clientStatus = aborted ? 499 : Number(response?.statusCode) || 0;
-  const upstreamStatus = Number(snapshot.upstreamStatus) || 0;
-  const attempts = Number(snapshot.attempts) || 0;
+  const snapshot = snapshotOf(tracker, response, isStream);
   const summary: Partial<BodySummary> = state.bodySummary || {};
   return buildSampleRecord({
     createdAt: new Date(clock()).toISOString(),
@@ -297,33 +355,11 @@ function buildRecord(
     protocol: state.protocol,
     endpointType: state.endpointType,
     isStream,
-    candidateIndex: Number(snapshot.candidateIndex) || 0,
-    attempts,
-    upstreamStatus,
-    clientStatus,
     responseType: responseTypeOf(state.endpointType, isStream),
     usageSource: usageSourceOf(usage),
-    firstByteMs: Math.max(0, Number(usage?.firstByteMs) || 0, Number(snapshot.firstByteMs) || 0),
-    durationMs: Math.round(Number(hrtime() - startedAt) / 1e6),
-    inputTokens: usage?.inputTokens || 0,
-    outputTokens: usage?.outputTokens || 0,
-    cacheReadTokens: usage?.cacheReadTokens || 0,
-    cacheWriteTokens: usage?.cacheWriteTokens || 0,
-    messageCount: summary.messageCount || 0,
-    hasSystem: Boolean(summary.hasSystem),
-    toolCount: summary.toolCount || 0,
-    maxTokens: summary.maxTokens || 0,
-    stopReason: usage?.stopReason || '',
-    errorCategory: errorCategoryOf({
-      aborted,
-      streamError: Boolean(usage?.streamError),
-      clientStatus,
-      upstreamStatus,
-      attempts,
-    }),
-    upstreamErrorStatus: clientStatus >= 400 && upstreamStatus >= 400 ? upstreamStatus : 0,
-    streamError: Boolean(usage?.streamError),
-    abortStage: aborted ? String(snapshot.stage || 'unknown') : '',
+    ...outcomeFieldsOf(usage, response, snapshot, aborted),
+    ...usageFieldsOf(usage, snapshot, hrtime, startedAt),
+    ...summaryFieldsOf(summary),
   });
 }
 

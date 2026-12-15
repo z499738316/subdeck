@@ -1,19 +1,7 @@
 import { cn } from '@/lib/utils';
 import { formatCompact, formatCost, formatPercent } from '@/lib/format';
 import type { AiBudgetPrediction } from './log-model';
-
-function pad2(value: number): string {
-  return String(value).padStart(2, '0');
-}
-
-/** 达限额时间 `MM/DD HH:mm`（本地时间）；空值返回空串。 */
-export function formatLimitAt(value: string): string {
-  if (!value) return '';
-  const time = Date.parse(value);
-  if (!Number.isFinite(time)) return '';
-  const date = new Date(time);
-  return `${pad2(date.getMonth() + 1)}/${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
-}
+import { formatLimitAt } from './ai-budget-prediction-model';
 
 function toneClass(prediction: AiBudgetPrediction, softPercent: number): string {
   if (prediction.status === 'exhausted') return 'text-danger';

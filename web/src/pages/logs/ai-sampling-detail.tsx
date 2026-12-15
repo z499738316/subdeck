@@ -20,7 +20,7 @@ import {
   formatMs,
   stopReasonLabel,
 } from './ai-sampling-model';
-import { statusText } from './ai-sampling-list';
+import { statusText } from './ai-sampling-status';
 
 function value(text: string | number | null | undefined, fallback = '—'): string {
   if (text === null || text === undefined || text === '') return fallback;

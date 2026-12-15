@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-06
+updated: 2026-12-15
 canonical_for: ["en-deployment"]
 supersedes: []
 ---
@@ -88,7 +88,7 @@ docker compose up -d
 
 ## 4. Reverse proxy and HTTPS
 
-Run Subdeck behind a TLS-terminating reverse proxy. The application itself listens on plain HTTP and assumes it is mounted at the site root; sub-path reverse proxying is not supported.
+Run Subdeck behind a TLS-terminating reverse proxy. The application itself listens on plain HTTP and is served from the site root by default. Sub-path reverse proxying is supported when the frontend is built with `VITE_BASE_PATH` (for example `/subdeck/`) and the reverse proxy strips the prefix and forwards `X-Forwarded-Prefix`; health checks and public links then use `/subdeck/...`. The login Cookie `Path` remains `/`, so use a dedicated subdomain if another app on the same domain uses the same cookie name.
 
 Nginx example:
 

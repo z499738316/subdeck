@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-05
+updated: 2026-12-15
 canonical_for: ["readme"]
 supersedes: []
 ---
@@ -95,7 +95,7 @@ npm run dev:web
 - **AI 聚合**：`/ai/<slug>` 一个地址接入对话/向量/重排/语音/图像/视频/审核；目标到模型行，主备/常规两种模式（priority 大优先、同层权重）、故障转移、冷却、SSE、工具调用、`/v1/models`、`count_tokens`、预算与用量日志。
 - **MCP**：资源层 `/mcp/s/<slug>`、聚合层 `/mcp/g/<slug>`、内置 `subdeck`；Token 绑定端点，支持工具开关与四维限流。
 - **AI 助手**：网页内置，兼容 OpenAI Chat Completions；工具可抓取、探测、诊断资源/聚合/TVBox/规则/AI 端点/日志，写入先生成提案。它不走 MCP transport，只与 MCP 共用工具注册表/执行器，详见 [`docs/ai-assistant-mcp.md`](docs/ai-assistant-mcp.md)。
-- **可观测**：流量统计、AI 消耗、访问日志、操作日志、通知记录；通知支持飞书群机器人、PushPlus、通用 Webhook、ntfy、Bark、Gotify。
+- **可观测**：流量统计、AI 消耗、访问日志、操作日志、通知记录；通知支持通用 Webhook（标准 JSON / 飞书文本 / 自定义模板）与邮件（SMTP），覆盖 20 类事件。
 - **监控**：主机管理与服务可用性监控两个 tab。主机用 Go 采集器一键接入（`hk_` token、公开上报、到期/标签、产物下载与 SHA-256），卡片显示采集器版本，落后于当前发布版本时提示可升级（手动升级为重新执行当前安装命令；另提供逐主机可选的自动升级，默认关闭）；卡片复制图标默认生成并复制 30 分钟一次性兼容短命令（`curl -fsSL <链接> | sh -c '<root/sudo 判断>'`：root 直接执行、非 root 有 sudo 用 sudo；接入信息另提供 root `| sh` / sudo `| sudo sh` 两版；仅能成功打开一次，勿在聊天/浏览器预览，生成后直接到终端执行，重新生成立即作废旧链接），完整命令在接入信息「高级」或「更多 → 复制完整命令」进入；接入信息已精简，token 只读并在行内提供「轮换」，另提供含 token 的 `.sh` 安装脚本与双架构离线包（`install.sh` + `linux-amd64/arm64` + `SHA256SUMS`），三种快捷方式随 token 轮换/删除失效；短链接兑换写 `host.install_link.redeem` 审计（仅结果/主机/server time，不含链接 id/token/IP/UA）。安装脚本兼容 OpenWrt 无 sudo 的 root 与群晖等 noexec 临时目录；试报 429 只提示跳过并等下一周期，采集器上报失败按 `HTTP <状态码>`/`network error` 输出分类，服务端错误信息经白名单、脱敏与截断。服务支持 HTTP/TCP/Ping 探测、心跳、24h/30d 可用率、证书、通知与可选 token 的公开状态页（默认关闭）。
 - **体检**：书源、代理订阅、TVBox/直播源体检；只做网络层探测，不保存完整 URL 或敏感 header。
 

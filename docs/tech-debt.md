@@ -10,7 +10,7 @@ supersedes: []
 
 本页登记**当前仍存在**的规模、门禁、可访问性与全项目审计发现的待处理债务；已销项的历史台账已归档，本页不再展开。规则本身见 `docs/coding-standards.md` 第 2、5、19、24 节。
 
-## 1. 当前规模快照（2026-12-06）
+## 1. 当前规模快照（2026-12-15 复核）
 
 | 项 | 当前值 | 守护 |
 | --- | --- | --- |
@@ -30,7 +30,7 @@ supersedes: []
 
 - **变更集口径**：format/size 只检查相对任务 base 的新增/修改/未跟踪文件；存量文件按阈值判定，不要求一次性清理历史违规。新文件仍严判。
 - **测试文件规模**：`test/**` 不设文件行数上限，只检查函数 ≤60 行；这是为承载既有契约测试而保留的明确授权，需在评审时关注生产逻辑混入 `test/` 的风险。
-- **lint 警告**：全量 `eslint .` 只拦 error；warning 只报告。`complexity`（30）与 `max-params`（6）为 warn，当前实测 0，但阈值不阻断 gate。
+- **lint 警告**：全量 `eslint .` 只拦 error；warning 只报告。`complexity`（30）与 `max-params`（6）为 warn，2026-12-15 实测 0，但阈值不阻断 gate。
 - **格式增量**：脏格式存量文件的逐行新增不做 Prettier 拦截（空白错误仍由 `git diff --check` 覆盖）；`.quality/format-exempt.json` 为空后新增例外必须写明理由。
 - **e2e 并发**：`workers: 1`、`retries: 0`；视觉锚点只在单机单 Chromium、`deviceScaleFactor=1` 下比较，不承诺跨机器字体差异。
 - **布局自检**：`ui:check` 仅在相对 base 改动 `web/` 时执行；`e2e/ui-check/**` 与 `scripts/ui-check.ts` 自身改动靠评审把关，不触发布局自检。
@@ -44,7 +44,7 @@ supersedes: []
 - `moderate`/`minor` 只输出清单、不阻断；当前登记的 `region` 与 `heading-order` 不作为债务计数，也不得据此新增抑制。
 - 基线 target 是 axe 生成的 CSS 选择器串，页面结构调整时可能漂移；只允许在同一页面、同一 rule id、同一登记条目下更新 target，不得借更新指纹扩大抑制范围。
 
-## 4. 全项目审计待处理（2026-12-07）
+## 4. 全项目审计待处理（2026-12-07，2026-12-15 复核）
 
 本轮已销项：出站 fetch 统一 undici 并固定已校验地址（DNS rebinding，4.12.0）、12 条 ESLint 结构告警、`isPlainObject`/`clampText` 重复实现、资源自动同步 `LIMIT 20` 饿死与重入、列表刷新失败清空缓存、TVBox 失效 key、限流时钟注入失效、CI `gate-dev` 缺 Playwright、E2E 失败证据未上传、E2E teardown 所有权、访问日志 detail 裁剪、旧 `infra/crypto.js`/`infra/paths.js`、MCP/监控/versions 死副本、前端死组件与 8 个无引用夹具、文档版本漂移。以下为仍需单独立项处理的债务，按优先级排列。
 
@@ -66,6 +66,7 @@ supersedes: []
 | 中 | 全仓 size/format 无阻断式 full run；gate base 两套解析 | `scripts/check-size.ts`、`scripts/check-format.ts`、`scripts/lib/gate-common.ts` 与 `gate-fingerprint.ts` | 增加可阻断 full 检查；合并 `resolveBase` |
 | 中 | root-only、realdata、perf 用例默认跳过，标准 CI 无覆盖 | `test/dockerfile-open-source.test.ts`、`test/monitor-install-*.test.ts`、`test/*-realdata.test.ts`、`test/fixture-perf.test.ts` | root 容器 job + skip 基线；受控 nightly/manual job |
 | 中 | 依赖/运行时版本漂移 | `.npmrc` 的全局 `legacy-peer-deps`、CI/Dockerfile 的 Node 固定值、`@types/node` 26.6.7 | 收敛 `node-version-file`，类型版本对齐，复查 peer 兼容 |
+| 中 | 测试/运行临时目录残留：`/tmp` 累积 `subdeck-*` 目录与测试生成的 `secret.key`，部分测试未清理 | `test/**` teardown、`scripts/e2e-sharded.ts` | 清理残留；补测试临时目录清理与 CI/门禁检查 |
 | 中 | 外置 Sub-Store API 免私网校验：`SUBSTORE_API_URL` 可为远程/内网，管理员配置视为受信 | `src/modules/b3b/substore-client.ts` | 06-decision-01 裁决保持现状；4.12.0 只统一 HTTP 客户端（单次解析并绑定），如需私网校验单独立项 |
 | 低 | 不支持出站环境代理（`HTTP(S)_PROXY`/`ALL_PROXY`）：应用不读取也不新增代理开关 | `src/infra/outbound-http.ts` | 06-decision-01 裁决按现状（TUN/fake-IP 由系统网络层处理）；如需环境代理另行立项 |
 | 低 | 子路径反代的登录 Cookie `Path` 固定为 `/`，同域其他应用共享 `cd_session` 名 | `src/http/fastify/auth-routes.ts` | 如出现同域多应用冲突，增加 `COOKIE_PATH` 配置并补 Cookie 清理/测试；当前文档建议用独立子域名隔离 |

@@ -1,5 +1,5 @@
 // 内置 MCP 公共常量与版本位点（S6-6b-1 自 src/mcp-server.js 移入）。
-// scripts/release.mjs 白名单位点在本行之下（packageInfo.version 兜底），相对深度 4 层到仓库根。
+// scripts/release.ts 白名单位点在本行之下（packageInfo.version 兜底），相对深度 4 层到仓库根。
 import fs from 'node:fs';
 
 interface PackageInfo {
