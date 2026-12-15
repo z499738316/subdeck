@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-14
+updated: 2026-12-15
 canonical_for: ["changelog"]
 supersedes: []
 ---
@@ -12,6 +12,17 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
+
+### 4.20.0（2026-12-15）
+
+依赖、基础镜像与 CI 升级，并修复前端路由滚动恢复竞态；未改变公开 API、数据库 schema 或迁移。
+
+- **依赖升级**：`nodemailer` 10.6.6、`lucide-react` 1.90.0、`@radix-ui/react-slot` 1.5.3、`@radix-ui/react-popover` 1.3.4、`recharts` 3.11.3、`@codemirror/merge` 6.13.0、`@codemirror/search` 6.7.3、`@testing-library/user-event` 14.6.15、`minimatch` 11.0.13；`@radix-ui/react-dialog` 1.3.1 与 `@radix-ui/react-alert-dialog` 1.2.1 保持不动（新版本在 jsdom 下遗留 `pointer-events: none`，导致前端 21 个测试回归）。同步更新 `package-lock.json` 与 `THIRD_PARTY_NOTICES.md`。
+- **基础镜像与构建**：Docker 构建改用 Node `26.15.0-alpine` 与 VictoriaMetrics `v1.158.0`（均按 digest 固定）；`agent` 阶段继续固定 `--platform=$BUILDPLATFORM`；相关文档与许可证声明同步。
+- **前端修复**：路由切换时取消 POP 滚动恢复的未执行 `requestAnimationFrame`，避免快速前进时旧恢复帧覆盖新路由滚动位置；前端测试异步等待上限调整为 5 秒。
+- **CI / 仓库**：GitHub Actions 升级（`checkout@v7`、`setup-node@v7`、`upload-artifact@v7`、CodeQL v4、Dependency Review v5；Docker Actions 升级并按完整 SHA 固定）；发布 workflow 增加发布前 amd64 镜像冒烟与 `dockerhub` environment；Dependabot PR 自动同步许可证清单与基础镜像版本引用；公开仓库测试计数与 CI 适配。
+- **不兼容变更（旧 → 新）**：无（无 API、数据库 schema 或配置口径变化；镜像内 Node 与 VictoriaMetrics 版本升级，回滚使用 4.19.0 镜像与发布前备份）。
+- **版本**：`package.json`、`package-lock.json`、`src/modules/mcp-server/core/constants.ts` 兜底、`src/shared/agent-version.ts`、`README.md`、`README.en.md` 统一为 4.20.0；`/health` 返回 `{"status":"ok","version":"4.20.0"}`，MCP `serverInfo.version` 与采集器版本同步。
 
 ### 4.19.0（2026-12-14）
 

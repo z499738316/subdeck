@@ -50,7 +50,7 @@ test('SECURITY 提供私密报告、支持版本与边界', () => {
   for (const needle of [
     'security/advisories',
     'godofwar@gow.cc',
-    '4.19.x',
+    '4.20.x',
     'best effort',
     '3 个工作日',
     'secret.key',

@@ -127,7 +127,7 @@ Please do not open a public issue for a security vulnerability.
 
 ## 11. Supported versions
 
-- Security fixes are provided for the current 4.19.x line.
+- Security fixes are provided for the current 4.20.x line.
 - Pre-release builds are suitable for evaluation and controlled self-hosting, not for high-assurance production without an operator risk decision.
 - Older versions are not supported after the supported upgrade path is published.
 
