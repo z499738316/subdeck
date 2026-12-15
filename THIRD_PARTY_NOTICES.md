@@ -63,7 +63,7 @@ Sub-Deck 在构建镜像时从上述固定版本官方镜像复制 VictoriaMetri
 
 ## 运行时与前端打包组件清单
 
-下表由 `node scripts/check-licenses.mjs --list` 生成并按 `npm run licenses:check` 校验。版本取当前 `package-lock.json` 安装结果；许可证标识按 SPDX 表达式原样记录。
+下表由 `node scripts/check-licenses.ts --write` 生成并按 `npm run licenses:check` 校验。版本取当前 `package-lock.json` 安装结果；许可证标识按 SPDX 表达式原样记录。
 
 <!-- BEGIN LICENSE INVENTORY (generated; keep rows sorted by package name/version) -->
 | Package | Version | License |

@@ -7,13 +7,22 @@ import os from 'node:os';
 import path from 'node:path';
 
 /*
- * 真实 VictoriaMetrics v1.158.0 测试进程（不是 mock）。
+ * 真实 VictoriaMetrics 测试进程（不是 mock）；镜像版本取自 Dockerfile 固定行。
  * 解析顺序：VM_TEST_BINARY → /usr/local/bin/victoria-metrics → PATH → 本地 Docker
  * 官方镜像提取到临时目录。都不可用时返回 null，调用方必须 skip 并记环境阻塞。
  * 端口随机 loopback、storage 临时目录；结束时 SIGTERM 并删除目录。
  */
-export const VM_IMAGE = 'victoriametrics/victoria-metrics:v1.158.0';
-export const VM_VERSION = 'v1.158.0';
+const dockerfile = fs.readFileSync(
+  path.resolve(import.meta.dirname, '..', '..', 'Dockerfile'),
+  'utf8',
+);
+const vmImageMatch =
+  /^FROM (victoriametrics\/victoria-metrics:(v\d+\.\d+\.\d+))@sha256:[0-9a-f]{64} AS vm$/m.exec(
+    dockerfile,
+  );
+if (!vmImageMatch) throw new Error('Dockerfile 缺少固定版本的 VictoriaMetrics 阶段');
+export const VM_IMAGE = vmImageMatch[1];
+export const VM_VERSION = vmImageMatch[2];
 
 interface VmSeries {
   metric?: Record<string, string>;

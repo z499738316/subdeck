@@ -99,7 +99,7 @@ test('THIRD_PARTY_NOTICES 覆盖生产依赖、前端闭包、Sub-Store/VM/Node'
   assert.match(notices, /END LICENSE INVENTORY/);
   assert.match(notices, /\| `fastify` \| `[^`]+` \| `MIT` \|/);
   assert.match(notices, /\| `@fastify\/cookie` \| `[^`]+` \| `MIT` \|/);
-  assert.match(notices, /\| `nodemailer` \| `10\.6\.6` \| `MIT-0` \|/);
+  assert.match(notices, /\| `nodemailer` \| `[^`]+` \| `MIT-0` \|/);
   assert.match(notices, /\| MIT-0 \| `licenses\/MIT-0\.txt` \|/);
 });
 

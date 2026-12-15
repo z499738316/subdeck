@@ -16,7 +16,8 @@ const CI_WORKFLOWS = [
   'docker-build.yml',
 ];
 const RELEASE_WORKFLOWS = ['docker-publish.yml'];
-const WORKFLOWS = [...CI_WORKFLOWS, ...RELEASE_WORKFLOWS];
+const AUTOMATION_WORKFLOWS = ['dependabot-notices.yml'];
+const WORKFLOWS = [...CI_WORKFLOWS, ...RELEASE_WORKFLOWS, ...AUTOMATION_WORKFLOWS];
 const read = (relative: string) => fs.readFileSync(path.join(root, relative), 'utf8');
 const workflows = Object.fromEntries(
   WORKFLOWS.map((name) => [name, read(`.github/workflows/${name}`)]),
@@ -108,7 +109,7 @@ test('CI 覆盖静态检查/测试/门禁/审计命令', () => {
     'npm sbom --omit=dev --sbom-format=cyclonedx',
   ])
     assert.ok(ci.includes(command), `ci.yml 缺少命令：${command}`);
-  assert.match(ci, /uses: actions\/upload-artifact@v7/);
+  assert.match(ci, /uses: actions\/upload-artifact@v\d+/);
   // npm sbom 需要已安装依赖；审计 job 必须先 npm ci，否则干净 checkout 会 ESBOMPROBLEMS。
   const auditJob = ci.slice(ci.indexOf('  audit:'), ci.indexOf('\n  audit:') + 5000);
   assert.match(auditJob, /^ {6}- run: npm ci$/m);
@@ -138,7 +139,7 @@ test('e2e workflow 安装 Chromium 并跑并行 e2e', () => {
   const e2e = workflows['e2e.yml'];
   assert.match(e2e, /npx playwright install --with-deps chromium/);
   assert.match(e2e, /npm run e2e:sharded/);
-  assert.match(e2e, /uses: actions\/upload-artifact@v7/);
+  assert.match(e2e, /uses: actions\/upload-artifact@v\d+/);
   assert.match(e2e, /path: test-results\//);
   assert.match(e2e, /if: failure\(\)/);
 });
@@ -168,8 +169,8 @@ test('第三方 action 固定完整 commit SHA', () => {
 
 test('CodeQL 权限最小化', () => {
   const codeql = workflows['codeql.yml'];
-  assert.match(codeql, /github\/codeql-action\/init@v4/);
-  assert.match(codeql, /github\/codeql-action\/analyze@v4/);
+  assert.match(codeql, /github\/codeql-action\/init@v\d+/);
+  assert.match(codeql, /github\/codeql-action\/analyze@v\d+/);
   assert.match(codeql, /languages: javascript-typescript/);
   assert.match(codeql, /schedule:/);
   assert.match(codeql, /security-events: write/);
@@ -182,7 +183,7 @@ test('CodeQL 权限最小化', () => {
 test('dependency-review 高危阻断且只读', () => {
   const review = workflows['dependency-review.yml'];
   assert.match(review, /^ {2}pull_request:/m);
-  assert.match(review, /uses: actions\/dependency-review-action@v5/);
+  assert.match(review, /uses: actions\/dependency-review-action@v\d+/);
   assert.match(review, /fail-on-severity: high/);
   assert.doesNotMatch(review, /pull-requests:\s*write/);
 });
@@ -193,6 +194,21 @@ test('dependabot 覆盖 npm/actions/docker 且每周检查', () => {
     assert.match(dependabot, new RegExp(`package-ecosystem:\\s*${ecosystem}\\b`));
   assert.ok((dependabot.match(/interval: weekly/g) || []).length >= 3);
   assert.doesNotMatch(dependabot, /automerge|auto-merge/i);
+});
+
+test('Dependabot PR 自动同步许可证清单与基础镜像引用并重新触发检查', () => {
+  const sync = workflows['dependabot-notices.yml'];
+  assert.match(sync, /^ {2}pull_request_target:/m);
+  assert.match(sync, /github\.event\.pull_request\.user\.login == 'dependabot\[bot\]'/);
+  assert.match(sync, /github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
+  assert.match(sync, /npm ci --ignore-scripts/);
+  assert.match(sync, /check-licenses\.ts --write/);
+  assert.match(sync, /check-licenses\.ts --write-docker/);
+  assert.match(sync, /unexpected files in Dependabot PR/);
+  assert.match(sync, /actions\/workflows\/\$\{workflow\}\/dispatches/);
+  assert.match(sync, /permissions:\s*\n\s+contents: write\s*\n\s+actions: write/);
+  for (const name of ['ci.yml', 'e2e.yml', 'docker-build.yml', 'codeql.yml'])
+    assert.match(workflows[name], /^ {2}workflow_dispatch:$/m);
 });
 
 test('artifact 上传路径不含敏感数据', () => {
