@@ -8,6 +8,7 @@ import { upstreamRowOf } from '../config.js';
 import { sanitizeUpstreamMessage } from '../text.js';
 import { outboundFetch } from '../../../../infra/outbound-http.js';
 import { describeArgsForAudit } from './audit.js';
+import { resolveBuiltinTimeout, runBuiltinWithAbort, splitBuiltinArgs } from './builtin-runner.js';
 import type { GatewayAuditService } from './audit.js';
 import {
   parseToolScope,
@@ -72,9 +73,6 @@ export interface ToolsCallService {
   ): Promise<ToolsCallResponse>;
 }
 
-/** 超时兜底结果（与上游结果同形，供既有判断读取）。 */
-type TimeoutResult = { ok: false; error_code: string; error: string };
-
 /** 上游调用选项（transport 只用于审计）。 */
 interface UpstreamCallOptions {
   row: McpServerRow | McpAggregationServerRow | McpAggregationRow;
@@ -96,28 +94,6 @@ interface UpstreamGuardOptions {
 /** 上游异常码：非字符串/空码回退 upstream_error（base 对空码同样回退）。 */
 function upstreamErrorCodeOf(err: { code?: unknown } | null | undefined): string {
   return typeof err?.code === 'string' && err.code ? err.code : 'upstream_error';
-}
-
-function resolveCallTimeout(admin: AdminService, args: ToolArguments) {
-  const requested = Number(args?.timeout_ms);
-  if (!Number.isFinite(requested) || requested <= 0) return 60_000;
-  return Math.min(300_000, Math.max(1_000, Math.round(requested)));
-}
-
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | TimeoutResult> {
-  let timer: ReturnType<typeof setTimeout>;
-  const timeout = new Promise<TimeoutResult>((resolve) => {
-    timer = setTimeout(
-      () =>
-        resolve({
-          ok: false,
-          error_code: 'timeout',
-          error: `工具执行超过 ${Math.round(timeoutMs / 1000)}s，已中止本次调用`,
-        }),
-      timeoutMs,
-    );
-  });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 /** 内置调用守卫结果：失败必带 error，成功必带 tool。 */
@@ -145,7 +121,8 @@ function guardBuiltinCall(
     });
     return { error: rpcError(-32602, 'Tool disabled', 'tool_disabled', { reason }) };
   }
-  const validation = validateToolArguments(tool, args);
+  const { validationArgs } = splitBuiltinArgs(tool, args);
+  const validation = validateToolArguments(tool, validationArgs);
   if (validation) {
     ctx.audit.denied(ctx, {
       tool: name,
@@ -181,6 +158,42 @@ function guardBuiltinCall(
   return { tool };
 }
 
+async function runBuiltinExecution(
+  ctx: ToolsCallContext,
+  name: string,
+  tool: McpToolLike,
+  args: ToolArguments,
+): Promise<ToolResultLike> {
+  const { callArgs } = splitBuiltinArgs(tool, args);
+  try {
+    return await runBuiltinWithAbort({
+      timeoutMs: resolveBuiltinTimeout(args),
+      signal: ctx.signal,
+      run: (signal) =>
+        ctx.aiTools.executeAiTool(
+          name,
+          callArgs,
+          ctx.aiTools.createAiToolContext({
+            data: ctx.toolData,
+            io: {
+              fetch: ctx.fetchImpl,
+              ...(ctx.toolAssertSafeUrl ? { assertSafeUrl: ctx.toolAssertSafeUrl } : {}),
+              signal,
+            },
+          }),
+        ),
+    });
+  } catch (raw) {
+    // 异常对象边界：catch 变量为 unknown，仅按原逻辑读取可选 message。
+    const err = raw as { message?: unknown } | null | undefined;
+    return {
+      ok: false,
+      error_code: 'upstream_error',
+      error: sanitizeUpstreamMessage(err?.message || '工具执行失败'),
+    };
+  }
+}
+
 async function executeBuiltinCall(
   ctx: ToolsCallContext,
   name: string,
@@ -190,32 +203,7 @@ async function executeBuiltinCall(
   if ('error' in guarded) return guarded;
   const { tool } = guarded;
   const started = Number(ctx.clock());
-  let result: ToolResultLike;
-  try {
-    result = await withTimeout(
-      ctx.aiTools.executeAiTool(
-        name,
-        args,
-        ctx.aiTools.createAiToolContext({
-          data: ctx.toolData,
-          io: {
-            fetch: ctx.fetchImpl,
-            ...(ctx.toolAssertSafeUrl ? { assertSafeUrl: ctx.toolAssertSafeUrl } : {}),
-            ...(ctx.signal ? { signal: ctx.signal } : {}),
-          },
-        }),
-      ),
-      resolveCallTimeout(ctx.admin, args),
-    );
-  } catch (raw) {
-    // 异常对象边界：catch 变量为 unknown，仅按原逻辑读取可选 message。
-    const err = raw as { message?: unknown } | null | undefined;
-    result = {
-      ok: false,
-      error_code: 'upstream_error',
-      error: sanitizeUpstreamMessage(err?.message || '工具执行失败'),
-    };
-  }
+  const result = await runBuiltinExecution(ctx, name, tool, args);
   const truncated = truncateToolResult(tool, result);
   ctx.admin.tokens.touch(ctx.token.id);
   ctx.audit.call(ctx, {

@@ -17,6 +17,7 @@ export interface StreamResponse {
 export interface StreamEntry {
   res: StreamResponse;
   tokenId: number;
+  tokenHash: string;
   endpointKey: string;
   heartbeat: StreamHeartbeat | null;
 }
@@ -31,6 +32,7 @@ export type StreamSet = Set<StreamEntry>;
 export interface StreamEndpointRef {
   endpointType: string;
   endpointId: number;
+  tokenHash?: string;
 }
 
 interface StreamRegistry {
@@ -55,11 +57,12 @@ function registerStream(
   registry: StreamRegistry,
   tokenId: number,
   res: StreamResponse,
-  { endpointType, endpointId }: StreamEndpointRef,
+  { endpointType, endpointId, tokenHash = '' }: StreamEndpointRef,
 ) {
   const entry: StreamEntry = {
     res,
     tokenId,
+    tokenHash,
     endpointKey: endpointKey(endpointType, endpointId),
     heartbeat: null,
   };
@@ -163,6 +166,19 @@ function closeForEndpoint(
   return closed;
 }
 
+function countForToken(registry: StreamRegistry, tokenId: number) {
+  return registry.streamsByToken.get(tokenId)?.size || 0;
+}
+
+function countForEndpoint(registry: StreamRegistry, endpointType: string, endpointId: number) {
+  const key = endpointKey(endpointType, endpointId);
+  let count = 0;
+  for (const entry of registry.allStreams) {
+    if (entry.endpointKey === key) count += 1;
+  }
+  return count;
+}
+
 function closeAll(registry: StreamRegistry, reason = 'server_disabled') {
   for (const entry of [...registry.allStreams]) {
     writeEvent(registry, entry, 'message', {
@@ -199,5 +215,8 @@ export function createStreamRegistry(streamsByToken: StreamsByToken, allStreams:
       closeForEndpoint(registry, endpointType, endpointId, reason),
     closeAll: (reason?: string) => closeAll(registry, reason),
     streamCount: () => registry.allStreams.size,
+    countForToken: (tokenId: number) => countForToken(registry, tokenId),
+    countForEndpoint: (endpointType: string, endpointId: number) =>
+      countForEndpoint(registry, endpointType, endpointId),
   };
 }

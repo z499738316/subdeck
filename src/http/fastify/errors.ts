@@ -14,6 +14,7 @@ import { normalizeDetails } from './error-details.js';
 import { sanitizeText } from './text.js';
 import { decodePathname, isApiPath, isExternalPath, matchApiRoute } from './route-path.js';
 import { externalFrameworkKind, sendExternalFrameworkError } from './external-framework.js';
+import type { StatusPageLimitPort } from './external-framework.js';
 import { logInternalError } from './routes/b4-external-helpers.js';
 export { logInternalError };
 
@@ -442,13 +443,21 @@ function sendTextNotFound(reply: ErrorReply) {
 }
 
 /** Fastify frameworkErrors 回调：不执行 onRequest/onSend，必须手动补齐安全出口。 */
-export function createFrameworkErrors({ internalErrorSink }: { internalErrorSink?: unknown } = {}) {
+export function createFrameworkErrors({
+  internalErrorSink,
+  getStatusPageLimit,
+}: {
+  internalErrorSink?: unknown;
+  getStatusPageLimit?: () => StatusPageLimitPort | null;
+} = {}) {
   return function frameworkErrors(error: ErrorLike, request: ErrorRequest, reply: ErrorReply) {
     const externalKind = externalFrameworkKind(request?.raw?.url);
     if (externalKind) {
       try {
         reply.hijack();
-        sendExternalFrameworkError(externalKind, request, reply);
+        const statusPageLimit =
+          externalKind === 'status-page' ? (getStatusPageLimit?.() ?? null) : null;
+        sendExternalFrameworkError(externalKind, request, reply, { statusPageLimit });
       } catch {
         try {
           reply.raw.destroy();

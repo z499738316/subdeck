@@ -854,7 +854,11 @@ function assertB6aMigratedDirs() {
     .map((entry) => entry.name);
   const topTs = entries.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length;
   assert.deepEqual(topJs, [], 'b6a 顶层不得残留 .js（无兼容文件/双轨）');
-  assert.equal(topTs, 16, 'b6a 顶层必须恰为 16 个 .ts（B 批 2/3 新增 notify-delivery-queue.ts）');
+  assert.equal(
+    topTs,
+    17,
+    'b6a 顶层必须恰为 17 个 .ts（B 批 2/3 新增 notify-delivery-queue.ts、C2 新增 mcp-patrol.ts）',
+  );
   const publicEntries = fs.readdirSync(path.join(dir, 'public'), { withFileTypes: true });
   const publicJs = publicEntries
     .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
@@ -873,8 +877,8 @@ function assertB6aMigratedDirs() {
   );
   assert.equal(
     recursive.filter((entry) => String(entry).endsWith('.ts')).length,
-    23,
-    'b6a 递归 .ts 必须恰为 23 个（顶层 16 + public 7）',
+    24,
+    'b6a 递归 .ts 必须恰为 24 个（顶层 17 + public 7）',
   );
 }
 
@@ -889,7 +893,7 @@ function assertB5bMcpMigratedDirs() {
   assert.deepEqual(topJs, [], 'b5b/mcp 顶层不得残留 .js（无兼容文件/双轨）');
   assert.equal(topTs, 23, 'b5b/mcp 顶层必须恰为 23 个 .ts（批次 6b 收口）');
   for (const [sub, expected] of [
-    ['gateway', 13],
+    ['gateway', 15],
     ['upstream', 11],
   ] as const) {
     const subEntries = fs.readdirSync(path.join(dir, sub), { withFileTypes: true });
@@ -906,8 +910,8 @@ function assertB5bMcpMigratedDirs() {
   );
   assert.equal(
     recursive.filter((entry) => String(entry).endsWith('.ts')).length,
-    47,
-    'b5b/mcp 递归必须恰为 47 个 .ts（顶层 23 + gateway 13 + upstream 11）',
+    49,
+    'b5b/mcp 递归必须恰为 49 个 .ts（顶层 23 + gateway 15 + upstream 11）',
   );
 }
 
@@ -1094,7 +1098,7 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
   assertModuleDirTsOnly('b4', 21);
   // 批次 5b/5c/5d/5e/5f：b3b 只断言已迁移文件/子目录；resources 递归 45/45 .ts。
   assertModuleSubdirTsOnly('src/modules/b3b/notifications', 10);
-  assertModuleSubdirTsOnly('src/modules/b3b/subscriptions', 6);
+  assertModuleSubdirTsOnly('src/modules/b3b/subscriptions', 7);
   assertB3bTopLevelTsOnly(8);
   assertB3bAggregatesMigratedTsOnly();
   // 批次 5f：resources 递归 45/45 .ts、0 .js。

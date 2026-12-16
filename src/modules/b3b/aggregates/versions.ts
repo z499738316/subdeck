@@ -149,16 +149,26 @@ function cleanup(ctx: VersionStoreContext, aggregateId: unknown): number {
   return removed;
 }
 
+interface VersionRecordResult {
+  created: boolean;
+  version?: ReturnType<typeof versionMeta>;
+  skipped?: string;
+  warning?: string;
+}
+
 function record(
   ctx: VersionStoreContext,
   aggregate: InternalAggregate,
   options: VersionRecordOptions = {},
-) {
+): VersionRecordResult {
   const source = options.source || 'manual';
   const config = normalizedConfig(ctx, aggregate);
   const text = ctx.content.profileVersionText(config);
   const hash = ctx.content.profileVersionHash(config);
   const latest = ctx.repository.findLatestAggregateVersion(aggregate.id);
+  if (source !== 'restore' && latest && latest.content_hash === hash) {
+    return { created: false, skipped: 'unchanged' };
+  }
   const versionNo = latest ? Number(latest.version_no) + 1 : 1;
   const previous = options.previousConfig
     ? ctx.content.normalizeProfileConfig(options.previousConfig, { strict: false }).config
@@ -183,13 +193,6 @@ function record(
   return { created: true, version: versionMeta(row, { currentHash: hash }) };
 }
 
-interface VersionRecordResult {
-  created: boolean;
-  version?: ReturnType<typeof versionMeta>;
-  skipped?: string;
-  warning?: string;
-}
-
 function recordSafe(
   ctx: VersionStoreContext,
   aggregate: InternalAggregate,
@@ -197,10 +200,12 @@ function recordSafe(
 ): VersionRecordResult {
   try {
     const result = record(ctx, aggregate, options);
-    try {
-      cleanup(ctx, aggregate.id);
-    } catch {
-      /* 清理失败不影响保存 */
+    if (result.created) {
+      try {
+        cleanup(ctx, aggregate.id);
+      } catch {
+        /* 清理失败不影响保存 */
+      }
     }
     return result;
   } catch {

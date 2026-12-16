@@ -32,6 +32,12 @@ function matchFileSource(pathname: string): FileSourceMatch | null {
   return { format: opml ? 'opml' : 'raw', slug: match[1] };
 }
 
+/** 合法时间戳转 HTTP 日期（秒级精度）；空/无效返回空串，避免输出 Invalid Date。 */
+function httpDate(value: unknown): string {
+  const parsed = typeof value === 'string' ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(parsed) ? new Date(parsed).toUTCString() : '';
+}
+
 // 参数类型化后保持单行签名以维持函数 ≤60 行；格式指令不改变运行期与类型语义。
 // prettier-ignore
 export async function handleSource(ctx: PublicSourceContext, request: PublicRequest, reply: PublicReply, pathname: string, query: URLSearchParams) {
@@ -316,8 +322,9 @@ async function handleFile(
     const headers: Record<string, string> = {
       'X-SubDeck-Mode': 'file-aggregate',
       'X-SubDeck-Format': format,
-      'Last-Modified': new Date(allowed.updatedAt).toUTCString(),
     };
+    const lastModified = httpDate(built.lastModified) || httpDate(allowed.updatedAt);
+    if (lastModified) headers['Last-Modified'] = lastModified;
     if (built.partial) headers['X-SubDeck-Partial'] = '1';
     sendPublicContent(request, reply, built.body, built.contentType, headers);
   } catch {

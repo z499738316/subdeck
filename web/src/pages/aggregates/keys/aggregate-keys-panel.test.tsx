@@ -166,7 +166,7 @@ describe('访问密钥面板状态', () => {
 
   it.each([
     ['substore', '未配置密钥，公开链接匿名可读', '需要保护时新建密钥。'],
-    ['ai', '未配置密钥，公开链接不可用', '新建密钥后链接恢复。'],
+    ['ai', '尚未设置密钥，公开链接不可用', '公开请求返回 404；新建并启用密钥后恢复访问。'],
     ['profile', '未配置密钥，公开链接不可用', '新建密钥后链接恢复。'],
   ] as const)('空态按 %s 区分匿名可读与不可用', async (kind, title, description) => {
     apiMocks.aggregateKeys.mockResolvedValue(keysPayload([]));
@@ -177,12 +177,97 @@ describe('访问密钥面板状态', () => {
     expect(empty.querySelectorAll('button')).toHaveLength(0);
   });
 
-  it('全部停用时顶部提示且每行复制禁用', async () => {
+  it('普通聚合全部停用时顶部提示且每行复制禁用', async () => {
     apiMocks.aggregateKeys.mockResolvedValue(keysPayload([keyView({ enabled: false })]));
     renderPanel();
     const alert = await screen.findByTestId('keys-none-enabled');
     expect(alert.textContent).toContain('没有启用的密钥，公开链接不可用。');
     expect(screen.getByTestId('key-copy-1')).toBeDisabled();
+  });
+});
+
+describe('访问密钥面板状态 · AI 密钥状态提示', () => {
+  it('AI 全部停用且聚合可用时显示 401 警示，复制禁用', async () => {
+    apiMocks.aggregateKeys.mockResolvedValue(keysPayload([keyView({ enabled: false })]));
+    renderPanel({ kind: 'ai', keyCount: 1, enabledKeyCount: 0 });
+    const alert = await screen.findByTestId('keys-none-enabled');
+    expect(alert.textContent?.trim()).toBe('全部密钥停用，公开请求将按鉴权失败返回 401。');
+    const copy = screen.getByTestId('key-copy-1');
+    expect(copy).toBeDisabled();
+    expect(copy).toHaveAttribute('title', '启用密钥后可复制');
+  });
+
+  it('AI 有启用密钥时不显示空态或全停用提示', async () => {
+    apiMocks.aggregateKeys.mockResolvedValue(keysPayload([keyView()]));
+    renderPanel({ kind: 'ai', keyCount: 1, enabledKeyCount: 1 });
+    expect(await screen.findByTestId('keys-list')).not.toBeNull();
+    expect(screen.queryByTestId('keys-none-enabled')).toBeNull();
+    expect(screen.queryByTestId('keys-empty')).toBeNull();
+  });
+
+  it('AI 聚合停用时 404 警示优先，不叠加 401 横幅', async () => {
+    apiMocks.aggregateKeys.mockResolvedValue(keysPayload([keyView({ enabled: false })]));
+    renderPanel({ kind: 'ai', enabled: false, keyCount: 1, enabledKeyCount: 0 });
+    expect(await screen.findByText('聚合停用，公开链接返回 404。')).not.toBeNull();
+    expect(await screen.findByTestId('keys-list')).not.toBeNull();
+    expect(screen.queryByTestId('keys-none-enabled')).toBeNull();
+  });
+
+  it('AI 聚合到期且全部停用时仍显示到期 404 警示', async () => {
+    apiMocks.aggregateKeys.mockResolvedValue(keysPayload([keyView({ enabled: false })]));
+    renderPanel({
+      kind: 'ai',
+      expiresAt: '2000-01-01T00:00:00.000Z',
+      keyCount: 1,
+      enabledKeyCount: 0,
+    });
+    expect(await screen.findByText('聚合到期，公开链接返回 404。')).not.toBeNull();
+    expect(screen.queryByTestId('keys-none-enabled')).toBeNull();
+  });
+
+  it('AI 零密钥在聚合停用时仍显示零密钥空态', async () => {
+    apiMocks.aggregateKeys.mockResolvedValue(keysPayload([]));
+    renderPanel({ kind: 'ai', enabled: false, keyCount: 0, enabledKeyCount: 0 });
+    const empty = await screen.findByTestId('keys-empty');
+    expect(empty.textContent).toContain('尚未设置密钥，公开链接不可用');
+    expect(empty.textContent).toContain('公开请求返回 404；新建并启用密钥后恢复访问。');
+    expect(screen.queryByTestId('keys-none-enabled')).toBeNull();
+  });
+});
+
+describe('访问密钥面板状态 · AI 密钥状态切换', () => {
+  it('AI 停用最后一枚启用密钥后切换为 401 警示', async () => {
+    apiMocks.aggregateKeys
+      .mockResolvedValueOnce(keysPayload([keyView({ enabled: true })]))
+      .mockResolvedValue(keysPayload([keyView({ enabled: false })]));
+    renderPanel({ kind: 'ai', keyCount: 1, enabledKeyCount: 1 });
+    const dialog = await openConfirm(await screen.findByTestId('key-toggle-1'));
+    fireEvent.click(within(dialog).getByRole('button', { name: '停用密钥' }));
+    expect(await screen.findByTestId('keys-none-enabled')).not.toBeNull();
+  });
+
+  it('AI 重新启用密钥后 401 警示消失', async () => {
+    apiMocks.aggregateKeys
+      .mockResolvedValueOnce(keysPayload([keyView({ enabled: false })]))
+      .mockResolvedValue(keysPayload([keyView({ enabled: true })]));
+    renderPanel({ kind: 'ai', keyCount: 1, enabledKeyCount: 0 });
+    expect(await screen.findByTestId('keys-none-enabled')).not.toBeNull();
+    fireEvent.click(screen.getByTestId('key-toggle-1'));
+    await waitFor(() => expect(screen.queryByTestId('keys-none-enabled')).toBeNull());
+    expect(await screen.findByTestId('keys-list')).not.toBeNull();
+  });
+
+  it('AI 删除最后一枚密钥后切换为零密钥空态', async () => {
+    apiMocks.aggregateKeys
+      .mockResolvedValueOnce(keysPayload([keyView({ enabled: true })]))
+      .mockResolvedValue(keysPayload([]));
+    renderPanel({ kind: 'ai', keyCount: 1, enabledKeyCount: 1 });
+    const dialog = await openConfirm(await screen.findByTestId('key-delete-1'));
+    fireEvent.click(within(dialog).getByRole('checkbox'));
+    fireEvent.click(within(dialog).getByRole('button', { name: '删除密钥' }));
+    const empty = await screen.findByTestId('keys-empty');
+    expect(empty.textContent).toContain('尚未设置密钥，公开链接不可用');
+    expect(screen.queryByTestId('keys-none-enabled')).toBeNull();
   });
 });
 

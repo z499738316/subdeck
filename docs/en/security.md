@@ -144,7 +144,7 @@ Subdeck is licensed under AGPL-3.0-only. The corresponding source is available a
 - Public aggregate and AI gateway endpoints use CORS `*`.
 - Access tokens may be placed in URLs and can leak through logs, history or screenshots.
 - AI upstreams and some notification/MCP targets intentionally allow private-network access when configured; do not treat Subdeck as a network segmentation boundary.
-- MCP WebSocket (`ws`/`wss`) upstream handshakes are not covered by the pinned-address transport; a malicious MCP WebSocket hostname can still rebind between the check and the handshake. Use HTTP/SSE upstreams when the target is not fully trusted (tracked in `docs/tech-debt.md` §4).
+- MCP WebSocket (`ws`/`wss`) upstream connections validate the target and then pin the connection to the validated addresses through a per-connection undici dispatcher; `wss` keeps the original hostname for Host/SNI with certificate verification enabled, so post-validation DNS rebinding cannot redirect the connection to a private address.
 - An externally configured Sub-Store API URL (`SUBSTORE_API_URL`) is treated as administrator-trusted and is not subject to private-network rejection; it is still resolved once and pinned per request.
 - Outbound HTTP(S) proxy environment variables (`HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`) are not supported or read; route traffic through a TUN/intercepting proxy if needed.
 - Per-key AI quota counters are in-process only; multiple replicas or restarts count independently, so quota is not a hard cross-instance guarantee.

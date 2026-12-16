@@ -462,11 +462,13 @@ async function handleRootRequest({
   const { slug, rest } = target;
   log.setContext({ slug, variant: rest || 'info' });
   const aggregate = runtime.findAggregateBySlugAndKind(slug, 'ai');
+  // 零密钥（none）与停用/到期同样 404；全停用（all_disabled）放行到鉴权，
+  // 由统一 401 路径返回与错误密钥逐字节一致的拒绝，探活无凭据仍 200。
   const usable =
     aggregate &&
     aggregate.enabled &&
     !isAggregateExpired(aggregate.expiresAt) &&
-    Boolean(aggregate.accessToken);
+    aggregate.accessKeyState !== 'none';
   if (!usable) {
     // 聚合不可用先于鉴权；错误信封按路径所属协议家族选择（旧实现 parity）。
     sendFamilyNotFound(res, requestId, rest);

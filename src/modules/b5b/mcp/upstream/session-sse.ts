@@ -1,15 +1,21 @@
 import { isSameOrigin, stripCrossOriginHeaders } from '../../../../shared/redirect-headers.js';
 import {
+  createStageBudget,
   discardBody,
   fetchUpstream,
   isTimeout,
+  raceBudget,
+  remainingBudget,
   sanitizeMessage,
   systemHeaders,
   toUpstreamError,
   UpstreamError,
-  withTimeout,
 } from './upstream-http.js';
-import type { ResolvedUpstreamDeps, SessionRequestOptions } from './upstream-http.js';
+import type {
+  DeadlineBudget,
+  ResolvedUpstreamDeps,
+  SessionRequestOptions,
+} from './upstream-http.js';
 import {
   isResponseFor,
   jsonRpcRequest,
@@ -25,6 +31,104 @@ import type { McpConfig } from '../config.js';
 export interface PendingWaiter {
   resolve: (message: RpcMessage) => void;
   reject: (error: unknown) => void;
+}
+
+function sseTimeoutError() {
+  return new UpstreamError('upstream_timeout', '上游调用超时');
+}
+
+function ensureSseRemaining(
+  session: SseSession,
+  signal: AbortSignal,
+  deadline: number,
+  error: () => UpstreamError,
+) {
+  if (signal.aborted) throw error();
+  const left = remainingBudget(session.deps, deadline);
+  if (left <= 0) throw error();
+  return left;
+}
+
+function attachSsePendingWaiter(
+  session: SseSession,
+  pendingId: number,
+  signal: AbortSignal,
+  timeoutError: () => UpstreamError,
+) {
+  let cleanup = () => {};
+  const promise = new Promise<RpcMessage>((resolve, reject) => {
+    const onAbort = () => {
+      if (!session.pending.has(pendingId)) return;
+      session.pending.delete(pendingId);
+      reject(timeoutError());
+    };
+    cleanup = () => signal.removeEventListener('abort', onAbort);
+    signal.addEventListener('abort', onAbort, { once: true });
+    session.pending.set(pendingId, {
+      resolve: (value) => {
+        cleanup();
+        resolve(value);
+      },
+      reject: (error) => {
+        cleanup();
+        reject(error);
+      },
+    });
+    if (signal.aborted) onAbort();
+  });
+  return { promise, cleanup };
+}
+
+interface SsePostContext {
+  session: SseSession;
+  postUrl: string;
+  message: RpcMessage;
+  pendingId: number;
+  signal: AbortSignal;
+  deadline: number;
+  responsePromise: Promise<RpcMessage>;
+  cleanup: () => void;
+}
+
+async function resolveSsePostResponse({
+  session,
+  postUrl,
+  message,
+  pendingId,
+  signal,
+  deadline,
+  responsePromise,
+  cleanup,
+}: SsePostContext): Promise<RpcMessage> {
+  const timeoutError = sseTimeoutError;
+  const { response } = await raceBudget(
+    signal,
+    fetchUpstream(session.deps, postUrl, {
+      ...session.postOptions(postUrl),
+      body: JSON.stringify(message),
+      signal,
+    }),
+    timeoutError,
+  );
+  ensureSseRemaining(session, signal, deadline, timeoutError);
+  if (response.status < 200 || response.status >= 300) {
+    session.pending.delete(pendingId);
+    await discardBody(response);
+    throw new UpstreamError('upstream_unavailable', `上游消息接口返回 HTTP ${response.status}`);
+  }
+  // 部分上游会直接在 POST 响应里返回 JSON-RPC 结果。
+  const contentType = String(response.headers.get('content-type') || '');
+  if (contentType.includes('application/json')) {
+    const parsed = parseJsonMessage(await readBodyLimited(session.deps, response));
+    if (isResponseFor(parsed, pendingId)) {
+      session.pending.delete(pendingId);
+      cleanup();
+      return parsed;
+    }
+  }
+  // 非 JSON POST 响应（常见 202）正文不再使用：取消后再等事件流结果，避免连接悬挂。
+  await discardBody(response);
+  return await responsePromise;
 }
 
 export class SseSession {
@@ -51,7 +155,7 @@ export class SseSession {
     this.deps = deps;
     this.target = target;
     this.config = config;
-    this.timeoutMs = timeoutMs;
+    this.timeoutMs = Number(timeoutMs) > 0 ? timeoutMs : deps.MCP_INIT_TIMEOUT_MS;
     this.postUrl = '';
     this.nextId = 1;
     this.initialized = false;
@@ -142,102 +246,114 @@ export class SseSession {
 
   async openStream(
     timeoutMs = this.deps.MCP_INIT_TIMEOUT_MS,
-    { reconnecting = false }: { reconnecting?: boolean } = {},
+    { reconnecting = false, budget }: { reconnecting?: boolean; budget?: DeadlineBudget } = {},
   ) {
-    return openSseStream(this, timeoutMs, reconnecting);
+    return openSseStream(this, timeoutMs, reconnecting, budget);
   }
 
-  async ensureStream(timeoutMs = this.deps.MCP_INIT_TIMEOUT_MS) {
-    if (this.closed) throw new UpstreamError('upstream_unavailable', '上游连接已关闭');
-    if (this.postUrl && this.streamActive) return;
-    if (this.reconnectLoopRunning && this.reconnectCompletion) {
-      // 已有重连在进行：等它结束再决定是否复用新流（等待受调用超时约束）。
-      await Promise.race([
-        this.reconnectCompletion.catch((): null => null),
-        new Promise((resolve) => {
-          const timer = setTimeout(resolve, Math.max(1, timeoutMs));
-          if (typeof timer.unref === 'function') timer.unref();
-        }),
-      ]);
+  async ensureStream(timeoutMs = this.deps.MCP_INIT_TIMEOUT_MS, budget?: DeadlineBudget) {
+    const stage = createStageBudget(this.deps, timeoutMs, budget);
+    const stageBudget: DeadlineBudget = { deadline: stage.deadline, signal: stage.signal };
+    const timeoutError = () => new UpstreamError('upstream_timeout', '上游连接超时');
+    try {
       if (this.closed) throw new UpstreamError('upstream_unavailable', '上游连接已关闭');
       if (this.postUrl && this.streamActive) return;
+      if (this.reconnectLoopRunning && this.reconnectCompletion) {
+        // 已有重连在进行：等它结束再决定是否复用新流（等待受调用超时约束）。
+        await raceBudget(
+          stage.signal,
+          this.reconnectCompletion.catch((): null => null),
+          timeoutError,
+        );
+        if (this.closed) throw new UpstreamError('upstream_unavailable', '上游连接已关闭');
+        if (this.postUrl && this.streamActive) return;
+      }
+      if (stage.signal.aborted) throw timeoutError();
+      const left = remainingBudget(this.deps, stage.deadline);
+      if (left <= 0) throw timeoutError();
+      await this.openStream(left, { reconnecting: false, budget: stageBudget });
+    } finally {
+      stage.done();
     }
-    await this.openStream(timeoutMs, { reconnecting: false });
   }
 
   async request(
     method: string,
     params: unknown,
-    { timeoutMs = this.timeoutMs }: SessionRequestOptions = {},
+    { timeoutMs = this.timeoutMs, budget }: SessionRequestOptions = {},
   ): Promise<RpcMessage> {
-    if (this.closed) throw new UpstreamError('upstream_unavailable', '上游连接已关闭');
-    if (!this.postUrl || !this.streamActive)
-      await this.ensureStream(Math.min(timeoutMs, this.deps.MCP_INIT_TIMEOUT_MS));
-    const id = this.nextId++;
-    const message = jsonRpcRequest(id, method, params);
-    const timer = withTimeout(timeoutMs);
-    const responsePromise = new Promise<RpcMessage>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      timer.controller.signal.addEventListener('abort', () => {
-        if (!this.pending.has(id)) return;
-        this.pending.delete(id);
-        reject(new UpstreamError('upstream_timeout', '上游调用超时'));
-      });
-    });
-    // POST 本身失败/超时时不会再 await 这个 Promise，标记已处理避免 unhandled rejection。
-    responsePromise.catch((): null => null);
-    const postUrl = this.postUrl;
+    const stage = createStageBudget(this.deps, timeoutMs, budget);
+    const reqBudget: DeadlineBudget = { deadline: stage.deadline, signal: stage.signal };
+    const timeoutError = sseTimeoutError;
+    let cleanup = () => {};
+    let id: number | null = null;
     try {
-      const { response } = await fetchUpstream(this.deps, postUrl, {
-        ...this.postOptions(postUrl),
-        body: JSON.stringify(message),
-        signal: timer.controller.signal,
+      if (this.closed) throw new UpstreamError('upstream_unavailable', '上游连接已关闭');
+      const left = ensureSseRemaining(this, stage.signal, stage.deadline, timeoutError);
+      if (!this.postUrl || !this.streamActive) {
+        await this.ensureStream(Math.min(left, this.deps.MCP_INIT_TIMEOUT_MS), reqBudget);
+      }
+      if (this.closed) throw new UpstreamError('upstream_unavailable', '上游连接已关闭');
+      ensureSseRemaining(this, stage.signal, stage.deadline, timeoutError);
+      id = this.nextId++;
+      const message = jsonRpcRequest(id, method, params);
+      const pendingId = id;
+      const waiter = attachSsePendingWaiter(this, pendingId, stage.signal, timeoutError);
+      cleanup = waiter.cleanup;
+      // POST 本身失败/超时时不会再 await 这个 Promise，标记已处理避免 unhandled rejection。
+      waiter.promise.catch((): null => null);
+      const postUrl = this.postUrl;
+      return await resolveSsePostResponse({
+        session: this,
+        postUrl,
+        message,
+        pendingId,
+        signal: stage.signal,
+        deadline: stage.deadline,
+        responsePromise: waiter.promise,
+        cleanup,
       });
-      if (response.status < 200 || response.status >= 300) {
-        this.pending.delete(id);
-        await discardBody(response);
-        throw new UpstreamError('upstream_unavailable', `上游消息接口返回 HTTP ${response.status}`);
-      }
-      // 部分上游会直接在 POST 响应里返回 JSON-RPC 结果。
-      const contentType = String(response.headers.get('content-type') || '');
-      if (contentType.includes('application/json')) {
-        const parsed = parseJsonMessage(await readBodyLimited(this.deps, response));
-        if (isResponseFor(parsed, id)) {
-          this.pending.delete(id);
-          return parsed;
-        }
-      }
-      // 非 JSON POST 响应（常见 202）正文不再使用：取消后再等事件流结果，避免连接悬挂。
-      await discardBody(response);
-      return await responsePromise;
     } catch (err) {
-      this.pending.delete(id);
-      if (isTimeout(err)) throw new UpstreamError('upstream_timeout', '上游调用超时');
+      if (id !== null) this.pending.delete(id);
+      if (isTimeout(err) || stage.signal.aborted) throw timeoutError();
       throw toUpstreamError(err);
     } finally {
-      timer.done();
+      cleanup();
+      stage.done();
     }
   }
 
-  async initialize(timeoutMs = this.deps.MCP_INIT_TIMEOUT_MS) {
-    const response = await this.request(
-      'initialize',
-      {
-        protocolVersion: this.deps.MCP_PROTOCOL_VERSION,
-        capabilities: {},
-        clientInfo: { name: 'subdeck-gateway', version: this.deps.MCP_SERVER_VERSION },
-      },
-      { timeoutMs },
-    );
-    if (response?.error) {
-      throw new UpstreamError(
-        'upstream_protocol_error',
-        sanitizeMessage(response.error.message || '上游 initialize 失败'),
+  async initialize(timeoutMs = this.deps.MCP_INIT_TIMEOUT_MS, budget?: DeadlineBudget) {
+    const stage = createStageBudget(this.deps, timeoutMs, budget);
+    const initBudget: DeadlineBudget = { deadline: stage.deadline, signal: stage.signal };
+    const timeoutError = () => new UpstreamError('upstream_timeout', '上游连接超时');
+    try {
+      if (stage.signal.aborted) throw timeoutError();
+      const left = remainingBudget(this.deps, stage.deadline);
+      if (left <= 0) throw timeoutError();
+      const response = await this.request(
+        'initialize',
+        {
+          protocolVersion: this.deps.MCP_PROTOCOL_VERSION,
+          capabilities: {},
+          clientInfo: { name: 'subdeck-gateway', version: this.deps.MCP_SERVER_VERSION },
+        },
+        { timeoutMs: left, budget: initBudget },
       );
+      if (response?.error) {
+        throw new UpstreamError(
+          'upstream_protocol_error',
+          sanitizeMessage(response.error.message || '上游 initialize 失败'),
+        );
+      }
+      this.initialized = true;
+      if (!stage.signal.aborted && remainingBudget(this.deps, stage.deadline) > 0) {
+        await this.sendNotification('notifications/initialized', undefined, initBudget);
+      }
+      return response?.result || {};
+    } finally {
+      stage.done();
     }
-    this.initialized = true;
-    await this.sendNotification('notifications/initialized');
-    return response?.result || {};
   }
 
   /** endpoint 跨源时首跳剥离凭据/自定义头，后续重定向保持剥离。 */
@@ -258,23 +374,30 @@ export class SseSession {
     };
   }
 
-  async sendNotification(method: string, params?: unknown) {
+  async sendNotification(method: string, params?: unknown, budget?: DeadlineBudget) {
     if (!this.postUrl) return;
-    const postUrl = this.postUrl;
-    const timer = withTimeout(
-      Math.min(this.timeoutMs || this.deps.MCP_INIT_TIMEOUT_MS, this.deps.MCP_INIT_TIMEOUT_MS),
+    const fallbackMs = Math.min(
+      this.timeoutMs || this.deps.MCP_INIT_TIMEOUT_MS,
+      this.deps.MCP_INIT_TIMEOUT_MS,
     );
+    const stage = createStageBudget(this.deps, fallbackMs, budget);
     try {
-      const { response } = await fetchUpstream(this.deps, postUrl, {
-        ...this.postOptions(postUrl),
-        body: JSON.stringify({ jsonrpc: '2.0', method, ...(params ? { params } : {}) }),
-        signal: timer.controller.signal,
-      });
+      if (stage.signal.aborted || remainingBudget(this.deps, stage.deadline) <= 0) return;
+      const postUrl = this.postUrl;
+      const { response } = await raceBudget(
+        stage.signal,
+        fetchUpstream(this.deps, postUrl, {
+          ...this.postOptions(postUrl),
+          body: JSON.stringify({ jsonrpc: '2.0', method, ...(params ? { params } : {}) }),
+          signal: stage.signal,
+        }),
+        () => new UpstreamError('upstream_timeout', '上游调用超时'),
+      );
       await discardBody(response);
     } catch {
       /* 通知失败不影响调用 */
     } finally {
-      timer.done();
+      stage.done();
     }
   }
 

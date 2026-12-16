@@ -56,14 +56,18 @@ export async function readBodyLimited(
   return text;
 }
 
+function normalizeSseNewlines(text: string) {
+  return text.replace(/\r\n?/g, '\n');
+}
+
 export function sseEvents(text: unknown) {
   const events: Array<{ event: string; data: string }> = [];
-  for (const block of String(text || '').split(/\r?\n\r?\n/)) {
+  for (const block of normalizeSseNewlines(String(text || '')).split('\n\n')) {
     if (!block.trim()) continue;
     let event = 'message';
     const data: string[] = [];
-    for (const line of block.split(/\r?\n/)) {
-      if (line.startsWith('event:')) event = line.slice(6).trim();
+    for (const line of block.split('\n')) {
+      if (line.startsWith('event:')) event = line.slice(6).trim().slice(0, 64);
       else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
     }
     if (data.length) events.push({ event, data: data.join('\n') });
@@ -84,9 +88,9 @@ export function parseSseBlock(block: unknown): SseEvent {
   let event = 'message';
   let id = '';
   const data: string[] = [];
-  for (const line of String(block || '').split(/\r?\n/)) {
-    if (line.startsWith('event:')) event = line.slice(6).trim();
-    else if (line.startsWith('id:')) id = line.slice(3).trim();
+  for (const line of normalizeSseNewlines(String(block || '')).split('\n')) {
+    if (line.startsWith('event:')) event = line.slice(6).trim().slice(0, 64);
+    else if (line.startsWith('id:')) id = line.slice(3).trim().slice(0, 1024);
     else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
   }
   return { event, id, data: data.join('\n') };

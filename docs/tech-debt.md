@@ -46,11 +46,10 @@ supersedes: []
 
 ## 4. 全项目审计待处理（2026-12-07，2026-12-15 复核）
 
-本轮已销项：出站 fetch 统一 undici 并固定已校验地址（DNS rebinding，4.12.0）、12 条 ESLint 结构告警、`isPlainObject`/`clampText` 重复实现、资源自动同步 `LIMIT 20` 饿死与重入、列表刷新失败清空缓存、TVBox 失效 key、限流时钟注入失效、CI `gate-dev` 缺 Playwright、E2E 失败证据未上传、E2E teardown 所有权、访问日志 detail 裁剪、旧 `infra/crypto.js`/`infra/paths.js`、MCP/监控/versions 死副本、前端死组件与 8 个无引用夹具、文档版本漂移。以下为仍需单独立项处理的债务，按优先级排列。
+本轮已销项：出站 fetch 统一 undici 并固定已校验地址（DNS rebinding，4.12.0）、MCP WebSocket（ws/wss）上游连接改为校验阶段固定 IP（每连接独立 dispatcher，保留原域名 SNI/Host 与证书校验）、12 条 ESLint 结构告警、`isPlainObject`/`clampText` 重复实现、资源自动同步 `LIMIT 20` 饿死与重入、列表刷新失败清空缓存、TVBox 失效 key、限流时钟注入失效、CI `gate-dev` 缺 Playwright、E2E 失败证据未上传、E2E teardown 所有权、访问日志 detail 裁剪、旧 `infra/crypto.js`/`infra/paths.js`、MCP/监控/versions 死副本、前端死组件与 8 个无引用夹具、文档版本漂移。以下为仍需单独立项处理的债务，按优先级排列。
 
 | 优先级 | 项 | 位置 | 下一步 |
 | --- | --- | --- | --- |
-| 高 | MCP WebSocket（ws/wss）上游握手仍可能 DNS rebinding：`assertSafeTarget` 后由 WebSocket 运行时自行解析域名 | `src/modules/b5b/mcp/upstream/session-ws.ts` | 4.12.0 的 fetch 固定 IP 改造不覆盖 WebSocket（06-decision-01 裁决）；单独立项评估固定连接/禁用 ws/wss 或改经本机代理 |
 | 高 | 公开 profile 读路径逐成员写库并反复全表扫描 | `src/modules/b6a/public/content.ts`、`src/modules/b3b/aggregates/{content,repository-data}.ts` | 请求内一次性加载链接/token 映射，仅在 token 变化时 UPDATE |
 | 高 | SQLite 未显式设置 `journal_mode`/`synchronous` | `src/platform/database-file.ts`、`src/platform/db.ts` | 评估 WAL + NORMAL，先补备份/恢复与并发测试 |
 | 高 | 访问日志逐请求同步 INSERT（文档已改为同步口径） | `src/modules/b6a/access-log.ts`、`src/modules/b5a/gateway/access-log.ts` | 评估有界队列 + 复用 prepared statement + 关闭前 flush |

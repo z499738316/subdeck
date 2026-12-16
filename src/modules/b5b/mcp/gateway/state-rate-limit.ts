@@ -7,6 +7,8 @@ import {
   MCP_ENDPOINT_RATE_PER_MINUTE,
   MCP_IP_RATE_PER_MINUTE,
   MCP_NETWORK_TOOL_RATE_PER_MINUTE,
+  MCP_SSE_CONNECT_IP_PER_MINUTE,
+  MCP_SSE_CONNECT_TOKEN_PER_MINUTE,
   MCP_TOOL_RATE_PER_MINUTE,
 } from '../constants.js';
 
@@ -113,8 +115,30 @@ function consumeRateLimit(
   return { ok: true };
 }
 
+function consumeSseConnectIp(
+  rateBuckets: RateBuckets,
+  ip: unknown,
+  now: number,
+  limit = MCP_SSE_CONNECT_IP_PER_MINUTE,
+): BucketResult {
+  return consumeBucket(rateBuckets, `sse-connect-ip:${String(ip || 'unknown')}`, limit, now);
+}
+
+function consumeSseConnectToken(
+  rateBuckets: RateBuckets,
+  tokenId: unknown,
+  now: number,
+  limit = MCP_SSE_CONNECT_TOKEN_PER_MINUTE,
+): BucketResult {
+  return consumeBucket(rateBuckets, `sse-connect-token:${Number(tokenId) || 0}`, limit, now);
+}
+
 export function createRateLimiter(rateBuckets: RateBuckets) {
   return {
     consumeRateLimit: (options: RateLimitInput) => consumeRateLimit(rateBuckets, options),
+    consumeSseConnectIp: (ip: unknown, now: number, limit?: number) =>
+      consumeSseConnectIp(rateBuckets, ip, now, limit),
+    consumeSseConnectToken: (tokenId: unknown, now: number, limit?: number) =>
+      consumeSseConnectToken(rateBuckets, tokenId, now, limit),
   };
 }

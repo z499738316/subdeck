@@ -7,7 +7,11 @@ import path from 'node:path';
 import { AGENT_VERSION } from '../shared/agent-version.js';
 import { createAuditWriter } from '../modules/logs/audit/service.js';
 import { createFixedWindowLimiter } from '../modules/monitor-hosts/rate-limiter.js';
-import { createMonitorStatusPageHandler } from '../modules/monitor-services/public-status-page.js';
+import {
+  STATUS_PAGE_RATE_LIMIT,
+  STATUS_PAGE_RATE_WINDOW_MS,
+  createMonitorStatusPageHandler,
+} from '../modules/monitor-services/public-status-page.js';
 import { readVmConfig } from '../modules/vm-metrics/config.js';
 import { outboundFetch } from '../infra/outbound-http.js';
 import { createAgentAssets } from '../modules/b4/agent/assets.js';
@@ -208,12 +212,19 @@ function buildReportLayer({
     buildUpgrade: (args) =>
       buildUpgradeCommand({ ...args, settings, assets: agentAssets, agentVersion, publicUrl }),
   });
+  const statusPageLimiter = createFixedWindowLimiter({
+    limit: STATUS_PAGE_RATE_LIMIT,
+    windowMs: STATUS_PAGE_RATE_WINDOW_MS,
+  });
   const statusPageRenderer = createMonitorStatusPageHandler({
     store: statusPages.store.publicStore,
     decryptToken: (cipher) => cryptoAdapter.decrypt(cipher),
     now: clock,
+    limiter: statusPageLimiter,
   });
-  return { report, statusPageRenderer };
+  // 框架级 /status 畸形 URL/超长参数 404 与正常请求共享同一 IP 限流桶。
+  const consumeStatusPageLimit = (ip: unknown) => statusPageLimiter.consume(ip, clock());
+  return { report, statusPageRenderer, consumeStatusPageLimit };
 }
 
 interface CreateB4Options {

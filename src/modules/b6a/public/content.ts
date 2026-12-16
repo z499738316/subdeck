@@ -221,6 +221,7 @@ function buildFile(ctx: PublicContentContext, aggregate: PublicAggregate) {
     contentType: built.contentType,
     stats: built.stats,
     partial: built.partial,
+    lastModified: built.lastModified || '',
   };
 }
 

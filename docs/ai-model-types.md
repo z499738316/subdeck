@@ -83,7 +83,7 @@ AI 聚合 `config = { mode, targets[], budget? }`：
 | `/v1/videos` | video | 创建任务；响应中的 `url` / `content_url` / `video_url` 改写为 Sub-Deck 下载地址 |
 | `/v1/moderations` | moderation | JSON 原样透传；`usage.prompt_tokens` 入账 |
 
-鉴权、停用、聚合预算与上游 URL 检查在触达上游前完成：未鉴权 401 + `WWW-Authenticate`；模型未启用 / 无可用上游 404；预算硬限额 429 + `ai_budget_exceeded` + `Retry-After`。例外：不带任何凭据的 `HEAD` / `GET /ai/<slug>/api/hello` 是客户端连接预热探测，跳过鉴权与预算检查直接回 200，只代表地址可达，不代表密钥有效，也不触达上游；带了凭据照常校验（错误 401，正确 200）。上游 3xx 不跟随，映射 502；AI 上游目标地址恒允许本机/局域网（`allowPrivate` 恒 true，UI 不提供开关，2026-11-26 用户口径），仍只接受 http/https 且禁止 userinfo。
+鉴权、停用、聚合预算与上游 URL 检查在触达上游前完成：至少一枚启用访问密钥时，缺失/错误/已停用凭据统一 401「无效的网关访问密钥」+ `WWW-Authenticate: Bearer`；存在密钥但全部停用时非探活路径返回与错误密钥逐字节一致的 401（不视为匿名可访问、不触达上游、不记密钥 ID），零密钥（从未设置或删除最后一枚）时全部 `/ai/<slug>/*` 含探活统一 404；聚合停用/到期/不存在 404；模型未启用 / 无可用上游 404；预算硬限额 429 + `ai_budget_exceeded` + `Retry-After`。例外：非零密钥且至少到达鉴权阶段时，不带任何凭据的 `HEAD` / `GET /ai/<slug>/api/hello` 是客户端连接预热探测，跳过鉴权与预算检查直接回 200，只代表地址可达，不代表密钥有效，也不触达上游；带了任意凭据照常校验（错误或全部停用 401，正确 200）；零密钥时探活同样 404。上游 3xx 不跟随，映射 502；AI 上游目标地址恒允许本机/局域网（`allowPrivate` 恒 true，UI 不提供开关，2026-11-26 用户口径），仍只接受 http/https 且禁止 userinfo。
 
 ### 3.1 视频三段式与 HMAC ID
 

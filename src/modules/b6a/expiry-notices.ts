@@ -465,7 +465,14 @@ type ExpireRow = SqlRow & {
 
 interface SweepServices {
   auditWriter?: { write?: (entry: Record<string, unknown>) => unknown };
-  b5b?: { gateway?: { state?: { closeAll?: (reason: string) => unknown } } };
+  b5b?: {
+    gateway?: {
+      closeForEndpoint?: (endpointType: string, endpointId: number, reason: string) => unknown;
+      state?: {
+        closeForEndpoint?: (endpointType: string, endpointId: number, reason: string) => unknown;
+      };
+    };
+  };
 }
 
 function sweepServicesOf(ctx: ExpirySweepContext): SweepServices {
@@ -517,7 +524,9 @@ function expireRow(ctx: ExpirySweepContext, table: string, row: ExpireRow, now: 
   if (Number(changed.changes) !== 1) return;
   if (table === 'mcp_aggregations') {
     try {
-      sweepServicesOf(ctx).b5b?.gateway?.state?.closeAll?.('endpoint_disabled');
+      const gateway = sweepServicesOf(ctx).b5b?.gateway;
+      const close = gateway?.closeForEndpoint || gateway?.state?.closeForEndpoint;
+      close?.('aggregation', Number(row.id), 'endpoint_disabled');
     } catch {
       /* 关闭在途流是尽力而为 */
     }

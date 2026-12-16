@@ -8,9 +8,12 @@ import { isAgentVersion } from '../../../shared/agent-version.js';
  *
  * - 查找顺序由注入的 roots 决定：镜像内置 `public/agent` 优先，
  *   `HOST_AGENT_ASSET_DIR` 作为旧版本只读回退目录；
+ * - 每个版本按 roots 顺序选出首个四件公开文件齐全（install.sh / SHA256SUMS /
+ *   linux-amd64 / linux-arm64 均通过安全检查）的完整根，作为该版本唯一根；
+ *   高优先根只有部分文件时整版本跳过，不逐文件回退，下载与升级不跨根拼凑；
  * - 只允许 install.sh / SHA256SUMS / linux-amd64 / linux-arm64；版本必须 x.y.z；
  * - 拒绝目录穿越、目录、符号链接（含父目录组件），并用 realpath 做根包含校验；
- * - `.sig` 不在公开白名单，只能由升级生成器在同一根/版本目录内解析；
+ * - `.sig` 不在公开白名单，只能由升级生成器在选定根/版本目录内解析；
  * - 版本化路径不可变：二进制与安装脚本长缓存 immutable，SHA256SUMS 必须 no-store。
  */
 
@@ -198,14 +201,28 @@ function computeFacts(assets: UpgradeAssets, arch: string): UpgradeFacts | null 
   }
 }
 
+function isCompleteVersionRoot(root: string, version: string): boolean {
+  for (const fileName of ALLOWED_FILES) {
+    if (!resolveInRoot(root, version, fileName)) return false;
+  }
+  return true;
+}
+
+/** 按优先级选出该版本首个包含完整公开四件套的根；部分根整版本跳过。 */
+function selectVersionRoot(state: AgentAssetsState, version: string): string | null {
+  if (!isAgentVersion(version)) return null;
+  for (const root of state.rootList) {
+    if (isCompleteVersionRoot(root, version)) return root;
+  }
+  return null;
+}
+
 function resolvePathIn(state: AgentAssetsState, version: string, fileName: string): string | null {
   if (!isAgentVersion(version)) return null;
   if (typeof fileName !== 'string' || !ALLOWED_SET.has(fileName)) return null;
-  for (const root of state.rootList) {
-    const resolved = resolveInRoot(root, version, fileName);
-    if (resolved) return resolved;
-  }
-  return null;
+  const root = selectVersionRoot(state, version);
+  if (!root) return null;
+  return resolveInRoot(root, version, fileName);
 }
 
 function openIn(state: AgentAssetsState, version: string, fileName: string): AgentAssetFile | null {
@@ -233,16 +250,15 @@ function resolveUpgradeIn(
 ): UpgradeAssets | null {
   if (!isAgentVersion(version)) return null;
   if (typeof arch !== 'string' || !UPGRADE_ARCHES.has(arch)) return null;
-  for (const root of state.rootList) {
-    const binaryPath = resolveInRoot(root, version, arch);
-    if (!binaryPath) continue;
-    const signaturePath = resolveInRoot(root, version, `${arch}.sig`);
-    if (!signaturePath) continue;
-    const manifestPath = resolveInRoot(root, version, 'SHA256SUMS');
-    if (!manifestPath) continue;
-    return { root, binaryPath, signaturePath, manifestPath };
-  }
-  return null;
+  const root = selectVersionRoot(state, version);
+  if (!root) return null;
+  const binaryPath = resolveInRoot(root, version, arch);
+  if (!binaryPath) return null;
+  const signaturePath = resolveInRoot(root, version, `${arch}.sig`);
+  if (!signaturePath) return null;
+  const manifestPath = resolveInRoot(root, version, 'SHA256SUMS');
+  if (!manifestPath) return null;
+  return { root, binaryPath, signaturePath, manifestPath };
 }
 
 function upgradeFactsIn(
@@ -255,7 +271,15 @@ function upgradeFactsIn(
   const key = `${version}/${arch}`;
   let stamps: string;
   try {
-    stamps = `${fileStamp(assets.binaryPath)}|${fileStamp(assets.signaturePath)}|${fileStamp(assets.manifestPath)}`;
+    stamps = [
+      assets.root,
+      assets.binaryPath,
+      fileStamp(assets.binaryPath),
+      assets.signaturePath,
+      fileStamp(assets.signaturePath),
+      assets.manifestPath,
+      fileStamp(assets.manifestPath),
+    ].join('|');
   } catch {
     return null;
   }

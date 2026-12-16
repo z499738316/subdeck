@@ -28,6 +28,7 @@ export interface AuditDetail {
   method?: unknown;
   scope?: unknown;
   retryAfter?: unknown;
+  limit?: unknown;
   transport?: unknown;
   status?: unknown;
   errorCode?: unknown;
@@ -134,6 +135,7 @@ function rateLimitedRecord(ctx: AuditContext, detail: AuditDetail = {}) {
       tool: sanitizeToolName(detail.tool || ''),
       upstreamTool: sanitizeToolName(detail.upstreamTool || ''),
       retryAfter: Number(detail.retryAfter) || 0,
+      ...(detail.limit === undefined ? {} : { limit: Number(detail.limit) || 0 }),
     }),
     username: `mcp:${ctx.token?.id ?? 0}`,
     ip: ctx.ip || '',

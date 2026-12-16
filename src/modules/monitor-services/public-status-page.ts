@@ -14,6 +14,8 @@
  * db/crypto/store，避免 B4 递归 import 图命中旧单例。
  */
 import crypto from 'node:crypto';
+import { resolveClientIp } from '../../infra/client-ip.js';
+import { createFixedWindowLimiter } from '../monitor-hosts/rate-limiter.js';
 import { maintenanceCoverage, windowCoversMonitor, windowStatusOf } from './maintenance.js';
 import { eventScopeLabel, eventStatusLabel, selectPublicEvents } from './status-events.js';
 import type { PublicEventLike } from './status-events.js';
@@ -22,6 +24,10 @@ const SLUG_PREFIXES = ['/status/'];
 // 公开页聚合查询（每项 24h/30d COUNT + 50 条心跳）代价高；授权通过后缓存渲染结果
 // 30 秒，吸收分享链接的高频访问；客户端仍始终 no-store。
 export const STATUS_PAGE_CACHE_TTL_MS = 30_000;
+// M17：按客户端 IP 固定窗口限流（120 次/60 秒）与 404 负缓存（最长 30 秒、有界）。
+export const STATUS_PAGE_RATE_LIMIT = 120;
+export const STATUS_PAGE_RATE_WINDOW_MS = 60_000;
+export const STATUS_PAGE_404_CACHE_MAX = 512;
 const PAGE_HEADERS: Record<string, string> = {
   'Content-Type': 'text/html; charset=utf-8',
   'Cache-Control': 'no-store',
@@ -59,6 +65,18 @@ h2{font-size:16px;margin:24px 0 12px}.card{background:var(--card);border:1px sol
 .status.resolved::before{content:"";width:6px;height:6px;border-radius:50%;display:inline-block;margin-right:5px;background:var(--up)}
 .event .row .status{color:var(--fg)}
 `;
+export const RATE_LIMIT_HTML =
+  '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">' +
+  '<meta name="viewport" content="width=device-width, initial-scale=1">' +
+  '<meta name="robots" content="noindex, nofollow"><title>请求过于频繁</title><style>' +
+  ':root{color-scheme:light dark;--bg:#f8fafc;--fg:#0f172a;--muted:#64748b;--card:#fff;--line:#e2e8f0}' +
+  '@media (prefers-color-scheme: dark){:root{--bg:#0b1220;--fg:#e2e8f0;--muted:#94a3b8;--card:#111a2b;--line:#1f2b3d}}' +
+  '*{box-sizing:border-box}' +
+  'body{margin:0;padding:24px;background:var(--bg);color:var(--fg);font:15px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}' +
+  'main{max-width:720px;margin:0 auto}h1{font-size:22px;margin:0 0 4px}' +
+  'p{font-size:15px;line-height:1.6;color:var(--fg);margin:0}' +
+  '</style></head><body><main><h1>请求过于频繁</h1>' +
+  '<p>请求过于频繁，请稍后重试</p></main></body></html>';
 
 export interface StatusPageRowLike {
   id?: unknown;
@@ -109,11 +127,14 @@ export interface MonitorStatusPageDeps {
   decryptToken?: (cipher: string) => string | null;
   now?: () => unknown;
   cacheTtlMs?: unknown;
+  limiter?: ReturnType<typeof createFixedWindowLimiter>;
 }
 
 export interface StatusPageRequest {
   method?: unknown;
   headers?: Record<string, string | string[] | undefined>;
+  socket?: { remoteAddress?: string; [key: symbol]: unknown } | null;
+  connection?: { remoteAddress?: string };
 }
 
 interface StatusPageResponse {
@@ -126,9 +147,15 @@ interface CachedPage {
   expiresAt: number;
   html: string;
 }
+interface NotFoundEntry {
+  expiresAt: number;
+  html: string;
+}
 
 interface CacheState {
   cache: CachedPage | null;
+  notFound: Map<string, NotFoundEntry>;
+  settingsFp: string;
 }
 
 interface StatusPageContext {
@@ -137,6 +164,7 @@ interface StatusPageContext {
   now: () => number;
   cacheTtlMs: number;
   cacheState: CacheState;
+  limiter: ReturnType<typeof createFixedWindowLimiter>;
 }
 
 function escapeHtml(value: unknown): string {
@@ -358,14 +386,24 @@ function renderPage(
   );
 }
 
-function sendPage(req: StatusPageRequest, res: unknown, status: number, html: string): void {
+function sendPage(
+  req: StatusPageRequest,
+  res: unknown,
+  status: number,
+  html: string,
+  extraHeaders: Record<string, string> = {},
+): void {
   // 边界：外部面注入的原始响应包装（writeHead/end）；与 base 直接调用同一对象。
   const response = res as StatusPageResponse;
   const body = Buffer.from(html, 'utf8');
-  response.writeHead(status, { ...PAGE_HEADERS, 'Content-Length': body.length });
+  response.writeHead(status, { ...PAGE_HEADERS, 'Content-Length': body.length, ...extraHeaders });
   response.end(req.method === 'HEAD' ? undefined : body);
 }
 
+function sendTooMany(req: StatusPageRequest, res: unknown, retryAfterSec: number): void {
+  const seconds = Math.max(1, Math.ceil(retryAfterSec));
+  sendPage(req, res, 429, RATE_LIMIT_HTML, { 'Retry-After': String(seconds) });
+}
 function notFound(req: StatusPageRequest, res: unknown): void {
   sendPage(req, res, 404, NOT_FOUND_HTML);
 }
@@ -393,18 +431,17 @@ function tokenMatches(req: StatusPageRequest, query: URLSearchParams, expected: 
   return safeEqualText(provided, expected);
 }
 
-function authorizedSettings(
+function isAuthorized(
+  settings: StatusPageSettingsLike,
   req: StatusPageRequest,
   query: URLSearchParams,
   slug: string,
-  dataStore: StatusPageStorePort,
   context: StatusPageContext,
-): StatusPageSettingsLike | null {
-  const settings = dataStore.readStatusPageSettings();
-  if (!settings.enabled || !settings.slug) return null;
-  if (!safeEqualText(String(slug), String(settings.slug))) return null;
-  if (!settings.tokenRequired) return settings;
-  return tokenMatches(req, query, readExpectedToken(settings, context)) ? settings : null;
+): boolean {
+  if (!settings.enabled || !settings.slug) return false;
+  if (!safeEqualText(String(slug), String(settings.slug))) return false;
+  if (!settings.tokenRequired) return true;
+  return tokenMatches(req, query, readExpectedToken(settings, context));
 }
 
 function parseSlug(pathname: unknown): string {
@@ -420,7 +457,45 @@ function cacheKeyOf(settings: StatusPageSettingsLike): string {
   // 不含 token 明文；slug/tokenRequired/tokenCipher 变化（重置/轮换/开关）立即失效。
   return `${settings.slug}|${settings.tokenRequired ? 1 : 0}|${settings.tokenCipher}`;
 }
-
+function credentialFingerprint(
+  req: StatusPageRequest,
+  query: URLSearchParams,
+  settings: StatusPageSettingsLike,
+): string {
+  if (!settings.tokenRequired) return '';
+  const fromQuery = typeof query?.get === 'function' ? query.get('token') : '';
+  const fromHeader = req.headers?.['x-access-token'];
+  const provided =
+    typeof fromQuery === 'string' && fromQuery
+      ? fromQuery
+      : typeof fromHeader === 'string' && fromHeader
+        ? fromHeader
+        : '';
+  return provided ? crypto.createHash('sha256').update(provided).digest('hex') : '';
+}
+function syncNotFoundCache(cacheState: CacheState, settingsFp: string): void {
+  if (cacheState.settingsFp === settingsFp) return;
+  cacheState.settingsFp = settingsFp;
+  cacheState.notFound.clear();
+}
+function getNotFoundCached(cacheState: CacheState, key: string, nowMs: number): string | null {
+  const entry = cacheState.notFound.get(key);
+  if (!entry) return null;
+  if (nowMs >= entry.expiresAt) {
+    cacheState.notFound.delete(key);
+    return null;
+  }
+  return entry.html;
+}
+function storeNotFoundCached(cacheState: CacheState, key: string, nowMs: number): void {
+  while (cacheState.notFound.size >= STATUS_PAGE_404_CACHE_MAX) {
+    const oldest = cacheState.notFound.keys().next().value;
+    if (oldest === undefined) break;
+    cacheState.notFound.delete(oldest);
+  }
+  const expiresAt = nowMs + STATUS_PAGE_CACHE_TTL_MS;
+  cacheState.notFound.set(key, { expiresAt, html: NOT_FOUND_HTML });
+}
 function renderPageCached({
   cacheState,
   settings,
@@ -451,19 +526,38 @@ async function handleStatusPage(
   query: URLSearchParams,
   context: StatusPageContext,
 ): Promise<void> {
+  const nowMs = context.now();
+  // 限流先于方法/鉴权/任何 store/解密访问；全部 /status 路径与方法计数。
+  const decision = context.limiter.consume(resolveClientIp(req), nowMs);
+  if (!decision.allowed) {
+    sendTooMany(req, res, decision.retryAfterSec);
+    return;
+  }
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     notFound(req, res);
     return;
   }
-  const { dataStore, now, cacheTtlMs, cacheState } = context;
+  const { dataStore, cacheTtlMs, cacheState } = context;
   const slug = parseSlug(pathname);
-  const settings = slug ? authorizedSettings(req, query, slug, dataStore, context) : null;
-  if (!settings) {
+  const settings = dataStore.readStatusPageSettings();
+  const settingsFp = `${cacheKeyOf(settings)}|${settings.enabled ? 1 : 0}`;
+  syncNotFoundCache(cacheState, settingsFp);
+  const pathHash = crypto
+    .createHash('sha256')
+    .update(typeof pathname === 'string' ? pathname : String(pathname ?? ''))
+    .digest('hex');
+  const key = `${settingsFp}|${pathHash}|${credentialFingerprint(req, query, settings)}`;
+  const cached = getNotFoundCached(cacheState, key, nowMs);
+  if (cached !== null) {
+    sendPage(req, res, 404, cached);
+    return;
+  }
+  if (!slug || !isAuthorized(settings, req, query, slug, context)) {
+    storeNotFoundCached(cacheState, key, nowMs);
     notFound(req, res);
     return;
   }
   // 校验通过后才读取监控数据；状态页查询不读取/解密目标。
-  const nowMs = now();
   sendPage(
     req,
     res,
@@ -486,7 +580,13 @@ export function createMonitorStatusPageHandler(deps: MonitorStatusPageDeps = {})
     decryptToken: typeof deps.decryptToken === 'function' ? deps.decryptToken : () => null,
     now: typeof deps.now === 'function' ? (deps.now as () => number) : () => Date.now(),
     cacheTtlMs,
-    cacheState: { cache: null },
+    cacheState: { cache: null, notFound: new Map(), settingsFp: '' },
+    limiter:
+      deps.limiter ||
+      createFixedWindowLimiter({
+        limit: STATUS_PAGE_RATE_LIMIT,
+        windowMs: STATUS_PAGE_RATE_WINDOW_MS,
+      }),
   };
   return async function monitorStatusPage(
     req: StatusPageRequest,

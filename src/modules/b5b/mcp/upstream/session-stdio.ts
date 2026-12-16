@@ -1,7 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { sanitizeMessage, UpstreamError } from './upstream-http.js';
-import type { ResolvedUpstreamDeps, SessionRequestOptions } from './upstream-http.js';
+import { createStageBudget, raceBudget, sanitizeMessage, UpstreamError } from './upstream-http.js';
+import type {
+  DeadlineBudget,
+  ResolvedUpstreamDeps,
+  SessionRequestOptions,
+} from './upstream-http.js';
 import { jsonRpcRequest, parseJsonMessage } from './messages.js';
 import type { RpcMessage } from './messages.js';
 import type { McpConfig } from '../config.js';
@@ -65,13 +69,34 @@ export function stdioUpstreamKey(config: McpConfig | { [key: string]: unknown } 
   });
 }
 
+function lockTimeoutError() {
+  return new UpstreamError('upstream_timeout', '上游调用超时');
+}
+
+/** 等待前序串行任务结束；受同一 deadline/budget 约束，超时不进入任务。 */
+function waitForLockTurn(
+  previous: Promise<void>,
+  budget: DeadlineBudget | undefined,
+  now: () => number,
+): Promise<void> {
+  const prev = previous.catch((): null => null).then(() => undefined);
+  if (!budget) return prev;
+  if (budget.signal.aborted || budget.deadline - now() <= 0) {
+    return Promise.reject(lockTimeoutError());
+  }
+  return raceBudget(budget.signal, prev, lockTimeoutError);
+}
+
 /** 串行锁按实例持有：state.locks 只属于一个 createMcpUpstream 实例。 */
 export function withStdioLock<T>(
   state: StdioState,
   key: string,
   task: () => Promise<T>,
+  budget?: DeadlineBudget,
+  now: () => number = Date.now,
 ): Promise<T> {
-  const previous = state.locks.get(key) || Promise.resolve();
+  const previousTail = state.locks.get(key);
+  const previous = previousTail || Promise.resolve();
   // Promise 执行器同步赋值；初始 no-op 仅为类型层收窄，调用前必被替换。
   let release: () => void = () => {};
   const hold = new Promise<void>((resolve) => {
@@ -80,12 +105,21 @@ export function withStdioLock<T>(
   const tail = previous.then(() => hold);
   state.locks.set(key, tail);
   const run = (async () => {
-    await previous.catch((): null => null);
+    let acquired = false;
     try {
+      await waitForLockTurn(previous, budget, now);
+      acquired = true;
+      if (budget && (budget.signal.aborted || budget.deadline - now() <= 0)) {
+        throw lockTimeoutError();
+      }
       return await task();
     } finally {
       release();
-      if (state.locks.get(key) === tail) state.locks.delete(key);
+      if (state.locks.get(key) === tail) {
+        // 等待超时退出时恢复前序持有者的 tail，避免后续任务越过仍在运行的前序任务。
+        if (!acquired && previousTail) state.locks.set(key, previousTail);
+        else state.locks.delete(key);
+      }
     }
   })();
   return run;
@@ -327,33 +361,52 @@ export class StdioSession {
   async request(
     method: string,
     params: unknown,
-    { timeoutMs = this.timeoutMs }: SessionRequestOptions = {},
+    { timeoutMs = this.timeoutMs, budget }: SessionRequestOptions = {},
   ): Promise<RpcMessage> {
-    if (!this.child) await this.start();
-    if (this.failed) throw this.failed;
-    const id = this.nextId++;
-    const message = jsonRpcRequest(id, method, params);
-    const response = new Promise<RpcMessage>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject });
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new UpstreamError('upstream_timeout', 'stdio 调用超时'));
-      }, timeoutMs);
-      if (typeof timer.unref === 'function') timer.unref();
-    });
+    const stage = createStageBudget(this.deps, timeoutMs, budget);
     try {
-      const child = this.child;
-      // request 开头已确保 start()（child 为空属编程错误，base 在此抛 TypeError）。
-      if (!child) throw new UpstreamError('upstream_unavailable', 'stdio 进程未启动');
-      child.stdin.write(`${JSON.stringify(message)}\n`);
-    } catch {
-      this.pending.delete(id);
-      throw new UpstreamError('upstream_unavailable', 'stdio 进程写入失败');
+      if (stage.signal.aborted) throw new UpstreamError('upstream_timeout', 'stdio 调用超时');
+      if (!this.child) await this.start();
+      if (this.failed) throw this.failed;
+      if (stage.signal.aborted) throw new UpstreamError('upstream_timeout', 'stdio 调用超时');
+      const id = this.nextId++;
+      const message = jsonRpcRequest(id, method, params);
+      const response = new Promise<RpcMessage>((resolve, reject) => {
+        const onAbort = () => {
+          if (!this.pending.has(id)) return;
+          this.pending.delete(id);
+          reject(new UpstreamError('upstream_timeout', 'stdio 调用超时'));
+        };
+        stage.signal.addEventListener('abort', onAbort, { once: true });
+        const cleanup = () => stage.signal.removeEventListener('abort', onAbort);
+        this.pending.set(id, {
+          resolve: (value) => {
+            cleanup();
+            resolve(value);
+          },
+          reject: (error) => {
+            cleanup();
+            reject(error);
+          },
+        });
+        if (stage.signal.aborted) onAbort();
+      });
+      try {
+        const child = this.child;
+        // request 开头已确保 start()（child 为空属编程错误，base 在此抛 TypeError）。
+        if (!child) throw new UpstreamError('upstream_unavailable', 'stdio 进程未启动');
+        child.stdin.write(`${JSON.stringify(message)}\n`);
+      } catch {
+        this.pending.delete(id);
+        throw new UpstreamError('upstream_unavailable', 'stdio 进程写入失败');
+      }
+      return await response;
+    } finally {
+      stage.done();
     }
-    return await response;
   }
 
-  async initialize(timeoutMs = this.deps.MCP_INIT_TIMEOUT_MS) {
+  async initialize(timeoutMs = this.deps.MCP_INIT_TIMEOUT_MS, budget?: DeadlineBudget) {
     const response = await this.request(
       'initialize',
       {
@@ -361,7 +414,7 @@ export class StdioSession {
         capabilities: {},
         clientInfo: { name: 'subdeck-gateway', version: this.deps.MCP_SERVER_VERSION },
       },
-      { timeoutMs },
+      { timeoutMs, budget },
     );
     if (response?.error) {
       throw new UpstreamError(

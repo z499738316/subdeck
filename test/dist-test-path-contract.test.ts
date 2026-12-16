@@ -42,16 +42,16 @@ function assertMigratedGroups(names: string[], migrated: string[]): void {
       ['c', 7],
       ['d', 9],
       ['e', 2],
-      ['f', 129],
+      ['f', 132],
       ['g', 2],
       ['h', 2],
       ['l', 8],
-      ['m', 20],
+      ['m', 27],
       ['n', 12],
       ['o', 6],
-      ['p', 20],
+      ['p', 21],
       ['r', 8],
-      ['s', 23],
+      ['s', 25],
       ['t', 7],
       ['u', 1],
       ['v', 12],
@@ -59,7 +59,7 @@ function assertMigratedGroups(names: string[], migrated: string[]): void {
     ];
     for (const [prefix, count] of migratedGroups)
       assert.equal(migratedByPrefix(prefix).length, count, `批次 8h ${prefix}* ${count}`);
-    assert.equal(migrated.length, 360, '新增后 .test.ts 总数');
+    assert.equal(migrated.length, 375, '新增后 .test.ts 总数');
   }
   const dual = names.filter(
     (name) => name.endsWith('.test.ts') && names.includes(name.replace(/\.ts$/, '.js')),
@@ -176,7 +176,7 @@ test('npm test 构建前置：runner 先 build:backend，构建失败不启动�
   assert.ok(fs.existsSync(path.join(testDir, 'ai-assistant-mcp-doc.test.ts')));
   // 批次 8b：33 个 `test/b*.test.ts`（含 b3c/b4/b6a/b7/backend/background/backup）全部存在。
   const migratedB = names.filter((name) => /^b/.test(name) && name.endsWith('.test.ts'));
-  assert.equal(migratedB.length, 39, '批次 8b 及 B 批 2/3 新增应有 39 个 b* .test.ts');
+  assert.equal(migratedB.length, 40, '批次 8b、B 批 2/3 与 C2 新增应有 40 个 b* .test.ts');
   // 批次 8c–8h：c/d/e/f/g/h/l/m/n/o/p/r/s/t/u/v/w 全部存在（8i 另迁 helpers/fixtures）。
   assertMigratedGroups(names, migrated);
 });
@@ -205,13 +205,13 @@ test('子进程与运行期读取：测试不 spawn 源码 server/DB CLI，迁�
     });
   }
   assert.deepEqual(offenders, [], offenders.join('\n'));
-  if (!PUBLIC_TREE) assert.equal(files.filter((f) => f.endsWith('.ts')).length, 407);
+  if (!PUBLIC_TREE) assert.equal(files.filter((f) => f.endsWith('.ts')).length, 423);
   assert.deepEqual(
     files.filter((file) => /\.(js|mjs)$/.test(file)),
     [],
     'test/** 不得残留 .js/.mjs',
   );
-  assert.equal(files.filter((file) => /[/\\]helpers[/\\][^/\\]+\.ts$/.test(file)).length, 43);
+  assert.equal(files.filter((file) => /[/\\]helpers[/\\][^/\\]+\.ts$/.test(file)).length, 44);
   assert.equal(files.filter((file) => /[/\\]fixtures[/\\].*\.ts$/.test(file)).length, 4);
 
   const runtimeReads = [];

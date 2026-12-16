@@ -303,6 +303,10 @@ function StatusPageDialogBody({
         onReset={() => danger.setConfirmAction('reset')}
         onRotate={() => danger.setConfirmAction('rotate')}
       />
+      <p className="text-meta text-dim" data-testid="status-page-rate-limit-hint">
+        每 IP 120 次/分钟；超限返回 429 与 <code className="font-mono">Retry-After</code>
+        （等待秒数）。
+      </p>
       <p className="text-meta text-dim">
         没有监控项时状态页显示「暂无监控」；暂停与环境不支持的监控不显示。
       </p>

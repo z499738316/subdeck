@@ -283,11 +283,15 @@ describe('AI 聚合接入复制密钥', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(copyText).not.toHaveBeenCalled();
   });
+});
 
-  it('disables copying when no enabled key is configured', () => {
+describe('AI 聚合接入密钥状态文案', () => {
+  it('all-disabled keys show 401 auth copy and disable copying', () => {
     renderDialog(aiAggregate({ hasAccessToken: false, enabledKeyCount: 0, keyCount: 1 }));
     const dialog = screen.getByTestId('ai-access-dialog');
-    expect(dialog.textContent).toContain('访问密钥（必填，无启用密钥）');
+    expect(dialog.textContent).toContain('访问密钥（必填，全部密钥停用）');
+    expect(dialog.textContent).toContain('公开请求将按鉴权失败返回 401；启用任一密钥后恢复。');
+    expect(dialog.textContent).not.toContain('客户端用 x-api-key 或 Bearer');
     const button = screen.getByRole('button', { name: '复制密钥' });
     expect(button).toBeDisabled();
     expect(button).toHaveAttribute('title', '没有启用的密钥');
@@ -298,6 +302,28 @@ describe('AI 聚合接入复制密钥', () => {
         '没有启用的密钥',
       );
     }
+  });
+
+  it('zero keys show 404 auth copy and disable copying', () => {
+    renderDialog(aiAggregate({ hasAccessToken: false, enabledKeyCount: 0, keyCount: 0 }));
+    const dialog = screen.getByTestId('ai-access-dialog');
+    expect(dialog.textContent).toContain('访问密钥（必填，尚未设置密钥）');
+    expect(dialog.textContent).toContain('公开请求返回 404；新建并启用密钥后恢复访问。');
+    expect(dialog.textContent).not.toContain('客户端用 x-api-key 或 Bearer');
+    const button = screen.getByRole('button', { name: '复制密钥' });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('title', '没有启用的密钥');
+    expect(within(dialog).getByRole('button', { name: '复制链接' })).toBeDisabled();
+  });
+
+  it('enabled keys show required auth copy and keep copying available', () => {
+    renderDialog(aiAggregate({ hasAccessToken: true, enabledKeyCount: 1, keyCount: 2 }));
+    const dialog = screen.getByTestId('ai-access-dialog');
+    expect(dialog.textContent).toContain('访问密钥（必填）');
+    expect(dialog.textContent).toContain('客户端用 x-api-key 或 Bearer；多密钥取第一枚启用密钥。');
+    expect(dialog.textContent).not.toContain('全部密钥停用');
+    expect(dialog.textContent).not.toContain('尚未设置密钥');
+    expect(screen.getByRole('button', { name: '复制密钥' })).not.toBeDisabled();
   });
 });
 

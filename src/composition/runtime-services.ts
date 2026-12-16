@@ -80,6 +80,7 @@ const SERVICE_OPTION_KEYS = [
   'b5bEnv',
   'b5bToolAssertSafeUrl',
   'b5bHeartbeatMs',
+  'b5bStreamLimits',
   'backupAutoDeps',
 ];
 
@@ -127,6 +128,7 @@ export interface RuntimeServiceOptions {
   b5bEnv?: EnvPort | null;
   b5bToolAssertSafeUrl?: unknown;
   b5bHeartbeatMs?: number | null;
+  b5bStreamLimits?: unknown;
   backupAutoDeps?: unknown;
   [key: string]: unknown;
 }
@@ -312,6 +314,7 @@ interface B5RuntimeOptions {
   b5bEnv: EnvPort | null;
   b5bToolAssertSafeUrl: unknown;
   b5bHeartbeatMs: number | null;
+  b5bStreamLimits: unknown;
 }
 
 function b5RuntimeOptions(options: RuntimeServiceOptions): B5RuntimeOptions {
@@ -329,6 +332,7 @@ function b5RuntimeOptions(options: RuntimeServiceOptions): B5RuntimeOptions {
     b5bEnv: options.b5bEnv ?? options.b4Env ?? null,
     b5bToolAssertSafeUrl: options.b5bToolAssertSafeUrl ?? null,
     b5bHeartbeatMs: options.b5bHeartbeatMs ?? null,
+    b5bStreamLimits: options.b5bStreamLimits ?? null,
   };
 }
 
@@ -396,6 +400,7 @@ function buildB5bRuntimeFromOptions(
     WebSocketImpl: runtime.b5bWebSocketImpl,
     spawnImpl: runtime.b5bSpawnImpl,
     heartbeatMs: runtime.b5bHeartbeatMs ?? undefined,
+    streamLimits: runtime.b5bStreamLimits,
   });
 }
 

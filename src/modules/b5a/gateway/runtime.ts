@@ -115,9 +115,17 @@ interface AggregateRecord {
   expiresAt: string | null;
   accessToken: string;
   accessKeysMigrated: boolean;
+  accessKeyState: AggregateAccessKeyState;
   hidden: boolean;
   config: Record<string, unknown>;
   revision: number;
+}
+
+type AggregateAccessKeyState = 'none' | 'enabled' | 'all_disabled';
+
+interface AggregateKeyCounts extends SqlRow {
+  total: number | null;
+  enabled: number | null;
 }
 
 /** b3b access-keys 鉴权结果中的密钥标识：网关只读既有字段。 */
@@ -185,6 +193,22 @@ function parseConfig(value: string) {
   }
 }
 
+/** 迁移后以密钥表行判断零密钥/全停用；未迁移（含隐藏）沿用旧列回退。 */
+function aggregateAccessKeyState(db: PlatformDatabase, row: AggregateRow): AggregateAccessKeyState {
+  if (row.hidden || !row.access_keys_migrated) {
+    return row.access_token ? 'enabled' : 'none';
+  }
+  const counts = db
+    .prepare(
+      `SELECT COUNT(*) AS total,
+              SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END) AS enabled
+         FROM aggregate_access_keys WHERE aggregate_id = ?`,
+    )
+    .get(Number(row.id)) as AggregateKeyCounts | undefined;
+  if (!Number(counts?.total || 0)) return 'none';
+  return Number(counts?.enabled || 0) > 0 ? 'enabled' : 'all_disabled';
+}
+
 function createAggregateLookup(db: PlatformDatabase) {
   return (slug: unknown, kind: unknown): AggregateRecord | null => {
     const row = db
@@ -200,6 +224,7 @@ function createAggregateLookup(db: PlatformDatabase) {
       expiresAt: row.expires_at || null,
       accessToken: row.access_token || '',
       accessKeysMigrated: Boolean(row.access_keys_migrated),
+      accessKeyState: aggregateAccessKeyState(db, row),
       hidden: Boolean(row.hidden),
       config: parseConfig(row.config),
       revision: Number(row.revision) || 0,

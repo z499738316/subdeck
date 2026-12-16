@@ -123,6 +123,15 @@ function useProfileVersions(
   };
 }
 
+function VersionDescription({ count }: { count: number }) {
+  return (
+    <DialogDescription>
+      <span className="block">仅保留最近 {count} 个版本。</span>
+      <span className="block">保存时内容未变化不新增版本；恢复旧版本会记录为新版本。</span>
+    </DialogDescription>
+  );
+}
+
 export function ProfileVersionDialog({
   open,
   onOpenChange,
@@ -148,10 +157,7 @@ export function ProfileVersionDialog({
         >
           <DialogHeader>
             <DialogTitle>整包配置版本历史</DialogTitle>
-            <DialogDescription>
-              仅保留最近 {state.versions.data?.meta.retention.count || 50} 个版本；
-              恢复会覆盖当前配置并生成新记录。
-            </DialogDescription>
+            <VersionDescription count={state.versions.data?.meta.retention.count || 50} />
           </DialogHeader>
           <DialogBody>
             <VersionBody

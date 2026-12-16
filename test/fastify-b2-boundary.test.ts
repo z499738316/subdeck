@@ -194,6 +194,7 @@ const MIGRATED_B3B_TS = [
   'src/modules/b3b/subscriptions/repository.ts',
   'src/modules/b3b/subscriptions/service.ts',
   'src/modules/b3b/subscriptions/views.ts',
+  'src/modules/b3b/subscriptions/content-change.ts',
   'src/modules/b3b/crypto.ts',
   'src/modules/b3b/etag.ts',
   'src/modules/b3b/pagination.ts',
@@ -412,6 +413,8 @@ const MIGRATED_B5B_TS = [
   'src/modules/b5b/mcp/gateway/state.ts',
   'src/modules/b5b/mcp/gateway/tools-call.ts',
   'src/modules/b5b/mcp/gateway/tools-list.ts',
+  'src/modules/b5b/mcp/gateway/builtin-runner.ts',
+  'src/modules/b5b/mcp/gateway/sse-control.ts',
   'src/modules/b5b/mcp/upstream/api.ts',
   'src/modules/b5b/mcp/upstream/constants.ts',
   'src/modules/b5b/mcp/upstream/index.ts',
@@ -448,6 +451,7 @@ const MIGRATED_B6A_TS = [
   'src/modules/b6a/public/plugin.ts',
   'src/modules/b6a/public/source.ts',
   'src/modules/b6a/public/tvbox-builder.ts',
+  'src/modules/b6a/mcp-patrol.ts',
   'src/modules/b6a/public/util.ts',
 ];
 // 批次 10b + 10c：ai-gateway 62 个 .js 全部 → .ts（收口）。
@@ -693,8 +697,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    527,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h 与 B 批 2/3 新增的 527 个 modules .ts 必须全部被扫描',
+    531,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h 与 B 批 2/3、C2 新增的 531 个 modules .ts 必须全部被扫描',
   );
   assertHttpFamiliesScanned(scanned);
   for (const rel of MIGRATED_INFRA_COMPOSITION_ENTRY_TS) {

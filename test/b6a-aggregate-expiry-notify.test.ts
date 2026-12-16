@@ -26,6 +26,7 @@ type Dispatch = NonNullable<CycleOptions['dispatch']>;
 type CycleContext = CycleOptions & {
   audits: Array<{ action: string }>;
   closeAll: string[];
+  closed: Array<{ type: string; id: number; reason: string }>;
   log: { warn: () => void };
 };
 type ExpiryPayload = {
@@ -118,6 +119,7 @@ function auditRows(ctx: CycleContext, action: string) {
 function makeCtx(world: World, dispatch: Dispatch, extra: CtxExtra = {}) {
   const audits: Array<{ action: string }> = [];
   const closeAll: string[] = [];
+  const closed: Array<{ type: string; id: number; reason: string }> = [];
   return {
     db: world.db,
     dispatch,
@@ -130,10 +132,19 @@ function makeCtx(world: World, dispatch: Dispatch, extra: CtxExtra = {}) {
       auditWriter: {
         write: (entry: { action: string }): unknown => audits.push(entry),
       },
-      b5b: { gateway: { state: { closeAll: (reason: string): unknown => closeAll.push(reason) } } },
+      b5b: {
+        gateway: {
+          state: {
+            closeAll: (reason: string): unknown => closeAll.push(reason),
+            closeForEndpoint: (type: string, id: number, reason: string): unknown =>
+              closed.push({ type, id: Number(id), reason }),
+          },
+        },
+      },
     },
     audits,
     closeAll,
+    closed,
   } as CycleContext;
 }
 
@@ -300,7 +311,7 @@ test('AC-07 无订阅渠道：不写投递、不报错；停用与审计照旧',
   assert.equal(world.db.prepare('SELECT COUNT(*) AS c FROM notification_deliveries').get()?.c, 0);
 });
 
-test('AC-05/07 MCP 聚合到期：closeAll 与审计不变；正文不含 slug 与 token', async (t) => {
+test('AC-05/07 MCP 聚合到期：按端点关流与审计不变；正文不含 slug 与 token', async (t) => {
   const world = createWorld();
   t.after(() => world.cleanup());
   const slug = `alert-secret-slug-${process.pid}-${++sequence}`;
@@ -309,7 +320,8 @@ test('AC-05/07 MCP 聚合到期：closeAll 与审计不变；正文不含 slug �
   const ctx = makeCtx(world, rec.dispatch);
   runAggregateExpiryCycle(ctx, BASE);
   await flush();
-  assert.deepEqual(ctx.closeAll, ['endpoint_disabled']);
+  assert.deepEqual(ctx.closed, [{ type: 'aggregation', id, reason: 'endpoint_disabled' }]);
+  assert.deepEqual(ctx.closeAll, [], '扫描路径不得调用 closeAll');
   assert.equal(auditRows(ctx, 'mcp.aggregation_expire').length, 1);
   const expired = eventsOf(rec.calls, 'aggregate_expired');
   assert.equal(expired.length, 1);
@@ -322,6 +334,33 @@ test('AC-05/07 MCP 聚合到期：closeAll 与审计不变；正文不含 slug �
     world.db.prepare('SELECT enabled FROM mcp_aggregations WHERE id = ?').get(id)?.enabled,
     0,
   );
+});
+
+test('AC-05/07 同轮多个 MCP 聚合到期：各自只关闭自身端点，不调用 closeAll', async (t) => {
+  const world = createWorld();
+  t.after(() => world.cleanup());
+  const a = seedMcpAgg(world, { expiresAt: iso(BASE - DAY) });
+  const b = seedMcpAgg(world, { expiresAt: iso(BASE - DAY) });
+  const alive = seedMcpAgg(world, { expiresAt: iso(BASE + DAY) });
+  const rec = recorder();
+  const ctx = makeCtx(world, rec.dispatch);
+  runAggregateExpiryCycle(ctx, BASE);
+  await flush();
+  assert.deepEqual(
+    [...ctx.closed].sort((left, right) => left.id - right.id),
+    [
+      { type: 'aggregation', id: a, reason: 'endpoint_disabled' },
+      { type: 'aggregation', id: b, reason: 'endpoint_disabled' },
+    ],
+  );
+  assert.equal(
+    ctx.closed.some((item) => item.id === alive),
+    false,
+    '未到期聚合不被误关',
+  );
+  assert.deepEqual(ctx.closeAll, []);
+  assert.equal(auditRows(ctx, 'mcp.aggregation_expire').length, 2);
+  assert.equal(eventsOf(rec.calls, 'aggregate_expired').length, 2);
 });
 
 test('AC-05 到期通知每记录每到期时间一次：重新启用再停用不重复', async (t) => {

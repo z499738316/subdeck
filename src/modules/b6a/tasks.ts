@@ -10,6 +10,7 @@ import {
   createDispatchSeam,
 } from './monitor-notify.js';
 import { maybeNotifyResourceChanged } from './resource-changed.js';
+import { runMcpPatrolCycle } from './mcp-patrol.js';
 import { startHostAlertScheduler } from './host-alerts.js';
 import { startCertNoticeScheduler } from './cert-notices.js';
 import {
@@ -50,6 +51,7 @@ export {
   VERSION_RETENTION_MAX_BATCHES,
 } from './tasks-support.js';
 export { runLogRetention, runHostRetentionCycle, runMonitorRetentionCycle };
+export { runMcpPatrolCycle };
 export { resourceSyncDueRows } from './tasks-support.js';
 
 const LOG = 'b6a-tasks';
@@ -104,7 +106,13 @@ interface BackgroundServices {
   b3c?: { subscription?: CheckService; bookSource?: CheckService };
   b5b?: {
     admin?: { checks?: McpChecks };
-    gateway?: { state?: { closeAll?: (reason: string) => unknown } };
+    gateway?: {
+      broadcastToolsChanged?: (endpointType: string, endpointId: number) => unknown;
+      state?: {
+        closeAll?: (reason: string) => unknown;
+        closeForEndpoint?: (endpointType: string, endpointId: number, reason: string) => unknown;
+      };
+    };
   };
   b4?: { monitors?: { store?: { decryptMonitorTarget?: (row: unknown) => unknown } } };
   auditWriter?: { write?: (entry: Record<string, unknown>) => unknown };
@@ -287,26 +295,7 @@ function startMcpBackgroundRefresh(ctx: TaskContext): void {
     if (running || taskStopped(ctx, 'mcp-patrol')) return;
     running = true;
     try {
-      const checks = ctx.services.b5b?.admin?.checks;
-      if (!checks) return;
-      for (const row of ctx.db.prepare('SELECT id FROM mcp_servers WHERE enabled = 1').all()) {
-        if (taskStopped(ctx, 'mcp-patrol')) return;
-        await checks.checkResource?.(row.id, { signal: ctx.signal }).catch((): null => null);
-      }
-      const members = ctx.db
-        .prepare(
-          `SELECT member.aggregation_id, member.id
-             FROM mcp_aggregation_servers AS member
-             JOIN mcp_aggregations AS aggregation ON aggregation.id = member.aggregation_id
-            WHERE member.enabled = 1 AND aggregation.enabled = 1`,
-        )
-        .all();
-      for (const member of members) {
-        if (taskStopped(ctx, 'mcp-patrol')) return;
-        await checks
-          .checkMember?.(member.aggregation_id, member.id, { signal: ctx.signal })
-          .catch((): null => null);
-      }
+      await runMcpPatrolCycle(ctx);
     } finally {
       running = false;
     }

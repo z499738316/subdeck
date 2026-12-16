@@ -1,10 +1,20 @@
 import {
   assertSafeTarget,
+  budgetNow,
+  createStageBudget,
+  raceBudget,
+  remainingBudget,
   sanitizeMessage,
   toUpstreamError,
   UpstreamError,
 } from './upstream-http.js';
-import type { ResolvedUpstreamDeps, SessionRequestOptions, UpstreamDeps } from './upstream-http.js';
+import type {
+  DeadlineBudget,
+  ResolvedUpstreamDeps,
+  SessionRequestOptions,
+  StageBudget,
+  UpstreamDeps,
+} from './upstream-http.js';
 import { HttpSession } from './session-http.js';
 import { SseSession } from './session-sse.js';
 import {
@@ -63,72 +73,127 @@ export interface SessionLike {
   timeoutMs: number;
   initialized: boolean;
   request(method: string, params: unknown, options?: SessionRequestOptions): Promise<RpcMessage>;
-  initialize(timeoutMs?: number): Promise<unknown>;
+  initialize(timeoutMs?: number, budget?: DeadlineBudget): Promise<unknown>;
   kill?: () => void;
   close?: () => void;
   shutdown?: () => Promise<unknown>;
 }
 
+/** 打开会话选项（初始化预算由统一 deadline 派生）。 */
+export interface OpenSessionOptions {
+  timeoutMs?: number;
+  budget?: DeadlineBudget;
+}
+
 /** 工具服务（api 注入）。 */
 export interface ToolsService {
-  openSession(row: McpUpstreamRow, options?: { timeoutMs?: number }): Promise<SessionLike>;
+  openSession(row: McpUpstreamRow, options?: OpenSessionOptions): Promise<SessionLike>;
   closeSession(session: SessionLike | null): void;
   closeSessionAsync(session: SessionLike | null): Promise<void>;
-  collectTools(session: SessionLike, timeoutMs: number): Promise<CollectedTools>;
-  withStdioSerialization<T>(row: McpUpstreamRow | null, task: () => Promise<T>): Promise<T>;
+  collectTools(
+    session: SessionLike,
+    timeoutMs: number,
+    budget?: DeadlineBudget,
+  ): Promise<CollectedTools>;
+  withStdioSerialization<T>(
+    row: McpUpstreamRow | null,
+    task: () => Promise<T>,
+    options?: { budget?: DeadlineBudget },
+  ): Promise<T>;
   normalizeUpstreamTools(list: unknown): {
     tools: NormalizedUpstreamTool[];
     conflicts: UpstreamToolConflict[];
   };
 }
 
+function openTimeoutError() {
+  return new UpstreamError('upstream_timeout', '上游调用超时');
+}
+
+async function openStdioSession(
+  deps: ResolvedUpstreamDeps,
+  state: StdioState,
+  row: McpUpstreamRow,
+  timeoutMs: number,
+  stage: StageBudget,
+  initBudget: DeadlineBudget,
+): Promise<SessionLike> {
+  const config = row.config;
+  const key = stdioUpstreamKey(config);
+  assertStdioRestartAllowed(deps, state, key);
+  const session = new StdioSession(deps, config, timeoutMs, {
+    state,
+    onCrash: () => recordStdioFailure(deps, state, key),
+  });
+  try {
+    await session.start();
+    if (stage.signal.aborted) throw openTimeoutError();
+    const left = remainingBudget(deps, stage.deadline);
+    if (left <= 0) throw openTimeoutError();
+    await raceBudget(stage.signal, session.initialize(left, initBudget), openTimeoutError);
+    // initialize 成功即视为一次成功启动，清零连续失败计数。
+    recordStdioSuccess(state, key);
+    return session;
+  } catch (err) {
+    recordStdioFailure(deps, state, key);
+    session.kill();
+    throw toUpstreamError(err);
+  }
+}
+
+function createNetworkSession(
+  deps: ResolvedUpstreamDeps,
+  row: McpUpstreamRow,
+  target: string,
+  timeoutMs: number,
+): SessionLike {
+  if (row.transport === 'http') return new HttpSession(deps, target, row.config, timeoutMs);
+  if (row.transport === 'sse') return new SseSession(deps, target, row.config, timeoutMs);
+  if (row.transport === 'ws') return new WsSession(deps, target, row.config, timeoutMs);
+  throw new UpstreamError('upstream_unavailable', '不支持的上游传输方式');
+}
+
 async function openSession(
   deps: ResolvedUpstreamDeps,
   state: StdioState,
   row: McpUpstreamRow,
-  { timeoutMs = deps.MCP_INIT_TIMEOUT_MS }: { timeoutMs?: number } = {},
+  { timeoutMs = deps.MCP_INIT_TIMEOUT_MS, budget }: OpenSessionOptions = {},
 ): Promise<SessionLike> {
+  const stage = createStageBudget(deps, timeoutMs, budget);
+  const initBudget: DeadlineBudget = { deadline: stage.deadline, signal: stage.signal };
   const config = row.config;
-  if (row.transport === 'stdio') {
-    const key = stdioUpstreamKey(config);
-    assertStdioRestartAllowed(deps, state, key);
-    const session = new StdioSession(deps, config, timeoutMs, {
-      state,
-      onCrash: () => recordStdioFailure(deps, state, key),
-    });
+  try {
+    if (stage.signal.aborted) throw openTimeoutError();
+    if (row.transport === 'stdio') {
+      return await openStdioSession(deps, state, row, timeoutMs, stage, initBudget);
+    }
+    const target = config.url;
+    if (row.transport !== 'ws') {
+      await raceBudget(
+        stage.signal,
+        assertSafeTarget(target, {
+          allowPrivate: config.allowPrivate,
+          protocols: ['http:', 'https:'],
+          lookup: deps.dnsLookup,
+        }),
+        openTimeoutError,
+      );
+    }
+    if (stage.signal.aborted) throw openTimeoutError();
+    const session = createNetworkSession(deps, row, target, timeoutMs);
     try {
-      await session.start();
-      await session.initialize(timeoutMs);
-      // initialize 成功即视为一次成功启动，清零连续失败计数。
-      recordStdioSuccess(state, key);
+      const left = remainingBudget(deps, stage.deadline);
+      if (left <= 0) throw openTimeoutError();
+      await raceBudget(stage.signal, session.initialize(left, initBudget), openTimeoutError);
+      if (stage.signal.aborted) throw openTimeoutError();
       return session;
     } catch (err) {
-      recordStdioFailure(deps, state, key);
-      session.kill();
+      closeSession(session);
       throw toUpstreamError(err);
     }
+  } finally {
+    stage.done();
   }
-  const target = config.url;
-  await assertSafeTarget(target, {
-    allowPrivate: config.allowPrivate,
-    protocols: row.transport === 'ws' ? ['ws:', 'wss:'] : ['http:', 'https:'],
-  });
-  if (row.transport === 'http') {
-    const session = new HttpSession(deps, target, config, timeoutMs);
-    await session.initialize(timeoutMs);
-    return session;
-  }
-  if (row.transport === 'sse') {
-    const session = new SseSession(deps, target, config, timeoutMs);
-    await session.initialize(timeoutMs);
-    return session;
-  }
-  if (row.transport === 'ws') {
-    const session = new WsSession(deps, target, config, timeoutMs);
-    await session.initialize(timeoutMs);
-    return session;
-  }
-  throw new UpstreamError('upstream_unavailable', '不支持的上游传输方式');
 }
 
 function closeSession(session: SessionLike | null) {
@@ -193,10 +258,16 @@ export function normalizeUpstreamTools(list: unknown) {
   return { tools, conflicts };
 }
 
-async function requestToolsPage(session: SessionLike, cursor: unknown, timeoutMs: number) {
+async function requestToolsPage(
+  session: SessionLike,
+  cursor: unknown,
+  timeoutMs: number,
+  budget: DeadlineBudget,
+) {
   const response = await session.request('tools/list', cursor ? { cursor } : {}, {
     timeoutMs,
     retry: true,
+    budget,
   });
   if (response?.error) {
     throw new UpstreamError(
@@ -226,48 +297,72 @@ function cappedToolResult(deps: ResolvedUpstreamDeps, raw: unknown[], truncated:
   };
 }
 
+function pageRemaining(deadline: number, deps: ResolvedUpstreamDeps) {
+  const remaining = deadline - deps.now();
+  if (remaining <= 0) throw new UpstreamError('upstream_timeout', '上游调用超时');
+  return remaining;
+}
+
 async function collectTools(
   deps: ResolvedUpstreamDeps,
   session: SessionLike,
   timeoutMs: number,
+  budget?: DeadlineBudget,
 ): Promise<CollectedTools> {
+  const stage = createStageBudget(deps, timeoutMs, budget);
+  const pageBudget: DeadlineBudget = { deadline: stage.deadline, signal: stage.signal };
   const max = deps.MCP_UPSTREAM_MAX_TOOLS;
   const raw: unknown[] = [];
+  const seenCursors = new Set<string>();
   let cursor: unknown;
-  for (let page = 0; page < MAX_TOOLS_PAGES; page += 1) {
-    const response = await requestToolsPage(session, cursor, timeoutMs);
-    const items = Array.isArray(response?.result?.tools) ? response.result.tools : [];
-    if (appendToolsCapped(raw, items, max)) return cappedToolResult(deps, raw, true);
-    const result = normalizeUpstreamTools(raw);
-    if (result.tools.length >= max) {
-      return { tools: result.tools.slice(0, max), conflicts: result.conflicts, truncated: true };
+  try {
+    for (let page = 0; page < MAX_TOOLS_PAGES; page += 1) {
+      const left = pageRemaining(stage.deadline, deps);
+      const response = await requestToolsPage(session, cursor, left, pageBudget);
+      pageRemaining(stage.deadline, deps);
+      const items = Array.isArray(response?.result?.tools) ? response.result.tools : [];
+      if (appendToolsCapped(raw, items, max)) return cappedToolResult(deps, raw, true);
+      const result = normalizeUpstreamTools(raw);
+      if (result.tools.length >= max) {
+        return { tools: result.tools.slice(0, max), conflicts: result.conflicts, truncated: true };
+      }
+      cursor = response?.result?.nextCursor;
+      if (!cursor) return { tools: result.tools, conflicts: result.conflicts, truncated: false };
+      const key = String(cursor);
+      if (seenCursors.has(key)) return cappedToolResult(deps, raw, true);
+      seenCursors.add(key);
     }
-    cursor = response?.result?.nextCursor;
-    if (!cursor) return { tools: result.tools, conflicts: result.conflicts, truncated: false };
+    return cappedToolResult(deps, raw, Boolean(cursor));
+  } finally {
+    stage.done();
   }
-  return cappedToolResult(deps, raw, Boolean(cursor));
 }
 
 function withStdioSerialization<T>(
+  deps: ResolvedUpstreamDeps,
   state: StdioState,
   row: McpUpstreamRow | null,
   task: () => Promise<T>,
+  budget?: DeadlineBudget,
 ): Promise<T> {
   if (row?.transport !== 'stdio') return task();
   const key = stdioUpstreamKey(row?.config || {});
-  return withStdioLock(state, key, task);
+  return withStdioLock(state, key, task, budget, () => budgetNow(deps));
 }
 
 export function createTools(deps: ResolvedUpstreamDeps, state: StdioState) {
   return {
-    openSession: (row: McpUpstreamRow, options?: { timeoutMs?: number }) =>
+    openSession: (row: McpUpstreamRow, options?: OpenSessionOptions) =>
       openSession(deps, state, row, options),
     closeSession,
     closeSessionAsync,
-    collectTools: (session: SessionLike, timeoutMs: number) =>
-      collectTools(deps, session, timeoutMs),
-    withStdioSerialization: <T>(row: McpUpstreamRow | null, task: () => Promise<T>) =>
-      withStdioSerialization(state, row, task),
+    collectTools: (session: SessionLike, timeoutMs: number, budget?: DeadlineBudget) =>
+      collectTools(deps, session, timeoutMs, budget),
+    withStdioSerialization: <T>(
+      row: McpUpstreamRow | null,
+      task: () => Promise<T>,
+      options?: { budget?: DeadlineBudget },
+    ) => withStdioSerialization(deps, state, row, task, options?.budget),
     normalizeUpstreamTools,
   };
 }

@@ -11,6 +11,7 @@
  * 其框架级失败走通用 400/414（不触达业务、不出现 5xx）。
  */
 import { randomUUID } from 'node:crypto';
+import { resolveClientIp } from '../../infra/client-ip.js';
 import { AI_CORS_HEADERS } from '../../modules/ai-gateway/core.js';
 import {
   externalBaseHeaders,
@@ -19,6 +20,7 @@ import {
 } from './routes/b4-external-helpers.js';
 import { externalKindOfPathname, rawPathname } from './route-path.js';
 import {
+  RATE_LIMIT_HTML,
   STATUS_PAGE_404_HEADERS,
   STATUS_PAGE_NOT_FOUND_HTML,
 } from '../../modules/monitor-services/public-status-page.js';
@@ -64,6 +66,28 @@ function sendStatusPage404(request: FrameworkRequest, raw: FrameworkRawResponse)
     'Content-Length': body.length,
   });
   raw.end(body);
+}
+
+/** 框架级 /status 错误出口与渲染器共享 IP 限流桶；超限返回与渲染器一致的 429 静态页。 */
+export interface StatusPageLimitPort {
+  consume(ip: unknown): { allowed: boolean; retryAfterSec?: number };
+}
+
+function sendStatusPageRateLimited(
+  request: FrameworkRequest,
+  raw: FrameworkRawResponse,
+  decision: { retryAfterSec?: number },
+) {
+  const body = Buffer.from(RATE_LIMIT_HTML, 'utf8');
+  const seconds = Math.max(1, Math.ceil(Number(decision.retryAfterSec) || 1));
+  raw.writeHead(429, {
+    ...externalBaseHeaders(request),
+    ...STATUS_PAGE_404_HEADERS,
+    'Retry-After': String(seconds),
+    'Content-Length': body.length,
+  });
+  if (String(request.method || '').toUpperCase() === 'HEAD') raw.end();
+  else raw.end(body);
 }
 
 function isOpenAiAiRest(rest: string) {
@@ -150,6 +174,7 @@ export function sendExternalFrameworkError(
   kind: string,
   request: FrameworkRequest,
   reply: FrameworkReply,
+  options: { statusPageLimit?: StatusPageLimitPort | null } = {},
 ) {
   const raw = reply.raw;
   const method = String(request.method || '').toUpperCase();
@@ -165,7 +190,14 @@ export function sendExternalFrameworkError(
       },
     });
   }
-  if (kind === 'status-page') return sendStatusPage404(request, raw);
+  if (kind === 'status-page') {
+    const limiter = options.statusPageLimit;
+    if (limiter) {
+      const decision = limiter.consume(resolveClientIp(request.raw));
+      if (!decision.allowed) return sendStatusPageRateLimited(request, raw, decision);
+    }
+    return sendStatusPage404(request, raw);
+  }
   if (kind === 'public') {
     // 公开订阅家族：旧入口框架级解析失败是 404 纯文本；任何方法（含 POST/HEAD）都
     // 不新增 405/OPTIONS，也不输出 ETag/CORS/Last-Modified。

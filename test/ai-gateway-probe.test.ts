@@ -291,7 +291,16 @@ async function createProbeAggregates(config: {
 function seedBudgetCounter(budgetId: number) {
   const database = openDb();
   try {
-    database.prepare("UPDATE aggregates SET access_token = '' WHERE slug = 'probe-nokey'").run();
+    database
+      .prepare(
+        "UPDATE aggregates SET access_token = '', access_keys_migrated = 1 WHERE slug = 'probe-nokey'",
+      )
+      .run();
+    database
+      .prepare(
+        "DELETE FROM aggregate_access_keys WHERE aggregate_id = (SELECT id FROM aggregates WHERE slug = 'probe-nokey')",
+      )
+      .run();
     const beijingDay = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
     database
       .prepare(

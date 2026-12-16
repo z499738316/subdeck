@@ -26,6 +26,7 @@ import {
   reconcilePendingCleanup,
 } from './engine.js';
 import { createSubscriptionRepository } from './repository.js';
+import { hasSubscriptionContentChanged } from './content-change.js';
 import {
   applyTokenChange,
   collectionView,
@@ -377,6 +378,9 @@ async function update(
     }
     applyTokenChange(repo, name, change);
     const merged: UpstreamRecord = { ...raw, ...data, name };
+    if (hasSubscriptionContentChanged(raw, merged)) {
+      repo.clearReferencedContentCaches(name, { includeHidden: true });
+    }
     return {
       subscription: summaryOf(repo, merged),
       audit: {

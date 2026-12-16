@@ -301,6 +301,7 @@ interface CreateB5bOptions {
   WebSocketImpl?: UpstreamWebSocketPort | null;
   spawnImpl?: UpstreamSpawnPort | null;
   heartbeatMs?: number;
+  streamLimits?: unknown;
 }
 
 function requireB5bDb(db: PlatformDatabase | undefined): PlatformDatabase {
@@ -334,6 +335,7 @@ export function createB5bServices({
   WebSocketImpl = null,
   spawnImpl = null,
   heartbeatMs = undefined,
+  streamLimits = null,
 }: CreateB5bOptions = {}) {
   const database = requireB5bDb(db);
   const mcpCrypto = createMcpCrypto(requireB5bCrypto(crypto));
@@ -361,6 +363,7 @@ export function createB5bServices({
     auditWriter,
     clock,
     ...(heartbeatMs === undefined ? {} : { heartbeatMs }),
+    ...(streamLimits === null || streamLimits === undefined ? {} : { streamLimits }),
   });
   return {
     admin,
@@ -390,6 +393,7 @@ interface BuildB5bRuntimeOptions {
   WebSocketImpl?: UpstreamWebSocketPort | null;
   spawnImpl?: UpstreamSpawnPort | null;
   heartbeatMs?: number;
+  streamLimits?: unknown;
 }
 
 /** B5b runtime 构建：装配根只传依赖，settings getter 与注入端口在这里组装。 */
@@ -408,6 +412,7 @@ export function buildB5bRuntime({
   WebSocketImpl = null,
   spawnImpl = null,
   heartbeatMs = undefined,
+  streamLimits = null,
 }: BuildB5bRuntimeOptions = {}) {
   // 与 createB5bServices 同一 fail-closed 条件：保证 db 收窄（该路径不可达）。
   if (!db) throw new Error('createB5bServices 需要 db');
@@ -427,5 +432,6 @@ export function buildB5bRuntime({
     WebSocketImpl,
     spawnImpl,
     heartbeatMs,
+    streamLimits,
   });
 }

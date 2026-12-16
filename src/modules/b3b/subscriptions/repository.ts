@@ -8,6 +8,10 @@ import { HttpError } from '../../../infra/errors.js';
 import { moduleLogger, errText } from '../../../infra/logger.js';
 import { allocateSlug } from '../../../shared/slug.js';
 import { normalizeSubscriptionNames, subscriptionIdForName } from '../subscription-id.js';
+import {
+  clearReferencedContentCacheRows,
+  type ClearContentCachesOptions,
+} from './content-change.js';
 
 export interface SubscriptionCrypto {
   encryptSecret(plain: string): string;
@@ -45,7 +49,7 @@ export interface SubscriptionRepository {
   syncHiddenToken(name: string, token: string): void;
   deleteHiddenLinks(name: string): number[];
   listReferencedAggregateIds(name: string): number[];
-  clearReferencedContentCaches(name: string): number;
+  clearReferencedContentCaches(name: string, options?: ClearContentCachesOptions): number;
   deleteCheckData(name: string): void;
   findNameById(id: string): string | null;
   localSubscriptionNames(): Set<string>;
@@ -519,32 +523,13 @@ function listReferencedAggregateIds({ db }: SubscriptionRepositoryContext, name:
     .map((row) => Number(row.id));
 }
 
-/** 清空仍引用该订阅名的普通聚合内容快照；返回受影响聚合数。 */
-function clearReferencedContentCaches({ db }: SubscriptionRepositoryContext, name: string): number {
-  const rows = db
-    .prepare(`SELECT id, config FROM aggregates WHERE kind = 'substore' AND hidden = 0`)
-    .all() as AggregateRow[];
-  const ids = rows
-    .filter((row) => subscriptionNamesOf(row).includes(String(name)))
-    .map((row) => Number(row.id));
-  if (!ids.length) return 0;
-  // 逐个清空：单个失败只减少计数，不让整个删除请求 500（旧 best-effort 语义）。
-  let cleared = 0;
-  for (const aggregateId of ids) {
-    try {
-      db.prepare('DELETE FROM subscription_content_cache WHERE aggregate_id = ?').run(
-        Number(aggregateId),
-      );
-      cleared += 1;
-    } catch (err) {
-      // 单聚合失败不回滚订阅删除；只记录聚合 id 与错误摘要，不写快照/签名。
-      moduleLogger('subscriptions').warn('清空引用聚合内容快照失败', {
-        aggregateId: Number(aggregateId),
-        error: errText(err as { message?: unknown } | null | undefined),
-      });
-    }
-  }
-  return cleared;
+/** 清空仍引用该订阅名的普通聚合内容快照（更新联动传 includeHidden 含隐藏链接聚合）。 */
+function clearReferencedContentCaches(
+  ctx: SubscriptionRepositoryContext,
+  name: string,
+  options: ClearContentCachesOptions = {},
+): number {
+  return clearReferencedContentCacheRows(ctx.db, name, options);
 }
 
 function deleteCheckData({ db }: SubscriptionRepositoryContext, name: string): void {
@@ -580,7 +565,8 @@ export function createSubscriptionRepository({
     syncHiddenToken: (name, token) => syncHiddenToken(ctx, name, token),
     deleteHiddenLinks: (name) => deleteHiddenLinks(ctx, name),
     listReferencedAggregateIds: (name) => listReferencedAggregateIds(ctx, name),
-    clearReferencedContentCaches: (name) => clearReferencedContentCaches(ctx, name),
+    clearReferencedContentCaches: (name, options) =>
+      clearReferencedContentCaches(ctx, name, options),
     deleteCheckData: (name) => deleteCheckData(ctx, name),
     findNameById: (id) => findNameById(ctx, id),
     localSubscriptionNames: () => localSubscriptionNames(ctx.db),

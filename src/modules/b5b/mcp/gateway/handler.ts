@@ -5,9 +5,15 @@
  * 响应走原始 res，不经过 3.0 错误体/CSRF/body parser。
  * 处理器流程按判定段落拆成模块顶层小函数，createGatewayHandler 只做依赖绑定。
  */
-import { MCP_BODY_LIMIT, MCP_SSE_HEARTBEAT_MS } from '../constants.js';
+import { MCP_BODY_LIMIT, MCP_SSE_HEARTBEAT_MS, MCP_TIMEOUT_MAX } from '../constants.js';
+import {
+  enforceSseIpLimit,
+  enforceSseTokenAndStreamLimits,
+  openSseStream,
+  resolveSseLimits,
+} from './sse-control.js';
+import type { SseControlContext, SseLimits } from './sse-control.js';
 import { decodeMcpConfig } from '../config.js';
-import { isAggregateExpired } from '../../../../shared/aggregate-expiry.js';
 import { parseMcpPath, rawPathname } from './paths.js';
 import { rpcError, sendRpc, sendRpcError } from './rpc.js';
 import type { AdminService } from '../admin-service.js';
@@ -17,7 +23,6 @@ import type { GatewayAuditService } from './audit.js';
 import type { EndpointResolver, McpEndpoint, McpPath } from './paths.js';
 import type { RpcHandledResponse } from './rpc.js';
 import type { GatewayState } from './state.js';
-import type { StreamEntry, StreamHeartbeat } from './state-streams.js';
 
 /** Fastify 原始请求 seam（3.0 路由以 JS 注入；只声明网关用到的成员）。 */
 export interface RawRequest {
@@ -79,7 +84,7 @@ interface GatewayHandlerDeps {
   resolveEndpoint: EndpointResolver;
   clock: () => number;
   heartbeatMs: number;
-  isEndpointExpired: (endpoint: McpEndpoint) => boolean;
+  limits: SseLimits;
 }
 
 /** createGatewayHandler 入参（组合根注入）。 */
@@ -92,6 +97,7 @@ export interface GatewayHandlerOptions {
   resolveEndpoint?: EndpointResolver;
   clock?: () => number;
   heartbeatMs?: unknown;
+  streamLimits?: Partial<SseLimits> | null;
 }
 
 function jsonBuffer(body: unknown) {
@@ -145,65 +151,6 @@ function denyEndpoint(
       builtin ? 'server_disabled' : 'endpoint_disabled',
     ),
   );
-}
-
-function closeExpiredStream(
-  state: GatewayState,
-  entry: StreamEntry,
-  rawRes: RawResponse,
-  heartbeat: StreamHeartbeat,
-) {
-  state.writeEvent(entry, 'message', {
-    jsonrpc: '2.0',
-    method: 'notifications/tools/list_changed',
-    params: { reason: 'endpoint_disabled' },
-  });
-  clearInterval(heartbeat);
-  try {
-    rawRes.end();
-  } catch {
-    /* 连接已断开 */
-  }
-  state.unregister(entry);
-}
-
-function openSse(
-  rawRes: RawResponse,
-  baseHeaders: { [key: string]: unknown },
-  {
-    parsed,
-    endpoint,
-    token,
-    deps,
-  }: { parsed: McpPath; endpoint: McpEndpoint; token: McpTokenRow; deps: GatewayHandlerDeps },
-) {
-  rawRes.writeHead(200, {
-    ...baseHeaders,
-    'Content-Type': 'text/event-stream; charset=utf-8',
-    'Cache-Control': 'no-store',
-    Connection: 'keep-alive',
-    'X-Accel-Buffering': 'no',
-  });
-  rawRes.write(`event: endpoint\ndata: ${parsed.path}\n\n`);
-  const entry = deps.state.register(token.id, rawRes, {
-    endpointType: endpoint.type,
-    endpointId: endpoint.id,
-  });
-  const heartbeat = setInterval(() => {
-    try {
-      if (deps.isEndpointExpired(endpoint)) {
-        closeExpiredStream(deps.state, entry, rawRes, heartbeat);
-        return;
-      }
-      rawRes.write(': keep-alive\n\n');
-    } catch {
-      clearInterval(heartbeat);
-      deps.state.unregister(entry);
-    }
-  }, deps.heartbeatMs);
-  if (typeof heartbeat.unref === 'function') heartbeat.unref();
-  entry.heartbeat = heartbeat;
-  rawRes.on('close', () => clearInterval(heartbeat));
 }
 
 async function readBody(rawReq: RawRequest) {
@@ -411,6 +358,17 @@ function authenticateRequest(
   return token;
 }
 
+/**
+ * 端点默认调用超时（秒）。
+ * 聚合端点自身没有 timeout 配置，不能把成员 timeout 截断到 60s；统一按上限 300s
+ * 交由上游按成员 timeout 取更小值；内置固定 60s；资源端点读取自身配置。
+ */
+export function endpointTimeoutSeconds(admin: AdminService, endpoint: McpEndpoint) {
+  if (endpoint.builtin) return 60;
+  if (endpoint.type === 'aggregation') return MCP_TIMEOUT_MAX;
+  return Math.min(300, Math.max(1, Number(decodeTimeout(admin, endpoint.row)) || 60));
+}
+
 function createRequestContext(
   admin: AdminService,
   endpoint: McpEndpoint,
@@ -427,10 +385,34 @@ function createRequestContext(
     userAgent: meta.userAgent,
     requestId: meta.requestId,
     signal: controller.signal,
-    timeoutSeconds: endpoint.builtin
-      ? 60
-      : Math.min(300, Math.max(1, Number(decodeTimeout(admin, endpoint.row)) || 60)),
+    timeoutSeconds: endpointTimeoutSeconds(admin, endpoint),
   };
+}
+
+function sseContextOf(deps: GatewayHandlerDeps): SseControlContext {
+  return {
+    admin: deps.admin,
+    state: deps.state,
+    audit: deps.audit,
+    clock: deps.clock,
+    heartbeatMs: deps.heartbeatMs,
+    limits: deps.limits,
+  };
+}
+
+function startSse(
+  sseCtx: SseControlContext,
+  rawRes: RawResponse,
+  baseHeaders: { [key: string]: unknown },
+  parsed: McpPath,
+  endpoint: McpEndpoint,
+  token: McpTokenRow,
+  meta: { ip?: unknown; userAgent?: unknown; requestId?: unknown },
+) {
+  if (enforceSseTokenAndStreamLimits(sseCtx, rawRes, baseHeaders, { endpoint, token, meta })) {
+    return;
+  }
+  openSseStream(sseCtx, rawRes, baseHeaders, { parsed, endpoint, token });
 }
 
 async function handleGateway(
@@ -454,27 +436,28 @@ async function handleGateway(
   }
   const method = guardMethod(rawReq, rawRes, baseHeaders);
   if (!method) return;
+  const requestMeta = { ip, userAgent, requestId };
+  const sseCtx = sseContextOf(deps);
+  if (
+    method === 'GET' &&
+    enforceSseIpLimit(sseCtx, rawRes, baseHeaders, { endpoint, meta: requestMeta })
+  ) {
+    return;
+  }
   const token = authenticateRequest(deps.admin, deps.audit, rawReq, rawRes, baseHeaders, {
     endpoint,
-    meta: { ip, userAgent, requestId },
+    meta: requestMeta,
   });
   if (!token) return;
   if (!endpoint.enabled) {
     denyEndpoint(rawReq, rawRes, baseHeaders, endpoint);
     return;
   }
-  const { parsed } = resolution;
   if (method === 'GET') {
-    openSse(rawRes, baseHeaders, { parsed, endpoint, token, deps });
+    startSse(sseCtx, rawRes, baseHeaders, resolution.parsed, endpoint, token, requestMeta);
     return;
   }
-  const ctx = createRequestContext(
-    deps.admin,
-    endpoint,
-    token,
-    { ip, userAgent, requestId },
-    rawRes,
-  );
+  const ctx = createRequestContext(deps.admin, endpoint, token, requestMeta, rawRes);
   await handlePost({ messages: deps.messages }, rawReq, rawRes, baseHeaders, ctx);
 }
 
@@ -489,12 +472,6 @@ function decodeTimeout(
   }
 }
 
-/** 聚合自然到期：按端点行判断，由 SSE 心跳周期触发关流（无后台巡检）。 */
-function endpointExpired(endpoint: McpEndpoint | null | undefined, clock: () => number) {
-  if (endpoint?.type !== 'aggregation') return false;
-  return isAggregateExpired(endpoint.row?.expires_at, Number(clock()));
-}
-
 export function createGatewayHandler({
   admin,
   state,
@@ -504,6 +481,7 @@ export function createGatewayHandler({
   resolveEndpoint,
   clock = Date.now,
   heartbeatMs = MCP_SSE_HEARTBEAT_MS,
+  streamLimits = null,
 }: GatewayHandlerOptions = {}) {
   if (!admin || !state || !resolveEndpoint || !audit || !messages)
     throw new Error('createGatewayHandler 缺少依赖');
@@ -516,7 +494,7 @@ export function createGatewayHandler({
     resolveEndpoint,
     clock,
     heartbeatMs: Number(heartbeatMs) > 0 ? Number(heartbeatMs) : MCP_SSE_HEARTBEAT_MS,
-    isEndpointExpired: (endpoint: McpEndpoint) => endpointExpired(endpoint, clock),
+    limits: resolveSseLimits(streamLimits),
   };
   return async function handleGatewayRequest(
     rawReq: RawRequest,

@@ -189,9 +189,14 @@ interface BuildAppOptions {
   [key: string]: unknown;
 }
 
+type StatusPageLimitProvider = () => {
+  consume(ip: unknown): { allowed: boolean; retryAfterSec?: number };
+} | null;
+
 function createFastifyInstance(
   fastifyOptions: Record<string, unknown>,
   internalErrorSink: unknown,
+  getStatusPageLimit?: StatusPageLimitProvider,
 ): FastifyInstance {
   // 边界：实例选项 seam 与 FastifyServerOptions 同形，运行期同一对象传给 Fastify。
   return Fastify({
@@ -206,6 +211,7 @@ function createFastifyInstance(
     // 边界：7e frameworkErrors seam 与 Fastify 处理器类型不同，运行期同一处理器。
     frameworkErrors: createFrameworkErrors({
       internalErrorSink,
+      ...(getStatusPageLimit ? { getStatusPageLimit } : {}),
     }) as AnyFunction as FastifyServerOptions['frameworkErrors'],
     routerOptions: {
       maxParamLength: MAX_PARAM_LENGTH,
@@ -213,6 +219,24 @@ function createFastifyInstance(
     },
     ajv: { customOptions: AJV_CUSTOM_OPTIONS },
   } as FastifyServerOptions);
+}
+
+function createBuiltAppInstance(
+  fastifyOptions: Record<string, unknown>,
+  internalErrorSink: unknown,
+) {
+  let services: RuntimeServices | null = null;
+  const getStatusPageLimit: StatusPageLimitProvider = () => {
+    const consume = services?.b4?.consumeStatusPageLimit;
+    return typeof consume === 'function' ? { consume: (ip: unknown) => consume(ip) } : null;
+  };
+  const app = createFastifyInstance(fastifyOptions, internalErrorSink, getStatusPageLimit);
+  return {
+    app: app as AppBridge as BuiltApp,
+    bindStatusPageLimit: (next: RuntimeServices | null) => {
+      services = next;
+    },
+  };
 }
 
 function registerRouteManifest(app: BuiltApp): RouteManifestEntry[] {
@@ -478,10 +502,11 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
       staticRoot,
     },
   );
-  const app = createFastifyInstance(fastifyOptions, internalErrorSink) as AppBridge as BuiltApp;
+  const { app, bindStatusPageLimit } = createBuiltAppInstance(fastifyOptions, internalErrorSink);
   await registerBasePlugins(app);
   registerRouteManifest(app);
   const services = createRuntimeServices(serviceOptions);
+  bindStatusPageLimit(services);
   // 测试/排障注入点：显式读取每实例服务（冷却/ASR/日志等），不改变响应契约。
   app.decorate('services', services);
   const authService = services?.authService || injectedAuthService;
