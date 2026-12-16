@@ -47,11 +47,40 @@ function remainingOf(deadline: number, deps: ResolvedUpstreamDeps) {
   return deadline - deps.now();
 }
 
-/** 一次操作统一 deadline：根预算只创建一个计时器，超时 abort 并拒绝；各阶段共享 signal。 */
-function createOperationBudget(deps: ResolvedUpstreamDeps, budgetMs: number) {
+/** 一次操作统一 deadline：根预算只创建一个计时器，超时/取消/关闭 abort 并拒绝；各阶段共享 signal。 */
+function createOperationBudget(
+  deps: ResolvedUpstreamDeps,
+  budgetMs: number,
+  externalSignal?: AbortSignal | null,
+) {
   const stage = createStageBudget(deps, budgetMs);
+  const signals = [externalSignal, deps.shutdownSignal].filter((item): item is AbortSignal =>
+    Boolean(item),
+  );
+  const cleanupFns: Array<() => void> = [];
+  for (const signal of signals) {
+    const abort = () => {
+      try {
+        if (!stage.signal.aborted) stage.controller.abort();
+      } catch {
+        /* ignore */
+      }
+    };
+    if (signal.aborted) abort();
+    else {
+      signal.addEventListener('abort', abort, { once: true });
+      cleanupFns.push(() => signal.removeEventListener('abort', abort));
+    }
+  }
   const budget: DeadlineBudget = { deadline: stage.deadline, signal: stage.signal };
-  return { stage, budget };
+  return {
+    stage,
+    budget,
+    cleanup() {
+      for (const fn of cleanupFns) fn();
+      stage.done();
+    },
+  };
 }
 
 function raceOperation<T>(stage: { signal: AbortSignal }, work: Promise<T>): Promise<T> {
@@ -68,9 +97,13 @@ async function fetchUpstreamTools(
   deps: ResolvedUpstreamDeps,
   tools: ToolsService,
   row: McpUpstreamRow,
-  { budgetMs }: { budgetMs?: number } = {},
+  { budgetMs, signal }: { budgetMs?: number; signal?: AbortSignal | null } = {},
 ): Promise<CollectedTools & { sessionReclaim: string }> {
-  const { stage, budget } = createOperationBudget(deps, effectiveBudget(deps, row, budgetMs));
+  const { stage, budget, cleanup } = createOperationBudget(
+    deps,
+    effectiveBudget(deps, row, budgetMs),
+    signal,
+  );
   let session: SessionLike | null = null;
   try {
     const work = tools.withStdioSerialization(
@@ -103,7 +136,7 @@ async function fetchUpstreamTools(
   } catch (err) {
     throw toUpstreamError(err);
   } finally {
-    stage.done();
+    cleanup();
   }
 }
 
@@ -113,10 +146,10 @@ async function callUpstreamTool(
   row: McpUpstreamRow,
   toolName: unknown,
   args: unknown,
-  { timeoutMs }: { timeoutMs?: unknown } = {},
+  { timeoutMs, signal }: { timeoutMs?: unknown; signal?: AbortSignal | null } = {},
 ): Promise<unknown> {
   const budgetMs = Math.min(requestedCallTimeout(deps, timeoutMs), rowTimeoutMs(deps, row));
-  const { stage, budget } = createOperationBudget(deps, budgetMs);
+  const { stage, budget, cleanup } = createOperationBudget(deps, budgetMs, signal);
   let active: SessionLike | null = null;
   try {
     const work = tools.withStdioSerialization(
@@ -160,7 +193,7 @@ async function callUpstreamTool(
   } catch (err) {
     throw toUpstreamError(err);
   } finally {
-    stage.done();
+    cleanup();
   }
 }
 
@@ -218,10 +251,14 @@ async function checkUpstream(
   deps: ResolvedUpstreamDeps,
   tools: ToolsService,
   row: McpUpstreamRow,
-  { budgetMs }: { budgetMs?: number } = {},
+  { budgetMs, signal }: { budgetMs?: number; signal?: AbortSignal | null } = {},
 ): Promise<CheckResult> {
   const started = deps.now();
-  const { stage, budget } = createOperationBudget(deps, effectiveBudget(deps, row, budgetMs));
+  const { stage, budget, cleanup } = createOperationBudget(
+    deps,
+    effectiveBudget(deps, row, budgetMs),
+    signal,
+  );
   let session: SessionLike | null = null;
   let phase: 'open' | 'collect' = 'open';
   try {
@@ -258,24 +295,30 @@ async function checkUpstream(
   } catch (raw) {
     return checkFailure(deps, started, phase, raw);
   } finally {
-    stage.done();
+    cleanup();
   }
 }
 
 export function createApi(deps: ResolvedUpstreamDeps, tools: ToolsService) {
   return {
-    fetchUpstreamTools(row: McpUpstreamRow, options: { budgetMs?: number } = {}) {
+    fetchUpstreamTools(
+      row: McpUpstreamRow,
+      options: { budgetMs?: number; signal?: AbortSignal | null } = {},
+    ) {
       return fetchUpstreamTools(deps, tools, row, options);
     },
     callUpstreamTool(
       row: McpUpstreamRow,
       toolName: unknown,
       args: unknown,
-      options: { timeoutMs?: unknown } = {},
+      options: { timeoutMs?: unknown; signal?: AbortSignal | null } = {},
     ) {
       return callUpstreamTool(deps, tools, row, toolName, args, options);
     },
-    checkUpstream(row: McpUpstreamRow, options: { budgetMs?: number } = {}) {
+    checkUpstream(
+      row: McpUpstreamRow,
+      options: { budgetMs?: number; signal?: AbortSignal | null } = {},
+    ) {
       return checkUpstream(deps, tools, row, options);
     },
   };

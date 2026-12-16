@@ -4,11 +4,16 @@
  * 读取接口只暴露 hasAccessToken。所有 SQL 参数化。
  */
 import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
+import { syncHiddenAggregateAccessKey } from '../aggregates/access-keys/migrate.js';
 import { HttpError } from '../../../infra/errors.js';
-import { moduleLogger, errText } from '../../../infra/logger.js';
 import { allocateSlug } from '../../../shared/slug.js';
-import { normalizeSubscriptionNames, subscriptionIdForName } from '../subscription-id.js';
 import {
+  normalizeSubscriptionNames,
+  subscriptionIdForName,
+  subscriptionMemberName,
+} from '../subscription-id.js';
+import {
+  cleanProfileReferences,
   clearReferencedContentCacheRows,
   type ClearContentCachesOptions,
 } from './content-change.js';
@@ -35,6 +40,7 @@ export interface SubscriptionRepositoryContext {
 }
 
 export interface SubscriptionRepository {
+  transaction<T>(fn: () => T): T;
   listStates(): Map<string, boolean>;
   isEnabled(name: string): boolean;
   setState(name: string, enabled: boolean): { name: string; enabled: boolean };
@@ -73,8 +79,8 @@ interface HiddenLinkRow extends SqlRow {
   name: string;
   slug: string;
   config: string | null;
-  access_token: string | null;
   enabled: number;
+  has_key: number;
 }
 
 interface AggregateRow extends SqlRow {
@@ -114,7 +120,7 @@ export interface PendingCleanupState {
   hiddenIds: number[];
 }
 
-function sanitizePendingNames(raw: unknown): string[] {
+export function sanitizePendingNames(raw: unknown): string[] {
   const names: string[] = [];
   for (const item of Array.isArray(raw) ? raw : []) {
     if (typeof item !== 'string') continue;
@@ -125,7 +131,7 @@ function sanitizePendingNames(raw: unknown): string[] {
   return names.slice(-PENDING_MAX_ITEMS);
 }
 
-function sanitizePendingIds(raw: unknown): number[] {
+export function sanitizePendingIds(raw: unknown): number[] {
   const ids: number[] = [];
   for (const item of Array.isArray(raw) ? raw : []) {
     const id = Number(item);
@@ -226,110 +232,6 @@ export function localSubscriptionNames(db: PlatformDatabase): Set<string> {
   return names;
 }
 
-function profileMemberName(item: unknown): string {
-  if (typeof item === 'string') return item.trim();
-  if (!item || typeof item !== 'object' || Array.isArray(item)) return '';
-  const record = item as Record<string, unknown>;
-  if (!Object.hasOwn(record, 'name')) return '';
-  return typeof record.name === 'string' ? record.name.trim() : '';
-}
-
-function memberReferencesSubscription(
-  member: unknown,
-  name: string,
-  groupNames: Set<string>,
-  builtins: readonly string[],
-): boolean {
-  if (typeof member === 'string') {
-    const text = member.trim();
-    return text === name && !groupNames.has(text) && !builtins.includes(text);
-  }
-  if (!member || typeof member !== 'object' || Array.isArray(member)) return false;
-  const record = member as Record<string, unknown>;
-  const memberName = typeof record.name === 'string' ? record.name.trim() : '';
-  if (memberName !== name) return false;
-  const type = typeof record.type === 'string' ? record.type.trim() : '';
-  if (type === 'subscription') return true;
-  if (!type) return !groupNames.has(name) && !builtins.includes(name);
-  return false;
-}
-
-/** 删除订阅时清理 profile 的 subscriptions 条目与策略组成员引用；损坏配置保持原样。 */
-function profileGroupNameSet(groups: unknown[]): Set<string> {
-  const names = new Set<string>();
-  for (const group of groups) {
-    if (!group || typeof group !== 'object' || Array.isArray(group)) continue;
-    const key = (group as Record<string, unknown>).name;
-    if (typeof key === 'string' && key.trim()) names.add(key.trim());
-  }
-  return names;
-}
-
-function stripProfileSubscriptionRefs(config: Record<string, unknown>, target: string): boolean {
-  let changed = false;
-  if (Array.isArray(config.subscriptions)) {
-    const before = config.subscriptions;
-    const after = before.filter((item) => profileMemberName(item) !== target);
-    if (after.length !== before.length) {
-      config.subscriptions = after;
-      changed = true;
-    }
-  }
-  if (!Array.isArray(config.groups)) return changed;
-  const groupNames = profileGroupNameSet(config.groups);
-  const builtins = ['DIRECT', 'REJECT'];
-  for (const group of config.groups) {
-    if (!group || typeof group !== 'object' || Array.isArray(group)) continue;
-    const record = group as Record<string, unknown>;
-    if (!Array.isArray(record.members)) continue;
-    const before = record.members;
-    const after = before.filter(
-      (member) => !memberReferencesSubscription(member, target, groupNames, builtins),
-    );
-    if (after.length !== before.length) {
-      record.members = after;
-      changed = true;
-    }
-  }
-  return changed;
-}
-
-function cleanProfileReferences(
-  { db, clock }: SubscriptionRepositoryContext,
-  name: string,
-): number {
-  const target = String(name);
-  let updated = 0;
-  const rows = db
-    .prepare("SELECT id, config FROM aggregates WHERE kind = 'profile'")
-    .all() as AggregateRow[];
-  for (const row of rows) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(row.config || '');
-    } catch {
-      continue;
-    }
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
-    const config = parsed as Record<string, unknown>;
-    if (!stripProfileSubscriptionRefs(config, target)) continue;
-    try {
-      const result = db
-        .prepare(
-          'UPDATE aggregates SET config = ?, revision = revision + 1, updated_at = ? WHERE id = ?',
-        )
-        .run(JSON.stringify(config), nowIso(clock), Number(row.id));
-      if (Number(result.changes || 0) > 0) updated += 1;
-    } catch (err) {
-      moduleLogger('subscriptions').warn('清理整包配置订阅引用失败', {
-        aggregateId: Number(row.id),
-        error: errText(err as { message?: unknown } | null | undefined),
-      });
-    }
-  }
-  return updated;
-}
-
 function parseConfig(value: string | null): Record<string, unknown> {
   try {
     const parsed = JSON.parse(value || '{}');
@@ -339,13 +241,13 @@ function parseConfig(value: string | null): Record<string, unknown> {
   }
 }
 
-function linkFromRow(row: LinkRowInput, token: string | null): SubscriptionLinkRecord {
+function linkFromRow(row: LinkRowInput, hasAccessToken: boolean): SubscriptionLinkRecord {
   return {
     id: Number(row.id),
     slug: row.slug,
     name: row.name,
     publicPath: `/sub/${row.slug}`,
-    hasAccessToken: Boolean(token),
+    hasAccessToken,
     enabled: Boolean(row.enabled),
     hidden: true,
   };
@@ -412,14 +314,16 @@ function hiddenLinks({ db }: SubscriptionRepositoryContext): Map<string, Subscri
   const map = new Map<string, SubscriptionLinkRecord>();
   const rows = db
     .prepare(
-      `SELECT id, name, slug, config, access_token, enabled
-         FROM aggregates WHERE kind = 'substore' AND hidden = 1`,
+      `SELECT a.id, a.name, a.slug, a.config, a.enabled,
+              EXISTS(SELECT 1 FROM aggregate_access_keys k
+                      WHERE k.aggregate_id = a.id AND k.enabled = 1) AS has_key
+         FROM aggregates a WHERE a.kind = 'substore' AND a.hidden = 1`,
     )
     .all() as HiddenLinkRow[];
   for (const row of rows) {
     const names = subscriptionNamesOf(row);
     if (names.length !== 1) continue;
-    map.set(names[0], linkFromRow(row, row.access_token || ''));
+    map.set(names[0], linkFromRow(row, Boolean(row.has_key)));
   }
   return map;
 }
@@ -449,67 +353,138 @@ function allocateHiddenSlug(ctx: SubscriptionRepositoryContext): string {
   }
 }
 
+const ACTIVE_TRANSACTIONS = new WeakMap<object, boolean>();
+
+export function inSubscriptionTransaction<T>(db: PlatformDatabase, fn: () => T): T {
+  if (ACTIVE_TRANSACTIONS.get(db as object)) return fn();
+  db.exec('BEGIN IMMEDIATE');
+  ACTIVE_TRANSACTIONS.set(db as object, true);
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* 已回滚 */
+    }
+    throw err;
+  } finally {
+    ACTIVE_TRANSACTIONS.delete(db as object);
+  }
+}
+
+const inTransaction = inSubscriptionTransaction;
+
+function syncHiddenKey(
+  db: PlatformDatabase,
+  crypto: SubscriptionRepositoryContext['crypto'],
+  id: unknown,
+  token: string,
+  now: string,
+): void {
+  syncHiddenAggregateAccessKey(
+    db,
+    crypto as Parameters<typeof syncHiddenAggregateAccessKey>[1],
+    id,
+    token,
+    now,
+  );
+}
+
 function createHiddenLink(
   ctx: SubscriptionRepositoryContext,
   name: string,
   token: string,
 ): SubscriptionLinkRecord {
-  const { db, clock } = ctx;
+  const { db, crypto, clock } = ctx;
   const slug = allocateHiddenSlug(ctx);
   const now = nowIso(clock);
   const displayName = `${String(name).slice(0, 70)} · 订阅链接`;
-  const result = db
-    .prepare(
-      `INSERT INTO aggregates
-         (slug, name, kind, collection, rule_ids, rule_policies, options, config,
-          access_token, enabled, hidden, revision, created_at, updated_at)
-       VALUES (?, ?, 'substore', '', '[]', '{}', '{}', ?, ?, 1, 1, 1, ?, ?)`,
-    )
-    .run(
-      slug,
-      displayName,
-      JSON.stringify({ subscriptions: [String(name)] }),
-      token || null,
-      now,
-      now,
-    );
-  return linkFromRow({ id: result.lastInsertRowid, slug, name: displayName, enabled: 1 }, token);
+  const id = inTransaction(db, () => {
+    const result = db
+      .prepare(
+        `INSERT INTO aggregates
+           (slug, name, kind, collection, rule_ids, rule_policies, options, config,
+            access_token, access_keys_migrated, enabled, hidden, revision, created_at, updated_at)
+         VALUES (?, ?, 'substore', '', '[]', '{}', '{}', ?, NULL, 1, 1, 1, 1, ?, ?)`,
+      )
+      .run(slug, displayName, JSON.stringify({ subscriptions: [String(name)] }), now, now);
+    const insertedId = Number(result.lastInsertRowid);
+    syncHiddenKey(db, crypto, insertedId, token, now);
+    return insertedId;
+  });
+  return linkFromRow({ id, slug, name: displayName, enabled: 1 }, Boolean(token));
 }
 
 function deleteHiddenLink({ db }: SubscriptionRepositoryContext, id: number): void {
-  db.prepare('DELETE FROM aggregates WHERE id = ?').run(Number(id));
+  inTransaction(db, () => {
+    db.prepare('DELETE FROM aggregate_access_keys WHERE aggregate_id = ?').run(Number(id));
+    db.prepare('DELETE FROM aggregates WHERE id = ?').run(Number(id));
+  });
 }
 
 function syncHiddenToken(
-  { db, clock }: SubscriptionRepositoryContext,
+  { db, crypto, clock }: SubscriptionRepositoryContext,
   name: string,
   token: string,
 ): void {
   const rows = db
     .prepare(`SELECT id, config FROM aggregates WHERE kind = 'substore' AND hidden = 1`)
     .all() as AggregateRow[];
-  const update = db.prepare('UPDATE aggregates SET access_token = ?, updated_at = ? WHERE id = ?');
-  for (const row of rows) {
+  const matching = rows.filter((row) => {
     const names = subscriptionNamesOf(row);
-    if (names.length !== 1 || names[0] !== String(name)) continue;
-    update.run(token || null, nowIso(clock), Number(row.id));
-  }
+    return names.length === 1 && names[0] === String(name);
+  });
+  if (!matching.length) return;
+  const now = nowIso(clock);
+  inTransaction(db, () => {
+    for (const row of matching) syncHiddenKey(db, crypto, row.id, token, now);
+  });
 }
 
 /** 删除该订阅的隐藏链接，返回被删除的聚合 id（用于清引擎集合）。 */
-function deleteHiddenLinks({ db }: SubscriptionRepositoryContext, name: string): number[] {
+function deleteHiddenLinks(ctx: SubscriptionRepositoryContext, name: string): number[] {
+  const { db, clock } = ctx;
+  const target = String(name);
   const rows = db
     .prepare(`SELECT id, config FROM aggregates WHERE kind = 'substore' AND hidden = 1`)
     .all() as AggregateRow[];
-  const ids = rows
-    .filter((row) => {
-      const names = subscriptionNamesOf(row);
-      return names.length === 1 && names[0] === String(name);
-    })
-    .map((row) => Number(row.id));
-  const remove = db.prepare('DELETE FROM aggregates WHERE id = ?');
-  for (const id of ids) remove.run(id);
-  return ids;
+  const singleIds: number[] = [];
+  const multiUpdates: Array<{ id: number; config: Record<string, unknown> }> = [];
+  for (const row of rows) {
+    const names = subscriptionNamesOf(row);
+    if (!names.includes(target)) continue;
+    if (names.length === 1) {
+      singleIds.push(Number(row.id));
+      continue;
+    }
+    const config = parseConfig(row.config);
+    if (!Array.isArray(config.subscriptions)) continue;
+    const remaining = config.subscriptions.filter(
+      (item) => subscriptionMemberName(item) !== target,
+    );
+    if (remaining.length === config.subscriptions.length) continue;
+    multiUpdates.push({ id: Number(row.id), config: { ...config, subscriptions: remaining } });
+  }
+  if (!singleIds.length && !multiUpdates.length) return singleIds;
+  inTransaction(db, () => {
+    const removeKeys = db.prepare('DELETE FROM aggregate_access_keys WHERE aggregate_id = ?');
+    const remove = db.prepare('DELETE FROM aggregates WHERE id = ?');
+    for (const id of singleIds) {
+      removeKeys.run(id);
+      remove.run(id);
+    }
+    const update = db.prepare(
+      'UPDATE aggregates SET config = ?, revision = revision + 1, updated_at = ? WHERE id = ?',
+    );
+    const now = nowIso(clock);
+    for (const item of multiUpdates) {
+      update.run(JSON.stringify(item.config), now, item.id);
+    }
+  });
+  return singleIds;
 }
 
 /** 引用该订阅的非隐藏聚合 id（删除订阅时通知统计域使成员序列失效）。 */
@@ -551,6 +526,7 @@ export function createSubscriptionRepository({
 }: SubscriptionRepositoryContext): SubscriptionRepository {
   const ctx: SubscriptionRepositoryContext = { db, crypto, clock };
   return {
+    transaction: (fn) => inTransaction(ctx.db, fn),
     listStates: () => listStates(ctx),
     isEnabled: (name) => listStates(ctx).get(String(name)) !== false,
     setState: (name, enabled) => setState(ctx, name, enabled),
@@ -572,7 +548,7 @@ export function createSubscriptionRepository({
     localSubscriptionNames: () => localSubscriptionNames(ctx.db),
     pendingCleanup: () => readPendingCleanup(ctx.db),
     savePendingCleanup: (state) => writePendingCleanup(ctx.db, state, nowIso(ctx.clock)),
-    cleanProfileReferences: (name) => cleanProfileReferences(ctx, name),
+    cleanProfileReferences: (name) => cleanProfileReferences(ctx.db, ctx.clock, name),
     aggregateRowExists: (id) => {
       const row = ctx.db.prepare('SELECT 1 AS found FROM aggregates WHERE id = ?').get(Number(id));
       return Boolean(row);

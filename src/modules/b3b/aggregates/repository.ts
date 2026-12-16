@@ -276,8 +276,8 @@ function insertAggregate(db: PlatformDatabase, value: AggregateInsertValue): num
     .prepare(
       `INSERT INTO aggregates
         (slug, name, kind, collection, rule_ids, rule_policies, options, config,
-         access_token, enabled, hidden, revision, expires_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+         enabled, hidden, revision, expires_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
     )
     .run(
       value.slug,
@@ -288,7 +288,6 @@ function insertAggregate(db: PlatformDatabase, value: AggregateInsertValue): num
       JSON.stringify(value.rulePolicies || {}),
       JSON.stringify(value.options || {}),
       JSON.stringify(value.config || {}),
-      value.accessToken || null,
       value.enabled ? 1 : 0,
       value.hidden ? 1 : 0,
       value.expiresAt ?? null,
@@ -309,7 +308,7 @@ function updateAggregateCas(
     .prepare(
       `UPDATE aggregates SET
         slug = ?, name = ?, kind = ?, collection = ?, rule_ids = ?, rule_policies = ?,
-        options = ?, config = ?, access_token = ?, enabled = ?, hidden = ?,
+        options = ?, config = ?, enabled = ?, hidden = ?,
         revision = revision + 1, expires_at = ?, updated_at = ?
        WHERE id = ? AND revision = ?`,
     )
@@ -322,7 +321,6 @@ function updateAggregateCas(
       JSON.stringify(value.rulePolicies || {}),
       JSON.stringify(value.options || {}),
       JSON.stringify(value.config || {}),
-      value.accessToken || null,
       value.enabled ? 1 : 0,
       value.hidden ? 1 : 0,
       value.expiresAt ?? null,

@@ -4,7 +4,13 @@
  */
 import { HttpError } from '../../../infra/errors.js';
 import type { SubstoreClient, UpstreamRecord } from '../substore-client.js';
+import {
+  PENDING_CLEANUP_META_KEY,
+  sanitizePendingIds,
+  sanitizePendingNames,
+} from './repository.js';
 import type { PendingCleanupState, SubscriptionRepository } from './repository.js';
+import type { PlatformDatabase } from '../../../types/db.js';
 import { resolveSubscriptionName } from '../service.js';
 
 const PREVIEW_TIMEOUT_MS = 90_000;
@@ -330,4 +336,177 @@ export async function cleanupRemovedEngine(
   } catch {
     /* 状态更新失败保持待清理 */
   }
+}
+
+interface GhostReconcileRepo {
+  localSubscriptionNames(): Set<string>;
+  pendingCleanup(): PendingCleanupState;
+  savePendingCleanup(state: PendingCleanupState): void;
+  transaction<T>(fn: () => T): T;
+  deleteState(name: string): void;
+  setToken(name: string, token: string): void;
+  deleteCheckData(name: string): void;
+  deleteHiddenLinks(name: string): number[];
+  clearReferencedContentCaches(name: string, options?: { includeHidden?: boolean }): number;
+  cleanProfileReferences(name: string): number;
+}
+
+export interface GhostReconcileResult {
+  reachable: boolean;
+  removed: number;
+  skipped: boolean;
+}
+
+/**
+ * 引擎可达时以引擎成功返回的订阅名列表为权威，清理本地幽灵订阅残留：
+ * state / access token / 隐藏链接（含引擎集合）/ 体检记录 / 关联引用。
+ * 引擎未配置/不可达/超时/响应非法 → 零删除；空数组成功视为权威空。
+ * 只删除引擎确认缺失的名称，且排除待清理名称（防同名重建误删）。
+ */
+function authoritativeEngineNames(raws: UpstreamRecord[]): Set<string> | null {
+  if (!Array.isArray(raws)) return null;
+  const names = new Set<string>();
+  for (const raw of raws) {
+    if (!raw || typeof raw !== 'object') return null;
+    const name = String((raw as { name?: unknown }).name ?? '').trim();
+    if (!name) return null;
+    names.add(name);
+  }
+  return names;
+}
+
+function protectedGhostNames(skipNames: Iterable<string>): Set<string> {
+  const names = new Set<string>();
+  for (const name of skipNames) {
+    const value = String(name ?? '').trim();
+    if (value) names.add(value);
+  }
+  return names;
+}
+
+function selectGhostNames(
+  repo: GhostReconcileRepo,
+  engineNames: Set<string>,
+  pendingNames: Set<string>,
+  protectedNames: Set<string>,
+): string[] {
+  return [...repo.localSubscriptionNames()]
+    .filter(
+      (name) => !engineNames.has(name) && !pendingNames.has(name) && !protectedNames.has(name),
+    )
+    .sort();
+}
+
+function deleteGhostLocalRecords(repo: GhostReconcileRepo, ghosts: string[]): number[] {
+  const hiddenIds: number[] = [];
+  repo.transaction(() => {
+    for (const name of ghosts) {
+      repo.deleteState(name);
+      repo.setToken(name, '');
+      repo.deleteCheckData(name);
+      hiddenIds.push(...repo.deleteHiddenLinks(name));
+      repo.clearReferencedContentCaches(name, { includeHidden: true });
+      repo.cleanProfileReferences(name);
+    }
+    if (hiddenIds.length) {
+      // 与本地删除同一事务先登记待清理，避免事务后 savePendingCleanup 失败丢 id。
+      const current = repo.pendingCleanup();
+      repo.savePendingCleanup({
+        names: current.names,
+        hiddenIds: [...new Set([...current.hiddenIds, ...hiddenIds])],
+      });
+    }
+  });
+  return hiddenIds;
+}
+
+async function cleanupGhostHiddenCollections(
+  repo: GhostReconcileRepo,
+  engine: SubscriptionEngine,
+  hiddenIds: number[],
+): Promise<void> {
+  const succeeded: number[] = [];
+  for (const id of hiddenIds) {
+    try {
+      await engine.deleteCollection(`__subdeck_agg_${id}`);
+      succeeded.push(id);
+    } catch {
+      /* 未成功删除的 id 保留在待清理元数据里，下次对账重试 */
+    }
+  }
+  if (!succeeded.length) return;
+  try {
+    const current = repo.pendingCleanup();
+    const succeededSet = new Set(succeeded);
+    repo.savePendingCleanup({
+      names: current.names,
+      hiddenIds: current.hiddenIds.filter((id) => !succeededSet.has(id)),
+    });
+  } catch {
+    /* 移除已删除 id 失败时保留待清理；下次 deleteCollection 对 404 幂等 */
+  }
+}
+
+export async function reconcileGhostSubscriptions(
+  repo: GhostReconcileRepo,
+  engine: SubscriptionEngine,
+  { skipNames = [] }: { skipNames?: Iterable<string> } = {},
+): Promise<GhostReconcileResult> {
+  if (!engine.configured) return { reachable: false, removed: 0, skipped: true };
+  let raws: UpstreamRecord[];
+  try {
+    raws = await engine.listRaw();
+  } catch {
+    return { reachable: false, removed: 0, skipped: true };
+  }
+  const engineNames = authoritativeEngineNames(raws);
+  if (!engineNames) return { reachable: false, removed: 0, skipped: true };
+  const pending = repo.pendingCleanup();
+  const ghosts = selectGhostNames(
+    repo,
+    engineNames,
+    new Set(pending.names),
+    protectedGhostNames(skipNames),
+  );
+  if (!ghosts.length) return { reachable: true, removed: 0, skipped: false };
+  const hiddenIds = deleteGhostLocalRecords(repo, ghosts);
+  await cleanupGhostHiddenCollections(repo, engine, hiddenIds);
+  return { reachable: true, removed: ghosts.length, skipped: false };
+}
+
+/**
+ * 一次性启动整理：旧格式/损坏的待清理元数据直接清空或归一化；
+ * 可按本地残留重建（空状态删除键），重复执行无变化，不阻塞启动/订阅操作。
+ */
+export function normalizePendingCleanupMetadata(db: PlatformDatabase, now: string): boolean {
+  void now;
+  const row = db
+    .prepare('SELECT value FROM app_meta WHERE key = ?')
+    .get(PENDING_CLEANUP_META_KEY) as { value?: string } | undefined;
+  if (!row || row.value === undefined) return false;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(row.value);
+  } catch {
+    db.prepare('DELETE FROM app_meta WHERE key = ?').run(PENDING_CLEANUP_META_KEY);
+    return true;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    db.prepare('DELETE FROM app_meta WHERE key = ?').run(PENDING_CLEANUP_META_KEY);
+    return true;
+  }
+  const record = parsed as Record<string, unknown>;
+  const clean = {
+    names: sanitizePendingNames(record.names),
+    hiddenIds: sanitizePendingIds(record.hiddenIds),
+  };
+  // 只原样保留当前精确格式；旧格式/含额外键/重复/非法条目直接清空，避免误删引擎中的有效订阅，
+  // 后续由幽灵对账按本地残留与引擎权威列表重算。
+  const canonical =
+    Object.keys(record).every((key) => key === 'names' || key === 'hiddenIds') &&
+    JSON.stringify(record.names) === JSON.stringify(clean.names) &&
+    JSON.stringify(record.hiddenIds) === JSON.stringify(clean.hiddenIds);
+  if (canonical) return false;
+  db.prepare('DELETE FROM app_meta WHERE key = ?').run(PENDING_CLEANUP_META_KEY);
+  return true;
 }

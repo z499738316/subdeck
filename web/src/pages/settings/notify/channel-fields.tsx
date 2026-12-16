@@ -36,7 +36,7 @@ function TypeField({
       label="渠道类型"
       htmlFor="channel-type"
       error={form.formState.errors.type?.message}
-      hint="切换类型会清空该类型已填写的凭据与清除标记；名称和事件保留。"
+      hint="切换类型会清空该类型填写的凭据与清除标记；名称和事件保留。"
     >
       <Controller
         control={form.control}
@@ -111,7 +111,7 @@ export function ChannelFields(props: ChannelFieldsProps) {
       <TypeField form={form} onTypeChange={onTypeChange} />
       {typeChanged ? (
         <p className="rounded-sm border border-warning bg-warning-soft px-3 py-2 text-meta text-warning">
-          已切换渠道类型：保存后会按新类型重建凭据，原类型已保存的凭据不再保留。
+          切换渠道类型：保存后按新类型重建凭据，原类型的凭据不再保留。
         </p>
       ) : null}
       <FormField

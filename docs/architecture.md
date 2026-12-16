@@ -66,9 +66,9 @@ server.ts                 进程入口（只动态加载 src/entry/fastify-entry
 src/entry/                Fastify 入口编排：initDb/buildApp/TRUST_PROXY/内嵌引擎/PROXY_SOCKET/listen/关闭
 src/composition/         fastify-app.ts 装配根 + runtime-services + b3a/b3b/b3c/b4/b5a/b5b services
 src/http/fastify/        Fastify 横切与路由：auth/csrf/request-guards/rate-limit/errors/static/health
-  contracts/             /api/v1 路由契约模块（195 操作；API_ROUTES/API_SCHEMAS 是契约单一事实来源）
+  contracts/             /api/v1 路由契约模块（194 操作；API_ROUTES/API_SCHEMAS 是契约单一事实来源）
   routes/                按领域拆分的路由注册函数（b3c/b4/b5a/b5b/资源/聚合/订阅/通知/日志/设置）
-contracts/openapi.json   生成的 OpenAPI 契约（148 路径 / 195 操作）
+contracts/openapi.json   生成的 OpenAPI 契约（147 路径 / 194 操作）
 src/platform/            3.0 数据基线：db.ts(initDb)、migrations、migrator、backup/restore、crypto
 src/infra/               配置、客户端 IP/TRUST_PROXY、日志、代理 socket、内嵌 Sub-Store、banners、
                          统一出站传输 outbound-http.ts（undici + 已校验地址固定连接，4.12.0）

@@ -44,7 +44,6 @@ export type AiConfigInput = {
   apiKey?: unknown;
   limits?: unknown;
   pricing?: Record<string, unknown> | null;
-  capabilities?: unknown;
   typeConfig?: unknown;
   [key: string]: unknown;
 };
@@ -61,7 +60,6 @@ export type AiConfigExisting = {
   thinkingPolicy?: unknown;
   hasKey?: unknown;
   limits?: unknown;
-  capabilities?: unknown;
   typeConfig?: AiJsonObject;
   pricing?: Record<string, unknown> | null;
   [key: string]: unknown;
@@ -87,7 +85,6 @@ export type AiConfigValue = {
   model: string;
   models: NormalizedModelRow[];
   modelType: string;
-  capabilities: unknown[];
   typeConfig: Record<string, unknown>;
   limits: Record<string, unknown>;
   auth: string;
@@ -122,7 +119,6 @@ type AiShapeResult = {
   modelErrors: AiErrorDetail[];
   protocolFallback: string;
   fallbackAi: AiModelResource;
-  capabilities: unknown[];
   typeConfig: Record<string, unknown>;
   typeConfigProvider: string;
   pureTts: boolean;
@@ -277,9 +273,8 @@ function resolveAiModelShape(
   // 行缺端点时的物化回退仍按资源级 protocol 选择 chat 默认协议。
   const protocolFallback = resolveAiProtocolFallback(raw, existingAi, ctx);
   const fallbackAi = { ...(existingAi || {}), protocol: protocolFallback };
-  // 能力/行 typeConfig 已冻结移除：非 TTS 资源级旧 capabilities/typeConfig 只保留读取回退，
-  // 新保存不写新值（由 DB 层保留旧列）；TTS 资源按白名单写入资源级 typeConfig。
-  const capabilities = Array.isArray(existingAi?.capabilities) ? existingAi.capabilities : [];
+  // 行 typeConfig 不再启用；非 TTS 资源级旧 typeConfig 按 01 保留边界原样保留，
+  // TTS 资源按白名单整对象替换写入资源级 typeConfig。
   const existingTypeConfig = isPlainObjectValue(existingAi?.typeConfig)
     ? existingAi.typeConfig
     : {};
@@ -307,7 +302,6 @@ function resolveAiModelShape(
     modelErrors,
     protocolFallback,
     fallbackAi,
-    capabilities,
     typeConfig: ttsShape.typeConfig,
     typeConfigProvider: ttsShape.typeConfigProvider,
     pureTts: ttsShape.pureTts,
@@ -502,7 +496,7 @@ export function normalizeAiModelConfig(
   errors.push(...pricingResult.errors);
   warnings.push(...pricingResult.warnings);
   errorDetails.push(...(pricingResult.errorDetails || []));
-  // 类型/能力/端点/typeConfig/limits 的错误统一并回 errors，保持原有顺序。
+  // 类型/端点/typeConfig/limits 的错误统一并回 errors，保持原有顺序。
   appendTypeErrors(typeErrors, errors, errorDetails);
   const keyInput = readAiKeyInput(raw, existingAi, conn.auth, requireKey);
   const apiKey = resolveAiApiKey(keyInput, errors, warnings, errorDetails);
@@ -518,7 +512,6 @@ export function normalizeAiModelConfig(
       model: conn.model,
       models: conn.models,
       modelType: shape.modelType,
-      capabilities: shape.capabilities,
       typeConfig: shape.typeConfig,
       limits: shape.limits,
       auth: conn.auth,

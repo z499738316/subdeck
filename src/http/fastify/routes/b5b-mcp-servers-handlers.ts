@@ -9,6 +9,7 @@ import {
   sendCreated,
   sendData,
   sendList,
+  requestAbortSignal,
   sendNoContent,
   writeAudit,
 } from './b5b-mcp-route-utils.js';
@@ -89,17 +90,21 @@ interface McpAdminLike {
     updateMcpToolPrefs(body: Record<string, unknown>): ToolsPrefsResultLike;
   };
   checks: {
-    checkResource(id: unknown): Promise<CheckResultLike>;
+    checkResource(id: unknown, options?: { signal?: AbortSignal | null }): Promise<CheckResultLike>;
   };
   testCall: {
     run(
       id: unknown,
       body: Record<string, unknown>,
       onAudit: (payload: TestCallPayloadLike) => void,
+      options?: { signal?: AbortSignal | null },
     ): Promise<unknown>;
   };
   tools: {
-    getResourceToolsConfig(id: unknown): Promise<ToolsConfigLike>;
+    getResourceToolsConfig(
+      id: unknown,
+      options?: { signal?: AbortSignal | null },
+    ): Promise<ToolsConfigLike>;
     saveResourceToolPrefs(id: unknown, body: Record<string, unknown>): ToolsPrefsResultLike;
   };
   tokens: {
@@ -169,6 +174,11 @@ interface RouteRequest {
 
 /** Fastify reply seam。 */
 interface RouteReply {
+  raw?: {
+    once?: (event: string, listener: () => void) => unknown;
+    removeListener?: (event: string, listener: () => void) => unknown;
+    writableEnded?: boolean;
+  };
   header(name: string, value: string): RouteReply;
   type(value: string): RouteReply;
   code(status: number): RouteReply;
@@ -344,7 +354,14 @@ export async function handleCheckServer(
     });
     return sendData(reply, result);
   }
-  const result = await context.b5b.admin.checks.checkResource(id);
+  const { signal, cleanup } = requestAbortSignal(request, reply);
+  let result: CheckResultLike;
+  try {
+    result = await context.b5b.admin.checks.checkResource(id, { signal });
+  } finally {
+    cleanup();
+  }
+  if (signal.aborted) return sendData(reply, { cancelled: true });
   result.server = context.b5b.admin.resources.serialize(
     context.b5b.admin.repo.getResourceRow(id),
     publicInfoFor(context, request),
@@ -373,19 +390,30 @@ export async function handleTestCall(
     throw new HttpError(400, '内置端点不支持试调用', { code: 'builtin_not_supported' });
   }
   const username = await adminUsername(context);
-  const result = await context.b5b.admin.testCall.run(id, request.body || {}, (payload) => {
-    writeAudit(
-      context,
-      request,
-      'mcp.test_call',
-      {
-        targetType: 'mcp',
-        ...payload,
-        detail: filterAuditDetail('mcp.test_call', payload?.detail),
+  const { signal, cleanup } = requestAbortSignal(request, reply);
+  let result: unknown;
+  try {
+    result = await context.b5b.admin.testCall.run(
+      id,
+      request.body || {},
+      (payload) => {
+        writeAudit(
+          context,
+          request,
+          'mcp.test_call',
+          {
+            targetType: 'mcp',
+            ...payload,
+            detail: filterAuditDetail('mcp.test_call', payload?.detail),
+          },
+          username,
+        );
       },
-      username,
+      { signal },
     );
-  });
+  } finally {
+    cleanup();
+  }
   return sendData(reply, result);
 }
 
@@ -412,7 +440,13 @@ export async function handleGetServerTools(
     });
   }
   const info = publicInfoFor(context, request);
-  const config = await admin.tools.getResourceToolsConfig(id);
+  const { signal, cleanup } = requestAbortSignal(request, reply);
+  let config: ToolsConfigLike;
+  try {
+    config = await admin.tools.getResourceToolsConfig(id, { signal });
+  } finally {
+    cleanup();
+  }
   config.server = admin.resources.serialize(admin.repo.getResourceRow(id), info);
   return sendData(reply, config);
 }
@@ -446,7 +480,13 @@ export async function handleUpdateServerTools(
     });
     return sendData(reply, result);
   }
-  await admin.tools.getResourceToolsConfig(id);
+  const { signal, cleanup } = requestAbortSignal(request, reply);
+  try {
+    await admin.tools.getResourceToolsConfig(id, { signal });
+    if (signal.aborted) return sendData(reply, { cancelled: true });
+  } finally {
+    cleanup();
+  }
   const result = admin.tools.saveResourceToolPrefs(id, request.body || {});
   result.config = await admin.tools.getResourceToolsConfig(id);
   result.config.server = admin.resources.serialize(admin.repo.getResourceRow(id), info);

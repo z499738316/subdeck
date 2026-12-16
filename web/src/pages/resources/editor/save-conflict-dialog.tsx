@@ -57,13 +57,19 @@ function ConflictSummary({
       data-testid="conflict-server-summary"
       className="rounded-sm border border-border-soft bg-surface-sunken px-3 py-2"
     >
-      <dl className="grid grid-cols-1 gap-x-3 gap-y-1.5 sm:grid-cols-[auto_1fr]">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
         <dt className="text-meta text-muted">{'本地草稿基于修订号 '}</dt>
-        <dd data-testid="conflict-local-revision" className="font-mono text-text">
+        <dd
+          data-testid="conflict-local-revision"
+          className="min-w-0 break-words font-mono text-text"
+        >
           {localRevision}
         </dd>
         <dt className="text-meta text-muted">{'服务端当前修订号 '}</dt>
-        <dd data-testid="conflict-server-revision" className="font-mono text-text">
+        <dd
+          data-testid="conflict-server-revision"
+          className="min-w-0 break-words font-mono text-text"
+        >
           {serverRevision}
         </dd>
         <dt className="text-meta text-muted">{'服务端名称 '}</dt>
@@ -75,14 +81,14 @@ function ConflictSummary({
           {serverName}
         </dd>
         <dt className="text-meta text-muted">{'服务端更新时间 '}</dt>
-        <dd data-testid="conflict-server-updated-at" className="text-text">
+        <dd data-testid="conflict-server-updated-at" className="min-w-0 break-words text-text">
           {serverUpdatedAt}
         </dd>
         {summary.revision !== null && !serverLoading ? (
           <>
             <dt className="text-meta text-muted">{'服务端状态 '}</dt>
-            <dd data-testid="conflict-server-enabled" className="text-text">
-              {summary.enabled ? '已启用' : '已停用'}
+            <dd data-testid="conflict-server-enabled" className="min-w-0 break-words text-text">
+              {summary.enabled ? '启用' : '停用'}
             </dd>
           </>
         ) : null}
@@ -270,7 +276,7 @@ export function SaveConflictDialog(props: SaveConflictDialogProps) {
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent size="md" data-testid="editor-conflict" hideClose={saving}>
         <DialogHeader>
-          <DialogTitle>资源已在其他地方被修改</DialogTitle>
+          <DialogTitle>资源在其他地方被修改</DialogTitle>
           <DialogDescription>继续保存会覆盖服务端的新版本，请选择处理方式。</DialogDescription>
         </DialogHeader>
         <ConflictDialogBody

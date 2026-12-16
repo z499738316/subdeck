@@ -1,11 +1,14 @@
 /* B3b aggregates 3.0 repository（隐藏链接/订阅状态/版本/缓存/资源读取）。 */
-import { normalizeSubscriptionNames } from '../subscription-id.js';
+import { normalizeSubscriptionNames, subscriptionMemberName } from '../subscription-id.js';
 import {
   localSubscriptionNames as readLocalSubscriptionNames,
   pendingCleanupNames as readPendingCleanupNames,
 } from '../subscriptions/repository.js';
 import { chunksOf, cleanIds, parseJson } from './repository.js';
+import { versionRowFns } from './versions.js';
 import { bindRepo } from './bind.js';
+import { syncHiddenAggregateAccessKey } from './access-keys/migrate.js';
+import type { B3bCrypto } from '../crypto.js';
 import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
 
 export interface HiddenAggregateRow extends SqlRow {
@@ -13,7 +16,7 @@ export interface HiddenAggregateRow extends SqlRow {
   slug: string;
   name: string;
   config: string | null;
-  access_token: string | null;
+  key_cipher: string | null;
   revision: number;
 }
 
@@ -132,87 +135,116 @@ function subscriptionLinkNames(row: HiddenAggregateRow): string[] {
 function hiddenRows(db: PlatformDatabase): HiddenAggregateRow[] {
   return db
     .prepare(
-      "SELECT id, slug, name, config, access_token, revision FROM aggregates WHERE hidden = 1 AND kind = 'substore' ORDER BY id ASC",
+      `SELECT a.id, a.slug, a.name, a.config, a.revision,
+              (SELECT k.key_cipher FROM aggregate_access_keys k
+                WHERE k.aggregate_id = a.id AND k.enabled = 1
+                ORDER BY k.is_legacy DESC, k.created_at ASC, k.id ASC LIMIT 1) AS key_cipher
+         FROM aggregates a
+        WHERE a.hidden = 1 AND a.kind = 'substore'
+        ORDER BY a.id ASC`,
     )
     .all() as HiddenAggregateRow[];
 }
 
-function linkView(row: HiddenAggregateRow): HiddenLinkView {
+function hiddenToken(crypto: B3bCrypto, row: HiddenAggregateRow): string {
+  if (!row.key_cipher) return '';
+  try {
+    const value = crypto.decryptSecret(row.key_cipher);
+    return typeof value === 'string' ? value : '';
+  } catch {
+    return '';
+  }
+}
+
+function linkView(row: HiddenAggregateRow, crypto: B3bCrypto): HiddenLinkView {
   return {
     id: Number(row.id),
     slug: row.slug,
     name: row.name,
     publicPath: `/sub/${row.slug}`,
-    accessToken: row.access_token || '',
+    accessToken: hiddenToken(crypto, row),
     revision: Number(row.revision),
   };
 }
 
-function findHiddenLink(db: PlatformDatabase, name: unknown): HiddenLinkView | null {
-  const row = hiddenRows(db).find((item) => subscriptionLinkNames(item).includes(String(name)));
-  return row ? linkView(row) : null;
-}
-
-function listHiddenLinks(db: PlatformDatabase): HiddenLinkView[] {
-  return hiddenRows(db).map(linkView);
-}
-
-function listHiddenLinkEntries(db: PlatformDatabase): HiddenLinkEntry[] {
-  return hiddenRows(db).map((row) => ({
-    link: linkView(row),
-    subscriptionNames: subscriptionLinkNames(row),
-  }));
-}
-
 function updateHiddenLinkToken(
   db: PlatformDatabase,
+  crypto: B3bCrypto,
   name: unknown,
   token: string | null | undefined,
   now: string,
 ): number {
   const rows = hiddenRows(db).filter((row) => subscriptionLinkNames(row).includes(String(name)));
-  for (const row of rows) {
-    db.prepare('UPDATE aggregates SET access_token = ?, updated_at = ? WHERE id = ?').run(
-      token || null,
-      now,
-      Number(row.id),
-    );
+  if (!rows.length) return 0;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const row of rows) {
+      syncHiddenAggregateAccessKey(db, crypto, row.id, token, now);
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* 已回滚 */
+    }
+    throw err;
   }
   return rows.length;
 }
 
 function updateHiddenLinkTokenById(
   db: PlatformDatabase,
+  crypto: B3bCrypto,
   id: unknown,
   token: string | null | undefined,
   now: string,
 ): number {
-  const result = db
-    .prepare('UPDATE aggregates SET access_token = ?, updated_at = ? WHERE id = ?')
-    .run(token || null, now, Number(id));
-  return Number(result.changes || 0);
+  const row = db.prepare('SELECT id FROM aggregates WHERE id = ?').get(Number(id)) as
+    { id: number } | undefined;
+  if (!row) return 0;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    syncHiddenAggregateAccessKey(db, crypto, row.id, token, now);
+    db.exec('COMMIT');
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* 已回滚 */
+    }
+    throw err;
+  }
+  return 1;
 }
 
 function insertHiddenLink(
   db: PlatformDatabase,
+  crypto: B3bCrypto,
   { slug, name, subscriptionName, accessToken, now }: HiddenLinkInput,
 ): number {
-  const result = db
-    .prepare(
-      `INSERT INTO aggregates
-        (slug, name, kind, collection, rule_ids, rule_policies, options, config,
-         access_token, enabled, hidden, revision, created_at, updated_at)
-       VALUES (?, ?, 'substore', '', '[]', '{}', '{}', ?, ?, 1, 1, 1, ?, ?)`,
-    )
-    .run(
-      slug,
-      name,
-      JSON.stringify({ subscriptions: [subscriptionName] }),
-      accessToken || null,
-      now,
-      now,
-    );
-  return Number(result.lastInsertRowid);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = db
+      .prepare(
+        `INSERT INTO aggregates
+          (slug, name, kind, collection, rule_ids, rule_policies, options, config,
+           access_token, access_keys_migrated, enabled, hidden, revision, created_at, updated_at)
+         VALUES (?, ?, 'substore', '', '[]', '{}', '{}', ?, NULL, 1, 1, 1, 1, ?, ?)`,
+      )
+      .run(slug, name, JSON.stringify({ subscriptions: [subscriptionName] }), now, now);
+    const id = Number(result.lastInsertRowid);
+    syncHiddenAggregateAccessKey(db, crypto, id, accessToken, now);
+    db.exec('COMMIT');
+    return id;
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* 已回滚 */
+    }
+    throw err;
+  }
 }
 
 function countHiddenLinksForSubscription(db: PlatformDatabase, name: unknown): number {
@@ -220,14 +252,50 @@ function countHiddenLinksForSubscription(db: PlatformDatabase, name: unknown): n
 }
 
 function deleteHiddenLinksForSubscription(db: PlatformDatabase, name: unknown): number {
-  const ids = hiddenRows(db)
-    .filter((row) => subscriptionLinkNames(row).includes(String(name)))
-    .map((row) => Number(row.id));
-  if (!ids.length) return 0;
-  const placeholders = ids.map(() => '?').join(',');
-  return Number(
-    db.prepare(`DELETE FROM aggregates WHERE id IN (${placeholders})`).run(...ids).changes,
-  );
+  const target = String(name);
+  const rows = hiddenRows(db);
+  const singleIds: number[] = [];
+  const multiUpdates: Array<{ id: number; config: Record<string, unknown> }> = [];
+  for (const row of rows) {
+    const names = subscriptionLinkNames(row);
+    if (!names.includes(target)) continue;
+    if (names.length === 1) {
+      singleIds.push(Number(row.id));
+      continue;
+    }
+    const config = parseJson(row.config, {}) as Record<string, unknown>;
+    if (!Array.isArray(config.subscriptions)) continue;
+    const remaining = config.subscriptions.filter(
+      (item) => subscriptionMemberName(item) !== target,
+    );
+    if (remaining.length === config.subscriptions.length) continue;
+    multiUpdates.push({ id: Number(row.id), config: { ...config, subscriptions: remaining } });
+  }
+  if (!singleIds.length && !multiUpdates.length) return 0;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    if (singleIds.length) {
+      const placeholders = singleIds.map(() => '?').join(',');
+      db.prepare(`DELETE FROM aggregate_access_keys WHERE aggregate_id IN (${placeholders})`).run(
+        ...singleIds,
+      );
+      db.prepare(`DELETE FROM aggregates WHERE id IN (${placeholders})`).run(...singleIds);
+    }
+    const update = db.prepare(
+      'UPDATE aggregates SET config = ?, revision = revision + 1, updated_at = ? WHERE id = ?',
+    );
+    const now = new Date().toISOString();
+    for (const item of multiUpdates) update.run(JSON.stringify(item.config), now, item.id);
+    db.exec('COMMIT');
+    return singleIds.length + multiUpdates.length;
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* 已回滚 */
+    }
+    throw err;
+  }
 }
 
 function listSubscriptionStates(db: PlatformDatabase): Map<string, boolean> {
@@ -340,122 +408,6 @@ function countEnabledUpstreamKeys(db: PlatformDatabase, resourceId: unknown): nu
   );
 }
 
-function findAggregateVersionRow(
-  db: PlatformDatabase,
-  id: unknown,
-  aggregateId: unknown,
-): AggregateVersionRow | null {
-  return (
-    (db
-      .prepare('SELECT * FROM aggregate_versions WHERE id = ? AND aggregate_id = ?')
-      .get(Number(id), Number(aggregateId)) as AggregateVersionRow) || null
-  );
-}
-
-function findAggregateVersionByHash(
-  db: PlatformDatabase,
-  aggregateId: unknown,
-  hash: unknown,
-): AggregateVersionRow | null {
-  return (
-    (db
-      .prepare(
-        'SELECT * FROM aggregate_versions WHERE aggregate_id = ? AND content_hash = ? ORDER BY version_no DESC LIMIT 1',
-      )
-      .get(Number(aggregateId), String(hash)) as AggregateVersionRow) || null
-  );
-}
-
-function findLatestAggregateVersion(
-  db: PlatformDatabase,
-  aggregateId: unknown,
-): AggregateVersionRow | null {
-  return (
-    (db
-      .prepare(
-        'SELECT * FROM aggregate_versions WHERE aggregate_id = ? ORDER BY version_no DESC LIMIT 1',
-      )
-      .get(Number(aggregateId)) as AggregateVersionRow) || null
-  );
-}
-
-function insertAggregateVersion(
-  db: PlatformDatabase,
-  row: AggregateVersionInsert,
-): AggregateVersionRow {
-  const result = db
-    .prepare(
-      `INSERT INTO aggregate_versions
-        (aggregate_id, version_no, created_at, actor, source, content_bytes, content_hash,
-         summary, config_json, restored_from_version_no)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      Number(row.aggregateId),
-      Number(row.versionNo),
-      row.createdAt,
-      row.actor || '',
-      row.source,
-      Number(row.contentBytes) || 0,
-      row.contentHash,
-      JSON.stringify(row.summary || {}),
-      JSON.stringify(row.configJson || {}),
-      row.restoredFromVersionNo ?? null,
-    );
-  return db
-    .prepare('SELECT * FROM aggregate_versions WHERE id = ?')
-    .get(result.lastInsertRowid) as AggregateVersionRow;
-}
-
-function listAggregateVersionRows(
-  db: PlatformDatabase,
-  aggregateId: unknown,
-  limit: unknown,
-  offset: unknown,
-): AggregateVersionRow[] {
-  return db
-    .prepare(
-      'SELECT * FROM aggregate_versions WHERE aggregate_id = ? ORDER BY version_no DESC LIMIT ? OFFSET ?',
-    )
-    .all(Number(aggregateId), Number(limit), Number(offset)) as AggregateVersionRow[];
-}
-
-function countAggregateVersions(db: PlatformDatabase, aggregateId: unknown): number {
-  return Number(
-    (
-      db
-        .prepare('SELECT COUNT(*) AS n FROM aggregate_versions WHERE aggregate_id = ?')
-        .get(Number(aggregateId)) as { n?: number } | undefined
-    )?.n || 0,
-  );
-}
-
-function listAggregateVersionRowsForDiff(
-  db: PlatformDatabase,
-  aggregateId: unknown,
-): AggregateVersionRow[] {
-  return db
-    .prepare('SELECT * FROM aggregate_versions WHERE aggregate_id = ? ORDER BY version_no DESC')
-    .all(Number(aggregateId)) as AggregateVersionRow[];
-}
-
-function listAggregateVersionRowsForCleanup(
-  db: PlatformDatabase,
-  aggregateId: unknown,
-): VersionCleanupRow[] {
-  return db
-    .prepare(
-      'SELECT id, version_no, created_at FROM aggregate_versions WHERE aggregate_id = ? ORDER BY version_no DESC',
-    )
-    .all(Number(aggregateId)) as VersionCleanupRow[];
-}
-
-function deleteAggregateVersionRows(db: PlatformDatabase, ids: number[]) {
-  if (!ids.length) return { changes: 0 };
-  const placeholders = ids.map(() => '?').join(',');
-  return db.prepare(`DELETE FROM aggregate_versions WHERE id IN (${placeholders})`).run(...ids);
-}
-
 function listSubscriptionContentCache(
   db: PlatformDatabase,
   aggregateId: unknown,
@@ -520,12 +472,6 @@ function clearTvboxCache(db: PlatformDatabase, aggregateId: unknown): void {
 }
 
 const HIDDEN_FNS = {
-  findHiddenLink,
-  listHiddenLinks,
-  listHiddenLinkEntries,
-  updateHiddenLinkToken,
-  updateHiddenLinkTokenById,
-  insertHiddenLink,
   countHiddenLinksForSubscription,
   deleteHiddenLinksForSubscription,
 };
@@ -545,17 +491,6 @@ const RESOURCE_FNS = {
   countEnabledUpstreamKeys,
   countAggregateKeys,
 };
-const VERSION_FNS = {
-  findAggregateVersionRow,
-  findAggregateVersionByHash,
-  findLatestAggregateVersion,
-  insertAggregateVersion,
-  listAggregateVersionRows,
-  countAggregateVersions,
-  listAggregateVersionRowsForDiff,
-  listAggregateVersionRowsForCleanup,
-  deleteAggregateVersionRows,
-};
 const CACHE_FNS = {
   listSubscriptionContentCache,
   clearSubscriptionContentCache,
@@ -564,12 +499,28 @@ const CACHE_FNS = {
   clearTvboxCache,
 };
 
-export function createAggregateDataRepository(db: PlatformDatabase) {
+export function createAggregateDataRepository(db: PlatformDatabase, crypto: B3bCrypto) {
+  if (!crypto) throw new Error('createAggregateDataRepository 需要 crypto');
   return {
+    findHiddenLink: (name: unknown): HiddenLinkView | null => {
+      const row = hiddenRows(db).find((item) => subscriptionLinkNames(item).includes(String(name)));
+      return row ? linkView(row, crypto) : null;
+    },
+    listHiddenLinks: (): HiddenLinkView[] => hiddenRows(db).map((row) => linkView(row, crypto)),
+    listHiddenLinkEntries: (): HiddenLinkEntry[] =>
+      hiddenRows(db).map((row) => ({
+        link: linkView(row, crypto),
+        subscriptionNames: subscriptionLinkNames(row),
+      })),
     ...bindRepo(db, HIDDEN_FNS),
+    updateHiddenLinkToken: (name: unknown, token: string | null | undefined, now: string) =>
+      updateHiddenLinkToken(db, crypto, name, token, now),
+    updateHiddenLinkTokenById: (id: unknown, token: string | null | undefined, now: string) =>
+      updateHiddenLinkTokenById(db, crypto, id, token, now),
+    insertHiddenLink: (link: HiddenLinkInput) => insertHiddenLink(db, crypto, link),
     ...bindRepo(db, STATE_FNS),
     ...bindRepo(db, RESOURCE_FNS),
-    ...bindRepo(db, VERSION_FNS),
+    ...versionRowFns(db),
     ...bindRepo(db, CACHE_FNS),
   };
 }

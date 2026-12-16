@@ -9,7 +9,7 @@ import type { TestContext } from 'node:test';
 import { Database } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PlatformError } from '../src/platform/errors.js';
-import { initDb } from '../src/platform/db.js';
+import { initDb, recoverFromRollbackCopies } from '../src/platform/db.js';
 import { createBackup } from '../src/platform/backup.js';
 import { RESTORE_FOREIGN_KEY_CONFLICT_MESSAGE, restoreBackup } from '../src/platform/restore.js';
 import type { RestoreFsOps } from '../src/platform/restore.js';
@@ -636,4 +636,414 @@ test('L2 恢复加固：manifest lstat 拒符号链接/非普通文件、既有�
       err.message.includes('普通文件'),
   );
   assert.deepEqual(topLevelSnapshot(target.dataDir), before);
+});
+
+function assertRecoveredOldTarget(old: LiveFixture): void {
+  assertOldTargetOpens(old);
+  assert.equal(
+    fs.readdirSync(old.dataDir).some((name) => name.startsWith('.rollback-')),
+    true,
+    '人工恢复不删除回滚副本',
+  );
+  const db = new Database(`${pathToFileURL(old.dbPath).href}?immutable=1`, { readOnly: true });
+  try {
+    const resource = db.prepare('SELECT slug FROM resources WHERE id = 1').get() as
+      Record<string, unknown> | undefined;
+    assert.equal(String(resource?.slug), 'old-res');
+  } finally {
+    db.close();
+  }
+}
+
+function dirMode(dir: string): number {
+  return fs.statSync(dir).mode & 0o777;
+}
+
+function restoreFileNames(dir: string): string[] {
+  return fs
+    .readdirSync(dir)
+    .filter(
+      (name) => name.startsWith('.subdeck.db.restore-') || name.startsWith('.secret.key.restore-'),
+    );
+}
+
+test('非 --force 拒绝先于目录权限修改：0755/字节不变、无 backups/临时残留、CLI 退出 2', (t) => {
+  const scenario = setupScenario(t);
+  fs.chmodSync(scenario.old.dataDir, 0o755);
+  const before = topLevelSnapshot(scenario.old.dataDir);
+  const result = runCli(RESTORE_CLI, [
+    '--backup',
+    scenario.backupDir,
+    '--data-dir',
+    scenario.old.dataDir,
+  ]);
+  assert.equal(result.status, 2);
+  assert.equal(dirMode(scenario.old.dataDir), 0o755, '拒绝不得 chmod 目标目录');
+  assert.deepEqual(topLevelSnapshot(scenario.old.dataDir), before, '目标字节不变');
+  assert.equal(fs.existsSync(path.join(scenario.old.dataDir, 'backups')), false);
+  assert.equal(restoreFileNames(scenario.old.dataDir).length, 0);
+  assert.equal(result.stderr.includes(scenario.old.dataDir), false, '错误不输出绝对路径');
+  assert.equal(
+    expectPlatformError(
+      () =>
+        restoreBackup({
+          backupDir: scenario.backupDir,
+          dataDir: scenario.old.dataDir,
+          force: false,
+        }),
+      'RESTORE_TARGET_NOT_EMPTY',
+    ).message.includes('--force'),
+    true,
+  );
+  assert.equal(dirMode(scenario.old.dataDir), 0o755);
+  assert.equal(fs.existsSync(path.join(scenario.old.dataDir, 'backups')), false);
+});
+
+test('目标旧库外键冲突：--force 展开前 fail-closed，权限/字节不变且无残留目录', (t) => {
+  const scenario = setupScenario(t);
+  addForeignKeyConflictRow(scenario.old.dbPath);
+  fs.chmodSync(scenario.old.dataDir, 0o755);
+  const before = topLevelSnapshot(scenario.old.dataDir);
+  const error = expectPlatformError(
+    () =>
+      restoreBackup({
+        backupDir: scenario.backupDir,
+        dataDir: scenario.old.dataDir,
+        force: true,
+      }),
+    'RESTORE_TARGET_FOREIGN_KEY_CONFLICT',
+  );
+  assert.match(error.message, /外键/);
+  assert.equal(dirMode(scenario.old.dataDir), 0o755, '冲突拒绝不得 chmod 目标目录');
+  assert.deepEqual(topLevelSnapshot(scenario.old.dataDir), before, '目标逐字节不变');
+  assert.equal(fs.existsSync(path.join(scenario.old.dataDir, 'backups')), false);
+  assert.equal(restoreFileNames(scenario.old.dataDir).length, 0);
+  const cli = runCli(RESTORE_CLI, [
+    '--backup',
+    scenario.backupDir,
+    '--data-dir',
+    scenario.old.dataDir,
+    '--force',
+  ]);
+  assert.equal(cli.status, 1);
+  assert.match(cli.stderr, /外键/);
+  assert.equal(cli.stderr.includes(scenario.old.dataDir), false);
+  assert.equal(dirMode(scenario.old.dataDir), 0o755);
+  assert.deepEqual(topLevelSnapshot(scenario.old.dataDir), before);
+  assert.equal(fs.existsSync(path.join(scenario.old.dataDir, 'backups')), false);
+});
+
+test('B8 自动回滚失败：保留 .rollback-* 与 pre-restore 副本，错误明确需人工处理并可恢复', (t) => {
+  const scenario = setupScenario(t);
+  const fsOps: Partial<RestoreFsOps> = {
+    renameSync: (oldPath, newPath) => {
+      if (path.basename(newPath) === 'secret.key') throw new Error('injected key rename failure');
+      fs.renameSync(oldPath, newPath);
+    },
+  };
+  const rollbackFsOps: Partial<RestoreFsOps> = {
+    copyFileSync: () => {
+      throw new Error('injected rollback copy failure');
+    },
+  };
+  let caught: unknown;
+  try {
+    restoreBackup({
+      backupDir: scenario.backupDir,
+      dataDir: scenario.old.dataDir,
+      force: true,
+      fsOps,
+      rollbackFsOps,
+    });
+  } catch (err) {
+    caught = err;
+  }
+  assert.ok(caught instanceof PlatformError, `应抛 PlatformError: ${String(caught)}`);
+  assert.equal(caught.code, 'RESTORE_ROLLBACK_FAILED');
+  assert.match(caught.message, /恢复未完成，需人工处理/);
+  assert.match(caught.message, /\.rollback-/);
+  assert.match(caught.message, /pre-restore-/);
+  assert.equal(caught.message.includes(scenario.old.dataDir), false);
+  assert.equal(caught.message.includes(scenario.old.token), false);
+  const rollbackNames = fs
+    .readdirSync(scenario.old.dataDir)
+    .filter((name) => name.startsWith('.rollback-'));
+  assert.ok(rollbackNames.length >= 2, '必须保留 rollback 副本');
+  for (const name of rollbackNames) {
+    assert.equal(dirMode(path.join(scenario.old.dataDir, name)), 0o600, `${name} 权限受限`);
+  }
+  assertPreRestoreBackup(scenario.old.dataDir, scenario.old.marker);
+  assert.equal(restoreFileNames(scenario.old.dataDir).length, 0, '未入位临时文件清理');
+});
+
+test('B8 人工恢复脚本：--recover-rollback 需 --force，恢复旧 DB/key 且保留副本', (t) => {
+  const scenario = setupScenario(t);
+  const fsOps: Partial<RestoreFsOps> = {
+    renameSync: (oldPath, newPath) => {
+      if (path.basename(newPath) === 'secret.key') throw new Error('injected key rename failure');
+      fs.renameSync(oldPath, newPath);
+    },
+  };
+  const rollbackFsOps: Partial<RestoreFsOps> = {
+    copyFileSync: () => {
+      throw new Error('injected rollback copy failure');
+    },
+  };
+  expectPlatformError(
+    () =>
+      restoreBackup({
+        backupDir: scenario.backupDir,
+        dataDir: scenario.old.dataDir,
+        force: true,
+        fsOps,
+        rollbackFsOps,
+      }),
+    'RESTORE_ROLLBACK_FAILED',
+  );
+  const missingForce = runCli(RESTORE_CLI, [
+    '--recover-rollback',
+    scenario.old.dataDir,
+    '--data-dir',
+    scenario.old.dataDir,
+  ]);
+  assert.equal(missingForce.status, 2);
+  assert.match(missingForce.stderr, /--force/);
+  const result = runCli(RESTORE_CLI, [
+    '--recover-rollback',
+    scenario.old.dataDir,
+    '--data-dir',
+    scenario.old.dataDir,
+    '--force',
+  ]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /recovered=true stamp=/);
+  assert.match(result.stdout, /integrity=ok/);
+  assert.equal(result.stdout.includes(scenario.old.dataDir), false);
+  assert.equal(result.stderr.includes(scenario.old.token), false);
+  assertRecoveredOldTarget(scenario.old);
+});
+
+function copySidecars(sourceDbPath: string, targetDbPath: string): void {
+  for (const suffix of TARGET_SIDECARS) {
+    const source = `${sourceDbPath}${suffix}`;
+    if (!fs.existsSync(source)) continue;
+    const target = `${targetDbPath}${suffix}`;
+    fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
+    fs.chmodSync(target, 0o600);
+  }
+}
+
+function seedWalRollbackBundle(t: TestContext): {
+  rollbackDir: string;
+  rollbackDbPath: string;
+} {
+  const rollbackDir = makeTempDir(t, 'subdeck-rollback-wal-');
+  const source = createKeylessLive(t, 'wal-src');
+  const walDb = new Database(source.dbPath);
+  const rollbackDbPath = path.join(rollbackDir, '.rollback-walrepro-subdeck.db');
+  try {
+    walDb.exec('PRAGMA journal_mode = WAL');
+    walDb.exec('PRAGMA wal_autocheckpoint = 0');
+    walDb
+      .prepare(
+        "INSERT OR REPLACE INTO app_meta (key, value, updated_at) VALUES ('wal-marker', 'committed-in-wal', ?)",
+      )
+      .run(NOW);
+    fs.copyFileSync(source.dbPath, rollbackDbPath, fs.constants.COPYFILE_EXCL);
+    fs.chmodSync(rollbackDbPath, 0o600);
+    copySidecars(source.dbPath, rollbackDbPath);
+    const keyCopy = path.join(rollbackDir, '.rollback-walrepro-secret.key');
+    assert.equal(fs.existsSync(keyCopy), false);
+  } finally {
+    walDb.close();
+  }
+  const mainOnly = new Database(`${pathToFileURL(rollbackDbPath).href}?immutable=1`, {
+    readOnly: true,
+  });
+  try {
+    const absent = mainOnly.prepare("SELECT value FROM app_meta WHERE key = 'wal-marker'").get() as
+      Record<string, unknown> | undefined;
+    assert.equal(absent, undefined, '主库文件不含仅存在于 WAL 的行');
+  } finally {
+    mainOnly.close();
+  }
+  return { rollbackDir, rollbackDbPath };
+}
+
+function createKeylessTargetWithMarker(t: TestContext): { dataDir: string; dbPath: string } {
+  const target = createKeylessLive(t, 'wal-target');
+  const db = new Database(target.dbPath);
+  try {
+    db.prepare(
+      "INSERT OR REPLACE INTO app_meta (key, value, updated_at) VALUES ('target-marker', 'old-target', ?)",
+    ).run(NOW);
+  } finally {
+    db.close();
+  }
+  return { dataDir: target.dataDir, dbPath: target.dbPath };
+}
+
+function assertRecoveredWalTarget(
+  target: { dataDir: string; dbPath: string },
+  rollbackDbPath: string,
+  summary: Awaited<ReturnType<typeof recoverFromRollbackCopies>>,
+): void {
+  assert.equal(summary.restored, true);
+  assert.equal(summary.integrity, 'ok');
+  assert.equal(summary.key_present, false);
+  assert.equal(summary.row_counts.resources, 1);
+  assert.match(String(summary.pre_restore), /^pre-restore-recover-/);
+  const preDir = path.join(target.dataDir, 'backups', String(summary.pre_restore));
+  assert.equal(fs.existsSync(path.join(preDir, 'subdeck.db')), true, '覆盖前保存旧目标原始副本');
+  const recovered = new Database(target.dbPath);
+  try {
+    const marker = recovered
+      .prepare("SELECT value FROM app_meta WHERE key = 'wal-marker'")
+      .get() as { value?: string } | undefined;
+    assert.equal(marker?.value, 'committed-in-wal', '已提交 WAL 行不得丢失');
+    const old = recovered
+      .prepare("SELECT value FROM app_meta WHERE key = 'target-marker'")
+      .get() as { value?: string } | undefined;
+    assert.equal(old, undefined, '目标被回滚副本替换');
+    const integrity = recovered
+      .prepare('PRAGMA integrity_check')
+      .all()
+      .map((row) => row.integrity_check)
+      .join('; ');
+    assert.equal(integrity, 'ok');
+  } finally {
+    recovered.close();
+  }
+  assert.equal(fs.existsSync(rollbackDbPath), true, '源回滚副本保留');
+  assert.equal(fs.existsSync(rollbackDbPath + '-wal'), true, '源 WAL 副本保留');
+}
+
+test('B8 人工恢复含已提交 WAL 行：按 stamp 恢复 DB+sidecar，行不丢、计数/完整性校验包含 WAL', (t) => {
+  const { rollbackDir, rollbackDbPath } = seedWalRollbackBundle(t);
+  const target = createKeylessTargetWithMarker(t);
+  const summary = recoverFromRollbackCopies({
+    rollbackDir,
+    dataDir: target.dataDir,
+    force: true,
+    stamp: 'walrepro',
+  });
+  assertRecoveredWalTarget(target, rollbackDbPath, summary);
+});
+
+test('B8 人工恢复失败注入：替换失败回滚目标原有文件并保留 pre-restore 安全副本', (t) => {
+  const target = createLive(t, 'recover-fail-target');
+  const rollbackDir = makeTempDir(t, 'subdeck-rollback-fail-');
+  const source = createLive(t, 'recover-fail-src');
+  const rollbackDb = path.join(rollbackDir, '.rollback-failstamp-subdeck.db');
+  const rollbackKey = path.join(rollbackDir, '.rollback-failstamp-secret.key');
+  fs.copyFileSync(source.dbPath, rollbackDb);
+  fs.chmodSync(rollbackDb, 0o600);
+  fs.copyFileSync(source.keyPath, rollbackKey);
+  fs.chmodSync(rollbackKey, 0o600);
+  const before = topLevelSnapshot(target.dataDir);
+  expectPlatformError(
+    () =>
+      recoverFromRollbackCopies({
+        rollbackDir,
+        dataDir: target.dataDir,
+        force: true,
+        stamp: 'failstamp',
+        fsOps: {
+          renameSync: (oldPath, newPath) => {
+            if (path.basename(newPath) === 'subdeck.db') {
+              throw new Error('injected recover rename failure');
+            }
+            fs.renameSync(oldPath, newPath);
+          },
+        },
+      }),
+    'RESTORE_WRITE_FAILED',
+  );
+  assert.deepEqual(topLevelSnapshot(target.dataDir), before, '失败后目标逐字节还原');
+  const leftovers = fs
+    .readdirSync(target.dataDir)
+    .filter((name) => name.startsWith('.recover-prev-') || name.startsWith('.recover-new-'));
+  assert.equal(leftovers.length, 0, '失败回滚后清理临时副本');
+  const backups = fs
+    .readdirSync(path.join(target.dataDir, 'backups'))
+    .filter((name) => name.startsWith('pre-restore-recover-'));
+  assert.equal(backups.length, 1, '失败也保留覆盖前安全副本');
+  assert.ok(fs.existsSync(rollbackDb), '源回滚副本保留');
+});
+
+test('B8 人工恢复回滚失败：保留 .recover-prev-* 副本并明确需人工处理', (t) => {
+  const target = createLive(t, 'recover-double-fail-target');
+  const rollbackDir = makeTempDir(t, 'subdeck-rollback-double-fail-');
+  const source = createLive(t, 'recover-double-fail-src');
+  const rollbackDb = path.join(rollbackDir, '.rollback-doublefail-subdeck.db');
+  const rollbackKey = path.join(rollbackDir, '.rollback-doublefail-secret.key');
+  fs.copyFileSync(source.dbPath, rollbackDb);
+  fs.chmodSync(rollbackDb, 0o600);
+  fs.copyFileSync(source.keyPath, rollbackKey);
+  fs.chmodSync(rollbackKey, 0o600);
+  const targetDbPath = path.join(target.dataDir, 'subdeck.db');
+  const caught = expectPlatformError(
+    () =>
+      recoverFromRollbackCopies({
+        rollbackDir,
+        dataDir: target.dataDir,
+        force: true,
+        stamp: 'doublefail',
+        fsOps: {
+          renameSync: (oldPath, newPath) => {
+            if (path.basename(newPath) === 'subdeck.db') {
+              throw new Error('injected recover rename failure');
+            }
+            fs.renameSync(oldPath, newPath);
+          },
+          copyFileSync: (sourcePath, targetPath, mode) => {
+            if (targetPath === targetDbPath) {
+              throw new Error('injected recover rollback copy failure');
+            }
+            fs.copyFileSync(sourcePath, targetPath, mode);
+          },
+        },
+      }),
+    'RESTORE_ROLLBACK_FAILED',
+  );
+  assert.match(caught.message, /需人工处理/);
+  assert.equal(caught.message.includes(target.dataDir), false);
+  assert.equal(caught.message.includes(target.token), false);
+  const kept = fs.readdirSync(target.dataDir).filter((name) => name.startsWith('.recover-prev-'));
+  assert.ok(kept.length >= 1, '回滚失败必须保留 .recover-prev-* 副本');
+  for (const name of kept) {
+    assert.equal(dirMode(path.join(target.dataDir, name)), 0o600);
+  }
+  assert.ok(fs.existsSync(rollbackDb), '源回滚副本保留');
+});
+
+test('B8 目标旧库外键预检包含 WAL：WAL 中已提交冲突行在 --force 改动前被拒绝', (t) => {
+  const fresh = createLive(t, 'wal-fk-new');
+  const backupDir = path.join(makeTempDir(t), 'bundle');
+  createBackup({ dataDir: fresh.dataDir, backupDir, appVersion: '4.22.0' });
+  const target = createLive(t, 'wal-fk-target');
+  const walDb = new Database(target.dbPath);
+  try {
+    walDb.exec('PRAGMA journal_mode = WAL');
+    walDb.exec('PRAGMA wal_autocheckpoint = 0');
+    walDb.exec('PRAGMA foreign_keys = OFF');
+    walDb
+      .prepare(
+        "INSERT INTO aggregate_access_keys (aggregate_id, name, key_cipher, key_digest, created_at, updated_at) VALUES (999, 'wal-fk-conflict', '', 'wal-fk-digest', ?, ?)",
+      )
+      .run(NOW, NOW);
+    assert.equal(fs.existsSync(`${target.dbPath}-wal`), true, '冲突行应位于 WAL');
+    fs.chmodSync(target.dataDir, 0o755);
+    const before = topLevelSnapshot(target.dataDir);
+    const error = expectPlatformError(
+      () => restoreBackup({ backupDir, dataDir: target.dataDir, force: true }),
+      'RESTORE_TARGET_FOREIGN_KEY_CONFLICT',
+    );
+    assert.match(error.message, /外键/);
+    assert.equal(dirMode(target.dataDir), 0o755, '拒绝不得修改目标目录权限');
+    assert.deepEqual(topLevelSnapshot(target.dataDir), before, '目标文件逐字节不变');
+    assert.equal(fs.existsSync(path.join(target.dataDir, 'backups')), false);
+  } finally {
+    walDb.close();
+  }
 });

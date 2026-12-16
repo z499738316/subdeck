@@ -434,9 +434,22 @@ test('S6 token 更新：set/clear 落库且隐藏链接同步', async (t) => {
     body: {},
   });
   assert.equal(link.statusCode, 200, link.payload);
+  const keysForHidden = () =>
+    Number(
+      (
+        ctx.db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM aggregate_access_keys k
+               JOIN aggregates a ON a.id = k.aggregate_id
+              WHERE a.hidden = 1 AND k.enabled = 1`,
+          )
+          .get() as { n: number }
+      ).n,
+    );
   const hiddenBefore = ctx.db.prepare('SELECT access_token FROM aggregates WHERE hidden = 1').get();
   assert.ok(hiddenBefore);
-  assert.equal(hiddenBefore.access_token, TOKEN);
+  assert.equal(hiddenBefore.access_token, null, '隐藏链接不写旧列明文');
+  assert.equal(keysForHidden(), 1, '令牌只写密钥表');
 
   const cleared = await ctx.request('PUT', `/api/v1/subscriptions/${id}`, {
     body: { clearAccessToken: true },
@@ -447,6 +460,7 @@ test('S6 token 更新：set/clear 落库且隐藏链接同步', async (t) => {
   const hiddenAfter = ctx.db.prepare('SELECT access_token FROM aggregates WHERE hidden = 1').get();
   assert.ok(hiddenAfter);
   assert.equal(hiddenAfter.access_token, null);
+  assert.equal(keysForHidden(), 0, '清空令牌删除密钥表行');
 
   const set = await ctx.request('PUT', `/api/v1/subscriptions/${id}`, {
     body: { accessToken: 'fixture-new-token' },
@@ -454,6 +468,11 @@ test('S6 token 更新：set/clear 落库且隐藏链接同步', async (t) => {
   assert.equal(set.statusCode, 200, set.payload);
   assert.equal(json(set).data.subscription.hasAccessToken, true);
   assert.ok(!set.payload.includes('fixture-new-token'));
+  const hiddenSet = ctx.db
+    .prepare('SELECT access_token FROM aggregates WHERE hidden = 1')
+    .get() as { access_token: string | null };
+  assert.equal(hiddenSet.access_token, null);
+  assert.equal(keysForHidden(), 1, '新令牌只写密钥表');
   const toggle = await ctx.request('PUT', `/api/v1/subscriptions/${id}/enabled`, {
     body: { enabled: false },
   });
@@ -613,6 +632,33 @@ test('S4 静态路由边界：POST /subscriptions/preview 不被 :id 遮蔽', as
   assert.equal(json(getPreview).error.code, 'method_not_allowed');
 });
 
+function hiddenLinkEnabledKeyCount(ctx: Context): number {
+  return Number(
+    (
+      ctx.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM aggregate_access_keys k
+             JOIN aggregates a ON a.id = k.aggregate_id
+            WHERE a.hidden = 1 AND k.enabled = 1`,
+        )
+        .get() as { n: number }
+    ).n,
+  );
+}
+
+function assertHiddenLinkStorage(ctx: Context): void {
+  const hidden = ctx.db.prepare('SELECT * FROM aggregates WHERE hidden = 1').all() as Array<{
+    kind: string;
+    access_token: string | null;
+    config: string;
+  }>;
+  assert.equal(hidden.length, 1);
+  assert.equal(hidden[0].kind, 'substore');
+  assert.equal(hidden[0].access_token, null, '创建隐藏链接不写旧列明文');
+  assert.deepEqual(JSON.parse(hidden[0].config), { subscriptions: ['overview'] });
+  assert.equal(hiddenLinkEnabledKeyCount(ctx), 1, '隐藏链接令牌写入密钥表');
+}
+
 test('S9 create-link：完整 URL、目标/选项、复用、停用 409、非法 422、审计脱敏', async (t) => {
   const { ctx } = await makeContext(t);
   const id = idOf('overview');
@@ -634,15 +680,7 @@ test('S9 create-link：完整 URL、目标/选项、复用、停用 409、非法
   assert.equal(json(second).data.link.id, link.link.id, '重复调用必须复用隐藏链接');
   assert.match(json(second).data.url, /\/sub\/sub-[a-z0-9]{8}\?token=/);
 
-  const hidden = ctx.db.prepare('SELECT * FROM aggregates WHERE hidden = 1').all() as Array<{
-    kind: string;
-    access_token: string;
-    config: string;
-  }>;
-  assert.equal(hidden.length, 1);
-  assert.equal(hidden[0].kind, 'substore');
-  assert.equal(hidden[0].access_token, TOKEN);
-  assert.deepEqual(JSON.parse(hidden[0].config), { subscriptions: ['overview'] });
+  assertHiddenLinkStorage(ctx);
 
   const invalidTarget = await ctx.request(
     'POST',

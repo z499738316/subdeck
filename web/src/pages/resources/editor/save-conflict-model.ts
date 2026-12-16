@@ -5,7 +5,7 @@ import type { EditorField, EditorFieldErrors } from './editor-schema';
 export const CONFLICT_LOADING_MESSAGE = '正在读取服务端最新状态…';
 export const CONFLICT_LOAD_ERROR_PREFIX = '读取服务端最新状态失败：';
 export const CONFLICT_SAVE_ERROR_PREFIX = '保存失败：';
-export const CONFLICT_SERVER_DELETED_MESSAGE = '资源已被删除，无法覆盖保存，请返回列表。';
+export const CONFLICT_SERVER_DELETED_MESSAGE = '资源被删除，无法覆盖保存，请返回列表。';
 export const CONFLICT_WARNING_MESSAGE =
   '覆盖保存会丢弃服务端的新修改；重新加载会丢弃你当前的未保存修改。';
 

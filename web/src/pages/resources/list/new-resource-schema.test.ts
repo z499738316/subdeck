@@ -136,7 +136,7 @@ describe('buildCreateInput · 0 模型集群', () => {
     expect(payload.endpoints).toEqual([]);
     expect(payload.auth).toBe('auto');
     expect(payload).not.toHaveProperty('allowPrivate');
-    expect(payload.capabilities).toEqual([]);
+    expect(payload).not.toHaveProperty('capabilities');
     expect(payload).not.toHaveProperty('pricing');
     expect(payload).not.toHaveProperty('typeConfig');
     expect(payload.thinkingPolicy).toBe('auto');

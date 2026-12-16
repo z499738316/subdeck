@@ -439,8 +439,8 @@ function seedOneListAggregate(
     publicPath: expectedPublicPath(index, slug, kind, built.config.format),
     subscriptions: built.subscriptions,
     ruleIds: built.ruleIds,
-    keyCount: keyMode === 1 ? 2 : keyMode === 0 ? 1 : 0,
-    enabledKeyCount: keyMode === 1 ? 1 : keyMode === 0 ? 1 : 0,
+    keyCount: keyMode === 1 ? 2 : 0,
+    enabledKeyCount: keyMode === 1 ? 1 : 0,
     expectedStats: expectedStatsFor(index, kind, built.config),
   };
 }

@@ -493,7 +493,7 @@ test('L1 内嵌 ready 超时：忽略 SIGTERM 的子进程被回收，≤3s reje
     ]);
   const started = Date.now();
   await assert.rejects(
-    () => startEmbeddedSubStore({ readyTimeoutMs: 200, logger: createLogger({ sink: () => {} }) }),
+    () => startEmbeddedSubStore({ readyTimeoutMs: 1000, logger: createLogger({ sink: () => {} }) }),
     /内嵌订阅引擎启动超时/,
   );
   assert.ok(Date.now() - started <= 3000, 'ready 超时拒绝应在 3 秒内完成');

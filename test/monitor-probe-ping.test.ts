@@ -96,3 +96,26 @@ test('Ping 能力检测：二进制缺失/权限/成功与 60 秒缓存', async 
   assert.equal(runs, 1, '60 秒内复用缓存');
   resetPingCapabilityForTest();
 });
+
+test('Ping 探测：AbortSignal 中止挂起执行器并向运行器传递已中止 signal', async () => {
+  setPingCapabilityForTest({ supported: true });
+  let captured: AbortSignal | undefined;
+  const runner = (input: { signal?: AbortSignal }) => {
+    captured = input.signal;
+    return new Promise(() => {});
+  };
+  const controller = new AbortController();
+  const started = Date.now();
+  const pending = probePing('198.51.100.9', {
+    timeoutMs: 5000,
+    signal: controller.signal,
+    deps: { binary: '/bin/ping', pingRunner: runner },
+  });
+  setTimeout(() => controller.abort(), 30);
+  const result = await pending;
+  assert.equal(result.ok, false);
+  assert.equal(result.errorType, 'aborted');
+  assert.equal(captured?.aborted, true);
+  assert.ok(Date.now() - started < 500);
+  resetPingCapabilityForTest();
+});

@@ -23,6 +23,11 @@ import {
   readPendingCleanup,
   writePendingCleanup,
 } from '../src/modules/b3b/subscriptions/repository.js';
+import {
+  seedAggregate,
+  seedSubscriptionAccessToken,
+  seedSubscriptionState,
+} from './helpers/b3b-seed.ts';
 
 type BaseContext = Awaited<ReturnType<typeof createB3bApp>>;
 type HttpResult = {
@@ -506,4 +511,198 @@ test('SEC-B3-06 待删名单上限有界：保留最近 2000 项', async (t) => 
   assert.equal(state.names.length, 2000);
   assert.equal(state.names[0], 'pending-0006');
   assert.equal(state.names[state.names.length - 1], 'pending-2005');
+});
+
+type ReconcileResult = { reachable: boolean; removed: number; pending: boolean };
+
+async function runReconcileAll(ctx: Context): Promise<ReconcileResult> {
+  const services = (
+    ctx.app as unknown as {
+      services?: { b3b?: { subscriptions?: { reconcileAll?: () => Promise<ReconcileResult> } } };
+    }
+  ).services;
+  const reconcile = services?.b3b?.subscriptions?.reconcileAll;
+  assert.equal(typeof reconcile, 'function', '缺少 subscriptions.reconcileAll');
+  return (reconcile as () => Promise<ReconcileResult>)();
+}
+
+function seedGhostSubscription(ctx: Context, name: string, slug: string, token: string): void {
+  seedSubscriptionState(ctx.db, name, 1);
+  seedSubscriptionAccessToken(ctx.db, ctx.key as Buffer, name, token);
+  ctx.db
+    .prepare(
+      `INSERT INTO subscription_checks (subscription_name, status, checked_at, created_at)
+       VALUES (?, 'ok', ?, ?)`,
+    )
+    .run(name, new Date().toISOString(), new Date().toISOString());
+  if (slug) {
+    seedAggregate(ctx.db, {
+      slug,
+      name: `${slug} · 订阅链接`,
+      kind: 'substore',
+      hidden: 1,
+      config: JSON.stringify({ subscriptions: [name] }),
+    });
+  }
+}
+
+function ghostStateExists(ctx: Context, name: string): boolean {
+  return Boolean(secretRow(ctx, 'subscription_states', name));
+}
+
+function ghostCheckCount(ctx: Context, name: string): number {
+  return Number(
+    (
+      ctx.db
+        .prepare('SELECT COUNT(*) AS n FROM subscription_checks WHERE subscription_name = ?')
+        .get(name) as { n: number }
+    ).n,
+  );
+}
+
+test('AC-05 引擎可达对账：清理幽灵 state/token/隐藏链接/体检记录，保留引擎存在订阅', async (t) => {
+  const { ctx, stub } = await setup(t);
+  stub.state.subscriptions = [
+    { name: 'live', source: 'remote', url: 'https://sub.example.test/live' },
+  ];
+  seedSubscriptionState(ctx.db, 'live', 1);
+  seedGhostSubscription(ctx, 'ghost', 'ghost-link-1', 'ghost-token-0123456789');
+  const result = await runReconcileAll(ctx);
+  assert.equal(result.reachable, true);
+  assert.ok(result.removed >= 1);
+  assert.equal(ghostStateExists(ctx, 'ghost'), false, '幽灵 state 清理');
+  assert.equal(secretRow(ctx, 'subscription_access_tokens', 'ghost'), undefined, '幽灵 token 清理');
+  assert.equal(ghostCheckCount(ctx, 'ghost'), 0, '幽灵体检记录清理');
+  assert.equal(
+    Number(
+      (
+        ctx.db
+          .prepare("SELECT COUNT(*) AS n FROM aggregates WHERE slug = 'ghost-link-1'")
+          .get() as {
+          n: number;
+        }
+      ).n,
+    ),
+    0,
+    '幽灵隐藏链接聚合清理',
+  );
+  assert.equal(ghostStateExists(ctx, 'live'), true, '引擎存在订阅保留');
+});
+
+test('AC-05 引擎不可达对账：零删除零异常，保留本地幽灵与待清理状态', async (t) => {
+  const { ctx, stub } = await setup(t);
+  seedGhostSubscription(ctx, 'ghost-down', 'ghost-down-link', 'ghost-down-token-012345');
+  stub.state.failure = { status: 500, body: 'engine down' };
+  const result = await runReconcileAll(ctx);
+  assert.equal(result.reachable, false);
+  assert.equal(result.removed, 0);
+  assert.equal(ghostStateExists(ctx, 'ghost-down'), true, '不可达不得删除 state');
+  assert.ok(secretRow(ctx, 'subscription_access_tokens', 'ghost-down'), '不可达不得删除 token');
+  assert.equal(ghostCheckCount(ctx, 'ghost-down'), 1, '不可达不得删除体检');
+  assert.equal(
+    Number(
+      (
+        ctx.db
+          .prepare("SELECT COUNT(*) AS n FROM aggregates WHERE slug = 'ghost-down-link'")
+          .get() as { n: number }
+      ).n,
+    ),
+    1,
+    '不可达不得删除隐藏链接',
+  );
+});
+
+test('AC-05 多成员隐藏聚合幽灵清理：只移除幽灵成员并保留有效订阅与聚合', async (t) => {
+  const { ctx, stub } = await setup(t);
+  stub.state.subscriptions = [
+    { name: 'live', source: 'remote', url: 'https://sub.example.test/live' },
+  ];
+  seedSubscriptionState(ctx.db, 'live', 1);
+  seedSubscriptionAccessToken(ctx.db, ctx.key as Buffer, 'live', 'live-token-0123456789');
+  seedGhostSubscription(ctx, 'ghost-member', '', 'ghost-member-token-0123');
+  const hiddenId = seedAggregate(ctx.db, {
+    slug: 'multi-hidden-link',
+    name: '多成员隐藏链接',
+    kind: 'substore',
+    hidden: 1,
+    config: JSON.stringify({ subscriptions: ['live', 'ghost-member'] }),
+    access_token: 'multi-hidden-token-0001',
+  });
+  const keysBefore = tableCount(ctx.db, 'aggregate_access_keys');
+  const result = await runReconcileAll(ctx);
+  assert.equal(result.reachable, true);
+  assert.ok(result.removed >= 1);
+  const row = ctx.db
+    .prepare('SELECT id, config, revision FROM aggregates WHERE id = ?')
+    .get(hiddenId) as { id: number; config: string; revision: number } | undefined;
+  assert.ok(row, '同时引用有效订阅的隐藏聚合不得整删');
+  const config = JSON.parse(row.config) as { subscriptions: string[] };
+  assert.deepEqual(config.subscriptions, ['live'], '仅移除幽灵成员');
+  assert.equal(row.revision, 2, '配置变更递增 revision');
+  assert.equal(tableCount(ctx.db, 'aggregate_access_keys'), keysBefore, '保留隐藏链接密钥');
+  assert.equal(ghostStateExists(ctx, 'ghost-member'), false);
+  assert.equal(
+    Number(
+      (
+        ctx.db
+          .prepare(
+            "SELECT COUNT(*) AS n FROM aggregates WHERE hidden = 1 AND config LIKE '%ghost-member%'",
+          )
+          .get() as { n: number }
+      ).n,
+    ),
+    0,
+  );
+  assert.equal(
+    stub.requests.some(
+      (item) =>
+        item.method === 'DELETE' && item.path === `/api/collection/__subdeck_agg_${hiddenId}`,
+    ),
+    false,
+    '不得删除仍有有效成员的隐藏聚合引擎集合',
+  );
+});
+
+test('AC-05 幽灵隐藏链接引擎集合清理失败：pending 保留并在下次对账重试成功', async (t) => {
+  const { ctx, stub } = await setup(t);
+  stub.state.subscriptions = [
+    { name: 'live', source: 'remote', url: 'https://sub.example.test/live' },
+  ];
+  seedSubscriptionState(ctx.db, 'live', 1);
+  seedSubscriptionAccessToken(ctx.db, ctx.key as Buffer, 'live', 'live-token-0123456789');
+  seedGhostSubscription(ctx, 'ghost-pending', 'ghost-pending-link', 'ghost-pending-token-0123');
+  const hidden = ctx.db
+    .prepare("SELECT id FROM aggregates WHERE slug = 'ghost-pending-link'")
+    .get() as { id: number };
+  stub.requests.splice(0);
+  stub.state.failure = { method: 'DELETE', pathPrefix: '/api/collection/', status: 500 };
+  const first = await runReconcileAll(ctx);
+  assert.equal(first.reachable, true);
+  assert.ok(first.pending, '失败后保留 pending');
+  const pending = pendingMeta(ctx);
+  assert.ok(pending.includes(String(hidden.id)), 'pending 记录失败的隐藏集合 id');
+  assert.equal(
+    Number(
+      (
+        ctx.db.prepare('SELECT COUNT(*) AS n FROM aggregates WHERE id = ?').get(hidden.id) as {
+          n: number;
+        }
+      ).n,
+    ),
+    0,
+    '本地幽灵隐藏聚合已删除',
+  );
+  stub.state.failure = null;
+  stub.requests.splice(0);
+  const retry = await runReconcileAll(ctx);
+  assert.equal(retry.pending, false, '重试后 pending 清空');
+  assert.equal(pendingMeta(ctx), '');
+  assert.equal(
+    stub.requests.some(
+      (item) =>
+        item.method === 'DELETE' && item.path === `/api/collection/__subdeck_agg_${hidden.id}`,
+    ),
+    true,
+    '重试时清理引擎集合',
+  );
 });

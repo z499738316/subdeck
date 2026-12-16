@@ -40,10 +40,6 @@ export function logShutdownBanner(): void {
   console.log('\n[server] 正在关闭…');
 }
 
-export function logProxySocket(proxySocket: string): void {
-  console.log(`  代理 socket: ${proxySocket}`);
-}
-
 /** ensureAdminPassword 的逐行启动提示（新增管理员账号等），由组装根经 lifecycle 传入。 */
 export function writeStartupLine(line: string): void {
   console.log(line);

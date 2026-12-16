@@ -1,7 +1,6 @@
 /* B3b resources 写路径：显式 baseline 列 + revision 条件 UPDATE（CAS）。 */
 import { normalizeAiAuthMode, normalizeAiModelType } from '../../../shared/ai/protocol/index.js';
 import { aiModelMirror, normalizeAiModelEntry } from '../../../shared/ai/models.js';
-import { serializeAiBudget } from '../../../shared/ai/budget-config.js';
 import { normalizeBillingMode } from '../../../shared/ai/pricing/cost.js';
 import { isPlainObject } from '../../../shared/object.js';
 import { clampText } from '../../../shared/string.js';
@@ -16,13 +15,11 @@ export interface ResourceWriteAi {
   model?: string | null;
   models?: unknown[] | null;
   modelType?: string | null;
-  capabilities?: unknown[] | null;
   typeConfig?: Record<string, unknown> | null;
   limits?: Record<string, unknown> | null;
   auth?: string | null;
   thinkingPolicy?: string | null;
   pricing?: Record<string, unknown> | null;
-  budget?: unknown;
   [key: string]: unknown;
 }
 
@@ -75,7 +72,7 @@ function aiModelValues(kind: string | undefined, ai: ResourceWriteAi, models: Ai
     model,
     kind === 'ai_model' ? JSON.stringify(models) : '[]',
     kind === 'ai_model' ? normalizeAiModelType(ai.modelType) : '',
-    kind === 'ai_model' ? list(ai.capabilities) : '[]',
+    '[]',
     kind === 'ai_model' ? object(ai.typeConfig) : '{}',
     kind === 'ai_model' ? object(ai.limits) : '{}',
     kind === 'ai_model' ? normalizeAiAuthMode(ai.auth) : ai.auth || '',
@@ -98,7 +95,7 @@ function aiPricingValues(kind: string | undefined, ai: ResourceWriteAi) {
     String(pricing.unit || ''),
     Number(pricing.unitSize) || 0,
     Number(pricing.unitPrice) || 0,
-    kind === 'ai_model' ? serializeAiBudget(ai.budget) : '',
+    '',
   ];
 }
 
@@ -149,13 +146,10 @@ export function updateResourceRow(
   expectedRevision: unknown,
   { now }: WriteClock,
 ): boolean {
-  /*
-   * 资源级 ai_budget 是旧只读列：PUT/PATCH 保存一律不写该列，从 DB 既有行保留
-   * 原值（含损坏/空文本），避免旧预算在任意 AI 资源保存时被清空。
-   * INSERT 新建仍写该列（新建归一化不产出资源级预算 → 空串）。
-   */
-  const aiColumns = AI_COLUMNS.split(', ').filter((col) => col !== 'ai_budget');
-  const aiValuesForUpdate = aiValues(value.kind, value.ai || {}).slice(0, aiColumns.length);
+  // 资源级 ai_budget / ai_capabilities 已废弃：保存固定写空值/空数组，启动整理清空旧列，
+  // 读取路径不再回读/返回（模型行预算与聚合预算不受影响）。
+  const aiColumns = AI_COLUMNS.split(', ');
+  const aiValuesForUpdate = aiValues(value.kind, value.ai || {});
   const assignments = [
     'slug = ?',
     'name = ?',

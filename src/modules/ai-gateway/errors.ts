@@ -71,7 +71,7 @@ export class AiUpstreamError extends Error {
     // 需要透传给客户端的响应头（目前仅 429 的 Retry-After），与 HttpError.extra 对齐。
     this.extra = {};
     if (headers && typeof headers === 'object') this.extra.headers = headers;
-    // 迁移未完成时固定返回 error.code=tts_resource_needs_resave，不依赖 detail。
+    // 需要透传给客户端的扩展错误码字段（仅固定错误类别透传，不依赖 detail）。
     if (errorExtra && typeof errorExtra === 'object') this.extra.error = errorExtra;
     // 429 上游 Retry-After（仅 B5a 分发器透传；旧 HTTP 不消费，保持 parity）。
     this.retryAfter = String(retryAfter || '');

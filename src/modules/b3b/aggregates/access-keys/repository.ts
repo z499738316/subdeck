@@ -104,7 +104,8 @@ export interface AccessKeyRepository {
   deleteRow(id: unknown): number;
   deleteForAggregate(aggregateId: unknown): number;
   firstEnabledRow(aggregateId: unknown): AccessKeyRow | null;
-  setLegacyMirror(aggregateId: unknown, token: unknown): void;
+  clearLegacyToken(aggregateId: unknown): void;
+  clearMigratedLegacyTokens(): number;
   setMigrated(aggregateId: unknown, migrated: unknown): void;
   findAggregateRow(aggregateId: unknown): AggregateKeyRow | null;
   findLinkRow(aggregateId: unknown): AggregateLinkRow | null;
@@ -305,16 +306,31 @@ function firstEnabledRow(db: PlatformDatabase, aggregateId: unknown): AccessKeyR
   );
 }
 
-function setLegacyMirror(db: PlatformDatabase, aggregateId: unknown, token: unknown): void {
-  db.prepare('UPDATE aggregates SET access_token = ? WHERE id = ?').run(
-    token === null || token === undefined || token === '' ? null : String(token),
-    Number(aggregateId),
+function clearLegacyToken(db: PlatformDatabase, aggregateId: unknown): void {
+  db.prepare(
+    'UPDATE aggregates SET access_token = NULL WHERE id = ? AND access_token IS NOT NULL',
+  ).run(Number(aggregateId));
+}
+
+function clearMigratedLegacyTokens(db: PlatformDatabase): number {
+  return Number(
+    db
+      .prepare(
+        'UPDATE aggregates SET access_token = NULL WHERE access_keys_migrated = 1 AND access_token IS NOT NULL',
+      )
+      .run().changes,
   );
 }
 
 function setMigrated(db: PlatformDatabase, aggregateId: unknown, migrated: unknown): void {
-  db.prepare('UPDATE aggregates SET access_keys_migrated = ? WHERE id = ?').run(
-    migrated ? 1 : 0,
+  if (migrated) {
+    // 迁移完成/清空令牌后同步清掉旧列明文；旧列仅保留 schema 兼容，不再写入/鉴权读取。
+    db.prepare(
+      'UPDATE aggregates SET access_keys_migrated = 1, access_token = NULL WHERE id = ?',
+    ).run(Number(aggregateId));
+    return;
+  }
+  db.prepare('UPDATE aggregates SET access_keys_migrated = 0 WHERE id = ?').run(
     Number(aggregateId),
   );
 }
@@ -344,8 +360,8 @@ function findLinkRow(db: PlatformDatabase, aggregateId: unknown): AggregateLinkR
 function listRowsToMigrate(db: PlatformDatabase): MigrationRow[] {
   return db
     .prepare(
-      `SELECT id, kind, access_token, access_keys_migrated FROM aggregates
-        WHERE hidden = 0 AND access_keys_migrated = 0 ORDER BY id ASC`,
+      `SELECT id, kind, access_token, access_keys_migrated, hidden FROM aggregates
+        WHERE access_keys_migrated = 0 ORDER BY id ASC`,
     )
     .all() as Array<{
     id: number;
@@ -398,7 +414,8 @@ export function createAccessKeyRepository(db: PlatformDatabase): AccessKeyReposi
     deleteRow: (id) => deleteRow(db, id),
     deleteForAggregate: (aggregateId) => deleteForAggregate(db, aggregateId),
     firstEnabledRow: (aggregateId) => firstEnabledRow(db, aggregateId),
-    setLegacyMirror: (aggregateId, token) => setLegacyMirror(db, aggregateId, token),
+    clearLegacyToken: (aggregateId) => clearLegacyToken(db, aggregateId),
+    clearMigratedLegacyTokens: () => clearMigratedLegacyTokens(db),
     setMigrated: (aggregateId, migrated) => setMigrated(db, aggregateId, migrated),
     findAggregateRow: (aggregateId) => findAggregateRow(db, aggregateId),
     findLinkRow: (aggregateId) => findLinkRow(db, aggregateId),

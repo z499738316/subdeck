@@ -89,14 +89,12 @@ export const RESOURCE_AI = obj({
   model: str(),
   models: arr(AI_MODEL_ENTRY),
   modelType: str(),
-  capabilities: arr(str()),
   // typeConfig / limits 是动态键对象（按模型类型/用户自定义限制）；仅此两处放开。
   typeConfig: {},
   limits: {},
   auth: str({ enum: ['auto', 'bearer', 'x-api-key', 'none'] }),
   thinkingPolicy: str({ enum: ['auto', 'always', 'never'], default: 'auto' }),
   hasKey: bool(),
-  budget: AI_BUDGET,
   pricing: AI_PRICING,
 });
 
@@ -198,7 +196,6 @@ export const RESOURCE_AI_INPUT = {
     model: str({ maxLength: 200 }),
     models: arr(AI_MODEL_ENTRY),
     modelType: str(),
-    capabilities: arr(str()),
     typeConfig: {},
     limits: {},
     auth: str({ enum: ['auto', 'bearer', 'x-api-key', 'none'] }),
@@ -206,7 +203,6 @@ export const RESOURCE_AI_INPUT = {
     // 覆盖既有 thinkingPolicy；缺省默认 auto 由服务端创建/更新路径保证。
     thinkingPolicy: str({ enum: ['auto', 'always', 'never'] }),
     pricing: AI_PRICING,
-    budget: AI_BUDGET,
     apiKey: str({ maxLength: 4096 }),
     clearKey: bool(),
   },

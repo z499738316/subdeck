@@ -11,6 +11,10 @@ import {
   normalizeAiModelEndpoints,
 } from '../../../../shared/ai/models.js';
 import { stableStringify, VERSION_PAYLOAD_VERSION } from './shared.js';
+import {
+  migrateLegacyTtsTypeConfig,
+  sanitizeTtsTypeConfigForRead,
+} from '../ai-config/tts-config.js';
 import type {
   AiBudgetValue,
   AiJsonObject,
@@ -22,7 +26,6 @@ const AI_FIELD_KEYS = [
   'protocol',
   'endpoints',
   'modelType',
-  'capabilities',
   'typeConfig',
   'limits',
   'baseUrl',
@@ -40,7 +43,6 @@ export type PayloadAi = {
   protocol?: unknown;
   endpoints?: unknown;
   modelType?: unknown;
-  capabilities?: unknown;
   typeConfig?: AiJsonObject;
   limits?: Record<string, unknown>;
   baseUrl?: unknown;
@@ -117,6 +119,23 @@ export function clonePlainObject(value: unknown): Record<string, unknown> {
  * type、行端点、行 pricing），不含 effective* 派生值/回退端点/密钥。
  * 旧快照/旧资源没有 models 时按 ai.model 单条生成（mappings=[model]）。
  */
+function payloadIsTts(ai: PayloadAi): boolean {
+  const modelType = normalizeAiModelType(ai.modelType);
+  const rows = Array.isArray(ai.models) ? ai.models : [];
+  return (
+    modelType === 'tts' ||
+    rows.some((row) => {
+      const record = row && typeof row === 'object' ? (row as Record<string, unknown>) : {};
+      return (String(record.type || '') || modelType) === 'tts';
+    })
+  );
+}
+
+function sanitizePayloadTtsTypeConfig(ai: PayloadAi): Record<string, unknown> {
+  const config = clonePlainObject(ai.typeConfig);
+  return payloadIsTts(ai) ? sanitizeTtsTypeConfigForRead(config) : config;
+}
+
 function modelsForPayload(ai: PayloadAi = {}): PayloadModelRow[] {
   return aiModelRows(ai).map((row) => {
     const entry: PayloadModelRow = {
@@ -173,11 +192,7 @@ function normalizeAiForPayload(ai: PayloadAi = {}): PayloadAi {
         }))
       : [],
     modelType: normalizeAiModelType(ai.modelType),
-    // 非法/未知能力原样保留（D-02：旧数据展示不静默过滤，保存时再拒绝）。
-    capabilities: Array.isArray(ai.capabilities)
-      ? ai.capabilities.map((item) => String(item)).filter(Boolean)
-      : [],
-    typeConfig: clonePlainObject(ai.typeConfig),
+    typeConfig: sanitizePayloadTtsTypeConfig(ai),
     limits: clonePlainObject(ai.limits),
     baseUrl: String(ai.baseUrl || ''),
     model: String(ai.model || ''),
@@ -205,6 +220,31 @@ export function buildVersionPayload(resource: VersionResource): VersionPayload {
   }
   payload.content = String(resource.content ?? '');
   return payload;
+}
+
+/** 旧版本快照停止读回旧字段：剥离资源级 capabilities/budget 与废弃 TTS 键。 */
+export function sanitizeLegacyVersionPayload(payload: VersionPayload): VersionPayload {
+  if (payload.kind !== 'ai_model' || !payload.ai) return payload;
+  const ai = payload.ai;
+  const legacy = ai as Record<string, unknown>;
+  const nextAi: PayloadAi = { ...ai };
+  let changed = false;
+  if (Object.hasOwn(legacy, 'capabilities')) {
+    delete nextAi.capabilities;
+    changed = true;
+  }
+  if (Object.hasOwn(legacy, 'budget')) {
+    delete (nextAi as Record<string, unknown>).budget;
+    changed = true;
+  }
+  if (payloadIsTts(ai)) {
+    const cleaned = migrateLegacyTtsTypeConfig(ai.typeConfig).config;
+    if (JSON.stringify(cleaned) !== JSON.stringify(ai.typeConfig || {})) {
+      nextAi.typeConfig = cleaned;
+      changed = true;
+    }
+  }
+  return changed ? { ...payload, ai: nextAi } : payload;
 }
 
 export function versionPayloadHash(payload: VersionPayload | null | undefined): string {
@@ -261,10 +301,8 @@ export function payloadFieldValue(payload: VersionPayload | null | undefined, ke
   // 1.32.2 及更早快照没有这 4 个字段：按 chat / 空能力 / 空配置比较，
   // 避免与新版默认值产生无意义 diff，恢复时也沿用同样的默认值。
   if (key === 'modelType') return normalizeAiModelType(ai.modelType);
-  if (key === 'capabilities') {
-    return Array.isArray(ai.capabilities) ? ai.capabilities.map((item) => String(item)) : [];
-  }
-  if (key === 'typeConfig' || key === 'limits') return clonePlainObject(ai[key]);
+  if (key === 'typeConfig') return sanitizePayloadTtsTypeConfig(ai);
+  if (key === 'limits') return clonePlainObject(ai.limits);
   // 旧快照没有 models：按 model 单条比较/展示，单模型资源的 diff 结果与改造前一致。
   if (key === 'models') return modelsForPayload(ai);
   return ai[key];

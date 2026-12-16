@@ -1,5 +1,4 @@
 import { HttpError } from '../../../infra/errors.js';
-import { AI_TTS_RESAVE_REASON_TEXT, ttsResaveReasons } from '../../../shared/ai/protocol/index.js';
 import { aiWithRowOverrides } from '../../../shared/ai/models.js';
 import type { AiModelResource, AiModelRow } from '../../../types/ai.js';
 import { NONCHAT_TIMEOUTS, TTS_MAX_RESPONSE_BYTES } from '../constants.js';
@@ -10,10 +9,9 @@ import {
   collectTtsProviderResponse,
   resolveTtsProvider,
   resolveTtsRequest,
-  ttsResaveError,
 } from '../providers/tts/index.js';
 import { NONCHAT_ENTRIES } from '../routing/candidates.js';
-import { assertTtsResavePreflight, requestNonChatWithFailover } from '../routing/nonchat.js';
+import { requestNonChatWithFailover } from '../routing/nonchat.js';
 
 /** 响应写出 seam：Node http.ServerResponse 与测试注入对象都满足的网关子集。 */
 interface SpeechResponseSink {
@@ -83,9 +81,6 @@ interface TtsProcessInput {
   timeoutMs?: number;
 }
 
-/** 原因码文案视图：只改变索引类型，查表对象与运行期行为不变。 */
-const TTS_RESAVE_REASON_TEXT: Record<string, string> = AI_TTS_RESAVE_REASON_TEXT;
-
 /** providers/tts 的 10c JS seam：checkJs:false 把默认值形参推断为 null，运行期接受实际值。 */
 type TtsResolvedRequest = Parameters<typeof buildTtsUpstreamRequest>[0]['resolved'] &
   Parameters<typeof collectTtsProviderResponse>[0]['resolved'];
@@ -98,7 +93,6 @@ type ResolveTtsRequestSeam = (
 const resolveTtsRequestSeam = resolveTtsRequest as ResolveTtsRequestSeam;
 
 function speechFailoverOptions({
-  aggregate,
   body,
   clientHeaders,
   signal,
@@ -118,18 +112,10 @@ function speechFailoverOptions({
     clientHeaders,
     onUpstream,
     runtime,
-    preflightCandidates: () => assertTtsResavePreflight(aggregate, body?.model, runtime),
     validateResource: (candidate: ResourceView, row: AiModelRow | null) => {
-      // 迁移未完成/配置不完整：502 + tts_resource_needs_resave，0 次上游、0 计费。
+      // 配置不完整/不合法按常规 TTS 配置错误在触达上游前拒绝（0 次上游、0 计费）；
       // 多类型资源按命中条目的有效 typeConfig 判断（行级优先，否则继承资源级）。
       const effectiveAi = aiWithRowOverrides(candidate.ai, row);
-      const reasons = ttsResaveReasons(effectiveAi);
-      if (reasons.length) {
-        throw ttsResaveError(
-          reasons.map((code) => TTS_RESAVE_REASON_TEXT[code] || code).join('、'),
-        );
-      }
-      // 所有 provider 的入参校验先于上游请求：400/502 且 0 次上游调用。
       resolveTtsRequestSeam(candidate, body, effectiveAi);
     },
     // 五个 provider 全部走同一条适配路径；openai/azure 不再透传原始请求/响应。

@@ -174,10 +174,10 @@ async function assertUsageParams(ctx: B3cContext) {
 }
 
 async function assertUsageReadOnly(ctx: B3cContext, before: unknown) {
+  // 旧资源级预算停止读回后，model 作用域报表不再返回旧 ai_budget 配置。
   const model = await ctx.request('GET', '/api/v1/ai/usage?scope=model&period=day');
   assert.equal(model.statusCode, 200, model.payload);
-  assert.equal(json(model).data[0].scope, 'model');
-  assert.equal(json(model).data[0].cost, 4);
+  assert.deepEqual(json(model).data, [], '资源级旧预算不再读回');
   ctx.db.prepare("UPDATE resources SET ai_budget = ''").run();
   ctx.db.prepare("UPDATE aggregates SET config = '{}'").run();
   const empty = await ctx.request('GET', '/api/v1/ai/usage?scope=model&period=month');

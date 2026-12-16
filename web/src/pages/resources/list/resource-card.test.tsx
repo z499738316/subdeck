@@ -72,13 +72,11 @@ const aiResource: ResourceSummary = {
       },
     ],
     modelType: 'chat',
-    capabilities: ['text', 'vision'],
     typeConfig: {},
     limits: {},
     auth: 'none',
     thinkingPolicy: 'auto',
     hasKey: false,
-    budget: {},
     pricing: {},
   },
 };
@@ -506,7 +504,7 @@ describe('ResourceCard AI 多模型元信息', () => {
   });
 
   it('不显示能力与资源级计费', () => {
-    const meta = cardMeta(aiWith({ capabilities: ['text', 'vision'] }));
+    const meta = cardMeta(aiWith({ typeConfig: { old: true } }));
     expect(meta.textContent).not.toContain('能力');
     expect(meta.textContent).not.toContain('计费');
   });
@@ -585,5 +583,55 @@ describe('ResourceCard 描述槽', () => {
     expect(slot).not.toBeNull();
     expect(slot.getAttribute('title')).toBe('来源解析失败：超时');
     expect(screen.queryByText('演示用通用文件')).not.toBeInTheDocument();
+  });
+});
+
+describe('ResourceCard TTS 需重新配置 provider', () => {
+  const ttsResource = (enabled: boolean): ResourceSummary =>
+    ({
+      ...aiResource,
+      id: 505,
+      name: 'TTS 模型',
+      enabled,
+      ai: {
+        ...aiResource.ai!,
+        modelType: 'tts',
+        model: 'tts-1',
+        models: [
+          {
+            model: 'tts-1',
+            mappings: ['tts-1'],
+            enabled: true,
+            type: 'tts',
+            endpoints: [],
+          },
+        ],
+        typeConfig: {},
+      },
+    }) as ResourceSummary;
+
+  it('停用且需重配时显示 warn chip、禁用 Switch 并说明原因', async () => {
+    const handlers = makeHandlers();
+    const user = userEvent.setup();
+    renderCard(ttsResource(false), handlers);
+    expect(screen.getByText('需重新配置 provider')).toBeInTheDocument();
+    const toggle = screen.getByTestId('action-toggle-505');
+    expect(toggle).toBeDisabled();
+    expect(toggle).toHaveAttribute('aria-label', '启用模型 TTS 模型（需先配置 TTS 上游供应商）');
+    expect(toggle).toHaveAttribute('title', '需先配置 TTS 上游供应商，保存后再启用');
+    await user.click(toggle);
+    expect(handlers.onToggle).not.toHaveBeenCalled();
+  });
+
+  it('残留启用且需重配时允许关闭', async () => {
+    const handlers = makeHandlers();
+    const user = userEvent.setup();
+    renderCard(ttsResource(true), handlers);
+    expect(screen.getByText('需重新配置 provider')).toBeInTheDocument();
+    const toggle = screen.getByTestId('action-toggle-505');
+    expect(toggle).not.toBeDisabled();
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    await user.click(toggle);
+    expect(handlers.onToggle).toHaveBeenCalledTimes(1);
   });
 });

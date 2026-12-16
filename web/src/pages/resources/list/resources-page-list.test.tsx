@@ -318,13 +318,11 @@ describe('ResourcesPageList AI 卡片统计', () => {
         baseUrl: 'https://api.example.com',
         model: 'glm-4.6',
         modelType: 'chat',
-        capabilities: ['text'],
         typeConfig: {},
         limits: {},
         auth: 'auto',
         thinkingPolicy: 'auto',
         hasKey: true,
-        budget: {},
         pricing: {},
       },
     };

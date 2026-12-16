@@ -1,8 +1,9 @@
 /*
- * 聚合公开鉴权：迁移标记 + 多密钥匹配 + 旧单密钥回退。
+ * 聚合公开鉴权：迁移标记 + 多密钥匹配（唯一鉴权源为 aggregate_access_keys）。
  *
- * 红线（R-04/R-05）：标记=1 只认密钥表；空集不再回退旧列；解密/DB 错误一律
- * 拒绝；全部停用不等于匿名；停用/删除/轮换在下一次请求立即失效。
+ * 红线（R-04/R-05）：未迁移（包含迁移失败/缺 key）一律 fail-closed 拒绝，
+ * 绝不再读旧 access_token；空集不再回退旧列；解密/DB 错误一律拒绝；
+ * 全部停用不等于匿名；停用/删除/轮换在下一次请求立即失效。
  * 比较只用常量时间；返回值只含 id/名称/掩码等非敏感字段，命中值只交给本次
  * 请求的派生链接生成器，不写日志。
  */
@@ -111,17 +112,6 @@ function decryptOrNull(crypto: AuthCrypto, payload: string): string | null {
   }
 }
 
-function legacyResolve(aggregate: AuthAggregate, credentials: string[]): AuthResolution {
-  const token = String(aggregate?.accessToken || '');
-  if (!token) {
-    // 旧语义：普通聚合（含隐藏订阅）无密钥时匿名可读；AI/整包必须密钥。
-    const anonymous = aggregate.kind !== 'ai' && aggregate.kind !== 'profile';
-    return { allowed: anonymous, anonymous, key: null };
-  }
-  const allowed = credentials.some((credential) => safeEqualText(token, credential));
-  return { allowed, anonymous: false, key: null };
-}
-
 export function createAccessKeyAuth({
   repository,
   crypto,
@@ -139,8 +129,9 @@ export function createAccessKeyAuth({
       credentials = [],
     }: { aggregate?: AuthAggregate | null; credentials?: string[] } = {}): AuthResolution {
       if (!aggregate) return { allowed: false, anonymous: false, key: null };
-      if (aggregate.hidden || !aggregate.accessKeysMigrated) {
-        return legacyResolve(aggregate, credentials);
+      if (!aggregate.accessKeysMigrated) {
+        // 未迁移/迁移失败/缺 key：零密钥 fail-closed（公开端点统一 404）。
+        return { allowed: false, anonymous: false, key: null };
       }
       let rows: AccessKeyRow[];
       try {

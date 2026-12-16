@@ -194,16 +194,22 @@ async function runBuiltinExecution(
   }
 }
 
+function cancelledCall(): ToolsCallResponse {
+  return { error: rpcError(-32000, 'Request cancelled', 'cancelled') };
+}
+
 async function executeBuiltinCall(
   ctx: ToolsCallContext,
   name: string,
   args: ToolArguments,
 ): Promise<ToolsCallResponse> {
+  if (ctx.signal?.aborted) return cancelledCall();
   const guarded = guardBuiltinCall(ctx, name, args);
   if ('error' in guarded) return guarded;
   const { tool } = guarded;
   const started = Number(ctx.clock());
   const result = await runBuiltinExecution(ctx, name, tool, args);
+  if (ctx.signal?.aborted) return cancelledCall();
   const truncated = truncateToolResult(tool, result);
   ctx.admin.tokens.touch(ctx.token.id);
   ctx.audit.call(ctx, {
@@ -270,6 +276,7 @@ function guardUpstreamCall(
 // 参数类型化后保持单行签名以维持函数 ≤60 行；格式指令不改变运行期与类型语义。
 // prettier-ignore
 async function callUpstreamAndAudit(ctx: ToolsCallContext, { row, member, tool, finalName, args, transport }: UpstreamCallOptions): Promise<ToolsCallResponse> {
+  if (ctx.signal?.aborted) return cancelledCall();
   const denied = guardUpstreamCall(ctx, { member, tool, finalName, args });
   if (denied) return denied;
   const started = Number(ctx.clock());
@@ -278,12 +285,10 @@ async function callUpstreamAndAudit(ctx: ToolsCallContext, { row, member, tool, 
       upstreamRowOf(ctx.admin.crypto, row),
       tool.originalName || tool.name,
       args,
-      { timeoutMs: Number(ctx.timeoutSeconds || 60) * 1000 },
+      { timeoutMs: Number(ctx.timeoutSeconds || 60) * 1000, signal: ctx.signal || null },
     );
-    const structured: object =
-      result && typeof result === 'object'
-        ? result
-        : { content: [{ type: 'text', text: JSON.stringify(result ?? null) }] };
+    if (ctx.signal?.aborted) return cancelledCall();
+    const structured: object = result && typeof result === 'object' ? result : { content: [{ type: 'text', text: JSON.stringify(result ?? null) }] };
     const limited = truncateToolResult(tool, structured);
     // 截断后若不是标准 MCP 结果（无 content 字段），包回结果形状，避免协议字段变化。
     const payload =
@@ -309,6 +314,7 @@ async function callUpstreamAndAudit(ctx: ToolsCallContext, { row, member, tool, 
     });
     return { result: payload };
   } catch (raw) {
+    if (ctx.signal?.aborted) return cancelledCall();
     // 异常对象边界：catch 变量为 unknown，仅按原逻辑读取可选 code/message。
     const err = raw as { code?: unknown; message?: unknown } | null | undefined;
     ctx.audit.call(ctx, {
@@ -335,7 +341,7 @@ async function findResourceTool(ctx: ToolsCallContext, name: string): Promise<Mc
   let tool = (cache?.tools || []).find((item) => item.name === name);
   if (!tool && ctx.admin.cache.isToolCacheStale(cache)) {
     cache = await ctx.admin.cache
-      .ensureResourceTools(ctx.endpoint.id, { force: true })
+      .ensureResourceTools(ctx.endpoint.id, { force: true, signal: ctx.signal || null })
       .catch(() => cache);
     tool = (cache?.tools || []).find((item) => item.name === name);
   }
@@ -347,7 +353,9 @@ async function executeResourceCall(
   name: string,
   args: ToolArguments,
 ): Promise<ToolsCallResponse> {
+  if (ctx.signal?.aborted) return cancelledCall();
   const tool = await findResourceTool(ctx, name);
+  if (ctx.signal?.aborted) return cancelledCall();
   if (!tool) {
     ctx.audit.denied(ctx, {
       tool: name,
@@ -395,7 +403,7 @@ async function findAggregationTool(
   let tool = (cache?.tools || []).find((item) => item.name === toolName);
   if (!tool && ctx.admin.cache.isToolCacheStale(cache)) {
     cache = await ctx.admin.cache
-      .ensureMemberTools(ctx.endpoint.id, member.id, { force: true })
+      .ensureMemberTools(ctx.endpoint.id, member.id, { force: true, signal: ctx.signal || null })
       .catch(() => cache);
     tool = (cache?.tools || []).find((item) => item.name === toolName);
   }
@@ -407,6 +415,7 @@ async function executeAggregationCall(
   name: string,
   args: ToolArguments,
 ): Promise<ToolsCallResponse> {
+  if (ctx.signal?.aborted) return cancelledCall();
   const index = name.indexOf('__');
   if (index <= 0) {
     ctx.audit.denied(ctx, { tool: name, reason: 'unknown_tool', ...describeArgsForAudit(args) });
@@ -425,6 +434,7 @@ async function executeAggregationCall(
     return { error: rpcError(-32602, 'Tool not found', 'tool_not_found') };
   }
   const tool = await findAggregationTool(ctx, member, toolName);
+  if (ctx.signal?.aborted) return cancelledCall();
   if (!tool) {
     ctx.audit.denied(ctx, {
       tool: name,

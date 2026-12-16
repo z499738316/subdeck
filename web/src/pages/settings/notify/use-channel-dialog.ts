@@ -61,8 +61,7 @@ export function useChannelForm(
   });
   optionsRef.current.existingNames = existingNames;
   optionsRef.current.clear = clear;
-  const savedSameType =
-    Boolean(channel) && !channel?.legacy && String(channel?.type ?? '') === form.watch('type');
+  const savedSameType = Boolean(channel) && String(channel?.type ?? '') === form.watch('type');
   optionsRef.current.savedSameType = savedSameType;
   optionsRef.current.hasSavedUrl = savedSameType && Boolean(channel?.maskedTarget);
 

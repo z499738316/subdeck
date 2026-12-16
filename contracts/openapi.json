@@ -5138,105 +5138,6 @@
         }
       }
     },
-    "/api/v1/resources/{id}/ai-budget": {
-      "get": {
-        "operationId": "resourcesAiBudget",
-        "summary": "资源预算只读",
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResourceAiBudgetResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "请求格式错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "错误响应",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "来源校验或权限失败",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "错误响应",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "方法不被允许（带 Allow）",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "参数校验失败",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "服务器内部错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "minimum": 1
-            }
-          }
-        ]
-      }
-    },
     "/api/v1/resources/{id}/ai-upstream-keys": {
       "get": {
         "operationId": "resourcesUpstreamKeys",
@@ -22612,12 +22513,6 @@
           "modelType": {
             "type": "string"
           },
-          "capabilities": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
           "typeConfig": {},
           "limits": {},
           "auth": {
@@ -22631,40 +22526,6 @@
           },
           "hasKey": {
             "type": "boolean"
-          },
-          "budget": {
-            "type": ["object", "null"],
-            "additionalProperties": false,
-            "properties": {
-              "enabled": {
-                "type": "boolean"
-              },
-              "dailyTokens": {
-                "type": ["integer", "null"],
-                "minimum": 0
-              },
-              "monthlyTokens": {
-                "type": ["integer", "null"],
-                "minimum": 0
-              },
-              "dailyCost": {
-                "type": ["number", "null"],
-                "minimum": 0
-              },
-              "monthlyCost": {
-                "type": ["number", "null"],
-                "minimum": 0
-              },
-              "softPercent": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 100
-              },
-              "hardAction": {
-                "type": "string",
-                "enum": ["reject", "warn"]
-              }
-            }
           },
           "pricing": {
             "type": "object",
@@ -22947,12 +22808,6 @@
               "modelType": {
                 "type": "string"
               },
-              "capabilities": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
               "typeConfig": {},
               "limits": {},
               "auth": {
@@ -22966,40 +22821,6 @@
               },
               "hasKey": {
                 "type": "boolean"
-              },
-              "budget": {
-                "type": ["object", "null"],
-                "additionalProperties": false,
-                "properties": {
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "dailyTokens": {
-                    "type": ["integer", "null"],
-                    "minimum": 0
-                  },
-                  "monthlyTokens": {
-                    "type": ["integer", "null"],
-                    "minimum": 0
-                  },
-                  "dailyCost": {
-                    "type": ["number", "null"],
-                    "minimum": 0
-                  },
-                  "monthlyCost": {
-                    "type": ["number", "null"],
-                    "minimum": 0
-                  },
-                  "softPercent": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 100
-                  },
-                  "hardAction": {
-                    "type": "string",
-                    "enum": ["reject", "warn"]
-                  }
-                }
               },
               "pricing": {
                 "type": "object",
@@ -23384,12 +23205,6 @@
               "modelType": {
                 "type": "string"
               },
-              "capabilities": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
               "typeConfig": {},
               "limits": {},
               "auth": {
@@ -23403,40 +23218,6 @@
               },
               "hasKey": {
                 "type": "boolean"
-              },
-              "budget": {
-                "type": ["object", "null"],
-                "additionalProperties": false,
-                "properties": {
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "dailyTokens": {
-                    "type": ["integer", "null"],
-                    "minimum": 0
-                  },
-                  "monthlyTokens": {
-                    "type": ["integer", "null"],
-                    "minimum": 0
-                  },
-                  "dailyCost": {
-                    "type": ["number", "null"],
-                    "minimum": 0
-                  },
-                  "monthlyCost": {
-                    "type": ["number", "null"],
-                    "minimum": 0
-                  },
-                  "softPercent": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 100
-                  },
-                  "hardAction": {
-                    "type": "string",
-                    "enum": ["reject", "warn"]
-                  }
-                }
               },
               "pricing": {
                 "type": "object",
@@ -23831,12 +23612,6 @@
               "modelType": {
                 "type": "string"
               },
-              "capabilities": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
               "typeConfig": {},
               "limits": {},
               "auth": {
@@ -23898,40 +23673,6 @@
                   "unitPrice": {
                     "type": "number",
                     "minimum": 0
-                  }
-                }
-              },
-              "budget": {
-                "type": ["object", "null"],
-                "additionalProperties": false,
-                "properties": {
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "dailyTokens": {
-                    "type": ["integer", "null"],
-                    "minimum": 0
-                  },
-                  "monthlyTokens": {
-                    "type": ["integer", "null"],
-                    "minimum": 0
-                  },
-                  "dailyCost": {
-                    "type": ["number", "null"],
-                    "minimum": 0
-                  },
-                  "monthlyCost": {
-                    "type": ["number", "null"],
-                    "minimum": 0
-                  },
-                  "softPercent": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 100
-                  },
-                  "hardAction": {
-                    "type": "string",
-                    "enum": ["reject", "warn"]
                   }
                 }
               },
@@ -24178,12 +23919,6 @@
               "modelType": {
                 "type": "string"
               },
-              "capabilities": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
               "typeConfig": {},
               "limits": {},
               "auth": {
@@ -24245,40 +23980,6 @@
                   "unitPrice": {
                     "type": "number",
                     "minimum": 0
-                  }
-                }
-              },
-              "budget": {
-                "type": ["object", "null"],
-                "additionalProperties": false,
-                "properties": {
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "dailyTokens": {
-                    "type": ["integer", "null"],
-                    "minimum": 0
-                  },
-                  "monthlyTokens": {
-                    "type": ["integer", "null"],
-                    "minimum": 0
-                  },
-                  "dailyCost": {
-                    "type": ["number", "null"],
-                    "minimum": 0
-                  },
-                  "monthlyCost": {
-                    "type": ["number", "null"],
-                    "minimum": 0
-                  },
-                  "softPercent": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 100
-                  },
-                  "hardAction": {
-                    "type": "string",
-                    "enum": ["reject", "warn"]
                   }
                 }
               },
@@ -24528,12 +24229,6 @@
                       "modelType": {
                         "type": "string"
                       },
-                      "capabilities": {
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
-                      },
                       "typeConfig": {},
                       "limits": {},
                       "auth": {
@@ -24547,40 +24242,6 @@
                       },
                       "hasKey": {
                         "type": "boolean"
-                      },
-                      "budget": {
-                        "type": ["object", "null"],
-                        "additionalProperties": false,
-                        "properties": {
-                          "enabled": {
-                            "type": "boolean"
-                          },
-                          "dailyTokens": {
-                            "type": ["integer", "null"],
-                            "minimum": 0
-                          },
-                          "monthlyTokens": {
-                            "type": ["integer", "null"],
-                            "minimum": 0
-                          },
-                          "dailyCost": {
-                            "type": ["number", "null"],
-                            "minimum": 0
-                          },
-                          "monthlyCost": {
-                            "type": ["number", "null"],
-                            "minimum": 0
-                          },
-                          "softPercent": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 100
-                          },
-                          "hardAction": {
-                            "type": "string",
-                            "enum": ["reject", "warn"]
-                          }
-                        }
                       },
                       "pricing": {
                         "type": "object",
@@ -24983,12 +24644,6 @@
                   "modelType": {
                     "type": "string"
                   },
-                  "capabilities": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
                   "typeConfig": {},
                   "limits": {},
                   "auth": {
@@ -25002,40 +24657,6 @@
                   },
                   "hasKey": {
                     "type": "boolean"
-                  },
-                  "budget": {
-                    "type": ["object", "null"],
-                    "additionalProperties": false,
-                    "properties": {
-                      "enabled": {
-                        "type": "boolean"
-                      },
-                      "dailyTokens": {
-                        "type": ["integer", "null"],
-                        "minimum": 0
-                      },
-                      "monthlyTokens": {
-                        "type": ["integer", "null"],
-                        "minimum": 0
-                      },
-                      "dailyCost": {
-                        "type": ["number", "null"],
-                        "minimum": 0
-                      },
-                      "monthlyCost": {
-                        "type": ["number", "null"],
-                        "minimum": 0
-                      },
-                      "softPercent": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 100
-                      },
-                      "hardAction": {
-                        "type": "string",
-                        "enum": ["reject", "warn"]
-                      }
-                    }
                   },
                   "pricing": {
                     "type": "object",
@@ -25432,12 +25053,6 @@
                     "modelType": {
                       "type": "string"
                     },
-                    "capabilities": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
                     "typeConfig": {},
                     "limits": {},
                     "auth": {
@@ -25451,40 +25066,6 @@
                     },
                     "hasKey": {
                       "type": "boolean"
-                    },
-                    "budget": {
-                      "type": ["object", "null"],
-                      "additionalProperties": false,
-                      "properties": {
-                        "enabled": {
-                          "type": "boolean"
-                        },
-                        "dailyTokens": {
-                          "type": ["integer", "null"],
-                          "minimum": 0
-                        },
-                        "monthlyTokens": {
-                          "type": ["integer", "null"],
-                          "minimum": 0
-                        },
-                        "dailyCost": {
-                          "type": ["number", "null"],
-                          "minimum": 0
-                        },
-                        "monthlyCost": {
-                          "type": ["number", "null"],
-                          "minimum": 0
-                        },
-                        "softPercent": {
-                          "type": "integer",
-                          "minimum": 1,
-                          "maximum": 100
-                        },
-                        "hardAction": {
-                          "type": "string",
-                          "enum": ["reject", "warn"]
-                        }
-                      }
                     },
                     "pricing": {
                       "type": "object",
@@ -26682,12 +26263,6 @@
                       "modelType": {
                         "type": "string"
                       },
-                      "capabilities": {
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
-                      },
                       "typeConfig": {},
                       "limits": {},
                       "auth": {
@@ -26701,40 +26276,6 @@
                       },
                       "hasKey": {
                         "type": "boolean"
-                      },
-                      "budget": {
-                        "type": ["object", "null"],
-                        "additionalProperties": false,
-                        "properties": {
-                          "enabled": {
-                            "type": "boolean"
-                          },
-                          "dailyTokens": {
-                            "type": ["integer", "null"],
-                            "minimum": 0
-                          },
-                          "monthlyTokens": {
-                            "type": ["integer", "null"],
-                            "minimum": 0
-                          },
-                          "dailyCost": {
-                            "type": ["number", "null"],
-                            "minimum": 0
-                          },
-                          "monthlyCost": {
-                            "type": ["number", "null"],
-                            "minimum": 0
-                          },
-                          "softPercent": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 100
-                          },
-                          "hardAction": {
-                            "type": "string",
-                            "enum": ["reject", "warn"]
-                          }
-                        }
                       },
                       "pricing": {
                         "type": "object",
@@ -27086,184 +26627,6 @@
                 "type": "string"
               },
               "enabled": {
-                "type": "boolean"
-              }
-            }
-          }
-        }
-      },
-      "ResourceAiBudgetResponse": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["data"],
-        "properties": {
-          "data": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["budget", "usage"],
-            "properties": {
-              "budget": {
-                "type": ["object", "null"],
-                "additionalProperties": false,
-                "properties": {
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "dailyTokens": {
-                    "type": ["integer", "null"],
-                    "minimum": 0
-                  },
-                  "monthlyTokens": {
-                    "type": ["integer", "null"],
-                    "minimum": 0
-                  },
-                  "dailyCost": {
-                    "type": ["number", "null"],
-                    "minimum": 0
-                  },
-                  "monthlyCost": {
-                    "type": ["number", "null"],
-                    "minimum": 0
-                  },
-                  "softPercent": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 100
-                  },
-                  "hardAction": {
-                    "type": "string",
-                    "enum": ["reject", "warn"]
-                  }
-                }
-              },
-              "usage": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["day", "month"],
-                "properties": {
-                  "day": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {
-                      "tokensIn": {
-                        "type": "integer"
-                      },
-                      "tokensOut": {
-                        "type": "integer"
-                      },
-                      "tokens": {
-                        "type": "integer"
-                      },
-                      "requests": {
-                        "type": "integer"
-                      },
-                      "billableRequests": {
-                        "type": "integer"
-                      },
-                      "cost": {
-                        "type": "number"
-                      },
-                      "costUnknown": {
-                        "type": "integer"
-                      },
-                      "characters": {
-                        "type": "integer"
-                      },
-                      "audioSeconds": {
-                        "type": "number"
-                      },
-                      "images": {
-                        "type": "integer"
-                      },
-                      "videoSeconds": {
-                        "type": "number"
-                      },
-                      "estimatedRequests": {
-                        "type": "integer"
-                      },
-                      "softAlertAt": {
-                        "type": "string"
-                      },
-                      "hardAlertAt": {
-                        "type": "string"
-                      },
-                      "updatedAt": {
-                        "type": "string"
-                      },
-                      "periodType": {
-                        "type": "string"
-                      },
-                      "periodKey": {
-                        "type": "string"
-                      },
-                      "resetAtMs": {
-                        "type": "integer"
-                      }
-                    }
-                  },
-                  "month": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {
-                      "tokensIn": {
-                        "type": "integer"
-                      },
-                      "tokensOut": {
-                        "type": "integer"
-                      },
-                      "tokens": {
-                        "type": "integer"
-                      },
-                      "requests": {
-                        "type": "integer"
-                      },
-                      "billableRequests": {
-                        "type": "integer"
-                      },
-                      "cost": {
-                        "type": "number"
-                      },
-                      "costUnknown": {
-                        "type": "integer"
-                      },
-                      "characters": {
-                        "type": "integer"
-                      },
-                      "audioSeconds": {
-                        "type": "number"
-                      },
-                      "images": {
-                        "type": "integer"
-                      },
-                      "videoSeconds": {
-                        "type": "number"
-                      },
-                      "estimatedRequests": {
-                        "type": "integer"
-                      },
-                      "softAlertAt": {
-                        "type": "string"
-                      },
-                      "hardAlertAt": {
-                        "type": "string"
-                      },
-                      "updatedAt": {
-                        "type": "string"
-                      },
-                      "periodType": {
-                        "type": "string"
-                      },
-                      "periodKey": {
-                        "type": "string"
-                      },
-                      "resetAtMs": {
-                        "type": "integer"
-                      }
-                    }
-                  }
-                }
-              },
-              "readOnly": {
                 "type": "boolean"
               }
             }
@@ -27827,12 +27190,6 @@
                       "modelType": {
                         "type": "string"
                       },
-                      "capabilities": {
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
-                      },
                       "typeConfig": {},
                       "limits": {},
                       "auth": {
@@ -27846,40 +27203,6 @@
                       },
                       "hasKey": {
                         "type": "boolean"
-                      },
-                      "budget": {
-                        "type": ["object", "null"],
-                        "additionalProperties": false,
-                        "properties": {
-                          "enabled": {
-                            "type": "boolean"
-                          },
-                          "dailyTokens": {
-                            "type": ["integer", "null"],
-                            "minimum": 0
-                          },
-                          "monthlyTokens": {
-                            "type": ["integer", "null"],
-                            "minimum": 0
-                          },
-                          "dailyCost": {
-                            "type": ["number", "null"],
-                            "minimum": 0
-                          },
-                          "monthlyCost": {
-                            "type": ["number", "null"],
-                            "minimum": 0
-                          },
-                          "softPercent": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 100
-                          },
-                          "hardAction": {
-                            "type": "string",
-                            "enum": ["reject", "warn"]
-                          }
-                        }
                       },
                       "pricing": {
                         "type": "object",
@@ -33932,7 +33255,6 @@
           "name",
           "type",
           "typeLabel",
-          "legacy",
           "sendable",
           "enabled",
           "events",
@@ -33956,9 +33278,6 @@
           },
           "typeLabel": {
             "type": "string"
-          },
-          "legacy": {
-            "type": "boolean"
           },
           "sendable": {
             "type": "boolean"
@@ -34075,7 +33394,6 @@
                 "name",
                 "type",
                 "typeLabel",
-                "legacy",
                 "sendable",
                 "enabled",
                 "events",
@@ -34099,9 +33417,6 @@
                 },
                 "typeLabel": {
                   "type": "string"
-                },
-                "legacy": {
-                  "type": "boolean"
                 },
                 "sendable": {
                   "type": "boolean"
@@ -34224,7 +33539,6 @@
                   "name",
                   "type",
                   "typeLabel",
-                  "legacy",
                   "sendable",
                   "enabled",
                   "events",
@@ -34248,9 +33562,6 @@
                   },
                   "typeLabel": {
                     "type": "string"
-                  },
-                  "legacy": {
-                    "type": "boolean"
                   },
                   "sendable": {
                     "type": "boolean"
@@ -39638,12 +38949,6 @@
               "modelType": {
                 "type": "string"
               },
-              "capabilities": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
               "typeConfig": {},
               "limits": {},
               "auth": {
@@ -39705,40 +39010,6 @@
                   "unitPrice": {
                     "type": "number",
                     "minimum": 0
-                  }
-                }
-              },
-              "budget": {
-                "type": ["object", "null"],
-                "additionalProperties": false,
-                "properties": {
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "dailyTokens": {
-                    "type": ["integer", "null"],
-                    "minimum": 0
-                  },
-                  "monthlyTokens": {
-                    "type": ["integer", "null"],
-                    "minimum": 0
-                  },
-                  "dailyCost": {
-                    "type": ["number", "null"],
-                    "minimum": 0
-                  },
-                  "monthlyCost": {
-                    "type": ["number", "null"],
-                    "minimum": 0
-                  },
-                  "softPercent": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 100
-                  },
-                  "hardAction": {
-                    "type": "string",
-                    "enum": ["reject", "warn"]
                   }
                 }
               },
@@ -40085,12 +39356,6 @@
           "modelType": {
             "type": "string"
           },
-          "capabilities": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
           "typeConfig": {},
           "limits": {},
           "auth": {
@@ -40152,40 +39417,6 @@
               "unitPrice": {
                 "type": "number",
                 "minimum": 0
-              }
-            }
-          },
-          "budget": {
-            "type": ["object", "null"],
-            "additionalProperties": false,
-            "properties": {
-              "enabled": {
-                "type": "boolean"
-              },
-              "dailyTokens": {
-                "type": ["integer", "null"],
-                "minimum": 0
-              },
-              "monthlyTokens": {
-                "type": ["integer", "null"],
-                "minimum": 0
-              },
-              "dailyCost": {
-                "type": ["number", "null"],
-                "minimum": 0
-              },
-              "monthlyCost": {
-                "type": ["number", "null"],
-                "minimum": 0
-              },
-              "softPercent": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 100
-              },
-              "hardAction": {
-                "type": "string",
-                "enum": ["reject", "warn"]
               }
             }
           },

@@ -3,6 +3,7 @@ import {
   discardBody,
   fetchUpstream,
   isTimeout,
+  raceBudget,
   remainingBudget,
   sanitizeMessage,
   toUpstreamError,
@@ -158,24 +159,37 @@ export class HttpSession {
     );
     const stage = createStageBudget(this.deps, timeoutMs, budget);
     this.active.add(stage.controller);
+    let response: UpstreamResponse | null = null;
     try {
       if (stage.signal.aborted) throw httpTimeoutError();
-      const { response, crossOrigin } = await fetchUpstream(this.deps, this.target, {
+      const fetched = await fetchUpstream(this.deps, this.target, {
         allowPrivate: this.config.allowPrivate,
         method: 'POST',
         headers,
         body,
         signal: stage.signal,
       });
+      response = fetched.response;
       if (stage.signal.aborted) throw httpTimeoutError();
       // 跨源跳转后的响应来自第三方：不采纳其下发的 mcp-session-id，避免会话固定。
-      if (!crossOrigin) {
+      if (!fetched.crossOrigin) {
         const sessionId = response.headers.get('mcp-session-id');
         if (sessionId) this.sessionId = sessionId;
       }
       await assertHttpStatus(response);
-      return await readHttpMessage(this, response, message, stage.signal);
+      return await raceBudget(
+        stage.signal,
+        readHttpMessage(this, response, message, stage.signal),
+        httpTimeoutError,
+      );
     } catch (err) {
+      if (response?.body?.cancel) {
+        try {
+          await response.body.cancel();
+        } catch {
+          /* ignore */
+        }
+      }
       if (isTimeout(err) || stage.signal.aborted) throw httpTimeoutError();
       throw toUpstreamError(err);
     } finally {

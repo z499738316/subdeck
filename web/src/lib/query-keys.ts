@@ -39,7 +39,6 @@ export const queryKeys = {
     ['resources', 'versions', String(id), 'diff', from, to] as const,
   resourceAvailability: (id: number | string, params?: KeyParams) =>
     withParams(['resources', 'availability', String(id)], params),
-  resourceAiBudget: (id: number | string) => ['resources', 'ai-budget', String(id)] as const,
   resourceUpstreamKeys: (id: number | string) =>
     ['resources', 'upstream-keys', String(id)] as const,
   validation: (params?: KeyParams) => withParams(['resources', 'validation'], params),

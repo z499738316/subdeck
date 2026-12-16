@@ -11,7 +11,7 @@ import type { NotificationChannelView } from '@/lib/contracts/generated';
 import { queryKeys } from '@/lib/query-keys';
 import { ChannelDialog } from './channel-dialog';
 import { ChannelRow } from './channel-row';
-import { NOTIFICATION_EVENTS } from './notify-model';
+import { NOTIFICATION_EVENTS, isChannelType } from './notify-model';
 
 const MAX_CHANNELS = 10;
 
@@ -63,7 +63,7 @@ function ChannelPanelBody({
       </p>
       {full ? (
         <p className="mb-3 rounded-sm border border-warning/40 bg-warning-soft px-3 py-2 text-meta text-warning">
-          已达到 {MAX_CHANNELS} 个渠道上限，删除不再使用的渠道后才能继续添加。
+          达到 {MAX_CHANNELS} 个渠道上限，删除不再使用的渠道后才能继续添加。
         </p>
       ) : null}
       {query.isPending ? <LoadingState label="正在读取通知渠道" /> : null}
@@ -96,7 +96,9 @@ export function ChannelPanel() {
   const query = useChannelList();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<NotificationChannelView | null>(null);
-  const channels = query.data?.data ?? [];
+  const channels = (query.data?.data ?? []).filter((channel) =>
+    isChannelType(String(channel.type ?? '')),
+  );
   const full = channels.length >= MAX_CHANNELS;
   const existingNames = channels
     .filter((channel) => channel.id !== editing?.id)

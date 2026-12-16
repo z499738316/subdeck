@@ -1,4 +1,4 @@
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { screen, within } from '@testing-library/react';
@@ -24,6 +24,7 @@ const apiMocks = vi.hoisted(() => ({
   deleteResourceUpstreamKey: vi.fn(),
   reorderResourceUpstreamKeys: vi.fn(),
   updateResource: vi.fn(),
+  resource: vi.fn(),
   testAiResource: vi.fn(),
   fetchAiModels: vi.fn(),
   deleteResource: vi.fn(),
@@ -89,6 +90,8 @@ interface FixtureOptions {
   hasKey?: boolean;
   thinkingPolicy?: NonNullable<ResourceView['ai']>['thinkingPolicy'];
   pricingConfigured?: boolean;
+  enabled?: boolean;
+  revision?: number;
 }
 
 function defaultModels(): FixtureModel[] {
@@ -135,21 +138,11 @@ function fixtureAi(options: FixtureOptions = {}): NonNullable<ResourceView['ai']
     baseUrl: options.baseUrl ?? 'https://api.example.com/v1',
     model: options.model ?? 'gpt-4o',
     modelType: options.modelType ?? 'chat',
-    capabilities: [],
     typeConfig: options.typeConfig ?? {},
     limits: {},
     auth: options.auth ?? 'auto',
     thinkingPolicy: options.thinkingPolicy ?? 'auto',
     hasKey: options.hasKey ?? true,
-    budget: {
-      enabled: false,
-      dailyTokens: 100,
-      monthlyTokens: null,
-      dailyCost: null,
-      monthlyCost: null,
-      softPercent: 80,
-      hardAction: 'reject',
-    },
     pricing: configuredPricing(9),
   };
   if (models) ai.models = models;
@@ -175,8 +168,8 @@ function fixture(options: FixtureOptions = {}): ResourceView {
     sourceError: '',
     ai: fixtureAi(options),
     tvbox: null,
-    enabled: true,
-    revision: 4,
+    enabled: options.enabled ?? true,
+    revision: options.revision ?? 4,
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
     stats: {},
@@ -340,6 +333,53 @@ async function rerenderPage(resource: ResourceView): Promise<void> {
   });
   root = createRoot(container);
   await renderPage(resource);
+}
+
+async function renderRefreshablePage(
+  initial: ResourceView,
+): Promise<(next: ResourceView) => Promise<void>> {
+  let setResource: ((resource: ResourceView) => void) | null = null;
+  function LiveResourcePage() {
+    const [resource, update] = useState(initial);
+    setResource = update;
+    return (
+      <AiClusterEditorPage
+        {...({ resource, reload: vi.fn(async () => undefined) } as ResourceEditorPageProps)}
+      />
+    );
+  }
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, staleTime: Infinity },
+      mutations: { retry: false },
+    },
+  });
+  const router = createMemoryRouter(
+    [
+      { path: '/', element: <LiveResourcePage /> },
+      { path: '/ai-models', element: <ListProbe /> },
+    ],
+    { initialEntries: ['/'] },
+  );
+  await act(async () => {
+    root.render(
+      <QueryClientProvider client={queryClient}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+  });
+  await waitFor(
+    () => Boolean(container.querySelector('[data-testid="page-ai-cluster-editor"]')),
+    '编辑器渲染',
+  );
+  await flush();
+  await flush();
+  return async (next: ResourceView) => {
+    await act(async () => {
+      setResource?.(next);
+    });
+    await flush();
+  };
 }
 
 function element<T extends Element = HTMLElement>(testId: string): T {
@@ -573,6 +613,7 @@ beforeEach(() => {
   apiMocks.deleteResourceUpstreamKey.mockResolvedValue({ deleted: true });
   apiMocks.reorderResourceUpstreamKeys.mockResolvedValue({ keys: [] });
   apiMocks.updateResource.mockResolvedValue({ data: { resource: fixture(), warnings: [] } });
+  apiMocks.resource.mockResolvedValue({ data: fixture() });
   apiMocks.deleteResource.mockResolvedValue(undefined);
   apiMocks.duplicateResource.mockResolvedValue({
     data: { resource: { ...fixture(), id: 99 }, warnings: [] },
@@ -1018,15 +1059,276 @@ describe('顶部保存与错误', () => {
     expect(header.compareDocumentPosition(banner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(element('resource-editor-messages').contains(banner)).toBe(true);
   });
+});
 
-  it('409 冲突横幅提供重新加载入口', async () => {
-    apiMocks.updateResource.mockRejectedValue(new ApiError({ message: 'conflict', status: 409 }));
-    await renderPage();
-    await click(docEl('cluster-enabled'));
+async function openConflict(status = 409): Promise<void> {
+  apiMocks.updateResource.mockRejectedValue(new ApiError({ message: 'conflict', status }));
+  await renderPage(fixture());
+  await clickTab('tab-mappings');
+  await setInput(element<HTMLInputElement>('mapping-original-0'), 'draft-model');
+  await click(element('action-save-cluster'));
+  await waitFor(() => Boolean(docQuery('editor-conflict')), '冲突弹窗');
+}
+
+function conflictEl(): HTMLElement {
+  return docEl('editor-conflict');
+}
+
+function conflictField(testId: string): string {
+  return conflictEl().querySelector(`[data-testid="${testId}"]`)?.textContent ?? '';
+}
+
+describe('保存冲突 · 读取与取消（AC-09）', () => {
+  it('409 打开弹窗：读取中禁用覆盖/重载，随后展示服务端摘要，不显示旧横幅', async () => {
+    let resolveServer: ((value: { data: ResourceView }) => void) | null = null;
+    apiMocks.resource.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveServer = resolve;
+        }),
+    );
+    await openConflict();
+    const dialog = conflictEl();
+    expect(dialog.textContent).toContain('资源在其他地方被修改');
+    expect(dialog.textContent).toContain('正在读取服务端最新状态…');
+    expect(conflictField('conflict-local-revision')).toBe('4');
+    expect(conflictField('conflict-server-revision')).toBe('—');
+    expect(within(dialog).getByRole('button', { name: '覆盖保存' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: '重新加载' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: '取消' })).toBeEnabled();
+    expect(query('cluster-save-error')).toBeNull();
+    expect(query('cluster-save-reload')).toBeNull();
+    expect(apiMocks.resource).toHaveBeenCalledWith(2);
+    await act(async () => {
+      resolveServer?.({ data: fixture({ revision: 5, name: '服务端 v5' }) });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => conflictField('conflict-server-revision') === '5', '摘要加载');
+    expect(conflictField('conflict-server-name')).toBe('服务端 v5');
+    expect(conflictField('conflict-server-enabled')).toBe('启用');
+    expect(within(conflictEl()).getByRole('button', { name: '覆盖保存' })).toBeEnabled();
+    expect(within(conflictEl()).getByRole('button', { name: '重新加载' })).toBeEnabled();
+  });
+
+  it('取消关闭弹窗并保留本地草稿，不重复请求', async () => {
+    apiMocks.resource.mockResolvedValue({ data: fixture({ revision: 5 }) });
+    await openConflict();
+    await waitFor(() => conflictField('conflict-server-revision') === '5', '摘要加载');
+    await click(within(conflictEl()).getByRole('button', { name: '取消' }));
+    await waitFor(() => !docQuery('editor-conflict'), '关闭弹窗');
+    expect(element<HTMLInputElement>('mapping-original-0').value).toBe('draft-model');
+    expect(element('editor-dirty').textContent).toBe('dirty');
+    expect(apiMocks.updateResource).toHaveBeenCalledTimes(1);
+    expect(apiMocks.resource).toHaveBeenCalledTimes(1);
+    expect(toastMocks.error).not.toHaveBeenCalled();
+  });
+});
+
+describe('保存冲突 · 重载与覆盖（AC-09）', () => {
+  it('重新加载丢弃本地草稿并重置为服务端最新表单', async () => {
+    const server = fixture({
+      revision: 7,
+      models: [
+        { ...defaultModels()[0], model: 'server-model', mappings: ['server-model'] },
+        defaultModels()[1],
+      ],
+    });
+    apiMocks.resource.mockResolvedValue({ data: server });
+    await openConflict();
+    await waitFor(() => conflictField('conflict-server-revision') === '7', '摘要加载');
+    await click(within(conflictEl()).getByRole('button', { name: '重新加载' }));
+    await waitFor(() => !docQuery('editor-conflict'), '关闭弹窗');
+    await waitFor(
+      () => element<HTMLInputElement>('mapping-original-0').value === 'server-model',
+      '表单重置',
+    );
+    expect(element('editor-dirty').textContent).toBe('clean');
+    expect(apiMocks.updateResource).toHaveBeenCalledTimes(1);
+  });
+
+  it('覆盖保存使用最新服务端 revision 作 If-Match，请求体不含 revision/force', async () => {
+    apiMocks.resource.mockResolvedValue({ data: fixture({ revision: 5 }) });
+    apiMocks.updateResource
+      .mockRejectedValueOnce(new ApiError({ message: 'conflict', status: 409 }))
+      .mockResolvedValueOnce({ data: { resource: fixture({ revision: 8 }), warnings: [] } });
+    await renderPage(fixture());
+    await clickTab('tab-mappings');
+    await setInput(element<HTMLInputElement>('mapping-original-0'), 'draft-model');
     await click(element('action-save-cluster'));
-    await waitFor(() => Boolean(query('cluster-save-reload')), '冲突横幅');
-    expect(element('cluster-save-error').textContent).toContain('配置已在其他页面更新');
-    expect(query('cluster-save-reload')).toBeTruthy();
+    await waitFor(() => Boolean(docQuery('editor-conflict')), '冲突弹窗');
+    await waitFor(() => conflictField('conflict-server-revision') === '5', '摘要加载');
+    await click(within(conflictEl()).getByRole('button', { name: '覆盖保存' }));
+    await waitFor(() => apiMocks.updateResource.mock.calls.length === 2, '覆盖请求');
+    const [id, body, revision] = apiMocks.updateResource.mock.calls[1] as [
+      number,
+      Record<string, unknown>,
+      number,
+    ];
+    expect(id).toBe(2);
+    expect(revision).toBe(5);
+    expect(body).not.toHaveProperty('revision');
+    expect(body).not.toHaveProperty('force');
+    expect(JSON.stringify(body)).not.toContain('"force"');
+    await waitFor(() => !docQuery('editor-conflict'), '关闭弹窗');
+    await waitFor(() => element('editor-dirty').textContent === 'clean', '表单重置');
+    expect(toastMocks.success).toHaveBeenCalledWith('集群保存完成');
+  });
+});
+
+describe('保存冲突 · 再次冲突与读取失败（AC-09）', () => {
+  it('覆盖再次 409/412 不自动重试：刷新摘要并聚焦提示，再次确认后才覆盖最新 revision', async () => {
+    apiMocks.resource
+      .mockResolvedValueOnce({ data: fixture({ revision: 5 }) })
+      .mockResolvedValueOnce({ data: fixture({ revision: 6, name: '服务端 v6' }) });
+    apiMocks.updateResource
+      .mockRejectedValueOnce(new ApiError({ message: 'conflict', status: 409 }))
+      .mockRejectedValueOnce(new ApiError({ message: 'conflict', status: 412 }))
+      .mockResolvedValueOnce({ data: { resource: fixture({ revision: 9 }), warnings: [] } });
+    await renderPage(fixture());
+    await clickTab('tab-mappings');
+    await setInput(element<HTMLInputElement>('mapping-original-0'), 'draft-model');
+    await click(element('action-save-cluster'));
+    await waitFor(() => Boolean(docQuery('editor-conflict')), '冲突弹窗');
+    await waitFor(() => conflictField('conflict-server-revision') === '5', '首次摘要');
+    await click(within(conflictEl()).getByRole('button', { name: '覆盖保存' }));
+    await waitFor(
+      () => (docQuery('editor-conflict')?.textContent ?? '').includes('修订号 5 → 6'),
+      '再次冲突提示',
+    );
+    expect(apiMocks.updateResource).toHaveBeenCalledTimes(2);
+    expect(conflictField('conflict-server-revision')).toBe('6');
+    expect(conflictField('conflict-server-name')).toBe('服务端 v6');
+    const alert = within(conflictEl()).getByRole('alert');
+    expect(alert.textContent).toContain(
+      '服务端在你确认期间再次更新（修订号 5 → 6），尚未覆盖。请确认最新版本后重试。',
+    );
+    await waitFor(() => alert.ownerDocument.activeElement === alert, '聚焦再次冲突提示');
+    await click(within(conflictEl()).getByRole('button', { name: '覆盖保存' }));
+    await waitFor(() => apiMocks.updateResource.mock.calls.length === 3, '再次覆盖请求');
+    expect(apiMocks.updateResource.mock.calls[2][2]).toBe(6);
+    await waitFor(() => !docQuery('editor-conflict'), '关闭弹窗');
+  });
+
+  it('读取失败显示错误与重试，重试成功后恢复摘要', async () => {
+    apiMocks.resource
+      .mockRejectedValueOnce(new Error('网络错误'))
+      .mockResolvedValueOnce({ data: fixture({ revision: 5 }) });
+    await openConflict();
+    await waitFor(
+      () => conflictEl().textContent?.includes('读取服务端最新状态失败：网络错误') ?? false,
+      '读取失败提示',
+    );
+    expect(within(conflictEl()).getByRole('button', { name: '覆盖保存' })).toBeDisabled();
+    expect(within(conflictEl()).getByRole('button', { name: '重新加载' })).toBeDisabled();
+    await click(within(conflictEl()).getByRole('button', { name: '重试' }));
+    await waitFor(() => conflictField('conflict-server-revision') === '5', '重试后摘要');
+    expect(within(conflictEl()).getByRole('button', { name: '覆盖保存' })).toBeEnabled();
+  });
+});
+
+describe('保存冲突 · 背景刷新不推进 baseRevision（AC-09）', () => {
+  it('本地草稿保存仍冲突并展示最新服务端版本，不静默成功', async () => {
+    apiMocks.resource.mockResolvedValue({
+      data: fixture({ revision: 5, name: '服务端 v5' }),
+    });
+    apiMocks.updateResource.mockImplementation(
+      async (_id: number, _body: unknown, revision: number) => {
+        if (revision === 4) throw new ApiError({ message: 'conflict', status: 409 });
+        return { data: { resource: fixture({ revision: 6 }), warnings: [] } };
+      },
+    );
+    const refreshResource = await renderRefreshablePage(fixture({ revision: 4 }));
+    await clickTab('tab-mappings');
+    await setInput(element<HTMLInputElement>('mapping-original-0'), 'draft-model');
+    await refreshResource(fixture({ revision: 5, name: '服务端 v5' }));
+    expect(element<HTMLInputElement>('mapping-original-0').value).toBe('draft-model');
+    await click(element('action-save-cluster'));
+    await waitFor(() => apiMocks.updateResource.mock.calls.length === 1, '保存请求');
+    const call = apiMocks.updateResource.mock.calls[0] as [number, Record<string, unknown>, number];
+    expect(call[2]).toBe(4);
+    await waitFor(() => Boolean(docQuery('editor-conflict')), '冲突弹窗');
+    await waitFor(() => conflictField('conflict-server-revision') === '5', '最新摘要');
+    expect(conflictField('conflict-server-name')).toBe('服务端 v5');
+    expect(conflictField('conflict-local-revision')).toBe('4');
+    expect(toastMocks.success).not.toHaveBeenCalled();
+  });
+});
+
+describe('保存冲突 · 重载失败后重试（AC-09）', () => {
+  it('重试可重新拉取、恢复并关闭弹窗，后续保存使用新基础 revision', async () => {
+    const server = fixture({
+      revision: 7,
+      models: [
+        { ...defaultModels()[0], model: 'server-model', mappings: ['server-model'] },
+        defaultModels()[1],
+      ],
+    });
+    apiMocks.resource
+      .mockResolvedValueOnce({ data: fixture({ revision: 5 }) })
+      .mockRejectedValueOnce(new Error('网络错误'))
+      .mockResolvedValueOnce({ data: server });
+    await openConflict();
+    await waitFor(() => conflictField('conflict-server-revision') === '5', '摘要加载');
+    await click(within(conflictEl()).getByRole('button', { name: '重新加载' }));
+    await waitFor(
+      () => conflictEl().textContent?.includes('读取服务端最新状态失败：网络错误') ?? false,
+      '重载失败提示',
+    );
+    expect(within(conflictEl()).getByRole('button', { name: '重新加载' })).toBeDisabled();
+    await click(within(conflictEl()).getByRole('button', { name: '重试' }));
+    await waitFor(() => !docQuery('editor-conflict'), '关闭弹窗');
+    await waitFor(
+      () => element<HTMLInputElement>('mapping-original-0').value === 'server-model',
+      '表单重置',
+    );
+    expect(element('editor-dirty').textContent).toBe('clean');
+    expect(apiMocks.resource).toHaveBeenCalledTimes(3);
+    expect(apiMocks.updateResource).toHaveBeenCalledTimes(1);
+    apiMocks.updateResource.mockResolvedValueOnce({
+      data: { resource: fixture({ revision: 8 }), warnings: [] },
+    });
+    await setInput(element<HTMLInputElement>('mapping-original-0'), 'after-reload');
+    await click(element('action-save-cluster'));
+    await waitFor(() => apiMocks.updateResource.mock.calls.length === 2, '重载后保存请求');
+    expect(apiMocks.updateResource.mock.calls[1][2]).toBe(7);
+  });
+});
+
+describe('保存冲突 · 删除与覆盖失败（AC-09）', () => {
+  it('GET 404 显示资源被删除，禁用覆盖/重新加载且无重试', async () => {
+    apiMocks.resource.mockRejectedValue(new ApiError({ message: 'not found', status: 404 }));
+    await openConflict();
+    await waitFor(
+      () => conflictEl().textContent?.includes('资源被删除，无法覆盖保存，请返回列表。') ?? false,
+      '删除提示',
+    );
+    expect(within(conflictEl()).getByRole('button', { name: '覆盖保存' })).toBeDisabled();
+    expect(within(conflictEl()).getByRole('button', { name: '重新加载' })).toBeDisabled();
+    expect(within(conflictEl()).queryByRole('button', { name: '重试' })).toBeNull();
+    await click(within(conflictEl()).getByRole('button', { name: '取消' }));
+    await waitFor(() => !docQuery('editor-conflict'), '关闭弹窗');
+  });
+
+  it('覆盖非冲突失败在弹窗内提示并保留摘要与草稿', async () => {
+    apiMocks.resource.mockResolvedValue({ data: fixture({ revision: 5 }) });
+    apiMocks.updateResource
+      .mockRejectedValueOnce(new ApiError({ message: 'conflict', status: 409 }))
+      .mockRejectedValueOnce(new ApiError({ message: '字段校验失败', status: 422 }));
+    await renderPage(fixture());
+    await clickTab('tab-mappings');
+    await setInput(element<HTMLInputElement>('mapping-original-0'), 'draft-model');
+    await click(element('action-save-cluster'));
+    await waitFor(() => Boolean(docQuery('editor-conflict')), '冲突弹窗');
+    await waitFor(() => conflictField('conflict-server-revision') === '5', '摘要加载');
+    await click(within(conflictEl()).getByRole('button', { name: '覆盖保存' }));
+    await waitFor(
+      () => (docQuery('editor-conflict')?.textContent ?? '').includes('保存失败：字段校验失败'),
+      '保存失败提示',
+    );
+    expect(conflictField('conflict-server-revision')).toBe('5');
+    await click(within(conflictEl()).getByRole('button', { name: '取消' }));
+    await waitFor(() => !docQuery('editor-conflict'), '关闭弹窗');
+    expect(element<HTMLInputElement>('mapping-original-0').value).toBe('draft-model');
   });
 });
 
@@ -1120,16 +1422,18 @@ describe('TTS 上游配置 · 五 provider 条件字段', () => {
 });
 
 describe('TTS 上游配置 · 缺 provider 告警', () => {
-  it('缺 provider 显示需重新保存告警、徽标与状态并阻止保存', async () => {
-    await renderPage(ttsFixture({ typeConfig: {} }));
-    expect(element('resource-editor-header').textContent).toContain('配置不完整');
+  it('缺 provider 显示需重新配置告警、徽标与状态并阻止保存', async () => {
+    await renderPage(ttsFixture({ typeConfig: {}, enabled: false }));
+    expect(element('resource-editor-header').textContent).toContain('需重新配置 provider');
     await clickTab('tab-basic');
-    expect(element('tab-basic').textContent).toContain('TTS 配置不完整');
+    expect(element('tab-basic').textContent).toContain('需重新配置 provider');
     const panel = element('tts-config-panel');
-    expect(panel.textContent).toContain('需重新保存');
+    expect(panel.textContent).toContain('需重新配置 provider');
     expect(panel.textContent).toContain(
-      'TTS 资源缺少上游供应商，语音接口会返回 502；请选择供应商并保存。',
+      '缺少上游供应商，资源停用；选择供应商并保存后，请手动启用。',
     );
+    expect(panel.textContent).not.toContain('502');
+    expect(panel.textContent).not.toContain('需重新保存');
     expect(ttsField<HTMLSelectElement>('provider').value).toBe('');
     expect(queryTtsField('format')).toBeNull();
     await setInput(ttsField('defaultVoice'), 'alloy');
@@ -1157,10 +1461,109 @@ describe('TTS 上游配置 · 缺 provider 告警', () => {
     await renderPage(ttsFixture({ typeConfig: { provider: longInvalid } }));
     await clickTab('tab-basic');
     const text = element('tts-config-panel').textContent;
-    expect(text).toContain('TTS 资源缺少上游供应商，语音接口会返回 502；请选择供应商并保存。');
-    expect(text).toContain(`当前上游供应商「${'x'.repeat(32)}」不受支持；请重新选择并保存。`);
+    expect(text).toContain(
+      `当前上游供应商「${'x'.repeat(32)}」不受支持，资源停用；重新选择并保存后，请手动启用。`,
+    );
     expect(text).not.toContain('x'.repeat(40));
+    expect(text).not.toContain('502');
     expect(ttsField<HTMLSelectElement>('provider').value).toBe('');
+  });
+});
+
+describe('TTS 上游配置 · 停用重配与手动启用（AC-02）', () => {
+  it('停用资源缺 provider 禁用页头开关；保存合法 provider 保持停用并提示，再手动启用保存', async () => {
+    const saved = ttsFixture({ typeConfig: { provider: 'openai' }, enabled: false });
+    apiMocks.updateResource
+      .mockResolvedValueOnce({ data: { resource: saved, warnings: [] } })
+      .mockResolvedValueOnce({
+        data: { resource: { ...saved, enabled: true, revision: 6 }, warnings: [] },
+      });
+    await renderPage(ttsFixture({ typeConfig: {}, enabled: false }));
+    const beforeSave = docEl<HTMLButtonElement>('cluster-enabled');
+    expect(beforeSave.disabled).toBe(true);
+    expect(beforeSave.getAttribute('aria-label')).toBe('模型启用（需先配置 TTS 上游供应商）');
+    expect(beforeSave.getAttribute('title')).toBe('需先配置并保存 TTS 上游供应商，再手动启用');
+    await clickTab('tab-basic');
+    await setSelect(ttsField<HTMLSelectElement>('provider'), 'openai');
+    expect(docEl<HTMLButtonElement>('cluster-enabled').disabled).toBe(true);
+    expect(element('tts-config-panel').textContent).toContain(
+      '保存提交整份配置；留空即清空回默认。',
+    );
+    await click(element('action-save-cluster'));
+    await waitFor(() => apiMocks.updateResource.mock.calls.length === 1, '重配保存');
+    await waitFor(
+      () =>
+        toastMocks.success.mock.calls.some(
+          (call) => call[0] === '配置保存完成' && call[1] === '资源保持停用，请在页头启用并保存。',
+        ),
+      '配置保存完成 Toast',
+    );
+    expect(element('tts-config-panel').textContent).not.toContain('需重新配置 provider');
+    expect(element('tts-config-panel').textContent).toContain(
+      '资源停用中；在页头打开启用开关并保存后生效。',
+    );
+    expect(element('resource-editor-header').textContent).not.toContain('需重新配置 provider');
+    const afterSave = docEl<HTMLButtonElement>('cluster-enabled');
+    expect(afterSave.disabled).toBe(false);
+    expect(afterSave.getAttribute('aria-checked')).toBe('false');
+    await click(afterSave);
+    expect(afterSave.getAttribute('aria-checked')).toBe('true');
+    await click(element('action-save-cluster'));
+    await waitFor(() => apiMocks.updateResource.mock.calls.length === 2, '手动启用保存');
+    const body = apiMocks.updateResource.mock.calls[1][1] as { enabled?: boolean };
+    expect(body.enabled).toBe(true);
+    await waitFor(
+      () => toastMocks.success.mock.calls.some((call) => call[0] === '集群保存完成'),
+      '普通保存成功 Toast',
+    );
+  });
+});
+
+describe('TTS 上游配置 · 禁用态与整对象保存（AC-02）', () => {
+  it('残留启用但 provider 非法时页头开关允许关闭', async () => {
+    await renderPage(ttsFixture({ typeConfig: { provider: 'unknown' }, enabled: true }));
+    const toggle = docEl<HTMLButtonElement>('cluster-enabled');
+    expect(toggle.disabled).toBe(false);
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    await click(toggle);
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('合法 provider 但停用时显示中性停用说明', async () => {
+    await renderPage(ttsFixture({ enabled: false }));
+    await clickTab('tab-basic');
+    expect(element('tts-config-panel').textContent).toContain(
+      '资源停用中；在页头打开启用开关并保存后生效。',
+    );
+    expect(query('tts-config-panel')?.textContent).not.toContain('需重新配置 provider');
+  });
+
+  it('编辑其他字段保留完整 TTS 配置；清空可选字段保存不发送该键', async () => {
+    const initial = ttsFixture({
+      typeConfig: { provider: 'openai', defaultVoice: 'keep-voice', format: 'mp3' },
+    });
+    apiMocks.updateResource.mockResolvedValueOnce({
+      data: { resource: ttsFixture({ typeConfig: { provider: 'openai' } }), warnings: [] },
+    });
+    await renderPage(initial);
+    await clickTab('tab-basic');
+    await setInput(ttsField('defaultVoice'), '');
+    await click(element('action-save-cluster'));
+    await waitFor(() => apiMocks.updateResource.mock.calls.length === 1, '清空后保存');
+    expect(savedAiPayload().typeConfig).toEqual({ provider: 'openai', format: 'mp3' });
+
+    apiMocks.updateResource.mockClear();
+    apiMocks.updateResource.mockResolvedValue({ data: { resource: initial, warnings: [] } });
+    await rerenderPage(initial);
+    await clickTab('tab-basic');
+    await setSelect(thinkingPolicySelect(), 'never');
+    await click(element('action-save-cluster'));
+    await waitFor(() => apiMocks.updateResource.mock.calls.length === 1, '编辑其他字段保存');
+    expect(savedAiPayload().typeConfig).toEqual({
+      provider: 'openai',
+      defaultVoice: 'keep-voice',
+      format: 'mp3',
+    });
   });
 });
 
@@ -1277,7 +1680,7 @@ describe('TTS 上游配置 · provider 切换', () => {
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog.textContent).toContain('切换 TTS 供应商？');
     expect(dialog.textContent).toContain(
-      '切换到 MiniMax 后，默认格式重置为 mp3；已清除 Cluster；默认音色与接口地址保留。',
+      '切换到 MiniMax 后，默认格式重置为 mp3；清除 Cluster；默认音色与接口地址保留。',
     );
     expect(ttsField<HTMLSelectElement>('provider').value).toBe('volcengine-v1');
     expect(ttsField('cluster').value).toBe('legacy-cluster');
@@ -1290,7 +1693,7 @@ describe('TTS 上游配置 · provider 切换', () => {
     expect(ttsField<HTMLSelectElement>('provider').value).toBe('volcengine-v1');
     expect(ttsField('cluster').value).toBe('legacy-cluster');
     expect(ttsField<HTMLSelectElement>('format').value).toBe('aac');
-    expect(container.textContent).not.toContain('已切换为 MiniMax');
+    expect(container.textContent).not.toContain('切换为 MiniMax');
 
     await setSelect(ttsField<HTMLSelectElement>('provider'), 'minimax');
     const confirmDialog = await screen.findByRole('alertdialog');
@@ -1300,9 +1703,9 @@ describe('TTS 上游配置 · provider 切换', () => {
     expect(ttsField<HTMLSelectElement>('format').value).toBe('mp3');
     expect(queryTtsField('cluster')).toBeNull();
     const notice = Array.from(container.querySelectorAll('[role="status"]')).find((node) =>
-      node.textContent?.includes('已切换为 MiniMax'),
+      node.textContent?.includes('切换为 MiniMax'),
     );
-    expect(notice?.textContent).toBe('已切换为 MiniMax：默认格式重置为 mp3；已清除 Cluster。');
+    expect(notice?.textContent).toBe('切换为 MiniMax：默认格式重置为 mp3；清除 Cluster。');
     expect(notice?.getAttribute('aria-live')).toBe('polite');
     await click(element('action-save-cluster'));
     await waitFor(() => apiMocks.updateResource.mock.calls.length === 1, '切换后保存');
@@ -1327,9 +1730,9 @@ describe('TTS 上游配置 · 切换直接应用', () => {
     expect(container.ownerDocument.querySelector('[role="alertdialog"]')).toBeNull();
     expect(ttsField<HTMLSelectElement>('provider').value).toBe('azure');
     const notice = Array.from(container.querySelectorAll('[role="status"]')).find((node) =>
-      node.textContent?.includes('已切换为 Azure'),
+      node.textContent?.includes('切换为 Azure'),
     );
-    expect(notice?.textContent).toBe('已切换为 Azure：保留兼容配置。');
+    expect(notice?.textContent).toBe('切换为 Azure：保留兼容配置。');
     expect(baseInput.placeholder).toBe('https://<resource>.cognitiveservices.azure.com');
     expect(element('connection-panel').textContent).toContain('Azure 无默认地址，填写资源域名');
     await waitFor(

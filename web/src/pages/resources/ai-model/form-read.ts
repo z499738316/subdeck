@@ -1,4 +1,3 @@
-import type { AiBudget } from '@/lib/ai-model-budget';
 import type { AiEndpoint } from '@/lib/ai-endpoints';
 import type { ResourceAi } from '@/lib/contracts/generated';
 import type { ResourceView } from '@/lib/contracts/generated';
@@ -20,53 +19,8 @@ import { mappingsOf } from '@/lib/ai-model-mappings';
 import { readRowBudget } from '@/lib/ai-model-budget';
 import { defaultBillingUnit, defaultUnitSize, normalizeModelType } from './constants';
 import { normalizeThinkingPolicy } from './thinking-policy';
-import type {
-  AiModelFormValues,
-  AiModelRowValues,
-  AiRowPricingValues,
-  BudgetFormValues,
-} from './schema';
+import type { AiModelFormValues, AiModelRowValues, AiRowPricingValues } from './schema';
 import { emptyTtsConfig, hasTtsRows, readTtsConfigFromTypeConfig } from './tts-config';
-
-export interface BudgetUsageView {
-  day?: Record<string, number | string>;
-  month?: Record<string, number | string>;
-}
-
-export interface KeyStrategy {
-  value: 'rotate' | 'first';
-}
-
-export function emptyBudgetForm(): BudgetFormValues {
-  return {
-    enabled: false,
-    dailyTokens: '',
-    monthlyTokens: '',
-    dailyCost: '',
-    monthlyCost: '',
-    softPercent: '80',
-    hardAction: 'reject',
-  };
-}
-
-export function budgetFromAi(ai: ResourceAi | null | undefined): BudgetFormValues {
-  const raw = ai?.budget as (Partial<AiBudget> & Record<string, unknown>) | null | undefined;
-  if (!raw) return emptyBudgetForm();
-  return {
-    enabled: Boolean(raw.enabled),
-    dailyTokens: numberText(raw.dailyTokens),
-    monthlyTokens: numberText(raw.monthlyTokens),
-    dailyCost: numberText(raw.dailyCost),
-    monthlyCost: numberText(raw.monthlyCost),
-    softPercent: numberText(raw.softPercent) || '80',
-    hardAction: raw.hardAction === 'warn' ? 'warn' : 'reject',
-  };
-}
-
-export function budgetFromApiPayload(raw: unknown): BudgetFormValues {
-  if (!raw || typeof raw !== 'object') return emptyBudgetForm();
-  return budgetFromAi({ budget: raw as AiBudget } as ResourceAi);
-}
 
 function endpointValues(endpoints: AiEndpoint[]): AiModelRowValues['endpoints'] {
   return endpoints.map((endpoint) => ({

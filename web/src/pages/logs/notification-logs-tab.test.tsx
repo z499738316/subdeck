@@ -25,11 +25,11 @@ describe('通知记录首屏与分页', () => {
     const user = userEvent.setup();
     renderWithProviders(<NotificationLogsTab />, { route: '/logs?tab=notify' });
 
-    expect(await screen.findByText('已显示 20 / 25 条（最多 100 条）')).toBeInTheDocument();
+    expect(await screen.findByText('显示 20 / 25 条（最多 100 条）')).toBeInTheDocument();
     expect(apiMocks.notificationDeliveries).toHaveBeenCalledWith({ page: 1, pageSize: 20 });
 
     await user.click(screen.getByTestId('notify-show-more'));
-    expect(await screen.findByText('已显示 25 / 25 条（最多 100 条）')).toBeInTheDocument();
+    expect(await screen.findByText('显示 25 / 25 条（最多 100 条）')).toBeInTheDocument();
     expect(screen.queryByTestId('notify-show-more')).not.toBeInTheDocument();
     expect(apiMocks.notificationDeliveries).toHaveBeenLastCalledWith({ page: 2, pageSize: 20 });
   });
@@ -39,12 +39,12 @@ describe('通知记录首屏与分页', () => {
     state.total = 130;
     renderWithProviders(<NotificationLogsTab />, { route: '/logs?tab=notify' });
 
-    expect(await screen.findByText('已显示 20 / 130 条（最多 100 条）')).toBeInTheDocument();
+    expect(await screen.findByText('显示 20 / 130 条（最多 100 条）')).toBeInTheDocument();
     for (let index = 0; index < 4; index += 1) {
       await user.click(screen.getByTestId('notify-show-more'));
     }
-    expect(await screen.findByText('已显示 100 / 130 条（最多 100 条）')).toBeInTheDocument();
-    expect(screen.getByText('已达到 100 条上限')).toBeInTheDocument();
+    expect(await screen.findByText('显示 100 / 130 条（最多 100 条）')).toBeInTheDocument();
+    expect(screen.getByText('达到 100 条上限')).toBeInTheDocument();
     expect(screen.queryByTestId('notify-show-more')).not.toBeInTheDocument();
     expect(apiMocks.notificationDeliveries).toHaveBeenLastCalledWith({ page: 5, pageSize: 20 });
   });
@@ -66,12 +66,12 @@ describe('通知记录刷新与状态', () => {
     const { rerender } = renderWithProviders(<NotificationLogsTab refreshToken={0} />, {
       route: '/logs?tab=notify',
     });
-    expect(await screen.findByText('已显示 20 / 25 条（最多 100 条）')).toBeInTheDocument();
+    expect(await screen.findByText('显示 20 / 25 条（最多 100 条）')).toBeInTheDocument();
     await user.click(screen.getByTestId('notify-show-more'));
-    expect(await screen.findByText('已显示 25 / 25 条（最多 100 条）')).toBeInTheDocument();
+    expect(await screen.findByText('显示 25 / 25 条（最多 100 条）')).toBeInTheDocument();
 
     rerender(<NotificationLogsTab refreshToken={1} />);
-    expect(await screen.findByText('已显示 20 / 25 条（最多 100 条）')).toBeInTheDocument();
+    expect(await screen.findByText('显示 20 / 25 条（最多 100 条）')).toBeInTheDocument();
   });
 
   it('没有记录时给出空状态和设置入口', async () => {
@@ -91,7 +91,7 @@ describe('通知记录刷新与状态', () => {
     expect(await screen.findByText('无法读取通知记录')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /重试/ }));
     await waitFor(() => expect(apiMocks.notificationDeliveries).toHaveBeenCalledTimes(2));
-    expect(await screen.findByText('已显示 20 / 25 条（最多 100 条）')).toBeInTheDocument();
+    expect(await screen.findByText('显示 20 / 25 条（最多 100 条）')).toBeInTheDocument();
   });
 });
 
@@ -152,7 +152,7 @@ describe('通知记录 · 结果中文映射与六列', () => {
   it('六列不变，结果全部为中文，未知与空值不显示英文原值', async () => {
     renderWithProviders(<NotificationLogsTab />, { route: '/logs?tab=notify' });
 
-    expect(await screen.findByText('已显示 7 / 7 条（最多 100 条）')).toBeInTheDocument();
+    expect(await screen.findByText('显示 7 / 7 条（最多 100 条）')).toBeInTheDocument();
     expect(screen.getAllByRole('columnheader')).toHaveLength(6);
     expect(
       screen.getByText('通知记录，包含事件、对象、渠道、结果、尝试次数、耗时与原因'),
@@ -164,6 +164,52 @@ describe('通知记录 · 结果中文映射与六列', () => {
     for (const raw of ['sent', 'success', 'SUCCESS', 'failed', 'skipped', 'unexpected']) {
       expect(screen.queryByText(raw)).not.toBeInTheDocument();
     }
+  });
+});
+
+describe('通知记录 · 只读说明与渠道名快照', () => {
+  it('工具条明确只读；渠道名快照保留，空值显示 —', async () => {
+    apiMocks.notificationDeliveries.mockResolvedValue({
+      data: [
+        {
+          id: 1,
+          createdAt: '2026-12-07T10:00:00+08:00',
+          eventType: 'resource.update',
+          eventLabel: '资源内容变更',
+          objectName: '对象 A',
+          channelId: 99,
+          channelName: '已删除渠道',
+          result: 'sent',
+          attempts: 1,
+          durationMs: 120,
+          reason: '',
+        },
+        {
+          id: 2,
+          createdAt: '2026-12-07T10:01:00+08:00',
+          eventType: 'resource.update',
+          eventLabel: '资源内容变更',
+          objectName: '对象 B',
+          channelId: 100,
+          channelName: '',
+          result: 'failed',
+          attempts: 1,
+          durationMs: 200,
+          reason: '连接超时',
+        },
+      ],
+      pagination: { page: 1, pageSize: 20, total: 2, totalPages: 1, hasMore: false },
+      meta: { retentionDays: 30 },
+    });
+    renderWithProviders(<NotificationLogsTab />, { route: '/logs?tab=notify' });
+    expect(await screen.findByText('显示 2 / 2 条（最多 100 条）')).toBeInTheDocument();
+    expect(
+      screen.getByText('最近 30 天的发送记录，只读；删除渠道不删除历史，不提供重试或测试。'),
+    ).toBeInTheDocument();
+    expect(screen.getAllByText('已删除渠道').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('—').length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: /重试/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /测试|编辑|删除/ })).toBeNull();
   });
 });
 

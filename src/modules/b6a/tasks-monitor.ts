@@ -222,6 +222,7 @@ function probeSpec(
   target: unknown,
   deps: ProbeDeps,
   capability: PingCapability | null,
+  signal: AbortSignal | null,
 ): ProbeSpec | null {
   const timeoutMs = Math.max(1, Number(row.timeout_seconds) || 10) * 1000;
   if (row.type === 'http') {
@@ -234,15 +235,22 @@ function probeSpec(
         timeoutMs,
         deps,
         assertions: parseAssertionsJson(row.assertions_json),
+        signal,
       },
     };
   }
-  if (row.type === 'tcp') return { probe: probeTcp, target, options: { timeoutMs, deps } };
+  if (row.type === 'tcp') {
+    return { probe: probeTcp, target, options: { timeoutMs, deps, signal } };
+  }
   if (row.type === 'ping') {
     return {
       probe: probePing,
       target,
-      options: { timeoutMs, deps: { ...deps, capability: capability || undefined } },
+      options: {
+        timeoutMs,
+        deps: { ...deps, capability: capability || undefined },
+        signal,
+      },
     };
   }
   return null;
@@ -254,15 +262,18 @@ async function runWithRetries(
   target: unknown,
   options: Record<string, unknown>,
   retries: unknown,
+  signal: AbortSignal | null = null,
 ): Promise<ProbeResult> {
   const attemptsLimit = 1 + Math.max(0, Number(retries) || 0);
   let last: ProbeResult = { ok: false, errorType: 'unknown', responseMs: null };
   for (let attempt = 0; attempt < attemptsLimit; attempt += 1) {
+    if (signal?.aborted) return { ...last, errorType: 'aborted', attempts: attempt };
     try {
       last = await probe(target, options);
     } catch {
       last = { ok: false, errorType: 'unknown', responseMs: null };
     }
+    if (signal?.aborted) return { ...last, errorType: 'aborted', attempts: attempt + 1 };
     if (last?.unsupported || last?.ok) return { ...last, attempts: attempt + 1 };
   }
   return { ...last, attempts: attemptsLimit };
@@ -424,12 +435,14 @@ function monitorStopped(ctx: MonitorCycleContext): boolean {
 }
 
 async function runOne(cycle: MonitorCycle, row: MonitorRow): Promise<number> {
+  if (monitorStopped(cycle.ctx)) return 0;
   const target = cycle.ctx.services?.b4?.monitors?.store?.decryptMonitorTarget?.(row);
   if (!target) return 0;
-  const spec = probeSpec(row, target, cycle.deps, cycle.capability);
+  const signal = cycle.ctx.signal || null;
+  const spec = probeSpec(row, target, cycle.deps, cycle.capability, signal);
   if (!spec) return 0;
-  const result = await runWithRetries(spec.probe, spec.target, spec.options, row.retries);
-  if (monitorStopped(cycle.ctx)) return 0;
+  const result = await runWithRetries(spec.probe, spec.target, spec.options, row.retries, signal);
+  if (monitorStopped(cycle.ctx) || result.errorType === 'aborted') return 0;
   // 用探测完成时间，而不是轮次起点：慢探测/重试不会把心跳记到过去。
   const finishedMs = nowOf(cycle.ctx);
   const checkedAt = iso(finishedMs);

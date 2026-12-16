@@ -11,6 +11,14 @@ import { createAggregatesServices } from '../modules/b3b/aggregates/service.js';
 import { createSubscriptionsServices } from '../modules/b3b/subscriptions/service.js';
 import { createNotificationsServices } from '../modules/b3b/notifications/service.js';
 import { outboundFetch } from '../infra/outbound-http.js';
+import { moduleLogger } from '../infra/logger.js';
+import {
+  cleanupLegacyTtsResources,
+  cleanupLegacyAiFields,
+  cleanupLegacyVersionPayloads,
+} from '../modules/b3b/resources/service.js';
+import { cleanupLegacyNotificationData } from '../modules/b3b/notifications/service.js';
+import { normalizePendingCleanupMetadata } from '../modules/b3b/subscriptions/engine.js';
 import type { PlatformDatabase } from '../types/db.js';
 
 type B3bCryptoPort = ReturnType<typeof createB3bCrypto>;
@@ -85,6 +93,104 @@ function createResourceServices(
   });
 }
 
+const LEGACY_CLEANUP_LOG = 'b3b-legacy-cleanup';
+
+function cleanupErrorFields(err: unknown) {
+  const view = err as { name?: unknown; code?: unknown; extra?: { code?: unknown } } | null;
+  return { name: view?.name, code: view?.extra?.code || view?.code };
+}
+
+/** 启动一次性数据整理：每步独立事务/幂等；失败仅记录非敏感告警并保留原数据待下次重试。 */
+function runLegacyStartupCleanup(
+  db: PlatformDatabase,
+  crypto: B3bCryptoPort,
+  accessKeys: { migrateAll: () => { migrated: number; failed: number } },
+): void {
+  const log = moduleLogger(LEGACY_CLEANUP_LOG);
+  try {
+    const migrated = accessKeys.migrateAll();
+    if (migrated.migrated || migrated.failed) {
+      log.info('聚合旧访问令牌迁移完成', {
+        migrated: migrated.migrated,
+        failed: migrated.failed,
+      });
+    }
+  } catch (err) {
+    log.warn('聚合旧访问令牌迁移异常', cleanupErrorFields(err));
+  }
+  try {
+    const tts = cleanupLegacyTtsResources(db);
+    if (tts.updated || tts.disabled) {
+      log.info('TTS 遗留配置整理完成', { updated: tts.updated, disabled: tts.disabled });
+    }
+  } catch (err) {
+    log.warn('TTS 遗留配置整理失败', cleanupErrorFields(err));
+  }
+  try {
+    const ai = cleanupLegacyAiFields(db);
+    if (ai.updated) log.info('旧 AI 字段清理完成', { updated: ai.updated });
+  } catch (err) {
+    log.warn('旧 AI 字段清理失败', cleanupErrorFields(err));
+  }
+  try {
+    const versions = cleanupLegacyVersionPayloads(db, crypto);
+    if (versions.updated || versions.skipped) {
+      log.info('旧版本快照清理完成', { updated: versions.updated, skipped: versions.skipped });
+    }
+  } catch (err) {
+    log.warn('旧版本快照清理失败', cleanupErrorFields(err));
+  }
+  try {
+    const notifications = cleanupLegacyNotificationData(db);
+    if (notifications.deletedChannels || notifications.deletedStates) {
+      log.info('旧通知渠道清理完成', {
+        deletedChannels: notifications.deletedChannels,
+        deletedStates: notifications.deletedStates,
+      });
+    }
+  } catch (err) {
+    log.warn('旧通知渠道清理失败', cleanupErrorFields(err));
+  }
+  try {
+    normalizePendingCleanupMetadata(db, new Date().toISOString());
+  } catch (err) {
+    log.warn('待清理元数据整理失败', cleanupErrorFields(err));
+  }
+}
+
+function createB3bAggregateStack(input: {
+  db: NonNullable<CreateB3bOptions['db']>;
+  crypto: ReturnType<typeof createB3bCrypto>;
+  substore: ReturnType<typeof createSubstoreClient>;
+  fetchImpl: typeof outboundFetch;
+  clock: () => number;
+  quotaState: CreateB3bOptions['quotaState'];
+  delivery: ReturnType<typeof buildNotificationDelivery>;
+}) {
+  let subscriptionsRef: { reconcileAll?: () => Promise<unknown> } | null = null;
+  const aggregates = createAggregatesServices({
+    db: input.db,
+    crypto: input.crypto,
+    substore: input.substore,
+    fetchImpl: input.fetchImpl,
+    clock: input.clock,
+    quotaState: input.quotaState,
+    notificationDelivery: input.delivery,
+    reconcileSubscriptions: () =>
+      subscriptionsRef?.reconcileAll ? subscriptionsRef.reconcileAll() : Promise.resolve(),
+  } as Parameters<typeof createAggregatesServices>[0]);
+  const subscriptions = createSubscriptionsServices({
+    db: input.db,
+    crypto: input.crypto,
+    substore: input.substore,
+    clock: input.clock,
+    onMembersRemoved: (aggregateIds) =>
+      invalidateNodeStatsMembers(aggregates.nodeStats, aggregateIds),
+  });
+  subscriptionsRef = subscriptions;
+  return { aggregates, subscriptions };
+}
+
 export function createB3bServices({
   db,
   dataDir = '',
@@ -105,29 +211,17 @@ export function createB3bServices({
     createSubstoreClient({ baseUrl: substoreBaseUrl, fetchImpl, timeoutMs: 20_000 });
   const delivery = buildNotificationDelivery(notificationDelivery);
   const resources = createResourceServices(db, cryptoAdapter, fetchImpl, clock);
-  const aggregates = createAggregatesServices({
+  const { aggregates, subscriptions } = createB3bAggregateStack({
     db,
     crypto: cryptoAdapter,
     substore,
-    fetchImpl, // 既有装配同时传 fetchImpl（实现不消费该键）；保持实参形状。
+    fetchImpl,
     clock,
     quotaState,
-    notificationDelivery,
-  } as Parameters<typeof createAggregatesServices>[0]);
-  const subscriptions = createSubscriptionsServices({
-    db,
-    crypto: cryptoAdapter,
-    substore,
-    clock,
-    onMembersRemoved: (aggregateIds) =>
-      invalidateNodeStatsMembers(aggregates.nodeStats, aggregateIds),
-  });
-  const notifications = createNotificationsServices({
-    db,
-    crypto: cryptoAdapter,
     delivery,
-    clock,
   });
+  const notifications = createNotificationsServices({ db, crypto: cryptoAdapter, delivery, clock });
+  runLegacyStartupCleanup(db, cryptoAdapter, aggregates.accessKeys);
   return {
     resources,
     aggregates,

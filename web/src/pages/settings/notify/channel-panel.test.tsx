@@ -40,7 +40,23 @@ describe('通知渠道面板 · 上限与新增', () => {
 
     expect(await screen.findByText('10/10')).toBeInTheDocument();
     expect(screen.getByTestId('action-add-channel')).toBeDisabled();
-    expect(screen.getByText(/已达到 10 个渠道上限/)).toBeInTheDocument();
+    expect(screen.getByText(/达到 10 个渠道上限/)).toBeInTheDocument();
+  });
+  it('旧类型行不占用 10 个上限计数，也不阻止新增', async () => {
+    const valid = Array.from({ length: 9 }, (_, index) =>
+      makeChannel({ id: index + 1, name: `渠道 ${index + 1}` }),
+    );
+    apiMocks.notificationChannels.mockResolvedValue({
+      data: [
+        ...valid,
+        makeChannel({ id: 99, name: '旧渠道', type: 'legacy', typeLabel: '旧类型（已下线）' }),
+      ],
+    });
+    renderWithProviders(<ChannelPanel />);
+    expect(await screen.findByText('9/10')).toBeInTheDocument();
+    expect(screen.getByTestId('action-add-channel')).toBeEnabled();
+    expect(screen.queryByText('旧渠道')).not.toBeInTheDocument();
+    expect(screen.queryByText('旧类型（已下线）')).not.toBeInTheDocument();
   });
 });
 
@@ -374,22 +390,24 @@ describe('通知渠道面板 · 缺失地址状态', () => {
     );
   });
 
-  it('旧类型行保持既有文案与状态，不显示缺失地址警告', async () => {
+  it('旧类型行被过滤：不展示、不占计数、不显示旧类型文案', async () => {
     showChannels([
       makeChannel({
         id: 2,
         name: '旧渠道',
         type: 'legacy',
         typeLabel: '旧类型（已下线）',
-        legacy: true,
         configAvailable: true,
         maskedTarget: '',
         sendable: false,
       }),
     ]);
 
-    expect(await screen.findByText('旧类型（已下线）')).toBeInTheDocument();
-    expect(screen.getByText('旧类型已下线，请删除或重建')).toBeInTheDocument();
+    expect(await screen.findByText('还没有通知渠道')).toBeInTheDocument();
+    expect(screen.queryByText('旧类型（已下线）')).not.toBeInTheDocument();
+    expect(screen.queryByText('旧类型已下线，请删除或重建')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('channel-row-2')).not.toBeInTheDocument();
+    expect(screen.getByText('0/10')).toBeInTheDocument();
     expect(screen.queryByText('未配置地址，无法发送')).not.toBeInTheDocument();
   });
 });

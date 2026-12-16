@@ -363,7 +363,7 @@ describe('tts-config · provider 切换保留兼容', () => {
     expect(ttsSwitchDescription(plan)).toBe(
       '切换到 Azure 后，保留兼容配置；默认音色与接口地址保留。',
     );
-    expect(ttsSwitchStatusText(plan)).toBe('已切换为 Azure：保留兼容配置。');
+    expect(ttsSwitchStatusText(plan)).toBe('切换为 Azure：保留兼容配置。');
   });
 });
 
@@ -379,20 +379,18 @@ describe('tts-config · provider 切换格式与采样率', () => {
       sampleRate: '24000',
       cluster: '',
     });
-    expect(plan.changes).toEqual(['默认格式重置为 mp3', '已清除 Cluster']);
+    expect(plan.changes).toEqual(['默认格式重置为 mp3', '清除 Cluster']);
     expect(plan.requiresConfirm).toBe(true);
     expect(ttsSwitchDescription(plan)).toBe(
-      '切换到 MiniMax 后，默认格式重置为 mp3；已清除 Cluster；默认音色与接口地址保留。',
+      '切换到 MiniMax 后，默认格式重置为 mp3；清除 Cluster；默认音色与接口地址保留。',
     );
-    expect(ttsSwitchStatusText(plan)).toBe(
-      '已切换为 MiniMax：默认格式重置为 mp3；已清除 Cluster。',
-    );
+    expect(ttsSwitchStatusText(plan)).toBe('切换为 MiniMax：默认格式重置为 mp3；清除 Cluster。');
 
     const openai = planTtsProviderSwitch(
       { provider: 'volcengine-v1', sampleRate: '24000', cluster: 'c1' },
       'openai',
     );
-    expect(openai.changes).toEqual(['已清除采样率', '已清除 Cluster']);
+    expect(openai.changes).toEqual(['清除采样率', '清除 Cluster']);
     expect(openai.next.sampleRate).toBe('');
 
     const resetRate = planTtsProviderSwitch(
@@ -423,7 +421,7 @@ describe('tts-config · provider 切换清理字段', () => {
       protocol: '',
       format: 'opus',
     });
-    expect(fromV3.changes).toEqual(['已清除 鉴权模式', '已清除 Resource ID', '已清除协议']);
+    expect(fromV3.changes).toEqual(['清除 鉴权模式', '清除 Resource ID', '清除协议']);
     expect(fromV3.requiresConfirm).toBe(true);
 
     const toV3 = planTtsProviderSwitch({ provider: 'openai', format: 'mp3' }, 'volcengine-v3');
@@ -441,6 +439,6 @@ describe('tts-config · provider 切换清理字段', () => {
     );
     expect(toAzure.next.apiVersion).toBe('');
     expect(toAzure.next.protocol).toBe('');
-    expect(toAzure.changes).toEqual(['已清除 API 版本', '已清除协议']);
+    expect(toAzure.changes).toEqual(['清除 API 版本', '清除协议']);
   });
 });

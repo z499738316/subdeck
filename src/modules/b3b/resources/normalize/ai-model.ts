@@ -61,7 +61,10 @@ export function applyAiModel(
   state.behavior = 'classical';
   state.format = 'text';
   state.interval = 86400;
-  const aiResult = normalizeAiModelConfig(input.ai, existing?.ai, {
+  // 未提交 ai（仅改名称/描述/启停等）时沿用既有配置：把既有视图作为提交值归一，
+  // 保证 TTS 整对象保存语义不会因省略 ai 而误清已显示配置。
+  const aiInput = input.ai === undefined ? existing?.ai : input.ai;
+  const aiResult = normalizeAiModelConfig(aiInput, existing?.ai, {
     requireKey: !existing?.ai?.hasKey,
   });
   ctx.errors.push(...aiResult.errors);

@@ -70,6 +70,47 @@ interface AuditPayloadLike {
   detail?: Record<string, unknown>;
 }
 
+interface ReplyLike {
+  raw?: {
+    once?: (event: string, listener: () => void) => unknown;
+    removeListener?: (event: string, listener: () => void) => unknown;
+    writableEnded?: boolean;
+  };
+}
+
+/** 从响应/请求创建可清理的取消信号（客户端在响应结束前断开时 abort）。 */
+export function requestAbortSignal(
+  request: { raw?: unknown } = {},
+  reply?: ReplyLike,
+): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  const raw = (request as { raw?: unknown }).raw as
+    | {
+        aborted?: unknown;
+        once?: (event: string, listener: () => void) => unknown;
+        removeListener?: (event: string, listener: () => void) => unknown;
+      }
+    | null
+    | undefined;
+  const response = reply?.raw;
+  const controller = new AbortController();
+  if (raw?.aborted) controller.abort();
+  const onClose = () => {
+    if (!response?.writableEnded) controller.abort();
+  };
+  if (typeof response?.once === 'function') response.once('close', onClose);
+  else if (typeof raw?.once === 'function') raw.once('aborted', onClose);
+  return {
+    signal: controller.signal,
+    cleanup() {
+      if (typeof response?.removeListener === 'function') response.removeListener('close', onClose);
+      else if (typeof raw?.removeListener === 'function') raw.removeListener('aborted', onClose);
+    },
+  };
+}
+
 export function paramsId(request: RouteRequest) {
   return Number(request.params.id);
 }

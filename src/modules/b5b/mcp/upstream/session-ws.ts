@@ -341,17 +341,12 @@ export class WsSession {
 
   close() {
     const socket = this.socket;
-    if (!socket) {
-      this.disposeDispatcher();
-      return;
-    }
     try {
-      socket.close();
+      socket?.close();
     } catch {
       /* ignore */
     }
-    // 等 close 帧发出后再销毁连接 dispatcher；若对端无响应则短延迟兜底释放。
-    const timer = setTimeout(() => this.disposeDispatcher(), 200);
-    if (typeof timer.unref === 'function') timer.unref();
+    this.socket = null;
+    this.disposeDispatcher();
   }
 }

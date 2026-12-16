@@ -318,3 +318,21 @@ test('停止调度后不再启动新周期', async (t) => {
   assert.equal(tracked.length, before, '停止后 tick 不再启动新周期');
   assert.equal(stub.requests.length, 1);
 });
+
+test('调度/关闭信号中止在途 HTTP 探测：不等待超时、不写心跳/不发通知', async (t) => {
+  const world = createWorld(t);
+  const stub = createProbeStub();
+  stub.holdPaths.add('/abort-me');
+  const nowRef = { value: Date.now() };
+  const id = seedHttpMonitor(world, 'Abort', '/abort-me', nowRef.value);
+  const ctx = makeCtx(world, stub, nowRef);
+  const controller = new AbortController();
+  (ctx as unknown as { signal?: AbortSignal }).signal = controller.signal;
+  const cycle = runMonitorCycle(ctx);
+  await waitFor(() => stub.requests.includes('/abort-me'));
+  assert.equal(stub.requests.length, 1);
+  controller.abort();
+  const count = await cycle;
+  assert.equal(count, 0, '已取消探测不计入本轮完成数');
+  assert.equal(heartbeatCount(world, id), 0, '取消后不得写迟到心跳');
+});

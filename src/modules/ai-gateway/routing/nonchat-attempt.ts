@@ -411,15 +411,6 @@ async function runNonChatKeyAttempts(
   return { outcome: null, modelFailed };
 }
 
-/** 目标级 TTS 迁移未完成错误：可跳过该目标继续尝试，不中止整个请求。 */
-function isSkippableTtsResave(err: unknown) {
-  if (!(err instanceof HttpError)) return false;
-  // 边界：HttpError.extra 的 error 键为透传对象；code 仍是固定枚举字符串。
-  const extra = err.extra as { error?: unknown } | null | undefined;
-  const extraError = extra?.error as { code?: unknown } | null | undefined;
-  return extraError?.code === 'tts_resource_needs_resave';
-}
-
 export async function attemptNonChatResource(
   ctx: unknown,
   candidate: NonChatCandidate,
@@ -434,17 +425,8 @@ export async function attemptNonChatResource(
   if (!endpoint) return null;
 
   const validate = context.validateResource as ((...args: unknown[]) => unknown) | null | undefined;
-  if (typeof validate === 'function') {
-    try {
-      validate(resource, row);
-    } catch (err) {
-      // 迁移未完成是单目标问题（前置检查已确认作用域内有健康目标）：
-      // 跳过该目标继续尝试；请求参数类 400/413 仍立即中止。
-      if (!isSkippableTtsResave(err)) throw err;
-      context.lastError = err;
-      return null;
-    }
-  }
+  // 配置/参数校验失败立即中止：0 次上游、0 计费。
+  if (typeof validate === 'function') validate(resource, row);
 
   let keyInfo: ResourceKeys;
   try {

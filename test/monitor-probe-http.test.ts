@@ -363,3 +363,62 @@ test(
     }
   },
 );
+
+test(
+  'HTTP 探测：AbortSignal 中止预检/挂起 DNS/挂起响应与响应体，不等待超时',
+  { skip: !PRIVATE_IP },
+  async () => {
+    const pre = new AbortController();
+    pre.abort();
+    const before = await probeHttp(privateUrl(1), { timeoutMs: 5000, signal: pre.signal });
+    assert.equal(before.ok, false);
+    assert.equal(before.errorType, 'aborted');
+
+    const dnsController = new AbortController();
+    const dnsStarted = Date.now();
+    const dnsPending = probeHttp('http://slow-dns.test/', {
+      timeoutMs: 5000,
+      deps: { resolver: () => new Promise(() => {}) },
+      signal: dnsController.signal,
+    });
+    setTimeout(() => dnsController.abort(), 20);
+    const dns = await dnsPending;
+    assert.equal(dns.errorType, 'aborted');
+    assert.ok(Date.now() - dnsStarted < 500, 'DNS 挂起应被中止');
+
+    await withHttp(
+      () => {},
+      async (server: ProbeServer) => {
+        const controller = new AbortController();
+        const started = Date.now();
+        const pending = probeHttp(privateUrl(server.port), {
+          timeoutMs: 5000,
+          signal: controller.signal,
+        });
+        setTimeout(() => controller.abort(), 30);
+        const result = await pending;
+        assert.equal(result.errorType, 'aborted');
+        assert.ok(Date.now() - started < 800, '挂起响应不得等待 5s 超时');
+      },
+    );
+    await withHttp(
+      (_req, res) => {
+        res.writeHead(200, { 'content-type': 'text/plain' });
+        res.write('partial');
+      },
+      async (server: ProbeServer) => {
+        const controller = new AbortController();
+        const started = Date.now();
+        const pending = probeHttp(privateUrl(server.port), {
+          timeoutMs: 5000,
+          signal: controller.signal,
+          assertions: { bodyContains: 'never' },
+        });
+        setTimeout(() => controller.abort(), 30);
+        const result = await pending;
+        assert.equal(result.errorType, 'aborted');
+        assert.ok(Date.now() - started < 800, '挂起响应体不得等待超时');
+      },
+    );
+  },
+);

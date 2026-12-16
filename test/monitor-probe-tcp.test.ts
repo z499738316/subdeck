@@ -104,3 +104,40 @@ test('HTTP 与 TCP 共享目标限制时 TCP 不做 TLS/banner', { skip: !PRIVAT
     await server.close();
   }
 });
+
+test('TCP 探测：AbortSignal 中止 DNS 与挂起连接并主动销毁 socket', async () => {
+  const dnsController = new AbortController();
+  const dnsStarted = Date.now();
+  const dnsPending = probeTcp('slow-tcp-dns.test:8080', {
+    timeoutMs: 5000,
+    deps: { resolver: () => new Promise(() => {}) },
+    signal: dnsController.signal,
+  });
+  setTimeout(() => dnsController.abort(), 20);
+  const dns = await dnsPending;
+  assert.equal(dns.errorType, 'aborted');
+  assert.ok(Date.now() - dnsStarted < 500);
+
+  let destroyed = false;
+  const fakeSocket: EventEmitter = new EventEmitter();
+  const fakeConnectable = Object.assign(fakeSocket, {
+    destroy: () => {
+      destroyed = true;
+    },
+  });
+  const controller = new AbortController();
+  const started = Date.now();
+  const pending = probeTcp('tcp-abort.test:8080', {
+    timeoutMs: 5000,
+    signal: controller.signal,
+    deps: {
+      resolver: async () => [{ address: '198.51.100.9', family: 4 }],
+      netConnect: () => fakeConnectable,
+    },
+  });
+  setTimeout(() => controller.abort(), 30);
+  const result = await pending;
+  assert.equal(result.errorType, 'aborted');
+  assert.equal(destroyed, true, '取消后必须销毁挂起 socket');
+  assert.ok(Date.now() - started < 500);
+});

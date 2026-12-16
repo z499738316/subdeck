@@ -4,7 +4,6 @@ import type {
   AiModelTestRequest,
   AiModelTestResponse,
   AiUsageResponse,
-  ResourceAiBudgetResponse,
   ResourceAvailabilityResponse,
   ResourceDetailResponse,
   ResourceImportResponse,
@@ -112,8 +111,6 @@ export const resourcesApi = {
       body: {},
       ifMatch: ifMatch(revision) ?? undefined,
     }),
-  resourceAiBudget: (id: Id) =>
-    request<ResourceAiBudgetResponse>('resourcesAiBudget', { params: { id } }),
   resourceUpstreamKeys: (id: Id) =>
     request<ResourceUpstreamKeyListResponse>('resourcesUpstreamKeys', { params: { id } }),
   addResourceUpstreamKey: (id: Id, input: ResourceUpstreamKeyCreate) =>

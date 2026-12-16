@@ -413,7 +413,7 @@ test('P0-5 baseUrl 规则与非 TTS 旧 typeConfig 保留', async (t) => {
   });
 });
 
-test('P0-5 未知旧键保留、废弃键清理、请求未知键忽略与原型安全', async (t) => {
+test('P0-5 整对象替换：省略/废弃/未知键清除与原型安全', async (t) => {
   const { ctx } = await setupBase(t);
   const created = await createResource(
     ctx,
@@ -446,9 +446,7 @@ test('P0-5 未知旧键保留、废弃键清理、请求未知键忽略与原型
   const config = json(res).data.resource.ai.typeConfig as Record<string, unknown>;
   assert.deepEqual(config, {
     provider: 'openai',
-    defaultVoice: 'alloy',
     format: 'opus',
-    unknownOld: { keep: true },
   });
   // HTTP JSON 解析层已拒原型键；直接校验归一化函数对危险自有键的跳过与不污染。
   const dangerousSubmitted = JSON.parse(
@@ -460,7 +458,7 @@ test('P0-5 未知旧键保留、废弃键清理、请求未知键忽略与原型
   );
   const normalized = normalizeTtsTypeConfig(dangerousExisting, dangerousSubmitted);
   assert.equal(normalized.issues.length, 0);
-  assert.deepEqual(normalized.value, { keep: 'yes', provider: 'openai', format: 'mp3' });
+  assert.deepEqual(normalized.value, { provider: 'openai', format: 'mp3' });
   assert.equal(Object.hasOwn(normalized.value, '__proto__'), false);
   assert.equal(Object.hasOwn(normalized.value, 'constructor'), false);
   assert.equal(Object.hasOwn(normalized.value, 'prototype'), false);
@@ -497,7 +495,6 @@ test('P0-5 旧资源兼容：合法 provider 改名/启停无需重填，废弃�
   assert.deepEqual(saved.ai.typeConfig, {
     provider: 'openai',
     defaultVoice: 'alloy',
-    unknownOld: 'still-here',
   });
 
   const sse = await createResource(
@@ -663,7 +660,7 @@ async function runMissingProviderFlow(ctx: Context, stub: Stub) {
     'tts-model',
   );
   assert.equal(speech.statusCode, 502, speech.payload);
-  assert.ok(speech.payload.includes('tts_resource_needs_resave'), speech.payload);
+  assert.equal(speech.payload.includes('tts_resource_needs_resave'), false);
   assert.equal(stub.requests.length, baseline, '配置非法时 0 次上游调用');
   const fixed = await putResource(ctx, created.id, {
     ai: { typeConfig: { provider: 'openai', defaultVoice: 'alloy' } },
@@ -672,7 +669,6 @@ async function runMissingProviderFlow(ctx: Context, stub: Stub) {
   assert.deepEqual(json(fixed).data.resource.ai.typeConfig, {
     provider: 'openai',
     defaultVoice: 'alloy',
-    oldKey: 'keep-me',
   });
   const recovered = await callSpeech(
     ctx,
@@ -720,6 +716,7 @@ test('C1-A28 TTS：遗留 protocol=sse 资源运行拒绝且不触达上游', as
     'sse-model',
   );
   assert.equal(speech.statusCode, 502, speech.payload);
-  assert.match(speech.payload, /tts_resource_needs_resave/);
+  assert.equal(speech.payload.includes('tts_resource_needs_resave'), false);
+  assert.match(speech.payload, /TTS 资源配置错误/);
   assert.equal(stub.requests.length, baseline, '遗留 sse 资源不得触达上游');
 });

@@ -6,6 +6,7 @@ import type { ResourceAi } from '@/lib/contracts/generated';
 import type { LampStatus } from '@/components/common/status-lamp';
 import { CLUSTER_KEY_STATUS_LABELS, clusterBaseHost, clusterKeyStatus } from '@/lib/ai-cluster';
 import { ttsBaseUrlRule, ttsConnectionIssue } from '../ai-model/tts-config';
+import { ttsNeedsProviderReconfig } from '../ai-model/tts-reconfig';
 import type { ClusterEditor } from './use-cluster-editor';
 
 export interface ClusterConnectionView {
@@ -32,6 +33,9 @@ export function clusterTtsIncomplete(editor: ClusterEditor): boolean {
 
 export function clusterConnectionView(editor: ClusterEditor): ClusterConnectionView {
   const { baseUrlMissing, keyMissing } = clusterMissingReasons(editor);
+  if (ttsNeedsProviderReconfig(editor.values).needsReconfig) {
+    return { status: 'warn', label: '需重新配置 provider', incomplete: true };
+  }
   if (baseUrlMissing || keyMissing || clusterTtsIncomplete(editor)) {
     return { status: 'warn', label: '配置不完整', incomplete: true };
   }

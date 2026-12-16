@@ -106,12 +106,12 @@ async function withStub(options: StubOptions = {}) {
   return { ...context, calls, stub };
 }
 
-test('N1 列表：掩码/无 config/旧类型不可用；未登录 401；no-store', async (t) => {
+test('N1 列表：掩码/无 config/旧类型不展示且零解密；未登录 401；no-store', async (t) => {
   const context = await withStub();
   t.after(() => closeB3b(context));
   const { db } = context;
   const webhook = seedChannel(db, requireKey(context), { name: 'Hook Webhook' });
-  seedChannel(db, requireKey(context), {
+  const legacy = seedChannel(db, requireKey(context), {
     name: 'Hook Legacy',
     type: 'slack',
     config: { type: 'slack', url: 'https://legacy.example.test/hook' },
@@ -121,18 +121,26 @@ test('N1 列表：掩码/无 config/旧类型不可用；未登录 401；no-stor
   assert.equal(list.statusCode, 200);
   assertNoStore(assert, list);
   const body = json(list);
-  assert.equal(body.data.length, 2);
+  assert.equal(body.data.length, 1, '旧类型残留行不出现在列表');
   assertNoSecrets(body);
-  const first = body.data.find((item: { id: number }) => item.id === webhook.id);
-  assert.equal(first.maskedTarget, 'https://hooks.example.test/****');
-  assert.equal(first.hasSecret, true);
-  assert.equal(first.configAvailable, true);
-  assert.equal(first.meta.headerName, 'X-Fixture-Token');
-  const legacy = body.data.find((item: { name: string }) => item.name === 'Hook Legacy');
-  assert.equal(legacy.legacy, true);
-  assert.equal(legacy.enabled, false);
-  assert.equal(legacy.sendable, false);
-  assert.equal(legacy.hasSecret, false);
+  assert.equal(body.data[0].id, webhook.id);
+  assert.equal(body.data[0].maskedTarget, 'https://hooks.example.test/****');
+  assert.equal(body.data[0].hasSecret, true);
+  assert.equal(body.data[0].configAvailable, true);
+  assert.equal(body.data[0].meta.headerName, 'X-Fixture-Token');
+  assert.equal(JSON.stringify(body).includes('Hook Legacy'), false);
+  assert.equal(JSON.stringify(body).includes('legacy.example.test'), false);
+  const legacyTest = await context.request(
+    'POST',
+    `/api/v1/notification-channels/${legacy.id}/actions/test`,
+  );
+  assert.equal(legacyTest.statusCode, 404, '旧类型测试不可达且不写记录');
+  assert.equal(tableCount(db, 'notification_deliveries'), 0);
+  const legacyDelete = await context.request(
+    'DELETE',
+    `/api/v1/notification-channels/${legacy.id}`,
+  );
+  assert.equal(legacyDelete.statusCode, 404, '旧类型删除按不存在返回且不解密');
 
   const anonymous = await context.app.inject({
     method: 'GET',
@@ -267,7 +275,7 @@ test('N3 局部更新：secret 留空保留/clear* 清除/换类型停用/404/40
   assert.equal(duplicate.statusCode, 409);
 });
 
-test('N4/N5 删除保留投递；启停严格布尔与旧类型 409', async (t) => {
+test('N4/N5 删除保留投递；启停严格布尔与旧类型 404', async (t) => {
   const context = await withStub();
   t.after(() => closeB3b(context));
   const { db } = context;
@@ -295,7 +303,8 @@ test('N4/N5 删除保留投递；启停严格布尔与旧类型 409', async (t) 
     `/api/v1/notification-channels/${legacy.id}/enabled`,
     { body: { enabled: true } },
   );
-  assert.equal(legacyEnable.statusCode, 409);
+  assert.equal(legacyEnable.statusCode, 404);
+  assert.equal(requireChannelRow(db, legacy.id).enabled, 1, '旧类型启停请求零副作用');
 
   const deleted = await context.request('DELETE', `/api/v1/notification-channels/${id}`);
   assert.equal(deleted.statusCode, 204);

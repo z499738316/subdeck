@@ -2,6 +2,7 @@
 import { HttpError } from '../../../infra/errors.js';
 import { paginationOf, readPagination } from '../service.js';
 import { normalizeInput, validationError } from './normalize.js';
+import { migrateLegacyTtsTypeConfig } from './ai-config/tts-config.js';
 import {
   assertSlugAvailable,
   allocateResourceSlugV3,
@@ -13,7 +14,6 @@ import { deleteResourceRow, insertResourceRow, updateResourceRow } from './write
 import { resourceSummary, resourceView } from './view.js';
 import {
   assertAiResource,
-  budgetView,
   createKey,
   deleteKey,
   enabledKeyCount,
@@ -272,9 +272,8 @@ export function duplicate(ctx: ResourcesContext, id: unknown) {
   const existing = viewOf(ctx.db, row);
   if (!existing) throw notFound();
   const slug = allocateResourceSlugV3(ctx.db, { kind: row.kind, ruleType: row.rule_type || '' });
-  // 副本是新资源：不复制旧资源级 ai_budget（只读历史列，仅保留在源资源）。
-  const copyAi = existing.ai ? { ...existing.ai, budget: null } : existing.ai;
-  const copy = { ...existing, slug, name: `${existing.name} 副本`, revision: 1, ai: copyAi };
+  // 副本是新资源：旧资源级 ai_budget/ai_capabilities 已移除，视图不含这些字段。
+  const copy = { ...existing, slug, name: `${existing.name} 副本`, revision: 1 };
   const newId = insertResourceRow(ctx.db, copy, { now: new Date(ctx.clock()).toISOString() });
   copyKeys(ctx, row.id, newId);
   const resource = viewOf(ctx.db, findResourceRow(ctx.db, newId));
@@ -358,10 +357,6 @@ export function reveal(ctx: ResourcesContext, id: unknown) {
   return revealKey(ctx.db, ctx.crypto, aiResource(ctx, id));
 }
 
-export function budget(ctx: ResourcesContext, id: unknown) {
-  return budgetView(ctx.db, aiResource(ctx, id), ctx.clock());
-}
-
 export function keys(ctx: ResourcesContext, id: unknown) {
   return listKeys(ctx.db, aiResource(ctx, id), ctx.clock());
 }
@@ -413,4 +408,152 @@ export function tvboxPreview(ctx: ResourcesContext, id: unknown, body: TvboxTemp
   const row = requireTvbox(ctx, id);
   const templates = normalizeTemplates(body);
   return previewTemplates(ctx.db, row, templates, { fetchImpl: ctx.fetchImpl, clock: ctx.clock });
+}
+
+/* ------------------------------------------------------------------ */
+/* 遗留数据一次性启动整理（幂等；失败整步回滚，不半写）                */
+/* ------------------------------------------------------------------ */
+
+interface LegacyTtsRow {
+  id: number;
+  enabled: number;
+  ai_model_type: string | null;
+  ai_models: string | null;
+  ai_endpoints: string | null;
+  ai_type_config: string | null;
+}
+
+function parseJsonSafe(value: unknown, fallback: unknown): unknown {
+  try {
+    const parsed = JSON.parse(String(value ?? ''));
+    return parsed === undefined ? fallback : parsed;
+  } catch {
+    return fallback;
+  }
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function legacyTtsShape(row: LegacyTtsRow): {
+  isTts: boolean;
+  legacyEndpoint: boolean;
+} {
+  const modelType = String(row.ai_model_type || '')
+    .trim()
+    .toLowerCase();
+  const models = parseJsonSafe(row.ai_models || '[]', []);
+  const modelRows = Array.isArray(models) ? models : [];
+  const isTts =
+    modelType === 'tts' ||
+    modelRows.some((item) => {
+      const record = isPlainRecord(item) ? item : {};
+      const type = String(record.type || modelType || '')
+        .trim()
+        .toLowerCase();
+      return type === 'tts';
+    }) ||
+    (modelType === '' &&
+      Array.isArray(parseJsonSafe(row.ai_endpoints || '[]', [])) &&
+      (parseJsonSafe(row.ai_endpoints || '[]', []) as unknown[]).some((item) => {
+        const record = isPlainRecord(item) ? item : {};
+        const type = String(record.type || '')
+          .trim()
+          .toLowerCase();
+        return type === 'audio-speech' || type === 'volc-tts';
+      }));
+  const endpoints = parseJsonSafe(row.ai_endpoints || '[]', []);
+  const legacyEndpoint = Array.isArray(endpoints)
+    ? endpoints.some((item) => {
+        const record = isPlainRecord(item) ? item : {};
+        return (
+          String(record.type || '')
+            .trim()
+            .toLowerCase() === 'volc-tts'
+        );
+      })
+    : false;
+  return { isTts, legacyEndpoint };
+}
+
+/**
+ * TTS 遗留配置整理：
+ * - 合法 provider + protocol=sse 自动改 http-chunked，typeConfig 收敛为白名单；
+ * - 合法 provider 的废弃键（含旧单厂商 speaker）只清理并保持启用；
+ *   缺/非法 provider、无法解析配置或旧 volc-tts 端点置 enabled=0 保留数据；
+ * - 非 TTS 资源不触碰；单事务失败回滚；重复执行无变化。
+ */
+export function cleanupLegacyTtsResources(db: PlatformDatabase): {
+  updated: number;
+  disabled: number;
+} {
+  const rows = db
+    .prepare(
+      `SELECT id, enabled, ai_model_type, ai_models, ai_endpoints, ai_type_config
+         FROM resources WHERE kind = 'ai_model' ORDER BY id ASC`,
+    )
+    .all() as unknown as LegacyTtsRow[];
+  const updates: Array<{ id: number; config: string; enabled: number }> = [];
+  let disabled = 0;
+  for (const row of rows) {
+    const shape = legacyTtsShape(row);
+    if (!shape.isTts) continue;
+    const rawConfig = row.ai_type_config;
+    const parsed = parseJsonSafe(rawConfig || '{}', null);
+    const meta = migrateLegacyTtsTypeConfig(isPlainRecord(parsed) ? parsed : {});
+    // 合法 provider 的废弃键仅清理；旧 volc-tts 端点/缺或非法 provider 才需重配并停用。
+    const needsReconfig = !meta.validProvider || shape.legacyEndpoint;
+    const nextConfig = JSON.stringify(meta.config);
+    const configChanged = String(rawConfig ?? '') !== nextConfig;
+    const nextEnabled = needsReconfig ? 0 : Number(row.enabled) ? 1 : 0;
+    const enabledChanged = nextEnabled !== Number(row.enabled);
+    if (needsReconfig && enabledChanged) disabled += 1;
+    if (!configChanged && !enabledChanged) continue;
+    updates.push({ id: Number(row.id), config: nextConfig, enabled: nextEnabled });
+  }
+  if (!updates.length) return { updated: 0, disabled: 0 };
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const update = db.prepare(
+      'UPDATE resources SET ai_type_config = ?, enabled = ?, updated_at = ? WHERE id = ?',
+    );
+    const now = new Date().toISOString();
+    for (const item of updates) update.run(item.config, item.enabled, now, item.id);
+    db.exec('COMMIT');
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* 已回滚 */
+    }
+    throw err;
+  }
+  return { updated: updates.length, disabled };
+}
+
+/** 资源级旧 AI 字段清理：ai_budget 置空、ai_capabilities 置 []（单事务、幂等）。 */
+export function cleanupLegacyAiFields(db: PlatformDatabase): { updated: number } {
+  const row = db
+    .prepare("SELECT COUNT(*) AS n FROM resources WHERE ai_budget <> '' OR ai_capabilities <> '[]'")
+    .get() as { n?: number } | undefined;
+  const count = Number(row?.n || 0);
+  if (!count) return { updated: 0 };
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = db
+      .prepare(
+        "UPDATE resources SET ai_capabilities = '[]', ai_budget = '' WHERE ai_budget <> '' OR ai_capabilities <> '[]'",
+      )
+      .run();
+    db.exec('COMMIT');
+    return { updated: Number(result.changes || 0) };
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* 已回滚 */
+    }
+    throw err;
+  }
 }

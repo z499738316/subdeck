@@ -1,6 +1,6 @@
 /*
  * 渠道输入归一化域（S4-15 自 src/notifications.js 原样移出）。
- * 口径：只支持 Webhook 与邮件（SMTP）；旧类型不再归一化，由上层展示为「旧类型（已下线）」。
+ * 口径：只支持 Webhook 与邮件（SMTP）；旧类型已下线，不再归一化/转换。
  * 归一化顺序：类型解析 → 名称 → 事件订阅 → 启停 → 各渠道字段 → 配置不可用尾检。
  */
 import {
@@ -79,8 +79,6 @@ export const NEW_CHANNEL_TYPES = new Set(['email']);
 function readCommonChannelFields(
   input: ChannelInput,
   existing: ExistingChannel | null,
-  type: string,
-  converting: boolean,
   errors: string[],
   deps: NormalizeDeps,
 ): CommonChannelFields {
@@ -102,12 +100,8 @@ function readCommonChannelFields(
     events = [];
   }
 
-  // 旧类型转换后默认停用，必须由用户显式启用。
-  const enabled = converting
-    ? false
-    : input.enabled === undefined
-      ? existing?.enabled !== false
-      : Boolean(input.enabled);
+  const enabled =
+    input.enabled === undefined ? existing?.enabled !== false : Boolean(input.enabled);
   return { name, events, enabled };
 }
 
@@ -330,26 +324,21 @@ export function normalizeChannelFields(
   const { isSupportedType } = deps;
   const errors: string[] = [];
   const existingType = existing?.type || '';
-  // 旧类型没有可沿用的类型：未显式传 type 时不能把旧 key 当作新类型，
-  // 必须让用户明确选择，转换流程才不会误报「类型已下线」。
   const fallbackType = existing && isSupportedType(existingType) ? existingType : '';
   const type = String(input.type === undefined ? fallbackType : (input.type ?? '')).trim();
   if (!type) {
-    errors.push(
-      existing && !isSupportedType(existing.type) ? '请选择新的渠道类型' : '请选择通知渠道类型',
-    );
+    errors.push('请选择通知渠道类型');
     return { errors, value: null };
   }
   if (!isSupportedType(type)) {
-    errors.push('该通知渠道类型已下线');
+    errors.push('通知渠道类型不受支持');
     return { errors, value: null };
   }
   const sameType = type === existingType;
   const oldConfig = sameType ? existing?.config || null : null;
   const unavailable = sameType && existing && !existing.config;
-  const converting = Boolean(existing && !isSupportedType(existing.type));
 
-  const commonFields = readCommonChannelFields(input, existing, type, converting, errors, deps);
+  const commonFields = readCommonChannelFields(input, existing, errors, deps);
   const { name, events, enabled } = commonFields;
 
   const config = applyChannelConfig(input, type, oldConfig, errors, deps);

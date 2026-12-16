@@ -4,6 +4,7 @@ import { denyPatRequest } from './pat-cookie-only.js';
 import {
   audit,
   paramsId,
+  requestAbortSignal,
   paramsSid,
   publicInfoFor,
   sendCreated,
@@ -92,12 +93,15 @@ interface McpAdminLike {
   tools: {
     getAggregationToolsConfig(
       id: unknown,
-      options?: { refresh?: unknown },
+      options?: { refresh?: unknown; signal?: AbortSignal | null },
     ): Promise<ToolsConfigLike>;
     saveAggregationToolPrefs(id: unknown, body: Record<string, unknown>): ToolsPrefsResultLike;
   };
   checks: {
-    checkAggregation(id: unknown): Promise<{
+    checkAggregation(
+      id: unknown,
+      options?: { signal?: AbortSignal | null },
+    ): Promise<{
       results: unknown[];
       aggregation?: { name?: unknown } | null;
       [key: string]: unknown;
@@ -105,6 +109,7 @@ interface McpAdminLike {
     checkMember(
       id: unknown,
       sid: unknown,
+      options?: { signal?: AbortSignal | null },
     ): Promise<{
       member?: { name?: unknown } | null;
       result: { status: unknown; toolCount: unknown; errorCode: unknown };
@@ -140,6 +145,11 @@ interface RouteRequest {
 
 /** Fastify reply seam。 */
 interface RouteReply {
+  raw?: {
+    once?: (event: string, listener: () => void) => unknown;
+    removeListener?: (event: string, listener: () => void) => unknown;
+    writableEnded?: boolean;
+  };
   header(name: string, value: string): RouteReply;
   type(value: string): RouteReply;
   code(status: number): RouteReply;
@@ -255,9 +265,16 @@ export async function handleToolsGet(
   const id = paramsId(request);
   const info = publicInfoFor(context, request);
   const admin = context.b5b.admin;
-  const config = await admin.tools.getAggregationToolsConfig(id, {
-    refresh: request.query?.refresh === true,
-  });
+  const { signal, cleanup } = requestAbortSignal(request, reply);
+  let config: ToolsConfigLike;
+  try {
+    config = await admin.tools.getAggregationToolsConfig(id, {
+      refresh: request.query?.refresh === true,
+      signal,
+    });
+  } finally {
+    cleanup();
+  }
   const row = admin.repo.getAggregationRow(id);
   config.aggregation = admin.aggregations.serialize(row, info);
   return sendData(reply, config);
@@ -274,7 +291,13 @@ export async function handleToolsUpdate(
   const info = publicInfoFor(context, request);
   const admin = context.b5b.admin;
   // 先做需要解密的序列化校验，再做写入/广播/审计：缺 key/坏密文时数据不变。
-  await admin.tools.getAggregationToolsConfig(id);
+  const { signal, cleanup } = requestAbortSignal(request, reply);
+  try {
+    await admin.tools.getAggregationToolsConfig(id, { signal });
+    if (signal.aborted) return sendData(reply, { cancelled: true });
+  } finally {
+    cleanup();
+  }
   const result = admin.tools.saveAggregationToolPrefs(id, request.body || {});
   result.config = await admin.tools.getAggregationToolsConfig(id);
   result.config.aggregation = admin.aggregations.serialize(admin.repo.getAggregationRow(id), info);
@@ -344,7 +367,14 @@ export async function handleCheckAggregation(
   const id = paramsId(request);
   const info = publicInfoFor(context, request);
   const admin = context.b5b.admin;
-  const result = await admin.checks.checkAggregation(id);
+  const { signal, cleanup } = requestAbortSignal(request, reply);
+  let result: Awaited<ReturnType<McpAdminLike['checks']['checkAggregation']>>;
+  try {
+    result = await admin.checks.checkAggregation(id, { signal });
+  } finally {
+    cleanup();
+  }
+  if (signal.aborted) return sendData(reply, { cancelled: true });
   context.b5b.gateway.broadcastToolsChanged('aggregation', id);
   await audit(context, request, 'mcp.aggregation_check', {
     targetType: 'mcp_aggregation',
@@ -434,7 +464,14 @@ export async function handleCheckMember(
 ) {
   const id = paramsId(request);
   const sid = paramsSid(request);
-  const result = await context.b5b.admin.checks.checkMember(id, sid);
+  const { signal, cleanup } = requestAbortSignal(request, reply);
+  let result: Awaited<ReturnType<McpAdminLike['checks']['checkMember']>>;
+  try {
+    result = await context.b5b.admin.checks.checkMember(id, sid, { signal });
+  } finally {
+    cleanup();
+  }
+  if (signal.aborted) return sendData(reply, { cancelled: true });
   context.b5b.gateway.broadcastToolsChanged('aggregation', id);
   await audit(context, request, 'mcp.member_check', {
     targetType: 'mcp_aggregation_member',

@@ -891,7 +891,7 @@ async function assertEngineAwareProfileContent(ctx: Context, profileId: number):
   );
   assert.equal(prepared.statusCode, 200, prepared.payload);
   assert.equal(json(prepared).data.created, 0);
-  assert.equal(hiddenCount(ctx), 2);
+  assert.equal(hiddenCount(ctx), 1);
   const download = await ctx.request('GET', `/api/v1/aggregates/${profileId}/profile/download`);
   assert.equal(download.statusCode, 200, download.payload);
   assert.ok(!download.payload.includes('ghost-link-b3'));
@@ -906,10 +906,18 @@ test('SEC-B3-23/AC-03 引擎可达以引擎订阅名为准：本地残留记录�
     'profile-engine-auth-b3',
     profileConfig(['engine-live', 'ghost', 'ghost-link']),
   );
-  assert.equal(hiddenCount(ctx), 2, '只为引擎存在的 engine-live 新建隐藏链接');
+  assert.equal(hiddenCount(ctx), 1, '启动/变更对账清理幽灵隐藏链接，只保留 engine-live');
   assert.ok(created.warnings.some((item) => item.includes('ghost')));
   assert.ok(created.warnings.some((item) => item.includes('ghost-link')));
-  assert.equal(ghostHiddenLinkCount(ctx), 1, '不得为 ghost 新建隐藏链接');
+  assert.equal(ghostHiddenLinkCount(ctx), 0, '幽灵隐藏链接随对账清理');
+  const ghostState = ctx.db
+    .prepare("SELECT COUNT(*) AS n FROM subscription_states WHERE name IN ('ghost','ghost-link')")
+    .get() as { n: number };
+  assert.equal(Number(ghostState.n), 0, '幽灵订阅 state 清理');
+  const ghostChecks = ctx.db
+    .prepare("SELECT COUNT(*) AS n FROM subscription_checks WHERE subscription_name = 'ghost'")
+    .get() as { n: number };
+  assert.equal(Number(ghostChecks.n), 0, '幽灵体检记录清理');
   await assertEngineAwareProfileContent(ctx, created.aggregate.id);
 });
 

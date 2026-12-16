@@ -2206,7 +2206,7 @@ test('typecheck:backend 可运行且声明所用配置', () => {
     .sort();
   const diskTs = diskEntries.filter((name) => name.endsWith('.ts'));
   assert.ok(diskTs.length > 0);
-  if (!PUBLIC_TREE) assert.equal(diskTs.length, 431);
+  if (!PUBLIC_TREE) assert.equal(diskTs.length, 432);
   const listedTestTs = [...listed].filter(
     (file) => file.startsWith(path.join(ROOT, 'test') + path.sep) && file.endsWith('.ts'),
   );

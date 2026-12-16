@@ -10,10 +10,11 @@ import { normalizeAiModelConfig as normalizeAiModelConfigBase } from './ai-confi
 import type { AiConfigExisting, AiConfigInput, AiConfigOptions } from './ai-config/model-config.js';
 import { buildNormalizeDeps } from './normalize.js';
 import { createVersionStore } from './versions.js';
+export { cleanupLegacyTtsResources, cleanupLegacyAiFields } from './operations.js';
+export { cleanupLegacyVersionPayloads } from './versions.js';
 import { createKeyTestRunner } from './ai.js';
 import {
   availability,
-  budget,
   create,
   duplicate,
   get,
@@ -90,7 +91,6 @@ export interface ResourcesServices {
   diffVersions(id: unknown, from: unknown, to: unknown): unknown;
   restoreVersion(id: unknown, versionId: unknown, revision: unknown): unknown;
   revealKey(id: unknown): unknown;
-  budget(id: unknown): unknown;
   listKeys(id: unknown): unknown;
   createKey(id: unknown, input: AiKeyInput): unknown;
   updateKey(id: unknown, keyId: unknown, input: AiKeyInput): unknown;
@@ -180,7 +180,6 @@ export function createResourcesServices({
     restoreVersion: (id: unknown, versionId: unknown, revision: unknown) =>
       versionsRestore(ctx, id, versionId, revision),
     revealKey: (id: unknown) => reveal(ctx, id),
-    budget: (id: unknown) => budget(ctx, id),
     listKeys: (id: unknown) => keys(ctx, id),
     createKey: (id: unknown, input: AiKeyInput) => keyCreate(ctx, id, input),
     updateKey: (id: unknown, keyId: unknown, input: AiKeyInput) => keyUpdate(ctx, id, keyId, input),

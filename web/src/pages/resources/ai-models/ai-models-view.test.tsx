@@ -146,6 +146,34 @@ const clusterB = resource({
   }),
 });
 
+const ttsRow = {
+  model: 'tts-1',
+  mappings: ['tts-1'],
+  enabled: true,
+  type: 'tts',
+  endpoints: [],
+};
+
+const clusterTtsReconfig = resource({
+  id: 31,
+  slug: 'tts-reconfig',
+  name: 'TTS 待重配',
+  enabled: false,
+  ai: ai({ modelType: 'tts', models: [ttsRow], typeConfig: {} }),
+});
+
+const clusterTtsEnabled = resource({
+  id: 32,
+  slug: 'tts-legacy-enabled',
+  name: 'TTS 残留启用',
+  enabled: true,
+  ai: ai({
+    modelType: 'tts',
+    models: [ttsRow],
+    typeConfig: { provider: 'unknown-provider' },
+  }),
+});
+
 interface HarnessProps {
   resources: ResourceSummary[];
   counts?: FilterCounts;
@@ -427,6 +455,25 @@ describe('AiModelsView · AI 模型卡片', () => {
   });
 });
 
+describe('AiModelsView · TTS 需重新配置', () => {
+  it('TTS 需重配：卡片显示 warn chip，停用时禁用 Switch，残留启用仍可关闭', async () => {
+    await renderView({ resources: [clusterTtsReconfig, clusterTtsEnabled] });
+    const disabledCard = element('ai-cluster-card-31');
+    expect(disabledCard.textContent).toContain('停用');
+    expect(disabledCard.textContent).toContain('需重新配置 provider');
+    const disabledToggle = element<HTMLButtonElement>('action-toggle-31');
+    expect(disabledToggle.disabled).toBe(true);
+    expect(disabledToggle.getAttribute('aria-label')).toBe(
+      '启用模型 TTS 待重配（需先配置 TTS 上游供应商）',
+    );
+    expect(disabledToggle.getAttribute('title')).toBe('需先配置 TTS 上游供应商，保存后再启用');
+    const enabledCard = element('ai-cluster-card-32');
+    expect(enabledCard.textContent).toContain('启用');
+    expect(enabledCard.textContent).toContain('需重新配置 provider');
+    expect(element<HTMLButtonElement>('action-toggle-32').disabled).toBe(false);
+  });
+});
+
 describe('AiModelsView · Key 与搜索命中', () => {
   it('未配置密钥与无需鉴权的 Key 文案', async () => {
     const noKey = resource({ id: 21, name: '无 Key 模型', ai: ai({ hasKey: false }) });
@@ -604,6 +651,21 @@ describe('AiModelsView · 视图切换与新建入口', () => {
     expect(bodyElement('field-cluster-mapping')).toBeNull();
     expect(bodyElement('field-cluster-modelType-chat')).toBeNull();
     expect(apiMocks.createResource).not.toHaveBeenCalled();
+  });
+});
+
+describe('AiModelsView · TTS 表格状态', () => {
+  it('TTS 需重配表格状态列显示完整 warn chip 与说明 title', async () => {
+    await renderView({
+      resources: [clusterTtsReconfig, clusterTtsEnabled],
+      initialView: 'table',
+    });
+    const table = element('ai-clusters-table');
+    expect(table.textContent).toContain('停用 · 需重新配置 provider');
+    expect(table.textContent).toContain('启用 · 需重新配置 provider');
+    const chips = Array.from(table.querySelectorAll('[title="打开模型编辑器配置 TTS 上游供应商"]'));
+    expect(chips.length).toBeGreaterThanOrEqual(2);
+    expect(table.querySelector('table')?.className).toContain('min-w-[760px]');
   });
 });
 

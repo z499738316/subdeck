@@ -90,7 +90,6 @@ function aiPayload(values: NewResourceValues): JsonObject {
     models: [],
     auth: values.noAuth ? 'none' : 'auto',
     thinkingPolicy: values.thinkingPolicy,
-    capabilities: [],
     limits: {},
   };
   if (!values.noAuth) ai.apiKey = values.apiKey.trim();

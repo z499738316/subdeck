@@ -170,7 +170,8 @@ export function mapRowToAggregate(row: AggregateRow | null, deps: RowsDeps) {
         ? optionsRaw
         : {}),
     },
-    accessToken: row.access_token || '',
+    // 旧列仅保留 schema 兼容且迁移后清空；运行时鉴权/派生令牌只读密钥表，不在此回显旧列。
+    accessToken: '',
     accessKeysMigrated: Boolean(row.access_keys_migrated),
     enabled: Boolean(row.enabled),
     hidden: Boolean(row.hidden),

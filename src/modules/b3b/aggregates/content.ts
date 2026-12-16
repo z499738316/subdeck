@@ -455,7 +455,8 @@ function quickProfileAggregate(
     revision: Number(row.revision),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
-    accessToken: row.access_token || '',
+    // 旧列不再存放明文；公开请求命中密钥后由 access.ts 注入本次凭据。
+    accessToken: '',
     accessKeysMigrated: Boolean(row.access_keys_migrated),
   };
 }

@@ -149,7 +149,6 @@ interface ResourceServiceLike {
     channels: unknown[];
   }>;
   revealKey(id: number): unknown;
-  budget(id: number): unknown;
   listKeys(id: number): unknown;
   createKey(id: number, body: Record<string, unknown>): UpstreamKeyLike;
   orderKeys(id: number, ids: unknown): { count?: unknown };

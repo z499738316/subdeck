@@ -26,12 +26,17 @@ import {
   forgetQuota,
   keyNotFound,
   keyUrl,
-  refreshMirror,
   requireAggregate,
   secretKeyMissing,
 } from './support.js';
 import type { AccessKeyContext, AccessKeyQuotaState } from './support.js';
-import { bootstrapAggregate, ensureMigrated, migrateAll, syncLegacyToken } from './migrate.js';
+import {
+  assertLegacyTokenUsable,
+  bootstrapAggregate,
+  ensureMigrated,
+  migrateAll,
+  syncLegacyToken,
+} from './migrate.js';
 import type { AccessKeyRepository, AggregateKeyRow } from './repository.js';
 import type { B3bCrypto } from '../../crypto.js';
 import type { LinkOptionsInput } from '../links.js';
@@ -103,7 +108,8 @@ export interface AccessKeyService {
     keyId: unknown,
   ): { deleted: boolean; audit: Record<string, unknown> };
   link(aggregateId: unknown, keyId: unknown, options?: KeyMutationOptions): KeyLinkResult;
-  refreshMirror(aggregateId: unknown): void;
+  keyAvailable(): boolean;
+  assertLegacyTokenUsable(aggregateId: unknown, token: unknown): void;
   migrateAll(): { migrated: number; failed: number };
   ensureMigrated(aggregateId: unknown): AggregateKeyRow | null;
   bootstrapAggregate(aggregateId: unknown): AggregateKeyRow | null;
@@ -173,7 +179,6 @@ function createKey(
         createdAt: now,
         updatedAt: now,
       });
-      refreshMirror(ctx, aggregate.id);
       return inserted;
     });
   } catch (err) {
@@ -241,7 +246,6 @@ function updateKey(
       quota,
       updatedAt: new Date(ctx.clock()).toISOString(),
     });
-    if (fields.length) refreshMirror(ctx, aggregate.id);
   });
   // 关闭配额立即丢弃该密钥的窗口/并发计数；重新开启从开启时刻从零开始。
   if (quotaToggled) forgetQuota(ctx, row.id);
@@ -273,7 +277,6 @@ function setEnabled(
   if (!row) throw keyNotFound();
   ctx.repository.transaction(() => {
     ctx.repository.updateEnabled(row.id, enabled, new Date(ctx.clock()).toISOString());
-    refreshMirror(ctx, aggregate.id);
   });
   const updated = ctx.repository.findRow(aggregate.id, row.id);
   // 更新后回读；缺行属数据库异常（base 在 keyView 读空行抛 TypeError，500）。
@@ -308,7 +311,6 @@ function rotate(
       ...encrypted,
       updatedAt: new Date(ctx.clock()).toISOString(),
     });
-    refreshMirror(ctx, aggregate.id);
   });
   const updated = ctx.repository.findRow(aggregate.id, row.id);
   // 轮换后回读；缺行属数据库异常（base 在 keyView 读空行抛 TypeError，500）。
@@ -331,7 +333,6 @@ function remove(
   if (!row) throw keyNotFound();
   ctx.repository.transaction(() => {
     ctx.repository.deleteRow(row.id);
-    refreshMirror(ctx, aggregate.id);
   });
   // 删除密钥即清理其内存配额状态；在途请求结束时只减旧状态。
   forgetQuota(ctx, row.id);
@@ -367,16 +368,9 @@ function link(
 
 function defaultSecret(ctx: AccessKeyContext, aggregateId: unknown): string {
   const row = ctx.repository.firstEnabledRow(aggregateId);
-  if (row) {
-    const value = ctx.crypto.decryptSecret(row.key_cipher);
-    return typeof value === 'string' ? value : '';
-  }
-  // 尚未迁移（缺 secret.key/隐藏等）时保持旧单密钥回退；迁移后零密钥返回空。
-  const aggregate = ctx.repository.findAggregateRow(aggregateId);
-  if (aggregate && !aggregate.access_keys_migrated) {
-    return String(aggregate.access_token || '');
-  }
-  return '';
+  if (!row) return '';
+  const value = ctx.crypto.decryptSecret(row.key_cipher);
+  return typeof value === 'string' ? value : '';
 }
 
 function countsForAggregates(
@@ -427,7 +421,9 @@ export function createAccessKeyService({
     rotate: (aggregateId, keyId, input, options) => rotate(ctx, aggregateId, keyId, input, options),
     remove: (aggregateId, keyId) => remove(ctx, aggregateId, keyId),
     link: (aggregateId, keyId, options) => link(ctx, aggregateId, keyId, options),
-    refreshMirror: (aggregateId) => refreshMirror(ctx, aggregateId),
+    keyAvailable: () => Boolean(ctx.crypto.keyPresent),
+    assertLegacyTokenUsable: (aggregateId, token) =>
+      assertLegacyTokenUsable(ctx, aggregateId, token),
     migrateAll: () => migrateAll(ctx),
     ensureMigrated: (aggregateId) => ensureMigrated(ctx, aggregateId),
     bootstrapAggregate: (aggregateId) => bootstrapAggregate(ctx, aggregateId),

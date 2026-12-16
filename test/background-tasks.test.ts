@@ -7,7 +7,7 @@ import test from 'node:test';
 
 /*
  * B6a 后台任务/生命周期接线（替代旧 src/infra/background-tasks.js 断言）。
- * 任务清单以 src/modules/b6a/tasks.ts 的 18 个 start 名为唯一来源：
+ * 任务清单以 src/modules/b6a/tasks.ts 的 19 个 start 名为唯一来源：
  * - 漏注入任一任务即启动失败；
  * - 启动顺序固定（假日调度仅在远端开关打开时启动）；
  * - 关闭时 stopAll 停止全部任务。
@@ -21,8 +21,12 @@ process.env.TRUST_PROXY = '';
 test.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
 
 const root = path.join(import.meta.dirname, '..');
-const { BACKGROUND_TASK_NAMES, createBackgroundTasks, resourceSyncDueRows } =
-  await import('../src/modules/b6a/tasks.js');
+const {
+  BACKGROUND_TASK_NAMES,
+  SUBSCRIPTION_RECONCILE_INTERVAL_MS,
+  createBackgroundTasks,
+  resourceSyncDueRows,
+} = await import('../src/modules/b6a/tasks.js');
 const { startFastifyServer, setupFastifyShutdown } =
   await import('../src/modules/b6a/lifecycle.js');
 const tasksSource = fs.readFileSync(path.join(root, 'src/modules/b6a/tasks.ts'), 'utf8');
@@ -35,6 +39,7 @@ const EXPECTED_ORDER = [
   'startVersionRetention',
   'startAggregateVersionRetention',
   'startSubscriptionChecks',
+  'startSubscriptionReconcile',
   'startBookSourceChecks',
   'startTvboxChecks',
   'startHostRetention',
@@ -107,10 +112,10 @@ function fakeApp(events: string[]) {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-test('任务清单：18 个 start 名固定且顺序固定', () => {
-  assert.equal(BACKGROUND_TASK_NAMES.length, 18);
+test('任务清单：19 个 start 名固定且顺序固定', () => {
+  assert.equal(BACKGROUND_TASK_NAMES.length, 19);
   assert.deepEqual([...BACKGROUND_TASK_NAMES], EXPECTED_ORDER);
-  assert.equal(new Set(BACKGROUND_TASK_NAMES).size, 18);
+  assert.equal(new Set(BACKGROUND_TASK_NAMES).size, 19);
 });
 
 test('资源自动同步：到期过滤与 LIMIT 同一条 SQL，超过 20 行不会饿死', () => {
@@ -237,4 +242,74 @@ test('装配链路：默认入口注入 b6a tasks；无旧 HTTP 回退', () => {
   assert.match(serverSource, /import\('\.\/src\/entry\/fastify-entry\.js'\)/);
   assert.doesNotMatch(tasksSource, /src\/db\.js|infra\/background-tasks/, 'b6a tasks 不得引用旧层');
   assert.doesNotMatch(tasksSource, /^import .*modules\/(?:monitor|resource-sync|versions)/m);
+});
+
+test('订阅定期对账：启动 5 秒执行一次，固定 10 分钟周期（≤15 分钟），停止后不再触发', async (t) => {
+  assert.ok(SUBSCRIPTION_RECONCILE_INTERVAL_MS > 0);
+  assert.ok(SUBSCRIPTION_RECONCILE_INTERVAL_MS <= 15 * 60 * 1000);
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  t.after(() => t.mock.timers.reset());
+  let calls = 0;
+  const tasks = createBackgroundTasks({
+    db: {} as never,
+    services: {
+      b3b: {
+        subscriptions: {
+          reconcileAll: async () => {
+            calls += 1;
+            return { reachable: true, removed: 0, pending: false };
+          },
+        },
+      },
+    } as never,
+    env: {},
+  });
+  tasks.startSubscriptionReconcile();
+  assert.equal(calls, 0, '启动前尚未执行');
+  t.mock.timers.tick(5_000);
+  await flush();
+  assert.equal(calls, 1, '启动后 5 秒执行首次对账');
+  t.mock.timers.tick(SUBSCRIPTION_RECONCILE_INTERVAL_MS);
+  await flush();
+  assert.equal(calls, 2, '固定周期再次对账');
+  t.mock.timers.tick(SUBSCRIPTION_RECONCILE_INTERVAL_MS);
+  await flush();
+  assert.equal(calls, 3);
+  tasks.stopSubscriptionReconcile();
+  t.mock.timers.tick(SUBSCRIPTION_RECONCILE_INTERVAL_MS * 3);
+  await flush();
+  assert.equal(calls, 3, '停止后不再触发');
+});
+
+test('订阅定期对账：引擎不可达退避且不抛错，恢复后重置失败计数', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  t.after(() => t.mock.timers.reset());
+  let calls = 0;
+  let reachable = false;
+  const tasks = createBackgroundTasks({
+    db: {} as never,
+    services: {
+      b3b: {
+        subscriptions: {
+          reconcileAll: async () => {
+            calls += 1;
+            return { reachable, removed: 0, pending: false };
+          },
+        },
+      },
+    } as never,
+    env: {},
+  });
+  tasks.startSubscriptionReconcile();
+  try {
+    t.mock.timers.tick(5_000);
+    await flush();
+    assert.equal(calls, 1);
+    reachable = true;
+    t.mock.timers.tick(SUBSCRIPTION_RECONCILE_INTERVAL_MS);
+    await flush();
+    assert.equal(calls, 2);
+  } finally {
+    tasks.stopSubscriptionReconcile();
+  }
 });

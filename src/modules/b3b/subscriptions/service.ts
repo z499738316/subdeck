@@ -10,6 +10,7 @@ import type { LinkOptions, SubscriptionFormat } from './links.js';
 import type { SubscriptionCrypto, SubscriptionRepository } from './repository.js';
 import type { CollectionView, SubscriptionDetail, SubscriptionFields } from './views.js';
 import { HttpError } from '../../../infra/errors.js';
+import { internalErrorLogFields, moduleLogger } from '../../../infra/logger.js';
 import { paginationOf, readPagination } from '../service.js';
 import {
   effectiveSubscriptionState,
@@ -23,6 +24,7 @@ import {
   cleanupRemovedEngine,
   createSubscriptionEngine,
   engineSnapshot,
+  reconcileGhostSubscriptions,
   reconcilePendingCleanup,
 } from './engine.js';
 import { createSubscriptionRepository } from './repository.js';
@@ -145,6 +147,7 @@ export interface SubscriptionsServices {
     baseUrl: string,
   ): Promise<SubscriptionLinkResult>;
   reconcilePending(): Promise<void>;
+  reconcileAll(): Promise<{ reachable: boolean; removed: number; pending: boolean }>;
   dispose(): void;
 }
 
@@ -202,6 +205,23 @@ function withLock<T>(ctx: ServiceContext, fn: () => Promise<T>): Promise<T> {
 
 async function reconcileLocked(ctx: ServiceContext): Promise<void> {
   await reconcilePendingCleanup(ctx.repo, ctx.engine);
+}
+
+async function reconcileGhostLocked(
+  ctx: ServiceContext,
+  { skipNames = [] }: { skipNames?: Iterable<string> } = {},
+): Promise<{
+  reachable: boolean;
+  removed: number;
+}> {
+  try {
+    const result = await reconcileGhostSubscriptions(ctx.repo, ctx.engine, { skipNames });
+    return { reachable: result.reachable, removed: result.removed };
+  } catch (err) {
+    // 失败不阻断订阅操作；后台定期对账会继续重试（日志只含脱敏字段）。
+    moduleLogger('subscriptions').warn('幽灵订阅对账失败', internalErrorLogFields(err));
+    return { reachable: false, removed: 0 };
+  }
 }
 
 async function resolveActiveRaw(
@@ -302,6 +322,7 @@ async function create(
     const data = await engine.create(body);
     const name = String(data?.name || body.name);
     applyTokenChange(repo, name, change);
+    await reconcileGhostLocked(ctx, { skipNames: [name] });
     const raw: UpstreamRecord = { ...data, name };
     return {
       subscription: summaryOf(repo, raw),
@@ -381,6 +402,7 @@ async function update(
     if (hasSubscriptionContentChanged(raw, merged)) {
       repo.clearReferencedContentCaches(name, { includeHidden: true });
     }
+    await reconcileGhostLocked(ctx, { skipNames: [name] });
     return {
       subscription: summaryOf(repo, merged),
       audit: {
@@ -422,6 +444,7 @@ async function removeLocked(ctx: ServiceContext, id: string): Promise<Subscripti
   if (snapshot.reachable) {
     await cleanupRemovedEngine(repo, engine, target.name, target.nameInEngine, local.hiddenIds);
   }
+  await reconcileGhostLocked(ctx);
   const pendingFinal = repo.pendingCleanup();
   const pendingStill =
     !snapshot.reachable ||
@@ -470,6 +493,7 @@ async function setEnabled(
     const hit = activeRawName(ctx.repo, snapshot.raws)(id);
     if (!hit) throw notFound();
     ctx.repo.setState(hit.name, enabled);
+    await reconcileGhostLocked(ctx, { skipNames: [hit.name] });
     return {
       subscription: summaryOf(ctx.repo, hit.raw),
       audit: { enabled: Boolean(enabled) },
@@ -501,6 +525,7 @@ async function createLink(
       displayName: String(raw?.displayName || name),
     });
     repo.syncHiddenToken(name, token);
+    await reconcileGhostLocked(ctx, { skipNames: [name] });
     return {
       url: subscriptionLinkUrl(baseUrl, link, token, format, options),
       hasAccessToken: Boolean(token),
@@ -551,6 +576,17 @@ export function createSubscriptionsServices({
     setEnabled: (id, enabled) => setEnabled(ctx, id, enabled),
     createLink: (id, input, baseUrl) => createLink(ctx, id, input, baseUrl),
     reconcilePending: () => withLock(ctx, () => reconcileLocked(ctx)),
+    reconcileAll: () =>
+      withLock(ctx, async () => {
+        await reconcileLocked(ctx);
+        const ghost = await reconcileGhostLocked(ctx);
+        return {
+          reachable: ghost.reachable,
+          removed: ghost.removed,
+          pending:
+            ctx.repo.pendingCleanup().names.length + ctx.repo.pendingCleanup().hiddenIds.length > 0,
+        };
+      }),
     dispose() {},
   };
 }

@@ -416,6 +416,7 @@ export class StdioSession {
       },
       { timeoutMs, budget },
     );
+    if (budget?.signal.aborted) throw new UpstreamError('upstream_timeout', 'stdio 调用超时');
     if (response?.error) {
       throw new UpstreamError(
         'upstream_protocol_error',
@@ -469,6 +470,7 @@ export class StdioSession {
             }
           }, 2000);
           if (typeof timer.unref === 'function') timer.unref();
+          child.once('exit', () => clearTimeout(timer));
         }
       } catch {
         /* ignore */
@@ -482,12 +484,16 @@ export class StdioSession {
     this.kill();
     if (!child || child.exitCode !== null) return;
     await new Promise<void>((resolve) => {
-      const timer = setTimeout(resolve, 1500);
-      if (typeof timer.unref === 'function') timer.unref();
-      child.once('exit', () => {
+      const onExit = () => {
         clearTimeout(timer);
         resolve();
-      });
+      };
+      const timer = setTimeout(() => {
+        (child as { off?: (event: string, listener: () => void) => unknown }).off?.('exit', onExit);
+        resolve();
+      }, 1500);
+      if (typeof timer.unref === 'function') timer.unref();
+      child.once('exit', onExit);
     });
   }
 }

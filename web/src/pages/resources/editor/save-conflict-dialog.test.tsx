@@ -58,7 +58,7 @@ it('展示本地/服务端 revision、名称、更新时间与警告，按钮 DO
   render(<SaveConflictDialog {...props} />);
   const dialog = screen.getByTestId('editor-conflict');
 
-  expect(within(dialog).getByText('资源已在其他地方被修改')).toBeInTheDocument();
+  expect(within(dialog).getByText('资源在其他地方被修改')).toBeInTheDocument();
   expect(
     within(dialog).getByText('继续保存会覆盖服务端的新版本，请选择处理方式。'),
   ).toBeInTheDocument();
@@ -159,7 +159,7 @@ it('GET 404 显示资源已删除并禁用覆盖/重新加载', () => {
       })}
     />,
   );
-  expect(screen.getByRole('alert')).toHaveTextContent('资源已被删除，无法覆盖保存，请返回列表。');
+  expect(screen.getByRole('alert')).toHaveTextContent('资源被删除，无法覆盖保存，请返回列表。');
   expect(screen.getByRole('button', { name: '覆盖保存' })).toBeDisabled();
   expect(screen.getByRole('button', { name: '重新加载' })).toBeDisabled();
   expect(screen.queryByRole('button', { name: '重试' })).toBeNull();

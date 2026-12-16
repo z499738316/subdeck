@@ -168,7 +168,7 @@ supersedes: []
 | rule_ids | TEXT | 是 | '[]' | JSON：JSON 数组（资源 id） |
 | rule_policies | TEXT | 是 | '{}' | JSON：JSON 对象 |
 | options | TEXT | 是 | '{}' | JSON：JSON 对象 |
-| access_token | TEXT | 否 | — | — |
+| access_token | TEXT | 否 | — | 仅保留列兼容；启动迁移旧令牌到 `aggregate_access_keys` 成功后清空为 NULL，不再写入/读取明文；隐藏链接轮换只写密钥表；未迁移（缺 `secret.key`）保留旧值供重试并按零密钥 fail-closed |
 | enabled | INTEGER | 是 | 1 | — |
 | revision | INTEGER | 是 | 1 | — |
 | expires_at | TEXT | 否 | — | — |
@@ -177,7 +177,7 @@ supersedes: []
 | kind | TEXT | 是 | 'substore' | — |
 | config | TEXT | 是 | '{}' | JSON：JSON 对象（按 kind 的配置） |
 | hidden | INTEGER | 是 | 0 | — |
-| access_keys_migrated | INTEGER | 是 | 0 | 003：存量 access_token 已回填为默认密钥 |
+| access_keys_migrated | INTEGER | 是 | 0 | 003：存量 access_token 已回填为默认密钥；启动时含隐藏链接一次性迁移，0 表示未迁移按零密钥处理 |
 
 索引：`idx_aggregates_updated` (updated_at ASC)；`uq_aggregates_slug` (slug ASC)
 外键：无
@@ -677,7 +677,7 @@ supersedes: []
 | --- | --- | --- | --- | --- |
 | id | INTEGER | 否 | — | PK |
 | name | TEXT | 是 | — | — |
-| type | TEXT | 是 | — | — |
+| type | TEXT | 是 | — | 仅支持 `webhook`/`email`；启动清理删除其他旧类型 |
 | enabled | INTEGER | 是 | 1 | — |
 | events | TEXT | 是 | '["source_sync_failed","subscription_threshold"]' | JSON：JSON 数组（事件类型） |
 | config_encrypted | TEXT | 是 | '' | AES-256-GCM 密文 |
@@ -715,7 +715,7 @@ supersedes: []
 | 列 | 类型 | 非空 | 默认 | 键/备注 |
 | --- | --- | --- | --- | --- |
 | event_type | TEXT | 是 | — | PK |
-| event_key | TEXT | 是 | — | PK；含渠道编码 `ch<channelId>\|<encodeURIComponent(baseKey)>`（旧键不迁移） |
+| event_key | TEXT | 是 | — | PK；含渠道编码 `ch<channelId>\|<encodeURIComponent(baseKey)>`（旧键与不匹配有效渠道的孤儿键启动清理） |
 | object_name | TEXT | 是 | '' | — |
 | last_dispatched_at | TEXT | 是 | — | — |
 
@@ -807,10 +807,10 @@ supersedes: []
 | ai_billing_unit | TEXT | 是 | '' | — |
 | ai_billing_unit_size | INTEGER | 是 | 0 | — |
 | ai_billing_unit_price | REAL | 是 | 0 | — |
-| ai_budget | TEXT | 是 | '' | JSON：JSON 对象；空串 = 未配置 |
+| ai_budget | TEXT | 是 | '' | 旧资源级字段：停止读取，启动清理为 `''`；模型行预算在 `ai_models[].budget`、聚合预算在 `aggregates.config.budget` |
 | ai_model_type | TEXT | 是 | '' | — |
-| ai_capabilities | TEXT | 是 | '[]' | JSON：JSON 数组（模型能力枚举） |
-| ai_type_config | TEXT | 是 | '{}' | JSON：JSON 对象（按 ai_model_type 的字段） |
+| ai_capabilities | TEXT | 是 | '[]' | 旧资源级字段：停止读取，启动清理为 `'[]'` |
+| ai_type_config | TEXT | 是 | '{}' | JSON：JSON 对象；仅 TTS 资源级白名单字段（启动整理 sse→http-chunked、清废弃/未知键；缺/非法 provider 资源停用需重配），非 TTS 旧值忽略请求并保留边界 |
 | ai_limits | TEXT | 是 | '{}' | JSON：JSON 对象（仅存储/回显/审计） |
 | ai_models | TEXT | 是 | '[]' | JSON：JSON 数组 [{model,enabled,...}] |
 | tvbox_epg_template | TEXT | 是 | '' | — |
@@ -849,7 +849,7 @@ supersedes: []
 | id | INTEGER | 否 | — | PK |
 | name | TEXT | 是 | — | — |
 | name_key | TEXT | 是 | — | — |
-| type | TEXT | 是 | — | — |
+| type | TEXT | 是 | — | 仅支持 `webhook`/`email`；启动清理删除其他旧类型 |
 | group_name | TEXT | 是 | '' | — |
 | target_cipher | TEXT | 是 | — | AES-256-GCM 密文 |
 | target_summary_cipher | TEXT | 是 | — | AES-256-GCM 密文 |
@@ -1205,10 +1205,10 @@ supersedes: []
 | --- | --- |
 | `resources.ai_endpoints` | JSON 数组 [{type,path,method}] |
 | `resources.ai_capabilities` | JSON 数组（模型能力枚举） |
-| `resources.ai_type_config` | JSON 对象（按 ai_model_type 的字段） |
+| `resources.ai_type_config` | JSON 对象；TTS 资源级白名单配置（整对象替换，旧废弃/未知键启动清理），非 TTS 忽略请求并保留旧边界 |
 | `resources.ai_limits` | JSON 对象（仅存储/回显/审计） |
 | `resources.ai_models` | JSON 数组 [{model,enabled,...}] |
-| `resources.ai_budget` | JSON 对象；空串 = 未配置 |
+| `resources.ai_budget` | 旧资源级字段：启动清理为 `''`，不读取；模型行/聚合预算字段保留 |
 | `resource_versions.summary` | JSON 对象（计数/字段名/布尔） |
 | `resource_versions.ai_flags` | JSON 对象或 NULL |
 | `aggregates.rule_ids` | JSON 数组（资源 id） |
@@ -1364,6 +1364,16 @@ supersedes: []
 - 已应用版本缺文件/checksum 不匹配在应用新步骤前失败；写锁内重读已应用集合，并发 runner 只有一个应用；`busy_timeout` 默认 5000ms。
 - 写连接统一 `journal_mode=WAL` + `synchronous=FULL`（`DELETE` 回退见 `docs/usage.md`）；`busy_timeout=5000`、业务连接 `foreign_keys=ON`。
 - 初始化只在显式 `initDb()`/CLI 发生；import 平台模块无副作用。
+
+### 启动幂等清理清单（不新增 SQL 迁移，计数保持 001–008）
+
+以下整理在服务启动时由 `createB3bServices` 的启动清理协调器执行，每步独立事务/吞错记录非敏感结构化日志，重复执行结果不再变化（幂等），且不修改 `schema_migrations`；缺 `secret.key`/写库失败等失败时不半写并保留可重试状态，不影响服务启动：
+
+1. **TTS 遗留配置**：合法 provider 的 `protocol=sse` 自动改为 `http-chunked`，收敛到当前 provider 白名单并清除废弃键 `voices/formats/sampleRates/strictVoices/speaker`（旧单厂商废弃键清理后保持启用）及未知键；缺/非法 provider、无法解析配置或含旧 `volc-tts` 端点保留数据但置 `resources.enabled=0` 并标「需重新配置 provider」；保存改为整对象替换；移除 `tts_resource_needs_resave` 特判。
+2. **旧通知渠道类型**：删除 `notification_channels.type` 非 `webhook`/`email` 的行；删除 `notification_event_state` 中旧格式或不匹配有效渠道的孤儿键；`notification_deliveries` 历史发送记录保留只读，渠道名快照保留。
+3. **旧聚合访问令牌**：所有未迁移聚合（含隐藏链接）的 `access_token` 迁入 `aggregate_access_keys`（密文 + HMAC 摘要），迁移成功后清空旧列 `aggregates.access_token` 为 NULL 并清理已迁移行残留明文，不再写入/读取明文（列仅保留 schema 兼容）；隐藏链接创建/轮换只写密钥表；缺 `secret.key` 时无法迁移按零密钥 fail-closed（鉴权 404）并保留旧值供补 key 重试，不再运行时回退旧列；显式写入旧 `accessToken` 同步新密钥表且不建影子密钥。
+4. **公开 profile 幽灵订阅**：启动、订阅变更时及后台定期（初始 5 秒后，固定周期 10 分钟）在引擎可达时按引擎订阅列表对账，清理本地不存在的 state/token/隐藏链接/体检记录/profile 引用/内容缓存；引擎不可达不删除并退避；待清理元数据旧格式/损坏时清空并按本地残留重算；公开 GET 仍为本地只读、不查询引擎、不写库。
+5. **旧资源级 AI 字段与版本快照**：`resources.ai_budget`/`ai_capabilities` 清理为 `''`/`'[]'` 并停止读回；旧版本快照读取时剥离资源级 `capabilities`/`budget` 与废弃 TTS 键，启动清理旧版本加密 payload；`GET/PUT /api/v1/resources/:id/ai-budget` 接口移除（404）；模型行预算与聚合预算不变。
 
 ### 迁移清单（001–008）
 

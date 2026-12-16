@@ -3,6 +3,7 @@
  * hasAccessToken 只放顶层，stats 不再包含该字段。
  */
 import { normalizeAiAuthMode, normalizeAiModelType } from '../../../shared/ai/protocol/index.js';
+import { sanitizeTtsTypeConfigForRead } from '../resources/ai-config/tts-config.js';
 import { parseAiModelsColumn } from '../../../shared/ai/models.js';
 import { mapRowToAggregate } from './stats/rows.js';
 import { aggregateStats } from './stats/stats.js';
@@ -63,7 +64,6 @@ export interface ResourceView {
     models?: unknown;
     modelType?: unknown;
     endpoints?: unknown[];
-    capabilities?: unknown[];
     typeConfig?: unknown;
     limits?: unknown;
     auth?: unknown;
@@ -171,17 +171,20 @@ function parseJsonArray(value: string | null | undefined): unknown[] {
 function mapResourceForAggregate(row: ResourceRow | null, hasKey: boolean): ResourceView | null {
   if (!row) return null;
   const kind = row.kind === 'mihomo_rules' ? 'rules' : row.kind;
+  const models = row.kind === 'ai_model' ? parseAiModelsColumn(row.ai_models) || [] : [];
+  const modelType = row.kind === 'ai_model' ? normalizeAiModelType(row.ai_model_type) : '';
+  const isTts = modelType === 'tts' || models.some((entry) => (entry.type || modelType) === 'tts');
+  const rawTypeConfig = parseJson(row.ai_type_config, {}) as Record<string, unknown>;
   const ai =
     row.kind === 'ai_model'
       ? {
           protocol: row.ai_protocol || 'anthropic',
           baseUrl: row.ai_base_url || '',
           model: row.ai_model || '',
-          models: parseAiModelsColumn(row.ai_models) || [],
-          modelType: normalizeAiModelType(row.ai_model_type),
+          models,
+          modelType,
           endpoints: parseJsonArray(row.ai_endpoints),
-          capabilities: parseJsonArray(row.ai_capabilities),
-          typeConfig: parseJson(row.ai_type_config, {}),
+          typeConfig: isTts ? sanitizeTtsTypeConfigForRead(rawTypeConfig) : rawTypeConfig,
           limits: parseJson(row.ai_limits, {}),
           auth: normalizeAiAuthMode(row.ai_auth),
           hasKey: Boolean(hasKey),
@@ -355,8 +358,6 @@ function serializeView(
   if (!aggregate) return null;
   const stats = statsFor(ctx, aggregate, enrich);
   const keyCounts = keyCountsFor(ctx, aggregate, enrich);
-  // 未迁移（如迁移失败/缺 key）时旧单密钥仍可用：视图按 1 枚启用密钥兼容卡片与复制判定。
-  const legacyFallback = !aggregate.accessKeysMigrated && aggregate.accessToken ? 1 : 0;
   const view: AggregateView = {
     id: Number(aggregate.id),
     slug: aggregate.slug,
@@ -375,9 +376,9 @@ function serializeView(
     updatedAt: aggregate.updatedAt,
     subscriptions: aggregateSubscriptionNames(aggregate),
     publicPath: legacyAggregatePath(aggregate),
-    hasAccessToken: Boolean(aggregate.accessToken),
-    keyCount: Math.max(Number(keyCounts?.total) || 0, legacyFallback),
-    enabledKeyCount: Math.max(Number(keyCounts?.enabled) || 0, legacyFallback),
+    hasAccessToken: Number(keyCounts?.enabled) > 0,
+    keyCount: Number(keyCounts?.total) || 0,
+    enabledKeyCount: Number(keyCounts?.enabled) || 0,
     stats,
     ruleCount: Array.isArray(aggregate.ruleIds) ? aggregate.ruleIds.length : 0,
   };

@@ -559,3 +559,106 @@ test('成员 timeout >60s 不被聚合端点默认超时截断（成员 120s 预
   assert.equal(endpointTimeoutSeconds(admin, aggregation), 300, '聚合端点不再回退 60s 截断成员');
   assert.equal(endpointTimeoutSeconds(admin, builtin), 60);
 });
+
+test('外部 AbortSignal：中止 HTTP 工具列表/调用，底层请求 signal 立即中止', async () => {
+  let listSignal: AbortSignal | undefined;
+  const fetchImpl = createFakeMcpFetch(async (request) => {
+    if (isNotify(request.method)) return { status: 202 };
+    if (request.method === 'initialize') return rpcOk(request.id, initResult());
+    if (request.method === 'tools/list') {
+      listSignal = request.signal;
+      return abortableHang(request.signal);
+    }
+    return rpcOk(request.id, {});
+  });
+  const upstream = makeUpstream(fetchImpl);
+  const controller = new AbortController();
+  const started = Date.now();
+  const pending = upstream.fetchUpstreamTools(row('http://abort.example/mcp', 5), {
+    signal: controller.signal,
+  });
+  setTimeout(() => controller.abort(), 30);
+  await assert.rejects(pending, (err: { code?: string }) => err.code === 'upstream_timeout');
+  assert.ok(Date.now() - started < 500, '取消不得等待成员预算');
+  assert.equal(listSignal?.aborted, true);
+  const callController = new AbortController();
+  const callUpstream = makeUpstream(
+    createFakeMcpFetch(async (request) => {
+      if (isNotify(request.method)) return { status: 202 };
+      if (request.method === 'initialize') return rpcOk(request.id, initResult());
+      if (request.method === 'tools/call') return abortableHang(request.signal);
+      return rpcOk(request.id, {});
+    }),
+  );
+  const callPending = callUpstream.callUpstreamTool(
+    row('http://abort.example/mcp', 5),
+    'echo',
+    {},
+    { signal: callController.signal },
+  );
+  setTimeout(() => callController.abort(), 30);
+  await assert.rejects(callPending, (err: { code?: string }) => err.code === 'upstream_timeout');
+});
+
+test('服务关闭 shutdownSignal：中止在途 HTTP/WS 上游并关闭连接', async () => {
+  const shutdown = new AbortController();
+  let httpSignal: AbortSignal | undefined;
+  const upstream = createMcpUpstream({
+    fetchImpl: createFakeMcpFetch((request) => {
+      if (isNotify(request.method)) return { status: 202 };
+      if (request.method === 'initialize') {
+        httpSignal = request.signal;
+        return abortableHang(request.signal);
+      }
+      return rpcOk(request.id, {});
+    }) as never,
+    MCP_INIT_TIMEOUT_MS: 10_000,
+    shutdownSignal: shutdown.signal,
+  });
+  const pending = upstream.fetchUpstreamTools(row('http://down.example/mcp', 5));
+  setTimeout(() => shutdown.abort(), 30);
+  await assert.rejects(pending, (err: { code?: string }) => err.code === 'upstream_timeout');
+  assert.equal(httpSignal?.aborted, true);
+
+  const { FakeWs, states } = makeFakeWs(600);
+  const wsShutdown = new AbortController();
+  const wsUpstream = createMcpUpstream({
+    fetchImpl: async () => {
+      throw new Error('ws 测试不应调用 fetch');
+    },
+    WebSocketImpl: FakeWs as never,
+    MCP_INIT_TIMEOUT_MS: 10_000,
+    shutdownSignal: wsShutdown.signal,
+  });
+  const wsPending = wsUpstream.fetchUpstreamTools(wsRow());
+  setTimeout(() => wsShutdown.abort(), 30);
+  await assert.rejects(wsPending, (err: { code?: string }) => err.code === 'upstream_timeout');
+  await delayed(30);
+  assert.equal(states[0]?.closed, true, '关闭服务后 WS 连接被关闭');
+});
+
+test('服务关闭 shutdownSignal：中止在途 stdio 上游并回收子进程', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-mcp-abort-'));
+  try {
+    const { spawnImpl, children } = makeFakeStdioSpawn();
+    const stdioShutdown = new AbortController();
+    const stdioUpstream = createMcpUpstream({
+      fetchImpl: async () => {
+        throw new Error('stdio 测试不应调用 fetch');
+      },
+      spawnImpl: spawnImpl as never,
+      dataDir: dir,
+      MCP_INIT_TIMEOUT_MS: 10_000,
+      shutdownSignal: stdioShutdown.signal,
+    });
+    const stdioPending = stdioUpstream.checkUpstream(stdioRow(5));
+    const deadline = Date.now() + 1000;
+    while (children.length === 0 && Date.now() < deadline) await delayed(5);
+    stdioShutdown.abort();
+    const outcome = await stdioPending;
+    assert.notEqual(outcome.status, 'on');
+    assert.equal(children[0]?.killed, true, '关闭服务后终止 stdio 子进程');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

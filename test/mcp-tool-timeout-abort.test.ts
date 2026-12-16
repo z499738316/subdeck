@@ -44,13 +44,17 @@ function makeToolsCall({
   createContext = (options: unknown) => options,
   signal,
   toolSchema = { type: 'object', properties: {} },
+  toolReason = '',
 }: {
   execute: ExecuteHook;
   createContext?: (options: unknown) => unknown;
   signal?: AbortSignal;
   toolSchema?: unknown;
+  toolReason?: string;
 }) {
   const audits: AuditCall[] = [];
+  const deniedAudits: AuditCall[] = [];
+  const touches: number[] = [];
   const aiTools = {
     createAiToolContext: createContext,
     executeAiTool: execute,
@@ -59,17 +63,17 @@ function makeToolsCall({
     builtin: {
       getBuiltinToolState: () => ({
         tool: { name: 'test_tool', inputSchema: toolSchema, risk: 'read' },
-        reason: '',
+        reason: toolReason,
       }),
     },
-    tokens: { touch: () => {} },
+    tokens: { touch: (id: number) => touches.push(id) },
   };
   const calls = createToolsCall({
     admin: admin as never,
     audit: {
       call: (_ctx: unknown, detail: AuditCall['detail']) => audits.push({ detail }),
-      denied: () => {},
-      rateLimited: () => {},
+      denied: (_ctx: unknown, detail: AuditCall['detail']) => deniedAudits.push({ detail }),
+      rateLimited: (_ctx: unknown, detail: AuditCall['detail']) => deniedAudits.push({ detail }),
     } as never,
     state: { consumeRateLimit: () => ({ ok: true }) } as never,
     aiTools: aiTools as never,
@@ -82,6 +86,8 @@ function makeToolsCall({
   const requestCtx = makeRequestCtx(signal);
   return {
     audits,
+    deniedAudits,
+    touches,
     run: (args: Record<string, unknown>) =>
       calls.executeBuiltinCall(requestCtx as never, 'test_tool', args as never),
   };
@@ -143,13 +149,14 @@ test('内置工具超时：触发 AbortController，返回既有超时形状且�
   assert.equal((response.result as { isError?: boolean }).isError, true);
   assert.equal(caller.audits.length, 1);
   assert.equal(caller.audits[0].detail.errorCode, 'timeout');
+  assert.deepEqual(caller.touches, [7]);
   // 底层迟到完成不得产生第二次审计或写回。
   lateResolvers[0]?.();
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert.equal(caller.audits.length, 1);
 });
 
-test('客户端断开同样中止底层执行并快速返回', async () => {
+test('客户端断开同样中止底层执行并快速返回，且不 touch、不写审计', async () => {
   const client = new AbortController();
   const captured: Array<AbortSignal | null> = [];
   const caller = makeToolsCall({
@@ -166,11 +173,50 @@ test('客户端断开同样中止底层执行并快速返回', async () => {
   const response = await pending;
   assert.ok(Date.now() - started < 800, '客户端断开应立即返回');
   assert.equal(captured[0]?.aborted, true);
-  const structured = (response.result as { structuredContent: Record<string, unknown> })
-    .structuredContent;
-  assert.equal(structured.ok, false);
-  assert.equal(structured.error_code, 'aborted');
-  assert.equal(caller.audits.length, 1);
+  assert.equal(response.error?.error.data.error_code, 'cancelled');
+  assert.equal(response.result, undefined);
+  assert.equal(caller.audits.length, 0, '取消后不写成功/错误审计');
+  assert.equal(caller.touches.length, 0, '取消后不更新 token lastUsed');
+});
+
+test('入口已取消：不执行工具、不写拒绝/限流审计、不 touch', async () => {
+  const client = new AbortController();
+  client.abort();
+  let executed = 0;
+  const caller = makeToolsCall({
+    signal: client.signal,
+    toolReason: 'tool_disabled',
+    execute: async () => {
+      executed += 1;
+      return { ok: true, content: 'should-not-run' };
+    },
+  });
+  const response = await caller.run({});
+  assert.equal(executed, 0, '已取消不得启动内置工具');
+  assert.equal(response.error?.error.data.error_code, 'cancelled');
+  assert.equal(response.result, undefined);
+  assert.equal(caller.audits.length, 0);
+  assert.equal(caller.deniedAudits.length, 0, '入口取消不得写 denied/rateLimited 审计');
+  assert.equal(caller.touches.length, 0);
+});
+
+test('执行返回时已取消：即使工具结果成功也不 touch、不写审计', async () => {
+  const client = new AbortController();
+  let executed = 0;
+  const caller = makeToolsCall({
+    signal: client.signal,
+    execute: async () => {
+      executed += 1;
+      client.abort();
+      return { ok: true, content: 'late-result' };
+    },
+  });
+  const response = await caller.run({});
+  assert.equal(executed, 1);
+  assert.equal(response.error?.error.data.error_code, 'cancelled');
+  assert.equal(response.result, undefined);
+  assert.equal(caller.audits.length, 0);
+  assert.equal(caller.touches.length, 0);
 });
 
 test('正常完成：清理定时器、不触发 abort、参数与控制参数剥离', async () => {
@@ -196,11 +242,16 @@ test('正常完成：清理定时器、不触发 abort、参数与控制参数�
   assert.equal(structured.ok, true);
   assert.equal(caller.audits.length, 1);
   assert.notEqual(caller.audits[0].detail.errorCode, 'timeout');
+  assert.deepEqual(caller.touches, [7]);
 
   // 非数字 timeout_ms 视为默认 60s，不进入参数校验错误且不透传工具。
   const fallback = await caller.run({ text: 'x', timeout_ms: 'abc' });
   assert.equal(fallback.error, undefined);
   assert.deepEqual(received[1], { text: 'x' });
+  assert.equal(caller.audits.length, 2);
+  assert.deepEqual(caller.touches, [7, 7]);
+  assert.equal(caller.audits.length, 2);
+  assert.deepEqual(caller.touches, [7, 7]);
 });
 
 test('并发调用互不串扰：各自独立 AbortController', async () => {

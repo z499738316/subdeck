@@ -1,5 +1,5 @@
 /*
- * B6a 后台任务接线（3.0 注入版）：16 项任务与旧入口一一对应。
+ * B6a 后台任务接线（3.0 注入版）：后台任务统一注册于此（含订阅定期对账）。
  * 只使用 3.0 db/services；不 import 旧 db/旧任务模块（R1）。
  * 定时器 unref；stop 幂等；异常只记录非敏感日志，不影响进程。
  */
@@ -60,6 +60,7 @@ export const BACKGROUND_TASK_NAMES = Object.freeze([
   'startVersionRetention',
   'startAggregateVersionRetention',
   'startSubscriptionChecks',
+  'startSubscriptionReconcile',
   'startBookSourceChecks',
   'startTvboxChecks',
   'startHostRetention',
@@ -75,7 +76,6 @@ export const BACKGROUND_TASK_NAMES = Object.freeze([
   'startBackupAuto',
   'startAiSamplingRetention',
 ]);
-
 interface CheckService {
   activeRun?: () => unknown;
   startRun?: (input: { scope: { mode: string } }) => Promise<unknown>;
@@ -101,6 +101,9 @@ interface BackgroundServices {
         revision: unknown,
         options?: { signal?: AbortSignal },
       ) => Promise<SyncResult>;
+    };
+    subscriptions?: {
+      reconcileAll?: () => Promise<{ reachable?: unknown; removed?: unknown; pending?: unknown }>;
     };
   };
   b3c?: { subscription?: CheckService; bookSource?: CheckService };
@@ -162,7 +165,6 @@ export function notifySourceSyncFailure(ctx: TaskContext, row: SourceSyncRow, er
     ctx.log.warn('失败通知派发异常', { id: Number(row.id), error: errText(notifyErr as Err) });
   }
 }
-
 export function clearSourceSyncFailureState(ctx: TaskContext, id: unknown): void {
   clearSourceSyncEventState(ctx.services?.notificationDelivery, id);
 }
@@ -243,6 +245,51 @@ function startSubscriptionChecks(ctx: TaskContext): void {
     intervalFallback: 12,
     service: ctx.services.b3c?.subscription,
   });
+}
+
+/** 订阅/待清理/幽灵对账固定周期（≤15 分钟，见 03-dev.md）。 */
+export const SUBSCRIPTION_RECONCILE_INTERVAL_MS = 10 * 60 * 1000;
+
+function startSubscriptionReconcile(ctx: TaskContext): void {
+  if (ctx.stopped.has('subscription-reconcile')) return;
+  let running = false;
+  let failures = 0;
+  const run = async () => {
+    if (running || taskStopped(ctx, 'subscription-reconcile')) return;
+    const service = ctx.services?.b3b?.subscriptions;
+    if (!service || typeof service.reconcileAll !== 'function') return;
+    running = true;
+    try {
+      const result = await service.reconcileAll();
+      if (result && result.reachable === false) {
+        failures += 1;
+        // 引擎不可达退避：只记录首条与每 6 轮一次，不刷错误日志。
+        if (failures === 1 || failures % 6 === 0) {
+          ctx.log.warn('订阅定期对账跳过：引擎不可达', { rounds: failures });
+        }
+      } else {
+        failures = 0;
+      }
+    } catch (err) {
+      failures += 1;
+      if (failures === 1 || failures % 6 === 0) {
+        ctx.log.warn('订阅定期对账失败', { error: errText(err as Err), rounds: failures });
+      }
+    } finally {
+      running = false;
+    }
+  };
+  scheduleInitial(
+    ctx,
+    'subscription-reconcile',
+    () => void guarded(ctx, '订阅定期对账', run),
+    5_000,
+  );
+  setTimer(
+    ctx,
+    'subscription-reconcile',
+    setInterval(() => void guarded(ctx, '订阅定期对账', run), SUBSCRIPTION_RECONCILE_INTERVAL_MS),
+  );
 }
 
 function startBookSourceChecks(ctx: TaskContext): void {
@@ -440,6 +487,7 @@ const STOP_KEYS = [
   'version-retention',
   'aggregate-version-retention',
   'subscription-checks',
+  'subscription-reconcile',
   'book-source-checks',
   'tvbox-checks',
   'host-retention',
@@ -513,6 +561,8 @@ export function createBackgroundTasks(options: CreateTasksOptions) {
     stopAggregateVersionRetention: () => stopTask(ctx, 'aggregate-version-retention'),
     startSubscriptionChecks: () => startSubscriptionChecks(ctx),
     stopSubscriptionChecks: () => stopTask(ctx, 'subscription-checks'),
+    startSubscriptionReconcile: () => startSubscriptionReconcile(ctx),
+    stopSubscriptionReconcile: () => stopTask(ctx, 'subscription-reconcile'),
     startBookSourceChecks: () => startBookSourceChecks(ctx),
     stopBookSourceChecks: () => stopTask(ctx, 'book-source-checks'),
     startTvboxChecks: () => startTvboxChecks(ctx),

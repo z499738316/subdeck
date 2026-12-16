@@ -24,7 +24,6 @@ import {
 
 import {
   REVEAL_RESPONSE,
-  BUDGET_RESPONSE,
   UPSTREAM_KEY,
   UPSTREAM_KEY_LIST_RESPONSE,
   UPSTREAM_KEY_RESPONSE,
@@ -325,7 +324,6 @@ export const SCHEMAS = Object.freeze({
   ResourceSyncResponse: SYNC_RESPONSE,
   ResourceAvailabilityResponse: AVAILABILITY_RESPONSE,
   ResourceAiKeyRevealResponse: REVEAL_RESPONSE,
-  ResourceAiBudgetResponse: BUDGET_RESPONSE,
   ResourceUpstreamKey: UPSTREAM_KEY,
   ResourceUpstreamKeyCreate: UPSTREAM_KEY_CREATE,
   ResourceUpstreamKeyUpdate: UPSTREAM_KEY_UPDATE,

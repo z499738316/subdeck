@@ -2,7 +2,7 @@
  * B5a `/ai` 公开网关分发（3.0）：严格前缀、逐方法 hijack、runtime 注入。
  * 协议面与旧实现逐字节一致；本文件不 import 旧 db/crypto/settings/logs/通知。
  */
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { isAggregateExpired } from '../../../shared/aggregate-expiry.js';
 import { HttpError } from '../../../infra/errors.js';
 import {
@@ -135,13 +135,6 @@ function rawQuery(rawUrl: string) {
   const text = String(rawUrl ?? '');
   const index = text.indexOf('?');
   return index < 0 ? '' : text.slice(index + 1);
-}
-
-function safeEqualText(expected: unknown, actual: unknown) {
-  const left = Buffer.from(String(expected ?? ''));
-  const right = Buffer.from(String(actual ?? ''));
-  if (left.length !== right.length || left.length === 0) return false;
-  return timingSafeEqual(left, right);
 }
 
 function parseTarget(pathname: string) {
@@ -342,8 +335,8 @@ function authorize(gw: GatewayContext) {
     const result = gw.runtime.authenticateAggregate(gw.aggregate, credentials);
     return { credentials, authorized: Boolean(result.allowed), key: result.key || null };
   }
-  const authorized = credentials.some((token) => safeEqualText(gw.aggregate.accessToken, token));
-  return { credentials, authorized, key: null };
+  // 缺少鉴权服务时 fail-closed（不再回退旧单 token 语义）。
+  return { credentials, authorized: false, key: null };
 }
 
 function markAccessKey(gw: GatewayContext) {

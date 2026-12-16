@@ -196,8 +196,7 @@ export function removeLocalSubscriptionData(
     clearedAggregates: 0,
     profilesUpdated: 0,
   };
-  db.exec('BEGIN IMMEDIATE');
-  try {
+  repo.transaction(() => {
     repo.deleteState(name);
     repo.setToken(name, '');
     repo.deleteCheckData(name);
@@ -210,14 +209,6 @@ export function removeLocalSubscriptionData(
     result.referencedAggregateIds = repo.listReferencedAggregateIds(name);
     result.clearedAggregates = repo.clearReferencedContentCaches(name);
     result.profilesUpdated = repo.cleanProfileReferences(name);
-    db.exec('COMMIT');
-    return result;
-  } catch (err) {
-    try {
-      db.exec('ROLLBACK');
-    } catch {
-      /* 忽略回滚失败 */
-    }
-    throw err;
-  }
+  });
+  return result;
 }

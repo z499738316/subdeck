@@ -209,9 +209,20 @@ function pumpSseStream(
   return (async () => {
     const decoder = new TextDecoder();
     const state: SseLineState = { buffer: '', pendingCr: false };
+    const signal = ctx.controller.signal;
+    let onAbort: (() => void) | null = null;
+    const aborted = new Promise<never>((_, reject) => {
+      if (signal.aborted) {
+        reject(new UpstreamError('upstream_timeout', '上游连接超时'));
+        return;
+      }
+      onAbort = () => reject(new UpstreamError('upstream_timeout', '上游连接超时'));
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    aborted.catch((): null => null);
     try {
       while (true) {
-        const { done, value } = await reader.read();
+        const { done, value } = await Promise.race([reader.read(), aborted]);
         if (done) break;
         appendSseText(state, decoder.decode(value, { stream: true }));
         const drained = await drainSseBlocks(session, ctx, state);
@@ -221,10 +232,15 @@ function pumpSseStream(
       if (tail?.stop) return;
     } catch {
       // 读流异常交由 finish 统一收敛；close() 已拒绝 pending。
-      if (session.closed) {
-        /* close() 已拒绝 pending */
+      if (session.closed || signal.aborted) {
+        try {
+          await reader.cancel();
+        } catch {
+          /* ignore */
+        }
       }
     } finally {
+      if (onAbort) signal.removeEventListener('abort', onAbort);
       if (ctx.generation === session.streamGeneration) session.streamActive = false;
       ctx.settleEndpoint(
         new UpstreamError('upstream_unavailable', '上游事件流在 endpoint 事件前断开'),
@@ -298,6 +314,13 @@ export async function openSseStream(
     );
     if (controller.signal.aborted) throw timeoutError();
     const reader = await openResponseReader(session, response);
+    controller.signal.addEventListener(
+      'abort',
+      () => {
+        reader.cancel().catch((): null => null);
+      },
+      { once: true },
+    );
     session.pump = pumpSseStream(session, reader, ctx);
     await Promise.race([endpointReady, endpointAborted]);
     const fatal = streamFatalOf(session);

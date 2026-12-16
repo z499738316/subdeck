@@ -182,7 +182,7 @@ function ChannelDialogHeading({ channel }: { channel: NotificationChannelView | 
     <DialogHeader>
       <DialogTitle>{channel ? '编辑通知渠道' : '添加通知渠道'}</DialogTitle>
       <DialogDescription>
-        凭据只加密保存在服务端，页面仅显示掩码；测试最长 10 秒，关闭弹窗后已输入内容不再保留。
+        凭据只加密保存在服务端，页面仅显示掩码；测试最长 10 秒，关闭弹窗后本次输入不再保留。
       </DialogDescription>
     </DialogHeader>
   );

@@ -138,7 +138,6 @@ interface TtsSelectProps {
   value?: string;
   onChange?: (value: string) => void;
 }
-
 function TtsSelectField({
   editor,
   field,
@@ -180,6 +179,10 @@ function ProviderResaveAlert({ provider }: { provider: string }) {
   const state = ttsProviderState(provider);
   if (state === 'ok') return null;
   const raw = provider.trim();
+  const message =
+    state === 'invalid'
+      ? `当前上游供应商「${truncateTtsText(raw)}」不受支持，资源停用；重新选择并保存后，请手动启用。`
+      : '缺少上游供应商，资源停用；选择供应商并保存后，请手动启用。';
   return (
     <div
       role="status"
@@ -189,21 +192,13 @@ function ProviderResaveAlert({ provider }: { provider: string }) {
       <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0" />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="w-fit rounded-sm border border-warn/40 px-1.5 text-hint font-medium">
-          需重新保存
+          需重新配置 provider
         </span>
-        <p className="min-w-0 break-words">
-          TTS 资源缺少上游供应商，语音接口会返回 502；请选择供应商并保存。
-        </p>
-        {state === 'invalid' ? (
-          <p className="min-w-0 break-words">
-            当前上游供应商「{truncateTtsText(raw)}」不受支持；请重新选择并保存。
-          </p>
-        ) : null}
+        <p className="min-w-0 break-words">{message}</p>
       </div>
     </div>
   );
 }
-
 function ProtocolWarning({ message }: { message: string }) {
   return (
     <div
@@ -228,7 +223,6 @@ function SwitchNotice({ text }: { text: string }) {
     </p>
   );
 }
-
 function voicePlaceholder(provider: TtsProvider | null): string {
   return provider === 'volcengine-v3'
     ? '默认 zh_female_xiaohe_uranus_bigtts'
@@ -364,6 +358,7 @@ export function TtsConfigPanel({ editor }: { editor: ClusterEditor }) {
   const tts = ttsConfigValuesFromInput(editor.values.tts);
   const provider = ttsProviderOf(tts.provider);
   const protocolWarning = ttsProtocolWarning(tts);
+  const providerValid = provider !== null;
   const switching = useTtsSwitch(editor);
   return (
     <div data-testid="tts-config-panel" className="min-w-0">
@@ -378,7 +373,13 @@ export function TtsConfigPanel({ editor }: { editor: ClusterEditor }) {
             provider={provider}
             onProviderChange={switching.onProviderChange}
           />
-          <p className="text-hint text-dim">保存后生效；测试连接在模型卡片</p>
+          {providerValid && !editor.values.enabled ? (
+            <SwitchNotice text="资源停用中；在页头打开启用开关并保存后生效。" />
+          ) : null}
+          <div className="flex flex-col gap-0.5">
+            <p className="text-hint text-dim">保存后生效；测试连接在模型卡片</p>
+            <p className="text-hint text-dim">保存提交整份配置；留空即清空回默认。</p>
+          </div>
         </div>
       </SectionPanel>
       <ConfirmDialog

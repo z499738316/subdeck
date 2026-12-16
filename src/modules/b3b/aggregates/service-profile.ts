@@ -7,6 +7,8 @@ import type { PlatformDatabase } from '../../../types/db.js';
 import type { AggregateRow } from './repository.js';
 import type { InternalAggregate } from './views.js';
 import type { ProfileContentResult } from '../../profile/content/core.js';
+import { createAggregateMutationService } from './service-mutations.js';
+import type { AggregateRuntimeContext } from './service.js';
 
 interface ProfileServiceRepository {
   findRowById(id: unknown): AggregateRow | null;
@@ -83,6 +85,7 @@ interface ProfileServiceContext {
   requireInternal: (id: unknown) => InternalAggregate;
   accessKeys: ProfileAccessKeys;
   resolveExistingSubscriptions: (names: string[]) => Promise<Set<string>>;
+  reconcileSubscriptions?: (() => Promise<unknown>) | null;
 }
 
 interface ProfileServiceDeps {
@@ -94,6 +97,7 @@ interface ProfileServiceDeps {
   requireInternal: (id: unknown) => InternalAggregate;
   accessKeys: ProfileAccessKeys;
   resolveExistingSubscriptions: (names: string[]) => Promise<Set<string>>;
+  reconcileSubscriptions?: (() => Promise<unknown>) | null;
 }
 
 function parseOptionalInteger(value: unknown): number | null {
@@ -115,13 +119,17 @@ async function profilePreview(ctx: ProfileServiceContext, id: unknown, baseUrl: 
   const names = ctx.content.configuredSubscriptionNames(aggregate.config);
   const existing = await ctx.resolveExistingSubscriptions(names);
   const linksPrepared = ctx.content.linksPrepared(aggregate.config, existing);
-  const result = ctx.content.buildProfileContent(aggregate, {
-    baseUrl,
-    maskTokens: true,
-    createLinks: false,
-    existingSubscriptions: existing,
-    allowSoftSkipped: true,
-  });
+  const accessToken = ctx.accessKeys.defaultSecret(aggregate.id);
+  const result = ctx.content.buildProfileContent(
+    { ...aggregate, accessToken },
+    {
+      baseUrl,
+      maskTokens: true,
+      createLinks: false,
+      existingSubscriptions: existing,
+      allowSoftSkipped: true,
+    },
+  );
   return {
     kind: 'profile',
     content: result.content,
@@ -230,6 +238,7 @@ async function restoreProfileVersion(
     previousConfig: aggregate.config,
     restoredFromVersionNo: result.versionNo,
   });
+  await ctx.reconcileSubscriptions?.().catch(() => {});
   return {
     aggregate: ctx.views.serializeView(updated, { detail: true }),
     version: recorded.version || null,
@@ -318,6 +327,7 @@ export function createAggregateProfileService({
   requireInternal,
   accessKeys,
   resolveExistingSubscriptions,
+  reconcileSubscriptions = null,
 }: ProfileServiceDeps) {
   const ctx: ProfileServiceContext = {
     db,
@@ -328,6 +338,7 @@ export function createAggregateProfileService({
     requireInternal,
     accessKeys,
     resolveExistingSubscriptions,
+    reconcileSubscriptions,
   };
   return {
     profilePreview: (...args: [id: unknown, baseUrl: unknown]) => profilePreview(ctx, ...args),
@@ -341,4 +352,34 @@ export function createAggregateProfileService({
       ...args: [id: unknown, versionId: unknown, expectedRevision: unknown]
     ) => restoreProfileVersion(ctx, ...args),
   };
+}
+
+export function createAggregateChildServices({
+  db,
+  ctx,
+  clock,
+}: {
+  db: PlatformDatabase;
+  ctx: AggregateRuntimeContext;
+  clock: () => number;
+}) {
+  const mutations = createAggregateMutationService({
+    db,
+    repository: ctx.repository,
+    views: ctx.views,
+    clock,
+    requireInternal: ctx.requireInternal,
+  });
+  const profileService = createAggregateProfileService({
+    db,
+    repository: ctx.repository,
+    views: ctx.views,
+    content: ctx.content,
+    versions: ctx.versions,
+    requireInternal: ctx.requireInternal,
+    accessKeys: ctx.accessKeys,
+    resolveExistingSubscriptions: ctx.resolveExistingSubscriptions,
+    reconcileSubscriptions: ctx.reconcileSubscriptions,
+  });
+  return { profileService, mutations };
 }

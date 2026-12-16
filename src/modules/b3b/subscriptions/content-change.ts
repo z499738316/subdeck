@@ -121,3 +121,117 @@ export function clearReferencedContentCacheRows(
   }
   return cleared;
 }
+
+function nowIso(clock: () => number): string {
+  return new Date(Number(clock())).toISOString();
+}
+
+interface ProfileConfigRow extends SqlRow {
+  id: number;
+  config: string | null;
+}
+
+function profileMemberName(item: unknown): string {
+  if (typeof item === 'string') return item.trim();
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return '';
+  const record = item as Record<string, unknown>;
+  if (!Object.hasOwn(record, 'name')) return '';
+  return typeof record.name === 'string' ? record.name.trim() : '';
+}
+
+function memberReferencesSubscription(
+  member: unknown,
+  name: string,
+  groupNames: Set<string>,
+  builtins: readonly string[],
+): boolean {
+  if (typeof member === 'string') {
+    const text = member.trim();
+    return text === name && !groupNames.has(text) && !builtins.includes(text);
+  }
+  if (!member || typeof member !== 'object' || Array.isArray(member)) return false;
+  const record = member as Record<string, unknown>;
+  const memberName = typeof record.name === 'string' ? record.name.trim() : '';
+  if (memberName !== name) return false;
+  const type = typeof record.type === 'string' ? record.type.trim() : '';
+  if (type === 'subscription') return true;
+  if (!type) return !groupNames.has(name) && !builtins.includes(name);
+  return false;
+}
+
+/** 删除订阅时清理 profile 的 subscriptions 条目与策略组成员引用；损坏配置保持原样。 */
+function profileGroupNameSet(groups: unknown[]): Set<string> {
+  const names = new Set<string>();
+  for (const group of groups) {
+    if (!group || typeof group !== 'object' || Array.isArray(group)) continue;
+    const key = (group as Record<string, unknown>).name;
+    if (typeof key === 'string' && key.trim()) names.add(key.trim());
+  }
+  return names;
+}
+
+function stripProfileSubscriptionRefs(config: Record<string, unknown>, target: string): boolean {
+  let changed = false;
+  if (Array.isArray(config.subscriptions)) {
+    const before = config.subscriptions;
+    const after = before.filter((item) => profileMemberName(item) !== target);
+    if (after.length !== before.length) {
+      config.subscriptions = after;
+      changed = true;
+    }
+  }
+  if (!Array.isArray(config.groups)) return changed;
+  const groupNames = profileGroupNameSet(config.groups);
+  const builtins = ['DIRECT', 'REJECT'];
+  for (const group of config.groups) {
+    if (!group || typeof group !== 'object' || Array.isArray(group)) continue;
+    const record = group as Record<string, unknown>;
+    if (!Array.isArray(record.members)) continue;
+    const before = record.members;
+    const after = before.filter(
+      (member) => !memberReferencesSubscription(member, target, groupNames, builtins),
+    );
+    if (after.length !== before.length) {
+      record.members = after;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+export function cleanProfileReferences(
+  db: PlatformDatabase,
+  clock: () => number,
+  name: string,
+): number {
+  const target = String(name);
+  let updated = 0;
+  const rows = db
+    .prepare("SELECT id, config FROM aggregates WHERE kind = 'profile'")
+    .all() as ProfileConfigRow[];
+  for (const row of rows) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(row.config || '');
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) continue;
+    const config = parsed as Record<string, unknown>;
+    if (!stripProfileSubscriptionRefs(config, target)) continue;
+    try {
+      const result = db
+        .prepare(
+          'UPDATE aggregates SET config = ?, revision = revision + 1, updated_at = ? WHERE id = ?',
+        )
+        .run(JSON.stringify(config), nowIso(clock), Number(row.id));
+      if (Number(result.changes || 0) > 0) updated += 1;
+    } catch (err) {
+      moduleLogger('subscriptions').warn('清理整包配置订阅引用失败', {
+        aggregateId: Number(row.id),
+        error: errText(err as { message?: unknown } | null | undefined),
+      });
+    }
+  }
+  return updated;
+}

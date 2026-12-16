@@ -64,6 +64,7 @@ export interface UpstreamDeps {
   now?: () => number;
   dataDir?: unknown;
   dnsLookup?: unknown;
+  shutdownSignal?: AbortSignal | null;
   MCP_INIT_TIMEOUT_MS?: number;
   MCP_CALL_TIMEOUT_DEFAULT_MS?: number;
   MCP_CALL_TIMEOUT_MAX_MS?: number;
@@ -359,13 +360,17 @@ export async function fetchUpstream(
       assertSafeTarget(request.url, { allowPrivate, lookup: deps.dnsLookup }),
       () => new UpstreamError('upstream_timeout', '上游连接超时'),
     );
-    const response = await fetchImpl(target, {
-      method: request.method,
-      headers: request.headers,
-      body: request.body,
-      redirect: 'manual',
+    const response = await raceBudget(
       signal,
-    });
+      fetchImpl(target, {
+        method: request.method,
+        headers: request.headers,
+        body: request.body,
+        redirect: 'manual',
+        signal,
+      }),
+      () => new UpstreamError('upstream_timeout', '上游连接超时'),
+    );
     if (!isFollowableRedirect(response.status)) return { response, crossOrigin: leftOrigin };
     const location = response.headers.get('location');
     if (!location) return { response, crossOrigin: leftOrigin };

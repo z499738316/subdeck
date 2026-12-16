@@ -50,13 +50,11 @@ function ai(partial: Partial<ResourceAi>): ResourceAi {
     baseUrl: 'https://api.example.com',
     model: 'legacy-model',
     modelType: 'chat',
-    capabilities: ['text'],
     typeConfig: {},
     limits: {},
     auth: 'auto',
     thinkingPolicy: 'auto',
     hasKey: true,
-    budget: null,
     pricing: {
       mode: 'usage',
       expression: '',

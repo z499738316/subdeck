@@ -29,6 +29,7 @@ import type { TestDelivery, TestNotificationResult } from './delivery.js';
 import type { NotificationChannel } from './delivery/request.js';
 import { createNotificationRepository } from './repository.js';
 import type { DeliveryRow, NotificationRepository } from './repository.js';
+export { cleanupLegacyNotificationData } from './repository.js';
 
 interface ServiceContext {
   db: PlatformDatabase;
@@ -111,12 +112,22 @@ function existingInput(crypto: ChannelCrypto, row: ChannelRow): ExistingChannel 
   };
 }
 
+function supportedRows(repo: NotificationRepository): ChannelRow[] {
+  return repo.listRows().filter((row) => isSupportedType(row.type));
+}
+
 function assertUnique(repo: NotificationRepository, name: string, excludeId?: unknown): void {
-  if (repo.findByName(name, excludeId)) throw conflict('渠道名称已存在');
+  if (
+    supportedRows(repo).some(
+      (row) => row.name === name && Number(row.id) !== Number(excludeId ?? -1),
+    )
+  ) {
+    throw conflict('渠道名称已存在');
+  }
 }
 
 function assertLimit(repo: NotificationRepository): void {
-  if (repo.countChannels() >= 10) throw conflict('最多只能配置 10 个通知渠道');
+  if (supportedRows(repo).length >= 10) throw conflict('最多只能配置 10 个通知渠道');
 }
 
 function deliveryView(row: DeliveryRow): DeliveryView {
@@ -139,7 +150,9 @@ function deliveryView(row: DeliveryRow): DeliveryView {
 function createChannelFunctions(ctx: ServiceContext) {
   const { repo, crypto } = ctx;
   function view(id: unknown): ChannelView | null {
-    return publicChannel(crypto, repo.getRow(id));
+    const row = repo.getRow(id);
+    if (!row || !isSupportedType(row.type)) return null;
+    return publicChannel(crypto, row);
   }
   function create(input: ChannelInput | null): ChannelMutation {
     assertLimit(repo);
@@ -158,7 +171,7 @@ function createChannelFunctions(ctx: ServiceContext) {
   }
   function update(id: unknown, input: ChannelInput | null): ChannelMutation {
     const row = repo.getRow(id);
-    if (!row) throw notFound();
+    if (!row || !isSupportedType(row.type)) throw notFound();
     const existing = existingInput(crypto, row);
     const { errors, value } = normalizeChannelInput(input || {}, existing);
     if (errors.length) throw validationError(errors);
@@ -177,15 +190,14 @@ function createChannelFunctions(ctx: ServiceContext) {
   }
   function remove(id: unknown): ChannelMutation {
     const row = repo.getRow(id);
-    if (!row) throw notFound();
+    if (!row || !isSupportedType(row.type)) throw notFound();
     const audit = auditState(repo, crypto, id);
     repo.deleteRow(row.id);
     return { channel: publicChannel(crypto, row), audit };
   }
   function setEnabled(id: unknown, enabled: unknown): ChannelMutation {
     const row = repo.getRow(id);
-    if (!row) throw notFound();
-    if (!isSupportedType(row.type)) throw conflict('旧类型渠道不可启用，请先转换类型或删除');
+    if (!row || !isSupportedType(row.type)) throw notFound();
     const updated = repo.setEnabled(row.id, enabled);
     return { channel: publicChannel(crypto, updated), audit: auditState(repo, crypto, id) };
   }
@@ -263,8 +275,7 @@ function createTestFunctions(ctx: ServiceContext) {
   const { repo, crypto } = ctx;
   async function testSaved(id: unknown): Promise<TestRunResult> {
     const row = repo.getRow(id);
-    if (!row) throw notFound();
-    if (!isSupportedType(row.type)) throw conflict('该通知渠道类型已下线，无法发送测试');
+    if (!row || !isSupportedType(row.type)) throw notFound();
     const config = parseConfig(crypto, row);
     if (!config) return secretUnavailableResult(row.name, Number(row.id), ctx);
     return runTest(
@@ -280,14 +291,7 @@ function createTestFunctions(ctx: ServiceContext) {
       input.id === undefined || input.id === null || input.id === '' ? null : Number(input.id);
     const existingRow = id ? repo.getRow(id) : null;
     if (id && !existingRow) throw notFound();
-    const requestedType =
-      input.type === undefined || input.type === null ? '' : String(input.type).trim();
-    if (
-      (requestedType && !isSupportedType(requestedType)) ||
-      (!requestedType && existingRow && !isSupportedType(existingRow.type))
-    ) {
-      throw validationError(['该通知渠道类型已下线']);
-    }
+    if (existingRow && !isSupportedType(existingRow.type)) throw notFound();
     const existing = existingRow ? existingInput(crypto, existingRow) : null;
     const { errors, value } = normalizeChannelInput(input, existing);
     if (errors.length) throw validationError(errors);
@@ -332,7 +336,8 @@ export function createNotificationsServices({
   const tests = createTestFunctions(ctx);
   return {
     listChannels() {
-      return repo.listRows().map((row) => publicChannel(crypto, row));
+      // 只展示受支持类型；旧类型残余行不进入列表、不触发解密。
+      return supportedRows(repo).map((row) => publicChannel(crypto, row));
     },
     createChannel: channels.create,
     updateChannel: channels.update,

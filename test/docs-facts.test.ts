@@ -104,33 +104,97 @@ test('P0-5/A2/F13 usage 与 ai-model-types：TTS 配置入口、旧键边界与�
   assert.match(usage, /仅 `http-chunked`，不支持 `sse`/);
   assert.doesNotMatch(usage, /TTS 供应商配置暂未开放/);
   assert.match(usage, /非 TTS 资源/);
-  assert.match(usage, /缺失\/非法 `provider`/);
-  assert.match(usage, /未知旧键原样保留/);
+  assert.match(usage, /缺\/非法 provider/);
+  assert.match(usage, /整对象替换/);
+  assert.match(usage, /升级启动时一次性幂等整理 TTS 配置/);
+  assert.match(usage, /置 `enabled=0` 并标记「需重新配置 provider」/);
+  assert.match(usage, /tts_resource_needs_resave` 502 特判已移除/);
   assert.match(usage, /voices\/formats\/sampleRates\/strictVoices\/speaker/);
+  assert.doesNotMatch(usage, /未知旧键原样保留/);
+  assert.doesNotMatch(usage, /需重新保存/);
 
-  assert.match(usage, /旧值只读保留、不执行、不告警/);
-  assert.match(usage, /保存任意 AI 资源不会清空旧资源级 `ai_budget`/);
-  assert.match(usage, /模型行预算只保存\/回读\/版本，不执行/);
+  assert.match(usage, /资源级预算已移除/);
+  assert.match(usage, /`GET\/PUT \/api\/v1\/resources\/:id\/ai-budget` 接口已移除并返回 404/);
+  assert.match(usage, /模型抽屉的模型行预算只保存\/回读\/版本\/审计，不执行/);
   assert.match(usage, /聚合预算的软\/硬限额与告警口径不变/);
+  assert.doesNotMatch(usage, /旧值只读保留/);
 
-  assert.match(
-    types,
-    /除 TTS 资源的资源级供应商\/专属配置外，`capabilities` 与行级 `typeConfig` 仍冻结移除/,
-  );
+  assert.match(types, /`capabilities`、资源级预算与行级 `typeConfig` 仍冻结移除/);
   assert.match(types, /显示资源级「TTS 上游配置」/);
   assert.match(types, /`protocol` 仅支持 `http-chunked`，不支持 `sse`/);
   assert.doesNotMatch(types, /(^|[^不])支持\s*`?sse`?/i, 'ai-model-types 不得宣称 TTS 支持 sse');
-  assert.match(types, /未知旧键原样保留/);
+  assert.match(types, /整对象替换/);
+  assert.match(types, /升级启动时一次性幂等整理/);
   assert.match(types, /voices\/formats\/sampleRates\/strictVoices\/speaker/);
+  assert.doesNotMatch(types, /未知旧键原样保留/);
   assert.doesNotMatch(types, /启动迁移会为旧资源回填/);
   assert.match(types, /资源级 `ai_type_config` 用于 TTS 资源级白名单配置/);
 });
 
-test('PUT ai-budget 文档口径：405 + Allow: GET 只读拒绝', () => {
+test('资源级 ai-budget 接口文档口径：已移除 404，仅保留模型行与聚合预算', () => {
   const usage = read('docs/usage.md');
   const types = read('docs/ai-model-types.md');
-  assert.match(usage, /`PUT \/api\/v1\/resources\/:id\/ai-budget` 返回 405 与 `Allow: GET`/);
-  assert.match(types, /`PUT` 返回 405 与 `Allow: GET`/);
-  assert.doesNotMatch(usage, /`PUT \/api\/v1\/resources\/:id\/ai-budget` 返回 400/);
-  assert.doesNotMatch(types, /`PUT` 返回 400/);
+  for (const text of [usage, types]) {
+    const lines = text
+      .split('\n')
+      .filter((line) => line.includes('/api/v1/resources/:id/ai-budget'));
+    assert.ok(lines.length > 0, '文档应说明资源级 ai-budget 接口已移除');
+    for (const line of lines) {
+      assert.match(
+        line,
+        /`GET\/PUT \/api\/v1\/resources\/:id\/ai-budget`[^\n]*404|接口已移除并返回 404/,
+      );
+      assert.doesNotMatch(line, /返回 405|返回 400|旧值只读保留/);
+    }
+  }
+  assert.match(types, /模型级预算 `ai_models\[i\]\.budget`[^\n]*不执行/);
+  assert.match(types, /聚合预算继续执行/);
+});
+
+test('D4/D5 文档口径：旧视频 ID 失效、TTS 旧结构、通知旧类型清理与访问令牌明文不落库', () => {
+  const usage = read('docs/usage.md');
+  const types = read('docs/ai-model-types.md');
+  const schema = read('docs/schema-3.0.md');
+  const enSecurity = read('docs/en/security.md');
+  const enDeployment = read('docs/en/deployment.md');
+  const upgrade = read('docs/migrations/3.0-upgrade.md');
+
+  assert.match(usage, /视频任务 ID/);
+  assert.match(usage, /旧 v1 签名、旧视频任务\/旧链接/);
+  assert.match(usage, /统一返回 404「视频任务不存在」/);
+
+  assert.doesNotMatch(usage, /可在设置页删除或转换/);
+  assert.match(usage, /旧类型渠道行与旧\/孤儿去重状态/);
+  assert.match(usage, /历史发送记录保留只读/);
+  assert.match(usage, /不提供删除或转换入口/);
+
+  for (const [name, text] of [
+    ['usage', usage],
+    ['ai-model-types', types],
+    ['schema-3.0', schema],
+  ] as const) {
+    assert.doesNotMatch(text, /旧单厂商结构/, `${name} 不得把旧单厂商结构统一描述为停用`);
+    assert.match(text, /无法解析配置/, `${name} 应列出无法解析配置的停用条件`);
+    assert.match(text, /volc-tts/, `${name} 应列出旧 volc-tts 端点停用条件`);
+    assert.match(text, /speaker/, `${name} 应说明 speaker 等废弃键清理`);
+  }
+
+  assert.doesNotMatch(usage, /旧列仅作非鉴权镜像/);
+  assert.doesNotMatch(schema, /旧列仅作非鉴权镜像/);
+  assert.match(usage, /迁移成功后旧列 `aggregates\.access_token` 清空为 NULL/);
+  assert.match(schema, /迁移成功后清空为 NULL|成功后清空为 NULL/);
+
+  assert.match(enSecurity, /Legacy cleanup and invalidated IDs/);
+  assert.match(enSecurity, /only v2 signed IDs/);
+  assert.match(enSecurity, /TTS configuration/);
+  assert.match(enSecurity, /no delete\/convert entry/);
+  assert.doesNotMatch(enSecurity, /non-authentication mirror/);
+  assert.match(
+    enDeployment,
+    /--recover-rollback` restores the database together with any kept `-wal`\/`-shm`\/`-journal` sidecars/,
+  );
+  assert.match(enDeployment, /backups\/pre-restore-recover-\*/);
+  assert.match(enDeployment, /rolls the target back if replacement or verification fails/);
+  assert.match(upgrade, /backups\/pre-restore-recover-\*/);
+  assert.match(upgrade, /校验含 WAL/);
 });

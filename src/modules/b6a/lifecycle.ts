@@ -163,6 +163,7 @@ function launchBackgroundTasks(tasks: BackgroundTasks): void {
   tasks.startVersionRetention();
   tasks.startAggregateVersionRetention();
   tasks.startSubscriptionChecks();
+  tasks.startSubscriptionReconcile();
   tasks.startBookSourceChecks();
   tasks.startTvboxChecks();
   tasks.startHostRetention();

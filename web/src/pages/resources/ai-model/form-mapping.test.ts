@@ -3,12 +3,9 @@ import type { AiModelEntry } from '@/lib/ai-models';
 import type { ResourceAi } from '@/lib/contracts/generated';
 import type { ResourceView } from '@/lib/contracts/generated';
 import {
-  budgetFromAi,
-  budgetZeroTransitions,
   buildAiPayload,
   buildTestPayload,
   buildUpdatePayload,
-  emptyBudgetForm,
   normalizeBaseUrlValue,
   parseOptionalInteger,
   parseOptionalNumber,
@@ -548,17 +545,6 @@ describe('buildTestPayload · TTS', () => {
 });
 
 describe('预算与数值工具', () => {
-  it('budgetFromAi/emptyBudgetForm/zero transitions', () => {
-    const budget = budgetFromAi(legacyFixture().ai);
-    expect(budget).toMatchObject({ enabled: true, dailyTokens: '100', dailyCost: '1.5' });
-    expect(emptyBudgetForm().softPercent).toBe('80');
-    const baseline = budgetFromAi(legacyFixture().ai);
-    expect(budgetZeroTransitions({ ...baseline, dailyTokens: '0' }, baseline)).toEqual([
-      '每日 Token',
-    ]);
-    expect(budgetZeroTransitions({ ...baseline, dailyTokens: '' }, baseline)).toEqual([]);
-  });
-
   it('normalizeBaseUrlValue/parse helpers', () => {
     expect(normalizeBaseUrlValue('api.example.com/v1/')).toBe('https://api.example.com/v1');
     expect(parseOptionalNumber('', 7)).toBe(7);

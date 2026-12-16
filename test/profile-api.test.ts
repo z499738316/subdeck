@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { Database } from 'node:sqlite';
 import { startSubstoreStub } from './helpers/substore-stub-engine.ts';
-import { generateSecretKey } from '../src/platform/crypto.js';
+import { decryptCiphertext, generateSecretKey } from '../src/platform/crypto.js';
 import { subscriptionIdForName } from '../src/modules/b3b/subscription-id.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -289,11 +289,23 @@ async function createProfileAggregate() {
   });
   assert.equal(created.response.status, 201, created.text);
   const aggregate = created.json.data.aggregate;
-  const tokenRow = getDb()
+  const legacyRow = getDb()
     .prepare('SELECT access_token FROM aggregates WHERE id = ?')
-    .get(aggregate.id);
-  assert.ok(tokenRow, '缺少聚合访问密钥行');
-  aggregate.accessToken = String(tokenRow.access_token);
+    .get(aggregate.id) as { access_token: string | null } | undefined;
+  assert.ok(legacyRow, '缺少聚合行');
+  assert.equal(legacyRow.access_token, null, '自动生成密钥不写旧列明文');
+  const keyRow = getDb()
+    .prepare(
+      `SELECT key_cipher FROM aggregate_access_keys
+        WHERE aggregate_id = ? AND enabled = 1
+        ORDER BY is_legacy DESC, created_at ASC, id ASC LIMIT 1`,
+    )
+    .get(aggregate.id) as { key_cipher?: string } | undefined;
+  assert.ok(keyRow?.key_cipher, '缺少密钥表默认密钥');
+  aggregate.accessToken = decryptCiphertext(
+    fs.readFileSync(path.join(dataDir, 'secret.key')),
+    keyRow.key_cipher,
+  );
   assert.equal(aggregate.kind, 'profile');
   assert.equal(aggregate.publicPath, `/profile/${PROFILE_SLUG}`);
   assert.ok(aggregate.accessToken.length >= 6);

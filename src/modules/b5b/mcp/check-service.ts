@@ -229,7 +229,9 @@ async function checkResource(
   assertCheckActive(options.signal);
   const row = ctx.repo.getResourceRow(id);
   if (!row) throw new HttpError(404, 'MCP 服务器不存在', { code: 'not_found' });
-  const result = await ctx.upstream.checkUpstream(upstreamRowOf(ctx.crypto, row));
+  const result = await ctx.upstream.checkUpstream(upstreamRowOf(ctx.crypto, row), {
+    signal: options.signal || null,
+  });
   assertCheckActive(options.signal);
   const checkedAt = new Date(Number(ctx.clock())).toISOString();
   const applied = applyResult(ctx, {
@@ -274,7 +276,9 @@ async function checkMember(
   if (!aggregation) throw new HttpError(404, '聚合不存在', { code: 'not_found' });
   const row = ctx.repo.getMemberRow(aggregationId, serverId);
   if (!row) throw new HttpError(404, '聚合内 MCP 不存在', { code: 'not_found' });
-  const result = await ctx.upstream.checkUpstream(upstreamRowOf(ctx.crypto, row));
+  const result = await ctx.upstream.checkUpstream(upstreamRowOf(ctx.crypto, row), {
+    signal: options.signal || null,
+  });
   assertCheckActive(options.signal);
   const checkedAt = new Date(Number(ctx.clock())).toISOString();
   const applied = applyResult(ctx, {

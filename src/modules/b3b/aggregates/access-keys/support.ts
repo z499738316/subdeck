@@ -73,19 +73,6 @@ export function digestOf(ctx: AccessKeyContext, value: unknown): string {
   }
 }
 
-export function refreshMirror(ctx: AccessKeyContext, aggregateId: unknown): void {
-  const row = ctx.repository.firstEnabledRow(aggregateId);
-  let value = null;
-  if (row) {
-    try {
-      value = ctx.crypto.decryptSecret(row.key_cipher);
-    } catch {
-      value = null;
-    }
-  }
-  ctx.repository.setLegacyMirror(aggregateId, value);
-}
-
 /**
  * 清理网关配额层中该密钥的窗口/并发状态（内存）。
  * 未接线（纯 b3b 装配）或清理异常不阻塞管理操作。

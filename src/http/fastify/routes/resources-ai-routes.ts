@@ -1,4 +1,4 @@
-/* B3b resources AI 路由：reveal / 预算 / 上游密钥 / 单密钥测试（顶层 handler）。 */
+/* B3b resources AI 路由：reveal / 上游密钥 / 单密钥测试（顶层 handler）。 */
 import { API_SCHEMAS } from '../contracts/index.js';
 import { SCHEMAS } from '../contracts/resources-contracts.js';
 import { RUNTIME_ID_PARAMS, RUNTIME_KEY_PARAMS } from '../contracts/runtime-params.js';
@@ -44,7 +44,6 @@ interface KeyTestResultLike {
 interface ResourceServiceLike {
   get(id: number): { row: { revision: unknown }; view: ResourceViewLike };
   revealKey(id: number): unknown;
-  budget(id: number): unknown;
   listKeys(id: number): unknown;
   createKey(id: number, body: Record<string, unknown>): UpstreamKeyLike;
   orderKeys(id: number, ids: unknown): { count?: unknown };
@@ -135,10 +134,6 @@ async function handleReveal(context: RouteContext, request: RouteRequest, reply:
   return sendData(reply, result);
 }
 
-function handleBudget(context: RouteContext, request: RouteRequest, reply: RouteReply) {
-  return sendData(reply, context.b3b.resources.budget(paramsId(request)));
-}
-
 function handleListKeys(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   return sendData(reply, context.b3b.resources.listKeys(paramsId(request)));
 }
@@ -220,16 +215,6 @@ const AI_ROUTES: AiRoute[] = [
       response: { 200: S.ResourceAiKeyRevealResponse },
     },
     handler: handleReveal,
-  },
-  {
-    method: 'get',
-    path: '/api/v1/resources/:id/ai-budget',
-    schema: {
-      querystring: EMPTY,
-      params: RUNTIME_ID_PARAMS,
-      response: { 200: S.ResourceAiBudgetResponse },
-    },
-    handler: handleBudget,
   },
   {
     method: 'get',

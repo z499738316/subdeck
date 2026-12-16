@@ -466,20 +466,17 @@ async function assertBudgetEnforcementToggle() {
   assert.equal(upstreamRequests.length, 2);
 }
 
-test('资源级预算 API：1a 起停止配置（PUT 400），GET 只读保留', async () => {
+test('资源级预算 API 已移除：GET/PUT 均 404，模型行与聚合预算保留', async () => {
   const put = await api(`/api/v1/resources/${plain.id}/ai-budget`, {
     method: 'PUT',
     body: { budget: { enabled: true, dailyTokens: 0 } },
   });
-  assert.equal(put.response.status, 405, put.text);
-  assert.equal(put.json.error.code, 'method_not_allowed');
+  assert.equal(put.response.status, 404, put.text);
+  assert.equal(put.json.error.code, 'not_found');
 
   const read = await api(`/api/v1/resources/${plain.id}/ai-budget`);
-  assert.equal(read.response.status, 200, read.text);
-  assert.equal(read.json.data.budget, null);
-  assert.equal(read.json.data.readOnly, true);
-  assert.ok(read.json.data.usage.day.periodKey);
-  assert.ok(read.json.data.usage.month.periodKey);
+  assert.equal(read.response.status, 404, read.text);
+  assert.equal(read.json.error.code, 'not_found');
 });
 
 test('warn 模式：达到硬限额仍返回 200，仅告警', async () => {

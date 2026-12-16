@@ -501,6 +501,39 @@ test('B5a-AC-06/C1-A1：行停用/变更、聚合移除目标、资源停用后�
   assert.equal(env.calls.length, baseline + 1);
 });
 
+function seedVideoMissingKeyFixture(db: B5aContext['db'], baseUrl: string): void {
+  const resourceId = seedAiResource(db, {
+    slug: 'video-res',
+    model: 'video-up',
+    mappings: ['video-model'],
+    type: 'video',
+    protocol: 'openai',
+    endpoints: [{ name: 'video', type: 'openai-video', path: '/v1/videos', method: 'POST' }],
+    baseUrl,
+  } as SeedResourceOptions);
+  const keyResult = db
+    .prepare(
+      `INSERT INTO ai_upstream_keys
+         (resource_id,name,key_cipher,key_prefix,enabled,weight,sort,created_at)
+       VALUES (?,?,?,?,?,?,?,?)`,
+    )
+    .run(resourceId, 'k1', 'stub-cipher', 'sk-test', 1, 10, 0, new Date().toISOString());
+  assert.ok(Number(keyResult.lastInsertRowid) > 0);
+  const aggregateId = seedAiAggregate(db, {
+    slug: 'video-agg',
+    token: 'video-token',
+    targets: [{ resourceId, model: 'video-up', type: 'video', priority: 10, weight: 10 }],
+  } as SeedAggregateOptions);
+  db.prepare('UPDATE aggregates SET access_keys_migrated = 1 WHERE id = ?').run(aggregateId);
+  db.prepare(
+    `INSERT INTO aggregate_access_keys
+      (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled, is_legacy,
+       created_at, updated_at)
+     VALUES (?, '默认密钥', '', 'agg-cipher', '****oken', 'fixture-digest', 1, 1,
+       '2026-01-02T03:04:05.000Z', '2026-01-02T03:04:05.000Z')`,
+  ).run(aggregateId);
+}
+
 test('B5a-AC-06：缺 secret.key 创建视频返回固定 503，不签发 sdv1', async (t) => {
   const upstream = await startUpstream((req, res) => {
     req.resume();
@@ -511,31 +544,10 @@ test('B5a-AC-06：缺 secret.key 创建视频返回固定 503，不签发 sdv1',
     withSecretKey: false,
     fetchImpl: loopback.fetchImpl,
     // 上游密钥解密独立于视频签名：注入固定明文，确保请求能到达上游。
-    crypto: { decryptSecret: () => 'sk-video' },
-    seed: ({ db }) => {
-      const resourceId = seedAiResource(db, {
-        slug: 'video-res',
-        model: 'video-up',
-        mappings: ['video-model'],
-        type: 'video',
-        protocol: 'openai',
-        endpoints: [{ name: 'video', type: 'openai-video', path: '/v1/videos', method: 'POST' }],
-        baseUrl: `http://127.0.0.1:${upstream.port}`,
-      } as SeedResourceOptions);
-      const keyResult = db
-        .prepare(
-          `INSERT INTO ai_upstream_keys
-             (resource_id,name,key_cipher,key_prefix,enabled,weight,sort,created_at)
-           VALUES (?,?,?,?,?,?,?,?)`,
-        )
-        .run(resourceId, 'k1', 'stub-cipher', 'sk-test', 1, 10, 0, new Date().toISOString());
-      assert.ok(Number(keyResult.lastInsertRowid) > 0);
-      seedAiAggregate(db, {
-        slug: 'video-agg',
-        token: 'video-token',
-        targets: [{ resourceId, model: 'video-up', type: 'video', priority: 10, weight: 10 }],
-      } as SeedAggregateOptions);
+    crypto: {
+      decryptSecret: (value: unknown) => (value === 'agg-cipher' ? 'video-token' : 'sk-video'),
     },
+    seed: ({ db }) => seedVideoMissingKeyFixture(db, `http://127.0.0.1:${upstream.port}`),
   });
   t.after(async () => {
     upstream.server.closeAllConnections?.();

@@ -1,13 +1,11 @@
 /*
- * B3b resources AI：上游密钥池（ai_upstream_keys 唯一事实源）、reveal、只读预算、
- * 单密钥测试。状态（in-flight）按服务实例持有，不使用模块级单例。
+ * B3b resources AI：上游密钥池（ai_upstream_keys 唯一事实源）、reveal、单密钥测试。
+ * 状态（in-flight）按服务实例持有，不使用模块级单例。
  */
 import { HttpError } from '../../../infra/errors.js';
 import { maskSecret } from '../../../infra/passwords.js';
-import { budgetPayload, parseAiBudget } from '../../../shared/ai/budget-config.js';
 import { testAiUpstreamKey } from '../../ai-gateway/test/service.js';
 import { aiView } from './view.js';
-import { readBudgetUsage } from './repository.js';
 import { AI_UPSTREAM_KEY_MAX, countKeys, nextSort } from './key-change.js';
 import type { KeyChangeCrypto } from './key-change.js';
 import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
@@ -366,18 +364,6 @@ export function revealKey(db: PlatformDatabase, crypto: KeyChangeCrypto, resourc
     enabled: Boolean(row.enabled),
   };
 }
-export function budgetView(db: PlatformDatabase, resource: ResourceRow, now = Date.now()) {
-  requireAi(resource);
-  return {
-    budget: budgetPayload(parseAiBudget(resource.ai_budget || '')),
-    usage: {
-      day: readBudgetUsage(db, 'model', resource.id, 'day', now),
-      month: readBudgetUsage(db, 'model', resource.id, 'month', now),
-    },
-    readOnly: true,
-  };
-}
-
 /*
  * 资源创建/更新提交 ai.apiKey / clearKey 时同步密钥池。
  * prepare/apply 拆在 key-change.js：先校验/加密，再由调用方与资源行同事务写入。

@@ -16,9 +16,9 @@ import {
   normalizeAiModelType,
 } from '../../../shared/ai/protocol/index.js';
 import { normalizeAiModelEntry, parseAiModelsColumn } from '../../../shared/ai/models.js';
-import { parseAiBudget } from '../../../shared/ai/budget-config.js';
+import { sanitizeTtsTypeConfigForRead } from './ai-config/tts-config.js';
 import { isPlainObject } from '../../../shared/object.js';
-import type { AiBudgetValue, AiModelEndpoint, AiModelEntry } from '../../../types/ai.js';
+import type { AiModelEndpoint, AiModelEntry } from '../../../types/ai.js';
 import type { ResourceRow } from './repository.js';
 import type { ResourceStats } from './content.js';
 
@@ -46,13 +46,11 @@ export interface AiView {
   model: string;
   models: AiModelEntry[];
   modelType: string;
-  capabilities: string[];
   typeConfig: Record<string, unknown>;
   limits: Record<string, unknown>;
   auth: string;
   thinkingPolicy: string;
   hasKey: boolean;
-  budget: AiBudgetValue | null;
   pricing: PricingView;
   [key: string]: unknown;
 }
@@ -127,12 +125,6 @@ function parseEndpoints(value: string | null | undefined, protocol: unknown): Ai
     .filter((item): item is AiModelEndpoint => item !== null);
 }
 
-function parseCapabilities(value: string | null | undefined): string[] {
-  const list = parseJson(value);
-  if (!Array.isArray(list)) return [];
-  return [...new Set(list.filter((item) => typeof item === 'string').map((item) => item.trim()))];
-}
-
 function parseObject(value: string | null | undefined): Record<string, unknown> {
   const parsed = parseJson(value);
   return isPlainObject(parsed) ? parsed : {};
@@ -194,20 +186,21 @@ export function aiView(row: ResourceRow, { hasKey = false }: ViewOptions = {}): 
   const modelType = storedType
     ? normalizeAiModelType(storedType)
     : inferAiModelType({ endpoints, model: row.ai_model || '' });
+  const models = modelsView(row);
+  const storedTypeConfig = parseObject(row.ai_type_config);
+  const isTts = modelType === 'tts' || models.some((entry) => (entry.type || modelType) === 'tts');
   return {
     protocol,
     endpoints,
     baseUrl: row.ai_base_url || '',
     model: row.ai_model || '',
-    models: modelsView(row),
+    models,
     modelType,
-    capabilities: parseCapabilities(row.ai_capabilities),
-    typeConfig: parseObject(row.ai_type_config),
+    typeConfig: isTts ? sanitizeTtsTypeConfigForRead(storedTypeConfig) : storedTypeConfig,
     limits: parseObject(row.ai_limits),
     auth: normalizeAiAuthMode(row.ai_auth),
     thinkingPolicy: row.ai_thinking_policy || 'auto',
     hasKey: Boolean(hasKey),
-    budget: parseAiBudget(row.ai_budget || ''),
     pricing: pricingView(row, modelType),
   };
 }

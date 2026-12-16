@@ -31,6 +31,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import type { ResourceSummary } from '@/lib/contracts/generated';
+import { ttsNeedsProviderReconfig } from '../ai-model/tts-reconfig';
 import { useListBackState } from '@/app/use-list-back-state';
 import type { ResourceCardHandlers } from './resource-card';
 import { formatResourceStats, kindCode, resourceAddress, updatedText } from './resource-stats';
@@ -44,6 +45,10 @@ function TableRowMenu({
   resource: ResourceSummary;
   handlers: ResourceCardHandlers;
 }) {
+  const enableLocked =
+    resource.kind === 'ai_model' &&
+    ttsNeedsProviderReconfig(resource.ai).needsReconfig &&
+    !resource.enabled;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -52,8 +57,17 @@ function TableRowMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={() => handlers.onToggle(resource)}>
-          {resource.enabled ? '停用资源' : '启用资源'}
+        <DropdownMenuItem
+          disabled={enableLocked}
+          onSelect={() => {
+            if (!enableLocked) handlers.onToggle(resource);
+          }}
+        >
+          {enableLocked
+            ? '启用资源（需先配置 provider）'
+            : resource.enabled
+              ? '停用资源'
+              : '启用资源'}
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => handlers.onDuplicate(resource)}>
           <Plus aria-hidden className="size-3.5" />
@@ -165,7 +179,7 @@ function typeColumn(): ResourceColumn {
 function addressColumn(): ResourceColumn {
   return {
     header: '地址',
-    meta: { mobileLabel: '地址', className: 'w-[22%]', skeleton: 'line' },
+    meta: { mobileLabel: '地址', className: 'w-[19%]', skeleton: 'line' },
     cell: ({ row }) => {
       const address = resourceAddress(row.original);
       return (
@@ -186,7 +200,7 @@ function statsColumn(): ResourceColumn {
     meta: {
       mobileLabel: '统计',
       hideOnMobile: true,
-      className: 'w-[11%]',
+      className: 'w-[10%]',
       skeleton: 'line',
       skeletonWidth: 'w-4/5',
     },
@@ -204,15 +218,25 @@ function statsColumn(): ResourceColumn {
 function statusColumn(): ResourceColumn {
   return {
     header: '状态',
-    meta: { mobileLabel: '状态', className: 'w-[13%]', skeleton: 'line', skeletonWidth: 'w-16' },
-    cell: ({ row }) => (
-      <div className="flex h-5 flex-nowrap items-center gap-1.5">
-        <StatusChip tone={row.original.enabled ? 'success' : 'neutral'}>
-          {row.original.enabled ? '启用' : '停用'}
-        </StatusChip>
-        {row.original.sourceError ? <Badge tone="warn">来源异常</Badge> : null}
-      </div>
-    ),
+    meta: { mobileLabel: '状态', className: 'w-[20%]', skeleton: 'line', skeletonWidth: 'w-16' },
+    cell: ({ row }) => {
+      const needsReconfig =
+        row.original.kind === 'ai_model' && ttsNeedsProviderReconfig(row.original.ai).needsReconfig;
+      return (
+        <div className="flex h-5 flex-nowrap items-center gap-1.5">
+          {needsReconfig ? (
+            <StatusChip tone="warn" className="shrink-0" title="打开模型编辑器配置 TTS 上游供应商">
+              {row.original.enabled ? '启用' : '停用'} · 需重新配置 provider
+            </StatusChip>
+          ) : (
+            <StatusChip tone={row.original.enabled ? 'success' : 'neutral'}>
+              {row.original.enabled ? '启用' : '停用'}
+            </StatusChip>
+          )}
+          {row.original.sourceError ? <Badge tone="warn">来源异常</Badge> : null}
+        </div>
+      );
+    },
   };
 }
 
@@ -237,7 +261,7 @@ function updatedColumn(): ResourceColumn {
 function actionsColumn(handlers: ResourceCardHandlers): ResourceColumn {
   return {
     header: '操作',
-    meta: { mobileLabel: '操作', align: 'right', className: 'w-[19%]', skeleton: 'actions' },
+    meta: { mobileLabel: '操作', align: 'right', className: 'w-[16%]', skeleton: 'actions' },
     cell: ({ row }) => <TableRowActions resource={row.original} handlers={handlers} />,
   };
 }

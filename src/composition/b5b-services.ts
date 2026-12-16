@@ -258,6 +258,7 @@ interface CreateUpstreamPortOptions {
   clock: () => number;
   WebSocketImpl?: UpstreamWebSocketPort | null;
   spawnImpl?: UpstreamSpawnPort | null;
+  shutdownSignal?: AbortSignal | null;
 }
 
 function createUpstreamPort({
@@ -266,6 +267,7 @@ function createUpstreamPort({
   clock,
   WebSocketImpl,
   spawnImpl,
+  shutdownSignal = null,
 }: CreateUpstreamPortOptions) {
   return createMcpUpstream({
     fetchImpl,
@@ -273,6 +275,7 @@ function createUpstreamPort({
     now: clock,
     ...(WebSocketImpl ? { WebSocketImpl } : {}),
     ...(spawnImpl ? { spawnImpl } : {}),
+    shutdownSignal,
   });
 }
 
@@ -319,6 +322,50 @@ function requireB5bCrypto(crypto: McpCryptoPort | null | undefined): McpCryptoPo
   return crypto;
 }
 
+function createB5bUpstreamPort(
+  fetchImpl: UpstreamFetchImpl,
+  dataDir: string,
+  clock: () => number,
+  WebSocketImpl: CreateB5bOptions['WebSocketImpl'],
+  spawnImpl: CreateB5bOptions['spawnImpl'],
+  shutdownSignal: AbortSignal,
+) {
+  return createUpstreamPort({
+    fetchImpl,
+    dataDir,
+    clock,
+    WebSocketImpl,
+    spawnImpl,
+    shutdownSignal,
+  });
+}
+
+function createB5bAdmin(
+  db: PlatformDatabase,
+  crypto: ReturnType<typeof createMcpCrypto>,
+  upstream: ReturnType<typeof createUpstreamPort>,
+  options: {
+    clock: () => number;
+    dataDir: string;
+    getSetting: CreateB5bOptions['getSetting'];
+    notify: ReturnType<typeof createB5bNotificationAdapter>;
+    clearEventState: ReturnType<typeof buildClearEventState>;
+  },
+) {
+  return createAdminService({
+    db,
+    crypto,
+    upstream,
+    clock: options.clock,
+    dataDir: options.dataDir,
+    getSetting: options.getSetting ?? null,
+    notify: options.notify,
+    clearEventState: options.clearEventState,
+    toolRegistry: aiTools.AI_TOOL_REGISTRY,
+  });
+}
+
+// prettier-ignore
 export function createB5bServices({
   db,
   crypto = null,
@@ -339,20 +386,16 @@ export function createB5bServices({
 }: CreateB5bOptions = {}) {
   const database = requireB5bDb(db);
   const mcpCrypto = createMcpCrypto(requireB5bCrypto(crypto));
-  const upstream = createUpstreamPort({ fetchImpl, dataDir, clock, WebSocketImpl, spawnImpl });
-  const notify =
-    notificationsEnabled === true ? createB5bNotificationAdapter(notification) : () => {};
+  const shutdown = new AbortController();
+  const upstream = createB5bUpstreamPort(fetchImpl, dataDir, clock, WebSocketImpl, spawnImpl, shutdown.signal);
+  const notify = notificationsEnabled === true ? createB5bNotificationAdapter(notification) : () => {};
   const clearEventState = buildClearEventState(notification, notificationsEnabled);
-  const admin = createAdminService({
-    db: database,
-    crypto: mcpCrypto,
-    upstream,
+  const admin = createB5bAdmin(database, mcpCrypto, upstream, {
     clock,
     dataDir,
     getSetting,
     notify,
     clearEventState,
-    toolRegistry: aiTools.AI_TOOL_REGISTRY,
   });
   const gateway = createMcpGateway({
     admin,
@@ -373,6 +416,7 @@ export function createB5bServices({
     publicUrl: publicUrl || defaultPublicUrl(),
     getPublicBaseUrlSetting: () => admin.builtinConfig.getPublicBaseUrlSetting(),
     dispose() {
+      shutdown.abort();
       gateway.state.closeAll('endpoint_deleted');
     },
   };

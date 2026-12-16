@@ -156,7 +156,7 @@ test('reveal 限流 10/60s：第 11 次 429 + Retry-After 整数', async (t) => 
   assert.equal(json(limited).error.code, 'rate_limited');
 });
 
-test('预算 GET 只读、非 AI 400、PUT 405', async (t) => {
+test('资源级预算接口已移除：GET/PUT 均 404，旧 ai_budget 不读回', async (t) => {
   const context = (await createB3bApp()) as Context;
   t.after(() => closeB3b(context));
   const aiId = seedAiResource(context.db, {
@@ -164,15 +164,13 @@ test('预算 GET 只读、非 AI 400、PUT 405', async (t) => {
     slug: 'budget-ai',
     ai_budget: JSON.stringify({ enabled: true, dailyCost: 10 }),
   });
-  const res = await context.request('GET', `/api/v1/resources/${aiId}/ai-budget`);
-  assert.equal(res.statusCode, 200, res.payload);
-  const data = json(res).data;
-  assert.equal(data.readOnly, true);
-  assert.equal(data.budget.enabled, true);
-  assert.ok(data.usage.day);
-  assert.ok(data.usage.month);
-  assertNoStore(assert, res);
-
+  const detail = await context.request('GET', `/api/v1/resources/${aiId}`);
+  assert.equal(detail.statusCode, 200, detail.payload);
+  assert.equal(Object.hasOwn(json(detail).data.ai, 'budget'), false);
+  assert.equal(Object.hasOwn(json(detail).data.ai, 'capabilities'), false);
+  const aiRes = await context.request('GET', `/api/v1/resources/${aiId}/ai-budget`);
+  assert.equal(aiRes.statusCode, 404, aiRes.payload);
+  assert.equal(json(aiRes).error.code, 'not_found');
   const rulesId = seedAiResource(context.db, {
     name: 'Rules Resource',
     kind: 'rules',
@@ -181,13 +179,13 @@ test('预算 GET 只读、非 AI 400、PUT 405', async (t) => {
   });
   assert.equal(
     (await context.request('GET', `/api/v1/resources/${rulesId}/ai-budget`)).statusCode,
-    400,
+    404,
   );
   const put = await context.request('PUT', `/api/v1/resources/${aiId}/ai-budget`, {
     body: { budget: { enabled: false } },
   });
-  assert.equal(put.statusCode, 405);
-  assert.equal(put.headers.allow, 'GET');
+  assert.equal(put.statusCode, 404);
+  assert.equal(json(put).error.code, 'not_found');
 });
 
 async function keyScenario(t: TestContext) {
@@ -601,27 +599,34 @@ function seedLegacyBudgetAi(context: Context, slug: string): number {
   return id;
 }
 
-async function assertLegacyBudgetIntact(context: Context, id: number, rawBudget: string) {
+async function assertLegacyBudgetHidden(context: Context, id: number) {
+  const detail = await context.request('GET', `/api/v1/resources/${id}`);
+  assert.equal(detail.statusCode, 200, detail.payload);
+  const ai = json(detail).data.ai;
+  assert.equal(Object.hasOwn(ai, 'budget'), false, '资源详情不得返回旧 budget');
+  assert.equal(Object.hasOwn(ai, 'capabilities'), false, '资源详情不得返回旧 capabilities');
   const row = context.db
     .prepare('SELECT ai_budget, ai_models FROM resources WHERE id = ?')
     .get(id) as { ai_budget: string; ai_models: string };
-  assert.equal(row.ai_budget, rawBudget, 'ai_budget 原始列必须保留');
-  const detail = await context.request('GET', `/api/v1/resources/${id}`);
-  assert.equal(detail.statusCode, 200, detail.payload);
-  assert.deepEqual(json(detail).data.ai.budget, LEGACY_BUDGET);
+  assert.deepEqual(JSON.parse(row.ai_models)[0]?.budget, LEGACY_ROW_BUDGET, '模型行预算保留');
   const readOnly = await context.request('GET', `/api/v1/resources/${id}/ai-budget`);
-  assert.equal(readOnly.statusCode, 200, readOnly.payload);
-  assert.equal(json(readOnly).data.readOnly, true);
-  assert.deepEqual(json(readOnly).data.budget, LEGACY_BUDGET);
-  assert.deepEqual(JSON.parse(row.ai_models)[0]?.budget, LEGACY_ROW_BUDGET);
+  assert.equal(readOnly.statusCode, 404);
 }
 
-async function putBudgetPreserving(
-  context: Context,
-  id: number,
-  body: Record<string, unknown>,
-  rawBudget: string,
-) {
+async function assertLegacyFieldsCleared(context: Context, id: number) {
+  const row = context.db
+    .prepare('SELECT ai_budget, ai_capabilities, ai_models FROM resources WHERE id = ?')
+    .get(id) as { ai_budget: string; ai_capabilities: string; ai_models: string };
+  assert.equal(row.ai_budget, '', '保存写清空旧资源级 ai_budget');
+  assert.equal(row.ai_capabilities, '[]', '保存写清空旧资源级 ai_capabilities');
+  const detail = await context.request('GET', `/api/v1/resources/${id}`);
+  assert.equal(detail.statusCode, 200, detail.payload);
+  assert.equal(Object.hasOwn(json(detail).data.ai, 'budget'), false);
+  assert.equal(Object.hasOwn(json(detail).data.ai, 'capabilities'), false);
+  return row;
+}
+
+async function putClearsLegacyFields(context: Context, id: number, body: Record<string, unknown>) {
   const detail = await context.request('GET', `/api/v1/resources/${id}`);
   assert.equal(detail.statusCode, 200, detail.payload);
   const res = await context.request('PUT', `/api/v1/resources/${id}`, {
@@ -629,16 +634,14 @@ async function putBudgetPreserving(
     ifMatch: detail.headers.etag,
   });
   assert.equal(res.statusCode, 200, res.payload);
-  await assertLegacyBudgetIntact(context, id, rawBudget);
-  return res;
+  return assertLegacyFieldsCleared(context, id);
 }
 
-test('A2 多写路径 PUT 保留旧资源级 ai_budget 与模型行预算', async (t) => {
+test('A2 多写路径 PUT 清理旧资源级 ai_budget/能力并保留模型行预算', async (t) => {
   const context = (await createB3bApp()) as Context;
   t.after(() => closeB3b(context));
   const id = seedLegacyBudgetAi(context, 'legacy-budget-ai');
-  const rawBudget = JSON.stringify(LEGACY_BUDGET);
-  await assertLegacyBudgetIntact(context, id, rawBudget);
+  await assertLegacyBudgetHidden(context, id);
   const models = [
     {
       model: 'fixture-model-2',
@@ -651,31 +654,37 @@ test('A2 多写路径 PUT 保留旧资源级 ai_budget 与模型行预算', asyn
       ],
     },
   ];
-  const cases: Array<Record<string, unknown>> = [
-    { name: 'Legacy Budget Renamed', description: 'renamed path' },
+  const kept = await putClearsLegacyFields(context, id, {
+    name: 'Legacy Budget Renamed',
+    description: 'renamed path',
+  });
+  assert.deepEqual(JSON.parse(kept.ai_models)[0]?.budget, LEGACY_ROW_BUDGET, '模型行预算保留');
+  for (const body of [
     { ai: { models, pricing: { configured: true, input: 1, output: 2 } } },
     { ai: { apiKey: 'sk-budget-new-key-999' } },
     { ai: { auth: 'none', clearKey: true } },
     { enabled: false },
     { ai: { thinkingPolicy: 'always', limits: { maxOutputTokens: 128 } } },
-  ];
-  for (const body of cases) await putBudgetPreserving(context, id, body, rawBudget);
+  ]) {
+    await putClearsLegacyFields(context, id, body);
+  }
 });
 
-test('A2 新建 AI 资源无资源级预算；损坏旧 ai_budget 保存不清空', async (t) => {
+test('A2 新建 AI 资源无资源级预算；损坏旧 ai_budget 保存清理', async (t) => {
   const context = (await createB3bApp()) as Context;
   t.after(() => closeB3b(context));
   const created = await context.request('POST', '/api/v1/resources', { body: AI_BODY });
   assert.equal(created.statusCode, 201, created.payload);
   const newId = json(created).data.resource.id;
-  const newRow = context.db.prepare('SELECT ai_budget FROM resources WHERE id = ?').get(newId) as {
-    ai_budget: string;
-  };
+  const newRow = context.db
+    .prepare('SELECT ai_budget, ai_capabilities FROM resources WHERE id = ?')
+    .get(newId) as { ai_budget: string; ai_capabilities: string };
   assert.equal(newRow.ai_budget, '');
-  const newBudget = await context.request('GET', `/api/v1/resources/${newId}/ai-budget`);
-  assert.equal(newBudget.statusCode, 200, newBudget.payload);
-  assert.equal(json(newBudget).data.budget, null);
-  assert.equal(json(newBudget).data.readOnly, true);
+  assert.equal(newRow.ai_capabilities, '[]');
+  assert.equal(
+    (await context.request('GET', `/api/v1/resources/${newId}/ai-budget`)).statusCode,
+    404,
+  );
 
   const corruptId = seedAiResource(context.db, {
     name: 'Corrupt Budget AI',
@@ -683,16 +692,7 @@ test('A2 新建 AI 资源无资源级预算；损坏旧 ai_budget 保存不清�
     ai_budget: '{broken-budget-json',
   });
   seedUpstream(context, corruptId, 'sk-corrupt-budget-key');
-  const detail = await context.request('GET', `/api/v1/resources/${corruptId}`);
-  const saved = await context.request('PUT', `/api/v1/resources/${corruptId}`, {
-    body: { name: json(detail).data.name, description: 'corrupt preserved' },
-    ifMatch: detail.headers.etag,
-  });
-  assert.equal(saved.statusCode, 200, saved.payload);
-  const row = context.db.prepare('SELECT ai_budget FROM resources WHERE id = ?').get(corruptId) as {
-    ai_budget: string;
-  };
-  assert.equal(row.ai_budget, '{broken-budget-json');
+  await putClearsLegacyFields(context, corruptId, { description: 'corrupt preserved' });
 });
 
 const OLD_BUDGET_RESOURCE_BODY = {

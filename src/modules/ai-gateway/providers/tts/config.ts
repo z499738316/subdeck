@@ -52,16 +52,6 @@ export function ttsConfigError(message: unknown) {
   return new HttpError(502, `TTS 资源配置错误：${message}`);
 }
 
-/** 迁移未完成/不可迁移：固定 502 + error.code，要求用户重新保存资源。 */
-export function ttsResaveError(reasonText: unknown = '') {
-  const suffix = reasonText ? `：${reasonText}` : '';
-  return new HttpError(
-    502,
-    `TTS 资源配置错误${suffix}；该 TTS 资源需要重新保存配置（tts_resource_needs_resave）`,
-    { error: { code: 'tts_resource_needs_resave' } },
-  );
-}
-
 export function ttsTypeConfig(ai: unknown): TtsTypeConfig {
   const view = ai as TtsAiView | null | undefined;
   // 边界：资源 typeConfig JSON；对象/非数组守卫之后按键值读取。
@@ -72,17 +62,16 @@ export function ttsTypeConfig(ai: unknown): TtsTypeConfig {
 
 /**
  * TTS 上游供应商：typeConfig.provider 是唯一事实来源。
- * 缺失或非法一律按“需重新保存”处理（502 + tts_resource_needs_resave），
+ * 缺失或非法按常规 TTS 配置错误拒绝（502、0 次上游、0 计费），
  * 不从端点反推，也不静默降级成 openai。
  */
 export function resolveTtsProvider(ai: unknown) {
   const config = ttsTypeConfig(ai);
-  const provider = String(config.provider ?? '')
-    .trim()
-    .toLowerCase();
-  if (!provider) throw ttsResaveError('缺少上游供应商 provider');
+  const raw = config.provider;
+  const provider = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (!provider) throw ttsConfigError('缺少上游供应商 provider');
   if (!TTS_PROVIDER_SET.has(provider)) {
-    throw ttsResaveError(`未知的上游供应商「${provider.slice(0, 32)}」`);
+    throw ttsConfigError(`未知的上游供应商「${provider.slice(0, 32)}」`);
   }
   return provider;
 }
@@ -167,7 +156,7 @@ export function ttsV3Protocol(config: TtsTypeConfig) {
     TTS_DEFAULT_PROTOCOL,
   );
   if (protocol !== 'http-chunked') {
-    throw ttsResaveError('当前协议暂不支持，请选择 http-chunked');
+    throw ttsConfigError('当前协议暂不支持，请选择 http-chunked');
   }
   return protocol;
 }

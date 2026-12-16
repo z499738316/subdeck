@@ -153,3 +153,41 @@ test('AC-05/AC-11 契约与管理端入口：四个新操作、无恢复/解密/
   assert.ok(doc.paths['/api/v1/settings/backup/auto/run'].post);
   assert.ok(!Object.keys(doc.paths).some((item) => /backup.*(s3|restore|decrypt)/i.test(item)));
 });
+
+test('AC-10 恢复/回滚文档：非 --force、FK 冲突与极端回滚失败人工恢复脚本口径', () => {
+  const usage = read('docs/usage.md');
+  const enDeployment = read('docs/en/deployment.md');
+  const upgrade = read('docs/migrations/3.0-upgrade.md');
+  for (const term of [
+    '--recover-rollback',
+    '恢复未完成，需人工处理',
+    '外键冲突',
+    '拒绝判定在任何目录权限修改之前完成',
+    '.rollback-',
+  ]) {
+    assert.ok(usage.includes(term), `usage.md 缺少恢复口径：${term}`);
+  }
+  for (const term of [
+    '--recover-rollback',
+    'restricted `.rollback-<stamp>-*`',
+    'foreign-key conflicts',
+    'requires manual handling',
+    'directory permissions',
+  ]) {
+    assert.ok(enDeployment.includes(term), `docs/en/deployment.md 缺少恢复口径：${term}`);
+  }
+  for (const term of [
+    '--recover-rollback',
+    '--rollback-stamp',
+    '恢复未完成，需人工处理',
+    'RESTORE_ROLLBACK_FAILED',
+  ]) {
+    assert.ok(upgrade.includes(term), `3.0-upgrade.md 缺少人工恢复口径：${term}`);
+  }
+  assert.ok(!usage.includes('任何失败都会自动还原'));
+  assert.ok(
+    !enDeployment.includes(
+      'if any step fails after replacement starts, the previous database, key and sidecars are restored',
+    ),
+  );
+});

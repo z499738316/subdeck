@@ -155,16 +155,6 @@ export const ROUTES = Object.freeze([
   },
   {
     method: 'GET',
-    path: '/api/v1/resources/:id/ai-budget',
-    operationId: 'resourcesAiBudget',
-    summary: '资源预算只读',
-    query: 'EmptyQuery',
-    params: 'ResourceIdParams',
-    success: { status: 200, schema: 'ResourceAiBudgetResponse' },
-    errors: [400, 401, 403, 404, 405, 422, 500],
-  },
-  {
-    method: 'GET',
     path: '/api/v1/resources/:id/ai-upstream-keys',
     operationId: 'resourcesUpstreamKeys',
     summary: '上游密钥列表',

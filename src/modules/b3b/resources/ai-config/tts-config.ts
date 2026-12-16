@@ -1,17 +1,13 @@
 /*
- * TTS 资源级 typeConfig 保存归一化：仅 TTS 资源启用，按 provider 白名单合并/校验。
- * - existing 旧键为基底：保留未知旧键（安全复制自有键，跳过原型相关键），
- *   移除已废弃键（voices/formats/sampleRates/strictVoices/speaker）；
- * - 请求只接受白名单键，未知键忽略不写入；
- * - 按最终 provider 清理不适用字段，空值省略键（运行时提供默认值）；
+ * TTS 资源级 typeConfig 保存归一化：仅 TTS 资源启用，按 provider 白名单整对象替换。
+ * - 只保存本次提交的合法 provider 与对该 provider 适用的白名单字段；
+ *   未提交或空值/空白字段一律清空回默认，不再沿用旧值；
+ * - 未知键、废弃键与不适用字段不写入/不持久化；
+ * - 读取侧过滤旧键；一次性启动整理把旧配置收敛为白名单并把 sse 改为 http-chunked；
  * - 所有错误定位到 ai.typeConfig.<field>，不回显密钥或未知字段值。
  */
 import { isPlainObject } from './common.js';
-import {
-  AI_TYPE_CONFIG_SPECS,
-  TTS_LEGACY_TYPE_CONFIG_KEYS,
-  TTS_PROVIDER_FORMATS,
-} from './type-config-specs.js';
+import { AI_TYPE_CONFIG_SPECS, TTS_PROVIDER_FORMATS } from './type-config-specs.js';
 
 export type TtsConfigIssue = { field: string; message: string };
 
@@ -64,21 +60,10 @@ export function copySafeTypeConfig(source: unknown): Record<string, unknown> {
   return out;
 }
 
-function baseTypeConfig(existing: unknown): Record<string, unknown> {
-  const out = copySafeTypeConfig(existing);
-  for (const key of TTS_LEGACY_TYPE_CONFIG_KEYS) delete out[key];
-  for (const key of TTS_WHITELIST_KEYS) delete out[key];
-  return out;
-}
+const TTS_PROVIDER_SET = new Set<string>(TTS_PROVIDER_VALUES);
 
-function fieldValue(
-  existing: Record<string, unknown>,
-  submitted: Record<string, unknown>,
-  key: string,
-): unknown {
-  if (Object.hasOwn(submitted, key)) return submitted[key];
-  if (Object.hasOwn(existing, key)) return existing[key];
-  return undefined;
+function fieldValue(submitted: Record<string, unknown>, key: string): unknown {
+  return Object.hasOwn(submitted, key) ? submitted[key] : undefined;
 }
 
 function isClear(value: unknown): boolean {
@@ -200,7 +185,7 @@ type TtsFieldContext = {
 };
 
 function readField(ctx: TtsFieldContext, key: string): unknown {
-  return fieldValue(ctx.existing, ctx.submitted, key);
+  return fieldValue(ctx.submitted, key);
 }
 
 function applyProviderFields(ctx: TtsFieldContext): void {
@@ -282,20 +267,18 @@ function applyV3VoiceCompatibility(ctx: TtsFieldContext): void {
   );
 }
 
-export function normalizeTtsTypeConfig(existing: unknown, submitted: unknown): TtsConfigResult {
+export function normalizeTtsTypeConfig(_existing: unknown, submitted: unknown): TtsConfigResult {
   const issues: TtsConfigIssue[] = [];
   if (submitted !== undefined && !isPlainObject(submitted)) {
     issues.push(issue('ai.typeConfig', '类型配置必须是 JSON 对象'));
-    return { value: baseTypeConfig(existing), provider: '', issues };
+    return { value: {}, provider: '', issues };
   }
-  const existingObj = isPlainObject(existing) ? existing : {};
   const submittedObj = isPlainObject(submitted) ? submitted : {};
-  const base = baseTypeConfig(existingObj);
-  const providerResult = readProvider(fieldValue(existingObj, submittedObj, 'provider'));
-  if (providerResult.issue) return { value: base, provider: '', issues: [providerResult.issue] };
-  const config: Record<string, unknown> = { ...base, provider: providerResult.provider };
+  const providerResult = readProvider(fieldValue(submittedObj, 'provider'));
+  if (providerResult.issue) return { value: {}, provider: '', issues: [providerResult.issue] };
+  const config: Record<string, unknown> = { provider: providerResult.provider };
   const ctx: TtsFieldContext = {
-    existing: existingObj,
+    existing: {},
     submitted: submittedObj,
     provider: providerResult.provider,
     config,
@@ -304,4 +287,79 @@ export function normalizeTtsTypeConfig(existing: unknown, submitted: unknown): T
   applyCommonFields(ctx);
   applyV3VoiceCompatibility(ctx);
   return { value: config, provider: providerResult.provider, issues };
+}
+
+/** 读取侧白名单：只保留当前白名单键与所选 provider 适用字段，不回读废弃/未知键。 */
+export function sanitizeTtsTypeConfigForRead(raw: unknown): Record<string, unknown> {
+  if (!isPlainObject(raw)) return {};
+  const out: Record<string, unknown> = {};
+  const providerRaw = raw.provider;
+  const provider = typeof providerRaw === 'string' ? providerRaw.trim().toLowerCase() : '';
+  const valid = TTS_PROVIDER_SET.has(provider);
+  if (Object.hasOwn(raw, 'provider') && providerRaw !== undefined) {
+    out.provider = providerRaw;
+  }
+  if (!valid) return out;
+  for (const key of TTS_WHITELIST_KEYS) {
+    if (key === 'provider' || !Object.hasOwn(raw, key)) continue;
+    if (!fieldAppliesToProvider(key, provider)) continue;
+    out[key] = raw[key];
+  }
+  return out;
+}
+
+/**
+ * 一次性迁移用：收敛旧 TTS typeConfig 为当前白名单；合法 provider 的 sse 改为
+ * http-chunked，不适用/废弃/未知键清除；缺/非法 provider 只保留可展示的原值。
+ */
+export function migrateLegacyTtsTypeConfig(raw: unknown): {
+  validProvider: boolean;
+  provider: string;
+  legacyStructure: boolean;
+  config: Record<string, unknown>;
+} {
+  if (!isPlainObject(raw)) {
+    return { validProvider: false, provider: '', legacyStructure: false, config: {} };
+  }
+  const provider = typeof raw.provider === 'string' ? raw.provider.trim().toLowerCase() : '';
+  const legacyStructure =
+    Object.hasOwn(raw, 'speaker') &&
+    raw.speaker !== undefined &&
+    raw.speaker !== null &&
+    raw.speaker !== '';
+  if (!TTS_PROVIDER_SET.has(provider)) {
+    const keep: Record<string, unknown> = {};
+    if (typeof raw.provider === 'string' && raw.provider.trim())
+      keep.provider = raw.provider.trim();
+    return { validProvider: false, provider: '', legacyStructure, config: keep };
+  }
+  const cleanSource: Record<string, unknown> = {};
+  for (const key of TTS_WHITELIST_KEYS) {
+    if (Object.hasOwn(raw, key)) cleanSource[key] = raw[key];
+  }
+  if (
+    provider === 'volcengine-v3' &&
+    typeof cleanSource.protocol === 'string' &&
+    cleanSource.protocol.trim().toLowerCase() === 'sse'
+  ) {
+    cleanSource.protocol = 'http-chunked';
+  }
+  const normalized = normalizeTtsTypeConfig({}, cleanSource);
+  return {
+    validProvider: true,
+    provider,
+    legacyStructure,
+    config: normalized.value,
+  };
+}
+
+function fieldAppliesToProvider(key: string, provider: string): boolean {
+  if (key === 'defaultVoice' || key === 'format') return true;
+  if (key === 'sampleRate') return SAMPLE_RATE_PROVIDERS.has(provider);
+  if (key === 'authMode' || key === 'resourceId' || key === 'protocol') {
+    return provider === 'volcengine-v3';
+  }
+  if (key === 'cluster') return provider === 'volcengine-v1';
+  if (key === 'apiVersion') return provider === 'azure';
+  return false;
 }

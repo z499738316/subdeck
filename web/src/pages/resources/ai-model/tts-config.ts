@@ -1,7 +1,7 @@
 /*
  * TTS 资源级 typeConfig 纯函数：provider 规格、默认值、读写、校验、provider 切换归一。
  * 字段白名单与后端 type-config-specs 同口径；废弃键 voices/formats/sampleRates/strictVoices/speaker
- * 不读取/渲染/写回；未知旧键由后端保留，前端不发送。
+ * 不读取/渲染/写回；未知旧键由后端清理，前端不发送。
  */
 import {
   TTS_AUTH_MODES,
@@ -291,7 +291,7 @@ function clearUnsupportedField(
 ): void {
   if (!next[field] || (supported && valid)) return;
   next[field] = '';
-  changes.push(`已清除 ${label}`);
+  changes.push(`清除 ${label}`);
 }
 
 function normalizeSwitchFields(
@@ -307,7 +307,7 @@ function normalizeSwitchFields(
   if (!rateSupported) {
     if (next.sampleRate) {
       next.sampleRate = '';
-      changes.push('已清除采样率');
+      changes.push('清除采样率');
     }
   } else if (next.sampleRate && !SAMPLE_RATE_TEXTS.has(next.sampleRate)) {
     next.sampleRate = '24000';
@@ -334,7 +334,7 @@ function normalizeSwitchFields(
     next.protocol = TTS_PROTOCOL_HTTP_CHUNKED;
   } else if (next.protocol) {
     next.protocol = '';
-    changes.push('已清除协议');
+    changes.push('清除协议');
   }
 }
 
@@ -370,7 +370,7 @@ export function ttsSwitchDescription(plan: TtsSwitchPlan): string {
 }
 
 export function ttsSwitchStatusText(plan: TtsSwitchPlan): string {
-  return `已切换为 ${plan.providerLabel}：${plan.summary}。`;
+  return `切换为 ${plan.providerLabel}：${plan.summary}。`;
 }
 
 /** 保存 payload：provider 必选；仅输出当前 provider 适用的白名单字段，空值省略，不写废弃/未知键。 */

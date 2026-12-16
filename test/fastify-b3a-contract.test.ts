@@ -1,6 +1,6 @@
 /*
  * B3a-AC-07 + B3b-AC-10：契约产物与路由集合。OpenAPI 两次生成一致、committed 生成物一致、
- * 195 条操作（B3a 38 + B3b 65 + B3c 18 + B4 36 + B5a 1 + B5b 37）、公开集合 5、无 csrf:false、
+ * 194 条操作（B3a 38 + B3b 64 + B3c 18 + B4 36 + B5a 1 + B5b 37）、公开集合 5、无 csrf:false、
  * 旧路径 404、405+Allow、响应 schema 严格。4.1 起只注册根路径，无 /deck 副本。
  */
 import assert from 'node:assert/strict';
@@ -86,7 +86,6 @@ const OLD_PATHS = [
   '/api/resources/1/versions/diff',
   '/api/resources/1/versions/1/restore',
   '/api/resources/1/ai-key',
-  '/api/resources/1/ai-budget',
   '/api/resources/1/ai-upstream-keys',
   '/api/resources/1/ai-upstream-keys/1',
   '/api/resources/1/ai-upstream-keys/order',
@@ -217,7 +216,7 @@ test('生成器两次逐字节一致且与 committed 生成物一致', () => {
       (sum: number, item: Record<string, unknown>) => sum + Object.keys(item).length,
       0,
     );
-    assert.equal(operations, 195);
+    assert.equal(operations, 194);
     assert.equal(doc.servers, undefined);
     const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
     assert.equal(doc.info.version, pkg.version);
@@ -235,8 +234,8 @@ function assertRootManifest(app: { routeManifest: ManifestRoute[] }): ManifestRo
     (route) => route.url.startsWith('/api/v1/') && route.config?.external !== true,
   );
   const root = apiRoutes.filter((route) => route.url.startsWith('/api/v1/'));
-  assert.equal(root.length, 195);
-  assert.equal(expandedMethods(app.routeManifest, '/api/v1/').length, 197);
+  assert.equal(root.length, 194);
+  assert.equal(expandedMethods(app.routeManifest, '/api/v1/').length, 196);
   assert.equal(
     app.routeManifest.some((route) => route.url.startsWith('/deck')),
     false,
@@ -299,7 +298,7 @@ function assertResponseSchemas(root: ManifestRoute[]): void {
   }
 }
 
-test('路由集合：根 197（195 操作 + 2 HEAD 别名）、公开 5、无 csrf:false、响应 schema 严格', async (t) => {
+test('路由集合：根 196（194 操作 + 2 HEAD 别名）、公开 5、无 csrf:false、响应 schema 严格', async (t) => {
   const context = (await createB3aApp()) as B3aContext;
   t.after(() => closeB3a(context));
   const root = assertRootManifest(context.app);
@@ -308,7 +307,6 @@ test('路由集合：根 197（195 操作 + 2 HEAD 别名）、公开 5、无 cs
 
 async function assertMethodNotAllowed(app: ManifestApp, cookie: string): Promise<void> {
   const cases = [
-    ['PUT', '/api/v1/resources/1/ai-budget', 'GET'],
     ['PATCH', '/api/v1/aggregates/1/enabled', 'PUT'],
     ['PATCH', `/api/v1/subscriptions/${'sub_' + 'a'.repeat(43)}/enabled`, 'PUT'],
     ['PATCH', '/api/v1/notification-channels/1/enabled', 'PUT'],

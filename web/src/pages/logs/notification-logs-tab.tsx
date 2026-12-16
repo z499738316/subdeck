@@ -54,7 +54,9 @@ const notifyColumns: NotifyColumn[] = [
   {
     header: '渠道',
     meta: { mobileLabel: '渠道' },
-    cell: ({ row }) => <span className="text-meta text-text-soft">{row.original.channelName}</span>,
+    cell: ({ row }) => (
+      <span className="text-meta text-text-soft">{row.original.channelName || '—'}</span>
+    ),
   },
   {
     header: '结果',
@@ -107,14 +109,14 @@ function notifyListFooter({
   return (
     <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
       <span className="text-meta text-muted">
-        已显示 {visible} / {total} 条（最多 100 条）
+        显示 {visible} / {total} 条（最多 100 条）
       </span>
       {canShowMore ? (
         <Button variant="secondary" size="sm" onClick={onShowMore} data-testid="notify-show-more">
           显示更多
         </Button>
       ) : maxReached ? (
-        <span className="text-meta text-dim">已达到 100 条上限</span>
+        <span className="text-meta text-dim">达到 100 条上限</span>
       ) : null}
     </div>
   );
@@ -132,7 +134,7 @@ function NotifyToolbar({
   return (
     <PageToolbar ariaLabel="通知记录筛选">
       <p className="min-w-0 flex-1 text-meta text-muted">
-        最近 30 天的通知发送结果，首屏显示 20 条；删除渠道不会删除历史记录。
+        最近 30 天的发送记录，只读；删除渠道不删除历史，不提供重试或测试。
       </p>
       <span className="text-meta text-muted">共 {count} 条</span>
       <Button

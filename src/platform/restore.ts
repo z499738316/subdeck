@@ -16,6 +16,7 @@ import { PlatformError } from './errors.js';
 import {
   assertAbsolutePath,
   assertAllowedDataDirPath,
+  openDatabaseCopyForReadCheck,
   openImmutableSnapshot,
   resolveSqliteJournalMode,
   validateBusyTimeout,
@@ -34,6 +35,8 @@ import {
   tableCounts,
 } from './backup.js';
 import type { BackupManifest, IntegrityReport, ManifestFile } from './backup.js';
+export { recoverFromRollbackCopies } from './db.js';
+export type { RollbackRecoveryOptions, RollbackRecoverySummary } from './db.js';
 
 export const RESTORE_FOREIGN_KEY_CONFLICT_MESSAGE = '备份存在外键约束冲突，拒绝恢复';
 const RESTORE_TARGET_FILES = Object.freeze([
@@ -73,6 +76,8 @@ export type RestoreOptions = {
   busyTimeoutMs?: number;
   allowDataRoot?: boolean;
   fsOps?: Partial<RestoreFsOps>;
+  /** 仅供失败注入测试：覆盖回滚阶段的 fs 操作；生产路径缺省使用真实 fs。 */
+  rollbackFsOps?: Partial<RestoreFsOps>;
 };
 
 export type RestoreSummary = {
@@ -274,29 +279,77 @@ function makePrivateDir(dirPath: string): void {
   fs.chmodSync(dirPath, 0o700);
 }
 
-function resolveTargetDataDir(
+function inspectTargetPath(
   dataDir: string,
   { allowDataRoot = false }: { allowDataRoot?: boolean } = {},
-): string {
+): { literal: string; existed: boolean } {
   const { literal, existed } = assertAllowedDataDirPath(dataDir, {
     label: 'dataDir',
     allowDataRoot,
   });
-  if (!existed) makePrivateDir(literal);
-  else {
-    try {
-      fs.chmodSync(literal, 0o700);
-    } catch (err) {
-      throw new PlatformError('RESTORE_TARGET_INVALID', '目标数据目录权限无法设置为 0700', {
-        cause: err,
-      });
-    }
+  return { literal, existed };
+}
+
+/** 仅在校验通过后调用：创建或收紧目标目录为 0700。 */
+function prepareTargetDir(literal: string, existed: boolean): string {
+  if (!existed) {
+    makePrivateDir(literal);
+    return fs.realpathSync(literal);
+  }
+  try {
+    fs.chmodSync(literal, 0o700);
+  } catch (err) {
+    throw new PlatformError('RESTORE_TARGET_INVALID', '目标数据目录权限无法设置为 0700', {
+      cause: err,
+    });
   }
   return fs.realpathSync(literal);
 }
 
 function hasLiveData(dataDir: string, ops: RestoreFsOps): boolean {
   return ['subdeck.db', 'secret.key'].some((name) => ops.existsSync(path.join(dataDir, name)));
+}
+
+const RESTORE_TARGET_FOREIGN_KEY_CONFLICT_MESSAGE =
+  '目标数据库存在外键约束冲突，请先修复旧库外键冲突或移走旧数据后重试';
+
+/**
+ * 目标旧库存在外键冲突时 fail-closed（只读检查，不改权限/文件）。
+ * 先把 DB 与已有 -wal/-shm/-journal 复制到临时目录再检查，避免忽略 WAL 中的已提交行。
+ */
+function assertTargetKeyUsable(
+  literal: string,
+  existed: boolean,
+  ops: RestoreFsOps,
+  busyTimeoutMs: number,
+): void {
+  if (!existed) return;
+  const dbPath = path.join(literal, 'subdeck.db');
+  if (!ops.existsSync(dbPath)) return;
+  try {
+    const stat = ops.lstatSync(dbPath);
+    if (stat.isSymbolicLink() || !stat.isFile()) return;
+  } catch {
+    return;
+  }
+  let check: { db: PlatformDatabase; cleanup: () => void } | null = null;
+  try {
+    check = openDatabaseCopyForReadCheck(dbPath, { busyTimeoutMs });
+    if (!check) return;
+    check.db.exec('PRAGMA query_only = ON');
+    const conflicts = check.db.prepare('PRAGMA foreign_key_check').all();
+    if (conflicts.length) {
+      throw new PlatformError(
+        'RESTORE_TARGET_FOREIGN_KEY_CONFLICT',
+        RESTORE_TARGET_FOREIGN_KEY_CONFLICT_MESSAGE,
+      );
+    }
+  } catch (err) {
+    if (err instanceof PlatformError) throw err;
+    /* 旧库损坏/不可读时仍允许显式 --force 以恢复备份替换 */
+  } finally {
+    check?.cleanup();
+  }
 }
 
 function makeRestoreStamp(): string {
@@ -364,21 +417,33 @@ function placeBundle(
   else ops.rmSync(keyPath, { force: true });
 }
 
-/** 失败回滚：删除新文件/临时文件，恢复恢复前逐字节状态（真实 fs，不被注入干扰）。 */
-function rollbackRestore(dataDir: string, captured: CapturedFile[], tempPaths: string[]): void {
+/** 失败回滚：删除新文件/临时文件，恢复恢复前逐字节状态；返回是否全部恢复成功。 */
+function rollbackRestore(
+  dataDir: string,
+  captured: CapturedFile[],
+  tempPaths: string[],
+  ops: RestoreFsOps = createDefaultFsOps(),
+): boolean {
+  let ok = true;
   for (const tempPath of tempPaths) removeFileQuietly(tempPath);
   const capturedNames = new Set(captured.map((file) => file.name));
   for (const name of RESTORE_TARGET_FILES) {
-    if (!capturedNames.has(name)) removeFileQuietly(path.join(dataDir, name));
+    if (capturedNames.has(name)) continue;
+    try {
+      ops.rmSync(path.join(dataDir, name), { force: true });
+    } catch {
+      ok = false;
+    }
   }
   for (const file of captured) {
     try {
-      fs.copyFileSync(file.rollbackPath, file.originalPath);
-      fs.chmodSync(file.originalPath, file.mode);
+      ops.copyFileSync(file.rollbackPath, file.originalPath);
+      ops.chmodSync(file.originalPath, file.mode);
     } catch {
-      // 回滚尽力恢复；原始错误由调用方抛出。
+      ok = false;
     }
   }
+  return ok;
 }
 
 function cleanupRestoreTemps(captured: CapturedFile[], tempPaths: string[]): void {
@@ -406,13 +471,6 @@ function resolveBackupDir(backupDir: string | undefined): string {
     throw new PlatformError('RESTORE_BACKUP_INVALID', '备份目录必须是普通目录');
   }
   return fs.realpathSync(backupDir);
-}
-
-function resolveTargetDir(dataDir: string | undefined, allowDataRoot: boolean): string {
-  if (typeof dataDir !== 'string') {
-    throw new PlatformError('INVALID_ARGUMENTS', 'dataDir 必须是绝对路径');
-  }
-  return resolveTargetDataDir(dataDir, { allowDataRoot });
 }
 
 function verifyRestored(dataDir: string, manifest: BackupManifest): Record<string, number> {
@@ -444,6 +502,21 @@ function verifyRestored(dataDir: string, manifest: BackupManifest): Record<strin
  * 从备份恢复。目标非空且 force=false 时抛 RESTORE_TARGET_NOT_EMPTY（CLI 退出 2）。
  * DB/key 整体成功或失败回滚；失败时保持/恢复恢复前逐字节状态并保留 pre-restore 备份。
  */
+function rollbackFailureError(
+  original: unknown,
+  captured: CapturedFile[],
+  preRestore: string | null,
+): PlatformError {
+  const ids = [...captured.map((file) => path.basename(file.rollbackPath))];
+  if (preRestore) ids.push(preRestore);
+  const label = ids.join(', ');
+  return new PlatformError(
+    'RESTORE_ROLLBACK_FAILED',
+    `恢复未完成，需人工处理；已保留可恢复副本：${label}。请停止服务并按恢复文档人工恢复。`,
+    { cause: original },
+  );
+}
+
 export function restoreBackup({
   backupDir,
   dataDir,
@@ -452,22 +525,30 @@ export function restoreBackup({
   busyTimeoutMs,
   allowDataRoot = false,
   fsOps,
+  rollbackFsOps,
 }: RestoreOptions = {}): RestoreSummary {
   const timeout = validateBusyTimeout(busyTimeoutMs);
   // L3：恢复 CLI 与服务的日志模式开关必须一致；非法 env 在空目标也 fail-fast。
   resolveSqliteJournalMode();
   const ops = resolveFsOps(fsOps);
+  const rollbackOps = resolveFsOps(rollbackFsOps);
   const backupRoot = resolveBackupDir(backupDir);
   const manifest = readManifest(backupRoot, ops);
   const verified = verifyBundle(backupRoot, manifest, ops);
-  const targetDir = resolveTargetDir(dataDir, allowDataRoot);
-  const live = hasLiveData(targetDir, ops);
+  if (typeof dataDir !== 'string') {
+    throw new PlatformError('INVALID_ARGUMENTS', 'dataDir 必须是绝对路径');
+  }
+  // 先做所有只读校验（路径/非空/旧库外键冲突），通过后才允许创建目录或 chmod。
+  const target = inspectTargetPath(dataDir, { allowDataRoot });
+  const live = target.existed && hasLiveData(target.literal, ops);
   if (live && !force) {
     throw new PlatformError(
       'RESTORE_TARGET_NOT_EMPTY',
       '目标目录已有数据；如确认覆盖请使用 --force',
     );
   }
+  assertTargetKeyUsable(target.literal, target.existed, ops, timeout);
+  const targetDir = prepareTargetDir(target.literal, target.existed);
   const stamp = makeRestoreStamp();
   const captured: CapturedFile[] = [];
   const tempPaths: string[] = [];
@@ -482,7 +563,15 @@ export function restoreBackup({
     cleanupRestoreTemps(captured, tempPaths);
     return { restored: true, pre_restore: preRestore, integrity: 'ok', row_counts: counts };
   } catch (err) {
-    if (stateCaptured) rollbackRestore(targetDir, captured, tempPaths);
+    const rollbackOk = stateCaptured
+      ? rollbackRestore(targetDir, captured, tempPaths, rollbackOps)
+      : true;
+    if (!rollbackOk) {
+      // 自动回滚失败：保留 .rollback-* 与 pre-restore 副本（不删除可恢复数据），
+      // 清理未入位临时文件后以明确「需人工处理」错误返回。
+      for (const tempPath of tempPaths) removeFileQuietly(tempPath);
+      throw rollbackFailureError(err, captured, preRestore);
+    }
     cleanupRestoreTemps(captured, tempPaths);
     throw normalizeRestoreError(err);
   }

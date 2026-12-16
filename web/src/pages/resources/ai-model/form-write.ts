@@ -2,9 +2,9 @@ import type { JsonObject } from '@/lib/types';
 import type { ResourceView } from '@/lib/contracts/generated';
 import { primaryMappingOfRows } from '@/lib/ai-models';
 import { hasRowBudgetValues, rowBudgetToPayload } from '@/lib/ai-model-budget';
-import { defaultBillingUnit, defaultUnitSize, deriveProtocol } from './constants';
+import { defaultUnitSize, deriveProtocol } from './constants';
 import { formModelRows } from './form-models';
-import type { AiModelFormValues, AiRowPricingValues, BudgetFormValues } from './schema';
+import type { AiModelFormValues, AiRowPricingValues } from './schema';
 import { hasTtsRows, ttsConfigToPayload } from './tts-config';
 
 export function parseOptionalNumber(text: string, fallback = 0): number {
@@ -17,30 +17,6 @@ export function parseOptionalNumber(text: string, fallback = 0): number {
 export function parseOptionalInteger(text: string, fallback = 0): number {
   const value = parseOptionalNumber(text, fallback);
   return Number.isSafeInteger(value) ? value : fallback;
-}
-
-export function budgetToPayload(budget: BudgetFormValues): JsonObject {
-  return {
-    enabled: budget.enabled,
-    dailyTokens: nullableInteger(budget.dailyTokens),
-    monthlyTokens: nullableInteger(budget.monthlyTokens),
-    dailyCost: nullableNumber(budget.dailyCost),
-    monthlyCost: nullableNumber(budget.monthlyCost),
-    softPercent: parseOptionalInteger(budget.softPercent, 80),
-    hardAction: budget.hardAction,
-  };
-}
-
-function nullableInteger(text: string): number | null {
-  const raw = String(text ?? '').trim();
-  if (!raw) return null;
-  return parseOptionalInteger(raw, 0);
-}
-
-function nullableNumber(text: string): number | null {
-  const raw = String(text ?? '').trim();
-  if (!raw) return null;
-  return parseOptionalNumber(raw, 0);
 }
 
 /** 行价格 → 12 键 payload（仅 configured||stored 时输出；否则未计费）。 */
@@ -175,31 +151,4 @@ export function normalizeBaseUrlValue(value: string): string {
   } catch {
     return raw;
   }
-}
-
-export function budgetZeroTransitions(
-  budget: BudgetFormValues,
-  baseline: BudgetFormValues,
-): string[] {
-  const items: [keyof BudgetFormValues, string][] = [
-    ['dailyTokens', '每日 Token'],
-    ['monthlyTokens', '每月 Token'],
-    ['dailyCost', '每日费用'],
-    ['monthlyCost', '每月费用'],
-  ];
-  const fields: string[] = [];
-  for (const [key, label] of items) {
-    const before = parseOptionalNumber(baseline[key] as string, 0);
-    const raw = String(budget[key] ?? '').trim();
-    const after = parseOptionalNumber(raw, 0);
-    if (before > 0 && raw !== '' && after === 0) fields.push(label);
-  }
-  return fields;
-}
-
-/** 供价格字段组判断单位是否与类型兼容（chat 只允许 tokens）。 */
-export function isBillingUnitCompatible(modelType: string, unit: string): boolean {
-  if (modelType === 'chat') return unit === 'tokens';
-  const allowed = [defaultBillingUnit(modelType), 'requests'];
-  return allowed.includes(unit);
 }

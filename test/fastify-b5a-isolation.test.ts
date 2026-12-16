@@ -295,10 +295,8 @@ test('B5a-AC-09：无可用密钥/解密失败固定 503，不 500 泄漏；视�
     headers: { 'x-api-key': 'nokey-token', 'content-type': 'application/json' },
     payload: JSON.stringify({ model: 'claude-test', messages: [{ role: 'user', content: 'hi' }] }),
   });
-  assert.equal(chat.statusCode, 503);
-  assert.equal(chat.statusCode < 500, false);
-  const body = JSON.parse(chat.payload);
-  assert.match(body.error.message, /不可用/);
+  // 缺 secret.key 时旧访问令牌无法迁移，按零密钥 fail-closed 404。
+  assert.equal(chat.statusCode, 404);
   assert.doesNotMatch(chat.payload, /key_cipher|http:\/\/|sk-/);
 
   const runtime = requireServices(context).b5a.runtime as VideoRuntime;
@@ -308,6 +306,34 @@ test('B5a-AC-09：无可用密钥/解密失败固定 503，不 500 泄漏；视�
       err?.status === 503 && /视频签名不可用/.test(err.message),
   );
   assert.equal(runtime.verifyVideoId('sdv1.x.y', { config: { targets: [] } }), null);
+});
+
+test('B5a-AC-09：有密钥但上游无可用密钥固定 503，不 500 泄漏', async (t) => {
+  const loopback = createLoopbackFetch(async (): Promise<never> => {
+    throw new Error('不应触达上游');
+  });
+  const keyed = await (createB5aApp as CreateB5aAppSeam)({
+    fetchImpl: loopback.fetchImpl,
+    seed: ({ db }: B5aSeedEnv) => {
+      const resourceId = seedAiResource(db, { slug: 'nokey-res-2' } as SeedResourceOptions);
+      seedAiAggregate(db, {
+        slug: 'nokey-agg-2',
+        token: 'nokey-token-2',
+        targets: [{ resourceId, model: 'claude-test', type: 'chat', priority: 10, weight: 10 }],
+      } as SeedAggregateOptions);
+    },
+  });
+  t.after(() => closeB5a(keyed));
+  const keyedChat = await keyed.app.inject({
+    method: 'POST',
+    url: '/ai/nokey-agg-2/v1/chat/completions',
+    headers: { 'x-api-key': 'nokey-token-2', 'content-type': 'application/json' },
+    payload: JSON.stringify({ model: 'claude-test', messages: [{ role: 'user', content: 'hi' }] }),
+  });
+  assert.equal(keyedChat.statusCode, 503);
+  const body = JSON.parse(keyedChat.payload);
+  assert.match(body.error.message, /不可用/);
+  assert.doesNotMatch(keyedChat.payload, /key_cipher|http:\/\/|sk-/);
 });
 
 test('B5a-AC-09：注入 fetch 只接受回环，响应/日志 0 命中密钥/上游地址', async (t) => {

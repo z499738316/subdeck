@@ -192,7 +192,7 @@ test('草稿测试：成功/不可达各 1 条、channel_id 可空、不保存�
   assert.ok(allRows[1].duration_ms >= 0);
 });
 
-test('配置不可用写 1 条失败记录；旧类型 409 不写记录', async (t) => {
+test('配置不可用写 1 条失败记录；旧类型 404 不写记录', async (t) => {
   const { context } = await createProductionContext(t, 200);
   const missing = seedChannel(context.db, context.key as Buffer, {
     name: '配置不可用',
@@ -226,6 +226,6 @@ test('配置不可用写 1 条失败记录；旧类型 409 不写记录', async 
     'POST',
     `/api/v1/notification-channels/${legacy.id}/actions/test`,
   );
-  assert.equal(legacyRes.statusCode, 409, legacyRes.payload);
-  assert.equal(testRows(context).length, 1, '旧类型 409 不产生记录');
+  assert.equal(legacyRes.statusCode, 404, legacyRes.payload);
+  assert.equal(testRows(context).length, 1, '旧类型 404 不产生记录');
 });

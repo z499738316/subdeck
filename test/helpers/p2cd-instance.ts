@@ -12,6 +12,7 @@ import { Database } from 'node:sqlite';
 import type { SQLInputValue } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildChildEnv } from './fixture-instance.ts';
+import { generateSecretKey } from '../../src/platform/crypto.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const STUB_ORIGIN = 'https://stub.example.com';
@@ -336,6 +337,8 @@ export async function startSyntheticInstance({
   const dataDir = providedDataDir || fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-p2cd-run-'));
   fs.chmodSync(dataDir, 0o700);
   assertTempDataDir(dataDir);
+  const keyPath = path.join(dataDir, 'secret.key');
+  if (!fs.existsSync(keyPath)) generateSecretKey(keyPath);
   const dbPath = path.join(dataDir, 'subdeck.db');
   const password = providedPassword || crypto.randomBytes(18).toString('base64url');
   const port = await freePort();

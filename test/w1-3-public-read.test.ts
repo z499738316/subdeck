@@ -10,11 +10,12 @@ import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { initDb } from '../src/platform/db.js';
-import { encryptCiphertext, generateSecretKey } from '../src/platform/crypto.js';
+import { decryptCiphertext, encryptCiphertext, generateSecretKey } from '../src/platform/crypto.js';
 import { buildApp } from '../src/composition/fastify-app.js';
 import { startSubstoreStub } from './helpers/b3b-stubs.ts';
 import { setupAdmin } from './helpers/b3b-app.ts';
 import {
+  registerSeedSecretKey,
   seedAggregate,
   seedResource,
   seedSubscriptionAccessToken,
@@ -131,9 +132,16 @@ function snapshotBusiness(db: PlatformDatabase): Record<string, unknown[]> {
   return out;
 }
 
+function isUsageTelemetry(item: StatementRecord): boolean {
+  return (
+    item.method === 'run' && /UPDATE\s+aggregate_access_keys\s+SET\s+request_count/i.test(item.sql)
+  );
+}
+
 function businessWrites(statements: StatementRecord[]): StatementRecord[] {
   return statements.filter((item) => {
     if (item.method !== 'run') return false;
+    if (isUsageTelemetry(item)) return false;
     if (!/^\s*(?:INSERT|UPDATE|DELETE|REPLACE)\b/i.test(item.sql)) return false;
     return BUSINESS_TABLES.some((table) => new RegExp(`\\b${table}\\b`, 'i').test(item.sql));
   });
@@ -149,6 +157,7 @@ async function makePublicApp(
   const key = generateSecretKey(path.join(dir, 'secret.key'));
   const { db: realDb } = initDb({ dataDir: dir });
   const counting = wrapDatabase(realDb);
+  registerSeedSecretKey(counting.db, key);
   const accessLogs: unknown[] = [];
   const app = (await buildApp({
     db: counting.db,
@@ -382,13 +391,35 @@ async function readOnlyInject(
   const writes = businessWrites(ctx.statements);
   assert.equal(writes.length, 0, `${label} 不得写业务表：${JSON.stringify(writes)}`);
   assert.deepEqual(snapshotBusiness(ctx.db), before, `${label} 业务快照必须不变`);
-  assert.equal(totalChanges(ctx.db), changes, `${label} total_changes 必须不变`);
+  const telemetry = ctx.statements.filter(isUsageTelemetry).length;
+  assert.equal(
+    totalChanges(ctx.db),
+    changes + telemetry,
+    `${label} 仅允许访问密钥使用计数更新（${telemetry}）`,
+  );
   return res;
 }
 
 function headerOf(res: InjectResult, name: string): string {
   const value = res.headers[name];
   return Array.isArray(value) ? value[0] : String(value ?? '');
+}
+
+function hiddenKeyToken(db: PlatformDatabase, key: Buffer): string {
+  const row = db
+    .prepare(
+      `SELECT k.key_cipher FROM aggregates a
+         JOIN aggregate_access_keys k ON k.aggregate_id = a.id
+        WHERE a.hidden = 1 AND k.enabled = 1
+        ORDER BY k.is_legacy DESC, k.created_at ASC, k.id ASC LIMIT 1`,
+    )
+    .get() as { key_cipher?: string } | undefined;
+  if (!row?.key_cipher) return '';
+  try {
+    return decryptCiphertext(key, row.key_cipher) || '';
+  } catch {
+    return '';
+  }
 }
 
 function hiddenCount(db: PlatformDatabase): number {
@@ -544,10 +575,12 @@ async function assertPrepareLinksIdempotent(
       payload: '{}',
     });
   const before = hiddenRow();
+  const beforeToken = hiddenKeyToken(ctx.db, ctx.key);
   const second = await request();
   assert.equal(second.statusCode, 200, second.payload);
   assert.equal(JSON.parse(second.payload).data.created, 0);
   assert.deepEqual(hiddenRow(), before, '幂等 prepare-links 不得更新 updated_at');
+  assert.equal(hiddenKeyToken(ctx.db, ctx.key), beforeToken);
   await new Promise((resolve) => setTimeout(resolve, 5));
   ctx.db
     .prepare('UPDATE subscription_access_tokens SET secret_encrypted = ? WHERE name = ?')
@@ -556,11 +589,13 @@ async function assertPrepareLinksIdempotent(
   assert.equal(third.statusCode, 200, third.payload);
   assert.equal(JSON.parse(third.payload).data.created, 0);
   const after = hiddenRow();
-  assert.equal(after.access_token, 'rotated-token-w13');
+  assert.equal(after.access_token, null, '旧列始终清空为 NULL');
+  assert.equal(hiddenKeyToken(ctx.db, ctx.key), 'rotated-token-w13', '新令牌只写密钥表');
   assert.notEqual(after.updated_at, before.updated_at, 'token 变化时应更新 updated_at');
   const fourth = await request();
   assert.equal(JSON.parse(fourth.payload).data.created, 0);
   assert.deepEqual(hiddenRow(), after, 'token 未变化不得再次更新');
+  assert.equal(hiddenKeyToken(ctx.db, ctx.key), 'rotated-token-w13');
 }
 
 function parsePreview(payload: string) {
@@ -663,36 +698,47 @@ test('W1-3 公开 profile 重复 GET/HEAD/304/404 零业务写且 ETag/缓存头
   assert.equal(JSON.stringify(ctx.accessLogs).includes(PROFILE_TOKEN), false, '访问日志不含 token');
 });
 
-test('W1-3 订阅 token 与隐藏链接不一致：首次 GET 恰一次 UPDATE、后续零写并使用新 token', async (t) => {
-  const ctx = await makePublicApp(t, seedRotatedProfile);
-  ctx.stub.state.subscriptions = [
-    { name: 'sub-rot', source: 'remote', url: 'https://upstream.example/rot' },
-  ];
-  const beforeHidden = ctx.db
-    .prepare("SELECT id, access_token, updated_at FROM aggregates WHERE slug = 'sub-rot-link'")
-    .get() as { id: number; access_token: string; updated_at: string };
-  assert.equal(beforeHidden.access_token, 'old-token-w13');
-  const changesBefore = totalChanges(ctx.db);
-  ctx.statements.length = 0;
-  const first = await ctx.app.inject({
-    method: 'GET',
-    url: '/profile/profile-rot?token=profile-rot-token',
-  });
-  assert.equal(first.statusCode, 200, first.payload);
-  assert.ok(first.payload.includes('/sub/sub-rot-link?token=new-token-w13'));
-  assert.ok(!first.payload.includes('old-token-w13'));
+async function assertRotatedTokenSync(
+  ctx: PublicAppContext,
+  first: InjectResult,
+  beforeHidden: { id: number; updated_at: string },
+  changesBefore: number,
+): Promise<void> {
   const updates = ctx.statements.filter(
-    (item) => item.method === 'run' && /UPDATE\s+aggregates\s+SET\s+access_token/i.test(item.sql),
+    (item) =>
+      item.method === 'run' &&
+      /UPDATE\s+aggregates\s+SET\s+access_token\s*=\s*NULL/i.test(item.sql),
   );
-  assert.equal(updates.length, 1, `应恰有一次隐藏链接 UPDATE，实际 ${updates.length}`);
-  assert.equal(updates[0].params[0], 'new-token-w13');
-  assert.equal(Number(updates[0].params[2]), beforeHidden.id);
+  assert.equal(updates.length, 1, `应恰有一次隐藏链接旧列清空 UPDATE，实际 ${updates.length}`);
+  assert.equal(Number(updates[0].params[1]), beforeHidden.id);
   const afterHidden = ctx.db
     .prepare('SELECT access_token, updated_at FROM aggregates WHERE id = ?')
-    .get(beforeHidden.id) as { access_token: string; updated_at: string };
-  assert.equal(afterHidden.access_token, 'new-token-w13');
+    .get(beforeHidden.id) as { access_token: string | null; updated_at: string };
+  assert.equal(afterHidden.access_token, null);
+  assert.equal(hiddenKeyToken(ctx.db, ctx.key), 'new-token-w13');
   assert.notEqual(afterHidden.updated_at, beforeHidden.updated_at);
-  assert.equal(totalChanges(ctx.db), changesBefore + 1, '首次 GET 只允许一次业务写');
+  const tokenWrites = businessWrites(ctx.statements);
+  assert.equal(tokenWrites.length, 2, '首次 GET 仅更新隐藏链接旧列清空与密钥表令牌');
+  assert.ok(
+    tokenWrites.some((item) =>
+      /UPDATE\s+aggregates\s+SET\s+access_token\s*=\s*NULL/i.test(item.sql),
+    ),
+    '隐藏链接旧列清空（不写明文）',
+  );
+  assert.ok(
+    tokenWrites.some((item) => /UPDATE\s+aggregate_access_keys/i.test(item.sql)),
+    '密钥表同步新令牌',
+  );
+  assert.ok(
+    !tokenWrites.some((item) => /access_token\s*=\s*\?/i.test(item.sql)),
+    '不得写入明文到旧列',
+  );
+  const telemetry = ctx.statements.filter(isUsageTelemetry).length;
+  assert.equal(
+    totalChanges(ctx.db),
+    changesBefore + tokenWrites.length + telemetry,
+    '首次 GET 仅允许令牌同步与访问密钥使用计数更新',
+  );
   const second = await readOnlyInject(
     ctx,
     { method: 'GET', url: '/profile/profile-rot?token=profile-rot-token' },
@@ -702,6 +748,28 @@ test('W1-3 订阅 token 与隐藏链接不一致：首次 GET 恰一次 UPDATE�
   assert.equal(headerOf(second, 'etag'), headerOf(first, 'etag'));
   assert.equal(second.payload, first.payload);
   await assertHiddenLinkAuth(ctx, 'sub-rot-link', 'old-token-w13', 'new-token-w13');
+}
+
+test('W1-3 订阅 token 与隐藏链接不一致：首次 GET 恰一次 UPDATE、后续零写并使用新 token', async (t) => {
+  const ctx = await makePublicApp(t, seedRotatedProfile);
+  ctx.stub.state.subscriptions = [
+    { name: 'sub-rot', source: 'remote', url: 'https://upstream.example/rot' },
+  ];
+  const beforeHidden = ctx.db
+    .prepare("SELECT id, access_token, updated_at FROM aggregates WHERE slug = 'sub-rot-link'")
+    .get() as { id: number; access_token: string | null; updated_at: string };
+  assert.equal(beforeHidden.access_token, null);
+  assert.equal(hiddenKeyToken(ctx.db, ctx.key), 'old-token-w13');
+  const changesBefore = totalChanges(ctx.db);
+  ctx.statements.length = 0;
+  const first = await ctx.app.inject({
+    method: 'GET',
+    url: '/profile/profile-rot?token=profile-rot-token',
+  });
+  assert.equal(first.statusCode, 200, first.payload);
+  assert.ok(first.payload.includes('/sub/sub-rot-link?token=new-token-w13'));
+  assert.ok(!first.payload.includes('old-token-w13'));
+  await assertRotatedTokenSync(ctx, first, beforeHidden, changesBefore);
 });
 
 test('W1-3 缺失隐藏链接：预览只读、连续 GET 确定性失败不建链接、prepare-links 后稳定 200', async (t) => {

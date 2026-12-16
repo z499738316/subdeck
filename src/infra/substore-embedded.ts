@@ -83,13 +83,27 @@ function log(message: string, context?: Record<string, unknown>): void {
   substoreLogger.info(message, context);
 }
 
+/** 去除绝对路径（数据目录/ bundle/ 应用根/ cwd）与 URL，限长；用于 engine 日志与错误摘要。 */
+export function sanitizeEmbeddedSubStoreText(value: unknown, maxLength = ENGINE_LOG_MAX): string {
+  let text = redactUrls(value, maxLength);
+  const roots = [dataPath(), bundlePath(), APP_ROOT, DEFAULT_DATA_DIR, process.cwd()];
+  for (const root of roots) {
+    if (!root) continue;
+    text = text.split(root).join('[path]');
+  }
+  return text.replace(/(?:^|[\s"'(=])\/[^\s"')]+/g, (match) => {
+    const prefix = match.startsWith('/') ? '' : match[0];
+    return `${prefix}[path]`;
+  });
+}
+
 function remember(line: unknown): void {
   const text = String(line || '').trimEnd();
   if (!text) return;
   logLines.push(text);
   if (logLines.length > LOG_BUFFER_LINES) logLines.shift();
   if (process.env.SUBSTORE_EMBEDDED_VERBOSE === '1') {
-    substoreLogger.info(redactUrls(text, ENGINE_LOG_MAX), { source: 'engine' });
+    substoreLogger.info(sanitizeEmbeddedSubStoreText(text), { source: 'engine' });
   }
 }
 
@@ -122,8 +136,7 @@ async function probe(url: string): Promise<boolean> {
 async function waitForReady(url: string, deadline: number): Promise<boolean> {
   while (Date.now() < deadline) {
     if (!child) {
-      const tail = logLines.slice(-8).join('\n');
-      throw new Error(`内嵌订阅引擎进程已退出${tail ? `\n${tail}` : ''}`);
+      throw new Error('内嵌订阅引擎进程已退出');
     }
     if (await probe(url)) return true;
     await sleep(READY_POLL_INTERVAL);
@@ -242,7 +255,7 @@ function spawnEngine(url: string): EngineProcess {
   consume(proc.stdout);
   consume(proc.stderr);
   proc.on('error', (err) => {
-    remember(`进程启动失败：${err.message}`);
+    remember(`进程启动失败：${sanitizeEmbeddedSubStoreText(err.message, 200)}`);
   });
   proc.on('exit', (code, signal) => {
     if (child === proc) child = null;
@@ -252,7 +265,7 @@ function spawnEngine(url: string): EngineProcess {
     if (readyOnce) scheduleRestart();
     else remember('启动未完成，不再自动重启');
   });
-  log('转换核心已启动', { host: new URL(url).host, dataDir: dataPath() });
+  log('转换核心已启动', { host: new URL(url).host });
   return proc;
 }
 
@@ -269,7 +282,7 @@ function scheduleRestart(): void {
     } catch (err) {
       // 边界：catch 变量按既有 message 视图读取（断言不改变运行期取值）。
       const error = err as { message?: unknown } | null | undefined;
-      log('转换核心重启失败', { error: redactUrls(error?.message ?? err, 200) });
+      log('转换核心重启失败', { error: sanitizeEmbeddedSubStoreText(error?.message ?? err, 200) });
       scheduleRestart();
     }
   }, delayMs);
@@ -298,8 +311,8 @@ export async function startEmbeddedSubStore({
   const file = bundlePath();
   if (!fs.existsSync(file)) {
     if (!quiet) {
-      log('未找到转换核心', { bundle: file });
-      log('可通过 SUBSTORE_BUNDLE_PATH 指定，或使用 SUBSTORE_EMBEDDED=false 连接外部引擎');
+      log('未找到转换核心', { reason: 'bundle_missing' });
+      log('订阅转换核心不可用', { hint: 'set_bundle_path_or_external_engine' });
     }
     return null;
   }
@@ -325,8 +338,7 @@ export async function startEmbeddedSubStore({
     await terminateChild(proc, { sigkillAfterMs: READY_TIMEOUT_SIGKILL_AFTER_MS });
     if (child === proc) child = null;
     childUrl = '';
-    const tail = logLines.slice(-8).join('\n');
-    throw new Error(`内嵌订阅引擎启动超时${tail ? `\n${tail}` : ''}`);
+    throw new Error('内嵌订阅引擎启动超时');
   }
 
   readyOnce = true;
@@ -400,12 +412,13 @@ export interface EmbeddedSubStoreStatus {
 }
 
 export function getEmbeddedSubStoreStatus(): EmbeddedSubStoreStatus {
+  // 状态仅内部/启动横幅读取；路径字段统一脱敏为 [path]，避免后续误接入接口/日志泄漏绝对路径。
   return {
     enabled: enabled(),
     running: Boolean(child),
     url: childUrl,
-    bundle: bundlePath(),
-    dataDir: dataPath(),
+    bundle: sanitizeEmbeddedSubStoreText(bundlePath()),
+    dataDir: sanitizeEmbeddedSubStoreText(dataPath()),
     lastExit,
   };
 }

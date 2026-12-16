@@ -66,7 +66,6 @@ interface AggregateRow extends SqlRow {
   kind: string;
   enabled: number;
   expires_at: string | null;
-  access_token: string | null;
   access_keys_migrated: number;
   hidden: number;
   config: string;
@@ -113,7 +112,6 @@ interface AggregateRecord {
   kind: string;
   enabled: boolean;
   expiresAt: string | null;
-  accessToken: string;
   accessKeysMigrated: boolean;
   accessKeyState: AggregateAccessKeyState;
   hidden: boolean;
@@ -193,10 +191,10 @@ function parseConfig(value: string) {
   }
 }
 
-/** 迁移后以密钥表行判断零密钥/全停用；未迁移（含隐藏）沿用旧列回退。 */
+/** 以密钥表行判断零密钥/全停用；未迁移（含缺 key/写入失败）按零密钥 fail-closed。 */
 function aggregateAccessKeyState(db: PlatformDatabase, row: AggregateRow): AggregateAccessKeyState {
-  if (row.hidden || !row.access_keys_migrated) {
-    return row.access_token ? 'enabled' : 'none';
+  if (!row.access_keys_migrated) {
+    return 'none';
   }
   const counts = db
     .prepare(
@@ -222,7 +220,6 @@ function createAggregateLookup(db: PlatformDatabase) {
       kind: row.kind,
       enabled: Boolean(row.enabled),
       expiresAt: row.expires_at || null,
-      accessToken: row.access_token || '',
       accessKeysMigrated: Boolean(row.access_keys_migrated),
       accessKeyState: aggregateAccessKeyState(db, row),
       hidden: Boolean(row.hidden),

@@ -70,11 +70,12 @@ function collectResourceChanges(input: ToolPrefsInput, known: Map<string, McpToo
 async function getResourceToolsConfig(
   ctx: ToolsContext,
   id: unknown,
-  { refresh = false }: { refresh?: unknown } = {},
+  { refresh = false, signal = null }: { refresh?: unknown; signal?: AbortSignal | null } = {},
 ): Promise<ResourceToolsConfig> {
   const row = ctx.repo.getResourceRow(id);
   if (!row) throw new HttpError(404, 'MCP 服务器不存在', { code: 'not_found' });
-  const toolCache = await ctx.cache.ensureResourceTools(id, { force: refresh });
+  const toolCache = await ctx.cache.ensureResourceTools(id, { force: refresh, signal });
+  if (signal?.aborted) throw new HttpError(503, '请求已取消', { code: 'cancelled' });
   const prefs = new Map<string, boolean>(
     ctx.repo
       .listResourceToolPrefs(id)
@@ -171,13 +172,16 @@ function buildAggregationToolRows(
 async function getAggregationToolsConfig(
   ctx: ToolsContext,
   id: unknown,
-  { refresh = false }: { refresh?: unknown } = {},
+  { refresh = false, signal = null }: { refresh?: unknown; signal?: AbortSignal | null } = {},
 ) {
   const aggregation = ctx.repo.getAggregationRow(id);
   if (!aggregation) throw new HttpError(404, '聚合不存在', { code: 'not_found' });
   const members = ctx.repo.listMemberRows(id);
   if (refresh) {
-    for (const member of members) await ctx.cache.ensureMemberTools(id, member.id, { force: true });
+    for (const member of members) {
+      await ctx.cache.ensureMemberTools(id, member.id, { force: true, signal });
+      if (signal?.aborted) throw new HttpError(503, '请求已取消', { code: 'cancelled' });
+    }
   }
   const tools = buildAggregationToolRows(ctx, id, members, aggregationPrefMap(ctx, id));
   return {

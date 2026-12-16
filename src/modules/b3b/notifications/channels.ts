@@ -1,7 +1,7 @@
 /*
  * B3b notifications 渠道视图与输入归一化。
- * 口径：只支持通用 Webhook 与邮件（SMTP）；已下线的旧类型展示为「旧类型（已下线）」，
- * 不再发送，可删除或编辑转换为 Webhook/邮件。
+ * 口径：只支持通用 Webhook 与邮件（SMTP）；旧类型已下线并由启动整理清理，
+ * 残余旧类型行在任何管理路径零解密、不返回视图。
  */
 import type { SqlRow } from '../../../types/db.js';
 import {
@@ -42,7 +42,6 @@ export interface ChannelView {
   name: string;
   type: string;
   typeLabel: string;
-  legacy: boolean;
   sendable: boolean;
   enabled: boolean;
   events: string[];
@@ -107,7 +106,6 @@ export const DEFAULT_CHANNEL_EVENTS: readonly string[] = Object.freeze([
 ]);
 export const NOTIFICATION_MAX_CHANNELS = 10;
 export const DELIVERY_RETENTION_DAYS = 30;
-export const LEGACY_TYPE_LABEL = '旧类型（已下线）';
 export const TYPE_LABELS: Readonly<Record<string, string>> = Object.freeze({
   webhook: 'Webhook',
   email: '邮件（SMTP）',
@@ -246,21 +244,20 @@ export function publicChannel(
   crypto: ChannelCrypto,
   row: ChannelRow | null | undefined,
 ): ChannelView | null {
-  if (!row) return null;
+  // 旧类型行零解密、不返回视图（不出现在列表/删除响应/审计）。
+  if (!row || !isSupportedType(row.type)) return null;
   const config = parseConfig(crypto, row);
-  const legacy = !isSupportedType(row.type);
   return {
     id: Number(row.id),
     name: row.name,
     type: row.type,
-    typeLabel: legacy ? LEGACY_TYPE_LABEL : TYPE_LABELS[row.type] || row.type,
-    legacy,
-    sendable: !legacy && config !== null && (row.type !== 'webhook' || Boolean(config.url)),
-    enabled: legacy ? false : Boolean(row.enabled),
+    typeLabel: TYPE_LABELS[row.type] || row.type,
+    sendable: config !== null && (row.type !== 'webhook' || Boolean(config.url)),
+    enabled: Boolean(row.enabled),
     events: parseEvents(row.events),
     configAvailable: Boolean(config),
     maskedTarget: config ? maskChannelTarget(config) : '',
-    hasSecret: !legacy && hasSecret(row.type, config),
+    hasSecret: hasSecret(row.type, config),
     meta: channelMeta(row.type, config),
     lastTestAt: row.last_test_at || '',
     createdAt: row.created_at,
@@ -289,7 +286,7 @@ export function channelAuditState(
   crypto: ChannelCrypto,
   row: ChannelRow | null | undefined,
 ): ChannelAuditState | null {
-  if (!row) return null;
+  if (!row || !isSupportedType(row.type)) return null;
   const config = parseConfig(crypto, row);
   return {
     id: Number(row.id),
@@ -299,7 +296,7 @@ export function channelAuditState(
     events: parseEvents(row.events),
     configAvailable: Boolean(config),
     targetMask: config ? maskChannelTarget(config) : '',
-    hasSecret: isSupportedType(row.type) && hasSecret(row.type, config),
+    hasSecret: hasSecret(row.type, config),
   };
 }
 

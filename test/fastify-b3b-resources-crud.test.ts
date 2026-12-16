@@ -305,9 +305,9 @@ test('严格布尔、未知字段、旧 /deck 前缀与旧路径 404', async (t)
   const putBudget = await context.request('PUT', `/api/v1/resources/${id}/ai-budget`, {
     body: { budget: {} },
   });
-  assert.equal(putBudget.statusCode, 405);
-  assert.equal(putBudget.headers.allow, 'GET');
-  assert.equal(json(putBudget).error.code, 'method_not_allowed');
+  assert.equal(putBudget.statusCode, 404);
+  assert.equal(json(putBudget).error.code, 'not_found');
+  assert.equal((await context.request('GET', `/api/v1/resources/${id}/ai-budget`)).statusCode, 404);
 });
 
 test('列表 51 条默认 pageSize=50 且排序 updatedAt desc,id desc', async (t) => {
