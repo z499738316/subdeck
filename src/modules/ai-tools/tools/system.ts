@@ -1,4 +1,4 @@
-import { AI_PROBE_EXCLUDED_CONDITION } from '../../../shared/access-log-stats.js';
+import { AI_RECENT_ISSUES_EXCLUDED_CONDITION } from '../../../shared/access-log-stats.js';
 import { ACCESS_KINDS } from '../constants.js';
 import { resolveToolData } from '../data.js';
 import type { ToolContextView, ToolDataView } from './shared.js';
@@ -53,7 +53,7 @@ function resolveIssuesRange(args: IssuesArgsView) {
         ? 30 * 24 * 60 * 60 * 1000
         : 24 * 60 * 60 * 1000;
   const cutoff = new Date(Date.now() - spanMs).toISOString();
-  const where = ['created_at >= ?', AI_PROBE_EXCLUDED_CONDITION];
+  const where = ['created_at >= ?', AI_RECENT_ISSUES_EXCLUDED_CONDITION];
   const params: unknown[] = [cutoff];
   if (kind) {
     where.push('kind = ?');
@@ -146,7 +146,7 @@ export function toolGetRecentIssues(args: unknown, ctx: unknown) {
     models,
     limits: { statusCounts: 20, topErrors: 15, models: 10 },
     notice:
-      '只包含聚合计数与不含查询串的公开路径；不包含 IP、User-Agent 或请求内容。AI 网关的 /api/hello 探活与 GET/HEAD 网关信息、/v1/models 列表及单模型信息行不计入统计。日志为空不代表服务一定正常，只代表该范围内没有记录。列表已按状态码 20 条、错误 15 条、模型 10 条设上限。',
+      '只包含聚合计数与不含查询串的公开路径；不包含 IP、User-Agent 或请求内容。本工具的最近问题汇总不计入 AI 网关的 /api/hello 探活，以及 GET/HEAD 网关信息与 /v1/models 列表/单模型信息行；流量统计与 AI 消耗统计仍只排除 /api/hello，/v1/models 等请求仍计为请求。日志为空不代表服务一定正常，只代表该范围内没有记录。列表已按状态码 20 条、错误 15 条、模型 10 条设上限。',
   };
 }
 

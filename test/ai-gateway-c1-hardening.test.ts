@@ -17,6 +17,8 @@ import {
   seedUpstreamKey,
 } from './helpers/b5a-app.ts';
 import type { RuntimeServices } from '../src/composition/runtime-services.js';
+import { createAiToolContext, executeAiTool } from '../src/modules/ai-tools/core.js';
+import { createB5aToolData } from '../src/modules/b5a/ai-chat/tool-data.js';
 import { estimateRequestCost } from '../src/modules/ai-gateway/usage/estimate.js';
 import { nonChatCostUnknown } from '../src/modules/ai-gateway/providers/nonchat-io.js';
 import { AiUpstreamError } from '../src/modules/ai-gateway/errors.js';
@@ -1788,4 +1790,47 @@ test('C1-A5：流式无 body / 空 body 抛错与结束路径都释放 deadline'
     assert.equal(emptyReleases(), 1, `${item.name} 空 body 应释放 deadline`);
     assert.equal(writer.writableEnded, true, `${item.name} 空 body 应结束响应`);
   }
+});
+
+test('C1-A21：流量/AI 统计只排除 /api/hello，/v1/models 计入；最近问题排除信息接口', async (t) => {
+  const context = (await createB5aApp({
+    withAdmin: true,
+    seed: (env) => {
+      seedChatResource(env.db, env.key, 1);
+    },
+  })) as Context;
+  t.after(() => closeB5a(context));
+  const auth = { 'x-api-key': 'c1-chat-token' };
+  const requests: Array<[string, string, Record<string, string>]> = [
+    ['GET', '/ai/c1-chat-agg/api/hello', {}],
+    ['HEAD', '/ai/c1-chat-agg/api/hello', {}],
+    ['GET', '/ai/c1-chat-agg', auth],
+    ['HEAD', '/ai/c1-chat-agg', auth],
+    ['GET', '/ai/c1-chat-agg/v1/models', auth],
+    ['GET', '/ai/c1-chat-agg/v1/models/c1-chat', auth],
+  ];
+  for (const [method, url, headers] of requests) {
+    const response = await context.app.inject({ method, url, headers });
+    assert.ok(response.statusCode < 500, `${method} ${url} -> ${response.statusCode}`);
+  }
+  const statsRes = await context.app.inject({
+    method: 'GET',
+    url: '/api/v1/stats/traffic?range=24h',
+    headers: { cookie: context.cookie },
+  });
+  assert.equal(statsRes.statusCode, 200, statsRes.payload);
+  const stats = JSON.parse(statsRes.payload).data;
+  assert.equal(stats.totals.requests, 4, '两条 /api/hello 排除，网关信息与 /v1/models 四行计入');
+  assert.equal(stats.ai.requests, 4, 'AI 消耗统计同样只排除 /api/hello');
+  const toolData = createB5aToolData({
+    db: context.db,
+    runtime: { lookupResource: () => null, firstEnabledKey: () => null },
+  });
+  const issues = await executeAiTool(
+    'get_recent_issues',
+    { range: '24h' },
+    createAiToolContext({ data: toolData }),
+  );
+  assert.equal(issues.ok, true);
+  assert.equal(issues.total, 0, '最近问题摘要排除 /api/hello 与信息接口 GET/HEAD');
 });

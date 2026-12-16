@@ -632,7 +632,7 @@ test('A22：正常响应与二进制拒绝回归', async () => {
   assert.equal(JSON.stringify(binary).includes('binary-canary'), false);
 });
 
-/* ------------------------------ C1：A21 排除探活与信息接口 ------------------------------ */
+/* ------------------------------ C1：A21 最近问题排除探活与信息接口 ------------------------------ */
 
 type IssueSeedRow = {
   createdAt: string;
@@ -674,7 +674,11 @@ function insertIssueRow(db: B5aContext['db'], row: IssueSeedRow) {
   );
 }
 
-function isProbeOrInfoRow(row: IssueSeedRow) {
+function isAiProbeRow(row: IssueSeedRow) {
+  return (row.kind ?? 'ai') === 'ai' && row.variant === '/api/hello';
+}
+
+function isRecentIssuesExcludedRow(row: IssueSeedRow) {
   if ((row.kind ?? 'ai') !== 'ai') return false;
   if (row.variant === '/api/hello') return true;
   if (row.method !== 'GET' && row.method !== 'HEAD') return false;
@@ -742,7 +746,9 @@ function expectedIssues(rows: IssueSeedRow[], range: string, kind: string) {
   const cutoff = new Date(Date.now() - rangeSpanMs(range)).toISOString();
   const kept = rows.filter(
     (row) =>
-      row.createdAt >= cutoff && !isProbeOrInfoRow(row) && (!kind || (row.kind ?? 'ai') === kind),
+      row.createdAt >= cutoff &&
+      !isRecentIssuesExcludedRow(row) &&
+      (!kind || (row.kind ?? 'ai') === kind),
   );
   const total = kept.length;
   const errors = kept.filter((row) => row.status >= 400).length;
@@ -826,10 +832,33 @@ function buildIssueRows(now: string): IssueSeedRow[] {
   ];
 }
 
+function assertIssueTopErrorNoise(topErrors: Array<Record<string, unknown>>, kind: string) {
+  assert.equal(
+    topErrors.some((item) => String(item.path).endsWith('/api/hello')),
+    false,
+    'topErrors 不得包含探活行',
+  );
+  assert.equal(
+    topErrors.some((item) => String(item.path).includes('/v1/models/')),
+    false,
+    'topErrors 不得包含 /v1/models 单模型信息行',
+  );
+  if (kind !== 'subscription') {
+    assert.equal(
+      topErrors.some(
+        (item) => String(item.path).endsWith('/v1/models') && Number(item.status) === 405,
+      ),
+      true,
+      'POST /v1/models 405 非信息噪声，保留在 topErrors',
+    );
+  }
+}
+
 function assertIssueDetails(
   result: Record<string, unknown>,
   expected: ReturnType<typeof expectedIssues>,
   label: string,
+  kind: string,
 ) {
   assert.equal(result.errorRate, expected.errorRate, `${label} errorRate`);
   assert.equal(result.avgDurationMs, expected.avgDurationMs, `${label} avg`);
@@ -866,11 +895,7 @@ function assertIssueDetails(
     ),
     `${label} topErrors`,
   );
-  assert.equal(
-    topErrors.some((item) => String(item.path).endsWith('/api/hello')),
-    false,
-    'topErrors 不得包含探活行',
-  );
+  assertIssueTopErrorNoise(topErrors, kind);
 }
 
 async function assertIssueRanges(toolData: unknown, rows: IssueSeedRow[]) {
@@ -887,18 +912,20 @@ async function assertIssueRanges(toolData: unknown, rows: IssueSeedRow[]) {
       assert.equal(result.total, expected.total, `${label} total`);
       assert.equal(result.errors, expected.errors, `${label} errors`);
       assert.equal(result.serverErrors, expected.serverErrors, `${label} serverErrors`);
-      assertIssueDetails(result, expected, label);
+      assertIssueDetails(result, expected, label, kind);
       if (kind === '') {
         const notice = String(result.notice);
         assert.match(notice, /\/api\/hello/);
         assert.match(notice, /\/v1\/models/);
+        assert.match(notice, /流量统计与 AI 消耗统计仍只排除 \/api\/hello/);
+        assert.match(notice, /\/v1\/models 等请求仍计为请求/);
         assert.match(notice, /IP、User-Agent 或请求内容/);
       }
     }
   }
 }
 
-async function assertTrafficAgreement(
+async function assertStatsAgreement(
   context: B5aContext & { app: AppWithInject },
   cookie: string,
   rows: IssueSeedRow[],
@@ -910,7 +937,8 @@ async function assertTrafficAgreement(
   });
   assert.equal(trafficRes.statusCode, 200, trafficRes.payload);
   const traffic = JSON.parse(trafficRes.payload).data;
-  const keptAll = rows.filter((row) => !isProbeOrInfoRow(row));
+  // 流量统计与 AI 消耗统计只排除 AI /api/hello 探活；网关信息与 /v1/models GET/HEAD 仍计入。
+  const keptAll = rows.filter((row) => !isAiProbeRow(row));
   const keptAi = keptAll.filter((row) => (row.kind ?? 'ai') === 'ai');
   assert.equal(traffic.totals.requests, keptAll.length);
   assert.equal(traffic.totals.errors, keptAll.filter((row) => row.status >= 400).length);
@@ -922,9 +950,11 @@ async function assertTrafficAgreement(
     keptAi.length,
   );
   const trafficModels = traffic.ai.models as Array<{ model: string; requests: number }>;
+  // /v1/models 与 /v1/models/m1 的 GET/HEAD 信息行仍计入 AI 消耗统计（GET 两行带 excluded-model）。
   assert.equal(
-    trafficModels.some((item) => item.model === 'excluded-model'),
-    false,
+    trafficModels.find((item) => item.model === 'excluded-model')?.requests,
+    2,
+    'AI 消耗统计仍计入 /v1/models GET 信息行',
   );
   assert.equal(
     trafficModels.some((item) => item.model === 'm1'),
@@ -934,15 +964,15 @@ async function assertTrafficAgreement(
     (
       context.db
         .prepare(
-          "SELECT COUNT(*) AS n FROM access_logs WHERE variant IN ('/api/hello', 'info', '/v1/models')",
+          "SELECT COUNT(*) AS n FROM access_logs WHERE kind = 'ai' AND variant = '/api/hello'",
         )
         .get() as { n: number }
     ).n,
   );
-  assert.ok(excludedCount > 0, '排除只是统计口径，访问日志原行仍保留');
+  assert.ok(excludedCount > 0, '仅 /api/hello 探活被统计排除，访问日志原行仍保留');
 }
 
-test('A21：get_recent_issues 排除探活与信息接口并与流量/AI 消耗口径一致', async (t) => {
+test('A21：get_recent_issues 排除探活与信息接口；流量/AI 统计仅排除探活并计入 /v1/models', async (t) => {
   const context = await (createB5aApp as CreateB5aAppSeam)({ withAdmin: false });
   t.after(() => closeB5a(context));
   const { cookie } = await setupAdmin(context.app);
@@ -954,7 +984,7 @@ test('A21：get_recent_issues 排除探活与信息接口并与流量/AI 消耗�
     runtime: { lookupResource: () => null, firstEnabledKey: () => null },
   });
   await assertIssueRanges(toolData, rows);
-  await assertTrafficAgreement(context, cookie, rows);
+  await assertStatsAgreement(context, cookie, rows);
 });
 
 test('A21：空日志下 get_recent_issues 返回稳定零值', async (t) => {
