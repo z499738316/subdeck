@@ -57,6 +57,7 @@ function rawChecks(overrides: Record<string, unknown> = {}): SubscriptionOvervie
       engineReady: true,
       summary: {
         total: 1,
+        enabled: 1,
         ok: 1,
         failed: 0,
         unknown: 0,
@@ -87,6 +88,7 @@ describe('normalizeSubscriptionChecks', () => {
     const checks = normalizeSubscriptionChecks(rawChecks());
     expect(checks.engineReady).toBe(true);
     expect(checks.summary.total).toBe(1);
+    expect(checks.summary.enabled).toBe(1);
     expect(checks.summary.flowWarn).toBe(1);
     expect(checks.activeRun).toBe(false);
     expect(checks.pagination).toEqual({ page: 1, pageSize: 50, total: 1, totalPages: 1 });
@@ -141,6 +143,7 @@ describe('normalizeSubscriptionChecks·空列表', () => {
     expect(checks.engineReady).toBe(false);
     expect(checks.items).toEqual([]);
     expect(checks.summary.total).toBe(0);
+    expect(checks.summary.enabled).toBeNull();
     expect(checks.pagination).toEqual({ page: 1, pageSize: 50, total: 0, totalPages: 1 });
     expect(checks.lastCheckedAt).toBe('');
   });

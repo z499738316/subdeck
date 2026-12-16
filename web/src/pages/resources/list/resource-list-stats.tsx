@@ -42,30 +42,48 @@ function kindCounts(stats: ResourceListStats | null): number | undefined {
   return values.filter((value) => typeof value === 'number' && value > 0).length;
 }
 
+interface ResourceGroupStats {
+  total?: number;
+  enabled?: number;
+  disabled?: number;
+  thirdParty?: number;
+}
+
+function groupStatsOf(
+  stats: ResourceListStats | null,
+  bucket: 'byKind' | 'byRuleType',
+  key: string,
+): ResourceGroupStats | undefined {
+  if (!stats) return undefined;
+  const groups = stats[bucket] as unknown as
+    Record<string, ResourceGroupStats | undefined> | undefined;
+  const group = groups?.[key];
+  return group && typeof group === 'object' ? group : undefined;
+}
+
 function resourceTypeStats(
   state: ResourceSourceState,
   label: string,
-  total: number | undefined,
+  group: ResourceGroupStats | undefined,
 ): StatItem[] {
-  // 服务端全量统计只提供全局启用/停用/第三方与按类型总数，不提供按类型的细分。
   return [
-    { key: 'resource-type', label, ...statValue(state, total) },
+    { key: 'resource-type', label, ...statValue(state, group?.total) },
     {
       key: 'resource-enabled',
       label: '启用',
       tone: 'success',
-      ...statValue(state, undefined),
+      ...statValue(state, group?.enabled),
     },
     {
       key: 'resource-disabled',
       label: '停用',
-      ...statValue(state, undefined),
+      ...statValue(state, group?.disabled),
     },
     {
       key: 'resource-third-party',
       label: '第三方来源',
       tone: 'info',
-      ...statValue(state, undefined),
+      ...statValue(state, group?.thirdParty),
     },
   ];
 }
@@ -132,13 +150,21 @@ export function resourceListStats(
   }
   if (filter === 'rules') return ruleTypeStats(stats, state);
   if (filter === 'rules:proxy') {
-    return resourceTypeStats(state, LIST_TITLES[filter], ruleTypeCountOf(stats, 'proxy'));
+    return resourceTypeStats(
+      state,
+      LIST_TITLES[filter],
+      groupStatsOf(stats, 'byRuleType', 'proxy'),
+    );
   }
   if (filter === 'rules:replace') {
-    return resourceTypeStats(state, LIST_TITLES[filter], ruleTypeCountOf(stats, 'replace'));
+    return resourceTypeStats(
+      state,
+      LIST_TITLES[filter],
+      groupStatsOf(stats, 'byRuleType', 'replace'),
+    );
   }
   if (filter === 'rules:toc') {
-    return resourceTypeStats(state, LIST_TITLES[filter], ruleTypeCountOf(stats, 'toc'));
+    return resourceTypeStats(state, LIST_TITLES[filter], groupStatsOf(stats, 'byRuleType', 'toc'));
   }
-  return resourceTypeStats(state, LIST_TITLES[filter], kindCountOf(stats, filter));
+  return resourceTypeStats(state, LIST_TITLES[filter], groupStatsOf(stats, 'byKind', filter));
 }

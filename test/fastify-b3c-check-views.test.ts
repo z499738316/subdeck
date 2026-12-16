@@ -180,6 +180,7 @@ test('订阅概览/详情：形状、分页、引擎不可用回退、404/422', 
   assert.equal(item.status, 'ok');
   assert.equal(item.latest.host, 'a.example.test');
   assert.equal(body.meta.summary.total, 3);
+  assert.equal(body.meta.summary.enabled, 2);
   assert.equal(body.meta.summary.ok, 1);
   assert.equal(body.meta.summary.local, 1);
 });
@@ -220,6 +221,7 @@ test('订阅详情/引擎不可用回退/严格参数：404 与 422', async (t) 
   const fallback = await ctx.request('GET', '/api/v1/subscription-checks/overview');
   assert.equal(fallback.statusCode, 200, fallback.payload);
   assert.equal(json(fallback).meta.engineReady, false);
+  assert.equal(json(fallback).meta.summary.enabled, 1);
   assert.equal(json(fallback).data.length, 1);
   const fallbackDetail = await ctx.request(
     'GET',

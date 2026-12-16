@@ -9,8 +9,6 @@ import {
   isValidSlug,
   resourceSlugPrefix,
 } from '../../../shared/slug.js';
-import { parseAiModelsColumn } from '../../../shared/ai/models.js';
-import { normalizeAiModelType } from '../../../shared/ai/protocol/index.js';
 import { HttpError } from '../../../infra/errors.js';
 import { budgetPeriodRange } from '../../../shared/ai/budget-config.js';
 import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
@@ -324,86 +322,6 @@ export function listAllResourceRowsForFilter(
 export function countResourceRows(db: PlatformDatabase, query: ResourceListQuery = {}): number {
   const { where, params } = resourceListWhere(query);
   return Number(db.prepare(`SELECT COUNT(*) AS n FROM resources WHERE ${where}`).get(...params)?.n);
-}
-
-export function resourceListStatsRows(db: PlatformDatabase): ResourceRow[] {
-  return db
-    .prepare(
-      `SELECT id, kind, rule_type, enabled, source_url, ai_models, ai_model_type, ai_model
-       FROM resources WHERE merged_into IS NULL`,
-    )
-    .all() as unknown as ResourceRow[];
-}
-
-const AI_MODEL_TYPES = [
-  'chat',
-  'embedding',
-  'rerank',
-  'tts',
-  'asr',
-  'image',
-  'video',
-  'moderation',
-] as const;
-
-function rowAiTypes(row: ResourceRow): string[] {
-  const entries = parseAiModelsColumn(row.ai_models) || [];
-  const fallbackModel = String(row.ai_model || '').trim();
-  const list = entries.length ? entries : fallbackModel ? [{ model: fallbackModel, type: '' }] : [];
-  const resourceType = normalizeAiModelType(row.ai_model_type);
-  return [
-    ...new Set(
-      list.map((entry) => normalizeAiModelType((entry as { type?: unknown }).type || resourceType)),
-    ),
-  ];
-}
-
-/** 资源列表全量统计（meta.stats，不受分页/搜索影响）。 */
-export function resourceListStats(db: PlatformDatabase) {
-  const rows = resourceListStatsRows(db);
-  const stats = {
-    total: rows.length,
-    enabled: 0,
-    disabled: 0,
-    thirdParty: 0,
-    kinds: Object.fromEntries(
-      ['rules', 'tvbox_json', 'legado_book_source', 'opml', 'raw', 'ai_model'].map((kind) => [
-        kind,
-        0,
-      ]),
-    ) as Record<string, number>,
-    ruleTypes: Object.fromEntries(['proxy', 'replace', 'toc'].map((type) => [type, 0])) as Record<
-      string,
-      number
-    >,
-    aiTypes: Object.fromEntries(AI_MODEL_TYPES.map((type) => [type, 0])) as Record<string, number>,
-    aiEnabled: { all: 0, on: 0, off: 0 },
-  };
-  for (const row of rows) {
-    const enabled = Boolean(row.enabled);
-    if (enabled) stats.enabled += 1;
-    else stats.disabled += 1;
-    if (row.source_url) stats.thirdParty += 1;
-    stats.kinds[row.kind] = (stats.kinds[row.kind] || 0) + 1;
-    if (row.kind === 'rules') {
-      const ruleType = row.rule_type || 'proxy';
-      if (ruleType in stats.ruleTypes) stats.ruleTypes[ruleType] += 1;
-    }
-    if (row.kind === 'ai_model') {
-      stats.aiEnabled.all += 1;
-      stats.aiEnabled[enabled ? 'on' : 'off'] += 1;
-      for (const type of rowAiTypes(row)) {
-        if (type in stats.aiTypes) stats.aiTypes[type] += 1;
-      }
-    }
-  }
-  return stats;
-}
-
-/** AI 类型筛选：集群内存在该有效类型模型即命中。 */
-export function rowMatchesAiType(row: ResourceRow, model: string): boolean {
-  if (!model) return true;
-  return rowAiTypes(row).includes(model);
 }
 
 /** 资源/聚合共享公开命名空间。 */

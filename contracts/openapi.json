@@ -25417,8 +25417,12 @@
                   "thirdParty",
                   "kinds",
                   "ruleTypes",
+                  "byKind",
+                  "byRuleType",
                   "aiTypes",
-                  "aiEnabled"
+                  "aiEnabled",
+                  "aiModels",
+                  "aiEndpoints"
                 ],
                 "properties": {
                   "total": {
@@ -25485,6 +25489,225 @@
                       }
                     }
                   },
+                  "byKind": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "rules": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["total", "enabled", "disabled", "thirdParty"],
+                        "properties": {
+                          "total": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "enabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "disabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "thirdParty": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "tvbox_json": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["total", "enabled", "disabled", "thirdParty"],
+                        "properties": {
+                          "total": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "enabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "disabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "thirdParty": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "legado_book_source": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["total", "enabled", "disabled", "thirdParty"],
+                        "properties": {
+                          "total": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "enabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "disabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "thirdParty": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "opml": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["total", "enabled", "disabled", "thirdParty"],
+                        "properties": {
+                          "total": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "enabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "disabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "thirdParty": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "raw": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["total", "enabled", "disabled", "thirdParty"],
+                        "properties": {
+                          "total": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "enabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "disabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "thirdParty": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "ai_model": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["total", "enabled", "disabled", "thirdParty"],
+                        "properties": {
+                          "total": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "enabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "disabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "thirdParty": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "byRuleType": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "proxy": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["total", "enabled", "disabled", "thirdParty"],
+                        "properties": {
+                          "total": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "enabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "disabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "thirdParty": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "replace": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["total", "enabled", "disabled", "thirdParty"],
+                        "properties": {
+                          "total": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "enabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "disabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "thirdParty": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "toc": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["total", "enabled", "disabled", "thirdParty"],
+                        "properties": {
+                          "total": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "enabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "disabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "thirdParty": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      }
+                    }
+                  },
                   "aiTypes": {
                     "type": "object",
                     "additionalProperties": false,
@@ -25540,6 +25763,14 @@
                         "minimum": 0
                       }
                     }
+                  },
+                  "aiModels": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "aiEndpoints": {
+                    "type": "integer",
+                    "minimum": 0
                   }
                 }
               }
@@ -32222,6 +32453,10 @@
                 "additionalProperties": false,
                 "properties": {
                   "total": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "enabled": {
                     "type": "integer",
                     "minimum": 0
                   },

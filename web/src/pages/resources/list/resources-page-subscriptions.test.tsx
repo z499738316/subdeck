@@ -56,6 +56,10 @@ const subscriptionItem = {
 
 const PAGINATION = { page: 1, pageSize: 50, total: 0, totalPages: 1, hasMore: false };
 
+function group(total: number, enabled: number, disabled: number, thirdParty: number) {
+  return { total, enabled, disabled, thirdParty };
+}
+
 function statsOf() {
   return {
     total: 0,
@@ -71,6 +75,19 @@ function statsOf() {
       ai_model: 0,
     },
     ruleTypes: { proxy: 0, replace: 0, toc: 0 },
+    byKind: {
+      rules: group(0, 0, 0, 0),
+      tvbox_json: group(0, 0, 0, 0),
+      legado_book_source: group(0, 0, 0, 0),
+      opml: group(0, 0, 0, 0),
+      raw: group(0, 0, 0, 0),
+      ai_model: group(0, 0, 0, 0),
+    },
+    byRuleType: {
+      proxy: group(0, 0, 0, 0),
+      replace: group(0, 0, 0, 0),
+      toc: group(0, 0, 0, 0),
+    },
     aiTypes: {
       chat: 0,
       embedding: 0,
@@ -477,15 +494,25 @@ describe('/subscriptions 搜索·内部名与空态', () => {
 describe('/subscriptions 服务端分页与统计', () => {
   beforeEach(resetDefaults);
 
-  it('统计条总数/异常取 meta.summary，启用/节点显示 —', async () => {
-    mockSubscriptionList([subscriptionItem], { total: 9, attention: 2 });
+  it('统计条总数/启用/异常取 meta.summary 全量计数，节点显示 —', async () => {
+    mockSubscriptionList([subscriptionItem], { total: 9, enabled: 7, attention: 2 });
     renderSubscriptions('/subscriptions');
     expect(await screen.findByTestId('subscription-card-sub-home')).toBeInTheDocument();
     expect(screen.getByTestId('stat-subscriptions-total').textContent).toContain('9');
     expect(screen.getByTestId('stat-subscriptions-attention').textContent).toContain('2');
+    expect(screen.getByTestId('stat-subscriptions-enabled').textContent).toContain('7');
+    expect(screen.getByTestId('stat-subscriptions-enabled').textContent).not.toContain(
+      '统计不可用',
+    );
+    expect(screen.getByTestId('stat-subscriptions-nodes').textContent).toContain('—');
+  });
+
+  it('summary 缺少 enabled 时启用显示 — 与统计不可用', async () => {
+    mockSubscriptionList([subscriptionItem], { total: 9, attention: 2 });
+    renderSubscriptions('/subscriptions');
+    expect(await screen.findByTestId('subscription-card-sub-home')).toBeInTheDocument();
     expect(screen.getByTestId('stat-subscriptions-enabled').textContent).toContain('—');
     expect(screen.getByTestId('stat-subscriptions-enabled').textContent).toContain('统计不可用');
-    expect(screen.getByTestId('stat-subscriptions-nodes').textContent).toContain('—');
   });
 });
 

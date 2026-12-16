@@ -161,6 +161,7 @@ export const SUBSCRIPTION_CHECK_ITEM = obj(
 
 const SUBSCRIPTION_SUMMARY = obj({
   total: int({ minimum: 0 }),
+  enabled: int({ minimum: 0 }),
   ok: int({ minimum: 0 }),
   failed: int({ minimum: 0 }),
   unknown: int({ minimum: 0 }),

@@ -15,10 +15,16 @@ import {
   normalizeAiEndpointType,
   normalizeAiModelType,
 } from '../../../shared/ai/protocol/index.js';
-import { normalizeAiModelEntry, parseAiModelsColumn } from '../../../shared/ai/models.js';
+import {
+  aiEndpointUnion,
+  aiModelCount,
+  normalizeAiModelEntry,
+  parseAiModelsColumn,
+} from '../../../shared/ai/models.js';
 import { sanitizeTtsTypeConfigForRead } from './ai-config/tts-config.js';
 import { isPlainObject } from '../../../shared/object.js';
 import type { AiModelEndpoint, AiModelEntry } from '../../../types/ai.js';
+import type { PlatformDatabase } from '../../../types/db.js';
 import type { ResourceRow } from './repository.js';
 import type { ResourceStats } from './content.js';
 
@@ -271,4 +277,128 @@ export function resourceSummary(
   { hasKey = false }: ViewOptions = {},
 ): ResourceView | null {
   return resourceView(row, { includeContent: false, hasKey });
+}
+
+export function resourceListStatsRows(db: PlatformDatabase): ResourceRow[] {
+  return db
+    .prepare(
+      `SELECT id, kind, rule_type, enabled, source_url, ai_protocol, ai_endpoints, ai_models, ai_model_type, ai_model
+       FROM resources WHERE merged_into IS NULL`,
+    )
+    .all() as unknown as ResourceRow[];
+}
+
+const AI_MODEL_TYPES = [
+  'chat',
+  'embedding',
+  'rerank',
+  'tts',
+  'asr',
+  'image',
+  'video',
+  'moderation',
+] as const;
+
+function rowAiTypes(row: ResourceRow): string[] {
+  const entries = parseAiModelsColumn(row.ai_models) || [];
+  const fallbackModel = String(row.ai_model || '').trim();
+  const list = entries.length ? entries : fallbackModel ? [{ model: fallbackModel, type: '' }] : [];
+  const resourceType = normalizeAiModelType(row.ai_model_type);
+  return [
+    ...new Set(
+      list.map((entry) => normalizeAiModelType((entry as { type?: unknown }).type || resourceType)),
+    ),
+  ];
+}
+
+const RESOURCE_KINDS = [
+  'rules',
+  'tvbox_json',
+  'legado_book_source',
+  'opml',
+  'raw',
+  'ai_model',
+] as const;
+const RESOURCE_RULE_TYPES = ['proxy', 'replace', 'toc'] as const;
+
+interface ResourceGroupStats {
+  total: number;
+  enabled: number;
+  disabled: number;
+  thirdParty: number;
+}
+
+function emptyGroupStats(): ResourceGroupStats {
+  return { total: 0, enabled: 0, disabled: 0, thirdParty: 0 };
+}
+
+function groupStatsOf(keys: readonly string[]): Record<string, ResourceGroupStats> {
+  return Object.fromEntries(keys.map((key) => [key, emptyGroupStats()]));
+}
+
+function addGroupStats(
+  group: ResourceGroupStats | undefined,
+  enabled: boolean,
+  thirdParty: boolean,
+): void {
+  if (!group) return;
+  group.total += 1;
+  if (enabled) group.enabled += 1;
+  else group.disabled += 1;
+  if (thirdParty) group.thirdParty += 1;
+}
+
+/** 资源列表全量统计（meta.stats，不受分页/搜索影响）。 */
+export function resourceListStats(db: PlatformDatabase) {
+  const rows = resourceListStatsRows(db);
+  const stats = {
+    total: rows.length,
+    enabled: 0,
+    disabled: 0,
+    thirdParty: 0,
+    kinds: Object.fromEntries(RESOURCE_KINDS.map((kind) => [kind, 0])) as Record<string, number>,
+    ruleTypes: Object.fromEntries(RESOURCE_RULE_TYPES.map((type) => [type, 0])) as Record<
+      string,
+      number
+    >,
+    byKind: groupStatsOf(RESOURCE_KINDS),
+    byRuleType: groupStatsOf(RESOURCE_RULE_TYPES),
+    aiTypes: Object.fromEntries(AI_MODEL_TYPES.map((type) => [type, 0])) as Record<string, number>,
+    aiEnabled: { all: 0, on: 0, off: 0 },
+    aiModels: 0,
+    aiEndpoints: 0,
+  };
+  for (const row of rows) {
+    const enabled = Boolean(row.enabled);
+    const thirdParty = Boolean(row.source_url);
+    if (enabled) stats.enabled += 1;
+    else stats.disabled += 1;
+    if (thirdParty) stats.thirdParty += 1;
+    stats.kinds[row.kind] = (stats.kinds[row.kind] || 0) + 1;
+    addGroupStats(stats.byKind[row.kind], enabled, thirdParty);
+    if (row.kind === 'rules') {
+      const ruleType = row.rule_type || 'proxy';
+      if (ruleType in stats.ruleTypes) stats.ruleTypes[ruleType] += 1;
+      addGroupStats(stats.byRuleType[ruleType], enabled, thirdParty);
+    }
+    if (row.kind === 'ai_model') {
+      stats.aiEnabled.all += 1;
+      stats.aiEnabled[enabled ? 'on' : 'off'] += 1;
+      const ai = aiView(row);
+      if (ai) {
+        stats.aiModels += aiModelCount(ai);
+        stats.aiEndpoints += aiEndpointUnion(ai).length;
+      }
+      for (const type of rowAiTypes(row)) {
+        if (type in stats.aiTypes) stats.aiTypes[type] += 1;
+      }
+    }
+  }
+  return stats;
+}
+
+/** AI 类型筛选：集群内存在该有效类型模型即命中。 */
+export function rowMatchesAiType(row: ResourceRow, model: string): boolean {
+  if (!model) return true;
+  return rowAiTypes(row).includes(model);
 }

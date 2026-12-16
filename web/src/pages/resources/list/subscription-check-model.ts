@@ -62,6 +62,8 @@ export interface SubscriptionChecksView {
   pagination: SubscriptionChecksPagination;
   summary: {
     total: number;
+    /** 服务端全量启用订阅数；缺失为 null（UI 显示 —/统计不可用）。 */
+    enabled: number | null;
     ok: number;
     failed: number;
     unknown: number;
@@ -122,6 +124,7 @@ export function normalizeSubscriptionChecks(
     },
     summary: {
       total: num(summary.total),
+      enabled: numOrNull(summary.enabled),
       ok: num(summary.ok),
       failed: num(summary.failed),
       unknown: num(summary.unknown),

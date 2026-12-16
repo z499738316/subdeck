@@ -136,6 +136,7 @@ function buildFromEngine(
 
 function overviewSummary(items: SubscriptionItem[]): {
   total: number;
+  enabled: number;
   ok: number;
   failed: number;
   unknown: number;
@@ -149,6 +150,7 @@ function overviewSummary(items: SubscriptionItem[]): {
 } {
   const summary = {
     total: items.length,
+    enabled: 0,
     ok: 0,
     failed: 0,
     unknown: 0,
@@ -161,6 +163,7 @@ function overviewSummary(items: SubscriptionItem[]): {
     running: 0,
   };
   for (const item of items) {
+    if (item.enabled) summary.enabled += 1;
     if (item.status === 'local') summary.local += 1;
     else if (item.status === 'ok') summary.ok += 1;
     else if (item.status === 'failed') summary.failed += 1;

@@ -63,6 +63,16 @@ const RESOURCE_MUTATION = dataOf(
   obj({ resource: RESOURCE_VIEW, warnings: WARNINGS }, ['resource', 'warnings']),
 );
 const RESOURCE_DETAIL = dataOf(RESOURCE_VIEW);
+const RESOURCE_GROUP_STATS = obj(
+  {
+    total: int({ minimum: 0 }),
+    enabled: int({ minimum: 0 }),
+    disabled: int({ minimum: 0 }),
+    thirdParty: int({ minimum: 0 }),
+  },
+  ['total', 'enabled', 'disabled', 'thirdParty'],
+);
+
 const RESOURCE_LIST_META = obj(
   {
     stats: obj(
@@ -84,6 +94,19 @@ const RESOURCE_LIST_META = obj(
           replace: int({ minimum: 0 }),
           toc: int({ minimum: 0 }),
         }),
+        byKind: obj({
+          rules: RESOURCE_GROUP_STATS,
+          tvbox_json: RESOURCE_GROUP_STATS,
+          legado_book_source: RESOURCE_GROUP_STATS,
+          opml: RESOURCE_GROUP_STATS,
+          raw: RESOURCE_GROUP_STATS,
+          ai_model: RESOURCE_GROUP_STATS,
+        }),
+        byRuleType: obj({
+          proxy: RESOURCE_GROUP_STATS,
+          replace: RESOURCE_GROUP_STATS,
+          toc: RESOURCE_GROUP_STATS,
+        }),
         aiTypes: obj({
           chat: int({ minimum: 0 }),
           embedding: int({ minimum: 0 }),
@@ -99,8 +122,23 @@ const RESOURCE_LIST_META = obj(
           on: int({ minimum: 0 }),
           off: int({ minimum: 0 }),
         }),
+        aiModels: int({ minimum: 0 }),
+        aiEndpoints: int({ minimum: 0 }),
       },
-      ['total', 'enabled', 'disabled', 'thirdParty', 'kinds', 'ruleTypes', 'aiTypes', 'aiEnabled'],
+      [
+        'total',
+        'enabled',
+        'disabled',
+        'thirdParty',
+        'kinds',
+        'ruleTypes',
+        'byKind',
+        'byRuleType',
+        'aiTypes',
+        'aiEnabled',
+        'aiModels',
+        'aiEndpoints',
+      ],
     ),
   },
   ['stats'],

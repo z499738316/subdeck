@@ -82,7 +82,13 @@ function seedW3ListFixture(context: Context) {
     ai_models: JSON.stringify([{ model: 'm-embed', enabled: true, type: 'embedding' }]),
     enabled: 1,
   });
-  seedResource(context.db, { slug: 'raw-doc', name: 'Raw Doc', kind: 'raw', enabled: 0 });
+  seedResource(context.db, {
+    slug: 'raw-doc',
+    name: 'Raw Doc',
+    kind: 'raw',
+    enabled: 0,
+    source_url: 'https://upstream.example.test/raw.txt',
+  });
   return proxyId;
 }
 
@@ -410,6 +416,7 @@ test('W3-1 列表：meta.stats 与严格参数', async (t) => {
   assert.equal(stats.total, 5);
   assert.equal(stats.enabled, 3);
   assert.equal(stats.disabled, 2);
+  assert.equal(stats.thirdParty, 1);
   assert.equal(stats.kinds.rules, 2);
   assert.equal(stats.kinds.ai_model, 2);
   assert.equal(stats.kinds.raw, 1);
@@ -420,6 +427,31 @@ test('W3-1 列表：meta.stats 与严格参数', async (t) => {
   assert.equal(stats.aiEnabled.all, 2);
   assert.equal(stats.aiEnabled.on, 2);
   assert.equal(stats.aiEnabled.off, 0);
+  assert.equal(stats.aiModels, 2);
+  assert.equal(stats.aiEndpoints, 2);
+  assert.deepEqual(stats.byKind, {
+    rules: { total: 2, enabled: 1, disabled: 1, thirdParty: 0 },
+    tvbox_json: { total: 0, enabled: 0, disabled: 0, thirdParty: 0 },
+    legado_book_source: { total: 0, enabled: 0, disabled: 0, thirdParty: 0 },
+    opml: { total: 0, enabled: 0, disabled: 0, thirdParty: 0 },
+    raw: { total: 1, enabled: 0, disabled: 1, thirdParty: 1 },
+    ai_model: { total: 2, enabled: 2, disabled: 0, thirdParty: 0 },
+  });
+  assert.deepEqual(stats.byRuleType, {
+    proxy: { total: 1, enabled: 1, disabled: 0, thirdParty: 0 },
+    replace: { total: 1, enabled: 0, disabled: 1, thirdParty: 0 },
+    toc: { total: 0, enabled: 0, disabled: 0, thirdParty: 0 },
+  });
+
+  // 全量统计不随搜索/筛选/分页变化。
+  for (const query of [
+    'kind=rules&page=1&pageSize=1',
+    'kind=rules&ruleType=replace&enabled=off&q=replace&page=1&pageSize=1',
+    'q=needle&page=1&pageSize=1',
+  ]) {
+    const filtered = json(await context.request('GET', `/api/v1/resources?${query}`));
+    assert.deepEqual(filtered.meta.stats, stats, query);
+  }
 
   for (const query of ['enabled=yes', 'ruleType=bad', 'model=bad']) {
     const res = await context.request('GET', `/api/v1/resources?${query}`);

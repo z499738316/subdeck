@@ -23,6 +23,10 @@ function LocationProbe() {
   return <span data-testid="location">{`${location.pathname}${location.search}`}</span>;
 }
 
+function group(total: number, enabled: number, disabled: number, thirdParty: number) {
+  return { total, enabled, disabled, thirdParty };
+}
+
 function statsOf(partial: Record<string, unknown> = {}) {
   return {
     total: 0,
@@ -38,6 +42,19 @@ function statsOf(partial: Record<string, unknown> = {}) {
       ai_model: 0,
     },
     ruleTypes: { proxy: 0, replace: 0, toc: 0 },
+    byKind: {
+      rules: group(0, 0, 0, 0),
+      tvbox_json: group(0, 0, 0, 0),
+      legado_book_source: group(0, 0, 0, 0),
+      opml: group(0, 0, 0, 0),
+      raw: group(0, 0, 0, 0),
+      ai_model: group(0, 0, 0, 0),
+    },
+    byRuleType: {
+      proxy: group(0, 0, 0, 0),
+      replace: group(0, 0, 0, 0),
+      toc: group(0, 0, 0, 0),
+    },
     aiTypes: {
       chat: 0,
       embedding: 0,

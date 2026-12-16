@@ -191,6 +191,19 @@ function statsOf(partial: Partial<ResourceListStats> = {}): ResourceListStats {
       ai_model: 2,
     },
     ruleTypes: { proxy: 0, replace: 0, toc: 0 },
+    byKind: {
+      rules: { total: 0, enabled: 0, disabled: 0, thirdParty: 0 },
+      tvbox_json: { total: 0, enabled: 0, disabled: 0, thirdParty: 0 },
+      legado_book_source: { total: 0, enabled: 0, disabled: 0, thirdParty: 0 },
+      opml: { total: 0, enabled: 0, disabled: 0, thirdParty: 0 },
+      raw: { total: 0, enabled: 0, disabled: 0, thirdParty: 0 },
+      ai_model: { total: 2, enabled: 1, disabled: 1, thirdParty: 0 },
+    },
+    byRuleType: {
+      proxy: { total: 0, enabled: 0, disabled: 0, thirdParty: 0 },
+      replace: { total: 0, enabled: 0, disabled: 0, thirdParty: 0 },
+      toc: { total: 0, enabled: 0, disabled: 0, thirdParty: 0 },
+    },
     aiTypes: {
       chat: 2,
       embedding: 1,
@@ -202,6 +215,8 @@ function statsOf(partial: Partial<ResourceListStats> = {}): ResourceListStats {
       moderation: 0,
     },
     aiEnabled: { all: 2, on: 1, off: 1 },
+    aiModels: 2,
+    aiEndpoints: 2,
     ...partial,
   };
 }
@@ -708,9 +723,10 @@ describe('AiModelsView · 服务端统计与分页', () => {
     });
     expect(element('stat-ai-clusters').textContent).toContain('5');
     expect(element('stat-ai-enabled').textContent).toContain('3');
-    expect(element('stat-ai-models').textContent).toContain('—');
-    expect(element('stat-ai-models').textContent).toContain('统计不可用');
-    expect(element('stat-ai-endpoints').textContent).toContain('—');
+    expect(element('stat-ai-models').textContent).toContain('2');
+    expect(element('stat-ai-models').textContent).not.toContain('统计不可用');
+    expect(element('stat-ai-endpoints').textContent).toContain('2');
+    expect(element('stat-ai-endpoints').textContent).not.toContain('统计不可用');
     expect(chipText('filter-ai-type-all')).toBe('全部类型5');
     expect(chipText('filter-ai-type-chat')).toBe('对话4');
     expect(chipText('filter-ai-type-embedding')).toBe('向量2');
@@ -720,6 +736,20 @@ describe('AiModelsView · 服务端统计与分页', () => {
     expect(chipText('filter-ai-enabled-off')).toBe('停用2');
     // 工具栏结果数来自服务端 pagination.total，不是 stats 总数。
     expect(screenText('ai-models-result-count')).toBe('共 1 个模型');
+  });
+
+  it('模型行/端点统计缺失时显示 — 与统计不可用', async () => {
+    await renderView({
+      resources: [clusterA],
+      stats: statsOf({
+        aiModels: undefined as unknown as number,
+        aiEndpoints: undefined as unknown as number,
+      }),
+    });
+    expect(element('stat-ai-models').textContent).toContain('—');
+    expect(element('stat-ai-models').textContent).toContain('统计不可用');
+    expect(element('stat-ai-endpoints').textContent).toContain('—');
+    expect(element('stat-ai-endpoints').textContent).toContain('统计不可用');
   });
 });
 

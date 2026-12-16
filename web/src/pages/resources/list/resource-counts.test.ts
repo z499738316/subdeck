@@ -9,6 +9,10 @@ import {
 
 type Stats = NonNullable<ResourceListResponse['meta']>['stats'];
 
+function group(total: number, enabled: number, disabled: number, thirdParty: number) {
+  return { total, enabled, disabled, thirdParty };
+}
+
 function statsOf(partial: Partial<Stats> = {}): ResourceListStats {
   return {
     total: 3,
@@ -17,6 +21,19 @@ function statsOf(partial: Partial<Stats> = {}): ResourceListStats {
     thirdParty: 1,
     kinds: { rules: 1, tvbox_json: 0, legado_book_source: 0, opml: 0, raw: 1, ai_model: 1 },
     ruleTypes: { proxy: 1, replace: 0, toc: 0 },
+    byKind: {
+      rules: group(1, 1, 0, 0),
+      tvbox_json: group(0, 0, 0, 0),
+      legado_book_source: group(0, 0, 0, 0),
+      opml: group(0, 0, 0, 0),
+      raw: group(1, 0, 1, 1),
+      ai_model: group(1, 1, 0, 0),
+    },
+    byRuleType: {
+      proxy: group(1, 1, 0, 0),
+      replace: group(0, 0, 0, 0),
+      toc: group(0, 0, 0, 0),
+    },
     aiTypes: {
       chat: 0,
       embedding: 1,
@@ -28,6 +45,8 @@ function statsOf(partial: Partial<Stats> = {}): ResourceListStats {
       moderation: 0,
     },
     aiEnabled: { all: 1, on: 1, off: 0 },
+    aiModels: 1,
+    aiEndpoints: 1,
     ...partial,
   };
 }

@@ -99,6 +99,10 @@ const ruleResource = {
   stats: {},
 };
 
+function group(total: number, enabled: number, disabled: number, thirdParty: number) {
+  return { total, enabled, disabled, thirdParty };
+}
+
 function statsOf(partial: Record<string, unknown> = {}) {
   return {
     total: 1,
@@ -107,6 +111,19 @@ function statsOf(partial: Record<string, unknown> = {}) {
     thirdParty: 0,
     kinds: { rules: 1, tvbox_json: 0, legado_book_source: 0, opml: 0, raw: 0, ai_model: 0 },
     ruleTypes: { proxy: 0, replace: 0, toc: 0 },
+    byKind: {
+      rules: group(1, 1, 0, 0),
+      tvbox_json: group(0, 0, 0, 0),
+      legado_book_source: group(0, 0, 0, 0),
+      opml: group(0, 0, 0, 0),
+      raw: group(0, 0, 0, 0),
+      ai_model: group(0, 0, 0, 0),
+    },
+    byRuleType: {
+      proxy: group(0, 0, 0, 0),
+      replace: group(0, 0, 0, 0),
+      toc: group(0, 0, 0, 0),
+    },
     aiTypes: {
       chat: 0,
       embedding: 0,
@@ -288,6 +305,46 @@ describe('「全部」列表·只渲染资源卡与服务端计数', () => {
     expect(chipText('filter-raw')).toBe('通用1');
     // 工具栏计数来自 pagination.total（当前查询匹配总数），不是 stats.total。
     expect(screen.getByText('共 1 个结果')).toBeInTheDocument();
+  });
+});
+
+describe('「全部」列表·类型页服务端分组统计', () => {
+  beforeEach(resetDefaults);
+
+  it('类型页统计卡取 byKind 分组全量计数，不显示统计不可用', async () => {
+    apiMocks.resources.mockResolvedValue(
+      resourcesPayload([], {
+        total: 0,
+        stats: {
+          total: 7,
+          enabled: 4,
+          disabled: 3,
+          thirdParty: 2,
+          kinds: { rules: 3, tvbox_json: 2, legado_book_source: 1, opml: 0, raw: 1, ai_model: 0 },
+          byKind: {
+            rules: group(3, 2, 1, 1),
+            tvbox_json: group(2, 2, 0, 1),
+            legado_book_source: group(1, 0, 1, 0),
+            opml: group(0, 0, 0, 0),
+            raw: group(1, 0, 1, 0),
+            ai_model: group(0, 0, 0, 0),
+          },
+        },
+      }),
+    );
+    renderWithProviders(<ResourcesPage />, { route: '/tvbox' });
+    await waitFor(() =>
+      expect(screen.getByTestId('stat-resource-type').textContent).toContain('2'),
+    );
+    expect(screen.getByTestId('stat-resource-type').textContent).toContain('TVBox');
+    expect(screen.getByTestId('stat-resource-enabled').textContent).toContain('2');
+    expect(screen.getByTestId('stat-resource-disabled').textContent).toContain('0');
+    expect(screen.getByTestId('stat-resource-third-party').textContent).toContain('1');
+    expect(screen.getByTestId('stat-grid').textContent).not.toContain('统计不可用');
+    expect(apiMocks.resources).toHaveBeenCalledWith(
+      expect.objectContaining({ page: 1, pageSize: 50, kind: 'tvbox_json' }),
+      expect.anything(),
+    );
   });
 });
 

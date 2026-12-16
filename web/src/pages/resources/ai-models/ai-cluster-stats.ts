@@ -207,8 +207,20 @@ export function aiClusterStatItems(
       value: numberValue(clusters),
       hint: hintFor(clusters),
     },
-    { key: 'ai-models', label: '模型行', icon: Layers, value: '—', hint: fallbackHint },
-    { key: 'ai-endpoints', label: '端点', icon: Network, value: '—', hint: fallbackHint },
+    {
+      key: 'ai-models',
+      label: '模型行',
+      icon: Layers,
+      value: numberValue(stats?.aiModels),
+      hint: hintFor(stats?.aiModels),
+    },
+    {
+      key: 'ai-endpoints',
+      label: '端点',
+      icon: Network,
+      value: numberValue(stats?.aiEndpoints),
+      hint: hintFor(stats?.aiEndpoints),
+    },
     {
       key: 'ai-enabled',
       label: '启用',

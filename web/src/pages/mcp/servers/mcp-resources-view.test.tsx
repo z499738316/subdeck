@@ -162,6 +162,10 @@ function factsOf(testId: string): Array<[string, string]> {
   ]);
 }
 
+function group(total: number, enabled: number, disabled: number, thirdParty: number) {
+  return { total, enabled, disabled, thirdParty };
+}
+
 function resourceStats() {
   return {
     total: 1,
@@ -170,6 +174,19 @@ function resourceStats() {
     thirdParty: 0,
     kinds: { rules: 1, tvbox_json: 0, legado_book_source: 0, opml: 0, raw: 0, ai_model: 0 },
     ruleTypes: { proxy: 0, replace: 0, toc: 0 },
+    byKind: {
+      rules: group(1, 1, 0, 0),
+      tvbox_json: group(0, 0, 0, 0),
+      legado_book_source: group(0, 0, 0, 0),
+      opml: group(0, 0, 0, 0),
+      raw: group(0, 0, 0, 0),
+      ai_model: group(0, 0, 0, 0),
+    },
+    byRuleType: {
+      proxy: group(0, 0, 0, 0),
+      replace: group(0, 0, 0, 0),
+      toc: group(0, 0, 0, 0),
+    },
     aiTypes: {
       chat: 0,
       embedding: 0,

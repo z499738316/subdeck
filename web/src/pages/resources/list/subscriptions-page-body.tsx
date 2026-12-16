@@ -21,6 +21,24 @@ import { SubscriptionCardGrid, SubscriptionEngineBanner } from './subscription-c
 type ResourcePageData = ReturnType<typeof useResourcePageData>;
 type SubscriptionPagination = NonNullable<ResourcePageData['pagination']>;
 
+function recoveringPageOf(pagination: SubscriptionPagination | null, page: number): boolean {
+  if (!pagination) return false;
+  if (pagination.total > 0) return page > pagination.totalPages;
+  return page > 1;
+}
+
+function useSubscriptionsPageRecovery(
+  pagination: SubscriptionPagination | null,
+  page: number,
+  replacePage: (page: number) => void,
+): void {
+  useEffect(() => {
+    if (!pagination) return;
+    if (pagination.total > 0 && page > pagination.totalPages) replacePage(pagination.totalPages);
+    else if (pagination.total === 0 && page > 1) replacePage(1);
+  }, [pagination, page, replacePage]);
+}
+
 function subscriptionStats(view: ResourcePageData['subscriptionView']): StatItem[] {
   if (!view) {
     const hint = '订阅不可用';
@@ -31,6 +49,7 @@ function subscriptionStats(view: ResourcePageData['subscriptionView']): StatItem
       { key: 'subscriptions-attention', label: '异常', icon: AlertTriangle, value: '—', hint },
     ];
   }
+  const enabled = view.summary.enabled;
   return [
     { key: 'subscriptions-total', label: '订阅', icon: RadioTower, value: view.summary.total },
     {
@@ -38,8 +57,8 @@ function subscriptionStats(view: ResourcePageData['subscriptionView']): StatItem
       label: '启用',
       icon: CheckCircle2,
       tone: 'success',
-      value: '—',
-      hint: '统计不可用',
+      value: enabled ?? '—',
+      hint: enabled === null ? '统计不可用' : undefined,
     },
     { key: 'subscriptions-nodes', label: '节点', icon: Network, value: '—', hint: '数据不足' },
     {
@@ -258,17 +277,10 @@ export function SubscriptionsBody({
   const view = data.subscriptionView;
   const items = view?.items ?? [];
   const pagination = data.subscriptions.data?.pagination ?? null;
-  const recovering = Boolean(
-    pagination && pagination.total > 0 && params.page > pagination.totalPages,
-  );
-  const loading = data.subscriptions.isPending || recovering;
   const page = params.page;
-  const replacePage = params.replacePage;
-  useEffect(() => {
-    if (!pagination) return;
-    if (pagination.total > 0 && page > pagination.totalPages) replacePage(pagination.totalPages);
-    else if (pagination.total === 0 && page > 1) replacePage(1);
-  }, [pagination, page, replacePage]);
+  const recovering = recoveringPageOf(pagination, page);
+  const loading = data.subscriptions.isPending || recovering;
+  useSubscriptionsPageRecovery(pagination, page, params.replacePage);
   return (
     <ResourceListShell
       testId="subscriptions-view"

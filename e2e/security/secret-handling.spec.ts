@@ -588,12 +588,15 @@ test('SEC-13 受保护聚合路由往返/刷新后仍识别已存密钥（N4-f�
     expect(tracker.urls.length, '初次加载应请求聚合列表').toBeGreaterThan(0);
     const initialRequests = tracker.urls.length;
 
-    // SPA 切到资源页会触发 RouteEffects 清空 secretVault；15s 内返回聚合页命中缓存。
+    // SPA 切到资源页会清空页面级密钥缓存；服务端筛选后主导航「聚合」指向
+    // `#/aggregates`（kind=all），与当前 `#/aggregates?kind=rules` 是不同查询键。
+    // 通过浏览器后退（SPA history back）返回同一查询键，15 秒内应命中 Query 缓存。
     const nav = page.locator('nav[aria-label="主导航"]');
     await nav.getByRole('link', { name: /资源/ }).click();
     await expect(page.getByTestId('page-resources')).toBeVisible();
-    await nav.getByRole('link', { name: /聚合/ }).click();
+    await page.goBack();
     await expect(page.getByTestId('page-aggregates')).toBeVisible();
+    expect(page.url(), '后退应回到同一聚合查询').toContain('#/aggregates?kind=rules');
     // 缓存对象里有非敏感布尔，vault 清空后仍应显示开关开、已存态与轮换/清除入口。
     await expectAggregateStoredState(page, aggregate);
     await page.waitForTimeout(400);

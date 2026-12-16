@@ -12,11 +12,9 @@ import {
   listAllResourceRowsForFilter,
   listFiltersOf,
   listResourceRows,
-  resourceListStats,
-  rowMatchesAiType,
 } from './repository.js';
 import { deleteResourceRow, insertResourceRow, updateResourceRow } from './write.js';
-import { resourceSummary, resourceView } from './view.js';
+import { resourceListStats, resourceSummary, resourceView, rowMatchesAiType } from './view.js';
 import {
   assertAiResource,
   createKey,
