@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-06
+updated: 2026-12-16
 canonical_for: ["docs-index"]
 supersedes: []
 ---
@@ -46,6 +46,7 @@ supersedes: []
 | `docs/ai-model-types.md` | AI 模型类型 | 8 类模型、端点矩阵、计费与预算口径 |
 | `docs/test-data-fixture.md` | 测试夹具 | `.testdata/` 脱敏夹具的生成与校验 |
 | `docs/tech-debt.md` | tech-debt（技术债） | 当前规模快照、门禁已知限制、a11y 与全项目审计待处理；历史台账已归档 |
+| `docs/dependency-decisions.md` | dependency-decisions（依赖与工具链裁决） | W2-2/W2-3/W2-4 逐项替换/保留结论、证据、重评触发条件 |
 | `docs/pipeline-artifacts.md` | pipeline-artifacts（任务产物治理） | 内部任务产物规则；内部流水线不随公开仓库发布 |
 
 ## 历史归档（不随公开仓库发布）

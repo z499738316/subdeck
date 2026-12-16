@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-15
+updated: 2026-12-16
 canonical_for: ["tech-debt"]
 supersedes: []
 ---
@@ -64,7 +64,7 @@ supersedes: []
 | 中 | API 超时/取消只覆盖响应头 | `web/src/lib/api/client.ts` | 超时与外部 abort 覆盖到 body 读取完成 |
 | 中 | 全仓 size/format 无阻断式 full run；gate base 两套解析 | `scripts/check-size.ts`、`scripts/check-format.ts`、`scripts/lib/gate-common.ts` 与 `gate-fingerprint.ts` | 增加可阻断 full 检查；合并 `resolveBase` |
 | 中 | root-only、realdata、perf 用例默认跳过，标准 CI 无覆盖 | `test/dockerfile-open-source.test.ts`、`test/monitor-install-*.test.ts`、`test/*-realdata.test.ts`、`test/fixture-perf.test.ts` | root 容器 job + skip 基线；受控 nightly/manual job |
-| 中 | 依赖/运行时版本漂移 | `.npmrc` 的全局 `legacy-peer-deps`、CI/Dockerfile 的 Node 固定值、`@types/node` 26.6.7 | 收敛 `node-version-file`，类型版本对齐，复查 peer 兼容 |
+| 低 | 工具链 peer 依赖：`eslint-plugin-jsx-a11y@6.10.2` 的 peer 只声明 `eslint ^3–^9`，项目使用 `eslint@10.15.0`，保留 `.npmrc` 的 `legacy-peer-deps=true`（Node 单一来源与 `@types/node` 26.6.12 已在 W2-4 收敛） | `.npmrc`、`docs/coding-standards.md` §24.1 | 升级 `eslint-plugin-jsx-a11y` 声明支持 ESLint 10 后移除并做干净 `npm ci` 验证；证据与重评触发条件见 `docs/dependency-decisions.md` |
 | 中 | 测试/运行临时目录残留：`/tmp` 累积 `subdeck-*` 目录与测试生成的 `secret.key`，部分测试未清理 | `test/**` teardown、`scripts/e2e-sharded.ts` | 清理残留；补测试临时目录清理与 CI/门禁检查 |
 | 中 | 外置 Sub-Store API 免私网校验：`SUBSTORE_API_URL` 可为远程/内网，管理员配置视为受信 | `src/modules/b3b/substore-client.ts` | 06-decision-01 裁决保持现状；4.12.0 只统一 HTTP 客户端（单次解析并绑定），如需私网校验单独立项 |
 | 低 | 不支持出站环境代理（`HTTP(S)_PROXY`/`ALL_PROXY`）：应用不读取也不新增代理开关 | `src/infra/outbound-http.ts` | 06-decision-01 裁决按现状（TUN/fake-IP 由系统网络层处理）；如需环境代理另行立项 |

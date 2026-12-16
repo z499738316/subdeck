@@ -25,13 +25,9 @@ const workflows = Object.fromEntries(
 const ciWorkflows = Object.fromEntries(
   CI_WORKFLOWS.map((name) => [name, read(`.github/workflows/${name}`)]),
 );
-const pkg = JSON.parse(read('package.json'));
 
-function nodeMinimum() {
-  const engines = String(pkg.engines?.node || '');
-  const match = /(\d+\.\d+\.\d+)/.exec(engines);
-  assert.ok(match, `package.json engines.node 缺少最低版本：${engines}`);
-  return match[1];
+function setupNodeCount(text: string) {
+  return [...text.matchAll(/uses:\s*actions\/setup-node@/g)].length;
 }
 
 function checkoutBlocks(text: string) {
@@ -84,13 +80,17 @@ test('所有 checkout 关闭凭据持久化', () => {
   }
 });
 
-test('Node 版本与 package.json engines 一致', () => {
-  const minimum = nodeMinimum();
-  const versions = Object.values(workflows).flatMap((text) =>
-    [...text.matchAll(/node-version:\s*['"]?([0-9][^'"\s]*)['"]?/g)].map((match) => match[1]),
-  );
-  assert.ok(versions.length > 0, 'workflow 未设置 node-version');
-  for (const version of versions) assert.equal(version, minimum);
+test('Node 版本统一引用 .node-version，不再硬编码版本号', () => {
+  assert.match(read('.node-version'), /^\d+\.\d+\.\d+\n$/);
+  let total = 0;
+  for (const [name, text] of Object.entries(workflows)) {
+    const setupCount = setupNodeCount(text);
+    const fileRefs = [...text.matchAll(/node-version-file:\s*['"]?\.node-version['"]?/g)];
+    assert.equal(fileRefs.length, setupCount, `${name} 的 setup-node 必须全部引用 .node-version`);
+    assert.doesNotMatch(text, /^\s*node-version\s*:/m, `${name} 不得硬编码 node-version`);
+    total += setupCount;
+  }
+  assert.ok(total > 0, 'workflow 未设置 setup-node');
 });
 
 test('CI 覆盖静态检查/测试/门禁/审计命令', () => {

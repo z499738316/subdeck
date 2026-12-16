@@ -2,7 +2,7 @@
  * WebDAV 传输层（R12/R13/R15）：固定已校验地址、同源重定向逐跳复检、
  * 响应体硬上限（超限即销毁请求）与单次操作总 deadline（可注入时钟）。
  */
-import { pinAddress } from './url.js';
+import { MAX_REMOTE_URL_LENGTH, pinAddress } from './url.js';
 import type { BackupReadStream } from '../fs-ops.js';
 import type { LookupFn, PinnedAddress } from './url.js';
 
@@ -337,7 +337,15 @@ export async function requestWithRedirects(
         status: response.status,
       });
     }
-    if (next.protocol !== 'https:' || next.origin !== baseOrigin) {
+    if (
+      next.protocol !== 'https:' ||
+      next.origin !== baseOrigin ||
+      next.username ||
+      next.password ||
+      next.search ||
+      next.hash ||
+      next.href.length > MAX_REMOTE_URL_LENGTH
+    ) {
       throw new BackupRemoteError('unsafe_redirect', '重定向地址被拒绝', {
         status: response.status,
       });

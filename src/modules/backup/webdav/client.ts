@@ -94,26 +94,37 @@ function sleepDefault(ms: number): Promise<void> {
 
 const XML_ENTITY = /&(?:(#x[0-9a-f]+)|(#\d+)|(amp|lt|gt|quot|apos));/gi;
 
+function decodeCodePoint(raw: number): string | null {
+  if (!Number.isSafeInteger(raw) || raw <= 0 || raw > 0x10ffff) return null;
+  if (raw >= 0xd800 && raw <= 0xdfff) return null;
+  if (raw < 0x20 && raw !== 0x9 && raw !== 0xa && raw !== 0xd) return null;
+  return String.fromCodePoint(raw);
+}
+
+function decodeXmlEntity(match: string, hex?: string, dec?: string, named?: string): string {
+  if (hex) return decodeCodePoint(Number.parseInt(hex.slice(2), 16)) ?? match;
+  if (dec) return decodeCodePoint(Number.parseInt(dec.slice(1), 10)) ?? match;
+  switch (String(named).toLowerCase()) {
+    case 'amp':
+      return '&';
+    case 'lt':
+      return '<';
+    case 'gt':
+      return '>';
+    case 'quot':
+      return '"';
+    case 'apos':
+      return "'";
+    default:
+      return match;
+  }
+}
+
 function decodeXml(value: unknown): string {
-  // 单次扫描解码，避免先解数字实体、再解 &amp; 造成的双重解码。
-  return String(value).replace(XML_ENTITY, (match, hex, dec, named) => {
-    if (hex) return String.fromCodePoint(Number.parseInt(hex, 16));
-    if (dec) return String.fromCodePoint(Number.parseInt(dec, 10));
-    switch (String(named).toLowerCase()) {
-      case 'amp':
-        return '&';
-      case 'lt':
-        return '<';
-      case 'gt':
-        return '>';
-      case 'quot':
-        return '"';
-      case 'apos':
-        return "'";
-      default:
-        return match;
-    }
-  });
+  // 单次扫描解码，避免先解数字实体、再解 &amp; 造成的双重解码；非法码点保持原文不抛错。
+  return String(value).replace(XML_ENTITY, (match, hex, dec, named) =>
+    decodeXmlEntity(match, hex, dec, named),
+  );
 }
 
 /** 从 PROPFIND 响应提取 href（大小写不敏感，忽略命名空间前缀）；超条目上限时标记 truncated。 */
@@ -121,10 +132,13 @@ export function parsePropfindHrefs(
   body: unknown,
   limit = MAX_LIST_ENTRIES,
 ): { hrefs: string[]; truncated: boolean } {
+  const text = String(body || '');
+  // 多状态响应不应携带 DTD/实体声明：fail-closed 交给上层按 list_failed 处理，不展开实体。
+  if (/<!\s*(?:DOCTYPE|ENTITY)\b/i.test(text)) return { hrefs: [], truncated: true };
   const hrefs: string[] = [];
   let truncated = false;
   const pattern = /<(?:\w+:)?href\b[^>]*>([\s\S]*?)<\/(?:\w+:)?href>/gi;
-  for (const match of String(body || '').matchAll(pattern)) {
+  for (const match of text.matchAll(pattern)) {
     const href = decodeXml(match[1]).trim();
     if (!href) continue;
     if (hrefs.length >= limit) {

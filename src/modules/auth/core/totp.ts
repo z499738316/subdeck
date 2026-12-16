@@ -95,6 +95,7 @@ export function findTotpStep(
   } catch {
     return null;
   }
+  if (key.length === 0) return null;
   const counter = Math.floor(Number(timestamp) / stepMs);
   for (let offset = -window; offset <= window; offset += 1) {
     const expected = hotp(key, counter + offset, digits);

@@ -59,6 +59,7 @@ type TarEntry = {
 type TarStreamOptions = {
   allowedNames: string[];
   maxTotalBytes: number;
+  maxEntries: number;
   onEntry: (entry: TarEntry) => Promise<void>;
 };
 
@@ -269,6 +270,7 @@ async function extractEntries(
   const parseTask = readTarGzStream(gunzip, {
     allowedNames: [...allowed],
     maxTotalBytes: MAX_TOTAL_BYTES,
+    maxEntries: allowed.size,
     async onEntry({ name, size, chunks }) {
       if ((name === 'manifest.json' || name === 'SHA256SUMS') && size > TEXT_ENTRY_LIMIT) {
         throw new TarArchiveError('清单条目过大');
@@ -291,7 +293,15 @@ async function extractEntries(
       hashes.set(name, hash.digest('hex'));
     },
   } as TarStreamOptions);
-  await Promise.all([pipeline(source, gunzip), parseTask]);
+  const pipeTask = pipeline(source, gunzip);
+  try {
+    await Promise.all([pipeTask, parseTask]);
+  } catch (err) {
+    gunzip.destroy();
+    source.destroy();
+    await Promise.all([pipeTask.catch(() => undefined), parseTask.catch(() => undefined)]);
+    throw err;
+  }
   return { tempNames, hashes };
 }
 

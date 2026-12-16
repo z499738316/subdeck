@@ -321,6 +321,16 @@ function writeInventory(): number {
   return 0;
 }
 
+function writeNodeVersionFile(nodeVersion: string): void {
+  const nodeVersionFile = path.join(CHECK_ROOT, '.node-version');
+  const nodeVersionText = `${nodeVersion}\n`;
+  if (
+    !fs.existsSync(nodeVersionFile) ||
+    fs.readFileSync(nodeVersionFile, 'utf8') !== nodeVersionText
+  )
+    fs.writeFileSync(nodeVersionFile, nodeVersionText);
+}
+
 function syncDockerPins(): number {
   const dockerfile = fs.readFileSync(path.join(CHECK_ROOT, 'Dockerfile'), 'utf8');
   const nodePins = [
@@ -331,6 +341,9 @@ function syncDockerPins(): number {
   const node = nodePins[0];
   if (!node || nodePins.some((pin) => pin.tag !== node.tag || pin.digest !== node.digest))
     throw new Error('Dockerfile 必须使用唯一固定的 node:<tag>@sha256:<digest>');
+  const nodeVersion = /^(\d+\.\d+\.\d+)-alpine$/.exec(node.tag)?.[1];
+  if (!nodeVersion)
+    throw new Error('Dockerfile node 基础镜像 tag 必须为 <semver>-alpine，供 .node-version 同步');
   const vmMatch =
     /^FROM victoriametrics\/victoria-metrics:(v\d+\.\d+\.\d+)@sha256:([0-9a-f]{64}) AS vm$/m.exec(
       dockerfile,
@@ -372,6 +385,7 @@ function syncDockerPins(): number {
       `Docker 镜像内置固定版本 VictoriaMetrics（\`${vm.tag}\``,
     ],
   ]);
+  writeNodeVersionFile(nodeVersion);
   console.log(`docker-pins:write — node:${node.tag} / victoriametrics:${vm.tag}`);
   return 0;
 }
