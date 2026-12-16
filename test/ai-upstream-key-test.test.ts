@@ -421,7 +421,18 @@ test('全局并发上限 4：不同密钥同时测试时超出的请求返回 40
     assert.equal(busy[0].body.error.code, 'upstream_key_test_busy');
   } finally {
     instance = previousInstance;
-    await concurrentInstance.dispose();
-    await upstream.close();
+    try {
+      await concurrentInstance.dispose();
+    } finally {
+      await upstream.close();
+      try {
+        const stat = fs.lstatSync(concurrentDir);
+        if (!stat.isSymbolicLink() && stat.isDirectory()) {
+          fs.rmSync(concurrentDir, { recursive: true, force: true });
+        }
+      } catch {
+        /* 已由 dispose 清理 */
+      }
+    }
   }
 });

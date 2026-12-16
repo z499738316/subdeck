@@ -235,6 +235,34 @@ test('screenshots exist and are valid PNG files', () => {
   }
 });
 
+test('English docs cover secret.key scope, manual snapshot export and AI model/endpoint counts', () => {
+  const readme = read('README.en.md');
+  const deployment = read('docs/en/deployment.md');
+  const security = read('docs/en/security.md');
+  assert.match(readme, /does not generate `secret\.key` automatically/);
+  assert.match(readme, /subscription access tokens/);
+  assert.match(
+    readme,
+    /8 model types \(chat, embedding, rerank, TTS, ASR, image, video and moderation\)/,
+  );
+  assert.match(readme, /11 built-in endpoint\/protocol presets/);
+  assert.match(
+    deployment,
+    /`data\/secret\.key` is not created automatically on first initialization/,
+  );
+  assert.doesNotMatch(deployment, /is created on first initialization/);
+  assert.match(deployment, /AI model upstream keys/);
+  assert.match(deployment, /off-site backup WebDAV credentials/);
+  assert.match(deployment, /manual online snapshot download/);
+  assert.match(
+    deployment,
+    /does not offer browsing, downloading, deleting, renaming, restoring or decrypting automated backup packages/,
+  );
+  assert.match(security, /32-byte AES-256-GCM key/);
+  assert.match(security, /Profile version snapshots are plaintext/);
+  assert.match(security, /does not create `secret\.key` automatically/);
+});
+
 test('English docs do not contain real domains, emails or IPs', () => {
   for (const file of ['README.en.md', ...englishDocFiles()]) {
     scanText(read(file), file);

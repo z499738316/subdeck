@@ -1,17 +1,25 @@
 /* B5b MCP servers/export/public-url handler 实现（13 操作，路由定义在 b5b-mcp-servers-routes.js）。 */
 import { HttpError } from '../../../infra/errors.js';
-import { paginationOf, readPagination } from '../../../modules/b3b/pagination.js';
 import {
   adminUsername,
   audit,
+  countField,
   filterAuditDetail,
+  matchesTextQuery,
   publicInfoFor,
+  queryText,
+  requestAbortSignal,
   sendCreated,
   sendData,
   sendList,
-  requestAbortSignal,
   sendNoContent,
+  slice,
+  textIncludes,
   writeAudit,
+} from './b5b-mcp-route-utils.js';
+import type {
+  HandlerReply as RouteReply,
+  HandlerRequest as RouteRequest,
 } from './b5b-mcp-route-utils.js';
 import { denyPatQueryFlag, denyPatRequest } from './pat-cookie-only.js';
 
@@ -156,43 +164,6 @@ interface RouteContext {
   getAuthService?: () => Promise<{ getAdminUsername?: () => unknown }>;
 }
 
-/** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
-interface RouteRequest {
-  body: Record<string, unknown>;
-  query?: Record<string, unknown>;
-  params: Record<string, string>;
-  headers?: Record<string, unknown>;
-  auth?: { kind?: unknown; permission?: unknown };
-  id?: unknown;
-  raw: {
-    url?: string;
-    headers?: Record<string, string | string[] | undefined>;
-    socket?: { remoteAddress?: string; [key: symbol]: unknown };
-    connection?: { remoteAddress?: string };
-  };
-}
-
-/** Fastify reply seam。 */
-interface RouteReply {
-  raw?: {
-    once?: (event: string, listener: () => void) => unknown;
-    removeListener?: (event: string, listener: () => void) => unknown;
-    writableEnded?: boolean;
-  };
-  header(name: string, value: string): RouteReply;
-  type(value: string): RouteReply;
-  code(status: number): RouteReply;
-  send(payload?: unknown): unknown;
-}
-
-function slice(items: unknown[], query: unknown) {
-  const { page, pageSize, offset } = readPagination(query || {});
-  return {
-    page: items.slice(offset, offset + pageSize),
-    pagination: paginationOf({ page, pageSize, total: items.length }),
-  };
-}
-
 function builtinLocked() {
   return new HttpError(400, '内置 MCP 只允许修改 enabled', { code: 'builtin_locked' });
 }
@@ -220,15 +191,30 @@ export async function handleListServers(
   const info = publicInfoFor(context, request);
   const resources = context.b5b.admin.repo
     .listResourceRows()
-    .map((row) => context.b5b.admin.resources.serialize(row, info));
-  const builtin = context.b5b.admin.builtinConfig.builtinMcpServerItem(info);
+    .map((row) => context.b5b.admin.resources.serialize(row, info)) as unknown as Array<
+    Record<string, unknown>
+  >;
+  const builtin = context.b5b.admin.builtinConfig.builtinMcpServerItem(info) as Record<
+    string,
+    unknown
+  >;
+  const filtered = matchesTextQuery(resources, request.query, ['name', 'slug']);
   // 01 §3：data 只含外部项，内置项放 meta.builtin（不再双份）。
-  const page = slice(resources, request.query);
+  const page = slice(filtered, request.query);
+  const externalTools = resources.reduce((sum, item) => sum + countField(item.toolCount), 0);
+  const builtinTools = countField(builtin.totalToolCount ?? builtin.toolCount);
+  const enabledExternal = resources.filter((item) => item.enabled === true).length;
   return sendList(reply, page.page, page.pagination, {
     ...info,
     builtin,
     builtinCount: 1,
     serverCount: resources.length,
+    stats: {
+      total: resources.length + 1,
+      enabled: enabledExternal + (builtin.enabled === true ? 1 : 0),
+      builtin: 1,
+      tools: externalTools + builtinTools,
+    },
   });
 }
 
@@ -512,7 +498,10 @@ export async function handleListServerTokens(
   const id = Number(request.params.id);
   const admin = context.b5b.admin;
   if (id !== 0) admin.resources.assertExists(id);
-  const items = admin.tokens.list({ endpointType: 'resource', endpointId: id });
+  const items = admin.tokens.list({ endpointType: 'resource', endpointId: id }).filter((item) => {
+    const needle = queryText(request.query);
+    return !needle || textIncludes((item as { name?: unknown }).name, needle);
+  });
   const page = slice(items, request.query);
   return sendList(reply, page.page, page.pagination, {
     summary: admin.tokens.summaryFor({ endpointType: 'resource', endpointId: id }),

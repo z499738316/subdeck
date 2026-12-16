@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ResourceValidationResponse } from '@/lib/contracts/generated';
 import { normalizeValidation, validationStatus } from './validation-model';
 
-const PAGINATION = { page: 1, pageSize: 200, total: 0, totalPages: 0, hasMore: false };
+const PAGINATION = { page: 1, pageSize: 50, total: 0, totalPages: 1, hasMore: false };
 
 function response(partial: Partial<ResourceValidationResponse> = {}): ResourceValidationResponse {
   return {
@@ -44,11 +44,18 @@ describe('normalizeValidation', () => {
     expect(view.summary).toEqual({ resources: 3, clean: 1, withIssues: 2, errors: 3, warnings: 1 });
     expect(view.items[0].errors).toEqual(['坏规则']);
     expect(view.items[1].warnings).toEqual(['缺少换行']);
+    expect(view.pagination).toEqual({
+      page: 1,
+      pageSize: 50,
+      total: 2,
+      totalPages: 1,
+      hasMore: false,
+    });
   });
 });
 
-describe('normalizeValidation 派生计数', () => {
-  it('derives counts from items when meta.summary is absent', () => {
+describe('normalizeValidation 不按当页条目推算 summary', () => {
+  it('does not derive summary counts from items when meta.summary is absent', () => {
     const view = normalizeValidation(
       response({
         data: [
@@ -68,16 +75,36 @@ describe('normalizeValidation 派生计数', () => {
         pagination: { ...PAGINATION, total: 2 },
       }),
     );
-    expect(view.summary.resources).toBe(2);
-    expect(view.summary.withIssues).toBe(1);
-    expect(view.summary.errors).toBe(2);
-    expect(view.summary.warnings).toBe(1);
+    expect(view.summary).toEqual({
+      resources: 0,
+      clean: 0,
+      withIssues: 0,
+      errors: 0,
+      warnings: 0,
+    });
+    expect(view.pagination.total).toBe(2);
   });
 
   it('handles an empty response without throwing', () => {
     const view = normalizeValidation(response());
     expect(view.items).toEqual([]);
     expect(view.summary.withIssues).toBe(0);
+    expect(view.pagination.totalPages).toBe(1);
+  });
+
+  it('falls back to total=items.length and totalPages=1 when pagination is missing', () => {
+    const legacy = {
+      data: [{ id: 1, name: 'A', slug: 'a', kind: 'raw', issues: [] }],
+      meta: { summary: { resources: 1, withIssues: 1 } },
+    } as unknown as ResourceValidationResponse;
+    const view = normalizeValidation(legacy);
+    expect(view.pagination).toEqual({
+      page: 1,
+      pageSize: 50,
+      total: 1,
+      totalPages: 1,
+      hasMore: false,
+    });
   });
 });
 

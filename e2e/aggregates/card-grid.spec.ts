@@ -46,7 +46,7 @@ const MCP_NAME = `${PREFIX}MCP聚合`;
 const LONG_NAME = `${CORE}${'超长聚合名称'.repeat(9)}`;
 const CARD_SELECTOR = '[data-testid="page-aggregates"] article[data-testid^="card-"]';
 const MCP_AGGREGATIONS_ROUTE = /\/api\/v1\/mcp\/aggregations(\?.*)?$/;
-const EMPTY_PAGINATION = { page: 1, pageSize: 200, total: 0, totalPages: 1, hasMore: false };
+const EMPTY_PAGINATION = { page: 1, pageSize: 50, total: 0, totalPages: 1, hasMore: false };
 
 let api: APIRequestContext;
 const resources: ResourceFixture[] = [];
@@ -743,17 +743,17 @@ test('长名称/路径单行截断、元信息最多两行且 title 为全文', 
 });
 
 async function assertMcpCardStandardChrome(page: Page, fixture: { id: number }): Promise<Locator> {
-  // 全部类型：MCP 卡与普通聚合卡进入同一网格，同一标准卡外框与固定高度。
-  await gotoHash(page, '#/aggregates');
+  // 2.4.0 后 MCP 聚合只在 kind=mcp 独立网格展示，仍是同一标准卡外框与固定高度。
+  await gotoHash(page, '#/aggregates?kind=mcp');
   const mcpCard = page.getByTestId(`card-mcp-${fixture.id}`);
   await expect(
     page.getByTestId('aggregates-grid').getByTestId(`card-mcp-${fixture.id}`),
   ).toBeVisible();
-  await expect(page.getByTestId(cardTestId('rulesProxy'))).toBeVisible();
   const classes = await page
     .locator(CARD_SELECTOR)
     .evaluateAll((elements) => elements.map((element) => element.getAttribute('class') ?? ''));
-  expect(new Set(classes).size, 'MCP 与普通聚合同一标准卡').toBe(1);
+  expect(classes.length, 'MCP 筛选下只渲染 MCP 卡').toBeGreaterThan(0);
+  expect(new Set(classes).size, 'MCP 卡片使用同一标准卡').toBe(1);
   for (const value of classes) expect(value).toContain('sd-card');
   const fixedHeight = await cardHeightToken(page);
   expect(fixedHeight, '≥720 最小高 280').toBeCloseTo(280, 1);
@@ -806,7 +806,7 @@ async function assertMcpCardPhoneGeometry(page: Page, fixture: { id: number }): 
   await expectNoPageOverflow(page);
 }
 
-test('MCP 并入聚合页：真实计数、同一标准网格、kind=mcp 只显示 MCP 卡', async ({ page }) => {
+test('MCP 聚合独立筛选：计数来自接口、「全部」不混排、kind=mcp 只显示 MCP 卡', async ({ page }) => {
   expect(mcpAggregation, 'MCP 聚合夹具已创建').not.toBeNull();
   const fixture = mcpAggregation!;
   await openList(page, { width: 1440, height: 900 }, CORE);
@@ -818,19 +818,20 @@ test('MCP 并入聚合页：真实计数、同一标准网格、kind=mcp 只显�
   await expect(chip).not.toHaveText(/—/);
   const listResponse = await api.get(`${BASE_PATH}/api/v1/mcp/aggregations`);
   expect(listResponse.status()).toBe(200);
-  const mcpTotal = ((await listResponse.json()) as { data: unknown[] }).data.length;
+  const mcpTotal = ((await listResponse.json()) as { pagination: { total: number } }).pagination
+    .total;
   expect(mcpTotal, 'MCP 计数来自真实接口').toBeGreaterThanOrEqual(1);
   await expect(chip).toContainText(String(mcpTotal));
   await expect(page.getByTestId('filter-all')).toHaveAttribute('aria-pressed', 'true');
-
-  const mcpCard = await assertMcpCardStandardChrome(page, fixture);
+  await expect(page.getByTestId(`card-mcp-${fixture.id}`)).toHaveCount(0);
+  await expect(page.getByTestId(cardTestId('rulesProxy'))).toBeVisible();
 
   // MCP 筛选：URL kind=mcp，只显示 MCP 卡，chip 的 aria-pressed 跟随。
   await chip.click();
   await expect(page).toHaveURL(/kind=mcp/);
   await expect(chip).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByTestId('filter-all')).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.locator(CARD_SELECTOR)).toHaveCount(mcpTotal);
+  const mcpCard = await assertMcpCardStandardChrome(page, fixture);
   await expect(page.locator('[data-testid^="card-mcp-"]')).toHaveCount(mcpTotal);
   await expect(
     page.locator(
@@ -993,9 +994,9 @@ test('状态：骨架与真实网格同列、错误态可重试', async ({ page 
     }),
   );
   await page.reload();
-  // 2.4.0 起普通聚合与 MCP 合并为同一列表，单侧失败用行内错误，不占用页面级错误态。
-  await expect(page.getByTestId('error-normal-inline')).toBeVisible();
-  await expect(page.getByTestId('state-error')).toHaveCount(0);
+  // 「全部」只列普通聚合：普通失败显示页面级错误态与重试。
+  await expect(page.getByTestId('state-error')).toBeVisible();
+  await expect(page.getByTestId('error-normal-inline')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '重试' })).toBeVisible();
   await expectNoPageOverflow(page);
   await unrouteAggregateList(page);
@@ -1017,7 +1018,20 @@ test('状态：筛选无命中与页面空态', async ({ page }) => {
   await fulfillAggregateList(
     page,
     200,
-    JSON.stringify({ data: [], pagination: EMPTY_PAGINATION, meta: { formats: [] } }),
+    JSON.stringify({
+      data: [],
+      pagination: EMPTY_PAGINATION,
+      meta: {
+        formats: [],
+        stats: {
+          total: 0,
+          enabled: 0,
+          protected: 0,
+          expired: 0,
+          kinds: { substore: 0, rules: 0, tvbox: 0, ai: 0, book_source: 0, profile: 0, file: 0 },
+        },
+      },
+    }),
   );
   await fulfillMcpList(
     page,
@@ -1032,6 +1046,7 @@ test('状态：筛选无命中与页面空态', async ({ page }) => {
         warning: null,
         configuredInvalid: false,
         aggregationCount: 0,
+        stats: { total: 0, enabled: 0, expired: 0, protected: 0 },
       },
     }),
   );

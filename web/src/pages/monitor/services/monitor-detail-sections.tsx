@@ -329,14 +329,21 @@ export function MonitorDetailNotification({
 }) {
   const text = notificationText(notification, loading);
   return (
-    <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border-soft pt-3 text-meta text-muted">
+    <div
+      className="mt-3 flex flex-wrap items-center gap-2 border-t border-border-soft pt-3 text-meta text-muted"
+      data-testid="monitor-last-notification"
+    >
       <Bell aria-hidden className="size-4 text-info" />
-      <span className="min-w-0 break-words" title={text}>
+      <span
+        role={loading ? 'status' : undefined}
+        className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]"
+        title={text}
+      >
         {text}
       </span>
       <Link
         to="/settings?section=notify"
-        className="ml-auto font-semibold text-accent underline-offset-4 hover:underline"
+        className="ml-auto shrink-0 font-semibold text-accent underline-offset-4 hover:underline"
       >
         通知设置
       </Link>

@@ -4,20 +4,22 @@ import { AlertTriangle, CheckCircle2, Network, RadioTower, RefreshCw } from 'luc
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
+import { ListPagination } from '@/components/common/list-pagination';
 import { RefreshFailedBanner } from '@/components/common/refresh-failed-banner';
 import { StatStrip, type StatItem } from '@/components/common/page-toolbar';
 import { ResourceCardSkeletons } from '@/components/common/resource-card-grid';
 import { ResourceTypeNav } from '@/components/common/resource-type-nav';
 import { SearchInput } from '@/components/common/search-input';
+import { formatNumber } from '@/lib/format';
 import type { ResourcePageParams } from './use-resources-page';
 import type { useResourcePageData } from './use-resource-page-data';
 import { useListBackState } from '@/app/use-list-back-state';
 import { ResourceCreateAction } from './resource-create-action';
 import { ResourceListShell } from './resource-list-shell';
 import { SubscriptionCardGrid, SubscriptionEngineBanner } from './subscription-cards';
-import { subscriptionMatchesQuery } from './subscription-check-model';
 
 type ResourcePageData = ReturnType<typeof useResourcePageData>;
+type SubscriptionPagination = NonNullable<ResourcePageData['pagination']>;
 
 function subscriptionStats(view: ResourcePageData['subscriptionView']): StatItem[] {
   if (!view) {
@@ -29,7 +31,6 @@ function subscriptionStats(view: ResourcePageData['subscriptionView']): StatItem
       { key: 'subscriptions-attention', label: '异常', icon: AlertTriangle, value: '—', hint },
     ];
   }
-  const enabled = view.items.filter((item) => item.enabled).length;
   return [
     { key: 'subscriptions-total', label: '订阅', icon: RadioTower, value: view.summary.total },
     {
@@ -37,7 +38,8 @@ function subscriptionStats(view: ResourcePageData['subscriptionView']): StatItem
       label: '启用',
       icon: CheckCircle2,
       tone: 'success',
-      value: enabled,
+      value: '—',
+      hint: '统计不可用',
     },
     { key: 'subscriptions-nodes', label: '节点', icon: Network, value: '—', hint: '数据不足' },
     {
@@ -94,14 +96,17 @@ function subscriptionsNoMatchState({ onClear }: { onClear: () => void }) {
 function SubscriptionsToolbar({
   params,
   data,
-  count,
+  total,
+  loading,
   onCreate,
 }: {
   params: ResourcePageParams;
   data: ResourcePageData;
-  count: number;
+  total: number | null;
+  loading: boolean;
   onCreate: () => void;
 }) {
+  const countText = loading ? '加载中…' : total === null ? '—' : `共 ${formatNumber(total)} 个订阅`;
   return (
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
       <SearchInput
@@ -112,8 +117,12 @@ function SubscriptionsToolbar({
         label="搜索代理订阅"
         className="max-w-[380px]"
       />
-      <span className="text-meta text-muted" aria-live="polite">
-        {data.subscriptions.isPending ? '加载中…' : `${count} 个订阅`}
+      <span
+        className="text-meta text-muted"
+        aria-live="polite"
+        data-testid="subscriptions-result-count"
+      >
+        {countText}
       </span>
       <div className="ml-auto flex flex-wrap items-center gap-2 max-md:w-full max-md:justify-end">
         <Button
@@ -133,63 +142,103 @@ function SubscriptionsToolbar({
   );
 }
 
+function subscriptionsErrorState(data: ResourcePageData) {
+  return (
+    <div data-testid="state-error">
+      <ErrorState
+        title="代理订阅加载失败"
+        error={data.subscriptions.error}
+        onRetry={() => void data.subscriptions.refetch()}
+      />
+    </div>
+  );
+}
+
+function subscriptionsRefreshBanner(data: ResourcePageData) {
+  if (!(Boolean(data.subscriptions.data) && data.subscriptions.isError)) return null;
+  return (
+    <RefreshFailedBanner
+      message="代理订阅刷新失败，数据可能不是最新"
+      onRetry={() => void data.subscriptions.refetch()}
+      testId="subscriptions-refresh-error"
+    />
+  );
+}
+
+function subscriptionsCardsContent(
+  items: NonNullable<ResourcePageData['subscriptionView']>['items'],
+  pagination: SubscriptionPagination | null,
+  onPageChange: (page: number) => void,
+) {
+  return (
+    <>
+      <SubscriptionCardGrid items={items} testId="subscriptions-cards-grid" />
+      {pagination ? (
+        <ListPagination
+          total={pagination.total}
+          page={pagination.page}
+          pageSize={pagination.pageSize}
+          pageCount={pagination.totalPages}
+          unit="个"
+          onPageChange={onPageChange}
+        />
+      ) : null}
+    </>
+  );
+}
+
+function withRefreshBanner(refreshBanner: ReactNode, content: ReactNode) {
+  return (
+    <>
+      {refreshBanner}
+      {content}
+    </>
+  );
+}
+
 /** 列表主体：加载/错误/命中/搜索空态/无订阅空态互斥，创建入口只在工具栏。 */
 function SubscriptionsContent({
   data,
   view,
   items,
   searching,
+  loading,
+  pagination,
   onClearSearch,
+  onPageChange,
 }: {
   data: ResourcePageData;
   view: ResourcePageData['subscriptionView'];
   items: NonNullable<ResourcePageData['subscriptionView']>['items'];
   searching: boolean;
+  loading: boolean;
+  pagination: SubscriptionPagination | null;
   onClearSearch: () => void;
+  onPageChange: (page: number) => void;
 }) {
-  if (data.subscriptions.isPending) {
+  if (loading) {
     return <ResourceCardSkeletons label="正在加载代理订阅" testId="state-loading" />;
   }
   if (data.subscriptions.error && !data.subscriptions.data) {
-    return (
-      <div data-testid="state-error">
-        <ErrorState
-          title="代理订阅加载失败"
-          error={data.subscriptions.error}
-          onRetry={() => void data.subscriptions.refetch()}
-        />
-      </div>
-    );
+    return subscriptionsErrorState(data);
   }
-  const refreshBanner =
-    Boolean(data.subscriptions.data) && data.subscriptions.isError ? (
-      <RefreshFailedBanner
-        message="代理订阅刷新失败，数据可能不是最新"
-        onRetry={() => void data.subscriptions.refetch()}
-        testId="subscriptions-refresh-error"
-      />
-    ) : null;
-  const withBanner = (content: ReactNode) => (
-    <>
-      {refreshBanner}
-      {content}
-    </>
-  );
+  const refreshBanner = subscriptionsRefreshBanner(data);
   if (!view) return refreshBanner;
   if (items.length) {
-    return withBanner(<SubscriptionCardGrid items={items} testId="subscriptions-cards-grid" />);
+    return withRefreshBanner(
+      refreshBanner,
+      subscriptionsCardsContent(items, pagination, onPageChange),
+    );
   }
-  if (view.items.length && searching) {
-    return withBanner(subscriptionsNoMatchState({ onClear: onClearSearch }));
+  if (searching) {
+    return withRefreshBanner(refreshBanner, subscriptionsNoMatchState({ onClear: onClearSearch }));
   }
-  if (!view.items.length) return withBanner(subscriptionsEmptyState());
-  return refreshBanner;
+  return withRefreshBanner(refreshBanner, subscriptionsEmptyState());
 }
 
 /**
  * `/subscriptions`：统一列表壳 + 订阅卡。
- * 卡片与顶部统计同用 subscriptionChecks Query；页面数据未就绪时只显示骨架/错误，避免重复状态。
- * 搜索按名称/内部标识/host 客户端过滤（与「全部」列表同一匹配函数），内部标识不展示。
+ * 服务端分页/搜索（page/pageSize/q）；统计条总数/异常取 meta.summary，列表计数取 pagination.total。
  */
 export function SubscriptionsBody({
   data,
@@ -207,9 +256,19 @@ export function SubscriptionsBody({
     navigate('/subscriptions/new', { replace: true, state: listBack });
   }, [requested, navigate, listBack]);
   const view = data.subscriptionView;
-  const items = view
-    ? view.items.filter((item) => subscriptionMatchesQuery(item, params.query))
-    : [];
+  const items = view?.items ?? [];
+  const pagination = data.subscriptions.data?.pagination ?? null;
+  const recovering = Boolean(
+    pagination && pagination.total > 0 && params.page > pagination.totalPages,
+  );
+  const loading = data.subscriptions.isPending || recovering;
+  const page = params.page;
+  const replacePage = params.replacePage;
+  useEffect(() => {
+    if (!pagination) return;
+    if (pagination.total > 0 && page > pagination.totalPages) replacePage(pagination.totalPages);
+    else if (pagination.total === 0 && page > 1) replacePage(1);
+  }, [pagination, page, replacePage]);
   return (
     <ResourceListShell
       testId="subscriptions-view"
@@ -221,7 +280,8 @@ export function SubscriptionsBody({
         <SubscriptionsToolbar
           params={params}
           data={data}
-          count={items.length}
+          total={pagination?.total ?? null}
+          loading={loading}
           onCreate={() => navigate('/subscriptions/new', { state: listBack })}
         />
       }
@@ -232,7 +292,10 @@ export function SubscriptionsBody({
         view={view}
         items={items}
         searching={Boolean(params.query.trim())}
+        loading={loading}
+        pagination={pagination}
         onClearSearch={() => params.setQuery('')}
+        onPageChange={params.setPage}
       />
     </ResourceListShell>
   );

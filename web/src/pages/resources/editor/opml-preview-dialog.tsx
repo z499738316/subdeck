@@ -1,6 +1,6 @@
 import { Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { CodeEditor } from '@/components/common/code-editor';
+import { LazyCodeEditor } from '@/components/common/lazy-code-editor';
 import { CopyButton } from '@/components/common/copy-button';
 import {
   Dialog,
@@ -30,7 +30,7 @@ export function OpmlPreviewDialog({
           <DialogTitle>OPML 预览</DialogTitle>
         </DialogHeader>
         <DialogBody>
-          <CodeEditor language="xml" value={xml} readOnly height={420} ariaLabel="OPML 预览" />
+          <LazyCodeEditor language="xml" value={xml} readOnly height={420} ariaLabel="OPML 预览" />
         </DialogBody>
         <DialogFooter>
           <CopyButton value={xml} label="复制 XML" variant="secondary" />

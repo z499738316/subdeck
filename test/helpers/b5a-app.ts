@@ -375,29 +375,37 @@ export async function createB5aApp(options: CreateB5aOptions = {}): Promise<B5aC
     ...appOptions
   } = options;
   const dir = makeTempDir();
-  let key = null;
-  if (withSecretKey) key = generateSecretKey(path.join(dir, 'secret.key'));
-  const { db } = initDb({ dataDir: dir });
-  // 边界：buildApp 的公开类型只声明结构 seam，运行期返回真实 Fastify 实例。
-  const app = (await buildApp({
-    db,
-    dataDir: dir,
-    fetchImpl,
-    ...appOptions,
-  })) as TestApp;
-  registerSeedSecretKey(db, key);
-  const env = { app, db, dir, key };
-  if (seed) await seed(env);
-  let cookie = '';
-  if (withAdmin) ({ cookie } = await setupAdmin(app));
-  return {
-    ...env,
-    cookie,
-    async listen(): Promise<string> {
-      const address = await app.listen({ port: 0, host: '127.0.0.1' });
-      return address.replace(/\/+$/, '');
-    },
-  };
+  const context: CloseableB5a = { dir };
+  try {
+    let key = null;
+    if (withSecretKey) key = generateSecretKey(path.join(dir, 'secret.key'));
+    const { db } = initDb({ dataDir: dir });
+    context.db = db;
+    // 边界：buildApp 的公开类型只声明结构 seam，运行期返回真实 Fastify 实例。
+    const app = (await buildApp({
+      db,
+      dataDir: dir,
+      fetchImpl,
+      ...appOptions,
+    })) as TestApp;
+    context.app = app;
+    registerSeedSecretKey(db, key);
+    const env = { app, db, dir, key };
+    if (seed) await seed(env);
+    let cookie = '';
+    if (withAdmin) ({ cookie } = await setupAdmin(app));
+    return {
+      ...env,
+      cookie,
+      async listen(): Promise<string> {
+        const address = await app.listen({ port: 0, host: '127.0.0.1' });
+        return address.replace(/\/+$/, '');
+      },
+    };
+  } catch (err) {
+    await closeB5a(context);
+    throw err;
+  }
 }
 
 export async function closeB5a(context: CloseableB5a): Promise<void> {

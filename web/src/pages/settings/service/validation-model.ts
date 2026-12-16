@@ -28,15 +28,24 @@ export interface ValidationResourceResult {
   issues: ValidationResourceIssue[];
 }
 
+export interface ValidationPagination {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+
 export interface ValidationView {
   summary: ValidationSummary;
   items: ValidationResourceResult[];
+  pagination: ValidationPagination;
 }
 
 export interface ValidationPanelState {
   status: ValidationState;
   view?: ValidationView;
   error?: string;
+  page?: number;
 }
 
 function numberField(source: JsonObject | undefined, key: string): number {
@@ -53,7 +62,25 @@ function toIssue(value: unknown): ValidationResourceIssue {
   return value && typeof value === 'object' ? (value as ValidationResourceIssue) : {};
 }
 
-/** 3.0 契约：data 为资源列表，meta.summary 为汇总。 */
+function readPagination(
+  response: ResourceValidationResponse,
+  itemCount: number,
+): ValidationPagination {
+  const pagination = response.pagination as JsonObject | null | undefined;
+  if (!pagination || typeof pagination !== 'object') {
+    return { page: 1, pageSize: 50, total: itemCount, totalPages: 1 };
+  }
+  const page = numberField(pagination, 'page') || 1;
+  const pageSize = numberField(pagination, 'pageSize') || 50;
+  const total =
+    typeof pagination.total === 'number' && Number.isFinite(pagination.total)
+      ? pagination.total
+      : itemCount;
+  const totalPages = Math.max(1, numberField(pagination, 'totalPages'));
+  return { page, pageSize, total, totalPages };
+}
+
+/** 3.0 契约：data 为问题资源页，meta.summary 为全量汇总，pagination 为服务端分页。 */
 export function readValidationView(response: ResourceValidationResponse): ValidationView {
   const summarySource = response.meta.summary;
   const summary: ValidationSummary = {
@@ -74,7 +101,7 @@ export function readValidationView(response: ResourceValidationResponse): Valida
       warnings: numberField(item, 'warnings'),
       issues: Array.isArray(item.issues) ? item.issues.map(toIssue) : [],
     }));
-  return { summary, items };
+  return { summary, items, pagination: readPagination(response, items.length) };
 }
 
 export function validatedStatus(view: ValidationView | undefined): ValidationState {
@@ -92,9 +119,8 @@ export const VALIDATION_STATUS_META: Record<ValidationState, { label: string; la
   };
 
 export function validationResultText(view: ValidationView): string {
-  if (!view.summary.resources) return '当前没有可校验的资源。';
   if (view.summary.errors === 0 && view.summary.warnings === 0) {
-    return `已检查 ${view.summary.resources} 个资源，未发现问题。`;
+    return `共检查 ${view.summary.resources} 个资源，未发现问题。`;
   }
-  return `已检查 ${view.summary.resources} 个资源，${view.summary.withIssues} 个存在问题：${view.summary.errors} 个错误、${view.summary.warnings} 个警告。`;
+  return `共检查 ${view.summary.resources} 个资源，${view.summary.withIssues} 个有问题：${view.summary.errors} 个错误、${view.summary.warnings} 个警告。`;
 }

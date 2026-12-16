@@ -1,6 +1,6 @@
 import type { useQuery } from '@tanstack/react-query';
 import { AlertTriangle } from 'lucide-react';
-import { CodeEditor } from '@/components/common/code-editor';
+import { LazyCodeEditor } from '@/components/common/lazy-code-editor';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
@@ -40,7 +40,7 @@ export function DiffPanel({
       <DiffMeta payload={payload} from={from} to={to} />
       {hasVisibleDiff(payload) ? (
         <div className="min-h-[280px] flex-1">
-          <CodeEditor
+          <LazyCodeEditor
             value={texts.newText}
             diff={texts.oldText}
             readOnly

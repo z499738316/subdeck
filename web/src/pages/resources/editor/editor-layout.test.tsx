@@ -188,7 +188,7 @@ describe('内容分区工具栏', () => {
 });
 
 describe('编辑器 CodeMirror 高度', () => {
-  it('高度使用 clamp，保留编辑器内部滚动', () => {
+  it('高度使用 clamp，保留编辑器内部滚动', async () => {
     renderEditor(
       <EditorWorkspace
         resource={resource}
@@ -200,7 +200,7 @@ describe('编辑器 CodeMirror 高度', () => {
       />,
     );
 
-    expect(screen.getByTestId('code-editor').getAttribute('data-height')).toBe(
+    expect((await screen.findByTestId('code-editor')).getAttribute('data-height')).toBe(
       'clamp(480px, 64dvh, 720px)',
     );
   });

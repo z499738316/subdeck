@@ -115,7 +115,10 @@ export const MCP_TOKEN_CREATE = obj({
   toolScope: arr(str({ minLength: 1, maxLength: 128 }), { maxItems: 200 }),
 });
 
-export const MCP_LIST_QUERY = PAGINATION_QUERY;
+export const MCP_LIST_QUERY = obj({
+  ...PAGINATION_QUERY.properties,
+  q: str({ maxLength: 100 }),
+});
 export const MCP_AGG_TOOLS_QUERY = obj({ refresh: bool() });
 export const MCP_DELETE_AGG_QUERY = obj({ confirm: bool() });
 export const MCP_EXPORT_QUERY = obj({

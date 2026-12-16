@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import { SectionPanel } from '@/components/common/section-panel';
 import { StatusLamp } from '@/components/common/status-lamp';
+import { ListPagination } from '@/components/common/list-pagination';
+import { LoadingState } from '@/components/common/loading-state';
 import { Button } from '@/components/ui/button';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
@@ -12,6 +14,8 @@ import {
   validationResultText,
   type ValidationPanelState,
 } from './validation-model';
+
+const VALIDATION_PAGE_SIZE = 50;
 
 function issueTone(level: string | undefined): string {
   return level === 'warning' ? 'text-warn' : 'text-danger';
@@ -77,21 +81,53 @@ function ValidationRunBar({
   );
 }
 
-export function ValidationPanel() {
-  const [state, setState] = useState<ValidationPanelState>({ status: 'unchecked' });
-  const meta = VALIDATION_STATUS_META[state.status];
+interface ValidationPanelController {
+  state: ValidationPanelState;
+  pageLoading: boolean;
+  load: (targetPage: number, mode: 'run' | 'page') => Promise<void>;
+}
 
-  const run = async () => {
-    setState({ status: 'checking' });
+function useValidationPanel(): ValidationPanelController {
+  const [state, setState] = useState<ValidationPanelState>({ status: 'unchecked' });
+  const [pageLoading, setPageLoading] = useState(false);
+  const load = async (targetPage: number, mode: 'run' | 'page') => {
+    if (mode === 'run') {
+      setState({ status: 'checking', page: targetPage });
+      setPageLoading(false);
+    } else {
+      setPageLoading(true);
+    }
     try {
-      const response = await api.validateResources();
+      const response = await api.validateResources({
+        page: targetPage,
+        pageSize: VALIDATION_PAGE_SIZE,
+      });
       const view = readValidationView(response);
-      setState({ status: validatedStatus(view), view });
+      setState({ status: validatedStatus(view), view, page: view.pagination.page });
     } catch (error) {
-      setState({ status: 'error', error: errorMessage(error) });
+      setState({ status: 'error', error: errorMessage(error), page: targetPage });
+    } finally {
+      setPageLoading(false);
     }
   };
+  return { state, pageLoading, load };
+}
 
+function ValidationErrorAlert({ error, onRetry }: { error?: string; onRetry: () => void }) {
+  return (
+    <div role="alert" className="mt-3 rounded-sm border border-danger/40 bg-danger-soft px-3 py-2">
+      <p className="text-meta text-danger">校验失败：{error}</p>
+      <Button variant="ghost" size="sm" className="mt-1" onClick={onRetry}>
+        重试
+      </Button>
+    </div>
+  );
+}
+
+export function ValidationPanel() {
+  const { state, pageLoading, load } = useValidationPanel();
+  const meta = VALIDATION_STATUS_META[state.status];
+  const view = state.status === 'checking' || state.status === 'error' ? undefined : state.view;
   return (
     <SectionPanel
       title="资源格式校验"
@@ -103,26 +139,39 @@ export function ValidationPanel() {
       </p>
       <ValidationRunBar
         checking={state.status === 'checking'}
-        view={state.view}
-        onRun={() => void run()}
+        view={view}
+        onRun={() => void load(1, 'run')}
       />
       {state.status === 'error' ? (
-        <div
-          role="alert"
-          className="mt-3 rounded-sm border border-danger/40 bg-danger-soft px-3 py-2"
-        >
-          <p className="text-meta text-danger">校验失败：{state.error}</p>
-          <Button variant="ghost" size="sm" className="mt-1" onClick={() => void run()}>
-            重试
-          </Button>
-        </div>
+        <ValidationErrorAlert
+          error={state.error}
+          onRetry={() => void load(state.page ?? 1, 'run')}
+        />
       ) : null}
       {state.status === 'checking' ? (
         <p role="status" aria-busy="true" className="mt-3 text-meta text-muted">
           正在校验全部资源…
         </p>
       ) : null}
-      {state.view ? <ValidationIssues view={state.view} /> : null}
+      {pageLoading ? (
+        <LoadingState variant="table" rows={4} className="mt-3" label="正在加载校验结果" />
+      ) : null}
+      {view && !pageLoading ? (
+        <>
+          <ValidationIssues view={view} />
+          {view.pagination.total > 0 ? (
+            <ListPagination
+              className="mt-3"
+              total={view.pagination.total}
+              page={view.pagination.page}
+              pageSize={view.pagination.pageSize}
+              pageCount={view.pagination.totalPages}
+              unit="个"
+              onPageChange={(next) => void load(next, 'page')}
+            />
+          ) : null}
+        </>
+      ) : null}
     </SectionPanel>
   );
 }

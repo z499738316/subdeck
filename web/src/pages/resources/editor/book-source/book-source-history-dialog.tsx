@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
+import { ListPagination } from '@/components/common/list-pagination';
 import { LoadingState } from '@/components/common/loading-state';
 import {
   Dialog,
@@ -104,20 +105,37 @@ export function BookSourceHistoryDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const runs = useBookSourceRuns(open);
+  const [page, setPage] = useState(1);
+  useEffect(() => {
+    if (!open) setPage(1);
+  }, [open]);
+  const runs = useBookSourceRuns(open, page);
+  const data = runs.data;
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="xl" className="max-w-[1080px]" data-testid="dialog-book-source-history">
         <DialogHeader>
           <DialogTitle>书源体检历史</DialogTitle>
         </DialogHeader>
-        <DialogBody>
+        <DialogBody className="flex flex-col gap-3">
           {runs.isPending ? <LoadingState variant="table" rows={6} /> : null}
           {runs.isError ? (
             <ErrorState error={runs.error} compact onRetry={() => void runs.refetch()} />
           ) : null}
-          {runs.data?.length ? historyTable(runs.data) : null}
-          {runs.data && !runs.data.length ? <EmptyState compact title="暂无体检历史" /> : null}
+          {data?.items.length ? (
+            <>
+              {historyTable(data.items)}
+              <ListPagination
+                total={data.pagination.total}
+                page={data.pagination.page}
+                pageSize={data.pagination.pageSize}
+                pageCount={data.pagination.totalPages}
+                unit="条"
+                onPageChange={setPage}
+              />
+            </>
+          ) : null}
+          {data && !data.items.length ? <EmptyState compact title="暂无体检历史" /> : null}
         </DialogBody>
         <DialogFooter>
           <Button variant="secondary" onClick={() => onOpenChange(false)}>

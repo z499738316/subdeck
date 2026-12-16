@@ -101,7 +101,11 @@ test.before(async () => {
 });
 
 test.after(async () => {
-  if (instance) await instance.dispose();
+  try {
+    if (instance) await instance.dispose();
+  } finally {
+    if (instance?.dataDir) fs.rmSync(instance.dataDir, { recursive: true, force: true });
+  }
 });
 
 test('资源列表/详情/新建/更新/复制：递归无公开字段，token 字段被契约拒绝且无该列', async () => {

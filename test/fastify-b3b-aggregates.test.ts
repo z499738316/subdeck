@@ -1135,3 +1135,45 @@ test('P0-3 目录规则聚合 PUT 成员与公开输出', async (t) => {
     ['toc-b', 'toc-a'],
   );
 });
+
+test('W3-1 聚合列表：q 大小写不敏感、enabled 过滤与服务端 meta.stats', async (t) => {
+  const { context } = await appWithSubstore(t);
+  const { request, db } = context;
+  seedAggregate(db, {
+    slug: 'stats-rules',
+    name: 'Alpha Rules',
+    kind: 'rules',
+    config: '{"ruleType":"proxy"}',
+    access_token: 'secret-token-a',
+  });
+  seedAggregate(db, {
+    slug: 'stats-sub',
+    name: 'Bravo Sub',
+    kind: 'substore',
+    config: '{"subscriptions":[]}',
+    enabled: 0,
+  });
+  seedAggregate(db, {
+    slug: 'stats-expired',
+    name: 'Charlie Expired',
+    kind: 'tvbox',
+    config: '{}',
+    expires_at: '2000-01-01T00:00:00.000Z',
+  });
+  const lower = json(await request('GET', '/api/v1/aggregates?q=bravo'));
+  assert.deepEqual(
+    lower.data.map((item: { slug: string }) => item.slug),
+    ['stats-sub'],
+  );
+  const disabled = json(await request('GET', '/api/v1/aggregates?enabled=off'));
+  assert.ok(disabled.data.every((item: { enabled: boolean }) => item.enabled === false));
+  const stats = json(await request('GET', '/api/v1/aggregates')).meta.stats;
+  assert.equal(stats.total, 3);
+  assert.equal(stats.kinds.rules, 1);
+  assert.equal(stats.kinds.substore, 1);
+  assert.equal(stats.kinds.tvbox, 1);
+  assert.equal(stats.protected, 1);
+  assert.equal(stats.expired, 1);
+  assert.equal(stats.enabled, 1);
+  assert.equal((await request('GET', '/api/v1/aggregates?enabled=bad')).statusCode, 422);
+});

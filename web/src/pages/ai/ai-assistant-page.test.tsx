@@ -155,7 +155,7 @@ describe('AI assistant suggestions', () => {
   });
 });
 
-describe('AI assistant stop and retry', () => {
+describe('AI assistant stop', () => {
   it('turns send into stop and aborts the request', async () => {
     const user = userEvent.setup();
     apiMocks.aiChat.mockImplementation(
@@ -179,6 +179,30 @@ describe('AI assistant stop and retry', () => {
     expect(screen.queryByText('请求失败')).not.toBeInTheDocument();
   });
 
+  it('treats ApiError code=aborted as user cancel without a failed message', async () => {
+    const user = userEvent.setup();
+    apiMocks.aiChat.mockImplementation(
+      (_payload: unknown, signal?: AbortSignal) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => {
+            reject(new ApiError({ message: '请求已取消', status: 0, code: 'aborted' }));
+          });
+        }),
+    );
+    renderWithProviders(<AiAssistantPage />, { route: '/ai' });
+    await ready();
+    await user.type(screen.getByLabelText('给 AI 发送消息'), '慢一点');
+    await user.click(screen.getByTestId('action-send-ai'));
+    expect(await screen.findByTestId('action-stop-ai')).toBeInTheDocument();
+    await user.click(screen.getByTestId('action-stop-ai'));
+    await waitFor(() => expect(screen.queryByTestId('action-stop-ai')).not.toBeInTheDocument());
+    expect(toastMocks.info).toHaveBeenCalledWith('已停止生成');
+    expect(screen.queryByText('请求失败')).not.toBeInTheDocument();
+    expect(screen.getByTestId('ai-message-user')).toBeInTheDocument();
+  });
+});
+
+describe('AI assistant retry', () => {
   it('appends a failed message and retries the last user message', async () => {
     const user = userEvent.setup();
     apiMocks.aiChat

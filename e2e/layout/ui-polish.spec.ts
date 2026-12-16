@@ -15,28 +15,56 @@ import { gotoHash, loginApi, themeInitScript, uniqueSuffix } from '../helpers/e2
 const RESOURCES_ROUTE = /\/api\/v1\/resources(\?.*)?$/;
 const AGGREGATES_ROUTE = /\/api\/v1\/aggregates(\?.*)?$/;
 const MCP_AGGREGATIONS_ROUTE = /\/api\/v1\/mcp\/aggregations(\?.*)?$/;
-const EMPTY_PAGINATION = { page: 1, pageSize: 200, total: 0, totalPages: 1, hasMore: false };
+const EMPTY_PAGINATION = { page: 1, pageSize: 50, total: 0, totalPages: 1, hasMore: false };
+
+const EMPTY_RESOURCE_META = {
+  stats: {
+    total: 0,
+    enabled: 0,
+    disabled: 0,
+    thirdParty: 0,
+    kinds: { rules: 0, tvbox_json: 0, legado_book_source: 0, opml: 0, raw: 0, ai_model: 0 },
+    ruleTypes: { proxy: 0, replace: 0, toc: 0 },
+    aiTypes: {
+      chat: 0,
+      embedding: 0,
+      rerank: 0,
+      tts: 0,
+      asr: 0,
+      image: 0,
+      video: 0,
+      moderation: 0,
+    },
+    aiEnabled: { all: 0, on: 0, off: 0 },
+  },
+};
+const EMPTY_AGGREGATE_META = {
+  formats: [],
+  stats: {
+    total: 0,
+    enabled: 0,
+    protected: 0,
+    expired: 0,
+    kinds: { substore: 0, rules: 0, tvbox: 0, ai: 0, book_source: 0, profile: 0, file: 0 },
+  },
+};
+const EMPTY_MCP_AGG_META = {
+  baseUrl: '',
+  urlSource: 'relative',
+  publicUrlAvailable: false,
+  warning: null,
+  configuredInvalid: false,
+  aggregationCount: 0,
+  stats: { total: 0, enabled: 0, expired: 0, protected: 0 },
+};
+const EMPTY_LIST_STUBS: ReadonlyArray<readonly [RegExp, unknown]> = [
+  [RESOURCES_ROUTE, { data: [], pagination: EMPTY_PAGINATION, meta: EMPTY_RESOURCE_META }],
+  [AGGREGATES_ROUTE, { data: [], pagination: EMPTY_PAGINATION, meta: EMPTY_AGGREGATE_META }],
+  [MCP_AGGREGATIONS_ROUTE, { data: [], pagination: EMPTY_PAGINATION, meta: EMPTY_MCP_AGG_META }],
+];
 
 async function stubEmptyLists(page: Page): Promise<void> {
-  for (const [pattern, body] of [
-    [RESOURCES_ROUTE, { data: [], pagination: EMPTY_PAGINATION }],
-    [AGGREGATES_ROUTE, { data: [], pagination: EMPTY_PAGINATION, meta: { formats: [] } }],
-    [
-      MCP_AGGREGATIONS_ROUTE,
-      {
-        data: [],
-        pagination: EMPTY_PAGINATION,
-        meta: {
-          baseUrl: '',
-          urlSource: 'relative',
-          publicUrlAvailable: false,
-          warning: null,
-          configuredInvalid: false,
-          aggregationCount: 0,
-        },
-      },
-    ],
-  ] as const) {
+  for (const [pattern, body] of EMPTY_LIST_STUBS) {
     await page.route(pattern, async (route) => {
       if (route.request().method() !== 'GET') {
         await route.continue();

@@ -96,8 +96,10 @@ function AggregatesPageDialogs({
         editing={targets.editing}
         defaultKind={targets.createKind}
         resources={data.resources.data?.data || []}
+        resourcesTotal={data.resourcesTotal}
         resourcesState={resourcesState}
         subscriptions={data.subscriptions.data?.data || []}
+        subscriptionsTotal={data.subscriptionsTotal}
         overview={data.overview.data}
         onSaved={onEditorSaved}
         onSwitchToMcp={() => targets.openMcpEditor(null)}
@@ -228,6 +230,8 @@ function aggregatesMain({
         togglingId={mutations.togglingId}
         mcpTogglingId={mcpMutations.togglingId}
         checkingId={mcpMutations.checkingId}
+        pagination={data.pagination}
+        onPageChange={data.setPage}
         onRetry={() => void data.aggregates.refetch()}
         onRetryMcp={() => void data.mcpAggregations.refetch()}
         onClearFilters={data.clearFilters}

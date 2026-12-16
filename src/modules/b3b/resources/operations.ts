@@ -4,11 +4,16 @@ import { paginationOf, readPagination } from '../service.js';
 import { normalizeInput, validationError } from './normalize.js';
 import { migrateLegacyTtsTypeConfig } from './ai-config/tts-config.js';
 import {
+  assertKind,
   assertSlugAvailable,
   allocateResourceSlugV3,
   countResourceRows,
   findResourceRow,
+  listAllResourceRowsForFilter,
+  listFiltersOf,
   listResourceRows,
+  resourceListStats,
+  rowMatchesAiType,
 } from './repository.js';
 import { deleteResourceRow, insertResourceRow, updateResourceRow } from './write.js';
 import { resourceSummary, resourceView } from './view.js';
@@ -48,6 +53,9 @@ export interface ResourceListInput {
   pageSize?: unknown;
   kind?: unknown;
   q?: unknown;
+  ruleType?: unknown;
+  enabled?: unknown;
+  model?: unknown;
   [key: string]: unknown;
 }
 
@@ -63,26 +71,8 @@ export interface PaginationQuery {
   [key: string]: unknown;
 }
 
-const KINDS_SET = new Set<unknown>([
-  'rules',
-  'tvbox_json',
-  'legado_book_source',
-  'opml',
-  'raw',
-  'ai_model',
-]);
-
 export function notFound(message = '资源不存在') {
   return new HttpError(404, message, { code: 'not_found' });
-}
-
-function assertKind(value: unknown) {
-  if (!KINDS_SET.has(value)) {
-    throw new HttpError(422, '请求参数校验未通过', {
-      code: 'validation_failed',
-      fieldErrors: [{ path: 'body.kind', message: '未知的资源类型' }],
-    });
-  }
 }
 
 function validationFailure(result: NormalizeResult) {
@@ -100,16 +90,24 @@ export function viewOf(
 
 export function list(ctx: ResourcesContext, query: ResourceListInput = {}) {
   const { page, pageSize, offset } = readPagination(query);
-  const kind = String(query.kind || '').trim();
-  if (kind) assertKind(kind);
-  const q = String(query.q || '')
-    .trim()
-    .slice(0, 100);
-  const rows = listResourceRows(ctx.db, { kind, q, limit: pageSize, offset });
-  const total = countResourceRows(ctx.db, { kind, q });
+  const flat = listFiltersOf(query);
+  const filters = { kind: flat.kind, ruleType: flat.ruleType, enabled: flat.enabled, q: flat.q };
+  let rows: ResourceRow[];
+  let total: number;
+  if (flat.model) {
+    const all = listAllResourceRowsForFilter(ctx.db, filters).filter((row) =>
+      rowMatchesAiType(row, flat.model),
+    );
+    total = all.length;
+    rows = all.slice(offset, offset + pageSize);
+  } else {
+    rows = listResourceRows(ctx.db, { ...filters, limit: pageSize, offset });
+    total = countResourceRows(ctx.db, filters);
+  }
   return {
     items: rows.map((row) => resourceSummary(row, { hasKey: enabledKeyCount(ctx.db, row.id) > 0 })),
     pagination: paginationOf({ page, pageSize, total }),
+    meta: { stats: resourceListStats(ctx.db) },
   };
 }
 

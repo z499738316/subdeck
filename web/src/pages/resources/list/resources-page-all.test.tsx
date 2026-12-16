@@ -73,7 +73,6 @@ const builtin = server({
 });
 
 const github = server({ id: 2, name: 'GitHub MCP', slug: 'github-mcp' });
-const weather = server({ id: 3, name: '天气 MCP', slug: 'weather' });
 
 const ruleResource = {
   id: 11,
@@ -100,7 +99,44 @@ const ruleResource = {
   stats: {},
 };
 
-const MCP_PAGINATION = { page: 1, pageSize: 200, total: 1, totalPages: 1, hasMore: false };
+function statsOf(partial: Record<string, unknown> = {}) {
+  return {
+    total: 1,
+    enabled: 1,
+    disabled: 0,
+    thirdParty: 0,
+    kinds: { rules: 1, tvbox_json: 0, legado_book_source: 0, opml: 0, raw: 0, ai_model: 0 },
+    ruleTypes: { proxy: 0, replace: 0, toc: 0 },
+    aiTypes: {
+      chat: 0,
+      embedding: 0,
+      rerank: 0,
+      tts: 0,
+      asr: 0,
+      image: 0,
+      video: 0,
+      moderation: 0,
+    },
+    aiEnabled: { all: 0, on: 0, off: 0 },
+    ...partial,
+  };
+}
+
+const PAGE_50 = { page: 1, pageSize: 50, total: 1, totalPages: 1, hasMore: false };
+
+function resourcesPayload(
+  data: unknown[] = [ruleResource],
+  options: { total?: number; stats?: Record<string, unknown> } = {},
+) {
+  const total = options.total ?? data.length;
+  return {
+    data,
+    pagination: { ...PAGE_50, total, totalPages: Math.max(1, Math.ceil(total / 50)) },
+    meta: { stats: statsOf(options.stats) },
+  };
+}
+
+const MCP_PAGINATION = { page: 1, pageSize: 50, total: 1, totalPages: 1, hasMore: false };
 
 const listPayload = {
   data: [github],
@@ -114,6 +150,7 @@ const listPayload = {
     builtin,
     builtinCount: 1,
     serverCount: 1,
+    stats: { total: 2, enabled: 2, builtin: 1, tools: 8 },
   },
 };
 
@@ -144,12 +181,12 @@ const subscriptionItem = {
   latest: null,
 };
 
-const PAGINATION = { page: 1, pageSize: 200, total: 0, totalPages: 0, hasMore: false };
+const PAGINATION = { page: 1, pageSize: 50, total: 0, totalPages: 1, hasMore: false };
 
 function checksPayload(items: unknown[], total = items.length) {
   return {
     data: items,
-    pagination: { ...PAGINATION, total },
+    pagination: { ...PAGINATION, total, totalPages: Math.max(1, Math.ceil(total / 50)) },
     meta: {
       engineReady: true,
       summary: { total },
@@ -168,16 +205,13 @@ function chipText(testId: string): string {
 
 function resetDefaults(): void {
   vi.clearAllMocks();
-  apiMocks.resources.mockResolvedValue({
-    data: [ruleResource],
-    pagination: { ...PAGINATION, total: 1 },
-  });
+  apiMocks.resources.mockResolvedValue(resourcesPayload());
   apiMocks.settings.mockResolvedValue({ data: { settings: {} } });
   apiMocks.subscriptionChecks.mockResolvedValue(checksPayload([], 1));
   apiMocks.validateResources.mockResolvedValue({
     data: [],
-    pagination: PAGINATION,
-    meta: { summary: {} },
+    pagination: { ...PAGINATION, pageSize: 5 },
+    meta: { summary: { resources: 0, clean: 0, withIssues: 0, errors: 0, warnings: 0 } },
   });
   apiMocks.mcpServers.mockResolvedValue(listPayload);
 }
@@ -206,35 +240,64 @@ const aiResource = {
   },
 };
 
-describe('「全部」列表·MCP 纳入与统一卡片', () => {
+describe('「全部」列表·只渲染资源卡与服务端计数', () => {
   beforeEach(resetDefaults);
 
-  it('renders builtin + external MCP cards inside the shared resource grid', async () => {
+  it('renders only resource cards; subscription/MCP are not mixed into the grid', async () => {
+    apiMocks.subscriptionChecks.mockResolvedValue(checksPayload([subscriptionItem], 1));
     renderWithProviders(<ResourcesPage />, { route: '/' });
-    expect(await screen.findByTestId('mcp-builtin-card')).toBeInTheDocument();
-    expect(screen.getByTestId('mcp-server-card-2')).toBeInTheDocument();
-    expect(screen.getByTestId('card-rules-11')).toBeInTheDocument();
+    expect(await screen.findByTestId('card-rules-11')).toBeInTheDocument();
 
     const grid = screen.getByTestId('resources-grid');
     for (const token of RESOURCE_CARD_GRID_CLASS.split(' ')) {
       expect(grid.classList.contains(token), `栅格包含共享类 ${token}`).toBe(true);
     }
-    for (const testId of ['mcp-builtin-card', 'mcp-server-card-2']) {
-      const card = screen.getByTestId(testId);
-      expect(card.closest('[data-testid="resources-grid"]'), testId).not.toBeNull();
-      expect(card.classList.contains('sd-card'), testId).toBe(true);
-      expect(card).toHaveAttribute('data-kind', 'mcp');
-    }
-    expect(chipText('filter-all')).toBe('全部4');
-    expect(screen.getByText('3 个结果')).toBeInTheDocument();
+    expect(screen.queryByTestId('mcp-builtin-card')).toBeNull();
+    expect(screen.queryByTestId('mcp-server-card-2')).toBeNull();
+    expect(screen.queryByTestId('subscription-card-sub-home')).toBeNull();
+    expect(screen.queryByTestId('resources-extra-grid')).toBeNull();
+    // 「全部」= 资源总数；订阅/MCP 各自标签取各自服务端计数。
+    expect(chipText('filter-all')).toBe('全部1');
+    expect(chipText('filter-subscriptions')).toBe('代理订阅1');
+    expect(chipText('filter-mcp')).toBe('MCP2');
+    expect(screen.getByText('共 1 个结果')).toBeInTheDocument();
     expect(document.querySelector('.sd-scene-pill')).toBeNull();
   });
 
+  it('统计与类型 chips 取服务端 meta.stats，而非当页数组', async () => {
+    apiMocks.resources.mockResolvedValue(
+      resourcesPayload([ruleResource], {
+        total: 1,
+        stats: {
+          total: 7,
+          enabled: 5,
+          disabled: 2,
+          kinds: { rules: 3, tvbox_json: 2, legado_book_source: 1, opml: 0, raw: 1, ai_model: 0 },
+        },
+      }),
+    );
+    renderWithProviders(<ResourcesPage />, { route: '/' });
+    expect(await screen.findByTestId('card-rules-11')).toBeInTheDocument();
+    expect(screen.getByTestId('stat-resource-total').textContent).toContain('7');
+    expect(screen.getByTestId('stat-resource-enabled').textContent).toContain('5');
+    expect(screen.getByTestId('stat-resource-disabled').textContent).toContain('2');
+    expect(chipText('filter-all')).toBe('全部7');
+    expect(chipText('filter-rules')).toBe('规则3');
+    expect(chipText('filter-tvbox_json')).toBe('TVBox2');
+    expect(chipText('filter-legado_book_source')).toBe('书源1');
+    expect(chipText('filter-raw')).toBe('通用1');
+    // 工具栏计数来自 pagination.total（当前查询匹配总数），不是 stats.total。
+    expect(screen.getByText('共 1 个结果')).toBeInTheDocument();
+  });
+});
+
+describe('「全部」列表·AI 卡与服务端搜索', () => {
+  beforeEach(resetDefaults);
+
   it('「全部」页 AI 模型卡使用 AiClusterCard，而不是通用资源卡', async () => {
-    apiMocks.resources.mockResolvedValue({
-      data: [ruleResource, aiResource],
-      pagination: { ...PAGINATION, total: 2 },
-    });
+    apiMocks.resources.mockResolvedValue(
+      resourcesPayload([ruleResource, aiResource], { total: 2 }),
+    );
     renderWithProviders(<ResourcesPage />, { route: '/' });
     const card = await screen.findByTestId('ai-cluster-card-21');
     expect(card).toHaveAttribute('data-kind', 'ai_model');
@@ -242,71 +305,54 @@ describe('「全部」列表·MCP 纳入与统一卡片', () => {
     expect(screen.queryByTestId('card-ai_model-21')).toBeNull();
   });
 
-  it('filters external MCP with the same search term and hides builtin while searching', async () => {
-    apiMocks.mcpServers.mockResolvedValue({
-      ...listPayload,
-      data: [github, weather],
-      pagination: { ...MCP_PAGINATION, total: 2, totalPages: 1 },
-    });
+  it('搜索 q 交给服务端：列表只按服务端响应渲染，不渲染 MCP 卡', async () => {
+    apiMocks.resources.mockResolvedValue(resourcesPayload([]));
     await renderWithProviders(<ResourcesPage />, { route: '/?q=weather' });
-    expect(await screen.findByTestId('mcp-server-card-3')).toBeInTheDocument();
-    expect(screen.queryByTestId('mcp-server-card-2')).toBeNull();
+    expect(await screen.findByTestId('state-empty')).toBeInTheDocument();
+    expect(screen.queryByTestId('mcp-server-card-3')).toBeNull();
     expect(screen.queryByTestId('mcp-builtin-card')).toBeNull();
-    expect(screen.queryByTestId('state-empty')).toBeNull();
-    expect(screen.getByText('1 个结果')).toBeInTheDocument();
+    expect(apiMocks.resources).toHaveBeenCalledWith(
+      expect.objectContaining({ page: 1, pageSize: 50, q: 'weather' }),
+      expect.anything(),
+    );
+    expect(screen.getByText('共 0 个结果')).toBeInTheDocument();
   });
 });
 
-describe('「全部」列表·MCP 加载与失败', () => {
-  it('shows an inline loading note and a dash total while MCP is pending', async () => {
+describe('「全部」列表·MCP 计数加载与失败', () => {
+  beforeEach(resetDefaults);
+
+  it('shows a dash MCP count while pending without blocking resource cards', async () => {
     apiMocks.mcpServers.mockReturnValue(new Promise(() => {}));
     renderWithProviders(<ResourcesPage />, { route: '/' });
     expect(await screen.findByTestId('card-rules-11')).toBeInTheDocument();
-    await waitFor(() => expect(chipText('filter-all')).toBe('全部—'));
-    expect(await screen.findByText('MCP 服务加载中…')).toBeInTheDocument();
-    expect(screen.queryByTestId('mcp-builtin-card')).toBeNull();
+    await waitFor(() => expect(chipText('filter-mcp')).toBe('MCP—'));
+    expect(screen.queryByText('MCP 服务加载中…')).toBeNull();
+    expect(chipText('filter-all')).toBe('全部1');
   });
 
-  it('isolates MCP failures to an inline retry note', async () => {
+  it('isolates MCP failures to a dash count without blocking resources', async () => {
     apiMocks.mcpServers.mockRejectedValueOnce(new Error('boom'));
     renderWithProviders(<ResourcesPage />, { route: '/' });
-    expect(await screen.findByText(/MCP 服务加载失败/)).toBeInTheDocument();
-    expect(screen.getByTestId('card-rules-11')).toBeInTheDocument();
-    await waitFor(() => expect(chipText('filter-all')).toBe('全部—'));
+    expect(await screen.findByTestId('card-rules-11')).toBeInTheDocument();
+    await waitFor(() => expect(chipText('filter-mcp')).toBe('MCP—'));
+    expect(screen.queryByText(/MCP 服务加载失败/)).toBeNull();
+    expect(chipText('filter-all')).toBe('全部1');
   });
 });
 
-describe('「全部」列表·订阅卡与新建入口', () => {
+describe('「全部」列表·订阅不在混排列表内', () => {
   beforeEach(resetDefaults);
 
-  it('订阅卡进入「全部」共享栅格，结果数与计数同步包含订阅', async () => {
+  it('订阅命中搜索也不混入「全部」栅格，计数仍为订阅全量 summary', async () => {
+    apiMocks.resources.mockResolvedValue(resourcesPayload([]));
     apiMocks.subscriptionChecks.mockResolvedValue(checksPayload([subscriptionItem], 1));
-    renderWithProviders(<ResourcesPage />, { route: '/' });
-    const card = await screen.findByTestId('subscription-card-sub-home');
-    expect(card.closest('[data-testid="resources-grid"]')).not.toBeNull();
-    expect(card.classList.contains('sd-card')).toBe(true);
-    expect(card).toHaveAttribute('data-kind', 'subscription');
-    expect(card.textContent).toContain('家庭订阅');
-    expect(card.textContent).toContain('sub.example.com');
-    expect(card.textContent).toContain('流量');
-    expect(card.textContent).toContain('2027/03/15');
-    expect(card.textContent).toContain('响应');
-    expect(card.textContent).toContain('最近成功');
+    renderWithProviders(<ResourcesPage />, { route: '/?q=家庭' });
+    const empty = await screen.findByTestId('state-empty');
+    expect(empty.textContent).toContain('没有匹配的结果。');
+    expect(screen.queryByTestId('subscription-card-sub-home')).toBeNull();
     expect(chipText('filter-subscriptions')).toBe('代理订阅1');
-    expect(chipText('filter-all')).toBe('全部4');
-    // 1 条规则 + 1 条订阅 + 2 个 MCP（内置 + GitHub）。
-    expect(screen.getByText('4 个结果')).toBeInTheDocument();
-  });
-
-  it('「全部」搜索同时过滤订阅卡，计数仍为总数', async () => {
-    apiMocks.subscriptionChecks.mockResolvedValue(checksPayload([subscriptionItem], 1));
-    await renderWithProviders(<ResourcesPage />, { route: '/?q=家庭' });
-    expect(await screen.findByTestId('subscription-card-sub-home')).toBeInTheDocument();
-    expect(screen.queryByTestId('card-rules-11')).toBeNull();
-    expect(screen.queryByTestId('mcp-server-card-2')).toBeNull();
-    expect(screen.queryByTestId('mcp-builtin-card')).toBeNull();
-    expect(chipText('filter-all')).toBe('全部4');
-    expect(screen.getByText('1 个结果')).toBeInTheDocument();
+    expect(screen.getByText('共 0 个结果')).toBeInTheDocument();
   });
 });
 
@@ -342,6 +388,10 @@ describe('「全部」列表·新建入口与订阅状态', () => {
       'type-option-subscriptions',
     ]);
   });
+});
+
+describe('「全部」列表·类型选择与订阅状态', () => {
+  beforeEach(resetDefaults);
 
   it('「全部」选择规则后打开规则创建（无类型选择器）', async () => {
     const user = userEvent.setup();
@@ -364,6 +414,14 @@ describe('「全部」列表·新建入口与订阅状态', () => {
     await user.click(screen.getByTestId('type-option-ai_model'));
     expect(await screen.findByTestId('dialog-new-ai-cluster')).toBeInTheDocument();
     expect(screen.getByText('新建 AI 模型')).toBeInTheDocument();
+  });
+
+  it('订阅读取失败时计数显示 —，不阻塞资源卡', async () => {
+    apiMocks.subscriptionChecks.mockRejectedValueOnce(new Error('sub-down'));
+    renderWithProviders(<ResourcesPage />, { route: '/' });
+    expect(await screen.findByTestId('card-rules-11')).toBeInTheDocument();
+    await waitFor(() => expect(chipText('filter-subscriptions')).toBe('代理订阅—'));
+    expect(screen.queryByText(/订阅加载失败/)).toBeNull();
   });
 });
 
@@ -399,24 +457,6 @@ describe('「全部」列表·跳转型创建与内联状态', () => {
     );
     expect(screen.queryByTestId('sheet-subscription')).toBeNull();
   });
-
-  it('订阅加载中与失败在「全部」内联提示，不阻塞资源卡', async () => {
-    apiMocks.subscriptionChecks.mockReturnValue(new Promise(() => {}));
-    renderWithProviders(<ResourcesPage />, { route: '/' });
-    expect(await screen.findByTestId('card-rules-11')).toBeInTheDocument();
-    expect(await screen.findByText('订阅加载中…')).toBeInTheDocument();
-    await waitFor(() => expect(chipText('filter-all')).toBe('全部—'));
-    expect(chipText('filter-subscriptions')).toBe('代理订阅—');
-  });
-
-  it('订阅读取失败时显示内联重试', async () => {
-    apiMocks.subscriptionChecks.mockRejectedValueOnce(new Error('sub-down'));
-    renderWithProviders(<ResourcesPage />, { route: '/' });
-    expect(await screen.findByText(/订阅加载失败/)).toBeInTheDocument();
-    expect(screen.getByText(/sub-down/)).toBeInTheDocument();
-    expect(screen.getByTestId('card-rules-11')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument();
-  });
 });
 
 describe('「全部」列表·R6 AI 卡密钥不外露', () => {
@@ -430,10 +470,7 @@ describe('「全部」列表·R6 AI 卡密钥不外露', () => {
       name: 'AI 密钥卡',
       ai: { ...aiResource.ai, baseUrl: 'https://api.example.test/v1?key=SECRET' },
     };
-    apiMocks.resources.mockResolvedValue({
-      data: [secretResource],
-      pagination: { ...PAGINATION, total: 1 },
-    });
+    apiMocks.resources.mockResolvedValue(resourcesPayload([secretResource]));
     renderWithProviders(<ResourcesPage />, { route: '/' });
     const card = await screen.findByTestId('ai-cluster-card-22');
     expect(card.textContent).toContain('api.example.test/v1');

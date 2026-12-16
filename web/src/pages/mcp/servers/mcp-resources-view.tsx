@@ -16,48 +16,46 @@ import { pendingFor, useMcpResourcesController } from './use-mcp-resources-contr
 
 type ResourcePageData = ReturnType<typeof useResourcePageData>;
 
-function mcpToolCount(controller: ReturnType<typeof useMcpResourcesController>): number {
-  const total = (server: { toolCount?: number; totalToolCount?: number }) =>
-    Number(server.totalToolCount ?? server.toolCount ?? 0);
-  return (
-    (controller.builtin ? total(controller.builtin) : 0) +
-    controller.external.reduce((sum, server) => sum + total(server), 0)
-  );
-}
-
 function mcpStatItems(controller: ReturnType<typeof useMcpResourcesController>) {
   const pending = controller.serversQuery.isPending;
-  const error = controller.serversQuery.isError;
-  const value = (count: number) => (pending || error ? '—' : count);
-  const hint = pending ? '加载中' : error ? 'MCP 不可用' : undefined;
+  const error = controller.serversQuery.isError && !controller.serversQuery.data;
+  const stats = controller.stats;
+  const unavailable = pending || error || !stats;
+  const value = (count: number | undefined) => (unavailable || count === undefined ? '—' : count);
+  const hint = pending ? '加载中' : unavailable ? '统计不可用' : undefined;
   return [
-    { key: 'mcp-servers', label: '服务', icon: Server, value: value(controller.total), hint },
+    { key: 'mcp-servers', label: '服务', icon: Server, value: value(stats?.total), hint },
     {
       key: 'mcp-enabled',
       label: '启用',
       icon: CheckCircle2,
       tone: 'success' as const,
-      value: value(
-        controller.external.filter((server) => server.enabled).length +
-          (controller.builtin?.enabled ? 1 : 0),
-      ),
+      value: value(stats?.enabled),
       hint,
     },
     {
       key: 'mcp-builtin',
       label: '内置',
       icon: Server,
-      value: value(controller.builtin ? 1 : 0),
+      value: value(stats?.builtin),
       hint,
     },
     {
       key: 'mcp-tools',
       label: '工具',
       icon: Wrench,
-      value: value(mcpToolCount(controller)),
+      value: value(stats?.tools),
       hint,
     },
   ];
+}
+
+function mcpCountText(controller: ReturnType<typeof useMcpResourcesController>, query: string) {
+  const { serversQuery, total, matchedTotal } = controller;
+  if (serversQuery.isPending) return '加载中…';
+  if (serversQuery.isError && !serversQuery.data) return '共 — 个 MCP（含内置）';
+  const base = `共 ${total} 个 MCP（含内置）`;
+  return query.trim() ? `${base} · 匹配 ${matchedTotal ?? 0} 个` : base;
 }
 
 function McpSearchRow({
@@ -67,24 +65,20 @@ function McpSearchRow({
   params: ResourcePageParams;
   controller: ReturnType<typeof useMcpResourcesController>;
 }) {
-  const { serversQuery, total, visible } = controller;
+  const { serversQuery } = controller;
   return (
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
       <SearchInput
         id="mcp-search"
         value={params.query}
-        onChange={params.setQuery}
+        onChange={controller.setQuery}
         debounceMs={200}
         placeholder="搜索 MCP 名称或标识"
         label="搜索 MCP"
         className="max-w-[380px]"
       />
       <span className="text-meta text-muted" aria-live="polite">
-        {serversQuery.isPending
-          ? '加载中…'
-          : params.query.trim()
-            ? `共 ${total} 个 MCP（含内置） · 筛选出 ${visible.length} 个`
-            : `共 ${total} 个 MCP（含内置）`}
+        {mcpCountText(controller, params.query)}
       </span>
       <div className="ml-auto flex flex-wrap items-center gap-2 max-md:w-full max-md:justify-end">
         <Button
@@ -119,6 +113,30 @@ function useOpenFromQuery(open: () => void) {
   }, [requested]);
 }
 
+function mcpNavCounts(
+  data: ResourcePageData,
+  controller: ReturnType<typeof useMcpResourcesController>,
+) {
+  if (!data.counts) return undefined;
+  const { serversQuery } = controller;
+  const unavailable =
+    serversQuery.isPending || controller.outOfRange || (serversQuery.isError && !serversQuery.data);
+  return { ...data.counts, mcp: unavailable ? '—' : controller.total };
+}
+
+function mcpPageInfo(controller: ReturnType<typeof useMcpResourcesController>) {
+  const { legacy, outOfRange, serversQuery, pagination } = controller;
+  if (legacy || outOfRange || !serversQuery.isSuccess || !pagination || pagination.total <= 0) {
+    return null;
+  }
+  return {
+    total: pagination.total,
+    page: pagination.page,
+    pageSize: pagination.pageSize,
+    pageCount: pagination.totalPages,
+  };
+}
+
 /**
  * `#/mcp` 的资源配置页内子视图：PageHero + 统计 + 类型标签 + 筛选卡 + MCP 卡片栅格，
  * 内容仍是既有 MCP 卡片与操作；不再是独立页面。
@@ -130,25 +148,28 @@ export function McpResourcesView({
   params: ResourcePageParams;
   data: ResourcePageData;
 }) {
-  const controller = useMcpResourcesController(params, data);
-  const { builtin, external, serversQuery } = controller;
+  // MCP 子视图自持服务端查询/统计；data 仅用于资源类型导航计数与兼容。
+  const controller = useMcpResourcesController(params);
+  const { builtin, serversQuery } = controller;
   useOpenFromQuery(() => controller.openEditor(null));
+  const navCounts = mcpNavCounts(data, controller);
+  const pageInfo = mcpPageInfo(controller);
   return (
     <div className="flex flex-col" data-testid="page-mcp">
       <ResourceListShell
         testId="mcp-servers-view"
         title="MCP 服务"
         stats={<StatStrip items={mcpStatItems(controller)} />}
-        nav={<ResourceTypeNav active="mcp" counts={data.counts} />}
+        nav={<ResourceTypeNav active="mcp" counts={navCounts} />}
         toolbarFill
         toolbar={<McpSearchRow params={params} controller={controller} />}
       >
-        <McpNotifyHint visible={serversQuery.isSuccess && external.length > 0} />
+        <McpNotifyHint visible={serversQuery.isSuccess && controller.serverCount > 0} />
         <ServerListSection
           query={params.query}
-          onQueryChange={params.setQuery}
+          onQueryChange={controller.setQuery}
           data={serversQuery.data}
-          pending={serversQuery.isPending}
+          pending={serversQuery.isPending || controller.outOfRange}
           error={serversQuery.isError && !serversQuery.data ? serversQuery.error : null}
           refreshFailed={Boolean(serversQuery.data) && serversQuery.isError}
           builtin={builtin}
@@ -159,6 +180,8 @@ export function McpResourcesView({
           feedback={controller.feedback}
           onDismissFeedback={controller.dismissFeedback}
           onRetry={() => void serversQuery.refetch()}
+          pagination={pageInfo}
+          onPageChange={controller.setPage}
         />
       </ResourceListShell>
       <McpResourcesDialogs controller={controller} />

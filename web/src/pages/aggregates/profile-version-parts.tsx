@@ -5,7 +5,7 @@ import type {
 } from '@/lib/contracts/generated';
 import { formatDateTime } from '@/lib/format';
 import { Button } from '@/components/ui/button';
-import { CodeEditor } from '@/components/common/code-editor';
+import { LazyCodeEditor } from '@/components/common/lazy-code-editor';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
@@ -79,7 +79,7 @@ function DiffView({ diff }: { diff: AggregateDiffResponse['data'] }) {
         )}
         <span className="text-dim">密钥字段已脱敏</span>
       </div>
-      <CodeEditor
+      <LazyCodeEditor
         language="yaml"
         value={String(diff.toText || '')}
         diff={String(diff.fromText || '')}

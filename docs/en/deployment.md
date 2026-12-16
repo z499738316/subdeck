@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-15
+updated: 2026-12-16
 canonical_for: ["en-deployment"]
 supersedes: []
 ---
@@ -14,7 +14,7 @@ This document covers Docker, Compose, reverse proxying, backup, the 2.10.2 to 3.
 
 - One Node.js 26.13+ container serves the admin UI, the `/api/v1` API, public aggregates, the AI gateway, MCP endpoints and monitoring endpoints.
 - The default entry point is Fastify (`server.ts` to `src/entry/fastify-entry.ts`); there is no legacy HTTP fallback. Admin APIs are available under `/api/v1`; the 4.0 `/deck/api/v1` prefix was removed in 4.1.
-- Data is SQLite plus `secret.key` under `DATA_DIR`; the container uses `/data`.
+- Data is SQLite plus an optional `secret.key` under `DATA_DIR`; the container uses `/data`. An empty database does not generate `secret.key` automatically.
 - The image embeds the Sub-Store conversion core and VictoriaMetrics. Both run on loopback only; the only exposed port is `8787`.
 - `GET /health` returns `{"status":"ok","version":"<version>"}` and is used by the container health check.
 
@@ -31,7 +31,7 @@ docker run -d --name subdeck \
 - Published image: Docker Hub `z499738316/subdeck` (`4.22.0` / `latest`).
 - The admin UI is served from the site root; open `http://<server>:8787/`.
 - There is no default password. On first start the database is initialized and a setup page asks you to create the administrator account and password.
-- `data/secret.key` is created on first initialization. It encrypts saved AI keys, notification channels, MCP configuration, host tokens, service-monitor targets and status-page tokens. `data/` and `substore-data/` must be backed up together; losing `secret.key` makes existing ciphertext unrecoverable.
+- `data/secret.key` is not created automatically on first initialization: an empty database without ciphertext runs without it. When the administrator first saves data that needs encryption (AI assistant key, AI model upstream keys, notification channels, aggregate access keys, subscription access tokens, MCP server/aggregation configuration, host tokens, service-monitor targets/summaries, status-page token, TOTP secrets, or off-site backup WebDAV credentials), a missing key fails closed and no new key is generated. A database that already contains ciphertext must be started with the paired `secret.key` restored from backup; a new instance may provision a 32-byte `0600` `secret.key` in `DATA_DIR` before the first encrypted save. `secret.key` encrypts those secrets and resource version payloads, and is also the HMAC key for 2FA recovery-code hashes and login challenges, aggregate access-key digests and deriving the video task signing key. Profile version snapshots (`aggregate_versions.config_json`) are plaintext and contain no access keys. `data/` and `substore-data/` must be backed up together; losing `secret.key` makes existing ciphertext unrecoverable.
 - Optional environment variables:
 
 ```bash
@@ -47,7 +47,7 @@ docker run -d --name subdeck \
 `ADMIN_PASSWORD` synchronizes the administrator password on every start and is visible through `docker inspect`; remove it after setup or password recovery. `VM_ENABLED=0` disables the embedded VictoriaMetrics integration and returns to single-process behavior.
 
 - The image is built for the Node.js runtime only; it does not need npm dependencies installed on the host.
-- Files under `/data` include `subdeck.db`, `secret.key`, `substore/`, `victoriametrics/`, `mcp-work/` and `mcp-home/`.
+- Files under `/data` include `subdeck.db`, `substore/`, `victoriametrics/`, `mcp-work/` and `mcp-home/`, plus `secret.key` when it has been provisioned or restored.
 
 ## 3. Docker Compose
 
@@ -167,7 +167,7 @@ All persistent state is under `DATA_DIR`:
 | Path | Content |
 | --- | --- |
 | `subdeck.db` | Resources, aggregates, versions, settings, password hash, encrypted keys/configuration, checks, monitoring, MCP, AI usage and notification records. |
-| `secret.key` | AES-256-GCM key for saved ciphertext. Must be backed up with the database. |
+| `secret.key` | 32-byte AES-256-GCM key for saved ciphertext: AI assistant key, AI model upstream keys, notification channel configuration, resource version payloads, aggregate access keys, subscription access tokens, MCP server/aggregation configuration, host tokens, service-monitor targets/summaries, status-page token, TOTP secrets and off-site backup WebDAV credentials; also the HMAC key for recovery codes, 2FA challenges, access-key digests and video signing-key derivation. Not generated automatically for an empty database; must be backed up with the database and must match existing ciphertext. |
 | `substore/` | Embedded subscription engine data (mapped to `substore-data/` on the host in the Compose example). |
 | `victoriametrics/` | Embedded VictoriaMetrics data. Ignored by older images but must be included in a full backup. |
 
@@ -204,6 +204,7 @@ docker compose start
 - Keep `SUB_DECK_SQLITE_JOURNAL_MODE` consistent between the service and the backup/restore/migrate CLIs (default `wal`; set `delete` on both when rolling back to DELETE). In default `wal` mode, running `db-backup` against a database still in DELETE mode switches the source connection to WAL; set `SUB_DECK_SQLITE_JOURNAL_MODE=delete` on both the service and the CLI if it must stay DELETE.
 - Backups contain the password hash and the encryption key. Store them with restrictive permissions (0600 files, 0700 directory).
 - `npm run db:backup -- --data-dir <DATA_DIR> --out <BACKUP_DIR>` creates a `VACUUM INTO` snapshot with `manifest.json` and `SHA256SUMS`; `npm run db:restore -- --backup <BACKUP_DIR> --data-dir <DATA_DIR> --force` restores it and keeps a pre-restore backup. Both refuse a database with foreign-key conflicts; restore also rejects historical packages carrying a conflict marker.
+- Settings → Service and integrations → Data backup offers a one-time manual online snapshot download: it generates a `tar.gz` containing `subdeck.db`, `secret.key`, `manifest.json` and `SHA256SUMS` (never `substore/` or `victoriametrics/`). The download requires an explicit confirmation checkbox, is limited to 2 requests per 5 minutes per IP, returns `Cache-Control: no-store`, and writes a backup download audit entry containing only table count and archive size. The admin UI does not offer browsing, downloading, deleting, renaming, restoring or decrypting automated backup packages; those packages must be retrieved from local or remote storage and restored offline.
 
 ### Automated local backups and WebDAV replicas (4.8.0)
 
@@ -213,7 +214,7 @@ Encryption is off by default. When enabled, the passphrase is read only from the
 
 The optional off-site replica supports WebDAV over HTTPS with Basic Auth only (no S3 in this release). The URL must point to an existing directory; loopback, private, link-local, CGNAT and cloud metadata addresses and `.local/.internal/.lan` hostnames are rejected, DNS is re-resolved and pinned for every request, and redirects are revalidated per hop without cross-origin following. Credentials are encrypted with `secret.key` and the API only reports whether they are configured. There is no connectivity test button: save the configuration and use "Back up now" to verify. Disabling the replica or changing the URL does not migrate or delete files in the old directory. `backup_succeeded` / `backup_failed` notification events are available but not subscribed by default.
 
-The admin UI does not offer restore, decryption or package download. Restore path: stop the service, retrieve the package, decrypt and verify it offline, then run `db-restore.js`:
+The admin UI does not offer browsing, downloading, deleting, renaming, restoring or decrypting automated backup packages (the manual online snapshot under Settings → Service and integrations → Data backup above is a one-time export). Restore path: stop the service, retrieve the package from local or remote storage, decrypt and verify it offline, then run `db-restore.js`:
 
 ```bash
 # Read the passphrase from the environment or a hidden terminal prompt; do not pass it as an argument

@@ -54,15 +54,57 @@ const subscriptionItem = {
   latest: null,
 };
 
-const PAGINATION = { page: 1, pageSize: 200, total: 0, totalPages: 0, hasMore: false };
+const PAGINATION = { page: 1, pageSize: 50, total: 0, totalPages: 1, hasMore: false };
+
+function statsOf() {
+  return {
+    total: 0,
+    enabled: 0,
+    disabled: 0,
+    thirdParty: 0,
+    kinds: {
+      rules: 0,
+      tvbox_json: 0,
+      legado_book_source: 0,
+      opml: 0,
+      raw: 0,
+      ai_model: 0,
+    },
+    ruleTypes: { proxy: 0, replace: 0, toc: 0 },
+    aiTypes: {
+      chat: 0,
+      embedding: 0,
+      rerank: 0,
+      tts: 0,
+      asr: 0,
+      image: 0,
+      video: 0,
+      moderation: 0,
+    },
+    aiEnabled: { all: 0, on: 0, off: 0 },
+  };
+}
+
+interface ChecksPagination {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
 
 function checksPayloadOf(
   items: unknown[],
   summary: Record<string, number> = { total: items.length },
+  pagination: ChecksPagination = {
+    page: 1,
+    pageSize: 50,
+    total: items.length,
+    totalPages: Math.max(1, Math.ceil(items.length / 50)),
+  },
 ) {
   return {
     data: items,
-    pagination: { ...PAGINATION, total: items.length },
+    pagination: { ...pagination, hasMore: pagination.page < pagination.totalPages },
     meta: {
       engineReady: true,
       summary,
@@ -75,6 +117,35 @@ function checksPayloadOf(
   };
 }
 
+function matchesSubscriptionQuery(item: typeof subscriptionItem, query: string): boolean {
+  const keyword = query.trim().toLowerCase();
+  if (!keyword) return true;
+  return [item.displayName, item.name, item.host].some((value) =>
+    value.toLowerCase().includes(keyword),
+  );
+}
+
+function mockSubscriptionList(
+  items: Array<typeof subscriptionItem>,
+  summary: Record<string, number> = { total: items.length },
+): void {
+  apiMocks.subscriptionChecks.mockImplementation((params: Record<string, unknown> = {}) => {
+    const page = typeof params.page === 'number' ? params.page : 1;
+    const pageSize = typeof params.pageSize === 'number' ? params.pageSize : 50;
+    const q = typeof params.q === 'string' ? params.q : '';
+    const filtered = items.filter((item) => matchesSubscriptionQuery(item, q));
+    const start = (page - 1) * pageSize;
+    return Promise.resolve(
+      checksPayloadOf(filtered.slice(start, start + pageSize), summary, {
+        page,
+        pageSize,
+        total: filtered.length,
+        totalPages: Math.max(1, Math.ceil(filtered.length / pageSize)),
+      }),
+    );
+  });
+}
+
 const checksPayload = checksPayloadOf([subscriptionItem], { total: 1, ok: 1 });
 
 function resetDefaults(): void {
@@ -82,6 +153,7 @@ function resetDefaults(): void {
   apiMocks.resources.mockResolvedValue({
     data: [],
     pagination: { ...PAGINATION, total: 0 },
+    meta: { stats: statsOf() },
   });
   apiMocks.settings.mockResolvedValue({ data: { settings: {} } });
   apiMocks.subscriptionChecks.mockResolvedValue(checksPayload);
@@ -102,6 +174,7 @@ function resetDefaults(): void {
       builtin: undefined,
       builtinCount: 0,
       serverCount: 0,
+      stats: { total: 0, enabled: 0, builtin: 0, tools: 0 },
     },
   });
   apiMocks.createSubscription.mockResolvedValue({
@@ -331,9 +404,7 @@ const secondItem = {
 };
 
 function withTwoItems(): void {
-  apiMocks.subscriptionChecks.mockResolvedValue(
-    checksPayloadOf([subscriptionItem, secondItem], { total: 2, ok: 2 }),
-  );
+  mockSubscriptionList([subscriptionItem, secondItem], { total: 2, ok: 2 });
 }
 
 describe('/subscriptions 搜索', () => {
@@ -348,18 +419,30 @@ describe('/subscriptions 搜索', () => {
       'placeholder',
       '搜索名称或 host',
     );
-    expect(screen.getByText('2 个订阅')).toBeInTheDocument();
+    expect(screen.getByText('共 2 个订阅')).toBeInTheDocument();
     expect(screen.getAllByTestId('action-new-resource')).toHaveLength(1);
     expect(screen.getByTestId('action-refresh-toolbar')).toBeInTheDocument();
+    expect(apiMocks.subscriptionChecks).toHaveBeenCalledWith(
+      expect.objectContaining({ page: 1, pageSize: 50 }),
+    );
   });
 
-  it('按名称过滤只保留命中卡片并同步结果数', async () => {
+  it('按名称过滤由服务端搜索返回并同步结果数', async () => {
     withTwoItems();
     renderSubscriptions('/subscriptions?q=办公室');
     expect(await screen.findByTestId('subscription-card-sub-office')).toBeInTheDocument();
     expect(screen.queryByTestId('subscription-card-sub-home')).toBeNull();
-    expect(screen.getByText('1 个订阅')).toBeInTheDocument();
+    expect(screen.getByText('共 1 个订阅')).toBeInTheDocument();
+    // 统计条「订阅」取全量 summary，不随搜索结果缩小。
+    expect(screen.getByTestId('stat-subscriptions-total').textContent).toContain('2');
+    expect(apiMocks.subscriptionChecks).toHaveBeenCalledWith(
+      expect.objectContaining({ page: 1, pageSize: 50, q: '办公室' }),
+    );
   });
+});
+
+describe('/subscriptions 搜索·内部名与空态', () => {
+  beforeEach(resetDefaults);
 
   it('按内部名称与 host 同样命中', async () => {
     withTwoItems();
@@ -388,6 +471,144 @@ describe('/subscriptions 搜索', () => {
     expect(await screen.findByTestId('subscription-card-sub-home')).toBeInTheDocument();
     expect(screen.getByTestId('subscription-card-sub-office')).toBeInTheDocument();
     expect(screen.queryByTestId('state-filtered-empty')).toBeNull();
+  });
+});
+
+describe('/subscriptions 服务端分页与统计', () => {
+  beforeEach(resetDefaults);
+
+  it('统计条总数/异常取 meta.summary，启用/节点显示 —', async () => {
+    mockSubscriptionList([subscriptionItem], { total: 9, attention: 2 });
+    renderSubscriptions('/subscriptions');
+    expect(await screen.findByTestId('subscription-card-sub-home')).toBeInTheDocument();
+    expect(screen.getByTestId('stat-subscriptions-total').textContent).toContain('9');
+    expect(screen.getByTestId('stat-subscriptions-attention').textContent).toContain('2');
+    expect(screen.getByTestId('stat-subscriptions-enabled').textContent).toContain('—');
+    expect(screen.getByTestId('stat-subscriptions-enabled').textContent).toContain('统计不可用');
+    expect(screen.getByTestId('stat-subscriptions-nodes').textContent).toContain('—');
+  });
+});
+
+describe('/subscriptions 翻页与统计', () => {
+  beforeEach(resetDefaults);
+
+  it('翻页写入 URL page 并向服务端请求对应页', async () => {
+    const user = userEvent.setup();
+    apiMocks.subscriptionChecks.mockImplementation((params: Record<string, unknown> = {}) => {
+      const page = typeof params.page === 'number' ? params.page : 1;
+      const item = {
+        ...subscriptionItem,
+        subscriptionId: `sub_0${page}`,
+        name: `sub-${page}`,
+        displayName: `订阅${page}`,
+        host: `sub${page}.example.com`,
+      };
+      return Promise.resolve(
+        checksPayloadOf(
+          [item],
+          { total: 120, attention: 2 },
+          {
+            page,
+            pageSize: 50,
+            total: 120,
+            totalPages: 3,
+          },
+        ),
+      );
+    });
+    renderSubscriptions('/subscriptions');
+    expect(await screen.findByTestId('subscription-card-sub-1')).toBeInTheDocument();
+    const pagination = screen.getByTestId('list-pagination');
+    expect(pagination.textContent).toContain('共 120 个 · 第 1/3 页 · 每页 50 个');
+    expect(screen.getByTestId('list-pagination-prev')).toBeDisabled();
+    expect(screen.getByText('共 120 个订阅')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('list-pagination-next'));
+    expect(await screen.findByTestId('subscription-card-sub-2')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId('location').textContent).toBe('/subscriptions?page=2'),
+    );
+    expect(apiMocks.subscriptionChecks).toHaveBeenCalledWith(
+      expect.objectContaining({ page: 2, pageSize: 50 }),
+    );
+  });
+});
+
+describe('/subscriptions 越界页恢复', () => {
+  beforeEach(resetDefaults);
+
+  it('越界页自动回末页并重新请求，不显示空态', async () => {
+    apiMocks.subscriptionChecks.mockImplementation((params: Record<string, unknown> = {}) => {
+      const page = typeof params.page === 'number' ? params.page : 1;
+      const item = {
+        ...subscriptionItem,
+        subscriptionId: `sub_0${page}`,
+        name: `sub-${page}`,
+        displayName: `订阅${page}`,
+      };
+      return Promise.resolve(
+        checksPayloadOf(
+          page > 3 ? [] : [item],
+          { total: 120 },
+          {
+            page,
+            pageSize: 50,
+            total: 120,
+            totalPages: 3,
+          },
+        ),
+      );
+    });
+    renderSubscriptions('/subscriptions?page=5');
+    expect(await screen.findByTestId('subscription-card-sub-3')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId('location').textContent).toBe('/subscriptions?page=3'),
+    );
+  });
+});
+
+describe('/subscriptions 空态与搜索重置', () => {
+  beforeEach(resetDefaults);
+
+  it('空集合时删除 page 并显示无订阅空态', async () => {
+    apiMocks.subscriptionChecks.mockImplementation(() =>
+      Promise.resolve(
+        checksPayloadOf(
+          [],
+          { total: 0 },
+          {
+            page: 1,
+            pageSize: 50,
+            total: 0,
+            totalPages: 1,
+          },
+        ),
+      ),
+    );
+    renderSubscriptions('/subscriptions?page=5');
+    expect(await screen.findByTestId('state-empty')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/subscriptions'));
+  });
+
+  it('搜索变化删除 URL page 并从第 1 页重新查询', async () => {
+    const user = userEvent.setup();
+    mockSubscriptionList([subscriptionItem, secondItem], { total: 2 });
+    renderSubscriptions('/subscriptions?page=2');
+    expect(await screen.findByTestId('subscription-card-sub-home')).toBeInTheDocument();
+    const search = screen.getByRole('searchbox', { name: '搜索代理订阅' });
+    await user.type(search, '家庭');
+    await waitFor(
+      () =>
+        expect(screen.getByTestId('location').textContent).toBe(
+          '/subscriptions?q=%E5%AE%B6%E5%BA%AD',
+        ),
+      { timeout: 2000 },
+    );
+    await waitFor(() =>
+      expect(apiMocks.subscriptionChecks).toHaveBeenCalledWith(
+        expect.objectContaining({ page: 1, pageSize: 50, q: '家庭' }),
+      ),
+    );
   });
 });
 

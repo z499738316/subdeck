@@ -14,7 +14,7 @@ const CREATE_ROUTE = /\/api\/v1\/subscriptions$/;
 const CREATED_NAME = 'R1-T-OTL-created';
 const CREATED_ID = 'sub_R1TOTLcreated0001';
 const DETAIL_ROUTE = new RegExp(`/api/v1/subscriptions/${CREATED_ID}$`);
-const PAGINATION = { page: 1, pageSize: 200, total: 0, totalPages: 1, hasMore: false };
+const PAGINATION = { page: 1, pageSize: 50, total: 0, totalPages: 1, hasMore: false };
 
 function checksBody() {
   return {

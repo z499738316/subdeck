@@ -2,21 +2,28 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { errorMessage } from '@/lib/errors';
 import { toast } from '@/lib/toast';
 import { queryKeys } from '@/lib/query-keys';
-import type { McpToken } from './types';
+import type { McpEndpointRef, McpToken } from './types';
 import { revokeEndpointToken, rotateEndpointToken } from './endpoint';
 
 export function useTokenActions({
   onNewToken,
   onError,
+  endpoint,
 }: {
   onNewToken: (name: string, value: string) => void;
   onError: (message: string) => void;
+  endpoint?: McpEndpointRef;
 }) {
   const queryClient = useQueryClient();
   const invalidate = () => {
     void queryClient.invalidateQueries({ queryKey: queryKeys.mcpTokens() });
     void queryClient.invalidateQueries({ queryKey: queryKeys.mcpServers });
     void queryClient.invalidateQueries({ queryKey: queryKeys.mcpAggregations });
+    if (endpoint) {
+      void queryClient.invalidateQueries({
+        queryKey: queryKeys.mcpResourceTokens(endpoint.type, endpoint.id),
+      });
+    }
   };
   const rotateMutation = useMutation({
     mutationFn: (token: McpToken) => rotateEndpointToken(token.id),

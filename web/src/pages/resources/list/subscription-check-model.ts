@@ -49,9 +49,17 @@ export interface SubscriptionCheckView {
   latest: SubscriptionLatestView | null;
 }
 
+export interface SubscriptionChecksPagination {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+
 export interface SubscriptionChecksView {
   engineReady: boolean;
   items: SubscriptionCheckView[];
+  pagination: SubscriptionChecksPagination;
   summary: {
     total: number;
     ok: number;
@@ -95,9 +103,23 @@ export function normalizeSubscriptionChecks(
 ): SubscriptionChecksView {
   const meta = response.meta;
   const summary = meta.summary;
+  const rawPagination = response.pagination as
+    Partial<NonNullable<SubscriptionOverviewResponse['pagination']>> | null | undefined;
   return {
     engineReady: bool(meta.engineReady),
     items: response.data.map(itemOf),
+    pagination: {
+      page: num(rawPagination?.page) || 1,
+      pageSize: num(rawPagination?.pageSize) || 50,
+      total:
+        typeof rawPagination?.total === 'number' && Number.isFinite(rawPagination.total)
+          ? rawPagination.total
+          : response.data.length,
+      totalPages:
+        typeof rawPagination?.totalPages === 'number' && Number.isFinite(rawPagination.totalPages)
+          ? Math.max(1, rawPagination.totalPages)
+          : 1,
+    },
     summary: {
       total: num(summary.total),
       ok: num(summary.ok),

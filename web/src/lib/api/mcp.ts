@@ -36,15 +36,16 @@ type Id = number | string;
 function paging(params: Record<string, unknown> = {}) {
   return {
     page: params.page as number | undefined,
-    pageSize: (params.pageSize as number | undefined) ?? 200,
+    pageSize: (params.pageSize as number | undefined) ?? 50,
+    q: params.q as string | undefined,
   };
 }
 
 /** MCP 管理：列表 data=外部项 / meta.builtin=内置项；Token 明文只在创建/轮换响应出现一次。 */
 export const mcpApi = {
-  mcpServers: (signal?: AbortSignal) =>
+  mcpServers: (params: Record<string, unknown> = {}, signal?: AbortSignal) =>
     request<MCP_SERVER_LIST_RESPONSE>('mcpServersList', {
-      query: { pageSize: 200 },
+      query: paging(params),
       signal,
     }),
   createMcpServer: (input: MCP_SERVER_CREATE) =>
@@ -103,9 +104,9 @@ export const mcpApi = {
       params: { id },
       body: input,
     }),
-  mcpAggregations: (signal?: AbortSignal) =>
+  mcpAggregations: (params: Record<string, unknown> = {}, signal?: AbortSignal) =>
     request<MCP_AGGREGATION_LIST_RESPONSE>('mcpAggregationsList', {
-      query: { pageSize: 200 },
+      query: paging(params),
       signal,
     }),
   mcpAggregation: (id: Id, signal?: AbortSignal) =>

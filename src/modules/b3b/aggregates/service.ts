@@ -1,7 +1,5 @@
 /* B3b aggregates 3.0 管理服务：CRUD/预览/链接 + profile/预算子服务。 */
 import { HttpError } from '../../../infra/errors.js';
-import { readPagination } from '../service.js';
-import type { PageQuery } from '../pagination.js';
 import { isAggregateExpired } from '../../../shared/aggregate-expiry.js';
 import {
   AGGREGATE_KINDS,
@@ -18,9 +16,9 @@ import { createAccessKeyRepository, type AccessKeyRepository } from './access-ke
 import { createAccessKeyService, type AccessKeyService } from './access-keys/service.js';
 import { secretKeyMissing } from './access-keys/support.js';
 import type { AccessKeyQuotaState } from './access-keys/support.js';
-import { createAggregateRepository } from './repository.js';
+import { badKind, createAggregateRepository, parseAggregateListQuery } from './repository.js';
 import { createAggregateDataRepository } from './repository-data.js';
-import type { AggregateRow } from './repository.js';
+import type { AggregateListQuery, AggregateRow } from './repository.js';
 import {
   aggregateSubscriptionNames,
   createAggregateViews,
@@ -90,7 +88,7 @@ export interface AggregateServiceDeps {
   reconcileSubscriptions?: (() => Promise<unknown>) | null;
 }
 
-type ListQuery = PageQuery & { kind?: unknown; q?: unknown };
+type ListQuery = AggregateListQuery;
 type Ctx = AggregateRuntimeContext;
 type Inp = AggregateNormalizeInput;
 type UpdateArgs = [id: unknown, input?: Inp, expectedRevision?: unknown];
@@ -111,13 +109,6 @@ type DetailOpts = { detail: boolean };
 
 function notFound(): HttpError {
   return new HttpError(404, '聚合配置不存在', { code: 'not_found' });
-}
-
-function badKind(): HttpError {
-  return new HttpError(422, '请求参数校验未通过', {
-    code: 'validation_failed',
-    fieldErrors: [{ path: 'body.kind', message: '未知的聚合类型' }],
-  });
 }
 
 function slugConflict(): HttpError {
@@ -220,13 +211,8 @@ async function ensureSubstoreCollection(ctx: AggregateRuntimeContext, id: unknow
 }
 
 function list(ctx: AggregateRuntimeContext, query: ListQuery = {}) {
-  const { page, pageSize } = readPagination(query);
-  const kind = String(query.kind || '').trim();
-  if (kind && !KIND_SET.has(kind)) throw badKind();
-  const q = String(query.q || '')
-    .trim()
-    .slice(0, 100);
-  return ctx.views.listPage(ctx.repository.listRows(), { kind, q, page, pageSize });
+  const { kind, q, enabled, page, pageSize } = parseAggregateListQuery(query);
+  return ctx.views.listPage(ctx.repository.listRows(), { kind, q, enabled, page, pageSize });
 }
 
 function get(ctx: AggregateRuntimeContext, id: unknown) {

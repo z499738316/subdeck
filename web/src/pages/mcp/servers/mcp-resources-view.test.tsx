@@ -102,20 +102,52 @@ const ruleResource = {
   stats: {},
 };
 
-const listPayload = {
-  data: [github, weather],
-  pagination: { page: 1, pageSize: 200, total: 2, totalPages: 1, hasMore: false },
-  meta: {
-    baseUrl: 'https://deck.example.com',
-    urlSource: 'setting',
-    publicUrlAvailable: true,
-    warning: null,
-    configuredInvalid: false,
-    builtin,
-    builtinCount: 1,
-    serverCount: 2,
-  },
-};
+function isSelfCall(params: unknown): boolean {
+  return Boolean(
+    params &&
+    typeof params === 'object' &&
+    !('aborted' in (params as Record<string, unknown>)) &&
+    ('page' in (params as Record<string, unknown>) ||
+      'pageSize' in (params as Record<string, unknown>) ||
+      'q' in (params as Record<string, unknown>)),
+  );
+}
+
+function respondServers(
+  params: Record<string, unknown> = {},
+  all: McpServer[] = [github, weather],
+) {
+  const q = typeof params.q === 'string' ? params.q.trim().toLowerCase() : '';
+  const filtered = q
+    ? all.filter(
+        (item) => item.name.toLowerCase().includes(q) || item.slug.toLowerCase().includes(q),
+      )
+    : all;
+  const page = Number(params.page ?? 1);
+  const pageSize = Number(params.pageSize ?? 50);
+  const offset = (page - 1) * pageSize;
+  const total = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const enabled = all.filter((item) => item.enabled).length + (builtin.enabled ? 1 : 0);
+  const tools =
+    all.reduce((sum, item) => sum + Number(item.toolCount ?? 0), 0) +
+    Number(builtin.totalToolCount ?? builtin.toolCount ?? 0);
+  return {
+    data: filtered.slice(offset, offset + pageSize),
+    pagination: { page, pageSize, total, totalPages, hasMore: page < totalPages },
+    meta: {
+      baseUrl: 'https://deck.example.com',
+      urlSource: 'setting',
+      publicUrlAvailable: true,
+      warning: null,
+      configuredInvalid: false,
+      builtin,
+      builtinCount: 1,
+      serverCount: all.length,
+      stats: { total: all.length + 1, enabled, builtin: 1, tools },
+    },
+  };
+}
 
 function buttonText(testId: string): string {
   return screen.getByTestId(testId).closest('button')?.textContent ?? '';
@@ -130,11 +162,34 @@ function factsOf(testId: string): Array<[string, string]> {
   ]);
 }
 
+function resourceStats() {
+  return {
+    total: 1,
+    enabled: 1,
+    disabled: 0,
+    thirdParty: 0,
+    kinds: { rules: 1, tvbox_json: 0, legado_book_source: 0, opml: 0, raw: 0, ai_model: 0 },
+    ruleTypes: { proxy: 0, replace: 0, toc: 0 },
+    aiTypes: {
+      chat: 0,
+      embedding: 0,
+      rerank: 0,
+      tts: 0,
+      asr: 0,
+      image: 0,
+      video: 0,
+      moderation: 0,
+    },
+    aiEnabled: { all: 0, on: 0, off: 0 },
+  };
+}
+
 function resetDefaults(): void {
   vi.clearAllMocks();
   apiMocks.resources.mockResolvedValue({
     data: [ruleResource],
-    pagination: { page: 1, pageSize: 200, total: 1, totalPages: 1, hasMore: false },
+    pagination: { page: 1, pageSize: 50, total: 1, totalPages: 1, hasMore: false },
+    meta: { stats: resourceStats() },
   });
   apiMocks.settings.mockResolvedValue({
     data: {
@@ -150,7 +205,7 @@ function resetDefaults(): void {
   });
   apiMocks.subscriptionChecks.mockResolvedValue({
     data: [],
-    pagination: { page: 1, pageSize: 200, total: 1, totalPages: 1, hasMore: false },
+    pagination: { page: 1, pageSize: 50, total: 1, totalPages: 1, hasMore: false },
     meta: {
       engineReady: true,
       summary: { total: 1 },
@@ -163,10 +218,12 @@ function resetDefaults(): void {
   });
   apiMocks.validateResources.mockResolvedValue({
     data: [],
-    pagination: { page: 1, pageSize: 200, total: 0, totalPages: 1, hasMore: false },
+    pagination: { page: 1, pageSize: 50, total: 0, totalPages: 1, hasMore: false },
     meta: { summary: {} },
   });
-  apiMocks.mcpServers.mockResolvedValue(listPayload);
+  apiMocks.mcpServers.mockImplementation(async (params: Record<string, unknown> = {}) =>
+    respondServers(isSelfCall(params) ? params : {}),
+  );
 }
 
 describe('MCP 资源子视图·壳层', () => {
@@ -197,9 +254,9 @@ describe('MCP 资源子视图·壳层', () => {
       'false',
     );
 
-    // 「全部」= 资源(1) + 代理订阅(1) + MCP(3，含内置)；MCP = 内置 + 外部(2)。
+    // 「全部」只计资源(1)；代理订阅与 MCP 走各自服务端计数。
     const expected: Record<string, string> = {
-      'filter-all': '全部5',
+      'filter-all': '全部1',
       'filter-rules': '规则1',
       'filter-tvbox_json': 'TVBox0',
       'filter-legado_book_source': '书源0',
@@ -260,13 +317,17 @@ describe('MCP 资源子视图·页头与工具栏', () => {
     expect(screen.queryByTestId('view-table')).toBeNull();
   });
 
-  it('filters external cards from ?q= while keeping the builtin card', async () => {
+  it('filters external cards through the server query while keeping the builtin card', async () => {
     renderWithProviders(<ResourcesPage />, { route: '/mcp?q=weather' });
     expect(await screen.findByTestId('mcp-builtin-card')).toBeInTheDocument();
-    expect(screen.getByTestId('mcp-server-card-3')).toBeInTheDocument();
+    expect(await screen.findByTestId('mcp-server-card-3')).toBeInTheDocument();
     expect(screen.queryByTestId('mcp-server-card-2')).toBeNull();
     expect(screen.getByRole('searchbox', { name: '搜索 MCP' })).toHaveValue('weather');
-    expect(screen.getByText('共 3 个 MCP（含内置） · 筛选出 1 个')).toBeInTheDocument();
+    expect(await screen.findByText('共 3 个 MCP（含内置） · 匹配 1 个')).toBeInTheDocument();
+    expect(apiMocks.mcpServers).toHaveBeenCalledWith(
+      { page: 1, pageSize: 50, q: 'weather' },
+      expect.anything(),
+    );
   });
 });
 
@@ -283,17 +344,23 @@ describe('MCP 资源子视图·计数与状态', () => {
     expect(buttonText('filter-rules')).toBe('规则1');
   });
 
-  it('isolates MCP failures to the MCP chip and recovers on retry', async () => {
-    apiMocks.mcpServers.mockRejectedValueOnce(new Error('boom'));
+  it('recovers the MCP view from a failed server query on retry', async () => {
+    let failed = false;
+    apiMocks.mcpServers.mockImplementation(async (params: Record<string, unknown> = {}) => {
+      if (isSelfCall(params)) {
+        if (!failed) {
+          failed = true;
+          throw new Error('boom');
+        }
+        return respondServers(params);
+      }
+      return respondServers({});
+    });
     renderWithProviders(<ResourcesPage />, { route: '/mcp' });
 
     expect(await screen.findByText('重试')).toBeInTheDocument();
-    await waitFor(() => expect(buttonText('filter-mcp')).toBe('MCP—'));
-    expect(buttonText('filter-rules')).toBe('规则1');
-    expect(buttonText('filter-all')).toBe('全部—');
-    expect(screen.queryByText(/个 MCP · \d+ 个外部/)).toBeNull();
+    expect(screen.queryByTestId('mcp-builtin-card')).toBeNull();
 
-    apiMocks.mcpServers.mockResolvedValue(listPayload);
     await userEvent.setup().click(screen.getByText('重试'));
     expect(await screen.findByTestId('mcp-builtin-card')).toBeInTheDocument();
     await waitFor(() => expect(buttonText('filter-mcp')).toBe('MCP3'));
@@ -315,7 +382,7 @@ describe('MCP 资源子视图·计数与状态', () => {
 
     await screen.findByTestId('mcp-builtin-card');
     await waitFor(() => expect(buttonText('filter-subscriptions')).toBe('代理订阅—'));
-    expect(buttonText('filter-all')).toBe('全部—');
+    expect(buttonText('filter-all')).toBe('全部1');
     expect(buttonText('filter-mcp')).toBe('MCP3');
   });
 });
@@ -331,11 +398,12 @@ describe('MCP 资源子视图·搜索空态与导航', () => {
     await user.type(screen.getByRole('searchbox', { name: '搜索 MCP' }), 'zzz');
     expect(await screen.findByText('没有匹配的 MCP')).toBeInTheDocument();
     expect(screen.getByTestId('mcp-builtin-card')).toBeInTheDocument();
-    expect(screen.getByText('共 3 个 MCP（含内置） · 筛选出 0 个')).toBeInTheDocument();
+    expect(await screen.findByText('共 3 个 MCP（含内置） · 匹配 0 个')).toBeInTheDocument();
 
     await user.click(screen.getByText('清除搜索').closest('button') as HTMLElement);
     expect(await screen.findByTestId('mcp-server-card-2')).toBeInTheDocument();
     expect(screen.getByRole('searchbox', { name: '搜索 MCP' })).toHaveValue('');
+    expect(screen.getByText('共 3 个 MCP（含内置）')).toBeInTheDocument();
   });
 
   it('enters the same integrated view from another resource type', async () => {
@@ -426,8 +494,8 @@ describe('MCP 资源子视图·列表与操作', () => {
     const meta = external.querySelector('[data-slot="meta"]')!;
     expect(meta.textContent).toContain('可用');
     expect(meta.textContent).not.toContain('已启用');
-    // 计数与列表同源：同一 queryKey 只请求一次。
-    expect(apiMocks.mcpServers).toHaveBeenCalledTimes(1);
+    // MCP 视图自行按服务端分页参数请求（不再从资源页 data.mcp 取数）。
+    expect(apiMocks.mcpServers).toHaveBeenCalledWith({ page: 1, pageSize: 50 }, expect.anything());
   });
 });
 
@@ -440,13 +508,14 @@ describe('MCP 资源子视图·筛选与空态', () => {
     await screen.findByTestId('mcp-server-card-2');
     await user.type(screen.getByRole('searchbox'), 'weather');
     await waitFor(() => expect(screen.queryByTestId('mcp-server-card-2')).not.toBeInTheDocument());
-    expect(screen.getByTestId('mcp-server-card-3')).toBeInTheDocument();
-    expect(screen.getByTestId('mcp-builtin-card')).toBeInTheDocument();
-    expect(await screen.findByText(/筛选出 1 个/)).toBeInTheDocument();
+    expect(await screen.findByTestId('mcp-builtin-card')).toBeInTheDocument();
+    expect(await screen.findByTestId('mcp-server-card-3')).toBeInTheDocument();
+    expect(await screen.findByText(/匹配 1 个/)).toBeInTheDocument();
   });
 
   it('keeps a single primary create action when the external list is empty', async () => {
-    apiMocks.mcpServers.mockResolvedValue({ ...listPayload, data: [] });
+    const empty = respondServers({}, []);
+    apiMocks.mcpServers.mockResolvedValue(empty);
     renderWithProviders(<ResourcesPage />, { route: '/mcp' });
     expect(await screen.findByText('还没有外部 MCP。')).toBeInTheDocument();
     expect(screen.getByText('点击右上角 + 新建 MCP 服务。')).toBeInTheDocument();
@@ -459,12 +528,150 @@ describe('MCP 资源子视图·筛选与空态', () => {
   });
 
   it('shows the retry error state when the list request fails', async () => {
-    apiMocks.mcpServers.mockRejectedValueOnce(new Error('boom'));
+    let failed = false;
+    apiMocks.mcpServers.mockImplementation(async (params: Record<string, unknown> = {}) => {
+      if (isSelfCall(params)) {
+        if (!failed) {
+          failed = true;
+          throw new Error('boom');
+        }
+        return respondServers(params);
+      }
+      return respondServers({});
+    });
     renderWithProviders(<ResourcesPage />, { route: '/mcp' });
     expect(await screen.findByText('重试')).toBeInTheDocument();
-    apiMocks.mcpServers.mockResolvedValue(listPayload);
     await userEvent.setup().click(screen.getByText('重试'));
     expect(await screen.findByTestId('mcp-builtin-card')).toBeInTheDocument();
+  });
+});
+
+describe('MCP 资源子视图·服务端统计', () => {
+  beforeEach(resetDefaults);
+
+  it('renders StatStrip from server meta.stats instead of summing the current page', async () => {
+    renderWithProviders(<ResourcesPage />, { route: '/mcp' });
+    await screen.findByTestId('mcp-builtin-card');
+    expect(screen.getByTestId('stat-mcp-servers').querySelector('dd')?.textContent).toBe('3');
+    expect(screen.getByTestId('stat-mcp-enabled').querySelector('dd')?.textContent).toBe('3');
+    expect(screen.getByTestId('stat-mcp-builtin').querySelector('dd')?.textContent).toBe('1');
+    expect(screen.getByTestId('stat-mcp-tools').querySelector('dd')?.textContent).toBe('33');
+  });
+});
+
+describe('MCP 资源子视图·服务端分页', () => {
+  beforeEach(resetDefaults);
+
+  it('paginates external servers on the server while keeping the builtin card fixed', async () => {
+    const user = userEvent.setup();
+    const all = Array.from({ length: 60 }, (_, index) =>
+      server({ id: index + 10, name: `MCP ${index + 1}`, slug: `mcp-${index + 1}` }),
+    );
+    apiMocks.mcpServers.mockImplementation(async (params: Record<string, unknown> = {}) => {
+      if (!isSelfCall(params)) return respondServers({}, all);
+      const page = Number(params.page ?? 1);
+      const full = respondServers(params, all);
+      const data = page === 1 ? all.slice(0, 2) : page === 2 ? all.slice(50, 52) : [];
+      return {
+        ...full,
+        data,
+        pagination: {
+          page,
+          pageSize: 50,
+          total: all.length,
+          totalPages: 2,
+          hasMore: page < 2,
+        },
+      };
+    });
+    renderWithProviders(<ResourcesPage />, { route: '/mcp?page=2' });
+    expect(await screen.findByTestId('mcp-builtin-card')).toBeInTheDocument();
+    expect(await screen.findByTestId('mcp-server-card-60')).toBeInTheDocument();
+    expect(screen.getByTestId('mcp-server-card-61')).toBeInTheDocument();
+    expect(screen.queryByTestId('mcp-server-card-10')).toBeNull();
+    expect(apiMocks.mcpServers).toHaveBeenCalledWith({ page: 2, pageSize: 50 }, expect.anything());
+    const pagination = screen.getByTestId('mcp-servers-pagination');
+    expect(pagination.textContent).toContain('共 60 个');
+    expect(pagination.textContent).toContain('第 2/2 页');
+    expect(pagination.textContent).toContain('每页 50 个');
+    expect(screen.getByTestId('mcp-servers-pagination-next')).toBeDisabled();
+    // 全量统计来自 meta.stats，不随当前页变化。
+    expect(screen.getByTestId('stat-mcp-servers').querySelector('dd')?.textContent).toBe('61');
+    expect(screen.getByTestId('stat-mcp-enabled').querySelector('dd')?.textContent).toBe('61');
+    expect(screen.getByTestId('stat-mcp-tools').querySelector('dd')?.textContent).toBe('265');
+    expect(await screen.findByText('共 61 个 MCP（含内置）')).toBeInTheDocument();
+
+    await user.click(screen.getByTestId('mcp-servers-pagination-prev'));
+    expect(await screen.findByTestId('mcp-server-card-10')).toBeInTheDocument();
+    expect(apiMocks.mcpServers).toHaveBeenLastCalledWith(
+      { page: 1, pageSize: 50 },
+      expect.anything(),
+    );
+  });
+});
+
+describe('MCP 资源子视图·服务端搜索', () => {
+  beforeEach(resetDefaults);
+
+  it('resets to page 1 and searches server-side on query change', async () => {
+    const user = userEvent.setup();
+    const all = Array.from({ length: 60 }, (_, index) =>
+      server({ id: index + 10, name: `MCP ${index + 1}`, slug: `mcp-${index + 1}` }),
+    );
+    apiMocks.mcpServers.mockImplementation(async (params: Record<string, unknown> = {}) => {
+      if (!isSelfCall(params)) return respondServers({}, all);
+      const q = typeof params.q === 'string' ? params.q : '';
+      const page = Number(params.page ?? 1);
+      if (q) {
+        const hit = all.find((item) => item.slug === q) ?? null;
+        return {
+          ...respondServers(params, all),
+          data: hit ? [hit] : [],
+          pagination: {
+            page: 1,
+            pageSize: 50,
+            total: hit ? 1 : 0,
+            totalPages: 1,
+            hasMore: false,
+          },
+        };
+      }
+      const data = page === 1 ? all.slice(0, 2) : page === 2 ? all.slice(50, 52) : [];
+      return {
+        ...respondServers(params, all),
+        data,
+        pagination: { page, pageSize: 50, total: 60, totalPages: 2, hasMore: page < 2 },
+      };
+    });
+    renderWithProviders(<ResourcesPage />, { route: '/mcp?page=2' });
+    expect(await screen.findByTestId('mcp-server-card-60')).toBeInTheDocument();
+
+    await user.type(screen.getByRole('searchbox', { name: '搜索 MCP' }), 'mcp-55');
+    await waitFor(() =>
+      expect(apiMocks.mcpServers).toHaveBeenLastCalledWith(
+        { page: 1, pageSize: 50, q: 'mcp-55' },
+        expect.anything(),
+      ),
+    );
+    expect(await screen.findByTestId('mcp-server-card-64')).toBeInTheDocument();
+    expect(screen.queryByTestId('mcp-server-card-60')).toBeNull();
+    expect(screen.getByTestId('mcp-builtin-card')).toBeInTheDocument();
+    expect(await screen.findByText('共 61 个 MCP（含内置） · 匹配 1 个')).toBeInTheDocument();
+    expect(screen.getByTestId('mcp-servers-pagination').textContent).toContain('共 1 个');
+    expect(screen.queryByTestId('mcp-servers-pagination-next')).toBeNull();
+  });
+});
+
+describe('MCP 资源子视图·加载态统计', () => {
+  beforeEach(resetDefaults);
+
+  it('shows — and loading hints for stats while the server query is pending', async () => {
+    apiMocks.mcpServers.mockReturnValue(new Promise(() => {}));
+    renderWithProviders(<ResourcesPage />, { route: '/mcp' });
+    expect(await screen.findByTestId('mcp-servers-loading')).toBeInTheDocument();
+    const stat = screen.getByTestId('stat-mcp-servers');
+    expect(stat.textContent).toContain('—');
+    expect(stat.textContent).toContain('加载中');
   });
 });
 

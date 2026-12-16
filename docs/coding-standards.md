@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-15
+updated: 2026-12-16
 canonical_for: ["coding-standards"]
 supersedes: []
 ---
@@ -310,6 +310,7 @@ async function handleCreateResource(request, reply) {
 - 每个新模块至少覆盖：正常路径、边界值、错误路径、权限/鉴权。
 - Bug 修复必须先补回归用例，再改代码。
 - 数据库测试使用临时目录/临时库；**禁止连接生产数据**。
+- 测试创建的临时目录必须在系统临时目录下使用唯一前缀，并在成功、失败、setup 异常与信号退出时清理；只处理自身前缀/归属、不跟随符号链接，不得删除外部传入 `DATA_DIR` 或仓库 `data/`。
 - 网络测试使用本地 mock server 或注入 fetch；不得依赖真实外网。
 - 测试必须可重复、可并行（默认 `--test-concurrency=4`；2 核 CI runner 可用 `SUB_DECK_TEST_CONCURRENCY=2` 显式降并发）；不得依赖执行顺序。
 - 并行子代理测试时共用父角色启动的**一个**服务实例（固定端口、临时 `DATA_DIR`），用唯一前缀隔离测试数据；worker 不得各自 `spawn dist/server.js`。
@@ -580,6 +581,7 @@ e2e/
 - 用例零丢失校验：移动/改名前后各执行一次 `npx playwright test --config e2e/playwright.config.ts --list`，按「describe 链 + 用例标题」截取用例全名（忽略文件路径与行号），排序（保留重复）后比较 sha256；同时逐文件比对用例数。两者一致才算零丢失；用例总数以每次实测为准，不写死。
 - 并发与重试以 `e2e/playwright.config.ts` 的现行值为准（当前口径见 §24.1）。调高 `workers` 前，须在同一工作区连续 3 次全量 `npm run e2e` 全绿（failed/flaky 0、skipped 不高于基线、用例总数与基线一致）。
 - 并行失败只允许夹具数据唯一性前缀修正（最多 2 轮，每轮后重新计 3 连跑）；禁止删用例、加 skip/fixme、加 retries、放宽断言、改超时或改共享初始化语义。全局态冲突（访问密钥、状态页 token、全局设置、页面级精确计数）直接回退 `workers: 1`。
+- 失败产物：`test-results/` 只保留最近 N 份自有运行目录（默认 5、`E2E_KEEP_RUNS` 可配 1–50），按运行标识/时间确定性清理最旧；不删除当前运行目录、无关文件或符号链接，删除失败仅告警；CI 失败上传仍包含当前失败运行产物。
 
 ---
 
@@ -589,7 +591,8 @@ e2e/
 
 ```bash
 npm run lint          # ESLint（后端 + 前端）
-npm run format:check  # Prettier check
+npm run format:check  # Prettier check（变更集）
+npm run format:check:all # Prettier check（全仓，违规阻断）
 npm run typecheck     # tsc --noEmit（web/）
 npm run typecheck:backend # tsc --noEmit（后端类型检查，批次 4b 起 TS-only：62 个 shared .ts（25 非 ai + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 个 platform .ts + 523 个 modules .ts（auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b/mcp 递归 47 + b6a 递归 22 + ai-gateway 62：批次 10b 前 31 个 + 批次 10c 收口；ai-assistant 8 + ai-tools 42：批次 10d/10e；backup 18：批次 10f 收口；tvbox 17 + vm-metrics 9：批次 10g 收口；monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats/proxy/mcp-server 各 1：批次 10h 收口）+ 112 个 http TS（49 contracts + 41 routes + 22 fastify 顶层）；733 个受检 TS（根入口 server.ts + 62 + 15 + 523 + 112 + 20 个 infra/composition/entry TS：infra 11 + composition 8 + entry 1） + 4 个 src/types 骨架 = 737 个仓库 TS；include 738；--listFiles 738（0 个传递加载 JS；src/** 递归 0 .js；批次 10k 起 backend `allowJs:false`、移除 `checkJs`））
 npm run typecheck:test # tsc --noEmit（测试类型检查，批次 8a–8i 起：tsconfig.test.json 检查 `test/**/*.ts` 370 个（323 用例 + 43 helpers + 4 fixtures）；批次 10j 起 `allowJs:false`、移除 `checkJs`，批次 10k 起 strict 家族继承 base（单一事实来源），strict 错误 3,264 → 0；`test/**` 无 `.js`/`.mjs`）
@@ -597,7 +600,10 @@ npm run typecheck:scripts # tsc -p tsconfig.scripts.json --noEmit（批次 9a/9c
 npm run build:web     # vite build（输出 public/）
 npm run build:backend # tsc -> dist（生产启动入口）
 npm run check:no-new-js # 批次 0 起：新增业务 JS 阻断（10k 起覆盖根/src/web/src/test/scripts/tools）
-npm run check:size    # 文件/函数规模检查
+npm run check:size    # 文件/函数规模检查（变更集）
+npm run check:size:all # 全仓规模检查（违规阻断）
+npm run check:tmp-residue -- --baseline-file <file>  # 测试临时目录残留检查（只阻断本次运行新增；无参数或缺少 --baseline-file/--run-id 时打印用法并 exit 2，不默认全量扫描；--help 显示用法）
+npm run check:skip-baseline  # 默认跳过与 skip 基线一致性检查
 npm test              # 后端 node:test 全量
 npm run test:web      # Vitest + RTL
 npm run e2e           # Playwright 真实 Chromium
@@ -613,7 +619,7 @@ npm run e2e           # Playwright 真实 Chromium
 - 所有公开端点匿名访问返回 401/404。
 - Token 轮换后旧 Token 立即失效。
 - 前端 a11y lint：`web/src/**/*.tsx`（含 `*.test.tsx`）启用 `eslint-plugin-jsx-a11y` 推荐集，按推荐集原值落地——`label-has-for`/`anchor-ambiguous-text`/`control-has-associated-label` 3 条保持 `off`（均为推荐集原值；`control-has-associated-label` 保留 options），其余 31 条为 `error`（保留推荐集 options）；不取子集、不按文件豁免、不加规则级/文件级 `off`。只允许 3 类带理由行内 `eslint-disable-next-line` 例外：`no-autofocus`（有意焦点管理）、`media-has-caption`（纯音频无字幕源）、`no-noninteractive-tabindex`（可滚动区域键盘可达）；禁止其它 jsx-a11y disable，禁止为过门禁新增（例外外的 jsx-a11y disable、`eslint-disable-line`、整文件 `eslint-disable`、无理由/空理由与混写由 `scripts/lib/disable-comments.ts` 在 `npm run lint` 对 `web/src/**` 全量拦截）。存量登记与清零见 `docs/tech-debt.md` §3。
-- 前端 a11y 冒烟：`e2e/a11y/axe-smoke.spec.ts` 对六个核心页（`#/login`、`#/`、`#/aggregates`、`#/settings`、`#/logs`、`#/mcp`）做 page 级扫描；`critical` + `serious` 按精确基线判定——新增键、节点数超出、未收敛、条目过期、`impact` 与登记不一致均失败，基线只减不增且与 tech-debt 双向可检索；`moderate`/`minor` 只输出“页面 × rule id × impact × 数量”清单，不阻断。口径见 §24.1。
+- 前端 a11y 冒烟：`e2e/a11y/axe-smoke.spec.ts` 对六个核心页（`#/login`、`#/`、`#/aggregates`、`#/settings`、`#/logs`、`#/mcp`）× 1440×900 与 390×844 × 浅/深色默认态，以及关键弹窗/表单错误态做 page 级扫描；`critical` + `serious` 按精确基线判定——新增键、节点数超出、未收敛、条目过期、`impact` 与登记不一致均失败，基线保持空且只减不增；`moderate`/`minor` 只输出“页面 × rule id × impact × 数量”清单，不阻断；不新增 axe exclude/include/disable 与 `eslint-disable`。口径见 §24.1。
 - 涉及 DB/认证/MCP/路由/计费/Nginx 的改动必须走完整流程并做安全审查。
 - 生产发布前工作区干净、已推送；破坏性数据变更先备份并获用户确认。
 - PR/产物必须包含：改动摘要、不兼容变更、测试证据、回滚方式。
@@ -630,8 +636,13 @@ npm run e2e           # Playwright 真实 Chromium
 - 备份演练分级：L1/L2 定义、触发条件、观察窗口（L1 5 分钟 / L2 2 分钟）与产品定档责任见内部部署手册（不随公开仓库发布）；发布记录必须记录档位、依据与结果（本文不复述分级表）。
 - 布局自检 `npm run ui:check`（`scripts/ui-check.ts` + `e2e/ui-check.config.ts`）：资源 `#/rules`、聚合 `#/aggregates`、MCP `#/mcp`、AI 助手 `#/ai`、日志 `#/logs`、设置 `#/settings` × 390/900/1440 × 浅/深色共 36 组合，每个组合在默认态之外复测登记的交互状态（日志页“数据表展开”、设置页“渠道编辑弹窗”，缺状态按工具失败处理）；检测横向溢出（页面与卡片/面板，容差 1px）、触控目标 <40×40（仅 390 宽；被关联 `<label>` 包住的控件按两者外包矩形计）、相邻可点控件命中区重叠 overlap（仅 390 宽：矩形相交，或上下两行控件纵向交叠且水平间距 <40px；忽略祖先/后代、label 与其控件、不同 fixed/sticky 层、不可见与 pointer-events:none，禁用控件参与；只被非公共 overflow 祖先裁剪）、标题/徽标文字竖排。每条违规一行 `页面（状态） | 宽×主题 | 类型 | 选择器 | 尺寸`，汇总前打印已执行的检测项与交互状态，末尾汇总组合数/违规数/豁免数/耗时。exit 0 无违规、1 有违规、2 工具自身失败（输出“运行失败”）。临时 DATA_DIR/视觉/报告目录均为系统临时目录 `subdeck-uicheck-*`，默认端口 18797，不清空 e2e 的内部证据目录；豁免只能登记在 `e2e/ui-check/layout.uicheck.ts` 的 `EXEMPTIONS` 并写理由。门禁口径（S2c）：gate:dev 相对门禁 base（与指纹同序：`GATE_BASE_REF` → `merge-base HEAD origin/main` → `HEAD`）检测 `web/` 改动，集合 = base..HEAD 已提交 ∪ 工作区 ∪ 暂存区 ∪ 未跟踪且未忽略文件，重命名源/目标任一在 `web/` 下都算；有改动时在 `build:web` 之后执行 ui:check，打印“相对 base `<短 hash>`（来源）检测到 N 个 web/ 改动”，标准为违规 0、豁免 0，rc 非 0（含 2=Chromium 缺失等工具失败）即阻断且不写复用记录；没改 web 时打印“ui:check 跳过：相对 base `<短 hash>`（来源）未改动 web/”；base 或 git 判定失败时照常执行并打印原因。触发集只看 `web/`，`e2e/ui-check/**`、`scripts/ui-check.ts` 的改动靠评审把关。指纹定义不变，gate:test 复用记录即视为 ui:check 已按同一口径完成。
 - 发版 `node scripts/release.ts <X.Y.Z> [--dry-run|--write]`：默认与 `--dry-run` 只预览（`路径:行号 旧 → 新`），显式 `--write` 才写盘；白名单 = `package.json` version、`package-lock.json` 根与 `packages[""]` version、`README.md`“当前版本”、`README.en.md`“Current version”、`src/modules/mcp-server/core/constants.ts` 兜底版本，外加 CHANGELOG 顶部插入 `### <版本>（YYYY-MM-DD）` 模板段。每个位点必须恰好 1 处，任一失败整体不写；版本须严格大于当前；不碰“x.y.z 起”等历史注释与已有 CHANGELOG 段；不执行 git/npm 命令；`--write` 后提示运行 `npm run contract:generate` 同步 `contracts/openapi.json`。测试断言当前版本一律读 `package.json`，有意断言历史版本的行标注 `历史版本`。
+- 全仓 size/format 检查：`npm run check:size` / `npm run format:check` 保持默认变更集口径；`npm run check:size:all` 与 `npm run format:check:all` 为全仓 full 模式，发现违规非零退出（exit 1）并接入可阻断的 CI/gate 校验点；豁免清单 `.quality/size-exempt.json`、`.quality/format-exempt.json` 保持为空且不得新增/扩大，full 模式不自动改写文件、不跳过排除路径。注：`format:check --all` 的候选列表硬编码跳过内部流水线隐藏工具目录（不随公开树发布）与构建产物目录 `public/`、`web/dist/`，并跳过非普通文件/符号链接；该排除口径记录于此，其余 `git ls-files` 候选文件违规即阻断。
+- base 解析与 gate 复用：`scripts/lib/gate-common.ts` 的 `resolveBase(cwd, env = process.env)` 是唯一实现（`gate-fingerprint.ts` 只保留 `resolveGateBase` 兼容导出），所有脚本、指纹与条件步骤共用；解析顺序 `GATE_BASE_REF` → `merge-base HEAD origin/main` → `HEAD`，非 git、无效 ref 与以 `-` 开头的 ref 失败关闭，错误不回显环境敏感值；gate 复用记录字段（version/head/baseRef/baseCommit/envHash/fingerprint/recordedAt/logPath）与指纹口径不变。
+- e2e 失败产物保留：默认保留最近 5 份自有运行产物目录（`E2E_KEEP_RUNS` 可配 1–50），按运行标识/时间确定性清理最旧；不删除当前运行目录、无关文件、符号链接或非自有路径，删除失败只告警不破坏当前测试结果；CI 失败上传仍包含当前失败运行产物（`test-results/`，`retention-days: 7`）。
+- 测试临时目录：测试/脚本在系统临时目录创建 `DATA_DIR`/隔离目录，并在成功、失败、setup 异常与 SIGINT/SIGTERM 时清理（只处理自身前缀/归属，不跟随符号链接，不删除外部传入 `DATA_DIR` 或仓库 `data/`）；`scripts/ui-check.ts` 与 `e2e/ui-check.config.ts` 创建目录写入 ui-check 所有权标记，`e2e/ui-check/teardown.ts` 只删除带标记、位于系统临时目录且非符号链接的自建目录；`test/helpers/p2cd-instance.ts` 只清理自身 `mkdtemp` 且带所有权标记的目录，外部传入 `dataDir` 永不删除。`npm run check:tmp-residue` 无参数或缺少 `--baseline-file`/`--run-id` 时打印用法并 exit 2（不默认全量扫描）；残留门禁只阻断本次运行新增残留（不误报预存或并发目录，输出不含密钥内容）；`--clean-history` 是显式维护动作，默认仅匹配项目专有前缀（`subdeck-`/`R2-T-`/`R3-T-`/`docs-check-`，不含泛化的 `fixture-`）、必须带所有权标记、非符号链接、非活动且过龄（`--min-age-minutes` 正整数且至少 1 分钟，默认 60），无标记/历史未知外部目录一律跳过、不导致门禁失败。
+- 受控真实环境用例：默认 PR/push 工作流不运行 realdata/perf、不含生产凭据；新增独立 `schedule` nightly 与 `workflow_dispatch` manual job 在受控环境/凭据齐全时运行 realdata 只读夹具与 perf 基准（缺环境时明确报告 skipped/unavailable，配置后目标套件必须执行且 0 跳过），其 `actions/*` 固定完整 commit SHA；`npm run check:skip-baseline` 对照 skip 基线登记默认跳过及原因，未登记新增跳过失败；默认门禁为源码静态扫描（`test/**/*.test.ts`、`e2e/**/*.spec.ts`、`web/src/**/*.test.{ts,tsx}`，覆盖 `test` 选项 skip / 简写 / `t.skip` / `test.skip`（含空参）/ `test.skipIf` / `test.fixme`（含空参）与 `.only`），不直接核对运行时 skipped 计数；受控 job 的 `check-skip-baseline --suite <files>` 对目标套件做运行时 TAP 0-skip 校验。
 - e2e 并发：`e2e/playwright.config.ts` 维持 `workers: 1`、`retries: 0`（评估结论保存在 git 历史中）。
-- 前端 a11y（S5-3 起，S6-7 清理完成）：`eslint-plugin-jsx-a11y@6.10.2` 在 `eslint.config.js` 只作用于 `web/src/**/*.tsx`（含 `*.test.tsx`），规则集 = `flatConfigs.recommended`（6.10.2 为 34 条）按推荐集原值落地——3 条推荐集 `off` 保持 `off`（`label-has-for` 为废弃规则；`control-has-associated-label` 保留 options），其余 31 条为 `error`；`web/*.ts` 与 `e2e/**` 不纳入。仅 3 类带理由行内 disable 例外（`no-autofocus`/`media-has-caption`/`no-noninteractive-tabindex`），禁止规则级/文件级 off；例外外的 jsx-a11y disable 由 `scripts/lib/disable-comments.ts` 在 `npm run lint` 全量拦截。`@axe-core/playwright@4.14.1` 的六页冒烟 `e2e/a11y/axe-smoke.spec.ts`：1440×900、页面默认主题、每页只扫默认态一次、page 级扫描（不用 `include`/`exclude`/`withTags` 收窄，不隐藏节点，不加 `retries`/`skip`），复用 `e2e/helpers/e2e-helpers.ts` 的单次夹具；critical/serious 必须为 0（S6-7 起 `BASELINE` 为空，新增直接失败），moderate/minor 只出清单、不新增；随 `npm run e2e` 自动进入 `gate:test`。已知限制：只扫桌面单主题，390px 与深色主题未覆盖（见 `docs/tech-debt.md` §3）。
+- 前端 a11y（S5-3 起，S6-7 清理完成）：`eslint-plugin-jsx-a11y@6.10.2` 在 `eslint.config.js` 只作用于 `web/src/**/*.tsx`（含 `*.test.tsx`），规则集 = `flatConfigs.recommended`（6.10.2 为 34 条）按推荐集原值落地——3 条推荐集 `off` 保持 `off`（`label-has-for` 为废弃规则；`control-has-associated-label` 保留 options），其余 31 条为 `error`；`web/*.ts` 与 `e2e/**` 不纳入。仅 3 类带理由行内 disable 例外（`no-autofocus`/`media-has-caption`/`no-noninteractive-tabindex`），禁止规则级/文件级 off；例外外的 jsx-a11y disable 由 `scripts/lib/disable-comments.ts` 在 `npm run lint` 全量拦截。`@axe-core/playwright@4.14.1` 的冒烟 `e2e/a11y/axe-smoke.spec.ts` 覆盖六页（`#/login`、`#/`、`#/aggregates`、`#/settings`、`#/logs`、`#/mcp`）× 1440×900 与 390×844 × 浅/深色默认态；关键弹窗（聚合编辑、新建资源/资源设置、设置通知渠道编辑）与表单错误态（新建资源校验错误、聚合表单校验/保存错误）在 1440 浅/深与 390 浅色下扫描；page 级扫描（不用 `include`/`exclude`/`withTags` 抑制，不隐藏节点，不加 `retries`/`skip`），扫描前等待字体与数据稳定，复用 `e2e/helpers/e2e-helpers.ts` 的脱敏夹具并在结束后清理；critical/serious 必须为 0（`BASELINE` 保持为空，新增直接失败；禁止新增 axe exclude/include/disable 与 `eslint-disable`），moderate/minor 只出清单、不新增；失败输出定位页面/视口/主题/状态/规则/target 且夹具值替换为占位符；随 `npm run e2e` 自动进入 `gate:test`，既有键盘冒烟保留。
 - a11y 依赖兼容裁决（S5-3）：`eslint-plugin-jsx-a11y@6.10.2` 的 peerDependencies 只声明 `eslint ^3–^9`，项目为 ESLint 10.15.0，靠既有 `.npmrc` 的 `legacy-peer-deps=true` 解析，属**有条件接受**：已在真实 TSX 上验证规则命中（warn）且全量 `lint:all` 0 error、未出现插件级崩溃；升级 ESLint 或该插件时必须复查兼容并重跑负向自证。不降级 ESLint、不改 `.npmrc`、不引入运行时依赖；出现插件级崩溃或误报即停止并升级裁决，不得关规则或降级绕过。
 - 构建：`vite build` 输出到 `public/`，运行镜像只含后端源码、构建产物与生产 `node_modules`；Dockerfile 多阶段构建，前端 devDependencies 不进入运行镜像。
 - 变更口径：format/size 只检查相对任务 base 的新增/修改文件与未跟踪文件；新文件严判，存量文件按基线/阈值判定，不要求一次性清理历史违规。lint 不分新旧：变更集 0 error，且全仓 `eslint .` 0 error（S3-5b 起），任何新增 error 直接阻断 gate:dev。

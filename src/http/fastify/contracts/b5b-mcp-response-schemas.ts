@@ -68,6 +68,16 @@ const WARNING = obj({ code: str(), message: str() }, ['code', 'message']);
 export const MCP_SERVER_RESPONSE = dataOf({ server: MCP_SERVER_VIEW });
 export const MCP_BUILTIN_UPDATE_RESPONSE = dataOf({ server: MCP_BUILTIN_SERVER_VIEW });
 
+const LIST_STATS = obj(
+  {
+    total: int({ minimum: 0 }),
+    enabled: int({ minimum: 0 }),
+    builtin: int({ minimum: 0 }),
+    tools: int({ minimum: 0 }),
+  },
+  ['total', 'enabled', 'builtin', 'tools'],
+);
+
 const SERVERS_META = obj(
   {
     baseUrl: str(),
@@ -78,6 +88,7 @@ const SERVERS_META = obj(
     builtin: MCP_BUILTIN_SERVER_VIEW,
     builtinCount: int({ minimum: 0 }),
     serverCount: int({ minimum: 0 }),
+    stats: LIST_STATS,
   },
   [
     'baseUrl',
@@ -88,6 +99,7 @@ const SERVERS_META = obj(
     'builtin',
     'builtinCount',
     'serverCount',
+    'stats',
   ],
 );
 
@@ -277,6 +289,16 @@ export const MCP_PUBLIC_URL_RESPONSE = dataOfSchema(PUBLIC_BASE_VIEW);
 
 export const MCP_AGGREGATION_RESPONSE = dataOf({ aggregation: MCP_AGGREGATION_VIEW });
 
+const AGGREGATION_STATS = obj(
+  {
+    total: int({ minimum: 0 }),
+    enabled: int({ minimum: 0 }),
+    expired: int({ minimum: 0 }),
+    protected: int({ minimum: 0 }),
+  },
+  ['total', 'enabled', 'expired', 'protected'],
+);
+
 const AGGREGATIONS_META = obj(
   {
     baseUrl: str(),
@@ -285,6 +307,7 @@ const AGGREGATIONS_META = obj(
     warning: nullable(WARNING),
     configuredInvalid: bool(),
     aggregationCount: int({ minimum: 0 }),
+    stats: AGGREGATION_STATS,
   },
   [
     'baseUrl',
@@ -293,6 +316,7 @@ const AGGREGATIONS_META = obj(
     'warning',
     'configuredInvalid',
     'aggregationCount',
+    'stats',
   ],
 );
 

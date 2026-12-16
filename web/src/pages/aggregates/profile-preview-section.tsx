@@ -13,7 +13,7 @@ import { queryKeys } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
 import { Button } from '@/components/ui/button';
 import { CopyButton } from '@/components/common/copy-button';
-import { CodeEditor } from '@/components/common/code-editor';
+import { LazyCodeEditor } from '@/components/common/lazy-code-editor';
 import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
 import { Alert, InlineNote } from './ui-bits';
@@ -188,7 +188,7 @@ function ProfilePreviewResult({
           onPrepare={links.prepare}
         />
       ) : null}
-      <CodeEditor
+      <LazyCodeEditor
         language="yaml"
         value={String(data.content || '')}
         readOnly

@@ -35,6 +35,11 @@ jobs:
       - run: npm run public:check
       - run: npm run contract:check
       - run: npm run check:size
+      # full 模式只读全仓检查：违规非零退出，日常变更集 check:size / format:check 保持不变。
+      - run: npm run check:size:all
+      - run: npm run format:check:all
+      # skip 基线与源码条件跳过一致（未登记跳过/过期基线失败），与默认门禁同源。
+      - run: npm run check:skip-baseline
       # 冻结期规则：不依赖 gate:dev 复用，静态检查阶段显式执行。
       - run: npm run check:no-new-js
 

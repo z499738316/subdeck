@@ -1,16 +1,18 @@
 /* B5b MCP aggregations handler 实现（14 操作，路由定义在 b5b-mcp-aggregations-routes.js）。 */
-import { paginationOf, readPagination } from '../../../modules/b3b/pagination.js';
 import { denyPatRequest } from './pat-cookie-only.js';
 import {
   audit,
   paramsId,
-  requestAbortSignal,
   paramsSid,
   publicInfoFor,
+  queryText,
+  requestAbortSignal,
   sendCreated,
   sendData,
   sendList,
   sendNoContent,
+  slice,
+  textIncludes,
 } from './b5b-mcp-route-utils.js';
 
 /** 聚合视图 seam：本文件只读 id/name/slug/enabled 与成员既有字段。 */
@@ -156,12 +158,24 @@ interface RouteReply {
   send(payload?: unknown): unknown;
 }
 
-function slice(items: unknown[], query: unknown) {
-  const { page, pageSize, offset } = readPagination(query || {});
-  return {
-    page: items.slice(offset, offset + pageSize),
-    pagination: paginationOf({ page, pageSize, total: items.length }),
-  };
+function listMatches(item: Record<string, unknown>, needle: string): boolean {
+  if (!needle) return true;
+  return ['name', 'slug', 'description'].some((key) => textIncludes(item[key], needle));
+}
+
+function aggregationStats(all: Array<Record<string, unknown>>) {
+  const now = Date.now();
+  let enabled = 0;
+  let expired = 0;
+  let protectedCount = 0;
+  for (const item of all) {
+    const expires = typeof item.expiresAt === 'string' ? Date.parse(item.expiresAt) : NaN;
+    const isExpired = Number.isFinite(expires) && expires <= now;
+    if (isExpired) expired += 1;
+    if (item.enabled === true && !isExpired) enabled += 1;
+    if (Number(item.activeTokenCount) > 0) protectedCount += 1;
+  }
+  return { total: all.length, enabled, expired, protected: protectedCount };
 }
 
 function assertAggregationExists(context: RouteContext, id: unknown) {
@@ -172,11 +186,16 @@ export async function handleList(context: RouteContext, request: RouteRequest, r
   const info = publicInfoFor(context, request);
   const admin = context.b5b.admin;
   const rows = admin.repo.listAggregationRows();
-  const all = rows.map((row) => admin.aggregations.serialize(row, info));
-  const page = slice(all, request.query);
+  const all = rows.map((row) => admin.aggregations.serialize(row, info)) as unknown as Array<
+    Record<string, unknown>
+  >;
+  const needle = queryText(request.query);
+  const filtered = all.filter((item) => listMatches(item, needle));
+  const page = slice(filtered, request.query);
   return sendList(reply, page.page, page.pagination, {
     ...info,
     aggregationCount: rows.length,
+    stats: aggregationStats(all),
   });
 }
 
@@ -320,7 +339,11 @@ export async function handleListTokens(
   const admin = context.b5b.admin;
   assertAggregationExists(context, id);
   const items = admin.tokens.list({ endpointType: 'aggregation', endpointId: id });
-  const page = slice(items, request.query);
+  const needle = queryText(request.query);
+  const filtered = items.filter(
+    (item) => !needle || textIncludes((item as { name?: unknown }).name, needle),
+  );
+  const page = slice(filtered, request.query);
   return sendList(reply, page.page, page.pagination, {
     summary: admin.tokens.summaryFor({ endpointType: 'aggregation', endpointId: id }),
     endpointType: 'aggregation',

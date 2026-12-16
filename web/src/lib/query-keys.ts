@@ -45,6 +45,7 @@ export const queryKeys = {
   ruleFormatPreview: (params?: KeyParams) => withParams(['resources', 'rule-format'], params),
 
   aggregates: ['aggregates'] as const,
+  aggregatesList: (params?: KeyParams) => withParams(['aggregates', 'list'], params),
   aggregate: (id: number | string) => ['aggregates', 'detail', String(id)] as const,
   aggregateProfilePreview: (id: number | string) =>
     ['aggregates', 'detail', String(id), 'profile-preview'] as const,
@@ -57,20 +58,27 @@ export const queryKeys = {
   subscription: (id: string) => ['subscriptions', 'detail', id] as const,
   subscriptionsOverview: ['subscriptions', 'overview'] as const,
   subscriptionChecks: ['subscriptions', 'checks'] as const,
+  subscriptionChecksList: (params?: KeyParams) =>
+    withParams(['subscriptions', 'checks', 'list'], params),
 
   checkRuns: (params?: KeyParams) => withParams(['check-runs', 'list'], params),
   checkRun: (id: string) => ['check-runs', 'detail', id] as const,
   tvboxCheckSummary: ['tvbox-checks', 'summary'] as const,
   tvboxCheckRuns: ['check-runs', 'list', 'tvbox'] as const,
+  tvboxCheckRunsList: (params?: KeyParams) => withParams(['check-runs', 'list', 'tvbox'], params),
   bookSourceChecks: (params?: KeyParams) => withParams(['book-source-checks', 'list'], params),
   bookSourceDetail: (hash: string) => ['book-source-checks', 'detail', hash] as const,
   bookSourceEstimate: (params?: KeyParams) =>
     withParams(['book-source-checks', 'estimate'], params),
   bookSourceRuns: ['check-runs', 'list', 'book-source'] as const,
+  bookSourceRunsList: (params?: KeyParams) =>
+    withParams(['check-runs', 'list', 'book-source'], params),
 
   mcpServers: ['mcp', 'servers'] as const,
+  mcpServersList: (params?: KeyParams) => withParams(['mcp', 'servers', 'list'], params),
   mcpServer: (id: number | string) => ['mcp', 'servers', String(id)] as const,
   mcpAggregations: ['mcp', 'aggregations'] as const,
+  mcpAggregationsList: (params?: KeyParams) => withParams(['mcp', 'aggregations', 'list'], params),
   mcpAggregation: (id: number | string) => ['mcp', 'aggregations', String(id)] as const,
   mcpTokens: (params?: KeyParams) => withParams(['mcp', 'tokens'], params),
   mcpTools: ['mcp', 'tools'] as const,
@@ -81,6 +89,11 @@ export const queryKeys = {
     ['mcp', kind, String(id), 'tools'] as const,
   mcpResourceTokens: (kind: 'server' | 'aggregation', id: number | string) =>
     ['mcp', kind, String(id), 'tokens'] as const,
+  mcpResourceTokensList: (
+    kind: 'server' | 'aggregation',
+    id: number | string,
+    params?: KeyParams,
+  ) => withParams(['mcp', kind, String(id), 'tokens', 'list'], params),
 
   notificationChannels: ['notifications', 'channels'] as const,
   notificationDeliveries: (params?: KeyParams) =>

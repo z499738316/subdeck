@@ -13,6 +13,7 @@ import {
   RESOURCE_VERSION_PARAMS,
   RESOURCE_VIEW,
   RESOURCES_LIST_QUERY,
+  RESOURCE_VALIDATION_QUERY,
   RULE_FORMAT_PREVIEW_QUERY,
   TVBOX_TEMPLATES,
   UPSTREAM_KEY_CREATE,
@@ -62,10 +63,52 @@ const RESOURCE_MUTATION = dataOf(
   obj({ resource: RESOURCE_VIEW, warnings: WARNINGS }, ['resource', 'warnings']),
 );
 const RESOURCE_DETAIL = dataOf(RESOURCE_VIEW);
-const RESOURCE_LIST = obj({ data: arr(RESOURCE_SUMMARY), pagination: PAGINATION }, [
-  'data',
-  'pagination',
-]);
+const RESOURCE_LIST_META = obj(
+  {
+    stats: obj(
+      {
+        total: int({ minimum: 0 }),
+        enabled: int({ minimum: 0 }),
+        disabled: int({ minimum: 0 }),
+        thirdParty: int({ minimum: 0 }),
+        kinds: obj({
+          rules: int({ minimum: 0 }),
+          tvbox_json: int({ minimum: 0 }),
+          legado_book_source: int({ minimum: 0 }),
+          opml: int({ minimum: 0 }),
+          raw: int({ minimum: 0 }),
+          ai_model: int({ minimum: 0 }),
+        }),
+        ruleTypes: obj({
+          proxy: int({ minimum: 0 }),
+          replace: int({ minimum: 0 }),
+          toc: int({ minimum: 0 }),
+        }),
+        aiTypes: obj({
+          chat: int({ minimum: 0 }),
+          embedding: int({ minimum: 0 }),
+          rerank: int({ minimum: 0 }),
+          tts: int({ minimum: 0 }),
+          asr: int({ minimum: 0 }),
+          image: int({ minimum: 0 }),
+          video: int({ minimum: 0 }),
+          moderation: int({ minimum: 0 }),
+        }),
+        aiEnabled: obj({
+          all: int({ minimum: 0 }),
+          on: int({ minimum: 0 }),
+          off: int({ minimum: 0 }),
+        }),
+      },
+      ['total', 'enabled', 'disabled', 'thirdParty', 'kinds', 'ruleTypes', 'aiTypes', 'aiEnabled'],
+    ),
+  },
+  ['stats'],
+);
+const RESOURCE_LIST = obj(
+  { data: arr(RESOURCE_SUMMARY), pagination: PAGINATION, meta: RESOURCE_LIST_META },
+  ['data', 'pagination'],
+);
 
 const VALIDATION_ISSUE = obj({ level: str({ enum: ['error', 'warning'] }), message: str() }, [
   'level',
@@ -308,7 +351,7 @@ export const SCHEMAS = Object.freeze({
   ResourceDetailResponse: RESOURCE_DETAIL,
   ResourceListResponse: RESOURCE_LIST,
   ResourcesListQuery: RESOURCES_LIST_QUERY,
-  ResourceValidationQuery: PAGINATION_QUERY,
+  ResourceValidationQuery: RESOURCE_VALIDATION_QUERY,
   ResourceVersionsQuery: PAGINATION_QUERY,
   ResourceVersionDiffQuery: VERSION_DIFF_QUERY,
   ResourceAvailabilityQuery: AVAILABILITY_QUERY,

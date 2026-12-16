@@ -1,6 +1,7 @@
 import { LayoutGrid, RefreshCw, Table2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { SearchInput } from '@/components/common/search-input';
+import { formatNumber } from '@/lib/format';
 import type { ResourceView } from './constants';
 import { ResourceCreateAction } from './resource-create-action';
 import { searchPlaceholder, type FilterKey } from './resource-filters';
@@ -45,13 +46,43 @@ function ResourceViewToggle({
   );
 }
 
-/** 固定 pageSize=200：超过时只提示并可搜索，不新增分页控件。 */
-function TruncatedNote({ total }: { total?: number | null }) {
-  if (!total) return null;
+function toolbarCountText(loading: boolean, resultCount: number | null): string {
+  if (loading) return '加载中…';
+  if (resultCount === null) return '—';
+  return `共 ${formatNumber(resultCount)} 个结果`;
+}
+
+function ToolbarActions({
+  view,
+  onViewChange,
+  refreshing,
+  onRefresh,
+  onCreate,
+  createLabel,
+}: {
+  view: ResourceView;
+  onViewChange: (view: ResourceView) => void;
+  refreshing: boolean;
+  onRefresh: () => void;
+  onCreate: () => void;
+  createLabel: string;
+}) {
   return (
-    <span className="text-meta text-dim" data-testid="resources-truncated-note">
-      仅显示前 200 条（共 {total} 条），可用搜索缩小范围
-    </span>
+    <div className="ml-auto flex flex-wrap items-center gap-2 max-md:w-full max-md:justify-end">
+      <Button
+        variant="ghost"
+        size="icon-lg"
+        loading={refreshing}
+        aria-label="刷新"
+        title="刷新"
+        onClick={onRefresh}
+        data-testid="action-refresh-toolbar"
+      >
+        {refreshing ? null : <RefreshCw aria-hidden className="size-4" />}
+      </Button>
+      <ResourceViewToggle view={view} onChange={onViewChange} />
+      <ResourceCreateAction onClick={onCreate} label={createLabel} />
+    </div>
   );
 }
 
@@ -62,7 +93,6 @@ export function ResourcesToolbarRow({
   view,
   onViewChange,
   resultCount,
-  truncatedTotal,
   loading,
   onRefresh,
   refreshing,
@@ -74,9 +104,8 @@ export function ResourcesToolbarRow({
   onQueryChange: (value: string) => void;
   view: ResourceView;
   onViewChange: (view: ResourceView) => void;
-  resultCount: number;
-  /** 资源总数超过已加载条数时给出说明（固定 pageSize=200，不新增控件）。 */
-  truncatedTotal?: number | null;
+  /** 服务端完整匹配总数；null 表示统计不可用。 */
+  resultCount: number | null;
   loading: boolean;
   onRefresh: () => void;
   refreshing: boolean;
@@ -93,25 +122,21 @@ export function ResourcesToolbarRow({
         label="搜索资源"
         className="max-w-[380px]"
       />
-      <span className="text-meta text-muted" aria-live="polite">
-        {loading ? '加载中…' : `${resultCount} 个结果`}
+      <span
+        className="text-meta text-muted"
+        aria-live="polite"
+        data-testid="resources-result-count"
+      >
+        {toolbarCountText(loading, resultCount)}
       </span>
-      <TruncatedNote total={truncatedTotal} />
-      <div className="ml-auto flex flex-wrap items-center gap-2 max-md:w-full max-md:justify-end">
-        <Button
-          variant="ghost"
-          size="icon-lg"
-          loading={refreshing}
-          aria-label="刷新"
-          title="刷新"
-          onClick={onRefresh}
-          data-testid="action-refresh-toolbar"
-        >
-          {refreshing ? null : <RefreshCw aria-hidden className="size-4" />}
-        </Button>
-        <ResourceViewToggle view={view} onChange={onViewChange} />
-        <ResourceCreateAction onClick={onCreate} label={createLabel} />
-      </div>
+      <ToolbarActions
+        view={view}
+        onViewChange={onViewChange}
+        refreshing={refreshing}
+        onRefresh={onRefresh}
+        onCreate={onCreate}
+        createLabel={createLabel}
+      />
     </div>
   );
 }

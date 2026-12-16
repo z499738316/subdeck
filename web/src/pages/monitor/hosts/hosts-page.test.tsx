@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useLocation } from 'react-router-dom';
 import { queryKeys } from '@/lib/query-keys';
 import { ApiError } from '@/lib/errors';
 import { toast } from '@/lib/toast';
@@ -41,6 +42,21 @@ const EMPTY_SUMMARY = makeSummary({
 
 function renderTab(route = '/monitor/hosts') {
   return renderWithProviders(<HostsTab active />, { route });
+}
+
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="location-search">{location.search}</div>;
+}
+
+function renderTabWithLocation(route = '/monitor/hosts') {
+  return renderWithProviders(
+    <>
+      <HostsTab active />
+      <LocationProbe />
+    </>,
+    { route },
+  );
 }
 
 const originalLocation = window.location;
@@ -103,13 +119,19 @@ it('主机历史入口：打开对话框显示未启用态，现有卡片仍可�
   expect(card).toBeInTheDocument();
 });
 
-it('首次加载显示 6 张骨架与汇总骨架，工具条创建可见', async () => {
+it('首次加载显示 6 张骨架与汇总骨架，工具条筛选禁用、创建与刷新可用', async () => {
   apiMocks.hosts.mockReturnValue(new Promise(() => undefined));
   renderTab();
   expect(screen.getByTestId('hosts-loading')).toHaveAttribute('role', 'status');
   expect(screen.getAllByTestId('host-card-skeleton')).toHaveLength(6);
   expect(screen.getByTestId('hosts-summary')).toHaveAttribute('data-state', 'loading');
-  expect(screen.getByRole('button', { name: '新增主机' })).toBeInTheDocument();
+  expect(screen.getByTestId('hosts-result-count')).toHaveTextContent('加载中…');
+  expect(screen.getByRole('searchbox', { name: '搜索主机' })).toBeDisabled();
+  expect(screen.getByTestId('hosts-filter-group')).toBeDisabled();
+  expect(screen.getByTestId('hosts-filter-tag')).toBeDisabled();
+  expect(screen.getByTestId('hosts-filter-expiry')).toBeDisabled();
+  expect(screen.getByRole('button', { name: '新增主机' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: '刷新' })).toBeEnabled();
 });
 
 it('首次失败：错误态与重试、汇总值 —', async () => {
@@ -143,16 +165,30 @@ it('刷新失败保留旧数据并显示 warn 横幅与最后成功时间', asyn
 it('汇总来自接口且不受筛选影响；筛选空态可清除', async () => {
   const user = userEvent.setup();
   const host = makeHost({ expiresAt: '2099-12-31' });
-  apiMocks.hosts.mockResolvedValue(
-    makeHostsResponse([host], makeSummary({ total: 2, online: 1, offline: 1 })),
+  const summary = makeSummary({ total: 2, online: 1, offline: 1 });
+  apiMocks.hosts.mockImplementation((params: { q?: string }) =>
+    Promise.resolve(
+      params.q
+        ? makeHostsResponse([], summary, '0.1.0', { total: 0, tags: ['主力'] })
+        : makeHostsResponse([host], summary, '0.1.0', { total: 2, tags: ['主力'] }),
+    ),
   );
   renderTab('/monitor/hosts?q=zzz');
   expect(await screen.findByText('没有符合条件的主机')).toBeInTheDocument();
-  expect(screen.getByText('可见 0 / 总数 2 台')).toBeInTheDocument();
+  expect(screen.getByTestId('hosts-result-count')).toHaveTextContent('匹配 0 台（全部 2 台）');
   expect(screen.getByTestId('hosts-summary-online-value')).toHaveTextContent('1/2');
   expect(screen.getByTestId('hosts-summary-cpu')).toHaveTextContent('42%');
-  await user.click(screen.getByRole('button', { name: '清除筛选' }));
+  await user.click(
+    within(screen.getByTestId('hosts-filter-empty')).getByRole('button', { name: '清除筛选' }),
+  );
   expect(await screen.findByTestId('host-card-1')).toBeInTheDocument();
+  await waitFor(() =>
+    expect(apiMocks.hosts).toHaveBeenLastCalledWith(
+      expect.objectContaining({ q: undefined, page: 1 }),
+      expect.anything(),
+    ),
+  );
+  expect(screen.getByTestId('hosts-result-count')).toHaveTextContent('共 2 台');
 });
 
 it('新建流程：表单提交后打开接入信息并刷新列表', async () => {
@@ -251,7 +287,7 @@ it('编辑局部更新保留 agentLatestVersion 与其它主机可升级后缀',
     within(screen.getByTestId('host-card-1')).getByTestId('host-agent-version'),
   ).toHaveTextContent('agent 2.8.1 · 可升级 2.8.2');
   const data = queryClient.getQueryData<{ meta: { agentLatestVersion?: string } }>(
-    queryKeys.hosts(),
+    queryKeys.hosts({ page: 1, pageSize: 50 }),
   );
   expect(data?.meta.agentLatestVersion).toBe('2.8.2');
 });
@@ -268,12 +304,17 @@ it('接入信息打开期间版本上报更新：升级提示消失且主机记�
 
   const upgraded = { ...host, agentVersion: '2.8.2' };
   act(() => {
-    queryClient.setQueryData(queryKeys.hosts(), makeHostsResponse([upgraded], summary, '2.8.2'));
+    queryClient.setQueryData(
+      queryKeys.hosts({ page: 1, pageSize: 50 }),
+      makeHostsResponse([upgraded], summary, '2.8.2'),
+    );
   });
   await waitFor(() => expect(screen.queryByTestId('host-upgrade-notice')).not.toBeInTheDocument());
   expect(screen.getByTestId('host-agent-version')).toHaveTextContent('agent 2.8.2');
   expect(screen.getByTestId('host-card-1')).toHaveAttribute('aria-label', '主机 low，在线');
-  const data = queryClient.getQueryData<{ data: (typeof host)[] }>(queryKeys.hosts());
+  const data = queryClient.getQueryData<{ data: (typeof host)[] }>(
+    queryKeys.hosts({ page: 1, pageSize: 50 }),
+  );
   expect(data?.data[0]).toMatchObject({
     id: host.id,
     name: host.name,
@@ -854,4 +895,436 @@ it('每主机独立：切换一台自动升级不影响另一台卡片标记', a
     'off',
   );
   expect(apiMocks.updateHost).toHaveBeenCalledTimes(1);
+});
+
+it('服务端请求携带全部筛选与分页参数，pageSize 固定 50，计数取服务端 total', async () => {
+  const summary = makeSummary({ total: 150, online: 100, offline: 50 });
+  apiMocks.hosts.mockResolvedValue(
+    makeHostsResponse([makeHost({ id: 3, name: 'lab-host' })], summary, '0.1.0', {
+      page: 2,
+      pageSize: 50,
+      total: 120,
+      totalPages: 3,
+      tags: ['主力', '备用'],
+      groups: ['A', 'B'],
+    }),
+  );
+  renderTab('/monitor/hosts?q=lab&group=A&status=online&tag=主力&expiry=within7d&sort=cpu&page=2');
+  await screen.findByTestId('host-card-3');
+  expect(apiMocks.hosts).toHaveBeenCalledWith(
+    {
+      page: 2,
+      pageSize: 50,
+      q: 'lab',
+      group: 'A',
+      status: 'online',
+      tag: '主力',
+      expiry: 'within7d',
+      sort: 'cpu',
+    },
+    expect.anything(),
+  );
+  expect(screen.getByRole('searchbox', { name: '搜索主机' })).toHaveAttribute(
+    'placeholder',
+    '搜索名称、分组、IP 或标签',
+  );
+  expect(screen.getByTestId('hosts-result-count')).toHaveTextContent('匹配 120 台（全部 150 台）');
+  expect(screen.getByTestId('hosts-pagination')).toHaveTextContent(
+    '共 120 台 · 第 2/3 页 · 每页 50 台',
+  );
+  expect(screen.getByTestId('hosts-clear-filters')).toBeInTheDocument();
+  expect(screen.getByTestId('hosts-pagination-prev')).toBeEnabled();
+  expect(screen.getByTestId('hosts-pagination-next')).toBeEnabled();
+});
+
+it('单页列表显示计数行不显示翻页按钮', async () => {
+  const summary = makeSummary({ total: 1, online: 1, offline: 0 });
+  apiMocks.hosts.mockResolvedValue(
+    makeHostsResponse([makeHost({ id: 1 })], summary, '0.1.0', { total: 1 }),
+  );
+  renderTab();
+  await screen.findByTestId('host-card-1');
+  expect(screen.getByTestId('hosts-result-count')).toHaveTextContent('共 1 台');
+  expect(screen.getByTestId('hosts-pagination')).toHaveTextContent('共 1 台 · 每页 50 台');
+  expect(screen.queryByTestId('hosts-pagination-prev')).not.toBeInTheDocument();
+  expect(screen.queryByTestId('hosts-pagination-next')).not.toBeInTheDocument();
+  expect(screen.queryByTestId('hosts-clear-filters')).not.toBeInTheDocument();
+});
+
+it('翻页请求对应页并更新分页与 URL，加载中显示骨架且隐藏旧卡片与分页', async () => {
+  const user = userEvent.setup();
+  const summary = makeSummary({ total: 120, online: 100, offline: 20 });
+  let resolvePage2: (value: ReturnType<typeof makeHostsResponse>) => void = () => undefined;
+  apiMocks.hosts.mockImplementation((params: { page?: number }) => {
+    const page = params.page ?? 1;
+    if (page === 2) {
+      return new Promise<ReturnType<typeof makeHostsResponse>>((resolve) => {
+        resolvePage2 = resolve;
+      });
+    }
+    return Promise.resolve(
+      makeHostsResponse([makeHost({ id: 1, name: 'page-1' })], summary, '0.1.0', {
+        page: 1,
+        total: 120,
+        totalPages: 3,
+      }),
+    );
+  });
+  renderTabWithLocation('/monitor/hosts');
+  expect(await screen.findByTestId('host-card-1')).toBeInTheDocument();
+  expect(screen.getByTestId('hosts-pagination')).toHaveTextContent(
+    '共 120 台 · 第 1/3 页 · 每页 50 台',
+  );
+  expect(screen.getByTestId('hosts-pagination-prev')).toBeDisabled();
+  await user.click(screen.getByTestId('hosts-pagination-next'));
+  await waitFor(() => expect(screen.getByTestId('hosts-loading')).toBeInTheDocument());
+  expect(screen.queryByTestId('host-card-1')).not.toBeInTheDocument();
+  expect(screen.getAllByTestId('host-card-skeleton')).toHaveLength(6);
+  expect(screen.queryByTestId('hosts-pagination')).not.toBeInTheDocument();
+  expect(screen.getByTestId('hosts-result-count')).toHaveTextContent('加载中…');
+  expect(screen.getByTestId('hosts-filter-group')).toBeDisabled();
+  expect(screen.getByRole('button', { name: '刷新' })).toBeEnabled();
+  expect(screen.getByTestId('hosts-summary')).toHaveAttribute('data-state', 'ready');
+  expect(screen.getByTestId('location-search')).toHaveTextContent('?page=2');
+  await act(async () => {
+    resolvePage2(
+      makeHostsResponse([makeHost({ id: 2, name: 'page-2' })], summary, '0.1.0', {
+        page: 2,
+        total: 120,
+        totalPages: 3,
+      }),
+    );
+  });
+  expect(await screen.findByTestId('host-card-2')).toBeInTheDocument();
+  expect(apiMocks.hosts).toHaveBeenLastCalledWith(
+    expect.objectContaining({ page: 2, pageSize: 50 }),
+    expect.anything(),
+  );
+  expect(screen.getByTestId('hosts-pagination')).toHaveTextContent('第 2/3 页');
+  expect(screen.getByTestId('hosts-pagination-prev')).toBeEnabled();
+});
+
+function mockHostsMetaPage() {
+  const summary = makeSummary({ total: 120, online: 120, offline: 0 });
+  apiMocks.hosts.mockImplementation((params: { page?: number }) =>
+    Promise.resolve(
+      makeHostsResponse([makeHost({ id: 1, tags: ['主力'] })], summary, '0.1.0', {
+        page: params.page ?? 1,
+        total: 120,
+        totalPages: 3,
+        tags: ['主力', '备用', '测试'],
+        groups: ['A', 'B'],
+      }),
+    ),
+  );
+}
+
+it('标签选项来自服务端全量 meta，选择后重置 page 并写入请求参数', async () => {
+  const user = userEvent.setup();
+  mockHostsMetaPage();
+  renderTabWithLocation('/monitor/hosts?page=2');
+  await screen.findByTestId('host-card-1');
+  await user.click(screen.getByTestId('hosts-filter-tag'));
+  const tagOptions = await screen.findAllByRole('option');
+  expect(tagOptions.map((option) => option.textContent)).toEqual([
+    '全部标签',
+    '主力',
+    '备用',
+    '测试',
+  ]);
+  await user.click(screen.getByRole('option', { name: '备用' }));
+  await waitFor(() =>
+    expect(apiMocks.hosts).toHaveBeenLastCalledWith(
+      expect.objectContaining({ tag: '备用', page: 1 }),
+      expect.anything(),
+    ),
+  );
+  expect(screen.getByTestId('location-search')).not.toHaveTextContent('page=2');
+});
+
+it('到期与分组选项来自服务端全量 meta，选择后写入请求参数', async () => {
+  const user = userEvent.setup();
+  mockHostsMetaPage();
+  renderTabWithLocation('/monitor/hosts?page=2');
+  await screen.findByTestId('host-card-1');
+  await user.click(screen.getByTestId('hosts-filter-tag'));
+  await screen.findAllByRole('option');
+  await user.click(screen.getByRole('option', { name: '备用' }));
+  await waitFor(() =>
+    expect(apiMocks.hosts).toHaveBeenLastCalledWith(
+      expect.objectContaining({ tag: '备用', page: 1 }),
+      expect.anything(),
+    ),
+  );
+  await user.click(screen.getByTestId('hosts-filter-expiry'));
+  const expiryOptions = await screen.findAllByRole('option');
+  expect(expiryOptions.map((option) => option.textContent)).toEqual([
+    '全部',
+    '7 天内到期',
+    '过期',
+    '未设置',
+  ]);
+  await user.click(screen.getByRole('option', { name: '7 天内到期' }));
+  await waitFor(() =>
+    expect(apiMocks.hosts).toHaveBeenLastCalledWith(
+      expect.objectContaining({ tag: '备用', expiry: 'within7d', page: 1 }),
+      expect.anything(),
+    ),
+  );
+  await user.click(screen.getByTestId('hosts-filter-group'));
+  const groupOptions = await screen.findAllByRole('option');
+  expect(groupOptions.map((option) => option.textContent)).toEqual([
+    '全部分组',
+    '未分组',
+    'A',
+    'B',
+  ]);
+  await user.click(screen.getByRole('option', { name: 'A' }));
+  await waitFor(() =>
+    expect(apiMocks.hosts).toHaveBeenLastCalledWith(
+      expect.objectContaining({ group: 'A', tag: '备用', expiry: 'within7d', page: 1 }),
+      expect.anything(),
+    ),
+  );
+});
+
+it('无标签数据时标签筛选仅显示全部标签并禁用', async () => {
+  apiMocks.hosts.mockResolvedValue(
+    makeHostsResponse(
+      [makeHost({ tags: [] })],
+      makeSummary({ total: 1, online: 1, offline: 0 }),
+      '0.1.0',
+      {
+        tags: [],
+      },
+    ),
+  );
+  renderTab();
+  await screen.findByTestId('host-card-1');
+  const tagSelect = screen.getByTestId('hosts-filter-tag');
+  expect(tagSelect).toBeDisabled();
+  expect(tagSelect).toHaveTextContent('全部标签');
+});
+
+it('清除筛选清空 q/group/status/tag/expiry/page 并保留 sort', async () => {
+  const user = userEvent.setup();
+  const summary = makeSummary({ total: 60, online: 60, offline: 0 });
+  apiMocks.hosts.mockImplementation((params: { page?: number }) =>
+    Promise.resolve(
+      makeHostsResponse([makeHost({ id: 1 })], summary, '0.1.0', {
+        page: params.page ?? 1,
+        total: 60,
+        totalPages: 2,
+      }),
+    ),
+  );
+  renderTabWithLocation(
+    '/monitor/hosts?q=lab&group=A&status=online&tag=主力&expiry=within7d&sort=cpu&page=2',
+  );
+  await screen.findByTestId('host-card-1');
+  await user.click(screen.getByTestId('hosts-clear-filters'));
+  await waitFor(() =>
+    expect(apiMocks.hosts).toHaveBeenLastCalledWith(
+      {
+        page: 1,
+        pageSize: 50,
+        q: undefined,
+        group: undefined,
+        status: undefined,
+        tag: undefined,
+        expiry: undefined,
+        sort: 'cpu',
+      },
+      expect.anything(),
+    ),
+  );
+  expect(screen.getByTestId('location-search')).toHaveTextContent('?sort=cpu');
+  expect(screen.getByTestId('location-search')).not.toHaveTextContent('page');
+  await waitFor(() => expect(screen.queryByTestId('hosts-clear-filters')).not.toBeInTheDocument());
+});
+
+it('无匹配空态区分无主机并显示清除筛选，未筛选空数据不渲染分页', async () => {
+  apiMocks.hosts.mockResolvedValue(
+    makeHostsResponse([], makeSummary({ total: 5, online: 3, offline: 2 }), '0.1.0', { total: 0 }),
+  );
+  renderTab('/monitor/hosts?q=missing');
+  expect(await screen.findByTestId('hosts-filter-empty')).toHaveTextContent('没有符合条件的主机');
+  expect(screen.getByTestId('hosts-filter-empty')).toHaveTextContent('换个关键词，或清除筛选。');
+  expect(screen.getByTestId('hosts-result-count')).toHaveTextContent('匹配 0 台（全部 5 台）');
+  expect(screen.getByTestId('hosts-clear-filters')).toBeInTheDocument();
+  expect(screen.queryByTestId('hosts-pagination')).not.toBeInTheDocument();
+  expect(screen.queryByTestId('hosts-empty')).not.toBeInTheDocument();
+});
+
+it('加载失败显示错误态，重试保留筛选与页码并重发同一查询', async () => {
+  const user = userEvent.setup();
+  const summary = makeSummary({ total: 60, online: 60, offline: 0 });
+  apiMocks.hosts
+    .mockRejectedValueOnce(new ApiError({ message: 'boom', status: 500 }))
+    .mockImplementation((params: { page?: number }) =>
+      Promise.resolve(
+        makeHostsResponse([makeHost({ id: 7 })], summary, '0.1.0', {
+          page: params.page ?? 2,
+          total: 60,
+          totalPages: 2,
+        }),
+      ),
+    );
+  renderTabWithLocation('/monitor/hosts?q=lab&tag=主力&page=2');
+  expect(await screen.findByText('主机列表加载失败')).toBeInTheDocument();
+  expect(screen.getByText('请确认服务可用后重试。')).toBeInTheDocument();
+  expect(screen.getByRole('searchbox', { name: '搜索主机' })).toHaveValue('lab');
+  expect(screen.getByTestId('hosts-filter-tag')).toHaveTextContent('主力');
+  expect(screen.getByTestId('location-search')).toHaveTextContent('page=2');
+  await user.click(screen.getByRole('button', { name: '重试' }));
+  await waitFor(() => expect(apiMocks.hosts).toHaveBeenCalledTimes(2));
+  expect(apiMocks.hosts).toHaveBeenLastCalledWith(
+    expect.objectContaining({ q: 'lab', tag: '主力', page: 2, pageSize: 50 }),
+    expect.anything(),
+  );
+  expect(await screen.findByTestId('host-card-7')).toBeInTheDocument();
+  expect(screen.getByTestId('location-search')).toHaveTextContent('page=2');
+});
+
+it('页码越界成功响应后 replace 到末页并重新请求，不闪筛选空态', async () => {
+  const summary = makeSummary({ total: 60, online: 60, offline: 0 });
+  apiMocks.hosts.mockImplementation((params: { page?: number }) => {
+    const page = params.page ?? 1;
+    const data = page === 2 ? [makeHost({ id: 2, name: 'page-2-host' })] : [];
+    return Promise.resolve(
+      makeHostsResponse(data, summary, '0.1.0', { page, total: 60, totalPages: 2 }),
+    );
+  });
+  renderTabWithLocation('/monitor/hosts?page=5');
+  await waitFor(() =>
+    expect(apiMocks.hosts).toHaveBeenCalledWith(
+      expect.objectContaining({ page: 2 }),
+      expect.anything(),
+    ),
+  );
+  expect(await screen.findByTestId('host-card-2')).toBeInTheDocument();
+  expect(screen.getByTestId('location-search')).toHaveTextContent('?page=2');
+  expect(screen.queryByTestId('hosts-filter-empty')).not.toBeInTheDocument();
+  expect(apiMocks.hosts.mock.calls.some(([params]) => params.page === 5)).toBe(true);
+});
+
+it('total=0 且 URL 带 page 时删除 page 并显示无主机空态', async () => {
+  apiMocks.hosts.mockResolvedValue(
+    makeHostsResponse([], EMPTY_SUMMARY, '0.1.0', { page: 1, total: 0 }),
+  );
+  renderTabWithLocation('/monitor/hosts?page=3');
+  expect(await screen.findByTestId('hosts-empty')).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByTestId('location-search').textContent).toBe(''));
+  expect(screen.queryByTestId('hosts-pagination')).not.toBeInTheDocument();
+});
+
+it('末页最后一项删除后回退到上一页并重新请求，不卡在空页', async () => {
+  const user = userEvent.setup();
+  const summary51 = makeSummary({ total: 51, online: 51, offline: 0 });
+  const summary50 = makeSummary({ total: 50, online: 50, offline: 0 });
+  let calls = 0;
+  apiMocks.hosts.mockImplementation((params: { page?: number }) => {
+    calls += 1;
+    if (calls === 1) {
+      return Promise.resolve(
+        makeHostsResponse([makeHost({ id: 2, name: 'last-page-host' })], summary51, '0.1.0', {
+          page: 2,
+          total: 51,
+          totalPages: 2,
+        }),
+      );
+    }
+    if (calls === 2) {
+      return Promise.resolve(
+        makeHostsResponse([], summary50, '0.1.0', { page: 2, total: 50, totalPages: 1 }),
+      );
+    }
+    return Promise.resolve(
+      makeHostsResponse([makeHost({ id: 99, name: 'remaining-host' })], summary50, '0.1.0', {
+        page: params.page ?? 1,
+        total: 50,
+        totalPages: 1,
+      }),
+    );
+  });
+  apiMocks.deleteHost.mockResolvedValue(undefined);
+  renderTabWithLocation('/monitor/hosts?page=2');
+  await screen.findByTestId('host-card-2');
+  await user.click(within(screen.getByTestId('host-card-2')).getByTestId('host-menu'));
+  await user.click(await screen.findByTestId('host-menu-delete'));
+  const dialog = await screen.findByTestId('dialog-host-delete');
+  await user.type(within(dialog).getByLabelText('输入主机名确认'), 'last-page-host');
+  await user.click(within(dialog).getByRole('button', { name: '删除主机' }));
+  await waitFor(() => expect(apiMocks.deleteHost).toHaveBeenCalled());
+  await waitFor(() =>
+    expect(apiMocks.hosts).toHaveBeenCalledWith(
+      expect.objectContaining({ page: 1 }),
+      expect.anything(),
+    ),
+  );
+  expect(await screen.findByTestId('host-card-99')).toBeInTheDocument();
+  expect(screen.getByTestId('location-search').textContent).toBe('');
+  expect(screen.queryByTestId('hosts-filter-empty')).not.toBeInTheDocument();
+});
+
+it('搜索输入防抖后 replace 写入 q 并重置 page', async () => {
+  const user = userEvent.setup();
+  const summary = makeSummary({ total: 60, online: 60, offline: 0 });
+  apiMocks.hosts.mockImplementation((params: { page?: number }) =>
+    Promise.resolve(
+      makeHostsResponse([makeHost({ id: 1 })], summary, '0.1.0', {
+        page: params.page ?? 1,
+        total: 60,
+        totalPages: 2,
+      }),
+    ),
+  );
+  renderTabWithLocation('/monitor/hosts?page=2');
+  await screen.findByTestId('host-card-1');
+  await user.type(screen.getByRole('searchbox', { name: '搜索主机' }), '主力');
+  await waitFor(() =>
+    expect(apiMocks.hosts).toHaveBeenLastCalledWith(
+      expect.objectContaining({ q: '主力', page: 1 }),
+      expect.anything(),
+    ),
+  );
+  const search = screen.getByTestId('location-search').textContent ?? '';
+  expect(search).toContain('q=');
+  expect(search).not.toContain('page');
+});
+
+it('工具条 390 两列网格与 ≥720 固定宽度类、计数与清除行右对齐', async () => {
+  apiMocks.hosts.mockResolvedValue(
+    makeHostsResponse([makeHost()], makeSummary({ total: 1, online: 1, offline: 0 }), '0.1.0', {
+      total: 1,
+    }),
+  );
+  renderTab('/monitor/hosts?q=x');
+  await screen.findByTestId('host-card-1');
+  const toolbar = screen.getByRole('toolbar', { name: '主机筛选与排序' });
+  expect(toolbar).toHaveClass('flex-row', 'flex-wrap');
+  const grid = screen.getByTestId('hosts-filter-tag').closest('fieldset')?.parentElement;
+  expect(grid).toHaveClass('grid', 'w-full', 'grid-cols-2', 'md:flex', 'md:flex-wrap');
+  expect(screen.getByTestId('hosts-filter-group')).toHaveClass('min-w-0', 'md:w-[150px]');
+  expect(screen.getByTestId('hosts-filter-status')).toHaveClass('min-w-0', 'md:w-[130px]');
+  expect(screen.getByTestId('hosts-filter-tag')).toHaveClass('min-w-0', 'w-full', 'md:w-[140px]');
+  expect(screen.getByTestId('hosts-filter-expiry')).toHaveClass(
+    'min-w-0',
+    'w-full',
+    'md:w-[140px]',
+  );
+  expect(screen.getByTestId('hosts-filter-sort')).toHaveClass('min-w-0', 'md:w-[150px]');
+  expect(screen.getByRole('searchbox', { name: '搜索主机' }).closest('div')).toHaveClass(
+    'order-1',
+    'min-w-[180px]',
+    'flex-1',
+  );
+  expect(screen.getByTestId('hosts-result-count').parentElement).toHaveClass(
+    'order-4',
+    'w-full',
+    'justify-end',
+    'md:ml-auto',
+  );
+  expect(screen.getByRole('button', { name: '新增主机' })).toHaveClass('max-md:size-11');
+  expect(screen.getByTestId('hosts-clear-filters')).toBeInTheDocument();
 });

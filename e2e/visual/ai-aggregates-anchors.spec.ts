@@ -93,8 +93,17 @@ function aggregateList() {
         updatedAt,
       ),
     ],
-    pagination: { page: 1, pageSize: 200, total: 2, totalPages: 1, hasMore: false },
-    meta: { formats: [] },
+    pagination: { page: 1, pageSize: 50, total: 2, totalPages: 1, hasMore: false },
+    meta: {
+      formats: [],
+      stats: {
+        total: 2,
+        enabled: 2,
+        protected: 0,
+        expired: 0,
+        kinds: { substore: 0, rules: 0, tvbox: 0, ai: 2, book_source: 0, profile: 0, file: 0 },
+      },
+    },
   };
 }
 
@@ -175,7 +184,28 @@ function resourceList() {
         models: [modelRow('claude-5', ['family-backup'], 'chat')],
       }),
     ],
-    pagination: { page: 1, pageSize: 200, total: 2, totalPages: 1, hasMore: false },
+    pagination: { page: 1, pageSize: 50, total: 2, totalPages: 1, hasMore: false },
+    meta: {
+      stats: {
+        total: 2,
+        enabled: 2,
+        disabled: 0,
+        thirdParty: 0,
+        kinds: { rules: 0, tvbox_json: 0, legado_book_source: 0, opml: 0, raw: 0, ai_model: 2 },
+        ruleTypes: { proxy: 0, replace: 0, toc: 0 },
+        aiTypes: {
+          chat: 2,
+          embedding: 2,
+          rerank: 0,
+          tts: 0,
+          asr: 0,
+          image: 0,
+          video: 0,
+          moderation: 0,
+        },
+        aiEnabled: { all: 2, on: 2, off: 0 },
+      },
+    },
   };
 }
 
@@ -190,7 +220,7 @@ async function stubAiListApis(page: Page): Promise<void> {
     route.fulfill({
       json: {
         data: [],
-        pagination: { page: 1, pageSize: 200, total: 0, totalPages: 1, hasMore: false },
+        pagination: { page: 1, pageSize: 50, total: 0, totalPages: 1, hasMore: false },
         meta: {
           baseUrl: '',
           urlSource: 'relative',
@@ -198,6 +228,7 @@ async function stubAiListApis(page: Page): Promise<void> {
           warning: null,
           configuredInvalid: false,
           aggregationCount: 0,
+          stats: { total: 0, enabled: 0, expired: 0, protected: 0 },
         },
       },
     }),
@@ -219,7 +250,7 @@ async function stubAiListApis(page: Page): Promise<void> {
     route.fulfill({
       json: {
         data: [],
-        pagination: { page: 1, pageSize: 200, total: 0, totalPages: 1, hasMore: false },
+        pagination: { page: 1, pageSize: 50, total: 0, totalPages: 1, hasMore: false },
       },
     }),
   );

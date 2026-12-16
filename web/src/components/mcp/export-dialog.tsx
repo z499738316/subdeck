@@ -13,7 +13,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-import { CodeEditor } from '@/components/common/code-editor';
+import { LazyCodeEditor } from '@/components/common/lazy-code-editor';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { CopyButton } from '@/components/common/copy-button';
 import { ErrorState } from '@/components/common/error-state';
@@ -205,7 +205,7 @@ function ExportPreview({
             <span className="text-meta text-muted">共 {result.serverCount ?? 0} 个 MCP 条目</span>
             {result.notice ? <span className="text-meta text-dim">{result.notice}</span> : null}
           </div>
-          <CodeEditor
+          <LazyCodeEditor
             language="json"
             value={preview}
             readOnly

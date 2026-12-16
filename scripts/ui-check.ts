@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { OWNED_MARKER_FILE, removeOwnedTempDir } from './lib/secure-tmp.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const CONFIG = path.join('e2e', 'ui-check.config.ts');
@@ -66,18 +67,42 @@ interface HitGroup {
 }
 
 function makeTempDir(kind: string): string {
-  return fs.mkdtempSync(path.join(os.tmpdir(), `subdeck-uicheck-${kind}-`));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `subdeck-uicheck-${kind}-`));
+  try {
+    fs.writeFileSync(
+      path.join(dir, OWNED_MARKER_FILE),
+      `${JSON.stringify({ version: 1, kind: 'ui-check', role: kind, pid: process.pid })}\n`,
+    );
+    return dir;
+  } catch (err) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      /* 清理失败不掩盖原始错误 */
+    }
+    throw err;
+  }
 }
 
 /** 本进程创建的临时目录：外部显式给出的 E2E_DATA_DIR 不归本工具所有，不删除、不替换。 */
 function prepareDirs(): OwnedDirs {
-  const owned: OwnedDirs = { report: makeTempDir('report'), visual: makeTempDir('visual') };
-  if (!process.env.E2E_DATA_DIR) owned.data = makeTempDir('data');
-  return owned;
+  const owned: OwnedDirs = { report: '', visual: '' };
+  try {
+    owned.report = makeTempDir('report');
+    owned.visual = makeTempDir('visual');
+    if (!process.env.E2E_DATA_DIR) owned.data = makeTempDir('data');
+    return owned;
+  } catch (err) {
+    cleanup(owned);
+    throw err;
+  }
 }
 
 function cleanup(owned: OwnedDirs): void {
-  for (const dir of Object.values(owned)) fs.rmSync(dir, { recursive: true, force: true });
+  for (const dir of Object.values(owned)) {
+    if (!dir) continue;
+    removeOwnedTempDir(dir, { prefix: 'subdeck-uicheck-', requireMarker: OWNED_MARKER_FILE });
+  }
 }
 
 function runPlaywright(owned: OwnedDirs): Promise<PlaywrightResult> {
@@ -89,12 +114,43 @@ function runPlaywright(owned: OwnedDirs): Promise<PlaywrightResult> {
   };
   if (owned.data) env.E2E_DATA_DIR = owned.data;
   return new Promise((resolve) => {
-    const child = spawn(bin, ['test', '--config', CONFIG], { cwd: ROOT, env, stdio: 'inherit' });
-    const forward = (signal: NodeJS.Signals) => child.kill(signal);
-    process.once('SIGINT', forward);
-    process.once('SIGTERM', forward);
-    child.on('error', (error) => resolve({ code: -1, error: error.message }));
-    child.on('exit', (code, signal) => resolve({ code: code ?? -1, signal: signal ?? undefined }));
+    const child = spawn(bin, ['test', '--config', CONFIG], {
+      cwd: ROOT,
+      env,
+      stdio: 'inherit',
+      detached: true,
+    });
+    const killGroup = (signal: NodeJS.Signals) => {
+      try {
+        if (child.pid) process.kill(-child.pid, signal);
+        else child.kill(signal);
+      } catch {
+        try {
+          child.kill(signal);
+        } catch {
+          /* 已退出 */
+        }
+      }
+    };
+    let parentSignal: NodeJS.Signals | null = null;
+    const forward = (signal: NodeJS.Signals) => {
+      if (parentSignal) return;
+      parentSignal = signal;
+      killGroup(signal);
+      const force = setTimeout(() => killGroup('SIGKILL'), 2000);
+      force.unref();
+    };
+    const onInt = () => forward('SIGINT');
+    const onTerm = () => forward('SIGTERM');
+    process.once('SIGINT', onInt);
+    process.once('SIGTERM', onTerm);
+    const finish = (result: PlaywrightResult) => {
+      process.off('SIGINT', onInt);
+      process.off('SIGTERM', onTerm);
+      resolve(parentSignal ? { ...result, signal: parentSignal } : result);
+    };
+    child.on('error', (error) => finish({ code: -1, error: error.message }));
+    child.on('exit', (code, signal) => finish({ code: code ?? -1, signal: signal ?? undefined }));
   });
 }
 
@@ -205,6 +261,8 @@ async function main(): Promise<number> {
   try {
     const result = await runPlaywright(owned);
     if (result.code !== 0) {
+      if (result.signal === 'SIGINT') return 130;
+      if (result.signal === 'SIGTERM') return 143;
       const why = result.error || result.signal || `退出码 ${result.code}`;
       return fail(`Playwright 未成功完成（${why}），见上方输出`, elapsed());
     }

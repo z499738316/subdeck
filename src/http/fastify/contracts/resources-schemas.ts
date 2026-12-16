@@ -157,6 +157,20 @@ export const RESOURCES_LIST_QUERY = {
   properties: {
     ...PAGINATION_QUERY.properties,
     kind: str({ enum: ['rules', 'tvbox_json', 'legado_book_source', 'opml', 'raw', 'ai_model'] }),
+    ruleType: str({ enum: ['proxy', 'replace', 'toc'] }),
+    enabled: str({ enum: ['all', 'on', 'off'] }),
+    model: str({
+      enum: ['chat', 'embedding', 'rerank', 'tts', 'asr', 'image', 'video', 'moderation'],
+    }),
+    q: str({ maxLength: 100 }),
+  },
+};
+
+export const RESOURCE_VALIDATION_QUERY = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    ...PAGINATION_QUERY.properties,
     q: str({ maxLength: 100 }),
   },
 };

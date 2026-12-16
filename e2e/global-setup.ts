@@ -12,6 +12,16 @@ import { assertSafeVisualDir } from './path-safety';
 export default async function globalSetup(): Promise<void> {
   const repoRoot = path.resolve(import.meta.dirname, '..');
   const target = assertSafeVisualDir(VISUAL_DIR, repoRoot);
+  // ui:check 临时视觉目录带所有权标记；重建视觉目录时保留该标记，teardown 才能识别自建目录。
+  const markerPath = path.join(target, '.subdeck-temp-owned');
+  let marker: string | null = null;
+  try {
+    const stat = fs.lstatSync(markerPath);
+    if (stat.isFile() && !stat.isSymbolicLink()) marker = fs.readFileSync(markerPath, 'utf8');
+  } catch {
+    marker = null;
+  }
   fs.rmSync(target, { recursive: true, force: true });
   fs.mkdirSync(target, { recursive: true });
+  if (marker !== null) fs.writeFileSync(markerPath, marker);
 }

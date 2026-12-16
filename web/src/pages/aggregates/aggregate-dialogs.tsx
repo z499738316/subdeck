@@ -24,8 +24,10 @@ export interface AggregateDialogsProps {
   editing: Aggregate | null;
   defaultKind?: AggregateKind;
   resources: Resource[];
+  resourcesTotal?: number;
   resourcesState?: AggregateResourcesState;
   subscriptions: SubscriptionSummary[];
+  subscriptionsTotal?: number;
   overview?: SubscriptionEngineEnvelope;
   onSaved: (aggregate?: Aggregate, warnings?: string[]) => void;
   onSwitchToMcp: () => void;
@@ -79,8 +81,10 @@ export function AggregateDialogs(props: AggregateDialogsProps) {
         existing={props.editing}
         defaultKind={props.defaultKind}
         resources={props.resources}
+        resourcesTotal={props.resourcesTotal}
         resourcesState={props.resourcesState}
         subscriptions={props.subscriptions}
+        subscriptionsTotal={props.subscriptionsTotal}
         overview={props.overview}
         onSaved={props.onSaved}
         onSwitchToMcp={props.onSwitchToMcp}

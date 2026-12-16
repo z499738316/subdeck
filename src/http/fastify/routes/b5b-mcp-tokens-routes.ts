@@ -13,10 +13,12 @@ import {
   audit,
   paramsId,
   publicInfoFor,
+  queryText,
   sendCreated,
   sendData,
   sendList,
   sendNoContent,
+  textIncludes,
 } from './b5b-mcp-route-utils.js';
 
 const S = SCHEMAS;
@@ -214,7 +216,10 @@ async function handleListProfiles(context: RouteContext, request: RouteRequest, 
 
 async function handleListTokens(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const admin = context.b5b.admin;
-  const items = admin.tokens.list({ endpointType: 'resource', endpointId: 0 });
+  const needle = queryText(request.query);
+  const items = admin.tokens
+    .list({ endpointType: 'resource', endpointId: 0 })
+    .filter((item) => !needle || textIncludes((item as { name?: unknown }).name, needle));
   const page = slice(items, request.query);
   return sendList(reply, page.page, page.pagination, {
     summary: admin.tokens.summaryFor({ endpointType: 'resource', endpointId: 0 }),

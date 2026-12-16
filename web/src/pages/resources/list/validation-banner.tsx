@@ -1,11 +1,14 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { StatusLamp } from '@/components/common/status-lamp';
+import { TruncationNote } from '@/components/common/truncation-note';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
 import { formatDateTime } from '@/lib/format';
 import { queryKeys } from '@/lib/query-keys';
+import { ValidationFindingsDialog } from './validation-findings-dialog';
 import {
   normalizeValidation,
   validationStatus,
@@ -13,6 +16,8 @@ import {
   type ValidationSummaryView,
   type ValidationView,
 } from './validation-model';
+
+const BANNER_PAGE_SIZE = 5;
 
 const STATUS_LABELS = {
   idle: '未校验',
@@ -22,22 +27,48 @@ const STATUS_LABELS = {
   error: '校验失败',
 } as const;
 
-function ValidationFindings({ data }: { data: ValidationView }) {
+function ValidationFindings({ data, onViewAll }: { data: ValidationView; onViewAll: () => void }) {
   const items = data.items.filter((item) => item.errors.length || item.warnings.length).slice(0, 5);
   if (!items.length) return null;
+  const more = data.summary.withIssues > BANNER_PAGE_SIZE;
   return (
-    <details className="mt-1.5 text-meta text-muted" data-testid="validation-details">
-      <summary className="cursor-pointer select-none">查看问题资源（前 5 条）</summary>
-      <ul className="mt-1 flex flex-col gap-1">
-        {items.map((item: ValidationFinding) => (
-          <li key={`${item.kind}:${item.slug || item.name}`} className="break-all">
-            <span className="text-text">{item.name || item.slug || '未命名'}</span>
-            {item.errors[0] ? <span className="text-danger"> · {item.errors[0]}</span> : null}
-            {item.warnings[0] ? <span className="text-warn"> · {item.warnings[0]}</span> : null}
-          </li>
-        ))}
-      </ul>
-    </details>
+    <div
+      className="mt-1.5 flex flex-col gap-1 text-meta text-muted"
+      data-testid="validation-findings-preview"
+    >
+      <details className="min-w-0" data-testid="validation-details">
+        <summary className="cursor-pointer select-none">
+          {more ? (
+            <TruncationNote testId="validation-preview-truncated">
+              查看问题资源（前 5 条，共 {data.summary.withIssues} 条）
+            </TruncationNote>
+          ) : (
+            `查看问题资源（共 ${data.summary.withIssues} 条）`
+          )}
+        </summary>
+        <ul className="mt-1 flex flex-col gap-1">
+          {items.map((item: ValidationFinding) => (
+            <li key={`${item.kind}:${item.slug || item.name}`} className="break-all">
+              <span className="text-text">{item.name || item.slug || '未命名'}</span>
+              {item.errors[0] ? <span className="text-danger"> · {item.errors[0]}</span> : null}
+              {item.warnings[0] ? <span className="text-warn"> · {item.warnings[0]}</span> : null}
+            </li>
+          ))}
+        </ul>
+      </details>
+      {more ? (
+        <div>
+          <Button
+            size="sm"
+            variant="secondary"
+            data-testid="action-view-all-validation"
+            onClick={onViewAll}
+          >
+            查看全部问题
+          </Button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -109,9 +140,10 @@ function validationBannerActions({
 }
 
 export function ValidationBanner() {
+  const [findingsOpen, setFindingsOpen] = useState(false);
   const query = useQuery({
-    queryKey: queryKeys.validation(),
-    queryFn: ({ signal }) => api.validateResources(signal),
+    queryKey: queryKeys.validation({ pageSize: BANNER_PAGE_SIZE }),
+    queryFn: ({ signal }) => api.validateResources({ pageSize: BANNER_PAGE_SIZE }, signal),
     staleTime: 60_000,
     retry: false,
   });
@@ -142,7 +174,10 @@ export function ValidationBanner() {
           onRetry: () => void query.refetch(),
         })}
       </div>
-      {status === 'issues' && data ? <ValidationFindings data={data} /> : null}
+      {status === 'issues' && data ? (
+        <ValidationFindings data={data} onViewAll={() => setFindingsOpen(true)} />
+      ) : null}
+      <ValidationFindingsDialog open={findingsOpen} onOpenChange={setFindingsOpen} />
     </div>
   );
 }

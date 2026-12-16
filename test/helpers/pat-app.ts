@@ -180,6 +180,25 @@ function appOptionsOf(
   };
 }
 
+interface PatCleanupHolder {
+  app?: { close?: () => unknown } | null;
+  db?: { close?: () => unknown } | null;
+}
+
+function registerPatCleanup(t: TestContextLike, dataDir: string, holder: PatCleanupHolder): void {
+  t.after(async () => {
+    try {
+      await holder.app?.close?.();
+    } finally {
+      try {
+        holder.db?.close?.();
+      } finally {
+        fs.rmSync(dataDir, { recursive: true, force: true });
+      }
+    }
+  });
+}
+
 export async function createPatContext(
   t: TestContextLike,
   options: CreatePatOptions = {},
@@ -187,9 +206,12 @@ export async function createPatContext(
   // 拒绝审计节流是进程内状态；每个测试实例独立，避免令牌 id 复用导致跨用例误节流。
   resetPatDeniedAuditThrottle();
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-pat-'));
+  const holder: PatCleanupHolder = {};
+  registerPatCleanup(t, dataDir, holder);
   // 聚合访问密钥/MCP 上游配置等密文路径需要 secret.key；测试用临时随机 key，不触碰仓库/生产。
   generateSecretKey(path.join(dataDir, 'secret.key'));
   const result = initDb({ dataDir });
+  holder.db = result.db;
   const clock = options.clock || createClock();
   const accessLogs: unknown[] = [];
   const internalErrors: unknown[] = [];
@@ -201,6 +223,7 @@ export async function createPatContext(
     return instance;
   };
   const app = await build();
+  holder.app = app;
   const cookie = await setupAdmin(app);
   const ctx: PatContext = {
     app,
@@ -231,11 +254,6 @@ export async function createPatContext(
       return JSON.parse(response.body).data;
     },
   };
-  t.after(async () => {
-    await ctx.app.close?.();
-    result.db.close();
-    fs.rmSync(dataDir, { recursive: true, force: true });
-  });
   return ctx;
 }
 

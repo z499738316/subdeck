@@ -66,6 +66,17 @@ function saveOptions(
   };
 }
 
+function seedListRevision(existing: Aggregate, revision: number) {
+  queryClient.setQueryData<AggregateListResponse>(queryKeys.aggregates, {
+    data: [{ ...existing, revision }],
+    pagination: { page: 1, pageSize: 50, total: 1, totalPages: 1, hasMore: false },
+    meta: {
+      formats: [],
+      stats: { total: 1, enabled: 1, protected: 0, expired: 0, kinds: { rules: 1 } },
+    },
+  } as AggregateListResponse);
+}
+
 beforeEach(() => {
   mocks.updateAggregate.mockReset();
   mocks.createAggregate.mockReset();
@@ -99,11 +110,7 @@ describe('saveAggregateEditor 契约与 If-Match', () => {
   it('冲突重试使用列表缓存的最新 revision，body 仍不含 force', async () => {
     const existing = aggregate();
     const form = createAggregateForm(existing);
-    queryClient.setQueryData<AggregateListResponse>(queryKeys.aggregates, {
-      data: [{ ...existing, revision: 9 }],
-      pagination: { page: 1, pageSize: 200, total: 1, totalPages: 1, hasMore: false },
-      meta: { formats: [] },
-    } as AggregateListResponse);
+    seedListRevision(existing, 9);
     mocks.updateAggregate.mockResolvedValue({
       data: { aggregate: { ...existing, revision: 10 }, warnings: [] },
     });

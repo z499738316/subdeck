@@ -1,44 +1,46 @@
 import { describe, expect, it } from 'vitest';
-import type { ResourceSummary } from '@/lib/contracts/generated';
-import type { ResourceKind } from '@/lib/types';
-import { aiCountDisplays, buildFilterCounts } from './resource-counts';
+import type { ResourceListResponse } from '@/lib/contracts/generated';
+import {
+  buildAiEnabledCounts,
+  buildAiTypeCounts,
+  buildFilterCounts,
+  type ResourceListStats,
+} from './resource-counts';
 
-function resource(
-  id: number,
-  kind: ResourceKind,
-  extra: Partial<ResourceSummary> = {},
-): ResourceSummary {
+type Stats = NonNullable<ResourceListResponse['meta']>['stats'];
+
+function statsOf(partial: Partial<Stats> = {}): ResourceListStats {
   return {
-    id,
-    kind,
-    slug: `r-${id}`,
-    name: `资源 ${id}`,
-    description: '',
-    ruleType: kind === 'rules' ? 'proxy' : '',
-    ai: null,
-    revision: 1,
-    ...extra,
+    total: 3,
+    enabled: 2,
+    disabled: 1,
+    thirdParty: 1,
+    kinds: { rules: 1, tvbox_json: 0, legado_book_source: 0, opml: 0, raw: 1, ai_model: 1 },
+    ruleTypes: { proxy: 1, replace: 0, toc: 0 },
+    aiTypes: {
+      chat: 0,
+      embedding: 1,
+      rerank: 0,
+      tts: 0,
+      asr: 0,
+      image: 0,
+      video: 0,
+      moderation: 0,
+    },
+    aiEnabled: { all: 1, on: 1, off: 0 },
+    ...partial,
   };
 }
 
-const resources = [
-  resource(1, 'rules'),
-  resource(2, 'ai_model', {
-    ai: { modelType: 'embedding' },
-  }),
-  resource(3, 'raw'),
-];
-
 describe('buildFilterCounts', () => {
-  it('counts resources, subscriptions and MCP; all includes MCP', () => {
+  it('counts resource kinds from server stats; all = resource total only', () => {
     const counts = buildFilterCounts({
-      resources,
-      resourceFailed: false,
+      stats: statsOf(),
       subscriptionTotal: 5,
       mcpTotal: 3,
     });
     expect(counts).toMatchObject({
-      all: 11,
+      all: 3,
       rules: 1,
       ai_model: 1,
       raw: 1,
@@ -48,10 +50,9 @@ describe('buildFilterCounts', () => {
     });
   });
 
-  it('shows dashes for failed sections without blocking others', () => {
+  it('shows dashes for missing resource stats without blocking subscription/MCP counts', () => {
     const counts = buildFilterCounts({
-      resources,
-      resourceFailed: true,
+      stats: null,
       subscriptionTotal: 5,
       mcpTotal: 3,
     });
@@ -61,44 +62,57 @@ describe('buildFilterCounts', () => {
     expect(counts.mcp).toBe(3);
   });
 
-  it('shows a dash for all when any segment (subscriptions or MCP) is unavailable', () => {
+  it('shows a dash for subscription/MCP when unavailable, independent of resource counts', () => {
     const counts = buildFilterCounts({
-      resources,
-      resourceFailed: false,
+      stats: statsOf(),
       subscriptionTotal: null,
       mcpTotal: null,
     });
-    expect(counts.all).toBe('—');
+    expect(counts.all).toBe(3);
     expect(counts.subscriptions).toBe('—');
     expect(counts.mcp).toBe('—');
     expect(counts.rules).toBe(1);
   });
 
-  it('does not block rules counts when only MCP is unavailable', () => {
+  it('shows dashes for missing stats fields', () => {
     const counts = buildFilterCounts({
-      resources,
-      resourceFailed: false,
-      subscriptionTotal: 5,
-      mcpTotal: null,
+      stats: statsOf({ total: undefined as unknown as number, kinds: undefined as never }),
+      subscriptionTotal: 1,
+      mcpTotal: 1,
     });
     expect(counts.all).toBe('—');
-    expect(counts.mcp).toBe('—');
-    expect(counts.rules).toBe(1);
-    expect(counts.subscriptions).toBe(5);
+    expect(counts.rules).toBe('—');
+    expect(counts.subscriptions).toBe(1);
   });
 });
 
-describe('aiCountDisplays', () => {
-  it('returns counts unchanged when resources loaded', () => {
-    const counts = { all: 2, chat: 1, embedding: 1 };
-    expect(aiCountDisplays(counts, false)).toBe(counts);
+describe('buildAiTypeCounts', () => {
+  it('reads aiTypes/aiEnabled from server stats', () => {
+    const counts = buildAiTypeCounts(statsOf());
+    expect(counts.all).toBe(1);
+    expect(counts.chat).toBe(0);
+    expect(counts.embedding).toBe(1);
+    expect(counts.tts).toBe(0);
   });
 
-  it('replaces every count with a dash when resources failed', () => {
-    expect(aiCountDisplays({ all: 2, chat: 1, embedding: 1 }, true)).toEqual({
+  it('replaces every count with a dash when stats are unavailable', () => {
+    expect(buildAiTypeCounts(null)).toEqual({
       all: '—',
       chat: '—',
       embedding: '—',
+      rerank: '—',
+      tts: '—',
+      asr: '—',
+      image: '—',
+      video: '—',
+      moderation: '—',
     });
+  });
+});
+
+describe('buildAiEnabledCounts', () => {
+  it('reads aiEnabled from server stats', () => {
+    expect(buildAiEnabledCounts(statsOf())).toEqual({ all: 1, on: 1, off: 0 });
+    expect(buildAiEnabledCounts(null)).toEqual({ all: '—', on: '—', off: '—' });
   });
 });

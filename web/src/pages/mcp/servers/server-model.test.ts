@@ -181,7 +181,7 @@ describe('parsing, filtering and status', () => {
     const external = makeServer();
     const payload = {
       data: [external],
-      pagination: { page: 1, pageSize: 200, total: 1, totalPages: 1, hasMore: false },
+      pagination: { page: 1, pageSize: 50, total: 1, totalPages: 1, hasMore: false },
       meta: {
         baseUrl: '',
         urlSource: 'setting',

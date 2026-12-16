@@ -91,21 +91,38 @@ export function makeSummary(overrides: Partial<HostsSummary> = {}): HostsSummary
   };
 }
 
+export interface HostsResponseExtra {
+  page?: number;
+  pageSize?: number;
+  total?: number;
+  totalPages?: number;
+  hasMore?: boolean;
+  tags?: string[];
+  groups?: string[];
+}
+
+function uniqueSorted(values: string[]): string[] {
+  return [...new Set(values)].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+}
+
 export function makeHostsResponse(
   hosts: HostItem[],
   summary = makeSummary(),
   agentLatestVersion = '0.1.0',
+  extra: HostsResponseExtra = {},
 ): HostsResponse {
+  const pageSize = extra.pageSize ?? 50;
+  const page = extra.page ?? 1;
+  const total = extra.total ?? hosts.length;
+  const totalPages = extra.totalPages ?? Math.max(1, Math.ceil(total / pageSize));
+  const hasMore = extra.hasMore ?? page < totalPages;
+  const tags = extra.tags ?? uniqueSorted(hosts.flatMap((host) => host.tags));
+  const groups =
+    extra.groups ?? uniqueSorted(hosts.map((host) => host.group.trim()).filter(Boolean));
   return {
     data: hosts,
-    pagination: {
-      page: 1,
-      pageSize: 200,
-      total: hosts.length,
-      totalPages: 1,
-      hasMore: false,
-    },
-    meta: { summary, agentLatestVersion },
+    pagination: { page, pageSize, total, totalPages, hasMore },
+    meta: { summary, agentLatestVersion, tags, groups },
   };
 }
 

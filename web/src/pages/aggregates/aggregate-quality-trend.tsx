@@ -1,6 +1,6 @@
-import { ChartBody } from '@/components/common/chart-body';
+import { LazyChartBody } from '@/components/common/lazy-chart-body';
 import { ChartDataTable } from '@/components/common/chart-data-table';
-import type { ChartSeries } from '@/components/common/chart-panel';
+import type { ChartSeries } from '@/components/common/chart-types';
 import {
   trendAriaLabel,
   trendRows,
@@ -33,12 +33,14 @@ function TrendChart({ trend }: { trend: QualityTrendPoint[] }) {
   return (
     <div className="mt-1 flex min-w-0 flex-col">
       <p className="text-meta text-muted">{trendSummaryText(trend)}</p>
-      <div
-        role="img"
-        aria-label={trendAriaLabel(trend)}
-        className="sd-chart h-[150px] min-w-0 md:h-[180px]"
-      >
-        <ChartBody data={rows} series={SERIES} type="line" xKey={X_KEY} />
+      <div className="sd-chart h-[150px] min-w-0 md:h-[180px]">
+        <LazyChartBody
+          data={rows}
+          series={SERIES}
+          type="line"
+          xKey={X_KEY}
+          ariaLabel={trendAriaLabel(trend)}
+        />
       </div>
       <ChartDataTable data={rows} series={SERIES} xKey={X_KEY} caption="节点数趋势数据表" />
     </div>

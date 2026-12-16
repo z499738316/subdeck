@@ -301,7 +301,10 @@ test('无可用渠道保留 pending 并冷却；新增渠道后重试成功', as
   assert.equal(first.result, 'skipped');
   assert.match(first.detail, /没有启用且订阅/);
   assert.equal(hasPendingDown(world.db, id), true);
-  assert.equal(monitorRow(world, id).last_notify_result, 'skipped');
+  const skippedRow = monitorRow(world, id);
+  assert.equal(skippedRow.last_notify_result, 'skipped');
+  assert.equal(skippedRow.last_notify_detail, '没有启用且订阅服务通知的渠道');
+  assert.ok(skippedRow.last_notify_detail.trim().length > 0);
   seedWebhook(world, '后加渠道', '/ok', hook);
   const cooldown = processMaintenanceEnding({
     db: world.db,
@@ -430,6 +433,10 @@ test('维护中离线只记一次 pending；维护中恢复结束后不补发恢
     nowMs: NOW + 1000,
   });
   assert.equal(pendingState(world, id)?.updated_at, firstState?.updated_at, 'pending 只记一次');
+  const maintenanceDownRow = monitorRow(world, id);
+  assert.equal(maintenanceDownRow.last_notify_result, 'skipped');
+  assert.equal(maintenanceDownRow.last_notify_detail, '维护中，未发送通知');
+  assert.ok(maintenanceDownRow.last_notify_detail.trim().length > 0);
   assert.equal(
     Number(
       (
@@ -449,6 +456,10 @@ test('维护中离线只记一次 pending；维护中恢复结束后不补发恢
   });
   world.db.prepare("UPDATE service_monitors SET status = 'up' WHERE id = ?").run(id);
   assert.equal(hasPendingDown(world.db, id), false);
+  const recoveredRow = monitorRow(world, id);
+  assert.equal(recoveredRow.last_notify_result, 'none');
+  assert.equal(recoveredRow.last_notify_detail, '维护中恢复，未发送通知');
+  assert.ok(recoveredRow.last_notify_detail.trim().length > 0);
   const endedUp = processMaintenanceEnding({
     db: world.db,
     notify,
@@ -478,7 +489,11 @@ test('结束前已恢复不补发恢复；维护前已发离线结束仍离线�
   });
   assert.equal(endedRecovered.result, 'none');
   assert.equal(hasPendingDown(world.db, id3), false);
-  assert.equal(monitorRow(world, id3).last_notified_status, 'up');
+  const endedRecoveredRow = monitorRow(world, id3);
+  assert.equal(endedRecoveredRow.last_notified_status, 'up');
+  assert.equal(endedRecoveredRow.last_notify_result, 'none');
+  assert.equal(endedRecoveredRow.last_notify_detail, '维护结束前已恢复，未发送通知');
+  assert.ok(endedRecoveredRow.last_notify_detail.trim().length > 0);
   assert.equal(payloads.length, 0, '结束前已恢复不补发恢复');
 
   const id2 = seedDownMonitor(world, '服务G');
@@ -615,4 +630,53 @@ test('跨维护周期：部分成功后进入新周期再次 down 重置 deliver
   assert.equal(row.last_notified_status, 'down');
   assert.equal(row.last_notify_result, 'success');
   void b;
+});
+
+test('维护结束补发跳过路径落库非空 detail：通知关闭/无渠道/无匹配', (t) => {
+  const world = createWorld(t);
+  const offId = seedDownMonitor(world, '服务J1');
+  preparePending(world, offId);
+  world.db.prepare('UPDATE service_monitors SET notify_enabled = 0 WHERE id = ?').run(offId);
+  const offResult = processMaintenanceEnding({
+    db: world.db,
+    notify: captureNotify().notify,
+    monitor: monitorRow(world, offId) as never,
+    nowMs: NOW,
+  });
+  assert.equal(offResult.result, 'skipped');
+  assert.equal(offResult.detail, '监控项通知已关闭');
+  const offRow = monitorRow(world, offId);
+  assert.equal(offRow.last_notify_result, 'skipped');
+  assert.equal(offRow.last_notify_detail, '监控项通知已关闭');
+  assert.ok(offRow.last_notify_detail.trim().length > 0);
+
+  const noChannelId = seedDownMonitor(world, '服务J2');
+  preparePending(world, noChannelId);
+  const noChannelResult = processMaintenanceEnding({
+    db: world.db,
+    notify: null,
+    monitor: monitorRow(world, noChannelId) as never,
+    nowMs: NOW,
+  });
+  assert.equal(noChannelResult.result, 'skipped');
+  assert.equal(noChannelResult.detail, '没有启用且订阅服务通知的渠道');
+  const noChannelRow = monitorRow(world, noChannelId);
+  assert.equal(noChannelRow.last_notify_result, 'skipped');
+  assert.equal(noChannelRow.last_notify_detail, '没有启用且订阅服务通知的渠道');
+  assert.ok(noChannelRow.last_notify_detail.trim().length > 0);
+
+  const noMatchId = seedDownMonitor(world, '服务J3');
+  preparePending(world, noMatchId);
+  const noMatchResult = processMaintenanceEnding({
+    db: world.db,
+    notify: () => ({ matched: 0, queued: 0 }),
+    monitor: monitorRow(world, noMatchId) as never,
+    nowMs: NOW,
+  });
+  assert.equal(noMatchResult.result, 'skipped');
+  assert.equal(noMatchResult.detail, '没有启用且订阅服务通知的渠道');
+  const noMatchRow = monitorRow(world, noMatchId);
+  assert.equal(noMatchRow.last_notify_result, 'skipped');
+  assert.equal(noMatchRow.last_notify_detail, '没有启用且订阅服务通知的渠道');
+  assert.ok(noMatchRow.last_notify_detail.trim().length > 0);
 });

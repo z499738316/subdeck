@@ -52,6 +52,40 @@ function requireKey(context: Context): Buffer {
   return key;
 }
 
+function seedW3ListFixture(context: Context) {
+  const proxyId = seedResource(context.db, {
+    slug: 'rules-proxy',
+    name: 'Proxy Rules',
+    kind: 'rules',
+    rule_type: 'proxy',
+    enabled: 1,
+    description: 'Needle Description',
+  });
+  seedResource(context.db, {
+    slug: 'rules-replace',
+    name: 'Replace Rules',
+    kind: 'rules',
+    rule_type: 'replace',
+    enabled: 0,
+  });
+  seedAiResource(context.db, {
+    slug: 'ai-chat',
+    name: 'Chat Cluster',
+    ai_model_type: 'chat',
+    ai_models: JSON.stringify([{ model: 'm-chat', enabled: true, type: 'chat' }]),
+    enabled: 1,
+  });
+  seedAiResource(context.db, {
+    slug: 'ai-embed',
+    name: 'Embed Cluster',
+    ai_model_type: 'embedding',
+    ai_models: JSON.stringify([{ model: 'm-embed', enabled: true, type: 'embedding' }]),
+    enabled: 1,
+  });
+  seedResource(context.db, { slug: 'raw-doc', name: 'Raw Doc', kind: 'raw', enabled: 0 });
+  return proxyId;
+}
+
 const FORBIDDEN = [
   'accessToken',
   'accessTokenMask',
@@ -326,4 +360,97 @@ test('列表 51 条默认 pageSize=50 且排序 updatedAt desc,id desc', async (
   assert.equal(body.pagination.total, 51);
   assert.equal(body.pagination.totalPages, 2);
   assert.equal(body.pagination.hasMore, true);
+});
+
+test('W3-1 列表：服务端 q/kind/ruleType/enabled/model 过滤', async (t) => {
+  const context = (await createB3bApp()) as Context;
+  t.after(() => closeB3b(context));
+  const proxyId = seedW3ListFixture(context);
+
+  const byQ = json(await context.request('GET', '/api/v1/resources?q=needle'));
+  assert.deepEqual(
+    byQ.data.map((item: { id: number }) => item.id),
+    [proxyId],
+  );
+  assert.equal(byQ.pagination.total, 1);
+
+  const byRuleType = json(
+    await context.request('GET', '/api/v1/resources?kind=rules&ruleType=replace'),
+  );
+  assert.deepEqual(
+    byRuleType.data.map((item: { slug: string }) => item.slug),
+    ['rules-replace'],
+  );
+
+  const off = json(await context.request('GET', '/api/v1/resources?enabled=off'));
+  assert.equal(off.pagination.total, 2);
+  assert.ok(off.data.every((item: { enabled: boolean }) => item.enabled === false));
+
+  const embed = json(
+    await context.request('GET', '/api/v1/resources?kind=ai_model&model=embedding'),
+  );
+  assert.deepEqual(
+    embed.data.map((item: { slug: string }) => item.slug),
+    ['ai-embed'],
+  );
+  const embedAll = json(await context.request('GET', '/api/v1/resources?model=embedding'));
+  assert.deepEqual(
+    embedAll.data.map((item: { slug: string }) => item.slug),
+    ['ai-embed'],
+  );
+});
+
+test('W3-1 列表：meta.stats 与严格参数', async (t) => {
+  const context = (await createB3bApp()) as Context;
+  t.after(() => closeB3b(context));
+  seedW3ListFixture(context);
+
+  const stats = json(await context.request('GET', '/api/v1/resources?page=2&pageSize=2')).meta
+    .stats;
+  assert.equal(stats.total, 5);
+  assert.equal(stats.enabled, 3);
+  assert.equal(stats.disabled, 2);
+  assert.equal(stats.kinds.rules, 2);
+  assert.equal(stats.kinds.ai_model, 2);
+  assert.equal(stats.kinds.raw, 1);
+  assert.equal(stats.ruleTypes.proxy, 1);
+  assert.equal(stats.ruleTypes.replace, 1);
+  assert.equal(stats.aiTypes.chat, 1);
+  assert.equal(stats.aiTypes.embedding, 1);
+  assert.equal(stats.aiEnabled.all, 2);
+  assert.equal(stats.aiEnabled.on, 2);
+  assert.equal(stats.aiEnabled.off, 0);
+
+  for (const query of ['enabled=yes', 'ruleType=bad', 'model=bad']) {
+    const res = await context.request('GET', `/api/v1/resources?${query}`);
+    assert.equal(res.statusCode, 422, query);
+    assert.equal(json(res).error.code, 'validation_failed');
+  }
+  assert.equal((await context.request('GET', '/api/v1/resources?unknown=1')).statusCode, 422);
+});
+
+test('W3-1 校验列表：服务端 q/分页/meta.summary 与非法参数', async (t) => {
+  const context = (await createB3bApp()) as Context;
+  t.after(() => closeB3b(context));
+  seedResource(context.db, { slug: 'bad-empty', name: 'Empty Content', content: '' });
+  seedResource(context.db, { slug: 'bad-source', name: 'Bad Source', source_url: 'not-a-url' });
+  seedResource(context.db, { slug: 'ok-resource', name: 'Healthy Resource' });
+  const page1 = json(await context.request('GET', '/api/v1/resources/validation?pageSize=1'));
+  assert.equal(page1.data.length, 1);
+  assert.equal(page1.pagination.total, 2);
+  assert.equal(page1.meta.summary.resources, 3);
+  assert.equal(page1.meta.summary.withIssues, 2);
+  const page2 = json(
+    await context.request('GET', '/api/v1/resources/validation?pageSize=1&page=2'),
+  );
+  assert.equal(page2.data.length, 1);
+  assert.notEqual(page2.data[0].id, page1.data[0].id);
+  const filtered = json(await context.request('GET', '/api/v1/resources/validation?q=source'));
+  assert.deepEqual(
+    filtered.data.map((item: { slug: string }) => item.slug),
+    ['bad-source'],
+  );
+  assert.equal(filtered.meta.summary.withIssues, 1);
+  const invalid = await context.request('GET', '/api/v1/resources/validation?foo=1');
+  assert.equal(invalid.statusCode, 422);
 });

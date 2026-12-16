@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import type { RefObject } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { HostItem } from '../monitor-types';
@@ -8,15 +8,15 @@ import { HostsRefreshBanner } from './hosts-refresh-banner';
 import { HostsSummaryCards, type HostsSummaryState } from './hosts-summary-cards';
 import { HostsToolbar } from './hosts-toolbar';
 import type { HostCardActions } from './host-card';
+import { hostGroupOptions } from './hosts-model';
+import { hasHostFilters, useHostsUrlState } from './hosts-url-state';
 import { useHostCopyActions } from './use-host-copy-actions';
 import { useHostHistory } from './use-host-history';
 import { useHostsData, type HostsDataState } from './use-hosts-data';
-import { useHostsUrlState } from './hosts-url-state';
 import {
   updateHostCache,
   useHostsAccess,
   useHostsDelete,
-  useHostsFiltering,
   useHostsForm,
   useHostsRotate,
 } from './use-hosts-actions';
@@ -28,29 +28,64 @@ function summaryStateOf(data: HostsDataState): HostsSummaryState {
   return data.summary && data.summary.total === 0 ? 'empty' : 'ready';
 }
 
-function contentModeOf(data: HostsDataState, visible: number): HostsContentMode {
-  if (data.isFirstLoading) return 'loading';
+function contentModeOf(
+  data: HostsDataState,
+  filtersActive: boolean,
+  outOfRange: boolean,
+): HostsContentMode {
+  if (data.isPending || outOfRange) return 'loading';
   if (data.isFirstError) return 'error';
-  if ((data.summary?.total ?? 0) === 0) return 'empty';
-  return visible === 0 ? 'filtered-empty' : 'ready';
+  const allTotal = data.summary?.total ?? 0;
+  const filteredTotal = data.pagination?.total ?? 0;
+  if (filtersActive && filteredTotal === 0) return 'filtered-empty';
+  if (allTotal === 0) return 'empty';
+  return filteredTotal === 0 ? 'filtered-empty' : 'ready';
+}
+
+function pageCountOf(pagination: HostsDataState['pagination']): number {
+  if (!pagination) return 1;
+  return Number.isFinite(pagination.totalPages) ? Math.max(1, pagination.totalPages) : 1;
+}
+
+/**
+ * 越界页恢复：成功响应页 > totalPages 时 replace 到末页；total=0 时删除 page。
+ * total=0 且 page>1 在 URL 清理完成前按越界/加载处理，避免先闪瞬时空态再卸载。
+ */
+function usePageRecovery(data: HostsDataState, url: ReturnType<typeof useHostsUrlState>): boolean {
+  const pagination = data.pagination;
+  const page = url.state.page;
+  const replace = url.replace;
+  useEffect(() => {
+    if (!pagination) return;
+    const totalPages = pageCountOf(pagination);
+    if (pagination.total > 0 && page > totalPages) replace({ page: totalPages });
+    else if (pagination.total === 0 && page > 1) replace({ page: 1 });
+  }, [pagination, page, replace]);
+  if (!pagination) return false;
+  return (
+    (pagination.total > 0 && page > pageCountOf(pagination)) || (pagination.total === 0 && page > 1)
+  );
+}
+
+interface HostsTabTopProps {
+  data: HostsDataState;
+  url: ReturnType<typeof useHostsUrlState>;
+  groups: string[];
+  filtersActive: boolean;
+  outOfRange: boolean;
+  createButtonRef: RefObject<HTMLButtonElement | null>;
+  onCreate: () => void;
 }
 
 function HostsTabTop({
   data,
   url,
   groups,
-  visibleCount,
+  filtersActive,
+  outOfRange,
   createButtonRef,
   onCreate,
-}: {
-  data: HostsDataState;
-  url: ReturnType<typeof useHostsUrlState>;
-  groups: string[];
-  visibleCount: number;
-  createButtonRef: RefObject<HTMLButtonElement | null>;
-  onCreate: () => void;
-}) {
-  const filtersActive = Boolean(url.state.q.trim() || url.state.group || url.state.status);
+}: HostsTabTopProps) {
   return (
     <>
       {data.isRefreshError ? (
@@ -65,18 +100,25 @@ function HostsTabTop({
         query={url.state.q}
         group={url.state.group}
         status={url.state.status}
+        tag={url.state.tag}
+        expiry={url.state.expiry}
         sort={url.state.sort}
         groups={groups}
+        tags={data.tags}
         filtersActive={filtersActive}
-        visibleCount={visibleCount}
-        totalCount={data.summary?.total ?? data.hosts.length}
-        disabled={data.isFirstLoading || data.isFirstError || (data.summary?.total ?? 0) === 0}
+        filteredTotal={data.pagination?.total ?? null}
+        allTotal={data.summary?.total ?? null}
+        loading={data.isPending || outOfRange}
+        disabled={data.isPending || data.isFirstError || (data.summary?.total ?? 0) === 0}
         refreshing={data.refreshing}
         onCreate={onCreate}
         onQueryChange={url.setQuery}
         onGroupChange={url.setGroup}
         onStatusChange={url.setStatus}
+        onTagChange={url.setTag}
+        onExpiryChange={url.setExpiry}
         onSortChange={url.setSort}
+        onClearFilters={url.clearFilters}
         onRefresh={() => void data.refresh()}
         createButtonRef={createButtonRef}
       />
@@ -84,24 +126,12 @@ function HostsTabTop({
   );
 }
 
-function HostsTabView({
-  data,
-  url,
-  groups,
-  hosts,
-  actions,
-  form,
-  access,
-  rotate,
-  remove,
-  copy,
-  createButtonRef,
-  onHostChanged,
-}: {
+interface HostsTabViewProps {
   data: HostsDataState;
   url: ReturnType<typeof useHostsUrlState>;
   groups: string[];
-  hosts: HostItem[];
+  filtersActive: boolean;
+  outOfRange: boolean;
   actions: HostCardActions;
   form: ReturnType<typeof useHostsForm>;
   access: ReturnType<typeof useHostsAccess>;
@@ -110,37 +140,43 @@ function HostsTabView({
   copy: ReturnType<typeof useHostCopyActions>;
   createButtonRef: RefObject<HTMLButtonElement | null>;
   onHostChanged: (host: HostItem) => void;
-}) {
+}
+
+function HostsTabView(props: HostsTabViewProps) {
+  const { data, url } = props;
   return (
     <div data-testid="hosts-tab" className="flex min-w-0 flex-col gap-4">
       <HostsTabTop
         data={data}
         url={url}
-        groups={groups}
-        visibleCount={hosts.length}
-        createButtonRef={createButtonRef}
-        onCreate={form.openCreate}
+        groups={props.groups}
+        filtersActive={props.filtersActive}
+        outOfRange={props.outOfRange}
+        createButtonRef={props.createButtonRef}
+        onCreate={props.form.openCreate}
       />
       <HostsContent
-        mode={contentModeOf(data, hosts.length)}
-        hosts={hosts}
-        actions={actions}
+        mode={contentModeOf(data, props.filtersActive, props.outOfRange)}
+        hosts={data.hosts}
+        pagination={data.pagination}
+        actions={props.actions}
         latestVersion={data.agentLatestVersion}
-        copyingIds={copy.copyingIds}
-        copiedId={copy.copiedId}
+        copyingIds={props.copy.copyingIds}
+        copiedId={props.copy.copiedId}
         onRetry={() => void data.refresh()}
         onClearFilters={url.clearFilters}
+        onPageChange={url.setPage}
       />
       <HostsFormLayer
-        form={form}
-        access={access}
+        form={props.form}
+        access={props.access}
         hosts={data.hosts}
         latestVersion={data.agentLatestVersion}
         onCloseAccess={() => void data.refresh()}
-        onRotate={rotate.openRotate}
-        onHostChanged={onHostChanged}
+        onRotate={props.rotate.openRotate}
+        onHostChanged={props.onHostChanged}
       />
-      <HostsActionLayer rotate={rotate} remove={remove} copy={copy} />
+      <HostsActionLayer rotate={props.rotate} remove={props.remove} copy={props.copy} />
     </div>
   );
 }
@@ -164,17 +200,20 @@ function hostCardActions(
   };
 }
 
-/** 主机 tab：查询/URL/汇总/工具条/卡片网格/对话框编排（02-ui §5）。 */
+/** 主机 tab：查询/URL/汇总/工具条/卡片网格/分页/对话框编排（02-ui §2.4）。 */
 export default function HostsTab({ active }: { active: boolean }) {
-  const data = useHostsData(active);
   const url = useHostsUrlState();
+  const data = useHostsData(active, url.state);
   const queryClient = useQueryClient();
   const createButtonRef = useRef<HTMLButtonElement>(null);
-  const { sorted, groups } = useHostsFiltering(data.hosts, url.state);
+  const outOfRange = usePageRecovery(data, url);
+  const hosts = data.hosts;
+  const groups = data.groups.length ? data.groups : hostGroupOptions(hosts);
+  const filtersActive = hasHostFilters(url.state);
   const access = useHostsAccess();
   const form = useHostsForm({
-    hosts: data.hosts,
     group: url.state.group,
+    total: data.pagination?.total ?? 0,
     refresh: data.refresh,
     queryClient,
     onCreated: access.openAccess,
@@ -186,12 +225,12 @@ export default function HostsTab({ active }: { active: boolean }) {
     onRotated: access.openAccess,
   });
   const remove = useHostsDelete({
-    total: data.hosts.length,
+    total: data.summary?.total ?? 0,
     refresh: data.refresh,
     onDeletedLast: () => createButtonRef.current?.focus(),
   });
   const copy = useHostCopyActions();
-  const history = useHostHistory(data.hosts);
+  const history = useHostHistory(hosts);
   const actions = hostCardActions(copy, access, form, rotate, remove, history.openHistory);
   const onHostChanged = (host: HostItem) => {
     updateHostCache(queryClient, host);
@@ -203,7 +242,8 @@ export default function HostsTab({ active }: { active: boolean }) {
         data={data}
         url={url}
         groups={groups}
-        hosts={sorted}
+        filtersActive={filtersActive}
+        outOfRange={outOfRange}
         actions={actions}
         form={form}
         access={access}

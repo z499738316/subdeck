@@ -3,12 +3,19 @@ import type { McpAggregationView } from '@/lib/contracts/generated';
 import type { Aggregate, Resource } from '@/pages/aggregates/aggregate-types';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
-import { InlineError } from '@/components/common/inline-error';
+import { ListPagination } from '@/components/common/list-pagination';
 import { ResourceCardGrid, ResourceCardSkeletons } from '@/components/common/resource-card-grid';
 import { Button } from '@/components/ui/button';
 import { AggregateCard } from './aggregate-card';
 import { AggregationCard } from '@/pages/mcp/aggregations/aggregation-card';
 import type { AggregateFilter, AggregateResourcesState } from './aggregate-model';
+
+export interface AggregateGridPagination {
+  total: number;
+  page: number;
+  pageSize: number;
+  pageCount: number;
+}
 
 export interface AggregateGridProps {
   aggregates: Aggregate[];
@@ -28,6 +35,9 @@ export interface AggregateGridProps {
   togglingId: number | null;
   mcpTogglingId: number | null;
   checkingId: number | null;
+  /** 当前来源的服务端分页；仅成功且 total>0 时渲染。 */
+  pagination?: AggregateGridPagination | null;
+  onPageChange?: (page: number) => void;
   onRetry: () => void;
   onRetryMcp: () => void;
   onClearFilters: () => void;
@@ -125,31 +135,32 @@ function FilteredEmptyState({ onClearFilters }: { onClearFilters: () => void }) 
   );
 }
 
+function McpFilteredEmptyState({ onClearFilters }: { onClearFilters: () => void }) {
+  return (
+    <div data-testid="state-filtered-empty">
+      <EmptyState
+        compact
+        testId="empty-state-panel"
+        title="没有匹配的 MCP 聚合。"
+        description="换个关键词或清空搜索。"
+        primary={
+          <Button variant="secondary" onClick={onClearFilters}>
+            清除筛选
+          </Button>
+        }
+      />
+    </div>
+  );
+}
+
+function sourceCards(props: AggregateGridProps) {
+  return props.kind === 'mcp' ? props.mcpAggregations : props.aggregates;
+}
+
 function GridCards({ props }: { props: AggregateGridProps }) {
-  const showNormal = props.kind !== 'mcp';
-  const showMcp = props.kind === 'all' || props.kind === 'mcp';
   return (
     <ResourceCardGrid testId="aggregates-grid" animate={false}>
-      {showNormal
-        ? props.aggregates.map((aggregate) => (
-            <AggregateCard
-              key={`aggregate-${aggregate.id}`}
-              aggregate={aggregate}
-              resources={props.resources}
-              resourcesState={props.resourcesState}
-              now={props.now}
-              onEdit={props.onEdit}
-              onFormats={props.onFormats}
-              onTvboxCheck={props.onTvboxCheck}
-              onAiInfo={props.onAiInfo}
-              onKeys={props.onKeys}
-              onDelete={props.onDelete}
-              onToggle={props.onToggle}
-              toggling={props.togglingId === aggregate.id}
-            />
-          ))
-        : null}
-      {showMcp
+      {props.kind === 'mcp'
         ? props.mcpAggregations.map((aggregation) => (
             <AggregationCard
               key={`mcp-${aggregation.id}`}
@@ -165,91 +176,141 @@ function GridCards({ props }: { props: AggregateGridProps }) {
               }}
             />
           ))
-        : null}
+        : props.aggregates.map((aggregate) => (
+            <AggregateCard
+              key={`aggregate-${aggregate.id}`}
+              aggregate={aggregate}
+              resources={props.resources}
+              resourcesState={props.resourcesState}
+              now={props.now}
+              onEdit={props.onEdit}
+              onFormats={props.onFormats}
+              onTvboxCheck={props.onTvboxCheck}
+              onAiInfo={props.onAiInfo}
+              onKeys={props.onKeys}
+              onDelete={props.onDelete}
+              onToggle={props.onToggle}
+              toggling={props.togglingId === aggregate.id}
+            />
+          ))}
     </ResourceCardGrid>
   );
 }
 
-/** 警告与错误提示：合并视图用内联错误，单视图用整块错误态。 */
-function GridNotices({ props }: { props: AggregateGridProps }) {
-  const showNormal = props.kind !== 'mcp';
-  const showMcp = props.kind === 'all' || props.kind === 'mcp';
-  const merged = showNormal && showMcp;
+/** 单源错误/提示：普通与 MCP 各自独立，「全部」不再合并另一来源的错误条。 */
+function GridNotices({
+  kind,
+  error,
+  mcpError,
+  mcpWarning,
+  onRetry,
+  onRetryMcp,
+}: {
+  kind: AggregateFilter;
+  error: unknown;
+  mcpError: unknown;
+  mcpWarning?: string;
+  onRetry: () => void;
+  onRetryMcp: () => void;
+}) {
+  const showMcp = kind === 'mcp';
+  const showMcpWarning = kind === 'all' || kind === 'mcp';
   return (
     <>
-      {props.mcpWarning && showMcp ? (
+      {showMcpWarning && mcpWarning ? (
         <p
           className="mb-3 rounded-sm border border-warn bg-warn-soft px-3 py-2 text-label text-warn"
           data-testid="mcp-warning"
         >
-          {props.mcpWarning}
+          {mcpWarning}
         </p>
       ) : null}
-      {merged && props.error ? (
-        <div className="mb-3">
-          <InlineError
-            message="普通聚合加载失败"
-            onRetry={props.onRetry}
-            testId="error-normal-inline"
-          />
-        </div>
-      ) : null}
-      {merged && props.mcpError ? (
-        <div className="mb-3">
-          <InlineError
-            message="MCP 聚合加载失败"
-            onRetry={props.onRetryMcp}
-            testId="error-mcp-inline"
-          />
-        </div>
-      ) : null}
-      {showNormal && !merged && props.error ? (
+      {showMcp ? (
+        mcpError ? (
+          <div data-testid="state-mcp-error">
+            <ErrorState error={mcpError} onRetry={onRetryMcp} />
+          </div>
+        ) : null
+      ) : error ? (
         <div data-testid="state-error">
-          <ErrorState error={props.error} onRetry={props.onRetry} />
-        </div>
-      ) : null}
-      {showMcp && !merged && props.mcpError ? (
-        <div data-testid="state-mcp-error">
-          <ErrorState error={props.mcpError} onRetry={props.onRetryMcp} />
+          <ErrorState error={error} onRetry={onRetry} />
         </div>
       ) : null}
     </>
   );
 }
 
+function GridEmpty({ props, filtered }: { props: AggregateGridProps; filtered: boolean }) {
+  if (props.kind === 'mcp') {
+    return filtered ? (
+      <McpFilteredEmptyState onClearFilters={props.onClearFilters} />
+    ) : (
+      <McpEmptyState />
+    );
+  }
+  if (props.kind === 'ai') {
+    return filtered ? (
+      <AiFilteredEmptyState onClearFilters={props.onClearFilters} />
+    ) : (
+      <AiEmptyState />
+    );
+  }
+  return filtered ? (
+    <FilteredEmptyState onClearFilters={props.onClearFilters} />
+  ) : (
+    <PageEmptyState />
+  );
+}
+
 function GridBody({ props }: { props: AggregateGridProps }) {
-  const showNormal = props.kind !== 'mcp';
-  const showMcp = props.kind === 'all' || props.kind === 'mcp';
-  const normalCards = showNormal ? props.aggregates : [];
-  const mcpCards = showMcp ? props.mcpAggregations : [];
-  const cardCount = normalCards.length + mcpCards.length;
-  const anyLoading = (showNormal && props.loading) || (showMcp && props.mcpLoading);
-  const anyError = (showNormal && Boolean(props.error)) || (showMcp && Boolean(props.mcpError));
-  const showSkeletons = anyLoading && cardCount === 0;
+  const showMcp = props.kind === 'mcp';
+  const cards = sourceCards(props);
+  const loading = showMcp ? props.mcpLoading : props.loading;
+  const error = showMcp ? props.mcpError : props.error;
+  const searching = Boolean(props.search.trim());
   const filtered =
-    props.kind === 'ai'
-      ? Boolean(props.search.trim())
-      : props.kind !== 'all' || Boolean(props.search.trim());
+    props.kind === 'ai' || props.kind === 'mcp' ? searching : props.kind !== 'all' || searching;
+  const outOfRange = Boolean(
+    props.pagination &&
+    props.pagination.total > 0 &&
+    props.pagination.page > props.pagination.pageCount,
+  );
+  const showSkeletons = loading || outOfRange;
+  const showPagination = Boolean(
+    props.pagination &&
+    props.pagination.total > 0 &&
+    props.onPageChange &&
+    !loading &&
+    !outOfRange &&
+    !error &&
+    cards.length > 0,
+  );
 
   return (
     <>
-      <GridNotices props={props} />
+      <GridNotices
+        kind={props.kind}
+        error={props.error}
+        mcpError={props.mcpError}
+        mcpWarning={props.mcpWarning}
+        onRetry={props.onRetry}
+        onRetryMcp={props.onRetryMcp}
+      />
       {showSkeletons ? <AggregateSkeletons /> : null}
-      {!showSkeletons && cardCount > 0 ? <GridCards props={props} /> : null}
-      {!showSkeletons && cardCount === 0 && !anyError ? (
-        props.kind === 'mcp' ? (
-          <McpEmptyState />
-        ) : props.kind === 'ai' ? (
-          filtered ? (
-            <AiFilteredEmptyState onClearFilters={props.onClearFilters} />
-          ) : (
-            <AiEmptyState />
-          )
-        ) : filtered ? (
-          <FilteredEmptyState onClearFilters={props.onClearFilters} />
-        ) : (
-          <PageEmptyState />
-        )
+      {!showSkeletons && !error && cards.length > 0 ? <GridCards props={props} /> : null}
+      {!showSkeletons && !error && cards.length === 0 ? (
+        <GridEmpty props={props} filtered={filtered} />
+      ) : null}
+      {showPagination && props.pagination && props.onPageChange ? (
+        <ListPagination
+          className="mt-6"
+          total={props.pagination.total}
+          page={props.pagination.page}
+          pageSize={props.pagination.pageSize}
+          pageCount={props.pagination.pageCount}
+          unit="个"
+          onPageChange={props.onPageChange}
+        />
       ) : null}
     </>
   );

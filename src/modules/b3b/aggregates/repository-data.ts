@@ -398,6 +398,18 @@ function listAggregateKeyCounts(
   return out;
 }
 
+function countProtectedAggregates(db: PlatformDatabase): number {
+  const row = db
+    .prepare(
+      `SELECT COUNT(DISTINCT k.aggregate_id) AS n
+         FROM aggregate_access_keys k
+         JOIN aggregates a ON a.id = k.aggregate_id
+        WHERE a.hidden = 0 AND k.enabled = 1`,
+    )
+    .get() as { n?: number } | undefined;
+  return Number(row?.n) || 0;
+}
+
 function countEnabledUpstreamKeys(db: PlatformDatabase, resourceId: unknown): number {
   return Number(
     (
@@ -488,6 +500,7 @@ const RESOURCE_FNS = {
   listResourceRowsByKind,
   findResourceRow,
   listAggregateKeyCounts,
+  countProtectedAggregates,
   countEnabledUpstreamKeys,
   countAggregateKeys,
 };

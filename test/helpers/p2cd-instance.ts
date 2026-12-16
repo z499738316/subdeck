@@ -102,10 +102,76 @@ function parseJson(text: string) {
 
 type ParsedJson = ReturnType<typeof parseJson>;
 
-/** 纵深防御：任何 DATA_DIR 都必须是系统临时目录下的目录，拒绝指向生产/仓库数据。 */
+const TEMP_INSTANCE_PREFIX = 'subdeck-p2cd-run-';
+const OWNED_TEMP_MARKER = '.subdeck-temp-owned';
+const repoDataDir = path.resolve(root, 'data');
+
+function isInsideTmpDir(dir: string, tmpRoot: string = os.tmpdir()): boolean {
+  const resolved = path.resolve(dir);
+  const tempRoot = path.resolve(tmpRoot);
+  return resolved !== tempRoot && resolved.startsWith(`${tempRoot}${path.sep}`);
+}
+
+/**
+ * 删除本 helper 自建的临时数据目录：
+ * 必须位于系统临时目录下、名称带自建前缀、lstat 为非 symlink 普通目录、且含所有权标记；
+ * 外部传入目录/仓库 data/根/系统目录/未标记或符号链接目标一律不删。
+ */
+function removeOwnedSyntheticDir(dataDir: string): boolean {
+  try {
+    const resolved = path.resolve(dataDir);
+    if (!isInsideTmpDir(resolved)) return false;
+    if (!path.basename(resolved).startsWith(TEMP_INSTANCE_PREFIX)) return false;
+    const stat = fs.lstatSync(resolved);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
+    const markerPath = path.join(resolved, OWNED_TEMP_MARKER);
+    const markerStat = fs.lstatSync(markerPath);
+    if (!markerStat.isFile() || markerStat.isSymbolicLink()) return false;
+    fs.rmSync(resolved, { recursive: true, force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 创建带所有权标记的临时数据目录；标记写入失败立即清理并抛出。 */
+function createOwnedSyntheticDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), TEMP_INSTANCE_PREFIX));
+  try {
+    fs.chmodSync(dir, 0o700);
+    fs.writeFileSync(
+      path.join(dir, OWNED_TEMP_MARKER),
+      `${JSON.stringify({ version: 1, kind: 'p2cd-instance', pid: process.pid })}\n`,
+    );
+    return dir;
+  } catch (err) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      /* 清理失败不掩盖原始错误 */
+    }
+    throw err;
+  }
+}
+
+/** 纵深防御：任何 DATA_DIR 都必须是系统临时目录下的普通目录，拒绝生产/仓库数据与符号链接。 */
 function assertTempDataDir(dataDir: string): void {
+  const candidate = path.resolve(dataDir);
+  if (candidate === repoDataDir || candidate.startsWith(`${repoDataDir}${path.sep}`)) {
+    throw new Error('临时数据目录不得指向仓库 data 目录');
+  }
+  const stat = fs.lstatSync(dataDir);
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw new Error('临时数据目录必须是普通目录（不得为符号链接或文件）');
+  }
   const tempRoot = fs.realpathSync(os.tmpdir());
   const resolved = fs.realpathSync(dataDir);
+  if (resolved === path.parse(resolved).root || resolved === path.resolve(os.homedir())) {
+    throw new Error('临时数据目录必须是系统临时目录下的子目录');
+  }
+  if (resolved === repoDataDir || resolved.startsWith(`${repoDataDir}${path.sep}`)) {
+    throw new Error('临时数据目录不得指向仓库 data 目录');
+  }
   if (resolved !== tempRoot && !resolved.startsWith(`${tempRoot}${path.sep}`)) {
     throw new Error('临时数据目录必须在系统临时目录下');
   }
@@ -240,7 +306,7 @@ async function shutdownChild(
     if (!exited) child.kill('SIGKILL');
     await waitForExit(child, 2000);
   }
-  if (cleanup) fs.rmSync(dataDir, { recursive: true, force: true });
+  if (cleanup) removeOwnedSyntheticDir(dataDir);
 }
 
 function collectLogs(child: ChildProcess): () => string {
@@ -311,6 +377,55 @@ function makeDisposer(child: ChildProcess, cleanup: boolean, dataDir: string) {
   };
 }
 
+interface PreparedInstanceRuntime {
+  dataDir: string;
+  owned: boolean;
+  dbPath: string;
+  password: string;
+  port: number;
+}
+
+function cleanupFailedInstance(
+  child: ChildProcess | null,
+  dataDir: string | null,
+  owned: boolean,
+  cleanup: boolean,
+): void {
+  try {
+    child?.kill('SIGKILL');
+  } catch {
+    /* 已退出 */
+  }
+  // 只清理自身 mkdtemp 创建并带所有权标记的目录；外部传入目录绝不删除。
+  if (!dataDir || !cleanup || !owned) return;
+  removeOwnedSyntheticDir(dataDir);
+}
+
+async function prepareInstanceRuntime(
+  providedDataDir: string,
+  providedPassword: string,
+  onCreated: (dataDir: string, owned: boolean) => void,
+): Promise<PreparedInstanceRuntime> {
+  const owned = !providedDataDir;
+  let dataDir: string;
+  if (owned) {
+    dataDir = createOwnedSyntheticDir();
+    onCreated(dataDir, true);
+    assertTempDataDir(dataDir);
+  } else {
+    dataDir = providedDataDir;
+    // 外部传入目录先校验，校验前不改权限/不写入、不登记失败清理。
+    assertTempDataDir(dataDir);
+    onCreated(dataDir, false);
+  }
+  const keyPath = path.join(dataDir, 'secret.key');
+  if (!fs.existsSync(keyPath)) generateSecretKey(keyPath);
+  const dbPath = path.join(dataDir, 'subdeck.db');
+  const password = providedPassword || crypto.randomBytes(18).toString('base64url');
+  const port = await freePort();
+  return { dataDir, owned, dbPath, password, port };
+}
+
 /**
  * 启动一个隔离实例。
  * - cwd：server.js 所在目录（parity 用基线 worktree）
@@ -318,8 +433,8 @@ function makeDisposer(child: ChildProcess, cleanup: boolean, dataDir: string) {
  * - preloadFile：额外注入的绝对路径 preload（真库副本用网络/长定时器隔离）
  * - netLogPath：preload 网络拦截计数文件（必须位于 dataDir 内，仅真库副本用）
  * - silent：true 时丢弃子进程 stdio，失败信息不拼接日志（真库副本必须开启）
- * - dataDir：可选已备好的临时数据目录（真库副本），缺省 mkdtemp
- * - cleanup：dispose 时是否删除 dataDir（默认删除；只允许删临时目录）
+ * - dataDir：可选已备好的临时数据目录（真库副本），缺省 mkdtemp；调用方负责清理自身传入目录
+ * - cleanup：dispose/失败时是否删除自身 mkdtemp 创建的临时目录（默认删除；外部传入 dataDir 永不删除）
  * - env：仅允许 SUBSTORE_API_URL / SUBDECK_* 桩参数的子进程环境覆盖
  * - 返回 request/login/query/dispose；dispose 必须放在 finally。
  */
@@ -334,50 +449,49 @@ export async function startSyntheticInstance({
   cleanup = true,
   env = {},
 }: StartSyntheticInstanceOptions = {}): Promise<SyntheticInstance> {
-  const dataDir = providedDataDir || fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-p2cd-run-'));
-  fs.chmodSync(dataDir, 0o700);
-  assertTempDataDir(dataDir);
-  const keyPath = path.join(dataDir, 'secret.key');
-  if (!fs.existsSync(keyPath)) generateSecretKey(keyPath);
-  const dbPath = path.join(dataDir, 'subdeck.db');
-  const password = providedPassword || crypto.randomBytes(18).toString('base64url');
-  const port = await freePort();
-  const baseUrl = `http://127.0.0.1:${port}`;
-  const childEnv = buildInstanceEnv({
-    dataDir,
-    port,
-    password,
-    preload,
-    preloadFile,
-    netLogPath,
-    env,
-  });
-  const child = spawn(process.execPath, ['dist/server.js'], {
-    cwd,
-    env: childEnv,
-    stdio: silent ? ['ignore', 'ignore', 'ignore'] : ['ignore', 'pipe', 'pipe'],
-  });
-  const getLog = silent ? () => '' : collectLogs(child);
-  const state: SyntheticRequestState = { cookie: '' };
-  const dispose = makeDisposer(child, cleanup, dataDir);
-
+  let dataDir: string | null = null;
+  let ownedDataDir = false;
+  let child: ChildProcess | null = null;
   try {
-    await waitForReady(baseUrl, child, getLog, { silent });
+    const prep = await prepareInstanceRuntime(providedDataDir, providedPassword, (dir, owned) => {
+      dataDir = dir;
+      ownedDataDir = owned;
+    });
+    const { dbPath, password, port } = prep;
+    const dir = prep.dataDir;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const childEnv = buildInstanceEnv({
+      dataDir: dir,
+      port,
+      password,
+      preload,
+      preloadFile,
+      netLogPath,
+      env,
+    });
+    child = spawn(process.execPath, ['dist/server.js'], {
+      cwd,
+      env: childEnv,
+      stdio: silent ? ['ignore', 'ignore', 'ignore'] : ['ignore', 'pipe', 'pipe'],
+    });
+    const startedChild = child;
+    const getLog = silent ? () => '' : collectLogs(startedChild);
+    const state: SyntheticRequestState = { cookie: '' };
+    const dispose = makeDisposer(startedChild, cleanup && ownedDataDir, dir);
+    await waitForReady(baseUrl, startedChild, getLog, { silent });
+    return {
+      baseUrl,
+      dataDir: dir,
+      dbPath,
+      pid: startedChild.pid,
+      request: makeRequester(baseUrl, state),
+      login: makeLogin(baseUrl, state, password),
+      query: makeReadOnlyQuery(dbPath),
+      getLog,
+      dispose,
+    };
   } catch (err) {
-    child.kill('SIGKILL');
-    if (cleanup) fs.rmSync(dataDir, { recursive: true, force: true });
+    cleanupFailedInstance(child, dataDir, ownedDataDir, cleanup);
     throw err;
   }
-
-  return {
-    baseUrl,
-    dataDir,
-    dbPath,
-    pid: child.pid,
-    request: makeRequester(baseUrl, state),
-    login: makeLogin(baseUrl, state, password),
-    query: makeReadOnlyQuery(dbPath),
-    getLog,
-    dispose,
-  };
 }

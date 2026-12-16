@@ -16,10 +16,10 @@ export function isBuiltinEndpoint(endpoint: McpEndpointRef): boolean {
   return endpoint.type === 'server' && Number(endpoint.id) === 0;
 }
 
-export function listEndpointTokens(endpoint: McpEndpointRef) {
+export function listEndpointTokens(endpoint: McpEndpointRef, params: JsonObject = {}) {
   return endpoint.type === 'aggregation'
-    ? api.mcpAggregationTokens(endpoint.id)
-    : api.mcpServerTokens(endpoint.id);
+    ? api.mcpAggregationTokens(endpoint.id, params)
+    : api.mcpServerTokens(endpoint.id, params);
 }
 
 export function createEndpointToken(endpoint: McpEndpointRef, input: JsonObject) {

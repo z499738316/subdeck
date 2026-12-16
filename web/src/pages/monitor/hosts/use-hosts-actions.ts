@@ -1,46 +1,58 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import type { HostItem, HostMutationInput, HostsResponse } from '../monitor-types';
 import { api } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 import { errorMessage } from '@/lib/errors';
 import { toast } from '@/lib/toast';
-import { filterHosts, hostGroupOptions, sortHosts, summarizeHosts } from './hosts-model';
-import type { HostsUrlState } from './hosts-url-state';
 
-/** 主机 tab 的派生筛选、表单、轮换与删除动作（卡片复制见 use-host-copy-actions）。 */
+/** 主机表单、轮换与删除动作（卡片复制见 use-host-copy-actions）。 */
 
-export function useHostsFiltering(hosts: HostItem[], state: HostsUrlState) {
-  const filtered = useMemo(
-    () => filterHosts(hosts, { q: state.q, group: state.group, status: state.status }),
-    [hosts, state.q, state.group, state.status],
-  );
-  const sorted = useMemo(() => sortHosts(filtered, state.sort), [filtered, state.sort]);
-  const groups = useMemo(() => hostGroupOptions(hosts), [hosts]);
-  return { sorted, groups };
+function patchHostInResponse(
+  previous: HostsResponse | undefined,
+  host: HostItem,
+): HostsResponse | undefined {
+  if (!previous || !Array.isArray(previous.data)) return previous;
+  if (!previous.data.some((item) => item.id === host.id)) return previous;
+  return {
+    ...previous,
+    data: previous.data.map((item) => (item.id === host.id ? host : item)),
+  };
 }
 
+/** 回写所有已缓存主机列表页中的该主机；保留服务端 meta/pagination，不按当前页重算统计。 */
 export function updateHostCache(client: QueryClient, host: HostItem): void {
-  client.setQueryData<HostsResponse>(queryKeys.hosts(), (previous) => {
-    if (!previous) return previous;
-    const exists = previous.data.some((item) => item.id === host.id);
-    const hosts = exists
-      ? previous.data.map((item) => (item.id === host.id ? host : item))
-      : [...previous.data, host];
-    return { ...previous, data: hosts, meta: { ...previous.meta, summary: summarizeHosts(hosts) } };
-  });
+  client.setQueriesData<HostsResponse>({ queryKey: queryKeys.hosts() }, (previous) =>
+    patchHostInResponse(previous, host),
+  );
+}
+
+function findCachedHost(client: QueryClient, id: number): HostItem | undefined {
+  for (const [, data] of client.getQueriesData<HostsResponse>({ queryKey: queryKeys.hosts() })) {
+    if (!data || !Array.isArray(data.data)) continue;
+    const found = data.data.find((item) => item.id === id);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+function hostMatchesGroupFilter(host: HostItem, group: string): boolean {
+  if (!group) return true;
+  if (group === '__none__') return host.group.trim() === '';
+  return host.group === group;
 }
 
 export function useHostsForm({
-  hosts,
   group,
+  total,
   refresh,
   queryClient,
   onCreated,
   onGroupGone,
 }: {
-  hosts: HostItem[];
   group: string;
+  /** 当前筛选后的服务端总数（用于判断分组是否已随编辑消失）。 */
+  total: number;
   refresh: () => Promise<void>;
   queryClient: QueryClient;
   onCreated: (host: HostItem) => void;
@@ -66,9 +78,10 @@ export function useHostsForm({
         updateHostCache(queryClient, host);
         setOpen(false);
         toast.success('保存完成');
-        const nextHosts = hosts.map((item) => (item.id === host.id ? host : item));
-        const groups = hostGroupOptions(nextHosts);
-        if (group && group !== '__none__' && !groups.includes(group)) onGroupGone();
+        if (group && group !== '__none__' && !hostMatchesGroupFilter(host, group) && total <= 1) {
+          onGroupGone();
+        }
+        void refresh();
         return;
       }
       const { data: host } = await api.createHost(input);
@@ -77,7 +90,7 @@ export function useHostsForm({
       onCreated(host);
       void refresh();
     },
-    [editing, group, hosts, onCreated, onGroupGone, queryClient, refresh],
+    [editing, group, onCreated, onGroupGone, queryClient, refresh, total],
   );
 
   return { open, editing, openCreate, openEdit, close, submit };
@@ -122,9 +135,7 @@ export function useHostsRotate({
     try {
       const result = await api.rotateHostToken(target.id);
       await refresh();
-      const latest = queryClient
-        .getQueryData<HostsResponse>(queryKeys.hosts())
-        ?.data.find((item) => item.id === target.id) ?? {
+      const latest = findCachedHost(queryClient, target.id) ?? {
         ...target,
         lastRotatedAt: result.data.lastRotatedAt,
       };

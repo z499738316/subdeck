@@ -1,8 +1,9 @@
 import { X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { ListPagination } from '@/components/common/list-pagination';
 import { StatusLamp } from '@/components/common/status-lamp';
 import { formatDateTime, formatDuration, formatNumber } from '@/lib/format';
-import { BookSourceFilters, BookSourceList, BookSourcePager } from './book-source-list';
+import { BookSourceFilters, BookSourceList } from './book-source-list';
 import type { BookSourceOverview, BookSourceRun } from './types';
 import { runDurationMs, runProgress, runStatusLabel, summaryStats } from './types';
 
@@ -42,11 +43,13 @@ export function BookSourcePanelBody({
         onOpen={onOpen}
         onRecheck={onRecheck}
       />
-      <BookSourcePager
-        page={data.page}
-        pageCount={data.pageCount}
+      <ListPagination
         total={data.total}
-        onPage={onPage}
+        page={data.page}
+        pageSize={data.pageSize}
+        pageCount={data.pageCount}
+        unit="条"
+        onPageChange={onPage}
       />
       <p className="text-meta text-dim">
         体检会访问书源站点（L1/L2 探测），数量上限 {formatNumber(data.limits.maxSources ?? 0)}

@@ -107,6 +107,8 @@ function registerAuditExport(app: RouteApp, context: RouteContext, logs: LogsQue
     async (request, reply) => {
       const q = request.query || {};
       const result = logs.exportAuditLogs({ range: q.range || '30d', q: q.q || '' });
+      const rows = result.rows.length;
+      const truncated = result.truncated === true;
       writeAudit(
         context,
         request,
@@ -114,13 +116,15 @@ function registerAuditExport(app: RouteApp, context: RouteContext, logs: LogsQue
         {
           targetType: 'logs',
           targetName: '操作日志',
-          detail: { range: result.range, rows: result.rows.length, truncated: result.truncated },
+          detail: { range: result.range, rows, truncated },
         },
         await adminUsername(context),
       );
       return reply
         .header('cache-control', 'no-store')
         .header('content-disposition', `attachment; filename="${auditExportFilename()}"`)
+        .header('X-Export-Rows', String(rows))
+        .header('X-Export-Truncated', truncated ? 'true' : 'false')
         .type('text/csv; charset=utf-8')
         .send(auditRowsToCsv(result.rows));
     },

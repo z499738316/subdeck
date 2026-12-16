@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { defineConfig } from '@playwright/test';
-import { assertTempDataDir } from './path-safety';
+import { assertTempDataDir, markUiCheckOwnedDir, removeOwnedUiCheckDir } from './path-safety';
 
 /*
  * 布局自检 ui:check 的独立 Playwright 配置（入口：scripts/ui-check.mjs）。
@@ -14,20 +14,66 @@ import { assertTempDataDir } from './path-safety';
  */
 const root = path.resolve(import.meta.dirname, '..');
 // 配置在 runner 与 worker 进程各加载一次：首次加载写入 process.env，worker 继承后复用同一目录。
+function createUiCheckTempDir(prefix: string, role: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  try {
+    markUiCheckOwnedDir(dir, role);
+    return dir;
+  } catch (err) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      /* 清理失败不掩盖原始错误 */
+    }
+    throw err;
+  }
+}
+const dataDirCreated = !process.env.E2E_DATA_DIR;
 const dataDir = process.env.E2E_DATA_DIR
   ? assertTempDataDir(process.env.E2E_DATA_DIR)
-  : fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-uicheck-data-'));
+  : createUiCheckTempDir('subdeck-uicheck-data-', 'data');
 // 3.0 空库不自动生成 secret.key；MCP/通知夹具需要加密写入，启动前补一把临时 key。
 if (!fs.existsSync(path.join(dataDir, 'secret.key'))) {
   fs.writeFileSync(path.join(dataDir, 'secret.key'), crypto.randomBytes(32));
 }
 // 外部的 E2E_VISUAL_DIR 一律不沿用（可能指向 e2e 正在使用的目录），只认本工具自己的临时目录。
+const visualDirCreated = !process.env.UICHECK_VISUAL_DIR;
 const visualDir = process.env.UICHECK_VISUAL_DIR
   ? assertTempDataDir(process.env.UICHECK_VISUAL_DIR)
-  : fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-uicheck-visual-'));
+  : createUiCheckTempDir('subdeck-uicheck-visual-', 'visual');
+const reportDirCreated = !process.env.UICHECK_REPORT_DIR;
 const reportDir = process.env.UICHECK_REPORT_DIR
   ? assertTempDataDir(process.env.UICHECK_REPORT_DIR)
-  : fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-uicheck-report-'));
+  : createUiCheckTempDir('subdeck-uicheck-report-', 'report');
+
+function removeCreatedUiCheckDirs(): void {
+  const owned: Array<[boolean, string]> = [
+    [dataDirCreated, dataDir],
+    [visualDirCreated, visualDir],
+    [reportDirCreated, reportDir],
+  ];
+  for (const [created, dir] of owned) {
+    if (!created) continue;
+    if (removeOwnedUiCheckDir(dir)) continue;
+    try {
+      fs.lstatSync(path.resolve(dir));
+    } catch (err) {
+      const code = err && typeof err === 'object' && 'code' in err ? String(err.code) : 'Error';
+      if (code !== 'ENOENT') console.warn(`[ui-check] 清理临时目录失败（${code}）`);
+    }
+  }
+}
+if (dataDirCreated || visualDirCreated || reportDirCreated) {
+  process.once('exit', removeCreatedUiCheckDirs);
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    const handler = () => {
+      process.off(signal, handler);
+      if (process.listenerCount(signal) === 0) removeCreatedUiCheckDirs();
+      process.kill(process.pid, signal);
+    };
+    process.once(signal, handler);
+  }
+}
 const port = Number(process.env.E2E_PORT || 18797);
 // 密码不写日志、不进报告；显式 E2E_ADMIN_PASSWORD 仅用于覆盖。
 const password = process.env.E2E_ADMIN_PASSWORD || crypto.randomBytes(24).toString('base64url');

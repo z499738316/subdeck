@@ -1,5 +1,6 @@
 /* B3b 资源校验清单：内容/来源问题聚合与分页（R2）。 */
 import { paginationOf, readPagination } from '../service.js';
+import { listAllResourceRowsForFilter } from './repository.js';
 import type { ResourceRow } from './repository.js';
 import type { ResourcesContext } from './service.js';
 
@@ -11,6 +12,7 @@ interface ValidationIssue {
 export interface ValidationQuery {
   page?: unknown;
   pageSize?: unknown;
+  q?: unknown;
   [key: string]: unknown;
 }
 
@@ -60,9 +62,10 @@ function validationItems(rows: ResourceRow[]) {
 
 export function validation(ctx: ResourcesContext, query: ValidationQuery = {}) {
   const { page, pageSize } = readPagination(query);
-  const rows = ctx.db
-    .prepare('SELECT * FROM resources WHERE merged_into IS NULL ORDER BY id ASC')
-    .all() as ResourceRow[];
+  const q = String(query.q || '')
+    .trim()
+    .slice(0, 100);
+  const rows = listAllResourceRowsForFilter(ctx.db, { q });
   const withIssues = validationItems(rows);
   const summary = {
     resources: rows.length,

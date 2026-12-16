@@ -312,7 +312,7 @@ export function HostFormDialog({
         <DialogContent size="sm" data-testid="dialog-host-form">
           <DialogHeader>
             <DialogTitle>{editing ? '编辑主机' : '新增主机'}</DialogTitle>
-            <DialogDescription>名称与分组用于列表；到期与标签只影响卡片展示。</DialogDescription>
+            <DialogDescription>名称、分组、到期与标签用于列表搜索与筛选。</DialogDescription>
           </DialogHeader>
           <HostFormFields
             values={form.values}

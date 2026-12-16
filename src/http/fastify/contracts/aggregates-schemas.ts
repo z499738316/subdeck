@@ -176,7 +176,30 @@ const LIST_RESPONSE = obj(
   {
     data: arr(AGGREGATE_VIEW),
     pagination: PAGINATION,
-    meta: obj({ formats: arr(FORMAT) }, ['formats']),
+    meta: obj(
+      {
+        formats: arr(FORMAT),
+        stats: obj(
+          {
+            total: int({ minimum: 0 }),
+            enabled: int({ minimum: 0 }),
+            protected: int({ minimum: 0 }),
+            expired: int({ minimum: 0 }),
+            kinds: obj({
+              substore: int({ minimum: 0 }),
+              rules: int({ minimum: 0 }),
+              tvbox: int({ minimum: 0 }),
+              ai: int({ minimum: 0 }),
+              book_source: int({ minimum: 0 }),
+              profile: int({ minimum: 0 }),
+              file: int({ minimum: 0 }),
+            }),
+          },
+          ['total', 'enabled', 'protected', 'expired', 'kinds'],
+        ),
+      },
+      ['formats', 'stats'],
+    ),
   },
   ['data', 'pagination', 'meta'],
 );
@@ -231,6 +254,7 @@ const LIST_QUERY = obj({
   page: int({ minimum: 1, maximum: 1_000_000 }),
   pageSize: int({ minimum: 1, maximum: 200 }),
   kind: str({ enum: ['substore', 'rules', 'tvbox', 'ai', 'book_source', 'profile', 'file'] }),
+  enabled: str({ enum: ['all', 'on', 'off'] }),
   q: str({ maxLength: 100 }),
 });
 const CONFIG_KEYS = {

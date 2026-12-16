@@ -17,14 +17,21 @@ import { applyMigrations, readMigrations } from '../src/platform/migrations/runn
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SQL_DIR = path.join(ROOT, 'dist/src/platform/migrations/sql');
 
-function makeTempDir(prefix: string) {
+function makeTempDir(t: TestContext, prefix: string) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   fs.chmodSync(dir, 0o700);
+  t.after(() => {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      /* 尽力清理 */
+    }
+  });
   return dir;
 }
 
 function oldMigrationsDir(t: TestContext) {
-  const dir = makeTempDir('subdeck-old-migrations-');
+  const dir = makeTempDir(t, 'subdeck-old-migrations-');
   for (const version of ['001', '002', '003', '004', '005', '006']) {
     const name = fs
       .readdirSync(SQL_DIR)
@@ -32,13 +39,11 @@ function oldMigrationsDir(t: TestContext) {
     assert.ok(name);
     fs.copyFileSync(path.join(SQL_DIR, name), path.join(dir, name));
   }
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
 
 test('空库应用 007：表/索引/CHECK、记录与幂等', (t) => {
-  const dataDir = makeTempDir('subdeck-sampling-migration-');
-  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const dataDir = makeTempDir(t, 'subdeck-sampling-migration-');
   const first = initDb({ dataDir });
   try {
     assert.deepEqual(
@@ -100,9 +105,8 @@ test('007 SQL 只加不删：无 DROP/DELETE/ALTER/PRAGMA/事务控制', () => {
 });
 
 test('4.10.0 等价库升级：只应用 007–008，既有数据逐行不变、新表为空', (t) => {
-  const dataDir = makeTempDir('subdeck-sampling-upgrade-');
+  const dataDir = makeTempDir(t, 'subdeck-sampling-upgrade-');
   generateSecretKey(path.join(dataDir, 'secret.key'));
-  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
   const before = initDb({ dataDir, migrationsDir: oldMigrationsDir(t) });
   const now = new Date().toISOString();
   before.db
@@ -144,8 +148,7 @@ test('4.10.0 等价库升级：只应用 007–008，既有数据逐行不变、
 });
 
 test('旧迁移集面对 007 库：MIGRATION_FILE_MISSING fail-fast，库不被修改', (t) => {
-  const dataDir = makeTempDir('subdeck-sampling-downgrade-');
-  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  const dataDir = makeTempDir(t, 'subdeck-sampling-downgrade-');
   const current = initDb({ dataDir });
   current.db.close();
   assert.throws(
@@ -161,13 +164,9 @@ test('旧迁移集面对 007 库：MIGRATION_FILE_MISSING fail-fast，库不被�
 });
 
 test('备份/恢复含采样表：恢复后样本保留、服务可继续初始化', (t) => {
-  const dataDir = makeTempDir('subdeck-sampling-backup-');
+  const dataDir = makeTempDir(t, 'subdeck-sampling-backup-');
   generateSecretKey(path.join(dataDir, 'secret.key'));
-  const backupRoot = makeTempDir('subdeck-sampling-backup-out-');
-  t.after(() => {
-    fs.rmSync(dataDir, { recursive: true, force: true });
-    fs.rmSync(backupRoot, { recursive: true, force: true });
-  });
+  const backupRoot = makeTempDir(t, 'subdeck-sampling-backup-out-');
   const source = initDb({ dataDir });
   source.db
     .prepare(
@@ -181,7 +180,7 @@ test('备份/恢复含采样表：恢复后样本保留、服务可继续初始�
     appVersion: '4.11.0',
   });
   assert.equal(backup.row_counts.ai_request_samples, 1);
-  const target = path.join(makeTempDir('subdeck-sampling-restore-'), 'data');
+  const target = path.join(makeTempDir(t, 'subdeck-sampling-restore-'), 'data');
   fs.mkdirSync(target, { recursive: true });
   restoreBackup({ backupDir: path.join(backupRoot, 'bundle'), dataDir: target, force: true });
   const restored = initDb({ dataDir: target });
@@ -194,8 +193,8 @@ test('备份/恢复含采样表：恢复后样本保留、服务可继续初始�
   }
 });
 
-test('迁移 runner 幂等：二次 apply 记录不变', () => {
-  const databasePath = path.join(makeTempDir('subdeck-sampling-cli-'), 'subdeck.db');
+test('迁移 runner 幂等：二次 apply 记录不变', (t) => {
+  const databasePath = path.join(makeTempDir(t, 'subdeck-sampling-cli-'), 'subdeck.db');
   const first = applyMigrations({ databasePath, migrationsDir: SQL_DIR });
   const second = applyMigrations({ databasePath, migrationsDir: SQL_DIR });
   assert.equal(first.applied.length, 8);

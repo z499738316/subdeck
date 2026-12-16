@@ -12,7 +12,7 @@ import { expectNoPageOverflow, gotoHash, loginApi } from '../helpers/e2e-helpers
 const CHECKS_ROUTE = /\/api\/v1\/subscription-checks\/overview(\?.*)?$/;
 const DETAIL_ROUTE = /\/api\/v1\/subscriptions\/sub_mock-sub$/;
 const CREATE_ROUTE = /\/api\/v1\/subscriptions$/;
-const PAGINATION = { page: 1, pageSize: 200, total: 1, totalPages: 1, hasMore: false };
+const PAGINATION = { page: 1, pageSize: 50, total: 1, totalPages: 1, hasMore: false };
 
 function checkItem(now: string) {
   return {

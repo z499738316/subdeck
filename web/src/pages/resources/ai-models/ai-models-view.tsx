@@ -1,7 +1,7 @@
 /*
  * AI 模型列表页（#/ai-models）：一张卡/一行 = 一个 AI 集群（上游连接 + 模型）。
- * 类型/状态/搜索均为客户端过滤，URL（q/model/enabled/view）是事实源；
- * 不新增服务端查询参数，也不复用旧通用资源列表。
+ * 类型/状态/搜索/分页均由服务端执行；URL（q/model/enabled/view/page）是事实源；
+ * 统计与 chips 计数取服务端 meta.stats。
  */
 import { useMemo, useState, type ReactNode } from 'react';
 import { RefreshCw } from 'lucide-react';
@@ -9,28 +9,39 @@ import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
 import { FilterChip } from '@/components/common/filter-bar';
+import { ListPagination } from '@/components/common/list-pagination';
 import { StatStrip } from '@/components/common/page-toolbar';
 import { ResourceTypeNav } from '@/components/common/resource-type-nav';
 import { SearchInput } from '@/components/common/search-input';
 import { useMediaQuery } from '@/hooks/use-ui';
 import type { ResourceSummary } from '@/lib/contracts/generated';
 import type { FilterCounts } from '@/lib/resource-type-filters';
+import { formatNumber } from '@/lib/format';
 import type { ResourceCardHandlers } from '../list/resource-card';
 import { AI_MODEL_TYPES, AI_MODEL_TYPE_LABELS, type ResourceView } from '../list/constants';
 import { ResourceCreateAction } from '../list/resource-create-action';
 import { ResourceListShell } from '../list/resource-list-shell';
-import { aiTypeCounts, type AiEnabledFilter, type AiTypeFilter } from '../list/resource-filters';
+import type { ResourceListPagination } from '../list/resource-list-types';
+import {
+  buildAiEnabledCounts,
+  buildAiTypeCounts,
+  type ResourceListStats,
+} from '../list/resource-counts';
+import type { AiEnabledFilter, AiTypeFilter } from '../list/resource-filters';
 import { AiClustersGrid, AiClustersLoading } from './ai-cluster-card';
 import { AiClustersTable, ClusterViewToggle } from './ai-clusters-table';
-import { aiClusterResources, aiEnabledCounts, filterAiClusters } from './ai-cluster-filters';
+import { aiClusterResources, hasActiveAiFilters } from './ai-cluster-filters';
 import { aiClusterStatItems } from './ai-cluster-stats';
 import { NewAiClusterDialog } from './new-ai-cluster-dialog';
 
 export interface AiModelsViewProps {
-  /** 全部资源（内部只取 kind==='ai_model'）。 */
+  /** 当前页 AI 模型资源（服务端已按 q/model/enabled 过滤）。 */
   resources: ResourceSummary[];
   /** 类型导航计数（资源/订阅/MCP）；数据未就绪的段为 `—`。 */
   counts: FilterCounts;
+  /** 服务端资源全量统计（meta.stats）。 */
+  stats: ResourceListStats | null;
+  pagination: ResourceListPagination | null;
   loading: boolean;
   error: unknown;
   onRetry: () => void;
@@ -46,6 +57,7 @@ export interface AiModelsViewProps {
   onViewChange: (view: ResourceView) => void;
   onRefresh?: () => void;
   refreshing?: boolean;
+  onPageChange: (page: number) => void;
 }
 
 const AI_TYPE_CHIP_TITLE = '按模型资源计数，含停用模型';
@@ -82,7 +94,7 @@ function FilterChipGroup<T extends string>({
   label: string;
   options: readonly ChipOption<T>[];
   value: T;
-  counts: Record<T, number>;
+  counts: Record<T, number | string>;
   title: string;
   onChange: (value: T) => void;
 }) {
@@ -115,9 +127,9 @@ function AiFilters({
   onEnabledFilterChange,
 }: {
   typeFilter: AiTypeFilter;
-  typeCounts: Record<AiTypeFilter, number>;
+  typeCounts: Record<AiTypeFilter, number | string>;
   enabledFilter: AiEnabledFilter;
-  enabledCounts: Record<AiEnabledFilter, number>;
+  enabledCounts: Record<AiEnabledFilter, number | string>;
   onTypeFilterChange: (value: AiTypeFilter) => void;
   onEnabledFilterChange: (value: AiEnabledFilter) => void;
 }) {
@@ -143,6 +155,44 @@ function AiFilters({
   );
 }
 
+function aiResultCountText(loading: boolean, resultCount: number | null): string {
+  if (loading) return '加载中…';
+  if (resultCount === null) return '—';
+  return `共 ${formatNumber(resultCount)} 个模型`;
+}
+
+function AiToolbarActions({
+  view,
+  onViewChange,
+  refreshing,
+  onRefresh,
+  onCreate,
+}: {
+  view: ResourceView;
+  onViewChange: (view: ResourceView) => void;
+  refreshing: boolean;
+  onRefresh: () => void;
+  onCreate: () => void;
+}) {
+  return (
+    <div className="ml-auto flex flex-wrap items-center gap-2 max-md:w-full max-md:justify-end">
+      <Button
+        variant="ghost"
+        size="icon-lg"
+        loading={refreshing}
+        aria-label="刷新"
+        title="刷新"
+        onClick={onRefresh}
+        data-testid="action-refresh-toolbar"
+      >
+        {refreshing ? null : <RefreshCw aria-hidden className="size-4" />}
+      </Button>
+      <ClusterViewToggle view={view} onChange={onViewChange} />
+      <ResourceCreateAction onClick={onCreate} label="新建 AI 模型" />
+    </div>
+  );
+}
+
 function ToolbarSearchRow({
   query,
   resultCount,
@@ -155,7 +205,7 @@ function ToolbarSearchRow({
   onCreate,
 }: {
   query: string;
-  resultCount: number;
+  resultCount: number | null;
   loading: boolean;
   view: ResourceView;
   refreshing: boolean;
@@ -175,24 +225,20 @@ function ToolbarSearchRow({
         label="搜索 AI 模型"
         className="max-w-[380px]"
       />
-      <span className="text-meta text-muted" aria-live="polite">
-        {loading ? '正在加载 AI 模型' : `${resultCount} 个模型`}
+      <span
+        className="text-meta text-muted"
+        aria-live="polite"
+        data-testid="ai-models-result-count"
+      >
+        {aiResultCountText(loading, resultCount)}
       </span>
-      <div className="ml-auto flex flex-wrap items-center gap-2 max-md:w-full max-md:justify-end">
-        <Button
-          variant="ghost"
-          size="icon-lg"
-          loading={refreshing}
-          aria-label="刷新"
-          title="刷新"
-          onClick={onRefresh}
-          data-testid="action-refresh-toolbar"
-        >
-          {refreshing ? null : <RefreshCw aria-hidden className="size-4" />}
-        </Button>
-        <ClusterViewToggle view={view} onChange={onViewChange} />
-        <ResourceCreateAction onClick={onCreate} label="新建 AI 模型" />
-      </div>
+      <AiToolbarActions
+        view={view}
+        onViewChange={onViewChange}
+        refreshing={refreshing}
+        onRefresh={onRefresh}
+        onCreate={onCreate}
+      />
     </div>
   );
 }
@@ -224,6 +270,23 @@ function AiEmptyState({ filtered, onClear }: { filtered: boolean; onClear: () =>
   );
 }
 
+function clusterPagination(
+  pagination: ResourceListPagination | null,
+  onPageChange: (page: number) => void,
+) {
+  if (!pagination || pagination.total <= 0) return null;
+  return (
+    <ListPagination
+      total={pagination.total}
+      page={pagination.page}
+      pageSize={pagination.pageSize}
+      pageCount={pagination.totalPages}
+      unit="个"
+      onPageChange={onPageChange}
+    />
+  );
+}
+
 function clusterListBody({
   clusters,
   filtered,
@@ -233,19 +296,23 @@ function clusterListBody({
   desktop,
   handlers,
   query,
+  pagination,
   onClear,
   onRetry,
+  onPageChange,
 }: {
   clusters: ResourceSummary[];
-  filtered: ResourceSummary[];
+  filtered: boolean;
   loading: boolean;
   error: unknown;
   view: ResourceView;
   desktop: boolean;
   handlers: ResourceCardHandlers;
   query: string;
+  pagination: ResourceListPagination | null;
   onClear: () => void;
   onRetry: () => void;
+  onPageChange: (page: number) => void;
 }): ReactNode {
   if (loading) return <AiClustersLoading view={view === 'table' && desktop ? 'table' : 'grid'} />;
   if (error) {
@@ -255,31 +322,38 @@ function clusterListBody({
       </div>
     );
   }
-  if (!clusters.length || !filtered.length) {
+  if (!clusters.length) {
     return (
       <div data-testid="state-empty">
-        <AiEmptyState filtered={clusters.length > 0} onClear={onClear} />
+        <AiEmptyState filtered={filtered} onClear={onClear} />
       </div>
     );
   }
-  const grid = <AiClustersGrid clusters={filtered} handlers={handlers} query={query} />;
-  // ≥900 才渲染表格；<900 即使深链 view=table 也只显示卡片（不产生重复 DOM）。
-  if (view !== 'table' || !desktop) return grid;
-  return <AiClustersTable clusters={filtered} handlers={handlers} />;
+  const list =
+    view === 'table' && desktop ? (
+      <AiClustersTable clusters={clusters} handlers={handlers} />
+    ) : (
+      <AiClustersGrid clusters={clusters} handlers={handlers} query={query} />
+    );
+  return (
+    <>
+      {list}
+      {clusterPagination(pagination, onPageChange)}
+    </>
+  );
 }
 
 function useAiModelsState(props: AiModelsViewProps) {
   const [newOpen, setNewOpen] = useState(false);
   const desktop = useMediaQuery('(min-width: 900px)');
   const clusters = useMemo(() => aiClusterResources(props.resources), [props.resources]);
-  const typeCounts = useMemo(() => aiTypeCounts(props.resources), [props.resources]);
-  const enabledCounts = useMemo(() => aiEnabledCounts(props.resources), [props.resources]);
-  const filters = {
+  const typeCounts = useMemo(() => buildAiTypeCounts(props.stats), [props.stats]);
+  const enabledCounts = useMemo(() => buildAiEnabledCounts(props.stats), [props.stats]);
+  const filtered = hasActiveAiFilters({
     type: props.typeFilter,
     enabled: props.enabledFilter,
     query: props.query,
-  };
-  const filtered = filterAiClusters(clusters, filters);
+  });
   return { newOpen, setNewOpen, desktop, clusters, typeCounts, enabledCounts, filtered };
 }
 
@@ -292,7 +366,7 @@ export function AiModelsView(props: AiModelsViewProps) {
       <ResourceListShell
         testId="ai-models-view"
         title="AI 模型"
-        stats={<StatStrip items={aiClusterStatItems(props.resources, sourceState)} />}
+        stats={<StatStrip items={aiClusterStatItems(props.stats, sourceState)} />}
         nav={<ResourceTypeNav active="ai_model" counts={props.counts} />}
         toolbarFill
         filters={
@@ -308,7 +382,7 @@ export function AiModelsView(props: AiModelsViewProps) {
         toolbar={
           <ToolbarSearchRow
             query={props.query}
-            resultCount={state.filtered.length}
+            resultCount={props.pagination ? props.pagination.total : null}
             loading={props.loading}
             view={props.view}
             refreshing={Boolean(props.refreshing) || props.loading}
@@ -328,8 +402,10 @@ export function AiModelsView(props: AiModelsViewProps) {
           desktop: state.desktop,
           handlers: props.handlers,
           query: props.query,
+          pagination: props.pagination,
           onClear: props.onClearFilters,
           onRetry: props.onRetry,
+          onPageChange: props.onPageChange,
         })}
       </ResourceListShell>
       <NewAiClusterDialog open={state.newOpen} onOpenChange={state.setNewOpen} />

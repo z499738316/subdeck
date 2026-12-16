@@ -2,8 +2,10 @@ import type { HostItem } from '../monitor-types';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
+import { ListPagination } from '@/components/common/list-pagination';
 import { RESOURCE_CARD_GRID_CLASS, ResourceCardGrid } from '@/components/common/resource-card-grid';
 import { HostCard, HostCardSkeleton, type HostCardActions } from './host-card';
+import type { HostsPagination } from './use-hosts-data';
 
 export type HostsContentMode = 'loading' | 'error' | 'empty' | 'filtered-empty' | 'ready';
 
@@ -51,6 +53,7 @@ function HostsFilterEmpty({ onClear }: { onClear: () => void }) {
       compact
       testId="hosts-filter-empty"
       title="没有符合条件的主机"
+      description="换个关键词，或清除筛选。"
       primary={
         <Button variant="secondary" size="sm" onClick={onClear}>
           清除筛选
@@ -60,19 +63,25 @@ function HostsFilterEmpty({ onClear }: { onClear: () => void }) {
   );
 }
 
+interface HostsGridProps {
+  hosts: HostItem[];
+  actions: HostCardActions;
+  latestVersion: string;
+  copyingIds: ReadonlySet<number>;
+  copiedId: number | null;
+  pagination: HostsPagination | null;
+  onPageChange: (page: number) => void;
+}
+
 function HostsGrid({
   hosts,
   actions,
   latestVersion,
   copyingIds,
   copiedId,
-}: {
-  hosts: HostItem[];
-  actions: HostCardActions;
-  latestVersion: string;
-  copyingIds: ReadonlySet<number>;
-  copiedId: number | null;
-}) {
+  pagination,
+  onPageChange,
+}: HostsGridProps) {
   return (
     <section aria-label="主机列表">
       <ResourceCardGrid testId="hosts-grid" className="host-grid">
@@ -87,29 +96,45 @@ function HostsGrid({
           />
         ))}
       </ResourceCardGrid>
+      {pagination ? (
+        <ListPagination
+          total={pagination.total}
+          page={pagination.page}
+          pageSize={pagination.pageSize}
+          pageCount={pagination.totalPages}
+          unit="台"
+          testId="hosts-pagination"
+          onPageChange={onPageChange}
+          className="mt-4"
+        />
+      ) : null}
     </section>
   );
 }
 
-/** 主机列表四态 + 筛选空态；错误/骨架区域与一张卡同高（480/440）。 */
+/** 主机列表四态 + 筛选空态 + 分页；错误/骨架区域与一张卡同高（480/440）。 */
 export function HostsContent({
   mode,
   hosts,
+  pagination,
   actions,
   latestVersion,
   copyingIds,
   copiedId,
   onRetry,
   onClearFilters,
+  onPageChange,
 }: {
   mode: HostsContentMode;
   hosts: HostItem[];
+  pagination: HostsPagination | null;
   actions: HostCardActions;
   latestVersion: string;
   copyingIds: ReadonlySet<number>;
   copiedId: number | null;
   onRetry: () => void;
   onClearFilters: () => void;
+  onPageChange: (page: number) => void;
 }) {
   if (mode === 'loading') return <HostsLoading />;
   if (mode === 'error') return <HostsError onRetry={onRetry} />;
@@ -122,6 +147,8 @@ export function HostsContent({
       latestVersion={latestVersion}
       copyingIds={copyingIds}
       copiedId={copiedId}
+      pagination={pagination}
+      onPageChange={onPageChange}
     />
   );
 }

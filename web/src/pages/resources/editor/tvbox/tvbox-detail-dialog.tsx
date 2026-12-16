@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
+import { ListPagination } from '@/components/common/list-pagination';
 import { LoadingState } from '@/components/common/loading-state';
 import {
   Dialog,
@@ -211,31 +212,43 @@ function IssueSection({ title, issues }: { title: string; issues: TvboxRunIssue[
 }
 
 function RunHistory({ currentRunId }: { currentRunId?: string }) {
-  const runs = useTvboxRuns(true);
+  const [page, setPage] = useState(1);
+  const runs = useTvboxRuns(true, page);
   if (runs.isPending) return <LoadingState variant="table" rows={5} />;
   if (runs.isError)
     return <ErrorState error={runs.error} compact onRetry={() => void runs.refetch()} />;
-  if (!runs.data?.length) return <EmptyState compact title="暂无历史批次" />;
+  const data = runs.data;
+  if (!data?.items.length) return <EmptyState compact title="暂无体检历史" />;
   return (
-    <ul className="flex max-h-[42dvh] flex-col gap-1.5 overflow-y-auto">
-      {runs.data.map((run) => (
-        <li
-          key={run.runId}
-          className={cn(
-            'flex flex-wrap items-center gap-x-3 gap-y-1 rounded-sm border px-2.5 py-1.5 text-meta',
-            run.runId === currentRunId
-              ? 'border-accent bg-accent-soft text-text'
-              : 'border-border-soft bg-surface text-text-soft',
-          )}
-        >
-          <span className="font-mono font-medium">{runStatusLabel(run)}</span>
-          <span className="text-muted">{formatDateTime(run.startedAt)}</span>
-          <span>
-            {formatNumber(run.checked ?? 0)}/{formatNumber(run.total ?? 0)}
-          </span>
-          <span className="ml-auto font-mono text-dim">{run.runId}</span>
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="flex max-h-[42dvh] flex-col gap-1.5 overflow-y-auto">
+        {data.items.map((run) => (
+          <li
+            key={run.runId}
+            className={cn(
+              'flex flex-wrap items-center gap-x-3 gap-y-1 rounded-sm border px-2.5 py-1.5 text-meta',
+              run.runId === currentRunId
+                ? 'border-accent bg-accent-soft text-text'
+                : 'border-border-soft bg-surface text-text-soft',
+            )}
+          >
+            <span className="font-mono font-medium">{runStatusLabel(run)}</span>
+            <span className="text-muted">{formatDateTime(run.startedAt)}</span>
+            <span>
+              {formatNumber(run.checked ?? 0)}/{formatNumber(run.total ?? 0)}
+            </span>
+            <span className="ml-auto font-mono text-dim">{run.runId}</span>
+          </li>
+        ))}
+      </ul>
+      <ListPagination
+        total={data.pagination.total}
+        page={data.pagination.page}
+        pageSize={data.pagination.pageSize}
+        pageCount={data.pagination.totalPages}
+        unit="条"
+        onPageChange={setPage}
+      />
+    </>
   );
 }

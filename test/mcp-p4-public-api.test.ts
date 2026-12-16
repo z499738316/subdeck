@@ -303,7 +303,11 @@ test.before(async () => {
 });
 
 test.after(async () => {
-  if (inst) await inst.dispose();
+  try {
+    if (inst) await inst.dispose();
+  } finally {
+    if (inst?.dataDir) fs.rmSync(inst.dataDir, { recursive: true, force: true });
+  }
 });
 
 /* --------------------------- 入口与路径解析 --------------------------- */

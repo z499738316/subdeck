@@ -17,11 +17,27 @@ function useBookSourceFilterState(resource: ResourceView) {
   const [status, setStatus] = React.useState('all');
   const [q, setQ] = React.useState('');
   const [page, setPage] = React.useState(1);
+  const changeStatus = React.useCallback((next: string) => {
+    setStatus(next);
+    setPage(1);
+  }, []);
+  const changeQ = React.useCallback((next: string) => {
+    setQ(next);
+    setPage(1);
+  }, []);
   const params = React.useMemo(
     () => ({ status, collectionId: resource.id, q, page, pageSize: 20 }),
     [status, resource.id, q, page],
   );
-  return { status, setStatus, q, setQ, page, setPage, params };
+  return {
+    status,
+    setStatus: changeStatus,
+    q,
+    setQ: changeQ,
+    page,
+    setPage,
+    params,
+  };
 }
 
 function useBookSourceRefresh(overview: ReturnType<typeof useBookSourceOverview>) {

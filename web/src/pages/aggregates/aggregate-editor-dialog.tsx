@@ -15,8 +15,10 @@ export interface AggregateEditorDialogProps {
   /** 新建时的默认类型，跟随当前筛选；编辑态以 existing.kind 为准。 */
   defaultKind?: AggregateKind;
   resources: Resource[];
+  resourcesTotal?: number;
   resourcesState?: AggregateResourcesState;
   subscriptions: SubscriptionSummary[];
+  subscriptionsTotal?: number;
   overview?: SubscriptionEngineEnvelope;
   onSaved?: (aggregate: Aggregate, warnings: string[]) => void;
   /** 选中「MCP 聚合」后就地打开 MCP 编辑器（不跳路由）。 */
@@ -67,6 +69,7 @@ type EditorSectionOptions = {
   resourcesState?: AggregateResourcesState;
   subscriptions: SubscriptionSummary[];
   overview?: SubscriptionEngineEnvelope;
+  truncationNotes: string[];
   onOpenChange: (open: boolean) => void;
 };
 
@@ -108,8 +111,32 @@ function editorBodySection(options: EditorSectionOptions) {
       subscriptions={subscriptions}
       overview={overview}
       errors={state.errors}
+      truncationNotes={options.truncationNotes}
     />
   );
+}
+
+function selectorTruncationNotes(args: {
+  resources: Resource[];
+  resourcesTotal?: number;
+  subscriptions: SubscriptionSummary[];
+  subscriptionsTotal?: number;
+}): string[] {
+  const notes: string[] = [];
+  if (args.resourcesTotal !== undefined && args.resourcesTotal > args.resources.length) {
+    notes.push(
+      `资源列表仅显示前 ${args.resources.length} 个（共 ${args.resourcesTotal} 个），可搜索缩小范围`,
+    );
+  }
+  if (
+    args.subscriptionsTotal !== undefined &&
+    args.subscriptionsTotal > args.subscriptions.length
+  ) {
+    notes.push(
+      `订阅列表仅显示前 ${args.subscriptions.length} 个（共 ${args.subscriptionsTotal} 个），可搜索缩小范围`,
+    );
+  }
+  return notes;
 }
 
 /** 受控弹窗没有 DialogTrigger；关闭时把焦点还给打开它的按钮（K-05）。 */
@@ -135,8 +162,10 @@ function dialogSectionBundle(args: {
   actions: ReturnType<typeof useAggregateEditorActions>;
   existing?: Aggregate | null;
   resources: Resource[];
+  resourcesTotal?: number;
   resourcesState?: AggregateResourcesState;
   subscriptions: SubscriptionSummary[];
+  subscriptionsTotal?: number;
   overview?: SubscriptionEngineEnvelope;
   onOpenChange: (open: boolean) => void;
 }) {
@@ -150,6 +179,7 @@ function dialogSectionBundle(args: {
       resourcesState: args.resourcesState,
       subscriptions: args.subscriptions,
       overview: args.overview,
+      truncationNotes: selectorTruncationNotes(args),
       onOpenChange,
     },
     confirmOptions: { existing, state, actions, onOpenChange },
@@ -163,8 +193,10 @@ export function AggregateEditorDialog({
   existing,
   defaultKind,
   resources,
+  resourcesTotal,
   resourcesState,
   subscriptions,
+  subscriptionsTotal,
   overview,
   onSaved,
   onSwitchToMcp,
@@ -183,8 +215,10 @@ export function AggregateEditorDialog({
     actions,
     existing,
     resources,
+    resourcesTotal,
     resourcesState,
     subscriptions,
+    subscriptionsTotal,
     overview,
     onOpenChange,
   });

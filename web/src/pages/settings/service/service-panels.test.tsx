@@ -7,6 +7,7 @@ import { makeSettings, makeSettingsResponse } from '../settings-fixtures';
 import { PublicBasePanel } from './public-base-panel';
 import { RetentionPanel } from './retention-panel';
 import { ValidationPanel } from './validation-panel';
+import { readValidationView, validationResultText } from './validation-model';
 
 const apiMocks = vi.hoisted(() => ({
   saveSettings: vi.fn(),
@@ -216,12 +217,12 @@ describe('版本保留策略·清理失败与错误', () => {
   });
 });
 
-describe('资源校验面板', () => {
+describe('资源校验面板·运行与错误', () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it('资源校验展示进行中、通过/问题与错误状态', async () => {
+  it('资源校验展示进行中、通过/问题与错误状态，文案不带「已」', async () => {
     const user = userEvent.setup();
     let resolveValidation: (value: unknown) => void = () => {};
     apiMocks.validateResources.mockImplementationOnce(
@@ -230,6 +231,7 @@ describe('资源校验面板', () => {
     renderWithProviders(<ValidationPanel />);
     await user.click(screen.getByTestId('action-run-validation'));
     expect(await screen.findByText('正在校验全部资源…')).toBeInTheDocument();
+    expect(apiMocks.validateResources).toHaveBeenCalledWith({ page: 1, pageSize: 50 });
 
     resolveValidation({
       data: [
@@ -248,10 +250,122 @@ describe('资源校验面板', () => {
     });
     expect(await screen.findByText('测试资源')).toBeInTheDocument();
     expect(screen.getByText('格式不合法')).toBeInTheDocument();
-    expect(screen.getByTestId('validation-summary')).toHaveTextContent('1');
+    expect(screen.getByTestId('validation-summary')).toHaveTextContent(
+      '共检查 1 个资源，1 个有问题：1 个错误、0 个警告。',
+    );
+    expect(screen.getByTestId('validation-summary').textContent).not.toContain('已');
 
     apiMocks.validateResources.mockRejectedValueOnce(new Error('接口不可用'));
     await user.click(screen.getByTestId('action-run-validation'));
     expect(await screen.findByText(/校验失败：接口不可用/)).toBeInTheDocument();
+  });
+});
+
+describe('资源校验面板·分页', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('校验结果按服务端分页；翻页请求 page/pageSize=50 并保留全量 summary 文案', async () => {
+    const user = userEvent.setup();
+    apiMocks.validateResources
+      .mockResolvedValueOnce({
+        data: [
+          {
+            id: 1,
+            name: '第一页资源',
+            slug: 'p1',
+            kind: 'raw',
+            errors: 1,
+            warnings: 0,
+            issues: [{ level: 'error', message: '第一页问题' }],
+          },
+        ],
+        pagination: { page: 1, pageSize: 50, total: 120, totalPages: 3, hasMore: true },
+        meta: {
+          summary: { resources: 300, clean: 180, withIssues: 120, errors: 150, warnings: 4 },
+        },
+      })
+      .mockResolvedValueOnce({
+        data: [
+          {
+            id: 2,
+            name: '第二页资源',
+            slug: 'p2',
+            kind: 'raw',
+            errors: 0,
+            warnings: 1,
+            issues: [{ level: 'warning', message: '第二页问题' }],
+          },
+        ],
+        pagination: { page: 2, pageSize: 50, total: 120, totalPages: 3, hasMore: true },
+        meta: {
+          summary: { resources: 300, clean: 180, withIssues: 120, errors: 150, warnings: 4 },
+        },
+      });
+    renderWithProviders(<ValidationPanel />);
+    await user.click(screen.getByTestId('action-run-validation'));
+    expect(await screen.findByText('第一页资源')).toBeInTheDocument();
+    expect(screen.getByTestId('validation-summary')).toHaveTextContent(
+      '共检查 300 个资源，120 个有问题：150 个错误、4 个警告。',
+    );
+    const pagination = screen.getByTestId('list-pagination');
+    expect(pagination.textContent).toContain('共 120 个 · 第 1/3 页 · 每页 50 个');
+    expect(screen.getByTestId('list-pagination-prev')).toBeDisabled();
+
+    await user.click(screen.getByTestId('list-pagination-next'));
+    expect(await screen.findByText('第二页资源')).toBeInTheDocument();
+    expect(screen.getByText('第二页问题')).toBeInTheDocument();
+    expect(apiMocks.validateResources).toHaveBeenLastCalledWith({ page: 2, pageSize: 50 });
+    expect(screen.getByTestId('validation-summary')).toHaveTextContent('共检查 300 个资源');
+  });
+});
+
+describe('资源校验面板·无问题', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('未发现问题时的结果文案与无问题空结果', async () => {
+    const user = userEvent.setup();
+    apiMocks.validateResources.mockResolvedValueOnce({
+      data: [],
+      pagination: { page: 1, pageSize: 50, total: 0, totalPages: 1, hasMore: false },
+      meta: { summary: { resources: 5, clean: 5, withIssues: 0, errors: 0, warnings: 0 } },
+    });
+    renderWithProviders(<ValidationPanel />);
+    await user.click(screen.getByTestId('action-run-validation'));
+    const summary = await screen.findByTestId('validation-summary');
+    expect(summary).toHaveTextContent('共检查 5 个资源，未发现问题。');
+    expect(summary.textContent).not.toContain('已');
+    expect(screen.queryByTestId('list-pagination')).toBeNull();
+  });
+});
+
+describe('校验结果模型', () => {
+  it('validationResultText 使用 02 §2.3 文案且不带「已」', () => {
+    const base = {
+      data: [],
+      pagination: { page: 1, pageSize: 50, total: 0, totalPages: 1, hasMore: false },
+      meta: { summary: { resources: 3, clean: 3, withIssues: 0, errors: 0, warnings: 0 } },
+    };
+    expect(validationResultText(readValidationView(base))).toBe('共检查 3 个资源，未发现问题。');
+    expect(
+      validationResultText(
+        readValidationView({
+          ...base,
+          meta: { summary: { resources: 3, clean: 1, withIssues: 2, errors: 1, warnings: 2 } },
+        }),
+      ),
+    ).toBe('共检查 3 个资源，2 个有问题：1 个错误、2 个警告。');
+  });
+
+  it('缺少 pagination 时兼容回退 totalPages=1/total=items.length', () => {
+    const legacy = {
+      data: [{ id: 1, name: 'A', slug: 'a', kind: 'raw', errors: 0, warnings: 0, issues: [] }],
+      meta: { summary: { resources: 1, clean: 1, withIssues: 0, errors: 0, warnings: 0 } },
+    } as unknown as Parameters<typeof readValidationView>[0];
+    const view = readValidationView(legacy);
+    expect(view.pagination).toEqual({ page: 1, pageSize: 50, total: 1, totalPages: 1 });
   });
 });

@@ -12,7 +12,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { installSignalCleanup, removeOwnedTempDir } from '../lib/secure-tmp.ts';
 
+const CONTRACT_TEMP_PREFIX = 'subdeck-contract-';
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const OPENAPI_REL = 'contracts/openapi.json';
 const TYPES_REL = 'web/src/lib/contracts/generated.ts';
@@ -45,21 +47,25 @@ function fail(message: string, violations: string[] = []): void {
 }
 
 function generateToTemp(): GeneratedContractFiles {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-contract-'));
-  const result = spawnSync(
-    process.execPath,
-    [path.join(REPO_ROOT, 'scripts/contract/generate.ts'), '--out', dir],
-    { cwd: REPO_ROOT, encoding: 'utf8' },
-  );
-  if (result.status !== 0) {
-    fs.rmSync(dir, { recursive: true, force: true });
-    throw new Error(`重新生成失败：${result.stderr || result.stdout}`);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), CONTRACT_TEMP_PREFIX));
+  try {
+    const result = spawnSync(
+      process.execPath,
+      [path.join(REPO_ROOT, 'scripts/contract/generate.ts'), '--out', dir],
+      { cwd: REPO_ROOT, encoding: 'utf8' },
+    );
+    if (result.error || result.status !== 0) {
+      throw new Error(`重新生成失败：${result.stderr || result.stdout || result.error?.message}`);
+    }
+    return {
+      dir,
+      openapi: fs.readFileSync(path.join(dir, 'openapi.json')),
+      types: fs.readFileSync(path.join(dir, 'generated.ts')),
+    };
+  } catch (err) {
+    removeOwnedTempDir(dir, { prefix: CONTRACT_TEMP_PREFIX });
+    throw err;
   }
-  return {
-    dir,
-    openapi: fs.readFileSync(path.join(dir, 'openapi.json')),
-    types: fs.readFileSync(path.join(dir, 'generated.ts')),
-  };
 }
 
 function compareCommitted(temp: GeneratedContractFiles): string[] {
@@ -145,7 +151,12 @@ function scanGenerated(openApi: OpenApiDocument, typesSource: string): string[] 
 }
 
 function main() {
+  let activeTempDir: string | null = null;
+  const uninstallSignals = installSignalCleanup(() => {
+    if (activeTempDir) removeOwnedTempDir(activeTempDir, { prefix: CONTRACT_TEMP_PREFIX });
+  });
   const temp = generateToTemp();
+  activeTempDir = temp.dir;
   try {
     const violations = compareCommitted(temp);
     const openApi = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, OPENAPI_REL), 'utf8'));
@@ -161,7 +172,9 @@ function main() {
       `[contract:check] 通过：${Object.keys(openApi.paths ?? {}).length} 路径 / ${operations.size} 操作；生成物与前端调用一致`,
     );
   } finally {
-    fs.rmSync(temp.dir, { recursive: true, force: true });
+    removeOwnedTempDir(temp.dir, { prefix: CONTRACT_TEMP_PREFIX });
+    activeTempDir = null;
+    uninstallSignals();
   }
 }
 

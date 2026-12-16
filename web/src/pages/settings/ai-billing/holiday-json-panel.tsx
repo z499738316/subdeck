@@ -105,6 +105,7 @@ export function HolidayJsonPanel({
     <SectionPanel title="覆盖数据（JSON）" meta="留空使用内置表" data-testid="panel-holiday-json">
       <div data-testid="field-holiday-json">
         <LazyCodeEditor
+          language="json"
           value={draft.text}
           onChange={draft.update}
           readOnly={draft.busy}

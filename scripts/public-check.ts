@@ -12,6 +12,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { installSignalCleanup, removeOwnedTempDir } from './lib/secure-tmp.ts';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkDocs } from './check-docs.ts';
 import { scanTree, type ScanManifest } from './lib/public-scan.ts';
@@ -277,8 +278,13 @@ export function sensitivePathViolations(files: string[]): SensitivePathViolation
   return violations;
 }
 
+function cleanupPublicTemp(temp: string | null): void {
+  if (temp) removeOwnedTempDir(temp, { prefix: 'subdeck-public-' });
+}
+
 export function main(): number {
   let temp: string | null = null;
+  const uninstallSignals = installSignalCleanup(() => cleanupPublicTemp(temp));
   try {
     const manifest = loadManifest();
     const tracked = listTrackedFiles();
@@ -331,7 +337,8 @@ export function main(): number {
     console.log(formatScanSummary({ scanned: 0, hits: 1, exportFailures: 1 }));
     return 1;
   } finally {
-    if (temp) fs.rmSync(temp, { recursive: true, force: true });
+    cleanupPublicTemp(temp);
+    uninstallSignals();
   }
 }
 

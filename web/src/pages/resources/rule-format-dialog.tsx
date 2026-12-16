@@ -2,7 +2,7 @@ import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { CodeEditor } from '@/components/common/code-editor';
+import { LazyCodeEditor } from '@/components/common/lazy-code-editor';
 import { CopyButton } from '@/components/common/copy-button';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
@@ -158,7 +158,7 @@ function PreviewBody({
       <PreviewStats data={data} />
       {content ? (
         <div className="flex min-h-[260px] flex-1 flex-col gap-2">
-          <CodeEditor
+          <LazyCodeEditor
             language={languageFor(format)}
             value={content}
             readOnly

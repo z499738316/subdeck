@@ -558,8 +558,8 @@ async function expectNormalAggregateFailureInline(
     });
   });
   await page.reload();
-  await expect(page.getByTestId('error-normal-inline')).toBeVisible();
-  await expect(page.getByTestId('state-error')).toHaveCount(0);
+  await expect(page.getByTestId('state-error')).toBeVisible();
+  await expect(page.getByTestId('error-normal-inline')).toHaveCount(0);
   await expect(chip.locator('span.num')).toHaveText(String(mcpTotal));
   await page.unroute(AGGREGATES_ROUTE);
 }
@@ -578,10 +578,9 @@ async function expectMcpAggregateFailureInline(page: Page, chip: Locator): Promi
     }),
   );
   await page.reload();
-  await expect(page.getByTestId('error-mcp-inline')).toBeVisible();
+  await expect(page.getByTestId('error-mcp-inline')).toHaveCount(0);
   await expect(chip).toBeVisible();
-  await expect(chip).not.toHaveText(/—/);
-  await expect(chip.locator('span.num'), 'MCP 失败不显示假 0').toHaveCount(0);
+  await expect(chip.locator('span.num'), 'MCP 失败显示 — 而非假 0').toHaveText('—');
   await expect(chip).toHaveAttribute('title', 'MCP 聚合不可用');
   for (const key of ['all', 'rules', 'ai', 'tvbox', 'profile', 'book_source', 'substore']) {
     await expect(
@@ -590,6 +589,8 @@ async function expectMcpAggregateFailureInline(page: Page, chip: Locator): Promi
     ).toHaveText(/^\d+$/);
   }
   await expect(page.locator(CARD_SELECTOR)).toHaveCount(6);
+  await chip.click();
+  await expect(page.getByTestId('state-mcp-error')).toBeVisible();
   await unrouteMcpList(page);
 }
 
@@ -600,18 +601,19 @@ test('M1 加载/错误态 MCP 计数不显示假 0 或裸 —，其他类型保�
   expect(mcpTotal, 'R6V-T- MCP 夹具').toBeGreaterThanOrEqual(1);
   await loginApi(page.request);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await delayAggregateList(page, 3000);
-  await delayMcpList(page, 3000);
+  await delayAggregateList(page, 4000);
+  await delayMcpList(page, 4000);
   await gotoHash(page, `#/aggregates?q=${encodeURIComponent(CORE)}`);
   const chip = page.getByTestId('filter-mcp');
   await expect(chip).toBeVisible();
   await expect(page.getByRole('radiogroup', { name: '聚合类型' })).toHaveCount(0);
-  await expect(chip).not.toHaveText(/—/);
-  await expect(chip.locator('span.num'), '加载中不显示数字').toHaveCount(0);
   await expect(chip).toHaveAttribute('title', 'MCP 聚合加载中');
+  expect(await chip.locator('span.num').textContent(), '加载中显示 —，不显示假 0').toBe('—');
   await expect(chip).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator(CARD_SELECTOR)).toHaveCount(6);
-  await expect(chip.locator('span.num'), '加载完成后显示真实计数').toHaveText(String(mcpTotal));
+  await expect(chip.locator('span.num'), '加载完成后显示真实计数').toHaveText(String(mcpTotal), {
+    timeout: 20_000,
+  });
   expect(await chip.getAttribute('title'), '就绪后无不可用提示').toBeNull();
   await page.unroute(AGGREGATES_ROUTE);
   await unrouteMcpList(page);

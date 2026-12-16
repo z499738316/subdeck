@@ -22,7 +22,7 @@ import {
 const PREFIX = `E2E-MCP-GOV-${uniqueSuffix()}`;
 const SERVER_NAME = `${PREFIX} 服务`;
 const SERVER_SLUG = `mcp-gov-${uniqueSuffix()}`;
-const EMPTY_PAGINATION = { page: 1, pageSize: 200, total: 0, totalPages: 1, hasMore: false };
+const EMPTY_PAGINATION = { page: 1, pageSize: 50, total: 0, totalPages: 1, hasMore: false };
 
 let api: APIRequestContext;
 let serverId = 0;
@@ -356,12 +356,12 @@ test('手动检查 diff：卡片显示新增/删除，关闭后面板消失', as
   await expect(panel).toHaveCount(0);
 });
 
-test('「全部」资源列表包含 MCP 卡：内置 + 外部同栅格、同卡高、计数包含 MCP', async ({ page }) => {
+test('MCP 服务列表：内置 + 外部同栅格、同卡高、计数来自服务端', async ({ page }) => {
   await loginApi(page.request);
-  await gotoHash(page, '#/');
-  await expect(page.getByTestId('page-resources')).toBeVisible();
+  await gotoHash(page, '#/mcp');
+  await expect(page.getByTestId('page-mcp')).toBeVisible();
 
-  const grid = page.getByTestId('resources-grid');
+  const grid = page.getByTestId('mcp-servers-grid');
   const builtinCard = grid.getByTestId('mcp-builtin-card');
   const externalCard = grid.getByTestId(`mcp-server-card-${serverId}`);
   await expect(builtinCard).toBeVisible();
@@ -380,9 +380,6 @@ test('「全部」资源列表包含 MCP 卡：内置 + 外部同栅格、同卡
   expect(Math.abs((builtinBox?.width ?? 0) - (externalBox?.width ?? 0))).toBeLessThanOrEqual(1);
   expect(builtinBox?.height ?? 0, '与资源卡同最小高').toBeGreaterThanOrEqual(fixedHeight - 1);
 
-  // 计数与结果数包含 MCP；页头不再显示摘要胶囊。
-  await expect(page.locator('button:has([data-testid="filter-all"])')).toContainText(/全部\d+/);
-  await expect(page.locator('button:has([data-testid="filter-mcp"])')).toContainText(/MCP\d+/);
-  await expect(page.getByText(/\d+ 个结果/)).toBeVisible();
+  await expect(page.getByText(/共 \d+ 个 MCP（含内置）/)).toBeVisible();
   await expect(page.locator('.sd-scene-pill')).toHaveCount(0);
 });

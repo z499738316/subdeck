@@ -24,6 +24,12 @@ function renderDialog(
   return { onSubmit };
 }
 
+it('头部说明与实际搜索/筛选能力一致', () => {
+  renderDialog();
+  expect(screen.getByText('名称、分组、到期与标签用于列表搜索与筛选。')).toBeInTheDocument();
+  expect(screen.queryByText(/只影响卡片展示/)).not.toBeInTheDocument();
+});
+
 it('提交名称/分组/到期/标签（trim）', async () => {
   const user = userEvent.setup();
   const { onSubmit } = renderDialog();

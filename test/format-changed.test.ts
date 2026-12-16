@@ -160,3 +160,53 @@ test('check-format：未搬移的新增脏文件仍按新文件严判', (t: Test
   assert.equal(result.status, 1, result.output);
   assert.ok(result.output.includes('src/new.js: 新文件未通过 Prettier'), result.output);
 });
+
+// ---- W3-5 AC-10：format full（--all）全仓只读检查 ----
+
+function runFormatAll(dir: string) {
+  const result = spawnSync(process.execPath, ['--no-warnings', CHECK_SCRIPT, '--all'], {
+    cwd: dir,
+    encoding: 'utf8',
+  });
+  return { status: result.status, output: `${result.stdout || ''}${result.stderr || ''}` };
+}
+
+test('check-format --all：干净仓通过、注入脏文件非零、只读不自动改写', (t: TestContext) => {
+  const { dir } = setupRepo(t);
+  write(dir, 'src/clean.ts', "const value = 'ok';\n");
+  const clean = runFormatAll(dir);
+  assert.equal(clean.status, 0, clean.output);
+  assert.ok(clean.output.includes('format:check --all 通过'), clean.output);
+  write(dir, 'src/dirty.ts', DIRTY_SOURCE);
+  const dirty = runFormatAll(dir);
+  assert.equal(dirty.status, 1, dirty.output);
+  assert.ok(dirty.output.includes('src/dirty.ts: 全仓文件未通过 Prettier'), dirty.output);
+  assert.equal(fs.readFileSync(path.join(dir, 'src/dirty.ts'), 'utf8'), DIRTY_SOURCE);
+});
+
+test('check-format --all：遵守 format-exempt 边界与排除路径/符号链接', (t: TestContext) => {
+  const { dir } = setupRepo(t);
+  write(dir, 'src/dirty.ts', DIRTY_SOURCE);
+  write(
+    dir,
+    '.quality/format-exempt.json',
+    exemptJson({ 'src/dirty.ts': { task: 't', reason: 'legacy 豁免' } }),
+  );
+  write(dir, 'node_modules/pkg/index.js', DIRTY_SOURCE);
+  write(dir, 'public/js/app.js', DIRTY_SOURCE);
+  write(dir, 'dist/server.js', DIRTY_SOURCE);
+  write(dir, 'package-lock.json', '{ "lockfileVersion": 3,"packages": {} }\n');
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-format-all-outside-'));
+  t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(outside, 'target.ts'), DIRTY_SOURCE);
+  fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+  fs.symlinkSync(path.join(outside, 'target.ts'), path.join(dir, 'src', 'link.ts'));
+  const exempted = runFormatAll(dir);
+  assert.equal(exempted.status, 0, exempted.output);
+  assert.ok(exempted.output.includes('跳过非普通文件/符号链接 1 个'), exempted.output);
+  assert.equal(fs.readFileSync(path.join(outside, 'target.ts'), 'utf8'), DIRTY_SOURCE);
+  fs.rmSync(path.join(dir, '.quality/format-exempt.json'));
+  const strict = runFormatAll(dir);
+  assert.equal(strict.status, 1, strict.output);
+  assert.ok(strict.output.includes('src/dirty.ts: 全仓文件未通过 Prettier'), strict.output);
+});

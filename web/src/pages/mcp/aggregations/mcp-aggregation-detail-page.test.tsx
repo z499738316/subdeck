@@ -261,7 +261,7 @@ function mockPageActionApis() {
   });
   apiMocks.mcpAggregationTokens.mockResolvedValue({
     data: [],
-    pagination: { page: 1, pageSize: 200, total: 0, totalPages: 1, hasMore: false },
+    pagination: { page: 1, pageSize: 50, total: 0, totalPages: 1, hasMore: false },
     meta: {
       summary: { active: 0, expired: 0, revoked: 0 },
       endpointType: 'aggregation',

@@ -1,5 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
-import type { BookSourceListResponse, CheckRunView } from '@/lib/contracts/generated';
+import type {
+  BookSourceListResponse,
+  CheckRunListResponse,
+  CheckRunView,
+} from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
 import type { JsonObject } from '@/lib/types';
 import { queryKeys } from '@/lib/query-keys';
@@ -110,12 +114,19 @@ export function useBookSourceDetail(hash: string | null) {
   });
 }
 
-export function useBookSourceRuns(enabled: boolean) {
+export const RUN_HISTORY_PAGE_SIZE = 50;
+
+export interface BookSourceRunPage {
+  items: BookSourceRun[];
+  pagination: CheckRunListResponse['pagination'];
+}
+
+export function useBookSourceRuns(enabled: boolean, page = 1) {
   return useQuery({
-    queryKey: queryKeys.bookSourceRuns,
-    queryFn: async () => {
-      const response = await api.bookSourceRuns(20);
-      return response.data.map(toBookSourceRun);
+    queryKey: queryKeys.bookSourceRunsList({ page, pageSize: RUN_HISTORY_PAGE_SIZE }),
+    queryFn: async (): Promise<BookSourceRunPage> => {
+      const response = await api.bookSourceRuns({ page, pageSize: RUN_HISTORY_PAGE_SIZE });
+      return { items: response.data.map(toBookSourceRun), pagination: response.pagination };
     },
     enabled,
   });

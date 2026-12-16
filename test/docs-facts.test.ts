@@ -198,3 +198,111 @@ test('D4/D5 文档口径：旧视频 ID 失效、TTS 旧结构、通知旧类型
   assert.match(upgrade, /backups\/pre-restore-recover-\*/);
   assert.match(upgrade, /校验含 WAL/);
 });
+
+test('F17 D 批文档：secret.key 空库不自动生成与加密范围', () => {
+  const readme = read('README.md');
+  const readmeEn = read('README.en.md');
+  const usage = read('docs/usage.md');
+  const deployment = read('docs/en/deployment.md');
+  const security = read('docs/en/security.md');
+
+  assert.match(readme, /首次启动只初始化数据库，不会自动生成 `data\/secret\.key`/);
+  for (const needle of [
+    '聚合访问密钥',
+    '订阅访问令牌',
+    'TOTP 密钥与恢复码/登录挑战 HMAC',
+    '自动备份异地副本 WebDAV 凭据',
+  ]) {
+    assert.ok(readme.includes(needle), `README.md 缺少 secret.key 加密范围：${needle}`);
+  }
+  assert.match(readme, /整包配置版本快照不含访问密钥、为明文，不依赖 `secret\.key`/);
+  assert.match(readmeEn, /does not generate `secret\.key` automatically/);
+  assert.match(readmeEn, /subscription access tokens/);
+  assert.match(readmeEn, /TOTP secrets and off-site backup WebDAV credentials/);
+  assert.match(readmeEn, /Profile version snapshots are plaintext/);
+  assert.match(
+    deployment,
+    /`data\/secret\.key` is not created automatically on first initialization/,
+  );
+  assert.doesNotMatch(deployment, /is created on first initialization/);
+  assert.match(deployment, /subscription access tokens/);
+  assert.match(deployment, /off-site backup WebDAV credentials/);
+  assert.match(security, /32-byte AES-256-GCM key/);
+  assert.match(security, /Profile version snapshots are plaintext/);
+  assert.match(security, /does not create `secret\.key` automatically/);
+  assert.match(usage, /`secret\.key` 不会在空库首次启动时自动生成/);
+  for (const needle of [
+    '加密保存 AI 助手 Key、AI 模型上游 Key、通知渠道配置、资源版本 payload、聚合访问密钥',
+    '订阅访问令牌',
+    'MCP 服务器/聚合配置',
+    'TOTP 密钥（含待启用）',
+    'WebDAV 用户名/密码',
+  ]) {
+    assert.ok(usage.includes(needle), `usage.md 缺少 secret.key 加密范围：${needle}`);
+  }
+  assert.match(usage, /整包配置版本快照（`aggregate_versions\.config_json`）不含访问密钥、为明文/);
+});
+
+test('F17 D 批文档：镜像 bundle 路径、在线快照导出与 AI 8 类/11 协议', () => {
+  const readme = read('README.md');
+  const readmeEn = read('README.en.md');
+  const usage = read('docs/usage.md');
+  const deployment = read('docs/en/deployment.md');
+  assert.match(usage, /内置引擎依赖镜像内的 `dist\/substore\/sub-store\.bundle\.cjs`/);
+  assert.doesNotMatch(usage, /内置引擎依赖镜像内的 `substore\/sub-store\.bundle\.cjs`/);
+  assert.match(
+    deployment,
+    /Settings → Service and integrations → Data backup offers a one-time manual online snapshot download/,
+  );
+  assert.match(
+    deployment,
+    /does not offer browsing, downloading, deleting, renaming, restoring or decrypting automated backup packages/,
+  );
+  assert.match(readme, /8 类模型（对话\/向量\/重排\/语音合成\/语音识别\/图像\/视频\/审核）/);
+  assert.match(readme, /11 种内置协议预设/);
+  assert.match(
+    readmeEn,
+    /8 model types \(chat, embedding, rerank, TTS, ASR, image, video and moderation\)/,
+  );
+  assert.match(readmeEn, /11 built-in endpoint\/protocol presets/);
+  assert.match(
+    usage,
+    /可同时服务 8 类模型（对话\/向量\/重排\/语音合成\/语音识别\/图像\/视频\/审核）/,
+  );
+  assert.match(
+    usage,
+    /类型（模型行） \| 8 类之一（对话\/向量\/重排\/语音合成\/语音识别\/图像\/视频\/审核）/,
+  );
+});
+
+test('F17 D 批文档：分页/主机筛选/B6 导出与门禁/a11y 口径', () => {
+  const usage = read('docs/usage.md');
+  const standards = read('docs/coding-standards.md');
+  const debt = read('docs/tech-debt.md');
+  assert.match(usage, /默认每页 50、上限 200、空集合 `totalPages=1`/);
+  assert.match(usage, /书源体检面板保留每页 20 条/);
+  assert.match(usage, /资源校验问题列表服务端分页，资源页横幅只预览前 5 条并显示问题总数/);
+  assert.match(usage, /整包版本历史只显示最近 20 个版本/);
+  assert.match(usage, /搜索匹配名称、分组、IP 或标签/);
+  assert.match(
+    usage,
+    /到期筛选（全部 \/ 7 天内到期 \/ 过期 \/ 未设置，按站点本地日期自然日，7 天内到期含今天）/,
+  );
+  assert.match(usage, /「匹配 N 台（全部 M 台）」/);
+  assert.match(usage, /名称、分组、到期与标签用于列表搜索与筛选/);
+  assert.match(usage, /卡片到期状态文案为「过期」/);
+  assert.match(usage, /`X-Export-Truncated`（`true`\/`false`）与 `X-Export-Rows`/);
+  assert.match(usage, /导出达到 10,000 行上限，文件只含前 10,000 行/);
+  assert.doesNotMatch(debt, /前端列表硬编码 `pageSize=200`/);
+  assert.doesNotMatch(debt, /测试\/运行临时目录残留/);
+  assert.doesNotMatch(debt, /本地 e2e 产物无保留策略/);
+  assert.match(debt, /390×844 × 浅\/深色/);
+  assert.match(
+    standards,
+    /六页（`#\/login`、`#\/`、`#\/aggregates`、`#\/settings`、`#\/logs`、`#\/mcp`）× 1440×900 与 390×844 × 浅\/深色/,
+  );
+  assert.match(standards, /`npm run format:check:all`/);
+  assert.match(standards, /`npm run check:tmp-residue`/);
+  assert.match(standards, /`npm run check:skip-baseline`/);
+  assert.match(standards, /`resolveBase\(cwd, env = process\.env\)` 是唯一实现/);
+});

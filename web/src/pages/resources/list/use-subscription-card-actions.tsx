@@ -1,8 +1,9 @@
 import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
+import { queryKeys } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
 import {
   invalidateSubscriptionQueries,
@@ -53,6 +54,35 @@ function runSubscriptionCheck(
     .finally(() => setBusy(null));
 }
 
+function patchSubscriptionListEnabled(
+  queryClient: QueryClient,
+  id: string,
+  enabled: boolean,
+): void {
+  queryClient.setQueriesData(
+    { queryKey: queryKeys.subscriptionChecksList() },
+    (current: unknown) => {
+      if (!current || typeof current !== 'object') return current;
+      const record = current as { data?: unknown };
+      if (!Array.isArray(record.data)) return current;
+      return {
+        ...record,
+        data: record.data.map((raw) => {
+          if (!raw || typeof raw !== 'object') return raw;
+          const item = raw as { subscriptionId?: unknown; id?: unknown };
+          const itemId =
+            typeof item.subscriptionId === 'string'
+              ? item.subscriptionId
+              : typeof item.id === 'string'
+                ? item.id
+                : '';
+          return itemId === id ? { ...(raw as object), enabled } : raw;
+        }),
+      };
+    },
+  );
+}
+
 /** 订阅卡直接操作：启停、体检、删除走现有 API；编辑跳到独立编辑页。 */
 export function useSubscriptionCardActions(item: SubscriptionCheckView): SubscriptionCardActions {
   const queryClient = useQueryClient();
@@ -64,6 +94,7 @@ export function useSubscriptionCardActions(item: SubscriptionCheckView): Subscri
   const toggle = (enabled: boolean) => {
     setBusy('toggle');
     void runSubscriptionToggle(queryClient, item.id, enabled)
+      .then(() => patchSubscriptionListEnabled(queryClient, item.id, enabled))
       .catch((err: unknown) => {
         toast.error('切换失败', subscriptionToggleFailureText(err));
       })

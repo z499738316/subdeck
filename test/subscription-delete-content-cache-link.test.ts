@@ -210,8 +210,12 @@ test.before(async () => {
 });
 
 test.after(async () => {
-  if (instance) await instance.dispose();
-  if (stub) await stub.close();
+  try {
+    if (instance) await instance.dispose();
+  } finally {
+    if (instance?.dataDir) fs.rmSync(instance.dataDir, { recursive: true, force: true });
+    if (stub) await stub.close();
+  }
 });
 
 test.afterEach(() => {

@@ -238,7 +238,7 @@ describe('AggregateToolbar 筛选芯片', () => {
       'false',
     );
     expect(container.querySelectorAll('[role="tab"], [role="tablist"]')).toHaveLength(0);
-    expect(container.textContent).toContain('6 个结果');
+    expect(container.textContent).toContain('共 6 个结果');
     expect(group!.querySelector('[data-testid="filter-all"]')!.textContent).toContain('6');
     expect(group!.querySelector('[data-testid="filter-mcp"]')!.textContent).toContain('2');
     expect(container.textContent).not.toContain('AI 网关');
@@ -259,11 +259,15 @@ describe('AggregateToolbar 筛选芯片交互', () => {
 
     const loading = mount(<AggregateToolbar {...toolbarProps({ mcpState: 'loading' })} />);
     const loadingChip = loading.querySelector('[data-testid="filter-mcp"]')!;
-    expect(loadingChip.querySelector('.num')).toBeNull();
-    expect(loadingChip.textContent).toBe('MCP 聚合');
+    expect(loadingChip.querySelector('.num')?.textContent).toBe('—');
+    expect(loadingChip.textContent).toBe('MCP 聚合—');
     expect(loadingChip.getAttribute('title')).toBe('MCP 聚合加载中');
     expect(loadingChip.hasAttribute('aria-label')).toBe(false);
-    // 已到期 tile 在 MCP 未就绪时显示 —（AC-21）；筛选芯片本身不出现占位。
+    // 四项统计都需要普通 + MCP：任一来源未就绪时全部显示 — 与加载提示。
+    for (const key of ['aggregate-total', 'aggregate-enabled', 'aggregate-protected']) {
+      expect(loading.querySelector(`[data-testid="stat-${key}"]`)?.textContent).toContain('—');
+      expect(loading.querySelector(`[data-testid="stat-${key}"]`)?.textContent).toContain('加载中');
+    }
     expect(loading.querySelector('[data-testid="stat-aggregate-expired"]')?.textContent).toBe(
       '已到期—加载中',
     );
@@ -271,8 +275,8 @@ describe('AggregateToolbar 筛选芯片交互', () => {
 
     const failed = mount(<AggregateToolbar {...toolbarProps({ mcpState: 'error' })} />);
     const failedChip = failed.querySelector('[data-testid="filter-mcp"]')!;
-    expect(failedChip.querySelector('.num')).toBeNull();
-    expect(failedChip.textContent).toBe('MCP 聚合');
+    expect(failedChip.querySelector('.num')?.textContent).toBe('—');
+    expect(failedChip.textContent).toBe('MCP 聚合—');
     expect(failedChip.getAttribute('title')).toBe('MCP 聚合不可用');
     expect(failed.querySelector('[data-testid="stat-aggregate-expired"]')?.textContent).toBe(
       '已到期—统计不可用',
@@ -360,7 +364,7 @@ describe('AggregateToolbar 统计口径', () => {
     expect(container.querySelector('.sd-scene-pill')).toBeNull();
   });
 
-  it('explains partial stats while MCP is loading and shows — for 已到期', () => {
+  it('shows — for all stats while MCP is loading and explains the notice', () => {
     const container = mount(
       <AggregateToolbar
         {...toolbarProps({
@@ -369,16 +373,14 @@ describe('AggregateToolbar 统计口径', () => {
         })}
       />,
     );
-    expect(statValue(container, '聚合总数')).toBe('4');
-    expect(statValue(container, '已发布')).toBe('2');
-    expect(statValue(container, '受保护')).toBe('1');
-    // 已到期需要普通 + MCP 两路都就绪，MCP 加载中不显示假数字。
-    expect(statValue(container, '已到期')).toBe('—');
+    for (const label of ['聚合总数', '已发布', '受保护', '已到期']) {
+      expect(statValue(container, label)).toBe('—');
+    }
     expect(container.querySelector('[role="status"]')?.textContent).toBe(
-      'MCP 加载中，统计与计数未含 MCP',
+      'MCP 加载中，统计暂不可用',
     );
     expect(container.querySelector('.sd-scene-pill')).toBeNull();
-    expect(container.querySelector('[data-testid="filter-mcp"] .num')).toBeNull();
+    expect(container.querySelector('[data-testid="filter-mcp"] .num')?.textContent).toBe('—');
   });
 });
 
@@ -392,10 +394,11 @@ describe('AggregateToolbar 统计口径与降级', () => {
         })}
       />,
     );
-    expect(statValue(loading, '聚合总数')).toBe('2');
-    expect(statValue(loading, '已到期')).toBe('—');
+    for (const label of ['聚合总数', '已发布', '受保护', '已到期']) {
+      expect(statValue(loading, label)).toBe('—');
+    }
     expect(loading.querySelector('[role="status"]')?.textContent).toBe(
-      '普通聚合加载中，统计仅含 MCP',
+      '普通聚合加载中，统计暂不可用',
     );
     expect(loading.querySelector('.sd-scene-pill')).toBeNull();
 
@@ -407,10 +410,11 @@ describe('AggregateToolbar 统计口径与降级', () => {
         })}
       />,
     );
-    expect(statValue(failed, '聚合总数')).toBe('2');
-    expect(statValue(failed, '已到期')).toBe('—');
+    for (const label of ['聚合总数', '已发布', '受保护', '已到期']) {
+      expect(statValue(failed, label)).toBe('—');
+    }
     expect(failed.querySelector('[role="status"]')?.textContent).toBe(
-      '普通聚合不可用，统计仅含 MCP',
+      '普通聚合不可用，统计暂不可用',
     );
     expect(failed.querySelector('.sd-scene-pill')).toBeNull();
   });
@@ -736,6 +740,14 @@ function gridProps(
   };
 }
 
+function mountGrid(overrides: Partial<React.ComponentProps<typeof AggregateGrid>> = {}) {
+  return mount(
+    <MemoryRouter>
+      <AggregateGrid {...gridProps(overrides)} />
+    </MemoryRouter>,
+  );
+}
+
 function gridFixtures(): Aggregate[] {
   return [
     aggregate({ id: 101 }),
@@ -799,7 +811,7 @@ describe('AggregateGrid 统一网格', () => {
 });
 
 describe('AggregateGrid 合并视图', () => {
-  it('renders normal and MCP cards together only in the merged view', () => {
+  it('renders only normal cards in the all view and MCP cards only in the MCP view', () => {
     const merged = mount(
       <MemoryRouter>
         <AggregateGrid
@@ -811,13 +823,11 @@ describe('AggregateGrid 合并视图', () => {
       </MemoryRouter>,
     );
     const mergedGrid = merged.querySelector('[data-testid="aggregates-grid"]')!;
-    expect(mergedGrid.children).toHaveLength(2);
+    expect(mergedGrid.children).toHaveLength(1);
     expect(
       merged.querySelector('[data-testid="card-substore-101"]')?.getAttribute('aria-label'),
     ).toBe('演示聚合 聚合');
-    expect(merged.querySelector('[data-testid="card-mcp-201"]')?.getAttribute('aria-label')).toBe(
-      '聚合 C MCP 聚合',
-    );
+    expect(merged.querySelector('[data-testid="card-mcp-201"]')).toBeNull();
 
     const mcpOnly = mount(
       <MemoryRouter>
@@ -918,48 +928,47 @@ describe('AggregateGrid 错误状态', () => {
 });
 
 describe('AggregateGrid 合并视图错误', () => {
-  it('isolates a source error in the merged view and keeps the other source cards', () => {
+  it('does not merge MCP errors into the all view and keeps single-source errors scoped', () => {
     const onRetry = vi.fn();
     const onRetryMcp = vi.fn();
-    const normalFailed = mount(
-      <MemoryRouter>
-        <AggregateGrid
-          {...gridProps({
-            error: new Error('boom'),
-            mcpAggregations: [mcpAggregation()],
-            onRetry,
-            onRetryMcp,
-          })}
-        />
-      </MemoryRouter>,
-    );
-    const normalInline = normalFailed.querySelector('[data-testid="error-normal-inline"]')!;
-    expect(normalInline.textContent).toContain('普通聚合加载失败');
-    expect(normalFailed.querySelector('[data-testid="error-mcp-inline"]')).toBeNull();
-    expect(normalFailed.querySelector('[data-testid="card-mcp-201"]')).not.toBeNull();
-    click(normalInline.querySelector('button')!);
-    expect(onRetry).toHaveBeenCalledTimes(1);
-    expect(onRetryMcp).not.toHaveBeenCalled();
+    const allView = mountGrid({
+      aggregates: [aggregate({ id: 101 })],
+      mcpError: new Error('boom'),
+      onRetry,
+      onRetryMcp,
+    });
+    expect(allView.querySelector('[data-testid="card-substore-101"]')).not.toBeNull();
+    expect(allView.querySelector('[data-testid="state-mcp-error"]')).toBeNull();
+    expect(allView.querySelector('[data-testid="error-mcp-inline"]')).toBeNull();
+    expect(allView.querySelector('[data-testid="error-normal-inline"]')).toBeNull();
 
-    const mcpFailed = mount(
-      <MemoryRouter>
-        <AggregateGrid
-          {...gridProps({
-            aggregates: [aggregate({ id: 101 })],
-            mcpError: new Error('boom'),
-            onRetry,
-            onRetryMcp,
-          })}
-        />
-      </MemoryRouter>,
-    );
-    const mcpInline = mcpFailed.querySelector('[data-testid="error-mcp-inline"]')!;
-    expect(mcpInline.textContent).toContain('MCP 聚合加载失败');
-    expect(mcpFailed.querySelector('[data-testid="error-normal-inline"]')).toBeNull();
-    expect(mcpFailed.querySelector('[data-testid="card-substore-101"]')).not.toBeNull();
-    click(mcpInline.querySelector('button')!);
+    const mcpFailed = mountGrid({
+      kind: 'mcp',
+      aggregates: [aggregate({ id: 101 })],
+      mcpAggregations: [mcpAggregation()],
+      mcpError: new Error('boom'),
+      onRetry,
+      onRetryMcp,
+    });
+    const mcpError = mcpFailed.querySelector('[data-testid="state-mcp-error"]')!;
+    expect(mcpError).not.toBeNull();
+    expect(mcpFailed.querySelector('[data-testid="aggregates-grid"]')).toBeNull();
+    click(mcpError.querySelector('button')!);
     expect(onRetryMcp).toHaveBeenCalledTimes(1);
+    expect(onRetry).not.toHaveBeenCalled();
+
+    const normalFailed = mountGrid({
+      error: new Error('boom'),
+      mcpAggregations: [mcpAggregation()],
+      onRetry,
+      onRetryMcp,
+    });
+    const normalError = normalFailed.querySelector('[data-testid="state-error"]')!;
+    expect(normalError).not.toBeNull();
+    expect(normalFailed.querySelector('[data-testid="state-mcp-error"]')).toBeNull();
+    click(normalError.querySelector('button')!);
     expect(onRetry).toHaveBeenCalledTimes(1);
+    expect(onRetryMcp).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1030,6 +1039,7 @@ describe('AggregateGrid 来源警告', () => {
       <MemoryRouter>
         <AggregateGrid
           {...gridProps({
+            kind: 'mcp',
             mcpAggregations: [mcpAggregation()],
             mcpWarning: 'MCP 对外地址未配置',
           })}
@@ -1160,6 +1170,51 @@ describe('AggregateCard 复制公开链接', () => {
   it('does not render a direct copy action on subscription cards', () => {
     const container = mountCard({ id: 45 });
     expect(container.querySelector('[data-testid="action-copy-45"]')).toBeNull();
+  });
+});
+
+describe('AggregateGrid 分页', () => {
+  it('renders ListPagination only when pagination total > 0 and delegates page changes', () => {
+    const onPageChange = vi.fn();
+    const withPagination = mountGrid({
+      aggregates: [aggregate({ id: 101 })],
+      pagination: { total: 120, page: 2, pageSize: 50, pageCount: 3 },
+      onPageChange,
+    });
+    const pagination = withPagination.querySelector('[data-testid="list-pagination"]')!;
+    expect(pagination).not.toBeNull();
+    expect(pagination.textContent).toContain('共 120 个');
+    expect(pagination.textContent).toContain('第 2/3 页');
+    click(withPagination.querySelector('[data-testid="list-pagination-next"]')!);
+    expect(onPageChange).toHaveBeenCalledWith(3);
+    click(withPagination.querySelector('[data-testid="list-pagination-prev"]')!);
+    expect(onPageChange).toHaveBeenCalledWith(1);
+
+    const single = mountGrid({
+      aggregates: [aggregate({ id: 101 })],
+      pagination: { total: 1, page: 1, pageSize: 50, pageCount: 1 },
+      onPageChange,
+    });
+    expect(single.querySelector('[data-testid="list-pagination"]')).not.toBeNull();
+    expect(single.querySelector('[data-testid="list-pagination-next"]')).toBeNull();
+
+    const empty = mountGrid({
+      pagination: { total: 0, page: 1, pageSize: 50, pageCount: 1 },
+      onPageChange,
+    });
+    expect(empty.querySelector('[data-testid="list-pagination"]')).toBeNull();
+  });
+
+  it('shows skeletons instead of empty state while an out-of-range page recovers', () => {
+    const container = mountGrid({
+      kind: 'mcp',
+      mcpLoading: false,
+      pagination: { total: 10, page: 3, pageSize: 50, pageCount: 1 },
+      onPageChange: vi.fn(),
+    });
+    expect(container.querySelector('[data-testid="state-loading"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="state-mcp-empty"]')).toBeNull();
+    expect(container.querySelector('[data-testid="list-pagination"]')).toBeNull();
   });
 });
 

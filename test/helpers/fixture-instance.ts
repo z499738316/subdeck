@@ -221,14 +221,26 @@ interface PreparedFixture {
 function prepareDataDir(fixtureDir: string): PreparedFixture {
   const { manifest, dbPath, keyPath } = loadFixtureManifest(fixtureDir);
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-fixture-run-'));
-  fs.chmodSync(dataDir, 0o700);
-  const tempDb = path.join(dataDir, 'subdeck.db');
-  const tempKey = path.join(dataDir, 'secret.key');
-  fs.copyFileSync(dbPath, tempDb);
-  fs.copyFileSync(keyPath, tempKey);
-  fs.chmodSync(tempDb, 0o600);
-  fs.chmodSync(tempKey, 0o600);
-  return { manifest, dataDir, tempDb, username: readAdminUsername(tempDb) };
+  try {
+    fs.chmodSync(dataDir, 0o700);
+    const tempDb = path.join(dataDir, 'subdeck.db');
+    const tempKey = path.join(dataDir, 'secret.key');
+    fs.copyFileSync(dbPath, tempDb);
+    fs.copyFileSync(keyPath, tempKey);
+    fs.chmodSync(tempDb, 0o600);
+    fs.chmodSync(tempKey, 0o600);
+    return { manifest, dataDir, tempDb, username: readAdminUsername(tempDb) };
+  } catch (err) {
+    try {
+      const stat = fs.lstatSync(dataDir);
+      if (!stat.isSymbolicLink() && stat.isDirectory()) {
+        fs.rmSync(dataDir, { recursive: true, force: true });
+      }
+    } catch {
+      /* 尽力清理 */
+    }
+    throw err;
+  }
 }
 
 interface StartChildOptions {
@@ -326,29 +338,42 @@ export async function createFixtureInstance({
   env = {},
 }: { fixtureDir?: string; env?: Record<string, string> } = {}): Promise<FixtureInstance> {
   const { manifest, dataDir, tempDb, username } = prepareDataDir(fixtureDir);
-  const password = crypto.randomBytes(18).toString('base64url');
-  const port = await freePort();
-  const baseUrl = `http://127.0.0.1:${port}`;
-  const { child, getLog } = startChild({ dataDir, port, password, env });
-  const state: FixtureRequestState = { cookie: '' };
+  let child: ChildProcess | null = null;
   try {
-    await waitForHealth(baseUrl, child, getLog);
+    const password = crypto.randomBytes(18).toString('base64url');
+    const port = await freePort();
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const started = startChild({ dataDir, port, password, env });
+    child = started.child;
+    const state: FixtureRequestState = { cookie: '' };
+    await waitForHealth(baseUrl, started.child, started.getLog);
+    return {
+      baseUrl,
+      dataDir,
+      pid: started.child.pid,
+      manifest,
+      prefix: `fixture-${crypto.randomBytes(4).toString('hex')}-`,
+      request: makeRequest(baseUrl, state),
+      login: makeLogin(baseUrl, username, password, state),
+      queryReadOnly: makeReadOnlyQuery(tempDb),
+      dispose: makeDispose({ child: started.child, dataDir }),
+    };
   } catch (err) {
-    child.kill('SIGKILL');
-    fs.rmSync(dataDir, { recursive: true, force: true });
+    try {
+      child?.kill('SIGKILL');
+    } catch {
+      /* 已退出 */
+    }
+    try {
+      const stat = fs.lstatSync(dataDir);
+      if (!stat.isSymbolicLink() && stat.isDirectory()) {
+        fs.rmSync(dataDir, { recursive: true, force: true });
+      }
+    } catch {
+      /* 尽力清理 */
+    }
     throw err;
   }
-  return {
-    baseUrl,
-    dataDir,
-    pid: child.pid,
-    manifest,
-    prefix: `fixture-${crypto.randomBytes(4).toString('hex')}-`,
-    request: makeRequest(baseUrl, state),
-    login: makeLogin(baseUrl, username, password, state),
-    queryReadOnly: makeReadOnlyQuery(tempDb),
-    dispose: makeDispose({ child, dataDir }),
-  };
 }
 
 function readAdminUsername(dbPath: string): string {

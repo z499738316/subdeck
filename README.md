@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-15
+updated: 2026-12-16
 canonical_for: ["readme"]
 supersedes: []
 ---
@@ -31,7 +31,7 @@ docker run -d --name subdeck \
 
 公开镜像支持 `linux/amd64` 与 `linux/arm64`。
 
-打开 `http://127.0.0.1:8787`：若设置了 `ADMIN_PASSWORD`，用该密码登录（账号 `admin`），每次启动都会把管理员密码同步为该值，可用于找回密码，确认后从环境变量中移除；未设置时首次访问由初始化页面创建管理员账号与密码。首次启动会初始化数据库并生成 `data/secret.key`；`data/` 与 `substore-data/` 必须一起备份，丢失 `secret.key` 将无法解密已保存的密钥与配置。`ADMIN_PASSWORD` 必须替换为强口令，不要把示例占位用于可从网络访问的实例；对外部署前先按 [`docs/usage.md`](docs/usage.md) 配置反向代理与 HTTPS。
+打开 `http://127.0.0.1:8787`：若设置了 `ADMIN_PASSWORD`，用该密码登录（账号 `admin`），每次启动都会把管理员密码同步为该值，可用于找回密码，确认后从环境变量中移除；未设置时首次访问由初始化页面创建管理员账号与密码。首次启动只初始化数据库，不会自动生成 `data/secret.key`：空库/无密文可不带 key 运行；管理员首次保存需要加密的数据（AI 助手 Key、AI 模型上游 Key、通知渠道配置、资源版本 payload、聚合访问密钥、订阅访问令牌、MCP 配置、主机 token、服务监控目标/摘要、状态页 token、TOTP 密钥与恢复码/登录挑战 HMAC、自动备份异地副本 WebDAV 凭据等）时若缺少与数据库配对的 `secret.key` 会失败关闭，不会静默生成新 key；已有密文的库只能从备份恢复配对的 `secret.key`（新实例可在首次保存前于 `DATA_DIR` 预置 32 字节、权限 `0600` 的 `secret.key`）。整包配置版本快照不含访问密钥、为明文，不依赖 `secret.key`。`data/` 与 `substore-data/` 必须一起备份，丢失 `secret.key` 将无法解密已保存的密钥与配置。`ADMIN_PASSWORD` 必须替换为强口令，不要把示例占位用于可从网络访问的实例；对外部署前先按 [`docs/usage.md`](docs/usage.md) 配置反向代理与 HTTPS。
 
 从源码构建镜像分两条路径：
 
@@ -92,7 +92,7 @@ npm run dev:web
 
 - **资源**：代理规则、书源净化/目录规则、TVBox 源、书源合集（Legado/阅读）、OPML、AI 模型、通用文件；支持第三方链接导入、定时同步、在线编辑、版本历史与一键恢复。资源只作为聚合来源，不再直接发布，没有资源级公开地址或访问密钥。
 - **聚合**：订阅、规则、TVBox、书源订阅、文件（OPML/raw）、AI 聚合（一地址多类型）、整包配置（profile），以及独立的 MCP 聚合；固定公开地址，支持启停、访问密钥、ETag/304。整包与 TVBox 的规则/子源 provider 使用聚合自身路径与 token。
-- **AI 聚合**：`/ai/<slug>` 一个地址接入对话/向量/重排/语音/图像/视频/审核；目标到模型行，主备/常规两种模式（priority 大优先、同层权重）、故障转移、冷却、SSE、工具调用、`/v1/models`、`count_tokens`、预算与用量日志。
+- **AI 聚合**：`/ai/<slug>` 一个地址接入 8 类模型（对话/向量/重排/语音合成/语音识别/图像/视频/审核）；模型行端点按 11 种内置协议预设（OpenAI Chat Completions / Responses / Responses Compact / Anthropic / Embeddings / Rerank / Speech / Transcriptions / Images / Video / Moderation），详见 [`docs/ai-model-types.md`](docs/ai-model-types.md)；目标到模型行，主备/常规两种模式（priority 大优先、同层权重）、故障转移、冷却、SSE、工具调用、`/v1/models`、`count_tokens`、预算与用量日志。
 - **MCP**：资源层 `/mcp/s/<slug>`、聚合层 `/mcp/g/<slug>`、内置 `subdeck`；Token 绑定端点，支持工具开关与四维限流。
 - **AI 助手**：网页内置，兼容 OpenAI Chat Completions；工具可抓取、探测、诊断资源/聚合/TVBox/规则/AI 端点/日志，写入先生成提案。它不走 MCP transport，只与 MCP 共用工具注册表/执行器，详见 [`docs/ai-assistant-mcp.md`](docs/ai-assistant-mcp.md)。
 - **可观测**：流量统计、AI 消耗、访问日志、操作日志、通知记录；通知支持通用 Webhook（标准 JSON / 飞书文本 / 自定义模板）与邮件（SMTP），覆盖 20 类事件。

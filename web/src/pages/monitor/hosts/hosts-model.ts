@@ -3,6 +3,7 @@ import type { StatusChipTone } from '@/components/common/status-chip';
 import {
   formatHostDateTime,
   formatHostRelative,
+  hostExpiryDays,
   hostGroupLabel,
   hostMemoryPercent,
   hostVirtLabel,
@@ -13,7 +14,22 @@ export * from './hosts-format';
 /** 主机卡展示派生、过滤/排序、汇总与表单校验（02-ui §5.4 / §6.6）。 */
 
 export type HostSort = 'name' | 'cpu' | 'memory' | 'lastReport';
+export type HostExpiryFilter = '' | 'expired' | 'within7d' | 'unset';
 export type HostDataState = 'normal' | 'none';
+
+export const HOST_EXPIRY_FILTERS: readonly Exclude<HostExpiryFilter, ''>[] = [
+  'expired',
+  'within7d',
+  'unset',
+];
+
+/** 到期筛选选项（与后端 expiry 枚举及卡片状态同口径；'' 表示全部）。 */
+export const HOST_EXPIRY_OPTIONS = [
+  { value: '', label: '全部' },
+  { value: 'within7d', label: '7 天内到期' },
+  { value: 'expired', label: '过期' },
+  { value: 'unset', label: '未设置' },
+] as const;
 
 export const HOST_STATUS_LABEL: Record<HostStatus, string> = {
   online: '在线',
@@ -229,12 +245,35 @@ export interface HostsFilter {
   q: string;
   group: string;
   status: HostStatus | '';
+  tag?: string;
+  expiry?: HostExpiryFilter;
 }
 
-export function hostMatches(host: HostItem, filter: HostsFilter): boolean {
+/** 标签精确匹配；空字符串视为不筛选。 */
+export function hostMatchesTag(host: HostItem, tag: string): boolean {
+  return !tag || host.tags.includes(tag);
+}
+
+/** 到期筛选谓词：7 天内含今天（自然日差 0..7），过期 <0，未设置为无/非法日期。 */
+export function hostMatchesExpiry(
+  host: HostItem,
+  expiry: HostExpiryFilter | undefined,
+  now: Date = new Date(),
+): boolean {
+  if (!expiry) return true;
+  const days = hostExpiryDays(host.expiresAt, now);
+  if (expiry === 'unset') return days === null;
+  if (days === null) return false;
+  if (expiry === 'expired') return days < 0;
+  return days >= 0 && days <= 7;
+}
+
+export function hostMatches(host: HostItem, filter: HostsFilter, now: Date = new Date()): boolean {
   const query = filter.q.trim().toLowerCase();
   if (query) {
-    const haystack = [host.name, host.group, host.last?.ip ?? ''].join('\n').toLowerCase();
+    const haystack = [host.name, host.group, host.last?.ip ?? '', ...host.tags]
+      .join('\n')
+      .toLowerCase();
     if (!haystack.includes(query)) return false;
   }
   if (filter.group === '__none__') {
@@ -243,11 +282,16 @@ export function hostMatches(host: HostItem, filter: HostsFilter): boolean {
     return false;
   }
   if (filter.status && host.status !== filter.status) return false;
-  return true;
+  if (!hostMatchesTag(host, filter.tag ?? '')) return false;
+  return hostMatchesExpiry(host, filter.expiry, now);
 }
 
-export function filterHosts(hosts: HostItem[], filter: HostsFilter): HostItem[] {
-  return hosts.filter((host) => hostMatches(host, filter));
+export function filterHosts(
+  hosts: HostItem[],
+  filter: HostsFilter,
+  now: Date = new Date(),
+): HostItem[] {
+  return hosts.filter((host) => hostMatches(host, filter, now));
 }
 
 function compareName(a: HostItem, b: HostItem): number {

@@ -1,130 +1,144 @@
 import type { ReactNode } from 'react';
 import { Boxes, CheckCircle2, CircleOff, Layers } from 'lucide-react';
 import type { StatItem } from '@/components/common/page-toolbar';
-import type { ResourceSummary } from '@/lib/contracts/generated';
-import { matchesFilter, type FilterKey } from './resource-filters';
+import type { ResourceListStats } from './resource-counts';
+import type { FilterKey } from './resource-filters';
 import { LIST_TITLES } from './resource-list-copy';
 
 export type ResourceSourceState = 'ready' | 'loading' | 'error';
 
 function statValue(
   state: ResourceSourceState,
-  value: number,
-  reason: string,
+  value: number | undefined,
+  reason = '资源不可用',
 ): { value: ReactNode; hint?: ReactNode } {
-  if (state === 'ready') return { value };
-  return { value: '—', hint: state === 'loading' ? '加载中' : reason };
+  if (state === 'loading') return { value: '—', hint: '加载中' };
+  if (state === 'error') return { value: '—', hint: reason };
+  if (typeof value === 'number' && Number.isFinite(value)) return { value };
+  return { value: '—', hint: '统计不可用' };
 }
 
-function countBy(
-  items: ResourceSummary[],
-  predicate: (resource: ResourceSummary) => boolean,
-): number {
-  return items.filter(predicate).length;
+function kindCountOf(stats: ResourceListStats | null, key: string): number | undefined {
+  if (!stats) return undefined;
+  const kinds = stats.kinds as Record<string, number | undefined> | undefined;
+  return kinds?.[key];
+}
+
+function ruleTypeCountOf(
+  stats: ResourceListStats | null,
+  key: 'proxy' | 'replace' | 'toc',
+): number | undefined {
+  if (!stats) return undefined;
+  const ruleTypes = stats.ruleTypes as Record<string, number | undefined> | undefined;
+  return ruleTypes?.[key];
+}
+
+function kindCounts(stats: ResourceListStats | null): number | undefined {
+  if (!stats) return undefined;
+  const kinds = stats.kinds as Record<string, number | undefined> | undefined;
+  if (!kinds) return undefined;
+  const values = Object.values(kinds);
+  if (values.some((value) => typeof value !== 'number')) return undefined;
+  return values.filter((value) => typeof value === 'number' && value > 0).length;
 }
 
 function resourceTypeStats(
-  scope: ResourceSummary[],
   state: ResourceSourceState,
   label: string,
+  total: number | undefined,
 ): StatItem[] {
-  const enabled = countBy(scope, (resource) => resource.enabled === true);
+  // 服务端全量统计只提供全局启用/停用/第三方与按类型总数，不提供按类型的细分。
   return [
-    { key: 'resource-type', label, ...statValue(state, scope.length, '资源不可用') },
+    { key: 'resource-type', label, ...statValue(state, total) },
     {
       key: 'resource-enabled',
       label: '启用',
       tone: 'success',
-      ...statValue(state, enabled, '资源不可用'),
+      ...statValue(state, undefined),
     },
     {
       key: 'resource-disabled',
       label: '停用',
-      ...statValue(state, scope.length - enabled, '资源不可用'),
+      ...statValue(state, undefined),
     },
     {
       key: 'resource-third-party',
       label: '第三方来源',
       tone: 'info',
-      ...statValue(
-        state,
-        countBy(scope, (resource) => Boolean(resource.sourceUrl)),
-        '资源不可用',
-      ),
+      ...statValue(state, undefined),
     },
   ];
 }
 
-function ruleTypeStats(
-  items: ResourceSummary[],
-  filter: FilterKey,
-  state: ResourceSourceState,
-): StatItem[] {
-  const rules = items.filter((resource) => resource.kind === 'rules');
-  const byType = (type: string) => countBy(rules, (resource) => resource.ruleType === type);
-  if (filter === 'rules') {
-    return [
-      {
-        key: 'resource-proxy',
-        label: '代理规则',
-        ...statValue(state, byType('proxy'), '资源不可用'),
-      },
-      {
-        key: 'resource-replace',
-        label: '替换规则',
-        ...statValue(state, byType('replace'), '资源不可用'),
-      },
-      { key: 'resource-toc', label: 'TOC 规则', ...statValue(state, byType('toc'), '资源不可用') },
-      { key: 'resource-total', label: '规则总数', ...statValue(state, rules.length, '资源不可用') },
-    ];
-  }
-  return resourceTypeStats(
-    items.filter((resource) => matchesFilter(resource, filter)),
-    state,
-    LIST_TITLES[filter],
-  );
+function ruleTypeStats(stats: ResourceListStats | null, state: ResourceSourceState): StatItem[] {
+  return [
+    {
+      key: 'resource-proxy',
+      label: '代理规则',
+      ...statValue(state, ruleTypeCountOf(stats, 'proxy')),
+    },
+    {
+      key: 'resource-replace',
+      label: '替换规则',
+      ...statValue(state, ruleTypeCountOf(stats, 'replace')),
+    },
+    {
+      key: 'resource-toc',
+      label: 'TOC 规则',
+      ...statValue(state, ruleTypeCountOf(stats, 'toc')),
+    },
+    {
+      key: 'resource-total',
+      label: '规则总数',
+      ...statValue(state, kindCountOf(stats, 'rules')),
+    },
+  ];
 }
 
-/** 列表统计（02-ui §5.2）：按已加载资源派生，数据未就绪显示 `—`。 */
+/** 列表统计（02-ui §5.2）：取服务端 meta.stats 全量统计；缺失/加载/失败显示 `—`。 */
 export function resourceListStats(
-  items: ResourceSummary[],
+  stats: ResourceListStats | null,
   filter: FilterKey,
   state: ResourceSourceState,
 ): StatItem[] {
   if (filter === 'all') {
-    const enabled = countBy(items, (resource) => resource.enabled === true);
     return [
       {
         key: 'resource-total',
         label: '资源总数',
         icon: Boxes,
-        ...statValue(state, items.length, '资源不可用'),
+        ...statValue(state, stats?.total),
       },
       {
         key: 'resource-enabled',
         label: '启用',
         icon: CheckCircle2,
         tone: 'success',
-        ...statValue(state, enabled, '资源不可用'),
+        ...statValue(state, stats?.enabled),
       },
       {
         key: 'resource-disabled',
         label: '停用',
         icon: CircleOff,
-        ...statValue(state, items.length - enabled, '资源不可用'),
+        ...statValue(state, stats?.disabled),
       },
       {
         key: 'resource-kinds',
         label: '类型',
         icon: Layers,
-        ...statValue(state, new Set(items.map((resource) => resource.kind)).size, '资源不可用'),
+        ...statValue(state, kindCounts(stats)),
       },
     ];
   }
-  if (filter.startsWith('rules')) return ruleTypeStats(items, filter, state);
-  return resourceTypeStats(
-    items.filter((resource) => matchesFilter(resource, filter)),
-    state,
-    LIST_TITLES[filter],
-  );
+  if (filter === 'rules') return ruleTypeStats(stats, state);
+  if (filter === 'rules:proxy') {
+    return resourceTypeStats(state, LIST_TITLES[filter], ruleTypeCountOf(stats, 'proxy'));
+  }
+  if (filter === 'rules:replace') {
+    return resourceTypeStats(state, LIST_TITLES[filter], ruleTypeCountOf(stats, 'replace'));
+  }
+  if (filter === 'rules:toc') {
+    return resourceTypeStats(state, LIST_TITLES[filter], ruleTypeCountOf(stats, 'toc'));
+  }
+  return resourceTypeStats(state, LIST_TITLES[filter], kindCountOf(stats, filter));
 }

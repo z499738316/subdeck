@@ -2,7 +2,7 @@
 // 变更集文件/函数规模门禁。
 // 用法：
 //   node scripts/check-size.ts         # 变更集，失败退出 1
-//   node scripts/check-size.ts --all   # 全仓只读报告，不阻断
+//   node scripts/check-size.ts --all   # 全仓只读检查，违规同样阻断（退出 1）
 // base：GATE_BASE_REF -> merge-base HEAD origin/main -> HEAD；拿不到 base 时失败关闭（exit 2）。
 // 非 --all 模式先做 size-exempt 防放大（scripts/lib/size-exempt-guard.ts），不受变更集限制。
 import path from 'node:path';
@@ -376,10 +376,7 @@ function main(): void {
   for (const failure of failures) console.log(failure);
   for (const warning of warnings) console.log(`告警：${warning}`);
   console.log(`规模检查：${checked} 个文件，${failures.length} 个失败，${warnings.length} 个告警`);
-  if (allMode) {
-    console.log('check:size:all 为只读报告，不阻断。');
-    process.exit(0);
-  }
+  if (allMode) console.log('check:size:all 为全仓只读检查，违规同样阻断。');
   process.exit(failures.length ? 1 : 0);
 }
 

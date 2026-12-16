@@ -33,7 +33,9 @@ describe('ResourcesToolbarRow', () => {
     const onCreate = vi.fn();
     renderRow({ onRefresh, onCreate });
 
-    expect(screen.getByText('3 个结果')).toBeInTheDocument();
+    expect(screen.getByText('共 3 个结果')).toBeInTheDocument();
+    expect(screen.queryByTestId('resources-truncated-note')).toBeNull();
+    expect(screen.queryByText(/仅显示前 200/)).toBeNull();
     const refresh = screen.getByTestId('action-refresh-toolbar');
     const create = screen.getByTestId('action-new-resource');
     const grid = screen.getByTestId('view-grid');
@@ -65,5 +67,13 @@ describe('ResourcesToolbarRow', () => {
     expect(refresh).toHaveAttribute('aria-busy', 'true');
     expect(refresh).toBeDisabled();
     expect(screen.getByText('加载中…')).toBeInTheDocument();
+  });
+
+  it('formats large totals and shows a dash when the count is unavailable', () => {
+    const { unmount } = renderRow({ resultCount: 1234 });
+    expect(screen.getByText('共 1,234 个结果')).toBeInTheDocument();
+    unmount();
+    renderRow({ resultCount: null });
+    expect(screen.getByTestId('resources-result-count').textContent).toBe('—');
   });
 });

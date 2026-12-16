@@ -37,11 +37,13 @@ interface HostViewLike {
 
 /** 主机服务 seam（本文件只调用这些方法）。 */
 interface HostServiceLike {
-  list(input: { page: number; pageSize: number; offset: number }): {
+  list(input: Record<string, unknown> & { page: number; pageSize: number; offset: number }): {
     items: unknown[];
     total: unknown;
     summary: unknown;
     agentLatestVersion: unknown;
+    tags?: unknown;
+    groups?: unknown;
   };
   create(body: Record<string, unknown>): HostViewLike;
   get(id: number): unknown;
@@ -157,10 +159,12 @@ function idOf(request: RouteRequest) {
 
 async function handleList(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const { page, pageSize, offset } = readPagination(request.query);
-  const result = context.b4.hosts.list({ page, pageSize, offset });
+  const result = context.b4.hosts.list({ ...request.query, page, pageSize, offset });
   return sendList(reply, result.items, paginationOf({ page, pageSize, total: result.total }), {
     summary: result.summary,
     agentLatestVersion: result.agentLatestVersion,
+    tags: result.tags ?? [],
+    groups: result.groups ?? [],
   });
 }
 

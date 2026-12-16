@@ -12,6 +12,7 @@ import { FormField } from '@/components/common/form-field';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { Waypoints } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { TruncationNote } from '@/components/common/truncation-note';
 import { Alert, InlineNote } from './ui-bits';
 import type { SubscriptionEngineEnvelope } from '@/lib/api/aggregates';
 import type { SubscriptionSummary } from './subscription-model';
@@ -41,6 +42,18 @@ export interface EditorBodyProps {
   overview?: SubscriptionEngineEnvelope;
   errors: string[];
   resourcesState?: AggregateResourcesState;
+  truncationNotes?: string[];
+}
+
+function EditorTruncationNotes({ notes }: { notes?: string[] }) {
+  if (!notes?.length) return null;
+  return (
+    <div className="flex flex-col gap-1" data-testid="editor-truncation-notes">
+      {notes.map((note) => (
+        <TruncationNote key={note}>{note}</TruncationNote>
+      ))}
+    </div>
+  );
 }
 
 function editorErrorList(errors: string[]) {
@@ -96,9 +109,11 @@ function AiEditorBody({
   overview,
   errors,
   resourcesState,
+  truncationNotes,
 }: EditorBodyProps) {
   return (
     <DialogBody className="flex flex-col gap-4 px-6 py-6">
+      <EditorTruncationNotes notes={truncationNotes} />
       <AggregateKindFields
         form={form}
         patch={patch}
@@ -123,9 +138,11 @@ function GenericEditorBody({
   overview,
   errors,
   resourcesState,
+  truncationNotes,
 }: EditorBodyProps) {
   return (
     <DialogBody className="flex flex-col gap-4 px-6 py-6">
+      <EditorTruncationNotes notes={truncationNotes} />
       <div className="flex flex-wrap items-center gap-2 rounded-sm border border-border-soft bg-surface px-3 py-2">
         <TypeBadge code={form.kind} label={aggregateTypeName(form.kind)} />
         <span className="text-meta text-muted">

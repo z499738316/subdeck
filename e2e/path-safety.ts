@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -67,4 +68,44 @@ export function assertTempDataDir(target: string, tmpRoot: string = os.tmpdir())
     );
   }
   return resolved;
+}
+
+export const UI_CHECK_OWNER_MARKER = '.subdeck-temp-owned';
+
+/** 标记 ui:check 自建临时目录的所有权（供 teardown 仅清理自身创建目录）。 */
+export function markUiCheckOwnedDir(dir: string, role: string): void {
+  fs.writeFileSync(
+    path.join(dir, UI_CHECK_OWNER_MARKER),
+    `${JSON.stringify({ version: 1, kind: 'ui-check', role, pid: process.pid })}\n`,
+  );
+}
+
+/** 仅当目录位于系统临时目录内、名称为 ui-check 前缀、非 symlink 且带 ui-check 所有权标记时返回 true。 */
+export function isOwnedUiCheckDir(dir: string, tmpRoot: string = os.tmpdir()): boolean {
+  if (typeof dir !== 'string' || !dir) return false;
+  const resolved = path.resolve(dir);
+  const root = path.resolve(tmpRoot);
+  if (resolved === root || !isInside(root, resolved)) return false;
+  if (!path.basename(resolved).startsWith('subdeck-uicheck-')) return false;
+  try {
+    const stat = fs.lstatSync(resolved);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) return false;
+    const markerPath = path.join(resolved, UI_CHECK_OWNER_MARKER);
+    const markerStat = fs.lstatSync(markerPath);
+    if (!markerStat.isFile() || markerStat.isSymbolicLink()) return false;
+    const info = JSON.parse(fs.readFileSync(markerPath, 'utf8')) as { kind?: unknown };
+    return Boolean(info && typeof info === 'object' && info.kind === 'ui-check');
+  } catch {
+    return false;
+  }
+}
+
+export function removeOwnedUiCheckDir(dir: string, tmpRoot: string = os.tmpdir()): boolean {
+  if (!isOwnedUiCheckDir(dir, tmpRoot)) return false;
+  try {
+    fs.rmSync(path.resolve(dir), { recursive: true, force: true });
+    return true;
+  } catch {
+    return false;
+  }
 }

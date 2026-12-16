@@ -6,6 +6,7 @@ import { queryKeys } from '@/lib/query-keys';
 import { useDirtyGuard } from '@/hooks/use-dirty-guard';
 import { useEnumParam } from '@/hooks/use-url-state';
 import { DirtyGuardDialog } from '@/components/common/dirty-guard-dialog';
+import { TruncationNote } from '@/components/common/truncation-note';
 import { toAggregate } from './aggregate-types';
 import { PROFILE_SECTION_KEYS, type ProfileSection } from './aggregate-model';
 import {
@@ -19,20 +20,49 @@ import { downloadProfile, useProfileDraft, useProfileSaveState } from './profile
 import type { ProfileDraft } from './profile-editor-state';
 
 function useProfileEditorData() {
-  const resources = useQuery({ queryKey: queryKeys.resources, queryFn: () => api.resources() });
-  const aggregates = useQuery({ queryKey: queryKeys.aggregates, queryFn: () => api.aggregates() });
+  const resources = useQuery({
+    queryKey: queryKeys.resourceList({ pageSize: 200 }),
+    queryFn: () => api.resources({ pageSize: 200 }),
+  });
+  const aggregates = useQuery({
+    queryKey: queryKeys.aggregatesList({ pageSize: 200 }),
+    queryFn: () => api.aggregates({ pageSize: 200 }),
+  });
   const subscriptions = useQuery({
-    queryKey: queryKeys.subscriptions,
-    queryFn: () => api.subscriptions(),
+    queryKey: [...queryKeys.subscriptions, 'list', { pageSize: 200 }],
+    queryFn: () => api.subscriptions({ pageSize: 200 }),
   });
   const subscriptionNames = (subscriptions.data?.data || [])
     .map((item) => String(item.name || ''))
     .filter(Boolean);
   return {
     resources: resources.data?.data || [],
+    resourcesTotal: resources.data?.pagination.total ?? null,
     aggregates: (aggregates.data?.data || []).map(toAggregate),
+    aggregatesTotal: aggregates.data?.pagination.total ?? null,
     subscriptionNames,
+    subscriptionsTotal: subscriptions.data?.pagination.total ?? null,
   };
+}
+
+function profileEditorTruncationNotes(data: ReturnType<typeof useProfileEditorData>): string[] {
+  const notes: string[] = [];
+  if (data.resourcesTotal !== null && data.resourcesTotal > data.resources.length) {
+    notes.push(
+      `资源列表仅显示前 ${data.resources.length} 个（共 ${data.resourcesTotal} 个），可搜索缩小范围`,
+    );
+  }
+  if (data.aggregatesTotal !== null && data.aggregatesTotal > data.aggregates.length) {
+    notes.push(
+      `聚合列表仅显示前 ${data.aggregates.length} 个（共 ${data.aggregatesTotal} 个），可搜索缩小范围`,
+    );
+  }
+  if (data.subscriptionsTotal !== null && data.subscriptionsTotal > data.subscriptionNames.length) {
+    notes.push(
+      `订阅列表仅显示前 ${data.subscriptionNames.length} 个（共 ${data.subscriptionsTotal} 个），可搜索缩小范围`,
+    );
+  }
+  return notes;
 }
 
 function ProfileEditorOverlays({
@@ -147,13 +177,7 @@ function runProfileDownload(
   void downloadProfile(aggregate).finally(() => setDownloading(false));
 }
 
-export function ProfileEditorScreen({
-  aggregate,
-  onRefresh,
-}: {
-  aggregate: AggregateDetail;
-  onRefresh: () => void;
-}) {
+function useProfileEditorScreen(aggregate: AggregateDetail) {
   const [section, setSection] = useEnumParam<ProfileSection>(
     'section',
     PROFILE_SECTION_KEYS,
@@ -166,40 +190,69 @@ export function ProfileEditorScreen({
   const [downloadOpen, setDownloadOpen] = React.useState(false);
   const [downloading, setDownloading] = React.useState(false);
   const dirtyGuard = useDirtyGuard(draftState.dirty);
-  if (!draftState.draft) return null;
+  return {
+    section,
+    setSection,
+    data,
+    draftState,
+    saveState,
+    historyOpen,
+    setHistoryOpen,
+    downloadOpen,
+    setDownloadOpen,
+    downloading,
+    setDownloading,
+    dirtyGuard,
+  };
+}
+
+export function ProfileEditorScreen({
+  aggregate,
+  onRefresh,
+}: {
+  aggregate: AggregateDetail;
+  onRefresh: () => void;
+}) {
+  const screen = useProfileEditorScreen(aggregate);
+  if (!screen.draftState.draft) return null;
   return (
     <div data-testid="page-profile" className="flex flex-col gap-3 pb-20">
       <ProfileEditorHeader
         aggregate={aggregate}
-        draft={draftState.draft}
-        saving={saveState.saving}
-        onHistory={() => setHistoryOpen(true)}
-        onPreview={() => setSection('preview')}
-        onSave={() => void saveState.save()}
+        draft={screen.draftState.draft}
+        saving={screen.saveState.saving}
+        onHistory={() => screen.setHistoryOpen(true)}
+        onPreview={() => screen.setSection('preview')}
+        onSave={() => void screen.saveState.save()}
       />
-      <ProfileErrors errors={saveState.errors} />
+      <ProfileErrors errors={screen.saveState.errors} />
+      {profileEditorTruncationNotes(screen.data).map((note) => (
+        <TruncationNote key={note} testId="profile-truncated-note">
+          {note}
+        </TruncationNote>
+      ))}
       {profileEditorMain({
         aggregate,
-        draft: draftState.draft,
-        dirty: draftState.dirty,
-        data,
-        saveState,
-        section,
-        onSectionChange: setSection,
-        onDraft: draftState.patch,
-        onConfig: (config) => draftState.patch({ config }),
-        onDownload: () => setDownloadOpen(true),
-        downloading,
+        draft: screen.draftState.draft,
+        dirty: screen.draftState.dirty,
+        data: screen.data,
+        saveState: screen.saveState,
+        section: screen.section,
+        onSectionChange: screen.setSection,
+        onDraft: screen.draftState.patch,
+        onConfig: (config) => screen.draftState.patch({ config }),
+        onDownload: () => screen.setDownloadOpen(true),
+        downloading: screen.downloading,
       })}
       <ProfileEditorOverlays
         aggregate={aggregate}
-        historyOpen={historyOpen}
-        onHistoryOpenChange={setHistoryOpen}
-        downloadOpen={downloadOpen}
-        onDownloadOpenChange={setDownloadOpen}
-        onDownloadConfirm={() => runProfileDownload(aggregate, setDownloading)}
-        saveState={saveState}
-        dirtyGuard={dirtyGuard}
+        historyOpen={screen.historyOpen}
+        onHistoryOpenChange={screen.setHistoryOpen}
+        downloadOpen={screen.downloadOpen}
+        onDownloadOpenChange={screen.setDownloadOpen}
+        onDownloadConfirm={() => runProfileDownload(aggregate, screen.setDownloading)}
+        saveState={screen.saveState}
+        dirtyGuard={screen.dirtyGuard}
         onRefresh={onRefresh}
       />
     </div>

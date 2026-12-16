@@ -142,7 +142,7 @@ it('部分响应 2/3', () => {
   expect(screen.getByTestId('host-loss')).toHaveTextContent('33.3%');
 });
 
-it('到期剩 N 天/今天到期/已过期与空', () => {
+it('到期剩 N 天/今天到期/过期与空', () => {
   renderCard(makeHost({ expiresAt: localDate(10) }));
   expect(screen.getByTestId('host-expiry-status')).toHaveTextContent('剩 10 天');
 
@@ -152,7 +152,7 @@ it('到期剩 N 天/今天到期/已过期与空', () => {
 
   cleanup();
   renderCard(makeHost({ id: 3, expiresAt: localDate(-1) }));
-  expect(screen.getByTestId('host-expiry-status')).toHaveTextContent('已过期');
+  expect(screen.getByTestId('host-expiry-status')).toHaveTextContent('过期');
 
   cleanup();
   renderCard(makeHost({ id: 4, expiresAt: null }));

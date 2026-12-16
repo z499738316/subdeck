@@ -58,9 +58,16 @@ function ifMatch(revision?: number | null): string | null {
 
 /** 通用聚合域：列表/CRUD/预览/版本/链接/启停/缓存；不再下发或拼接 accessToken。 */
 export const aggregatesApi = {
-  aggregates: (signal?: AbortSignal) =>
+  aggregates: (params: Record<string, unknown> = {}, signal?: AbortSignal) =>
     request<AggregateListResponse>('aggregatesList', {
-      query: { pageSize: 200 },
+      query: {
+        page: params.page as number | undefined,
+        pageSize: (params.pageSize as number | undefined) ?? 50,
+        kind: params.kind as
+          'substore' | 'rules' | 'tvbox' | 'ai' | 'book_source' | 'profile' | 'file' | undefined,
+        enabled: params.enabled as 'all' | 'on' | 'off' | undefined,
+        q: params.q as string | undefined,
+      },
       signal,
     }),
   aggregate: (id: Id, signal?: AbortSignal) =>
@@ -169,7 +176,7 @@ export const aggregatesApi = {
     request<SubscriptionListResponse>('subscriptionsList', {
       query: {
         page: params.page as number | undefined,
-        pageSize: (params.pageSize as number | undefined) ?? 200,
+        pageSize: (params.pageSize as number | undefined) ?? 50,
         q: params.q as string | undefined,
       },
       signal,

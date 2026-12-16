@@ -396,3 +396,34 @@ test('B5b-AC-02 写前解密校验：坏密文时聚合/成员/工具开关与 S
   assert.deepEqual(auditCounts(ctx, auditActions), auditBefore);
   await reader.cancel();
 });
+
+test('W3-1 MCP 聚合列表：q 搜索、分页 total 与 meta.stats', async (t: TestContext) => {
+  const { ctx } = await setup(t);
+  await createAggregation(ctx, { name: 'Alpha Agg', slug: 'alpha-agg', description: 'first' });
+  await createAggregation(ctx, {
+    name: 'Beta Agg',
+    slug: 'beta-agg',
+    description: 'Second',
+    enabled: false,
+  });
+  await createAggregation(ctx, {
+    name: 'Gamma Agg',
+    slug: 'gamma-agg',
+    expiresAt: '2000-01-01T00:00:00.000Z',
+  });
+  const search = await ctx.request('GET', '/api/v1/mcp/aggregations?q=SECOND');
+  assert.equal(search.status, 200, search.text);
+  assert.deepEqual(
+    search.json.data.map((item: { slug: string }) => item.slug),
+    ['beta-agg'],
+  );
+  assert.equal(search.json.pagination.total, 1);
+  assert.equal(search.json.meta.aggregationCount, 3);
+  assert.equal(search.json.meta.stats.total, 3);
+  assert.equal(search.json.meta.stats.expired, 1);
+  assert.equal(search.json.meta.stats.enabled, 1);
+  assert.equal(search.json.meta.stats.protected, 0);
+  const paged = await ctx.request('GET', '/api/v1/mcp/aggregations?pageSize=2&page=2');
+  assert.equal(paged.json.data.length, 1);
+  assert.equal(paged.json.pagination.total, 3);
+});

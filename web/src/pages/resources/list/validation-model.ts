@@ -16,9 +16,18 @@ export interface ValidationSummaryView {
   warnings: number;
 }
 
+export interface ValidationPaginationView {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+  hasMore: boolean;
+}
+
 export interface ValidationView {
   summary: ValidationSummaryView;
   items: ValidationFinding[];
+  pagination: ValidationPaginationView;
 }
 
 function num(value: number | undefined): number {
@@ -45,29 +54,51 @@ function findingOf(item: ResourceValidationResponse['data'][number]): Validation
   };
 }
 
-/** 契约校验响应 → 列表横幅视图；计数优先取 meta.summary，缺失时按条目本地汇总。 */
-export function normalizeValidation(response: ResourceValidationResponse): ValidationView {
-  const summary = response.meta.summary;
-  const items = response.data.map(findingOf);
-  const errors = num(summary.errors) || items.reduce((sum, item) => sum + item.errors.length, 0);
-  const warnings =
-    num(summary.warnings) || items.reduce((sum, item) => sum + item.warnings.length, 0);
-  const withIssues = num(summary.withIssues) || items.filter(hasFinding).length;
-  const resources = num(summary.resources) || response.pagination.total;
+function paginationOf(
+  response: ResourceValidationResponse,
+  itemCount: number,
+): ValidationPaginationView {
+  const pagination = response.pagination as
+    Partial<NonNullable<ResourceValidationResponse['pagination']>> | null | undefined;
+  if (!pagination) {
+    return {
+      page: 1,
+      pageSize: 50,
+      total: itemCount,
+      totalPages: 1,
+      hasMore: false,
+    };
+  }
   return {
-    summary: {
-      resources,
-      clean: num(summary.clean) || Math.max(0, resources - withIssues),
-      withIssues,
-      errors,
-      warnings,
-    },
-    items,
+    page: num(pagination.page) || 1,
+    pageSize: num(pagination.pageSize) || 50,
+    total:
+      typeof pagination.total === 'number' && Number.isFinite(pagination.total)
+        ? pagination.total
+        : itemCount,
+    totalPages: Math.max(1, num(pagination.totalPages)),
+    hasMore: Boolean(pagination.hasMore),
   };
 }
 
-function hasFinding(item: ValidationFinding): boolean {
-  return item.errors.length > 0 || item.warnings.length > 0;
+/**
+ * 契约校验响应 → 列表横幅视图：summary 为服务端全量统计（meta.summary），
+ * 不得由当前页 items 推算；缺 pagination 时按单页兼容回退。
+ */
+export function normalizeValidation(response: ResourceValidationResponse): ValidationView {
+  const summary = response.meta?.summary;
+  const items = response.data.map(findingOf);
+  return {
+    summary: {
+      resources: num(summary?.resources),
+      clean: num(summary?.clean),
+      withIssues: num(summary?.withIssues),
+      errors: num(summary?.errors),
+      warnings: num(summary?.warnings),
+    },
+    items,
+    pagination: paginationOf(response, items.length),
+  };
 }
 
 export type ValidationStatus = 'idle' | 'busy' | 'ok' | 'issues' | 'error';

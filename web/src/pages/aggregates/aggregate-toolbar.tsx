@@ -30,14 +30,23 @@ export interface AggregateStats {
   expired: number;
 }
 
+type ChipCounts = Partial<Record<AggregateFilter, number>>;
+
+function chipTitle(state: SourceState, label: string): string | undefined {
+  if (state === 'ready') return undefined;
+  return `${label}${state === 'loading' ? '加载中' : '不可用'}`;
+}
+
 function KindChips({
   kind,
   counts,
+  normalState,
   mcpState,
   onChange,
 }: {
   kind: AggregateFilter;
-  counts: Record<string, number>;
+  counts: ChipCounts;
+  normalState: SourceState;
   mcpState: SourceState;
   onChange: (kind: AggregateFilter) => void;
 }) {
@@ -49,17 +58,15 @@ function KindChips({
     >
       {FILTERS.map((filter) => {
         const isMcp = filter.key === 'mcp';
-        const count = isMcp ? (mcpState === 'ready' ? counts.mcp : undefined) : counts[filter.key];
+        const state = isMcp ? mcpState : normalState;
+        const raw = counts[filter.key];
+        const count = state === 'ready' && raw !== undefined ? raw : '—';
         return (
           <FilterChip
             key={filter.key}
             active={filter.key === kind}
             count={count}
-            title={
-              isMcp && mcpState !== 'ready'
-                ? `MCP 聚合${mcpState === 'loading' ? '加载中' : '不可用'}`
-                : undefined
-            }
+            title={chipTitle(state, isMcp ? 'MCP 聚合' : '普通聚合')}
             testId={`filter-${filter.key}`}
             onClick={() => onChange(filter.key)}
           >
@@ -72,29 +79,20 @@ function KindChips({
 }
 
 function statsNotice(normalState: SourceState, mcpState: SourceState): string {
+  if (normalState === 'ready' && mcpState === 'ready') return '';
   if (normalState === 'error' && mcpState === 'error') return '统计不可用';
-  if (normalState !== 'ready' && mcpState === 'ready') {
-    return `普通聚合${normalState === 'loading' ? '加载中' : '不可用'}，统计仅含 MCP`;
+  if (normalState !== 'ready') {
+    return `普通聚合${normalState === 'loading' ? '加载中' : '不可用'}，统计暂不可用`;
   }
-  if (mcpState !== 'ready' && normalState === 'ready') {
-    return `MCP ${mcpState === 'loading' ? '加载中' : '不可用'}，统计与计数未含 MCP`;
-  }
-  if (normalState === 'loading' || mcpState === 'loading') return '统计加载中';
-  return '';
+  return `MCP ${mcpState === 'loading' ? '加载中' : '不可用'}，统计暂不可用`;
 }
 
 function statsItems(stats: AggregateStats, normalState: SourceState, mcpState: SourceState) {
-  const unavailable = normalState !== 'ready' && mcpState !== 'ready';
-  const loading = unavailable && (normalState === 'loading' || mcpState === 'loading');
-  const value = (count: number) => (loading ? '—' : unavailable ? '—' : count);
-  const hint = loading ? '加载中' : unavailable ? '统计不可用' : undefined;
-  // 已到期口径 = 普通聚合 + MCP：任一来源未就绪时显示 —，不显示假 0。
-  const expiredReady = normalState === 'ready' && mcpState === 'ready';
-  const expiredHint = expiredReady
-    ? undefined
-    : normalState === 'loading' || mcpState === 'loading'
-      ? '加载中'
-      : '统计不可用';
+  // 四项都是普通 + MCP 全局口径：任一侧未就绪即显示 —，不以缺失当 0。
+  const ready = normalState === 'ready' && mcpState === 'ready';
+  const loading = normalState === 'loading' || mcpState === 'loading';
+  const value = (count: number) => (ready ? count : '—');
+  const hint = ready ? undefined : loading ? '加载中' : '统计不可用';
   return [
     { key: 'aggregate-total', label: '聚合总数', icon: Layers, value: value(stats.total), hint },
     {
@@ -117,8 +115,8 @@ function statsItems(stats: AggregateStats, normalState: SourceState, mcpState: S
       label: '已到期',
       icon: CalendarClock,
       tone: 'danger' as const,
-      value: expiredReady ? stats.expired : '—',
-      hint: expiredHint,
+      value: value(stats.expired),
+      hint,
     },
   ];
 }
@@ -153,6 +151,12 @@ function createLabel(kind: AggregateFilter): string {
   return `新建${aggregateTypeName(kind)}`;
 }
 
+function resultCountText(resultCount: AggregateToolbarProps['resultCount']): string {
+  if (resultCount === 'loading') return '加载中…';
+  if (resultCount === 'unavailable') return '— 个结果';
+  return `共 ${resultCount} 个结果`;
+}
+
 function SearchRow({
   kind,
   search,
@@ -172,10 +176,11 @@ function SearchRow({
         value={search}
         onChange={onSearchChange}
         placeholder={kind === 'ai' ? '搜索名称、slug 或说明' : '搜索名称、slug、说明或订阅'}
+        label="搜索聚合"
         className="w-full flex-none md:w-[var(--layout-search-w)] md:min-w-0"
       />
       <span className="text-meta text-muted" aria-live="polite">
-        {resultCount === 'loading' ? '加载中…' : `${resultCount} 个结果`}
+        {resultCountText(resultCount)}
       </span>
       <span className="text-hint text-dim max-md:hidden">筛选与搜索会写入 URL，可直接分享。</span>
       <div className="ml-auto flex flex-wrap items-center gap-2 max-md:w-full max-md:justify-end">
@@ -202,11 +207,11 @@ function SearchRow({
 
 export interface AggregateToolbarProps {
   kind: AggregateFilter;
-  counts: Record<string, number>;
+  counts: ChipCounts;
   stats: AggregateStats;
   normalState: SourceState;
   mcpState: SourceState;
-  resultCount: number | 'loading';
+  resultCount: number | 'loading' | 'unavailable';
   search: string;
   refreshing: boolean;
   /** kind=ai 时替代通用统计条；其他 kind 不渲染。 */
@@ -240,7 +245,13 @@ export function AggregateToolbar({
         <div className="mb-8">
           {ai ? overview : <Stats stats={stats} normalState={normalState} mcpState={mcpState} />}
         </div>
-        <KindChips kind={kind} counts={counts} mcpState={mcpState} onChange={onKindChange} />
+        <KindChips
+          kind={kind}
+          counts={counts}
+          normalState={normalState}
+          mcpState={mcpState}
+          onChange={onKindChange}
+        />
         <PageToolbar ariaLabel="聚合搜索" className="mb-6">
           <SearchRow
             kind={kind}

@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useMediaQuery } from '@/hooks/use-ui';
-import { CodeEditor } from '@/components/common/code-editor';
+import { LazyCodeEditor } from '@/components/common/lazy-code-editor';
 import { EditorInspector } from './editor-inspector';
 import { OpmlEditor } from './opml-editor';
 import { OpmlPreviewDialog } from './opml-preview-dialog';
@@ -45,7 +45,7 @@ export function EditorWorkspace({
           />
         ) : (
           <div data-testid="editor-codemirror" className="min-w-0">
-            <CodeEditor
+            <LazyCodeEditor
               language={languageForResource(resource)}
               value={content}
               onChange={setContent}

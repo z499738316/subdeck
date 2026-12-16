@@ -1,8 +1,11 @@
 /* B3b aggregates 3.0 repository（聚合主表）：显式列、参数绑定、无 cached_*。 */
+import { HttpError } from '../../../infra/errors.js';
 import { allocateSlug } from '../../../shared/slug.js';
+import { readPagination, type PageQuery } from '../pagination.js';
 import { normalizeSubscriptionNames, subscriptionMemberName } from '../subscription-id.js';
 import { legacyAggregatePath } from './links.js';
 import { bindRepo } from './bind.js';
+import { AGGREGATE_KINDS } from './normalize/constants.js';
 import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
 import type {
   HiddenLinkEntry,
@@ -114,8 +117,45 @@ export function collectProfileRuleIds(config: { rules?: unknown } | null | undef
 export interface ListPageQuery {
   kind: string;
   q: string;
+  enabled?: string;
   page: number;
   pageSize: number;
+}
+
+export interface AggregateListQuery extends PageQuery {
+  kind?: unknown;
+  q?: unknown;
+  enabled?: unknown;
+}
+
+const LIST_KIND_SET: ReadonlySet<string> = new Set(AGGREGATE_KINDS);
+
+export function badKind(): HttpError {
+  return new HttpError(422, '请求参数校验未通过', {
+    code: 'validation_failed',
+    fieldErrors: [{ path: 'body.kind', message: '未知的聚合类型' }],
+  });
+}
+
+function invalidListParam(field: string, message: string): never {
+  throw new HttpError(422, '请求参数校验未通过', {
+    code: 'validation_failed',
+    fieldErrors: [{ path: `query.${field}`, message }],
+  });
+}
+
+export function parseAggregateListQuery(query: AggregateListQuery = {}) {
+  const { page, pageSize } = readPagination(query);
+  const kind = String(query.kind || '').trim();
+  if (kind && !LIST_KIND_SET.has(kind)) throw badKind();
+  const enabled = String(query.enabled || '').trim();
+  if (enabled && !['all', 'on', 'off'].includes(enabled)) {
+    invalidListParam('enabled', '只能是 all/on/off');
+  }
+  const q = String(query.q || '')
+    .trim()
+    .slice(0, 100);
+  return { kind, q, enabled: enabled === 'all' ? '' : enabled, page, pageSize };
 }
 
 export interface ListPageNeeds {
@@ -173,7 +213,10 @@ export function matchesListQuery(
   query: ListPageQuery,
 ): boolean {
   if (query.kind && effectiveKind(ctx, row) !== query.kind) return false;
-  return !query.q || listSearchText(ctx, row).includes(query.q);
+  if (query.enabled === 'on' && !row.enabled) return false;
+  if (query.enabled === 'off' && row.enabled) return false;
+  const needle = query.q.toLowerCase();
+  return !needle || listSearchText(ctx, row).toLowerCase().includes(needle);
 }
 
 function addPositiveId(set: Set<number>, value: unknown): void {

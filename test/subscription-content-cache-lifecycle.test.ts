@@ -135,8 +135,12 @@ test.before(async () => {
 });
 
 test.after(async () => {
-  if (instance) await getInstance().dispose();
-  if (stub) await getStub().close();
+  try {
+    if (instance) await getInstance().dispose();
+  } finally {
+    if (instance?.dataDir) fs.rmSync(instance.dataDir, { recursive: true, force: true });
+    if (stub) await getStub().close();
+  }
 });
 
 test.afterEach(() => {

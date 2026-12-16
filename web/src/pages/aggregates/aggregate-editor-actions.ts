@@ -33,9 +33,17 @@ interface SaveOptions {
 
 /** 412/409 后的显式重试使用列表缓存中的最新 revision；缺失时回退当前快照。 */
 function latestRevision(queryClient: QueryClient, id: number, fallback: number): number {
-  const cached = queryClient.getQueryData<AggregateListResponse>(queryKeys.aggregates);
-  const item = cached?.data.find((entry) => entry.id === id);
-  return item?.revision ?? fallback;
+  const queries = queryClient.getQueriesData<AggregateListResponse>({
+    queryKey: queryKeys.aggregates,
+  });
+  let latest: number | undefined;
+  for (const [, cached] of queries) {
+    const item = cached?.data?.find((entry) => entry.id === id);
+    if (typeof item?.revision === 'number') {
+      latest = latest === undefined ? item.revision : Math.max(latest, item.revision);
+    }
+  }
+  return latest ?? fallback;
 }
 
 /** 契约 fieldErrors → 行内错误列表；没有字段错误时回退通用错误文案。 */

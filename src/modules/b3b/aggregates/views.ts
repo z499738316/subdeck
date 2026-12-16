@@ -10,7 +10,12 @@ import { aggregateStats } from './stats/stats.js';
 import { legacyAggregatePath, getFormats } from './links.js';
 import { paginationOf } from '../service.js';
 import { orderBookSourceResources } from '../../legado/core/index.js';
-import { aggregateSubscriptionNames, collectRowNeeds, matchesListQuery } from './repository.js';
+import {
+  aggregateSubscriptionNames,
+  collectRowNeeds,
+  effectiveKind,
+  matchesListQuery,
+} from './repository.js';
 import { subscriptionMemberName } from '../subscription-id.js';
 import type { AggregateRow, ListPageNeeds, ListPageQuery } from './repository.js';
 export { aggregateSubscriptionNames };
@@ -83,6 +88,7 @@ export interface AggregateViewsRepository {
   listSubscriptionContentCache(aggregateId: unknown): ContentCacheRow[];
   countAggregateKeys(aggregateId: unknown): AggregateKeyCount;
   listAggregateKeyCounts(ids: unknown): Map<number, AggregateKeyCount>;
+  countProtectedAggregates(): number;
   listEnabledUpstreamKeyCounts(ids: unknown): Map<number, number>;
   getTvboxCacheInfo(aggregateId: unknown): TvboxCacheInfo;
   listTvboxCacheInfo(ids: unknown): Map<number, TvboxCacheInfo>;
@@ -476,6 +482,34 @@ function buildListEnrich(ctx: AggregateViewsContext, rows: AggregateRow[]): Aggr
   return enrich;
 }
 
+function listStats(ctx: AggregateViewsContext, rows: AggregateRow[]) {
+  const kinds: Record<string, number> = {
+    substore: 0,
+    rules: 0,
+    tvbox: 0,
+    ai: 0,
+    book_source: 0,
+    profile: 0,
+    file: 0,
+  };
+  let enabled = 0;
+  let expired = 0;
+  const now = Date.now();
+  for (const row of rows) {
+    const kind = effectiveKind(ctx, row);
+    if (kind in kinds) kinds[kind] += 1;
+    const isExpired = Boolean(
+      row.expires_at &&
+      Number.isFinite(Date.parse(String(row.expires_at))) &&
+      Date.parse(String(row.expires_at)) <= now,
+    );
+    if (isExpired) expired += 1;
+    if (row.enabled && !isExpired) enabled += 1;
+  }
+  const protectedCount = rows.length ? ctx.repository.countProtectedAggregates() : 0;
+  return { total: rows.length, enabled, protected: protectedCount, expired, kinds };
+}
+
 function listPage(ctx: AggregateViewsContext, rows: AggregateRow[], query: ListPageQuery) {
   const filtered = rows.filter((row) => matchesListQuery(ctx, row, query));
   const total = filtered.length;
@@ -488,7 +522,7 @@ function listPage(ctx: AggregateViewsContext, rows: AggregateRow[], query: ListP
   return {
     items,
     pagination: paginationOf({ page: query.page, pageSize: query.pageSize, total }),
-    meta: { formats: getFormats() },
+    meta: { formats: getFormats(), stats: listStats(ctx, rows) },
   };
 }
 

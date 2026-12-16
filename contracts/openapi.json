@@ -3453,6 +3453,33 @@
             }
           },
           {
+            "name": "ruleType",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["proxy", "replace", "toc"]
+            }
+          },
+          {
+            "name": "enabled",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["all", "on", "off"]
+            }
+          },
+          {
+            "name": "model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["chat", "embedding", "rerank", "tts", "asr", "image", "video", "moderation"]
+            }
+          },
+          {
             "name": "q",
             "in": "query",
             "required": false,
@@ -3665,6 +3692,15 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 200
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
             }
           }
         ]
@@ -6290,6 +6326,15 @@
             "schema": {
               "type": "string",
               "enum": ["substore", "rules", "tvbox", "ai", "book_source", "profile", "file"]
+            }
+          },
+          {
+            "name": "enabled",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["all", "on", "off"]
             }
           },
           {
@@ -13636,7 +13681,7 @@
     "/api/v1/hosts": {
       "get": {
         "operationId": "hostsList",
-        "summary": "主机列表（分页 + 汇总）",
+        "summary": "主机列表（分页 + 搜索/筛选/排序 + 汇总）",
         "responses": {
           "200": {
             "description": "成功",
@@ -13738,6 +13783,61 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 200
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "group",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 20
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["online", "offline", "pending"]
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 16
+            }
+          },
+          {
+            "name": "expiry",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["all", "expired", "within7d", "unset"]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["name", "cpu", "memory", "lastReport"]
             }
           }
         ]
@@ -18006,6 +18106,15 @@
               "minimum": 1,
               "maximum": 200
             }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
           }
         ]
       },
@@ -19081,6 +19190,15 @@
               "minimum": 1,
               "maximum": 200
             }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
           }
         ]
       },
@@ -19539,6 +19657,15 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 200
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
             }
           }
         ]
@@ -20352,6 +20479,15 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 200
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
             }
           }
         ]
@@ -21585,6 +21721,15 @@
               "minimum": 1,
               "maximum": 200
             }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
           }
         ]
       }
@@ -21684,6 +21829,15 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 200
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
             }
           }
         ]
@@ -25247,6 +25401,149 @@
                 "type": "boolean"
               }
             }
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["stats"],
+            "properties": {
+              "stats": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "total",
+                  "enabled",
+                  "disabled",
+                  "thirdParty",
+                  "kinds",
+                  "ruleTypes",
+                  "aiTypes",
+                  "aiEnabled"
+                ],
+                "properties": {
+                  "total": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "enabled": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "disabled": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "thirdParty": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "kinds": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "rules": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "tvbox_json": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "legado_book_source": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "opml": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "raw": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "ai_model": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "ruleTypes": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "proxy": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "replace": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "toc": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "aiTypes": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "chat": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "embedding": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "rerank": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "tts": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "asr": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "image": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "video": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "moderation": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "aiEnabled": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "all": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "on": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "off": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       },
@@ -25268,6 +25565,18 @@
             "type": "string",
             "enum": ["rules", "tvbox_json", "legado_book_source", "opml", "raw", "ai_model"]
           },
+          "ruleType": {
+            "type": "string",
+            "enum": ["proxy", "replace", "toc"]
+          },
+          "enabled": {
+            "type": "string",
+            "enum": ["all", "on", "off"]
+          },
+          "model": {
+            "type": "string",
+            "enum": ["chat", "embedding", "rerank", "tts", "asr", "image", "video", "moderation"]
+          },
           "q": {
             "type": "string",
             "maxLength": 100
@@ -25287,6 +25596,10 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 200
+          },
+          "q": {
+            "type": "string",
+            "maxLength": 100
           }
         }
       },
@@ -28566,7 +28879,7 @@
           "meta": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["formats"],
+            "required": ["formats", "stats"],
             "properties": {
               "formats": {
                 "type": "array",
@@ -28591,6 +28904,63 @@
                     },
                     "description": {
                       "type": "string"
+                    }
+                  }
+                }
+              },
+              "stats": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["total", "enabled", "protected", "expired", "kinds"],
+                "properties": {
+                  "total": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "enabled": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "protected": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "expired": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "kinds": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "substore": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "rules": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "tvbox": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "ai": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "book_source": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "profile": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "file": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
                     }
                   }
                 }
@@ -30667,6 +31037,10 @@
           "kind": {
             "type": "string",
             "enum": ["substore", "rules", "tvbox", "ai", "book_source", "profile", "file"]
+          },
+          "enabled": {
+            "type": "string",
+            "enum": ["all", "on", "off"]
           },
           "q": {
             "type": "string",
@@ -40448,6 +40822,18 @@
               },
               "agentLatestVersion": {
                 "type": "string"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "groups": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -40690,6 +41076,47 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 200
+          }
+        }
+      },
+      "B4HostListQuery": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "q": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "group": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "status": {
+            "type": "string",
+            "enum": ["online", "offline", "pending"]
+          },
+          "tag": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16
+          },
+          "expiry": {
+            "type": "string",
+            "enum": ["all", "expired", "within7d", "unset"]
+          },
+          "sort": {
+            "type": "string",
+            "enum": ["name", "cpu", "memory", "lastReport"]
           }
         }
       },
@@ -42560,6 +42987,10 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 200
+          },
+          "q": {
+            "type": "string",
+            "maxLength": 100
           }
         }
       },
@@ -43898,7 +44329,8 @@
               "publicUrlAvailable",
               "warning",
               "configuredInvalid",
-              "aggregationCount"
+              "aggregationCount",
+              "stats"
             ],
             "properties": {
               "baseUrl": {
@@ -43929,6 +44361,29 @@
               "aggregationCount": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "stats": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["total", "enabled", "expired", "protected"],
+                "properties": {
+                  "total": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "enabled": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "expired": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "protected": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
               }
             }
           }
@@ -46637,7 +47092,8 @@
               "configuredInvalid",
               "builtin",
               "builtinCount",
-              "serverCount"
+              "serverCount",
+              "stats"
             ],
             "properties": {
               "baseUrl": {
@@ -46876,6 +47332,29 @@
               "serverCount": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "stats": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["total", "enabled", "builtin", "tools"],
+                "properties": {
+                  "total": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "enabled": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "builtin": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "tools": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
               }
             }
           }

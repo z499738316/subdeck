@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   HOST_AUTO_UPDATE_MIN_VERSION,
+  HOST_EXPIRY_OPTIONS,
   filterHosts,
   formatExpiryDate,
   formatHostCapacity,
@@ -16,12 +17,16 @@ import {
   hostAutoUpdateCardTitle,
   hostAutoUpdateEnabled,
   hostAutoUpdateErrorLabel,
+  hostExpiryDays,
   hostExpiryInfo,
   hostGroupOptions,
   hostAgentVersionText,
   hostLastUpgradeResult,
   hostLastUpgradeText,
   hostLastUpgradeTitle,
+  hostMatches,
+  hostMatchesExpiry,
+  hostMatchesTag,
   hostProbeCounts,
   hostProbeTitle,
   hostRateParts,
@@ -88,39 +93,103 @@ describe('hosts-model 格式化', () => {
   });
 });
 
-describe('hosts-model 到期天数', () => {
-  const now = new Date(2026, 11, 3, 10, 0, 0);
+const now = new Date(2026, 11, 3, 10, 0, 0);
+const localDate = (year: number, month: number, day: number) => {
+  const date = new Date(year, month - 1, day);
+  const mm = String(date.getMonth() + 1).padStart(2, '0');
+  const dd = String(date.getDate()).padStart(2, '0');
+  return `${date.getFullYear()}-${mm}-${dd}`;
+};
 
-  it('剩 N 天 / 今天到期 / 已过期 / 空', () => {
+describe('hosts-model 到期信息与天数', () => {
+  it('剩 N 天 / 今天到期 / 过期 / 空', () => {
     const future = hostExpiryInfo('2027-06-01', now);
     expect(future.dateText).toBe('2027/06/01');
     expect(future.statusText).toBe('剩 180 天');
     expect(future.title).toContain('按站点本地日期');
 
     expect(hostExpiryInfo('2026-12-03', now).statusText).toBe('今天到期');
-    expect(hostExpiryInfo('2026-12-02', now).statusText).toBe('已过期');
+    expect(hostExpiryInfo('2026-12-02', now).statusText).toBe('过期');
     const empty = hostExpiryInfo('', now);
     expect(empty.hasValue).toBe(false);
     expect(empty.dateText).toBe('—');
     expect(formatExpiryDate('2027-06-01')).toBe('2027/06/01');
   });
+
+  it('到期天数边界：昨天 -1、今天 0、7 天 7、第 8 天 8、非法/空 null', () => {
+    expect(hostExpiryDays(localDate(2026, 12, 2), now)).toBe(-1);
+    expect(hostExpiryDays(localDate(2026, 12, 3), now)).toBe(0);
+    expect(hostExpiryDays(localDate(2026, 12, 10), now)).toBe(7);
+    expect(hostExpiryDays(localDate(2026, 12, 11), now)).toBe(8);
+    expect(hostExpiryDays('2026-02-30', now)).toBeNull();
+    expect(hostExpiryDays('bad', now)).toBeNull();
+    expect(hostExpiryDays('', now)).toBeNull();
+    expect(hostExpiryDays(null, now)).toBeNull();
+    expect(hostExpiryDays(undefined, now)).toBeNull();
+  });
 });
 
-describe('hosts-model 过滤与排序', () => {
-  const hosts = [
-    makeHost({ id: 1, name: 'beta', status: 'offline', group: 'B' }),
-    makeHost({ id: 2, name: 'Alpha', status: 'online', group: '' }),
-    makeHost({ id: 3, name: 'gamma', status: 'pending', group: 'A', last: null, lastSeenAt: null }),
-    makeHost({
-      id: 4,
-      name: 'delta',
-      status: 'online',
-      group: 'A',
-      last: { ...makeHost().last!, cpuPct: 10 },
-    }),
-  ];
+describe('hosts-model 到期筛选', () => {
+  it('到期筛选选项文案与顺序', () => {
+    expect(HOST_EXPIRY_OPTIONS).toEqual([
+      { value: '', label: '全部' },
+      { value: 'within7d', label: '7 天内到期' },
+      { value: 'expired', label: '过期' },
+      { value: 'unset', label: '未设置' },
+    ]);
+  });
 
-  it('搜索名称/分组/IP，大小写不敏感，与筛选 AND', () => {
+  it('到期谓词：过期 <0、7 天内含今天、未设置为无/非法日期', () => {
+    const daysAgo = localDate(2026, 12, 2);
+    const today = localDate(2026, 12, 3);
+    const day7 = localDate(2026, 12, 10);
+    const day8 = localDate(2026, 12, 11);
+    const hostAt = (expiresAt: string | null) => makeHost({ expiresAt });
+    expect(hostMatchesExpiry(hostAt(daysAgo), 'expired', now)).toBe(true);
+    expect(hostMatchesExpiry(hostAt(daysAgo), 'within7d', now)).toBe(false);
+    expect(hostMatchesExpiry(hostAt(today), 'within7d', now)).toBe(true);
+    expect(hostMatchesExpiry(hostAt(today), 'expired', now)).toBe(false);
+    expect(hostMatchesExpiry(hostAt(day7), 'within7d', now)).toBe(true);
+    expect(hostMatchesExpiry(hostAt(day8), 'within7d', now)).toBe(false);
+    expect(hostMatchesExpiry(hostAt(day8), 'unset', now)).toBe(false);
+    expect(hostMatchesExpiry(hostAt(null), 'unset', now)).toBe(true);
+    expect(hostMatchesExpiry(hostAt('bad'), 'unset', now)).toBe(true);
+    expect(hostMatchesExpiry(hostAt(''), '', now)).toBe(true);
+    expect(hostMatchesExpiry(hostAt(today), undefined, now)).toBe(true);
+  });
+
+  it('标签谓词：精确匹配，空串不筛选', () => {
+    const host = makeHost({ tags: ['主力', '200 Mbps', 'lab'] });
+    expect(hostMatchesTag(host, '主力')).toBe(true);
+    expect(hostMatchesTag(host, '主')).toBe(false);
+    expect(hostMatchesTag(host, '')).toBe(true);
+  });
+});
+
+const hosts = [
+  makeHost({ id: 1, name: 'beta', status: 'offline', group: 'B', tags: ['备用'] }),
+  makeHost({ id: 2, name: 'Alpha', status: 'online', group: '', tags: ['主力'] }),
+  makeHost({
+    id: 3,
+    name: 'gamma',
+    status: 'pending',
+    group: 'A',
+    tags: ['测试'],
+    last: null,
+    lastSeenAt: null,
+  }),
+  makeHost({
+    id: 4,
+    name: 'delta',
+    status: 'online',
+    group: 'A',
+    tags: ['主力', 'nas'],
+    last: { ...makeHost().last!, cpuPct: 10 },
+  }),
+];
+
+describe('hosts-model 过滤', () => {
+  it('搜索名称/分组/IP/标签，大小写不敏感，与筛选 AND', () => {
     expect(filterHosts(hosts, { q: 'alp', group: '', status: '' }).map((host) => host.id)).toEqual([
       2,
     ]);
@@ -133,8 +202,53 @@ describe('hosts-model 过滤与排序', () => {
     expect(
       filterHosts(hosts, { q: '192.0.2.21', group: '', status: 'offline' }).map((host) => host.id),
     ).toEqual([1]);
+    expect(filterHosts(hosts, { q: 'nas', group: '', status: '' }).map((host) => host.id)).toEqual([
+      4,
+    ]);
+    expect(filterHosts(hosts, { q: '测试', group: '', status: '' }).map((host) => host.id)).toEqual(
+      [3],
+    );
   });
 
+  it('标签精确筛选与到期筛选组合（AND）', () => {
+    const now = new Date(2026, 11, 3, 10, 0, 0);
+    const dated = [
+      makeHost({ id: 10, tags: ['主力'], expiresAt: '2026-12-02' }),
+      makeHost({ id: 11, tags: ['主力'], expiresAt: '2026-12-03' }),
+      makeHost({ id: 12, tags: ['备用'], expiresAt: '2026-12-10' }),
+      makeHost({ id: 13, tags: ['主力'], expiresAt: '2026-12-11' }),
+      makeHost({ id: 14, tags: ['主力'], expiresAt: null }),
+    ];
+    const ids = (filter: Parameters<typeof filterHosts>[1]) =>
+      filterHosts(dated, filter, now).map((host) => host.id);
+    expect(ids({ q: '', group: '', status: '', tag: '主力' })).toEqual([10, 11, 13, 14]);
+    expect(ids({ q: '', group: '', status: '', expiry: 'expired' })).toEqual([10]);
+    expect(ids({ q: '', group: '', status: '', expiry: 'within7d' })).toEqual([11, 12]);
+    expect(ids({ q: '', group: '', status: '', expiry: 'unset' })).toEqual([14]);
+    expect(ids({ q: '', group: '', status: '', tag: '主力', expiry: 'within7d' })).toEqual([11]);
+  });
+});
+
+describe('hosts-model 匹配', () => {
+  it('hostMatches 支持 tag 与 expiry', () => {
+    const host = makeHost({ tags: ['主力'], expiresAt: '2026-12-03' });
+    expect(
+      hostMatches(host, { q: '', group: '', status: '', tag: '主力' }, new Date(2026, 11, 3)),
+    ).toBe(true);
+    expect(
+      hostMatches(host, { q: '', group: '', status: '', tag: '备用' }, new Date(2026, 11, 3)),
+    ).toBe(false);
+    expect(
+      hostMatches(
+        host,
+        { q: '', group: '', status: '', expiry: 'within7d' },
+        new Date(2026, 11, 3),
+      ),
+    ).toBe(true);
+  });
+});
+
+describe('hosts-model 排序与分组', () => {
   it('默认排序：在线 → 待接入 → 离线，同状态名称升序', () => {
     expect(sortHosts(hosts, '').map((host) => host.id)).toEqual([2, 4, 3, 1]);
   });

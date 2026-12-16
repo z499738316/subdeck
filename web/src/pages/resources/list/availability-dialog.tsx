@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
 import {
@@ -18,6 +18,11 @@ import {
 } from '@/components/ui/dialog';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
+import {
+  LazyErrorPanel,
+  LazyLoadBoundary,
+  useRetryableLazy,
+} from '@/components/common/lazy-boundary';
 import { LoadingState } from '@/components/common/loading-state';
 import { StatReadout } from '@/components/common/stat-readout';
 import type { ResourceSummary } from '@/lib/contracts/generated';
@@ -40,30 +45,37 @@ import {
 } from './availability-model';
 import { latencyText, percentText } from './resource-stats';
 
+const loadAvailabilityCharts = () =>
+  import('./availability-charts').then((module) => ({ default: module.AvailabilityCharts }));
+
 /*
- * S6-Opt-3 C1：图表内容（chart-panel/recharts）按需加载，资源列表页首屏静态
- * import 闭包不再包含 chart-panel。chunk 加载失败时返回局部 ErrorState 组件，
- * 对话框内显示错误、页面其他操作不受影响（不冒泡到路由级 errorElement）。
+ * S6-Opt-3 C1 + W3-4/F16：图表内容（chart-panel/recharts）按需加载，资源列表页首屏静态
+ * import 闭包不再包含 chart-panel。chunk 加载失败在同区域显示局部 ErrorState 与重试/刷新，
+ * 对话框其他内容不受影响（不冒泡到路由级 errorElement）。
  */
-export function AvailabilityChartsFallback() {
+export function AvailabilityChartsFallback({ onRetry }: { onRetry?: () => void }) {
   return (
-    <ErrorState
-      compact
-      noRetry
-      title="可用性图表加载失败"
-      message="图表组件暂时无法加载，列表与其他操作不受影响。"
+    <LazyErrorPanel
+      title="图表加载失败"
+      message="图表组件暂时无法加载，可展开数据表查看数据。"
+      onRetry={onRetry ?? (() => undefined)}
+      testId="availability-charts-error"
     />
   );
 }
 
-const AvailabilityCharts = lazy(async () => {
-  try {
-    const module = await import('./availability-charts');
-    return { default: module.AvailabilityCharts };
-  } catch {
-    return { default: AvailabilityChartsFallback };
-  }
-});
+function AvailabilityChartsArea({ data }: { data: AvailabilityData }) {
+  const { Component, attempt, retry } = useRetryableLazy(loadAvailabilityCharts);
+  return (
+    <LazyLoadBoundary
+      key={attempt}
+      loading={<LoadingState variant="chart" label="正在加载可用性图表" />}
+      errorFallback={<AvailabilityChartsFallback onRetry={retry} />}
+    >
+      <Component data={data} />
+    </LazyLoadBoundary>
+  );
+}
 
 function AvailabilityRangePicker({
   range,
@@ -185,9 +197,7 @@ function availabilityBody({
   ) : (
     <>
       <AvailabilitySummary data={data} />
-      <Suspense fallback={<LoadingState variant="chart" label="正在加载可用性图表" />}>
-        <AvailabilityCharts data={data} />
-      </Suspense>
+      <AvailabilityChartsArea data={data} />
     </>
   );
 }

@@ -24,6 +24,18 @@ export function isLastActiveToken(tokens: McpToken[], target: McpToken): boolean
   return isActiveToken(target) && tokens.filter(isActiveToken).length === 1;
 }
 
+/**
+ * 服务端全量摘要口径：当前页可能只包含部分 Token，最后一个有效 Token
+ * 必须按 `meta.summary.active` 判断，不能只看当前页数组。
+ */
+export function isLastActiveTokenFromSummary(
+  summary: { active: number } | null | undefined,
+  target: McpToken,
+): boolean {
+  if (!isActiveToken(target) || !summary) return false;
+  return summary.active <= 1;
+}
+
 export function canRotateToken(token: McpToken): boolean {
   return isActiveToken(token);
 }

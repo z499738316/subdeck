@@ -1,7 +1,7 @@
 // gate:dev 条件步骤：判定相对门禁 base 是否改动了 web/（S2c AC-04）。
-// 只被 scripts/lib/gate-steps.ts 与单测调用。base 解析与指纹共用 resolveGateBase，不另立口径。
+// 只被 scripts/lib/gate-steps.ts 与单测调用。base 解析与指纹共用 gate-common.resolveBase，不另立口径。
 import { spawnSync } from 'node:child_process';
-import { resolveGateBase } from './gate-fingerprint.ts';
+import { resolveBase } from './gate-common.ts';
 
 export const WEB_PREFIX = 'web/';
 // 契约生成类型没有 UI 运行时效果；单独变化不触发布局自检。
@@ -42,7 +42,7 @@ export function detectWebChanges({
 }):
   | { ok: true; base: string; source: string; files: string[]; error?: string }
   | { ok: false; base?: string; source?: string; files?: string[]; error: string } {
-  const base = resolveGateBase(cwd, env);
+  const base = resolveBase(cwd, env);
   if (!base.ok) return { ok: false, error: base.error };
   const files = new Set<string>();
   for (const args of SOURCES(base.base)) {

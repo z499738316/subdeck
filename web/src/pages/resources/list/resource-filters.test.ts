@@ -6,6 +6,7 @@ import {
   applyFilters,
   countResources,
   filterFromPath,
+  listQueryOf,
   mainFilterOf,
   matchesFilter,
   searchResources,
@@ -73,6 +74,21 @@ describe('filterFromPath', () => {
     expect(filterFromPath('/subscriptions')).toBe('subscriptions');
     expect(filterFromPath('/generic')).toBe('raw');
     expect(filterFromPath('/mcp')).toBe('mcp');
+  });
+
+  it('maps route filters to server list query params', () => {
+    expect(listQueryOf('all')).toEqual({});
+    expect(listQueryOf('subscriptions')).toEqual({});
+    expect(listQueryOf('mcp')).toEqual({});
+    expect(listQueryOf('rules')).toEqual({ kind: 'rules' });
+    expect(listQueryOf('rules:proxy')).toEqual({ kind: 'rules', ruleType: 'proxy' });
+    expect(listQueryOf('rules:replace')).toEqual({ kind: 'rules', ruleType: 'replace' });
+    expect(listQueryOf('rules:toc')).toEqual({ kind: 'rules', ruleType: 'toc' });
+    expect(listQueryOf('tvbox_json')).toEqual({ kind: 'tvbox_json' });
+    expect(listQueryOf('legado_book_source')).toEqual({ kind: 'legado_book_source' });
+    expect(listQueryOf('opml')).toEqual({ kind: 'opml' });
+    expect(listQueryOf('ai_model')).toEqual({ kind: 'ai_model' });
+    expect(listQueryOf('raw')).toEqual({ kind: 'raw' });
   });
 
   it('falls back to all for unknown paths and trailing slashes', () => {
