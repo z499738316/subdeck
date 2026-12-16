@@ -726,7 +726,7 @@ test('O3 点击行为 390：同一组操作均可达且不溢出', async ({ page
 
 test('O3 substore 格式：1440 打开「订阅链接」对话框（390 由 r6 spec 覆盖）', async ({ page }) => {
   const suffix = compactSuffix();
-  const fixture = seedSubstoreAggregate({
+  const fixture = await seedSubstoreAggregate(api, {
     name: `${PREFIX}订阅-格式`,
     slug: `r6v${suffix}agg-substore`,
     accessToken: crypto.randomBytes(16).toString('hex'),

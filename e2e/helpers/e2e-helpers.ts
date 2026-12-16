@@ -136,41 +136,90 @@ function makeSeedToken(label: string): string {
   return `R1-T-${label}-${crypto.randomBytes(8).toString('hex')}`;
 }
 
+/** 与 src/platform/crypto.ts 相同的 v1 密文格式：AES-256-GCM，v1.<iv>.<tag>.<data>（base64url）。 */
+function encryptAccessKey(secretKey: Buffer, value: string): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', secretKey, iv);
+  const encrypted = Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]);
+  return `v1.${iv.toString('base64url')}.${cipher.getAuthTag().toString('base64url')}.${encrypted.toString('base64url')}`;
+}
+
+/** 与 access-keys/model.ts 的 maskSecret 同口径：最多暴露前 4 + 末 4 位。 */
+function accessKeyHint(value: string): string {
+  if (value.length <= 8) return '****';
+  const tail = value.slice(-4);
+  return value.length <= 24 ? `****${tail}` : `${value.slice(0, 4)}****${tail}`;
+}
+
 /**
- * 直接播种 `kind=substore` 聚合：3.0 API 创建订阅聚合会同步 Sub-Store 组合订阅，
- * 本机 e2e 不启动订阅引擎（SUBSTORE_EMBEDDED=false），因此用临时 DATA_DIR 的 SQLite
- * 写入测试夹具（仅测试库、唯一前缀、afterAll 经 API 删除）。读接口仍走真实服务。
+ * 直接播种 `kind=substore` 聚合夹具：
+ * - 3.0 API 创建订阅聚合会同步 Sub-Store 组合订阅，本机 e2e 不启动订阅引擎
+ *   （SUBSTORE_EMBEDDED=false），且公开 API 已不接受旧 collection 入参，因此仅在
+ *   临时 DATA_DIR 的测试库写入夹具（唯一前缀、测试内/afterAll 经 API 删除，读接口
+ *   仍走真实服务），不会触发引擎请求；
+ * - 访问密钥按当前数据结构写入 `aggregate_access_keys`（AES-256-GCM 密文 + HMAC
+ *   摘要 + 掩码，`access_keys_migrated=1`），不依赖已废弃的 `aggregates.access_token`
+ *   明文旧列；受保护徽标与链接按启用密钥表计算。
  */
-export function seedSubstoreAggregate(input: {
-  name: string;
-  slug: string;
-  accessToken?: string;
-}): AggregateFixture {
+export async function seedSubstoreAggregate(
+  request: APIRequestContext,
+  input: {
+    name: string;
+    slug: string;
+    accessToken?: string;
+  },
+): Promise<AggregateFixture> {
   const dataDir = process.env.E2E_DATA_DIR;
   if (!dataDir) throw new Error('E2E_DATA_DIR 未设置，无法播种 substore 聚合');
+  const accessToken = input.accessToken ?? '';
+  const secretKeyPath = path.join(dataDir, 'secret.key');
+  const secretKey = accessToken ? fs.readFileSync(secretKeyPath) : null;
+  if (secretKey && secretKey.length !== 32) throw new Error('E2E secret.key 长度应为 32 字节');
+  const now = new Date().toISOString();
   const db = new DatabaseSync(path.join(dataDir, 'subdeck.db'));
+  let id: number;
   try {
     db.exec('PRAGMA busy_timeout = 5000');
-    const now = new Date().toISOString();
     const result = db
       .prepare(
         `INSERT INTO aggregates
            (slug, name, kind, collection, rule_ids, rule_policies, options, config,
-            access_token, enabled, hidden, revision, expires_at, created_at, updated_at)
-         VALUES (?, ?, 'substore', '', '[]', '{}', '{}', '{}', ?, 1, 0, 1, NULL, ?, ?)`,
+            access_token, enabled, hidden, revision, expires_at, access_keys_migrated,
+            created_at, updated_at)
+         VALUES (?, ?, 'substore', '', '[]', '{}', '{}', '{}', NULL, 1, 0, 1, NULL, 1, ?, ?)`,
       )
-      .run(input.slug, input.name, input.accessToken ?? null, now, now);
-    return {
-      id: Number(result.lastInsertRowid),
-      name: input.name,
-      slug: input.slug,
-      kind: 'substore',
-      accessToken: input.accessToken ?? '',
-      publicPath: `/sub/${input.slug}`,
-    };
+      .run(input.slug, input.name, now, now);
+    id = Number(result.lastInsertRowid);
+    if (secretKey) {
+      const digest = crypto.createHmac('sha256', secretKey).update(accessToken).digest('hex');
+      db.prepare(
+        `INSERT INTO aggregate_access_keys
+           (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled, is_legacy,
+            last_used_at, request_count, quota_enabled, quota_rpm, quota_tpm, quota_concurrency,
+            created_at, updated_at)
+         VALUES (?, '默认密钥', '', ?, ?, ?, 1, 1, NULL, 0, 0, NULL, NULL, NULL, ?, ?)`,
+      ).run(
+        id,
+        encryptAccessKey(secretKey, accessToken),
+        accessKeyHint(accessToken),
+        digest,
+        now,
+        now,
+      );
+    }
   } finally {
     db.close();
   }
+  const detail = await request.get(`${BASE_PATH}/api/v1/aggregates/${id}`);
+  expect(detail.status(), await detail.text()).toBe(200);
+  return {
+    id,
+    name: input.name,
+    slug: input.slug,
+    kind: 'substore',
+    accessToken,
+    publicPath: `/sub/${input.slug}`,
+  };
 }
 
 type ResourceSeeds = Pick<Fixtures, 'ruleProxy' | 'ruleReplace' | 'tvbox'>;

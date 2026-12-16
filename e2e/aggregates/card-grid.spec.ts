@@ -31,10 +31,11 @@ import {
  * - MCP 卡与普通聚合卡同网格，最小高 260/280、overflow: clip；#/aggregates?kind=mcp 只显示 MCP；
  * - 状态（骨架/错误/筛选无命中）、深浅色、键盘 Tab 顺序。
  * 只使用临时 DATA_DIR 与 R6-T- 前缀虚构夹具，结束后删除自建对象。
- * 注：E2E 用 SUBSTORE_EMBEDDED=false 且无订阅引擎，substore 聚合必须用旧版
- * `collection` 入参创建以绕过 ensureAggregateCollection（这是测试夹具手段，不代表
- * 产品仍承诺该入参；界面和新流程只保存 subscriptions）。substore 用例在测试内
- * 创建并立即删除，不影响其他计数用例。
+ * 注：E2E 用 SUBSTORE_EMBEDDED=false 且无订阅引擎，API 创建 substore 聚合会同步
+ * Sub-Store 组合订阅并失败，因此 substore 夹具直接写入临时 DATA_DIR 测试库的
+ * aggregates + aggregate_access_keys（带 accessToken，不写已废弃的明文旧列）；
+ * 读接口与受保护徽标仍走真实服务。substore 用例在测试内创建并立即删除，不影响
+ * 其他计数用例。
  */
 
 const PREFIX = `R6-T-${uniqueSuffix()}-`;
@@ -595,7 +596,7 @@ test('类型操作齐全、可访问名含聚合名称、profile 编辑器入口
 
 test('substore：collection 夹具下为同一标准卡，格式操作打开订阅链接对话框', async ({ page }) => {
   const suffix = compactSuffix();
-  const fixture = seedSubstoreAggregate({
+  const fixture = await seedSubstoreAggregate(api, {
     name: `${PREFIX}订阅-格式聚合`,
     slug: `r6t${suffix}agg-substore`,
     accessToken: crypto.randomBytes(16).toString('hex'),

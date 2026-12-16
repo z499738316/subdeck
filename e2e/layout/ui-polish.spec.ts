@@ -317,7 +317,6 @@ async function openDangerConfirm(page: Page, resourceName: string): Promise<Loca
   await dialog.locator('#confirm-checkbox').click();
   const confirm = dialog.getByRole('button', { name: '删除资源' });
   await expect(confirm).toBeEnabled();
-  await page.waitForTimeout(220);
   return confirm;
 }
 
@@ -336,12 +335,45 @@ function readButtonColors(button: Locator): Promise<{
   });
 }
 
+/** 颜色过渡（disabled→可点击、默认→hover）在并行负载下可能晚于固定等待结束。 */
+const COLOR_SETTLE_TIMEOUT = 15_000;
+
+interface ButtonColors {
+  color: string;
+  backgroundColor: string;
+  disabled: boolean;
+}
+
+/** 轮询直到按钮文字色/底色到达目标计算样式，再返回稳定快照（不固定等待）。 */
+async function settleButtonColors(
+  button: Locator,
+  label: string,
+  expected: { color: string; backgroundColor: string },
+): Promise<ButtonColors> {
+  await expect
+    .poll(async () => (await readButtonColors(button)).color, {
+      message: `${label} 文字色`,
+      timeout: COLOR_SETTLE_TIMEOUT,
+    })
+    .toBe(expected.color);
+  await expect
+    .poll(async () => (await readButtonColors(button)).backgroundColor, {
+      message: `${label} 底色`,
+      timeout: COLOR_SETTLE_TIMEOUT,
+    })
+    .toBe(expected.backgroundColor);
+  return readButtonColors(button);
+}
+
 async function expectDangerContrast(
   page: Page,
   confirm: Locator,
   expected: DangerCase,
 ): Promise<void> {
-  const defaults = await readButtonColors(confirm);
+  const defaults = await settleButtonColors(confirm, `${expected.theme} 默认`, {
+    color: expected.onDangerRgb,
+    backgroundColor: expected.dangerStrongRgb,
+  });
   expect(defaults.disabled, `${expected.theme} 默认态可点击`).toBe(false);
   expect(defaults.color, `${expected.theme} 默认文字色 = on-danger`).toBe(expected.onDangerRgb);
   expect(defaults.backgroundColor, `${expected.theme} 默认底色 = danger-strong`).toBe(
@@ -353,8 +385,10 @@ async function expectDangerContrast(
   ).toBeGreaterThanOrEqual(4.5);
 
   await confirm.hover();
-  await page.waitForTimeout(250);
-  const hovered = await readButtonColors(confirm);
+  const hovered = await settleButtonColors(confirm, `${expected.theme} hover`, {
+    color: expected.onDangerRgb,
+    backgroundColor: expected.dangerRgb,
+  });
   expect(hovered.color, `${expected.theme} hover 文字色仍由 on-danger 控制`).toBe(
     expected.onDangerRgb,
   );
