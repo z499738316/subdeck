@@ -6,8 +6,23 @@
  */
 
 /*
- * 连接预热探测：Claude Code 每个进程启动时对 /ai/<slug>/api/hello 发一次
- * HEAD/GET。探测行只留在访问日志，不进任何统计数字。按路径排除、不看状态
- * 与方法，所以历史上的 401 探测行一并从统计里消失。
+ * 探活与 AI 信息接口噪声排除（流量统计、AI 消耗统计、get_recent_issues 共用）：
+ * - Claude Code 每个进程启动对 /ai/<slug>/api/hello 的 HEAD/GET 探测：按路径排除、
+ *   不看状态与方法，历史 401 探测行一并消失；
+ * - AI 网关信息 GET/HEAD /ai/<slug>（variant='info'）与 GET/HEAD /v1/models
+ *   列表/单模型（variant='/v1/models' 或 '/v1/models/*'）：仅排除 GET/HEAD，
+ *   POST 等方法（如 405）保留。正常推理 POST、视频查询/下载、count_tokens 不排除。
  */
-export const AI_PROBE_EXCLUDED_CONDITION = `NOT (kind = 'ai' AND variant = '/api/hello')`;
+export const AI_PROBE_EXCLUDED_CONDITION = `NOT (
+  kind = 'ai' AND (
+    variant = '/api/hello'
+    OR (
+      method IN ('GET', 'HEAD')
+      AND (
+        variant = 'info'
+        OR variant = '/v1/models'
+        OR variant LIKE '/v1/models/%'
+      )
+    )
+  )
+)`;

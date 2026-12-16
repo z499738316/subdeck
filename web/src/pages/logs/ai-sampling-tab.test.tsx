@@ -3,7 +3,7 @@ import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useLocation } from 'react-router-dom';
 import { renderWithProviders } from '@/test/utils';
-import { makeSamplingConfig, makeSamplingPage } from './logs-fixtures';
+import { makeSamplingConfig, makeSamplingPage, makeSamplingSample } from './logs-fixtures';
 import { AiSamplingTab } from './ai-sampling-tab';
 
 const apiMocks = vi.hoisted(() => ({
@@ -100,6 +100,41 @@ describe('采样配置', () => {
     expect(await screen.findByText('比例最小 1%；关闭采样请使用开关')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '保存' }));
     expect(apiMocks.samplingUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('采样详情 · 响应类型映射', () => {
+  const cases: [unknown, string][] = [
+    ['json', 'JSON'],
+    ['sse', 'SSE'],
+    ['binary', '二进制'],
+    ['', '—'],
+    [null, '—'],
+    ['custom-type', 'custom-type'],
+  ];
+
+  it.each(cases)('responseType=%s 显示 %s', async (value, expected) => {
+    const user = userEvent.setup();
+    apiMocks.samplingConfig.mockResolvedValue(makeSamplingConfig({ enabled: true }));
+    apiMocks.samplingSamples.mockResolvedValue(
+      makeSamplingPage(1, {
+        data: [
+          makeSamplingSample({
+            id: 1,
+            requestId: 'req-type-1',
+            responseType: value,
+          }),
+        ],
+      }),
+    );
+    renderTab();
+    const buttons = await screen.findAllByRole('button', { name: /查看采样/ });
+    await user.click(buttons[0]);
+    const sheet = await screen.findByTestId('sheet-sampling-sample');
+    const labels = Array.from(sheet.querySelectorAll('dt')).map((node) => node.textContent);
+    const index = labels.indexOf('响应类型');
+    expect(index).toBeGreaterThanOrEqual(0);
+    expect(sheet.querySelectorAll('dd')[index]?.textContent).toBe(expected);
   });
 });
 

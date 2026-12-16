@@ -1,4 +1,4 @@
-import { BEHAVIORS, FORMATS, KINDS } from '../b3b/resources/constants.js';
+import { BEHAVIORS, FORMATS } from '../b3b/resources/constants.js';
 import { normalizeRuleType } from '../legado/rules/index.js';
 import {
   allocateSlug,
@@ -6,10 +6,12 @@ import {
   isValidSlug,
   resourceSlugPrefix,
 } from '../../shared/slug.js';
+import { newResourceKindError } from '../ai-tools/definitions/admin.js';
 import { composeBudgetNotice } from './budgets.js';
 
 const SLUG_ERROR_MESSAGE = '公开链接只能包含小写字母、数字和短横线，且不超过 56 个字符';
 const RESULT_DATA_REQUIRED = 'AI 结果数据未注入：3.0 组合根必须提供 slug seam';
+const KIND_ERROR_CODE = 'AI_NEW_RESOURCE_KIND_INVALID';
 
 /** slug seam 视图：requireSlugSeam 只要求至少提供一个能力。 */
 type SlugSeam = {
@@ -217,12 +219,27 @@ type NewResourceInput = {
   content?: unknown;
 };
 
+function newResourceKindFailure(rawKind: unknown) {
+  const message = newResourceKindError(rawKind);
+  if (!message) return null;
+  const error: Error & { code?: string; status?: number } = new Error(message);
+  error.code = KIND_ERROR_CODE;
+  error.status = 400;
+  return error;
+}
+
+function kindFailureMessage(err: unknown) {
+  const view = err as { code?: unknown; message?: unknown } | null | undefined;
+  if (view?.code !== KIND_ERROR_CODE) return '';
+  return String(view.message || '');
+}
+
 export function normalizeNewResource(raw: unknown, data: unknown = null): NewResource | null {
   if (!raw || typeof raw !== 'object') return null;
   const value = raw as NewResourceInput;
-  // 边界：kind/behavior/format 由 KINDS/BEHAVIORS/FORMATS 白名单判定；非字符串命中 false。
-  const rawKind = value.kind as string;
-  const kind = KINDS.includes(rawKind) ? rawKind : 'raw';
+  const kindFailure = newResourceKindFailure(value.kind);
+  if (kindFailure) throw kindFailure;
+  const kind = value.kind as string;
   const name =
     String(value.name || '')
       .trim()
@@ -290,7 +307,15 @@ export function toLegacyResult(
   result.reply =
     typeof parsed.reply === 'string' && parsed.reply.trim() ? parsed.reply.trim() : '已完成。';
   result.proposal = normalizeProposal(parsed.proposal);
-  if (!resource) result.newResource = normalizeNewResource(parsed.new_resource, data);
+  if (!resource) {
+    try {
+      result.newResource = normalizeNewResource(parsed.new_resource, data);
+    } catch (err) {
+      const message = kindFailureMessage(err);
+      if (!message) throw err;
+      result.reply = message;
+    }
+  }
   return result;
 }
 
@@ -331,26 +356,37 @@ function resolveProposal(
   return legacy ? normalizeProposal(parsed?.proposal) : null;
 }
 
+type NewResourceOutcome = { newResource: NewResource | null; error?: string };
+
 function resolveNewResource(
   actions: ActionLike[],
   resource: unknown,
   legacy: unknown,
   parsed: ParsedJson | null,
   data: unknown,
-) {
+): NewResourceOutcome {
   const createAction = actions.find((action) => action.type === 'create');
   if (createAction) {
     return {
-      name: createAction.name,
-      slug: createAction.slug,
-      kind: createAction.kind,
-      ruleType: createAction.ruleType,
-      behavior: createAction.behavior,
-      format: createAction.format,
-      content: createAction.content,
+      newResource: {
+        name: createAction.name,
+        slug: createAction.slug,
+        kind: createAction.kind,
+        ruleType: createAction.ruleType,
+        behavior: createAction.behavior,
+        format: createAction.format,
+        content: createAction.content,
+      },
     };
   }
-  return legacy && !resource ? normalizeNewResource(parsed?.new_resource, data) : null;
+  if (!legacy || resource) return { newResource: null };
+  try {
+    return { newResource: normalizeNewResource(parsed?.new_resource, data) };
+  } catch (err) {
+    const error = kindFailureMessage(err);
+    if (!error) throw err;
+    return { newResource: null, error };
+  }
 }
 
 /** finalizeAgentResult 入参（ctx 只读取 actions）。 */
@@ -386,15 +422,17 @@ export function finalizeAgentResult({
   const legacy = parsed && ('reply' in parsed || 'proposal' in parsed || 'new_resource' in parsed);
   // 边界：ctx.actions 由 createAiToolContext 初始化为数组，handler 只 push 提案动作。
   const actions = (ctx.actions || []) as ActionLike[];
+  const newResource = resolveNewResource(actions, resource, legacy, parsed, data);
 
   let reply = raw;
   if (parsed && legacy && typeof parsed.reply === 'string') reply = parsed.reply.trim();
+  if (newResource.error) reply = newResource.error;
   if (!reply) {
     reply = actions.length
       ? `已生成 ${actions.length} 个提案，请确认后再写入。`
       : '已完成检查，没有需要写入的改动。';
   }
-  if (budget) reply = composeBudgetNotice(reply, budget);
+  if (budget && budget.stopReason !== 'error') reply = composeBudgetNotice(reply, budget);
 
   const result: AgentResult = {
     reply,
@@ -408,7 +446,7 @@ export function finalizeAgentResult({
   if (budget) result.budget = budget;
 
   result.proposal = resolveProposal(actions, resource, legacy, parsed);
-  result.newResource = resolveNewResource(actions, resource, legacy, parsed, data);
+  result.newResource = newResource.newResource;
 
   return result;
 }

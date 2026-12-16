@@ -7,6 +7,7 @@ import {
   NAME_MAX,
 } from './constants';
 import { modelRowsSchema } from './schema-models';
+import { AI_THINKING_POLICY_VALUES } from './thinking-policy';
 import { ttsBaseUrlRule, ttsValidationIssues } from './tts-config';
 import { validateModelRows } from './validation';
 
@@ -66,6 +67,7 @@ export const aiModelFormSchema = z
     baseUrl: baseUrlSchema,
     models: modelRowsSchema,
     auth: z.enum(['auto', 'none']),
+    thinkingPolicy: z.enum(AI_THINKING_POLICY_VALUES),
     /** TTS 资源级配置：仅 hasTtsRows 时参与校验/提交；非 TTS 忽略。 */
     tts: ttsConfigFormSchema.optional(),
   })

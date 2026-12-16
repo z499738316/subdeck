@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-14
+updated: 2026-12-16
 canonical_for: ["ai-assistant-mcp"]
 supersedes: []
 ---
@@ -31,7 +31,7 @@ supersedes: []
 这条链路上没有 MCP 客户端、没有 JSON-RPC 传输、没有对 `/mcp*` 的 HTTP 调用：
 
 - `src/modules/ai-assistant/` 与 `src/modules/ai-tools/` 中没有 `mcp-gateway`、`mcp-server`、`mcp-tokens` 的导入；出现的 `mcpExposed` 只是工具注册表的暴露标记，`Sub-Deck-MCP/1.0` 只是部分工具请求上游时使用的 User-Agent 字符串。
-- 助手能访问外部网络的工具（`fetch_url`、`fetch_raw`、`web_search` 等）使用 `src/modules/ai-tools/io.ts` 注入的 `assertSafeUrl`（实现来自 `src/modules/tvbox/core/index.ts`），默认拦截本机 / 内网地址，不携带浏览器 Cookie 或管理端会话。
+- 助手能访问外部网络的工具（`fetch_url`、`fetch_raw` 等）使用 `src/modules/ai-tools/io.ts` 注入的 `assertSafeUrl`（实现来自 `src/modules/tvbox/core/index.ts`），默认拦截本机 / 内网地址，不携带浏览器 Cookie 或管理端会话。
 - 上游模型不支持 function calling 时，`chat.ts` 会回退到 `runLegacyAiChat` 的单次 JSON 协议；这仍然不是 MCP。
 
 ## 2. 与内置 MCP 的共用关系
@@ -55,17 +55,17 @@ supersedes: []
 
 ## 3. 工具数量与差异
 
-### 3.1 AI 助手：26 个工具
+### 3.1 AI 助手：25 个工具
 
-`AI_TOOL_REGISTRY` 共 26 条记录，`AI_TOOL_SPECS` 会把这 26 条全部作为 function calling 声明提供给助手（是否成功执行还受任务预算与上游能力限制）：
+`AI_TOOL_REGISTRY` 共 25 条记录，`AI_TOOL_SPECS` 会把这 25 条全部作为 function calling 声明提供给助手（是否成功执行还受任务预算与上游能力限制）：
 
 | 类别 | 数量 | 工具 | 风险 |
 | --- | --- | --- | --- |
 | 本地只读 | 12 | `list_tvbox_resources`、`get_tvbox_resource`、`validate_tvbox_config`、`list_resources`、`list_aggregates`、`get_aggregate`、`list_subscriptions`、`analyze_mihomo_rules`、`get_recent_issues`、`get_app_help`、`read_resource_content`、`validate_resource` | `read` |
-| 联网只读 | 10 | `fetch_url`、`inspect_site`、`probe_tvbox_api`、`test_ai_model`、`inspect_tvbox_resource`、`fetch_raw`、`inspect_page_structure`、`web_search`、`test_tvbox_site`、`test_legado_book_source` | `network` |
+| 联网只读 | 9 | `fetch_url`、`inspect_site`、`probe_tvbox_api`、`test_ai_model`、`inspect_tvbox_resource`、`fetch_raw`、`inspect_page_structure`、`test_tvbox_site`、`test_legado_book_source` | `network` |
 | 写提案 | 4 | `propose_create_resource`、`propose_update_resource`、`propose_merge_tvbox_sites`、`propose_remove_tvbox_sites` | `write` |
 
-合计：**12 本地只读 + 10 联网只读 + 4 写提案 = 26**。
+合计：**12 本地只读 + 9 联网只读 + 4 写提案 = 25**。
 
 写提案的行为：
 
@@ -73,21 +73,21 @@ supersedes: []
 - 它们只把待确认动作放进 `ctx.actions`，由 `finalizeAgentResult` 返回 `actions` / `proposal` / `newResource`；真正的创建、保存、删除仍由用户在网页确认后走普通资源 API。
 - 助手不会直接写库、不会绕过资源校验，也不会调用 MCP 的写工具（当前没有暴露写工具；写能力目标见 §3.3）。
 
-### 3.2 内置 MCP：暴露 22 个只读工具，当前可用约 21 个
+### 3.2 内置 MCP：暴露 21 个只读工具，默认可用 21 个
 
 `src/modules/b5b/mcp/profiles.ts` 的 `builtinToolStats()` 给出代码口径：
 
-- `total = 26`：注册表全部工具。
-- `exposed = 22`：`mcpExposed && risk !== "write"`，即 26 − 4 个写提案。
+- `total = 25`：注册表全部工具。
+- `exposed = 21`：`mcpExposed && risk !== "write"`，即 25 − 4 个写提案。
 - `readonly = 12`：`mcpExposed && risk === "read"`，对应 `readonly` Profile 可用的本地只读工具。
-- `available = getEffectiveTools({ profile: "full" }).length`：再叠加工具开关与依赖过滤后的实际可用数；默认未配置搜索 Provider 时为 **21**（`web_search` 因依赖不可用而隐藏），配置 Provider 后为 22。
+- `available = getEffectiveTools({ profile: "full" }).length`：再叠加工具开关与依赖过滤后的实际可用数；默认全部非写工具可用，为 **21**。
 
 `getEffectiveTools` 的过滤链（全部条件同时成立才进入 `tools/list`）：
 
 1. `tool.mcpExposed` 为真且 `tool.risk !== "write"`；
 2. Profile 允许：`profileAllows(profile, tool)`，`readonly` 只允许 `risk === "read"`；`builder` / `full` / `admin` 允许全部非写工具；
 3. 分类与单工具开关：`isToolEnabled(tool, prefs, categories)`；
-4. 依赖可用：`toolDependencyAvailable(tool)`（目前仅 `web_search` 依赖搜索 Provider）；
+4. 依赖可用：`toolDependencyStatus(tool)`（当前内置工具均无额外外部依赖，全部可用）；
 5. Token 的 `toolScope`：非空时只允许列出的工具名。
 
 四个 Profile（`readonly` / `builder` / `full` / `admin`）在 `MCP_PROFILE_DEFS` 中全部标记 `readonly: true`；`admin` 也不获得 `propose_*` 或任何写工具。
@@ -138,7 +138,7 @@ Subdeck 生成的 `sk-` 令牌用于访问 Subdeck 自身（MCP 端点 / 公开�
 
 - `src/modules/b5b/mcp/gateway/tools-call.ts` 的执行路径没有引入 AI 计费/预算，也没有 `recordAiUsage`、`ai_usage_counters` 或费用计算。
 - MCP 侧只记录限流与审计（`mcp.call`、`mcp.rate_limited`、`mcp.denied`），不写 AI 计费 / 预算数据，不出现在「统计与日志 → AI 消耗」。
-- 联网工具访问第三方服务时，第三方可能按其自身规则计费（例如未来接入的搜索 Provider），但这不属于 Sub-Deck 的 AI 网关计费口径。
+- 联网工具访问第三方服务时，第三方可能按其自身规则计费（例如第三方 API），但这不属于 Sub-Deck 的 AI 网关计费口径。
 
 ## 6. 安全边界
 
@@ -150,7 +150,7 @@ Subdeck 生成的 `sk-` 令牌用于访问 Subdeck 自身（MCP 端点 / 公开�
    - 4 个 `propose_*` 工具只把动作写入 `ctx.actions`；用户必须在网页确认后才走普通资源 API 落库。
    - MCP 侧 `profileAllows` 与 `getEffectiveTools` 双重排除 `risk === "write"` / `mcpExposed === false` 的工具；即使 Token 的 `toolScope` 写了 `propose_*`，`getBuiltinToolState` 也会按 `profile` / 端点开关返回 `tool_disabled`。
 3. **工具开关互不影响。**
-   - MCP 的 Profile / 分类 / 单工具开关只影响 `/mcp*` 的 `tools/list` 与 `tools/call`；网页 AI 助手始终按 `AI_TOOL_SPECS` 使用 26 个工具（受任务预算约束）。
+   - MCP 的 Profile / 分类 / 单工具开关只影响 `/mcp*` 的 `tools/list` 与 `tools/call`；网页 AI 助手始终按 `AI_TOOL_SPECS` 使用 25 个工具（受任务预算约束）。
 4. **密钥不进入模型与前端。**
    - MCP Token、AI 上游 Key、聚合访问密钥均不出现在工具参数 schema（`additionalProperties: false`）或工具结果中；资源不再有访问密钥与公开路径，资源工具只返回内部 slug/摘要；审计只写摘要。
 
@@ -202,7 +202,7 @@ Subdeck 生成的 `sk-` 令牌用于访问 Subdeck 自身（MCP 端点 / 公开�
 | # | 旧 | 新 | 影响 |
 | --- | --- | --- | --- |
 | 1 | “AI 助手是否接入 MCP”没有明确文档，容易被理解为独立 MCP 客户端 | 明确“未走 MCP transport/client；与内置 MCP 共用工具注册表 / 执行器；功能等价但不走 MCP” | 无 API / 行为变化；仅答复口径变化 |
-| 2 | 工具数量未按入口区分 | AI 助手 26 个（12 本地只读 + 10 联网只读 + 4 写提案）；MCP 暴露 22 个非写工具，默认可用约 21 | 无行为变化 |
+| 2 | 工具数量未按入口区分 | AI 助手 25 个（12 本地只读 + 9 联网只读 + 4 写提案）；MCP 暴露 21 个非写工具，默认可用 21 | 4.23.0 起下线网页搜索工具，数量与清单按当前注册表 |
 | 3 | 鉴权 / 计费差异未集中说明 | session vs Bearer、端点绑定、只读 scope、限流 60/min（1–600）、助手不进入网关计费、MCP 不计费 | 无行为变化 |
 | 4 | 后续实现路径未说明 | 若实现需单独立项、风险“极高”，并明确 Token / scope / 端点 / 限流 / 审计 / 写工具边界 | 本轮不实现 |
 | 5 | 外部 Token 只展示不生效的 Profile / Scope | 外部 Token 改为工具范围（全部启用 / 自定义），`toolScope` 缺失或 `[]` 明确表示全部启用 | 外部 Token 创建 payload 不再需要 `profile`；已有 Token 范围不变 |

@@ -522,9 +522,31 @@ test('AC-03：豁免面只有规范化后恰为 /api/hello 的 HEAD/GET', async 
   assert.equal(preflight.response.status, 204);
 });
 
-test('AC-05：管理端流量统计与 AI 消耗接口不含探测行', async () => {
+test('AC-05：管理端流量统计与 AI 消耗接口不含探活与信息接口行', async () => {
+  // 产生 GET/HEAD 网关信息、/v1/models 列表与单模型等被排除行，以及 POST /v1/models 405 保留行。
+  await gateway('probe-on', '', { method: 'GET' });
+  await gateway('probe-on', '', { method: 'HEAD' });
+  await gateway('probe-on', '/v1/models', { method: 'GET' });
+  await gateway('probe-on', '/v1/models/probe-model', { method: 'HEAD' });
+  await gateway('probe-on', '/v1/models', { method: 'POST' });
+  await flushViaAdminApi();
+
+  const excludedCondition = `NOT (
+    kind = 'ai' AND (
+      variant = '/api/hello'
+      OR (
+        method IN ('GET', 'HEAD')
+        AND (
+          variant = 'info'
+          OR variant = '/v1/models'
+          OR variant LIKE '/v1/models/%'
+        )
+      )
+    )
+  )`;
   const database = openDb();
   let expected;
+  let keptModelPost: number;
   try {
     // 与 windowStart('7d', now, 0) 同口径：UTC 当天 0 点往前 6 天。
     const start = new Date();
@@ -536,12 +558,20 @@ test('AC-05：管理端流量统计与 AI 消耗接口不含探测行', async ()
                 COALESCE(SUM(CASE WHEN status >= 400 THEN 1 ELSE 0 END), 0) AS errors,
                 COALESCE(SUM(CASE WHEN kind = 'ai' THEN 1 ELSE 0 END), 0) AS ai_requests
            FROM access_logs
-          WHERE created_at >= ? AND NOT (kind = 'ai' AND variant = '/api/hello')`,
+          WHERE created_at >= ? AND ${excludedCondition}`,
       )
       .get(start.toISOString());
+    keptModelPost = Number(
+      database
+        .prepare(
+          "SELECT COUNT(*) AS n FROM access_logs WHERE slug = 'probe-on' AND variant = '/v1/models' AND method = 'POST'",
+        )
+        .get()?.n,
+    );
   } finally {
     database.close();
   }
+  assert.ok(keptModelPost >= 1, 'POST /v1/models 405 行保留并计入统计');
 
   assert.ok(expected);
   const result = await api('/api/v1/stats/traffic?range=7d');

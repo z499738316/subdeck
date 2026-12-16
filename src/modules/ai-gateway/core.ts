@@ -4,6 +4,7 @@
  */
 export {
   AI_CORS_HEADERS,
+  ASR_READ_TIMEOUT_MS,
   MAX_ASR_BODY_BYTES,
   MAX_ASR_CONCURRENT,
   MAX_ASR_INFLIGHT_BYTES,
@@ -11,6 +12,7 @@ export {
   MAX_IMAGE_COUNT,
   MAX_VIDEO_CONTENT_BYTES,
   MAX_VIDEO_SECONDS,
+  STREAM_IDLE_TIMEOUT_MS,
   TTS_MAX_AUDIO_BYTES,
   TTS_MAX_INPUT_CODEPOINTS,
   TTS_MAX_RESPONSE_BYTES,
@@ -23,11 +25,16 @@ export {
   sendOpenAiError,
 } from './errors.js';
 export {
+  abortUpstreamResponse,
   buildUpstreamUrl,
   fetchAiUpstream,
   fetchAiUpstreamRaw,
   readResponseText,
+  releaseUpstreamDeadline,
+  remainingUpstreamMs,
+  runtimeTimeout,
   sanitizeUpstreamError,
+  upstreamBodyTimeoutError,
   upstreamRedactValues,
   upstreamSecretCandidates,
 } from './http.js';

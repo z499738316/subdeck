@@ -53,6 +53,7 @@ function formValues(budget: Partial<AiModelRowValues['budget']>): AiModelFormVal
     baseUrl: 'https://api.example.com',
     models: [row({ budget: { ...base.budget, ...budget } })],
     auth: 'auto',
+    thinkingPolicy: 'auto',
   };
 }
 

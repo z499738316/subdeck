@@ -417,6 +417,12 @@ function assertRuntimeDepsConsoleAndEnv(
   }
 }
 
+// C1 A4：b5a 网关 node 内置逐文件登记（dispatch 既有 node:crypto；body 新增 node:stream 做 ASR 读取监控）。
+const B5A_GATEWAY_NODE_IMPORTS: Array<[string, string[]]> = [
+  ['src/modules/b5a/gateway/dispatch.ts', ['node:crypto']],
+  ['src/modules/b5a/gateway/body.ts', ['node:stream']],
+];
+
 // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h：modules 迁移目录与总数（526）。
 const MIGRATED_MODULE_DIRS = Object.freeze([
   ['auth', 10],
@@ -597,8 +603,7 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     // 批次 5h：b3c 仅两处既有 node 内置（regex 把 node:dns/promises 截为 node:dns），逐文件登记。
     ['src/modules/b3c/hash.ts', ['node:crypto']],
     ['src/modules/b3c/safe-url.ts', ['node:dns/promises', 'node:dns']],
-    // 批次 6a：b5a 仅 dispatch 既有的随机 UUID 与常量时间比较（逐文件登记，不全局放行）。
-    ['src/modules/b5a/gateway/dispatch.ts', ['node:crypto']],
+    ...B5A_GATEWAY_NODE_IMPORTS,
     // 批次 6b：b5b/mcp 顶层仅两处既有 node 内置（逐文件登记，不全局放行）。
     ['src/modules/b5b/mcp/token-service.ts', ['node:crypto']],
     ['src/modules/b5b/mcp/normalize-validation.ts', ['node:fs', 'node:net', 'node:path']],

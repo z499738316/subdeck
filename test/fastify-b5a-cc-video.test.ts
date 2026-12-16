@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import http from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -126,6 +127,38 @@ function seedMedia(db: B5aContext['db'], key: B5aContext['key'], port: number) {
       { resourceId: videoId, model: 'video-up', type: 'video', priority: 10, weight: 10 },
     ],
   } as SeedAggregateOptions);
+  seedAiAggregate(db, {
+    slug: 'media-agg-b',
+    token: 'media-token-b',
+    targets: [{ resourceId: videoId, model: 'video-up', type: 'video', priority: 10, weight: 10 }],
+  } as SeedAggregateOptions);
+}
+
+function legacyVideoToken(secretKey: Buffer | null, payload: Record<string, unknown>) {
+  assert.ok(secretKey);
+  const signingKey = deriveVideoSigningKey(secretKey);
+  assert.ok(signingKey);
+  const payloadSegment = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const signature = createHmac('sha256', signingKey)
+    .update(`sdv1:${payloadSegment}`)
+    .digest()
+    .subarray(0, 16)
+    .toString('base64url');
+  return `sdv1.${payloadSegment}.${signature}`;
+}
+
+async function createVideoId(env: Awaited<ReturnType<typeof setup>>, slug = 'media-agg') {
+  const response = await env.context.app.inject({
+    method: 'POST',
+    url: `/ai/${slug}/v1/videos`,
+    headers: {
+      'x-api-key': slug === 'media-agg' ? 'media-token' : 'media-token-b',
+      'content-type': 'application/json',
+    },
+    payload: JSON.stringify({ model: 'video-model', prompt: 'x', seconds: 4 }),
+  });
+  assert.equal(response.statusCode, 200, response.payload);
+  return JSON.parse(response.payload).id as string;
 }
 
 async function setup(t: TestContext) {
@@ -213,16 +246,12 @@ test('B5a-AC-06：图像生成 data.length 优先、11 张 400 且 0 上游', as
   assert.equal(wrongMethod.statusCode, 405);
 });
 
-test('B5a-AC-06：视频创建签名/URL 改写、查询/下载 GET-only、篡改 404、512MB 拒绝', async (t) => {
-  const env = await setup(t);
-  const created = await env.context.app.inject({
-    method: 'POST',
-    url: '/ai/media-agg/v1/videos',
-    headers: { ...AUTH, 'content-type': 'application/json' },
-    payload: JSON.stringify({ model: 'video-model', prompt: 'x', seconds: 4 }),
-  });
-  assert.equal(created.statusCode, 200, created.payload);
-  const payload = JSON.parse(created.payload);
+type VideoEnv = Awaited<ReturnType<typeof setup>>;
+
+function assertSignedVideo(
+  env: VideoEnv,
+  payload: { id: string; url: string; content_url: string },
+) {
   assert.match(payload.id, /^sdv1\./);
   const expectedUrl = `/ai/media-agg/v1/videos/${payload.id}/content`;
   assert.equal(payload.url, expectedUrl);
@@ -231,7 +260,24 @@ test('B5a-AC-06：视频创建签名/URL 改写、查询/下载 GET-only、篡�
   const decoded = decodeVideoId(payload.id, deriveVideoSigningKey(env.context.key));
   assert.ok(decoded, '视频 id 解码失败');
   assert.equal(decoded.u, 'up-video-1');
+  const videoResource = requireRow(
+    env.context.db,
+    "SELECT id FROM resources WHERE slug = 'video-res'",
+  ) as { id: number };
+  const aggregate = requireRow(
+    env.context.db,
+    "SELECT id FROM aggregates WHERE slug = 'media-agg'",
+  ) as { id: number };
+  assert.equal(decoded.v, 2);
+  assert.equal(decoded.a, Number(aggregate.id));
+  assert.equal(decoded.s, 'media-agg');
+  assert.equal(decoded.r, Number(videoResource.id));
+  assert.equal(decoded.m, 0);
+  assert.equal(decoded.w, 'video-up');
+  assert.equal(decoded.mapping, 'video-model');
+}
 
+async function assertVideoEndpoints(env: VideoEnv, payload: { id: string }, contentBytes: Buffer) {
   const query = await env.context.app.inject({
     method: 'GET',
     url: `/ai/media-agg/v1/videos/${encodeURIComponent(payload.id)}`,
@@ -252,7 +298,6 @@ test('B5a-AC-06：视频创建签名/URL 改写、查询/下载 GET-only、篡�
     headers: AUTH,
   });
   assert.equal(tampered.statusCode, 404);
-
   const content = await env.context.app.inject({
     method: 'GET',
     url: `/ai/media-agg/v1/videos/${encodeURIComponent(payload.id)}/content`,
@@ -261,9 +306,8 @@ test('B5a-AC-06：视频创建签名/URL 改写、查询/下载 GET-only、篡�
   assert.equal(content.statusCode, 200);
   assert.equal(content.headers['content-type'], 'video/mp4');
   assert.equal(content.headers['cache-control'], 'no-store');
-  assert.equal(Number(content.headers['content-length']), env.contentBytes.length);
-  assert.deepEqual(content.rawPayload, env.contentBytes);
-
+  assert.equal(Number(content.headers['content-length']), contentBytes.length);
+  assert.deepEqual(content.rawPayload, contentBytes);
   env.setContentDeclared(512 * 1024 * 1024 + 1);
   const tooLarge = await env.context.app.inject({
     method: 'GET',
@@ -271,6 +315,20 @@ test('B5a-AC-06：视频创建签名/URL 改写、查询/下载 GET-only、篡�
     headers: AUTH,
   });
   assert.equal(tooLarge.statusCode, 502);
+}
+
+test('B5a-AC-06：视频创建签名/URL 改写、查询/下载 GET-only、篡改 404、512MB 拒绝', async (t) => {
+  const env = await setup(t);
+  const created = await env.context.app.inject({
+    method: 'POST',
+    url: '/ai/media-agg/v1/videos',
+    headers: { ...AUTH, 'content-type': 'application/json' },
+    payload: JSON.stringify({ model: 'video-model', prompt: 'x', seconds: 4 }),
+  });
+  assert.equal(created.statusCode, 200, created.payload);
+  const payload = JSON.parse(created.payload);
+  assertSignedVideo(env, payload);
+  await assertVideoEndpoints(env, payload, env.contentBytes);
 });
 
 test('B5a-AC-06：视频 content 背压等待可被 close 中断（真实端口）', async () => {
@@ -330,6 +388,117 @@ test('B5a-AC-06：视频 content 背压等待可被 close 中断（真实端口�
     server.closeAllConnections?.();
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('B5a-AC-06/C1-A1：视频签名绑定聚合与行，跨聚合/旧签名/行变更一律 404 且不触达上游', async (t) => {
+  const env = await setup(t);
+  const videoToken = await createVideoId(env);
+  const createdCalls = env.calls.length;
+
+  const ownQuery = await env.context.app.inject({
+    method: 'GET',
+    url: `/ai/media-agg/v1/videos/${encodeURIComponent(videoToken)}`,
+    headers: AUTH,
+  });
+  assert.equal(ownQuery.statusCode, 200, ownQuery.payload);
+
+  const crossQuery = await env.context.app.inject({
+    method: 'GET',
+    url: `/ai/media-agg-b/v1/videos/${encodeURIComponent(videoToken)}`,
+    headers: { 'x-api-key': 'media-token-b' },
+  });
+  assert.equal(crossQuery.statusCode, 404);
+  assert.equal(JSON.parse(crossQuery.payload).error.message, '视频任务不存在');
+  assert.equal(crossQuery.payload.includes(videoToken), false, '跨聚合响应不得回显签名 ID');
+  const crossContent = await env.context.app.inject({
+    method: 'GET',
+    url: `/ai/media-agg-b/v1/videos/${encodeURIComponent(videoToken)}/content`,
+    headers: { 'x-api-key': 'media-token-b' },
+  });
+  assert.equal(crossContent.statusCode, 404);
+  assert.equal(env.calls.length, createdCalls + 1, '跨聚合不得触达上游（仅同聚合 query 1 次）');
+
+  const legacyToken = legacyVideoToken(env.context.key, {
+    r: Number(
+      (
+        requireRow(env.context.db, "SELECT id FROM resources WHERE slug = 'video-res'") as {
+          id: number;
+        }
+      ).id,
+    ),
+    u: 'up-video-1',
+    t: Date.now(),
+    m: 0,
+    n: 'video-model',
+  });
+  for (const path of [
+    `/ai/media-agg/v1/videos/${encodeURIComponent(legacyToken)}`,
+    `/ai/media-agg/v1/videos/${encodeURIComponent(legacyToken)}/content`,
+  ]) {
+    const legacy = await env.context.app.inject({ method: 'GET', url: path, headers: AUTH });
+    assert.equal(legacy.statusCode, 404, `${path} 旧版签名必须失效`);
+    assert.equal(legacy.payload.includes(legacyToken), false);
+  }
+  assert.equal(env.calls.length, createdCalls + 1, '旧签名不得触达上游');
+});
+
+test('B5a-AC-06/C1-A1：行停用/变更、聚合移除目标、资源停用后已签发 ID 一律 404', async (t) => {
+  const env = await setup(t);
+  const videoToken = await createVideoId(env);
+  const resource = requireRow(
+    env.context.db,
+    "SELECT id, ai_models FROM resources WHERE slug = 'video-res'",
+  ) as { id: number; ai_models: string };
+  const models = JSON.parse(resource.ai_models) as Array<Record<string, unknown>>;
+  const aggregate = requireRow(
+    env.context.db,
+    "SELECT id, config FROM aggregates WHERE slug = 'media-agg'",
+  ) as { id: number; config: string };
+  const config = JSON.parse(aggregate.config) as { targets: unknown[] };
+  const query = (slug = 'media-agg') =>
+    env.context.app.inject({
+      method: 'GET',
+      url: `/ai/${slug}/v1/videos/${encodeURIComponent(videoToken)}`,
+      headers: slug === 'media-agg' ? AUTH : { 'x-api-key': 'media-token-b' },
+    });
+
+  const baseline = env.calls.length;
+  const disableRow = [{ ...models[0], enabled: false }];
+  env.context.db
+    .prepare('UPDATE resources SET ai_models = ? WHERE id = ?')
+    .run(JSON.stringify(disableRow), resource.id);
+  assert.equal((await query()).statusCode, 404, '行停用必须 404');
+  assert.equal(env.calls.length, baseline);
+
+  const changedRow = [{ ...models[0], model: 'video-up-changed' }];
+  env.context.db
+    .prepare('UPDATE resources SET ai_models = ? WHERE id = ?')
+    .run(JSON.stringify(changedRow), resource.id);
+  assert.equal((await query()).statusCode, 404, '行变更必须 404');
+  assert.equal(env.calls.length, baseline);
+
+  env.context.db
+    .prepare('UPDATE resources SET ai_models = ? WHERE id = ?')
+    .run(JSON.stringify(models), resource.id);
+  assert.equal((await query()).statusCode, 200, '恢复原行后同聚合仍可用');
+
+  const noVideoTarget = {
+    ...config,
+    targets: config.targets.filter((item) => (item as { type?: unknown }).type !== 'video'),
+  };
+  env.context.db
+    .prepare('UPDATE aggregates SET config = ? WHERE id = ?')
+    .run(JSON.stringify(noVideoTarget), aggregate.id);
+  const removed = await query();
+  assert.equal(removed.statusCode, 404, '聚合移除目标行必须 404');
+  assert.equal(env.calls.length, baseline + 1);
+
+  env.context.db
+    .prepare('UPDATE aggregates SET config = ? WHERE id = ?')
+    .run(JSON.stringify(config), aggregate.id);
+  env.context.db.prepare('UPDATE resources SET enabled = 0 WHERE id = ?').run(resource.id);
+  assert.equal((await query()).statusCode, 404, '资源停用必须 404');
+  assert.equal(env.calls.length, baseline + 1);
 });
 
 test('B5a-AC-06：缺 secret.key 创建视频返回固定 503，不签发 sdv1', async (t) => {

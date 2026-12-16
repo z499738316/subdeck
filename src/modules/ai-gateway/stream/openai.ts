@@ -6,6 +6,7 @@ import {
 } from '../../../shared/ai/protocol/index.js';
 import type { AiAnthropicSseEvent, AiSseEvent } from '../../../types/ai.js';
 import { AiUpstreamError } from '../errors.js';
+import { abortUpstreamResponse, releaseUpstreamDeadline } from '../http.js';
 import {
   hasPlaceholderErrorWithMessage,
   hasUpstreamErrorPayload,
@@ -18,6 +19,7 @@ import {
   isEventStreamResponse,
   markOpenAiChunkMetrics,
   readUpstreamJson,
+  resolveStreamIdle,
   writeSyntheticSse,
 } from './common.js';
 
@@ -41,6 +43,7 @@ interface OpenAiPassthroughOptions {
   secrets?: ReadonlyArray<unknown>;
   includeUsage?: unknown;
   metrics?: UsageMetrics | null;
+  idleMs?: unknown;
 }
 
 interface StreamAnthropicToOpenAiOptions extends OpenAiPassthroughOptions {
@@ -53,6 +56,8 @@ interface OpenAiPumpContext {
   redactValues: ReadonlyArray<unknown>;
   secrets: ReadonlyArray<unknown>;
   metrics: UsageMetrics | null;
+  idleMs: number;
+  onAbort: () => void;
 }
 
 /** OpenAI 直通路径的错误帧：字段顺序与旧实现逐字一致。 */
@@ -103,15 +108,19 @@ async function pumpOpenAiPassthrough(
     onDone: () => {
       sawDone = true;
     },
+    idleMs: ctx.idleMs,
   });
   for await (const frame of stream) {
     sawFrame = true;
     if (!(await handlePassthroughFrame(frame as AiSseEvent, res, ctx))) break;
   }
+  if (ctx.metrics?.streamError && !ctx.signal?.aborted) ctx.onAbort();
   if (ctx.signal?.aborted || res.destroyed) return;
   if (!sawFrame && !sawDone) {
     // 响应头声明 text/event-stream 但没有任何事件行：典型是代理把 JSON
     // 错误体误标成 SSE，不能只回 [DONE] 静默成空成功。
+    if (ctx.metrics) ctx.metrics.streamError = true;
+    ctx.onAbort();
     await writeWithBackpressure(res, passthroughErrorFrame('api_error'));
   }
   await writeWithBackpressure(res, 'data: [DONE]\n\n');
@@ -126,6 +135,7 @@ export async function streamOpenAiPassthrough(
     secrets = [],
     includeUsage = false,
     metrics = null,
+    idleMs,
   }: OpenAiPassthroughOptions = {},
 ) {
   if (!isEventStreamResponse(response)) {
@@ -139,15 +149,25 @@ export async function streamOpenAiPassthrough(
     return;
   }
 
+  releaseUpstreamDeadline(response);
   if (!response.body) {
     throw new AiUpstreamError('上游没有返回响应内容', { status: 502, retryable: false });
   }
   beginSseResponse(res);
 
   try {
-    await pumpOpenAiPassthrough(response.body, res, { signal, redactValues, secrets, metrics });
+    await pumpOpenAiPassthrough(response.body, res, {
+      signal,
+      redactValues,
+      secrets,
+      metrics,
+      idleMs: resolveStreamIdle(idleMs),
+      onAbort: () => abortUpstreamResponse(response),
+    });
   } catch {
     if (!signal?.aborted && !res.destroyed) {
+      if (metrics) metrics.streamError = true;
+      abortUpstreamResponse(response);
       await writeWithBackpressure(res, `${passthroughErrorFrame('server_error')}data: [DONE]\n\n`);
     }
   } finally {
@@ -259,13 +279,17 @@ async function pumpAnthropicToOpenAi(
     onDone: () => {
       sawDone = true;
     },
+    idleMs: ctx.idleMs,
   });
   for await (const frame of stream) {
     sawFrame = true;
     if (!(await handleAnthropicToOpenAiFrame(frame as AiSseEvent, res, converter, ctx))) break;
   }
+  if (ctx.metrics?.streamError && !ctx.signal?.aborted) ctx.onAbort();
   if (ctx.signal?.aborted || res.destroyed) return;
   if (!sawFrame && !sawDone) {
+    if (ctx.metrics) ctx.metrics.streamError = true;
+    ctx.onAbort();
     await writeWithBackpressure(res, converter.error('上游流式响应中断'));
     return;
   }
@@ -283,6 +307,7 @@ export async function streamAnthropicToOpenAi(
     redactValues = [],
     secrets = [],
     metrics = null,
+    idleMs,
   }: StreamAnthropicToOpenAiOptions = {},
 ) {
   if (!isEventStreamResponse(response)) {
@@ -294,6 +319,7 @@ export async function streamAnthropicToOpenAi(
     return;
   }
 
+  releaseUpstreamDeadline(response);
   if (!response.body) {
     throw new AiUpstreamError('上游没有返回响应内容', { status: 502, retryable: false });
   }
@@ -307,9 +333,13 @@ export async function streamAnthropicToOpenAi(
       redactValues,
       secrets,
       metrics,
+      idleMs: resolveStreamIdle(idleMs),
+      onAbort: () => abortUpstreamResponse(response),
     });
   } catch {
     if (!signal?.aborted && !res.destroyed) {
+      if (metrics) metrics.streamError = true;
+      abortUpstreamResponse(response);
       await writeWithBackpressure(res, converter.error('上游流式响应中断'));
     }
   } finally {

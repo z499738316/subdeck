@@ -5,6 +5,7 @@ import {
   formDirty,
   formOf,
   parseInteger,
+  responseTypeLabel,
   resultOf,
   retentionHint,
   stopReasonLabel,
@@ -51,6 +52,18 @@ describe('采样展示映射', () => {
     expect(resultOf({ clientStatus: 200 })).toBe('success');
     expect(resultOf({ clientStatus: 499 })).toBe('aborted');
     expect(resultOf({ clientStatus: 502 })).toBe('failed');
+  });
+
+  it('响应类型映射：已知枚举中文、空值破折号、未知原样', () => {
+    expect(responseTypeLabel('json')).toBe('JSON');
+    expect(responseTypeLabel('sse')).toBe('SSE');
+    expect(responseTypeLabel('binary')).toBe('二进制');
+    expect(responseTypeLabel(' sse ')).toBe('SSE');
+    expect(responseTypeLabel('')).toBe('—');
+    expect(responseTypeLabel('   ')).toBe('—');
+    expect(responseTypeLabel(null)).toBe('—');
+    expect(responseTypeLabel(undefined)).toBe('—');
+    expect(responseTypeLabel('custom-type')).toBe('custom-type');
   });
 
   it('中文标签与未知 stop_reason', () => {

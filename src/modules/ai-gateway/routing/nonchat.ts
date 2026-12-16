@@ -2,6 +2,7 @@ import { HttpError } from '../../../infra/errors.js';
 import { AI_TTS_RESAVE_REASON_TEXT, ttsResaveReasons } from '../../../shared/ai/protocol/index.js';
 import { aiWithRowOverrides } from '../../../shared/ai/models.js';
 import { MAX_UPSTREAM_BYTES } from '../constants.js';
+import { runtimeTimeout } from '../http.js';
 import { AiUpstreamError } from '../errors.js';
 import { ttsResaveError } from '../providers/tts/config.js';
 import { NONCHAT_ENTRIES, buildNonChatCandidates, targetPool } from './candidates.js';
@@ -173,6 +174,11 @@ function acceptedTypesOf(endpointTypes: unknown, endpointType: unknown) {
   return list.filter(Boolean);
 }
 
+function nonChatTimeout(options: RequestNonChatOptions) {
+  const override = runtimeTimeout(options.runtime, 'nonChat', 0);
+  return override > 0 ? override : options.timeoutMs;
+}
+
 function createNonChatContext(aggregate: unknown, options: RequestNonChatOptions): NonChatContext {
   const {
     model,
@@ -190,7 +196,6 @@ function createNonChatContext(aggregate: unknown, options: RequestNonChatOptions
     endpointPath = '',
     signal,
     clientHeaders = {},
-    timeoutMs,
     maxResponseBytes = MAX_UPSTREAM_BYTES,
     onUpstream,
     validateResource,
@@ -216,7 +221,7 @@ function createNonChatContext(aggregate: unknown, options: RequestNonChatOptions
     endpointPath,
     signal,
     clientHeaders,
-    timeoutMs,
+    timeoutMs: nonChatTimeout(options),
     maxResponseBytes,
     onUpstream,
     validateResource,

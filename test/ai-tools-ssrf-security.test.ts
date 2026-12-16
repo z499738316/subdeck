@@ -2,7 +2,7 @@
  * B7 返工：AI 链路 SSRF/重定向安全集成测试（06-decision-02「安全测试只改指不删除」）。
  *
  * 目标实现：src/modules/ai-assistant/chat-client.js、src/modules/ai-tools/io.js、
- * src/modules/ai-tools/tools/fetch.js（fetchTextWithSafety / toolFetchRaw / toolWebSearch）。
+ * src/modules/ai-tools/tools/fetch.js（fetchTextWithSafety / toolFetchRaw）。
  *
  * 真实 127.0.0.1 随机端口 server + 真实 fetch；只有“允许回环链路”用注入 assertSafeUrl
  * 包装（仅放行 127.0.0.1，其余调用真实 tvbox assertSafeUrl），确保拒绝分支仍走真实实现。
@@ -14,11 +14,7 @@ import test from 'node:test';
 
 import { createChatClient } from '../src/modules/ai-assistant/chat-client.js';
 import { createToolIo } from '../src/modules/ai-tools/io.js';
-import {
-  clearWebSearchCache,
-  toolFetchRaw,
-  toolWebSearch,
-} from '../src/modules/ai-tools/tools/fetch.js';
+import { toolFetchRaw } from '../src/modules/ai-tools/tools/fetch.js';
 import { HttpError } from '../src/infra/errors.js';
 import { assertSafeUrl as realAssertSafeUrl } from '../src/modules/tvbox/core/index.js';
 
@@ -70,7 +66,6 @@ type ChatClient = (request: ChatRequest) => Promise<unknown>;
 
 const REAL_FETCH = globalThis.fetch;
 const FAKE_KEY = 'b7-sec-ai-key-sentinel';
-const BLOCKED_REDIRECT_MESSAGE = '重定向目标属于内网或非法地址，已阻止';
 
 async function startServer(
   handler: (entry: RequestEntry, res: http.ServerResponse) => unknown,
@@ -370,6 +365,7 @@ test('fetch_raw 允许回环链路：真实 fetch 逐跳 manual 并返回正文'
 
 test('createToolIo.fetchRemoteText：响应头后正文读取仍受 timeout 约束', async () => {
   let aborted = false;
+  let cancelled = 0;
   const io = createToolIo({
     assertSafeUrl: async (url: string) => new URL(url),
     fetch: async (_url: string, init: { signal: AbortSignal }) => ({
@@ -392,19 +388,58 @@ test('createToolIo.fetchRemoteText：响应头后正文读取仍受 timeout 约�
               );
             }),
           releaseLock() {},
-          cancel: async () => {},
+          cancel: async () => {
+            cancelled += 1;
+          },
         }),
-        cancel: async () => {},
+        cancel: async () => {
+          cancelled += 1;
+        },
       },
     }),
   });
   const started = Date.now();
   await assert.rejects(
     () => io.fetchRemoteText('http://93.184.216.34/a', { timeoutMs: 50 }),
-    (err) => err instanceof HttpError && err.status === 502 && /超时/.test(err.message),
+    (err) => {
+      assert.ok(err instanceof HttpError);
+      assert.equal(err.status, 504);
+      assert.equal(err.message, '请求超时');
+      assert.equal((err as HttpError & { extra?: { code?: string } }).extra?.code, 'timeout');
+      assert.equal(err.message.includes('93.184.216.34'), false);
+      return true;
+    },
   );
   assert.equal(aborted, true, '正文读取必须被 deadline abort');
+  assert.ok(cancelled >= 1, '超时必须取消 reader');
   assert.ok(Date.now() - started < 2000);
+});
+
+test('createToolIo.fetchRemoteText：底层异常 message 不拼进对外错误', async () => {
+  const io = createToolIo({
+    assertSafeUrl: async (url: string) => new URL(url),
+    fetch: async () => {
+      throw new Error('connect ECONNREFUSED 192.0.2.5:8443 upstream-body-canary sk-secret-canary');
+    },
+  });
+  await assert.rejects(
+    () => io.fetchRemoteText('http://93.184.216.34/a', { timeoutMs: 1000 }),
+    (err) => {
+      assert.ok(err instanceof HttpError);
+      assert.equal(err.status, 502);
+      assert.equal(err.message, '源请求失败');
+      for (const needle of [
+        '192.0.2.5',
+        '8443',
+        'upstream-body-canary',
+        'sk-secret-canary',
+        '93.184',
+      ]) {
+        assert.equal(err.message.includes(needle), false, `错误不得泄漏 ${needle}`);
+      }
+      return true;
+    },
+  );
 });
 
 test('createToolIo.fetchRemoteText：同源重定向保留自定义头', async (t) => {
@@ -456,105 +491,4 @@ test('createToolIo.fetchRemoteText：跨源 307 剥离自定义头且回源不�
   }
   assert.equal(target.requests[0].headers['x-test-key'], undefined, '跨源首跳即剥离');
   assertManualEveryHop(calls, 'fetchRemoteText 跨源');
-});
-
-/* ------------------------------ toolWebSearch ------------------------------ */
-
-function searchCtx(endpoint: string, io: unknown) {
-  const settings: Record<string, string> = {
-    web_search_provider: 'searxng',
-    web_search_endpoint: endpoint,
-  };
-  return {
-    data: { getSetting: (key: string, fallback: string = '') => settings[key] ?? fallback },
-    io,
-  };
-}
-
-test('toolWebSearch 初始回环 endpoint：真实 assertSafeUrl 拒绝且 0 fetch', async (t) => {
-  const server = await startServer((entry, res) =>
-    textResponse(res, JSON.stringify({ results: [{ title: 'x', url: 'https://x.example/' }] })),
-  );
-  t.after(() => server.close());
-  clearWebSearchCache();
-  const calls: FetchCall[] = [];
-  const io = makeIo(calls);
-  const result: ToolOutcome = await toolWebSearch(
-    { query: 'b7-sec-initial' },
-    searchCtx(`http://127.0.0.1:${server.port}/search`, io),
-  );
-  assert.equal(result.ok, false);
-  assert.equal(result.error_code, 'target_blocked');
-  assert.equal(calls.length, 0, '安全校验早于任何外呼');
-  assert.equal(server.requests.length, 0);
-});
-
-test('toolWebSearch 302 到云元数据：固定文案 target_blocked、第二目标 0 请求', async (t) => {
-  const source = await startServer((entry, res) =>
-    redirectResponse(res, 302, 'http://169.254.169.254/latest/meta-data/'),
-  );
-  t.after(() => source.close());
-  clearWebSearchCache();
-  const calls: FetchCall[] = [];
-  const io = makeIo(calls, loopbackOnly);
-  const result: ToolOutcome = await toolWebSearch(
-    { query: 'b7-sec-metadata' },
-    searchCtx(`${source.url}/search`, io),
-  );
-  assert.equal(result.ok, false);
-  assert.equal(result.error_code, 'target_blocked');
-  assert.equal(result.error, BLOCKED_REDIRECT_MESSAGE);
-  assert.equal(calls.length, 1, '被拒绝的下一跳 0 请求');
-  assert.equal(source.requests.length, 1);
-  const serialized = JSON.stringify(result);
-  assert.ok(!serialized.includes('169.254'));
-  assert.ok(!serialized.includes('meta-data'));
-});
-
-test('toolWebSearch 允许回环链路：逐跳 manual 且最多跟随 3 次重定向', async (t) => {
-  const success = await startServer((entry, res) => {
-    const pathname = new URL(entry.url, 'http://127.0.0.1').pathname;
-    if (pathname === '/search') return redirectResponse(res, 307, '/h1');
-    if (pathname === '/h1') return redirectResponse(res, 307, '/h2');
-    if (pathname === '/h2') return redirectResponse(res, 307, '/h3');
-    res.writeHead(200, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({ results: [{ title: '三跳', url: 'https://hop.example/a' }] }));
-  });
-  const loop = await startServer((entry, res) => {
-    const pathname = new URL(entry.url, 'http://127.0.0.1').pathname;
-    return redirectResponse(
-      res,
-      307,
-      pathname.replace(/\d+$/, (value) => String(Number(value) + 1)),
-    );
-  });
-  t.after(async () => {
-    await success.close();
-    await loop.close();
-  });
-
-  clearWebSearchCache();
-  const successCalls: FetchCall[] = [];
-  const successResult: ToolOutcome = await toolWebSearch(
-    { query: 'b7-sec-hops' },
-    searchCtx(`${success.url}/search`, makeIo(successCalls, loopbackOnly)),
-  );
-  assert.equal(successResult.ok, true, successResult.error ?? '');
-  assert.ok(successResult.results);
-  assert.equal(successResult.results[0].title, '三跳');
-  assert.equal(successCalls.length, 4, '初始 + 3 次跟随');
-  assertManualEveryHop(successCalls, 'searxng 三跳');
-
-  clearWebSearchCache();
-  const loopCalls: FetchCall[] = [];
-  const loopResult: ToolOutcome = await toolWebSearch(
-    { query: 'b7-sec-loop' },
-    searchCtx(`${loop.url}/s0`, makeIo(loopCalls, loopbackOnly)),
-  );
-  assert.equal(loopResult.ok, false);
-  assert.equal(loopResult.error_code, 'upstream_error');
-  assert.ok(loopResult.error);
-  assert.match(loopResult.error, /重定向次数过多/);
-  assert.equal(loopCalls.length, 4, '第 4 次 302 报错且不发第 5 个请求');
-  assertManualEveryHop(loopCalls, 'searxng 超限');
 });

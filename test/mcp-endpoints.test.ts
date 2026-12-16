@@ -341,8 +341,8 @@ async function assertBuiltinResourceList() {
   assert.equal(builtin.transport, 'http');
   assert.equal(builtin.directPath, '/mcp/s/subdeck');
   assert.equal(builtin.aliasPath, '/mcp');
-  assert.equal(builtin.totalToolCount, 26);
-  assert.equal(builtin.exposedToolCount, 22);
+  assert.equal(builtin.totalToolCount, 25);
+  assert.equal(builtin.exposedToolCount, 21);
   assert.equal(builtin.readonlyToolCount, 12);
   assert.equal(builtin.availableToolCount, 21);
   assert.equal(list.json.meta.builtinCount, 1);
@@ -437,6 +437,30 @@ test('内置 /mcp：Bearer-only、initialize/ping/通知/tools/list、参数与�
   await assertMcpTokenRevoked(created, token);
 });
 
+test('四 Profile tools/list：无 web_search，readonly 12、其余 21', async () => {
+  for (const profile of ['readonly', 'builder', 'full', 'admin']) {
+    const created = await createToken('resource', 0, {
+      name: `profile-list-${profile}-${Date.now()}`,
+      profile,
+    });
+    const listed = await rpc(
+      { jsonrpc: '2.0', id: 1, method: 'tools/list' },
+      { token: created.plaintext },
+    );
+    assert.equal(listed.response.status, 200, listed.text);
+    const names = listed.json.result.tools.map((tool: Tool) => tool.name);
+    assert.equal(names.length, profile === 'readonly' ? 12 : 21, profile);
+    assert.equal(names.includes('web_search'), false, `${profile} 不含 web_search`);
+    assert.equal(
+      names.some((name: string) => name.startsWith('propose_')),
+      false,
+      `${profile} 不含写提案工具`,
+    );
+    const revoked = await api(`/api/v1/mcp/tokens/${created.item.id}`, { method: 'DELETE' });
+    assert.equal(revoked.response.status, 204, revoked.text);
+  }
+});
+
 async function assertMcpAuthRejections(token: string) {
   const unauthorized = await rpc({ jsonrpc: '2.0', id: 1, method: 'initialize' });
   assert.equal(unauthorized.response.status, 401, unauthorized.text);
@@ -494,6 +518,11 @@ async function assertMcpProtocolBasics(token: string) {
   assert.equal(listed.response.status, 200, listed.text);
   assert.equal(listed.json.result.tools.length, 21);
   assert.equal(
+    listed.json.result.tools.some((tool: Tool) => tool.name === 'web_search'),
+    false,
+    'web_search 不再出现在 tools/list',
+  );
+  assert.equal(
     listed.json.result.tools.some((tool: Tool) => tool.name.startsWith('propose_')),
     false,
   );
@@ -530,6 +559,9 @@ async function assertMcpProtocolBasics(token: string) {
 async function assertMcpToolErrors(token: string) {
   const writeTool = await rpc(toolCall('propose_create_resource'), { token });
   assert.equal(writeTool.json.error.data.error_code, 'tool_disabled');
+
+  const removedTool = await rpc(toolCall('web_search', { query: 'x' }), { token });
+  assert.equal(removedTool.json.error.data.error_code, 'tool_not_found');
 
   const invalid = await rpc(toolCall('list_resources', { nope: 1 }), { token });
   assert.equal(invalid.json.error.code, -32602);

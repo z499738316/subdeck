@@ -24,6 +24,7 @@ const HANDLED_KEYS = new Set([
   'access_key_id',
   'access_key_name',
   'error',
+  'stream_error',
   'no_usage_from_upstream',
   'client_model',
   'mode',
@@ -255,6 +256,10 @@ function errorRow(detail: Record<string, unknown>): DetailRow | null {
   return ['错误', `${type}${code}（返回 ${String(errorRecord.status_code || 0)}）`];
 }
 
+function streamErrorRow(detail: Record<string, unknown>): DetailRow | null {
+  return detail.stream_error === true ? ['流式错误', '是'] : null;
+}
+
 function pushRow(rows: DetailRow[], row: DetailRow | null): void {
   if (row) rows.push(row);
 }
@@ -295,6 +300,7 @@ function aiRows(log: AccessLog): DetailRow[] {
   }
   pushRow(rows, usageSourceRow(detail));
   pushRow(rows, errorRow(detail));
+  pushRow(rows, streamErrorRow(detail));
   return rows;
 }
 

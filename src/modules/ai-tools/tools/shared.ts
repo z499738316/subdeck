@@ -30,6 +30,7 @@ export type ResourceView = {
   sourceInterval?: unknown;
   sourceError?: unknown;
   updated_at?: unknown;
+  updatedAt?: unknown;
   ai?: AiResourceView;
 };
 
@@ -326,7 +327,7 @@ export function sourceSyncWarnings(target: unknown): string[] {
 }
 
 export function resourceInfo(row: unknown) {
-  // 边界：行来自 listTvboxResources 查询；按既有字段读取（同 base）。
+  // 边界：行来自资源视图或列表查询；兼容 updatedAt（resourceView）与 updated_at（裸行）。
   const view = row as {
     id?: unknown;
     name?: unknown;
@@ -334,6 +335,7 @@ export function resourceInfo(row: unknown) {
     enabled?: unknown;
     revision?: unknown;
     updated_at?: unknown;
+    updatedAt?: unknown;
   };
   return {
     id: Number(view.id),
@@ -341,7 +343,7 @@ export function resourceInfo(row: unknown) {
     slug: view.slug,
     enabled: Boolean(view.enabled),
     revision: Number(view.revision),
-    updatedAt: view.updated_at || '',
+    updatedAt: view.updatedAt || view.updated_at || '',
   };
 }
 

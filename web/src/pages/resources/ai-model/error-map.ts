@@ -12,6 +12,7 @@ const FIELD_LABELS: Record<string, string> = {
   modelType: '模型类型',
   baseUrl: '接口地址',
   auth: '鉴权方式',
+  thinkingPolicy: 'Thinking 策略',
 };
 
 const MODEL_ROW_FIELD_LABELS: Record<string, string> = {

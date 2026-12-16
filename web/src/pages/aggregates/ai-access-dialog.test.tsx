@@ -51,7 +51,7 @@ function aiResource(
       limits: {},
       auth: 'bearer',
       allowPrivate: false,
-      thinkingPolicy: '',
+      thinkingPolicy: 'auto',
       hasKey: true,
       budget: {},
       pricing: {},

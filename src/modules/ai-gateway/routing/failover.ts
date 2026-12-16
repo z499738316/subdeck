@@ -7,7 +7,13 @@ import { matchedMappingOf } from '../../../shared/ai/models.js';
 import { HttpError } from '../../../infra/errors.js';
 import { activeAbortTracker, markCandidateSelected } from '../abort-tracker.js';
 import { AiUpstreamError } from '../errors.js';
-import { fetchAiUpstream, sanitizeUpstreamError, upstreamRedactValues } from '../http.js';
+import { UPSTREAM_TIMEOUT_MS } from '../constants.js';
+import {
+  fetchAiUpstream,
+  runtimeTimeout,
+  sanitizeUpstreamError,
+  upstreamRedactValues,
+} from '../http.js';
 import { withDefaultThinkingDisabled } from '../protocol/thinking.js';
 import { tokenBudgetAppliesToAggregate } from '../usage/budget-core.js';
 import type { AiEndpointConfig, AiModelResource, AiModelRow } from '../../../types/ai.js';
@@ -292,6 +298,7 @@ async function attemptTargetKeys(context: KeysCtx6) {
         stream,
         clientHeaders,
         signal,
+        timeoutMs: runtimeTimeout(runtime, 'chat', UPSTREAM_TIMEOUT_MS),
         endpointPath: endpoint.path as string,
         method: endpoint.method,
         wire,

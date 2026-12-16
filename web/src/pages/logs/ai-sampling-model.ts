@@ -93,6 +93,18 @@ export const PROTOCOL_LABELS: Record<string, string> = {
   openai: 'OpenAI',
 };
 
+export const RESPONSE_TYPE_LABELS: Record<string, string> = {
+  json: 'JSON',
+  sse: 'SSE',
+  binary: '二进制',
+};
+
+export function responseTypeLabel(value: string | null | undefined): string {
+  const raw = String(value ?? '').trim();
+  if (!raw) return '—';
+  return RESPONSE_TYPE_LABELS[raw] || raw;
+}
+
 export const ENDPOINT_LABELS: Record<string, string> = {
   messages: 'Messages',
   chat: 'Chat Completions',

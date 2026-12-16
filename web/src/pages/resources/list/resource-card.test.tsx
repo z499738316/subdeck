@@ -76,7 +76,7 @@ const aiResource: ResourceSummary = {
     typeConfig: {},
     limits: {},
     auth: 'none',
-    thinkingPolicy: '',
+    thinkingPolicy: 'auto',
     hasKey: false,
     budget: {},
     pricing: {},

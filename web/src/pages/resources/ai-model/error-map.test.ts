@@ -31,6 +31,7 @@ describe('编辑器错误映射 · 服务端路径', () => {
     expect(mapServerFieldPath('ai.typeConfig.unknown')).toBeNull();
     expect(mapServerFieldPath('ai.pricing.input')).toBeNull();
     expect(mapServerFieldPath('ai.endpoints')).toBe('models.0.endpoints');
+    expect(mapServerFieldPath('ai.thinkingPolicy')).toBe('thinkingPolicy');
   });
 });
 
@@ -40,9 +41,11 @@ describe('编辑器错误映射 · 分区与标签', () => {
     expect(sectionForField('models.0.mappings.1')).toBe('models');
     expect(sectionForField('mappings.0')).toBe('mappings');
     expect(sectionForField('baseUrl')).toBe('basic');
+    expect(sectionForField('thinkingPolicy')).toBe('basic');
     expect(fieldKeyForPath('models.0.model')).toBeNull();
     expect(fieldKeyForPath('models.0.mappings.0')).toBeNull();
     expect(fieldKeyForPath('baseUrl')).toBe('baseUrl');
+    expect(fieldKeyForPath('thinkingPolicy')).toBe('thinkingPolicy');
   });
 });
 
@@ -140,6 +143,17 @@ describe('编辑器错误映射 · 数组级标签', () => {
         message: '每个模型至少需要 1 个端点',
       },
       { field: 'models.0.pricing', label: '模型 1（未填写） · 价格', message: '价格格式不正确' },
+    ]);
+  });
+});
+
+describe('编辑器错误映射 · Thinking 策略', () => {
+  it('thinkingPolicy 错误归入摘要标签 Thinking 策略', () => {
+    const errors = {
+      thinkingPolicy: { type: 'server', message: '未知的 thinking 策略' },
+    } as unknown as FieldErrors<AiModelFormValues>;
+    expect(flattenFormErrors(errors)).toEqual([
+      { field: 'thinkingPolicy', label: 'Thinking 策略', message: '未知的 thinking 策略' },
     ]);
   });
 });

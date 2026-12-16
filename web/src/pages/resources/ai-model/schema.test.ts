@@ -40,6 +40,7 @@ function baseValues(overrides: Partial<AiModelFormValues> = {}): AiModelFormValu
     baseUrl: 'https://api.example.com/v1',
     models: [row()],
     auth: 'auto',
+    thinkingPolicy: 'auto',
     ...overrides,
   };
 }
@@ -62,16 +63,30 @@ describe('AI 模型表单 schema · 合法值', () => {
     expect(aiModelFormSchema.safeParse(baseValues({ models: [] })).success).toBe(true);
   });
 
-  it('旧字段不再存在于表单值', () => {
+  it('Thinking 策略为三值枚举：auto/always/never 合法，其余被拒', () => {
+    for (const thinkingPolicy of ['auto', 'always', 'never'] as const) {
+      expect(aiModelFormSchema.safeParse(baseValues({ thinkingPolicy })).success).toBe(true);
+    }
+    const invalid = aiModelFormSchema.safeParse({
+      ...baseValues(),
+      thinkingPolicy: 'sometimes',
+    });
+    expect(invalid.success).toBe(false);
+    if (!invalid.success) {
+      expect(invalid.error.issues.some((issue) => issue.path.join('.') === 'thinkingPolicy')).toBe(
+        true,
+      );
+    }
+  });
+
+  it('未知旧字段被 zod 丢弃，不影响通过', () => {
     const result = aiModelFormSchema.safeParse({
       ...baseValues(),
       capabilities: ['text'],
       typeConfigText: '{}',
       pricingMode: 'usage',
       allowPrivate: false,
-      thinkingPolicy: 'auto',
     });
-    // 未知字段被 zod 丢弃，不影响通过；关键是 schema 不再要求它们。
     expect(result.success).toBe(true);
   });
 });

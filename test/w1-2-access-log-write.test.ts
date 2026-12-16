@@ -10,6 +10,7 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { initDb } from '../src/platform/db.js';
 import { createAccessLogSink } from '../src/modules/b6a/access-log.js';
+import { createCcAccessLogWriter } from '../src/modules/b5a/gateway/access-log.js';
 import type { PlatformDatabase } from '../src/types/db.js';
 
 type AccessRecord = Parameters<ReturnType<typeof createAccessLogSink>>[0];
@@ -222,4 +223,119 @@ test('字段/脱敏/截断/499/safeDetail 语义回归', (t) => {
   assert.equal(/[\u0000-\u001f]/.test(text), false, '控制字符已清洗');
   assert.match(String(row.target_name), /pat_\[REDACTED\]/);
   assert.match(String(row.detail), /\[REDACTED\]|pat_\[REDACTED\]/);
+});
+
+type AiEntry = Parameters<ReturnType<typeof createCcAccessLogWriter>['write']>[0];
+
+function makeAiEntry(overrides: Record<string, unknown> = {}): AiEntry {
+  return {
+    createdAt: new Date().toISOString(),
+    kind: 'ai',
+    targetType: 'aggregate',
+    targetId: 1,
+    targetName: 'AI 聚合',
+    slug: 'ai-agg',
+    variant: '/v1/chat/completions',
+    method: 'POST',
+    path: '/ai/ai-agg/v1/chat/completions',
+    status: 200,
+    bytes: 128,
+    durationMs: 12,
+    ip: '127.0.0.1',
+    userAgent: 'fixture',
+    detail: JSON.stringify({ request_type: 'chat_completions', stream_error: true }),
+    model: 'client-model',
+    upstreamModel: 'up-model',
+    inputTokens: 10,
+    outputTokens: 5,
+    isStream: true,
+    firstByteMs: 8,
+    requestId: 'req-ai-1',
+    ...overrides,
+  } as AiEntry;
+}
+
+test('A19 AI 网关访问日志 writer：prepared 复用、同步写入、失败重置恢复与字段不变', (t) => {
+  const { db } = tempDb(t);
+  const wrapped = countingDb(db);
+  const writer = createCcAccessLogWriter({ db: wrapped.db });
+  for (let index = 0; index < 100; index += 1) {
+    writer.write(makeAiEntry({ requestId: `ai-${index}`, status: index === 0 ? 499 : 200 }));
+  }
+  assert.equal(wrapped.prepareCalls(), 1, 'AI 访问日志 INSERT 只 prepare 一次');
+  const row = db.prepare('SELECT * FROM access_logs WHERE request_id = ?').get('ai-1') as Record<
+    string,
+    unknown
+  >;
+  assert.equal(row.kind, 'ai');
+  assert.equal(row.target_type, 'aggregate');
+  assert.equal(row.target_id, 1);
+  assert.equal(row.target_name, 'AI 聚合');
+  assert.equal(row.slug, 'ai-agg');
+  assert.equal(row.variant, '/v1/chat/completions');
+  assert.equal(row.method, 'POST');
+  assert.equal(row.path, '/ai/ai-agg/v1/chat/completions');
+  assert.equal(row.status, 200);
+  assert.equal(row.bytes, 128);
+  assert.equal(row.duration_ms, 12);
+  assert.equal(row.ip, '127.0.0.1');
+  assert.equal(row.user_agent, 'fixture');
+  assert.equal(
+    row.detail,
+    JSON.stringify({ request_type: 'chat_completions', stream_error: true }),
+  );
+  assert.equal(row.model, 'client-model');
+  assert.equal(row.upstream_model, 'up-model');
+  assert.equal(row.input_tokens, 10);
+  assert.equal(row.output_tokens, 5);
+  assert.equal(row.is_stream, 1);
+  assert.equal(row.first_byte_ms, 8);
+  assert.equal(row.request_id, 'ai-1');
+  assert.equal(
+    Number((db.prepare('SELECT COUNT(*) AS n FROM access_logs').get() as { n: number }).n),
+    100,
+  );
+});
+
+test('A19 AI 网关访问日志 writer：run/prepare 失败重置缓存且告警只含 name/code', (t) => {
+  const { db } = tempDb(t);
+  const control: FailureControl = { failPrepare: false, failRun: true };
+  const wrapped = countingDb(db, control);
+  const writer = createCcAccessLogWriter({ db: wrapped.db });
+  const output = captureStdout(() =>
+    writer.write(makeAiEntry({ requestId: 'failed-run', path: '/ai/secret-canary' })),
+  );
+  const warn = warnContext(output);
+  assert.equal(warn.message, 'AI 网关访问日志写入失败');
+  assert.deepEqual(Object.keys(warn.context).sort(), ['code', 'name']);
+  assert.equal(warn.context.code, 'SQLITE_BUSY');
+  assert.equal(output.includes('secret-canary'), false);
+  assert.equal(output.includes('SQLITE'), true);
+  writer.write(makeAiEntry({ requestId: 'recovered-run' }));
+  assert.equal(wrapped.prepareCalls(), 2, 'run 失败后重新 prepare 并恢复');
+  assert.equal(
+    Number((db.prepare('SELECT COUNT(*) AS n FROM access_logs').get() as { n: number }).n),
+    1,
+  );
+
+  const prepareDb = tempDb(t);
+  const prepareControl: FailureControl = { failPrepare: true, failRun: false };
+  const wrappedPrepare = countingDb(prepareDb.db, prepareControl);
+  const prepareWriter = createCcAccessLogWriter({ db: wrappedPrepare.db });
+  const prepareOutput = captureStdout(() =>
+    prepareWriter.write(makeAiEntry({ requestId: 'failed-prepare' })),
+  );
+  const prepareWarn = warnContext(prepareOutput);
+  assert.equal(prepareWarn.message, 'AI 网关访问日志写入失败');
+  assert.deepEqual(Object.keys(prepareWarn.context).sort(), ['code', 'name']);
+  assert.equal(prepareOutput.includes('database is closed'), false);
+  prepareWriter.write(makeAiEntry({ requestId: 'recovered-prepare' }));
+  assert.equal(wrappedPrepare.prepareCalls(), 2);
+  const rows = prepareDb.db.prepare('SELECT request_id FROM access_logs').all() as Array<{
+    request_id: string;
+  }>;
+  assert.deepEqual(
+    rows.map((item) => item.request_id),
+    ['recovered-prepare'],
+  );
 });

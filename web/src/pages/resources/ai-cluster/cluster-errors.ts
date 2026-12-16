@@ -18,6 +18,7 @@ const TOP_LABELS: Record<string, string> = {
   modelType: '模型类型',
   baseUrl: '接口地址',
   auth: '鉴权方式',
+  thinkingPolicy: 'Thinking 策略',
   apiKey: '默认密钥',
   clearKey: '清除默认密钥',
   tts: 'TTS 上游配置',
@@ -63,7 +64,7 @@ const ENDPOINT_LABELS: Record<EndpointField, string> = {
   json: 'JSON',
 };
 
-const CONNECTION_FIELDS = new Set(['baseUrl', 'auth', 'apiKey', 'clearKey']);
+const CONNECTION_FIELDS = new Set(['baseUrl', 'auth', 'thinkingPolicy', 'apiKey', 'clearKey']);
 const SETTINGS_FIELDS = new Set(['name', 'description', 'enabled']);
 
 export interface ClusterErrorTarget {

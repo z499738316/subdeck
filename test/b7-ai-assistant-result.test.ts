@@ -50,10 +50,16 @@ function fullSeam(overrides: Partial<SlugSeam> = {}): SlugSeam {
 }
 
 test('normalizeNewResource 未注入 data：带/不带 slug 都 fail-closed', () => {
-  assert.throws(() => normalizeNewResource({ content: 'x' }, null), SEAM_ERROR);
-  assert.throws(() => normalizeNewResource({ content: 'x', slug: 'ai-demo' }, null), SEAM_ERROR);
-  assert.throws(() => normalizeNewResource({ content: 'x' }, {}), SEAM_ERROR);
-  assert.throws(() => normalizeNewResource({ content: 'x', slug: 'ai-demo' }, {}), SEAM_ERROR);
+  assert.throws(() => normalizeNewResource({ kind: 'raw', content: 'x' }, null), SEAM_ERROR);
+  assert.throws(
+    () => normalizeNewResource({ kind: 'raw', content: 'x', slug: 'ai-demo' }, null),
+    SEAM_ERROR,
+  );
+  assert.throws(() => normalizeNewResource({ kind: 'raw', content: 'x' }, {}), SEAM_ERROR);
+  assert.throws(
+    () => normalizeNewResource({ kind: 'raw', content: 'x', slug: 'ai-demo' }, {}),
+    SEAM_ERROR,
+  );
   assert.equal(normalizeNewResource(null, null), null);
 });
 
@@ -116,7 +122,7 @@ test('仅注入 assertSubmittedResourceSlug：400/409 原样透传', () => {
     },
   };
   assert.throws(
-    () => normalizeNewResource({ content: 'x', slug: 'bad' }, bad),
+    () => normalizeNewResource({ kind: 'raw', content: 'x', slug: 'bad' }, bad),
     (err: AgentError) => err.status === 400 && err.message === '公开链接不合法',
   );
   const conflict = {
@@ -127,7 +133,7 @@ test('仅注入 assertSubmittedResourceSlug：400/409 原样透传', () => {
     },
   };
   assert.throws(
-    () => normalizeNewResource({ content: 'x', slug: 'ai-demo' }, conflict),
+    () => normalizeNewResource({ kind: 'raw', content: 'x', slug: 'ai-demo' }, conflict),
     (err: AgentError) => err.status === 409 && err.message === '该公开链接已被使用',
   );
 });
@@ -135,21 +141,21 @@ test('仅注入 assertSubmittedResourceSlug：400/409 原样透传', () => {
 test('仅注入 resourceSlugTaken：语法/保留字/冲突校验与生成语义保持', () => {
   const data: SlugSeam = { resourceSlugTaken: (slug) => slug === 'ai-demo' };
   assert.throws(
-    () => normalizeNewResource({ content: 'x', slug: 'Bad Slug' }, data),
+    () => normalizeNewResource({ kind: 'raw', content: 'x', slug: 'Bad Slug' }, data),
     (err: AgentError) => err.status === 400 && /公开链接只能包含/.test(err.message),
   );
   assert.throws(
-    () => normalizeNewResource({ content: 'x', slug: 'api' }, data),
+    () => normalizeNewResource({ kind: 'raw', content: 'x', slug: 'api' }, data),
     (err: AgentError) => err.status === 400,
   );
   assert.throws(
-    () => normalizeNewResource({ content: 'x', slug: 'ai-demo' }, data),
+    () => normalizeNewResource({ kind: 'raw', content: 'x', slug: 'ai-demo' }, data),
     (err: AgentError) => err.status === 409 && err.message === '该公开链接已被使用',
   );
-  const free = normalizeNewResource({ content: 'x', slug: 'ai-free' }, data);
+  const free = normalizeNewResource({ kind: 'raw', content: 'x', slug: 'ai-free' }, data);
   assert.ok(free, 'ai-free slug 必须通过');
   assert.equal(free.slug, 'ai-free');
-  const generated = normalizeNewResource({ content: 'x' }, data);
+  const generated = normalizeNewResource({ kind: 'raw', content: 'x' }, data);
   assert.ok(generated, '未提交 slug 必须生成成功');
   assert.match(generated.slug, GENERATED_SLUG);
 });

@@ -32,6 +32,7 @@ function formValues(overrides: Partial<AiModelFormValues> = {}): AiModelFormValu
       row({ model: 'embed', mappings: ['embed'], type: 'embedding' }),
     ],
     auth: 'auto',
+    thinkingPolicy: 'auto',
     ...overrides,
   } as AiModelFormValues;
 }
@@ -61,6 +62,7 @@ describe('clusterFieldLabel', () => {
     expect(clusterFieldLabel('models', rows)).toBe('模型列表');
     expect(clusterFieldLabel('models.9.model', rows)).toBe('模型列表');
     expect(clusterFieldLabel('baseUrl', rows)).toBe('接口地址');
+    expect(clusterFieldLabel('thinkingPolicy', rows)).toBe('Thinking 策略');
     expect(clusterFieldLabel('budget.dailyTokens', rows)).toBe('资源预算 · 每日 Token 上限');
     expect(clusterFieldLabel('unknown', rows)).toBe('unknown');
   });
@@ -133,6 +135,11 @@ describe('clusterTargetForPath · 非模型字段', () => {
       tab: 'basic',
       connection: true,
       focus: 'baseUrl',
+    });
+    expect(clusterTargetForPath('thinkingPolicy')).toEqual({
+      tab: 'basic',
+      connection: true,
+      focus: 'thinkingPolicy',
     });
     expect(clusterTargetForPath('name')).toEqual({
       tab: 'models',

@@ -18,6 +18,7 @@ import {
   SAMPLING_ERROR_LABELS,
   USAGE_SOURCE_LABELS,
   formatMs,
+  responseTypeLabel,
   stopReasonLabel,
 } from './ai-sampling-model';
 import { statusText } from './ai-sampling-status';
@@ -79,7 +80,7 @@ function UpstreamSection({ sample }: { sample: AiSamplingSampleView }) {
       </Row>
       <Row label="上游状态码">{sample.upstreamStatus > 0 ? sample.upstreamStatus : '—'}</Row>
       <Row label="客户端状态码">{statusText(sample.clientStatus)}</Row>
-      <Row label="响应类型">{value(sample.responseType)}</Row>
+      <Row label="响应类型">{responseTypeLabel(sample.responseType)}</Row>
       <Row label="用量来源">{USAGE_SOURCE_LABELS[sample.usageSource] || '—'}</Row>
     </Group>
   );

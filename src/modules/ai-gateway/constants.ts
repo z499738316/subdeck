@@ -28,6 +28,10 @@ const NONCHAT_TIMEOUTS = {
   video: 600_000,
 };
 const VIDEO_QUERY_TIMEOUT_MS = 120_000;
+/** ASR multipart 原始请求体读取总 deadline（毫秒）。 */
+const ASR_READ_TIMEOUT_MS = 60_000;
+/** 流式响应（SSE/二进制）任意连续无新数据 idle 超时（毫秒）。 */
+const STREAM_IDLE_TIMEOUT_MS = 120_000;
 /** 视频内容下载单次上限（512MB），与 JSON 入口的 32MB 上限分开。 */
 export const MAX_VIDEO_CONTENT_BYTES = 512 * 1024 * 1024;
 /** ASR multipart 请求体上限（25MB）。 */
@@ -118,6 +122,7 @@ const AI_CORS_HEADERS = {
 
 export {
   AI_CORS_HEADERS,
+  ASR_READ_TIMEOUT_MS,
   COUNT_TOKENS_NEGATIVE_TTL_MS,
   COUNT_TOKENS_TIMEOUT_MS,
   ERROR_BODY_LIMIT,
@@ -126,6 +131,7 @@ export {
   MAX_ANTHROPIC_TOKENS,
   MAX_UPSTREAM_BYTES,
   NONCHAT_TIMEOUTS,
+  STREAM_IDLE_TIMEOUT_MS,
   TTS_CONTROL_RE,
   TTS_FORMAT_CONTENT_TYPES,
   TTS_FORMATS_BY_PROVIDER,

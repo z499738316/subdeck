@@ -5,6 +5,7 @@
 import path from 'node:path';
 import { inspectSecretKeyFile } from '../platform/crypto.js';
 import { createB5aGatewayRuntime } from '../modules/b5a/gateway/runtime.js';
+import type { B5aTimeoutOverrides } from '../modules/b5a/gateway/runtime.js';
 import { createCcAccessLogWriter } from '../modules/b5a/gateway/access-log.js';
 import { createCcDispatcher } from '../modules/b5a/gateway/dispatch.js';
 import { createB5aAiChatService } from '../modules/b5a/ai-chat/service.js';
@@ -50,6 +51,7 @@ export interface B5aAppOptions {
   b5aSamplingRandom?: (() => number) | null;
   b5aSamplingSink?: unknown;
   b5aSamplingStore?: unknown;
+  b5aTimeouts?: B5aTimeoutOverrides | null;
 }
 
 interface CreateB5aFromAppOptions {
@@ -88,6 +90,7 @@ export function createB5aServicesFromApp({
     samplingRandom: options.b5aSamplingRandom,
     samplingSink: options.b5aSamplingSink,
     samplingStore: options.b5aSamplingStore,
+    timeouts: options.b5aTimeouts ?? null,
   });
 }
 
@@ -135,6 +138,7 @@ interface CreateB5aOptions {
   samplingRandom?: (() => number) | null;
   samplingSink?: unknown;
   samplingStore?: unknown;
+  timeouts?: B5aTimeoutOverrides | null;
 }
 
 export function createB5aServices(options: CreateB5aOptions = {}) {
@@ -183,6 +187,7 @@ interface BundleRuntimeOptions {
   notificationDelivery: NotificationDeliveryPort;
   secretKey: string | null;
   loadHolidayCalendar: LoadHolidayCalendarPort;
+  timeouts: B5aTimeoutOverrides | null;
 }
 
 function createBundleRuntime({
@@ -194,6 +199,7 @@ function createBundleRuntime({
   notificationDelivery,
   secretKey,
   loadHolidayCalendar,
+  timeouts,
 }: BundleRuntimeOptions) {
   return createB5aGatewayRuntime({
     db,
@@ -211,7 +217,16 @@ function createBundleRuntime({
           : null,
     secretKey,
     loadHolidayCalendar,
+    timeouts,
   });
+}
+
+function resolveRuntimeSecret(
+  secretKey: string | Buffer | null | undefined,
+  keyPath: string,
+  dataDir: string,
+) {
+  return secretKey !== undefined ? secretKey : loadSecretKey(resolveKeyPath(keyPath, dataDir));
 }
 
 function buildB5aBundle(options: ConnectedB5aOptions) {
@@ -232,9 +247,8 @@ function buildB5aBundle(options: ConnectedB5aOptions) {
     samplingRandom = undefined,
     samplingSink = undefined,
     samplingStore = undefined,
+    timeouts = null,
   } = options;
-  const secret =
-    secretKey !== undefined ? secretKey : loadSecretKey(resolveKeyPath(keyPath, dataDir));
   const runtime = createBundleRuntime({
     db,
     crypto,
@@ -242,8 +256,9 @@ function buildB5aBundle(options: ConnectedB5aOptions) {
     clock,
     getSetting,
     notificationDelivery,
-    secretKey: secret as string | null,
+    secretKey: resolveRuntimeSecret(secretKey, keyPath, dataDir) as string | null,
     loadHolidayCalendar,
+    timeouts: timeouts ?? null,
   });
   const accessLogWriter = createCcAccessLogWriter({ db, now: clock });
   const sampling = createGatewaySampling({

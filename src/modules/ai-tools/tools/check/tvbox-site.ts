@@ -1,6 +1,10 @@
 import { HttpError } from '../../../../infra/errors.js';
 import { resolveToolIo } from '../../io.js';
-import { TOOL_RESPONSE_HARD_LIMIT_BYTES, readResponseBuffer } from '../../read-limited.js';
+import {
+  TOOL_RESPONSE_HARD_LIMIT_BYTES,
+  isToolTimeoutError,
+  readResponseBuffer,
+} from '../../read-limited.js';
 import { parseCmsJson, summarizeCmsJson, summarizeCmsXml } from '../cms.js';
 import { redactSecrets, toolError } from '../fetch.js';
 import { htmlToText } from '../text.js';
@@ -87,23 +91,73 @@ type SearchItem = CmsItemView & { id: string; name: string };
 async function readStageBuffer(
   response: StageWireResponse,
   maxBytes: number,
+  deadlineAt: number,
 ): Promise<{ buffer: Buffer } | { error: string }> {
   try {
     const { buffer } = await readResponseBuffer(response, {
       maxBytes,
       hardLimitBytes: TOOL_RESPONSE_HARD_LIMIT_BYTES,
+      deadlineAt,
     });
     return { buffer };
   } catch (err) {
+    if (isToolTimeoutError(err)) return { error: '请求超时' };
+    const view = err as { name?: unknown } | null | undefined;
+    if (view?.name === 'AbortError' || view?.name === 'TimeoutError') {
+      return { error: '请求超时' };
+    }
     return { error: err instanceof HttpError ? err.message : '响应读取失败' };
   }
+}
+
+function isStageAbort(err: unknown) {
+  const view = err as { name?: unknown } | null | undefined;
+  return view?.name === 'AbortError' || view?.name === 'TimeoutError';
+}
+
+async function readStageHop(
+  current: URL,
+  response: StageWireResponse,
+  maxBytes: number,
+  deadlineAt: number,
+): Promise<StageTextView | StageTextOk | StageTextFail | { next: URL }> {
+  if ([301, 302, 303, 307, 308].includes(response.status)) {
+    if (response.body) await response.body.cancel().catch(() => {});
+    const location = response.headers.get('location');
+    if (!location) return { ok: false, error: '重定向缺少 Location' };
+    try {
+      return { next: new URL(location, current) };
+    } catch {
+      return { ok: false, error: '重定向目标无效' };
+    }
+  }
+  const read = await readStageBuffer(response, maxBytes, deadlineAt);
+  if ('error' in read) return { ok: false, error: read.error };
+  return {
+    ok: true,
+    status: response.status,
+    contentType: response.headers.get('content-type') || '',
+    text: read.buffer.toString('utf8'),
+    finalUrl: current.href,
+  };
+}
+
+function resolveStageTimeout(options: StageOptions, io: ToolIo): number {
+  const configured = Number(options.timeoutMs);
+  if (Number.isFinite(configured) && configured > 0) return Math.round(configured);
+  const injected = Number(io.timeoutMs);
+  if (Number.isFinite(injected) && injected > 0) return Math.round(injected);
+  return 12000;
 }
 
 export function fetchStageText(url: string, options?: StageOptions): Promise<StageTextView>;
 export async function fetchStageText(
   url: string,
-  { timeoutMs = 12000, maxBytes = 512 * 1024, io = resolveToolIo(undefined) }: StageOptions = {},
+  options: StageOptions = {},
 ): Promise<StageTextView | StageTextOk | StageTextFail> {
+  const io = options.io ?? resolveToolIo(undefined);
+  const maxBytes = options.maxBytes ?? 512 * 1024;
+  const timeoutMs = resolveStageTimeout(options, io);
   let current: URL;
   try {
     current = await io.assertSafeUrl(url);
@@ -120,41 +174,34 @@ export async function fetchStageText(
     if (remaining <= 0) return { ok: false, error: '请求超时' };
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), remaining);
-    let response: StageWireResponse;
+    timer.unref?.();
     try {
-      // 边界：注入 fetch / outboundFetch 的返回形态由传输实现决定（base 同样直接读取）。
-      response = (await io.fetch(current, {
-        redirect: 'manual',
-        headers: { 'user-agent': 'Sub-Deck-MCP/1.0', accept: '*/*' },
-        signal: controller.signal,
-      })) as StageWireResponse;
-    } catch (err) {
-      // 异常对象边界：只按既有 name 分支判定 abort（同 base）。
-      const failureView = err as { name?: unknown } | null | undefined;
-      return { ok: false, error: failureView?.name === 'AbortError' ? '请求超时' : '网络请求失败' };
+      let response: StageWireResponse;
+      try {
+        // 边界：注入 fetch / outboundFetch 的返回形态由传输实现决定（base 同样直接读取）。
+        response = (await io.fetch(current, {
+          redirect: 'manual',
+          headers: { 'user-agent': 'Sub-Deck-MCP/1.0', accept: '*/*' },
+          signal: controller.signal,
+        })) as StageWireResponse;
+      } catch (err) {
+        return { ok: false, error: isStageAbort(err) ? '请求超时' : '网络请求失败' };
+      }
+      const hop = await readStageHop(current, response, maxBytes, deadline);
+      if ('next' in hop) {
+        try {
+          current = await io.assertSafeUrl(hop.next.href);
+        } catch {
+          controller.abort();
+          return { ok: false, error: '重定向目标被阻止（内网或云元数据）', blocked: true };
+        }
+        continue;
+      }
+      if (hop.ok === false) controller.abort();
+      return hop;
     } finally {
       clearTimeout(timer);
     }
-    if ([301, 302, 303, 307, 308].includes(response.status)) {
-      if (response.body) await response.body.cancel().catch(() => {});
-      const location = response.headers.get('location');
-      if (!location) return { ok: false, error: '重定向缺少 Location' };
-      try {
-        current = await io.assertSafeUrl(new URL(location, current).href);
-      } catch {
-        return { ok: false, error: '重定向目标被阻止（内网或云元数据）', blocked: true };
-      }
-      continue;
-    }
-    const read = await readStageBuffer(response, maxBytes);
-    if ('error' in read) return { ok: false, error: read.error };
-    return {
-      ok: true,
-      status: response.status,
-      contentType: response.headers.get('content-type') || '',
-      text: read.buffer.toString('utf8'),
-      finalUrl: current.href,
-    };
   }
   return { ok: false, error: '重定向次数过多' };
 }
@@ -321,7 +368,7 @@ async function runPlayStage(detailOk: boolean, detailItem: unknown, io: ToolIo) 
     if (playUrl) {
       const playStarted = Date.now();
       const playFetch = await fetchStageText(playUrl, {
-        timeoutMs: 10000,
+        timeoutMs: io.timeoutMs ?? 10000,
         maxBytes: 64 * 1024,
         io,
       });

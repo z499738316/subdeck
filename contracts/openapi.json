@@ -22625,7 +22625,9 @@
             "enum": ["auto", "bearer", "x-api-key", "none"]
           },
           "thinkingPolicy": {
-            "type": "string"
+            "type": "string",
+            "enum": ["auto", "always", "never"],
+            "default": "auto"
           },
           "hasKey": {
             "type": "boolean"
@@ -22958,7 +22960,9 @@
                 "enum": ["auto", "bearer", "x-api-key", "none"]
               },
               "thinkingPolicy": {
-                "type": "string"
+                "type": "string",
+                "enum": ["auto", "always", "never"],
+                "default": "auto"
               },
               "hasKey": {
                 "type": "boolean"
@@ -23393,7 +23397,9 @@
                 "enum": ["auto", "bearer", "x-api-key", "none"]
               },
               "thinkingPolicy": {
-                "type": "string"
+                "type": "string",
+                "enum": ["auto", "always", "never"],
+                "default": "auto"
               },
               "hasKey": {
                 "type": "boolean"
@@ -23838,7 +23844,8 @@
                 "enum": ["auto", "bearer", "x-api-key", "none"]
               },
               "thinkingPolicy": {
-                "type": "string"
+                "type": "string",
+                "enum": ["auto", "always", "never"]
               },
               "pricing": {
                 "type": "object",
@@ -24184,7 +24191,8 @@
                 "enum": ["auto", "bearer", "x-api-key", "none"]
               },
               "thinkingPolicy": {
-                "type": "string"
+                "type": "string",
+                "enum": ["auto", "always", "never"]
               },
               "pricing": {
                 "type": "object",
@@ -24533,7 +24541,9 @@
                         "enum": ["auto", "bearer", "x-api-key", "none"]
                       },
                       "thinkingPolicy": {
-                        "type": "string"
+                        "type": "string",
+                        "enum": ["auto", "always", "never"],
+                        "default": "auto"
                       },
                       "hasKey": {
                         "type": "boolean"
@@ -24986,7 +24996,9 @@
                     "enum": ["auto", "bearer", "x-api-key", "none"]
                   },
                   "thinkingPolicy": {
-                    "type": "string"
+                    "type": "string",
+                    "enum": ["auto", "always", "never"],
+                    "default": "auto"
                   },
                   "hasKey": {
                     "type": "boolean"
@@ -25433,7 +25445,9 @@
                       "enum": ["auto", "bearer", "x-api-key", "none"]
                     },
                     "thinkingPolicy": {
-                      "type": "string"
+                      "type": "string",
+                      "enum": ["auto", "always", "never"],
+                      "default": "auto"
                     },
                     "hasKey": {
                       "type": "boolean"
@@ -26681,7 +26695,9 @@
                         "enum": ["auto", "bearer", "x-api-key", "none"]
                       },
                       "thinkingPolicy": {
-                        "type": "string"
+                        "type": "string",
+                        "enum": ["auto", "always", "never"],
+                        "default": "auto"
                       },
                       "hasKey": {
                         "type": "boolean"
@@ -27824,7 +27840,9 @@
                         "enum": ["auto", "bearer", "x-api-key", "none"]
                       },
                       "thinkingPolicy": {
-                        "type": "string"
+                        "type": "string",
+                        "enum": ["auto", "always", "never"],
+                        "default": "auto"
                       },
                       "hasKey": {
                         "type": "boolean"
@@ -39633,7 +39651,8 @@
                 "enum": ["auto", "bearer", "x-api-key", "none"]
               },
               "thinkingPolicy": {
-                "type": "string"
+                "type": "string",
+                "enum": ["auto", "always", "never"]
               },
               "pricing": {
                 "type": "object",
@@ -40079,7 +40098,8 @@
             "enum": ["auto", "bearer", "x-api-key", "none"]
           },
           "thinkingPolicy": {
-            "type": "string"
+            "type": "string",
+            "enum": ["auto", "always", "never"]
           },
           "pricing": {
             "type": "object",

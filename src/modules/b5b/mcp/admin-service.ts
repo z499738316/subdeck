@@ -32,6 +32,7 @@ export interface AdminServiceOptions {
     name: string;
     [key: string]: unknown;
   }) => void;
+  clearEventState?: (eventType: string, eventKey: string) => void;
   toolRegistry?: unknown;
 }
 
@@ -43,6 +44,7 @@ export function createAdminService({
   dataDir = '',
   getSetting = null,
   notify = () => {},
+  clearEventState = undefined,
   toolRegistry = [],
 }: AdminServiceOptions = {}) {
   if (!db || !crypto || !upstream) {
@@ -63,7 +65,15 @@ export function createAdminService({
   const aggregations = createAggregationService({ repo, crypto, cache, dataDir, clock });
   const tools = createToolsService({ repo, cache, crypto, clock });
   const exporter = createExportService({ repo, crypto, clock });
-  const checks = createCheckService({ repo, crypto, cache, upstream, clock, notify });
+  const checks = createCheckService({
+    repo,
+    crypto,
+    cache,
+    upstream,
+    clock,
+    notify,
+    clearEventState,
+  });
   const testCall = createTestCallService({ repo, cache, crypto, upstream, clock });
 
   builtin.ensureProfiles();

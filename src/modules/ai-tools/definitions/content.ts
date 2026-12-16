@@ -102,31 +102,4 @@ export const CONTENT_DEFINITIONS = [
       },
     },
   },
-  {
-    type: 'function',
-    function: {
-      name: 'web_search',
-      description:
-        '使用用户配置的搜索服务做网页搜索，返回标题、链接、摘要和抓取时间。未配置搜索服务时返回 search_unconfigured，不会伪造结果。默认 5 条、最多 10 条；支持站点限定和时间范围；结果缓存 10 分钟。不要在查询里放 Token、密钥或隐私信息。',
-      parameters: {
-        type: 'object',
-        properties: {
-          query: { type: 'string', description: '搜索关键词' },
-          count: {
-            type: 'integer',
-            minimum: 1,
-            maximum: 10,
-            description: '返回条数，默认 5，最多 10',
-          },
-          site: { type: 'string', description: '可选，只搜索指定站点域名' },
-          freshness: {
-            type: 'string',
-            enum: ['day', 'week', 'month', 'year'],
-            description: '可选，按最近一天/一周/一月/一年过滤',
-          },
-        },
-        required: ['query'],
-      },
-    },
-  },
 ];

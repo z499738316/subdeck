@@ -99,7 +99,7 @@ export function createB5aAiChatService({
         task,
         client,
         data: toolData,
-        // 26 个工具与 chat client 共用注入 fetch 与客户端断开 signal，不走全局 fetch。
+        // 25 个工具与 chat client 共用注入 fetch 与客户端断开 signal，不走全局 fetch。
         io: { fetch: fetchImpl, signal },
         signal,
         clock,

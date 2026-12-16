@@ -49,7 +49,7 @@ export const PROFILE_DEFS = [
   {
     key: 'builder',
     name: '构建',
-    description: '读取数据，并允许抓取网页、搜索、探测与实测。',
+    description: '读取数据，并允许抓取网页、探测与实测。',
     readonly: true,
   },
   {
@@ -114,17 +114,53 @@ function profileToolNames(ctx: BuiltinContext, profileKey: unknown) {
   ).map((row) => row.tool_name);
 }
 
+function cleanupRemovedBuiltinTools(ctx: BuiltinContext) {
+  if (!ctx.tools.length) return;
+  const known = new Set(ctx.tools.map((tool) => String(tool.name)));
+  const profileRows = ctx.db
+    .prepare('SELECT profile_key, tool_name FROM mcp_profile_tools')
+    .all() as Array<{ profile_key: string; tool_name: string }>;
+  const removeProfileTool = ctx.db.prepare(
+    'DELETE FROM mcp_profile_tools WHERE profile_key = ? AND tool_name = ?',
+  );
+  for (const row of profileRows) {
+    if (PROFILE_KEYS.has(String(row.profile_key)) && !known.has(String(row.tool_name))) {
+      removeProfileTool.run(row.profile_key, row.tool_name);
+    }
+  }
+  const prefRows = ctx.db
+    .prepare('SELECT tool_name FROM mcp_tool_prefs WHERE server_id = ?')
+    .all(BUILTIN_SERVER_ID) as Array<{ tool_name: string }>;
+  const removePref = ctx.db.prepare(
+    'DELETE FROM mcp_tool_prefs WHERE server_id = ? AND tool_name = ?',
+  );
+  for (const row of prefRows) {
+    const name = String(row.tool_name);
+    if (name.startsWith(CATEGORY_PREF_PREFIX)) continue;
+    if (!known.has(name)) removePref.run(BUILTIN_SERVER_ID, name);
+  }
+}
+
 function ensureProfiles(ctx: BuiltinContext) {
   const timestamp = new Date(Number(ctx.clock())).toISOString();
-  const insertProfile = ctx.db.prepare(
-    `INSERT OR IGNORE INTO mcp_profiles (key, name, description, readonly, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+  const upsertProfile = ctx.db.prepare(
+    `INSERT INTO mcp_profiles (key, name, description, readonly, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET
+       name = excluded.name,
+       description = excluded.description,
+       readonly = excluded.readonly,
+       updated_at = excluded.updated_at
+     WHERE mcp_profiles.name <> excluded.name
+        OR mcp_profiles.description <> excluded.description
+        OR mcp_profiles.readonly <> excluded.readonly`,
   );
   const insertTool = ctx.db.prepare(
     'INSERT OR IGNORE INTO mcp_profile_tools (profile_key, tool_name, enabled) VALUES (?, ?, 1)',
   );
+  cleanupRemovedBuiltinTools(ctx);
   for (const definition of PROFILE_DEFS) {
-    insertProfile.run(
+    upsertProfile.run(
       definition.key,
       definition.name,
       definition.description,
@@ -174,25 +210,12 @@ function getCategoryPrefs(ctx: BuiltinContext) {
   return map;
 }
 
-function toolDependencyStatus(
-  ctx: { setting: (key: string, fallback?: unknown) => unknown },
-  tool: McpToolLike,
-) {
-  if (tool.name !== 'web_search') return { available: true, reason: '' };
-  const provider = String(ctx.setting('web_search_provider', '') || '').trim();
-  if (!provider) {
-    return { available: false, reason: '未配置搜索 Provider（P0 仅接口，真实搜索为 P1）' };
-  }
-  if (provider === 'searxng') {
-    return String(ctx.setting('web_search_endpoint', '') || '').trim()
-      ? { available: true, reason: '' }
-      : { available: false, reason: '搜索 Provider 未配置端点地址' };
-  }
-  return { available: false, reason: `搜索 Provider ${provider} 不可用` };
+function toolDependencyStatus(_tool: McpToolLike) {
+  void _tool;
+  return { available: true, reason: '' };
 }
 
 function builtinToolDisabledReason(
-  ctx: { setting: (key: string, fallback?: unknown) => unknown },
   tool: McpToolLike,
   prefs: Map<string, boolean>,
   categories: Map<string, boolean>,
@@ -204,7 +227,7 @@ function builtinToolDisabledReason(
     return 'token_scope';
   }
   if (!isToolEnabled(tool, prefs, categories)) return 'endpoint_switch';
-  if (!toolDependencyStatus(ctx, tool).available) return 'dependency';
+  if (!toolDependencyStatus(tool).available) return 'dependency';
   return '';
 }
 
@@ -222,7 +245,7 @@ function getEffectiveTools(
       tool.risk !== 'write' &&
       allowed.has(tool.name) &&
       isToolEnabled(tool, prefs, categories) &&
-      toolDependencyStatus(ctx, tool).available &&
+      toolDependencyStatus(tool).available &&
       (!scope || scope.has(tool.name)),
   );
 }
@@ -264,7 +287,7 @@ function getBuiltinToolState(
   const categories = getCategoryPrefs(ctx);
   return {
     tool,
-    reason: builtinToolDisabledReason(ctx, tool, prefs, categories, profile, toolScope),
+    reason: builtinToolDisabledReason(tool, prefs, categories, profile, toolScope),
   };
 }
 
@@ -332,14 +355,14 @@ export function createBuiltinService({
     listProfiles: () => listProfiles(ctx),
     getToolPrefs: (serverId?: unknown) => getToolPrefs(ctx, serverId),
     getCategoryPrefs: () => getCategoryPrefs(ctx),
-    toolDependencyStatus: (tool: McpToolLike) => toolDependencyStatus(ctx, tool),
+    toolDependencyStatus: (tool: McpToolLike) => toolDependencyStatus(tool),
     builtinToolDisabledReason: (
       tool: McpToolLike,
       prefs: Map<string, boolean>,
       categories: Map<string, boolean>,
       profile: unknown,
       toolScope: unknown,
-    ) => builtinToolDisabledReason(ctx, tool, prefs, categories, profile, toolScope),
+    ) => builtinToolDisabledReason(tool, prefs, categories, profile, toolScope),
     getEffectiveTools: (options?: { profile?: unknown; toolScope?: unknown }) =>
       getEffectiveTools(ctx, options),
     builtinToolStats: () => builtinToolStats(ctx),

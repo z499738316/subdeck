@@ -124,6 +124,7 @@ function baseValues(overrides: Partial<AiModelFormValues> = {}): AiModelFormValu
     baseUrl: 'https://api.example.com',
     models: [formRow()],
     auth: 'auto',
+    thinkingPolicy: 'auto',
     ...overrides,
   };
 }
@@ -180,6 +181,22 @@ describe('resourceToForm', () => {
     const fixture = legacyFixture();
     fixture.ai!.model = '';
     expect(resourceToForm(fixture).models).toEqual([]);
+  });
+});
+
+describe('resourceToForm · Thinking 策略', () => {
+  it('合法三值原样回读；缺失或非法值回退 auto', () => {
+    for (const thinkingPolicy of ['auto', 'always', 'never'] as const) {
+      const fixture = legacyFixture();
+      fixture.ai!.thinkingPolicy = thinkingPolicy;
+      expect(resourceToForm(fixture).thinkingPolicy).toBe(thinkingPolicy);
+    }
+    const missing = legacyFixture();
+    delete missing.ai!.thinkingPolicy;
+    expect(resourceToForm(missing).thinkingPolicy).toBe('auto');
+    const invalid = legacyFixture();
+    (invalid.ai as Record<string, unknown>).thinkingPolicy = 'sometimes';
+    expect(resourceToForm(invalid).thinkingPolicy).toBe('auto');
   });
 });
 
@@ -291,14 +308,33 @@ describe('buildAiPayload / buildUpdatePayload', () => {
     expect(payload).toMatchObject({ name: 'GPT 主力', enabled: true });
     expect(payload).not.toHaveProperty('revision');
     const ai = payload.ai as Record<string, unknown>;
-    expect(Object.keys(ai).sort()).toEqual(['auth', 'baseUrl', 'model', 'models'].sort());
+    expect(Object.keys(ai).sort()).toEqual(
+      ['auth', 'baseUrl', 'model', 'models', 'thinkingPolicy'].sort(),
+    );
     expect(ai.model).toBe('glm-4.6');
+    expect(ai.thinkingPolicy).toBe('auto');
     expect(ai).not.toHaveProperty('pricing');
     expect(ai).not.toHaveProperty('capabilities');
     expect(ai).not.toHaveProperty('typeConfig');
-    expect(ai).not.toHaveProperty('thinkingPolicy');
     expect(ai).not.toHaveProperty('allowPrivate');
     expect(ai).not.toHaveProperty('modelType');
+  });
+
+  it('thinkingPolicy 始终随 ai 提交（含 0 模型与纯 TTS）', () => {
+    const never = buildUpdatePayload(baseValues({ thinkingPolicy: 'never' }));
+    expect((never.ai as Record<string, unknown>).thinkingPolicy).toBe('never');
+    const empty = buildUpdatePayload(baseValues({ models: [], thinkingPolicy: 'always' }));
+    expect((empty.ai as Record<string, unknown>).thinkingPolicy).toBe('always');
+    const tts = buildUpdatePayload(
+      baseValues({
+        modelType: 'tts',
+        baseUrl: '',
+        models: [],
+        thinkingPolicy: 'never',
+        tts: { provider: 'openai', format: 'mp3' },
+      }),
+    );
+    expect((tts.ai as Record<string, unknown>).thinkingPolicy).toBe('never');
   });
 });
 
@@ -466,6 +502,7 @@ describe('buildTestPayload', () => {
     expect(ai).not.toHaveProperty('budget');
     expect(ai).not.toHaveProperty('capabilities');
     expect(ai).not.toHaveProperty('typeConfig');
+    expect(ai).not.toHaveProperty('thinkingPolicy');
     expect(ai).not.toHaveProperty('models');
   });
 

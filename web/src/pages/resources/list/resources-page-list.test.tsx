@@ -322,7 +322,7 @@ describe('ResourcesPageList AI 卡片统计', () => {
         typeConfig: {},
         limits: {},
         auth: 'auto',
-        thinkingPolicy: '',
+        thinkingPolicy: 'auto',
         hasKey: true,
         budget: {},
         pricing: {},

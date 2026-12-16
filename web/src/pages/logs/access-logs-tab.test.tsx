@@ -464,6 +464,33 @@ it('旧日志：不显示命中候选与上游密钥，原始键不重复', asyn
   }
 });
 
+it('流式错误：stream_error=true 显示中文行，不显示原始键', async () => {
+  const sheet = await openDetail(
+    newLogFixture({
+      id: 150,
+      detail: {
+        request_type: 'chat',
+        request_id: 'req-stream-1',
+        stream_error: true,
+        error: { type: 'upstream_error', status_code: 502 },
+      },
+    }),
+  );
+  const rows = detailMap(sheet);
+  expect(rows['流式错误']).toBe('是');
+  expect(rows['错误']).toBe('upstream_error（返回 502）');
+  expect(detailLabels(sheet)).not.toContain('stream_error');
+});
+
+it.each([
+  ['false', { request_id: 'req-stream-2', stream_error: false }],
+  ['缺失', { request_id: 'req-stream-3' }],
+])('stream_error=%s 不显示流式错误行，也不出现原始键', async (_label, detail) => {
+  const sheet = await openDetail(newLogFixture({ id: 151, detail }));
+  expect(detailMap(sheet)['流式错误']).toBeUndefined();
+  expect(detailLabels(sheet)).not.toContain('stream_error');
+});
+
 it('499 新行：回退 abort_*，显示上游密钥与中文中断行', async () => {
   const sheet = await openDetail(abort499NewFixture());
   const rows = detailMap(sheet);

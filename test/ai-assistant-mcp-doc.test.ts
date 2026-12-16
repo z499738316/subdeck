@@ -20,8 +20,8 @@ test('AI 助手/MCP 文档：结论、工具数量、鉴权与计费口径齐全
     '不会调用',
     'AI_TOOL_REGISTRY',
     'executeAiTool',
-    '26',
-    '22',
+    '25',
+    '21',
     'session',
     'Bearer',
     'scope',
@@ -36,4 +36,6 @@ test('AI 助手/MCP 文档：结论、工具数量、鉴权与计费口径齐全
 
   assert.doesNotMatch(text, /已接入\s*MCP/u, '不得声称 AI 助手已接入 MCP');
   assert.doesNotMatch(text, /已经接入\s*MCP/u, '不得声称 AI 助手已经接入 MCP');
+  assert.equal(text.includes('web_search'), false, '文档不得再包含 web_search 工具');
+  assert.equal(text.includes('search_unconfigured'), false, '文档不得再包含 search_unconfigured');
 });

@@ -24,6 +24,55 @@ interface ReadTextOptions {
   timeoutMs?: number;
 }
 
+/** 上游请求剩余总 deadline 句柄（响应头后仍覆盖响应体读取）。 */
+interface UpstreamDeadlineEntry {
+  deadlineAt: number;
+  controller: AbortController;
+  state: { timedOut: boolean };
+  release: () => void;
+}
+
+const UPSTREAM_DEADLINES = new WeakMap<object, UpstreamDeadlineEntry>();
+
+export function registerUpstreamDeadline(response: unknown, entry: UpstreamDeadlineEntry) {
+  if (response && (typeof response === 'object' || typeof response === 'function')) {
+    UPSTREAM_DEADLINES.set(response as object, entry);
+  }
+}
+
+function upstreamDeadlineOf(response: unknown) {
+  if (!response || (typeof response !== 'object' && typeof response !== 'function')) return null;
+  return UPSTREAM_DEADLINES.get(response as object) || null;
+}
+
+export function remainingUpstreamMs(response: unknown) {
+  const entry = upstreamDeadlineOf(response);
+  return entry ? Math.max(0, entry.deadlineAt - Date.now()) : undefined;
+}
+
+export function releaseUpstreamDeadline(response: unknown) {
+  upstreamDeadlineOf(response)?.release();
+}
+
+export function abortUpstreamResponse(response: unknown) {
+  const entry = upstreamDeadlineOf(response);
+  if (!entry || entry.controller.signal.aborted) return;
+  entry.controller.abort();
+}
+
+/** 读取运行时注入的超时覆盖（测试可缩短；默认值由调用方给）。 */
+export function runtimeTimeout(
+  runtime: unknown,
+  key: 'chat' | 'nonChat' | 'countTokens' | 'streamIdle' | 'asrRead',
+  fallback: number,
+) {
+  const value = (runtime as { timeouts?: Record<string, unknown> } | null | undefined)?.timeouts?.[
+    key
+  ];
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? Math.floor(number) : fallback;
+}
+
 interface RequestHeaderOptions {
   stream?: unknown;
   clientHeaders?: Record<string, string | string[] | undefined>;
@@ -74,6 +123,32 @@ export function upstreamBodyTimeoutError() {
   });
 }
 
+function effectiveReadDeadline(response: unknown, timeoutMs: number) {
+  const entry = upstreamDeadlineOf(response);
+  const localDeadline = timeoutMs > 0 ? Date.now() + timeoutMs : 0;
+  if (!entry) return localDeadline;
+  if (!localDeadline) return entry.deadlineAt;
+  return Math.min(localDeadline, entry.deadlineAt);
+}
+
+function readChunkWithDeadline(
+  reader: UpstreamBodyReader,
+  deadline: number,
+  state: { timer: ReturnType<typeof setTimeout> | null },
+) {
+  if (!deadline) return reader.read();
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) return Promise.reject(upstreamBodyTimeoutError());
+  return new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+    state.timer = setTimeout(() => reject(upstreamBodyTimeoutError()), remaining);
+    if (typeof state.timer.unref === 'function') state.timer.unref();
+    reader.read().then(resolve, reject);
+  }).finally(() => {
+    if (state.timer) clearTimeout(state.timer);
+    state.timer = null;
+  });
+}
+
 export async function readLimitedText(
   response: unknown,
   limit = ERROR_BODY_LIMIT,
@@ -81,29 +156,19 @@ export async function readLimitedText(
 ) {
   // 边界：上游响应对象来自 fetch/测试注入；base 同样直接读取 body.getReader。
   const source = response as UpstreamResponseLike;
-  if (!source.body) return '';
+  const entry = upstreamDeadlineOf(response);
+  if (!source.body) {
+    entry?.release();
+    return '';
+  }
   const reader = source.body.getReader();
   const chunks: Buffer[] = [];
   let total = 0;
-  const deadline = timeoutMs > 0 ? Date.now() + timeoutMs : 0;
-  let timer: ReturnType<typeof setTimeout> | null = null;
+  const deadline = effectiveReadDeadline(response, timeoutMs);
+  const timerState: { timer: ReturnType<typeof setTimeout> | null } = { timer: null };
   try {
     while (true) {
-      let result: ReadableStreamReadResult<Uint8Array>;
-      if (deadline) {
-        const remaining = deadline - Date.now();
-        if (remaining <= 0) throw upstreamBodyTimeoutError();
-        result = await new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
-          timer = setTimeout(() => reject(upstreamBodyTimeoutError()), remaining);
-          if (typeof timer.unref === 'function') timer.unref();
-          reader.read().then(resolve, reject);
-        });
-        if (timer) clearTimeout(timer);
-        timer = null;
-      } else {
-        result = await reader.read();
-      }
-      const { done, value } = result;
+      const { done, value } = await readChunkWithDeadline(reader, deadline, timerState);
       if (done) break;
       const chunk = Buffer.from(value);
       total += chunk.length;
@@ -116,9 +181,14 @@ export async function readLimitedText(
     }
   } catch (err) {
     await reader.cancel().catch(() => {});
+    const timedOut = Boolean(entry?.state.timedOut) || (deadline > 0 && Date.now() >= deadline);
+    if (timedOut && !(err instanceof AiUpstreamError && err.status === 504)) {
+      throw upstreamBodyTimeoutError();
+    }
     throw err;
   } finally {
-    if (timer) clearTimeout(timer);
+    if (timerState.timer) clearTimeout(timerState.timer);
+    entry?.release();
     if (typeof reader.releaseLock === 'function') reader.releaseLock();
   }
   return Buffer.concat(chunks).toString('utf8');

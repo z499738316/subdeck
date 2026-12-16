@@ -94,7 +94,7 @@ export const RESOURCE_AI = obj({
   typeConfig: {},
   limits: {},
   auth: str({ enum: ['auto', 'bearer', 'x-api-key', 'none'] }),
-  thinkingPolicy: str(),
+  thinkingPolicy: str({ enum: ['auto', 'always', 'never'], default: 'auto' }),
   hasKey: bool(),
   budget: AI_BUDGET,
   pricing: AI_PRICING,
@@ -202,7 +202,9 @@ export const RESOURCE_AI_INPUT = {
     typeConfig: {},
     limits: {},
     auth: str({ enum: ['auto', 'bearer', 'x-api-key', 'none'] }),
-    thinkingPolicy: str(),
+    // 输入契约不带 default：Fastify AJV useDefaults 会把默认值注入部分 ai 更新，
+    // 覆盖既有 thinkingPolicy；缺省默认 auto 由服务端创建/更新路径保证。
+    thinkingPolicy: str({ enum: ['auto', 'always', 'never'] }),
     pricing: AI_PRICING,
     budget: AI_BUDGET,
     apiKey: str({ maxLength: 4096 }),

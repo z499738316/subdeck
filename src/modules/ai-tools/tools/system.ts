@@ -1,3 +1,4 @@
+import { AI_PROBE_EXCLUDED_CONDITION } from '../../../shared/access-log-stats.js';
 import { ACCESS_KINDS } from '../constants.js';
 import { resolveToolData } from '../data.js';
 import type { ToolContextView, ToolDataView } from './shared.js';
@@ -33,7 +34,7 @@ const APP_HELP_SECTIONS: Array<{ topic: string; body: string }> = [
   },
   {
     topic: 'AI 助手',
-    body: 'AI 助手可以抓取公开网页、探测采集接口、读取资源和聚合结构、体检 TVBox 站点、审计规则、实测 AI 端点、汇总访问日志。所有写操作都会先生成提案，用户在界面上确认后才会写库；模型不支持工具调用时会回退到旧版 JSON 提案模式。',
+    body: 'AI 助手支持 25 个工具：12 个本地只读、9 个联网只读、4 个写提案。可以抓取公开网页、探测采集接口、读取资源和聚合结构、体检 TVBox 站点、审计规则、实测 AI 端点、汇总访问日志。所有写操作都会先生成提案，用户在界面上确认后才会写库；模型不支持工具调用时会回退到旧版 JSON 提案模式。',
   },
 ];
 
@@ -52,7 +53,7 @@ function resolveIssuesRange(args: IssuesArgsView) {
         ? 30 * 24 * 60 * 60 * 1000
         : 24 * 60 * 60 * 1000;
   const cutoff = new Date(Date.now() - spanMs).toISOString();
-  const where = ['created_at >= ?'];
+  const where = ['created_at >= ?', AI_PROBE_EXCLUDED_CONDITION];
   const params: unknown[] = [cutoff];
   if (kind) {
     where.push('kind = ?');
@@ -145,7 +146,7 @@ export function toolGetRecentIssues(args: unknown, ctx: unknown) {
     models,
     limits: { statusCounts: 20, topErrors: 15, models: 10 },
     notice:
-      '只包含聚合计数与不含查询串的公开路径；不包含 IP、User-Agent 或请求内容。日志为空不代表服务一定正常，只代表该范围内没有记录。列表已按状态码 20 条、错误 15 条、模型 10 条设上限。',
+      '只包含聚合计数与不含查询串的公开路径；不包含 IP、User-Agent 或请求内容。AI 网关的 /api/hello 探活与 GET/HEAD 网关信息、/v1/models 列表及单模型信息行不计入统计。日志为空不代表服务一定正常，只代表该范围内没有记录。列表已按状态码 20 条、错误 15 条、模型 10 条设上限。',
   };
 }
 

@@ -1,5 +1,7 @@
+import { HttpError } from '../../../infra/errors.js';
 import { HEALTH_MAX_BYTES, HEALTH_TIMEOUT_MS } from '../constants.js';
 import { resolveToolIo } from '../io.js';
+import { isToolTimeoutError } from '../read-limited.js';
 import { clipText, decodeHtmlEntities, htmlToText } from './text.js';
 import type { ToolContextView } from './shared.js';
 
@@ -214,26 +216,36 @@ export function detectCmsResponse(text: string): CmsDetection | null {
   return summary ? { summary, format: 'xml' } : null;
 }
 
+/** 探测失败文案：超时固定文案，其他只保留已脱敏的固定消息，不拼接目标信息。 */
+function probeErrorMessage(err: unknown): string {
+  if (isToolTimeoutError(err)) return '请求超时';
+  if (err instanceof HttpError) {
+    if (/超时/.test(err.message)) return '请求超时';
+    return clipText(err.message, 200);
+  }
+  const name = (err as { name?: unknown } | null | undefined)?.name;
+  return name === 'AbortError' || name === 'TimeoutError' ? '请求超时' : '请求失败';
+}
+
 /** 对单个 TVBox 采集接口做可用性探测；不抛出业务错误。 */
 export async function probeCmsSite(api: string, ctx: unknown): Promise<CmsProbeResult> {
   const started = Date.now();
+  const io = resolveToolIo(ctx as ToolContextView);
   let response;
   try {
-    response = await resolveToolIo(ctx as ToolContextView).fetchRemoteText(withAcList(api), {
+    response = await io.fetchRemoteText(withAcList(api), {
       maxBytes: HEALTH_MAX_BYTES,
-      timeoutMs: HEALTH_TIMEOUT_MS,
+      timeoutMs: io.timeoutMs ?? HEALTH_TIMEOUT_MS,
       userAgent: 'Sub-Deck AI Assistant',
       headers: {
         accept: 'application/json,application/xml,text/xml,text/plain,*/*',
       },
     });
   } catch (err) {
-    // 异常对象边界：只读取既有 message（运行期原值透传，同 base）。
-    const failureView = err as { message: unknown };
     return {
       ok: false,
       latencyMs: Date.now() - started,
-      error: clipText(failureView.message, 200),
+      error: probeErrorMessage(err),
     };
   }
 

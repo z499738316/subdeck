@@ -1,4 +1,5 @@
 import { hasMeaningfulUpstreamError } from '../../../shared/ai/protocol/index.js';
+import { STREAM_IDLE_TIMEOUT_MS } from '../constants.js';
 import type { AiJsonObject, AiOpenAiUsage, AiTokenUsage } from '../../../types/ai.js';
 import { AiUpstreamError } from '../errors.js';
 import { readResponseText, sanitizeUpstreamError } from '../http.js';
@@ -139,11 +140,17 @@ function markOpenAiChunkMetrics(
   );
 }
 
+function resolveStreamIdle(value: unknown) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? Math.floor(number) : STREAM_IDLE_TIMEOUT_MS;
+}
+
 export {
   beginSseResponse,
   isEventStreamResponse,
   markOpenAiChunkMetrics,
   parseUpstreamJsonText,
   readUpstreamJson,
+  resolveStreamIdle,
   writeSyntheticSse,
 };

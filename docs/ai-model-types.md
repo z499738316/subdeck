@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-14
+updated: 2026-12-16
 canonical_for: ["ai-model-types"]
 supersedes: []
 ---
@@ -78,7 +78,7 @@ AI 聚合 `config = { mode, targets[], budget? }`：
 | `/v1/embeddings` | embedding | `input` 数组原样透传，响应向量与 `usage.prompt_tokens` 入账 |
 | `/v1/rerank` | rerank | `query` / `documents` 原样透传；上游缺字段仍透传 |
 | `/v1/audio/speech` | tts | 二进制音频原样返回，保留 `content-type` / `content-length`；上游 200 但返回 JSON 时按 JSON 透传 |
-| `/v1/audio/transcriptions` | asr | multipart 原字节与 boundary 透传；上限 25MB |
+| `/v1/audio/transcriptions` | asr | 解析后重建 multipart 转发；累计原始请求体上限 25MB、读取 deadline 60s |
 | `/v1/images/generations` | image | JSON 原样透传；`data.length` 优先于请求 `n` |
 | `/v1/videos` | video | 创建任务；响应中的 `url` / `content_url` / `video_url` 改写为 Sub-Deck 下载地址 |
 | `/v1/moderations` | moderation | JSON 原样透传；`usage.prompt_tokens` 入账 |
@@ -87,16 +87,17 @@ AI 聚合 `config = { mode, targets[], budget? }`：
 
 ### 3.1 视频三段式与 HMAC ID
 
-- 创建：`POST /v1/videos` 成功后返回 `id = sdv1.<base64url(payload)>.<base64url(sig)>`。`payload` 含资源 ID `r`、上游任务 ID `u`、签发时间 `t`、命中模型行 `m` 与创建时的对外名 `n`；签名密钥由 `secret.key` 派生并截断，使用 HMAC-SHA256。查询/下载从签名取映射名写日志（旧签名无 `n` 回退 `mappings[0]`），上游名不变。
+- 创建：`POST /v1/videos` 成功后返回 `id = sdv1.<base64url(payload)>.<base64url(sig)>`。`payload` 固定字段顺序（v2）：版本 `v=2`、签发聚合 ID `a` 与 slug `s`、资源 ID `r`、上游任务 ID `u`、签发时间 `t`、命中模型行索引 `m`、该行上游模型名 `w`、创建时的对外名 `n`；签名密钥由 `secret.key` 派生并截断，使用 HMAC-SHA256。验签必须同时匹配当前聚合 ID/slug、资源、启用且可服务的同一视频行与对外名；查询/下载从签名取对外名写日志，上游名不变。
 - 查询：`GET /v1/videos/{id}`；下载：`GET /v1/videos/{id}/content`。
 - 只接受 `GET`；`HEAD` 返回 405 + `Allow: GET, OPTIONS`；不支持 `Range`。
 - 下载流式转发，不缓存、不落盘，单次上限 512MB；保留上游 `content-type`。
-- 跨聚合、被篡改、格式错误、缺字段、资源移除 / 停用、旧前缀 ID 一律 404；除上游任务过期外不触达上游。
+- 跨聚合、被篡改、格式错误、缺字段或旧版未绑定聚合的签名、资源移除 / 停用、行停用/变更/删除、聚合不再包含该资源或行、行不匹配签发行一律 404，不回落其他行、不触达上游；旧版已签发的视频任务 ID 升级后统一失效（不迁移）。
 - 不建任务表；创建成功计费一次，查询与下载不计费；后续失败不退款。
 
 ### 3.2 ASR 与 TTS
 
-- ASR：只接受 `multipart/form-data`（否则 415）；请求体上限 25MB，超限 413；两种情况都不触达上游。原始字节、boundary 与字段值原样转发。响应 JSON 原样返回；日志不写音频内容、转写文本或 `speakers[].speaker_id`。
+- ASR：只接受 `multipart/form-data`（否则 415）；累计读取原始请求体超过 25MB（无论是否声明 Content-Length）立即中止并返回 413「请求体过大」；从开始读取 multipart 起超过 60 秒未读完立即中止并返回 408「ASR 上传超时」（`error.code=asr_upload_timeout`）；两种情况均使用 OpenAI 错误信封、不触达上游并释放并发与在途内存。缺文件/多文件/重复 `model` 保持 400。网关解析后重建 multipart 转发：其他字段名/值、唯一音频文件字节/文件名/MIME 保持语义一致，`model` 改写为命中行上游模型名（缺则补，重复 400），boundary 与 part 顺序由网关重建，不保证原字节/boundary 透传。响应 JSON 原样返回；日志不写音频内容、转写文本或 `speakers[].speaker_id`。
+- 上游超时与流式 idle：按类型既有超时从请求开始计算，覆盖响应头与响应体读取；到期立即中止上游、不输出半截 JSON，返回协议对应固定脱敏 504（文案不泄漏上游 URL/host/key/正文），不误计费或计单位用量。流式响应（SSE 与视频内容二进制流）收到响应头后不设总时长上限，但任意连续 120 秒无新数据即中止上游：SSE 输出协议对应脱敏错误帧（Anthropic `event: error` / OpenAI 错误帧 / Responses `event: error`），访问日志 `detail.stream_error=true`、采样错误类别 `stream_mid_error`，流开始后不故障转移、不计费/不写费用键/不计单位用量；二进制流关闭连接且不作为成功完成。`count_tokens` 整次上游请求（含响应体）受 10 秒总 deadline 约束，超时回退本地估算 200（带 `x-subdeck-token-estimate: 1`）并记录负缓存/冷却。
 - TTS：端点类型固定 `audio-speech`，由资源级 `typeConfig.provider` 选择 `openai` / `azure` / `volcengine-v1` / `volcengine-v3` / `minimax`。仅当资源类型为 `tts` 或至少一行模型的有效类型为 `tts` 时，编辑器在「基础信息」显示资源级「TTS 上游配置」并可读写白名单字段；非 TTS 资源不显示、不写 `typeConfig` 并保留旧值。`provider` 必选且五选一；可选字段 `defaultVoice`、`format`、`sampleRate`、`authMode`、`resourceId`、`protocol`、`cluster`、`apiVersion` 按 provider 生效（字段范围与默认值：`format` openai/azure/volcengine-v1 支持 `mp3/opus/aac/flac/wav/pcm`，volcengine-v3 支持 `mp3/pcm/opus/ogg_opus`，minimax 支持 `mp3/pcm/flac/wav`；`sampleRate` 8000/16000/22050/24000/32000/44100/48000；`authMode` new-console/legacy；`resourceId` 默认 `seed-tts-2.0`；`cluster` 默认 `volcano_tts`；`apiVersion` 默认 `2024-02-15-preview`；`defaultVoice` ≤128 字符且无控制字符）。`protocol` 仅支持 `http-chunked`，不支持 `sse`：不提供 `sse` 可选项，提交 `sse` 保存时拒绝并给出字段错误。五 provider 全部走同一条适配链路：网关负责路径、鉴权、请求字段与响应二进制化；完整音频缓冲成功后才返回，不返回半截音频、不落盘、不转码。成功响应只包含音频字节，没有 JSON 包装/base64 文本/302。
 - TTS provider 摘要：OpenAI 用 Bearer 与 `/v1/audio/speech`；Azure 用 `api-key` 与 deployment URL；火山 v1 用 `appid|access_token` 与 `/api/v1/tts`；火山 v3 用 `X-Api-Key`（new-console 仅单 Key）或 `X-Api-App-Id`+`X-Api-Access-Key`（legacy）、`X-Api-Resource-Id` 与 NDJSON 结束码 `20000000`；MiniMax 用 `voice_setting` / `audio_setting`，响应 hex 音频解码，http(s) URL 统一返回 502 且 0 计费。
 - TTS 限额：所有 provider 统一 `input` ≤300 个 Unicode 码点；空/纯空白或超限返回 400，均不触达上游。超时 120 秒（504）、音频 32MB / 原始响应 48MB / NDJSON 单行 8MB（502）。缺少/未知 `provider`、迁移未完成与 provider 专属字段非法均显式 4xx/502（重存场景固定 `error.code=tts_resource_needs_resave`），不静默降级。
@@ -153,14 +154,14 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
 
 | 变量 | 含义 |
 |---|---|
-| `chars` | 输入文本字符数 |
-| `audioSeconds` | 音频时长（秒） |
-| `images` | 图片张数 |
-| `videoSeconds` | 视频时长（秒） |
-| `units` | 本次计费单位用量（按当前单位换算前） |
-| `requests` | 成功请求次数，通常为 1 |
+| `chars` | 输入字符数（非对话） |
+| `audioSeconds` | 音频时长秒数（非对话） |
+| `images` | 图片张数（非对话） |
+| `videoSeconds` | 视频时长秒数（非对话） |
+| `units` | 命中行计费单位换算前用量（非对话；按命中行单位取 characters / audio_seconds / images / video_seconds / tokens / requests；tokens 优先上游 tokens 否则计费输入+输出，requests 为 1 次成功请求） |
+| `requests` | 成功请求次数（非对话），通常为 1 |
 
-旧变量（`p`、`c`、`cr`、`cc`、`len`、时间 / 节假日变量）与历史求值结果不变；未知变量仍报错。对话模型的新变量为 0。表达式在服务端按白名单解析求值，不执行任意代码。
+旧变量（`p`、`c`、`cr`、`cc`、`len`、时间 / 节假日变量）与历史求值结果不变；未知变量仍报错。对话模型的新变量（`chars`/`audioSeconds`/`images`/`videoSeconds`/`units`/`requests`）保持 0。非对话模型表达式 `units` 取命中行计费单位换算前实际用量；缺少用量的单位按既有未知/估算规则，不把 0 当真实费用；历史日志定格不回算。表达式在服务端按白名单解析求值，不执行任意代码。
 
 ### 4.5 预算
 
@@ -180,7 +181,7 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
 - `ai.channels[]` 新增 `modelType` 与 `units`（含上述字段）。
 - **统计只读定格费用（AI-3）**：渠道行费用 = 计费行合法定格 `cost` 之和；没有合法定格金额的计费行（`cost` 缺失或非法、`cost_unknown`、无键行）按「费用未知」计入 `costUnknownRequests` 与 `costTotalRequests`，不按当前价格回算；未计费行（`cost_unbilled`）在费用统计里视同不存在；非计费行即使带费用键也不计入。`costEvaluatedRequests` 是有合法定格金额的行数，`expressionErrorRequests` 固定 0。改价只影响之后的请求。统计接口不返回 `legacyCostRequests`、`holidayDataMissingYears` 与渠道行 `missingYears`；`holidayData` 保留。
 - **用量报表导出与预测（4.11.0）**：`GET /api/v1/ai/usage` 每行追加只读 `prediction`（status/percent/projectedTokens/projectedCost/limitAt/elapsedPercent），按北京时间自然日/月已过时间线性外推；percent 允许 >100%，与现有 0–100 截断的 `percent` 分开展示；不写库、不进通知/审计、不影响 429/warn。`GET /api/v1/ai/usage/export?section=budget|channels` 分别导出「预算与限额」与「渠道与模型明细」聚合报表：预算跨分页导出全部已配置预算作用域，渠道导出全部渠道·模型组合（可选 channel+model 只导一组）；UTF-8 BOM/CRLF/公式前缀防护，上限 20,000 行，`X-Export-Rows`/`X-Export-Truncated` 标记；不导出逐请求访问日志、采样数据、通知或审计。
-- **请求采样（4.11.0）**：默认关闭的管理端排障能力。只记录鉴权通过的 `/ai` 推理请求的脱敏摘要（计数、枚举、清洗后的名称与 token 数），不记录 prompt/响应正文/SSE/工具内容/密钥/IP/UA/URL；每小时上限与总量上限由数据库内事务保证，写入失败丢弃样本。采样数据不进入用量统计、预算计数、访问日志、审计或通知；详见 `docs/usage.md`。
+- **请求采样（4.11.0）**：默认关闭的管理端排障能力。只记录鉴权通过的 `/ai` 推理请求的脱敏摘要（计数、枚举、清洗后的名称与 token 数、按真实响应载荷记录的 `responseType`：SSE→`sse`、JSON 含 ASR/Image/Video 与 TTS JSON/错误→`json`、原始二进制音频→`binary`、未写出响应即断开/失败→空串，详情显示中文映射 JSON / SSE / 二进制 / —，历史样本不回填），不记录 prompt/响应正文/SSE/工具内容/密钥/IP/UA/URL；每小时上限与总量上限由数据库内事务保证，写入失败丢弃样本。采样数据不进入用量统计、预算计数、访问日志、审计或通知；详见 `docs/usage.md`。
 - **上线清理**：本版本上线时由发版任务在切完新镜像后清空既有 `access_logs`（AI 调用与订阅 / 公开链接访问）与 `ai_usage_counters`，保留 `audit_logs`；清理前先备份。统计从空开始，不回填、不兼容上线前的调用记录。
 - 统计页新增独立「按单位用量（非对话模型）」卡片与 10 列明细表（渠道、模型、类型、字符、音频秒、图片、视频秒、请求、估算·未知、预估费用），支持按渠道 · 模型筛选；原有 Token 表保持 10 列与旧汇总不变。
 - 单位用量只统计非对话推理 `POST` 且 2xx 的记录；GET 查询 / 下载、非 2xx、`stream_error` 不计入。
@@ -230,6 +231,13 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
 - 旧资源写 `merged_into = 新资源 id` 归档，不物理删除；资源列表/计数与 AI 工具列表隐藏归档行，按 id 的详情/版本历史仍可读。
 - 所有 `kind='ai'` 聚合的 `config.targets` 直接重映射旧 resourceId→新 id，按 `(resourceId, model, type)` 去重并保留 max priority / max weight；`mode`/`budget`/旧 `modelIds/strategy/failover/modelWeights` 原样保留。
 - 全部写入同一事务；失败回滚且不写 marker，下次启动重试；二次启动零变化。备份沿用发布口径转换在同一次启动中生成的备份，不重复大备份。
+
+### 4.12 Thinking 策略（资源级）
+
+- 资源级字段 `ai.thinkingPolicy` 三值枚举：`auto`（界面「跟随全局阈值（默认）」，默认值）/ `always`（「总是注入 disabled」）/ `never`（「从不注入」）；仅对 Anthropic 上游生效。
+- 新建 AI 模型弹窗与资源编辑器「基础信息」提供同一三选项控件；新建默认 `auto`，编辑回读已存值（旧资源缺失或非法值显示 `auto`）；保存任意字段都携带当前 `ai.thinkingPolicy`，不会重置或丢失；非法值提交 API 返回 422 并指向 `ai.thinkingPolicy`。
+- 五级优先级：全局紧急覆盖 > 资源 `thinkingPolicy` > 设置页模式/阈值 > 环境变量 `AI_THINKING_MODE`/`AI_THINKING_MIN_MAX_TOKENS` > 代码默认（off / 1024）；客户端显式 `thinking` 始终原样透传，OpenAI 上游永不注入。
+- TTS 资源级 `typeConfig.protocol` 仅支持 `http-chunked`：UI 无可选 `sse`，保存 `sse` 返回 422（指向 `body.ai.typeConfig.protocol`），历史库遗留 `sse` 资源运行拒绝且不触达上游；默认 `http-chunked`。
 
 ## 5. 资源字段与版本快照
 

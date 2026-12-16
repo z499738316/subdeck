@@ -3,7 +3,7 @@ import { normalizeRuleType, RULE_TYPE_PROXY } from '../../legado/rules/index.js'
 import { FETCH_MAX_BYTES, FETCH_TIMEOUT_MS, INSPECT_OUTPUT_MAX_CHARS } from '../constants.js';
 import { resolveToolIo } from '../io.js';
 import { commonApiGuesses, extractApiCandidates } from './cms.js';
-import { fetchTextWithSafety, redactSecrets, toolError } from './fetch.js';
+import { fetchTextWithSafety, redactSecrets, remoteFetchFailure, toolError } from './fetch.js';
 import { extractHtmlNodes, nodeText, parseHtmlAttributes } from './html.js';
 import { analyzeRuleText } from './rules-audit.js';
 import { resolveTargetResource, type ResourceView, type ToolContextView } from './shared.js';
@@ -65,14 +65,20 @@ export async function toolInspectSite(args: unknown, ctx: unknown) {
   const view = args as InspectArgsView;
   const url = String(view.url ?? '').trim();
   if (!url) return { ok: false, error: '缺少 url' };
-  const response = await resolveToolIo(ctx as ToolContextView).fetchRemoteText(url, {
-    maxBytes: FETCH_MAX_BYTES,
-    timeoutMs: FETCH_TIMEOUT_MS,
-    userAgent: 'Sub-Deck AI Assistant',
-    headers: {
-      accept: 'text/html,application/xhtml+xml,application/json,text/plain,*/*',
-    },
-  });
+  const io = resolveToolIo(ctx as ToolContextView);
+  let response;
+  try {
+    response = await io.fetchRemoteText(url, {
+      maxBytes: FETCH_MAX_BYTES,
+      timeoutMs: io.timeoutMs ?? FETCH_TIMEOUT_MS,
+      userAgent: 'Sub-Deck AI Assistant',
+      headers: {
+        accept: 'text/html,application/xhtml+xml,application/json,text/plain,*/*',
+      },
+    });
+  } catch (err) {
+    return remoteFetchFailure(err);
+  }
   const cms = detectCms(response.text);
   const candidates = extractApiCandidates(response.text, response.finalUrl);
   return {
@@ -132,23 +138,18 @@ async function fetchInspectedPage(url: string, ctx: ToolContextView): Promise<In
   let fetched: TextFetchResult;
   try {
     fetched = await fetchTextWithSafety(url, {
-      timeoutMs: FETCH_TIMEOUT_MS,
       maxBytes: 512 * 1024,
       io: resolveToolIo(ctx),
     });
   } catch (err) {
     if (err instanceof HttpError) {
-      return {
-        ok: false,
-        error: toolError(
-          /内网|本地|阻止/.test(err.message) ? 'target_blocked' : 'invalid_arguments',
-          err.message,
-        ),
-      };
+      const failure = remoteFetchFailure(err);
+      if (failure.error_code === 'upstream_error' && err.status < 500) {
+        return { ok: false, error: toolError('invalid_arguments', err.message) };
+      }
+      return { ok: false, error: failure };
     }
-    // 异常对象边界：只按既有 message 分支读取（运行期原值透传，同 base）。
-    const failureView = err as { message?: string } | null | undefined;
-    return { ok: false, error: toolError('upstream_error', failureView?.message || '抓取失败') };
+    return { ok: false, error: toolError('upstream_error', '抓取失败') };
   }
   if (fetched.ok === false) return { ok: false, error: fetched };
   if (fetched.status >= 400) {

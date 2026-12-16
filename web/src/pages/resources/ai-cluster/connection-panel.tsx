@@ -10,6 +10,7 @@ import { FormField } from '@/components/common/form-field';
 import { SectionPanel } from '@/components/common/section-panel';
 import { StatusLamp } from '@/components/common/status-lamp';
 import { ttsBaseUrlRule } from '../ai-model/tts-config';
+import { ThinkingPolicyField } from './thinking-policy-field';
 import type { ClusterEditor } from './use-cluster-editor';
 import { clusterConnectionView, clusterKeyLabel, clusterMissingReasons } from './connection-status';
 
@@ -93,6 +94,27 @@ function AuthPicker({ editor }: { editor: ClusterEditor }) {
   );
 }
 
+function ThinkingPolicyColumn({ editor }: { editor: ClusterEditor }) {
+  const error = editor.form.formState.errors.thinkingPolicy?.message;
+  return (
+    <Controller
+      control={editor.form.control}
+      name="thinkingPolicy"
+      render={({ field }) => (
+        <ThinkingPolicyField
+          id="connection-thinking-policy"
+          value={field.value}
+          onChange={field.onChange}
+          onBlur={field.onBlur}
+          error={error}
+          testId="connection-thinking-policy"
+          dataField="thinkingPolicy"
+        />
+      )}
+    />
+  );
+}
+
 export function ConnectionPanel({ editor }: { editor: ClusterEditor }) {
   return (
     <SectionPanel
@@ -105,6 +127,7 @@ export function ConnectionPanel({ editor }: { editor: ClusterEditor }) {
         <StatusRow editor={editor} />
         <BaseUrlField editor={editor} />
         <AuthPicker editor={editor} />
+        <ThinkingPolicyColumn editor={editor} />
       </div>
     </SectionPanel>
   );

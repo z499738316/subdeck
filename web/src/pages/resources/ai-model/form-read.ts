@@ -19,6 +19,7 @@ import {
 import { mappingsOf } from '@/lib/ai-model-mappings';
 import { readRowBudget } from '@/lib/ai-model-budget';
 import { defaultBillingUnit, defaultUnitSize, normalizeModelType } from './constants';
+import { normalizeThinkingPolicy } from './thinking-policy';
 import type {
   AiModelFormValues,
   AiModelRowValues,
@@ -253,6 +254,7 @@ export function resourceToForm(resource: ResourceView): AiModelFormValues {
     baseUrl: String(ai?.baseUrl ?? ''),
     models: readModelRows(ai),
     auth: ai?.auth === 'none' ? 'none' : 'auto',
+    thinkingPolicy: normalizeThinkingPolicy(ai?.thinkingPolicy),
   };
   // 仅含 TTS 行时回读资源级 typeConfig 白名单；非 TTS 保持只读旧值、不进表单。
   values.tts = hasTtsRows(values) ? readTtsConfigFromTypeConfig(ai?.typeConfig) : emptyTtsConfig();

@@ -32,7 +32,6 @@ const TOOL_SPEC_ORDER = [
   'get_app_help',
   'fetch_raw',
   'inspect_page_structure',
-  'web_search',
   'read_resource_content',
   'validate_resource',
   'test_tvbox_site',

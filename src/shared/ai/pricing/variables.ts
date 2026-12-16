@@ -65,9 +65,12 @@ function unitUsageOf(usage: AiUsageRow = {}, billableInput = 0, output = 0) {
   if (usage.billingUnits !== undefined && usage.billingUnits !== null) {
     units = unitQuantity(usage.billingUnits);
   } else if (info) {
+    const sourceTokens = unitQuantity(source.tokens);
     units =
       info.metric === 'tokens'
-        ? billableInput + output
+        ? sourceTokens > 0
+          ? sourceTokens
+          : billableInput + output
         : unitQuantity(source[info.counter] ?? source[info.metric]);
   }
   return { characters, audioSeconds, images, videoSeconds, requests, units };

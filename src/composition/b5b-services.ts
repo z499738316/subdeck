@@ -195,6 +195,25 @@ function buildMcpNotificationPayload(event: NotifyEvent | null): McpNotification
 }
 
 /** 通知 seam 归一：函数 / 对象 .dispatch / 对象 .handle；未注入时 no-op。 */
+/** 恢复成功清理事件状态 seam：仅注入对象带方法且通知启用时接线。 */
+interface EventStateCleaner {
+  clearEventState?: (eventType: string, eventKey: string) => unknown;
+}
+
+function buildClearEventState(
+  notification: unknown,
+  notificationsEnabled: boolean,
+): ((eventType: string, eventKey: string) => void) | undefined {
+  if (notificationsEnabled !== true) return undefined;
+  if (!notification || typeof notification !== 'object') return undefined;
+  const cleaner = notification as EventStateCleaner;
+  if (typeof cleaner.clearEventState !== 'function') return undefined;
+  const clear = cleaner.clearEventState.bind(cleaner);
+  return (eventType: string, eventKey: string) => {
+    clear(eventType, eventKey);
+  };
+}
+
 export function createB5bNotificationAdapter(delivery: unknown): (event: NotifyEvent) => void {
   let dispatch: ((payload: McpNotificationPayload) => void) | null = null;
   if (typeof delivery === 'function') {
@@ -284,6 +303,21 @@ interface CreateB5bOptions {
   heartbeatMs?: number;
 }
 
+function requireB5bDb(db: PlatformDatabase | undefined): PlatformDatabase {
+  if (!db) throw new Error('createB5bServices 需要 db');
+  return db;
+}
+
+function requireB5bCrypto(crypto: McpCryptoPort | null | undefined): McpCryptoPort {
+  if (
+    !crypto ||
+    (typeof crypto.encryptSecret !== 'function' && typeof crypto.decryptSecret !== 'function')
+  ) {
+    throw new Error('createB5bServices 需要 crypto 端口');
+  }
+  return crypto;
+}
+
 export function createB5bServices({
   db,
   crypto = null,
@@ -301,31 +335,27 @@ export function createB5bServices({
   spawnImpl = null,
   heartbeatMs = undefined,
 }: CreateB5bOptions = {}) {
-  if (!db) throw new Error('createB5bServices 需要 db');
-  if (
-    !crypto ||
-    (typeof crypto.encryptSecret !== 'function' && typeof crypto.decryptSecret !== 'function')
-  ) {
-    throw new Error('createB5bServices 需要 crypto 端口');
-  }
-  const mcpCrypto = createMcpCrypto(crypto);
+  const database = requireB5bDb(db);
+  const mcpCrypto = createMcpCrypto(requireB5bCrypto(crypto));
   const upstream = createUpstreamPort({ fetchImpl, dataDir, clock, WebSocketImpl, spawnImpl });
   const notify =
     notificationsEnabled === true ? createB5bNotificationAdapter(notification) : () => {};
+  const clearEventState = buildClearEventState(notification, notificationsEnabled);
   const admin = createAdminService({
-    db,
+    db: database,
     crypto: mcpCrypto,
     upstream,
     clock,
     dataDir,
     getSetting,
     notify,
+    clearEventState,
     toolRegistry: aiTools.AI_TOOL_REGISTRY,
   });
   const gateway = createMcpGateway({
     admin,
     aiTools,
-    toolData: toolData || defaultToolData(db, getSetting),
+    toolData: toolData || defaultToolData(database, getSetting),
     fetchImpl,
     toolAssertSafeUrl,
     auditWriter,

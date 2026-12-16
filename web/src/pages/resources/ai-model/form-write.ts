@@ -110,6 +110,7 @@ export function buildAiPayload(values: AiModelFormValues): JsonObject {
     models,
     model: primaryMappingOfRows(values.models),
     auth: values.auth,
+    thinkingPolicy: values.thinkingPolicy,
   };
   if (hasTtsRows(values)) ai.typeConfig = ttsConfigToPayload(values.tts);
   return ai;

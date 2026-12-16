@@ -48,6 +48,8 @@ type ToolConfig = {
 };
 type ProfileInfo = {
   key: string;
+  name: string;
+  description: string;
   available: boolean;
   readonly: boolean;
   scopes: string[];
@@ -96,17 +98,17 @@ type AuditItem = {
  * fetch 桩，不触网、不调用真实上游。
  */
 
-const TOOL_TOTAL = 26;
-const TOOL_EXPOSED = 22;
+const TOOL_TOTAL = 25;
+const TOOL_EXPOSED = 21;
 const TOOL_READONLY = 12;
 const TOOL_AVAILABLE = 21;
 const CATEGORY_ORDER = ['resource', 'content', 'check', 'subscription', 'ai', 'system', 'admin'];
 const PROFILE_KEYS = ['readonly', 'builder', 'full', 'admin'];
 const PROFILE_TOOL_COUNTS: Record<string, number> = {
   readonly: 12,
-  builder: 22,
-  full: 22,
-  admin: 22,
+  builder: 21,
+  full: 21,
+  admin: 21,
 };
 
 const instanceDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-mcp-tools-export-'));
@@ -212,7 +214,7 @@ async function auditTotal(label: string) {
 
 /* ---------------------- 工具注册表与 Profile 口径 ---------------------- */
 
-test('工具注册表口径：26/22/12/21 与 7 分类', async () => {
+test('工具注册表口径：25/21/12/21 与 7 分类', async () => {
   await renewInstance();
   const config = await getTools();
   assert.equal(config.totalToolCount, TOOL_TOTAL);
@@ -240,13 +242,18 @@ test('工具注册表口径：26/22/12/21 与 7 分类', async () => {
   );
   assert.deepEqual(Object.fromEntries(config.categories.map((i) => [i.id, i.exposedCount])), {
     resource: 6,
-    content: 6,
+    content: 5,
     check: 4,
     subscription: 1,
     ai: 3,
     system: 2,
     admin: 0,
   });
+  assert.equal(
+    config.tools.some((tool) => tool.name === 'web_search'),
+    false,
+    'web_search 已下线',
+  );
   const admin = config.categories.find((item) => item.id === 'admin');
   assert.ok(admin, '必须包含 admin 分类');
   assert.equal(admin.triState, 'off');
@@ -268,6 +275,8 @@ test('Profile 口径：4 个 Profile 与 preview 工具集一致', async () => {
     assert.deepEqual(profile.scopes, ['read'], profile.key);
     assert.equal(profile.toolCount, PROFILE_TOOL_COUNTS[profile.key], profile.key);
   }
+  const builder = (profiles.body.data as ProfileInfo[]).find((item) => item.key === 'builder');
+  assert.equal(builder?.description, '读取数据，并允许抓取网页、探测与实测。');
 
   const enabled = config.tools.filter((tool) => tool.enabled && tool.dependencyAvailable);
   for (const key of PROFILE_KEYS) {
@@ -285,6 +294,11 @@ test('Profile 口径：4 个 Profile 与 preview 工具集一致', async () => {
       `preview ${key} 工具集`,
     );
     assert.ok(preview.body.data.tools.every((tool: ToolInfo) => tool.permission === 'read'));
+    assert.equal(
+      preview.body.data.tools.some((tool: ToolInfo) => tool.name === 'web_search'),
+      false,
+      `preview ${key} 不含 web_search`,
+    );
     assert.match(preview.body.data.notice, /实际可见工具/);
   }
   assert.equal((await expectJson('/api/v1/mcp/preview?profile=readonly', 200)).body.data.count, 12);

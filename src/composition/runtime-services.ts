@@ -73,6 +73,7 @@ const SERVICE_OPTION_KEYS = [
   'b5aSamplingRandom',
   'b5aSamplingSink',
   'b5aSamplingStore',
+  'b5aTimeouts',
   'b5bClock',
   'b5bWebSocketImpl',
   'b5bSpawnImpl',
@@ -82,7 +83,7 @@ const SERVICE_OPTION_KEYS = [
   'backupAutoDeps',
 ];
 
-/** 组合根服务选项：38 个 SERVICE_OPTION_KEYS + authService，字段类型来自各域工厂 seam。 */
+/** 组合根服务选项：39 个 SERVICE_OPTION_KEYS + authService，字段类型来自各域工厂 seam。 */
 export interface RuntimeServiceOptions {
   db?: PlatformDatabase | null;
   dataDir?: string;
@@ -119,6 +120,7 @@ export interface RuntimeServiceOptions {
   b5aSamplingRandom?: (() => number) | null;
   b5aSamplingSink?: unknown;
   b5aSamplingStore?: unknown;
+  b5aTimeouts?: B5aAppOptions['b5aTimeouts'];
   b5bClock?: (() => number) | null;
   b5bWebSocketImpl?: B5bWebSocketPort;
   b5bSpawnImpl?: B5bSpawnPort;
@@ -303,6 +305,7 @@ interface B5RuntimeOptions {
   b5aSamplingRandom: (() => number) | null;
   b5aSamplingSink: unknown;
   b5aSamplingStore: unknown;
+  b5aTimeouts: B5aAppOptions['b5aTimeouts'];
   b5bClock: (() => number) | null;
   b5bWebSocketImpl: B5bWebSocketPort | null;
   b5bSpawnImpl: B5bSpawnPort;
@@ -319,6 +322,7 @@ function b5RuntimeOptions(options: RuntimeServiceOptions): B5RuntimeOptions {
     b5aSamplingRandom: options.b5aSamplingRandom ?? null,
     b5aSamplingSink: options.b5aSamplingSink ?? null,
     b5aSamplingStore: options.b5aSamplingStore ?? null,
+    b5aTimeouts: options.b5aTimeouts ?? null,
     b5bClock: options.b5bClock ?? null,
     b5bWebSocketImpl: options.b5bWebSocketImpl ?? null,
     b5bSpawnImpl: options.b5bSpawnImpl ?? null,

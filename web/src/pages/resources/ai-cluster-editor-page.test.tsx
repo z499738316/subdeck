@@ -87,6 +87,7 @@ interface FixtureOptions {
   typeConfig?: unknown;
   auth?: 'auto' | 'none';
   hasKey?: boolean;
+  thinkingPolicy?: NonNullable<ResourceView['ai']>['thinkingPolicy'];
   pricingConfigured?: boolean;
 }
 
@@ -138,7 +139,7 @@ function fixtureAi(options: FixtureOptions = {}): NonNullable<ResourceView['ai']
     typeConfig: options.typeConfig ?? {},
     limits: {},
     auth: options.auth ?? 'auto',
-    thinkingPolicy: 'auto',
+    thinkingPolicy: options.thinkingPolicy ?? 'auto',
     hasKey: options.hasKey ?? true,
     budget: {
       enabled: false,
@@ -411,6 +412,12 @@ async function setSelect(select: HTMLSelectElement, value: string): Promise<void
 function ttsField<T extends HTMLElement = HTMLInputElement>(name: string): T {
   const found = container.querySelector<T>(`#tts-field-${name}`);
   if (!found) throw new Error(`缺少 TTS 字段：${name}`);
+  return found;
+}
+
+function thinkingPolicySelect(): HTMLSelectElement {
+  const found = container.querySelector<HTMLSelectElement>('#connection-thinking-policy');
+  if (!found) throw new Error('缺少 Thinking 策略字段');
   return found;
 }
 
@@ -899,15 +906,8 @@ function expectSavedModelPayload(ai: Record<string, unknown>): void {
     { name: 'Anthropic', type: 'anthropic', path: '/v1/messages', method: 'POST' },
   ]);
   expect(ai.model).toBe('gpt-4o');
-  const legacyKeys = [
-    'capabilities',
-    'thinkingPolicy',
-    'allowPrivate',
-    'pricing',
-    'budget',
-    'apiKey',
-    'clearKey',
-  ];
+  expect(ai.thinkingPolicy).toBe('auto');
+  const legacyKeys = ['capabilities', 'allowPrivate', 'pricing', 'budget', 'apiKey', 'clearKey'];
   expectNoLegacyAiKeys(ai, legacyKeys);
   // 非 TTS 资源不写 typeConfig（TTS 资源见下方 TTS 用例）。
   expectNoLegacyAiKeys(ai, ['typeConfig']);
@@ -1390,6 +1390,124 @@ describe('TTS 上游配置 · Azure 资源域名必填', () => {
       5000,
     );
     expect(element('resource-editor-header').textContent).toContain('配置不完整');
+  });
+});
+
+describe('Thinking 策略 · 回显', () => {
+  it('基础信息回显三值、选项文案与 hint', async () => {
+    let first = true;
+    for (const value of ['auto', 'always', 'never'] as const) {
+      if (first) await renderPage(fixture({ thinkingPolicy: value }));
+      else await rerenderPage(fixture({ thinkingPolicy: value }));
+      first = false;
+      await clickTab('tab-basic');
+      const select = thinkingPolicySelect();
+      expect(select.value).toBe(value);
+      expect(Array.from(select.options).map((item) => [item.value, item.textContent])).toEqual([
+        ['auto', '跟随全局阈值（默认）'],
+        ['always', '总是注入 disabled'],
+        ['never', '从不注入'],
+      ]);
+      expect(element('connection-panel').textContent).toContain('仅对 Anthropic 上游生效');
+      expect(select.getAttribute('aria-invalid')).toBeNull();
+    }
+  });
+
+  it('旧资源缺失或非法 thinkingPolicy 回显 auto', async () => {
+    const missing = fixture();
+    delete missing.ai!.thinkingPolicy;
+    await renderPage(missing);
+    await clickTab('tab-basic');
+    expect(thinkingPolicySelect().value).toBe('auto');
+    const invalid = fixture();
+    (invalid.ai as Record<string, unknown>).thinkingPolicy = 'sometimes';
+    await rerenderPage(invalid);
+    await clickTab('tab-basic');
+    expect(thinkingPolicySelect().value).toBe('auto');
+  });
+});
+
+describe('Thinking 策略 · 保存与键盘', () => {
+  it('修改后保存提交 ai.thinkingPolicy 并回显服务端值', async () => {
+    const saved = fixture({ thinkingPolicy: 'always' });
+    apiMocks.updateResource.mockResolvedValue({ data: { resource: saved, warnings: [] } });
+    await renderPage(fixture());
+    await clickTab('tab-basic');
+    expect(thinkingPolicySelect().value).toBe('auto');
+    await setSelect(thinkingPolicySelect(), 'always');
+    expect(element('editor-dirty').textContent).toBe('dirty');
+    await click(element('action-save-cluster'));
+    await waitFor(() => apiMocks.updateResource.mock.calls.length === 1, '保存请求');
+    expect(savedAiPayload().thinkingPolicy).toBe('always');
+    await waitFor(() => element('editor-dirty').textContent === 'clean', '保存后重置');
+    expect(thinkingPolicySelect().value).toBe('always');
+  });
+
+  it('保存其他字段不丢失当前策略；纯 TTS 资源同样携带', async () => {
+    await renderPage(fixture({ thinkingPolicy: 'never' }));
+    await clickTab('tab-mappings');
+    await setInput(element<HTMLInputElement>('mapping-original-1'), 'alias-new');
+    await click(element('action-save-cluster'));
+    await waitFor(() => apiMocks.updateResource.mock.calls.length === 1, '保存其他字段');
+    expect(savedAiPayload().thinkingPolicy).toBe('never');
+    apiMocks.updateResource.mockClear();
+    await rerenderPage(ttsFixture({ typeConfig: { provider: 'openai', format: 'mp3' } }));
+    await clickTab('tab-basic');
+    await setSelect(thinkingPolicySelect(), 'never');
+    await click(element('action-save-cluster'));
+    await waitFor(() => apiMocks.updateResource.mock.calls.length === 1, 'TTS 保存');
+    const ttsAi = savedAiPayload();
+    expect(ttsAi.thinkingPolicy).toBe('never');
+    expect(ttsAi.typeConfig).toMatchObject({ provider: 'openai' });
+  });
+
+  it('标签关联且可聚焦选择', async () => {
+    await renderPage();
+    await clickTab('tab-basic');
+    const select = thinkingPolicySelect();
+    expect(screen.getByLabelText('Thinking 策略')).toBe(select);
+    expect(select).not.toBeDisabled();
+    select.focus();
+    expect(container.ownerDocument.activeElement).toBe(select);
+    await setSelect(select, 'always');
+    expect(select.value).toBe('always');
+  });
+});
+
+describe('Thinking 策略 · 服务端字段错误', () => {
+  it('422 ai.thinkingPolicy：保留选择、字段报错、切基础信息并聚焦', async () => {
+    apiMocks.updateResource.mockRejectedValue(
+      new ApiError({
+        message: '参数错误',
+        status: 422,
+        fieldErrors: [{ path: 'ai.thinkingPolicy', message: '未知的 thinking 策略' }],
+      }),
+    );
+    await renderPage(fixture({ thinkingPolicy: 'auto' }));
+    await clickTab('tab-basic');
+    await setSelect(thinkingPolicySelect(), 'never');
+    await clickTab('tab-models');
+    await click(element('action-save-cluster'));
+    await waitFor(
+      () => element('tab-basic').getAttribute('aria-selected') === 'true',
+      '切回基础信息',
+    );
+    const select = thinkingPolicySelect();
+    expect(select.value).toBe('never');
+    expect(select.getAttribute('aria-invalid')).toBe('true');
+    expect(container.textContent).toContain('Thinking 策略：未知的 thinking 策略');
+    const summaryButton = Array.from(container.querySelectorAll('button')).find((button) =>
+      button.textContent?.includes('Thinking 策略：未知的 thinking 策略'),
+    );
+    expect(summaryButton).toBeTruthy();
+    await click(summaryButton as Element);
+    const target = container.querySelector('[data-connection-field="thinkingPolicy"]');
+    expect(target).toBeTruthy();
+    await waitFor(
+      () => container.ownerDocument.activeElement === target,
+      '聚焦 Thinking 策略',
+      5000,
+    );
   });
 });
 

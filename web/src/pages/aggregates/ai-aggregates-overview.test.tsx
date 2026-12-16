@@ -36,7 +36,7 @@ function aiResource(id: number, models: AiModelEntry[]): Resource {
       typeConfig: {},
       limits: {},
       auth: 'bearer',
-      thinkingPolicy: '',
+      thinkingPolicy: 'auto',
       hasKey: true,
       budget: {},
       pricing: {},

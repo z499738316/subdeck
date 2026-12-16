@@ -692,3 +692,34 @@ test('P0-5 端到端：保存后测试连接与 /v1/audio/speech（openai/v3/旧
   await runV3SpeechFlow(ctx, stub);
   await runMissingProviderFlow(ctx, stub);
 });
+
+test('C1-A28 TTS：遗留 protocol=sse 资源运行拒绝且不触达上游', async (t) => {
+  const stub = await startTtsStub();
+  const { ctx } = await setupBase(t);
+  t.after(() => stub.close());
+  const created = await createResource(
+    ctx,
+    'tts-legacy-sse-run',
+    ttsAi({
+      baseUrl: stub.url,
+      model: 'sse-model',
+      apiKey: 'sk-sse-key-1234',
+      models: [ttsRow('sse-model', V3_SPEECH_PATH)],
+      typeConfig: { provider: 'volcengine-v3', protocol: 'http-chunked' },
+    }),
+  );
+  ctx.db
+    .prepare('UPDATE resources SET ai_type_config = ? WHERE id = ?')
+    .run(JSON.stringify({ provider: 'volcengine-v3', protocol: 'sse' }), created.id);
+  await createAiAggregate(ctx, 'tts-speech-legacy-sse', created.id, 'tts-legacy-sse-token');
+  const baseline = stub.requests.length;
+  const speech = await callSpeech(
+    ctx,
+    'tts-speech-legacy-sse',
+    'tts-legacy-sse-token',
+    'sse-model',
+  );
+  assert.equal(speech.statusCode, 502, speech.payload);
+  assert.match(speech.payload, /tts_resource_needs_resave/);
+  assert.equal(stub.requests.length, baseline, '遗留 sse 资源不得触达上游');
+});

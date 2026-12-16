@@ -167,7 +167,7 @@ export function ttsV3Protocol(config: TtsTypeConfig) {
     TTS_DEFAULT_PROTOCOL,
   );
   if (protocol !== 'http-chunked') {
-    throw ttsConfigError('当前协议暂不支持，请选择 http-chunked');
+    throw ttsResaveError('当前协议暂不支持，请选择 http-chunked');
   }
   return protocol;
 }

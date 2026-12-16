@@ -3,7 +3,12 @@ import { normalizeAiAuthMode } from '../../../shared/ai/protocol/index.js';
 import { activeAbortTracker, markCandidateSelected } from '../abort-tracker.js';
 import { UPSTREAM_TIMEOUT_MS } from '../constants.js';
 import { AiUpstreamError } from '../errors.js';
-import { fetchAiUpstreamRaw, sanitizeUpstreamError, upstreamRedactValues } from '../http.js';
+import {
+  fetchAiUpstreamRaw,
+  releaseUpstreamDeadline,
+  sanitizeUpstreamError,
+  upstreamRedactValues,
+} from '../http.js';
 import { findEndpointByTypes } from './candidates.js';
 import { aiWithRowOverrides, matchedMappingOf } from '../../../shared/ai/models.js';
 import type { AiEndpointConfig, AiModelResource, AiModelRow } from '../../../types/ai.js';
@@ -277,6 +282,41 @@ function reportNonChatAttemptSuccess(
   }
 }
 
+async function processNonChatResponse(
+  ctx: NonChatAttemptContext,
+  response: Response,
+  context: {
+    resource: CandidateResource;
+    row: AiModelRow;
+    aiEndpoint: AiEndpointConfig;
+    apiKey: string | undefined;
+    attemptStartedAt: number;
+    attemptTimeoutMs: number;
+  },
+) {
+  const process = ctx.processUpstreamResponse as
+    ((...args: unknown[]) => unknown) | null | undefined;
+  if (typeof process !== 'function') return undefined;
+  const { resource, row, aiEndpoint, apiKey, attemptStartedAt, attemptTimeoutMs } = context;
+  releaseUpstreamDeadline(response);
+  try {
+    return await process({
+      response,
+      resource,
+      endpoint: aiEndpoint,
+      ai: aiWithRowOverrides(resource.ai, row),
+      row,
+      apiKey,
+      signal: ctx.signal,
+      // 响应体读取与上游请求共用同一个总超时，避免只限制响应头。
+      timeoutMs: remainingAttemptMs(attemptStartedAt, attemptTimeoutMs),
+    });
+  } catch (err) {
+    await response.body?.cancel().catch(() => {});
+    throw err;
+  }
+}
+
 async function performNonChatAttempt(
   ctx: NonChatAttemptContext,
   candidate: NonChatCandidate,
@@ -297,22 +337,14 @@ async function performNonChatAttempt(
       attemptTimeoutMs,
     }),
   );
-  const process = ctx.processUpstreamResponse as
-    ((...args: unknown[]) => unknown) | null | undefined;
-  const result =
-    typeof process === 'function'
-      ? await process({
-          response,
-          resource,
-          endpoint: aiEndpoint,
-          ai: aiWithRowOverrides(resource.ai, row),
-          row,
-          apiKey,
-          signal: ctx.signal,
-          // 响应体读取与上游请求共用同一个总超时，避免只限制响应头。
-          timeoutMs: remainingAttemptMs(attemptStartedAt, attemptTimeoutMs),
-        })
-      : undefined;
+  const result = await processNonChatResponse(ctx, response, {
+    resource,
+    row,
+    aiEndpoint,
+    apiKey,
+    attemptStartedAt,
+    attemptTimeoutMs,
+  });
   reportNonChatAttemptSuccess(
     ctx,
     candidate,

@@ -1,6 +1,7 @@
 /*
  * 集群保存：整包 PUT 现有资源接口；字段错误映射到模型抽屉/连接。
- * 1a 起保存 payload 不再包含资源级预算/密钥/策略；模型预算随模型行提交。
+ * 1a 起保存 payload 不再包含资源级预算/密钥；Thinking 策略随 ai 字段提交。
+ * 模型预算随模型行提交。
  */
 import { useCallback, useState } from 'react';
 import type { useForm } from 'react-hook-form';
@@ -59,7 +60,12 @@ function applyFieldIssues(input: SaveFailureInput): AppliedFieldIssues {
       type: 'server',
       message: issue.message,
     });
-    if (!targetPath && (/^models\.\d+(\.|$)/.test(mapped) || /^tts(\.|$)/.test(mapped))) {
+    if (
+      !targetPath &&
+      (/^models\.\d+(\.|$)/.test(mapped) ||
+        /^tts(\.|$)/.test(mapped) ||
+        mapped === 'thinkingPolicy')
+    ) {
       targetPath = mapped;
     }
   }

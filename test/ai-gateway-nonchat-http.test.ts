@@ -795,7 +795,7 @@ test('azure TTS：完整音频成功后计费一次，客户端断开 0 计费�
   assert.equal(slowBilling.requests, 0);
 });
 
-test('ASR：multipart 原始字节与 boundary 到达上游，响应 JSON 透传', async () => {
+test('ASR/C1-A4：解析后重建 multipart 转发送达上游，字段与文件语义等价，响应 JSON 透传', async () => {
   const baseline = mock.requests.length;
   const wav = buildWav(2);
   const rawBody = buildMultipartAudio(wav);
@@ -815,6 +815,13 @@ test('ASR：multipart 原始字节与 boundary 到达上游，响应 JSON 透传
   assert.match(upstreamContentType, /^multipart\/form-data; boundary=/i);
   assert.equal(upstreamModelValue(upstream.rawBody), 'asr-model');
   assert.ok(upstream.rawBody.includes(wav));
+  const rebuiltText = upstream.rawBody.toString('latin1');
+  assert.match(
+    rebuiltText,
+    /name="file"; filename="sample.wav"\r\nContent-Type: audio\/wav\r\n\r\n/,
+  );
+  assert.match(rebuiltText, /name="model"\r\n\r\nasr-model\r\n/);
+  assert.equal(rebuiltText.includes('asr-public'), false);
 });
 
 test('ASR：first 策略把客户端 model 改写为选中上游模型，重复 model 400', async () => {
@@ -1025,7 +1032,7 @@ test('ASR：Content-Type 变体不绕过 model 改写，非法类型/边界失�
   await runAsrCanonicalContentTypeCase(rawWith);
 });
 
-test('ASR：25MB 请求体可成功转发，boundary 与原始字节保持不变', async () => {
+test('ASR/C1-A4：25MB 以内请求体解析后重建转发成功（音频字节与字段语义等价）', async () => {
   const baseline = mock.requests.length;
   const wav = buildWav(800, 16000);
   const rawBody = buildMultipartAudio(wav, 'asr-model');
@@ -1044,6 +1051,12 @@ test('ASR：25MB 请求体可成功转发，boundary 与原始字节保持不变
   const upstreamContentType = upstream.headers['content-type'];
   assert.ok(typeof upstreamContentType === 'string');
   assert.match(upstreamContentType, /^multipart\/form-data; boundary=/i);
+  assert.equal(upstreamModelValue(upstream.rawBody), 'asr-model');
+  const rebuiltText = upstream.rawBody.toString('latin1');
+  assert.match(
+    rebuiltText,
+    /name="file"; filename="sample.wav"\r\nContent-Type: audio\/wav\r\n\r\n/,
+  );
 });
 
 test('ASR：并发准入满时第三个上传可读 503，释放后恢复', async () => {

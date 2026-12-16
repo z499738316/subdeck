@@ -1,6 +1,12 @@
 import { HttpError } from '../../../infra/errors.js';
 import type { AiEndpointConfig, AiModelResource, AiModelRow } from '../../../types/ai.js';
-import { MAX_VIDEO_CONTENT_BYTES, NONCHAT_TIMEOUTS, VIDEO_QUERY_TIMEOUT_MS } from '../constants.js';
+import {
+  MAX_VIDEO_CONTENT_BYTES,
+  NONCHAT_TIMEOUTS,
+  STREAM_IDLE_TIMEOUT_MS,
+  VIDEO_QUERY_TIMEOUT_MS,
+} from '../constants.js';
+import { runtimeTimeout } from '../http.js';
 import {
   nonChatCostUnknown,
   readJsonUpstream,
@@ -42,7 +48,7 @@ interface VideoCreateBody {
 
 interface VideoCreateHandlerOptions {
   res: HandlerResponse;
-  aggregate: { slug?: string };
+  aggregate: { id?: number; slug?: string };
   body?: VideoCreateBody | null;
   clientHeaders?: Record<string, string | string[] | undefined>;
   signal?: AbortSignal;
@@ -53,7 +59,7 @@ interface VideoCreateHandlerOptions {
 
 interface VideoQueryHandlerOptions {
   res: HandlerResponse;
-  aggregate: { slug?: string };
+  aggregate: { id?: number; slug?: string };
   token: string;
   clientHeaders?: Record<string, string | string[] | undefined>;
   signal?: AbortSignal;
@@ -63,11 +69,12 @@ interface VideoQueryHandlerOptions {
 
 interface VideoContentHandlerOptions {
   res: HandlerResponse;
-  aggregate: { slug?: string };
+  aggregate: { id?: number; slug?: string };
   token: string;
   clientHeaders?: Record<string, string | string[] | undefined>;
   signal?: AbortSignal;
   runtime: VideoRuntime;
+  onStreamError?: () => void;
 }
 
 /** 视频签名验签结果视图：字段来自 providers/video-signing.js 的 verifyVideoId。 */
@@ -87,6 +94,8 @@ interface VideoRuntime {
     issuedAt: number,
     rowIndex: number | null,
     mapping: string,
+    aggregate: { id?: unknown; slug?: unknown },
+    rowModel: string,
   ): string;
   verifyVideoId(token: unknown, aggregate: unknown): VideoVerification | null;
 }
@@ -110,7 +119,7 @@ interface SignedVideoOutputOptions {
   runtime: VideoRuntime;
   payload: UpstreamPayload;
   text: string;
-  aggregate: { slug?: string };
+  aggregate: { id?: number; slug?: string };
   resource: VideoResourceView;
   row: AiModelRow | null;
   model: string;
@@ -139,6 +148,8 @@ function signedVideoOutput({
     Date.now(),
     row?.index ?? null,
     model,
+    aggregate,
+    row?.model ?? '',
   );
   return JSON.stringify(rewriteVideoPayload(payload, aggregate.slug, signedId));
 }
@@ -247,6 +258,7 @@ export async function handleVideoContentRequest({
   clientHeaders,
   signal,
   runtime,
+  onStreamError,
 }: VideoContentHandlerOptions) {
   const verified = runtime.verifyVideoId(token, aggregate);
   if (!verified) throw new HttpError(404, '视频任务不存在');
@@ -276,5 +288,7 @@ export async function handleVideoContentRequest({
   await streamUpstreamBinary(response as BinaryResponseView, res, {
     maxBytes: MAX_VIDEO_CONTENT_BYTES,
     fallbackContentType: 'application/octet-stream',
+    idleMs: runtimeTimeout(runtime, 'streamIdle', STREAM_IDLE_TIMEOUT_MS),
+    onError: () => onStreamError?.(),
   });
 }

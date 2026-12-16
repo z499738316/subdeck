@@ -43,6 +43,7 @@ function formValues(overrides: Partial<AiModelFormValues> = {}): AiModelFormValu
     baseUrl: 'https://api.example.com',
     models: [row()],
     auth: 'auto',
+    thinkingPolicy: 'auto',
     ...overrides,
   };
 }

@@ -8,6 +8,7 @@ import {
 } from '../../../shared/ai/protocol/index.js';
 import type { AiSseEvent } from '../../../types/ai.js';
 import { AiUpstreamError } from '../errors.js';
+import { abortUpstreamResponse, releaseUpstreamDeadline } from '../http.js';
 import { captureAnthropicSseBlock } from '../protocol/metrics.js';
 import type { createUsageMetrics } from '../protocol/metrics.js';
 import {
@@ -21,6 +22,7 @@ import {
   isEventStreamResponse,
   markOpenAiChunkMetrics,
   readUpstreamJson,
+  resolveStreamIdle,
   writeSyntheticSse,
 } from './common.js';
 
@@ -43,6 +45,7 @@ interface AnthropicStreamOptions {
   redactValues?: ReadonlyArray<unknown>;
   secrets?: ReadonlyArray<unknown>;
   metrics?: UsageMetrics | null;
+  idleMs?: unknown;
 }
 
 interface StreamOpenAiUpstreamOptions extends AnthropicStreamOptions {
@@ -56,6 +59,8 @@ interface AnthropicPumpContext {
   redactValues: ReadonlyArray<unknown>;
   secrets: ReadonlyArray<unknown>;
   metrics: UsageMetrics | null;
+  idleMs: number;
+  onAbort: () => void;
 }
 
 /** Anthropic 上游流式错误帧统一用固定文案；写完即结束响应。 */
@@ -75,10 +80,10 @@ async function writeAnthropicStreamError(res: ResponseWriter, message: string) {
 async function pumpAnthropicRawSse(
   body: ReadableStream<Uint8Array>,
   res: ResponseWriter,
-  { signal, redactValues, secrets, metrics }: AnthropicPumpContext,
+  { signal, redactValues, secrets, metrics, idleMs, onAbort }: AnthropicPumpContext,
 ) {
   try {
-    for await (const block of readSseRawBlocks(body)) {
+    for await (const block of readSseRawBlocks(body, { idleMs })) {
       captureAnthropicSseBlock(block, metrics);
       if (signal?.aborted || res.destroyed) break;
       const safe = sanitizeSseErrorBlock(block, redactValues, secrets);
@@ -91,6 +96,8 @@ async function pumpAnthropicRawSse(
     if (!res.writableEnded && !res.destroyed) res.end();
   } catch {
     if (signal?.aborted || res.destroyed) return;
+    if (metrics) metrics.streamError = true;
+    onAbort();
     if (!res.writableEnded) {
       await writeAnthropicStreamError(res, '上游流式响应中断');
     }
@@ -100,7 +107,7 @@ async function pumpAnthropicRawSse(
 export async function streamAnthropicUpstream(
   response: Response,
   res: ResponseWriter,
-  { signal, redactValues = [], secrets = [], metrics = null }: AnthropicStreamOptions = {},
+  { signal, redactValues = [], secrets = [], metrics = null, idleMs }: AnthropicStreamOptions = {},
 ) {
   if (!isEventStreamResponse(response)) {
     // 上游忽略了 stream=true，返回了普通 JSON：合成 SSE。
@@ -112,12 +119,21 @@ export async function streamAnthropicUpstream(
     return;
   }
 
+  releaseUpstreamDeadline(response);
   beginSseResponse(res);
   if (!response.body) {
+    if (metrics) metrics.streamError = true;
     await writeAnthropicStreamError(res, '上游没有返回响应内容');
     return;
   }
-  await pumpAnthropicRawSse(response.body, res, { signal, redactValues, secrets, metrics });
+  await pumpAnthropicRawSse(response.body, res, {
+    signal,
+    redactValues,
+    secrets,
+    metrics,
+    idleMs: resolveStreamIdle(idleMs),
+    onAbort: () => abortUpstreamResponse(response),
+  });
 }
 
 /** 处理一帧 OpenAI chunk：返回 false 表示调用方应停止读取。 */
@@ -164,6 +180,7 @@ async function pumpOpenAiToAnthropic(
     onDone: () => {
       sawDone = true;
     },
+    idleMs: ctx.idleMs,
   });
   for await (const frame of stream) {
     sawFrame = true;
@@ -173,6 +190,8 @@ async function pumpOpenAiToAnthropic(
   if (!sawFrame && !sawDone) {
     // 响应头声明 text/event-stream 但没有任何事件行：典型是代理把 JSON
     // 错误体误标成 SSE，不能静默结束成空成功。
+    if (ctx.metrics) ctx.metrics.streamError = true;
+    ctx.onAbort();
     await writeWithBackpressure(res, converter.error('上游流式响应中断'));
     return;
   }
@@ -190,6 +209,7 @@ export async function streamOpenAiUpstream(
     redactValues = [],
     secrets = [],
     metrics = null,
+    idleMs,
   }: StreamOpenAiUpstreamOptions = {},
 ) {
   if (!isEventStreamResponse(response)) {
@@ -203,6 +223,7 @@ export async function streamOpenAiUpstream(
     return;
   }
 
+  releaseUpstreamDeadline(response);
   if (!response.body) {
     throw new AiUpstreamError('上游没有返回响应内容', { status: 502, retryable: false });
   }
@@ -216,9 +237,13 @@ export async function streamOpenAiUpstream(
       redactValues,
       secrets,
       metrics,
+      idleMs: resolveStreamIdle(idleMs),
+      onAbort: () => abortUpstreamResponse(response),
     });
   } catch {
     if (!signal?.aborted && !res.destroyed) {
+      if (metrics) metrics.streamError = true;
+      abortUpstreamResponse(response);
       await writeWithBackpressure(res, converter.error('上游流式响应中断'));
     }
   } finally {

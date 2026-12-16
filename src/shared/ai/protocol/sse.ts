@@ -4,10 +4,70 @@ interface ReadSseEventsOptions {
   withEvent?: boolean;
   onDone?: () => void;
   maxEventBytes?: number;
+  idleMs?: unknown;
 }
 
 interface ReadSseRawBlocksOptions {
   maxEventBytes?: number;
+  idleMs?: unknown;
+}
+
+/**
+ * 给 SSE 响应流套任意连续无新数据的 idle 超时：每收到一块数据重置计时，
+ * 到期取消底层 reader 并以 StreamIdleError 结束消费端。
+ */
+function withStreamIdle(stream: ReadableStream<Uint8Array>, idleMs: unknown) {
+  const limit = Number(idleMs);
+  if (!Number.isFinite(limit) || limit <= 0) return stream;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let settled = false;
+  const clear = () => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+  };
+  const fail = (controller: ReadableStreamDefaultController<Uint8Array>, error: Error) => {
+    if (settled) return;
+    settled = true;
+    clear();
+    void reader?.cancel().catch(() => {});
+    controller.error(error);
+  };
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      reader = stream.getReader();
+      const pump = () => {
+        if (settled || !reader) return;
+        clear();
+        timer = setTimeout(() => {
+          const error = new Error('上游流式响应空闲超时');
+          error.name = 'StreamIdleError';
+          fail(controller, error);
+        }, Math.floor(limit));
+        if (typeof timer.unref === 'function') timer.unref();
+        reader.read().then(
+          ({ done, value }) => {
+            if (settled) return;
+            clear();
+            if (done) {
+              settled = true;
+              controller.close();
+              return;
+            }
+            controller.enqueue(value);
+            pump();
+          },
+          (err) => fail(controller, err instanceof Error ? err : new Error('流读取失败')),
+        );
+      };
+      pump();
+    },
+    cancel() {
+      settled = true;
+      clear();
+      return reader?.cancel() ?? Promise.resolve();
+    },
+  });
 }
 
 /**
@@ -90,10 +150,15 @@ function doneFrame(event: string, data: string, withEvent: boolean): boolean {
  */
 export async function* readSseEvents(
   stream: ReadableStream<Uint8Array> | null | undefined,
-  { withEvent = false, onDone, maxEventBytes = MAX_SSE_EVENT_BYTES }: ReadSseEventsOptions = {},
+  {
+    withEvent = false,
+    onDone,
+    maxEventBytes = MAX_SSE_EVENT_BYTES,
+    idleMs = 0,
+  }: ReadSseEventsOptions = {},
 ): AsyncGenerator<string | AiSseEvent> {
   if (!stream) return;
-  const reader = stream.getReader();
+  const reader = withStreamIdle(stream, idleMs).getReader();
   const decoder = new TextDecoder();
   let buffer = '';
   try {
@@ -151,10 +216,10 @@ export const MAX_SSE_EVENT_BYTES = 8 * 1024 * 1024;
 
 export async function* readSseRawBlocks(
   stream: ReadableStream<Uint8Array> | null | undefined,
-  { maxEventBytes = MAX_SSE_EVENT_BYTES }: ReadSseRawBlocksOptions = {},
+  { maxEventBytes = MAX_SSE_EVENT_BYTES, idleMs = 0 }: ReadSseRawBlocksOptions = {},
 ): AsyncGenerator<string> {
   if (!stream) return;
-  const reader = stream.getReader();
+  const reader = withStreamIdle(stream, idleMs).getReader();
   const decoder = new TextDecoder();
   let buffer = '';
   try {

@@ -94,6 +94,8 @@ export function anthropicErrorType(status: unknown) {
       return 'not_found_error';
     case 405:
       return 'invalid_request_error';
+    case 408:
+      return 'api_error';
     case 413:
       return 'request_too_large';
     case 429:
@@ -131,7 +133,9 @@ export function sendAnthropicError(
     }
     return;
   }
-  const code = [400, 401, 403, 404, 405, 413, 429, 500, 502, 503, 504, 529].includes(Number(status))
+  const code = [400, 401, 403, 404, 405, 408, 413, 429, 500, 502, 503, 504, 529].includes(
+    Number(status),
+  )
     ? Number(status)
     : 500;
   const body = JSON.stringify({
@@ -165,6 +169,7 @@ export function openAiErrorType(status: unknown) {
       return 'permission_error';
     case 429:
       return 'rate_limit_error';
+    case 408:
     case 500:
     case 502:
     case 503:
@@ -200,7 +205,7 @@ export function sendOpenAiError(
     }
     return;
   }
-  const code = [400, 401, 403, 404, 405, 413, 415, 422, 429, 500, 502, 503, 504, 529].includes(
+  const code = [400, 401, 403, 404, 405, 408, 413, 415, 422, 429, 500, 502, 503, 504, 529].includes(
     Number(status),
   )
     ? Number(status)

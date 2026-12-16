@@ -67,9 +67,9 @@ const builtin = server({
   directPath: '/mcp/s/subdeck',
   aliasPath: '/mcp',
   aliasUrl: 'https://deck.example.com/mcp',
-  availableToolCount: 20,
-  exposedToolCount: 12,
-  totalToolCount: 26,
+  availableToolCount: 21,
+  exposedToolCount: 21,
+  totalToolCount: 25,
   notice: '内置 MCP 固定置顶，只能启停。',
 });
 const github = server({ id: 2, name: 'GitHub MCP', slug: 'github-mcp', transport: 'stdio' });
@@ -401,14 +401,14 @@ describe('MCP 资源子视图·列表与操作', () => {
     expect(screen.getByText('共 3 个 MCP（含内置）')).toBeInTheDocument();
     // 内置卡补「可用/暴露/总计」数据区；计数不再写在状态行。
     expect(factsOf('mcp-server-facts-0')).toEqual([
-      ['可用', '20'],
-      ['暴露', '12'],
-      ['总计', '26'],
+      ['可用', '21'],
+      ['暴露', '21'],
+      ['总计', '25'],
     ]);
     const builtin = screen.getByTestId('mcp-builtin-card');
     const builtinMeta = builtin.querySelector('[data-slot="meta"]')!;
     expect(builtinMeta.textContent).toContain('内置工具可用');
-    expect(builtinMeta.textContent).not.toContain('可用 20');
+    expect(builtinMeta.textContent).not.toContain('可用 21');
     // 内置卡左操作只有配置工具/Token/导出，不渲染复制地址。
     expect(within(builtin).queryByRole('button', { name: '复制直连地址：subdeck' })).toBeNull();
     expect(within(builtin).getByRole('button', { name: '配置工具' })).toBeInTheDocument();

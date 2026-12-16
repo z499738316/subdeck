@@ -7,7 +7,7 @@ import {
   assertSafeUrl as defaultAssertSafeUrl,
   fetchRemoteText as defaultFetchRemoteText,
 } from '../tvbox/core/index.js';
-import { readResponseBuffer } from './read-limited.js';
+import { isToolTimeoutError, readResponseBuffer, toolTimeoutError } from './read-limited.js';
 
 /*
  * AI 工具外部 HTTP / URL 校验注入端口（P5）。
@@ -76,6 +76,7 @@ type ToolIo = {
   fetch: ToolFetch;
   signal: AbortSignal | null;
   fetchRemoteText: (url: string, options?: RemoteTextOptions) => Promise<RemoteTextResult>;
+  timeoutMs?: number;
 };
 
 /** 远程文本读取实际使用的传输面（不依赖 fetchRemoteText 自身，避免自引用空值）。 */
@@ -90,6 +91,7 @@ type ToolIoOverrides = {
   fetch?: ToolFetch;
   assertSafeUrl?: SafeUrlFn;
   fetchRemoteText?: (url: string, options?: RemoteTextOptions) => Promise<RemoteTextResult>;
+  timeoutMs?: unknown;
 };
 
 const MAX_REDIRECTS = 4;
@@ -99,12 +101,21 @@ function isAbortError(err: unknown) {
   return (err as { name?: unknown } | null | undefined)?.name === 'AbortError';
 }
 
-async function readLimited(response: FetchResponse, maxBytes: number) {
+async function readLimited(response: FetchResponse, maxBytes: number, deadlineAt?: number) {
   const { buffer } = await readResponseBuffer(response, {
     maxBytes,
     hardLimitBytes: maxBytes,
+    deadlineAt,
   });
   return buffer;
+}
+
+function isTimeoutLike(err: unknown) {
+  return (
+    isToolTimeoutError(err) ||
+    isAbortError(err) ||
+    (err instanceof HttpError && /超时/.test(err.message))
+  );
 }
 
 function combineSignal(init: ToolRequestInit | undefined, signal: AbortSignal | null) {
@@ -125,6 +136,7 @@ async function fetchOnce(
 ) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), remaining);
+  timer.unref?.();
   try {
     // 边界：注入 fetch / outboundFetch 的返回形态由传输实现决定（base 同样直接读取）。
     const response = (await io.fetch(current, {
@@ -137,20 +149,21 @@ async function fetchOnce(
       },
       signal: controller.signal,
     })) as FetchResponse;
-    return { response, cleanup: () => clearTimeout(timer) };
+    return {
+      response,
+      cleanup: () => clearTimeout(timer),
+      abort: () => controller.abort(),
+    };
   } catch (err) {
     clearTimeout(timer);
-    if (isAbortError(err)) throw new HttpError(502, '源请求超时');
-    // 异常对象边界：只按既有 message 分支读取。
-    throw new HttpError(
-      502,
-      `源请求失败：${(err as { message?: unknown } | null | undefined)?.message || '网络错误'}`,
-    );
+    if (isTimeoutLike(err)) throw toolTimeoutError();
+    // 对外固定文案：不拼接底层异常 message（可能含目标 host/IP/上游正文）。
+    throw new HttpError(502, '源请求失败');
   }
 }
 
-function readRemoteText(response: FetchResponse, current: URL, limit: number) {
-  return readLimited(response, limit).then((buffer) => ({
+function readRemoteText(response: FetchResponse, current: URL, limit: number, deadlineAt: number) {
+  return readLimited(response, limit, deadlineAt).then((buffer) => ({
     text: buffer.toString('utf8'),
     bytes: buffer.length,
     finalUrl: current.href,
@@ -158,31 +171,37 @@ function readRemoteText(response: FetchResponse, current: URL, limit: number) {
   }));
 }
 
+function resolveRemoteTextOptions(options: RemoteTextOptions) {
+  // 边界：字段由调用方注入，maxBytes/timeoutMs 先按 isFinite/正数判定再取整（base 原表达式）。
+  const rawMaxBytes = options.maxBytes as number;
+  const rawTimeoutMs = options.timeoutMs as number;
+  return {
+    requestHeaders: { ...((options.headers as Record<string, string>) || {}) },
+    userAgent: (options.userAgent as string) || 'Sub-Deck TVBoxAggregate',
+    limit:
+      Number.isFinite(rawMaxBytes) && rawMaxBytes > 0 ? Math.round(rawMaxBytes) : TVBOX_MAX_BYTES,
+    timeout:
+      Number.isFinite(rawTimeoutMs) && rawTimeoutMs > 0
+        ? Math.round(rawTimeoutMs)
+        : TVBOX_FETCH_TIMEOUT_MS,
+  };
+}
+
 async function fetchRemoteTextWithIo(
   url: string,
   options: RemoteTextOptions,
   io: IoTransport,
 ): Promise<RemoteTextResult> {
-  // 边界：headers 为调用方注入的既有扁平对象，base 直接浅拷贝。
-  let requestHeaders = { ...((options.headers as Record<string, string>) || {}) };
-  // 边界：userAgent 为调用方注入的字符串契约（base 直接透传给请求头）。
-  const userAgent = (options.userAgent as string) || 'Sub-Deck TVBoxAggregate';
-  // 边界：maxBytes/timeoutMs 由调用方注入，先按 isFinite/正数判定再取整（base 原表达式）。
-  const rawMaxBytes = options.maxBytes as number;
-  const rawTimeoutMs = options.timeoutMs as number;
-  const limit =
-    Number.isFinite(rawMaxBytes) && rawMaxBytes > 0 ? Math.round(rawMaxBytes) : TVBOX_MAX_BYTES;
-  const timeout =
-    Number.isFinite(rawTimeoutMs) && rawTimeoutMs > 0
-      ? Math.round(rawTimeoutMs)
-      : TVBOX_FETCH_TIMEOUT_MS;
-  const deadline = Date.now() + timeout;
+  const resolved = resolveRemoteTextOptions(options);
+  let requestHeaders = resolved.requestHeaders;
+  const { userAgent, limit } = resolved;
+  const deadline = Date.now() + resolved.timeout;
   let current = await io.assertSafeUrl(url);
 
   for (let attempt = 0; attempt <= MAX_REDIRECTS; attempt += 1) {
     const remaining = deadline - Date.now();
-    if (remaining <= 0) throw new HttpError(502, '源请求超时');
-    const { response, cleanup } = await fetchOnce(
+    if (remaining <= 0) throw toolTimeoutError();
+    const { response, cleanup, abort } = await fetchOnce(
       current,
       remaining,
       userAgent,
@@ -206,11 +225,13 @@ async function fetchRemoteTextWithIo(
         throw new HttpError(502, `源返回 HTTP ${response.status}`);
       }
 
-      // timer 仍覆盖正文读取：上游返回响应头后停住/慢速滴流也会被 abort。
-      return await readRemoteText(response, current, limit);
+      // timer 与 readResponseBuffer 的 deadline 均覆盖正文读取。
+      return await readRemoteText(response, current, limit, deadline);
     } catch (err) {
-      if (isAbortError(err)) throw new HttpError(502, '源请求超时');
-      throw err;
+      abort();
+      if (isTimeoutLike(err)) throw toolTimeoutError();
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(502, '源请求失败');
     } finally {
       cleanup();
     }
@@ -228,6 +249,7 @@ export function createToolIo(overrides: unknown = {}): ToolIo {
     fetch: ToolFetch;
     signal: AbortSignal | null;
     fetchRemoteText: ToolIo['fetchRemoteText'] | null;
+    timeoutMs?: number;
   } = {
     assertSafeUrl: defaultAssertSafeUrl,
     fetch: (url, init) => fetchImpl(url, combineSignal(init, injectedSignal)),
@@ -235,6 +257,10 @@ export function createToolIo(overrides: unknown = {}): ToolIo {
     fetchRemoteText: null,
   };
   if (typeof options.assertSafeUrl === 'function') io.assertSafeUrl = options.assertSafeUrl;
+  const injectedTimeout = Number(options.timeoutMs);
+  if (Number.isFinite(injectedTimeout) && injectedTimeout > 0) {
+    io.timeoutMs = Math.round(injectedTimeout);
+  }
   const injected =
     typeof options.assertSafeUrl === 'function' || typeof options.fetch === 'function';
   if (typeof options.fetchRemoteText === 'function') {
@@ -243,13 +269,19 @@ export function createToolIo(overrides: unknown = {}): ToolIo {
     // 注入 fetch 时用同一校验器 + fetch 组装远程文本读取（生产默认仍走 tvbox 实现）。
     io.fetchRemoteText = (url, options = {}) => fetchRemoteTextWithIo(url, options, io);
   } else {
-    // 生产默认路径不额外包装，保持重构前 tvbox.fetchRemoteText 的行为。
+    // 生产默认路径复用 tvbox.fetchRemoteText；仅把超时统一为固定工具超时错误。
     // 边界：tvbox 实现为 JS（checkJs:false），运行期返回同一对象；其内部失败路径会抛错。
-    io.fetchRemoteText = (url, options = {}) =>
-      defaultFetchRemoteText(
-        url,
-        options as Parameters<typeof defaultFetchRemoteText>[1],
-      ) as Promise<RemoteTextResult>;
+    io.fetchRemoteText = async (url, options = {}) => {
+      try {
+        return (await defaultFetchRemoteText(
+          url,
+          options as Parameters<typeof defaultFetchRemoteText>[1],
+        )) as RemoteTextResult;
+      } catch (err) {
+        if (isTimeoutLike(err)) throw toolTimeoutError();
+        throw err;
+      }
+    };
   }
   // 边界：三个分支都会为 fetchRemoteText 赋值（base 同样以 null 起手后必然覆盖）。
   return io as ToolIo;

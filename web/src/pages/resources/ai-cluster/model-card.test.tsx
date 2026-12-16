@@ -36,6 +36,7 @@ function values(models: AiModelRowValues[]): AiModelFormValues {
     baseUrl: 'https://api.example.com',
     models,
     auth: 'auto',
+    thinkingPolicy: 'auto',
   };
 }
 

@@ -97,7 +97,7 @@ function normalizeOpenAiTools(tools: unknown): AiOpenAiToolDef[] {
     if (!tool || typeof tool !== 'object') continue;
     if (typeof tool.name !== 'string' || !tool.name) continue;
     if (!tool.input_schema || typeof tool.input_schema !== 'object') {
-      // Anthropic 服务端工具（如 web_search）没有 input_schema，无法映射。
+      // Anthropic 服务端内置工具没有 input_schema，无法映射。
       continue;
     }
     result.push({

@@ -18,9 +18,6 @@ export const FETCH_RAW_DEFAULT_BYTES = 256 * 1024;
 export const FETCH_RAW_MAX_BYTES = 1024 * 1024;
 export const FETCH_RAW_MAX_REDIRECTS = 5;
 export const INSPECT_OUTPUT_MAX_CHARS = 20000;
-export const WEB_SEARCH_CACHE_TTL_MS = 10 * 60 * 1000;
-export const WEB_SEARCH_CACHE_MAX = 100;
-export const WEB_SEARCH_TIMEOUT_MS = 10000;
 
 /**
  * 公开访问日志类型白名单，值必须与 src/modules/logs/queries/filters.js 的
