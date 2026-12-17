@@ -1177,3 +1177,119 @@ test('W3-1 聚合列表：q 大小写不敏感、enabled 过滤与服务端 meta
   assert.equal(stats.enabled, 1);
   assert.equal((await request('GET', '/api/v1/aggregates?enabled=bad')).statusCode, 422);
 });
+
+const PUBLIC_ADGUARD_TOKEN = 'synthetic-public-token-0123456789';
+
+function seedF4PublicRules(db: Db) {
+  const ruleA = seedRuleResource(
+    db,
+    '公开规则甲',
+    'DOMAIN-SUFFIX,merge.example,MERGE\nDOMAIN-SUFFIX,reject.example,REJECT\nDOMAIN-SUFFIX,dedupe.example,DEDUPE\n',
+  );
+  const ruleB = seedRuleResource(
+    db,
+    '公开规则乙',
+    'DOMAIN,exact.example,REJECT\nDOMAIN-SUFFIX,direct.example,DIRECT\nDOMAIN-SUFFIX,reject.example,REJECT\n',
+  );
+  return { ruleA, ruleB };
+}
+
+function seedF4PublicAggregate(
+  db: Db,
+  slug: string,
+  name: string,
+  ruleIds: number[],
+  config: Record<string, unknown>,
+) {
+  return seedAggregate(db, {
+    slug,
+    name,
+    kind: 'rules',
+    config: JSON.stringify(config),
+    rule_ids: JSON.stringify(ruleIds),
+    access_token: PUBLIC_ADGUARD_TOKEN,
+  });
+}
+
+test('F4 公开 AdGuard：旧哨兵回落 REJECT、不命中 MERGE/DEDUPE、无跳过明细/token', async (t) => {
+  const { context } = await appWithSubstore(t);
+  const { ruleA, ruleB } = seedF4PublicRules(context.db);
+  seedF4PublicAggregate(context.db, 'f4-public-adguard', 'F4 公开 AdGuard', [ruleA, ruleB], {
+    ruleType: 'proxy',
+    behavior: 'classical',
+    format: 'text',
+  });
+  const token = encodeURIComponent(PUBLIC_ADGUARD_TOKEN);
+  const base = `/rules/proxy/f4-public-adguard.adguard.txt?token=${token}`;
+  const baseline = await publicGet(context, base);
+  assert.equal(baseline.statusCode, 200, baseline.payload);
+  assert.match(baseline.payload, /^! 策略：REJECT$/m);
+  assert.match(baseline.payload, /^\|\|reject\.example\^$/m);
+  assert.match(baseline.payload, /^\|exact\.example\^$/m);
+  assert.ok(!baseline.payload.includes('merge.example'));
+  assert.ok(!baseline.payload.includes('dedupe.example'));
+  assert.ok(!baseline.payload.includes('direct.example'));
+  assert.ok(!baseline.payload.includes('策略为'));
+  assert.ok(!baseline.payload.includes('公开规则甲'));
+  assert.ok(!baseline.payload.includes(PUBLIC_ADGUARD_TOKEN));
+  assert.ok(!JSON.stringify(baseline.headers).includes(PUBLIC_ADGUARD_TOKEN));
+  assert.ok(
+    baseline.payload.indexOf('||reject.example^') < baseline.payload.indexOf('|exact.example^'),
+  );
+  for (const legacy of ['merge', 'dedupe', 'MERGE', 'Dedupe', '']) {
+    const res = await publicGet(context, `${base}&strategy=${encodeURIComponent(legacy)}`);
+    assert.equal(res.statusCode, 200, `${legacy}: ${res.payload}`);
+    assert.equal(res.payload, baseline.payload);
+  }
+  const direct = await publicGet(context, `${base}&strategy=DIRECT`);
+  assert.equal(direct.statusCode, 200, direct.payload);
+  assert.match(direct.payload, /^\|\|direct\.example\^$/m);
+  assert.ok(!direct.payload.includes('reject.example'));
+  assert.equal(direct.headers['x-subdeck-converted'], '1');
+  assert.equal(direct.headers['x-subdeck-skipped'], '5');
+});
+
+test('F4 公开文本/YAML/sing-box 输出不因 strategy 改变', async (t) => {
+  const { context } = await appWithSubstore(t);
+  const { ruleA, ruleB } = seedF4PublicRules(context.db);
+  const config = { ruleType: 'proxy', behavior: 'classical' };
+  seedF4PublicAggregate(context.db, 'f4-public-text', 'F4 公开文本', [ruleA, ruleB], {
+    ...config,
+    format: 'text',
+  });
+  seedF4PublicAggregate(context.db, 'f4-public-yaml', 'F4 公开 YAML', [ruleA, ruleB], {
+    ...config,
+    format: 'yaml',
+  });
+  const token = encodeURIComponent(PUBLIC_ADGUARD_TOKEN);
+  const textBase = `/rules/proxy/f4-public-text?token=${token}`;
+  const textPlain = await publicGet(context, textBase);
+  assert.equal(textPlain.statusCode, 200, textPlain.payload);
+  assert.ok(textPlain.payload.includes('DOMAIN-SUFFIX,reject.example,REJECT'));
+  assert.ok(textPlain.payload.includes('DOMAIN-SUFFIX,merge.example,MERGE'));
+  const textStrategy = await publicGet(context, `${textBase}&strategy=merge`);
+  assert.equal(textStrategy.statusCode, 200, textStrategy.payload);
+  assert.equal(textStrategy.payload, textPlain.payload);
+  const yamlBase = `/rules/proxy/f4-public-yaml?token=${token}`;
+  const yamlPlain = await publicGet(context, yamlBase);
+  assert.equal(yamlPlain.statusCode, 200, yamlPlain.payload);
+  assert.ok(yamlPlain.payload.includes('payload:'));
+  assert.ok(yamlPlain.payload.includes('"DOMAIN-SUFFIX,reject.example,REJECT"'));
+  const yamlStrategy = await publicGet(context, `${yamlBase}&strategy=dedupe`);
+  assert.equal(yamlStrategy.statusCode, 200, yamlStrategy.payload);
+  assert.equal(yamlStrategy.payload, yamlPlain.payload);
+  const singBase = `/rules/proxy/f4-public-text.sing-box.json?token=${token}`;
+  const singPlain = await publicGet(context, singBase);
+  assert.equal(singPlain.statusCode, 200, singPlain.payload);
+  assert.deepEqual(JSON.parse(singPlain.payload).rules, [
+    { domain_suffix: ['merge.example'] },
+    { domain_suffix: ['reject.example'] },
+    { domain_suffix: ['dedupe.example'] },
+    { domain: ['exact.example'] },
+    { domain_suffix: ['direct.example'] },
+  ]);
+  const singStrategy = await publicGet(context, `${singBase}&strategy=merge`);
+  assert.equal(singStrategy.statusCode, 200, singStrategy.payload);
+  assert.equal(singStrategy.payload, singPlain.payload);
+  assert.equal(singPlain.headers['x-subdeck-converted'], '5');
+});

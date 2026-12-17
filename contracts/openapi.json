@@ -26196,6 +26196,9 @@
                   "total": {
                     "type": "integer",
                     "minimum": 0
+                  },
+                  "strategy": {
+                    "type": "string"
                   }
                 }
               },
@@ -26219,7 +26222,8 @@
                       "type": "string"
                     }
                   }
-                }
+                },
+                "maxItems": 500
               },
               "lastModified": {
                 "type": "string"

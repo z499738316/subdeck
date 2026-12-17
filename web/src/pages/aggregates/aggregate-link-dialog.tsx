@@ -13,21 +13,25 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { NativeSelect } from '@/components/ui/input';
-import { CopyButton, ProtectedCopyButton } from '@/components/common/copy-button';
+import { LoadingState } from '@/components/common/loading-state';
+import { ProtectedCopyButton } from '@/components/common/copy-button';
+import {
+  AdguardStrategyField,
+  RuleFormatResult,
+  RuleFormatTabs,
+} from '@/pages/resources/rule-format-preview';
+import {
+  DEFAULT_ADGUARD_STRATEGY,
+  normalizeAdguardStrategy,
+  ruleFormatBaseName,
+  type RuleFormatId,
+} from '@/pages/resources/rule-format-preview-model';
 import { AggregateContentCacheSection } from './aggregate-content-cache';
 import { AggregateContentQualitySection } from './aggregate-content-quality';
 import { DEFAULT_LINK_FORMAT_ID, orderLinkFormats } from './link-format';
 import { Alert, InlineNote } from './ui-bits';
 import { useAggregateLinkCopy } from './use-aggregate-link-copy';
 import { usePreviewTask } from './use-preview-task';
-
-const RULE_FORMATS = [
-  { value: 'mihomo-text', label: 'mihomo text' },
-  { value: 'mihomo-yaml', label: 'mihomo YAML' },
-  { value: 'sing-box', label: 'sing-box' },
-  { value: 'adguard', label: 'AdGuard' },
-];
 
 function FormatRow({
   aggregate,
@@ -226,100 +230,99 @@ function SubstoreFormats({ aggregate, formats }: { aggregate: Aggregate; formats
   );
 }
 
-function RulePreviewControls({
-  format,
-  onFormatChange,
-  strategy,
-  onStrategyChange,
-}: {
-  format: string;
-  onFormatChange: (value: string) => void;
-  strategy: string;
-  onStrategyChange: (value: string) => void;
-}) {
-  return (
-    <div className="grid gap-2 sm:grid-cols-2">
-      <label className="flex flex-col gap-1 text-label">
-        输出格式
-        <NativeSelect value={format} onChange={(event) => onFormatChange(event.target.value)}>
-          {RULE_FORMATS.map((item) => (
-            <option key={item.value} value={item.value}>
-              {item.label}
-            </option>
-          ))}
-        </NativeSelect>
-      </label>
-      <label htmlFor="aggregate-merge-strategy" className="flex flex-col gap-1 text-label">
-        合并策略
-        <NativeSelect
-          id="aggregate-merge-strategy"
-          value={strategy}
-          onChange={(event) => onStrategyChange(event.target.value)}
-        >
-          <option value="merge">合并</option>
-          <option value="dedupe">去重</option>
-        </NativeSelect>
-      </label>
-    </div>
+const PREVIEW_DEBOUNCE_MS = 300;
+
+type RulePreviewParams = Parameters<typeof api.ruleFormatPreview>[0];
+
+function useAutoRulesPreview(
+  triggerRef: React.RefObject<string | null>,
+  trigger: string,
+  strategy: string,
+  runPreview: () => Promise<void>,
+) {
+  React.useEffect(() => {
+    const immediate = triggerRef.current !== trigger;
+    triggerRef.current = trigger;
+    if (immediate) {
+      void runPreview();
+      return;
+    }
+    const timer = window.setTimeout(() => void runPreview(), PREVIEW_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [trigger, strategy, runPreview, triggerRef]);
+}
+
+function useRulesPreview(aggregate: Aggregate, format: RuleFormatId, strategy: string) {
+  const normalizedStrategy = normalizeAdguardStrategy(strategy);
+  const previewTask = usePreviewTask<RuleFormatPreviewResponse['data']>(
+    `${aggregate.id}|${aggregate.revision}|${aggregate.slug}|${format}|${
+      format === 'adguard' ? normalizedStrategy : ''
+    }`,
   );
+  const { run } = previewTask;
+  const runPreview = React.useCallback(() => {
+    const params: RulePreviewParams =
+      format === 'adguard'
+        ? { aggregateId: aggregate.id, format, strategy: normalizedStrategy }
+        : { aggregateId: aggregate.id, format };
+    return run(async () => (await api.ruleFormatPreview(params)).data);
+  }, [aggregate.id, format, normalizedStrategy, run]);
+  const triggerRef = React.useRef<string | null>(null);
+  useAutoRulesPreview(
+    triggerRef,
+    `${aggregate.id}|${aggregate.revision}|${format}`,
+    strategy,
+    runPreview,
+  );
+  return { previewTask, normalizedStrategy, runPreview };
 }
 
 function RulesPreview({ aggregate }: { aggregate: Aggregate }) {
-  const [format, setFormat] = React.useState('mihomo-text');
-  const [strategy, setStrategy] = React.useState('merge');
-  const previewTask = usePreviewTask<RuleFormatPreviewResponse['data']>(
-    `${aggregate.id}|${format}|${strategy}`,
+  const [format, setFormat] = React.useState<RuleFormatId>('adguard');
+  const [strategy, setStrategy] = React.useState(DEFAULT_ADGUARD_STRATEGY);
+  const { previewTask, normalizedStrategy, runPreview } = useRulesPreview(
+    aggregate,
+    format,
+    strategy,
   );
-  const run = () =>
-    previewTask.run(async () => {
-      const response = await api.ruleFormatPreview({
-        aggregateId: aggregate.id,
-        format: format as 'mihomo-text' | 'mihomo-yaml' | 'sing-box' | 'adguard',
-        strategy,
-      });
-      return response.data;
-    });
   const error = previewTask.error ? aggregateErrorDescription(previewTask.error, 'preview') : '';
-  const result = previewTask.result;
-  const skipped = Number(result?.stats?.skipped) || 0;
   return (
-    <div className="flex flex-col gap-3">
-      <RulePreviewControls
-        format={format}
-        onFormatChange={setFormat}
-        strategy={strategy}
-        onStrategyChange={setStrategy}
-      />
-      <div>
-        <Button variant="secondary" size="sm" loading={previewTask.busy} onClick={() => void run()}>
-          生成预览
+    <div className="flex min-w-0 flex-col gap-3">
+      <RuleFormatTabs value={format} onValueChange={setFormat} />
+      {format === 'adguard' ? (
+        <AdguardStrategyField value={strategy} onChange={setStrategy} />
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="secondary"
+          size="sm"
+          loading={previewTask.busy}
+          loadingLabel="生成中…"
+          onClick={() => void runPreview()}
+        >
+          重新生成
         </Button>
       </div>
-      {previewTask.busy ? (
-        <p role="status" className="text-meta text-muted">
-          正在生成预览…
-        </p>
-      ) : null}
+      {previewTask.busy ? <LoadingState variant="table" rows={6} label="正在生成预览" /> : null}
       {error ? (
         <Alert tone="danger" title="预览失败">
           {error}
         </Alert>
       ) : null}
-      {result ? (
-        <>
-          <pre className="max-h-64 overflow-auto rounded-sm border border-border-soft bg-code-bg p-3 font-mono text-meta">
-            {String(result.content || '(空)')}
-          </pre>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-meta text-muted">
-              格式 {String(result.format || format)} · 转换 {String(result.stats?.converted ?? '—')}{' '}
-              条{skipped > 0 ? ` · 跳过 ${skipped} 条` : ''}
-            </span>
-            <CopyButton getValue={() => String(result.content || '')} label="复制内容" />
-          </div>
-        </>
+      {previewTask.result ? (
+        <RuleFormatResult
+          data={previewTask.result}
+          format={format}
+          baseName={ruleFormatBaseName(aggregate.slug, aggregate.name, 'aggregate')}
+          fallbackBase="aggregate"
+          fallbackStrategy={normalizedStrategy}
+          busy={previewTask.busy}
+          scope="aggregate"
+        />
       ) : null}
-      {!previewTask.busy && !error && !result ? <InlineNote>还没有预览结果。</InlineNote> : null}
+      {!previewTask.busy && !error && !previewTask.result ? (
+        <InlineNote>还没有预览结果。</InlineNote>
+      ) : null}
     </div>
   );
 }

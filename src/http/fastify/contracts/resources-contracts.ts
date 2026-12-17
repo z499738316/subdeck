@@ -207,8 +207,10 @@ const RULE_FORMAT = {
     converted: int({ minimum: 0 }),
     skipped: int({ minimum: 0 }),
     total: int({ minimum: 0 }),
+    strategy: str(),
   }),
-  skipped: arr(SKIPPED_ITEM),
+  // 与 rule-formats/service.ts 的 MAX_SKIPPED_ITEMS 同值：跳过明细统一封顶 500。
+  skipped: arr(SKIPPED_ITEM, { maxItems: 500 }),
   lastModified: str(),
 };
 const RULE_FORMAT_RESPONSE = dataOf(

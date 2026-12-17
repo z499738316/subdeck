@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useLocation, useNavigationType } from 'react-router-dom';
 import { renderWithProviders } from '@/test/utils';
 import { ApiError } from '@/lib/errors';
 import { makeAuditLog, makeAuditPage } from './logs-fixtures';
@@ -356,5 +357,64 @@ describe('操作日志空状态与错误', () => {
     await user.click(screen.getAllByRole('button', { name: /重试/ })[0]);
     await waitFor(() => expect(apiMocks.auditLogs).toHaveBeenCalledTimes(3));
     expect((await screen.findAllByText('更新通知渠道')).length).toBeGreaterThan(0);
+  });
+});
+
+function LocationProbe() {
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  return (
+    <div>
+      <output data-testid="location">{location.search}</output>
+      <output data-testid="nav-type">{navigationType}</output>
+    </div>
+  );
+}
+
+function renderAuditProbe(route: string) {
+  return renderWithProviders(
+    <>
+      <LocationProbe />
+      <AuditLogsTab />
+    </>,
+    { route },
+  );
+}
+
+describe('F12 操作日志范围规范化', () => {
+  it('直接带非法 range 回退 7d、replace 清理并保留筛选与 q', async () => {
+    renderAuditProbe('/logs?tab=audit&range=bad&auditQ=admin&page=2&sampleRange=6h');
+
+    await waitFor(() =>
+      expect(apiMocks.auditLogs).toHaveBeenCalledWith(
+        expect.objectContaining({ range: '7d', q: 'admin', page: 1, pageSize: 50 }),
+      ),
+    );
+    expect(apiMocks.auditLogs).not.toHaveBeenCalledWith(expect.objectContaining({ range: 'bad' }));
+    expect(screen.getByRole('button', { name: '7 天' })).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => {
+      const search = screen.getByTestId('location').textContent || '';
+      expect(search).not.toContain('range=');
+      expect(search).not.toContain('page=');
+      expect(search).toContain('auditQ=admin');
+      expect(search).toContain('sampleRange=6h');
+    });
+    expect(toastMocks.info).toHaveBeenCalledTimes(1);
+    expect(toastMocks.info).toHaveBeenCalledWith('该页签不支持原时间范围', '使用默认范围：7 天');
+    expect(screen.getByTestId('nav-type').textContent).toBe('REPLACE');
+  });
+
+  it('合法 range=all 保留且不提示', async () => {
+    renderAuditProbe('/logs?tab=audit&range=all&auditQ=admin');
+
+    await waitFor(() =>
+      expect(apiMocks.auditLogs).toHaveBeenCalledWith(expect.objectContaining({ range: 'all' })),
+    );
+    expect(screen.getByTestId('location').textContent).toContain('range=all');
+    expect(screen.getByRole('button', { name: '全部时间' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(toastMocks.info).not.toHaveBeenCalled();
   });
 });

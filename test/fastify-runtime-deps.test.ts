@@ -432,7 +432,7 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['profile', 14],
   ['holidays', 14],
   ['b4', 21],
-  ['b3b', 125],
+  ['b3b', 127],
   ['b3c', 52],
   ['b5a', 10],
   ['b5b', 49],
@@ -617,7 +617,7 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     ...[...BACKUP_NODE_IMPORTS, ...TVBOX_NODE_IMPORTS, ...MONITOR_BATCH_NODE_IMPORTS],
   ]);
   const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
-  assert.equal(scanned.length, 531, '531 个 modules .ts 必须全部纳入运行时依赖扫描');
+  assert.equal(scanned.length, 533, '533 个 modules .ts 必须全部纳入运行时依赖扫描');
 });
 
 test('白名单 helper 反例：第三个运行时依赖必须失败', () => {

@@ -21,6 +21,8 @@ export interface OpmlEditorProps {
   doc: OpmlDoc;
   issues: string[];
   contentError?: string;
+  importErrors?: string[];
+  onDismissImportError?: () => void;
   onChange: (doc: OpmlDoc) => void;
   onPreview?: () => void;
 }
@@ -78,6 +80,46 @@ function opmlFeedsHeader({
   );
 }
 
+function OpmlImportError({
+  errors,
+  errorRef,
+  onDismiss,
+}: {
+  errors?: string[];
+  errorRef: RefObject<HTMLDivElement | null>;
+  onDismiss?: () => void;
+}) {
+  if (!errors || errors.length === 0) return null;
+  const rest = errors.slice(1, 9);
+  const remaining = errors.length - 1 - rest.length;
+  return (
+    <div
+      ref={errorRef}
+      role="alert"
+      tabIndex={-1}
+      data-testid="opml-import-error"
+      className="rounded-sm border border-danger/40 bg-danger-soft px-3 py-2 text-meta text-danger"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1 break-words">
+          <p className="font-semibold">{errors[0]}</p>
+          {rest.length > 0 || remaining > 0 ? (
+            <ul className="mt-1 list-inside list-disc space-y-0.5">
+              {rest.map((issue, index) => (
+                <li key={`${index}-${issue}`}>{issue}</li>
+              ))}
+              {remaining > 0 ? <li>另有 {remaining} 条…</li> : null}
+            </ul>
+          ) : null}
+        </div>
+        <Button variant="ghost" size="sm" onClick={onDismiss} title="关闭导入错误">
+          关闭
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function OpmlContentError({
   message,
   errorRef,
@@ -98,19 +140,41 @@ function OpmlContentError({
   );
 }
 
-export function OpmlEditor({ doc, issues, contentError, onChange, onPreview }: OpmlEditorProps) {
+function useOpmlErrorFocus(contentError?: string, importErrors?: string[]) {
+  const contentRef = useRef<HTMLDivElement>(null);
+  const importRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (contentError) contentRef.current?.focus();
+  }, [contentError]);
+  useEffect(() => {
+    if (importErrors && importErrors.length > 0) importRef.current?.focus();
+  }, [importErrors]);
+  return { contentRef, importRef };
+}
+
+export function OpmlEditor({
+  doc,
+  issues,
+  contentError,
+  importErrors,
+  onDismissImportError,
+  onChange,
+  onPreview,
+}: OpmlEditorProps) {
   const update = (patch: Partial<OpmlDoc>) => onChange({ ...doc, ...patch });
   const changeFeed = (index: number, patch: Partial<OpmlFeed>) =>
     onChange(updateOpmlFeed(doc, index, patch));
-  const clearErrorRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (contentError) clearErrorRef.current?.focus();
-  }, [contentError]);
+  const { contentRef, importRef } = useOpmlErrorFocus(contentError, importErrors);
   return (
     <div className="flex flex-col gap-3">
+      <OpmlImportError
+        errors={importErrors}
+        errorRef={importRef}
+        onDismiss={onDismissImportError}
+      />
       <OmplTitle doc={doc} onChange={update} />
       <OpmlIssues issues={issues} />
-      {contentError ? <OpmlContentError message={contentError} errorRef={clearErrorRef} /> : null}
+      {contentError ? <OpmlContentError message={contentError} errorRef={contentRef} /> : null}
       {opmlFeedsHeader({
         feedCount: doc.feeds.length,
         issueCount: issues.length,

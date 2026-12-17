@@ -37,6 +37,8 @@ export interface ResourceWriteValue {
   sourceAutoUpdate?: boolean | number | null;
   sourceInterval?: number | null;
   enabled?: boolean | number | null;
+  tvboxEpgTemplate?: string | null;
+  tvboxLogoTemplate?: string | null;
   ai?: ResourceWriteAi | null;
   [key: string]: unknown;
 }
@@ -48,6 +50,7 @@ export interface WriteClock {
 const BASE_COLUMNS =
   'slug, name, kind, rule_type, behavior, format, interval, description, content, ' +
   'source_url, source_auto_update, source_interval, enabled, revision, created_at, updated_at';
+const TVBOX_COLUMNS = 'tvbox_epg_template, tvbox_logo_template';
 const AI_COLUMNS =
   'ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_models, ai_model_type, ' +
   'ai_capabilities, ai_type_config, ai_limits, ai_auth, ai_thinking_policy, ' +
@@ -124,18 +127,31 @@ function baseValues(value: ResourceWriteValue) {
   ];
 }
 
+function tvboxValues(value: ResourceWriteValue) {
+  return [String(value.tvboxEpgTemplate || ''), String(value.tvboxLogoTemplate || '')];
+}
+
 export function insertResourceRow(
   db: PlatformDatabase,
   value: ResourceWriteValue,
   { now }: WriteClock,
 ): number {
   const base = BASE_COLUMNS.replace('revision, ', '');
-  const ai = AI_COLUMNS.split(', ');
-  const marks = `${'?, '.repeat(15)}${ai.map(() => '?').join(', ')}`;
-  const sql = `INSERT INTO resources (${base}, ${AI_COLUMNS}) VALUES (${marks})`;
+  const columns = `${base}, ${TVBOX_COLUMNS}, ${AI_COLUMNS}`;
+  const marks = columns
+    .split(', ')
+    .map(() => '?')
+    .join(', ');
+  const sql = `INSERT INTO resources (${columns}) VALUES (${marks})`;
   const result = db
     .prepare(sql)
-    .run(...baseValues(value), now, now, ...aiValues(value.kind, value.ai || {}));
+    .run(
+      ...baseValues(value),
+      now,
+      now,
+      ...tvboxValues(value),
+      ...aiValues(value.kind, value.ai || {}),
+    );
   return Number(result.lastInsertRowid);
 }
 

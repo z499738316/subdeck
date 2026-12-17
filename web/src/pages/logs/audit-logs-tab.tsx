@@ -22,11 +22,11 @@ import {
 } from './logs-labels';
 import { useAuditLogs } from './logs-queries';
 import {
-  enumParam,
   pageParam,
   pagePatch,
   stringParam,
   useLogsSearch,
+  useTabRangeCleanup,
   type LogsSearch,
 } from './logs-url';
 import { LogsPager } from './logs-pager';
@@ -204,14 +204,15 @@ function useAuditExport(range: AuditRange, q: string) {
 
 export function AuditLogsTab() {
   const { params, patch } = useLogsSearch();
-  const range = enumParam(params, 'range', AUDIT_RANGES, '7d');
+  const cleanup = useTabRangeCleanup('audit', params, patch);
+  const range = (cleanup.range ?? '7d') as AuditRange;
   const q = stringParam(params, 'auditQ');
-  const page = pageParam(params);
+  const page = cleanup.invalid ? 1 : pageParam(params);
   const [selected, setSelected] = React.useState<AuditLog | null>(null);
   const { exporting, onExport } = useAuditExport(range, q);
 
   const queryParams: AuditLogQuery = { range, q: q || undefined, page, pageSize: 50 };
-  const query = useAuditLogs(queryParams);
+  const query = useAuditLogs(queryParams, cleanup.owned);
   const data = query.data;
 
   return (

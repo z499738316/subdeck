@@ -5,17 +5,19 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
 export function Field({
+  id: idProp,
   label,
   error,
   hint,
   children,
 }: {
+  id?: string;
   label: string;
   error?: string;
   hint?: string;
   children: (id: string, describedBy: string | undefined) => ReactNode;
 }) {
-  const id = `auth-${label}`;
+  const id = idProp ?? `auth-${label}`;
   const describedBy = error ? `${id}-error` : hint ? `${id}-hint` : undefined;
   return (
     <div className="flex flex-col gap-1">

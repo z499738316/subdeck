@@ -20,7 +20,7 @@ import { AuditLogsTab } from './audit-logs-tab';
 import { LogSettingsDialog } from './log-settings-dialog';
 import { LOG_TABS, type LogTab } from './logs-labels';
 import { useRefreshLogs } from './logs-queries';
-import { useLogsSearch, type LogsSearch } from './logs-url';
+import { useLogsSearch, tabSwitchPatch, notifyRangeToast, type LogsSearch } from './logs-url';
 import { NotificationLogsTab } from './notification-logs-tab';
 import { TrafficTab } from './traffic-tab';
 
@@ -62,10 +62,6 @@ function readTab(params: URLSearchParams): LogTab {
   return raw && (LOG_TABS as readonly string[]).includes(raw) ? (raw as LogTab) : 'traffic';
 }
 
-function tabPatch(value: LogTab): { tab: string | null } {
-  return { tab: value === 'traffic' ? null : value };
-}
-
 function LogsHeaderActions({
   fetching,
   onSettings,
@@ -99,15 +95,15 @@ function LogsHeaderActions({
 
 function logsTabs({
   tab,
-  patch,
+  onTabChange,
   refreshToken,
 }: {
   tab: LogTab;
-  patch: LogsSearch['patch'];
+  onTabChange: (value: LogTab) => void;
   refreshToken: number;
 }) {
   return (
-    <Tabs value={tab} onValueChange={(value) => patch(tabPatch(value as LogTab))}>
+    <Tabs value={tab} onValueChange={(value) => onTabChange(value as LogTab)}>
       <TabsList aria-label="统计与日志分区" className="h-11">
         {TAB_META.map((item) => (
           <TabsTrigger key={item.value} value={item.value} data-testid={`logs-tab-${item.value}`}>
@@ -140,6 +136,22 @@ function logsTabs({
 
 const LOG_FETCH_ROOTS = new Set(['logs', 'ai', 'notifications', 'settings']);
 
+function useTabSwitch(params: URLSearchParams, tab: LogTab, patch: LogsSearch['patch']) {
+  const last = React.useRef('');
+  React.useEffect(() => {
+    last.current = '';
+  }, [params]);
+  return (target: LogTab) => {
+    if (target === tab) return;
+    const key = `${params.toString()}=>${target}`;
+    if (last.current === key) return;
+    last.current = key;
+    const plan = tabSwitchPatch(params, target);
+    patch(plan.patch);
+    if (plan.toast) notifyRangeToast(plan.toast);
+  };
+}
+
 export default function LogsPage() {
   const { params, patch } = useLogsSearch();
   const tab = readTab(params);
@@ -151,6 +163,7 @@ export default function LogsPage() {
   const refreshLogs = useRefreshLogs();
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [refreshToken, setRefreshToken] = React.useState(0);
+  const switchTab = useTabSwitch(params, tab, patch);
 
   React.useEffect(() => {
     if (rawTab !== null && rawTab !== '' && !(LOG_TABS as readonly string[]).includes(rawTab)) {
@@ -176,7 +189,7 @@ export default function LogsPage() {
           />
         }
       />
-      {logsTabs({ tab, patch, refreshToken })}
+      {logsTabs({ tab, onTabChange: switchTab, refreshToken })}
       <LogSettingsDialog
         open={settingsOpen}
         onOpenChange={setSettingsOpen}

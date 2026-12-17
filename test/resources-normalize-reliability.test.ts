@@ -293,3 +293,36 @@ test('AC-11 资源 slug 创建后固定：不同 slug 原子 422，相同/省略
   });
   assert.equal(conflict.statusCode, 409, conflict.payload);
 });
+
+test('AC-11 空 OPML 口径：空内容保存 200，直接提交空 feeds JSON 仍 422', async (t) => {
+  const ctx = await setup(t);
+  const created = await ctx.request('POST', '/api/v1/resources', {
+    body: { name: '空 OPML 保存', kind: 'opml', content: '' },
+  });
+  assert.equal(created.statusCode, 201, created.payload);
+  const resource = json(created).data.resource;
+  assert.equal(resource.content, '');
+  const saved = await ctx.request('PUT', `/api/v1/resources/${resource.id}`, {
+    body: { name: '空 OPML 保存', content: '' },
+    ifMatch: `"rev-${resource.revision}"`,
+  });
+  assert.equal(saved.statusCode, 200, saved.payload);
+  assert.equal(json(saved).data.resource.content, '');
+  const detail = await ctx.request('GET', `/api/v1/resources/${resource.id}`);
+  const rejected = await ctx.request('PUT', `/api/v1/resources/${resource.id}`, {
+    body: { name: '空 OPML 保存', content: JSON.stringify({ version: 1, title: '', feeds: [] }) },
+    ifMatch: detail.headers.etag,
+  });
+  assert.equal(rejected.statusCode, 422, rejected.payload);
+  assert.equal(json(rejected).error.code, 'validation_failed');
+  assert.ok(
+    json(rejected).error.fieldErrors.some(
+      (item: { path: string; message: string }) =>
+        item.path === 'body.feeds' && item.message.includes('至少需要 1 个 feed'),
+    ),
+    rejected.payload,
+  );
+  const after = await ctx.request('GET', `/api/v1/resources/${resource.id}`);
+  assert.equal(json(after).data.revision, json(detail).data.revision);
+  assert.equal(json(after).data.content, '');
+});

@@ -218,6 +218,21 @@ export function retentionHint(range: SamplingRange, retentionHours: number): str
   return '';
 }
 
+/** 采样列表空态文案：无匹配 / 开启无记录 / 关闭保留期内无历史。 */
+export function samplingEmptyText({
+  enabled,
+  retainedTotal,
+  filteredTotal,
+}: {
+  enabled: boolean;
+  retainedTotal: number;
+  filteredTotal: number;
+}): string {
+  if (filteredTotal > 0) return '';
+  if (retainedTotal > 0) return '没有匹配的采样记录，调整时间范围或筛选条件。';
+  return enabled ? '还没有采样记录，等下一次 AI 请求后再看。' : '保留期内还没有历史样本。';
+}
+
 export function formatMs(value: number): string {
   return value > 0 ? `${value} ms` : '—';
 }

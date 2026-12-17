@@ -1,14 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useLocation, useNavigationType } from 'react-router-dom';
 import { renderWithProviders } from '@/test/utils';
 import { makeDeliveriesPage } from './logs-fixtures';
 import { NotificationLogsTab } from './notification-logs-tab';
 
 const apiMocks = vi.hoisted(() => ({ notificationDeliveries: vi.fn() }));
+const toastMocks = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+  warn: vi.fn(),
+  info: vi.fn(),
+}));
 const state = vi.hoisted(() => ({ total: 25 }));
 
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
+vi.mock('@/lib/toast', () => ({ toast: toastMocks }));
 
 function respond({ page = 1, pageSize = 20 }: { page?: number; pageSize?: number } = {}) {
   return Promise.resolve(makeDeliveriesPage(state.total, page, pageSize));
@@ -92,6 +100,58 @@ describe('通知记录刷新与状态', () => {
     await user.click(screen.getByRole('button', { name: /重试/ }));
     await waitFor(() => expect(apiMocks.notificationDeliveries).toHaveBeenCalledTimes(2));
     expect(await screen.findByText('显示 20 / 25 条（最多 100 条）')).toBeInTheDocument();
+  });
+});
+
+function LocationProbe() {
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  return (
+    <div>
+      <output data-testid="location">{location.search}</output>
+      <output data-testid="nav-type">{navigationType}</output>
+    </div>
+  );
+}
+
+function renderNotifyProbe(route: string) {
+  return renderWithProviders(
+    <>
+      <LocationProbe />
+      <NotificationLogsTab />
+    </>,
+    { route },
+  );
+}
+
+describe('F12 通知记录范围规范化', () => {
+  it('带 range 加载：清理 range 与 page、保留 sampleRange，不向接口传 range', async () => {
+    renderNotifyProbe('/logs?tab=notify&range=90d&page=2&sampleRange=6h&q=x');
+
+    expect(await screen.findByText('显示 20 / 25 条（最多 100 条）')).toBeInTheDocument();
+    expect(apiMocks.notificationDeliveries).toHaveBeenCalledWith({ page: 1, pageSize: 20 });
+    expect(apiMocks.notificationDeliveries).not.toHaveBeenCalledWith(
+      expect.objectContaining({ range: '90d' }),
+    );
+    await waitFor(() => {
+      const search = screen.getByTestId('location').textContent || '';
+      expect(search).not.toContain('range=');
+      expect(search).not.toContain('page=');
+      expect(search).toContain('tab=notify');
+      expect(search).toContain('sampleRange=6h');
+      expect(search).toContain('q=x');
+    });
+    expect(toastMocks.info).toHaveBeenCalledTimes(1);
+    expect(toastMocks.info).toHaveBeenCalledWith('通知记录固定查看最近 30 天，没有时间范围筛选');
+    expect(screen.getByTestId('nav-type').textContent).toBe('REPLACE');
+  });
+
+  it('无 range 不清理也不提示', async () => {
+    renderNotifyProbe('/logs?tab=notify&sampleRange=6h');
+
+    expect(await screen.findByText('显示 20 / 25 条（最多 100 条）')).toBeInTheDocument();
+    expect(screen.getByTestId('location').textContent).toContain('sampleRange=6h');
+    expect(toastMocks.info).not.toHaveBeenCalled();
   });
 });
 

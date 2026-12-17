@@ -2,13 +2,15 @@ import * as React from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
-import { waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Aggregate, JsonObject } from '@/pages/aggregates/aggregate-types';
-import type { McpAggregationView } from '@/lib/contracts/generated';
+import type { AggregateKeyView, McpAggregationView } from '@/lib/contracts/generated';
 import { RESOURCE_CARD_GRID_CLASS } from '@/components/common/resource-card-grid';
 import { api } from '@/lib/api';
 import { copyText } from '@/lib/copy';
+import { toast } from '@/lib/toast';
+import { renderWithProviders } from '@/test/utils';
 import { AggregateToolbar } from './aggregate-toolbar';
 import { AggregateGrid } from './aggregate-grid';
 import { AggregateCard } from './aggregate-card';
@@ -24,6 +26,13 @@ vi.mock('@/lib/api', () => ({
     aggregateLink: vi.fn(),
     updateAggregate: vi.fn(),
     resources: vi.fn(),
+    aggregateKeys: vi.fn(),
+    createAggregateKey: vi.fn(),
+    updateAggregateKey: vi.fn(),
+    setAggregateKeyEnabled: vi.fn(),
+    rotateAggregateKey: vi.fn(),
+    deleteAggregateKey: vi.fn(),
+    copyAggregateKeyLink: vi.fn(),
   },
 }));
 vi.mock('@/lib/copy', () => ({ copyText: vi.fn() }));
@@ -165,9 +174,34 @@ beforeEach(() => {
   vi.mocked(api.aggregate).mockReset();
   vi.mocked(api.updateAggregate).mockReset();
   vi.mocked(api.resources).mockReset();
+  vi.mocked(api.aggregateKeys).mockReset();
+  vi.mocked(api.createAggregateKey).mockReset();
+  vi.mocked(api.updateAggregateKey).mockReset();
+  vi.mocked(api.setAggregateKeyEnabled).mockReset();
+  vi.mocked(api.rotateAggregateKey).mockReset();
+  vi.mocked(api.deleteAggregateKey).mockReset();
+  vi.mocked(api.copyAggregateKeyLink).mockReset();
+  vi.mocked(api.aggregateKeys).mockResolvedValue(profileKeysPayload([profileKeyView()]));
+  vi.mocked(api.createAggregateKey).mockResolvedValue({
+    data: {
+      key: profileKeyView({ id: 2, name: '平板' }),
+      secret: 'sk-new-profile-secret',
+      url: '',
+    },
+  });
+  vi.mocked(api.updateAggregateKey).mockResolvedValue({ data: { key: profileKeyView() } });
+  vi.mocked(api.setAggregateKeyEnabled).mockResolvedValue({ data: { key: profileKeyView() } });
+  vi.mocked(api.rotateAggregateKey).mockResolvedValue({
+    data: { key: profileKeyView(), secret: 'sk-rotated-profile-secret', url: '' },
+  });
+  vi.mocked(api.deleteAggregateKey).mockResolvedValue(undefined);
+  vi.mocked(api.copyAggregateKeyLink).mockResolvedValue({
+    data: { url: 'https://deck.example.com/profile/demo.yaml?token=profile-secret-token' },
+  });
 });
 
 afterEach(() => {
+  cleanup();
   act(() => roots.forEach((root) => root.unmount()));
   document.body.innerHTML = '';
 });
@@ -1218,24 +1252,70 @@ describe('AggregateGrid 分页', () => {
   });
 });
 
-describe('ProfileBaseSection', () => {
-  it('keeps the slug read-only and exposes the public path without a token', () => {
+function profileKeyView(overrides: Partial<AggregateKeyView> = {}): AggregateKeyView {
+  return {
+    id: 1,
+    name: '手机',
+    remark: '',
+    mask: 'sk-…abcd',
+    enabled: true,
+    isLegacy: false,
+    lastUsedAt: null,
+    requestCount: 0,
+    createdAt: '2026-12-01T12:00:00Z',
+    quota: null,
+    ...overrides,
+  };
+}
+
+function profileKeysPayload(keys: AggregateKeyView[]) {
+  return {
+    data: keys,
+    meta: {
+      max: 20,
+      keyCount: keys.length,
+      enabledKeyCount: keys.filter((item) => item.enabled).length,
+    },
+  };
+}
+
+function profileAggregate(overrides: Partial<Aggregate> = {}): Aggregate {
+  return aggregate({
+    kind: 'profile',
+    publicPath: '/profile/demo.yaml',
+    hasAccessToken: true,
+    keyCount: 1,
+    enabledKeyCount: 1,
+    ...overrides,
+  });
+}
+
+describe('ProfileBaseSection 真实密钥面板', () => {
+  it('renders the real keys panel in order and keeps the public path token-free', async () => {
     const onName = vi.fn();
-    const container = mount(
+    vi.mocked(api.aggregateKeys).mockResolvedValue(
+      profileKeysPayload([
+        profileKeyView(),
+        profileKeyView({ id: 2, name: '平板', enabled: false }),
+      ]),
+    );
+    const { container } = renderWithProviders(
       <ProfileBaseSection
-        aggregate={aggregate({ kind: 'profile', publicPath: '/profile/demo.yaml' })}
+        aggregate={profileAggregate({ keyCount: 2, enabledKeyCount: 1 })}
         name="演示聚合"
         enabled
         onName={onName}
         onEnabled={vi.fn()}
       />,
     );
+    await within(container).findByTestId('keys-list');
     const name = container.querySelector<HTMLInputElement>('#profile-name')!;
     typeInto(name, '新名字');
     expect(onName).toHaveBeenCalledWith('新名字');
     const path = container.querySelector<HTMLInputElement>('#profile-path')!;
     expect(path.readOnly).toBe(true);
     expect(path.value).toBe('/profile/demo.yaml');
+    expect(path.value).not.toContain('token=');
     expect(container.textContent).toContain(
       '公开路径创建后固定，不可修改；一次性全量迁移会重新生成，旧链接失效。',
     );
@@ -1243,8 +1323,174 @@ describe('ProfileBaseSection', () => {
       'id',
       'profile-publish-enabled',
     );
-    expect(container.textContent).toContain('复制公开地址（不含密钥）');
+    const section = within(container).getByTestId('profile-access-keys');
+    expect(section.textContent).toContain('访问密钥');
+    expect(section.textContent).toContain('整包配置必须启用');
+    expect(section.textContent).toContain('密钥操作立即生效，不随整包保存。');
+    expect(section.querySelector('[data-testid="aggregate-keys-panel"]')).toHaveAttribute(
+      'data-mode',
+      'inline',
+    );
+    expect(within(section).getByTestId('key-name-1')).toHaveTextContent('手机');
+    for (const id of ['keys-create', 'key-toggle-1', 'key-copy-1', 'key-edit-1', 'key-rotate-1']) {
+      expect(within(section).getByTestId(id)).toBeInTheDocument();
+    }
+    expect(within(section).getByTestId('key-delete-2')).toBeInTheDocument();
+    expect(container.textContent).not.toContain('请在聚合编辑器轮换或重新生成');
+    expect(screen.queryByRole('button', { name: '复制公开地址（不含密钥）' })).toBeNull();
     expect(container.textContent).not.toContain('token=');
+  });
+});
+
+describe('ProfileBaseSection 分区顺序与禁用状态', () => {
+  it('orders name/path, access keys, publish toggle, and default template', async () => {
+    const { container } = renderWithProviders(
+      <ProfileBaseSection
+        aggregate={profileAggregate()}
+        name="演示聚合"
+        enabled
+        onName={vi.fn()}
+        onEnabled={vi.fn()}
+      />,
+    );
+    await within(container).findByTestId('keys-list');
+    const precedes = (first: Node, second: Node) =>
+      Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const name = container.querySelector('#profile-name')!;
+    const keys = within(container).getByTestId('profile-access-keys');
+    const publish = container.querySelector('#profile-publish-enabled')!;
+    const template = within(container).getByText('默认模板');
+    expect(precedes(name, keys)).toBe(true);
+    expect(precedes(keys, publish)).toBe(true);
+    expect(precedes(publish, template)).toBe(true);
+  });
+
+  it('shows the no-enabled-key alert and disables row copy with a reason', async () => {
+    vi.mocked(api.aggregateKeys).mockResolvedValue(
+      profileKeysPayload([profileKeyView({ enabled: false })]),
+    );
+    const { container } = renderWithProviders(
+      <ProfileBaseSection
+        aggregate={profileAggregate({ keyCount: 1, enabledKeyCount: 0 })}
+        name="演示聚合"
+        enabled
+        onName={vi.fn()}
+        onEnabled={vi.fn()}
+      />,
+    );
+    const alert = await screen.findByTestId('keys-none-enabled');
+    expect(alert.textContent).toContain('没有启用的密钥，公开链接不可用。');
+    const copy = screen.getByTestId('key-copy-1');
+    expect(copy).toBeDisabled();
+    expect(copy).toHaveAttribute('title', '启用密钥后可复制');
+    const reasonId = copy.getAttribute('aria-describedby')!;
+    expect(document.getElementById(reasonId)?.textContent).toBe('启用密钥后可复制');
+    expect(container.textContent).not.toContain('token=');
+  });
+});
+
+describe('ProfileBaseSection 受保护复制', () => {
+  it('requires confirmation before copying and cancel does nothing', async () => {
+    const onName = vi.fn();
+    const onEnabled = vi.fn();
+    renderWithProviders(
+      <ProfileBaseSection
+        aggregate={profileAggregate()}
+        name="演示聚合"
+        enabled
+        onName={onName}
+        onEnabled={onEnabled}
+      />,
+    );
+    fireEvent.click(await screen.findByTestId('key-copy-1'));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('复制受保护的链接？');
+    expect(dialog.textContent).toContain('链接包含访问密钥，请勿公开分享；复制会写入审计。');
+    expect(api.copyAggregateKeyLink).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(api.copyAggregateKeyLink).not.toHaveBeenCalled();
+    expect(copyText).not.toHaveBeenCalled();
+    expect(onName).not.toHaveBeenCalled();
+    expect(onEnabled).not.toHaveBeenCalled();
+  });
+
+  it('confirms with sensitive copy and keeps the protected token out of the DOM', async () => {
+    const onName = vi.fn();
+    const onEnabled = vi.fn();
+    const { container } = renderWithProviders(
+      <ProfileBaseSection
+        aggregate={profileAggregate()}
+        name="演示聚合"
+        enabled
+        onName={onName}
+        onEnabled={onEnabled}
+      />,
+    );
+    fireEvent.click(await screen.findByTestId('key-copy-1'));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: '复制链接' }));
+    await waitFor(() => expect(api.copyAggregateKeyLink).toHaveBeenCalledWith(12, 1, {}));
+    expect(copyText).toHaveBeenCalledWith(
+      'https://deck.example.com/profile/demo.yaml?token=profile-secret-token',
+      { sensitive: true },
+    );
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(toast.success).toHaveBeenCalledWith('复制成功');
+    expect(document.body.textContent).not.toContain('profile-secret-token');
+    expect(container.textContent).not.toContain('token=');
+    expect(onName).not.toHaveBeenCalled();
+    expect(onEnabled).not.toHaveBeenCalled();
+  });
+});
+
+describe('ProfileBaseSection 空态与密钥操作', () => {
+  it('shows the profile-specific keys empty state', async () => {
+    vi.mocked(api.aggregateKeys).mockResolvedValue(profileKeysPayload([]));
+    renderWithProviders(
+      <ProfileBaseSection
+        aggregate={profileAggregate({ keyCount: 0, enabledKeyCount: 0, hasAccessToken: false })}
+        name="演示聚合"
+        enabled
+        onName={vi.fn()}
+        onEnabled={vi.fn()}
+      />,
+    );
+    const empty = await screen.findByTestId('keys-empty');
+    expect(empty.textContent).toContain('未配置密钥，公开链接不可用');
+    expect(empty.textContent).toContain('新建密钥后链接恢复。');
+  });
+
+  it('runs key operations through panel APIs without touching profile draft callbacks', async () => {
+    const onName = vi.fn();
+    const onEnabled = vi.fn();
+    renderWithProviders(
+      <ProfileBaseSection
+        aggregate={profileAggregate()}
+        name="演示聚合"
+        enabled
+        onName={onName}
+        onEnabled={onEnabled}
+      />,
+    );
+    fireEvent.click(await screen.findByTestId('key-toggle-1'));
+    const disableDialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(disableDialog).getByRole('button', { name: '停用密钥' }));
+    await waitFor(() => expect(api.setAggregateKeyEnabled).toHaveBeenCalledWith(12, 1, false));
+    fireEvent.click(screen.getByTestId('keys-create'));
+    const createDialog = await screen.findByTestId('dialog-key-create');
+    fireEvent.change(within(createDialog).getByLabelText(/^名称/), { target: { value: '平板' } });
+    fireEvent.click(within(createDialog).getByRole('button', { name: '创建密钥' }));
+    await waitFor(() =>
+      expect(api.createAggregateKey).toHaveBeenCalledWith(12, {
+        name: '平板',
+        remark: '',
+        value: undefined,
+      }),
+    );
+    expect(await screen.findByTestId('dialog-key-secret')).toBeInTheDocument();
+    expect(onName).not.toHaveBeenCalled();
+    expect(onEnabled).not.toHaveBeenCalled();
   });
 });
 

@@ -392,8 +392,8 @@ function resourcePreview(
       stats: {
         format,
         converted: parsed.rules.length,
-        skipped: parsed.skipped.length,
-        total: parsed.rules.length + parsed.skipped.length,
+        skipped: parsed.skippedTotal,
+        total: parsed.rules.length + parsed.skippedTotal,
       },
       skipped: parsed.skipped,
       lastModified: row.updated_at,
@@ -436,9 +436,16 @@ function collectAggregateSources(
   aggregate: AggregatePreviewRow,
 ): AggregateSourceRow[] {
   const ids = parseJsonColumn(aggregate.rule_ids, []);
-  return listRuleRowsByIds(db, ids).filter(
-    (row) => row.kind === 'rules' && (row.rule_type || 'proxy') === 'proxy',
-  );
+  const rows = listRuleRowsByIds(db, ids);
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const ordered: AggregateSourceRow[] = [];
+  for (const id of Array.isArray(ids) ? ids : []) {
+    const row = byId.get(Number(id));
+    if (row && row.kind === 'rules' && (row.rule_type || 'proxy') === 'proxy') {
+      ordered.push(row);
+    }
+  }
+  return ordered;
 }
 
 function aggregatePreview(
@@ -457,6 +464,7 @@ function aggregatePreview(
   const sources = rows.map((row) => ({
     content: row.content,
     behavior: row.behavior || 'classical',
+    label: row.name,
   }));
   const lastModified = rows.reduce(
     (latest, row) => (String(row.updated_at) > latest ? String(row.updated_at) : latest),
@@ -468,7 +476,7 @@ function aggregatePreview(
     let total = 0;
     for (const row of rows) {
       const parsed = parseRuleSource(row.content, { behavior: row.behavior ?? undefined });
-      total += parsed.rules.length + parsed.skipped.length;
+      total += parsed.rules.length + parsed.skippedTotal;
     }
     return {
       format,

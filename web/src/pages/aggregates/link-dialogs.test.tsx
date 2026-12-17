@@ -1,13 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { Aggregate, RuleFormat } from '@/pages/aggregates/aggregate-types';
+import type { RuleFormatPreviewResponse } from '@/lib/contracts/generated';
+import type * as EditorUtils from '@/pages/resources/editor/editor-utils';
 import { copyText } from '@/lib/copy';
 import { renderWithProviders } from '@/test/utils';
 import { AggregateLinkDialog } from './aggregate-link-dialog';
 import { DEFAULT_LINK_FORMAT_ID, orderLinkFormats } from './link-format';
 import { SubscriptionLinkDialog } from './subscription-link-dialog';
 import type { SubscriptionSummary } from './subscription-model';
+import {
+  emptyRuleFormatDescription,
+  formatSkippedEntry,
+  normalizeAdguardStrategy,
+  safeDownloadBaseName,
+  skippedPanelTitle,
+} from '@/pages/resources/rule-format-preview-model';
 
 const apiMocks = vi.hoisted(() => ({
   subscriptionLink: vi.fn(),
@@ -15,7 +24,9 @@ const apiMocks = vi.hoisted(() => ({
   previewAggregate: vi.fn(),
   aggregate: vi.fn(),
   clearAggregateContentCache: vi.fn(),
+  ruleFormatPreview: vi.fn(),
 }));
+const downloadMocks = vi.hoisted(() => ({ downloadText: vi.fn() }));
 const toastMocks = vi.hoisted(() => ({
   success: vi.fn(),
   error: vi.fn(),
@@ -26,8 +37,71 @@ const toastMocks = vi.hoisted(() => ({
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
 vi.mock('@/lib/toast', () => ({ toast: toastMocks }));
 vi.mock('@/lib/copy', () => ({ copyText: vi.fn() }));
+vi.mock('@/pages/resources/editor/editor-utils', async (importOriginal) => {
+  const actual = await importOriginal<typeof EditorUtils>();
+  return { ...actual, downloadText: downloadMocks.downloadText };
+});
+vi.mock('@/components/common/lazy-code-editor', () => ({
+  LazyCodeEditor: ({
+    value,
+    language,
+    ariaLabel,
+    height,
+  }: {
+    value: string;
+    language?: string;
+    ariaLabel?: string;
+    height?: number | string;
+  }) => (
+    <pre
+      data-testid="code-preview"
+      data-language={language}
+      data-height={height}
+      aria-label={ariaLabel}
+    >
+      {value}
+    </pre>
+  ),
+}));
+
+type RulePreviewInput = {
+  aggregateId?: number;
+  resourceId?: number;
+  format?: string;
+  strategy?: string;
+};
+type RulePreviewData = RuleFormatPreviewResponse['data'];
+
+function makeRulePreviewData(
+  input: RulePreviewInput,
+  overrides: Partial<RulePreviewData> = {},
+): RulePreviewData {
+  const format = input.format || 'adguard';
+  const strategy = input.strategy;
+  const content =
+    format === 'adguard' ? `! 策略：${strategy || 'REJECT'}\n||example.com^` : `# ${format} 内容`;
+  return {
+    format,
+    contentType: 'text/plain; charset=utf-8',
+    content,
+    stats: { format, converted: 2, skipped: 0, total: 2, strategy },
+    skipped: [],
+    ...overrides,
+  };
+}
 
 beforeEach(() => {
+  apiMocks.ruleFormatPreview.mockReset();
+  apiMocks.ruleFormatPreview.mockImplementation(async (input: RulePreviewInput) => ({
+    data: makeRulePreviewData(input),
+  }));
+  downloadMocks.downloadText.mockReset();
+  downloadMocks.downloadText.mockReturnValue(true);
+  toastMocks.success.mockClear();
+  toastMocks.error.mockClear();
+  toastMocks.warn.mockClear();
+  toastMocks.info.mockClear();
+  vi.mocked(copyText).mockReset();
   apiMocks.aggregate.mockClear();
   apiMocks.aggregateLink.mockReset();
   apiMocks.aggregateLink.mockImplementation(
@@ -355,5 +429,363 @@ describe('聚合订阅链接弹窗：停用与失败', () => {
     const alert = await screen.findByRole('alert');
     expect(within(alert).getByText('预览失败')).toBeInTheDocument();
     expect(within(alert).getByText('预览引擎不可用')).toBeInTheDocument();
+  });
+});
+
+function renderRulesDialog(
+  overrides: Partial<Aggregate> = {},
+  onOpenChange: (open: boolean) => void = vi.fn(),
+) {
+  return renderWithProviders(
+    <AggregateLinkDialog
+      open
+      onOpenChange={onOpenChange}
+      aggregate={aggregate({ kind: 'rules', publicPath: '/rules/proxy/demo', ...overrides })}
+      formats={formats()}
+    />,
+  );
+}
+
+describe('规则预览纯函数：策略与文件名', () => {
+  it('策略归一覆盖空白、旧哨兵、控制字符与长度', () => {
+    expect(normalizeAdguardStrategy('')).toBe('REJECT');
+    expect(normalizeAdguardStrategy('   ')).toBe('REJECT');
+    expect(normalizeAdguardStrategy(' merge ')).toBe('REJECT');
+    expect(normalizeAdguardStrategy('Dedupe')).toBe('REJECT');
+    expect(normalizeAdguardStrategy('  DIRECT ')).toBe('DIRECT');
+    expect(normalizeAdguardStrategy('RE\u0000JECT')).toBe('REJECT');
+    expect(normalizeAdguardStrategy('A\u2028B\u009f')).toBe('AB');
+    expect(normalizeAdguardStrategy('x'.repeat(100))).toBe('x'.repeat(80));
+    // \u4e0e\u540e\u7aef\u540c\u5e8f\uff1a\u622a\u65ad\u540e\u518d\u5224\u65ad\u65e7\u54e8\u5175\uff08>80 \u4e14\u622a\u65ad\u53bb\u7a7a\u767d\u540e\u6070\u4e3a\u54e8\u5175\u503c\uff09\u3002
+    expect(normalizeAdguardStrategy(`${'merge'}${' '.repeat(75)}x`)).toBe('REJECT');
+    expect(normalizeAdguardStrategy(`${'dedupe'}${' '.repeat(74)}x`)).toBe('REJECT');
+    expect(normalizeAdguardStrategy(`${'MERGE'}${' '.repeat(75)}x`)).toBe('REJECT');
+    expect(normalizeAdguardStrategy(`${'A'.repeat(80)}x`)).toBe('A'.repeat(80));
+  });
+
+  it('安全下载基名与跳过项格式', () => {
+    expect(safeDownloadBaseName('../a/b\\c\u0000', 'fallback')).toBe('abc');
+    expect(safeDownloadBaseName(' .. ', 'fallback')).toBe('fallback');
+    expect(formatSkippedEntry({ line: 3, reason: '原因', source: '来源' })).toBe(
+      '第 3 行 · 原因 · 来源：来源',
+    );
+    expect(formatSkippedEntry({})).toBe('行 — · 无法转换');
+    expect(skippedPanelTitle(200)).toBe('跳过项（200 条）');
+    expect(skippedPanelTitle(201)).toBe('跳过项（显示前 200 / 共 201 条）');
+    expect(emptyRuleFormatDescription('adguard', 'resource')).toBe('当前策略下没有可输出的规则。');
+    expect(emptyRuleFormatDescription('mihomo-text', 'aggregate')).toBe(
+      '当前聚合没有可转换的规则行。',
+    );
+  });
+});
+
+describe('规则聚合预览：默认与控件', () => {
+  it('默认 AdGuard + REJECT，无合并去重控件，打开即请求', async () => {
+    renderRulesDialog();
+    const dialog = await screen.findByRole('dialog', { name: '规则格式预览' });
+    expect(within(dialog).getByRole('tablist', { name: '输出格式' })).toBeInTheDocument();
+    for (const label of ['mihomo 文本', 'mihomo YAML', 'sing-box', 'AdGuard']) {
+      expect(within(dialog).getByRole('tab', { name: label })).toBeInTheDocument();
+    }
+    expect(within(dialog).getByRole('tab', { name: 'AdGuard' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    const input = within(dialog).getByLabelText('AdGuard 策略') as HTMLInputElement;
+    expect(input.value).toBe('REJECT');
+    expect(input).toHaveAttribute('placeholder', 'REJECT');
+    expect(input.maxLength).toBe(80);
+    expect(within(dialog).getByText('默认 REJECT，可填自定义策略')).toBeInTheDocument();
+    expect(dialog.textContent).not.toMatch(/合并策略|合并|去重/);
+    await waitFor(() =>
+      expect(apiMocks.ruleFormatPreview).toHaveBeenCalledWith({
+        aggregateId: 12,
+        format: 'adguard',
+        strategy: 'REJECT',
+      }),
+    );
+  });
+});
+
+describe('规则聚合预览：非 AdGuard 格式', () => {
+  it('不显示策略控件且请求不带 strategy', async () => {
+    const user = userEvent.setup();
+    renderRulesDialog();
+    await screen.findByText('转换 2 条');
+    apiMocks.ruleFormatPreview.mockClear();
+    await user.click(screen.getByRole('tab', { name: 'mihomo 文本' }));
+    await waitFor(() =>
+      expect(apiMocks.ruleFormatPreview).toHaveBeenCalledWith({
+        aggregateId: 12,
+        format: 'mihomo-text',
+      }),
+    );
+    expect(apiMocks.ruleFormatPreview.mock.calls.at(-1)?.[0]).not.toHaveProperty('strategy');
+    expect(screen.queryByLabelText('AdGuard 策略')).toBeNull();
+    expect(screen.queryByText(/^策略 /)).toBeNull();
+    apiMocks.ruleFormatPreview.mockClear();
+    await user.click(screen.getByRole('tab', { name: 'sing-box' }));
+    await waitFor(() =>
+      expect(apiMocks.ruleFormatPreview).toHaveBeenCalledWith({
+        aggregateId: 12,
+        format: 'sing-box',
+      }),
+    );
+    expect(screen.getByTestId('code-preview')).toHaveAttribute('data-language', 'json');
+  });
+});
+
+describe('规则聚合预览：策略归一与防抖', () => {
+  it('空白/merge/dedupe 回落 REJECT，自定义策略重发', async () => {
+    renderRulesDialog();
+    await waitFor(() => expect(apiMocks.ruleFormatPreview).toHaveBeenCalledTimes(1));
+    const input = screen.getByLabelText('AdGuard 策略') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '  merge  ' } });
+    await waitFor(() => expect(apiMocks.ruleFormatPreview).toHaveBeenCalledTimes(2), {
+      timeout: 1500,
+    });
+    expect(apiMocks.ruleFormatPreview).toHaveBeenLastCalledWith({
+      aggregateId: 12,
+      format: 'adguard',
+      strategy: 'REJECT',
+    });
+    fireEvent.change(input, { target: { value: 'Dedupe' } });
+    await waitFor(() => expect(apiMocks.ruleFormatPreview).toHaveBeenCalledTimes(3), {
+      timeout: 1500,
+    });
+    expect(apiMocks.ruleFormatPreview).toHaveBeenLastCalledWith(
+      expect.objectContaining({ strategy: 'REJECT' }),
+    );
+    fireEvent.change(input, { target: { value: ' DIRECT ' } });
+    await waitFor(() => expect(apiMocks.ruleFormatPreview).toHaveBeenCalledTimes(4), {
+      timeout: 1500,
+    });
+    expect(await screen.findByText('策略 DIRECT')).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: '' } });
+    await waitFor(() => expect(apiMocks.ruleFormatPreview).toHaveBeenCalledTimes(5), {
+      timeout: 1500,
+    });
+    expect(apiMocks.ruleFormatPreview).toHaveBeenLastCalledWith(
+      expect.objectContaining({ strategy: 'REJECT' }),
+    );
+    const strategies = apiMocks.ruleFormatPreview.mock.calls.map(
+      (call) => (call[0] as RulePreviewInput).strategy,
+    );
+    expect(strategies.every((value) => !/^(merge|dedupe)$/i.test(String(value ?? '')))).toBe(true);
+  });
+});
+
+describe('规则聚合预览：统计与跳过项', () => {
+  it('展示统计 chips 与跳过项行号原因来源', async () => {
+    apiMocks.ruleFormatPreview.mockResolvedValueOnce({
+      data: makeRulePreviewData(
+        { format: 'adguard', strategy: 'REJECT' },
+        {
+          content: '||example.com^',
+          stats: { format: 'adguard', converted: 4, skipped: 3, total: 7, strategy: 'REJECT' },
+          skipped: [
+            { line: 3, reason: '策略不匹配', source: '成员甲' },
+            { reason: '缺少目标值' },
+            { line: 9, reason: '', source: '' },
+          ],
+        },
+      ),
+    });
+    renderRulesDialog();
+    expect(await screen.findByText('转换 4 条')).toBeInTheDocument();
+    expect(screen.getByText('跳过 3 条')).toBeInTheDocument();
+    expect(screen.getByText('总计 7 条')).toBeInTheDocument();
+    expect(screen.getByText('策略 REJECT')).toBeInTheDocument();
+    expect(screen.getByText('跳过项（3 条）')).toBeInTheDocument();
+    expect(screen.getByText('第 3 行 · 策略不匹配 · 来源：成员甲')).toBeInTheDocument();
+    expect(screen.getByText('行 — · 缺少目标值')).toBeInTheDocument();
+    expect(screen.getByText('第 9 行 · 无法转换')).toBeInTheDocument();
+    expect(screen.queryByText(/已转换|已跳过/)).toBeNull();
+  });
+
+  it('超过 200 条只渲染前 200 并提示总数', async () => {
+    const skipped = Array.from({ length: 205 }, (_, index) => ({
+      line: index + 1,
+      reason: `原因${index + 1}`,
+      source: '成员',
+    }));
+    apiMocks.ruleFormatPreview.mockResolvedValueOnce({
+      data: makeRulePreviewData(
+        { format: 'adguard' },
+        { skipped, stats: { format: 'adguard', converted: 0, skipped: 205, total: 205 } },
+      ),
+    });
+    renderRulesDialog();
+    expect(await screen.findByText('跳过项（显示前 200 / 共 205 条）')).toBeInTheDocument();
+    expect(screen.getAllByRole('listitem')).toHaveLength(200);
+    expect(screen.getByText('第 1 行 · 原因1 · 来源：成员')).toBeInTheDocument();
+    expect(screen.queryByText(/原因201/)).toBeNull();
+  });
+});
+
+describe('规则聚合预览：空态与注释内容', () => {
+  it('空内容按格式显示不同空态', async () => {
+    const user = userEvent.setup();
+    apiMocks.ruleFormatPreview.mockImplementation(async (input: RulePreviewInput) => ({
+      data: makeRulePreviewData(input, {
+        content: '',
+        stats: { format: input.format, converted: 0, skipped: 0, total: 0 },
+      }),
+    }));
+    renderRulesDialog();
+    expect(await screen.findByText('转换结果为空')).toBeInTheDocument();
+    expect(screen.getByText('当前策略下没有可输出的规则。')).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'mihomo 文本' }));
+    expect(await screen.findByText('当前聚合没有可转换的规则行。')).toBeInTheDocument();
+  });
+
+  it('服务端返回空过滤器注释时按原文展示', async () => {
+    apiMocks.ruleFormatPreview.mockResolvedValueOnce({
+      data: makeRulePreviewData(
+        { format: 'adguard' },
+        {
+          content: '! 空过滤器：没有匹配规则\n',
+          stats: { format: 'adguard', converted: 0, skipped: 0, total: 0, strategy: 'REJECT' },
+        },
+      ),
+    });
+    renderRulesDialog();
+    await screen.findByText('转换 0 条');
+    expect(screen.getByTestId('code-preview').textContent).toContain('! 空过滤器');
+    expect(screen.queryByText('转换结果为空')).toBeNull();
+  });
+});
+
+describe('规则聚合预览：加载与失败', () => {
+  it('加载中显示 LoadingState 与禁用生成中按钮', async () => {
+    apiMocks.ruleFormatPreview.mockImplementationOnce(() => new Promise(() => {}));
+    renderRulesDialog();
+    expect(await screen.findByRole('status', { name: '正在生成预览' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '生成中…' })).toBeDisabled();
+    expect(screen.queryByText('还没有预览结果。')).toBeNull();
+  });
+
+  it('失败显示预览失败 Alert 且重新生成可重试', async () => {
+    const user = userEvent.setup();
+    apiMocks.ruleFormatPreview.mockRejectedValueOnce(new Error('聚合预览失败'));
+    renderRulesDialog();
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText('预览失败')).toBeInTheDocument();
+    expect(within(alert).getByText('聚合预览失败')).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('token=');
+    expect(screen.queryByRole('button', { name: /下载/ })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '重新生成' }));
+    await waitFor(() => expect(apiMocks.ruleFormatPreview).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('转换 2 条')).toBeInTheDocument();
+  });
+});
+
+describe('规则聚合预览：四格式下载', () => {
+  it('按安全文件名下载当前内容并提示开始下载', async () => {
+    const user = userEvent.setup();
+    const cases = [
+      ['mihomo 文本', 'mihomo-text', 'list', '# mihomo-text 内容'],
+      ['mihomo YAML', 'mihomo-yaml', 'yaml', '# mihomo-yaml 内容'],
+      ['sing-box', 'sing-box', 'sing-box.json', '# sing-box 内容'],
+      ['AdGuard', 'adguard', 'adguard.txt', '! 策略：REJECT\n||example.com^'],
+    ] as const;
+    renderRulesDialog({
+      publicPath: '/rules/proxy/demo?token=secret-token',
+      stats: { hasAccessToken: true },
+    });
+    await screen.findByText('转换 2 条');
+    for (const [tab, _format, ext, content] of cases) {
+      await user.click(screen.getByRole('tab', { name: tab }));
+      await waitFor(() => expect(screen.getByTestId('code-preview').textContent).toBe(content));
+      downloadMocks.downloadText.mockClear();
+      toastMocks.success.mockClear();
+      const button = screen.getByRole('button', { name: `下载 .${ext}` });
+      expect(button).toHaveAttribute('title', `demo.${ext}`);
+      await user.click(button);
+      expect(downloadMocks.downloadText).toHaveBeenCalledWith(`demo.${ext}`, content);
+      expect(toastMocks.success).toHaveBeenCalledWith('开始下载');
+    }
+    expect(JSON.stringify(downloadMocks.downloadText.mock.calls)).not.toContain('secret-token');
+  });
+
+  it('下载文件名清洗路径分隔符、点与控制字符', async () => {
+    const user = userEvent.setup();
+    apiMocks.ruleFormatPreview.mockResolvedValueOnce({
+      data: makeRulePreviewData({ format: 'adguard', strategy: 'REJECT' }),
+    });
+    renderRulesDialog({
+      slug: '../evil/na\\me\u0000',
+      name: '备用名称',
+      publicPath: '/rules/proxy/evil?token=secret-token',
+    });
+    await screen.findByText('转换 2 条');
+    const button = screen.getByRole('button', { name: '下载 .adguard.txt' });
+    expect(button).toHaveAttribute('title', 'evilname.adguard.txt');
+    await user.click(button);
+    expect(downloadMocks.downloadText).toHaveBeenCalledWith(
+      'evilname.adguard.txt',
+      expect.any(String),
+    );
+  });
+});
+
+describe('规则聚合预览：无内容与下载失败', () => {
+  it('无内容下载提示没有可下载的内容', async () => {
+    const user = userEvent.setup();
+    apiMocks.ruleFormatPreview.mockResolvedValueOnce({
+      data: makeRulePreviewData(
+        { format: 'adguard' },
+        {
+          content: '',
+          stats: { format: 'adguard', converted: 0, skipped: 0, total: 0, strategy: 'REJECT' },
+        },
+      ),
+    });
+    renderRulesDialog();
+    await screen.findByText('转换结果为空');
+    await user.click(screen.getByRole('button', { name: '下载 .adguard.txt' }));
+    expect(toastMocks.warn).toHaveBeenCalledWith('没有可下载的内容');
+    expect(downloadMocks.downloadText).not.toHaveBeenCalled();
+  });
+
+  it('浏览器不支持下载时提示错误', async () => {
+    const user = userEvent.setup();
+    downloadMocks.downloadText.mockReturnValue(false);
+    renderRulesDialog();
+    await screen.findByText('转换 2 条');
+    await user.click(screen.getByRole('button', { name: '下载 .adguard.txt' }));
+    expect(toastMocks.error).toHaveBeenCalledWith('浏览器不支持下载');
+    expect(toastMocks.success).not.toHaveBeenCalled();
+  });
+});
+
+describe('规则聚合预览：复制内容与键盘', () => {
+  it('复制当前预览内容', async () => {
+    const user = userEvent.setup();
+    vi.mocked(copyText).mockResolvedValue({ ok: true });
+    renderRulesDialog();
+    await screen.findByText('转换 2 条');
+    const content = screen.getByTestId('code-preview').textContent || '';
+    expect(content).toContain('||example.com^');
+    await user.click(screen.getByRole('button', { name: '复制内容' }));
+    await waitFor(() => expect(copyText).toHaveBeenCalledWith(content));
+    expect(toastMocks.success).toHaveBeenCalledWith('已复制');
+  });
+
+  it('方向键切换格式 Tab，Escape 关闭弹窗', async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    renderRulesDialog({}, onOpenChange);
+    await screen.findByText('转换 2 条');
+    screen.getByRole('tab', { name: 'AdGuard' }).focus();
+    await user.keyboard('{ArrowLeft}');
+    await waitFor(() =>
+      expect(apiMocks.ruleFormatPreview).toHaveBeenLastCalledWith({
+        aggregateId: 12,
+        format: 'sing-box',
+      }),
+    );
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
   });
 });

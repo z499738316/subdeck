@@ -69,6 +69,7 @@ function contentRender(
         onValidate={actions.validate}
         onFormat={actions.format}
         onImport={actions.importContent}
+        onImportError={actions.reportImportError}
         onDownload={actions.download}
         onOpenVersions={openVersions}
         onOpenSettings={openSettings}
@@ -86,6 +87,8 @@ function contentRender(
         setContent={page.setContent}
         stats={page.stats}
         contentError={page.fieldErrors.content}
+        importErrors={actions.importErrors}
+        onDismissImportError={actions.clearImportErrors}
         onOpenVersions={openVersions}
         onSave={() => void page.save()}
       />

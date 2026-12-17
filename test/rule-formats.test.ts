@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   convertRuleSources,
+  MAX_SKIPPED_ITEMS,
+  normalizeStrategy,
   parseRuleSource,
   RULE_FORMAT_ADGUARD,
   RULE_FORMAT_SING_BOX,
@@ -171,4 +173,310 @@ test('AdGuard 过滤通配符与过滤语法字符，避免注入', () => {
   assert.match(result.body, /^\|\|ok\.example\^$/m);
   assert.equal(result.stats.converted, 1);
   assert.equal(result.stats.skipped, 2);
+});
+
+function hasControlChars(text: string): boolean {
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
+    if (code === 0x2028 || code === 0x2029) return true;
+  }
+  return false;
+}
+
+test('normalizeStrategy 表驱动：默认/旧哨兵/控制字符/截断', () => {
+  const cases: Array<[unknown, string]> = [
+    [undefined, 'REJECT'],
+    [null, 'REJECT'],
+    ['', 'REJECT'],
+    ['   ', 'REJECT'],
+    ['\u0000\u007f\u0085\u2028\u2029', 'REJECT'],
+    ['merge', 'REJECT'],
+    ['dedupe', 'REJECT'],
+    ['MERGE', 'REJECT'],
+    ['Dedupe', 'REJECT'],
+    ['  dedupe  ', 'REJECT'],
+    ['\u0000merge\u2028', 'REJECT'],
+    [' PROXY ', 'PROXY'],
+    ['proxy', 'proxy'],
+    ['RE\u0000JECT', 'REJECT'],
+    ['RE\nJECT\t ', 'REJECT'],
+    ['A'.repeat(100), 'A'.repeat(80)],
+    [`${'B'.repeat(79)}  CD`, 'B'.repeat(79)],
+    // 截断（80）并 trim 后才判断 merge/dedupe 旧哨兵，与前端 normalizeAdguardStrategy 同序。
+    [`merge${' '.repeat(75)}x`, 'REJECT'],
+    [`dedupe${' '.repeat(74)}x`, 'REJECT'],
+    [`MERGE${' '.repeat(75)}x`, 'REJECT'],
+    [`${'A'.repeat(80)}x`, 'A'.repeat(80)],
+  ];
+  for (const [input, expected] of cases) {
+    assert.equal(normalizeStrategy(input), expected, JSON.stringify(input));
+  }
+});
+
+const POLICY_RULES = [
+  'DOMAIN-SUFFIX,reject.example,REJECT',
+  'DOMAIN-SUFFIX,merge.example,MERGE',
+  'DOMAIN-SUFFIX,dedupe.example,DEDUPE',
+  'DOMAIN-SUFFIX,direct.example,DIRECT',
+  'DOMAIN-SUFFIX,proxy.example,PROXY',
+].join('\n');
+
+test('AdGuard 默认/空白/旧哨兵策略回落 REJECT 且不命中 MERGE/DEDUPE', () => {
+  const strategies = [
+    undefined,
+    '',
+    '   ',
+    'merge',
+    'dedupe',
+    'MERGE',
+    'Dedupe',
+    ' merge ',
+    '\u0000merge',
+  ];
+  for (const strategy of strategies) {
+    const result = convertRuleSources(sources(POLICY_RULES), {
+      format: RULE_FORMAT_ADGUARD,
+      strategy,
+    });
+    assert.equal(result.stats.strategy, 'REJECT', String(strategy));
+    assert.match(result.body, /^! 策略：REJECT$/m);
+    assert.match(result.body, /^\|\|reject\.example\^$/m);
+    for (const name of ['merge.example', 'dedupe.example', 'direct.example', 'proxy.example']) {
+      assert.ok(!result.body.includes(name), `${String(strategy)} 不应包含 ${name}`);
+    }
+    assert.equal(result.stats.converted, 1);
+    for (const skipped of result.skipped) {
+      assert.ok(Number.isInteger(skipped.line) && skipped.line > 0);
+      assert.equal(typeof skipped.type, 'string');
+      assert.ok(skipped.reason.length > 0);
+      assert.equal(typeof skipped.source, 'string');
+    }
+    const mergeSkip = result.skipped.find((item) => item.reason.includes('MERGE'));
+    assert.ok(mergeSkip);
+    assert.equal(mergeSkip.line, 2);
+    assert.match(mergeSkip.reason, /策略为 MERGE，未纳入所选策略 REJECT/);
+  }
+  const direct = convertRuleSources(sources(POLICY_RULES), {
+    format: RULE_FORMAT_ADGUARD,
+    strategy: 'direct',
+  });
+  assert.equal(direct.stats.strategy, 'direct');
+  assert.match(direct.body, /^! 策略：direct$/m);
+  assert.match(direct.body, /^\|\|direct\.example\^$/m);
+  assert.equal(direct.stats.converted, 1);
+  const custom = convertRuleSources(sources(POLICY_RULES), {
+    format: RULE_FORMAT_ADGUARD,
+    strategy: 'PROXY',
+  });
+  assert.match(custom.body, /^\|\|proxy\.example\^$/m);
+});
+
+test('AdGuard 策略控制字符不注入换行且截断到 80', () => {
+  const injection = 'REJECT\n! injected\n||evil.example^';
+  const result = convertRuleSources(sources('DOMAIN-SUFFIX,ok.example,REJECT\n'), {
+    format: RULE_FORMAT_ADGUARD,
+    strategy: injection,
+  });
+  const expected = 'REJECT! injected||evil.example^';
+  assert.equal(result.stats.strategy, expected);
+  assert.ok(result.body.includes(`! 策略：${expected}\n`));
+  const lines = result.body.trimEnd().split('\n');
+  assert.ok(lines.every((line) => line.startsWith('!')));
+  assert.equal(result.stats.converted, 0);
+  assert.equal(result.skipped.length, 1);
+  assert.equal(result.skipped[0].line, 1);
+  const longName = 'X'.repeat(120);
+  const long = convertRuleSources(sources('DOMAIN-SUFFIX,ok.example,REJECT\n'), {
+    format: RULE_FORMAT_ADGUARD,
+    strategy: longName,
+  });
+  assert.equal(long.stats.strategy, 'X'.repeat(80));
+  assert.equal(long.body.split('\n')[1], `! 策略：${'X'.repeat(80)}`);
+  const ctrl = convertRuleSources(sources('DOMAIN-SUFFIX,ok.example,REJECT\n'), {
+    format: RULE_FORMAT_ADGUARD,
+    strategy: '\u0085\u2028\u2029',
+  });
+  assert.equal(ctrl.stats.strategy, 'REJECT');
+  assert.equal(ctrl.stats.converted, 1);
+});
+
+test('AdGuard 聚合来源：跳过项带安全来源，顺序/去重/计数一致', () => {
+  const result = convertRuleSources(
+    [
+      {
+        content:
+          'DOMAIN-SUFFIX,first.example,REJECT\nDOMAIN-SUFFIX,dup.example,REJECT\nAND,((DOMAIN,a.example),(DOMAIN,b.example)),REJECT\nDOMAIN-SUFFIX,merge.example,MERGE\n',
+        behavior: 'classical',
+        label: '资源甲',
+      },
+      {
+        content:
+          'DOMAIN-SUFFIX,dup.example,REJECT\nDOMAIN-SUFFIX,second.example,REJECT\nDOMAIN-SUFFIX,direct.example,DIRECT\n',
+        behavior: 'classical',
+        label: '资源乙\n\u0000',
+      },
+      { content: 'ip-only.example\n', behavior: 'domain', label: '资源丙' },
+    ],
+    { format: RULE_FORMAT_ADGUARD, strategy: 'REJECT' },
+  );
+  const ruleLines = result.body
+    .trimEnd()
+    .split('\n')
+    .filter((line) => !line.startsWith('!'));
+  assert.deepEqual(ruleLines, ['||first.example^', '||dup.example^', '||second.example^']);
+  assert.equal(result.stats.converted, 3);
+  assert.equal(result.stats.skipped, result.skipped.length);
+  assert.equal(result.stats.total, result.stats.converted + result.stats.skipped);
+  for (const item of result.skipped) {
+    assert.deepEqual(Object.keys(item).sort(), ['line', 'reason', 'source', 'type']);
+    assert.ok(item.line >= 1 && item.type && item.reason);
+    assert.equal(typeof item.source, 'string');
+  }
+  const logic = result.skipped.find((item) => item.type === 'AND');
+  assert.ok(logic);
+  assert.equal(logic.line, 3);
+  assert.equal(logic.source, '资源甲');
+  assert.match(logic.reason, /逻辑规则/);
+  const merge = result.skipped.find((item) => item.reason.includes('MERGE'));
+  assert.ok(merge);
+  assert.equal(merge.source, '资源甲');
+  assert.equal(merge.line, 4);
+  const noPolicy = result.skipped.find((item) => item.reason.includes('规则没有策略'));
+  assert.ok(noPolicy);
+  assert.equal(noPolicy.type, 'DOMAIN-SUFFIX');
+  assert.equal(noPolicy.source, '资源丙');
+  assert.equal(noPolicy.line, 1);
+  const second = result.skipped.find((item) => /资源乙/.test(item.source ?? ''));
+  assert.ok(second);
+  assert.equal(second.source, '资源乙');
+  assert.equal(second.line, 3);
+  assert.ok(!hasControlChars(second.source ?? ''));
+});
+
+test('AdGuard 跳过项类型/原因/来源剥离控制字符并限制长度', () => {
+  const longPolicy = `${'P'.repeat(150)}\u0000\u2028`;
+  const longType = `EVIL\u0085${'T'.repeat(150)}`;
+  const longLabel = `来源\n${'L'.repeat(150)}\u0000`;
+  const result = convertRuleSources(
+    [
+      {
+        content: `${longType},target.example,REJECT\nDOMAIN-SUFFIX,policy.example,${longPolicy}\n`,
+        behavior: 'classical',
+        label: longLabel,
+      },
+    ],
+    { format: RULE_FORMAT_ADGUARD, strategy: 'REJECT' },
+  );
+  assert.equal(result.stats.converted, 0);
+  assert.equal(result.skipped.length, 2);
+  for (const item of result.skipped) {
+    const source = item.source ?? '';
+    assert.ok(!hasControlChars(item.type));
+    assert.ok(!hasControlChars(item.reason));
+    assert.ok(!hasControlChars(source));
+    assert.ok(item.type.length <= 120);
+    assert.ok(item.reason.length <= 120);
+    assert.ok(source.length <= 120);
+    assert.equal(source, `来源${'L'.repeat(118)}`);
+  }
+  const policySkip = result.skipped.find((item) => /策略为/.test(item.reason));
+  assert.ok(policySkip);
+  assert.match(policySkip.reason, /^策略为 P+，未纳入所选策略 REJECT$/);
+  assert.ok(!policySkip.reason.includes('\u0000'));
+});
+
+test('sing-box 忽略 strategy 参数且旧哨兵不影响输出', () => {
+  const content =
+    'DOMAIN,a.example,REJECT\nDOMAIN-SUFFIX,b.example,MERGE\nDOMAIN-SUFFIX,c.example,DEDUPE\n';
+  const plain = convertRuleSources(sources(content), { format: RULE_FORMAT_SING_BOX });
+  for (const strategy of ['REJECT', 'DIRECT', 'merge', 'dedupe', '']) {
+    const withStrategy = convertRuleSources(sources(content), {
+      format: RULE_FORMAT_SING_BOX,
+      strategy,
+    });
+    assert.deepEqual(withStrategy, plain);
+  }
+  assert.equal(plain.stats.converted, 3);
+  assert.equal(plain.stats.strategy, undefined);
+});
+
+test('跳过多于上限时服务端只返回前 N 条并保留 stats.skipped 总数', () => {
+  const lines = Array.from(
+    { length: MAX_SKIPPED_ITEMS + 120 },
+    (_, index) => `DOMAIN-KEYWORD,keyword${index},REJECT`,
+  ).join('\n');
+  const adguard = convertRuleSources(
+    [{ content: lines, behavior: 'classical', label: '大规则集' }],
+    { format: RULE_FORMAT_ADGUARD, strategy: 'REJECT' },
+  );
+  assert.equal(adguard.skipped.length, MAX_SKIPPED_ITEMS);
+  assert.equal(adguard.stats.skipped, MAX_SKIPPED_ITEMS + 120);
+  assert.equal(adguard.stats.total, MAX_SKIPPED_ITEMS + 120);
+  assert.ok(
+    adguard.body.includes(`! 已转换 0 条 / 跳过 ${MAX_SKIPPED_ITEMS + 120} 条`),
+    adguard.body.split('\n').slice(0, 4).join('\n'),
+  );
+  const singbox = convertRuleSources(
+    [
+      {
+        content: Array.from(
+          { length: MAX_SKIPPED_ITEMS + 30 },
+          (_, index) => `GEOIP,CN${index}`,
+        ).join('\n'),
+        behavior: 'classical',
+      },
+    ],
+    { format: RULE_FORMAT_SING_BOX },
+  );
+  assert.equal(singbox.skipped.length, MAX_SKIPPED_ITEMS);
+  assert.equal(singbox.stats.skipped, MAX_SKIPPED_ITEMS + 30);
+  assert.equal(singbox.stats.total, MAX_SKIPPED_ITEMS + 30);
+});
+
+test('parseRuleSource 跳过明细封顶 500 并保留 skippedTotal 总数', () => {
+  const total = MAX_SKIPPED_ITEMS + 120;
+  const skippedLines = Array.from(
+    { length: total },
+    (_, index) => `AND,((DOMAIN,a${index}.example),(DOMAIN,b${index}.example)),REJECT`,
+  ).join('\n');
+  const parsed = parseRuleSource(skippedLines, { behavior: 'classical' });
+  assert.equal(parsed.rules.length, 0);
+  assert.equal(parsed.skipped.length, MAX_SKIPPED_ITEMS);
+  assert.equal(parsed.skippedTotal, total);
+  assert.equal(parsed.skipped[0]?.line, 1);
+  assert.equal(parsed.skipped.at(-1)?.line, MAX_SKIPPED_ITEMS);
+
+  const mixed = parseRuleSource(`DOMAIN-SUFFIX,ok.example,REJECT\n${skippedLines}\n`, {
+    behavior: 'classical',
+  });
+  assert.equal(mixed.rules.length, 1);
+  assert.equal(mixed.skipped.length, MAX_SKIPPED_ITEMS);
+  assert.equal(mixed.skippedTotal, total);
+  assert.equal(mixed.skipped[0]?.line, 2);
+});
+
+test('解析期跳过项超上限时渲染总计数仍精确且明细有界', () => {
+  const total = MAX_SKIPPED_ITEMS + 70;
+  const content = Array.from(
+    { length: total },
+    (_, index) => `AND,((DOMAIN,a${index}.example),(DOMAIN,b${index}.example)),REJECT`,
+  ).join('\n');
+  const adguard = convertRuleSources([{ content, behavior: 'classical', label: '逻辑规则集' }], {
+    format: RULE_FORMAT_ADGUARD,
+    strategy: 'REJECT',
+  });
+  assert.equal(adguard.skipped.length, MAX_SKIPPED_ITEMS);
+  assert.equal(adguard.stats.skipped, total);
+  assert.equal(adguard.stats.total, total);
+  assert.ok(adguard.skipped.every((item) => item.source === '逻辑规则集'));
+  assert.ok(adguard.body.includes(`! 已转换 0 条 / 跳过 ${total} 条`));
+
+  const singbox = convertRuleSources([{ content, behavior: 'classical' }], {
+    format: RULE_FORMAT_SING_BOX,
+  });
+  assert.equal(singbox.skipped.length, MAX_SKIPPED_ITEMS);
+  assert.equal(singbox.stats.skipped, total);
+  assert.equal(singbox.stats.total, total);
+  assert.equal(JSON.parse(singbox.body).rules.length, 0);
 });

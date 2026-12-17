@@ -1,13 +1,32 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useLocation, useNavigationType } from 'react-router-dom';
 import { renderWithProviders } from '@/test/utils';
 import { makeAiAggregateRow, makeAiUsage, makeTraffic, makeTrafficAi } from './logs-fixtures';
 import { AiUsageTab } from './ai-tab';
 
 const apiMocks = vi.hoisted(() => ({ trafficStats: vi.fn(), aiUsage: vi.fn() }));
+const toastMocks = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+  warn: vi.fn(),
+  info: vi.fn(),
+}));
 
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
+vi.mock('@/lib/toast', () => ({ toast: toastMocks }));
+
+function LocationProbe() {
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  return (
+    <div>
+      <output data-testid="location">{location.search}</output>
+      <output data-testid="nav-type">{navigationType}</output>
+    </div>
+  );
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -391,5 +410,80 @@ describe('聚合明细页脚（AC-05/AC-06）', () => {
     renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
     expect(await screen.findByText('未归属请求不进入聚合明细。')).toBeInTheDocument();
     expect(screen.queryByText(/另有 \d+ 次请求/)).toBeNull();
+  });
+});
+
+describe('F10 计费模式中文标签（AI 用量页）', () => {
+  it('总费用卡片按中文标签去重并隐藏英文原值', async () => {
+    const base = makeTrafficAi();
+    const channel = (base.channels as Record<string, unknown>[])[0];
+    apiMocks.trafficStats.mockResolvedValue(
+      makeTraffic({
+        ai: makeTrafficAi({
+          channels: [
+            { ...channel, billingMode: 'usage' },
+            { ...channel, billingMode: 'per_token' },
+            { ...channel, billingMode: 'per_request' },
+          ],
+        }),
+      }),
+    );
+    renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
+    expect(await screen.findByText('计费方式：按量 + 按次')).toBeInTheDocument();
+    const card = totalCard();
+    expect(within(card).getByText('$0.02')).toBeInTheDocument();
+    expect(within(card).queryByText(/usage|per_token|per_request/)).toBeNull();
+  });
+});
+
+describe('F12 AI 用量范围规范化', () => {
+  it('直接带非法 range 回退 24h、replace 清理并保留预算与其他参数', async () => {
+    renderWithProviders(
+      <>
+        <LocationProbe />
+        <AiUsageTab />
+      </>,
+      {
+        route:
+          '/logs?tab=ai&range=365d&page=2&budgetScope=model&budgetPeriod=month&sampleRange=6h&q=x',
+      },
+    );
+    await waitFor(() => expect(apiMocks.trafficStats).toHaveBeenCalledWith({ range: '24h' }));
+    expect(apiMocks.trafficStats).not.toHaveBeenCalledWith({ range: '365d' });
+    await waitFor(() =>
+      expect(apiMocks.aiUsage).toHaveBeenCalledWith({ scope: 'model', period: 'month' }),
+    );
+    expect(screen.getByRole('button', { name: '24 小时' })).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => {
+      const search = screen.getByTestId('location').textContent || '';
+      expect(search).not.toContain('range=');
+      expect(search).not.toContain('page=');
+      expect(search).toContain('budgetScope=model');
+      expect(search).toContain('budgetPeriod=month');
+      expect(search).toContain('sampleRange=6h');
+      expect(search).toContain('q=x');
+    });
+    expect(toastMocks.info).toHaveBeenCalledTimes(1);
+    expect(toastMocks.info).toHaveBeenCalledWith('该页签不支持原时间范围', '使用默认范围：24 小时');
+    expect(screen.getByTestId('nav-type').textContent).toBe('REPLACE');
+  });
+
+  it('页内切换范围重置 page 且保留预算参数', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <>
+        <LocationProbe />
+        <AiUsageTab />
+      </>,
+      { route: '/logs?tab=ai&range=7d&page=3&budgetScope=model' },
+    );
+    await waitFor(() => expect(apiMocks.trafficStats).toHaveBeenCalledWith({ range: '7d' }));
+    await user.click(screen.getByRole('button', { name: '30 天' }));
+    await waitFor(() => expect(apiMocks.trafficStats).toHaveBeenCalledWith({ range: '30d' }));
+    const search = screen.getByTestId('location').textContent || '';
+    expect(search).not.toContain('page=');
+    expect(search).toContain('range=30d');
+    expect(search).toContain('budgetScope=model');
+    expect(toastMocks.info).not.toHaveBeenCalled();
   });
 });

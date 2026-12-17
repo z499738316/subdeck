@@ -21,10 +21,21 @@ import {
   SAMPLING_DEFAULTS,
   SAMPLING_RANGES,
   SAMPLING_RESULTS,
+  samplingEmptyText,
   type SamplingFormValues,
 } from './ai-sampling-model';
-import { enumParam, pageParam, pagePatch, stringParam, useLogsSearch } from './logs-url';
-import type { LogsPatch } from './logs-url';
+import {
+  activeTabOf,
+  enumParam,
+  notifyRangeToast,
+  pageParam,
+  pagePatch,
+  rangeCleanupForTab,
+  stringParam,
+  tabRangeToast,
+  useLogsSearch,
+  type LogsPatch,
+} from './logs-url';
 
 function filterStateOf(params: URLSearchParams): SamplingFilterState {
   return {
@@ -87,16 +98,44 @@ function summaryLine(
   return `当前样本 ${meta.total} 条 · 最早 ${earliest} · 保留 ${meta.retentionHours} 小时 · 总量上限 ${meta.maxTotal.toLocaleString('zh-CN')} 条`;
 }
 
+function samplingCleanupOf(params: URLSearchParams) {
+  const shared = rangeCleanupForTab('sampling', params);
+  const rawSampleRange = params.get('sampleRange');
+  const sampleInvalid =
+    rawSampleRange !== null && !(SAMPLING_RANGES as readonly string[]).includes(rawSampleRange);
+  return { sharedInvalid: shared.invalid, sampleInvalid };
+}
+
 function useSamplingData() {
   const { params, patch } = useLogsSearch();
+  const owned = activeTabOf(params) === 'sampling';
+  const cleanup = samplingCleanupOf(params);
+  const cleaned = React.useRef('');
+  React.useEffect(() => {
+    if (!owned || (!cleanup.sharedInvalid && !cleanup.sampleInvalid)) {
+      cleaned.current = '';
+      return;
+    }
+    const key = params.toString();
+    if (cleaned.current === key) return;
+    cleaned.current = key;
+    const changes: LogsPatch = {};
+    if (cleanup.sharedInvalid) Object.assign(changes, { range: null, page: null });
+    if (cleanup.sampleInvalid) Object.assign(changes, { sampleRange: null, samplePage: null });
+    patch(changes, { replace: true });
+    if (cleanup.sharedInvalid) notifyRangeToast(tabRangeToast('sampling'));
+  }, [owned, cleanup.sharedInvalid, cleanup.sampleInvalid, params, patch]);
   const filters = filterStateOf(params);
-  const page = pageParam(params, 'samplePage');
+  const page = cleanup.sampleInvalid && owned ? 1 : pageParam(params, 'samplePage');
   const [expanded, setExpanded] = React.useState(false);
   const [selected, setSelected] = React.useState<AiSamplingSampleView | null>(null);
-  const configQuery = useSamplingConfig();
+  const configQuery = useSamplingConfig(owned);
   const config = configQuery.data?.data ?? SAMPLING_DEFAULTS;
-  const samples = useSamplingSamples(queryOf(filters, page), configQuery.isSuccess);
+  const samples = useSamplingSamples(queryOf(filters, page), owned && configQuery.isSuccess);
   const update = useUpdateSamplingConfig();
+  React.useEffect(() => {
+    setExpanded(false);
+  }, [config.enabled]);
   return {
     params,
     patch,
@@ -261,9 +300,6 @@ function ClosedArea({ state }: { state: ReturnType<typeof useSamplingData> }) {
           ) : undefined
         }
       />
-      {state.expanded ? (
-        <p className="text-hint text-dim">以下为保留期内的历史样本，只读；按保留期清理。</p>
-      ) : null}
     </div>
   );
 }
@@ -276,28 +312,27 @@ function ListArea({
   handlers: ReturnType<typeof useSamplingHandlers>;
 }) {
   const meta = state.samples.data?.meta;
-  const empty =
-    meta && meta.total > 0 ? (
-      <span className="text-meta text-muted">没有匹配的采样记录，调整时间范围或筛选条件。</span>
-    ) : state.config.enabled ? (
-      <span className="text-meta text-muted">还没有采样记录，等下一次 AI 请求后再看。</span>
-    ) : (
-      <span className="text-meta text-muted">保留期内还没有历史样本。</span>
-    );
+  const filteredTotal = state.samples.data?.pagination.total ?? 0;
+  const emptyText = samplingEmptyText({
+    enabled: state.config.enabled,
+    retainedTotal: meta?.total ?? 0,
+    filteredTotal,
+  });
   return (
     <div className="flex flex-col gap-3" id="sampling-history">
+      {state.config.enabled ? null : (
+        <p className="text-meta text-muted">保留期内历史样本，只读；按保留期清理。</p>
+      )}
       <p className="text-meta text-muted">{summaryLine(meta)}</p>
-      {state.config.enabled ? (
-        <SamplingFilters
-          filters={state.filters}
-          facets={meta?.facets ?? { aggregates: [], models: [] }}
-          retentionHours={meta?.retentionHours ?? state.config.retentionHours}
-          activeCount={activeCountOf(state.filters)}
-          total={meta?.total}
-          onChange={handlers.onFilterChange}
-          onClear={handlers.onClear}
-        />
-      ) : null}
+      <SamplingFilters
+        filters={state.filters}
+        facets={meta?.facets ?? { aggregates: [], models: [] }}
+        retentionHours={meta?.retentionHours ?? state.config.retentionHours}
+        activeCount={activeCountOf(state.filters)}
+        total={state.samples.data?.pagination.total}
+        onChange={handlers.onFilterChange}
+        onClear={handlers.onClear}
+      />
       <SamplingList
         data={
           state.samples.data
@@ -317,7 +352,7 @@ function ListArea({
         onPageChange={(next) =>
           state.patch({ samplePage: pagePatch(next, 'samplePage').samplePage })
         }
-        empty={empty}
+        empty={emptyText ? <span className="text-meta text-muted">{emptyText}</span> : null}
       />
     </div>
   );

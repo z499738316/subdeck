@@ -10,10 +10,22 @@ import { isOpmlResource, languageForResource } from './editor-utils';
 import {
   emptyOpml,
   parseOpmlContent,
-  serializeOpml,
+  serializeOpmlEditor,
   validateOpmlDoc,
   type OpmlDoc,
 } from './opml-content';
+
+interface EditorWorkspaceProps {
+  resource: ResourceView;
+  content: string;
+  setContent: (value: string) => void;
+  stats: ContentStats;
+  contentError?: string;
+  importErrors?: string[];
+  onDismissImportError?: () => void;
+  onOpenVersions: () => void;
+  onSave: () => void;
+}
 
 export function EditorWorkspace({
   resource,
@@ -21,17 +33,11 @@ export function EditorWorkspace({
   setContent,
   stats,
   contentError,
+  importErrors,
+  onDismissImportError,
   onOpenVersions,
   onSave,
-}: {
-  resource: ResourceView;
-  content: string;
-  setContent: (value: string) => void;
-  stats: ContentStats;
-  contentError?: string;
-  onOpenVersions: () => void;
-  onSave: () => void;
-}) {
+}: EditorWorkspaceProps) {
   const wide = useMediaQuery('(min-width: 1200px)');
   return (
     <div className="grid grid-cols-1 gap-3 min-[1200px]:grid-cols-[minmax(0,1fr)_340px]">
@@ -41,6 +47,8 @@ export function EditorWorkspace({
             resource={resource}
             content={content}
             contentError={contentError}
+            importErrors={importErrors}
+            onDismissImportError={onDismissImportError}
             setContent={setContent}
           />
         ) : (
@@ -78,18 +86,22 @@ function OpmlWorkspace({
   resource,
   content,
   contentError,
+  importErrors,
+  onDismissImportError,
   setContent,
 }: {
   resource: ResourceView;
   content: string;
   contentError?: string;
+  importErrors?: string[];
+  onDismissImportError?: () => void;
   setContent: (value: string) => void;
 }) {
   const [previewOpen, setPreviewOpen] = React.useState(false);
   const parsed = React.useMemo(() => parseOpmlContent(content), [content]);
   const doc: OpmlDoc = parsed.ok ? parsed.doc : emptyOpml(resource.name);
   const issues = parsed.ok ? validateOpmlDoc(parsed.doc) : [parsed.error];
-  const change = (next: OpmlDoc) => setContent(serializeOpml(next));
+  const change = (next: OpmlDoc) => setContent(serializeOpmlEditor(next));
   return (
     <div
       data-testid="editor-opml"
@@ -99,10 +111,17 @@ function OpmlWorkspace({
         doc={doc}
         issues={issues}
         contentError={contentError}
+        importErrors={importErrors}
+        onDismissImportError={onDismissImportError}
         onChange={change}
         onPreview={() => setPreviewOpen(true)}
       />
-      <OpmlPreviewDialog open={previewOpen} onOpenChange={setPreviewOpen} doc={doc} />
+      <OpmlPreviewDialog
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        doc={doc}
+        resource={resource}
+      />
     </div>
   );
 }

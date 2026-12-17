@@ -36,6 +36,17 @@ export type KeyChangePlan =
 
 export const AI_UPSTREAM_KEY_MAX = 10;
 
+/** 副本密钥行独立密文：使用既有 secret.key 重新加密；失败时回退原密文（不产生明文日志/响应）。 */
+export function reencryptKeyCipher(crypto: KeyChangeCrypto, cipher: string): string {
+  try {
+    const plain = crypto.decryptSecret(cipher);
+    if (typeof plain === 'string') return crypto.encryptSecret(plain);
+  } catch {
+    /* 无法解密时回退原密文 */
+  }
+  return cipher;
+}
+
 export function countKeys(db: PlatformDatabase, resourceId: unknown): number {
   return Number(
     db

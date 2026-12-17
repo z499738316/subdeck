@@ -240,9 +240,11 @@ test('初始化：确认密码就地报错；409 切回登录并显示 info noti
 
   await page.locator('#setup-confirm').fill('fixture-password');
   await page.getByRole('button', { name: '初始化并进入' }).click();
-  await expect(page.getByRole('status')).toContainText('管理员已存在，请直接登录');
+  await expect(page.getByRole('status')).toContainText('管理员账号存在，请直接登录');
   await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible();
   await expect(page.getByLabel('账号')).toBeVisible();
+  await expect(page.getByText('已有管理员？返回登录')).toHaveCount(0);
+  await expect(page.getByText('首次部署？初始化管理员')).toHaveCount(0);
 });
 
 // AC-R2-03/04 壳高度、页脚与 sticky（2.6.3 固定壳：外层不滚动、页脚为壳底层）

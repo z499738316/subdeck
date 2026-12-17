@@ -949,7 +949,7 @@ function assertB3bAggregatesMigratedTsOnly() {
   assertModuleDirTsOnly('b3b/aggregates', 54);
 }
 
-// 批次 5f：resources 递归 45/45 .ts、0 .js（顶层 23 + ai-config 10 + normalize 6 + versions 6）。
+// 批次 5f：resources 递归 47/47 .ts、0 .js（顶层 23 + ai-config 10 + normalize 6 + versions 6）。
 function assertB3bResourcesTopLevelTsOnly(expectedTs: number) {
   const files = walk(path.join(root, 'src/modules/b3b/resources')).map((file) => rel(file));
   const js = files.filter((file) => file.endsWith('.js'));
@@ -1013,9 +1013,9 @@ function assertMigratedAiDir(dir: string, expectedTs: number) {
   assert.equal(ts, expectedTs, `src/shared/ai/${dir} 必须恰为 ${expectedTs} 个 .ts`);
 }
 
-// 批次 5f：resources 递归 45/45 .ts、0 .js（顶层 23 + 子目录 22）。
+// 批次 5f：resources 递归 47/47 .ts、0 .js（顶层 23 + 子目录 22）。
 function assertB3bResourcesMigratedDirs() {
-  assertB3bResourcesTopLevelTsOnly(46);
+  assertB3bResourcesTopLevelTsOnly(48);
 }
 
 // 批次 7c：contracts/routes 迁移目录与旧 .js 路径统一断言（测试体保持 ≤60 行）。
@@ -1096,12 +1096,12 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
   assertModuleDirTsOnly('holidays', 14);
   // 批次 5a：b4 20 全部迁 .ts，递归 0 个 .js。
   assertModuleDirTsOnly('b4', 21);
-  // 批次 5b/5c/5d/5e/5f：b3b 只断言已迁移文件/子目录；resources 递归 45/45 .ts。
+  // 批次 5b/5c/5d/5e/5f：b3b 只断言已迁移文件/子目录；resources 递归 47/47 .ts。
   assertModuleSubdirTsOnly('src/modules/b3b/notifications', 10);
   assertModuleSubdirTsOnly('src/modules/b3b/subscriptions', 7);
   assertB3bTopLevelTsOnly(8);
   assertB3bAggregatesMigratedTsOnly();
-  // 批次 5f：resources 递归 45/45 .ts、0 .js。
+  // 批次 5f：resources 递归 47/47 .ts、0 .js。
   assertB3bResourcesMigratedDirs();
   // 批次 5g/5h：b3c 递归 51/51 全部 .ts、0 .js（b3c 收口，不再允许任何 b3c .js）。
   assertModuleSubdirTsOnly('src/modules/b3c', 52);

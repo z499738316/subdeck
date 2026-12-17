@@ -5,6 +5,7 @@ import type { TestContext } from 'node:test';
 import { assertNoStore, auditRows, closeB3b, createB3bApp, json } from './helpers/b3b-app.ts';
 import { seedAggregate, seedResource } from './helpers/b3b-seed.ts';
 import { PUBLIC_TEST_URL, fetchFailing, fetchReturning } from './helpers/b3b-resources-fixtures.ts';
+import { MAX_SKIPPED_ITEMS } from '../src/modules/rule-formats/service.js';
 
 type B3bContext = Awaited<ReturnType<typeof createB3bApp>>;
 type HttpResult = {
@@ -292,4 +293,242 @@ test('rule-formats preview 错误边界 422', async (t) => {
     ).statusCode,
     422,
   );
+});
+
+const PREVIEW_TOKEN = 'synthetic-preview-token-0123456789';
+const PREVIEW_SOURCE_A = [
+  'DOMAIN-SUFFIX,reject.example.test,REJECT',
+  'DOMAIN-SUFFIX,merge.example.test,MERGE',
+  'DOMAIN-SUFFIX,dedupe.example.test,DEDUPE',
+  'DOMAIN-KEYWORD,ads.example.test,REJECT',
+  'DOMAIN-SUFFIX,nopolicy.example.test',
+  'DOMAIN-SUFFIX,dup.example.test,REJECT',
+].join('\n');
+const PREVIEW_SOURCE_B = [
+  'DOMAIN,exact.example.test,REJECT',
+  'DOMAIN-SUFFIX,dup.example.test,REJECT',
+  'DOMAIN-SUFFIX,direct.example.test,DIRECT',
+  'DOMAIN-SUFFIX,custom.example.test,PROXY',
+  'IP-CIDR,198.51.100.0/24,REJECT',
+].join('\n');
+const PREVIEW_SOURCE_C = [
+  'AND,((DOMAIN,a.example.test),(DOMAIN,b.example.test)),REJECT',
+  'DOMAIN-SUFFIX,third.example.test,REJECT',
+].join('\n');
+
+async function previewRulesAggregateSetup(t: TestContext) {
+  const context = (await createB3bApp()) as Context;
+  t.after(() => closeB3b(context));
+  const sourceA = seedResource(context.db, {
+    name: '预览来源甲',
+    slug: 'preview-source-a',
+    content: PREVIEW_SOURCE_A,
+  });
+  const sourceB = seedResource(context.db, {
+    name: '预览来源乙',
+    slug: 'preview-source-b',
+    content: PREVIEW_SOURCE_B,
+  });
+  const sourceC = seedResource(context.db, {
+    name: '预览来源丙',
+    slug: 'preview-source-c',
+    content: PREVIEW_SOURCE_C,
+  });
+  const aggregateId = seedAggregate(context.db, {
+    name: 'AdGuard 预览聚合',
+    slug: 'adguard-preview-agg',
+    kind: 'rules',
+    config: JSON.stringify({ ruleType: 'proxy', behavior: 'classical', format: 'text' }),
+    rule_ids: JSON.stringify([sourceA, sourceB, sourceC]),
+    access_token: PREVIEW_TOKEN,
+  });
+  return { context, sourceA, sourceB, sourceC, aggregateId };
+}
+
+async function previewData(context: Context, query: string) {
+  const res = await context.request('GET', `/api/v1/rule-formats/preview?${query}`);
+  return { res, data: res.statusCode === 200 ? json(res).data : null };
+}
+
+test('rule-formats preview AdGuard 聚合默认/旧哨兵回落/来源与计数', async (t) => {
+  const { context, aggregateId } = await previewRulesAggregateSetup(t);
+  const baseQuery = `format=adguard&aggregateId=${aggregateId}`;
+  const baseline = await previewData(context, baseQuery);
+  assert.equal(baseline.res.statusCode, 200, baseline.res.payload);
+  assertNoStore(assert, baseline.res);
+  const data = baseline.data;
+  assert.equal(data.format, 'adguard');
+  assert.equal(data.stats.strategy, 'REJECT');
+  assert.match(data.content, /^! 策略：REJECT$/m);
+  assert.match(data.content, /^\|\|reject\.example\.test\^$/m);
+  assert.match(data.content, /^\|exact\.example\.test\^$/m);
+  assert.match(data.content, /^\|\|dup\.example\.test\^$/m);
+  assert.match(data.content, /^\|\|third\.example\.test\^$/m);
+  assert.ok(!data.content.includes('merge.example.test'));
+  assert.ok(!data.content.includes('dedupe.example.test'));
+  assert.equal(data.stats.converted, 4);
+  assert.equal(data.stats.skipped, data.skipped.length);
+  assert.equal(data.stats.total, 12);
+  for (const item of data.skipped) {
+    assert.deepEqual(Object.keys(item).sort(), ['line', 'reason', 'source', 'type']);
+  }
+  const mergeItem = data.skipped.find((item: { reason: string }) => item.reason.includes('MERGE'));
+  assert.equal(mergeItem.source, '预览来源甲');
+  assert.equal(mergeItem.line, 2);
+  const logic = data.skipped.find((item: { type: string }) => item.type === 'AND');
+  assert.equal(logic.source, '预览来源丙');
+  assert.equal(logic.line, 1);
+  const direct = data.skipped.find((item: { reason: string }) => item.reason.includes('DIRECT'));
+  assert.equal(direct.source, '预览来源乙');
+  assert.ok(!baseline.res.payload.includes(PREVIEW_TOKEN));
+  assert.ok(!JSON.stringify(baseline.res.headers).includes(PREVIEW_TOKEN));
+  for (const legacy of ['merge', 'dedupe', 'MERGE', 'Dedupe', '']) {
+    const query = `${baseQuery}&strategy=${encodeURIComponent(legacy)}`;
+    const legacyRes = await context.request('GET', `/api/v1/rule-formats/preview?${query}`);
+    assert.equal(legacyRes.statusCode, 200, `${legacy}: ${legacyRes.payload}`);
+    const body = json(legacyRes).data;
+    assert.equal(body.stats.strategy, 'REJECT');
+    assert.equal(body.content, data.content);
+    assert.deepEqual(body.stats, data.stats);
+  }
+});
+
+test('rule-formats preview DIRECT、单资源无来源与非 AdGuard 忽略策略', async (t) => {
+  const { context, aggregateId, sourceA } = await previewRulesAggregateSetup(t);
+  const directRes = await context.request(
+    'GET',
+    `/api/v1/rule-formats/preview?format=adguard&aggregateId=${aggregateId}&strategy=DIRECT`,
+  );
+  assert.equal(directRes.statusCode, 200, directRes.payload);
+  const direct = json(directRes).data;
+  assert.equal(direct.stats.strategy, 'DIRECT');
+  assert.match(direct.content, /^\|\|direct\.example\.test\^$/m);
+  assert.ok(!direct.content.includes('reject.example.test'));
+  assert.ok(!direct.content.includes('exact.example.test'));
+  const rejectSkip = direct.skipped.find((item: { reason: string }) =>
+    item.reason.includes('策略为 REJECT'),
+  );
+  assert.match(rejectSkip.reason, /未纳入所选策略 DIRECT/);
+  const single = await previewData(context, `format=adguard&resourceId=${sourceA}`);
+  assert.equal(single.res.statusCode, 200, single.res.payload);
+  assert.equal(single.data.stats.strategy, 'REJECT');
+  assert.match(single.data.content, /^\|\|reject\.example\.test\^$/m);
+  assert.ok(!single.data.content.includes('merge.example.test'));
+  assert.ok(
+    single.data.skipped.every(
+      (item: { source: string; reason: string }) => item.source === '' && item.reason.length > 0,
+    ),
+  );
+  const textQuery = `format=mihomo-text&aggregateId=${aggregateId}`;
+  const plainText = await previewData(context, textQuery);
+  const strategyText = await previewData(context, `${textQuery}&strategy=merge`);
+  assert.equal(plainText.data.content, strategyText.data.content);
+  assert.deepEqual(plainText.data.stats, strategyText.data.stats);
+  const text = plainText.data.content;
+  assert.ok(text.indexOf('reject.example.test') < text.indexOf('exact.example.test'));
+  assert.ok(text.indexOf('exact.example.test') < text.indexOf('third.example.test'));
+  const yamlQuery = `format=mihomo-yaml&aggregateId=${aggregateId}`;
+  const plainYaml = await previewData(context, yamlQuery);
+  const strategyYaml = await previewData(context, `${yamlQuery}&strategy=dedupe`);
+  assert.equal(plainYaml.data.content, strategyYaml.data.content);
+  assert.deepEqual(plainYaml.data.stats, strategyYaml.data.stats);
+  const singQuery = `format=sing-box&aggregateId=${aggregateId}`;
+  const plainSing = await previewData(context, singQuery);
+  const strategySing = await previewData(context, `${singQuery}&strategy=merge`);
+  assert.equal(plainSing.data.content, strategySing.data.content);
+  assert.deepEqual(plainSing.data.stats, strategySing.data.stats);
+});
+
+test('rule-formats preview strategy 超 80 保持 422 且 80 内可用', async (t) => {
+  const { context, aggregateId } = await previewRulesAggregateSetup(t);
+  const base = `/api/v1/rule-formats/preview?format=adguard&aggregateId=${aggregateId}&strategy=`;
+  const tooLong = await context.request('GET', `${base}${'A'.repeat(81)}`);
+  assert.equal(tooLong.statusCode, 422, tooLong.payload);
+  const maxOk = await context.request('GET', `${base}${'A'.repeat(80)}`);
+  assert.equal(maxOk.statusCode, 200, maxOk.payload);
+  assert.equal(json(maxOk).data.stats.strategy, 'A'.repeat(80));
+  assert.equal(json(maxOk).data.stats.converted, 0);
+});
+
+const BIG_SKIP_LINE = (index: number) =>
+  `AND,((DOMAIN,a${index}.example.test),(DOMAIN,b${index}.example.test)),REJECT`;
+
+function bigSkippedContent(skipTotal: number) {
+  return Array.from({ length: skipTotal }, (_, index) => BIG_SKIP_LINE(index)).join('\n');
+}
+
+function seedBigSkippedRules(context: Context, skipTotal: number) {
+  const rulesId = seedResource(context.db, {
+    name: 'Big Skipped Rules',
+    slug: 'big-skipped-rules',
+    content: bigSkippedContent(skipTotal),
+  });
+  const aggregateId = seedAggregate(context.db, {
+    name: 'Big Skipped Aggregate',
+    slug: 'big-skipped-aggregate',
+    kind: 'rules',
+    config: JSON.stringify({ ruleType: 'proxy' }),
+    rule_ids: JSON.stringify([rulesId]),
+  });
+  return { rulesId, aggregateId };
+}
+
+async function assertPreviewSkippedBounded(context: Context, rulesId: number, skipTotal: number) {
+  for (const format of ['mihomo-text', 'mihomo-yaml']) {
+    const res = await context.request(
+      'GET',
+      `/api/v1/rule-formats/preview?format=${format}&resourceId=${rulesId}`,
+    );
+    assert.equal(res.statusCode, 200, `${format}: ${res.payload.slice(0, 200)}`);
+    assertNoStore(assert, res);
+    const data = json(res).data;
+    assert.equal(data.format, format);
+    assert.equal(data.skipped.length, MAX_SKIPPED_ITEMS);
+    assert.equal(data.stats.converted, 0);
+    assert.equal(data.stats.skipped, skipTotal);
+    assert.equal(data.stats.total, skipTotal);
+    assert.equal(data.skipped[0].line, 1);
+    assert.equal(data.skipped.at(-1).line, MAX_SKIPPED_ITEMS);
+    const bytes = Buffer.byteLength(res.payload, 'utf8');
+    assert.ok(bytes < 500_000, `${format} 响应体积 ${bytes} 超过上限`);
+  }
+  for (const format of ['sing-box', 'adguard']) {
+    const res = await context.request(
+      'GET',
+      `/api/v1/rule-formats/preview?format=${format}&resourceId=${rulesId}`,
+    );
+    assert.equal(res.statusCode, 200, `${format}: ${res.payload.slice(0, 200)}`);
+    const data = json(res).data;
+    assert.equal(data.skipped.length, MAX_SKIPPED_ITEMS);
+    assert.equal(data.stats.skipped, skipTotal);
+    assert.equal(data.stats.total, skipTotal);
+    if (format === 'adguard') assert.equal(data.stats.strategy, 'REJECT');
+  }
+}
+
+async function assertAggregatePreviewBounded(
+  context: Context,
+  aggregateId: number,
+  skipTotal: number,
+) {
+  for (const format of ['mihomo-text', 'mihomo-yaml']) {
+    const res = await context.request(
+      'GET',
+      `/api/v1/rule-formats/preview?format=${format}&aggregateId=${aggregateId}`,
+    );
+    assert.equal(res.statusCode, 200, `${format} aggregate: ${res.payload.slice(0, 200)}`);
+    const data = json(res).data;
+    assert.equal(data.skipped.length, 0);
+    assert.equal(data.stats.skipped, 0);
+    assert.equal(data.stats.total, skipTotal);
+  }
+}
+
+test('rule-formats preview 大量跳过项：明细 ≤500、总数精确、响应有界（单资源/聚合/多格式）', async (t) => {
+  const context = (await createB3bApp()) as Context;
+  t.after(() => closeB3b(context));
+  const skipTotal = 4000;
+  const { rulesId, aggregateId } = seedBigSkippedRules(context, skipTotal);
+  await assertPreviewSkippedBounded(context, rulesId, skipTotal);
+  await assertAggregatePreviewBounded(context, aggregateId, skipTotal);
 });

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { renderWithProviders } from '@/test/utils';
 import {
   makeAccessLog,
@@ -18,15 +18,24 @@ const apiMocks = vi.hoisted(() => ({
   trafficStats: vi.fn(),
   settings: vi.fn(),
 }));
+const toastMocks = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+  warn: vi.fn(),
+  info: vi.fn(),
+}));
 
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
+vi.mock('@/lib/toast', () => ({ toast: toastMocks }));
 
 function LocationProbe() {
   const location = useLocation();
   const navigate = useNavigate();
+  const navigationType = useNavigationType();
   return (
     <div>
       <output data-testid="location">{location.search}</output>
+      <output data-testid="nav-type">{navigationType}</output>
       <button type="button" onClick={() => navigate(-1)}>
         后退
       </button>
@@ -269,6 +278,63 @@ describe('访问日志保留期收敛与错误', () => {
       expect(apiMocks.accessLogs).toHaveBeenCalledWith(expect.objectContaining({ range: '7d' })),
     );
     await waitFor(() => expect(screen.getByTestId('location').textContent).not.toContain('range='));
+  });
+});
+
+describe('F12 访问日志范围规范化', () => {
+  it('非法 range：replace 清理并保留其他筛选与样本参数，提示默认范围', async () => {
+    renderAccess('/logs?tab=access&range=bad&page=3&accessQ=req&kind=ai&sampleRange=6h');
+
+    await waitFor(() =>
+      expect(apiMocks.accessLogs).toHaveBeenCalledWith(
+        expect.objectContaining({ range: '7d', q: 'req', page: 1, kind: 'ai' }),
+      ),
+    );
+    expect(apiMocks.accessLogs).not.toHaveBeenCalledWith(expect.objectContaining({ range: 'bad' }));
+    await waitFor(() => {
+      const search = screen.getByTestId('location').textContent || '';
+      expect(search).not.toContain('range=');
+      expect(search).not.toContain('page=');
+      expect(search).toContain('accessQ=req');
+      expect(search).toContain('kind=ai');
+      expect(search).toContain('sampleRange=6h');
+    });
+    expect(toastMocks.info).toHaveBeenCalledTimes(1);
+    expect(toastMocks.info).toHaveBeenCalledWith('该页签不支持原时间范围', '使用默认范围：7 天');
+    expect(screen.getByTestId('nav-type').textContent).toBe('REPLACE');
+  });
+});
+
+describe('F12 访问日志 range=all 与保留期收敛', () => {
+  it('range=all 不支持，回退 7d 并移除 range', async () => {
+    renderAccess('/logs?tab=access&range=all');
+
+    await waitFor(() =>
+      expect(apiMocks.accessLogs).toHaveBeenCalledWith(expect.objectContaining({ range: '7d' })),
+    );
+    await waitFor(() => expect(screen.getByTestId('location').textContent).not.toContain('range='));
+    expect(toastMocks.info).toHaveBeenCalledWith('该页签不支持原时间范围', '使用默认范围：7 天');
+  });
+
+  it('保留期收敛：重置 page、保留筛选且不弹出范围提示', async () => {
+    apiMocks.settings.mockResolvedValue(makeSettingsResponse('90'));
+    renderAccess('/logs?tab=access&range=365d&page=3&accessQ=req');
+
+    await waitFor(() =>
+      expect(apiMocks.accessLogs).toHaveBeenCalledWith(
+        expect.objectContaining({ range: '90d', q: 'req', page: 1 }),
+      ),
+    );
+    expect(apiMocks.accessLogs).not.toHaveBeenCalledWith(
+      expect.objectContaining({ range: '365d' }),
+    );
+    await waitFor(() => {
+      const search = screen.getByTestId('location').textContent || '';
+      expect(search).toContain('range=90d');
+      expect(search).toContain('accessQ=req');
+      expect(search).not.toContain('page=');
+    });
+    expect(toastMocks.info).not.toHaveBeenCalled();
   });
 });
 

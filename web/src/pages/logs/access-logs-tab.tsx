@@ -15,6 +15,7 @@ import {
   positiveIntParam,
   stringParam,
   useLogsSearch,
+  useTabRangeCleanup,
 } from './logs-url';
 import type { LogsPatch } from './logs-url';
 import { LogsPager } from './logs-pager';
@@ -193,11 +194,23 @@ function useAccessRange(
   const rangeOptions = accessRangeOptions(retentionDays);
   const resolved = resolveAccessRange(rawRange, retentionDays);
   const waitingForSettings = !settingsReady && EXTRA_RANGES.has(rawRange || '');
+  const cleanup = useTabRangeCleanup('access', params, patch);
   React.useEffect(() => {
-    if (!settingsReady || !resolved.converged) return;
-    patch({ range: resolved.range === '7d' ? null : resolved.range }, { replace: true });
-  }, [settingsReady, resolved.converged, resolved.range, patch]);
-  return { range: resolved.range, rangeOptions, waitingForSettings, retentionDays };
+    if (!cleanup.owned || !settingsReady || cleanup.invalid || !resolved.converged) return;
+    patch(
+      { range: resolved.range === '7d' ? null : resolved.range, page: null },
+      { replace: true },
+    );
+  }, [cleanup.owned, cleanup.invalid, settingsReady, resolved.converged, resolved.range, patch]);
+  const page = cleanup.invalid || resolved.converged ? 1 : pageParam(params);
+  return {
+    range: resolved.range,
+    rangeOptions,
+    waitingForSettings,
+    retentionDays,
+    page,
+    owned: cleanup.owned,
+  };
 }
 
 function AccessRetentionNote({ days }: { days: number }) {
@@ -213,7 +226,7 @@ function AccessRetentionNote({ days }: { days: number }) {
 export function AccessLogsTab() {
   const { params, patch } = useLogsSearch();
   const settings = useSettingsQuery();
-  const { range, rangeOptions, waitingForSettings, retentionDays } = useAccessRange(
+  const { range, rangeOptions, waitingForSettings, retentionDays, page, owned } = useAccessRange(
     params,
     patch,
     settings,
@@ -224,13 +237,12 @@ export function AccessLogsTab() {
   const combo = stringParam(params, 'combo');
   const stream = params.get('stream') === '1';
   const accessKeyId = positiveIntParam(params, 'accessKey');
-  const page = pageParam(params);
   const fromSample = params.get('fromSample') === '1';
   const [selected, setSelected] = React.useState<AccessLog | null>(null);
-  const stats = useTraffic(trafficRangeFor(range), kind === 'ai');
+  const stats = useTraffic(trafficRangeFor(range), kind === 'ai' && owned);
   const query = useAccessLogs(
     buildAccessQuery({ range, kind, status, q, combo, stream, accessKeyId, page }),
-    !waitingForSettings,
+    !waitingForSettings && owned,
   );
   const data = query.data;
 

@@ -306,3 +306,27 @@ test('F17 D 批文档：分页/主机筛选/B6 导出与门禁/a11y 口径', () 
   assert.match(standards, /`npm run check:skip-baseline`/);
   assert.match(standards, /`resolveBase\(cwd, env = process\.env\)` 是唯一实现/);
 });
+
+test('D2 文档口径：规则 AdGuard/OPML/校验/整包密钥/采样/日志/复制', () => {
+  const usage = read('docs/usage.md');
+  assert.match(usage, /规则聚合「规则格式预览」默认打开 AdGuard 并默认策略 `REJECT`/);
+  assert.match(usage, /不再有「合并策略」或 `merge` \/ `dedupe` 选项/);
+  assert.match(usage, /显示前 200 \/ 共 N 条/);
+  assert.match(usage, /`strategy=merge` \/ `strategy=dedupe` 均回落 `REJECT`/);
+  assert.match(usage, /关闭状态下仍可展开查看保留期内历史样本（只读，不触发开启采样或写入）/);
+  assert.match(usage, /范围写入 `sampleRange`/);
+  assert.match(usage, /切换标签遇到目标不支持的 `range`/);
+  assert.match(usage, /整包编辑器「基础」分区内嵌真实访问密钥面板/);
+  assert.match(usage, /不静默复制无 token 地址/);
+  assert.match(usage, /合法空清单（空内容或 `feeds` 为空）在校验中计为 clean/);
+  assert.match(usage, /错误数降序 → 警告数降序 → id 升序/);
+  assert.doesNotMatch(usage, /模型列表为空\/超过 50/);
+  assert.match(usage, /同一 `BEGIN IMMEDIATE` 事务内原子写入/);
+  assert.match(usage, /副本名称剥离控制字符、trim 后总长 ≤80/);
+  assert.match(usage, /扩展名 `\.opml`、MIME `application\/xml`/);
+  assert.match(
+    usage,
+    /含 `DOCTYPE` \/ `ENTITY` 的 XML 在 DOM 解析前阻断|含 `DOCTYPE` \/ `ENTITY` 的 XML 在 DOM 解析前拒绝/,
+  );
+  assert.match(usage, /`usage` 与旧 `per_token` 显示「按量」/);
+});

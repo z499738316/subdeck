@@ -18,7 +18,7 @@ import {
 } from './ai-usage-panels';
 import { rangeLabel, TRAFFIC_RANGES } from './logs-labels';
 import { useAiUsage, useTraffic } from './logs-queries';
-import { enumParam, useLogsSearch } from './logs-url';
+import { enumParam, filterPatch, useLogsSearch, useTabRangeCleanup } from './logs-url';
 import { RangeChips } from './range-chips';
 import type { TrafficAi } from './traffic-model';
 
@@ -62,12 +62,13 @@ function AiUsageToolbar({
 
 export function AiUsageTab() {
   const { params, patch } = useLogsSearch();
-  const range = enumParam(params, 'range', TRAFFIC_RANGES, '24h');
+  const resolved = useTabRangeCleanup('ai', params, patch);
+  const range = (resolved.range ?? '24h') as (typeof TRAFFIC_RANGES)[number];
   const scope = enumParam(params, 'budgetScope', SCOPES, 'aggregate');
   const period = enumParam(params, 'budgetPeriod', PERIODS, 'day');
 
-  const traffic = useTraffic(range);
-  const usage = useAiUsage({ scope, period });
+  const traffic = useTraffic(range, resolved.owned);
+  const usage = useAiUsage({ scope, period }, resolved.owned);
 
   const setScope = (value: (typeof SCOPES)[number]) =>
     patch({ budgetScope: value === 'aggregate' ? null : value });
@@ -80,7 +81,7 @@ export function AiUsageTab() {
         range={range}
         requests={traffic.data ? traffic.data.ai.requests : null}
         fetching={traffic.isFetching}
-        onRange={(value) => patch({ range: value === '24h' ? null : value })}
+        onRange={(value) => patch(filterPatch({ range: value === '24h' ? null : value }))}
         onRefresh={() => void traffic.refetch()}
       />
       <AiBudgetPanel

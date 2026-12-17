@@ -1,4 +1,7 @@
 import type { ResourceValidationResponse } from '@/lib/contracts/generated';
+import { sanitizeIssueText } from '@/lib/validation-text';
+
+export type ValidationIssueLevel = 'error' | 'warning';
 
 export interface ValidationFinding {
   name: string;
@@ -30,17 +33,42 @@ export interface ValidationView {
   pagination: ValidationPaginationView;
 }
 
+const ISSUE_PREFIX: Record<ValidationIssueLevel, string> = {
+  error: '错误：',
+  warning: '警告：',
+};
+
+export function issuePrefix(level: ValidationIssueLevel): string {
+  return ISSUE_PREFIX[level];
+}
+
+export function issueLineText(level: ValidationIssueLevel, message: string): string {
+  return `${ISSUE_PREFIX[level]}${message}`;
+}
+
+export function validationHasIssues(summary: ValidationSummaryView): boolean {
+  return summary.withIssues > 0 || summary.errors > 0 || summary.warnings > 0;
+}
+
+export function validationSummaryText(summary: ValidationSummaryView): string {
+  if (!validationHasIssues(summary)) {
+    return `共检查 ${summary.resources} 个资源，未发现问题。`;
+  }
+  const withIssues = summary.withIssues > 0 ? summary.withIssues : 1;
+  return `共检查 ${summary.resources} 个资源，${withIssues} 个有问题：${summary.errors} 个错误、${summary.warnings} 个警告。`;
+}
+
 function num(value: number | undefined): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
 }
 
 function messagesOf(
   issues: ResourceValidationResponse['data'][number]['issues'],
-  level: 'error' | 'warning',
+  level: ValidationIssueLevel,
 ): string[] {
   return (issues ?? [])
     .filter((issue) => issue.level === level)
-    .map((issue) => issue.message)
+    .map((issue) => sanitizeIssueText(issue.message))
     .filter(Boolean);
 }
 
@@ -51,6 +79,22 @@ function findingOf(item: ResourceValidationResponse['data'][number]): Validation
     kind: item.kind ?? '',
     errors: messagesOf(item.issues, 'error'),
     warnings: messagesOf(item.issues, 'warning'),
+  };
+}
+
+function summaryOf(
+  summary: ResourceValidationResponse['meta']['summary'] | undefined,
+): ValidationSummaryView {
+  const errors = num(summary?.errors);
+  const warnings = num(summary?.warnings);
+  const rawWithIssues = num(summary?.withIssues);
+  const withIssues = rawWithIssues > 0 ? rawWithIssues : errors > 0 || warnings > 0 ? 1 : 0;
+  return {
+    resources: num(summary?.resources),
+    clean: num(summary?.clean),
+    withIssues,
+    errors,
+    warnings,
   };
 }
 
@@ -86,16 +130,9 @@ function paginationOf(
  * 不得由当前页 items 推算；缺 pagination 时按单页兼容回退。
  */
 export function normalizeValidation(response: ResourceValidationResponse): ValidationView {
-  const summary = response.meta?.summary;
-  const items = response.data.map(findingOf);
+  const items = (response.data ?? []).map(findingOf);
   return {
-    summary: {
-      resources: num(summary?.resources),
-      clean: num(summary?.clean),
-      withIssues: num(summary?.withIssues),
-      errors: num(summary?.errors),
-      warnings: num(summary?.warnings),
-    },
+    summary: summaryOf(response.meta?.summary),
     items,
     pagination: paginationOf(response, items.length),
   };
@@ -111,5 +148,5 @@ export function validationStatus(input: {
   if (input.loading) return 'busy';
   if (input.error) return 'error';
   if (!input.data) return 'idle';
-  return input.data.summary.withIssues > 0 ? 'issues' : 'ok';
+  return validationHasIssues(input.data.summary) ? 'issues' : 'ok';
 }

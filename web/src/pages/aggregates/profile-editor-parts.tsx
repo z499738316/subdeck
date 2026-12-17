@@ -27,6 +27,7 @@ import { ProfileVersionDialog } from './profile-version-dialog';
 import { Alert, InlineNote } from './ui-bits';
 import type { ProfileDraft } from './profile-editor-state';
 import { useAggregateLinkCopy } from './use-aggregate-link-copy';
+import { aggregateCopyDisabledReason, aggregateHasEnabledKey } from './aggregate-token';
 
 function profileHeaderActions({
   copy,
@@ -82,7 +83,10 @@ export function ProfileEditorHeader({
   onSave: () => void;
 }) {
   const back = useEditorBack('/aggregates?kind=profile');
-  const copy = useAggregateLinkCopy(aggregate);
+  const copy = useAggregateLinkCopy(aggregate, {
+    disabledReason: aggregateCopyDisabledReason(aggregate),
+    protected: aggregateHasEnabledKey(aggregate),
+  });
   return (
     <PageHeader
       title={

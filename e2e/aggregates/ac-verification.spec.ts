@@ -654,9 +654,18 @@ test('M2 MCP 类型筛选进入同一网格，管理入口到达详情并可返�
 async function checkTypeDialogs(page: Page): Promise<void> {
   const rules = page.getByTestId(cardTestId('rulesProxy'));
   await rules.getByRole('button', { name: '规则格式' }).click();
-  await expect(page.getByRole('dialog', { name: '规则格式预览' })).toBeVisible();
+  const ruleDialog = page.getByRole('dialog', { name: '规则格式预览' });
+  await expect(ruleDialog).toBeVisible();
+  await expect(ruleDialog.getByRole('tab', { name: 'AdGuard' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(ruleDialog.getByText('AdGuard 策略')).toBeVisible();
+  await expect(ruleDialog.getByText('合并策略')).toHaveCount(0);
+  await expect(ruleDialog.getByRole('button', { name: /下载 \.adguard\.txt/ })).toBeVisible();
+  await expect(ruleDialog.getByText('跳过项（1 条）')).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog', { name: '规则格式预览' })).toBeHidden();
+  await expect(ruleDialog).toBeHidden();
 
   const tvbox = page.getByTestId(cardTestId('tvbox'));
   await tvbox.getByRole('button', { name: '体检' }).click();

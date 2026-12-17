@@ -1,9 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { Check, Copy } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { SectionPanel } from '@/components/common/section-panel';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { api } from '@/lib/api';
+import { copyText } from '@/lib/copy';
 import { ApiError } from '@/lib/errors';
 import { toast } from '@/lib/toast';
 
@@ -12,17 +14,32 @@ function errorText(error: unknown, fallback: string): string {
 }
 
 function CopyAction({ text, label, success }: { text: string; label: string; success: string }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (timer.current !== null) window.clearTimeout(timer.current);
+    },
+    [],
+  );
+  const onCopy = async () => {
+    const result = await copyText(text, { sensitive: true });
+    if (!result.ok) {
+      toast.error(result.reason);
+      return;
+    }
+    toast.success(success);
+    setCopied(true);
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setCopied(false), 1600);
+  };
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      onClick={() => {
-        void navigator.clipboard?.writeText(text).then(
-          () => toast.success(success),
-          () => toast.warn('复制失败，请手动选择内容'),
-        );
-      }}
-    >
+    <Button type="button" variant="ghost" onClick={() => void onCopy()}>
+      {copied ? (
+        <Check aria-hidden className="size-4 text-success" />
+      ) : (
+        <Copy aria-hidden className="size-4" />
+      )}
       {label}
     </Button>
   );
@@ -77,8 +94,10 @@ function CodeInput({
       <Input
         id={id}
         data-testid="field-two-factor-code"
-        inputMode="numeric"
+        type="text"
+        inputMode="text"
         autoComplete="one-time-code"
+        spellCheck={false}
         maxLength={20}
         value={value}
         onChange={(event) => onChange(event.target.value)}

@@ -275,6 +275,8 @@ const MIGRATED_B3B_TS = [
   'src/modules/b3b/resources/repository.ts',
   'src/modules/b3b/resources/service.ts',
   'src/modules/b3b/resources/tvbox.ts',
+  'src/modules/b3b/resources/validation-message-rules.ts',
+  'src/modules/b3b/resources/validation-message.ts',
   'src/modules/b3b/resources/validation.ts',
   'src/modules/b3b/resources/version-diff.ts',
   'src/modules/b3b/resources/versions-service.ts',
@@ -697,8 +699,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    531,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h 与 B 批 2/3、C2 新增的 531 个 modules .ts 必须全部被扫描',
+    533,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h 与 B 批 2/3、C2 新增的 533 个 modules .ts 必须全部被扫描',
   );
   assertHttpFamiliesScanned(scanned);
   for (const rel of MIGRATED_INFRA_COMPOSITION_ENTRY_TS) {

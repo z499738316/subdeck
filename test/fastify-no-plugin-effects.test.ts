@@ -102,7 +102,7 @@ function assertModules4aScanned(scanned: Set<string>) {
     ['profile', 14],
     ['holidays', 14],
     ['b4', 21],
-    ['b3b', 125],
+    ['b3b', 127],
     ['b3c', 52],
     ['b5a', 10],
     ['b5b/mcp', 49],

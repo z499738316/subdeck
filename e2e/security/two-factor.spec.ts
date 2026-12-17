@@ -101,10 +101,18 @@ async function challengeLoginViaUi(
     await page.getByRole('button', { name: '登录', exact: true }).click();
     const codeInput = page.getByTestId('field-login-mfa-code');
     await expect(codeInput).toBeVisible();
+    await expect(codeInput).toHaveAttribute('inputmode', 'text');
+    await expect(codeInput).toHaveAttribute('maxlength', '20');
     const valid = nextTotpCode(secret);
     await codeInput.fill(wrongTotpCode(valid));
     await page.getByRole('button', { name: '验证并登录' }).click();
     await expect(page.getByRole('alert')).toContainText(/验证码不正确/);
+    await expect(codeInput).toBeFocused();
+    const selection = await codeInput.evaluate((input) => {
+      const field = input as HTMLInputElement;
+      return { start: field.selectionStart, end: field.selectionEnd, length: field.value.length };
+    });
+    expect(selection).toEqual({ start: 0, end: 6, length: 6 });
     await codeInput.fill(nextTotpCode(secret));
     await page.getByRole('button', { name: '验证并登录' }).click();
     await expect(page).toHaveURL(/#\/settings/);

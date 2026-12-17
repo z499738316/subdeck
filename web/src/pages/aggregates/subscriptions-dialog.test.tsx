@@ -85,6 +85,7 @@ function mockSubscriptionsByPage() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  apiMocks.subscriptions.mockReset();
   apiMocks.substoreOverview.mockResolvedValue({
     data: { configured: true, reachable: true, error: '', collections: [], subscriptions: [] },
   });
@@ -124,11 +125,19 @@ describe('SubscriptionsDialog 服务端分页/搜索', () => {
     await user.type(searchbox, 'zzz');
     const filtered = await screen.findByTestId('subscriptions-filtered-empty');
     expect(filtered).toHaveTextContent('没有匹配的代理订阅。');
+    expect(within(filtered).queryByRole('button', { name: '新建订阅' })).not.toBeInTheDocument();
+    expect(within(filtered).getByRole('button', { name: '清除搜索' })).toBeInTheDocument();
+    const toolbar = screen.getByText(/共 0 个订阅；密钥保存后不再显示。/).parentElement!;
+    expect(within(toolbar).getAllByRole('button', { name: '新建订阅' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: '新建订阅' })).toHaveLength(1);
     await user.click(within(filtered).getByRole('button', { name: '清除搜索' }));
     expect(await screen.findByText('订阅 1')).toBeInTheDocument();
   });
+});
 
-  it('shows the existing empty state when there are no subscriptions', async () => {
+describe('SubscriptionsDialog 空态单入口', () => {
+  it('shows exactly one create entry in the truly empty state and opens the editor once', async () => {
+    const user = userEvent.setup();
     apiMocks.subscriptions.mockResolvedValue({
       data: [],
       pagination: { page: 1, pageSize: 50, total: 0, totalPages: 1, hasMore: false },
@@ -137,6 +146,64 @@ describe('SubscriptionsDialog 服务端分页/搜索', () => {
       route: '/aggregates',
     });
     expect(await screen.findByText('还没有代理订阅')).toBeInTheDocument();
+    const toolbar = screen.getByText(/共 0 个订阅；密钥保存后不再显示。/).parentElement!;
+    expect(within(toolbar).queryByRole('button', { name: '新建订阅' })).not.toBeInTheDocument();
+    expect(within(toolbar).getByRole('button', { name: '体检概览' })).toBeInTheDocument();
+    expect(within(toolbar).getByRole('button', { name: '刷新' })).toBeInTheDocument();
+    const createButtons = screen.getAllByRole('button', { name: '新建订阅' });
+    expect(createButtons).toHaveLength(1);
     expect(screen.queryByTestId('subscriptions-pagination')).not.toBeInTheDocument();
+    await user.click(createButtons[0]);
+    expect(await screen.findByTestId('sheet-subscription')).toBeInTheDocument();
+    expect(screen.getAllByTestId('sheet-subscription')).toHaveLength(1);
+    expect(screen.getByRole('heading', { name: '新建代理订阅' })).toBeInTheDocument();
+  });
+
+  it('keeps a single toolbar create while loading', async () => {
+    apiMocks.subscriptions.mockReturnValue(new Promise(() => undefined));
+    renderWithProviders(<SubscriptionsDialog open onOpenChange={() => {}} formats={[]} />, {
+      route: '/aggregates',
+    });
+    const loading = await screen.findByTestId('state-loading');
+    expect(loading).toHaveAttribute('aria-label', '正在加载代理订阅');
+    expect(screen.getAllByRole('button', { name: '新建订阅' })).toHaveLength(1);
+    expect(screen.queryByText('还没有代理订阅')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('subscriptions-filtered-empty')).not.toBeInTheDocument();
+  });
+
+  it('keeps a single toolbar create on request error', async () => {
+    apiMocks.subscriptions.mockRejectedValue(new Error('订阅加载失败'));
+    renderWithProviders(<SubscriptionsDialog open onOpenChange={() => {}} formats={[]} />, {
+      route: '/aggregates',
+    });
+    expect(await screen.findByText('订阅加载失败')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: '新建订阅' })).toHaveLength(1);
+    expect(screen.queryByText('还没有代理订阅')).not.toBeInTheDocument();
+  });
+});
+
+describe('SubscriptionsDialog 引擎错误', () => {
+  it('keeps a single toolbar create on engine error', async () => {
+    apiMocks.substoreOverview.mockResolvedValue({
+      data: {
+        configured: true,
+        reachable: false,
+        error: '订阅引擎不可达',
+        collections: [],
+        subscriptions: [],
+      },
+    });
+    apiMocks.subscriptions.mockResolvedValue({
+      data: [],
+      pagination: { page: 1, pageSize: 50, total: 0, totalPages: 1, hasMore: false },
+    });
+    renderWithProviders(<SubscriptionsDialog open onOpenChange={() => {}} formats={[]} />, {
+      route: '/aggregates',
+    });
+    expect(await screen.findByText('订阅引擎不可达')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '重试' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: '新建订阅' })).toHaveLength(1);
+    expect(screen.queryByText('还没有代理订阅')).not.toBeInTheDocument();
   });
 });

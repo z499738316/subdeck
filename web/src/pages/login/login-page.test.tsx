@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /*
@@ -16,54 +16,103 @@ const mocks = vi.hoisted(() => ({
   setupMutate: vi.fn(),
   mfaMutate: vi.fn(),
   clearMfa: vi.fn(),
-  state: { initialized: true, loginPending: false, mfaChallenge: null as string | null },
+  refetch: vi.fn(),
+  authProps: null as Record<string, unknown> | null,
+  state: {
+    initialized: true,
+    authenticated: false,
+    isPending: false,
+    isError: false,
+    loginPending: false,
+    setupPending: false,
+    mfaPending: false,
+    mfaChallenge: null as string | null,
+  },
 }));
 
 vi.mock('@/hooks/use-data', () => ({
   useMe: () => ({
-    isPending: false,
-    isError: false,
-    refetch: vi.fn(),
-    data: {
-      data: {
-        authenticated: false,
-        initialized: mocks.state.initialized,
-        icpNumber: '渝ICP备00000000号-1',
-        policeNumber: '渝公网安备00000000000000',
-        version: '0.0.0-test',
-      },
+    isPending: mocks.state.isPending,
+    isError: mocks.state.isError,
+    refetch: mocks.refetch,
+    data:
+      mocks.state.isPending || mocks.state.isError
+        ? undefined
+        : {
+            data: {
+              authenticated: mocks.state.authenticated,
+              initialized: mocks.state.initialized,
+              icpNumber: '渝ICP备00000000号-1',
+              policeNumber: '渝公网安备00000000000000',
+              version: '0.0.0-test',
+            },
+          },
+  }),
+}));
+
+vi.mock('./use-auth-mutations', async (importOriginal) => {
+  const actual = await importOriginal<{
+    toPath: (hash: string | null) => string;
+    useAuthMutations: (props: Record<string, unknown>) => unknown;
+  }>();
+  return {
+    ...actual,
+    useAuthMutations: (props: Record<string, unknown>) => {
+      mocks.authProps = props;
+      return {
+        loginMutation: { isPending: mocks.state.loginPending, mutate: mocks.loginMutate },
+        setupMutation: { isPending: mocks.state.setupPending, mutate: mocks.setupMutate },
+        mfaMutation: { isPending: mocks.state.mfaPending, mutate: mocks.mfaMutate },
+        mfaChallenge: mocks.state.mfaChallenge,
+        clearMfa: mocks.clearMfa,
+      };
     },
-  }),
-}));
-vi.mock('./use-auth-mutations', () => ({
-  toPath: (hash: string | null) =>
-    !hash || !hash.startsWith('#/') || hash.startsWith('#/login') ? '/' : hash.slice(1),
-  useAuthMutations: () => ({
-    loginMutation: { isPending: mocks.state.loginPending, mutate: mocks.loginMutate },
-    setupMutation: { isPending: false, mutate: mocks.setupMutate },
-    mfaMutation: { isPending: false, mutate: mocks.mfaMutate },
-    mfaChallenge: mocks.state.mfaChallenge,
-    clearMfa: mocks.clearMfa,
-  }),
-}));
+  };
+});
 
 import LoginPage from './login-page';
 
-function renderPage() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+function newClient(): QueryClient {
+  return new QueryClient({ defaultOptions: { queries: { retry: false } } });
+}
+
+function pageTree(client: QueryClient) {
+  return (
     <QueryClientProvider client={client}>
-      <MemoryRouter>
-        <LoginPage />
+      <MemoryRouter initialEntries={['/login']}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/r/7" element={<p>target-page</p>} />
+          <Route path="*" element={<p>fallback-page</p>} />
+        </Routes>
       </MemoryRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+}
+
+function renderPage(client = newClient()) {
+  return render(pageTree(client));
+}
+
+function stubFinePointer() {
+  vi.spyOn(window, 'matchMedia').mockReturnValue({
+    matches: true,
+    media: '(pointer: fine)',
+  } as unknown as MediaQueryList);
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
+  sessionStorage.clear();
+  localStorage.clear();
+  mocks.authProps = null;
   mocks.state.initialized = true;
+  mocks.state.authenticated = false;
+  mocks.state.isPending = false;
+  mocks.state.isError = false;
   mocks.state.loginPending = false;
+  mocks.state.setupPending = false;
+  mocks.state.mfaPending = false;
   mocks.state.mfaChallenge = null;
 });
 
@@ -193,18 +242,154 @@ describe('登录页 DEV 一键登录', () => {
   });
 });
 
-describe('登录页两步验证', () => {
-  it('挑战存在时只显示验证码表单，提交调用 mfaMutation', async () => {
+describe('F8 初始化/登录两态（服务端状态唯一决定）', () => {
+  it('未初始化：只显示初始化表单，无切换链接与 DEV 登录', () => {
+    mocks.state.initialized = false;
+    renderPage();
+
+    expect(screen.getByRole('heading', { level: 1, name: '初始化管理员' })).toBeInTheDocument();
+    expect(screen.getByText('首次部署，请创建管理员账号。')).toBeInTheDocument();
+    expect(screen.getByLabelText('管理员账号')).toBeInTheDocument();
+    expect(screen.getByLabelText('密码')).toBeInTheDocument();
+    expect(screen.getByLabelText('确认密码')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '初始化并进入' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: '登录' })).toBeNull();
+    expect(screen.queryByLabelText('账号')).toBeNull();
+    expect(screen.queryByRole('button', { name: /开发环境一键登录/ })).toBeNull();
+    expect(screen.queryByText('已有管理员？返回登录')).toBeNull();
+    expect(screen.queryByText('首次部署？初始化管理员')).toBeNull();
+    expect(mocks.authProps).not.toHaveProperty('setSetupMode');
+  });
+
+  it('初始化表单保持本地校验与提交', async () => {
+    mocks.state.initialized = false;
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.type(screen.getByLabelText('管理员账号'), 'admin');
+    await user.type(screen.getByLabelText('密码'), 'secret1');
+    await user.type(screen.getByLabelText('确认密码'), 'secret2');
+    await user.click(screen.getByRole('button', { name: '初始化并进入' }));
+    expect(screen.getByText('两次输入的密码不一致')).toBeInTheDocument();
+    expect(mocks.setupMutate).not.toHaveBeenCalled();
+
+    await user.clear(screen.getByLabelText('确认密码'));
+    await user.type(screen.getByLabelText('确认密码'), 'secret1');
+    await user.click(screen.getByRole('button', { name: '初始化并进入' }));
+    expect(mocks.setupMutate).toHaveBeenCalledWith({
+      username: 'admin',
+      password: 'secret1',
+      confirmPassword: 'secret1',
+    });
+  });
+
+  it('已初始化：只显示登录表单，无初始化切换链接', () => {
+    renderPage();
+
+    expect(screen.getByRole('heading', { level: 1, name: '登录' })).toBeInTheDocument();
+    expect(screen.getByText('使用管理员账号登录。')).toBeInTheDocument();
+    expect(screen.getByLabelText('账号')).toBeInTheDocument();
+    expect(screen.getByLabelText('密码')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: '初始化管理员' })).toBeNull();
+    expect(screen.queryByLabelText('管理员账号')).toBeNull();
+    expect(screen.queryByText('已有管理员？返回登录')).toBeNull();
+    expect(screen.queryByText('首次部署？初始化管理员')).toBeNull();
+    expect(screen.getByRole('button', { name: /开发环境一键登录/ })).toBeInTheDocument();
+  });
+});
+
+describe('F8 状态刷新、加载错误与跳转', () => {
+  it('服务端 initialized 更新后自动从初始化切到登录', () => {
+    mocks.state.initialized = false;
+    const client = newClient();
+    const view = renderPage(client);
+    expect(screen.getByRole('heading', { name: '初始化管理员' })).toBeInTheDocument();
+
+    mocks.state.initialized = true;
+    view.rerender(pageTree(client));
+    expect(screen.getByRole('heading', { name: '登录' })).toBeInTheDocument();
+    expect(screen.queryByText('首次部署，请创建管理员账号。')).toBeNull();
+  });
+
+  it('me 加载中显示 BootSplash，失败显示不可用并可重试', async () => {
+    mocks.state.isPending = true;
+    const { unmount } = renderPage();
+    expect(screen.getByText('正在启动 subdeck')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: '登录' })).toBeNull();
+    unmount();
+
+    mocks.state.isPending = false;
+    mocks.state.isError = true;
+    const user = userEvent.setup();
+    renderPage();
+    expect(screen.getByRole('heading', { name: '无法连接 subdeck' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '重试' }));
+    expect(mocks.refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('已登录按安全返回地址跳转，登录页返回地址回落首页', () => {
+    sessionStorage.setItem('subdeck:return-hash', '#/r/7?token=secret');
+    mocks.state.authenticated = true;
+    const first = renderPage();
+    expect(screen.getByText('target-page')).toBeInTheDocument();
+    first.unmount();
+
+    sessionStorage.setItem('subdeck:return-hash', '#/login');
+    renderPage();
+    expect(screen.getByText('fallback-page')).toBeInTheDocument();
+  });
+
+  it('桌面精细指针下初始化与登录账号输入自动聚焦', () => {
+    stubFinePointer();
+    mocks.state.initialized = false;
+    const first = renderPage();
+    expect(document.activeElement).toBe(screen.getByLabelText('管理员账号'));
+    first.unmount();
+
+    mocks.state.initialized = true;
+    renderPage();
+    expect(document.activeElement).toBe(screen.getByLabelText('账号'));
+  });
+});
+
+describe('F9 登录页两步验证', () => {
+  it('挑战存在时只显示验证码表单，文本键盘可提交恢复码', async () => {
     mocks.state.mfaChallenge = 'challenge-1';
     const user = userEvent.setup();
     renderPage();
 
     expect(screen.getByRole('heading', { name: '两步验证' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: '登录' })).toBeNull();
-    const input = screen.getByTestId('field-login-mfa-code');
-    await user.type(input, '123456');
+    expect(screen.getByText('6 位数字或恢复码')).toBeInTheDocument();
+    const input = screen.getByLabelText('验证码');
+    expect(input).toBe(screen.getByTestId('field-login-mfa-code'));
+    expect(input).toHaveAttribute('id', 'login-mfa-code');
+    expect(input).toHaveAttribute('type', 'text');
+    expect(input).toHaveAttribute('inputmode', 'text');
+    expect(input).toHaveAttribute('autocomplete', 'one-time-code');
+    expect(input).toHaveAttribute('maxlength', '20');
+    expect(input).toHaveAttribute('spellcheck', 'false');
+
+    await user.type(input, 'ABCD-EFGH-IJKL-MNOP');
+    expect(input).toHaveValue('ABCD-EFGH-IJKL-MNOP');
     await user.click(screen.getByRole('button', { name: '验证并登录' }));
-    expect(mocks.mfaMutate).toHaveBeenCalledWith({ challenge: 'challenge-1', code: '123456' });
+    expect(mocks.mfaMutate).toHaveBeenCalledWith({
+      challenge: 'challenge-1',
+      code: 'ABCD-EFGH-IJKL-MNOP',
+    });
+  });
+
+  it('6 位数字 TOTP 正常提交', async () => {
+    mocks.state.mfaChallenge = 'challenge-totp';
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.type(screen.getByLabelText('验证码'), '123456');
+    await user.click(screen.getByRole('button', { name: '验证并登录' }));
+    expect(mocks.mfaMutate).toHaveBeenCalledWith({
+      challenge: 'challenge-totp',
+      code: '123456',
+    });
   });
 
   it('返回重新登录会调用 clearMfa', async () => {

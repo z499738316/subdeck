@@ -12,6 +12,7 @@ import { ErrorState } from '@/components/common/error-state';
 import { formatDateTime } from '@/lib/format';
 import { queryKeys } from '@/lib/query-keys';
 import { useNotificationDeliveries } from './logs-queries';
+import { useLogsSearch, useTabRangeCleanup } from './logs-url';
 import type { NotifyLog } from './log-model';
 import { formatNotifyOutcomeMeta, notifyResultMeta } from './notify-log-display';
 
@@ -152,7 +153,9 @@ function NotifyToolbar({
 
 export function NotificationLogsTab({ refreshToken = 0 }: { refreshToken?: number }) {
   const queryClient = useQueryClient();
-  const query = useNotificationDeliveries();
+  const { params, patch } = useLogsSearch();
+  const cleanup = useTabRangeCleanup('notify', params, patch);
+  const query = useNotificationDeliveries(cleanup.owned);
 
   React.useEffect(() => {
     if (refreshToken === 0) return;

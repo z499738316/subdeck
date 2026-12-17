@@ -226,22 +226,26 @@ function useSubscriptionActions(
 function SubscriptionsToolbar({
   count,
   refreshing,
+  showCreate,
   onCreate,
   onChecks,
   onRefresh,
 }: {
   count: number;
   refreshing: boolean;
+  showCreate: boolean;
   onCreate: () => void;
   onChecks: () => void;
   onRefresh: () => void;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Button variant="primary" size="sm" onClick={onCreate}>
-        <Plus aria-hidden className="size-3.5" />
-        新建订阅
-      </Button>
+      {showCreate ? (
+        <Button variant="primary" size="sm" onClick={onCreate}>
+          <Plus aria-hidden className="size-3.5" />
+          新建订阅
+        </Button>
+      ) : null}
       <Button variant="secondary" size="sm" onClick={onChecks}>
         <Radar aria-hidden className="size-3.5" />
         体检概览
@@ -336,6 +340,7 @@ interface SubscriptionsDialogBodyProps {
 function subscriptionsDialogState(
   manager: ReturnType<typeof useSubscriptionsManager>,
   page: number,
+  query: string,
 ) {
   const pagination = manager.data.subscriptions.data?.pagination;
   const outOfRange = Boolean(pagination && pagination.total > 0 && page > pagination.totalPages);
@@ -354,6 +359,8 @@ function subscriptionsDialogState(
     !error &&
     !engineError,
   );
+  const trueEmpty =
+    manager.data.items.length === 0 && !query.trim() && !loading && !error && !engineError;
   return {
     pagination,
     loading,
@@ -363,6 +370,7 @@ function subscriptionsDialogState(
     checksShown,
     checksTruncated,
     showPagination,
+    showCreate: !trueEmpty,
   };
 }
 
@@ -390,7 +398,7 @@ function SubscriptionsDialogPagination({
 
 function SubscriptionsDialogBody(props: SubscriptionsDialogBodyProps) {
   const { manager, query, page, onQueryChange, onPageChange, onClearSearch } = props;
-  const state = subscriptionsDialogState(manager, page);
+  const state = subscriptionsDialogState(manager, page, query);
   const data = manager.data;
   const actions = manager.actions;
   return (
@@ -398,6 +406,7 @@ function SubscriptionsDialogBody(props: SubscriptionsDialogBodyProps) {
       <SubscriptionsToolbar
         count={state.pagination?.total ?? data.items.length}
         refreshing={data.subscriptions.isFetching}
+        showCreate={state.showCreate}
         onCreate={() => manager.openEditor(null)}
         onChecks={() => manager.setChecksOpen(true)}
         onRefresh={() => void data.subscriptions.refetch()}

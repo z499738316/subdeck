@@ -464,6 +464,8 @@ const B3B_TS = [
   'src/modules/b3b/resources/repository.ts',
   'src/modules/b3b/resources/service.ts',
   'src/modules/b3b/resources/tvbox.ts',
+  'src/modules/b3b/resources/validation-message-rules.ts',
+  'src/modules/b3b/resources/validation-message.ts',
   'src/modules/b3b/resources/validation.ts',
   'src/modules/b3b/resources/version-diff.ts',
   'src/modules/b3b/resources/versions-service.ts',

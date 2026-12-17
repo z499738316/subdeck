@@ -137,6 +137,130 @@ describe('ValidationBanner 预览与查看全部', () => {
   });
 });
 
+describe('ValidationBanner 仅警告展示', () => {
+  it('仅警告时显示发现问题与错误/警告计数，不显示全部通过', async () => {
+    apiMocks.validateResources.mockResolvedValue({
+      data: [
+        {
+          id: 1,
+          name: '仅警告资源',
+          slug: 'warn-only',
+          kind: 'rules',
+          errors: 0,
+          warnings: 2,
+          issues: [
+            { level: 'warning', message: '可优化' },
+            { level: 'warning', message: '兼容提示' },
+          ],
+        },
+      ],
+      pagination: { page: 1, pageSize: 5, total: 1, totalPages: 1, hasMore: false },
+      meta: { summary: { resources: 2, clean: 1, withIssues: 1, errors: 0, warnings: 2 } },
+    });
+    renderWithProviders(<ValidationBanner />);
+    expect(await screen.findByText('资源格式校验 · 发现问题')).toBeInTheDocument();
+    expect(screen.queryByText('资源格式校验 · 全部通过')).toBeNull();
+    expect(screen.getByText('1 个资源有问题')).toBeInTheDocument();
+    expect(screen.getByText('0 个错误')).toBeInTheDocument();
+    expect(screen.getByText('2 个警告')).toBeInTheDocument();
+    const preview = screen.getByTestId('validation-findings-preview');
+    expect(preview.textContent).toContain('警告：可优化');
+    expect(preview.textContent).not.toContain('错误：');
+    expect(within(preview).getByText('可优化')).toBeInTheDocument();
+  });
+});
+
+describe('ValidationBanner 错误与警告预览', () => {
+  it('预览只展示首条错误与首条警告，带前缀与图标', async () => {
+    apiMocks.validateResources.mockResolvedValue({
+      data: [
+        {
+          id: 1,
+          name: '混合资源',
+          slug: 'mixed',
+          kind: 'tvbox',
+          errors: 2,
+          warnings: 2,
+          issues: [
+            { level: 'error', message: '首个错误' },
+            { level: 'error', message: '第二个错误' },
+            { level: 'warning', message: '首个警告' },
+            { level: 'warning', message: '第二个警告' },
+          ],
+        },
+      ],
+      pagination: { page: 1, pageSize: 5, total: 1, totalPages: 1, hasMore: false },
+      meta: { summary: { resources: 1, clean: 0, withIssues: 1, errors: 2, warnings: 2 } },
+    });
+    renderWithProviders(<ValidationBanner />);
+    const preview = await screen.findByTestId('validation-findings-preview');
+    expect(preview.textContent).toContain('错误：首个错误');
+    expect(preview.textContent).toContain('警告：首个警告');
+    expect(preview.textContent).not.toContain('第二个错误');
+    expect(preview.textContent).not.toContain('第二个警告');
+    expect(preview.querySelectorAll('svg').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('摘要与截断基于 meta.summary，不按当前页条目推算', async () => {
+    apiMocks.validateResources.mockResolvedValue({
+      data: [finding(1, '资源1')],
+      pagination: { page: 1, pageSize: 5, total: 9, totalPages: 2, hasMore: true },
+      meta: { summary: { resources: 12, clean: 3, withIssues: 9, errors: 9, warnings: 0 } },
+    });
+    renderWithProviders(<ValidationBanner />);
+    expect(await screen.findByText('9 个资源有问题')).toBeInTheDocument();
+    const banner = screen.getByTestId('validation-banner');
+    expect(banner.textContent).toContain('查看问题资源（前 5 条，共 9 条）');
+    expect(within(banner).getAllByText(/资源1 问题/)).toHaveLength(1);
+    expect(screen.getByTestId('action-view-all-validation')).toBeInTheDocument();
+  });
+});
+
+describe('ValidationBanner 加载、重试与 aria-busy', () => {
+  it('加载时标记 aria-busy，失败文案在 alert 中且可重试恢复', async () => {
+    const user = userEvent.setup();
+    let resolveFirst: (value: unknown) => void = () => {};
+    apiMocks.validateResources.mockImplementationOnce(
+      () => new Promise((resolve) => (resolveFirst = resolve)),
+    );
+    renderWithProviders(<ValidationBanner />);
+    expect(await screen.findByText('资源格式校验 · 校验中…')).toBeInTheDocument();
+    expect(screen.getByTestId('validation-banner')).toHaveAttribute('aria-busy', 'true');
+    resolveFirst({
+      data: [],
+      pagination: { page: 1, pageSize: 5, total: 0, totalPages: 1, hasMore: false },
+      meta: { summary: { resources: 1, clean: 1, withIssues: 0, errors: 0, warnings: 0 } },
+    });
+    expect(await screen.findByText('1 个资源全部通过')).toBeInTheDocument();
+    expect(screen.getByTestId('validation-banner')).toHaveAttribute('aria-busy', 'false');
+
+    apiMocks.validateResources.mockRejectedValueOnce(new Error('校验失败原因'));
+    await user.click(screen.getByTestId('action-run-validation'));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('校验失败原因');
+    expect(alert.className).toContain('truncate');
+    apiMocks.validateResources.mockResolvedValueOnce({
+      data: [],
+      pagination: { page: 1, pageSize: 5, total: 0, totalPages: 1, hasMore: false },
+      meta: { summary: { resources: 2, clean: 2, withIssues: 0, errors: 0, warnings: 0 } },
+    });
+    await user.click(screen.getByRole('button', { name: '重试' }));
+    expect(await screen.findByText('2 个资源全部通过')).toBeInTheDocument();
+  });
+
+  it('无问题时不渲染问题列表', async () => {
+    apiMocks.validateResources.mockResolvedValue({
+      data: [],
+      pagination: { page: 1, pageSize: 5, total: 0, totalPages: 1, hasMore: false },
+      meta: { summary: { resources: 5, clean: 5, withIssues: 0, errors: 0, warnings: 0 } },
+    });
+    renderWithProviders(<ValidationBanner />);
+    expect(await screen.findByText('5 个资源全部通过')).toBeInTheDocument();
+    expect(screen.queryByTestId('validation-findings-preview')).toBeNull();
+    expect(screen.queryByTestId('validation-details')).toBeNull();
+  });
+});
+
 describe('ValidationFindingsDialog 全部问题分页', () => {
   it('打开弹窗按 pageSize=50 请求，分页控件可翻页并可关闭', async () => {
     const user = userEvent.setup();

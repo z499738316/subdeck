@@ -25,7 +25,11 @@ import {
   revealKey,
   updateKey,
 } from './ai.js';
-import { applyResourceKeyPlan, prepareResourceKeyChange } from './key-change.js';
+import {
+  applyResourceKeyPlan,
+  prepareResourceKeyChange,
+  reencryptKeyCipher,
+} from './key-change.js';
 import { normalizeTemplates, previewTemplates, updateTvboxTemplates } from './tvbox.js';
 import {
   auditImportDetail,
@@ -248,34 +252,73 @@ function copyKeys(ctx: ResourcesContext, sourceId: unknown, targetId: number) {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const now = new Date(ctx.clock()).toISOString();
-  keys.forEach((key, index) =>
+  for (const key of keys) {
     insertKey.run(
       targetId,
       key.name,
-      key.key_cipher,
+      reencryptKeyCipher(ctx.crypto, key.key_cipher),
       key.key_prefix,
       key.enabled,
       key.weight,
-      index,
+      key.sort,
       now,
-    ),
-  );
+    );
+  }
+}
+
+const DUPLICATE_SUFFIX = ' 副本';
+const DUPLICATE_NAME_MAX = 80;
+const DUPLICATE_FALLBACK_NAME = '未命名资源';
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/g; // eslint-disable-line no-control-regex -- 复制名称剥离控制字符
+
+function duplicateName(sourceName: unknown): string {
+  const cleaned =
+    String(sourceName ?? '')
+      .replace(CONTROL_CHARS, '')
+      .trim() || DUPLICATE_FALLBACK_NAME;
+  const base = cleaned.slice(0, DUPLICATE_NAME_MAX - DUPLICATE_SUFFIX.length).trimEnd();
+  return `${base || DUPLICATE_FALLBACK_NAME}${DUPLICATE_SUFFIX}`;
 }
 
 export function duplicate(ctx: ResourcesContext, id: unknown) {
-  const row = findResourceRow(ctx.db, id);
-  if (!row) throw notFound();
-  const existing = viewOf(ctx.db, row);
-  if (!existing) throw notFound();
-  const slug = allocateResourceSlugV3(ctx.db, { kind: row.kind, ruleType: row.rule_type || '' });
-  // 副本是新资源：旧资源级 ai_budget/ai_capabilities 已移除，视图不含这些字段。
-  const copy = { ...existing, slug, name: `${existing.name} 副本`, revision: 1 };
-  const newId = insertResourceRow(ctx.db, copy, { now: new Date(ctx.clock()).toISOString() });
-  copyKeys(ctx, row.id, newId);
-  const resource = viewOf(ctx.db, findResourceRow(ctx.db, newId));
-  if (!resource) throw notFound();
-  const version = ctx.versions.recordSafe(resource, { source: 'manual', actor: 'admin' });
-  return { resource, sourceId: Number(row.id), version: version.version?.versionNo || null };
+  ctx.db.exec('BEGIN IMMEDIATE');
+  try {
+    const row = findResourceRow(ctx.db, id);
+    if (!row) throw notFound();
+    const existing = viewOf(ctx.db, row);
+    if (!existing) throw notFound();
+    const slug = allocateResourceSlugV3(ctx.db, { kind: row.kind, ruleType: row.rule_type || '' });
+    // 副本是新资源：基础列直接取自源行（保留 rule_type 等原值）；废弃列
+    // merged_into/access_token/ai_key 不复制，AI 配置经视图归一后写回。
+    const copy: ResourceWriteValue = {
+      slug,
+      name: duplicateName(row.name),
+      kind: row.kind,
+      ruleType: row.rule_type || '',
+      behavior: row.behavior,
+      format: row.format,
+      interval: row.interval,
+      description: row.description ?? '',
+      content: row.content ?? '',
+      sourceUrl: row.source_url ?? '',
+      sourceAutoUpdate: Boolean(row.source_auto_update),
+      sourceInterval: row.source_interval,
+      enabled: Boolean(row.enabled),
+      tvboxEpgTemplate: row.tvbox_epg_template ?? '',
+      tvboxLogoTemplate: row.tvbox_logo_template ?? '',
+      ai: existing.ai ?? null,
+    };
+    const newId = insertResourceRow(ctx.db, copy, { now: new Date(ctx.clock()).toISOString() });
+    copyKeys(ctx, row.id, newId);
+    ctx.db.exec('COMMIT');
+    const resource = viewOf(ctx.db, findResourceRow(ctx.db, newId));
+    if (!resource) throw notFound();
+    const version = ctx.versions.recordSafe(resource, { source: 'manual', actor: 'admin' });
+    return { resource, sourceId: Number(row.id), version: version.version?.versionNo || null };
+  } catch (err) {
+    rollbackQuietly(ctx.db);
+    throw err;
+  }
 }
 
 export function availability(ctx: ResourcesContext, id: unknown, query: AvailabilityOptions = {}) {

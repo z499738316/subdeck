@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigationType } from 'react-router-dom';
 import { renderWithProviders } from '@/test/utils';
 import { makeSamplingConfig, makeSamplingPage, makeSamplingSample } from './logs-fixtures';
 import { AiSamplingTab } from './ai-sampling-tab';
@@ -24,7 +24,28 @@ vi.mock('@/lib/toast', () => ({ toast: toastMocks }));
 
 function LocationProbe() {
   const location = useLocation();
-  return <output data-testid="location">{location.search}</output>;
+  const navigationType = useNavigationType();
+  return (
+    <div>
+      <output data-testid="location">{location.search}</output>
+      <output data-testid="nav-type">{navigationType}</output>
+    </div>
+  );
+}
+
+function pageWithTotals(retained: number, filtered: number, items = Math.min(2, filtered)) {
+  const page = makeSamplingPage(items);
+  return {
+    ...page,
+    pagination: {
+      page: 1,
+      pageSize: 50,
+      total: filtered,
+      totalPages: Math.max(1, Math.ceil(filtered / 50)),
+      hasMore: false,
+    },
+    meta: { ...(page.meta as Record<string, unknown>), total: retained },
+  };
 }
 
 function renderTab(route = '/logs?tab=sampling') {
@@ -195,5 +216,328 @@ describe('采样列表、筛选、详情与清空', () => {
     await user.click(screen.getByRole('button', { name: '清空' }));
     await waitFor(() => expect(apiMocks.samplingClear).toHaveBeenCalledTimes(1));
     expect(toastMocks.success).toHaveBeenCalledWith('采样数据清空', '已删除 2 条采样记录');
+  });
+});
+
+describe('F11 采样关闭 · 展开与筛选栏', () => {
+  it('展开后显示完整筛选栏、只读提示与筛选结果数，收起/再展开恢复', async () => {
+    const user = userEvent.setup();
+    apiMocks.samplingSamples.mockResolvedValue(pageWithTotals(5, 2, 2));
+    renderTab('/logs?tab=sampling&sampleRange=6h&samplePage=2&sampleQ=req&sampleResult=failed');
+    const expand = await screen.findByRole('button', { name: '查看保留期内样本（5）' });
+    expect(expand).toHaveAttribute('aria-expanded', 'false');
+    expect(expand).toHaveAttribute('aria-controls', 'sampling-history');
+    expect(screen.queryByTestId('ai-sampling-table')).not.toBeInTheDocument();
+
+    await user.click(expand);
+    expect(await screen.findByTestId('ai-sampling-table')).toBeInTheDocument();
+    expect(screen.getByText('保留期内历史样本，只读；按保留期清理。')).toBeInTheDocument();
+    for (const label of ['1 小时', '6 小时', '24 小时', '72 小时', '全部时间']) {
+      expect(screen.getByRole('button', { name: label })).toBeInTheDocument();
+    }
+    for (const label of ['聚合', '模型', '结果', '错误类别']) {
+      expect(screen.getByRole('combobox', { name: label })).toBeInTheDocument();
+    }
+    expect(screen.getByRole('searchbox', { name: '搜索请求 ID' })).toHaveValue('req');
+    expect(screen.getByRole('button', { name: '清除筛选（3）' })).toBeInTheDocument();
+    expect(screen.getByText('结果 2 条')).toBeInTheDocument();
+    expect(screen.getByText(/当前样本 5 条/)).toBeInTheDocument();
+    expect(screen.queryByText('结果 5 条')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '6 小时' })).toHaveAttribute('aria-pressed', 'true');
+    expect(apiMocks.samplingUpdate).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: '收起历史样本' }));
+    expect(screen.queryByTestId('ai-sampling-table')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '查看保留期内样本（5）' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+    await user.click(screen.getByRole('button', { name: '查看保留期内样本（5）' }));
+    expect(await screen.findByTestId('ai-sampling-table')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '6 小时' })).toHaveAttribute('aria-pressed', 'true');
+  });
+});
+
+describe('F11 采样关闭 · 范围写 URL', () => {
+  it('切换范围写 sampleRange、请求对应 range 并回第 1 页，显示保留期提示', async () => {
+    const user = userEvent.setup();
+    apiMocks.samplingSamples.mockResolvedValue(pageWithTotals(4, 4, 2));
+    renderTab('/logs?tab=sampling&sampleRange=1h&samplePage=2');
+    await user.click(await screen.findByRole('button', { name: '查看保留期内样本（4）' }));
+    await waitFor(() =>
+      expect(apiMocks.samplingSamples).toHaveBeenCalledWith(
+        expect.objectContaining({ range: '1h', page: 2 }),
+        expect.anything(),
+      ),
+    );
+
+    await user.click(screen.getByRole('button', { name: '72 小时' }));
+    await waitFor(() =>
+      expect(apiMocks.samplingSamples).toHaveBeenLastCalledWith(
+        expect.objectContaining({ range: '72h', page: 1 }),
+        expect.anything(),
+      ),
+    );
+    expect(screen.getByTestId('location').textContent).toContain('sampleRange=72h');
+    expect(screen.getByTestId('location').textContent).not.toContain('samplePage=2');
+    expect(screen.getByText('保留期 24 小时；该范围只含仍在保留期内的样本。')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '全部时间' }));
+    await waitFor(() =>
+      expect(apiMocks.samplingSamples).toHaveBeenLastCalledWith(
+        expect.objectContaining({ range: 'all', page: 1 }),
+        expect.anything(),
+      ),
+    );
+    expect(screen.getByTestId('location').textContent).toContain('sampleRange=all');
+    expect(screen.getByText('「全部保留」指保留期内的全部样本。')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '24 小时' }));
+    await waitFor(() =>
+      expect(apiMocks.samplingSamples).toHaveBeenLastCalledWith(
+        expect.objectContaining({ range: '24h', page: 1 }),
+        expect.anything(),
+      ),
+    );
+    expect(screen.getByTestId('location').textContent).not.toContain('sampleRange=');
+    expect(apiMocks.samplingUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('F11 采样关闭 · 清除与搜索', () => {
+  it('清除筛选清空 sample* 与 samplePage 并回第 1 页', async () => {
+    const user = userEvent.setup();
+    apiMocks.samplingSamples.mockResolvedValue(pageWithTotals(5, 2, 2));
+    renderTab('/logs?tab=sampling&sampleRange=6h&sampleQ=req&sampleResult=failed&samplePage=2');
+    await user.click(await screen.findByRole('button', { name: '查看保留期内样本（5）' }));
+    expect(await screen.findByTestId('ai-sampling-table')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '清除筛选（3）' }));
+
+    await waitFor(() => {
+      const search = screen.getByTestId('location').textContent || '';
+      expect(search).not.toContain('sampleRange');
+      expect(search).not.toContain('sampleQ');
+      expect(search).not.toContain('sampleResult');
+      expect(search).not.toContain('samplePage');
+    });
+    await waitFor(() =>
+      expect(apiMocks.samplingSamples).toHaveBeenLastCalledWith(
+        expect.objectContaining({ range: '24h', page: 1 }),
+        expect.anything(),
+      ),
+    );
+    expect(apiMocks.samplingUpdate).not.toHaveBeenCalled();
+  });
+
+  it('搜索请求 ID 写入 sampleQ 并回第 1 页', async () => {
+    const user = userEvent.setup();
+    apiMocks.samplingSamples.mockResolvedValue(pageWithTotals(3, 3, 2));
+    renderTab('/logs?tab=sampling&samplePage=2');
+    await user.click(await screen.findByRole('button', { name: '查看保留期内样本（3）' }));
+    await screen.findByTestId('ai-sampling-table');
+    await user.type(screen.getByRole('searchbox', { name: '搜索请求 ID' }), 'req-2');
+    await waitFor(
+      () => {
+        const search = screen.getByTestId('location').textContent || '';
+        expect(search).toContain('sampleQ=req-2');
+        expect(search).not.toContain('samplePage=2');
+      },
+      { timeout: 3000 },
+    );
+    await waitFor(() =>
+      expect(apiMocks.samplingSamples).toHaveBeenLastCalledWith(
+        expect.objectContaining({ q: 'req-2', page: 1 }),
+        expect.anything(),
+      ),
+    );
+  });
+});
+
+describe('F11 采样关闭 · 空态与加载', () => {
+  it('三类空态：关闭无历史、筛选无匹配、开启无记录', async () => {
+    const user = userEvent.setup();
+    const closed = renderTab('/logs?tab=sampling');
+    expect(await screen.findByText('采样未开启，不会记录请求摘要')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /查看保留期内样本/ })).not.toBeInTheDocument();
+    closed.unmount();
+
+    apiMocks.samplingSamples.mockResolvedValue(pageWithTotals(5, 0, 0));
+    const noMatch = renderTab('/logs?tab=sampling&sampleQ=none');
+    await user.click(await screen.findByRole('button', { name: '查看保留期内样本（5）' }));
+    expect(
+      (await screen.findAllByText('没有匹配的采样记录，调整时间范围或筛选条件。')).length,
+    ).toBeGreaterThan(0);
+    expect(screen.getByText('结果 0 条')).toBeInTheDocument();
+    noMatch.unmount();
+
+    apiMocks.samplingConfig.mockResolvedValue(makeSamplingConfig({ enabled: true }));
+    apiMocks.samplingSamples.mockResolvedValue(pageWithTotals(0, 0, 0));
+    renderTab('/logs?tab=sampling');
+    expect(
+      (await screen.findAllByText('还没有采样记录，等下一次 AI 请求后再看。')).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('开启态加载显示骨架，失败保留筛选并可重试', async () => {
+    const user = userEvent.setup();
+    apiMocks.samplingConfig.mockResolvedValue(makeSamplingConfig({ enabled: true }));
+    apiMocks.samplingSamples.mockImplementationOnce(() => new Promise(() => {}));
+    const loading = renderTab('/logs?tab=sampling');
+    expect(await screen.findByRole('button', { name: '1 小时' })).toBeInTheDocument();
+    expect(screen.getAllByTestId('mobile-skeleton-card').length).toBeGreaterThan(0);
+    loading.unmount();
+
+    apiMocks.samplingConfig.mockResolvedValue(makeSamplingConfig());
+    apiMocks.samplingSamples
+      .mockResolvedValueOnce(pageWithTotals(3, 3, 2))
+      .mockRejectedValueOnce(new Error('采样接口不可用'))
+      .mockResolvedValueOnce(pageWithTotals(3, 3, 2));
+    renderTab('/logs?tab=sampling');
+    await user.click(await screen.findByRole('button', { name: '查看保留期内样本（3）' }));
+    expect(await screen.findByTestId('ai-sampling-table')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '6 小时' }));
+    expect((await screen.findAllByText('采样接口不可用')).length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: '6 小时' })).toHaveAttribute('aria-pressed', 'true');
+    await user.click(screen.getAllByRole('button', { name: /重试/ })[0]);
+    await waitFor(() => expect(screen.queryByText('采样接口不可用')).not.toBeInTheDocument());
+    expect(screen.getAllByText('聚合 A').length).toBeGreaterThan(0);
+  });
+});
+
+describe('F11 采样关闭 · 开关切换', () => {
+  it('开关 off→on 显示列表并重置展开，on→off 恢复折叠且保留 URL 筛选', async () => {
+    const user = userEvent.setup();
+    let enabled = false;
+    apiMocks.samplingConfig.mockImplementation(() =>
+      Promise.resolve(makeSamplingConfig({ enabled })),
+    );
+    apiMocks.samplingUpdate.mockImplementation((body: { enabled: boolean }) => {
+      enabled = body.enabled;
+      return Promise.resolve(makeSamplingConfig({ enabled }));
+    });
+    apiMocks.samplingSamples.mockResolvedValue(pageWithTotals(3, 3, 2));
+    renderTab('/logs?tab=sampling&sampleRange=6h');
+    await user.click(await screen.findByRole('button', { name: '查看保留期内样本（3）' }));
+    expect(await screen.findByTestId('ai-sampling-table')).toBeInTheDocument();
+    expect(screen.getByText('保留期内历史样本，只读；按保留期清理。')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('switch', { name: '记录请求摘要' }));
+    await waitFor(() =>
+      expect(screen.queryByText('采样未开启，不会记录请求摘要')).not.toBeInTheDocument(),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: '6 小时' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      ),
+    );
+    expect(screen.queryByText('保留期内历史样本，只读；按保留期清理。')).not.toBeInTheDocument();
+    expect(screen.getByTestId('location').textContent).toContain('sampleRange=6h');
+
+    await user.click(screen.getByRole('switch', { name: '记录请求摘要' }));
+    expect(
+      await screen.findByRole('button', { name: '查看保留期内样本（3）' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('ai-sampling-table')).not.toBeInTheDocument();
+    expect(screen.getByTestId('location').textContent).toContain('sampleRange=6h');
+    await waitFor(() =>
+      expect(apiMocks.samplingSamples).toHaveBeenLastCalledWith(
+        expect.objectContaining({ range: '6h' }),
+        expect.anything(),
+      ),
+    );
+  });
+});
+
+describe('F11 采样关闭 · 展开加载', () => {
+  it('展开后切换范围加载中显示骨架且保留只读提示与筛选栏', async () => {
+    const user = userEvent.setup();
+    apiMocks.samplingSamples
+      .mockResolvedValueOnce(pageWithTotals(3, 3, 2))
+      .mockImplementationOnce(() => new Promise(() => {}));
+    renderTab('/logs?tab=sampling');
+    await user.click(await screen.findByRole('button', { name: '查看保留期内样本（3）' }));
+    await screen.findByTestId('ai-sampling-table');
+    await user.click(screen.getByRole('button', { name: '6 小时' }));
+    expect(await screen.findByRole('button', { name: '6 小时' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId('mobile-skeleton-card').length).toBeGreaterThan(0),
+    );
+    expect(screen.getByText('保留期内历史样本，只读；按保留期清理。')).toBeInTheDocument();
+    expect(screen.queryByText(/没有匹配的采样记录/)).not.toBeInTheDocument();
+    expect(apiMocks.samplingUpdate).not.toHaveBeenCalled();
+  });
+});
+
+describe('F12 AI 采样 · 共享 range 清理', () => {
+  it('清理共享 range 与 page，保留 sampleRange 并按其请求，提示一次', async () => {
+    apiMocks.samplingConfig.mockResolvedValue(makeSamplingConfig({ enabled: true }));
+    apiMocks.samplingSamples.mockResolvedValue(makeSamplingPage(1));
+    renderTab('/logs?tab=sampling&range=90d&page=3&sampleRange=6h&sampleQ=req');
+
+    await waitFor(() =>
+      expect(apiMocks.samplingSamples).toHaveBeenCalledWith(
+        expect.objectContaining({ range: '6h', q: 'req', page: 1 }),
+        expect.anything(),
+      ),
+    );
+    expect(apiMocks.samplingSamples).not.toHaveBeenCalledWith(
+      expect.objectContaining({ range: '90d' }),
+      expect.anything(),
+    );
+    await waitFor(() => {
+      const search = screen.getByTestId('location').textContent || '';
+      expect(search).not.toContain('range=90d');
+      expect(search).not.toContain('page=3');
+      expect(search).toContain('sampleRange=6h');
+      expect(search).toContain('sampleQ=req');
+      expect(search).toContain('tab=sampling');
+    });
+    expect(toastMocks.info).toHaveBeenCalledTimes(1);
+    expect(toastMocks.info).toHaveBeenCalledWith('AI 采样使用独立的采样范围');
+    expect(screen.getByTestId('nav-type').textContent).toBe('REPLACE');
+  });
+});
+
+describe('F12 AI 采样 · 非法 sampleRange 清理', () => {
+  it('非法 sampleRange 回落 24h 并 replace 清理，不触发采样范围提示', async () => {
+    renderTab('/logs?tab=sampling&sampleRange=90d&sampleQ=req');
+
+    await waitFor(() =>
+      expect(apiMocks.samplingSamples).toHaveBeenCalledWith(
+        expect.objectContaining({ range: '24h', q: 'req', page: 1 }),
+        expect.anything(),
+      ),
+    );
+    await waitFor(() => {
+      const search = screen.getByTestId('location').textContent || '';
+      expect(search).not.toContain('sampleRange');
+      expect(search).toContain('sampleQ=req');
+      expect(search).toContain('tab=sampling');
+    });
+    expect(toastMocks.info).not.toHaveBeenCalled();
+    expect(screen.getByTestId('nav-type').textContent).toBe('REPLACE');
+  });
+
+  it('共享 range 与非法 sampleRange 同时存在时单次清理并只提示采样文案', async () => {
+    renderTab('/logs?tab=sampling&range=7d&sampleRange=90d&sampleQ=req');
+
+    await waitFor(() =>
+      expect(apiMocks.samplingSamples).toHaveBeenCalledWith(
+        expect.objectContaining({ range: '24h', q: 'req' }),
+        expect.anything(),
+      ),
+    );
+    await waitFor(() => {
+      const search = screen.getByTestId('location').textContent || '';
+      expect(search).not.toContain('range=');
+      expect(search).not.toContain('sampleRange');
+      expect(search).toContain('sampleQ=req');
+    });
+    expect(toastMocks.info).toHaveBeenCalledTimes(1);
+    expect(toastMocks.info).toHaveBeenCalledWith('AI 采样使用独立的采样范围');
   });
 });
