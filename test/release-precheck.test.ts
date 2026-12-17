@@ -79,10 +79,20 @@ function gitEnv(): NodeJS.ProcessEnv {
   };
 }
 
+// 仅对本次命令的目标仓库显式放行 safe.directory：CI 以 sudo(root) 在 runner 属主
+// 的 checkout 中运行且本 helper 禁用了全局/系统 git 配置，避免 dubious ownership。
 function git(dir: string, args: string[]): string {
   const result = spawnSync(
     'git',
-    ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', ...args],
+    [
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=fixture@example.com',
+      '-c',
+      `safe.directory=${path.resolve(dir)}`,
+      ...args,
+    ],
     { cwd: dir, encoding: 'utf8', env: gitEnv() },
   );
   assert.equal(result.status, 0, result.stderr);

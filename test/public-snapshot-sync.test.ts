@@ -65,10 +65,20 @@ function testGitEnv(): NodeJS.ProcessEnv {
   };
 }
 
+// 仅对本次命令的目标仓库显式放行 safe.directory：CI 以 sudo(root) 在 runner 属主
+// 的 checkout 中运行且本 helper 禁用了全局/系统 git 配置，避免 dubious ownership。
 function git(cwd: string, args: string[]): string {
   const result = spawnSync(
     'git',
-    ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', ...args],
+    [
+      '-c',
+      'user.name=Fixture',
+      '-c',
+      'user.email=fixture@example.com',
+      '-c',
+      `safe.directory=${path.resolve(cwd)}`,
+      ...args,
+    ],
     { cwd, encoding: 'utf8', env: testGitEnv() },
   );
   assert.equal(result.status, 0, `${args.join(' ')}\n${result.stderr}`);
@@ -558,9 +568,15 @@ test('当前仓库 dry-run 只读：不改 git 状态/分支/tag/refs（不依�
   if (result.stdout.includes('目标分支：')) {
     assert.match(result.stdout, /目标分支：refs\/heads\/public-snapshot/);
     assert.match(result.stdout, /public-snapshot-sync: (DRIFT|UP TO DATE)/);
-  } else {
+  } else if (result.stderr.includes('无法访问目标分支')) {
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /无法访问目标分支/);
+  } else {
+    // 脚本固定隔离全局/系统 git 配置；当进程 uid 与仓库属主不同（如 CI 以 sudo root
+    // 在 runner 属主 checkout 中运行）时，git ls-files 触发 dubious ownership，
+    // dry-run 必须在候选文件列表处 fail-closed，且不写任何 filesystem/git 状态。
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /规则违规：无法读取候选文件列表（git ls-files 失败）/);
+    assert.match(result.stderr, /候选公开树未通过检查/);
   }
   assert.equal(git(ROOT, ['status', '--porcelain']), statusBefore);
   assert.equal(git(ROOT, ['branch', '--list']), branchesBefore);
