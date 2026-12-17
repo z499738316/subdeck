@@ -5,6 +5,7 @@ import { AiBillingSection } from './ai-billing/ai-billing-section';
 import { AiBudgetSection } from './ai-budget/ai-budget-section';
 import { AppearanceSection } from './appearance/appearance-section';
 import { NotifySection } from './notify/notify-section';
+import { PluginsSection } from './plugins/plugins-section';
 import { ServiceSection } from './service/service-section';
 import type { SettingsSection } from './settings-sections';
 
@@ -41,6 +42,7 @@ export function SettingsSectionContent({
     return <AiBudgetSection defaultEnabled={data.data.settings.aiBudgetEnforcement !== false} />;
   }
   if (section === 'access-tokens') return <AccessTokensSection />;
+  if (section === 'plugins') return <PluginsSection />;
   if (section === 'appearance') return <AppearanceSection />;
   if (section === 'about') return <AboutSection />;
   return <ServiceSection data={data} />;

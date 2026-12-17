@@ -66,7 +66,7 @@ type GeneratorRun = {
   apiReferenceText: string;
 };
 // B3a+B3b+B3c+B4+B5a 96 路径 / 120 操作；B5b MCP 管理面新增 24 路径 / 37 操作；
-// 4.8.0 备份自动化新增 3 路径 / 4 操作；4.11.0 AI 导出与采样新增 5 路径 / 6 操作；D 批 3/3 新增版本/归因/密钥报表路由；共 154 路径 / 201 操作。
+// 4.8.0 备份自动化新增 3 路径 / 4 操作；4.11.0 AI 导出与采样新增 5 路径 / 6 操作；D 批 3/3 新增版本/归因/密钥报表路由；插件系统 L1 新增 7 路径 / 10 操作；共 161 路径 / 211 操作。
 const B3_PATHS = [
   '/api/v1/ai/chat',
   '/api/v1/ai/usage/keys',
@@ -223,6 +223,14 @@ const B3_PATHS = [
   '/api/v1/mcp/tokens/{id}/tools',
   '/api/v1/mcp/tools',
   '/api/v1/mcp/tools/actions/reset',
+  // 插件系统 L1（7 路径 / 10 操作）
+  '/api/v1/plugins',
+  '/api/v1/plugins/examples/official',
+  '/api/v1/plugins/{id}',
+  '/api/v1/plugins/{id}/bindings',
+  '/api/v1/plugins/{id}/actions/enable',
+  '/api/v1/plugins/{id}/actions/disable',
+  '/api/v1/plugins/{id}/actions/test',
 ];
 
 let tempDirs: string[] = [];
@@ -290,7 +298,11 @@ function assertOpenApiPaths(doc: OpenApiDocument) {
     (sum, pathItem) => sum + Object.keys(pathItem).length,
     0,
   );
-  assert.equal(operationCount, 201, 'B3a+B3b+B3c+B4+B5a+B5b 必须恰有 201 条操作（154 条路径）');
+  assert.equal(
+    operationCount,
+    211,
+    'B3a+B3b+B3c+B4+B5a+B5b+plugins 必须恰有 211 条操作（161 条路径）',
+  );
   assert.equal(
     Object.keys(doc.paths).some((path) => path.startsWith('/deck')),
     false,
@@ -378,7 +390,7 @@ function assertOpenApiComponents(doc: OpenApiDocument) {
   assert.equal(quotaError.properties.retryAfter.maximum, 60);
 }
 
-test('OpenAPI 3.1 只包含 B3a+B3b+B3c+B4+B5a+B5b 201 条路由与错误契约', () => {
+test('OpenAPI 3.1 只包含 B3a+B3b+B3c+B4+B5a+B5b+plugins 211 条路由与错误契约', () => {
   const doc = JSON.parse(runs[0].openApiText);
   assertOpenApiPaths(doc);
   assertOpenApiComponents(doc);

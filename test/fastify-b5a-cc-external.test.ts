@@ -275,11 +275,11 @@ test('B5a-AC-10：旧 /cc 与外部 /ai 不进 OpenAPI/前端类型，契约只�
   assert.equal(Object.hasOwn(doc.paths, '/ai/*'), false);
   assert.ok(doc.paths['/api/v1/ai/chat']);
   assert.equal(doc.paths['/api/v1/ai/chat'].post.operationId, 'aiChat');
-  assert.equal(Object.keys(doc.paths).length, 154);
+  assert.equal(Object.keys(doc.paths).length, 161);
   const operations = Object.values(doc.paths).reduce(
     (sum: number, item: Record<string, unknown>) => sum + Object.keys(item).length,
     0,
   );
-  assert.equal(operations, 201);
+  assert.equal(operations, 211);
   assert.equal(doc.paths['/api/ai/chat'], undefined);
 });

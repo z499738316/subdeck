@@ -14,6 +14,7 @@ import { createB5aServicesFromApp } from './b5a-services.js';
 import type { B5aAppOptions } from './b5a-services.js';
 import { buildB5bRuntime } from './b5b-services.js';
 import { createPublicContent } from '../modules/b6a/public/content.js';
+import { createPluginsService, type PluginsService } from '../modules/plugins/service.js';
 import { createTvboxBuilder } from '../modules/b6a/public/tvbox-builder.js';
 import { createGatewayQuota } from '../modules/b5a/gateway/quota.js';
 import type { createCcDispatcher } from '../modules/b5a/gateway/dispatch.js';
@@ -82,6 +83,9 @@ const SERVICE_OPTION_KEYS = [
   'b5bHeartbeatMs',
   'b5bStreamLimits',
   'backupAutoDeps',
+  'pluginClock',
+  'pluginSpawnImpl',
+  'pluginLogger',
 ];
 
 /** 组合根服务选项：39 个 SERVICE_OPTION_KEYS + authService，字段类型来自各域工厂 seam。 */
@@ -130,6 +134,9 @@ export interface RuntimeServiceOptions {
   b5bHeartbeatMs?: number | null;
   b5bStreamLimits?: unknown;
   backupAutoDeps?: unknown;
+  pluginClock?: (() => number) | null;
+  pluginSpawnImpl?: unknown;
+  pluginLogger?: unknown;
   [key: string]: unknown;
 }
 
@@ -248,6 +255,9 @@ interface CoreRuntimeOptions {
   dnsLookup: B3cDnsLookupPort;
   b3cTiming: B3cTimingPort;
   backupAutoDeps: unknown;
+  pluginClock: () => number;
+  pluginSpawnImpl: unknown;
+  pluginLogger: unknown;
 }
 
 function coreRuntimeOptions(options: RuntimeServiceOptions): CoreRuntimeOptions {
@@ -271,6 +281,9 @@ function coreRuntimeOptions(options: RuntimeServiceOptions): CoreRuntimeOptions 
     dnsLookup: options.dnsLookup,
     b3cTiming: options.b3cTiming ?? null,
     backupAutoDeps: options.backupAutoDeps ?? null,
+    pluginClock: options.pluginClock ?? Date.now,
+    pluginSpawnImpl: options.pluginSpawnImpl,
+    pluginLogger: options.pluginLogger,
   };
 }
 
@@ -406,6 +419,7 @@ function buildB5bRuntimeFromOptions(
 
 /** 组合根对外服务集合：B3a 字段展开 + 各域 runtime。 */
 export interface RuntimeServices extends B3aPort {
+  plugins: PluginsService;
   b3c: B3cPort;
   b3b: B3bPort;
   b4: B4Port;
@@ -448,8 +462,16 @@ export function createRuntimeServices(options: RuntimeServiceOptions): RuntimeSe
     }),
   };
   const b3c = buildB3cRuntime(runtime.db, runtime, () => b3b.subscriptions.reconcilePending());
+  const plugins = createPluginsService({
+    db: runtime.db,
+    clock: runtime.pluginClock,
+    logger: runtime.pluginLogger,
+    spawnImpl: runtime.pluginSpawnImpl,
+    auditWriter: b3a.auditWriter,
+  });
   return {
     ...b3a,
+    plugins,
     b3c,
     b3b,
     b4,

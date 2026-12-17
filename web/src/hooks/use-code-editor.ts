@@ -84,6 +84,8 @@ export function useCodeEditorView({
     });
     const state = EditorState.create({ doc: value, extensions });
     const view = new EditorView({ state, parent: host.current });
+    // 只读编辑器的滚动区域需可键盘聚焦（axe scrollable-region-focusable）。
+    if (readOnly) view.scrollDOM.tabIndex = 0;
     viewRef.current = view;
     let cancelled = false;
     syncLanguageExtension(

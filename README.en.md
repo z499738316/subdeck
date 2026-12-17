@@ -24,6 +24,7 @@ Resources are aggregation sources only. They no longer have resource-level publi
 - **AI assistant**: built into the web UI and compatible with OpenAI Chat Completions. Tools can fetch, probe and diagnose resources, aggregates, TVBox, rules, AI endpoints and logs; write operations are proposals until approved. It does not use the MCP transport; it only shares the MCP tool registry and executor.
 - **Observability**: traffic statistics, AI usage, access logs, audit logs and notification records. Notifications support generic webhooks (standard JSON, Feishu text or custom templates) and email (SMTP), covering 20 event types.
 - **Monitoring**: host management with a one-command Go collector (`hk_` token, public report endpoint, expiry/tags, artifact download with SHA-256, optional signed auto-upgrade), plus service availability monitoring over HTTP/TCP/Ping with heartbeats, 24h/30d availability, certificates, notifications and an optional public status page.
+- **Plugins (L1 restricted transform)**: one pure data-transform hook for public rule aggregate output (`rules.output.transform`). Administrators can install, bind, enable/disable, dry-run and uninstall single-file JSON packages (manifest + `index.mjs`) from Settings → Plugins; execution runs in isolated Node permission-model child processes with fail-open output and automatic disable after consecutive failures, plus a bundled official example. No L2 general plugin system (marketplace, remote install, auto-upgrade or arbitrary capabilities). See [`docs/plugins.md`](docs/plugins.md) (Chinese).
 - **Health checks**: network-level checks for book sources, proxy subscriptions and TVBox/live sources. Results never store full URLs or sensitive headers.
 
 ## Quick start
@@ -108,8 +109,9 @@ Monitoring endpoints, collector artifacts, one-time install links and status pag
 | [`docs/en/deployment.md`](docs/en/deployment.md) | Docker, Compose, reverse proxy, backup, 2.10.2 to 3.0 upgrade, rollback, multi-architecture builds, signing and OCI metadata |
 | [`docs/en/security.md`](docs/en/security.md) | Threat model, transport, cookies, CSRF, security headers, rate limits, public endpoint exposure, SSRF boundaries, disclosure |
 | [`docs/i18n-policy.md`](docs/i18n-policy.md) | Chinese-first language policy, English minimal set boundary and non-goals (Chinese) |
-| [`docs/usage.md`](docs/usage.md) | Full usage guide (Chinese; source of truth): deployment, resources, aggregates, MCP, AI gateway, monitoring, reverse proxy, backup and security advice |
+| [`docs/usage.md`](docs/usage.md) | Full usage guide (Chinese; source of truth): deployment, resources, aggregates, MCP, AI gateway, plugins, monitoring, reverse proxy, backup and security advice |
 | [`docs/architecture.md`](docs/architecture.md) | Runtime architecture, ports, data flow, repository map and public endpoint summary (Chinese; source of truth) |
+| [`docs/plugins.md`](docs/plugins.md) | L1 restricted-transform plugins: manifest/package, hook input/output, isolation, failure semantics, official example and security boundaries (Chinese) |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Contribution process |
 | [`SECURITY.md`](SECURITY.md) | Security policy and vulnerability disclosure |
 | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | Community code of conduct |

@@ -776,13 +776,13 @@ test('B2 只以新基线/CLI 替换 B0 探针，不残留旧入口', () => {
   }
 });
 
-// contracts 49 + routes 41 + fastify 顶层 22 进入 src/http walker（批次 7a/7b/7c/7d/7e）。
+// contracts 50 + routes 42 + fastify 顶层 22 进入 src/http walker（批次 7a/7b/7c/7d/7e）。
 function assertHttpFamiliesScanned(scanned: string[]) {
   const contractsTs = fs
     .readdirSync(path.join(REPO_ROOT, 'src/http/fastify/contracts'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(contractsTs.length, 49, 'contracts 必须恰为 49 个 .ts（批次 7b 收口）');
+  assert.equal(contractsTs.length, 50, 'contracts 必须恰为 50 个 .ts（批次 7b 收口）');
   for (const name of contractsTs) {
     const rel = `src/http/fastify/contracts/${name}`;
     assert.ok(scanned.includes(rel), `${rel} 必须进入 B2 边界扫描集合（.ts walker 不得漏扫）`);
@@ -791,7 +791,7 @@ function assertHttpFamiliesScanned(scanned: string[]) {
     .readdirSync(path.join(REPO_ROOT, 'src/http/fastify/routes'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(routesTs.length, 41, 'routes 必须恰为 41 个 .ts（批次 7d 收口）');
+  assert.equal(routesTs.length, 42, 'routes 必须恰为 42 个 .ts（批次 7d 收口）');
   for (const name of routesTs) {
     const rel = `src/http/fastify/routes/${name}`;
     assert.ok(scanned.includes(rel), `${rel} 必须进入 B2 边界扫描集合（.ts walker 不得漏扫）`);

@@ -360,11 +360,18 @@ test('D 批 3/3 文档事实：聚合版本历史、密钥维度限额与失败�
   ]) {
     assert.ok(types.includes(term), `ai-model-types.md 缺少：${term}`);
   }
-  for (const term of ['56 张表', 'mcp_aggregation_versions', 'detail.attribution']) {
+  for (const term of [
+    '58 张表',
+    'mcp_aggregation_versions',
+    'detail.attribution',
+    'plugins',
+    'plugin_aggregate_bindings',
+  ]) {
     assert.ok(arch.includes(term), `architecture.md 缺少：${term}`);
   }
   for (const term of [
-    '001–009',
+    '001–010',
+    '010_plugins',
     'key_budgets_mcp_versions',
     'mcp_aggregation_versions',
     'budget_json',

@@ -21,7 +21,7 @@ const EXPECTED_COMBOS = PAGES.length * WIDTHS.length * THEMES.length;
 const EXPECTED_STATES: Record<string, string[]> = {
   '#/aggregates': ['访问密钥弹窗', '版本历史弹窗'],
   '#/logs': ['数据表展开'],
-  '#/settings': ['渠道编辑弹窗'],
+  '#/settings': ['渠道编辑弹窗', '插件列表', '安装插件弹窗'],
 };
 
 interface OwnedDirs {

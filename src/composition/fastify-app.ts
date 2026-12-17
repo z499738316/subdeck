@@ -354,6 +354,7 @@ function registerServiceLifecycle(app: BuiltApp, services: RuntimeServices | nul
   }
   app.addHook('onClose', async () => {
     const steps: Array<(() => unknown) | undefined> = [
+      () => services?.plugins?.dispose?.(),
       () => services?.b5b?.dispose?.(),
       () => services?.b4?.dispose?.(),
       () => services?.b5a?.dispose?.(),

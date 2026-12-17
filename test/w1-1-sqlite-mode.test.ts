@@ -357,11 +357,11 @@ test('CLI：db-migrate apply 新库/幂等，旧非 3.0 库拒绝且不改库', 
   const dataDir = makeDataDir(t);
   const first = runCli(MIGRATE_CLI, ['apply', '--data-dir', dataDir]);
   assert.equal(first.status, 0, first.stderr);
-  assert.match(first.stdout, /applied=9 skipped=0/);
+  assert.match(first.stdout, /applied=10 skipped=0/);
   assert.equal(first.stdout.includes(dataDir), false);
   const second = runCli(MIGRATE_CLI, ['apply', '--data-dir', dataDir]);
   assert.equal(second.status, 0, second.stderr);
-  assert.match(second.stdout, /applied=0 skipped=9/);
+  assert.match(second.stdout, /applied=0 skipped=10/);
   const dbPath = path.join(dataDir, 'subdeck.db');
   assert.equal(isWalHeader(dbPath), true);
   const check = new Database(`${pathToFileURL(dbPath).href}?immutable=1`, { readOnly: true });
@@ -651,7 +651,7 @@ test('回滚 DELETE 演练：步骤可执行、无侧车、CLI 仍通过且数�
   assertDeleteReadable(restoredDir, key);
   const migrate = runCli(MIGRATE_CLI, ['apply', '--data-dir', dataDir], deleteEnv);
   assert.equal(migrate.status, 0, migrate.stderr);
-  assert.match(migrate.stdout, /applied=0 skipped=9/);
+  assert.match(migrate.stdout, /applied=0 skipped=10/);
   assertDeleteReadable(dataDir, key);
   const check = openPlatformDatabase(dbPath, { readOnly: true });
   try {

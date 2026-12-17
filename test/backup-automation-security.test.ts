@@ -1,6 +1,7 @@
 /*
  * 安全红线接线：静态层拒绝备份扩展名、logger 脱敏 passphrase、新路由全部 Cookie-only、
- * CSRF/Origin 未豁免、迁移清单固定（001–007，不依赖未跟踪状态）、访问日志不回显凭据。
+ * CSRF/Origin 未豁免、迁移清单固定（001–010；既有迁移不得修改/删除，不依赖未提交状态）、
+ * 访问日志不回显凭据。
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -113,13 +114,13 @@ test('路由：四个新接口全部 Cookie-only、无 auth/csrf 豁免、迁移
   }
   const diff = spawnSync(
     'git',
-    ['diff', '--name-status', 'HEAD', '--', 'src/platform/migrations/sql'],
+    ['diff', '--diff-filter=MDR', '--name-status', 'HEAD', '--', 'src/platform/migrations/sql'],
     { cwd: REPO_ROOT, encoding: 'utf8' },
   );
   assert.equal(diff.status, 0);
-  assert.equal(diff.stdout.trim(), '', '不得修改既有数据库迁移');
+  assert.equal(diff.stdout.trim(), '', '不得修改、删除或重命名既有数据库迁移');
   // AC-12：按实际迁移文件断言，不依赖“是否已提交”（git ls-files --others 在
-  // 提交后为空、干净检出即红）。001–006 已发布，本批允许追加 007，其他多余文件仍阻断。
+  // 提交后为空、干净检出即红）。001–009 已发布，本批允许追加 010，其他多余文件仍阻断。
   const migrationFiles = fs
     .readdirSync(path.join(REPO_ROOT, 'src/platform/migrations/sql'))
     .filter((name) => name.endsWith('.sql'))
@@ -134,6 +135,7 @@ test('路由：四个新接口全部 Cookie-only、无 auth/csrf 豁免、迁移
     '007_ai_request_samples.sql',
     '008_remove_unused_columns.sql',
     '009_key_budgets_mcp_versions.sql',
+    '010_plugins.sql',
   ]);
 });
 

@@ -206,6 +206,17 @@ const COOKIE_ONLY_CASES = [
   ['GET', '/api/v1/mcp/aggregations/1/versions/diff'],
   ['GET', '/api/v1/mcp/aggregations/1/versions/1'],
   ['POST', '/api/v1/mcp/aggregations/1/versions/1/actions/restore'],
+  // 插件系统 L1：全部 /api/v1/plugins* 操作仅 Cookie 会话
+  ['GET', '/api/v1/plugins'],
+  ['GET', '/api/v1/plugins/examples/official'],
+  ['POST', '/api/v1/plugins'],
+  ['GET', '/api/v1/plugins/demo'],
+  ['PUT', '/api/v1/plugins/demo'],
+  ['PUT', '/api/v1/plugins/demo/bindings'],
+  ['POST', '/api/v1/plugins/demo/actions/enable'],
+  ['POST', '/api/v1/plugins/demo/actions/disable'],
+  ['DELETE', '/api/v1/plugins/demo'],
+  ['POST', '/api/v1/plugins/demo/actions/test'],
 ];
 
 test('只读 PAT：GET 放行、写方法 403 且无副作用，写拒绝审计 reason=readonly', async (t) => {

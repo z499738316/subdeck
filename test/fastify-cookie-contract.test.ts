@@ -80,6 +80,7 @@ function assertModules4aScanned(scanned: Set<string>) {
     ['rule-formats', 1],
     ['proxy', 1],
     ['mcp-server', 1],
+    ['plugins', 17],
   ] as Array<[string, number]>) {
     const moduleTs = listJsFiles(path.join(ROOT, 'src/modules', dir))
       .filter((file) => file.endsWith('.ts') && !path.basename(file).startsWith('__probe'))
@@ -139,23 +140,23 @@ const FORBIDDEN_SET_COOKIE: Array<[RegExp, string]> = [
 ];
 
 function assertContractsScanned(scanned: Set<string>) {
-  // 批次 7a/7b：contracts 49 个 .ts 必须进入 Cookie 扫描集合（纯常量、不写 Set-Cookie）。
+  // 批次 7a/7b：contracts 50 个 .ts 必须进入 Cookie 扫描集合（纯常量、不写 Set-Cookie）。
   const contractsTs = fs
     .readdirSync(path.join(ROOT, 'src/http/fastify/contracts'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(contractsTs.length, 49, 'contracts 必须恰为 49 个 .ts（批次 7b 收口）');
+  assert.equal(contractsTs.length, 50, 'contracts 必须恰为 50 个 .ts（批次 7b 收口）');
   for (const name of contractsTs) {
     const rel = `src/http/fastify/contracts/${name}`;
     assert.ok(scanned.has(rel), `${rel} 必须进入 Cookie 扫描集合`);
     assert.doesNotMatch(fs.readFileSync(path.join(ROOT, rel), 'utf8'), /set-cookie/i);
   }
-  // 批次 7c/7d：routes 41 个 .ts 必须进入 Cookie 扫描集合（不写 Set-Cookie）。
+  // 批次 7c/7d：routes 42 个 .ts 必须进入 Cookie 扫描集合（不写 Set-Cookie）。
   const routesTs = fs
     .readdirSync(path.join(ROOT, 'src/http/fastify/routes'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(routesTs.length, 41, 'routes 必须恰为 41 个 .ts（批次 7d 收口）');
+  assert.equal(routesTs.length, 42, 'routes 必须恰为 42 个 .ts（批次 7d 收口）');
   for (const name of routesTs) {
     const rel = `src/http/fastify/routes/${name}`;
     assert.ok(scanned.has(rel), `${rel} 必须进入 Cookie 扫描集合`);
