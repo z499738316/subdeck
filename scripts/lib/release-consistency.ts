@@ -10,10 +10,11 @@ import {
   validateApiBase,
 } from './release-outbound-guard.ts';
 import type { LookupLike } from './release-outbound-guard.ts';
-import { defaultFetch, fetchJson } from './release-http-client.ts';
+import { defaultFetch, fetchJson, HttpStatusError } from './release-http-client.ts';
 import type { FetchLike } from './release-http-client.ts';
 
 export { QueryError, isBlockedHostname, isPrivateIpAddress, validateApiBase };
+export { HttpStatusError } from './release-http-client.ts';
 export type { FetchInitLike, FetchLike, HttpResponseLike } from './release-http-client.ts';
 export type { LookupAddressLike, LookupLike } from './release-outbound-guard.ts';
 
@@ -123,24 +124,30 @@ export function pickLatestTag(names: string[]): string {
   return best;
 }
 
-function compareSource(source: SourceName, expected: string, actual: string): SourceResult {
+function compareSource(
+  source: SourceName,
+  expected: string,
+  actual: string,
+  basis?: string,
+): SourceResult {
   const cmp = compareVersions(actual, expected);
-  if (cmp === 0) return { source, status: 'consistent', expected, actual, message: '一致' };
-  if (cmp < 0) {
+  const direction = cmp === 0 ? '' : cmp < 0 ? '落后' : '领先';
+  if (cmp === 0) {
     return {
       source,
-      status: 'behind',
+      status: 'consistent',
       expected,
       actual,
-      message: `不一致（落后）：期望 ${expected}，实际 ${actual}`,
+      message: basis ? `一致（来源：${basis}）` : '一致',
     };
   }
+  const basisNote = basis ? `，来源：${basis}` : '';
   return {
     source,
-    status: 'ahead',
+    status: cmp < 0 ? 'behind' : 'ahead',
     expected,
     actual,
-    message: `不一致（领先）：期望 ${expected}，实际 ${actual}`,
+    message: `不一致（${direction}${basisNote}）：期望 ${expected}，实际 ${actual}`,
   };
 }
 
@@ -158,22 +165,132 @@ function fetchOptions(config: ConsistencyConfig, base: string) {
   };
 }
 
-async function checkGitHub(config: ConsistencyConfig, expected: string): Promise<SourceResult> {
+function githubRepoUrl(
+  base: string,
+  repo: { owner: string; name: string },
+  suffix: string,
+): string {
+  return `${base}/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/${suffix}`;
+}
+
+async function fetchGithubReleaseVersion(
+  base: string,
+  repo: { owner: string; name: string },
+  config: ConsistencyConfig,
+): Promise<string> {
+  const url = githubRepoUrl(base, repo, 'releases/latest');
+  const options = fetchOptions(config, url);
+  const data = (await fetchJson(
+    options.url,
+    options.fetchImpl,
+    options.timeoutMs,
+    options.maxBytes,
+    options.lookupImpl,
+  )) as { tag_name?: unknown };
+  return normalizeRemoteVersion(data?.tag_name);
+}
+
+function parseGithubTagNames(data: unknown): string[] {
+  if (!Array.isArray(data)) throw new QueryError('unavailable', '响应结构非法');
+  const names: string[] = [];
+  for (const item of data) {
+    if (typeof item === 'string') {
+      names.push(item);
+      continue;
+    }
+    const name =
+      item && typeof item === 'object' && !Array.isArray(item)
+        ? (item as { name?: unknown }).name
+        : undefined;
+    if (typeof name !== 'string') throw new QueryError('unavailable', '响应结构非法');
+    names.push(name);
+  }
+  return names;
+}
+
+function fallbackError(error: unknown): QueryError {
+  if (error instanceof QueryError) {
+    return error.kind === 'missing'
+      ? error
+      : new QueryError('unavailable', `tag 回退失败：${error.message}`);
+  }
+  return new QueryError('unavailable', 'tag 回退失败：请求失败或响应非法');
+}
+
+async function fetchGithubLatestTag(
+  base: string,
+  repo: { owner: string; name: string },
+  config: ConsistencyConfig,
+): Promise<string> {
+  const url = githubRepoUrl(base, repo, 'tags?per_page=100');
+  const options = fetchOptions(config, url);
+  let data: unknown;
   try {
-    const repo = parseRepo(config.githubRepo ?? '', 'GitHub 仓库');
-    const base = validateApiBase(config.githubApiBase || DEFAULT_API_BASES.github);
-    const url = `${base}/repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/releases/latest`;
-    const options = fetchOptions(config, url);
-    const data = (await fetchJson(
+    data = await fetchJson(
       options.url,
       options.fetchImpl,
       options.timeoutMs,
       options.maxBytes,
       options.lookupImpl,
-    )) as { tag_name?: unknown };
-    return compareSource('github', expected, normalizeRemoteVersion(data?.tag_name));
+    );
+  } catch (error) {
+    if (error instanceof HttpStatusError && error.status === 404) {
+      throw new QueryError('missing', '无可用 Release（404），tag 回退请求返回 404');
+    }
+    throw error instanceof HttpStatusError || error instanceof QueryError
+      ? new QueryError('unavailable', `tag 回退失败：${error.message}`)
+      : new QueryError('unavailable', 'tag 回退失败：请求失败或响应非法');
+  }
+  try {
+    const names = parseGithubTagNames(data);
+    if (!names.length) throw new QueryError('missing', 'tag 回退无可用版本 tag');
+    const latest = pickLatestTag(names);
+    if (!latest) throw new QueryError('missing', 'tag 回退无合法版本 tag');
+    return latest;
+  } catch (error) {
+    throw fallbackError(error);
+  }
+}
+
+async function checkGitHub(config: ConsistencyConfig, expected: string): Promise<SourceResult> {
+  let repo: { owner: string; name: string };
+  let base: string;
+  try {
+    repo = parseRepo(config.githubRepo ?? '', 'GitHub 仓库');
+    base = validateApiBase(config.githubApiBase || DEFAULT_API_BASES.github);
   } catch (error) {
     return sourceFailure('github', expected, error);
+  }
+  try {
+    const actual = await fetchGithubReleaseVersion(base, repo, config);
+    return compareSource('github', expected, actual, 'Release');
+  } catch (error) {
+    if (!(error instanceof HttpStatusError && error.status === 404)) {
+      return unavailable(
+        'github',
+        expected,
+        `Release 查询失败：${error instanceof Error ? error.message : '请求失败或响应非法'}`,
+      );
+    }
+  }
+  try {
+    const actual = await fetchGithubLatestTag(base, repo, config);
+    return compareSource('github', expected, actual, 'tag 回退');
+  } catch (error) {
+    if (error instanceof QueryError && error.kind === 'missing') {
+      return {
+        source: 'github',
+        status: 'missing',
+        expected,
+        actual: '',
+        message: `缺失：${error.message}`,
+      };
+    }
+    return unavailable(
+      'github',
+      expected,
+      error instanceof Error ? error.message : 'tag 回退失败：请求失败或响应非法',
+    );
   }
 }
 

@@ -122,8 +122,8 @@ function assertToolsTypecheckProgram(
   assert.equal(scriptTsCount, scriptDiskTsCount, 'scripts/**/*.ts program 必须覆盖磁盘文件');
   if (!PUBLIC_TREE) {
     assert.equal(toolTs.length, 41);
-    assert.equal(scriptTsCount, 71);
-    assert.equal(scriptTsCount + toolTs.length, 112);
+    assert.equal(scriptTsCount, 72);
+    assert.equal(scriptTsCount + toolTs.length, 113);
   }
   assert.equal(
     toolDisk.filter((name) => name.endsWith('.mjs')).length,
