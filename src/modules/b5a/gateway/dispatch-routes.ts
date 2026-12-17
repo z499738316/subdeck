@@ -33,6 +33,11 @@ import {
   setUpstreamContext,
   validateAnthropicVersionHeader,
 } from '../../ai-gateway/core.js';
+import {
+  markAttributionError,
+  markAttributionStreamError,
+  notifyStreamErrorAttribution,
+} from '../../ai-gateway/attribution-tracker.js';
 import { readAsrMultipart, readJsonBody } from './body.js';
 import type { AsrUploadFile, AsrUploadPart, AsrUploadParts } from './body.js';
 import type { NodeRequestLike, NodeResponseLike, RequestLog } from './access-log.js';
@@ -148,6 +153,7 @@ export function notifyContext(gw: GatewayContext) {
     recordUsage: (args: Record<string, unknown>) =>
       recordGatewayUsage({
         ...args,
+        accessKeyId: gw.accessKey?.id,
         setAccessContext: gw.log.setContext,
         recordUsage: gw.runtime.recordAiUsage,
       } as Parameters<typeof recordGatewayUsage>[0]),
@@ -228,7 +234,10 @@ export async function runNonChat(
           });
         }
       },
-      onStreamError: () => log.setContext({ detail: { stream_error: true } }),
+      onStreamError: () => {
+        markAttributionStreamError();
+        log.setContext({ detail: { stream_error: true } });
+      },
       ...options,
     });
   } catch (err) {
@@ -280,6 +289,7 @@ function acquireTranscriptionCapacity(gw: GatewayContext): TranscriptionCapacity
     gw.runtime.assertAggregateBudget(gw.aggregate);
   } catch (err) {
     gw.req.resume();
+    markAttributionError(err);
     gw.sendGatewayFailure(err);
     return { handled: true, releaseAsr: null };
   }
@@ -414,13 +424,12 @@ function createOpenAiCallbacks(
         upstreamInfo,
         usage,
         path: rest,
+        accessKeyId: gw.accessKey?.id,
         setAccessContext: log.setContext,
         recordUsage: runtime.recordAiUsage,
       } as Parameters<typeof recordGatewayUsage>[0]);
     }
-    if (usage?.detail?.stream_error === true) {
-      notifyFailure({ streamError: true, clientStatus: 200, upstreamStatus: 0 });
-    }
+    if (usage?.detail?.stream_error === true) notifyStreamErrorAttribution(notifyFailure);
   };
   return { onUpstream, onUsage, signal: controller.signal };
 }
@@ -512,13 +521,12 @@ function createMessagesCallbacks(
         upstreamInfo,
         usage,
         path: rest,
+        accessKeyId: gw.accessKey?.id,
         setAccessContext: log.setContext,
         recordUsage: runtime.recordAiUsage,
       } as Parameters<typeof recordGatewayUsage>[0]);
     }
-    if (notifyFailure && usage?.detail?.stream_error === true) {
-      notifyFailure({ streamError: true, clientStatus: 200, upstreamStatus: 0 });
-    }
+    if (usage?.detail?.stream_error === true) notifyStreamErrorAttribution(notifyFailure);
   };
   return { onUpstream, onUsage, notifyFailure, signal: controller.signal };
 }

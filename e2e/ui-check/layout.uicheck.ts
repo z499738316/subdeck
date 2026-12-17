@@ -74,6 +74,24 @@ const AGGREGATE_KEYS_DIALOG: ExtraState = {
   },
 };
 
+/** 聚合 · 版本历史：打开第一张卡的版本历史弹窗（D 批 3/3；只看不操作）。 */
+const AGGREGATE_VERSIONS_DIALOG: ExtraState = {
+  name: '版本历史弹窗',
+  async enter(page) {
+    const trigger = page.locator('[data-testid^="action-versions-"]').first();
+    await expect(trigger, '聚合卡应有版本历史入口').toBeVisible();
+    await trigger.click();
+    const dialog = page.locator('[data-testid="dialog-version-history"]');
+    await expect(dialog, '版本历史弹窗应打开').toBeVisible();
+    await expect(dialog.getByRole('heading', { level: 2 })).toBeVisible();
+    await page.waitForTimeout(250);
+  },
+  async leave(page) {
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-testid="dialog-version-history"]')).toBeHidden();
+  },
+};
+
 /** 设置 · 通知：打开渠道编辑弹窗（夹具渠道为 webhook，「允许内网」可用；只看不存）。 */
 const SETTINGS_CHANNEL_DIALOG: ExtraState = {
   name: '渠道编辑弹窗',
@@ -97,7 +115,7 @@ const PAGES = [
     name: 'aggregates',
     hash: '#/aggregates',
     ready: '[data-testid^="card-"]',
-    states: [AGGREGATE_KEYS_DIALOG],
+    states: [AGGREGATE_KEYS_DIALOG, AGGREGATE_VERSIONS_DIALOG],
   },
   { name: 'mcp', hash: '#/mcp', ready: '[data-testid^="mcp-server-card-"]', states: [] },
   { name: 'ai', hash: '#/ai', ready: '', states: [] },

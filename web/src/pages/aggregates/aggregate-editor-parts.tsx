@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { FormField } from '@/components/common/form-field';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
-import { Waypoints } from 'lucide-react';
+import { History, Waypoints } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { TruncationNote } from '@/components/common/truncation-note';
 import { Alert, InlineNote } from './ui-bits';
@@ -43,6 +43,65 @@ export interface EditorBodyProps {
   errors: string[];
   resourcesState?: AggregateResourcesState;
   truncationNotes?: string[];
+  onVersions?: (aggregate: Aggregate) => void;
+}
+
+function EditorVersionsButton({
+  existing,
+  onVersions,
+}: {
+  existing?: Aggregate | null;
+  onVersions?: (aggregate: Aggregate) => void;
+}) {
+  if (!existing) return null;
+  return (
+    <Button
+      variant="secondary"
+      size="sm"
+      className="ml-auto shrink-0"
+      aria-label={`版本历史 ${existing.name}`}
+      data-testid="action-editor-versions"
+      onClick={() => onVersions?.(existing)}
+    >
+      <History aria-hidden className="size-3.5" />
+      版本历史
+    </Button>
+  );
+}
+
+function EditorTypeRow({
+  form,
+  existing,
+  onVersions,
+}: {
+  form: AggregateFormState;
+  existing?: Aggregate | null;
+  onVersions?: (aggregate: Aggregate) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-sm border border-border-soft bg-surface px-3 py-2">
+      <TypeBadge code={form.kind} label={aggregateTypeName(form.kind)} />
+      <span className="min-w-0 text-meta text-muted">
+        类型创建后不可更改；如需换类型请取消后重新新建。
+      </span>
+      <EditorVersionsButton existing={existing} onVersions={onVersions} />
+    </div>
+  );
+}
+
+function EditorVersionsTopRow({
+  existing,
+  onVersions,
+}: {
+  existing?: Aggregate | null;
+  onVersions?: (aggregate: Aggregate) => void;
+}) {
+  if (!existing) return null;
+  return (
+    <div className="flex flex-wrap justify-end gap-2">
+      <EditorVersionsButton existing={existing} onVersions={onVersions} />
+    </div>
+  );
 }
 
 function EditorTruncationNotes({ notes }: { notes?: string[] }) {
@@ -110,10 +169,12 @@ function AiEditorBody({
   errors,
   resourcesState,
   truncationNotes,
+  onVersions,
 }: EditorBodyProps) {
   return (
     <DialogBody className="flex flex-col gap-4 px-6 py-6">
       <EditorTruncationNotes notes={truncationNotes} />
+      <EditorVersionsTopRow existing={existing} onVersions={onVersions} />
       <AggregateKindFields
         form={form}
         patch={patch}
@@ -139,16 +200,12 @@ function GenericEditorBody({
   errors,
   resourcesState,
   truncationNotes,
+  onVersions,
 }: EditorBodyProps) {
   return (
     <DialogBody className="flex flex-col gap-4 px-6 py-6">
       <EditorTruncationNotes notes={truncationNotes} />
-      <div className="flex flex-wrap items-center gap-2 rounded-sm border border-border-soft bg-surface px-3 py-2">
-        <TypeBadge code={form.kind} label={aggregateTypeName(form.kind)} />
-        <span className="text-meta text-muted">
-          类型创建后不可更改；如需换类型请取消后重新新建。
-        </span>
-      </div>
+      <EditorTypeRow form={form} existing={existing} onVersions={onVersions} />
       <div className="flex min-w-0 flex-1 flex-col gap-4">
         {errors.length ? editorErrorList(errors) : null}
         {editorNameField(form, patch)}

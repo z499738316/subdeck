@@ -8,6 +8,7 @@ import { SearchX } from 'lucide-react';
 import { AiBudgetPanel } from './ai-budget-panel';
 import { AiAggregatesTable } from './ai-aggregates-table';
 import { AiChannelsTable } from './ai-channels-table';
+import { AiKeyUsageSection } from './ai-key-usage-panel';
 import {
   AiCallCards,
   AiCostCard,
@@ -22,7 +23,7 @@ import { enumParam, filterPatch, useLogsSearch, useTabRangeCleanup } from './log
 import { RangeChips } from './range-chips';
 import type { TrafficAi } from './traffic-model';
 
-const SCOPES = ['aggregate', 'model'] as const;
+const SCOPES = ['aggregate', 'model', 'key'] as const;
 const PERIODS = ['day', 'month'] as const;
 
 function AiUsageToolbar({
@@ -81,7 +82,9 @@ export function AiUsageTab() {
         range={range}
         requests={traffic.data ? traffic.data.ai.requests : null}
         fetching={traffic.isFetching}
-        onRange={(value) => patch(filterPatch({ range: value === '24h' ? null : value }))}
+        onRange={(value) =>
+          patch(filterPatch({ range: value === '24h' ? null : value, keyPage: null }))
+        }
         onRefresh={() => void traffic.refetch()}
       />
       <AiBudgetPanel
@@ -107,6 +110,7 @@ export function AiUsageTab() {
           ai={traffic.data.ai}
           range={rangeLabel(traffic.data.range || range)}
           rangeValue={range}
+          owned={resolved.owned}
         />
       ) : null}
     </div>
@@ -117,10 +121,12 @@ function AiUsageContent({
   ai,
   range,
   rangeValue,
+  owned,
 }: {
   ai: TrafficAi;
   range: string;
-  rangeValue: string;
+  rangeValue: '24h' | '7d' | '30d';
+  owned: boolean;
 }) {
   if (ai.requests === 0) {
     return (
@@ -145,6 +151,7 @@ function AiUsageContent({
         aggregates={ai.aggregates}
         unattributed={ai.unattributedAggregateRequests}
       />
+      <AiKeyUsageSection range={rangeValue} aggregates={ai.aggregates} owned={owned} />
       <AiChannelsTable channels={ai.channels} range={rangeValue} />
       <p className="text-meta text-muted">
         当前窗口 {rangeValue}；Token 不含 count_tokens

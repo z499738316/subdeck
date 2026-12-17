@@ -58,6 +58,13 @@ export interface CasResult {
   lastInsertRowid?: number | bigint;
 }
 
+export interface AggregateSnapshotWriteValue {
+  config?: Record<string, unknown>;
+  ruleIds?: unknown[];
+  options?: Record<string, unknown>;
+  rulePolicies?: Record<string, unknown>;
+}
+
 export function parseJson(value: string | null | undefined, fallback: unknown) {
   try {
     const parsed = JSON.parse(value ?? '');
@@ -387,18 +394,29 @@ function setEnabledCas(
     .run(enabled ? 1 : 0, now, Number(id), Number(expectedRevision));
 }
 
-function updateConfigCas(
+function updateSnapshotCas(
   db: PlatformDatabase,
   id: unknown,
   expectedRevision: unknown,
-  config: unknown,
+  value: AggregateSnapshotWriteValue,
   now: string,
 ): CasResult {
   return db
     .prepare(
-      'UPDATE aggregates SET config = ?, revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?',
+      `UPDATE aggregates SET
+        config = ?, rule_ids = ?, rule_policies = ?, options = ?,
+        revision = revision + 1, updated_at = ?
+       WHERE id = ? AND revision = ?`,
     )
-    .run(JSON.stringify(config || {}), now, Number(id), Number(expectedRevision));
+    .run(
+      JSON.stringify(value.config || {}),
+      JSON.stringify(value.ruleIds || []),
+      JSON.stringify(value.rulePolicies || {}),
+      JSON.stringify(value.options || {}),
+      now,
+      Number(id),
+      Number(expectedRevision),
+    );
 }
 
 /*
@@ -557,7 +575,7 @@ export function createAggregateRepository(db: PlatformDatabase) {
     insertAggregate,
     updateAggregateCas,
     setEnabledCas,
-    updateConfigCas,
+    updateSnapshotCas,
     updateBudgetCas,
     deleteAggregateCas,
     findResourceRowsByIds,

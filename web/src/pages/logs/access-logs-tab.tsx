@@ -9,6 +9,8 @@ import { ACCESS_KIND_OPTIONS, ACCESS_STATUS_OPTIONS, type AccessRange } from './
 import { accessRangeOptions, parseRetentionDays, resolveAccessRange } from './access-range-model';
 import { useAccessLogs, useSettingsQuery, useTraffic } from './logs-queries';
 import {
+  attributionFilterCleanup,
+  attributionFilterParams,
   enumParam,
   pageParam,
   pagePatch,
@@ -16,8 +18,9 @@ import {
   stringParam,
   useLogsSearch,
   useTabRangeCleanup,
+  type AccessAttributionFilters,
+  type LogsPatch,
 } from './logs-url';
-import type { LogsPatch } from './logs-url';
 import { LogsPager } from './logs-pager';
 import type { AccessKeyOption, AccessLog, LogPage } from './log-model';
 import type { AiAccessChannel } from './traffic-model';
@@ -86,6 +89,9 @@ interface AccessFiltersSectionProps {
   q: string;
   combo: string;
   stream: boolean;
+  errorCategory: AccessAttributionFilters['errorCategory'];
+  retried: boolean;
+  failover: boolean;
   comboItems: AiAccessChannel[];
   accessKeyId: number | null;
   accessKeyOptions?: AccessKeyOption[];
@@ -101,6 +107,9 @@ function activeFilterCount(props: AccessFiltersSectionProps) {
     Boolean(props.q),
     Boolean(props.combo),
     props.stream,
+    props.errorCategory !== 'all',
+    props.retried,
+    props.failover,
     props.accessKeyId !== null,
   ].filter(Boolean).length;
 }
@@ -112,10 +121,28 @@ const CLEAR_ACCESS_PATCH: LogsPatch = {
   accessQ: null,
   combo: null,
   stream: null,
+  errorCategory: null,
+  retried: null,
+  failover: null,
+  openAttribution: null,
   accessKey: null,
   fromSample: null,
   page: null,
 };
+
+function filterPatch(
+  props: AccessFiltersSectionProps,
+  changes: LogsPatch,
+  options?: { replace?: boolean },
+) {
+  props.patch({ ...changes, page: null, openAttribution: null }, options);
+}
+
+function accessKeyFilterPatch(value: string): LogsPatch {
+  const id = Number(value);
+  const valid = Number.isSafeInteger(id) && id >= 1;
+  return { accessKey: value === '__all__' || !valid ? null : id };
+}
 
 function AccessFiltersSection(props: AccessFiltersSectionProps) {
   return (
@@ -127,22 +154,26 @@ function AccessFiltersSection(props: AccessFiltersSectionProps) {
       q={props.q}
       combo={props.combo}
       stream={props.stream}
+      errorCategory={props.errorCategory}
+      retried={props.retried}
+      failover={props.failover}
       comboItems={props.comboItems}
       accessKeyId={props.accessKeyId}
       accessKeyOptions={props.accessKeyOptions}
       activeCount={activeFilterCount(props)}
       total={props.total}
-      onRange={(value) => props.patch({ range: value === '7d' ? null : value, page: null })}
-      onKind={(value) => props.patch({ kind: value === 'all' ? null : value, page: null })}
-      onStatus={(value) => props.patch({ status: value === 'all' ? null : value, page: null })}
-      onQuery={(value) => props.patch({ accessQ: value || null, page: null }, { replace: true })}
-      onCombo={(value) => props.patch({ combo: value === '__all__' ? null : value, page: null })}
-      onStream={(value) => props.patch({ stream: value ? '1' : null, page: null })}
-      onAccessKey={(value) => {
-        const id = Number(value);
-        const valid = Number.isSafeInteger(id) && id >= 1;
-        props.patch({ accessKey: value === '__all__' || !valid ? null : id, page: null });
-      }}
+      onRange={(value) => filterPatch(props, { range: value === '7d' ? null : value })}
+      onKind={(value) => filterPatch(props, { kind: value === 'all' ? null : value })}
+      onStatus={(value) => filterPatch(props, { status: value === 'all' ? null : value })}
+      onQuery={(value) => filterPatch(props, { accessQ: value || null }, { replace: true })}
+      onCombo={(value) => filterPatch(props, { combo: value === '__all__' ? null : value })}
+      onStream={(value) => filterPatch(props, { stream: value ? '1' : null })}
+      onErrorCategory={(value) =>
+        filterPatch(props, { errorCategory: value === 'all' ? null : value })
+      }
+      onRetried={(value) => filterPatch(props, { retried: value ? '1' : null })}
+      onFailover={(value) => filterPatch(props, { failover: value ? '1' : null })}
+      onAccessKey={(value) => filterPatch(props, accessKeyFilterPatch(value))}
       onClear={() => props.patch(CLEAR_ACCESS_PATCH)}
     />
   );
@@ -155,6 +186,9 @@ interface AccessQueryInput {
   q: string;
   combo: string;
   stream: boolean;
+  errorCategory: AccessAttributionFilters['errorCategory'];
+  retried: boolean;
+  failover: boolean;
   accessKeyId: number | null;
   page: number;
 }
@@ -166,6 +200,9 @@ function buildAccessQuery({
   q,
   combo,
   stream,
+  errorCategory,
+  retried,
+  failover,
   accessKeyId,
   page,
 }: AccessQueryInput): AccessLogQuery {
@@ -179,6 +216,9 @@ function buildAccessQuery({
   };
   if (kind === 'ai' && stream) queryParams.stream = true;
   if (kind === 'ai') Object.assign(queryParams, comboQuery(combo));
+  if (kind === 'ai' && errorCategory !== 'all') queryParams.errorCategory = errorCategory;
+  if (kind === 'ai' && retried) queryParams.retried = true;
+  if (kind === 'ai' && failover) queryParams.failover = true;
   if (accessKeyId !== null) queryParams.accessKeyId = accessKeyId;
   return queryParams;
 }
@@ -223,14 +263,64 @@ function AccessRetentionNote({ days }: { days: number }) {
   );
 }
 
-export function AccessLogsTab() {
+function useAttributionParamCleanup(
+  params: URLSearchParams,
+  patch: (changes: LogsPatch, options?: { replace?: boolean }) => void,
+  owned: boolean,
+) {
+  const cleaned = React.useRef('');
+  React.useEffect(() => {
+    if (!owned) return;
+    const changes = attributionFilterCleanup(params);
+    if (Object.keys(changes).length === 0) {
+      cleaned.current = '';
+      return;
+    }
+    const key = params.toString();
+    if (cleaned.current === key) return;
+    cleaned.current = key;
+    patch(changes, { replace: true });
+  }, [owned, params, patch]);
+}
+
+interface AutoOpenOptions {
+  open: boolean;
+  enabled: boolean;
+  ready: boolean;
+  isSuccess: boolean;
+  data: LogPage<AccessLog> | undefined;
+  patch: (changes: LogsPatch, options?: { replace?: boolean }) => void;
+  onOpen: (log: AccessLog) => void;
+}
+
+function useAutoOpenAttribution({
+  open,
+  enabled,
+  ready,
+  isSuccess,
+  data,
+  patch,
+  onOpen,
+}: AutoOpenOptions) {
+  const handled = React.useRef(false);
+  React.useEffect(() => {
+    if (!open) {
+      handled.current = false;
+      return;
+    }
+    if (!enabled || !ready || handled.current) return;
+    if (!isSuccess || !data) return;
+    handled.current = true;
+    if (data.items.length === 1 && data.items[0].kind === 'ai') onOpen(data.items[0]);
+    patch({ openAttribution: null }, { replace: true });
+  }, [open, enabled, ready, isSuccess, data, patch, onOpen]);
+}
+
+function useAccessLogTabState() {
   const { params, patch } = useLogsSearch();
   const settings = useSettingsQuery();
-  const { range, rangeOptions, waitingForSettings, retentionDays, page, owned } = useAccessRange(
-    params,
-    patch,
-    settings,
-  );
+  const rangeState = useAccessRange(params, patch, settings);
+  const { range, owned, waitingForSettings } = rangeState;
   const kind = enumParam(params, 'kind', KIND_VALUES, 'all');
   const status = enumParam(params, 'status', STATUS_VALUES, 'all');
   const q = stringParam(params, 'accessQ');
@@ -238,47 +328,95 @@ export function AccessLogsTab() {
   const stream = params.get('stream') === '1';
   const accessKeyId = positiveIntParam(params, 'accessKey');
   const fromSample = params.get('fromSample') === '1';
+  const attribution = attributionFilterParams(params);
+  const openAttribution = params.get('openAttribution') === '1';
   const [selected, setSelected] = React.useState<AccessLog | null>(null);
   const stats = useTraffic(trafficRangeFor(range), kind === 'ai' && owned);
   const query = useAccessLogs(
-    buildAccessQuery({ range, kind, status, q, combo, stream, accessKeyId, page }),
+    buildAccessQuery({
+      range,
+      kind,
+      status,
+      q,
+      combo,
+      stream,
+      ...attribution,
+      accessKeyId,
+      page: rangeState.page,
+    }),
     !waitingForSettings && owned,
   );
   const data = query.data;
+  useAttributionParamCleanup(params, patch, owned);
+  useAutoOpenAttribution({
+    open: openAttribution,
+    enabled: owned,
+    ready: !waitingForSettings,
+    isSuccess: query.isSuccess,
+    data,
+    patch,
+    onOpen: setSelected,
+  });
+  return {
+    ...rangeState,
+    patch,
+    kind,
+    status,
+    q,
+    combo,
+    stream,
+    ...attribution,
+    accessKeyId,
+    fromSample,
+    stats,
+    query,
+    data,
+    selected,
+    setSelected,
+  };
+}
 
+export function AccessLogsTab() {
+  const state = useAccessLogTabState();
   return (
     <div className="flex flex-col gap-3" data-testid="tab-access">
       <AccessFiltersSection
-        range={range}
-        rangeOptions={rangeOptions}
-        kind={kind}
-        status={status}
-        q={q}
-        combo={combo}
-        stream={stream}
-        comboItems={stats.data?.ai.accessChannels ?? []}
-        accessKeyId={accessKeyId}
-        accessKeyOptions={data?.accessKeys}
-        patch={patch}
-        total={data?.total}
+        range={state.range}
+        rangeOptions={state.rangeOptions}
+        kind={state.kind}
+        status={state.status}
+        q={state.q}
+        combo={state.combo}
+        stream={state.stream}
+        errorCategory={state.errorCategory}
+        retried={state.retried}
+        failover={state.failover}
+        comboItems={state.stats.data?.ai.accessChannels ?? []}
+        accessKeyId={state.accessKeyId}
+        accessKeyOptions={state.data?.accessKeys}
+        patch={state.patch}
+        total={state.data?.total}
       />
       <AccessLogTable
-        data={data}
-        isLoading={waitingForSettings || query.isLoading}
-        error={query.isError ? query.error : null}
-        onRetry={() => void query.refetch()}
-        onRowOpen={setSelected}
-        onPageChange={(next) => patch(pagePatch(next))}
+        data={state.data}
+        isLoading={state.waitingForSettings || state.query.isLoading}
+        error={state.query.isError ? state.query.error : null}
+        onRetry={() => void state.query.refetch()}
+        onRowOpen={state.setSelected}
+        onPageChange={(next) => state.patch(pagePatch(next))}
         empty={
           <span className="text-meta text-muted">
-            {fromSample && q && data?.total === 0
+            {state.fromSample && state.q && state.data?.total === 0
               ? '没有匹配的访问日志；该请求可能已超过访问日志保留期。'
               : '当前筛选条件下没有访问记录。'}
           </span>
         }
       />
-      <AccessRetentionNote days={retentionDays} />
-      <AccessLogDetail log={selected} onOpenChange={(open) => !open && setSelected(null)} />
+      <AccessRetentionNote days={state.retentionDays} />
+      <AccessLogDetail
+        log={state.selected}
+        onOpenChange={(open) => !open && state.setSelected(null)}
+      />
     </div>
   );
 }

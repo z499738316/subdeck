@@ -5,6 +5,7 @@ import { useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { renderWithProviders } from '@/test/utils';
 import {
   makeAccessPage,
+  makeAiKeyUsage,
   makeAiUsage,
   makeAuditPage,
   makeDeliveriesPage,
@@ -18,6 +19,7 @@ import LogsPage from './logs-page';
 const apiMocks = vi.hoisted(() => ({
   trafficStats: vi.fn(),
   aiUsage: vi.fn(),
+  aiUsageKeys: vi.fn(),
   accessLogs: vi.fn(),
   auditLogs: vi.fn(),
   notificationDeliveries: vi.fn(),
@@ -71,6 +73,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   apiMocks.trafficStats.mockResolvedValue(makeTraffic());
   apiMocks.aiUsage.mockResolvedValue(makeAiUsage());
+  apiMocks.aiUsageKeys.mockResolvedValue(makeAiKeyUsage());
   apiMocks.accessLogs.mockResolvedValue(makeAccessPage({ items: [] }));
   apiMocks.auditLogs.mockResolvedValue(makeAuditPage({ items: [] }));
   apiMocks.notificationDeliveries.mockResolvedValue(makeDeliveriesPage(3));

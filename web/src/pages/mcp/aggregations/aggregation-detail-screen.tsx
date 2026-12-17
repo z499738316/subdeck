@@ -1,6 +1,9 @@
 import * as React from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { errorMessage } from '@/lib/errors';
+import { queryKeys } from '@/lib/query-keys';
 import type { McpAggregation } from '@/components/mcp/types';
+import { AggregateVersionDialog } from '@/pages/aggregates/aggregate-version-dialog';
 import { AggregationDetail, type AggregationDetailActions } from './aggregation-detail';
 import { CheckResultDialog } from '@/components/mcp/check-result-dialog';
 import { McpAggregationEditorDialog } from './aggregation-editor-dialog';
@@ -22,6 +25,7 @@ interface DetailDialogState {
   endpointKind: EndpointDialogKind | null;
   deleteOpen: boolean;
   deleteMember: AggregationMember | null;
+  versionsOpen: boolean;
 }
 
 const INITIAL_DIALOGS: DetailDialogState = {
@@ -32,6 +36,7 @@ const INITIAL_DIALOGS: DetailDialogState = {
   endpointKind: null,
   deleteOpen: false,
   deleteMember: null,
+  versionsOpen: false,
 };
 
 interface DetailDialogsProps {
@@ -42,10 +47,44 @@ interface DetailDialogsProps {
   memberMutations: ReturnType<typeof useMemberMutations>;
 }
 
+function AggregationVersionLayer({
+  aggregation,
+  open,
+  onOpenChange,
+}: {
+  aggregation: McpAggregation;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const queryClient = useQueryClient();
+  const onRestored = () => {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.mcpAggregation(aggregation.id) });
+    void queryClient.invalidateQueries({ queryKey: queryKeys.mcpAggregations });
+  };
+  return (
+    <AggregateVersionDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      scope="mcp"
+      target={{
+        id: aggregation.id,
+        name: aggregation.name,
+        revision: aggregation.revision,
+      }}
+      onRestored={onRestored}
+    />
+  );
+}
+
 function AggregationDetailDialogs(props: DetailDialogsProps) {
   const { aggregation, dialogs, onChange, aggregate, memberMutations } = props;
   return (
     <>
+      <AggregationVersionLayer
+        aggregation={aggregation}
+        open={dialogs.versionsOpen}
+        onOpenChange={(next) => onChange({ versionsOpen: next })}
+      />
       <McpAggregationEditorDialog
         open={dialogs.editorOpen}
         onOpenChange={(next) =>
@@ -105,6 +144,7 @@ export function AggregationDetailScreen({ aggregation }: { aggregation: McpAggre
     onEdit: () => onChange({ editorOpen: true, editing: aggregation }),
     onToggleEnabled: (enabled) => aggregate.updateMutation.mutate({ enabled }),
     onCheck: () => aggregate.checkMutation.mutate(members),
+    onVersions: () => onChange({ versionsOpen: true }),
     onDelete: () => onChange({ deleteOpen: true }),
     onTools: () => onChange({ endpointKind: 'tools' }),
     onAddMember: () => onChange({ memberEditorOpen: true, editingMember: null }),

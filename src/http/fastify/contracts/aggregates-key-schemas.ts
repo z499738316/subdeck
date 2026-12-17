@@ -27,6 +27,20 @@ const KEY_QUOTA = obj(
   ['enabled', 'rpm', 'tpm', 'concurrency'],
 );
 
+const KEY_BUDGET_VALUE = {
+  type: ['object', 'null'],
+  additionalProperties: false,
+  properties: {
+    enabled: bool(),
+    dailyTokens: nullableInt,
+    monthlyTokens: nullableInt,
+    dailyCost: { type: ['number', 'null'] },
+    monthlyCost: { type: ['number', 'null'] },
+    softPercent: { type: ['integer', 'null'] },
+    hardAction: { type: ['string', 'null'] },
+  },
+};
+
 const KEY_VIEW = obj(
   {
     id: int(),
@@ -44,6 +58,7 @@ const KEY_VIEW = obj(
       required: KEY_QUOTA.required,
       properties: KEY_QUOTA.properties,
     },
+    budget: KEY_BUDGET_VALUE,
   },
   [
     'id',
@@ -56,6 +71,7 @@ const KEY_VIEW = obj(
     'requestCount',
     'createdAt',
     'quota',
+    'budget',
   ],
 );
 
@@ -84,12 +100,14 @@ const CREATE_BODY = obj({
   remark: str({ maxLength: 200 }),
   value: str({ maxLength: 200 }),
   quota: QUOTA_INPUT,
+  budget: {},
 });
 
 const UPDATE_BODY = obj({
   name: str({ maxLength: 80 }),
   remark: str({ maxLength: 200 }),
   quota: QUOTA_INPUT,
+  budget: {},
 });
 
 const ENABLED_BODY = obj({ enabled: bool() }, ['enabled']);
@@ -109,6 +127,7 @@ const KEY_LINK_RESPONSE = obj({ data: obj({ url: str() }, ['url']) }, ['data']);
 
 export const KEY_SCHEMAS = Object.freeze({
   AggregateKeyView: KEY_VIEW,
+  AggregateKeyBudget: KEY_BUDGET_VALUE,
   AggregateKeyQuota: KEY_QUOTA,
   AggregateKeysResponse: KEY_LIST_RESPONSE,
   AggregateKeyCreate: CREATE_BODY,

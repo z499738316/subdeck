@@ -4,6 +4,7 @@
  * 本文件不 import 旧 src/db.js / src/logs.js / src/settings.js。
  */
 import type { PlatformDatabase } from '../../../types/db.js';
+import { getAccessLogAttribution } from '../attribution.js';
 import { createAccessLogQuery } from './access-query.js';
 import { createAuditLogQuery } from './audit-query.js';
 
@@ -38,9 +39,14 @@ function envelope(result: EnvelopeSource) {
 interface LogQueryServiceOptions {
   db: PlatformDatabase;
   readRetentionDays?: () => number;
+  now?: () => number;
 }
 
-export function createLogQueryService({ db, readRetentionDays }: LogQueryServiceOptions) {
+export function createLogQueryService({
+  db,
+  readRetentionDays,
+  now = Date.now,
+}: LogQueryServiceOptions) {
   if (!db) throw new Error('createLogQueryService 需要 db');
   const access = createAccessLogQuery({
     db,
@@ -61,6 +67,14 @@ export function createLogQueryService({ db, readRetentionDays }: LogQueryService
   return {
     listAccessLogs(options: AccessQueryOptions = {}) {
       return envelope(access.queryAccessLogs(options));
+    },
+    getAccessLogAttribution(id: unknown) {
+      return getAccessLogAttribution({
+        db,
+        id,
+        readRetentionDays,
+        now: now(),
+      });
     },
     listAuditLogs(options: AuditQueryOptions = {}) {
       return envelope(audit.queryAuditLogs(options));

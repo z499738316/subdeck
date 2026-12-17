@@ -220,6 +220,7 @@ test('access：默认分页/排序/page 超出/pageSize 边界与非法参数', 
   assert.equal(body.data[0].id, 3, '同 created_at 按 id desc');
   assert.equal(body.data[1].id, 1);
   assert.equal(body.data[0].requestId, 'req-3');
+  assert.equal(body.data[0].accessKeyMask, '');
   assert.equal(body.data[1].channelName, 'Channel Seven');
   assert.equal(body.data[0].channelName, 'Channel Seven');
   assert.equal(body.data[2].channelName, '');

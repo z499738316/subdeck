@@ -107,14 +107,14 @@ test('首次应用：建 schema_migrations、应用 baseline 并记录文件校�
         .run('001', 'duplicate', 'x', 'y'),
     );
     const tables = tableNames(db);
-    assert.equal(tables.length, 55);
-    assert.equal(tables.filter((name) => name !== 'schema_migrations').length, 54);
+    assert.equal(tables.length, 56);
+    assert.equal(tables.filter((name) => name !== 'schema_migrations').length, 55);
     assert.equal(tables.includes('app_meta'), true);
     assert.equal(tables.includes('auth_sessions'), true);
     assert.equal(tables.includes('family_services'), false);
     assert.equal(db.prepare('PRAGMA table_info(resources)').all().length, 47);
     const appliedRows = db.prepare('SELECT version, name, checksum FROM schema_migrations').all();
-    assert.equal(appliedRows.length, 8);
+    assert.equal(appliedRows.length, 9);
     assert.equal(appliedRows[0].version, '001');
     assert.equal(appliedRows[0].name, 'baseline_3_0');
     assert.equal(appliedRows[0].checksum, sha256File(BASELINE_MIGRATION));
@@ -128,11 +128,11 @@ test('重复执行：幂等，记录数与 applied_at 不变且 baseline 表不�
   const before = readAppliedRows(dbPath);
   const second = runCli(['apply', '--data-dir', dataDir]);
   assertExit(second, 0);
-  assert.match(second.stdout, /applied=0 skipped=8/);
+  assert.match(second.stdout, /applied=0 skipped=9/);
   assert.deepEqual(readAppliedRows(dbPath), before);
   withDb(dbPath, (db) => {
-    assert.equal(requireRow(db, 'SELECT COUNT(*) AS count FROM schema_migrations').count, 8);
-    assert.equal(tableNames(db).length, 55);
+    assert.equal(requireRow(db, 'SELECT COUNT(*) AS count FROM schema_migrations').count, 9);
+    assert.equal(tableNames(db).length, 56);
   });
 });
 
@@ -241,9 +241,8 @@ test('runner：拒绝非法文件名、重复 version、未知普通文件与 .j
   );
 });
 
-test('runner：默认 SQL 目录为 baseline + 002–008，均不含事务控制/PRAGMA', () => {
-  const migrations = readMigrations(SQL_DIR);
-  assert.equal(migrations.length, 8);
+function assertDefaultMigrationSet(migrations: ReturnType<typeof readMigrations>) {
+  assert.equal(migrations.length, 9);
   for (const migration of migrations) {
     assert.deepEqual(Object.keys(migration).sort(), ['checksum', 'file', 'name', 'sql', 'version']);
     assert.equal(migration.checksum, sha256File(path.join(SQL_DIR, migration.file)));
@@ -255,6 +254,9 @@ test('runner：默认 SQL 目录为 baseline + 002–008，均不含事务控制
   assert.equal(migrations[0].file, '001_baseline_3_0.sql');
   assert.equal(migrations[0].checksum, sha256File(BASELINE_MIGRATION));
   assert.match(migrations[0].sql, /CREATE TABLE app_meta/);
+}
+
+function assertMigrationSqlContents(migrations: ReturnType<typeof readMigrations>) {
   assert.equal(migrations[1].version, '002');
   assert.equal(migrations[1].name, 'monitoring_alerts');
   assert.equal(migrations[1].file, '002_monitoring_alerts.sql');
@@ -297,4 +299,16 @@ test('runner：默认 SQL 目录为 baseline + 002–008，均不含事务控制
   assert.match(migrations[7].sql, /DROP COLUMN created_ms/);
   assert.match(migrations[7].sql, /DROP COLUMN ai_key_strategy/);
   assert.match(migrations[7].sql, /DROP COLUMN ai_allow_private/);
+  assert.equal(migrations[8].version, '009');
+  assert.equal(migrations[8].name, 'key_budgets_mcp_versions');
+  assert.equal(migrations[8].file, '009_key_budgets_mcp_versions.sql');
+  assert.match(migrations[8].sql, /ALTER TABLE aggregate_access_keys ADD COLUMN budget_json/);
+  assert.match(migrations[8].sql, /ALTER TABLE mcp_aggregations ADD COLUMN revision/);
+  assert.match(migrations[8].sql, /CREATE TABLE mcp_aggregation_versions/);
+}
+
+test('runner：默认 SQL 目录为 baseline + 002–009，均不含事务控制/PRAGMA', () => {
+  const migrations = readMigrations(SQL_DIR);
+  assertDefaultMigrationSet(migrations);
+  assertMigrationSqlContents(migrations);
 });

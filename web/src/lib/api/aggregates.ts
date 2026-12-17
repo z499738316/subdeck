@@ -18,6 +18,7 @@ import type {
   AggregateProfilePreviewResponse,
   AggregateRestoreResponse,
   AggregateStateResponse,
+  AggregateVersionDetailResponse,
   AggregateVersionListResponse,
   SubscriptionDetail,
   SubscriptionLinkRequest,
@@ -101,20 +102,24 @@ export const aggregatesApi = {
   aggregateProfilePreview: (id: Id) =>
     request<AggregateProfilePreviewResponse>('aggregateProfilePreview', { params: { id } }),
   aggregateVersions: (id: Id, params: Record<string, unknown> = {}) =>
-    request<AggregateVersionListResponse>('aggregateProfileVersions', {
+    request<AggregateVersionListResponse>('aggregateVersionsList', {
       params: { id },
       query: {
         page: params.page as number | undefined,
         pageSize: params.pageSize as number | undefined,
       },
     }),
+  aggregateVersion: (id: Id, versionId: Id) =>
+    request<AggregateVersionDetailResponse>('aggregateVersionGet', {
+      params: { id, versionId },
+    }),
   aggregateVersionDiff: (id: Id, from?: number, to?: number) =>
-    request<AggregateDiffResponse>('aggregateProfileVersionDiff', {
+    request<AggregateDiffResponse>('aggregateVersionDiff', {
       params: { id },
       query: { from, to },
     }),
   restoreAggregateVersion: (id: Id, versionId: Id, revision?: number | null) =>
-    request<AggregateRestoreResponse>('aggregateProfileVersionRestore', {
+    request<AggregateRestoreResponse>('aggregateVersionRestore', {
       method: 'POST',
       params: { id, versionId },
       body: {},

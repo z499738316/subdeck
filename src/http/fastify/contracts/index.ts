@@ -49,6 +49,8 @@ import {
 } from './holiday-contracts.js';
 import {
   ACCESS_LOGS_RESPONSE,
+  ACCESS_LOG_ATTRIBUTION_RESPONSE,
+  ACCESS_LOG_ID_PARAMS,
   ACCESS_LOG_QUERY,
   AUDIT_EXPORT_QUERY,
   AUDIT_LOGS_RESPONSE,
@@ -152,6 +154,8 @@ export const API_SCHEMAS = Object.freeze({
   HolidaySourceRequest: HOLIDAY_SOURCE_REQUEST,
   HolidaySourceResponse: HOLIDAY_SOURCE_RESPONSE,
   AccessLogQuery: ACCESS_LOG_QUERY,
+  AccessLogIdParams: ACCESS_LOG_ID_PARAMS,
+  AccessLogAttributionResponse: ACCESS_LOG_ATTRIBUTION_RESPONSE,
   AuditLogQuery: AUDIT_LOG_QUERY,
   AuditExportQuery: AUDIT_EXPORT_QUERY,
   TrafficQuery: TRAFFIC_QUERY,
@@ -342,6 +346,16 @@ export const B3A_ROUTES = Object.freeze([
     query: 'AccessLogQuery',
     success: { status: 200, schema: 'AccessLogsResponse' },
     errors: [401, 403, 405, 422, 500],
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/logs/access/:id/attribution',
+    operationId: 'accessLogAttribution',
+    summary: 'AI 访问日志失败链路归因',
+    params: 'AccessLogIdParams',
+    query: 'EmptyQuery',
+    success: { status: 200, schema: 'AccessLogAttributionResponse' },
+    errors: [401, 403, 404, 405, 422, 500],
   },
   {
     method: 'GET',

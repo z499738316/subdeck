@@ -9,6 +9,12 @@ import type {
   AiModelRow,
 } from '../../../types/ai.js';
 import { activeAbortTracker, markCandidateSelected } from '../abort-tracker.js';
+import {
+  markAttributionAttemptFailed,
+  planAttributionCandidates,
+  recordAttributionSkipped,
+  skipAttributionCandidate,
+} from '../attribution-tracker.js';
 import { COUNT_TOKENS_TIMEOUT_MS } from '../constants.js';
 import { AiUpstreamError, sendAnthropicError } from '../errors.js';
 import { fetchAiUpstream, readResponseText, runtimeTimeout } from '../http.js';
@@ -25,7 +31,13 @@ import { normalizeAiAuthMode } from '../../../shared/ai/protocol/index.js';
 type HandlerResponse = Parameters<typeof sendAnthropicError>[0];
 type CountTokensBody = AiAnthropicRequest & { thinking?: unknown } & Record<string, unknown>;
 
-type UpstreamKeyEntryLike = { key: string; id?: unknown; name?: unknown };
+type UpstreamKeyEntryLike = {
+  key: string;
+  id?: unknown;
+  name?: unknown;
+  mask?: unknown;
+  key_prefix?: unknown;
+};
 interface CountTokensRuntime {
   lookupResource: unknown;
   readThinking: (() => unknown) | null;
@@ -39,7 +51,7 @@ interface CountTokensRuntime {
 
 interface CountTokensKeyAttempt {
   apiKey: string;
-  keyInfo: { id: number; name: string };
+  keyInfo: { id: number; name: string; ordinal: number; prefix: string };
   keyEntry: UpstreamKeyEntryLike | null;
 }
 
@@ -71,7 +83,7 @@ interface FetchCountTokensOptions extends Pick<
 > {
   ai: AiModelResource;
   apiKey: string | null | undefined;
-  keyInfo: { id: number; name: string };
+  keyInfo: { id: number; name: string; ordinal: number; prefix: string };
   countBody: ReturnType<typeof buildCountTokensBody>;
   endpoint: AiEndpointConfig;
   timeoutMs: number;
@@ -140,14 +152,22 @@ function collectCountTokensCandidates(
       inbound: 'anthropic',
       lookupResource: runtime.lookupResource,
       state: runtime.state,
+      onSkipped: (entry: unknown, reason: string) =>
+        recordAttributionSkipped(entry, reason, { clientModel: body?.model }),
     });
   } catch {
     // 聚合暂时没有可用目标时仍返回本地估算。
     return [];
   }
-  return candidates.filter((candidate) =>
-    findEndpointByTypes(candidate.resource.ai, ['anthropic'], candidate.row),
+  const selected = candidates.filter((candidate) =>
+    Boolean(findEndpointByTypes(candidate.resource.ai, ['anthropic'], candidate.row)),
   );
+  for (const candidate of candidates) {
+    if (selected.includes(candidate)) continue;
+    recordAttributionSkipped(candidate, 'no_endpoint', { clientModel: body?.model });
+  }
+  planAttributionCandidates(selected, { clientModel: body?.model });
+  return selected;
 }
 
 /** 发起 count_tokens 上游请求；被 thinking.disabled 拒绝时去字段重试一次。 */
@@ -270,15 +290,20 @@ function resolveCountTokensKeys(
   runtime: CountTokensRuntime,
 ): CountTokensKeyAttempt[] {
   if (normalizeAiAuthMode(resource.ai?.auth) === 'none') {
-    return [{ apiKey: '', keyInfo: { id: 0, name: '' }, keyEntry: null }];
+    return [{ apiKey: '', keyInfo: { id: 0, name: '', ordinal: 0, prefix: '' }, keyEntry: null }];
   }
   try {
     return runtime
       .selectUpstreamKeys(resource)
       .slice(0, COUNT_TOKENS_MAX_KEYS)
-      .map((entry) => ({
+      .map((entry, index) => ({
         apiKey: entry.key,
-        keyInfo: { id: Number(entry.id), name: String(entry.name || '') },
+        keyInfo: {
+          id: Number(entry.id),
+          name: String(entry.name || ''),
+          ordinal: index + 1,
+          prefix: String(entry.mask || entry.key_prefix || ''),
+        },
         keyEntry: entry,
       }));
   } catch {
@@ -362,6 +387,7 @@ async function tryCountTokensKey(
     finishCountTokens({ res, resource, row, mapping, inputTokens, metrics, onUpstream, onUsage });
     return 'success';
   } catch (err) {
+    markAttributionAttemptFailed(err, { aborted: Boolean(signal?.aborted) });
     if (signal?.aborted) throw err;
     const isTimeout = err instanceof AiUpstreamError && err.status === 504;
     const unsupported = countTokensUnsupportedByError(err);
@@ -386,17 +412,26 @@ async function tryCountTokensResource(
   const { body, candidateIndex, runtime } = context;
   const { resource, row } = candidate;
   const attempts = resolveCountTokensKeys(resource, runtime);
-  if (!attempts.length) return false;
+  if (!attempts.length) {
+    skipAttributionCandidate(context.candidateIndex, 'no_key');
+    return false;
+  }
   const ai = resource.ai;
   const endpoint = findEndpointByTypes(ai, ['anthropic'], row);
-  if (!endpoint) return false;
+  if (!endpoint) {
+    skipAttributionCandidate(context.candidateIndex, 'no_endpoint');
+    return false;
+  }
   const mapping = matchedMappingOf(row, body?.model);
   const countBody = buildCountTokensBody(body, ai, row.model, runtime.readThinking);
   const timeoutMs = runtimeTimeout(runtime, 'countTokens', COUNT_TOKENS_TIMEOUT_MS);
   markCountTokenCandidate(candidate, { candidateIndex, mapping, endpoint });
   let sawTimeout = false;
   for (const attempt of attempts) {
-    if (context.signal?.aborted) return false;
+    if (context.signal?.aborted) {
+      skipAttributionCandidate(context.candidateIndex, 'client_abort');
+      return false;
+    }
     const outcome = await tryCountTokensKey(candidate, context, attempt, {
       endpoint,
       countBody,
@@ -441,8 +476,14 @@ export async function handleCountTokensRequest({
   const metrics = createUsageMetrics({ isStream: false, requestType: 'count_tokens' });
   const candidates = collectCountTokensCandidates(aggregate, body, runtime);
   for (const [index, candidate] of candidates.entries()) {
-    if (signal?.aborted) return;
-    if (runtime.state.isCountTokensUnsupported(candidate.resource.id)) continue;
+    if (signal?.aborted) {
+      skipAttributionCandidate(index + 1, 'client_abort');
+      return;
+    }
+    if (runtime.state.isCountTokensUnsupported(candidate.resource.id)) {
+      skipAttributionCandidate(index + 1, 'other');
+      continue;
+    }
     const done = await tryCountTokensResource(candidate, {
       res,
       body,

@@ -4,12 +4,15 @@
  */
 import {
   ACCESS_LOGS_RESPONSE,
+  ACCESS_LOG_ATTRIBUTION_RESPONSE,
+  ACCESS_LOG_ID_PARAMS,
   ACCESS_LOG_QUERY,
   AUDIT_EXPORT_QUERY,
   AUDIT_LOGS_RESPONSE,
   AUDIT_LOG_QUERY,
   TRAFFIC_QUERY,
 } from '../contracts/logs-contracts.js';
+import { EMPTY_QUERY } from '../contracts/auth-contracts.js';
 import { TRAFFIC_RESPONSE } from '../contracts/traffic-contracts.js';
 import { auditExportFilename, auditRowsToCsv } from '../../../modules/logs/audit-export.js';
 import { adminUsername, writeAudit } from './audit-helper.js';
@@ -26,6 +29,7 @@ interface AuditExportResultLike {
 /** 日志查询服务 seam（本文件只调用这些方法）。 */
 interface LogsQueryServiceLike {
   listAccessLogs(query: Record<string, unknown>): unknown;
+  getAccessLogAttribution(id: unknown): unknown;
   listAuditLogs(query: Record<string, unknown>): unknown;
   exportAuditLogs(query: Record<string, unknown>): AuditExportResultLike;
 }
@@ -93,6 +97,9 @@ function replyAccessLogs(
       resourceSlug: q.resourceSlug || '',
       channel: q.channel || '',
       accessKeyId: q.accessKeyId,
+      retried: q.retried,
+      failover: q.failover,
+      errorCategory: q.errorCategory,
     }),
   );
 }
@@ -139,6 +146,22 @@ export function registerLogsRoutes(app: RouteApp, context: RouteContext) {
     '/api/v1/logs/access',
     { schema: { querystring: ACCESS_LOG_QUERY, response: { 200: ACCESS_LOGS_RESPONSE } } },
     async (request, reply) => replyAccessLogs(reply, logs, request.query || {}),
+  );
+
+  app.get(
+    '/api/v1/logs/access/:id/attribution',
+    {
+      schema: {
+        params: ACCESS_LOG_ID_PARAMS,
+        querystring: EMPTY_QUERY,
+        response: { 200: ACCESS_LOG_ATTRIBUTION_RESPONSE },
+      },
+    },
+    async (request, reply) => {
+      const data = logs.getAccessLogAttribution(request.params?.id);
+      reply.header('Cache-Control', 'no-store');
+      return sendData(reply, data);
+    },
   );
 
   app.get(

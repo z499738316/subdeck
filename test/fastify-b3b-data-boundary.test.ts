@@ -91,7 +91,7 @@ function columns(db: Db, table: string) {
 
 function assertBaseline(db: Db) {
   const tables = tableNames(db);
-  assert.equal(tables.length, 55, tables.join(','));
+  assert.equal(tables.length, 56, tables.join(','));
   assert.ok(tables.includes('schema_migrations'));
   assert.equal(
     tables.some((name) => name.startsWith('family_')),
@@ -395,6 +395,7 @@ const B3B_TS = [
   'src/modules/b3b/substore-client.ts',
   'src/modules/b3b/text.ts',
   'src/modules/b3b/aggregates/access-keys/auth.ts',
+  'src/modules/b3b/aggregates/access-keys/budget.ts',
   'src/modules/b3b/aggregates/access-keys/migrate.ts',
   'src/modules/b3b/aggregates/access-keys/model.ts',
   'src/modules/b3b/aggregates/access-keys/repository.ts',
@@ -418,6 +419,10 @@ const B3B_TS = [
   'src/modules/b3b/aggregates/service-profile.ts',
   'src/modules/b3b/aggregates/service.ts',
   'src/modules/b3b/aggregates/versions.ts',
+  'src/modules/b3b/aggregates/version-content.ts',
+  'src/modules/b3b/aggregates/version-merge.ts',
+  'src/modules/b3b/aggregates/version-repository.ts',
+  'src/modules/b3b/aggregates/version-restore.ts',
   'src/modules/b3b/aggregates/views.ts',
   // 批次 5d：aggregates node-stats 12 + normalize 11 + stats 3 + tvbox-index 3。
   'src/modules/b3b/aggregates/node-stats/decision.ts',

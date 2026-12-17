@@ -35,6 +35,7 @@ export interface McpAggregationRow extends SqlRow {
   description: string | null;
   enabled: number;
   expires_at: string | null;
+  revision: number;
   created_at: string;
   updated_at: string;
 }

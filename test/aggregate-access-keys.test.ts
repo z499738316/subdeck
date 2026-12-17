@@ -138,6 +138,7 @@ test('AK-01 列表只返回掩码与统计；迁移默认密钥标记旧密钥�
   assert.equal(body.data[0].requestCount, 0);
   assert.equal(body.data[0].lastUsedAt, null);
   assert.equal(body.data[0].quota, null);
+  assert.equal(body.data[0].budget, null);
   assert.notEqual(body.data[0].mask, TOKEN);
   assert.ok(body.data[0].mask.length <= 12);
   assert.equal(first.payload.includes(TOKEN), false, '列表不回显完整密钥');
@@ -251,7 +252,9 @@ test('AK-04 AI 配额字段：非 AI 提交 422；AI 默认关闭且校验范围
   assert.equal(nonAi.statusCode, 422, nonAi.payload);
   const nonAiList = keysOf(await context.request('GET', `/api/v1/aggregates/${rules.id}/keys`));
   assert.equal(
-    nonAiList.data.every((item: { quota: unknown }) => item.quota === null),
+    nonAiList.data.every(
+      (item: { quota: unknown; budget: unknown }) => item.quota === null && item.budget === null,
+    ),
     true,
   );
 
@@ -264,6 +267,7 @@ test('AK-04 AI 配额字段：非 AI 提交 422；AI 默认关闭且校验范围
     tpm: null,
     concurrency: null,
   });
+  assert.equal(aiKeys.data[0].budget, null);
 
   const enabled = await context.request('POST', aiUrl, {
     body: { name: '配额键', quota: { enabled: true, rpm: 60, tpm: 200000, concurrency: 4 } },
@@ -329,6 +333,7 @@ test('AK-04b 配额变更写审计，详情含数值且不含明文', async (t) 
   const detail = JSON.parse(lastAudit.detail);
   assert.equal(detail.keyName, '审计配额');
   assert.deepEqual(detail.quota, { enabled: true, rpm: 12, tpm: 345, concurrency: 2 });
+  assert.equal(Object.hasOwn(detail, 'budget'), false);
   assert.equal(JSON.stringify(audits).includes(created.secret), false);
   assert.equal(JSON.stringify(audits).includes('****'), false);
 });

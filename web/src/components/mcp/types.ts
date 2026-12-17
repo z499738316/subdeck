@@ -87,7 +87,10 @@ export interface McpServer {
   notice?: string;
 }
 
-export type McpAggregation = MCP_AGGREGATION_LIST_RESPONSE['data'][number];
+export type McpAggregation = MCP_AGGREGATION_LIST_RESPONSE['data'][number] & {
+  /** 配置修订号：版本恢复时作为 If-Match 提交。 */
+  revision: number;
+};
 export type McpAggregationMember = McpAggregation['members'][number];
 export type McpAggregationListResponse = MCP_AGGREGATION_LIST_RESPONSE;
 export type McpAggregationResponse = MCP_AGGREGATION_RESPONSE;

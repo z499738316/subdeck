@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { StatusChip } from '@/components/common/status-chip';
 import { formatDate, formatDateTime, formatNumber, formatRelative } from '@/lib/format';
-import { quotaSummary } from './keys-model';
+import { budgetSummary, budgetSummaryTitle, quotaSummary } from './keys-model';
 
 export interface KeyRowProps {
   keyView: AggregateKeyView;
@@ -88,9 +88,14 @@ function KeyRowMeta({ keyView, isAi }: { keyView: AggregateKeyView; isAi: boolea
         创建：{formatDate(keyView.createdAt)}
       </span>
       {isAi ? (
-        <span className="max-w-full truncate" title={quotaSummary(keyView.quota)}>
-          配额：{quotaSummary(keyView.quota)}
-        </span>
+        <>
+          <span className="max-w-full truncate" title={quotaSummary(keyView.quota)}>
+            配额：{quotaSummary(keyView.quota)}
+          </span>
+          <span className="max-w-full truncate" title={budgetSummaryTitle(keyView.budget)}>
+            {budgetSummary(keyView.budget)}
+          </span>
+        </>
       ) : null}
     </>
   );

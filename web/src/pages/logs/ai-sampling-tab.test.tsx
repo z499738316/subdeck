@@ -190,6 +190,7 @@ describe('采样列表、筛选、详情与清空', () => {
     );
     expect(screen.getByTestId('location').textContent).toContain('accessQ=req-sample-1');
     expect(screen.getByTestId('location').textContent).toContain('fromSample=1');
+    expect(screen.getByTestId('location').textContent).toContain('openAttribution=1');
   });
 
   it('关闭但有历史时默认折叠，展开后显示只读列表', async () => {
@@ -539,5 +540,52 @@ describe('F12 AI 采样 · 非法 sampleRange 清理', () => {
     });
     expect(toastMocks.info).toHaveBeenCalledTimes(1);
     expect(toastMocks.info).toHaveBeenCalledWith('AI 采样使用独立的采样范围');
+  });
+});
+
+describe('采样跳转访问日志归因', () => {
+  it('写入 openAttribution=1 并清理归因筛选与旧参数，保留 range 映射', async () => {
+    const user = userEvent.setup();
+    apiMocks.samplingConfig.mockResolvedValue(makeSamplingConfig({ enabled: true }));
+    apiMocks.samplingSamples.mockResolvedValue(makeSamplingPage(1));
+    renderTab(
+      '/logs?tab=sampling&sampleRange=72h&errorCategory=upstream_auth&retried=1&failover=1&accessKey=2&combo=x&stream=1&page=3',
+    );
+    expect(await screen.findByTestId('ai-sampling-table')).toBeInTheDocument();
+    const buttons = await screen.findAllByRole('button', { name: /查看采样/ });
+    await user.click(buttons[0]);
+    expect(await screen.findByText('采样详情')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '查看访问日志' }));
+    await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('tab=access'));
+    const search = screen.getByTestId('location').textContent || '';
+    expect(search).toContain('accessQ=req-sample-1');
+    expect(search).toContain('fromSample=1');
+    expect(search).toContain('openAttribution=1');
+    expect(search).toContain('range=7d');
+    for (const key of [
+      'errorCategory=',
+      'retried=',
+      'failover=',
+      'accessKey=',
+      'combo=',
+      'stream=',
+      'page=',
+    ]) {
+      expect(search).not.toContain(key);
+    }
+  });
+
+  it('采样旧错误类别按统一错误类别语义展示', async () => {
+    apiMocks.samplingConfig.mockResolvedValue(makeSamplingConfig({ enabled: true }));
+    apiMocks.samplingSamples.mockResolvedValue(
+      makeSamplingPage(0, {
+        data: [makeSamplingSample({ id: 1, errorCategory: 'upstream_auth_address' })],
+        pagination: { page: 1, pageSize: 50, total: 1, totalPages: 1, hasMore: false },
+      }),
+    );
+    renderTab();
+    expect(await screen.findByTestId('ai-sampling-table')).toBeInTheDocument();
+    expect(await screen.findAllByText('上游鉴权失败（401/403）')).not.toHaveLength(0);
+    expect(screen.queryByText('上游认证或地址错误')).not.toBeInTheDocument();
   });
 });

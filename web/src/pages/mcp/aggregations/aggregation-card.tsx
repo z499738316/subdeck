@@ -1,4 +1,4 @@
-import { ExternalLink, Pencil, RefreshCw, Server, Trash2 } from 'lucide-react';
+import { ExternalLink, History, Pencil, RefreshCw, Server, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -34,6 +34,7 @@ export interface AggregationCallbacks {
   onDelete: (aggregation: McpAggregation) => void;
   onCheck: (aggregation: McpAggregation) => void;
   onToggleEnabled: (aggregation: McpAggregation, enabled: boolean) => void;
+  onVersions?: (aggregation: McpAggregation) => void;
 }
 
 function errorTone(aggregation: McpAggregation): string {
@@ -76,18 +77,13 @@ function McpManageActions({
   );
 }
 
-function McpCardLeftActions({
+function McpCopyAction({
   aggregation,
-  checking,
-  callbacks,
   link,
 }: {
   aggregation: McpAggregation;
-  checking: boolean;
-  callbacks: AggregationCallbacks;
   link: ReturnType<typeof aggregationLink>;
 }) {
-  const backState = useListBackState();
   return (
     <>
       <CopyButton
@@ -106,6 +102,66 @@ function McpCardLeftActions({
           {link.reason}，无法复制
         </span>
       )}
+    </>
+  );
+}
+
+function McpManageLink({ aggregation }: { aggregation: McpAggregation }) {
+  const backState = useListBackState();
+  return (
+    <Button
+      asChild
+      variant="ghost"
+      size="icon-sm"
+      aria-label={`管理 MCP 聚合 ${aggregation.name}`}
+      title="管理"
+    >
+      <Link
+        to={`/aggregates/mcp/${aggregation.id}`}
+        state={backState}
+        data-testid={`action-manage-${aggregation.id}`}
+      >
+        <ExternalLink aria-hidden className="size-4" />
+      </Link>
+    </Button>
+  );
+}
+
+function McpVersionsAction({
+  aggregation,
+  callbacks,
+}: {
+  aggregation: McpAggregation;
+  callbacks: AggregationCallbacks;
+}) {
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-label={`版本历史 ${aggregation.name}`}
+      title="版本历史"
+      onClick={() => callbacks.onVersions?.(aggregation)}
+      data-testid={`action-versions-${aggregation.id}`}
+    >
+      <History aria-hidden className="size-4" />
+    </Button>
+  );
+}
+
+function McpCardLeftActions({
+  aggregation,
+  checking,
+  callbacks,
+  link,
+}: {
+  aggregation: McpAggregation;
+  checking: boolean;
+  callbacks: AggregationCallbacks;
+  link: ReturnType<typeof aggregationLink>;
+}) {
+  return (
+    <>
+      <McpCopyAction aggregation={aggregation} link={link} />
       <Button
         variant="ghost"
         size="icon-sm"
@@ -117,21 +173,8 @@ function McpCardLeftActions({
       >
         {checking ? undefined : <RefreshCw aria-hidden className="size-4" />}
       </Button>
-      <Button
-        asChild
-        variant="ghost"
-        size="icon-sm"
-        aria-label={`管理 MCP 聚合 ${aggregation.name}`}
-        title="管理"
-      >
-        <Link
-          to={`/aggregates/mcp/${aggregation.id}`}
-          state={backState}
-          data-testid={`action-manage-${aggregation.id}`}
-        >
-          <ExternalLink aria-hidden className="size-4" />
-        </Link>
-      </Button>
+      <McpManageLink aggregation={aggregation} />
+      <McpVersionsAction aggregation={aggregation} callbacks={callbacks} />
     </>
   );
 }

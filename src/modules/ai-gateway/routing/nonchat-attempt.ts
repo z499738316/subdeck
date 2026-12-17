@@ -1,6 +1,7 @@
 import { HttpError } from '../../../infra/errors.js';
 import { normalizeAiAuthMode } from '../../../shared/ai/protocol/index.js';
 import { activeAbortTracker, markCandidateSelected } from '../abort-tracker.js';
+import { markAttributionAttemptFailed, skipAttributionCandidate } from '../attribution-tracker.js';
 import { UPSTREAM_TIMEOUT_MS } from '../constants.js';
 import { AiUpstreamError } from '../errors.js';
 import {
@@ -45,6 +46,8 @@ interface KeyEntry {
   id?: unknown;
   name?: unknown;
   key?: string;
+  mask?: unknown;
+  key_prefix?: unknown;
 }
 
 /** 冷却状态 seam（由网关 runtime.state/默认实例注入）。 */
@@ -205,6 +208,17 @@ function remainingAttemptMs(attemptStartedAt: number, attemptTimeoutMs: number) 
   return Math.max(1, attemptTimeoutMs - (Date.now() - attemptStartedAt));
 }
 
+function nonChatKeyInfo(keyEntry: KeyEntry | null, ordinal: number) {
+  if (!keyEntry) return null;
+  if (keyEntry.id === 'none') return { id: 0, name: '', ordinal: 0, prefix: '' };
+  return {
+    id: Number(keyEntry.id),
+    name: String(keyEntry.name || ''),
+    ordinal,
+    prefix: String(keyEntry.mask || keyEntry.key_prefix || ''),
+  };
+}
+
 function nonChatFetchArguments(
   ctx: NonChatAttemptContext,
   resource: CandidateResource,
@@ -216,12 +230,14 @@ function nonChatFetchArguments(
     requestContentType,
     attemptStartedAt,
     attemptTimeoutMs,
+    keyOrdinal,
   }: {
     prepared: PreparedRequest | null;
     requestBody: unknown;
     requestContentType: unknown;
     attemptStartedAt: number;
     attemptTimeoutMs: number;
+    keyOrdinal: number;
   },
 ) {
   return {
@@ -241,12 +257,7 @@ function nonChatFetchArguments(
     authFailureHint: prepared?.authFailureHint || '',
     badGatewayStatuses: prepared?.badGatewayStatuses || null,
     statusMap: prepared?.statusMap || null,
-    keyInfo:
-      keyEntry?.id === 'none'
-        ? { id: 0, name: '' }
-        : keyEntry
-          ? { id: Number(keyEntry.id), name: String(keyEntry.name || '') }
-          : null,
+    keyInfo: nonChatKeyInfo(keyEntry, keyOrdinal),
     fetchImpl: ctx.runtime.fetchImpl as Parameters<typeof fetchAiUpstreamRaw>[0]['fetchImpl'],
   };
 }
@@ -322,6 +333,7 @@ async function performNonChatAttempt(
   candidate: NonChatCandidate,
   keyEntry: KeyEntry,
   payload: { upstreamBody: unknown; resolvedRawBody: unknown },
+  keyOrdinal: number,
 ) {
   const { resource, row, endpoint, keyInfo } = candidate;
   const aiEndpoint = endpoint as AiEndpointConfig;
@@ -335,6 +347,7 @@ async function performNonChatAttempt(
       ...request,
       attemptStartedAt,
       attemptTimeoutMs,
+      keyOrdinal,
     }),
   );
   const result = await processNonChatResponse(ctx, response, {
@@ -375,11 +388,12 @@ async function runNonChatKeyAttempts(
   const { resource, keyInfo } = target;
   const keys = keyInfo as { useMultiKey: boolean; keyEntries: KeyEntry[] };
   let modelFailed = false;
-  for (const keyEntry of keys.keyEntries) {
+  for (const [keyIndex, keyEntry] of keys.keyEntries.entries()) {
     try {
-      const outcome = await performNonChatAttempt(ctx, target, keyEntry, payload);
+      const outcome = await performNonChatAttempt(ctx, target, keyEntry, payload, keyIndex + 1);
       return { outcome, modelFailed: false };
     } catch (err) {
+      markAttributionAttemptFailed(err, { aborted: Boolean(ctx.signal?.aborted) });
       if (ctx.signal?.aborted) throw err;
       modelFailed = true;
       if (err instanceof HttpError) {
@@ -411,6 +425,37 @@ async function runNonChatKeyAttempts(
   return { outcome: null, modelFailed };
 }
 
+function prepareNonChatAttempt(
+  context: NonChatAttemptContext,
+  candidate: NonChatCandidate,
+  candidateIndex: number,
+) {
+  const { resource, row } = candidate;
+  const endpoint = findEndpointByTypes(resource.ai, context.acceptedEndpointTypes, row);
+  if (!endpoint) {
+    skipAttributionCandidate(candidateIndex, 'no_endpoint');
+    return null;
+  }
+  const validate = context.validateResource as ((...args: unknown[]) => unknown) | null | undefined;
+  if (typeof validate === 'function') {
+    try {
+      validate(resource, row);
+    } catch (err) {
+      skipAttributionCandidate(candidateIndex, 'invalid_config');
+      throw err;
+    }
+  }
+  let keyInfo: ResourceKeys;
+  try {
+    keyInfo = resourceKeyEntries(resource, context.runtime);
+  } catch (err) {
+    skipAttributionCandidate(candidateIndex, 'no_key');
+    context.lastError = err;
+    return null;
+  }
+  return { endpoint, keyInfo };
+}
+
 export async function attemptNonChatResource(
   ctx: unknown,
   candidate: NonChatCandidate,
@@ -418,24 +463,14 @@ export async function attemptNonChatResource(
 ) {
   // 边界：注入的非对话上下文（由 routing/nonchat 构造，字段与 base 一致）。
   const context = ctx as NonChatAttemptContext;
-  if (context.signal?.aborted) throw new HttpError(499, '客户端已断开');
-  const { resource, row } = candidate;
-  const ai = resource.ai;
-  const endpoint = findEndpointByTypes(ai, context.acceptedEndpointTypes, row);
-  if (!endpoint) return null;
-
-  const validate = context.validateResource as ((...args: unknown[]) => unknown) | null | undefined;
-  // 配置/参数校验失败立即中止：0 次上游、0 计费。
-  if (typeof validate === 'function') validate(resource, row);
-
-  let keyInfo: ResourceKeys;
-  try {
-    keyInfo = resourceKeyEntries(resource, context.runtime);
-  } catch (err) {
-    context.lastError = err;
-    return null;
+  if (context.signal?.aborted) {
+    skipAttributionCandidate(candidateIndex, 'client_abort');
+    throw new HttpError(499, '客户端已断开');
   }
-
+  const { resource, row } = candidate;
+  const prepared = prepareNonChatAttempt(context, candidate, candidateIndex);
+  if (!prepared) return null;
+  const { endpoint, keyInfo } = prepared;
   // 候选即将发请求：先补 model/资源/目标归属，失败/断开的 499 行也能定位上游。
   markCandidateSelected(activeAbortTracker(), {
     candidateIndex,

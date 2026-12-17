@@ -201,6 +201,11 @@ const COOKIE_ONLY_CASES = [
   ['POST', '/api/v1/mcp/tokens/1/actions/rotate'],
   ['POST', '/api/v1/mcp/servers/1/tokens'],
   ['POST', '/api/v1/mcp/aggregations/1/tokens'],
+  // 06-decision-01：MCP 聚合版本历史/恢复全部 Cookie-only
+  ['GET', '/api/v1/mcp/aggregations/1/versions'],
+  ['GET', '/api/v1/mcp/aggregations/1/versions/diff'],
+  ['GET', '/api/v1/mcp/aggregations/1/versions/1'],
+  ['POST', '/api/v1/mcp/aggregations/1/versions/1/actions/restore'],
 ];
 
 test('只读 PAT：GET 放行、写方法 403 且无副作用，写拒绝审计 reason=readonly', async (t) => {
@@ -1276,4 +1281,162 @@ test('06-01 PAT 共享 seam：403 forbidden + reason、readwrite 放行、60 秒
   const auditBefore = audits.length;
   await directPatOutcome(() => denyPatCookieOnly(context, directPatRequest()));
   assert.equal(audits.length, auditBefore, '60 秒窗口内同一拒绝只记首条审计，仍返回 403');
+});
+
+async function createVersionedRulesAggregate(ctx: PatContext) {
+  const aggregate = await createRulesAggregate(ctx, 'pat-version-token');
+  const ruleIds = JSON.parse(
+    (
+      ctx.db.prepare('SELECT rule_ids FROM aggregates WHERE id = ?').get(aggregate.id) as {
+        rule_ids: string;
+      }
+    ).rule_ids,
+  ) as number[];
+  const detail = await ctx.request('GET', `/api/v1/aggregates/${aggregate.id}`);
+  const saved = await ctx.request('PUT', `/api/v1/aggregates/${aggregate.id}`, {
+    headers: { 'if-match': detail.headers.etag },
+    body: {
+      name: aggregate.name,
+      config: { ruleType: 'proxy', behavior: 'domain', format: 'text' },
+      ruleIds,
+    },
+  });
+  assert.equal(saved.statusCode, 200, saved.body);
+  const aggregatePath = `/api/v1/aggregates/${aggregate.id}`;
+  const versions = json(await ctx.request('GET', `${aggregatePath}/versions`)).data as Array<{
+    id: number;
+    versionNo: number;
+  }>;
+  const v1 = versions.find((item) => item.versionNo === 1);
+  const v2 = versions.find((item) => item.versionNo === 2);
+  assert.ok(v1 && v2);
+  return { aggregatePath, v1, v2 };
+}
+
+async function createVersionedMcpAggregation(ctx: PatContext) {
+  const created = await ctx.request('POST', '/api/v1/mcp/aggregations', {
+    body: { name: 'PAT MCP Versions', slug: 'pat-mcp-versions' },
+  });
+  assert.equal(created.statusCode, 201, created.body);
+  const mcpId = Number(json(created).data.aggregation.id);
+  const updated = await ctx.request('PUT', `/api/v1/mcp/aggregations/${mcpId}`, {
+    body: { description: 'pat v2' },
+  });
+  assert.equal(updated.statusCode, 200, updated.body);
+  const mcpRevision = Number(json(updated).data.aggregation.revision);
+  const mcpBase = `/api/v1/mcp/aggregations/${mcpId}/versions`;
+  const list = await ctx.request('GET', mcpBase);
+  assert.equal(list.statusCode, 200, list.body);
+  const mcpV1 = (json(list).data as Array<{ id: number; versionNo: number }>).find(
+    (item) => item.versionNo === 1,
+  );
+  assert.ok(mcpV1);
+  return { mcpId, mcpBase, mcpV1, mcpRevision };
+}
+
+test('普通聚合版本 GET 权限：Cookie/读写/只读 200，匿名 401', async (t) => {
+  const ctx = await createPatContext(t);
+  const rw = await ctx.createToken({ name: 'W-ver-get', permission: 'readwrite' });
+  const ro = await ctx.createToken({ name: 'R-ver-get' });
+  const { aggregatePath, v1, v2 } = await createVersionedRulesAggregate(ctx);
+  const urls: string[] = [
+    `${aggregatePath}/versions`,
+    `${aggregatePath}/versions/${v1.id}`,
+    `${aggregatePath}/versions/diff?from=${v1.id}&to=${v2.id}`,
+  ];
+  for (const token of [ro.token, rw.token]) {
+    for (const url of urls) {
+      const response = await ctx.inject('GET', url, { headers: patAuth(token) });
+      assert.equal(response.statusCode, 200, `${url}: ${response.body}`);
+    }
+  }
+  for (const url of urls) {
+    assert.equal((await ctx.inject('GET', url)).statusCode, 401, `anon ${url}`);
+  }
+});
+
+test('普通聚合版本恢复权限：只读 403、匿名 401 不写入；读写与 Cookie 200', async (t) => {
+  const ctx = await createPatContext(t);
+  const rw = await ctx.createToken({ name: 'W-ver-restore', permission: 'readwrite' });
+  const ro = await ctx.createToken({ name: 'R-ver-restore' });
+  const { aggregatePath, v1, v2 } = await createVersionedRulesAggregate(ctx);
+  const restoreUrl = (id: number) => `${aggregatePath}/versions/${id}/actions/restore`;
+  const beforeEtag = (await ctx.request('GET', aggregatePath)).headers.etag;
+  const roRestore = await ctx.inject('POST', restoreUrl(v1.id), {
+    headers: { ...patAuth(ro.token), 'if-match': beforeEtag },
+    body: {},
+  });
+  assert.equal(roRestore.statusCode, 403, roRestore.body);
+  assert.equal(json(roRestore).error.code, 'forbidden');
+  const anonRestore = await ctx.inject('POST', restoreUrl(v1.id), {
+    headers: { 'if-match': beforeEtag },
+    body: {},
+  });
+  assert.equal(anonRestore.statusCode, 401, anonRestore.body);
+  assert.equal((await ctx.request('GET', aggregatePath)).headers.etag, beforeEtag);
+  const rwRestore = await ctx.inject('POST', restoreUrl(v1.id), {
+    headers: { ...patAuth(rw.token), 'if-match': beforeEtag },
+    body: {},
+  });
+  assert.equal(rwRestore.statusCode, 200, rwRestore.body);
+  const afterRwEtag = (await ctx.request('GET', aggregatePath)).headers.etag;
+  const cookieRestore = await ctx.request('POST', restoreUrl(v2.id), {
+    headers: { 'if-match': afterRwEtag },
+    body: {},
+  });
+  assert.equal(cookieRestore.statusCode, 200, cookieRestore.body);
+});
+
+test('MCP 聚合版本读取 Cookie-only：读写/只读 PAT 403，匿名 401', async (t) => {
+  const ctx = await createPatContext(t);
+  const rw = await ctx.createToken({ name: 'W-mcp-ver', permission: 'readwrite' });
+  const ro = await ctx.createToken({ name: 'R-mcp-ver' });
+  const { mcpBase, mcpV1 } = await createVersionedMcpAggregation(ctx);
+  const urls = [mcpBase, `${mcpBase}/diff`, `${mcpBase}/${mcpV1.id}`];
+  for (const token of [ro.token, rw.token]) {
+    for (const url of urls) {
+      const response = await ctx.inject('GET', url, { headers: patAuth(token) });
+      assert.equal(response.statusCode, 403, `${url}: ${response.body}`);
+      assert.equal(json(response).error.code, 'forbidden');
+    }
+  }
+  for (const url of urls) {
+    assert.equal((await ctx.inject('GET', url)).statusCode, 401, `anon ${url}`);
+  }
+});
+
+test('MCP 聚合版本恢复 Cookie-only：PAT 403/匿名 401 不写入，Cookie 200', async (t) => {
+  const ctx = await createPatContext(t);
+  const rw = await ctx.createToken({ name: 'W-mcp-restore', permission: 'readwrite' });
+  const ro = await ctx.createToken({ name: 'R-mcp-restore' });
+  const { mcpId, mcpBase, mcpV1, mcpRevision } = await createVersionedMcpAggregation(ctx);
+  const restoreUrl = `${mcpBase}/${mcpV1.id}/actions/restore`;
+  const revisionOf = () =>
+    Number(
+      (
+        ctx.db.prepare('SELECT revision FROM mcp_aggregations WHERE id = ?').get(mcpId) as {
+          revision: number;
+        }
+      ).revision,
+    );
+  for (const token of [ro.token, rw.token]) {
+    const response = await ctx.inject('POST', restoreUrl, {
+      headers: { ...patAuth(token), 'if-match': `"rev-${mcpRevision}"` },
+      body: {},
+    });
+    assert.equal(response.statusCode, 403, response.body);
+    assert.equal(json(response).error.code, 'forbidden');
+  }
+  const anon = await ctx.inject('POST', restoreUrl, {
+    headers: { 'if-match': `"rev-${mcpRevision}"` },
+    body: {},
+  });
+  assert.equal(anon.statusCode, 401);
+  assert.equal(revisionOf(), mcpRevision);
+  const cookie = await ctx.request('POST', restoreUrl, {
+    headers: { 'if-match': `"rev-${mcpRevision}"` },
+    body: {},
+  });
+  assert.equal(cookie.statusCode, 200, cookie.body);
+  assert.equal(revisionOf(), mcpRevision + 1);
 });

@@ -18,6 +18,7 @@ export interface AggregationDetailActions {
   onEdit: () => void;
   onToggleEnabled: (enabled: boolean) => void;
   onCheck: () => void;
+  onVersions: () => void;
   onDelete: () => void;
   onTools: () => void;
   onAddMember: () => void;
@@ -129,6 +130,7 @@ export function AggregationDetail(props: AggregationDetailProps) {
         onEdit={props.actions.onEdit}
         onToggleEnabled={props.actions.onToggleEnabled}
         onCheck={props.actions.onCheck}
+        onVersions={props.actions.onVersions}
       />
       <AggregationEndpointPanel aggregation={props.aggregation} />
       <AggregationStatsPanel aggregation={props.aggregation} members={props.members} />

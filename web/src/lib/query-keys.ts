@@ -49,10 +49,21 @@ export const queryKeys = {
   aggregate: (id: number | string) => ['aggregates', 'detail', String(id)] as const,
   aggregateProfilePreview: (id: number | string) =>
     ['aggregates', 'detail', String(id), 'profile-preview'] as const,
-  aggregateVersions: (id: number | string, page: number) =>
-    ['aggregates', 'versions', String(id), page] as const,
+  aggregateVersions: (id: number | string, params?: number | KeyParams) =>
+    withParams(
+      ['aggregates', 'versions', String(id), 'list'],
+      typeof params === 'number' ? { page: params } : params,
+    ),
+  aggregateVersionDetail: (id: number | string, versionId: number | string) =>
+    ['aggregates', 'versions', String(id), 'detail', String(versionId)] as const,
   aggregateVersionDiff: (id: number | string, from?: number, to?: number) =>
     ['aggregates', 'versions', String(id), 'diff', from ?? 0, to ?? 0] as const,
+  mcpAggregationVersions: (id: number | string, params?: KeyParams) =>
+    withParams(['mcp', 'aggregations', String(id), 'versions', 'list'], params),
+  mcpAggregationVersionDetail: (id: number | string, versionId: number | string) =>
+    ['mcp', 'aggregations', String(id), 'versions', 'detail', String(versionId)] as const,
+  mcpAggregationVersionDiff: (id: number | string, from?: number, to?: number) =>
+    ['mcp', 'aggregations', String(id), 'versions', 'diff', from ?? 0, to ?? 0] as const,
 
   subscriptions: ['subscriptions'] as const,
   subscription: (id: string) => ['subscriptions', 'detail', id] as const,
@@ -113,9 +124,12 @@ export const queryKeys = {
 
   traffic: (params?: KeyParams) => withParams(['logs', 'traffic'], params),
   accessLogs: (params?: KeyParams) => withParams(['logs', 'access'], params),
+  accessLogAttribution: (id: number | string) =>
+    ['logs', 'access', 'attribution', String(id)] as const,
   auditLogs: (params?: KeyParams) => withParams(['logs', 'audit'], params),
 
   aiUsage: (params?: KeyParams) => withParams(['ai', 'usage'], params),
+  aiUsageKeys: (params?: KeyParams) => withParams(['ai', 'usage-keys'], params),
   aiSamplingConfig: ['ai', 'sampling', 'config'] as const,
   aiSamplingSamples: (params?: KeyParams) => withParams(['ai', 'sampling', 'samples'], params),
   aiHolidays: ['ai', 'holidays'] as const,

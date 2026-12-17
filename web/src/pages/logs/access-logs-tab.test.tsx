@@ -7,6 +7,8 @@ import {
   makeAccessLog,
   makeAccessPage,
   makeAiAccessLog,
+  makeAttribution,
+  makeAttributionLegacy,
   makeSettingsResponse,
   makeTraffic,
 } from './logs-fixtures';
@@ -15,6 +17,7 @@ import { AccessLogsTab } from './access-logs-tab';
 
 const apiMocks = vi.hoisted(() => ({
   accessLogs: vi.fn(),
+  accessLogAttribution: vi.fn(),
   trafficStats: vi.fn(),
   settings: vi.fn(),
 }));
@@ -78,6 +81,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   apiMocks.trafficStats.mockResolvedValue(makeTraffic());
   apiMocks.accessLogs.mockResolvedValue(makeAccessPage({ items: [makeAccessLog()] }));
+  apiMocks.accessLogAttribution.mockResolvedValue(makeAttributionLegacy());
   apiMocks.settings.mockResolvedValue(makeSettingsResponse('90'));
 });
 
@@ -969,5 +973,269 @@ describe('访问日志访问密钥详情', () => {
     const sheet = await openDetail(makeAccessLog({ id: 401, targetName: '旧订阅' }));
     expect(detailMap(sheet)['访问密钥（聚合）']).toBeUndefined();
     expect(detailLabels(sheet)).not.toContain('access_key_id');
+  });
+});
+
+describe('访问日志归因筛选 · 显示与写入', () => {
+  it('仅 AI 显示错误类别与仅重试/仅主备切换，可写入 URL 并请求', async () => {
+    const user = userEvent.setup();
+    renderAccess('/logs?tab=access&kind=ai');
+    await waitFor(() => expect(apiMocks.accessLogs).toHaveBeenCalled());
+    const category = await screen.findByRole('combobox', { name: '错误类别' });
+    expect(category).toHaveTextContent('全部错误类别');
+    const retried = screen.getByRole('checkbox', { name: '仅重试' });
+    const failover = screen.getByRole('checkbox', { name: '仅主备切换' });
+    expect(retried).not.toBeChecked();
+    expect(failover).not.toBeChecked();
+    expect(retried.closest('label')).toHaveClass('min-h-10', 'max-lg:min-h-11');
+
+    await user.click(category);
+    await user.click(await screen.findByRole('option', { name: '上游鉴权失败（401/403）' }));
+    await waitFor(() =>
+      expect(lastAccessCall()).toEqual(
+        expect.objectContaining({ kind: 'ai', errorCategory: 'upstream_auth', page: 1 }),
+      ),
+    );
+    await user.click(retried);
+    await waitFor(() =>
+      expect(lastAccessCall()).toEqual(expect.objectContaining({ retried: true })),
+    );
+    await user.click(failover);
+    await waitFor(() =>
+      expect(lastAccessCall()).toEqual(expect.objectContaining({ failover: true })),
+    );
+
+    const location = screen.getByTestId('location').textContent || '';
+    expect(location).toContain('errorCategory=upstream_auth');
+    expect(location).toContain('retried=1');
+    expect(location).toContain('failover=1');
+    expect(screen.getByTestId('nav-type').textContent).toBe('PUSH');
+    expect(screen.getByRole('button', { name: '清除筛选（4）' })).toBeInTheDocument();
+  });
+
+  it('非 AI 类型隐藏归因筛选且不附带归因参数', async () => {
+    renderAccess(
+      '/logs?tab=access&kind=subscription&errorCategory=upstream_auth&retried=1&failover=1',
+    );
+    await waitFor(() => expect(apiMocks.accessLogs).toHaveBeenCalled());
+    expect(screen.queryByRole('combobox', { name: '错误类别' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: '仅重试' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: '仅主备切换' })).not.toBeInTheDocument();
+    const call = lastAccessCall()!;
+    expect(call.kind).toBe('subscription');
+    expect(call.errorCategory).toBeUndefined();
+    expect(call.retried).toBeUndefined();
+    expect(call.failover).toBeUndefined();
+  });
+});
+
+describe('访问日志归因筛选 · URL 恢复与清除', () => {
+  it('从 URL 恢复归因筛选并与现有筛选 AND，清除筛选一并删除', async () => {
+    const user = userEvent.setup();
+    apiMocks.accessLogs.mockResolvedValue(withAccessKeys(makeAccessPage()));
+    renderAccess(
+      '/logs?tab=access&range=30d&kind=ai&status=error&errorCategory=upstream_auth&retried=1&failover=1&accessKey=2&page=3',
+    );
+    await waitFor(() =>
+      expect(apiMocks.accessLogs).toHaveBeenCalledWith(
+        expect.objectContaining({
+          range: '30d',
+          kind: 'ai',
+          status: 'error',
+          errorCategory: 'upstream_auth',
+          retried: true,
+          failover: true,
+          accessKeyId: 2,
+          page: 3,
+        }),
+      ),
+    );
+    expect(await screen.findByRole('combobox', { name: '错误类别' })).toHaveTextContent(
+      '上游鉴权失败（401/403）',
+    );
+    expect(screen.getByRole('checkbox', { name: '仅重试' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: '仅主备切换' })).toBeChecked();
+    expect(screen.getByRole('button', { name: '清除筛选（7）' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: '清除筛选（7）' }));
+    await waitFor(() => expect(lastAccessCall()?.page).toBe(1));
+    const call = lastAccessCall()!;
+    expect(call.errorCategory).toBeUndefined();
+    expect(call.retried).toBeUndefined();
+    expect(call.failover).toBeUndefined();
+    expect(call.accessKeyId).toBeUndefined();
+    const location = screen.getByTestId('location').textContent || '';
+    for (const key of ['errorCategory=', 'retried=', 'failover=', 'accessKey=', 'page=']) {
+      expect(location).not.toContain(key);
+    }
+  });
+});
+
+describe('访问日志归因筛选 · 分页与参数清理', () => {
+  it('修改归因筛选回到第 1 页并清除 openAttribution', async () => {
+    const user = userEvent.setup();
+    apiMocks.accessLogs.mockResolvedValue(
+      makeAccessPage({ total: 120, page: 3, totalPages: 3, items: [makeAccessLog()] }),
+    );
+    renderAccess('/logs?tab=access&kind=ai&page=3&openAttribution=1');
+    await waitFor(() =>
+      expect(apiMocks.accessLogs).toHaveBeenCalledWith(expect.objectContaining({ page: 3 })),
+    );
+    await user.click(screen.getByRole('checkbox', { name: '仅重试' }));
+    await waitFor(() =>
+      expect(apiMocks.accessLogs).toHaveBeenCalledWith(
+        expect.objectContaining({ retried: true, page: 1 }),
+      ),
+    );
+    const location = screen.getByTestId('location').textContent || '';
+    expect(location).toContain('retried=1');
+    expect(location).not.toContain('page=3');
+    expect(location).not.toContain('openAttribution=');
+  });
+
+  it('非法归因 URL 值忽略并 replace 清理，不传给后端', async () => {
+    renderAccess(
+      '/logs?tab=access&kind=ai&errorCategory=bogus&retried=true&failover=0&openAttribution=0',
+    );
+    await waitFor(() => expect(apiMocks.accessLogs).toHaveBeenCalled());
+    const call = lastAccessCall()!;
+    expect(call.errorCategory).toBeUndefined();
+    expect(call.retried).toBeUndefined();
+    expect(call.failover).toBeUndefined();
+    await waitFor(() => {
+      const search = screen.getByTestId('location').textContent || '';
+      for (const key of ['errorCategory=', 'retried=', 'failover=', 'openAttribution=']) {
+        expect(search).not.toContain(key);
+      }
+    });
+    expect(screen.getByTestId('nav-type').textContent).toBe('REPLACE');
+  });
+
+  it('errorCategory=all 视为未筛选并清理 URL', async () => {
+    renderAccess('/logs?tab=access&kind=ai&errorCategory=all');
+    await waitFor(() => expect(apiMocks.accessLogs).toHaveBeenCalled());
+    expect(lastAccessCall()?.errorCategory).toBeUndefined();
+    await waitFor(() =>
+      expect(screen.getByTestId('location').textContent).not.toContain('errorCategory='),
+    );
+  });
+});
+
+describe('访问日志归因掩码', () => {
+  it('详情访问密钥行追加掩码，detail 兜底解析且不显示原始键', async () => {
+    const sheet = await openDetail(
+      makeAccessLog({
+        id: 601,
+        accessKeyId: 1,
+        accessKeyName: '主密钥',
+        accessKeyMask: '****abcd',
+        detail: { access_key_id: 1, access_key_name: '主密钥', access_key_mask: '****abcd' },
+      }),
+    );
+    expect(detailMap(sheet)['访问密钥（聚合）']).toBe('主密钥 (#1) · ****abcd');
+    expect(detailLabels(sheet)).not.toContain('access_key_mask');
+    cleanup();
+
+    const legacy = await openDetail(
+      makeAccessLog({
+        id: 602,
+        detail: { access_key_id: 2, access_key_name: '历史密钥', access_key_mask: '****wxyz' },
+      }),
+    );
+    expect(detailMap(legacy)['访问密钥（聚合）']).toBe('历史密钥 (#2) · ****wxyz');
+    expect(detailLabels(legacy)).not.toContain('access_key_mask');
+  });
+
+  it('列表访问密钥列显示掩码并向 title 追加掩码', async () => {
+    apiMocks.accessLogs.mockResolvedValue(
+      makeAccessPage({
+        items: [
+          makeAccessLog({
+            id: 603,
+            accessKeyId: 1,
+            accessKeyName: '主密钥',
+            accessKeyMask: '****abcd',
+          }),
+        ],
+      }),
+    );
+    renderAccess();
+    const table = await screen.findByTestId('access-logs-table');
+    await screen.findByText('****abcd');
+    const row = within(table)
+      .getAllByRole('row')
+      .find((node) => within(node).queryByText('主密钥'));
+    expect(within(row as HTMLElement).getByText('主密钥')).toHaveAttribute(
+      'title',
+      '主密钥 (#1) · ****abcd',
+    );
+  });
+});
+
+describe('openAttribution 采样跳转自动打开', () => {
+  it('单条 AI 命中自动打开详情并 replace 清理 openAttribution', async () => {
+    const user = userEvent.setup();
+    apiMocks.accessLogs.mockResolvedValue(
+      makeAccessPage({ items: [makeAiAccessLog({ id: 701 })] }),
+    );
+    apiMocks.accessLogAttribution.mockResolvedValue(makeAttribution());
+    renderAccess('/logs?tab=access&range=24h&accessQ=req-1&fromSample=1&openAttribution=1');
+
+    const sheet = await screen.findByTestId('sheet-access-log');
+    expect(within(sheet).getByText('访问日志详情')).toBeInTheDocument();
+    await waitFor(() => expect(apiMocks.accessLogAttribution).toHaveBeenCalledWith(701));
+    await waitFor(() => {
+      const search = screen.getByTestId('location').textContent || '';
+      expect(search).not.toContain('openAttribution');
+      expect(search).toContain('accessQ=req-1');
+      expect(search).toContain('fromSample=1');
+      expect(search).toContain('range=24h');
+    });
+    expect(screen.getByTestId('nav-type').textContent).toBe('REPLACE');
+
+    await user.click(within(sheet).getByRole('button', { name: '关闭' }));
+    await waitFor(() => expect(screen.queryByTestId('sheet-access-log')).not.toBeInTheDocument());
+    expect(screen.getAllByRole('button', { name: '查看访问日志 #701' }).length).toBeGreaterThan(0);
+  });
+
+  it('多条 AI 结果不自动打开但仍清理 openAttribution', async () => {
+    apiMocks.accessLogs.mockResolvedValue(
+      makeAccessPage({
+        items: [makeAiAccessLog({ id: 801 }), makeAiAccessLog({ id: 802 })],
+        total: 2,
+      }),
+    );
+    renderAccess('/logs?tab=access&accessQ=dup&openAttribution=1');
+    await waitFor(() => expect(apiMocks.accessLogs).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.getByTestId('location').textContent).not.toContain('openAttribution'),
+    );
+    expect(screen.queryByTestId('sheet-access-log')).not.toBeInTheDocument();
+    expect(apiMocks.accessLogAttribution).not.toHaveBeenCalled();
+  });
+});
+
+describe('openAttribution 不自动打开场景', () => {
+  it('0 条命中不自动打开，清理参数并沿用 fromSample 空态', async () => {
+    apiMocks.accessLogs.mockResolvedValue(makeAccessPage({ items: [], total: 0 }));
+    renderAccess('/logs?tab=access&accessQ=missing&fromSample=1&openAttribution=1');
+    expect(
+      (await screen.findAllByText('没有匹配的访问日志；该请求可能已超过访问日志保留期。')).length,
+    ).toBeGreaterThan(0);
+    await waitFor(() =>
+      expect(screen.getByTestId('location').textContent).not.toContain('openAttribution'),
+    );
+    expect(screen.queryByTestId('sheet-access-log')).not.toBeInTheDocument();
+    expect(apiMocks.accessLogAttribution).not.toHaveBeenCalled();
+  });
+
+  it('单条非 AI 日志不自动打开，仍清理参数', async () => {
+    apiMocks.accessLogs.mockResolvedValue(makeAccessPage({ items: [makeAccessLog({ id: 901 })] }));
+    renderAccess('/logs?tab=access&accessQ=sub&openAttribution=1');
+    await waitFor(() =>
+      expect(screen.getByTestId('location').textContent).not.toContain('openAttribution'),
+    );
+    expect(screen.queryByTestId('sheet-access-log')).not.toBeInTheDocument();
+    expect(apiMocks.accessLogAttribution).not.toHaveBeenCalled();
   });
 });

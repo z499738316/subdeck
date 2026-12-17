@@ -118,12 +118,13 @@ interface BuildSettingsAndAuthOptions {
 type RetentionCleanupResult = { deleted?: number; error?: unknown };
 type RetentionCleanupFn = () => RetentionCleanupResult | null | undefined;
 
-/** 默认版本保留清理：保存后立即按新策略清理资源版本与整包聚合版本两张表。 */
+/** 默认版本保留清理：保存后立即按新策略清理资源版本、普通聚合版本与 MCP 聚合版本。 */
 function defaultRetentionCleanup(db: PlatformDatabase): RetentionCleanupFn {
   return () => ({
     deleted:
       Number(cleanupVersionTable({ db }, 'resource_versions', 'resource_id')) +
-      Number(cleanupVersionTable({ db }, 'aggregate_versions', 'aggregate_id')),
+      Number(cleanupVersionTable({ db }, 'aggregate_versions', 'aggregate_id')) +
+      Number(cleanupVersionTable({ db }, 'mcp_aggregation_versions', 'aggregation_id')),
   });
 }
 

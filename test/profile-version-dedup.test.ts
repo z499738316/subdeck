@@ -101,15 +101,14 @@ async function restoreVersion(
     const current = await context.request('GET', `/api/v1/aggregates/${id}`);
     revision = json(current).data.revision as number;
   }
-  return context.request(
-    'POST',
-    `/api/v1/aggregates/${id}/profile/versions/${versionId}/actions/restore`,
-    { ifMatch: `"rev-${revision}"`, body: {} },
-  );
+  return context.request('POST', `/api/v1/aggregates/${id}/versions/${versionId}/actions/restore`, {
+    ifMatch: `"rev-${revision}"`,
+    body: {},
+  });
 }
 
 async function versionsOf(context: Context, id: number): Promise<VersionList> {
-  const response = await context.request('GET', `/api/v1/aggregates/${id}/profile/versions`);
+  const response = await context.request('GET', `/api/v1/aggregates/${id}/versions`);
   assert.equal(response.statusCode, 200, response.payload);
   return json(response) as VersionList;
 }

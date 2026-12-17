@@ -809,7 +809,7 @@ test('K1 390 键盘：Tab 顺序、焦点环 ≥2px、Space 切开关', async ({
   const toggle = card.getByRole('switch');
   await toggle.focus();
   const sequence: string[] = [];
-  for (let step = 0; step < 5; step += 1) {
+  for (let step = 0; step < 6; step += 1) {
     await page.keyboard.press('Tab');
     sequence.push(
       await page.evaluate(() => {
@@ -821,8 +821,9 @@ test('K1 390 键盘：Tab 顺序、焦点环 ≥2px、Space 切开关', async ({
   expect(sequence[0]).toContain(`复制受保护链接：${core.rulesProxy.name}`);
   expect(sequence[1]).toContain(`管理访问密钥 ${core.rulesProxy.name}`);
   expect(sequence[2]).toContain('规则格式');
-  expect(sequence[3]).toContain(`删除聚合 ${core.rulesProxy.name}`);
-  expect(sequence[4]).toContain('编辑');
+  expect(sequence[3]).toContain(`版本历史 ${core.rulesProxy.name}`);
+  expect(sequence[4]).toContain(`删除聚合 ${core.rulesProxy.name}`);
+  expect(sequence[5]).toContain('编辑');
   const outline = await page.evaluate(() => {
     const style = getComputedStyle(document.activeElement as Element);
     return { width: style.outlineWidth, style: style.outlineStyle };

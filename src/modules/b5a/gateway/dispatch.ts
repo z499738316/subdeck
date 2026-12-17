@@ -4,7 +4,6 @@
  */
 import { randomUUID } from 'node:crypto';
 import { isAggregateExpired } from '../../../shared/aggregate-expiry.js';
-import { HttpError } from '../../../infra/errors.js';
 import {
   AI_CORS_HEADERS,
   collectGatewayTokens,
@@ -18,7 +17,14 @@ import {
   sendOpenAiError,
 } from '../../ai-gateway/core.js';
 import { cleanKeyName } from '../../b3b/aggregates/access-keys/model.js';
-import { QUOTA_ERROR_CODES, createGatewayQuota } from './quota.js';
+import { logMaskFromHint } from '../../../shared/ai/attribution.js';
+import {
+  createAttributionTracker,
+  markAttributionError,
+  runWithAttributionTracker,
+  startAttribution,
+} from '../../ai-gateway/attribution-tracker.js';
+import { createAccessAdmission, createGatewayQuota } from './quota.js';
 import { createRequestLog } from './access-log.js';
 import type { AccessLogWriter, NodeResponseLike } from './access-log.js';
 import { createSendFailure } from './dispatch-errors.js';
@@ -75,55 +81,7 @@ const TOKEN_QUOTA_ROUTES = new Set([
   '/v1/moderations',
 ]);
 
-function quotaError(code: string, retryAfter: unknown) {
-  const seconds = Math.min(60, Math.max(1, Number(retryAfter) || 1));
-  const message =
-    code === QUOTA_ERROR_CODES.rpm
-      ? `访问密钥请求频率超限，请 ${seconds} 秒后重试`
-      : code === QUOTA_ERROR_CODES.tpm
-        ? `访问密钥 Token 速率超限，请 ${seconds} 秒后重试`
-        : '访问密钥并发超限，请 1 秒后重试';
-  return new HttpError(429, message, {
-    code,
-    headers: { ...AI_CORS_HEADERS, 'Retry-After': String(seconds) },
-    error: { code, retryAfter: seconds },
-  });
-}
-
-function enforceAccessQuota(gw: GatewayContext) {
-  const key = gw.accessKey;
-  if (!key || !key.quota || !key.quota.enabled) {
-    if (key) gw.quotaState.forget(key.id);
-    return null;
-  }
-  // 预算优先：配额启用时先做一次聚合预算预检；命中即返回预算错误。
-  try {
-    const block = gw.runtime.checkBudgetScope({
-      scopeType: 'aggregate',
-      scopeId: gw.aggregate?.id || 0,
-      name: gw.aggregate?.name || '',
-      budget: gw.aggregate?.config?.budget,
-      tokenBudget: true,
-    });
-    if (block) return gw.runtime.budgetHttpError(block);
-  } catch {
-    /* 预算检查异常按未命中处理，不阻断配额判定 */
-  }
-  const decision = gw.quotaState.checkAndAcquire({
-    keyId: key.id,
-    quota: key.quota,
-    checkTpm: Boolean(gw.quotaTokenRoute),
-  });
-  // 拒绝分支（ok=false）的三个 return 都带 code/retryAfter；这里的 '' 仅为类型收窄，不改变运行期。
-  if (!decision.ok) return quotaError(decision.code || '', decision.retryAfter);
-  const slot = decision.slot;
-  if (slot) {
-    const release = () => gw.quotaState.release(slot);
-    gw.res.once('finish', release);
-    gw.res.once('close', release);
-  }
-  return null;
-}
+const enforceAccessQuota = createAccessAdmission();
 
 function rawPathname(rawUrl: string) {
   const text = String(rawUrl ?? '');
@@ -343,7 +301,11 @@ function markAccessKey(gw: GatewayContext) {
   const key = gw.accessKey;
   if (!key) return;
   gw.log.setContext({
-    detail: { access_key_id: Number(key.id), access_key_name: cleanKeyName(key.name) || undefined },
+    detail: {
+      access_key_id: Number(key.id),
+      access_key_name: cleanKeyName(key.name) || undefined,
+      access_key_mask: logMaskFromHint(key.mask),
+    },
   });
   if (typeof gw.runtime.recordAccessKeyUsage === 'function') {
     gw.runtime.recordAccessKeyUsage(key.id);
@@ -390,10 +352,17 @@ async function handleTargetRequest(gw: GatewayContext) {
       gw.samplingCollector = null;
     }
   }
-  if (key && isQuotaCountedRoute(rest)) {
-    markAccessKey(gw);
+  if (isQuotaCountedRoute(rest)) {
+    startAttribution({
+      requestId: gw.requestId,
+      aggregateId: gw.aggregate?.id || 0,
+      aggregateName: gw.aggregate?.name || '',
+      aggregateSlug: gw.aggregate?.slug || '',
+    });
+    if (key) markAccessKey(gw);
     const rejection = enforceAccessQuota(gw);
     if (rejection) {
+      markAttributionError(rejection);
       gw.sendGatewayFailure(rejection);
       return;
     }
@@ -497,6 +466,17 @@ function ccBaseHeaders(requestId: string) {
   };
 }
 
+function sendDispatchError(res: NodeResponseLike, rawUrl: string, requestId: string) {
+  if (!res.headersSent) {
+    const target = parseTarget(rawPathname(rawUrl));
+    const extra = { ...AI_CORS_HEADERS, 'request-id': requestId, 'x-request-id': requestId };
+    if (target && isOpenAiInbound(target.rest)) sendOpenAiError(res, 500, '网关内部错误', extra);
+    else sendAnthropicError(res, 500, '网关内部错误', extra);
+  } else if (!res.writableEnded) {
+    res.end();
+  }
+}
+
 async function runDispatch(
   req: GatewayRequestLike,
   res: NodeResponseLike,
@@ -515,6 +495,8 @@ async function runDispatch(
     return;
   }
   const log = createRequestLog({ request: req, res, writer: accessLogWriter, now: runtime.now });
+  const attribution = createAttributionTracker();
+  log.setAttribution(attribution);
   log.setRequestId(requestId);
   log.setContext({
     kind: 'ai',
@@ -530,30 +512,25 @@ async function runDispatch(
   log.setLifecycle(tracker);
   tracker.enter();
   try {
-    await runWithAbortTracker(tracker, () =>
-      handleRootRequest({
-        req,
-        res,
-        rawUrl,
-        pathname: rawPathname(rawUrl),
-        requestId,
-        runtime,
-        log,
-        fastifyRequest,
-        quotaState: quota,
-        tracker,
-        sampling,
-      }),
+    await runWithAttributionTracker(attribution, () =>
+      runWithAbortTracker(tracker, () =>
+        handleRootRequest({
+          req,
+          res,
+          rawUrl,
+          pathname: rawPathname(rawUrl),
+          requestId,
+          runtime,
+          log,
+          fastifyRequest,
+          quotaState: quota,
+          tracker,
+          sampling,
+        }),
+      ),
     );
   } catch {
-    if (!res.headersSent) {
-      const target = parseTarget(rawPathname(rawUrl));
-      const extra = { ...AI_CORS_HEADERS, 'request-id': requestId, 'x-request-id': requestId };
-      if (target && isOpenAiInbound(target.rest)) sendOpenAiError(res, 500, '网关内部错误', extra);
-      else sendAnthropicError(res, 500, '网关内部错误', extra);
-    } else if (!res.writableEnded) {
-      res.end();
-    }
+    sendDispatchError(res, rawUrl, requestId);
   }
 }
 

@@ -8,11 +8,16 @@ import { toast } from '@/lib/toast';
 import { renderWithProviders } from '@/test/utils';
 import { asProfileConfig } from './profile-model';
 import { ProfileBaseSection } from './profile-sections';
-import { ProfileEditorFooter, ProfileEditorHeader } from './profile-editor-parts';
+import {
+  ProfileEditorFooter,
+  ProfileEditorDialogs,
+  ProfileEditorHeader,
+} from './profile-editor-parts';
 
 const apiMocks = vi.hoisted(() => ({
   aggregateLink: vi.fn(),
   aggregateKeys: vi.fn(),
+  aggregateVersions: vi.fn(),
 }));
 
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
@@ -27,6 +32,7 @@ beforeEach(() => {
   vi.mocked(copyText).mockResolvedValue({ ok: true });
   apiMocks.aggregateLink.mockReset();
   apiMocks.aggregateKeys.mockReset();
+  apiMocks.aggregateVersions.mockReset();
   vi.mocked(toast.success).mockReset();
   vi.mocked(toast.error).mockReset();
 });
@@ -102,7 +108,85 @@ describe('整包编辑器页头返回与禁用', () => {
       '/aggregates?kind=profile',
     );
   });
+});
 
+describe('整包编辑器页头版本入口', () => {
+  it('页头动作区的版本历史入口替换旧「历史」按钮并触发回调', () => {
+    const onHistory = vi.fn();
+    render(
+      <MemoryRouter>
+        <ProfileEditorHeader
+          aggregate={profileAggregate()}
+          draft={makeDraft()}
+          saving={false}
+          onHistory={onHistory}
+          onPreview={vi.fn()}
+          onSave={vi.fn()}
+        />
+      </MemoryRouter>,
+    );
+    const button = screen.getByTestId('action-open-versions');
+    expect(button).toHaveAccessibleName('版本历史');
+    expect(button).toHaveTextContent('版本历史');
+    expect(button.querySelector('svg')).not.toBeNull();
+    fireEvent.click(button);
+    expect(onHistory).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: '历史' })).toBeNull();
+  });
+});
+
+describe('整包编辑器页头版本弹窗', () => {
+  it('页面层弹窗使用通用版本弹窗并传递 draftDirty 与 onRestored', async () => {
+    const version = (overrides: Record<string, unknown> = {}) => ({
+      id: 11,
+      versionNo: 1,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      actor: 'admin',
+      source: 'manual',
+      sourceLabel: '保存',
+      contentBytes: 10,
+      contentHash: 'hash',
+      summary: {},
+      restoredFromVersionNo: null,
+      isCurrent: false,
+      ...overrides,
+    });
+    apiMocks.aggregateVersions.mockResolvedValue({
+      data: [version({ id: 12, versionNo: 2, isCurrent: true }), version()],
+      pagination: { page: 1, pageSize: 20, total: 2, totalPages: 1, hasMore: false },
+      meta: {
+        currentVersionId: 12,
+        currentVersionNo: 2,
+        retention: { count: 50, days: 180 },
+        note: '',
+      },
+    });
+    const onRestored = vi.fn();
+    renderWithProviders(
+      <ProfileEditorDialogs
+        aggregate={profileAggregate()}
+        historyOpen
+        onHistoryOpenChange={vi.fn()}
+        draftDirty
+        downloadOpen={false}
+        onDownloadOpenChange={vi.fn()}
+        conflictOpen={false}
+        onConflictOpenChange={vi.fn()}
+        saving={false}
+        onRestored={onRestored}
+        onConfirmDownload={vi.fn()}
+        onForceSave={vi.fn()}
+      />,
+    );
+    const dialog = await screen.findByTestId('dialog-version-history');
+    expect(within(dialog).getByRole('heading', { name: '测试整包 版本历史' })).toBeInTheDocument();
+    fireEvent.click(await within(dialog).findByRole('button', { name: '恢复 v1' }));
+    const confirm = await screen.findByRole('alertdialog');
+    expect(within(confirm).getByText('编辑器里未保存的修改会丢失。')).toBeInTheDocument();
+  });
+});
+
+describe('整包编辑器页头复制禁用', () => {
   it('无启用密钥时禁用复制并给出原因，不发起请求', () => {
     renderHeader(profileAggregate({ keyCount: 1, enabledKeyCount: 0 }));
     const button = screen.getByRole('button', { name: '复制受保护链接' });
@@ -224,6 +308,7 @@ function profileKeyView(overrides: Partial<AggregateKeyView> = {}): AggregateKey
     requestCount: 0,
     createdAt: '2026-12-01T12:00:00Z',
     quota: null,
+    budget: null,
     ...overrides,
   };
 }

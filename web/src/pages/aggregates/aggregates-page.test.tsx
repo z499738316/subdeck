@@ -17,6 +17,17 @@ const apiMocks = vi.hoisted(() => ({
   updateMcpAggregation: vi.fn(),
   deleteMcpAggregation: vi.fn(),
   checkMcpAggregation: vi.fn(),
+  aggregateVersions: vi.fn(),
+  aggregateVersion: vi.fn(),
+  aggregateVersionDiff: vi.fn(),
+  restoreAggregateVersion: vi.fn(),
+  aggregate: vi.fn(),
+  mcpAggregation: vi.fn(),
+  mcpAggregationVersions: vi.fn(),
+  mcpAggregationVersion: vi.fn(),
+  mcpAggregationVersionDiff: vi.fn(),
+  restoreMcpAggregationVersion: vi.fn(),
+  aggregateKeys: vi.fn(),
 }));
 
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
@@ -81,6 +92,7 @@ function mcpAggregation(overrides: Partial<McpAggregationView> = {}): McpAggrega
     expiredTokenCount: 0,
     revokedTokenCount: 0,
     members: [],
+    revision: 1,
     createdAt: '2026-11-01T00:00:00Z',
     updatedAt: '2026-11-10T00:00:00Z',
     ...overrides,
@@ -361,9 +373,127 @@ function statValue(label: string): string {
   return node.nextElementSibling?.textContent ?? '';
 }
 
+function versionListPayload(items: Array<Record<string, unknown>>) {
+  const current = items.find((item) => item.isCurrent === true);
+  return {
+    data: items,
+    pagination: {
+      page: 1,
+      pageSize: 20,
+      total: items.length,
+      totalPages: Math.max(1, Math.ceil(items.length / 20)),
+      hasMore: false,
+    },
+    meta: {
+      currentVersionId: current?.id ?? null,
+      currentVersionNo: current?.versionNo ?? null,
+      retention: { count: 50, days: 180 },
+      note: '版本只保存配置快照',
+    },
+  };
+}
+
+function versionItem(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 501,
+    versionNo: 1,
+    createdAt: '2026-12-01T00:00:00.000Z',
+    actor: 'admin',
+    source: 'manual',
+    sourceLabel: '保存',
+    contentBytes: 100,
+    contentHash: 'hash-1',
+    summary: { changed: ['config'] },
+    restoredFromVersionNo: null,
+    isCurrent: false,
+    ...overrides,
+  };
+}
+
+function mockAggregateVersionApis() {
+  apiMocks.aggregateVersions.mockResolvedValue(
+    versionListPayload([
+      versionItem({ id: 502, versionNo: 2, isCurrent: true }),
+      versionItem({ id: 501, versionNo: 1, isCurrent: false }),
+    ]),
+  );
+  apiMocks.aggregateVersion.mockResolvedValue({
+    data: {
+      ...versionItem(),
+      contentFormat: 'json',
+      content: '{}',
+      truncated: false,
+      redaction: true,
+      note: '',
+    },
+  });
+  apiMocks.aggregateVersionDiff.mockResolvedValue({
+    data: {
+      identical: false,
+      from: versionItem(),
+      to: versionItem({ id: 502, versionNo: 2 }),
+      fromText: '{}',
+      toText: '{"a":1}',
+      summary: { changed: ['config'] },
+      redaction: true,
+      note: '',
+      truncated: false,
+    },
+  });
+  apiMocks.restoreAggregateVersion.mockResolvedValue({
+    data: { aggregate: { id: 101, revision: 2 }, restoredFromVersionNo: 1 },
+  });
+  apiMocks.aggregate.mockResolvedValue({ data: aggregate({ revision: 2 }) });
+}
+
+function mockMcpVersionApis() {
+  apiMocks.mcpAggregationVersions.mockResolvedValue(
+    versionListPayload([versionItem({ id: 601, versionNo: 1, isCurrent: true })]),
+  );
+  apiMocks.mcpAggregationVersion.mockResolvedValue({
+    data: {
+      ...versionItem({ id: 601 }),
+      contentFormat: 'json',
+      content: '{}',
+      truncated: false,
+      redaction: true,
+      note: '',
+    },
+  });
+  apiMocks.mcpAggregationVersionDiff.mockResolvedValue({
+    data: {
+      identical: true,
+      from: versionItem({ id: 601 }),
+      to: versionItem({ id: 601 }),
+      fromText: '',
+      toText: '',
+      summary: { changed: [] },
+      redaction: true,
+      note: '',
+      truncated: false,
+    },
+  });
+  apiMocks.restoreMcpAggregationVersion.mockResolvedValue({
+    data: { aggregation: { id: 201, revision: 2 } },
+  });
+  apiMocks.mcpAggregation.mockResolvedValue({
+    data: { aggregation: mcpAggregation({ revision: 2 }) },
+  });
+}
+
+function mockVersionApis() {
+  mockAggregateVersionApis();
+  mockMcpVersionApis();
+  apiMocks.aggregateKeys.mockResolvedValue({
+    data: [],
+    meta: { max: 20, keyCount: 0, enabledKeyCount: 0 },
+  });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   mockLists();
+  mockVersionApis();
   apiMocks.subscriptions.mockResolvedValue({
     data: [],
     pagination: { page: 1, pageSize: 50, total: 0, totalPages: 1, hasMore: false },
@@ -941,6 +1071,62 @@ describe('聚合列表页服务端筛选与搜索', () => {
     await user.click(within(filtered).getByRole('button', { name: '清除筛选' }));
     await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/aggregates'));
     expect(await screen.findByTestId('card-substore-500')).toBeInTheDocument();
+  });
+});
+
+describe('聚合列表页版本历史入口', () => {
+  it('普通聚合卡片打开同一通用弹窗并加载 20/页列表', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const card = await screen.findByTestId('card-substore-101');
+    await user.click(within(card).getByTestId('action-versions-101'));
+    const dialog = await screen.findByTestId('dialog-version-history');
+    expect(within(dialog).getByRole('heading', { name: '聚合 A 版本历史' })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(apiMocks.aggregateVersions).toHaveBeenCalledWith(101, { page: 1, pageSize: 20 }),
+    );
+    expect(await within(dialog).findByText('v2')).toBeInTheDocument();
+  });
+
+  it('MCP 聚合卡片打开同一弹窗并走 MCP 版本接口', async () => {
+    const user = userEvent.setup();
+    renderPage('/aggregates?kind=mcp');
+    const card = await screen.findByTestId('card-mcp-201');
+    await user.click(within(card).getByTestId('action-versions-201'));
+    const dialog = await screen.findByTestId('dialog-version-history');
+    expect(
+      within(dialog).getByRole('heading', { name: 'MCP 聚合 C 版本历史' }),
+    ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(apiMocks.mcpAggregationVersions).toHaveBeenCalledWith(201, {
+        page: 1,
+        pageSize: 20,
+      }),
+    );
+    expect(apiMocks.aggregateVersions).not.toHaveBeenCalled();
+    expect(apiMocks.mcpAggregation).not.toHaveBeenCalled();
+  });
+
+  it('编辑弹窗打开版本历史传递 draftDirty，恢复成功后关闭编辑弹窗', async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const card = await screen.findByTestId('card-substore-101');
+    await user.click(within(card).getByTestId('action-edit-101'));
+    const editor = await screen.findByTestId('dialog-aggregate');
+    const nameInput = within(editor).getByLabelText(/名称/) as HTMLInputElement;
+    await user.type(nameInput, '改');
+    await user.click(within(editor).getByTestId('action-editor-versions'));
+    const dialog = await screen.findByTestId('dialog-version-history');
+    expect(within(dialog).getByRole('heading', { name: '聚合 A 版本历史' })).toBeInTheDocument();
+    await within(dialog).findByRole('button', { name: '恢复 v1' });
+    await user.click(within(dialog).getByRole('button', { name: '恢复 v1' }));
+    const confirm = await screen.findByRole('alertdialog');
+    expect(within(confirm).getByText('编辑器里未保存的修改会丢失。')).toBeInTheDocument();
+    await user.click(within(confirm).getByRole('checkbox'));
+    await user.click(within(confirm).getByRole('button', { name: '恢复此版本' }));
+    await waitFor(() => expect(apiMocks.restoreAggregateVersion).toHaveBeenCalledWith(101, 501, 1));
+    await waitFor(() => expect(screen.queryByTestId('dialog-aggregate')).toBeNull());
+    expect(screen.getByTestId('dialog-version-history')).toBeInTheDocument();
   });
 });
 

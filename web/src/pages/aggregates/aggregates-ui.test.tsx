@@ -161,6 +161,7 @@ function mcpAggregation(overrides: Partial<McpAggregationView> = {}): McpAggrega
     expiredTokenCount: 0,
     revokedTokenCount: 0,
     members: [],
+    revision: 1,
     createdAt: '2026-11-01T00:00:00Z',
     updatedAt: '2026-11-10T00:00:00Z',
     ...overrides,
@@ -622,7 +623,7 @@ describe('AggregateCard 统一标准卡', () => {
     const right = actions.querySelector('.sd-card-actions-right')!;
     expect(
       [...left.querySelectorAll('[data-testid]')].map((node) => node.getAttribute('data-testid')),
-    ).toEqual(['action-keys-12', 'action-formats-12']);
+    ).toEqual(['action-keys-12', 'action-formats-12', 'action-versions-12']);
     expect([...right.children].map((node) => node.getAttribute('data-testid'))).toEqual([
       'action-delete-12',
       'action-edit-12',
@@ -841,6 +842,41 @@ describe('AggregateGrid 统一网格', () => {
     for (const index of [2, 3, 8, 9]) {
       expect(grid.children[index].className).toBe(grid.children[0].className);
     }
+  });
+});
+
+describe('AggregateGrid 版本历史入口', () => {
+  it('普通卡片与 MCP 卡片都把版本历史入口回调透传给页面', () => {
+    const onVersions = vi.fn();
+    const container = mount(
+      <MemoryRouter>
+        <AggregateGrid
+          {...gridProps({
+            aggregates: [aggregate({ id: 101 })],
+            onVersions,
+          })}
+        />
+      </MemoryRouter>,
+    );
+    click(container.querySelector('[data-testid="action-versions-101"]')!);
+    expect(onVersions).toHaveBeenCalledWith(expect.objectContaining({ id: 101 }));
+
+    const onMcpVersions = vi.fn();
+    const mcpContainer = mount(
+      <MemoryRouter>
+        <AggregateGrid
+          {...gridProps({
+            kind: 'mcp',
+            mcpAggregations: [mcpAggregation()],
+            onMcpVersions,
+          })}
+        />
+      </MemoryRouter>,
+    );
+    const versions = mcpContainer.querySelector('[data-testid="action-versions-201"]')!;
+    expect(versions).toHaveAccessibleName('版本历史 聚合 C');
+    click(versions);
+    expect(onMcpVersions).toHaveBeenCalledWith(expect.objectContaining({ id: 201 }));
   });
 });
 
@@ -1095,6 +1131,7 @@ function mountMcpCard(overrides: Partial<React.ComponentProps<typeof Aggregation
     onDelete: vi.fn(),
     onCheck: vi.fn(),
     onToggleEnabled: vi.fn(),
+    onVersions: vi.fn(),
   };
   const container = mount(
     <MemoryRouter>
@@ -1133,6 +1170,18 @@ describe('AggregationCard MCP 关键操作', () => {
     expect(del).toHaveAccessibleName('删除 MCP 聚合 聚合 C');
     const edit = container.querySelector('[data-testid="action-edit-201"]')!;
     expect(edit).toHaveAccessibleName('编辑 MCP 聚合 聚合 C');
+    const versions = container.querySelector('[data-testid="action-versions-201"]')!;
+    expect(versions).toHaveAccessibleName('版本历史 聚合 C');
+    expect(versions).toHaveAttribute('title', '版本历史');
+    const leftActionIds = [
+      ...container.querySelector('.sd-card-actions-left')!.querySelectorAll('[data-testid]'),
+    ].map((node) => node.getAttribute('data-testid'));
+    expect(leftActionIds).toEqual([
+      'action-copy-201',
+      'action-check-201',
+      'action-manage-201',
+      'action-versions-201',
+    ]);
     const toggle = container.querySelector('[data-testid="action-toggle-201"]')!;
     expect(toggle).toHaveAccessibleName('停用 MCP 聚合 聚合 C');
 
@@ -1142,13 +1191,17 @@ describe('AggregationCard MCP 关键操作', () => {
     expect(callbacks.onEdit).toHaveBeenCalledWith(expect.objectContaining({ id: 201 }));
     click(del);
     expect(callbacks.onDelete).toHaveBeenCalledWith(expect.objectContaining({ id: 201 }));
+    click(versions);
+    expect(callbacks.onVersions).toHaveBeenCalledWith(expect.objectContaining({ id: 201 }));
     click(toggle);
     expect(callbacks.onToggleEnabled).toHaveBeenCalledWith(
       expect.objectContaining({ id: 201 }),
       false,
     );
   });
+});
 
+describe('AggregationCard MCP 加载状态', () => {
   it('shows checking and updating loading states while requests run', () => {
     const checking = mountMcpCard({ checking: true }).container;
     const check = checking.querySelector('[data-testid="action-check-201"]')!;
@@ -1264,6 +1317,7 @@ function profileKeyView(overrides: Partial<AggregateKeyView> = {}): AggregateKey
     requestCount: 0,
     createdAt: '2026-12-01T12:00:00Z',
     quota: null,
+    budget: null,
     ...overrides,
   };
 }

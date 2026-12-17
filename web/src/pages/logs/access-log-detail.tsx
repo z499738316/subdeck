@@ -8,6 +8,7 @@ import {
 import { formatBytes, formatDateTime, formatNumber } from '@/lib/format';
 import { accessKindLabel } from './logs-labels';
 import { accessKeyLabel, type AccessLog } from './log-model';
+import { AttributionSection } from './attribution-detail';
 
 const HANDLED_KEYS = new Set([
   'model',
@@ -23,6 +24,9 @@ const HANDLED_KEYS = new Set([
   'resource_slug',
   'access_key_id',
   'access_key_name',
+  'access_key_mask',
+  'accessKeyMask',
+  'attribution',
   'error',
   'stream_error',
   'no_usage_from_upstream',
@@ -316,7 +320,7 @@ function extraRows(detail: Record<string, unknown>): [string, string][] {
 }
 
 function accessKeyRow(log: AccessLog): DetailRow | null {
-  const label = accessKeyLabel(log.accessKeyId, log.accessKeyName);
+  const label = accessKeyLabel(log.accessKeyId, log.accessKeyName, log.accessKeyMask);
   return label ? ['访问密钥（聚合）', label] : null;
 }
 
@@ -344,6 +348,22 @@ function detailRows(log: AccessLog): [string, string][] {
   return rows;
 }
 
+function AccessLogFields({ log }: { log: AccessLog }) {
+  return (
+    <section className="flex min-w-0 flex-col gap-2">
+      <h2 className="text-label font-semibold text-text">日志字段</h2>
+      <dl className="grid grid-cols-1 gap-y-2 text-body md:grid-cols-[auto_minmax(0,1fr)] md:gap-x-3">
+        {detailRows(log).map(([label, value]) => (
+          <div key={label} className="flex min-w-0 flex-col gap-0.5 md:contents">
+            <dt className="text-meta text-muted">{label}</dt>
+            <dd className="min-w-0 break-words font-mono text-meta text-text-soft">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  );
+}
+
 export function AccessLogDetail({
   log,
   onOpenChange,
@@ -366,18 +386,12 @@ export function AccessLogDetail({
             </p>
           ) : null}
         </DialogHeader>
-        <DialogBody>
+        <DialogBody className="flex flex-col gap-5">
           {log ? (
-            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 text-body">
-              {detailRows(log).map(([label, value]) => (
-                <div key={label} className="contents">
-                  <dt className="text-meta text-muted">{label}</dt>
-                  <dd className="min-w-0 break-words font-mono text-meta text-text-soft">
-                    {value}
-                  </dd>
-                </div>
-              ))}
-            </dl>
+            <>
+              {log.kind === 'ai' ? <AttributionSection key={log.id} logId={log.id} /> : null}
+              <AccessLogFields log={log} />
+            </>
           ) : null}
         </DialogBody>
       </DialogContent>

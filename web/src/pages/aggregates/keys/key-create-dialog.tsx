@@ -5,6 +5,7 @@
 import * as React from 'react';
 import type { AggregateKeyCreate } from '@/lib/contracts/generated';
 import { ApiError, errorMessage } from '@/lib/errors';
+import { emptyRowBudget } from '@/lib/ai-model-budget';
 import {
   Dialog,
   DialogBody,
@@ -18,13 +19,16 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { FormField } from '@/components/common/form-field';
 import { SecretField } from '@/components/common/secret-field';
+import { KeyBudgetFields } from './key-budget-fields';
 import { KeyQuotaFields } from './key-quota-fields';
 import {
   KEY_NAME_MAX,
   KEY_REMARK_MAX,
   emptyKeyForm,
+  keyBudgetPayload,
   mapKeyFieldErrors,
   quotaPayload,
+  unmappedKeyFieldMessages,
   validateKeyForm,
   type KeyFormErrors,
   type KeyFormValues,
@@ -119,13 +123,25 @@ function KeyCreateBody({ values, errors, isAi, pending, onChange }: FieldsProps)
       <KeyRemarkField values={values} errors={errors} pending={pending} onChange={onChange} />
       <KeyValueField values={values} errors={errors} onChange={onChange} />
       {isAi ? (
-        <KeyQuotaFields
-          value={values.quota}
-          errors={errors}
-          idPrefix="key-create"
-          disabled={pending}
-          onChange={(quota) => onChange({ quota })}
-        />
+        <>
+          <KeyQuotaFields
+            value={values.quota}
+            errors={errors}
+            idPrefix="key-create"
+            disabled={pending}
+            onChange={(quota) => onChange({ quota })}
+          />
+          <KeyBudgetFields
+            value={values.budget}
+            errors={errors}
+            idPrefix="key-create"
+            disabled={pending}
+            hasExisting={false}
+            cleared={values.budgetCleared}
+            onChange={(budget) => onChange({ budget, budgetCleared: false })}
+            onClear={() => onChange({ budget: emptyRowBudget(), budgetCleared: true })}
+          />
+        </>
       ) : null}
     </>
   );
@@ -168,15 +184,25 @@ function useKeyCreateSubmit(options: {
         name: values.name.trim(),
         remark: values.remark.trim(),
         value: values.value.trim() || undefined,
-        ...(isAi ? { quota: quotaPayload(values.quota) } : {}),
+        ...(isAi
+          ? {
+              quota: quotaPayload(values.quota),
+              budget: keyBudgetPayload(values.budget, values.budgetCleared),
+            }
+          : {}),
       });
     } catch (err) {
-      const mapped = mapKeyFieldErrors(err instanceof ApiError ? err.fieldErrors : []);
-      if (err instanceof ApiError && err.status === 409 && !mapped.name) {
+      const apiError = err instanceof ApiError ? err : null;
+      const fieldErrors = apiError ? apiError.fieldErrors : [];
+      const mapped = mapKeyFieldErrors(fieldErrors);
+      if (apiError && apiError.status === 409 && !mapped.name) {
         mapped.name = '同名密钥已存在';
       }
+      const unknown = unmappedKeyFieldMessages(fieldErrors);
       form.setErrors(mapped);
-      form.setFormError(Object.keys(mapped).length ? '' : errorMessage(err));
+      form.setFormError(
+        unknown.join('；') || (Object.keys(mapped).length ? '' : errorMessage(err)),
+      );
     }
   };
 }

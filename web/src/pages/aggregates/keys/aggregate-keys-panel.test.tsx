@@ -36,6 +36,7 @@ function keyView(overrides: Partial<AggregateKeyView> = {}): AggregateKeyView {
     requestCount: 0,
     createdAt: '2026-12-01T12:00:00Z',
     quota: null,
+    budget: null,
     ...overrides,
   };
 }
@@ -395,6 +396,38 @@ describe('访问密钥面板操作 · 复制与结果', () => {
     );
     expect(await screen.findByTestId('dialog-key-secret')).not.toBeNull();
     expect(screen.getByRole('heading', { name: '密钥创建成功' })).not.toBeNull();
+  });
+});
+
+describe('访问密钥面板操作 · AI 限额与刷新', () => {
+  it('AI 聚合新建密钥提交限额分区配置', async () => {
+    renderPanel({ kind: 'ai' });
+    await screen.findByTestId('keys-list');
+    fireEvent.click(screen.getByTestId('keys-create'));
+    const dialog = await screen.findByTestId('dialog-key-create');
+    fireEvent.change(within(dialog).getByLabelText(/^名称/), { target: { value: '平板' } });
+    fireEvent.click(within(dialog).getByRole('switch', { name: '启用密钥限额' }));
+    fireEvent.change(within(dialog).getByLabelText(/^每日 Token 上限/), {
+      target: { value: '1000' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: '创建密钥' }));
+    await waitFor(() =>
+      expect(apiMocks.createAggregateKey).toHaveBeenCalledWith(
+        33,
+        expect.objectContaining({
+          name: '平板',
+          budget: {
+            enabled: true,
+            dailyTokens: 1000,
+            monthlyTokens: null,
+            dailyCost: null,
+            monthlyCost: null,
+            softPercent: 80,
+            hardAction: 'reject',
+          },
+        }),
+      ),
+    );
   });
 
   it('刷新按钮重新请求列表', async () => {

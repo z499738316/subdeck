@@ -3,6 +3,7 @@ import { MAX_UPSTREAM_BYTES } from '../constants.js';
 import { runtimeTimeout } from '../http.js';
 import { AiUpstreamError } from '../errors.js';
 import { NONCHAT_ENTRIES, buildNonChatCandidates, targetPool } from './candidates.js';
+import { planAttributionCandidates, recordAttributionSkipped } from '../attribution-tracker.js';
 import { attemptNonChatResource } from './nonchat-attempt.js';
 import type { AiModelResource, AiModelRow } from '../../../types/ai.js';
 
@@ -207,6 +208,8 @@ function resolveNonChatList(ctx: NonChatContext): NonChatCandidate[] {
     now: ctx.runtime.now(),
     lookupResource: ctx.runtime.lookupResource,
     state: ctx.runtime.state,
+    onSkipped: (entry, reason) =>
+      recordAttributionSkipped(entry, reason, { clientModel: ctx.model }),
   });
 }
 
@@ -272,6 +275,7 @@ export async function requestNonChatWithFailover(
   if (!ctx.runtime) throw new Error('requestNonChatWithFailover 需要注入 gateway runtime');
   if (ctx.checkBudget) ctx.runtime.assertAggregateBudget(aggregate);
   ctx.list = resolveNonChatList(ctx);
+  planAttributionCandidates(ctx.list, { clientModel: ctx.model });
   for (const [index, candidate] of ctx.list.entries()) {
     const outcome = await attemptNonChatResource(ctx, candidate, index + 1);
     if (outcome) return outcome;

@@ -133,6 +133,7 @@ test('路由：四个新接口全部 Cookie-only、无 auth/csrf 豁免、迁移
     '006_monitoring_assertions_events.sql',
     '007_ai_request_samples.sql',
     '008_remove_unused_columns.sql',
+    '009_key_budgets_mcp_versions.sql',
   ]);
 });
 

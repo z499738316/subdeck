@@ -8,12 +8,20 @@ import {
 import { api } from '@/lib/api';
 import type {
   AccessLogQuery,
+  AiUsageKeysQuery,
   AiUsageQuery,
   AuditLogQuery,
   NotificationDeliveryListResponse,
 } from '@/lib/contracts/generated';
 import { invalidateByResource, queryKeys } from '@/lib/query-keys';
-import { parseAccessPage, parseAiUsage, parseAuditPage, parseNotifyPage } from './log-model';
+import {
+  parseAccessPage,
+  parseAiKeyUsage,
+  parseAiUsage,
+  parseAuditPage,
+  parseNotifyPage,
+} from './log-model';
+import { parseAccessLogAttribution } from './attribution-model';
 import { parseTraffic } from './traffic-model';
 
 const STALE = 30_000;
@@ -38,6 +46,16 @@ export function useAccessLogs(params: AccessLogQuery, enabled = true) {
   });
 }
 
+export function useAccessLogAttribution(id: number, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.accessLogAttribution(id),
+    queryFn: () => api.accessLogAttribution(id),
+    select: parseAccessLogAttribution,
+    enabled,
+    staleTime: STALE,
+  });
+}
+
 export function useAuditLogs(params: AuditLogQuery, enabled = true) {
   return useQuery({
     queryKey: queryKeys.auditLogs(params),
@@ -53,6 +71,16 @@ export function useAiUsage(params: AiUsageQuery, enabled = true) {
     queryKey: queryKeys.aiUsage(params),
     queryFn: () => api.aiUsage({ ...params }),
     select: parseAiUsage,
+    enabled,
+    staleTime: STALE,
+  });
+}
+
+export function useAiUsageKeys(params: AiUsageKeysQuery, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.aiUsageKeys(params),
+    queryFn: () => api.aiUsageKeys({ ...params }),
+    select: parseAiKeyUsage,
     enabled,
     staleTime: STALE,
   });

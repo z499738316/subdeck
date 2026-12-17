@@ -23,7 +23,7 @@ import { ProfileRulesSection, ProfileSubscriptionsSection } from './profile-list
 import { ruleOptions } from './profile-list-model';
 import { ProfileGroupsSection } from './profile-groups-section';
 import { ProfilePreviewSection } from './profile-preview-section';
-import { ProfileVersionDialog } from './profile-version-dialog';
+import { AggregateVersionDialog } from './aggregate-version-dialog';
 import { Alert, InlineNote } from './ui-bits';
 import type { ProfileDraft } from './profile-editor-state';
 import { useAggregateLinkCopy } from './use-aggregate-link-copy';
@@ -44,9 +44,9 @@ function profileHeaderActions({
 }) {
   return (
     <>
-      <Button variant="ghost" size="sm" onClick={onHistory}>
+      <Button variant="ghost" size="sm" onClick={onHistory} data-testid="action-open-versions">
         <History aria-hidden className="size-4" />
-        历史
+        版本历史
       </Button>
       <ProtectedCopyButton
         copy={copy}
@@ -374,23 +374,29 @@ function profileHistoryLayers({
   aggregate,
   historyOpen,
   onHistoryOpenChange,
+  draftDirty,
   onRestored,
 }: {
   aggregate: AggregateDetail;
   historyOpen: boolean;
   onHistoryOpenChange: (open: boolean) => void;
+  draftDirty?: boolean;
   onRestored: () => void;
 }) {
   return (
-    <>
-      <ProfileVersionDialog
-        open={historyOpen}
-        onOpenChange={onHistoryOpenChange}
-        aggregateId={aggregate.id}
-        revision={aggregate.revision}
-        onRestored={onRestored}
-      />
-    </>
+    <AggregateVersionDialog
+      open={historyOpen}
+      onOpenChange={onHistoryOpenChange}
+      scope="aggregate"
+      target={{
+        id: aggregate.id,
+        name: aggregate.name,
+        revision: aggregate.revision,
+        kind: aggregate.kind,
+      }}
+      draftDirty={draftDirty}
+      onRestored={onRestored}
+    />
   );
 }
 
@@ -441,6 +447,7 @@ export function ProfileEditorDialogs({
   aggregate,
   historyOpen,
   onHistoryOpenChange,
+  draftDirty,
   downloadOpen,
   onDownloadOpenChange,
   conflictOpen,
@@ -454,6 +461,7 @@ export function ProfileEditorDialogs({
   aggregate: AggregateDetail;
   historyOpen: boolean;
   onHistoryOpenChange: (open: boolean) => void;
+  draftDirty?: boolean;
   downloadOpen: boolean;
   onDownloadOpenChange: (open: boolean) => void;
   conflictOpen: boolean;
@@ -470,6 +478,7 @@ export function ProfileEditorDialogs({
         aggregate,
         historyOpen,
         onHistoryOpenChange,
+        draftDirty,
         onRestored,
       })}
       {profileConfirmLayers({

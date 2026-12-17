@@ -19,6 +19,7 @@ const THEMES = ['light', 'dark'];
 const EXPECTED_COMBOS = PAGES.length * WIDTHS.length * THEMES.length;
 // 每个组合必须复测的交互状态（与 e2e/ui-check/layout.uicheck.ts 的 states 保持一致）。
 const EXPECTED_STATES: Record<string, string[]> = {
+  '#/aggregates': ['访问密钥弹窗', '版本历史弹窗'],
   '#/logs': ['数据表展开'],
   '#/settings': ['渠道编辑弹窗'],
 };

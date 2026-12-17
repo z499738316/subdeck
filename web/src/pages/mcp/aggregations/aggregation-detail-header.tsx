@@ -1,4 +1,13 @@
-import { Download, HeartPulse, KeyRound, Pencil, RefreshCw, Users, Wrench } from 'lucide-react';
+import {
+  Download,
+  HeartPulse,
+  History,
+  KeyRound,
+  Pencil,
+  RefreshCw,
+  Users,
+  Wrench,
+} from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
@@ -31,6 +40,7 @@ interface HeaderActionsProps {
   onEdit: () => void;
   onToggleEnabled: (enabled: boolean) => void;
   onCheck: () => void;
+  onVersions: () => void;
 }
 
 function AggregationHeaderActions({
@@ -41,6 +51,7 @@ function AggregationHeaderActions({
   onEdit,
   onToggleEnabled,
   onCheck,
+  onVersions,
 }: HeaderActionsProps) {
   const link = aggregationLink(aggregation);
   return (
@@ -67,6 +78,10 @@ function AggregationHeaderActions({
       <Button size="sm" variant="secondary" loading={checking} onClick={onCheck}>
         <RefreshCw aria-hidden className="size-3.5" />
         检查聚合
+      </Button>
+      <Button size="sm" variant="secondary" onClick={onVersions} data-testid="action-mcp-versions">
+        <History aria-hidden className="size-3.5" />
+        版本历史
       </Button>
       <label
         htmlFor="aggregation-enabled"

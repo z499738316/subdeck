@@ -199,6 +199,201 @@ test('AI 用量：分页/meta/排序/严格参数/GET 不写计数', async (t) =
   await assertUsageReadOnly(ctx, before);
 });
 
+type KeyDb = {
+  prepare(sql: string): { run(...params: unknown[]): { lastInsertRowid: number | bigint } };
+};
+
+function insertTestAccessKey(
+  db: KeyDb,
+  input: {
+    aggregateId: number;
+    name: string;
+    enabled?: number;
+    keyHint?: string;
+    budget?: Record<string, unknown> | null;
+  },
+): number {
+  const now = new Date().toISOString();
+  const info = db
+    .prepare(
+      `INSERT INTO aggregate_access_keys
+         (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled, is_legacy,
+          budget_json, created_at, updated_at)
+       VALUES (?, ?, '', 'cipher', ?, ?, ?, 0, ?, ?, ?)`,
+    )
+    .run(
+      input.aggregateId,
+      input.name,
+      input.keyHint || '',
+      `digest-${input.name}-${Math.random().toString(36).slice(2)}`,
+      input.enabled === undefined ? 1 : input.enabled,
+      input.budget ? JSON.stringify(input.budget) : null,
+      now,
+      now,
+    );
+  return Number(info.lastInsertRowid);
+}
+
+function seedScopeKeyAggregates(ctx: B3cContext) {
+  const aggId = seedAggregate(ctx.db, {
+    name: 'AI 密钥聚合',
+    config: { budget: { enabled: true, dailyCost: 10 } },
+  });
+  seedAiModel(ctx.db, { name: '密钥模型', budget: { enabled: true, dailyCost: 5 } });
+  const nonAi = seedAggregate(ctx.db, { name: '非 AI 聚合', kind: 'rules' });
+  return { aggId, nonAi };
+}
+
+function seedScopeKeyKeys(ctx: B3cContext, aggId: number, nonAi: number) {
+  const keyA = insertTestAccessKey(ctx.db, {
+    aggregateId: aggId,
+    name: '密钥一',
+    enabled: 1,
+    keyHint: 'abcd****wxyz',
+    budget: {
+      enabled: true,
+      dailyTokens: 1000,
+      dailyCost: 10,
+      softPercent: 80,
+      hardAction: 'reject',
+    },
+  });
+  const keyB = insertTestAccessKey(ctx.db, {
+    aggregateId: aggId,
+    name: '停用密钥',
+    enabled: 0,
+    keyHint: '****',
+    budget: { enabled: true, dailyCost: 5, softPercent: 50, hardAction: 'warn' },
+  });
+  const keyF = insertTestAccessKey(ctx.db, {
+    aggregateId: aggId,
+    name: '预算停用密钥',
+    enabled: 1,
+    keyHint: '9999****8888',
+    budget: { enabled: false, dailyCost: 7 },
+  });
+  insertTestAccessKey(ctx.db, { aggregateId: aggId, name: '无预算密钥', enabled: 1 });
+  insertTestAccessKey(ctx.db, { aggregateId: aggId, name: '空预算密钥', enabled: 1, budget: {} });
+  insertTestAccessKey(ctx.db, {
+    aggregateId: nonAi,
+    name: '非 AI 密钥',
+    enabled: 1,
+    budget: { enabled: true, dailyCost: 5 },
+  });
+  return { keyA, keyB, keyF };
+}
+
+function seedScopeKeyCounters(ctx: B3cContext, keyA: number, keyB: number, periodKey: string) {
+  seedUsageCounter(ctx.db, {
+    scopeType: 'key',
+    scopeId: keyA,
+    periodKey,
+    values: { tokensIn: 100, tokensOut: 50, requests: 3, billableRequests: 2, cost: 0.5 },
+  });
+  seedUsageCounter(ctx.db, {
+    scopeType: 'key',
+    scopeId: keyB,
+    periodKey,
+    values: { cost: 4, costUnknown: 1, requests: 1 },
+  });
+}
+
+function assertScopeKeyMainRow(body: UsageBody, aggId: number, keyA: number, periodKey: string) {
+  assert.equal(body.meta.scope, 'key');
+  assert.equal(body.meta.period, 'day');
+  assert.equal(body.data.length, 3);
+  const rowA = body.data.find((row: UsageItem) => row.keyId === keyA);
+  assert.ok(rowA);
+  assert.equal(rowA.scope, 'key');
+  assert.equal(rowA.scopeId, keyA);
+  assert.equal(rowA.name, '密钥一');
+  assert.equal(rowA.keyName, '密钥一');
+  assert.equal(rowA.aggregateId, aggId);
+  assert.equal(rowA.aggregateName, 'AI 密钥聚合');
+  assert.equal(rowA.keyMask, '****wxyz');
+  assert.equal(rowA.keyEnabled, true);
+  assert.equal(rowA.enabled, true);
+  assert.equal(rowA.active, true);
+  assert.equal(rowA.hardAction, 'reject');
+  assert.equal(rowA.softPercent, 80);
+  assert.deepEqual(rowA.limits, { tokens: 1000, cost: 10 });
+  assert.equal(rowA.tokenBudgetApplicable, true);
+  assert.equal(rowA.tokensIn, 100);
+  assert.equal(rowA.tokensOut, 50);
+  assert.equal(rowA.tokens, 150);
+  assert.equal(rowA.requests, 3);
+  assert.equal(rowA.billableRequests, 2);
+  assert.equal(rowA.cost, 0.5);
+  assert.equal(rowA.costUnknown, 0);
+  assert.equal(typeof rowA.percent, 'number');
+  assert.ok(rowA.prediction);
+  assert.equal(rowA.periodKey, periodKey);
+}
+
+function assertScopeKeyOtherRows(body: UsageBody, keyB: number, keyF: number) {
+  const rowB = body.data.find((row: UsageItem) => row.keyId === keyB);
+  assert.ok(rowB);
+  assert.equal(rowB.keyEnabled, false);
+  assert.deepEqual(rowB.limits, { tokens: null, cost: 5 });
+  assert.equal(rowB.cost, 4);
+  assert.equal(rowB.costUnknown, 1);
+  const rowF = body.data.find((row: UsageItem) => row.keyId === keyF);
+  assert.ok(rowF);
+  assert.equal(rowF.keyEnabled, true);
+  assert.equal(rowF.enabled, false);
+  assert.deepEqual(rowF.limits, { tokens: null, cost: 7 });
+}
+
+async function assertScopeKeyMonth(ctx: B3cContext, keyA: number) {
+  const month = json(await ctx.request('GET', '/api/v1/ai/usage?scope=key&period=month'));
+  assert.equal(month.meta.period, 'month');
+  const monthA = month.data.find((row: UsageItem) => row.keyId === keyA);
+  assert.ok(monthA);
+  assert.deepEqual(monthA.limits, { tokens: null, cost: null });
+}
+
+async function assertAggregateModelShapes(ctx: B3cContext, aggId: number) {
+  const aggregate = json(await ctx.request('GET', '/api/v1/ai/usage?scope=aggregate&period=day'));
+  assert.equal(aggregate.meta.scope, 'aggregate');
+  const aggregateRow = aggregate.data.find((row: UsageItem) => row.scopeId === aggId);
+  assert.ok(aggregateRow);
+  assert.deepEqual(Object.keys(aggregateRow).sort(), [...USAGE_ITEM_KEYS].sort());
+  for (const key of ['aggregateId', 'aggregateName', 'keyId', 'keyName', 'keyMask', 'keyEnabled']) {
+    assert.equal(Object.hasOwn(aggregateRow, key), false, '聚合行不得含 ' + key);
+  }
+  const model = json(await ctx.request('GET', '/api/v1/ai/usage?scope=model&period=day'));
+  assert.ok(Array.isArray(model.data));
+  for (const row of model.data as UsageItem[]) {
+    assert.deepEqual(Object.keys(row).sort(), [...USAGE_ITEM_KEYS].sort());
+    for (const key of [
+      'aggregateId',
+      'aggregateName',
+      'keyId',
+      'keyName',
+      'keyMask',
+      'keyEnabled',
+    ]) {
+      assert.equal(Object.hasOwn(row, key), false, '模型行不得含 ' + key);
+    }
+  }
+}
+
+test('AI 用量 scope=key：只返回已配置限额密钥行，aggregate/model 行不增加 key 字段', async (t) => {
+  const ctx = await makeApp(t);
+  const { aggId, nonAi } = seedScopeKeyAggregates(ctx);
+  const { keyA, keyB, keyF } = seedScopeKeyKeys(ctx, aggId, nonAi);
+  const periodKey = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  seedScopeKeyCounters(ctx, keyA, keyB, periodKey);
+  const res = await ctx.request('GET', '/api/v1/ai/usage?scope=key&period=day');
+  assert.equal(res.statusCode, 200, res.payload);
+  assertNoStore(assert, res);
+  const body = json(res);
+  assertScopeKeyMainRow(body, aggId, keyA, periodKey);
+  assertScopeKeyOtherRows(body, keyB, keyF);
+  await assertScopeKeyMonth(ctx, keyA);
+  await assertAggregateModelShapes(ctx, aggId);
+});
+
 test('AI 模型测试：成功、密钥缺失 422、资源不存在 404、非 AI 422、上游 502、无写库', async (t) => {
   const fetch = (createFetchStub as FetchStubFactory)((url) => {
     if (url.includes('/v1/models')) return responseJson({ data: [] });

@@ -5,7 +5,7 @@ import {
   pendingCleanupNames as readPendingCleanupNames,
 } from '../subscriptions/repository.js';
 import { chunksOf, cleanIds, parseJson } from './repository.js';
-import { versionRowFns } from './versions.js';
+import { versionRowFns } from './version-repository.js';
 import { bindRepo } from './bind.js';
 import { syncHiddenAggregateAccessKey } from './access-keys/migrate.js';
 import type { B3bCrypto } from '../crypto.js';

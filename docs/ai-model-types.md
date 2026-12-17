@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-16
+updated: 2026-12-17
 canonical_for: ["ai-model-types"]
 supersedes: []
 ---
@@ -174,12 +174,14 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
 - 资源级预算与旧资源级能力已移除：旧 `ai_budget`/`ai_capabilities` 停止读取并在启动时清理，保存写空值；`GET/PUT /api/v1/resources/:id/ai-budget` 接口已移除并返回 404；UI 不提供资源级预算入口，网关不按资源预算拦截。
 - 模型级预算 `ai_models[i].budget` 本轮只保存/回读/版本/审计，**不执行**；`ai_usage_counters` 结构不变。
 - 聚合预算继续执行：硬限额 429、`warn` 只告警、全局执行开关不变。
+- **密钥级费用/用量限额（D 批 3/3）**：AI 聚合的每枚访问密钥新增可选 `budget`（`enabled`、`dailyTokens`/`monthlyTokens` 0–1e12 整数、`dailyCost`/`monthlyCost` 0–1e9 最多 6 位小数、`softPercent` 50–95 默认 80、`hardAction` `reject`/`warn` 默认 `reject`）；开启时至少一项限额，0 合法；省略保持、`null`/空对象清除、`enabled=false` 保留数值但停用告警/拦截；非 AI 聚合提交 422。校验复用预算归一并严格拒绝布尔/十六进制/指数/NaN/Infinity/负值/超 6 位小数/未知字段，错误路径 `body.budget*`；变更写在 `aggregate.key_create`/`aggregate.key_update` 审计（`fields` 含 `budget`，detail 仅字段值，不含密钥值）。执行顺序为聚合预算 → 密钥级预算 → 密钥 RPM/TPM/并发配额（模型预算只保存/回读/版本、不执行）；密钥预算在触达上游前判定并覆盖所有 AI 业务请求（含 `count_tokens` 与非对话入口），`reject` 超限返回 429 `ai_budget_exceeded`（`budget.scope='key'`、`scopeId=keyId`、含 period/metric/used/limit/resetAt 与 `Retry-After`/`X-Budget-Reset-At`，中文文案含聚合名与密钥名、不含密钥值），不触达上游、不消耗配额、不增加用量计数，仍写访问日志与密钥请求统计；`warn` 继续请求并硬告警；软/硬告警每周期每级每密钥一次并复用 `ai_budget_alert`（eventKey 含 key scope/id/周期/级别）。计数落 `ai_usage_counters(scope_type='key')`，按北京时间自然日/月重置；全局执行开关关闭时不告警/不拦截但计数继续，开启立即恢复；配置/开关修改下一条请求立即生效；轮换/停用/重启保留 id 与计数，删除后新密钥从零开始；费用未知不计入费用限额；DB 读取异常 fail-open 并记非敏感告警。现有密钥无 `budget` 视为未配置、既有配额不变；启用后从后续请求累计，**不回算启用前同周期用量**（首次启用/停用或清空后重新启用均在管理端更新路径显式清空当前周期密钥计数与启用标记，删除密钥清理标记），UI 明示该口径。
 
 ### 4.6 统计与报表
 
 - `/api/v1/stats/traffic` 的 `ai.units` 新增：`characters`、`audioSeconds`、`images`、`videoSeconds`、`requests`、`estimatedRequests`、`costUnknownRequests`。
 - `ai.channels[]` 新增 `modelType` 与 `units`（含上述字段）。
 - **统计只读定格费用（AI-3）**：渠道行费用 = 计费行合法定格 `cost` 之和；没有合法定格金额的计费行（`cost` 缺失或非法、`cost_unknown`、无键行）按「费用未知」计入 `costUnknownRequests` 与 `costTotalRequests`，不按当前价格回算；未计费行（`cost_unbilled`）在费用统计里视同不存在；非计费行即使带费用键也不计入。`costEvaluatedRequests` 是有合法定格金额的行数，`expressionErrorRequests` 固定 0。改价只影响之后的请求。统计接口不返回 `legacyCostRequests`、`holidayDataMissingYears` 与渠道行 `missingYears`；`holidayData` 保留。
+- **按访问密钥用量与导出（D 批 3/3）**：`GET /api/v1/ai/usage/keys`（`range=24h|7d|30d`、可选 `aggregateId`/`keyId`、`page`/`pageSize` 默认 20 上限 200；非法/未知参数 422；范围受日志保留期约束）按「聚合 + 密钥 id」返回请求数、计费请求数、失败数、四类 Token、单位用量、估算请求数、费用/费用未知次数/费用状态与密钥状态（启用/停用/已删除/未归属）；`meta` 含 `since`、范围总请求数、已归属/未归属请求数且与行对账；历史无 `access_key_id` 行按聚合计为「未归属（历史）」不回填；含重试/故障转移只计 1 次请求、`count_tokens` 计请求不计 Token/费用，口径与 AI 消耗一致。导出 `GET /api/v1/ai/usage/export?section=keys`（仅允许 `range`+可选 `aggregateId/keyId`）固定 21 列（UTF-8 BOM/CRLF/公式前缀防护/20,000 行上限/`X-Export-Rows`/`X-Export-Truncated`/`no-store`/6 次每分钟限流/写 `ai_usage.export` 审计且不含密钥值；只读 PAT 403）。预算报表 `GET /api/v1/ai/usage?scope=key&period=day|month` 返回已配置限额的密钥行（聚合/密钥标识、掩码、启用状态、限额/用量/状态/预测/最近告警）；`section=budget&scope=key` 使用「聚合ID,聚合名称,密钥ID,密钥名称,密钥掩码 + 既有预算列（去除作用域/名称）」专用表头；既有 `aggregate`/`model` 响应与导出列不变。
 - **用量报表导出与预测（4.11.0）**：`GET /api/v1/ai/usage` 每行追加只读 `prediction`（status/percent/projectedTokens/projectedCost/limitAt/elapsedPercent），按北京时间自然日/月已过时间线性外推；percent 允许 >100%，与现有 0–100 截断的 `percent` 分开展示；不写库、不进通知/审计、不影响 429/warn。`GET /api/v1/ai/usage/export?section=budget|channels` 分别导出「预算与限额」与「渠道与模型明细」聚合报表：预算跨分页导出全部已配置预算作用域，渠道导出全部渠道·模型组合（可选 channel+model 只导一组）；UTF-8 BOM/CRLF/公式前缀防护，上限 20,000 行，`X-Export-Rows`/`X-Export-Truncated` 标记；不导出逐请求访问日志、采样数据、通知或审计。
 - **请求采样（4.11.0）**：默认关闭的管理端排障能力。只记录鉴权通过的 `/ai` 推理请求的脱敏摘要（计数、枚举、清洗后的名称与 token 数、按真实响应载荷记录的 `responseType`：SSE→`sse`、JSON 含 ASR/Image/Video 与 TTS JSON/错误→`json`、原始二进制音频→`binary`、未写出响应即断开/失败→空串，详情显示中文映射 JSON / SSE / 二进制 / —，历史样本不回填），不记录 prompt/响应正文/SSE/工具内容/密钥/IP/UA/URL；每小时上限与总量上限由数据库内事务保证，写入失败丢弃样本。采样数据不进入用量统计、预算计数、访问日志、审计或通知；详见 `docs/usage.md`。
 - **上线清理**：本版本上线时由发版任务在切完新镜像后清空既有 `access_logs`（AI 调用与订阅 / 公开链接访问）与 `ai_usage_counters`，保留 `audit_logs`；清理前先备份。统计从空开始，不回填、不兼容上线前的调用记录。
@@ -239,11 +241,19 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
 - 五级优先级：全局紧急覆盖 > 资源 `thinkingPolicy` > 设置页模式/阈值 > 环境变量 `AI_THINKING_MODE`/`AI_THINKING_MIN_MAX_TOKENS` > 代码默认（off / 1024）；客户端显式 `thinking` 始终原样透传，OpenAI 上游永不注入。
 - TTS 资源级 `typeConfig.protocol` 仅支持 `http-chunked`：UI 无可选 `sse`，保存 `sse` 返回 422（指向 `body.ai.typeConfig.protocol`）；历史库遗留 `sse` 在启动整理自动改为 `http-chunked`，默认 `http-chunked`。
 
+### 4.13 失败链路归因（D 批 3/3）
+
+- 已鉴权进入 AI 网关逻辑的业务请求（含预算/配额 429、无可用上游、上游失败、499、流式错误、`count_tokens` 与非对话入口；不含 OPTIONS、`/api/hello`、`/v1/models`、视频查询/下载、鉴权失败/404）无论采样开关均记录有界归因到访问日志 `detail.attribution`（与访问日志同 `log_retention_days` 保留期并随日志清理，不新增独立保留设置；采样表/配置/口径不变）。
+- 轨迹结构：请求摘要；候选列表按实际路由/尝试顺序（主备按 `targets[]` 顺序、常规按 priority 降序并同层按 weight 抽样）且跳过项按该顺序实际位置保留（最多 50 项：资源/对外与上游模型/模型与目标类型/模式/优先级权重/是否尝试/跳过原因枚举 `no_endpoint`/`no_key`/`cooldown`/`invalid_config`/`client_abort`/`budget`/`quota`/`other`）；每次真实上游尝试（最多 20 项：序号/候选序/资源/模型/端点类型/上游线路协议/候选内密钥序号/上游密钥 id、清洗名称、仅末 4 位掩码 `****末4`（不暴露前 4+末 4）/上游状态码/错误类别/耗时 ms/`retry`/`failover`/结果/流式错误；等上游响应头/未建连接阶段 499 记为 `interrupted`/`client_abort` 并记录真实耗时）；最终结果（客户端状态、错误类别、最终候选/尝试/资源/模型/端点/上游密钥、候选与尝试真实总数、重试/切换次数、`truncated`、流式错误、中断阶段、响应类型与既有 Token/费用）。`retry=true` 表示同一候选重试，`failover=true` 表示实际尝试的候选序号增大（主备模式界面「主备切换」、常规「切换候选」）；首次尝试均 false，跳过候选不计尝试与切换。
+- 错误类别固定 15 枚举（`none`、`client_abort`、`stream_mid_error`、`upstream_rate_limited`、`upstream_auth`、`upstream_rejected`、`upstream_unavailable`、`upstream_timeout`、`upstream_network`、`upstream_blocked`、`gateway_quota`、`gateway_budget`、`gateway_invalid`、`gateway_unavailable`、`gateway_internal`）；字段清洗限长，序列化前预裁剪到整条 `detail` JSON ≤8000 字符（超限截断尾部并置 `truncated=true`、保留真实总数与最终结果，不触发 `safeDetail` 整体占位），采集异常不影响网关响应/状态码/既有日志字段；既有 `candidate_index`/`upstream_attempts`/`upstream_key_id`/`upstream_key_name`/`abort_*` 键名与值保持不变；不记录/不返回正文、提示词、工具参数、请求/响应头、Authorization/Cookie、密钥明文/密文/摘要、完整 URL 或原始上游报文。
+- 查询：`GET /api/v1/logs/access` 新增可选筛选 `retried=true|false`、`failover=true|false`、`errorCategory=<枚举>`（AND、非法/未知 422，历史无归因行不匹配），列表不展开轨迹并返回 `accessKeyMask`；`GET /api/v1/logs/access/:id/attribution`（不存在/超保留期 404、非 AI 422、历史 200 `{available:false, reason:'legacy', ...}`、有轨迹返回请求/候选/尝试/最终/截断；Cookie/只读/读写 PAT 可读、匿名 401、`no-store`、不写审计）；历史日志不回填。前端访问日志页提供对应筛选与归因详情区块（采样详情跳转可自动打开归因）。
+
 ## 5. 资源字段与版本快照
 
 `ai_models` 每项：`{model(上游名), mappings(原始/对外名数组≥1，资源内唯一，默认[model]), enabled, type, endpoints:[{name,type,path,method}], pricing?, budget?}`；无 `upstream`/`capabilities`/行 `typeConfig`。资源级 `ai_type_config` 用于 TTS 资源级白名单配置（非 TTS 资源忽略请求并保留旧边界）；`ai_model_type`/`ai_limits`/`ai_pricing_*` 列保留为旧数据回退边界；`ai_capabilities`/`ai_budget` 停止读取并在启动时清理为 `[]`/空串；`ai_upstream_keys.sort` 列保留。
 
 - 旧资源启动迁移：旧条目 `{model:逻辑名, upstream}` → `{model: upstream||逻辑名, mappings:[逻辑名], ...}`；空列用 `ai_model` 回填单行单映射；旧资源级端点复制到首行并补 `name`；旧资源级 `configured=true` 价格复制到迁移行；`ai_model` 镜像=首启用行首映射、`ai_endpoints` 镜像=首启用行端点；连续两次启动结果一致。
+- 版本快照按 `docs/usage.md` §4.10 共享脱敏（结构化递归、有限轮编码检测、对已检出残余失败关闭（仅覆盖已知结构化形态）；DB 内部占位 `⟦••••⟧` 非敏感值；旧 profile 行读取/恢复投影脱敏）。
 - 版本快照的 `ai.models[]` 含 `model/mappings/enabled/type/endpoints(name)/pricing?/budget?`；恢复旧快照按同一迁移规则转换并复制旧价，无 budget 补空，并剥离旧资源级 `capabilities`/`budget` 与废弃 TTS 键；恢复新快照不丢映射/行价/预算；模型改名/单行多映射变化都会出现在 diff。
 - 模型预算随模型行保存/回读/版本/审计；本轮不执行，缺失/空=未配置。
 - `ai_upstream_keys.sort` 只在首次加列时按 `id ASC` 回填，重启不重置；旧字段仅作数据回退读取，不再参与新写入。

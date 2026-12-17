@@ -4,6 +4,7 @@ import { KEY_SCHEMAS } from './aggregates-key-schemas.js';
 import {
   VERSION_META,
   VERSION_LIST_RESPONSE,
+  VERSION_DETAIL_RESPONSE,
   DIFF_RESPONSE,
   RESTORE_VERSION,
   BUDGET_RESPONSE,
@@ -349,6 +350,7 @@ export const SCHEMAS = Object.freeze({
   AggregateProfilePreviewResponse: PROFILE_PREVIEW_RESPONSE,
   AggregateVersionMeta: VERSION_META,
   AggregateVersionListResponse: VERSION_LIST_RESPONSE,
+  AggregateVersionDetailResponse: VERSION_DETAIL_RESPONSE,
   AggregateDiffResponse: DIFF_RESPONSE,
   AggregateRestoreResponse: RESTORE_RESPONSE,
   AggregateStateResponse: STATE_RESPONSE,

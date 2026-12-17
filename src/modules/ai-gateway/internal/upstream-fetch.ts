@@ -2,6 +2,10 @@ import { AiUpstreamError } from '../errors.js';
 import { outboundFetch } from '../../../infra/outbound-http.js';
 import { activeAbortTracker } from '../abort-tracker.js';
 import {
+  notifyAttributionAttemptStart,
+  notifyAttributionHeadersReceived,
+} from '../attribution-tracker.js';
+import {
   ERROR_BODY_LIMIT,
   ERROR_BODY_TIMEOUT_MS,
   MAX_UPSTREAM_BYTES,
@@ -40,6 +44,8 @@ type FetchImpl = (input: unknown, init: FetchInit) => Promise<Response>;
 interface UpstreamKeyInfo {
   id?: unknown;
   name?: unknown;
+  ordinal?: unknown;
+  prefix?: unknown;
 }
 
 interface AbortState {
@@ -186,6 +192,7 @@ async function fetchWithAbort(
     });
   }
   notifyAbortTracker((tracker) => tracker.upstreamHeadersReceived(response.status));
+  notifyAttributionHeadersReceived(response.status);
   return response;
 }
 
@@ -288,6 +295,7 @@ export async function fetchAiUpstream({
   keyInfo = null,
   fetchImpl = null,
 }: FetchAiUpstreamOptions) {
+  notifyAttributionAttemptStart(keyInfo);
   const url = buildUpstreamUrl(ai, endpoint, endpointPath);
   const redactValues = upstreamRedactValues(ai, url);
   const target = await guardUpstreamUrl(ai, url);
@@ -384,6 +392,7 @@ export async function fetchAiUpstreamRaw({
   fetchImpl = null,
 }: FetchAiUpstreamRawOptions) {
   void clientHeaders;
+  notifyAttributionAttemptStart(keyInfo);
   const url = buildUpstreamUrl(ai, 'messages', endpointPath);
   const redactValues = upstreamRedactValues(ai, url);
   const target = await guardUpstreamUrl(ai, url);

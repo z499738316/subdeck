@@ -167,7 +167,7 @@ test('src/shared/ai 顶层 6 个 .ts 在运行时扫描集合，且只允许相�
     .filter((name) => name.endsWith('.ts'))
     .sort();
   const files = allFiles.filter((name) => !name.startsWith('__probe'));
-  assert.equal(files.length, 6, 'src/shared/ai 顶层必须恰为 6 个 .ts（负向探针除外）');
+  assert.equal(files.length, 9, 'src/shared/ai 顶层必须恰为 9 个 .ts（负向探针除外）');
   // 导入白名单对顶层全部 .ts 生效（含负向探针），确保 node:fs 等新增 import 必被报出。
   for (const name of allFiles) {
     const rel = `src/shared/ai/${name}`;
@@ -428,16 +428,16 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['auth', 10],
   ['settings', 9],
   ['audit-detail', 6],
-  ['logs', 13],
+  ['logs', 14],
   ['profile', 14],
   ['holidays', 14],
   ['b4', 21],
-  ['b3b', 127],
-  ['b3c', 52],
+  ['b3b', 132],
+  ['b3c', 53],
   ['b5a', 10],
-  ['b5b', 49],
+  ['b5b', 52],
   ['b6a', 24],
-  ['ai-gateway', 62],
+  ['ai-gateway', 65],
   ['ai-assistant', 8],
   ['ai-tools', 42],
   ['backup', 18],
@@ -521,6 +521,7 @@ const AI_GATEWAY_NODE_IMPORTS: Array<[string, string[]]> = [
   // 批次 10c：视频签名与采样写连接新增的 node 内置（逐文件登记，不全局放行）。
   ['src/modules/ai-gateway/providers/video-signing.ts', ['node:crypto']],
   ['src/modules/ai-gateway/sampling/store.ts', ['node:path']],
+  ['src/modules/ai-gateway/attribution-tracker.ts', ['node:async_hooks']],
 ];
 // 批次 10f：backup 既有 node 内置与既有 process.env 默认读取逐文件登记（不全局放行）。
 const BACKUP_NODE_IMPORTS: Array<[string, string[]]> = [
@@ -617,7 +618,7 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     ...[...BACKUP_NODE_IMPORTS, ...TVBOX_NODE_IMPORTS, ...MONITOR_BATCH_NODE_IMPORTS],
   ]);
   const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
-  assert.equal(scanned.length, 533, '533 个 modules .ts 必须全部纳入运行时依赖扫描');
+  assert.equal(scanned.length, 546, '546 个 modules .ts 必须全部纳入运行时依赖扫描');
 });
 
 test('白名单 helper 反例：第三个运行时依赖必须失败', () => {

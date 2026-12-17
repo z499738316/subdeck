@@ -1,4 +1,5 @@
-/* B5b MCP aggregations handler 实现（14 操作，路由定义在 b5b-mcp-aggregations-routes.js）。 */
+/* B5b MCP aggregations handler 实现（聚合/成员/工具/Token/版本，路由见 b5b-mcp-aggregations-routes.js）。 */
+import { assertIfMatch, etagForRevision, preconditionFailed } from '../../../modules/b3b/etag.js';
 import { denyPatRequest } from './pat-cookie-only.js';
 import {
   audit,
@@ -89,6 +90,25 @@ interface McpAdminLike {
         validateToolScope?: (toolScope: unknown) => unknown;
       },
     ): { item: TokenViewLike };
+  };
+  versions?: {
+    list(
+      id: unknown,
+      query: Record<string, unknown>,
+    ): { items: unknown[]; pagination: unknown; meta?: unknown };
+    get(id: unknown, versionId: unknown): unknown;
+    diff(id: unknown, from: unknown, to: unknown): unknown;
+    restore(
+      id: unknown,
+      versionId: unknown,
+      expectedRevision: unknown,
+    ): {
+      conflict?: boolean;
+      currentRevision?: number;
+      aggregationRow?: unknown;
+      version?: { versionNo?: unknown } | null;
+      restoredFromVersionNo?: number;
+    };
   };
   builtin: { listProfiles(): unknown };
   tokenScope: { assert(input: Record<string, unknown>): unknown };
@@ -508,4 +528,73 @@ export async function handleCheckMember(
     },
   });
   return sendData(reply, result);
+}
+
+function versionService(context: RouteContext): NonNullable<McpAdminLike['versions']> {
+  const versions = context.b5b.admin.versions;
+  if (!versions) throw new TypeError('b5b versions 服务未注入');
+  return versions;
+}
+export async function handleVersionsList(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
+  reply.header('Cache-Control', 'no-store');
+  const id = paramsId(request);
+  const result = versionService(context).list(id, request.query || {});
+  return sendList(reply, result.items, result.pagination, result.meta);
+}
+export async function handleVersionGet(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
+  reply.header('Cache-Control', 'no-store');
+  const id = paramsId(request);
+  return sendData(reply, versionService(context).get(id, request.params.versionId));
+}
+export async function handleVersionDiff(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
+  reply.header('Cache-Control', 'no-store');
+  const id = paramsId(request);
+  const query = request.query || {};
+  return sendData(reply, versionService(context).diff(id, query.from, query.to));
+}
+export async function handleVersionRestore(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
+  reply.header('Cache-Control', 'no-store');
+  const id = paramsId(request);
+  const admin = context.b5b.admin;
+  const current = admin.aggregations.assertExists(id);
+  const revision = assertIfMatch(request, reply, current.revision);
+  const result = versionService(context).restore(id, request.params.versionId, revision);
+  if (result.conflict) throw preconditionFailed(reply, result.currentRevision);
+  const info = publicInfoFor(context, request);
+  const aggregation = admin.aggregations.serialize(result.aggregationRow, info);
+  reply.header(
+    'ETag',
+    etagForRevision((result.aggregationRow as { revision?: unknown } | undefined)?.revision ?? 1),
+  );
+  await audit(context, request, 'mcp.aggregation_version_restore', {
+    targetType: 'mcp_aggregation',
+    targetId: id,
+    targetName: aggregation.name,
+    detail: {
+      kind: 'mcp_aggregation',
+      versionNo: result.version?.versionNo ?? null,
+      restoredFromVersionNo: result.restoredFromVersionNo,
+    },
+  });
+  return sendData(reply, {
+    aggregation,
+    version: result.version,
+    restoredFromVersionNo: result.restoredFromVersionNo,
+  });
 }

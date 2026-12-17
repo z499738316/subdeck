@@ -67,6 +67,43 @@ export const CHANNEL_HEADERS: ReadonlyArray<string> = [
   '计费方式',
 ];
 
+export const KEY_USAGE_HEADERS: ReadonlyArray<string> = [
+  '聚合ID',
+  '聚合名称',
+  '密钥ID',
+  '密钥名称',
+  '密钥掩码',
+  '密钥状态',
+  '请求数',
+  '计费请求数',
+  '失败数',
+  '输入 Token',
+  '输出 Token',
+  '缓存读 Token',
+  '缓存写 Token',
+  '字符',
+  '音频秒',
+  '图片',
+  '视频秒',
+  '估算请求数',
+  '费用',
+  '费用未知次数',
+  '费用状态',
+];
+
+export const KEY_BUDGET_PREFIX_HEADERS: ReadonlyArray<string> = [
+  '聚合ID',
+  '聚合名称',
+  '密钥ID',
+  '密钥名称',
+  '密钥掩码',
+];
+
+export const KEY_BUDGET_HEADERS: ReadonlyArray<string> = [
+  ...KEY_BUDGET_PREFIX_HEADERS,
+  ...BUDGET_HEADERS.slice(2),
+];
+
 export const BUDGET_STATUS_TEXT: Readonly<Record<string, string>> = {
   ok: '正常',
   warn: '接近上限',
@@ -99,6 +136,20 @@ const BILLING_MODE_TEXT: Readonly<Record<string, string>> = {
   per_request: '按请求',
   per_unit: '按单位',
   expression: '表达式',
+};
+
+const KEY_STATUS_TEXT: Readonly<Record<string, string>> = {
+  enabled: '启用',
+  disabled: '停用',
+  deleted: '已删除',
+  unattributed: '未归属',
+};
+
+const KEY_COST_STATUS_TEXT: Readonly<Record<string, string>> = {
+  known: '金额完整',
+  partial: '部分估算',
+  unknown: '费用未知',
+  none: '未计费',
 };
 
 const BEIJING_OFFSET_MS = 8 * 60 * 60 * 1000;
@@ -138,6 +189,36 @@ export type BudgetExportItem = {
   hardAction: string;
   softPercent?: unknown;
   lastAlertAt?: unknown;
+  aggregateId?: unknown;
+  aggregateName?: unknown;
+  keyId?: unknown;
+  keyName?: unknown;
+  keyMask?: unknown;
+};
+
+/** 按访问密钥用量行（只读投影）。 */
+export type KeyUsageExportItem = {
+  aggregateId?: unknown;
+  aggregateName?: unknown;
+  keyId?: unknown;
+  keyName?: unknown;
+  keyMask?: unknown;
+  keyStatus?: unknown;
+  requests?: unknown;
+  billableRequests?: unknown;
+  failures?: unknown;
+  inputTokens?: unknown;
+  outputTokens?: unknown;
+  cacheReadTokens?: unknown;
+  cacheWriteTokens?: unknown;
+  characters?: unknown;
+  audioSeconds?: unknown;
+  images?: unknown;
+  videoSeconds?: unknown;
+  estimatedRequests?: unknown;
+  cost?: unknown;
+  costUnknown?: unknown;
+  costStatus?: unknown;
 };
 
 /** 渠道报表行（只读投影）。 */
@@ -267,6 +348,55 @@ export function buildBudgetExport(items?: BudgetExportItem[] | null) {
   return limitRows((items || []).map(budgetRow), BUDGET_HEADERS);
 }
 
+function emptyIfNull(value: unknown): unknown {
+  return value === null || value === undefined ? '' : value;
+}
+
+function keyUsageRow(item: KeyUsageExportItem): unknown[] {
+  return [
+    emptyIfNull(item.aggregateId),
+    item.aggregateName ?? '',
+    emptyIfNull(item.keyId),
+    item.keyName ?? '',
+    item.keyMask ?? '',
+    KEY_STATUS_TEXT[String(item.keyStatus ?? '')] ?? item.keyStatus ?? '',
+    item.requests,
+    item.billableRequests,
+    item.failures,
+    item.inputTokens,
+    item.outputTokens,
+    item.cacheReadTokens,
+    item.cacheWriteTokens,
+    item.characters,
+    csvNumber(item.audioSeconds),
+    item.images,
+    csvNumber(item.videoSeconds),
+    item.estimatedRequests,
+    csvAmount(item.cost),
+    item.costUnknown,
+    KEY_COST_STATUS_TEXT[String(item.costStatus ?? '')] ?? item.costStatus ?? '',
+  ];
+}
+
+function keyBudgetRow(item: BudgetExportItem): unknown[] {
+  return [
+    emptyIfNull(item.aggregateId),
+    item.aggregateName ?? '',
+    emptyIfNull(item.keyId),
+    item.keyName ?? '',
+    item.keyMask ?? '',
+    ...budgetRow(item).slice(2),
+  ];
+}
+
+export function buildKeysExport(items?: KeyUsageExportItem[] | null) {
+  return limitRows((items || []).map(keyUsageRow), KEY_USAGE_HEADERS);
+}
+
+export function buildKeyBudgetExport(items?: BudgetExportItem[] | null) {
+  return limitRows((items || []).map(keyBudgetRow), KEY_BUDGET_HEADERS);
+}
+
 /** 选择渠道·模型时只导出该组；未选择导出全部（不受页面前 12 组限制）。 */
 export function buildChannelsExport(
   channels?: ChannelExportItem[] | null,
@@ -306,12 +436,15 @@ export function exportFilename(
     .replace(/[-:]/g, '')
     .replace(/\.\d{3}Z$/, 'Z');
   if (section === 'budget') {
-    const scope = params.scope === 'model' ? 'model' : 'aggregate';
+    const scope = params.scope === 'model' ? 'model' : params.scope === 'key' ? 'key' : 'aggregate';
     const period = params.period === 'month' ? 'month' : 'day';
     return `subdeck-ai-budget-${scope}-${period}-${stamp}.csv`;
   }
   const range =
     typeof params.range === 'string' && ['7d', '30d'].includes(params.range) ? params.range : '24h';
+  if (section === 'keys') {
+    return `subdeck-ai-keys-${range}-${stamp}.csv`;
+  }
   return `subdeck-ai-channels-${range}-${stamp}.csv`;
 }
 

@@ -73,6 +73,7 @@ function keyView(): AggregateKeyView {
     requestCount: 0,
     createdAt: '2026-12-01T12:00:00Z',
     quota: null,
+    budget: null,
   };
 }
 

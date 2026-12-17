@@ -8,6 +8,7 @@ import {
   budgetHttpError,
   createBudgetModule,
   createGatewayState,
+  syncKeyBudgetState,
   createUsageCounters,
   deriveVideoSigningKey,
   signVideoId as signVideoIdCore,
@@ -24,6 +25,12 @@ import { createAccessKeyAuth, type AuthResolution } from '../../b3b/aggregates/a
 import { createAccessKeyRepository } from '../../b3b/aggregates/access-keys/repository.js';
 import { HttpError } from '../../../infra/errors.js';
 import { outboundFetch } from '../../../infra/outbound-http.js';
+import {
+  budgetHasConfig,
+  budgetIsActive,
+  parseAiBudget,
+} from '../../../shared/ai/budget-config.js';
+import type { AiBudgetValue } from '../../../types/ai.js';
 import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
 import type { QuotaLimits } from './quota.js';
 
@@ -130,6 +137,7 @@ interface AggregateKeyCounts extends SqlRow {
 interface GatewayAccessKey extends Record<string, unknown> {
   id: number;
   name: unknown;
+  mask?: unknown;
   quota: QuotaLimits | null;
 }
 
@@ -403,6 +411,20 @@ function createRuntimeData({
   return { state, budget, usage };
 }
 
+/** 密钥预算每请求直读 DB（不依赖 auth 缓存）；非法/缺失/未启用返回 null。 */
+function createAccessKeyBudgetReader(db: PlatformDatabase, now: () => number) {
+  return (keyId: unknown): AiBudgetValue | null => {
+    const id = Number(keyId);
+    if (!Number.isSafeInteger(id) || id <= 0) return null;
+    const row = db.prepare('SELECT budget_json FROM aggregate_access_keys WHERE id = ?').get(id) as
+      { budget_json?: string | null } | undefined;
+    const budget = parseAiBudget(row?.budget_json);
+    syncKeyBudgetState(db, id, budget, now());
+    if (!budgetHasConfig(budget) || !budgetIsActive(budget)) return null;
+    return budget;
+  };
+}
+
 function createAggregateAccess({
   db,
   crypto,
@@ -516,6 +538,7 @@ export function createB5aGatewayRuntime({
     checkBudgetScope: (options: { current?: number; [key: string]: unknown } = {}) =>
       budget.checkBudgetScope({ ...options, current: options.current ?? now() }),
     budgetHttpError,
+    readAccessKeyBudget: createAccessKeyBudgetReader(db, now),
     assertAggregateBudget: budget.assertNonChatAggregateBudget,
     recordAiUsage: usage.recordAiUsage,
     pruneAiUsageCounters: usage.pruneAiUsageCounters,

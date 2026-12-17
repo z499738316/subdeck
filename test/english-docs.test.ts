@@ -259,7 +259,7 @@ test('English docs cover secret.key scope, manual snapshot export and AI model/e
     /does not offer browsing, downloading, deleting, renaming, restoring or decrypting automated backup packages/,
   );
   assert.match(security, /32-byte AES-256-GCM key/);
-  assert.match(security, /Profile version snapshots are plaintext/);
+  assert.match(security, /Aggregate and MCP aggregate version snapshots are redacted plaintext/);
   assert.match(security, /does not create `secret\.key` automatically/);
 });
 

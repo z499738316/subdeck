@@ -3,6 +3,7 @@ import {
   Blocks,
   Copy,
   FileText,
+  History,
   KeyRound,
   Pencil,
   Radar,
@@ -65,6 +66,8 @@ export interface AggregateCardProps {
   onToggle: (aggregate: Aggregate, enabled: boolean) => void;
   /** 打开访问密钥弹窗；未传时仍渲染入口（测试与只读嵌入方便）。 */
   onKeys?: (aggregate: Aggregate) => void;
+  /** 打开版本历史弹窗；未传时仍渲染入口。 */
+  onVersions?: (aggregate: Aggregate) => void;
   toggling?: boolean;
 }
 
@@ -329,6 +332,24 @@ function AggregateTypeAction({
   return null;
 }
 
+function VersionsAction({
+  aggregate,
+  onVersions,
+}: Pick<AggregateCardProps, 'aggregate' | 'onVersions'>) {
+  return (
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-label={`版本历史 ${aggregate.name}`}
+      title="版本历史"
+      onClick={() => onVersions?.(aggregate)}
+      data-testid={`action-versions-${aggregate.id}`}
+    >
+      <History aria-hidden className="size-4" />
+    </Button>
+  );
+}
+
 function KeysAction({ aggregate, onKeys }: Pick<AggregateCardProps, 'aggregate' | 'onKeys'>) {
   return (
     <Button
@@ -368,9 +389,10 @@ function CardDirectCopyAction({ aggregate }: { aggregate: Aggregate }) {
 function CardContentActions({
   aggregate,
   onKeys,
+  onVersions,
   onFormats,
   onTvboxCheck,
-}: Pick<AggregateCardProps, 'aggregate' | 'onKeys' | 'onFormats' | 'onTvboxCheck'>) {
+}: Pick<AggregateCardProps, 'aggregate' | 'onKeys' | 'onVersions' | 'onFormats' | 'onTvboxCheck'>) {
   return (
     <>
       {/* 订阅聚合已有「格式」弹窗可按类型复制，卡片不再直接复制默认链接。 */}
@@ -381,6 +403,7 @@ function CardContentActions({
         onFormats={onFormats}
         onTvboxCheck={onTvboxCheck}
       />
+      <VersionsAction aggregate={aggregate} onVersions={onVersions} />
     </>
   );
 }
@@ -460,6 +483,7 @@ function GenericCardContent({
   onDelete,
   onToggle,
   onKeys,
+  onVersions,
   toggling,
 }: Omit<AggregateCardProps, 'resourcesState' | 'onAiInfo'>) {
   const status = aggregateStatus(aggregate, now);
@@ -497,6 +521,7 @@ function GenericCardContent({
           <CardContentActions
             aggregate={aggregate}
             onKeys={onKeys}
+            onVersions={onVersions}
             onFormats={onFormats}
             onTvboxCheck={onTvboxCheck}
           />
@@ -520,6 +545,7 @@ export function AggregateCard({
   onDelete,
   onToggle,
   onKeys,
+  onVersions,
   toggling,
 }: AggregateCardProps) {
   if (aggregate.kind === 'ai') {
@@ -539,6 +565,7 @@ export function AggregateCard({
           onEdit={onEdit}
           onToggle={onToggle}
           onKeys={onKeys}
+          onVersions={onVersions}
           toggling={toggling}
         />
       </CardShell>
@@ -560,6 +587,7 @@ export function AggregateCard({
         onDelete={onDelete}
         onToggle={onToggle}
         onKeys={onKeys}
+        onVersions={onVersions}
         toggling={toggling}
       />
     </CardShell>

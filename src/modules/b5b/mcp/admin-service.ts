@@ -17,6 +17,7 @@ import { createTokenScopeValidator } from './token-scope.js';
 import { createTokenService } from './token-service.js';
 import { createToolCacheService } from './cache.js';
 import { createToolsService } from './tools-service.js';
+import { createMcpAggregationVersionService } from './aggregation-versions.js';
 
 /** 管理服务工厂入参（组合根注入）。 */
 export interface AdminServiceOptions {
@@ -64,6 +65,7 @@ export function createAdminService({
   const resources = createResourceService({ repo, crypto, cache, dataDir, clock });
   const aggregations = createAggregationService({ repo, crypto, cache, dataDir, clock });
   const tools = createToolsService({ repo, cache, crypto, clock });
+  const versions = createMcpAggregationVersionService({ repo, clock });
   const exporter = createExportService({ repo, crypto, clock });
   const checks = createCheckService({
     repo,
@@ -75,9 +77,7 @@ export function createAdminService({
     clearEventState,
   });
   const testCall = createTestCallService({ repo, cache, crypto, upstream, clock });
-
   builtin.ensureProfiles();
-
   return {
     repo,
     crypto,
@@ -90,6 +90,7 @@ export function createAdminService({
     resources,
     aggregations,
     tools,
+    versions,
     exporter,
     checks,
     testCall,

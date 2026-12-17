@@ -1,5 +1,6 @@
 /* B5b MCP 管理面响应 schema（{data}/{data,pagination,meta?} 统一包裹）。 */
 import { PAGINATION, PUBLIC_BASE_VIEW } from './common-contracts.js';
+import { RESTORE_VERSION } from './aggregates-version-schemas.js';
 import {
   CHECK_RESULT,
   DIFF,
@@ -288,6 +289,12 @@ export const MCP_EXPORT_RESPONSE = dataOf({
 export const MCP_PUBLIC_URL_RESPONSE = dataOfSchema(PUBLIC_BASE_VIEW);
 
 export const MCP_AGGREGATION_RESPONSE = dataOf({ aggregation: MCP_AGGREGATION_VIEW });
+
+export const MCP_AGGREGATION_RESTORE_RESPONSE = dataOf({
+  aggregation: MCP_AGGREGATION_VIEW,
+  version: RESTORE_VERSION,
+  restoredFromVersionNo: int({ minimum: 1 }),
+});
 
 const AGGREGATION_STATS = obj(
   {

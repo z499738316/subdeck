@@ -30,7 +30,7 @@ function aggregate(overrides: Partial<Aggregate> = {}): Aggregate {
   } as Aggregate;
 }
 
-function renderCard(overrides: Partial<Aggregate> = {}, onKeys = vi.fn()) {
+function renderCard(overrides: Partial<Aggregate> = {}, onKeys = vi.fn(), onVersions = vi.fn()) {
   render(
     <MemoryRouter>
       <AggregateCard
@@ -41,12 +41,13 @@ function renderCard(overrides: Partial<Aggregate> = {}, onKeys = vi.fn()) {
         onTvboxCheck={vi.fn()}
         onAiInfo={vi.fn()}
         onKeys={onKeys}
+        onVersions={onVersions}
         onDelete={vi.fn()}
         onToggle={vi.fn()}
       />
     </MemoryRouter>,
   );
-  return { onKeys };
+  return { onKeys, onVersions };
 }
 
 describe('聚合卡访问密钥入口', () => {
@@ -67,11 +68,11 @@ describe('聚合卡访问密钥入口', () => {
       .querySelector('.sd-card-actions-left')!;
     expect(
       [...left.querySelectorAll('[data-testid]')].map((node) => node.getAttribute('data-testid')),
-    ).toEqual(['action-keys-81', 'action-formats-81']);
+    ).toEqual(['action-keys-81', 'action-formats-81', 'action-versions-81']);
     expect(screen.queryByTestId('action-copy-81')).toBeNull();
   });
 
-  it('AI 卡不再渲染直接复制入口，只保留密钥与接入弹窗入口', () => {
+  it('AI 卡不再渲染直接复制入口，只保留密钥、接入与版本历史入口', () => {
     renderCard({ kind: 'ai', config: {} });
     const card = screen.getByTestId('card-ai-81');
     const left = within(card)
@@ -79,8 +80,45 @@ describe('聚合卡访问密钥入口', () => {
       .querySelector('.sd-card-actions-left')!;
     expect(
       [...left.querySelectorAll('[data-testid]')].map((node) => node.getAttribute('data-testid')),
-    ).toEqual(['action-keys-81', 'action-access-ai-81']);
+    ).toEqual(['action-keys-81', 'action-access-ai-81', 'action-versions-81']);
     expect(within(card).queryByTestId('action-copy-81')).toBeNull();
+  });
+});
+
+describe('聚合卡版本历史与复制入口', () => {
+  it('7 类普通聚合卡片都有版本历史入口，可访问名含聚合名并触发回调', () => {
+    for (const kind of [
+      'substore',
+      'rules',
+      'tvbox',
+      'book_source',
+      'ai',
+      'profile',
+      'file',
+    ] as const) {
+      const onVersions = vi.fn();
+      const { unmount } = render(
+        <MemoryRouter>
+          <AggregateCard
+            aggregate={aggregate({ kind, config: kind === 'rules' ? { ruleType: 'proxy' } : {} })}
+            now={Date.parse('2026-12-08T00:00:00Z')}
+            onEdit={vi.fn()}
+            onFormats={vi.fn()}
+            onTvboxCheck={vi.fn()}
+            onAiInfo={vi.fn()}
+            onDelete={vi.fn()}
+            onToggle={vi.fn()}
+            onVersions={onVersions}
+          />
+        </MemoryRouter>,
+      );
+      const button = screen.getByTestId('action-versions-81');
+      expect(button).toHaveAccessibleName('版本历史 演示聚合');
+      expect(button).toHaveAttribute('title', '版本历史');
+      fireEvent.click(button);
+      expect(onVersions).toHaveBeenCalledWith(expect.objectContaining({ id: 81, kind }));
+      unmount();
+    }
   });
 
   it('其他类型卡片仍保留直接复制入口', () => {

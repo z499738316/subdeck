@@ -215,11 +215,13 @@ test('F17 D 批文档：secret.key 空库不自动生成与加密范围', () => 
   ]) {
     assert.ok(readme.includes(needle), `README.md 缺少 secret.key 加密范围：${needle}`);
   }
-  assert.match(readme, /整包配置版本快照不含访问密钥、为明文，不依赖 `secret\.key`/);
+  assert.match(readme, /聚合与 MCP 聚合版本快照为脱敏明文/);
+  assert.match(readme, /失败关闭/);
+  assert.match(readme, /单版本入库上限 1 MiB/);
   assert.match(readmeEn, /does not generate `secret\.key` automatically/);
   assert.match(readmeEn, /subscription access tokens/);
   assert.match(readmeEn, /TOTP secrets and off-site backup WebDAV credentials/);
-  assert.match(readmeEn, /Profile version snapshots are plaintext/);
+  assert.match(readmeEn, /Aggregate and MCP aggregate version snapshots are redacted plaintext/);
   assert.match(
     deployment,
     /`data\/secret\.key` is not created automatically on first initialization/,
@@ -228,7 +230,7 @@ test('F17 D 批文档：secret.key 空库不自动生成与加密范围', () => 
   assert.match(deployment, /subscription access tokens/);
   assert.match(deployment, /off-site backup WebDAV credentials/);
   assert.match(security, /32-byte AES-256-GCM key/);
-  assert.match(security, /Profile version snapshots are plaintext/);
+  assert.match(security, /Aggregate and MCP aggregate version snapshots are redacted plaintext/);
   assert.match(security, /does not create `secret\.key` automatically/);
   assert.match(usage, /`secret\.key` 不会在空库首次启动时自动生成/);
   for (const needle of [
@@ -240,7 +242,11 @@ test('F17 D 批文档：secret.key 空库不自动生成与加密范围', () => 
   ]) {
     assert.ok(usage.includes(needle), `usage.md 缺少 secret.key 加密范围：${needle}`);
   }
-  assert.match(usage, /整包配置版本快照（`aggregate_versions\.config_json`）不含访问密钥、为明文/);
+  assert.match(
+    usage,
+    /聚合与 MCP 聚合版本快照（`aggregate_versions\.config_json` \/ `mcp_aggregation_versions\.config_json`）为脱敏明文/,
+  );
+  assert.match(usage, /内部占位 `⟦••••⟧`（非敏感值）/);
 });
 
 test('F17 D 批文档：镜像 bundle 路径、在线快照导出与 AI 8 类/11 协议', () => {
@@ -282,7 +288,7 @@ test('F17 D 批文档：分页/主机筛选/B6 导出与门禁/a11y 口径', () 
   assert.match(usage, /默认每页 50、上限 200、空集合 `totalPages=1`/);
   assert.match(usage, /书源体检面板保留每页 20 条/);
   assert.match(usage, /资源校验问题列表服务端分页，资源页横幅只预览前 5 条并显示问题总数/);
-  assert.match(usage, /整包版本历史只显示最近 20 个版本/);
+  assert.match(usage, /聚合版本历史服务端分页默认每页 20 个并显示总数/);
   assert.match(usage, /搜索匹配名称、分组、IP 或标签/);
   assert.match(
     usage,
@@ -329,4 +335,40 @@ test('D2 文档口径：规则 AdGuard/OPML/校验/整包密钥/采样/日志/�
     /含 `DOCTYPE` \/ `ENTITY` 的 XML 在 DOM 解析前阻断|含 `DOCTYPE` \/ `ENTITY` 的 XML 在 DOM 解析前拒绝/,
   );
   assert.match(usage, /`usage` 与旧 `per_token` 显示「按量」/);
+});
+
+test('D 批 3/3 文档事实：聚合版本历史、密钥维度限额与失败归因', () => {
+  const usage = read('docs/usage.md');
+  const types = read('docs/ai-model-types.md');
+  const arch = read('docs/architecture.md');
+  const schema = read('docs/schema-3.0.md');
+  for (const term of [
+    '#### 4.10 聚合版本历史（7 类普通聚合 + MCP 聚合）',
+    '聚合版本历史服务端分页默认每页 20 个并显示总数',
+    '按访问密钥用量、导出与密钥级限额（D 批 3/3）',
+    '失败链路归因（D 批 3/3）',
+    '不回算启用前同周期用量',
+    'mcp_aggregation_versions',
+  ]) {
+    assert.ok(usage.includes(term), `usage.md 缺少：${term}`);
+  }
+  for (const term of [
+    '密钥级费用/用量限额（D 批 3/3）',
+    '按访问密钥用量与导出（D 批 3/3）',
+    '### 4.13 失败链路归因（D 批 3/3）',
+    'retried=true|false',
+  ]) {
+    assert.ok(types.includes(term), `ai-model-types.md 缺少：${term}`);
+  }
+  for (const term of ['56 张表', 'mcp_aggregation_versions', 'detail.attribution']) {
+    assert.ok(arch.includes(term), `architecture.md 缺少：${term}`);
+  }
+  for (const term of [
+    '001–009',
+    'key_budgets_mcp_versions',
+    'mcp_aggregation_versions',
+    'budget_json',
+  ]) {
+    assert.ok(schema.includes(term), `schema-3.0.md 缺少：${term}`);
+  }
 });

@@ -123,16 +123,16 @@ const SCANNED_MODULE_DIRS: Array<[string, number]> = [
   ['auth', 10],
   ['settings', 9],
   ['audit-detail', 6],
-  ['logs', 13],
+  ['logs', 14],
   ['profile', 14],
   ['holidays', 14],
   ['b4', 21],
-  ['b3b', 127],
-  ['b3c', 52],
+  ['b3b', 132],
+  ['b3c', 53],
   ['b5a', 10],
-  ['b5b/mcp', 49],
+  ['b5b/mcp', 52],
   ['b6a', 24],
-  ['ai-gateway', 62],
+  ['ai-gateway', 65],
   ['ai-assistant', 8],
   ['ai-tools', 42],
   ['backup', 18],
@@ -148,9 +148,9 @@ const SCANNED_MODULE_DIRS: Array<[string, number]> = [
 ];
 
 function assertScannedCollections(scanned: Set<string>) {
-  // src/shared 顶层 25 + protocol 18 + holidays 4 + pricing 9 + ai 顶层 6（批次 2/3a/3b/3c）。
+  // src/shared 顶层 34 + protocol 18 + holidays 4 + pricing 9 + ai 顶层 9（批次 2/3a/3b/3c + D 批共享脱敏拆分）。
   // 负向探针（__probe_*）也进入 scanned 并参与 fn>60 判定，但不计入存量覆盖断言。
-  assertScannedRange(scanned, path.join(ROOT, 'src/shared'), 25, 'src/shared 顶层');
+  assertScannedRange(scanned, path.join(ROOT, 'src/shared'), 34, 'src/shared 顶层');
   assertScannedRange(
     scanned,
     path.join(ROOT, 'src/shared/ai/protocol'),
@@ -164,7 +164,7 @@ function assertScannedCollections(scanned: Set<string>) {
     'src/shared/ai/holidays',
   );
   assertScannedRange(scanned, path.join(ROOT, 'src/shared/ai/pricing'), 9, 'src/shared/ai/pricing');
-  assertScannedRange(scanned, path.join(ROOT, 'src/shared/ai'), 6, 'src/shared/ai 顶层');
+  assertScannedRange(scanned, path.join(ROOT, 'src/shared/ai'), 9, 'src/shared/ai 顶层');
   // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h 的 modules .ts 必须进入长函数扫描集合。
   for (const [dir, expected] of SCANNED_MODULE_DIRS) {
     assertScannedRange(

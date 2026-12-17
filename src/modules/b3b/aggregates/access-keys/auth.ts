@@ -9,6 +9,8 @@
  */
 import { timingSafeEqual } from 'node:crypto';
 import type { AccessKeyRow } from './model.js';
+import type { AiBudgetValue } from '../../../../types/ai.js';
+import { parseKeyBudget } from './budget.js';
 
 const MAX_CREDENTIAL_LENGTH = 512;
 
@@ -39,6 +41,7 @@ interface KeyIdentity {
     tpm: number | null;
     concurrency: number | null;
   };
+  budget: AiBudgetValue | null;
 }
 
 export interface AuthResolution {
@@ -100,6 +103,7 @@ export function keyRowToIdentity(row: AccessKeyRow): KeyIdentity {
       tpm: row.quota_tpm === null ? null : Number(row.quota_tpm),
       concurrency: row.quota_concurrency === null ? null : Number(row.quota_concurrency),
     },
+    budget: parseKeyBudget(row.budget_json),
   };
 }
 

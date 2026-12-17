@@ -229,9 +229,10 @@ function startVersionRetention(ctx: TaskContext): void {
 
 function startAggregateVersionRetention(ctx: TaskContext): void {
   if (ctx.stopped.has('aggregate-version-retention')) return;
-  daily(ctx, 'aggregate-version-retention', () =>
-    cleanupVersionTable(ctx, 'aggregate_versions', 'aggregate_id'),
-  );
+  const run = () =>
+    Number(cleanupVersionTable(ctx, 'aggregate_versions', 'aggregate_id')) +
+    Number(cleanupVersionTable(ctx, 'mcp_aggregation_versions', 'aggregation_id'));
+  daily(ctx, 'aggregate-version-retention', run);
 }
 
 function startSubscriptionChecks(ctx: TaskContext): void {

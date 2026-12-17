@@ -61,9 +61,10 @@ type OpenApiDocument = {
 };
 type GeneratorRun = { openApiText: string; typesText: string; typesFiles: string[] };
 // B3a+B3b+B3c+B4+B5a 96 路径 / 120 操作；B5b MCP 管理面新增 24 路径 / 37 操作；
-// 4.8.0 备份自动化新增 3 路径 / 4 操作；4.11.0 AI 导出与采样新增 5 路径 / 6 操作；共 147 路径 / 194 操作。
+// 4.8.0 备份自动化新增 3 路径 / 4 操作；4.11.0 AI 导出与采样新增 5 路径 / 6 操作；D 批 3/3 新增版本/归因/密钥报表路由；共 154 路径 / 201 操作。
 const B3_PATHS = [
   '/api/v1/ai/chat',
+  '/api/v1/ai/usage/keys',
   '/api/v1/ai/usage/export',
   '/api/v1/ai/sampling/config',
   '/api/v1/ai/sampling/samples',
@@ -113,9 +114,10 @@ const B3_PATHS = [
   '/api/v1/aggregates/{id}/links',
   '/api/v1/aggregates/{id}/profile/download',
   '/api/v1/aggregates/{id}/profile/preview',
-  '/api/v1/aggregates/{id}/profile/versions',
-  '/api/v1/aggregates/{id}/profile/versions/diff',
-  '/api/v1/aggregates/{id}/profile/versions/{versionId}/actions/restore',
+  '/api/v1/aggregates/{id}/versions',
+  '/api/v1/aggregates/{id}/versions/{versionId}',
+  '/api/v1/aggregates/{id}/versions/diff',
+  '/api/v1/aggregates/{id}/versions/{versionId}/actions/restore',
   '/api/v1/ai/pricing/preview',
   '/api/v1/auth/login',
   '/api/v1/auth/login/2fa',
@@ -139,6 +141,7 @@ const B3_PATHS = [
   '/api/v1/tvbox-checks/summary',
   '/api/v1/tvbox/preview',
   '/api/v1/logs/access',
+  '/api/v1/logs/access/{id}/attribution',
   '/api/v1/logs/audit',
   '/api/v1/logs/audit/export',
   '/api/v1/notification-channels',
@@ -194,6 +197,10 @@ const B3_PATHS = [
   '/api/v1/mcp/aggregations/{id}/servers/{sid}',
   '/api/v1/mcp/aggregations/{id}/servers/{sid}/actions/check',
   '/api/v1/mcp/aggregations/{id}/tokens',
+  '/api/v1/mcp/aggregations/{id}/versions',
+  '/api/v1/mcp/aggregations/{id}/versions/{versionId}',
+  '/api/v1/mcp/aggregations/{id}/versions/diff',
+  '/api/v1/mcp/aggregations/{id}/versions/{versionId}/actions/restore',
   '/api/v1/mcp/aggregations/{id}/tools',
   '/api/v1/mcp/export',
   '/api/v1/mcp/preview',
@@ -273,7 +280,7 @@ function assertOpenApiPaths(doc: OpenApiDocument) {
     (sum, pathItem) => sum + Object.keys(pathItem).length,
     0,
   );
-  assert.equal(operationCount, 194, 'B3a+B3b+B3c+B4+B5a+B5b 必须恰有 194 条操作（147 条路径）');
+  assert.equal(operationCount, 201, 'B3a+B3b+B3c+B4+B5a+B5b 必须恰有 201 条操作（154 条路径）');
   assert.equal(
     Object.keys(doc.paths).some((path) => path.startsWith('/deck')),
     false,
@@ -361,7 +368,7 @@ function assertOpenApiComponents(doc: OpenApiDocument) {
   assert.equal(quotaError.properties.retryAfter.maximum, 60);
 }
 
-test('OpenAPI 3.1 只包含 B3a+B3b+B3c+B4+B5a+B5b 194 条路由与错误契约', () => {
+test('OpenAPI 3.1 只包含 B3a+B3b+B3c+B4+B5a+B5b 201 条路由与错误契约', () => {
   const doc = JSON.parse(runs[0].openApiText);
   assertOpenApiPaths(doc);
   assertOpenApiComponents(doc);

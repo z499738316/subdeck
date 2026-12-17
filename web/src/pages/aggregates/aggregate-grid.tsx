@@ -46,12 +46,14 @@ export interface AggregateGridProps {
   onTvboxCheck: (aggregate: Aggregate) => void;
   onAiInfo: (aggregate: Aggregate) => void;
   onKeys: (aggregate: Aggregate) => void;
+  onVersions?: (aggregate: Aggregate) => void;
   onDelete: (aggregate: Aggregate) => void;
   onToggle: (aggregate: Aggregate, enabled: boolean) => void;
   onMcpEdit: (aggregation: McpAggregationView) => void;
   onMcpDelete: (aggregation: McpAggregationView) => void;
   onMcpCheck: (aggregation: McpAggregationView) => void;
   onMcpToggle: (aggregation: McpAggregationView, enabled: boolean) => void;
+  onMcpVersions?: (aggregation: McpAggregationView) => void;
 }
 
 /** 骨架与真实网格同列同高，数据到达后不跳版（02-ui §6.4）。 */
@@ -173,6 +175,7 @@ function GridCards({ props }: { props: AggregateGridProps }) {
                 onDelete: props.onMcpDelete,
                 onCheck: props.onMcpCheck,
                 onToggleEnabled: props.onMcpToggle,
+                onVersions: props.onMcpVersions,
               }}
             />
           ))
@@ -188,6 +191,7 @@ function GridCards({ props }: { props: AggregateGridProps }) {
               onTvboxCheck={props.onTvboxCheck}
               onAiInfo={props.onAiInfo}
               onKeys={props.onKeys}
+              onVersions={props.onVersions}
               onDelete={props.onDelete}
               onToggle={props.onToggle}
               toggling={props.togglingId === aggregate.id}

@@ -482,14 +482,14 @@ test('A10/A11 版本列表与 diff', async (t) => {
   const { context } = await appWithSubstore(t);
   const { request } = context;
   const { id } = await setupProfileVersions(context);
-  const versions = json(await request('GET', `/api/v1/aggregates/${id}/profile/versions`));
+  const versions = json(await request('GET', `/api/v1/aggregates/${id}/versions`));
   assert.equal(versions.pagination.total, 2);
   assert.equal(versions.meta.currentVersionNo, 2);
   assert.equal(versions.data[0].versionNo, 2);
   assert.equal(versions.data[0].isCurrent, true);
   assert.ok(versions.meta.note);
 
-  const diff = await request('GET', `/api/v1/aggregates/${id}/profile/versions/diff`);
+  const diff = await request('GET', `/api/v1/aggregates/${id}/versions/diff`);
   assert.equal(diff.statusCode, 200, diff.payload);
   assert.equal(json(diff).data.identical, false);
   assert.ok(json(diff).data.fromText.length > 0);
@@ -500,20 +500,20 @@ test('A12 版本恢复 If-Match/no_change', async (t) => {
   const { context } = await appWithSubstore(t);
   const { request } = context;
   const { id, updated } = await setupProfileVersions(context);
-  const versions = json(await request('GET', `/api/v1/aggregates/${id}/profile/versions`));
+  const versions = json(await request('GET', `/api/v1/aggregates/${id}/versions`));
   const firstVersionId = versions.data.find(
     (item: { versionNo: number; id: unknown }) => item.versionNo === 1,
   ).id;
   const currentEtag = etagOf(updated);
   const missing = await request(
     'POST',
-    `/api/v1/aggregates/${id}/profile/versions/${firstVersionId}/actions/restore`,
+    `/api/v1/aggregates/${id}/versions/${firstVersionId}/actions/restore`,
     { body: {} },
   );
   assert.equal(missing.statusCode, 412);
   const restored = await request(
     'POST',
-    `/api/v1/aggregates/${id}/profile/versions/${firstVersionId}/actions/restore`,
+    `/api/v1/aggregates/${id}/versions/${firstVersionId}/actions/restore`,
     { body: {}, ifMatch: currentEtag },
   );
   assert.equal(restored.statusCode, 200, restored.payload);
@@ -522,7 +522,7 @@ test('A12 版本恢复 If-Match/no_change', async (t) => {
   assert.notEqual(etagOf(restored), currentEtag);
   const again = await request(
     'POST',
-    `/api/v1/aggregates/${id}/profile/versions/${firstVersionId}/actions/restore`,
+    `/api/v1/aggregates/${id}/versions/${firstVersionId}/actions/restore`,
     { body: {}, ifMatch: etagOf(restored) },
   );
   assert.equal(again.statusCode, 409);

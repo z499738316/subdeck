@@ -2,6 +2,9 @@
  * AI 采样纯模型：枚举中文、默认值、表单校验、URL 参数与筛选条件。
  * 不 import React；便于单测。
  */
+import { samplingErrorDisplayLabel } from './attribution-labels';
+
+export { samplingErrorDisplayLabel };
 export interface SamplingConfig {
   enabled: boolean;
   ratioPercent: number;

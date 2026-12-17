@@ -19,6 +19,10 @@ export const MCP_POSITIVE_ID = str({ pattern: '^[1-9][0-9]{0,11}$' });
 export const MCP_SERVER_ID_PARAMS = obj({ id: MCP_SERVER_ID }, ['id']);
 export const MCP_POSITIVE_ID_PARAMS = obj({ id: MCP_POSITIVE_ID }, ['id']);
 export const MCP_MEMBER_PARAMS = obj({ id: MCP_POSITIVE_ID, sid: MCP_POSITIVE_ID }, ['id', 'sid']);
+export const MCP_VERSION_PARAMS = obj({ id: MCP_POSITIVE_ID, versionId: MCP_POSITIVE_ID }, [
+  'id',
+  'versionId',
+]);
 
 const SERVER_FIELDS = {
   name: NAME,

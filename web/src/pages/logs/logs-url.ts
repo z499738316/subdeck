@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import type { AccessLogQuery } from '@/lib/contracts/generated';
 import { toast } from '@/lib/toast';
 import {
   ACCESS_RANGES,
@@ -9,6 +10,7 @@ import {
   TRAFFIC_RANGES,
   type LogTab,
 } from './logs-labels';
+import { isAttributionErrorCategory, type AttributionErrorCategory } from './attribution-labels';
 
 export type LogsPatch = Record<string, string | number | null | undefined>;
 
@@ -81,6 +83,60 @@ export function pagePatch(page: number, key = 'page'): LogsPatch {
   return { [key]: page > 1 ? page : null };
 }
 
+export interface AccessAttributionFilters {
+  errorCategory: 'all' | AttributionErrorCategory;
+  retried: boolean;
+  failover: boolean;
+}
+
+/** 归因筛选 URL 解析：非法/未知值忽略为默认，不回传后端。 */
+export function attributionFilterParams(params: URLSearchParams): AccessAttributionFilters {
+  const rawCategory = params.get('errorCategory');
+  const errorCategory =
+    rawCategory && isAttributionErrorCategory(rawCategory) ? rawCategory : 'all';
+  return {
+    errorCategory,
+    retried: params.get('retried') === '1',
+    failover: params.get('failover') === '1',
+  };
+}
+
+/** 非法/非规范归因参数清理补丁（replace 用）；合法值不产生键。 */
+export function attributionFilterCleanup(params: URLSearchParams): LogsPatch {
+  const changes: LogsPatch = {};
+  const rawCategory = params.get('errorCategory');
+  if (rawCategory !== null && !isAttributionErrorCategory(rawCategory))
+    changes.errorCategory = null;
+  const rawRetried = params.get('retried');
+  if (rawRetried !== null && rawRetried !== '1') changes.retried = null;
+  const rawFailover = params.get('failover');
+  if (rawFailover !== null && rawFailover !== '1') changes.failover = null;
+  const rawOpen = params.get('openAttribution');
+  if (rawOpen !== null && rawOpen !== '1') changes.openAttribution = null;
+  return changes;
+}
+
+/** 仅 AI 类型附带归因筛选；未传 false。 */
+export function accessAttributionQuery(
+  params: URLSearchParams,
+  kind: string,
+): Pick<AccessLogQuery, 'errorCategory' | 'retried' | 'failover'> {
+  if (kind !== 'ai') return {};
+  const parsed = attributionFilterParams(params);
+  const query: Pick<AccessLogQuery, 'errorCategory' | 'retried' | 'failover'> = {};
+  if (parsed.errorCategory !== 'all') query.errorCategory = parsed.errorCategory;
+  if (parsed.retried) query.retried = true;
+  if (parsed.failover) query.failover = true;
+  return query;
+}
+
+/** 范围回退/清理时一并移除密钥用量页码；无该参数时不额外写入键。 */
+function rangeCleanupPatch(params: URLSearchParams): LogsPatch {
+  const patch: LogsPatch = { range: null, page: null };
+  if (params.has('keyPage')) patch.keyPage = null;
+  return patch;
+}
+
 /** 离散筛选变化：回第 1 页并写入浏览历史。 */
 export function filterPatch(changes: LogsPatch): LogsPatch {
   return { ...changes, page: null };
@@ -138,11 +194,11 @@ export function rangeCleanupForTab(tab: LogTab, params: URLSearchParams): RangeC
   const raw = params.get('range');
   if (!rule) {
     if (!params.has('range')) return { range: null, invalid: false, patch: null };
-    return { range: null, invalid: true, patch: { range: null, page: null } };
+    return { range: null, invalid: true, patch: rangeCleanupPatch(params) };
   }
   if (raw === null) return { range: rule.fallback, invalid: false, patch: null };
   if (rule.accepted.includes(raw)) return { range: raw, invalid: false, patch: null };
-  return { range: rule.fallback, invalid: true, patch: { range: null, page: null } };
+  return { range: rule.fallback, invalid: true, patch: rangeCleanupPatch(params) };
 }
 
 export interface TabSwitchPlan {
@@ -150,9 +206,10 @@ export interface TabSwitchPlan {
   toast: RangeToast | null;
 }
 
-/** 切换 tab：单次 patch；移除共享 page，按目标白名单保留或清理 `range`。 */
+/** 切换 tab：单次 patch；移除共享 page 与密钥用量页码，按目标白名单保留或清理 `range`。 */
 export function tabSwitchPatch(params: URLSearchParams, target: LogTab): TabSwitchPlan {
   const patch: LogsPatch = { tab: target === 'traffic' ? null : target, page: null };
+  if (params.has('keyPage')) patch.keyPage = null;
   const rule = TAB_RANGE_RULES[target];
   if (!rule) {
     if (!params.has('range')) return { patch, toast: null };

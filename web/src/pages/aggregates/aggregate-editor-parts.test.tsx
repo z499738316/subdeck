@@ -287,6 +287,73 @@ describe('AI 聚合编辑器 header 新建态与非 AI 类型', () => {
   });
 });
 
+describe('聚合编辑器版本历史入口', () => {
+  it('编辑态普通聚合与 AI 聚合都显示入口并回调，新建态不显示', () => {
+    const onVersions = vi.fn();
+    const form = createAggregateForm(existing);
+    const { unmount } = render(
+      <EditorBody
+        form={form}
+        patch={vi.fn()}
+        existing={existing}
+        resources={[]}
+        subscriptions={[]}
+        errors={[]}
+        onVersions={onVersions}
+      />,
+    );
+    const button = screen.getByTestId('action-editor-versions');
+    expect(button).toHaveAccessibleName('版本历史 演示聚合');
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    expect(onVersions).toHaveBeenCalledWith(expect.objectContaining({ id: 51 }));
+    unmount();
+
+    const aiForm = createAggregateForm(aiExisting);
+    const { unmount: unmountAi } = render(
+      <EditorBody
+        form={aiForm}
+        patch={vi.fn()}
+        existing={aiExisting}
+        resources={[aiModelResource]}
+        subscriptions={[]}
+        errors={[]}
+        onVersions={onVersions}
+      />,
+    );
+    expect(screen.getByTestId('action-editor-versions')).toHaveAccessibleName(
+      '版本历史 家庭 AI 聚合',
+    );
+    unmountAi();
+
+    render(
+      <EditorBody
+        form={createAggregateForm(null, 'substore')}
+        patch={vi.fn()}
+        existing={null}
+        resources={[]}
+        subscriptions={[]}
+        errors={[]}
+        onVersions={onVersions}
+      />,
+    );
+    expect(screen.queryByTestId('action-editor-versions')).toBeNull();
+  });
+});
+
+describe('聚合编辑器 header 不承载版本入口', () => {
+  it('EditorHeader 不承载版本入口', () => {
+    render(
+      <Dialog open>
+        <DialogContent>
+          <EditorHeader editing kind="substore" existing={existing} />
+        </DialogContent>
+      </Dialog>,
+    );
+    expect(screen.queryByTestId('action-editor-versions')).toBeNull();
+  });
+});
+
 describe('有效期字段（AC-01）', () => {
   it('普通/规则/TVBox/书源/文件/整包配置编辑器共用 ExpiryField，默认永久', () => {
     for (const kind of ['substore', 'rules', 'tvbox', 'book_source', 'file', 'profile'] as const) {

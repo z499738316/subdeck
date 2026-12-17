@@ -16,6 +16,7 @@ import {
   sanitizeAccessPath as sanitizeAccessPathShared,
   sanitizeAccessVariant,
 } from '../../../shared/access-path.js';
+import { applyAttributionDetail } from '../../ai-gateway/attribution-model.js';
 import type { PlatformDatabase } from '../../../types/db.js';
 
 const LOG_MODULE = 'ai-gateway';
@@ -45,6 +46,7 @@ export interface NodeResponseLike {
   writableFinished: boolean;
   writableEnded: boolean;
   headersSent: boolean;
+  getHeader?: (name: string) => unknown;
   socket?: { bytesWritten?: number } | null;
   once(event: string, listener: () => void): unknown;
   on(event: string, listener: () => void): unknown;
@@ -98,6 +100,7 @@ interface LogState {
   bytesStart: number;
   finalized: boolean;
   lifecycle: unknown;
+  attribution: unknown;
   context: LogContext;
 }
 
@@ -134,6 +137,7 @@ export interface AccessLogWriter {
 export interface RequestLog {
   setContext(patchOrResponse: LogContextPatch, maybePatch?: LogContextPatch): void;
   setLifecycle(tracker: unknown): void;
+  setAttribution(tracker: unknown): void;
   setRequestId(id: string): void;
   finalize(): void;
 }
@@ -230,6 +234,7 @@ function createLogState(request: NodeRequestLike, res: NodeResponseLike): LogSta
     bytesStart: res.socket?.bytesWritten || 0,
     finalized: false,
     lifecycle: null,
+    attribution: null,
     context: {
       kind: 'ai',
       targetType: 'aggregate',
@@ -282,6 +287,12 @@ function buildLogEntry(state: LogState, res: NodeResponseLike, now: () => number
     }),
     { status, method: state.context.method, path: state.context.path },
   );
+  const detail = applyAttributionDetail(context.detail || {}, state.attribution, {
+    status,
+    detail: context.detail || {},
+    res,
+    isStream: Boolean(context.isStream),
+  });
   const current = typeof now === 'function' ? now() : Date.now();
   const written = res.socket?.bytesWritten ?? state.bytesStart;
   return {
@@ -300,7 +311,7 @@ function buildLogEntry(state: LogState, res: NodeResponseLike, now: () => number
     durationMs: Math.round(Number(process.hrtime.bigint() - state.startedAt) / 1e6),
     ip: truncate(context.ip, 80),
     userAgent: truncate(context.userAgent, MAX_USER_AGENT_LENGTH),
-    detail: safeDetail(context.detail || {}),
+    detail: safeDetail(detail),
     model: truncate(context.model, 120),
     upstreamModel: truncate(context.upstreamModel, 120),
     inputTokens: nonNegInt(context.inputTokens),
@@ -336,6 +347,9 @@ export function createRequestLog({
       setLogContext(state, patchOrResponse, maybePatch),
     setLifecycle(tracker: unknown) {
       state.lifecycle = tracker;
+    },
+    setAttribution(tracker: unknown) {
+      state.attribution = tracker;
     },
     setRequestId(id: string) {
       state.context.requestId = id;

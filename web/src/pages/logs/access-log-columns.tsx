@@ -62,14 +62,21 @@ export const accessColumns: AccessColumn[] = [
     header: '访问密钥',
     meta: { mobileLabel: '访问密钥', hideOnMobile: true },
     cell: ({ row }) => {
-      const { accessKeyId, accessKeyName } = row.original;
-      const title = accessKeyLabel(accessKeyId, accessKeyName);
+      const { accessKeyId, accessKeyName, accessKeyMask } = row.original;
+      const title = accessKeyLabel(accessKeyId, accessKeyName, accessKeyMask);
       return (
         <span
           className="block max-w-[160px] truncate text-meta text-text-soft"
           title={title || undefined}
         >
-          {accessKeyName || '—'}
+          <span className="block truncate" title={title || undefined}>
+            {accessKeyName || '—'}
+          </span>
+          {accessKeyMask ? (
+            <span className="block truncate font-mono text-hint text-dim" title={accessKeyMask}>
+              {accessKeyMask}
+            </span>
+          ) : null}
         </span>
       );
     },

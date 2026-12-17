@@ -47,7 +47,7 @@ P8-R1 起管理端为 React 界面：左侧导航分为资源、聚合、AI 助�
   - **TVBox**：勾选本机 TVBox 源，发布为 TVBox 多仓索引（`urls`）；多仓型资源会展开其中的单资源，单配置资源使用自身的公开链接，不合并线路。
   - **书源订阅**：默认自动合并本机全部启用中的书源合集，也可以改为手动勾选指定合集；按 `bookSourceUrl` 去重后合并为纯 JSON 数组，发布为 Legado / 阅读可直接导入的书源订阅。新增合集后自动模式立即生效，无需再编辑订阅。可选健康过滤「全部书源」或「网络可达」；后者只排除最近 30 天内最新结果为疑似失效的书源，未体检 / 未知 / 结果过期仍保留。
   - **AI 聚合**：目标到模型行（`resourceId + 上游 model + type`），一个 `/ai/<slug>` 可同时服务 8 类模型（对话/向量/重排/语音合成/语音识别/图像/视频/审核）；主备忽略客户端模型名、按 targets 顺序（顺序第一为主，失败依次切换），常规按客户端模型名精确匹配、组内 priority 分层 + 同层权重；priority 数字越大越先，故障转移、上游冷却、SSE 流式、工具调用、`/v1/models`、`count_tokens` 与预算继续可用。可为聚合配置日 / 月预算与软 / 硬限额（资源级预算已移除、旧字段停止读取并清理，模型预算只保存/回读/版本、不执行），每个模型可配置最多 10 个有序上游密钥。
-  - **整包配置**：把代理订阅、规则集、策略组与白名单设置组合成完整 mihomo / Nikki YAML，发布为 `/profile/<slug>`，强制访问密钥；YAML 内的 rule-provider 使用 profile 自身路径 `/profile/<slug>/rule/<key>` 与 profile token，不再引用资源直链；支持预览、复制、下载、版本历史与一键恢复。
+  - **整包配置**：把代理订阅、规则集、策略组与白名单设置组合成完整 mihomo / Nikki YAML，发布为 `/profile/<slug>`，强制访问密钥；YAML 内的 rule-provider 使用 profile 自身路径 `/profile/<slug>/rule/<key>` 与 profile token，不再引用资源直链；支持预览、复制、下载；版本历史与其他聚合统一（见 §4.10 聚合版本历史）。
   - **文件聚合**：把 1 个或多个同格式的 OPML/raw 资源发布成一个公开文件，路径为 `/opml/<file-slug>` 或 `/raw/<file-slug>`，访问密钥可选；单资源也可以发布。
 - **Claude Code / CC Switch 接入**：把客户端 Base URL 指向 `/ai/<slug>`，访问密钥填聚合 token；上游切换完全由 Sub-Deck 完成，客户端无需感知。
 - **AI 助手**：兼容 OpenAI Chat Completions 协议，支持 DeepSeek、OpenAI、Moonshot、中转站等；可通过工具抓取网页、探测采集接口、读取和校验已有配置，并诊断资源、聚合、TVBox 站点、规则、AI 端点和访问日志；写入操作先生成提案，确认后才保存。AI 助手使用「AI 助手 → AI 设置」弹窗中单独保存的对话接口，与资源配置里的 AI 模型互不影响。AI 助手不走 MCP transport/client，也不持有 MCP Token；它与内置 MCP 仅共用工具注册表 / 执行器，功能等价但不走 MCP（详见 [`docs/ai-assistant-mcp.md`](ai-assistant-mcp.md)）。
@@ -255,7 +255,7 @@ Docker 镜像内置固定版本 VictoriaMetrics（`v1.158.0`，Apache-2.0），�
 
 资源列表按「全部 / 规则 / TVBox / 书源 / OPML / AI 模型 / 代理订阅 / 通用 / MCP」分标签；各类型标签数量、MCP 内置+外部计数、工具栏结果数与校验摘要一律取自服务端全量统计或 `pagination.total`，不可用时显示 `—`。资源列表 `meta.stats` 提供全量 `total/enabled/disabled/thirdParty`、`kinds`、`ruleTypes`、`aiTypes`、`aiEnabled`、`aiModels`（模型行总数）、`aiEndpoints`（各集群端点类型并集数之和），以及按资源类型 `byKind`、按规则子类型 `byRuleType` 的 `total/enabled/disabled/thirdParty` 分组统计（均不受分页、搜索、筛选影响）；代理订阅体检概览 `meta.summary.enabled` 为全量启用订阅数。切到「规则」后，下方还可以按「全部规则 / 代理规则 / 书源净化规则 / 书源目录规则」筛选子类型。「全部」只列资源卡片（服务端分页）；代理订阅与 MCP 分别通过「代理订阅」「MCP」标签进入并使用各自的服务端分页与搜索。代理订阅卡片来自订阅体检结果，显示显示名、host、体检状态、流量、到期日期、响应与最近成功。搜索、筛选与排序均由服务端执行，条件变化后回到第 1 页；资源按名称或标识搜索。每个列表页恰好一个新建入口：「全部」打开资源类型选择（规则 / TVBox / 书源 / OPML / 通用 / AI 模型 / MCP / 代理订阅，共 8 项），选后进入对应创建；各类型页直接打开本类型创建（规则 / TVBox / 书源 / OPML / 通用为固定类型的资源弹窗，不再出现资源类型选择器；AI 打开新建 AI 模型，MCP 打开 MCP 编辑器，代理订阅进入 `/subscriptions/new` 新建页）；空态不再重复放新建按钮。规则类型仍可选代理规则 / 书源净化 / 书源目录子类型，并可在创建时选择行为（classical/domain/ipcidr）与输出格式（text/yaml）。页头只保留标题/说明/操作，不再显示「N 条 · M 个结果」摘要，结果数统一在工具栏。资源列表与 AI 模型列表使用同一页头 / 筛选带 / 卡片栅格：390 单列、720–1199 两列、≥1200 三列，卡片尺寸、间距、标题 / 描述 / 元信息 / 操作槽一致，类型差异只在内容区；视图切换只在 ≥900 显示，更窄视口固定卡片。资源 / AI / MCP / 代理订阅卡底部操作槽统一为图标按钮：左侧内容操作（复制 / 可用性 / 接入 / 工具 / Token / 导出 / 体检等），右侧删除（danger）与编辑 / 管理，均带 `aria-label` 与 `title`，390 命中区 ≥40px；列表工具栏、表格行与页头中的次要操作优先使用图标按钮，保存 / 新建 / 确认等主操作保留文字。MCP 与其它类型共用同一页头、类型标签、搜索统计与卡片栅格：切到「MCP」后按名称或标识服务端搜索外部 MCP（MCP 服务无描述字段；MCP 聚合仍可按名称、标识或描述搜索；工具数等统计取服务端全量），内置 subdeck 与外部 MCP 使用同一卡片外框与尺寸：内置项固定置顶、不可删除/改名/改 slug/改传输，直连固定开启，可启停并管理工具 / Token / 导出；外部项可新建、编辑、启停、开启直连、检查健康、配置工具、管理 Token、导出与删除。外部 MCP 服务端分页（内置项不参与翻页），工具栏显示含内置的总数及有搜索时的匹配数。
 
-资源、聚合、MCP（服务/Token/聚合）、体检历史与主机列表统一使用服务端分页：默认每页 50、上限 200、空集合 `totalPages=1`；翻页控件统一为「上一页 / 下一页 + 当前页/总页数 + 总数」，加载中/空/错误状态齐全，搜索、筛选、排序走服务端并回到第 1 页；书源体检面板保留每页 20 条。资源校验问题列表服务端分页，资源页横幅只预览前 5 条并显示问题总数，可打开「查看全部问题」分页弹窗；仍有硬上限的预览会显式提示并给出总数（如规则格式预览跳过行只显示前 200 行、TVBox 模板预览只显示前 20 个频道、整包版本历史只显示最近 20 个版本），不静默截断。
+资源、聚合、MCP（服务/Token/聚合）、体检历史与主机列表统一使用服务端分页：默认每页 50、上限 200、空集合 `totalPages=1`；翻页控件统一为「上一页 / 下一页 + 当前页/总页数 + 总数」，加载中/空/错误状态齐全，搜索、筛选、排序走服务端并回到第 1 页；书源体检面板保留每页 20 条。资源校验问题列表服务端分页，资源页横幅只预览前 5 条并显示问题总数，可打开「查看全部问题」分页弹窗；仍有硬上限的预览会显式提示并给出总数（如规则格式预览跳过行只显示前 200 行、TVBox 模板预览只显示前 20 个频道、聚合版本历史服务端分页默认每页 20 个并显示总数），不静默截断。
 
 每张卡片底部的状态按钮可以切换启用状态：
 
@@ -817,6 +817,12 @@ OpenAI 客户端请求 `/v1/chat/completions`，网关会把消息、工具调�
 
 499 行同样记录 `upstream_key_id` / `upstream_key_name`（发出过至少 1 次上游请求时），但不写 `candidate_index` / `upstream_attempts`——这两个看 `abort_candidate_index` / `abort_upstream_attempts`；落库的 `abort_*` 四键键名和值不变。详情面板把 `abort_stage` / `abort_upstream_status` 显示为「中断阶段」「上游状态」，四个 `abort_*` 键不以原键回显。
 
+**失败链路归因（D 批 3/3）**
+
+- **采集范围与存储**：已鉴权进入 AI 网关逻辑的业务请求（含预算/配额 429、无可用上游、上游失败、499、流式错误、`count_tokens` 与非对话入口；不含 OPTIONS、`/api/hello`、`/v1/models`、视频查询/下载、鉴权失败/404）无论采样开关均记录有界归因轨迹，写入访问日志 `detail.attribution`（紧凑编码，与访问日志同 `log_retention_days` 保留期并随日志清理，不新增独立保留设置），采样配置/表口径不变。轨迹含请求摘要、候选列表（按实际路由/尝试顺序：主备按 `targets[]` 顺序、常规按 priority 降序并同层按 weight 抽样，跳过项按该顺序的实际位置保留，最多 50 项；资源/对外模型/上游模型/模型与目标类型/模式/优先级权重/是否尝试/跳过原因枚举 `no_endpoint`/`no_key`/`cooldown`/`invalid_config`/`client_abort`/`budget`/`quota`/`other`）、每次上游尝试（最多 20 项；序号/候选序/资源/模型/端点类型/上游线路协议/候选内密钥序号/上游密钥 id 与清洗名称/仅末 4 位掩码 `****末4`/上游状态码/错误类别/耗时 ms/`retry`/`failover`/结果/流式错误；499 等头/未建连接阶段断开时尝试标记 `interrupted`/`client_abort` 且耗时取真实等待）与最终结果（客户端状态、错误类别、最终候选/尝试/资源/模型/端点/上游密钥、候选与尝试总数、重试/切换次数、`truncated`、流式错误、中断阶段、响应类型与既有 Token/费用）。`retry=true` 表示同一候选重试（换 key、thinking 去字段重试、count_tokens 超时重试），`failover=true` 表示候选序号较上一条实际尝试增大（主备模式界面显示「主备切换」，常规显示「切换候选」）；首次尝试两者均 false，被跳过的候选不计尝试与切换。错误类别固定 15 枚举：`none`、`client_abort`、`stream_mid_error`、`upstream_rate_limited`、`upstream_auth`、`upstream_rejected`、`upstream_unavailable`、`upstream_timeout`、`upstream_network`、`upstream_blocked`、`gateway_quota`、`gateway_budget`、`gateway_invalid`、`gateway_unavailable`、`gateway_internal`。
+- **有界与脱敏**：候选/尝试/字段清洗限长；序列化前预裁剪使整条 `detail` JSON ≤8000 字符，超限从尾部截断候选/尝试并置 `truncated=true`、保留真实总数与最终结果，绝不触发 `safeDetail` 整体占位；不记录/不返回请求或响应正文、提示词、工具参数、请求/响应头、Authorization/Cookie、访问密钥或上游密钥明文/密文/摘要、完整 URL/上游 host/path/query、原始上游错误报文。采集失败不影响网关响应/状态码/既有日志字段；既有 `candidate_index`/`upstream_attempts`/`upstream_key_id`/`upstream_key_name`/`abort_*` 键名与值保持不变。
+- **查询**：`GET /api/v1/logs/access` 新增可选筛选 `retried=true|false`、`failover=true|false`、`errorCategory=<枚举>`（与现有条件 AND，非法/未知 422，历史无归因行不匹配这三项），列表 `detail` 剥离 `attribution` 不展开完整轨迹并新增行字段 `accessKeyMask`。`GET /api/v1/logs/access/:id/attribution`：不存在或超保留期 404、非 AI 行 422、历史无轨迹 200 `{available:false, reason:'legacy', request,...}`、有轨迹 200 返回请求/候选/尝试/最终/截断信息；Cookie 与只读/读写 PAT 可读、匿名 401、响应 `no-store`、读取不写审计、不提供公开入口；历史日志不回填。前端在访问日志页提供错误类别/仅重试/仅主备切换筛选与 AI 行「失败链路归因」区块（请求→最终结果→候选→尝试时间线、截断/历史/四态），采样详情按请求 ID 跳转可自动打开同一日志归因。
+
 **按密钥配额（4.6.0）**
 
 AI 聚合的每枚密钥可单独配置 RPM / TPM / 并发，只对该密钥下所有模型生效，不做聚合级默认值或模型维度。默认关闭；未配置时与 4.5.0 完全一致。
@@ -827,7 +833,16 @@ AI 聚合的每枚密钥可单独配置 RPM / TPM / 并发，只对该密钥下�
 | TPM | 200,000 tokens/分钟 | 1–100,000,000 整数；留空不限 | 输入 + 输出 tokens；流式以最终 usage 只入账一次，中断按已观测/估算入账一次；仅对话/Responses/向量/重排/审核消耗，`count_tokens` 与语音/图像/视频不耗 TPM |
 | 并发 | 4 | 1–1,000 整数；留空不限 | 从通过鉴权开始占用，成功/失败/超时/客户端断开/流式中断所有路径释放 |
 
-开启后至少填写一项，三项全空拒绝保存。超限统一返回 429，错误码为 `ai_rpm_exceeded` / `ai_tpm_exceeded` / `ai_concurrency_exceeded`，`Retry-After` 为当前 60 秒窗口剩余秒数（并发固定 1），响应体同时带整数 `retryAfter` 并沿用 Anthropic/OpenAI 错误信封、CORS、`request-id` 与 `no-store`。三个错误码与 `retryAfter`（1–60）同时登记为 OpenAPI `components.schemas.AiGatewayQuotaError`；公开 `/ai` 端点本身不在 `/api/v1` 管理面路径内，该 schema 固定错误字段口径，完整 429 信封按客户端协议。聚合预算先于密钥配额：同时超限返回 `ai_budget_exceeded`；预算为 `warn` 时仍由配额拦截；本地已拒绝的请求不触达上游。被配额拒绝的请求不消耗额度，但仍写访问日志与密钥统计。配额状态只在进程内，重启清零；轮换/停用保留窗口；关闭配额立即丢弃该密钥的窗口与并发计数（无需等下一次请求），关闭期间不检查、不计数，重新开启从开启时刻从零开始；删除密钥即清理其内存状态，新建密钥从零开始。
+开启后至少填写一项，三项全空拒绝保存。超限统一返回 429，错误码为 `ai_rpm_exceeded` / `ai_tpm_exceeded` / `ai_concurrency_exceeded`，`Retry-After` 为当前 60 秒窗口剩余秒数（并发固定 1），响应体同时带整数 `retryAfter` 并沿用 Anthropic/OpenAI 错误信封、CORS、`request-id` 与 `no-store`。三个错误码与 `retryAfter`（1–60）同时登记为 OpenAPI `components.schemas.AiGatewayQuotaError`；公开 `/ai` 端点本身不在 `/api/v1` 管理面路径内，该 schema 固定错误字段口径，完整 429 信封按客户端协议。准入顺序为聚合预算 → 密钥级预算 → 密钥 RPM/TPM/并发配额（模型预算只保存/回读/版本、不执行）；预算或配额拒绝均不触达上游。被配额拒绝的请求不消耗额度，但仍写访问日志与密钥统计。配额状态只在进程内，重启清零；轮换/停用保留窗口；关闭配额立即丢弃该密钥的窗口与并发计数（无需等下一次请求），关闭期间不检查、不计数，重新开启从开启时刻从零开始；删除密钥即清理其内存状态，新建密钥从零开始。
+
+**按访问密钥用量、导出与密钥级限额（D 批 3/3）**
+
+- **归属标识**：AI 网关业务请求在访问日志 `detail` 写入访问密钥 `access_key_id`、清洗限长名称快照 `access_key_name` 与掩码 `access_key_mask`（最多末 4 位，如 `****abcd`；不含明文/密文/摘要）；历史日志无掩码按既有 `access_key_id`/`access_key_name` 兼容展示。
+- **按密钥用量报表**：`GET /api/v1/ai/usage/keys?range=24h|7d|30d&aggregateId=&keyId=&page=&pageSize=`（服务端默认每页 20、上限 200，非法/未知参数 422，范围受日志保留期约束）。按「聚合 + 密钥 id」分组返回请求数、计费请求数、失败数、输入/输出/缓存读写 Token、字符/音频秒/图片/视频秒、估算请求数、费用、费用未知次数、费用状态与密钥状态（启用/停用/已删除/未归属）；无 `access_key_id` 的历史请求按聚合汇总为「未归属（历史）」且不回填；`meta` 给出范围总请求数与已归属/未归属对账。包含上游失败、499、网关配额/预算 429、`count_tokens` 与非对话入口，排除鉴权失败/404、OPTIONS、`/api/hello`、`/v1/models` 与视频查询/下载；同次客户端请求重试/故障转移只计 1 次请求；Token/费用口径与 AI 消耗一致（`count_tokens` 计请求不计 Token/费用）。
+- **导出**：`GET /api/v1/ai/usage/export?section=keys`（可带 `range`、`aggregateId`、`keyId`，拒绝 `scope/period/channel/model` 等无关参数）输出固定 21 列 CSV（UTF-8 BOM、CRLF、公式注入转义、20,000 行上限、`X-Export-Rows`/`X-Export-Truncated`、`no-store`、6 次/分钟限流，写 `ai_usage.export` 审计且不含密钥值）；只读 PAT 403、读写 PAT/Cookie 200。未知 `section` 显式拒绝，不落入其他导出分支。
+- **密钥级费用/用量限额**：仅 AI 聚合的访问密钥可配置可选 `budget`：`enabled`、`dailyTokens`/`monthlyTokens`（0–1,000,000,000,000 整数）、`dailyCost`/`monthlyCost`（0–1,000,000,000，最多 6 位小数）、`softPercent`（50–95 整数，默认 80）、`hardAction`（`reject`/`warn`，默认 `reject`）；开启时至少一项限额，0 合法；省略保持、`null`/空对象清除、`enabled=false` 保留数值但停用告警/拦截；非 AI 提交 422。字段校验与聚合/模型预算一致并收紧类型（拒绝布尔/十六进制/指数/NaN/Infinity/负值/超 6 位小数/未知字段），错误路径 `body.budget*`；创建/更新审计 `aggregate.key_create`/`aggregate.key_update` 在 `fields` 含 `budget` 且 `detail.budget` 仅记录字段值，不含密钥值。
+- **执行语义**：已鉴权业务请求按「聚合预算 → 密钥级预算 → 密钥 RPM/TPM/并发配额」判定（模型预算只保存/回读/版本、不执行）；密钥预算在触达上游前判定（含 `count_tokens` 与非对话入口），`reject` 超限返回 429 `ai_budget_exceeded`（`budget.scope='key'`、`scopeId=keyId`、含周期/指标/用量/限额/重置时间、`Retry-After` 与 `X-Budget-Reset-At`，中文文案含聚合名与密钥名、不含密钥值），沿用协议信封/CORS/request-id/no-store，不触达上游、不消耗配额、不增加用量计数，仍写访问日志 429（含密钥归属）并累计密钥请求数；`warn` 超限继续请求并硬告警。软阈值 `>=softPercent` 触发软告警、达到/超过限额触发硬告警，每周期每级每密钥仅告警一次，复用 `ai_budget_alert`（事件键含 key scope/id/周期/级别，标题/正文不含密钥值）。计数落 `ai_usage_counters(scope_type='key', scope_id=keyId)`，按北京时间自然日/月重置；全局预算执行关闭时不告警、不拦截但计数继续，重新开启立即恢复。配置/开关修改后下一条请求立即生效（不读 10 秒统计缓存）；重启/轮换/停用保留配置与计数，删除密钥后新密钥从零开始并清理启用标记；停用/清空后重新启用（含无请求间隔）在更新路径显式清理当前周期密钥计数，费用未知不计入费用限额；DB 读取异常 fail-open 并记录非敏感告警。
+- **不回算口径**：现有密钥无 `budget` 视为未配置、既有配额不变；启用限额后从后续请求开始累计，不回算启用前同周期用量（启用前同周期用量不计入判定；首次启用/停用后重新启用会清空当前周期密钥计数，之后从 0 累计），界面明确提示；历史访问日志仍可按报表口径查询（含未归属行）。预算报表 `GET /api/v1/ai/usage?scope=key&period=day|month` 返回已配置限额的密钥行（聚合/密钥标识、掩码、启用状态、限额/用量/状态/预测/最近告警），`section=budget&scope=key` 导出使用「聚合ID,聚合名称,密钥ID,密钥名称,密钥掩码 + 既有预算列（去除作用域/名称）」专用表头；既有 `aggregate`/`model` 响应与导出列不变。
 
 #### 4.6 整包配置（profile）
 
@@ -842,7 +857,7 @@ https://subdeck.example.com/profile/<slug>
 - **默认模板**：`PROXY(select) / AUTO(url-test) / DIRECT / REJECT`，最终规则默认 `PROXY`；没有 PROXY 时回退 DIRECT 并给出 warning。
 - **限制与缺失成员**：订阅 ≤20、规则集 ≤50、策略组 ≤20、组内成员 ≤50；组名唯一、1–40 字符，成员引用必须存在，组引用做环检测；全部成员不可用时返回 409 `profile_no_members`，不会生成空配置。生成/预览/下载/准备链接前校验订阅存在（引擎可达以引擎订阅名为准；本地夹具以状态/令牌/隐藏链接为准，排除待删标记）；已删除或不存在的订阅按跳过项 + warning 跳过，不输出坏链接、不重建已删订阅的隐藏链接；`prepare-links` 只为存在的订阅创建链接。删除代理订阅会同步清理 profile 的 `subscriptions` 条目与策略组中指向它的成员（含旧 `{name}` 对象形态），保留其它订阅/组/规则/设置；损坏的 profile 配置不会被整段清空。
 - **白名单设置**：只输出 mixed-port、allow-lan、mode、log-level、ipv6、unified-delay、tcp-concurrent；不输出 external-controller、dns、tun 或 script，避免任意 YAML 注入。
-- **版本历史**：保存时记录配置快照（manual / restore），可查看 diff 与恢复；归一化后内容未变化的保存不新增版本、不触发清理（返回形状不变），实际内容变化仍生成下一版本；恢复保留 slug、名称、访问密钥与启停状态，恢复旧版本（内容不同）仍记录为新的 restore 版本，恢复与当前相同内容返回 409 `no_change`。默认保留 50 个 / 180 天，可在设置页调整；既有历史重复行保留。
+- **版本历史**：整包配置与其余 6 类普通聚合、MCP 聚合同步支持版本历史、只读差异与安全恢复，完整口径见 §4.10；旧 `/api/v1/aggregates/:id/profile/versions*` 路径已移除（404），统一使用 `/api/v1/aggregates/:id/versions*`。
 - **访问密钥与受保护复制**：整包编辑器「基础」分区内嵌真实访问密钥面板（与聚合卡片钥匙按钮同一面板，支持新建 / 轮换 / 启停 / 编辑 / 删除 / 复制受保护链接），操作立即生效、不随整包保存、不改变草稿脏状态；移除「复制公开地址（不含密钥）」与指向不存在轮换入口的旧提示。公开路径只读展示且不含 token；复制受保护链接与头部「复制受保护链接」口径一致：先二次确认「复制受保护的链接？」，由服务端生成完整 URL 并走敏感复制（只进剪贴板，不落 DOM / 提示 / 日志 / 存储）；无启用密钥、聚合停用或到期时禁用并显示原因，不静默复制无 token 地址。
 - **安全**：预览中的订阅链接与 token 使用 `****` 掩码；复制 / 下载完整 YAML 需二次确认，完整值不写入页面 DOM、审计或版本快照。公开响应只实时读取 token，访问日志只记路径、不记 query。公开 `GET /profile/<slug>` 保持只读：token 未变时不写库、不创建或修改隐藏链接、不改 token/updated_at/revision；仅在 token 实际变化时按需更新一次。预览 `skipped` 支持字符串与 `{type,name,reason}` 对象，界面显示「跳过项」与中文原因（订阅/规则集名称），`warnings` 过滤 `link_not_prepared` 链接占位提示后以「生成警告」展示。
 - **兼容**：`/profile/<slug>` 自身路径不变；订阅链接统一为无后缀 `/sub/<slug>`（旧 `.yaml` 已 404）。旧资源直链 `/rules/...`、`/tvbox/<资源slug>.json`、`/booksource/...` 已 404，改用聚合链接。回滚 1.29.1 后 `/profile/*` 404，数据保留。
@@ -855,7 +870,7 @@ MCP 聚合不计入七种通用聚合类型，但在 `#/aggregates` 同一页面
 https://subdeck.example.com/mcp/g/<slug>
 ```
 
-工具名始终为 `<成员slug>__<工具名>`，调用按前缀路由；成员停用后其工具立即不可用，聚合 Token 不能访问资源直连或其他聚合。空聚合仍可启用并返回空 `tools/list`，`tools/call` 返回 `tool_not_found`。创建时只填写名称、slug（可选）、描述与启用状态，成员在专用详情页 `#/aggregates/mcp/<id>` 添加/编辑/删除/启停；删除聚合级联清理成员、工具开关、缓存与 Token，不影响资源层 MCP 或其他聚合。MCP 聚合不进入通用聚合的 `/api/v1/aggregates` 数据，也不提供版本历史、来源勾选、整包或访问密钥等通用能力。
+工具名始终为 `<成员slug>__<工具名>`，调用按前缀路由；成员停用后其工具立即不可用，聚合 Token 不能访问资源直连或其他聚合。空聚合仍可启用并返回空 `tools/list`，`tools/call` 返回 `tool_not_found`。创建时只填写名称、slug（可选）、描述与启用状态，成员在专用详情页 `#/aggregates/mcp/<id>` 添加/编辑/删除/启停；删除聚合级联清理成员、工具开关、缓存与 Token，不影响资源层 MCP 或其他聚合。MCP 聚合不进入通用聚合的 `/api/v1/aggregates` 数据，也不提供来源勾选、整包或访问密钥等通用能力；版本历史使用独立存储与修订 CAS（见 §4.10），快照不含成员凭据与 Token。
 
 内置 MCP 与网页 AI 助手共用 `AI_TOOL_REGISTRY` 与 `executeAiTool`，但入口不同：MCP 只暴露非写工具，使用 Bearer Token、端点绑定、Profile / 工具开关与四维限流；网页 AI 助手走 `/api/v1/ai/chat` 登录 session 与进程内 function calling，不使用 MCP 协议，也不持有 MCP Token。MCP 工具调用不计费，只计限流与审计。详细现状、工具数量与安全边界见 [`docs/ai-assistant-mcp.md`](ai-assistant-mcp.md)。
 
@@ -896,6 +911,15 @@ MCP 上游与公开流：`ws`/`wss` 上游每次连接都先做 SSRF/私网校�
 | 复制链接 | 订阅聚合的密钥链接先选择输出格式与格式选项（mihomo 默认）；其他聚合密钥复制二次确认后由服务端生成完整 URL 并写审计，完整链接不进入列表/DOM。订阅聚合卡与 AI 聚合卡不提供直接复制入口（分别使用「格式」与「接入信息」弹窗），其他聚合卡片直接复制默认使用第一枚启用密钥 |
 
 多凭据同时出现时，普通聚合按 `?token=` → `X-Access-Token` → `X-Token` 只取第一个非空值；AI 网关保持 `x-api-key` → `Bearer` → `X-Access-Token` → `?token=` 的现有顺序。TVBox 子源、整包 rule-provider 与内容缓存都绑定本次请求命中的密钥，A 的响应不会带出 B 的密钥。
+
+#### 4.10 聚合版本历史（7 类普通聚合 + MCP 聚合）
+
+- **覆盖范围**：`substore`/`rules`/`tvbox`/`book_source`/`ai`/`profile`/`file` 七类普通聚合与 MCP 聚合同步支持版本历史；普通聚合复用 `aggregate_versions`，MCP 聚合使用独立 `mcp_aggregation_versions` 表与 `mcp_aggregations.revision`（不伪造 `aggregates` 行）。旧 `/api/v1/aggregates/:id/profile/versions*` 已移除（404），统一为 `GET /api/v1/aggregates/:id/versions`、`GET .../versions/:versionId`、`GET .../versions/diff`、`POST .../versions/:versionId/actions/restore`；MCP 为 `/api/v1/mcp/aggregations/:id/versions*` 同构路径。
+- **快照与脱敏**：普通聚合快照只含 `config`/`ruleIds`/`options`/`rulePolicies`（profile 为其归一化配置）；MCP 快照只含描述、成员非敏感字段（id/name/slug/transport/host/enabled）与工具开关。不保存 slug、名称、启停、到期、隐藏、访问密钥/链接 Token、上游密钥、AI `config.budget`、MCP 成员凭据（`config_cipher` 解密后的 headers/env/command/args 等）与 MCP Token。快照按白名单与共享脱敏实现（普通聚合、MCP、旧 profile 行读取/diff/恢复共用同一实现）：结构化递归替换敏感键值，并对字符串、URL query/fragment 值与自由文本做有限轮次 percent/JSON 转义（`\/`、`\uXXXX`）解码前后检测；覆盖任意 scheme 与协议相对 URL 的 userinfo（含嵌套在外层 URL path/query/fragment 中的 `//userinfo@host` 与 userinfo/query 值含未编码 `)`/`,`/`;`/`'`/空格等分隔符的形态）、嵌套/重复编码 URL、敏感参数名（`token`/`access_token`/`signature`/`auth`/`key`/`code`/`password`/`secret`/`cookie`/`authorization`/`api_key`/`access_key`/`private_key`/`auth_key`/`signing_key`/`credential` 等大小写/分隔符/编码变体）、同一字符串内多 URL（空白与非空白分隔）、可解析/嵌入/单双引号/转义/多行/截断 JSON 与 JS 对象片段、敏感键下的嵌套对象/数组、对象键名自身含 URL/JSON/凭据、`accessKey`/`privateKey`/`authKey`/`signingKey` 等敏感键名、空格分隔 CLI 参数（`--password VALUE`/`-p VALUE`）以及 `Authorization`/`Cookie`/`Bearer` 自由文本。脱敏后对原值及有限轮次解码变体复扫一次，对已检出的敏感形态（userinfo、敏感键值/CLI 参数、嵌套编码 URL 等）失败关闭：将该字符串整段替换为内部占位并写脱敏告警日志；本实现仅保证已知结构化形态的脱敏与已检出残余的失败关闭，不声称覆盖一切任意混淆/编码形态。结构化快照入库时以内部占位 `⟦••••⟧` 持久化敏感值（`aggregate_versions.config_json` / `mcp_aggregation_versions.config_json`；非敏感值、非哨兵，展示/哈希文本统一映射为 `••••`，恢复时按当前值回填或省略，不写回占位）；用户配置中的字面文本 `••••` 原样保留。边界：脱敏深度、解码轮次/变体数、JSON 片段解析与恢复合并的尝试/递归深度均有界；无法识别或未检出的混淆形态不在保证范围，已知形态经失败关闭整段置占位；旧 profile 版本行不改写（DB/备份保留原值），读取/diff/恢复时实时做同一脱敏投影。单个版本入库快照硬上限 1 MiB：超限不写完整快照，仅记录脱敏后 hash 与字节数、设置 `summary.contentOmitted=true`、写保存警告/脱敏告警日志；详情 `content` 返回空串并置 `truncated=true` 与说明 `note`，diff 同样返回说明与 `truncated=true`，恢复该版本返回 422 `version_omitted` 且不写入。快照文本：profile 为 YAML，其余为可读 JSON；`contentBytes`/`contentHash` 基于脱敏规范化文本（凭据变化不改变 hash、不产生版本）。
+- **生成与去重**：创建生成 v1；保存（PUT）内容变化生成下一 manual 版本，同内容保存不新增、不触发清理且响应形状不变；恢复成功生成 restore 新版本（带 `restoredFromVersionNo`，即使内容与更早版本相同）；仅改名称/slug/启停/到期/隐藏/密钥/预算/链接/缓存/体检不产生版本；MCP 描述/成员/工具开关变化生成版本（仅成员凭据变化递增 revision 但不生成版本）。无版本存量聚合不补造历史，首次保存从 v1 开始。
+- **列表/详情/差异**：列表服务端分页默认 20/页（≤200），含版本号/时间/来源 label/操作者/字节数/hash/摘要/恢复自/`isCurrent` 与 `meta`（当前版本、保留设置、脱敏 note）；详情返回脱敏内容文本与 `contentFormat`（profile 为 yaml，其余 json）及 `truncated`（文本超 20000 字符按行截断并明示）；diff 支持任意旧→新（旧版本在前，非法 422、缺失 404），返回 `identical`/`from`/`to`/`fromText`/`toText`/`summary.changed`/`redaction:true`/`note`/`truncated`。所有版本接口响应 `no-store`；跨聚合/不存在/已清理一律 404。
+- **恢复/CAS/保留**：恢复必须带强 `If-Match`（缺失/弱/多值/`*` 一律 412 且不写入、不建版本、不写审计），条件 UPDATE 与 restore 版本写入在同一事务；与当前内容相同返回 409 `no_change`；恢复保留当前 slug/名称/启停/到期/隐藏/访问密钥/链接 Token/AI 预算/MCP Token 与当前成员凭据，脱敏占位按稳定身份（数组 id/key/name 等与 URL host）匹配当前值回填，跨 host 或无法匹配的占位省略，字面 `••••` 原样保留，绝不写回内部脱敏标记；MCP 按成员 id 匹配，快照含当前不存在成员时整次 409 并列出缺失成员，不部分恢复、不创建空凭据成员，当前多出成员保留。隐藏聚合沿用既有管理端按 id 可读/恢复（不强制 404）。恢复审计：普通聚合 `aggregate.version_restore`、MCP `mcp.aggregation_version_restore`，detail 仅 `kind/versionNo/restoredFromVersionNo`，其中 `versionNo` 为本次新建 restore 版本号、`restoredFromVersionNo` 为被恢复来源版本号。保留默认 50 个/180 天（10–200、30–365 可调），始终保留最新 1 个；新版本后、每日定时、保存保留设置后清理；删除聚合级联删除两类版本。权限：普通聚合 GET 允许 Cookie 与只读/读写 PAT，恢复 POST 允许 Cookie 与读写 PAT、只读 PAT 403；MCP 聚合版本列表/详情/diff 与恢复全部 Cookie-only（任何 PAT 403，匿名 401）。
+- **前端入口**：7 类普通聚合卡片与编辑弹窗、整包编辑器页头、MCP 聚合卡片与详情页头均有「版本历史」入口，打开通用 `{聚合名称} 版本历史` 弹窗（服务端分页、任意双版本对比、只读内容、恢复确认、412 冲突仅刷新重试且无强制恢复、409 提示、四态、390/深浅色/键盘可用，不展示 `contentHash` 与敏感原值）。
 
 ### 5. 代理订阅（资源配置）
 
@@ -1309,8 +1333,8 @@ location / {
 
 | 文件 | 内容 |
 | --- | --- |
-| `subdeck.db` | 资源、七种聚合配置、资源版本历史与整包配置版本、TVBox 多仓缓存、设置、密码哈希、加密后的 AI 助手 Key / AI 模型上游 Key / 通知渠道配置 / 聚合访问密钥 / 订阅访问令牌 / TOTP 密钥 / WebDAV 凭据，以及订阅体检、书源体检、TVBox 体检、主机与服务监控、MCP 配置、AI 用量计数、节假日缓存、批次历史与通知发送记录 |
-| `secret.key` | 32 字节 AES-256-GCM 密钥；加密保存 AI 助手 Key、AI 模型上游 Key、通知渠道配置、资源版本 payload、聚合访问密钥密文、订阅访问令牌、MCP 服务器/聚合配置、主机 token、服务监控目标/摘要、服务状态页 token、TOTP 密钥（含待启用）与自动备份异地副本 WebDAV 用户名/密码；同时作为 HMAC/派生密钥用于聚合访问密钥摘要、恢复码摘要、2FA 登录挑战与视频任务 ID 签名。整包配置版本快照（`aggregate_versions.config_json`）不含访问密钥、为明文，不依赖 `secret.key` |
+| `subdeck.db` | 资源、七种聚合配置、资源版本历史、普通聚合版本与 MCP 聚合版本、TVBox 多仓缓存、设置、密码哈希、加密后的 AI 助手 Key / AI 模型上游 Key / 通知渠道配置 / 聚合访问密钥 / 订阅访问令牌 / TOTP 密钥 / WebDAV 凭据，以及订阅体检、书源体检、TVBox 体检、主机与服务监控、MCP 配置、AI 用量计数、节假日缓存、批次历史与通知发送记录 |
+| `secret.key` | 32 字节 AES-256-GCM 密钥；加密保存 AI 助手 Key、AI 模型上游 Key、通知渠道配置、资源版本 payload、聚合访问密钥密文、订阅访问令牌、MCP 服务器/聚合配置、主机 token、服务监控目标/摘要、服务状态页 token、TOTP 密钥（含待启用）与自动备份异地副本 WebDAV 用户名/密码；同时作为 HMAC/派生密钥用于聚合访问密钥摘要、恢复码摘要、2FA 登录挑战与视频任务 ID 签名。聚合与 MCP 聚合版本快照（`aggregate_versions.config_json` / `mcp_aggregation_versions.config_json`）为脱敏明文（共享结构化递归脱敏 + 对已检出残余失败关闭，仅覆盖已知结构化形态；DB 持久化内部占位 `⟦••••⟧`（非敏感值），不保存访问密钥、Token、预算、成员凭据；旧 profile 版本行不改写、读取/恢复时投影脱敏），不依赖 `secret.key` |
 | `admin-password.txt` | 旧版本首次生成的密码文件；新版本不再生成，修改密码后自动删除 |
 | `substore/` | 内置订阅引擎的数据：订阅、聚合使用的内部组合、脚本等（Docker 中映射到 `./substore-data`） |
 | `victoriametrics/` | 内置 VictoriaMetrics 的时序数据（Docker 默认 `/data/victoriametrics`；`VM_ENABLED=0` 时不创建、不读写） |
@@ -1372,7 +1396,7 @@ docker compose start
 
 > `victoriametrics/` 位于 `data/` 下、`substore/` 位于 `substore-data/` 下；备份清单必须包含 `subdeck.db`、`secret.key` 与 `victoriametrics/` 以及 `substore/`。容器运行中直接 `tar`/复制 `/data` 时，VictoriaMetrics 的 `victoriametrics/` 可能处于不一致状态，恢复后可能无法读取或丢失最近数据；最稳的是上面的停容器冷备份。旧镜像回滚时忽略该目录，不要手工删除。
 
-2. **完整恢复**：停止服务后把备份的 `data` 内容与 `substore-data` 内容分别放回 `./data` 与 `./substore-data`（保持 `subdeck.db` 与 `secret.key` 成对、数据目录 0700、文件 0600），启动服务后检查公开链接、密钥、监控与 VM 长期历史。`secret.key` 必须与数据库一起备份，否则已保存的 AI 助手 Key、AI 模型上游 Key、通知渠道配置、资源版本 payload、聚合访问密钥密文、订阅访问令牌、MCP 服务器/聚合配置、主机 token、服务监控目标/摘要、服务状态页 token、TOTP 密钥（含待启用）与自动备份异地副本 WebDAV 用户名/密码都无法解密（可在「AI 设置」、AI 模型资源、通知渠道、监控页或 MCP 页面重新填写；历史版本内容无法恢复）；整包配置版本快照（`aggregate_versions.config_json`）不含访问密钥、为明文，不依赖 `secret.key`。
+2. **完整恢复**：停止服务后把备份的 `data` 内容与 `substore-data` 内容分别放回 `./data` 与 `./substore-data`（保持 `subdeck.db` 与 `secret.key` 成对、数据目录 0700、文件 0600），启动服务后检查公开链接、密钥、监控与 VM 长期历史。`secret.key` 必须与数据库一起备份，否则已保存的 AI 助手 Key、AI 模型上游 Key、通知渠道配置、资源版本 payload、聚合访问密钥密文、订阅访问令牌、MCP 服务器/聚合配置、主机 token、服务监控目标/摘要、服务状态页 token、TOTP 密钥（含待启用）与自动备份异地副本 WebDAV 用户名/密码都无法解密（可在「AI 设置」、AI 模型资源、通知渠道、监控页或 MCP 页面重新填写；历史版本内容无法恢复）；聚合与 MCP 聚合版本快照（`aggregate_versions.config_json` / `mcp_aggregation_versions.config_json`）为脱敏明文（共享结构化脱敏 + 对已检出残余失败关闭，DB 持久化内部占位 `⟦••••⟧`；不含访问密钥、Token、预算与成员凭据；旧 profile 版本行不改写、读取/恢复时投影脱敏），不依赖 `secret.key`。
 
 ```bash
 docker compose stop
@@ -1394,9 +1418,9 @@ docker compose start
 
 在线快照/自动备份包恢复（`db-restore.js --force`）只恢复数据库与密钥，不含 `substore/` 与 `victoriametrics/`，恢复后订阅引擎与长期指标不随之恢复；需要两者时使用上面的完整冷备。
 
-资源版本历史保存在 `subdeck.db` 的 `resource_versions` 表中；整包配置的版本快照保存在 `aggregate_versions` 表中。资源导出只包含当前内容，不包含版本历史；需要保留可回滚的历史时请备份整个 `data/`（含 `secret.key`）。版本清理只删除超出保留策略的记录，不影响当前资源与公开链接；整包配置默认保留 50 个版本 / 180 天，可在设置页调整。保存新的保留数量或天数后会立即清理一次旧版本（每个资源与聚合至少保留最新 1 个）；清理失败不影响保存生效，界面会显示告警并可「重试清理」或等下次定时清理。
+资源版本历史保存在 `subdeck.db` 的 `resource_versions` 表中；普通聚合版本保存在 `aggregate_versions`，MCP 聚合版本保存在 `mcp_aggregation_versions`。资源导出只包含当前内容，不包含版本历史；需要保留可回滚的历史时请备份整个 `data/`（含 `secret.key`）。版本清理只删除超出保留策略的记录，不影响当前资源与公开链接；普通聚合与 MCP 聚合共用默认保留 50 个版本 / 180 天（10–200 个、30–365 天可调），至少保留最新 1 个。保存新的保留数量或天数后会立即清理一次旧版本；新版本生成后与每日定时任务也会清理，清理失败不影响保存生效。迁移 009 只新增 `mcp_aggregation_versions` 表、`aggregate_access_keys.budget_json` 与 `mcp_aggregations.revision` 列，不回填历史、不改写既有数据；回滚需旧镜像 + 发布前成对备份的 `subdeck.db` 与 `secret.key`。
 
-数据库还保存以下数据，均不需要单独备份文件：`holiday_cache` / `holiday_fetch_state`（节假日缓存与拉取状态，按年覆盖 4 年窗口）、`tvbox_check_runs` / `tvbox_checks` / `tvbox_live_channels`（TVBox 体检批次、结果与 24 小时频道缓存，批次保留 200 次 / 90 天）、`ai_upstream_keys`（上游 key 密文与掩码）、`ai_usage_counters`（日 / 月用量，保留 13 个月）、`aggregate_versions`（整包配置版本，明文、不含访问密钥）、`mcp_servers`（MCP 配置密文）。
+数据库还保存以下数据，均不需要单独备份文件：`holiday_cache` / `holiday_fetch_state`（节假日缓存与拉取状态，按年覆盖 4 年窗口）、`tvbox_check_runs` / `tvbox_checks` / `tvbox_live_channels`（TVBox 体检批次、结果与 24 小时频道缓存，批次保留 200 次 / 90 天）、`ai_upstream_keys`（上游 key 密文与掩码）、`ai_usage_counters`（日 / 月用量，保留 13 个月）、`aggregate_versions` / `mcp_aggregation_versions`（聚合与 MCP 版本，脱敏明文、不含访问密钥/Token/预算/成员凭据）、`mcp_servers`（MCP 配置密文）。
 
 书源体检结果保存在 `subdeck.db` 的 `book_source_checks`（单书源结果，默认保留单书源最近 10 次，90 天前仅保留最新 1 条，180 天前删除）与 `book_source_check_runs`（批次摘要，保留最近 50 批 / 180 天）中，不需要单独备份文件。迁移和启动清理均幂等；进程重启会把未完成批次标记为「中断」，不会续跑。
 

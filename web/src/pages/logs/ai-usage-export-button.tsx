@@ -23,14 +23,14 @@ function showExportError(err: unknown): void {
   }
 }
 
-/** 两张聚合报表共用的导出按钮：空报表禁用、失败 toast、截断 warn、不弹成功提示。 */
+/** 三张报表共用的导出按钮：空报表禁用、失败 toast、截断 warn、不弹成功提示。 */
 export function AiUsageExportButton({
   section,
   query,
   canExport,
   sectionLabel,
 }: {
-  section: 'budget' | 'channels';
+  section: 'budget' | 'channels' | 'keys';
   query: AiUsageExportQuery;
   canExport: boolean;
   sectionLabel: string;

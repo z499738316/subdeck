@@ -53,12 +53,13 @@ interface AggregateServiceLike {
     links: unknown[];
     warnings?: unknown[];
   }>;
-  listProfileVersions(
+  listAggregateVersions(
     id: number,
     query: Record<string, unknown>,
   ): { items: unknown[]; pagination: unknown; meta?: unknown };
-  diffProfileVersions(id: number, from: unknown, to: unknown): unknown;
-  restoreProfileVersion(
+  getAggregateVersion(id: number, versionId: number): unknown;
+  diffAggregateVersions(id: number, from: unknown, to: unknown): unknown;
+  restoreAggregateVersion(
     id: number,
     versionId: number,
     revision: number,
@@ -266,28 +267,39 @@ export async function handlePrepareLinks(
 }
 
 export function handleVersions(ctx: HandlerCtx, request: RouteRequest, reply: RouteReply) {
-  const result = ctx.service.listProfileVersions(idOf(request), request.query || {});
+  reply.header('Cache-Control', 'no-store');
+  const result = ctx.service.listAggregateVersions(idOf(request), request.query || {});
   return sendList(reply, result.items, result.pagination, result.meta);
 }
 
+export function handleVersionGet(ctx: HandlerCtx, request: RouteRequest, reply: RouteReply) {
+  reply.header('Cache-Control', 'no-store');
+  return sendData(
+    reply,
+    ctx.service.getAggregateVersion(idOf(request), Number(request.params.versionId)),
+  );
+}
+
 export function handleDiff(ctx: HandlerCtx, request: RouteRequest, reply: RouteReply) {
+  reply.header('Cache-Control', 'no-store');
   const query = request.query || {};
-  return sendData(reply, ctx.service.diffProfileVersions(idOf(request), query.from, query.to));
+  return sendData(reply, ctx.service.diffAggregateVersions(idOf(request), query.from, query.to));
 }
 
 export async function handleRestore(ctx: HandlerCtx, request: RouteRequest, reply: RouteReply) {
+  reply.header('Cache-Control', 'no-store');
   const current = ctx.service.get(idOf(request));
   const revision = assertIfMatch(request, reply, current.revision);
   const result = conflictOrThrow(
     reply,
-    await ctx.service.restoreProfileVersion(
+    await ctx.service.restoreAggregateVersion(
       idOf(request),
       Number(request.params.versionId),
       revision,
     ),
   );
   setEtag(reply, result.aggregate.revision);
-  await audit(ctx.context, request, 'aggregate.profile_restore', result.aggregate, result.audit);
+  await audit(ctx.context, request, 'aggregate.version_restore', result.aggregate, result.audit);
   return sendData(reply, {
     aggregate: result.aggregate,
     version: result.version,

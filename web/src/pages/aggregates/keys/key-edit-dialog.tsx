@@ -5,6 +5,7 @@
 import * as React from 'react';
 import type { AggregateKeyUpdate, AggregateKeyView } from '@/lib/contracts/generated';
 import { ApiError, errorMessage } from '@/lib/errors';
+import { emptyRowBudget } from '@/lib/ai-model-budget';
 import {
   Dialog,
   DialogBody,
@@ -18,14 +19,18 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { FormField } from '@/components/common/form-field';
 import { RefreshCw } from 'lucide-react';
+import { KeyBudgetFields } from './key-budget-fields';
 import { KeyQuotaFields } from './key-quota-fields';
 import {
   KEY_NAME_MAX,
   KEY_REMARK_MAX,
+  budgetFormFromView,
   emptyKeyForm,
+  keyBudgetPayload,
   mapKeyFieldErrors,
   quotaFormFromView,
   quotaPayload,
+  unmappedKeyFieldMessages,
   validateKeyForm,
   type KeyFormErrors,
   type KeyFormValues,
@@ -50,6 +55,8 @@ function editFormFromKey(keyView: AggregateKeyView | null): KeyFormValues {
     remark: keyView.remark,
     value: '',
     quota: keyView.quota ? quotaFormFromView(keyView.quota) : emptyKeyForm().quota,
+    budget: budgetFormFromView(keyView.budget),
+    budgetCleared: false,
   };
 }
 
@@ -91,16 +98,54 @@ function KeyMaskRow({ keyView, onRotate }: { keyView: AggregateKeyView; onRotate
   );
 }
 
+function KeyEditAiFields({
+  values,
+  errors,
+  budgetExists,
+  pending,
+  onChange,
+}: {
+  values: KeyFormValues;
+  errors: KeyFormErrors;
+  budgetExists: boolean;
+  pending: boolean;
+  onChange: (next: Partial<KeyFormValues>) => void;
+}) {
+  return (
+    <>
+      <KeyQuotaFields
+        value={values.quota}
+        errors={errors}
+        idPrefix="key-edit"
+        disabled={pending}
+        onChange={(quota) => onChange({ quota })}
+      />
+      <KeyBudgetFields
+        value={values.budget}
+        errors={errors}
+        idPrefix="key-edit"
+        disabled={pending}
+        hasExisting={budgetExists}
+        cleared={values.budgetCleared}
+        onChange={(budget) => onChange({ budget, budgetCleared: false })}
+        onClear={() => onChange({ budget: emptyRowBudget(), budgetCleared: true })}
+      />
+    </>
+  );
+}
+
 function KeyEditFields({
   values,
   errors,
   isAi,
+  budgetExists,
   pending,
   onChange,
 }: {
   values: KeyFormValues;
   errors: KeyFormErrors;
   isAi: boolean;
+  budgetExists: boolean;
   pending: boolean;
   onChange: (next: Partial<KeyFormValues>) => void;
 }) {
@@ -137,12 +182,12 @@ function KeyEditFields({
         />
       </FormField>
       {isAi ? (
-        <KeyQuotaFields
-          value={values.quota}
+        <KeyEditAiFields
+          values={values}
           errors={errors}
-          idPrefix="key-edit"
-          disabled={pending}
-          onChange={(quota) => onChange({ quota })}
+          budgetExists={budgetExists}
+          pending={pending}
+          onChange={onChange}
         />
       ) : null}
     </>
@@ -176,15 +221,25 @@ function useKeyEditSubmit(options: {
       await onSave({
         name: values.name.trim(),
         remark: values.remark.trim(),
-        ...(isAi ? { quota: quotaPayload(values.quota) } : {}),
+        ...(isAi
+          ? {
+              quota: quotaPayload(values.quota),
+              budget: keyBudgetPayload(values.budget, values.budgetCleared),
+            }
+          : {}),
       });
     } catch (err) {
-      const mapped = mapKeyFieldErrors(err instanceof ApiError ? err.fieldErrors : []);
-      if (err instanceof ApiError && err.status === 409 && !mapped.name) {
+      const apiError = err instanceof ApiError ? err : null;
+      const fieldErrors = apiError ? apiError.fieldErrors : [];
+      const mapped = mapKeyFieldErrors(fieldErrors);
+      if (apiError && apiError.status === 409 && !mapped.name) {
         mapped.name = '同名密钥已存在';
       }
+      const unknown = unmappedKeyFieldMessages(fieldErrors);
       form.setErrors(mapped);
-      form.setFormError(Object.keys(mapped).length ? '' : errorMessage(err));
+      form.setFormError(
+        unknown.join('；') || (Object.keys(mapped).length ? '' : errorMessage(err)),
+      );
     }
   };
 }
@@ -256,6 +311,7 @@ export function KeyEditDialog({
             values={form.values}
             errors={form.errors}
             isAi={isAi}
+            budgetExists={Boolean(keyView?.budget)}
             pending={pending}
             onChange={form.onChange}
           />

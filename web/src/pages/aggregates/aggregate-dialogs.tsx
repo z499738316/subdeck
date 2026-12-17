@@ -31,6 +31,7 @@ export interface AggregateDialogsProps {
   overview?: SubscriptionEngineEnvelope;
   onSaved: (aggregate?: Aggregate, warnings?: string[]) => void;
   onSwitchToMcp: () => void;
+  onVersions?: (aggregate: Aggregate, draftDirty: boolean) => void;
   formatsTarget: Aggregate | null;
   onFormatsClose: () => void;
   checksTarget: Aggregate | null;
@@ -88,6 +89,7 @@ export function AggregateDialogs(props: AggregateDialogsProps) {
         overview={props.overview}
         onSaved={props.onSaved}
         onSwitchToMcp={props.onSwitchToMcp}
+        onVersions={props.onVersions}
       />
       <AggregateLinkDialog
         open={Boolean(props.formatsTarget)}

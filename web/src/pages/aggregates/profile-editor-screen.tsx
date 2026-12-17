@@ -69,6 +69,7 @@ function ProfileEditorOverlays({
   aggregate,
   historyOpen,
   onHistoryOpenChange,
+  draftDirty,
   downloadOpen,
   onDownloadOpenChange,
   onDownloadConfirm,
@@ -79,6 +80,7 @@ function ProfileEditorOverlays({
   aggregate: AggregateDetail;
   historyOpen: boolean;
   onHistoryOpenChange: (open: boolean) => void;
+  draftDirty: boolean;
   downloadOpen: boolean;
   onDownloadOpenChange: (open: boolean) => void;
   onDownloadConfirm: () => void;
@@ -91,6 +93,7 @@ function ProfileEditorOverlays({
       aggregate={aggregate}
       historyOpen={historyOpen}
       onHistoryOpenChange={onHistoryOpenChange}
+      draftDirty={draftDirty}
       downloadOpen={downloadOpen}
       onDownloadOpenChange={onDownloadOpenChange}
       conflictOpen={saveState.conflictOpen}
@@ -248,12 +251,16 @@ export function ProfileEditorScreen({
         aggregate={aggregate}
         historyOpen={screen.historyOpen}
         onHistoryOpenChange={screen.setHistoryOpen}
+        draftDirty={screen.draftState.dirty}
         downloadOpen={screen.downloadOpen}
         onDownloadOpenChange={screen.setDownloadOpen}
         onDownloadConfirm={() => runProfileDownload(aggregate, screen.setDownloading)}
         saveState={screen.saveState}
         dirtyGuard={screen.dirtyGuard}
-        onRefresh={onRefresh}
+        onRefresh={() => {
+          screen.draftState.setDirty(false);
+          onRefresh();
+        }}
       />
     </div>
   );

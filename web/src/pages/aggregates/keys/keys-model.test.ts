@@ -3,9 +3,15 @@ import type { AggregateKeyQuota, AggregateKeyView, FieldError } from '@/lib/cont
 import {
   KEY_MAX_COUNT,
   applyQuotaEnabled,
+  budgetFormFromView,
+  budgetSummary,
+  budgetSummaryTitle,
   emptyKeyForm,
   firstEnabledKeyId,
+  hasKeyBudgetLimitValue,
   isCardDefaultKey,
+  keyBudgetClearVisible,
+  keyBudgetPayload,
   keyNameError,
   keyRemarkError,
   keyValueError,
@@ -13,9 +19,12 @@ import {
   quotaFormFromView,
   quotaPayload,
   quotaSummary,
+  unmappedKeyFieldMessages,
+  validateKeyBudget,
   validateKeyForm,
   validateKeyQuota,
 } from './keys-model';
+import { formatCompact, formatCost } from '@/lib/format';
 
 function view(overrides: Partial<AggregateKeyView> = {}): AggregateKeyView {
   return {
@@ -29,6 +38,7 @@ function view(overrides: Partial<AggregateKeyView> = {}): AggregateKeyView {
     requestCount: 0,
     createdAt: '2026-12-01T00:00:00Z',
     quota: null,
+    budget: null,
     ...overrides,
   };
 }
@@ -205,6 +215,239 @@ describe('卡片默认密钥', () => {
     expect(isCardDefaultKey(keys, keys[2])).toBe(false);
     expect(isCardDefaultKey([view({ id: 9, enabled: false })], keys[0])).toBe(false);
     expect(firstEnabledKeyId([])).toBeNull();
+  });
+});
+
+describe('密钥费用/用量限额模型 · 表单与视图', () => {
+  it('空表单默认关闭+四项空+软阈值 80+reject；视图回填 null/既有值', () => {
+    expect(emptyKeyForm().budget).toEqual({
+      enabled: false,
+      dailyTokens: '',
+      monthlyTokens: '',
+      dailyCost: '',
+      monthlyCost: '',
+      softPercent: '80',
+      hardAction: 'reject',
+    });
+    expect(emptyKeyForm().budgetCleared).toBe(false);
+    expect(budgetFormFromView(null)).toEqual(emptyKeyForm().budget);
+    expect(
+      budgetFormFromView({
+        enabled: true,
+        dailyTokens: 0,
+        monthlyTokens: 1_000_000_000_000,
+        dailyCost: 0.123456,
+        monthlyCost: 10,
+        softPercent: 95,
+        hardAction: 'warn',
+      }),
+    ).toEqual({
+      enabled: true,
+      dailyTokens: '0',
+      monthlyTokens: '1000000000000',
+      dailyCost: '0.123456',
+      monthlyCost: '10',
+      softPercent: '95',
+      hardAction: 'warn',
+    });
+    expect(budgetFormFromView({ enabled: false })).toEqual(emptyKeyForm().budget);
+  });
+});
+
+describe('密钥费用/用量限额模型 · 校验结果', () => {
+  it('校验：关闭全空合法；开启至少一项；边界/小数/软阈值/硬动作文案与服务端一致', () => {
+    expect(validateKeyBudget(emptyKeyForm().budget)).toEqual({});
+    expect(validateKeyBudget({ ...emptyKeyForm().budget, enabled: true })).toEqual({
+      budget: '开启密钥限额时至少填写一项限额',
+    });
+    expect(
+      validateKeyBudget({
+        ...emptyKeyForm().budget,
+        enabled: true,
+        dailyTokens: '0',
+        monthlyTokens: '1000000000000',
+        dailyCost: '0',
+        monthlyCost: '1000000000',
+        softPercent: '50',
+        hardAction: 'warn',
+      }),
+    ).toEqual({});
+    expect(
+      validateKeyBudget({
+        ...emptyKeyForm().budget,
+        enabled: true,
+        dailyTokens: '-1',
+        monthlyTokens: '1000000000001',
+        dailyCost: '0.1234567',
+        monthlyCost: '1000000001',
+        softPercent: '96',
+      }),
+    ).toEqual({
+      dailyTokens: 'Token 限额必须是 0–1000000000000 的整数',
+      monthlyTokens: 'Token 限额必须是 0–1000000000000 的整数',
+      dailyCost: '费用限额最多 6 位小数',
+      monthlyCost: '费用限额必须是 0–1000000000 的数字',
+      softPercent: '软阈值必须是 50–95 的整数',
+    });
+  });
+});
+
+describe('密钥费用/用量限额模型 · 校验格式', () => {
+  it('校验：小数/软阈值/硬动作、关闭状态字段与科学计数/十六进制格式', () => {
+    expect(
+      validateKeyBudget({
+        ...emptyKeyForm().budget,
+        enabled: true,
+        dailyTokens: '1.5',
+        softPercent: '49',
+        hardAction: 'block' as never,
+      }),
+    ).toEqual({
+      dailyTokens: 'Token 限额必须是 0–1000000000000 的整数',
+      softPercent: '软阈值必须是 50–95 的整数',
+      hardAction: '硬限额动作必须是 reject 或 warn',
+    });
+    expect(
+      validateKeyBudget({
+        ...emptyKeyForm().budget,
+        enabled: false,
+        dailyTokens: 'abc',
+      }),
+    ).toEqual({ dailyTokens: 'Token 限额必须是 0–1000000000000 的整数' });
+    expect(
+      validateKeyBudget({
+        ...emptyKeyForm().budget,
+        enabled: true,
+        dailyTokens: '1e3',
+        monthlyTokens: '0x10',
+        dailyCost: '.5',
+        monthlyCost: '+1',
+        softPercent: '0x50',
+      }),
+    ).toEqual({
+      dailyTokens: 'Token 限额必须是 0–1000000000000 的整数',
+      monthlyTokens: 'Token 限额必须是 0–1000000000000 的整数',
+      dailyCost: '费用限额必须是 0–1000000000 的数字',
+      monthlyCost: '费用限额必须是 0–1000000000 的数字',
+      softPercent: '软阈值必须是 50–95 的整数',
+    });
+  });
+});
+
+describe('密钥费用/用量限额模型 · 提交形状', () => {
+  it('提交形状：清空/未配置 null；关闭保留值 enabled=false；开启带数值', () => {
+    expect(keyBudgetPayload(emptyKeyForm().budget, true)).toBeNull();
+    expect(keyBudgetPayload({ ...emptyKeyForm().budget, enabled: false }, false)).toBeNull();
+    expect(
+      keyBudgetPayload({ ...emptyKeyForm().budget, enabled: false, dailyTokens: '500' }, false),
+    ).toEqual({
+      enabled: false,
+      dailyTokens: 500,
+      monthlyTokens: null,
+      dailyCost: null,
+      monthlyCost: null,
+      softPercent: 80,
+      hardAction: 'reject',
+    });
+    expect(
+      keyBudgetPayload(
+        {
+          ...emptyKeyForm().budget,
+          enabled: true,
+          dailyCost: '0.500000',
+          softPercent: '90',
+          hardAction: 'warn',
+        },
+        false,
+      ),
+    ).toEqual({
+      enabled: true,
+      dailyTokens: null,
+      monthlyTokens: null,
+      dailyCost: 0.5,
+      monthlyCost: null,
+      softPercent: 90,
+      hardAction: 'warn',
+    });
+  });
+});
+
+describe('密钥费用/用量限额模型 · 清空与摘要', () => {
+  it('清空按钮显示条件与极限值判断', () => {
+    expect(hasKeyBudgetLimitValue(emptyKeyForm().budget)).toBe(false);
+    expect(hasKeyBudgetLimitValue({ ...emptyKeyForm().budget, dailyTokens: '0' })).toBe(true);
+    expect(keyBudgetClearVisible(emptyKeyForm().budget, false, false)).toBe(false);
+    expect(keyBudgetClearVisible(emptyKeyForm().budget, true, false)).toBe(true);
+    expect(keyBudgetClearVisible({ ...emptyKeyForm().budget, enabled: true }, false, false)).toBe(
+      true,
+    );
+    expect(keyBudgetClearVisible(emptyKeyForm().budget, true, true)).toBe(false);
+  });
+
+  it('行摘要：未配置/关闭/启用项顺序与动作/未设上限，title 含软阈值', () => {
+    expect(budgetSummary(null)).toBe('限额：未配置');
+    expect(budgetSummaryTitle(null)).toBe('限额：未配置');
+    expect(budgetSummary({ enabled: false, dailyTokens: 100 })).toBe('限额：关闭');
+    expect(budgetSummaryTitle({ enabled: false, dailyTokens: 100 })).toBe(
+      '限额：关闭 · 软阈值 80%',
+    );
+    const enabled = {
+      enabled: true,
+      dailyTokens: 1200,
+      monthlyTokens: 2_000_000,
+      dailyCost: 0.5,
+      monthlyCost: 10,
+      softPercent: 90,
+      hardAction: 'warn',
+    };
+    const expected = `限额：日 ${formatCompact(1200)} Token · 月 ${formatCompact(2_000_000)} Token · 日 ${formatCost(0.5)} · 月 ${formatCost(10)} · 超限告警`;
+    expect(budgetSummary(enabled)).toBe(expected);
+    expect(budgetSummaryTitle(enabled)).toBe(`${expected} · 软阈值 90%`);
+    expect(budgetSummary({ enabled: true, hardAction: 'reject', softPercent: 80 })).toBe(
+      '限额：启用，未设上限',
+    );
+    expect(budgetSummaryTitle({ enabled: true, hardAction: 'reject', softPercent: 80 })).toBe(
+      '限额：启用，未设上限 · 软阈值 80%',
+    );
+    expect(
+      budgetSummary({ enabled: true, dailyTokens: 0, dailyCost: 0, hardAction: 'reject' }),
+    ).toBe(`限额：日 ${formatCompact(0)} Token · 日 ${formatCost(0)} · 超限拒绝`);
+  });
+});
+
+describe('密钥费用/用量限额模型 · AI 校验与错误映射', () => {
+  it('AI 校验包含限额，非 AI 不校验限额', () => {
+    const values = emptyKeyForm();
+    values.name = '手机';
+    values.budget = { ...values.budget, enabled: true };
+    expect(validateKeyForm(values, { names: [], isAi: false })).toEqual({});
+    expect(validateKeyForm(values, { names: [], isAi: true })).toEqual({
+      budget: '开启密钥限额时至少填写一项限额',
+    });
+  });
+
+  it('服务端预算字段错误映射与未知路径提取', () => {
+    const fieldErrors: FieldError[] = [
+      { path: 'body.budget', message: '开启密钥限额时至少填写一项限额' },
+      { path: 'body.budget.dailyTokens', message: 'Token 错误' },
+      { path: 'body.budget.monthlyTokens', message: '月 Token 错误' },
+      { path: 'body.budget.dailyCost', message: '日费用错误' },
+      { path: 'body.budget.monthlyCost', message: '月费用错误' },
+      { path: 'body.budget.softPercent', message: '软阈值错误' },
+      { path: 'body.budget.hardAction', message: '硬动作错误' },
+      { path: 'body.budget.unknown', message: '未知预算错误' },
+      { path: 'body.other', message: '未知其他错误' },
+    ];
+    expect(mapKeyFieldErrors(fieldErrors)).toEqual({
+      budget: '开启密钥限额时至少填写一项限额',
+      dailyTokens: 'Token 错误',
+      monthlyTokens: '月 Token 错误',
+      dailyCost: '日费用错误',
+      monthlyCost: '月费用错误',
+      softPercent: '软阈值错误',
+      hardAction: '硬动作错误',
+    });
+    expect(unmappedKeyFieldMessages(fieldErrors)).toEqual(['未知预算错误', '未知其他错误']);
   });
 });
 

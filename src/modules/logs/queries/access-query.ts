@@ -8,6 +8,7 @@
 import type { PlatformDatabase } from '../../../types/db.js';
 import { HttpError } from '../../../infra/errors.js';
 import { parseDetail } from '../../../infra/access-log-detail.js';
+import { withoutAttributionDetail } from '../../../shared/ai/attribution-codec.js';
 import { ACCESS_LOG_RANGES, accessFilters, rangeDays } from './filters.js';
 import { normalizeRange } from '../traffic-stats/window.js';
 
@@ -74,6 +75,7 @@ interface AccessLogItem {
   channelName: string;
   accessKeyId: number | null;
   accessKeyName: string;
+  accessKeyMask: string;
   detail: Record<string, unknown>;
   requestId?: string;
 }
@@ -117,6 +119,9 @@ interface AccessQueryOptions {
   resourceSlug?: unknown;
   channel?: unknown;
   accessKeyId?: unknown;
+  retried?: unknown;
+  failover?: unknown;
+  errorCategory?: unknown;
   now?: number;
 }
 
@@ -211,7 +216,8 @@ function mapAccessRow(
       ? Number(detail.access_key_id)
       : null,
     accessKeyName: String(detail?.access_key_name || ''),
-    detail,
+    accessKeyMask: String(detail?.access_key_mask || ''),
+    detail: withoutAttributionDetail(detail),
   };
   if (includeRequestId) item.requestId = String(row.request_id || '');
   return item;
@@ -253,6 +259,9 @@ function buildAccessPage(deps: AccessQueryDeps, options: AccessQueryOptions): Ac
     resourceSlug = '',
     channel = '',
     accessKeyId = '',
+    retried,
+    failover,
+    errorCategory,
     now = Date.now(),
   } = options;
   const { db, pageSizeMin = 10, pageSizeMax = 100, emptyTotalPages = 0 } = deps;
@@ -268,6 +277,9 @@ function buildAccessPage(deps: AccessQueryDeps, options: AccessQueryOptions): Ac
     resourceSlug,
     channel,
     accessKeyId,
+    retried,
+    failover,
+    errorCategory,
     db,
     now,
   });

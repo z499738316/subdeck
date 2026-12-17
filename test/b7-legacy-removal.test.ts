@@ -891,7 +891,7 @@ function assertB5bMcpMigratedDirs() {
     .map((entry) => entry.name);
   const topTs = entries.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length;
   assert.deepEqual(topJs, [], 'b5b/mcp 顶层不得残留 .js（无兼容文件/双轨）');
-  assert.equal(topTs, 23, 'b5b/mcp 顶层必须恰为 23 个 .ts（批次 6b 收口）');
+  assert.equal(topTs, 26, 'b5b/mcp 顶层必须恰为 26 个 .ts（批次 6b 收口）');
   for (const [sub, expected] of [
     ['gateway', 15],
     ['upstream', 11],
@@ -910,8 +910,8 @@ function assertB5bMcpMigratedDirs() {
   );
   assert.equal(
     recursive.filter((entry) => String(entry).endsWith('.ts')).length,
-    49,
-    'b5b/mcp 递归必须恰为 49 个 .ts（顶层 23 + gateway 15 + upstream 11）',
+    52,
+    'b5b/mcp 递归必须恰为 52 个 .ts（顶层 26 + gateway 15 + upstream 11）',
   );
 }
 
@@ -943,10 +943,10 @@ function assertB3bAggregatesTopLevelTsOnly(expectedTs: number) {
 }
 
 function assertB3bAggregatesMigratedTsOnly() {
-  assertB3bAggregatesTopLevelTsOnly(13);
+  assertB3bAggregatesTopLevelTsOnly(17);
   // 批次 5d：aggregates 递归 54 个 .ts（13 + access-keys 6 + config-build 6 + 5d 29）、0 个 .js；
   // resources 见 assertB3bResourcesMigratedDirs（5f 起递归 45/45）。
-  assertModuleDirTsOnly('b3b/aggregates', 54);
+  assertModuleDirTsOnly('b3b/aggregates', 59);
 }
 
 // 批次 5f：resources 递归 47/47 .ts、0 .js（顶层 23 + ai-config 10 + normalize 6 + versions 6）。
@@ -1071,7 +1071,7 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
     .map((entry) => entry.name);
   assert.deepEqual(rootJs, [], 'src 根不得有 .js');
   // 批次 2：shared 顶层 25 个文件全部迁 .ts，不得保留 .js 兼容文件/转出口（F-15）。
-  assertSharedTopLevelTsOnly(25);
+  assertSharedTopLevelTsOnly(34);
   // 批次 3a：src/shared/ai/protocol 18 个文件全部迁 .ts，不得保留 .js 兼容文件/转出口（F-03）。
   assertMigratedAiDir('protocol', 18);
   const aiJs = fs
@@ -1083,14 +1083,14 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
   assertMigratedAiDir('holidays', 4);
   assertMigratedAiDir('pricing', 9);
   // 批次 3c：ai 顶层 6 文件全部迁 .ts，src/shared 递归 62/62 全 .ts。
-  assertAiTopLevelTsOnly(6);
-  assertSharedTreeTsOnly(62);
+  assertAiTopLevelTsOnly(9);
+  assertSharedTreeTsOnly(74);
   // 批次 4a：auth 10 + settings 9 + audit-detail 6 全部迁 .ts，递归 0 个 .js。
   assertModuleDirTsOnly('auth', 10);
   assertModuleDirTsOnly('settings', 9);
   assertModuleDirTsOnly('audit-detail', 6);
   // 批次 4b：logs 13 + profile 14 全部迁 .ts，递归 0 个 .js。
-  assertModuleDirTsOnly('logs', 13);
+  assertModuleDirTsOnly('logs', 14);
   assertModuleDirTsOnly('profile', 14);
   // 批次 4c：holidays 14 全部迁 .ts，递归 0 个 .js。
   assertModuleDirTsOnly('holidays', 14);
@@ -1104,7 +1104,7 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
   // 批次 5f：resources 递归 47/47 .ts、0 .js。
   assertB3bResourcesMigratedDirs();
   // 批次 5g/5h：b3c 递归 51/51 全部 .ts、0 .js（b3c 收口，不再允许任何 b3c .js）。
-  assertModuleSubdirTsOnly('src/modules/b3c', 52);
+  assertModuleSubdirTsOnly('src/modules/b3c', 53);
   // 批次 6a：b5a 递归 10/10 全部 .ts、0 .js（b5a 收口，不再允许任何 b5a .js）。
   assertModuleSubdirTsOnly('src/modules/b5a', 10);
   // 批次 6c：b5b/mcp 递归 47/47 .ts、0 .js；gateway 13/0、upstream 11/0。

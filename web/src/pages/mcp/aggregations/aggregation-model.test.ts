@@ -43,6 +43,7 @@ function aggregation(partial: Partial<McpAggregation> = {}): McpAggregation {
     expiredTokenCount: 0,
     revokedTokenCount: 0,
     members: [],
+    revision: 1,
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
     ...partial,

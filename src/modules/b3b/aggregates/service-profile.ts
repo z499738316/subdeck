@@ -1,4 +1,4 @@
-/* B3b aggregates profile 路由服务：预览/下载/prepare-links/版本。 */
+/* B3b aggregates profile/版本路由服务：预览/下载/prepare-links 与统一版本服务。 */
 import { HttpError } from '../../../infra/errors.js';
 import { readPagination, paginationOf } from '../service.js';
 import { readVersionRetention } from '../service.js';
@@ -9,6 +9,7 @@ import type { InternalAggregate } from './views.js';
 import type { ProfileContentResult } from '../../profile/content/core.js';
 import { createAggregateMutationService } from './service-mutations.js';
 import type { AggregateRuntimeContext } from './service.js';
+import type { SnapshotAggregate } from './version-content.js';
 
 interface ProfileServiceRepository {
   findRowById(id: unknown): AggregateRow | null;
@@ -17,6 +18,23 @@ interface ProfileServiceRepository {
 interface ProfileServiceViews {
   rowToAggregate(row: AggregateRow | null): InternalAggregate | null;
   serializeView(aggregate: InternalAggregate | null, options?: { detail?: boolean }): unknown;
+}
+
+interface RestoreOutcome {
+  conflict?: boolean;
+  currentRevision?: number;
+  updatedRow?: AggregateRow | null;
+  version?: { versionNo?: unknown } | null;
+  versionNo?: number;
+  targetVersionNo?: number;
+}
+
+interface VersionRecordOptionsLike {
+  source?: string;
+  actor?: string;
+  previousAggregate?: SnapshotAggregate | null;
+  previousSnapshot?: unknown;
+  restoredFromVersionNo?: unknown;
 }
 
 interface ProfileVersionApi {
@@ -30,15 +48,16 @@ interface ProfileVersionApi {
     currentVersionId: unknown;
     currentVersionNo: unknown;
   };
-  diff(aggregate: InternalAggregate, from: unknown, to: unknown): unknown;
+  get(aggregate: InternalAggregate, versionId: unknown): unknown;
+  diff(aggregate: InternalAggregate, from: number | null, to: number | null): unknown;
   restore(
     aggregate: InternalAggregate,
     versionId: number,
     expectedRevision: unknown,
-  ): { conflict?: boolean; updated?: AggregateRow | null; versionNo?: number };
+  ): RestoreOutcome;
   recordSafe(
     aggregate: InternalAggregate,
-    options: unknown,
+    options: VersionRecordOptionsLike,
   ): { version?: unknown; warning?: string };
 }
 
@@ -86,18 +105,11 @@ interface ProfileServiceContext {
   accessKeys: ProfileAccessKeys;
   resolveExistingSubscriptions: (names: string[]) => Promise<Set<string>>;
   reconcileSubscriptions?: (() => Promise<unknown>) | null;
+  syncSubstore?: ((aggregate: InternalAggregate) => Promise<void>) | null;
 }
 
-interface ProfileServiceDeps {
+interface ProfileServiceDeps extends Omit<ProfileServiceContext, 'db'> {
   db: PlatformDatabase;
-  repository: ProfileServiceRepository;
-  views: ProfileServiceViews;
-  content: ProfileContentApi;
-  versions: ProfileVersionApi;
-  requireInternal: (id: unknown) => InternalAggregate;
-  accessKeys: ProfileAccessKeys;
-  resolveExistingSubscriptions: (names: string[]) => Promise<Set<string>>;
-  reconcileSubscriptions?: (() => Promise<unknown>) | null;
 }
 
 function parseOptionalInteger(value: unknown): number | null {
@@ -105,6 +117,22 @@ function parseOptionalInteger(value: unknown): number | null {
   if (typeof value === 'number' && Number.isSafeInteger(value)) return value;
   if (typeof value === 'string' && /^\d+$/.test(value)) return Number(value);
   throw new HttpError(422, '版本参数无效', { code: 'invalid_range' });
+}
+
+function parseVersionRange(value: unknown): number | null {
+  const parsed = parseOptionalInteger(value);
+  if (parsed !== null && parsed < 1) {
+    throw new HttpError(422, '版本参数无效', { code: 'invalid_range' });
+  }
+  return parsed;
+}
+
+function parseRequiredVersionId(value: unknown): number {
+  const parsed = parseOptionalInteger(value);
+  if (parsed === null || parsed < 1) {
+    throw new HttpError(422, '版本参数无效', { code: 'invalid_range' });
+  }
+  return parsed;
 }
 
 function requireProfile(aggregate: InternalAggregate): void {
@@ -187,14 +215,19 @@ async function prepareLinks(ctx: ProfileServiceContext, id: unknown) {
   return { ...ctx.content.prepareLinks(aggregate.config, existing), aggregate };
 }
 
-function listProfileVersions(
+function versionPagination(query: { page?: unknown; pageSize?: unknown }) {
+  const raw = query?.pageSize;
+  const pageSize = raw === undefined || raw === null || raw === '' ? 20 : raw;
+  return readPagination({ page: query?.page, pageSize });
+}
+
+function listAggregateVersions(
   ctx: ProfileServiceContext,
   id: unknown,
   query: { page?: unknown; pageSize?: unknown },
 ) {
   const aggregate = ctx.requireInternal(id);
-  requireProfile(aggregate);
-  const { page, pageSize } = readPagination(query);
+  const { page, pageSize } = versionPagination(query);
   const result = ctx.versions.list(aggregate, { page, pageSize });
   return {
     items: result.items,
@@ -208,43 +241,70 @@ function listProfileVersions(
   };
 }
 
-function diffProfileVersions(ctx: ProfileServiceContext, id: unknown, from: unknown, to: unknown) {
+function getAggregateVersion(ctx: ProfileServiceContext, id: unknown, versionId: unknown) {
   const aggregate = ctx.requireInternal(id);
-  requireProfile(aggregate);
-  return ctx.versions.diff(aggregate, parseOptionalInteger(from), parseOptionalInteger(to));
+  return ctx.versions.get(aggregate, parseRequiredVersionId(versionId));
 }
 
-async function restoreProfileVersion(
+function diffAggregateVersions(
+  ctx: ProfileServiceContext,
+  id: unknown,
+  from: unknown,
+  to: unknown,
+) {
+  const aggregate = ctx.requireInternal(id);
+  return ctx.versions.diff(aggregate, parseVersionRange(from), parseVersionRange(to));
+}
+
+async function finishRestore(
+  ctx: ProfileServiceContext,
+  updated: InternalAggregate,
+): Promise<void> {
+  ctx.db
+    .prepare('DELETE FROM subscription_content_cache WHERE aggregate_id = ?')
+    .run(Number(updated.id));
+  ctx.db
+    .prepare('DELETE FROM aggregate_tvbox_cache WHERE aggregate_id = ?')
+    .run(Number(updated.id));
+  if (updated.kind === 'profile') {
+    const names = ctx.content.configuredSubscriptionNames(updated.config);
+    const existing = await ctx.resolveExistingSubscriptions(names);
+    ctx.content.prepareLinks(updated.config, existing);
+    await ctx.reconcileSubscriptions?.().catch(() => {});
+    return;
+  }
+  if (updated.kind === 'substore' && typeof ctx.syncSubstore === 'function') {
+    try {
+      await ctx.syncSubstore(updated);
+    } catch {
+      /* 订阅集合 best-effort 同步失败不阻断恢复 */
+    }
+  }
+}
+
+async function restoreAggregateVersion(
   ctx: ProfileServiceContext,
   id: unknown,
   versionId: unknown,
   expectedRevision: unknown,
 ) {
   const aggregate = ctx.requireInternal(id);
-  requireProfile(aggregate);
-  const targetVersionId = parseOptionalInteger(versionId);
-  if (!targetVersionId) throw new HttpError(422, '版本参数无效', { code: 'invalid_range' });
-  const result = ctx.versions.restore(aggregate, targetVersionId, expectedRevision);
+  const targetId = parseRequiredVersionId(versionId);
+  const result = ctx.versions.restore(aggregate, targetId, expectedRevision);
   if (result.conflict) return result;
-  const updated = ctx.views.rowToAggregate(result.updated ?? null);
-  // 恢复成功即目标行存在；缺行属数据库异常，与 base 读空行抛 TypeError 同走 5xx。
+  const updated = ctx.views.rowToAggregate(result.updatedRow ?? null);
   if (!updated) throw new TypeError('聚合配置不存在');
-  const names = ctx.content.configuredSubscriptionNames(updated.config);
-  const existing = await ctx.resolveExistingSubscriptions(names);
-  ctx.content.prepareLinks(updated.config, existing);
-  const recorded = ctx.versions.recordSafe(updated, {
-    source: 'restore',
-    actor: 'admin',
-    previousConfig: aggregate.config,
-    restoredFromVersionNo: result.versionNo,
-  });
-  await ctx.reconcileSubscriptions?.().catch(() => {});
+  await finishRestore(ctx, updated);
   return {
     aggregate: ctx.views.serializeView(updated, { detail: true }),
-    version: recorded.version || null,
-    restoredFromVersionNo: result.versionNo,
+    version: result.version || null,
+    restoredFromVersionNo: result.targetVersionNo,
     revision: updated.revision,
-    audit: { versionNo: result.versionNo, restoredFromVersionNo: result.versionNo },
+    audit: {
+      kind: updated.kind,
+      versionNo: result.versionNo ?? result.version?.versionNo ?? null,
+      restoredFromVersionNo: result.targetVersionNo,
+    },
   };
 }
 
@@ -296,6 +356,7 @@ export function appendPublicLinkDisabledWarning(
   }
 }
 
+/** 保存成功后统一生成版本：profile 先准备隐藏链接，其余类型直接记录快照版本。 */
 export async function prepareUpdatedProfileVersion(args: {
   content: Pick<ProfileContentApi, 'configuredSubscriptionNames' | 'prepareLinks'>;
   versions: Pick<ProfileVersionApi, 'recordSafe'>;
@@ -305,15 +366,16 @@ export async function prepareUpdatedProfileVersion(args: {
   warnings: string[];
 }): Promise<void> {
   const { content, versions, resolveExistingSubscriptions, existing, updated, warnings } = args;
-  if (updated.kind !== 'profile') return;
-  const names = content.configuredSubscriptionNames(updated.config);
-  const existingNames = await resolveExistingSubscriptions(names);
-  const prepared = content.prepareLinks(updated.config, existingNames);
-  warnings.push(...prepared.warnings);
+  if (updated.kind === 'profile') {
+    const names = content.configuredSubscriptionNames(updated.config);
+    const existingNames = await resolveExistingSubscriptions(names);
+    const prepared = content.prepareLinks(updated.config, existingNames);
+    warnings.push(...prepared.warnings);
+  }
   const version = versions.recordSafe(updated, {
     source: 'manual',
     actor: 'admin',
-    previousConfig: existing.config,
+    previousAggregate: existing,
   });
   if (version.warning) warnings.push(version.warning);
 }
@@ -328,6 +390,7 @@ export function createAggregateProfileService({
   accessKeys,
   resolveExistingSubscriptions,
   reconcileSubscriptions = null,
+  syncSubstore = null,
 }: ProfileServiceDeps) {
   const ctx: ProfileServiceContext = {
     db,
@@ -339,18 +402,22 @@ export function createAggregateProfileService({
     accessKeys,
     resolveExistingSubscriptions,
     reconcileSubscriptions,
+    syncSubstore,
   };
   return {
     profilePreview: (...args: [id: unknown, baseUrl: unknown]) => profilePreview(ctx, ...args),
     profileDownload: (...args: [id: unknown, baseUrl: unknown]) => profileDownload(ctx, ...args),
     prepareLinks: (...args: [id: unknown]) => prepareLinks(ctx, ...args),
-    listProfileVersions: (...args: [id: unknown, query: { page?: unknown; pageSize?: unknown }]) =>
-      listProfileVersions(ctx, ...args),
-    diffProfileVersions: (...args: [id: unknown, from: unknown, to: unknown]) =>
-      diffProfileVersions(ctx, ...args),
-    restoreProfileVersion: (
+    listAggregateVersions: (
+      ...args: [id: unknown, query: { page?: unknown; pageSize?: unknown }]
+    ) => listAggregateVersions(ctx, ...args),
+    getAggregateVersion: (...args: [id: unknown, versionId: unknown]) =>
+      getAggregateVersion(ctx, ...args),
+    diffAggregateVersions: (...args: [id: unknown, from: unknown, to: unknown]) =>
+      diffAggregateVersions(ctx, ...args),
+    restoreAggregateVersion: (
       ...args: [id: unknown, versionId: unknown, expectedRevision: unknown]
-    ) => restoreProfileVersion(ctx, ...args),
+    ) => restoreAggregateVersion(ctx, ...args),
   };
 }
 
@@ -358,10 +425,12 @@ export function createAggregateChildServices({
   db,
   ctx,
   clock,
+  syncSubstore = null,
 }: {
   db: PlatformDatabase;
   ctx: AggregateRuntimeContext;
   clock: () => number;
+  syncSubstore?: ((aggregate: InternalAggregate) => Promise<void>) | null;
 }) {
   const mutations = createAggregateMutationService({
     db,
@@ -380,6 +449,7 @@ export function createAggregateChildServices({
     accessKeys: ctx.accessKeys,
     resolveExistingSubscriptions: ctx.resolveExistingSubscriptions,
     reconcileSubscriptions: ctx.reconcileSubscriptions,
+    syncSubstore,
   });
   return { profileService, mutations };
 }

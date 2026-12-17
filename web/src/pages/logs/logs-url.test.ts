@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  accessAttributionQuery,
   activeTabOf,
   applyLogsPatch,
+  attributionFilterCleanup,
+  attributionFilterParams,
   rangeCleanupForTab,
   tabRangeToast,
   tabSwitchPatch,
@@ -176,5 +179,94 @@ describe('切换 tab 的单次补丁', () => {
     }
     const noRange = tabSwitchPatch(new URLSearchParams('tab=traffic'), 'sampling');
     expect(noRange).toEqual({ patch: { tab: 'sampling', page: null }, toast: null });
+  });
+});
+
+describe('密钥用量 URL 参数清理', () => {
+  it('切换 tab 清理 keyPage 并保留 keyAggregate', () => {
+    const params = new URLSearchParams('tab=ai&keyAggregate=2&keyPage=3&range=7d');
+    const plan = tabSwitchPatch(params, 'traffic');
+    expect(plan.patch).toEqual({ tab: null, page: null, keyPage: null });
+    const next = searchOf(params.toString(), plan.patch);
+    expect(next.has('keyPage')).toBe(false);
+    expect(next.get('keyAggregate')).toBe('2');
+    expect(next.get('range')).toBe('7d');
+
+    const toOther = tabSwitchPatch(params, 'sampling');
+    expect(toOther.patch).toEqual({
+      tab: 'sampling',
+      page: null,
+      keyPage: null,
+      range: null,
+    });
+    const other = searchOf(params.toString(), toOther.patch);
+    expect(other.has('keyPage')).toBe(false);
+    expect(other.get('keyAggregate')).toBe('2');
+  });
+
+  it('非法 range 清理一并清除 keyPage', () => {
+    const cleanup = rangeCleanupForTab(
+      'ai',
+      new URLSearchParams('range=365d&page=2&keyPage=3&keyAggregate=2'),
+    );
+    expect(cleanup.invalid).toBe(true);
+    expect(cleanup.patch).toEqual({ range: null, page: null, keyPage: null });
+  });
+});
+
+describe('归因筛选 URL 解析与清理', () => {
+  it('合法枚举与 1 值解析；空/非法回落默认', () => {
+    const parsed = attributionFilterParams(
+      new URLSearchParams('errorCategory=upstream_auth&retried=1&failover=1'),
+    );
+    expect(parsed).toEqual({
+      errorCategory: 'upstream_auth',
+      retried: true,
+      failover: true,
+    });
+    expect(attributionFilterParams(new URLSearchParams(''))).toEqual({
+      errorCategory: 'all',
+      retried: false,
+      failover: false,
+    });
+    expect(
+      attributionFilterParams(new URLSearchParams('errorCategory=bogus&retried=true&failover=0')),
+    ).toEqual({ errorCategory: 'all', retried: false, failover: false });
+    expect(attributionFilterParams(new URLSearchParams('errorCategory=all'))).toEqual({
+      errorCategory: 'all',
+      retried: false,
+      failover: false,
+    });
+  });
+
+  it('仅清理非法/非规范参数，合法值不产生清理键', () => {
+    expect(attributionFilterCleanup(new URLSearchParams(''))).toEqual({});
+    expect(
+      attributionFilterCleanup(
+        new URLSearchParams('errorCategory=none&retried=1&failover=1&openAttribution=1'),
+      ),
+    ).toEqual({});
+    expect(
+      attributionFilterCleanup(
+        new URLSearchParams('errorCategory=all&retried=0&failover=true&openAttribution=2'),
+      ),
+    ).toEqual({
+      errorCategory: null,
+      retried: null,
+      failover: null,
+      openAttribution: null,
+    });
+  });
+
+  it('访问日志查询仅 kind=ai 附带合法归因参数且不传 false', () => {
+    const params = new URLSearchParams('errorCategory=upstream_auth&retried=1&failover=0&kind=ai');
+    expect(accessAttributionQuery(params, 'ai')).toEqual({
+      errorCategory: 'upstream_auth',
+      retried: true,
+    });
+    expect(accessAttributionQuery(params, 'subscription')).toEqual({});
+    expect(
+      accessAttributionQuery(new URLSearchParams('errorCategory=bogus&retried=1&failover=1'), 'ai'),
+    ).toEqual({ retried: true, failover: true });
   });
 });

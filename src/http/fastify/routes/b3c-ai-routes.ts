@@ -5,6 +5,8 @@ import { HttpError } from '../../../infra/errors.js';
 import {
   buildBudgetExport,
   buildChannelsExport,
+  buildKeyBudgetExport,
+  buildKeysExport,
   csvChunks,
   exportFilename,
 } from '../../../modules/b3c/ai/usage-export.js';
@@ -26,12 +28,19 @@ interface ExportQuery {
   scope?: string;
   period?: string;
   tzMinutes?: unknown;
+  aggregateId?: number;
+  keyId?: number;
 }
+
+type ExportDetail =
+  | { section: 'budget'; scope: string; period: string }
+  | { section: 'channels'; range: string }
+  | { section: 'keys'; range: string; aggregateId?: number; keyId?: number };
 
 /** 导出构建结果 seam（csvChunks/审计只用这些字段）。 */
 interface ExportResult {
   built: { headers: ReadonlyArray<unknown>; rows: unknown[][]; truncated: boolean };
-  detail: { section: string; scope: string; period: string } | { section: string; range: string };
+  detail: ExportDetail;
 }
 
 interface AiAdminServiceLike {
@@ -41,6 +50,12 @@ interface AiAdminServiceLike {
     meta: unknown;
   };
   usageReportAll(query?: Record<string, unknown>): Parameters<typeof buildBudgetExport>[0];
+  usageKeys(query?: Record<string, unknown>): {
+    items: unknown[];
+    pagination: unknown;
+    meta: unknown;
+  };
+  usageKeysAll(query?: Record<string, unknown>): Parameters<typeof buildKeysExport>[0];
   testModel(input?: Record<string, unknown>): Promise<unknown>;
   fetchModels(input?: Record<string, unknown>): Promise<unknown>;
 }
@@ -104,6 +119,11 @@ async function handleUsage(context: RouteContext, request: RouteRequest, reply: 
   return sendList(reply, result.items, result.pagination, result.meta);
 }
 
+async function handleUsageKeys(context: RouteContext, request: RouteRequest, reply: RouteReply) {
+  const result = context.b3c.ai.usageKeys(request.query || {});
+  return sendList(reply, result.items, result.pagination, result.meta);
+}
+
 async function handleTest(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const body = request.body || {};
   if (body.resourceId === undefined && body.ai === undefined) {
@@ -126,17 +146,53 @@ function invalid(path: string, message: string) {
   });
 }
 
-/** section 决定适用参数；不属于该报表的参数显式拒绝，避免静默丢筛选。 */
+/** section 决定适用参数；不属于该报表的参数显式拒绝，避免静默丢筛选（default-deny）。 */
 function assertExportQuery(q: ExportQuery) {
-  if (!q.section) throw invalid('query.section', 'section 必填（budget 或 channels）');
-  if (q.section === 'budget') {
-    if (q.range || q.channel || q.model || q.tzMinutes !== undefined) {
-      throw invalid('query.section', 'budget 导出不支持 range/channel/model/tzMinutes');
+  const section = q.section;
+  if (section !== 'budget' && section !== 'channels' && section !== 'keys') {
+    throw invalid('query.section', 'section 必填且仅支持 budget、channels 或 keys');
+  }
+  if (section === 'keys') {
+    if (
+      q.scope !== undefined ||
+      q.period !== undefined ||
+      q.channel !== undefined ||
+      q.model !== undefined ||
+      q.tzMinutes !== undefined
+    ) {
+      throw invalid('query.section', 'keys 导出不支持 scope/period/channel/model/tzMinutes');
     }
     return;
   }
-  if (q.scope || q.period) {
-    throw invalid('query.section', 'channels 导出不支持 scope/period');
+  if (section === 'budget') {
+    if (
+      q.range !== undefined ||
+      q.channel !== undefined ||
+      q.model !== undefined ||
+      q.tzMinutes !== undefined ||
+      q.aggregateId !== undefined ||
+      q.keyId !== undefined
+    ) {
+      throw invalid(
+        'query.section',
+        'budget 导出不支持 range/channel/model/tzMinutes/aggregateId/keyId',
+      );
+    }
+    if (q.scope !== undefined && !['aggregate', 'model', 'key'].includes(q.scope)) {
+      throw invalid('query.scope', 'scope 仅支持 aggregate、model 或 key');
+    }
+    if (q.period !== undefined && !['day', 'month'].includes(q.period)) {
+      throw invalid('query.period', 'period 仅支持 day 或 month');
+    }
+    return;
+  }
+  if (
+    q.scope !== undefined ||
+    q.period !== undefined ||
+    q.aggregateId !== undefined ||
+    q.keyId !== undefined
+  ) {
+    throw invalid('query.section', 'channels 导出不支持 scope/period/aggregateId/keyId');
   }
   if (Boolean(q.channel) !== Boolean(q.model)) {
     throw invalid('query.channel', 'channel 与 model 必须同时提供');
@@ -144,11 +200,28 @@ function assertExportQuery(q: ExportQuery) {
 }
 
 function buildExport(context: RouteContext, q: ExportQuery): ExportResult {
+  if (q.section === 'keys') {
+    const range = typeof q.range === 'string' && ['7d', '30d'].includes(q.range) ? q.range : '24h';
+    const filter: Record<string, unknown> = { range };
+    if (q.aggregateId !== undefined) filter.aggregateId = q.aggregateId;
+    if (q.keyId !== undefined) filter.keyId = q.keyId;
+    const items = context.b3c.ai.usageKeysAll(filter);
+    return {
+      built: buildKeysExport(items),
+      detail: {
+        section: 'keys',
+        range,
+        ...(q.aggregateId !== undefined ? { aggregateId: q.aggregateId } : {}),
+        ...(q.keyId !== undefined ? { keyId: q.keyId } : {}),
+      },
+    };
+  }
   if (q.section === 'budget') {
-    const scope = q.scope === 'model' ? 'model' : 'aggregate';
+    const scope = q.scope === 'model' ? 'model' : q.scope === 'key' ? 'key' : 'aggregate';
     const period = q.period === 'month' ? 'month' : 'day';
     const items = context.b3c.ai.usageReportAll({ scope, period });
-    return { built: buildBudgetExport(items), detail: { section: 'budget', scope, period } };
+    const built = scope === 'key' ? buildKeyBudgetExport(items) : buildBudgetExport(items);
+    return { built, detail: { section: 'budget', scope, period } };
   }
   const range = typeof q.range === 'string' && ['7d', '30d'].includes(q.range) ? q.range : '24h';
   const stats = context.services.trafficStatsService.computeTrafficStats({
@@ -210,6 +283,16 @@ const ROUTES: AiRoute[] = [
       response: { 200: API_SCHEMAS.AiUsageResponse },
     },
     handler: handleUsage,
+  },
+  {
+    method: 'get',
+    path: '/api/v1/ai/usage/keys',
+    config: { rateLimit: USAGE_LIMIT },
+    schema: {
+      querystring: API_SCHEMAS.AiUsageKeysQuery,
+      response: { 200: API_SCHEMAS.AiUsageKeysResponse },
+    },
+    handler: handleUsageKeys,
   },
   {
     method: 'get',

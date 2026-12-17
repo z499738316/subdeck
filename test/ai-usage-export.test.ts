@@ -10,10 +10,15 @@ import {
   BUDGET_HEADERS,
   CHANNEL_HEADERS,
   EXPORT_ROW_LIMIT,
+  KEY_BUDGET_HEADERS,
+  KEY_USAGE_HEADERS,
   buildBudgetExport,
   buildChannelsExport,
+  buildKeyBudgetExport,
+  buildKeysExport,
   csvChunks,
   exportFilename,
+  type KeyUsageExportItem,
 } from '../src/modules/b3c/ai/usage-export.js';
 import { budgetPeriodKey } from '../src/shared/ai/budget-config.js';
 import { evaluatePatAccess } from '../src/modules/auth/pat/policy.js';
@@ -53,6 +58,37 @@ function parseCsv(text: string) {
     cells.push(current);
     return cells;
   });
+}
+
+function insertAccessKeyRow(
+  db: Awaited<ReturnType<typeof createB3cApp>>['db'],
+  input: {
+    aggregateId: number;
+    name: string;
+    enabled?: number;
+    keyHint?: string;
+    budget?: Record<string, unknown> | null;
+  },
+): number {
+  const now = new Date().toISOString();
+  const info = db
+    .prepare(
+      `INSERT INTO aggregate_access_keys
+         (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled, is_legacy,
+          budget_json, created_at, updated_at)
+       VALUES (?, ?, '', 'cipher', ?, ?, ?, 0, ?, ?, ?)`,
+    )
+    .run(
+      input.aggregateId,
+      input.name,
+      input.keyHint || '',
+      `digest-${input.name}-${Math.random().toString(36).slice(2)}`,
+      input.enabled === undefined ? 1 : input.enabled,
+      input.budget ? JSON.stringify(input.budget) : null,
+      now,
+      now,
+    );
+  return Number(info.lastInsertRowid);
 }
 
 function insertAiLog(
@@ -138,12 +174,28 @@ test('文件名：枚举 + ASCII + 服务器 UTC 时间戳', () => {
     'subdeck-ai-budget-model-month-20261208T152341Z.csv',
   );
   assert.equal(
+    exportFilename('budget', { scope: 'aggregate', period: 'day' }, now),
+    'subdeck-ai-budget-aggregate-day-20261208T152341Z.csv',
+  );
+  assert.equal(
+    exportFilename('budget', { scope: 'key', period: 'month' }, now),
+    'subdeck-ai-budget-key-month-20261208T152341Z.csv',
+  );
+  assert.equal(
     exportFilename('channels', { range: '7d' }, now),
     'subdeck-ai-channels-7d-20261208T152341Z.csv',
   );
   assert.equal(
     exportFilename('channels', { range: 'bogus' }, now),
     'subdeck-ai-channels-24h-20261208T152341Z.csv',
+  );
+  assert.equal(
+    exportFilename('keys', { range: '7d' }, now),
+    'subdeck-ai-keys-7d-20261208T152341Z.csv',
+  );
+  assert.equal(
+    exportFilename('keys', { range: 'bogus' }, now),
+    'subdeck-ai-keys-24h-20261208T152341Z.csv',
   );
 });
 
@@ -215,6 +267,207 @@ test('渠道导出：全部组合、选择单组与列序', () => {
   const one = buildChannelsExport(channels, { channel: '渠道 3', model: 'model-3' });
   assert.equal(one.rows.length, 1);
   assert.equal(one.rows[0][0], '渠道 3');
+});
+
+const EXPECTED_KEY_USAGE_HEADERS = [
+  '聚合ID',
+  '聚合名称',
+  '密钥ID',
+  '密钥名称',
+  '密钥掩码',
+  '密钥状态',
+  '请求数',
+  '计费请求数',
+  '失败数',
+  '输入 Token',
+  '输出 Token',
+  '缓存读 Token',
+  '缓存写 Token',
+  '字符',
+  '音频秒',
+  '图片',
+  '视频秒',
+  '估算请求数',
+  '费用',
+  '费用未知次数',
+  '费用状态',
+];
+
+function keyUsageItem(overrides: Partial<KeyUsageExportItem> = {}): KeyUsageExportItem {
+  return {
+    aggregateId: 1,
+    aggregateName: 'A',
+    keyId: 1,
+    keyName: 'K',
+    keyMask: '****0000',
+    keyStatus: 'enabled',
+    requests: 1,
+    billableRequests: 1,
+    failures: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    characters: 0,
+    audioSeconds: 0,
+    images: 0,
+    videoSeconds: 0,
+    estimatedRequests: 0,
+    cost: 0,
+    costUnknown: 0,
+    costStatus: 'known',
+    ...overrides,
+  };
+}
+
+function sampleKeysExport() {
+  return buildKeysExport([
+    keyUsageItem({
+      aggregateId: null,
+      aggregateName: '未归属聚合',
+      keyId: null,
+      keyName: '未归属（历史）',
+      keyMask: '',
+      keyStatus: 'unattributed',
+      billableRequests: 0,
+      failures: 1,
+      audioSeconds: 1.5,
+      videoSeconds: 2.5,
+      costStatus: 'none',
+    }),
+    keyUsageItem({
+      aggregateId: 2,
+      aggregateName: '=聚合',
+      keyId: 3,
+      keyName: '已删除密钥',
+      keyMask: '****abcd',
+      keyStatus: 'deleted',
+      requests: 2,
+      billableRequests: 1,
+      failures: 1,
+      inputTokens: 10,
+      outputTokens: 5,
+      cacheReadTokens: 1,
+      cacheWriteTokens: 2,
+      cost: 0.123456789,
+      costUnknown: 1,
+      costStatus: 'partial',
+    }),
+  ]);
+}
+
+const keyBudgetSample = {
+  scope: 'key',
+  name: '=密钥',
+  aggregateId: 9,
+  aggregateName: '聚合九',
+  keyId: 4,
+  keyName: '=密钥',
+  keyMask: '****wxyz',
+  period: 'day',
+  periodKey: '2026-12-17',
+  resetAt: '2026-12-17T16:00:00.000Z',
+  limits: { tokens: 1000, cost: 10 },
+  tokensIn: 1,
+  tokensOut: 2,
+  tokens: 3,
+  requests: 1,
+  billableRequests: 1,
+  characters: 0,
+  audioSeconds: 0,
+  images: 0,
+  videoSeconds: 0,
+  estimatedRequests: 0,
+  cost: 0.5,
+  costUnknown: 0,
+  percent: 5,
+  status: 'ok',
+  hardAction: 'reject',
+  softPercent: 80,
+  lastAlertAt: '',
+  prediction: { status: 'ok', percent: 5, projectedTokens: 6, projectedCost: 1, limitAt: '' },
+};
+
+function assertUnattributedExportRow(built: ReturnType<typeof buildKeysExport>) {
+  assert.deepEqual(built.headers, KEY_USAGE_HEADERS);
+  assert.equal(built.truncated, false);
+  assert.deepEqual(built.rows[0], [
+    '',
+    '未归属聚合',
+    '',
+    '未归属（历史）',
+    '',
+    '未归属',
+    1,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    '1.5',
+    0,
+    '2.5',
+    0,
+    '0',
+    0,
+    '未计费',
+  ]);
+}
+
+function assertDeletedExportRow(built: ReturnType<typeof buildKeysExport>) {
+  assert.deepEqual(built.rows[1], [
+    2,
+    '=聚合',
+    3,
+    '已删除密钥',
+    '****abcd',
+    '已删除',
+    2,
+    1,
+    1,
+    10,
+    5,
+    1,
+    2,
+    0,
+    '0',
+    0,
+    '0',
+    0,
+    '0.123457',
+    1,
+    '部分估算',
+  ]);
+}
+
+test('密钥导出表头/行值/状态映射/20,000 截断与预算密钥 32 列表头', () => {
+  assert.deepEqual([...KEY_USAGE_HEADERS], EXPECTED_KEY_USAGE_HEADERS);
+  assert.equal(KEY_USAGE_HEADERS.length, 21);
+  assert.deepEqual(
+    [...KEY_BUDGET_HEADERS],
+    ['聚合ID', '聚合名称', '密钥ID', '密钥名称', '密钥掩码', ...BUDGET_HEADERS.slice(2)],
+  );
+  assert.equal(KEY_BUDGET_HEADERS.length, 32);
+  const built = sampleKeysExport();
+  assertUnattributedExportRow(built);
+  assertDeletedExportRow(built);
+  const many = Array.from({ length: EXPORT_ROW_LIMIT + 1 }, () => keyUsageItem());
+  const truncated = buildKeysExport(many);
+  assert.equal(truncated.rows.length, EXPORT_ROW_LIMIT);
+  assert.equal(truncated.truncated, true);
+  const keyBudget = buildKeyBudgetExport([keyBudgetSample]);
+  assert.equal(keyBudget.rows.length, 1);
+  assert.equal(keyBudget.rows[0].length, 32);
+  assert.deepEqual(keyBudget.rows[0].slice(0, 5), [9, '聚合九', 4, '=密钥', '****wxyz']);
+  assert.equal(keyBudget.rows[0][5], '日');
+  assert.equal(keyBudget.rows[0][8], '1000');
+  assert.equal(keyBudget.rows[0][9], '10');
+  assert.equal(keyBudget.rows[0][12], 3);
+  assert.equal(keyBudget.rows[0][23], '正常');
+  assert.equal(keyBudget.rows[0][24], '超限拒绝');
+  assert.equal(keyBudget.rows[0][31], '正常');
 });
 
 async function seedBudgetWorld(ctx: Awaited<ReturnType<typeof createB3cApp>>) {
@@ -332,7 +585,8 @@ test('HTTP 渠道导出：全部组合不受前 12 组限制；选择只导该�
 });
 
 test('空报表：仅表头 CSV 200；参数校验 422', async (t) => {
-  const ctx = await createB3cApp();
+  let tick = 1_700_000_000_000;
+  const ctx = await createB3cApp({ rateLimitNow: () => (tick += 120_000) });
   t.after(() => closeB3c(ctx));
   const empty = await ctx.request('GET', '/api/v1/ai/usage/export?section=budget');
   assert.equal(empty.statusCode, 200, empty.payload);
@@ -341,12 +595,39 @@ test('空报表：仅表头 CSV 200；参数校验 422', async (t) => {
   const rows = parseCsv(empty.payload);
   assert.equal(rows.length, 1);
   assert.deepEqual(rows[0], BUDGET_HEADERS);
+  const emptyKeys = await ctx.request('GET', '/api/v1/ai/usage/export?section=keys');
+  assert.equal(emptyKeys.statusCode, 200, emptyKeys.payload);
+  assert.equal(emptyKeys.headers['x-export-rows'], '0');
+  assert.equal(emptyKeys.headers['x-export-truncated'], 'false');
+  assert.match(
+    emptyKeys.headers['content-disposition'],
+    /^attachment; filename="subdeck-ai-keys-24h-\d{8}T\d{6}Z\.csv"$/,
+  );
+  const keyRows = parseCsv(emptyKeys.payload);
+  assert.equal(keyRows.length, 1);
+  assert.deepEqual(keyRows[0], KEY_USAGE_HEADERS);
   for (const url of [
     '/api/v1/ai/usage/export',
     '/api/v1/ai/usage/export?section=nope',
     '/api/v1/ai/usage/export?section=budget&range=24h',
     '/api/v1/ai/usage/export?section=budget&unknown=1',
     '/api/v1/ai/usage/export?section=channels&channel=x',
+    '/api/v1/ai/usage/export?section=keys&scope=aggregate',
+    '/api/v1/ai/usage/export?section=keys&period=day',
+    '/api/v1/ai/usage/export?section=keys&channel=x&model=y',
+    '/api/v1/ai/usage/export?section=keys&tzMinutes=480',
+    '/api/v1/ai/usage/export?section=keys&aggregateId=0',
+    '/api/v1/ai/usage/export?section=keys&keyId=0',
+    '/api/v1/ai/usage/export?section=budget&scope=key&range=24h',
+    '/api/v1/ai/usage/export?section=budget&scope=key&aggregateId=1',
+    '/api/v1/ai/usage/export?section=budget&scope=key&keyId=1',
+    '/api/v1/ai/usage/export?section=budget&scope=key&channel=x&model=y',
+    '/api/v1/ai/usage/export?section=budget&scope=nope',
+    '/api/v1/ai/usage/export?section=budget&period=week',
+    '/api/v1/ai/usage/export?section=channels&scope=key',
+    '/api/v1/ai/usage/export?section=channels&aggregateId=1',
+    '/api/v1/ai/usage/export?section=channels&keyId=1',
+    '/api/v1/ai/usage/export?section=channels&period=day',
   ]) {
     const res = await ctx.request('GET', url);
     assert.equal(res.statusCode, 422, `${url} → ${res.payload}`);
@@ -451,6 +732,394 @@ test('路由级 20,000 行截断：X-Export-Rows/Truncated 与完整行', async 
   assert.equal(lastRow.length, BUDGET_HEADERS.length);
   const files = fs.readdirSync(ctx.dir).filter((name) => !name.startsWith('subdeck.db'));
   assert.ok(!files.some((name) => name.endsWith('.csv')), '不得写临时 CSV 文件');
+});
+
+type ExportCtx = Awaited<ReturnType<typeof createB3cApp>>;
+
+function seedKeysExportWorld(ctx: ExportCtx) {
+  const aggId = seedAggregate(ctx.db, { name: '=聚合，含逗号' });
+  const activeId = insertAccessKeyRow(ctx.db, {
+    aggregateId: aggId,
+    name: '=活动密钥',
+    enabled: 1,
+    keyHint: 'abcd****wxyz',
+  });
+  insertAiLog(ctx.db, {
+    target_id: aggId,
+    target_name: '=聚合，含逗号',
+    detail: JSON.stringify({
+      access_key_id: activeId,
+      cost: 0.002,
+      cache: { read_tokens: 1, creation_tokens: 2 },
+    }),
+    input_tokens: 100,
+    output_tokens: 50,
+    request_id: 'req-keys-active-1',
+  });
+  insertAiLog(ctx.db, {
+    target_id: aggId,
+    target_name: '=聚合，含逗号',
+    variant: '/v1/audio/speech',
+    path: '/v1/audio/speech',
+    detail: JSON.stringify({
+      access_key_id: activeId,
+      cost: 0.5,
+      units: { audio_seconds: 1.5, video_seconds: 2.25 },
+      usage_estimated: 1,
+    }),
+    input_tokens: 0,
+    output_tokens: 0,
+    request_id: 'req-keys-active-2',
+  });
+  return { aggId, activeId };
+}
+
+function seedKeysExportMore(ctx: ExportCtx, aggId: number) {
+  insertAiLog(ctx.db, {
+    target_id: aggId,
+    target_name: '=聚合，含逗号',
+    detail: JSON.stringify({
+      access_key_id: 77,
+      access_key_name: '=恶意密钥',
+      access_key_mask: '****1234',
+      cost_unknown: 1,
+    }),
+    input_tokens: 1,
+    output_tokens: 0,
+    request_id: 'req-keys-deleted',
+  });
+  insertAiLog(ctx.db, {
+    target_id: aggId,
+    target_name: '=聚合，含逗号',
+    detail: JSON.stringify({ protocol: 'openai', cost: 0.1 }),
+    input_tokens: 2,
+    output_tokens: 1,
+    request_id: 'req-keys-unattributed',
+  });
+}
+
+type CsvResponse = { statusCode: number; payload: string; headers: Record<string, string> };
+
+function assertKeysExportEnvelope(res: CsvResponse, expectedRows: string) {
+  assert.equal(res.statusCode, 200, res.payload);
+  assert.equal(res.headers['content-type'], 'text/csv; charset=utf-8');
+  assert.match(
+    res.headers['content-disposition'],
+    /^attachment; filename="subdeck-ai-keys-24h-\d{8}T\d{6}Z\.csv"$/,
+  );
+  assert.equal(res.headers['cache-control'], 'no-store');
+  assert.equal(res.headers['x-content-type-options'], 'nosniff');
+  assert.equal(res.headers['x-export-rows'], expectedRows);
+  assert.equal(res.headers['x-export-truncated'], 'false');
+  assert.ok(res.payload.startsWith('\uFEFF'), '必须带 UTF-8 BOM');
+  assert.ok(res.payload.endsWith('\r\n'), '必须 CRLF 结尾');
+  const rows = parseCsv(res.payload);
+  assert.deepEqual(rows[0], KEY_USAGE_HEADERS);
+  assert.equal(rows.length, 4);
+  for (const row of rows) assert.equal(row.length, 21);
+  return rows;
+}
+
+function assertKeysExportActiveRow(rows: string[][], activeId: number, aggId: number) {
+  const active = rows.find((row) => row[2] === String(activeId));
+  assert.ok(active);
+  assert.deepEqual(active.slice(0, 21), [
+    String(aggId),
+    "'=聚合，含逗号",
+    String(activeId),
+    "'=活动密钥",
+    '****wxyz',
+    '启用',
+    '2',
+    '2',
+    '0',
+    '100',
+    '50',
+    '1',
+    '2',
+    '0',
+    '1.5',
+    '0',
+    '2.25',
+    '1',
+    '0.502',
+    '0',
+    '金额完整',
+  ]);
+}
+
+function assertKeysExportOtherRows(rows: string[][], aggId: number) {
+  const deleted = rows.find((row) => row[2] === '77');
+  assert.ok(deleted);
+  assert.equal(deleted[0], String(aggId));
+  assert.equal(deleted[1], "'=聚合，含逗号");
+  assert.equal(deleted[3], "'=恶意密钥");
+  assert.equal(deleted[4], '****1234');
+  assert.equal(deleted[5], '已删除');
+  assert.equal(deleted[6], '1');
+  assert.equal(deleted[7], '1');
+  assert.equal(deleted[9], '1');
+  assert.equal(deleted[18], '0');
+  assert.equal(deleted[19], '1');
+  assert.equal(deleted[20], '费用未知');
+  const unattributed = rows.find((row) => row[2] === '');
+  assert.ok(unattributed);
+  assert.equal(unattributed[3], '未归属（历史）');
+  assert.equal(unattributed[4], '');
+  assert.equal(unattributed[5], '未归属');
+  assert.equal(unattributed[18], '0.1');
+  assert.equal(unattributed[20], '金额完整');
+}
+
+function latestExportAudit(ctx: ExportCtx) {
+  const row = ctx.db
+    .prepare(
+      "SELECT detail FROM audit_logs WHERE action = 'ai_usage.export' ORDER BY id DESC LIMIT 1",
+    )
+    .get() as { detail: string };
+  return row;
+}
+
+function assertKeysExportAudit(ctx: ExportCtx) {
+  const audit = latestExportAudit(ctx);
+  const detail = JSON.parse(audit.detail);
+  assert.deepEqual(Object.keys(detail).sort(), ['range', 'rows', 'section', 'truncated']);
+  assert.deepEqual(detail, { section: 'keys', range: '24h', rows: 3, truncated: false });
+  for (const leak of ['活动密钥', '恶意密钥', '聚合']) {
+    assert.equal(audit.detail.includes(leak), false, '审计 detail 不得含 ' + leak);
+  }
+}
+
+async function assertKeysExportFiltered(ctx: ExportCtx, aggId: number) {
+  const filtered = await ctx.request(
+    'GET',
+    '/api/v1/ai/usage/export?section=keys&aggregateId=' + aggId + '&keyId=77',
+  );
+  assert.equal(filtered.statusCode, 200, filtered.payload);
+  assert.equal(filtered.headers['x-export-rows'], '1');
+  const filteredRows = parseCsv(filtered.payload);
+  assert.equal(filteredRows.length, 2);
+  assert.equal(filteredRows[1][2], '77');
+  const filteredDetail = JSON.parse(latestExportAudit(ctx).detail);
+  assert.deepEqual(Object.keys(filteredDetail).sort(), [
+    'aggregateId',
+    'keyId',
+    'range',
+    'rows',
+    'section',
+    'truncated',
+  ]);
+  assert.equal(filteredDetail.aggregateId, aggId);
+  assert.equal(filteredDetail.keyId, 77);
+  assert.equal(filteredDetail.rows, 1);
+}
+
+async function assertKeysExportWeek(ctx: ExportCtx) {
+  const week = await ctx.request('GET', '/api/v1/ai/usage/export?section=keys&range=7d');
+  assert.equal(week.statusCode, 200, week.payload);
+  assert.match(
+    week.headers['content-disposition'],
+    /^attachment; filename="subdeck-ai-keys-7d-\d{8}T\d{6}Z\.csv"$/,
+  );
+  assert.ok(!fs.readdirSync(ctx.dir).some((name) => name.endsWith('.csv')));
+}
+
+test('HTTP 密钥导出：21 列/BOM/CRLF/公式转义/状态/审计/过滤/文件名', async (t) => {
+  const ctx = await createB3cApp();
+  t.after(() => closeB3c(ctx));
+  const { aggId, activeId } = seedKeysExportWorld(ctx);
+  seedKeysExportMore(ctx, aggId);
+  const res = await ctx.request('GET', '/api/v1/ai/usage/export?section=keys&range=24h');
+  const rows = assertKeysExportEnvelope(res, '3');
+  assertKeysExportActiveRow(rows, activeId, aggId);
+  assertKeysExportOtherRows(rows, aggId);
+  assertKeysExportAudit(ctx);
+  await assertKeysExportFiltered(ctx, aggId);
+  await assertKeysExportWeek(ctx);
+});
+
+function seedBudgetExportAggregates(ctx: ExportCtx) {
+  const aggId = seedAggregate(ctx.db, {
+    name: '密钥预算聚合',
+    config: { budget: { enabled: true, dailyCost: 10 } },
+  });
+  const nonAi = seedAggregate(ctx.db, { name: '非 AI 聚合', kind: 'rules' });
+  return { aggId, nonAi };
+}
+
+function seedBudgetExportKeys(ctx: ExportCtx, aggId: number, nonAi: number) {
+  const keyA = insertAccessKeyRow(ctx.db, {
+    aggregateId: aggId,
+    name: '=密钥一',
+    enabled: 1,
+    keyHint: 'abcd****wxyz',
+    budget: {
+      enabled: true,
+      dailyTokens: 1000,
+      dailyCost: 10,
+      softPercent: 80,
+      hardAction: 'reject',
+    },
+  });
+  const keyB = insertAccessKeyRow(ctx.db, {
+    aggregateId: aggId,
+    name: '停用密钥',
+    enabled: 0,
+    keyHint: '****',
+    budget: { enabled: true, dailyCost: 5, softPercent: 50, hardAction: 'warn' },
+  });
+  insertAccessKeyRow(ctx.db, { aggregateId: aggId, name: '无预算密钥', enabled: 1 });
+  insertAccessKeyRow(ctx.db, { aggregateId: aggId, name: '空预算密钥', enabled: 1, budget: {} });
+  insertAccessKeyRow(ctx.db, {
+    aggregateId: nonAi,
+    name: '非 AI 密钥',
+    enabled: 1,
+    budget: { enabled: true, dailyCost: 5 },
+  });
+  return { keyA, keyB };
+}
+
+function seedBudgetExportCounters(ctx: ExportCtx, keyA: number, keyB: number, periodKey: string) {
+  seedUsageCounter(ctx.db, {
+    scopeType: 'key',
+    scopeId: keyA,
+    periodKey,
+    values: { tokensIn: 100, tokensOut: 50, requests: 3, billableRequests: 2, cost: 0.5 },
+  });
+  seedUsageCounter(ctx.db, {
+    scopeType: 'key',
+    scopeId: keyB,
+    periodKey,
+    values: { cost: 4, costUnknown: 1, requests: 1 },
+  });
+}
+
+type BudgetCsvResponse = {
+  statusCode: number;
+  payload: string;
+  headers: Record<string, string>;
+};
+
+function assertBudgetKeyEnvelope(res: BudgetCsvResponse) {
+  assert.equal(res.statusCode, 200, res.payload);
+  assert.match(
+    res.headers['content-disposition'],
+    /^attachment; filename="subdeck-ai-budget-key-day-\d{8}T\d{6}Z\.csv"$/,
+  );
+  assert.equal(res.headers['cache-control'], 'no-store');
+  assert.equal(res.headers['x-content-type-options'], 'nosniff');
+  assert.equal(res.headers['x-export-rows'], '2');
+  assert.equal(res.headers['x-export-truncated'], 'false');
+  const rows = parseCsv(res.payload);
+  assert.deepEqual(rows[0], KEY_BUDGET_HEADERS);
+  assert.equal(rows[0].length, 32);
+  assert.deepEqual(rows[0].slice(0, 5), ['聚合ID', '聚合名称', '密钥ID', '密钥名称', '密钥掩码']);
+  assert.equal(rows[0][5], '周期');
+  assert.equal(rows.length, 3);
+  for (const row of rows) assert.equal(row.length, 32);
+  return rows;
+}
+
+function assertBudgetKeyRowA(rows: string[][], keyA: number, aggId: number, periodKey: string) {
+  const rowA = rows.find((row) => row[2] === String(keyA));
+  assert.ok(rowA);
+  assert.equal(rowA[0], String(aggId));
+  assert.equal(rowA[1], '密钥预算聚合');
+  assert.equal(rowA[3], "'=密钥一");
+  assert.equal(rowA[4], '****wxyz');
+  assert.equal(rowA[5], '日');
+  assert.equal(rowA[6], periodKey);
+  assert.equal(rowA[8], '1000');
+  assert.equal(rowA[9], '10');
+  assert.equal(rowA[10], '100');
+  assert.equal(rowA[11], '50');
+  assert.equal(rowA[12], '150');
+  assert.equal(rowA[13], '0.5');
+  assert.equal(rowA[15], '3');
+  assert.equal(rowA[16], '2');
+  assert.equal(rowA[24], '超限拒绝');
+}
+
+function assertBudgetKeyRowB(rows: string[][], keyB: number) {
+  const rowB = rows.find((row) => row[2] === String(keyB));
+  assert.ok(rowB);
+  assert.equal(rowB[3], '停用密钥');
+  assert.equal(rowB[4], '****');
+  assert.equal(rowB[8], '');
+  assert.equal(rowB[9], '5');
+  assert.equal(rowB[13], '4');
+  assert.equal(rowB[14], '1');
+  assert.equal(rowB[24], '超限仅告警');
+}
+
+function assertBudgetKeyAudit(ctx: ExportCtx) {
+  const audit = latestExportAudit(ctx);
+  const detail = JSON.parse(audit.detail);
+  assert.deepEqual(Object.keys(detail).sort(), ['period', 'rows', 'scope', 'section', 'truncated']);
+  assert.deepEqual(detail, {
+    section: 'budget',
+    scope: 'key',
+    period: 'day',
+    rows: 2,
+    truncated: false,
+  });
+  for (const leak of ['密钥一', '密钥预算聚合', '****wxyz']) {
+    assert.equal(audit.detail.includes(leak), false, '审计 detail 不得含 ' + leak);
+  }
+}
+
+async function assertAggregateBudgetUnchanged(ctx: ExportCtx) {
+  const aggregateExport = await ctx.request(
+    'GET',
+    '/api/v1/ai/usage/export?section=budget&scope=aggregate&period=day',
+  );
+  assert.equal(aggregateExport.statusCode, 200, aggregateExport.payload);
+  assert.match(
+    aggregateExport.headers['content-disposition'],
+    /^attachment; filename="subdeck-ai-budget-aggregate-day-\d{8}T\d{6}Z\.csv"$/,
+  );
+  const aggregateRows = parseCsv(aggregateExport.payload);
+  assert.deepEqual(aggregateRows[0], BUDGET_HEADERS);
+  assert.equal(aggregateRows[0].length, 29);
+  assert.equal(aggregateRows[0].includes('密钥掩码'), false);
+}
+
+test('HTTP 预算密钥导出：32 列专用表头与行、aggregate/model 不变、审计无名称/掩码', async (t) => {
+  const ctx = await createB3cApp();
+  t.after(() => closeB3c(ctx));
+  const { aggId, nonAi } = seedBudgetExportAggregates(ctx);
+  const { keyA, keyB } = seedBudgetExportKeys(ctx, aggId, nonAi);
+  const periodKey = budgetPeriodKey('day');
+  seedBudgetExportCounters(ctx, keyA, keyB, periodKey);
+  const res = await ctx.request(
+    'GET',
+    '/api/v1/ai/usage/export?section=budget&scope=key&period=day',
+  );
+  const rows = assertBudgetKeyEnvelope(res);
+  assertBudgetKeyRowA(rows, keyA, aggId, periodKey);
+  assertBudgetKeyRowB(rows, keyB);
+  assertBudgetKeyAudit(ctx);
+  await assertAggregateBudgetUnchanged(ctx);
+});
+
+test('导出权限：section=keys 只读 PAT 403、读写 PAT 与 Cookie 200、匿名 401', async (t) => {
+  const ctx = await createPatContext(t);
+  const readonly = await ctx.createToken({ name: 'R-keys-export', permission: 'readonly' });
+  const readwrite = await ctx.createToken({ name: 'W-keys-export', permission: 'readwrite' });
+  const session = await ctx.request('GET', '/api/v1/ai/usage/export?section=keys');
+  assert.equal(session.statusCode, 200, session.body);
+  const rw = await ctx.inject('GET', '/api/v1/ai/usage/export?section=keys', {
+    headers: patAuth(readwrite.token),
+  });
+  assert.equal(rw.statusCode, 200, rw.body);
+  const ro = await ctx.inject('GET', '/api/v1/ai/usage/export?section=keys', {
+    headers: patAuth(readonly.token),
+  });
+  assert.equal(ro.statusCode, 403, ro.body);
+  assert.equal(json(ro).error.code, 'forbidden');
+  const anon = await ctx.inject('GET', '/api/v1/ai/usage/export?section=keys');
+  assert.equal(anon.statusCode, 401);
+  assert.equal(auditRows(ctx.db, 'ai_usage.export').length, 2);
 });
 
 test('导出 SQL 参数化：注入 payload 422 且无副作用', async (t) => {

@@ -39,7 +39,7 @@ function assertAiTopLevelScanned(scannedRels: Set<string>) {
     .readdirSync(path.join(ROOT, 'src/shared/ai'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(aiTopLevelTs.length, 6, 'src/shared/ai 顶层必须 6 个 .ts');
+  assert.equal(aiTopLevelTs.length, 9, 'src/shared/ai 顶层必须 9 个 .ts');
   for (const name of aiTopLevelTs) {
     assert.ok(
       scannedRels.has(`src/shared/ai/${name}`),
@@ -54,16 +54,16 @@ function assertModules4aScanned(scannedRels: Set<string>) {
     ['auth', 10],
     ['settings', 9],
     ['audit-detail', 6],
-    ['logs', 13],
+    ['logs', 14],
     ['profile', 14],
     ['holidays', 14],
     ['b4', 21],
-    ['b3b', 127],
-    ['b3c', 52],
+    ['b3b', 132],
+    ['b3c', 53],
     ['b5a', 10],
-    ['b5b/mcp', 49],
+    ['b5b/mcp', 52],
     ['b6a', 24],
-    ['ai-gateway', 62],
+    ['ai-gateway', 65],
     ['ai-assistant', 8],
     ['ai-tools', 42],
     ['backup', 18],

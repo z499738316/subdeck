@@ -1,7 +1,11 @@
 import type {
+  AggregateDiffResponse,
+  AggregateVersionDetailResponse,
+  AggregateVersionListResponse,
   MCP_AGGREGATION_CHECK_RESPONSE,
   MCP_AGGREGATION_LIST_RESPONSE,
   MCP_AGGREGATION_RESPONSE,
+  MCP_AGGREGATION_RESTORE_RESPONSE,
   MCP_AGGREGATION_TOOLS_RESPONSE,
   MCP_AGGREGATION_TOOLS_UPDATE,
   MCP_AGGREGATION_UPDATE,
@@ -111,6 +115,33 @@ export const mcpApi = {
     }),
   mcpAggregation: (id: Id, signal?: AbortSignal) =>
     request<MCP_AGGREGATION_RESPONSE>('mcpAggregationsGet', { params: { id }, signal }),
+  mcpAggregationVersions: (id: Id, params: Record<string, unknown> = {}) =>
+    request<AggregateVersionListResponse>('mcpAggregationsVersionsList', {
+      params: { id },
+      query: {
+        page: params.page as number | undefined,
+        pageSize: params.pageSize as number | undefined,
+      },
+    }),
+  mcpAggregationVersion: (id: Id, versionId: Id) =>
+    request<AggregateVersionDetailResponse>('mcpAggregationsVersionGet', {
+      params: { id, versionId },
+    }),
+  mcpAggregationVersionDiff: (id: Id, from?: number, to?: number) =>
+    request<AggregateDiffResponse>('mcpAggregationsVersionDiff', {
+      params: { id },
+      query: { from, to },
+    }),
+  restoreMcpAggregationVersion: (id: Id, versionId: Id, revision?: number | null) =>
+    request<MCP_AGGREGATION_RESTORE_RESPONSE>('mcpAggregationsVersionRestore', {
+      method: 'POST',
+      params: { id, versionId },
+      body: {},
+      ifMatch:
+        typeof revision === 'number' && Number.isFinite(revision) && revision >= 1
+          ? `"rev-${Math.trunc(revision)}"`
+          : undefined,
+    }),
   createMcpAggregation: (input: Body) =>
     request<MCP_AGGREGATION_RESPONSE>('mcpAggregationsCreate', { method: 'POST', body: input }),
   updateMcpAggregation: (id: Id, input: MCP_AGGREGATION_UPDATE) =>

@@ -23,6 +23,21 @@ export interface AggregateEditorDialogProps {
   onSaved?: (aggregate: Aggregate, warnings: string[]) => void;
   /** 选中「MCP 聚合」后就地打开 MCP 编辑器（不跳路由）。 */
   onSwitchToMcp?: () => void;
+  onVersions?: (aggregate: Aggregate, draftDirty: boolean) => void;
+}
+
+function versionsHandler(
+  onVersions: ((aggregate: Aggregate, draftDirty: boolean) => void) | undefined,
+  dirty: boolean,
+) {
+  if (!onVersions) return undefined;
+  return (aggregate: Aggregate) => onVersions(aggregate, dirty);
+}
+
+function editorDialogMaxWidth(kind: AggregateKind) {
+  if (kind === 'ai') return 'lg:max-w-[1240px]';
+  if (kind === 'profile') return 'lg:max-w-[560px]';
+  return 'lg:max-w-[840px]';
 }
 
 function EditorConfirmLayer({
@@ -71,6 +86,7 @@ type EditorSectionOptions = {
   overview?: SubscriptionEngineEnvelope;
   truncationNotes: string[];
   onOpenChange: (open: boolean) => void;
+  onVersions?: (aggregate: Aggregate) => void;
 };
 
 /** 弹窗内容：标题、主体与底部操作条。 */
@@ -112,6 +128,7 @@ function editorBodySection(options: EditorSectionOptions) {
       overview={overview}
       errors={state.errors}
       truncationNotes={options.truncationNotes}
+      onVersions={options.onVersions}
     />
   );
 }
@@ -168,6 +185,7 @@ function dialogSectionBundle(args: {
   subscriptionsTotal?: number;
   overview?: SubscriptionEngineEnvelope;
   onOpenChange: (open: boolean) => void;
+  onVersions?: (aggregate: Aggregate) => void;
 }) {
   const { state, actions, existing, onOpenChange } = args;
   return {
@@ -181,6 +199,7 @@ function dialogSectionBundle(args: {
       overview: args.overview,
       truncationNotes: selectorTruncationNotes(args),
       onOpenChange,
+      onVersions: args.onVersions,
     },
     confirmOptions: { existing, state, actions, onOpenChange },
   };
@@ -200,6 +219,7 @@ export function AggregateEditorDialog({
   overview,
   onSaved,
   onSwitchToMcp,
+  onVersions,
 }: AggregateEditorDialogProps) {
   const state = useAggregateEditorState(open, existing, defaultKind);
   const actions = useAggregateEditorActions({
@@ -221,19 +241,14 @@ export function AggregateEditorDialog({
     subscriptionsTotal,
     overview,
     onOpenChange,
+    onVersions: versionsHandler(onVersions, state.dirty),
   });
   return (
     <>
       <Dialog open={open} onOpenChange={(next) => (next ? undefined : actions.requestClose())}>
         <DialogContent
           size="full"
-          className={
-            state.form.kind === 'ai'
-              ? 'lg:max-w-[1240px]'
-              : state.form.kind === 'profile'
-                ? 'lg:max-w-[560px]'
-                : 'lg:max-w-[840px]'
-          }
+          className={editorDialogMaxWidth(state.form.kind)}
           data-testid="dialog-aggregate"
           {...(state.form.kind === 'ai' ? {} : { 'aria-describedby': undefined })}
           onCloseAutoFocus={restoreFocus(returnFocusRef)}

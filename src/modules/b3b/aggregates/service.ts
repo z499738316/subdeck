@@ -254,10 +254,10 @@ async function create(ctx: AggregateRuntimeContext, input: AggregateNormalizeInp
     const existing = await ctx.resolveExistingSubscriptions(names);
     const prepared = ctx.content.prepareLinks(aggregate.config, existing);
     warnings.push(...prepared.warnings);
-    const version = ctx.versions.recordSafe(aggregate, { source: 'manual', actor: 'admin' });
-    if (version.warning) warnings.push(version.warning);
-    await ctx.reconcileSubscriptions?.().catch(() => {});
   }
+  const version = ctx.versions.recordSafe(aggregate, { source: 'manual', actor: 'admin' });
+  if (version.warning) warnings.push(version.warning);
+  if (aggregate.kind === 'profile') await ctx.reconcileSubscriptions?.().catch(() => {});
   aggregate = internalOf(ctx, ctx.repository.findRowById(id));
   if (!aggregate) throw new TypeError('聚合写入后回读失败');
   return {
@@ -359,8 +359,17 @@ async function remove(ctx: AggregateRuntimeContext, id: unknown, expectedRevisio
     existing.kind === 'substore' && aggregateSubscriptionNames(existing).length
       ? ctx.gateway.aggregateCollectionName(existing.id)
       : '';
-  const result = ctx.repository.deleteAggregateCas(id, expectedRevision);
-  if (Number(result.changes || 0) !== 1) return conflictResult(ctx.repository.findRowById(id));
+  let conflictRevision = 0;
+  const deleted = ctx.repository.transaction(() => {
+    const result = ctx.repository.deleteAggregateCas(id, expectedRevision);
+    if (Number(result.changes || 0) === 1) {
+      ctx.repository.deleteAggregateVersionsForAggregate(id);
+      return true;
+    }
+    conflictRevision = Number(ctx.repository.findRowById(id)?.revision || 0);
+    return false;
+  });
+  if (!deleted) return { conflict: true, currentRevision: conflictRevision };
   ctx.repository.clearSubscriptionContentCache(id);
   ctx.repository.clearTvboxCache(id);
   if (collection) void ctx.gateway.deleteAggregateCollection(collection).catch(() => {});
@@ -580,6 +589,12 @@ export function createAggregatesServices({
     notificationDelivery,
     reconcileSubscriptions,
   });
-  const { profileService, mutations } = createAggregateChildServices({ db, ctx, clock });
+  const syncSubstore = (a: InternalAggregate) => ensureSubstoreCollection(ctx, a.id, a, true);
+  const { profileService, mutations } = createAggregateChildServices({
+    db,
+    ctx,
+    clock,
+    syncSubstore,
+  });
   return buildAggregatesApi(ctx, profileService, mutations, substore);
 }

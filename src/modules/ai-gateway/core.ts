@@ -89,6 +89,10 @@ export {
 } from './abort-tracker.js';
 export { createGatewayState } from './state.js';
 export { budgetHttpError } from './usage/budget-core.js';
-export { createBudgetModule } from './usage/budget-factory.js';
+export {
+  createBudgetGuard,
+  createBudgetModule,
+  syncKeyBudgetState,
+} from './usage/budget-factory.js';
 export { createUsageCounters } from './usage/counters-factory.js';
 export { testAiUpstream } from './test-upstream.js';

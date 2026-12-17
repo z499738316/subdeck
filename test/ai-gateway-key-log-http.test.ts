@@ -1177,19 +1177,7 @@ test(
         auditCountBefore,
         '网关请求不写操作日志',
       );
-      const dumps = {
-        'access-detail': `${JSON.stringify(okRow.detail)}\n${JSON.stringify(failRow.detail)}`,
-        'access-list': list.text,
-        'server-log': serverLog,
-      };
-      assertNoSecrets(dumps, secrets);
-      // 资源配置审计会按既有口径记录脱敏后的 baseUrl；这里只扫网关请求相关的
-      // 审计增量（0 条）与密钥值/掩码/密文/Authorization，不把配置审计的 baseUrl 算进来。
-      assertNoSecrets(
-        { 'audit-list': audit.text },
-        secrets.filter(([label]) => label !== 'upstream-url'),
-      );
-      assertNoSecretsInDatabase(secrets);
+      assertAc06LogsRedacted(okRow.detail, failRow.detail, list.text, audit.text, secrets);
     } finally {
       failKeys.delete(KEY_FAIL_B);
     }
@@ -1208,6 +1196,32 @@ test('AC-06：新增 4 键只含 id/name/序号/次数，不含密钥内容', { 
   assert.equal(JSON.stringify(row.detail).includes(KEY_A1), false);
   assert.equal(JSON.stringify(row.detail).includes('sk-'), false);
 });
+
+function assertAc06LogsRedacted(
+  okDetail: Record<string, unknown>,
+  failDetail: Record<string, unknown>,
+  listText: string,
+  auditText: string,
+  secrets: string[][],
+) {
+  const okMeta = withoutAttribution(okDetail);
+  const failMeta = withoutAttribution(failDetail);
+  const dumps = {
+    'access-detail': `${JSON.stringify(okMeta)}\n${JSON.stringify(failMeta)}`,
+    'access-attribution': `${JSON.stringify(okDetail.attribution ?? null)}\n${JSON.stringify(failDetail.attribution ?? null)}`,
+    'access-list': listText,
+    'server-log': serverLog,
+  };
+  // 06-decision-01：归因上游密钥也只保留末 4 位掩码 `****末4`，旧 key_prefix 掩码不得出现。
+  assertNoSecrets(dumps, secrets);
+  // 资源配置审计会按既有口径记录脱敏后的 baseUrl；这里只扫网关请求相关的
+  // 审计增量（0 条）与密钥值/掩码/密文/Authorization，不把配置审计的 baseUrl 算进来。
+  assertNoSecrets(
+    { 'audit-list': auditText },
+    secrets.filter(([label]) => label !== 'upstream-url'),
+  );
+  assertNoSecretsInDatabase(secrets);
+}
 
 function openKeyRow(keyId: number) {
   const database = new Database(dbPath);
@@ -1229,14 +1243,33 @@ function assertNoSecrets(dumps: Record<string, string>, secrets: string[][]) {
   }
 }
 
+function withoutAttribution(detail: Record<string, unknown>) {
+  const copy = { ...detail };
+  delete copy.attribution;
+  return copy;
+}
+
+function splitAccessDetail(text: string) {
+  try {
+    const parsed = JSON.parse(text || '{}') as Record<string, unknown>;
+    return {
+      meta: JSON.stringify(withoutAttribution(parsed)),
+      attribution: JSON.stringify(parsed.attribution ?? null),
+    };
+  } catch {
+    return { meta: text, attribution: '' };
+  }
+}
+
 function assertNoSecretsInDatabase(secrets: string[][]) {
   const database = new Database(dbPath);
   try {
-    const accessDetails = database
+    const details = database
       .prepare('SELECT detail FROM access_logs')
       .all()
-      .map((row) => String(row.detail || ''))
-      .join('\n');
+      .map((row) => splitAccessDetail(String(row.detail || '')));
+    const accessMeta = details.map((item) => item.meta).join('\n');
+    const accessAttribution = details.map((item) => item.attribution).join('\n');
     const auditDetails = database
       .prepare(
         `SELECT detail FROM audit_logs
@@ -1247,7 +1280,8 @@ function assertNoSecretsInDatabase(secrets: string[][]) {
       .join('\n');
     for (const [label, secret] of secrets) {
       if (!secret) continue;
-      assert.ok(!accessDetails.includes(secret), `access_logs.detail 不得包含 ${label}`);
+      assert.ok(!accessMeta.includes(secret), `access_logs.detail 不得包含 ${label}`);
+      assert.ok(!accessAttribution.includes(secret), `access_logs.attribution 不得包含 ${label}`);
       assert.ok(!auditDetails.includes(secret), `audit_logs.detail 不得包含 ${label}`);
     }
   } finally {

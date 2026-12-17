@@ -228,6 +228,7 @@ export const B5B_AUDIT_DETAIL_KEYS: Readonly<Record<string, string[]>> = Object.
   'mcp.aggregation_update': ['slug', 'slugChanged', 'enabled'],
   'mcp.aggregation_delete': ['members', 'revokedTokens'],
   'mcp.aggregation_check': ['checked'],
+  'mcp.aggregation_version_restore': ['kind', 'versionNo', 'restoredFromVersionNo'],
   'mcp.member_create': ['aggregationId', 'slug', 'transport', 'envCount', 'headerCount'],
   'mcp.member_update': [
     'aggregationId',

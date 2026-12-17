@@ -39,6 +39,14 @@ test('保留清理：通知投递 30 天/200 条、事件状态 90 天、AI 计�
        VALUES ('service_down', 'old', 'old', ?), ('service_down', 'new', 'new', ?)`,
     )
     .run(isoAgo(100 * DAY), new Date().toISOString());
+  ctx.db
+    .prepare(
+      `INSERT INTO access_logs
+         (created_at, kind, target_type, target_name, slug, detail, request_id)
+       VALUES (?, 'ai', 'aggregate', 'old', 'old', '{"attribution":{"v":1}}', 'req-old'),
+              (?, 'ai', 'aggregate', 'new', 'new', '{"attribution":{"v":1}}', 'req-new')`,
+    )
+    .run(isoAgo(100 * DAY), new Date().toISOString());
 
   let pruned = 0;
   (runLogRetention as RunLogRetention)({
@@ -56,5 +64,10 @@ test('保留清理：通知投递 30 天/200 条、事件状态 90 天、AI 计�
     .all()
     .map((row) => row.event_key);
   assert.deepEqual(states, ['new'], '超过 90 天的事件去重状态必须删除');
+  const logs = ctx.db
+    .prepare('SELECT request_id FROM access_logs ORDER BY id')
+    .all()
+    .map((row) => row.request_id);
+  assert.deepEqual(logs, ['req-new'], '超过 log_retention_days 的访问日志及轨迹一并删除');
   assert.equal(pruned, 1, 'AI 用量计数清理必须接线');
 });

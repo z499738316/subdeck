@@ -39,6 +39,7 @@ function aggregation(partial: Partial<McpAggregation> = {}): McpAggregation {
     expiredTokenCount: 1,
     revokedTokenCount: 1,
     members: [],
+    revision: 1,
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
     ...partial,
@@ -51,6 +52,7 @@ function callbacks(overrides: Partial<AggregationCallbacks> = {}): AggregationCa
     onDelete: vi.fn(),
     onCheck: vi.fn(),
     onToggleEnabled: vi.fn(),
+    onVersions: vi.fn(),
     ...overrides,
   };
 }
@@ -163,7 +165,7 @@ describe('AggregationCard warning 归一化', () => {
 });
 
 describe('AggregationCard 操作区', () => {
-  it('renders the six actions directly with the shared frame testids', () => {
+  it('renders the seven actions directly with the shared frame testids', () => {
     renderCard();
     const card = screen.getByTestId('card-mcp-21');
     const actions = within(card).getByTestId('card-actions-21');
@@ -182,6 +184,14 @@ describe('AggregationCard 操作区', () => {
     expect(manage.tagName).toBe('A');
     expect(manage).toHaveAttribute('href', '/aggregates/mcp/21');
     expect(manage).toHaveAttribute('aria-label', '管理 MCP 聚合 聚合 A');
+
+    const versions = within(actions).getByTestId('action-versions-21');
+    expect(versions).toHaveAccessibleName('版本历史 聚合 A');
+    expect(versions).toHaveAttribute('title', '版本历史');
+    const left = actions.querySelector('.sd-card-actions-left');
+    expect(
+      [...left!.querySelectorAll('[data-testid]')].map((node) => node.getAttribute('data-testid')),
+    ).toEqual(['action-copy-21', 'action-check-21', 'action-manage-21', 'action-versions-21']);
 
     const remove = within(actions).getByTestId('action-delete-21');
     expect(remove).toHaveAttribute('aria-label', '删除 MCP 聚合 聚合 A');
@@ -260,6 +270,10 @@ describe('AggregationCard 回调', () => {
     await user.click(screen.getByTestId('action-edit-21'));
     expect(handlers.onEdit).toHaveBeenCalledTimes(1);
     expect(handlers.onEdit).toHaveBeenCalledWith(expect.objectContaining({ id: 21 }));
+
+    await user.click(screen.getByTestId('action-versions-21'));
+    expect(handlers.onVersions).toHaveBeenCalledTimes(1);
+    expect(handlers.onVersions).toHaveBeenCalledWith(expect.objectContaining({ id: 21 }));
   });
 
   it('reports the next enabled state and copies the public url', async () => {

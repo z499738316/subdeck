@@ -111,6 +111,12 @@ const COOKIE_ONLY = new Map<string, Set<string> | null>(
       ['/api/v1/mcp/aggregations/:id', new Set(['PUT', 'DELETE'])],
       ['/api/v1/mcp/aggregations/:id/servers', new Set(['POST'])],
       ['/api/v1/mcp/aggregations/:id/servers/:sid', new Set(['PUT', 'DELETE'])],
+      // 06-decision-01：MCP 聚合版本历史/恢复（含只读列表/详情/diff）收紧为 Cookie-only，
+      // 避免 PAT 读取成员拓扑或恢复历史 host 改写当前密文凭据的出站目标。
+      ['/api/v1/mcp/aggregations/:id/versions', ALL_METHODS],
+      ['/api/v1/mcp/aggregations/:id/versions/diff', ALL_METHODS],
+      ['/api/v1/mcp/aggregations/:id/versions/:versionId', ALL_METHODS],
+      ['/api/v1/mcp/aggregations/:id/versions/:versionId/actions/restore', ALL_METHODS],
       // 06-decision-03 补修：用已存上游凭据出站的拉取/同步，以及只读 GET 的可用性
       // （策略在 onRequest 判定，早于 body 解析与任何上游请求）。
       ['/api/v1/ai/models/actions/fetch', ALL_METHODS],

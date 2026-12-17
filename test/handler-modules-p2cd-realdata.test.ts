@@ -510,10 +510,8 @@ test('聚合列表排除 hidden、详情按 ID 可读；无 profile 时记录限
   const preview = await requireInstance().request(`/api/aggregates/${profile.id}/profile/preview`);
   expectJson(preview, 200, 'GET /api/aggregates/:id/profile/preview');
   assert.equal(preview.body.tokensMasked, true);
-  const versions = await requireInstance().request(
-    `/api/aggregates/${profile.id}/profile/versions`,
-  );
-  expectJson(versions, 200, 'GET /api/aggregates/:id/profile/versions');
+  const versions = await requireInstance().request(`/api/aggregates/${profile.id}/versions`);
+  expectJson(versions, 200, 'GET /api/v1/aggregates/:id/versions');
   assert.equal(versions.body.total, 0);
 });
 
@@ -656,10 +654,8 @@ async function readAndUpdateProfile(
   );
   assert.equal(download.text.includes(`${prefix}rules`), false, '下载内容不得出现资源直链/slug');
 
-  const versions1 = await requireInstance().request(
-    `/api/aggregates/${profileId}/profile/versions`,
-  );
-  expectJson(versions1, 200, 'GET profile/versions 初版');
+  const versions1 = await requireInstance().request(`/api/aggregates/${profileId}/versions`);
+  expectJson(versions1, 200, 'GET versions 初版');
   assert.equal(versions1.body.total, 1);
 
   const profileUpdate = await requireInstance().request(`/api/aggregates/${profileId}`, {
@@ -684,24 +680,22 @@ async function restoreAndDeleteProfile(
   revision: number,
   baseline: Counts,
 ): Promise<void> {
-  const versions2 = await requireInstance().request(
-    `/api/aggregates/${profileId}/profile/versions`,
-  );
-  expectJson(versions2, 200, 'GET profile/versions 二版');
+  const versions2 = await requireInstance().request(`/api/aggregates/${profileId}/versions`);
+  expectJson(versions2, 200, 'GET versions 二版');
   assert.equal(versions2.body.total, 2);
   const newest = versions2.body.items[0];
   const oldest = versions2.body.items[1];
 
   const diff = await requireInstance().request(
-    `/api/aggregates/${profileId}/profile/versions/diff?from=${oldest.id}&to=${newest.id}`,
+    `/api/aggregates/${profileId}/versions/diff?from=${oldest.id}&to=${newest.id}`,
   );
-  expectJson(diff, 200, 'GET profile/versions/diff');
+  expectJson(diff, 200, 'GET versions/diff');
 
   const restore = await requireInstance().request(
-    `/api/aggregates/${profileId}/profile/versions/${oldest.id}/restore`,
+    `/api/aggregates/${profileId}/versions/${oldest.id}/actions/restore`,
     { method: 'POST', body: { revision } },
   );
-  expectJson(restore, 200, 'POST profile/versions/:version/restore');
+  expectJson(restore, 200, 'POST versions/:version/actions/restore');
   assert.equal(restore.body.aggregate.config.final, 'PROXY');
 
   const profileDelete = await requireInstance().request(`/api/aggregates/${profileId}`, {
