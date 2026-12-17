@@ -81,39 +81,35 @@ beforeEach(() => {
 });
 
 describe('ValidationFindingsDialog 摘要与分页', () => {
-  it(
-    '顶部显示 meta.summary 全量摘要，按 pageSize=50 翻到第 5 页访问 230 条',
-    async () => {
-      const user = userEvent.setup();
-      apiMocks.validateResources.mockImplementation((params: Record<string, unknown> = {}) =>
-        Promise.resolve(pagePayload(Number(params.page ?? 1), 230)),
-      );
-      renderWithProviders(<ValidationFindingsDialog open onOpenChange={vi.fn()} />);
-      const dialog = await screen.findByTestId('dialog-validation-findings');
-      expect(await within(dialog).findByText('资源1')).toBeInTheDocument();
-      expect(apiMocks.validateResources).toHaveBeenCalledWith(
-        { page: 1, pageSize: 50 },
-        expect.anything(),
-      );
-      expect(within(dialog).getByTestId('validation-findings-summary')).toHaveTextContent(
-        '共检查 300 个资源，230 个有问题：230 个错误、0 个警告。',
-      );
-      expect(within(dialog).getByTestId('list-pagination').textContent).toContain(
-        '共 230 个 · 第 1/5 页 · 每页 50 个',
-      );
-      for (let page = 2; page <= 5; page += 1) {
-        await user.click(within(dialog).getByTestId('list-pagination-next'));
-        expect(await within(dialog).findByText(`资源${(page - 1) * 50 + 1}`)).toBeInTheDocument();
-      }
-      expect(within(dialog).getByText('资源230')).toBeInTheDocument();
-      expect(apiMocks.validateResources).toHaveBeenLastCalledWith(
-        { page: 5, pageSize: 50 },
-        expect.anything(),
-      );
-      expect(within(dialog).getByTestId('list-pagination-next')).toBeDisabled();
-    },
-    30_000,
-  );
+  it('顶部显示 meta.summary 全量摘要，按 pageSize=50 翻到第 5 页访问 230 条', async () => {
+    const user = userEvent.setup();
+    apiMocks.validateResources.mockImplementation((params: Record<string, unknown> = {}) =>
+      Promise.resolve(pagePayload(Number(params.page ?? 1), 230)),
+    );
+    renderWithProviders(<ValidationFindingsDialog open onOpenChange={vi.fn()} />);
+    const dialog = await screen.findByTestId('dialog-validation-findings');
+    expect(await within(dialog).findByText('资源1')).toBeInTheDocument();
+    expect(apiMocks.validateResources).toHaveBeenCalledWith(
+      { page: 1, pageSize: 50 },
+      expect.anything(),
+    );
+    expect(within(dialog).getByTestId('validation-findings-summary')).toHaveTextContent(
+      '共检查 300 个资源，230 个有问题：230 个错误、0 个警告。',
+    );
+    expect(within(dialog).getByTestId('list-pagination').textContent).toContain(
+      '共 230 个 · 第 1/5 页 · 每页 50 个',
+    );
+    for (let page = 2; page <= 5; page += 1) {
+      await user.click(within(dialog).getByTestId('list-pagination-next'));
+      expect(await within(dialog).findByText(`资源${(page - 1) * 50 + 1}`)).toBeInTheDocument();
+    }
+    expect(within(dialog).getByText('资源230')).toBeInTheDocument();
+    expect(apiMocks.validateResources).toHaveBeenLastCalledWith(
+      { page: 5, pageSize: 50 },
+      expect.anything(),
+    );
+    expect(within(dialog).getByTestId('list-pagination-next')).toBeDisabled();
+  }, 30_000);
 });
 
 describe('ValidationFindingsDialog 搜索', () => {
