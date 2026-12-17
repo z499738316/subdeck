@@ -9,7 +9,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { checkReleaseConsistency, formatConsistencyResult } from './lib/release-consistency.ts';
+import {
+  checkReleaseConsistency,
+  formatConsistencyResult,
+  normalizeRemoteVersion,
+  parseImage,
+  parseRepo,
+  validateApiBase,
+} from './lib/release-consistency.ts';
 import type { ConsistencyConfig } from './lib/release-consistency.ts';
 import { checkPathComponents } from './lib/git-safe.ts';
 
@@ -67,7 +74,23 @@ function parseArgs(argv: string[]): CliConfig {
     else if (key === 'dockerhubApiBase') config.dockerhubApiBase = value;
     i += 1;
   }
+  if (!config.help) validateRequired(config);
   return config;
+}
+
+function validateRequired(config: CliConfig): void {
+  const missing = [
+    !config.githubRepo && '--github-repo',
+    !config.giteeRepo && '--gitee-repo',
+    !config.dockerImage && '--docker-image',
+  ].filter((item): item is string => Boolean(item));
+  if (missing.length) throw new Error(`缺少必填参数：${missing.join('、')}`);
+  parseRepo(config.githubRepo ?? '', '--github-repo');
+  parseRepo(config.giteeRepo ?? '', '--gitee-repo');
+  parseImage(config.dockerImage ?? '');
+  if (config.githubApiBase) validateApiBase(config.githubApiBase);
+  if (config.giteeApiBase) validateApiBase(config.giteeApiBase);
+  if (config.dockerhubApiBase) validateApiBase(config.dockerhubApiBase);
 }
 
 function readLocalVersion(root: string): string {
@@ -112,10 +135,10 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
     return 0;
   }
   try {
-    config.localVersion = readLocalVersion(config.root);
+    config.localVersion = normalizeRemoteVersion(readLocalVersion(config.root));
   } catch (error) {
     console.error(
-      `[release-consistency] 无法读取本地版本：${error instanceof Error ? error.message : String(error)}`,
+      `[release-consistency] 无法读取本地版本：${error instanceof Error ? error.message : String(error)}\n${usage()}`,
     );
     return 2;
   }

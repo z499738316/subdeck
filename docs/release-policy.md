@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-17
+updated: 2026-12-18
 canonical_for: ["release-policy"]
 supersedes: []
 ---
@@ -45,11 +45,14 @@ supersedes: []
 
 ## 5. GitHub / Gitee / Docker Hub 版本一致性校验
 
-- 只读脚本：`node --no-warnings scripts/release-consistency.ts --github-repo <owner>/<repo> --gitee-repo <owner>/<repo> --docker-image <namespace>/<image>`；仓库/镜像标识与 API 地址均可配置，示例使用占位，不写死内部地址。
-- 仅访问公开只读接口，不读取、不发送任何生产凭据或鉴权头；API base 仅允许无凭据/查询/片段的公开 `https://` 地址，拒绝 `localhost`/单标签主机/私网、回环、链路本地、CGNAT、多播、保留段与云元数据地址（含 IPv6、IPv4 映射与内嵌 IPv4）；每次请求前校验 DNS 全部解析结果为公网地址，解析失败、无结果或任一私网结果均失败（fail-closed）。请求带超时、流式读取响应体并在超过大小上限时中止，JSON 结构校验，拒绝重定向（避免跳转内部地址），路径参数编码/字符白名单校验。
-- 逐来源输出期望版本、实际版本与结论：全部一致返回 `0`；任一「不一致（落后/领先）」「缺失」（Gitee 无 release/tag、Docker Hub 缺版本 tag 或仅有 `latest`）或「无法查询」（网络/超时/限流/HTTP 错误/非法 JSON/缺参/未配置）返回非 `0`，并区分不一致与无法查询；不得把缺参或查询失败当作通过。
+- 只读脚本：`node --no-warnings scripts/release-consistency.ts --github-repo <owner>/<repo> --gitee-repo <owner>/<repo> --docker-image <namespace>/<image>`；仓库/镜像标识与 API 地址均可配置，示例使用占位，不写死内部地址。`--github-repo`、`--gitee-repo`、`--docker-image` 均必填；缺必填参数、参数格式非法或 `--root`/`package.json` 读取/本地版本解析失败返回退出码 `2`，stderr 输出原因与用法。
+- 仅访问公开只读接口（仅 `GET`），不读取、不发送任何生产凭据或鉴权头；API base 仅允许无凭据/查询/片段的公开 `https://` 地址，拒绝 `localhost`/单标签主机/私网、回环、链路本地、CGNAT、多播、保留段与云元数据地址（含 IPv6、IPv4 映射与内嵌 IPv4）；每次请求前校验 DNS 全部解析结果为公网地址，解析失败、无结果或任一私网结果均失败（fail-closed）。请求带超时、流式读取响应体并在超过大小上限时中止，JSON 结构校验，拒绝重定向（避免跳转内部地址），路径参数编码/字符白名单校验。
+- **GitHub**：首选 `/repos/<owner>/<repo>/releases/latest` 的 `tag_name`；**仅当**该请求返回明确 HTTP `404`（仓库仅 tag、无 Release）时才回退到公开只读 `/repos/<owner>/<repo>/tags?per_page=100`，按既有 SemVer 规则（`v` 前缀归一化）取最新合法 tag 参与一致/落后/领先比较。回退请求返回 404、空列表或无任何合法 SemVer tag 记为「缺失」；回退请求 403/429/5xx/超时/网络错误/重定向/非法 JSON/响应结构非法/非公网 DNS 记为「无法查询」。非 404 的 Release 查询失败（403/429/5xx/超时/网络/非法响应/非法或缺失 `tag_name`/DNS 守卫拒绝）不得触发 tags 回退。
+- **Gitee**：`--gitee-repo` 必填且 fail-closed；公开 API 返回 404 记为「缺失」并返回非 `0`。Gitee 无公开可读 API 属仓库可见性/环境阻塞，需将仓库设为公开或在可读环境重跑；不新增凭据、不改仓库可见性、不新增跳过来源或可选化必填参数。
+- **本机 fake-IP/SSRF 守卫**：DNS 解析到 fake-IP（如 `fdfe:dcba:9876::*`）或任一私网/保留地址时按「无法查询」拒绝并返回 `1`；不修改、不放宽 DNS/SSRF 守卫，不改 hosts/代理/白名单绕过。该情况记为环境阻塞，应在公网 DNS 正常的环境重跑。
+- 逐来源输出仍为 `[source] …（期望=…，实际=…）`，消息标明取值依据（`Release` 或 `tag 回退`）；退出码：`0` 仅当三来源均一致且末行 `release-consistency: PASSED`；`1` 任一来源「不一致（落后/领先）」「缺失」或「无法查询」（含 Gitee 404、GitHub 回退后仍缺失、DNS 守卫拒绝、超时、限流、非法响应），末行 `release-consistency: FAILED`；`2` 参数非法、缺必填参数或本地版本读取/解析失败。不得把缺参或查询失败当作通过，不回显响应体、凭据或内部地址。
 - Docker Hub 校验要求存在与本地版本同名的版本 tag；`latest` 仅作附加信息，不能替代版本 tag。
-- 测试通过注入 fetch stub 覆盖一致、落后、领先、缺失、错误、限流、超时与非法响应，不发起真实网络请求。
+- 测试通过注入 fetch stub 覆盖一致、落后、领先、缺失、错误、限流、超时、非法响应、GitHub 404 回退（一致/落后/领先、回退缺失/限流/非法结构、非 404 不回退）与 DNS/SSRF 拒绝，不发起真实网络请求。
 
 ## 6. 镜像签名、SBOM/provenance 与 digest 绑定
 
@@ -75,15 +78,17 @@ cosign verify-attestation --type cyclonedx \
   --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
   z499738316/subdeck@sha256:<digest>
 
-# 3) buildx provenance/SBOM 证明：按 digest 查询并确认 subject 与镜像 digest 对应
+# 3) buildx provenance/SBOM 证明：读取 OCI index 与平台/attestation manifest，再查按平台输出的 provenance/SBOM
+docker buildx imagetools inspect --raw z499738316/subdeck@sha256:<digest>
 docker buildx imagetools inspect --format '{{json .Provenance}}' z499738316/subdeck@sha256:<digest>
 docker buildx imagetools inspect --format '{{json .SBOM}}' z499738316/subdeck@sha256:<digest>
 
-# 4) 只读封装脚本（检查签名 + SBOM attestation + provenance 均绑定同一 digest）
+# 4) 只读封装脚本（检查签名 + SBOM attestation + provenance 绑定链）
 node --no-warnings scripts/verify-release-image.ts z499738316/subdeck@sha256:<digest>
 ```
 
-- 脚本只执行只读 `verify`/`inspect` 命令，不登录、不推送、不签名、不写仓库或生产；输入镜像引用与 digest 做严格格式校验并拒绝以 `-` 开头的参数注入。签名缺失、身份或 issuer 不匹配、digest/attestation subject 不一致、工具缺失、超时或网络不可用均输出明确分类并非 `0` 失败，不可用不得误报通过。
+- **provenance/SBOM 绑定口径**：Cosign keyless 签名与 CycloneDX SBOM attestation 的 subject 必须绑定目标多架构索引 digest；buildx provenance/SBOM 以目标 OCI index 为根，index 内 `attestation-manifest`（annotations `vnd.docker.reference.type=attestation-manifest`、`vnd.docker.reference.digest=<平台 manifest digest>`）引用平台 manifest，证明清单 subject 等于对应平台 manifest digest。封装脚本要求「目标 index 内容哈希等于目标 digest → 平台 manifest 属于该 index → 每个平台有对应 attestation-manifest 且 subject 匹配 → attestation 图层含 SLSA provenance 标注 → `.Provenance` 按平台输出的 SLSA predicate 覆盖该平台 manifest 镜像层」的完整绑定，不接受仅含 index subject 的旧格式、空输出或缺失/不匹配的证明。
+- 脚本只执行只读 `verify`/`inspect` 命令（`cosign verify`、`cosign verify-attestation --type cyclonedx`、`docker buildx imagetools inspect --raw` 与 `--format`），不登录、不推送、不签名、不写仓库或生产；输入镜像引用与 digest 做严格格式校验并拒绝以 `-` 开头的参数注入。签名缺失、身份或 issuer 不匹配、digest/attestation subject 不一致、证明缺失或引用不匹配、工具缺失、超时或网络不可用均输出明确分类并非 `0` 失败，不可用不得误报通过。
 - **失败/跳过/回滚策略**：签名或 attestation 任一步失败即发布失败，不宣布完成、不静默跳过；OIDC/工具/网络不可用即阻塞并由人工处理；无长期私钥所以无需轮换/吊销。回滚为 revert 工作流改动，或由后续发布任务按用户确认撤回镜像 tag；已发布 digest 的签名记录保留在透明日志中，不删除历史。
 - **许可证与 SBOM 联动（范围不同，不夸大一致）**：发布工作流的只读 `license-check` job 在推送/签名前阻断执行 `npm run licenses:check`，并生成用于签名的发布 CycloneDX SBOM（`npm sbom --omit=dev --sbom-format=cyclonedx > sbom.cdx.json`）。
   - `licenses:check` / `THIRD_PARTY_NOTICES.md` 清单覆盖「生产 npm 依赖闭包（`npm ls --omit=dev --all`）+ `web/src` 运行时 import 闭包（包含随 `public/` 打包进镜像、部分来自 devDependencies 的前端依赖）」；这是许可证合规的阻断口径，要求组件与许可证文本全部登记。

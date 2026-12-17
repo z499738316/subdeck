@@ -115,3 +115,32 @@ test('不新增英文文档且英文支持线口径保持', () => {
   assert.ok(read('docs/en/security.md').includes(`current ${major}.${minor}.x line`));
   assert.ok(read('SECURITY.md').includes('升级到 ' + supportedLine));
 });
+
+test('版本一致性 GitHub 回退、Gitee 可见性阻塞与 provenance 绑定口径已记录', () => {
+  const doc = read('docs/release-policy.md');
+  for (const needle of [
+    '/releases/latest',
+    '仅当',
+    '404',
+    '/repos/<owner>/<repo>/tags?per_page=100',
+    'tag 回退',
+    '无法查询',
+    '可见性/环境阻塞',
+    'fake-IP',
+    '退出码',
+    '`2`',
+    'attestation-manifest',
+    'vnd.docker.reference.digest',
+    '平台 manifest digest',
+  ]) {
+    assert.ok(doc.includes(needle), `release-policy 缺少：${needle}`);
+  }
+  const en = read('docs/en/deployment.md');
+  for (const needle of [
+    'attestation-manifest',
+    'vnd.docker.reference.digest',
+    'platform manifest',
+  ]) {
+    assert.ok(en.includes(needle), `en/deployment 缺少：${needle}`);
+  }
+});

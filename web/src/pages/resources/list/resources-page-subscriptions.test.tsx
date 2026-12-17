@@ -613,8 +613,17 @@ describe('/subscriptions 空态与搜索重置', () => {
       ),
     );
     renderSubscriptions('/subscriptions?page=5');
-    expect(await screen.findByTestId('state-empty')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/subscriptions'));
+    await waitFor(() => {
+      expect(screen.getByTestId('location').textContent).toBe('/subscriptions');
+      expect(screen.getByTestId('state-empty')).toBeInTheDocument();
+      expect(screen.getByText('暂无代理订阅。')).toBeInTheDocument();
+    });
+    expect(apiMocks.subscriptionChecks).toHaveBeenCalledWith(
+      expect.objectContaining({ page: 5, pageSize: 50 }),
+    );
+    expect(apiMocks.subscriptionChecks).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 1, pageSize: 50 }),
+    );
   });
 
   it('搜索变化删除 URL page 并从第 1 页重新查询', async () => {

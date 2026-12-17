@@ -3,6 +3,15 @@
 import { assertPublicResolution, QueryError } from './release-outbound-guard.ts';
 import type { LookupLike } from './release-outbound-guard.ts';
 
+export class HttpStatusError extends QueryError {
+  readonly status: number;
+
+  constructor(status: number, kind: 'missing' | 'unavailable', message: string) {
+    super(kind, message);
+    this.status = status;
+  }
+}
+
 export interface HttpResponseLike {
   status: number;
   headers: { get(name: string): string | null };
@@ -140,23 +149,23 @@ export async function readResponseTextLimited(
 function assertResponseStatus(response: HttpResponseLike): void {
   if (response.status >= 300 && response.status < 400) {
     cancelBody(response);
-    throw new QueryError('unavailable', '重定向被拒绝');
+    throw new HttpStatusError(response.status, 'unavailable', '重定向被拒绝');
   }
   if (response.status === 404) {
     cancelBody(response);
-    throw new QueryError('missing', '远端资源不存在（404）');
+    throw new HttpStatusError(404, 'missing', '远端资源不存在（404）');
   }
   if (response.status === 429) {
     cancelBody(response);
-    throw new QueryError('unavailable', '请求被限流（429）');
+    throw new HttpStatusError(429, 'unavailable', '请求被限流（429）');
   }
   if (response.status === 403) {
     cancelBody(response);
-    throw new QueryError('unavailable', '访问被拒绝（403）');
+    throw new HttpStatusError(403, 'unavailable', '访问被拒绝（403）');
   }
   if (response.status < 200 || response.status >= 300) {
     cancelBody(response);
-    throw new QueryError('unavailable', `远端返回 HTTP ${response.status}`);
+    throw new HttpStatusError(response.status, 'unavailable', `远端返回 HTTP ${response.status}`);
   }
 }
 

@@ -8,6 +8,15 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import {
+  ProvenanceError,
+  parseAttestationManifest,
+  parseAttestationSubjects,
+  parseIndexManifest,
+  parsePlatformManifest,
+  parseProvenanceOutput,
+} from './lib/verify-image-provenance.ts';
+import type { IndexPlatform, PlatformManifestState } from './lib/verify-image-provenance.ts';
 
 export const OIDC_ISSUER = 'https://token.actions.githubusercontent.com';
 export const IDENTITY_PATTERN =
@@ -173,69 +182,6 @@ function failureFromResult(name: CheckResult['name'], result: CommandResult): Ch
   return { name, ok: false, failure: 'unknown', message: fallback[name] };
 }
 
-function decodePayload(value: unknown): unknown {
-  if (typeof value !== 'string') return value;
-  try {
-    return JSON.parse(Buffer.from(value, 'base64').toString('utf8'));
-  } catch {
-    return null;
-  }
-}
-
-function collectSubjectDigests(node: unknown, out: Set<string>, depth = 0): void {
-  if (depth > 12 || node === null || node === undefined) return;
-  if (Array.isArray(node)) {
-    for (const item of node) collectSubjectDigests(item, out, depth + 1);
-    return;
-  }
-  if (typeof node !== 'object') return;
-  const record = node as Record<string, unknown>;
-  if (typeof record.payload === 'string' && record.payloadType !== undefined) {
-    collectSubjectDigests(decodePayload(record.payload), out, depth + 1);
-  }
-  for (const key of Object.keys(record).sort()) {
-    if (key === 'payload') continue;
-    const value = record[key];
-    if (key === 'subject' && Array.isArray(value)) {
-      for (const subject of value) {
-        const digest = (subject as { digest?: { sha256?: unknown } })?.digest?.sha256;
-        if (typeof digest === 'string') out.add(digest.toLowerCase().replace(/^sha256:/, ''));
-      }
-      continue;
-    }
-    if (key === 'subject' && value && typeof value === 'object') {
-      collectSubjectDigests(value, out, depth + 1);
-      continue;
-    }
-    collectSubjectDigests(value, out, depth + 1);
-  }
-}
-
-export function extractSubjectDigests(output: string): string[] {
-  const digests = new Set<string>();
-  const trimmed = String(output || '').trim();
-  if (!trimmed) return [];
-  const whole = (() => {
-    try {
-      return JSON.parse(trimmed);
-    } catch {
-      return null;
-    }
-  })();
-  if (whole !== null) collectSubjectDigests(whole, digests);
-  if (!digests.size) {
-    for (const line of trimmed.split('\n')) {
-      if (!line.trim()) continue;
-      try {
-        collectSubjectDigests(JSON.parse(line), digests);
-      } catch {
-        // 非 JSON 行不作为 digest 证据。
-      }
-    }
-  }
-  return [...digests].sort();
-}
-
 function expectedHex(digest: string): string {
   return digest.slice('sha256:'.length);
 }
@@ -254,38 +200,142 @@ function verifySignature(ref: string, runner: CommandRunner, timeoutMs: number):
   return { name: 'signature', ok: true, message: 'keyless 签名校验通过（身份与 issuer 匹配）' };
 }
 
-function verifySubjectEvidence(
-  name: 'sbom' | 'provenance',
+function verifySbom(
   ref: string,
-  command: string,
-  args: string[],
   expected: string,
   runner: CommandRunner,
   timeoutMs: number,
 ): CheckResult {
-  const result = runner(command, args, { timeoutMs });
-  if (result.status !== 0 || result.errorCode) return failureFromResult(name, result);
-  const digests = extractSubjectDigests(String(result.stdout || ''));
+  const args = [
+    'verify-attestation',
+    '--type',
+    'cyclonedx',
+    '--certificate-identity-regexp',
+    IDENTITY_PATTERN,
+    '--certificate-oidc-issuer',
+    OIDC_ISSUER,
+    ref,
+  ];
+  const result = runner('cosign', args, { timeoutMs });
+  if (result.status !== 0 || result.errorCode) return failureFromResult('sbom', result);
+  const digests = parseAttestationSubjects(String(result.stdout || ''));
   if (!digests.length) {
     return {
-      name,
+      name: 'sbom',
       ok: false,
       failure: 'digest_mismatch',
-      message: `${name === 'sbom' ? 'SBOM attestation' : 'provenance'} 输出无法确认与镜像 digest 绑定`,
+      message: 'SBOM attestation 输出无法确认与镜像 digest 绑定',
     };
   }
   if (!digests.includes(expected)) {
     return {
-      name,
+      name: 'sbom',
       ok: false,
       failure: 'digest_mismatch',
-      message: `${name === 'sbom' ? 'SBOM attestation' : 'provenance'} subject digest 与镜像 digest 不一致`,
+      message: 'SBOM attestation subject digest 与镜像 digest 不一致',
     };
   }
+  return { name: 'sbom', ok: true, message: 'SBOM attestation 绑定同一 digest' };
+}
+
+function provenanceFailure(error: unknown): CheckResult {
+  if (error instanceof ProvenanceError) {
+    return { name: 'provenance', ok: false, failure: error.failure, message: error.message };
+  }
+  return { name: 'provenance', ok: false, failure: 'unknown', message: 'provenance 校验失败' };
+}
+
+function inspectFailure(result: CommandResult): CheckResult {
+  const check = failureFromResult('provenance', result);
+  if (check.failure !== 'unknown') return check;
+  const stderr = String(result.stderr || '').toLowerCase();
+  if (/manifest unknown|not found|name unknown|404/.test(stderr)) {
+    return {
+      name: 'provenance',
+      ok: false,
+      failure: 'digest_mismatch',
+      message: '目标或引用的 manifest 不存在或无法读取',
+    };
+  }
+  return check;
+}
+
+function readInspectRaw(
+  image: string,
+  digest: string,
+  runner: CommandRunner,
+  timeoutMs: number,
+): { ok: true; raw: string } | { ok: false; check: CheckResult } {
+  let safeDigest: string;
+  try {
+    safeDigest = validateDigest(digest);
+  } catch {
+    return {
+      ok: false,
+      check: {
+        name: 'provenance',
+        ok: false,
+        failure: 'digest_mismatch',
+        message: 'manifest digest 非法',
+      },
+    };
+  }
+  const target = `${image}@${safeDigest}`;
+  const result = runner('docker', ['buildx', 'imagetools', 'inspect', '--raw', target], {
+    timeoutMs,
+  });
+  if (result.status !== 0 || result.errorCode) return { ok: false, check: inspectFailure(result) };
+  return { ok: true, raw: String(result.stdout || '') };
+}
+
+function verifyProvenance(
+  target: ParsedTarget,
+  runner: CommandRunner,
+  timeoutMs: number,
+): CheckResult {
+  const ref = `${target.image}@${target.digest}`;
+  const indexRaw = readInspectRaw(target.image, target.digest, runner, timeoutMs);
+  if (!indexRaw.ok) return indexRaw.check;
+  let platforms: IndexPlatform[];
+  try {
+    platforms = parseIndexManifest(indexRaw.raw, target.digest);
+  } catch (error) {
+    return provenanceFailure(error);
+  }
+  const states: PlatformManifestState[] = [];
+  for (const platform of platforms) {
+    const attestationRaw = readInspectRaw(
+      target.image,
+      platform.attestationDigest,
+      runner,
+      timeoutMs,
+    );
+    if (!attestationRaw.ok) return attestationRaw.check;
+    const manifestRaw = readInspectRaw(target.image, platform.digest, runner, timeoutMs);
+    if (!manifestRaw.ok) return manifestRaw.check;
+    try {
+      parseAttestationManifest(attestationRaw.raw, platform.attestationDigest, platform.digest);
+      const layerDigests = parsePlatformManifest(manifestRaw.raw, platform.digest);
+      states.push({ platformKey: platform.platformKey, digest: platform.digest, layerDigests });
+    } catch (error) {
+      return provenanceFailure(error);
+    }
+  }
+  const output = runner(
+    'docker',
+    ['buildx', 'imagetools', 'inspect', '--format', '{{json .Provenance}}', ref],
+    { timeoutMs },
+  );
+  if (output.status !== 0 || output.errorCode) return failureFromResult('provenance', output);
+  try {
+    parseProvenanceOutput(String(output.stdout || ''), states);
+  } catch (error) {
+    return provenanceFailure(error);
+  }
   return {
-    name,
+    name: 'provenance',
     ok: true,
-    message: `${name === 'sbom' ? 'SBOM attestation' : 'provenance'} 绑定同一 digest`,
+    message: `provenance 绑定目标 index 与 ${states.length} 个平台的 attestation 证明`,
   };
 }
 
@@ -298,37 +348,8 @@ export function verifyReleaseImage(
   const expected = expectedHex(target.digest);
   const checks: CheckResult[] = [];
   checks.push(verifySignature(ref, runner, timeoutMs));
-  checks.push(
-    verifySubjectEvidence(
-      'sbom',
-      ref,
-      'cosign',
-      [
-        'verify-attestation',
-        '--type',
-        'cyclonedx',
-        '--certificate-identity-regexp',
-        IDENTITY_PATTERN,
-        '--certificate-oidc-issuer',
-        OIDC_ISSUER,
-        ref,
-      ],
-      expected,
-      runner,
-      timeoutMs,
-    ),
-  );
-  checks.push(
-    verifySubjectEvidence(
-      'provenance',
-      ref,
-      'docker',
-      ['buildx', 'imagetools', 'inspect', '--format', '{{json .Provenance}}', ref],
-      expected,
-      runner,
-      timeoutMs,
-    ),
-  );
+  checks.push(verifySbom(ref, expected, runner, timeoutMs));
+  checks.push(verifyProvenance(target, runner, timeoutMs));
   return {
     ok: checks.every((check) => check.ok),
     image: target.image,

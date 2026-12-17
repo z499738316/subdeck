@@ -336,8 +336,19 @@ describe('资源列表服务端分页·首页与空集合', () => {
       </>,
       { route: '/?page=5' },
     );
-    expect(await screen.findByText('还没有资源。')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/'));
+    await waitFor(() => {
+      expect(screen.getByTestId('location').textContent).toBe('/');
+      expect(screen.getByTestId('state-empty')).toBeInTheDocument();
+      expect(screen.getByText('还没有资源。')).toBeInTheDocument();
+    });
+    expect(apiMocks.resources).toHaveBeenCalledWith(
+      expect.objectContaining({ page: 5, pageSize: 50 }),
+      expect.anything(),
+    );
+    expect(apiMocks.resources).toHaveBeenLastCalledWith(
+      expect.objectContaining({ page: 1, pageSize: 50 }),
+      expect.anything(),
+    );
   });
 });
 
@@ -546,8 +557,11 @@ describe('资源列表空态', () => {
     );
     expect(await screen.findByText('没有匹配的结果。')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '清除筛选' }));
-    await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/'));
-    expect(await screen.findByText('还没有资源。')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByTestId('location').textContent).toBe('/');
+      expect(screen.getByTestId('state-empty')).toBeInTheDocument();
+      expect(screen.getByText('还没有资源。')).toBeInTheDocument();
+    });
   });
 });
 
