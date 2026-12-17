@@ -181,33 +181,55 @@ export async function createB4App(options: CreateB4Options = {}): Promise<B4Cont
     ...appOptions
   } = options;
   const dir = makeTempDir();
-  let key = null;
-  if (withSecretKey) key = generateSecretKey(path.join(dir, 'secret.key'));
-  const { db } = initDb({ dataDir: dir });
-  // 边界：buildApp 的公开类型只声明结构 seam，运行期返回真实 Fastify 实例。
-  const app = (await buildApp({
-    db,
-    dataDir: dir,
-    b4AgentAssetRoots: agentAssetRoots,
-    b4VmConfig,
-    b4Clock,
-    ...appOptions,
-  })) as TestApp;
-  let cookie = '';
-  if (!withoutAdmin) ({ cookie } = await setupAdmin(app));
-  return {
-    app,
-    db,
-    dir,
-    key,
-    cookie,
-    request: requestWith(app, cookie),
-    agentVersion: AGENT_VERSION,
-    async listen(): Promise<string> {
-      const address = await app.listen({ port: 0, host: '127.0.0.1' });
-      return address.replace(/\/+$/, '');
-    },
-  };
+  let db: PlatformDatabase | null = null;
+  let app: TestApp | null = null;
+  try {
+    let key = null;
+    if (withSecretKey) key = generateSecretKey(path.join(dir, 'secret.key'));
+    const created = initDb({ dataDir: dir });
+    db = created.db;
+    // 边界：buildApp 的公开类型只声明结构 seam，运行期返回真实 Fastify 实例。
+    app = (await buildApp({
+      db,
+      dataDir: dir,
+      b4AgentAssetRoots: agentAssetRoots,
+      b4VmConfig,
+      b4Clock,
+      ...appOptions,
+    })) as TestApp;
+    let cookie = '';
+    if (!withoutAdmin) ({ cookie } = await setupAdmin(app));
+    return {
+      app,
+      db,
+      dir,
+      key,
+      cookie,
+      request: requestWith(app, cookie),
+      agentVersion: AGENT_VERSION,
+      async listen(): Promise<string> {
+        const address = await app!.listen({ port: 0, host: '127.0.0.1' });
+        return address.replace(/\/+$/, '');
+      },
+    };
+  } catch (err) {
+    try {
+      await app?.close?.();
+    } catch {
+      /* 清理错误不掩盖原始异常 */
+    }
+    try {
+      db?.close?.();
+    } catch {
+      /* 清理错误不掩盖原始异常 */
+    }
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      /* 清理错误不掩盖原始异常 */
+    }
+    throw err;
+  }
 }
 
 export async function closeB4(context: CloseableB4): Promise<void> {

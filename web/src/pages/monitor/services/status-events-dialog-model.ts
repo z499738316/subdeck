@@ -32,7 +32,7 @@ export const CONFIRM_COPY: Record<
   'end-window': {
     title: '提前结束维护？',
     description:
-      '结束时间改为现在；范围立即恢复通知判定，仍离线会补发一次离线通知；公开页最多 30 秒后更新。',
+      '结束时间改为现在；范围恢复通知判定，仍离线只补发一次离线通知，投递失败稍后重试；公开页最多 30 秒后更新。',
     label: '提前结束',
     tone: 'danger',
   },

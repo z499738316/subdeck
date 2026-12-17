@@ -14,6 +14,16 @@ export type SendGatewayError = (
 interface HttpErrorExtra {
   headers?: Record<string, string>;
   error?: unknown;
+  budget?: unknown;
+}
+
+/** 预算元数据（scope/scopeId/period/metric/used/limit/resetAt）随错误信封下发。 */
+function mergeErrorExtra(extra: HttpErrorExtra | undefined) {
+  const base = extra?.error;
+  const budget = extra?.budget;
+  if (!budget || typeof budget !== 'object') return base || null;
+  if (!base || typeof base !== 'object') return { budget };
+  return { ...(base as Record<string, unknown>), budget };
 }
 
 export function createSendFailure(nonChatInbound: boolean, sendGatewayError: SendGatewayError) {
@@ -21,7 +31,7 @@ export function createSendFailure(nonChatInbound: boolean, sendGatewayError: Sen
     if (err instanceof AiUpstreamError || err instanceof HttpError) {
       const budgetHeaders: Record<string, string> =
         (err?.extra as HttpErrorExtra | undefined)?.headers || {};
-      const errorExtra = (err?.extra as HttpErrorExtra | undefined)?.error || null;
+      const errorExtra = mergeErrorExtra(err?.extra as HttpErrorExtra | undefined);
       const detail =
         nonChatInbound && err instanceof AiUpstreamError && err.detail
           ? sanitizeUpstreamError(String(err.detail), [], [], 2048)

@@ -1,13 +1,28 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, renderHook } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Aggregate } from '@/pages/aggregates/aggregate-types';
+import type { AggregateKeyView } from '@/lib/contracts/generated';
 import { ApiError } from '@/lib/errors';
 import { defaultProfileConfig } from './profile-model';
-import { useProfileSaveState, type ProfileDraft } from './profile-editor-state';
+import { ProfileEditorFooter } from './profile-editor-parts';
+import { ProfileBaseSection } from './profile-sections';
+import { useProfileDraft, useProfileSaveState, type ProfileDraft } from './profile-editor-state';
 
-const apiMocks = vi.hoisted(() => ({ updateAggregate: vi.fn() }));
+const apiMocks = vi.hoisted(() => ({
+  updateAggregate: vi.fn(),
+  aggregateKeys: vi.fn(),
+  setAggregateKeyEnabled: vi.fn(),
+}));
 
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
 vi.mock('@/lib/toast', () => ({
@@ -44,6 +59,45 @@ function draft(overrides: Partial<ProfileDraft> = {}): ProfileDraft {
     config: defaultProfileConfig(),
     ...overrides,
   };
+}
+
+function keyView(): AggregateKeyView {
+  return {
+    id: 1,
+    name: '手机',
+    remark: '',
+    mask: 'sk-…abcd',
+    enabled: true,
+    isLegacy: false,
+    lastUsedAt: null,
+    requestCount: 0,
+    createdAt: '2026-12-01T12:00:00Z',
+    quota: null,
+    budget: null,
+  };
+}
+
+function ProfileDirtyHarness({ aggregate }: { aggregate: Aggregate }) {
+  const { draft: state, dirty, patch } = useProfileDraft(aggregate);
+  if (!state) return null;
+  return (
+    <>
+      <ProfileBaseSection
+        aggregate={aggregate}
+        name={state.name}
+        enabled={state.enabled}
+        onName={(name) => patch({ name })}
+        onEnabled={(enabled) => patch({ enabled })}
+      />
+      <ProfileEditorFooter
+        draft={state}
+        dirty={dirty}
+        errors={[]}
+        saving={false}
+        onSave={vi.fn()}
+      />
+    </>
+  );
 }
 
 let queryClient: QueryClient;
@@ -99,5 +153,26 @@ describe('useProfileSaveState', () => {
     expect(result.current.conflictOpen).toBe(true);
     const payload = apiMocks.updateAggregate.mock.calls[0][1] as Record<string, unknown>;
     expect(payload).not.toHaveProperty('force');
+  });
+});
+
+describe('整包密钥操作与草稿状态', () => {
+  it('密钥操作立即生效且不改变整包草稿的未保存状态', async () => {
+    apiMocks.aggregateKeys.mockResolvedValue({
+      data: [keyView()],
+      meta: { max: 20, keyCount: 1, enabledKeyCount: 1 },
+    });
+    apiMocks.setAggregateKeyEnabled.mockResolvedValue({ data: { key: keyView() } });
+    render(<ProfileDirtyHarness aggregate={profileAggregate()} />, { wrapper });
+    expect(await screen.findByTestId('keys-list')).not.toBeNull();
+    expect(screen.getByText(/所有修改已保存/)).toBeTruthy();
+    const save = screen.getByRole('button', { name: /保存整包配置/ });
+    expect(save).toBeDisabled();
+    fireEvent.click(screen.getByTestId('key-toggle-1'));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: '停用密钥' }));
+    await waitFor(() => expect(apiMocks.setAggregateKeyEnabled).toHaveBeenCalledWith(9, 1, false));
+    expect(screen.getByText(/所有修改已保存/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /保存整包配置/ })).toBeDisabled();
   });
 });

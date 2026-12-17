@@ -66,7 +66,10 @@ function protocol500(request: FastifyRequestLike, raw: RawResponse) {
  * 协议处理器适配：路由 onRequest 与 notFound 兜底共用，保证任意方法都返回
  * 旧协议 JSON（405/404），而不是外层 text/plain 404。
  */
-export function createMcpProtocolHandler(gateway: McpGateway | null | undefined) {
+export function createMcpProtocolHandler(
+  gateway: McpGateway | null | undefined,
+  reportInternalError?: (error: unknown, request: FastifyRequestLike) => void,
+) {
   if (!gateway) {
     throw new Error('createMcpProtocolHandler 需要 gateway.handler');
   }
@@ -86,7 +89,8 @@ export function createMcpProtocolHandler(gateway: McpGateway | null | undefined)
         requestId: String(request.id || ''),
         baseHeaders: externalBaseHeaders(request),
       });
-    } catch {
+    } catch (error) {
+      reportInternalError?.(error, request);
       protocol500(request, reply.raw);
     }
   };

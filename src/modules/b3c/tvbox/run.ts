@@ -79,9 +79,13 @@ export interface TvboxRunsContext {
   maxRequests: number;
   maxTargets: number;
   activeRuns: Map<string, TvboxRunState>;
+  pending: Map<string, Promise<void>>;
   activeRunId: string;
+  stopping: boolean;
   clearActive?: (state: TvboxRunState) => void;
 }
+
+const DISPOSE_BUDGET_MS = 1000;
 
 export interface TvboxRuns {
   start(input?: TvboxStartInput): {
@@ -93,6 +97,7 @@ export interface TvboxRuns {
   cancel(id: unknown): { view: CheckRunView | null; firstTime: boolean };
   list(): Array<{ row: TvboxCheckRunRow; state: TvboxRunState | null }>;
   active(): TvboxRunState | null;
+  dispose(options?: { budgetMs?: number } | number): Promise<void>;
   activeRuns: Map<string, TvboxRunState>;
   clearActive(state: TvboxRunState): void;
 }
@@ -193,6 +198,8 @@ function startRun(
   ctx: TvboxRunsContext,
   { scope = {}, trigger = 'manual' }: TvboxStartInput = {},
 ): { state: TvboxRunState; remaining: number; truncatedTargets: number } {
+  if (ctx.stopping)
+    throw new HttpError(409, '服务正在关闭，不能启动体检批次', { code: 'conflict' });
   const current = activeState(ctx);
   if (current && !current.finished) {
     throw new HttpError(409, '已有 TVBox 体检作业在运行', {
@@ -215,9 +222,16 @@ function startRun(
     universe.resources.map((resource) => resource.name).slice(0, 50),
   );
   setActive(ctx, state);
-  executeRun({ ...ctx, clearActive: (target) => clearActive(ctx, target) }, state).catch(() => {
+  const task = executeRun(
+    { ...ctx, clearActive: (target) => clearActive(ctx, target) },
+    state,
+  ).catch(() => {
     finalizeRun(ctx, state, ctx.clock(), { interrupted: true });
     clearActive(ctx, state);
+  });
+  ctx.pending.set(state.id, task);
+  void task.then(() => {
+    if (ctx.pending.get(state.id) === task) ctx.pending.delete(state.id);
   });
   return {
     state,
@@ -265,6 +279,49 @@ function listRuns(
   ).map((row) => ({ row, state: ctx.activeRuns.get(row.run_id) || null }));
 }
 
+function disposeBudget(options?: { budgetMs?: number } | number): number {
+  const raw = typeof options === 'number' ? options : options?.budgetMs;
+  if (raw === undefined) return DISPOSE_BUDGET_MS;
+  const value = Number(raw);
+  return Number.isFinite(value) ? Math.max(0, value) : DISPOSE_BUDGET_MS;
+}
+
+async function waitSettled(promises: Promise<unknown>[], budgetMs: number): Promise<void> {
+  const tasks = promises.map((item) => Promise.resolve(item).catch(() => {}));
+  if (!tasks.length || budgetMs <= 0) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, budgetMs);
+    timer.unref?.();
+  });
+  try {
+    await Promise.race([Promise.all(tasks).then(() => undefined), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function disposeRuns(
+  ctx: TvboxRunsContext,
+  options?: { budgetMs?: number } | number,
+): Promise<void> {
+  if (ctx.stopping) return;
+  ctx.stopping = true;
+  const now = ctx.clock();
+  for (const state of [...ctx.activeRuns.values()]) {
+    if (!state.finished) {
+      try {
+        finalizeRun(ctx, state, now, { interrupted: true });
+      } catch {
+        /* DB 不可写时仍清理内存态，避免关闭挂起 */
+      }
+      state.status = 'failed';
+    }
+    clearActive(ctx, state);
+  }
+  await waitSettled([...ctx.pending.values()], disposeBudget(options));
+}
+
 export function createTvboxRuns({
   db,
   probeTarget,
@@ -296,7 +353,9 @@ export function createTvboxRuns({
     maxRequests,
     maxTargets,
     activeRuns: new Map(),
+    pending: new Map(),
     activeRunId: '',
+    stopping: false,
   };
   return {
     start: (input) => startRun(ctx, input),
@@ -304,6 +363,7 @@ export function createTvboxRuns({
     cancel: (id) => cancelRun(ctx, id),
     list: () => listRuns(ctx),
     active: () => activeState(ctx),
+    dispose: (options) => disposeRuns(ctx, options),
     activeRuns: ctx.activeRuns,
     clearActive: (state) => clearActive(ctx, state),
   };

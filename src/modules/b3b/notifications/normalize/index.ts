@@ -1,13 +1,12 @@
 /*
  * 渠道输入归一化域（S4-15 自 src/notifications.js 原样移出）。
- * 口径：只支持 Webhook 与邮件（SMTP）；旧类型不再归一化，由上层展示为「旧类型（已下线）」。
+ * 口径：只支持 Webhook 与邮件（SMTP）；旧类型已下线，不再归一化/转换。
  * 归一化顺序：类型解析 → 名称 → 事件订阅 → 启停 → 各渠道字段 → 配置不可用尾检。
  */
 import {
   readEmailAddress,
   readEmailList,
   readHttpUrl,
-  readOptionalSecret,
   readOptionalText,
   readSecretValue,
   readSmtpHost,
@@ -80,8 +79,6 @@ export const NEW_CHANNEL_TYPES = new Set(['email']);
 function readCommonChannelFields(
   input: ChannelInput,
   existing: ExistingChannel | null,
-  type: string,
-  converting: boolean,
   errors: string[],
   deps: NormalizeDeps,
 ): CommonChannelFields {
@@ -103,12 +100,8 @@ function readCommonChannelFields(
     events = [];
   }
 
-  // 旧类型转换后默认停用，必须由用户显式启用。
-  const enabled = converting
-    ? false
-    : input.enabled === undefined
-      ? existing?.enabled !== false
-      : Boolean(input.enabled);
+  const enabled =
+    input.enabled === undefined ? existing?.enabled !== false : Boolean(input.enabled);
   return { name, events, enabled };
 }
 
@@ -154,26 +147,32 @@ function applyWebhookBody(
   }
 }
 
-function applyWebhookChannel(
-  config: ChannelConfig,
+function resolveWebhookUrl(
+  input: ChannelInput,
+  oldConfig: ChannelConfig | null,
+  errors: string[],
+): string {
+  const urlInput = input.url;
+  const urlBlank = urlInput === undefined || String(urlInput).trim() === '';
+  const clearUrl = Boolean(input.clearUrl);
+  if (urlBlank && clearUrl) return '';
+  if (urlBlank && oldConfig?.url) return oldConfig.url.replace(/\/+$/, '');
+  const urlResult = readHttpUrl(urlBlank ? '' : urlInput, { required: true });
+  if (urlResult.error) errors.push(urlResult.error);
+  return urlResult.value ? urlResult.value.replace(/\/+$/, '') : '';
+}
+
+function webhookHeaderName(
   input: ChannelInput,
   oldConfig: ChannelConfig | null,
   errors: string[],
   deps: NormalizeDeps,
-): void {
+): string {
   const { clampText, reservedWebhookHeaders } = deps;
-  const urlInput = input.url;
-  const urlBlank = urlInput === undefined || String(urlInput).trim() === '';
-  const urlResult = readHttpUrl(urlBlank ? oldConfig?.url || '' : urlInput, {
-    required: true,
-  });
-  if (urlResult.error) errors.push(urlResult.error);
-  config.url = urlResult.value ? urlResult.value.replace(/\/+$/, '') : '';
-
-  const headerName = clampText(
-    input.headerName !== undefined ? input.headerName : oldConfig?.headerName,
-    100,
-  );
+  const clear = Boolean(input.clearHeaderName);
+  const source =
+    input.headerName !== undefined ? input.headerName : clear ? '' : oldConfig?.headerName;
+  const headerName = clampText(source, 100);
   if (headerName && !/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(headerName)) {
     errors.push('鉴权头名称包含非法字符');
   }
@@ -182,10 +181,60 @@ function applyWebhookChannel(
       '鉴权头名称不能使用保留头 X-SubDeck-Signature 或 X-SubDeck-Timestamp（不区分大小写）',
     );
   }
-  config.headerName = headerName;
-  config.headerValue = readOptionalSecret(input, 'headerValue', oldConfig?.headerValue, {
-    clear: Boolean(input.clearHeaderValue),
-  });
+  return headerName;
+}
+
+// eslint-disable-next-line no-control-regex -- 拒绝鉴权头值中的 C0 控制字符和 CR/LF
+const HEADER_VALUE_CONTROL = /[\u0000-\u001f\u007f]/;
+
+function webhookHeaderValue(
+  input: ChannelInput,
+  oldConfig: ChannelConfig | null,
+  clearHeaderName: boolean,
+  headerName: string,
+  errors: string[],
+): string {
+  const raw = typeof input.headerValue === 'string' ? input.headerValue.trim() : '';
+  if (clearHeaderName) {
+    if (!raw) return '';
+    if (!headerName) {
+      errors.push('填写鉴权头值前请先填写鉴权头名称');
+      return '';
+    }
+    if (HEADER_VALUE_CONTROL.test(raw)) {
+      errors.push('鉴权头值不能包含控制字符');
+      return '';
+    }
+    return raw;
+  }
+  if (raw) {
+    if (HEADER_VALUE_CONTROL.test(raw)) {
+      errors.push('鉴权头值不能包含控制字符');
+      return '';
+    }
+    return raw;
+  }
+  if (input.clearHeaderValue) return '';
+  return oldConfig?.headerValue || '';
+}
+
+function applyWebhookChannel(
+  config: ChannelConfig,
+  input: ChannelInput,
+  oldConfig: ChannelConfig | null,
+  errors: string[],
+  deps: NormalizeDeps,
+): void {
+  config.url = resolveWebhookUrl(input, oldConfig, errors);
+  const clearHeaderName = Boolean(input.clearHeaderName);
+  config.headerName = webhookHeaderName(input, oldConfig, errors, deps);
+  config.headerValue = webhookHeaderValue(
+    input,
+    oldConfig,
+    clearHeaderName,
+    config.headerName || '',
+    errors,
+  );
 
   // 签名密钥：留空保持原值；clearSigningSecret 显式清除；只对 webhook 生效。
   const signingRaw = typeof input.signingSecret === 'string' ? input.signingSecret.trim() : '';
@@ -275,26 +324,21 @@ export function normalizeChannelFields(
   const { isSupportedType } = deps;
   const errors: string[] = [];
   const existingType = existing?.type || '';
-  // 旧类型没有可沿用的类型：未显式传 type 时不能把旧 key 当作新类型，
-  // 必须让用户明确选择，转换流程才不会误报「类型已下线」。
   const fallbackType = existing && isSupportedType(existingType) ? existingType : '';
   const type = String(input.type === undefined ? fallbackType : (input.type ?? '')).trim();
   if (!type) {
-    errors.push(
-      existing && !isSupportedType(existing.type) ? '请选择新的渠道类型' : '请选择通知渠道类型',
-    );
+    errors.push('请选择通知渠道类型');
     return { errors, value: null };
   }
   if (!isSupportedType(type)) {
-    errors.push('该通知渠道类型已下线');
+    errors.push('通知渠道类型不受支持');
     return { errors, value: null };
   }
   const sameType = type === existingType;
   const oldConfig = sameType ? existing?.config || null : null;
   const unavailable = sameType && existing && !existing.config;
-  const converting = Boolean(existing && !isSupportedType(existing.type));
 
-  const commonFields = readCommonChannelFields(input, existing, type, converting, errors, deps);
+  const commonFields = readCommonChannelFields(input, existing, errors, deps);
   const { name, events, enabled } = commonFields;
 
   const config = applyChannelConfig(input, type, oldConfig, errors, deps);

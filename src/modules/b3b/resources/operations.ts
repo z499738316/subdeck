@@ -2,18 +2,21 @@
 import { HttpError } from '../../../infra/errors.js';
 import { paginationOf, readPagination } from '../service.js';
 import { normalizeInput, validationError } from './normalize.js';
+import { migrateLegacyTtsTypeConfig } from './ai-config/tts-config.js';
 import {
+  assertKind,
   assertSlugAvailable,
   allocateResourceSlugV3,
   countResourceRows,
   findResourceRow,
+  listAllResourceRowsForFilter,
+  listFiltersOf,
   listResourceRows,
 } from './repository.js';
 import { deleteResourceRow, insertResourceRow, updateResourceRow } from './write.js';
-import { resourceSummary, resourceView } from './view.js';
+import { resourceListStats, resourceSummary, resourceView, rowMatchesAiType } from './view.js';
 import {
   assertAiResource,
-  budgetView,
   createKey,
   deleteKey,
   enabledKeyCount,
@@ -22,7 +25,11 @@ import {
   revealKey,
   updateKey,
 } from './ai.js';
-import { applyResourceKeyPlan, prepareResourceKeyChange } from './key-change.js';
+import {
+  applyResourceKeyPlan,
+  prepareResourceKeyChange,
+  reencryptKeyCipher,
+} from './key-change.js';
 import { normalizeTemplates, previewTemplates, updateTvboxTemplates } from './tvbox.js';
 import {
   auditImportDetail,
@@ -48,6 +55,9 @@ export interface ResourceListInput {
   pageSize?: unknown;
   kind?: unknown;
   q?: unknown;
+  ruleType?: unknown;
+  enabled?: unknown;
+  model?: unknown;
   [key: string]: unknown;
 }
 
@@ -63,26 +73,8 @@ export interface PaginationQuery {
   [key: string]: unknown;
 }
 
-const KINDS_SET = new Set<unknown>([
-  'rules',
-  'tvbox_json',
-  'legado_book_source',
-  'opml',
-  'raw',
-  'ai_model',
-]);
-
 export function notFound(message = '资源不存在') {
   return new HttpError(404, message, { code: 'not_found' });
-}
-
-function assertKind(value: unknown) {
-  if (!KINDS_SET.has(value)) {
-    throw new HttpError(422, '请求参数校验未通过', {
-      code: 'validation_failed',
-      fieldErrors: [{ path: 'body.kind', message: '未知的资源类型' }],
-    });
-  }
 }
 
 function validationFailure(result: NormalizeResult) {
@@ -100,16 +92,24 @@ export function viewOf(
 
 export function list(ctx: ResourcesContext, query: ResourceListInput = {}) {
   const { page, pageSize, offset } = readPagination(query);
-  const kind = String(query.kind || '').trim();
-  if (kind) assertKind(kind);
-  const q = String(query.q || '')
-    .trim()
-    .slice(0, 100);
-  const rows = listResourceRows(ctx.db, { kind, q, limit: pageSize, offset });
-  const total = countResourceRows(ctx.db, { kind, q });
+  const flat = listFiltersOf(query);
+  const filters = { kind: flat.kind, ruleType: flat.ruleType, enabled: flat.enabled, q: flat.q };
+  let rows: ResourceRow[];
+  let total: number;
+  if (flat.model) {
+    const all = listAllResourceRowsForFilter(ctx.db, filters).filter((row) =>
+      rowMatchesAiType(row, flat.model),
+    );
+    total = all.length;
+    rows = all.slice(offset, offset + pageSize);
+  } else {
+    rows = listResourceRows(ctx.db, { ...filters, limit: pageSize, offset });
+    total = countResourceRows(ctx.db, filters);
+  }
   return {
     items: rows.map((row) => resourceSummary(row, { hasKey: enabledKeyCount(ctx.db, row.id) > 0 })),
     pagination: paginationOf({ page, pageSize, total }),
+    meta: { stats: resourceListStats(ctx.db) },
   };
 }
 
@@ -252,33 +252,73 @@ function copyKeys(ctx: ResourcesContext, sourceId: unknown, targetId: number) {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   const now = new Date(ctx.clock()).toISOString();
-  keys.forEach((key, index) =>
+  for (const key of keys) {
     insertKey.run(
       targetId,
       key.name,
-      key.key_cipher,
+      reencryptKeyCipher(ctx.crypto, key.key_cipher),
       key.key_prefix,
       key.enabled,
       key.weight,
-      index,
+      key.sort,
       now,
-    ),
-  );
+    );
+  }
+}
+
+const DUPLICATE_SUFFIX = ' 副本';
+const DUPLICATE_NAME_MAX = 80;
+const DUPLICATE_FALLBACK_NAME = '未命名资源';
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/g; // eslint-disable-line no-control-regex -- 复制名称剥离控制字符
+
+function duplicateName(sourceName: unknown): string {
+  const cleaned =
+    String(sourceName ?? '')
+      .replace(CONTROL_CHARS, '')
+      .trim() || DUPLICATE_FALLBACK_NAME;
+  const base = cleaned.slice(0, DUPLICATE_NAME_MAX - DUPLICATE_SUFFIX.length).trimEnd();
+  return `${base || DUPLICATE_FALLBACK_NAME}${DUPLICATE_SUFFIX}`;
 }
 
 export function duplicate(ctx: ResourcesContext, id: unknown) {
-  const row = findResourceRow(ctx.db, id);
-  if (!row) throw notFound();
-  const existing = viewOf(ctx.db, row);
-  if (!existing) throw notFound();
-  const slug = allocateResourceSlugV3(ctx.db, { kind: row.kind, ruleType: row.rule_type || '' });
-  const copy = { ...existing, slug, name: `${existing.name} 副本`, revision: 1 };
-  const newId = insertResourceRow(ctx.db, copy, { now: new Date(ctx.clock()).toISOString() });
-  copyKeys(ctx, row.id, newId);
-  const resource = viewOf(ctx.db, findResourceRow(ctx.db, newId));
-  if (!resource) throw notFound();
-  const version = ctx.versions.recordSafe(resource, { source: 'manual', actor: 'admin' });
-  return { resource, sourceId: Number(row.id), version: version.version?.versionNo || null };
+  ctx.db.exec('BEGIN IMMEDIATE');
+  try {
+    const row = findResourceRow(ctx.db, id);
+    if (!row) throw notFound();
+    const existing = viewOf(ctx.db, row);
+    if (!existing) throw notFound();
+    const slug = allocateResourceSlugV3(ctx.db, { kind: row.kind, ruleType: row.rule_type || '' });
+    // 副本是新资源：基础列直接取自源行（保留 rule_type 等原值）；废弃列
+    // merged_into/access_token/ai_key 不复制，AI 配置经视图归一后写回。
+    const copy: ResourceWriteValue = {
+      slug,
+      name: duplicateName(row.name),
+      kind: row.kind,
+      ruleType: row.rule_type || '',
+      behavior: row.behavior,
+      format: row.format,
+      interval: row.interval,
+      description: row.description ?? '',
+      content: row.content ?? '',
+      sourceUrl: row.source_url ?? '',
+      sourceAutoUpdate: Boolean(row.source_auto_update),
+      sourceInterval: row.source_interval,
+      enabled: Boolean(row.enabled),
+      tvboxEpgTemplate: row.tvbox_epg_template ?? '',
+      tvboxLogoTemplate: row.tvbox_logo_template ?? '',
+      ai: existing.ai ?? null,
+    };
+    const newId = insertResourceRow(ctx.db, copy, { now: new Date(ctx.clock()).toISOString() });
+    copyKeys(ctx, row.id, newId);
+    ctx.db.exec('COMMIT');
+    const resource = viewOf(ctx.db, findResourceRow(ctx.db, newId));
+    if (!resource) throw notFound();
+    const version = ctx.versions.recordSafe(resource, { source: 'manual', actor: 'admin' });
+    return { resource, sourceId: Number(row.id), version: version.version?.versionNo || null };
+  } catch (err) {
+    rollbackQuietly(ctx.db);
+    throw err;
+  }
 }
 
 export function availability(ctx: ResourcesContext, id: unknown, query: AvailabilityOptions = {}) {
@@ -287,7 +327,12 @@ export function availability(ctx: ResourcesContext, id: unknown, query: Availabi
   return queryAvailability(ctx.db, row, { ...query, now: ctx.clock() });
 }
 
-export async function sync(ctx: ResourcesContext, id: unknown, expectedRevision: unknown) {
+export async function sync(
+  ctx: ResourcesContext,
+  id: unknown,
+  expectedRevision: unknown,
+  options: { signal?: AbortSignal } = {},
+) {
   const row = findResourceRow(ctx.db, id);
   if (!row) throw notFound();
   if (!String(row.source_url || '').trim()) {
@@ -296,7 +341,10 @@ export async function sync(ctx: ResourcesContext, id: unknown, expectedRevision:
   const result = await syncResource(ctx.db, row, expectedRevision, {
     fetchImpl: ctx.fetchImpl,
     clock: ctx.clock,
+    normalizeDeps: ctx.normalizeDeps,
+    ...(options.signal ? { signal: options.signal } : {}),
   });
+  if (options.signal?.aborted) return { changed: false, warnings: [] };
   if (result.conflict) return conflictRow(ctx, id);
   let version = null;
   let resource = null;
@@ -346,10 +394,6 @@ export function aiResource(ctx: ResourcesContext, id: unknown): ResourceRow {
 
 export function reveal(ctx: ResourcesContext, id: unknown) {
   return revealKey(ctx.db, ctx.crypto, aiResource(ctx, id));
-}
-
-export function budget(ctx: ResourcesContext, id: unknown) {
-  return budgetView(ctx.db, aiResource(ctx, id), ctx.clock());
 }
 
 export function keys(ctx: ResourcesContext, id: unknown) {
@@ -403,4 +447,152 @@ export function tvboxPreview(ctx: ResourcesContext, id: unknown, body: TvboxTemp
   const row = requireTvbox(ctx, id);
   const templates = normalizeTemplates(body);
   return previewTemplates(ctx.db, row, templates, { fetchImpl: ctx.fetchImpl, clock: ctx.clock });
+}
+
+/* ------------------------------------------------------------------ */
+/* 遗留数据一次性启动整理（幂等；失败整步回滚，不半写）                */
+/* ------------------------------------------------------------------ */
+
+interface LegacyTtsRow {
+  id: number;
+  enabled: number;
+  ai_model_type: string | null;
+  ai_models: string | null;
+  ai_endpoints: string | null;
+  ai_type_config: string | null;
+}
+
+function parseJsonSafe(value: unknown, fallback: unknown): unknown {
+  try {
+    const parsed = JSON.parse(String(value ?? ''));
+    return parsed === undefined ? fallback : parsed;
+  } catch {
+    return fallback;
+  }
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function legacyTtsShape(row: LegacyTtsRow): {
+  isTts: boolean;
+  legacyEndpoint: boolean;
+} {
+  const modelType = String(row.ai_model_type || '')
+    .trim()
+    .toLowerCase();
+  const models = parseJsonSafe(row.ai_models || '[]', []);
+  const modelRows = Array.isArray(models) ? models : [];
+  const isTts =
+    modelType === 'tts' ||
+    modelRows.some((item) => {
+      const record = isPlainRecord(item) ? item : {};
+      const type = String(record.type || modelType || '')
+        .trim()
+        .toLowerCase();
+      return type === 'tts';
+    }) ||
+    (modelType === '' &&
+      Array.isArray(parseJsonSafe(row.ai_endpoints || '[]', [])) &&
+      (parseJsonSafe(row.ai_endpoints || '[]', []) as unknown[]).some((item) => {
+        const record = isPlainRecord(item) ? item : {};
+        const type = String(record.type || '')
+          .trim()
+          .toLowerCase();
+        return type === 'audio-speech' || type === 'volc-tts';
+      }));
+  const endpoints = parseJsonSafe(row.ai_endpoints || '[]', []);
+  const legacyEndpoint = Array.isArray(endpoints)
+    ? endpoints.some((item) => {
+        const record = isPlainRecord(item) ? item : {};
+        return (
+          String(record.type || '')
+            .trim()
+            .toLowerCase() === 'volc-tts'
+        );
+      })
+    : false;
+  return { isTts, legacyEndpoint };
+}
+
+/**
+ * TTS 遗留配置整理：
+ * - 合法 provider + protocol=sse 自动改 http-chunked，typeConfig 收敛为白名单；
+ * - 合法 provider 的废弃键（含旧单厂商 speaker）只清理并保持启用；
+ *   缺/非法 provider、无法解析配置或旧 volc-tts 端点置 enabled=0 保留数据；
+ * - 非 TTS 资源不触碰；单事务失败回滚；重复执行无变化。
+ */
+export function cleanupLegacyTtsResources(db: PlatformDatabase): {
+  updated: number;
+  disabled: number;
+} {
+  const rows = db
+    .prepare(
+      `SELECT id, enabled, ai_model_type, ai_models, ai_endpoints, ai_type_config
+         FROM resources WHERE kind = 'ai_model' ORDER BY id ASC`,
+    )
+    .all() as unknown as LegacyTtsRow[];
+  const updates: Array<{ id: number; config: string; enabled: number }> = [];
+  let disabled = 0;
+  for (const row of rows) {
+    const shape = legacyTtsShape(row);
+    if (!shape.isTts) continue;
+    const rawConfig = row.ai_type_config;
+    const parsed = parseJsonSafe(rawConfig || '{}', null);
+    const meta = migrateLegacyTtsTypeConfig(isPlainRecord(parsed) ? parsed : {});
+    // 合法 provider 的废弃键仅清理；旧 volc-tts 端点/缺或非法 provider 才需重配并停用。
+    const needsReconfig = !meta.validProvider || shape.legacyEndpoint;
+    const nextConfig = JSON.stringify(meta.config);
+    const configChanged = String(rawConfig ?? '') !== nextConfig;
+    const nextEnabled = needsReconfig ? 0 : Number(row.enabled) ? 1 : 0;
+    const enabledChanged = nextEnabled !== Number(row.enabled);
+    if (needsReconfig && enabledChanged) disabled += 1;
+    if (!configChanged && !enabledChanged) continue;
+    updates.push({ id: Number(row.id), config: nextConfig, enabled: nextEnabled });
+  }
+  if (!updates.length) return { updated: 0, disabled: 0 };
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const update = db.prepare(
+      'UPDATE resources SET ai_type_config = ?, enabled = ?, updated_at = ? WHERE id = ?',
+    );
+    const now = new Date().toISOString();
+    for (const item of updates) update.run(item.config, item.enabled, now, item.id);
+    db.exec('COMMIT');
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* 已回滚 */
+    }
+    throw err;
+  }
+  return { updated: updates.length, disabled };
+}
+
+/** 资源级旧 AI 字段清理：ai_budget 置空、ai_capabilities 置 []（单事务、幂等）。 */
+export function cleanupLegacyAiFields(db: PlatformDatabase): { updated: number } {
+  const row = db
+    .prepare("SELECT COUNT(*) AS n FROM resources WHERE ai_budget <> '' OR ai_capabilities <> '[]'")
+    .get() as { n?: number } | undefined;
+  const count = Number(row?.n || 0);
+  if (!count) return { updated: 0 };
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = db
+      .prepare(
+        "UPDATE resources SET ai_capabilities = '[]', ai_budget = '' WHERE ai_budget <> '' OR ai_capabilities <> '[]'",
+      )
+      .run();
+    db.exec('COMMIT');
+    return { updated: Number(result.changes || 0) };
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* 已回滚 */
+    }
+    throw err;
+  }
 }

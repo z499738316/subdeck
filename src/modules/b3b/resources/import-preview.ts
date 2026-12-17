@@ -11,7 +11,19 @@ import {
   normalizeStrategy,
   parseRuleSource,
 } from '../../rule-formats/service.js';
-import { importResourceFromUrl } from './import.js';
+import { BEHAVIORS, FORMATS, KINDS } from './constants.js';
+import {
+  SOURCE_SYNC_DEFAULT_INTERVAL,
+  normalizeInterval,
+  normalizeSourceInterval,
+} from './intervals.js';
+import { analyzeProxyRules } from '../../proxy/service.js';
+import { validateTvboxConfig } from '../../tvbox/core/index.js';
+import { parseBookSourceDocument } from '../../legado/core/index.js';
+import { parseLegadoRuleDocument } from '../../legado/rules/index.js';
+import { normalizeAiModelConfig } from './ai-config/model-config.js';
+import { buildNormalizeDeps, normalizeInput } from './normalize.js';
+import { fetchRawImportSource, importResourceFromUrl, looksLikeHtml } from './import.js';
 import {
   findAggregateRowForPreview,
   findResourceRow,
@@ -24,6 +36,8 @@ import { enabledKeyCount } from './ai.js';
 import type { PlatformDatabase } from '../../../types/db.js';
 import type { AggregatePreviewRow, ResourceRow, RuleRow } from './repository.js';
 import type { ImportedResource } from './import.js';
+import type { NormalizeDeps } from './normalize.js';
+import type { NormalizeExistingLike } from './normalize/fields.js';
 import type { FetchLike } from './service.js';
 
 export interface ImportPreviewInput {
@@ -48,6 +62,8 @@ export interface RuleFormatPreview {
 export interface SyncDeps {
   fetchImpl?: FetchLike | null;
   clock?: () => number;
+  signal?: AbortSignal;
+  normalizeDeps?: NormalizeDeps;
 }
 
 export interface PreviewQuery {
@@ -138,9 +154,104 @@ export async function importPreview(
 }
 
 function syncFailureText(err: { message?: unknown; status?: unknown } | null | undefined) {
-  if (err instanceof HttpError && err.status === 422) return '来源内容格式不合法或超过限制';
-  const message = err && typeof err.message === 'string' ? err.message : '';
-  return message || '来源同步失败';
+  if (err instanceof HttpError) {
+    if (err.status === 422) return '来源内容格式不合法或超过限制';
+    if (err.status === 504) return '源请求失败：超时';
+    return '源请求失败：网络或上游异常';
+  }
+  return '源请求失败';
+}
+
+const UNSUPPORTED_SYNC_KINDS = new Set(['ai_model']);
+
+function syncExistingOf(row: ResourceRow): NormalizeExistingLike {
+  return {
+    name: row.name,
+    kind: row.kind,
+    ruleType: row.rule_type || '',
+    behavior: row.behavior,
+    format: row.format,
+    interval: row.interval,
+    description: row.description,
+    content: row.content,
+    sourceUrl: row.source_url,
+    sourceAutoUpdate: Boolean(row.source_auto_update),
+    sourceInterval: row.source_interval,
+    enabled: Boolean(row.enabled),
+    slug: row.slug,
+    ai: null,
+  };
+}
+
+function defaultNormalizeDeps(db: PlatformDatabase): NormalizeDeps {
+  return buildNormalizeDeps({
+    db,
+    normalizeAiModelConfig,
+    constants: {
+      KINDS,
+      BEHAVIORS,
+      FORMATS,
+      normalizeInterval,
+      normalizeSourceInterval,
+      SOURCE_SYNC_DEFAULT_INTERVAL,
+    },
+  });
+}
+
+function syncContentInvalid() {
+  return new HttpError(422, '请求参数校验未通过', {
+    code: 'validation_failed',
+    fieldErrors: [{ path: 'body.content', message: '来源内容格式不合法或超过限制' }],
+  });
+}
+
+function unsupportedSyncKind() {
+  return new HttpError(422, '请求参数校验未通过', {
+    code: 'validation_failed',
+    fieldErrors: [{ path: 'body.sourceUrl', message: '该资源类型不支持来源同步' }],
+  });
+}
+
+function assertSyncKindValid(row: ResourceRow, content: string): void {
+  if (row.kind === 'legado_book_source') {
+    let parsed;
+    try {
+      parsed = parseBookSourceDocument(content, '来源书源');
+    } catch {
+      throw syncContentInvalid();
+    }
+    if (parsed.errors.length || !parsed.items.length) throw syncContentInvalid();
+    return;
+  }
+  if (row.kind === 'rules') {
+    const ruleType = row.rule_type || 'proxy';
+    if (ruleType !== 'proxy') {
+      let parsed;
+      try {
+        parsed = parseLegadoRuleDocument(content, ruleType);
+      } catch {
+        throw syncContentInvalid();
+      }
+      if (parsed.errors.length || !parsed.items.length) throw syncContentInvalid();
+      return;
+    }
+    const analysis = analyzeProxyRules(content, {
+      behavior: row.behavior || 'classical',
+      format: row.format || 'text',
+    });
+    if (analysis.errors.length || analysis.stats.rules <= analysis.stats.unknownTypes) {
+      throw syncContentInvalid();
+    }
+    return;
+  }
+  if (row.kind === 'tvbox_json') {
+    try {
+      const parsed = JSON.parse(content) as unknown;
+      validateTvboxConfig(parsed, '来源 TVBox 配置', { allowMultiRepo: true });
+    } catch {
+      throw syncContentInvalid();
+    }
+  }
 }
 
 /** 失败状态写入不得掩盖原始错误：DB 写失败时只保留调用方拿到的错误。 */
@@ -164,48 +275,79 @@ function noteSyncFailure(
   }
 }
 
+function normalizeSyncedContent(
+  db: PlatformDatabase,
+  row: ResourceRow,
+  result: { text?: unknown; bytes?: unknown },
+  normalizeDeps: SyncDeps['normalizeDeps'],
+): { content: string; warnings: string[] } {
+  if (Number(result.bytes) > CONTENT_MAX_BYTES) throw syncContentInvalid();
+  const rawText = String(result.text ?? '');
+  if (!rawText.trim() || looksLikeHtml(rawText)) throw syncContentInvalid();
+  if (Buffer.byteLength(rawText, 'utf8') > CONTENT_MAX_BYTES) throw syncContentInvalid();
+  const deps = normalizeDeps || defaultNormalizeDeps(db);
+  const normalized = normalizeInput({ content: rawText }, syncExistingOf(row), deps);
+  if (normalized.errors.length) throw syncContentInvalid();
+  const content = normalized.value.content ?? '';
+  assertSyncKindValid(row, content);
+  return { content, warnings: normalized.warnings };
+}
+
 export async function syncResource(
   db: PlatformDatabase,
   row: ResourceRow,
   expectedRevision: unknown,
-  { fetchImpl = outboundFetch, clock = Date.now }: SyncDeps = {},
+  { fetchImpl = outboundFetch, clock = Date.now, signal, normalizeDeps }: SyncDeps = {},
 ) {
   const sourceUrl = String(row.source_url || '').trim();
   if (!sourceUrl) {
     throw new HttpError(409, '该资源没有配置来源链接', { code: 'resource_no_source' });
   }
+  if (UNSUPPORTED_SYNC_KINDS.has(row.kind)) {
+    throw unsupportedSyncKind();
+  }
+  if (signal?.aborted) return { changed: false, warnings: [] };
   let result;
   try {
-    result = await importResourceFromUrl({
+    result = await fetchRawImportSource({
       url: sourceUrl,
       kind: row.kind,
       ruleType: row.kind === 'rules' ? row.rule_type : '',
       fetchImpl,
       maxBytes: FETCH_MAX_BYTES,
+      ...(signal ? { signal } : {}),
     });
   } catch (err) {
+    if (signal?.aborted) return { changed: false, warnings: [] };
     const mapped = mapFetchError(err as { message?: unknown; status?: unknown } | null | undefined);
     noteSyncFailure(db, row, expectedRevision, clock, mapped);
     throw mapped;
   }
+  if (signal?.aborted) return { changed: false, warnings: [] };
+  let normalizedContent: string;
+  let normalizedWarnings: string[];
   try {
-    if (Number(result.bytes) > CONTENT_MAX_BYTES) throw contentTooLarge();
-    assertConvertedContentLimit(result);
+    const normalized = normalizeSyncedContent(db, row, result, normalizeDeps);
+    normalizedContent = normalized.content;
+    normalizedWarnings = normalized.warnings;
   } catch (err) {
+    if (signal?.aborted) return { changed: false, warnings: [] };
     noteSyncFailure(db, row, expectedRevision, clock, err);
     throw err;
   }
-  const changed = String(result.content) !== String(row.content ?? '');
+  if (signal?.aborted) return { changed: false, warnings: [] };
+  const changed = normalizedContent !== String(row.content ?? '');
   const nowIso = new Date(clock()).toISOString();
   if (changed) {
-    if (!applySyncRow(db, row.id, expectedRevision, result.content, nowIso)) {
+    if (!applySyncRow(db, row.id, expectedRevision, normalizedContent, nowIso)) {
       return { changed: true, conflict: true };
     }
   } else if (!markSyncChecked(db, row.id, expectedRevision, nowIso)) {
     // 内容未变也要推进同步时间；CAS 失败说明编辑期间被并发修改，按冲突处理。
     return { changed: false, conflict: true };
   }
-  return { changed, warnings: Array.isArray(result.warnings) ? result.warnings : [] };
+  const warnings = [...new Set(normalizedWarnings)];
+  return { changed, warnings };
 }
 
 function requireFormat(value: unknown): keyof typeof RULE_FORMAT_INFO {
@@ -250,8 +392,8 @@ function resourcePreview(
       stats: {
         format,
         converted: parsed.rules.length,
-        skipped: parsed.skipped.length,
-        total: parsed.rules.length + parsed.skipped.length,
+        skipped: parsed.skippedTotal,
+        total: parsed.rules.length + parsed.skippedTotal,
       },
       skipped: parsed.skipped,
       lastModified: row.updated_at,
@@ -294,9 +436,16 @@ function collectAggregateSources(
   aggregate: AggregatePreviewRow,
 ): AggregateSourceRow[] {
   const ids = parseJsonColumn(aggregate.rule_ids, []);
-  return listRuleRowsByIds(db, ids).filter(
-    (row) => row.kind === 'rules' && (row.rule_type || 'proxy') === 'proxy',
-  );
+  const rows = listRuleRowsByIds(db, ids);
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const ordered: AggregateSourceRow[] = [];
+  for (const id of Array.isArray(ids) ? ids : []) {
+    const row = byId.get(Number(id));
+    if (row && row.kind === 'rules' && (row.rule_type || 'proxy') === 'proxy') {
+      ordered.push(row);
+    }
+  }
+  return ordered;
 }
 
 function aggregatePreview(
@@ -315,6 +464,7 @@ function aggregatePreview(
   const sources = rows.map((row) => ({
     content: row.content,
     behavior: row.behavior || 'classical',
+    label: row.name,
   }));
   const lastModified = rows.reduce(
     (latest, row) => (String(row.updated_at) > latest ? String(row.updated_at) : latest),
@@ -326,7 +476,7 @@ function aggregatePreview(
     let total = 0;
     for (const row of rows) {
       const parsed = parseRuleSource(row.content, { behavior: row.behavior ?? undefined });
-      total += parsed.rules.length + parsed.skipped.length;
+      total += parsed.rules.length + parsed.skippedTotal;
     }
     return {
       format,

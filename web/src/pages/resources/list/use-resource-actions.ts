@@ -5,6 +5,7 @@ import type { ResourceSummary } from '@/lib/contracts/generated';
 import { ApiError, errorMessage } from '@/lib/errors';
 import { invalidateByResource } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
+import { resourceActionErrorMessage } from '@/pages/resources/editor/editor-save-errors';
 import { useResourceMutations } from './use-resource-mutations';
 
 export type PendingActionKind = 'disable' | 'delete' | 'sync';
@@ -64,7 +65,11 @@ async function applyPending(pending: PendingResourceAction, mutations: Mutations
     return;
   }
   if (pending.kind === 'sync') {
-    await mutations.sync.mutateAsync(pending.resource);
+    const result = await mutations.sync.mutateAsync(pending.resource);
+    const changed = Boolean(
+      (result as { data?: { changed?: boolean } } | undefined)?.data?.changed,
+    );
+    toast.success('来源同步完成', changed ? '内容有变化' : '内容无变化');
     return;
   }
   await mutations.remove.mutateAsync({
@@ -91,7 +96,7 @@ async function commitPending(
     onDeleted?.();
     return;
   }
-  toast.success(pending.kind === 'sync' ? '来源内容已更新' : '资源停用');
+  if (pending.kind === 'disable') toast.success('资源停用');
 }
 
 export function useResourceActions({ onDeleted }: { onDeleted?: () => void } = {}) {
@@ -133,7 +138,7 @@ export function useResourceActions({ onDeleted }: { onDeleted?: () => void } = {
       setPending(null);
     } catch (err) {
       refreshOnConflict(queryClient, err);
-      setError(errorMessage(err));
+      setError(pending.kind === 'sync' ? resourceActionErrorMessage(err) : errorMessage(err));
     } finally {
       setBusy(false);
     }

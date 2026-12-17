@@ -1,0 +1,842 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "file": "e2e/monitor/monitor-history-real-vm.spec.ts",
+      "kind": "test-skip",
+      "subject": "!REAL_VM",
+      "condition": "",
+      "count": 1,
+      "reason": "未设置 E2E_VM_URL/E2E_VM_ENABLED=1，跳过真实 VM 用例",
+      "category": "controlled"
+    },
+    {
+      "file": "test/ai-gateway-p5-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "R01 master 快照：DB/key SHA256、bytes、mtime 未被修改",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/ai-gateway-p5-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "R02 隔离与 preload：副本启动、隔离写生效、网络日志为空",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/ai-gateway-p5-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "R03 /ai 鉴权矩阵：四种凭据成功，缺失/错误 401，未知/停用/无密钥 404",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/ai-gateway-p5-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "R04 /ai 信息与模型列表结构合法、未知模型 404、不含访问密钥",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/ai-gateway-p5-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "R05 方法与 CORS/415：OPTIONS 204、405 Allow、未知子路径 404、ASR 415",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/ai-gateway-p5-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "R06 管理端读取：资源仅 hasKey、聚合与预算可读、上游 Key 仅掩码",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/ai-gateway-p5-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "R06b 管理端读取：AI 聚合与预算可读",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/ai-gateway-p5-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "R07 设置读取：aiApiKeySet/Mask 不含明文、节假日只读成功",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/ai-gateway-p5-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "R08 用量报表：aggregate/model × day/month 结构合法",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/ai-gateway-p5-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "R09 真实数据分布：计数/字段分布可读，缺口只记录不 skip",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/ai-gateway-p5-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "R10 清理前复核：master 快照不变、网络日志为空",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/b6a-monitor-notifications.test.ts",
+      "kind": "test-option",
+      "subject": "0 全局 fetch：探测链只走注入依赖，resolver 返回回环地址被 fail-closed 阻断",
+      "condition": "!PRIVATE_IP",
+      "count": 1,
+      "reason": "本机没有可绑定的非 loopback IPv4 时跳过（私网探测用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/b6a-monitor-notifications.test.ts",
+      "kind": "test-option",
+      "subject": "HTTP：500 重试写 down 心跳并真实派发 service_down",
+      "condition": "!PRIVATE_IP",
+      "count": 1,
+      "reason": "本机没有可绑定的非 loopback IPv4 时跳过（私网探测用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/b6a-monitor-notifications.test.ts",
+      "kind": "test-option",
+      "subject": "HTTP：down→up 恢复派发 service_recovered",
+      "condition": "!PRIVATE_IP",
+      "count": 1,
+      "reason": "本机没有可绑定的非 loopback IPv4 时跳过（私网探测用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/b6a-monitor-notifications.test.ts",
+      "kind": "test-option",
+      "subject": "HTTP：retries/expectedStatus：第一次 500 第二次 200 判 up、attempts=2、单心跳",
+      "condition": "!PRIVATE_IP",
+      "count": 1,
+      "reason": "本机没有可绑定的非 loopback IPv4 时跳过（私网探测用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/b6a-monitor-notifications.test.ts",
+      "kind": "test-option",
+      "subject": "Ping：能力支持时写 up 心跳；能力不支持标记 unsupported 且不写心跳/不通知",
+      "condition": "!PRIVATE_IP",
+      "count": 1,
+      "reason": "本机没有可绑定的非 loopback IPv4 时跳过（私网探测用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/b6a-monitor-notifications.test.ts",
+      "kind": "test-option",
+      "subject": "TCP：开放端口 up、关闭端口 down，两条心跳与状态翻转",
+      "condition": "!PRIVATE_IP",
+      "count": 1,
+      "reason": "本机没有可绑定的非 loopback IPv4 时跳过（私网探测用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/dockerfile-open-source.test.ts",
+      "kind": "test-option",
+      "subject": "entrypoint 仅在允许根内创建数据目录并清理 socket",
+      "condition": "typeof process.getuid !== 'function' || process.getuid() !== 0",
+      "count": 1,
+      "reason": "非 root 用户时跳过（需要 root 权限的用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/dockerfile-open-source.test.ts",
+      "kind": "test-option",
+      "subject": "entrypoint 拒绝 DATA_DIR 内 socket 与解析后逃出允许根的符号链接",
+      "condition": "typeof process.getuid !== 'function' || process.getuid() !== 0",
+      "count": 1,
+      "reason": "非 root 用户时跳过（需要 root 权限的用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/dockerfile-open-source.test.ts",
+      "kind": "test-option",
+      "subject": "entrypoint 拒绝根等价路径、非白名单根与非法 socket 路径",
+      "condition": "typeof process.getuid !== 'function' || process.getuid() !== 0",
+      "count": 1,
+      "reason": "非 root 用户时跳过（需要 root 权限的用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/dockerfile-open-source.test.ts",
+      "kind": "test-option",
+      "subject": "entrypoint 拒绝解析后为根的允许根与 DATA_DIR（/data -> / 负例）",
+      "condition": "typeof process.getuid !== 'function' || process.getuid() !== 0",
+      "count": 1,
+      "reason": "非 root 用户时跳过（需要 root 权限的用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/fixture-audit.test.ts",
+      "kind": "t-skip",
+      "subject": "'git 不可用'",
+      "condition": "",
+      "count": 1,
+      "reason": "git 不可用",
+      "category": "optional"
+    },
+    {
+      "file": "test/fixture-instance.test.ts",
+      "kind": "t-skip",
+      "subject": "`未找到 .testdata；先生成夹具：${FIXTURE_GENERATE_COMMAND}`",
+      "condition": "",
+      "count": 1,
+      "reason": "未找到 .testdata；先生成夹具：<expr>",
+      "category": "optional"
+    },
+    {
+      "file": "test/fixture-perf.test.ts",
+      "kind": "test-option",
+      "subject": "PERF 真实规模生成/自检/C1 在预算内完成",
+      "condition": "SLOW && SKIP_REASON",
+      "count": 1,
+      "reason": "真实规模性能测试默认跳过；运行 FIXTURE_PERF=1 npm test",
+      "category": "controlled"
+    },
+    {
+      "file": "test/handler-modules-p2cd-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "21 个真实资源（含归档）逐个详情一致，列表只含未归档资源",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/handler-modules-p2cd-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "临时前缀对象全链路 CRUD 后基线恢复、零残留",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/handler-modules-p2cd-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "复制真实资源后列表 13、版本 +1，删除后 12/7 且真实行不变",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/handler-modules-p2cd-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "真库副本启动前已关闭资源自动同步与通知渠道",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/handler-modules-p2cd-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "真库基线分布与 master 只读约束",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/handler-modules-p2cd-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "聚合列表排除 hidden、详情按 ID 可读；无 profile 时记录限制",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/mcp-p4-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "公开 MCP：内置 initialize/tools-list/SSE，坏 Token 401，不校验 Accept",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/mcp-p4-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "公开 MCP：真实资源/聚合 initialize 与绑定不匹配 403",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/mcp-p4-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "副本写操作：创建-读取-删除全链路并清理，master 六字段不变",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/mcp-p4-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "真实字段未外泄：响应/审计不含 token_hash 或 config_cipher",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/mcp-p4-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "真实对象管理 API 只读访问、未登录 401、响应不含内部字段",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/mcp-p4-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "真库副本启动后 9 张 MCP 表可读且真实对象只读分布一致",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/mcp-ws-fixed-ip.test.ts",
+      "kind": "test-option",
+      "subject": "IPv6：固定已校验 IPv6 地址连接本地 ::1 上游",
+      "condition": "!HAS_OPENSSL",
+      "count": 1,
+      "reason": "缺少 openssl 工具时跳过（TLS/证书用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/mcp-ws-fixed-ip.test.ts",
+      "kind": "test-option",
+      "subject": "wss 固定已校验 IP：SNI/Host 为原域名，证书校验开启，工具调用成功",
+      "condition": "!HAS_OPENSSL",
+      "count": 1,
+      "reason": "缺少 openssl 工具时跳过（TLS/证书用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/mcp-ws-fixed-ip.test.ts",
+      "kind": "test-option",
+      "subject": "wss 证书校验保持开启：主机名不匹配失败",
+      "condition": "!HAS_OPENSSL",
+      "count": 1,
+      "reason": "缺少 openssl 工具时跳过（TLS/证书用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/mcp-ws-fixed-ip.test.ts",
+      "kind": "test-option",
+      "subject": "wss 证书校验保持开启：主机名匹配但未受信自签 CA 被拒，0 次握手",
+      "condition": "!HAS_OPENSSL",
+      "count": 1,
+      "reason": "缺少 openssl 工具时跳过（TLS/证书用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-artifacts.test.ts",
+      "kind": "t-skip",
+      "subject": "'缺固定 Go 工具链缓存，无法离线复现构建失败；由构建/部署证据覆盖'",
+      "condition": "",
+      "count": 1,
+      "reason": "缺固定 Go 工具链缓存，无法离线复现构建失败；由构建/部署证据覆盖",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-artifacts.test.ts",
+      "kind": "t-skip",
+      "subject": "'需先运行 npm run build:agent 生成 public/agent/<version>/'",
+      "condition": "",
+      "count": 2,
+      "reason": "需先运行 npm run build:agent 生成 public/agent/<version>/",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-http-assertions.test.ts",
+      "kind": "test-option",
+      "subject": "探测：重定向只对最终响应评估，中间响应不读正文",
+      "condition": "!PRIVATE_IP",
+      "count": 1,
+      "reason": "本机没有可绑定的非 loopback IPv4 时跳过（私网探测用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-http-assertions.test.ts",
+      "kind": "test-option",
+      "subject": "真实 socket：chunked 正文超过 256 KiB 归 content_mismatch/body_too_large，不归 reset",
+      "condition": "!PRIVATE_IP",
+      "count": 1,
+      "reason": "本机没有可绑定的非 loopback IPv4 时跳过（私网探测用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-http-assertions.test.ts",
+      "kind": "test-option",
+      "subject": "真实 socket：正文慢速滴灌总超时归 timeout，不归 reset",
+      "condition": "!PRIVATE_IP",
+      "count": 1,
+      "reason": "本机没有可绑定的非 loopback IPv4 时跳过（私网探测用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-http-assertions.test.ts",
+      "kind": "test-option",
+      "subject": "真实 socket：状态码不符与 slow 不消费正文（读取字节 0），正常正文断言会读取",
+      "condition": "!PRIVATE_IP",
+      "count": 1,
+      "reason": "本机没有可绑定的非 loopback IPv4 时跳过（私网探测用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-install-command.test.ts",
+      "kind": "t-skip",
+      "subject": "'缺少 setpriv，跳过非 root 无 sudo 用例'",
+      "condition": "",
+      "count": 1,
+      "reason": "缺少 setpriv，跳过非 root 无 sudo 用例",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-install-command.test.ts",
+      "kind": "t-skip",
+      "subject": "'缺少 setpriv'",
+      "condition": "",
+      "count": 1,
+      "reason": "缺少 setpriv",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-install-command.test.ts",
+      "kind": "t-skip",
+      "subject": "'需要 root 以便降权到 nobody 模拟非 root'",
+      "condition": "",
+      "count": 1,
+      "reason": "需要 root 以便降权到 nobody 模拟非 root",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-install-command.test.ts",
+      "kind": "t-skip",
+      "subject": "'需要 root 运行 root/无 sudo 的短命令语义用例'",
+      "condition": "",
+      "count": 1,
+      "reason": "需要 root 运行 root/无 sudo 的短命令语义用例",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-install-noexec.test.ts",
+      "kind": "t-skip",
+      "subject": "blocked",
+      "condition": "",
+      "count": 5,
+      "reason": "宿主环境或前置条件不满足（blocked 条件跳过）",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-install-offline.test.ts",
+      "kind": "t-skip",
+      "subject": "'宿主已存在 subdeck-agent 安装，跳过卸载执行'",
+      "condition": "",
+      "count": 1,
+      "reason": "宿主已存在 subdeck-agent 安装，跳过卸载执行",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-install-script.test.ts",
+      "kind": "t-skip",
+      "subject": "'宿主缺少 id/tr'",
+      "condition": "",
+      "count": 1,
+      "reason": "宿主缺少 id/tr",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-install-script.test.ts",
+      "kind": "t-skip",
+      "subject": "'宿主缺少 id/tr/curl，无法构造 PATH 沙箱'",
+      "condition": "",
+      "count": 1,
+      "reason": "宿主缺少 id/tr/curl，无法构造 PATH 沙箱",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-install-script.test.ts",
+      "kind": "t-skip",
+      "subject": "'宿主缺少 id/tr/sha256sum'",
+      "condition": "",
+      "count": 2,
+      "reason": "宿主缺少 id/tr/sha256sum",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-install-script.test.ts",
+      "kind": "t-skip",
+      "subject": "'缺少 nobody 用户'",
+      "condition": "",
+      "count": 1,
+      "reason": "缺少 nobody 用户",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-install-script.test.ts",
+      "kind": "t-skip",
+      "subject": "'缺少 setpriv，无法安全降权'",
+      "condition": "",
+      "count": 1,
+      "reason": "缺少 setpriv，无法安全降权",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-install-script.test.ts",
+      "kind": "t-skip",
+      "subject": "'需要 Debian/Ubuntu/CentOS systemd 宿主以走完系统识别'",
+      "condition": "",
+      "count": 2,
+      "reason": "需要 Debian/Ubuntu/CentOS systemd 宿主以走完系统识别",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-install-script.test.ts",
+      "kind": "t-skip",
+      "subject": "'需要 root 以便降权到 nobody 模拟非 root'",
+      "condition": "",
+      "count": 1,
+      "reason": "需要 root 以便降权到 nobody 模拟非 root",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-install-trial-report.test.ts",
+      "kind": "t-skip",
+      "subject": "blocked",
+      "condition": "",
+      "count": 10,
+      "reason": "宿主环境或前置条件不满足（blocked 条件跳过）",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-probe-http.test.ts",
+      "kind": "test-option",
+      "subject": "HTTP 探测：200/204/500/HEAD 与期望状态码",
+      "condition": "!PRIVATE_IP",
+      "count": 1,
+      "reason": "本机没有可绑定的非 loopback IPv4 时跳过（私网探测用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-probe-http.test.ts",
+      "kind": "test-option",
+      "subject": "HTTP 探测：302→200、5 跳成功、6 跳判 redirect",
+      "condition": "!PRIVATE_IP",
+      "count": 1,
+      "reason": "本机没有可绑定的非 loopback IPv4 时跳过（私网探测用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-probe-http.test.ts",
+      "kind": "test-option",
+      "subject": "HTTP 探测：AbortSignal 中止预检/挂起 DNS/挂起响应与响应体，不等待超时",
+      "condition": "!PRIVATE_IP",
+      "count": 1,
+      "reason": "本机没有可绑定的非 loopback IPv4 时跳过（私网探测用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-probe-http.test.ts",
+      "kind": "test-option",
+      "subject": "HTTP 探测：DNS 重绑定在重定向跳转复检并阻断",
+      "condition": "!PRIVATE_IP",
+      "count": 1,
+      "reason": "本机没有可绑定的非 loopback IPv4 时跳过（私网探测用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-probe-http.test.ts",
+      "kind": "test-option",
+      "subject": "HTTP 探测：固定 UA/Accept，无 Cookie/Authorization/自定义头/请求体",
+      "condition": "!PRIVATE_IP",
+      "count": 1,
+      "reason": "本机没有可绑定的非 loopback IPv4 时跳过（私网探测用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-probe-http.test.ts",
+      "kind": "test-option",
+      "subject": "HTTP 探测：拒绝/超时/1MiB 响应体",
+      "condition": "!PRIVATE_IP",
+      "count": 1,
+      "reason": "本机没有可绑定的非 loopback IPv4 时跳过（私网探测用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-probe-http.test.ts",
+      "kind": "test-option",
+      "subject": "HTTP 探测：重定向到受禁地址判 blocked_target 且不连接",
+      "condition": "!PRIVATE_IP",
+      "count": 1,
+      "reason": "本机没有可绑定的非 loopback IPv4 时跳过（私网探测用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-probe-http.test.ts",
+      "kind": "test-option",
+      "subject": "HTTPS：域名目标按原域名 SNI/证书校验，连接只用已校验 IP（一次解析）",
+      "condition": "!PRIVATE_IP || !HAS_OPENSSL",
+      "count": 1,
+      "reason": "本机没有可绑定的非 loopback IPv4 时跳过（私网探测用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-probe-http.test.ts",
+      "kind": "test-option",
+      "subject": "HTTPS：测试 CA 有效证书成功并记录到期",
+      "condition": "!PRIVATE_IP || !HAS_OPENSSL",
+      "count": 1,
+      "reason": "本机没有可绑定的非 loopback IPv4 时跳过（私网探测用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-probe-http.test.ts",
+      "kind": "test-option",
+      "subject": "HTTPS：过期证书与不受信证书判 tls，且不能关闭校验",
+      "condition": "!PRIVATE_IP || !HAS_OPENSSL",
+      "count": 1,
+      "reason": "本机没有可绑定的非 loopback IPv4 时跳过（私网探测用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-probe-tcp.test.ts",
+      "kind": "test-option",
+      "subject": "HTTP 与 TCP 共享目标限制时 TCP 不做 TLS/banner",
+      "condition": "!PRIVATE_IP",
+      "count": 1,
+      "reason": "本机没有可绑定的非 loopback IPv4 时跳过（私网探测用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-probe-tcp.test.ts",
+      "kind": "test-option",
+      "subject": "TCP 探测：关闭端口判 refused",
+      "condition": "!PRIVATE_IP",
+      "count": 1,
+      "reason": "本机没有可绑定的非 loopback IPv4 时跳过（私网探测用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/monitor-probe-tcp.test.ts",
+      "kind": "test-option",
+      "subject": "TCP 探测：连接建立即成功，服务端收到 0 字节",
+      "condition": "!PRIVATE_IP",
+      "count": 1,
+      "reason": "本机没有可绑定的非 loopback IPv4 时跳过（私网探测用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/outbound-http-core.test.ts",
+      "kind": "test-option",
+      "subject": "AC-01 HTTPS：TLS 目标同样固定校验地址，SNI/Host 保持原域名",
+      "condition": "!HAS_OPENSSL",
+      "count": 1,
+      "reason": "缺少 openssl 工具时跳过（TLS/证书用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/outbound-http-core.test.ts",
+      "kind": "test-option",
+      "subject": "AC-03 字面量 IP 不发送 SNI；Host 为 IP:端口",
+      "condition": "!HAS_OPENSSL",
+      "count": 1,
+      "reason": "缺少 openssl 工具时跳过（TLS/证书用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/outbound-http-core.test.ts",
+      "kind": "test-option",
+      "subject": "AC-03 证书不匹配必须失败，不回退为跳过校验",
+      "condition": "!HAS_OPENSSL",
+      "count": 1,
+      "reason": "缺少 openssl 工具时跳过（TLS/证书用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/smtp-nodemailer.test.ts",
+      "kind": "test-option",
+      "subject": "AC-02 隐式 TLS：受信证书成功、IP 不发 SNI、host 发 SNI、坏证书 tls 且不发命令",
+      "condition": "skipTls",
+      "count": 1,
+      "reason": "TLS 环境条件不满足时跳过（SMTP STARTTLS 用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/smtp-nodemailer.test.ts",
+      "kind": "test-option",
+      "subject": "AC-03 STARTTLS：升级后才 AUTH/MAIL/DATA，匿名与认证均成功",
+      "condition": "skipTls",
+      "count": 1,
+      "reason": "TLS 环境条件不满足时跳过（SMTP STARTTLS 用例）",
+      "category": "optional"
+    },
+    {
+      "file": "test/subscriptions-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "临时前缀订阅全链路：创建/链接/公开访问/停用/改名/删除后基线恢复",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/subscriptions-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "真实 profile 0 行与状态页鉴权：匿名/错 token 404，正确 token 200 + CSP",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/subscriptions-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "真实订阅详情/预览：名称只比较摘要、密钥密文不回传",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/subscriptions-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "真实资源/聚合公开端点只读矩阵：聚合按原口径、资源直链一律 404",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/subscriptions-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "真实隐藏链接与订阅密钥：管理列表掩码、公开路径匿名/错 token 404",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/subscriptions-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "真实隐藏链接正确 token 与 14 种格式：stub 200、格式头与 target 精确转发",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/subscriptions-realdata.test.ts",
+      "kind": "test-option",
+      "subject": "真库基线约束：master 只读、副本隔离、隐藏链接与订阅密钥计数",
+      "condition": "skip",
+      "count": 1,
+      "reason": "SUBDECK_REALTEST_DIR 未设置（受控真库套件条件跳过）",
+      "category": "controlled"
+    },
+    {
+      "file": "test/visual-manifest-contract.test.ts",
+      "kind": "t-skip",
+      "subject": "'尚未生成 .quality/visual/manifest.json'",
+      "condition": "",
+      "count": 1,
+      "reason": "尚未生成 .quality/visual/manifest.json",
+      "category": "optional"
+    },
+    {
+      "file": "test/vm-query-api.test.ts",
+      "kind": "t-skip",
+      "subject": "'本机没有可绑定的非 loopback IPv4'",
+      "condition": "",
+      "count": 1,
+      "reason": "本机没有可绑定的非 loopback IPv4",
+      "category": "optional"
+    },
+    {
+      "file": "test/vm-query-api.test.ts",
+      "kind": "t-skip",
+      "subject": "'真实 VictoriaMetrics 不可用：设置 VM_TEST_BINARY 或本地镜像'",
+      "condition": "",
+      "count": 1,
+      "reason": "真实 VictoriaMetrics 不可用：设置 VM_TEST_BINARY 或本地镜像",
+      "category": "optional"
+    },
+    {
+      "file": "test/vm-query-api.test.ts",
+      "kind": "t-skip",
+      "subject": "'真实 VictoriaMetrics 不可用'",
+      "condition": "",
+      "count": 1,
+      "reason": "真实 VictoriaMetrics 不可用",
+      "category": "optional"
+    },
+    {
+      "file": "test/vm-query-long-range.test.ts",
+      "kind": "t-skip",
+      "subject": "'真实 VictoriaMetrics 不可用：设置 VM_TEST_BINARY 或本地镜像'",
+      "condition": "",
+      "count": 1,
+      "reason": "真实 VictoriaMetrics 不可用：设置 VM_TEST_BINARY 或本地镜像",
+      "category": "optional"
+    },
+    {
+      "file": "test/vm-query-long-range.test.ts",
+      "kind": "t-skip",
+      "subject": "'真实 VM 不可用'",
+      "condition": "",
+      "count": 2,
+      "reason": "真实 VM 不可用",
+      "category": "optional"
+    },
+    {
+      "file": "test/w1-1-bench.test.ts",
+      "kind": "test-option",
+      "subject": "W1-1 基准：访问日志写 / 聚合与资源更新 / 备份（WAL+FULL）",
+      "condition": "!BENCH_ENABLED",
+      "count": 1,
+      "reason": "W1_BENCH=1 时运行基准，默认跳过",
+      "category": "controlled"
+    }
+  ]
+}

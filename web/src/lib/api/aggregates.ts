@@ -18,6 +18,7 @@ import type {
   AggregateProfilePreviewResponse,
   AggregateRestoreResponse,
   AggregateStateResponse,
+  AggregateVersionDetailResponse,
   AggregateVersionListResponse,
   SubscriptionDetail,
   SubscriptionLinkRequest,
@@ -28,7 +29,7 @@ import type {
   SubscriptionPreviewResponse,
 } from '../contracts/generated';
 import type { FileResult } from './client';
-import { request, requestFile } from './client';
+import { request, requestFile, requestWithHeaders } from './client';
 
 type Body = Record<string, unknown>;
 type Id = number | string;
@@ -58,9 +59,16 @@ function ifMatch(revision?: number | null): string | null {
 
 /** 通用聚合域：列表/CRUD/预览/版本/链接/启停/缓存；不再下发或拼接 accessToken。 */
 export const aggregatesApi = {
-  aggregates: (signal?: AbortSignal) =>
+  aggregates: (params: Record<string, unknown> = {}, signal?: AbortSignal) =>
     request<AggregateListResponse>('aggregatesList', {
-      query: { pageSize: 200 },
+      query: {
+        page: params.page as number | undefined,
+        pageSize: (params.pageSize as number | undefined) ?? 50,
+        kind: params.kind as
+          'substore' | 'rules' | 'tvbox' | 'ai' | 'book_source' | 'profile' | 'file' | undefined,
+        enabled: params.enabled as 'all' | 'on' | 'off' | undefined,
+        q: params.q as string | undefined,
+      },
       signal,
     }),
   aggregate: (id: Id, signal?: AbortSignal) =>
@@ -94,20 +102,24 @@ export const aggregatesApi = {
   aggregateProfilePreview: (id: Id) =>
     request<AggregateProfilePreviewResponse>('aggregateProfilePreview', { params: { id } }),
   aggregateVersions: (id: Id, params: Record<string, unknown> = {}) =>
-    request<AggregateVersionListResponse>('aggregateProfileVersions', {
+    request<AggregateVersionListResponse>('aggregateVersionsList', {
       params: { id },
       query: {
         page: params.page as number | undefined,
         pageSize: params.pageSize as number | undefined,
       },
     }),
+  aggregateVersion: (id: Id, versionId: Id) =>
+    request<AggregateVersionDetailResponse>('aggregateVersionGet', {
+      params: { id, versionId },
+    }),
   aggregateVersionDiff: (id: Id, from?: number, to?: number) =>
-    request<AggregateDiffResponse>('aggregateProfileVersionDiff', {
+    request<AggregateDiffResponse>('aggregateVersionDiff', {
       params: { id },
       query: { from, to },
     }),
   restoreAggregateVersion: (id: Id, versionId: Id, revision?: number | null) =>
-    request<AggregateRestoreResponse>('aggregateProfileVersionRestore', {
+    request<AggregateRestoreResponse>('aggregateVersionRestore', {
       method: 'POST',
       params: { id, versionId },
       body: {},
@@ -169,7 +181,7 @@ export const aggregatesApi = {
     request<SubscriptionListResponse>('subscriptionsList', {
       query: {
         page: params.page as number | undefined,
-        pageSize: (params.pageSize as number | undefined) ?? 200,
+        pageSize: (params.pageSize as number | undefined) ?? 50,
         q: params.q as string | undefined,
       },
       signal,
@@ -184,8 +196,15 @@ export const aggregatesApi = {
       params: { id },
       body: input,
     }),
-  deleteSubscription: (id: string) =>
-    request<void>('subscriptionsDelete', { method: 'DELETE', params: { id } }),
+  deleteSubscription: async (id: string): Promise<{ engineSyncPending: boolean }> => {
+    const result = await requestWithHeaders<void>('subscriptionsDelete', {
+      method: 'DELETE',
+      params: { id },
+    });
+    return {
+      engineSyncPending: result.headers.get('x-subdeck-engine-sync') === 'pending',
+    };
+  },
   setSubscriptionEnabled: (id: string, enabled: boolean) =>
     request<SubscriptionMutationResponse>('subscriptionsSetEnabled', {
       method: 'PUT',

@@ -26,7 +26,8 @@ const { createMonitorStore } = await import('../src/modules/b4/monitors/store.js
 const { createB3bCrypto } = await import('../src/modules/b3b/crypto.js');
 const { createNotificationDispatcher } = await import('../src/modules/b6a/notifications.js');
 const { applyProbeResultTx, runMonitorCycle } = await import('../src/modules/b6a/tasks-monitor.js');
-const { processStatusChange } = await import('../src/modules/b6a/monitor-notify.js');
+const { processStatusChange, sendMaintenanceEndedNotification } =
+  await import('../src/modules/b6a/monitor-notify.js');
 const { seedMonitor } = await import('./helpers/b4-fixtures.ts');
 const { seedChannel } = await import('./helpers/b3b-seed.ts');
 
@@ -600,4 +601,232 @@ test('通知渠道投递成功：写入已通知状态', async (t) => {
   const row = monitorRow(world, id);
   assert.equal(row.last_notified_status, 'down');
   assert.equal(row.last_notify_result, 'success');
+});
+
+function assertSkippedDetail(world: World, monitorId: unknown, expected: string): void {
+  const row = monitorRow(world, monitorId);
+  assert.equal(row.last_notify_result, 'skipped');
+  assert.equal(row.last_notify_detail, expected);
+  assert.ok(String(row.last_notify_detail ?? '').trim().length > 0, 'skipped 必须落库非空 detail');
+  assert.ok(!String(row.last_notify_detail).includes('http'), 'detail 不得包含上游 URL/地址');
+  assert.ok(!String(row.last_notify_detail).includes('token'), 'detail 不得包含 token');
+}
+
+test('skipped 路径 detail 非空：无渠道/无匹配', async (t) => {
+  const world = createWorld();
+  t.after(() => world.cleanup());
+  const old = new Date(Date.now() - 120_000).toISOString();
+  const base = {
+    type: 'http',
+    target: 'http://192.0.2.10:9/',
+    notify: true,
+    enabled: true,
+    status: 'up',
+    lastNotifiedStatus: 'up',
+    lastNotifiedAt: old,
+  } as const;
+
+  const noDispatch = seedMonitor(world.db, world.key, {
+    ...base,
+    name: uniqueName('skip-no-dispatch'),
+  });
+  const noDispatchOutcome = processStatusChange({
+    db: world.db,
+    notify: null,
+    monitor: monitorRow(world, noDispatch.id),
+    prevStatus: 'up',
+    nextStatus: 'down',
+    result: { errorType: 'http_status' } as NotifyResult,
+    nowMs: Date.now(),
+    log: { warn() {} },
+  });
+  assert.equal(noDispatchOutcome.result, 'skipped');
+  assert.equal(noDispatchOutcome.detail, '没有启用且订阅服务通知的渠道');
+  assertSkippedDetail(world, noDispatch.id, '没有启用且订阅服务通知的渠道');
+
+  const noMatch = seedMonitor(world.db, world.key, {
+    ...base,
+    name: uniqueName('skip-no-match'),
+  });
+  const noMatchOutcome = processStatusChange({
+    db: world.db,
+    notify: () => ({ matched: 0, queued: 0 }),
+    monitor: monitorRow(world, noMatch.id),
+    prevStatus: 'up',
+    nextStatus: 'down',
+    result: { errorType: 'http_status' } as NotifyResult,
+    nowMs: Date.now(),
+    log: { warn() {} },
+  });
+  assert.equal(noMatchOutcome.result, 'skipped');
+  assertSkippedDetail(world, noMatch.id, '没有启用且订阅服务通知的渠道');
+});
+
+test('skipped 路径 detail 非空：冷却', async (t) => {
+  const world = createWorld();
+  t.after(() => world.cleanup());
+  const old = new Date(Date.now() - 120_000).toISOString();
+  const base = {
+    type: 'http',
+    target: 'http://192.0.2.10:9/',
+    notify: true,
+    enabled: true,
+    status: 'up',
+    lastNotifiedStatus: 'up',
+    lastNotifiedAt: old,
+  } as const;
+
+  const cooldownAt = new Date(Date.now() - 30_000).toISOString();
+  const cooldown = seedMonitor(world.db, world.key, {
+    ...base,
+    name: uniqueName('skip-cooldown'),
+    status: 'down',
+    lastNotifiedAt: cooldownAt,
+  });
+  world.db
+    .prepare("UPDATE service_monitors SET last_notified_status = 'up' WHERE id = ?")
+    .run(cooldown.id);
+  let cooldownCalls = 0;
+  const cooldownNotify = () => {
+    cooldownCalls += 1;
+    return { matched: 1, queued: 1 };
+  };
+  const cooldownOutcome = processStatusChange({
+    db: world.db,
+    notify: cooldownNotify,
+    monitor: monitorRow(world, cooldown.id),
+    prevStatus: 'down',
+    nextStatus: 'down',
+    result: { errorType: 'http_status' } as NotifyResult,
+    nowMs: Date.now(),
+    log: { warn() {} },
+  });
+  assert.equal(cooldownOutcome.result, 'skipped');
+  assert.equal(cooldownCalls, 0);
+  assertSkippedDetail(world, cooldown.id, '通知冷却中，稍后补发');
+});
+
+test('skipped 路径 detail 非空：监控项通知关闭/停用', async (t) => {
+  const world = createWorld();
+  t.after(() => world.cleanup());
+  const old = new Date(Date.now() - 120_000).toISOString();
+  const base = {
+    type: 'http',
+    target: 'http://192.0.2.10:9/',
+    notify: true,
+    enabled: true,
+    status: 'up',
+    lastNotifiedStatus: 'up',
+    lastNotifiedAt: old,
+  } as const;
+
+  const notifyOff = seedMonitor(world.db, world.key, {
+    ...base,
+    name: uniqueName('skip-notify-off'),
+    notify: false,
+  });
+  const notifyOffOutcome = processStatusChange({
+    db: world.db,
+    notify: null,
+    monitor: monitorRow(world, notifyOff.id),
+    prevStatus: 'up',
+    nextStatus: 'down',
+    result: { errorType: 'http_status' } as NotifyResult,
+    nowMs: Date.now(),
+    log: { warn() {} },
+  });
+  assert.equal(notifyOffOutcome.result, 'skipped');
+  assertSkippedDetail(world, notifyOff.id, '监控项通知已关闭');
+
+  const disabled = seedMonitor(world.db, world.key, {
+    ...base,
+    name: uniqueName('skip-disabled'),
+    enabled: false,
+  });
+  const disabledOutcome = processStatusChange({
+    db: world.db,
+    notify: null,
+    monitor: monitorRow(world, disabled.id),
+    prevStatus: 'up',
+    nextStatus: 'down',
+    result: { errorType: 'http_status' } as NotifyResult,
+    nowMs: Date.now(),
+    log: { warn() {} },
+  });
+  assert.equal(disabledOutcome.result, 'skipped');
+  assertSkippedDetail(world, disabled.id, '监控项通知已关闭');
+});
+
+test('首次成功静默记录路径 detail 非空', (t) => {
+  const world = createWorld();
+  t.after(() => world.cleanup());
+  const first = seedMonitor(world.db, world.key, {
+    name: uniqueName('first-success'),
+    type: 'http',
+    target: 'http://192.0.2.10:9/',
+    notify: true,
+    enabled: true,
+    status: 'up',
+    lastNotifiedStatus: '',
+  });
+  const firstOutcome = processStatusChange({
+    db: world.db,
+    notify: null,
+    monitor: monitorRow(world, first.id),
+    prevStatus: 'pending',
+    nextStatus: 'up',
+    result: { responseMs: 12 } as NotifyResult,
+    nowMs: Date.now(),
+    log: { warn() {} },
+  });
+  assert.equal(firstOutcome.result, 'none');
+  const firstRow = monitorRow(world, first.id);
+  assert.equal(firstRow.last_notify_result, 'none');
+  assert.equal(firstRow.last_notify_detail, '首次成功，未发送通知');
+  assert.ok(String(firstRow.last_notify_detail ?? '').trim().length > 0);
+});
+
+test('维护结束补发跳过路径 detail 非空', (t) => {
+  const world = createWorld();
+  t.after(() => world.cleanup());
+  const old = new Date(Date.now() - 120_000).toISOString();
+  const endedNotifyOff = seedMonitor(world.db, world.key, {
+    name: uniqueName('ending-notify-off'),
+    type: 'http',
+    target: 'http://192.0.2.10:9/',
+    notify: false,
+    enabled: true,
+    status: 'down',
+    lastErrorType: 'http_status',
+    lastNotifiedStatus: '',
+    lastNotifiedAt: old,
+  });
+  const endedOutcome = sendMaintenanceEndedNotification({
+    db: world.db,
+    notify: null,
+    monitor: monitorRow(world, endedNotifyOff.id),
+    nowMs: Date.now(),
+  });
+  assert.equal(endedOutcome.result, 'skipped');
+  assertSkippedDetail(world, endedNotifyOff.id, '监控项通知已关闭');
+
+  const endedNoChannel = seedMonitor(world.db, world.key, {
+    name: uniqueName('ending-no-channel'),
+    type: 'http',
+    target: 'http://192.0.2.10:9/',
+    notify: true,
+    enabled: true,
+    status: 'down',
+    lastErrorType: 'http_status',
+    lastNotifiedStatus: '',
+    lastNotifiedAt: old,
+  });
+  const endedNoChannelOutcome = sendMaintenanceEndedNotification({
+    db: world.db,
+    notify: null,
+    monitor: monitorRow(world, endedNoChannel.id),
+    nowMs: Date.now(),
+  });
+  assert.equal(endedNoChannelOutcome.result, 'skipped');
+  assertSkippedDetail(world, endedNoChannel.id, '没有启用且订阅服务通知的渠道');
 });

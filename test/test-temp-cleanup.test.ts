@@ -7,10 +7,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
-import { cleanupTempDir, createTempDir } from './helpers/temp-dir.ts';
+import {
+  cleanupTempDir,
+  createTempDir,
+  createTempDirRegistry,
+  installTempSignalCleanup,
+} from './helpers/temp-dir.ts';
 
 // 导出树/临时副本可能位于系统临时目录下；此时“仓库在临时目录之外”的断言不适用。
 const repoRoot = path.resolve(import.meta.dirname, '..');
@@ -189,5 +194,161 @@ test('AC-03 哨兵：前缀不匹配与系统临时目录之外的路径一律�
     }
   } finally {
     fs.rmSync(sentinel, { recursive: true, force: true });
+  }
+});
+
+test('AC-07 helper：符号链接拒绝删除且不跟随，外部 DATA_DIR 不删除', () => {
+  const target = createTempDir('subdeck-test-cleanup-target-');
+  const link = path.join(os.tmpdir(), `subdeck-test-cleanup-link-${process.pid}`);
+  fs.symlinkSync(target, link);
+  try {
+    const result = cleanupTempDir(link, { prefix: 'subdeck-test-cleanup-link-' });
+    assert.deepEqual(result, { ok: false, skipped: true, error: 'symlink' });
+    assert.equal(fs.statSync(target).isDirectory(), true, '符号链接目标必须保留');
+  } finally {
+    fs.rmSync(link, { force: true });
+    fs.rmSync(target, { recursive: true, force: true });
+  }
+  const external = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-test-cleanup-env-'));
+  const saved = process.env.DATA_DIR;
+  process.env.DATA_DIR = external;
+  try {
+    const result = cleanupTempDir(external, { prefix: 'subdeck-test-cleanup-env-' });
+    assert.deepEqual(result, { ok: false, skipped: true, error: '' });
+    assert.equal(fs.existsSync(external), true, '外部 DATA_DIR 不得删除');
+  } finally {
+    if (saved === undefined) delete process.env.DATA_DIR;
+    else process.env.DATA_DIR = saved;
+    fs.rmSync(external, { recursive: true, force: true });
+  }
+});
+
+test('AC-07 helper：注册表登记/失败路径/清理一次；after 钩子与清理失败降级', () => {
+  let afterHook: (() => void) | null = null;
+  const registry = createTempDirRegistry({ after: (fn) => (afterHook = fn) });
+  const first = registry.create('subdeck-test-cleanup-reg-');
+  const second = registry.create('subdeck-test-cleanup-reg-');
+  assert.equal(fs.existsSync(first), true);
+  assert.equal(registry.directories().length, 2);
+  const results = registry.cleanupAll();
+  assert.equal(results.length, 2);
+  assert.ok(results.every((item) => item.ok));
+  assert.equal(fs.existsSync(second), false);
+  const third = registry.create('subdeck-test-cleanup-reg-');
+  const hook = afterHook as (() => void) | null;
+  assert.ok(hook, '应注册 after 回调');
+  hook?.();
+  assert.equal(fs.existsSync(third), false, 'after 钩子触发时清理失败路径残留');
+  const failing = createTempDirRegistry({
+    rmSyncImpl: (() => {
+      const err: Error & { code?: string } = new Error('injected rm failure');
+      err.code = 'EPERM';
+      throw err;
+    }) as typeof fs.rmSync,
+  });
+  const keep = failing.create('subdeck-test-cleanup-reg-fail-');
+  try {
+    const failed = failing.cleanupAll();
+    assert.equal(failed[0].ok, false);
+    assert.equal(failed[0].error, 'EPERM');
+    assert.equal(fs.existsSync(keep), true);
+  } finally {
+    fs.rmSync(keep, { recursive: true, force: true });
+  }
+});
+
+async function runSignalCleanup(
+  signal: 'SIGINT' | 'SIGTERM',
+): Promise<{ dir: string; code: number | null }> {
+  const script = path.join(fixtureDir, `signal-cleanup-${signal}.mjs`);
+  fs.writeFileSync(
+    script,
+    `import { createTempDirRegistry, installTempSignalCleanup } from ${JSON.stringify(HELPER_URL)};
+const registry = createTempDirRegistry();
+const dir = registry.create(${JSON.stringify(CHILD_PREFIX)});
+installTempSignalCleanup(() => registry.cleanupAll());
+process.stdout.write(dir + String.fromCharCode(10));
+setInterval(() => {}, 1000);
+`,
+  );
+  const child = spawn(process.execPath, ['--no-warnings', script], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  try {
+    const dir = await new Promise<string>((resolve, reject) => {
+      let buffer = '';
+      const timer = setTimeout(() => reject(new Error('等待子进程输出超时')), 5000);
+      child.stdout.on('data', (chunk: Buffer) => {
+        buffer += chunk.toString('utf8');
+        const line = buffer.split('\n')[0]?.trim();
+        if (line) {
+          clearTimeout(timer);
+          resolve(line);
+        }
+      });
+      child.on('exit', (code) => {
+        clearTimeout(timer);
+        reject(new Error(`子进程提前退出 ${code}`));
+      });
+    });
+    assert.equal(fs.existsSync(dir), true);
+    const exited = new Promise<number | null>((resolve) => child.on('close', resolve));
+    child.kill(signal);
+    const code = await exited;
+    return { dir, code };
+  } finally {
+    if (child.exitCode === null) child.kill('SIGKILL');
+  }
+}
+
+test('AC-07 helper：SIGINT/SIGTERM 信号退出前清理已登记临时目录', async () => {
+  for (const [signal, expected] of [
+    ['SIGINT', 130],
+    ['SIGTERM', 143],
+  ] as const) {
+    const { dir, code } = await runSignalCleanup(signal);
+    assert.equal(code, expected, signal);
+    assert.equal(fs.existsSync(dir), false, `${signal} 退出前必须清理`);
+  }
+});
+
+test('AC-07 helper：installTempSignalCleanup 卸载后移除 exit/SIGINT/SIGTERM 监听', () => {
+  const before = {
+    exit: process.listenerCount('exit'),
+    int: process.listenerCount('SIGINT'),
+    term: process.listenerCount('SIGTERM'),
+  };
+  const uninstall = installTempSignalCleanup(() => undefined);
+  assert.equal(process.listenerCount('exit'), before.exit + 1);
+  assert.equal(process.listenerCount('SIGINT'), before.int + 1);
+  assert.equal(process.listenerCount('SIGTERM'), before.term + 1);
+  uninstall();
+  assert.equal(process.listenerCount('exit'), before.exit);
+  assert.equal(process.listenerCount('SIGINT'), before.int);
+  assert.equal(process.listenerCount('SIGTERM'), before.term);
+  uninstall();
+  assert.equal(process.listenerCount('exit'), before.exit);
+});
+
+test('AC-07 helper：卸载后正常退出不执行清理、不留 exit 监听', () => {
+  const script = path.join(fixtureDir, 'signal-uninstall.mjs');
+  fs.writeFileSync(
+    script,
+    `import { createTempDirRegistry, installTempSignalCleanup } from ${JSON.stringify(HELPER_URL)};
+const registry = createTempDirRegistry();
+const dir = registry.create(${JSON.stringify(CHILD_PREFIX)});
+const uninstall = installTempSignalCleanup(() => registry.cleanupAll());
+uninstall();
+process.stdout.write(dir + String.fromCharCode(10));
+`,
+  );
+  const result = spawnSync(process.execPath, ['--no-warnings', script], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  const dir = String(result.stdout || '').trim();
+  assert.ok(dir.includes(CHILD_PREFIX), result.stdout);
+  try {
+    assert.equal(fs.existsSync(dir), true, '卸载后正常退出不得触发清理');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -88,11 +88,19 @@ export function makeTempDir(prefix = 'subdeck-b3a-'): string {
 export async function createB3aApp(options: CreateB3aOptions = {}): Promise<B3aContext> {
   const { withSecretKey = true, ...appOptions } = options;
   const dir = makeTempDir();
-  if (withSecretKey) generateSecretKey(path.join(dir, 'secret.key'));
-  const { db } = initDb({ dataDir: dir });
-  // 边界：buildApp 的公开类型只声明结构 seam，运行期返回真实 Fastify 实例。
-  const app = (await buildApp({ db, dataDir: dir, ...appOptions })) as TestApp;
-  return { app, db, dir };
+  const context: CloseableB3a = { dir };
+  try {
+    if (withSecretKey) generateSecretKey(path.join(dir, 'secret.key'));
+    const { db } = initDb({ dataDir: dir });
+    context.db = db;
+    // 边界：buildApp 的公开类型只声明结构 seam，运行期返回真实 Fastify 实例。
+    const app = (await buildApp({ db, dataDir: dir, ...appOptions })) as TestApp;
+    context.app = app;
+    return { app, db, dir };
+  } catch (err) {
+    await closeB3a(context);
+    throw err;
+  }
 }
 
 export async function closeB3a(context: CloseableB3a): Promise<void> {

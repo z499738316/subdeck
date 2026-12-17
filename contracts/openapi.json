@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Subdeck API (v1)",
-    "version": "4.22.0",
+    "version": "4.23.0",
     "description": "管理 API 默认使用管理员 Cookie 会话；受保护 /api/v1 路由也接受 Authorization 请求头携带 pat_ 前缀的访问令牌。出现 Authorization 头即进入 PAT 通道，无效/过期/吊销统一 401 且不回落 Cookie；PAT 不用于公开端点。"
   },
   "paths": {
@@ -2697,7 +2697,7 @@
             "required": false,
             "schema": {
               "type": "string",
-              "enum": ["24h", "7d", "30d", "90d"]
+              "enum": ["24h", "7d", "30d", "90d", "180d", "365d"]
             }
           },
           {
@@ -2790,6 +2790,136 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 2147483647
+            }
+          },
+          {
+            "name": "retried",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "failover",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "errorCategory",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "none",
+                "client_abort",
+                "stream_mid_error",
+                "upstream_rate_limited",
+                "upstream_auth",
+                "upstream_rejected",
+                "upstream_unavailable",
+                "upstream_timeout",
+                "upstream_network",
+                "upstream_blocked",
+                "gateway_quota",
+                "gateway_budget",
+                "gateway_invalid",
+                "gateway_unavailable",
+                "gateway_internal"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/logs/access/{id}/attribution": {
+      "get": {
+        "operationId": "accessLogAttribution",
+        "summary": "AI 访问日志失败链路归因",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessLogAttributionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
             }
           }
         ]
@@ -3453,6 +3583,33 @@
             }
           },
           {
+            "name": "ruleType",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["proxy", "replace", "toc"]
+            }
+          },
+          {
+            "name": "enabled",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["all", "on", "off"]
+            }
+          },
+          {
+            "name": "model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["chat", "embedding", "rerank", "tts", "asr", "image", "video", "moderation"]
+            }
+          },
+          {
             "name": "q",
             "in": "query",
             "required": false,
@@ -3665,6 +3822,15 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 200
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
             }
           }
         ]
@@ -5138,105 +5304,6 @@
         }
       }
     },
-    "/api/v1/resources/{id}/ai-budget": {
-      "get": {
-        "operationId": "resourcesAiBudget",
-        "summary": "资源预算只读",
-        "responses": {
-          "200": {
-            "description": "成功",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ResourceAiBudgetResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "请求格式错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "错误响应",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "来源校验或权限失败",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "错误响应",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "405": {
-            "description": "方法不被允许（带 Allow）",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "参数校验失败",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "服务器内部错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "integer",
-              "minimum": 1
-            }
-          }
-        ]
-      }
-    },
     "/api/v1/resources/{id}/ai-upstream-keys": {
       "get": {
         "operationId": "resourcesUpstreamKeys",
@@ -6392,6 +6459,15 @@
             }
           },
           {
+            "name": "enabled",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["all", "on", "off"]
+            }
+          },
+          {
             "name": "q",
             "in": "query",
             "required": false,
@@ -7310,10 +7386,10 @@
         }
       }
     },
-    "/api/v1/aggregates/{id}/profile/versions": {
+    "/api/v1/aggregates/{id}/versions": {
       "get": {
-        "operationId": "aggregateProfileVersions",
-        "summary": "整包版本列表",
+        "operationId": "aggregateVersionsList",
+        "summary": "聚合版本列表",
         "responses": {
           "200": {
             "description": "成功",
@@ -7321,16 +7397,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AggregateVersionListResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "请求格式错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -7429,10 +7495,108 @@
         ]
       }
     },
-    "/api/v1/aggregates/{id}/profile/versions/diff": {
+    "/api/v1/aggregates/{id}/versions/{versionId}": {
       "get": {
-        "operationId": "aggregateProfileVersionDiff",
-        "summary": "整包版本差异",
+        "operationId": "aggregateVersionGet",
+        "summary": "聚合版本详情（脱敏配置文本）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregateVersionDetailResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          },
+          {
+            "name": "versionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/aggregates/{id}/versions/diff": {
+      "get": {
+        "operationId": "aggregateVersionDiff",
+        "summary": "聚合版本差异",
         "responses": {
           "200": {
             "description": "成功",
@@ -7440,16 +7604,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AggregateDiffResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "请求格式错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -7546,10 +7700,10 @@
         ]
       }
     },
-    "/api/v1/aggregates/{id}/profile/versions/{versionId}/actions/restore": {
+    "/api/v1/aggregates/{id}/versions/{versionId}/actions/restore": {
       "post": {
-        "operationId": "aggregateProfileVersionRestore",
-        "summary": "恢复整包版本（If-Match）",
+        "operationId": "aggregateVersionRestore",
+        "summary": "恢复聚合版本（If-Match）",
         "responses": {
           "200": {
             "description": "成功",
@@ -7557,16 +7711,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AggregateRestoreResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "请求格式错误",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -12774,7 +12918,7 @@
             "required": false,
             "schema": {
               "type": "string",
-              "enum": ["aggregate", "model"]
+              "enum": ["aggregate", "model", "key"]
             }
           },
           {
@@ -12947,6 +13091,135 @@
         }
       }
     },
+    "/api/v1/ai/usage/keys": {
+      "get": {
+        "operationId": "aiUsageKeys",
+        "summary": "AI 按访问密钥用量报表（只读）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiUsageKeysResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["24h", "7d", "30d"]
+            }
+          },
+          {
+            "name": "aggregateId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          {
+            "name": "keyId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ]
+      }
+    },
     "/api/v1/ai/usage/export": {
       "get": {
         "operationId": "aiUsageExport",
@@ -13030,7 +13303,7 @@
             "required": false,
             "schema": {
               "type": "string",
-              "enum": ["budget", "channels"]
+              "enum": ["budget", "channels", "keys"]
             }
           },
           {
@@ -13039,7 +13312,7 @@
             "required": false,
             "schema": {
               "type": "string",
-              "enum": ["aggregate", "model"]
+              "enum": ["aggregate", "model", "key"]
             }
           },
           {
@@ -13086,6 +13359,26 @@
             "schema": {
               "type": "string",
               "maxLength": 120
+            }
+          },
+          {
+            "name": "aggregateId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            }
+          },
+          {
+            "name": "keyId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
             }
           }
         ]
@@ -13735,7 +14028,7 @@
     "/api/v1/hosts": {
       "get": {
         "operationId": "hostsList",
-        "summary": "主机列表（分页 + 汇总）",
+        "summary": "主机列表（分页 + 搜索/筛选/排序 + 汇总）",
         "responses": {
           "200": {
             "description": "成功",
@@ -13837,6 +14130,61 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 200
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "group",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 20
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["online", "offline", "pending"]
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 16
+            }
+          },
+          {
+            "name": "expiry",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["all", "expired", "within7d", "unset"]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["name", "cpu", "memory", "lastReport"]
             }
           }
         ]
@@ -18105,6 +18453,15 @@
               "minimum": 1,
               "maximum": 200
             }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
           }
         ]
       },
@@ -19180,6 +19537,15 @@
               "minimum": 1,
               "maximum": 200
             }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
           }
         ]
       },
@@ -19638,6 +20004,15 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 200
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
             }
           }
         ]
@@ -20103,6 +20478,478 @@
         ]
       }
     },
+    "/api/v1/mcp/aggregations/{id}/versions": {
+      "get": {
+        "operationId": "mcpAggregationsVersionsList",
+        "summary": "MCP 聚合版本列表",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregateVersionListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000
+            }
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/mcp/aggregations/{id}/versions/{versionId}": {
+      "get": {
+        "operationId": "mcpAggregationsVersionGet",
+        "summary": "MCP 聚合版本详情（脱敏配置文本）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregateVersionDetailResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          },
+          {
+            "name": "versionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/mcp/aggregations/{id}/versions/diff": {
+      "get": {
+        "operationId": "mcpAggregationsVersionDiff",
+        "summary": "MCP 聚合版本差异",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AggregateDiffResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/mcp/aggregations/{id}/versions/{versionId}/actions/restore": {
+      "post": {
+        "operationId": "mcpAggregationsVersionRestore",
+        "summary": "恢复 MCP 聚合版本（If-Match）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MCP_AGGREGATION_RESTORE_RESPONSE"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          },
+          {
+            "name": "versionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]{0,11}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MCP_EMPTY_BODY"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/mcp/aggregations/{id}/tools": {
       "get": {
         "operationId": "mcpAggregationsToolsGet",
@@ -20451,6 +21298,15 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 200
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
             }
           }
         ]
@@ -21684,6 +22540,15 @@
               "minimum": 1,
               "maximum": 200
             }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            }
           }
         ]
       }
@@ -21783,6 +22648,15 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 200
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
             }
           }
         ]
@@ -22612,12 +23486,6 @@
           "modelType": {
             "type": "string"
           },
-          "capabilities": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
           "typeConfig": {},
           "limits": {},
           "auth": {
@@ -22625,44 +23493,12 @@
             "enum": ["auto", "bearer", "x-api-key", "none"]
           },
           "thinkingPolicy": {
-            "type": "string"
+            "type": "string",
+            "enum": ["auto", "always", "never"],
+            "default": "auto"
           },
           "hasKey": {
             "type": "boolean"
-          },
-          "budget": {
-            "type": ["object", "null"],
-            "additionalProperties": false,
-            "properties": {
-              "enabled": {
-                "type": "boolean"
-              },
-              "dailyTokens": {
-                "type": ["integer", "null"],
-                "minimum": 0
-              },
-              "monthlyTokens": {
-                "type": ["integer", "null"],
-                "minimum": 0
-              },
-              "dailyCost": {
-                "type": ["number", "null"],
-                "minimum": 0
-              },
-              "monthlyCost": {
-                "type": ["number", "null"],
-                "minimum": 0
-              },
-              "softPercent": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 100
-              },
-              "hardAction": {
-                "type": "string",
-                "enum": ["reject", "warn"]
-              }
-            }
           },
           "pricing": {
             "type": "object",
@@ -22945,12 +23781,6 @@
               "modelType": {
                 "type": "string"
               },
-              "capabilities": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
               "typeConfig": {},
               "limits": {},
               "auth": {
@@ -22958,44 +23788,12 @@
                 "enum": ["auto", "bearer", "x-api-key", "none"]
               },
               "thinkingPolicy": {
-                "type": "string"
+                "type": "string",
+                "enum": ["auto", "always", "never"],
+                "default": "auto"
               },
               "hasKey": {
                 "type": "boolean"
-              },
-              "budget": {
-                "type": ["object", "null"],
-                "additionalProperties": false,
-                "properties": {
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "dailyTokens": {
-                    "type": ["integer", "null"],
-                    "minimum": 0
-                  },
-                  "monthlyTokens": {
-                    "type": ["integer", "null"],
-                    "minimum": 0
-                  },
-                  "dailyCost": {
-                    "type": ["number", "null"],
-                    "minimum": 0
-                  },
-                  "monthlyCost": {
-                    "type": ["number", "null"],
-                    "minimum": 0
-                  },
-                  "softPercent": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 100
-                  },
-                  "hardAction": {
-                    "type": "string",
-                    "enum": ["reject", "warn"]
-                  }
-                }
               },
               "pricing": {
                 "type": "object",
@@ -23380,12 +24178,6 @@
               "modelType": {
                 "type": "string"
               },
-              "capabilities": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
               "typeConfig": {},
               "limits": {},
               "auth": {
@@ -23393,44 +24185,12 @@
                 "enum": ["auto", "bearer", "x-api-key", "none"]
               },
               "thinkingPolicy": {
-                "type": "string"
+                "type": "string",
+                "enum": ["auto", "always", "never"],
+                "default": "auto"
               },
               "hasKey": {
                 "type": "boolean"
-              },
-              "budget": {
-                "type": ["object", "null"],
-                "additionalProperties": false,
-                "properties": {
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "dailyTokens": {
-                    "type": ["integer", "null"],
-                    "minimum": 0
-                  },
-                  "monthlyTokens": {
-                    "type": ["integer", "null"],
-                    "minimum": 0
-                  },
-                  "dailyCost": {
-                    "type": ["number", "null"],
-                    "minimum": 0
-                  },
-                  "monthlyCost": {
-                    "type": ["number", "null"],
-                    "minimum": 0
-                  },
-                  "softPercent": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 100
-                  },
-                  "hardAction": {
-                    "type": "string",
-                    "enum": ["reject", "warn"]
-                  }
-                }
               },
               "pricing": {
                 "type": "object",
@@ -23825,12 +24585,6 @@
               "modelType": {
                 "type": "string"
               },
-              "capabilities": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
               "typeConfig": {},
               "limits": {},
               "auth": {
@@ -23838,7 +24592,8 @@
                 "enum": ["auto", "bearer", "x-api-key", "none"]
               },
               "thinkingPolicy": {
-                "type": "string"
+                "type": "string",
+                "enum": ["auto", "always", "never"]
               },
               "pricing": {
                 "type": "object",
@@ -23891,40 +24646,6 @@
                   "unitPrice": {
                     "type": "number",
                     "minimum": 0
-                  }
-                }
-              },
-              "budget": {
-                "type": ["object", "null"],
-                "additionalProperties": false,
-                "properties": {
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "dailyTokens": {
-                    "type": ["integer", "null"],
-                    "minimum": 0
-                  },
-                  "monthlyTokens": {
-                    "type": ["integer", "null"],
-                    "minimum": 0
-                  },
-                  "dailyCost": {
-                    "type": ["number", "null"],
-                    "minimum": 0
-                  },
-                  "monthlyCost": {
-                    "type": ["number", "null"],
-                    "minimum": 0
-                  },
-                  "softPercent": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 100
-                  },
-                  "hardAction": {
-                    "type": "string",
-                    "enum": ["reject", "warn"]
                   }
                 }
               },
@@ -24171,12 +24892,6 @@
               "modelType": {
                 "type": "string"
               },
-              "capabilities": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
               "typeConfig": {},
               "limits": {},
               "auth": {
@@ -24184,7 +24899,8 @@
                 "enum": ["auto", "bearer", "x-api-key", "none"]
               },
               "thinkingPolicy": {
-                "type": "string"
+                "type": "string",
+                "enum": ["auto", "always", "never"]
               },
               "pricing": {
                 "type": "object",
@@ -24237,40 +24953,6 @@
                   "unitPrice": {
                     "type": "number",
                     "minimum": 0
-                  }
-                }
-              },
-              "budget": {
-                "type": ["object", "null"],
-                "additionalProperties": false,
-                "properties": {
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "dailyTokens": {
-                    "type": ["integer", "null"],
-                    "minimum": 0
-                  },
-                  "monthlyTokens": {
-                    "type": ["integer", "null"],
-                    "minimum": 0
-                  },
-                  "dailyCost": {
-                    "type": ["number", "null"],
-                    "minimum": 0
-                  },
-                  "monthlyCost": {
-                    "type": ["number", "null"],
-                    "minimum": 0
-                  },
-                  "softPercent": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 100
-                  },
-                  "hardAction": {
-                    "type": "string",
-                    "enum": ["reject", "warn"]
                   }
                 }
               },
@@ -24520,12 +25202,6 @@
                       "modelType": {
                         "type": "string"
                       },
-                      "capabilities": {
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
-                      },
                       "typeConfig": {},
                       "limits": {},
                       "auth": {
@@ -24533,44 +25209,12 @@
                         "enum": ["auto", "bearer", "x-api-key", "none"]
                       },
                       "thinkingPolicy": {
-                        "type": "string"
+                        "type": "string",
+                        "enum": ["auto", "always", "never"],
+                        "default": "auto"
                       },
                       "hasKey": {
                         "type": "boolean"
-                      },
-                      "budget": {
-                        "type": ["object", "null"],
-                        "additionalProperties": false,
-                        "properties": {
-                          "enabled": {
-                            "type": "boolean"
-                          },
-                          "dailyTokens": {
-                            "type": ["integer", "null"],
-                            "minimum": 0
-                          },
-                          "monthlyTokens": {
-                            "type": ["integer", "null"],
-                            "minimum": 0
-                          },
-                          "dailyCost": {
-                            "type": ["number", "null"],
-                            "minimum": 0
-                          },
-                          "monthlyCost": {
-                            "type": ["number", "null"],
-                            "minimum": 0
-                          },
-                          "softPercent": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 100
-                          },
-                          "hardAction": {
-                            "type": "string",
-                            "enum": ["reject", "warn"]
-                          }
-                        }
                       },
                       "pricing": {
                         "type": "object",
@@ -24973,12 +25617,6 @@
                   "modelType": {
                     "type": "string"
                   },
-                  "capabilities": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
                   "typeConfig": {},
                   "limits": {},
                   "auth": {
@@ -24986,44 +25624,12 @@
                     "enum": ["auto", "bearer", "x-api-key", "none"]
                   },
                   "thinkingPolicy": {
-                    "type": "string"
+                    "type": "string",
+                    "enum": ["auto", "always", "never"],
+                    "default": "auto"
                   },
                   "hasKey": {
                     "type": "boolean"
-                  },
-                  "budget": {
-                    "type": ["object", "null"],
-                    "additionalProperties": false,
-                    "properties": {
-                      "enabled": {
-                        "type": "boolean"
-                      },
-                      "dailyTokens": {
-                        "type": ["integer", "null"],
-                        "minimum": 0
-                      },
-                      "monthlyTokens": {
-                        "type": ["integer", "null"],
-                        "minimum": 0
-                      },
-                      "dailyCost": {
-                        "type": ["number", "null"],
-                        "minimum": 0
-                      },
-                      "monthlyCost": {
-                        "type": ["number", "null"],
-                        "minimum": 0
-                      },
-                      "softPercent": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 100
-                      },
-                      "hardAction": {
-                        "type": "string",
-                        "enum": ["reject", "warn"]
-                      }
-                    }
                   },
                   "pricing": {
                     "type": "object",
@@ -25420,12 +26026,6 @@
                     "modelType": {
                       "type": "string"
                     },
-                    "capabilities": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
                     "typeConfig": {},
                     "limits": {},
                     "auth": {
@@ -25433,44 +26033,12 @@
                       "enum": ["auto", "bearer", "x-api-key", "none"]
                     },
                     "thinkingPolicy": {
-                      "type": "string"
+                      "type": "string",
+                      "enum": ["auto", "always", "never"],
+                      "default": "auto"
                     },
                     "hasKey": {
                       "type": "boolean"
-                    },
-                    "budget": {
-                      "type": ["object", "null"],
-                      "additionalProperties": false,
-                      "properties": {
-                        "enabled": {
-                          "type": "boolean"
-                        },
-                        "dailyTokens": {
-                          "type": ["integer", "null"],
-                          "minimum": 0
-                        },
-                        "monthlyTokens": {
-                          "type": ["integer", "null"],
-                          "minimum": 0
-                        },
-                        "dailyCost": {
-                          "type": ["number", "null"],
-                          "minimum": 0
-                        },
-                        "monthlyCost": {
-                          "type": ["number", "null"],
-                          "minimum": 0
-                        },
-                        "softPercent": {
-                          "type": "integer",
-                          "minimum": 1,
-                          "maximum": 100
-                        },
-                        "hardAction": {
-                          "type": "string",
-                          "enum": ["reject", "warn"]
-                        }
-                      }
                     },
                     "pricing": {
                       "type": "object",
@@ -25652,6 +26220,380 @@
                 "type": "boolean"
               }
             }
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["stats"],
+            "properties": {
+              "stats": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "total",
+                  "enabled",
+                  "disabled",
+                  "thirdParty",
+                  "kinds",
+                  "ruleTypes",
+                  "byKind",
+                  "byRuleType",
+                  "aiTypes",
+                  "aiEnabled",
+                  "aiModels",
+                  "aiEndpoints"
+                ],
+                "properties": {
+                  "total": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "enabled": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "disabled": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "thirdParty": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "kinds": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "rules": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "tvbox_json": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "legado_book_source": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "opml": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "raw": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "ai_model": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "ruleTypes": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "proxy": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "replace": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "toc": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "byKind": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "rules": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["total", "enabled", "disabled", "thirdParty"],
+                        "properties": {
+                          "total": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "enabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "disabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "thirdParty": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "tvbox_json": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["total", "enabled", "disabled", "thirdParty"],
+                        "properties": {
+                          "total": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "enabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "disabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "thirdParty": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "legado_book_source": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["total", "enabled", "disabled", "thirdParty"],
+                        "properties": {
+                          "total": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "enabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "disabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "thirdParty": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "opml": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["total", "enabled", "disabled", "thirdParty"],
+                        "properties": {
+                          "total": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "enabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "disabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "thirdParty": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "raw": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["total", "enabled", "disabled", "thirdParty"],
+                        "properties": {
+                          "total": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "enabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "disabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "thirdParty": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "ai_model": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["total", "enabled", "disabled", "thirdParty"],
+                        "properties": {
+                          "total": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "enabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "disabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "thirdParty": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "byRuleType": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "proxy": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["total", "enabled", "disabled", "thirdParty"],
+                        "properties": {
+                          "total": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "enabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "disabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "thirdParty": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "replace": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["total", "enabled", "disabled", "thirdParty"],
+                        "properties": {
+                          "total": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "enabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "disabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "thirdParty": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      "toc": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["total", "enabled", "disabled", "thirdParty"],
+                        "properties": {
+                          "total": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "enabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "disabled": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "thirdParty": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "aiTypes": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "chat": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "embedding": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "rerank": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "tts": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "asr": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "image": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "video": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "moderation": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "aiEnabled": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "all": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "on": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "off": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "aiModels": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "aiEndpoints": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
           }
         }
       },
@@ -25673,6 +26615,18 @@
             "type": "string",
             "enum": ["rules", "tvbox_json", "legado_book_source", "opml", "raw", "ai_model"]
           },
+          "ruleType": {
+            "type": "string",
+            "enum": ["proxy", "replace", "toc"]
+          },
+          "enabled": {
+            "type": "string",
+            "enum": ["all", "on", "off"]
+          },
+          "model": {
+            "type": "string",
+            "enum": ["chat", "embedding", "rerank", "tts", "asr", "image", "video", "moderation"]
+          },
           "q": {
             "type": "string",
             "maxLength": 100
@@ -25692,6 +26646,10 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 200
+          },
+          "q": {
+            "type": "string",
+            "maxLength": 100
           }
         }
       },
@@ -26057,6 +27015,9 @@
                   "total": {
                     "type": "integer",
                     "minimum": 0
+                  },
+                  "strategy": {
+                    "type": "string"
                   }
                 }
               },
@@ -26080,7 +27041,8 @@
                       "type": "string"
                     }
                   }
-                }
+                },
+                "maxItems": 500
               },
               "lastModified": {
                 "type": "string"
@@ -26668,12 +27630,6 @@
                       "modelType": {
                         "type": "string"
                       },
-                      "capabilities": {
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
-                      },
                       "typeConfig": {},
                       "limits": {},
                       "auth": {
@@ -26681,44 +27637,12 @@
                         "enum": ["auto", "bearer", "x-api-key", "none"]
                       },
                       "thinkingPolicy": {
-                        "type": "string"
+                        "type": "string",
+                        "enum": ["auto", "always", "never"],
+                        "default": "auto"
                       },
                       "hasKey": {
                         "type": "boolean"
-                      },
-                      "budget": {
-                        "type": ["object", "null"],
-                        "additionalProperties": false,
-                        "properties": {
-                          "enabled": {
-                            "type": "boolean"
-                          },
-                          "dailyTokens": {
-                            "type": ["integer", "null"],
-                            "minimum": 0
-                          },
-                          "monthlyTokens": {
-                            "type": ["integer", "null"],
-                            "minimum": 0
-                          },
-                          "dailyCost": {
-                            "type": ["number", "null"],
-                            "minimum": 0
-                          },
-                          "monthlyCost": {
-                            "type": ["number", "null"],
-                            "minimum": 0
-                          },
-                          "softPercent": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 100
-                          },
-                          "hardAction": {
-                            "type": "string",
-                            "enum": ["reject", "warn"]
-                          }
-                        }
                       },
                       "pricing": {
                         "type": "object",
@@ -27070,184 +27994,6 @@
                 "type": "string"
               },
               "enabled": {
-                "type": "boolean"
-              }
-            }
-          }
-        }
-      },
-      "ResourceAiBudgetResponse": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["data"],
-        "properties": {
-          "data": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["budget", "usage"],
-            "properties": {
-              "budget": {
-                "type": ["object", "null"],
-                "additionalProperties": false,
-                "properties": {
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "dailyTokens": {
-                    "type": ["integer", "null"],
-                    "minimum": 0
-                  },
-                  "monthlyTokens": {
-                    "type": ["integer", "null"],
-                    "minimum": 0
-                  },
-                  "dailyCost": {
-                    "type": ["number", "null"],
-                    "minimum": 0
-                  },
-                  "monthlyCost": {
-                    "type": ["number", "null"],
-                    "minimum": 0
-                  },
-                  "softPercent": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 100
-                  },
-                  "hardAction": {
-                    "type": "string",
-                    "enum": ["reject", "warn"]
-                  }
-                }
-              },
-              "usage": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["day", "month"],
-                "properties": {
-                  "day": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {
-                      "tokensIn": {
-                        "type": "integer"
-                      },
-                      "tokensOut": {
-                        "type": "integer"
-                      },
-                      "tokens": {
-                        "type": "integer"
-                      },
-                      "requests": {
-                        "type": "integer"
-                      },
-                      "billableRequests": {
-                        "type": "integer"
-                      },
-                      "cost": {
-                        "type": "number"
-                      },
-                      "costUnknown": {
-                        "type": "integer"
-                      },
-                      "characters": {
-                        "type": "integer"
-                      },
-                      "audioSeconds": {
-                        "type": "number"
-                      },
-                      "images": {
-                        "type": "integer"
-                      },
-                      "videoSeconds": {
-                        "type": "number"
-                      },
-                      "estimatedRequests": {
-                        "type": "integer"
-                      },
-                      "softAlertAt": {
-                        "type": "string"
-                      },
-                      "hardAlertAt": {
-                        "type": "string"
-                      },
-                      "updatedAt": {
-                        "type": "string"
-                      },
-                      "periodType": {
-                        "type": "string"
-                      },
-                      "periodKey": {
-                        "type": "string"
-                      },
-                      "resetAtMs": {
-                        "type": "integer"
-                      }
-                    }
-                  },
-                  "month": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": {
-                      "tokensIn": {
-                        "type": "integer"
-                      },
-                      "tokensOut": {
-                        "type": "integer"
-                      },
-                      "tokens": {
-                        "type": "integer"
-                      },
-                      "requests": {
-                        "type": "integer"
-                      },
-                      "billableRequests": {
-                        "type": "integer"
-                      },
-                      "cost": {
-                        "type": "number"
-                      },
-                      "costUnknown": {
-                        "type": "integer"
-                      },
-                      "characters": {
-                        "type": "integer"
-                      },
-                      "audioSeconds": {
-                        "type": "number"
-                      },
-                      "images": {
-                        "type": "integer"
-                      },
-                      "videoSeconds": {
-                        "type": "number"
-                      },
-                      "estimatedRequests": {
-                        "type": "integer"
-                      },
-                      "softAlertAt": {
-                        "type": "string"
-                      },
-                      "hardAlertAt": {
-                        "type": "string"
-                      },
-                      "updatedAt": {
-                        "type": "string"
-                      },
-                      "periodType": {
-                        "type": "string"
-                      },
-                      "periodKey": {
-                        "type": "string"
-                      },
-                      "resetAtMs": {
-                        "type": "integer"
-                      }
-                    }
-                  }
-                }
-              },
-              "readOnly": {
                 "type": "boolean"
               }
             }
@@ -27811,12 +28557,6 @@
                       "modelType": {
                         "type": "string"
                       },
-                      "capabilities": {
-                        "type": "array",
-                        "items": {
-                          "type": "string"
-                        }
-                      },
                       "typeConfig": {},
                       "limits": {},
                       "auth": {
@@ -27824,44 +28564,12 @@
                         "enum": ["auto", "bearer", "x-api-key", "none"]
                       },
                       "thinkingPolicy": {
-                        "type": "string"
+                        "type": "string",
+                        "enum": ["auto", "always", "never"],
+                        "default": "auto"
                       },
                       "hasKey": {
                         "type": "boolean"
-                      },
-                      "budget": {
-                        "type": ["object", "null"],
-                        "additionalProperties": false,
-                        "properties": {
-                          "enabled": {
-                            "type": "boolean"
-                          },
-                          "dailyTokens": {
-                            "type": ["integer", "null"],
-                            "minimum": 0
-                          },
-                          "monthlyTokens": {
-                            "type": ["integer", "null"],
-                            "minimum": 0
-                          },
-                          "dailyCost": {
-                            "type": ["number", "null"],
-                            "minimum": 0
-                          },
-                          "monthlyCost": {
-                            "type": ["number", "null"],
-                            "minimum": 0
-                          },
-                          "softPercent": {
-                            "type": "integer",
-                            "minimum": 1,
-                            "maximum": 100
-                          },
-                          "hardAction": {
-                            "type": "string",
-                            "enum": ["reject", "warn"]
-                          }
-                        }
                       },
                       "pricing": {
                         "type": "object",
@@ -28153,7 +28861,8 @@
           "lastUsedAt",
           "requestCount",
           "createdAt",
-          "quota"
+          "quota",
+          "budget"
         ],
         "properties": {
           "id": {
@@ -28202,6 +28911,60 @@
                 "type": ["integer", "null"]
               }
             }
+          },
+          "budget": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "dailyTokens": {
+                "type": ["integer", "null"]
+              },
+              "monthlyTokens": {
+                "type": ["integer", "null"]
+              },
+              "dailyCost": {
+                "type": ["number", "null"]
+              },
+              "monthlyCost": {
+                "type": ["number", "null"]
+              },
+              "softPercent": {
+                "type": ["integer", "null"]
+              },
+              "hardAction": {
+                "type": ["string", "null"]
+              }
+            }
+          }
+        }
+      },
+      "AggregateKeyBudget": {
+        "type": ["object", "null"],
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "dailyTokens": {
+            "type": ["integer", "null"]
+          },
+          "monthlyTokens": {
+            "type": ["integer", "null"]
+          },
+          "dailyCost": {
+            "type": ["number", "null"]
+          },
+          "monthlyCost": {
+            "type": ["number", "null"]
+          },
+          "softPercent": {
+            "type": ["integer", "null"]
+          },
+          "hardAction": {
+            "type": ["string", "null"]
           }
         }
       },
@@ -28244,7 +29007,8 @@
                 "lastUsedAt",
                 "requestCount",
                 "createdAt",
-                "quota"
+                "quota",
+                "budget"
               ],
               "properties": {
                 "id": {
@@ -28291,6 +29055,33 @@
                     },
                     "concurrency": {
                       "type": ["integer", "null"]
+                    }
+                  }
+                },
+                "budget": {
+                  "type": ["object", "null"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "dailyTokens": {
+                      "type": ["integer", "null"]
+                    },
+                    "monthlyTokens": {
+                      "type": ["integer", "null"]
+                    },
+                    "dailyCost": {
+                      "type": ["number", "null"]
+                    },
+                    "monthlyCost": {
+                      "type": ["number", "null"]
+                    },
+                    "softPercent": {
+                      "type": ["integer", "null"]
+                    },
+                    "hardAction": {
+                      "type": ["string", "null"]
                     }
                   }
                 }
@@ -28345,7 +29136,8 @@
               "tpm": {},
               "concurrency": {}
             }
-          }
+          },
+          "budget": {}
         }
       },
       "AggregateKeyUpdate": {
@@ -28371,7 +29163,8 @@
               "tpm": {},
               "concurrency": {}
             }
-          }
+          },
+          "budget": {}
         }
       },
       "AggregateKeyEnabledUpdate": {
@@ -28448,7 +29241,8 @@
                   "lastUsedAt",
                   "requestCount",
                   "createdAt",
-                  "quota"
+                  "quota",
+                  "budget"
                 ],
                 "properties": {
                   "id": {
@@ -28497,6 +29291,33 @@
                         "type": ["integer", "null"]
                       }
                     }
+                  },
+                  "budget": {
+                    "type": ["object", "null"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "dailyTokens": {
+                        "type": ["integer", "null"]
+                      },
+                      "monthlyTokens": {
+                        "type": ["integer", "null"]
+                      },
+                      "dailyCost": {
+                        "type": ["number", "null"]
+                      },
+                      "monthlyCost": {
+                        "type": ["number", "null"]
+                      },
+                      "softPercent": {
+                        "type": ["integer", "null"]
+                      },
+                      "hardAction": {
+                        "type": ["string", "null"]
+                      }
+                    }
                   }
                 }
               },
@@ -28533,7 +29354,8 @@
                   "lastUsedAt",
                   "requestCount",
                   "createdAt",
-                  "quota"
+                  "quota",
+                  "budget"
                 ],
                 "properties": {
                   "id": {
@@ -28580,6 +29402,33 @@
                       },
                       "concurrency": {
                         "type": ["integer", "null"]
+                      }
+                    }
+                  },
+                  "budget": {
+                    "type": ["object", "null"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "dailyTokens": {
+                        "type": ["integer", "null"]
+                      },
+                      "monthlyTokens": {
+                        "type": ["integer", "null"]
+                      },
+                      "dailyCost": {
+                        "type": ["number", "null"]
+                      },
+                      "monthlyCost": {
+                        "type": ["number", "null"]
+                      },
+                      "softPercent": {
+                        "type": ["integer", "null"]
+                      },
+                      "hardAction": {
+                        "type": ["string", "null"]
                       }
                     }
                   }
@@ -29225,7 +30074,7 @@
           "meta": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["formats"],
+            "required": ["formats", "stats"],
             "properties": {
               "formats": {
                 "type": "array",
@@ -29250,6 +30099,63 @@
                     },
                     "description": {
                       "type": "string"
+                    }
+                  }
+                }
+              },
+              "stats": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["total", "enabled", "protected", "expired", "kinds"],
+                "properties": {
+                  "total": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "enabled": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "protected": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "expired": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "kinds": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "substore": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "rules": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "tvbox": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "ai": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "book_source": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "profile": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "file": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
                     }
                   }
                 }
@@ -30099,6 +31005,85 @@
           }
         }
       },
+      "AggregateVersionDetailResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "versionNo",
+              "createdAt",
+              "actor",
+              "source",
+              "sourceLabel",
+              "contentBytes",
+              "contentHash",
+              "summary",
+              "restoredFromVersionNo",
+              "isCurrent",
+              "contentFormat",
+              "content",
+              "truncated",
+              "redaction",
+              "note"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer"
+              },
+              "versionNo": {
+                "type": "integer"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "actor": {
+                "type": "string"
+              },
+              "source": {
+                "type": "string"
+              },
+              "sourceLabel": {
+                "type": "string"
+              },
+              "contentBytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "contentHash": {
+                "type": "string"
+              },
+              "summary": {},
+              "restoredFromVersionNo": {
+                "type": ["integer", "null"]
+              },
+              "isCurrent": {
+                "type": "boolean"
+              },
+              "contentFormat": {
+                "type": "string",
+                "enum": ["json", "yaml"]
+              },
+              "content": {
+                "type": "string"
+              },
+              "truncated": {
+                "type": "boolean"
+              },
+              "redaction": {
+                "type": "boolean"
+              },
+              "note": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
       "AggregateDiffResponse": {
         "type": "object",
         "additionalProperties": false,
@@ -30115,7 +31100,8 @@
               "toText",
               "summary",
               "redaction",
-              "note"
+              "note",
+              "truncated"
             ],
             "properties": {
               "identical": {
@@ -30215,6 +31201,9 @@
               },
               "note": {
                 "type": "string"
+              },
+              "truncated": {
+                "type": "boolean"
               }
             }
           }
@@ -30949,7 +31938,7 @@
           "data": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["created", "links"],
+            "required": ["created", "links", "warnings"],
             "properties": {
               "created": {
                 "type": "integer",
@@ -30987,6 +31976,12 @@
                       "type": "boolean"
                     }
                   }
+                }
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "string"
                 }
               }
             }
@@ -31139,9 +32134,7 @@
           },
           "subscriptions": {
             "type": "array",
-            "items": {
-              "type": "string"
-            }
+            "items": {}
           },
           "ruleIds": {
             "type": "array",
@@ -31155,7 +32148,7 @@
       "AggregateUpdate": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "config"],
+        "required": ["name"],
         "properties": {
           "name": {
             "type": "string",
@@ -31258,9 +32251,7 @@
           },
           "subscriptions": {
             "type": "array",
-            "items": {
-              "type": "string"
-            }
+            "items": {}
           },
           "ruleIds": {
             "type": "array",
@@ -31324,6 +32315,10 @@
           "kind": {
             "type": "string",
             "enum": ["substore", "rules", "tvbox", "ai", "book_source", "profile", "file"]
+          },
+          "enabled": {
+            "type": "string",
+            "enum": ["all", "on", "off"]
           },
           "q": {
             "type": "string",
@@ -31477,7 +32472,7 @@
           },
           "accessToken": {
             "type": "string",
-            "maxLength": 128
+            "maxLength": 4096
           },
           "clearAccessToken": {
             "type": "boolean"
@@ -31547,7 +32542,7 @@
           },
           "accessToken": {
             "type": "string",
-            "maxLength": 128
+            "maxLength": 4096
           },
           "clearAccessToken": {
             "type": "boolean"
@@ -31618,7 +32613,7 @@
           },
           "accessToken": {
             "type": "string",
-            "maxLength": 128
+            "maxLength": 4096
           },
           "clearAccessToken": {
             "type": "boolean"
@@ -32147,6 +33142,7 @@
                 "displayName",
                 "remark",
                 "source",
+                "mergeSources",
                 "host",
                 "enabled",
                 "multiAddress",
@@ -32181,6 +33177,10 @@
                 "source": {
                   "type": "string",
                   "enum": ["local", "remote"]
+                },
+                "mergeSources": {
+                  "type": "string",
+                  "enum": ["", "localFirst", "remoteFirst"]
                 },
                 "host": {
                   "type": "string"
@@ -32500,6 +33500,10 @@
                 "additionalProperties": false,
                 "properties": {
                   "total": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "enabled": {
                     "type": "integer",
                     "minimum": 0
                   },
@@ -32921,6 +33925,7 @@
                   "displayName",
                   "remark",
                   "source",
+                  "mergeSources",
                   "host",
                   "enabled",
                   "multiAddress",
@@ -32955,6 +33960,10 @@
                   "source": {
                     "type": "string",
                     "enum": ["local", "remote"]
+                  },
+                  "mergeSources": {
+                    "type": "string",
+                    "enum": ["", "localFirst", "remoteFirst"]
                   },
                   "host": {
                     "type": "string"
@@ -33437,6 +34446,12 @@
                     "type": "boolean"
                   }
                 }
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -33754,6 +34769,9 @@
           "clearBodyTemplate": {
             "type": "boolean"
           },
+          "clearHeaderName": {
+            "type": "boolean"
+          },
           "clearHeaderValue": {
             "type": "boolean"
           },
@@ -33893,7 +34911,6 @@
           "name",
           "type",
           "typeLabel",
-          "legacy",
           "sendable",
           "enabled",
           "events",
@@ -33917,9 +34934,6 @@
           },
           "typeLabel": {
             "type": "string"
-          },
-          "legacy": {
-            "type": "boolean"
           },
           "sendable": {
             "type": "boolean"
@@ -34036,7 +35050,6 @@
                 "name",
                 "type",
                 "typeLabel",
-                "legacy",
                 "sendable",
                 "enabled",
                 "events",
@@ -34060,9 +35073,6 @@
                 },
                 "typeLabel": {
                   "type": "string"
-                },
-                "legacy": {
-                  "type": "boolean"
                 },
                 "sendable": {
                   "type": "boolean"
@@ -34185,7 +35195,6 @@
                   "name",
                   "type",
                   "typeLabel",
-                  "legacy",
                   "sendable",
                   "enabled",
                   "events",
@@ -34209,9 +35218,6 @@
                   },
                   "typeLabel": {
                     "type": "string"
-                  },
-                  "legacy": {
-                    "type": "boolean"
                   },
                   "sendable": {
                     "type": "boolean"
@@ -35632,6 +36638,7 @@
           "displayName",
           "remark",
           "source",
+          "mergeSources",
           "host",
           "enabled",
           "multiAddress",
@@ -35666,6 +36673,10 @@
           "source": {
             "type": "string",
             "enum": ["local", "remote"]
+          },
+          "mergeSources": {
+            "type": "string",
+            "enum": ["", "localFirst", "remoteFirst"]
           },
           "host": {
             "type": "string"
@@ -39119,7 +40130,7 @@
         "properties": {
           "scope": {
             "type": "string",
-            "enum": ["aggregate", "model"]
+            "enum": ["aggregate", "model", "key"]
           },
           "period": {
             "type": "string",
@@ -39180,7 +40191,7 @@
               "properties": {
                 "scope": {
                   "type": "string",
-                  "enum": ["aggregate", "model"]
+                  "enum": ["aggregate", "model", "key"]
                 },
                 "scopeId": {
                   "type": "integer",
@@ -39188,6 +40199,26 @@
                 },
                 "name": {
                   "type": "string"
+                },
+                "aggregateId": {
+                  "type": ["integer", "null"],
+                  "minimum": 0
+                },
+                "aggregateName": {
+                  "type": "string"
+                },
+                "keyId": {
+                  "type": ["integer", "null"],
+                  "minimum": 1
+                },
+                "keyName": {
+                  "type": "string"
+                },
+                "keyMask": {
+                  "type": "string"
+                },
+                "keyEnabled": {
+                  "type": "boolean"
                 },
                 "period": {
                   "type": "string",
@@ -39358,7 +40389,7 @@
             "properties": {
               "scope": {
                 "type": "string",
-                "enum": ["aggregate", "model"]
+                "enum": ["aggregate", "model", "key"]
               },
               "period": {
                 "type": "string",
@@ -39377,17 +40408,221 @@
           }
         }
       },
+      "AiUsageKeysQuery": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "range": {
+            "type": "string",
+            "enum": ["24h", "7d", "30d"]
+          },
+          "aggregateId": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "keyId": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          }
+        }
+      },
+      "AiUsageKeysResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data", "pagination", "meta"],
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "aggregateId",
+                "aggregateName",
+                "keyId",
+                "keyName",
+                "keyMask",
+                "keyStatus",
+                "requests",
+                "billableRequests",
+                "failures",
+                "inputTokens",
+                "outputTokens",
+                "cacheReadTokens",
+                "cacheWriteTokens",
+                "characters",
+                "audioSeconds",
+                "images",
+                "videoSeconds",
+                "estimatedRequests",
+                "cost",
+                "costUnknown",
+                "costStatus"
+              ],
+              "properties": {
+                "aggregateId": {
+                  "type": ["integer", "null"],
+                  "minimum": 0
+                },
+                "aggregateName": {
+                  "type": "string"
+                },
+                "keyId": {
+                  "type": ["integer", "null"],
+                  "minimum": 1
+                },
+                "keyName": {
+                  "type": "string"
+                },
+                "keyMask": {
+                  "type": "string"
+                },
+                "keyStatus": {
+                  "type": "string",
+                  "enum": ["enabled", "disabled", "deleted", "unattributed"]
+                },
+                "requests": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "billableRequests": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "failures": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "inputTokens": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "outputTokens": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "cacheReadTokens": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "cacheWriteTokens": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "characters": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "audioSeconds": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "images": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "videoSeconds": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "estimatedRequests": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "cost": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "costUnknown": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "costStatus": {
+                  "type": "string",
+                  "enum": ["known", "partial", "unknown", "none"]
+                }
+              }
+            }
+          },
+          "pagination": {
+            "type": "object",
+            "required": ["page", "pageSize", "total", "totalPages", "hasMore"],
+            "additionalProperties": false,
+            "properties": {
+              "page": {
+                "type": "integer"
+              },
+              "pageSize": {
+                "type": "integer"
+              },
+              "total": {
+                "type": "integer"
+              },
+              "totalPages": {
+                "type": "integer"
+              },
+              "hasMore": {
+                "type": "boolean"
+              }
+            }
+          },
+          "meta": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "range",
+              "since",
+              "totalRequests",
+              "attributedRequests",
+              "unattributedRequests"
+            ],
+            "properties": {
+              "range": {
+                "type": "string",
+                "enum": ["24h", "7d", "30d"]
+              },
+              "since": {
+                "type": "string"
+              },
+              "totalRequests": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "attributedRequests": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unattributedRequests": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      },
       "AiUsageExportQuery": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "section": {
             "type": "string",
-            "enum": ["budget", "channels"]
+            "enum": ["budget", "channels", "keys"]
           },
           "scope": {
             "type": "string",
-            "enum": ["aggregate", "model"]
+            "enum": ["aggregate", "model", "key"]
           },
           "period": {
             "type": "string",
@@ -39409,6 +40644,16 @@
           "model": {
             "type": "string",
             "maxLength": 120
+          },
+          "aggregateId": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "keyId": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
           }
         }
       },
@@ -39594,12 +40839,6 @@
               "modelType": {
                 "type": "string"
               },
-              "capabilities": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
               "typeConfig": {},
               "limits": {},
               "auth": {
@@ -39607,7 +40846,8 @@
                 "enum": ["auto", "bearer", "x-api-key", "none"]
               },
               "thinkingPolicy": {
-                "type": "string"
+                "type": "string",
+                "enum": ["auto", "always", "never"]
               },
               "pricing": {
                 "type": "object",
@@ -39660,40 +40900,6 @@
                   "unitPrice": {
                     "type": "number",
                     "minimum": 0
-                  }
-                }
-              },
-              "budget": {
-                "type": ["object", "null"],
-                "additionalProperties": false,
-                "properties": {
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "dailyTokens": {
-                    "type": ["integer", "null"],
-                    "minimum": 0
-                  },
-                  "monthlyTokens": {
-                    "type": ["integer", "null"],
-                    "minimum": 0
-                  },
-                  "dailyCost": {
-                    "type": ["number", "null"],
-                    "minimum": 0
-                  },
-                  "monthlyCost": {
-                    "type": ["number", "null"],
-                    "minimum": 0
-                  },
-                  "softPercent": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 100
-                  },
-                  "hardAction": {
-                    "type": "string",
-                    "enum": ["reject", "warn"]
                   }
                 }
               },
@@ -40040,12 +41246,6 @@
           "modelType": {
             "type": "string"
           },
-          "capabilities": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
           "typeConfig": {},
           "limits": {},
           "auth": {
@@ -40053,7 +41253,8 @@
             "enum": ["auto", "bearer", "x-api-key", "none"]
           },
           "thinkingPolicy": {
-            "type": "string"
+            "type": "string",
+            "enum": ["auto", "always", "never"]
           },
           "pricing": {
             "type": "object",
@@ -40106,40 +41307,6 @@
               "unitPrice": {
                 "type": "number",
                 "minimum": 0
-              }
-            }
-          },
-          "budget": {
-            "type": ["object", "null"],
-            "additionalProperties": false,
-            "properties": {
-              "enabled": {
-                "type": "boolean"
-              },
-              "dailyTokens": {
-                "type": ["integer", "null"],
-                "minimum": 0
-              },
-              "monthlyTokens": {
-                "type": ["integer", "null"],
-                "minimum": 0
-              },
-              "dailyCost": {
-                "type": ["number", "null"],
-                "minimum": 0
-              },
-              "monthlyCost": {
-                "type": ["number", "null"],
-                "minimum": 0
-              },
-              "softPercent": {
-                "type": "integer",
-                "minimum": 1,
-                "maximum": 100
-              },
-              "hardAction": {
-                "type": "string",
-                "enum": ["reject", "warn"]
               }
             }
           },
@@ -41171,6 +42338,18 @@
               },
               "agentLatestVersion": {
                 "type": "string"
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "groups": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             }
           }
@@ -41413,6 +42592,47 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 200
+          }
+        }
+      },
+      "B4HostListQuery": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "pageSize": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "q": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "group": {
+            "type": "string",
+            "maxLength": 20
+          },
+          "status": {
+            "type": "string",
+            "enum": ["online", "offline", "pending"]
+          },
+          "tag": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16
+          },
+          "expiry": {
+            "type": "string",
+            "enum": ["all", "expired", "within7d", "unset"]
+          },
+          "sort": {
+            "type": "string",
+            "enum": ["name", "cpu", "memory", "lastReport"]
           }
         }
       },
@@ -43283,6 +44503,10 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 200
+          },
+          "q": {
+            "type": "string",
+            "maxLength": 100
           }
         }
       },
@@ -43865,6 +45089,21 @@
           }
         }
       },
+      "MCP_VERSION_PARAMS": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "versionId"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,11}$"
+          },
+          "versionId": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,11}$"
+          }
+        }
+      },
       "MCP_AGGREGATION_CHECK_RESPONSE": {
         "type": "object",
         "additionalProperties": false,
@@ -43899,6 +45138,7 @@
                   "expiredTokenCount",
                   "revokedTokenCount",
                   "members",
+                  "revision",
                   "createdAt",
                   "updatedAt"
                 ],
@@ -44114,6 +45354,10 @@
                         }
                       }
                     }
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1
                   },
                   "createdAt": {
                     "type": "string"
@@ -44365,6 +45609,7 @@
                 "expiredTokenCount",
                 "revokedTokenCount",
                 "members",
+                "revision",
                 "createdAt",
                 "updatedAt"
               ],
@@ -44581,6 +45826,10 @@
                     }
                   }
                 },
+                "revision": {
+                  "type": "integer",
+                  "minimum": 1
+                },
                 "createdAt": {
                   "type": "string"
                 },
@@ -44621,7 +45870,8 @@
               "publicUrlAvailable",
               "warning",
               "configuredInvalid",
-              "aggregationCount"
+              "aggregationCount",
+              "stats"
             ],
             "properties": {
               "baseUrl": {
@@ -44652,6 +45902,29 @@
               "aggregationCount": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "stats": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["total", "enabled", "expired", "protected"],
+                "properties": {
+                  "total": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "enabled": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "expired": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "protected": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
               }
             }
           }
@@ -44691,6 +45964,7 @@
                   "expiredTokenCount",
                   "revokedTokenCount",
                   "members",
+                  "revision",
                   "createdAt",
                   "updatedAt"
                 ],
@@ -44907,6 +46181,10 @@
                       }
                     }
                   },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
                   "createdAt": {
                     "type": "string"
                   },
@@ -44914,6 +46192,328 @@
                     "type": "string"
                   }
                 }
+              }
+            }
+          }
+        }
+      },
+      "MCP_AGGREGATION_RESTORE_RESPONSE": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "aggregation": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "name",
+                  "slug",
+                  "description",
+                  "enabled",
+                  "expiresAt",
+                  "path",
+                  "directPath",
+                  "url",
+                  "urlSource",
+                  "publicUrlAvailable",
+                  "warning",
+                  "serverCount",
+                  "enabledServerCount",
+                  "toolCount",
+                  "health",
+                  "tokenCount",
+                  "activeTokenCount",
+                  "expiredTokenCount",
+                  "revokedTokenCount",
+                  "members",
+                  "revision",
+                  "createdAt",
+                  "updatedAt"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "slug": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "expiresAt": {
+                    "type": ["string", "null"]
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "directPath": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "urlSource": {
+                    "type": "string"
+                  },
+                  "publicUrlAvailable": {
+                    "type": "boolean"
+                  },
+                  "warning": {
+                    "type": ["object", "null"],
+                    "additionalProperties": false,
+                    "required": ["code", "message"],
+                    "properties": {
+                      "code": {
+                        "type": "string"
+                      },
+                      "message": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "serverCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "enabledServerCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "toolCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "health": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["status", "lastCheckAt", "lastError", "toolCount"],
+                    "properties": {
+                      "status": {
+                        "type": "string"
+                      },
+                      "lastCheckAt": {
+                        "type": "string"
+                      },
+                      "lastError": {
+                        "type": "string"
+                      },
+                      "lastErrorCode": {
+                        "type": "string"
+                      },
+                      "toolCount": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  },
+                  "tokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "activeTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "expiredTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "revokedTokenCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "members": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "id",
+                        "aggregationId",
+                        "name",
+                        "slug",
+                        "transport",
+                        "host",
+                        "enabled",
+                        "allowPrivate",
+                        "envCount",
+                        "headerCount",
+                        "timeout",
+                        "lastCheckStatus",
+                        "lastCheckAt",
+                        "lastError",
+                        "lastErrorCode",
+                        "health",
+                        "toolCount",
+                        "createdAt",
+                        "updatedAt"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "aggregationId": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "slug": {
+                          "type": "string"
+                        },
+                        "transport": {
+                          "type": "string",
+                          "enum": ["stdio", "http", "sse", "ws"]
+                        },
+                        "host": {
+                          "type": "string"
+                        },
+                        "enabled": {
+                          "type": "boolean"
+                        },
+                        "allowPrivate": {
+                          "type": "boolean"
+                        },
+                        "envCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "headerCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "timeout": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "lastCheckStatus": {
+                          "type": "string"
+                        },
+                        "lastCheckAt": {
+                          "type": "string"
+                        },
+                        "lastError": {
+                          "type": "string"
+                        },
+                        "lastErrorCode": {
+                          "type": "string"
+                        },
+                        "health": {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": ["status", "lastCheckAt", "lastError", "toolCount"],
+                          "properties": {
+                            "status": {
+                              "type": "string"
+                            },
+                            "lastCheckAt": {
+                              "type": "string"
+                            },
+                            "lastError": {
+                              "type": "string"
+                            },
+                            "lastErrorCode": {
+                              "type": "string"
+                            },
+                            "toolCount": {
+                              "type": "integer",
+                              "minimum": 0
+                            }
+                          }
+                        },
+                        "toolCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "createdAt": {
+                          "type": "string"
+                        },
+                        "updatedAt": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "createdAt": {
+                    "type": "string"
+                  },
+                  "updatedAt": {
+                    "type": "string"
+                  }
+                }
+              },
+              "version": {
+                "type": ["object", "null"],
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "versionNo",
+                  "createdAt",
+                  "actor",
+                  "source",
+                  "sourceLabel",
+                  "contentBytes",
+                  "contentHash",
+                  "summary",
+                  "restoredFromVersionNo",
+                  "isCurrent"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "integer"
+                  },
+                  "versionNo": {
+                    "type": "integer"
+                  },
+                  "createdAt": {
+                    "type": "string"
+                  },
+                  "actor": {
+                    "type": "string"
+                  },
+                  "source": {
+                    "type": "string"
+                  },
+                  "sourceLabel": {
+                    "type": "string"
+                  },
+                  "contentBytes": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "contentHash": {
+                    "type": "string"
+                  },
+                  "summary": {},
+                  "restoredFromVersionNo": {
+                    "type": ["integer", "null"]
+                  },
+                  "isCurrent": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "restoredFromVersionNo": {
+                "type": "integer",
+                "minimum": 1
               }
             }
           }
@@ -44953,6 +46553,7 @@
                   "expiredTokenCount",
                   "revokedTokenCount",
                   "members",
+                  "revision",
                   "createdAt",
                   "updatedAt"
                 ],
@@ -45168,6 +46769,10 @@
                         }
                       }
                     }
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1
                   },
                   "createdAt": {
                     "type": "string"
@@ -47360,7 +48965,8 @@
               "configuredInvalid",
               "builtin",
               "builtinCount",
-              "serverCount"
+              "serverCount",
+              "stats"
             ],
             "properties": {
               "baseUrl": {
@@ -47599,6 +49205,29 @@
               "serverCount": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "stats": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["total", "enabled", "builtin", "tools"],
+                "properties": {
+                  "total": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "enabled": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "builtin": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "tools": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
               }
             }
           }
@@ -49426,6 +51055,7 @@
           "expiredTokenCount",
           "revokedTokenCount",
           "members",
+          "revision",
           "createdAt",
           "updatedAt"
         ],
@@ -49641,6 +51271,10 @@
                 }
               }
             }
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
           },
           "createdAt": {
             "type": "string"
@@ -51068,6 +52702,24 @@
                   },
                   "configuredInvalid": {
                     "type": "boolean"
+                  }
+                }
+              },
+              "retentionCleanup": {
+                "type": "object",
+                "required": ["status", "deleted"],
+                "additionalProperties": false,
+                "properties": {
+                  "status": {
+                    "type": "string",
+                    "enum": ["done", "failed"]
+                  },
+                  "deleted": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "error": {
+                    "type": "string"
                   }
                 }
               }
@@ -53209,7 +54861,7 @@
           },
           "range": {
             "type": "string",
-            "enum": ["24h", "7d", "30d", "90d"]
+            "enum": ["24h", "7d", "30d", "90d", "180d", "365d"]
           },
           "kind": {
             "type": "string",
@@ -53257,6 +54909,521 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 2147483647
+          },
+          "retried": {
+            "type": "boolean"
+          },
+          "failover": {
+            "type": "boolean"
+          },
+          "errorCategory": {
+            "type": "string",
+            "enum": [
+              "none",
+              "client_abort",
+              "stream_mid_error",
+              "upstream_rate_limited",
+              "upstream_auth",
+              "upstream_rejected",
+              "upstream_unavailable",
+              "upstream_timeout",
+              "upstream_network",
+              "upstream_blocked",
+              "gateway_quota",
+              "gateway_budget",
+              "gateway_invalid",
+              "gateway_unavailable",
+              "gateway_internal"
+            ]
+          }
+        }
+      },
+      "AccessLogIdParams": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]{0,11}$"
+          }
+        }
+      },
+      "AccessLogAttributionResponse": {
+        "type": "object",
+        "required": ["data"],
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "available",
+              "reason",
+              "request",
+              "candidates",
+              "attempts",
+              "final",
+              "truncated",
+              "candidatesTotal",
+              "attemptsTotal"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "available": {
+                "type": "boolean"
+              },
+              "reason": {
+                "type": "string"
+              },
+              "request": {
+                "type": "object",
+                "required": [
+                  "requestId",
+                  "at",
+                  "aggregateId",
+                  "aggregateName",
+                  "aggregateSlug",
+                  "clientModel",
+                  "protocol",
+                  "endpointType",
+                  "isStream",
+                  "accessKeyId",
+                  "accessKeyName",
+                  "accessKeyMask",
+                  "status",
+                  "errorCategory",
+                  "durationMs",
+                  "responseType",
+                  "inputTokens",
+                  "outputTokens",
+                  "cacheReadTokens",
+                  "cacheWriteTokens",
+                  "cost",
+                  "costUnknown"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "requestId": {
+                    "type": "string"
+                  },
+                  "at": {
+                    "type": "string"
+                  },
+                  "aggregateId": {
+                    "type": ["integer", "null"]
+                  },
+                  "aggregateName": {
+                    "type": "string"
+                  },
+                  "aggregateSlug": {
+                    "type": "string"
+                  },
+                  "clientModel": {
+                    "type": "string"
+                  },
+                  "protocol": {
+                    "type": "string"
+                  },
+                  "endpointType": {
+                    "type": "string"
+                  },
+                  "isStream": {
+                    "type": "boolean"
+                  },
+                  "accessKeyId": {
+                    "type": ["integer", "null"]
+                  },
+                  "accessKeyName": {
+                    "type": "string"
+                  },
+                  "accessKeyMask": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "integer"
+                  },
+                  "errorCategory": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "client_abort",
+                      "stream_mid_error",
+                      "upstream_rate_limited",
+                      "upstream_auth",
+                      "upstream_rejected",
+                      "upstream_unavailable",
+                      "upstream_timeout",
+                      "upstream_network",
+                      "upstream_blocked",
+                      "gateway_quota",
+                      "gateway_budget",
+                      "gateway_invalid",
+                      "gateway_unavailable",
+                      "gateway_internal"
+                    ]
+                  },
+                  "durationMs": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "responseType": {
+                    "type": "string"
+                  },
+                  "inputTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "outputTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "cacheReadTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "cacheWriteTokens": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "cost": {
+                    "type": ["number", "null"]
+                  },
+                  "costUnknown": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "candidates": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "index",
+                    "resourceId",
+                    "resourceName",
+                    "resourceSlug",
+                    "model",
+                    "upstreamModel",
+                    "modelType",
+                    "targetType",
+                    "mode",
+                    "priority",
+                    "weight",
+                    "attempted",
+                    "skipReason",
+                    "attemptIndexes"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "index": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "resourceId": {
+                      "type": ["integer", "null"]
+                    },
+                    "resourceName": {
+                      "type": "string"
+                    },
+                    "resourceSlug": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "upstreamModel": {
+                      "type": "string"
+                    },
+                    "modelType": {
+                      "type": "string"
+                    },
+                    "targetType": {
+                      "type": "string"
+                    },
+                    "mode": {
+                      "type": "string"
+                    },
+                    "priority": {
+                      "type": ["number", "null"]
+                    },
+                    "weight": {
+                      "type": ["number", "null"]
+                    },
+                    "attempted": {
+                      "type": "boolean"
+                    },
+                    "skipReason": {
+                      "type": "string",
+                      "enum": [
+                        "no_endpoint",
+                        "no_key",
+                        "cooldown",
+                        "invalid_config",
+                        "client_abort",
+                        "budget",
+                        "quota",
+                        "other",
+                        ""
+                      ]
+                    },
+                    "attemptIndexes": {
+                      "type": "array",
+                      "items": {
+                        "type": "integer",
+                        "minimum": 1
+                      }
+                    }
+                  }
+                }
+              },
+              "attempts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "index",
+                    "candidateIndex",
+                    "resourceId",
+                    "resourceName",
+                    "resourceSlug",
+                    "model",
+                    "upstreamModel",
+                    "endpointType",
+                    "protocol",
+                    "upstreamKeyOrdinal",
+                    "upstreamKeyId",
+                    "upstreamKeyName",
+                    "upstreamKeyPrefix",
+                    "upstreamStatus",
+                    "errorCategory",
+                    "durationMs",
+                    "retry",
+                    "failover",
+                    "result",
+                    "streamError"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "index": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "candidateIndex": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "resourceId": {
+                      "type": ["integer", "null"]
+                    },
+                    "resourceName": {
+                      "type": "string"
+                    },
+                    "resourceSlug": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "upstreamModel": {
+                      "type": "string"
+                    },
+                    "endpointType": {
+                      "type": "string"
+                    },
+                    "protocol": {
+                      "type": "string"
+                    },
+                    "upstreamKeyOrdinal": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "upstreamKeyId": {
+                      "type": ["integer", "null"]
+                    },
+                    "upstreamKeyName": {
+                      "type": "string"
+                    },
+                    "upstreamKeyPrefix": {
+                      "type": "string"
+                    },
+                    "upstreamStatus": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 999
+                    },
+                    "errorCategory": {
+                      "type": "string",
+                      "enum": [
+                        "none",
+                        "client_abort",
+                        "stream_mid_error",
+                        "upstream_rate_limited",
+                        "upstream_auth",
+                        "upstream_rejected",
+                        "upstream_unavailable",
+                        "upstream_timeout",
+                        "upstream_network",
+                        "upstream_blocked",
+                        "gateway_quota",
+                        "gateway_budget",
+                        "gateway_invalid",
+                        "gateway_unavailable",
+                        "gateway_internal"
+                      ]
+                    },
+                    "durationMs": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "retry": {
+                      "type": "boolean"
+                    },
+                    "failover": {
+                      "type": "boolean"
+                    },
+                    "result": {
+                      "type": "string",
+                      "enum": ["success", "failed", "interrupted"]
+                    },
+                    "streamError": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              },
+              "final": {
+                "type": ["object", "null"],
+                "required": [
+                  "clientStatus",
+                  "errorCategory",
+                  "finalCandidateIndex",
+                  "finalAttemptIndex",
+                  "finalResourceId",
+                  "finalResourceName",
+                  "finalResourceSlug",
+                  "finalModel",
+                  "finalUpstreamModel",
+                  "finalEndpointType",
+                  "finalUpstreamKeyOrdinal",
+                  "finalUpstreamKeyId",
+                  "finalUpstreamKeyName",
+                  "finalUpstreamKeyPrefix",
+                  "candidatesTotal",
+                  "attemptsTotal",
+                  "retryCount",
+                  "failoverCount",
+                  "truncated",
+                  "streamError",
+                  "abortStage",
+                  "responseType"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "clientStatus": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 999
+                  },
+                  "errorCategory": {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "client_abort",
+                      "stream_mid_error",
+                      "upstream_rate_limited",
+                      "upstream_auth",
+                      "upstream_rejected",
+                      "upstream_unavailable",
+                      "upstream_timeout",
+                      "upstream_network",
+                      "upstream_blocked",
+                      "gateway_quota",
+                      "gateway_budget",
+                      "gateway_invalid",
+                      "gateway_unavailable",
+                      "gateway_internal"
+                    ]
+                  },
+                  "finalCandidateIndex": {
+                    "type": ["integer", "null"]
+                  },
+                  "finalAttemptIndex": {
+                    "type": ["integer", "null"]
+                  },
+                  "finalResourceId": {
+                    "type": ["integer", "null"]
+                  },
+                  "finalResourceName": {
+                    "type": "string"
+                  },
+                  "finalResourceSlug": {
+                    "type": "string"
+                  },
+                  "finalModel": {
+                    "type": "string"
+                  },
+                  "finalUpstreamModel": {
+                    "type": "string"
+                  },
+                  "finalEndpointType": {
+                    "type": "string"
+                  },
+                  "finalUpstreamKeyOrdinal": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "finalUpstreamKeyId": {
+                    "type": ["integer", "null"]
+                  },
+                  "finalUpstreamKeyName": {
+                    "type": "string"
+                  },
+                  "finalUpstreamKeyPrefix": {
+                    "type": "string"
+                  },
+                  "candidatesTotal": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "attemptsTotal": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "retryCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "failoverCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "truncated": {
+                    "type": "boolean"
+                  },
+                  "streamError": {
+                    "type": "boolean"
+                  },
+                  "abortStage": {
+                    "type": "string"
+                  },
+                  "responseType": {
+                    "type": "string"
+                  }
+                }
+              },
+              "truncated": {
+                "type": "boolean"
+              },
+              "candidatesTotal": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "attemptsTotal": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
           }
         }
       },
@@ -53345,6 +55512,7 @@
                 "requestId",
                 "accessKeyId",
                 "accessKeyName",
+                "accessKeyMask",
                 "detail"
               ],
               "additionalProperties": false,
@@ -53422,6 +55590,9 @@
                   "type": ["integer", "null"]
                 },
                 "accessKeyName": {
+                  "type": "string"
+                },
+                "accessKeyMask": {
                   "type": "string"
                 },
                 "detail": {

@@ -20,6 +20,7 @@ export function FormErrorSummary({
   focusOnMount?: boolean;
 }) {
   const ref = React.useRef<HTMLDivElement>(null);
+  const titleId = React.useId();
   React.useEffect(() => {
     if (focusOnMount && errors.length) ref.current?.focus();
   }, [focusOnMount, errors.length]);
@@ -30,13 +31,10 @@ export function FormErrorSummary({
       ref={ref}
       tabIndex={-1}
       role="alert"
-      aria-labelledby="form-error-title"
+      aria-labelledby={titleId}
       className={cn('rounded-md border border-danger/40 bg-danger-soft p-3', className)}
     >
-      <div
-        id="form-error-title"
-        className="flex items-center gap-1.5 text-body font-semibold text-danger"
-      >
+      <div id={titleId} className="flex items-center gap-1.5 text-body font-semibold text-danger">
         <AlertCircle aria-hidden className="size-4" />
         请修正以下 {errors.length} 项
       </div>

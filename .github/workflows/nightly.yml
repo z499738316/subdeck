@@ -1,0 +1,110 @@
+name: Controlled nightly tests
+
+on:
+  schedule:
+    - cron: '23 18 * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Controlled suite family: all / realdata / perf'
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - realdata
+          - perf
+      realdata_dir:
+        description: 'Optional absolute path to a controlled read-only realdata copy (max 512 chars)'
+        required: false
+        default: ''
+        type: string
+      perf_suites:
+        description: 'Perf suites to enable when mode includes perf: none / fixture / bench / all'
+        required: true
+        default: all
+        type: choice
+        options:
+          - none
+          - fixture
+          - bench
+          - all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: 'controlled-${{ github.workflow }}-${{ github.ref }}'
+  cancel-in-progress: false
+
+jobs:
+  controlled:
+    name: Controlled realdata and perf
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: '.node-version'
+          cache: npm
+      - name: Validate dispatch inputs
+        env:
+          DISPATCH_MODE: ${{ github.event.inputs.mode }}
+          DISPATCH_REALDATA_DIR: ${{ github.event.inputs.realdata_dir }}
+          DISPATCH_PERF_SUITES: ${{ github.event.inputs.perf_suites }}
+        run: |
+          set -euo pipefail
+          mode="${DISPATCH_MODE:-all}"
+          perf="${DISPATCH_PERF_SUITES:-all}"
+          dir="${DISPATCH_REALDATA_DIR:-}"
+          case "$mode" in
+            all|realdata|perf) ;;
+            *) echo "::error::invalid mode input"; exit 1 ;;
+          esac
+          case "$perf" in
+            none|fixture|bench|all) ;;
+            *) echo "::error::invalid perf_suites input"; exit 1 ;;
+          esac
+          if [ "${#dir}" -gt 512 ]; then
+            echo "::error::realdata_dir exceeds 512 characters"
+            exit 1
+          fi
+          case "$dir" in
+            *$'\n'*|*$'\r'*)
+              echo "::error::realdata_dir must be a single line"
+              exit 1
+              ;;
+          esac
+          if [ -n "$dir" ]; then
+            if ! printf '%s' "$dir" | grep -Eq '^[A-Za-z0-9._/-]+$'; then
+              echo "::error::realdata_dir contains unsupported characters"
+              exit 1
+            fi
+            case "$dir" in
+              /*) ;;
+              *) echo "::error::realdata_dir must be an absolute path"; exit 1 ;;
+            esac
+            case "$dir" in
+              *..*) echo "::error::realdata_dir must not contain path traversal"; exit 1 ;;
+            esac
+          fi
+          {
+            echo "CONTROLLED_MODE=$mode"
+            if [ -n "$dir" ]; then printf 'SUBDECK_REALTEST_DIR=%s\n' "$dir"; fi
+            case "$perf" in
+              none) ;;
+              fixture) echo "FIXTURE_PERF=1" ;;
+              bench) echo "W1_BENCH=1" ;;
+              all) echo "FIXTURE_PERF=1"; echo "W1_BENCH=1" ;;
+            esac
+          } >> "$GITHUB_ENV"
+      - run: npm ci
+      - run: npm run build:backend
+      - run: npm run build:web
+      - name: Run controlled suites
+        run: |
+          set -euo pipefail
+          node --no-warnings scripts/run-controlled-tests.ts --mode "${CONTROLLED_MODE:-all}"

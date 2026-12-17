@@ -11,11 +11,11 @@ import { Button } from '@/components/ui/button';
 import { RangeChips } from './range-chips';
 import {
   SAMPLING_ERROR_CATEGORIES,
-  SAMPLING_ERROR_LABELS,
   SAMPLING_RANGES,
   SAMPLING_RESULTS,
   SAMPLING_RESULT_LABELS,
   retentionHint,
+  samplingErrorDisplayLabel,
   type SamplingRange,
   type SamplingResult,
 } from './ai-sampling-model';
@@ -105,7 +105,7 @@ function FilterSelects({
           { value: '__all__', label: '全部错误类别' },
           ...SAMPLING_ERROR_CATEGORIES.map((value) => ({
             value,
-            label: SAMPLING_ERROR_LABELS[value],
+            label: samplingErrorDisplayLabel(value),
           })),
         ]}
         onChange={(value) => onChange({ errorCategory: value === '__all__' ? '' : value })}

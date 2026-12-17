@@ -3,6 +3,7 @@
  * 外壳校验先于成员解析；字段路径中的下标用原始下标 rawIndex。
  */
 import { normalizeInterval } from '../interval.js';
+import { subscriptionMemberName } from '../../b3b/subscription-id.js';
 import {
   defaultProfileGroups,
   PROFILE_BUILTIN_POLICIES,
@@ -61,7 +62,7 @@ function checkGroupName(
     addError(`groups.${index}.name`, '策略组配置格式不正确');
     return null;
   }
-  const name = String((rawGroup as RawGroupShape).name ?? '').trim(); // 边界：object+非数组守卫后的策略组输入
+  const name = subscriptionMemberName(rawGroup);
   if (!name) {
     addError(`groups.${index}.name`, '策略组名称不能为空');
     return null;
@@ -81,35 +82,40 @@ function checkGroupName(
   return name;
 }
 
+function ownField(rawGroup: RawGroupShape, key: string): unknown {
+  return Object.hasOwn(rawGroup, key) ? (rawGroup as Record<string, unknown>)[key] : undefined;
+}
+
 function customGroupShell(
   rawGroup: RawGroupShape,
   index: number,
   name: string,
   addError: ProfileAddError,
 ): GroupShell {
-  const type = PROFILE_GROUP_TYPES.includes(rawGroup.type as string) // 边界：非字符串恒不命中类型白名单
-    ? (rawGroup.type as string) // 同上：命中白名单即为该字符串
-    : 'select';
+  const rawType = ownField(rawGroup, 'type');
+  const type =
+    typeof rawType === 'string' && PROFILE_GROUP_TYPES.includes(rawType) ? rawType : 'select';
   if (
-    rawGroup.type !== undefined &&
-    rawGroup.type !== null &&
-    !PROFILE_GROUP_TYPES.includes(rawGroup.type as string) // 边界：非字符串恒不命中类型白名单
+    rawType !== undefined &&
+    rawType !== null &&
+    !(typeof rawType === 'string' && PROFILE_GROUP_TYPES.includes(rawType))
   ) {
     addError(`groups.${index}.type`, `策略组类型必须是 ${PROFILE_GROUP_TYPES.join(' / ')}`);
   }
-  const testUrl = normalizeTestUrl(rawGroup.testUrl);
+  const testUrl = normalizeTestUrl(ownField(rawGroup, 'testUrl'));
   if (!testUrl.valid) {
     addError(`groups.${index}.testUrl`, '测试地址必须是合法的 http/https 地址');
   }
+  const rawMembers = ownField(rawGroup, 'members');
   return {
     name,
     type,
     builtin: false,
     members: [],
     testUrl: testUrl.value,
-    interval: normalizeInterval(rawGroup.interval, 300),
-    rawMembers: Array.isArray(rawGroup.members) ? rawGroup.members : [],
-    rawMembersValid: rawGroup.members === undefined || Array.isArray(rawGroup.members),
+    interval: normalizeInterval(ownField(rawGroup, 'interval'), 300),
+    rawMembers: Array.isArray(rawMembers) ? rawMembers : [],
+    rawMembersValid: rawMembers === undefined || Array.isArray(rawMembers),
     rawIndex: index,
   };
 }

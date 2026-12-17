@@ -8,6 +8,7 @@
  * - 401 不读取 body、不设置 Cookie、不泄漏会话细节；查询异常 fail closed。
  */
 import { sendApiError } from './errors.js';
+import { logInternalError } from './routes/b4-external-helpers.js';
 import { MAX_PARAM_LENGTH } from './errors.js';
 import { handlePatRequest } from './pat-auth.js';
 
@@ -56,6 +57,7 @@ interface AuthGuardOptions {
   resolveSession?: ((token: string, request: AuthRequest) => Promise<unknown>) | null;
   sessionCookieName?: string;
   pat?: Parameters<typeof handlePatRequest>[2];
+  internalErrorSink?: unknown;
 }
 
 /** Fastify 实例 seam：只使用 decorateRequest 与 onRequest hook。 */
@@ -208,6 +210,7 @@ export function registerAuthGuard(app: AuthApp, options: AuthGuardOptions = {}) 
       context = await resolveGuardContext(options);
     } catch (err) {
       if (!(err instanceof AuthServiceMissingError)) throw err;
+      logInternalError(options.internalErrorSink, err, request);
       // 装配缺陷必须 fail closed；固定文案不回显路径/凭据。
       sendApiError(reply, request, {
         status: 500,

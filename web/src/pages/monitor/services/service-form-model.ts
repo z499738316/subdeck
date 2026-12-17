@@ -247,11 +247,20 @@ export function hasFormErrors(errors: MonitorFormErrors): boolean {
   return Object.keys(errors).length > 0;
 }
 
-export function buildMonitorInput(values: MonitorFormValues): MonitorMutationInput {
-  const input: MonitorMutationInput = {
+export function buildMonitorInput(
+  values: MonitorFormValues,
+  original: { type: MonitorType; target: string } | null = null,
+): MonitorMutationInput {
+  const typeChanged = !original || original.type !== values.type;
+  const targetChanged =
+    !original ||
+    typeChanged ||
+    canonicalMonitorTarget(original.type, original.target) !==
+      canonicalMonitorTarget(values.type, values.target);
+  // 边界：更新契约（B4MonitorUpdate）允许只提交变化字段；此处按需省略 type/target，
+  // 与后端 canonical 比较对齐，避免非目标字段保存被当成目标变更。
+  const input: Record<string, unknown> = {
     name: values.name.trim(),
-    type: values.type,
-    target: values.target.trim(),
     intervalSeconds: Number(values.intervalSeconds),
     timeoutSeconds: Number(values.timeoutSeconds),
     retries: Number(values.retries),
@@ -259,13 +268,15 @@ export function buildMonitorInput(values: MonitorFormValues): MonitorMutationInp
     notifyEnabled: values.notifyEnabled,
     enabled: values.enabled,
   };
+  if (typeChanged) input.type = values.type;
+  if (targetChanged) input.target = values.target.trim();
   if (values.type === 'http') {
     input.method = values.method;
     input.expectedStatus = Number(values.expectedStatus);
     const assertions = buildAssertionsPayload(values.assertions, values.method);
     if (assertions) input.assertions = assertions;
   }
-  return input;
+  return input as MonitorMutationInput;
 }
 
 /** 类型/方法切换：HTTP→TCP/Ping 清空；GET→HEAD 清空正文。 */
@@ -279,11 +290,42 @@ export function assertionsAfterTypeChange(
   return values;
 }
 
-/** 编辑时只有类型或目标变化才弹确认；仅改其他字段不弹。 */
+function canonicalTcpTarget(text: string): string {
+  const bracket = /^\[([^\]]+)\]:(\d{1,5})$/.exec(text);
+  if (bracket) return `[${bracket[1].toLowerCase()}]:${Number(bracket[2])}`;
+  const index = text.lastIndexOf(':');
+  if (index <= 0 || text.indexOf(':') !== index) return text.toLowerCase();
+  const host = text.slice(0, index).toLowerCase();
+  const portText = text.slice(index + 1);
+  if (!/^\d{1,5}$/.test(portText)) return text.toLowerCase();
+  return `${host}:${Number(portText)}`;
+}
+
+/** 统一 canonical 目标：与后端 parseTarget 对齐（trim、主机小写、默认端口去除）。 */
+export function canonicalMonitorTarget(type: MonitorType, raw: string): string {
+  const text = raw.trim();
+  if (type === 'http') {
+    try {
+      return new URL(text).toString();
+    } catch {
+      return text;
+    }
+  }
+  if (type === 'tcp') return canonicalTcpTarget(text);
+  const lower = text.toLowerCase();
+  if (lower.includes(':')) return lower;
+  return lower.replace(/\.+$/, '');
+}
+
+/** 编辑时只有类型或 canonical 目标实际变化才弹确认；仅改其他字段不弹。 */
 export function needsTargetConfirm(
   original: { type: MonitorType; target: string } | null,
   values: MonitorFormValues,
 ): boolean {
   if (!original) return false;
-  return original.type !== values.type || original.target.trim() !== values.target.trim();
+  if (original.type !== values.type) return true;
+  return (
+    canonicalMonitorTarget(original.type, original.target) !==
+    canonicalMonitorTarget(values.type, values.target)
+  );
 }

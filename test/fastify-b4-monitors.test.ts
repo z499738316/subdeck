@@ -891,6 +891,464 @@ test('B4-AC-04 monitors 更新事务化：目标替换与字段更新同事务�
   assert.equal(tableCount(ctx.db, 'service_heartbeats'), 0);
 });
 
+async function seedNonTargetWorld(t: TestContext, ctx: B4Context) {
+  const monitor = seedMonitor(ctx.db, requireKey(ctx), {
+    name: 'non-target',
+    type: 'http',
+    target: 'https://example.test/health',
+    summary: 'https://example.test',
+    group: 'old-group',
+    status: 'up',
+    enabled: true,
+    notify: true,
+    method: 'GET',
+    expectedStatus: 200,
+    intervalSeconds: 60,
+    timeoutSeconds: 10,
+    retries: 2,
+    targetVersion: 5,
+    lastCheckedAt: iso(Date.parse('2026-01-05T12:00:00.000Z') - 60_000),
+    lastResponseMs: 88,
+    lastHttpStatus: 200,
+  });
+  seedHeartbeat(ctx.db, monitor.id, {
+    status: 'up',
+    checkedAt: iso(Date.parse('2026-01-05T12:00:00.000Z') - 60_000),
+    responseMs: 80,
+  });
+  seedHeartbeat(ctx.db, monitor.id, {
+    status: 'down',
+    checkedAt: iso(Date.parse('2026-01-05T12:00:00.000Z') - 120_000),
+    responseMs: null,
+  });
+  const assertions = { bodyContains: 'ok', maxResponseMs: 5000 };
+  ctx.db
+    .prepare('UPDATE service_monitors SET assertions_json = ? WHERE id = ?')
+    .run(JSON.stringify(assertions), monitor.id);
+  const before = requireRow(
+    ctx,
+    `SELECT target_cipher, target_summary_cipher, assertions_json, target_version, status,
+            last_checked_at, last_response_ms
+       FROM service_monitors WHERE id = ?`,
+    monitor.id,
+  );
+  return { monitor, assertions, before };
+}
+
+async function updateNonTargetWorld(ctx: B4Context, monitorId: number) {
+  const res = await ctx.request('PUT', `/api/v1/monitors/${monitorId}`, {
+    body: {
+      name: 'non-target-renamed',
+      group: 'new-group',
+      intervalSeconds: 120,
+      timeoutSeconds: 20,
+      retries: 4,
+      notifyEnabled: false,
+      type: 'http',
+    },
+  });
+  assert.equal(res.statusCode, 200, res.payload);
+  assertJsonSuccess(res);
+  return res;
+}
+
+test('B4-AC-04 monitors 更新：非目标字段不触发确认，心跳/断言/版本不变', async (t) => {
+  const ctx = await startApp(t);
+  const { monitor, assertions, before } = await seedNonTargetWorld(t, ctx);
+  const res = await updateNonTargetWorld(ctx, monitor.id);
+  const data = json(res).data;
+  assert.equal(data.name, 'non-target-renamed');
+  assert.equal(data.group, 'new-group');
+  assert.equal(data.status, 'up');
+  assert.equal(data.targetSummary, 'https://example.test');
+  assert.equal(data.heartbeats.length, 2);
+  assert.equal(data.assertionCount, 2);
+
+  const after = requireRow(
+    ctx,
+    `SELECT target_cipher, target_summary_cipher, assertions_json, target_version, status,
+            last_checked_at, last_response_ms
+       FROM service_monitors WHERE id = ?`,
+    monitor.id,
+  );
+  assert.equal(after.target_cipher, before.target_cipher);
+  assert.equal(after.target_summary_cipher, before.target_summary_cipher);
+  assert.equal(after.assertions_json, JSON.stringify(assertions));
+  assert.equal(after.target_version, 5);
+  assert.equal(after.status, 'up');
+  assert.equal(after.last_checked_at, before.last_checked_at);
+  assert.equal(after.last_response_ms, before.last_response_ms);
+  assert.equal(tableCount(ctx.db, 'service_heartbeats'), 2);
+});
+
+test('B4-AC-04 monitors 更新：非目标字段审计不含 target/type', async (t) => {
+  const ctx = await startApp(t);
+  const { monitor } = await seedNonTargetWorld(t, ctx);
+  await updateNonTargetWorld(ctx, monitor.id);
+  const fields = auditDetail(requireAudit(ctx, 'monitor.update')).fields;
+  assert.deepEqual(fields, [
+    'name',
+    'group',
+    'intervalSeconds',
+    'timeoutSeconds',
+    'retries',
+    'notifyEnabled',
+  ]);
+  assert.equal(fields.includes('target'), false);
+  assert.equal(fields.includes('type'), false);
+});
+
+const EQUIVALENT_TARGET_CASES = [
+  {
+    name: 'eq-http-upper',
+    type: 'http',
+    target: 'http://example.test/health',
+    summary: 'http://example.test',
+    submit: '  HTTP://EXAMPLE.TEST:80/health  ',
+  },
+  {
+    name: 'eq-https-default-port',
+    type: 'http',
+    target: 'https://example.test/health',
+    summary: 'https://example.test',
+    submit: 'HTTPS://EXAMPLE.TEST:443/health',
+  },
+  {
+    name: 'eq-tcp-host-case',
+    type: 'tcp',
+    target: 'db.example.test:3306',
+    summary: 'db.example.test:3306',
+    submit: '  DB.EXAMPLE.TEST:3306  ',
+  },
+  {
+    name: 'eq-tcp-whitespace',
+    type: 'tcp',
+    target: '192.0.2.7:8123',
+    summary: '192.0.2.7:8123',
+    submit: '  192.0.2.7:8123  ',
+  },
+  {
+    name: 'eq-ping-host-case',
+    type: 'ping',
+    target: 'nas.example.test',
+    summary: 'nas.example.test',
+    submit: ' NAS.EXAMPLE.TEST ',
+  },
+  {
+    name: 'eq-ping-whitespace',
+    type: 'ping',
+    target: '192.0.2.7',
+    summary: '192.0.2.7',
+    submit: ' 192.0.2.7 ',
+  },
+];
+
+async function assertEquivalentTargetCase(
+  ctx: B4Context,
+  key: Buffer,
+  item: (typeof EQUIVALENT_TARGET_CASES)[number],
+) {
+  const targetVersion = 2;
+  const checkedAt = iso(Date.parse('2026-01-05T11:59:00.000Z'));
+  const monitor = seedMonitor(ctx.db, key, {
+    name: item.name,
+    type: item.type,
+    target: item.target,
+    summary: item.summary,
+    status: 'up',
+    enabled: true,
+    targetVersion,
+    lastCheckedAt: checkedAt,
+    lastResponseMs: 42,
+  });
+  seedHeartbeat(ctx.db, monitor.id, { status: 'up', checkedAt, responseMs: 42 });
+  const res = await ctx.request('PUT', `/api/v1/monitors/${monitor.id}`, {
+    body: { target: item.submit },
+  });
+  assert.equal(res.statusCode, 200, `${item.name}: ${res.payload}`);
+  assertJsonSuccess(res);
+  const data = json(res).data;
+  assert.equal(data.type, item.type, item.name);
+  assert.equal(data.status, 'up', item.name);
+  assert.equal(data.targetSummary, item.summary, item.name);
+  assert.equal(data.heartbeats.length, 1, item.name);
+  const row = requireRow(
+    ctx,
+    'SELECT target_version, status FROM service_monitors WHERE id = ?',
+    monitor.id,
+  );
+  assert.equal(row.target_version, targetVersion, item.name);
+  assert.equal(row.status, 'up', item.name);
+}
+
+test('B4-AC-04 monitors 更新：规范化等价目标不触发确认/清心跳', async (t) => {
+  const ctx = await startApp(t);
+  const key = requireKey(ctx);
+  for (const item of EQUIVALENT_TARGET_CASES) await assertEquivalentTargetCase(ctx, key, item);
+  const audits = auditRows(ctx.db, 'monitor.update');
+  assert.equal(audits.length, EQUIVALENT_TARGET_CASES.length);
+  for (const audit of audits) {
+    const fields = auditDetail(audit).fields;
+    assert.equal(fields.includes('target'), false);
+    assert.equal(fields.includes('type'), false);
+  }
+});
+
+test('B4-AC-04 monitors 更新：同值 type + 其他字段不触发确认与目标审计', async (t) => {
+  const ctx = await startApp(t);
+  const key = requireKey(ctx);
+  const sameTypeMonitor = seedMonitor(ctx.db, key, {
+    name: 'same-type-only',
+    type: 'http',
+    target: 'http://192.0.2.7:8123/same-type',
+    summary: 'http://192.0.2.7:8123',
+    status: 'up',
+    targetVersion: 2,
+  });
+  seedHeartbeat(ctx.db, sameTypeMonitor.id, { status: 'up' });
+  const sameType = await ctx.request('PUT', `/api/v1/monitors/${sameTypeMonitor.id}`, {
+    body: { type: 'http', group: 'same-type-group' },
+  });
+  assert.equal(sameType.statusCode, 200, sameType.payload);
+  assertJsonSuccess(sameType);
+  assert.equal(json(sameType).data.group, 'same-type-group');
+  assert.equal(json(sameType).data.heartbeats.length, 1);
+  assert.deepEqual(auditDetail(requireAudit(ctx, 'monitor.update')).fields, ['group']);
+  assert.equal(
+    requireRow(ctx, 'SELECT target_version FROM service_monitors WHERE id = ?', sameTypeMonitor.id)
+      .target_version,
+    2,
+  );
+});
+
+function seedTypeSwitchMonitor(ctx: B4Context) {
+  const monitor = seedMonitor(ctx.db, requireKey(ctx), {
+    name: 'type-switch',
+    type: 'http',
+    target: 'http://192.0.2.7:8123/type-switch',
+    summary: 'http://192.0.2.7:8123',
+    status: 'up',
+    enabled: true,
+    method: 'GET',
+    targetVersion: 2,
+    lastCheckedAt: iso(Date.parse('2026-01-05T11:59:00.000Z')),
+  });
+  seedHeartbeat(ctx.db, monitor.id, { status: 'up' });
+  seedHeartbeat(ctx.db, monitor.id, { status: 'down' });
+  const assertions = { bodyContains: 'ok' };
+  ctx.db
+    .prepare('UPDATE service_monitors SET assertions_json = ? WHERE id = ?')
+    .run(JSON.stringify(assertions), monitor.id);
+  return { monitor, assertions };
+}
+
+test('B4-AC-04 monitors 类型切换确认：清心跳/清断言/版本+1，审计含 type/target', async (t) => {
+  const ctx = await startApp(t);
+  const { monitor, assertions } = seedTypeSwitchMonitor(ctx);
+
+  // 未确认：409 且断言/心跳/版本不变。
+  let res = await ctx.request('PUT', `/api/v1/monitors/${monitor.id}`, {
+    body: { type: 'tcp', target: '192.0.2.7:8123' },
+  });
+  assertApiError(res, 409, 'conflict');
+  assert.equal(tableCount(ctx.db, 'service_heartbeats'), 2);
+  assert.equal(
+    requireRow(ctx, 'SELECT assertions_json FROM service_monitors WHERE id = ?', monitor.id)
+      .assertions_json,
+    JSON.stringify(assertions),
+  );
+  assert.equal(
+    requireRow(ctx, 'SELECT target_version FROM service_monitors WHERE id = ?', monitor.id)
+      .target_version,
+    2,
+  );
+  assert.equal(auditRows(ctx.db, 'monitor.update').length, 0);
+
+  // 确认后：类型切换清空断言与心跳，target_version+1。
+  res = await ctx.request('PUT', `/api/v1/monitors/${monitor.id}`, {
+    body: { type: 'tcp', target: '192.0.2.7:8123', confirmTargetChange: true },
+  });
+  assert.equal(res.statusCode, 200, res.payload);
+  assertJsonSuccess(res);
+  const data = json(res).data;
+  assert.equal(data.type, 'tcp');
+  assert.equal(data.status, 'pending');
+  assert.equal(data.assertionCount, 0);
+  assert.deepEqual(data.heartbeats, []);
+  const row = requireRow(
+    ctx,
+    'SELECT type, assertions_json, target_version, status FROM service_monitors WHERE id = ?',
+    monitor.id,
+  );
+  assert.equal(row.type, 'tcp');
+  assert.equal(row.assertions_json, '{}');
+  assert.equal(row.target_version, 3);
+  assert.equal(row.status, 'pending');
+  assert.equal(tableCount(ctx.db, 'service_heartbeats'), 0);
+  const fields = auditDetail(requireAudit(ctx, 'monitor.update')).fields;
+  assert.deepEqual(fields, ['type', 'target']);
+});
+
+test('B4-AC-04 monitors 非法目标：语法/回环/元数据即使带确认也 422 body.target 且不写库', async (t) => {
+  const ctx = await startApp(t);
+  const monitor = seedMonitor(ctx.db, requireKey(ctx), {
+    name: 'illegal-target',
+    type: 'http',
+    target: 'http://192.0.2.7:8123/illegal-old',
+    summary: 'http://192.0.2.7:8123',
+    status: 'up',
+    enabled: true,
+    targetVersion: 2,
+    lastCheckedAt: iso(Date.parse('2026-01-05T11:59:00.000Z')),
+  });
+  seedHeartbeat(ctx.db, monitor.id, { status: 'up' });
+  seedHeartbeat(ctx.db, monitor.id, { status: 'down' });
+  const before = requireRow(
+    ctx,
+    'SELECT target_cipher, target_summary_cipher, target_version, status FROM service_monitors WHERE id = ?',
+    monitor.id,
+  );
+
+  for (const body of [
+    { target: 'not-a-url', confirmTargetChange: true },
+    { target: '   ', confirmTargetChange: true },
+    { target: 'http://127.0.0.1/health', confirmTargetChange: true },
+    { target: 'http://169.254.169.254/latest', confirmTargetChange: true },
+  ]) {
+    const res = await ctx.request('PUT', `/api/v1/monitors/${monitor.id}`, { body });
+    const parsed = assertApiError(res, 422, 'validation_failed');
+    assert.equal(parsed.error.fieldErrors[0].path, 'body.target');
+    const after = requireRow(
+      ctx,
+      'SELECT target_cipher, target_summary_cipher, target_version, status FROM service_monitors WHERE id = ?',
+      monitor.id,
+    );
+    assert.equal(after.target_cipher, before.target_cipher);
+    assert.equal(after.target_summary_cipher, before.target_summary_cipher);
+    assert.equal(after.target_version, 2);
+    assert.equal(after.status, 'up');
+    assert.equal(tableCount(ctx.db, 'service_heartbeats'), 2);
+  }
+
+  // 同类型目标格式非法（即使未带确认）直接 422，不要求确认。
+  const malformed = await ctx.request('PUT', `/api/v1/monitors/${monitor.id}`, {
+    body: { target: 'not-a-url' },
+  });
+  assertApiError(malformed, 422, 'validation_failed');
+  assert.equal(tableCount(ctx.db, 'service_heartbeats'), 2);
+  assert.equal(auditRows(ctx.db, 'monitor.update').length, 0);
+});
+
+test('B4-AC-04 monitors 更新：key 不可用时纯非目标字段更新成功，不触发解密校验', async (t) => {
+  const ctx = await startApp(t, { b4Crypto: { ...KEY_UNAVAILABLE } });
+  const monitor = seedMonitor(ctx.db, requireKey(ctx), {
+    name: 'no-key-update',
+    type: 'http',
+    target: 'http://192.0.2.7:8123/no-key-update',
+    summary: 'http://192.0.2.7:8123',
+    status: 'up',
+    enabled: true,
+    targetVersion: 2,
+  });
+  seedHeartbeat(ctx.db, monitor.id, { status: 'up' });
+
+  const res = await ctx.request('PUT', `/api/v1/monitors/${monitor.id}`, {
+    body: { name: 'no-key-updated' },
+  });
+  assert.equal(res.statusCode, 200, res.payload);
+  assertJsonSuccess(res);
+  assert.equal(json(res).data.name, 'no-key-updated');
+  assert.equal(json(res).data.heartbeats.length, 1);
+  const row = requireRow(
+    ctx,
+    'SELECT name, target_version FROM service_monitors WHERE id = ?',
+    monitor.id,
+  );
+  assert.equal(row.name, 'no-key-updated');
+  assert.equal(row.target_version, 2);
+  assert.equal(tableCount(ctx.db, 'service_heartbeats'), 1);
+});
+
+async function assertPingUnsupportedHttp(ctx: B4Context) {
+  const httpMonitor = seedMonitor(ctx.db, requireKey(ctx), {
+    name: 'ping-upgrade-http',
+    type: 'http',
+    target: 'http://192.0.2.7:8123/ping-upgrade',
+    summary: 'http://192.0.2.7:8123',
+    status: 'up',
+    enabled: true,
+    targetVersion: 2,
+  });
+  seedHeartbeat(ctx.db, httpMonitor.id, { status: 'up' });
+  const res = await ctx.request('PUT', `/api/v1/monitors/${httpMonitor.id}`, {
+    body: { type: 'ping', target: '192.0.2.7', confirmTargetChange: true },
+  });
+  const body = assertApiError(res, 422, 'validation_failed');
+  assert.equal(body.error.fieldErrors[0].path, 'body.type');
+  assert.match(body.error.message, /当前环境不支持 Ping/);
+  const row = requireRow(
+    ctx,
+    'SELECT type, target_version, status FROM service_monitors WHERE id = ?',
+    httpMonitor.id,
+  );
+  assert.equal(row.type, 'http');
+  assert.equal(row.target_version, 2);
+  assert.equal(row.status, 'up');
+  assert.equal(tableCount(ctx.db, 'service_heartbeats'), 1);
+  assert.equal(auditRows(ctx.db, 'monitor.update').length, 0);
+}
+
+async function assertPingUnsupportedSeed(ctx: B4Context) {
+  const pingMonitor = seedMonitor(ctx.db, requireKey(ctx), {
+    name: 'ping-existing-unsupported',
+    type: 'ping',
+    target: '192.0.2.10',
+    summary: '192.0.2.10',
+    status: 'up',
+    enabled: true,
+    targetVersion: 2,
+  });
+  seedHeartbeat(ctx.db, pingMonitor.id, { status: 'up' });
+  const same = await ctx.request('PUT', `/api/v1/monitors/${pingMonitor.id}`, {
+    body: { target: ' 192.0.2.10 ' },
+  });
+  assert.equal(same.statusCode, 200, same.payload);
+  assertJsonSuccess(same);
+  assert.equal(json(same).data.targetSummary, '192.0.2.10');
+  assert.equal(json(same).data.heartbeats.length, 1);
+  const changed = await ctx.request('PUT', `/api/v1/monitors/${pingMonitor.id}`, {
+    body: { target: '192.0.2.11', confirmTargetChange: true },
+  });
+  const body = assertApiError(changed, 422, 'validation_failed');
+  assert.equal(body.error.fieldErrors[0].path, 'body.type');
+  assert.match(body.error.message, /当前环境不支持 Ping/);
+  const row = requireRow(
+    ctx,
+    'SELECT target_version, status FROM service_monitors WHERE id = ?',
+    pingMonitor.id,
+  );
+  assert.equal(row.target_version, 2);
+  assert.equal(row.status, 'up');
+  assert.equal(
+    requireRow(
+      ctx,
+      'SELECT COUNT(*) AS n FROM service_heartbeats WHERE monitor_id = ?',
+      pingMonitor.id,
+    ).n,
+    1,
+  );
+}
+
+test('B4-AC-04 monitors ping 能力不支持：改类型为 Ping 带确认 422 body.type 且不写库', async (t) => {
+  const ctx = await startApp(t, { b4PingCapability: PING_UNSUPPORTED });
+  await assertPingUnsupportedHttp(ctx);
+});
+
+test('B4-AC-04 monitors ping 能力不支持：存量 Ping 改目标 422，等价目标不触发能力检查', async (t) => {
+  const ctx = await startApp(t, { b4PingCapability: PING_UNSUPPORTED });
+  await assertPingUnsupportedSeed(ctx);
+});
+
 test('B4-AC-04 monitors enabled：true/false/同值幂等/非布尔 422', async (t) => {
   const ctx = await startApp(t);
   const checkedAt = iso(Date.parse('2026-01-05T12:00:00.000Z'));

@@ -15,6 +15,8 @@ import { AGENT_REQUEST_TIMEOUT_MS, addUsage, isToolsUnsupported } from './chat-c
 
 const MAX_HISTORY = 24;
 const MAX_MESSAGE_CHARS = 12000;
+/** 工具调用后最终请求失败的固定安全文案：不拼接任何上游异常细节。 */
+const TOOL_FINAL_FAILURE_REPLY = '工具执行完成，但最终回复生成失败，请稍后重试。';
 
 /** 对话条目视图：system/user/assistant/tool 共用同一形状，字段由既有 loop 写入。 */
 type Entry = { role?: unknown; [key: string]: unknown };
@@ -214,9 +216,7 @@ async function requestAgentResponse({
       const fallback = await requestFinalAnswer(conversation, deadline, context);
       return {
         stopReason: 'error',
-        finalText:
-          fallback ||
-          `工具已经执行，但生成最终说明时模型请求失败：${(err as { message?: unknown } | null)?.message}。已生成的提案仍可在下方确认。`,
+        finalText: fallback || TOOL_FINAL_FAILURE_REPLY,
       };
     }
     throw err;
@@ -350,6 +350,7 @@ function runLegacyFallback({
   steps,
   taskKey,
   budget,
+  deadline,
   context,
 }: {
   cleanMessages: Entry[];
@@ -359,6 +360,7 @@ function runLegacyFallback({
   steps: AgentStep[];
   taskKey: string;
   budget: ReturnType<typeof getAiTaskBudget>;
+  deadline: number;
   context: AgentContext;
 }) {
   return runLegacyAiChat({
@@ -369,6 +371,7 @@ function runLegacyFallback({
     steps,
     task: taskKey,
     budget,
+    deadline,
     client: context.client,
     data: context.data,
     clock: context.clock,

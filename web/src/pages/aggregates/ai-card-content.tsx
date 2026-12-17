@@ -3,7 +3,7 @@
  * 本文件只负责内容槽位、健康条与 AI 专属操作，不新造卡壳。
  * 健康为静态判定（资源/行启用 + 有可用密钥 + 目标可唯一定位），不伪造运行时冷却。
  */
-import { KeyRound, Pencil, Trash2, Waypoints } from 'lucide-react';
+import { History, KeyRound, Pencil, Trash2, Waypoints } from 'lucide-react';
 import type { Aggregate, Resource } from '@/pages/aggregates/aggregate-types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -39,6 +39,7 @@ export interface AiCardContentProps {
   onEdit: (aggregate: Aggregate) => void;
   onToggle: (aggregate: Aggregate, enabled: boolean) => void;
   onKeys?: (aggregate: Aggregate) => void;
+  onVersions?: (aggregate: Aggregate) => void;
   toggling?: boolean;
 }
 
@@ -173,7 +174,8 @@ function AiCardLeftActions({
   aggregate,
   onAccess,
   onKeys,
-}: Pick<AiCardContentProps, 'aggregate' | 'onAccess' | 'onKeys'>) {
+  onVersions,
+}: Pick<AiCardContentProps, 'aggregate' | 'onAccess' | 'onKeys' | 'onVersions'>) {
   return (
     <>
       {/* 接入信息弹窗可分别复制 URL 与密钥，卡片不再直接复制受保护链接。 */}
@@ -187,6 +189,16 @@ function AiCardLeftActions({
         data-testid={`action-access-ai-${aggregate.id}`}
       >
         <Waypoints aria-hidden className="size-4" />
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={`版本历史 ${aggregate.name}`}
+        title="版本历史"
+        onClick={() => onVersions?.(aggregate)}
+        data-testid={`action-versions-${aggregate.id}`}
+      >
+        <History aria-hidden className="size-4" />
       </Button>
     </>
   );
@@ -235,6 +247,7 @@ export function AiCardContent({
   onEdit,
   onToggle,
   onKeys,
+  onVersions,
   toggling,
 }: AiCardContentProps) {
   const summary = aiCardSummary(aggregate, resources, resourcesState);
@@ -271,7 +284,14 @@ export function AiCardContent({
       <AiCardMeta aggregate={aggregate} summary={summary} />
       <CardActions
         testId={`card-actions-${aggregate.id}`}
-        left={<AiCardLeftActions aggregate={aggregate} onAccess={onAccess} onKeys={onKeys} />}
+        left={
+          <AiCardLeftActions
+            aggregate={aggregate}
+            onAccess={onAccess}
+            onKeys={onKeys}
+            onVersions={onVersions}
+          />
+        }
         right={<AiCardDangerActions aggregate={aggregate} onDelete={onDelete} onEdit={onEdit} />}
       />
     </>

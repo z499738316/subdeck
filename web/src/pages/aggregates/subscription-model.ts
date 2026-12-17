@@ -11,6 +11,9 @@ import {
 /** 3.0 订阅身份是不变 `id`（sub_…）；`name` 是 Sub-Store 名称，只展示不可改。 */
 export type SubscriptionSummary = SubscriptionView;
 
+export type SubscriptionSourceKind = 'remote' | 'local' | 'merge';
+export type SubscriptionMergeSources = '' | 'localFirst' | 'remoteFirst';
+
 export interface SubscriptionDetail extends SubscriptionSummary {
   url?: string;
   content?: string;
@@ -23,19 +26,79 @@ export interface SubscriptionFormState {
   name: string;
   displayName: string;
   remark: string;
-  source: 'remote' | 'local';
+  /** 显式来源三态；保存时再映射为后端 `source` + `mergeSources`。 */
+  sourceKind: SubscriptionSourceKind;
   url: string;
   content: string;
   ua: string;
   subUserinfo: string;
   noCache: boolean;
   noFlow: boolean;
-  mergeSources: '' | 'localFirst' | 'remoteFirst';
+  mergeSources: SubscriptionMergeSources;
   tags: string;
   process: string;
   tokenEnabled: boolean;
   tokenKind: 'keep' | 'set' | 'clear';
   tokenValue: string;
+}
+
+export function isMergeSources(value: unknown): value is 'localFirst' | 'remoteFirst' {
+  return value === 'localFirst' || value === 'remoteFirst';
+}
+
+export function subscriptionSourceKind(input: {
+  source?: string;
+  mergeSources?: string;
+}): SubscriptionSourceKind {
+  if (input.source === 'local') return 'local';
+  if (isMergeSources(input.mergeSources)) return 'merge';
+  return 'remote';
+}
+
+export function sourceKindLabel(kind: SubscriptionSourceKind): string {
+  if (kind === 'local') return '本地';
+  if (kind === 'merge') return '合并';
+  return '远程';
+}
+
+export function sourceKindTitle(kind: SubscriptionSourceKind, mergeSources?: string): string {
+  if (kind === 'local') return '本地内容';
+  if (kind === 'merge') {
+    return `合并来源（${mergeSources === 'remoteFirst' ? '远程优先' : '本地优先'}）`;
+  }
+  return '远程订阅';
+}
+
+/** 切换三态只改来源与默认优先级，不清空任何已填/已存字段。 */
+export function switchSubscriptionSource(
+  form: SubscriptionFormState,
+  next: SubscriptionSourceKind,
+): SubscriptionFormState {
+  return {
+    ...form,
+    sourceKind: next,
+    mergeSources:
+      next === 'merge' && !isMergeSources(form.mergeSources) ? 'localFirst' : form.mergeSources,
+  };
+}
+
+export type SubscriptionFieldKey =
+  | 'name'
+  | 'displayName'
+  | 'remark'
+  | 'source'
+  | 'url'
+  | 'content'
+  | 'mergeSources'
+  | 'ua'
+  | 'process'
+  | 'token';
+
+export type SubscriptionFieldErrors = Partial<Record<SubscriptionFieldKey, string>>;
+
+export interface SubscriptionValidationResult {
+  errors: string[];
+  fieldErrors: SubscriptionFieldErrors;
 }
 
 export function asSubscriptionSummary(value: unknown): SubscriptionSummary {
@@ -71,22 +134,22 @@ export function summaryTitle(subscription: SubscriptionSummary): string {
 }
 
 export function subscriptionForm(data?: SubscriptionDetail | null): SubscriptionFormState {
+  const mergeSources = isMergeSources(data?.mergeSources) ? data.mergeSources : '';
+  const sourceKind: SubscriptionSourceKind =
+    data?.source === 'local' ? 'local' : mergeSources ? 'merge' : 'remote';
   return {
     name: data?.name ?? '',
     // 现有订阅没有 displayName 时，用内部标识初始化可见名称；表单不再暴露内部字段。
     displayName: data ? data.displayName || data.name : '',
     remark: data?.remark ?? '',
-    source: data?.source === 'local' ? 'local' : 'remote',
+    sourceKind,
     url: data?.url ?? '',
     content: data?.content ?? '',
     ua: data?.ua ?? '',
     subUserinfo: data?.subUserinfo ?? '',
     noCache: data?.noCache === true,
     noFlow: data?.noFlow === true,
-    mergeSources:
-      data?.mergeSources === 'localFirst' || data?.mergeSources === 'remoteFirst'
-        ? data.mergeSources
-        : '',
+    mergeSources,
     tags: (data?.tag || []).join(', '),
     process: JSON.stringify(Array.isArray(data?.process) ? data.process : [], null, 2),
     tokenEnabled: Boolean(data?.hasAccessToken),
@@ -165,14 +228,33 @@ function subscriptionUrlLineErrors(url: string): string[] {
   return errors;
 }
 
-function subscriptionUrlErrors(form: SubscriptionFormState): string[] {
-  const errors: string[] = [];
-  if (form.source === 'remote' && !form.url.trim() && !form.mergeSources) {
-    errors.push('远程订阅必须填写订阅地址');
+type FieldErrorEntry = { field: SubscriptionFieldKey; message: string };
+
+function sourceFieldErrorEntries(form: SubscriptionFormState): FieldErrorEntry[] {
+  const entries: FieldErrorEntry[] = [];
+  if (form.sourceKind === 'remote' && !form.url.trim()) {
+    entries.push({ field: 'url', message: '远程订阅必须填写订阅地址' });
   }
-  if (form.url.length > 64 * 1024) errors.push('订阅地址过长');
-  errors.push(...subscriptionUrlLineErrors(form.url));
-  return errors;
+  if (form.sourceKind === 'merge' && !form.url.trim()) {
+    entries.push({ field: 'url', message: '合并来源必须填写订阅地址' });
+  }
+  if (form.url.length > 64 * 1024) entries.push({ field: 'url', message: '订阅地址过长' });
+  for (const message of subscriptionUrlLineErrors(form.url)) {
+    entries.push({ field: 'url', message });
+  }
+  if (form.sourceKind === 'merge') {
+    if (!form.content.trim()) {
+      entries.push({ field: 'content', message: '合并来源必须填写本地内容' });
+    }
+    if (!isMergeSources(form.mergeSources)) {
+      entries.push({ field: 'mergeSources', message: '合并来源需选择本地优先或远程优先' });
+    }
+  }
+  return entries;
+}
+
+function entriesFor(field: SubscriptionFieldKey, messages: string[]): FieldErrorEntry[] {
+  return messages.map((message) => ({ field, message }));
 }
 
 function subscriptionProcessErrors(form: SubscriptionFormState): string[] {
@@ -205,20 +287,33 @@ function subscriptionClearTokenError(form: SubscriptionFormState, editing: boole
   return [];
 }
 
+export function validateSubscriptionFormFields(
+  form: SubscriptionFormState,
+  editing: boolean,
+  hasStored = false,
+): SubscriptionValidationResult {
+  const entries: FieldErrorEntry[] = [
+    ...entriesFor('name', subscriptionNameErrors(form)),
+    ...entriesFor('displayName', subscriptionDisplayNameErrors(form)),
+    ...entriesFor('remark', subscriptionRemarkErrors(form)),
+    ...sourceFieldErrorEntries(form),
+    ...entriesFor('process', subscriptionProcessErrors(form)),
+    ...entriesFor('token', subscriptionTokenErrors(form, hasStored)),
+    ...entriesFor('token', subscriptionClearTokenError(form, editing)),
+  ];
+  const fieldErrors: SubscriptionFieldErrors = {};
+  for (const entry of entries) {
+    if (!fieldErrors[entry.field]) fieldErrors[entry.field] = entry.message;
+  }
+  return { errors: entries.map((entry) => entry.message), fieldErrors };
+}
+
 export function validateSubscriptionForm(
   form: SubscriptionFormState,
   editing: boolean,
   hasStored = false,
 ): string[] {
-  return [
-    ...subscriptionNameErrors(form),
-    ...subscriptionDisplayNameErrors(form),
-    ...subscriptionRemarkErrors(form),
-    ...subscriptionUrlErrors(form),
-    ...subscriptionProcessErrors(form),
-    ...subscriptionTokenErrors(form, hasStored),
-    ...subscriptionClearTokenError(form, editing),
-  ];
+  return validateSubscriptionFormFields(form, editing, hasStored).errors;
 }
 
 export function buildSubscriptionPayload(
@@ -231,17 +326,19 @@ export function buildSubscriptionPayload(
     .filter(Boolean)
     .slice(0, 100);
   const process = form.process.trim() ? (JSON.parse(form.process) as unknown[]) : [];
+  const mergeSources =
+    form.sourceKind === 'merge' && isMergeSources(form.mergeSources) ? form.mergeSources : '';
   const payload: JsonObject = {
     displayName: form.displayName.trim(),
     remark: form.remark.trim(),
-    source: form.source,
-    url: form.source === 'remote' ? form.url.trim() : '',
-    content: form.source === 'local' ? form.content : '',
+    source: form.sourceKind === 'local' ? 'local' : 'remote',
+    url: form.url.trim(),
+    content: form.content,
     ua: form.ua.trim(),
     subUserinfo: form.subUserinfo.trim(),
     noCache: form.noCache,
     noFlow: form.noFlow,
-    mergeSources: form.mergeSources,
+    mergeSources,
     tag: tags,
     process,
   };

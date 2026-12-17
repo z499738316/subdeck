@@ -9,6 +9,7 @@
 import { HttpError } from '../../../infra/errors.js';
 import { cleanUpstreamKeyName } from '../../../infra/access-log-detail.js';
 import { AiUpstreamError } from '../errors.js';
+import { markAttributionError } from '../attribution-tracker.js';
 import { MAX_BILLING_COST } from '../../../shared/ai/pricing/cost.js';
 import { hasForbiddenTierChar } from '../../../shared/ai/pricing/parser.js';
 import { errText, moduleLogger } from '../../../infra/logger.js';
@@ -106,6 +107,7 @@ export function recordGatewayError(res: unknown, err: unknown, setAccessContext:
       },
     },
   });
+  markAttributionError(err);
 }
 
 const COST_MODES: ReadonlySet<unknown> = new Set([
@@ -243,7 +245,36 @@ interface RecordGatewayUsageInput {
   res?: unknown;
   setAccessContext?: unknown;
   recordUsage?: unknown;
+  accessKeyId?: unknown;
   buildDetail?: (costInfo: unknown) => Record<string, unknown> | null;
+}
+
+function usageRecordInput(
+  aggregate: { id?: unknown },
+  upstreamInfo: { resource?: { id?: unknown } | null } & Record<string, unknown>,
+  usage: GatewayUsageView | null | undefined,
+  detail: GatewayUsageDetail,
+  path: unknown,
+  accessKeyId: unknown,
+) {
+  return {
+    aggregate,
+    resource: upstreamInfo.resource,
+    usage: {
+      inputTokens: usage?.inputTokens || 0,
+      outputTokens: usage?.outputTokens || 0,
+      cacheReadTokens: Number(detail.cache?.read_tokens) || 0,
+      cacheWriteTokens: Number(detail.cache?.creation_tokens) || 0,
+      units: detail.units && typeof detail.units === 'object' ? detail.units : {},
+      estimated: Boolean(detail.usage_estimated),
+      costUnknown: Boolean(detail.cost_unknown),
+    },
+    protocol: upstreamInfo.protocol,
+    path,
+    model: upstreamInfo.model || '',
+    row: upstreamInfo.row || null,
+    accessKeyId,
+  };
 }
 
 export function recordGatewayUsage({
@@ -254,6 +285,7 @@ export function recordGatewayUsage({
   res,
   setAccessContext,
   recordUsage,
+  accessKeyId = null,
   buildDetail = buildCostDetail,
 }: RecordGatewayUsageInput) {
   if (!aggregate?.id || !upstreamInfo?.resource?.id) return;
@@ -265,23 +297,7 @@ export function recordGatewayUsage({
   try {
     if (typeof recordUsage !== 'function') return;
     const record = recordUsage as RecordUsageFn;
-    costInfo = record({
-      aggregate,
-      resource: upstreamInfo.resource,
-      usage: {
-        inputTokens: usage?.inputTokens || 0,
-        outputTokens: usage?.outputTokens || 0,
-        cacheReadTokens: Number(detail.cache?.read_tokens) || 0,
-        cacheWriteTokens: Number(detail.cache?.creation_tokens) || 0,
-        units: detail.units && typeof detail.units === 'object' ? detail.units : {},
-        estimated: Boolean(detail.usage_estimated),
-        costUnknown: Boolean(detail.cost_unknown),
-      },
-      protocol: upstreamInfo.protocol,
-      path,
-      model: upstreamInfo.model || '',
-      row: upstreamInfo.row || null,
-    });
+    costInfo = record(usageRecordInput(aggregate, upstreamInfo, usage, detail, path, accessKeyId));
   } catch {
     /* 计数失败不影响响应；拿不到当次费用结果时不写费用键 */
   }

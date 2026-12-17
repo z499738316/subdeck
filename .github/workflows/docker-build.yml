@@ -28,7 +28,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version: '26.13.0'
+          node-version-file: '.node-version'
           cache: npm
       - name: Build image with temporary test key
         run: |

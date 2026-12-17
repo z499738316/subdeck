@@ -7,6 +7,7 @@
  * 纯入口的依赖边界。待 3.0 聚合域提供纯叶子后改回引用。
  */
 import { normalizeRuleType } from '../legado/rules/index.js';
+import { normalizeSubscriptionNames } from '../b3b/subscription-id.js';
 
 /** 聚合配置视图：只读取公开路径与订阅名需要的字段（其余由调用方原样持有）。 */
 type AggregateConfigView = {
@@ -46,16 +47,5 @@ export function aggregatePublicPath(aggregate: AggregateView): string {
 }
 
 export function aggregateSubscriptionNames(aggregate: AggregateView): string[] {
-  const raw = aggregate?.config?.subscriptions;
-  if (!Array.isArray(raw)) return [];
-  const names: string[] = [];
-  for (const item of raw) {
-    const name =
-      item && typeof item === 'object'
-        ? // 边界：订阅项既有对象形态（{ name }）；只读取既有 name 字段。
-          String((item as { name?: unknown }).name ?? '').trim()
-        : String(item ?? '').trim();
-    if (name && !names.includes(name)) names.push(name);
-  }
-  return names;
+  return normalizeSubscriptionNames(aggregate?.config?.subscriptions);
 }

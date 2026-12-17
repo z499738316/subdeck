@@ -30,7 +30,13 @@ export const monitorApi = {
     request<B4HostListResponse>('hostsList', {
       query: {
         page: params.page as number | undefined,
-        pageSize: (params.pageSize as number | undefined) ?? 200,
+        pageSize: (params.pageSize as number | undefined) ?? 50,
+        q: params.q as string | undefined,
+        group: params.group as string | undefined,
+        status: params.status as 'online' | 'offline' | 'pending' | undefined,
+        tag: params.tag as string | undefined,
+        expiry: params.expiry as 'all' | 'expired' | 'within7d' | 'unset' | undefined,
+        sort: params.sort as 'name' | 'cpu' | 'memory' | 'lastReport' | undefined,
       },
       signal,
     }),

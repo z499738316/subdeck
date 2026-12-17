@@ -4,6 +4,7 @@ import {
   canRotateToken,
   defaultTokenValues,
   isLastActiveToken,
+  isLastActiveTokenFromSummary,
   tokenCreatePayload,
   validateTokenValues,
 } from '@/components/mcp/token-model';
@@ -21,6 +22,13 @@ describe('token model', () => {
     expect(isLastActiveToken([token(1, 'active'), token(2, 'revoked')], token(2, 'revoked'))).toBe(
       false,
     );
+  });
+
+  it('decides the last active token from the full server summary', () => {
+    expect(isLastActiveTokenFromSummary({ active: 1 }, token(1, 'active'))).toBe(true);
+    expect(isLastActiveTokenFromSummary({ active: 2 }, token(1, 'active'))).toBe(false);
+    expect(isLastActiveTokenFromSummary({ active: 1 }, token(1, 'revoked'))).toBe(false);
+    expect(isLastActiveTokenFromSummary(undefined, token(1, 'active'))).toBe(false);
   });
 
   it('only rotates active tokens', () => {

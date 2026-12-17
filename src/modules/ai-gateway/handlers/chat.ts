@@ -4,8 +4,9 @@ import {
   openAiToAnthropicRequest,
 } from '../../../shared/ai/protocol/index.js';
 import type { AiEndpointConfig, AiModelResource, AiOpenAiRequest } from '../../../types/ai.js';
+import { STREAM_IDLE_TIMEOUT_MS } from '../constants.js';
 import { sendOpenAiError } from '../errors.js';
-import { upstreamRedactValues } from '../http.js';
+import { runtimeTimeout, upstreamRedactValues } from '../http.js';
 import { captureUpstreamRequestId, createUsageMetrics } from '../protocol/metrics.js';
 import { createReportOnce } from '../protocol/report-once.js';
 import { normalizeClientModel } from '../routing/candidates.js';
@@ -61,6 +62,7 @@ interface ChatStreamContext {
   secrets: string[];
   metrics: UsageMetrics;
   wire: unknown;
+  idleMs: number;
 }
 
 interface ChatReportOptions {
@@ -100,6 +102,7 @@ interface StreamPassthroughOptions {
   secrets?: string[];
   includeUsage?: boolean;
   metrics?: UsageMetrics | null;
+  idleMs?: number;
 }
 
 interface StreamAnthropicToOpenAiOptions extends StreamPassthroughOptions {
@@ -166,8 +169,18 @@ function validateChatRequest(
 
 /** 按上游协议选择流式实现；OpenAI 入站始终输出 Chat Completions chunk。 */
 async function streamChatResponse(context: ChatStreamContext) {
-  const { response, res, body, model, includeUsage, signal, redactValues, secrets, metrics } =
-    context;
+  const {
+    response,
+    res,
+    body,
+    model,
+    includeUsage,
+    signal,
+    redactValues,
+    secrets,
+    metrics,
+    idleMs,
+  } = context;
   if (context.wire === 'openai') {
     await streamOpenAiPassthroughSeam(response, res, {
       signal,
@@ -175,6 +188,7 @@ async function streamChatResponse(context: ChatStreamContext) {
       secrets,
       includeUsage,
       metrics,
+      idleMs,
     });
     return;
   }
@@ -186,6 +200,7 @@ async function streamChatResponse(context: ChatStreamContext) {
     redactValues,
     secrets,
     metrics,
+    idleMs,
   });
 }
 
@@ -237,6 +252,7 @@ async function forwardChatUpstream(context: ChatForwardContext) {
   const includeUsage = body.stream_options?.include_usage === true;
 
   const report = chatReport({ res, stream, metrics, body, onUsage, model, upstreamModel });
+  let failed = false;
   try {
     if (stream) {
       await streamChatResponse({
@@ -250,6 +266,7 @@ async function forwardChatUpstream(context: ChatForwardContext) {
         secrets,
         metrics,
         wire,
+        idleMs: runtimeTimeout(runtime, 'streamIdle', STREAM_IDLE_TIMEOUT_MS),
       });
     } else {
       await sendOpenAiNonStreamingSeam(response, resource, res, {
@@ -260,8 +277,11 @@ async function forwardChatUpstream(context: ChatForwardContext) {
         upstreamWire: wire,
       });
     }
+  } catch (err) {
+    failed = true;
+    throw err;
   } finally {
-    report();
+    if (!failed) report();
   }
 }
 

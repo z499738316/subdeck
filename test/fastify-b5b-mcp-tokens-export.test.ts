@@ -254,3 +254,24 @@ test('B5b-AC-03 export：JSON 无文件名/明文确认/格式与目标校验/To
   assert.equal(ccswitch.status, 200);
   assert.equal(ccswitch.json.data.format, 'ccswitch');
 });
+
+test('W3-1 MCP Token 列表：服务端 q 搜索与分页 total', async (t: TestContext) => {
+  const ctx = await setup(t);
+  for (const name of ['Alpha Token', 'Beta Token', 'Gamma Token']) {
+    const created = await createToken(ctx, '/api/v1/mcp/tokens', { name });
+    assert.equal(created.status, 201, created.text);
+  }
+  const first = await ctx.request('GET', '/api/v1/mcp/tokens?pageSize=2&page=1');
+  assert.equal(first.status, 200, first.text);
+  assert.equal(first.json.pagination.total, 3);
+  assert.equal(first.json.data.length, 2);
+  const second = await ctx.request('GET', '/api/v1/mcp/tokens?pageSize=2&page=2');
+  assert.equal(second.json.data.length, 1);
+  assert.equal(second.json.pagination.total, 3);
+  const search = await ctx.request('GET', '/api/v1/mcp/tokens?q=beta');
+  assert.equal(search.json.pagination.total, 1);
+  assert.equal(search.json.data[0].name, 'Beta Token');
+  assert.equal(search.json.meta.summary.active, 3);
+  const tooLong = await ctx.request('GET', `/api/v1/mcp/tokens?q=${'x'.repeat(101)}`);
+  assert.equal(tooLong.status, 422);
+});

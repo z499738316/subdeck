@@ -66,7 +66,7 @@ describe('read-only preset', () => {
       makeTool({ name: 'list_items' }),
       makeTool({ name: 'update_item' }),
       makeTool({ name: 'fetch_remote', riskKind: 'read', available: false }),
-      makeTool({ name: 'web_search', riskKind: 'network' }),
+      makeTool({ name: 'fetch_url', riskKind: 'network' }),
     ];
     const result = buildReadOnlyPreset(tools);
     expect(result.draft).toEqual({
@@ -74,7 +74,7 @@ describe('read-only preset', () => {
       list_items: true,
       update_item: false,
       fetch_remote: true,
-      web_search: false,
+      fetch_url: false,
     });
     expect(result.declared).toBe(2);
     expect(result.inferred).toBe(1);

@@ -126,11 +126,78 @@ export interface ScopeDraft {
   scopeGroup: string;
 }
 
-export function scopeError(scope: ScopeDraft): string | null {
-  if (scope.scopeType === 'monitors' && scope.scopeMonitorIds.length === 0) {
-    return '请选择至少一个服务';
+export interface ScopePreparation {
+  scope: ScopeDraft;
+  missingCount: number;
+  retainedCount: number;
+  /** 编辑态原保存即为已不可用的空 monitors 范围（全部关联监控删除后已保存）。 */
+  persistedUnavailable: boolean;
+}
+
+/**
+ * 编辑态范围准备（02-ui §2.5）：以当前监控列表为准剔除已删除监控 ID，
+ * 并统计原关联中的缺失数量；非指定服务范围不涉及缺失统计。
+ */
+export function prepareScope(
+  original: ScopeDraft,
+  monitors: readonly Pick<MonitorItem, 'id'>[],
+): ScopePreparation {
+  if (original.scopeType !== 'monitors') {
+    return {
+      scope: { ...original, scopeMonitorIds: [...original.scopeMonitorIds] },
+      missingCount: 0,
+      retainedCount: 0,
+      persistedUnavailable: false,
+    };
   }
-  if (scope.scopeType === 'group' && !scope.scopeGroup) return '请选择分组';
+  const existing = new Set(monitors.map((monitor) => monitor.id));
+  const originalIds = [...new Set(original.scopeMonitorIds)];
+  if (originalIds.length === 0) {
+    return {
+      scope: { ...original, scopeMonitorIds: [] },
+      missingCount: 0,
+      retainedCount: 0,
+      persistedUnavailable: true,
+    };
+  }
+  const retained = originalIds.filter((id) => existing.has(id));
+  return {
+    scope: { ...original, scopeMonitorIds: retained },
+    missingCount: originalIds.filter((id) => !existing.has(id)).length,
+    retainedCount: retained.length,
+    persistedUnavailable: false,
+  };
+}
+
+/** 提交范围只保留当前仍存在的监控 ID。 */
+export function existingMonitorIds(
+  ids: readonly number[],
+  monitors: readonly Pick<MonitorItem, 'id'>[],
+): number[] {
+  const existing = new Set(monitors.map((monitor) => monitor.id));
+  return [...new Set(ids)].filter((id) => existing.has(id));
+}
+
+export interface ScopeValidationOptions {
+  /** 编辑态原关联监控全部缺失且用户未改范围时，允许空范围提交其他字段。 */
+  allowEmptyDeleted?: boolean;
+  /** 当前分组列表；提供时校验分组仍存在。 */
+  groups?: readonly string[];
+}
+
+export function scopeError(scope: ScopeDraft, options: ScopeValidationOptions = {}): string | null {
+  if (scope.scopeType === 'monitors') {
+    if (scope.scopeMonitorIds.length === 0 && !options.allowEmptyDeleted) {
+      return '请选择至少一个服务';
+    }
+    return null;
+  }
+  if (scope.scopeType === 'group') {
+    if (!scope.scopeGroup) return '请选择分组';
+    if (options.groups && !options.groups.includes(scope.scopeGroup)) {
+      return '分组不存在，请重新选择';
+    }
+  }
   return null;
 }
 

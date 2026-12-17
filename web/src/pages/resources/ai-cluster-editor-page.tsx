@@ -24,6 +24,8 @@ import {
 import { Switch } from '@/components/ui/switch';
 import type { ResourceAi } from '@/lib/contracts/generated';
 import { formTypeSummary } from './ai-model/form-models';
+import { ttsNeedsProviderReconfig } from './ai-model/tts-reconfig';
+import { SaveConflictDialog } from './editor/save-conflict-dialog';
 import { BasicTab } from './ai-cluster/basic-tab';
 import { MappingTab } from './ai-cluster/mapping-tab';
 import { mappingIssues } from './ai-cluster/mapping-actions';
@@ -51,10 +53,11 @@ import type { ResourceEditorPageProps } from './types';
 
 function basicTabBadge(editor: ClusterEditor) {
   if (!clusterConnectionView(editor).incomplete) return null;
+  const needsReconfig = ttsNeedsProviderReconfig(editor.values).needsReconfig;
   return (
     <>
       <span aria-hidden className="size-1.5 rounded-full bg-warn" />
-      <span className="sr-only">配置不完整</span>
+      <span className="sr-only">{needsReconfig ? '需重新配置 provider' : '配置不完整'}</span>
     </>
   );
 }
@@ -161,16 +164,21 @@ function ClusterMoreMenu({
 }
 
 function ClusterEnabledSwitch({ editor }: { editor: ClusterEditor }) {
+  const savedReconfig = ttsNeedsProviderReconfig(editor.savedResource.ai).needsReconfig;
+  const disabled = savedReconfig && !editor.savedResource.enabled;
   return (
     <>
       <span className="text-label text-text-soft max-lg:sr-only">模型启用</span>
       <Switch
-        aria-label="模型启用"
+        aria-label={disabled ? '模型启用（需先配置 TTS 上游供应商）' : '模型启用'}
+        title={disabled ? '需先配置并保存 TTS 上游供应商，再手动启用' : undefined}
         data-testid="cluster-enabled"
+        disabled={disabled}
         checked={editor.values.enabled}
-        onCheckedChange={(value) =>
-          editor.form.setValue('enabled', value, { shouldDirty: true, shouldValidate: true })
-        }
+        onCheckedChange={(value) => {
+          if (disabled) return;
+          editor.form.setValue('enabled', value, { shouldDirty: true, shouldValidate: true });
+        }}
       />
     </>
   );
@@ -249,7 +257,7 @@ function ClusterBanners({ editor }: { editor: ClusterEditor }) {
   );
 }
 
-function ClusterSaveError({ editor, onReload }: { editor: ClusterEditor; onReload: () => void }) {
+function ClusterSaveError({ editor }: { editor: ClusterEditor }) {
   if (!editor.saveError) return null;
   return (
     <div
@@ -258,11 +266,6 @@ function ClusterSaveError({ editor, onReload }: { editor: ClusterEditor; onReloa
       className="flex flex-wrap items-center gap-2 rounded-sm border border-danger/40 bg-danger-soft px-3 py-2"
     >
       <p className="min-w-0 flex-1 text-meta text-danger">保存失败：{editor.saveError}</p>
-      {editor.conflict ? (
-        <Button variant="secondary" size="sm" onClick={onReload} data-testid="cluster-save-reload">
-          重新加载
-        </Button>
-      ) : null}
     </div>
   );
 }
@@ -345,6 +348,30 @@ interface ClusterOverlaysProps {
   setDeleteIndex: (index: number | null) => void;
 }
 
+function ClusterSaveConflictDialog({ editor }: { editor: ClusterEditor }) {
+  const conflict = editor.conflict;
+  return (
+    <SaveConflictDialog
+      open={Boolean(conflict)}
+      onOpenChange={(next) => {
+        if (!next) editor.dismissConflict();
+      }}
+      localRevision={conflict?.localRevision ?? editor.resource.revision}
+      serverResource={conflict?.serverResource ?? null}
+      serverLoading={conflict?.serverLoading ?? false}
+      serverError={conflict?.serverError ?? null}
+      serverDeleted={conflict?.serverDeleted ?? false}
+      reconflictedFrom={conflict?.reconflictedFrom ?? null}
+      reloading={conflict?.reloading ?? false}
+      saveError={conflict?.saveError ?? null}
+      saving={editor.saving}
+      onReload={() => void editor.reloadConflict()}
+      onOverwrite={() => void editor.overwrite()}
+      onRetryServer={() => void editor.retryConflict()}
+    />
+  );
+}
+
 /** 页面弹窗/抽屉集合：不进入 shell，位置与回调与 1a 一致。 */
 function ClusterOverlays({
   editor,
@@ -384,6 +411,7 @@ function ClusterOverlays({
         reloadOpen={open('reload')}
         setReloadOpen={onOpenChange('reload')}
       />
+      <ClusterSaveConflictDialog editor={editor} />
       <DirtyGuardDialog
         open={editor.guard.open}
         onStay={editor.guard.stay}
@@ -416,7 +444,7 @@ export default function AiClusterEditorPage({ resource, reload }: ResourceEditor
         }
         messages={
           <>
-            <ClusterSaveError editor={editor} onReload={() => setDialog('reload')} />
+            <ClusterSaveError editor={editor} />
             <FormErrorSummary
               errors={editor.summaryErrors}
               onNavigate={editor.goToField}

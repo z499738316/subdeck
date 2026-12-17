@@ -257,7 +257,9 @@ function chatErrorMessage(error: unknown): string {
 }
 
 export function isAbortError(error: unknown): boolean {
-  return error instanceof Error && error.name === 'AbortError';
+  if (error instanceof Error && error.name === 'AbortError') return true;
+  const view = error as { code?: unknown } | null | undefined;
+  return view?.code === 'aborted';
 }
 
 export function lastUserIndex(messages: ChatMessage[]): number {

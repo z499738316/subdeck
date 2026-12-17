@@ -80,6 +80,7 @@ function baseProps(): ListProps {
     },
     onRetry: vi.fn(),
     onClear: vi.fn(),
+    onPageChange: vi.fn(),
   };
 }
 
@@ -187,18 +188,65 @@ it('空态不渲染重复新建入口，指引右上角 + 新建', async () => {
   expect(filtered.querySelector('[data-testid="action-create-first-resource"]')).toBeNull();
 });
 
-it('只有订阅卡命中时仍渲染共享栅格而不是空态', async () => {
+it('成功且有数据时在列表下方渲染统一分页控件', async () => {
+  const onPageChange = vi.fn();
   const container = await renderList({
-    items: [],
-    subscriptions: {
-      cards: <article data-testid="sub-card-stub" className="sd-card" />,
-      count: 1,
-      hasItems: true,
-    },
+    items: [resource],
+    pagination: { page: 1, pageSize: 50, total: 120, totalPages: 3 },
+    onPageChange,
   });
-  expect(container.querySelector('[data-testid="state-empty"]')).toBeNull();
-  expect(container.querySelector('[data-testid="resources-grid"]')).not.toBeNull();
-  expect(container.querySelector('[data-testid="sub-card-stub"]')).not.toBeNull();
+  const nav = container.querySelector('[data-testid="list-pagination"]');
+  expect(nav).not.toBeNull();
+  expect(nav?.textContent).toContain('共 120 个 · 第 1/3 页 · 每页 50 个');
+  expect(container.querySelector('[data-testid="list-pagination-prev"]')).toBeDisabled();
+  const next = container.querySelector<HTMLButtonElement>('[data-testid="list-pagination-next"]');
+  expect(next).not.toBeNull();
+  expect(next).toBeEnabled();
+  await act(async () => {
+    next?.click();
+  });
+  expect(onPageChange).toHaveBeenCalledWith(2);
+});
+
+it('单页只显示计数行，末页禁用下一页，上一页可返回', async () => {
+  const single = await renderList({
+    items: [resource],
+    pagination: { page: 1, pageSize: 50, total: 3, totalPages: 1 },
+  });
+  const nav = single.querySelector('[data-testid="list-pagination"]');
+  expect(nav?.textContent).toContain('共 3 个 · 每页 50 个');
+  expect(nav?.textContent).not.toContain('第 1/1 页');
+  expect(single.querySelector('[data-testid="list-pagination-prev"]')).toBeNull();
+  expect(single.querySelector('[data-testid="list-pagination-next"]')).toBeNull();
+  while (mounted.length) mounted.pop()?.();
+
+  const onPageChange = vi.fn();
+  const last = await renderList({
+    items: [resource],
+    pagination: { page: 3, pageSize: 50, total: 120, totalPages: 3 },
+    onPageChange,
+  });
+  const prev = last.querySelector<HTMLButtonElement>('[data-testid="list-pagination-prev"]');
+  expect(last.querySelector('[data-testid="list-pagination-next"]')).toBeDisabled();
+  expect(prev).toBeEnabled();
+  await act(async () => {
+    prev?.click();
+  });
+  expect(onPageChange).toHaveBeenCalledWith(2);
+});
+
+it('加载/错误/空态不渲染分页控件', async () => {
+  const pagination = { page: 1, pageSize: 50, total: 120, totalPages: 3 };
+  const loading = await renderList({ loading: true, pagination });
+  expect(loading.querySelector('[data-testid="list-pagination"]')).toBeNull();
+  while (mounted.length) mounted.pop()?.();
+
+  const error = await renderList({ error: new Error('boom'), pagination });
+  expect(error.querySelector('[data-testid="list-pagination"]')).toBeNull();
+  while (mounted.length) mounted.pop()?.();
+
+  const empty = await renderList({ pagination: { ...pagination, total: 0, totalPages: 1 } });
+  expect(empty.querySelector('[data-testid="list-pagination"]')).toBeNull();
 });
 
 describe('ResourcesPageList views', () => {
@@ -318,13 +366,11 @@ describe('ResourcesPageList AI 卡片统计', () => {
         baseUrl: 'https://api.example.com',
         model: 'glm-4.6',
         modelType: 'chat',
-        capabilities: ['text'],
         typeConfig: {},
         limits: {},
         auth: 'auto',
-        thinkingPolicy: '',
+        thinkingPolicy: 'auto',
         hasKey: true,
-        budget: {},
         pricing: {},
       },
     };

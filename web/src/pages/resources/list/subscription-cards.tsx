@@ -1,8 +1,10 @@
 import type { CSSProperties, ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { Pencil, Radar, RadioTower, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
+import { Alert } from '@/pages/aggregates/ui-bits';
 import {
   CardActions,
   CardDescLines,
@@ -18,6 +20,11 @@ import { StatusChip } from '@/components/common/status-chip';
 import { ResourceCardGrid } from '@/components/common/resource-card-grid';
 import { cardEntryStyle } from '@/components/common/card-entry';
 import { TypeBadge } from '@/components/common/type-badge';
+import {
+  sourceKindLabel,
+  sourceKindTitle,
+  subscriptionSourceKind,
+} from '@/pages/aggregates/subscription-model';
 import { useListBackState } from '@/app/use-list-back-state';
 import { formatRelative } from '@/lib/format';
 import { errorMessage } from '@/lib/errors';
@@ -42,14 +49,39 @@ export interface ResourceListSubscriptionSection {
   hasItems: boolean;
   /** 加载/失败提示（资源未加载完时不展示）。 */
   status?: ReactNode;
+  /** 列表顶部横幅（引擎不可用本地降级提示）。 */
+  banner?: ReactNode;
+}
+
+/** 引擎不可达时列表顶部提示；有订阅数据且 engineReady=false 才显示。 */
+export function SubscriptionEngineBanner({
+  view,
+}: {
+  view: { engineReady: boolean; items: SubscriptionCheckView[] } | null | undefined;
+}) {
+  if (!view || view.engineReady || !view.items.length) return null;
+  return (
+    <Alert
+      tone="warn"
+      title="订阅引擎不可用"
+      actions={
+        <Button asChild variant="secondary" size="sm" className="max-md:w-full">
+          <Link to="/settings?section=service">去设置检查</Link>
+        </Button>
+      }
+    >
+      启停与删除只在本地生效；编辑需等引擎恢复。
+    </Alert>
+  );
 }
 
 function SubscriptionBadges({ item }: { item: SubscriptionCheckView }) {
+  const kind = subscriptionSourceKind(item);
   return (
     <>
       <TypeBadge
-        code={item.source === 'local' ? 'local' : 'remote'}
-        label={item.source === 'local' ? '本地' : '远程'}
+        code={sourceKindTitle(kind, item.mergeSources)}
+        label={sourceKindLabel(kind)}
         mono={false}
         className="shrink-0 overflow-hidden"
       />
@@ -112,7 +144,9 @@ function SubscriptionCardActionBar({
 
 /** 标识行：IconPod 40 + 显示名 + host；无 host 不展示内部标识。 */
 function SubscriptionIdentity({ item, title }: { item: SubscriptionCheckView; title: string }) {
-  const path = item.host || (item.source === 'local' ? '本地订阅' : '远程订阅');
+  const kind = subscriptionSourceKind(item);
+  const path =
+    kind === 'local' ? '本地订阅' : item.host || (kind === 'merge' ? '合并来源' : '远程订阅');
   return (
     <CardIdentity
       icon={<IconPod kind="substore" size={40} icon={RadioTower} />}
@@ -170,6 +204,8 @@ export function SubscriptionCard({
 }) {
   const title = item.displayName || item.name;
   const lastSuccess = formatRelative(item.lastSuccessAt);
+  const kind = subscriptionSourceKind(item);
+  const mergeLabel = kind === 'merge' ? sourceKindTitle(kind, item.mergeSources) : '';
   const actions = useSubscriptionCardActions(item);
   return (
     <>
@@ -195,7 +231,10 @@ export function SubscriptionCard({
           }
         />
         <SubscriptionIdentity item={item} title={title} />
-        <CardDescLines title={`最近成功 ${lastSuccess}`}>
+        <CardDescLines
+          title={mergeLabel ? `${mergeLabel} · 最近成功 ${lastSuccess}` : `最近成功 ${lastSuccess}`}
+        >
+          {mergeLabel ? <span className="block truncate">{mergeLabel}</span> : null}
           <span className="block truncate">最近成功 {lastSuccess}</span>
         </CardDescLines>
         <SubscriptionFactsView item={item} />

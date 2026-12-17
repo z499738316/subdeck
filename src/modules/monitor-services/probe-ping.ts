@@ -32,6 +32,7 @@ export interface PingRunnerInput {
   ip: string;
   family: unknown;
   timeoutMs: number;
+  signal?: AbortSignal | null;
 }
 
 export interface PingRunnerResult {
@@ -56,6 +57,7 @@ export interface ProbeResult {
 interface ProbePingOptions {
   timeoutMs?: number;
   deps?: Record<string, unknown>;
+  signal?: AbortSignal | null;
   [key: string]: unknown;
 }
 
@@ -160,8 +162,18 @@ function classifyPingFailure(err: unknown, stderr: unknown): string {
 export function createDefaultPingRunner({
   execFileImpl = execFile,
 }: { execFileImpl?: unknown } = {}): PingRunner {
-  return function runPing({ binary, ip, family, timeoutMs }: PingRunnerInput): Promise<unknown> {
+  return function runPing({
+    binary,
+    ip,
+    family,
+    timeoutMs,
+    signal = null,
+  }: PingRunnerInput): Promise<unknown> {
     return new Promise((resolve) => {
+      if (signal?.aborted) {
+        resolve({ ok: false, errorType: 'aborted' });
+        return;
+      }
       // 边界：注入 execFile 为兼容签名桩；binary 由调用方解析为已校验路径字符串。
       const exec = execFileImpl as ExecFileFn;
       const waitSeconds = Math.max(1, Math.ceil(timeoutMs / 1000));
@@ -177,8 +189,13 @@ export function createDefaultPingRunner({
           maxBuffer: 64 * 1024,
           encoding: 'utf8',
           killSignal: 'SIGKILL',
+          ...(signal ? { signal } : {}),
         },
         (err, stdout, stderr) => {
+          if (signal?.aborted) {
+            resolve({ ok: false, errorType: 'aborted' });
+            return;
+          }
           if (err) {
             const errorType = classifyPingFailure(err, stderr);
             resolve(
@@ -251,22 +268,30 @@ export function ensurePingCapability(deps: Record<string, unknown> = {}): Promis
   return capabilityPending;
 }
 
-/** 单次 Ping 尝试。能力不可用返回 { unsupported: true }，不产生 up/down。 */
-export async function probePing(target: unknown, options: ProbeOptions = {}): Promise<ProbeResult> {
-  // 边界：调用方选项为 plain object（{timeoutMs, deps}）；字段按既有默认值读取。
-  const opts = options as ProbePingOptions;
-  const timeoutMs = opts.timeoutMs === undefined ? 10_000 : opts.timeoutMs;
-  const deps = opts.deps || {};
-  const state = (deps.capability || capability) as PingCapability | null | undefined;
-  if (!state?.supported) return unsupported();
-  const parsed = parsePingTarget(target);
-  if (!parsed.ok) return failure('invalid_target');
-  const deadline = nowMs(deps) + timeoutMs;
-  const resolved = await revalidateTarget('ping', parsed.canonical, {
-    resolver: deps.resolver,
-    timeoutMs,
+function withAbort<T>(promise: Promise<T>, signal: AbortSignal | null): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted)
+    return Promise.reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
   });
-  if (!resolved.ok) return failure(resolved.errorType);
+}
+
+/** 单次 Ping 尝试。能力不可用返回 { unsupported: true }，不产生 up/down。 */
+function resolveProbeBinary(deps: Record<string, unknown>): string | null {
   const resolveBinary = deps.resolveBinary as (() => unknown) | undefined;
   const isUsable =
     (deps.isUsableBinary as ((binary: string) => boolean) | undefined) || defaultIsUsableBinary;
@@ -276,25 +301,10 @@ export async function probePing(target: unknown, options: ProbeOptions = {}): Pr
       : resolveBinary
         ? resolveBinary()
         : resolvePingBinary(isUsable);
-  if (!binary) return unsupported();
-  const remaining = deadline - nowMs(deps);
-  if (remaining <= 0) return failure('timeout');
-  const address = resolved.addresses[0];
-  const runner =
-    (deps.pingRunner as PingRunner | undefined) ||
-    createDefaultPingRunner({ execFileImpl: deps.execFileImpl });
-  let result: unknown;
-  try {
-    result = await runner({
-      binary,
-      ip: address.address,
-      family: address.family || familyOf(address.address),
-      timeoutMs: remaining,
-    });
-  } catch (err) {
-    return failure(classifyError(err));
-  }
-  const outcome = result as PingRunnerResult | null | undefined;
+  return binary ? String(binary) : null;
+}
+
+function mapPingOutcome(outcome: PingRunnerResult | null | undefined): ProbeResult {
   if (outcome?.unsupported) return unsupported();
   if (outcome?.ok) {
     return {
@@ -310,4 +320,50 @@ export async function probePing(target: unknown, options: ProbeOptions = {}): Pr
     };
   }
   return failure((outcome?.errorType || 'unknown') as string);
+}
+
+/** 单次 Ping 尝试。能力不可用返回 { unsupported: true }，不产生 up/down。 */
+export async function probePing(target: unknown, options: ProbeOptions = {}): Promise<ProbeResult> {
+  const opts = options as ProbePingOptions;
+  const timeoutMs = opts.timeoutMs === undefined ? 10_000 : opts.timeoutMs;
+  const deps = opts.deps || {};
+  const signal = opts.signal instanceof AbortSignal ? opts.signal : null;
+  if (signal?.aborted) return failure('aborted');
+  const state = (deps.capability || capability) as PingCapability | null | undefined;
+  if (!state?.supported) return unsupported();
+  const parsed = parsePingTarget(target);
+  if (!parsed.ok) return failure('invalid_target');
+  const deadline = nowMs(deps) + timeoutMs;
+  const resolved = await revalidateTarget('ping', parsed.canonical, {
+    resolver: deps.resolver,
+    timeoutMs,
+    signal,
+  });
+  if (signal?.aborted) return failure('aborted');
+  if (!resolved.ok) return failure(resolved.errorType);
+  const binary = resolveProbeBinary(deps);
+  if (!binary) return unsupported();
+  const remaining = deadline - nowMs(deps);
+  if (remaining <= 0) return failure('timeout');
+  const address = resolved.addresses[0];
+  const runner =
+    (deps.pingRunner as PingRunner | undefined) ||
+    createDefaultPingRunner({ execFileImpl: deps.execFileImpl });
+  try {
+    const result = await withAbort(
+      runner({
+        binary,
+        ip: address.address,
+        family: address.family || familyOf(address.address),
+        timeoutMs: remaining,
+        signal,
+      }),
+      signal,
+    );
+    if (signal?.aborted) return failure('aborted');
+    return mapPingOutcome(result as PingRunnerResult | null | undefined);
+  } catch (err) {
+    if (signal?.aborted) return failure('aborted');
+    return failure(classifyError(err));
+  }
 }

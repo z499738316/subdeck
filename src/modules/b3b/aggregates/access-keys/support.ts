@@ -3,6 +3,7 @@ import { HttpError } from '../../../../infra/errors.js';
 import { buildAggregateLink } from '../links.js';
 import type { LinkOptionsInput } from '../links.js';
 import { LEGACY_KEY_NAME, maskSecret } from './model.js';
+import type { AccessKeyRow, QuotaValue } from './model.js';
 import type {
   AccessKeyRepository,
   AggregateKeyRow,
@@ -10,7 +11,7 @@ import type {
   KeyInsertRow,
 } from './repository.js';
 import type { B3bCrypto } from '../../crypto.js';
-import type { AccessKeyRow } from './model.js';
+import type { AiBudgetValue } from '../../../../types/ai.js';
 
 export interface AccessKeyQuotaState {
   forget?(keyId: number): unknown;
@@ -73,19 +74,6 @@ export function digestOf(ctx: AccessKeyContext, value: unknown): string {
   }
 }
 
-export function refreshMirror(ctx: AccessKeyContext, aggregateId: unknown): void {
-  const row = ctx.repository.firstEnabledRow(aggregateId);
-  let value = null;
-  if (row) {
-    try {
-      value = ctx.crypto.decryptSecret(row.key_cipher);
-    } catch {
-      value = null;
-    }
-  }
-  ctx.repository.setLegacyMirror(aggregateId, value);
-}
-
 /**
  * 清理网关配额层中该密钥的窗口/并发状态（内存）。
  * 未接线（纯 b3b 装配）或清理异常不阻塞管理操作。
@@ -144,18 +132,25 @@ export function keyUrl(
   }).url;
 }
 
+export interface KeyAuditExtras {
+  quota?: QuotaValue | null;
+  /** 仅当限额实际变化时传入；null 表示清除（必须显式区分“未记录”）。 */
+  budget?: AiBudgetValue | null;
+}
+
 export function auditKey(
   row: AccessKeyRow,
   aggregate: { kind?: unknown },
   fields: string[],
-  extra: unknown = null,
+  extras: KeyAuditExtras = {},
 ): Record<string, unknown> {
   return {
     keyId: Number(row.id),
     keyName: String(row.name || ''),
     aggregateKind: aggregate.kind,
     fields,
-    ...(extra && typeof extra === 'object' ? { quota: extra } : {}),
+    ...(extras.quota && typeof extras.quota === 'object' ? { quota: extras.quota } : {}),
+    ...(Object.prototype.hasOwnProperty.call(extras, 'budget') ? { budget: extras.budget } : {}),
   };
 }
 

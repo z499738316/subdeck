@@ -45,8 +45,8 @@ interface FormatsState {
 /** 格式列表来自聚合列表 meta；与聚合页共享同一 query 缓存。 */
 function useSubstoreFormats(open: boolean): FormatsState {
   const query = useQuery({
-    queryKey: queryKeys.aggregates,
-    queryFn: () => api.aggregates(),
+    queryKey: queryKeys.aggregatesList({ pageSize: 200 }),
+    queryFn: () => api.aggregates({ pageSize: 200 }),
     enabled: open,
     staleTime: 60_000,
   });

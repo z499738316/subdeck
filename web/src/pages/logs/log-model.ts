@@ -1,10 +1,17 @@
 import type {
   AccessLogsResponse,
+  AiUsageKeysResponse,
   AiUsageResponse,
   AuditLogsResponse,
   NotificationDeliveryListResponse,
 } from '@/lib/contracts/generated';
 import type { JsonObject } from '@/lib/types';
+import {
+  KEY_USAGE_PAGE_SIZE,
+  type AiKeyUsageData,
+  type AiKeyUsageMeta,
+  type AiKeyUsageRow,
+} from './ai-key-usage-model';
 import { num, optNumber, optText, record, records, text } from './logs-util';
 import { parseUnits, type AiUnitTotals } from './traffic-model';
 
@@ -33,6 +40,7 @@ export interface AccessLog {
   channelName: string;
   accessKeyId: number | null;
   accessKeyName: string;
+  accessKeyMask: string;
   detail: JsonObject;
 }
 
@@ -153,6 +161,12 @@ export interface AiBudgetRow {
   status: string;
   lastAlertAt: string;
   prediction: AiBudgetPrediction | null;
+  aggregateId?: number | null;
+  aggregateName?: string;
+  keyId?: number | null;
+  keyName?: string;
+  keyMask?: string;
+  keyEnabled?: boolean;
 }
 
 export interface AiUsageData {
@@ -197,13 +211,14 @@ function parseAccessItem(value: JsonObject): AccessLog {
     // 契约已从 detail 提升到行字段；老响应只在 detail 里有时兜底解析。
     accessKeyId: positiveId(value.accessKeyId) ?? positiveId(detail.access_key_id),
     accessKeyName: text(value.accessKeyName) || text(detail.access_key_name),
+    accessKeyMask: text(value.accessKeyMask) || text(detail.access_key_mask),
     detail,
   };
 }
 
-/** 「名称 (#id)」；只有名称或只有 id 时只显示存在的部分。 */
-export function accessKeyLabel(id: number | null, name: string): string {
-  if (id && name) return `${name} (#${id})`;
+/** 「名称 (#id) · 掩码」；缺失掩码只显示名称与 id，无 id 只显示名称。 */
+export function accessKeyLabel(id: number | null, name: string, mask = ''): string {
+  if (id && name) return mask ? `${name} (#${id}) · ${mask}` : `${name} (#${id})`;
   return name || (id ? `#${id}` : '');
 }
 
@@ -362,6 +377,18 @@ function parsePrediction(value: unknown): AiBudgetPrediction | null {
   };
 }
 
+function hasOwnField(value: JsonObject, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(value, key);
+}
+
+function optionalNumber(value: JsonObject, key: string): number | null | undefined {
+  return hasOwnField(value, key) ? optNumber(value[key]) : undefined;
+}
+
+function optionalBool(value: JsonObject, key: string): boolean | undefined {
+  return typeof value[key] === 'boolean' ? (value[key] as boolean) : undefined;
+}
+
 function parseBudgetItem(value: JsonObject): AiBudgetRow {
   const limits = record(value.limits);
   return {
@@ -387,6 +414,12 @@ function parseBudgetItem(value: JsonObject): AiBudgetRow {
     status: text(value.status) || 'ok',
     lastAlertAt: text(value.lastAlertAt),
     prediction: parsePrediction(value.prediction),
+    aggregateId: optionalNumber(value, 'aggregateId'),
+    aggregateName: optText(value.aggregateName),
+    keyId: optionalNumber(value, 'keyId'),
+    keyName: optText(value.keyName),
+    keyMask: optText(value.keyMask),
+    keyEnabled: optionalBool(value, 'keyEnabled'),
   };
 }
 
@@ -401,6 +434,68 @@ export function parseAiUsage(raw: AiUsageResponse): AiUsageData {
   };
 }
 
+function parseKeyUsageRow(value: unknown, index: number): AiKeyUsageRow {
+  const row = record(value);
+  const aggregateId = optNumber(row.aggregateId);
+  const rawKeyId = optNumber(row.keyId);
+  const keyId =
+    rawKeyId !== null && Number.isSafeInteger(rawKeyId) && rawKeyId >= 1 ? rawKeyId : null;
+  return {
+    rowKey: `${aggregateId ?? 'na'}:${keyId ?? 'na'}:${index}`,
+    aggregateId,
+    aggregateName: text(row.aggregateName),
+    keyId,
+    keyName: text(row.keyName),
+    keyMask: text(row.keyMask),
+    keyStatus: text(row.keyStatus),
+    requests: num(row.requests),
+    billableRequests: num(row.billableRequests),
+    failures: num(row.failures),
+    inputTokens: num(row.inputTokens),
+    outputTokens: num(row.outputTokens),
+    cacheReadTokens: num(row.cacheReadTokens),
+    cacheWriteTokens: num(row.cacheWriteTokens),
+    characters: num(row.characters),
+    audioSeconds: num(row.audioSeconds),
+    images: num(row.images),
+    videoSeconds: num(row.videoSeconds),
+    estimatedRequests: num(row.estimatedRequests),
+    cost: optNumber(row.cost),
+    costUnknown: num(row.costUnknown),
+    costStatus: text(row.costStatus),
+  };
+}
+
+function parseKeyUsageMeta(value: unknown): AiKeyUsageMeta {
+  const meta = record(value);
+  return {
+    range: text(meta.range),
+    since: text(meta.since),
+    totalRequests: optNumber(meta.totalRequests),
+    attributedRequests: optNumber(meta.attributedRequests),
+    unattributedRequests: optNumber(meta.unattributedRequests),
+  };
+}
+
+/** 密钥用量响应解析：缺失/坏数据回退安全默认，不抛页面错误。 */
+export function parseAiKeyUsage(raw: AiUsageKeysResponse): AiKeyUsageData {
+  const source = record(raw);
+  const pagination = record(source.pagination);
+  const total = Math.max(0, Math.floor(num(pagination.total)));
+  const pageSize = Math.max(1, Math.floor(num(pagination.pageSize) || KEY_USAGE_PAGE_SIZE));
+  const page = Math.max(1, Math.floor(num(pagination.page) || 1));
+  const totalPagesRaw = Math.floor(num(pagination.totalPages));
+  const totalPages = totalPagesRaw > 0 ? totalPagesRaw : Math.max(1, Math.ceil(total / pageSize));
+  return {
+    items: records(source.data).map(parseKeyUsageRow),
+    total,
+    page,
+    pageSize,
+    totalPages,
+    meta: parseKeyUsageMeta(source.meta),
+  };
+}
+
 export function auditSummary(log: AuditLog): string {
   if (log.summary) return log.summary;
   if (log.changes.length) {
@@ -412,3 +507,5 @@ export function auditSummary(log: AuditLog): string {
   }
   return '';
 }
+
+export { parseAccessLogAttribution, parseAttribution } from './attribution-model';

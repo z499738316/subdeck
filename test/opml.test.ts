@@ -179,3 +179,19 @@ test('损坏/空内容仍输出合法 OPML，统计为 0', () => {
   assert.deepEqual(opmlStats('{broken'), { feeds: 0, categories: 0, entries: 0 });
   assert.equal(stripXmlControlCharacters('a\u0000b\u000bc\td'), 'abc\td');
 });
+
+test('空内容与空 feeds 渲染合法 OPML XML（导出与保存口径一致）', () => {
+  for (const raw of [
+    '',
+    JSON.stringify({ version: 1, title: '', feeds: [] }),
+    JSON.stringify({ version: 1, title: '空清单', feeds: [] }),
+    '{broken',
+  ]) {
+    const xml = renderOpmlXml(raw, { fallbackTitle: '备用标题' });
+    assert.match(xml, /^<\?xml version="1\.0" encoding="UTF-8"\?>/);
+    assert.match(xml, /<opml version="2\.0">/);
+    assert.match(xml, /<title>/);
+    assert.match(xml, /<\/opml>\n$/);
+    assertWellFormedXml(xml);
+  }
+});

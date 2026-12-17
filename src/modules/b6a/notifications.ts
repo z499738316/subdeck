@@ -1,21 +1,36 @@
 /*
- * B6a 通知派发（3.0 注入版）：渠道读取/事件去重/单次投递 + AI 网关批量报错告警。
+ * B6a 通知派发（3.0 注入版）：渠道读取/事件去重/有界队列/失败重试/单次投递 + AI 网关批量报错告警。
+ * 队列与重试在 notify-delivery-queue.ts；本文件负责任务选择、按渠道去重、记录与 AI 告警。
  * 只使用 3.0 db 与注入 crypto；复用 notifications 的纯投递链（不 import 旧 db）。
  */
 import { moduleLogger, errText } from '../../infra/logger.js';
 import { outboundFetch } from '../../infra/outbound-http.js';
+import { redactPatTokens } from '../../shared/pat-redact.js';
 import { clampText } from '../b3b/text.js';
 import { buildChannelRequestWithDeps } from '../notifications/delivery/request.js';
 import { deliverOnceWithDeps } from '../notifications/delivery/deliver.js';
+import { isRetryableFailure } from '../notifications/delivery/errors.js';
+import { timing } from '../notifications/delivery/timing.js';
+import {
+  NOTIFY_CONCURRENCY,
+  NOTIFY_MAX_ATTEMPTS,
+  NOTIFY_QUEUE_LIMIT,
+  createDeliveryQueue,
+} from './notify-delivery-queue.js';
+import type { DispatchOutcome, QueueRecord } from './notify-delivery-queue.js';
 import type { PlatformDatabase, SqlRow, SqlValue } from '../../types/db.js';
 import type { NotifyPayload } from './monitor-notify.js';
 
+export { NOTIFY_CONCURRENCY, NOTIFY_MAX_ATTEMPTS, NOTIFY_QUEUE_LIMIT };
+
 const LOG = 'b6a-notify';
 const AI_EVENT = 'ai_gateway_error_burst';
-const AI_WINDOW_MS = 10 * 60 * 1000;
-const AI_THRESHOLD = 5;
-const AI_COOLDOWN_MINUTES = 30;
-const MAX_ENTRIES = 200;
+export const AI_FAILURE_WINDOW_MS = 10 * 60 * 1000;
+export const AI_FAILURE_THRESHOLD = 5;
+export const AI_FAILURE_COOLDOWN_MINUTES = 30;
+export const AI_FAILURE_MAX_ENTRIES = 200;
+export const AI_FAILURE_MAX_KEYS = 500;
+export const DEDUPE_DEFAULT_MINUTES = 10;
 
 const CATEGORY_LABELS: Record<string, string> = {
   stream_error: '流式中途错误',
@@ -28,8 +43,9 @@ const CATEGORY_LABELS: Record<string, string> = {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NAME_MAX = 60;
 const TITLE_MAX = 160;
-
-const DELIVERY_DEPS = Object.freeze({ clampText, fetchImpl: outboundFetch });
+const URL_PATTERN = /https?:\/\/\S+/gi;
+const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g; // eslint-disable-line no-control-regex -- reason 脱敏
+const CHANNEL_KEY_RE = /^ch\d+\|/;
 
 interface CryptoSeam {
   decryptSecret?: (payload: SqlValue) => string | null;
@@ -48,20 +64,13 @@ interface NotificationChannelRow extends SqlRow {
   config_encrypted: SqlValue;
 }
 
-interface DeliveryChannel {
+export interface DeliveryChannel {
   id: number;
   name?: string;
   type?: string;
   enabled: boolean;
   events: string[];
   config: Record<string, unknown> | null;
-}
-
-interface DeliveryResult {
-  ok?: boolean;
-  kind?: string;
-  status?: number;
-  message?: string;
 }
 
 interface EventStateRow extends SqlRow {
@@ -88,18 +97,36 @@ interface AiFailureInput {
   requestId?: unknown;
 }
 
-interface NotifierContext {
+interface AiContext {
   db: PlatformDatabase;
-  crypto?: CryptoSeam | null;
   log: NotifierLog;
-  pending: Set<Promise<unknown>>;
+  now: () => number;
   failures: Map<string, FailureEntry[]>;
-  durationMs?: number;
+}
+
+interface SelectedChannel {
+  channel: DeliveryChannel;
+  channelKey: string;
+  claimed: boolean;
+}
+
+interface NotifierContext extends AiContext {
+  crypto?: CryptoSeam | null;
+  deliveryDeps: { clampText: typeof clampText; fetchImpl: typeof outboundFetch; now: () => number };
+  queue: ReturnType<typeof createDeliveryQueue>;
 }
 
 /** catch 变量（unknown）的异常对象边界视图：只读取既有 name/message。 */
 function errLike(err: unknown) {
   return err as { name?: unknown; message?: unknown } | null | undefined;
+}
+
+function sanitizeReason(value: unknown, max = 200): string {
+  return redactPatTokens(String(value ?? ''))
+    .replace(URL_PATTERN, '[url]')
+    .replace(CONTROL_PATTERN, ' ')
+    .trim()
+    .slice(0, max);
 }
 
 function parseEvents(value: unknown): string[] {
@@ -126,23 +153,12 @@ function parseConfig(
   }
 }
 
-function recordDelivery(
-  ctx: NotifierContext,
-  {
-    eventType,
-    objectName,
-    channel,
-    result,
-    reason,
-  }: {
-    eventType?: unknown;
-    objectName?: unknown;
-    channel?: DeliveryChannel | null;
-    result: string;
-    reason?: unknown;
-    durationMs?: unknown;
-  },
-): void {
+/** 去重键编码：`ch<channelId>|<encodeURIComponent(baseKey)>`，避免分隔符/通配符碰撞。 */
+export function eventChannelKey(channelId: unknown, baseKey: unknown): string {
+  return `ch${Number(channelId) || 0}|${encodeURIComponent(String(baseKey))}`;
+}
+
+function recordDelivery(ctx: NotifierContext, record: QueueRecord): void {
   try {
     ctx.db
       .prepare(
@@ -151,80 +167,91 @@ function recordDelivery(
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
-        new Date().toISOString(),
-        String(eventType),
-        clampText(objectName, 200),
-        Number(channel?.id) || null,
-        clampText(channel?.name || '', 100),
-        String(result),
-        clampText(reason || '', 200),
-        1,
-        Math.max(0, Math.round(Number(ctx.durationMs) || 0)),
+        new Date(ctx.now()).toISOString(),
+        String(record.eventType),
+        clampText(record.objectName, 200),
+        Number(record.channel?.id) || null,
+        clampText(record.channel?.name || '', 100),
+        record.result,
+        sanitizeReason(record.reason, 200),
+        Math.max(0, Math.trunc(record.attempts) || 0),
+        Math.max(0, Math.round(Number(record.durationMs) || 0)),
       );
   } catch (err) {
     ctx.log.warn('通知投递记录写入失败', { name: errLike(err)?.name });
   }
 }
 
-async function deliverOnce(
+function readChannelState(
   ctx: NotifierContext,
-  channel: DeliveryChannel,
-  payload: Record<string, unknown>,
-): Promise<DeliveryResult> {
-  const started = Date.now();
-  let result;
-  try {
-    result = await deliverOnceWithDeps(DELIVERY_DEPS, { channel, payload });
-  } catch (err) {
-    result = { ok: false, kind: 'network', status: 0, message: errText(errLike(err)) };
-  }
-  recordDelivery(ctx, {
-    eventType: payload.eventType,
-    objectName: payload.objectName,
-    channel,
-    result: result.ok ? 'sent' : 'failed',
-    reason: result.ok ? '' : result.message,
-    durationMs: Date.now() - started,
-  });
-  return result;
-}
-
-function readEventState(ctx: NotifierContext, type: unknown, key: unknown): EventStateRow | null {
+  type: string,
+  channelKey: string,
+): EventStateRow | null {
   try {
     return (
       (ctx.db
         .prepare('SELECT * FROM notification_event_state WHERE event_type = ? AND event_key = ?')
-        .get(String(type), String(key)) as EventStateRow | undefined) || null
+        .get(type, channelKey) as EventStateRow | undefined) || null
     );
   } catch {
     return null;
   }
 }
 
-function markEventDispatched(
+function writeChannelState(
   ctx: NotifierContext,
   type: string,
-  key: string,
+  channelKey: string,
   objectName: unknown,
 ): void {
-  ctx.db
-    .prepare(
-      `INSERT INTO notification_event_state
-        (event_type, event_key, object_name, last_dispatched_at)
-       VALUES (?, ?, ?, ?)
-       ON CONFLICT(event_type, event_key) DO UPDATE SET
-         object_name = excluded.object_name,
-         last_dispatched_at = excluded.last_dispatched_at`,
-    )
-    .run(type, key, clampText(objectName, 200), new Date().toISOString());
+  try {
+    ctx.db
+      .prepare(
+        `INSERT INTO notification_event_state
+          (event_type, event_key, object_name, last_dispatched_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(event_type, event_key) DO UPDATE SET
+           object_name = excluded.object_name,
+           last_dispatched_at = excluded.last_dispatched_at`,
+      )
+      .run(type, channelKey, clampText(objectName, 200), new Date(ctx.now()).toISOString());
+  } catch (err) {
+    ctx.log.warn('通知事件状态写入失败', { eventType: type, name: errLike(err)?.name });
+  }
 }
 
-/** 清理某事件类型的去重状态（对象恢复/同步成功后调用）；异常吞掉。 */
-function clearEventState(ctx: NotifierContext, eventType: unknown, eventKey: unknown): void {
+function deleteChannelState(ctx: NotifierContext, type: string, channelKey: string): void {
   try {
     ctx.db
       .prepare('DELETE FROM notification_event_state WHERE event_type = ? AND event_key = ?')
-      .run(String(eventType), String(eventKey));
+      .run(type, channelKey);
+  } catch (err) {
+    ctx.log.warn('通知事件状态清理失败', { eventType: type, name: errLike(err)?.name });
+  }
+}
+
+/** 清理某事件类型 + 基础事件键下所有渠道的去重状态（恢复/同步成功/全失败）。 */
+function clearEventState(ctx: NotifierContext, eventType: unknown, eventKey: unknown): void {
+  try {
+    const type = String(eventType);
+    const base = String(eventKey);
+    const encoded = encodeURIComponent(base);
+    const rows = ctx.db
+      .prepare('SELECT event_key FROM notification_event_state WHERE event_type = ?')
+      .all(type) as { event_key: string }[];
+    const remove = ctx.db.prepare(
+      'DELETE FROM notification_event_state WHERE event_type = ? AND event_key = ?',
+    );
+    for (const row of rows) {
+      const stored = String(row.event_key);
+      if (stored === base) {
+        remove.run(type, stored);
+        continue;
+      }
+      if (CHANNEL_KEY_RE.test(stored) && stored.slice(stored.indexOf('|') + 1) === encoded) {
+        remove.run(type, stored);
+      }
+    }
   } catch (err) {
     ctx.log.warn('通知事件状态清理失败', {
       eventType: String(eventType),
@@ -234,11 +261,12 @@ function clearEventState(ctx: NotifierContext, eventType: unknown, eventKey: unk
 }
 
 function listChannels(ctx: NotifierContext): DeliveryChannel[] {
-  return (
-    ctx.db
-      .prepare('SELECT * FROM notification_channels ORDER BY id ASC')
-      .all() as NotificationChannelRow[]
-  ).map((row) => ({
+  const rows = ctx.db
+    .prepare(
+      "SELECT * FROM notification_channels WHERE enabled = 1 AND type IN ('webhook', 'email') ORDER BY id ASC",
+    )
+    .all() as NotificationChannelRow[];
+  return rows.map((row) => ({
     id: Number(row.id),
     name: row.name,
     type: row.type,
@@ -248,10 +276,106 @@ function listChannels(ctx: NotifierContext): DeliveryChannel[] {
   }));
 }
 
+function readDedupeMinutes(ctx: NotifierContext): number {
+  try {
+    const row = ctx.db
+      .prepare("SELECT value FROM settings WHERE key = 'notification_dedupe_minutes'")
+      .get() as { value?: unknown } | undefined;
+    const value = Number(String(row?.value ?? '').trim());
+    if (Number.isInteger(value) && value >= 1 && value <= 60) return value;
+  } catch {
+    /* 缺表/读取失败回退默认 */
+  }
+  return DEDUPE_DEFAULT_MINUTES;
+}
+
+function resolveWindowMinutes(ctx: NotifierContext, explicit: unknown): number {
+  if (explicit !== undefined && explicit !== null) {
+    const value = Number(explicit);
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  }
+  return readDedupeMinutes(ctx);
+}
+
+function selectChannels(
+  ctx: NotifierContext,
+  type: string,
+  key: string,
+  channels: DeliveryChannel[],
+  windowMinutes: number,
+  objectName: unknown,
+): SelectedChannel[] {
+  const selected: SelectedChannel[] = [];
+  const windowMs = windowMinutes * 60_000;
+  for (const channel of channels) {
+    const channelKey = eventChannelKey(channel.id, key);
+    let claimed = false;
+    if (windowMinutes > 0) {
+      const state = readChannelState(ctx, type, channelKey);
+      const last = Date.parse(String(state?.last_dispatched_at || ''));
+      if (Number.isFinite(last) && ctx.now() - last < windowMs) continue;
+      writeChannelState(ctx, type, channelKey, objectName);
+      claimed = true;
+    }
+    selected.push({ channel, channelKey, claimed });
+  }
+  return selected;
+}
+
+function enqueueSelected(
+  ctx: NotifierContext,
+  {
+    type,
+    selected,
+    objectName,
+    title,
+    message,
+    onSettled,
+  }: {
+    type: string;
+    selected: SelectedChannel[];
+    objectName: unknown;
+    title: unknown;
+    message: unknown;
+    onSettled: ((outcome: DispatchOutcome) => void) | null;
+  },
+): { matched: number; queued: number; skipped?: number } {
+  const body = {
+    eventType: type,
+    objectName: clampText(objectName, 200),
+    title: clampText(title, 200),
+    message: clampText(message, 4000),
+  };
+  const specs = selected.map((item) => ({
+    channel: item.channel,
+    body,
+    eventType: type,
+    channelKey: item.channelKey,
+    claimed: item.claimed,
+  }));
+  const { queued, dropped } = ctx.queue.enqueue(specs, {
+    type,
+    matched: selected.length,
+    onSettled,
+  });
+  return { matched: selected.length, queued, ...(dropped ? { skipped: dropped } : {}) };
+}
+
+function eligibleChannels(ctx: NotifierContext, type: string, skipIds: unknown): DeliveryChannel[] {
+  const skip = new Set(Array.isArray(skipIds) ? skipIds.map((id) => Number(id)) : []);
+  return listChannels(ctx).filter(
+    (channel) =>
+      channel.enabled &&
+      channel.config &&
+      channel.events.includes(type) &&
+      !skip.has(Number(channel.id)),
+  );
+}
+
 function dispatch(
   ctx: NotifierContext,
   payload: NotifyPayload = {},
-): { matched: number; queued: number; deduped?: boolean } {
+): { matched: number; queued: number; deduped?: boolean; closing?: boolean; skipped?: number } {
   const {
     eventType,
     eventKey,
@@ -260,48 +384,28 @@ function dispatch(
     message = '',
     onSettled = null,
   } = payload;
-  const minIntervalMinutes = payload.minIntervalMinutes ?? 24 * 60;
   const type = String(eventType || '');
   const key = String(eventKey || '');
   if (!type || !key) return { matched: 0, queued: 0 };
+  if (ctx.queue.isClosing()) {
+    ctx.log.warn('通知派发已停止，忽略新事件', { eventType: type });
+    return { matched: 0, queued: 0, closing: true };
+  }
   try {
-    if (minIntervalMinutes > 0) {
-      const state = readEventState(ctx, type, key);
-      const last = Date.parse(String(state?.last_dispatched_at || ''));
-      if (Number.isFinite(last) && Date.now() - last < minIntervalMinutes * 60_000) {
-        return { matched: 0, queued: 0, deduped: true };
-      }
+    const windowMinutes = resolveWindowMinutes(ctx, payload.minIntervalMinutes);
+    const eligible = eligibleChannels(ctx, type, payload.skipChannelIds);
+    const selected = selectChannels(ctx, type, key, eligible, windowMinutes, objectName);
+    if (selected.length === 0) {
+      return { matched: 0, queued: 0, ...(eligible.length ? { deduped: true } : {}) };
     }
-    const channels = listChannels(ctx).filter(
-      (channel) => channel.enabled && channel.config && channel.events.includes(type),
-    );
-    const body = {
-      eventType: type,
-      objectName: clampText(objectName, 200),
-      title: clampText(title, 200),
-      message: clampText(message, 4000),
-    };
-    const tasks = channels.map((channel) => deliverOnce(ctx, channel, body));
-    for (const task of tasks) {
-      ctx.pending.add(task);
-      void task.finally(() => ctx.pending.delete(task));
-    }
-    if (channels.length) markEventDispatched(ctx, type, key, objectName);
-    // 投递完成后才真正确认：全部失败时撤销事件去重状态，并通知调用方写入最终状态。
-    const settled = Promise.allSettled(tasks).then((results) => {
-      const delivered = results.some(
-        (result) => result.status === 'fulfilled' && result.value?.ok === true,
-      );
-      if (!delivered) clearEventState(ctx, type, key);
-      try {
-        onSettled?.({ delivered, matched: channels.length, queued: channels.length });
-      } catch (err) {
-        ctx.log.warn('通知结果回调失败', { eventType: type, name: errLike(err)?.name });
-      }
+    return enqueueSelected(ctx, {
+      type,
+      selected,
+      objectName,
+      title,
+      message,
+      onSettled: onSettled as ((outcome: DispatchOutcome) => void) | null,
     });
-    ctx.pending.add(settled);
-    void settled.finally(() => ctx.pending.delete(settled));
-    return { matched: channels.length, queued: channels.length };
   } catch (err) {
     ctx.log.warn('事件派发失败', { eventType: type, error: errText(errLike(err)) });
     return { matched: 0, queued: 0 };
@@ -370,17 +474,39 @@ function buildAlertPayload(failure: AiFailureInput, list: FailureEntry[]): Notif
     objectName: `${agg} / ${modelName}`,
     title: `AI 网关批量报错：${agg} / ${modelName}`.slice(0, TITLE_MAX),
     message: lines.join('\n').slice(0, 1000),
-    minIntervalMinutes: AI_COOLDOWN_MINUTES,
+    minIntervalMinutes: AI_FAILURE_COOLDOWN_MINUTES,
     eventKey: `${Number(failure.aggregateId) || 0}|${alertName(failure.model)}`,
   };
 }
 
-function handleAiFailure(ctx: NotifierContext, failure: AiFailureInput = {}): void {
+function pruneFailures(ctx: AiContext, now: number): void {
+  for (const [key, list] of ctx.failures) {
+    const kept = list.filter((item) => now - item.at < AI_FAILURE_WINDOW_MS);
+    if (kept.length) ctx.failures.set(key, kept);
+    else ctx.failures.delete(key);
+  }
+}
+
+/** 全局上限：按各 key 最后活跃时间升序淘汰（同时间按 key 字典序），确定性。 */
+function evictFailureKeys(ctx: AiContext, maxKeys: number): void {
+  if (ctx.failures.size <= maxKeys) return;
+  const ranked = [...ctx.failures.entries()]
+    .map(([key, list]) => ({ key, lastAt: list[list.length - 1]?.at ?? 0 }))
+    .sort((a, b) => a.lastAt - b.lastAt || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+  for (const item of ranked.slice(0, ctx.failures.size - maxKeys)) ctx.failures.delete(item.key);
+}
+
+function handleAiFailure(
+  ctx: AiContext,
+  dispatchFn: (payload: NotifyPayload) => unknown,
+  failure: AiFailureInput = {},
+): void {
+  const now = ctx.now();
+  pruneFailures(ctx, now);
   const category = categorize(failure);
   if (!category) return;
   const key = `${Number(failure.aggregateId) || 0}|${alertName(failure.model)}`;
-  const now = Date.now();
-  const list = (ctx.failures.get(key) || []).filter((item) => now - item.at < AI_WINDOW_MS);
+  const list = (ctx.failures.get(key) || []).filter((item) => now - item.at < AI_FAILURE_WINDOW_MS);
   list.push({
     at: now,
     category,
@@ -389,53 +515,79 @@ function handleAiFailure(ctx: NotifierContext, failure: AiFailureInput = {}): vo
     streamError: Boolean(failure.streamError),
     requestId: String(failure.requestId || ''),
   });
-  ctx.failures.set(key, list.slice(-MAX_ENTRIES));
-  if (list.length < AI_THRESHOLD) return;
-  dispatch(ctx, buildAlertPayload(failure, list));
+  ctx.failures.set(key, list.slice(-AI_FAILURE_MAX_ENTRIES));
+  evictFailureKeys(ctx, AI_FAILURE_MAX_KEYS);
+  if (list.length < AI_FAILURE_THRESHOLD) return;
+  dispatchFn(buildAlertPayload(failure, list));
 }
 
 function handle(
   ctx: NotifierContext,
   input: NotifyPayload & AiFailureInput = {},
-): { matched: number; queued: number; deduped?: boolean } | void {
+):
+  | { matched: number; queued: number; deduped?: boolean; closing?: boolean; skipped?: number }
+  | undefined {
   if (input && typeof input === 'object' && typeof input.eventType === 'string') {
     return dispatch(ctx, input);
   }
-  return handleAiFailure(ctx, input);
-}
-
-async function flush(ctx: NotifierContext, timeoutMs = 2000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (ctx.pending.size && Date.now() < deadline) {
-    await Promise.race([...ctx.pending, new Promise<void>((resolve) => setTimeout(resolve, 50))]);
-  }
+  handleAiFailure(ctx, (payload) => dispatch(ctx, payload), input);
+  return undefined;
 }
 
 export function createNotificationDispatcher({
   db,
   crypto,
+  clock,
 }: {
   db: PlatformDatabase;
   crypto?: CryptoSeam | null;
+  clock?: () => number;
 }) {
-  const ctx = {
+  const now = typeof clock === 'function' ? clock : () => Date.now();
+  const log = moduleLogger(LOG);
+  const deliveryDeps = Object.freeze({
+    clampText,
+    fetchImpl: outboundFetch,
+    now,
+  });
+  const queue = createDeliveryQueue({
+    log,
+    deliver: (channel, body, signal) =>
+      deliverOnceWithDeps(deliveryDeps, { channel, payload: body, signal }),
+    isRetryable: isRetryableFailure,
+    delayList: () => timing.retryDelaysMs,
+    errorText: (err) => errText(errLike(err)),
+    sanitize: (value) => sanitizeReason(value),
+    onRecord: (record) => recordDelivery(ctx, record),
+    onRelease: (type, key) => deleteChannelState(ctx, type, key),
+  });
+  const ctx: NotifierContext = {
     db,
     crypto,
-    log: moduleLogger(LOG),
-    pending: new Set<Promise<unknown>>(),
+    log,
+    now,
+    deliveryDeps,
     failures: new Map<string, FailureEntry[]>(),
+    queue,
   };
   return {
     handle: (input: NotifyPayload & AiFailureInput) => handle(ctx, input),
     dispatch: (payload: NotifyPayload) => dispatch(ctx, payload),
     clearEventState: (eventType: unknown, eventKey: unknown) =>
       clearEventState(ctx, eventType, eventKey),
+    /** 测试渠道投递 seam：单次尝试、不写通知记录（由管理服务层记录）。 */
     deliverOnce: (channel: DeliveryChannel, payload: Record<string, unknown>) =>
-      deliverOnce(ctx, channel, payload),
-    flush: (timeoutMs?: number) => flush(ctx, timeoutMs),
+      deliverOnceWithDeps(deliveryDeps, { channel, payload: payload as never }),
+    flush: (timeoutMs?: number) => queue.flush(timeoutMs),
+    close: (timeoutMs?: number) => queue.close(timeoutMs),
     __test: {
       buildChannelRequest: (channel: DeliveryChannel, payload: Record<string, unknown>) =>
-        buildChannelRequestWithDeps(DELIVERY_DEPS, channel, payload),
+        buildChannelRequestWithDeps(deliveryDeps, channel, payload as never),
+      failureKeyCount: () => ctx.failures.size,
+      failureKeys: () => [...ctx.failures.keys()],
+      eventChannelKey,
+      queueDepth: () => queue.queueDepth(),
+      activeCount: () => queue.activeCount(),
     },
   };
 }

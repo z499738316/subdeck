@@ -26,6 +26,7 @@ interface AiRouteReply {
 }
 
 interface AiRouteRequest {
+  id?: unknown;
   raw: AiRouteRawRequest;
   headers: Record<string, string | string[] | undefined>;
 }
@@ -54,15 +55,22 @@ export type AiRouteDispatcher = (
 
 export function registerB5aAiRoutes(
   app: AiRouteApp,
-  { dispatcher }: { dispatcher?: AiRouteDispatcher } = {},
+  {
+    dispatcher,
+    reportInternalError,
+  }: {
+    dispatcher?: AiRouteDispatcher;
+    reportInternalError?: (error: unknown, request: AiRouteRequest) => void;
+  } = {},
 ) {
   if (typeof dispatcher !== 'function') throw new Error('registerB5aAiRoutes 需要 dispatcher');
   const send = async (request: AiRouteRequest, reply: AiRouteReply) => {
     reply.hijack();
     try {
       await dispatcher(request.raw, reply.raw, request.raw.url, request);
-    } catch {
+    } catch (error) {
       try {
+        reportInternalError?.(error, request);
         if (!reply.raw.headersSent) {
           reply.raw.writeHead(500, { 'content-type': 'text/plain; charset=utf-8' });
         }

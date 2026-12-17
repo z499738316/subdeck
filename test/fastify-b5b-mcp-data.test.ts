@@ -16,6 +16,8 @@ import { buildApp } from '../src/composition/fastify-app.js';
 import { decryptCiphertext } from '../src/platform/crypto.js';
 import { initDb } from '../src/platform/db.js';
 import { closeB5b, createB5bApp } from './helpers/b5b-app.ts';
+import { AI_TOOL_REGISTRY } from '../src/modules/ai-tools/core.js';
+import { createBuiltinService } from '../src/modules/b5b/mcp/profiles.js';
 import { createFixture, removeDir, sha256File, sha256Text } from './fixtures/2.10.2/seed.ts';
 import type { RuntimeServices } from '../src/composition/runtime-services.js';
 
@@ -70,7 +72,8 @@ const MCP_TABLE_COLUMNS = Object.freeze({
   mcp_profile_tools: 3,
   mcp_tool_prefs: 4,
   mcp_tokens: 15,
-  mcp_aggregations: 8,
+  mcp_aggregations: 9,
+  mcp_aggregation_versions: 11,
   mcp_aggregation_servers: 14,
   mcp_aggregation_tools: 4,
   mcp_tool_cache: 6,
@@ -137,12 +140,12 @@ function openReadOnly(filePath: string) {
   return new Database(filePath, { readOnly: true });
 }
 
-test('B5b-AC-08：3.0 baseline 49 表、9 张 mcp 表列数与 integrity_check', (t: TestContext) => {
+test('B5b-AC-08：3.0 baseline 56 表、10 张 mcp 表列数与 integrity_check', (t: TestContext) => {
   const dir = makeTempDir(t, 'subdeck-b5b-data-baseline-');
   const { db } = initDb({ dataDir: dir });
   try {
     const tables = listTables(db);
-    assert.equal(tables.length, 55);
+    assert.equal(tables.length, 56);
     assert.ok(tables.includes('schema_migrations'), '缺少 schema_migrations');
     // 无新增 mcp 功能表：集合与 9 张清单完全一致；
     // 4.5.0 的 mcp_aggregate_expiry_notice_state 是通知去重状态表，不计入 mcp 功能表。
@@ -362,7 +365,7 @@ function assertMigratedDerived(targetDb: Database, fixture: Fixture) {
 
 test('B5b-AC-08：2.10.2 迁移保留 8 张 mcp 资产表、重置缓存与 marker、密文可解', (t: TestContext) => {
   const { fixture, targetDb, fixtureDb } = migrateFixture(t);
-  assert.equal(listTables(targetDb).length, 55);
+  assert.equal(listTables(targetDb).length, 56);
   assert.equal(requireRow(targetDb, 'PRAGMA integrity_check').integrity_check, 'ok');
 
   // 8 张 copy 表计数与源一致。
@@ -413,7 +416,8 @@ async function assertReseedIdempotent(
     assert.equal(tableCount(ctx.db, 'mcp_profile_tools'), profileToolCount);
     assert.equal(
       requireRow(ctx.db, 'SELECT name FROM mcp_profiles WHERE key = ?', 'readonly').name,
-      '自定义只读',
+      '只读',
+      '内置 Profile 名称同步到当前定义',
     );
     assert.equal(
       requireRow(
@@ -478,4 +482,146 @@ test('B5b-AC-08：内置 Profile 播种幂等、id=0 不落盘、内置开关默
   await assertReseedIdempotent(ctx, counts);
   await assertBuiltinVirtualServer(ctx);
   await assertBuiltinToggle(ctx);
+});
+
+function seedLegacyProfileState(db: ReturnType<typeof initDb>['db']) {
+  const stamp = '2026-01-01T00:00:00.000Z';
+  db.prepare(
+    `INSERT INTO mcp_profiles (key, name, description, readonly, created_at, updated_at)
+     VALUES ('builder', ?, ?, 0, ?, ?)`,
+  ).run('旧构建', '旧描述', stamp, stamp);
+  db.prepare(
+    `INSERT INTO mcp_profile_tools (profile_key, tool_name, enabled)
+     VALUES ('builder', 'web_search', 1), ('readonly', 'web_search', 1),
+            ('builder', 'list_resources', 0)`,
+  ).run();
+  db.prepare(
+    `INSERT INTO mcp_tool_prefs (server_id, tool_name, enabled, updated_at)
+     VALUES (0, 'web_search', 1, ?), (0, 'list_resources', 0, ?),
+            (0, 'category:content', 1, ?), (5, 'web_search', 1, ?)`,
+  ).run(stamp, stamp, stamp, stamp);
+}
+
+function assertProfileDefinitionsSynced(db: ReturnType<typeof initDb>['db']) {
+  const builder = requireRow(
+    db,
+    "SELECT name, description, readonly FROM mcp_profiles WHERE key = 'builder'",
+  );
+  assert.equal(builder.name, '构建');
+  assert.equal(builder.description, '读取数据，并允许抓取网页、探测与实测。');
+  assert.equal(builder.readonly, 1);
+  assert.equal(
+    db.prepare("SELECT COUNT(*) AS n FROM mcp_profiles WHERE key = 'builder'").get()?.n,
+    1,
+    '重复 ensureProfiles 不新增行',
+  );
+  const builderTools = (
+    db
+      .prepare('SELECT tool_name FROM mcp_profile_tools WHERE profile_key = ?')
+      .all('builder') as Array<{ tool_name: string }>
+  ).map((row) => row.tool_name);
+  assert.equal(builderTools.includes('web_search'), false, 'builder 残留 web_search 必须清理');
+  assert.equal(
+    db
+      .prepare(
+        "SELECT tool_name FROM mcp_profile_tools WHERE profile_key = 'readonly' AND tool_name = 'web_search'",
+      )
+      .get(),
+    undefined,
+    'readonly 残留 web_search 必须清理',
+  );
+  assert.equal(
+    Number(
+      db.prepare("SELECT COUNT(*) AS n FROM mcp_profile_tools WHERE profile_key = 'builder'").get()
+        ?.n,
+    ),
+    21,
+  );
+  assert.equal(
+    Number(
+      db.prepare("SELECT COUNT(*) AS n FROM mcp_profile_tools WHERE profile_key = 'readonly'").get()
+        ?.n,
+    ),
+    12,
+  );
+  assert.equal(
+    (
+      db
+        .prepare(
+          "SELECT enabled FROM mcp_profile_tools WHERE profile_key = 'builder' AND tool_name = 'list_resources'",
+        )
+        .get() as { enabled: number }
+    ).enabled,
+    0,
+    '已有开关状态保留',
+  );
+}
+
+function assertProfilePrefsPreserved(db: ReturnType<typeof initDb>['db']) {
+  const prefs = db
+    .prepare(
+      'SELECT server_id, tool_name, enabled FROM mcp_tool_prefs ORDER BY server_id, tool_name',
+    )
+    .all() as Array<{ server_id: number; tool_name: string; enabled: number }>;
+  assert.equal(
+    prefs.some((row) => row.server_id === 0 && row.tool_name === 'web_search'),
+    false,
+    '内置 web_search 偏好清理',
+  );
+  assert.deepEqual(
+    { ...prefs.find((row) => row.server_id === 5 && row.tool_name === 'web_search') },
+    { server_id: 5, tool_name: 'web_search', enabled: 1 },
+    '其他对象偏好不得误删',
+  );
+  assert.deepEqual(
+    { ...prefs.find((row) => row.server_id === 0 && row.tool_name === 'category:content') },
+    { server_id: 0, tool_name: 'category:content', enabled: 1 },
+    '分类偏好不得误删',
+  );
+  assert.deepEqual(
+    { ...prefs.find((row) => row.server_id === 0 && row.tool_name === 'list_resources') },
+    { server_id: 0, tool_name: 'list_resources', enabled: 0 },
+    '其他工具偏好保留',
+  );
+}
+
+test('A6：ensureProfiles 同步内置 Profile 定义并清理已移除工具残留', (t: TestContext) => {
+  const dir = makeTempDir(t, 'subdeck-b5b-profile-sync-');
+  const { db } = initDb({ dataDir: dir });
+  t.after(() => db.close());
+  seedLegacyProfileState(db);
+  const settingReads: string[] = [];
+  const settings: Record<string, string> = {
+    web_search_provider: 'searxng',
+    web_search_endpoint: 'https://search.example.test',
+  };
+  const service = createBuiltinService({
+    db,
+    getSetting: (key: string, fallback?: unknown) => {
+      settingReads.push(key);
+      return settings[key] ?? fallback;
+    },
+    clock: () => Date.parse('2026-12-16T00:00:00.000Z'),
+    toolRegistry: AI_TOOL_REGISTRY,
+  });
+  service.ensureProfiles();
+  service.ensureProfiles();
+  assertProfileDefinitionsSynced(db);
+  assertProfilePrefsPreserved(db);
+  assert.equal(
+    service.toolDependencyStatus({ name: 'web_search', category: 'content', risk: 'network' })
+      .available,
+    true,
+  );
+  assert.equal(
+    settingReads.some((key) => key === 'web_search_provider' || key === 'web_search_endpoint'),
+    false,
+    '历史搜索设置不得读取',
+  );
+  assert.equal(
+    service.getEffectiveTools({ profile: 'builder' }).some((tool) => tool.name === 'web_search'),
+    false,
+  );
+  assert.equal(service.getEffectiveTools({ profile: 'builder' }).length, 20);
+  assert.equal(service.getEffectiveTools({ profile: 'readonly' }).length, 11);
 });

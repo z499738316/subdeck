@@ -39,7 +39,7 @@ const AGGREGATES_ROUTE = /\/api\/v1\/aggregates(\?.*)?$/;
 const MCP_AGGREGATIONS_ROUTE = /\/api\/v1\/mcp\/aggregations(\?.*)?$/;
 const MCP_SERVERS_ROUTE = /\/api\/v1\/mcp\/servers(\?.*)?$/;
 const SUBSCRIPTION_CHECKS_ROUTE = /\/api\/v1\/subscription-checks\/overview(\?.*)?$/;
-const EMPTY_PAGINATION = { page: 1, pageSize: 200, total: 0, totalPages: 1, hasMore: false };
+const EMPTY_PAGINATION = { page: 1, pageSize: 50, total: 0, totalPages: 1, hasMore: false };
 
 test.beforeAll(async ({ playwright, baseURL }) => {
   api = await e2eApiContext(playwright, baseURL);
@@ -69,42 +69,63 @@ async function openApp(
 }
 
 /** 空列表桩：让 390 的短页确定性短，不依赖夹具条数与内置 MCP 卡。 */
+const EMPTY_RESOURCE_META = {
+  stats: {
+    total: 0,
+    enabled: 0,
+    disabled: 0,
+    thirdParty: 0,
+    kinds: { rules: 0, tvbox_json: 0, legado_book_source: 0, opml: 0, raw: 0, ai_model: 0 },
+    ruleTypes: { proxy: 0, replace: 0, toc: 0 },
+    aiTypes: {
+      chat: 0,
+      embedding: 0,
+      rerank: 0,
+      tts: 0,
+      asr: 0,
+      image: 0,
+      video: 0,
+      moderation: 0,
+    },
+    aiEnabled: { all: 0, on: 0, off: 0 },
+  },
+};
+const EMPTY_AGGREGATE_META = {
+  formats: [],
+  stats: {
+    total: 0,
+    enabled: 0,
+    protected: 0,
+    expired: 0,
+    kinds: { substore: 0, rules: 0, tvbox: 0, ai: 0, book_source: 0, profile: 0, file: 0 },
+  },
+};
+const EMPTY_MCP_AGG_META = {
+  baseUrl: '',
+  urlSource: 'relative',
+  publicUrlAvailable: false,
+  warning: null,
+  configuredInvalid: false,
+  aggregationCount: 0,
+  stats: { total: 0, enabled: 0, expired: 0, protected: 0 },
+};
+const EMPTY_MCP_SERVERS_META = {
+  builtin: null,
+  builtinCount: 0,
+  serverCount: 0,
+  stats: { total: 0, enabled: 0, builtin: 0, tools: 0 },
+};
+const EMPTY_CHECKS_META = { engineReady: true, summary: { total: 0 }, activeRun: false };
+const EMPTY_LIST_STUBS: ReadonlyArray<readonly [RegExp, unknown]> = [
+  [RESOURCES_ROUTE, { data: [], pagination: EMPTY_PAGINATION, meta: EMPTY_RESOURCE_META }],
+  [AGGREGATES_ROUTE, { data: [], pagination: EMPTY_PAGINATION, meta: EMPTY_AGGREGATE_META }],
+  [MCP_AGGREGATIONS_ROUTE, { data: [], pagination: EMPTY_PAGINATION, meta: EMPTY_MCP_AGG_META }],
+  [MCP_SERVERS_ROUTE, { data: [], pagination: EMPTY_PAGINATION, meta: EMPTY_MCP_SERVERS_META }],
+  [SUBSCRIPTION_CHECKS_ROUTE, { data: [], pagination: EMPTY_PAGINATION, meta: EMPTY_CHECKS_META }],
+];
+
 async function stubEmptyLists(page: Page): Promise<void> {
-  for (const [pattern, body] of [
-    [RESOURCES_ROUTE, { data: [], pagination: EMPTY_PAGINATION }],
-    [AGGREGATES_ROUTE, { data: [], pagination: EMPTY_PAGINATION, meta: { formats: [] } }],
-    [
-      MCP_AGGREGATIONS_ROUTE,
-      {
-        data: [],
-        pagination: EMPTY_PAGINATION,
-        meta: {
-          baseUrl: '',
-          urlSource: 'relative',
-          publicUrlAvailable: false,
-          warning: null,
-          configuredInvalid: false,
-          aggregationCount: 0,
-        },
-      },
-    ],
-    [
-      MCP_SERVERS_ROUTE,
-      {
-        data: [],
-        pagination: EMPTY_PAGINATION,
-        meta: { builtin: null, builtinCount: 0, serverCount: 0 },
-      },
-    ],
-    [
-      SUBSCRIPTION_CHECKS_ROUTE,
-      {
-        data: [],
-        pagination: EMPTY_PAGINATION,
-        meta: { engineReady: true, summary: { total: 0 }, activeRun: false },
-      },
-    ],
-  ] as const) {
+  for (const [pattern, body] of EMPTY_LIST_STUBS) {
     await page.route(pattern, async (route) => {
       if (route.request().method() !== 'GET') {
         await route.continue();

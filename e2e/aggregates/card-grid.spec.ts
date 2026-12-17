@@ -31,10 +31,11 @@ import {
  * - MCP 卡与普通聚合卡同网格，最小高 260/280、overflow: clip；#/aggregates?kind=mcp 只显示 MCP；
  * - 状态（骨架/错误/筛选无命中）、深浅色、键盘 Tab 顺序。
  * 只使用临时 DATA_DIR 与 R6-T- 前缀虚构夹具，结束后删除自建对象。
- * 注：E2E 用 SUBSTORE_EMBEDDED=false 且无订阅引擎，substore 聚合必须用旧版
- * `collection` 入参创建以绕过 ensureAggregateCollection（这是测试夹具手段，不代表
- * 产品仍承诺该入参；界面和新流程只保存 subscriptions）。substore 用例在测试内
- * 创建并立即删除，不影响其他计数用例。
+ * 注：E2E 用 SUBSTORE_EMBEDDED=false 且无订阅引擎，API 创建 substore 聚合会同步
+ * Sub-Store 组合订阅并失败，因此 substore 夹具直接写入临时 DATA_DIR 测试库的
+ * aggregates + aggregate_access_keys（带 accessToken，不写已废弃的明文旧列）；
+ * 读接口与受保护徽标仍走真实服务。substore 用例在测试内创建并立即删除，不影响
+ * 其他计数用例。
  */
 
 const PREFIX = `R6-T-${uniqueSuffix()}-`;
@@ -45,7 +46,7 @@ const MCP_NAME = `${PREFIX}MCP聚合`;
 const LONG_NAME = `${CORE}${'超长聚合名称'.repeat(9)}`;
 const CARD_SELECTOR = '[data-testid="page-aggregates"] article[data-testid^="card-"]';
 const MCP_AGGREGATIONS_ROUTE = /\/api\/v1\/mcp\/aggregations(\?.*)?$/;
-const EMPTY_PAGINATION = { page: 1, pageSize: 200, total: 0, totalPages: 1, hasMore: false };
+const EMPTY_PAGINATION = { page: 1, pageSize: 50, total: 0, totalPages: 1, hasMore: false };
 
 let api: APIRequestContext;
 const resources: ResourceFixture[] = [];
@@ -595,7 +596,7 @@ test('类型操作齐全、可访问名含聚合名称、profile 编辑器入口
 
 test('substore：collection 夹具下为同一标准卡，格式操作打开订阅链接对话框', async ({ page }) => {
   const suffix = compactSuffix();
-  const fixture = seedSubstoreAggregate({
+  const fixture = await seedSubstoreAggregate(api, {
     name: `${PREFIX}订阅-格式聚合`,
     slug: `r6t${suffix}agg-substore`,
     accessToken: crypto.randomBytes(16).toString('hex'),
@@ -742,17 +743,17 @@ test('长名称/路径单行截断、元信息最多两行且 title 为全文', 
 });
 
 async function assertMcpCardStandardChrome(page: Page, fixture: { id: number }): Promise<Locator> {
-  // 全部类型：MCP 卡与普通聚合卡进入同一网格，同一标准卡外框与固定高度。
-  await gotoHash(page, '#/aggregates');
+  // 2.4.0 后 MCP 聚合只在 kind=mcp 独立网格展示，仍是同一标准卡外框与固定高度。
+  await gotoHash(page, '#/aggregates?kind=mcp');
   const mcpCard = page.getByTestId(`card-mcp-${fixture.id}`);
   await expect(
     page.getByTestId('aggregates-grid').getByTestId(`card-mcp-${fixture.id}`),
   ).toBeVisible();
-  await expect(page.getByTestId(cardTestId('rulesProxy'))).toBeVisible();
   const classes = await page
     .locator(CARD_SELECTOR)
     .evaluateAll((elements) => elements.map((element) => element.getAttribute('class') ?? ''));
-  expect(new Set(classes).size, 'MCP 与普通聚合同一标准卡').toBe(1);
+  expect(classes.length, 'MCP 筛选下只渲染 MCP 卡').toBeGreaterThan(0);
+  expect(new Set(classes).size, 'MCP 卡片使用同一标准卡').toBe(1);
   for (const value of classes) expect(value).toContain('sd-card');
   const fixedHeight = await cardHeightToken(page);
   expect(fixedHeight, '≥720 最小高 280').toBeCloseTo(280, 1);
@@ -805,7 +806,7 @@ async function assertMcpCardPhoneGeometry(page: Page, fixture: { id: number }): 
   await expectNoPageOverflow(page);
 }
 
-test('MCP 并入聚合页：真实计数、同一标准网格、kind=mcp 只显示 MCP 卡', async ({ page }) => {
+test('MCP 聚合独立筛选：计数来自接口、「全部」不混排、kind=mcp 只显示 MCP 卡', async ({ page }) => {
   expect(mcpAggregation, 'MCP 聚合夹具已创建').not.toBeNull();
   const fixture = mcpAggregation!;
   await openList(page, { width: 1440, height: 900 }, CORE);
@@ -817,19 +818,20 @@ test('MCP 并入聚合页：真实计数、同一标准网格、kind=mcp 只显�
   await expect(chip).not.toHaveText(/—/);
   const listResponse = await api.get(`${BASE_PATH}/api/v1/mcp/aggregations`);
   expect(listResponse.status()).toBe(200);
-  const mcpTotal = ((await listResponse.json()) as { data: unknown[] }).data.length;
+  const mcpTotal = ((await listResponse.json()) as { pagination: { total: number } }).pagination
+    .total;
   expect(mcpTotal, 'MCP 计数来自真实接口').toBeGreaterThanOrEqual(1);
   await expect(chip).toContainText(String(mcpTotal));
   await expect(page.getByTestId('filter-all')).toHaveAttribute('aria-pressed', 'true');
-
-  const mcpCard = await assertMcpCardStandardChrome(page, fixture);
+  await expect(page.getByTestId(`card-mcp-${fixture.id}`)).toHaveCount(0);
+  await expect(page.getByTestId(cardTestId('rulesProxy'))).toBeVisible();
 
   // MCP 筛选：URL kind=mcp，只显示 MCP 卡，chip 的 aria-pressed 跟随。
   await chip.click();
   await expect(page).toHaveURL(/kind=mcp/);
   await expect(chip).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByTestId('filter-all')).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.locator(CARD_SELECTOR)).toHaveCount(mcpTotal);
+  const mcpCard = await assertMcpCardStandardChrome(page, fixture);
   await expect(page.locator('[data-testid^="card-mcp-"]')).toHaveCount(mcpTotal);
   await expect(
     page.locator(
@@ -992,9 +994,9 @@ test('状态：骨架与真实网格同列、错误态可重试', async ({ page 
     }),
   );
   await page.reload();
-  // 2.4.0 起普通聚合与 MCP 合并为同一列表，单侧失败用行内错误，不占用页面级错误态。
-  await expect(page.getByTestId('error-normal-inline')).toBeVisible();
-  await expect(page.getByTestId('state-error')).toHaveCount(0);
+  // 「全部」只列普通聚合：普通失败显示页面级错误态与重试。
+  await expect(page.getByTestId('state-error')).toBeVisible();
+  await expect(page.getByTestId('error-normal-inline')).toHaveCount(0);
   await expect(page.getByRole('button', { name: '重试' })).toBeVisible();
   await expectNoPageOverflow(page);
   await unrouteAggregateList(page);
@@ -1016,7 +1018,20 @@ test('状态：筛选无命中与页面空态', async ({ page }) => {
   await fulfillAggregateList(
     page,
     200,
-    JSON.stringify({ data: [], pagination: EMPTY_PAGINATION, meta: { formats: [] } }),
+    JSON.stringify({
+      data: [],
+      pagination: EMPTY_PAGINATION,
+      meta: {
+        formats: [],
+        stats: {
+          total: 0,
+          enabled: 0,
+          protected: 0,
+          expired: 0,
+          kinds: { substore: 0, rules: 0, tvbox: 0, ai: 0, book_source: 0, profile: 0, file: 0 },
+        },
+      },
+    }),
   );
   await fulfillMcpList(
     page,
@@ -1031,6 +1046,7 @@ test('状态：筛选无命中与页面空态', async ({ page }) => {
         warning: null,
         configuredInvalid: false,
         aggregationCount: 0,
+        stats: { total: 0, enabled: 0, expired: 0, protected: 0 },
       },
     }),
   );
@@ -1074,14 +1090,14 @@ test('刷新时保留现有卡片、不闪骨架，卡片几何不变', async ({
   await expectNoPageOverflow(page);
 });
 
-test('键盘：Tab 顺序为开关 → 复制 → 访问密钥 → 类型操作 → 删除 → 编辑，焦点环可见', async ({
+test('键盘：Tab 顺序为开关 → 复制 → 访问密钥 → 类型操作 → 版本历史 → 删除 → 编辑，焦点环可见', async ({
   page,
 }) => {
   await openList(page, { width: 1440, height: 900 }, CORE);
   const card = page.getByTestId(cardTestId('rulesProxy'));
   await card.getByRole('switch').focus();
   const sequence: string[] = [];
-  for (let step = 0; step < 5; step += 1) {
+  for (let step = 0; step < 6; step += 1) {
     await page.keyboard.press('Tab');
     sequence.push(
       await page.evaluate(() => {
@@ -1095,8 +1111,9 @@ test('键盘：Tab 顺序为开关 → 复制 → 访问密钥 → 类型操作 
   expect(sequence[0]).toContain('复制受保护链接');
   expect(sequence[1]).toContain('管理访问密钥');
   expect(sequence[2]).toContain('规则格式');
-  expect(sequence[3]).toContain('删除');
-  expect(sequence[4]).toContain('编辑');
+  expect(sequence[3]).toContain('版本历史');
+  expect(sequence[4]).toContain('删除');
+  expect(sequence[5]).toContain('编辑');
   const outline = await page.evaluate(() => {
     const style = getComputedStyle(document.activeElement as Element);
     return { width: style.outlineWidth, style: style.outlineStyle };

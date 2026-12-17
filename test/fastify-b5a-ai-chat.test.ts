@@ -254,7 +254,7 @@ test('B5a-AC-08：成功 JSON 顶层字段、system 忽略、截断、422/404 �
   assert.equal(payload.messages[0].role, 'system');
   assert.equal(messages.filter((m) => m.role !== 'system')[0].content.length, 13003);
   assert.equal(payload.messages[1].content.length, 12000, '每条消息截断到 12000 字符');
-  assert.equal(payload.tools.length, 26, '助手始终发送 26 个工具');
+  assert.equal(payload.tools.length, 25, '助手始终发送 25 个工具');
 });
 
 test('B5a-AC-08：空消息/未知字段/非法 task 422、resourceId 404 与审计', async (t) => {

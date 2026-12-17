@@ -1,9 +1,15 @@
 import { HttpError } from '../../../infra/errors.js';
 import { normalizeAiAuthMode } from '../../../shared/ai/protocol/index.js';
 import { activeAbortTracker, markCandidateSelected } from '../abort-tracker.js';
+import { markAttributionAttemptFailed, skipAttributionCandidate } from '../attribution-tracker.js';
 import { UPSTREAM_TIMEOUT_MS } from '../constants.js';
 import { AiUpstreamError } from '../errors.js';
-import { fetchAiUpstreamRaw, sanitizeUpstreamError, upstreamRedactValues } from '../http.js';
+import {
+  fetchAiUpstreamRaw,
+  releaseUpstreamDeadline,
+  sanitizeUpstreamError,
+  upstreamRedactValues,
+} from '../http.js';
 import { findEndpointByTypes } from './candidates.js';
 import { aiWithRowOverrides, matchedMappingOf } from '../../../shared/ai/models.js';
 import type { AiEndpointConfig, AiModelResource, AiModelRow } from '../../../types/ai.js';
@@ -40,6 +46,8 @@ interface KeyEntry {
   id?: unknown;
   name?: unknown;
   key?: string;
+  mask?: unknown;
+  key_prefix?: unknown;
 }
 
 /** 冷却状态 seam（由网关 runtime.state/默认实例注入）。 */
@@ -200,6 +208,17 @@ function remainingAttemptMs(attemptStartedAt: number, attemptTimeoutMs: number) 
   return Math.max(1, attemptTimeoutMs - (Date.now() - attemptStartedAt));
 }
 
+function nonChatKeyInfo(keyEntry: KeyEntry | null, ordinal: number) {
+  if (!keyEntry) return null;
+  if (keyEntry.id === 'none') return { id: 0, name: '', ordinal: 0, prefix: '' };
+  return {
+    id: Number(keyEntry.id),
+    name: String(keyEntry.name || ''),
+    ordinal,
+    prefix: String(keyEntry.mask || keyEntry.key_prefix || ''),
+  };
+}
+
 function nonChatFetchArguments(
   ctx: NonChatAttemptContext,
   resource: CandidateResource,
@@ -211,12 +230,14 @@ function nonChatFetchArguments(
     requestContentType,
     attemptStartedAt,
     attemptTimeoutMs,
+    keyOrdinal,
   }: {
     prepared: PreparedRequest | null;
     requestBody: unknown;
     requestContentType: unknown;
     attemptStartedAt: number;
     attemptTimeoutMs: number;
+    keyOrdinal: number;
   },
 ) {
   return {
@@ -236,12 +257,7 @@ function nonChatFetchArguments(
     authFailureHint: prepared?.authFailureHint || '',
     badGatewayStatuses: prepared?.badGatewayStatuses || null,
     statusMap: prepared?.statusMap || null,
-    keyInfo:
-      keyEntry?.id === 'none'
-        ? { id: 0, name: '' }
-        : keyEntry
-          ? { id: Number(keyEntry.id), name: String(keyEntry.name || '') }
-          : null,
+    keyInfo: nonChatKeyInfo(keyEntry, keyOrdinal),
     fetchImpl: ctx.runtime.fetchImpl as Parameters<typeof fetchAiUpstreamRaw>[0]['fetchImpl'],
   };
 }
@@ -277,11 +293,47 @@ function reportNonChatAttemptSuccess(
   }
 }
 
+async function processNonChatResponse(
+  ctx: NonChatAttemptContext,
+  response: Response,
+  context: {
+    resource: CandidateResource;
+    row: AiModelRow;
+    aiEndpoint: AiEndpointConfig;
+    apiKey: string | undefined;
+    attemptStartedAt: number;
+    attemptTimeoutMs: number;
+  },
+) {
+  const process = ctx.processUpstreamResponse as
+    ((...args: unknown[]) => unknown) | null | undefined;
+  if (typeof process !== 'function') return undefined;
+  const { resource, row, aiEndpoint, apiKey, attemptStartedAt, attemptTimeoutMs } = context;
+  releaseUpstreamDeadline(response);
+  try {
+    return await process({
+      response,
+      resource,
+      endpoint: aiEndpoint,
+      ai: aiWithRowOverrides(resource.ai, row),
+      row,
+      apiKey,
+      signal: ctx.signal,
+      // 响应体读取与上游请求共用同一个总超时，避免只限制响应头。
+      timeoutMs: remainingAttemptMs(attemptStartedAt, attemptTimeoutMs),
+    });
+  } catch (err) {
+    await response.body?.cancel().catch(() => {});
+    throw err;
+  }
+}
+
 async function performNonChatAttempt(
   ctx: NonChatAttemptContext,
   candidate: NonChatCandidate,
   keyEntry: KeyEntry,
   payload: { upstreamBody: unknown; resolvedRawBody: unknown },
+  keyOrdinal: number,
 ) {
   const { resource, row, endpoint, keyInfo } = candidate;
   const aiEndpoint = endpoint as AiEndpointConfig;
@@ -295,24 +347,17 @@ async function performNonChatAttempt(
       ...request,
       attemptStartedAt,
       attemptTimeoutMs,
+      keyOrdinal,
     }),
   );
-  const process = ctx.processUpstreamResponse as
-    ((...args: unknown[]) => unknown) | null | undefined;
-  const result =
-    typeof process === 'function'
-      ? await process({
-          response,
-          resource,
-          endpoint: aiEndpoint,
-          ai: aiWithRowOverrides(resource.ai, row),
-          row,
-          apiKey,
-          signal: ctx.signal,
-          // 响应体读取与上游请求共用同一个总超时，避免只限制响应头。
-          timeoutMs: remainingAttemptMs(attemptStartedAt, attemptTimeoutMs),
-        })
-      : undefined;
+  const result = await processNonChatResponse(ctx, response, {
+    resource,
+    row,
+    aiEndpoint,
+    apiKey,
+    attemptStartedAt,
+    attemptTimeoutMs,
+  });
   reportNonChatAttemptSuccess(
     ctx,
     candidate,
@@ -343,11 +388,12 @@ async function runNonChatKeyAttempts(
   const { resource, keyInfo } = target;
   const keys = keyInfo as { useMultiKey: boolean; keyEntries: KeyEntry[] };
   let modelFailed = false;
-  for (const keyEntry of keys.keyEntries) {
+  for (const [keyIndex, keyEntry] of keys.keyEntries.entries()) {
     try {
-      const outcome = await performNonChatAttempt(ctx, target, keyEntry, payload);
+      const outcome = await performNonChatAttempt(ctx, target, keyEntry, payload, keyIndex + 1);
       return { outcome, modelFailed: false };
     } catch (err) {
+      markAttributionAttemptFailed(err, { aborted: Boolean(ctx.signal?.aborted) });
       if (ctx.signal?.aborted) throw err;
       modelFailed = true;
       if (err instanceof HttpError) {
@@ -379,13 +425,35 @@ async function runNonChatKeyAttempts(
   return { outcome: null, modelFailed };
 }
 
-/** 目标级 TTS 迁移未完成错误：可跳过该目标继续尝试，不中止整个请求。 */
-function isSkippableTtsResave(err: unknown) {
-  if (!(err instanceof HttpError)) return false;
-  // 边界：HttpError.extra 的 error 键为透传对象；code 仍是固定枚举字符串。
-  const extra = err.extra as { error?: unknown } | null | undefined;
-  const extraError = extra?.error as { code?: unknown } | null | undefined;
-  return extraError?.code === 'tts_resource_needs_resave';
+function prepareNonChatAttempt(
+  context: NonChatAttemptContext,
+  candidate: NonChatCandidate,
+  candidateIndex: number,
+) {
+  const { resource, row } = candidate;
+  const endpoint = findEndpointByTypes(resource.ai, context.acceptedEndpointTypes, row);
+  if (!endpoint) {
+    skipAttributionCandidate(candidateIndex, 'no_endpoint');
+    return null;
+  }
+  const validate = context.validateResource as ((...args: unknown[]) => unknown) | null | undefined;
+  if (typeof validate === 'function') {
+    try {
+      validate(resource, row);
+    } catch (err) {
+      skipAttributionCandidate(candidateIndex, 'invalid_config');
+      throw err;
+    }
+  }
+  let keyInfo: ResourceKeys;
+  try {
+    keyInfo = resourceKeyEntries(resource, context.runtime);
+  } catch (err) {
+    skipAttributionCandidate(candidateIndex, 'no_key');
+    context.lastError = err;
+    return null;
+  }
+  return { endpoint, keyInfo };
 }
 
 export async function attemptNonChatResource(
@@ -395,33 +463,14 @@ export async function attemptNonChatResource(
 ) {
   // 边界：注入的非对话上下文（由 routing/nonchat 构造，字段与 base 一致）。
   const context = ctx as NonChatAttemptContext;
-  if (context.signal?.aborted) throw new HttpError(499, '客户端已断开');
+  if (context.signal?.aborted) {
+    skipAttributionCandidate(candidateIndex, 'client_abort');
+    throw new HttpError(499, '客户端已断开');
+  }
   const { resource, row } = candidate;
-  const ai = resource.ai;
-  const endpoint = findEndpointByTypes(ai, context.acceptedEndpointTypes, row);
-  if (!endpoint) return null;
-
-  const validate = context.validateResource as ((...args: unknown[]) => unknown) | null | undefined;
-  if (typeof validate === 'function') {
-    try {
-      validate(resource, row);
-    } catch (err) {
-      // 迁移未完成是单目标问题（前置检查已确认作用域内有健康目标）：
-      // 跳过该目标继续尝试；请求参数类 400/413 仍立即中止。
-      if (!isSkippableTtsResave(err)) throw err;
-      context.lastError = err;
-      return null;
-    }
-  }
-
-  let keyInfo: ResourceKeys;
-  try {
-    keyInfo = resourceKeyEntries(resource, context.runtime);
-  } catch (err) {
-    context.lastError = err;
-    return null;
-  }
-
+  const prepared = prepareNonChatAttempt(context, candidate, candidateIndex);
+  if (!prepared) return null;
+  const { endpoint, keyInfo } = prepared;
   // 候选即将发请求：先补 model/资源/目标归属，失败/断开的 499 行也能定位上游。
   markCandidateSelected(activeAbortTracker(), {
     candidateIndex,

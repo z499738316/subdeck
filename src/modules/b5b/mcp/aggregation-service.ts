@@ -13,6 +13,12 @@ import { normalizeAggregationInput, normalizeMcpServerInput } from './normalize.
 import type { McpInputObject } from './normalize-validation.js';
 import type { McpAggregationRow, McpAggregationServerRow, McpRepository } from './repository.js';
 import { serializeAggregation, serializeMember } from './serialize.js';
+import {
+  buildMcpAggregationSnapshot,
+  deleteMcpAggregationVersions,
+  recordMcpAggregationVersion,
+} from './aggregation-version-store.js';
+import { mcpAggregationSnapshotHash } from './aggregation-version-snapshot.js';
 import type { McpPublicInfo } from './serialize.js';
 import { assertMcpSlug, generateMcpSlug, nextAggregationId, nextMemberId } from './slug.js';
 
@@ -99,17 +105,21 @@ function createAggregation(
   }
   const now = new Date(Number(ctx.clock())).toISOString();
   const enabled = isAggregateExpired(value.expiresAt, Number(ctx.clock())) ? false : value.enabled;
-  const info = ctx.repo.db
-    .prepare(
-      `INSERT INTO mcp_aggregations
-         (name, slug, description, enabled, expires_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(value.name, slug, value.description, enabled ? 1 : 0, value.expiresAt, now, now);
-  const context = { repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock };
-  // 刚写入的行必存在；缺行属数据库异常（base 在 serializeAggregation 读空行抛 TypeError，500）。
-  const created = ctx.repo.getAggregationRow(info.lastInsertRowid);
+  let created: McpAggregationRow | null = null;
+  ctx.repo.transaction(() => {
+    const info = ctx.repo.db
+      .prepare(
+        `INSERT INTO mcp_aggregations
+           (name, slug, description, enabled, expires_at, revision, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 1, ?, ?)`,
+      )
+      .run(value.name, slug, value.description, enabled ? 1 : 0, value.expiresAt, now, now);
+    created = ctx.repo.getAggregationRow(info.lastInsertRowid);
+    if (!created) throw new TypeError('聚合写入后回读失败');
+    recordMcpAggregationVersion({ repo: ctx.repo, clock: ctx.clock }, created.id);
+  });
   if (!created) throw new TypeError('聚合写入后回读失败');
+  const context = { repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock };
   return serializeAggregation(context, created, publicInfo);
 }
 
@@ -131,21 +141,31 @@ function updateAggregation(
   for (const member of ctx.repo.listMemberRows(id)) {
     decodeMcpConfig(ctx.crypto, member.config_cipher);
   }
-  ctx.repo.db
-    .prepare(
-      `UPDATE mcp_aggregations
-          SET name = ?, slug = ?, description = ?, enabled = ?, expires_at = ?, updated_at = ?
-        WHERE id = ?`,
-    )
-    .run(
-      value.name,
-      value.slug,
-      value.description,
-      enabled ? 1 : 0,
-      value.expiresAt,
-      new Date(Number(ctx.clock())).toISOString(),
-      Number(id),
-    );
+  const descriptionChanged = value.description !== (row.description || '');
+  const previousSnapshot = buildMcpAggregationSnapshot(ctx.repo, id);
+  const now = new Date(Number(ctx.clock())).toISOString();
+  ctx.repo.transaction(() => {
+    ctx.repo.db
+      .prepare(
+        `UPDATE mcp_aggregations
+            SET name = ?, slug = ?, description = ?, enabled = ?, expires_at = ?,
+                revision = revision + ?, updated_at = ?
+          WHERE id = ?`,
+      )
+      .run(
+        value.name,
+        value.slug,
+        value.description,
+        enabled ? 1 : 0,
+        value.expiresAt,
+        descriptionChanged ? 1 : 0,
+        now,
+        Number(id),
+      );
+    if (descriptionChanged) {
+      recordMcpAggregationVersion({ repo: ctx.repo, clock: ctx.clock }, id, { previousSnapshot });
+    }
+  });
   const context = { repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock };
   // 上一句已 assertAggregationExists；缺行属数据库异常。
   const updated = ctx.repo.getAggregationRow(id);
@@ -185,6 +205,7 @@ function removeAggregation(
     ctx.repo.db
       .prepare('DELETE FROM mcp_aggregation_servers WHERE aggregation_id = ?')
       .run(Number(id));
+    deleteMcpAggregationVersions(ctx.repo, id);
     ctx.repo.db.prepare('DELETE FROM mcp_aggregations WHERE id = ?').run(Number(id));
   });
   const context = { repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock };
@@ -219,52 +240,72 @@ function resolveMemberSlug(
   });
 }
 
+function bumpAggregationRevision(ctx: AggregationContext, aggregationId: unknown): void {
+  const now = new Date(Number(ctx.clock())).toISOString();
+  ctx.repo.db
+    .prepare('UPDATE mcp_aggregations SET revision = revision + 1, updated_at = ? WHERE id = ?')
+    .run(now, Number(aggregationId));
+}
+
+function snapshotHash(snapshot: ReturnType<typeof buildMcpAggregationSnapshot>): string {
+  return snapshot ? mcpAggregationSnapshotHash(snapshot) : '';
+}
+
+function recordWhenChanged(
+  ctx: AggregationContext,
+  aggregationId: unknown,
+  before: ReturnType<typeof buildMcpAggregationSnapshot>,
+): void {
+  const after = buildMcpAggregationSnapshot(ctx.repo, aggregationId);
+  if (snapshotHash(after) === snapshotHash(before)) return;
+  recordMcpAggregationVersion({ repo: ctx.repo, clock: ctx.clock }, aggregationId, {
+    previousSnapshot: before,
+  });
+}
+
 function createMember(ctx: AggregationContext, aggregationId: unknown, input: McpInputObject = {}) {
   const aggregation = assertAggregationExists(ctx, aggregationId);
   const value = normalizeMcpServerInput({ dataDir: ctx.dataDir }, input, null, { kind: 'member' });
   const slug = resolveMemberSlug(ctx, aggregation.id, input);
   const now = new Date(Number(ctx.clock())).toISOString();
-  const info = ctx.repo.db
-    .prepare(
-      `INSERT INTO mcp_aggregation_servers
-        (aggregation_id, name, slug, transport, config_cipher, host, enabled,
-         last_check_status, last_check_at, last_error, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'unknown', NULL, '', ?, ?)`,
-    )
-    .run(
-      Number(aggregation.id),
-      value.name,
-      slug,
-      value.transport,
-      ctx.crypto.encryptSecret(JSON.stringify(value.config)),
-      value.host,
-      value.enabled ? 1 : 0,
-      now,
-      now,
-    );
+  const previousSnapshot = buildMcpAggregationSnapshot(ctx.repo, aggregation.id);
+  let createdId: number | bigint = 0;
+  ctx.repo.transaction(() => {
+    const info = ctx.repo.db
+      .prepare(
+        `INSERT INTO mcp_aggregation_servers
+          (aggregation_id, name, slug, transport, config_cipher, host, enabled,
+           last_check_status, last_check_at, last_error, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'unknown', NULL, '', ?, ?)`,
+      )
+      .run(
+        Number(aggregation.id),
+        value.name,
+        slug,
+        value.transport,
+        ctx.crypto.encryptSecret(JSON.stringify(value.config)),
+        value.host,
+        value.enabled ? 1 : 0,
+        now,
+        now,
+      );
+    createdId = info.lastInsertRowid;
+    bumpAggregationRevision(ctx, aggregation.id);
+    recordWhenChanged(ctx, aggregation.id, previousSnapshot);
+  });
   const context = { repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock };
-  const created = ctx.repo.getMemberRow(aggregation.id, info.lastInsertRowid);
+  const created = ctx.repo.getMemberRow(aggregation.id, createdId);
   if (!created) throw new TypeError('聚合内 MCP 不存在');
   return serializeMember(context, created);
 }
 
-function updateMember(
+function updateMemberRow(
   ctx: AggregationContext,
   aggregationId: unknown,
   serverId: unknown,
-  input: McpInputObject = {},
-) {
-  assertAggregationExists(ctx, aggregationId);
-  const row = ctx.repo.getMemberRow(aggregationId, serverId);
-  if (!row) throw notFound('聚合内 MCP 不存在');
-  const existing = { row, config: decodeMcpConfig(ctx.crypto, row.config_cipher) };
-  const value = normalizeMcpServerInput({ dataDir: ctx.dataDir }, input, existing, {
-    kind: 'member',
-  });
-  const slug = resolveMemberSlug(ctx, aggregationId, input, row);
-  const configChanged =
-    value.transport !== row.transport ||
-    JSON.stringify(value.config) !== JSON.stringify(existing.config);
+  value: { name: string; transport: string; host: string; enabled: boolean; config: unknown },
+  slug: string,
+): void {
   ctx.repo.db
     .prepare(
       `UPDATE mcp_aggregation_servers
@@ -283,18 +324,50 @@ function updateMember(
       Number(aggregationId),
       Number(serverId),
     );
-  if (configChanged) {
-    ctx.repo.db
-      .prepare(
-        `UPDATE mcp_aggregation_servers
-            SET last_check_status = 'unknown', last_check_at = NULL, last_error = '',
-                last_error_code = ''
-          WHERE aggregation_id = ? AND id = ?`,
-      )
-      .run(Number(aggregationId), Number(serverId));
-    ctx.cache.deleteToolCache('aggregation_server', Number(serverId));
-    ctx.repo.deleteMemberToolPrefs(aggregationId, serverId);
-  }
+}
+
+function resetMemberCheckState(
+  ctx: AggregationContext,
+  aggregationId: unknown,
+  serverId: unknown,
+  transportChanged: boolean,
+): void {
+  ctx.repo.db
+    .prepare(
+      `UPDATE mcp_aggregation_servers
+          SET last_check_status = 'unknown', last_check_at = NULL, last_error = '',
+              last_error_code = ''
+        WHERE aggregation_id = ? AND id = ?`,
+    )
+    .run(Number(aggregationId), Number(serverId));
+  ctx.cache.deleteToolCache('aggregation_server', Number(serverId));
+  if (transportChanged) ctx.repo.deleteMemberToolPrefs(aggregationId, serverId);
+}
+
+function updateMember(
+  ctx: AggregationContext,
+  aggregationId: unknown,
+  serverId: unknown,
+  input: McpInputObject = {},
+) {
+  assertAggregationExists(ctx, aggregationId);
+  const row = ctx.repo.getMemberRow(aggregationId, serverId);
+  if (!row) throw notFound('聚合内 MCP 不存在');
+  const existing = { row, config: decodeMcpConfig(ctx.crypto, row.config_cipher) };
+  const value = normalizeMcpServerInput({ dataDir: ctx.dataDir }, input, existing, {
+    kind: 'member',
+  });
+  const slug = resolveMemberSlug(ctx, aggregationId, input, row);
+  const transportChanged = value.transport !== row.transport;
+  const configChanged =
+    transportChanged || JSON.stringify(value.config) !== JSON.stringify(existing.config);
+  const previousSnapshot = buildMcpAggregationSnapshot(ctx.repo, aggregationId);
+  ctx.repo.transaction(() => {
+    updateMemberRow(ctx, aggregationId, serverId, value, slug);
+    if (configChanged) resetMemberCheckState(ctx, aggregationId, serverId, transportChanged);
+    bumpAggregationRevision(ctx, aggregationId);
+    recordWhenChanged(ctx, aggregationId, previousSnapshot);
+  });
   const context = { repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock };
   const updated = ctx.repo.getMemberRow(aggregationId, serverId);
   if (!updated) throw new TypeError('聚合内 MCP 不存在');
@@ -308,12 +381,15 @@ function removeMember(ctx: AggregationContext, aggregationId: unknown, serverId:
   const context = { repo: ctx.repo, crypto: ctx.crypto, clock: ctx.clock };
   // 删除前先做需要解密的序列化：缺 key/坏密文返回 503，成员保持不变。
   const server = serializeMember(context, row);
+  const previousSnapshot = buildMcpAggregationSnapshot(ctx.repo, aggregationId);
   ctx.repo.transaction(() => {
     ctx.repo.deleteMemberToolPrefs(aggregationId, serverId);
     ctx.cache.deleteToolCache('aggregation_server', Number(serverId));
     ctx.repo.db
       .prepare('DELETE FROM mcp_aggregation_servers WHERE aggregation_id = ? AND id = ?')
       .run(Number(aggregationId), Number(serverId));
+    bumpAggregationRevision(ctx, aggregationId);
+    recordWhenChanged(ctx, aggregationId, previousSnapshot);
   });
   return { server };
 }

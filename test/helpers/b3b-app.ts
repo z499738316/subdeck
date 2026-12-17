@@ -8,6 +8,7 @@ import path from 'node:path';
 import { initDb } from '../../src/platform/db.js';
 import { generateSecretKey } from '../../src/platform/crypto.js';
 import { buildApp } from '../../src/composition/fastify-app.js';
+import { registerSeedSecretKey } from './b3b-seed.ts';
 import type { BuiltApp } from '../../src/composition/fastify-app.js';
 import type { PlatformDatabase } from '../../src/types/db.js';
 
@@ -169,25 +170,48 @@ export function requestWith(app: RequestingApp, cookie: string): Request {
 export async function createB3bApp(options: CreateB3bOptions = {}): Promise<B3bContext> {
   const { withSecretKey = true, ...appOptions } = options;
   const dir = makeTempDir();
-  let key = null;
-  if (withSecretKey) key = generateSecretKey(path.join(dir, 'secret.key'));
-  const { db } = initDb({ dataDir: dir });
-  // 边界：buildApp 的公开类型只声明结构 seam，运行期返回真实 Fastify 实例。
-  const app = (await buildApp({ db, dataDir: dir, ...appOptions })) as TestApp;
-  const { cookie } = await setupAdmin(app);
-  const request = requestWith(app, cookie);
-  return {
-    app,
-    db,
-    dir,
-    key,
-    cookie,
-    request,
-    async listen(): Promise<string> {
-      const address = await app.listen({ port: 0, host: '127.0.0.1' });
-      return address.replace(/\/+$/, '');
-    },
-  };
+  let db: PlatformDatabase | null = null;
+  let app: TestApp | null = null;
+  try {
+    let key = null;
+    if (withSecretKey) key = generateSecretKey(path.join(dir, 'secret.key'));
+    const created = initDb({ dataDir: dir });
+    db = created.db;
+    registerSeedSecretKey(db, key);
+    // 边界：buildApp 的公开类型只声明结构 seam，运行期返回真实 Fastify 实例。
+    app = (await buildApp({ db, dataDir: dir, ...appOptions })) as TestApp;
+    const { cookie } = await setupAdmin(app);
+    const request = requestWith(app, cookie);
+    return {
+      app,
+      db,
+      dir,
+      key,
+      cookie,
+      request,
+      async listen(): Promise<string> {
+        const address = await app!.listen({ port: 0, host: '127.0.0.1' });
+        return address.replace(/\/+$/, '');
+      },
+    };
+  } catch (err) {
+    try {
+      await app?.close?.();
+    } catch {
+      /* 清理错误不掩盖原始异常 */
+    }
+    try {
+      db?.close?.();
+    } catch {
+      /* 清理错误不掩盖原始异常 */
+    }
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      /* 清理错误不掩盖原始异常 */
+    }
+    throw err;
+  }
 }
 
 export async function closeB3b(context: CloseableB3b): Promise<void> {

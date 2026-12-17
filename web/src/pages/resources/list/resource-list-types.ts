@@ -1,5 +1,13 @@
 import type { ReactNode } from 'react';
 
+/** 服务端列表分页信息（Pagination 子集，供 ListPagination 使用）。 */
+export interface ResourceListPagination {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+
 /** 「全部」列表里的 MCP 卡片段：与资源卡同栅格；count 进入工具栏结果数。 */
 export interface ResourceListMcpSection {
   cards: ReactNode;

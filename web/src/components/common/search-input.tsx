@@ -1,7 +1,6 @@
 import * as React from 'react';
 import { Search, X } from 'lucide-react';
 import { Input } from '@/components/ui/input';
-import { useDebouncedValue } from '@/hooks/use-ui';
 import { cn } from '@/lib/utils';
 
 export interface SearchInputProps {
@@ -15,32 +14,76 @@ export interface SearchInputProps {
   id?: string;
 }
 
-function renderClearButton({
-  setDraft,
-  lastPushed,
-  onChange,
-  onClear,
-}: {
-  setDraft: (value: string) => void;
-  lastPushed: { current: string };
-  onChange: (value: string) => void;
-  onClear?: () => void;
-}) {
+function ClearButton({ onClick }: { onClick: () => void }) {
   return (
     <button
       type="button"
       aria-label="清除搜索"
-      onClick={() => {
-        setDraft('');
-        lastPushed.current = '';
-        onChange('');
-        onClear?.();
-      }}
+      onClick={onClick}
       className="absolute right-1 top-1/2 inline-flex size-9 -translate-y-1/2 items-center justify-center rounded-xs text-dim hover:bg-surface-hover hover:text-text max-lg:size-10"
     >
       <X aria-hidden className="size-4" />
     </button>
   );
+}
+
+function useSearchDraft(
+  value: string,
+  onChange: (value: string) => void,
+  debounceMs: number,
+  onClear?: () => void,
+) {
+  const [draft, setDraft] = React.useState(value);
+  const draftRef = React.useRef(value);
+  const lastPushed = React.useRef(value);
+  const timerRef = React.useRef<number | null>(null);
+  const onChangeRef = React.useRef(onChange);
+
+  const cancelPending = React.useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  React.useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
+
+  // 外部 value 变化（清空/受控更新）：同步 draft 并取消 pending debounce，避免旧输入回写。
+  React.useLayoutEffect(() => {
+    if (value === lastPushed.current && value === draftRef.current) return;
+    cancelPending();
+    draftRef.current = value;
+    lastPushed.current = value;
+    setDraft(value);
+  }, [value, cancelPending]);
+
+  React.useEffect(() => () => cancelPending(), [cancelPending]);
+
+  const handleChange = (next: string) => {
+    setDraft(next);
+    draftRef.current = next;
+    cancelPending();
+    if (next === lastPushed.current) return;
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      if (draftRef.current === lastPushed.current) return;
+      lastPushed.current = draftRef.current;
+      onChangeRef.current(draftRef.current);
+    }, debounceMs);
+  };
+
+  const handleClear = () => {
+    cancelPending();
+    draftRef.current = '';
+    lastPushed.current = '';
+    setDraft('');
+    onChange('');
+    onClear?.();
+  };
+
+  return { draft, handleChange, handleClear };
 }
 
 export function SearchInput({
@@ -53,23 +96,7 @@ export function SearchInput({
   className,
   id,
 }: SearchInputProps) {
-  const [draft, setDraft] = React.useState(value);
-  const debounced = useDebouncedValue(draft, debounceMs);
-  const lastPushed = React.useRef(value);
-
-  React.useEffect(() => {
-    if (value !== lastPushed.current) {
-      setDraft(value);
-      lastPushed.current = value;
-    }
-  }, [value]);
-
-  React.useEffect(() => {
-    if (debounced !== lastPushed.current) {
-      lastPushed.current = debounced;
-      onChange(debounced);
-    }
-  }, [debounced, onChange]);
+  const { draft, handleChange, handleClear } = useSearchDraft(value, onChange, debounceMs, onClear);
 
   return (
     <div className={cn('relative min-w-[180px] flex-1', className)}>
@@ -86,10 +113,10 @@ export function SearchInput({
         role="searchbox"
         value={draft}
         placeholder={placeholder}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => handleChange(event.target.value)}
         className="h-10 pl-10 pr-11 max-lg:h-11"
       />
-      {draft ? renderClearButton({ setDraft, lastPushed, onChange, onClear }) : null}
+      {draft ? <ClearButton onClick={handleClear} /> : null}
     </div>
   );
 }

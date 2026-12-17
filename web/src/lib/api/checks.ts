@@ -53,7 +53,7 @@ export const checksApi = {
         status: params.status as 'all' | 'ok' | 'failed' | 'unknown' | 'local' | undefined,
         q: params.q as string | undefined,
         page: params.page as number | undefined,
-        pageSize: (params.pageSize as number | undefined) ?? 200,
+        pageSize: (params.pageSize as number | undefined) ?? 50,
       },
     }),
   runSubscriptionCheck: (id: string) =>
@@ -64,9 +64,27 @@ export const checksApi = {
 
   tvboxCheckSummary: (signal?: AbortSignal) =>
     request<TvboxSummaryResponse>('tvboxCheckSummary', { signal }),
-  tvboxCheckRuns: (limit = 50) =>
+  checkRuns: (params: Record<string, unknown> = {}) =>
     request<CheckRunListResponse>('checkRunList', {
-      query: { type: 'tvbox', pageSize: Math.min(200, Math.max(1, limit)) },
+      query: {
+        type: params.type as 'subscription' | 'book-source' | 'tvbox' | undefined,
+        status: params.status as
+          'all' | 'queued' | 'running' | 'finished' | 'failed' | 'cancelled' | undefined,
+        page: params.page as number | undefined,
+        pageSize: (params.pageSize as number | undefined) ?? 50,
+      },
+    }),
+  tvboxCheckRuns: (params: number | Record<string, unknown> = {}) =>
+    request<CheckRunListResponse>('checkRunList', {
+      query: {
+        type: 'tvbox',
+        ...(typeof params === 'number'
+          ? { pageSize: Math.min(200, Math.max(1, params)) }
+          : {
+              page: params.page as number | undefined,
+              pageSize: (params.pageSize as number | undefined) ?? 50,
+            }),
+      },
     }),
   tvboxCheckRun: (runId: string) =>
     request<CheckRunResponse>('checkRunGet', { params: { id: runId } }),
@@ -86,9 +104,17 @@ export const checksApi = {
     request<BookSourceListResponse>('bookSourceCheckList', { query: bookSourceQuery(params) }),
   bookSourceCheck: (hash: string, signal?: AbortSignal) =>
     request<BookSourceDetailResponse>('bookSourceCheckDetail', { params: { hash }, signal }),
-  bookSourceRuns: (limit = 50) =>
+  bookSourceRuns: (params: number | Record<string, unknown> = {}) =>
     request<CheckRunListResponse>('checkRunList', {
-      query: { type: 'book-source', pageSize: Math.min(200, Math.max(1, limit)) },
+      query: {
+        type: 'book-source',
+        ...(typeof params === 'number'
+          ? { pageSize: Math.min(200, Math.max(1, params)) }
+          : {
+              page: params.page as number | undefined,
+              pageSize: (params.pageSize as number | undefined) ?? 50,
+            }),
+      },
     }),
   runBookSourceChecks: (scope: Scope = {}) =>
     request<CheckRunResponse>('checkRunCreate', {

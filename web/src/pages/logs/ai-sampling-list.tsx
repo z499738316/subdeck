@@ -5,7 +5,7 @@ import type { dataTableFeatures } from '@/components/common/data-table-features'
 import { StatusChip } from '@/components/common/status-chip';
 import type { AiSamplingSampleView } from '@/lib/contracts/generated';
 import { formatDateTime } from '@/lib/format';
-import { PROTOCOL_LABELS, SAMPLING_ERROR_LABELS, formatMs } from './ai-sampling-model';
+import { PROTOCOL_LABELS, formatMs, samplingErrorDisplayLabel } from './ai-sampling-model';
 import { statusText, statusTone } from './ai-sampling-status';
 
 type SampleColumn = ColumnDef<typeof dataTableFeatures, AiSamplingSampleView>;
@@ -119,7 +119,7 @@ const samplingColumns: SampleColumn[] = [
     cell: ({ row }) =>
       row.original.errorCategory && row.original.errorCategory !== 'none' ? (
         <span className="whitespace-nowrap text-meta text-warn">
-          {SAMPLING_ERROR_LABELS[row.original.errorCategory] || row.original.errorCategory}
+          {samplingErrorDisplayLabel(row.original.errorCategory)}
         </span>
       ) : (
         <span className="text-meta text-dim">—</span>

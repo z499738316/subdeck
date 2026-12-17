@@ -82,6 +82,7 @@ export function finiteNonNegative(value: unknown): number {
 export const AI_BUDGET_SCOPE_LABELS: Record<string, string> = {
   aggregate: '聚合',
   model: '模型',
+  key: '密钥',
 };
 
 export function scopeLabel(scopeType: string | undefined): string {

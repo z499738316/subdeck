@@ -5,7 +5,9 @@ import {
   budgetPeriodRange,
   evaluateBudgetUsage,
   normalizeAiBudget,
+  parseAiBudget,
 } from '../../../shared/ai/budget-config.js';
+import { logMaskFromHint } from '../../../shared/ai/attribution.js';
 import { computeBudgetPrediction } from '../../../shared/ai/budget-forecast.js';
 import {
   aiBillingScopeForRow,
@@ -58,6 +60,12 @@ type ReportItem = {
   status: string;
   lastAlertAt: string;
   prediction: ReturnType<typeof computeBudgetPrediction>;
+  aggregateId?: number;
+  aggregateName?: string;
+  keyId?: number;
+  keyName?: string;
+  keyMask?: string;
+  keyEnabled?: boolean;
 };
 
 type ReportMeta = {
@@ -110,12 +118,32 @@ interface AiAggregateRow extends SqlRow {
   config: string | null;
 }
 
+interface KeyReportMeta {
+  aggregateId: number;
+  aggregateName: string;
+  keyId: number;
+  keyName: string;
+  keyMask: string;
+  keyEnabled: boolean;
+}
+
 interface ConfiguredItem {
   scopeType: string;
   scopeId: number;
   name: string;
   budget: BudgetValue;
   tokenBudget: boolean;
+  keyMeta?: KeyReportMeta;
+}
+
+interface AiKeyRow extends SqlRow {
+  id: number;
+  aggregate_id: number;
+  name: string;
+  enabled: number;
+  budget_json: string | null;
+  key_hint: string | null;
+  aggregate_name: string | null;
 }
 
 interface TokenBudgetResource {
@@ -243,6 +271,42 @@ function configuredModels(db: PlatformDatabase): ConfiguredItem[] {
     }));
 }
 
+function configuredKeys(db: PlatformDatabase): ConfiguredItem[] {
+  const rows = db
+    .prepare(
+      `SELECT k.id, k.aggregate_id, k.name, k.enabled, k.budget_json, k.key_hint,
+              a.name AS aggregate_name
+         FROM aggregate_access_keys k
+         JOIN aggregates a ON a.id = k.aggregate_id AND a.kind = 'ai'
+        WHERE k.budget_json IS NOT NULL AND k.budget_json <> ''
+        ORDER BY k.id`,
+    )
+    .all() as unknown as AiKeyRow[];
+  const list: ConfiguredItem[] = [];
+  for (const row of rows) {
+    const budget = parseAiBudget(row.budget_json);
+    if (!budgetHasConfig(budget)) continue;
+    const keyId = Number(row.id);
+    const keyName = String(row.name || '');
+    list.push({
+      scopeType: 'key',
+      scopeId: keyId,
+      name: keyName,
+      budget,
+      tokenBudget: true,
+      keyMeta: {
+        aggregateId: Number(row.aggregate_id),
+        aggregateName: String(row.aggregate_name || ''),
+        keyId,
+        keyName,
+        keyMask: logMaskFromHint(row.key_hint),
+        keyEnabled: Boolean(row.enabled),
+      },
+    });
+  }
+  return list;
+}
+
 function reportLimits(
   item: ConfiguredItem,
   periodType: string,
@@ -308,6 +372,7 @@ function reportItem(
     status: evaluated.status,
     lastAlertAt,
     prediction,
+    ...(item.keyMeta || {}),
   };
 }
 
@@ -317,10 +382,15 @@ function buildReport(
   query: UsageQuery,
   now: number,
 ): { items: ReportItem[]; meta: ReportMeta } {
-  const scopeType = query.scope === 'model' ? 'model' : 'aggregate';
+  const scopeType = query.scope === 'model' ? 'model' : query.scope === 'key' ? 'key' : 'aggregate';
   const periodType = query.period === 'month' ? 'month' : 'day';
   const enforcement = readAiBudgetEnforcement(db);
-  const list = scopeType === 'model' ? configuredModels(db) : configuredAggregates(db);
+  const list =
+    scopeType === 'model'
+      ? configuredModels(db)
+      : scopeType === 'key'
+        ? configuredKeys(db)
+        : configuredAggregates(db);
   const items = list.map((item) => reportItem(db, item, periodType, now, enforcement));
   items.sort((a, b) => (b.percent ?? -1) - (a.percent ?? -1) || a.name.localeCompare(b.name));
   const range = budgetPeriodRange(periodType, now);

@@ -324,8 +324,10 @@ function normalizeTestConfig(
   aiInput: { auth?: unknown; apiKey?: unknown },
 ) {
   const existing = row ? aiView(row, { hasKey: hasEnabledKey(ctx.db, row.id) }) : null;
+  // 测试连接只覆盖连接/密钥字段；把既有配置作为提交基底，避免整对象 TTS 语义误报缺 provider。
+  const input = existing ? { ...existing, ...aiInput } : aiInput;
   return normalizeAiModelConfig(
-    aiInput,
+    input,
     existing,
     { requireKey: testRequiresKey(aiInput, row, ctx.db), validatePricing: false },
     {},

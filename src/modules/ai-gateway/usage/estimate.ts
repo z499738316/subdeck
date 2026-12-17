@@ -77,6 +77,8 @@ interface ExpressionArgs {
   pricing: AiEffectivePricing;
   usage: UsageInput;
   units: UnitUsage;
+  billingUnit: string;
+  chatRow: boolean;
   createdAt: unknown;
   protocol: unknown;
   path: unknown;
@@ -214,10 +216,32 @@ function perUnitEstimate({
   };
 }
 
+function expressionUnits(units: UnitUsage, chatRow: boolean) {
+  if (chatRow) {
+    return {
+      tokens: 0,
+      characters: 0,
+      audio_seconds: 0,
+      audioSeconds: 0,
+      images: 0,
+      video_seconds: 0,
+      videoSeconds: 0,
+      requests: 0,
+    };
+  }
+  return {
+    ...units,
+    audioSeconds: units.audio_seconds,
+    videoSeconds: units.video_seconds,
+  };
+}
+
 function expressionEstimate({
   pricing,
   usage,
   units,
+  billingUnit,
+  chatRow,
   createdAt,
   protocol,
   path,
@@ -232,6 +256,7 @@ function expressionEstimate({
     return { cost: null, billable: true, costUnknown: true };
   }
   const ast = parseExpression(pricing.expression);
+  const scopedUnits = expressionUnits(units, chatRow);
   const result = evaluateExpression(
     ast,
     {
@@ -241,12 +266,9 @@ function expressionEstimate({
       cacheWrite: Math.max(0, Number(usage.cacheWriteTokens) || 0),
       protocol,
       path,
-      units: {
-        ...units,
-        audioSeconds: units.audio_seconds,
-        videoSeconds: units.video_seconds,
-      },
-      requests: units.requests,
+      ...(billingUnit ? { billingUnit } : {}),
+      units: scopedUnits,
+      requests: scopedUnits.requests,
     },
     createdAt,
     holidayCalendar,
@@ -341,6 +363,26 @@ export function setDefaultHolidayCalendarLoader(loader: unknown): void {
   defaultHolidayCalendarLoader = typeof loader === 'function' ? (loader as () => unknown) : null;
 }
 
+function expressionModeEstimate(
+  pricing: AiEffectivePricing,
+  usage: UsageInput,
+  units: UnitUsage,
+  resource: EstimateResource | null | undefined,
+  row: AiModelRow | null,
+  options: Omit<ExpressionArgs, 'pricing' | 'usage' | 'units' | 'billingUnit' | 'chatRow'>,
+): CostEstimate {
+  const chatRow = row?.effectiveType === 'chat';
+  const billingUnit = row && !chatRow ? aiBillingScopeForRow(resource?.ai, row).unit : '';
+  return expressionEstimate({
+    pricing,
+    usage,
+    units,
+    billingUnit,
+    chatRow,
+    ...options,
+  });
+}
+
 export function estimateRequestCost({
   resource,
   usage = {},
@@ -375,10 +417,7 @@ export function estimateRequestCost({
       });
     }
     if (pricing.mode === 'expression') {
-      return expressionEstimate({
-        pricing,
-        usage,
-        units,
+      return expressionModeEstimate(pricing, usage, units, resource, row, {
         createdAt,
         protocol,
         path,

@@ -6,11 +6,13 @@ export function Alert({
   tone = 'info',
   title,
   children,
+  actions,
   className,
 }: {
   tone?: 'info' | 'warn' | 'danger' | 'success';
   title?: ReactNode;
   children?: ReactNode;
+  actions?: ReactNode;
   className?: string;
 }) {
   return (
@@ -30,9 +32,12 @@ export function Alert({
       ) : (
         <Info aria-hidden className="mt-0.5 size-4 shrink-0" />
       )}
-      <div className="min-w-0">
+      <div className="min-w-0 flex-1">
         {title ? <div className="font-medium text-text">{title}</div> : null}
         {children ? <div className="text-meta text-muted">{children}</div> : null}
+        {actions ? (
+          <div className="mt-2 flex flex-col gap-2 md:flex-row md:items-center">{actions}</div>
+        ) : null}
       </div>
     </div>
   );

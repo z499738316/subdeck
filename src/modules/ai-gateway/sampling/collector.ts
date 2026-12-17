@@ -75,6 +75,9 @@ interface TrackerSnapshotView {
 interface ResponseView {
   headersSent?: unknown;
   statusCode?: unknown;
+  getHeader?: (name: string) => unknown;
+  setHeader?: (...args: unknown[]) => unknown;
+  writeHead?: (...args: unknown[]) => unknown;
   once(event: string, listener: () => void): unknown;
 }
 
@@ -113,6 +116,7 @@ interface SampleState {
   isStream: boolean;
   bodySummary: BodySummary | null;
   usage: UsageState | null;
+  responseContentType: string;
   finalized: boolean;
   scheduled: boolean;
 }
@@ -334,6 +338,16 @@ function summaryFieldsOf(summary: Partial<BodySummary>) {
   };
 }
 
+function responseContentTypeOf(state: SampleState, response: ResponseView) {
+  if (state.responseContentType) return state.responseContentType;
+  try {
+    const header = response.getHeader?.('content-type');
+    return typeof header === 'string' ? header : '';
+  } catch {
+    return '';
+  }
+}
+
 function buildRecord(
   state: SampleState,
   { res, aborted, tracker, startedAt, hrtime, clock }: BuildRecordContext,
@@ -355,7 +369,7 @@ function buildRecord(
     protocol: state.protocol,
     endpointType: state.endpointType,
     isStream,
-    responseType: responseTypeOf(state.endpointType, isStream),
+    responseType: responseTypeOf(response.headersSent, responseContentTypeOf(state, response)),
     usageSource: usageSourceOf(usage),
     ...outcomeFieldsOf(usage, response, snapshot, aborted),
     ...usageFieldsOf(usage, snapshot, hrtime, startedAt),
@@ -371,9 +385,42 @@ function applyFields(state: SampleState, fields: unknown) {
   if (view.resourceName !== undefined) state.resourceName = String(view.resourceName || '');
 }
 
+function captureAssignedHeader(state: SampleState, name: unknown, value: unknown) {
+  if (String(name ?? '').toLowerCase() !== 'content-type') return;
+  if (typeof value === 'string') state.responseContentType = value;
+  else if (Array.isArray(value) && typeof value[0] === 'string') {
+    state.responseContentType = value[0];
+  }
+}
+
+function captureWriteHeadHeaders(state: SampleState, headers: unknown) {
+  if (!headers || typeof headers !== 'object') return;
+  for (const [name, value] of Object.entries(headers as Record<string, unknown>)) {
+    captureAssignedHeader(state, name, value);
+  }
+}
+
+function wrapResponseHeaders(response: ResponseView, state: SampleState) {
+  const originalWriteHead = response.writeHead;
+  if (typeof originalWriteHead === 'function') {
+    response.writeHead = function wrappedWriteHead(this: unknown, ...args: unknown[]) {
+      captureWriteHeadHeaders(state, args[1]);
+      return originalWriteHead.apply(this, args);
+    };
+  }
+  const originalSetHeader = response.setHeader;
+  if (typeof originalSetHeader === 'function') {
+    response.setHeader = function wrappedSetHeader(this: unknown, ...args: unknown[]) {
+      captureAssignedHeader(state, args[0], args[1]);
+      return originalSetHeader.apply(this, args);
+    };
+  }
+}
+
 function attachToResponse(state: SampleState, res: unknown, finalize: FinalizeFn) {
   try {
     const response = responseViewOf(res);
+    wrapResponseHeaders(response, state);
     // 响应事件可能早于 handler 的 usage 上报（Fastify inject 下 finish 同步触发）；
     // 统一推迟到当前栈结束后的 setImmediate，既保证写入发生在响应结束之后，
     // 也让 usage 快照先落定。只调度一次，重复 finish/close 不重复写。
@@ -445,6 +492,7 @@ export function createSampleCollector({
     isStream: false,
     bodySummary: null,
     usage: null,
+    responseContentType: '',
     finalized: false,
     scheduled: false,
   };

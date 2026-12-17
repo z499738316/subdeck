@@ -65,6 +65,7 @@ interface CreateCheckDomainsOptions {
   dispatch: DispatchSeamPort;
   clock: () => number;
   timing: B3cTiming | null;
+  reconcilePending: (() => Promise<unknown>) | null;
 }
 
 function createCheckDomains({
@@ -75,6 +76,7 @@ function createCheckDomains({
   dispatch,
   clock,
   timing,
+  reconcilePending,
 }: CreateCheckDomainsOptions) {
   const subscription = createSubscriptionServices({
     db,
@@ -86,6 +88,7 @@ function createCheckDomains({
     probeTimeoutMs: timing?.subscriptionProbeTimeoutMs,
     runBudgetMs: timing?.subscriptionRunBudgetMs,
     runTtlMs: timing?.subscriptionRunTtlMs,
+    reconcilePending,
   });
   const bookSource = createBookSourceServices({
     db,
@@ -106,6 +109,26 @@ function createCheckDomains({
   return { subscription, bookSource, tvbox };
 }
 
+interface DisposableDomain {
+  dispose?: (value?: { budgetMs?: number } | number) => unknown;
+}
+
+async function disposeDomains(
+  domains: DisposableDomain[],
+  options?: { budgetMs?: number } | number,
+): Promise<void> {
+  const normalized = typeof options === 'number' ? { budgetMs: options } : options;
+  await Promise.all(
+    domains.map(async (domain) => {
+      try {
+        await domain?.dispose?.(normalized);
+      } catch {
+        /* 单个体检域停止失败不阻断关闭链 */
+      }
+    }),
+  );
+}
+
 interface CreateB3cOptions {
   db?: PlatformDatabase;
   dataDir?: string;
@@ -118,6 +141,7 @@ interface CreateB3cOptions {
   clock?: () => number;
   dnsLookup?: LookupPort;
   timing?: B3cTiming | null;
+  reconcilePending?: (() => Promise<unknown>) | null;
 }
 
 export function createB3cServices({
@@ -132,6 +156,7 @@ export function createB3cServices({
   clock = Date.now,
   dnsLookup = undefined,
   timing = null,
+  reconcilePending = null,
 }: CreateB3cOptions = {}) {
   if (!db) throw new Error('createB3cServices 需要 db');
   const cryptoAdapter = crypto || createB3bCrypto(resolveKeyPath(keyPath, dataDir));
@@ -149,6 +174,7 @@ export function createB3cServices({
     dispatch,
     clock,
     timing,
+    reconcilePending,
   });
   const ai = createAiDomain({ db, cryptoAdapter, fetchImpl, clock, timing });
   const checkRuns = createCheckRunService({
@@ -156,6 +182,8 @@ export function createB3cServices({
     bookSource,
     tvbox,
   } as object as Parameters<typeof createCheckRunService>[0]);
+  const disposeAll = (options?: { budgetMs?: number } | number) =>
+    disposeDomains([subscription, bookSource, tvbox], options);
   return {
     subscription,
     bookSource,
@@ -163,8 +191,7 @@ export function createB3cServices({
     ai,
     checkRuns,
     assertSafeUrl,
-    dispose() {
-      /* 无后台定时器；worker 随批次结束自行退出。 */
-    },
+    dispose: disposeAll,
+    stopActiveRuns: disposeAll,
   };
 }

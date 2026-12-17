@@ -14,15 +14,29 @@ import { COST_STATUS_LABELS } from './logs-labels';
 import type { TrafficAi } from './traffic-model';
 
 const BILLING_MODE_LABELS: Record<string, string> = {
+  usage: '按量',
   per_token: '按量',
   per_request: '按次',
   per_unit: '按单位',
   expression: '表达式',
 };
 
-function billingModeText(ai: TrafficAi): string {
-  const modes = [...new Set(ai.channels.map((channel) => channel.billingMode).filter(Boolean))];
-  return modes.map((mode) => BILLING_MODE_LABELS[mode] || mode).join(' + ') || '—';
+const UNKNOWN_BILLING_MODE = '未知计费方式';
+
+function billingModeLabel(mode: string): string {
+  const key = mode.trim();
+  if (!key) return '';
+  return BILLING_MODE_LABELS[key] || UNKNOWN_BILLING_MODE;
+}
+
+/** 先映射为中文标签再按首次出现去重；无渠道或全空值显示 —。 */
+function billingModeText(ai: Pick<TrafficAi, 'channels'>): string {
+  const labels = new Set<string>();
+  for (const channel of ai.channels) {
+    const label = billingModeLabel(channel.billingMode);
+    if (label) labels.add(label);
+  }
+  return [...labels].join(' + ') || '—';
 }
 
 function costTone(status: string): 'success' | 'warn' | 'danger' | 'neutral' {

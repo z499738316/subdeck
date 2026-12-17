@@ -331,6 +331,7 @@ export function replaceMonitorTarget(
   { type, targetCipher, targetSummaryCipher, nowIso, clearAssertions = false }: ReplaceTargetInput,
 ): void {
   db.prepare('DELETE FROM service_heartbeats WHERE monitor_id = ?').run(Number(id));
+  db.prepare('DELETE FROM service_cert_notice_state WHERE monitor_id = ?').run(Number(id));
   db.prepare(
     `UPDATE service_monitors SET
        type = ?, target_cipher = ?, target_summary_cipher = ?, status = 'pending',
@@ -401,9 +402,13 @@ export function countHeartbeats(db: PlatformDatabase, monitorId: unknown): numbe
   return Number(row.count);
 }
 
-/** 3.0 只读：是否存在启用且订阅 service_down/service_recovered 的通知渠道。 */
+/** 3.0 只读：是否存在启用且订阅 service_down/service_recovered 的支持类型通知渠道。 */
 export function hasServiceDownChannel(db: PlatformDatabase): boolean {
-  const rows = db.prepare('SELECT events FROM notification_channels WHERE enabled = 1').all() as {
+  const rows = db
+    .prepare(
+      "SELECT events FROM notification_channels WHERE enabled = 1 AND type IN ('webhook', 'email')",
+    )
+    .all() as {
     events: string;
   }[];
   for (const row of rows) {

@@ -24,6 +24,11 @@ const apiMocks = vi.hoisted(() => ({
   revokeMcpToken: vi.fn(),
   exportMcpConfig: vi.fn(),
   mcpTokenTools: vi.fn(),
+  mcpAggregationVersions: vi.fn(),
+  mcpAggregationVersion: vi.fn(),
+  mcpAggregationVersionDiff: vi.fn(),
+  restoreMcpAggregationVersion: vi.fn(),
+  aggregateVersions: vi.fn(),
 }));
 
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
@@ -84,6 +89,7 @@ function aggregation(partial: Partial<McpAggregation> = {}): McpAggregation {
     expiredTokenCount: 0,
     revokedTokenCount: 0,
     members: [member],
+    revision: 1,
     createdAt: '2026-11-01T00:00:00.000Z',
     updatedAt: '2026-11-01T00:00:00.000Z',
     ...partial,
@@ -261,7 +267,7 @@ function mockPageActionApis() {
   });
   apiMocks.mcpAggregationTokens.mockResolvedValue({
     data: [],
-    pagination: { page: 1, pageSize: 200, total: 0, totalPages: 1, hasMore: false },
+    pagination: { page: 1, pageSize: 50, total: 0, totalPages: 1, hasMore: false },
     meta: {
       summary: { active: 0, expired: 0, revoked: 0 },
       endpointType: 'aggregation',
@@ -277,6 +283,78 @@ function mockPageActionApis() {
       variables: [],
       content: { mcpServers: {} },
     },
+  });
+}
+
+function versionItem(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 11,
+    versionNo: 1,
+    createdAt: '2026-12-01T00:00:00.000Z',
+    actor: 'admin',
+    source: 'manual',
+    sourceLabel: '保存',
+    contentBytes: 100,
+    contentHash: 'hash-1',
+    summary: { changed: ['description'] },
+    restoredFromVersionNo: null,
+    isCurrent: false,
+    ...overrides,
+  };
+}
+
+function versionList(items: Array<Record<string, unknown>>) {
+  const current = items.find((item) => item.isCurrent === true);
+  return {
+    data: items,
+    pagination: {
+      page: 1,
+      pageSize: 20,
+      total: items.length,
+      totalPages: 1,
+      hasMore: false,
+    },
+    meta: {
+      currentVersionId: current?.id ?? null,
+      currentVersionNo: current?.versionNo ?? null,
+      retention: { count: 50, days: 180 },
+      note: '版本只保存配置快照',
+    },
+  };
+}
+
+function mockVersionApis() {
+  apiMocks.mcpAggregationVersions.mockResolvedValue(
+    versionList([
+      versionItem({ id: 12, versionNo: 2, isCurrent: true }),
+      versionItem({ id: 11, versionNo: 1, isCurrent: false }),
+    ]),
+  );
+  apiMocks.mcpAggregationVersion.mockResolvedValue({
+    data: {
+      ...versionItem({ id: 11 }),
+      contentFormat: 'json',
+      content: '{"description":"old"}',
+      truncated: false,
+      redaction: true,
+      note: '',
+    },
+  });
+  apiMocks.mcpAggregationVersionDiff.mockResolvedValue({
+    data: {
+      identical: true,
+      from: versionItem({ id: 11 }),
+      to: versionItem({ id: 12, versionNo: 2 }),
+      fromText: '',
+      toText: '',
+      summary: { changed: [] },
+      redaction: true,
+      note: '',
+      truncated: false,
+    },
+  });
+  apiMocks.restoreMcpAggregationVersion.mockResolvedValue({
+    data: { aggregation: { id: 1, revision: 2 }, restoredFromVersionNo: 1 },
   });
 }
 
@@ -354,6 +432,51 @@ describe('aggregation detail page expiry', () => {
     await screen.findByTestId('mcp-member-row-7');
     await user.click(screen.getByRole('button', { name: '配置工具' }));
     expect(await screen.findByTestId('dialog-mcp-tools')).toBeInTheDocument();
+  });
+});
+
+describe('aggregation detail version history', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockPageActionApis();
+    mockVersionApis();
+  });
+
+  it('页头版本历史入口打开 MCP 版本弹窗并查看版本内容', async () => {
+    const user = userEvent.setup();
+    renderDetail();
+    await screen.findByTestId('mcp-member-row-7');
+    const entry = screen.getByTestId('action-mcp-versions');
+    expect(entry).toHaveAccessibleName('版本历史');
+    await user.click(entry);
+    const dialog = await screen.findByTestId('dialog-version-history');
+    expect(within(dialog).getByRole('heading', { name: '工具聚合 版本历史' })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(apiMocks.mcpAggregationVersions).toHaveBeenCalledWith(1, {
+        page: 1,
+        pageSize: 20,
+      }),
+    );
+    await user.click(await within(dialog).findByRole('button', { name: '查看内容 v1' }));
+    await waitFor(() => expect(apiMocks.mcpAggregationVersion).toHaveBeenCalledWith(1, 11));
+    expect(await within(dialog).findByText('v1 版本内容')).toBeInTheDocument();
+    expect(apiMocks.aggregateVersions).not.toHaveBeenCalled();
+  });
+
+  it('MCP 详情恢复成功后刷新详情与列表', async () => {
+    const user = userEvent.setup();
+    renderDetail();
+    await screen.findByTestId('mcp-member-row-7');
+    await user.click(screen.getByTestId('action-mcp-versions'));
+    const dialog = await screen.findByTestId('dialog-version-history');
+    await user.click(await within(dialog).findByRole('button', { name: '恢复 v1' }));
+    const confirm = await screen.findByRole('alertdialog');
+    await user.click(within(confirm).getByRole('checkbox'));
+    await user.click(within(confirm).getByRole('button', { name: '恢复此版本' }));
+    await waitFor(() =>
+      expect(apiMocks.restoreMcpAggregationVersion).toHaveBeenCalledWith(1, 11, 1),
+    );
+    await waitFor(() => expect(apiMocks.mcpAggregation.mock.calls.length).toBeGreaterThan(1));
   });
 });
 

@@ -45,7 +45,7 @@ function ai(partial: Record<string, unknown>): Resource['ai'] {
     limits: {},
     auth: 'auto',
     allowPrivate: false,
-    thinkingPolicy: '',
+    thinkingPolicy: 'auto',
     hasKey: true,
     budget: {},
     pricing: {},

@@ -5,6 +5,8 @@
 import type { ResourceAi } from '@/lib/contracts/generated';
 import type { LampStatus } from '@/components/common/status-lamp';
 import { CLUSTER_KEY_STATUS_LABELS, clusterBaseHost, clusterKeyStatus } from '@/lib/ai-cluster';
+import { ttsBaseUrlRule, ttsConnectionIssue } from '../ai-model/tts-config';
+import { ttsNeedsProviderReconfig } from '../ai-model/tts-reconfig';
 import type { ClusterEditor } from './use-cluster-editor';
 
 export interface ClusterConnectionView {
@@ -13,16 +15,38 @@ export interface ClusterConnectionView {
   incomplete: boolean;
 }
 
+/** 基础连接缺失项：纯 TTS + 可默认地址 provider 的空 baseUrl 不算缺失。 */
+export function clusterMissingReasons(editor: ClusterEditor): {
+  baseUrlMissing: boolean;
+  keyMissing: boolean;
+} {
+  const rule = ttsBaseUrlRule(editor.values);
+  return {
+    baseUrlMissing: !editor.values.baseUrl.trim() && rule.required,
+    keyMissing: editor.values.auth !== 'none' && !editor.hasEnabledKey,
+  };
+}
+
+export function clusterTtsIncomplete(editor: ClusterEditor): boolean {
+  return ttsConnectionIssue(editor.values);
+}
+
 export function clusterConnectionView(editor: ClusterEditor): ClusterConnectionView {
-  const baseUrlMissing = !editor.values.baseUrl.trim();
-  const keyMissing = editor.values.auth !== 'none' && !editor.hasEnabledKey;
-  if (baseUrlMissing || keyMissing) {
+  const { baseUrlMissing, keyMissing } = clusterMissingReasons(editor);
+  if (ttsNeedsProviderReconfig(editor.values).needsReconfig) {
+    return { status: 'warn', label: '需重新配置 provider', incomplete: true };
+  }
+  if (baseUrlMissing || keyMissing || clusterTtsIncomplete(editor)) {
     return { status: 'warn', label: '配置不完整', incomplete: true };
   }
   return { status: 'ok', label: '配置完整', incomplete: false };
 }
 
 export function clusterHost(editor: ClusterEditor): string {
+  if (!editor.values.baseUrl.trim()) {
+    const rule = ttsBaseUrlRule(editor.values);
+    if (rule.defaultHost) return rule.defaultHost;
+  }
   return clusterBaseHost({ baseUrl: editor.values.baseUrl } as ResourceAi);
 }
 

@@ -104,6 +104,7 @@ interface SmtpErrorView {
 interface SmtpErrorClassification {
   kind: string;
   message: string;
+  status?: number;
 }
 
 interface SmtpMailInput {
@@ -111,6 +112,7 @@ interface SmtpMailInput {
   title: unknown;
   message: unknown;
   deadline?: number;
+  signal?: AbortSignal;
 }
 
 interface AuthError extends Error {
@@ -128,8 +130,8 @@ const INVALID_RESPONSE_MESSAGE = 'SMTP 响应格式错误';
 const PARTIAL_REJECT_MESSAGE = 'SMTP 部分收件人被拒绝';
 export const SMTP_TIMEOUT_MS = 10_000;
 
-function failure(kind: string, message = ''): DeliveryResult {
-  return { ok: false, kind, status: 0, message: message || errorReason(kind) };
+function failure(kind: string, message = '', status = 0): DeliveryResult {
+  return { ok: false, kind, status, message: message || errorReason(kind) };
 }
 
 /** 认证：优先 PLAIN；服务器未通告可用机制时不发送凭据（保持旧实现的拒绝口径）。 */
@@ -291,12 +293,12 @@ function classifySmtpError(err: unknown, target: SmtpTarget | null): SmtpErrorCl
   }
   if (code === 'EENVELOPE' || code === 'EMESSAGE') {
     return responseCode
-      ? { kind: 'smtp', message: `SMTP 服务器返回 ${responseCode}` }
+      ? { kind: 'smtp', message: `SMTP 服务器返回 ${responseCode}`, status: responseCode }
       : { kind: 'smtp', message: '' };
   }
   if (responseCode) {
     // EHLO/连接阶段的 4xx/5xx 回复按服务器拒绝处理，与旧实现一致。
-    return { kind: 'smtp', message: `SMTP 服务器返回 ${responseCode}` };
+    return { kind: 'smtp', message: `SMTP 服务器返回 ${responseCode}`, status: responseCode };
   }
   return { kind: tlsFromError(err), message: '' };
 }
@@ -304,8 +306,8 @@ function classifySmtpError(err: unknown, target: SmtpTarget | null): SmtpErrorCl
 function asFailure(err: unknown, target: SmtpTarget | null): DeliveryResult {
   const failureLike = err as DeliveryResult | null | undefined;
   if (failureLike && failureLike.ok === false) return failureLike;
-  const { kind, message } = classifySmtpError(err, target);
-  return failure(kind, message);
+  const { kind, message, status } = classifySmtpError(err, target);
+  return failure(kind, message, status || 0);
 }
 
 /**
@@ -317,13 +319,22 @@ async function sendWithDeadline(
   transport: ReturnType<typeof nodemailer.createTransport>,
   mail: SendMailOptions,
   deadline: number,
+  signal?: AbortSignal,
 ): Promise<SendOutcome> {
   const remaining = deadline - Date.now();
-  if (remaining <= 0) return { timedOut: true, info: null };
+  if (remaining <= 0 || signal?.aborted) return { timedOut: true, info: null };
   const controller = new AbortController();
   let timedOut = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let resolveTimeout: ((outcome: SendOutcome) => void) | null = null;
+  const onAbort = () => {
+    timedOut = true;
+    controller.abort();
+    resolveTimeout?.({ timedOut: true, info: null });
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
   const timeout = new Promise<SendOutcome>((resolve) => {
+    resolveTimeout = resolve;
     timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
@@ -344,6 +355,7 @@ async function sendWithDeadline(
     return await Promise.race([sending, timeout]);
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
   }
 }
 
@@ -356,6 +368,7 @@ export async function sendSmtpMail({
   title,
   message,
   deadline = Date.now() + SMTP_TIMEOUT_MS,
+  signal,
 }: SmtpMailInput): Promise<DeliveryResult> {
   let target: SmtpTarget;
   let mail: SendMailOptions;
@@ -367,11 +380,11 @@ export async function sendSmtpMail({
   } catch (err) {
     return asFailure(err, null);
   }
-  if (deadline - Date.now() <= 0) return failure('timeout');
+  if (deadline - Date.now() <= 0 || signal?.aborted) return failure('timeout');
   let transport: ReturnType<typeof nodemailer.createTransport> | null = null;
   try {
     transport = nodemailer.createTransport(buildTransportOptions(target, deadline));
-    const outcome = await sendWithDeadline(transport, mail, deadline);
+    const outcome = await sendWithDeadline(transport, mail, deadline, signal);
     if (outcome.timedOut) return failure('timeout');
     const rejected = Array.isArray(outcome.info?.rejected) ? outcome.info.rejected : [];
     // 06-decision-01：多收件人部分被拒时已接受者可能收到；固定文案，不回显地址。

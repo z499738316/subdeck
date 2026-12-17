@@ -3,13 +3,15 @@
 // 在 slug 查询之前统一 404；仅保留 /rules/proxy/<slug>.sing-box.json、
 // /rules/proxy/<slug>.adguard.txt、/tvbox/<slug>/source/<key>.json 三个格式/子资源端点。
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { Database } from 'node:sqlite';
 import test from 'node:test';
 import { startSyntheticInstance } from './helpers/p2cd-instance.ts';
 import { startSubstoreStub } from './helpers/substore-stub-engine.ts';
 import { PUBLIC_TOKEN, SUB_SOURCE, seedPublicFixtures } from './helpers/public-fixtures.ts';
-import { seedAggregate } from './helpers/b3b-seed.ts';
+import { seedAggregate, seedMigratedAccessKey } from './helpers/b3b-seed.ts';
 import { ageCache } from './helpers/subscription-content-cache.ts';
 import { aggregateProviderKey } from '../src/shared/aggregate-provider-key.js';
 import { subscriptionIdForName } from '../src/modules/b3b/subscription-id.js';
@@ -790,7 +792,7 @@ test('家族 8：/tvbox 多仓/单仓、资源回落、停用不回落', async (
   expectNotFound(await publicGet('/tvbox/tvbox-agg.json?format=single'), 'tvbox 单仓旧 .json');
 });
 
-test('家族 8：停用/鉴权失败的聚合不回落同名资源（直接构造历史冲突数据）', async () => {
+function seedShadowConflictRows(): void {
   const db = new Database(getInstance().dbPath);
   db.exec('PRAGMA busy_timeout = 5000');
   const now = new Date().toISOString();
@@ -803,9 +805,10 @@ test('家族 8：停用/鉴权失败的聚合不回落同名资源（直接构�
   const insertAggregate = db.prepare(
     `INSERT INTO aggregates
        (slug, name, collection, kind, config, rule_ids, rule_policies, options,
-        access_token, enabled, hidden, revision, created_at, updated_at)
-     VALUES (?, ?, '', 'tvbox', ?, '[]', '{}', '{}', ?, ?, 0, 1, ?, ?)`,
+        access_token, access_keys_migrated, enabled, hidden, revision, created_at, updated_at)
+     VALUES (?, ?, '', 'tvbox', ?, '[]', '{}', '{}', ?, 1, ?, 0, 1, ?, ?)`,
   );
+  const key = fs.readFileSync(path.join(path.dirname(getInstance().dbPath), 'secret.key'));
   const content = JSON.stringify({ sites: [{ name: 'Shadow', api: 'https://shadow.example' }] });
   try {
     insertResource.run('shadow-off', 'Shadow Off', content, now, now);
@@ -819,21 +822,28 @@ test('家族 8：停用/鉴权失败的聚合不回落同名资源（直接构�
       now,
     );
     insertResource.run('shadow-auth', 'Shadow Auth', content, now, now);
-    insertAggregate.run(
-      'shadow-auth',
-      'Shadow Auth Agg',
-      JSON.stringify({
-        sources: [],
-        customResourceIds: [getFixtures().resources.tvboxResource.id],
-      }),
-      'auth-token-value',
-      1,
-      now,
-      now,
+    const authId = Number(
+      insertAggregate.run(
+        'shadow-auth',
+        'Shadow Auth Agg',
+        JSON.stringify({
+          sources: [],
+          customResourceIds: [getFixtures().resources.tvboxResource.id],
+        }),
+        null,
+        1,
+        now,
+        now,
+      ).lastInsertRowid,
     );
+    seedMigratedAccessKey(db, key, authId, 'auth-token-value');
   } finally {
     db.close();
   }
+}
+
+test('家族 8：停用/鉴权失败的聚合不回落同名资源（直接构造历史冲突数据）', async () => {
+  seedShadowConflictRows();
 
   expectNotFound(await publicGet('/tvbox/shadow-off'), '停用聚合不回落');
   expectNotFound(await publicGet('/tvbox/shadow-auth'), '鉴权失败不回落');

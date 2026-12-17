@@ -40,8 +40,13 @@ export function localDateKey(ms: number): string {
 export function scheduledAt(dateKey: string, scheduleTime: string): number | null {
   const time = parseScheduleTime(scheduleTime);
   if (!time) return null;
-  const [year, month, day] = String(dateKey).split('-').map(Number);
-  return new Date(year, month - 1, day, time.hour, time.minute, 0, 0).getTime();
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(dateKey));
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const value = new Date(year, month - 1, day, time.hour, time.minute, 0, 0).getTime();
+  return Number.isFinite(value) ? value : null;
 }
 
 function shiftDateKey(dateKey: string, days: number): string {

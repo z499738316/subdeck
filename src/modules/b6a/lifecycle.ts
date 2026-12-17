@@ -12,7 +12,7 @@ import { refreshTrustProxyHosts, TRUST_PROXY_HOST_REFRESH_MS } from '../../infra
 import { startProxySocket } from '../../infra/proxy-socket.js';
 import { stopEmbeddedSubStore, forceStopEmbeddedSubStore } from '../../infra/substore-embedded.js';
 import { logBanner, logShutdownBanner, writeStartupLine } from '../../infra/banners.js';
-import { moduleLogger, errText } from '../../infra/logger.js';
+import { internalErrorLogFields, moduleLogger } from '../../infra/logger.js';
 import { flushVmMetricsOnShutdown } from '../vm-metrics/service.js';
 import type { createBackgroundTasks } from './tasks.js';
 import type { PlatformDatabase } from '../../types/db.js';
@@ -22,6 +22,8 @@ type BackgroundTasks = ReturnType<typeof createBackgroundTasks>;
 const LOG_MODULE = 'b6a-lifecycle';
 export const SHUTDOWN_FORCE_MS = 5000;
 const NOTIFY_FLUSH_MS = 500;
+// 通知关闭预算耗尽后，为同步中止在途任务并写入终态记录留出的固定余量。
+const NOTIFY_SETTLE_GRACE_MS = 50;
 
 interface TrustProxyReport {
   hosts: string[];
@@ -42,21 +44,39 @@ interface ProxySocketServerSeam {
   close?: () => unknown;
 }
 
+export interface ShutdownServicePort {
+  backupAuto?: { shutdown?: (options?: { budgetMs?: number } | number) => unknown } | null;
+  b3c?: { dispose?: (options?: { budgetMs?: number } | number) => unknown } | null;
+}
+
+interface ShutdownTasksPort {
+  stopAll?: () => unknown;
+  drain?: (options?: { budgetMs?: number } | number) => unknown;
+}
+
 interface ShutdownContext {
   app?: FastifyAppSeam | null;
   proxySocketServer?: ProxySocketServerSeam | null;
   proxySocket?: string | null;
   db?: PlatformDatabase | null;
-  tasks?: { stopAll?: () => unknown } | null;
-  notifier?: { flush?: (timeoutMs: number) => unknown } | null;
+  tasks?: ShutdownTasksPort | null;
+  services?: ShutdownServicePort | null;
+  notifier?: {
+    flush?: (timeoutMs: number) => unknown;
+    close?: (timeoutMs: number) => unknown;
+  } | null;
   logger?: unknown;
   stopEmbedded?: (() => unknown) | null;
   flushVm?: (() => unknown) | null;
 }
 
-/** catch 变量（unknown）的异常对象边界视图：只读取既有 message。 */
-function errLike(err: unknown) {
-  return err as { message?: unknown } | null | undefined;
+/** 启动/关闭链错误日志统一脱敏结构化字段（M2）：{name, message, code, requestId?}。 */
+function logError(
+  log: { error: (message: string, fields?: Record<string, unknown>) => void },
+  message: string,
+  err: unknown,
+): void {
+  log.error(message, { ...internalErrorLogFields(err) });
 }
 
 /** 解析 TRUST_PROXY 中的主机名并每 30 秒刷新；失败只记录，不中断启动。 */
@@ -85,7 +105,7 @@ export async function setupTrustProxyHosts(
   const refreshHosts = () =>
     refresh()
       .then(report)
-      .catch((err) => log.error('刷新 TRUST_PROXY 主机名失败', { error: errText(errLike(err)) }));
+      .catch((err) => logError(log, '刷新 TRUST_PROXY 主机名失败', err));
   await refreshHosts();
   const timer = setInterval(refreshHosts, intervalMs);
   timer.unref?.();
@@ -120,7 +140,8 @@ export async function startFastifyServer({
     throw new TypeError('3.0 服务未装配：authService.ensureAdminPassword 缺失');
   }
   await ensureAdminPassword(writeStartupLine);
-  await setupTrustProxyHosts(logger);
+  const trustTimer = await setupTrustProxyHosts(logger);
+  tasks.trackTimer?.('trust-proxy', trustTimer);
   let proxySocketServer = null;
   if (proxySocket) {
     proxySocketServer = await startProxySocket(
@@ -131,10 +152,18 @@ export async function startFastifyServer({
     onProxySocketServer?.(proxySocketServer);
   }
   await app.listen({ port, host });
+  launchBackgroundTasks(tasks);
+  const ai = services.settingsService?.readAiConfig?.() || { apiKey: '', model: '' };
+  logBanner(port, ai, () => Boolean(embeddedUrl || process.env.SUBSTORE_API_URL));
+  return { proxySocketServer, embeddedUrl };
+}
+
+function launchBackgroundTasks(tasks: BackgroundTasks): void {
   tasks.startResourceSync();
   tasks.startVersionRetention();
   tasks.startAggregateVersionRetention();
   tasks.startSubscriptionChecks();
+  tasks.startSubscriptionReconcile();
   tasks.startBookSourceChecks();
   tasks.startTvboxChecks();
   tasks.startHostRetention();
@@ -144,13 +173,11 @@ export async function startFastifyServer({
   tasks.startCertNotices();
   tasks.startMcpBackgroundRefresh();
   tasks.startAggregateExpirySweeper();
-  if (tasks.readHolidayRemoteConfig().enabled) tasks.startHolidayRefreshScheduler();
+  tasks.readHolidayRemoteConfig();
+  tasks.startHolidayRefreshScheduler();
   tasks.startLogRetention();
   tasks.startBackupAuto();
   tasks.startAiSamplingRetention();
-  const ai = services.settingsService?.readAiConfig?.() || { apiKey: '', model: '' };
-  logBanner(port, ai, () => Boolean(embeddedUrl || process.env.SUBSTORE_API_URL));
-  return { proxySocketServer, embeddedUrl };
 }
 
 function safeUnlinkSocket(proxySocket: string | null | undefined): void {
@@ -191,26 +218,72 @@ async function settleWithin(
   onError?: (err: unknown) => void,
 ): Promise<boolean> {
   const remaining = Math.max(0, deadline - Date.now());
-  if (remaining <= 0) return false;
+  let started: unknown;
+  try {
+    started = factory();
+  } catch (err) {
+    onError?.(err);
+    return false;
+  }
+  const work = Promise.resolve(started).then(
+    () => true,
+    (err) => {
+      onError?.(err);
+      return false;
+    },
+  );
+  if (remaining <= 0) {
+    void work;
+    return false;
+  }
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<boolean>((resolve) => {
     timer = setTimeout(() => resolve(false), remaining);
     timer.unref?.();
   });
-  const work = Promise.resolve()
-    .then(factory)
-    .then(
-      () => true,
-      (err) => {
-        onError?.(err);
-        return false;
-      },
-    );
   try {
     return await Promise.race([work, timeout]);
   } finally {
     clearTimeout(timer);
   }
+}
+
+function callStop(
+  fn: (() => unknown) | undefined,
+  onError: (err: unknown) => void,
+): Promise<unknown> {
+  if (typeof fn !== 'function') return Promise.resolve();
+  try {
+    return Promise.resolve(fn()).catch((err) => onError(err));
+  } catch (err) {
+    onError(err);
+    return Promise.resolve();
+  }
+}
+
+function stopInFlightServices(
+  services: ShutdownServicePort | null | undefined,
+  tasks: ShutdownTasksPort | null | undefined,
+  deadline: number,
+  log: { error: (message: string, fields?: Record<string, unknown>) => void },
+): Promise<unknown> {
+  const backup = services?.backupAuto;
+  const b3c = services?.b3c;
+  const tasksDrain = typeof tasks?.drain === 'function' ? tasks.drain : null;
+  const hasBackup = typeof backup?.shutdown === 'function';
+  const hasB3c = typeof b3c?.dispose === 'function';
+  if (!tasksDrain && !hasBackup && !hasB3c) return Promise.resolve();
+  const remaining = Math.max(0, deadline - Date.now());
+  const onError = (err: unknown) => logError(log, '停止在途任务失败', err);
+  return Promise.all([
+    tasksDrain
+      ? callStop(() => tasksDrain.call(tasks, { budgetMs: remaining }), onError)
+      : Promise.resolve(),
+    hasBackup
+      ? callStop(() => backup?.shutdown?.({ budgetMs: remaining }), onError)
+      : Promise.resolve(),
+    hasB3c ? callStop(() => b3c?.dispose?.({ budgetMs: remaining }), onError) : Promise.resolve(),
+  ]);
 }
 
 /** 5 秒兜底：同步尽力清理（SIGKILL 子进程、unlink socket、关库），不再等待异步完成。 */
@@ -219,16 +292,32 @@ export function forceCleanupResources({
   proxySocket,
   db,
   tasks,
+  services,
   stopEmbedded = forceStopEmbeddedSubStore,
 }: {
   proxySocketServer?: ProxySocketServerSeam | null;
   proxySocket?: string | null;
   db?: PlatformDatabase | null;
-  tasks?: { stopAll?: () => unknown } | null;
+  tasks?: ShutdownTasksPort | null;
+  services?: ShutdownServicePort | null;
   stopEmbedded?: (() => unknown) | null;
 }): void {
   try {
     tasks?.stopAll?.();
+  } catch {
+    /* ignore */
+  }
+  try {
+    if (typeof services?.backupAuto?.shutdown === 'function') {
+      void Promise.resolve(services.backupAuto.shutdown({ budgetMs: 0 })).catch(() => {});
+    }
+  } catch {
+    /* ignore */
+  }
+  try {
+    if (typeof services?.b3c?.dispose === 'function') {
+      void Promise.resolve(services.b3c.dispose({ budgetMs: 0 })).catch(() => {});
+    }
   } catch {
     /* ignore */
   }
@@ -241,9 +330,16 @@ export function forceCleanupResources({
   closeDb(db);
 }
 
+function shutdownNotifier(notifier: ShutdownContext['notifier'], timeoutMs: number): unknown {
+  if (!notifier) return undefined;
+  if (typeof notifier.close === 'function') return notifier.close(timeoutMs);
+  if (typeof notifier.flush === 'function') return notifier.flush(timeoutMs);
+  return undefined;
+}
+
 /**
  * 统一清理链（正常关闭与启动失败共用）：
- * stopAll → app.close → 停内嵌 → flush 通知 → flush VM → 关代理 socket/unlink → 关库。
+ * stopAll → app.close → 停内嵌 → 关闭/等待通知 → flush VM → 关代理 socket/unlink → 关库。
  * 总预算 budgetMs；每步最多等到 deadline，不抛错、不产生未处理 rejection。
  */
 export async function cleanupResources(
@@ -253,6 +349,7 @@ export async function cleanupResources(
     proxySocket,
     db,
     tasks,
+    services,
     notifier,
     logger,
     stopEmbedded = stopEmbeddedSubStore,
@@ -267,25 +364,28 @@ export async function cleanupResources(
   } catch {
     /* ignore */
   }
+  const stopServices = services ?? (app?.services as ShutdownServicePort | undefined);
+  await settleWithin(() => stopInFlightServices(stopServices, tasks, deadline, log), deadline);
   await settleWithin(
     () => app?.close?.(),
     deadline,
-    (err) => log.error('关闭 SSE/服务失败', { error: errText(errLike(err)) }),
+    (err) => logError(log, '关闭 SSE/服务失败', err),
   );
   await settleWithin(
     () => stopEmbedded?.(),
     deadline,
-    (err) => log.error('停止内嵌订阅引擎失败', { error: errText(errLike(err)) }),
+    (err) => logError(log, '停止内嵌订阅引擎失败', err),
   );
+  const notifyBudget = Math.max(0, Math.min(NOTIFY_FLUSH_MS, deadline - Date.now()));
   await settleWithin(
-    () => notifier?.flush?.(NOTIFY_FLUSH_MS),
-    deadline,
-    (err) => log.error('通知 flush 失败', { error: errText(errLike(err)) }),
+    () => shutdownNotifier(notifier, notifyBudget),
+    deadline + NOTIFY_SETTLE_GRACE_MS,
+    (err) => logError(log, '通知关闭失败', err),
   );
   await settleWithin(
     () => flushVm?.(),
     deadline,
-    (err) => log.error('VM 指标 flush 失败', { error: errText(errLike(err)) }),
+    (err) => logError(log, 'VM 指标 flush 失败', err),
   );
   closeProxySocket(proxySocketServer, proxySocket);
   closeDb(db);
@@ -325,6 +425,7 @@ export function setupFastifyShutdown({
   proxySocket,
   db,
   tasks,
+  services,
   notifier = null,
   logger,
   stopEmbedded,
@@ -341,6 +442,7 @@ export function setupFastifyShutdown({
     proxySocket,
     db,
     tasks,
+    services,
     notifier,
     logger,
     stopEmbedded,

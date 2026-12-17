@@ -98,6 +98,7 @@ function GroupSelect({
   groups: string[];
   onChange: (scope: ScopeDraft) => void;
 }) {
+  const missingGroup = scope.scopeGroup !== '' && !groups.includes(scope.scopeGroup);
   return (
     <NativeSelect
       aria-label="分组"
@@ -106,6 +107,11 @@ function GroupSelect({
       data-testid="field-scope-group"
     >
       <option value="">请选择分组</option>
+      {missingGroup ? (
+        <option value={scope.scopeGroup} disabled>
+          {scope.scopeGroup}
+        </option>
+      ) : null}
       {groups.map((group) => (
         <option key={group} value={group}>
           {group}
@@ -115,19 +121,43 @@ function GroupSelect({
   );
 }
 
+function ScopeNotice({ children }: { children: string }) {
+  return (
+    <p
+      role="status"
+      className="rounded-sm border border-warn/40 bg-warn-soft px-3 py-2 text-meta text-warn"
+    >
+      {children}
+    </p>
+  );
+}
+
 export function StatusScopeFields({
   scope,
   monitors,
   groups,
   error,
+  missingCount = 0,
+  retainedCount = 0,
+  persistedUnavailable = false,
   onChange,
 }: {
   scope: ScopeDraft;
   monitors: MonitorItem[];
   groups: string[];
   error?: string | null;
+  missingCount?: number;
+  retainedCount?: number;
+  persistedUnavailable?: boolean;
   onChange: (scope: ScopeDraft) => void;
 }) {
+  const partialMissing = scope.scopeType === 'monitors' && missingCount > 0 && retainedCount > 0;
+  const allMissing =
+    scope.scopeType === 'monitors' &&
+    scope.scopeMonitorIds.length === 0 &&
+    ((missingCount > 0 && retainedCount === 0) || persistedUnavailable);
+  const groupMissing =
+    scope.scopeType === 'group' && scope.scopeGroup !== '' && !groups.includes(scope.scopeGroup);
   return (
     <div className="flex flex-col gap-2">
       <span className="text-label font-medium text-text-soft">影响范围</span>
@@ -138,6 +168,15 @@ export function StatusScopeFields({
       {scope.scopeType === 'group' ? (
         <GroupSelect scope={scope} groups={groups} onChange={onChange} />
       ) : null}
+      {partialMissing ? (
+        <ScopeNotice>{`${missingCount} 个原关联监控不存在，保存时移除。`}</ScopeNotice>
+      ) : null}
+      {allMissing ? (
+        <ScopeNotice>
+          原关联监控全部不存在，范围不可用；可重选现有监控恢复，其他字段仍可保存。
+        </ScopeNotice>
+      ) : null}
+      {groupMissing ? <ScopeNotice>原分组不存在，请重新选择。</ScopeNotice> : null}
       {error ? (
         <p role="alert" className="text-meta text-danger">
           {error}

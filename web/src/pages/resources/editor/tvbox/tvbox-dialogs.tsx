@@ -5,6 +5,7 @@ import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
 import { FormField } from '@/components/common/form-field';
+import { ListPagination } from '@/components/common/list-pagination';
 import { LoadingState } from '@/components/common/loading-state';
 import {
   Dialog,
@@ -20,7 +21,7 @@ import { Switch } from '@/components/ui/switch';
 import type { ResourceView } from '@/lib/contracts/generated';
 import { errorMessage } from '@/lib/errors';
 import { formatDateTime, formatNumber } from '@/lib/format';
-import { useTvboxRuns } from './use-tvbox-data';
+import { useTvboxRuns, type TvboxRunPage } from './use-tvbox-data';
 import { useTvboxTemplateForm } from './use-tvbox-template';
 import { runStatusLabel } from './types';
 import type { TvboxTemplateInfo, TvboxTemplatePreview } from './types';
@@ -181,6 +182,49 @@ function TvboxStartOptions({
   );
 }
 
+function TvboxHistoryRows({
+  data,
+  onPick,
+  onPageChange,
+}: {
+  data: TvboxRunPage;
+  onPick: (runId: string) => void;
+  onPageChange: (page: number) => void;
+}) {
+  return (
+    <>
+      <ul className="flex flex-col gap-1.5">
+        {data.items.map((run) => (
+          <li key={run.runId}>
+            <button
+              type="button"
+              className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-sm border border-border-soft bg-surface px-3 py-2 text-left text-meta hover:bg-surface-hover"
+              onClick={() => onPick(run.runId)}
+            >
+              <span className="font-mono text-body text-text">{runStatusLabel(run)}</span>
+              <span className="text-muted">{formatDateTime(run.startedAt)}</span>
+              <span className="text-text-soft">
+                {formatNumber(run.checked ?? 0)}/{formatNumber(run.total ?? 0)}
+              </span>
+              <span className="text-success">通过 {formatNumber(run.passed ?? 0)}</span>
+              <span className="text-warn">疑似 {formatNumber(run.suspect ?? 0)}</span>
+              <span className="ml-auto text-dim">{run.runId}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <ListPagination
+        total={data.pagination.total}
+        page={data.pagination.page}
+        pageSize={data.pagination.pageSize}
+        pageCount={data.pagination.totalPages}
+        unit="条"
+        onPageChange={onPageChange}
+      />
+    </>
+  );
+}
+
 export function TvboxHistoryDialog({
   open,
   onOpenChange,
@@ -190,44 +234,31 @@ export function TvboxHistoryDialog({
   onOpenChange: (open: boolean) => void;
   onOpenRun: (runId: string) => void;
 }) {
-  const runs = useTvboxRuns(open);
+  const [page, setPage] = React.useState(1);
+  React.useEffect(() => {
+    if (!open) setPage(1);
+  }, [open]);
+  const runs = useTvboxRuns(open, page);
+  const data = runs.data;
+  const pickRun = (runId: string) => {
+    onOpenRun(runId);
+    onOpenChange(false);
+  };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="xl" className="max-w-[1080px]" data-testid="dialog-tvbox-history">
         <DialogHeader>
           <DialogTitle>TVBox 体检历史</DialogTitle>
         </DialogHeader>
-        <DialogBody>
+        <DialogBody className="flex flex-col gap-3">
           {runs.isPending ? <LoadingState variant="table" rows={6} /> : null}
           {runs.isError ? (
             <ErrorState error={runs.error} compact onRetry={() => void runs.refetch()} />
           ) : null}
-          {runs.data?.length ? (
-            <ul className="flex flex-col gap-1.5">
-              {runs.data.map((run) => (
-                <li key={run.runId}>
-                  <button
-                    type="button"
-                    className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-sm border border-border-soft bg-surface px-3 py-2 text-left text-meta hover:bg-surface-hover"
-                    onClick={() => {
-                      onOpenRun(run.runId);
-                      onOpenChange(false);
-                    }}
-                  >
-                    <span className="font-mono text-body text-text">{runStatusLabel(run)}</span>
-                    <span className="text-muted">{formatDateTime(run.startedAt)}</span>
-                    <span className="text-text-soft">
-                      {formatNumber(run.checked ?? 0)}/{formatNumber(run.total ?? 0)}
-                    </span>
-                    <span className="text-success">通过 {formatNumber(run.passed ?? 0)}</span>
-                    <span className="text-warn">疑似 {formatNumber(run.suspect ?? 0)}</span>
-                    <span className="ml-auto text-dim">{run.runId}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+          {data?.items.length ? (
+            <TvboxHistoryRows data={data} onPick={pickRun} onPageChange={setPage} />
           ) : null}
-          {runs.data && !runs.data.length ? <EmptyState compact title="暂无体检历史" /> : null}
+          {data && !data.items.length ? <EmptyState compact title="暂无体检历史" /> : null}
         </DialogBody>
         <DialogFooter>
           <Button variant="secondary" onClick={() => onOpenChange(false)}>

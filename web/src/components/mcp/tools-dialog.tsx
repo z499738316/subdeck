@@ -42,6 +42,50 @@ function renderToolsTestCallDialog({
   );
 }
 
+type ToolsEditor = ReturnType<typeof useToolsDialogState>['editor'];
+type ToolsActions = ReturnType<typeof useToolsDialogActions>;
+
+function openResetDialog(editor: ToolsEditor, setResetOpen: (open: boolean) => void) {
+  if (editor.saveMutation.isPending || editor.resetMutation.isPending) return;
+  editor.clearResetError();
+  setResetOpen(true);
+}
+
+function ToolsConfirmSection({
+  editor,
+  resetOpen,
+  setResetOpen,
+  discardOpen,
+  setDiscardOpen,
+  actions,
+}: {
+  editor: ToolsEditor;
+  resetOpen: boolean;
+  setResetOpen: (open: boolean) => void;
+  discardOpen: boolean;
+  setDiscardOpen: (open: boolean) => void;
+  actions: ToolsActions;
+}) {
+  const onResetOpenChange = (next: boolean) => {
+    if (!next && editor.resetMutation.isPending) return;
+    if (!next) editor.clearResetError();
+    setResetOpen(next);
+  };
+  return (
+    <ToolsConfirmDialogs
+      resetOpen={resetOpen}
+      onResetOpenChange={onResetOpenChange}
+      builtin={editor.builtin}
+      resetting={editor.resetMutation.isPending}
+      resetError={editor.resetError}
+      onConfirmReset={actions.confirmReset}
+      discardOpen={discardOpen}
+      onDiscardOpenChange={setDiscardOpen}
+      onConfirmDiscard={actions.confirmDiscard}
+    />
+  );
+}
+
 function renderToolsDialog(props: ToolsDialogRenderProps) {
   const { editor, groups, toolsQuery, data, preset } = props.state;
   return (
@@ -67,7 +111,7 @@ function renderToolsDialog(props: ToolsDialogRenderProps) {
         preset={preset?.summary ?? null}
         saveError={editor.saveError}
         dirty={props.state.dirty}
-        saving={editor.saveMutation.isPending}
+        saving={editor.saveMutation.isPending || editor.resetMutation.isPending}
         onRetry={() => void toolsQuery.refetch()}
         onSelectAll={(tools) => props.actions.selectAll(tools, true)}
         onSelectNone={(tools) => props.actions.selectAll(tools, false)}
@@ -75,21 +119,19 @@ function renderToolsDialog(props: ToolsDialogRenderProps) {
         onApplyPreset={props.presetActions.applyPreset}
         onUndoPreset={props.presetActions.undoPreset}
         onDismissPreset={props.presetActions.clearPreset}
-        onReset={() => props.setResetOpen(true)}
+        onReset={() => openResetDialog(editor, props.setResetOpen)}
         onToggleTool={props.actions.toggleTool}
         onToggleGroup={(group, enabled) => props.actions.toggleGroup(group.allTools, enabled)}
         onTestCall={props.state.setTestTool}
         onSave={() => editor.saveMutation.mutate()}
       />
-      <ToolsConfirmDialogs
+      <ToolsConfirmSection
+        editor={editor}
         resetOpen={props.resetOpen}
-        onResetOpenChange={props.setResetOpen}
-        builtin={editor.builtin}
-        resetting={editor.resetMutation.isPending}
-        onConfirmReset={props.actions.confirmReset}
+        setResetOpen={props.setResetOpen}
         discardOpen={props.discardOpen}
-        onDiscardOpenChange={props.setDiscardOpen}
-        onConfirmDiscard={props.actions.confirmDiscard}
+        setDiscardOpen={props.setDiscardOpen}
+        actions={props.actions}
       />
       {renderToolsTestCallDialog({ state: props.state, endpoint: props.endpoint, data })}
     </>

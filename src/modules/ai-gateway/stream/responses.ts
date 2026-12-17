@@ -1,6 +1,6 @@
 import { readSseRawBlocks } from '../../../shared/ai/protocol/index.js';
 import { AiUpstreamError } from '../errors.js';
-import { readResponseText } from '../http.js';
+import { abortUpstreamResponse, readResponseText, releaseUpstreamDeadline } from '../http.js';
 import type { createUsageMetrics } from '../protocol/metrics.js';
 import { sanitizeSseErrorBlock } from '../sanitize.js';
 import { writeWithBackpressure } from './backpressure.js';
@@ -9,6 +9,7 @@ import {
   isEventStreamResponse,
   parseUpstreamJsonText,
   readUpstreamJson,
+  resolveStreamIdle,
   writeSyntheticSse,
 } from './common.js';
 
@@ -49,6 +50,8 @@ interface ResponsesPumpContext {
   redactValues: ReadonlyArray<unknown>;
   secrets: ReadonlyArray<unknown>;
   metrics: UsageMetrics | null;
+  idleMs: number;
+  onAbort: () => void;
 }
 
 interface StreamResponsesOptions {
@@ -56,6 +59,12 @@ interface StreamResponsesOptions {
   redactValues?: ReadonlyArray<unknown>;
   secrets?: ReadonlyArray<unknown>;
   metrics?: UsageMetrics | null;
+  idleMs?: unknown;
+}
+
+interface ResponsesBlockInfo {
+  failed: boolean;
+  completed: boolean;
 }
 
 interface SendResponsesNonStreamingOptions {
@@ -90,21 +99,64 @@ function responsesErrorFrame() {
   })}\n\n`;
 }
 
-/** 逐块转发 Responses 原始 SSE：只对错误块脱敏，正常块保持原始字节形态。 */
+function parseBlockInfo(block: string): ResponsesBlockInfo {
+  let event = '';
+  let dataType = '';
+  for (const line of block.split('\n')) {
+    if (line.startsWith('event:')) event = line.slice(6).trim().toLowerCase();
+    else if (line.startsWith('data:')) {
+      const raw = line.slice(5).trim();
+      if (!raw || raw === '[DONE]') continue;
+      try {
+        const parsed = JSON.parse(raw) as { type?: unknown };
+        if (typeof parsed?.type === 'string') dataType = parsed.type.trim().toLowerCase();
+      } catch {
+        /* 非 JSON 块保持透传，由脱敏函数处理 */
+      }
+    }
+  }
+  const failed =
+    event === 'error' ||
+    event === 'response.failed' ||
+    event === 'response.incomplete' ||
+    dataType === 'error' ||
+    dataType === 'response.failed' ||
+    dataType === 'response.incomplete';
+  const completed =
+    event === 'response.completed' ||
+    event === 'response.done' ||
+    dataType === 'response.completed' ||
+    dataType === 'response.done';
+  return { failed, completed };
+}
+
+/** 逐块转发 Responses 原始 SSE：失败事件/提前断流转固定脱敏错误帧，正常块原样转发。 */
 async function pumpResponsesPassthrough(
   body: ReadableStream<Uint8Array>,
   res: ResponseWriter,
   ctx: ResponsesPumpContext,
 ) {
   let sawFrame = false;
-  for await (const block of readSseRawBlocks(body)) {
+  let completed = false;
+  for await (const block of readSseRawBlocks(body, { idleMs: ctx.idleMs })) {
     sawFrame = true;
     captureResponsesSseBlock(block, ctx.metrics);
-    if (ctx.signal?.aborted || res.destroyed) break;
+    if (ctx.signal?.aborted || res.destroyed) return;
+    const info = parseBlockInfo(block);
+    if (info.failed) {
+      if (ctx.metrics) ctx.metrics.streamError = true;
+      ctx.onAbort();
+      await writeWithBackpressure(res, responsesErrorFrame());
+      return;
+    }
+    if (info.completed) completed = true;
     const safe = sanitizeSseErrorBlock(block, ctx.redactValues, ctx.secrets);
-    if (!(await writeWithBackpressure(res, safe || `${block}\n\n`))) break;
+    if (!(await writeWithBackpressure(res, safe || `${block}\n\n`))) return;
   }
-  if (!sawFrame && !res.destroyed) {
+  if (ctx.signal?.aborted || res.destroyed) return;
+  if (!sawFrame || !completed) {
+    if (ctx.metrics) ctx.metrics.streamError = true;
+    ctx.onAbort();
     await writeWithBackpressure(res, responsesErrorFrame());
   }
 }
@@ -116,7 +168,7 @@ async function pumpResponsesPassthrough(
 export async function streamResponsesPassthrough(
   response: Response,
   res: ResponseWriter,
-  { signal, redactValues = [], secrets = [], metrics = null }: StreamResponsesOptions = {},
+  { signal, redactValues = [], secrets = [], metrics = null, idleMs }: StreamResponsesOptions = {},
 ) {
   if (!isEventStreamResponse(response)) {
     const data = await readUpstreamJson(response, { metrics, secrets, redactValues });
@@ -132,6 +184,7 @@ export async function streamResponsesPassthrough(
     return;
   }
 
+  releaseUpstreamDeadline(response);
   if (!response.body) {
     throw new AiUpstreamError('上游没有返回响应内容', { status: 502, retryable: false });
   }
@@ -143,10 +196,14 @@ export async function streamResponsesPassthrough(
       redactValues,
       secrets,
       metrics,
+      idleMs: resolveStreamIdle(idleMs),
+      onAbort: () => abortUpstreamResponse(response),
     });
     if (!res.writableEnded && !res.destroyed) res.end();
   } catch {
     if (!signal?.aborted && !res.destroyed) {
+      if (metrics) metrics.streamError = true;
+      abortUpstreamResponse(response);
       await writeWithBackpressure(res, responsesErrorFrame());
       res.end();
     }

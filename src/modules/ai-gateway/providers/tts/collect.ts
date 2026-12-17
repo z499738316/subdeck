@@ -1,6 +1,10 @@
 import { HttpError } from '../../../../infra/errors.js';
 import { AiUpstreamError } from '../../errors.js';
-import { readResponseText } from '../../internal/http-primitives.js';
+import {
+  readResponseText,
+  releaseUpstreamDeadline,
+  remainingUpstreamMs,
+} from '../../internal/http-primitives.js';
 import {
   NONCHAT_TIMEOUTS,
   TTS_MAX_AUDIO_BYTES,
@@ -377,17 +381,23 @@ export async function collectTtsProviderResponse({
   signal,
   timeoutMs = NONCHAT_TIMEOUTS.tts,
 }: TtsProviderCollectInput): Promise<TtsCollectedAudio> {
+  // 响应体读取共享上游总 deadline：释放 fetch 级计时器并按剩余时间计时，
+  // 避免计时器先 abort 误判为 502 读取失败，也避免连接测试路径计时器残留。
+  const remainingMs = remainingUpstreamMs(response);
+  releaseUpstreamDeadline(response);
+  const bodyTimeoutMs =
+    remainingMs === undefined ? timeoutMs : Math.max(1, Math.floor(remainingMs));
   if (provider === 'openai' || provider === 'azure') {
     return collectTtsBinaryResponse({
       label: provider === 'azure' ? 'Azure TTS' : 'OpenAI TTS',
       response,
       resolved,
       signal,
-      timeoutMs,
+      timeoutMs: bodyTimeoutMs,
     });
   }
   if (provider === 'volcengine-v3') {
-    const collected = await collectVolcTtsAudio(response, { signal, timeoutMs });
+    const collected = await collectVolcTtsAudio(response, { signal, timeoutMs: bodyTimeoutMs });
     return {
       kind: 'audio',
       ...collected,
@@ -396,10 +406,10 @@ export async function collectTtsProviderResponse({
     };
   }
   if (provider === 'volcengine-v1') {
-    return collectVolcV1Tts({ response, resolved, timeoutMs });
+    return collectVolcV1Tts({ response, resolved, timeoutMs: bodyTimeoutMs });
   }
   if (provider === 'minimax') {
-    return collectMinimaxTts({ response, resolved, timeoutMs });
+    return collectMinimaxTts({ response, resolved, timeoutMs: bodyTimeoutMs });
   }
   throw ttsConfigError(`provider「${provider}」没有二进制响应适配器`);
 }

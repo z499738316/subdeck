@@ -236,13 +236,6 @@ function assertPagination(
   assert.deepEqual(pagination, { page, pageSize, total, totalPages, hasMore });
 }
 
-function assertIdRange(items: Array<{ id: number }>, start: number, count: number): void {
-  assert.deepEqual(
-    items.map((item) => item.id),
-    Array.from({ length: count }, (_, index) => start + index),
-  );
-}
-
 function assertGridSummary(summary: HostSummary): void {
   assertSummary(summary, {
     total: 60,
@@ -301,6 +294,56 @@ function seedHostGrid(context: AppContext): void {
         : null,
     });
   }
+}
+
+function seedFilterHosts(context: AppContext): void {
+  const key = requireKey(context);
+  const today = new Date();
+  const localDate = (offsetDays: number) => {
+    const day = new Date(today.getFullYear(), today.getMonth(), today.getDate() + offsetDays);
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}`;
+  };
+  seedHost(context.db, key, {
+    token: bulkToken(1),
+    name: 'Alpha-Past',
+    group: 'edge',
+    tags: ['prod', 'Tokyo'],
+    expiresAt: localDate(-2),
+    lastSample: { cpuPct: 10 },
+    lastSeenMs: Date.now(),
+  });
+  seedHost(context.db, key, {
+    token: bulkToken(2),
+    name: 'Beta-Today',
+    group: 'edge',
+    tags: ['prod'],
+    expiresAt: localDate(0),
+    lastSample: { cpuPct: 50 },
+    lastSeenMs: Date.now(),
+  });
+  seedHost(context.db, key, {
+    token: bulkToken(3),
+    name: 'Gamma-Week',
+    group: '',
+    tags: ['staging'],
+    expiresAt: localDate(7),
+    lastSample: { cpuPct: 30 },
+  });
+  seedHost(context.db, key, {
+    token: bulkToken(4),
+    name: 'Delta-Later',
+    group: 'core',
+    tags: ['Staging'],
+    expiresAt: localDate(8),
+  });
+  seedHost(context.db, key, {
+    token: bulkToken(5),
+    name: 'Epsilon-Unset',
+    group: 'core',
+    tags: ['prod', 'legacy'],
+    expiresAt: null,
+  });
 }
 
 function digest(buffer: Buffer): string {
@@ -409,7 +452,14 @@ test('B4-AC-01 列表：空集合合法', async (t) => {
     totalPages: 1,
     hasMore: false,
   });
-  assert.deepEqual(Object.keys(body.meta).sort(), ['agentLatestVersion', 'summary']);
+  assert.deepEqual(Object.keys(body.meta).sort(), [
+    'agentLatestVersion',
+    'groups',
+    'summary',
+    'tags',
+  ]);
+  assert.deepEqual(body.meta.tags, []);
+  assert.deepEqual(body.meta.groups, []);
   assertSummary(body.meta.summary, {
     total: 0,
     online: 0,
@@ -437,8 +487,15 @@ test('B4-AC-01 列表：60 台分页、全量 summary 与状态', async (t) => {
     totalPages: 2,
     hasMore: true,
   });
-  assertIdRange(page1.data, 1, 50);
-  assert.equal(page1.data[0].status, 'pending');
+  const expectedOrder = [
+    56, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+    26, 27, 28, 29, 30, 57, 58, 59, 60, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+  ];
+  assert.deepEqual(
+    page1.data.map((item: HostView) => item.id),
+    expectedOrder,
+  );
+  assert.equal(page1.data[0].status, 'online');
   assert.equal(page1.data[40].status, 'offline');
   assertGridSummary(page1.meta.summary);
   assert.equal(page1.meta.agentLatestVersion, AGENT_VERSION);
@@ -454,8 +511,11 @@ test('B4-AC-01 列表：60 台分页、全量 summary 与状态', async (t) => {
     totalPages: 2,
     hasMore: false,
   });
-  assertIdRange(page2.data, 51, 10);
-  assert.equal(page2.data[5].status, 'online');
+  assert.deepEqual(
+    page2.data.map((item: HostView) => item.id),
+    [46, 47, 48, 49, 50, 51, 52, 53, 54, 55],
+  );
+  assert.equal(page2.data[5].status, 'offline');
   assertGridSummary(page2.meta.summary);
 
   const page3 = assertJson(await context.request('GET', '/api/v1/hosts?page=3'));
@@ -472,6 +532,85 @@ test('B4-AC-01 列表：60 台分页、全量 summary 与状态', async (t) => {
   assert.equal(detail.data.status, 'online');
   assert.equal(detail.data.last.cpuPct, 40);
   assertHostView(detail.data);
+});
+
+test('B4-AC-01/AC-14 列表：搜索含标签、标签/到期筛选与组合', async (t) => {
+  const context = await setup(t);
+  seedFilterHosts(context);
+
+  const searchTag = assertJson(await context.request('GET', '/api/v1/hosts?q=tokyo'));
+  assert.deepEqual(
+    searchTag.data.map((h: HostView) => h.name),
+    ['Alpha-Past'],
+  );
+  assert.equal(searchTag.pagination.total, 1);
+  assert.equal(searchTag.meta.summary.total, 5, 'summary 始终为全量主机统计');
+
+  const tagExact = assertJson(await context.request('GET', '/api/v1/hosts?tag=prod'));
+  assert.deepEqual(tagExact.data.map((h: HostView) => h.name).sort(), [
+    'Alpha-Past',
+    'Beta-Today',
+    'Epsilon-Unset',
+  ]);
+  assert.deepEqual(
+    new Set(tagExact.meta.tags),
+    new Set(['legacy', 'prod', 'staging', 'Staging', 'Tokyo']),
+  );
+
+  const expired = assertJson(await context.request('GET', '/api/v1/hosts?expiry=expired'));
+  assert.deepEqual(
+    expired.data.map((h: HostView) => h.name),
+    ['Alpha-Past'],
+  );
+  const within7 = assertJson(await context.request('GET', '/api/v1/hosts?expiry=within7d'));
+  assert.deepEqual(within7.data.map((h: HostView) => h.name).sort(), ['Beta-Today', 'Gamma-Week']);
+  const unset = assertJson(await context.request('GET', '/api/v1/hosts?expiry=unset'));
+  assert.deepEqual(
+    unset.data.map((h: HostView) => h.name),
+    ['Epsilon-Unset'],
+  );
+
+  const combined = assertJson(
+    await context.request('GET', '/api/v1/hosts?tag=prod&expiry=within7d&group=edge'),
+  );
+  assert.deepEqual(
+    combined.data.map((h: HostView) => h.name),
+    ['Beta-Today'],
+  );
+  assert.equal(combined.pagination.total, 1);
+});
+
+test('B4-AC-14 列表：排序跨页、未分组与非法参数', async (t) => {
+  const context = await setup(t);
+  seedFilterHosts(context);
+
+  const sorted = assertJson(
+    await context.request('GET', '/api/v1/hosts?sort=cpu&pageSize=2&page=1'),
+  );
+  assert.deepEqual(
+    sorted.data.map((h: HostView) => h.name),
+    ['Beta-Today', 'Gamma-Week'],
+  );
+  const sorted2 = assertJson(
+    await context.request('GET', '/api/v1/hosts?sort=cpu&pageSize=2&page=2'),
+  );
+  assert.deepEqual(
+    sorted2.data.map((h: HostView) => h.name),
+    ['Alpha-Past', 'Delta-Later'],
+  );
+
+  const none = assertJson(await context.request('GET', '/api/v1/hosts?group=__none__'));
+  assert.deepEqual(
+    none.data.map((h: HostView) => h.name),
+    ['Gamma-Week'],
+  );
+
+  for (const query of ['status=bad', 'expiry=soon', 'sort=bad', 'tag=' + 'x'.repeat(17)]) {
+    const res = await context.request('GET', `/api/v1/hosts?${query}`);
+    assert.equal(res.statusCode, 422, query);
+    assert.equal(jsonOf(res).error.code, 'validation_failed');
+  }
+  assert.equal((await context.request('GET', '/api/v1/hosts?foo=1')).statusCode, 422);
 });
 
 test('B4-AC-01 详情：200 HostView 与不存在 404', async (t) => {

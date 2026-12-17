@@ -1,34 +1,34 @@
 import * as React from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { McpAggregationView } from '@/lib/contracts/generated';
-import type {
-  Aggregate,
-  AggregateKind,
-  JsonObject,
-  RuleFormat,
-} from '@/pages/aggregates/aggregate-types';
-import { toAggregate } from '@/pages/aggregates/aggregate-types';
+import type { Aggregate, AggregateKind, JsonObject } from '@/pages/aggregates/aggregate-types';
 import { api } from '@/lib/api';
 import { ApiError, errorMessage } from '@/lib/errors';
 import { warningText } from '@/lib/warning-text';
 import { queryKeys } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
-import { useEnumParam, useStringParam } from '@/hooks/use-url-state';
 import {
   AGGREGATE_KINDS,
-  aggregateMatches,
   aiAggregatesOf,
   type AggregateFilter,
   type AggregateResourcesState,
 } from './aggregate-model';
-import { isExpired, useExpiryNow } from './aggregate-expiry-model';
-import { filterAggregations, membersOf } from '@/pages/mcp/aggregations/aggregation-model';
+import {
+  useAggregateListData,
+  useAggregateListParams,
+  useAggregatePaginationSync,
+  useAggregateUrlState,
+} from './use-aggregates-data-parts';
+import { membersOf } from '@/pages/mcp/aggregations/aggregation-model';
 import { notifyAggregationCheck } from '@/pages/mcp/aggregations/check-notify';
 import { hasCheckFeedback, type CheckOutcome } from '@/components/mcp/check-model';
 
 const FILTERS: AggregateFilter[] = ['all', ...AGGREGATE_KINDS, 'mcp'];
 /** 聚合页每 30 秒追一次到期状态（后台不轮询；窗口聚焦时也会 refetch）。 */
 const AGGREGATES_REFETCH_MS = 30_000;
+/** 通用列表分页大小（02-ui §2.1）；预览/选择器查询用 200 并在截断时显式提示。 */
+const AGGREGATE_PAGE_SIZE = 50;
+const PREVIEW_PAGE_SIZE = 200;
 
 type QueryState = { isPending: boolean; isError: boolean };
 
@@ -55,70 +55,106 @@ interface DerivedInput {
   items: Aggregate[];
   mcpItems: McpAggregationView[];
   kind: AggregateFilter;
-  search: string;
-  aggregates: QueryState;
-  mcpAggregations: QueryState;
-  now: number;
+  aggregates: QueryState & { data?: { meta?: { stats?: unknown }; pagination?: unknown } };
+  mcpAggregations: QueryState & { data?: { meta?: { stats?: unknown } } };
 }
 
-/** 计数/统计/筛选派生值（01 §4.2）：MCP 未就绪不计入；已到期按 expiresAt，不依赖后台改写开关。 */
+interface MetaStats {
+  total: number;
+  enabled: number;
+  protected: number;
+  expired: number;
+  kinds?: Partial<Record<AggregateKind, number>>;
+}
+
+interface McpStats {
+  total: number;
+  enabled: number;
+  expired: number;
+  protected: number;
+}
+
+function metaStatsOf(value: unknown): MetaStats | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const record = value as Record<string, unknown>;
+  if (
+    typeof record.total !== 'number' ||
+    typeof record.enabled !== 'number' ||
+    typeof record.protected !== 'number' ||
+    typeof record.expired !== 'number'
+  ) {
+    return undefined;
+  }
+  return record as unknown as MetaStats;
+}
+
+function mcpStatsOf(value: unknown): McpStats | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const record = value as Record<string, unknown>;
+  if (
+    typeof record.total !== 'number' ||
+    typeof record.enabled !== 'number' ||
+    typeof record.expired !== 'number' ||
+    typeof record.protected !== 'number'
+  ) {
+    return undefined;
+  }
+  return record as unknown as McpStats;
+}
+
+/** 服务端全量统计派生（01 AC-01）：计数与顶部统计只取 meta.stats，不由当前页推导。 */
 function useAggregateDerived(input: DerivedInput) {
-  const { items, mcpItems, kind, search, aggregates, mcpAggregations, now } = input;
-  const mcpReady = !mcpAggregations.isPending && !mcpAggregations.isError;
+  const { items, mcpItems, kind, aggregates, mcpAggregations } = input;
+  const normalState = sourceState(aggregates);
+  const mcpState = sourceState(mcpAggregations);
+  const normalStats =
+    normalState === 'ready' && aggregates.data?.meta
+      ? metaStatsOf(aggregates.data.meta.stats)
+      : undefined;
+  const mcpStats =
+    mcpState === 'ready' && mcpAggregations.data?.meta
+      ? mcpStatsOf(mcpAggregations.data.meta.stats)
+      : undefined;
   const counts = React.useMemo(() => {
-    const result: Record<string, number> = { all: items.length + (mcpReady ? mcpItems.length : 0) };
-    for (const value of AGGREGATE_KINDS) {
-      result[value] = items.filter((item) => item.kind === value).length;
+    const result: Partial<Record<AggregateFilter, number>> = {};
+    if (normalStats) {
+      result.all = normalStats.total;
+      for (const value of AGGREGATE_KINDS) {
+        result[value] = normalStats.kinds?.[value] ?? 0;
+      }
     }
-    result.mcp = mcpItems.length;
+    if (mcpStats) result.mcp = mcpStats.total;
     return result;
-  }, [items, mcpItems, mcpReady]);
+  }, [normalStats, mcpStats]);
   const totals = React.useMemo(
-    () => ({
-      total: items.length + (mcpReady ? mcpItems.length : 0),
-      enabled:
-        items.filter((item) => item.enabled && !isExpired(item.expiresAt, now)).length +
-        (mcpReady
-          ? mcpItems.filter((item) => item.enabled && !isExpired(item.expiresAt, now)).length
-          : 0),
-      protected:
-        items.filter((item) => item.hasAccessToken).length +
-        (mcpReady ? mcpItems.filter((item) => Number(item.activeTokenCount) > 0).length : 0),
-      // 已到期口径与「聚合总数」一致：普通聚合 + MCP，按到期时刻判断，不等后台改写开关。
-      expired:
-        items.filter((item) => isExpired(item.expiresAt, now)).length +
-        (mcpReady ? mcpItems.filter((item) => isExpired(item.expiresAt, now)).length : 0),
-    }),
-    [items, mcpItems, mcpReady, now],
+    () =>
+      normalStats && mcpStats
+        ? {
+            total: normalStats.total + mcpStats.total,
+            enabled: normalStats.enabled + mcpStats.enabled,
+            protected: normalStats.protected + mcpStats.protected,
+            expired: normalStats.expired + mcpStats.expired,
+          }
+        : { total: 0, enabled: 0, protected: 0, expired: 0 },
+    [normalStats, mcpStats],
   );
-  const filtered = React.useMemo(
-    () => (kind === 'mcp' ? [] : items.filter((item) => aggregateMatches(item, kind, search))),
-    [items, kind, search],
-  );
-  const filteredMcp = React.useMemo(
-    () => (kind === 'all' || kind === 'mcp' ? filterAggregations(mcpItems, search) : []),
-    [mcpItems, kind, search],
-  );
-  const resultCount: number | 'loading' =
-    kind === 'mcp'
-      ? mcpAggregations.isPending
-        ? 'loading'
-        : filteredMcp.length
-      : kind === 'all'
-        ? aggregates.isPending || mcpAggregations.isPending
-          ? 'loading'
-          : filtered.length + filteredMcp.length
-        : aggregates.isPending
-          ? 'loading'
-          : filtered.length;
+  // 普通视图只渲染普通聚合；「全部」不再混排 MCP（02-ui §2.3）。
+  const filtered = kind === 'mcp' ? [] : items;
+  const filteredMcp = kind === 'mcp' ? mcpItems : [];
+  const active = kind === 'mcp' ? mcpAggregations : aggregates;
+  const resultCount: number | 'loading' | 'unavailable' = active.isPending
+    ? 'loading'
+    : active.isError && !active.data
+      ? 'unavailable'
+      : ((active.data as { pagination?: { total?: number } } | undefined)?.pagination?.total ?? 0);
   return {
     counts,
     totals,
     filtered,
     filteredMcp,
     resultCount,
-    normalState: sourceState(aggregates),
-    mcpState: sourceState(mcpAggregations),
+    normalState,
+    mcpState,
   };
 }
 
@@ -136,68 +172,30 @@ function useAiPageData(
   return { aiAggregates, resourcesState };
 }
 
-/**
- * 本地时间越过 expiresAt 时 invalidate 一次，追上服务端已改写的 enabled（2.1.5）。
- * 只对「上一次未到期、现在到期」的聚合触发；首帧或新数据里已到期的聚合不额外请求。
- * 展示本身按 derived expired，不回弹。
- */
-function useExpiryInvalidation(
-  items: Aggregate[],
-  mcpItems: McpAggregationView[],
-  now: number,
-): void {
-  const queryClient = useQueryClient();
-  const signature = React.useMemo(() => {
-    const entries: string[] = [];
-    for (const item of items) {
-      entries.push(`a${item.id}:${isExpired(item.expiresAt, now) ? 1 : 0}`);
-    }
-    for (const item of mcpItems) {
-      entries.push(`m${item.id}:${isExpired(item.expiresAt, now) ? 1 : 0}`);
-    }
-    return entries.join('|');
-  }, [items, mcpItems, now]);
-  const previous = React.useRef<Map<string, boolean> | null>(null);
-  React.useEffect(() => {
-    const current = new Map<string, boolean>();
-    for (const entry of signature ? signature.split('|') : []) {
-      const [key, flag] = entry.split(':');
-      current.set(key, flag === '1');
-    }
-    const before = previous.current;
-    previous.current = current;
-    if (!before) return;
-    let crossed = false;
-    for (const [key, expired] of current) {
-      if (expired && before.get(key) === false) {
-        crossed = true;
-        break;
-      }
-    }
-    if (!crossed) return;
-    void queryClient.invalidateQueries({ queryKey: queryKeys.aggregates });
-    void queryClient.invalidateQueries({ queryKey: queryKeys.mcpAggregations });
-  }, [signature, queryClient]);
-}
-
-function useAggregateQueries() {
+function useAggregateQueries(
+  normalParams: Record<string, unknown>,
+  mcpParams: Record<string, unknown>,
+) {
   const aggregates = useQuery({
-    queryKey: queryKeys.aggregates,
-    queryFn: () => api.aggregates(),
+    queryKey: queryKeys.aggregatesList(normalParams),
+    queryFn: ({ signal }) => api.aggregates(normalParams, signal),
     refetchInterval: AGGREGATES_REFETCH_MS,
     refetchOnWindowFocus: true,
   });
   const mcpAggregations = useQuery({
-    queryKey: queryKeys.mcpAggregations,
-    queryFn: () => api.mcpAggregations(),
+    queryKey: queryKeys.mcpAggregationsList(mcpParams),
+    queryFn: ({ signal }) => api.mcpAggregations(mcpParams, signal),
     refetchInterval: AGGREGATES_REFETCH_MS,
     refetchOnWindowFocus: true,
   });
   const subscriptions = useQuery({
     queryKey: queryKeys.subscriptions,
-    queryFn: () => api.subscriptions(),
+    queryFn: () => api.subscriptions({ pageSize: PREVIEW_PAGE_SIZE }),
   });
-  const resources = useQuery({ queryKey: queryKeys.resources, queryFn: () => api.resources() });
+  const resources = useQuery({
+    queryKey: queryKeys.resources,
+    queryFn: () => api.resources({ pageSize: PREVIEW_PAGE_SIZE }),
+  });
   const overview = useQuery({
     queryKey: queryKeys.subscriptionsOverview,
     queryFn: () => api.substoreOverview(),
@@ -205,53 +203,42 @@ function useAggregateQueries() {
   return { aggregates, mcpAggregations, subscriptions, resources, overview };
 }
 
-/** 到期时钟只关心所有聚合的到期时刻；抽出来保持主 hook 行数。 */
-function expiryKeysOf(
-  items: Aggregate[],
-  mcpItems: McpAggregationView[],
-): Array<string | null | undefined> {
-  return [...items.map((item) => item.expiresAt), ...mcpItems.map((item) => item.expiresAt)];
-}
-
 export function useAggregatesData() {
-  const [kind, setKind] = useEnumParam<AggregateFilter>('kind', FILTERS, 'all');
-  const [search, setSearch] = useStringParam('q');
-  const { aggregates, mcpAggregations, subscriptions, resources, overview } = useAggregateQueries();
-  const items = React.useMemo(
-    () => (aggregates.data?.data || []).map(toAggregate),
-    [aggregates.data],
+  const url = useAggregateUrlState(FILTERS);
+  const { kind, setKind, search, setSearch, clearFilters, page, setPage, replacePage } = url;
+  const trimmedSearch = search.trim();
+  const { normalParams, mcpParams } = useAggregateListParams(
+    kind,
+    page,
+    trimmedSearch,
+    AGGREGATE_PAGE_SIZE,
   );
-  const mcpItems = React.useMemo(() => mcpAggregations.data?.data || [], [mcpAggregations.data]);
-  // 统一到期时钟：30 秒重算 + 60 秒内到期的一次性定时器；统计与卡片共用同一 now。
-  const expiryNow = useExpiryNow(expiryKeysOf(items, mcpItems));
-  useExpiryInvalidation(items, mcpItems, expiryNow);
-  const formats: RuleFormat[] = React.useMemo(
-    () => aggregates.data?.meta.formats || [],
-    [aggregates.data],
+  const { aggregates, mcpAggregations, subscriptions, resources, overview } = useAggregateQueries(
+    normalParams,
+    mcpParams,
   );
+  const { items, mcpItems, expiryNow, formats } = useAggregateListData(aggregates, mcpAggregations);
   const { counts, totals, filtered, filteredMcp, resultCount, normalState, mcpState } =
     useAggregateDerived({
       items,
       mcpItems,
       kind,
-      search,
       aggregates,
       mcpAggregations,
-      now: expiryNow,
     });
+  const activeQuery = kind === 'mcp' ? mcpAggregations : aggregates;
+  const pagination = useAggregatePaginationSync(activeQuery, page, replacePage);
   const { aiAggregates, resourcesState } = useAiPageData(items, resources);
   const refreshAll = () =>
     refreshAggregateSources(aggregates, mcpAggregations, subscriptions, resources, overview);
-  const clearFilters = () => {
-    setKind('all');
-    setSearch('');
-  };
   return {
     kind,
     setKind,
     search,
     setSearch,
     clearFilters,
+    page,
+    setPage,
     aggregates,
     mcpAggregations,
     subscriptions,
@@ -260,6 +247,8 @@ export function useAggregatesData() {
     aiAggregates,
     overview,
     formats,
+    resourcesTotal: resources.data?.pagination.total ?? 0,
+    subscriptionsTotal: subscriptions.data?.pagination.total ?? 0,
     counts,
     totals,
     filtered,
@@ -267,6 +256,7 @@ export function useAggregatesData() {
     resultCount,
     normalState,
     mcpState,
+    pagination,
     expiryNow,
     mcpWarning: warningText(mcpAggregations.data?.meta.warning),
     refreshAll,

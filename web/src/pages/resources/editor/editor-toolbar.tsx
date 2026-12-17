@@ -14,7 +14,12 @@ import { Button } from '@/components/ui/button';
 import { CopyButton } from '@/components/common/copy-button';
 import { Toolbar, ToolbarSpacer } from '@/components/common/toolbar';
 import type { ResourceView } from '@/lib/contracts/generated';
-import { readTextFile } from './editor-utils';
+import {
+  IMPORT_FILE_TOO_LARGE_ERROR,
+  filenameForResource,
+  isOpmlResource,
+  readTextFile,
+} from './editor-utils';
 
 export interface EditorToolbarProps {
   resource: ResourceView;
@@ -23,6 +28,7 @@ export interface EditorToolbarProps {
   onValidate: () => void;
   onFormat: () => void;
   onImport: (content: string) => void;
+  onImportError?: (message: string) => void;
   onDownload: () => void;
   onOpenVersions: () => void;
   onOpenSettings: () => void;
@@ -92,26 +98,52 @@ function SyncAction({ onSync, syncing }: { onSync?: () => void; syncing?: boolea
   );
 }
 
-function ImportAction({ onImport }: { onImport: (content: string) => void }) {
+function importReadError(error: unknown): string {
+  if (error instanceof Error && error.message === IMPORT_FILE_TOO_LARGE_ERROR) {
+    return IMPORT_FILE_TOO_LARGE_ERROR;
+  }
+  return '文件读取失败，请重试';
+}
+
+function ImportAction({
+  opml,
+  onImport,
+  onImportError,
+}: {
+  opml: boolean;
+  onImport: (content: string) => void;
+  onImportError?: (message: string) => void;
+}) {
   const fileRef = React.useRef<HTMLInputElement>(null);
+  const buttonRef = React.useRef<HTMLButtonElement>(null);
   const [importing, setImporting] = React.useState(false);
   const importFile = async (file: File | undefined) => {
     if (!file) return;
     setImporting(true);
     try {
-      onImport(await readTextFile(file));
+      const content = await readTextFile(file);
+      onImport(content);
+    } catch (error) {
+      onImportError?.(importReadError(error));
     } finally {
       setImporting(false);
       if (fileRef.current) fileRef.current.value = '';
+      buttonRef.current?.focus();
     }
   };
+  const accept = opml
+    ? '.opml,.xml,.json,application/xml,text/xml,application/json'
+    : '.json,.yaml,.yml,.txt,.list,.xml,.opml,text/plain,application/json';
   return (
     <>
       <Button
+        ref={buttonRef}
         variant="secondary"
         size="sm"
         loading={importing}
         onClick={() => fileRef.current?.click()}
+        title={opml ? '支持 OPML XML 或 content JSON' : undefined}
+        aria-label={opml ? '导入 OPML XML 或 content JSON' : undefined}
         data-testid="action-import"
       >
         <Upload aria-hidden className="size-3.5" />
@@ -121,7 +153,7 @@ function ImportAction({ onImport }: { onImport: (content: string) => void }) {
         ref={fileRef}
         type="file"
         className="hidden"
-        accept=".json,.yaml,.yml,.txt,.list,.xml,.opml,text/plain,application/json"
+        accept={accept}
         onChange={(event) => void importFile(event.target.files?.[0])}
       />
     </>
@@ -135,16 +167,26 @@ function ContentActions({
   onValidate,
   onFormat,
   onImport,
+  onImportError,
   onDownload,
   onSync,
   syncing,
 }: EditorToolbarProps) {
+  const opml = isOpmlResource(resource);
+  const downloadLabel = opml ? `下载 ${filenameForResource(resource)}` : undefined;
   return (
     <>
       {resource.sourceUrl ? <SyncAction onSync={onSync} syncing={syncing} /> : null}
       {validateFormatActions({ canFormat, onValidate, onFormat })}
-      <ImportAction onImport={onImport} />
-      <Button variant="secondary" size="sm" onClick={onDownload} data-testid="action-download">
+      <ImportAction opml={opml} onImport={onImport} onImportError={onImportError} />
+      <Button
+        variant="secondary"
+        size="sm"
+        onClick={onDownload}
+        title={downloadLabel}
+        aria-label={downloadLabel}
+        data-testid="action-download"
+      >
         <Download aria-hidden className="size-3.5" />
         下载
       </Button>

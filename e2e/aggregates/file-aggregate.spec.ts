@@ -312,7 +312,7 @@ async function appendOpmlAndVerify(
 ): Promise<void> {
   const editor = await openFileEditor(page, aggregate.id);
   await expect(editor).toContainText(aggregate.publicPath);
-  await expect(editor).toContainText('创建后固定，重命名和成员调整不会改变。');
+  await expect(editor).toContainText('创建后固定，不可修改；重命名和成员调整不会改变。');
   await editor.getByRole('checkbox', { name: new RegExp(escapeRegExp(second.name)) }).click();
   await editor.getByRole('button', { name: '保存并发布' }).click();
   await expect(editor).toBeHidden();

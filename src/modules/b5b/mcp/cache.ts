@@ -118,10 +118,15 @@ async function refreshRow(
   row: McpServerRow | McpAggregationServerRow,
   serverKind: string,
   serverId: number,
+  signal: AbortSignal | null | undefined = null,
 ): Promise<McpUpstreamResult> {
+  if (signal?.aborted) throw new Error('aborted');
   const result = await ctx.upstream.fetchUpstreamTools(upstreamRowOf(ctx.crypto, row), {
     budgetMs: MCP_CACHE_BUDGET_MS,
+    signal,
   });
+  // 取消后迟到结果不写缓存。
+  if (signal?.aborted) throw new Error('aborted');
   saveToolCache(ctx, serverKind, serverId, { tools: result.tools, truncated: result.truncated });
   return result;
 }
@@ -129,39 +134,41 @@ async function refreshRow(
 async function refreshResourceTools(
   ctx: ToolCacheContext,
   id: unknown,
+  options: { signal?: AbortSignal | null } = {},
 ): Promise<McpUpstreamResult> {
   const row = ctx.repo.getResourceRow(id);
   if (!row) throw new HttpError(404, 'MCP 服务器不存在', { code: 'not_found' });
-  return refreshRow(ctx, row, 'resource', Number(id));
+  return refreshRow(ctx, row, 'resource', Number(id), options.signal);
 }
 
 async function refreshMemberTools(
   ctx: ToolCacheContext,
   aggregationId: unknown,
   serverId: unknown,
+  options: { signal?: AbortSignal | null } = {},
 ): Promise<McpUpstreamResult> {
   const row = ctx.repo.getMemberRow(aggregationId, serverId);
   if (!row) throw new HttpError(404, '聚合内 MCP 不存在', { code: 'not_found' });
-  return refreshRow(ctx, row, 'aggregation_server', Number(serverId));
+  return refreshRow(ctx, row, 'aggregation_server', Number(serverId), options.signal);
 }
 
 async function ensureResourceTools(
   ctx: ToolCacheContext,
   id: unknown,
-  { force = false }: { force?: unknown } = {},
+  { force = false, signal = null }: { force?: unknown; signal?: AbortSignal | null } = {},
 ): Promise<McpToolCacheView | null> {
   const row = ctx.repo.getResourceRow(id);
   if (!row) throw new HttpError(404, 'MCP 服务器不存在', { code: 'not_found' });
   let cache = getToolCache(ctx, 'resource', Number(id));
   if (force || !cache) {
     try {
-      await refreshResourceTools(ctx, id);
+      await refreshResourceTools(ctx, id, { signal });
       cache = getToolCache(ctx, 'resource', Number(id));
     } catch {
       cache = cache || getToolCache(ctx, 'resource', Number(id));
     }
   } else if (isToolCacheStale(ctx, cache)) {
-    refreshResourceTools(ctx, id).catch((): null => null);
+    refreshResourceTools(ctx, id, { signal }).catch((): null => null);
   }
   return cache;
 }
@@ -170,18 +177,18 @@ async function ensureMemberTools(
   ctx: ToolCacheContext,
   aggregationId: unknown,
   serverId: unknown,
-  { force = false }: { force?: unknown } = {},
+  { force = false, signal = null }: { force?: unknown; signal?: AbortSignal | null } = {},
 ): Promise<McpToolCacheView | null> {
   let cache = getToolCache(ctx, 'aggregation_server', Number(serverId));
   if (force || !cache) {
     try {
-      await refreshMemberTools(ctx, aggregationId, serverId);
+      await refreshMemberTools(ctx, aggregationId, serverId, { signal });
       cache = getToolCache(ctx, 'aggregation_server', Number(serverId));
     } catch {
       cache = cache || getToolCache(ctx, 'aggregation_server', Number(serverId));
     }
   } else if (isToolCacheStale(ctx, cache)) {
-    refreshMemberTools(ctx, aggregationId, serverId).catch((): null => null);
+    refreshMemberTools(ctx, aggregationId, serverId, { signal }).catch((): null => null);
   }
   return cache;
 }
@@ -211,13 +218,22 @@ export function createToolCacheService({
     deleteToolCache: (serverKind: unknown, serverId: unknown) =>
       deleteToolCache(ctx, serverKind, serverId),
     isToolCacheStale: (cache: McpToolCacheView | null) => isToolCacheStale(ctx, cache),
-    refreshResourceTools: (id: unknown) => refreshResourceTools(ctx, id),
-    refreshMemberTools: (aggregationId: unknown, serverId: unknown) =>
-      refreshMemberTools(ctx, aggregationId, serverId),
-    ensureResourceTools: (id: unknown, options?: { force?: unknown }) =>
-      ensureResourceTools(ctx, id, options),
-    ensureMemberTools: (aggregationId: unknown, serverId: unknown, options?: { force?: unknown }) =>
-      ensureMemberTools(ctx, aggregationId, serverId, options),
+    refreshResourceTools: (id: unknown, options?: { signal?: AbortSignal | null }) =>
+      refreshResourceTools(ctx, id, options),
+    refreshMemberTools: (
+      aggregationId: unknown,
+      serverId: unknown,
+      options?: { signal?: AbortSignal | null },
+    ) => refreshMemberTools(ctx, aggregationId, serverId, options),
+    ensureResourceTools: (
+      id: unknown,
+      options?: { force?: unknown; signal?: AbortSignal | null },
+    ) => ensureResourceTools(ctx, id, options),
+    ensureMemberTools: (
+      aggregationId: unknown,
+      serverId: unknown,
+      options?: { force?: unknown; signal?: AbortSignal | null },
+    ) => ensureMemberTools(ctx, aggregationId, serverId, options),
   };
 }
 

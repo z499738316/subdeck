@@ -32,6 +32,7 @@ export type RunLocalBackupInput = {
   appVersion?: string;
   nowMs?: number;
   fsOps?: FsOps;
+  signal?: AbortSignal;
 };
 type WorkState = { workDir: string; bundleDir: string; tarPath: string; outputPath: string };
 type ErrorLike = { code?: unknown; cause?: ErrorLike | null } | null | undefined;
@@ -94,7 +95,9 @@ export function categorizeBackupError(err: unknown): ErrorCategory {
   ) {
     return { stage: 'local', category: 'key_missing' };
   }
-  if (code === 'BACKUP_INTEGRITY_FAILED') return { stage: 'local', category: 'integrity' };
+  if (code === 'BACKUP_INTEGRITY_FAILED' || code === 'BACKUP_FOREIGN_KEY_CONFLICT') {
+    return { stage: 'local', category: 'integrity' };
+  }
   if (code === 'BACKUP_PATH_INVALID' || code === 'BACKUP_TARGET_EXISTS') {
     return { stage: 'local', category: 'permission' };
   }
@@ -295,6 +298,10 @@ function cleanupWork({ ws, fsOps }: { ws: WorkState; fsOps: FsOps }): void {
   }
 }
 
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new BackupRunError('local', 'interrupted', '备份已中断');
+}
+
 /**
  * 生成一份本地备份包。
  */
@@ -307,14 +314,18 @@ export async function runLocalBackup({
   appVersion = '',
   nowMs = Date.now(),
   fsOps = defaultFsOps,
+  signal,
 }: RunLocalBackupInput): Promise<LocalBackupResult> {
   const ws: WorkState = { workDir: '', bundleDir: '', tarPath: '', outputPath: '' };
   try {
+    throwIfAborted(signal);
     ws.workDir = createWorkDir(localDir, fsOps);
+    throwIfAborted(signal);
     const archive = createArchive({ dataDir, dbPath, appVersion, workDir: ws.workDir, fsOps });
     ws.bundleDir = archive.bundleDir;
     ws.tarPath = archive.tarPath;
     let finalTemp = archive.tarPath;
+    throwIfAborted(signal);
     if (encryptionEnabled) {
       if (!passphrase) throw new BackupRunError('encrypt', 'passphrase_missing', '加密口令未配置');
       ws.outputPath = await encryptArchive({
@@ -325,6 +336,7 @@ export async function runLocalBackup({
       });
       ws.tarPath = '';
       finalTemp = ws.outputPath;
+      throwIfAborted(signal);
     }
     const { finalPath, filename } = publishArchive({
       finalTemp,

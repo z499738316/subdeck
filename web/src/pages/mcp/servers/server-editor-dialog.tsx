@@ -12,7 +12,7 @@ import type { McpServer } from '@/components/mcp/types';
 import { ServerEditorBody } from './server-editor-fields';
 import { useServerEditor } from './use-server-editor';
 
-function ServerEditorConfirmations({
+export function ServerEditorConfirmations({
   editor,
   server,
 }: {
@@ -36,7 +36,7 @@ function ServerEditorConfirmations({
         open={editor.slugConfirmOpen}
         onOpenChange={editor.setSlugConfirmOpen}
         title="修改公开 slug？"
-        description={`旧地址 /mcp/s/${server?.slug ?? ''} 会立即失效并返回 404，已分发的客户端需要改用新地址。`}
+        description={`旧地址 /mcp/s/${server?.slug ?? ''} 会立即失效并返回 404，需要重新分发客户端配置。`}
         tone="danger"
         confirmLabel="确认修改"
         requireCheckbox="我了解旧公开地址会失效"

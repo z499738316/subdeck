@@ -14,7 +14,7 @@ type InjectOptions = {
 };
 type InjectResult = { statusCode: number; payload: string; headers: Record<string, string> };
 type AccessLogRecord = { requestId?: string };
-type InternalRecord = { requestId?: string };
+type InternalRecord = { requestId?: string; message?: string };
 type TestHandler = (...args: never[]) => unknown;
 type RouteRegistrar = {
   (path: string, handler: TestHandler): unknown;
@@ -159,6 +159,8 @@ test('访问日志与内部错误日志收到同一 ID', async () => {
   const failed = await app.inject({ method: 'GET', url: '/api/v1/__rid/throw' });
   const failedId = failed.headers['x-request-id'];
   assert.equal(lastInternalError().requestId, failedId);
+  assert.match(String(lastInternalError().message), /\[path\]/);
+  assert.doesNotMatch(String(lastInternalError().message), /sk-|\/srv\/secret/);
   assert.equal(lastAccessLog().requestId, failedId);
 });
 

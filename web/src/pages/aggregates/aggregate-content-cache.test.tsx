@@ -253,3 +253,44 @@ describe('内容快照区：清除结果与失败', () => {
     expect(screen.getByText('Clash.Meta (mihomo)')).toBeInTheDocument();
   });
 });
+
+describe('内容快照区：刷新（R10）', () => {
+  it('刷新按钮重新读取详情；失败且已有数据时保留列表并显示提示', async () => {
+    const user = userEvent.setup();
+    apiMocks.aggregate
+      .mockResolvedValueOnce({
+        data: {
+          ...aggregate(),
+          contentCache: [
+            entry({
+              formatId: 'mihomo',
+              bytes: 6144,
+              lastFailedAt: new Date().toISOString(),
+              lastError: '旧失败',
+            }),
+          ],
+        },
+      })
+      .mockResolvedValueOnce({
+        data: {
+          ...aggregate(),
+          contentCache: [
+            entry({ formatId: 'mihomo', bytes: 6144, lastFailedAt: null, lastError: '' }),
+          ],
+        },
+      })
+      .mockRejectedValueOnce(new Error('网络不可用'));
+    renderWithProviders(<AggregateContentCacheSection aggregate={aggregate()} formats={FORMATS} />);
+    expect(await screen.findByText('6.0 KB')).toBeInTheDocument();
+    expect(screen.getByText(/上次失败/)).toBeInTheDocument();
+    const refresh = screen.getByRole('button', { name: '刷新内容快照' });
+    expect(refresh).toHaveAttribute('title', '重新读取快照与失败信息');
+    await user.click(refresh);
+    await waitFor(() => expect(screen.queryByText(/上次失败/)).not.toBeInTheDocument());
+    expect(screen.getByText('6.0 KB')).toBeInTheDocument();
+
+    await user.click(refresh);
+    expect(await screen.findByText('刷新失败，显示上次结果。')).toBeInTheDocument();
+    expect(screen.getByText('6.0 KB')).toBeInTheDocument();
+  });
+});

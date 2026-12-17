@@ -18,7 +18,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { MigrationEntry, PlatformDatabase } from '../../types/db.js';
 import { PlatformError } from '../errors.js';
-import { openPlatformDatabase, validateBusyTimeout } from '../database-file.js';
+import {
+  openDatabaseCopyForReadCheck,
+  openPlatformDatabase,
+  validateBusyTimeout,
+} from '../database-file.js';
 import { assertSafeMigrationSql } from './sql-guard.js';
 
 export const MIGRATIONS_TABLE = 'schema_migrations';
@@ -164,6 +168,35 @@ function assertInitializableDatabase(db: PlatformDatabase): void {
   );
 }
 
+function hasMigrationsTable(db: PlatformDatabase): boolean {
+  const row = db
+    .prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .get(MIGRATIONS_TABLE);
+  return row !== undefined;
+}
+
+/**
+ * W1-1：先在不改动 journal_mode 的连接上完成可迁移性校验，
+ * 避免拒绝迁移时把旧库头改成 WAL。
+ */
+function validateBeforeWriteMode(
+  databasePath: string,
+  busyTimeoutMs: number,
+  migrations: Migration[],
+): void {
+  // M1：与密钥校验一致，在受控副本上做可迁移性预检，拒绝路径不触碰源库/sidecar。
+  const check = openDatabaseCopyForReadCheck(databasePath, { busyTimeoutMs });
+  if (!check) return;
+  try {
+    assertInitializableDatabase(check.db);
+    if (hasMigrationsTable(check.db)) {
+      validateAppliedMigrations(readAppliedRows(check.db), migrations);
+    }
+  } finally {
+    check.cleanup();
+  }
+}
+
 function ensureMigrationsTable(db: PlatformDatabase, busyTimeoutMs: number): void {
   try {
     db.exec(MIGRATIONS_TABLE_SQL);
@@ -288,6 +321,7 @@ export function applyMigrations({
   if (typeof databasePath !== 'string') {
     throw new PlatformError('INVALID_ARGUMENTS', 'databasePath 必须是绝对路径');
   }
+  validateBeforeWriteMode(databasePath, timeout, migrations);
   const { db } = openPlatformDatabase(databasePath, { busyTimeoutMs: timeout });
   try {
     assertInitializableDatabase(db);

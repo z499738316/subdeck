@@ -33,6 +33,8 @@ type FakeHandler = (
 interface SubstoreStubFailure {
   status?: number;
   body?: string;
+  method?: string;
+  pathPrefix?: string;
 }
 
 interface SubstoreStubOptions {
@@ -116,6 +118,76 @@ function envelope(data: unknown): string {
  * Sub-Store 引擎 stub：内存订阅/组合订阅 + /download/collection 文本。
  * state.subscriptions / state.collections 可直接改成测试需要的形状。
  */
+function stubFailure(state: SubstoreStubState, req: { method?: string }, url: URL) {
+  if (!state.failure) return null;
+  if (state.failure.method && req.method !== state.failure.method) return null;
+  if (state.failure.pathPrefix && !url.pathname.startsWith(state.failure.pathPrefix)) return null;
+  return { status: state.failure.status || 500, body: state.failure.body || 'engine error' };
+}
+
+function handleStubSub(
+  state: SubstoreStubState,
+  pathname: string,
+  method: string,
+  payload: Record<string, unknown>,
+) {
+  if (pathname === '/api/subs' && method === 'GET') return { body: envelope(state.subscriptions) };
+  if (pathname === '/api/subs' && method === 'POST') {
+    state.subscriptions.push({ ...payload });
+    return { body: envelope(payload) };
+  }
+  const match = /^\/api\/sub\/(.+)$/.exec(pathname);
+  if (!match) return null;
+  const name = decodeURIComponent(match[1]);
+  const index = state.subscriptions.findIndex((item) => item.name === name);
+  if (index < 0) return { status: 404, body: 'not found', contentType: 'text/html' };
+  if (method === 'GET') return { body: envelope(state.subscriptions[index]) };
+  if (method === 'PATCH' || method === 'PUT') {
+    state.subscriptions[index] = { ...state.subscriptions[index], ...payload };
+    return { body: envelope(state.subscriptions[index]) };
+  }
+  if (method === 'DELETE') {
+    state.subscriptions.splice(index, 1);
+    return { body: envelope({}) };
+  }
+  return null;
+}
+
+function handleStubCollection(
+  state: SubstoreStubState,
+  pathname: string,
+  method: string,
+  payload: Record<string, unknown>,
+) {
+  if (pathname === '/api/collections' && method === 'GET')
+    return { body: envelope(state.collections) };
+  if (pathname === '/api/collections' && method === 'POST') {
+    state.collections.push({ ...payload });
+    return { body: envelope(payload) };
+  }
+  const match = /^\/api\/collection\/(.+)$/.exec(pathname);
+  if (!match || (method !== 'PATCH' && method !== 'DELETE')) return null;
+  const name = decodeURIComponent(match[1]);
+  if (method === 'PATCH') {
+    const target = state.collections.find((item) => item.name === name);
+    if (!target) return { status: 404, body: 'not found', contentType: 'text/plain' };
+    Object.assign(target, payload);
+    return { body: envelope(target) };
+  }
+  state.collections = state.collections.filter((item) => item.name !== name);
+  return { body: envelope({}) };
+}
+
+function handleStubDownload(state: SubstoreStubState, pathname: string) {
+  const match = /^\/download\/collection\/(.+)$/.exec(pathname);
+  if (!match) return null;
+  const name = decodeURIComponent(match[1]);
+  return {
+    body: state.downloads[name] || 'proxies:\n  - {name: fixture-node}\n',
+    contentType: 'text/yaml; charset=utf-8',
+  };
+}
+
 export async function startSubstoreStub(options: SubstoreStubOptions = {}) {
   const state: SubstoreStubState = {
     subscriptions: options.subscriptions ? options.subscriptions.map((item) => ({ ...item })) : [],
@@ -124,54 +196,18 @@ export async function startSubstoreStub(options: SubstoreStubOptions = {}) {
     failure: options.failure || null,
   };
   const server = await startFakeServer((req, { url, body }) => {
-    if (state.failure) {
-      return { status: state.failure.status || 500, body: state.failure.body || 'engine error' };
-    }
+    const failure = stubFailure(state, req, url);
+    if (failure) return failure;
     const payload = body ? JSON.parse(body) : {};
-    if (url.pathname === '/api/subs' && req.method === 'GET') {
-      return { body: envelope(state.subscriptions) };
-    }
-    if (url.pathname === '/api/subs' && req.method === 'POST') {
-      state.subscriptions.push({ ...payload });
-      return { body: envelope(payload) };
-    }
-    const subMatch = /^\/api\/sub\/(.+)$/.exec(url.pathname);
-    if (subMatch) {
-      const name = decodeURIComponent(subMatch[1]);
-      const index = state.subscriptions.findIndex((item) => item.name === name);
-      if (index < 0) return { status: 404, body: 'not found', contentType: 'text/html' };
-      if (req.method === 'GET') return { body: envelope(state.subscriptions[index]) };
-      if (req.method === 'PATCH' || req.method === 'PUT') {
-        state.subscriptions[index] = { ...state.subscriptions[index], ...payload };
-        return { body: envelope(state.subscriptions[index]) };
+    return (
+      handleStubSub(state, url.pathname, req.method || 'GET', payload) ||
+      handleStubCollection(state, url.pathname, req.method || 'GET', payload) ||
+      handleStubDownload(state, url.pathname) || {
+        status: 404,
+        body: 'not found',
+        contentType: 'text/plain',
       }
-      if (req.method === 'DELETE') {
-        state.subscriptions.splice(index, 1);
-        return { body: envelope({}) };
-      }
-    }
-    if (url.pathname === '/api/collections' && req.method === 'GET') {
-      return { body: envelope(state.collections) };
-    }
-    if (url.pathname === '/api/collections' && req.method === 'POST') {
-      state.collections.push({ ...payload });
-      return { body: envelope(payload) };
-    }
-    const collectionMatch = /^\/api\/collection\/(.+)$/.exec(url.pathname);
-    if (collectionMatch && req.method === 'DELETE') {
-      const name = decodeURIComponent(collectionMatch[1]);
-      state.collections = state.collections.filter((item) => item.name !== name);
-      return { body: envelope({}) };
-    }
-    const downloadMatch = /^\/download\/collection\/(.+)$/.exec(url.pathname);
-    if (downloadMatch) {
-      const name = decodeURIComponent(downloadMatch[1]);
-      return {
-        body: state.downloads[name] || 'proxies:\n  - {name: fixture-node}\n',
-        contentType: 'text/yaml; charset=utf-8',
-      };
-    }
-    return { status: 404, body: 'not found', contentType: 'text/plain' };
+    );
   });
   return { ...server, state };
 }

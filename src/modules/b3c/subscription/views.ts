@@ -7,6 +7,7 @@ import {
   subscriptionIdForName,
 } from '../../b3b/service.js';
 import { getSetting } from '../repository.js';
+import { pendingCleanupNames } from '../../b3b/subscriptions/repository.js';
 import { SUBSCRIPTION_ID_PATTERN } from '../../b3b/service.js';
 import { subscriptionRunView } from '../check-run-view.js';
 import { buildSubscriptionItem } from './item.js';
@@ -80,29 +81,32 @@ function buildFromRows(
   now: number,
   deps: ViewBuildContext,
 ): SubscriptionItem[] {
-  return latestRowsByName(db).map((latest) =>
-    buildSubscriptionItem({
-      subscription: {
-        name: latest.subscription_name,
-        displayName: latest.display_name,
-        source: 'remote',
-        url: '',
-        ua: '',
-        noFlow: Boolean(latest.no_flow),
-        enabled: true,
-      },
-      latest,
-      lastOk: deps.okMap.get(latest.subscription_name) || null,
-      settings: deps.settings,
-      engineReady: false,
-      now,
-      running: deps.runningNames.has(latest.subscription_name),
-      lastSuccessAt: deps.lastSuccessMap.get(latest.subscription_name) || '',
-      subscriptionId: subscriptionIdForName(latest.subscription_name),
-      rowToCheck: deps.rowToCheck,
-      recentOkRows: deps.recentOkRows,
-    }),
-  );
+  const pending = pendingCleanupNames(db);
+  return latestRowsByName(db)
+    .filter((latest) => !pending.has(latest.subscription_name))
+    .map((latest) =>
+      buildSubscriptionItem({
+        subscription: {
+          name: latest.subscription_name,
+          displayName: latest.display_name,
+          source: 'remote',
+          url: '',
+          ua: '',
+          noFlow: Boolean(latest.no_flow),
+          enabled: true,
+        },
+        latest,
+        lastOk: deps.okMap.get(latest.subscription_name) || null,
+        settings: deps.settings,
+        engineReady: false,
+        now,
+        running: deps.runningNames.has(latest.subscription_name),
+        lastSuccessAt: deps.lastSuccessMap.get(latest.subscription_name) || '',
+        subscriptionId: subscriptionIdForName(latest.subscription_name),
+        rowToCheck: deps.rowToCheck,
+        recentOkRows: deps.recentOkRows,
+      }),
+    );
 }
 
 function buildFromEngine(
@@ -132,6 +136,7 @@ function buildFromEngine(
 
 function overviewSummary(items: SubscriptionItem[]): {
   total: number;
+  enabled: number;
   ok: number;
   failed: number;
   unknown: number;
@@ -145,6 +150,7 @@ function overviewSummary(items: SubscriptionItem[]): {
 } {
   const summary = {
     total: items.length,
+    enabled: 0,
     ok: 0,
     failed: 0,
     unknown: 0,
@@ -157,6 +163,7 @@ function overviewSummary(items: SubscriptionItem[]): {
     running: 0,
   };
   for (const item of items) {
+    if (item.enabled) summary.enabled += 1;
     if (item.status === 'local') summary.local += 1;
     else if (item.status === 'ok') summary.ok += 1;
     else if (item.status === 'failed') summary.failed += 1;
@@ -315,7 +322,10 @@ function resolveFallbackTarget(
   deps: SubscriptionViewsDeps,
   id: string,
 ): { name: string | null; subscription: SubscriptionLike | null } {
-  const names = latestRowsByName(deps.db).map((row) => row.subscription_name);
+  const pending = pendingCleanupNames(deps.db);
+  const names = latestRowsByName(deps.db)
+    .map((row) => row.subscription_name)
+    .filter((item) => !pending.has(item));
   const name = resolveSubscriptionName(id, names);
   if (!name) return { name: null, subscription: null };
   return {

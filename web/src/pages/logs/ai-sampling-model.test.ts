@@ -5,8 +5,10 @@ import {
   formDirty,
   formOf,
   parseInteger,
+  responseTypeLabel,
   resultOf,
   retentionHint,
+  samplingEmptyText,
   stopReasonLabel,
   toSamplingUpdate,
   validateSamplingField,
@@ -51,6 +53,34 @@ describe('采样展示映射', () => {
     expect(resultOf({ clientStatus: 200 })).toBe('success');
     expect(resultOf({ clientStatus: 499 })).toBe('aborted');
     expect(resultOf({ clientStatus: 502 })).toBe('failed');
+  });
+
+  it('采样列表空态文案区分无匹配、开启无记录与关闭保留期无历史', () => {
+    expect(samplingEmptyText({ enabled: true, retainedTotal: 5, filteredTotal: 0 })).toBe(
+      '没有匹配的采样记录，调整时间范围或筛选条件。',
+    );
+    expect(samplingEmptyText({ enabled: false, retainedTotal: 5, filteredTotal: 0 })).toBe(
+      '没有匹配的采样记录，调整时间范围或筛选条件。',
+    );
+    expect(samplingEmptyText({ enabled: true, retainedTotal: 0, filteredTotal: 0 })).toBe(
+      '还没有采样记录，等下一次 AI 请求后再看。',
+    );
+    expect(samplingEmptyText({ enabled: false, retainedTotal: 0, filteredTotal: 0 })).toBe(
+      '保留期内还没有历史样本。',
+    );
+    expect(samplingEmptyText({ enabled: true, retainedTotal: 5, filteredTotal: 2 })).toBe('');
+  });
+
+  it('响应类型映射：已知枚举中文、空值破折号、未知原样', () => {
+    expect(responseTypeLabel('json')).toBe('JSON');
+    expect(responseTypeLabel('sse')).toBe('SSE');
+    expect(responseTypeLabel('binary')).toBe('二进制');
+    expect(responseTypeLabel(' sse ')).toBe('SSE');
+    expect(responseTypeLabel('')).toBe('—');
+    expect(responseTypeLabel('   ')).toBe('—');
+    expect(responseTypeLabel(null)).toBe('—');
+    expect(responseTypeLabel(undefined)).toBe('—');
+    expect(responseTypeLabel('custom-type')).toBe('custom-type');
   });
 
   it('中文标签与未知 stop_reason', () => {

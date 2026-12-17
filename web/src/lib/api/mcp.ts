@@ -1,7 +1,11 @@
 import type {
+  AggregateDiffResponse,
+  AggregateVersionDetailResponse,
+  AggregateVersionListResponse,
   MCP_AGGREGATION_CHECK_RESPONSE,
   MCP_AGGREGATION_LIST_RESPONSE,
   MCP_AGGREGATION_RESPONSE,
+  MCP_AGGREGATION_RESTORE_RESPONSE,
   MCP_AGGREGATION_TOOLS_RESPONSE,
   MCP_AGGREGATION_TOOLS_UPDATE,
   MCP_AGGREGATION_UPDATE,
@@ -36,15 +40,16 @@ type Id = number | string;
 function paging(params: Record<string, unknown> = {}) {
   return {
     page: params.page as number | undefined,
-    pageSize: (params.pageSize as number | undefined) ?? 200,
+    pageSize: (params.pageSize as number | undefined) ?? 50,
+    q: params.q as string | undefined,
   };
 }
 
 /** MCP 管理：列表 data=外部项 / meta.builtin=内置项；Token 明文只在创建/轮换响应出现一次。 */
 export const mcpApi = {
-  mcpServers: (signal?: AbortSignal) =>
+  mcpServers: (params: Record<string, unknown> = {}, signal?: AbortSignal) =>
     request<MCP_SERVER_LIST_RESPONSE>('mcpServersList', {
-      query: { pageSize: 200 },
+      query: paging(params),
       signal,
     }),
   createMcpServer: (input: MCP_SERVER_CREATE) =>
@@ -103,13 +108,40 @@ export const mcpApi = {
       params: { id },
       body: input,
     }),
-  mcpAggregations: (signal?: AbortSignal) =>
+  mcpAggregations: (params: Record<string, unknown> = {}, signal?: AbortSignal) =>
     request<MCP_AGGREGATION_LIST_RESPONSE>('mcpAggregationsList', {
-      query: { pageSize: 200 },
+      query: paging(params),
       signal,
     }),
   mcpAggregation: (id: Id, signal?: AbortSignal) =>
     request<MCP_AGGREGATION_RESPONSE>('mcpAggregationsGet', { params: { id }, signal }),
+  mcpAggregationVersions: (id: Id, params: Record<string, unknown> = {}) =>
+    request<AggregateVersionListResponse>('mcpAggregationsVersionsList', {
+      params: { id },
+      query: {
+        page: params.page as number | undefined,
+        pageSize: params.pageSize as number | undefined,
+      },
+    }),
+  mcpAggregationVersion: (id: Id, versionId: Id) =>
+    request<AggregateVersionDetailResponse>('mcpAggregationsVersionGet', {
+      params: { id, versionId },
+    }),
+  mcpAggregationVersionDiff: (id: Id, from?: number, to?: number) =>
+    request<AggregateDiffResponse>('mcpAggregationsVersionDiff', {
+      params: { id },
+      query: { from, to },
+    }),
+  restoreMcpAggregationVersion: (id: Id, versionId: Id, revision?: number | null) =>
+    request<MCP_AGGREGATION_RESTORE_RESPONSE>('mcpAggregationsVersionRestore', {
+      method: 'POST',
+      params: { id, versionId },
+      body: {},
+      ifMatch:
+        typeof revision === 'number' && Number.isFinite(revision) && revision >= 1
+          ? `"rev-${Math.trunc(revision)}"`
+          : undefined,
+    }),
   createMcpAggregation: (input: Body) =>
     request<MCP_AGGREGATION_RESPONSE>('mcpAggregationsCreate', { method: 'POST', body: input }),
   updateMcpAggregation: (id: Id, input: MCP_AGGREGATION_UPDATE) =>

@@ -73,10 +73,11 @@ test('重启后会话仍有效：同一 DATA_DIR 重建 app，旧 Cookie 继续�
   assert.equal(JSON.parse(after.payload).data.authenticated, false, '登出后旧 Cookie 必须失效');
 });
 
-test('createDbSessions：滑动续期节流、过期清理与 destroyAll', () => {
-  const dir = makeDir({ after: () => {} });
+test('createDbSessions：滑动续期节流、过期清理与 destroyAll', (t) => {
+  const dir = makeDir(t);
   generateSecretKey(path.join(dir, 'secret.key'));
   const { db } = initDb({ dataDir: dir });
+  t.after(() => db.close());
   let nowMs = Date.parse('2026-12-07T00:00:00.000Z');
   const store = createDbSessions({
     db,
@@ -112,7 +113,6 @@ test('createDbSessions：滑动续期节流、过期清理与 destroyAll', () =>
   const destroyedRow = db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get();
   assert.ok(destroyedRow);
   assert.equal(destroyedRow.n, 0);
-  db.close();
 });
 
 test('会话 Cookie 常量与登录响应保持一致', async (t) => {

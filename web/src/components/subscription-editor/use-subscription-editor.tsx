@@ -8,6 +8,7 @@ import {
   newSubscriptionForm,
   subscriptionForm,
   type SubscriptionDetail,
+  type SubscriptionFieldErrors,
   type SubscriptionFormState,
   type SubscriptionSummary,
 } from '@/pages/aggregates/subscription-model';
@@ -55,16 +56,20 @@ function useSubscriptionFormState(
 ) {
   const [form, setForm] = React.useState<SubscriptionFormState>(() => newSubscriptionForm());
   const [errors, setErrors] = React.useState<string[]>([]);
+  const [fieldErrors, setFieldErrors] = React.useState<SubscriptionFieldErrors>({});
   const [dirty, setDirty] = React.useState(false);
   const [preview, setPreview] = React.useState('');
   const [previewing, setPreviewing] = React.useState(false);
+  const [engineUnavailable, setEngineUnavailable] = React.useState<'edit' | 'create' | null>(null);
   React.useEffect(() => {
     if (!open) return;
     if (subscription && !detail) return;
     setForm(subscription ? subscriptionForm(detail) : newSubscriptionForm());
     setErrors([]);
+    setFieldErrors({});
     setDirty(false);
     setPreview('');
+    setEngineUnavailable(null);
   }, [open, subscription, detail]);
   const patch = (next: Partial<SubscriptionFormState>) => {
     setForm((current) => ({ ...current, ...next }));
@@ -75,12 +80,16 @@ function useSubscriptionFormState(
     patch,
     errors,
     setErrors,
+    fieldErrors,
+    setFieldErrors,
     dirty,
     setDirty,
     preview,
     setPreview,
     previewing,
     setPreviewing,
+    engineUnavailable,
+    setEngineUnavailable,
   };
 }
 
@@ -111,6 +120,7 @@ export function useSubscriptionEditor(
     void previewSubscription({
       form: state.form,
       setErrors: state.setErrors,
+      setFieldErrors: state.setFieldErrors,
       setPreviewing: state.setPreviewing,
       setPreview: state.setPreview,
     });
@@ -123,7 +133,9 @@ export function useSubscriptionEditor(
       hasStored,
       setSaving,
       setErrors: state.setErrors,
+      setFieldErrors: state.setFieldErrors,
       setDirty: state.setDirty,
+      setEngineUnavailable: state.setEngineUnavailable,
       onSaved,
       onOpenChange,
       closeOnSave,

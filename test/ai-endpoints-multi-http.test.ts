@@ -83,7 +83,6 @@ async function api(pathname: string, { method = 'GET', body, headers = {} }: Api
 
 type AiSeed = {
   modelType: string;
-  capabilities: string[];
   typeConfig: Record<string, unknown>;
   limits: Record<string, unknown>;
   baseUrl: string;
@@ -96,7 +95,6 @@ type AiSeed = {
 function baseAi(overrides: Partial<AiSeed> = {}): AiSeed {
   return {
     modelType: 'chat',
-    capabilities: [],
     typeConfig: {},
     limits: {},
     baseUrl: 'https://api.example.com',

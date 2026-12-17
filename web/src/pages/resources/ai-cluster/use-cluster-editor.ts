@@ -2,7 +2,7 @@
  * AI 集群编辑器编排：三 Tab、模型卡片/抽屉、映射表、卡片测试、FetchModels、统一保存。
  * 所有编辑仍是同一份 RHF 草稿；密钥列表即时保存；抽屉/测试/Fetch 不落库。
  */
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useDirtyGuard, type DirtyGuard } from '@/hooks/use-dirty-guard';
 import type { FieldPath } from 'react-hook-form';
 import type { ResourceView } from '@/lib/contracts/generated';
@@ -20,7 +20,7 @@ import {
   setMappingOriginal,
 } from './mapping-table';
 import { type ClusterTab, type ModelFilterState } from './types';
-import type { ClusterSaveState } from './use-cluster-save';
+import type { ClusterSaveConflict, ClusterSaveState } from './use-cluster-save';
 import { useClusterSaveFlow } from './use-cluster-save-flow';
 import {
   useClusterDialogs,
@@ -33,6 +33,7 @@ import { useModelDrawer, type ModelDrawer } from './use-model-drawer';
 
 export interface ClusterEditor {
   resource: ResourceView;
+  savedResource: ResourceView;
   form: EditorFormState['form'];
   values: AiModelFormValues;
   submitAttempted: boolean;
@@ -45,9 +46,13 @@ export interface ClusterEditor {
   dirty: boolean;
   saving: boolean;
   saveError: string | null;
-  conflict: boolean;
+  conflict: ClusterSaveConflict | null;
   performSave: ClusterSaveState['performSave'];
   clearSaveError: ClusterSaveState['clearSaveError'];
+  dismissConflict: ClusterSaveState['dismissConflict'];
+  reloadConflict: ClusterSaveState['reloadConflict'];
+  overwrite: ClusterSaveState['overwrite'];
+  retryConflict: ClusterSaveState['retryConflict'];
   submit: () => void;
   resetAll: () => void;
   keys: UpstreamKeysEditor;
@@ -236,6 +241,10 @@ function composeFlow(
     conflict: flow.saveState.conflict,
     performSave: flow.saveState.performSave,
     clearSaveError: flow.saveState.clearSaveError,
+    dismissConflict: flow.saveState.dismissConflict,
+    reloadConflict: flow.saveState.reloadConflict,
+    overwrite: flow.saveState.overwrite,
+    retryConflict: flow.saveState.retryConflict,
     submit: flow.submit,
     resetAll: flow.resetAll,
     drawer,
@@ -261,9 +270,14 @@ export function useClusterEditor(
   reload: () => Promise<unknown>,
 ): ClusterEditor {
   const state = useClusterState(resource);
+  const [savedResource, setSavedResource] = useState(resource);
+  useEffect(() => {
+    setSavedResource(resource);
+  }, [resource.id, resource.revision, resource.enabled, resource.ai]);
   const flow = useClusterSaveFlow({
     resource,
     reload,
+    onSavedResource: setSavedResource,
     goToField: state.goToField,
     setTab: state.setTab,
     formState: state.formState,
@@ -280,5 +294,5 @@ export function useClusterEditor(
         : [],
     [state.formState.form.formState.errors, state.formState.submitAttempted, state.rows],
   );
-  return { ...composeForm(state), ...composeFlow(state, flow, summaryErrors) };
+  return { ...composeForm(state), savedResource, ...composeFlow(state, flow, summaryErrors) };
 }

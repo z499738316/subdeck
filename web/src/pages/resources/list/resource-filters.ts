@@ -52,6 +52,33 @@ export function mainFilterOf(filter: FilterKey): ResourceFilterKey {
   return filter;
 }
 
+export interface ResourceListFilterQuery {
+  kind?: ResourceSummary['kind'];
+  ruleType?: RuleType;
+}
+
+/** 路由筛选 → 服务端资源列表查询参数（kind/ruleType）；订阅/MCP 与「全部」不传 kind。 */
+export function listQueryOf(filter: FilterKey): ResourceListFilterQuery {
+  switch (filter) {
+    case 'rules':
+      return { kind: 'rules' };
+    case 'rules:proxy':
+      return { kind: 'rules', ruleType: 'proxy' };
+    case 'rules:replace':
+      return { kind: 'rules', ruleType: 'replace' };
+    case 'rules:toc':
+      return { kind: 'rules', ruleType: 'toc' };
+    case 'tvbox_json':
+    case 'legado_book_source':
+    case 'opml':
+    case 'ai_model':
+    case 'raw':
+      return { kind: filter };
+    default:
+      return {};
+  }
+}
+
 function ruleTypeOf(filter: FilterKey): RuleType | '' {
   if (filter === 'rules:proxy') return 'proxy';
   if (filter === 'rules:replace') return 'replace';

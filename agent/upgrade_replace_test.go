@@ -179,3 +179,147 @@ func TestInstallNewBinaryKeepsPreviousGeneration(t *testing.T) {
 		t.Fatalf("unexpected residue: %v", names)
 	}
 }
+
+func dirEntryNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
+}
+
+func TestInstallNewBinaryReplaceFailureLeavesNoPrev(t *testing.T) {
+	dir, target := createInstallLayout(t, "old-binary")
+	manager := newUpgradeManager(dir, "2.8.9", nil)
+	tempDir, err := createUpgradeTempDir(dir)
+	if err != nil {
+		t.Fatal(err.code)
+	}
+	defer os.RemoveAll(tempDir)
+	missingNew := filepath.Join(tempDir, agentBinaryName)
+
+	installErr := manager.installNewBinary(tempDir, missingNew)
+	if installErr == nil || installErr.code != upgradeErrorReplaceFailed {
+		t.Fatalf("install error = %v", installErr)
+	}
+	if data := readFileString(t, target); data != "old-binary" {
+		t.Fatalf("target = %q", data)
+	}
+	info, statErr := os.Stat(target)
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	if info.Mode().Perm() != 0o755 {
+		t.Fatalf("target mode = %o", info.Mode().Perm())
+	}
+	prevPath := filepath.Join(dir, previousBinaryName)
+	if _, statErr := os.Stat(prevPath); !os.IsNotExist(statErr) {
+		t.Fatalf("prev must not be created: %v", statErr)
+	}
+	if names := dirEntryNames(t, tempDir); len(names) != 0 {
+		t.Fatalf("temp dir residue: %v", names)
+	}
+	if removeErr := os.RemoveAll(tempDir); removeErr != nil {
+		t.Fatal(removeErr)
+	}
+	names := dirEntryNames(t, dir)
+	if len(names) != 1 || names[0] != agentBinaryName {
+		t.Fatalf("unexpected residue: %v", names)
+	}
+}
+
+func TestInstallNewBinaryReplaceFailureKeepsExistingPrev(t *testing.T) {
+	dir, target := createInstallLayout(t, "old-binary")
+	prevPath := filepath.Join(dir, previousBinaryName)
+	if err := os.WriteFile(prevPath, []byte("older-prev"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(prevPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manager := newUpgradeManager(dir, "2.8.9", nil)
+	tempDir, err := createUpgradeTempDir(dir)
+	if err != nil {
+		t.Fatal(err.code)
+	}
+	defer os.RemoveAll(tempDir)
+
+	installErr := manager.installNewBinary(tempDir, filepath.Join(tempDir, agentBinaryName))
+	if installErr == nil || installErr.code != upgradeErrorReplaceFailed {
+		t.Fatalf("install error = %v", installErr)
+	}
+	if data := readFileString(t, target); data != "old-binary" {
+		t.Fatalf("target = %q", data)
+	}
+	if data := readFileString(t, prevPath); data != "older-prev" {
+		t.Fatalf("existing prev changed: %q", data)
+	}
+	prevInfo, statErr := os.Stat(prevPath)
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	if prevInfo.Mode().Perm() != 0o700 {
+		t.Fatalf("prev mode = %o", prevInfo.Mode().Perm())
+	}
+	if names := dirEntryNames(t, tempDir); len(names) != 0 {
+		t.Fatalf("temp dir residue: %v", names)
+	}
+	if removeErr := os.RemoveAll(tempDir); removeErr != nil {
+		t.Fatal(removeErr)
+	}
+	names := dirEntryNames(t, dir)
+	if len(names) != 2 {
+		t.Fatalf("unexpected residue: %v", names)
+	}
+}
+
+func TestInstallNewBinaryPrevPublishFailureRollsBack(t *testing.T) {
+	dir, target := createInstallLayout(t, "old-binary")
+	prevPath := filepath.Join(dir, previousBinaryName)
+	if err := os.Mkdir(prevPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(prevPath, "keep")
+	if err := os.WriteFile(marker, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manager := newUpgradeManager(dir, "2.8.9", nil)
+	tempDir, err := createUpgradeTempDir(dir)
+	if err != nil {
+		t.Fatal(err.code)
+	}
+	defer os.RemoveAll(tempDir)
+	newPath := filepath.Join(tempDir, agentBinaryName)
+	if err := os.WriteFile(newPath, []byte("new-binary"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(newPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	installErr := manager.installNewBinary(tempDir, newPath)
+	if installErr == nil || installErr.code != upgradeErrorReplaceFailed {
+		t.Fatalf("install error = %v", installErr)
+	}
+	if data := readFileString(t, target); data != "old-binary" {
+		t.Fatalf("rollback target = %q", data)
+	}
+	targetInfo, statErr := os.Stat(target)
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	if targetInfo.Mode().Perm() != 0o755 {
+		t.Fatalf("rollback target mode = %o", targetInfo.Mode().Perm())
+	}
+	if data := readFileString(t, marker); data != "keep" {
+		t.Fatalf("existing prev dir changed: %q", data)
+	}
+	if names := dirEntryNames(t, tempDir); len(names) != 0 {
+		t.Fatalf("temp dir residue: %v", names)
+	}
+}

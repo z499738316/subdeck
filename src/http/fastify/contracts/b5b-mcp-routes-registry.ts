@@ -9,6 +9,8 @@ const EMPTY_BODY = 'MCP_EMPTY_BODY';
 const SERVER_PARAMS = 'MCP_SERVER_ID_PARAMS';
 const MEMBER_PARAMS = 'MCP_MEMBER_PARAMS';
 const POSITIVE_PARAMS = 'MCP_POSITIVE_ID_PARAMS';
+const VERSION_PARAMS = 'MCP_VERSION_PARAMS';
+const RESTORE_ERRORS = [401, 403, 404, 405, 409, 412, 413, 415, 422, 429, 500];
 
 export const ROUTES = Object.freeze([
   {
@@ -192,6 +194,47 @@ export const ROUTES = Object.freeze([
     params: POSITIVE_PARAMS,
     success: { status: 204, schema: null },
     errors: [400, 401, 403, 404, 405, 422, 429, 500],
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/mcp/aggregations/:id/versions',
+    operationId: 'mcpAggregationsVersionsList',
+    summary: 'MCP 聚合版本列表',
+    query: 'AggregatePageQuery',
+    params: POSITIVE_PARAMS,
+    success: { status: 200, schema: 'AggregateVersionListResponse' },
+    errors: READ_ERRORS,
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/mcp/aggregations/:id/versions/:versionId',
+    operationId: 'mcpAggregationsVersionGet',
+    summary: 'MCP 聚合版本详情（脱敏配置文本）',
+    query: EMPTY_QUERY,
+    params: VERSION_PARAMS,
+    success: { status: 200, schema: 'AggregateVersionDetailResponse' },
+    errors: READ_ERRORS,
+  },
+  {
+    method: 'GET',
+    path: '/api/v1/mcp/aggregations/:id/versions/diff',
+    operationId: 'mcpAggregationsVersionDiff',
+    summary: 'MCP 聚合版本差异',
+    query: 'AggregateDiffQuery',
+    params: POSITIVE_PARAMS,
+    success: { status: 200, schema: 'AggregateDiffResponse' },
+    errors: READ_ERRORS,
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/mcp/aggregations/:id/versions/:versionId/actions/restore',
+    operationId: 'mcpAggregationsVersionRestore',
+    summary: '恢复 MCP 聚合版本（If-Match）',
+    query: EMPTY_QUERY,
+    params: VERSION_PARAMS,
+    body: EMPTY_BODY,
+    success: { status: 200, schema: 'MCP_AGGREGATION_RESTORE_RESPONSE' },
+    errors: RESTORE_ERRORS,
   },
   {
     method: 'GET',

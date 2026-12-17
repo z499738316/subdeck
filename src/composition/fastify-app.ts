@@ -29,6 +29,7 @@ import {
   registerErrorHandling,
   createFrameworkErrors,
   MAX_PARAM_LENGTH,
+  logInternalError,
 } from '../http/fastify/errors.js';
 import { registerJsonParser } from '../http/fastify/json-parser.js';
 import { parseQuery } from '../http/fastify/query-parser.js';
@@ -188,9 +189,14 @@ interface BuildAppOptions {
   [key: string]: unknown;
 }
 
+type StatusPageLimitProvider = () => {
+  consume(ip: unknown): { allowed: boolean; retryAfterSec?: number };
+} | null;
+
 function createFastifyInstance(
   fastifyOptions: Record<string, unknown>,
   internalErrorSink: unknown,
+  getStatusPageLimit?: StatusPageLimitProvider,
 ): FastifyInstance {
   // 边界：实例选项 seam 与 FastifyServerOptions 同形，运行期同一对象传给 Fastify。
   return Fastify({
@@ -205,6 +211,7 @@ function createFastifyInstance(
     // 边界：7e frameworkErrors seam 与 Fastify 处理器类型不同，运行期同一处理器。
     frameworkErrors: createFrameworkErrors({
       internalErrorSink,
+      ...(getStatusPageLimit ? { getStatusPageLimit } : {}),
     }) as AnyFunction as FastifyServerOptions['frameworkErrors'],
     routerOptions: {
       maxParamLength: MAX_PARAM_LENGTH,
@@ -212,6 +219,24 @@ function createFastifyInstance(
     },
     ajv: { customOptions: AJV_CUSTOM_OPTIONS },
   } as FastifyServerOptions);
+}
+
+function createBuiltAppInstance(
+  fastifyOptions: Record<string, unknown>,
+  internalErrorSink: unknown,
+) {
+  let services: RuntimeServices | null = null;
+  const getStatusPageLimit: StatusPageLimitProvider = () => {
+    const consume = services?.b4?.consumeStatusPageLimit;
+    return typeof consume === 'function' ? { consume: (ip: unknown) => consume(ip) } : null;
+  };
+  const app = createFastifyInstance(fastifyOptions, internalErrorSink, getStatusPageLimit);
+  return {
+    app: app as AppBridge as BuiltApp,
+    bindStatusPageLimit: (next: RuntimeServices | null) => {
+      services = next;
+    },
+  };
 }
 
 function registerRouteManifest(app: BuiltApp): RouteManifestEntry[] {
@@ -263,6 +288,7 @@ async function registerCrossCutting(app: BuiltApp, options: CrossCuttingOptions)
     resolveSession: options.resolveSession,
     sessionCookieName: options.sessionCookieName,
     pat: options.pat,
+    internalErrorSink: options.internalErrorSink,
   });
   await registerCsrf(app);
   registerRequestGuards(app, {
@@ -318,14 +344,30 @@ function createPatGuardOptions({ services, authService, patClock }: PatGuardOpti
 }
 
 function registerServiceLifecycle(app: BuiltApp, services: RuntimeServices | null) {
-  if (!services?.dispose && !services?.b3b?.dispose && !services?.b4?.dispose) return;
+  if (
+    !services?.dispose &&
+    !services?.b3b?.dispose &&
+    !services?.b4?.dispose &&
+    !services?.b3c?.dispose
+  ) {
+    return;
+  }
   app.addHook('onClose', async () => {
-    services?.b5b?.dispose?.();
-    services?.b4?.dispose?.();
-    services?.b5a?.dispose?.();
-    services?.b3c?.dispose?.();
-    services?.b3b?.dispose?.();
-    services?.dispose?.();
+    const steps: Array<(() => unknown) | undefined> = [
+      () => services?.b5b?.dispose?.(),
+      () => services?.b4?.dispose?.(),
+      () => services?.b5a?.dispose?.(),
+      () => services?.b3c?.dispose?.(),
+      () => services?.b3b?.dispose?.(),
+      () => services?.dispose?.(),
+    ];
+    for (const step of steps) {
+      try {
+        await step?.();
+      } catch {
+        /* dispose 失败不阻塞关闭链 */
+      }
+    }
   });
 }
 
@@ -351,17 +393,30 @@ function prepareServiceOptions(
   return { serviceOptions, fastifyOptions };
 }
 
+function createInternalErrorReporter(sink: unknown) {
+  return (error: unknown, request: { id?: unknown }) =>
+    logInternalError(sink, error as Parameters<typeof logInternalError>[1], request);
+}
+
+function createMcpHandlerFor(services: RuntimeServices | null, sink: unknown) {
+  if (!services?.b5b) return null;
+  return createMcpProtocolHandler(services.b5b.gateway, createInternalErrorReporter(sink));
+}
+
 function registerApiGateways(
   app: BuiltApp,
   services: RuntimeServices | null,
   mcpProtocolHandler: ReturnType<typeof createMcpProtocolHandler> | null,
+  internalErrorSink: unknown,
 ) {
+  const reportInternalError = createInternalErrorReporter(internalErrorSink);
   if (services?.b5a) {
     // 边界：网关分发器入参是本地 raw seam，插件 seam 以 unknown 声明，运行期同一函数。
     registerB5aAiRoutes(app, {
       dispatcher: services.b5a.dispatcher as NonNullable<
         Parameters<typeof registerB5aAiRoutes>[1]
       >['dispatcher'],
+      reportInternalError,
     });
   }
   if (services?.b5b) {
@@ -382,7 +437,12 @@ interface PublicAndSurfacesContext {
   services: RuntimeServices | null;
   authService: AuthServicePort | null | undefined;
   mcpProtocolHandler?: unknown;
-  options: RootSurfaceOptions & { staticRoot: string; cookieDomain: string; auditSink?: AuditSink };
+  options: RootSurfaceOptions & {
+    staticRoot: string;
+    cookieDomain: string;
+    auditSink?: AuditSink;
+    internalErrorSink?: unknown;
+  };
 }
 
 /** 公开订阅注入 seam 的 publicBase 参数类型（来自 settings 服务的公开地址请求）。 */
@@ -411,6 +471,7 @@ async function registerPublicAndSurfaces(app: BuiltApp, context: PublicAndSurfac
     cookieDomain: options.cookieDomain,
     services,
     getFilingNumbers: services?.getFilingNumbers,
+    internalErrorSink: options.internalErrorSink,
   } as object as RootSurfaceOptions);
 }
 
@@ -441,15 +502,16 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
       staticRoot,
     },
   );
-  const app = createFastifyInstance(fastifyOptions, internalErrorSink) as AppBridge as BuiltApp;
+  const { app, bindStatusPageLimit } = createBuiltAppInstance(fastifyOptions, internalErrorSink);
   await registerBasePlugins(app);
   registerRouteManifest(app);
   const services = createRuntimeServices(serviceOptions);
+  bindStatusPageLimit(services);
   // 测试/排障注入点：显式读取每实例服务（冷却/ASR/日志等），不改变响应契约。
   app.decorate('services', services);
   const authService = services?.authService || injectedAuthService;
   // `/mcp` 协议处理器同时用于 7 方法路由与 notFound 兜底（TRACE/PROPFIND 等）。
-  const mcpProtocolHandler = services?.b5b ? createMcpProtocolHandler(services.b5b.gateway) : null;
+  const mcpProtocolHandler = createMcpHandlerFor(services, internalErrorSink);
   registerServiceLifecycle(app, services);
   await registerCrossCutting(app, {
     authService,
@@ -463,12 +525,12 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     contentTypeParsers,
     mcpFallback: mcpProtocolHandler as AnyFunction as ErrorFallback,
   });
-  registerApiGateways(app, services, mcpProtocolHandler);
+  registerApiGateways(app, services, mcpProtocolHandler, internalErrorSink);
   await registerPublicAndSurfaces(app, {
     services,
     authService,
     mcpProtocolHandler,
-    options: { staticRoot, cookieDomain, auditSink },
+    options: { staticRoot, cookieDomain, auditSink, internalErrorSink },
   });
   return app;
 }

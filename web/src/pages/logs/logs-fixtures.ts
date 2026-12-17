@@ -24,6 +24,7 @@ export function makeAccessLog(overrides: Record<string, unknown> = {}): Record<s
     isStream: false,
     firstByteMs: 0,
     channelName: '',
+    accessKeyMask: '',
     detail: {},
     ...overrides,
   };
@@ -227,6 +228,57 @@ export function makeSettingsResponse(days = '90'): Record<string, unknown> {
         configuredInvalid: false,
       },
     },
+  };
+}
+
+export function makeAiKeyUsageRow(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    aggregateId: 1,
+    aggregateName: '主聚合',
+    keyId: 7,
+    keyName: '手机',
+    keyMask: '****abcd',
+    keyStatus: 'enabled',
+    requests: 10,
+    billableRequests: 8,
+    failures: 1,
+    inputTokens: 1200,
+    outputTokens: 500,
+    cacheReadTokens: 300,
+    cacheWriteTokens: 100,
+    characters: 0,
+    audioSeconds: 0,
+    images: 0,
+    videoSeconds: 0,
+    estimatedRequests: 0,
+    cost: 0.02,
+    costUnknown: 0,
+    costStatus: 'known',
+    ...overrides,
+  };
+}
+
+export function makeAiKeyUsage(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  const items = Array.isArray(overrides.data)
+    ? (overrides.data as Record<string, unknown>[])
+    : [makeAiKeyUsageRow()];
+  const totalRequests = items.reduce((sum, item) => sum + (Number(item.requests) || 0), 0);
+  const unattributedRequests = items
+    .filter((item) => item.keyStatus === 'unattributed')
+    .reduce((sum, item) => sum + (Number(item.requests) || 0), 0);
+  return {
+    data: items,
+    pagination: { page: 1, pageSize: 20, total: items.length, totalPages: 1, hasMore: false },
+    meta: {
+      range: '24h',
+      since: '2026-11-11T00:00:00.000Z',
+      totalRequests,
+      attributedRequests: totalRequests - unattributedRequests,
+      unattributedRequests,
+    },
+    ...overrides,
   };
 }
 
@@ -476,3 +528,5 @@ export function makeSamplingPage(count = 0, overrides: Record<string, unknown> =
     ...overrides,
   };
 }
+
+export * from './attribution-fixtures';

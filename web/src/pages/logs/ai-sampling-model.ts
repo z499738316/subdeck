@@ -2,6 +2,9 @@
  * AI 采样纯模型：枚举中文、默认值、表单校验、URL 参数与筛选条件。
  * 不 import React；便于单测。
  */
+import { samplingErrorDisplayLabel } from './attribution-labels';
+
+export { samplingErrorDisplayLabel };
 export interface SamplingConfig {
   enabled: boolean;
   ratioPercent: number;
@@ -92,6 +95,18 @@ export const PROTOCOL_LABELS: Record<string, string> = {
   anthropic: 'Anthropic',
   openai: 'OpenAI',
 };
+
+export const RESPONSE_TYPE_LABELS: Record<string, string> = {
+  json: 'JSON',
+  sse: 'SSE',
+  binary: '二进制',
+};
+
+export function responseTypeLabel(value: string | null | undefined): string {
+  const raw = String(value ?? '').trim();
+  if (!raw) return '—';
+  return RESPONSE_TYPE_LABELS[raw] || raw;
+}
 
 export const ENDPOINT_LABELS: Record<string, string> = {
   messages: 'Messages',
@@ -204,6 +219,21 @@ export function retentionHint(range: SamplingRange, retentionHours: number): str
     return `保留期 ${retentionHours} 小时；该范围只含仍在保留期内的样本。`;
   }
   return '';
+}
+
+/** 采样列表空态文案：无匹配 / 开启无记录 / 关闭保留期内无历史。 */
+export function samplingEmptyText({
+  enabled,
+  retainedTotal,
+  filteredTotal,
+}: {
+  enabled: boolean;
+  retainedTotal: number;
+  filteredTotal: number;
+}): string {
+  if (filteredTotal > 0) return '';
+  if (retainedTotal > 0) return '没有匹配的采样记录，调整时间范围或筛选条件。';
+  return enabled ? '还没有采样记录，等下一次 AI 请求后再看。' : '保留期内还没有历史样本。';
 }
 
 export function formatMs(value: number): string {

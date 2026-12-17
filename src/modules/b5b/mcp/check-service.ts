@@ -5,6 +5,7 @@
  * 服务工厂只组装 ctx，检查流程在模块顶层复用。
  */
 import { HttpError } from '../../../infra/errors.js';
+import { moduleLogger } from '../../../infra/logger.js';
 import type { ToolCacheService } from './cache.js';
 import { upstreamRowOf } from './config.js';
 import type { McpCryptoService } from './crypto.js';
@@ -14,6 +15,7 @@ import { serializeMember, serializeServerView } from './serialize.js';
 import { sanitizeUpstreamMessage } from './text.js';
 
 const CHECK_ERROR_MAX = 200;
+const logger = moduleLogger('b5b-mcp-check');
 
 /** 检查上下文（notify 由组合根注入）。 */
 export interface CheckContext {
@@ -28,6 +30,7 @@ export interface CheckContext {
     name: string;
     [key: string]: unknown;
   }) => void;
+  clearEventState?: (eventType: string, eventKey: string) => void;
 }
 
 /** 检查目标 id 组合。 */
@@ -164,6 +167,17 @@ function cleanupRemoved(ctx: CheckContext, serverKind: string, ids: CheckIds, re
   for (const name of removed) remove.run(Number(ids.aggregationId), Number(ids.id), name);
 }
 
+function clearRecoveredEventState(ctx: CheckContext, eventKey: string) {
+  if (typeof ctx.clearEventState !== 'function') return;
+  try {
+    ctx.clearEventState('mcp_check_failed', eventKey);
+  } catch (err) {
+    // 清理失败只可能抑制下一次同类通知，不影响巡检结果；只记录安全错误名。
+    const name = (err as { name?: unknown } | null | undefined)?.name;
+    logger.warn('MCP 检查恢复事件状态清理失败', { name: typeof name === 'string' ? name : '' });
+  }
+}
+
 function applyResult(
   ctx: CheckContext,
   { serverKind, ids, name, eventKey, result, checkedAt, expectedCipher }: ApplyResultInput,
@@ -177,6 +191,7 @@ function applyResult(
     ctx.notify({ eventType: 'mcp_check_failed', eventKey, name, result });
     return { discarded: false, diff: null };
   }
+  clearRecoveredEventState(ctx, eventKey);
   const previous = ctx.cache.getToolCache(serverKind, Number(ids.id));
   const diff = computeToolDiff(previous?.tools || [], result.tools);
   ctx.cache.saveToolCache(serverKind, Number(ids.id), { tools: result.tools });
@@ -200,10 +215,24 @@ function payload(result: McpUpstreamResult, checkedAt: string, diff: ToolDiff | 
   };
 }
 
-async function checkResource(ctx: CheckContext, id: unknown) {
+function assertCheckActive(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new HttpError(503, '服务正在关闭，已取消检查', { code: 'unavailable' });
+  }
+}
+
+async function checkResource(
+  ctx: CheckContext,
+  id: unknown,
+  options: { signal?: AbortSignal } = {},
+) {
+  assertCheckActive(options.signal);
   const row = ctx.repo.getResourceRow(id);
   if (!row) throw new HttpError(404, 'MCP 服务器不存在', { code: 'not_found' });
-  const result = await ctx.upstream.checkUpstream(upstreamRowOf(ctx.crypto, row));
+  const result = await ctx.upstream.checkUpstream(upstreamRowOf(ctx.crypto, row), {
+    signal: options.signal || null,
+  });
+  assertCheckActive(options.signal);
   const checkedAt = new Date(Number(ctx.clock())).toISOString();
   const applied = applyResult(ctx, {
     serverKind: 'resource',
@@ -236,12 +265,21 @@ function requireMember(
   return row;
 }
 
-async function checkMember(ctx: CheckContext, aggregationId: unknown, serverId: unknown) {
+async function checkMember(
+  ctx: CheckContext,
+  aggregationId: unknown,
+  serverId: unknown,
+  options: { signal?: AbortSignal } = {},
+) {
+  assertCheckActive(options.signal);
   const aggregation = ctx.repo.getAggregationRow(aggregationId);
   if (!aggregation) throw new HttpError(404, '聚合不存在', { code: 'not_found' });
   const row = ctx.repo.getMemberRow(aggregationId, serverId);
   if (!row) throw new HttpError(404, '聚合内 MCP 不存在', { code: 'not_found' });
-  const result = await ctx.upstream.checkUpstream(upstreamRowOf(ctx.crypto, row));
+  const result = await ctx.upstream.checkUpstream(upstreamRowOf(ctx.crypto, row), {
+    signal: options.signal || null,
+  });
+  assertCheckActive(options.signal);
   const checkedAt = new Date(Number(ctx.clock())).toISOString();
   const applied = applyResult(ctx, {
     serverKind: 'aggregation_server',
@@ -263,12 +301,17 @@ async function checkMember(ctx: CheckContext, aggregationId: unknown, serverId: 
   };
 }
 
-async function checkAggregation(ctx: CheckContext, aggregationId: unknown) {
+async function checkAggregation(
+  ctx: CheckContext,
+  aggregationId: unknown,
+  options: { signal?: AbortSignal } = {},
+) {
   const aggregation = ctx.repo.getAggregationRow(aggregationId);
   if (!aggregation) throw new HttpError(404, '聚合不存在', { code: 'not_found' });
   const results = [];
   for (const member of ctx.repo.listMemberRows(aggregationId)) {
-    results.push(await checkMember(ctx, aggregationId, member.id));
+    assertCheckActive(options.signal);
+    results.push(await checkMember(ctx, aggregationId, member.id, options));
   }
   return { aggregation: { id: Number(aggregation.id), name: aggregation.name }, results };
 }
@@ -280,6 +323,7 @@ export function createCheckService({
   upstream,
   clock = Date.now,
   notify = () => {},
+  clearEventState = undefined,
 }: {
   repo?: McpRepository;
   crypto?: McpCryptoService;
@@ -292,15 +336,26 @@ export function createCheckService({
     name: string;
     [key: string]: unknown;
   }) => void;
+  clearEventState?: (eventType: string, eventKey: string) => void;
 } = {}) {
   if (!repo || !upstream || !crypto || !cache)
     throw new Error('createCheckService 需要 repo 与 upstream');
-  const ctx: CheckContext = { repo, crypto, cache, upstream, clock, notify };
+  const ctx: CheckContext = {
+    repo,
+    crypto,
+    cache,
+    upstream,
+    clock,
+    notify,
+    clearEventState,
+  };
   return {
-    checkResource: (id: unknown) => checkResource(ctx, id),
-    checkMember: (aggregationId: unknown, serverId: unknown) =>
-      checkMember(ctx, aggregationId, serverId),
-    checkAggregation: (aggregationId: unknown) => checkAggregation(ctx, aggregationId),
+    checkResource: (id: unknown, options?: { signal?: AbortSignal }) =>
+      checkResource(ctx, id, options),
+    checkMember: (aggregationId: unknown, serverId: unknown, options?: { signal?: AbortSignal }) =>
+      checkMember(ctx, aggregationId, serverId, options),
+    checkAggregation: (aggregationId: unknown, options?: { signal?: AbortSignal }) =>
+      checkAggregation(ctx, aggregationId, options),
   };
 }
 

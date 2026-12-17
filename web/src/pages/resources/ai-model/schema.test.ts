@@ -40,6 +40,7 @@ function baseValues(overrides: Partial<AiModelFormValues> = {}): AiModelFormValu
     baseUrl: 'https://api.example.com/v1',
     models: [row()],
     auth: 'auto',
+    thinkingPolicy: 'auto',
     ...overrides,
   };
 }
@@ -62,16 +63,30 @@ describe('AI 模型表单 schema · 合法值', () => {
     expect(aiModelFormSchema.safeParse(baseValues({ models: [] })).success).toBe(true);
   });
 
-  it('旧字段不再存在于表单值', () => {
+  it('Thinking 策略为三值枚举：auto/always/never 合法，其余被拒', () => {
+    for (const thinkingPolicy of ['auto', 'always', 'never'] as const) {
+      expect(aiModelFormSchema.safeParse(baseValues({ thinkingPolicy })).success).toBe(true);
+    }
+    const invalid = aiModelFormSchema.safeParse({
+      ...baseValues(),
+      thinkingPolicy: 'sometimes',
+    });
+    expect(invalid.success).toBe(false);
+    if (!invalid.success) {
+      expect(invalid.error.issues.some((issue) => issue.path.join('.') === 'thinkingPolicy')).toBe(
+        true,
+      );
+    }
+  });
+
+  it('未知旧字段被 zod 丢弃，不影响通过', () => {
     const result = aiModelFormSchema.safeParse({
       ...baseValues(),
       capabilities: ['text'],
       typeConfigText: '{}',
       pricingMode: 'usage',
       allowPrivate: false,
-      thinkingPolicy: 'auto',
     });
-    // 未知字段被 zod 丢弃，不影响通过；关键是 schema 不再要求它们。
     expect(result.success).toBe(true);
   });
 });
@@ -346,6 +361,7 @@ describe('AI 模型表单 schema · 行价格单位与表达式', () => {
       aiModelFormSchema.safeParse(
         baseValues({
           modelType: 'chat',
+          tts: { provider: 'openai' },
           models: [
             row({
               model: 'tts-up',
@@ -367,6 +383,12 @@ describe('AI 模型表单 schema · 行价格单位与表达式', () => {
     ).toBe(true);
   });
 });
+
+function ttsValues(
+  overrides: Partial<NonNullable<AiModelFormValues['tts']>> = {},
+): NonNullable<AiModelFormValues['tts']> {
+  return { provider: 'openai', ...overrides };
+}
 
 describe('AI 模型表单 schema · 连接与密钥', () => {
   it('baseUrl 只接受 http/https 且不能带账号密码', () => {
@@ -407,6 +429,238 @@ describe('AI 模型表单 schema · 测试连接', () => {
     expect(second.some((issue) => issue.path === 'models.1.model')).toBe(true);
     expect(second.some((issue) => issue.path === 'models.1.endpoints')).toBe(false);
     expect(second.some((issue) => issue.path === 'models.0.model')).toBe(false);
+  });
+});
+
+describe('AI 模型表单 schema · TTS provider', () => {
+  it('仅 TTS 资源/含 TTS 行资源校验 provider；非 TTS 忽略 tts', () => {
+    const ttsResource = baseValues({ modelType: 'tts', models: [], tts: undefined });
+    expect(issues(ttsResource)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: ['tts', 'provider'],
+          message: '请选择上游供应商',
+        }),
+      ]),
+    );
+    expect(issues(baseValues({ modelType: 'tts', models: [], tts: ttsValues() }))).toEqual([]);
+    expect(
+      issues(baseValues({ modelType: 'tts', models: [], tts: ttsValues({ provider: 'unknown' }) })),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: ['tts', 'provider'],
+          message: '请选择上游供应商',
+        }),
+      ]),
+    );
+    expect(
+      aiModelFormSchema.safeParse(
+        baseValues({ tts: ttsValues({ provider: 'invalid', format: 'bad' }) }),
+      ).success,
+    ).toBe(true);
+    expect(
+      issues(
+        baseValues({
+          modelType: 'chat',
+          tts: ttsValues({ provider: 'invalid' }),
+          models: [row({ type: 'tts', model: 'tts-up', mappings: ['tts-alias'] })],
+        }),
+      ).some((issue) => issue.path[0] === 'tts'),
+    ).toBe(true);
+  });
+});
+
+describe('AI 模型表单 schema · TTS 默认音色', () => {
+  it('默认音色 ≤128 字符且无控制字符', () => {
+    expect(
+      aiModelFormSchema.safeParse(baseValues({ modelType: 'tts', models: [], tts: ttsValues() }))
+        .success,
+    ).toBe(true);
+    expect(
+      aiModelFormSchema.safeParse(
+        baseValues({
+          modelType: 'tts',
+          models: [],
+          tts: ttsValues({ defaultVoice: 'a'.repeat(128) }),
+        }),
+      ).success,
+    ).toBe(true);
+    expect(
+      messages(
+        baseValues({
+          modelType: 'tts',
+          models: [],
+          tts: ttsValues({ defaultVoice: 'a'.repeat(129) }),
+        }),
+      ),
+    ).toContain('默认音色不能超过 128 个字符');
+    expect(
+      messages(
+        baseValues({
+          modelType: 'tts',
+          models: [],
+          tts: ttsValues({ defaultVoice: 'a\nb' }),
+        }),
+      ),
+    ).toContain('默认音色不能包含控制字符');
+  });
+});
+
+describe('AI 模型表单 schema · TTS 默认格式', () => {
+  it('format 按 provider 白名单校验；不适用字段不校验', () => {
+    expect(
+      aiModelFormSchema.safeParse(
+        baseValues({ modelType: 'tts', models: [], tts: ttsValues({ format: 'opus' }) }),
+      ).success,
+    ).toBe(true);
+    const minimax = messages(
+      baseValues({
+        modelType: 'tts',
+        models: [],
+        tts: ttsValues({ provider: 'minimax', format: 'opus' }),
+      }),
+    );
+    expect(minimax).toContain('默认格式不受当前供应商支持，请重新选择');
+    expect(
+      aiModelFormSchema.safeParse(
+        baseValues({
+          modelType: 'tts',
+          models: [],
+          tts: ttsValues({
+            provider: 'volcengine-v3',
+            format: 'ogg_opus',
+            protocol: 'http-chunked',
+          }),
+        }),
+      ).success,
+    ).toBe(true);
+    expect(
+      messages(
+        baseValues({
+          modelType: 'tts',
+          models: [],
+          tts: ttsValues({ provider: 'volcengine-v3', format: 'aac' }),
+        }),
+      ),
+    ).toContain('默认格式不受当前供应商支持，请重新选择');
+    expect(
+      aiModelFormSchema.safeParse(
+        baseValues({
+          modelType: 'tts',
+          models: [],
+          tts: ttsValues({ provider: 'openai', sampleRate: '12345' }),
+        }),
+      ).success,
+    ).toBe(true);
+  });
+});
+
+describe('AI 模型表单 schema · TTS 条件字段', () => {
+  it('v3/v1/azure 条件字段校验与 sse 拒绝', () => {
+    const v3Issue = (overrides: NonNullable<AiModelFormValues['tts']>) =>
+      messages(baseValues({ modelType: 'tts', models: [], tts: ttsValues(overrides) }));
+    expect(v3Issue({ provider: 'minimax', sampleRate: '12345' })).toContain(
+      '采样率不受支持，请重新选择',
+    );
+    expect(v3Issue({ provider: 'volcengine-v3', authMode: 'bad' })).toContain(
+      '鉴权模式不受支持，请重新选择',
+    );
+    expect(v3Issue({ provider: 'volcengine-v3', resourceId: 'bad id' })).toContain(
+      'Resource ID 只能包含字母、数字、点、下划线、短横线，最长 64 个字符',
+    );
+    expect(v3Issue({ provider: 'volcengine-v3', protocol: 'sse' })).toContain(
+      '当前协议 sse 本版本不支持，请选择 http-chunked 后保存。',
+    );
+    expect(v3Issue({ provider: 'volcengine-v1', cluster: 'bad cluster' })).toContain(
+      'Cluster 只能包含字母、数字、点、下划线、短横线，最长 64 个字符',
+    );
+    expect(v3Issue({ provider: 'azure', apiVersion: 'bad version' })).toContain(
+      'api-version 格式应类似 2024-02-15-preview',
+    );
+    expect(
+      aiModelFormSchema.safeParse(
+        baseValues({
+          modelType: 'tts',
+          models: [],
+          tts: ttsValues({ provider: 'volcengine-v3', protocol: 'http-chunked' }),
+        }),
+      ).success,
+    ).toBe(true);
+  });
+});
+
+describe('AI 模型表单 schema · 纯 TTS 接口地址', () => {
+  it('Azure 必填资源域名；其他 provider 可留空；混合/非 TTS 仍必填', () => {
+    expect(
+      messages(
+        baseValues({
+          modelType: 'tts',
+          models: [],
+          baseUrl: '',
+          tts: ttsValues({ provider: 'azure' }),
+        }),
+      ),
+    ).toContain('Azure 需要填写资源域名');
+    for (const provider of ['openai', 'volcengine-v1', 'volcengine-v3', 'minimax']) {
+      expect(
+        aiModelFormSchema.safeParse(
+          baseValues({
+            modelType: 'tts',
+            models: [],
+            baseUrl: '',
+            tts: ttsValues({ provider }),
+          }),
+        ).success,
+        provider,
+      ).toBe(true);
+    }
+    expect(
+      messages(
+        baseValues({
+          modelType: 'chat',
+          baseUrl: '',
+          models: [row(), row({ type: 'tts', model: 'tts-up', mappings: ['tts-up'] })],
+          tts: ttsValues({ provider: 'openai' }),
+        }),
+      ),
+    ).toContain('接口地址不能为空');
+    expect(messages(baseValues({ baseUrl: '' }))).toContain('接口地址不能为空');
+    expect(
+      messages(
+        baseValues({
+          modelType: 'tts',
+          models: [],
+          baseUrl: 'ftp://api.example.com',
+          tts: ttsValues({ provider: 'openai' }),
+        }),
+      ),
+    ).toContain('接口地址只支持 http/https');
+  });
+});
+
+describe('AI 模型表单 schema · 纯 TTS 测试连接', () => {
+  it('测试连接对纯 TTS 可默认地址 provider 不因空接口地址阻断', () => {
+    expect(
+      validateConnectionFields(
+        baseValues({
+          modelType: 'tts',
+          models: [],
+          baseUrl: '',
+          tts: ttsValues({ provider: 'openai' }),
+        }),
+      ),
+    ).toEqual([]);
+    expect(
+      validateConnectionFields(
+        baseValues({
+          modelType: 'tts',
+          models: [],
+          baseUrl: '',
+          tts: ttsValues({ provider: 'azure' }),
+        }),
+      ).map((issue) => issue.path),
+    ).toEqual(['baseUrl']);
   });
 });
 

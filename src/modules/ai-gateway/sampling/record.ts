@@ -96,12 +96,27 @@ export function protocolOf(endpointType: unknown) {
   return endpointType ? 'openai' : '';
 }
 
-const BINARY_ENDPOINTS = new Set(['tts', 'asr', 'image', 'video']);
+const BINARY_CONTENT_PREFIX = /^(?:audio|video|image|font)\//i;
+const BINARY_CONTENT_TYPES = new Set([
+  'application/octet-stream',
+  'application/pdf',
+  'application/zip',
+  'application/gzip',
+]);
 
-export function responseTypeOf(endpointType: string, isStream: boolean) {
-  if (!endpointType) return '';
-  if (BINARY_ENDPOINTS.has(endpointType)) return 'binary';
-  return isStream ? 'sse' : 'json';
+/**
+ * 采样 responseType 反映真实写出的响应载荷：
+ * 未写出响应（headersSent=false）为空；SSE→sse；音频/二进制→binary；其余 JSON→json。
+ */
+export function responseTypeOf(headersSent: unknown, contentType: unknown) {
+  if (!headersSent) return '';
+  const type = String(contentType ?? '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  if (type === 'text/event-stream') return 'sse';
+  if (BINARY_CONTENT_PREFIX.test(type) || BINARY_CONTENT_TYPES.has(type)) return 'binary';
+  return 'json';
 }
 
 const ANTHROPIC_STOP = new Set([

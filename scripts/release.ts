@@ -19,7 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-interface Versions {
+export interface Versions {
   current: string;
   next: string;
 }
@@ -29,7 +29,7 @@ interface BlockSpec {
   end: RegExp;
 }
 
-interface Site {
+export interface Site {
   id: string;
   file: string;
   block?: BlockSpec;
@@ -100,7 +100,7 @@ const USAGE = [
 const escapeRe = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // 白名单：每项只改一行，且必须恰好匹配 1 处。
-const SITES: Site[] = [
+export const SITES: Site[] = [
   {
     // 版本唯一事实来源；config.js 的 VERSION 与 mcp-server 都从这里读取。
     id: 'package.json version',
@@ -142,7 +142,7 @@ const SITES: Site[] = [
 ];
 
 // 采集器版本跟随正式应用版本；预发布（--strict 关闭）不更新，保持最近正式版。
-const AGENT_SITE: Site = {
+export const AGENT_SITE: Site = {
   id: 'src/shared/agent-version.ts AGENT_VERSION',
   file: 'src/shared/agent-version.ts',
   pattern: () => /^export const AGENT_VERSION = '\d+\.\d+\.\d+';$/,
@@ -213,7 +213,7 @@ function blockRange(
   return [starts[0] + 1, starts[0] + 1 + endOffset];
 }
 
-function planSite(site: Site, lines: string[], versions: Versions): PlannedEdit {
+export function planSite(site: Site, lines: string[], versions: Versions): PlannedEdit {
   const regex = site.pattern(versions.current);
   const [from, to] = blockRange(lines, site.block, site.id);
   const hits = [];

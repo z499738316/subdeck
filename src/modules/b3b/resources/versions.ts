@@ -28,6 +28,7 @@ import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
 import type { ResourceRow } from './repository.js';
 import type { KeyChangeCrypto } from './key-change.js';
 import type { ResourceView } from './view.js';
+import { sanitizeLegacyVersionPayload as sanitizeLegacyPayload } from './versions/payload.js';
 import type { PayloadAi, VersionPayload } from './versions/payload.js';
 
 /** resource_versions 行（payload_encrypted 只进 DB，不下发）。 */
@@ -176,7 +177,8 @@ function decryptVersionPayload(ctx: VersionContext, row: VersionRow | null | und
   if (plain === null) return null;
   const payload = parseJson(plain, null);
   if (!payload || payload.v !== VERSION_PAYLOAD_VERSION) return null;
-  return versionPayloadHash(payload) === row.content_hash ? payload : null;
+  if (versionPayloadHash(payload) !== row.content_hash) return null;
+  return sanitizeLegacyPayload(payload);
 }
 
 function latestRow(ctx: VersionContext, resourceId: unknown): VersionRow | null {
@@ -471,4 +473,125 @@ export function createVersionStore({
       { revision, actor }: { revision?: unknown; actor?: string },
     ) => restore(id, versionId, { revision, actor }),
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* 旧版本快照一次性清理（幂等；失败整步回滚）                          */
+/* ------------------------------------------------------------------ */
+
+interface VersionCryptoLike {
+  keyPresent?: boolean;
+  encryptSecret(plain: unknown): string;
+  decryptSecret(payload: unknown): string | null;
+}
+
+/**
+ * 清理旧版本快照里的资源级 capabilities/budget 与废弃 TTS 键：
+ * 需 secret.key 解密后重写 payload、content_hash、content_bytes 与 summary。
+ * 缺 key/无法解密的行保持原样（读取侧仍会剥离旧字段）；全部更新在单事务内。
+ */
+interface LegacyVersionRow extends SqlRow {
+  id: number;
+  resource_id: number;
+  version_no: number;
+  payload_encrypted: string | null;
+  content_hash: string;
+}
+
+interface LegacyPayloadUpdate {
+  id: number;
+  encrypted: string;
+  hash: string;
+  bytes: number;
+  summary: string;
+}
+
+function decodeLegacyPayload(
+  row: LegacyVersionRow,
+  crypto: VersionCryptoLike,
+): VersionPayload | null {
+  let plain: string | null;
+  try {
+    plain = crypto.decryptSecret(row.payload_encrypted);
+  } catch {
+    return null;
+  }
+  if (!plain) return null;
+  try {
+    const parsed = JSON.parse(plain) as VersionPayload;
+    if (parsed && parsed.v === VERSION_PAYLOAD_VERSION) {
+      return versionPayloadHash(parsed) === row.content_hash ? parsed : null;
+    }
+  } catch {
+    /* 损坏快照按跳过处理 */
+  }
+  return null;
+}
+
+function collectLegacyPayloadUpdates(
+  rows: LegacyVersionRow[],
+  crypto: VersionCryptoLike,
+): { updates: LegacyPayloadUpdate[]; skipped: number } {
+  const updates: LegacyPayloadUpdate[] = [];
+  const previousByResource = new Map<number, VersionPayload | null>();
+  let skipped = 0;
+  for (const row of rows) {
+    const resourceId = Number(row.resource_id);
+    const payload = decodeLegacyPayload(row, crypto);
+    if (!payload) {
+      skipped += 1;
+      continue;
+    }
+    const sanitized = sanitizeLegacyPayload(payload);
+    const previous = previousByResource.get(resourceId) ?? null;
+    previousByResource.set(resourceId, sanitized);
+    if (versionPayloadHash(sanitized) === versionPayloadHash(payload)) continue;
+    updates.push({
+      id: Number(row.id),
+      encrypted: crypto.encryptSecret(JSON.stringify(sanitized)),
+      hash: versionPayloadHash(sanitized),
+      bytes: versionContentBytes(sanitized),
+      summary: JSON.stringify(computeVersionSummary(previous, sanitized) || {}),
+    });
+  }
+  return { updates, skipped };
+}
+
+function applyLegacyPayloadUpdates(db: PlatformDatabase, updates: LegacyPayloadUpdate[]): void {
+  const update = db.prepare(
+    `UPDATE resource_versions
+        SET payload_encrypted = ?, content_hash = ?, content_bytes = ?, summary = ?
+      WHERE id = ?`,
+  );
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const item of updates) {
+      update.run(item.encrypted, item.hash, item.bytes, item.summary, item.id);
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* 已回滚 */
+    }
+    throw err;
+  }
+}
+
+export function cleanupLegacyVersionPayloads(
+  db: PlatformDatabase,
+  crypto: VersionCryptoLike,
+): { updated: number; skipped: number } {
+  if (crypto.keyPresent === false) return { updated: 0, skipped: 0 };
+  const rows = db
+    .prepare(
+      `SELECT id, resource_id, version_no, payload_encrypted, content_hash
+         FROM resource_versions WHERE payload_version = 1 ORDER BY resource_id ASC, version_no ASC`,
+    )
+    .all() as LegacyVersionRow[];
+  const { updates, skipped } = collectLegacyPayloadUpdates(rows, crypto);
+  if (!updates.length) return { updated: 0, skipped };
+  applyLegacyPayloadUpdates(db, updates);
+  return { updated: updates.length, skipped };
 }

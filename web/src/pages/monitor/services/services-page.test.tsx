@@ -245,6 +245,37 @@ describe('服务 tab · 汇总与筛选', () => {
   });
 });
 
+describe('服务 tab · 事件与维护入口加载守卫（M16）', () => {
+  it('首次加载中禁用并提示加载中', () => {
+    apiMocks.monitors.mockReturnValue(new Promise(() => {}));
+    renderTab();
+    const button = screen.getByTestId('action-status-events');
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('title', '监控列表加载中');
+    expect(button).toHaveAttribute('aria-label', '事件与维护');
+  });
+
+  it('首次加载失败禁用并提示读取失败', async () => {
+    apiMocks.monitors.mockRejectedValue(new Error('服务不可用'));
+    renderTab();
+    await screen.findByText('监控列表加载失败');
+    const button = screen.getByTestId('action-status-events');
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('title', '监控列表读取失败');
+    expect(button).toHaveAttribute('aria-label', '事件与维护');
+  });
+
+  it('加载成功但 0 条仍可打开', async () => {
+    apiMocks.monitors.mockResolvedValue(makeResponse());
+    renderTab();
+    await screen.findByTestId('monitor-empty');
+    const button = screen.getByTestId('action-status-events');
+    expect(button).toBeEnabled();
+    expect(button).not.toHaveAttribute('title');
+    expect(button).toHaveAttribute('aria-label', '事件与维护');
+  });
+});
+
 describe('服务 tab · 上限', () => {
   it('50 项上限禁用新增并提示 title', async () => {
     const items = Array.from({ length: 50 }, (_, index) =>
@@ -382,4 +413,50 @@ it('无对话框时 Esc 仍收起详情并回焦展开按钮', async () => {
 
   await waitFor(() => expect(screen.queryByTestId('monitor-detail-9')).not.toBeInTheDocument());
   await waitFor(() => expect(screen.getByTestId('monitor-expand-9')).toHaveFocus());
+});
+
+describe('服务 tab · 状态页限流提示（M17）', () => {
+  const HINT = '每 IP 120 次/分钟；超限返回 429 与 Retry-After（等待秒数）。';
+
+  async function openStatusDialog() {
+    const monitor = makeMonitor();
+    apiMocks.monitors.mockResolvedValue(
+      makeResponse({ monitors: [monitor], summary: summaryOf([monitor]) }),
+    );
+    const user = userEvent.setup();
+    renderTab();
+    await screen.findByTestId('monitor-row-1');
+    await user.click(screen.getByTestId('action-status-page'));
+    return screen.findByTestId('dialog-status-page');
+  }
+
+  it('正常加载：底部说明区显示限流提示，Retry-After 使用等宽字体', async () => {
+    const dialog = await openStatusDialog();
+    const hint = await within(dialog).findByTestId('status-page-rate-limit-hint');
+    expect(hint.textContent).toBe(HINT);
+    expect(hint).toHaveClass('text-meta', 'text-dim');
+    const code = hint.querySelector('code');
+    expect(code).toHaveTextContent('Retry-After');
+    expect(code).toHaveClass('font-mono');
+    expect(dialog).toHaveTextContent(
+      '没有监控项时状态页显示「暂无监控」；暂停与环境不支持的监控不显示。',
+    );
+  });
+
+  it('加载中：提示与加载文案同时显示', async () => {
+    apiMocks.statusPage.mockReturnValue(new Promise(() => {}));
+    const dialog = await openStatusDialog();
+    expect(await within(dialog).findByText('正在加载状态页设置…')).toBeInTheDocument();
+    const hint = within(dialog).getByTestId('status-page-rate-limit-hint');
+    expect(hint.textContent).toBe(HINT);
+  });
+
+  it('加载失败：提示不遮挡错误条与重试', async () => {
+    apiMocks.statusPage.mockRejectedValue(new Error('服务不可用'));
+    const dialog = await openStatusDialog();
+    expect(await within(dialog).findByText(/状态页设置加载失败：/)).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: '重试' })).toBeInTheDocument();
+    const hint = within(dialog).getByTestId('status-page-rate-limit-hint');
+    expect(hint.textContent).toBe(HINT);
+  });
 });

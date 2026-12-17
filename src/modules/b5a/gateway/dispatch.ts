@@ -2,9 +2,8 @@
  * B5a `/ai` 公开网关分发（3.0）：严格前缀、逐方法 hijack、runtime 注入。
  * 协议面与旧实现逐字节一致；本文件不 import 旧 db/crypto/settings/logs/通知。
  */
-import { randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { isAggregateExpired } from '../../../shared/aggregate-expiry.js';
-import { HttpError } from '../../../infra/errors.js';
 import {
   AI_CORS_HEADERS,
   collectGatewayTokens,
@@ -18,7 +17,14 @@ import {
   sendOpenAiError,
 } from '../../ai-gateway/core.js';
 import { cleanKeyName } from '../../b3b/aggregates/access-keys/model.js';
-import { QUOTA_ERROR_CODES, createGatewayQuota } from './quota.js';
+import { logMaskFromHint } from '../../../shared/ai/attribution.js';
+import {
+  createAttributionTracker,
+  markAttributionError,
+  runWithAttributionTracker,
+  startAttribution,
+} from '../../ai-gateway/attribution-tracker.js';
+import { createAccessAdmission, createGatewayQuota } from './quota.js';
 import { createRequestLog } from './access-log.js';
 import type { AccessLogWriter, NodeResponseLike } from './access-log.js';
 import { createSendFailure } from './dispatch-errors.js';
@@ -75,55 +81,7 @@ const TOKEN_QUOTA_ROUTES = new Set([
   '/v1/moderations',
 ]);
 
-function quotaError(code: string, retryAfter: unknown) {
-  const seconds = Math.min(60, Math.max(1, Number(retryAfter) || 1));
-  const message =
-    code === QUOTA_ERROR_CODES.rpm
-      ? `访问密钥请求频率超限，请 ${seconds} 秒后重试`
-      : code === QUOTA_ERROR_CODES.tpm
-        ? `访问密钥 Token 速率超限，请 ${seconds} 秒后重试`
-        : '访问密钥并发超限，请 1 秒后重试';
-  return new HttpError(429, message, {
-    code,
-    headers: { ...AI_CORS_HEADERS, 'Retry-After': String(seconds) },
-    error: { code, retryAfter: seconds },
-  });
-}
-
-function enforceAccessQuota(gw: GatewayContext) {
-  const key = gw.accessKey;
-  if (!key || !key.quota || !key.quota.enabled) {
-    if (key) gw.quotaState.forget(key.id);
-    return null;
-  }
-  // 预算优先：配额启用时先做一次聚合预算预检；命中即返回预算错误。
-  try {
-    const block = gw.runtime.checkBudgetScope({
-      scopeType: 'aggregate',
-      scopeId: gw.aggregate?.id || 0,
-      name: gw.aggregate?.name || '',
-      budget: gw.aggregate?.config?.budget,
-      tokenBudget: true,
-    });
-    if (block) return gw.runtime.budgetHttpError(block);
-  } catch {
-    /* 预算检查异常按未命中处理，不阻断配额判定 */
-  }
-  const decision = gw.quotaState.checkAndAcquire({
-    keyId: key.id,
-    quota: key.quota,
-    checkTpm: Boolean(gw.quotaTokenRoute),
-  });
-  // 拒绝分支（ok=false）的三个 return 都带 code/retryAfter；这里的 '' 仅为类型收窄，不改变运行期。
-  if (!decision.ok) return quotaError(decision.code || '', decision.retryAfter);
-  const slot = decision.slot;
-  if (slot) {
-    const release = () => gw.quotaState.release(slot);
-    gw.res.once('finish', release);
-    gw.res.once('close', release);
-  }
-  return null;
-}
+const enforceAccessQuota = createAccessAdmission();
 
 function rawPathname(rawUrl: string) {
   const text = String(rawUrl ?? '');
@@ -135,13 +93,6 @@ function rawQuery(rawUrl: string) {
   const text = String(rawUrl ?? '');
   const index = text.indexOf('?');
   return index < 0 ? '' : text.slice(index + 1);
-}
-
-function safeEqualText(expected: unknown, actual: unknown) {
-  const left = Buffer.from(String(expected ?? ''));
-  const right = Buffer.from(String(actual ?? ''));
-  if (left.length !== right.length || left.length === 0) return false;
-  return timingSafeEqual(left, right);
 }
 
 function parseTarget(pathname: string) {
@@ -342,15 +293,19 @@ function authorize(gw: GatewayContext) {
     const result = gw.runtime.authenticateAggregate(gw.aggregate, credentials);
     return { credentials, authorized: Boolean(result.allowed), key: result.key || null };
   }
-  const authorized = credentials.some((token) => safeEqualText(gw.aggregate.accessToken, token));
-  return { credentials, authorized, key: null };
+  // 缺少鉴权服务时 fail-closed（不再回退旧单 token 语义）。
+  return { credentials, authorized: false, key: null };
 }
 
 function markAccessKey(gw: GatewayContext) {
   const key = gw.accessKey;
   if (!key) return;
   gw.log.setContext({
-    detail: { access_key_id: Number(key.id), access_key_name: cleanKeyName(key.name) || undefined },
+    detail: {
+      access_key_id: Number(key.id),
+      access_key_name: cleanKeyName(key.name) || undefined,
+      access_key_mask: logMaskFromHint(key.mask),
+    },
   });
   if (typeof gw.runtime.recordAccessKeyUsage === 'function') {
     gw.runtime.recordAccessKeyUsage(key.id);
@@ -397,10 +352,17 @@ async function handleTargetRequest(gw: GatewayContext) {
       gw.samplingCollector = null;
     }
   }
-  if (key && isQuotaCountedRoute(rest)) {
-    markAccessKey(gw);
+  if (isQuotaCountedRoute(rest)) {
+    startAttribution({
+      requestId: gw.requestId,
+      aggregateId: gw.aggregate?.id || 0,
+      aggregateName: gw.aggregate?.name || '',
+      aggregateSlug: gw.aggregate?.slug || '',
+    });
+    if (key) markAccessKey(gw);
     const rejection = enforceAccessQuota(gw);
     if (rejection) {
+      markAttributionError(rejection);
       gw.sendGatewayFailure(rejection);
       return;
     }
@@ -462,11 +424,13 @@ async function handleRootRequest({
   const { slug, rest } = target;
   log.setContext({ slug, variant: rest || 'info' });
   const aggregate = runtime.findAggregateBySlugAndKind(slug, 'ai');
+  // 零密钥（none）与停用/到期同样 404；全停用（all_disabled）放行到鉴权，
+  // 由统一 401 路径返回与错误密钥逐字节一致的拒绝，探活无凭据仍 200。
   const usable =
     aggregate &&
     aggregate.enabled &&
     !isAggregateExpired(aggregate.expiresAt) &&
-    Boolean(aggregate.accessToken);
+    aggregate.accessKeyState !== 'none';
   if (!usable) {
     // 聚合不可用先于鉴权；错误信封按路径所属协议家族选择（旧实现 parity）。
     sendFamilyNotFound(res, requestId, rest);
@@ -502,6 +466,17 @@ function ccBaseHeaders(requestId: string) {
   };
 }
 
+function sendDispatchError(res: NodeResponseLike, rawUrl: string, requestId: string) {
+  if (!res.headersSent) {
+    const target = parseTarget(rawPathname(rawUrl));
+    const extra = { ...AI_CORS_HEADERS, 'request-id': requestId, 'x-request-id': requestId };
+    if (target && isOpenAiInbound(target.rest)) sendOpenAiError(res, 500, '网关内部错误', extra);
+    else sendAnthropicError(res, 500, '网关内部错误', extra);
+  } else if (!res.writableEnded) {
+    res.end();
+  }
+}
+
 async function runDispatch(
   req: GatewayRequestLike,
   res: NodeResponseLike,
@@ -520,6 +495,8 @@ async function runDispatch(
     return;
   }
   const log = createRequestLog({ request: req, res, writer: accessLogWriter, now: runtime.now });
+  const attribution = createAttributionTracker();
+  log.setAttribution(attribution);
   log.setRequestId(requestId);
   log.setContext({
     kind: 'ai',
@@ -535,30 +512,25 @@ async function runDispatch(
   log.setLifecycle(tracker);
   tracker.enter();
   try {
-    await runWithAbortTracker(tracker, () =>
-      handleRootRequest({
-        req,
-        res,
-        rawUrl,
-        pathname: rawPathname(rawUrl),
-        requestId,
-        runtime,
-        log,
-        fastifyRequest,
-        quotaState: quota,
-        tracker,
-        sampling,
-      }),
+    await runWithAttributionTracker(attribution, () =>
+      runWithAbortTracker(tracker, () =>
+        handleRootRequest({
+          req,
+          res,
+          rawUrl,
+          pathname: rawPathname(rawUrl),
+          requestId,
+          runtime,
+          log,
+          fastifyRequest,
+          quotaState: quota,
+          tracker,
+          sampling,
+        }),
+      ),
     );
   } catch {
-    if (!res.headersSent) {
-      const target = parseTarget(rawPathname(rawUrl));
-      const extra = { ...AI_CORS_HEADERS, 'request-id': requestId, 'x-request-id': requestId };
-      if (target && isOpenAiInbound(target.rest)) sendOpenAiError(res, 500, '网关内部错误', extra);
-      else sendAnthropicError(res, 500, '网关内部错误', extra);
-    } else if (!res.writableEnded) {
-      res.end();
-    }
+    sendDispatchError(res, rawUrl, requestId);
   }
 }
 

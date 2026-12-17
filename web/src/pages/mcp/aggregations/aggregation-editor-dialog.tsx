@@ -123,7 +123,7 @@ function AggregationEditorFields({ editor, editing }: { editor: Editor; editing:
   );
 }
 
-function AggregationEditorConfirmations({
+export function AggregationEditorConfirmations({
   editor,
   aggregation,
 }: {
@@ -136,7 +136,7 @@ function AggregationEditorConfirmations({
         open={editor.slugConfirmOpen}
         onOpenChange={editor.setSlugConfirmOpen}
         title="修改公开 slug？"
-        description={`旧地址 /mcp/g/${aggregation?.slug ?? ''} 会立即失效并返回 404，已分发的客户端需要改用新地址。`}
+        description={`旧地址 /mcp/g/${aggregation?.slug ?? ''} 会立即失效并返回 404，需要重新分发客户端配置。`}
         tone="danger"
         confirmLabel="确认修改"
         requireCheckbox="我了解旧公开地址会失效"

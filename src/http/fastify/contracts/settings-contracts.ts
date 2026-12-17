@@ -62,6 +62,17 @@ export const SETTINGS_VIEW = {
   },
 };
 
+const RETENTION_CLEANUP = {
+  type: 'object',
+  required: ['status', 'deleted'],
+  additionalProperties: false,
+  properties: {
+    status: { type: 'string', enum: ['done', 'failed'] },
+    deleted: { type: 'integer', minimum: 0 },
+    error: { type: 'string' },
+  },
+};
+
 export const SETTINGS_RESPONSE = {
   type: 'object',
   required: ['data'],
@@ -74,6 +85,7 @@ export const SETTINGS_RESPONSE = {
       properties: {
         settings: SETTINGS_VIEW,
         publicBase: PUBLIC_BASE_VIEW,
+        retentionCleanup: RETENTION_CLEANUP,
       },
     },
   },

@@ -207,16 +207,33 @@ function createSubscriptionAccess(subscriptions: SubscriptionsSource) {
   };
 }
 
+type UpstreamTestRequest = {
+  resource?: unknown;
+  ai?: unknown;
+  signal?: unknown;
+  deadlineAt?: unknown;
+  endpointTimeoutMs?: unknown;
+  now?: unknown;
+};
+
 function createUpstreamTestAccess(runtime: ToolDataRuntime) {
-  return ({ resource, ai, signal }: { resource?: unknown; ai?: unknown; signal?: unknown }) =>
-    testAiUpstreamCore({
+  return (request: UpstreamTestRequest) => {
+    const { resource, ai, signal, deadlineAt, endpointTimeoutMs, now } = request || {};
+    const deadline = Number(deadlineAt);
+    const endpointTimeout = Number(endpointTimeoutMs);
+    return testAiUpstreamCore({
       resource,
       ai,
       fetchImpl: runtime.fetchImpl,
       resolveKey: (id: unknown) => runtime.firstEnabledKey(id),
       signal,
-      now: runtime.now,
+      now: typeof now === 'function' ? (now as () => number) : runtime.now,
+      ...(Number.isFinite(deadline) && deadline > 0 ? { deadlineAt: deadline } : {}),
+      ...(Number.isFinite(endpointTimeout) && endpointTimeout > 0
+        ? { endpointTimeoutMs: endpointTimeout }
+        : {}),
     } as Parameters<typeof testAiUpstreamCore>[0]);
+  };
 }
 
 export function createB5aToolData({

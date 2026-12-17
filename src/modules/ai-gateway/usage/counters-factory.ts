@@ -2,11 +2,14 @@
  * AI 用量计数工厂（B5a）：注入 DB 与预算模块；旧 HTTP 门面用旧 DB 绑定。
  */
 import {
+  budgetHasConfig,
   budgetIsActive,
   budgetPeriodRange,
   budgetRetentionCutoff,
   normalizeAiBudget,
+  parseAiBudget,
 } from '../../../shared/ai/budget-config.js';
+import { cleanAttributionText } from '../../../shared/ai/attribution.js';
 import {
   finiteNonNegative,
   tokenBudgetAppliesToAggregate,
@@ -16,7 +19,7 @@ import {
 import { estimateRequestCost, unitUsageOf } from './estimate.js';
 import { aiModelRows } from '../../../shared/ai/models.js';
 import type { AiModelRow } from '../../../types/ai.js';
-import type { PlatformDatabase } from '../../../types/db.js';
+import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
 
 type UnitUsage = ReturnType<typeof unitUsageOf>;
 type CostEstimate = ReturnType<typeof estimateRequestCost>;
@@ -149,7 +152,16 @@ interface RecordAiUsageInput {
   path?: unknown;
   model?: unknown;
   row?: AiModelRow | null;
+  accessKeyId?: unknown;
   now?: number;
+}
+
+/** 密钥计数行读取视图（只读非敏感字段）。 */
+interface KeyCounterRow extends SqlRow {
+  id: number;
+  aggregate_id: number;
+  name: string | null;
+  budget_json: string | null;
 }
 
 interface UsageCountersContext {
@@ -217,9 +229,39 @@ interface ScopesInput {
   resource: RecordUsageResource | null | undefined;
   model: string;
   row: AiModelRow | null;
+  accessKeyId: unknown;
 }
 
-function usageScopes({ aggregate, resource, model, row }: ScopesInput): UsageScope[] {
+function keyUsageScope(
+  db: PlatformDatabase,
+  aggregate: RecordUsageAggregate | null | undefined,
+  accessKeyId: unknown,
+): UsageScope | null {
+  const id = Number(accessKeyId);
+  if (!Number.isSafeInteger(id) || id <= 0 || !aggregate?.id) return null;
+  let row: KeyCounterRow | undefined;
+  try {
+    row = db
+      .prepare('SELECT id, aggregate_id, name, budget_json FROM aggregate_access_keys WHERE id = ?')
+      .get(id) as KeyCounterRow | undefined;
+  } catch {
+    return null;
+  }
+  if (!row || Number(row.aggregate_id) !== Number(aggregate.id)) return null;
+  const budget = parseAiBudget(row.budget_json);
+  return {
+    scopeType: 'key',
+    scopeId: Number(row.id),
+    name: `${String(aggregate.name ?? '')} · ${cleanAttributionText(row.name, 40)}`,
+    budget: budgetHasConfig(budget) ? budget : null,
+    tokenBudget: true,
+  };
+}
+
+function usageScopes(
+  ctx: UsageCountersContext,
+  { aggregate, resource, model, row, accessKeyId }: ScopesInput,
+): UsageScope[] {
   const scopes: UsageScope[] = [];
   if (aggregate?.id) {
     scopes.push({
@@ -235,10 +277,13 @@ function usageScopes({ aggregate, resource, model, row }: ScopesInput): UsageSco
       scopeType: 'model',
       scopeId: resource.id,
       name: resource.name,
-      budget: resource.ai?.budget || null,
+      // 旧资源级 budget 只保留不执行：model scope 不再用它触发预算告警/拦截。
+      budget: null,
       tokenBudget: tokenBudgetAppliesToModel(resource, model, row),
     });
   }
+  const keyScope = keyUsageScope(ctx.db, aggregate, accessKeyId);
+  if (keyScope) scopes.push(keyScope);
   return scopes;
 }
 
@@ -302,6 +347,7 @@ function createUsageRecorder(ctx: UsageCountersContext) {
     path,
     model = '',
     row: explicitRow = null,
+    accessKeyId = null,
     now: current = ctx.now(),
   }: RecordAiUsageInput = {}) {
     const createdAt = new Date(current).toISOString();
@@ -317,7 +363,13 @@ function createUsageRecorder(ctx: UsageCountersContext) {
       holidayCalendar:
         typeof ctx.loadHolidayCalendar === 'function' ? ctx.loadHolidayCalendar() : null,
     });
-    const scopes = usageScopes({ aggregate, resource, model: requested, row });
+    const scopes = usageScopes(ctx, {
+      aggregate,
+      resource,
+      model: requested,
+      row,
+      accessKeyId,
+    });
     const enforcement = ctx.budget.readAiBudgetEnforcement();
     const base = {
       current,

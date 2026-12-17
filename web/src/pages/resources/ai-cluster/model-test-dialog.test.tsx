@@ -263,3 +263,24 @@ describe('ModelTestDialog · 阻断态', () => {
     expect(editor.drawer.open).toHaveBeenCalledWith({ index: 0, mode: 'edit', section: 'basic' });
   });
 });
+
+describe('ModelTestDialog · TTS 默认地址', () => {
+  it('纯 TTS 可默认地址 provider 空 baseUrl 不阻断并显示默认 host', () => {
+    const test = makeTest({ testing: false });
+    const editor = makeEditor({
+      test,
+      rows: [rowView({ effectiveType: 'tts', typeShort: '语音' })],
+      formValues: values([modelRow({ type: 'tts' })], {
+        modelType: 'tts',
+        baseUrl: '',
+        tts: { provider: 'openai' },
+      }),
+    });
+    render(<ModelTestDialog editor={editor} />);
+    expect(screen.queryByTestId('model-test-blocked')).toBeNull();
+    expect(screen.getByTestId('model-test-target-interface').textContent).toContain(
+      'api.openai.com',
+    );
+    expect(screen.getByRole('button', { name: '重试' })).not.toBeDisabled();
+  });
+});

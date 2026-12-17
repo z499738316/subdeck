@@ -82,13 +82,17 @@ test('OpenAPI/TS 生成物包含 PAT 操作与类型', () => {
 
 test('路由 manifest：PAT 路由全部受保护、无 csrf:false/accessLog', async (t) => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-pat-contract-'));
-  const result = initDb({ dataDir });
-  const app = (await buildApp({ db: result.db, dataDir })) as AppWithInject;
+  let appRef: AppWithInject | null = null;
+  let dbRef: { close?: () => unknown } | null = null;
   t.after(async () => {
-    await app.close?.();
-    result.db.close();
+    await appRef?.close?.();
+    dbRef?.close?.();
     fs.rmSync(dataDir, { recursive: true, force: true });
   });
+  const result = initDb({ dataDir });
+  dbRef = result.db;
+  const app = (await buildApp({ db: result.db, dataDir })) as AppWithInject;
+  appRef = app;
   await app.ready();
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
   const health = await app.inject({ method: 'GET', url: '/health' });

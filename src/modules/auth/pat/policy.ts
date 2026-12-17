@@ -14,7 +14,7 @@
  *   拉取、上游密钥、通知渠道、MCP check/test-call、书源体检、资源来源同步、资源
  *   可用性）。
  * - MCP 配置面（S-09）：servers/aggregations 的创建/更新/删除、成员写入、tools
- *   读写全部仅 Cookie。tools 读会触发上游 tools/list（已存 header/env 出站或 stdio
+ *   读写与内置工具管理面（/api/v1/mcp/tools 及 actions/reset）全部仅 Cookie。tools 读会触发上游 tools/list（已存 header/env 出站或 stdio
  *   spawn），tools 写会先刷新再保存；配置写可改 URL/command/args/env/headers，形成
  *   「PAT 写配置、Cookie 触发外发/执行」的间接路径。列表/详情不返回 env/header/命令
  *   明文（仅计数），保持 PAT 只读可用。
@@ -99,6 +99,10 @@ const COOKIE_ONLY = new Map<string, Set<string> | null>(
       // S-09：MCP 配置面——PAT 不得写入上游配置，也不得触发 tools 刷新
       // （GET/PUT tools 会 ensure/fetch 上游：已存 header/env 出站或 stdio spawn）。
       // 列表/详情只返回计数，不返回 env/header/命令明文，保持只读 PAT 可用。
+      // 内置 MCP 工具管理面（GET/PUT tools 与 reset）：所有 PAT 一律 Cookie-only，
+      // 拒绝读取/修改工具开关与触发 tools/list_changed 广播。
+      ['/api/v1/mcp/tools', ALL_METHODS],
+      ['/api/v1/mcp/tools/actions/reset', ALL_METHODS],
       ['/api/v1/mcp/servers', new Set(['POST'])],
       ['/api/v1/mcp/servers/:id/tools', ALL_METHODS],
       ['/api/v1/mcp/servers/:id', new Set(['PUT', 'DELETE'])],
@@ -107,6 +111,12 @@ const COOKIE_ONLY = new Map<string, Set<string> | null>(
       ['/api/v1/mcp/aggregations/:id', new Set(['PUT', 'DELETE'])],
       ['/api/v1/mcp/aggregations/:id/servers', new Set(['POST'])],
       ['/api/v1/mcp/aggregations/:id/servers/:sid', new Set(['PUT', 'DELETE'])],
+      // 06-decision-01：MCP 聚合版本历史/恢复（含只读列表/详情/diff）收紧为 Cookie-only，
+      // 避免 PAT 读取成员拓扑或恢复历史 host 改写当前密文凭据的出站目标。
+      ['/api/v1/mcp/aggregations/:id/versions', ALL_METHODS],
+      ['/api/v1/mcp/aggregations/:id/versions/diff', ALL_METHODS],
+      ['/api/v1/mcp/aggregations/:id/versions/:versionId', ALL_METHODS],
+      ['/api/v1/mcp/aggregations/:id/versions/:versionId/actions/restore', ALL_METHODS],
       // 06-decision-03 补修：用已存上游凭据出站的拉取/同步，以及只读 GET 的可用性
       // （策略在 onRequest 判定，早于 body 解析与任何上游请求）。
       ['/api/v1/ai/models/actions/fetch', ALL_METHODS],

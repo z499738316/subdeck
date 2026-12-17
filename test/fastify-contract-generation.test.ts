@@ -59,11 +59,17 @@ type OpenApiDocument = {
   paths: Record<string, PathItemNode>;
   components: { schemas: Record<string, SchemaNode> };
 };
-type GeneratorRun = { openApiText: string; typesText: string; typesFiles: string[] };
+type GeneratorRun = {
+  openApiText: string;
+  typesText: string;
+  typesFiles: string[];
+  apiReferenceText: string;
+};
 // B3a+B3b+B3c+B4+B5a 96 路径 / 120 操作；B5b MCP 管理面新增 24 路径 / 37 操作；
-// 4.8.0 备份自动化新增 3 路径 / 4 操作；4.11.0 AI 导出与采样新增 5 路径 / 6 操作；共 148 路径 / 195 操作。
+// 4.8.0 备份自动化新增 3 路径 / 4 操作；4.11.0 AI 导出与采样新增 5 路径 / 6 操作；D 批 3/3 新增版本/归因/密钥报表路由；共 154 路径 / 201 操作。
 const B3_PATHS = [
   '/api/v1/ai/chat',
+  '/api/v1/ai/usage/keys',
   '/api/v1/ai/usage/export',
   '/api/v1/ai/sampling/config',
   '/api/v1/ai/sampling/samples',
@@ -113,9 +119,10 @@ const B3_PATHS = [
   '/api/v1/aggregates/{id}/links',
   '/api/v1/aggregates/{id}/profile/download',
   '/api/v1/aggregates/{id}/profile/preview',
-  '/api/v1/aggregates/{id}/profile/versions',
-  '/api/v1/aggregates/{id}/profile/versions/diff',
-  '/api/v1/aggregates/{id}/profile/versions/{versionId}/actions/restore',
+  '/api/v1/aggregates/{id}/versions',
+  '/api/v1/aggregates/{id}/versions/{versionId}',
+  '/api/v1/aggregates/{id}/versions/diff',
+  '/api/v1/aggregates/{id}/versions/{versionId}/actions/restore',
   '/api/v1/ai/pricing/preview',
   '/api/v1/auth/login',
   '/api/v1/auth/login/2fa',
@@ -139,6 +146,7 @@ const B3_PATHS = [
   '/api/v1/tvbox-checks/summary',
   '/api/v1/tvbox/preview',
   '/api/v1/logs/access',
+  '/api/v1/logs/access/{id}/attribution',
   '/api/v1/logs/audit',
   '/api/v1/logs/audit/export',
   '/api/v1/notification-channels',
@@ -152,7 +160,6 @@ const B3_PATHS = [
   '/api/v1/resources/validation',
   '/api/v1/resources/{id}',
   '/api/v1/resources/{id}/actions/sync',
-  '/api/v1/resources/{id}/ai-budget',
   '/api/v1/resources/{id}/ai-upstream-keys',
   '/api/v1/resources/{id}/ai-upstream-keys/order',
   '/api/v1/resources/{id}/ai-upstream-keys/{keyId}',
@@ -195,6 +202,10 @@ const B3_PATHS = [
   '/api/v1/mcp/aggregations/{id}/servers/{sid}',
   '/api/v1/mcp/aggregations/{id}/servers/{sid}/actions/check',
   '/api/v1/mcp/aggregations/{id}/tokens',
+  '/api/v1/mcp/aggregations/{id}/versions',
+  '/api/v1/mcp/aggregations/{id}/versions/{versionId}',
+  '/api/v1/mcp/aggregations/{id}/versions/diff',
+  '/api/v1/mcp/aggregations/{id}/versions/{versionId}/actions/restore',
   '/api/v1/mcp/aggregations/{id}/tools',
   '/api/v1/mcp/export',
   '/api/v1/mcp/preview',
@@ -245,6 +256,7 @@ before(() => {
       openApiText: fs.readFileSync(path.join(dir, 'openapi.json'), 'utf8'),
       typesText: typesFiles.map((name) => fs.readFileSync(path.join(dir, name), 'utf8')).join('\n'),
       typesFiles,
+      apiReferenceText: fs.readFileSync(path.join(dir, 'api-reference.md'), 'utf8'),
     };
   });
 });
@@ -257,9 +269,13 @@ test('两次生成产物逐字节一致', () => {
   const [first, second] = runs;
   assert.equal(sha256(first.openApiText), sha256(second.openApiText));
   assert.equal(sha256(first.typesText), sha256(second.typesText));
+  assert.equal(sha256(first.apiReferenceText), sha256(second.apiReferenceText));
   for (const run of runs) {
     assert.ok(run.openApiText.endsWith('\n'), 'openapi.json 需以换行结尾');
     assert.ok(run.typesText.endsWith('\n'), 'generated.ts 需以换行结尾');
+    assert.ok(run.apiReferenceText.endsWith('\n'), 'api-reference.md 需以换行结尾');
+    assert.ok(!/"servers"\s*:/.test(run.apiReferenceText), 'API 参考不得含 servers 字段');
+    assert.ok(!run.apiReferenceText.includes('--insecure-ignore-tlog'));
   }
 });
 
@@ -274,7 +290,7 @@ function assertOpenApiPaths(doc: OpenApiDocument) {
     (sum, pathItem) => sum + Object.keys(pathItem).length,
     0,
   );
-  assert.equal(operationCount, 195, 'B3a+B3b+B3c+B4+B5a+B5b 必须恰有 195 条操作（148 条路径）');
+  assert.equal(operationCount, 201, 'B3a+B3b+B3c+B4+B5a+B5b 必须恰有 201 条操作（154 条路径）');
   assert.equal(
     Object.keys(doc.paths).some((path) => path.startsWith('/deck')),
     false,
@@ -362,7 +378,7 @@ function assertOpenApiComponents(doc: OpenApiDocument) {
   assert.equal(quotaError.properties.retryAfter.maximum, 60);
 }
 
-test('OpenAPI 3.1 只包含 B3a+B3b+B3c+B4+B5a+B5b 195 条路由与错误契约', () => {
+test('OpenAPI 3.1 只包含 B3a+B3b+B3c+B4+B5a+B5b 201 条路由与错误契约', () => {
   const doc = JSON.parse(runs[0].openApiText);
   assertOpenApiPaths(doc);
   assertOpenApiComponents(doc);
@@ -399,6 +415,15 @@ test('产物不含疑似密钥模式', () => {
         assert.ok(!text.includes(pattern), `产物命中疑似密钥模式 ${pattern}`);
       }
     }
+    for (const pattern of [
+      /sk-[A-Za-z0-9]{20,}/,
+      /\bpat_[A-Za-z0-9]{48}\b/,
+      /hk_[A-Za-z0-9]{20,}/,
+      /spt_[A-Za-z0-9]{20,}/,
+      /BEGIN [A-Z ]*PRIVATE KEY/,
+    ]) {
+      assert.ok(!pattern.test(run.apiReferenceText), `API 参考命中疑似密钥模式 ${pattern}`);
+    }
   }
 });
 
@@ -427,4 +452,57 @@ test('生产依赖符合运行时白名单', () => {
     'pino',
     'undici',
   ]);
+});
+
+test('契约生成 --out 拒绝符号链接输出目录与父目录', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-contract-symlink-'));
+  const real = path.join(base, 'real');
+  fs.mkdirSync(real);
+  const link = path.join(base, 'link');
+  fs.symlinkSync(real, link);
+  try {
+    const direct = runGenerator(link);
+    assert.notEqual(direct.status, 0);
+    assert.match(direct.stderr, /符号链接/);
+    assert.deepEqual(fs.readdirSync(real), []);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('contract:check --root 在临时副本检测 API 参考/OpenAPI 漂移', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-api-check-'));
+  try {
+    for (const rel of [
+      'contracts/openapi.json',
+      'web/src/lib/contracts/generated.ts',
+      'docs/api-reference.md',
+    ]) {
+      const target = path.join(dir, rel);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.copyFileSync(path.join(REPO_ROOT, rel), target);
+    }
+    const run = () =>
+      spawnSync(process.execPath, ['--no-warnings', 'scripts/contract/check.ts', '--root', dir], {
+        cwd: REPO_ROOT,
+        encoding: 'utf8',
+      });
+    const ok = run();
+    assert.equal(ok.status, 0, ok.stderr || ok.stdout);
+    assert.match(ok.stdout, /API 参考/);
+    const docPath = path.join(dir, 'docs/api-reference.md');
+    const original = fs.readFileSync(docPath);
+    fs.writeFileSync(docPath, Buffer.concat([original, Buffer.from('\n漂移\n')]));
+    const docFail = run();
+    assert.notEqual(docFail.status, 0);
+    assert.match(`${docFail.stdout}${docFail.stderr}`, /docs\/api-reference\.md/);
+    fs.writeFileSync(docPath, original);
+    const apiPath = path.join(dir, 'contracts/openapi.json');
+    fs.writeFileSync(apiPath, Buffer.concat([fs.readFileSync(apiPath), Buffer.from('\n')]));
+    const apiFail = run();
+    assert.notEqual(apiFail.status, 0);
+    assert.match(`${apiFail.stdout}${apiFail.stderr}`, /contracts\/openapi\.json/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -16,13 +16,15 @@ import { AiUsageExportButton } from './ai-usage-export-button';
 import { BUDGET_STATUS_LABELS } from './logs-labels';
 import type { AiBudgetRow, AiUsageData } from './log-model';
 
+export type BudgetScope = 'aggregate' | 'model' | 'key';
+
 function budgetMeta(data: AiUsageData, canExport: boolean): string {
   return `${data.items.length} 项 · 周期 ${data.periodKey || '—'}${
     canExport ? '' : ' · 当前筛选没有可导出的数据'
   }`;
 }
 
-function BudgetFootnotes() {
+function BudgetFootnotes({ scope }: { scope: BudgetScope }) {
   return (
     <>
       <p className="text-meta text-muted">
@@ -32,6 +34,11 @@ function BudgetFootnotes() {
         预测按当前用量线性外推，仅供参考；不写库、不告警。50%
         只做刻度提示，不发通知；告警仍按软阈值与 100% 硬限额。
       </p>
+      {scope === 'key' ? (
+        <p className="text-meta text-muted">
+          密钥限额启用后从后续请求累计，不回算启用前同周期用量。
+        </p>
+      ) : null}
     </>
   );
 }
@@ -50,20 +57,61 @@ const BILLING_ACTION_LABELS: Record<string, string> = {
   warn: '超限仅告警',
 };
 
-const budgetColumns: BudgetColumn[] = [
-  {
-    header: '目标',
-    meta: { mobileLabel: '目标' },
-    cell: ({ row }) => (
-      <div className="min-w-0">
-        <div className="truncate text-label font-semibold text-text">{row.original.name}</div>
-        <div className="text-meta text-muted">
-          {row.original.period === 'month' ? '按月' : '按日'} ·{' '}
-          {BILLING_ACTION_LABELS[row.original.hardAction] || row.original.hardAction || '—'}
-        </div>
+function periodLabel(period: string): string {
+  return period === 'month' ? '按月' : '按日';
+}
+
+function KeyBudgetTarget({ row }: { row: AiBudgetRow }) {
+  const name = row.keyName || row.name || '—';
+  const mask = row.keyMask || '—';
+  const action = BILLING_ACTION_LABELS[row.hardAction] || row.hardAction || '—';
+  const meta = [
+    row.aggregateName || '—',
+    periodLabel(row.period),
+    action,
+    ...(row.keyEnabled === false ? ['密钥停用'] : []),
+  ];
+  return (
+    <div className="min-w-0">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <span
+          className="min-w-0 max-w-full truncate text-label font-semibold text-text"
+          title={name}
+        >
+          {name}
+        </span>
+        <span className="shrink-0 font-mono text-meta text-muted" title={mask}>
+          {mask}
+        </span>
       </div>
-    ),
-  },
+      <div className="break-words text-meta text-muted" title={meta.join(' · ')}>
+        {meta.join(' · ')}
+      </div>
+    </div>
+  );
+}
+
+const targetAggregateColumn: BudgetColumn = {
+  header: '目标',
+  meta: { mobileLabel: '目标' },
+  cell: ({ row }) => (
+    <div className="min-w-0">
+      <div className="truncate text-label font-semibold text-text">{row.original.name}</div>
+      <div className="text-meta text-muted">
+        {periodLabel(row.original.period)} ·{' '}
+        {BILLING_ACTION_LABELS[row.original.hardAction] || row.original.hardAction || '—'}
+      </div>
+    </div>
+  ),
+};
+
+const targetKeyColumn: BudgetColumn = {
+  header: '目标',
+  meta: { mobileLabel: '目标' },
+  cell: ({ row }) => <KeyBudgetTarget row={row.original} />,
+};
+
+const budgetSharedColumns: BudgetColumn[] = [
   {
     header: 'Token 已用',
     meta: { mobileLabel: 'Token 已用', align: 'right' },
@@ -132,7 +180,10 @@ const budgetColumns: BudgetColumn[] = [
   },
 ];
 
-function BudgetEmpty() {
+const budgetColumns: BudgetColumn[] = [targetAggregateColumn, ...budgetSharedColumns];
+const keyBudgetColumns: BudgetColumn[] = [targetKeyColumn, ...budgetSharedColumns];
+
+function AggregateBudgetEmpty() {
   return (
     <EmptyState
       compact
@@ -147,6 +198,25 @@ function BudgetEmpty() {
   );
 }
 
+function KeyBudgetEmpty() {
+  return (
+    <EmptyState
+      compact
+      title="尚未配置密钥限额"
+      description="在 AI 聚合的访问密钥里启用费用/用量限额后，这里会显示用量与告警。"
+      primary={
+        <Button variant="secondary" size="sm" asChild>
+          <Link to="/aggregates?kind=ai">查看 AI 聚合</Link>
+        </Button>
+      }
+    />
+  );
+}
+
+function BudgetEmpty({ scope }: { scope: BudgetScope }) {
+  return scope === 'key' ? <KeyBudgetEmpty /> : <AggregateBudgetEmpty />;
+}
+
 function budgetScopeActions({
   scope,
   period,
@@ -154,9 +224,9 @@ function budgetScopeActions({
   onPeriod,
   canExport,
 }: {
-  scope: 'aggregate' | 'model';
+  scope: BudgetScope;
   period: 'day' | 'month';
-  onScope: (value: 'aggregate' | 'model') => void;
+  onScope: (value: BudgetScope) => void;
   onPeriod: (value: 'day' | 'month') => void;
   canExport: boolean;
 }) {
@@ -167,6 +237,9 @@ function budgetScopeActions({
       </FilterChip>
       <FilterChip active={scope === 'model'} onClick={() => onScope('model')}>
         模型
+      </FilterChip>
+      <FilterChip active={scope === 'key'} onClick={() => onScope('key')}>
+        密钥
       </FilterChip>
       <span aria-hidden className="mx-1 h-4 w-px bg-border-soft" />
       <FilterChip active={period === 'day'} onClick={() => onPeriod('day')}>
@@ -185,6 +258,39 @@ function budgetScopeActions({
   );
 }
 
+function BudgetTable({ data, scope }: { data: AiUsageData; scope: BudgetScope }) {
+  const isKey = scope === 'key';
+  return (
+    <DataTable
+      columns={isKey ? keyBudgetColumns : budgetColumns}
+      data={data.items}
+      getRowId={(row) => (isKey ? `key-${row.keyId ?? row.scopeId}` : String(row.scopeId))}
+      empty={<BudgetEmpty scope={scope} />}
+      ariaLabel="AI 预算用量"
+      caption="AI 预算用量，包含目标、Token、费用、使用率、预测与状态"
+      testId="ai-budget-table"
+    />
+  );
+}
+
+function BudgetContent({ data, scope }: { data: AiUsageData; scope: BudgetScope }) {
+  return (
+    <div className="flex flex-col gap-2">
+      {!data.enforcement ? (
+        <p className="rounded-sm border border-warn bg-warn-soft px-2 py-1.5 text-meta text-warn">
+          预算执行已在全局关闭：不会返回 429 或告警，但用量仍会继续计数。
+        </p>
+      ) : null}
+      {data.items.length ? (
+        <BudgetTable data={data} scope={scope} />
+      ) : (
+        <BudgetEmpty scope={scope} />
+      )}
+      <BudgetFootnotes scope={scope} />
+    </div>
+  );
+}
+
 export function AiBudgetPanel({
   data,
   loading,
@@ -199,9 +305,9 @@ export function AiBudgetPanel({
   loading: boolean;
   error: unknown;
   onRetry: () => void;
-  scope: 'aggregate' | 'model';
+  scope: BudgetScope;
   period: 'day' | 'month';
-  onScope: (value: 'aggregate' | 'model') => void;
+  onScope: (value: BudgetScope) => void;
   onPeriod: (value: 'day' | 'month') => void;
 }) {
   const canExport = data !== undefined && !loading && data.items.length > 0;
@@ -216,29 +322,7 @@ export function AiBudgetPanel({
       {error ? (
         <ErrorState compact title="预算用量读取失败" error={error} onRetry={onRetry} />
       ) : null}
-      {data ? (
-        <div className="flex flex-col gap-2">
-          {!data.enforcement ? (
-            <p className="rounded-sm border border-warn bg-warn-soft px-2 py-1.5 text-meta text-warn">
-              预算执行已在全局关闭：不会返回 429 或告警，但用量仍会继续计数。
-            </p>
-          ) : null}
-          {data.items.length ? (
-            <DataTable
-              columns={budgetColumns}
-              data={data.items}
-              getRowId={(row) => String(row.scopeId)}
-              empty={<BudgetEmpty />}
-              ariaLabel="AI 预算用量"
-              caption="AI 预算用量，包含目标、Token、费用、使用率、预测与状态"
-              testId="ai-budget-table"
-            />
-          ) : (
-            <BudgetEmpty />
-          )}
-          <BudgetFootnotes />
-        </div>
-      ) : null}
+      {data ? <BudgetContent data={data} scope={scope} /> : null}
     </SectionPanel>
   );
 }

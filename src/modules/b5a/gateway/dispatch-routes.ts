@@ -6,6 +6,9 @@ import { HttpError } from '../../../infra/errors.js';
 import {
   AiUpstreamError,
   AI_CORS_HEADERS,
+  ASR_READ_TIMEOUT_MS,
+  MAX_ASR_BODY_BYTES,
+  runtimeTimeout,
   applyAiUsage,
   createAiGatewayFailureReporter,
   gatewayFailureFields,
@@ -30,7 +33,13 @@ import {
   setUpstreamContext,
   validateAnthropicVersionHeader,
 } from '../../ai-gateway/core.js';
-import { readJsonBody } from './body.js';
+import {
+  markAttributionError,
+  markAttributionStreamError,
+  notifyStreamErrorAttribution,
+} from '../../ai-gateway/attribution-tracker.js';
+import { readAsrMultipart, readJsonBody } from './body.js';
+import type { AsrUploadFile, AsrUploadPart, AsrUploadParts } from './body.js';
 import type { NodeRequestLike, NodeResponseLike, RequestLog } from './access-log.js';
 import type { SendGatewayError } from './dispatch-errors.js';
 import type { createGatewayQuota } from './quota.js';
@@ -38,19 +47,9 @@ import type { createB5aGatewayRuntime } from './runtime.js';
 
 const JSON_LIMIT = 32 * 1024 * 1024;
 
-/** multipart part seam（@fastify/multipart 注入，运行期形状不变）。 */
-interface MultipartPart {
-  type: string;
-  fieldname: string;
-  filename?: string;
-  mimetype?: string;
-  value?: unknown;
-  toBuffer(): Promise<Buffer>;
-}
-
 /** ASR 具体路由使用的 Fastify multipart 请求 seam。 */
 export interface MultipartRequest {
-  parts(): AsyncIterable<MultipartPart>;
+  parts(): AsyncIterable<AsrUploadPart>;
 }
 
 /** 网关请求 seam：Node 请求流 + 头 + resume（body.ts 复用同一结构）。 */
@@ -126,14 +125,12 @@ type RouteHandler = (...args: never[]) => unknown;
 /** 请求体错误发送 seam（sendOpenAiError/sendAnthropicError 的运行期签名）。 */
 type BodyErrorSender = typeof sendOpenAiError;
 
-type AsrFile = { fieldname: string; filename?: string; mimetype?: string; buffer: Buffer };
-
-type AsrParts = { fields: Map<string, unknown>; file: AsrFile | null };
+type AsrReleaseFn = (() => void) & { adjust?: (nextBytes: unknown) => void };
 
 type RouteOptions = {
   body?: unknown;
   fields?: Map<string, unknown>;
-  file?: AsrFile | null;
+  file?: AsrUploadFile | null;
   token?: string;
   compact?: boolean;
 };
@@ -156,6 +153,7 @@ export function notifyContext(gw: GatewayContext) {
     recordUsage: (args: Record<string, unknown>) =>
       recordGatewayUsage({
         ...args,
+        accessKeyId: gw.accessKey?.id,
         setAccessContext: gw.log.setContext,
         recordUsage: gw.runtime.recordAiUsage,
       } as Parameters<typeof recordGatewayUsage>[0]),
@@ -167,7 +165,18 @@ export function notifyContext(gw: GatewayContext) {
  * 正常完成（writableFinished）后的 close 事件不算断开。
  */
 function clientAborted(controller: AbortController, res: GatewayContext['res']) {
-  return controller.signal.aborted && !res.writableFinished;
+  return controller.signal.aborted && !res.writableFinished && !res.writableEnded;
+}
+
+/** 正常 finish 后 close 不再中止上游；仅客户端提前断开才 abort。 */
+function trackClientAbort(res: GatewayContext['res'], controller: AbortController) {
+  let finished = false;
+  res.once('finish', () => {
+    finished = true;
+  });
+  res.on('close', () => {
+    if (!finished) controller.abort();
+  });
 }
 
 /** TPM 入账：只在 token 类型入口且该密钥启用 TPM 时累计输入+输出（结束时一次）。 */
@@ -189,7 +198,7 @@ export async function runNonChat(
 ) {
   const { req, res, aggregate, rest, requestId, runtime, log } = gw;
   const controller = new AbortController();
-  res.on('close', () => controller.abort());
+  trackClientAbort(res, controller);
   let upstreamInfo: UpstreamInfo | null = null;
   const notifyFailure = createAiGatewayFailureReporter({
     aggregate,
@@ -216,12 +225,18 @@ export async function runNonChat(
         recordQuotaUsage(gw, usage);
         if (clientAborted(controller, res)) return;
         usageReporter.applyUsage(usage);
-        usageReporter.recordUsage({
-          aggregate,
-          upstreamInfo,
-          usage,
-          path: rest,
-        });
+        if (usage?.detail?.stream_error !== true) {
+          usageReporter.recordUsage({
+            aggregate,
+            upstreamInfo,
+            usage,
+            path: rest,
+          });
+        }
+      },
+      onStreamError: () => {
+        markAttributionStreamError();
+        log.setContext({ detail: { stream_error: true } });
       },
       ...options,
     });
@@ -267,19 +282,20 @@ export async function runJsonRoute(gw: GatewayContext, path: string, handler: Ro
 }
 
 type TranscriptionCapacity =
-  { handled: true; releaseAsr: null } | { handled: false; releaseAsr: () => void };
+  { handled: true; releaseAsr: null } | { handled: false; releaseAsr: AsrReleaseFn };
 
 function acquireTranscriptionCapacity(gw: GatewayContext): TranscriptionCapacity {
   try {
     gw.runtime.assertAggregateBudget(gw.aggregate);
   } catch (err) {
     gw.req.resume();
+    markAttributionError(err);
     gw.sendGatewayFailure(err);
     return { handled: true, releaseAsr: null };
   }
   const releaseAsr = gw.runtime.state.acquireAsrCapacity(
     Number(gw.req.headers['content-length'] || 0),
-  );
+  ) as AsrReleaseFn | null;
   if (!releaseAsr) {
     gw.req.resume();
     sendOpenAiErrorSeam(
@@ -292,28 +308,6 @@ function acquireTranscriptionCapacity(gw: GatewayContext): TranscriptionCapacity
     return { handled: true, releaseAsr: null };
   }
   return { handled: false, releaseAsr };
-}
-
-async function readAsrParts(gw: GatewayContext) {
-  const fields = new Map<string, unknown>();
-  let file: AsrFile | null = null;
-  for await (const part of gw.fastifyRequest.parts()) {
-    if (part.type === 'file') {
-      if (file) throw new HttpError(400, 'multipart 只允许一个文件');
-      file = {
-        fieldname: part.fieldname,
-        filename: part.filename,
-        mimetype: part.mimetype,
-        buffer: await part.toBuffer(),
-      };
-    } else {
-      if (part.fieldname === 'model' && fields.has('model')) {
-        throw new HttpError(400, 'multipart 中 model 字段重复，无法确定路由模型');
-      }
-      fields.set(part.fieldname, part.value);
-    }
-  }
-  return { fields, file };
 }
 
 export async function runTranscriptionRoute(gw: GatewayContext) {
@@ -332,23 +326,28 @@ export async function runTranscriptionRoute(gw: GatewayContext) {
   const capacity = acquireTranscriptionCapacity(gw);
   if (capacity.handled) return true;
   try {
-    let parsed: AsrParts;
+    let parsed: AsrUploadParts;
     try {
-      parsed = await readAsrParts(gw);
+      parsed = await readAsrMultipart(gw.fastifyRequest, gw.req, {
+        maxBytes: MAX_ASR_BODY_BYTES,
+        timeoutMs: runtimeTimeout(gw.runtime, 'asrRead', ASR_READ_TIMEOUT_MS),
+        onBytes: (total) => capacity.releaseAsr?.adjust?.(total),
+      });
     } catch (err) {
       const code = (err as { code?: unknown } | null | undefined)?.code;
+      const extra =
+        err instanceof HttpError && err.status === 408 ? { code: 'asr_upload_timeout' } : null;
       const status =
+        err instanceof HttpError ? err.status : code === 'FST_REQ_FILE_TOO_LARGE' ? 413 : 400;
+      const message =
         err instanceof HttpError
-          ? err.status
-          : code === 'FST_REQ_FILE_TOO_LARGE' || code === 'FST_FILES_LIMIT'
-            ? 413
-            : 400;
-      sendOpenAiError(
-        res,
-        status,
-        err instanceof HttpError ? err.message : '请求体不合法',
-        AI_CORS_HEADERS,
-      );
+          ? err.message
+          : code === 'FST_REQ_FILE_TOO_LARGE'
+            ? '请求体过大'
+            : code === 'FST_FILES_LIMIT'
+              ? 'multipart 只允许一个文件'
+              : '请求体不合法';
+      sendOpenAiError(res, status, message, AI_CORS_HEADERS, extra);
       return true;
     }
     if (!parsed.file) {
@@ -358,7 +357,7 @@ export async function runTranscriptionRoute(gw: GatewayContext) {
     await runNonChat(gw, handleAudioTranscriptionRequest, parsed);
     return true;
   } finally {
-    capacity.releaseAsr();
+    capacity.releaseAsr?.();
   }
 }
 
@@ -419,17 +418,18 @@ function createOpenAiCallbacks(
     recordQuotaUsage(gw, usage);
     if (clientAborted(controller, res)) return;
     applyAiUsage(res, usage, log.setContext);
-    recordGatewayUsage({
-      aggregate,
-      upstreamInfo,
-      usage,
-      path: rest,
-      setAccessContext: log.setContext,
-      recordUsage: runtime.recordAiUsage,
-    } as Parameters<typeof recordGatewayUsage>[0]);
-    if (usage?.detail?.stream_error === true) {
-      notifyFailure({ streamError: true, clientStatus: 200, upstreamStatus: 0 });
+    if (usage?.detail?.stream_error !== true) {
+      recordGatewayUsage({
+        aggregate,
+        upstreamInfo,
+        usage,
+        path: rest,
+        accessKeyId: gw.accessKey?.id,
+        setAccessContext: log.setContext,
+        recordUsage: runtime.recordAiUsage,
+      } as Parameters<typeof recordGatewayUsage>[0]);
     }
+    if (usage?.detail?.stream_error === true) notifyStreamErrorAttribution(notifyFailure);
   };
   return { onUpstream, onUsage, signal: controller.signal };
 }
@@ -453,7 +453,7 @@ export async function runOpenAiRoute(
   recordGatewayRequestBody(res, body, log.setContext, { stream: body?.stream === true });
 
   const controller = new AbortController();
-  res.on('close', () => controller.abort());
+  trackClientAbort(res, controller);
   const notifyFailure = createAiGatewayFailureReporter({
     aggregate,
     body,
@@ -515,19 +515,18 @@ function createMessagesCallbacks(
     recordQuotaUsage(gw, usage);
     if (clientAborted(controller, res)) return;
     applyAiUsage(res, usage, log.setContext);
-    if (!countTokensOnly) {
+    if (!countTokensOnly && usage?.detail?.stream_error !== true) {
       recordGatewayUsage({
         aggregate,
         upstreamInfo,
         usage,
         path: rest,
+        accessKeyId: gw.accessKey?.id,
         setAccessContext: log.setContext,
         recordUsage: runtime.recordAiUsage,
       } as Parameters<typeof recordGatewayUsage>[0]);
     }
-    if (notifyFailure && usage?.detail?.stream_error === true) {
-      notifyFailure({ streamError: true, clientStatus: 200, upstreamStatus: 0 });
-    }
+    if (usage?.detail?.stream_error === true) notifyStreamErrorAttribution(notifyFailure);
   };
   return { onUpstream, onUsage, notifyFailure, signal: controller.signal };
 }
@@ -557,7 +556,7 @@ export async function runMessagesRoute(gw: GatewayContext) {
     countTokensOnly ? {} : { stream: body?.stream === true },
   );
   const controller = new AbortController();
-  res.on('close', () => controller.abort());
+  trackClientAbort(res, controller);
   const callbacks = createMessagesCallbacks(gw, { body, countTokensOnly, controller });
   try {
     const handler: RouteHandler = countTokensOnly

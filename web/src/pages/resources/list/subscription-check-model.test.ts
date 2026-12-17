@@ -19,6 +19,7 @@ function rawItem(overrides: Record<string, unknown> = {}): Record<string, unknow
     name: 'main',
     displayName: '主订阅',
     source: 'remote',
+    mergeSources: '',
     host: 'example.com',
     enabled: true,
     status: 'ok',
@@ -51,11 +52,12 @@ function rawItem(overrides: Record<string, unknown> = {}): Record<string, unknow
 function rawChecks(overrides: Record<string, unknown> = {}): SubscriptionOverviewResponse {
   return {
     data: [rawItem()],
-    pagination: { page: 1, pageSize: 200, total: 1, totalPages: 1, hasMore: false },
+    pagination: { page: 1, pageSize: 50, total: 1, totalPages: 1, hasMore: false },
     meta: {
       engineReady: true,
       summary: {
         total: 1,
+        enabled: 1,
         ok: 1,
         failed: 0,
         unknown: 0,
@@ -86,10 +88,13 @@ describe('normalizeSubscriptionChecks', () => {
     const checks = normalizeSubscriptionChecks(rawChecks());
     expect(checks.engineReady).toBe(true);
     expect(checks.summary.total).toBe(1);
+    expect(checks.summary.enabled).toBe(1);
     expect(checks.summary.flowWarn).toBe(1);
     expect(checks.activeRun).toBe(false);
+    expect(checks.pagination).toEqual({ page: 1, pageSize: 50, total: 1, totalPages: 1 });
     const item = checks.items[0];
     expect(item.displayName).toBe('主订阅');
+    expect(item.mergeSources).toBe('');
     expect(item.traffic).toEqual({
       noFlow: false,
       present: true,
@@ -104,11 +109,20 @@ describe('normalizeSubscriptionChecks', () => {
     expect(item.latest?.httpStatus).toBe(200);
   });
 
+  it('解析合并优先级并忽略非法值', () => {
+    expect(view({ mergeSources: 'localFirst' }).mergeSources).toBe('localFirst');
+    expect(view({ mergeSources: 'remoteFirst' }).mergeSources).toBe('remoteFirst');
+    expect(view({ mergeSources: 'both' }).mergeSources).toBe('');
+    expect(view({ mergeSources: undefined }).mergeSources).toBe('');
+  });
+});
+
+describe('normalizeSubscriptionChecks·空列表', () => {
   it('keeps empty lists and zero summary', () => {
     const checks = normalizeSubscriptionChecks(
       rawChecks({
         data: [],
-        pagination: { page: 1, pageSize: 200, total: 0, totalPages: 0, hasMore: false },
+        pagination: { page: 1, pageSize: 50, total: 0, totalPages: 1, hasMore: false },
         meta: {
           engineReady: false,
           summary: {},
@@ -129,6 +143,8 @@ describe('normalizeSubscriptionChecks', () => {
     expect(checks.engineReady).toBe(false);
     expect(checks.items).toEqual([]);
     expect(checks.summary.total).toBe(0);
+    expect(checks.summary.enabled).toBeNull();
+    expect(checks.pagination).toEqual({ page: 1, pageSize: 50, total: 0, totalPages: 1 });
     expect(checks.lastCheckedAt).toBe('');
   });
 });

@@ -32,6 +32,12 @@ function matchFileSource(pathname: string): FileSourceMatch | null {
   return { format: opml ? 'opml' : 'raw', slug: match[1] };
 }
 
+/** 合法时间戳转 HTTP 日期（秒级精度）；空/无效返回空串，避免输出 Invalid Date。 */
+function httpDate(value: unknown): string {
+  const parsed = typeof value === 'string' ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(parsed) ? new Date(parsed).toUTCString() : '';
+}
+
 // 参数类型化后保持单行签名以维持函数 ≤60 行；格式指令不改变运行期与类型语义。
 // prettier-ignore
 export async function handleSource(ctx: PublicSourceContext, request: PublicRequest, reply: PublicReply, pathname: string, query: URLSearchParams) {
@@ -141,7 +147,69 @@ async function handleTvboxSource(
 
 // 参数类型化后保持单行签名以维持函数 ≤60 行；格式指令不改变运行期与类型语义。
 // prettier-ignore
-async function handleTvbox(ctx: PublicSourceContext, request: PublicRequest, reply: PublicReply, slug: string, query: URLSearchParams) {
+function tvboxSingleHeaders(merged: {
+  cachedAt?: string;
+  updatedAt?: string;
+  cache?: string;
+  stats?: { sites?: number; lives?: number } | null;
+  stale?: boolean;
+  partial?: boolean;
+  sourceErrors?: unknown[];
+}): Record<string, string> {
+  const headers: Record<string, string> = {
+    'X-SubDeck-Mode': 'tvbox-single',
+    'X-SubDeck-Cache': merged.cache || 'fresh',
+    'X-SubDeck-Sites': String(merged.stats?.sites ?? 0),
+    'X-SubDeck-Lives': String(merged.stats?.lives ?? 0),
+  };
+  if (merged.cachedAt || merged.updatedAt)
+    headers['Last-Modified'] = new Date(merged.cachedAt || merged.updatedAt || '').toUTCString();
+  if (merged.stale) headers.Warning = '110 - "Response is Stale"';
+  if (merged.partial || (merged.sourceErrors && merged.sourceErrors.length)) {
+    headers['X-SubDeck-Partial'] = '1';
+  }
+  return headers;
+}
+
+function tvboxMultiHeaders(result: {
+  cachedAt?: string;
+  updatedAt?: string;
+  cache?: string;
+  body: string;
+  stats?: { urls?: unknown } | null;
+  stale?: boolean;
+  partial?: boolean;
+  sourceErrors?: unknown[];
+}): Record<string, string> {
+  const headers: Record<string, string> = {
+    'X-SubDeck-Mode': 'tvbox-multi-repo',
+    'X-SubDeck-Cache': result.cache || 'fresh',
+  };
+  if (result.cachedAt || result.updatedAt)
+    headers['Last-Modified'] = new Date(result.cachedAt || result.updatedAt || '').toUTCString();
+  if (result.stats?.urls !== undefined) headers['X-SubDeck-Urls'] = String(result.stats.urls);
+  else {
+    try {
+      const urls = JSON.parse(result.body)?.urls;
+      if (Array.isArray(urls)) headers['X-SubDeck-Urls'] = String(urls.length);
+    } catch {
+      /* 缓存内容损坏时交给正常响应 */
+    }
+  }
+  if (result.stale) headers.Warning = '110 - "Response is Stale"';
+  if (result.partial || (result.sourceErrors && result.sourceErrors.length)) {
+    headers['X-SubDeck-Partial'] = '1';
+  }
+  return headers;
+}
+
+async function handleTvbox(
+  ctx: PublicSourceContext,
+  request: PublicRequest,
+  reply: PublicReply,
+  slug: string,
+  query: URLSearchParams,
+) {
   const aggregate = findAggregate(ctx.aggregates, slug, 'tvbox');
   if (!aggregate) {
     notFound(reply);
@@ -162,38 +230,27 @@ async function handleTvbox(ctx: PublicSourceContext, request: PublicRequest, rep
   try {
     if (String(query.get('format') || '').toLowerCase() === 'single') {
       const merged = await ctx.content.tvboxBuilder.buildMergedBody(allowed);
-      const headers: Record<string, string> = {
-        'Last-Modified': new Date(merged.cachedAt || allowed.updatedAt || '').toUTCString(),
-        'X-SubDeck-Mode': 'tvbox-single',
-        'X-SubDeck-Cache': merged.cache || 'fresh',
-        'X-SubDeck-Sites': String(merged.stats?.sites ?? 0),
-        'X-SubDeck-Lives': String(merged.stats?.lives ?? 0),
-      };
-      if (merged.stale) headers.Warning = '110 - "Response is Stale"';
-      if (merged.sourceErrors && merged.sourceErrors.length) headers['X-SubDeck-Partial'] = '1';
-      sendPublicContent(request, reply, merged.body, 'application/json; charset=utf-8', headers);
+      const mergedForHeader = { ...merged, updatedAt: allowed.updatedAt };
+      sendPublicContent(
+        request,
+        reply,
+        merged.body,
+        'application/json; charset=utf-8',
+        tvboxSingleHeaders(mergedForHeader),
+      );
       return;
     }
     const result = await ctx.content.tvboxBuilder.buildAggregateBody(allowed, {
       publicBaseUrl: baseUrl,
     });
-    const headers: Record<string, string> = {
-      'Last-Modified': new Date(result.cachedAt || allowed.updatedAt || '').toUTCString(),
-      'X-SubDeck-Mode': 'tvbox-multi-repo',
-      'X-SubDeck-Cache': result.cache || 'fresh',
-    };
-    if (result.stats?.urls !== undefined) headers['X-SubDeck-Urls'] = String(result.stats.urls);
-    else {
-      try {
-        const urls = JSON.parse(result.body)?.urls;
-        if (Array.isArray(urls)) headers['X-SubDeck-Urls'] = String(urls.length);
-      } catch {
-        /* 缓存内容损坏时交给正常响应 */
-      }
-    }
-    if (result.stale) headers.Warning = '110 - "Response is Stale"';
-    if (result.sourceErrors && result.sourceErrors.length) headers['X-SubDeck-Partial'] = '1';
-    sendPublicContent(request, reply, result.body, 'application/json; charset=utf-8', headers);
+    const resultForHeader = { ...result, updatedAt: allowed.updatedAt };
+    sendPublicContent(
+      request,
+      reply,
+      result.body,
+      'application/json; charset=utf-8',
+      tvboxMultiHeaders(resultForHeader),
+    );
   } catch {
     sendPublicText(reply, 502, 'TVBox Aggregate Unavailable');
   }
@@ -265,8 +322,9 @@ async function handleFile(
     const headers: Record<string, string> = {
       'X-SubDeck-Mode': 'file-aggregate',
       'X-SubDeck-Format': format,
-      'Last-Modified': new Date(allowed.updatedAt).toUTCString(),
     };
+    const lastModified = httpDate(built.lastModified) || httpDate(allowed.updatedAt);
+    if (lastModified) headers['Last-Modified'] = lastModified;
     if (built.partial) headers['X-SubDeck-Partial'] = '1';
     sendPublicContent(request, reply, built.body, built.contentType, headers);
   } catch {

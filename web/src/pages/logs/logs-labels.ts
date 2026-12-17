@@ -6,7 +6,7 @@ export type LogTab = (typeof LOG_TABS)[number];
 
 export const TRAFFIC_RANGES = ['24h', '7d', '30d'] as const;
 export type TrafficRange = (typeof TRAFFIC_RANGES)[number];
-export const ACCESS_RANGES = ['24h', '7d', '30d', '90d'] as const;
+export const ACCESS_RANGES = ['24h', '7d', '30d', '90d', '180d', '365d'] as const;
 export type AccessRange = (typeof ACCESS_RANGES)[number];
 export const AUDIT_RANGES = ['7d', '30d', '90d', 'all'] as const;
 export type AuditRange = (typeof AUDIT_RANGES)[number];
@@ -19,6 +19,8 @@ const RANGE_LABELS: Record<string, string> = {
   '30d': '30 天',
   '72h': '72 小时',
   '90d': '90 天',
+  '180d': '180 天',
+  '365d': '365 天',
   all: '全部时间',
 };
 
@@ -107,6 +109,15 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   'resource.ai_upstream_key_update': '更新上游密钥',
   'resource.ai_upstream_key_delete': '吊销上游密钥',
   'aggregate.ai_budget_update': '更新聚合预算',
+  'aggregate.version_restore': '恢复聚合版本',
+  'mcp.aggregation_version_restore': '恢复 MCP 聚合版本',
+  'aggregate.key_create': '新建访问密钥',
+  'aggregate.key_update': '更新访问密钥',
+  'aggregate.key_enable': '启用访问密钥',
+  'aggregate.key_disable': '停用访问密钥',
+  'aggregate.key_rotate': '轮换访问密钥',
+  'aggregate.key_delete': '删除访问密钥',
+  'aggregate.key_link_copy': '复制访问密钥链接',
   'settings.update': '更新系统设置',
   'backup.config_update': '修改备份配置',
   'backup.run_manual': '手动备份',
@@ -177,6 +188,7 @@ export const FIELD_LABELS: Record<string, string> = {
   headerValue: '请求头值',
   events: '通知事件',
   config: '配置',
+  budget: '费用/用量限额',
   permission: '权限',
   expiresAt: '过期时间',
   tokenName: '令牌名称',
@@ -223,8 +235,8 @@ export function secretMaskText(change?: string, field?: string): string {
 export const BUDGET_STATUS_LABELS: Record<string, string> = {
   ok: '正常',
   warn: '接近上限',
-  limit: '已超限',
-  paused: '已暂停',
+  limit: '超限',
+  paused: '暂停',
 };
 
 export const COST_STATUS_LABELS: Record<string, string> = {

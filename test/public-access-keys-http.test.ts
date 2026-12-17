@@ -448,7 +448,7 @@ test('PK-03b 删除最后一枚：普通聚合匿名可读、AI 保持 404', asy
   );
 });
 
-test('PK-04 单条订阅隐藏链接继续按旧单密钥工作', async (t) => {
+test('PK-04 未迁移隐藏订阅旧令牌按零密钥 fail-closed 404', async (t) => {
   const context: Context = await createB3bApp();
   t.after(() => closeB3b(context));
   const hiddenToken = 'hidden-link-token-0001';
@@ -470,11 +470,10 @@ test('PK-04 单条订阅隐藏链接继续按旧单密钥工作', async (t) => {
     .prepare('SELECT access_keys_migrated, access_token FROM aggregates WHERE id = ?')
     .get(aggregate.id);
   assert.ok(row, '缺少隐藏聚合行');
-  assert.equal(row.access_keys_migrated, 0, '隐藏聚合不迁移');
+  assert.equal(row.access_keys_migrated, 0, '运行时不再自动迁移（等待启动整理）');
   assert.equal(row.access_token, hiddenToken);
-  // 隐藏链接仍需旧 token；错误/空 token 404（无订阅引擎导致 502/503 不作为判定）
-  const wrong = await publicGet(context, '/sub/hidden-pk?token=wrong');
-  assert.equal(wrong.statusCode, 404);
-  const noToken = await publicGet(context, '/sub/hidden-pk');
-  assert.equal(noToken.statusCode, 404);
+  // 未迁移隐藏聚合按零密钥 fail-closed：旧 token/错误 token/空 token 均 404
+  assert.equal((await publicGet(context, `/sub/hidden-pk?token=${hiddenToken}`)).statusCode, 404);
+  assert.equal((await publicGet(context, '/sub/hidden-pk?token=wrong')).statusCode, 404);
+  assert.equal((await publicGet(context, '/sub/hidden-pk')).statusCode, 404);
 });

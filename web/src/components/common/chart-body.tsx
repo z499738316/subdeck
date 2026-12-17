@@ -10,10 +10,9 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import type { ChartSeries } from './chart-panel';
+import type { ChartCurve, ChartSeries, ChartYDomain } from './chart-types';
 
-export type ChartCurve = 'monotone' | 'stepAfter';
-export type ChartYDomain = [number | 'auto', number | 'auto'];
+export type { ChartCurve, ChartYDomain } from './chart-types';
 
 function colorFor(series: ChartSeries, index: number): string {
   const tone = series.tone ?? (((index % 8) + 1) as 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8);
@@ -75,14 +74,7 @@ function ChartAxis({ xKey, yDomain }: { xKey: string; yDomain?: ChartYDomain }) 
   );
 }
 
-export function ChartBody({
-  data,
-  series,
-  type,
-  xKey,
-  curve = 'monotone',
-  yDomain,
-}: {
+export interface ChartBodyProps {
   data: Record<string, unknown>[];
   series: ChartSeries[];
   type: 'bar' | 'line' | 'stackedBar';
@@ -91,46 +83,60 @@ export function ChartBody({
   curve?: ChartCurve;
   /** 百分比组固定 [0,100]；默认 auto。 */
   yDomain?: ChartYDomain;
-}) {
+  /** 有值时渲染为 role="img" 并提供文本替代（加载/错误态不挂在 role=img 内）。 */
+  ariaLabel?: string;
+}
+
+export function ChartBody({
+  data,
+  series,
+  type,
+  xKey,
+  curve = 'monotone',
+  yDomain,
+  ariaLabel,
+}: ChartBodyProps) {
   // 只有单个数据点时显示点标记，避免“有摘要但图上空白”。
   const showDot = data.length === 1;
   return (
-    <ResponsiveContainer width="100%" height="100%">
-      {type === 'line' ? (
-        <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
-          <ChartAxis xKey={xKey} yDomain={yDomain} />
-          {series.length > 1 ? <Legend wrapperStyle={{ fontSize: 13 }} /> : null}
-          {series.map((item, index) => (
-            <Line
-              key={item.key}
-              type={curve}
-              dataKey={item.key}
-              name={item.label}
-              stroke={colorFor(item, index)}
-              strokeWidth={2}
-              dot={showDot ? { r: 3 } : false}
-              isAnimationActive={false}
-              connectNulls={false}
-            />
-          ))}
-        </LineChart>
-      ) : (
-        <BarChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
-          <ChartAxis xKey={xKey} yDomain={yDomain} />
-          {series.length > 1 ? <Legend wrapperStyle={{ fontSize: 13 }} /> : null}
-          {series.map((item, index) => (
-            <Bar
-              key={item.key}
-              dataKey={item.key}
-              name={item.label}
-              stackId={type === 'stackedBar' ? item.stackId || 'stack' : undefined}
-              fill={colorFor(item, index)}
-              radius={[2, 2, 0, 0]}
-              isAnimationActive={false}
-            />
-          ))}
-        </BarChart>
-      )}
-    </ResponsiveContainer>
+    <div className="h-full w-full" {...(ariaLabel ? { role: 'img', 'aria-label': ariaLabel } : {})}>
+      <ResponsiveContainer width="100%" height="100%">
+        {type === 'line' ? (
+          <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
+            <ChartAxis xKey={xKey} yDomain={yDomain} />
+            {series.length > 1 ? <Legend wrapperStyle={{ fontSize: 13 }} /> : null}
+            {series.map((item, index) => (
+              <Line
+                key={item.key}
+                type={curve}
+                dataKey={item.key}
+                name={item.label}
+                stroke={colorFor(item, index)}
+                strokeWidth={2}
+                dot={showDot ? { r: 3 } : false}
+                isAnimationActive={false}
+                connectNulls={false}
+              />
+            ))}
+          </LineChart>
+        ) : (
+          <BarChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -18 }}>
+            <ChartAxis xKey={xKey} yDomain={yDomain} />
+            {series.length > 1 ? <Legend wrapperStyle={{ fontSize: 13 }} /> : null}
+            {series.map((item, index) => (
+              <Bar
+                key={item.key}
+                dataKey={item.key}
+                name={item.label}
+                stackId={type === 'stackedBar' ? item.stackId || 'stack' : undefined}
+                fill={colorFor(item, index)}
+                radius={[2, 2, 0, 0]}
+                isAnimationActive={false}
+              />
+            ))}
+          </BarChart>
+        )}
+      </ResponsiveContainer>
+    </div>
   );
 }

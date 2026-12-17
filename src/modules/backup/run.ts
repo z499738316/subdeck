@@ -29,7 +29,13 @@ type LoggerLike = {
   warn?: (message: string, detail?: unknown) => unknown;
   debug?: (message: string) => unknown;
 };
-export type BackupRunMeta = { startedAt: string; startedMs: number; source: string };
+export type BackupRunMeta = {
+  startedAt: string;
+  startedMs: number;
+  source: string;
+  signal?: AbortSignal;
+  control?: { finalized?: boolean };
+};
 export type RunContext = {
   settings: SettingsLike;
   crypto: CryptoLike;
@@ -72,6 +78,45 @@ function mapError(err: unknown): { stage: string; category: string } {
     };
   }
   return categorizeBackupError(err);
+}
+
+type BackupStage = 'local' | 'encrypt' | 'remote';
+
+function abortError(stage: BackupStage): BackupRunError {
+  return new BackupRunError(stage, 'interrupted', '备份已中断');
+}
+
+function throwIfAborted(signal: AbortSignal | undefined, stage: BackupStage): void {
+  if (signal?.aborted) throw abortError(stage);
+}
+
+function raceAbort<T>(
+  work: Promise<T>,
+  signal: AbortSignal | undefined,
+  stage: BackupStage,
+): Promise<T> {
+  if (!signal) return work;
+  if (signal.aborted) {
+    void work.catch(() => {});
+    return Promise.reject(abortError(stage));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      void work.catch(() => {});
+      reject(abortError(stage));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
 }
 
 function dispatch(ctx: RunContext, payload: NotifyPayload): void {
@@ -120,9 +165,11 @@ async function runRemote(
   config: BackupConfig,
   local: LocalBackupResult,
   result: BackupRunResult,
+  meta: BackupRunMeta,
 ): Promise<RetentionWarning[] | undefined> {
   result.remoteResult = 'failed';
   result.stage = 'remote';
+  throwIfAborted(meta.signal, 'remote');
   let dirUrl: URL;
   try {
     dirUrl = validateRemoteUrl(config.remoteUrl);
@@ -137,27 +184,36 @@ async function runRemote(
   }
   const password = readCredential(ctx.settings, ctx.crypto, BACKUP_REMOTE_PASSWORD_KEY);
   const client = ctx.createClient();
-  const upload = await client.upload({
-    dirUrl,
-    filename: local.filename,
-    filePath: local.path,
-    size: local.sizeBytes,
-    username,
-    password,
-  });
+  const upload = await raceAbort(
+    client.upload({
+      dirUrl,
+      filename: local.filename,
+      filePath: local.path,
+      size: local.sizeBytes,
+      username,
+      password,
+    }),
+    meta.signal,
+    'remote',
+  );
   if (!upload.ok) {
     result.category = upload.category || 'network';
     result.httpStatus = Number(upload.status) || null;
     return;
   }
   result.remoteResult = 'uploaded';
-  const prune = await client.prune({
-    dirUrl,
-    retention: config.remoteRetention,
-    currentName: local.filename,
-    username,
-    password,
-  });
+  throwIfAborted(meta.signal, 'remote');
+  const prune = await raceAbort(
+    client.prune({
+      dirUrl,
+      retention: config.remoteRetention,
+      currentName: local.filename,
+      username,
+      password,
+    }),
+    meta.signal,
+    'remote',
+  );
   return prune.warnings;
 }
 
@@ -185,6 +241,7 @@ async function createLocal(
   config: BackupConfig,
   meta: BackupRunMeta,
 ): Promise<{ local: LocalBackupResult; localDir: string }> {
+  throwIfAborted(meta.signal, 'local');
   const localDir = resolveBackupDir({
     value: config.localDir,
     dataDir: ctx.dataDir,
@@ -205,15 +262,20 @@ async function createLocal(
     }
     passphrase = inspected.value;
   }
-  const local = await ctx.runLocal({
-    dataDir: ctx.dataDir,
-    localDir,
-    encryptionEnabled: config.encryptionEnabled,
-    passphrase,
-    appVersion: ctx.appVersion,
-    nowMs: meta.startedMs,
-    fsOps: ctx.fsOps,
-  });
+  const local = await raceAbort(
+    ctx.runLocal({
+      dataDir: ctx.dataDir,
+      localDir,
+      encryptionEnabled: config.encryptionEnabled,
+      passphrase,
+      appVersion: ctx.appVersion,
+      nowMs: meta.startedMs,
+      fsOps: ctx.fsOps,
+      signal: meta.signal,
+    }),
+    meta.signal,
+    'local',
+  );
   return { local, localDir };
 }
 
@@ -233,14 +295,16 @@ async function runRemoteAndRetention(
   local: LocalBackupResult,
   localDir: string,
   result: BackupRunResult,
+  meta: BackupRunMeta,
 ): Promise<void> {
   const cleanupWarnings: RetentionWarning[] = [];
   try {
     if (config.remoteEnabled) {
       markRunning(ctx, readState(ctx.settings), 'remote');
-      const warnings = await runRemote(ctx, config, local, result);
+      const warnings = await runRemote(ctx, config, local, result, meta);
       if (Array.isArray(warnings)) cleanupWarnings.push(...warnings);
     }
+    throwIfAborted(meta.signal, 'local');
     const cleanup = cleanupLocal({
       dir: localDir,
       retention: config.localRetention,
@@ -285,17 +349,22 @@ function finishRun(
 export async function executeRun(ctx: RunContext, meta: BackupRunMeta): Promise<BackupRunResult> {
   const config = readConfig(ctx.settings);
   const result = createResult(config, meta);
+  const signal = meta.signal;
   try {
+    throwIfAborted(signal, 'local');
     const { local, localDir } = await createLocal(ctx, config, meta);
     applyLocalResult(result, local);
-    await runRemoteAndRetention(ctx, config, local, localDir, result);
+    throwIfAborted(signal, 'local');
+    await runRemoteAndRetention(ctx, config, local, localDir, result, meta);
   } catch (err) {
     const mapped = mapError(err);
-    result.outcome = 'failed';
+    const interrupted = mapped.category === 'interrupted' || Boolean(signal?.aborted);
+    result.outcome = interrupted ? 'interrupted' : 'failed';
     result.stage = mapped.stage as BackupRunResult['stage'];
-    result.category = mapped.category;
+    result.category = interrupted ? 'interrupted' : mapped.category;
     result.localFileExists = Boolean(result.localFileExists);
   }
+  if (meta.control?.finalized) return result;
   finishRun(ctx, config, result, meta);
   return result;
 }

@@ -7,7 +7,7 @@ export function NotifyRecordsPanel() {
   return (
     <SectionPanel title="通知记录" meta="只读" data-testid="panel-notify-records">
       <p className="text-meta text-muted">
-        发送结果已移到「统计与日志 → 通知记录」，可按事件、渠道和结果查看，不在设置页编辑。
+        发送结果在「统计与日志 → 通知记录」，只读；可按事件、渠道和结果查看。
       </p>
       <div className="mt-3">
         <Button asChild variant="secondary" size="sm">

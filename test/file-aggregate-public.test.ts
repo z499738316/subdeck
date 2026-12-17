@@ -116,6 +116,28 @@ function insertRawResource({ slug, name, kind, content, enabled = 1 }: InsertRaw
   return Number(result.lastInsertRowid);
 }
 
+function setUpdatedAt(table: 'resources' | 'aggregates', id: number, updatedAt: string) {
+  requireDb().prepare(`UPDATE ${table} SET updated_at = ? WHERE id = ?`).run(updatedAt, id);
+}
+
+async function createTimedResource(
+  name: string,
+  kind: string,
+  content: string,
+  updatedAt: string,
+): Promise<Resource> {
+  const resource = await createResource({ name, kind, content });
+  setUpdatedAt('resources', resource.id, updatedAt);
+  return resource;
+}
+
+function expectLastModified(response: HttpResult, iso: string, label: string) {
+  const header = response.headers['last-modified'];
+  assert.equal(header, new Date(iso).toUTCString(), label);
+  assert.ok(!String(header).includes('Invalid'), `${label} 非法日期`);
+  assert.match(String(header), /GMT$/, label);
+}
+
 const OPML_A = JSON.stringify({
   version: 1,
   title: '源 A',
@@ -599,4 +621,268 @@ test('错误 token/停用/未知路径不返回 301/302/401/403', async () => {
 
     assert.equal(response.headers['www-authenticate'], undefined, pathname);
   }
+});
+
+test('R27 OPML 多成员 Last-Modified：取参与成员最新 updatedAt（含晚于聚合），GET/HEAD/304 同头', async () => {
+  const older = await createTimedResource(
+    'R27-OPML-LEAK-SENTINEL-旧',
+    'opml',
+    OPML_A,
+    '2025-01-01T00:00:00.000Z',
+  );
+  const newer = await createTimedResource(
+    'R27-OPML-LEAK-SENTINEL-新',
+    'opml',
+    OPML_B,
+    '2025-06-15T12:34:56.789Z',
+  );
+  const aggregate = await createAggregate({
+    name: '文件聚合 OPML 成员最新时间',
+    kind: 'file',
+    config: { format: 'opml', resourceIds: [older.id, newer.id] },
+  });
+  setUpdatedAt('aggregates', aggregate.id, '2024-01-01T00:00:00.000Z');
+  const latest = '2025-06-15T12:34:56.789Z';
+  const get = expectPublicOk(
+    await publicRequest(aggregate.publicPath),
+    'application/xml',
+    'OPML 最新时间 GET',
+  );
+  expectLastModified(get, latest, 'OPML GET Last-Modified');
+  assert.ok(!JSON.stringify(get.headers).includes('R27-OPML-LEAK-SENTINEL'));
+  const head = await publicRequest(aggregate.publicPath, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(head.buffer.length, 0);
+  expectLastModified(head, latest, 'OPML HEAD Last-Modified');
+  const etag = get.headers.etag;
+  const notModified = await publicRequest(aggregate.publicPath, {
+    headers: { 'if-none-match': `W/${etag}` },
+  });
+  assert.equal(notModified.status, 304);
+  assert.equal(notModified.buffer.length, 0);
+  assert.equal(notModified.headers.etag, etag);
+  expectLastModified(notModified, latest, 'OPML 304 Last-Modified');
+  setUpdatedAt('aggregates', aggregate.id, '2030-01-01T00:00:00.000Z');
+  expectLastModified(
+    await publicRequest(aggregate.publicPath),
+    latest,
+    'OPML 聚合 updatedAt 更晚仍取成员最新值',
+  );
+});
+
+test('R27 raw 多成员 Last-Modified：取最新成员时间；GET/HEAD/304 同头', async () => {
+  const a = await createTimedResource('R27-raw-A', 'raw', 'alpha\n', '2025-02-03T04:05:06.000Z');
+  const b = await createTimedResource('R27-raw-B', 'raw', 'beta\n', '2025-08-09T10:11:12.999Z');
+  const aggregate = await createAggregate({
+    name: '文件聚合 raw 成员最新时间',
+    kind: 'file',
+    config: { format: 'raw', resourceIds: [a.id, b.id] },
+  });
+  setUpdatedAt('aggregates', aggregate.id, '2025-01-01T00:00:00.000Z');
+  const latest = '2025-08-09T10:11:12.999Z';
+  const get = expectPublicOk(
+    await publicRequest(aggregate.publicPath),
+    'text/plain',
+    'raw 最新时间 GET',
+  );
+  assert.equal(get.text, 'alpha\nbeta\n');
+  expectLastModified(get, latest, 'raw GET Last-Modified');
+  const head = await publicRequest(aggregate.publicPath, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(head.buffer.length, 0);
+  expectLastModified(head, latest, 'raw HEAD Last-Modified');
+  assert.equal(head.headers.etag, get.headers.etag);
+  const notModified = await publicRequest(aggregate.publicPath, {
+    headers: { 'if-none-match': get.headers.etag },
+  });
+  assert.equal(notModified.status, 304);
+  expectLastModified(notModified, latest, 'raw 304 Last-Modified');
+});
+
+test('R27 成员更新后 Last-Modified 随最新 updatedAt 变化（管理 API 更新资源）', async () => {
+  const resource = await createResource({
+    name: 'R27-update-raw',
+    kind: 'raw',
+    content: 'alpha',
+  });
+  setUpdatedAt('resources', resource.id, '2020-01-02T03:04:05.000Z');
+  const aggregate = await createAggregate({
+    name: '文件聚合 raw 成员更新',
+    kind: 'file',
+    config: { format: 'raw', resourceIds: [resource.id] },
+  });
+  setUpdatedAt('aggregates', aggregate.id, '2030-01-01T00:00:00.000Z');
+  const before = expectPublicOk(
+    await publicRequest(aggregate.publicPath),
+    'text/plain',
+    '成员更新前',
+  );
+  assert.equal(before.text, 'alpha');
+  expectLastModified(before, '2020-01-02T03:04:05.000Z', '成员更新前');
+  const detail = await requireInstance().request(`/api/v1/resources/${resource.id}`);
+  const updated = await requireInstance().request(`/api/v1/resources/${resource.id}`, {
+    method: 'PUT',
+    headers: { 'if-match': detail.headers.etag },
+    body: { name: 'R27-update-raw', content: 'alpha\nbeta' },
+  });
+  assert.equal(updated.status, 200, updated.text);
+  const row = requireDb().prepare('SELECT updated_at FROM resources WHERE id = ?').get(resource.id);
+  assert.ok(row, '资源行缺失');
+  const updatedAt = String((row as { updated_at?: unknown }).updated_at);
+  assert.ok(Date.parse(updatedAt) > Date.parse('2020-01-02T03:04:05.000Z'));
+  const after = expectPublicOk(
+    await publicRequest(aggregate.publicPath),
+    'text/plain',
+    '成员更新后',
+  );
+  assert.equal(after.text, 'alpha\nbeta');
+  expectLastModified(after, updatedAt, '成员更新后');
+  assert.notEqual(after.headers['last-modified'], before.headers['last-modified']);
+});
+
+test('R27 停用成员与 OPML 无效成员不参与 Last-Modified 取最新', async () => {
+  const keepRaw = await createTimedResource(
+    'R27-raw-keep',
+    'raw',
+    'keep\n',
+    '2021-01-01T00:00:00.000Z',
+  );
+  const disabledRaw = await createTimedResource(
+    'R27-raw-disabled',
+    'raw',
+    'drop\n',
+    '2024-04-04T00:00:00.000Z',
+  );
+  requireDb().prepare('UPDATE resources SET enabled = 0 WHERE id = ?').run(disabledRaw.id);
+  const rawAgg = await createAggregate({
+    name: '文件聚合 raw 停用排最新',
+    kind: 'file',
+    config: { format: 'raw', resourceIds: [keepRaw.id, disabledRaw.id] },
+  });
+  const rawRes = expectPublicOk(
+    await publicRequest(rawAgg.publicPath),
+    'text/plain',
+    'raw 停用排除',
+  );
+  assert.equal(rawRes.headers['x-subdeck-partial'], '1');
+  expectLastModified(rawRes, '2021-01-01T00:00:00.000Z', 'raw 停用排除');
+  const validOpml = await createTimedResource(
+    'R27-opml-valid',
+    'opml',
+    OPML_A,
+    '2021-05-05T00:00:00.000Z',
+  );
+  const invalidOpmlId = insertRawResource({
+    slug: 'r3-file-opml-invalid-lm',
+    name: 'R27-opml-invalid',
+    kind: 'opml',
+    content: '{bad',
+  });
+  setUpdatedAt('resources', invalidOpmlId, '2024-12-31T23:59:59.000Z');
+  const opmlAgg = await createAggregate({
+    name: '文件聚合 OPML 无效排最新',
+    kind: 'file',
+    config: { format: 'opml', resourceIds: [validOpml.id, invalidOpmlId] },
+  });
+  const opmlRes = expectPublicOk(
+    await publicRequest(opmlAgg.publicPath),
+    'application/xml',
+    'OPML 无效排除',
+  );
+  assert.equal(opmlRes.headers['x-subdeck-partial'], '1');
+  expectLastModified(opmlRes, '2021-05-05T00:00:00.000Z', 'OPML 无效排除');
+});
+
+test('R27 删除成员后 Last-Modified 回退剩余参与成员，保持 partial', async () => {
+  const keep = await createTimedResource(
+    'R27-delete-keep',
+    'raw',
+    'keep\n',
+    '2021-01-01T00:00:00.000Z',
+  );
+  const removed = await createTimedResource(
+    'R27-delete-removed',
+    'raw',
+    'gone\n',
+    '2025-05-05T00:00:00.000Z',
+  );
+  const aggregate = await createAggregate({
+    name: '文件聚合 删除成员时间',
+    kind: 'file',
+    config: { format: 'raw', resourceIds: [keep.id, removed.id] },
+  });
+  const detail = await requireInstance().request(`/api/v1/resources/${removed.id}`);
+  const deleted = await requireInstance().request(`/api/v1/resources/${removed.id}`, {
+    method: 'DELETE',
+    headers: { 'if-match': detail.headers.etag },
+  });
+  assert.equal(deleted.status, 204, deleted.text);
+  const response = expectPublicOk(
+    await publicRequest(aggregate.publicPath),
+    'text/plain',
+    '删除成员后',
+  );
+  assert.equal(response.text, 'keep\n');
+  assert.equal(response.headers['x-subdeck-partial'], '1');
+  expectLastModified(response, '2021-01-01T00:00:00.000Z', '删除成员排除');
+});
+
+test('R27 无有效成员时间戳回退聚合 updatedAt；两者均无效省略头；404/502 无头', async () => {
+  const resource = await createResource({
+    name: 'R27-fallback-raw',
+    kind: 'raw',
+    content: 'fallback\n',
+  });
+  setUpdatedAt('resources', resource.id, 'not-a-date');
+  const aggregate = await createAggregate({
+    name: '文件聚合 raw 回退聚合时间',
+    kind: 'file',
+    config: { format: 'raw', resourceIds: [resource.id] },
+  });
+  setUpdatedAt('aggregates', aggregate.id, '2024-07-08T09:10:11.000Z');
+  const response = expectPublicOk(
+    await publicRequest(aggregate.publicPath),
+    'text/plain',
+    '回退聚合时间',
+  );
+  expectLastModified(response, '2024-07-08T09:10:11.000Z', '无效成员时间回退聚合');
+  setUpdatedAt('resources', resource.id, '');
+  const emptyTs = expectPublicOk(
+    await publicRequest(aggregate.publicPath),
+    'text/plain',
+    '空成员时间回退聚合',
+  );
+  expectLastModified(emptyTs, '2024-07-08T09:10:11.000Z', '空成员时间回退聚合');
+  setUpdatedAt('aggregates', aggregate.id, '');
+  const omits = expectPublicOk(
+    await publicRequest(aggregate.publicPath),
+    'text/plain',
+    '无有效时间',
+  );
+  assert.equal(omits.headers['last-modified'], undefined, '无有效时间不得输出头');
+  assert.ok(!JSON.stringify(omits.headers).includes('Invalid'));
+  const brokenOpmlId = insertRawResource({
+    slug: 'r3-file-r27-broken',
+    name: 'R27 损坏 OPML',
+    kind: 'opml',
+    content: '',
+  });
+  setUpdatedAt('resources', brokenOpmlId, '2024-01-01T00:00:00.000Z');
+  const brokenAgg = await createAggregate({
+    name: '文件聚合 R27 502',
+    kind: 'file',
+    config: { format: 'opml', resourceIds: [brokenOpmlId] },
+  });
+  const failed = await publicRequest(brokenAgg.publicPath);
+  assert.equal(failed.status, 502, failed.text);
+  assert.equal(failed.text, 'File Aggregate Unavailable');
+  assert.equal(failed.headers['last-modified'], undefined, '502 不带 Last-Modified');
+  const detail = await requireInstance().request(`/api/v1/aggregates/${aggregate.id}`);
+  const disabled = await requireInstance().request(`/api/v1/aggregates/${aggregate.id}/enabled`, {
+    method: 'PUT',
+    headers: { 'if-match': detail.headers.etag },
+    body: { enabled: false },
+  });
+  assert.equal(disabled.status, 200, disabled.text);
+  expectNotFound(await publicRequest(aggregate.publicPath), 'R27 停用聚合 404');
 });

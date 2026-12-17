@@ -17,6 +17,7 @@ export interface ProbeResult {
 interface ProbeTcpOptions {
   timeoutMs?: number;
   deps?: Record<string, unknown>;
+  signal?: AbortSignal | null;
   [key: string]: unknown;
 }
 
@@ -38,6 +39,7 @@ interface ConnectInput {
   port: number;
   timeout: number;
   deps: Record<string, unknown>;
+  signal?: AbortSignal | null;
 }
 
 function nowMs(deps: Record<string, unknown> | null | undefined): number {
@@ -55,17 +57,29 @@ function failure(errorType: string): ProbeResult {
   };
 }
 
-function connectOnce({ address, port, timeout, deps }: ConnectInput): Promise<ProbeResult> {
+function connectOnce({
+  address,
+  port,
+  timeout,
+  deps,
+  signal = null,
+}: ConnectInput): Promise<ProbeResult> {
   return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve(failure('aborted'));
+      return;
+    }
     // 边界：注入 netConnect 为兼容 net.connect 的桩；base 直接调用真值注入。
     const connect = (deps.netConnect || net.connect) as NetConnectFn;
     const started = nowMs(deps);
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let socket: SocketLike | null = null;
+    const onAbort = (): void => finish(failure('aborted'));
     const finish = (value: ProbeResult): void => {
       if (settled) return;
       settled = true;
+      if (signal) signal.removeEventListener('abort', onAbort);
       if (timer) clearTimeout(timer);
       try {
         socket?.destroy();
@@ -74,6 +88,7 @@ function connectOnce({ address, port, timeout, deps }: ConnectInput): Promise<Pr
       }
       resolve(value);
     };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
     timer = setTimeout(() => finish(failure('timeout')), Math.max(1, timeout));
     if (typeof timer.unref === 'function') timer.unref();
     try {
@@ -105,13 +120,17 @@ export async function probeTcp(
   const opts = options as ProbeTcpOptions;
   const timeoutMs = opts.timeoutMs === undefined ? 10_000 : opts.timeoutMs;
   const deps = opts.deps || {};
+  const signal = opts.signal instanceof AbortSignal ? opts.signal : null;
+  if (signal?.aborted) return failure('aborted');
   const parsed = parseTcpTarget(target);
   if (!parsed.ok) return failure('invalid_target');
   const deadline = nowMs(deps) + timeoutMs;
   const resolved = await revalidateTarget('tcp', parsed.canonical, {
     resolver: deps.resolver,
     timeoutMs,
+    signal,
   });
+  if (signal?.aborted) return failure('aborted');
   if (!resolved.ok) return failure(resolved.errorType);
   const remaining = deadline - nowMs(deps);
   if (remaining <= 0) return failure('timeout');
@@ -120,5 +139,6 @@ export async function probeTcp(
     port: parsed.port,
     timeout: remaining,
     deps: { ...deps, family: resolved.addresses[0].family },
+    signal,
   });
 }

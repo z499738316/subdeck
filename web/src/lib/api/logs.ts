@@ -1,4 +1,5 @@
 import type {
+  AccessLogAttributionResponse,
   AccessLogQuery,
   AccessLogsResponse,
   AiSamplingConfigUpdate,
@@ -8,6 +9,8 @@ import type {
   AiSamplingConfigResponse,
   AiSamplingClearResponse,
   AiUsageExportQuery,
+  AiUsageKeysQuery,
+  AiUsageKeysResponse,
   AiUsageQuery,
   AiUsageResponse,
   AuditExportQuery,
@@ -30,6 +33,13 @@ export const logsApi = {
     request<TrafficResponse>('statsTraffic', { query: { ...params }, signal }),
   aiUsage: (params: AiUsageQuery = {}, signal?: AbortSignal) =>
     request<AiUsageResponse>('aiUsage', { query: { ...params }, signal }),
+  aiUsageKeys: (params: AiUsageKeysQuery = {}, signal?: AbortSignal) =>
+    request<AiUsageKeysResponse>('aiUsageKeys', { query: { ...params }, signal }),
+  accessLogAttribution: (id: number | string, signal?: AbortSignal) =>
+    request<AccessLogAttributionResponse>('accessLogAttribution', {
+      params: { id },
+      signal,
+    }),
   aiUsageExport: (params: AiUsageExportQuery = {}, signal?: AbortSignal) =>
     requestFile('aiUsageExport', { query: { ...params }, signal }, 'subdeck-ai-usage.csv'),
   samplingConfig: (signal?: AbortSignal) =>

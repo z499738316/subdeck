@@ -21,14 +21,14 @@ export function useSettings() {
 
 export function useResources() {
   return useQuery({
-    queryKey: queryKeys.resources,
-    queryFn: ({ signal }) => api.resources(signal),
+    queryKey: queryKeys.resourceList({ pageSize: 1 }),
+    queryFn: ({ signal }) => api.resources({ pageSize: 1 }, signal),
   });
 }
 
 export function useAggregates() {
   return useQuery({
     queryKey: queryKeys.aggregates,
-    queryFn: ({ signal }) => api.aggregates(signal),
+    queryFn: ({ signal }) => api.aggregates({ pageSize: 1 }, signal),
   });
 }

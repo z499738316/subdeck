@@ -18,6 +18,7 @@ export class NodeStatsParseError extends Error {
 
 const MAX_DEPTH = 32;
 const YIELD_EVERY = 256;
+export const MAX_YAML_INPUT_BYTES = 5 * 1024 * 1024;
 
 type Checkpoint = () => unknown | Promise<unknown>;
 
@@ -45,6 +46,10 @@ interface KeyValuePair {
 
 function fail(message: string): never {
   throw new NodeStatsParseError(message);
+}
+
+function assertSafeKey(key: string): void {
+  if (key === '__proto__' || key === 'constructor' || key === 'prototype') fail('非法键名');
 }
 
 function stripBom(text: string): string {
@@ -228,6 +233,7 @@ async function parseFlowKey(state: FlowState): Promise<string> {
 async function parseFlowMapping(state: FlowState, depth: number): Promise<Record<string, unknown>> {
   state.pos += 1;
   const result: Record<string, unknown> = {};
+  const seen = new Set<string>();
   for (;;) {
     skipSpaces(state);
     await tick(state);
@@ -236,6 +242,9 @@ async function parseFlowMapping(state: FlowState, depth: number): Promise<Record
       return result;
     }
     const key = await parseFlowKey(state);
+    assertSafeKey(key);
+    if (seen.has(key)) fail('映射键重复');
+    seen.add(key);
     skipSpaces(state);
     if (state.text[state.pos] !== ':') fail('流式映射缺少冒号');
     state.pos += 1;
@@ -305,6 +314,7 @@ async function assignPair(
   index: number,
   indent: number,
   state: ValueState,
+  depth: number,
 ): Promise<number> {
   if (pair.key === '<<') fail('合并键');
   if (pair.value !== '') {
@@ -313,7 +323,7 @@ async function assignPair(
   }
   const next = skipBlanks(lines, index);
   if (next < lines.length && lines[next].indent > indent) {
-    const parsed = await parseNode(lines, next, lines[next].indent, state, 0);
+    const parsed = await parseNode(lines, next, lines[next].indent, state, depth + 1);
     result[pair.key] = parsed.value;
     return parsed.next;
   }
@@ -327,10 +337,13 @@ async function parseMappingItem(
   indent: number,
   firstPair: KeyValuePair,
   state: ValueState,
+  depth: number,
 ): Promise<{ value: Record<string, unknown>; next: number }> {
   const result: Record<string, unknown> = {};
-  const current = await assignPair(result, firstPair, lines, index, indent, state);
-  return parseMappingInto(result, lines, current, indent, state);
+  assertSafeKey(firstPair.key);
+  const seen = new Set<string>([firstPair.key]);
+  const current = await assignPair(result, firstPair, lines, index, indent, state, depth);
+  return parseMappingInto(result, lines, current, indent, state, seen, depth);
 }
 
 async function parseMappingInto(
@@ -339,6 +352,8 @@ async function parseMappingInto(
   index: number,
   indent: number,
   state: ValueState,
+  seen: Set<string> = new Set<string>(),
+  depth = 0,
 ): Promise<{ value: Record<string, unknown>; next: number }> {
   let current = index;
   while (current < lines.length) {
@@ -348,7 +363,10 @@ async function parseMappingInto(
     if (isItem(line.content)) fail('映射中出现数组项');
     const pair = splitKeyValue(line.content);
     if (!pair) fail('映射行缺少键值');
-    current = await assignPair(result, pair, lines, current + 1, indent, state);
+    assertSafeKey(pair.key);
+    if (seen.has(pair.key)) fail('映射键重复');
+    seen.add(pair.key);
+    current = await assignPair(result, pair, lines, current + 1, indent, state, depth);
   }
   return { value: result, next: current };
 }
@@ -386,7 +404,14 @@ async function parseSequence(
     const pair = splitKeyValue(rest);
     if (!pair) fail('数组项不是映射');
     const virtualIndent = indent + (line.content.length - rest.length);
-    const parsed = await parseMappingItem(lines, current + 1, virtualIndent, pair, state);
+    const parsed = await parseMappingItem(
+      lines,
+      current + 1,
+      virtualIndent,
+      pair,
+      state,
+      depth + 1,
+    );
     items.push(parsed.value);
     current = parsed.next;
   }
@@ -404,7 +429,7 @@ async function parseNode(
   await tick(state);
   return isItem(lines[index].content)
     ? parseSequence(lines, index, indent, state, depth)
-    : parseMappingInto({}, lines, index, indent, state);
+    : parseMappingInto({}, lines, index, indent, state, new Set<string>(), depth);
 }
 
 async function parseValue(text: unknown, state: ValueState): Promise<unknown> {
@@ -421,7 +446,9 @@ export async function parseYamlProxies(
   text: unknown,
   { checkpoint }: { checkpoint?: Checkpoint } = {},
 ): Promise<unknown[]> {
-  const lines = toLines(text);
+  const source = String(text ?? '');
+  if (Buffer.byteLength(source, 'utf8') > MAX_YAML_INPUT_BYTES) fail('输入过大');
+  const lines = toLines(source);
   const state: ValueState = { steps: 0, checkpoint };
   let keyIndex = -1;
   for (let index = 0; index < lines.length; index += 1) {

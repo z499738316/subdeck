@@ -13,7 +13,7 @@ import { formatBytes, formatDateTime, formatNumber, formatPercent } from '@/lib/
 import { cn } from '@/lib/utils';
 import { accessKindLabel, rangeLabel, TRAFFIC_RANGES, type TrafficRange } from './logs-labels';
 import { useTraffic } from './logs-queries';
-import { enumParam, filterPatch, useLogsSearch } from './logs-url';
+import { filterPatch, useLogsSearch, useTabRangeCleanup } from './logs-url';
 import type { TrafficData, TrafficPoint, TrafficTarget } from './traffic-model';
 import { RangeChips } from './range-chips';
 
@@ -273,8 +273,9 @@ function TrafficDataView({ data }: { data: TrafficData }) {
 
 export function TrafficTab() {
   const { params, patch } = useLogsSearch();
-  const range = enumParam(params, 'range', TRAFFIC_RANGES, '24h');
-  const query = useTraffic(range);
+  const resolved = useTabRangeCleanup('traffic', params, patch);
+  const range = (resolved.range ?? '24h') as TrafficRange;
+  const query = useTraffic(range, resolved.owned);
   const onRange = (next: TrafficRange) =>
     patch(filterPatch({ range: next === '24h' ? null : next }));
 

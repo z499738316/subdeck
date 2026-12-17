@@ -14,7 +14,7 @@ import {
   toolInspectPageStructure,
   toolInspectSite,
 } from './tools/content.js';
-import { toolFetchRaw, toolFetchUrl, toolWebSearch } from './tools/fetch.js';
+import { toolFetchRaw, toolFetchUrl } from './tools/fetch.js';
 import {
   toolGetTvboxResource,
   toolListResources,
@@ -282,16 +282,6 @@ const TOOL_META: Record<string, ToolMeta> = {
       return `选择器 ${classes} 个 · 接口候选 ${count} 个${metaPick(result).truncated ? '（已截断）' : ''}`;
     },
   },
-  web_search: {
-    title: '网页搜索',
-    category: 'content',
-    risk: 'network',
-    scopes: ['read'],
-    label: () => '网页搜索',
-    describe: (value) => String(metaPick(value).query ?? ''),
-    summarize: (result) =>
-      `${metaPick(result).count ?? 0} 条结果${metaPick(result).cached ? '（缓存）' : ''}`,
-  },
   read_resource_content: {
     title: '读取资源内容',
     category: 'resource',
@@ -366,7 +356,6 @@ export const HANDLERS: Record<string, ToolHandler> = {
   get_app_help: toolGetAppHelp,
   fetch_raw: toolFetchRaw,
   inspect_page_structure: toolInspectPageStructure,
-  web_search: toolWebSearch,
   read_resource_content: toolReadResourceContent,
   validate_resource: toolValidateResource,
   test_tvbox_site: toolTestTvboxSite,

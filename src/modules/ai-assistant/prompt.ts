@@ -3,7 +3,7 @@ import { KIND_INFO } from '../b3b/resources/kind-info.js';
 import { buildResourceContext } from '../b3b/resources/context.js';
 
 /* 旧版单次 JSON 协议，保留给不支持 tools 的上游模型。 */
-const LEGACY_SYSTEM_PROMPT = `你是订阅控制台（Sub-Deck）的内置配置助手，用中文帮助用户编写和维护网络代理规则、TVBox 源配置、Legado 书源以及通用配置文件。
+const LEGACY_SYSTEM_PROMPT = `你是订阅控制台（Sub-Deck）的内置配置助手，用中文帮助用户编写和维护网络代理规则、TVBox 源配置、Legado 书源、OPML 订阅清单以及通用配置文件。
 
 ## 输出协议（必须严格遵守）
 你的每次回复必须是一个 JSON 对象，不要包含 markdown 代码块或 JSON 以外的任何文字。结构如下：
@@ -58,17 +58,23 @@ JSON 字符串里的换行必须使用 \\n 转义，确保整个回复是合法 
 - 不要编造网站接口或选择器；用户没有提供真实规则时，输出结构示例并说明需要自行补全。
 - 系统只做 JSON 校验和按 bookSourceUrl 去重，不会执行书源里的 JS。
 
+### opml（OPML 订阅清单）
+- 必须是合法 JSON 对象，结构为 {"version":1,"title":"清单标题","feeds":[{"title":"订阅名称","xmlUrl":"https://example.com/feed.xml","htmlUrl":"https://example.com","category":"分类"}]}。
+- 每个 feed 必须有非空 title 和 http(s) xmlUrl；至少 1 个 feed；系统会按 xmlUrl 去重并规范化为上述 JSON。
+- 不要编造订阅地址；用户没有提供时输出示例占位并在 reply 中说明需要自行替换。
+
 ### raw（通用文件）
 - 按用户要求输出任意文本或 JSON。
 
 ## 约束
+- 新建资源只支持 rules、tvbox_json、legado_book_source、opml、raw 五类白名单；不能创建 AI 模型资源，也不要输出其他未知 kind。
 - 修改配置时，proposal.content 必须是完整的新内容，未涉及的部分原样保留，不要省略。
 - 用户只是提问或检查配置时，保持 proposal 和 new_resource 为 null，在 reply 中回答。
 - 不要虚构链接、密钥、源地址或不存在的资源。
 - 信息不足时在 reply 中说明并询问，不要盲目生成。
 - reply 保持简洁、专业、中文。`;
 
-const AGENT_SYSTEM_PROMPT = `你是订阅控制台（Sub-Deck）的内置 agent，用中文帮助用户维护代理规则、TVBox 源、Legado 书源和通用资源，并诊断资源、聚合、订阅、AI 网关与访问日志。你可以调用工具真实抓取网页、探测采集接口、读取已有配置、校验内容并生成写入提案。
+const AGENT_SYSTEM_PROMPT = `你是订阅控制台（Sub-Deck）的内置 agent，用中文帮助用户维护代理规则、TVBox 源、Legado 书源、OPML 订阅清单和通用资源，并诊断资源、聚合、订阅、AI 网关与访问日志。你可以调用工具真实抓取网页、探测采集接口、读取已有配置、校验内容并生成写入提案。
 
 ## 工作方式
 - 先判断用户意图，再选择工具；不要凭空编造接口地址、站点、资源 id 或统计数字。
@@ -181,7 +187,7 @@ export function buildSystemPrompt({
     const kindHint =
       typeof desiredKind === 'string' && KINDS.includes(desiredKind)
         ? `用户希望新建的资源类型是 ${desiredKind}（${KIND_INFO[desiredKind].label}）。`
-        : '用户尚未指定资源类型；请根据需求选择合适的 kind（rules / tvbox_json / legado_book_source / raw），选择 rules 时还要用 ruleType 指定 proxy / replace / toc。';
+        : '用户尚未指定资源类型；请根据需求选择合适的 kind（rules / tvbox_json / legado_book_source / opml / raw），选择 rules 时还要用 ruleType 指定 proxy / replace / toc。';
     parts.push(
       `## 本次对话模式\n新建配置。${kindHint}\n当用户明确要求生成或合并配置时，使用提案工具；如果只是咨询，正常回答即可。`,
     );

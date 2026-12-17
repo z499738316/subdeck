@@ -46,6 +46,7 @@ const SERVICE_OPTION_KEYS = [
   'keyPath',
   'holidaysFetchForYear',
   'onRetentionChange',
+  'runRetentionCleanup',
   'aiTestTimeoutMs',
   'substoreBaseUrl',
   'substoreClient',
@@ -72,16 +73,18 @@ const SERVICE_OPTION_KEYS = [
   'b5aSamplingRandom',
   'b5aSamplingSink',
   'b5aSamplingStore',
+  'b5aTimeouts',
   'b5bClock',
   'b5bWebSocketImpl',
   'b5bSpawnImpl',
   'b5bEnv',
   'b5bToolAssertSafeUrl',
   'b5bHeartbeatMs',
+  'b5bStreamLimits',
   'backupAutoDeps',
 ];
 
-/** 组合根服务选项：37 个 SERVICE_OPTION_KEYS + authService，字段类型来自各域工厂 seam。 */
+/** 组合根服务选项：39 个 SERVICE_OPTION_KEYS + authService，字段类型来自各域工厂 seam。 */
 export interface RuntimeServiceOptions {
   db?: PlatformDatabase | null;
   dataDir?: string;
@@ -91,6 +94,7 @@ export interface RuntimeServiceOptions {
     Parameters<typeof createB3aServices>[0]
   >['holidaysFetchForYear'];
   onRetentionChange?: (() => void) | null;
+  runRetentionCleanup?: (() => { deleted?: number; error?: unknown }) | null;
   aiTestTimeoutMs?: number;
   substoreBaseUrl?: string;
   substoreClient?: SubstoreClientPort;
@@ -117,12 +121,14 @@ export interface RuntimeServiceOptions {
   b5aSamplingRandom?: (() => number) | null;
   b5aSamplingSink?: unknown;
   b5aSamplingStore?: unknown;
+  b5aTimeouts?: B5aAppOptions['b5aTimeouts'];
   b5bClock?: (() => number) | null;
   b5bWebSocketImpl?: B5bWebSocketPort;
   b5bSpawnImpl?: B5bSpawnPort;
   b5bEnv?: EnvPort | null;
   b5bToolAssertSafeUrl?: unknown;
   b5bHeartbeatMs?: number | null;
+  b5bStreamLimits?: unknown;
   backupAutoDeps?: unknown;
   [key: string]: unknown;
 }
@@ -135,6 +141,7 @@ function buildB3aRuntime(db: PlatformDatabase, options: RuntimeServiceOptions) {
     authService: options.authService,
     holidaysFetchForYear: options.holidaysFetchForYear,
     onRetentionChange: options.onRetentionChange,
+    runRetentionCleanup: options.runRetentionCleanup,
     aiTestTimeoutMs: options.aiTestTimeoutMs,
     patClock: options.patClock,
     staticRoot: options.staticRoot,
@@ -163,7 +170,11 @@ function buildB3bRuntime(
   });
 }
 
-function buildB3cRuntime(db: PlatformDatabase, options: RuntimeServiceOptions) {
+function buildB3cRuntime(
+  db: PlatformDatabase,
+  options: RuntimeServiceOptions,
+  reconcilePending?: (() => Promise<unknown>) | null,
+) {
   return createB3cServices({
     db,
     dataDir: options.dataDir,
@@ -178,6 +189,7 @@ function buildB3cRuntime(db: PlatformDatabase, options: RuntimeServiceOptions) {
     clock: options.b3cClock,
     dnsLookup: options.dnsLookup,
     timing: options.b3cTiming,
+    reconcilePending: reconcilePending ?? null,
   });
 }
 
@@ -224,6 +236,7 @@ interface CoreRuntimeOptions {
     Parameters<typeof createB3aServices>[0]
   >['holidaysFetchForYear'];
   onRetentionChange: (() => void) | null;
+  runRetentionCleanup: (() => { deleted?: number; error?: unknown }) | null;
   aiTestTimeoutMs: number;
   substoreBaseUrl: string;
   substoreClient: SubstoreClientPort;
@@ -246,6 +259,7 @@ function coreRuntimeOptions(options: RuntimeServiceOptions): CoreRuntimeOptions 
     patClock: options.patClock ?? Date.now,
     holidaysFetchForYear: options.holidaysFetchForYear ?? null,
     onRetentionChange: options.onRetentionChange ?? null,
+    runRetentionCleanup: options.runRetentionCleanup ?? null,
     aiTestTimeoutMs: options.aiTestTimeoutMs ?? 30000,
     substoreBaseUrl: options.substoreBaseUrl ?? '',
     substoreClient: options.substoreClient ?? null,
@@ -293,12 +307,14 @@ interface B5RuntimeOptions {
   b5aSamplingRandom: (() => number) | null;
   b5aSamplingSink: unknown;
   b5aSamplingStore: unknown;
+  b5aTimeouts: B5aAppOptions['b5aTimeouts'];
   b5bClock: (() => number) | null;
   b5bWebSocketImpl: B5bWebSocketPort | null;
   b5bSpawnImpl: B5bSpawnPort;
   b5bEnv: EnvPort | null;
   b5bToolAssertSafeUrl: unknown;
   b5bHeartbeatMs: number | null;
+  b5bStreamLimits: unknown;
 }
 
 function b5RuntimeOptions(options: RuntimeServiceOptions): B5RuntimeOptions {
@@ -309,12 +325,14 @@ function b5RuntimeOptions(options: RuntimeServiceOptions): B5RuntimeOptions {
     b5aSamplingRandom: options.b5aSamplingRandom ?? null,
     b5aSamplingSink: options.b5aSamplingSink ?? null,
     b5aSamplingStore: options.b5aSamplingStore ?? null,
+    b5aTimeouts: options.b5aTimeouts ?? null,
     b5bClock: options.b5bClock ?? null,
     b5bWebSocketImpl: options.b5bWebSocketImpl ?? null,
     b5bSpawnImpl: options.b5bSpawnImpl ?? null,
     b5bEnv: options.b5bEnv ?? options.b4Env ?? null,
     b5bToolAssertSafeUrl: options.b5bToolAssertSafeUrl ?? null,
     b5bHeartbeatMs: options.b5bHeartbeatMs ?? null,
+    b5bStreamLimits: options.b5bStreamLimits ?? null,
   };
 }
 
@@ -382,6 +400,7 @@ function buildB5bRuntimeFromOptions(
     WebSocketImpl: runtime.b5bWebSocketImpl,
     spawnImpl: runtime.b5bSpawnImpl,
     heartbeatMs: runtime.b5bHeartbeatMs ?? undefined,
+    streamLimits: runtime.b5bStreamLimits,
   });
 }
 
@@ -414,6 +433,7 @@ export function createRuntimeServices(options: RuntimeServiceOptions): RuntimeSe
     resolveResource: ((id: unknown) => b3b.aggregates.findPublicResource(id)) as Parameters<
       typeof createTvboxBuilder
     >[0]['resolveResource'],
+    now: runtime.b3bClock ?? Date.now,
   });
   const b6a = {
     publicContent: createPublicContent({
@@ -427,9 +447,10 @@ export function createRuntimeServices(options: RuntimeServiceOptions): RuntimeSe
       publicSubstore: b3b.aggregates.publicSubstore,
     }),
   };
+  const b3c = buildB3cRuntime(runtime.db, runtime, () => b3b.subscriptions.reconcilePending());
   return {
     ...b3a,
-    b3c: buildB3cRuntime(runtime.db, runtime),
+    b3c,
     b3b,
     b4,
     b5a,

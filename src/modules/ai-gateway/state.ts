@@ -26,12 +26,28 @@ function createCapacityState() {
     requests += 1;
     bytes += reservation;
     let released = false;
-    return function release() {
-      if (released) return;
-      released = true;
-      requests = Math.max(0, requests - 1);
-      bytes = Math.max(0, bytes - reservation);
-    };
+    let reserved = reservation;
+    const release = Object.assign(
+      function release() {
+        if (released) return;
+        released = true;
+        requests = Math.max(0, requests - 1);
+        bytes = Math.max(0, bytes - reserved);
+      },
+      {
+        adjust(nextBytes: unknown) {
+          if (released) return;
+          const number = Number(nextBytes);
+          const next =
+            Number.isFinite(number) && number > 0
+              ? Math.min(Math.ceil(number), MAX_ASR_BODY_BYTES)
+              : 0;
+          bytes = Math.max(0, bytes + next - reserved);
+          reserved = next;
+        },
+      },
+    );
+    return release;
   }
   return {
     acquire,

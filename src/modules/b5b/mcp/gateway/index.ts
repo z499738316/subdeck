@@ -24,6 +24,7 @@ export interface McpGatewayOptions {
   auditWriter?: AuditWriter | null;
   clock?: () => number;
   heartbeatMs?: unknown;
+  streamLimits?: unknown;
 }
 
 export function createMcpGateway({
@@ -35,6 +36,7 @@ export function createMcpGateway({
   auditWriter = null,
   clock = Date.now,
   heartbeatMs = undefined,
+  streamLimits = null,
 }: McpGatewayOptions = {}) {
   if (!admin) throw new Error('createMcpGateway 需要 admin');
   const state = createGatewayState();
@@ -65,6 +67,7 @@ export function createMcpGateway({
     resolveEndpoint,
     clock,
     ...(heartbeatMs === undefined ? {} : { heartbeatMs }),
+    ...(streamLimits === null || streamLimits === undefined ? {} : { streamLimits }),
   });
 
   return {

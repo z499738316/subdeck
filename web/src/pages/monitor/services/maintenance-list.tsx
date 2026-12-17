@@ -39,6 +39,8 @@ function WindowRow({
   onEnd: () => void;
   onDelete: () => void;
 }) {
+  const scopeLabel =
+    window.scopeLabel || scopeText(window.scopeType, window.scopeMonitorIds, window.scopeGroup);
   return (
     <article className="rounded-sm border border-border-soft bg-surface-sunken p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -51,9 +53,7 @@ function WindowRow({
               {maintenanceStatusLabel(window.status)}
             </StatusChip>
           </div>
-          <p className="mt-1 text-meta text-muted">
-            范围：{scopeText(window.scopeType, window.scopeMonitorIds, window.scopeGroup)}
-          </p>
+          <p className="mt-1 text-meta text-muted">范围：{scopeLabel}</p>
           <p className="mt-0.5 text-meta text-muted">
             {formatDateTime(window.startsAt)} – {formatDateTime(window.endsAt)}
           </p>
@@ -172,7 +172,7 @@ export function MaintenanceWindowList({
     return (
       <EmptyState
         title="还没有维护窗口"
-        description="计划维护时创建窗口；期间不发送服务离线通知。"
+        description="计划维护时创建窗口；期间不发送离线、恢复与证书通知。"
         primary={
           <Button variant="primary" size="sm" onClick={onCreate}>
             新建维护窗口
@@ -186,6 +186,7 @@ export function MaintenanceWindowList({
     <div className="flex flex-col gap-2">
       <WindowSections groups={groups} onEdit={onEdit} onEnd={onEnd} onDelete={onDelete} />
       <p className="text-hint text-dim">多个窗口重叠时，任一覆盖即处于维护中。</p>
+      <p className="text-hint text-dim">结束时仍离线只补发一次离线通知，投递失败稍后重试。</p>
     </div>
   );
 }

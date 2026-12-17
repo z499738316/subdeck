@@ -1,13 +1,8 @@
 import * as React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { CodeEditor } from '@/components/common/code-editor';
-import { CopyButton } from '@/components/common/copy-button';
-import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   Dialog,
   DialogBody,
@@ -17,28 +12,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { FormField } from '@/components/common/form-field';
 import type { ResourceView } from '@/lib/contracts/generated';
-import type { RuleFormatPreviewResponse } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
+import { aggregateErrorDescription } from '@/lib/aggregate-error-copy';
 import { queryKeys } from '@/lib/query-keys';
-import { downloadText, extensionForRuleFormat } from './editor/editor-utils';
-
-type RuleFormatId = 'mihomo-text' | 'mihomo-yaml' | 'sing-box' | 'adguard';
-
-const FORMATS: { id: RuleFormatId; label: string }[] = [
-  { id: 'mihomo-text', label: 'mihomo 文本' },
-  { id: 'mihomo-yaml', label: 'mihomo YAML' },
-  { id: 'sing-box', label: 'sing-box' },
-  { id: 'adguard', label: 'AdGuard DNS' },
-];
-
-function languageFor(format: RuleFormatId): 'json' | 'yaml' | 'text' {
-  if (format === 'sing-box') return 'json';
-  if (format === 'mihomo-yaml') return 'yaml';
-  return 'text';
-}
+import { AdguardStrategyField, RuleFormatResult, RuleFormatTabs } from './rule-format-preview';
+import {
+  DEFAULT_ADGUARD_STRATEGY,
+  normalizeAdguardStrategy,
+  ruleFormatBaseName,
+  type RuleFormatId,
+} from './rule-format-preview-model';
 
 export function RuleFormatDialog({
   open,
@@ -50,7 +34,9 @@ export function RuleFormatDialog({
   resource: ResourceView;
 }) {
   const [format, setFormat] = React.useState<RuleFormatId>('mihomo-text');
-  const [strategy, setStrategy] = React.useState('REJECT');
+  const [strategy, setStrategy] = React.useState(DEFAULT_ADGUARD_STRATEGY);
+  const normalizedStrategy = normalizeAdguardStrategy(strategy);
+  const requestStrategy = format === 'adguard' ? normalizedStrategy : undefined;
   const preview = useQuery({
     queryKey: queryKeys.ruleFormatPreview({
       resourceId: resource.id,
@@ -61,11 +47,10 @@ export function RuleFormatDialog({
       api.ruleFormatPreview({
         resourceId: resource.id,
         format,
-        strategy: format === 'adguard' ? strategy : undefined,
+        ...(requestStrategy ? { strategy: requestStrategy } : {}),
       }),
     enabled: open,
   });
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent size="xl" className="max-w-[1080px]" data-testid="dialog-rule-format">
@@ -75,7 +60,7 @@ export function RuleFormatDialog({
             预览转换结果；资源不提供公开链接，发布请在聚合页创建。
           </DialogDescription>
         </DialogHeader>
-        <DialogBody className="flex min-h-0 flex-col gap-3">
+        <DialogBody className="flex min-h-0 min-w-0 flex-col gap-3">
           <FormatOptions
             format={format}
             onFormat={setFormat}
@@ -83,7 +68,12 @@ export function RuleFormatDialog({
             onStrategy={setStrategy}
             enabled={resource.enabled === true}
           />
-          <PreviewBody preview={preview} format={format} resource={resource} />
+          <PreviewBody
+            preview={preview}
+            format={format}
+            resource={resource}
+            normalizedStrategy={normalizedStrategy}
+          />
         </DialogBody>
         <DialogFooter>
           <Button variant="secondary" onClick={() => onOpenChange(false)}>
@@ -110,29 +100,14 @@ function FormatOptions({
 }) {
   return (
     <>
-      <Tabs value={format} onValueChange={(value) => onFormat(value as RuleFormatId)}>
-        <TabsList aria-label="规则格式">
-          {FORMATS.map((item) => (
-            <TabsTrigger key={item.id} value={item.id}>
-              {item.label}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-      </Tabs>
+      <RuleFormatTabs value={format} onValueChange={onFormat} ariaLabel="规则格式" />
       {enabled ? null : (
         <p className="rounded-sm border border-warn/50 bg-warn-soft px-3 py-2 text-meta text-warn">
           资源停用；预览和下载仍可用。
         </p>
       )}
       {format === 'adguard' ? (
-        <FormField label="AdGuard 策略" hint="默认 REJECT，可填 REFUSED 或自定义策略。">
-          <Input
-            value={strategy}
-            maxLength={80}
-            onChange={(event) => onStrategy(event.target.value)}
-            data-testid="field-adguard-strategy"
-          />
-        </FormField>
+        <AdguardStrategyField value={strategy} onChange={onStrategy} />
       ) : null}
     </>
   );
@@ -142,85 +117,33 @@ function PreviewBody({
   preview,
   format,
   resource,
+  normalizedStrategy,
 }: {
   preview: ReturnType<typeof useQuery<Awaited<ReturnType<typeof api.ruleFormatPreview>>>>;
   format: RuleFormatId;
   resource: ResourceView;
+  normalizedStrategy: string;
 }) {
-  if (preview.isPending) return <LoadingState variant="table" rows={8} />;
-  if (preview.isError)
-    return <ErrorState error={preview.error} compact onRetry={() => void preview.refetch()} />;
+  if (preview.isPending) return <LoadingState variant="table" rows={6} label="正在生成预览" />;
+  if (preview.isError) {
+    return (
+      <ErrorState
+        title="预览失败"
+        message={aggregateErrorDescription(preview.error, 'preview')}
+        compact
+        onRetry={() => void preview.refetch()}
+      />
+    );
+  }
   const data = preview.data.data;
-  const content = data.content || '';
-  const ext = extensionForRuleFormat(format);
   return (
-    <>
-      <PreviewStats data={data} />
-      {content ? (
-        <div className="flex min-h-[260px] flex-1 flex-col gap-2">
-          <CodeEditor
-            language={languageFor(format)}
-            value={content}
-            readOnly
-            height="min(46dvh, 440px)"
-            ariaLabel={`${format} 预览`}
-          />
-          <div className="flex flex-wrap gap-1.5">
-            <CopyButton value={content} label="复制内容" variant="secondary" />
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() =>
-                downloadText(`${resource.slug || resource.name || 'resource'}.${ext}`, content)
-              }
-            >
-              <Download aria-hidden className="size-3.5" />
-              下载 {ext}
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <EmptyState compact title="转换结果为空" description="当前资源没有可转换的规则行。" />
-      )}
-      <SkippedList skipped={data.skipped} />
-    </>
-  );
-}
-
-function PreviewStats({ data }: { data: RuleFormatPreviewResponse['data'] }) {
-  return (
-    <div className="flex flex-wrap items-center gap-2 text-meta">
-      <span className="rounded-xs border border-border-soft bg-surface-sunken px-2 py-1 text-text-soft">
-        已转换 <strong className="font-mono text-text">{data.stats?.converted ?? 0}</strong>
-      </span>
-      <span className="rounded-xs border border-border-soft bg-surface-sunken px-2 py-1 text-text-soft">
-        跳过 <strong className="font-mono text-text">{data.stats?.skipped ?? 0}</strong>
-      </span>
-      <span className="rounded-xs border border-border-soft bg-surface-sunken px-2 py-1 text-muted">
-        总计 {data.stats?.total ?? 0}
-      </span>
-      {data.contentType ? <span className="text-dim">{data.contentType}</span> : null}
-    </div>
-  );
-}
-
-function SkippedList({ skipped }: { skipped?: RuleFormatPreviewResponse['data']['skipped'] }) {
-  if (!skipped?.length) return null;
-  return (
-    <div className="rounded-sm border border-warn/40 bg-warn-soft">
-      <div className="border-b border-warn/30 px-3 py-1.5 text-meta font-medium text-warn">
-        跳过行{' '}
-        {skipped.length > 200 ? `（显示前 200 / 共 ${skipped.length}）` : `（${skipped.length}）`}
-      </div>
-      <ul className="max-h-32 overflow-y-auto px-3 py-1.5 font-mono text-meta text-text-soft">
-        {skipped.slice(0, 200).map((item, index) => (
-          <li key={`${item.line ?? index}-${index}`} className="truncate">
-            {item.reason || '无法转换'}
-            {item.source ? ` · ${item.source}` : ''}
-            {item.line ? ` · ${item.line}` : ''}
-          </li>
-        ))}
-      </ul>
-    </div>
+    <RuleFormatResult
+      data={data}
+      format={format}
+      baseName={ruleFormatBaseName(resource.slug, resource.name, 'resource')}
+      fallbackBase="resource"
+      fallbackStrategy={normalizedStrategy}
+      scope="resource"
+    />
   );
 }

@@ -304,8 +304,7 @@ test('公开页：24 小时内计划维护显示，超过 24 小时与已过期�
   assert.equal(page.payload.includes('很久以后'), false);
 });
 
-test('指定服务被删除：按当前成员求交，全部删除保留窗口但无效果，编辑需重选范围', async (t) => {
-  const ctx = await start(t);
+async function setupDeletedScopeWindow(ctx: AppContext) {
   const a = await createMonitor(ctx, 'A', 'g1');
   const b = await createMonitor(ctx, 'B', 'g2');
   const created = await ctx.request('POST', '/api/v1/monitor-maintenance-windows', {
@@ -317,13 +316,17 @@ test('指定服务被删除：按当前成员求交，全部删除保留窗口�
       endsAt: iso(3_600_000),
     },
   });
-  const id = json(created).data.id;
+  assert.equal(created.statusCode, 201, created.payload);
   assert.equal(json(created).data.scopeLabel, '2 个服务');
+  return { a, b, id: json(created).data.id as number };
+}
 
-  // 删除 A：窗口保留；范围按当前成员求交为 1 个服务。
+test('指定服务被删除：按当前成员求交，编辑剔除已删 ID；显式清空/不存在 ID 仍 422', async (t) => {
+  const ctx = await start(t);
+  const { a, b, id } = await setupDeletedScopeWindow(ctx);
   const delA = await ctx.request('DELETE', `/api/v1/monitors/${a}?confirmName=A`);
   assert.equal(delA.statusCode, 204, delA.payload);
-  let list = json(await ctx.request('GET', '/api/v1/monitor-maintenance-windows')).data;
+  const list = json(await ctx.request('GET', '/api/v1/monitor-maintenance-windows')).data;
   assert.equal(list.find((item: WindowView) => item.id === id).scopeLabel, '1 个服务');
   assert.deepEqual(
     list.find((item: WindowView) => item.id === id).scopeMonitorIds,
@@ -331,30 +334,58 @@ test('指定服务被删除：按当前成员求交，全部删除保留窗口�
     '保留原 id 供追溯',
   );
 
-  // 仅编辑标题（不提交范围）→ 422 要求显式重新选择范围。
   const titleOnly = await ctx.request('PUT', `/api/v1/monitor-maintenance-windows/${id}`, {
     body: { title: '改名' },
   });
-  assert.equal(titleOnly.statusCode, 422, titleOnly.payload);
-  assert.ok(
-    json(titleOnly).error.fieldErrors.some(
-      (item: { path: string }) => item.path === 'body.scopeMonitorIds',
+  assert.equal(titleOnly.statusCode, 200, titleOnly.payload);
+  assert.equal(json(titleOnly).data.scopeLabel, '1 个服务');
+  assert.deepEqual(json(titleOnly).data.scopeMonitorIds, [b]);
+  assert.deepEqual(
+    JSON.parse(
+      String(
+        requireRow(ctx, 'SELECT scope_monitor_ids FROM monitor_maintenance_windows')
+          .scope_monitor_ids,
+      ),
     ),
-    titleOnly.payload,
+    [b],
   );
+  const cleared = await ctx.request('PUT', `/api/v1/monitor-maintenance-windows/${id}`, {
+    body: { title: '清空', scopeType: 'monitors', scopeMonitorIds: [] },
+  });
+  assert.equal(cleared.statusCode, 422, cleared.payload);
+  const ghost = await ctx.request('PUT', `/api/v1/monitor-maintenance-windows/${id}`, {
+    body: { title: '幽灵', scopeType: 'monitors', scopeMonitorIds: [99999] },
+  });
+  assert.equal(ghost.statusCode, 422, ghost.payload);
+  assert.ok(
+    json(ghost).error.fieldErrors.some(
+      (item: { path: string; message: string }) =>
+        item.path === 'body.scopeMonitorIds' && item.message.includes('服务不存在'),
+    ),
+  );
+});
 
-  // 删除 B：窗口记录保留但无效果，范围显示不可用。
+test('全部关联删除：可保存其他字段且范围保持不可用不扩大；显式重选恢复', async (t) => {
+  const ctx = await start(t);
+  const { a, b, id } = await setupDeletedScopeWindow(ctx);
+  const delA = await ctx.request('DELETE', `/api/v1/monitors/${a}?confirmName=A`);
+  assert.equal(delA.statusCode, 204, delA.payload);
   const delB = await ctx.request('DELETE', `/api/v1/monitors/${b}?confirmName=B`);
   assert.equal(delB.statusCode, 204, delB.payload);
-  list = json(await ctx.request('GET', '/api/v1/monitor-maintenance-windows')).data;
+  const list = json(await ctx.request('GET', '/api/v1/monitor-maintenance-windows')).data;
   assert.equal(list.length, 1);
   assert.equal(list[0].scopeLabel, '指定服务（不可用）');
+  const titleAgain = await ctx.request('PUT', `/api/v1/monitor-maintenance-windows/${id}`, {
+    body: { title: '再改名' },
+  });
+  assert.equal(titleAgain.statusCode, 200, titleAgain.payload);
+  assert.equal(json(titleAgain).data.scopeType, 'monitors');
+  assert.deepEqual(json(titleAgain).data.scopeMonitorIds, []);
+  assert.equal(json(titleAgain).data.scopeLabel, '指定服务（不可用）');
   assert.equal(
     Number(requireRow(ctx, 'SELECT COUNT(*) AS n FROM monitor_maintenance_windows').n),
     1,
   );
-
-  // 显式选择新范围后可编辑。
   const c = await createMonitor(ctx, 'C', 'g3');
   const resaved = await ctx.request('PUT', `/api/v1/monitor-maintenance-windows/${id}`, {
     body: { title: '改名', scopeType: 'monitors', scopeMonitorIds: [c] },

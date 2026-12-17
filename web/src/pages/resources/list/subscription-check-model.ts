@@ -34,6 +34,7 @@ export interface SubscriptionCheckView {
   name: string;
   displayName: string;
   source: string;
+  mergeSources: '' | 'localFirst' | 'remoteFirst';
   host: string;
   enabled: boolean;
   noFlow: boolean;
@@ -48,11 +49,21 @@ export interface SubscriptionCheckView {
   latest: SubscriptionLatestView | null;
 }
 
+export interface SubscriptionChecksPagination {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+
 export interface SubscriptionChecksView {
   engineReady: boolean;
   items: SubscriptionCheckView[];
+  pagination: SubscriptionChecksPagination;
   summary: {
     total: number;
+    /** 服务端全量启用订阅数；缺失为 null（UI 显示 —/统计不可用）。 */
+    enabled: number | null;
     ok: number;
     failed: number;
     unknown: number;
@@ -94,11 +105,26 @@ export function normalizeSubscriptionChecks(
 ): SubscriptionChecksView {
   const meta = response.meta;
   const summary = meta.summary;
+  const rawPagination = response.pagination as
+    Partial<NonNullable<SubscriptionOverviewResponse['pagination']>> | null | undefined;
   return {
     engineReady: bool(meta.engineReady),
     items: response.data.map(itemOf),
+    pagination: {
+      page: num(rawPagination?.page) || 1,
+      pageSize: num(rawPagination?.pageSize) || 50,
+      total:
+        typeof rawPagination?.total === 'number' && Number.isFinite(rawPagination.total)
+          ? rawPagination.total
+          : response.data.length,
+      totalPages:
+        typeof rawPagination?.totalPages === 'number' && Number.isFinite(rawPagination.totalPages)
+          ? Math.max(1, rawPagination.totalPages)
+          : 1,
+    },
     summary: {
       total: num(summary.total),
+      enabled: numOrNull(summary.enabled),
       ok: num(summary.ok),
       failed: num(summary.failed),
       unknown: num(summary.unknown),
@@ -123,11 +149,16 @@ function itemOf(raw: unknown): SubscriptionCheckView {
   const attention = recordOf(record.attention);
   const ttfb = recordOf(record.ttfb);
   const latest = record.latest ? latestOf(record.latest) : null;
+  const mergeSources: SubscriptionCheckView['mergeSources'] =
+    record.mergeSources === 'localFirst' || record.mergeSources === 'remoteFirst'
+      ? record.mergeSources
+      : '';
   return {
     id: str(record.subscriptionId) || str(record.id),
     name: str(record.name),
     displayName: str(record.displayName) || str(record.name),
     source: str(record.source),
+    mergeSources,
     host: str(record.host),
     enabled: record.enabled !== false,
     noFlow: bool(record.noFlow),

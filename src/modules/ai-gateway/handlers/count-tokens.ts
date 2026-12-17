@@ -9,9 +9,15 @@ import type {
   AiModelRow,
 } from '../../../types/ai.js';
 import { activeAbortTracker, markCandidateSelected } from '../abort-tracker.js';
+import {
+  markAttributionAttemptFailed,
+  planAttributionCandidates,
+  recordAttributionSkipped,
+  skipAttributionCandidate,
+} from '../attribution-tracker.js';
 import { COUNT_TOKENS_TIMEOUT_MS } from '../constants.js';
 import { AiUpstreamError, sendAnthropicError } from '../errors.js';
-import { fetchAiUpstream, readResponseText } from '../http.js';
+import { fetchAiUpstream, readResponseText, runtimeTimeout } from '../http.js';
 import { captureUpstreamRequestId, createUsageMetrics, reportUsage } from '../protocol/metrics.js';
 import { validateAnthropicMessagesBody } from '../protocol/validate.js';
 import { withDefaultThinkingDisabled } from '../protocol/thinking.js';
@@ -25,14 +31,33 @@ import { normalizeAiAuthMode } from '../../../shared/ai/protocol/index.js';
 type HandlerResponse = Parameters<typeof sendAnthropicError>[0];
 type CountTokensBody = AiAnthropicRequest & { thinking?: unknown } & Record<string, unknown>;
 
-type UpstreamKeyEntryLike = { key: string; id?: unknown; name?: unknown };
+type UpstreamKeyEntryLike = {
+  key: string;
+  id?: unknown;
+  name?: unknown;
+  mask?: unknown;
+  key_prefix?: unknown;
+};
 interface CountTokensRuntime {
   lookupResource: unknown;
   readThinking: (() => unknown) | null;
   fetchImpl: Parameters<typeof fetchAiUpstream>[0]['fetchImpl'];
   selectUpstreamKeys(resource: unknown): ReadonlyArray<UpstreamKeyEntryLike>;
-  state: Record<string, (resourceId: unknown) => unknown>;
+  assertAggregateBudget?: (aggregate: unknown) => void;
+  markUpstreamKeyFailure?: (resourceId: unknown, keyEntry: unknown, status: unknown) => void;
+  markUpstreamKeySuccess?: (resourceId: unknown, keyEntry: unknown) => void;
+  state: Record<string, (...args: unknown[]) => unknown>;
 }
+
+interface CountTokensKeyAttempt {
+  apiKey: string;
+  keyInfo: { id: number; name: string; ordinal: number; prefix: string };
+  keyEntry: UpstreamKeyEntryLike | null;
+}
+
+const COUNT_TOKENS_MAX_KEYS = 3;
+type CountTokensKeyOutcome = 'success' | 'retry' | 'retry_timeout' | 'stop';
+
 interface CountTokensCandidate {
   resource: { id: number; ai: AiModelResource };
   row: AiModelRow;
@@ -58,9 +83,10 @@ interface FetchCountTokensOptions extends Pick<
 > {
   ai: AiModelResource;
   apiKey: string | null | undefined;
-  keyInfo: { id: number; name: string };
+  keyInfo: { id: number; name: string; ordinal: number; prefix: string };
   countBody: ReturnType<typeof buildCountTokensBody>;
   endpoint: AiEndpointConfig;
+  timeoutMs: number;
 }
 type BuildChatCandidatesSeam = (
   aggregate: unknown,
@@ -126,14 +152,22 @@ function collectCountTokensCandidates(
       inbound: 'anthropic',
       lookupResource: runtime.lookupResource,
       state: runtime.state,
+      onSkipped: (entry: unknown, reason: string) =>
+        recordAttributionSkipped(entry, reason, { clientModel: body?.model }),
     });
   } catch {
     // 聚合暂时没有可用目标时仍返回本地估算。
     return [];
   }
-  return candidates.filter((candidate) =>
-    findEndpointByTypes(candidate.resource.ai, ['anthropic'], candidate.row),
+  const selected = candidates.filter((candidate) =>
+    Boolean(findEndpointByTypes(candidate.resource.ai, ['anthropic'], candidate.row)),
   );
+  for (const candidate of candidates) {
+    if (selected.includes(candidate)) continue;
+    recordAttributionSkipped(candidate, 'no_endpoint', { clientModel: body?.model });
+  }
+  planAttributionCandidates(selected, { clientModel: body?.model });
+  return selected;
 }
 
 /** 发起 count_tokens 上游请求；被 thinking.disabled 拒绝时去字段重试一次。 */
@@ -146,6 +180,7 @@ async function fetchCountTokens({
   signal,
   endpoint,
   runtime,
+  timeoutMs,
 }: FetchCountTokensOptions) {
   const fetchCount = (requestBody: unknown) =>
     fetchAiUpstream({
@@ -155,7 +190,7 @@ async function fetchCountTokens({
       stream: false,
       clientHeaders,
       signal,
-      timeoutMs: COUNT_TOKENS_TIMEOUT_MS,
+      timeoutMs,
       endpointPath: buildCountTokensEndpointPath(endpoint),
       // count_tokens 始终携带请求体，方法固定 POST，不跟随端点配置的 GET。
       method: 'POST',
@@ -179,10 +214,9 @@ async function readCountTokensResponse(
   metrics: ReturnType<typeof createUsageMetrics>,
   resourceId: unknown,
   runtime: CountTokensRuntime,
+  timeoutMs: number,
 ) {
-  const text = await readResponseText(response, undefined, {
-    timeoutMs: COUNT_TOKENS_TIMEOUT_MS,
-  });
+  const text = await readResponseText(response, undefined, { timeoutMs });
   metrics.markFirstByte();
   captureUpstreamRequestId(response, metrics);
   let data: unknown;
@@ -250,22 +284,41 @@ function finishCountTokens({
   sendCountTokensResult(res, inputTokens);
 }
 
-/** 取第一个启用密钥及日志标识；没有可用密钥返回 null。 */
-function resolveCountTokensKey(
+/** 按顺序取启用且未冷却密钥（最多 3 把）；auth=none 返回单个无密钥尝试。 */
+function resolveCountTokensKeys(
   resource: { ai?: AiModelResource | null },
   runtime: CountTokensRuntime,
-) {
+): CountTokensKeyAttempt[] {
   if (normalizeAiAuthMode(resource.ai?.auth) === 'none') {
-    return { apiKey: '', keyInfo: { id: 0, name: '' } };
+    return [{ apiKey: '', keyInfo: { id: 0, name: '', ordinal: 0, prefix: '' }, keyEntry: null }];
   }
   try {
-    const entries = runtime.selectUpstreamKeys(resource);
-    if (!entries.length) return null;
-    const entry = entries[0];
-    return { apiKey: entry.key, keyInfo: { id: Number(entry.id), name: String(entry.name || '') } };
+    return runtime
+      .selectUpstreamKeys(resource)
+      .slice(0, COUNT_TOKENS_MAX_KEYS)
+      .map((entry, index) => ({
+        apiKey: entry.key,
+        keyInfo: {
+          id: Number(entry.id),
+          name: String(entry.name || ''),
+          ordinal: index + 1,
+          prefix: String(entry.mask || entry.key_prefix || ''),
+        },
+        keyEntry: entry,
+      }));
   } catch {
-    return null;
+    return [];
   }
+}
+
+/** 单把密钥失败是否切换下一把，以及传给冷却记录的 upstream 状态。 */
+function keyFailureCooldownStatus(err: unknown): number | null {
+  if (!(err instanceof AiUpstreamError)) return null;
+  const upstream = Number(err.upstreamStatus) || 0;
+  if (upstream === 401 || upstream === 403 || upstream === 429) return upstream;
+  if (upstream === 408 || upstream >= 500) return upstream;
+  if (upstream === 0 && err.retryable !== false) return 0;
+  return null;
 }
 
 /** 尝试一个目标；返回 true 表示已写出响应，false 表示换下一个候选。 */
@@ -292,64 +345,108 @@ function markCountTokenCandidate(
   });
 }
 
-async function tryCountTokensResource(
+async function tryCountTokensKey(
   candidate: CountTokensCandidate,
   context: CountTokensContext,
-) {
-  const {
-    res,
-    body,
-    clientHeaders,
-    signal,
-    metrics,
-    onUpstream,
-    onUsage,
-    candidateIndex,
-    runtime,
-  } = context;
+  attempt: CountTokensKeyAttempt,
+  {
+    endpoint,
+    countBody,
+    mapping,
+    timeoutMs,
+  }: {
+    endpoint: AiEndpointConfig;
+    countBody: ReturnType<typeof buildCountTokensBody>;
+    mapping: string;
+    timeoutMs: number;
+  },
+): Promise<CountTokensKeyOutcome> {
+  const { res, clientHeaders, signal, metrics, onUpstream, onUsage, runtime } = context;
   const { resource, row } = candidate;
-  const key = resolveCountTokensKey(resource, runtime);
-  if (!key) return false;
-  const { apiKey, keyInfo } = key;
-  const ai = resource.ai;
-  const endpoint = findEndpointByTypes(ai, ['anthropic'], row);
-  if (!endpoint) return false;
-  const mapping = matchedMappingOf(row, body?.model);
-  const countBody = buildCountTokensBody(body, ai, row.model, runtime.readThinking);
-  // 候选即将发请求：先补 model/资源/目标归属；count_tokens 沿用 messages 入口不写端点类型。
-  markCountTokenCandidate(candidate, { candidateIndex, mapping, endpoint });
   try {
     const response = await fetchCountTokens({
-      ai,
-      apiKey,
-      keyInfo,
+      ai: resource.ai,
+      apiKey: attempt.apiKey,
+      keyInfo: attempt.keyInfo,
       countBody,
       clientHeaders,
       signal,
       endpoint,
       runtime,
+      timeoutMs,
     });
-    const inputTokens = await readCountTokensResponse(response, metrics, resource.id, runtime);
-    if (inputTokens === null) return false;
-    finishCountTokens({
-      res,
-      resource,
-      row,
-      mapping,
-      inputTokens,
+    const inputTokens = await readCountTokensResponse(
+      response,
       metrics,
-      onUpstream,
-      onUsage,
-    });
-    return true;
+      resource.id,
+      runtime,
+      timeoutMs,
+    );
+    if (inputTokens === null) return 'stop';
+    if (attempt.keyEntry) runtime.markUpstreamKeySuccess?.(resource.id, attempt.keyEntry);
+    finishCountTokens({ res, resource, row, mapping, inputTokens, metrics, onUpstream, onUsage });
+    return 'success';
   } catch (err) {
+    markAttributionAttemptFailed(err, { aborted: Boolean(signal?.aborted) });
     if (signal?.aborted) throw err;
-    if (countTokensUnsupportedByError(err)) {
-      runtime.state.markCountTokensUnsupported(resource.id);
+    const isTimeout = err instanceof AiUpstreamError && err.status === 504;
+    const unsupported = countTokensUnsupportedByError(err);
+    const cooldownStatus = keyFailureCooldownStatus(err);
+    if (cooldownStatus !== null && attempt.keyEntry) {
+      runtime.markUpstreamKeyFailure?.(resource.id, attempt.keyEntry, cooldownStatus);
     }
-    // 单个上游失败不影响其他候选，全部失败时回退本地估算。
+    if (isTimeout) return 'retry_timeout';
+    if (unsupported) {
+      runtime.state.markCountTokensUnsupported(resource.id);
+      return 'stop';
+    }
+    if (cooldownStatus !== null) return 'retry';
+    return 'stop';
+  }
+}
+
+async function tryCountTokensResource(
+  candidate: CountTokensCandidate,
+  context: CountTokensContext,
+) {
+  const { body, candidateIndex, runtime } = context;
+  const { resource, row } = candidate;
+  const attempts = resolveCountTokensKeys(resource, runtime);
+  if (!attempts.length) {
+    skipAttributionCandidate(context.candidateIndex, 'no_key');
     return false;
   }
+  const ai = resource.ai;
+  const endpoint = findEndpointByTypes(ai, ['anthropic'], row);
+  if (!endpoint) {
+    skipAttributionCandidate(context.candidateIndex, 'no_endpoint');
+    return false;
+  }
+  const mapping = matchedMappingOf(row, body?.model);
+  const countBody = buildCountTokensBody(body, ai, row.model, runtime.readThinking);
+  const timeoutMs = runtimeTimeout(runtime, 'countTokens', COUNT_TOKENS_TIMEOUT_MS);
+  markCountTokenCandidate(candidate, { candidateIndex, mapping, endpoint });
+  let sawTimeout = false;
+  for (const attempt of attempts) {
+    if (context.signal?.aborted) {
+      skipAttributionCandidate(context.candidateIndex, 'client_abort');
+      return false;
+    }
+    const outcome = await tryCountTokensKey(candidate, context, attempt, {
+      endpoint,
+      countBody,
+      mapping,
+      timeoutMs,
+    });
+    if (outcome === 'success') return true;
+    if (outcome === 'retry_timeout') {
+      sawTimeout = true;
+      continue;
+    }
+    if (outcome === 'stop') return false;
+  }
+  if (sawTimeout) runtime.state.markCountTokensUnsupported(resource.id);
+  return false;
 }
 
 /**
@@ -372,11 +469,21 @@ export async function handleCountTokensRequest({
     sendAnthropicError(res, 400, validationError);
     return;
   }
+  // 与对话请求一致：先过聚合预算预检（硬限额 429；warn/关闸放行）。
+  if (typeof runtime.assertAggregateBudget === 'function') {
+    runtime.assertAggregateBudget(aggregate);
+  }
   const metrics = createUsageMetrics({ isStream: false, requestType: 'count_tokens' });
   const candidates = collectCountTokensCandidates(aggregate, body, runtime);
   for (const [index, candidate] of candidates.entries()) {
-    if (signal?.aborted) return;
-    if (runtime.state.isCountTokensUnsupported(candidate.resource.id)) continue;
+    if (signal?.aborted) {
+      skipAttributionCandidate(index + 1, 'client_abort');
+      return;
+    }
+    if (runtime.state.isCountTokensUnsupported(candidate.resource.id)) {
+      skipAttributionCandidate(index + 1, 'other');
+      continue;
+    }
     const done = await tryCountTokensResource(candidate, {
       res,
       body,

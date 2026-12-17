@@ -53,7 +53,7 @@ it('成功态：7 组、默认 24h、延迟提示 10 秒、图表文本替代与
   expect(screen.getByTestId('history-summary-cpu')).toHaveTextContent(
     '最近 13.1% · 最低 12.3% · 最高 13.1%',
   );
-  const image = screen.getByRole('img');
+  const image = await screen.findByRole('img');
   expect(image).toHaveAttribute(
     'aria-label',
     expect.stringContaining('CPU 使用率（%）折线图，24 小时'),

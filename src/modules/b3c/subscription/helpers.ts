@@ -48,13 +48,16 @@ export function nowIso(clock: () => number = Date.now): string {
   return new Date(clock()).toISOString();
 }
 
+/** 订阅 URL 行拆分：与后端校验一致，按 CR/LF 任意组合分行并忽略空行。 */
+export function urlLines(value: unknown): string[] {
+  return String(value || '')
+    .split(/[\r\n]+/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
 export function firstUrlLine(value: unknown): string {
-  return (
-    String(value || '')
-      .split(/[\r\n]+/)
-      .map((line) => line.trim())
-      .find(Boolean) || ''
-  );
+  return urlLines(value)[0] || '';
 }
 
 export function hostOf(value: string | URL): string {

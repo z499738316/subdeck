@@ -100,6 +100,76 @@ test('预算归一化：空值不限、0 合法、非法范围报错', () => {
   assert.equal(parseAiBudget('{"enabled":true,"dailyTokens":100}').dailyTokens, 100);
 });
 
+const INVALID_STRICT_BUDGET_INPUTS: Array<Record<string, unknown>> = [
+  { dailyTokens: true },
+  { dailyTokens: false },
+  { dailyTokens: {} },
+  { dailyTokens: [] },
+  { dailyTokens: '0x10' },
+  { dailyTokens: '1e3' },
+  { dailyTokens: '1.5' },
+  { monthlyTokens: Number.NaN },
+  { monthlyTokens: Number.POSITIVE_INFINITY },
+  { dailyCost: true },
+  { dailyCost: {} },
+  { dailyCost: [] },
+  { dailyCost: '0x10' },
+  { dailyCost: '1e3' },
+  { dailyCost: 1e-7 },
+  { dailyCost: 1.1234567 },
+  { dailyCost: '1.1234567' },
+  { monthlyCost: Number.NEGATIVE_INFINITY },
+  { softPercent: true },
+  { softPercent: '0x32' },
+  { softPercent: [] },
+  { hardAction: ['warn'] },
+  { hardAction: {} },
+  { hardAction: true },
+];
+
+test('预算严格校验：拒绝布尔/对象/数组/hex/指数/NaN/Infinity 与超 6 位小数', () => {
+  for (const input of INVALID_STRICT_BUDGET_INPUTS) {
+    const result = normalizeAiBudget(input);
+    assert.ok(result.errors.length > 0, JSON.stringify(input));
+  }
+
+  const boundary = normalizeAiBudget({
+    enabled: true,
+    dailyTokens: '0',
+    monthlyTokens: 1_000_000_000_000,
+    dailyCost: '12.340000',
+    monthlyCost: 0.123456,
+    softPercent: 50,
+    hardAction: 'warn',
+  });
+  assert.deepEqual(boundary.errors, []);
+  assert.equal(boundary.value.dailyTokens, 0);
+  assert.equal(boundary.value.monthlyTokens, 1_000_000_000_000);
+  assert.equal(boundary.value.dailyCost, 12.34);
+  assert.equal(boundary.value.monthlyCost, 0.123456);
+  assert.equal(boundary.value.softPercent, 50);
+  assert.equal(boundary.value.hardAction, 'warn');
+  assert.deepEqual(normalizeAiBudget({ dailyCost: '1.1234560' }).errors, []);
+  assert.deepEqual(normalizeAiBudget({ dailyTokens: '12.0' }).errors, []);
+  assert.ok(normalizeAiBudget({ softPercent: 95 }).errors.length === 0);
+  assert.ok(normalizeAiBudget({ softPercent: 50 }).errors.length === 0);
+
+  for (const input of [null, [], true, 1, 'x']) {
+    assert.ok(normalizeAiBudget(input).errors.length > 0, String(input));
+  }
+  // strict=false 读取旧数据/损坏数据仍容错，不报错。
+  assert.deepEqual(normalizeAiBudget('bad', { strict: false }).errors, []);
+  assert.equal(
+    normalizeAiBudget({ dailyTokens: true, dailyCost: '0x10' }, { strict: false }).value
+      .dailyTokens,
+    null,
+  );
+  assert.equal(
+    normalizeAiBudget({ dailyTokens: true, dailyCost: '0x10' }, { strict: false }).value.dailyCost,
+    null,
+  );
+});
+
 function seedBudgetEvaluation() {
   const budget = normalizeAiBudget({
     enabled: true,

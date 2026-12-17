@@ -68,3 +68,30 @@ export function classifySafeUrlError(err: unknown): string {
   if (message.includes('无法解析')) return 'dns';
   return 'invalid_url';
 }
+
+const RETRYABLE_WEBHOOK_KINDS: ReadonlySet<string> = new Set([
+  'http_5xx',
+  'timeout',
+  'dns',
+  'connect',
+  'tls',
+]);
+const RETRYABLE_SMTP_KINDS: ReadonlySet<string> = new Set(['timeout', 'dns', 'connect']);
+
+/** 投递失败是否可重试（AC-01）：Webhook 5xx/超时/DNS/连接/TLS；SMTP 连接/超时/4xx 临时。 */
+export function isRetryableFailure(
+  result: { ok?: boolean; kind?: string; status?: number } | null | undefined,
+  channelType?: string,
+): boolean {
+  if (!result || result.ok) return false;
+  const kind = String(result.kind || '');
+  if (channelType === 'email') {
+    if (RETRYABLE_SMTP_KINDS.has(kind)) return true;
+    if (kind === 'smtp') {
+      const status = Number(result.status) || 0;
+      return status >= 400 && status < 500;
+    }
+    return false;
+  }
+  return RETRYABLE_WEBHOOK_KINDS.has(kind);
+}

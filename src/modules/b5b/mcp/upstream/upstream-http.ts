@@ -38,8 +38,18 @@ export interface UpstreamResponse {
 /** 注入 fetch 实现（组合根默认 outboundFetch；测试注入回环）。 */
 export type FetchImpl = (url: unknown, init?: unknown) => Promise<UpstreamResponse>;
 
+/** WebSocket 构造选项（固定连接 dispatcher，Node 内置 WebSocket 支持）。 */
+export interface WebSocketInitOptions {
+  dispatcher?: unknown;
+  protocols?: string | string[];
+  headers?: unknown;
+}
+
 /** WebSocket 构造器 seam（缺省回退 globalThis.WebSocket）。 */
-export type WebSocketConstructor = new (url: string | URL) => {
+export type WebSocketConstructor = new (
+  url: string | URL,
+  options?: WebSocketInitOptions | string | string[],
+) => {
   readyState: number;
   addEventListener(event: string, listener: (event: { data?: unknown }) => void): void;
   send(data: string): void;
@@ -54,6 +64,7 @@ export interface UpstreamDeps {
   now?: () => number;
   dataDir?: unknown;
   dnsLookup?: unknown;
+  shutdownSignal?: AbortSignal | null;
   MCP_INIT_TIMEOUT_MS?: number;
   MCP_CALL_TIMEOUT_DEFAULT_MS?: number;
   MCP_CALL_TIMEOUT_MAX_MS?: number;
@@ -95,10 +106,23 @@ export interface ResolvedUpstreamDeps extends UpstreamDeps {
   MCP_SERVER_VERSION: string;
 }
 
+/** 统一 deadline 预算：单次操作共享同一截止时间与中止信号。 */
+export interface DeadlineBudget {
+  deadline: number;
+  signal: AbortSignal;
+}
+
+/** 阶段预算：可独立清理的 child budget（无更短阶段上限时复用父预算，不叠加计时器）。 */
+export interface StageBudget extends DeadlineBudget {
+  controller: AbortController;
+  done(): void;
+}
+
 /** 会话请求选项（retry 只在 http 传输使用）。 */
 export interface SessionRequestOptions {
   timeoutMs?: number;
   retry?: boolean;
+  budget?: DeadlineBudget;
 }
 
 /** 手动跟随重定向的请求选项。 */
@@ -145,6 +169,92 @@ export function withTimeout(ms: number) {
   const timer = setTimeout(() => controller.abort(), Math.max(1, ms));
   if (typeof timer.unref === 'function') timer.unref();
   return { controller, done: () => clearTimeout(timer) };
+}
+
+/** 依赖注入时钟（缺省 Date.now）。 */
+export function budgetNow(deps: { now?: () => number } | null | undefined) {
+  return typeof deps?.now === 'function' ? deps.now() : Date.now();
+}
+
+/** 相对统一 deadline 的剩余预算（毫秒）。 */
+export function remainingBudget(deps: { now?: () => number } | null | undefined, deadline: number) {
+  return deadline - budgetNow(deps);
+}
+
+/**
+ * 创建阶段预算：截止时间取 min(now + timeoutMs, parent.deadline)。
+ * - 父预算已覆盖该截止时间时不另起计时器（只监听父 signal，避免叠加独立 timer）；
+ * - 需要更短阶段上限或独立调用时才创建自己的计时器，并在 done() 清理。
+ */
+export function createStageBudget(
+  deps: { now?: () => number } | null | undefined,
+  timeoutMs: number,
+  parent?: DeadlineBudget | null,
+): StageBudget {
+  const now = budgetNow(deps);
+  const requested = Number(timeoutMs);
+  const safeTimeout = Number.isFinite(requested) && requested > 0 ? requested : 1000;
+  const ownDeadline = now + Math.max(1, safeTimeout);
+  const deadline = parent ? Math.min(ownDeadline, parent.deadline) : ownDeadline;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const abort = () => {
+    if (!controller.signal.aborted) controller.abort();
+  };
+  const onParentAbort = () => abort();
+  if (parent) {
+    if (parent.signal.aborted) abort();
+    else parent.signal.addEventListener('abort', onParentAbort, { once: true });
+  }
+  const remaining = deadline - now;
+  const needsTimer = !parent || deadline < parent.deadline;
+  if (remaining <= 0) abort();
+  else if (needsTimer) {
+    timer = setTimeout(abort, Math.max(1, remaining));
+    if (typeof timer.unref === 'function') timer.unref();
+  }
+  return {
+    deadline,
+    signal: controller.signal,
+    controller,
+    done() {
+      if (timer) clearTimeout(timer);
+      parent?.signal.removeEventListener('abort', onParentAbort);
+    },
+  };
+}
+
+/** 让 Promise 受统一截止信号约束；信号触发后立即以超时错误拒绝。 */
+export function raceBudget<T>(
+  signal: AbortSignal | undefined,
+  promise: Promise<T>,
+  onAbort: () => unknown = () => new UpstreamError('upstream_timeout', '上游调用超时'),
+): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(onAbort());
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const abort = () => {
+      if (settled) return;
+      settled = true;
+      reject(onAbort());
+    };
+    signal.addEventListener('abort', abort, { once: true });
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', abort);
+        resolve(value);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', abort);
+        reject(err);
+      },
+    );
+  });
 }
 
 export async function assertSafeTarget(
@@ -242,16 +352,25 @@ export async function fetchUpstream(
   let request = { url, method, headers, body };
   let leftOrigin = crossOrigin;
   for (let redirects = 0; ; redirects += 1) {
+    if (signal?.aborted) throw new UpstreamError('upstream_timeout', '上游连接超时');
     // 每一跳（含首跳与重连后的 POST）都在发出前独立校验并固定该跳地址：
     // 不依赖建会话时的一次校验，DNS 在长会话中变化也不会连到新地址。
-    const target = await assertSafeTarget(request.url, { allowPrivate, lookup: deps.dnsLookup });
-    const response = await fetchImpl(target, {
-      method: request.method,
-      headers: request.headers,
-      body: request.body,
-      redirect: 'manual',
+    const target = await raceBudget(
       signal,
-    });
+      assertSafeTarget(request.url, { allowPrivate, lookup: deps.dnsLookup }),
+      () => new UpstreamError('upstream_timeout', '上游连接超时'),
+    );
+    const response = await raceBudget(
+      signal,
+      fetchImpl(target, {
+        method: request.method,
+        headers: request.headers,
+        body: request.body,
+        redirect: 'manual',
+        signal,
+      }),
+      () => new UpstreamError('upstream_timeout', '上游连接超时'),
+    );
     if (!isFollowableRedirect(response.status)) return { response, crossOrigin: leftOrigin };
     const location = response.headers.get('location');
     if (!location) return { response, crossOrigin: leftOrigin };

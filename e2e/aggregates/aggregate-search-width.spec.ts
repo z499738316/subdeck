@@ -49,8 +49,17 @@ test('1440：加载态与空态搜索框仍为 380px，工具栏结构不跳', a
       contentType: 'application/json',
       body: JSON.stringify({
         data: [],
-        pagination: { page: 1, pageSize: 200, total: 0, totalPages: 1, hasMore: false },
-        meta: { formats: [] },
+        pagination: { page: 1, pageSize: 50, total: 0, totalPages: 1, hasMore: false },
+        meta: {
+          formats: [],
+          stats: {
+            total: 0,
+            enabled: 0,
+            protected: 0,
+            expired: 0,
+            kinds: { substore: 0, rules: 0, tvbox: 0, ai: 0, book_source: 0, profile: 0, file: 0 },
+          },
+        },
       }),
     });
   });
@@ -59,7 +68,7 @@ test('1440：加载态与空态搜索框仍为 380px，工具栏结构不跳', a
   await expect(search).toBeVisible();
   const duringLoad = await search.boundingBox();
   expect(duringLoad?.width ?? 0, '加载态 380').toBeCloseTo(380, 0);
-  await expect(page.getByText('0 个结果')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText('共 0 个结果')).toBeVisible({ timeout: 10_000 });
   const empty = await search.boundingBox();
   expect(empty?.width ?? 0, '空态 380').toBeCloseTo(380, 0);
   await page.unroute(/\/api\/v1\/aggregates(\?.*)?$/);

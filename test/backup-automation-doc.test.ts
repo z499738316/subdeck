@@ -40,11 +40,12 @@ test('AC-11 文档覆盖：自动备份/WebDAV/加密口令/恢复 CLI/冷备边
     '口令丢失',
     'substore/',
     'victoriametrics/',
-    '回退到 4.7.0',
+    '回退旧版本不能只换镜像',
     '清理未完成',
   ]) {
     assert.ok(usage.includes(term), `usage.md 缺少「${term}」`);
   }
+  assert.ok(!usage.includes('回退到 4.7.0 只需换回镜像'), 'usage.md 不得保留旧回退文案');
   const architecture = read('docs/architecture.md');
   assert.ok(architecture.includes('startBackupAuto'));
   assert.ok(architecture.includes('18 项'));
@@ -75,6 +76,55 @@ test('AC-11 文档覆盖：自动备份/WebDAV/加密口令/恢复 CLI/冷备边
   assert.ok(read('docs/schema-3.0.md').includes('backup_remote_password_cipher'));
 });
 
+test('B10/W1-1/M21 文档同步：WAL、冷备范围、008 登记与 allow-data-root', () => {
+  const usage = read('docs/usage.md');
+  for (const stale of ['scripts/db-restore.mjs', '只解除 `/data` 与仓库 `data/` 的路径限制']) {
+    assert.ok(!usage.includes(stale), `usage.md 仍残留过时内容：${stale}`);
+  }
+  for (const term of [
+    'journal_mode=WAL',
+    'NFS',
+    'SMB',
+    'SUB_DECK_SQLITE_JOURNAL_MODE=delete',
+    '完整冷备与恢复',
+    '包内包含 subdeck.db、secret.key、manifest.json 与 SHA256SUMS；不含 substore/ 与 victoriametrics/。',
+  ]) {
+    assert.ok(usage.includes(term), `usage.md 缺少 WAL/冷备说明「${term}」`);
+  }
+  const enDeployment = read('docs/en/deployment.md');
+  for (const term of [
+    'SQLite storage mode (WAL + FULL)',
+    'NFS',
+    'SMB',
+    'SUB_DECK_SQLITE_JOURNAL_MODE=delete',
+    'does not support',
+  ]) {
+    assert.ok(enDeployment.includes(term), `en/deployment.md 缺少「${term}」`);
+  }
+  assert.ok(
+    !enDeployment.includes('Rolling back to 4.7.0 only requires the previous image'),
+    'en/deployment.md 不得保留旧回退文案',
+  );
+  assert.ok(
+    !enDeployment.includes('only lifts the `/data` and repository `data/` restriction'),
+    'en/deployment.md 不得声称 --allow-data-root 解除仓库 data 限制',
+  );
+  const schemaDoc = read('docs/schema-3.0.md');
+  for (const term of [
+    '008',
+    'remove_unused_columns',
+    'tvbox_cache',
+    '001–009',
+    'schema_migrations',
+  ]) {
+    assert.ok(schemaDoc.includes(term), `schema-3.0.md 缺少 008 登记「${term}」`);
+  }
+  assert.ok(
+    !read('docs/migrations/3.0-upgrade.md').includes('只解除 `/data` 与仓库 `data/`'),
+    '3.0-upgrade.md 不得声称 --allow-data-root 解除仓库 data 限制',
+  );
+});
+
 test('AC-05/AC-11 契约与管理端入口：四个新操作、无恢复/解密/下载/浏览、无 S3', () => {
   const operations = new Set(API_ROUTES.map((route) => route.operationId));
   for (const id of [
@@ -102,4 +152,42 @@ test('AC-05/AC-11 契约与管理端入口：四个新操作、无恢复/解密/
   assert.ok(doc.paths['/api/v1/settings/backup/auto/status'].get);
   assert.ok(doc.paths['/api/v1/settings/backup/auto/run'].post);
   assert.ok(!Object.keys(doc.paths).some((item) => /backup.*(s3|restore|decrypt)/i.test(item)));
+});
+
+test('AC-10 恢复/回滚文档：非 --force、FK 冲突与极端回滚失败人工恢复脚本口径', () => {
+  const usage = read('docs/usage.md');
+  const enDeployment = read('docs/en/deployment.md');
+  const upgrade = read('docs/migrations/3.0-upgrade.md');
+  for (const term of [
+    '--recover-rollback',
+    '恢复未完成，需人工处理',
+    '外键冲突',
+    '拒绝判定在任何目录权限修改之前完成',
+    '.rollback-',
+  ]) {
+    assert.ok(usage.includes(term), `usage.md 缺少恢复口径：${term}`);
+  }
+  for (const term of [
+    '--recover-rollback',
+    'restricted `.rollback-<stamp>-*`',
+    'foreign-key conflicts',
+    'requires manual handling',
+    'directory permissions',
+  ]) {
+    assert.ok(enDeployment.includes(term), `docs/en/deployment.md 缺少恢复口径：${term}`);
+  }
+  for (const term of [
+    '--recover-rollback',
+    '--rollback-stamp',
+    '恢复未完成，需人工处理',
+    'RESTORE_ROLLBACK_FAILED',
+  ]) {
+    assert.ok(upgrade.includes(term), `3.0-upgrade.md 缺少人工恢复口径：${term}`);
+  }
+  assert.ok(!usage.includes('任何失败都会自动还原'));
+  assert.ok(
+    !enDeployment.includes(
+      'if any step fails after replacement starts, the previous database, key and sidecars are restored',
+    ),
+  );
 });

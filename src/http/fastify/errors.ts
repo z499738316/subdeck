@@ -8,13 +8,15 @@
  * - 404/405 用“去 query → 解码一次”的 pathname 判定，405 只匹配显式 API 路由。
  */
 import { HttpError } from '../../infra/errors.js';
-import { moduleLogger } from '../../infra/logger.js';
 import { applyRequestIdHeader } from './request-id.js';
 import { applySecurityHeaders } from './security.js';
 import { normalizeDetails } from './error-details.js';
 import { sanitizeText } from './text.js';
 import { decodePathname, isApiPath, isExternalPath, matchApiRoute } from './route-path.js';
 import { externalFrameworkKind, sendExternalFrameworkError } from './external-framework.js';
+import type { StatusPageLimitPort } from './external-framework.js';
+import { logInternalError } from './routes/b4-external-helpers.js';
+export { logInternalError };
 
 export { sanitizeText };
 export {
@@ -40,7 +42,6 @@ declare module '../../infra/errors.js' {
   }
 }
 
-const LOG_MODULE = 'http-errors';
 const CODE_PATTERN = /^[a-z][a-z0-9_]{1,63}$/;
 
 export const ERROR_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
@@ -97,6 +98,9 @@ const SAFE_5XX_CODES = new Set([
   'vm_unavailable',
   'two_factor_unavailable',
 ]);
+// 允许 503 unavailable 使用少量预定义固定文案（非用户输入、无敏感信息），
+// 其余 5xx 仍强制按 code 固定文案。
+const SAFE_5XX_FIXED_TEXTS = new Set(['订阅引擎不可达，修改未保存', '订阅引擎不可用或订阅不存在']);
 
 const BUILTIN_ERRORS: Readonly<Record<string, [number, string]>> = Object.freeze({
   FST_ERR_CTP_BODY_TOO_LARGE: [413, 'payload_too_large'],
@@ -311,18 +315,25 @@ function validationFieldErrors(validation: ValidationEntry[], error: ErrorLike) 
   });
 }
 
-function logInternalError(sink: unknown, error: ErrorLike, request: ErrorRequest) {
-  const record = {
-    name: sanitizeText(error?.name || 'Error', 64) || 'Error',
-    code: sanitizeText(error?.code || '', 64),
-    requestId: sanitizeText(request?.id || '', 128),
-  };
+function logErrorSafely(sink: unknown, error: ErrorLike, request: ErrorRequest) {
   try {
-    if (typeof sink === 'function') sink(record);
-    else moduleLogger(LOG_MODULE).error('未处理的错误', record);
+    logInternalError(sink, error, request);
   } catch {
     // 日志失败不影响错误响应；不再递归记录。
   }
+}
+
+function httpErrorMessage(error: ErrorLike, status: number, code: string): string {
+  if (status < 500) return sanitizeText(error.message, 200);
+  if (
+    status === 503 &&
+    code === 'unavailable' &&
+    typeof error.message === 'string' &&
+    SAFE_5XX_FIXED_TEXTS.has(error.message)
+  ) {
+    return error.message;
+  }
+  return ERROR_MESSAGES[code] || ERROR_MESSAGES.internal_error;
 }
 
 function normalizeError(error: ErrorLike): NormalizedError {
@@ -344,10 +355,7 @@ function normalizeError(error: ErrorLike): NormalizedError {
     return {
       status,
       code: status >= 500 ? safe5xx : code,
-      message:
-        status >= 500
-          ? ERROR_MESSAGES[safe5xx] || ERROR_MESSAGES.internal_error
-          : sanitizeText(error.message, 200),
+      message: httpErrorMessage(error, status, safe5xx),
       fieldErrors: sanitizeFieldErrors(error.extra?.fieldErrors),
       details: error.extra?.details,
       // 429 统一通过 Retry-After 头给整数秒；domain 429 可用 retryAfterSeconds。
@@ -435,13 +443,21 @@ function sendTextNotFound(reply: ErrorReply) {
 }
 
 /** Fastify frameworkErrors 回调：不执行 onRequest/onSend，必须手动补齐安全出口。 */
-export function createFrameworkErrors({ internalErrorSink }: { internalErrorSink?: unknown } = {}) {
+export function createFrameworkErrors({
+  internalErrorSink,
+  getStatusPageLimit,
+}: {
+  internalErrorSink?: unknown;
+  getStatusPageLimit?: () => StatusPageLimitPort | null;
+} = {}) {
   return function frameworkErrors(error: ErrorLike, request: ErrorRequest, reply: ErrorReply) {
     const externalKind = externalFrameworkKind(request?.raw?.url);
     if (externalKind) {
       try {
         reply.hijack();
-        sendExternalFrameworkError(externalKind, request, reply);
+        const statusPageLimit =
+          externalKind === 'status-page' ? (getStatusPageLimit?.() ?? null) : null;
+        sendExternalFrameworkError(externalKind, request, reply, { statusPageLimit });
       } catch {
         try {
           reply.raw.destroy();
@@ -459,7 +475,7 @@ export function createFrameworkErrors({ internalErrorSink }: { internalErrorSink
     } else if (error?.code !== 'FST_ERR_BAD_URL') {
       status = 500;
       code = 'internal_error';
-      logInternalError(internalErrorSink, error, request);
+      logErrorSafely(internalErrorSink, error, request);
     }
     try {
       sendApiError(reply, request, { status, code });
@@ -517,6 +533,7 @@ export function registerErrorHandling(
     // 外部冻结面不被 3.0 错误体改写；路由应自行输出协议原生错误，这里只做兜底。
     if (request.routeOptions?.config?.external === true) {
       if (reply.raw?.headersSent) {
+        logErrorSafely(internalErrorSink, error, request);
         try {
           reply.raw.destroy();
         } catch {
@@ -534,11 +551,12 @@ export function registerErrorHandling(
           .type('text/plain; charset=utf-8');
         return reply.send('Too Many Requests');
       }
+      logErrorSafely(internalErrorSink, error, request);
       reply.code(500).header('Cache-Control', 'no-store').type('text/plain; charset=utf-8');
       return reply.send('Internal Server Error');
     }
     const normalized = normalizeError(error);
-    if (normalized.log) logInternalError(internalErrorSink, error, request);
+    if (normalized.log) logErrorSafely(internalErrorSink, error, request);
     sendApiError(reply, request, normalized);
   });
 

@@ -78,6 +78,7 @@ export const SUBSCRIPTION_CHECK_ITEM = obj(
     displayName: str(),
     remark: str(),
     source: str({ enum: ['local', 'remote'] }),
+    mergeSources: str({ enum: ['', 'localFirst', 'remoteFirst'] }),
     host: str(),
     enabled: bool(),
     multiAddress: bool(),
@@ -137,6 +138,7 @@ export const SUBSCRIPTION_CHECK_ITEM = obj(
     'displayName',
     'remark',
     'source',
+    'mergeSources',
     'host',
     'enabled',
     'multiAddress',
@@ -159,6 +161,7 @@ export const SUBSCRIPTION_CHECK_ITEM = obj(
 
 const SUBSCRIPTION_SUMMARY = obj({
   total: int({ minimum: 0 }),
+  enabled: int({ minimum: 0 }),
   ok: int({ minimum: 0 }),
   failed: int({ minimum: 0 }),
   unknown: int({ minimum: 0 }),

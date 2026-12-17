@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { Database } from 'node:sqlite';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { initDb } from '../src/platform/db.js';
 import { encryptCiphertext, generateSecretKey, sha256File } from '../src/platform/crypto.js';
 import {
@@ -38,6 +38,15 @@ function runCli(cli: string, args: string[]) {
 
 function withDb<T>(dbPath: string, fn: (db: Database) => T): T {
   const db = new Database(dbPath, { readOnly: true });
+  try {
+    return fn(db);
+  } finally {
+    db.close();
+  }
+}
+
+function withImmutableDb<T>(dbPath: string, fn: (db: Database) => T): T {
+  const db = new Database(`${pathToFileURL(dbPath).href}?immutable=1`, { readOnly: true });
   try {
     return fn(db);
   } finally {
@@ -220,14 +229,20 @@ test('非空目标：无 --force 退出 2；--force 先 pre-restore 再替换并
   fs.writeFileSync(`${targetDb}-shm`, 'stale');
   t.after(() => cleanup(source.dataDir, target, backupRoot));
 
+  const beforeDb = sha256File(targetDb);
+  const beforeKey = sha256File(path.join(target, 'secret.key'));
   const blocked = runCli(RESTORE_CLI, ['--backup', out, '--data-dir', target]);
   assert.equal(blocked.status, 2);
   assert.match(blocked.stderr, /--force/);
+  assert.equal(sha256File(targetDb), beforeDb);
+  assert.equal(sha256File(path.join(target, 'secret.key')), beforeKey);
+  assert.equal(fs.existsSync(path.join(target, 'backups')), false);
   const forced = runCli(RESTORE_CLI, ['--backup', out, '--data-dir', target, '--force']);
   assert.equal(forced.status, 0, forced.stderr);
   assert.match(forced.stdout, /pre_restore=pre-restore-/);
   assert.equal(fs.existsSync(`${targetDb}-wal`), false);
   assert.equal(fs.existsSync(`${targetDb}-shm`), false);
+  assert.deepEqual(fs.readdirSync(target).sort(), ['backups', 'secret.key', 'subdeck.db']);
   const preRestoreRoot = path.join(target, 'backups');
   const preRestore = fs
     .readdirSync(preRestoreRoot)
@@ -253,16 +268,51 @@ test('非空目标：无 --force 退出 2；--force 先 pre-restore 再替换并
   assert.equal(sha256File(path.join(target, 'secret.key')), manifest.secret_key.sha256);
 });
 
+test('恢复拒绝 manifest 外键冲突标记：退出 1、目标逐字节不变', (t) => {
+  const source = createLiveDataDir();
+  const backupRoot = makeTempDir();
+  const target = makeTempDir();
+  const out = path.join(backupRoot, 'bundle');
+  assert.equal(runCli(BACKUP_CLI, ['--data-dir', source.dataDir, '--out', out]).status, 0);
+  t.after(() => cleanup(source.dataDir, backupRoot, target));
+  const manifest = readManifest(out);
+  manifest.integrity.foreign_keys = '1 条冲突';
+  fs.writeFileSync(path.join(out, 'manifest.json'), JSON.stringify(manifest));
+  fs.copyFileSync(source.dbPath, path.join(target, 'subdeck.db'));
+  fs.copyFileSync(path.join(source.dataDir, 'secret.key'), path.join(target, 'secret.key'));
+  const before = fs
+    .readdirSync(target)
+    .sort()
+    .map((name) => [name, sha256File(path.join(target, name))]);
+  const result = runCli(RESTORE_CLI, ['--backup', out, '--data-dir', target, '--force']);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /外键/);
+  assert.equal(result.stderr.includes(target), false);
+  const after = fs
+    .readdirSync(target)
+    .sort()
+    .map((name) => [name, sha256File(path.join(target, name))]);
+  assert.deepEqual(after, before);
+});
+
 test('回滚演练：备份 2.10.2 → 迁移成功 → 恢复旧备份', (t) => {
   const fixture = createFixture();
   const backupRoot = makeTempDir();
   const target = makeTempDir();
   const out = path.join(backupRoot, 'legacy');
-  const fixtureSha = sha256FixtureFile(fixture.dbPath);
   const backup = runCli(BACKUP_CLI, ['--data-dir', fixture.dir, '--out', out]);
   assert.equal(backup.status, 0, backup.stderr);
   const manifest = readManifest(out);
   assert.equal(manifest.row_counts.family_services, 1);
+  // W1-1：备份源连接统一 WAL+FULL，旧 DELETE 夹具在此切到 WAL；数据须保持一致。
+  const fixtureAfterBackup = sha256FixtureFile(fixture.dbPath);
+  withImmutableDb(fixture.dbPath, (db) => {
+    const integrity = db.prepare('PRAGMA integrity_check').get();
+    if (integrity === undefined) throw new Error('integrity_check 无结果行');
+    assert.equal(integrity.integrity_check, 'ok');
+    assert.equal(countRows(db, 'family_services'), 1);
+    assert.equal(countRows(db, 'resources'), manifest.row_counts.resources);
+  });
   const migrated = runCli(MIGRATE_CLI, [
     '--source-db',
     fixture.dbPath,
@@ -286,7 +336,7 @@ test('回滚演练：备份 2.10.2 → 迁移成功 → 恢复旧备份', (t) =>
   fs.chmodSync(path.join(target, 'secret.key'), 0o600);
   const rollback = runCli(RESTORE_CLI, ['--backup', out, '--data-dir', target, '--force']);
   assert.equal(rollback.status, 0, rollback.stderr);
-  assert.equal(sha256FixtureFile(fixture.dbPath), fixtureSha);
+  assert.equal(sha256FixtureFile(fixture.dbPath), fixtureAfterBackup);
   withDb(path.join(target, 'subdeck.db'), (db) => {
     const integrity = db.prepare('PRAGMA integrity_check').get();
     assert.ok(integrity);

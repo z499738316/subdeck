@@ -22,7 +22,7 @@ type SkippedItem = {
   source?: string;
 };
 
-type ParseState = { rules: RuleItem[]; skipped: SkippedItem[] };
+type ParseState = { rules: RuleItem[]; skipped: SkippedItem[]; skippedTotal: number };
 
 type RuleFormatStats = {
   format: string;
@@ -46,6 +46,7 @@ type CleanDomainResult = { error: string } | { value: string };
 type AdGuardState = {
   lines: string[];
   skipped: SkippedItem[];
+  skippedTotal: number;
   seen: Set<string>;
   selected: string;
   wants: string;
@@ -63,6 +64,10 @@ export const RULE_FORMAT_IDS = [
 ];
 export const DEFAULT_ADGUARD_STRATEGY = 'REJECT';
 export const MAX_STRATEGY_LENGTH = 80;
+export const MAX_SKIPPED_ITEMS = 500;
+// eslint-disable-next-line no-control-regex -- 剥离输出文本中的控制字符与行分隔符
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g;
+const MAX_TEXT_LENGTH = 120;
 
 export const RULE_FORMAT_INFO = {
   [RULE_FORMAT_MIHOMO_TEXT]: {
@@ -112,11 +117,64 @@ export function normalizeRuleFormat(value: unknown): string {
 
 export function normalizeStrategy(value: unknown): string {
   const raw = String(value ?? '')
-    // eslint-disable-next-line no-control-regex -- 有意剥离策略名中的 C0 控制字符和 DEL
-    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(CONTROL_CHARS_RE, '')
     .trim();
   if (!raw) return DEFAULT_ADGUARD_STRATEGY;
-  return raw.slice(0, MAX_STRATEGY_LENGTH);
+  const clipped = raw.slice(0, MAX_STRATEGY_LENGTH).trim();
+  if (!clipped) return DEFAULT_ADGUARD_STRATEGY;
+  const lower = clipped.toLowerCase();
+  if (lower === 'merge' || lower === 'dedupe') return DEFAULT_ADGUARD_STRATEGY;
+  return clipped;
+}
+
+function sanitizeText(value: unknown, maxLength = MAX_TEXT_LENGTH): string {
+  const text = String(value ?? '')
+    .replace(CONTROL_CHARS_RE, '')
+    .trim();
+  if (!text) return '';
+  return text.slice(0, maxLength).trim();
+}
+
+function makeSkipped(line: number, type: unknown, reason: unknown): SkippedItem {
+  return { line, type: sanitizeText(type), reason: sanitizeText(reason) };
+}
+
+function withSource(item: SkippedItem, sourceLabel: unknown): SkippedItem {
+  return { ...makeSkipped(item.line, item.type, item.reason), source: sanitizeText(sourceLabel) };
+}
+
+function skippedRule(rule: RuleItem, reason: unknown, sourceLabel: unknown): SkippedItem {
+  return {
+    line: rule.line,
+    type: sanitizeText(rule.type),
+    reason: sanitizeText(reason),
+    source: sanitizeText(sourceLabel),
+  };
+}
+
+function appendBoundedSkipped(items: SkippedItem[], item: SkippedItem): void {
+  if (items.length < MAX_SKIPPED_ITEMS) items.push(item);
+}
+
+function pushBoundedSkipped(items: SkippedItem[], item: SkippedItem, total: number): number {
+  appendBoundedSkipped(items, item);
+  return total + 1;
+}
+
+function recordSkipped(state: ParseState, item: SkippedItem): void {
+  appendBoundedSkipped(state.skipped, item);
+  state.skippedTotal += 1;
+}
+
+function mergeParsedSkipped(
+  output: SkippedItem[],
+  parsed: ParseState,
+  sourceLabel: unknown,
+): number {
+  for (const item of parsed.skipped) {
+    appendBoundedSkipped(output, withSource(item, sourceLabel));
+  }
+  return parsed.skippedTotal;
 }
 
 const SING_BOX_FIELDS: Record<string, string> = {
@@ -173,19 +231,15 @@ function isLogicRule(type: string): boolean {
 const DOMAIN_SAFE_RE = /^[A-Za-z0-9._-]+$/;
 
 function skipReasonFor(type: string): string {
-  return SKIP_REASONS[type] || `AdGuard 不支持 ${type} 规则`;
+  return SKIP_REASONS[type] || `AdGuard 不支持 ${sanitizeText(type)} 规则`;
 }
 
-function parseDomainRule(trimmed: string, lineNumber: number, { rules, skipped }: ParseState) {
+function parseDomainRule(trimmed: string, lineNumber: number, state: ParseState) {
   if (/\s/.test(trimmed)) {
-    skipped.push({
-      line: lineNumber,
-      type: 'DOMAIN-SUFFIX',
-      reason: '规则集条目包含空白字符',
-    });
+    recordSkipped(state, makeSkipped(lineNumber, 'DOMAIN-SUFFIX', '规则集条目包含空白字符'));
     return;
   }
-  rules.push({
+  state.rules.push({
     line: lineNumber,
     type: 'DOMAIN-SUFFIX',
     payload: trimmed,
@@ -199,12 +253,13 @@ function parseIpCidrRule(trimmed: string, lineNumber: number, { rules }: ParseSt
   rules.push({ line: lineNumber, type, payload: trimmed, policy: '', implicit: true });
 }
 
-function parseClassicalRule(trimmed: string, lineNumber: number, { rules, skipped }: ParseState) {
+function parseClassicalRule(trimmed: string, lineNumber: number, state: ParseState) {
+  const { rules } = state;
   const fields = splitRuleFields(trimmed);
   const type = String(fields[0] || '').toUpperCase();
   if (!type) return;
   if (isLogicRule(type)) {
-    skipped.push({ line: lineNumber, type, reason: '逻辑规则无法安全转换为静态格式' });
+    recordSkipped(state, makeSkipped(lineNumber, type, '逻辑规则无法安全转换为静态格式'));
     return;
   }
   if (type === 'MATCH' || type === 'FINAL') {
@@ -218,7 +273,7 @@ function parseClassicalRule(trimmed: string, lineNumber: number, { rules, skippe
     return;
   }
   if (fields.length < 2) {
-    skipped.push({ line: lineNumber, type, reason: '规则格式不完整，缺少目标值' });
+    recordSkipped(state, makeSkipped(lineNumber, type, '规则格式不完整，缺少目标值'));
     return;
   }
   rules.push({
@@ -232,6 +287,7 @@ function parseClassicalRule(trimmed: string, lineNumber: number, { rules, skippe
 
 /**
  * 解析一份 mihomo 规则集，保留行号。
+ * 跳过明细最多保留 MAX_SKIPPED_ITEMS 条，skippedTotal 为完整总数。
  * behavior=domain / ipcidr 是 Clash rule-provider 的两种纯值格式：
  * domain 条目按 DOMAIN-SUFFIX、ipcidr 条目按 IP-CIDR 输出；它们不带策略，
  * 因而在 AdGuard 策略筛选中会被跳过。
@@ -245,7 +301,7 @@ export function parseRuleSource(
   const lines = source.replace(/\r\n?/g, '\n').split('\n');
   const rules: RuleItem[] = [];
   const skipped: SkippedItem[] = [];
-  const state: ParseState = { rules, skipped };
+  const state: ParseState = { rules, skipped, skippedTotal: 0 };
 
   lines.forEach((line, index) => {
     const lineNumber = index + 1;
@@ -265,7 +321,7 @@ export function parseRuleSource(
     parseClassicalRule(trimmed, lineNumber, state);
   });
 
-  return { rules, skipped };
+  return state;
 }
 
 function emptySingBox(): string {
@@ -307,31 +363,28 @@ function renderSingBox(sources: RuleSource[]): RuleFormatResult {
   const output: Array<Record<string, string[]>> = [];
   const skipped: SkippedItem[] = [];
   const seen = new Set<string>();
+  let skippedTotal = 0;
   let converted = 0;
 
   for (const source of sources) {
     const parsed = parseRuleSource(source.content, { behavior: source.behavior });
-    for (const item of parsed.skipped) {
-      skipped.push({ ...item, source: source.label || '' });
-    }
+    skippedTotal += mergeParsedSkipped(skipped, parsed, source.label || '');
     for (const rule of parsed.rules) {
       const field = SING_BOX_FIELDS[rule.type];
       if (!field) {
-        skipped.push({
-          line: rule.line,
-          type: rule.type,
-          reason: singBoxSkipReason(rule.type),
-          source: source.label || '',
-        });
+        skippedTotal = pushBoundedSkipped(
+          skipped,
+          skippedRule(rule, singBoxSkipReason(rule.type), source.label || ''),
+          skippedTotal,
+        );
         continue;
       }
       if (!rule.payload) {
-        skipped.push({
-          line: rule.line,
-          type: rule.type,
-          reason: '目标值为空',
-          source: source.label || '',
-        });
+        skippedTotal = pushBoundedSkipped(
+          skipped,
+          skippedRule(rule, '目标值为空', source.label || ''),
+          skippedTotal,
+        );
         continue;
       }
       const key = `${field}\u0000${rule.payload}`;
@@ -351,8 +404,8 @@ function renderSingBox(sources: RuleSource[]): RuleFormatResult {
     stats: {
       format: RULE_FORMAT_SING_BOX,
       converted,
-      skipped: skipped.length,
-      total: converted + skipped.length,
+      skipped: skippedTotal,
+      total: converted + skippedTotal,
     },
     skipped,
   };
@@ -361,41 +414,26 @@ function renderSingBox(sources: RuleSource[]): RuleFormatResult {
 /** 单条规则转换为 AdGuard 行；返回 1 表示计入 converted，0 表示跳过/去重。 */
 function convertAdGuardRule(rule: RuleItem, sourceLabel: string, state: AdGuardState): number {
   const { lines, skipped, seen, selected, wants } = state;
+  const addSkipped = (item: SkippedItem) => {
+    state.skippedTotal = pushBoundedSkipped(skipped, item, state.skippedTotal);
+  };
   if (rule.type !== 'DOMAIN' && rule.type !== 'DOMAIN-SUFFIX') {
-    skipped.push({
-      line: rule.line,
-      type: rule.type,
-      reason: skipReasonFor(rule.type),
-      source: sourceLabel,
-    });
+    addSkipped(skippedRule(rule, skipReasonFor(rule.type), sourceLabel));
     return 0;
   }
   if (!rule.policy) {
-    skipped.push({
-      line: rule.line,
-      type: rule.type,
-      reason: '规则没有策略，无法按 AdGuard 策略筛选',
-      source: sourceLabel,
-    });
+    addSkipped(skippedRule(rule, '规则没有策略，无法按 AdGuard 策略筛选', sourceLabel));
     return 0;
   }
   if (String(rule.policy).toUpperCase() !== wants) {
-    skipped.push({
-      line: rule.line,
-      type: rule.type,
-      reason: `策略为 ${rule.policy}，未纳入所选策略 ${selected}`,
-      source: sourceLabel,
-    });
+    const policyName = sanitizeText(rule.policy, MAX_STRATEGY_LENGTH);
+    const reason = `策略为 ${policyName}，未纳入所选策略 ${selected}`;
+    addSkipped(skippedRule(rule, reason, sourceLabel));
     return 0;
   }
   const cleaned = cleanDomainPayload(rule.type, rule.payload);
   if ('error' in cleaned) {
-    skipped.push({
-      line: rule.line,
-      type: rule.type,
-      reason: cleaned.error,
-      source: sourceLabel,
-    });
+    addSkipped(skippedRule(rule, cleaned.error, sourceLabel));
     return 0;
   }
   const line = rule.type === 'DOMAIN' ? `|${cleaned.value}^` : `||${cleaned.value}^`;
@@ -411,13 +449,18 @@ function renderAdGuard(sources: RuleSource[], strategy: unknown): RuleFormatResu
   const skipped: SkippedItem[] = [];
   const seen = new Set<string>();
   let converted = 0;
-  const state = { lines, skipped, seen, selected, wants: selected.toUpperCase() };
+  const state: AdGuardState = {
+    lines,
+    skipped,
+    skippedTotal: 0,
+    seen,
+    selected,
+    wants: selected.toUpperCase(),
+  };
 
   for (const source of sources) {
     const parsed = parseRuleSource(source.content, { behavior: source.behavior });
-    for (const item of parsed.skipped) {
-      skipped.push({ ...item, source: source.label || '' });
-    }
+    state.skippedTotal += mergeParsedSkipped(skipped, parsed, source.label || '');
     for (const rule of parsed.rules) {
       converted += convertAdGuardRule(rule, source.label || '', state);
     }
@@ -426,7 +469,7 @@ function renderAdGuard(sources: RuleSource[], strategy: unknown): RuleFormatResu
   const header = [
     '! Sub-Deck AdGuard DNS filter',
     `! 策略：${selected}`,
-    `! 已转换 ${converted} 条 / 跳过 ${skipped.length} 条`,
+    `! 已转换 ${converted} 条 / 跳过 ${state.skippedTotal} 条`,
   ];
   if (!lines.length) {
     header.push('! 没有符合所选策略的域名规则，这是合法的空过滤器');
@@ -438,8 +481,8 @@ function renderAdGuard(sources: RuleSource[], strategy: unknown): RuleFormatResu
     stats: {
       format: RULE_FORMAT_ADGUARD,
       converted,
-      skipped: skipped.length,
-      total: converted + skipped.length,
+      skipped: state.skippedTotal,
+      total: converted + state.skippedTotal,
       strategy: selected,
     },
     skipped,

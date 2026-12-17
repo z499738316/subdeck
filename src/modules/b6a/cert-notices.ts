@@ -12,7 +12,7 @@
 import { errText } from '../../infra/logger.js';
 import { activeWindowFor } from '../monitor-services/maintenance.js';
 import { loadActiveMaintenanceWindows } from './maintenance-notify.js';
-import { setTimer } from './tasks-support.js';
+import { scheduleInitial, setTimer } from './tasks-support.js';
 import { formatLocalTime } from './monitor-notify.js';
 import type { DispatchFn } from './host-alert-dispatch.js';
 import type { LogSink, NotifyPayload } from './monitor-notify.js';
@@ -55,6 +55,7 @@ interface CertNoticeSchedulerContext {
   log?: LogSink | null;
   stopped: Set<string>;
   timers: Map<string, NodeJS.Timeout>;
+  signal?: AbortSignal;
 }
 
 function cleanText(value: unknown, max: number): string {
@@ -245,7 +246,7 @@ export function startCertNoticeScheduler(ctx: CertNoticeSchedulerContext): void 
   if (ctx.stopped.has('cert-notices')) return;
   let running = false;
   const tick = () => {
-    if (running || ctx.stopped.has('cert-notices')) return;
+    if (running || ctx.signal?.aborted || ctx.stopped.has('cert-notices')) return;
     running = true;
     try {
       runCertNoticeCycle({
@@ -260,7 +261,6 @@ export function startCertNoticeScheduler(ctx: CertNoticeSchedulerContext): void 
       running = false;
     }
   };
-  const first = setTimeout(tick, 60_000);
-  if (first.unref) first.unref();
+  scheduleInitial(ctx, 'cert-notices', tick, 60_000);
   setTimer(ctx, 'cert-notices', setInterval(tick, 10 * 60_000));
 }

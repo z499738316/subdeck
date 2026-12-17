@@ -15,7 +15,8 @@ import type { PlatformDatabase } from '../../../../types/db.js';
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
 const PARSE_TIMEOUT_MS = 5000;
 const MIN_INTERVAL_MS = 30 * 1000;
-const MAX_CONCURRENCY = 2;
+export const NODE_STATS_MAX_CONCURRENCY = 2;
+export const NODE_STATS_QUEUE_LIMIT = 16;
 const KEY_LIMIT = 2000;
 
 interface CaughtError {
@@ -63,9 +64,32 @@ interface SchedulerContext {
   minIntervalMs: number;
   keyLimit: number;
   maxConcurrency: number;
+  queueLimit: number;
   schedule: (task: () => void) => unknown;
   logger: NodeStatsLogger;
   run?: (input: NodeStatsRunInput) => Promise<void> | undefined;
+}
+
+interface TaskRecord {
+  key: string;
+  input: NodeStatsRunInput;
+  task: Promise<void>;
+  resolve: () => void;
+  reject: (error: unknown) => void;
+  started: boolean;
+  finished: boolean;
+}
+
+interface SchedulerState {
+  ctx: SchedulerContext;
+  lastStarted: Map<string, number>;
+  runningKeys: Set<string>;
+  queuedKeys: Set<string>;
+  queue: TaskRecord[];
+  pending: Set<Promise<void>>;
+  active: Set<TaskRecord>;
+  running: number;
+  closed: boolean;
 }
 
 interface NodeStatsContext extends SchedulerContext {
@@ -98,6 +122,7 @@ interface NodeStatsServiceOptions {
   parseTimeoutMs?: number;
   minIntervalMs?: number;
   maxConcurrency?: number;
+  queueLimit?: number;
   keyLimit?: number;
   retention?: number;
   schedule?: (task: () => void) => unknown;
@@ -131,72 +156,164 @@ function evictRateEntries(
   }
 }
 
-function shouldSkipKey(
-  state: { closed: boolean; running: number },
-  runningKeys: Set<string>,
+function warnQueueFull(
+  ctx: Pick<SchedulerContext, 'logger' | 'queueLimit'>,
+  input: NodeStatsRunInput,
+): void {
+  ctx.logger.warn('节点统计队列已满，跳过本次统计', {
+    aggregateId: input.aggregate.id,
+    formatId: String(input.formatId),
+    reason: 'queue_full',
+    queueLimit: ctx.queueLimit,
+    limit: ctx.queueLimit,
+  });
+}
+
+function isRateLimited(
   lastStarted: Map<string, number>,
   key: string,
-  ctx: { maxConcurrency: number; clock: () => number; minIntervalMs: number },
+  clock: () => number,
+  minIntervalMs: number,
 ): boolean {
-  if (state.closed) return true;
-  if (runningKeys.has(key)) return true;
-  if (state.running >= ctx.maxConcurrency) return true;
   const last = lastStarted.get(key);
-  return last !== undefined && Number(ctx.clock()) - last < ctx.minIntervalMs;
+  return last !== undefined && Number(clock()) - last < minIntervalMs;
+}
+
+function createTaskRecord(key: string, input: NodeStatsRunInput): TaskRecord {
+  let resolve: () => void = () => {};
+  let reject: (error: unknown) => void = () => {};
+  const task = new Promise<void>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { key, input, task, resolve, reject, started: false, finished: false };
+}
+
+function rememberRate(state: SchedulerState, key: string): void {
+  const { clock, minIntervalMs, keyLimit } = state.ctx;
+  const now = Number(clock());
+  evictRateEntries(state.lastStarted, now, minIntervalMs, keyLimit);
+  state.lastStarted.set(key, now);
+}
+
+function startRecord(state: SchedulerState, record: TaskRecord): void {
+  if (state.closed || record.finished) return;
+  const run = state.ctx.run;
+  if (!run) {
+    record.resolve();
+    return;
+  }
+  record.started = true;
+  let result: Promise<void>;
+  try {
+    result = Promise.resolve(run(record.input));
+  } catch (error) {
+    result = Promise.reject(error);
+  }
+  result.then(record.resolve, record.reject);
+}
+
+function startNextQueued(state: SchedulerState): void {
+  while (!state.closed && state.running < state.ctx.maxConcurrency && state.queue.length > 0) {
+    const next = state.queue.shift();
+    if (!next) break;
+    if (next.finished) continue;
+    state.queuedKeys.delete(next.key);
+    state.runningKeys.add(next.key);
+    state.running += 1;
+    state.ctx.schedule(() => startRecord(state, next));
+  }
+}
+
+function completeRecord(state: SchedulerState, record: TaskRecord): void {
+  if (record.finished) return;
+  record.finished = true;
+  state.active.delete(record);
+  state.pending.delete(record.task);
+  if (record.started) {
+    state.runningKeys.delete(record.key);
+    state.running = Math.max(0, state.running - 1);
+  } else {
+    state.queuedKeys.delete(record.key);
+  }
+  if (!state.closed) startNextQueued(state);
+}
+
+function acceptRecord(state: SchedulerState, key: string, input: NodeStatsRunInput): TaskRecord {
+  const record = createTaskRecord(key, input);
+  state.active.add(record);
+  state.pending.add(record.task);
+  record.task.then(
+    () => completeRecord(state, record),
+    () => completeRecord(state, record),
+  );
+  return record;
+}
+
+function scheduleTask(state: SchedulerState, input: NodeStatsRunInput): boolean {
+  const { ctx } = state;
+  const key = `${input.aggregate.id}:${input.formatId}`;
+  if (state.closed) return false;
+  if (state.runningKeys.has(key) || state.queuedKeys.has(key)) return false;
+  if (isRateLimited(state.lastStarted, key, ctx.clock, ctx.minIntervalMs)) return false;
+  if (!ctx.run) return false;
+  const hasSlot = state.running < ctx.maxConcurrency;
+  if (!hasSlot && state.queue.length >= ctx.queueLimit) {
+    warnQueueFull(ctx, input);
+    return false;
+  }
+  rememberRate(state, key);
+  const record = acceptRecord(state, key, input);
+  if (!hasSlot) {
+    state.queuedKeys.add(key);
+    state.queue.push(record);
+    return true;
+  }
+  state.runningKeys.add(key);
+  state.running += 1;
+  ctx.schedule(() => startRecord(state, record));
+  return true;
+}
+
+function disposeScheduler(state: SchedulerState): void {
+  state.closed = true;
+  for (const record of state.active) {
+    if (record.finished || record.started) continue;
+    record.finished = true;
+    record.resolve();
+  }
+  state.queue.length = 0;
+  state.queuedKeys.clear();
+  state.runningKeys.clear();
+  state.lastStarted.clear();
+  state.pending.clear();
+  state.active.clear();
+  state.running = 0;
 }
 
 function createScheduler(ctx: SchedulerContext) {
-  const { clock, minIntervalMs, keyLimit, schedule, logger } = ctx;
-  const lastStarted = new Map<string, number>();
-  const runningKeys = new Set<string>();
-  const pending = new Set<Promise<void>>();
-  const state = { running: 0, closed: false };
-
-  function remember(key: string): void {
-    const now = Number(clock());
-    evictRateEntries(lastStarted, now, minIntervalMs, keyLimit);
-    lastStarted.set(key, now);
-    runningKeys.add(key);
-    state.running += 1;
-  }
-
-  function finish(key: string, task: Promise<void>): void {
-    runningKeys.delete(key);
-    state.running -= 1;
-    pending.delete(task);
-  }
-
-  function scheduleStats(input: NodeStatsRunInput): boolean {
-    const key = `${input.aggregate.id}:${input.formatId}`;
-    if (shouldSkipKey(state, runningKeys, lastStarted, key, ctx)) return false;
-    remember(key);
-    const run = ctx.run;
-    if (!run) return false;
-    let start: () => void = () => {};
-    const task = new Promise<void>((resolve, reject) => {
-      start = () => {
-        Promise.resolve(run(input)).then(resolve, reject);
-      };
-    });
-    pending.add(task);
-    task.finally(() => finish(key, task)).catch(() => {});
-    schedule(start);
-    return true;
-  }
+  const state: SchedulerState = {
+    ctx,
+    lastStarted: new Map(),
+    runningKeys: new Set(),
+    queuedKeys: new Set(),
+    queue: [],
+    pending: new Set(),
+    active: new Set(),
+    running: 0,
+    closed: false,
+  };
 
   async function flush(): Promise<void> {
-    await Promise.allSettled([...pending]);
+    await Promise.allSettled([...state.pending]);
   }
 
-  function dispose(): void {
-    state.closed = true;
-    pending.clear();
-    runningKeys.clear();
-    lastStarted.clear();
-    state.running = 0;
-  }
-
-  return { scheduleStats, flush, dispose, isClosed: () => state.closed, logger };
+  return {
+    scheduleStats: (input: NodeStatsRunInput) => scheduleTask(state, input),
+    flush,
+    dispose: () => disposeScheduler(state),
+    isClosed: () => state.closed,
+  };
 }
 
 function createRunner(ctx: NodeStatsContext) {
@@ -240,6 +357,7 @@ function createRunner(ctx: NodeStatsContext) {
     } catch (error) {
       const caught = error as CaughtError | null | undefined;
       if (caught?.code === 'aborted') return;
+      if (ctx.isClosed()) return;
       recordFailure(ctx, { ...recordInput, error: caught });
     }
   };
@@ -271,7 +389,8 @@ export function createNodeStatsService({
   maxBytes = MAX_BODY_BYTES,
   parseTimeoutMs = PARSE_TIMEOUT_MS,
   minIntervalMs = MIN_INTERVAL_MS,
-  maxConcurrency = MAX_CONCURRENCY,
+  maxConcurrency = NODE_STATS_MAX_CONCURRENCY,
+  queueLimit = NODE_STATS_QUEUE_LIMIT,
   keyLimit = KEY_LIMIT,
   retention = NODE_STATS_RETENTION,
   schedule = (task: () => void) => setImmediate(task),
@@ -288,6 +407,7 @@ export function createNodeStatsService({
     parseTimeoutMs,
     minIntervalMs,
     maxConcurrency,
+    queueLimit,
     keyLimit,
     retention,
     schedule,

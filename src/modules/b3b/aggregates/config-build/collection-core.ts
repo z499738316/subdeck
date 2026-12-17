@@ -9,6 +9,13 @@ interface AggregateCollectionInput {
   id?: unknown;
   name?: unknown;
   collection?: string;
+  revision?: unknown;
+}
+
+interface EnsureCollectionOptions {
+  displayName?: unknown;
+  revision?: unknown;
+  readCurrentRevision?: (() => unknown) | null;
 }
 
 interface AggregateCollectionDeps {
@@ -17,9 +24,10 @@ interface AggregateCollectionDeps {
   ensureAggregateCollection(
     name: string,
     subscriptions: string[],
-    options: { displayName?: unknown },
+    options: EnsureCollectionOptions,
   ): Promise<unknown>;
   aggregateCollectionName(aggregateId: unknown): string;
+  readAggregateRevision?(id: unknown): unknown;
 }
 
 /** 全停用错误来源标记：公开快照兜底按来源区分，不只看 503 状态码。 */
@@ -33,9 +41,11 @@ export async function resolveAggregateCollectionWithDeps(
   const subscriptions = all.filter((name) => deps.isSubscriptionEnabled(name));
   if (subscriptions.length) {
     const name = deps.aggregateCollectionName(aggregate.id);
-    await deps.ensureAggregateCollection(name, subscriptions, {
-      displayName: aggregate.name || '',
-    });
+    const readRevision = deps.readAggregateRevision;
+    const options: EnsureCollectionOptions = { displayName: aggregate.name || '' };
+    if (aggregate.revision !== undefined) options.revision = aggregate.revision;
+    if (readRevision) options.readCurrentRevision = () => readRevision(aggregate.id);
+    await deps.ensureAggregateCollection(name, subscriptions, options);
     return name;
   }
   if (all.length) {

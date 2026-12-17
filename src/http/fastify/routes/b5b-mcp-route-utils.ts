@@ -1,4 +1,5 @@
 /* B5b MCP 管理路由公共 helper：ID 约束、包裹、Location、公开地址与审计。 */
+import { paginationOf, readPagination } from '../../../modules/b3b/pagination.js';
 import { API_SCHEMAS } from '../contracts/index.js';
 import {
   adminUsername,
@@ -24,15 +25,78 @@ export const RATE_WRITE = { max: 30, windowMs: 60_000, key: 'ip' };
 export const RATE_ACTION = { max: 10, windowMs: 60_000, key: 'ip' };
 export const RATE_EXPORT = { max: 10, windowMs: 60_000, key: 'ip' };
 
-/** Fastify 请求 seam：本文件只读取 params/raw（schema/guard 负责校验）。 */
-interface RouteRequest {
-  params: Record<string, string>;
+/** 列表分页切片：page/pageSize 来自 readPagination。 */
+export function slice(items: unknown[], query: unknown) {
+  const { page, pageSize, offset } = readPagination(query || {});
+  return {
+    page: items.slice(offset, offset + pageSize),
+    pagination: paginationOf({ page, pageSize, total: items.length }),
+  };
+}
+
+/** 列表搜索词：q 去空白、转小写、截断 100 字符。 */
+export function queryText(query: unknown): string {
+  const raw = (query as { q?: unknown } | null | undefined)?.q;
+  return typeof raw === 'string' ? raw.trim().toLowerCase().slice(0, 100) : '';
+}
+
+export function textIncludes(value: unknown, needle: string): boolean {
+  return String(value ?? '')
+    .toLowerCase()
+    .includes(needle);
+}
+
+export function matchesTextQuery(
+  items: Array<Record<string, unknown>>,
+  query: unknown,
+  keys: string[],
+) {
+  const needle = queryText(query);
+  if (!needle) return items;
+  return items.filter((item) => keys.some((key) => textIncludes(item[key], needle)));
+}
+
+export function countField(value: unknown): number {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : 0;
+}
+
+/** Fastify 原始请求 seam：只读取 raw。 */
+interface RawRouteRequest {
   raw: {
     url?: string;
     headers?: Record<string, string | string[] | undefined>;
     socket?: { remoteAddress?: string; [key: symbol]: unknown };
     connection?: { remoteAddress?: string };
   };
+}
+
+/** Fastify 请求 seam：本文件只读取 params/raw（schema/guard 负责校验）。 */
+interface RouteRequest extends RawRouteRequest {
+  params: Record<string, string>;
+}
+
+/** Fastify 路由 handler 请求 seam（实现文件共用）。 */
+export interface HandlerRequest extends RawRouteRequest {
+  body: Record<string, unknown>;
+  query?: Record<string, unknown>;
+  params: Record<string, string>;
+  headers?: Record<string, unknown>;
+  auth?: { kind?: unknown; permission?: unknown };
+  id?: unknown;
+}
+
+/** Fastify 路由 handler reply seam（实现文件共用）。 */
+export interface HandlerReply {
+  raw?: {
+    once?: (event: string, listener: () => void) => unknown;
+    removeListener?: (event: string, listener: () => void) => unknown;
+    writableEnded?: boolean;
+  };
+  header(name: string, value: string): HandlerReply;
+  type(value: string): HandlerReply;
+  code(status: number): HandlerReply;
+  send(payload?: unknown): unknown;
 }
 
 /**
@@ -70,6 +134,47 @@ interface AuditPayloadLike {
   detail?: Record<string, unknown>;
 }
 
+interface ReplyLike {
+  raw?: {
+    once?: (event: string, listener: () => void) => unknown;
+    removeListener?: (event: string, listener: () => void) => unknown;
+    writableEnded?: boolean;
+  };
+}
+
+/** 从响应/请求创建可清理的取消信号（客户端在响应结束前断开时 abort）。 */
+export function requestAbortSignal(
+  request: { raw?: unknown } = {},
+  reply?: ReplyLike,
+): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  const raw = (request as { raw?: unknown }).raw as
+    | {
+        aborted?: unknown;
+        once?: (event: string, listener: () => void) => unknown;
+        removeListener?: (event: string, listener: () => void) => unknown;
+      }
+    | null
+    | undefined;
+  const response = reply?.raw;
+  const controller = new AbortController();
+  if (raw?.aborted) controller.abort();
+  const onClose = () => {
+    if (!response?.writableEnded) controller.abort();
+  };
+  if (typeof response?.once === 'function') response.once('close', onClose);
+  else if (typeof raw?.once === 'function') raw.once('aborted', onClose);
+  return {
+    signal: controller.signal,
+    cleanup() {
+      if (typeof response?.removeListener === 'function') response.removeListener('close', onClose);
+      else if (typeof raw?.removeListener === 'function') raw.removeListener('aborted', onClose);
+    },
+  };
+}
+
 export function paramsId(request: RouteRequest) {
   return Number(request.params.id);
 }
@@ -86,7 +191,15 @@ export function paramsSid(request: RouteRequest) {
  */
 export const B5B_AUDIT_DETAIL_KEYS: Readonly<Record<string, string[]>> = Object.freeze({
   'mcp.create': ['transport', 'directEnabled', 'envCount', 'headerCount'],
-  'mcp.update': ['transport', 'enabled', 'directEnabled', 'envCount', 'headerCount'],
+  'mcp.update': [
+    'slug',
+    'slugChanged',
+    'transport',
+    'enabled',
+    'directEnabled',
+    'envCount',
+    'headerCount',
+  ],
   'mcp.delete': ['transport', 'revokedTokens'],
   'mcp.builtin_toggle': ['enabled'],
   'mcp.check': ['status', 'toolCount', 'errorCode'],
@@ -115,8 +228,17 @@ export const B5B_AUDIT_DETAIL_KEYS: Readonly<Record<string, string[]>> = Object.
   'mcp.aggregation_update': ['slug', 'slugChanged', 'enabled'],
   'mcp.aggregation_delete': ['members', 'revokedTokens'],
   'mcp.aggregation_check': ['checked'],
+  'mcp.aggregation_version_restore': ['kind', 'versionNo', 'restoredFromVersionNo'],
   'mcp.member_create': ['aggregationId', 'slug', 'transport', 'envCount', 'headerCount'],
-  'mcp.member_update': ['aggregationId', 'slug', 'transport', 'enabled', 'envCount', 'headerCount'],
+  'mcp.member_update': [
+    'aggregationId',
+    'slug',
+    'slugChanged',
+    'transport',
+    'enabled',
+    'envCount',
+    'headerCount',
+  ],
   'mcp.member_delete': ['aggregationId', 'slug'],
   'mcp.member_check': ['aggregationId', 'status', 'toolCount', 'errorCode'],
 });

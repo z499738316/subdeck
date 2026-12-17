@@ -27,6 +27,7 @@ interface FileResource {
   kind?: unknown;
   enabled?: unknown;
   content?: unknown;
+  updatedAt?: unknown;
 }
 
 interface FileAggregateDeps {
@@ -51,6 +52,7 @@ export interface FileAggregateResult {
   stats: Record<string, unknown>;
   partial: boolean;
   skipped: SkippedMember[];
+  lastModified: string;
 }
 
 const FILE_KIND_BY_FORMAT: Record<string, string> = { opml: OPML_KIND, raw: 'raw' };
@@ -87,6 +89,17 @@ function gatherMembers(aggregate: FileAggregateInput, deps: FileAggregateDeps) {
   return { format, expectedKind, ids, members, skipped };
 }
 
+function latestUpdatedAt(resources: FileResource[]): string {
+  let latest = Number.NaN;
+  for (const resource of resources) {
+    if (typeof resource.updatedAt !== 'string') continue;
+    const parsed = Date.parse(resource.updatedAt);
+    if (!Number.isFinite(parsed)) continue;
+    if (!Number.isFinite(latest) || parsed > latest) latest = parsed;
+  }
+  return Number.isFinite(latest) ? new Date(latest).toISOString() : '';
+}
+
 function opacityFeed(feed: Record<string, unknown> | null | undefined): OpmlFeed | null {
   if (!feed || typeof feed !== 'object' || Array.isArray(feed)) return null;
   const title = String(feed.title ?? '').trim();
@@ -102,6 +115,7 @@ function opacityFeed(feed: Record<string, unknown> | null | undefined): OpmlFeed
 
 function mergeOpmlFeeds(members: FileResource[], skipped: SkippedMember[]) {
   const feeds: OpmlFeed[] = [];
+  const participating: FileResource[] = [];
   const seen = new Set<string>();
   let parsedMembers = 0;
   for (const resource of members) {
@@ -111,6 +125,7 @@ function mergeOpmlFeeds(members: FileResource[], skipped: SkippedMember[]) {
       continue;
     }
     parsedMembers += 1;
+    participating.push(resource);
     for (const raw of Array.isArray(parsed.feeds) ? parsed.feeds : []) {
       const feed = opacityFeed(raw);
       if (!feed || seen.has(feed.xmlUrl)) continue;
@@ -121,7 +136,7 @@ function mergeOpmlFeeds(members: FileResource[], skipped: SkippedMember[]) {
       }
     }
   }
-  return { feeds, parsedMembers };
+  return { feeds, parsedMembers, participating };
 }
 
 function buildOpmlContent(
@@ -129,7 +144,7 @@ function buildOpmlContent(
   members: FileResource[],
   skipped: SkippedMember[],
 ) {
-  const { feeds, parsedMembers } = mergeOpmlFeeds(members, skipped);
+  const { feeds, parsedMembers, participating } = mergeOpmlFeeds(members, skipped);
   if (!parsedMembers) throw unavailable();
   const normalized = JSON.stringify(
     { version: 1, title: String(aggregate?.name || ''), feeds },
@@ -143,6 +158,7 @@ function buildOpmlContent(
   return {
     content,
     contentType: OPML_CONTENT_TYPE,
+    lastModified: latestUpdatedAt(participating),
     stats: {
       format: 'opml',
       resources: members.length,
@@ -169,6 +185,7 @@ function buildRawContent(aggregate: FileAggregateInput, members: FileResource[])
   return {
     content: body,
     contentType: RAW_CONTENT_TYPE,
+    lastModified: latestUpdatedAt(members),
     stats: {
       format: 'raw',
       resources: members.length,

@@ -99,7 +99,13 @@ export function validateEventInput(
     monitorIds,
     groups,
     partial = false,
-  }: { monitorIds?: Set<number>; groups?: Set<string>; partial?: boolean } = {},
+    allowEmptyMonitors = false,
+  }: {
+    monitorIds?: Set<number>;
+    groups?: Set<string>;
+    partial?: boolean;
+    allowEmptyMonitors?: boolean;
+  } = {},
 ): EventValidation {
   // 边界：调用方为对象输入（EventInput / {}）；与 base 的属性读取一致。
   const source = input as Record<string, unknown>;
@@ -116,7 +122,7 @@ export function validateEventInput(
     value.title = title;
   }
   if (!partial || source.scopeType !== undefined) {
-    const scope = validateScope(source, { monitorIds, groups });
+    const scope = validateScope(source, { monitorIds, groups, allowEmptyMonitors });
     errors.push(...scope.errors);
     if (scope.value) Object.assign(value, scope.value);
   }

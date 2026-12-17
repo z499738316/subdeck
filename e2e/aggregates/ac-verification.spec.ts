@@ -558,8 +558,8 @@ async function expectNormalAggregateFailureInline(
     });
   });
   await page.reload();
-  await expect(page.getByTestId('error-normal-inline')).toBeVisible();
-  await expect(page.getByTestId('state-error')).toHaveCount(0);
+  await expect(page.getByTestId('state-error')).toBeVisible();
+  await expect(page.getByTestId('error-normal-inline')).toHaveCount(0);
   await expect(chip.locator('span.num')).toHaveText(String(mcpTotal));
   await page.unroute(AGGREGATES_ROUTE);
 }
@@ -578,10 +578,9 @@ async function expectMcpAggregateFailureInline(page: Page, chip: Locator): Promi
     }),
   );
   await page.reload();
-  await expect(page.getByTestId('error-mcp-inline')).toBeVisible();
+  await expect(page.getByTestId('error-mcp-inline')).toHaveCount(0);
   await expect(chip).toBeVisible();
-  await expect(chip).not.toHaveText(/—/);
-  await expect(chip.locator('span.num'), 'MCP 失败不显示假 0').toHaveCount(0);
+  await expect(chip.locator('span.num'), 'MCP 失败显示 — 而非假 0').toHaveText('—');
   await expect(chip).toHaveAttribute('title', 'MCP 聚合不可用');
   for (const key of ['all', 'rules', 'ai', 'tvbox', 'profile', 'book_source', 'substore']) {
     await expect(
@@ -590,6 +589,8 @@ async function expectMcpAggregateFailureInline(page: Page, chip: Locator): Promi
     ).toHaveText(/^\d+$/);
   }
   await expect(page.locator(CARD_SELECTOR)).toHaveCount(6);
+  await chip.click();
+  await expect(page.getByTestId('state-mcp-error')).toBeVisible();
   await unrouteMcpList(page);
 }
 
@@ -600,18 +601,19 @@ test('M1 加载/错误态 MCP 计数不显示假 0 或裸 —，其他类型保�
   expect(mcpTotal, 'R6V-T- MCP 夹具').toBeGreaterThanOrEqual(1);
   await loginApi(page.request);
   await page.setViewportSize({ width: 1440, height: 900 });
-  await delayAggregateList(page, 3000);
-  await delayMcpList(page, 3000);
+  await delayAggregateList(page, 4000);
+  await delayMcpList(page, 4000);
   await gotoHash(page, `#/aggregates?q=${encodeURIComponent(CORE)}`);
   const chip = page.getByTestId('filter-mcp');
   await expect(chip).toBeVisible();
   await expect(page.getByRole('radiogroup', { name: '聚合类型' })).toHaveCount(0);
-  await expect(chip).not.toHaveText(/—/);
-  await expect(chip.locator('span.num'), '加载中不显示数字').toHaveCount(0);
   await expect(chip).toHaveAttribute('title', 'MCP 聚合加载中');
+  expect(await chip.locator('span.num').textContent(), '加载中显示 —，不显示假 0').toBe('—');
   await expect(chip).toHaveAttribute('aria-pressed', 'false');
   await expect(page.locator(CARD_SELECTOR)).toHaveCount(6);
-  await expect(chip.locator('span.num'), '加载完成后显示真实计数').toHaveText(String(mcpTotal));
+  await expect(chip.locator('span.num'), '加载完成后显示真实计数').toHaveText(String(mcpTotal), {
+    timeout: 20_000,
+  });
   expect(await chip.getAttribute('title'), '就绪后无不可用提示').toBeNull();
   await page.unroute(AGGREGATES_ROUTE);
   await unrouteMcpList(page);
@@ -652,9 +654,18 @@ test('M2 MCP 类型筛选进入同一网格，管理入口到达详情并可返�
 async function checkTypeDialogs(page: Page): Promise<void> {
   const rules = page.getByTestId(cardTestId('rulesProxy'));
   await rules.getByRole('button', { name: '规则格式' }).click();
-  await expect(page.getByRole('dialog', { name: '规则格式预览' })).toBeVisible();
+  const ruleDialog = page.getByRole('dialog', { name: '规则格式预览' });
+  await expect(ruleDialog).toBeVisible();
+  await expect(ruleDialog.getByRole('tab', { name: 'AdGuard' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(ruleDialog.getByText('AdGuard 策略')).toBeVisible();
+  await expect(ruleDialog.getByText('合并策略')).toHaveCount(0);
+  await expect(ruleDialog.getByRole('button', { name: /下载 \.adguard\.txt/ })).toBeVisible();
+  await expect(ruleDialog.getByText('跳过项（1 条）')).toBeVisible();
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog', { name: '规则格式预览' })).toBeHidden();
+  await expect(ruleDialog).toBeHidden();
 
   const tvbox = page.getByTestId(cardTestId('tvbox'));
   await tvbox.getByRole('button', { name: '体检' }).click();
@@ -726,7 +737,7 @@ test('O3 点击行为 390：同一组操作均可达且不溢出', async ({ page
 
 test('O3 substore 格式：1440 打开「订阅链接」对话框（390 由 r6 spec 覆盖）', async ({ page }) => {
   const suffix = compactSuffix();
-  const fixture = seedSubstoreAggregate({
+  const fixture = await seedSubstoreAggregate(api, {
     name: `${PREFIX}订阅-格式`,
     slug: `r6v${suffix}agg-substore`,
     accessToken: crypto.randomBytes(16).toString('hex'),
@@ -798,7 +809,7 @@ test('K1 390 键盘：Tab 顺序、焦点环 ≥2px、Space 切开关', async ({
   const toggle = card.getByRole('switch');
   await toggle.focus();
   const sequence: string[] = [];
-  for (let step = 0; step < 5; step += 1) {
+  for (let step = 0; step < 6; step += 1) {
     await page.keyboard.press('Tab');
     sequence.push(
       await page.evaluate(() => {
@@ -810,8 +821,9 @@ test('K1 390 键盘：Tab 顺序、焦点环 ≥2px、Space 切开关', async ({
   expect(sequence[0]).toContain(`复制受保护链接：${core.rulesProxy.name}`);
   expect(sequence[1]).toContain(`管理访问密钥 ${core.rulesProxy.name}`);
   expect(sequence[2]).toContain('规则格式');
-  expect(sequence[3]).toContain(`删除聚合 ${core.rulesProxy.name}`);
-  expect(sequence[4]).toContain('编辑');
+  expect(sequence[3]).toContain(`版本历史 ${core.rulesProxy.name}`);
+  expect(sequence[4]).toContain(`删除聚合 ${core.rulesProxy.name}`);
+  expect(sequence[5]).toContain('编辑');
   const outline = await page.evaluate(() => {
     const style = getComputedStyle(document.activeElement as Element);
     return { width: style.outlineWidth, style: style.outlineStyle };

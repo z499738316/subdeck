@@ -23,13 +23,11 @@ function ai(partial: Partial<ResourceAi>): ResourceAi {
     baseUrl: 'https://api.example.com',
     model: 'demo',
     modelType: 'chat',
-    capabilities: [],
     typeConfig: {},
     limits: {},
     auth: 'auto',
     thinkingPolicy: 'auto',
     hasKey: true,
-    budget: {} as ResourceAi['budget'],
     pricing: {} as ResourceAi['pricing'],
     ...partial,
   } as ResourceAi;

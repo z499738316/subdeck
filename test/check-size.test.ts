@@ -437,14 +437,41 @@ test('无变更文件与非法 base 的退出码', (t) => {
   assert.equal(invalid.status, 2, invalid.output);
 });
 
-test('check:size:all 只读报告不阻断', (t) => {
+test('check:size:all 全仓只读检查：违规非零阻断、干净仓通过', (t) => {
   const { dir, base } = setupRepo();
   t.after(() => cleanup(dir));
+  write(dir, 'src/ok.js', codeLines(100));
+  const clean = runSize(dir, base, ['--all']);
+  assert.equal(clean.status, 0, clean.output);
+  assert.ok(clean.output.includes('0 个失败'), clean.output);
   write(dir, 'src/too-big.js', codeLines(401));
-  expectSize(dir, base, 1, 'file-lines 401 > 400');
+  const cleanDefault = expectSize(dir, base, 1, 'file-lines 401 > 400');
+  assert.ok(cleanDefault.output.includes('1 个失败'), cleanDefault.output);
   const all = runSize(dir, base, ['--all']);
-  assert.equal(all.status, 0, all.output);
+  assert.equal(all.status, 1, all.output);
   assert.ok(all.output.includes('file-lines 401 > 400'), all.output);
+  assert.ok(all.output.includes('违规同样阻断'), all.output);
+});
+
+test('check:size:all 遵守豁免与排除路径（只读）', (t) => {
+  const { dir, base } = setupExemptRepo(
+    { 'src/legacy.js': codeLines(1001) },
+    { 'src/legacy.js': { maxLines: 1003, baseLines: 1001, task: 't', reason: 't' } },
+  );
+  t.after(() => cleanup(dir));
+  write(dir, 'src/legacy.js', codeLines(1004));
+  const over = runSize(dir, base, ['--all']);
+  assert.equal(over.status, 1, over.output);
+  assert.ok(over.output.includes('file-lines 1004 > maxLines 1003'), over.output);
+  write(dir, 'src/legacy.js', codeLines(1003));
+  write(dir, 'public/js/big.js', codeLines(1200));
+  write(dir, 'dist/server.js', codeLines(1200));
+  write(dir, 'test/huge.test.ts', codeLines(1200));
+  write(dir, 'web/src/lib/contracts/generated.ts', codeLines(1200));
+  write(dir, 'node_modules/pkg/index.js', codeLines(1200));
+  const ok = runSize(dir, base, ['--all']);
+  assert.equal(ok.status, 0, ok.output);
+  assert.equal(fs.readFileSync(path.join(dir, 'src/legacy.js'), 'utf8'), codeLines(1003));
 });
 
 // ---- S3-6c：size-exempt 防放大（只减不增；新增/放大须带当前任务短码且等于实际行数） ----

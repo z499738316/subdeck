@@ -273,12 +273,16 @@ function auditFailedCall(
   });
 }
 
-async function callTool(ctx: TestCallContext, input: TestCallInput) {
+async function callTool(
+  ctx: TestCallContext,
+  input: TestCallInput,
+  signal: AbortSignal | null = null,
+) {
   return ctx.upstream.callUpstreamTool(
     upstreamRowOf(ctx.crypto, input.row),
     input.tool.originalName || input.tool.name,
     input.args,
-    { timeoutMs: input.timeoutMs },
+    { timeoutMs: input.timeoutMs, signal },
   );
 }
 
@@ -291,20 +295,28 @@ async function runTestCall(
   id: unknown,
   body: TestCallBody | null | undefined,
   audit: TestCallAudit = () => {},
+  options: { signal?: AbortSignal | null } = {},
 ) {
   const started = Number(ctx.clock());
+  const signal = options.signal || null;
   const state: TestCallState = { id: 0, row: null, toolName: '', argumentKeys: [] };
+  if (signal?.aborted) {
+    return { ok: false, errorCode: 'cancelled', durationMs: 0 };
+  }
   let input: TestCallInput;
   try {
     input = parseInput(ctx, id, body, state);
   } catch (err) {
-    if (state.row) auditDeniedCall(ctx, { ...state, row: state.row }, err, started, audit);
+    if (state.row && !signal?.aborted) {
+      auditDeniedCall(ctx, { ...state, row: state.row }, err, started, audit);
+    }
     throw err;
   }
   const { toolName, tool } = input;
   try {
-    const result = await callTool(ctx, input);
+    const result = await callTool(ctx, input, signal);
     const durationMs = Number(ctx.clock()) - started;
+    if (signal?.aborted) return { ok: false, errorCode: 'cancelled', durationMs };
     const truncated = truncateResult(result, testCallResultLimit(tool));
     auditSuccessfulCall(input, toolName, truncated, durationMs, state, audit);
     return {
@@ -315,6 +327,7 @@ async function runTestCall(
     };
   } catch (err) {
     const durationMs = Number(ctx.clock()) - started;
+    if (signal?.aborted) return { ok: false, errorCode: 'cancelled', durationMs };
     const errorCode = upstreamErrorCode(err);
     auditFailedCall(input, toolName, errorCode, durationMs, state, audit);
     return { ok: false, errorCode, durationMs };
@@ -338,8 +351,12 @@ export function createTestCallService({
     throw new Error('createTestCallService 需要 repo 与 upstream');
   const ctx: TestCallContext = { repo, cache, crypto, upstream, clock };
   return {
-    run: (id: unknown, body?: TestCallBody | null, audit?: TestCallAudit) =>
-      runTestCall(ctx, id, body, audit),
+    run: (
+      id: unknown,
+      body?: TestCallBody | null,
+      audit?: TestCallAudit,
+      options?: { signal?: AbortSignal | null },
+    ) => runTestCall(ctx, id, body, audit, options),
   };
 }
 

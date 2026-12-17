@@ -1,16 +1,21 @@
 /*
- * B6a 维护窗口通知抑制与补发（4.10.0，R-15）。
+ * B6a 维护窗口通知抑制与补发（4.10.0，R-15；B 批 2/3 M7）。
  *
  * - 维护期内照常探测/写心跳/计可用率，只抑制 service_down / service_recovered /
  *   service_cert_expiring；主机、资源、聚合等其他事件不受影响（本模块只管服务域）。
  * - 维护期内进入离线：只记 pending_down，不写“已通知 down”；
  * - 维护期内恢复：清 pending，并把最后已通知状态静默置为 up（结束后不补发恢复）；
  * - 维护结束仍离线且 pending：补发一次离线并注明“维护窗口已结束，服务仍离线”；
- * - 维护前已发离线、结束仍离线：last_notified_status=down，不重复发；
+ * - pending 仅在至少一个匹配渠道实际送达且无失败渠道后清除；全部失败/无渠道保留
+ *   pending 并按 ≥60 秒冷却重试；部分成功只重试失败渠道（skipChannelIds 记录已送达）；
+ * - 已尝试过补发的 pending 进入新维护周期再次 down 时重置 delivered/attemptAt，
+ *   同一窗口内重复 down 保持原状态不重置冷却；
+ * - 同一 pending 投递完成前并发/下一 tick 不重复派发（进程内 in-flight 锁 + 持久化状态）；
  * - 状态全部持久化在 monitor_maintenance_notify_state + service_monitors，重启幂等。
  */
 import { activeWindowFor } from '../monitor-services/maintenance.js';
-import { sendMaintenanceEndedNotification } from './monitor-notify.js';
+import { createDispatchSeam, serviceNotificationPayload } from './monitor-notify.js';
+import type { NotifyOutcome, NotifyPayload } from './monitor-notify.js';
 import type { DispatchSeamInput, MonitorLike, NotifyStateFields } from './monitor-notify.js';
 import type { PlatformDatabase, SqlRow } from '../../types/db.js';
 
@@ -38,6 +43,19 @@ interface PendingRow extends SqlRow {
   monitor_id: number;
 }
 
+interface PendingStateRow extends SqlRow {
+  updated_at: string;
+}
+
+interface PendingNotifyState {
+  attemptAt: string;
+  delivered: number[];
+}
+
+export const MAINTENANCE_RETRY_COOLDOWN_MS = 60_000;
+const NO_CHANNEL_DETAIL = '没有启用且订阅服务通知的渠道';
+const FAIL_DETAIL = '通知渠道投递失败，将重试';
+
 // 字段键 ↔ 列名（顺序即既有 UPDATE 的赋值顺序）。
 const NOTIFY_STATE_COLUMNS: ReadonlyArray<readonly [keyof NotifyStateFields, string]> = [
   ['lastNotifiedStatus', 'last_notified_status'],
@@ -45,6 +63,29 @@ const NOTIFY_STATE_COLUMNS: ReadonlyArray<readonly [keyof NotifyStateFields, str
   ['lastNotifyResult', 'last_notify_result'],
   ['lastNotifyDetail', 'last_notify_detail'],
 ];
+
+const INFLIGHT = new WeakMap<PlatformDatabase, Set<number>>();
+
+function inflightOf(db: PlatformDatabase): Set<number> {
+  let set = INFLIGHT.get(db);
+  if (!set) {
+    set = new Set<number>();
+    INFLIGHT.set(db, set);
+  }
+  return set;
+}
+
+function isInflight(db: PlatformDatabase, monitorId: unknown): boolean {
+  return inflightOf(db).has(Number(monitorId));
+}
+
+function markInflight(db: PlatformDatabase, monitorId: unknown): void {
+  inflightOf(db).add(Number(monitorId));
+}
+
+function releaseInflight(db: PlatformDatabase, monitorId: unknown): void {
+  inflightOf(db).delete(Number(monitorId));
+}
 
 function writeNotifyState(
   db: PlatformDatabase,
@@ -65,12 +106,79 @@ function writeNotifyState(
   );
 }
 
-export function writePendingDown(db: PlatformDatabase, monitorId: unknown, nowMs: number): void {
+function initialPendingJson(): string {
+  return JSON.stringify({ attemptAt: '', delivered: [] });
+}
+
+function parsePendingState(raw: unknown): PendingNotifyState {
+  const text = String(raw ?? '');
+  if (text.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(text) as { attemptAt?: unknown; delivered?: unknown };
+      return {
+        attemptAt: typeof parsed.attemptAt === 'string' ? parsed.attemptAt : '',
+        delivered: Array.isArray(parsed.delivered)
+          ? parsed.delivered.map(Number).filter((id) => Number.isInteger(id))
+          : [],
+      };
+    } catch {
+      return { attemptAt: '', delivered: [] };
+    }
+  }
+  return { attemptAt: text, delivered: [] };
+}
+
+function readPendingState(db: PlatformDatabase, monitorId: unknown): PendingNotifyState | null {
+  const row = db
+    .prepare(
+      'SELECT updated_at FROM monitor_maintenance_notify_state WHERE monitor_id = ? AND pending_down = 1',
+    )
+    .get(Number(monitorId)) as PendingStateRow | undefined;
+  return row ? parsePendingState(row.updated_at) : null;
+}
+
+function writePendingState(
+  db: PlatformDatabase,
+  monitorId: unknown,
+  state: PendingNotifyState,
+): void {
   db.prepare(
     `INSERT INTO monitor_maintenance_notify_state (monitor_id, pending_down, updated_at)
      VALUES (?, 1, ?)
-     ON CONFLICT(monitor_id) DO UPDATE SET pending_down = 1, updated_at = excluded.updated_at`,
-  ).run(Number(monitorId), new Date(nowMs).toISOString());
+     ON CONFLICT(monitor_id) DO UPDATE SET
+       pending_down = 1, updated_at = excluded.updated_at`,
+  ).run(Number(monitorId), JSON.stringify(state));
+}
+
+export function writePendingDown(db: PlatformDatabase, monitorId: unknown, nowMs: number): void {
+  void nowMs;
+  const id = Number(monitorId);
+  const existing = db
+    .prepare(
+      'SELECT updated_at FROM monitor_maintenance_notify_state WHERE monitor_id = ? AND pending_down = 1',
+    )
+    .get(id) as PendingStateRow | undefined;
+  if (!existing) {
+    db.prepare(
+      `INSERT INTO monitor_maintenance_notify_state (monitor_id, pending_down, updated_at)
+       VALUES (?, 1, ?)
+       ON CONFLICT(monitor_id) DO UPDATE SET
+         pending_down = 1, updated_at = excluded.updated_at`,
+    ).run(id, initialPendingJson());
+    return;
+  }
+  const state = parsePendingState(existing.updated_at);
+  if (!state.attemptAt && state.delivered.length === 0) {
+    // 同一维护窗口内重复 down：保持原待补发状态（不重复记录、不重置冷却）。
+    return;
+  }
+  // 上一维护周期已尝试过结束补发（失败/部分成功）：新维护周期重新开始，
+  // 重置已送达渠道与尝试时间，避免新周期漏发或受旧冷却影响。
+  db.prepare(
+    `UPDATE monitor_maintenance_notify_state
+       SET pending_down = 1, updated_at = ?
+     WHERE monitor_id = ?`,
+  ).run(initialPendingJson(), id);
 }
 
 export function clearPendingDown(db: PlatformDatabase, monitorId: unknown): void {
@@ -174,6 +282,166 @@ export function processMaintenanceChange({
   return { result: 'none', detail: '' };
 }
 
+function pendingAttemptState(
+  db: PlatformDatabase,
+  monitorId: unknown,
+  nowMs: number,
+): {
+  attemptAt: string;
+  delivered: number[];
+} {
+  const pending = readPendingState(db, monitorId) || { attemptAt: '', delivered: [] };
+  writePendingState(db, monitorId, {
+    attemptAt: new Date(nowMs).toISOString(),
+    delivered: pending.delivered,
+  });
+  return pending;
+}
+
+function finishEndingSuccess(db: PlatformDatabase, monitor: MonitorLike, nowMs: number): void {
+  clearPendingDown(db, monitor.id);
+  writeNotifyState(db, monitor.id, {
+    lastNotifiedStatus: 'down',
+    lastNotifiedAt: new Date(nowMs).toISOString(),
+    lastNotifyResult: 'success',
+    lastNotifyDetail: '已投递通知渠道',
+  });
+}
+
+function finishEndingFailure(
+  db: PlatformDatabase,
+  monitor: MonitorLike,
+  nowMs: number,
+  delivered: number[],
+): void {
+  writePendingState(db, monitor.id, {
+    attemptAt: new Date(nowMs).toISOString(),
+    delivered: [...new Set(delivered.map(Number))].filter((id) => Number.isInteger(id)),
+  });
+  writeNotifyState(db, monitor.id, {
+    lastNotifyResult: 'failed',
+    lastNotifyDetail: FAIL_DETAIL,
+  });
+}
+
+function endingOutcomeResult(
+  db: PlatformDatabase,
+  monitor: MonitorLike,
+  nowMs: number,
+  priorDelivered: number[],
+  outcome: NotifyOutcome | null | undefined,
+): { result: string; detail: string } {
+  const fresh = Array.isArray(outcome?.deliveredChannelIds)
+    ? outcome.deliveredChannelIds.map(Number).filter((id) => Number.isInteger(id))
+    : [];
+  const delivered = [...new Set([...priorDelivered, ...fresh])];
+  const failedCount = Number(outcome?.failedCount) || 0;
+  const anyDelivered = Boolean(outcome?.delivered) || delivered.length > 0;
+  if (anyDelivered && failedCount === 0) {
+    finishEndingSuccess(db, monitor, nowMs);
+    return { result: 'success', detail: '已投递通知渠道' };
+  }
+  finishEndingFailure(db, monitor, nowMs, delivered);
+  return { result: 'failed', detail: FAIL_DETAIL };
+}
+
+interface EndingHandled {
+  result: string;
+  detail: string;
+}
+
+function skipEnding(db: PlatformDatabase, monitor: MonitorLike, detail: string): EndingHandled {
+  writeNotifyState(db, monitor.id, { lastNotifyResult: 'skipped', lastNotifyDetail: detail });
+  return { result: 'skipped', detail };
+}
+
+function finishEndingDispatch({
+  db,
+  monitor,
+  nowMs,
+  priorDelivered,
+  result,
+  handled,
+}: {
+  db: PlatformDatabase;
+  monitor: MonitorLike;
+  nowMs: number;
+  priorDelivered: number[];
+  result: { queued?: unknown; matched?: unknown; closing?: unknown } | null | undefined;
+  handled: EndingHandled | null;
+}): EndingHandled {
+  if (handled) return handled;
+  const queued = Number(result?.queued) || 0;
+  const matched = Number(result?.matched) || 0;
+  if (queued > 0) return { result: 'success', detail: '已提交通知渠道' };
+  if (matched > 0) return { result: 'failed', detail: FAIL_DETAIL };
+  releaseInflight(db, monitor.id);
+  if (result?.closing) {
+    finishEndingFailure(db, monitor, nowMs, priorDelivered);
+    return { result: 'failed', detail: FAIL_DETAIL };
+  }
+  if (priorDelivered.length > 0) {
+    finishEndingSuccess(db, monitor, nowMs);
+    return { result: 'success', detail: '已投递通知渠道' };
+  }
+  return skipEnding(db, monitor, NO_CHANNEL_DETAIL);
+}
+
+function dispatchEnding({
+  db,
+  notify,
+  monitor,
+  nowMs,
+}: {
+  db: PlatformDatabase;
+  notify: DispatchSeamInput;
+  monitor: MonitorLike;
+  nowMs: number;
+}): EndingHandled {
+  const prior = pendingAttemptState(db, monitor.id, nowMs);
+  if (!monitor.enabled || !monitor.notify_enabled) {
+    return skipEnding(db, monitor, '监控项通知已关闭');
+  }
+  const dispatch = createDispatchSeam(notify);
+  if (!dispatch) return skipEnding(db, monitor, NO_CHANNEL_DETAIL);
+  markInflight(db, monitor.id);
+  const state: { handled: EndingHandled | null } = { handled: null };
+  const payload: NotifyPayload = serviceNotificationPayload({
+    monitor,
+    targetStatus: 'down',
+    result: { errorType: monitor.last_error_type || '', responseMs: monitor.last_response_ms },
+    nowMs,
+    maintenanceEnded: true,
+    skipChannelIds: prior.delivered,
+  });
+  payload.onSettled = (outcome: NotifyOutcome) => {
+    releaseInflight(db, monitor.id);
+    try {
+      state.handled = endingOutcomeResult(db, monitor, nowMs, prior.delivered, outcome);
+    } catch {
+      state.handled = { result: 'failed', detail: FAIL_DETAIL };
+    }
+  };
+  let result;
+  try {
+    result = dispatch(payload);
+  } catch {
+    if (!state.handled) {
+      releaseInflight(db, monitor.id);
+      finishEndingFailure(db, monitor, nowMs, prior.delivered);
+    }
+    return state.handled || { result: 'failed', detail: FAIL_DETAIL };
+  }
+  return finishEndingDispatch({
+    db,
+    monitor,
+    nowMs,
+    priorDelivered: prior.delivered,
+    result,
+    handled: state.handled,
+  });
+}
+
 /** 维护结束（自然/提前/删除后对账）：仅当 pending 且仍离线时补发一次。 */
 export function processMaintenanceEnding({
   db,
@@ -185,11 +453,31 @@ export function processMaintenanceEnding({
   notify: DispatchSeamInput;
   monitor: MonitorLike | null | undefined;
   nowMs: number;
-}) {
-  if (!monitor) return { result: 'none', detail: '' };
-  clearPendingDown(db, monitor.id);
-  if (String(monitor.status) !== 'down') return { result: 'none', detail: '' };
-  return sendMaintenanceEndedNotification({ db, notify, monitor, nowMs });
+}): { result: string; detail: string } {
+  if (!monitor || !hasPendingDown(db, monitor.id)) return { result: 'none', detail: '' };
+  if (isInflight(db, monitor.id)) return { result: 'none', detail: '维护结束通知投递中' };
+  if (String(monitor.status) !== 'down') {
+    clearPendingDown(db, monitor.id);
+    if (String(monitor.status) === 'up') {
+      writeNotifyState(db, monitor.id, {
+        lastNotifiedStatus: 'up',
+        lastNotifiedAt: new Date(nowMs).toISOString(),
+        lastNotifyResult: 'none',
+        lastNotifyDetail: '维护结束前已恢复，未发送通知',
+      });
+    }
+    return { result: 'none', detail: '' };
+  }
+  if (String(monitor.last_notified_status || '') === 'down') {
+    clearPendingDown(db, monitor.id);
+    return { result: 'none', detail: '' };
+  }
+  const pending = readPendingState(db, monitor.id);
+  const lastAttempt = Date.parse(pending?.attemptAt || '');
+  if (Number.isFinite(lastAttempt) && nowMs - lastAttempt < MAINTENANCE_RETRY_COOLDOWN_MS) {
+    return { result: 'none', detail: '等待重试冷却' };
+  }
+  return dispatchEnding({ db, notify, monitor, nowMs });
 }
 
 /**

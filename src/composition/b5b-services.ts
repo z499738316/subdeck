@@ -195,6 +195,25 @@ function buildMcpNotificationPayload(event: NotifyEvent | null): McpNotification
 }
 
 /** 通知 seam 归一：函数 / 对象 .dispatch / 对象 .handle；未注入时 no-op。 */
+/** 恢复成功清理事件状态 seam：仅注入对象带方法且通知启用时接线。 */
+interface EventStateCleaner {
+  clearEventState?: (eventType: string, eventKey: string) => unknown;
+}
+
+function buildClearEventState(
+  notification: unknown,
+  notificationsEnabled: boolean,
+): ((eventType: string, eventKey: string) => void) | undefined {
+  if (notificationsEnabled !== true) return undefined;
+  if (!notification || typeof notification !== 'object') return undefined;
+  const cleaner = notification as EventStateCleaner;
+  if (typeof cleaner.clearEventState !== 'function') return undefined;
+  const clear = cleaner.clearEventState.bind(cleaner);
+  return (eventType: string, eventKey: string) => {
+    clear(eventType, eventKey);
+  };
+}
+
 export function createB5bNotificationAdapter(delivery: unknown): (event: NotifyEvent) => void {
   let dispatch: ((payload: McpNotificationPayload) => void) | null = null;
   if (typeof delivery === 'function') {
@@ -239,6 +258,7 @@ interface CreateUpstreamPortOptions {
   clock: () => number;
   WebSocketImpl?: UpstreamWebSocketPort | null;
   spawnImpl?: UpstreamSpawnPort | null;
+  shutdownSignal?: AbortSignal | null;
 }
 
 function createUpstreamPort({
@@ -247,6 +267,7 @@ function createUpstreamPort({
   clock,
   WebSocketImpl,
   spawnImpl,
+  shutdownSignal = null,
 }: CreateUpstreamPortOptions) {
   return createMcpUpstream({
     fetchImpl,
@@ -254,6 +275,7 @@ function createUpstreamPort({
     now: clock,
     ...(WebSocketImpl ? { WebSocketImpl } : {}),
     ...(spawnImpl ? { spawnImpl } : {}),
+    shutdownSignal,
   });
 }
 
@@ -282,8 +304,68 @@ interface CreateB5bOptions {
   WebSocketImpl?: UpstreamWebSocketPort | null;
   spawnImpl?: UpstreamSpawnPort | null;
   heartbeatMs?: number;
+  streamLimits?: unknown;
 }
 
+function requireB5bDb(db: PlatformDatabase | undefined): PlatformDatabase {
+  if (!db) throw new Error('createB5bServices 需要 db');
+  return db;
+}
+
+function requireB5bCrypto(crypto: McpCryptoPort | null | undefined): McpCryptoPort {
+  if (
+    !crypto ||
+    (typeof crypto.encryptSecret !== 'function' && typeof crypto.decryptSecret !== 'function')
+  ) {
+    throw new Error('createB5bServices 需要 crypto 端口');
+  }
+  return crypto;
+}
+
+function createB5bUpstreamPort(
+  fetchImpl: UpstreamFetchImpl,
+  dataDir: string,
+  clock: () => number,
+  WebSocketImpl: CreateB5bOptions['WebSocketImpl'],
+  spawnImpl: CreateB5bOptions['spawnImpl'],
+  shutdownSignal: AbortSignal,
+) {
+  return createUpstreamPort({
+    fetchImpl,
+    dataDir,
+    clock,
+    WebSocketImpl,
+    spawnImpl,
+    shutdownSignal,
+  });
+}
+
+function createB5bAdmin(
+  db: PlatformDatabase,
+  crypto: ReturnType<typeof createMcpCrypto>,
+  upstream: ReturnType<typeof createUpstreamPort>,
+  options: {
+    clock: () => number;
+    dataDir: string;
+    getSetting: CreateB5bOptions['getSetting'];
+    notify: ReturnType<typeof createB5bNotificationAdapter>;
+    clearEventState: ReturnType<typeof buildClearEventState>;
+  },
+) {
+  return createAdminService({
+    db,
+    crypto,
+    upstream,
+    clock: options.clock,
+    dataDir: options.dataDir,
+    getSetting: options.getSetting ?? null,
+    notify: options.notify,
+    clearEventState: options.clearEventState,
+    toolRegistry: aiTools.AI_TOOL_REGISTRY,
+  });
+}
+
+// prettier-ignore
 export function createB5bServices({
   db,
   crypto = null,
@@ -300,37 +382,31 @@ export function createB5bServices({
   WebSocketImpl = null,
   spawnImpl = null,
   heartbeatMs = undefined,
+  streamLimits = null,
 }: CreateB5bOptions = {}) {
-  if (!db) throw new Error('createB5bServices 需要 db');
-  if (
-    !crypto ||
-    (typeof crypto.encryptSecret !== 'function' && typeof crypto.decryptSecret !== 'function')
-  ) {
-    throw new Error('createB5bServices 需要 crypto 端口');
-  }
-  const mcpCrypto = createMcpCrypto(crypto);
-  const upstream = createUpstreamPort({ fetchImpl, dataDir, clock, WebSocketImpl, spawnImpl });
-  const notify =
-    notificationsEnabled === true ? createB5bNotificationAdapter(notification) : () => {};
-  const admin = createAdminService({
-    db,
-    crypto: mcpCrypto,
-    upstream,
+  const database = requireB5bDb(db);
+  const mcpCrypto = createMcpCrypto(requireB5bCrypto(crypto));
+  const shutdown = new AbortController();
+  const upstream = createB5bUpstreamPort(fetchImpl, dataDir, clock, WebSocketImpl, spawnImpl, shutdown.signal);
+  const notify = notificationsEnabled === true ? createB5bNotificationAdapter(notification) : () => {};
+  const clearEventState = buildClearEventState(notification, notificationsEnabled);
+  const admin = createB5bAdmin(database, mcpCrypto, upstream, {
     clock,
     dataDir,
     getSetting,
     notify,
-    toolRegistry: aiTools.AI_TOOL_REGISTRY,
+    clearEventState,
   });
   const gateway = createMcpGateway({
     admin,
     aiTools,
-    toolData: toolData || defaultToolData(db, getSetting),
+    toolData: toolData || defaultToolData(database, getSetting),
     fetchImpl,
     toolAssertSafeUrl,
     auditWriter,
     clock,
     ...(heartbeatMs === undefined ? {} : { heartbeatMs }),
+    ...(streamLimits === null || streamLimits === undefined ? {} : { streamLimits }),
   });
   return {
     admin,
@@ -340,6 +416,7 @@ export function createB5bServices({
     publicUrl: publicUrl || defaultPublicUrl(),
     getPublicBaseUrlSetting: () => admin.builtinConfig.getPublicBaseUrlSetting(),
     dispose() {
+      shutdown.abort();
       gateway.state.closeAll('endpoint_deleted');
     },
   };
@@ -360,6 +437,7 @@ interface BuildB5bRuntimeOptions {
   WebSocketImpl?: UpstreamWebSocketPort | null;
   spawnImpl?: UpstreamSpawnPort | null;
   heartbeatMs?: number;
+  streamLimits?: unknown;
 }
 
 /** B5b runtime 构建：装配根只传依赖，settings getter 与注入端口在这里组装。 */
@@ -378,6 +456,7 @@ export function buildB5bRuntime({
   WebSocketImpl = null,
   spawnImpl = null,
   heartbeatMs = undefined,
+  streamLimits = null,
 }: BuildB5bRuntimeOptions = {}) {
   // 与 createB5bServices 同一 fail-closed 条件：保证 db 收窄（该路径不可达）。
   if (!db) throw new Error('createB5bServices 需要 db');
@@ -397,5 +476,6 @@ export function buildB5bRuntime({
     WebSocketImpl,
     spawnImpl,
     heartbeatMs,
+    streamLimits,
   });
 }

@@ -167,7 +167,7 @@ test('src/shared/ai 顶层 6 个 .ts 在运行时扫描集合，且只允许相�
     .filter((name) => name.endsWith('.ts'))
     .sort();
   const files = allFiles.filter((name) => !name.startsWith('__probe'));
-  assert.equal(files.length, 6, 'src/shared/ai 顶层必须恰为 6 个 .ts（负向探针除外）');
+  assert.equal(files.length, 9, 'src/shared/ai 顶层必须恰为 9 个 .ts（负向探针除外）');
   // 导入白名单对顶层全部 .ts 生效（含负向探针），确保 node:fs 等新增 import 必被报出。
   for (const name of allFiles) {
     const rel = `src/shared/ai/${name}`;
@@ -417,21 +417,27 @@ function assertRuntimeDepsConsoleAndEnv(
   }
 }
 
-// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h：modules 迁移目录与总数（523）。
+// C1 A4：b5a 网关 node 内置逐文件登记（dispatch 既有 node:crypto；body 新增 node:stream 做 ASR 读取监控）。
+const B5A_GATEWAY_NODE_IMPORTS: Array<[string, string[]]> = [
+  ['src/modules/b5a/gateway/dispatch.ts', ['node:crypto']],
+  ['src/modules/b5a/gateway/body.ts', ['node:stream']],
+];
+
+// 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h：modules 迁移目录与总数（531）。
 const MIGRATED_MODULE_DIRS = Object.freeze([
   ['auth', 10],
   ['settings', 9],
   ['audit-detail', 6],
-  ['logs', 13],
+  ['logs', 14],
   ['profile', 14],
   ['holidays', 14],
-  ['b4', 20],
-  ['b3b', 123],
-  ['b3c', 51],
+  ['b4', 21],
+  ['b3b', 132],
+  ['b3c', 53],
   ['b5a', 10],
-  ['b5b', 47],
-  ['b6a', 22],
-  ['ai-gateway', 62],
+  ['b5b', 52],
+  ['b6a', 24],
+  ['ai-gateway', 65],
   ['ai-assistant', 8],
   ['ai-tools', 42],
   ['backup', 18],
@@ -515,6 +521,7 @@ const AI_GATEWAY_NODE_IMPORTS: Array<[string, string[]]> = [
   // 批次 10c：视频签名与采样写连接新增的 node 内置（逐文件登记，不全局放行）。
   ['src/modules/ai-gateway/providers/video-signing.ts', ['node:crypto']],
   ['src/modules/ai-gateway/sampling/store.ts', ['node:path']],
+  ['src/modules/ai-gateway/attribution-tracker.ts', ['node:async_hooks']],
 ];
 // 批次 10f：backup 既有 node 内置与既有 process.env 默认读取逐文件登记（不全局放行）。
 const BACKUP_NODE_IMPORTS: Array<[string, string[]]> = [
@@ -554,7 +561,7 @@ const VM_METRICS_PROCESS_ENV = ['src/modules/vm-metrics/config.ts'];
 
 // 既有 node:* 导入逐文件冻结：164 文件之外（含负向探针）一律只允许相对 import。
 // 批次 5a：b4 三处既有 node 内置（agent/assets、hosts/service、status-page/service）逐文件登记。
-test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b/mcp 递归 47 + b6a 递归 22 + ai-gateway 62 + ai-assistant 8 + ai-tools 42 + backup 18 + tvbox 17 + vm-metrics 9 + monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats 1 + proxy 1 + mcp-server 1 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h）', () => {
+test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 21 + b3b 125 + b3c 52 + b5a 10 + b5b/mcp 递归 49 + b6a 24 + ai-gateway 62 + ai-assistant 8 + ai-tools 42 + backup 18 + tvbox 17 + vm-metrics 9 + monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats 1 + proxy 1 + mcp-server 1 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h）', () => {
   const runtime = new Set(
     listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
   );
@@ -597,8 +604,7 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     // 批次 5h：b3c 仅两处既有 node 内置（regex 把 node:dns/promises 截为 node:dns），逐文件登记。
     ['src/modules/b3c/hash.ts', ['node:crypto']],
     ['src/modules/b3c/safe-url.ts', ['node:dns/promises', 'node:dns']],
-    // 批次 6a：b5a 仅 dispatch 既有的随机 UUID 与常量时间比较（逐文件登记，不全局放行）。
-    ['src/modules/b5a/gateway/dispatch.ts', ['node:crypto']],
+    ...B5A_GATEWAY_NODE_IMPORTS,
     // 批次 6b：b5b/mcp 顶层仅两处既有 node 内置（逐文件登记，不全局放行）。
     ['src/modules/b5b/mcp/token-service.ts', ['node:crypto']],
     ['src/modules/b5b/mcp/normalize-validation.ts', ['node:fs', 'node:net', 'node:path']],
@@ -612,7 +618,7 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     ...[...BACKUP_NODE_IMPORTS, ...TVBOX_NODE_IMPORTS, ...MONITOR_BATCH_NODE_IMPORTS],
   ]);
   const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
-  assert.equal(scanned.length, 523, '523 个 modules .ts 必须全部纳入运行时依赖扫描');
+  assert.equal(scanned.length, 546, '546 个 modules .ts 必须全部纳入运行时依赖扫描');
 });
 
 test('白名单 helper 反例：第三个运行时依赖必须失败', () => {

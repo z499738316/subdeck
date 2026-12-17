@@ -15,6 +15,7 @@ function view(overrides: Partial<AggregateKeyView> = {}): AggregateKeyView {
     requestCount: 1234,
     createdAt: '2026-12-01T12:00:00Z',
     quota: null,
+    budget: null,
     ...overrides,
   };
 }
@@ -77,6 +78,52 @@ describe('KeyRow 内容', () => {
     const row = screen.getByTestId('key-row-7');
     expect(row.textContent).toContain('—');
     expect(row.querySelectorAll('p')).toHaveLength(0);
+  });
+});
+
+describe('KeyRow 内容 · AI 限额摘要', () => {
+  it('AI 密钥在配额后展示限额摘要：未配置/关闭/启用与 title 软阈值', () => {
+    renderRow({ budget: null }, { isAi: true });
+    let row = screen.getByTestId('key-row-7');
+    expect(row.textContent).toContain('配额：配额关');
+    expect(row.textContent).toContain('限额：未配置');
+
+    const disabled = renderRow({ budget: { enabled: false, dailyTokens: 100 } }, { isAi: true });
+    row = screen.getAllByTestId('key-row-7')[1];
+    expect(row.textContent).toContain('限额：关闭');
+    const disabledBudget = row.querySelector('[title="限额：关闭 · 软阈值 80%"]');
+    expect(disabledBudget).not.toBeNull();
+    expect(disabledBudget?.className).toContain('truncate');
+    expect(disabled).toBeTruthy();
+
+    renderRow(
+      {
+        budget: {
+          enabled: true,
+          dailyTokens: 1200,
+          monthlyTokens: 2_000_000,
+          dailyCost: 0.5,
+          monthlyCost: 10,
+          softPercent: 90,
+          hardAction: 'warn',
+        },
+      },
+      { isAi: true },
+    );
+    row = screen.getAllByTestId('key-row-7')[2];
+    expect(row.textContent).toContain('限额：日 ');
+    expect(row.textContent).toContain('Token');
+    expect(row.textContent).toContain('$0.50');
+    expect(row.textContent).toContain('$10.00');
+    expect(row.textContent).toContain('超限告警');
+    expect(row.querySelector('[title*="软阈值 90%"]')?.textContent).toContain('超限告警');
+  });
+
+  it('非 AI 密钥不显示配额与限额摘要', () => {
+    renderRow({ budget: { enabled: true, dailyTokens: 100 } }, { isAi: false });
+    const row = screen.getByTestId('key-row-7');
+    expect(row.textContent).not.toContain('配额');
+    expect(row.textContent).not.toContain('限额');
   });
 });
 

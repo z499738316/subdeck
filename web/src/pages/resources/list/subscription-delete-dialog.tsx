@@ -6,6 +6,7 @@ export interface SubscriptionDeleteDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   deleting: boolean;
+  error?: string | null;
   onDelete: () => void;
 }
 
@@ -15,6 +16,7 @@ export function SubscriptionDeleteDialog({
   open,
   onOpenChange,
   deleting,
+  error,
   onDelete,
 }: SubscriptionDeleteDialogProps) {
   const title = item.displayName || item.name;
@@ -23,10 +25,11 @@ export function SubscriptionDeleteDialog({
       open={open}
       onOpenChange={onOpenChange}
       title={`删除订阅「${title}」？`}
-      description="订阅会从 Sub-Store、聚合成员与整包配置中移除，相关体检历史也会删除。"
+      description="本地配置、隐藏公开链接与体检历史会删除，并从聚合与整包配置移除；引擎恢复后再清理引擎副本。"
       tone="danger"
       confirmLabel="删除订阅"
       loading={deleting}
+      error={error}
       onConfirm={onDelete}
     />
   );

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ResourceSummary } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
@@ -107,11 +107,16 @@ describe('AvailabilityDialog 懒加载', () => {
     expect(screen.queryByTestId('availability-chart')).toBeNull();
   });
 
-  it('图表 chunk 加载失败时的局部兜底为 ErrorState，不替换整页', () => {
-    render(<AvailabilityChartsFallback />);
+  it('图表 chunk 加载失败时的局部兜底为 ErrorState，带重试/刷新且不替换整页', () => {
+    const onRetry = vi.fn();
+    render(<AvailabilityChartsFallback onRetry={onRetry} />);
     const alert = screen.getByRole('alert');
-    expect(alert).toHaveTextContent('可用性图表加载失败');
-    expect(alert).toHaveTextContent('列表与其他操作不受影响');
+    expect(alert).toHaveTextContent('图表加载失败');
+    expect(alert).toHaveTextContent('图表组件暂时无法加载，可展开数据表查看数据。');
+    const retry = screen.getByRole('button', { name: '重试' });
+    expect(screen.getByRole('button', { name: '刷新页面' })).toBeInTheDocument();
+    fireEvent.click(retry);
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });
 

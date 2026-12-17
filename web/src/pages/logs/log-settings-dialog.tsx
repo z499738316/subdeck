@@ -48,7 +48,7 @@ function RetentionFields({
       <FormField
         label="访问日志保留天数"
         htmlFor="log-retention-days"
-        hint="有效范围 7–365；留空 = 默认 90 天。保存后按新周期清理访问日志。"
+        hint="有效范围 7–365；留空 = 默认 90 天。"
         error={error}
       >
         <Input
@@ -66,7 +66,7 @@ function RetentionFields({
         <span className="font-mono text-meta text-muted">固定 365 天</span>
       </div>
       <p className="text-meta text-muted">
-        清理由服务端执行；保存成功后本页会立即刷新，展示当前保留期下的访问日志。
+        保存后按新周期清理；访问日志查询范围随保留期扩展，超出新保留期的范围会自动收窄。
       </p>
     </div>
   );
@@ -173,7 +173,7 @@ function RetentionSettingsForm({
   const mutation = useMutation({
     mutationFn: (logRetentionDays: string) => api.saveSettings({ logRetentionDays }),
     onSuccess: async () => {
-      toast.success('日志保留期已保存');
+      toast.success('日志保留期保存成功');
       await queryClient.invalidateQueries({ queryKey: queryKeys.settings });
       onSaved?.();
       onCancel();

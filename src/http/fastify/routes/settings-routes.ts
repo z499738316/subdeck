@@ -35,10 +35,20 @@ interface SettingsStateLike {
   [key: string]: unknown;
 }
 
+interface RetentionCleanupView {
+  status: 'done' | 'failed';
+  deleted: number;
+  error?: string;
+}
+
 interface SettingsServiceLike {
   view(): unknown;
   publicBase(raw: unknown): { baseUrl?: unknown };
-  update(body: Record<string, unknown>): { before: SettingsStateLike; after: SettingsStateLike };
+  update(body: Record<string, unknown>): {
+    before: SettingsStateLike;
+    after: SettingsStateLike;
+    retentionCleanup?: RetentionCleanupView;
+  };
   revealAiKey(): unknown;
 }
 
@@ -140,7 +150,7 @@ function registerPutSettings(app: RouteApp, context: RouteContext) {
     },
     async (request, reply) => {
       const service = context.services.settingsService;
-      const { before, after } = service.update(request.body || {});
+      const { before, after, retentionCleanup } = service.update(request.body || {});
       const username = await adminUsername(context);
       const detail = settingsUpdateAudit(before, after, {
         input: request.body || {},
@@ -154,7 +164,11 @@ function registerPutSettings(app: RouteApp, context: RouteContext) {
         { targetType: 'settings', targetName: '系统设置', detail },
         username,
       );
-      sendData(reply, { settings: after, publicBase: service.publicBase(request.raw) });
+      sendData(reply, {
+        settings: after,
+        publicBase: service.publicBase(request.raw),
+        ...(retentionCleanup ? { retentionCleanup } : {}),
+      });
     },
   );
 }

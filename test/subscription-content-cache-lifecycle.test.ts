@@ -135,8 +135,12 @@ test.before(async () => {
 });
 
 test.after(async () => {
-  if (instance) await getInstance().dispose();
-  if (stub) await getStub().close();
+  try {
+    if (instance) await getInstance().dispose();
+  } finally {
+    if (instance?.dataDir) fs.rmSync(instance.dataDir, { recursive: true, force: true });
+    if (stub) await getStub().close();
+  }
 });
 
 test.afterEach(() => {
@@ -291,7 +295,7 @@ test('AC-06：全停用 503 先于冷却/快照；引擎 503 与引擎未启动�
   }
 });
 
-test('AC-06：引擎未启动 503 有快照回退 stale，无快照维持 503 文案', async () => {
+test('AC-06：引擎未启动有快照回退 stale，无快照 502 Format Unavailable', async () => {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-scf-noengine-'));
   const slug = nextSlug('noengine');
   const missingSlug = nextSlug('noengine-missing');
@@ -327,8 +331,8 @@ test('AC-06：引擎未启动 503 有快照回退 stale，无快照维持 503 �
     const stale = await withoutEngine.request(`/sub/${slug}`, { auth: false });
     assertStale(stale, C0, '引擎未启动 + 快照');
     const missing = await withoutEngine.request(`/sub/${missingSlug}`, { auth: false });
-    assert.equal(missing.status, 503, missing.text);
-    assert.equal(missing.text, 'All Subscriptions Disabled');
+    assert.equal(missing.status, 502, missing.text);
+    assert.equal(missing.text, 'Format Unavailable');
     assert.equal(missing.headers['x-subdeck-cache'], undefined);
   } finally {
     if (withEngine) await withEngine.dispose();

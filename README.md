@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-15
+updated: 2026-12-17
 canonical_for: ["readme"]
 supersedes: []
 ---
@@ -10,7 +10,7 @@ supersedes: []
 
 Sub-Deck 是自托管的订阅聚合与 AI 聚合管理台：集中管理规则、TVBox 源、Legado 书源、代理订阅和 AI 模型，在聚合中创建固定公开地址；客户端按最新聚合地址接入 Nikki/mihomo、TVBox、Legado/阅读、Claude Code/CC Switch。
 
-当前版本：**4.22.0**（以 `package.json` 为准）
+当前版本：**4.23.0**（以 `package.json` 为准）
 
 - 单实例、单镜像、SQLite；运行时依赖白名单 `fastify`、`@fastify/cookie`、`@fastify/cors`、`@fastify/csrf-protection`、`@fastify/env`、`@fastify/error`、`@fastify/etag`、`@fastify/helmet`、`@fastify/multipart`、`@fastify/rate-limit`、`@fastify/request-context`、`@fastify/static`、`nodemailer`（4.13.0 起）、`pino`（3.0.1 起）、`undici`（4.12.0 起）。
 - 前端 React 19 + Vite + Tailwind CSS v4，深色/浅色主题，390px 移动端可用。
@@ -31,7 +31,7 @@ docker run -d --name subdeck \
 
 公开镜像支持 `linux/amd64` 与 `linux/arm64`。
 
-打开 `http://127.0.0.1:8787`：若设置了 `ADMIN_PASSWORD`，用该密码登录（账号 `admin`），每次启动都会把管理员密码同步为该值，可用于找回密码，确认后从环境变量中移除；未设置时首次访问由初始化页面创建管理员账号与密码。首次启动会初始化数据库并生成 `data/secret.key`；`data/` 与 `substore-data/` 必须一起备份，丢失 `secret.key` 将无法解密已保存的密钥与配置。`ADMIN_PASSWORD` 必须替换为强口令，不要把示例占位用于可从网络访问的实例；对外部署前先按 [`docs/usage.md`](docs/usage.md) 配置反向代理与 HTTPS。
+打开 `http://127.0.0.1:8787`：若设置了 `ADMIN_PASSWORD`，用该密码登录（账号 `admin`），每次启动都会把管理员密码同步为该值，可用于找回密码，确认后从环境变量中移除；未设置时首次访问由初始化页面创建管理员账号与密码。首次启动只初始化数据库，不会自动生成 `data/secret.key`：空库/无密文可不带 key 运行；管理员首次保存需要加密的数据（AI 助手 Key、AI 模型上游 Key、通知渠道配置、资源版本 payload、聚合访问密钥、订阅访问令牌、MCP 配置、主机 token、服务监控目标/摘要、状态页 token、TOTP 密钥与恢复码/登录挑战 HMAC、自动备份异地副本 WebDAV 凭据等）时若缺少与数据库配对的 `secret.key` 会失败关闭，不会静默生成新 key；已有密文的库只能从备份恢复配对的 `secret.key`（新实例可在首次保存前于 `DATA_DIR` 预置 32 字节、权限 `0600` 的 `secret.key`）。聚合与 MCP 聚合版本快照为脱敏明文（共享结构化递归脱敏 + 对已检出残余失败关闭，DB 持久化内部占位 `⟦••••⟧` 非敏感值，展示/哈希映射 `••••`；覆盖已知结构化形态——URL userinfo/敏感参数及未编码分隔符、嵌套编码、多行/截断/转义 JSON、空格分隔 CLI 参数等，不声称覆盖一切混淆形态），不依赖 `secret.key`；单版本入库上限 1 MiB，边界见 `docs/usage.md`。`data/` 与 `substore-data/` 必须一起备份，丢失 `secret.key` 将无法解密已保存的密钥与配置。`ADMIN_PASSWORD` 必须替换为强口令，不要把示例占位用于可从网络访问的实例；对外部署前先按 [`docs/usage.md`](docs/usage.md) 配置反向代理与 HTTPS。
 
 从源码构建镜像分两条路径：
 
@@ -49,7 +49,7 @@ docker build --build-arg VERSION="$(node -p "require('./package.json').version")
 rm -rf "$KEY_DIR"
 ```
 
-- **官方签名构建（仅维护者）**：使用仓库外 600 权限的生产 Ed25519 key，不传 `AGENT_TEST_BUILD`，key 必须与 `agent/upgrade_trust.go` 内置公钥一致；私钥不进仓库/构建上下文/镜像/日志。公开镜像为 Docker Hub `z499738316/subdeck`（`4.20.0` / `latest`）。详见 `Dockerfile` 头部注释与 [`docs/en/deployment.md`](docs/en/deployment.md)。
+- **官方签名构建（仅维护者）**：使用仓库外 600 权限的生产 Ed25519 key，不传 `AGENT_TEST_BUILD`，key 必须与 `agent/upgrade_trust.go` 内置公钥一致；私钥不进仓库/构建上下文/镜像/日志。公开镜像为 Docker Hub `z499738316/subdeck`（`4.23.0` / `latest`）。详见 `Dockerfile` 头部注释与 [`docs/en/deployment.md`](docs/en/deployment.md)。
 
 `docker-compose.yml` 默认使用本地镜像 `sub-deck:latest`（`SUB_DECK_IMAGE` 可覆盖），不包含 `build:`/生产 key；把上面的 `-t sub-deck:dev-test` 改为 `-t sub-deck:latest` 后再 `docker compose up -d`，或设置 `SUB_DECK_IMAGE=sub-deck:dev-test` 使用测试 tag。
 
@@ -92,7 +92,7 @@ npm run dev:web
 
 - **资源**：代理规则、书源净化/目录规则、TVBox 源、书源合集（Legado/阅读）、OPML、AI 模型、通用文件；支持第三方链接导入、定时同步、在线编辑、版本历史与一键恢复。资源只作为聚合来源，不再直接发布，没有资源级公开地址或访问密钥。
 - **聚合**：订阅、规则、TVBox、书源订阅、文件（OPML/raw）、AI 聚合（一地址多类型）、整包配置（profile），以及独立的 MCP 聚合；固定公开地址，支持启停、访问密钥、ETag/304。整包与 TVBox 的规则/子源 provider 使用聚合自身路径与 token。
-- **AI 聚合**：`/ai/<slug>` 一个地址接入对话/向量/重排/语音/图像/视频/审核；目标到模型行，主备/常规两种模式（priority 大优先、同层权重）、故障转移、冷却、SSE、工具调用、`/v1/models`、`count_tokens`、预算与用量日志。
+- **AI 聚合**：`/ai/<slug>` 一个地址接入 8 类模型（对话/向量/重排/语音合成/语音识别/图像/视频/审核）；模型行端点按 11 种内置协议预设（OpenAI Chat Completions / Responses / Responses Compact / Anthropic / Embeddings / Rerank / Speech / Transcriptions / Images / Video / Moderation），详见 [`docs/ai-model-types.md`](docs/ai-model-types.md)；目标到模型行，主备/常规两种模式（priority 大优先、同层权重）、故障转移、冷却、SSE、工具调用、`/v1/models`、`count_tokens`、预算与用量日志。
 - **MCP**：资源层 `/mcp/s/<slug>`、聚合层 `/mcp/g/<slug>`、内置 `subdeck`；Token 绑定端点，支持工具开关与四维限流。
 - **AI 助手**：网页内置，兼容 OpenAI Chat Completions；工具可抓取、探测、诊断资源/聚合/TVBox/规则/AI 端点/日志，写入先生成提案。它不走 MCP transport，只与 MCP 共用工具注册表/执行器，详见 [`docs/ai-assistant-mcp.md`](docs/ai-assistant-mcp.md)。
 - **可观测**：流量统计、AI 消耗、访问日志、操作日志、通知记录；通知支持通用 Webhook（标准 JSON / 飞书文本 / 自定义模板）与邮件（SMTP），覆盖 20 类事件。
@@ -168,6 +168,8 @@ npm run public:check    # 公开树构建、docs:check 与脱敏扫描（末行 
 - 不代理视频流，不自动删除失效源；体检只代表网络层可达，不代表内容可用。
 - 服务监控允许私网目标，但始终阻断云元数据、回环、link-local、未指定、组播与广播地址；通知渠道的内网放行规则见 [`docs/usage.md`](docs/usage.md)。
 - 默认不做旧版兼容；公开链接/接口/字段变更会明确列为不兼容变更。
+- 中文优先：界面、操作/错误消息与文档以简体中文为主，英文仅保留 `README.en.md`、`docs/en/deployment.md`、`docs/en/security.md` 最小集；不做英文 UI 与翻译框架，详见 [`docs/i18n-policy.md`](docs/i18n-policy.md)。
+- 近期不做通用插件系统：扩展以 MCP、端点/上游预设、Webhook 模板、第三方链接导入与通用文件等 L0 配置化方式为主，决策与重开条件见 [`docs/plugin-system-decision.md`](docs/plugin-system-decision.md)。
 
 ## 文档
 
@@ -181,6 +183,10 @@ npm run public:check    # 公开树构建、docs:check 与脱敏扫描（末行 
 | [`docs/en/deployment.md`](docs/en/deployment.md) | 英文部署、备份、升级、回滚、签名与多架构说明 |
 | [`docs/en/security.md`](docs/en/security.md) | 英文威胁模型、安全边界与披露流程 |
 | [`docs/open-source.md`](docs/open-source.md) | 公开树、脱敏允许占位与公开前确认项 |
+| [`docs/api-reference.md`](docs/api-reference.md) | 由 OpenAPI 契约生成的静态 API 参考（认证、错误模型、操作摘要与示例） |
+| [`docs/i18n-policy.md`](docs/i18n-policy.md) | 中文优先方向与英文最小集边界 |
+| [`docs/release-policy.md`](docs/release-policy.md) | 支持窗口、发布顺序、版本校验、镜像签名验证与公开快照同步 |
+| [`docs/plugin-system-decision.md`](docs/plugin-system-decision.md) | 插件系统决策（近期不做通用插件系统） |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | 贡献指南、CLA 与门禁命令 |
 | [`SECURITY.md`](SECURITY.md) | 漏洞私密报告与支持范围 |
 | [`docs/coding-standards.md`](docs/coding-standards.md) | 代码规范 v3.4 |

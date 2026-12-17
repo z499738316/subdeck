@@ -134,10 +134,12 @@ export function TvboxFields({
   form,
   patch,
   resources,
+  resourcesState,
 }: {
   form: AggregateFormState;
   patch: Patch;
   resources: Resource[];
+  resourcesState?: { loading: boolean; error: boolean };
 }) {
   const options: SelectorOption[] = resources
     .filter((resource) => resource.kind === 'tvbox_json')
@@ -146,11 +148,25 @@ export function TvboxFields({
       label: resource.name,
       disabledReason: resource.enabled ? undefined : '资源停用，暂不参与聚合',
     }));
+  const resourcesKnown = !resourcesState || (!resourcesState.loading && !resourcesState.error);
+  const byId = new Map(resources.map((resource) => [resource.id, resource]));
+  const partialMembers =
+    resourcesKnown &&
+    form.tvboxResourceIds.length > 0 &&
+    form.tvboxResourceIds.some((id) => {
+      const resource = byId.get(id);
+      return !resource || resource.kind !== 'tvbox_json' || resource.enabled === false;
+    });
   return (
     <div className="flex flex-col gap-4">
       <TvboxRemoteSources form={form} patch={patch} />
       <div>
         <div className="mb-1 text-label font-semibold text-text">TVBox 资源</div>
+        {partialMembers ? (
+          <Alert tone="warn" title="部分成员不可用" className="mb-2">
+            停用或缺失的成员会在生成时跳过，公开输出标记为部分结果。
+          </Alert>
+        ) : null}
         <SelectorList
           options={options}
           selected={form.tvboxResourceIds}

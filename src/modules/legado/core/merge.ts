@@ -110,6 +110,28 @@ function throwBookSourceMergeError(label: string, skipped: BookSourceMergeSkippe
   throw new HttpError(502, reason, { skipped });
 }
 
+/** 按 choices（首次出现顺序、去重）重排资源；缺失/无效项跳过，其余保持相对顺序。 */
+export function orderBookSourceResources<T extends { id?: unknown }>(
+  resources: T[],
+  choices: unknown,
+): T[] {
+  const byId = new Map<number, T>();
+  for (const resource of resources) {
+    const id = Number(resource?.id);
+    if (Number.isInteger(id) && id > 0 && !byId.has(id)) byId.set(id, resource);
+  }
+  const ordered: T[] = [];
+  const seen = new Set<number>();
+  for (const raw of Array.isArray(choices) ? choices : []) {
+    const id = Number(raw);
+    if (!Number.isInteger(id) || id <= 0 || seen.has(id)) continue;
+    seen.add(id);
+    const resource = byId.get(id);
+    if (resource) ordered.push(resource);
+  }
+  return ordered;
+}
+
 /** 合并多个书源资源：按资源顺序收集，重复 bookSourceUrl 保留最先出现的书源。 */
 export function mergeBookSources(
   resources: unknown,

@@ -142,18 +142,37 @@ function EnabledField({
   );
 }
 
+function SlugField({ slug }: { slug: string }) {
+  return (
+    <FormField label="内部标识" htmlFor="cluster-settings-slug" hint="创建后固定，不可修改。">
+      <Input
+        id="cluster-settings-slug"
+        value={slug}
+        readOnly
+        title={slug}
+        aria-label="内部标识"
+        className="font-mono"
+        data-testid="cluster-settings-slug"
+      />
+    </FormField>
+  );
+}
+
 function SettingsFields({
   draft,
   setDraft,
   errors,
+  slug,
 }: {
   draft: SettingsDraft;
   setDraft: (draft: SettingsDraft) => void;
   errors: SettingsErrors;
+  slug: string;
 }) {
   return (
     <div className="flex flex-col gap-3">
       <NameField draft={draft} setDraft={setDraft} error={errors.name} />
+      <SlugField slug={slug} />
       <DescriptionField draft={draft} setDraft={setDraft} error={errors.description} />
       <EnabledField draft={draft} setDraft={setDraft} />
     </div>
@@ -182,6 +201,7 @@ function SettingsDialogShell({
   draft,
   setDraft,
   errors,
+  slug,
   onRequestClose,
   onDone,
   onOpenChange,
@@ -190,6 +210,7 @@ function SettingsDialogShell({
   draft: SettingsDraft;
   setDraft: (draft: SettingsDraft) => void;
   errors: SettingsErrors;
+  slug: string;
   onRequestClose: () => void;
   onDone: () => void;
   onOpenChange: (open: boolean) => void;
@@ -202,7 +223,7 @@ function SettingsDialogShell({
           <DialogDescription>修改名称、描述与启用状态；完成后仍需保存。</DialogDescription>
         </DialogHeader>
         <DialogBody>
-          <SettingsFields draft={draft} setDraft={setDraft} errors={errors} />
+          <SettingsFields draft={draft} setDraft={setDraft} errors={errors} slug={slug} />
         </DialogBody>
         <DialogFooter className="max-lg:flex-col-reverse max-lg:items-stretch">
           <Button variant="secondary" className="max-lg:w-full" onClick={onRequestClose}>
@@ -259,6 +280,7 @@ export function ClusterSettingsDialog({ editor }: { editor: ClusterEditor }) {
         draft={draft}
         setDraft={setDraft}
         errors={errors}
+        slug={editor.resource.slug}
         onRequestClose={requestClose}
         onDone={done}
         onOpenChange={(open) => {

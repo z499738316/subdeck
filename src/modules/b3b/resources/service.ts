@@ -10,10 +10,11 @@ import { normalizeAiModelConfig as normalizeAiModelConfigBase } from './ai-confi
 import type { AiConfigExisting, AiConfigInput, AiConfigOptions } from './ai-config/model-config.js';
 import { buildNormalizeDeps } from './normalize.js';
 import { createVersionStore } from './versions.js';
+export { cleanupLegacyTtsResources, cleanupLegacyAiFields } from './operations.js';
+export { cleanupLegacyVersionPayloads } from './versions.js';
 import { createKeyTestRunner } from './ai.js';
 import {
   availability,
-  budget,
   create,
   duplicate,
   get,
@@ -83,14 +84,13 @@ export interface ResourcesServices {
   remove(id: unknown, revision: unknown): unknown;
   duplicate(id: unknown): unknown;
   availability(id: unknown, query: AvailabilityOptions): unknown;
-  sync(id: unknown, revision: unknown): Promise<unknown>;
+  sync(id: unknown, revision: unknown, options?: { signal?: AbortSignal }): Promise<unknown>;
   import(body: ImportPreviewInput): Promise<unknown>;
   previewRuleFormat(query: PreviewQuery): unknown;
   listVersions(id: unknown, query: PaginationQuery): unknown;
   diffVersions(id: unknown, from: unknown, to: unknown): unknown;
   restoreVersion(id: unknown, versionId: unknown, revision: unknown): unknown;
   revealKey(id: unknown): unknown;
-  budget(id: unknown): unknown;
   listKeys(id: unknown): unknown;
   createKey(id: unknown, input: AiKeyInput): unknown;
   updateKey(id: unknown, keyId: unknown, input: AiKeyInput): unknown;
@@ -171,7 +171,8 @@ export function createResourcesServices({
     remove: (id: unknown, revision: unknown) => remove(ctx, id, revision),
     duplicate: (id: unknown) => duplicate(ctx, id),
     availability: (id: unknown, query: AvailabilityOptions) => availability(ctx, id, query),
-    sync: (id: unknown, revision: unknown) => sync(ctx, id, revision),
+    sync: (id: unknown, revision: unknown, options?: { signal?: AbortSignal }) =>
+      sync(ctx, id, revision, options),
     import: (body: ImportPreviewInput) => importOnce(ctx, body),
     previewRuleFormat: (query: PreviewQuery) => ruleFormat(ctx, query),
     listVersions: (id: unknown, query: PaginationQuery) => versionsList(ctx, id, query),
@@ -179,7 +180,6 @@ export function createResourcesServices({
     restoreVersion: (id: unknown, versionId: unknown, revision: unknown) =>
       versionsRestore(ctx, id, versionId, revision),
     revealKey: (id: unknown) => reveal(ctx, id),
-    budget: (id: unknown) => budget(ctx, id),
     listKeys: (id: unknown) => keys(ctx, id),
     createKey: (id: unknown, input: AiKeyInput) => keyCreate(ctx, id, input),
     updateKey: (id: unknown, keyId: unknown, input: AiKeyInput) => keyUpdate(ctx, id, keyId, input),

@@ -1,7 +1,8 @@
 import { buildAiEndpointUrl, estimateAnthropicTokens } from '../../../shared/ai/protocol/index.js';
 import type { AiEndpointConfig, AiModelResource } from '../../../types/ai.js';
+import { STREAM_IDLE_TIMEOUT_MS } from '../constants.js';
 import { sendOpenAiError } from '../errors.js';
-import { upstreamRedactValues } from '../http.js';
+import { runtimeTimeout, upstreamRedactValues } from '../http.js';
 import { captureUpstreamRequestId, createUsageMetrics } from '../protocol/metrics.js';
 import { createReportOnce } from '../protocol/report-once.js';
 import { normalizeClientModel } from '../routing/candidates.js';
@@ -72,6 +73,7 @@ interface StreamResponsesOptions {
   redactValues?: string[];
   secrets?: string[];
   metrics?: UsageMetrics | null;
+  idleMs?: number;
 }
 
 interface SendResponsesNonStreamingOptions {
@@ -189,6 +191,7 @@ export async function handleResponsesRequest({
   const secrets: string[] = apiKey ? [apiKey] : [];
 
   const report = responsesReport({ res, stream, metrics, body, onUsage, model, upstreamModel });
+  let failed = false;
   try {
     if (stream) {
       await streamResponsesPassthroughSeam(response, res, {
@@ -196,11 +199,15 @@ export async function handleResponsesRequest({
         redactValues,
         secrets,
         metrics,
+        idleMs: runtimeTimeout(runtime, 'streamIdle', STREAM_IDLE_TIMEOUT_MS),
       });
     } else {
       await sendResponsesNonStreamingSeam(response, res, { redactValues, secrets, metrics });
     }
+  } catch (err) {
+    failed = true;
+    throw err;
   } finally {
-    report();
+    if (!failed) report();
   }
 }

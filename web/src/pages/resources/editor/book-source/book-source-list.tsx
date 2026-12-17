@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/common/empty-state';
 import { SearchInput } from '@/components/common/search-input';
@@ -155,40 +155,5 @@ function BookSourceRow({
       </div>
       {bookSourceRowMeta(item)}
     </li>
-  );
-}
-
-export function BookSourcePager({
-  page,
-  pageCount,
-  total,
-  onPage,
-}: {
-  page: number;
-  pageCount: number;
-  total: number;
-  onPage: (page: number) => void;
-}) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <span className="text-meta text-muted">
-        共 {formatNumber(total)} 条 · 第 {page}/{pageCount} 页
-      </span>
-      <div className="flex items-center gap-1.5">
-        <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>
-          <ChevronLeft aria-hidden className="size-3.5" />
-          上一页
-        </Button>
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={page >= pageCount}
-          onClick={() => onPage(page + 1)}
-        >
-          下一页
-          <ChevronRight aria-hidden className="size-3.5" />
-        </Button>
-      </div>
-    </div>
   );
 }

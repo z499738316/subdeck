@@ -10,13 +10,13 @@ import { SearchInput } from '@/components/common/search-input';
 import { cn } from '@/lib/utils';
 import {
   ACCESS_KIND_OPTIONS,
-  ACCESS_RANGES,
   ACCESS_STATUS_OPTIONS,
   rangeLabel,
   type AccessKind,
   type AccessRange,
   type AccessStatus,
 } from './logs-labels';
+import { ATTRIBUTION_ERROR_FILTER_OPTIONS } from './attribution-labels';
 import { accessKeySelectOptions, comboOptions } from './access-combo';
 import { RangeChips } from './range-chips';
 import type { AccessKeyOption } from './log-model';
@@ -78,18 +78,52 @@ function AccessKeyFilter({
   );
 }
 
+function AiFilterCheckbox({
+  label,
+  checked,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <label className="inline-flex min-h-10 shrink-0 cursor-pointer items-center gap-1.5 text-label text-muted max-lg:min-h-11">
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(event) => onChange(event.target.checked)}
+        className="size-4 accent-accent"
+      />
+      {label}
+    </label>
+  );
+}
+
 function AiFilters({
   combo,
   stream,
+  errorCategory,
+  retried,
+  failover,
   comboItems,
   onCombo,
   onStream,
+  onErrorCategory,
+  onRetried,
+  onFailover,
 }: {
   combo: string;
   stream: boolean;
+  errorCategory: string;
+  retried: boolean;
+  failover: boolean;
   comboItems: AiAccessChannel[];
   onCombo: (value: string) => void;
   onStream: (value: boolean) => void;
+  onErrorCategory: (value: string) => void;
+  onRetried: (value: boolean) => void;
+  onFailover: (value: boolean) => void;
 }) {
   return (
     <>
@@ -99,15 +133,16 @@ function AiFilters({
         options={comboOptions(comboItems, combo)}
         onChange={onCombo}
       />
-      <label className="inline-flex min-h-9 items-center gap-1.5 text-label text-muted">
-        <input
-          type="checkbox"
-          checked={stream}
-          onChange={(event) => onStream(event.target.checked)}
-          className="size-4 accent-accent"
-        />
-        只看流式
-      </label>
+      <AiFilterCheckbox label="只看流式" checked={stream} onChange={onStream} />
+      <FilterSelect
+        label="错误类别"
+        value={errorCategory}
+        options={ATTRIBUTION_ERROR_FILTER_OPTIONS}
+        onChange={onErrorCategory}
+        className="min-w-[160px]"
+      />
+      <AiFilterCheckbox label="仅重试" checked={retried} onChange={onRetried} />
+      <AiFilterCheckbox label="仅主备切换" checked={failover} onChange={onFailover} />
     </>
   );
 }
@@ -149,11 +184,15 @@ function accessSearchClear({
 
 export interface AccessFiltersProps {
   range: AccessRange;
+  rangeOptions: readonly AccessRange[];
   kind: AccessKind;
   status: AccessStatus;
   q: string;
   combo: string;
   stream: boolean;
+  errorCategory: string;
+  retried: boolean;
+  failover: boolean;
   comboItems: AiAccessChannel[];
   accessKeyId: number | null;
   accessKeyOptions?: AccessKeyOption[];
@@ -165,6 +204,9 @@ export interface AccessFiltersProps {
   onQuery: (value: string) => void;
   onCombo: (value: string) => void;
   onStream: (value: boolean) => void;
+  onErrorCategory: (value: string) => void;
+  onRetried: (value: boolean) => void;
+  onFailover: (value: boolean) => void;
   onAccessKey: (value: string) => void;
   onClear: () => void;
 }
@@ -177,7 +219,7 @@ export function AccessFilters(props: AccessFiltersProps) {
   return (
     <PageToolbar ariaLabel="访问日志筛选" className="flex-col items-stretch md:flex-col">
       <div className="flex flex-wrap items-center gap-2" data-testid="access-filters">
-        <RangeChips value={props.range} options={ACCESS_RANGES} onChange={props.onRange} />
+        <RangeChips value={props.range} options={props.rangeOptions} onChange={props.onRange} />
         <span className="text-meta text-dim">范围 {rangeLabel(props.range)}</span>
         {typeof props.total === 'number' ? (
           <span className="text-meta text-muted">结果 {props.total} 条</span>
@@ -219,9 +261,15 @@ function AccessFilterRow(props: AccessFiltersProps & { isAi: boolean; showAccess
         <AiFilters
           combo={props.combo}
           stream={props.stream}
+          errorCategory={props.errorCategory}
+          retried={props.retried}
+          failover={props.failover}
           comboItems={props.comboItems}
           onCombo={props.onCombo}
           onStream={props.onStream}
+          onErrorCategory={props.onErrorCategory}
+          onRetried={props.onRetried}
+          onFailover={props.onFailover}
         />
       ) : null}
       {accessSearchClear({

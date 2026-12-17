@@ -26,12 +26,24 @@ import {
   forgetQuota,
   keyNotFound,
   keyUrl,
-  refreshMirror,
   requireAggregate,
   secretKeyMissing,
 } from './support.js';
-import type { AccessKeyContext, AccessKeyQuotaState } from './support.js';
-import { bootstrapAggregate, ensureMigrated, migrateAll, syncLegacyToken } from './migrate.js';
+import type {
+  AccessKeyContext,
+  AccessKeyQuotaState,
+  EncryptedValue,
+  KeyAuditExtras,
+} from './support.js';
+import type { KeyBudgetInput } from './budget.js';
+import { keyBudgetText, parseKeyBudget, sameKeyBudget, validateKeyBudget } from './budget.js';
+import {
+  assertLegacyTokenUsable,
+  bootstrapAggregate,
+  ensureMigrated,
+  migrateAll,
+  syncLegacyToken,
+} from './migrate.js';
 import type { AccessKeyRepository, AggregateKeyRow } from './repository.js';
 import type { B3bCrypto } from '../../crypto.js';
 import type { LinkOptionsInput } from '../links.js';
@@ -43,6 +55,7 @@ export interface KeyInput {
   remark?: unknown;
   value?: unknown;
   quota?: QuotaInput | null;
+  budget?: unknown;
 }
 
 interface KeyMutationOptions {
@@ -103,7 +116,8 @@ export interface AccessKeyService {
     keyId: unknown,
   ): { deleted: boolean; audit: Record<string, unknown> };
   link(aggregateId: unknown, keyId: unknown, options?: KeyMutationOptions): KeyLinkResult;
-  refreshMirror(aggregateId: unknown): void;
+  keyAvailable(): boolean;
+  assertLegacyTokenUsable(aggregateId: unknown, token: unknown): void;
   migrateAll(): { migrated: number; failed: number };
   ensureMigrated(aggregateId: unknown): AggregateKeyRow | null;
   bootstrapAggregate(aggregateId: unknown): AggregateKeyRow | null;
@@ -131,6 +145,58 @@ function limitReached(): void {
   fieldError('body.name', `密钥上限 ${ACCESS_KEY_MAX} 枚，请先删除不用的密钥`);
 }
 
+interface NewKeyFields {
+  name: string;
+  remark: string;
+  encrypted: EncryptedValue;
+  quota: QuotaValue;
+  budgetJson: string | null;
+}
+
+function insertNewKeyRow(ctx: AccessKeyContext, aggregateId: number, fields: NewKeyFields): number {
+  try {
+    return ctx.repository.transaction(() => {
+      if (ctx.repository.countRows(aggregateId) >= ACCESS_KEY_MAX) limitReached();
+      const now = new Date(ctx.clock()).toISOString();
+      return ctx.repository.insertRow({
+        aggregateId,
+        name: fields.name,
+        remark: fields.remark,
+        ...fields.encrypted,
+        enabled: true,
+        isLegacy: false,
+        quotaEnabled: fields.quota.enabled,
+        quotaRpm: fields.quota.rpm,
+        quotaTpm: fields.quota.tpm,
+        quotaConcurrency: fields.quota.concurrency,
+        budgetJson: fields.budgetJson,
+        createdAt: now,
+        updatedAt: now,
+      });
+    });
+  } catch (err) {
+    const error = err as { code?: unknown } | null | undefined;
+    if (error?.code === 'SQLITE_CONSTRAINT_UNIQUE')
+      throw conflictError('body.name', '同名密钥已存在');
+    throw err;
+  }
+}
+
+function createdAudit(
+  row: AccessKeyRow,
+  aggregate: { kind?: unknown },
+  quota: QuotaValue,
+  budget: KeyBudgetInput,
+  hasBudget: boolean,
+): Record<string, unknown> {
+  const fields = ['name', 'remark'];
+  if (hasBudget) fields.push('budget');
+  return auditKey(row, aggregate, fields, {
+    ...(quota.enabled ? { quota } : {}),
+    ...(hasBudget ? { budget: budget.value } : {}),
+  });
+}
+
 function createKey(
   ctx: AccessKeyContext,
   aggregateId: unknown,
@@ -139,6 +205,7 @@ function createKey(
 ): KeyCreateResult {
   const aggregate = requireAggregate(ctx, aggregateId);
   ensureMigrated(ctx, aggregate.id);
+  const budget = validateKeyBudget(input.budget, { aggregateKind: aggregate.kind });
   const name = validateName(input.name);
   const remark = validateRemark(input.remark);
   const custom = validateValue(input.value);
@@ -154,41 +221,16 @@ function createKey(
   }
   // 链接生成可能因 file 聚合配置损坏抛 409；在事务前完成，失败不落库、不占名额。
   const url = keyUrl(ctx, aggregate.id, value, baseUrl);
-  let id;
-  try {
-    id = ctx.repository.transaction(() => {
-      if (ctx.repository.countRows(aggregate.id) >= ACCESS_KEY_MAX) limitReached();
-      const now = new Date(ctx.clock()).toISOString();
-      const inserted = ctx.repository.insertRow({
-        aggregateId: aggregate.id,
-        name,
-        remark,
-        ...encrypted,
-        enabled: true,
-        isLegacy: false,
-        quotaEnabled: quota.enabled,
-        quotaRpm: quota.rpm,
-        quotaTpm: quota.tpm,
-        quotaConcurrency: quota.concurrency,
-        createdAt: now,
-        updatedAt: now,
-      });
-      refreshMirror(ctx, aggregate.id);
-      return inserted;
-    });
-  } catch (err) {
-    const error = err as { code?: unknown } | null | undefined;
-    if (error?.code === 'SQLITE_CONSTRAINT_UNIQUE')
-      throw conflictError('body.name', '同名密钥已存在');
-    throw err;
-  }
+  const budgetJson = budget.provided ? keyBudgetText(budget.value) : null;
+  const id = insertNewKeyRow(ctx, aggregate.id, { name, remark, encrypted, quota, budgetJson });
   const row = ctx.repository.findRow(aggregate.id, id);
   if (!row) throw new TypeError('密钥写入后回读失败');
+  if (budget.provided) ctx.repository.syncKeyBudgetState(row.id, budget.value, ctx.clock());
   return {
     key: keyView(row, aggregate.kind),
     secret: value,
     url,
-    audit: auditKey(row, aggregate, ['name', 'remark'], quota.enabled ? quota : null),
+    audit: createdAudit(row, aggregate, quota, budget, budgetJson !== null),
   };
 }
 
@@ -210,6 +252,18 @@ function quotaChanged(row: AccessKeyRow, quota: QuotaValue): boolean {
   );
 }
 
+function updateAuditExtras(
+  fields: string[],
+  quota: QuotaValue,
+  budget: KeyBudgetInput,
+  budgetChanged: boolean,
+): KeyAuditExtras {
+  return {
+    ...(fields.includes('quota') ? { quota } : {}),
+    ...(budgetChanged ? { budget: budget.value } : {}),
+  };
+}
+
 function updateKey(
   ctx: AccessKeyContext,
   aggregateId: unknown,
@@ -219,6 +273,7 @@ function updateKey(
   const aggregate = requireAggregate(ctx, aggregateId);
   const row = ctx.repository.findRow(aggregate.id, keyId);
   if (!row) throw keyNotFound();
+  const budget = validateKeyBudget(input.budget, { aggregateKind: aggregate.kind });
   const name = input.name === undefined ? row.name : validateName(input.name);
   const remark = input.remark === undefined ? row.remark : validateRemark(input.remark);
   const quota =
@@ -234,31 +289,36 @@ function updateKey(
   const quotaToggled =
     input.quota !== undefined && Boolean(row.quota_enabled) !== Boolean(quota.enabled);
   if (input.quota !== undefined && quotaChanged(row, quota)) fields.push('quota');
+  const budgetChanged =
+    budget.provided && !sameKeyBudget(parseKeyBudget(row.budget_json), budget.value);
+  if (budgetChanged) fields.push('budget');
   ctx.repository.transaction(() => {
     ctx.repository.updateDetails(row.id, {
       name,
       remark,
       quota,
+      budgetJson: budget.provided ? keyBudgetText(budget.value) : undefined,
       updatedAt: new Date(ctx.clock()).toISOString(),
     });
-    if (fields.length) refreshMirror(ctx, aggregate.id);
+    // 密钥限额启用/停用/清空在管理端显式维护启用标记与当前周期计数，
+    // 不依赖停用态期间是否恰好有网关请求经过。
+    if (budget.provided) {
+      ctx.repository.syncKeyBudgetState(row.id, budget.value, ctx.clock());
+    }
   });
   // 关闭配额立即丢弃该密钥的窗口/并发计数；重新开启从开启时刻从零开始。
   if (quotaToggled) forgetQuota(ctx, row.id);
   const updated = ctx.repository.findRow(aggregate.id, row.id);
   // 更新后回读；缺行属数据库异常（base 在 keyView 读空行抛 TypeError，500）。
   if (!updated) throw new TypeError('密钥回读失败');
-  const quotaAudit = fields.includes('quota')
-    ? {
-        enabled: quota.enabled,
-        rpm: quota.rpm,
-        tpm: quota.tpm,
-        concurrency: quota.concurrency,
-      }
-    : null;
   return {
     key: keyView(updated, aggregate.kind),
-    audit: auditKey(updated, aggregate, fields, quotaAudit),
+    audit: auditKey(
+      updated,
+      aggregate,
+      fields,
+      updateAuditExtras(fields, quota, budget, budgetChanged),
+    ),
   };
 }
 
@@ -273,7 +333,6 @@ function setEnabled(
   if (!row) throw keyNotFound();
   ctx.repository.transaction(() => {
     ctx.repository.updateEnabled(row.id, enabled, new Date(ctx.clock()).toISOString());
-    refreshMirror(ctx, aggregate.id);
   });
   const updated = ctx.repository.findRow(aggregate.id, row.id);
   // 更新后回读；缺行属数据库异常（base 在 keyView 读空行抛 TypeError，500）。
@@ -308,7 +367,6 @@ function rotate(
       ...encrypted,
       updatedAt: new Date(ctx.clock()).toISOString(),
     });
-    refreshMirror(ctx, aggregate.id);
   });
   const updated = ctx.repository.findRow(aggregate.id, row.id);
   // 轮换后回读；缺行属数据库异常（base 在 keyView 读空行抛 TypeError，500）。
@@ -331,7 +389,7 @@ function remove(
   if (!row) throw keyNotFound();
   ctx.repository.transaction(() => {
     ctx.repository.deleteRow(row.id);
-    refreshMirror(ctx, aggregate.id);
+    ctx.repository.clearKeyBudgetMarker(row.id);
   });
   // 删除密钥即清理其内存配额状态；在途请求结束时只减旧状态。
   forgetQuota(ctx, row.id);
@@ -367,16 +425,9 @@ function link(
 
 function defaultSecret(ctx: AccessKeyContext, aggregateId: unknown): string {
   const row = ctx.repository.firstEnabledRow(aggregateId);
-  if (row) {
-    const value = ctx.crypto.decryptSecret(row.key_cipher);
-    return typeof value === 'string' ? value : '';
-  }
-  // 尚未迁移（缺 secret.key/隐藏等）时保持旧单密钥回退；迁移后零密钥返回空。
-  const aggregate = ctx.repository.findAggregateRow(aggregateId);
-  if (aggregate && !aggregate.access_keys_migrated) {
-    return String(aggregate.access_token || '');
-  }
-  return '';
+  if (!row) return '';
+  const value = ctx.crypto.decryptSecret(row.key_cipher);
+  return typeof value === 'string' ? value : '';
 }
 
 function countsForAggregates(
@@ -427,7 +478,9 @@ export function createAccessKeyService({
     rotate: (aggregateId, keyId, input, options) => rotate(ctx, aggregateId, keyId, input, options),
     remove: (aggregateId, keyId) => remove(ctx, aggregateId, keyId),
     link: (aggregateId, keyId, options) => link(ctx, aggregateId, keyId, options),
-    refreshMirror: (aggregateId) => refreshMirror(ctx, aggregateId),
+    keyAvailable: () => Boolean(ctx.crypto.keyPresent),
+    assertLegacyTokenUsable: (aggregateId, token) =>
+      assertLegacyTokenUsable(ctx, aggregateId, token),
     migrateAll: () => migrateAll(ctx),
     ensureMigrated: (aggregateId) => ensureMigrated(ctx, aggregateId),
     bootstrapAggregate: (aggregateId) => bootstrapAggregate(ctx, aggregateId),

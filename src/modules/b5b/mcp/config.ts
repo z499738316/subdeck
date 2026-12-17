@@ -41,14 +41,17 @@ export interface McpUpstreamResult {
 export interface McpUpstreamPort {
   fetchUpstreamTools(
     row: McpUpstreamRow,
-    options?: { budgetMs?: unknown },
+    options?: { budgetMs?: unknown; signal?: AbortSignal | null },
   ): Promise<McpUpstreamResult>;
-  checkUpstream(row: McpUpstreamRow): Promise<McpUpstreamResult>;
+  checkUpstream(
+    row: McpUpstreamRow,
+    options?: { signal?: AbortSignal | null },
+  ): Promise<McpUpstreamResult>;
   callUpstreamTool(
     row: McpUpstreamRow,
     name: unknown,
     args: unknown,
-    options?: { timeoutMs?: unknown },
+    options?: { timeoutMs?: unknown; signal?: AbortSignal | null },
   ): Promise<unknown>;
 }
 

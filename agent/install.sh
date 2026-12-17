@@ -703,14 +703,29 @@ install_schedule() {
   return 0
 }
 
+remove_previous_binary() {
+  prev_path=$1
+  if [ -L "$prev_path" ] || [ -f "$prev_path" ]; then
+    rm -f "$prev_path" || :
+  fi
+}
+
+remove_install_files() {
+  rm -f "$CONFIG_DIR/.config.new" "$BIN_DIR/.$PROG.new"
+  rm -f "$BIN_PATH" "$CONFIG_FILE" "$LOCK_FILE"
+  remove_previous_binary "$BIN_PATH.prev"
+  for prev_tmp in "$BIN_DIR"/.prev-*; do
+    remove_previous_binary "$prev_tmp"
+  done
+  rmdir "$BIN_DIR" 2>/dev/null || :
+  rmdir "$CONFIG_DIR" 2>/dev/null || :
+}
+
 cleanup_install() {
   remove_systemd_schedule
   remove_procd_schedule
   remove_cron_schedule
-  rm -f "$CONFIG_DIR/.config.new" "$BIN_DIR/.$PROG.new"
-  rm -f "$BIN_PATH" "$CONFIG_FILE" "$LOCK_FILE"
-  rmdir "$BIN_DIR" 2>/dev/null || :
-  rmdir "$CONFIG_DIR" 2>/dev/null || :
+  remove_install_files
 }
 
 print_summary() {
@@ -756,8 +771,11 @@ trial_report() {
 
 do_uninstall() {
   found=0
-  for path in "$BIN_PATH" "$CONFIG_FILE" "$SYSTEMD_UNIT" "$SYSTEMD_TIMER" "$PROCD_INIT" "$CRON_D"; do
-    if [ -e "$path" ]; then found=1; fi
+  for path in "$BIN_PATH" "$BIN_PATH.prev" "$CONFIG_FILE" "$SYSTEMD_UNIT" "$SYSTEMD_TIMER" "$PROCD_INIT" "$CRON_D"; do
+    if [ -e "$path" ] || [ -L "$path" ]; then found=1; fi
+  done
+  for prev_tmp in "$BIN_DIR"/.prev-*; do
+    if [ -f "$prev_tmp" ] || [ -L "$prev_tmp" ]; then found=1; fi
   done
   if command -v crontab >/dev/null 2>&1; then
     if crontab -l 2>/dev/null | grep -q -F "$CRON_MARKER"; then found=1; fi
@@ -765,10 +783,7 @@ do_uninstall() {
   remove_systemd_schedule
   remove_procd_schedule
   remove_cron_schedule
-  rm -f "$CONFIG_DIR/.config.new" "$BIN_DIR/.$PROG.new"
-  rm -f "$BIN_PATH" "$CONFIG_FILE" "$LOCK_FILE"
-  rmdir "$BIN_DIR" 2>/dev/null || :
-  rmdir "$CONFIG_DIR" 2>/dev/null || :
+  remove_install_files
   if [ "$found" -eq 0 ]; then
     say "未安装 subdeck-agent，无需卸载"
   else

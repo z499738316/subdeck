@@ -218,6 +218,28 @@ export function createPinnedLookup(addresses: ReadonlyArray<ResolvedAddress>) {
   };
 }
 
+/** 统一出站连接句柄：只暴露销毁能力，供 WebSocket 等传输固定地址使用。 */
+export interface OutboundDispatcher {
+  destroy(): void;
+}
+
+/**
+ * 创建固定已校验地址的每连接 undici dispatcher（供 WebSocket 等非 fetch 传输复用）。
+ * addresses 为空（allowPrivate/受信目标）时由传输层单次解析；本模块仍是唯一 undici 导入点。
+ */
+export function createOutboundDispatcher(
+  addresses: ReadonlyArray<{ address: string; family?: number }> | null,
+): OutboundDispatcher {
+  const normalized = (addresses || [])
+    .map((item) => ({
+      address: String(item.address || '').trim(),
+      family: Number(item.family) || (String(item.address).includes(':') ? 6 : 4),
+    }))
+    .filter((item) => item.address);
+  const connect = normalized.length ? { connect: { lookup: createPinnedLookup(normalized) } } : {};
+  return new Agent(connect as ConstructorParameters<typeof Agent>[0]);
+}
+
 /** 出站响应 seam：只读取 status/statusText/headers/body 既有字段（undici 与 global 类型版本差异）。 */
 interface FetchResponseLike {
   status: number;

@@ -19,6 +19,10 @@ export const MCP_POSITIVE_ID = str({ pattern: '^[1-9][0-9]{0,11}$' });
 export const MCP_SERVER_ID_PARAMS = obj({ id: MCP_SERVER_ID }, ['id']);
 export const MCP_POSITIVE_ID_PARAMS = obj({ id: MCP_POSITIVE_ID }, ['id']);
 export const MCP_MEMBER_PARAMS = obj({ id: MCP_POSITIVE_ID, sid: MCP_POSITIVE_ID }, ['id', 'sid']);
+export const MCP_VERSION_PARAMS = obj({ id: MCP_POSITIVE_ID, versionId: MCP_POSITIVE_ID }, [
+  'id',
+  'versionId',
+]);
 
 const SERVER_FIELDS = {
   name: NAME,
@@ -115,7 +119,10 @@ export const MCP_TOKEN_CREATE = obj({
   toolScope: arr(str({ minLength: 1, maxLength: 128 }), { maxItems: 200 }),
 });
 
-export const MCP_LIST_QUERY = PAGINATION_QUERY;
+export const MCP_LIST_QUERY = obj({
+  ...PAGINATION_QUERY.properties,
+  q: str({ maxLength: 100 }),
+});
 export const MCP_AGG_TOOLS_QUERY = obj({ refresh: bool() });
 export const MCP_DELETE_AGG_QUERY = obj({ confirm: bool() });
 export const MCP_EXPORT_QUERY = obj({

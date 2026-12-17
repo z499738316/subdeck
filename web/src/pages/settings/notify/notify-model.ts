@@ -115,12 +115,13 @@ export function isChannelType(value: string): value is ChannelType {
 }
 
 function channelTypeLabel(type: string): string {
-  return isChannelType(type) ? CHANNEL_TYPE_META[type].label : '旧类型（已下线）';
+  return isChannelType(type) ? CHANNEL_TYPE_META[type].label : type;
 }
 
 export interface ClearFlags {
   url: boolean;
   bodyTemplate: boolean;
+  headerName: boolean;
   headerValue: boolean;
   signingSecret: boolean;
   password: boolean;
@@ -129,10 +130,22 @@ export interface ClearFlags {
 export const EMPTY_CLEAR_FLAGS: ClearFlags = {
   url: false,
   bodyTemplate: false,
+  headerName: false,
   headerValue: false,
   signingSecret: false,
   password: false,
 };
+
+export interface WebhookUrlState {
+  type?: string;
+  configAvailable?: boolean;
+  maskedTarget?: string;
+}
+
+/** Webhook 渠道配置可用但没有保存地址（地址被显式清空或从未保存）：不可发送。 */
+export function missingWebhookUrl(view: WebhookUrlState): boolean {
+  return view.type === 'webhook' && view.configAvailable === true && !view.maskedTarget;
+}
 
 export function isWebhookBodyFormat(value: string): value is WebhookBodyFormat {
   return (WEBHOOK_BODY_FORMATS as readonly string[]).includes(value);
@@ -159,7 +172,6 @@ export interface ChannelView {
   name: string;
   type: string;
   typeLabel: string;
-  legacy: boolean;
   enabled: boolean;
   sendable: boolean;
   configAvailable: boolean;
@@ -201,14 +213,12 @@ function readMeta(channel: NotificationChannelView): ChannelMeta {
 
 export function toChannelView(channel: NotificationChannelView): ChannelView {
   const configAvailable = channel.configAvailable === true;
-  const legacy = channel.legacy === true;
   return {
     raw: channel,
     id: Number(channel.id),
     name: String(channel.name ?? ''),
     type: String(channel.type ?? ''),
     typeLabel: channel.typeLabel || channelTypeLabel(String(channel.type ?? '')),
-    legacy,
     enabled: channel.enabled === true,
     sendable: channel.sendable === true,
     configAvailable,
@@ -252,8 +262,7 @@ export function splitEmailList(value: string): string[] {
 
 export function channelFormDefaults(channel: NotificationChannelView | null): ChannelFormValues {
   const view = channel ? toChannelView(channel) : null;
-  const type =
-    view && isChannelType(view.type) && !view.legacy ? (view.type as ChannelType) : 'webhook';
+  const type = view && isChannelType(view.type) ? (view.type as ChannelType) : 'webhook';
   const meta = view?.meta ?? {};
   return {
     type,
@@ -303,9 +312,15 @@ export function buildChannelPayload(values: ChannelFormValues, clear: ClearFlags
     }
     const headerName = values.headerName.trim();
     const headerValue = values.headerValue.trim();
-    if (headerName) payload.headerName = headerName;
-    if (headerValue) payload.headerValue = headerValue;
-    if (clear.headerValue) payload.clearHeaderValue = true;
+    if (clear.headerName) {
+      payload.clearHeaderName = true;
+      if (headerName) payload.headerName = headerName;
+      if (headerName && headerValue) payload.headerValue = headerValue;
+    } else {
+      if (headerName) payload.headerName = headerName;
+      if (headerValue) payload.headerValue = headerValue;
+      if (clear.headerValue) payload.clearHeaderValue = true;
+    }
     const signingSecret = values.signingSecret.trim();
     if (signingSecret) payload.signingSecret = signingSecret;
     if (clear.signingSecret) payload.clearSigningSecret = true;

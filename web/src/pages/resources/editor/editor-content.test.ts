@@ -14,6 +14,8 @@ import {
   moveOpmlFeed,
   opmlToXml,
   parseOpmlContent,
+  parseOpmlImport,
+  parseOpmlXml,
   removeOpmlFeed,
   serializeOpml,
   updateOpmlFeed,
@@ -91,6 +93,19 @@ describe('内容校验与格式化', () => {
     expect(validateContent(detail({ kind: 'raw', slug: 'a.xml' }), '<a>').ok).toBe(false);
     expect(validateContent(detail({ kind: 'raw', slug: 'a.xml' }), '<a/>').ok).toBe(true);
   });
+
+  it('raw XML 校验拒绝 DTD/ENTITY、超限与过深节点且不回显解析原文', () => {
+    const raw = (content: string) =>
+      validateContent(detail({ kind: 'raw', slug: 'a.xml' }), content);
+    const dtd = raw('<a><!DOCTYPE x [<!ENTITY y "z">]></a>');
+    expect(dtd.ok).toBe(false);
+    expect(dtd.message).toContain('DTD');
+    const bad = raw('<a><b></a>');
+    expect(bad.ok).toBe(false);
+    expect(bad.message).toBe('XML 解析失败');
+    expect(raw(`<a>${'<b>'.repeat(65)}${'</b>'.repeat(65)}</a>`).ok).toBe(false);
+    expect(raw(`<a>${'x'.repeat(4 * 1024 * 1024)}</a>`).ok).toBe(false);
+  });
 });
 
 describe('OPML 解析与序列化', () => {
@@ -141,7 +156,7 @@ describe('OPML 解析与序列化', () => {
 
 describe('OPML 校验与编辑操作', () => {
   it('校验标题、feed 地址、重复与凭据', () => {
-    expect(validateOpmlDoc(emptyOpml())).toEqual(['标题不能为空', '至少需要一个 feed']);
+    expect(validateOpmlDoc(emptyOpml())).toEqual([]);
     const issues = validateOpmlDoc({
       version: 1,
       title: 'ok',
@@ -153,6 +168,51 @@ describe('OPML 校验与编辑操作', () => {
     });
     expect(issues.join('；')).toContain('不能包含凭据');
     expect(issues.join('；')).toContain('地址重复');
+  });
+});
+
+describe('OPML XML 导入兼容', () => {
+  it('XML 解析实体与嵌套分类并归一为同一规范 JSON 形状', () => {
+    const xml =
+      '<opml version="2.0"><head><title>我的 &amp; 清单</title></head><body>' +
+      '<outline text="科技"><outline text="B" xmlUrl="https://b.example/feed"/></outline>' +
+      '<outline text="A" xmlUrl="https://a.example/feed?x=1&amp;y=2" htmlUrl="https://a.example"/>' +
+      '</body></opml>';
+    const parsed = parseOpmlXml(xml);
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.doc.title).toBe('我的 & 清单');
+    expect(parsed.doc.feeds).toEqual([
+      { title: 'B', xmlUrl: 'https://b.example/feed', category: '科技' },
+      { title: 'A', xmlUrl: 'https://a.example/feed?x=1&y=2', htmlUrl: 'https://a.example' },
+    ]);
+    const imported = parseOpmlImport(xml);
+    expect(imported.ok).toBe(true);
+    if (!imported.ok) return;
+    expect(imported.content).toBe(serializeOpml(parsed.doc));
+    expect(imported.removed).toBe(0);
+  });
+
+  it('拒绝 DTD/ENTITY 与畸形 XML，content JSON 导入保持兼容', () => {
+    expect(parseOpmlXml('<!DOCTYPE opml><opml><body/></opml>')).toEqual({
+      ok: false,
+      errors: ['文件包含 DTD 或 ENTITY，无法导入'],
+    });
+    expect(parseOpmlImport('<opml><body>').ok).toBe(false);
+    const json = parseOpmlImport(
+      JSON.stringify({
+        version: 1,
+        title: '清单',
+        feeds: [{ title: 'A', xmlUrl: ' https://a.example/feed ', category: ' ' }],
+      }),
+    );
+    expect(json.ok).toBe(true);
+    if (!json.ok) return;
+    expect(JSON.parse(json.content)).toEqual({
+      version: 1,
+      title: '清单',
+      feeds: [{ title: 'A', xmlUrl: 'https://a.example/feed' }],
+    });
   });
 });
 
@@ -200,6 +260,6 @@ describe('OPML 编辑操作', () => {
     expect(xml).toContain('<title>A &amp; B</title>');
     expect(xml).toContain('text="Q&quot;Q"');
     expect(xml).toContain('xmlUrl="https://a.example.com/?x=1&amp;y=2"');
-    expect(xml.endsWith('</opml>')).toBe(true);
+    expect(xml.endsWith('</opml>\n')).toBe(true);
   });
 });

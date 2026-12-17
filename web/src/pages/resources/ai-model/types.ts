@@ -1,3 +1,5 @@
+import type { TtsFieldKey, TtsProvider } from './constants';
+
 export interface TestEndpointResult {
   type?: string;
   label?: string;
@@ -68,3 +70,60 @@ export interface UpstreamKeyTestResult {
   errorKind: UpstreamKeyTestErrorKind;
   key: UpstreamKeyItem | null;
 }
+
+export interface TtsConfigValues {
+  provider: string;
+  defaultVoice: string;
+  format: string;
+  sampleRate: string;
+  authMode: string;
+  resourceId: string;
+  protocol: string;
+  cluster: string;
+  apiVersion: string;
+}
+
+export interface TtsConfigInput {
+  provider?: string;
+  defaultVoice?: string;
+  format?: string;
+  sampleRate?: string;
+  authMode?: string;
+  resourceId?: string;
+  protocol?: string;
+  cluster?: string;
+  apiVersion?: string;
+}
+
+/** 仅依赖表单里与 TTS 行判定有关的字段，便于 schema / form-read / 组件共用。 */
+export interface TtsHostLike {
+  modelType?: string;
+  protocol?: 'anthropic' | 'openai';
+  models?: unknown[];
+  tts?: TtsConfigInput | null;
+}
+
+export interface TtsFieldIssue {
+  field: TtsFieldKey;
+  message: string;
+}
+
+export interface TtsBaseUrlRule {
+  ttsOnly: boolean;
+  provider: TtsProvider | null;
+  required: boolean;
+  placeholder: string;
+  hint: string;
+  emptyError: string;
+  defaultHost: string;
+}
+
+export interface TtsSwitchPlan {
+  next: TtsConfigValues;
+  changes: string[];
+  requiresConfirm: boolean;
+  summary: string;
+  providerLabel: string;
+}
+
+export type TtsProviderState = 'ok' | 'missing' | 'invalid';

@@ -1,7 +1,12 @@
 export {
+  abortUpstreamResponse,
   buildUpstreamUrl,
   readResponseText,
+  releaseUpstreamDeadline,
+  remainingUpstreamMs,
+  runtimeTimeout,
   sanitizeUpstreamError,
+  upstreamBodyTimeoutError,
   upstreamRedactValues,
   upstreamSecretCandidates,
 } from './internal/http-primitives.js';

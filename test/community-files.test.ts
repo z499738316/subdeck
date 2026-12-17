@@ -20,6 +20,9 @@ const COMMUNITY_FILES = [
   '.github/ISSUE_TEMPLATE/config.yml',
 ];
 const read = (relative: string) => fs.readFileSync(path.join(root, relative), 'utf8');
+const pkg = JSON.parse(read('package.json')) as { version: string };
+const [major, minor] = pkg.version.split('.');
+const supportedLine = `${major}.${minor}.x`;
 
 test('社区文件齐全', () => {
   for (const file of COMMUNITY_FILES) assert.ok(fs.existsSync(path.join(root, file)), file);
@@ -50,14 +53,22 @@ test('SECURITY 提供私密报告、支持版本与边界', () => {
   for (const needle of [
     'security/advisories',
     'godofwar@gow.cc',
-    '4.20.x',
+    supportedLine,
     'best effort',
     '3 个工作日',
     'secret.key',
     'HTTPS',
     'AGPL-3.0-only',
+    'TOTP',
+    'auth_sessions',
   ])
     assert.ok(text.includes(needle), `SECURITY.md 缺少：${needle}`);
+  assert.ok(
+    text.includes(`升级到 ${supportedLine}`),
+    `SECURITY.md 支持版本应指向 ${supportedLine}`,
+  );
+  assert.doesNotMatch(text, /默认没有 MFA/, 'SECURITY.md 不得再声明默认没有 MFA');
+  assert.ok(!text.includes('4.20.x'), 'SECURITY.md 不得残留 4.20.x');
 });
 
 test('CLA 含版权/再许可/专利/担保要点', () => {

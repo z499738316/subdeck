@@ -44,11 +44,18 @@ export function useNotifyPolicySubmit({ form, setSaving, setNote }: Options) {
       setNote({ tone: 'success', text: '通知设置保存成功' });
       toast.success('通知设置保存成功');
     } catch (error) {
+      let mapped = false;
+      let unmapped = false;
       for (const [path, message] of Object.entries(fieldErrorMap(error))) {
         const key = FIELD_TO_FORM[path] ?? FIELD_TO_FORM[path.replace(/^body\./, '')];
-        if (key) form.setError(key, { message });
+        if (key) {
+          form.setError(key, { message });
+          mapped = true;
+        } else {
+          unmapped = true;
+        }
       }
-      setNote({ tone: 'error', text: errorMessage(error) });
+      if (unmapped || !mapped) setNote({ tone: 'error', text: errorMessage(error) });
     } finally {
       setSaving(false);
     }

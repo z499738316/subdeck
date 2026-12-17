@@ -32,6 +32,7 @@ export interface ChannelRequest {
 
 export interface RequestDeps {
   clampText: (value: unknown, max?: number) => string;
+  now?: () => number;
 }
 
 /* 固定签名头名称：不允许用户在自定义鉴权头中复用（大小写不敏感）。 */
@@ -47,9 +48,10 @@ function buildWebhookRequest(
   message: string,
   headers: Record<string, string>,
   authHeaders: string[],
+  nowMs: number,
 ): { url: string; body: Record<string, unknown> } {
   const url = String(config.url || '');
-  const body = buildWebhookBody(config, payload, title, message);
+  const body = buildWebhookBody(config, payload, title, message, nowMs);
   if (config.headerName && config.headerValue) {
     headers[config.headerName] = config.headerValue;
     authHeaders.push(config.headerName);
@@ -63,9 +65,10 @@ function applyWebhookSignature(
   headers: Record<string, string>,
   signatureHeaders: string[],
   rawBody: string,
+  nowMs: number,
 ): void {
   if (channel.type !== 'webhook' || !config.signingSecret) return;
-  const timestamp = Math.floor(Date.now() / 1000);
+  const timestamp = Math.floor(nowMs / 1000);
   headers[TIMESTAMP_HEADER] = String(timestamp);
   const signature = createHmac('sha256', String(config.signingSecret))
     .update(`${timestamp}.${rawBody}`, 'utf8')
@@ -93,13 +96,23 @@ export function buildChannelRequestWithDeps(
   const signatureHeaders: string[] = [];
   let url = '';
   let body: Record<string, unknown> = {};
+  const nowMs = typeof deps.now === 'function' ? Number(deps.now()) : Date.now();
+  const timeMs = Number.isFinite(nowMs) ? nowMs : Date.now();
 
   if (channel.type === 'webhook') {
-    ({ url, body } = buildWebhookRequest(config, payload, title, message, headers, authHeaders));
+    ({ url, body } = buildWebhookRequest(
+      config,
+      payload,
+      title,
+      message,
+      headers,
+      authHeaders,
+      timeMs,
+    ));
   }
 
   const rawBody = JSON.stringify(body);
-  applyWebhookSignature(channel, config, headers, signatureHeaders, rawBody);
+  applyWebhookSignature(channel, config, headers, signatureHeaders, rawBody, timeMs);
 
   return {
     url,

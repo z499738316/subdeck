@@ -171,11 +171,15 @@ test('维护中离线不通知；结束后仍离线补发一次并注明维护�
     ),
     1,
   );
-  assert.equal(
-    ctx.db.prepare('SELECT last_notified_status FROM service_monitors WHERE id = 1').get()
-      ?.last_notified_status,
-    '',
-  );
+  const during = ctx.db
+    .prepare(
+      'SELECT last_notified_status, last_notify_result, last_notify_detail FROM service_monitors WHERE id = 1',
+    )
+    .get();
+  assert.equal(during?.last_notified_status, '');
+  assert.equal(during?.last_notify_result, 'skipped');
+  assert.equal(during?.last_notify_detail, '维护中，未发送通知');
+  assert.ok(String(during?.last_notify_detail ?? '').trim().length > 0);
   const [window] = ctx.db.prepare('SELECT id FROM monitor_maintenance_windows').all();
   endWindow(ctx, window.id);
   harness.advance();
@@ -201,9 +205,14 @@ test('维护中恢复静默置正常；结束后不补发恢复', async (t) => {
   await runMonitorCycle(harness.ctx);
   assert.equal(payloads.length, 0, '维护中恢复不发恢复');
   const row = ctx.db
-    .prepare('SELECT last_notified_status FROM service_monitors WHERE id = 1')
+    .prepare(
+      'SELECT last_notified_status, last_notify_result, last_notify_detail FROM service_monitors WHERE id = 1',
+    )
     .get();
   assert.equal(row?.last_notified_status, 'up', '静默置为正常');
+  assert.equal(row?.last_notify_result, 'none');
+  assert.equal(row?.last_notify_detail, '维护中恢复，未发送通知');
+  assert.ok(String(row?.last_notify_detail ?? '').trim().length > 0);
   const [window] = ctx.db.prepare('SELECT id FROM monitor_maintenance_windows').all();
   endWindow(ctx, window.id);
   harness.advance();

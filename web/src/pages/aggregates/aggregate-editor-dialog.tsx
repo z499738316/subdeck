@@ -15,12 +15,29 @@ export interface AggregateEditorDialogProps {
   /** 新建时的默认类型，跟随当前筛选；编辑态以 existing.kind 为准。 */
   defaultKind?: AggregateKind;
   resources: Resource[];
+  resourcesTotal?: number;
   resourcesState?: AggregateResourcesState;
   subscriptions: SubscriptionSummary[];
+  subscriptionsTotal?: number;
   overview?: SubscriptionEngineEnvelope;
   onSaved?: (aggregate: Aggregate, warnings: string[]) => void;
   /** 选中「MCP 聚合」后就地打开 MCP 编辑器（不跳路由）。 */
   onSwitchToMcp?: () => void;
+  onVersions?: (aggregate: Aggregate, draftDirty: boolean) => void;
+}
+
+function versionsHandler(
+  onVersions: ((aggregate: Aggregate, draftDirty: boolean) => void) | undefined,
+  dirty: boolean,
+) {
+  if (!onVersions) return undefined;
+  return (aggregate: Aggregate) => onVersions(aggregate, dirty);
+}
+
+function editorDialogMaxWidth(kind: AggregateKind) {
+  if (kind === 'ai') return 'lg:max-w-[1240px]';
+  if (kind === 'profile') return 'lg:max-w-[560px]';
+  return 'lg:max-w-[840px]';
 }
 
 function EditorConfirmLayer({
@@ -67,7 +84,9 @@ type EditorSectionOptions = {
   resourcesState?: AggregateResourcesState;
   subscriptions: SubscriptionSummary[];
   overview?: SubscriptionEngineEnvelope;
+  truncationNotes: string[];
   onOpenChange: (open: boolean) => void;
+  onVersions?: (aggregate: Aggregate) => void;
 };
 
 /** 弹窗内容：标题、主体与底部操作条。 */
@@ -108,8 +127,33 @@ function editorBodySection(options: EditorSectionOptions) {
       subscriptions={subscriptions}
       overview={overview}
       errors={state.errors}
+      truncationNotes={options.truncationNotes}
+      onVersions={options.onVersions}
     />
   );
+}
+
+function selectorTruncationNotes(args: {
+  resources: Resource[];
+  resourcesTotal?: number;
+  subscriptions: SubscriptionSummary[];
+  subscriptionsTotal?: number;
+}): string[] {
+  const notes: string[] = [];
+  if (args.resourcesTotal !== undefined && args.resourcesTotal > args.resources.length) {
+    notes.push(
+      `资源列表仅显示前 ${args.resources.length} 个（共 ${args.resourcesTotal} 个），可搜索缩小范围`,
+    );
+  }
+  if (
+    args.subscriptionsTotal !== undefined &&
+    args.subscriptionsTotal > args.subscriptions.length
+  ) {
+    notes.push(
+      `订阅列表仅显示前 ${args.subscriptions.length} 个（共 ${args.subscriptionsTotal} 个），可搜索缩小范围`,
+    );
+  }
+  return notes;
 }
 
 /** 受控弹窗没有 DialogTrigger；关闭时把焦点还给打开它的按钮（K-05）。 */
@@ -135,10 +179,13 @@ function dialogSectionBundle(args: {
   actions: ReturnType<typeof useAggregateEditorActions>;
   existing?: Aggregate | null;
   resources: Resource[];
+  resourcesTotal?: number;
   resourcesState?: AggregateResourcesState;
   subscriptions: SubscriptionSummary[];
+  subscriptionsTotal?: number;
   overview?: SubscriptionEngineEnvelope;
   onOpenChange: (open: boolean) => void;
+  onVersions?: (aggregate: Aggregate) => void;
 }) {
   const { state, actions, existing, onOpenChange } = args;
   return {
@@ -150,7 +197,9 @@ function dialogSectionBundle(args: {
       resourcesState: args.resourcesState,
       subscriptions: args.subscriptions,
       overview: args.overview,
+      truncationNotes: selectorTruncationNotes(args),
       onOpenChange,
+      onVersions: args.onVersions,
     },
     confirmOptions: { existing, state, actions, onOpenChange },
   };
@@ -163,11 +212,14 @@ export function AggregateEditorDialog({
   existing,
   defaultKind,
   resources,
+  resourcesTotal,
   resourcesState,
   subscriptions,
+  subscriptionsTotal,
   overview,
   onSaved,
   onSwitchToMcp,
+  onVersions,
 }: AggregateEditorDialogProps) {
   const state = useAggregateEditorState(open, existing, defaultKind);
   const actions = useAggregateEditorActions({
@@ -183,23 +235,20 @@ export function AggregateEditorDialog({
     actions,
     existing,
     resources,
+    resourcesTotal,
     resourcesState,
     subscriptions,
+    subscriptionsTotal,
     overview,
     onOpenChange,
+    onVersions: versionsHandler(onVersions, state.dirty),
   });
   return (
     <>
       <Dialog open={open} onOpenChange={(next) => (next ? undefined : actions.requestClose())}>
         <DialogContent
           size="full"
-          className={
-            state.form.kind === 'ai'
-              ? 'lg:max-w-[1240px]'
-              : state.form.kind === 'profile'
-                ? 'lg:max-w-[560px]'
-                : 'lg:max-w-[840px]'
-          }
+          className={editorDialogMaxWidth(state.form.kind)}
           data-testid="dialog-aggregate"
           {...(state.form.kind === 'ai' ? {} : { 'aria-describedby': undefined })}
           onCloseAutoFocus={restoreFocus(returnFocusRef)}

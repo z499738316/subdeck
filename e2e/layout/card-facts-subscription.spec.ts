@@ -9,7 +9,7 @@ import { expectNoPageOverflow, gotoHash, loginApi } from '../helpers/e2e-helpers
  */
 
 const CHECKS_ROUTE = /\/api\/v1\/subscription-checks\/overview(\?.*)?$/;
-const PAGINATION = { page: 1, pageSize: 200, total: 1, totalPages: 1, hasMore: false };
+const PAGINATION = { page: 1, pageSize: 50, total: 1, totalPages: 1, hasMore: false };
 const GB = 1024 ** 3;
 const VIEWPORTS = [
   { width: 390, height: 844 },

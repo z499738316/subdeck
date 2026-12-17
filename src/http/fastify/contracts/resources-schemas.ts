@@ -89,14 +89,12 @@ export const RESOURCE_AI = obj({
   model: str(),
   models: arr(AI_MODEL_ENTRY),
   modelType: str(),
-  capabilities: arr(str()),
   // typeConfig / limits 是动态键对象（按模型类型/用户自定义限制）；仅此两处放开。
   typeConfig: {},
   limits: {},
   auth: str({ enum: ['auto', 'bearer', 'x-api-key', 'none'] }),
-  thinkingPolicy: str(),
+  thinkingPolicy: str({ enum: ['auto', 'always', 'never'], default: 'auto' }),
   hasKey: bool(),
-  budget: AI_BUDGET,
   pricing: AI_PRICING,
 });
 
@@ -159,6 +157,20 @@ export const RESOURCES_LIST_QUERY = {
   properties: {
     ...PAGINATION_QUERY.properties,
     kind: str({ enum: ['rules', 'tvbox_json', 'legado_book_source', 'opml', 'raw', 'ai_model'] }),
+    ruleType: str({ enum: ['proxy', 'replace', 'toc'] }),
+    enabled: str({ enum: ['all', 'on', 'off'] }),
+    model: str({
+      enum: ['chat', 'embedding', 'rerank', 'tts', 'asr', 'image', 'video', 'moderation'],
+    }),
+    q: str({ maxLength: 100 }),
+  },
+};
+
+export const RESOURCE_VALIDATION_QUERY = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    ...PAGINATION_QUERY.properties,
     q: str({ maxLength: 100 }),
   },
 };
@@ -198,13 +210,13 @@ export const RESOURCE_AI_INPUT = {
     model: str({ maxLength: 200 }),
     models: arr(AI_MODEL_ENTRY),
     modelType: str(),
-    capabilities: arr(str()),
     typeConfig: {},
     limits: {},
     auth: str({ enum: ['auto', 'bearer', 'x-api-key', 'none'] }),
-    thinkingPolicy: str(),
+    // 输入契约不带 default：Fastify AJV useDefaults 会把默认值注入部分 ai 更新，
+    // 覆盖既有 thinkingPolicy；缺省默认 auto 由服务端创建/更新路径保证。
+    thinkingPolicy: str({ enum: ['auto', 'always', 'never'] }),
     pricing: AI_PRICING,
-    budget: AI_BUDGET,
     apiKey: str({ maxLength: 4096 }),
     clearKey: bool(),
   },

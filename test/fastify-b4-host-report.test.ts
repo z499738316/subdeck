@@ -14,7 +14,12 @@ import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { createB4App, closeB4, makeTempDir, tableCount } from './helpers/b4-app.ts';
-import { seedAgentAssets, seedHost, setSetting } from './helpers/b4-fixtures.ts';
+import {
+  seedAgentAssets,
+  seedAgentVersionDir,
+  seedHost,
+  setSetting,
+} from './helpers/b4-fixtures.ts';
 import { headersOnlyRequest, rawRequest } from './helpers/b4-raw-http.ts';
 import { hashHostToken } from '../src/shared/host-token.js';
 import { AGENT_VERSION } from '../src/shared/agent-version.js';
@@ -380,6 +385,14 @@ function expectedUpgrade(root: string, arch: string) {
     arch,
     signature: fs.readFileSync(path.join(root, AGENT_VERSION, `${arch}.sig`), 'utf8').trim(),
   };
+}
+
+function assertNoRootLeak(response: RawHttpResult, roots: string[]): void {
+  const headers = JSON.stringify(response.headers);
+  for (const root of roots) {
+    assert.equal(response.text.includes(root), false, '响应正文不得含绝对根路径');
+    assert.equal(headers.includes(root), false, '响应头不得含绝对根路径');
+  }
 }
 
 function assertUpgrade(response: RawHttpResult, expected: ReturnType<typeof expectedUpgrade>) {
@@ -825,6 +838,83 @@ test('升级对象：资产齐全 + auto_update=1 + HTTPS 根基地址时逐字�
   });
   assertUpgrade(rootResponse, expected);
   assert.equal(rootResponse.text.includes(TOKEN), false);
+});
+
+test('多根资产一致：高优先部分根整版本跳过，下载与升级同来自低优先完整根且不泄漏路径', async (t) => {
+  const high = makeAssetRoot(t);
+  const low = makeAssetRoot(t);
+  seedAgentVersionDir(high, AGENT_VERSION, {
+    'install.sh': '#!/bin/sh\necho HIGH-PARTIAL\n',
+    'linux-amd64': Buffer.from('HIGH-PARTIAL-AMD64'),
+  });
+  seedAgentAssets(low, AGENT_VERSION, {
+    installScript: '#!/bin/sh\necho LOW-COMPLETE\n',
+    binaries: {
+      'linux-amd64': Buffer.from('LOW-COMPLETE-AMD64'),
+      'linux-arm64': Buffer.from('LOW-COMPLETE-ARM64'),
+    },
+  });
+  const { ctx, port } = await startApp(t, {
+    agentAssetRoots: [high, low],
+    b4Clock: () => CLOCK,
+  });
+  setSetting(ctx.db, 'public_base_url', 'https://example.test');
+  seedHost(ctx.db, requireKey(ctx), { name: 'b4-multiroot', token: TOKEN, autoUpdate: true });
+  const response = await postReport(port, {
+    token: TOKEN,
+    body: validPayload(ts(), { agent_version: '2.9.0', arch: 'amd64' }),
+  });
+  assertUpgrade(response, expectedUpgrade(low, 'linux-amd64'));
+  assert.equal(response.text.includes('HIGH-PARTIAL'), false);
+  assertNoRootLeak(response, [high, low]);
+  for (const file of ['install.sh', 'SHA256SUMS', 'linux-amd64', 'linux-arm64']) {
+    const download = await rawRequest(port, {
+      path: `/api/v1/host/agent/${AGENT_VERSION}/${file}`,
+    });
+    assert.equal(download.status, 200);
+    assert.deepEqual(download.raw, fs.readFileSync(path.join(low, AGENT_VERSION, file)));
+    assertNoRootLeak(download, [high, low]);
+  }
+});
+
+test('多根资产一致：高优先根完整缺 .sig 不借低根升级，公开下载来自高根', async (t) => {
+  const high = makeAssetRoot(t);
+  const low = makeAssetRoot(t);
+  seedAgentAssets(high, AGENT_VERSION, {
+    installScript: '#!/bin/sh\necho HIGH-NOSIG\n',
+    binaries: {
+      'linux-amd64': Buffer.from('HIGH-NOSIG-AMD64'),
+      'linux-arm64': Buffer.from('HIGH-NOSIG-ARM64'),
+    },
+    withSignature: false,
+  });
+  seedAgentAssets(low, AGENT_VERSION, {
+    installScript: '#!/bin/sh\necho LOW-SIG\n',
+    binaries: {
+      'linux-amd64': Buffer.from('LOW-SIG-AMD64'),
+      'linux-arm64': Buffer.from('LOW-SIG-ARM64'),
+    },
+  });
+  const { ctx, port } = await startApp(t, {
+    agentAssetRoots: [high, low],
+    b4Clock: () => CLOCK,
+  });
+  setSetting(ctx.db, 'public_base_url', 'https://example.test');
+  seedHost(ctx.db, requireKey(ctx), { name: 'b4-multiroot-nosig', token: TOKEN, autoUpdate: true });
+  const response = await postReport(port, {
+    token: TOKEN,
+    body: validPayload(ts(), { agent_version: '2.9.0', arch: 'amd64' }),
+  });
+  assertBareOk(response);
+  assertNoRootLeak(response, [high, low]);
+  for (const file of ['install.sh', 'SHA256SUMS', 'linux-amd64', 'linux-arm64']) {
+    const download = await rawRequest(port, {
+      path: `/api/v1/host/agent/${AGENT_VERSION}/${file}`,
+    });
+    assert.equal(download.status, 200);
+    assert.deepEqual(download.raw, fs.readFileSync(path.join(high, AGENT_VERSION, file)));
+    assert.equal(download.text.includes('LOW-SIG'), false);
+  }
 });
 
 test('升级 fail closed：public_base_url 带 /deck 前缀时 200 且无 upgrade 键', async (t) => {

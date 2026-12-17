@@ -11,6 +11,7 @@ import * as prettier from 'prettier';
 import type { Options as PrettierOptions } from 'prettier';
 import { loadContractRegistry } from './load-registry.ts';
 import type { ContractRoute, ContractRouteSuccess, ContractSchema } from './load-registry.ts';
+import { API_REFERENCE_REL, renderApiReference } from '../lib/api-reference.ts';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 // 契约 registry 可能是 index.js（当前）或 index.ts（批次 7 改名后）；无法处理时明确失败。
@@ -76,6 +77,7 @@ type OpenApiDocument = {
 type OutputFiles = {
   openApiFile: string;
   typesFile: string;
+  apiReferenceFile: string;
 };
 
 function schemaRef(name: string): RefSchema {
@@ -323,12 +325,40 @@ async function formatSource(
   return formatted.endsWith('\n') ? formatted : `${formatted}\n`;
 }
 
+function assertNoSymlinkWritePath(target: string): void {
+  const absolute = path.resolve(target);
+  let current = path.parse(absolute).root;
+  for (const part of absolute.split(path.sep).filter(Boolean)) {
+    current = path.join(current, part);
+    try {
+      if (fs.lstatSync(current).isSymbolicLink()) {
+        throw new Error('路径包含符号链接，拒绝写入');
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('拒绝写入')) throw error;
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw error;
+    }
+  }
+}
+
 function writeFileEnsuringDir(file: string, content: string): void {
+  assertNoSymlinkWritePath(file);
   fs.mkdirSync(path.dirname(file), { recursive: true });
+  assertNoSymlinkWritePath(file);
+  try {
+    const stat = fs.lstatSync(file);
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      throw new Error('目标文件不是普通文件（禁止符号链接）');
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('禁止符号链接')) throw error;
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
   fs.writeFileSync(file, content, 'utf8');
 }
 
-async function generateFiles(openApiFile: string, typesFile: string): Promise<void> {
+async function generateFiles(outputs: OutputFiles): Promise<void> {
   const options = await loadPrettierOptions();
   const document = buildOpenApiDocument();
   const openApiSource = await formatSource(
@@ -336,12 +366,14 @@ async function generateFiles(openApiFile: string, typesFile: string): Promise<vo
     'json',
     options,
   );
-  writeFileEnsuringDir(openApiFile, openApiSource);
+  writeFileEnsuringDir(outputs.openApiFile, openApiSource);
 
-  const writtenOpenApi = JSON.parse(fs.readFileSync(openApiFile, 'utf8'));
+  const writtenOpenApi = JSON.parse(fs.readFileSync(outputs.openApiFile, 'utf8'));
   // 生成物固定单行紧凑类型别名（格式门禁由 .prettierrc.json 的 override 对齐）。
   const typesSource = await renderTypesAndOperations(writtenOpenApi, options);
-  writeFileEnsuringDir(typesFile, typesSource);
+  writeFileEnsuringDir(outputs.typesFile, typesSource);
+  // API 参考只消费已写出的 OpenAPI，输出确定性 Markdown。
+  writeFileEnsuringDir(outputs.apiReferenceFile, renderApiReference(writtenOpenApi));
 }
 
 function resolveOutputs(args: string[]): OutputFiles {
@@ -349,6 +381,7 @@ function resolveOutputs(args: string[]): OutputFiles {
     return {
       openApiFile: path.join(REPO_ROOT, OPENAPI_REL_PATH),
       typesFile: path.join(REPO_ROOT, TYPES_REL_PATH),
+      apiReferenceFile: path.join(REPO_ROOT, API_REFERENCE_REL),
     };
   }
   if (args[0] !== '--out' || !args[1] || args.length > 2) {
@@ -358,14 +391,15 @@ function resolveOutputs(args: string[]): OutputFiles {
   return {
     openApiFile: path.join(outDir, 'openapi.json'),
     typesFile: path.join(outDir, 'generated.ts'),
+    apiReferenceFile: path.join(outDir, 'api-reference.md'),
   };
 }
 
 async function main() {
   const outputs = resolveOutputs(process.argv.slice(2));
-  await generateFiles(outputs.openApiFile, outputs.typesFile);
+  await generateFiles(outputs);
   console.log(
-    `已生成 ${path.relative(process.cwd(), outputs.openApiFile)} 与 ${path.relative(process.cwd(), outputs.typesFile)}`,
+    `已生成 ${path.relative(process.cwd(), outputs.openApiFile)}、${path.relative(process.cwd(), outputs.typesFile)} 与 ${path.relative(process.cwd(), outputs.apiReferenceFile)}`,
   );
 }
 

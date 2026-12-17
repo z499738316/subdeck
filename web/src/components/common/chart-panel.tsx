@@ -1,15 +1,11 @@
 import * as React from 'react';
 import { EmptyState } from './empty-state';
-import { ChartBody, type ChartCurve, type ChartYDomain } from './chart-body';
+import { LazyChartBody } from './lazy-chart-body';
 import { ChartDataTable } from './chart-data-table';
+import type { ChartCurve, ChartSeries, ChartYDomain } from './chart-types';
 import { cn } from '@/lib/utils';
 
-export interface ChartSeries {
-  key: string;
-  label: string;
-  tone?: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
-  stackId?: string;
-}
+export type { ChartCurve, ChartSeries, ChartYDomain } from './chart-types';
 
 export interface ChartPanelProps {
   title: string;
@@ -74,15 +70,15 @@ export function ChartPanel({
             className={cn('sd-chart', !height && 'h-[300px] max-md:h-[220px]')}
             style={height ? { height } : undefined}
             data-testid={testId ? `${testId}-canvas` : undefined}
-            {...(chartAriaLabel ? { role: 'img', 'aria-label': chartAriaLabel } : {})}
           >
-            <ChartBody
+            <LazyChartBody
               data={chartData}
               series={series}
               type={type}
               xKey={xKey}
               curve={curve}
               yDomain={yDomain}
+              ariaLabel={chartAriaLabel}
             />
           </div>
           {table ? <ChartDataTable data={chartData} series={series} xKey={xKey} /> : null}

@@ -23,31 +23,64 @@ import type {
  * 派生并注入（deriveVideoSigningKey），本文件不读 secret.key、不 import db。
  */
 
-/** 签名载荷：字段顺序即 JSON 序列化顺序（r、u、t，必要时 m、n）。 */
+/** 签名载荷：字段顺序固定为 v、a、s、r、u、t、m、w、n，避免等价 JSON 多义性。 */
 interface VideoIdPayload {
+  v: number;
+  a: number;
   r: number;
+  s: string;
   u: string;
   t: number;
-  m?: number;
-  n?: string;
+  m: number;
+  w: string;
+  n: string;
 }
 
-/** 解码后的视频 ID；mapping 只在非空时出现。 */
+/** 解码后的视频 ID；绑定签发聚合、命中行与对外名。 */
 interface DecodedVideoId {
+  v: number;
+  a: number;
+  s: string;
   r: number;
   u: string;
   t: number;
-  m?: number;
-  mapping?: string;
+  m: number;
+  w: string;
+  mapping: string;
 }
 
 /** 解码载荷读取视图：字段来自不可信 base64 JSON，逐项 Number/typeof 校验。 */
 interface VideoIdPayloadView {
+  v?: unknown;
+  a?: unknown;
+  s?: unknown;
   r?: unknown;
   u?: unknown;
   t?: unknown;
   m?: unknown;
+  w?: unknown;
   n?: unknown;
+}
+
+const VIDEO_PAYLOAD_KEYS = ['v', 'a', 's', 'r', 'u', 't', 'm', 'w', 'n'];
+const VIDEO_PAYLOAD_KEY_SET = new Set<string>(VIDEO_PAYLOAD_KEYS);
+const VIDEO_ID_VERSION = 2;
+const MAX_SLUG_LENGTH = 120;
+const MAX_MODEL_LENGTH = 200;
+
+function hasControlChars(value: string) {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/** 签发聚合与命中行绑定信息（必须来自当前请求与路由命中结果）。 */
+interface VideoSigningBinding {
+  aggregateId?: unknown;
+  aggregateSlug?: unknown;
+  rowModel?: unknown;
 }
 
 /** 视频资源视图：验签后校验归属所需字段。 */
@@ -98,6 +131,24 @@ function videoSignature(payloadSegment: string, signingKey: Buffer) {
     .toString('base64url');
 }
 
+function normalizePayloadText(value: unknown, maxLength: number, allowEmpty = false) {
+  if (typeof value !== 'string') return null;
+  if (value.length > maxLength) return null;
+  if (!allowEmpty && !value) return null;
+  return value;
+}
+
+function readBinding(binding: unknown) {
+  const view = (binding && typeof binding === 'object' ? binding : {}) as VideoSigningBinding;
+  const aggregateId = Number(view.aggregateId);
+  if (!Number.isSafeInteger(aggregateId) || aggregateId <= 0) return null;
+  const aggregateSlug = normalizePayloadText(view.aggregateSlug, MAX_SLUG_LENGTH);
+  if (!aggregateSlug || hasControlChars(aggregateSlug)) return null;
+  const rowModel = normalizePayloadText(view.rowModel, MAX_MODEL_LENGTH);
+  if (!rowModel) return null;
+  return { aggregateId, aggregateSlug, rowModel };
+}
+
 export function signVideoId(
   resourceId: unknown,
   upstreamId: unknown,
@@ -105,31 +156,63 @@ export function signVideoId(
   rowIndex: unknown = null,
   mapping: unknown = '',
   signingKey: Buffer | null = null,
+  binding: unknown = null,
 ) {
   if (!signingKey) throw new Error('signVideoId 需要注入 signingKey');
   const r = Number(resourceId);
-  const u = String(upstreamId ?? '').slice(0, VIDEO_ID_MAX_UPSTREAM_LENGTH);
-  if (!Number.isInteger(r) || r <= 0 || !u) {
+  const u = normalizePayloadText(String(upstreamId ?? ''), VIDEO_ID_MAX_UPSTREAM_LENGTH);
+  const m = Number(rowIndex);
+  const n = normalizePayloadText(String(mapping ?? '').trim(), 200);
+  const bound = readBinding(binding);
+  if (!Number.isInteger(r) || r <= 0 || !u || !Number.isInteger(m) || m < 0 || !n || !bound) {
     throw new Error('视频 ID 参数不合法');
   }
   const t = Number(issuedAt);
-  const payload: VideoIdPayload = { r, u, t: Number.isFinite(t) && t > 0 ? t : Date.now() };
-  const m = Number(rowIndex);
-  if (rowIndex !== null && rowIndex !== undefined && Number.isInteger(m) && m >= 0) {
-    payload.m = m;
-  }
-  const n = String(mapping ?? '')
-    .trim()
-    .slice(0, 200);
-  if (n) payload.n = n;
+  const payload: VideoIdPayload = {
+    v: VIDEO_ID_VERSION,
+    a: bound.aggregateId,
+    r,
+    s: bound.aggregateSlug,
+    u,
+    t: Number.isFinite(t) && t > 0 ? t : Date.now(),
+    m,
+    w: bound.rowModel,
+    n,
+  };
   const payloadSegment = Buffer.from(JSON.stringify(payload)).toString('base64url');
   return `${VIDEO_ID_PREFIX}.${payloadSegment}.${videoSignature(payloadSegment, signingKey)}`;
 }
 
-function decodeMapping(payload: VideoIdPayloadView) {
-  if (payload.n === undefined) return '';
-  if (typeof payload.n !== 'string' || payload.n.length > 200) return null;
-  return payload.n.trim();
+function decodePayloadView(payload: unknown): DecodedVideoId | null {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const view = payload as VideoIdPayloadView;
+  const keys = Object.keys(view);
+  if (
+    keys.length !== VIDEO_PAYLOAD_KEYS.length ||
+    keys.some((key) => !VIDEO_PAYLOAD_KEY_SET.has(key))
+  ) {
+    return null;
+  }
+  const v = view.v;
+  const a = view.a;
+  const s = view.s;
+  const r = view.r;
+  const u = view.u;
+  const t = view.t;
+  const m = view.m;
+  const w = view.w;
+  const n = view.n;
+  if (v !== VIDEO_ID_VERSION) return null;
+  if (typeof a !== 'number' || !Number.isSafeInteger(a) || a <= 0) return null;
+  if (typeof s !== 'string' || !s || s.length > MAX_SLUG_LENGTH) return null;
+  if (hasControlChars(s)) return null;
+  if (typeof r !== 'number' || !Number.isInteger(r) || r <= 0) return null;
+  if (typeof u !== 'string' || !u || u.length > VIDEO_ID_MAX_UPSTREAM_LENGTH) return null;
+  if (typeof t !== 'number' || !Number.isFinite(t) || t <= 0) return null;
+  if (typeof m !== 'number' || !Number.isInteger(m) || m < 0) return null;
+  if (typeof w !== 'string' || !w || w.length > MAX_MODEL_LENGTH) return null;
+  if (typeof n !== 'string' || !n || n.length > 200) return null;
+  return { v, a, s, r, u, t, m, w, mapping: n };
 }
 
 export function decodeVideoId(
@@ -166,24 +249,8 @@ export function decodeVideoId(
   } catch {
     return null;
   }
-  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
-  // 边界：签名已验证的 base64 JSON 载荷；字段仍逐项 Number/typeof 校验。
-  const view = payload as VideoIdPayloadView;
-  const r = Number(view.r);
-  const u = String(view.u ?? '');
-  const t = Number(view.t);
-  if (!Number.isInteger(r) || r <= 0) return null;
-  if (!u || u.length > VIDEO_ID_MAX_UPSTREAM_LENGTH) return null;
-  if (!Number.isFinite(t) || t <= 0) return null;
-  const mapping = decodeMapping(view);
-  if (mapping === null) return null;
-  if (view.m !== undefined) {
-    if (typeof view.m !== 'number' || !Number.isInteger(view.m) || view.m < 0) {
-      return null;
-    }
-    return { r, u, t, m: view.m, ...(mapping ? { mapping } : {}) };
-  }
-  return { r, u, t, ...(mapping ? { mapping } : {}) };
+  // 签名已验证的 base64 JSON 载荷；仍严格校验 v2 绑定字段与精简键集。
+  return decodePayloadView(payload);
 }
 
 function findRowEndpoint(row: AiModelRow | null | undefined, type: string): AiModelEndpoint | null {
@@ -223,29 +290,41 @@ export function verifyVideoId(
   const lookup = lookupResource as LookupResourceFn;
   const parsed = decodeVideoId(token, signingKey);
   if (!parsed) return null;
+  const aggregateView =
+    aggregate && typeof aggregate === 'object'
+      ? (aggregate as { id?: unknown; slug?: unknown; config?: unknown })
+      : null;
+  if (!aggregateView) return null;
+  if (Number(aggregateView.id) !== parsed.a) return null;
+  if (String(aggregateView.slug ?? '') !== parsed.s) return null;
   const resource = lookup(parsed.r) as VideoResourceView | null | undefined;
   if (!resource || resource.kind !== 'ai_model' || !resource.enabled) return null;
+  if (Number(resource.id) !== parsed.r) return null;
+  const rows = aiModelRows(resource.ai);
+  const row = rows[parsed.m];
+  if (!row || row.index !== parsed.m || !isServableVideoRow(row)) return null;
+  if (row.model !== parsed.w) return null;
+  if (!row.mappings.includes(parsed.mapping) && parsed.mapping !== row.model) return null;
   const targets = resolveAggregateTargets(
     (aggregate as AggregateConfigView | null)?.config,
     lookup,
   ).targets;
   const targeted = targets.some(
-    (target) => Number(target.resourceId) === (resource.id as number) && target.type === 'video',
+    (target) =>
+      Number(target.resourceId) === (resource.id as number) &&
+      target.type === 'video' &&
+      target.model === row.model,
   );
   if (!targeted) return null;
-  const rows = aiModelRows(resource.ai);
-  // typeof 判空是 Number.isInteger 为真的必要前置（isInteger 对 undefined 为 false），判定集合不变。
-  const preferred =
-    typeof parsed.m === 'number' && Number.isInteger(parsed.m) ? rows[parsed.m] : null;
-  const row = isServableVideoRow(preferred) ? preferred : rows.find(isServableVideoRow);
-  if (!row) return null;
+  const endpoint = findRowEndpoint(row, 'openai-video');
+  if (!endpoint) return null;
   return {
     resource,
     upstreamId: parsed.u,
     issuedAt: parsed.t,
     row,
-    mapping: parsed.mapping || '',
-    endpoint: findRowEndpoint(row, 'openai-video'),
+    mapping: parsed.mapping,
+    endpoint,
   };
 }
 

@@ -1,5 +1,6 @@
 import { ApiError } from '../errors';
 import { API_OPERATIONS, type ApiOperationId } from '../contracts/generated';
+import { isRecord, readBody, readResponseBlob, requestAbortedError, send } from './client-body';
 
 type PathValue = string | number;
 type QueryScalar = string | number | boolean;
@@ -27,7 +28,6 @@ export interface FileResult {
   meta?: { rows: number; truncated: boolean };
 }
 
-const DEFAULT_TIMEOUT_MS = 30_000;
 const FILE_TIMEOUT_MS = 120_000;
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/; // eslint-disable-line no-control-regex -- 拒绝控制字符
 
@@ -110,10 +110,6 @@ function retryAfterSeconds(response: Response): number {
   return Math.trunc(seconds);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
-
 function readErrorBody(data: unknown, status: number): ApiError {
   const envelope = isRecord(data) && isRecord(data.error) ? data.error : null;
   const message =
@@ -147,60 +143,6 @@ function readErrorBody(data: unknown, status: number): ApiError {
 function handleUnauthorized(status: number, options: RequestOptions): void {
   if (status !== 401 || options.skipAuthHandler) return;
   unauthorizedHandler?.();
-}
-
-async function readBody(response: Response): Promise<unknown> {
-  if (response.status === 204 || response.status === 205) return undefined;
-  const contentType = response.headers.get('content-type') || '';
-  if (!contentType.includes('application/json')) {
-    return response.text().catch(() => '');
-  }
-  return response.json().catch(() => null);
-}
-
-interface SendResult {
-  response: Response;
-  controller: AbortController | null;
-  cleanup: () => void;
-}
-
-async function send(url: string, init: RequestInit, options: RequestOptions): Promise<SendResult> {
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let timedOut = false;
-  const onAbort = () => controller.abort();
-  if (options.signal) {
-    if (options.signal.aborted) controller.abort();
-    else options.signal.addEventListener('abort', onAbort, { once: true });
-  }
-  if (timeoutMs > 0) {
-    timer = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, timeoutMs);
-  }
-  const cleanup = () => {
-    if (timer) clearTimeout(timer);
-    if (options.signal) options.signal.removeEventListener('abort', onAbort);
-  };
-  try {
-    const response = await fetch(url, { ...init, signal: controller.signal });
-    return { response, controller, cleanup };
-  } catch (error) {
-    cleanup();
-    if (timedOut) {
-      throw new ApiError({ message: '请求超时，请稍后重试', status: 408, code: 'timeout' });
-    }
-    if (isRecord(error) && error.name === 'AbortError') {
-      throw new ApiError({ message: '请求已取消', status: 0, code: 'aborted' });
-    }
-    throw new ApiError({
-      message: '网络连接失败，请检查服务是否正常运行',
-      status: 0,
-      code: 'network_error',
-    });
-  }
 }
 
 function buildInit(options: RequestOptions, body: string | undefined): RequestInit {
@@ -238,37 +180,51 @@ async function ensureCsrfToken(): Promise<void> {
   }
 }
 
-/** JSON 管理请求：基址/查询序列化/错误/CSRF/超时/401/ETag 唯一出口。 */
-export async function request<T>(op: ApiOperationId, options: RequestOptions = {}): Promise<T> {
+/** JSON 管理请求（含响应头）：基址/查询序列化/错误/CSRF/超时/401/ETag 唯一出口。 */
+export interface ResponseWithHeaders<T> {
+  data: T;
+  headers: Headers;
+}
+
+export async function requestWithHeaders<T>(
+  op: ApiOperationId,
+  options: RequestOptions = {},
+): Promise<ResponseWithHeaders<T>> {
+  if (options.signal?.aborted) throw requestAbortedError();
   if (WRITE_METHODS.has((options.method || 'GET').toUpperCase())) await ensureCsrfToken();
   const url = appendQuery(apiUrl(op, options.params), options.query);
   const body =
     options.body === undefined || options.body === null ? undefined : JSON.stringify(options.body);
-  const { response, cleanup } = await send(url, buildInit(options, body), options);
-  cleanup();
-  if (!response.ok) {
-    const data = await readBody(response);
-    handleUnauthorized(response.status, options);
-    const error = readErrorBody(data, response.status);
-    if (response.status === 429) {
-      throw new ApiError({
-        message: error.message,
-        status: error.status,
-        code: error.code,
-        data: error.data,
-        fieldErrors: error.fieldErrors,
-        requestId: error.requestId,
-        details: error.details,
-        retryAfterSeconds: retryAfterSeconds(response),
-      });
+  return send(url, buildInit(options, body), options, async (response, guard) => {
+    if (!response.ok) {
+      const data = await readBody(response, guard);
+      handleUnauthorized(response.status, options);
+      const error = readErrorBody(data, response.status);
+      if (response.status === 429) {
+        throw new ApiError({
+          message: error.message,
+          status: error.status,
+          code: error.code,
+          data: error.data,
+          fieldErrors: error.fieldErrors,
+          requestId: error.requestId,
+          details: error.details,
+          retryAfterSeconds: retryAfterSeconds(response),
+        });
+      }
+      throw error;
     }
-    throw error;
-  }
-  const payload = await readBody(response);
-  if (isRecord(payload) && isRecord(payload.data) && typeof payload.data.csrfToken === 'string') {
-    csrfToken = payload.data.csrfToken;
-  }
-  return payload as T;
+    const payload = await readBody(response, guard);
+    if (isRecord(payload) && isRecord(payload.data) && typeof payload.data.csrfToken === 'string') {
+      csrfToken = payload.data.csrfToken;
+    }
+    return { data: payload as T, headers: response.headers };
+  });
+}
+
+/** JSON 管理请求：仅返回响应体 data。 */
+export async function request<T>(op: ApiOperationId, options: RequestOptions = {}): Promise<T> {
+  return (await requestWithHeaders<T>(op, options)).data;
 }
 
 /** 文件名安全化：去掉路径分隔符、控制字符与 `..`，避免 `Content-Disposition` 注入穿越。 */
@@ -302,40 +258,43 @@ export async function requestFile(
   options: RequestOptions = {},
   fallbackName = 'download.bin',
 ): Promise<FileResult> {
+  if (options.signal?.aborted) throw requestAbortedError();
   const url = appendQuery(apiUrl(op, options.params), options.query);
   const body =
     options.body === undefined || options.body === null ? undefined : JSON.stringify(options.body);
-  const { response, cleanup } = await send(url, buildInit(options, body), {
-    ...options,
-    timeoutMs: options.timeoutMs ?? FILE_TIMEOUT_MS,
-  });
-  cleanup();
-  if (!response.ok) {
-    const data = await readBody(response);
-    handleUnauthorized(response.status, options);
-    const error = readErrorBody(data, response.status);
-    throw new ApiError({
-      message: error.message,
-      status: error.status,
-      code: error.code,
-      data: error.data,
-      fieldErrors: error.fieldErrors,
-      requestId: error.requestId,
-      details: error.details,
-      retryAfterSeconds: response.status === 429 ? retryAfterSeconds(response) : 0,
-    });
-  }
-  const filename = safeFilename(
-    filenameFromDisposition(response.headers.get('content-disposition') || ''),
-    fallbackName,
-  );
-  const rowsHeader = response.headers.get('x-export-rows');
-  const rows = rowsHeader === null ? Number.NaN : Number(rowsHeader);
-  const meta = Number.isFinite(rows)
-    ? {
-        rows,
-        truncated: response.headers.get('x-export-truncated') === 'true',
+  return send(
+    url,
+    buildInit(options, body),
+    { ...options, timeoutMs: options.timeoutMs ?? FILE_TIMEOUT_MS },
+    async (response, guard) => {
+      if (!response.ok) {
+        const data = await readBody(response, guard);
+        handleUnauthorized(response.status, options);
+        const error = readErrorBody(data, response.status);
+        throw new ApiError({
+          message: error.message,
+          status: error.status,
+          code: error.code,
+          data: error.data,
+          fieldErrors: error.fieldErrors,
+          requestId: error.requestId,
+          details: error.details,
+          retryAfterSeconds: response.status === 429 ? retryAfterSeconds(response) : 0,
+        });
       }
-    : undefined;
-  return { blob: await response.blob(), filename, meta };
+      const filename = safeFilename(
+        filenameFromDisposition(response.headers.get('content-disposition') || ''),
+        fallbackName,
+      );
+      const rowsHeader = response.headers.get('x-export-rows');
+      const rows = rowsHeader === null ? Number.NaN : Number(rowsHeader);
+      const meta = Number.isFinite(rows)
+        ? {
+            rows,
+            truncated: response.headers.get('x-export-truncated') === 'true',
+          }
+        : undefined;
+      return { blob: await readResponseBlob(response, guard), filename, meta };
+    },
+  );
 }

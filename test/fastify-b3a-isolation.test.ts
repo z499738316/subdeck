@@ -330,6 +330,8 @@ const B3A_SERVICE_FILES = [
   'src/modules/b3b/resources/view.ts',
   'src/modules/b3b/resources/content.ts',
   'src/modules/b3b/resources/tvbox.ts',
+  'src/modules/b3b/resources/validation-message-rules.ts',
+  'src/modules/b3b/resources/validation-message.ts',
   'src/modules/b3b/resources/validation.ts',
   'src/modules/b3b/resources/availability.ts',
   'src/modules/b3b/resources/live-parse.ts',

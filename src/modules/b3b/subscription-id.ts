@@ -21,6 +21,31 @@ export function subscriptionIdForName(name: unknown): string {
   return `${SUBSCRIPTION_ID_PREFIX}${digest}`;
 }
 
+/**
+ * 统一成员名称解析（字符串 / 旧对象 {name} / profile {name,interval}）：
+ * - 字符串 trim；普通对象只读自有 name 且必须是字符串；
+ * - 缺 name/空白/数组/非字符串对象一律忽略；
+ * - 任何路径不得把对象强转为 `[object Object]`。
+ */
+export function subscriptionMemberName(raw: unknown): string {
+  if (typeof raw === 'string') return raw.trim();
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return '';
+  const record = raw as Record<string, unknown>;
+  if (!Object.hasOwn(record, 'name')) return '';
+  const name = record.name;
+  return typeof name === 'string' ? name.trim() : '';
+}
+
+/** 读取并规范化订阅名称列表：trim、忽略无效项、首次出现顺序去重。 */
+export function normalizeSubscriptionNames(raw: unknown): string[] {
+  const names: string[] = [];
+  for (const item of Array.isArray(raw) ? raw : []) {
+    const name = subscriptionMemberName(item);
+    if (name && !names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
 /** 在给定名称集合中按 ID 反解名称；未知/非法 ID 返回 null。 */
 export function resolveSubscriptionName(id: unknown, names: Iterable<string>): string | null {
   const text = String(id ?? '');

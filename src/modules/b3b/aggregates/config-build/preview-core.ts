@@ -11,6 +11,7 @@ import {
   resolveAggregateTargets,
   resolveTargetRow,
 } from '../../../../shared/ai/aggregate-targets.js';
+import { normalizeSubscriptionNames } from '../../subscription-id.js';
 import type { ProfileContentResult } from '../../../profile/content/core.js';
 import type { RulesContentResult } from './rules-content-core.js';
 import type { FileAggregateResult } from './file-content-core.js';
@@ -95,8 +96,15 @@ export interface PreviewConfigDeps {
   ): TvboxPreview;
   buildProfileContent(
     aggregate: NormalizedAggregateValue,
-    options: { baseUrl?: unknown; maskTokens: boolean; createLinks: boolean },
+    options: {
+      baseUrl?: unknown;
+      maskTokens: boolean;
+      createLinks: boolean;
+      existingSubscriptions?: Set<string> | null;
+      allowSoftSkipped?: boolean;
+    },
   ): ProfileContentResult;
+  resolveExistingSubscriptions?(names: string[]): Promise<Set<string>>;
   buildFileAggregateContent(aggregate: NormalizedAggregateValue): FileAggregateResult;
   buildAggregateConfig(
     aggregate: NormalizedAggregateValue,
@@ -262,15 +270,26 @@ function previewAiConfig(
   };
 }
 
-function previewProfileConfig(
+async function previewProfileConfig(
   value: NormalizedAggregateValue,
   warnings: string[],
   deps: PreviewConfigDeps,
   baseUrl: unknown,
 ) {
+  const names = normalizeSubscriptionNames(value.config?.subscriptions);
+  const existingSubscriptions =
+    typeof deps.resolveExistingSubscriptions === 'function'
+      ? await deps.resolveExistingSubscriptions(names)
+      : null;
   const generated = deps.buildProfileContent(
     { ...value, id: 0, name: value.name },
-    { baseUrl, maskTokens: true, createLinks: false },
+    {
+      baseUrl,
+      maskTokens: true,
+      createLinks: false,
+      existingSubscriptions,
+      allowSoftSkipped: true,
+    },
   );
   return {
     kind: 'profile',
@@ -353,7 +372,7 @@ export async function previewConfigFromInput(
     return previewAiConfig(value, warnings, deps, baseUrl);
   }
   if (value.kind === 'profile') {
-    return previewProfileConfig(value, warnings, deps, baseUrl);
+    return await previewProfileConfig(value, warnings, deps, baseUrl);
   }
   if (value.kind === 'file') {
     return previewFileConfig(value, warnings, deps);

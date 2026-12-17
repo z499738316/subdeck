@@ -1,7 +1,13 @@
 import { useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
+import type { McpAggregationView } from '@/lib/contracts/generated';
 import { queryKeys } from '@/lib/query-keys';
 import { errorMessage } from '@/lib/errors';
+import type { Aggregate } from './aggregate-types';
+import { AggregateVersionDialog } from './aggregate-version-dialog';
+import { useVersionDialogRequest, type VersionDialogRequestState } from './version-dialog-request';
+import { Alert } from './ui-bits';
 import { AggregateToolbar } from './aggregate-toolbar';
 import { AggregateTypePicker } from './aggregate-type-picker';
 import { AggregateGrid } from './aggregate-grid';
@@ -76,13 +82,16 @@ function AggregatesPageDialogs({
   targets,
   mutations,
   mcpMutations,
+  onEditorSaved,
+  onEditorVersions,
 }: {
   data: AggregatesData;
   targets: AggregatesTargets;
   mutations: AggregatesMutations;
   mcpMutations: McpMutations;
+  onEditorSaved: (aggregate?: unknown, warnings?: string[]) => void;
+  onEditorVersions: (aggregate: Aggregate, draftDirty: boolean) => void;
 }) {
-  const queryClient = useQueryClient();
   const resourcesState = data.resourcesState;
   return (
     <>
@@ -93,11 +102,14 @@ function AggregatesPageDialogs({
         editing={targets.editing}
         defaultKind={targets.createKind}
         resources={data.resources.data?.data || []}
+        resourcesTotal={data.resourcesTotal}
         resourcesState={resourcesState}
         subscriptions={data.subscriptions.data?.data || []}
+        subscriptionsTotal={data.subscriptionsTotal}
         overview={data.overview.data}
-        onSaved={() => void queryClient.invalidateQueries({ queryKey: queryKeys.aggregates })}
+        onSaved={onEditorSaved}
         onSwitchToMcp={() => targets.openMcpEditor(null)}
+        onVersions={onEditorVersions}
         formatsTarget={targets.formatsTarget}
         onFormatsClose={() => targets.setFormatsTarget(null)}
         checksTarget={targets.checksTarget}
@@ -152,64 +164,187 @@ function aggregatesToolbar({ data, onCreate }: { data: AggregatesData; onCreate:
 }
 
 /** 工具栏与聚合网格。 */
+function SaveWarningsBanner({
+  warnings,
+  onDismiss,
+}: {
+  warnings: string[];
+  onDismiss: () => void;
+}) {
+  if (!warnings.length) return null;
+  const syncFailed = warnings.some((item) => item.includes('集合同步失败'));
+  return (
+    <Alert
+      tone="warn"
+      title={syncFailed ? '配置保存成功，部分同步未完成' : '配置保存成功，有提醒'}
+      className="mb-2"
+      actions={
+        <button
+          type="button"
+          aria-label="关闭保存提醒"
+          className="inline-flex size-10 items-center justify-center rounded-sm text-muted hover:text-text"
+          onClick={onDismiss}
+        >
+          <X aria-hidden className="size-4" />
+        </button>
+      }
+    >
+      <ul className="list-disc pl-4">
+        {warnings.map((item, index) => (
+          <li key={`${item}-${index}`} className="break-words">
+            {item}
+          </li>
+        ))}
+      </ul>
+    </Alert>
+  );
+}
+
+function AggregateVersionLayer({ versions }: { versions: VersionDialogRequestState }) {
+  const request = versions.request;
+  return (
+    <AggregateVersionDialog
+      open={Boolean(request)}
+      onOpenChange={(open) => {
+        if (!open) versions.close();
+      }}
+      scope={request?.scope ?? 'aggregate'}
+      target={request?.target ?? null}
+      draftDirty={request?.draftDirty}
+      onRestored={versions.onRestored}
+    />
+  );
+}
+
+function AggregatesFooter({ onOpenSubscriptions }: { onOpenSubscriptions: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t border-border-soft pt-3">
+      <span className="text-meta text-muted">代理订阅与 Sub-Store 引擎</span>
+      <ManageSubscriptionsButton onOpen={onOpenSubscriptions} />
+    </div>
+  );
+}
+
+function aggregateGridProps(args: {
+  data: AggregatesData;
+  targets: AggregatesTargets;
+  mutations: AggregatesMutations;
+  mcpMutations: McpMutations;
+  onVersions: (aggregate: Aggregate) => void;
+  onMcpVersions: (aggregation: McpAggregationView) => void;
+}) {
+  const { data, targets, mutations, mcpMutations } = args;
+  return {
+    aggregates: data.filtered,
+    mcpAggregations: data.filteredMcp,
+    kind: data.kind,
+    search: data.search,
+    loading: data.aggregates.isPending,
+    error: data.aggregates.error,
+    mcpLoading: data.mcpAggregations.isPending,
+    mcpError: data.mcpAggregations.error,
+    mcpWarning: data.mcpWarning,
+    resources: data.resources.data?.data ?? null,
+    resourcesState: data.resourcesState,
+    now: data.expiryNow,
+    togglingId: mutations.togglingId,
+    mcpTogglingId: mcpMutations.togglingId,
+    checkingId: mcpMutations.checkingId,
+    pagination: data.pagination,
+    onPageChange: data.setPage,
+    onRetry: () => void data.aggregates.refetch(),
+    onRetryMcp: () => void data.mcpAggregations.refetch(),
+    onClearFilters: data.clearFilters,
+    onEdit: targets.openEditor,
+    onFormats: targets.setFormatsTarget,
+    onTvboxCheck: targets.setChecksTarget,
+    onAiInfo: targets.setAiTarget,
+    onKeys: targets.setKeysTarget,
+    onVersions: args.onVersions,
+    onDelete: targets.setDeleteTarget,
+    onToggle: (aggregate: Aggregate, enabled: boolean) => void mutations.toggle(aggregate, enabled),
+    onMcpEdit: (aggregation: McpAggregationView) => targets.openMcpEditor(aggregation),
+    onMcpDelete: targets.setMcpDeleteTarget,
+    onMcpCheck: (aggregation: McpAggregationView) => mcpMutations.checkMutation.mutate(aggregation),
+    onMcpToggle: (aggregation: McpAggregationView, enabled: boolean) =>
+      mcpMutations.toggleMutation.mutate({ id: aggregation.id, enabled }),
+    onMcpVersions: args.onMcpVersions,
+  };
+}
+
 function aggregatesMain({
   data,
   targets,
   mutations,
   mcpMutations,
   onCreate,
+  saveWarnings,
+  onDismissSaveWarnings,
+  onVersions,
+  onMcpVersions,
 }: {
   data: AggregatesData;
   targets: AggregatesTargets;
   mutations: AggregatesMutations;
   mcpMutations: McpMutations;
   onCreate: () => void;
+  saveWarnings: string[];
+  onDismissSaveWarnings: () => void;
+  onVersions: (aggregate: Aggregate) => void;
+  onMcpVersions: (aggregation: McpAggregationView) => void;
 }) {
   return (
     <div className="flex flex-col">
       {aggregatesToolbar({ data, onCreate })}
+      <SaveWarningsBanner warnings={saveWarnings} onDismiss={onDismissSaveWarnings} />
       <AggregateGrid
-        aggregates={data.filtered}
-        mcpAggregations={data.filteredMcp}
-        kind={data.kind}
-        search={data.search}
-        loading={data.aggregates.isPending}
-        error={data.aggregates.error}
-        mcpLoading={data.mcpAggregations.isPending}
-        mcpError={data.mcpAggregations.error}
-        mcpWarning={data.mcpWarning}
-        resources={data.resources.data?.data ?? null}
-        resourcesState={data.resourcesState}
-        now={data.expiryNow}
-        togglingId={mutations.togglingId}
-        mcpTogglingId={mcpMutations.togglingId}
-        checkingId={mcpMutations.checkingId}
-        onRetry={() => void data.aggregates.refetch()}
-        onRetryMcp={() => void data.mcpAggregations.refetch()}
-        onClearFilters={data.clearFilters}
-        onEdit={targets.openEditor}
-        onFormats={targets.setFormatsTarget}
-        onTvboxCheck={targets.setChecksTarget}
-        onAiInfo={targets.setAiTarget}
-        onKeys={targets.setKeysTarget}
-        onDelete={targets.setDeleteTarget}
-        onToggle={(aggregate, enabled) => void mutations.toggle(aggregate, enabled)}
-        onMcpEdit={(aggregation) => targets.openMcpEditor(aggregation)}
-        onMcpDelete={targets.setMcpDeleteTarget}
-        onMcpCheck={(aggregation) => mcpMutations.checkMutation.mutate(aggregation)}
-        onMcpToggle={(aggregation, enabled) =>
-          mcpMutations.toggleMutation.mutate({ id: aggregation.id, enabled })
-        }
+        {...aggregateGridProps({
+          data,
+          targets,
+          mutations,
+          mcpMutations,
+          onVersions,
+          onMcpVersions,
+        })}
       />
     </div>
   );
+}
+
+function openAggregateCreate(
+  kind: AggregatesData['kind'],
+  createTriggerRef: { current: HTMLElement | null },
+  setTypePickerOpen: (open: boolean) => void,
+  targets: AggregatesTargets,
+): void {
+  if (kind === 'all') {
+    createTriggerRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setTypePickerOpen(true);
+    return;
+  }
+  if (kind === 'mcp') {
+    targets.openMcpEditor(null);
+    return;
+  }
+  targets.openEditor(null, kind);
 }
 
 export default function AggregatesPage() {
   const queryClient = useQueryClient();
   const data = useAggregatesData();
   const targets = useAggregateTargets();
+  const versions = useVersionDialogRequest(() => {
+    targets.setEditorOpen(false);
+  });
   const [typePickerOpen, setTypePickerOpen] = useState(false);
+  const [saveWarnings, setSaveWarnings] = useState<string[]>([]);
+  const onEditorSaved = (aggregate?: unknown, warnings?: string[]) => {
+    setSaveWarnings(Array.isArray(warnings) ? warnings : []);
+    if (aggregate && typeof aggregate === 'object' && 'id' in aggregate) {
+      void queryClient.invalidateQueries({ queryKey: queryKeys.aggregates });
+    }
+  };
   const createTriggerRef = useRef<HTMLElement | null>(null);
   const mutations = useAggregateMutations(
     () => queryClient.invalidateQueries({ queryKey: queryKeys.aggregates }),
@@ -217,22 +352,21 @@ export default function AggregatesPage() {
     targets.setDeleteTarget,
   );
   const mcpMutations = useMcpAggregationMutations(() => targets.setMcpDeleteTarget(null));
-  const openCreate = () => {
-    if (data.kind === 'all') {
-      createTriggerRef.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      setTypePickerOpen(true);
-      return;
-    }
-    if (data.kind === 'mcp') {
-      targets.openMcpEditor(null);
-      return;
-    }
-    targets.openEditor(null, data.kind);
-  };
+  const openCreate = () =>
+    openAggregateCreate(data.kind, createTriggerRef, setTypePickerOpen, targets);
   return (
     <div data-testid="page-aggregates" className="flex flex-col gap-3">
-      {aggregatesMain({ data, targets, mutations, mcpMutations, onCreate: openCreate })}
+      {aggregatesMain({
+        data,
+        targets,
+        mutations,
+        mcpMutations,
+        onCreate: openCreate,
+        saveWarnings,
+        onDismissSaveWarnings: () => setSaveWarnings([]),
+        onVersions: versions.openAggregate,
+        onMcpVersions: versions.openMcp,
+      })}
       <AggregateTypePicker
         open={typePickerOpen}
         onOpenChange={setTypePickerOpen}
@@ -241,16 +375,16 @@ export default function AggregatesPage() {
           targets.openEditor(null, kind, createTriggerRef.current);
         }}
       />
-      <div className="flex flex-wrap items-center gap-2 border-t border-border-soft pt-3">
-        <span className="text-meta text-muted">代理订阅与 Sub-Store 引擎</span>
-        <ManageSubscriptionsButton onOpen={() => targets.setSubscriptionsOpen(true)} />
-      </div>
+      <AggregatesFooter onOpenSubscriptions={() => targets.setSubscriptionsOpen(true)} />
       <AggregatesPageDialogs
         data={data}
         targets={targets}
         mutations={mutations}
         mcpMutations={mcpMutations}
+        onEditorSaved={onEditorSaved}
+        onEditorVersions={versions.openEditor}
       />
+      <AggregateVersionLayer versions={versions} />
     </div>
   );
 }

@@ -11,6 +11,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 
 import { nonNegInt } from '../../infra/access-log-detail.js';
+import { activeAttributionTracker } from './attribution-tracker.js';
 
 export const ABORT_STAGES = Object.freeze({
   preUpstream: 'pre_upstream',
@@ -182,6 +183,11 @@ export function activeAbortTracker() {
 
 /** 候选选中时的统一入口：把候选信息交给 tracker 的 onCandidate 写入上下文。 */
 export function markCandidateSelected(tracker: AbortTracker | null, selection: CandidateSelection) {
+  try {
+    activeAttributionTracker()?.candidateSelected(selection as never);
+  } catch {
+    /* 归因采集失败不影响请求 */
+  }
   if (!tracker) return;
   tracker.candidateSelected(selection.candidateIndex, {
     model: selection.model,

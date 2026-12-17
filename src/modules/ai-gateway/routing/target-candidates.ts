@@ -10,6 +10,7 @@
  * 404（OpenAI 风格带 code）；主备不再因名称未命中 404，503/400 用池级文案。
  */
 import { aiEndpointSemantic, aiEndpointsOf } from '../../../shared/ai/protocol/index.js';
+import { setCandidateRouteOrder } from '../../../shared/ai/attribution.js';
 import { aiEndpointsForModelType } from '../../../shared/ai/models.js';
 import { resolveAggregateTargets, resolveTargetRow } from '../../../shared/ai/aggregate-targets.js';
 import { HttpError } from '../../../infra/errors.js';
@@ -174,7 +175,11 @@ export function enabledAiResources(aggregate: unknown, lookupResource: unknown) 
   return out;
 }
 
-/** 按模式排序：primary_backup 保持 targets[] 输入顺序；regular 同层按 weight 抽样。 */
+/**
+ * 按模式排序：primary_backup 保持 targets[] 输入顺序；regular 按 priority 降序分层、
+ * 同层按 weight 不放回抽样。对传入的全部目标（含将被跳过的目标）统一排序，使候选列表、
+ * 跳过项位置与实际路由/尝试顺序一致；weight 抽样在包含跳过项时对可用子集的相对顺序分布不变。
+ */
 export function orderCandidatesByMode<T extends TargetPoolEntry>(
   candidates: T[],
   mode: string,
@@ -274,18 +279,106 @@ function notCooling(entry: ValidEntry, now: number, state: SelectionState) {
   return state.getCooldownUntil(entry.resource.id) <= now;
 }
 
-function eligibleOrThrow(
-  entries: ValidEntry[],
-  model: string,
-  entryLabel: string,
-  now: number,
-  state: SelectionState,
+type SkippedCallback = (entry: unknown, reason: string) => void;
+interface TypedEvaluation {
+  entry: TargetPoolEntry;
+  reason: string;
+}
+interface SkipContext {
+  regular: boolean;
+  model: string;
+  now: number;
+  state: SelectionState;
+}
+
+function typedSkipReason(
+  entry: TargetPoolEntry,
+  context: SkipContext,
+  endpointOk: (entry: ValidEntry) => boolean,
 ) {
-  const eligible = entries.filter(isAvailable);
-  if (!eligible.length) throw unavailableError(model, entryLabel);
-  const available = eligible.filter((entry) => notCooling(entry, now, state));
-  if (!available.length) throw unavailableError(model, entryLabel);
-  return available;
+  if (!isValidCandidate(entry)) return 'invalid_config';
+  if (!isAvailable(entry)) return 'invalid_config';
+  if (context.regular && context.model && !entry.row.mappings.includes(context.model)) {
+    return 'other';
+  }
+  if (!notCooling(entry, context.now, context.state)) return 'cooldown';
+  if (!endpointOk(entry)) return 'no_endpoint';
+  return '';
+}
+
+function evaluateTypedEntries(
+  ordered: TargetPoolEntry[],
+  context: SkipContext,
+  endpointOk: (entry: ValidEntry) => boolean,
+): TypedEvaluation[] {
+  return ordered.map((entry, index) => {
+    setCandidateRouteOrder(entry, index + 1);
+    return {
+      entry,
+      reason: typedSkipReason(entry, context, endpointOk),
+    };
+  });
+}
+
+function notifySkippedEntries(evaluated: TypedEvaluation[], onSkipped?: SkippedCallback) {
+  if (typeof onSkipped !== 'function') return;
+  for (const item of evaluated) {
+    if (!item.reason) continue;
+    try {
+      onSkipped(item.entry, item.reason);
+    } catch {
+      /* 采集异常不影响路由 */
+    }
+  }
+}
+
+function selectedEntries(evaluated: TypedEvaluation[]): ValidEntry[] {
+  return evaluated.filter((item) => !item.reason).map((item) => item.entry as ValidEntry);
+}
+
+function throwChatCandidateError(
+  typed: TargetPoolEntry[],
+  context: SkipContext,
+  inbound: string,
+): never {
+  const named = typed.filter(isValidCandidate);
+  const matched =
+    context.regular && context.model
+      ? named.filter((entry) => entry.row.mappings.includes(context.model))
+      : named;
+  if (context.regular && context.model && !matched.length) {
+    throw modelNotFoundError(context.model, inbound);
+  }
+  const available = matched.filter(isAvailable);
+  if (!available.length) throw unavailableError(context.regular ? context.model : '', '对话');
+  if (!available.some((entry) => notCooling(entry, context.now, context.state))) {
+    throw unavailableError(context.regular ? context.model : '', '对话');
+  }
+  throw new HttpError(400, missingEndpointMessage(inbound));
+}
+
+function throwNonChatCandidateError(
+  typed: TargetPoolEntry[],
+  context: SkipContext,
+  entryLabel: string,
+  acceptedEndpoints: string[],
+): never {
+  const named = typed.filter(isValidCandidate);
+  const matched =
+    context.regular && context.model
+      ? named.filter((entry) => entry.row.mappings.includes(context.model))
+      : named;
+  if (context.regular && context.model && !matched.length) {
+    throw modelNotFoundError(context.model, 'openai', { openAiStyle: true });
+  }
+  const available = matched.filter(isAvailable);
+  if (!available.length) {
+    throw unavailableError(context.regular ? context.model : '', entryLabel);
+  }
+  if (!available.some((entry) => notCooling(entry, context.now, context.state))) {
+    throw unavailableError(context.regular ? context.model : '', entryLabel);
+  }
+  throw endpointMissingError(context.regular ? context.model : '', entryLabel, acceptedEndpoints);
 }
 
 /** 对话入站选项：字段由 handler/runtime 注入。 */
@@ -295,6 +388,7 @@ interface ChatCandidatesOptions {
   now?: number;
   lookupResource?: unknown;
   state?: SelectionState;
+  onSkipped?: SkippedCallback;
 }
 
 /** 对话入站候选：目标类型固定 chat，端点按入站协议兼容。 */
@@ -306,6 +400,7 @@ export function buildChatCandidates(
     now = Date.now(),
     lookupResource = null,
     state = LEGACY_STATE,
+    onSkipped,
   }: ChatCandidatesOptions = {},
 ) {
   const pool = targetPool(aggregate, lookupResource);
@@ -313,17 +408,15 @@ export function buildChatCandidates(
   if (!typed.length) throw noTypeTargetsError('对话');
   const regular = pool.mode === 'regular';
   const model = normalizeClientModel(clientModel);
-  let named = typed.filter(isValidCandidate);
-  if (regular && model) {
-    named = named.filter((entry) => entry.row.mappings.includes(model));
-    if (!named.length) throw modelNotFoundError(model, inbound);
-  }
-  const available = eligibleOrThrow(named, regular ? model : '', '对话', now, state);
-  const endpointOk = available.filter((entry) =>
+  const context: SkipContext = { regular, model, now, state };
+  const ordered = orderCandidatesByMode(typed, pool.mode, state);
+  const evaluated = evaluateTypedEntries(ordered, context, (entry) =>
     Boolean(selectUpstreamEndpoint(entry.resource.ai, inbound, entry.row)),
   );
-  if (!endpointOk.length) throw new HttpError(400, missingEndpointMessage(inbound));
-  return orderCandidatesByMode(endpointOk, pool.mode, state);
+  notifySkippedEntries(evaluated, onSkipped);
+  const selected = selectedEntries(evaluated);
+  if (!selected.length) throwChatCandidateError(typed, context, inbound);
+  return selected;
 }
 
 /** 非对话候选选项：types 由 handler 声明，端点类型由入口声明。 */
@@ -335,6 +428,7 @@ interface NonChatCandidatesOptions {
   now?: number;
   lookupResource?: unknown;
   state?: SelectionState;
+  onSkipped?: SkippedCallback;
 }
 
 /** 非对话入口候选：types 由 handler 声明，端点类型由入口声明。 */
@@ -348,6 +442,7 @@ export function buildNonChatCandidates(
     now = Date.now(),
     lookupResource = null,
     state = LEGACY_STATE,
+    onSkipped,
   }: NonChatCandidatesOptions = {},
 ) {
   const pool = targetPool(aggregate, lookupResource);
@@ -356,22 +451,20 @@ export function buildNonChatCandidates(
   if (!typed.length) throw noTypeTargetsError(entryLabel);
   const regular = pool.mode === 'regular';
   const clientModel = normalizeClientModel(model);
-  let named = typed.filter(isValidCandidate);
-  if (regular && clientModel) {
-    named = named.filter((entry) => entry.row.mappings.includes(clientModel));
-    if (!named.length) throw modelNotFoundError(clientModel, 'openai', { openAiStyle: true });
-  }
+  const context: SkipContext = { regular, model: clientModel, now, state };
   const acceptedEndpoints = (
     Array.isArray(endpointTypes) && endpointTypes.length ? endpointTypes : []
   ).filter(Boolean) as string[];
-  const available = eligibleOrThrow(named, regular ? clientModel : '', entryLabel, now, state);
-  const endpointOk = available.filter((entry) =>
+  const ordered = orderCandidatesByMode(typed, pool.mode, state);
+  const evaluated = evaluateTypedEntries(ordered, context, (entry) =>
     Boolean(findEndpointByTypes(entry.resource.ai, acceptedEndpoints, entry.row)),
   );
-  if (!endpointOk.length) {
-    throw endpointMissingError(regular ? clientModel : '', entryLabel, acceptedEndpoints);
+  notifySkippedEntries(evaluated, onSkipped);
+  const selected = selectedEntries(evaluated);
+  if (!selected.length) {
+    throwNonChatCandidateError(typed, context, entryLabel, acceptedEndpoints);
   }
-  return orderCandidatesByMode(endpointOk, pool.mode, state);
+  return selected;
 }
 
 /** 兼容导出的非对话选项：旧调用方按资源列表使用。 */

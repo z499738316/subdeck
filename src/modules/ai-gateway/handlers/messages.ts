@@ -1,7 +1,8 @@
 import { buildAiEndpointUrl, estimateAnthropicTokens } from '../../../shared/ai/protocol/index.js';
 import type { AiAnthropicRequest, AiEndpointConfig } from '../../../types/ai.js';
+import { STREAM_IDLE_TIMEOUT_MS } from '../constants.js';
 import { sendAnthropicError } from '../errors.js';
-import { upstreamRedactValues } from '../http.js';
+import { runtimeTimeout, upstreamRedactValues } from '../http.js';
 import { captureUpstreamRequestId, createUsageMetrics } from '../protocol/metrics.js';
 import { createReportOnce } from '../protocol/report-once.js';
 import { validateAnthropicMessagesBody } from '../protocol/validate.js';
@@ -51,6 +52,7 @@ interface MessagesStreamContext {
   secrets: string[];
   metrics: UsageMetrics;
   wire: unknown;
+  idleMs: number;
 }
 
 interface MessagesReportOptions {
@@ -88,6 +90,7 @@ interface StreamAnthropicOptions {
   redactValues?: string[];
   secrets?: string[];
   metrics?: UsageMetrics | null;
+  idleMs?: number;
 }
 
 interface StreamOpenAiUpstreamOptions extends StreamAnthropicOptions {
@@ -135,7 +138,8 @@ const sendNonStreamingSeam = sendNonStreaming as SendNonStreamingSeam;
 
 /** 按上游协议选择流式实现；Anthropic 入站始终输出 Anthropic Messages 事件。 */
 async function streamMessagesResponse(context: MessagesStreamContext) {
-  const { response, res, model, body, signal, redactValues, secrets, metrics, wire } = context;
+  const { response, res, model, body, signal, redactValues, secrets, metrics, wire, idleMs } =
+    context;
   if (wire === 'openai') {
     await streamOpenAiUpstreamSeam(response, res, {
       model,
@@ -144,10 +148,17 @@ async function streamMessagesResponse(context: MessagesStreamContext) {
       redactValues,
       secrets,
       metrics,
+      idleMs,
     });
     return;
   }
-  await streamAnthropicUpstreamSeam(response, res, { signal, redactValues, secrets, metrics });
+  await streamAnthropicUpstreamSeam(response, res, {
+    signal,
+    redactValues,
+    secrets,
+    metrics,
+    idleMs,
+  });
 }
 
 function messagesReport({
@@ -196,6 +207,7 @@ async function forwardMessagesUpstream(context: MessagesForwardContext) {
   const model = hitModel || resource.ai.model;
 
   const report = messagesReport({ res, stream, metrics, body, onUsage, model, upstreamModel });
+  let failed = false;
   try {
     if (stream) {
       await streamMessagesResponse({
@@ -208,6 +220,7 @@ async function forwardMessagesUpstream(context: MessagesForwardContext) {
         secrets,
         metrics,
         wire,
+        idleMs: runtimeTimeout(runtime, 'streamIdle', STREAM_IDLE_TIMEOUT_MS),
       });
     } else {
       await sendNonStreamingSeam(response, resource, res, {
@@ -218,8 +231,11 @@ async function forwardMessagesUpstream(context: MessagesForwardContext) {
         upstreamWire: wire,
       });
     }
+  } catch (err) {
+    failed = true;
+    throw err;
   } finally {
-    report();
+    if (!failed) report();
   }
 }
 

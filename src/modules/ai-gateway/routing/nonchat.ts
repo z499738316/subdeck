@@ -1,10 +1,9 @@
 import { HttpError } from '../../../infra/errors.js';
-import { AI_TTS_RESAVE_REASON_TEXT, ttsResaveReasons } from '../../../shared/ai/protocol/index.js';
-import { aiWithRowOverrides } from '../../../shared/ai/models.js';
 import { MAX_UPSTREAM_BYTES } from '../constants.js';
+import { runtimeTimeout } from '../http.js';
 import { AiUpstreamError } from '../errors.js';
-import { ttsResaveError } from '../providers/tts/config.js';
 import { NONCHAT_ENTRIES, buildNonChatCandidates, targetPool } from './candidates.js';
+import { planAttributionCandidates, recordAttributionSkipped } from '../attribution-tracker.js';
 import { attemptNonChatResource } from './nonchat-attempt.js';
 import type { AiModelResource, AiModelRow } from '../../../types/ai.js';
 
@@ -68,7 +67,6 @@ interface RequestNonChatOptions {
   maxResponseBytes?: number;
   onUpstream?: unknown;
   validateResource?: unknown;
-  preflightCandidates?: unknown;
   fixedResource?: unknown;
   fixedRow?: AiModelRow | null;
   checkBudget?: boolean;
@@ -95,7 +93,6 @@ interface NonChatContext {
   maxResponseBytes: number;
   onUpstream?: unknown;
   validateResource?: unknown;
-  preflightCandidates?: unknown;
   fixedResource?: unknown;
   fixedRow?: AiModelRow | null;
   checkBudget: boolean;
@@ -108,69 +105,15 @@ interface NonChatContext {
   list: NonChatCandidate[];
 }
 
-/** 原因码文案查表（键来自共享包的固定枚举）。 */
-const TTS_RESAVE_REASON_TEXT: Record<string, string> = AI_TTS_RESAVE_REASON_TEXT;
-
-/*
- * 迁移诊断的端点来源：行有效端点（空端点=按类型默认，与路由一致）；
- * 旧 volc-tts 结构不产生有效端点，因此额外把原始行/资源级端点传给
- * ttsResaveReasons 识别 legacy_single_provider，避免误放行旧结构。
- */
-function ttsRowReasons(resource: CandidateResource, row: AiModelRow) {
-  const view = aiWithRowOverrides(resource.ai, row);
-  const resourceEndpoints = Array.isArray(resource.ai?.endpoints) ? resource.ai.endpoints : [];
-  const rawEndpoints = row.endpoints.length ? row.endpoints : resourceEndpoints;
-  return ttsResaveReasons(view, { rawEndpoints: JSON.stringify(rawEndpoints) });
-}
-
-function ttsRowHealthy(resource: CandidateResource, row: AiModelRow) {
-  return (
-    Boolean(resource.enabled) && Boolean(row.enabled) && ttsRowReasons(resource, row).length === 0
-  );
-}
-
-/** 目标池条目与通过 resolveTargetRow 的条目（resource/row 必然存在）。 */
-type PoolEntry = ReturnType<typeof targetPool>['entries'][number];
-type ValidPoolEntry = PoolEntry & { resource: CandidateResource; row: AiModelRow };
-
-function isValidEntry(entry: PoolEntry): entry is ValidPoolEntry {
-  return entry.valid && entry.resource !== null && entry.row != null;
-}
-
-/**
- * TTS 迁移未完成/不可迁移的前置判定（AC-12/AC-14）：
- * 必须在通用 Key 校验与端点过滤之前执行，否则缺 Key 的失败资源会被报成
- * 503、只有旧 volc-tts 或缺少 audio-speech 端点的失败资源会被报成 404。
- * - 只看聚合 targets 内有效且类型为 tts 的目标；
- * - 主备：作用域为全部有效 tts 目标，不按客户端 model 缩小（名称不参与路由）；
- * - 常规：客户端 model 提供时按该行 mappings 精确取作用域；
- * - 作用域内还有健康候选时交给正常路由，由 failover 跳过失败目标；
- * - 否则统一 502 + tts_resource_needs_resave，0 次上游、0 计费。
- */
-export function assertTtsResavePreflight(aggregate: unknown, model: unknown, runtime: unknown) {
-  const runtimeView = runtime as { lookupResource?: unknown } | null | undefined;
-  const pool = targetPool(aggregate, runtimeView?.lookupResource);
-  const entries = pool.entries.filter(
-    (entry): entry is ValidPoolEntry =>
-      entry.valid && entry.target.type === 'tts' && isValidEntry(entry),
-  );
-  if (!entries.length) return;
-  const requested = pool.mode === 'regular' && typeof model === 'string' ? model.trim() : '';
-  const scoped = requested
-    ? entries.filter((entry) => entry.row.mappings.includes(requested))
-    : entries;
-  if (!scoped.length) return;
-  const failed = scoped.filter(({ resource, row }) => ttsRowReasons(resource, row).length > 0);
-  if (!failed.length) return;
-  if (scoped.some(({ resource, row }) => ttsRowHealthy(resource, row))) return;
-  const reasons = [...new Set(failed.flatMap(({ resource, row }) => ttsRowReasons(resource, row)))];
-  throw ttsResaveError(reasons.map((code) => TTS_RESAVE_REASON_TEXT[code] || code).join('、'));
-}
-
 function acceptedTypesOf(endpointTypes: unknown, endpointType: unknown) {
   const list =
     Array.isArray(endpointTypes) && endpointTypes.length ? endpointTypes : [endpointType];
   return list.filter(Boolean);
+}
+
+function nonChatTimeout(options: RequestNonChatOptions) {
+  const override = runtimeTimeout(options.runtime, 'nonChat', 0);
+  return override > 0 ? override : options.timeoutMs;
 }
 
 function createNonChatContext(aggregate: unknown, options: RequestNonChatOptions): NonChatContext {
@@ -190,11 +133,9 @@ function createNonChatContext(aggregate: unknown, options: RequestNonChatOptions
     endpointPath = '',
     signal,
     clientHeaders = {},
-    timeoutMs,
     maxResponseBytes = MAX_UPSTREAM_BYTES,
     onUpstream,
     validateResource,
-    preflightCandidates = null,
     fixedResource = null,
     fixedRow = null,
     checkBudget = true,
@@ -216,11 +157,10 @@ function createNonChatContext(aggregate: unknown, options: RequestNonChatOptions
     endpointPath,
     signal,
     clientHeaders,
-    timeoutMs,
+    timeoutMs: nonChatTimeout(options),
     maxResponseBytes,
     onUpstream,
     validateResource,
-    preflightCandidates,
     fixedResource,
     fixedRow,
     checkBudget,
@@ -268,6 +208,8 @@ function resolveNonChatList(ctx: NonChatContext): NonChatCandidate[] {
     now: ctx.runtime.now(),
     lookupResource: ctx.runtime.lookupResource,
     state: ctx.runtime.state,
+    onSkipped: (entry, reason) =>
+      recordAttributionSkipped(entry, reason, { clientModel: ctx.model }),
   });
 }
 
@@ -292,7 +234,7 @@ function poolKeyUnavailableError(ctx: NonChatContext) {
 }
 
 function finalNonChatError(ctx: NonChatContext): never {
-  // 目标级 TTS 迁移错误可跳过；全部候选都如此时原样返回 502 + 错误码。
+  // 常规配置错误（含 TTS 配置不合法）保持原状态码与错误体。
   if (ctx.lastError instanceof HttpError) throw ctx.lastError;
   if (ctx.budgetBlock && !(ctx.lastError instanceof AiUpstreamError)) {
     throw ctx.runtime.budgetHttpError(ctx.budgetBlock);
@@ -332,13 +274,8 @@ export async function requestNonChatWithFailover(
   const ctx = createNonChatContext(aggregate, options);
   if (!ctx.runtime) throw new Error('requestNonChatWithFailover 需要注入 gateway runtime');
   if (ctx.checkBudget) ctx.runtime.assertAggregateBudget(aggregate);
-  // 迁移未完成的前置判定放在预算之后、Key/端点过滤之前：预算 429 仍然优先，
-  // 失败目标不会先被解析成 503/404。
-  if (typeof ctx.preflightCandidates === 'function') {
-    (ctx.preflightCandidates as () => unknown)();
-  }
-
   ctx.list = resolveNonChatList(ctx);
+  planAttributionCandidates(ctx.list, { clientModel: ctx.model });
   for (const [index, candidate] of ctx.list.entries()) {
     const outcome = await attemptNonChatResource(ctx, candidate, index + 1);
     if (outcome) return outcome;

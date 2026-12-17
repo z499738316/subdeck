@@ -1,7 +1,6 @@
 /* B3b resources 写路径：显式 baseline 列 + revision 条件 UPDATE（CAS）。 */
 import { normalizeAiAuthMode, normalizeAiModelType } from '../../../shared/ai/protocol/index.js';
 import { aiModelMirror, normalizeAiModelEntry } from '../../../shared/ai/models.js';
-import { serializeAiBudget } from '../../../shared/ai/budget-config.js';
 import { normalizeBillingMode } from '../../../shared/ai/pricing/cost.js';
 import { isPlainObject } from '../../../shared/object.js';
 import { clampText } from '../../../shared/string.js';
@@ -16,13 +15,11 @@ export interface ResourceWriteAi {
   model?: string | null;
   models?: unknown[] | null;
   modelType?: string | null;
-  capabilities?: unknown[] | null;
   typeConfig?: Record<string, unknown> | null;
   limits?: Record<string, unknown> | null;
   auth?: string | null;
   thinkingPolicy?: string | null;
   pricing?: Record<string, unknown> | null;
-  budget?: unknown;
   [key: string]: unknown;
 }
 
@@ -40,6 +37,8 @@ export interface ResourceWriteValue {
   sourceAutoUpdate?: boolean | number | null;
   sourceInterval?: number | null;
   enabled?: boolean | number | null;
+  tvboxEpgTemplate?: string | null;
+  tvboxLogoTemplate?: string | null;
   ai?: ResourceWriteAi | null;
   [key: string]: unknown;
 }
@@ -51,6 +50,7 @@ export interface WriteClock {
 const BASE_COLUMNS =
   'slug, name, kind, rule_type, behavior, format, interval, description, content, ' +
   'source_url, source_auto_update, source_interval, enabled, revision, created_at, updated_at';
+const TVBOX_COLUMNS = 'tvbox_epg_template, tvbox_logo_template';
 const AI_COLUMNS =
   'ai_protocol, ai_endpoints, ai_base_url, ai_model, ai_models, ai_model_type, ' +
   'ai_capabilities, ai_type_config, ai_limits, ai_auth, ai_thinking_policy, ' +
@@ -75,7 +75,7 @@ function aiModelValues(kind: string | undefined, ai: ResourceWriteAi, models: Ai
     model,
     kind === 'ai_model' ? JSON.stringify(models) : '[]',
     kind === 'ai_model' ? normalizeAiModelType(ai.modelType) : '',
-    kind === 'ai_model' ? list(ai.capabilities) : '[]',
+    '[]',
     kind === 'ai_model' ? object(ai.typeConfig) : '{}',
     kind === 'ai_model' ? object(ai.limits) : '{}',
     kind === 'ai_model' ? normalizeAiAuthMode(ai.auth) : ai.auth || '',
@@ -98,7 +98,7 @@ function aiPricingValues(kind: string | undefined, ai: ResourceWriteAi) {
     String(pricing.unit || ''),
     Number(pricing.unitSize) || 0,
     Number(pricing.unitPrice) || 0,
-    kind === 'ai_model' ? serializeAiBudget(ai.budget) : '',
+    '',
   ];
 }
 
@@ -127,18 +127,31 @@ function baseValues(value: ResourceWriteValue) {
   ];
 }
 
+function tvboxValues(value: ResourceWriteValue) {
+  return [String(value.tvboxEpgTemplate || ''), String(value.tvboxLogoTemplate || '')];
+}
+
 export function insertResourceRow(
   db: PlatformDatabase,
   value: ResourceWriteValue,
   { now }: WriteClock,
 ): number {
   const base = BASE_COLUMNS.replace('revision, ', '');
-  const ai = AI_COLUMNS.split(', ');
-  const marks = `${'?, '.repeat(15)}${ai.map(() => '?').join(', ')}`;
-  const sql = `INSERT INTO resources (${base}, ${AI_COLUMNS}) VALUES (${marks})`;
+  const columns = `${base}, ${TVBOX_COLUMNS}, ${AI_COLUMNS}`;
+  const marks = columns
+    .split(', ')
+    .map(() => '?')
+    .join(', ');
+  const sql = `INSERT INTO resources (${columns}) VALUES (${marks})`;
   const result = db
     .prepare(sql)
-    .run(...baseValues(value), now, now, ...aiValues(value.kind, value.ai || {}));
+    .run(
+      ...baseValues(value),
+      now,
+      now,
+      ...tvboxValues(value),
+      ...aiValues(value.kind, value.ai || {}),
+    );
   return Number(result.lastInsertRowid);
 }
 
@@ -149,6 +162,10 @@ export function updateResourceRow(
   expectedRevision: unknown,
   { now }: WriteClock,
 ): boolean {
+  // 资源级 ai_budget / ai_capabilities 已废弃：保存固定写空值/空数组，启动整理清空旧列，
+  // 读取路径不再回读/返回（模型行预算与聚合预算不受影响）。
+  const aiColumns = AI_COLUMNS.split(', ');
+  const aiValuesForUpdate = aiValues(value.kind, value.ai || {});
   const assignments = [
     'slug = ?',
     'name = ?',
@@ -163,19 +180,13 @@ export function updateResourceRow(
     'source_auto_update = ?',
     'source_interval = ?',
     'enabled = ?',
-    ...AI_COLUMNS.split(', ').map((col) => `${col} = ?`),
+    ...aiColumns.map((col) => `${col} = ?`),
     'revision = revision + 1',
     'updated_at = ?',
   ];
   const result = db
     .prepare(`UPDATE resources SET ${assignments.join(', ')} WHERE id = ? AND revision = ?`)
-    .run(
-      ...baseValues(value),
-      ...aiValues(value.kind, value.ai || {}),
-      now,
-      Number(id),
-      Number(expectedRevision),
-    );
+    .run(...baseValues(value), ...aiValuesForUpdate, now, Number(id), Number(expectedRevision));
   return Number(result.changes) > 0;
 }
 

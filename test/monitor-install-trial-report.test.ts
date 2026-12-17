@@ -162,6 +162,69 @@ function assertSetup(result: SpawnSyncReturns<string>) {
   assert.equal(result.status, 0, `namespace 脚本失败：${result.stderr}`);
 }
 
+function writeShim(sandbox: Sandbox, name: string, body: string) {
+  const file = path.join(sandbox.shim, name);
+  fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  fs.chmodSync(file, 0o755);
+}
+
+function runNamespaceBody(
+  sandbox: Sandbox,
+  label: string,
+  lines: string[],
+): SpawnSyncReturns<string> {
+  const scriptPath = path.join(sandbox.base, `run-${label}.sh`);
+  fs.writeFileSync(scriptPath, `${lines.join('\n')}\n`, { mode: 0o700 });
+  fs.chmodSync(scriptPath, 0o700);
+  return spawnSync('unshare', ['-m', '/bin/sh', scriptPath], {
+    encoding: 'utf8',
+    timeout: 60_000,
+    env: { ...process.env, PATH: process.env.PATH },
+  });
+}
+
+function isolatedWorkspaceLines() {
+  return [
+    'set -u',
+    'mount --make-rprivate / || exit 90',
+    'mount -t tmpfs tmpfs /etc || exit 91',
+    "printf 'ID=debian\\n' > /etc/os-release",
+    'mount -t tmpfs tmpfs /run || exit 92',
+    'mkdir -p /run/systemd/system',
+    'mount -t tmpfs tmpfs /usr/local/lib || exit 93',
+    'mkdir -p /usr/local/lib/subdeck-agent /etc/subdeck-agent /etc/systemd/system',
+  ];
+}
+
+function installEnvLines(sandbox: Sandbox, trialMode: string) {
+  return [
+    "export SUBDECK_AGENT_BASE_URL='https://subdeck.example.invalid'",
+    `export SUBDECK_AGENT_VERSION='${version}'`,
+    `export SUBDECK_AGENT_TOKEN='${TOKEN}'`,
+    `export FAKE_TRIAL_MODE='${trialMode}'`,
+    `export TMPDIR='${sandbox.tmp}'`,
+    `export PATH='${sandbox.shim}:/usr/sbin:/usr/bin:/sbin:/bin'`,
+  ];
+}
+
+function markerLines(sandbox: Sandbox) {
+  return [
+    'printf "BIN_EXISTS=%s\\n" "$( [ -e /usr/local/lib/subdeck-agent/subdeck-agent ] && echo 1 || echo 0 )"',
+    'printf "PREV_EXISTS=%s\\n" "$( [ -e /usr/local/lib/subdeck-agent/subdeck-agent.prev ] || [ -L /usr/local/lib/subdeck-agent/subdeck-agent.prev ] && echo 1 || echo 0 )"',
+    'printf "PREV_TEMP_EXISTS=%s\\n" "$( [ -e /usr/local/lib/subdeck-agent/.prev-temp1 ] || [ -L /usr/local/lib/subdeck-agent/.prev-temp1 ] && echo 1 || echo 0 )"',
+    'printf "PREV_SYMLINK_EXISTS=%s\\n" "$( [ -e /usr/local/lib/subdeck-agent/.prev-symlink ] || [ -L /usr/local/lib/subdeck-agent/.prev-symlink ] && echo 1 || echo 0 )"',
+    'printf "UNRELATED_EXISTS=%s\\n" "$( [ -f /usr/local/lib/subdeck-agent/unrelated.txt ] && echo 1 || echo 0 )"',
+    'printf "BIN_DIR_EXISTS=%s\\n" "$( [ -d /usr/local/lib/subdeck-agent ] && echo 1 || echo 0 )"',
+    'printf "CONFIG_EXISTS=%s\\n" "$( [ -e /etc/subdeck-agent/config ] && echo 1 || echo 0 )"',
+    'printf "CONFIG_NEW_EXISTS=%s\\n" "$( [ -e /etc/subdeck-agent/.config.new ] && echo 1 || echo 0 )"',
+    'printf "CONFIG_DIR_EXISTS=%s\\n" "$( [ -d /etc/subdeck-agent ] && echo 1 || echo 0 )"',
+    'printf "TIMER_EXISTS=%s\\n" "$( [ -e /etc/systemd/system/subdeck-agent.timer ] && echo 1 || echo 0 )"',
+    'printf "SERVICE_EXISTS=%s\\n" "$( [ -e /etc/systemd/system/subdeck-agent.service ] && echo 1 || echo 0 )"',
+    'printf "LOCK_EXISTS=%s\\n" "$( [ -e /run/subdeck-agent.lock ] && echo 1 || echo 0 )"',
+    `printf "TMP_LEFT=%s\\n" "$(ls -A '${sandbox.tmp}' 2>/dev/null | wc -l)"`,
+  ];
+}
+
 test('试报 429：跳过试报提示、保留安装与调度、退出 2，不再警告网络/服务不可用', (t: TestContext) => {
   const blocked = namespaceBlocker();
   if (blocked) {
@@ -257,4 +320,211 @@ test('试报成功：退出 0 且保留安装与调度', (t: TestContext) => {
   assert.equal(marker(result.stdout, 'CONFIG_EXISTS'), '1');
   assert.equal(marker(result.stdout, 'TIMER_FILE'), '1');
   assert.doesNotMatch(result.stderr, /HTTP 429|网络或服务暂不可用/);
+});
+
+function assertUninstallPrevResult(result: SpawnSyncReturns<string>, victim: string) {
+  assertSetup(result);
+  assert.equal(marker(result.stdout, 'FIRST_RC'), '0', result.stderr);
+  assert.match(String(marker(result.stdout, 'FIRST_OUT')), /卸载完成/);
+  assert.equal(marker(result.stdout, 'BIN_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'PREV_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'PREV_TEMP_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'PREV_SYMLINK_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'UNRELATED_EXISTS'), '1');
+  assert.equal(marker(result.stdout, 'BIN_DIR_EXISTS'), '1');
+  assert.equal(marker(result.stdout, 'CONFIG_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'CONFIG_NEW_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'CONFIG_DIR_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'TIMER_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'SERVICE_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'LOCK_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'VICTIM'), 'keep', '符号链接目标不得被删除');
+  assert.equal(marker(result.stdout, 'TMP_LEFT'), '0');
+  assert.equal(marker(result.stdout, 'SECOND_RC'), '0', result.stderr);
+  assert.match(String(marker(result.stdout, 'SECOND_OUT')), /未安装 subdeck-agent，无需卸载/);
+  assert.equal(marker(result.stdout, 'UNRELATED_AFTER_SECOND'), '1');
+  assert.equal(marker(result.stdout, 'BIN_DIR_AFTER_SECOND'), '1');
+  assert.equal(marker(result.stdout, 'TMP_LEFT_SECOND'), '0');
+  assert.equal(fs.readFileSync(victim, 'utf8'), 'keep');
+}
+
+test('--uninstall 清理 .prev 与临时 .prev-*、保留无关文件且重复卸载幂等', (t: TestContext) => {
+  const blocked = namespaceBlocker();
+  if (blocked) {
+    t.skip(blocked);
+    return;
+  }
+  const sandbox = makeSandbox(t);
+  writeShim(sandbox, 'crontab', 'exit 1');
+  const victim = path.join(sandbox.base, 'victim');
+  fs.writeFileSync(victim, 'keep', { mode: 0o600 });
+  fs.chmodSync(victim, 0o600);
+  const binDir = '/usr/local/lib/subdeck-agent';
+  const result = runNamespaceBody(sandbox, 'uninstall-prev', [
+    ...isolatedWorkspaceLines(),
+    `printf 'old-binary\\n' > ${binDir}/subdeck-agent`,
+    `chmod 755 ${binDir}/subdeck-agent`,
+    `printf 'old-prev\\n' > ${binDir}/subdeck-agent.prev`,
+    `chmod 700 ${binDir}/subdeck-agent.prev`,
+    `printf 'tmp-prev\\n' > ${binDir}/.prev-temp1`,
+    `chmod 600 ${binDir}/.prev-temp1`,
+    `ln -s '${victim}' ${binDir}/.prev-symlink`,
+    `printf 'unrelated\\n' > ${binDir}/unrelated.txt`,
+    "printf 'cfg\\n' > /etc/subdeck-agent/config",
+    'chmod 600 /etc/subdeck-agent/config',
+    "printf 'new\\n' > /etc/subdeck-agent/.config.new",
+    "printf 'unit\\n' > /etc/systemd/system/subdeck-agent.service",
+    "printf 'timer\\n' > /etc/systemd/system/subdeck-agent.timer",
+    "printf 'lock\\n' > /run/subdeck-agent.lock",
+    `export PATH='${sandbox.shim}:/usr/sbin:/usr/bin:/sbin:/bin'`,
+    `export TMPDIR='${sandbox.tmp}'`,
+    `first_out=$(sh '${installScript}' --uninstall 2>&1)`,
+    'first_rc=$?',
+    'printf "FIRST_RC=%s\\n" "$first_rc"',
+    'printf "FIRST_OUT=%s\\n" "$first_out"',
+    ...markerLines(sandbox),
+    `printf "VICTIM=%s\\n" "$(cat '${victim}' 2>/dev/null)"`,
+    `second_out=$(sh '${installScript}' --uninstall 2>&1)`,
+    'second_rc=$?',
+    'printf "SECOND_RC=%s\\n" "$second_rc"',
+    'printf "SECOND_OUT=%s\\n" "$second_out"',
+    'printf "UNRELATED_AFTER_SECOND=%s\\n" "$( [ -f /usr/local/lib/subdeck-agent/unrelated.txt ] && echo 1 || echo 0 )"',
+    'printf "BIN_DIR_AFTER_SECOND=%s\\n" "$( [ -d /usr/local/lib/subdeck-agent ] && echo 1 || echo 0 )"',
+    `printf "TMP_LEFT_SECOND=%s\\n" "$(ls -A '${sandbox.tmp}' 2>/dev/null | wc -l)"`,
+    'exit 0',
+  ]);
+  assertUninstallPrevResult(result, victim);
+});
+
+test('--uninstall 在目录仅剩代理文件时移除空目录且可重复执行', (t: TestContext) => {
+  const blocked = namespaceBlocker();
+  if (blocked) {
+    t.skip(blocked);
+    return;
+  }
+  const sandbox = makeSandbox(t);
+  writeShim(sandbox, 'crontab', 'exit 1');
+  const binDir = '/usr/local/lib/subdeck-agent';
+  const result = runNamespaceBody(sandbox, 'uninstall-empty-dirs', [
+    ...isolatedWorkspaceLines(),
+    `printf 'old-binary\\n' > ${binDir}/subdeck-agent`,
+    `printf 'old-prev\\n' > ${binDir}/subdeck-agent.prev`,
+    "printf 'cfg\\n' > /etc/subdeck-agent/config",
+    `export PATH='${sandbox.shim}:/usr/sbin:/usr/bin:/sbin:/bin'`,
+    `export TMPDIR='${sandbox.tmp}'`,
+    `first_out=$(sh '${installScript}' --uninstall 2>&1)`,
+    'printf "FIRST_RC=%s\\n" "$?"',
+    'printf "FIRST_OUT=%s\\n" "$first_out"',
+    ...markerLines(sandbox),
+    `second_out=$(sh '${installScript}' --uninstall 2>&1)`,
+    'printf "SECOND_RC=%s\\n" "$?"',
+    'printf "SECOND_OUT=%s\\n" "$second_out"',
+    'exit 0',
+  ]);
+  assertSetup(result);
+  assert.equal(marker(result.stdout, 'FIRST_RC'), '0', result.stderr);
+  assert.equal(marker(result.stdout, 'PREV_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'BIN_DIR_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'CONFIG_DIR_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'TMP_LEFT'), '0');
+  assert.equal(marker(result.stdout, 'SECOND_RC'), '0', result.stderr);
+  assert.match(String(marker(result.stdout, 'SECOND_OUT')), /未安装 subdeck-agent，无需卸载/);
+});
+
+test('试报 401 撤销安装时清理 .prev 与临时 .prev-*，无半安装', (t: TestContext) => {
+  const blocked = namespaceBlocker();
+  if (blocked) {
+    t.skip(blocked);
+    return;
+  }
+  const sandbox = makeSandbox(t);
+  writeShim(sandbox, 'crontab', 'exit 1');
+  const binDir = '/usr/local/lib/subdeck-agent';
+  const result = runNamespaceBody(sandbox, 'trial-401-prev', [
+    ...isolatedWorkspaceLines(),
+    `printf 'old-prev\\n' > ${binDir}/subdeck-agent.prev`,
+    `printf 'tmp-prev\\n' > ${binDir}/.prev-temp1`,
+    ...installEnvLines(sandbox, '401'),
+    `sh '${installScript}'`,
+    'printf "INSTALL_RC=%s\\n" "$?"',
+    ...markerLines(sandbox),
+    'exit 0',
+  ]);
+  assertSetup(result);
+  assert.equal(marker(result.stdout, 'INSTALL_RC'), '3', result.stderr);
+  assert.match(result.stderr, /token 无效或已轮换，本次安装已撤销/);
+  assert.equal(marker(result.stdout, 'BIN_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'PREV_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'PREV_TEMP_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'CONFIG_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'TIMER_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'SERVICE_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'BIN_DIR_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'CONFIG_DIR_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'TMP_LEFT'), '0');
+});
+
+test('安装阶段失败清理 .prev 与半安装文件', (t: TestContext) => {
+  const blocked = namespaceBlocker();
+  if (blocked) {
+    t.skip(blocked);
+    return;
+  }
+  const sandbox = makeSandbox(t);
+  writeShim(sandbox, 'crontab', 'exit 1');
+  writeShim(sandbox, 'systemctl', 'exit 1');
+  const binDir = '/usr/local/lib/subdeck-agent';
+  const result = runNamespaceBody(sandbox, 'install-schedule-fail-prev', [
+    ...isolatedWorkspaceLines(),
+    `printf 'old-prev\\n' > ${binDir}/subdeck-agent.prev`,
+    `printf 'tmp-prev\\n' > ${binDir}/.prev-temp1`,
+    ...installEnvLines(sandbox, 'ok'),
+    `sh '${installScript}'`,
+    'printf "INSTALL_RC=%s\\n" "$?"',
+    ...markerLines(sandbox),
+    'exit 0',
+  ]);
+  assertSetup(result);
+  assert.notEqual(marker(result.stdout, 'INSTALL_RC'), '0', result.stderr);
+  assert.match(result.stderr, /调度配置失败，本次安装已清理/);
+  assert.equal(marker(result.stdout, 'BIN_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'PREV_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'PREV_TEMP_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'CONFIG_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'TIMER_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'SERVICE_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'BIN_DIR_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'CONFIG_DIR_EXISTS'), '0');
+  assert.equal(marker(result.stdout, 'TMP_LEFT'), '0');
+});
+
+test('正常安装成功保留已有 .prev 与无关文件，不受清理路径影响', (t: TestContext) => {
+  const blocked = namespaceBlocker();
+  if (blocked) {
+    t.skip(blocked);
+    return;
+  }
+  const sandbox = makeSandbox(t);
+  writeShim(sandbox, 'crontab', 'exit 1');
+  const binDir = '/usr/local/lib/subdeck-agent';
+  const result = runNamespaceBody(sandbox, 'install-success-keeps-prev', [
+    ...isolatedWorkspaceLines(),
+    `printf 'existing-prev\\n' > ${binDir}/subdeck-agent.prev`,
+    `printf 'unrelated\\n' > ${binDir}/unrelated.txt`,
+    ...installEnvLines(sandbox, 'ok'),
+    `sh '${installScript}'`,
+    'printf "INSTALL_RC=%s\\n" "$?"',
+    ...markerLines(sandbox),
+    `printf "PREV_CONTENT=%s\\n" "$(cat ${binDir}/subdeck-agent.prev 2>/dev/null)"`,
+    'exit 0',
+  ]);
+  assertSetup(result);
+  assert.equal(marker(result.stdout, 'INSTALL_RC'), '0', result.stderr);
+  assert.equal(marker(result.stdout, 'BIN_EXISTS'), '1');
+  assert.equal(marker(result.stdout, 'PREV_EXISTS'), '1');
+  assert.equal(marker(result.stdout, 'PREV_CONTENT'), 'existing-prev');
+  assert.equal(marker(result.stdout, 'UNRELATED_EXISTS'), '1');
+  assert.equal(marker(result.stdout, 'CONFIG_EXISTS'), '1');
+  assert.equal(marker(result.stdout, 'TIMER_EXISTS'), '1');
+  assert.equal(marker(result.stdout, 'TMP_LEFT'), '0');
 });

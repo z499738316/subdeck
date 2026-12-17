@@ -9,4 +9,5 @@ export {
   LEGADO_BOOK_SOURCE_CONTENT_TYPE,
   stringifyBookSources,
   mergeBookSources,
+  orderBookSourceResources,
 } from './merge.js';

@@ -3,7 +3,8 @@
  * 详情返回编辑字段但 no-store；token 只以 hasAccessToken 暴露。
  */
 import type { UpstreamRecord } from '../substore-client.js';
-import type { SubscriptionLinkRecord } from './repository.js';
+import type { SubscriptionLinkRecord, SubscriptionRepository } from './repository.js';
+import type { AccessTokenChange } from './input.js';
 import { subscriptionIdForName } from '../service.js';
 
 export interface LinkView {
@@ -155,4 +156,43 @@ export function collectionView(raw: UpstreamRecord): CollectionView {
     remark: text(raw?.remark),
     subscriptions: Array.isArray(raw?.subscriptions) ? raw.subscriptions.map(String) : [],
   };
+}
+
+export function contextOf(repo: SubscriptionRepository, raw: UpstreamRecord): SubscriptionContext {
+  const name = String(raw?.name || '');
+  return {
+    enabled: repo.isEnabled(name),
+    link: repo.findHiddenLink(name),
+    hasAccessToken: repo.hasToken(name),
+  };
+}
+
+export function summaryOf(repo: SubscriptionRepository, raw: UpstreamRecord): SubscriptionFields {
+  return subscriptionSummary(raw, contextOf(repo, raw));
+}
+
+export function applyTokenChange(
+  repo: SubscriptionRepository,
+  name: string,
+  change: AccessTokenChange | null,
+): void {
+  if (!change) return;
+  const token = change.clear ? '' : change.token || '';
+  repo.setToken(name, token);
+  repo.syncHiddenToken(name, token);
+}
+
+export function tokenChangeLabel(before: string, after: string): string {
+  if (before === after) return '';
+  if (!before) return 'set';
+  if (!after) return 'cleared';
+  return 'updated';
+}
+
+export function localSubscriptions(repo: SubscriptionRepository): SubscriptionFields[] {
+  const pending = new Set(repo.pendingCleanup().names);
+  return [...repo.localSubscriptionNames()]
+    .filter((name) => !pending.has(name))
+    .sort((a, b) => a.localeCompare(b, 'zh-CN'))
+    .map((name) => summaryOf(repo, { name }));
 }

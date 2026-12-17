@@ -13,6 +13,8 @@ const read = (file: string) => fs.readFileSync(path.join(root, file), 'utf8');
 const exists = (file: string) => fs.existsSync(path.join(root, file));
 const pkg = JSON.parse(read('package.json'));
 const version = pkg.version;
+const [major, minor] = version.split('.');
+const supportedLine = `${major}.${minor}.x`;
 // 4.1 起 current 文档只描述根路径；/deck 只能作为“已移除/404”的历史说明出现。
 // 排除 CHANGELOG 历史段与 docs/archive（非 current）。
 const CURRENT_DOCS = [
@@ -36,6 +38,10 @@ const CURRENT_DOCS = [
   'docs/test-data-fixture.md',
   'docs/tech-debt.md',
   'docs/pipeline-artifacts.md',
+  'docs/i18n-policy.md',
+  'docs/api-reference.md',
+  'docs/release-policy.md',
+  'docs/plugin-system-decision.md',
 ];
 const ACTIVE_DECK_PREFIX =
   /\/deck\/(?:assets|js|css|theme-init\.js|index\.html)|https?:\/\/[^\s/]+\/deck(?:[/?#\s`])|(?:served|available|accessible|deployed|hosted|mounted|exposed|open|visit|access)[^.\n]{0,30}\/deck(?![\w/])/i;
@@ -105,12 +111,19 @@ test('社区文件齐全且关键条款可执行', () => {
   for (const text of [
     'Security Advisories',
     'godofwar@gow.cc',
-    '4.20.x',
+    supportedLine,
     'best effort',
     'secret.key',
     'HTTPS',
+    'TOTP',
+    'auth_sessions',
   ])
     assert.ok(security.includes(text), `SECURITY 缺少 ${text}`);
+  assert.ok(
+    security.includes(`升级到 ${supportedLine}`),
+    'SECURITY 支持版本应与 package.json 一致',
+  );
+  assert.doesNotMatch(security, /默认没有 MFA/, 'SECURITY 不得再声明默认没有 MFA');
   const cla = read('CLA.md');
   for (const text of ['再许可', 'AGPL-3.0-only', '专利', '担保', '有权提交'])
     assert.ok(cla.includes(text), `CLA 缺少 ${text}`);

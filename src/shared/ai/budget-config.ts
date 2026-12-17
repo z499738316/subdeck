@@ -134,28 +134,42 @@ export function budgetRetentionCutoff(periodType: unknown, nowMs: unknown = Date
   return periodType === 'month' ? `${year}-${pad2(month)}` : `${year}-${pad2(month)}-01`;
 }
 
+const DECIMAL_NUMBER_PATTERN = /^-?\d+(?:\.\d+)?$/;
+
 function normalizeLimit(
   value: unknown,
   { field, integer = false, max }: { field: string; integer?: boolean; max: number },
 ): { value: number | null } | { error: string; field: string } {
   if (value === undefined || value === null) return { value: null };
+  let number: number;
+  let text: string;
   if (typeof value === 'string') {
-    const text = value.trim();
+    text = value.trim();
     if (!text) return { value: null };
-    value = text;
+    // 严格十进制：拒绝十六进制/指数/空白等非十进制写法；负号在下方按负数范围拒绝。
+    if (!DECIMAL_NUMBER_PATTERN.test(text)) return { error: '必须是数字', field };
+    number = Number(text);
+  } else if (typeof value === 'number') {
+    number = value;
+    text = String(value);
+  } else {
+    // 布尔/对象/数组等非数字类型不得经 Number() 隐式转换。
+    return { error: '必须是数字', field };
   }
-  const number = Number(value);
   if (!Number.isFinite(number)) return { error: '必须是数字', field };
   if (number < 0) return { error: '不能为负数', field };
   if (number > max) return { error: `不能超过 ${max}`, field };
-  if (integer && !Number.isInteger(number)) return { error: '必须是整数', field };
-  if (!integer) {
-    const fraction = String(value).includes('.') ? String(value).split('.')[1] : '';
-    if (fraction.replace(/0+$/, '').length > 6) {
-      return { error: '最多 6 位小数', field };
-    }
+  if (integer) {
+    if (!Number.isInteger(number)) return { error: '必须是整数', field };
+    return { value: number === 0 ? 0 : number };
   }
-  return { value: number };
+  // 数字同样按字符串检查小数位：1e-7 等指数表示不接受。
+  if (!DECIMAL_NUMBER_PATTERN.test(text)) return { error: '必须是数字', field };
+  const fraction = text.includes('.') ? (text.split('.')[1] ?? '') : '';
+  if (fraction.replace(/0+$/, '').length > 6) {
+    return { error: '最多 6 位小数', field };
+  }
+  return { value: number === 0 ? 0 : number };
 }
 
 export function normalizeBool(value: unknown, fallback: boolean) {
@@ -229,7 +243,11 @@ function normalizeHardAction(
   if (raw.hardAction === undefined || raw.hardAction === null || raw.hardAction === '') {
     return AI_BUDGET_DEFAULT_HARD_ACTION;
   }
-  const action = String(raw.hardAction).trim();
+  if (typeof raw.hardAction !== 'string') {
+    fallbackValue('硬限额动作必须是 reject 或 warn', 'hardAction');
+    return AI_BUDGET_DEFAULT_HARD_ACTION;
+  }
+  const action = raw.hardAction.trim();
   if (!AI_BUDGET_HARD_ACTIONS.includes(action)) {
     fallbackValue('硬限额动作必须是 reject 或 warn', 'hardAction');
     return AI_BUDGET_DEFAULT_HARD_ACTION;
@@ -245,6 +263,14 @@ export function normalizeAiBudget(
   input: unknown = {},
   { strict = true }: { strict?: boolean } = {},
 ): AiBudgetNormalizeResult {
+  if (strict && (input === null || typeof input !== 'object' || Array.isArray(input))) {
+    const message = '预算配置必须是对象';
+    return {
+      errors: [message],
+      errorDetails: [{ field: 'ai.budget', message }],
+      value: { ...DEFAULT_AI_BUDGET },
+    };
+  }
   const raw = (input && typeof input === 'object' && !Array.isArray(input) ? input : {}) as Record<
     string,
     unknown

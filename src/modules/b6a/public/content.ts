@@ -6,11 +6,21 @@ import { HttpError } from '../../../infra/errors.js';
 import { moduleLogger } from '../../../infra/logger.js';
 import { buildRulesAggregateContentWithDeps } from '../../b3b/aggregates/config-build/rules-content-core.js';
 import { buildFileAggregateContentWithDeps } from '../../b3b/aggregates/config-build/file-content-core.js';
-import { resolveAggregateCollectionWithDeps } from '../../b3b/aggregates/config-build/collection-core.js';
+import {
+  ALL_MEMBERS_DISABLED_CODE,
+  resolveAggregateCollectionWithDeps,
+} from '../../b3b/aggregates/config-build/collection-core.js';
 import { renderAggregateContent } from '../../b3b/aggregates/config-build/yaml.js';
-import { mergeBookSources } from '../../legado/core/index.js';
+import {
+  mergeBookSources,
+  orderBookSourceResources,
+  stringifyBookSources,
+} from '../../legado/core/index.js';
 import { convertRuleSources } from '../../rule-formats/service.js';
+import { filterBookSourcesByHealth } from '../../b3c/book-source/health-filter.js';
+import { healthMap } from '../../b3c/book-source/rows.js';
 import { createResourceAggregateLinks } from '../../../shared/resource-aggregate-links.js';
+import { normalizeSubscriptionNames } from '../../b3b/subscription-id.js';
 import { RULE_TYPE_PROXY, normalizeRuleType } from '../../legado/rules/index.js';
 import { normalizeStrategy } from '../../rule-formats/service.js';
 import {
@@ -24,6 +34,7 @@ import type {
   PublicAggregate,
   PublicAggregateConfig,
   PublicAggregates,
+  PublicProfileRequest,
   PublicResource,
 } from './access.js';
 import type { createTvboxBuilder } from './tvbox-builder.js';
@@ -70,7 +81,11 @@ export interface PublicContent {
   ) => PublicContentResult;
   buildBookSource: (aggregate: PublicAggregate) => PublicContentResult;
   buildFile: (aggregate: PublicAggregate) => PublicContentResult;
-  buildProfile: (aggregate: PublicAggregate, baseUrl: unknown) => PublicProfileContentResult;
+  buildProfile: (
+    aggregate: PublicAggregate,
+    baseUrl: unknown,
+    request?: PublicProfileRequest | null,
+  ) => PublicProfileContentResult;
   buildSub: (
     aggregate: PublicAggregate,
     format: FormatLike,
@@ -96,12 +111,14 @@ export interface PublicContentDeps {
 
 export interface FetchSubOptions {
   ignoreFailedRemoteSub?: boolean;
+  collectionName?: string;
 }
 
 interface CollectionSubscriptionSource {
   id?: unknown;
   name?: unknown;
   collection?: string;
+  revision?: unknown;
   config?: PublicAggregateConfig | null;
 }
 
@@ -110,6 +127,7 @@ interface CollectionDeps {
   isSubscriptionEnabled: (name: string) => boolean;
   ensureAggregateCollection: (...args: unknown[]) => Promise<unknown>;
   aggregateCollectionName: (id: unknown) => string;
+  readAggregateRevision: (id: unknown) => unknown;
 }
 
 interface PublicContentContext {
@@ -168,15 +186,27 @@ function buildRuleFormat(
 function buildBookSource(ctx: PublicContentContext, aggregate: PublicAggregate) {
   const config = aggregate.config || {};
   const all = ctx.aggregates.listPublicResourcesByKind('legado_book_source');
-  const ids = new Set((Array.isArray(config.resourceIds) ? config.resourceIds : []).map(Number));
-  const resources = config.mode === 'all' ? all : all.filter((item) => ids.has(Number(item.id)));
+  const resources = config.mode === 'all' ? all : orderBookSourceResources(all, config.resourceIds);
   const result = mergeBookSources(resources, {
     label: `书源订阅「${aggregate.name || '未命名'}」`,
   });
+  let body = result.content;
+  let bookSources = result.stats.bookSources;
+  if (config.healthFilter === 'reachable') {
+    const merged = JSON.parse(result.content) as unknown;
+    const filtered = filterBookSourcesByHealth(merged, healthMap(ctx.db, Date.now()));
+    if (!filtered.items.length) {
+      throw new HttpError(502, 'Book Source Aggregate Unavailable', {
+        code: 'aggregate_unavailable',
+      });
+    }
+    body = stringifyBookSources(filtered.items);
+    bookSources = filtered.items.length;
+  }
   return {
-    body: result.content,
+    body,
     contentType: result.contentType,
-    stats: result.stats,
+    stats: { ...result.stats, bookSources },
     lastModified: latestUpdatedAt(resources),
     skipped: result.skipped || [],
   };
@@ -191,18 +221,25 @@ function buildFile(ctx: PublicContentContext, aggregate: PublicAggregate) {
     contentType: built.contentType,
     stats: built.stats,
     partial: built.partial,
+    lastModified: built.lastModified || '',
   };
 }
 
-function buildProfile(ctx: PublicContentContext, aggregate: PublicAggregate, baseUrl: unknown) {
-  const prepared = ctx.aggregates.preparePublicProfileLinks(aggregate.config);
+function buildProfile(
+  ctx: PublicContentContext,
+  aggregate: PublicAggregate,
+  baseUrl: unknown,
+  request?: PublicProfileRequest | null,
+) {
   try {
-    const result = ctx.aggregates.buildPublicProfileContent(aggregate, {
-      baseUrl,
-      maskTokens: false,
-      createLinks: true,
-    });
-    return { body: result.content, contentType: 'text/yaml; charset=utf-8', prepared };
+    const result = request
+      ? request.buildProfile(aggregate, { baseUrl, maskTokens: false })
+      : ctx.aggregates.buildPublicProfileContent(aggregate, {
+          baseUrl,
+          maskTokens: false,
+          createLinks: false,
+        });
+    return { body: result.content, contentType: 'text/yaml; charset=utf-8' };
   } catch (err) {
     if (err instanceof HttpError && err.status === 409) {
       throw new HttpError(409, 'No Usable Members', { code: 'no_usable_members' });
@@ -213,20 +250,12 @@ function buildProfile(ctx: PublicContentContext, aggregate: PublicAggregate, bas
 
 function collectionDeps(ctx: PublicContentContext): CollectionDeps {
   return {
-    aggregateSubscriptionNames: (value) => {
-      const names: string[] = [];
-      for (const item of Array.isArray(value?.config?.subscriptions)
-        ? value.config.subscriptions
-        : []) {
-        const name = String(item && typeof item === 'object' ? item.name : (item ?? '')).trim();
-        if (name && !names.includes(name)) names.push(name);
-      }
-      return names;
-    },
+    aggregateSubscriptionNames: (value) => normalizeSubscriptionNames(value?.config?.subscriptions),
     isSubscriptionEnabled: ctx.aggregates.isSubscriptionEnabled,
     ensureAggregateCollection: (...args) =>
       ctx.aggregates.publicGateway.ensureAggregateCollection(...args),
     aggregateCollectionName: (id) => ctx.aggregates.publicGateway.aggregateCollectionName(id),
+    readAggregateRevision: (id) => ctx.aggregates.findInternalById(id)?.revision,
   };
 }
 
@@ -235,9 +264,10 @@ async function fetchSubBody(
   aggregate: PublicAggregate,
   format: FormatLike,
   options: FormatOptions,
-  { ignoreFailedRemoteSub = false }: FetchSubOptions = {},
+  { ignoreFailedRemoteSub = false, collectionName: preset }: FetchSubOptions = {},
 ) {
-  const collectionName = await resolveAggregateCollectionWithDeps(aggregate, collectionDeps(ctx));
+  const collectionName =
+    preset || (await resolveAggregateCollectionWithDeps(aggregate, collectionDeps(ctx)));
   const params = new URLSearchParams();
   if (format.target) params.set('target', String(format.target));
   // 仅在严格生成失败后重试：一个远端子订阅失效时忽略它，发布其余成员。
@@ -300,15 +330,15 @@ function persistSubContent(
   cachedAt: unknown,
 ) {
   if (cache.matched && String(cache.row.content ?? '') === String(body)) {
-    if (
-      touchAggregateContentCache(ctx.db, {
-        aggregateId: cache.aggregateId,
-        formatId: format.id,
-        cachedAt,
-      })
-    ) {
-      return;
-    }
+    touchAggregateContentCache(ctx.db, {
+      aggregateId: cache.aggregateId,
+      formatId: format.id,
+      cachedAt,
+      signature: cache.signature,
+      expectedCachedAt: cache.row.cached_at,
+      expectedLastFailedAt: cache.row.last_failed_at ?? null,
+    });
+    return;
   }
   saveAggregateContentCache(ctx.db, {
     aggregateId: cache.aggregateId,
@@ -330,10 +360,14 @@ async function fetchPartialSub(
   format: FormatLike,
   options: FormatOptions,
   err: unknown,
+  collectionName?: string,
 ) {
   if (!(err instanceof HttpError) || err.status !== 502) return null;
   try {
-    return await fetchSubBody(ctx, aggregate, format, options, { ignoreFailedRemoteSub: true });
+    return await fetchSubBody(ctx, aggregate, format, options, {
+      ignoreFailedRemoteSub: true,
+      ...(collectionName ? { collectionName } : {}),
+    });
   } catch {
     return null;
   }
@@ -351,7 +385,9 @@ async function buildSub(ctx: PublicContentContext, aggregate: PublicAggregate, f
     now,
   );
   if (cache.membership.allDisabled) {
-    throw new HttpError(503, 'All Subscriptions Disabled', { code: 'all_members_disabled' });
+    throw new HttpError(503, 'All Subscriptions Disabled', {
+      code: ALL_MEMBERS_DISABLED_CODE,
+    });
   }
   if (!cache.membership.enabled.length && !cache.membership.hasCollection) {
     throw new HttpError(502, 'Format Unavailable', { code: 'format_unavailable' });
@@ -359,14 +395,16 @@ async function buildSub(ctx: PublicContentContext, aggregate: PublicAggregate, f
   // 成功内容短 TTL：客户端突发拉取直接返回快照，不再每个请求都打订阅引擎。
   if (cache.fresh) return { ...staleResult(cache.row, format, now), cache: 'fresh' };
   if (cache.cooldownActive) return staleResult(cache.row, format, now);
+  let collectionName: string | undefined;
   try {
-    const result = await fetchSubBody(ctx, aggregate, format, options);
+    collectionName = await resolveAggregateCollectionWithDeps(aggregate, collectionDeps(ctx));
+    const result = await fetchSubBody(ctx, aggregate, format, options, { collectionName });
     persistSubContent(ctx, cache, format, result.body, new Date(now).toISOString());
     scheduleNodeStats(ctx, aggregate, format, result.body, false);
     return { ...result, cache: 'fresh' };
   } catch (err) {
     if (!cache.matched) {
-      const partial = await fetchPartialSub(ctx, aggregate, format, options, err);
+      const partial = await fetchPartialSub(ctx, aggregate, format, options, err, collectionName);
       if (partial) {
         persistSubContent(ctx, cache, format, partial.body, new Date(now).toISOString());
         scheduleNodeStats(ctx, aggregate, format, partial.body, true);
@@ -453,8 +491,11 @@ export function createPublicContent({
       buildRuleFormat(ctx, aggregate, format, strategy),
     buildBookSource: (aggregate: PublicAggregate) => buildBookSource(ctx, aggregate),
     buildFile: (aggregate: PublicAggregate) => buildFile(ctx, aggregate),
-    buildProfile: (aggregate: PublicAggregate, baseUrl: unknown) =>
-      buildProfile(ctx, aggregate, baseUrl),
+    buildProfile: (
+      aggregate: PublicAggregate,
+      baseUrl: unknown,
+      request?: PublicProfileRequest | null,
+    ) => buildProfile(ctx, aggregate, baseUrl, request),
     buildSub: (
       aggregate: PublicAggregate,
       format: FormatLike,

@@ -165,7 +165,6 @@ interface LegacyAi {
   baseUrl?: unknown;
   model?: unknown;
   modelType?: unknown;
-  capabilities?: unknown;
   typeConfig?: unknown;
   limits?: unknown;
   auth?: unknown;
@@ -173,7 +172,6 @@ interface LegacyAi {
   thinkingPolicy?: unknown;
   hasKey?: unknown;
   pricing?: unknown;
-  budget?: unknown;
 }
 
 interface LegacyResource {
@@ -193,7 +191,6 @@ function aiSnapshot(resource: { ai?: LegacyAi } | null) {
     baseUrl: ai.baseUrl,
     model: ai.model,
     modelType: ai.modelType,
-    capabilities: ai.capabilities,
     typeConfig: ai.typeConfig,
     limits: ai.limits,
     auth: ai.auth,
@@ -201,7 +198,6 @@ function aiSnapshot(resource: { ai?: LegacyAi } | null) {
     thinkingPolicy: ai.thinkingPolicy,
     hasKey: ai.hasKey,
     pricing: ai.pricing,
-    budget: ai.budget,
   };
 }
 
@@ -326,7 +322,8 @@ async function migrateLegacyChatResource(ctx: LegacyCtx) {
   assert.equal(firstAi.pricing.mode, 'per_request');
   assert.equal(firstAi.pricing.request, 0.02);
   assert.equal(firstAi.pricing.multiplier, 1.5);
-  assert.equal(firstAi.budget.enabled, false, '资源级预算不再由保存配置');
+  assert.equal(Object.hasOwn(firstAi, 'budget'), false, '旧资源级预算停止读回');
+  assert.equal(Object.hasOwn(firstAi, 'capabilities'), false, '旧资源级能力停止读回');
 
   // 第二次启动：迁移幂等，字段完全不变。
   await stopServer(ctx.handle);
@@ -389,11 +386,9 @@ async function assertFullPayloadSave(ctx: LegacyCtx) {
       auth: before.ai.auth,
       allowPrivate: before.ai.allowPrivate,
       modelType: before.ai.modelType,
-      capabilities: before.ai.capabilities,
       typeConfig: before.ai.typeConfig,
       limits: before.ai.limits,
       pricing: before.ai.pricing,
-      budget: before.ai.budget,
       thinkingPolicy: before.ai.thinkingPolicy,
     },
   };

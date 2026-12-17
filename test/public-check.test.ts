@@ -270,6 +270,22 @@ test('二进制 PNG 只扫描可读字符串，不误报普通二进制', () => 
   }
 });
 
+test('发布集路径校验拒绝父目录/末级符号链接与危险路径', () => {
+  const dir = makeTree({ 'docs/a.md': '# a\n' });
+  try {
+    fs.symlinkSync('docs', path.join(dir, 'linked'));
+    fs.symlinkSync('docs/a.md', path.join(dir, 'file-link.md'));
+    const files = listPublishFiles(
+      manifest,
+      ['docs/a.md', 'linked/a.md', 'file-link.md', '-evil.md', '../escape.md'],
+      dir,
+    );
+    assert.deepEqual(files, ['docs/a.md']);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('清单 include 参与过滤；内部引用守卫只放行策略声明文件', () => {
   assert.deepEqual(
     listPublishFiles({ ...manifest, include: ['docs/**'] }, ['README.md', 'docs/usage.md']),
@@ -359,9 +375,21 @@ test('导出树验证覆盖读取 docs 的公开测试（含归档用例）', ()
     false,
     '不得残留 .js',
   );
-  assert.equal(new Set(EXPORT_STRUCTURE_TESTS).size, 11, '导出树验证清单仍为 11 项且无重复');
   for (const file of EXPORT_STRUCTURE_TESTS)
     assert.equal(fs.existsSync(path.join(root, file)), true, `导出树测试不存在：${file}`);
+});
+
+test('导出树验证包含 W4 新增公开文档测试且无重复', () => {
+  for (const file of [
+    'test/i18n-policy.test.ts',
+    'test/api-reference-doc.test.ts',
+    'test/api-reference-drift.test.ts',
+    'test/release-policy.test.ts',
+    'test/plugin-decision.test.ts',
+  ]) {
+    assert.ok(EXPORT_STRUCTURE_TESTS.includes(file), `导出树验证必须包含 ${file}`);
+  }
+  assert.equal(new Set(EXPORT_STRUCTURE_TESTS).size, 16, '导出树验证清单为 16 项且无重复');
 });
 
 test('导出树结构测试失败时返回非 0（空目录负例）', () => {

@@ -52,7 +52,7 @@ function aiResource(
       typeConfig: {},
       limits: {},
       auth: 'bearer',
-      thinkingPolicy: '',
+      thinkingPolicy: 'auto',
       hasKey: true,
       budget: {},
       pricing: {},
@@ -201,16 +201,17 @@ describe('AI 聚合卡片内容', () => {
     expect(card.textContent).not.toContain('text-embedding-3');
   });
 
-  it('keeps keys + access on the left and delete/edit on the right', () => {
+  it('keeps keys + access + versions on the left and delete/edit on the right', () => {
     const onAiInfo = vi.fn();
-    renderAiCard({ onAiInfo });
+    const onVersions = vi.fn();
+    renderAiCard({ onAiInfo, onVersions });
     const card = screen.getByTestId('card-ai-51');
     const actions = within(card).getByTestId('card-actions-51');
     const left = actions.querySelector('.sd-card-actions-left')!;
     const right = actions.querySelector('.sd-card-actions-right')!;
     expect(
       [...left.querySelectorAll('[data-testid]')].map((node) => node.getAttribute('data-testid')),
-    ).toEqual(['action-keys-51', 'action-access-ai-51']);
+    ).toEqual(['action-keys-51', 'action-access-ai-51', 'action-versions-51']);
     expect([...right.children].map((node) => node.getAttribute('data-testid'))).toEqual([
       'action-delete-51',
       'action-edit-51',
@@ -219,8 +220,15 @@ describe('AI 聚合卡片内容', () => {
     expect(card.querySelector('[data-testid^="action-gateway-"]')).toBeNull();
     within(card).getByTestId('action-access-ai-51').click();
     expect(onAiInfo).toHaveBeenCalledWith(expect.objectContaining({ id: 51 }));
+    const versions = within(card).getByTestId('action-versions-51');
+    expect(versions).toHaveAccessibleName('版本历史 家庭 AI 聚合');
+    expect(versions).toHaveAttribute('title', '版本历史');
+    versions.click();
+    expect(onVersions).toHaveBeenCalledWith(expect.objectContaining({ id: 51 }));
   });
+});
 
+describe('AI 聚合卡片描述模式', () => {
   it('uses 常规 in the description when the aggregate is regular', () => {
     cardElement(aiAggregate({ config: { ...aiAggregate().config, mode: 'regular' } }), [
       chatResource,

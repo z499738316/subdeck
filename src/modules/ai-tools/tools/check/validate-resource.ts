@@ -17,6 +17,7 @@ type ValidateArgsView = {
 type ParsedSourceView = {
   rules: unknown[];
   skipped?: Array<{ line: unknown; reason: unknown }>;
+  skippedTotal?: number;
 };
 
 type ParsedLegadoView = {
@@ -35,9 +36,12 @@ function validateProxyRules(content: string, ruleType: string, args: ValidateArg
       ? args.behavior
       : 'classical';
   const parsed = parseRuleSource(content, { behavior }) as ParsedSourceView;
-  warnings.push(
-    ...(parsed.skipped || []).map((item) => `第 ${item.line} 行已跳过：${item.reason}`),
-  );
+  const skipped = parsed.skipped || [];
+  warnings.push(...skipped.map((item) => `第 ${item.line} 行已跳过：${item.reason}`));
+  const skippedTotal = parsed.skippedTotal ?? skipped.length;
+  if (skippedTotal > skipped.length) {
+    warnings.push(`另有 ${skippedTotal - skipped.length} 条跳过项未列出（共 ${skippedTotal} 条）`);
+  }
   if (!parsed.rules.length) errors.push('没有解析到任何可用规则');
   return {
     ok: errors.length === 0,

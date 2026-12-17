@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { useMediaQuery } from '@/hooks/use-ui';
-import { CodeEditor } from '@/components/common/code-editor';
+import { LazyCodeEditor } from '@/components/common/lazy-code-editor';
 import { EditorInspector } from './editor-inspector';
 import { OpmlEditor } from './opml-editor';
 import { OpmlPreviewDialog } from './opml-preview-dialog';
@@ -10,35 +10,50 @@ import { isOpmlResource, languageForResource } from './editor-utils';
 import {
   emptyOpml,
   parseOpmlContent,
-  serializeOpml,
+  serializeOpmlEditor,
   validateOpmlDoc,
   type OpmlDoc,
 } from './opml-content';
+
+interface EditorWorkspaceProps {
+  resource: ResourceView;
+  content: string;
+  setContent: (value: string) => void;
+  stats: ContentStats;
+  contentError?: string;
+  importErrors?: string[];
+  onDismissImportError?: () => void;
+  onOpenVersions: () => void;
+  onSave: () => void;
+}
 
 export function EditorWorkspace({
   resource,
   content,
   setContent,
   stats,
+  contentError,
+  importErrors,
+  onDismissImportError,
   onOpenVersions,
   onSave,
-}: {
-  resource: ResourceView;
-  content: string;
-  setContent: (value: string) => void;
-  stats: ContentStats;
-  onOpenVersions: () => void;
-  onSave: () => void;
-}) {
+}: EditorWorkspaceProps) {
   const wide = useMediaQuery('(min-width: 1200px)');
   return (
     <div className="grid grid-cols-1 gap-3 min-[1200px]:grid-cols-[minmax(0,1fr)_340px]">
       <div className="flex min-w-0 flex-col">
         {isOpmlResource(resource) ? (
-          <OpmlWorkspace resource={resource} content={content} setContent={setContent} />
+          <OpmlWorkspace
+            resource={resource}
+            content={content}
+            contentError={contentError}
+            importErrors={importErrors}
+            onDismissImportError={onDismissImportError}
+            setContent={setContent}
+          />
         ) : (
           <div data-testid="editor-codemirror" className="min-w-0">
-            <CodeEditor
+            <LazyCodeEditor
               language={languageForResource(resource)}
               value={content}
               onChange={setContent}
@@ -70,17 +85,23 @@ export function EditorWorkspace({
 function OpmlWorkspace({
   resource,
   content,
+  contentError,
+  importErrors,
+  onDismissImportError,
   setContent,
 }: {
   resource: ResourceView;
   content: string;
+  contentError?: string;
+  importErrors?: string[];
+  onDismissImportError?: () => void;
   setContent: (value: string) => void;
 }) {
   const [previewOpen, setPreviewOpen] = React.useState(false);
   const parsed = React.useMemo(() => parseOpmlContent(content), [content]);
   const doc: OpmlDoc = parsed.ok ? parsed.doc : emptyOpml(resource.name);
   const issues = parsed.ok ? validateOpmlDoc(parsed.doc) : [parsed.error];
-  const change = (next: OpmlDoc) => setContent(serializeOpml(next));
+  const change = (next: OpmlDoc) => setContent(serializeOpmlEditor(next));
   return (
     <div
       data-testid="editor-opml"
@@ -89,10 +110,18 @@ function OpmlWorkspace({
       <OpmlEditor
         doc={doc}
         issues={issues}
+        contentError={contentError}
+        importErrors={importErrors}
+        onDismissImportError={onDismissImportError}
         onChange={change}
         onPreview={() => setPreviewOpen(true)}
       />
-      <OpmlPreviewDialog open={previewOpen} onOpenChange={setPreviewOpen} doc={doc} />
+      <OpmlPreviewDialog
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        doc={doc}
+        resource={resource}
+      />
     </div>
   );
 }

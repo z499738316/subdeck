@@ -49,12 +49,7 @@ export {
   defaultAnthropicVersion,
 } from './catalog-endpoint.js';
 
-export {
-  AI_TTS_PROVIDERS,
-  AI_TTS_RESAVE_REASON_TEXT,
-  AI_TTS_RESAVE_MESSAGE,
-  ttsResaveReasons,
-} from './resave.js';
+export { AI_TTS_PROVIDERS } from './resave.js';
 
 export { anthropicToOpenAiRequest, openAiToAnthropicRequest } from './convert-request.js';
 

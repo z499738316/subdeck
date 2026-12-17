@@ -340,6 +340,8 @@ test('B5b-AC-07 审计 detail 白名单：创建/更新不含上游 host/URL/凭
     'enabled',
     'envCount',
     'headerCount',
+    'slug',
+    'slugChanged',
     'transport',
   ]);
   for (const canary of ['192.0.2.7', '7777']) {
@@ -435,4 +437,28 @@ test('B5b-AC-07 缺 secret.key 删除资源：503 且数据不变、不生成 ke
     '失败后资源行必须保留',
   );
   assert.equal(fs.existsSync(path.join(ctx.dir, 'secret.key')), false);
+});
+
+test('W3-1 MCP servers 列表：q 搜索、pagination.total 与 meta.stats', async (t: TestContext) => {
+  const { ctx, stub } = await setup(t);
+  await createServer(ctx, stub, { name: 'Alpha MCP', slug: 'alpha-mcp' });
+  await createServer(ctx, stub, { name: 'Beta MCP', slug: 'beta-mcp', enabled: false });
+  await createServer(ctx, stub, { name: 'Gamma MCP', slug: 'gamma-mcp' });
+  const all = await ctx.request('GET', '/api/v1/mcp/servers?pageSize=2');
+  assert.equal(all.status, 200, all.text);
+  assert.equal(all.json.data.length, 2);
+  assert.equal(all.json.pagination.total, 3);
+  assert.equal(all.json.meta.serverCount, 3);
+  assert.equal(all.json.meta.stats.total, 4);
+  assert.equal(all.json.meta.stats.builtin, 1);
+  assert.equal(all.json.meta.stats.enabled, 3);
+  assert.equal(all.json.meta.stats.tools >= 0, true);
+  const search = await ctx.request('GET', '/api/v1/mcp/servers?q=beta');
+  assert.equal(search.status, 200, search.text);
+  assert.deepEqual(
+    search.json.data.map((item: { slug: string }) => item.slug),
+    ['beta-mcp'],
+  );
+  assert.equal(search.json.pagination.total, 1);
+  assert.equal((await ctx.request('GET', '/api/v1/mcp/servers?q=' + 'x'.repeat(101))).status, 422);
 });

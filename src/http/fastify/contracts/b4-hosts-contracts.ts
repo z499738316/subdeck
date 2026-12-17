@@ -162,6 +162,8 @@ export const B4_HOST_LIST_RESPONSE = {
       properties: {
         summary: { $ref: '#/components/schemas/B4HostSummary' },
         agentLatestVersion: { type: 'string' },
+        tags: { type: 'array', items: { type: 'string' } },
+        groups: { type: 'array', items: { type: 'string' } },
       },
     },
   },
@@ -302,6 +304,21 @@ export const B4_HOST_PAGINATION_QUERY = {
   },
 };
 
+export const B4_HOST_LIST_QUERY = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    page: { type: 'integer', minimum: 1, maximum: 1_000_000 },
+    pageSize: { type: 'integer', minimum: 1, maximum: 200 },
+    q: { type: 'string', maxLength: 100 },
+    group: { type: 'string', maxLength: 20 },
+    status: { type: 'string', enum: ['online', 'offline', 'pending'] },
+    tag: { type: 'string', minLength: 1, maxLength: 16 },
+    expiry: { type: 'string', enum: ['all', 'expired', 'within7d', 'unset'] },
+    sort: { type: 'string', enum: ['name', 'cpu', 'memory', 'lastReport'] },
+  },
+};
+
 export const B4_METRICS_QUERY = {
   type: 'object',
   additionalProperties: false,
@@ -360,6 +377,7 @@ export const SCHEMAS = {
   B4HostInstallLinkResponse: B4_HOST_INSTALL_LINK_RESPONSE,
   B4IdParams: B4_ID_PARAMS,
   B4PaginationQuery: B4_HOST_PAGINATION_QUERY,
+  B4HostListQuery: B4_HOST_LIST_QUERY,
   B4MetricsQuery: B4_METRICS_QUERY,
   B4MetricsResponse: B4_METRICS_RESPONSE,
 };

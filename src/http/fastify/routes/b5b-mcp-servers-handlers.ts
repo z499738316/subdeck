@@ -1,16 +1,25 @@
 /* B5b MCP servers/export/public-url handler 实现（13 操作，路由定义在 b5b-mcp-servers-routes.js）。 */
 import { HttpError } from '../../../infra/errors.js';
-import { paginationOf, readPagination } from '../../../modules/b3b/pagination.js';
 import {
   adminUsername,
   audit,
+  countField,
   filterAuditDetail,
+  matchesTextQuery,
   publicInfoFor,
+  queryText,
+  requestAbortSignal,
   sendCreated,
   sendData,
   sendList,
   sendNoContent,
+  slice,
+  textIncludes,
   writeAudit,
+} from './b5b-mcp-route-utils.js';
+import type {
+  HandlerReply as RouteReply,
+  HandlerRequest as RouteRequest,
 } from './b5b-mcp-route-utils.js';
 import { denyPatQueryFlag, denyPatRequest } from './pat-cookie-only.js';
 
@@ -18,6 +27,7 @@ import { denyPatQueryFlag, denyPatRequest } from './pat-cookie-only.js';
 interface ServerViewLike {
   id: unknown;
   name: unknown;
+  slug: unknown;
   transport: unknown;
   enabled: unknown;
   directEnabled: unknown;
@@ -88,17 +98,21 @@ interface McpAdminLike {
     updateMcpToolPrefs(body: Record<string, unknown>): ToolsPrefsResultLike;
   };
   checks: {
-    checkResource(id: unknown): Promise<CheckResultLike>;
+    checkResource(id: unknown, options?: { signal?: AbortSignal | null }): Promise<CheckResultLike>;
   };
   testCall: {
     run(
       id: unknown,
       body: Record<string, unknown>,
       onAudit: (payload: TestCallPayloadLike) => void,
+      options?: { signal?: AbortSignal | null },
     ): Promise<unknown>;
   };
   tools: {
-    getResourceToolsConfig(id: unknown): Promise<ToolsConfigLike>;
+    getResourceToolsConfig(
+      id: unknown,
+      options?: { signal?: AbortSignal | null },
+    ): Promise<ToolsConfigLike>;
     saveResourceToolPrefs(id: unknown, body: Record<string, unknown>): ToolsPrefsResultLike;
   };
   tokens: {
@@ -150,38 +164,6 @@ interface RouteContext {
   getAuthService?: () => Promise<{ getAdminUsername?: () => unknown }>;
 }
 
-/** Fastify 请求 seam：本文件只读取这些成员（schema/guard 负责校验）。 */
-interface RouteRequest {
-  body: Record<string, unknown>;
-  query?: Record<string, unknown>;
-  params: Record<string, string>;
-  headers?: Record<string, unknown>;
-  auth?: { kind?: unknown; permission?: unknown };
-  id?: unknown;
-  raw: {
-    url?: string;
-    headers?: Record<string, string | string[] | undefined>;
-    socket?: { remoteAddress?: string; [key: symbol]: unknown };
-    connection?: { remoteAddress?: string };
-  };
-}
-
-/** Fastify reply seam。 */
-interface RouteReply {
-  header(name: string, value: string): RouteReply;
-  type(value: string): RouteReply;
-  code(status: number): RouteReply;
-  send(payload?: unknown): unknown;
-}
-
-function slice(items: unknown[], query: unknown) {
-  const { page, pageSize, offset } = readPagination(query || {});
-  return {
-    page: items.slice(offset, offset + pageSize),
-    pagination: paginationOf({ page, pageSize, total: items.length }),
-  };
-}
-
 function builtinLocked() {
   return new HttpError(400, '内置 MCP 只允许修改 enabled', { code: 'builtin_locked' });
 }
@@ -209,15 +191,30 @@ export async function handleListServers(
   const info = publicInfoFor(context, request);
   const resources = context.b5b.admin.repo
     .listResourceRows()
-    .map((row) => context.b5b.admin.resources.serialize(row, info));
-  const builtin = context.b5b.admin.builtinConfig.builtinMcpServerItem(info);
+    .map((row) => context.b5b.admin.resources.serialize(row, info)) as unknown as Array<
+    Record<string, unknown>
+  >;
+  const builtin = context.b5b.admin.builtinConfig.builtinMcpServerItem(info) as Record<
+    string,
+    unknown
+  >;
+  const filtered = matchesTextQuery(resources, request.query, ['name', 'slug']);
   // 01 §3：data 只含外部项，内置项放 meta.builtin（不再双份）。
-  const page = slice(resources, request.query);
+  const page = slice(filtered, request.query);
+  const externalTools = resources.reduce((sum, item) => sum + countField(item.toolCount), 0);
+  const builtinTools = countField(builtin.totalToolCount ?? builtin.toolCount);
+  const enabledExternal = resources.filter((item) => item.enabled === true).length;
   return sendList(reply, page.page, page.pagination, {
     ...info,
     builtin,
     builtinCount: 1,
     serverCount: resources.length,
+    stats: {
+      total: resources.length + 1,
+      enabled: enabledExternal + (builtin.enabled === true ? 1 : 0),
+      builtin: 1,
+      tools: externalTools + builtinTools,
+    },
   });
 }
 
@@ -278,6 +275,7 @@ export async function handleUpdateServer(
       server: context.b5b.admin.builtinConfig.builtinMcpServerItem(info),
     });
   }
+  const before = context.b5b.admin.repo.getResourceRow(id);
   const server = context.b5b.admin.resources.update(id, request.body || {}, info);
   if (server.enabled && server.directEnabled) {
     context.b5b.gateway.broadcastToolsChanged('resource', id);
@@ -289,6 +287,8 @@ export async function handleUpdateServer(
     targetId: server.id,
     targetName: server.name,
     detail: {
+      slug: server.slug,
+      slugChanged: Boolean(before) && before?.slug !== server.slug,
       transport: server.transport,
       enabled: server.enabled,
       directEnabled: server.directEnabled,
@@ -340,7 +340,14 @@ export async function handleCheckServer(
     });
     return sendData(reply, result);
   }
-  const result = await context.b5b.admin.checks.checkResource(id);
+  const { signal, cleanup } = requestAbortSignal(request, reply);
+  let result: CheckResultLike;
+  try {
+    result = await context.b5b.admin.checks.checkResource(id, { signal });
+  } finally {
+    cleanup();
+  }
+  if (signal.aborted) return sendData(reply, { cancelled: true });
   result.server = context.b5b.admin.resources.serialize(
     context.b5b.admin.repo.getResourceRow(id),
     publicInfoFor(context, request),
@@ -369,19 +376,30 @@ export async function handleTestCall(
     throw new HttpError(400, '内置端点不支持试调用', { code: 'builtin_not_supported' });
   }
   const username = await adminUsername(context);
-  const result = await context.b5b.admin.testCall.run(id, request.body || {}, (payload) => {
-    writeAudit(
-      context,
-      request,
-      'mcp.test_call',
-      {
-        targetType: 'mcp',
-        ...payload,
-        detail: filterAuditDetail('mcp.test_call', payload?.detail),
+  const { signal, cleanup } = requestAbortSignal(request, reply);
+  let result: unknown;
+  try {
+    result = await context.b5b.admin.testCall.run(
+      id,
+      request.body || {},
+      (payload) => {
+        writeAudit(
+          context,
+          request,
+          'mcp.test_call',
+          {
+            targetType: 'mcp',
+            ...payload,
+            detail: filterAuditDetail('mcp.test_call', payload?.detail),
+          },
+          username,
+        );
       },
-      username,
+      { signal },
     );
-  });
+  } finally {
+    cleanup();
+  }
   return sendData(reply, result);
 }
 
@@ -408,7 +426,13 @@ export async function handleGetServerTools(
     });
   }
   const info = publicInfoFor(context, request);
-  const config = await admin.tools.getResourceToolsConfig(id);
+  const { signal, cleanup } = requestAbortSignal(request, reply);
+  let config: ToolsConfigLike;
+  try {
+    config = await admin.tools.getResourceToolsConfig(id, { signal });
+  } finally {
+    cleanup();
+  }
   config.server = admin.resources.serialize(admin.repo.getResourceRow(id), info);
   return sendData(reply, config);
 }
@@ -442,7 +466,13 @@ export async function handleUpdateServerTools(
     });
     return sendData(reply, result);
   }
-  await admin.tools.getResourceToolsConfig(id);
+  const { signal, cleanup } = requestAbortSignal(request, reply);
+  try {
+    await admin.tools.getResourceToolsConfig(id, { signal });
+    if (signal.aborted) return sendData(reply, { cancelled: true });
+  } finally {
+    cleanup();
+  }
   const result = admin.tools.saveResourceToolPrefs(id, request.body || {});
   result.config = await admin.tools.getResourceToolsConfig(id);
   result.config.server = admin.resources.serialize(admin.repo.getResourceRow(id), info);
@@ -468,7 +498,10 @@ export async function handleListServerTokens(
   const id = Number(request.params.id);
   const admin = context.b5b.admin;
   if (id !== 0) admin.resources.assertExists(id);
-  const items = admin.tokens.list({ endpointType: 'resource', endpointId: id });
+  const items = admin.tokens.list({ endpointType: 'resource', endpointId: id }).filter((item) => {
+    const needle = queryText(request.query);
+    return !needle || textIncludes((item as { name?: unknown }).name, needle);
+  });
   const page = slice(items, request.query);
   return sendList(reply, page.page, page.pagination, {
     summary: admin.tokens.summaryFor({ endpointType: 'resource', endpointId: id }),

@@ -3,10 +3,12 @@ import type { B4MaintenanceWindowView, B4StatusEventView } from '@/lib/contracts
 import {
   eventNextOptions,
   eventStatusLabel,
+  existingMonitorIds,
   fromLocalInput,
   groupEvents,
   groupWindows,
   maintenanceStatusLabel,
+  prepareScope,
   scopeError,
   scopeText,
   toLocalInput,
@@ -87,7 +89,93 @@ describe('事件与维护模型', () => {
     );
     expect(scopeError({ scopeType: 'all', scopeMonitorIds: [], scopeGroup: '' })).toBeNull();
   });
+});
 
+describe('事件与维护模型 · 范围校验选项', () => {
+  it('范围校验选项：允许全部删除的空范围，校验分组存在', () => {
+    const empty: Parameters<typeof scopeError>[0] = {
+      scopeType: 'monitors',
+      scopeMonitorIds: [],
+      scopeGroup: '',
+    };
+    expect(scopeError(empty, { allowEmptyDeleted: true })).toBeNull();
+    expect(scopeError(empty, { allowEmptyDeleted: false })).toBe('请选择至少一个服务');
+    expect(
+      scopeError(
+        { scopeType: 'group', scopeMonitorIds: [], scopeGroup: 'old-group' },
+        { groups: ['new-group'] },
+      ),
+    ).toBe('分组不存在，请重新选择');
+    expect(
+      scopeError(
+        { scopeType: 'group', scopeMonitorIds: [], scopeGroup: 'new-group' },
+        { groups: ['new-group'] },
+      ),
+    ).toBeNull();
+    expect(
+      scopeError(
+        { scopeType: 'group', scopeMonitorIds: [], scopeGroup: '' },
+        { groups: ['new-group'] },
+      ),
+    ).toBe('请选择分组');
+  });
+});
+
+describe('事件与维护模型 · 编辑态范围准备', () => {
+  it('编辑态范围准备：剔除已删除监控并统计缺失数', () => {
+    const partial = prepareScope(
+      { scopeType: 'monitors', scopeMonitorIds: [1, 2, 2], scopeGroup: '' },
+      [{ id: 2 }, { id: 3 }],
+    );
+    expect(partial.scope.scopeMonitorIds).toEqual([2]);
+    expect(partial.missingCount).toBe(1);
+    expect(partial.retainedCount).toBe(1);
+    expect(partial.persistedUnavailable).toBe(false);
+
+    const allGone = prepareScope(
+      { scopeType: 'monitors', scopeMonitorIds: [1, 2], scopeGroup: '' },
+      [{ id: 3 }],
+    );
+    expect(allGone.scope).toEqual({
+      scopeType: 'monitors',
+      scopeMonitorIds: [],
+      scopeGroup: '',
+    });
+    expect(allGone.missingCount).toBe(2);
+    expect(allGone.retainedCount).toBe(0);
+    expect(allGone.persistedUnavailable).toBe(false);
+
+    const persistedEmpty = prepareScope(
+      { scopeType: 'monitors', scopeMonitorIds: [], scopeGroup: '' },
+      [{ id: 3 }],
+    );
+    expect(persistedEmpty.scope).toEqual({
+      scopeType: 'monitors',
+      scopeMonitorIds: [],
+      scopeGroup: '',
+    });
+    expect(persistedEmpty.missingCount).toBe(0);
+    expect(persistedEmpty.retainedCount).toBe(0);
+    expect(persistedEmpty.persistedUnavailable).toBe(true);
+
+    const groupScope = prepareScope(
+      { scopeType: 'group', scopeMonitorIds: [1], scopeGroup: 'g1' },
+      [],
+    );
+    expect(groupScope.scope).toEqual({
+      scopeType: 'group',
+      scopeMonitorIds: [1],
+      scopeGroup: 'g1',
+    });
+    expect(groupScope.missingCount).toBe(0);
+    expect(groupScope.retainedCount).toBe(0);
+    expect(groupScope.persistedUnavailable).toBe(false);
+
+    expect(existingMonitorIds([1, 2, 3, 2], [{ id: 2 }, { id: 4 }])).toEqual([2]);
+  });
+});
+
+describe('事件与维护模型 · 编辑态范围准备（全部删除）', () => {
   it('时间：本地输入与 ISO 互转；窗口校验', () => {
     const iso = fromLocalInput('2026-12-08T10:00');
     expect(iso).toMatch(/^2026-12-08T/);

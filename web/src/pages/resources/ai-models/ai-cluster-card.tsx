@@ -32,6 +32,7 @@ import {
 import type { ResourceSummary } from '@/lib/contracts/generated';
 import type { ResourceAi } from '@/lib/contracts/generated';
 import { clusterBaseHost, clusterKeyStatus, clusterModelStats } from '@/lib/ai-cluster';
+import { ttsNeedsProviderReconfig } from '../ai-model/tts-reconfig';
 import { endpointUnionOfAi } from '@/lib/ai-models';
 import { cn } from '@/lib/utils';
 import type { ResourceCardHandlers } from '../list/resource-card';
@@ -93,6 +94,8 @@ function ClusterCardHead({
   handlers: ResourceCardHandlers;
 }) {
   const toggling = handlers.togglingId === resource.id;
+  const needsReconfig = ttsNeedsProviderReconfig(resource.ai).needsReconfig;
+  const enableLocked = needsReconfig && !resource.enabled;
   return (
     <CardHead
       left={
@@ -105,10 +108,18 @@ function ClusterCardHead({
         <Switch
           hitArea="card"
           checked={resource.enabled}
-          disabled={toggling}
+          disabled={toggling || enableLocked}
+          title={enableLocked ? '需先配置 TTS 上游供应商，保存后再启用' : undefined}
           aria-busy={toggling || undefined}
-          aria-label={`${resource.enabled ? '停用' : '启用'}模型 ${resource.name}`}
-          onCheckedChange={() => handlers.onToggle(resource)}
+          aria-label={
+            enableLocked
+              ? `启用模型 ${resource.name}（需先配置 TTS 上游供应商）`
+              : `${resource.enabled ? '停用' : '启用'}模型 ${resource.name}`
+          }
+          onCheckedChange={() => {
+            if (enableLocked) return;
+            handlers.onToggle(resource);
+          }}
           data-testid={`action-toggle-${resource.id}`}
         />
       }
@@ -131,11 +142,17 @@ function ClusterCardDesc({ resource, query }: { resource: ResourceSummary; query
 
 function ClusterCardMeta({ resource }: { resource: ResourceSummary }) {
   const meta = clusterMetaLine(resource);
+  const needsReconfig = ttsNeedsProviderReconfig(resource.ai).needsReconfig;
   return (
     <CardMeta title={meta.title}>
       <StatusChip tone={resource.enabled ? 'success' : 'neutral'}>
         {resource.enabled ? '启用' : '停用'}
       </StatusChip>
+      {needsReconfig ? (
+        <StatusChip tone="warn" className="shrink-0" title="打开模型编辑器配置 TTS 上游供应商">
+          需重新配置 provider
+        </StatusChip>
+      ) : null}
       {meta.allDisabled ? <span className="shrink-0 text-warn">全部模型停用</span> : null}
       <span className="truncate">{meta.text}</span>
     </CardMeta>

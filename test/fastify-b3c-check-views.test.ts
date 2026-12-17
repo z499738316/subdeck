@@ -18,6 +18,7 @@ import {
   seedTvboxResource,
 } from './helpers/b3c-seed.ts';
 import { sha1Hex } from '../src/modules/b3c/hash.js';
+import { insertCheckRow } from '../src/modules/b3c/book-source/rows.js';
 import { signatureOf } from '../src/modules/b3c/subscription/helpers.js';
 
 const SUBS = [
@@ -179,6 +180,7 @@ test('订阅概览/详情：形状、分页、引擎不可用回退、404/422', 
   assert.equal(item.status, 'ok');
   assert.equal(item.latest.host, 'a.example.test');
   assert.equal(body.meta.summary.total, 3);
+  assert.equal(body.meta.summary.enabled, 2);
   assert.equal(body.meta.summary.ok, 1);
   assert.equal(body.meta.summary.local, 1);
 });
@@ -219,6 +221,7 @@ test('订阅详情/引擎不可用回退/严格参数：404 与 422', async (t) 
   const fallback = await ctx.request('GET', '/api/v1/subscription-checks/overview');
   assert.equal(fallback.statusCode, 200, fallback.payload);
   assert.equal(json(fallback).meta.engineReady, false);
+  assert.equal(json(fallback).meta.summary.enabled, 1);
   assert.equal(json(fallback).data.length, 1);
   const fallbackDetail = await ctx.request(
     'GET',
@@ -367,6 +370,83 @@ test('书源预估/聚合预览/collectionId 宽容：limitedTo 与 warnings', a
       .statusCode,
     422,
   );
+});
+
+function seedHealthPreviewResource(db: Database) {
+  const now = Date.now();
+  const day = 24 * 3600 * 1000;
+  const check = (url: string, status: string, days: number) =>
+    insertCheckRow(
+      db,
+      { runId: 'preview', hash: sha1Hex(url), name: '体检', host: 'bs.example.test', status },
+      { now: now - days * day },
+    );
+  const suspect = 'https://bs.example.test/suspect';
+  const unknown = 'https://bs.example.test/unknown';
+  const unchecked = 'https://bs.example.test/unchecked';
+  const expired = 'https://bs.example.test/expired';
+  const disabled = 'https://bs.example.test/disabled';
+  seedBookSourceResource(db, {
+    name: '健康过滤合集',
+    sources: [
+      bookSource('可疑源', suspect),
+      bookSource('未知源', unknown),
+      bookSource('未检源', unchecked),
+      bookSource('过期源', expired),
+      bookSource('停用源', disabled, { enabled: false }),
+    ],
+  });
+  check(suspect, 'suspect', 10);
+  check(unknown, 'unknown', 10);
+  check(expired, 'suspect', 40);
+  check(disabled, 'suspect', 10);
+}
+
+test('书源聚合预览健康过滤：reachable stats 与公开输出对照', async (t) => {
+  const ctx = await makeApp(t);
+  seedHealthPreviewResource(ctx.db);
+  const preview = await ctx.request(
+    'GET',
+    '/api/v1/book-source-checks/aggregate-preview?mode=all&healthFilter=reachable',
+  );
+  assert.equal(preview.statusCode, 200, preview.payload);
+  const stats = json(preview).data.stats;
+  assert.deepEqual(Object.keys(stats).sort(), [
+    'excluded',
+    'expired',
+    'merged',
+    'resources',
+    'retained',
+    'unchecked',
+    'unknown',
+  ]);
+  assert.deepEqual(stats, {
+    merged: 7,
+    excluded: 1,
+    retained: 6,
+    unknown: 2,
+    unchecked: 2,
+    expired: 1,
+    resources: 2,
+  });
+  const created = await ctx.request('POST', '/api/v1/aggregates', {
+    body: {
+      name: '预览对照聚合',
+      slug: 'b3c-health-preview',
+      kind: 'book_source',
+      config: { mode: 'all', healthFilter: 'reachable' },
+    },
+  });
+  assert.equal(created.statusCode, 201, created.payload);
+  const pub = await ctx.app.inject({ method: 'GET', url: '/booksource/b3c-health-preview' });
+  assert.equal(pub.statusCode, 200, pub.payload);
+  assert.equal(Number(pub.headers['x-subdeck-book-sources']), stats.retained);
+  const items = JSON.parse(pub.payload) as Array<{ bookSourceName: string }>;
+  assert.equal(items.length, stats.retained);
+  assert.ok(!pub.payload.includes('可疑源'));
+  assert.ok(pub.payload.includes('未知源'));
+  assert.ok(pub.payload.includes('过期源'));
+  assert.ok(pub.payload.includes('停用源'));
 });
 
 test('书源单条复检：成功写行+审计、停用 409、冷却 429、未知 404', async (t) => {

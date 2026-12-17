@@ -13,9 +13,8 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { LoadingState } from '@/components/common/loading-state';
-import type { ResourceAi } from '@/lib/contracts/generated';
 import { AI_MODEL_TYPE_SHORT } from '@/lib/ai-models';
-import { clusterBaseHost } from '@/lib/ai-cluster';
+import { clusterHost } from './connection-status';
 import { TestResultSummary } from '../ai-model/test-result-panel';
 import { formModelRows } from '../ai-model/form-models';
 import type { ClusterRowView } from './row-view';
@@ -71,7 +70,7 @@ function keyLabel(editor: ClusterEditor): string {
 }
 
 function interfaceLabel(editor: ClusterEditor): string {
-  const host = clusterBaseHost({ baseUrl: editor.values.baseUrl } as ResourceAi);
+  const host = clusterHost(editor);
   return `${host} · 鉴权：${authLabel(editor)} · ${keyLabel(editor)}`;
 }
 

@@ -48,7 +48,8 @@ export const AI_TYPE_CONFIG_SPECS = {
     },
     protocol: {
       kind: 'select',
-      values: ['http-chunked', 'sse'],
+      // 本批仅支持 http-chunked；sse 不开放为可选项（A28 不实现）。
+      values: ['http-chunked'],
       label: '协议',
     },
     cluster: {

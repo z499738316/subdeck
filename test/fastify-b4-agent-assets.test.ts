@@ -204,6 +204,7 @@ test('404 符号链接文件、父目录符号链接、目录与缺文件', asyn
   const { port } = await startAssetApp(t, [root]);
   const badPaths = [
     assetPath('8.0.1', 'install.sh'),
+    assetPath('8.0.2', 'install.sh'),
     assetPath('8.0.2', 'linux-amd64'),
     assetPath('8.0.3', 'install.sh'),
     assetPath('8.0.4', 'install.sh'),
@@ -264,7 +265,12 @@ test('非 GET/HEAD：返回 404 JSON 旧体，不返回产物', async (t) => {
 test('≥8MiB 产物 HEAD 快速返回：Content-Length 精确、body 空', async (t) => {
   const root = makeRoot(t);
   const big = Buffer.alloc(8 * 1024 * 1024 + 321, 7);
-  seedAgentVersionDir(root, '8.1.0', { 'linux-amd64': big });
+  seedAgentVersionDir(root, '8.1.0', {
+    'install.sh': '#!/bin/sh\n',
+    SHA256SUMS: 'manifest',
+    'linux-amd64': big,
+    'linux-arm64': Buffer.from('arm'),
+  });
   const { port } = await startAssetApp(t, [root]);
   const startedAt = process.hrtime.bigint();
   const head = await rawRequest(port, { method: 'HEAD', path: assetPath('8.1.0', 'linux-amd64') });

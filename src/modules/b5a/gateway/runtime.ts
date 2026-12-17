@@ -8,16 +8,29 @@ import {
   budgetHttpError,
   createBudgetModule,
   createGatewayState,
+  syncKeyBudgetState,
   createUsageCounters,
   deriveVideoSigningKey,
   signVideoId as signVideoIdCore,
   verifyVideoId as verifyVideoIdCore,
 } from '../../ai-gateway/core.js';
+import {
+  ASR_READ_TIMEOUT_MS,
+  COUNT_TOKENS_TIMEOUT_MS,
+  STREAM_IDLE_TIMEOUT_MS,
+  UPSTREAM_TIMEOUT_MS,
+} from '../../ai-gateway/constants.js';
 import { findResourceRow, resourceView } from '../../b3b/service.js';
 import { createAccessKeyAuth, type AuthResolution } from '../../b3b/aggregates/access-keys/auth.js';
 import { createAccessKeyRepository } from '../../b3b/aggregates/access-keys/repository.js';
 import { HttpError } from '../../../infra/errors.js';
 import { outboundFetch } from '../../../infra/outbound-http.js';
+import {
+  budgetHasConfig,
+  budgetIsActive,
+  parseAiBudget,
+} from '../../../shared/ai/budget-config.js';
+import type { AiBudgetValue } from '../../../types/ai.js';
 import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
 import type { QuotaLimits } from './quota.js';
 
@@ -39,6 +52,7 @@ type SignVideoId = (
   rowIndex: number | null | undefined,
   mapping: string,
   signingKey: Buffer | null | undefined,
+  binding: unknown,
 ) => string;
 
 const signVideoIdSeam = signVideoIdCore as SignVideoId;
@@ -59,7 +73,6 @@ interface AggregateRow extends SqlRow {
   kind: string;
   enabled: number;
   expires_at: string | null;
-  access_token: string | null;
   access_keys_migrated: number;
   hidden: number;
   config: string;
@@ -106,17 +119,25 @@ interface AggregateRecord {
   kind: string;
   enabled: boolean;
   expiresAt: string | null;
-  accessToken: string;
   accessKeysMigrated: boolean;
+  accessKeyState: AggregateAccessKeyState;
   hidden: boolean;
   config: Record<string, unknown>;
   revision: number;
+}
+
+type AggregateAccessKeyState = 'none' | 'enabled' | 'all_disabled';
+
+interface AggregateKeyCounts extends SqlRow {
+  total: number | null;
+  enabled: number | null;
 }
 
 /** b3b access-keys 鉴权结果中的密钥标识：网关只读既有字段。 */
 interface GatewayAccessKey extends Record<string, unknown> {
   id: number;
   name: unknown;
+  mask?: unknown;
   quota: QuotaLimits | null;
 }
 
@@ -128,7 +149,7 @@ function cooldownFor(status: unknown) {
   const code = Number(status) || 0;
   if (code === 401 || code === 403) return UPSTREAM_KEY_COOLDOWNS.auth;
   if (code === 429) return UPSTREAM_KEY_COOLDOWNS.rateLimit;
-  if (code === 0 || code >= 500) return UPSTREAM_KEY_COOLDOWNS.unavailable;
+  if (code === 0 || code === 408 || code >= 500) return UPSTREAM_KEY_COOLDOWNS.unavailable;
   return 0;
 }
 
@@ -178,6 +199,22 @@ function parseConfig(value: string) {
   }
 }
 
+/** 以密钥表行判断零密钥/全停用；未迁移（含缺 key/写入失败）按零密钥 fail-closed。 */
+function aggregateAccessKeyState(db: PlatformDatabase, row: AggregateRow): AggregateAccessKeyState {
+  if (!row.access_keys_migrated) {
+    return 'none';
+  }
+  const counts = db
+    .prepare(
+      `SELECT COUNT(*) AS total,
+              SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END) AS enabled
+         FROM aggregate_access_keys WHERE aggregate_id = ?`,
+    )
+    .get(Number(row.id)) as AggregateKeyCounts | undefined;
+  if (!Number(counts?.total || 0)) return 'none';
+  return Number(counts?.enabled || 0) > 0 ? 'enabled' : 'all_disabled';
+}
+
 function createAggregateLookup(db: PlatformDatabase) {
   return (slug: unknown, kind: unknown): AggregateRecord | null => {
     const row = db
@@ -191,8 +228,8 @@ function createAggregateLookup(db: PlatformDatabase) {
       kind: row.kind,
       enabled: Boolean(row.enabled),
       expiresAt: row.expires_at || null,
-      accessToken: row.access_token || '',
       accessKeysMigrated: Boolean(row.access_keys_migrated),
+      accessKeyState: aggregateAccessKeyState(db, row),
       hidden: Boolean(row.hidden),
       config: parseConfig(row.config),
       revision: Number(row.revision) || 0,
@@ -325,12 +362,18 @@ function createVideoTools({
     signVideoId: (
       resourceId: number,
       upstreamId: string,
-      issuedAt: number,
-      rowIndex: number | null,
-      mapping: string,
+      issuedAt: number = Date.now(),
+      rowIndex: number | null = null,
+      mapping: string = '',
+      aggregate: { id?: unknown; slug?: unknown } | null | undefined = null,
+      rowModel: string = '',
     ) => {
       if (!signingKey) throw new HttpError(503, '视频签名不可用');
-      return signVideoIdSeam(resourceId, upstreamId, issuedAt, rowIndex, mapping, signingKey);
+      return signVideoIdSeam(resourceId, upstreamId, issuedAt, rowIndex, mapping, signingKey, {
+        aggregateId: aggregate?.id,
+        aggregateSlug: aggregate?.slug,
+        rowModel,
+      });
     },
     verifyVideoId: (token: unknown, aggregate: unknown) => {
       if (!signingKey) return null;
@@ -368,6 +411,20 @@ function createRuntimeData({
   return { state, budget, usage };
 }
 
+/** 密钥预算每请求直读 DB（不依赖 auth 缓存）；非法/缺失/未启用返回 null。 */
+function createAccessKeyBudgetReader(db: PlatformDatabase, now: () => number) {
+  return (keyId: unknown): AiBudgetValue | null => {
+    const id = Number(keyId);
+    if (!Number.isSafeInteger(id) || id <= 0) return null;
+    const row = db.prepare('SELECT budget_json FROM aggregate_access_keys WHERE id = ?').get(id) as
+      { budget_json?: string | null } | undefined;
+    const budget = parseAiBudget(row?.budget_json);
+    syncKeyBudgetState(db, id, budget, now());
+    if (!budgetHasConfig(budget) || !budgetIsActive(budget)) return null;
+    return budget;
+  };
+}
+
 function createAggregateAccess({
   db,
   crypto,
@@ -392,6 +449,14 @@ function createAggregateAccess({
   };
 }
 
+export interface B5aTimeoutOverrides {
+  chat?: unknown;
+  nonChat?: unknown;
+  countTokens?: unknown;
+  streamIdle?: unknown;
+  asrRead?: unknown;
+}
+
 interface RuntimeDeps {
   db?: PlatformDatabase;
   crypto?: SecretCrypto;
@@ -401,6 +466,35 @@ interface RuntimeDeps {
   notifyFailure?: ((...args: unknown[]) => unknown) | null;
   secretKey?: string | null;
   loadHolidayCalendar?: unknown;
+  timeouts?: B5aTimeoutOverrides | null;
+}
+
+function positiveMs(value: unknown, fallback: number) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? Math.floor(number) : fallback;
+}
+
+function resolveTimeouts(overrides: B5aTimeoutOverrides | null | undefined) {
+  const source = overrides && typeof overrides === 'object' ? overrides : {};
+  const nonChat = positiveMs(source.nonChat, 0);
+  return {
+    chat: positiveMs(source.chat, UPSTREAM_TIMEOUT_MS),
+    nonChat: nonChat > 0 ? nonChat : undefined,
+    countTokens: positiveMs(source.countTokens, COUNT_TOKENS_TIMEOUT_MS),
+    streamIdle: positiveMs(source.streamIdle, STREAM_IDLE_TIMEOUT_MS),
+    asrRead: positiveMs(source.asrRead, ASR_READ_TIMEOUT_MS),
+  };
+}
+
+function createSettingReader(
+  db: PlatformDatabase,
+  getSetting: SettingReader | null | undefined,
+): SettingReader {
+  if (typeof getSetting === 'function') return getSetting;
+  return (key: string, fallback: unknown = null) => {
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+    return row ? row.value : fallback;
+  };
 }
 
 export function createB5aGatewayRuntime({
@@ -412,6 +506,7 @@ export function createB5aGatewayRuntime({
   notifyFailure = null,
   secretKey = null,
   loadHolidayCalendar = null,
+  timeouts = null,
 }: RuntimeDeps = {}) {
   if (!db || typeof db.prepare !== 'function') {
     throw new Error('B5a 网关需要 3.0 数据库连接');
@@ -419,13 +514,7 @@ export function createB5aGatewayRuntime({
   if (!crypto || typeof crypto.decryptSecret !== 'function') {
     throw new Error('B5a 网关需要注入 crypto.decryptSecret');
   }
-  const readSetting =
-    typeof getSetting === 'function'
-      ? getSetting
-      : (key: string, fallback: unknown = null) => {
-          const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
-          return row ? row.value : fallback;
-        };
+  const readSetting = createSettingReader(db, getSetting);
   const { state, budget, usage } = createRuntimeData({
     db,
     now,
@@ -433,6 +522,7 @@ export function createB5aGatewayRuntime({
     notifyFailure,
     loadHolidayCalendar,
   });
+  const resolvedTimeouts = resolveTimeouts(timeouts);
   const { hasEnabledKey, lookupResource } = createResourceLookup(db);
   return {
     db,
@@ -448,6 +538,7 @@ export function createB5aGatewayRuntime({
     checkBudgetScope: (options: { current?: number; [key: string]: unknown } = {}) =>
       budget.checkBudgetScope({ ...options, current: options.current ?? now() }),
     budgetHttpError,
+    readAccessKeyBudget: createAccessKeyBudgetReader(db, now),
     assertAggregateBudget: budget.assertNonChatAggregateBudget,
     recordAiUsage: usage.recordAiUsage,
     pruneAiUsageCounters: usage.pruneAiUsageCounters,
@@ -461,5 +552,6 @@ export function createB5aGatewayRuntime({
     },
     readThinking: () => readThinkingConfig(readSetting),
     ...createVideoTools({ secretKey, lookupResource }),
+    timeouts: resolvedTimeouts,
   };
 }

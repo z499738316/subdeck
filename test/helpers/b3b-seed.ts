@@ -2,6 +2,7 @@
  * B3b 合成夹具：资源/聚合/版本/上游密钥/通知渠道/投递行。
  * 只用 example.test / TEST-NET / 127.0.0.1 与合成哨兵，不含真实凭据。
  */
+import { createHmac } from 'node:crypto';
 import { encryptCiphertext } from '../../src/platform/crypto.js';
 import { versionPayloadHash } from '../../src/modules/b3b/resources/versions/payload.js';
 import type { VersionPayload } from '../../src/modules/b3b/resources/versions/payload.js';
@@ -114,6 +115,29 @@ type SeedDeliveryOptions = {
 };
 
 const NOW = '2026-01-02T03:04:05.000Z';
+const SEED_KEYS = new WeakMap<object, Buffer>();
+
+export function registerSeedSecretKey(db: object, key: Buffer | null | undefined): void {
+  if (db && key) SEED_KEYS.set(db, key);
+}
+
+export function seedMigratedAccessKey(
+  db: SeedDatabase,
+  key: Buffer,
+  aggregateId: number,
+  token: string,
+): void {
+  if (!token) return;
+  const digest = createHmac('sha256', key).update(token).digest('hex');
+  const hint = token.length <= 8 ? '****' : `****${token.slice(-4)}`;
+  db.prepare(
+    `INSERT INTO aggregate_access_keys
+      (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled, is_legacy,
+       last_used_at, request_count, quota_enabled, quota_rpm, quota_tpm, quota_concurrency,
+       created_at, updated_at)
+     VALUES (?, '默认密钥', '', ?, ?, ?, 1, 1, NULL, 0, 0, NULL, NULL, NULL, ?, ?)`,
+  ).run(aggregateId, encryptCiphertext(key, token), hint, digest, NOW, NOW);
+}
 
 export const SENTINELS = Object.freeze({
   content: 'DOMAIN,fixture.example.test,PROXY',
@@ -192,15 +216,30 @@ export function seedAggregate(db: SeedDatabase, overrides: SeedAggregateOptions 
     updated_at: NOW,
     ...overrides,
   };
+  const explicitMigrated = Object.hasOwn(overrides, 'access_keys_migrated');
+  const key = SEED_KEYS.get(db as object);
+  const token = String(row.access_token || '');
+  if (!explicitMigrated) {
+    if (!token) row.access_keys_migrated = 1;
+    else if (key) {
+      row.access_keys_migrated = 1;
+      // 迁移后的夹具不再把明文写进旧列；旧列只保留兼容空值。
+      row.access_token = null;
+    }
+  }
   const result = insert(db, 'aggregates', row);
-  return Number(result.lastInsertRowid);
+  const aggregateId = Number(result.lastInsertRowid);
+  if (!explicitMigrated && token && key) {
+    seedMigratedAccessKey(db, key, aggregateId, token);
+  }
+  return aggregateId;
 }
 
 export function seedUpstreamKey(
   db: SeedDatabase,
   key: Buffer,
   resourceId: number,
-  plain = SENTINELS.upstreamKey,
+  plain: string = SENTINELS.upstreamKey,
   overrides: SeedUpstreamKeyOptions = {},
 ): { id: number; cipher: string; prefix: string } {
   const cipher = encryptCiphertext(key, plain);

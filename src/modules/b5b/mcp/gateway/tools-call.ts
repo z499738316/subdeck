@@ -8,6 +8,7 @@ import { upstreamRowOf } from '../config.js';
 import { sanitizeUpstreamMessage } from '../text.js';
 import { outboundFetch } from '../../../../infra/outbound-http.js';
 import { describeArgsForAudit } from './audit.js';
+import { resolveBuiltinTimeout, runBuiltinWithAbort, splitBuiltinArgs } from './builtin-runner.js';
 import type { GatewayAuditService } from './audit.js';
 import {
   parseToolScope,
@@ -72,9 +73,6 @@ export interface ToolsCallService {
   ): Promise<ToolsCallResponse>;
 }
 
-/** 超时兜底结果（与上游结果同形，供既有判断读取）。 */
-type TimeoutResult = { ok: false; error_code: string; error: string };
-
 /** 上游调用选项（transport 只用于审计）。 */
 interface UpstreamCallOptions {
   row: McpServerRow | McpAggregationServerRow | McpAggregationRow;
@@ -96,28 +94,6 @@ interface UpstreamGuardOptions {
 /** 上游异常码：非字符串/空码回退 upstream_error（base 对空码同样回退）。 */
 function upstreamErrorCodeOf(err: { code?: unknown } | null | undefined): string {
   return typeof err?.code === 'string' && err.code ? err.code : 'upstream_error';
-}
-
-function resolveCallTimeout(admin: AdminService, args: ToolArguments) {
-  const requested = Number(args?.timeout_ms);
-  if (!Number.isFinite(requested) || requested <= 0) return 60_000;
-  return Math.min(300_000, Math.max(1_000, Math.round(requested)));
-}
-
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T | TimeoutResult> {
-  let timer: ReturnType<typeof setTimeout>;
-  const timeout = new Promise<TimeoutResult>((resolve) => {
-    timer = setTimeout(
-      () =>
-        resolve({
-          ok: false,
-          error_code: 'timeout',
-          error: `工具执行超过 ${Math.round(timeoutMs / 1000)}s，已中止本次调用`,
-        }),
-      timeoutMs,
-    );
-  });
-  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 /** 内置调用守卫结果：失败必带 error，成功必带 tool。 */
@@ -145,7 +121,8 @@ function guardBuiltinCall(
     });
     return { error: rpcError(-32602, 'Tool disabled', 'tool_disabled', { reason }) };
   }
-  const validation = validateToolArguments(tool, args);
+  const { validationArgs } = splitBuiltinArgs(tool, args);
+  const validation = validateToolArguments(tool, validationArgs);
   if (validation) {
     ctx.audit.denied(ctx, {
       tool: name,
@@ -181,41 +158,58 @@ function guardBuiltinCall(
   return { tool };
 }
 
-async function executeBuiltinCall(
+async function runBuiltinExecution(
   ctx: ToolsCallContext,
   name: string,
+  tool: McpToolLike,
   args: ToolArguments,
-): Promise<ToolsCallResponse> {
-  const guarded = guardBuiltinCall(ctx, name, args);
-  if ('error' in guarded) return guarded;
-  const { tool } = guarded;
-  const started = Number(ctx.clock());
-  let result: ToolResultLike;
+): Promise<ToolResultLike> {
+  const { callArgs } = splitBuiltinArgs(tool, args);
   try {
-    result = await withTimeout(
-      ctx.aiTools.executeAiTool(
-        name,
-        args,
-        ctx.aiTools.createAiToolContext({
-          data: ctx.toolData,
-          io: {
-            fetch: ctx.fetchImpl,
-            ...(ctx.toolAssertSafeUrl ? { assertSafeUrl: ctx.toolAssertSafeUrl } : {}),
-            ...(ctx.signal ? { signal: ctx.signal } : {}),
-          },
-        }),
-      ),
-      resolveCallTimeout(ctx.admin, args),
-    );
+    return await runBuiltinWithAbort({
+      timeoutMs: resolveBuiltinTimeout(args),
+      signal: ctx.signal,
+      run: (signal) =>
+        ctx.aiTools.executeAiTool(
+          name,
+          callArgs,
+          ctx.aiTools.createAiToolContext({
+            data: ctx.toolData,
+            io: {
+              fetch: ctx.fetchImpl,
+              ...(ctx.toolAssertSafeUrl ? { assertSafeUrl: ctx.toolAssertSafeUrl } : {}),
+              signal,
+            },
+          }),
+        ),
+    });
   } catch (raw) {
     // 异常对象边界：catch 变量为 unknown，仅按原逻辑读取可选 message。
     const err = raw as { message?: unknown } | null | undefined;
-    result = {
+    return {
       ok: false,
       error_code: 'upstream_error',
       error: sanitizeUpstreamMessage(err?.message || '工具执行失败'),
     };
   }
+}
+
+function cancelledCall(): ToolsCallResponse {
+  return { error: rpcError(-32000, 'Request cancelled', 'cancelled') };
+}
+
+async function executeBuiltinCall(
+  ctx: ToolsCallContext,
+  name: string,
+  args: ToolArguments,
+): Promise<ToolsCallResponse> {
+  if (ctx.signal?.aborted) return cancelledCall();
+  const guarded = guardBuiltinCall(ctx, name, args);
+  if ('error' in guarded) return guarded;
+  const { tool } = guarded;
+  const started = Number(ctx.clock());
+  const result = await runBuiltinExecution(ctx, name, tool, args);
+  if (ctx.signal?.aborted) return cancelledCall();
   const truncated = truncateToolResult(tool, result);
   ctx.admin.tokens.touch(ctx.token.id);
   ctx.audit.call(ctx, {
@@ -282,6 +276,7 @@ function guardUpstreamCall(
 // 参数类型化后保持单行签名以维持函数 ≤60 行；格式指令不改变运行期与类型语义。
 // prettier-ignore
 async function callUpstreamAndAudit(ctx: ToolsCallContext, { row, member, tool, finalName, args, transport }: UpstreamCallOptions): Promise<ToolsCallResponse> {
+  if (ctx.signal?.aborted) return cancelledCall();
   const denied = guardUpstreamCall(ctx, { member, tool, finalName, args });
   if (denied) return denied;
   const started = Number(ctx.clock());
@@ -290,12 +285,10 @@ async function callUpstreamAndAudit(ctx: ToolsCallContext, { row, member, tool, 
       upstreamRowOf(ctx.admin.crypto, row),
       tool.originalName || tool.name,
       args,
-      { timeoutMs: Number(ctx.timeoutSeconds || 60) * 1000 },
+      { timeoutMs: Number(ctx.timeoutSeconds || 60) * 1000, signal: ctx.signal || null },
     );
-    const structured: object =
-      result && typeof result === 'object'
-        ? result
-        : { content: [{ type: 'text', text: JSON.stringify(result ?? null) }] };
+    if (ctx.signal?.aborted) return cancelledCall();
+    const structured: object = result && typeof result === 'object' ? result : { content: [{ type: 'text', text: JSON.stringify(result ?? null) }] };
     const limited = truncateToolResult(tool, structured);
     // 截断后若不是标准 MCP 结果（无 content 字段），包回结果形状，避免协议字段变化。
     const payload =
@@ -321,6 +314,7 @@ async function callUpstreamAndAudit(ctx: ToolsCallContext, { row, member, tool, 
     });
     return { result: payload };
   } catch (raw) {
+    if (ctx.signal?.aborted) return cancelledCall();
     // 异常对象边界：catch 变量为 unknown，仅按原逻辑读取可选 code/message。
     const err = raw as { code?: unknown; message?: unknown } | null | undefined;
     ctx.audit.call(ctx, {
@@ -347,7 +341,7 @@ async function findResourceTool(ctx: ToolsCallContext, name: string): Promise<Mc
   let tool = (cache?.tools || []).find((item) => item.name === name);
   if (!tool && ctx.admin.cache.isToolCacheStale(cache)) {
     cache = await ctx.admin.cache
-      .ensureResourceTools(ctx.endpoint.id, { force: true })
+      .ensureResourceTools(ctx.endpoint.id, { force: true, signal: ctx.signal || null })
       .catch(() => cache);
     tool = (cache?.tools || []).find((item) => item.name === name);
   }
@@ -359,7 +353,9 @@ async function executeResourceCall(
   name: string,
   args: ToolArguments,
 ): Promise<ToolsCallResponse> {
+  if (ctx.signal?.aborted) return cancelledCall();
   const tool = await findResourceTool(ctx, name);
+  if (ctx.signal?.aborted) return cancelledCall();
   if (!tool) {
     ctx.audit.denied(ctx, {
       tool: name,
@@ -407,7 +403,7 @@ async function findAggregationTool(
   let tool = (cache?.tools || []).find((item) => item.name === toolName);
   if (!tool && ctx.admin.cache.isToolCacheStale(cache)) {
     cache = await ctx.admin.cache
-      .ensureMemberTools(ctx.endpoint.id, member.id, { force: true })
+      .ensureMemberTools(ctx.endpoint.id, member.id, { force: true, signal: ctx.signal || null })
       .catch(() => cache);
     tool = (cache?.tools || []).find((item) => item.name === toolName);
   }
@@ -419,6 +415,7 @@ async function executeAggregationCall(
   name: string,
   args: ToolArguments,
 ): Promise<ToolsCallResponse> {
+  if (ctx.signal?.aborted) return cancelledCall();
   const index = name.indexOf('__');
   if (index <= 0) {
     ctx.audit.denied(ctx, { tool: name, reason: 'unknown_tool', ...describeArgsForAudit(args) });
@@ -437,6 +434,7 @@ async function executeAggregationCall(
     return { error: rpcError(-32602, 'Tool not found', 'tool_not_found') };
   }
   const tool = await findAggregationTool(ctx, member, toolName);
+  if (ctx.signal?.aborted) return cancelledCall();
   if (!tool) {
     ctx.audit.denied(ctx, {
       tool: name,

@@ -48,6 +48,7 @@ interface ProbeHttpOptions {
   timeoutMs?: number;
   deps?: Record<string, unknown>;
   assertions?: unknown;
+  signal?: AbortSignal | null;
   [key: string]: unknown;
 }
 
@@ -117,6 +118,7 @@ interface RequestContext {
   wantBody: boolean;
   expectedStatus: unknown;
   config: unknown;
+  signal?: AbortSignal | null;
 }
 
 interface HopOptions {
@@ -124,6 +126,7 @@ interface HopOptions {
   hopStart: number;
   expectedStatus: unknown;
   config: unknown;
+  signal?: AbortSignal | null;
 }
 
 type RedirectResult = { ok: true; url: string } | { ok: false; errorType: string };
@@ -196,8 +199,31 @@ function bodyError(errorType: string): BodyReadResult {
   return { ok: false, errorType };
 }
 
+function abortError(): BodyReadResult {
+  return { ok: false, errorType: 'aborted' };
+}
+
+function bodyPreflightError(res: IncomingResponseLike): string | null {
+  const encoding = String(res.headers?.['content-encoding'] || '').toLowerCase();
+  if (encoding && encoding !== 'identity') return 'body_undecodable';
+  const declared = Number(res.headers?.['content-length']);
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return 'body_too_large';
+  return null;
+}
+
+function destroyResponse(res: IncomingResponseLike): void {
+  try {
+    res.destroy();
+  } catch {
+    /* ignore */
+  }
+}
+
 /** 响应体读取：按字节上限累计，压缩/超限/不可解码直接失败；不保留正文。 */
-function createBodyReader(res: IncomingResponseLike): BodyReader {
+function createBodyReader(
+  res: IncomingResponseLike,
+  signal: AbortSignal | null = null,
+): BodyReader {
   const chunks: Buffer[] = [];
   let total = 0;
   let settled = false;
@@ -205,37 +231,33 @@ function createBodyReader(res: IncomingResponseLike): BodyReader {
   const promise = new Promise<BodyReadResult>((resolve) => {
     settle = resolve;
   });
-  const destroy = (): void => {
-    try {
-      res.destroy();
-    } catch {
-      /* ignore */
-    }
-  };
+  const destroy = (): void => destroyResponse(res);
   const finish = (value: BodyReadResult): void => {
     if (settled) return;
     settled = true;
+    if (signal) signal.removeEventListener('abort', onAbort);
     settle(value);
   };
-  // 先结算目标错误再销毁连接：destroy 会触发 aborted/error，若先销毁会被
-  // 映射成 reset 并覆盖 body_too_large/timeout（4.10.0 返工 D1）。
+  const onAbort = (): void => {
+    finish(abortError());
+    destroy();
+  };
+  if (signal?.aborted) {
+    onAbort();
+    return { promise, fail: () => {} };
+  }
+  if (signal) signal.addEventListener('abort', onAbort, { once: true });
   const fail = (errorType: string): void => {
     finish(bodyError(errorType));
     destroy();
   };
-  const contentEncoding = String(res.headers?.['content-encoding'] || '').toLowerCase();
-  if (contentEncoding && contentEncoding !== 'identity') {
-    fail('body_undecodable');
-    return { promise, fail };
-  }
-  const declared = Number(res.headers?.['content-length']);
-  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
-    fail('body_too_large');
+  const preflight = bodyPreflightError(res);
+  if (preflight) {
+    fail(preflight);
     return { promise, fail };
   }
   res.on('data', (chunk) => {
     if (settled) return;
-    // 边界：数据块通常为 Buffer；非 Buffer 在 base 也走 Buffer.from 同一转换。
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as string);
     total += buffer.length;
     if (total > MAX_BODY_BYTES) {
@@ -276,8 +298,13 @@ function finishWithoutBody(state: RequestState, res: IncomingResponseLike, info:
   res.destroy();
 }
 
-function startBodyRead(state: RequestState, res: IncomingResponseLike, info: HopInfo): void {
-  state.bodyReader = createBodyReader(res);
+function startBodyRead(
+  state: RequestState,
+  res: IncomingResponseLike,
+  info: HopInfo,
+  signal: AbortSignal | null = null,
+): void {
+  state.bodyReader = createBodyReader(res, signal);
   void state.bodyReader.promise.then(() => state.clearTimer());
   state.finish({ ...info, readBody: () => state.bodyReader?.promise as Promise<BodyReadResult> });
 }
@@ -311,13 +338,51 @@ function onResponse(state: RequestState, res: IncomingResponseLike, context: Req
     finishWithoutBody(state, res, info);
     return;
   }
-  startBodyRead(state, res, info);
+  startBodyRead(state, res, info, context.signal || null);
 }
 
 function onRequestError(state: RequestState, err: unknown): void {
   state.clearTimer();
   state.bodyReader?.fail('reset');
   state.finish({ errorType: classifyError(err) });
+}
+
+function createRequestState(
+  resolve: (value: HopOutcome) => void,
+  signal: AbortSignal | null,
+  abortHandler: (state: RequestState) => void,
+): RequestState {
+  const listener = (): void => abortHandler(state);
+  const state: RequestState = {
+    settled: false,
+    timer: null,
+    request: null,
+    bodyReader: null,
+    finish(value): void {
+      if (state.settled) return;
+      state.settled = true;
+      if (signal) signal.removeEventListener('abort', listener);
+      resolve(value);
+    },
+    clearTimer(): void {
+      if (state.timer) clearTimeout(state.timer);
+      state.timer = null;
+    },
+  };
+  if (signal) signal.addEventListener('abort', listener, { once: true });
+  return state;
+}
+
+function abortRequestHop(state: RequestState): void {
+  if (state.settled) return;
+  state.clearTimer();
+  state.bodyReader?.fail('aborted');
+  state.finish({ errorType: 'aborted' });
+  try {
+    state.request?.destroy(new Error('aborted'));
+  } catch {
+    /* ignore */
+  }
 }
 
 function requestHop(
@@ -327,34 +392,25 @@ function requestHop(
   deadline: number,
   deps: Record<string, unknown>,
   { wantBody, hopStart, expectedStatus, config }: HopOptions,
+  signal: AbortSignal | null = null,
 ): Promise<HopOutcome> {
   return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve({ errorType: 'aborted' });
+      return;
+    }
     const timeout = Math.max(1, deadline - nowMs(deps));
     const isHttps = url.protocol === 'https:';
     // 边界：注入 httpRequest/httpsRequest 为兼容桩；base 直接使用真值注入或 node 实现。
     const requestFn = (
       isHttps ? deps.httpsRequest || https.request : deps.httpRequest || http.request
     ) as RequestFn;
-    const state: RequestState = {
-      settled: false,
-      timer: null,
-      request: null,
-      bodyReader: null,
-      finish(value): void {
-        if (state.settled) return;
-        state.settled = true;
-        resolve(value);
-      },
-      clearTimer(): void {
-        if (state.timer) clearTimeout(state.timer);
-        state.timer = null;
-      },
-    };
+    const state = createRequestState(resolve, signal, abortRequestHop);
     state.timer = setTimeout(() => onTimeout(state), timeout);
     if (typeof state.timer.unref === 'function') state.timer.unref();
     try {
       const options = requestOptions(url, resolved.addresses[0], method, deps, wantBody);
-      state.request = requestFn(options, (res) =>
+      const onResponseCallback = (res: IncomingResponseLike): void =>
         onResponse(state, res, {
           isHttps,
           deps,
@@ -362,8 +418,9 @@ function requestHop(
           wantBody,
           expectedStatus,
           config,
-        }),
-      );
+          signal,
+        });
+      state.request = requestFn(options, onResponseCallback);
       state.request.on('error', (err) => onRequestError(state, err));
       state.request.end();
     } catch (err) {
@@ -450,6 +507,9 @@ async function evaluateFinalResponse(
       if (body.errorType === 'timeout' || body.errorType === 'reset') {
         return { ...assertionFailure(outcome, body.errorType, ''), httpStatus: outcome.statusCode };
       }
+      if (body.errorType === 'aborted') {
+        return { ...assertionFailure(outcome, 'aborted', ''), httpStatus: outcome.statusCode };
+      }
       return assertionFailure(outcome, 'content_mismatch', body.errorType);
     }
     const content = evaluateBodyAssertions(config, body.text);
@@ -466,12 +526,13 @@ export async function probeHttp(
   target: unknown,
   options: Record<string, unknown> = {},
 ): Promise<ProbeResult> {
-  // 边界：调用方选项为 plain object（method/expectedStatus/timeoutMs/deps/assertions）。
   const opts = options as ProbeHttpOptions;
   const method = opts.method === undefined ? 'GET' : opts.method;
   const expectedStatus = opts.expectedStatus === undefined ? 200 : opts.expectedStatus;
   const timeoutMs = opts.timeoutMs === undefined ? 10_000 : opts.timeoutMs;
   const deps = opts.deps || {};
+  const signal = opts.signal instanceof AbortSignal ? opts.signal : null;
+  if (signal?.aborted) return failure('aborted');
   const assertions = opts.assertions === undefined ? {} : opts.assertions;
   const httpMethod = String(method || 'GET').toUpperCase();
   const config: unknown = assertions && typeof assertions === 'object' ? assertions : {};
@@ -480,13 +541,16 @@ export async function probeHttp(
   let current = String(target);
   let redirects = 0;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+    if (signal?.aborted) return failure('aborted', redirects);
     const remaining = deadline - nowMs(deps);
     if (remaining <= 0) return failure('timeout', redirects);
     const hopStart = nowMs(deps);
     const resolved = await revalidateTarget('http', current, {
       resolver: deps.resolver,
       timeoutMs: remaining,
+      signal,
     });
+    if (signal?.aborted) return failure('aborted', redirects);
     if (!resolved.ok) return failure(resolved.errorType, redirects);
     let url: URL;
     try {
@@ -494,12 +558,16 @@ export async function probeHttp(
     } catch {
       return failure('invalid_target', redirects);
     }
-    const outcome = await requestHop(url, resolved, httpMethod, deadline, deps, {
-      wantBody,
-      hopStart,
-      expectedStatus,
-      config,
-    });
+    const outcome = await requestHop(
+      url,
+      resolved,
+      httpMethod,
+      deadline,
+      deps,
+      { wantBody, hopStart, expectedStatus, config, signal },
+      signal,
+    );
+    if (signal?.aborted) return failure('aborted', redirects);
     if ('errorType' in outcome) return failure(outcome.errorType, redirects);
     if (outcome.redirect || REDIRECT_STATUSES.has(outcome.statusCode)) {
       if (redirects >= MAX_REDIRECTS) return failure('redirect', redirects);

@@ -27,7 +27,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
-          node-version: '26.13.0'
+          node-version-file: '.node-version'
           cache: npm
       - run: npm ci
       - run: npm run docs:check
@@ -35,6 +35,11 @@ jobs:
       - run: npm run public:check
       - run: npm run contract:check
       - run: npm run check:size
+      # full 模式只读全仓检查：违规非零退出，日常变更集 check:size / format:check 保持不变。
+      - run: npm run check:size:all
+      - run: npm run format:check:all
+      # skip 基线与源码条件跳过一致（未登记跳过/过期基线失败），与默认门禁同源。
+      - run: npm run check:skip-baseline
       # 冻结期规则：不依赖 gate:dev 复用，静态检查阶段显式执行。
       - run: npm run check:no-new-js
 
@@ -49,7 +54,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
-          node-version: '26.13.0'
+          node-version-file: '.node-version'
           cache: npm
       - run: npm ci
       # w4-version 校验 Vite 构建产物（public/index.html）；public/ 是 gitignored 构建产物，
@@ -94,7 +99,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version: '26.13.0'
+          node-version-file: '.node-version'
           cache: npm
       - run: npm ci
       # 下载固定 Go 工具链并运行 go mod verify + go test ./...
@@ -129,7 +134,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
-          node-version: '26.13.0'
+          node-version-file: '.node-version'
           cache: npm
       - run: npm ci
       - run: npm run test:web
@@ -145,7 +150,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
-          node-version: '26.13.0'
+          node-version-file: '.node-version'
           cache: npm
       - run: npm ci
       # gate:dev 在 web/ 变更时执行 ui:check（Playwright）；托管 runner 默认没有浏览器。
@@ -163,7 +168,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
-          node-version: '26.13.0'
+          node-version-file: '.node-version'
           cache: npm
       - run: npm ci
       - run: npm audit --omit=dev --audit-level=high

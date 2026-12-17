@@ -1,27 +1,22 @@
-import { lazy, Suspense, type ReactNode } from 'react';
 import type { ResourceSummary } from '@/lib/contracts/generated';
+import { LazyNamedDialog } from '@/components/common/lazy-boundary';
 import type { CreateKind } from './new-resource-kind-picker';
 import type { AvailabilityRange } from './constants';
 import type { PendingResourceAction } from './use-resource-actions';
 
 // 仅在对话框打开时加载表单/图表/操作组件，避免默认列表首屏带上 zod/RHF 等依赖。
-const NewResourceDialog = lazy(async () => ({
-  default: (await import('./new-resource-dialog')).NewResourceDialog,
-}));
-const NewAiClusterDialog = lazy(async () => ({
-  default: (await import('@/pages/resources/ai-models/new-ai-cluster-dialog')).NewAiClusterDialog,
-}));
-const AvailabilityDialog = lazy(async () => ({
-  default: (await import('./availability-dialog')).AvailabilityDialog,
-}));
-const ResourceActionDialogs = lazy(async () => ({
-  default: (await import('./resource-action-dialogs')).ResourceActionDialogs,
-}));
-
-function LazyDialog({ open, children }: { open: boolean; children: ReactNode }) {
-  if (!open) return null;
-  return <Suspense fallback={null}>{children}</Suspense>;
-}
+const loadNewResourceDialog = () =>
+  import('./new-resource-dialog').then((module) => ({ default: module.NewResourceDialog }));
+const loadNewAiClusterDialog = () =>
+  import('@/pages/resources/ai-models/new-ai-cluster-dialog').then((module) => ({
+    default: module.NewAiClusterDialog,
+  }));
+const loadAvailabilityDialog = () =>
+  import('./availability-dialog').then((module) => ({ default: module.AvailabilityDialog }));
+const loadResourceActionDialogs = () =>
+  import('./resource-action-dialogs').then((module) => ({
+    default: module.ResourceActionDialogs,
+  }));
 
 function CreateDialogs({
   newOpen,
@@ -40,17 +35,29 @@ function CreateDialogs({
 }) {
   return (
     <>
-      <LazyDialog open={newOpen}>
-        <NewResourceDialog
-          open
-          onOpenChange={onNewOpenChange}
-          kind={newKind}
-          initialRuleType={initialRuleType}
-        />
-      </LazyDialog>
-      <LazyDialog open={aiOpen}>
-        <NewAiClusterDialog open onOpenChange={onAiOpenChange} />
-      </LazyDialog>
+      <LazyNamedDialog
+        open={newOpen}
+        loader={loadNewResourceDialog}
+        size="lg"
+        className="max-w-[640px]"
+        onClose={() => onNewOpenChange(false)}
+        render={(Dialog) => (
+          <Dialog
+            open
+            onOpenChange={onNewOpenChange}
+            kind={newKind}
+            initialRuleType={initialRuleType}
+          />
+        )}
+      />
+      <LazyNamedDialog
+        open={aiOpen}
+        loader={loadNewAiClusterDialog}
+        size="lg"
+        className="max-w-[640px]"
+        onClose={() => onAiOpenChange(false)}
+        render={(Dialog) => <Dialog open onOpenChange={onAiOpenChange} />}
+      />
     </>
   );
 }
@@ -78,24 +85,40 @@ function DetailDialogs({
 }) {
   return (
     <>
-      <LazyDialog open={availability !== null}>
-        <AvailabilityDialog
-          resource={availability}
-          open
-          onOpenChange={onAvailabilityChange}
-          range={range}
-          onRangeChange={onRangeChange}
-        />
-      </LazyDialog>
-      <LazyDialog open={pending !== null}>
-        <ResourceActionDialogs
-          pending={pending}
-          busy={actionBusy}
-          error={actionError}
-          onOpenChange={onActionOpenChange}
-          onConfirm={onActionConfirm}
-        />
-      </LazyDialog>
+      <LazyNamedDialog
+        open={availability !== null}
+        loader={loadAvailabilityDialog}
+        size="lg"
+        className="max-w-[840px]"
+        onClose={() => onAvailabilityChange(false)}
+        render={(Dialog) =>
+          availability ? (
+            <Dialog
+              resource={availability}
+              open
+              onOpenChange={onAvailabilityChange}
+              range={range}
+              onRangeChange={onRangeChange}
+            />
+          ) : null
+        }
+      />
+      <LazyNamedDialog
+        open={pending !== null}
+        loader={loadResourceActionDialogs}
+        size="md"
+        className="max-w-[520px]"
+        onClose={() => onActionOpenChange(false)}
+        render={(Dialog) => (
+          <Dialog
+            pending={pending}
+            busy={actionBusy}
+            error={actionError}
+            onOpenChange={onActionOpenChange}
+            onConfirm={onActionConfirm}
+          />
+        )}
+      />
     </>
   );
 }

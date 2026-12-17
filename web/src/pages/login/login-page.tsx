@@ -35,13 +35,13 @@ export default function LoginPage() {
   const me = useMe();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [setupMode, setSetupMode] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   useLoginTitle();
 
+  const authenticated = me.data?.data.authenticated ?? false;
   const initialized = me.data?.data.initialized ?? true;
-  const isSetup = setupMode || (!initialized && !me.data?.data.authenticated);
+  const isSetup = !initialized && !authenticated;
   const loginForm = useForm<LoginValues>({
     resolver: zodResolver(loginSchema),
     defaultValues: { ...(DEV_LOGIN ?? EMPTY_LOGIN) },
@@ -55,22 +55,17 @@ export default function LoginPage() {
     queryClient,
     setFormError,
     setNotice,
-    setSetupMode,
   });
   useEffect(() => {
     setFormError(null);
-    loginForm.reset();
-    setupForm.reset();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isSetup]);
 
   if (me.isPending) return <BootSplash />;
   if (me.isError) return <AuthUnavailable onRetry={() => void me.refetch()} />;
-  if (me.data?.data.authenticated) return <Navigate to={toPath(readReturnHash())} replace />;
+  if (authenticated) return <Navigate to={toPath(readReturnHash())} replace />;
 
   return loginScreenElement({
     isSetup,
-    initialized,
     formError,
     notice,
     busy: loginMutation.isPending || setupMutation.isPending,
@@ -81,7 +76,6 @@ export default function LoginPage() {
     policeNumber: me.data?.data.policeNumber ?? '',
     version: me.data?.data.version ?? '',
     setNotice,
-    setSetupMode,
     setFormError,
     loginMutation,
     setupMutation,
@@ -94,7 +88,6 @@ export default function LoginPage() {
 
 interface LoginScreenElementProps {
   isSetup: boolean;
-  initialized: boolean;
   formError: string | null;
   notice: string | null;
   busy: boolean;
@@ -105,7 +98,6 @@ interface LoginScreenElementProps {
   policeNumber: string;
   version: string;
   setNotice: (value: string | null) => void;
-  setSetupMode: (value: boolean) => void;
   setFormError: (value: string | null) => void;
   loginMutation: ReturnType<typeof useAuthMutations>['loginMutation'];
   setupMutation: ReturnType<typeof useAuthMutations>['setupMutation'];
@@ -119,7 +111,6 @@ function loginScreenElement(props: LoginScreenElementProps) {
   return (
     <LoginScreen
       isSetup={props.isSetup}
-      initialized={props.initialized}
       formError={props.formError}
       notice={props.notice}
       busy={props.busy}
@@ -129,10 +120,6 @@ function loginScreenElement(props: LoginScreenElementProps) {
       icpNumber={props.icpNumber}
       policeNumber={props.policeNumber}
       version={props.version}
-      onSwitch={(mode) => {
-        props.setNotice(null);
-        props.setSetupMode(mode);
-      }}
       onLogin={(values) => {
         props.setFormError(null);
         props.setNotice(null);
@@ -162,7 +149,6 @@ function loginScreenElement(props: LoginScreenElementProps) {
 
 interface LoginScreenProps {
   isSetup: boolean;
-  initialized: boolean;
   formError: string | null;
   notice: string | null;
   busy: boolean;
@@ -172,7 +158,6 @@ interface LoginScreenProps {
   icpNumber: string;
   policeNumber: string;
   version: string;
-  onSwitch: (mode: boolean) => void;
   onLogin: (values: LoginValues) => void;
   onSetup: (values: SetupValues) => void;
   mfaChallenge: string | null;
@@ -273,14 +258,12 @@ function LoginScreen(props: LoginScreenProps) {
           <div className="w-full rounded-xl border border-border-soft bg-surface p-5 shadow-modal lg:p-8">
             <LoginPanel
               isSetup={props.isSetup}
-              initialized={props.initialized}
               formError={props.formError}
               notice={props.notice}
               busy={props.busy}
               loginForm={props.loginForm}
               setupForm={props.setupForm}
               devLogin={props.devLogin}
-              onSwitch={props.onSwitch}
               onLogin={props.onLogin}
               onSetup={props.onSetup}
               mfaChallenge={props.mfaChallenge}

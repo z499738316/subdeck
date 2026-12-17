@@ -36,6 +36,7 @@ import type { PlatformDatabase, SqlRow, SqlValue } from '../../types/db.js';
 
 const MAX_ROWS_PER_CYCLE = 10;
 const MAX_UNSUPPORTED_PER_CYCLE = 2;
+const MAX_IN_FLIGHT_CYCLES = 10;
 const CAPABILITY_TTL_MS = 60_000;
 const TICK_MS = 5000;
 
@@ -133,6 +134,9 @@ interface MonitorCycleContext {
   stopped: Set<string>;
   timers: Map<string, NodeJS.Timeout>;
   services?: MonitorServicesSeam;
+  signal?: AbortSignal;
+  trackPromise?: (promise: Promise<unknown>) => void;
+  inFlight?: Map<number, Promise<void>>;
 }
 
 interface MonitorCycle {
@@ -141,7 +145,6 @@ interface MonitorCycle {
   deps: ProbeDeps;
   capability: PingCapability | null;
   nowMs: number;
-  windows: ReturnType<typeof loadActiveMaintenanceWindows>;
   dispatch: DispatchSeam | null;
 }
 
@@ -219,6 +222,7 @@ function probeSpec(
   target: unknown,
   deps: ProbeDeps,
   capability: PingCapability | null,
+  signal: AbortSignal | null,
 ): ProbeSpec | null {
   const timeoutMs = Math.max(1, Number(row.timeout_seconds) || 10) * 1000;
   if (row.type === 'http') {
@@ -231,15 +235,22 @@ function probeSpec(
         timeoutMs,
         deps,
         assertions: parseAssertionsJson(row.assertions_json),
+        signal,
       },
     };
   }
-  if (row.type === 'tcp') return { probe: probeTcp, target, options: { timeoutMs, deps } };
+  if (row.type === 'tcp') {
+    return { probe: probeTcp, target, options: { timeoutMs, deps, signal } };
+  }
   if (row.type === 'ping') {
     return {
       probe: probePing,
       target,
-      options: { timeoutMs, deps: { ...deps, capability: capability || undefined } },
+      options: {
+        timeoutMs,
+        deps: { ...deps, capability: capability || undefined },
+        signal,
+      },
     };
   }
   return null;
@@ -251,15 +262,18 @@ async function runWithRetries(
   target: unknown,
   options: Record<string, unknown>,
   retries: unknown,
+  signal: AbortSignal | null = null,
 ): Promise<ProbeResult> {
   const attemptsLimit = 1 + Math.max(0, Number(retries) || 0);
   let last: ProbeResult = { ok: false, errorType: 'unknown', responseMs: null };
   for (let attempt = 0; attempt < attemptsLimit; attempt += 1) {
+    if (signal?.aborted) return { ...last, errorType: 'aborted', attempts: attempt };
     try {
       last = await probe(target, options);
     } catch {
       last = { ok: false, errorType: 'unknown', responseMs: null };
     }
+    if (signal?.aborted) return { ...last, errorType: 'aborted', attempts: attempt + 1 };
     if (last?.unsupported || last?.ok) return { ...last, attempts: attempt + 1 };
   }
   return { ...last, attempts: attemptsLimit };
@@ -319,7 +333,7 @@ export function applyProbeResultTx(db: PlatformDatabase, input: ProbeInput): App
     db.prepare(
       `UPDATE service_monitors SET
          status = ?, last_checked_at = ?, last_response_ms = ?, last_error_type = ?,
-         last_http_status = ?, cert_expires_at = ?,
+         last_http_status = ?, cert_expires_at = COALESCE(?, cert_expires_at),
          last_failure_reason = ?,
          last_up_at = CASE WHEN ? = 'up' THEN ? ELSE last_up_at END,
          last_down_at = CASE WHEN ? = 'down' THEN ? ELSE last_down_at END,
@@ -382,23 +396,26 @@ async function notifyAfterProbe(
   applied: { monitor: MonitorRow; prevStatus: string },
   status: string,
   result: ProbeResult,
+  nowMs: number,
 ) {
-  const window = activeWindowFor(applied.monitor, cycle.windows, cycle.nowMs);
+  const windows = loadActiveMaintenanceWindows(cycle.db, nowMs);
+  const window = activeWindowFor(applied.monitor, windows, nowMs);
   if (window) {
     return processMaintenanceChange({
       db: cycle.db,
       monitor: applied.monitor,
       nextStatus: status,
-      nowMs: cycle.nowMs,
+      nowMs,
     });
   }
-  // 维护刚结束（窗口自然到期/提前结束/删除）：先按当前状态补发一次 pending 离线。
+  // 维护结束（自然到期/提前结束/删除）且仍有待补发：只走维护结束分支（互斥），
+  // 避免同一探测再走常规状态变化导致重复离线/误发恢复。
   if (hasPendingDown(cycle.db, applied.monitor.id)) {
-    processMaintenanceEnding({
+    return processMaintenanceEnding({
       db: cycle.db,
       notify: cycle.dispatch,
       monitor: applied.monitor,
-      nowMs: cycle.nowMs,
+      nowMs,
     });
   }
   return processStatusChange({
@@ -408,19 +425,27 @@ async function notifyAfterProbe(
     prevStatus: applied.prevStatus,
     nextStatus: status,
     result,
-    nowMs: cycle.nowMs,
+    nowMs,
     log: cycle.ctx.log,
   });
 }
 
+function monitorStopped(ctx: MonitorCycleContext): boolean {
+  return Boolean(ctx.signal?.aborted || ctx.stopped?.has?.('monitor-scheduler'));
+}
+
 async function runOne(cycle: MonitorCycle, row: MonitorRow): Promise<number> {
+  if (monitorStopped(cycle.ctx)) return 0;
   const target = cycle.ctx.services?.b4?.monitors?.store?.decryptMonitorTarget?.(row);
   if (!target) return 0;
-  const spec = probeSpec(row, target, cycle.deps, cycle.capability);
+  const signal = cycle.ctx.signal || null;
+  const spec = probeSpec(row, target, cycle.deps, cycle.capability, signal);
   if (!spec) return 0;
-  const result = await runWithRetries(spec.probe, spec.target, spec.options, row.retries);
+  const result = await runWithRetries(spec.probe, spec.target, spec.options, row.retries, signal);
+  if (monitorStopped(cycle.ctx) || result.errorType === 'aborted') return 0;
   // 用探测完成时间，而不是轮次起点：慢探测/重试不会把心跳记到过去。
-  const checkedAt = iso(nowOf(cycle.ctx));
+  const finishedMs = nowOf(cycle.ctx);
+  const checkedAt = iso(finishedMs);
   if (result.unsupported) return markMonitorUnsupported(cycle.db, row, checkedAt) ? 1 : 0;
   const status = result.ok ? 'up' : 'down';
   const applied = applyProbeResultTx(cycle.db, {
@@ -447,7 +472,7 @@ async function runOne(cycle: MonitorCycle, row: MonitorRow): Promise<number> {
     result,
     checkedAt,
   );
-  notifyAfterProbe(cycle, applied, status, result);
+  notifyAfterProbe(cycle, applied, status, result, finishedMs);
   return 1;
 }
 
@@ -461,81 +486,109 @@ function pingUnsupported(row: MonitorRow, capability: PingCapability | null): bo
   );
 }
 
+function dueRowsForCycle(
+  ctx: MonitorCycleContext,
+  capability: PingCapability | null,
+  nowMs: number,
+  inFlight: Map<number, Promise<void>>,
+): { normal: MonitorRow[]; unsupported: MonitorRow[] } {
+  const due = dueRows(ctx).filter(
+    (row) => isDueBySchedule(row, nowMs) && !inFlight.has(Number(row.id)),
+  );
+  // 能力未检测的 Ping 行与 unsupported 行单独限流：前者本轮无法处理、后者只是
+  // 能力复检，都不应挤占普通探测槽位；全局在途上限 10，超限项顺延后续 tick。
+  const normal: MonitorRow[] = [];
+  const unsupported: MonitorRow[] = [];
+  for (const row of due) {
+    if (pingSkipped(row, capability)) continue;
+    if (pingUnsupported(row, capability)) unsupported.push(row);
+    else normal.push(row);
+  }
+  const available = Math.max(0, MAX_IN_FLIGHT_CYCLES - inFlight.size);
+  const limit = Math.min(MAX_ROWS_PER_CYCLE, available);
+  return {
+    normal: normal.slice(0, limit),
+    unsupported: unsupported.slice(0, MAX_UNSUPPORTED_PER_CYCLE),
+  };
+}
+
+function startRowJob(
+  cycle: MonitorCycle,
+  row: MonitorRow,
+  inFlight: Map<number, Promise<void>>,
+  onProcessed: (value: number) => void,
+): Promise<void> {
+  const key = Number(row.id);
+  const tracked = runOne(cycle, row)
+    .then((value) => {
+      onProcessed(value);
+    })
+    .catch((err) => logRowError(cycle.ctx, row, err));
+  inFlight.set(key, tracked);
+  return tracked.finally(() => {
+    if (inFlight.get(key) === tracked) inFlight.delete(key);
+  });
+}
+
+const DEFAULT_IN_FLIGHT = new WeakMap<PlatformDatabase, Map<number, Promise<void>>>();
+
+function inFlightOf(ctx: MonitorCycleContext): Map<number, Promise<void>> {
+  if (ctx.inFlight instanceof Map) return ctx.inFlight;
+  let map = DEFAULT_IN_FLIGHT.get(ctx.db);
+  if (!map) {
+    map = new Map<number, Promise<void>>();
+    DEFAULT_IN_FLIGHT.set(ctx.db, map);
+  }
+  return map;
+}
+
 /** 执行一轮到期检查；返回本轮实际处理（写心跳或标记 unsupported）的行数。 */
 export async function runMonitorCycle(ctx: MonitorCycleContext): Promise<number> {
   const nowMs = nowOf(ctx);
   const deps = probeDepsOf(ctx);
   const capability = await resolveCapability(deps);
+  if (monitorStopped(ctx)) return 0;
+  const inFlight = inFlightOf(ctx);
   const dispatch = createDispatchSeam(ctx.services?.notificationDelivery) || ctx.dispatch || null;
-  const cycle: MonitorCycle = {
-    ctx,
-    db: ctx.db,
-    deps,
-    capability,
-    nowMs,
-    windows: loadActiveMaintenanceWindows(ctx.db, nowMs),
-    dispatch,
-  };
+  const cycle: MonitorCycle = { ctx, db: ctx.db, deps, capability, nowMs, dispatch };
   // 维护窗口结束但监控未到期探测时，也能在本轮补发一次离线。
   try {
     reconcileMaintenanceEndings({ db: ctx.db, notify: dispatch, nowMs });
   } catch (err) {
     ctx.log?.warn?.('维护结束补发对账失败', { error: errText(errLike(err)) });
   }
-  const due = dueRows(ctx).filter((row) => isDueBySchedule(row, nowMs));
-  // 能力未检测的 Ping 行与 unsupported 行单独限流：前者本轮无法处理、后者只是
-  // 能力复检，都不应挤占普通探测的 MAX_ROWS_PER_CYCLE 槽位。
-  const normal = [];
-  const unsupported = [];
-  for (const row of due) {
-    if (pingSkipped(row, capability)) continue;
-    if (pingUnsupported(row, capability)) unsupported.push(row);
-    else normal.push(row);
-  }
-  const rows = [
-    ...normal.slice(0, MAX_ROWS_PER_CYCLE),
-    ...unsupported.slice(0, MAX_UNSUPPORTED_PER_CYCLE),
-  ];
+  const { normal, unsupported } = dueRowsForCycle(ctx, capability, nowMs, inFlight);
   let processed = 0;
-  const jobs = [];
-  for (const row of rows) {
-    if (pingUnsupported(row, capability)) {
-      if (markMonitorUnsupported(ctx.db, row, iso(nowOf(ctx)))) processed += 1;
-      continue;
-    }
-    jobs.push(
-      runOne(cycle, row)
-        .then((value) => {
-          processed += value;
-        })
-        .catch((err) => logRowError(ctx, row, err)),
-    );
+  for (const row of unsupported) {
+    if (markMonitorUnsupported(ctx.db, row, iso(nowOf(ctx)))) processed += 1;
   }
+  const jobs = normal.map((row) =>
+    startRowJob(cycle, row, inFlight, (value) => {
+      processed += value;
+    }),
+  );
   await Promise.all(jobs);
   return processed;
 }
 
-/** 启动约 5 秒 tick 的监控调度；重复调用幂等，stop 由 tasks.stopAll 清定时器。 */
+/** 启动约 5 秒 tick 的监控调度；每个 tick 独立推进，慢探测不阻塞其他监控（全局在途 ≤10）。 */
 function startMonitorScheduler(ctx: MonitorCycleContext): void {
   if (ctx.stopped.has('monitor-scheduler')) return;
-  let running = false;
+  const inFlight = new Map<number, Promise<void>>();
   const tick = async () => {
-    if (running || ctx.stopped.has('monitor-scheduler')) return;
-    running = true;
+    if (monitorStopped(ctx)) return;
     try {
-      await runMonitorCycle(ctx);
+      await runMonitorCycle({ ...ctx, inFlight });
     } catch (err) {
       ctx.log?.warn?.('服务监控调度失败', { error: errText(errLike(err)) });
-    } finally {
-      running = false;
     }
   };
-  void tick();
-  setTimer(
-    ctx,
-    'monitor-scheduler',
-    setInterval(() => void tick(), TICK_MS),
-  );
+  const launch = () => {
+    if (monitorStopped(ctx)) return;
+    ctx.trackPromise?.(tick());
+  };
+  launch();
+  setTimer(ctx, 'monitor-scheduler', setInterval(launch, TICK_MS));
 }
 
 export { startMonitorScheduler };

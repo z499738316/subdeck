@@ -78,7 +78,7 @@ describe('聚合编辑器公开地址文案', () => {
     const body = document.body.textContent ?? '';
     expect(body).toContain('公开地址');
     expect(body).toContain('/sub/sub-7k2m9q1x');
-    expect(body).toContain('创建后固定，重命名和成员调整不会改变');
+    expect(body).toContain('创建后固定，不可修改；重命名和成员调整不会改变');
     expect(body).not.toContain('slug');
   });
 });
@@ -130,7 +130,7 @@ describe('文件聚合编辑器公开链接', () => {
     const body = document.body.textContent ?? '';
     expect(body).toContain('公开链接');
     expect(body).toContain('/opml/file-7k2m9q1x.xml');
-    expect(body).toContain('创建后固定，重命名和成员调整不会改变');
+    expect(body).toContain('创建后固定，不可修改；重命名和成员调整不会改变');
     expect(body).not.toContain('公开地址');
     expect(screen.getByRole('button', { name: '复制链接：演示文件' })).toBeEnabled();
   });
@@ -284,6 +284,73 @@ describe('AI 聚合编辑器 header 新建态与非 AI 类型', () => {
     );
     expect(screen.getByRole('heading', { name: '新建文件聚合' })).not.toBeNull();
     expect(document.body.textContent).toContain('类型创建后不可更改');
+  });
+});
+
+describe('聚合编辑器版本历史入口', () => {
+  it('编辑态普通聚合与 AI 聚合都显示入口并回调，新建态不显示', () => {
+    const onVersions = vi.fn();
+    const form = createAggregateForm(existing);
+    const { unmount } = render(
+      <EditorBody
+        form={form}
+        patch={vi.fn()}
+        existing={existing}
+        resources={[]}
+        subscriptions={[]}
+        errors={[]}
+        onVersions={onVersions}
+      />,
+    );
+    const button = screen.getByTestId('action-editor-versions');
+    expect(button).toHaveAccessibleName('版本历史 演示聚合');
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    expect(onVersions).toHaveBeenCalledWith(expect.objectContaining({ id: 51 }));
+    unmount();
+
+    const aiForm = createAggregateForm(aiExisting);
+    const { unmount: unmountAi } = render(
+      <EditorBody
+        form={aiForm}
+        patch={vi.fn()}
+        existing={aiExisting}
+        resources={[aiModelResource]}
+        subscriptions={[]}
+        errors={[]}
+        onVersions={onVersions}
+      />,
+    );
+    expect(screen.getByTestId('action-editor-versions')).toHaveAccessibleName(
+      '版本历史 家庭 AI 聚合',
+    );
+    unmountAi();
+
+    render(
+      <EditorBody
+        form={createAggregateForm(null, 'substore')}
+        patch={vi.fn()}
+        existing={null}
+        resources={[]}
+        subscriptions={[]}
+        errors={[]}
+        onVersions={onVersions}
+      />,
+    );
+    expect(screen.queryByTestId('action-editor-versions')).toBeNull();
+  });
+});
+
+describe('聚合编辑器 header 不承载版本入口', () => {
+  it('EditorHeader 不承载版本入口', () => {
+    render(
+      <Dialog open>
+        <DialogContent>
+          <EditorHeader editing kind="substore" existing={existing} />
+        </DialogContent>
+      </Dialog>,
+    );
+    expect(screen.queryByTestId('action-editor-versions')).toBeNull();
   });
 });
 

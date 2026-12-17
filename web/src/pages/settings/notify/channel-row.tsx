@@ -12,6 +12,7 @@ import { queryKeys } from '@/lib/query-keys';
 import { toast } from '@/lib/toast';
 import {
   NOTIFICATION_EVENT_LABELS,
+  missingWebhookUrl,
   readTestResult,
   toChannelView,
   type ChannelView,
@@ -50,7 +51,7 @@ function useChannelActions(channelId: number) {
     try {
       await api.deleteNotificationChannel(channelId);
       await queryClient.invalidateQueries({ queryKey: queryKeys.notificationChannels });
-      toast.success('通知渠道已删除');
+      toast.success('通知渠道删除完成');
       return true;
     } catch (error) {
       toast.error(errorMessage(error));
@@ -79,17 +80,18 @@ function ChannelSummary({ view, toggling, note, onToggle }: SummaryProps) {
           <span className="rounded-xs border border-border-soft bg-surface-sunken px-1.5 py-0.5 text-meta text-muted">
             {view.typeLabel}
           </span>
-          {view.legacy ? (
-            <span className="text-meta text-danger">旧类型已下线，请删除或重建</span>
-          ) : !view.configAvailable ? (
+          {!view.configAvailable ? (
             <span className="text-meta text-warning">凭据不可用，请重新填写</span>
+          ) : null}
+          {missingWebhookUrl(view) ? (
+            <span className="text-meta text-warning">未配置地址，无法发送</span>
           ) : null}
         </div>
         <span className="flex items-center gap-2 text-meta text-muted">
           {view.enabled ? '启用' : '停用'}
           <Switch
             checked={view.enabled}
-            disabled={toggling || view.legacy}
+            disabled={toggling}
             onCheckedChange={onToggle}
             aria-label={`${view.enabled ? '停用' : '启用'} ${view.name}`}
             data-testid={`action-toggle-channel-${view.id}`}
@@ -134,6 +136,7 @@ function ChannelRowActions({
   onTest: () => void;
   onDelete: () => void;
 }) {
+  const noUrl = missingWebhookUrl(view);
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2">
       <Button
@@ -149,8 +152,8 @@ function ChannelRowActions({
         variant="ghost"
         size="sm"
         loading={testing}
-        disabled={testing || cooldown || view.legacy}
-        title={cooldown ? '10 秒内只能测试一次' : undefined}
+        disabled={testing || cooldown || noUrl}
+        title={noUrl ? '未配置地址，无法发送' : cooldown ? '10 秒内只能测试一次' : undefined}
         onClick={onTest}
         data-testid={`action-test-channel-${view.id}`}
       >
@@ -214,7 +217,7 @@ export function ChannelRow({
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
         title="删除通知渠道？"
-        description={`将删除「${view.name}」及其已保存凭据，此操作不可撤销；历史通知记录仍保留。`}
+        description={`将删除「${view.name}」及其保存的凭据，不可撤销；历史通知记录保留。`}
         confirmLabel="删除渠道"
         tone="danger"
         loading={deleting}

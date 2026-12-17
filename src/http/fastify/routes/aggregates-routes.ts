@@ -17,6 +17,7 @@ import {
   handleRestore,
   handleSetEnabled,
   handleUpdate,
+  handleVersionGet,
   handleVersions,
 } from './aggregates-handlers.js';
 import { registerKeyRoutes } from './aggregates-key-routes.js';
@@ -157,7 +158,7 @@ function registerProfileRoutes(app: RouteApp, ctx: AggregatesCtx) {
 
 function registerVersionRoutes(app: RouteApp, ctx: AggregatesCtx) {
   app.get(
-    '/api/v1/aggregates/:id/profile/versions',
+    '/api/v1/aggregates/:id/versions',
     {
       schema: {
         querystring: S.AggregatePageQuery,
@@ -168,7 +169,7 @@ function registerVersionRoutes(app: RouteApp, ctx: AggregatesCtx) {
     (request, reply) => handleVersions(ctx, request, reply),
   );
   app.get(
-    '/api/v1/aggregates/:id/profile/versions/diff',
+    '/api/v1/aggregates/:id/versions/diff',
     {
       schema: {
         querystring: S.AggregateDiffQuery,
@@ -178,8 +179,19 @@ function registerVersionRoutes(app: RouteApp, ctx: AggregatesCtx) {
     },
     (request, reply) => handleDiff(ctx, request, reply),
   );
+  app.get(
+    '/api/v1/aggregates/:id/versions/:versionId',
+    {
+      schema: {
+        querystring: EMPTY_QUERY,
+        params: S.AggregateVersionParams,
+        response: { 200: S.AggregateVersionDetailResponse },
+      },
+    },
+    (request, reply) => handleVersionGet(ctx, request, reply),
+  );
   app.post(
-    '/api/v1/aggregates/:id/profile/versions/:versionId/actions/restore',
+    '/api/v1/aggregates/:id/versions/:versionId/actions/restore',
     {
       schema: {
         querystring: EMPTY_QUERY,

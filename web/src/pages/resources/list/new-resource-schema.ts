@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { JsonObject } from '@/lib/types';
+import { AI_THINKING_POLICY_VALUES } from '../ai-model/thinking-policy';
 import { templateFor } from './constants';
 
 const CREATE_KINDS = [
@@ -42,6 +43,7 @@ export const newResourceSchema = z
     baseUrl: z.string().trim().max(2048, '接口地址过长'),
     apiKey: z.string().max(4096, '密钥不能超过 4096 个字符'),
     noAuth: z.boolean(),
+    thinkingPolicy: z.enum(AI_THINKING_POLICY_VALUES),
   })
   .superRefine((value, ctx) => {
     if (value.kind !== 'ai_model') return;
@@ -75,6 +77,7 @@ export const NEW_RESOURCE_DEFAULTS: NewResourceValues = {
   baseUrl: '',
   apiKey: '',
   noAuth: false,
+  thinkingPolicy: 'auto',
 };
 
 function aiPayload(values: NewResourceValues): JsonObject {
@@ -86,7 +89,7 @@ function aiPayload(values: NewResourceValues): JsonObject {
     endpoints: [],
     models: [],
     auth: values.noAuth ? 'none' : 'auto',
-    capabilities: [],
+    thinkingPolicy: values.thinkingPolicy,
     limits: {},
   };
   if (!values.noAuth) ai.apiKey = values.apiKey.trim();

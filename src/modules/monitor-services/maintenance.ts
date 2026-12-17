@@ -55,6 +55,7 @@ export interface WindowContext {
   monitorIds?: Set<number>;
   groups?: Set<string>;
   partial?: boolean;
+  allowEmptyMonitors?: boolean;
 }
 
 /** 窗口字段视图：同时覆盖 3.0 存储行（starts_at）与调度行（startsAtMs）两种形态。 */
@@ -90,7 +91,15 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
 /** 校验范围；返回 { value, errors }，errors 的 path 以 `body.` 开头。 */
 export function validateScope(
   input: Record<string, unknown>,
-  { monitorIds, groups }: { monitorIds?: Set<number>; groups?: Set<string> } = {},
+  {
+    monitorIds,
+    groups,
+    allowEmptyMonitors = false,
+  }: {
+    monitorIds?: Set<number>;
+    groups?: Set<string>;
+    allowEmptyMonitors?: boolean;
+  } = {},
 ): ScopeValidation {
   const errors: ValidationIssue[] = [];
   const scopeType = input.scopeType;
@@ -106,7 +115,7 @@ export function validateScope(
     const raw = input.scopeMonitorIds;
     // 边界：外部请求体数组视图；非数组在 base 同样命中错误分支。
     const rawList = Array.isArray(raw) ? (raw as unknown[]) : null;
-    if (!rawList || rawList.length === 0) {
+    if (!rawList || (rawList.length === 0 && !allowEmptyMonitors)) {
       errors.push({ path: 'body.scopeMonitorIds', message: '请选择至少一个服务' });
     } else if (rawList.some((item) => !Number.isInteger(item) || Number(item) < 1)) {
       errors.push({ path: 'body.scopeMonitorIds', message: '服务 id 不合法' });
@@ -165,7 +174,13 @@ function timeRangeErrors(startsAtMs: number, endsAtMs: number, nowMs: number): V
 /** 维护窗口输入校验；partial=true 用于编辑（只校验出现的字段）。 */
 export function validateWindowInput(
   input: unknown = {},
-  { nowMs = Date.now(), monitorIds, groups, partial = false }: WindowContext = {},
+  {
+    nowMs = Date.now(),
+    monitorIds,
+    groups,
+    partial = false,
+    allowEmptyMonitors = false,
+  }: WindowContext = {},
 ): WindowValidation {
   // 边界：调用方为对象输入（MaintenanceWindowInput / {}）；与 base 的属性读取一致。
   const source = input as Record<string, unknown>;
@@ -177,7 +192,7 @@ export function validateWindowInput(
     value.title = title.title;
   }
   if (!partial || source.scopeType !== undefined) {
-    const scope = validateScope(source, { monitorIds, groups });
+    const scope = validateScope(source, { monitorIds, groups, allowEmptyMonitors });
     errors.push(...scope.errors);
     if (scope.value) Object.assign(value, scope.value);
   }

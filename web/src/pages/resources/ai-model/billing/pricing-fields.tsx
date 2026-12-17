@@ -291,7 +291,7 @@ function ExpressionFields(props: PricingFieldsProps) {
   return (
     <FormField
       label="计费表达式"
-      hint="变量/函数见下方试算区；保存时由服务端校验语法与安全"
+      hint="变量/函数见下方试算区；units 为换算前用量"
       error={props.errors?.expression}
     >
       <textarea

@@ -1,7 +1,8 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { useQueryClient } from '@tanstack/react-query';
+import { useRef } from 'react';
 import type { UseFormReturn } from 'react-hook-form';
-import type { SettingsView } from '@/lib/contracts/generated';
+import type { SettingsResponse, SettingsView } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
 import { toast } from '@/lib/toast';
@@ -11,17 +12,37 @@ import { RETENTION_DEFAULTS, isLowerRetention, type RetentionValues } from './re
 
 export type RetentionNote = { tone: 'muted' | 'success' | 'error'; text: string } | null;
 
+export type RetentionFeedback =
+  | { kind: 'note'; tone: 'muted' | 'success' | 'error'; text: string }
+  | { kind: 'cleanup_failed'; error: string }
+  | null;
+
 interface Setters {
   form: UseFormReturn<RetentionValues>;
   setConfirmOpen: (open: boolean) => void;
   setSaving: (value: boolean) => void;
-  setNote: (note: RetentionNote) => void;
+  setFeedback: (feedback: RetentionFeedback) => void;
 }
 
 interface PersistOptions extends Setters {
   queryClient: QueryClient;
   count: number;
   days: number;
+  pendingText?: string;
+}
+
+function cleanupFeedback(saved: SettingsResponse): RetentionFeedback {
+  const cleanup = saved.data.retentionCleanup;
+  if (cleanup?.status === 'failed') {
+    return { kind: 'cleanup_failed', error: cleanup.error || '清理旧版本失败，请稍后重试' };
+  }
+  const deleted = Number(cleanup?.deleted ?? 0);
+  return {
+    kind: 'note',
+    tone: 'success',
+    text:
+      deleted > 0 ? `保存成功，清理 ${deleted} 个旧版本。` : '保存成功，没有超出保留策略的旧版本。',
+  };
 }
 
 async function persistRetention({
@@ -31,32 +52,41 @@ async function persistRetention({
   days,
   setConfirmOpen,
   setSaving,
-  setNote,
+  setFeedback,
+  pendingText,
 }: PersistOptions): Promise<void> {
   setSaving(true);
-  setNote(null);
+  setFeedback(pendingText ? { kind: 'note', tone: 'muted', text: pendingText } : null);
   try {
     const saved = await api.saveSettings({
       versionRetentionCount: count,
       versionRetentionDays: days,
     });
     applySettingsResponse(queryClient, saved);
+    const applied = saved.data.settings;
     form.reset({
-      count: String(saved.data.settings.versionRetentionCount ?? count),
-      days: String(saved.data.settings.versionRetentionDays ?? days),
+      count: String(applied.versionRetentionCount ?? count),
+      days: String(applied.versionRetentionDays ?? days),
     });
-    setNote({ tone: 'success', text: '已保存；超出新策略的旧版本将在后台清理。' });
-    toast.success('版本保留策略已保存');
     setConfirmOpen(false);
+    setFeedback(cleanupFeedback(saved));
+    toast.success('版本保留策略保存成功');
   } catch (error) {
     applyApiFieldErrors(error, form.getValues(), (path, message) =>
       form.setError(path as keyof RetentionValues, { message }),
     );
-    setNote({ tone: 'error', text: errorMessage(error) });
+    setFeedback({ kind: 'note', tone: 'error', text: errorMessage(error) });
     setConfirmOpen(false);
   } finally {
     setSaving(false);
   }
+}
+
+function currentRetention(settings: SettingsView) {
+  return {
+    count: Number(settings.versionRetentionCount ?? RETENTION_DEFAULTS.count),
+    days: Number(settings.versionRetentionDays ?? RETENTION_DEFAULTS.days),
+  };
 }
 
 export function useRetentionSave({
@@ -64,19 +94,27 @@ export function useRetentionSave({
   settings,
   setConfirmOpen,
   setSaving,
-  setNote,
+  setFeedback,
 }: Setters & { settings: SettingsView }) {
   const queryClient = useQueryClient();
-  const persist = (count: number, days: number) =>
-    persistRetention({ queryClient, form, count, days, setConfirmOpen, setSaving, setNote });
+  const savedValues = useRef(currentRetention(settings));
+  const persist = (count: number, days: number) => {
+    savedValues.current = { count, days };
+    return persistRetention({
+      queryClient,
+      form,
+      count,
+      days,
+      setConfirmOpen,
+      setSaving,
+      setFeedback,
+    });
+  };
 
   const submit = form.handleSubmit((values) => {
     const count = Number(values.count);
     const days = Number(values.days);
-    const current = {
-      count: Number(settings.versionRetentionCount ?? RETENTION_DEFAULTS.count),
-      days: Number(settings.versionRetentionDays ?? RETENTION_DEFAULTS.days),
-    };
+    const current = currentRetention(settings);
     if (count === current.count && days === current.days) {
       toast.info('保留策略未变化');
       return;
@@ -90,8 +128,22 @@ export function useRetentionSave({
 
   const resetDefaults = () => {
     form.reset({ count: String(RETENTION_DEFAULTS.count), days: String(RETENTION_DEFAULTS.days) });
-    setNote({ tone: 'muted', text: '已恢复默认值，点击保存后生效。' });
+    setFeedback({ kind: 'note', tone: 'muted', text: '恢复默认值，点击保存后生效。' });
   };
 
-  return { submit, persist, resetDefaults };
+  const retryCleanup = () => {
+    const { count, days } = savedValues.current;
+    void persistRetention({
+      queryClient,
+      form,
+      count,
+      days,
+      setConfirmOpen,
+      setSaving,
+      setFeedback,
+      pendingText: '保存成功，正在清理旧版本…',
+    });
+  };
+
+  return { submit, persist, resetDefaults, retryCleanup, savedValues };
 }

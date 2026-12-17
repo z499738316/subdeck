@@ -9,6 +9,11 @@ import type { McpToolEntry, ToolCacheService } from './cache.js';
 import type { McpCryptoService } from './crypto.js';
 import type { McpAggregationServerRow, McpRepository } from './repository.js';
 import { serializeAggregation, serializeMember, serializeServerView } from './serialize.js';
+import {
+  buildMcpAggregationSnapshot,
+  recordMcpAggregationVersion,
+} from './aggregation-version-store.js';
+import { mcpAggregationSnapshotHash } from './aggregation-version-snapshot.js';
 
 /** 工具开关请求体（三种现有形态：tools 数组 / prefs 对象 / tools 对象）。 */
 export interface ToolPrefsInput {
@@ -70,11 +75,12 @@ function collectResourceChanges(input: ToolPrefsInput, known: Map<string, McpToo
 async function getResourceToolsConfig(
   ctx: ToolsContext,
   id: unknown,
-  { refresh = false }: { refresh?: unknown } = {},
+  { refresh = false, signal = null }: { refresh?: unknown; signal?: AbortSignal | null } = {},
 ): Promise<ResourceToolsConfig> {
   const row = ctx.repo.getResourceRow(id);
   if (!row) throw new HttpError(404, 'MCP 服务器不存在', { code: 'not_found' });
-  const toolCache = await ctx.cache.ensureResourceTools(id, { force: refresh });
+  const toolCache = await ctx.cache.ensureResourceTools(id, { force: refresh, signal });
+  if (signal?.aborted) throw new HttpError(503, '请求已取消', { code: 'cancelled' });
   const prefs = new Map<string, boolean>(
     ctx.repo
       .listResourceToolPrefs(id)
@@ -171,13 +177,16 @@ function buildAggregationToolRows(
 async function getAggregationToolsConfig(
   ctx: ToolsContext,
   id: unknown,
-  { refresh = false }: { refresh?: unknown } = {},
+  { refresh = false, signal = null }: { refresh?: unknown; signal?: AbortSignal | null } = {},
 ) {
   const aggregation = ctx.repo.getAggregationRow(id);
   if (!aggregation) throw new HttpError(404, '聚合不存在', { code: 'not_found' });
   const members = ctx.repo.listMemberRows(id);
   if (refresh) {
-    for (const member of members) await ctx.cache.ensureMemberTools(id, member.id, { force: true });
+    for (const member of members) {
+      await ctx.cache.ensureMemberTools(id, member.id, { force: true, signal });
+      if (signal?.aborted) throw new HttpError(503, '请求已取消', { code: 'cancelled' });
+    }
   }
   const tools = buildAggregationToolRows(ctx, id, members, aggregationPrefMap(ctx, id));
   return {
@@ -235,6 +244,25 @@ function collectAggregationChanges(
   return changes;
 }
 
+function recordToolSnapshotChange(
+  ctx: ToolsContext,
+  id: unknown,
+  before: ReturnType<typeof buildMcpAggregationSnapshot>,
+): string {
+  const now = new Date(Number(ctx.clock())).toISOString();
+  const after = buildMcpAggregationSnapshot(ctx.repo, id);
+  const changed =
+    !before || !after || mcpAggregationSnapshotHash(before) !== mcpAggregationSnapshotHash(after);
+  if (!changed) return now;
+  ctx.repo.db
+    .prepare('UPDATE mcp_aggregations SET revision = revision + 1, updated_at = ? WHERE id = ?')
+    .run(now, Number(id));
+  recordMcpAggregationVersion({ repo: ctx.repo, clock: ctx.clock }, id, {
+    previousSnapshot: before,
+  });
+  return now;
+}
+
 function saveAggregationToolPrefs(ctx: ToolsContext, id: unknown, input: ToolPrefsInput = {}) {
   const aggregation = ctx.repo.getAggregationRow(id);
   if (!aggregation) throw new HttpError(404, '聚合不存在', { code: 'not_found' });
@@ -253,15 +281,16 @@ function saveAggregationToolPrefs(ctx: ToolsContext, id: unknown, input: ToolPre
      VALUES (?, ?, ?, ?)
      ON CONFLICT(aggregation_id, server_id, tool_name) DO UPDATE SET enabled = excluded.enabled`,
   );
-  for (const [key, enabled] of changes) {
-    const [serverId, toolName] = key.split(/:(.*)/s);
-    upsert.run(Number(id), Number(serverId), toolName, enabled ? 1 : 0);
-  }
-  return {
-    changed: changes.size,
-    aggregationId: Number(id),
-    updatedAt: new Date(Number(ctx.clock())).toISOString(),
-  };
+  const before = buildMcpAggregationSnapshot(ctx.repo, id);
+  let updatedAt = '';
+  ctx.repo.transaction(() => {
+    for (const [key, enabled] of changes) {
+      const [serverId, toolName] = key.split(/:(.*)/s);
+      upsert.run(Number(id), Number(serverId), toolName, enabled ? 1 : 0);
+    }
+    updatedAt = recordToolSnapshotChange(ctx, id, before);
+  });
+  return { changed: changes.size, aggregationId: Number(id), updatedAt };
 }
 
 export function createToolsService({

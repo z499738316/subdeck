@@ -9,7 +9,7 @@ import { PageToolbar } from '@/components/common/page-toolbar';
 import { SearchInput } from '@/components/common/search-input';
 import type { AuditLogQuery } from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
-import { errorMessage } from '@/lib/errors';
+import { ApiError, errorMessage } from '@/lib/errors';
 import { formatDateTime } from '@/lib/format';
 import { toast } from '@/lib/toast';
 import { AuditLogDetail } from './audit-log-detail';
@@ -22,11 +22,11 @@ import {
 } from './logs-labels';
 import { useAuditLogs } from './logs-queries';
 import {
-  enumParam,
   pageParam,
   pagePatch,
   stringParam,
   useLogsSearch,
+  useTabRangeCleanup,
   type LogsSearch,
 } from './logs-url';
 import { LogsPager } from './logs-pager';
@@ -150,12 +150,37 @@ function auditFilterRow({
       {typeof total === 'number' ? (
         <span className="text-meta text-muted">结果 {total} 条</span>
       ) : null}
-      <Button variant="secondary" size="sm" onClick={onExport} loading={exporting}>
+      <Button
+        variant="secondary"
+        size="sm"
+        onClick={onExport}
+        loading={exporting}
+        loadingLabel="导出中"
+        aria-label="导出 CSV"
+        data-testid="audit-export-csv"
+      >
         <Download aria-hidden className="size-4" />
         导出 CSV
       </Button>
     </PageToolbar>
   );
+}
+
+function downloadFile(file: { blob: Blob; filename: string }): void {
+  const url = URL.createObjectURL(file.blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = file.filename;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
+
+function showExportError(err: unknown): void {
+  if (err instanceof ApiError && err.status === 429) {
+    toast.error(`导出过于频繁，请 ${err.retryAfterSeconds || 60} 秒后再试`);
+  } else {
+    toast.error(errorMessage(err));
+  }
 }
 
 function useAuditExport(range: AuditRange, q: string) {
@@ -164,14 +189,12 @@ function useAuditExport(range: AuditRange, q: string) {
     setExporting(true);
     try {
       const file = await api.auditExport({ range, q: q || undefined });
-      const url = URL.createObjectURL(file.blob);
-      const anchor = document.createElement('a');
-      anchor.href = url;
-      anchor.download = file.filename;
-      anchor.click();
-      URL.revokeObjectURL(url);
+      downloadFile(file);
+      if (file.meta?.truncated === true) {
+        toast.warn('导出达到 10,000 行上限，文件只含前 10,000 行');
+      }
     } catch (err) {
-      toast.error(errorMessage(err));
+      showExportError(err);
     } finally {
       setExporting(false);
     }
@@ -181,14 +204,15 @@ function useAuditExport(range: AuditRange, q: string) {
 
 export function AuditLogsTab() {
   const { params, patch } = useLogsSearch();
-  const range = enumParam(params, 'range', AUDIT_RANGES, '7d');
+  const cleanup = useTabRangeCleanup('audit', params, patch);
+  const range = (cleanup.range ?? '7d') as AuditRange;
   const q = stringParam(params, 'auditQ');
-  const page = pageParam(params);
+  const page = cleanup.invalid ? 1 : pageParam(params);
   const [selected, setSelected] = React.useState<AuditLog | null>(null);
   const { exporting, onExport } = useAuditExport(range, q);
 
   const queryParams: AuditLogQuery = { range, q: q || undefined, page, pageSize: 50 };
-  const query = useAuditLogs(queryParams);
+  const query = useAuditLogs(queryParams, cleanup.owned);
   const data = query.data;
 
   return (

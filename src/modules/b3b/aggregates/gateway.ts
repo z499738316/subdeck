@@ -14,12 +14,23 @@ interface GatewayCollection {
 interface GatewayContext {
   client: SubstoreClient;
   synced: Map<string, string>;
-  inflight: Map<string, Promise<string>>;
+  revisions: Map<string, number>;
+  queues: Map<string, Promise<void>>;
+}
+
+interface EnsureCollectionOptions {
+  displayName?: unknown;
+  force?: boolean;
+  revision?: unknown;
+  readCurrentRevision?: (() => unknown) | null;
 }
 
 export function collectionName(aggregateId: unknown): string {
   const id = Number(aggregateId);
-  return Number.isInteger(id) && id > 0 ? `__subdeck_agg_${id}` : '__subdeck_preview';
+  if (!Number.isInteger(id) || id <= 0) {
+    throw new HttpError(400, '聚合 ID 无效', { code: 'validation_failed' });
+  }
+  return `__subdeck_agg_${id}`;
 }
 
 function readName(name: unknown): string {
@@ -56,10 +67,11 @@ async function updateCollection(
   ctx: GatewayContext,
   name: string,
   subscriptions: string[],
+  displayName: string,
 ): Promise<void> {
   await ctx.client.requestJson(
     `/api/collection/${encodeURIComponent(name)}`,
-    { method: 'PATCH', body: { subscriptions } },
+    { method: 'PATCH', body: { subscriptions, ...(displayName ? { displayName } : {}) } },
     '组合订阅',
   );
 }
@@ -90,61 +102,122 @@ async function syncCollection(
   ctx: GatewayContext,
   key: string,
   names: string[],
-  displayName: unknown,
+  displayName: string,
 ): Promise<void> {
   const collections = await listCollections(ctx);
   const existing = collections.find((item) => item.name === key);
   if (!existing) {
     try {
-      await createCollection(ctx, key, String(displayName || '').slice(0, 200), names);
+      await createCollection(ctx, key, displayName, names);
     } catch (err) {
       const error = err as { status?: unknown } | null | undefined;
       if (error?.status !== 409) throw err;
-      await updateCollection(ctx, key, names);
+      await updateCollection(ctx, key, names, displayName);
     }
     return;
   }
   const current = existing.subscriptions;
-  const same =
+  const sameMembers =
     current.length === names.length && current.every((value, index) => value === names[index]);
-  if (!same) await updateCollection(ctx, key, names);
+  const sameDisplay = !displayName || existing.displayName === displayName;
+  if (!sameMembers || !sameDisplay) {
+    await updateCollection(ctx, key, names, displayName);
+  }
+}
+
+function enqueueFor(ctx: GatewayContext, key: string, task: () => Promise<void>): Promise<void> {
+  const previous = ctx.queues.get(key) || Promise.resolve();
+  const run = previous.catch(() => undefined).then(task);
+  const tail = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  ctx.queues.set(key, tail);
+  const cleanup = () => {
+    if (ctx.queues.get(key) === tail) ctx.queues.delete(key);
+  };
+  void tail.then(cleanup, cleanup);
+  return run;
+}
+
+function revisionOf(value: unknown): number | undefined {
+  if (value === undefined || value === null || value === '') return undefined;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? Math.floor(number) : undefined;
 }
 
 async function ensureAggregateCollection(
   ctx: GatewayContext,
   name: unknown,
   subscriptions: unknown,
-  { displayName = '', force = false }: { displayName?: unknown; force?: boolean } = {},
+  {
+    displayName = '',
+    force = false,
+    revision: rawRevision,
+    readCurrentRevision,
+  }: EnsureCollectionOptions = {},
 ): Promise<string> {
   const key = readName(name);
   const names = normalizeMemberNames(subscriptions);
-  const signature = JSON.stringify(names);
+  const display = String(displayName || '').slice(0, 200);
+  const signature = JSON.stringify({ subscriptions: names, displayName: display });
+  const revision = revisionOf(rawRevision);
+  const noteRevision = (value: number | undefined): void => {
+    if (value === undefined) return;
+    const current = ctx.revisions.get(key);
+    if (current === undefined || value > current) ctx.revisions.set(key, value);
+  };
+  const isStale = (): boolean => {
+    if (revision === undefined) return false;
+    const latest = ctx.revisions.get(key);
+    if (latest !== undefined && latest > revision) return true;
+    if (typeof readCurrentRevision !== 'function') return false;
+    try {
+      const current = revisionOf(readCurrentRevision());
+      if (current === undefined) return false;
+      noteRevision(current);
+      return current > revision;
+    } catch {
+      return false;
+    }
+  };
+  if (revision !== undefined) noteRevision(revision);
+  if (isStale()) return key;
   if (!force && ctx.synced.get(key) === signature) return key;
-  const pending = ctx.inflight.get(key);
-  if (pending) return pending;
-  const task: Promise<string> = (async () => {
-    await syncCollection(ctx, key, names, displayName);
-    ctx.synced.set(key, signature);
-    return key;
-  })().finally(() => ctx.inflight.delete(key));
-  ctx.inflight.set(key, task);
-  return task;
+  await enqueueFor(ctx, key, async () => {
+    if (isStale()) return;
+    if (!force && ctx.synced.get(key) === signature) return;
+    try {
+      await syncCollection(ctx, key, names, display);
+      // 同步期间若有更新的保存/公开快照代际，不得把旧签名写回 synced。
+      if (!isStale()) {
+        ctx.synced.set(key, signature);
+        if (revision !== undefined) noteRevision(revision);
+      }
+    } catch (err) {
+      ctx.synced.delete(key);
+      throw err;
+    }
+  });
+  return key;
 }
 
 async function deleteAggregateCollection(ctx: GatewayContext, name: unknown): Promise<void> {
   const key = String(name || '').trim();
   if (!key) return;
-  ctx.synced.delete(key);
-  try {
-    await ctx.client.requestJson(
-      `/api/collection/${encodeURIComponent(key)}`,
-      { method: 'DELETE' },
-      '组合订阅',
-    );
-  } catch (err) {
-    const error = err as { status?: unknown } | null | undefined;
-    if (error?.status !== 404) throw err;
-  }
+  await enqueueFor(ctx, key, async () => {
+    ctx.synced.delete(key);
+    try {
+      await ctx.client.requestJson(
+        `/api/collection/${encodeURIComponent(key)}`,
+        { method: 'DELETE' },
+        '组合订阅',
+      );
+    } catch (err) {
+      const error = err as { status?: unknown } | null | undefined;
+      if (error?.status !== 404) throw err;
+    }
+  });
 }
 
 function parseProxyLine(line: string): UpstreamRecord | null {
@@ -200,17 +273,18 @@ async function fetchCollectionProxies(
 }
 
 export function createSubstoreGateway(client: SubstoreClient) {
-  const ctx: GatewayContext = { client, synced: new Map(), inflight: new Map() };
+  const ctx: GatewayContext = {
+    client,
+    synced: new Map(),
+    revisions: new Map(),
+    queues: new Map(),
+  };
   return {
     configured: client.configured,
     aggregateCollectionName: collectionName,
     listCollections: () => listCollections(ctx),
     ensureAggregateCollection: (
-      ...args: [
-        name: unknown,
-        subscriptions: unknown,
-        options?: { displayName?: unknown; force?: boolean },
-      ]
+      ...args: [name: unknown, subscriptions: unknown, options?: EnsureCollectionOptions]
     ) => ensureAggregateCollection(ctx, ...args),
     deleteAggregateCollection: (...args: [name: unknown]) =>
       deleteAggregateCollection(ctx, ...args),

@@ -372,7 +372,7 @@ test('AC-06/07 认证：未通告机制不发送凭据；535/534 固定 auth 文
   }
 });
 
-test('AC-08 连接拒绝与 DNS 解析失败：固定类别与文案，不抛异常、不重试', async () => {
+test('AC-08 连接拒绝与 DNS 解析失败：单次调用固定类别与文案、不抛异常（重试由 dispatcher 负责）', async () => {
   const stub: SmtpStub = await startSmtpStub();
   const port = stub.port;
   await stub.close();
@@ -745,7 +745,7 @@ test('AC-13 返回值恒为 {ok,kind,status,message}；成功结构与失败类�
   }
 });
 
-test('AC-14/15 静态约束：不关闭证书校验、不启用 logger/debug、无 proxy/pool/重试', () => {
+test('AC-14/15 静态约束：不关闭证书校验、不启用 logger/debug、无 proxy/pool/nodemailer 内置重试', () => {
   const source = fs.readFileSync(
     path.join(ROOT, 'src/modules/notifications/delivery/smtp.ts'),
     'utf8',
@@ -754,7 +754,7 @@ test('AC-14/15 静态约束：不关闭证书校验、不启用 logger/debug、�
   assert.doesNotMatch(source, /\b(?:logger|debug)\s*:/, '不得启用 nodemailer logger/debug');
   assert.doesNotMatch(source, /\bconsole\./, '不得打印错误对象/凭据');
   assert.doesNotMatch(source, /\b(?:pool|proxy)\s*:/, '不得启用 pool/proxy');
-  assert.doesNotMatch(source, /retry/i, '不新增重试');
+  assert.doesNotMatch(source, /\bretry\s*:/i, '不得启用 nodemailer 内置重试选项');
 });
 
 test('AC-15 选项契约：secure/requireTLS/auth/SNI/超时', () => {

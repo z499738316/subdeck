@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 const (
@@ -26,19 +28,68 @@ type Config struct {
 }
 
 // LoadConfig 读取并校验配置文件；支持 JSON 与 key=value 两种格式。
+// 配置文件必须由 root 所有、权限严格 0600、是普通文件且不是符号链接。
 func LoadConfig(path string) (*Config, error) {
-	info, err := os.Stat(path)
+	return loadConfig(path, 0)
+}
+
+// loadConfig 是 LoadConfig 的内部实现；requiredOwnerUID 仅用于单测注入属主期望，
+// 生产入口 LoadConfig 始终要求 root(uid 0)。
+func loadConfig(path string, requiredOwnerUID uint32) (*Config, error) {
+	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, errors.New("配置文件不存在或不可读")
+	}
+	if err := validateConfigFileInfo(info, requiredOwnerUID); err != nil {
+		return nil, err
 	}
 	if info.Size() > maxConfigBytes {
 		return nil, errors.New("配置文件过大")
 	}
-	data, err := os.ReadFile(path)
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, errors.New("配置文件不安全：不允许符号链接")
+		}
+		return nil, errors.New("配置文件不可读")
+	}
+	defer file.Close()
+	opened, err := file.Stat()
 	if err != nil {
 		return nil, errors.New("配置文件不可读")
 	}
+	if err := validateConfigFileInfo(opened, requiredOwnerUID); err != nil {
+		return nil, err
+	}
+	if opened.Size() > maxConfigBytes {
+		return nil, errors.New("配置文件过大")
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxConfigBytes+1))
+	if err != nil {
+		return nil, errors.New("配置文件不可读")
+	}
+	if len(data) > maxConfigBytes {
+		return nil, errors.New("配置文件过大")
+	}
 	return ParseConfig(data)
+}
+
+func validateConfigFileInfo(info os.FileInfo, requiredOwnerUID uint32) error {
+	mode := info.Mode()
+	if mode&os.ModeSymlink != 0 {
+		return errors.New("配置文件不安全：不允许符号链接")
+	}
+	if !mode.IsRegular() {
+		return errors.New("配置文件必须是普通文件")
+	}
+	if mode.Perm() != 0o600 || mode&(os.ModeSetuid|os.ModeSetgid|os.ModeSticky) != 0 {
+		return errors.New("配置文件权限不安全：必须为 0600")
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != requiredOwnerUID {
+		return errors.New("配置文件属主不安全：必须为 root")
+	}
+	return nil
 }
 
 // ParseConfig 解析配置内容（供单测直接注入）。
@@ -194,8 +245,8 @@ func validateBaseURL(value string) error {
 	if err != nil {
 		return errors.New("base 不是合法 URL")
 	}
-	if parsed.Scheme != "http" && parsed.Scheme != "https" {
-		return errors.New("base 只支持 http/https")
+	if parsed.Scheme != "https" {
+		return errors.New("base 只支持 https")
 	}
 	if parsed.Host == "" || parsed.User != nil {
 		return errors.New("base 缺少 host 或含 userinfo")

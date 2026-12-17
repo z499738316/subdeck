@@ -61,7 +61,6 @@ export function makeChannel(
     type: 'webhook',
     typeLabel: 'Webhook',
     enabled: true,
-    legacy: false,
     sendable: true,
     events: ['source_sync_failed'],
     hasSecret: true,

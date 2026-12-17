@@ -72,6 +72,7 @@ export interface ProfileAggregateRow {
   kind?: string;
   config?: ProfileAggregateConfig;
   enabled?: unknown;
+  expiresAt?: string | null;
   accessToken?: string;
 }
 
@@ -99,7 +100,8 @@ export interface ProfileContentDeps extends ProfileNormalizeDeps {
   subscriptionLinkInfo(
     name: string,
     options?: { create?: boolean },
-  ): { publicPath: string; accessToken?: string };
+  ): { publicPath: string; accessToken?: string } | null;
+  subscriptionExists?: (name: string) => boolean;
 }
 
 export interface ProfilePortSetting {

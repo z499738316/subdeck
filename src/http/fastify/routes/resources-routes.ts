@@ -95,7 +95,11 @@ interface ResourceServiceLike {
     conflict?: unknown;
     currentRevision?: unknown;
   }>;
-  list(query: Record<string, unknown>): { items: unknown[]; pagination: unknown };
+  list(query: Record<string, unknown>): {
+    items: unknown[];
+    pagination: unknown;
+    meta?: unknown;
+  };
   validation(query: Record<string, unknown>): {
     items: unknown[];
     pagination: unknown;
@@ -149,7 +153,6 @@ interface ResourceServiceLike {
     channels: unknown[];
   }>;
   revealKey(id: number): unknown;
-  budget(id: number): unknown;
   listKeys(id: number): unknown;
   createKey(id: number, body: Record<string, unknown>): UpstreamKeyLike;
   orderKeys(id: number, ids: unknown): { count?: unknown };
@@ -355,7 +358,7 @@ async function handleSync(context: RouteContext, request: RouteRequest, reply: R
 
 function handleList(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = context.b3b.resources.list(request.query || {});
-  return sendList(reply, result.items, result.pagination);
+  return sendList(reply, result.items, result.pagination, result.meta);
 }
 
 function handleValidation(context: RouteContext, request: RouteRequest, reply: RouteReply) {

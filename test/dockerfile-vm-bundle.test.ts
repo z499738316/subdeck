@@ -227,6 +227,7 @@ test('基础镜像版本同步脚本只更新 Docker 相关引用', () => {
   try {
     const files = [
       'Dockerfile',
+      '.node-version',
       'THIRD_PARTY_NOTICES.md',
       'docker-vm-start.sh',
       'docs/architecture.md',
@@ -266,6 +267,7 @@ test('基础镜像版本同步脚本只更新 Docker 相关引用', () => {
       fs.readFileSync(path.join(dir, 'docs', 'usage.md'), 'utf8'),
       /VictoriaMetrics（`v9\.9\.9`/,
     );
+    assert.equal(fs.readFileSync(path.join(dir, '.node-version'), 'utf8'), '99.1.0\n');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

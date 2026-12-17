@@ -1,8 +1,8 @@
 import { useMemo, type ReactNode } from 'react';
 import type { MonitorChartPoint } from '../monitor-types';
-import { ChartBody } from '@/components/common/chart-body';
+import { LazyChartBody } from '@/components/common/lazy-chart-body';
 import { ChartDataTable } from '@/components/common/chart-data-table';
-import type { ChartSeries } from '@/components/common/chart-panel';
+import type { ChartSeries } from '@/components/common/chart-types';
 import {
   bucketResponsePoints,
   responseChartAriaLabel,
@@ -75,13 +75,14 @@ function ResponseChartContent({
       <p className="mb-1 text-meta text-muted" data-testid="monitor-chart-summary">
         {responseSummaryText(summary)}
       </p>
-      <div
-        role="img"
-        aria-label={ariaLabel}
-        className="msv-chart"
-        data-testid="monitor-detail-chart"
-      >
-        <ChartBody data={responseChartRows(buckets)} series={SERIES} type="line" xKey={X_KEY} />
+      <div className="msv-chart" data-testid="monitor-detail-chart">
+        <LazyChartBody
+          data={responseChartRows(buckets)}
+          series={SERIES}
+          type="line"
+          xKey={X_KEY}
+          ariaLabel={ariaLabel}
+        />
       </div>
       <ChartDataTable data={responseTableRows(buckets)} series={SERIES} xKey={X_KEY} />
     </>

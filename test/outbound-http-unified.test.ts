@@ -101,7 +101,7 @@ test('私网/fake-IP 判定单一事实来源：统一入口复用 net-guard，�
   }
 });
 
-test('扫描集合覆盖 src/shared 顶层 25 + protocol 18 + holidays 4 + pricing 9 个 .ts（批次 2/3a/3b 不得只扫 .js）', () => {
+test('扫描集合覆盖 src/shared 顶层 34 + protocol 18 + holidays 4 + pricing 9 个 .ts（批次 2/3a/3b 不得只扫 .js）', () => {
   const scanned = new Set(
     runtimeFiles().map((file) => path.relative(ROOT, file).split(path.sep).join('/')),
   );
@@ -109,7 +109,7 @@ test('扫描集合覆盖 src/shared 顶层 25 + protocol 18 + holidays 4 + prici
     .readdirSync(path.join(ROOT, 'src/shared'))
     .filter((name) => name.endsWith('.ts'))
     .sort();
-  assert.equal(sharedTs.length, 25, 'src/shared 顶层必须 25 个 .ts');
+  assert.equal(sharedTs.length, 34, 'src/shared 顶层必须 34 个 .ts');
   for (const name of sharedTs) {
     assert.ok(scanned.has(`src/shared/${name}`), `src/shared/${name} 必须进入出站扫描集合`);
   }
@@ -141,12 +141,12 @@ test('扫描集合覆盖 src/shared 顶层 25 + protocol 18 + holidays 4 + prici
       );
     }
   }
-  // 批次 3c：ai 顶层 6 个 .ts 必须全部进入出站扫描集合（6 文件零外呼）。
+  // 批次 3c：ai 顶层 6 个 .ts 必须全部进入出站扫描集合（8 文件零外呼）。
   const aiTopLevelTs = fs
     .readdirSync(path.join(ROOT, 'src/shared/ai'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(aiTopLevelTs.length, 6, 'src/shared/ai 顶层必须 6 个 .ts');
+  assert.equal(aiTopLevelTs.length, 9, 'src/shared/ai 顶层必须 9 个 .ts');
   for (const name of aiTopLevelTs) {
     assert.ok(scanned.has(`src/shared/ai/${name}`), `src/shared/ai/${name} 必须进入出站扫描集合`);
   }
@@ -241,21 +241,21 @@ function assertContractsScanned(scanned: Set<string>) {
 }
 
 function assertModules4aScanned(scanned: Set<string>) {
-  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h：523 个 modules .ts 必须全部进入出站扫描集合（仅统一出站，不裸 fetch）。
+  // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h：533 个 modules .ts 必须全部进入出站扫描集合（仅统一出站，不裸 fetch）。
   for (const [dir, expected] of [
     ['auth', 10],
     ['settings', 9],
     ['audit-detail', 6],
-    ['logs', 13],
+    ['logs', 14],
     ['profile', 14],
     ['holidays', 14],
-    ['b4', 20],
-    ['b3b', 123],
-    ['b3c', 51],
+    ['b4', 21],
+    ['b3b', 132],
+    ['b3c', 53],
     ['b5a', 10],
-    ['b5b/mcp', 47],
-    ['b6a', 22],
-    ['ai-gateway', 62],
+    ['b5b/mcp', 52],
+    ['b6a', 24],
+    ['ai-gateway', 65],
     ['ai-assistant', 8],
     ['ai-tools', 42],
     ['backup', 18],

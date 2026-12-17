@@ -6,8 +6,11 @@
  * 绑定默认实例；3.0 路由用 initDb 连接 + 1–200/空 totalPages=1/requestId。
  */
 import type { PlatformDatabase } from '../../../types/db.js';
+import { HttpError } from '../../../infra/errors.js';
 import { parseDetail } from '../../../infra/access-log-detail.js';
-import { accessFilters } from './filters.js';
+import { withoutAttributionDetail } from '../../../shared/ai/attribution-codec.js';
+import { ACCESS_LOG_RANGES, accessFilters, rangeDays } from './filters.js';
+import { normalizeRange } from '../traffic-stats/window.js';
 
 type AccessFilters = ReturnType<typeof accessFilters>;
 
@@ -72,6 +75,7 @@ interface AccessLogItem {
   channelName: string;
   accessKeyId: number | null;
   accessKeyName: string;
+  accessKeyMask: string;
   detail: Record<string, unknown>;
   requestId?: string;
 }
@@ -115,6 +119,9 @@ interface AccessQueryOptions {
   resourceSlug?: unknown;
   channel?: unknown;
   accessKeyId?: unknown;
+  retried?: unknown;
+  failover?: unknown;
+  errorCategory?: unknown;
   now?: number;
 }
 
@@ -209,10 +216,33 @@ function mapAccessRow(
       ? Number(detail.access_key_id)
       : null,
     accessKeyName: String(detail?.access_key_name || ''),
-    detail,
+    accessKeyMask: String(detail?.access_key_mask || ''),
+    detail: withoutAttributionDetail(detail),
   };
   if (includeRequestId) item.requestId = String(row.request_id || '');
   return item;
+}
+
+/*
+ * 查询范围不得超过当前日志保留期：读设置后立即拒绝（不进入 SQL），
+ * 错误码/文案与前端错误态一致；保留期非法时回落默认 90 天。
+ */
+function assertRangeWithinRetention(range: unknown, readRetentionDays?: () => number): void {
+  if (typeof readRetentionDays !== 'function') return;
+  const normalized = normalizeRange(range, ACCESS_LOG_RANGES, '7d');
+  const days = rangeDays(normalized);
+  if (days === null) return;
+  const rawRetention = Number(readRetentionDays());
+  const retentionDays =
+    Number.isSafeInteger(rawRetention) && rawRetention >= 1 && rawRetention <= 365
+      ? rawRetention
+      : 90;
+  if (days <= retentionDays) return;
+  const message = `查询范围超过当前保留期（${retentionDays} 天）；改选较小范围，或到「日志设置」调整保留期。`;
+  throw new HttpError(422, message, {
+    code: 'invalid_range',
+    fieldErrors: [{ path: 'query.range', message }],
+  });
 }
 
 function buildAccessPage(deps: AccessQueryDeps, options: AccessQueryOptions): AccessPage {
@@ -229,9 +259,13 @@ function buildAccessPage(deps: AccessQueryDeps, options: AccessQueryOptions): Ac
     resourceSlug = '',
     channel = '',
     accessKeyId = '',
+    retried,
+    failover,
+    errorCategory,
     now = Date.now(),
   } = options;
   const { db, pageSizeMin = 10, pageSizeMax = 100, emptyTotalPages = 0 } = deps;
+  assertRangeWithinRetention(range, deps.readRetentionDays);
   const filters = accessFilters({
     range,
     kind,
@@ -243,6 +277,9 @@ function buildAccessPage(deps: AccessQueryDeps, options: AccessQueryOptions): Ac
     resourceSlug,
     channel,
     accessKeyId,
+    retried,
+    failover,
+    errorCategory,
     db,
     now,
   });

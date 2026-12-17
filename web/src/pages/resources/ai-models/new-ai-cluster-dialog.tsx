@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { useForm, type UseFormReturn } from 'react-hook-form';
+import { Controller, useForm, type UseFormReturn } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
@@ -30,6 +30,7 @@ import {
   newResourceSchema,
   type NewResourceValues,
 } from '../list/new-resource-schema';
+import { ThinkingPolicyField } from '../ai-cluster/thinking-policy-field';
 const FORM_ID = 'new-ai-cluster-form';
 const SECTION_TITLE = 'border-b border-border-soft pb-1.5 text-label font-semibold text-text';
 const AUTH_CHOICES = [
@@ -77,6 +78,25 @@ function AuthAndKeyFields({ form }: { form: UseFormReturn<NewResourceValues> }) 
         </div>
       )}
     </>
+  );
+}
+function NewThinkingPolicyField({ form }: { form: UseFormReturn<NewResourceValues> }) {
+  const error = form.formState.errors.thinkingPolicy?.message;
+  return (
+    <Controller
+      control={form.control}
+      name="thinkingPolicy"
+      render={({ field }) => (
+        <ThinkingPolicyField
+          id="new-cluster-thinking-policy"
+          value={field.value}
+          onChange={field.onChange}
+          onBlur={field.onBlur}
+          error={error}
+          testId="field-cluster-thinkingPolicy"
+        />
+      )}
+    />
   );
 }
 function EnabledField({
@@ -136,15 +156,17 @@ function ConnectionSection({
         />
       </FormField>
       <AuthAndKeyFields form={form} />
+      <NewThinkingPolicyField form={form} />
       <EnabledField enabled={enabled} onEnabledChange={onEnabledChange} />
     </section>
   );
 }
-type ServerFieldKey = 'name' | 'baseUrl' | 'apiKey';
+type ServerFieldKey = 'name' | 'baseUrl' | 'apiKey' | 'thinkingPolicy';
 function mapServerField(field: string): ServerFieldKey | null {
   const key = field.toLowerCase();
   if (key === 'name' || key === 'slug') return 'name';
   if (key.includes('baseurl')) return 'baseUrl';
+  if (key.includes('thinkingpolicy')) return 'thinkingPolicy';
   return key.includes('apikey') ? 'apiKey' : null;
 }
 function applyServerError(err: unknown, form: UseFormReturn<NewResourceValues>): string {

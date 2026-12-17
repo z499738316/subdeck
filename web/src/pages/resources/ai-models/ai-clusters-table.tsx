@@ -29,6 +29,7 @@ import { DataTable } from '@/components/common/data-table';
 import type { dataTableFeatures } from '@/components/common/data-table-features';
 import type { ResourceSummary } from '@/lib/contracts/generated';
 import { clusterBaseHost, clusterModelStats } from '@/lib/ai-cluster';
+import { ttsNeedsProviderReconfig } from '../ai-model/tts-reconfig';
 import type { ResourceCardHandlers } from '../list/resource-card';
 import type { ResourceView } from '../list/constants';
 import { updatedText } from '../list/resource-stats';
@@ -79,7 +80,7 @@ export function ClusterViewToggle({
 function clusterNameColumn(): ClusterColumn {
   return {
     header: '名称',
-    meta: { mobileLabel: '名称', className: 'w-[26%]', skeleton: 'two-line' },
+    meta: { mobileLabel: '名称', className: 'w-[24%]', skeleton: 'two-line' },
     cell: ({ row }) => {
       const host = clusterBaseHost(row.original.ai);
       return (
@@ -107,7 +108,7 @@ function clusterNameColumn(): ClusterColumn {
 function modelsColumn(): ClusterColumn {
   return {
     header: '模型',
-    meta: { mobileLabel: '模型', className: 'w-[24%]', skeleton: 'two-line' },
+    meta: { mobileLabel: '模型', className: 'w-[21%]', skeleton: 'two-line' },
     cell: ({ row }) => {
       const stats = clusterModelStats(row.original.ai);
       return (
@@ -128,7 +129,7 @@ function modelsColumn(): ClusterColumn {
 function keyColumn(): ClusterColumn {
   return {
     header: '密钥',
-    meta: { mobileLabel: '密钥', className: 'w-[13%]', skeleton: 'line', skeletonWidth: 'w-16' },
+    meta: { mobileLabel: '密钥', className: 'w-[12%]', skeleton: 'line', skeletonWidth: 'w-16' },
     cell: ({ row }) => (
       <span className="flex h-5 items-center">
         <ClusterKeyBadge ai={row.original.ai} />
@@ -140,9 +141,19 @@ function keyColumn(): ClusterColumn {
 function statusColumn(): ClusterColumn {
   return {
     header: '状态',
-    meta: { mobileLabel: '状态', className: 'w-[14%]', skeleton: 'line', skeletonWidth: 'w-20' },
+    meta: { mobileLabel: '状态', className: 'w-[22%]', skeleton: 'line', skeletonWidth: 'w-20' },
     cell: ({ row }) => {
       const stats = clusterModelStats(row.original.ai);
+      const needsReconfig = ttsNeedsProviderReconfig(row.original.ai).needsReconfig;
+      if (needsReconfig) {
+        return (
+          <div className="flex h-5 min-w-0 items-center">
+            <StatusChip tone="warn" className="shrink-0" title="打开模型编辑器配置 TTS 上游供应商">
+              {row.original.enabled ? '启用' : '停用'} · 需重新配置 provider
+            </StatusChip>
+          </div>
+        );
+      }
       return (
         <div className="flex h-5 min-w-0 items-center gap-1.5">
           <StatusChip tone={row.original.enabled ? 'success' : 'neutral'}>
@@ -163,7 +174,7 @@ function updatedColumn(): ClusterColumn {
     meta: {
       mobileLabel: '更新',
       align: 'right',
-      className: 'w-[11%]',
+      className: 'w-[10%]',
       skeleton: 'line',
       skeletonWidth: 'w-16',
     },
@@ -217,7 +228,7 @@ function ClusterRowMenu({
 function actionsColumn(handlers: ResourceCardHandlers): ClusterColumn {
   return {
     header: '操作',
-    meta: { mobileLabel: '操作', align: 'right', className: 'w-[12%]', skeleton: 'actions' },
+    meta: { mobileLabel: '操作', align: 'right', className: 'w-[11%]', skeleton: 'actions' },
     cell: ({ row }) => (
       <div className="flex items-center justify-end gap-1">
         <CardIconAction

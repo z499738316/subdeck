@@ -23,10 +23,11 @@ import { ProfileRulesSection, ProfileSubscriptionsSection } from './profile-list
 import { ruleOptions } from './profile-list-model';
 import { ProfileGroupsSection } from './profile-groups-section';
 import { ProfilePreviewSection } from './profile-preview-section';
-import { ProfileVersionDialog } from './profile-version-dialog';
+import { AggregateVersionDialog } from './aggregate-version-dialog';
 import { Alert, InlineNote } from './ui-bits';
 import type { ProfileDraft } from './profile-editor-state';
 import { useAggregateLinkCopy } from './use-aggregate-link-copy';
+import { aggregateCopyDisabledReason, aggregateHasEnabledKey } from './aggregate-token';
 
 function profileHeaderActions({
   copy,
@@ -43,9 +44,9 @@ function profileHeaderActions({
 }) {
   return (
     <>
-      <Button variant="ghost" size="sm" onClick={onHistory}>
+      <Button variant="ghost" size="sm" onClick={onHistory} data-testid="action-open-versions">
         <History aria-hidden className="size-4" />
-        历史
+        版本历史
       </Button>
       <ProtectedCopyButton
         copy={copy}
@@ -82,7 +83,10 @@ export function ProfileEditorHeader({
   onSave: () => void;
 }) {
   const back = useEditorBack('/aggregates?kind=profile');
-  const copy = useAggregateLinkCopy(aggregate);
+  const copy = useAggregateLinkCopy(aggregate, {
+    disabledReason: aggregateCopyDisabledReason(aggregate),
+    protected: aggregateHasEnabledKey(aggregate),
+  });
   return (
     <PageHeader
       title={
@@ -135,17 +139,11 @@ function profileConfigSection(options: {
   subscriptionNames: string[];
   onConfig: (config: ProfileConfig) => void;
   onDownload: () => void;
+  downloading?: boolean;
 }) {
-  const {
-    section,
-    config,
-    aggregate,
-    resources,
-    aggregates,
-    subscriptionNames,
-    onConfig,
-    onDownload,
-  } = options;
+  const { section, config, aggregate, resources, aggregates, subscriptionNames, onConfig } =
+    options;
+  const { onDownload, downloading = false } = options;
   if (section === 'subscriptions') {
     return (
       <ProfileSubscriptionsSection
@@ -180,7 +178,14 @@ function profileConfigSection(options: {
       <ProfileFinalSection config={config} onChange={(final) => onConfig({ ...config, final })} />
     );
   }
-  return <ProfilePreviewSection aggregate={aggregate} active onDownload={onDownload} />;
+  return (
+    <ProfilePreviewSection
+      aggregate={aggregate}
+      active
+      downloading={downloading}
+      onDownload={onDownload}
+    />
+  );
 }
 
 function ProfileSectionContent({
@@ -193,6 +198,7 @@ function ProfileSectionContent({
   onDraft,
   onConfig,
   onDownload,
+  downloading = false,
 }: {
   section: ProfileSection;
   aggregate: Aggregate;
@@ -203,6 +209,7 @@ function ProfileSectionContent({
   onDraft: (next: Partial<ProfileDraft>) => void;
   onConfig: (config: ProfileConfig) => void;
   onDownload: () => void;
+  downloading?: boolean;
 }) {
   const config = draft.config;
   if (section === 'base') {
@@ -225,6 +232,7 @@ function ProfileSectionContent({
     subscriptionNames,
     onConfig,
     onDownload,
+    downloading,
   });
 }
 
@@ -253,6 +261,7 @@ export function ProfileEditorGrid({
   onDraft,
   onConfig,
   onDownload,
+  downloading = false,
 }: {
   section: ProfileSection;
   onSectionChange: (section: ProfileSection) => void;
@@ -264,6 +273,7 @@ export function ProfileEditorGrid({
   onDraft: (next: Partial<ProfileDraft>) => void;
   onConfig: (config: ProfileConfig) => void;
   onDownload: () => void;
+  downloading?: boolean;
 }) {
   const stats = profileStats(draft.config);
   return (
@@ -287,6 +297,7 @@ export function ProfileEditorGrid({
           onDraft={onDraft}
           onConfig={onConfig}
           onDownload={onDownload}
+          downloading={downloading}
         />
         {section === 'subscriptions' ? (
           <div className="mt-3">
@@ -363,23 +374,29 @@ function profileHistoryLayers({
   aggregate,
   historyOpen,
   onHistoryOpenChange,
+  draftDirty,
   onRestored,
 }: {
   aggregate: AggregateDetail;
   historyOpen: boolean;
   onHistoryOpenChange: (open: boolean) => void;
+  draftDirty?: boolean;
   onRestored: () => void;
 }) {
   return (
-    <>
-      <ProfileVersionDialog
-        open={historyOpen}
-        onOpenChange={onHistoryOpenChange}
-        aggregateId={aggregate.id}
-        revision={aggregate.revision}
-        onRestored={onRestored}
-      />
-    </>
+    <AggregateVersionDialog
+      open={historyOpen}
+      onOpenChange={onHistoryOpenChange}
+      scope="aggregate"
+      target={{
+        id: aggregate.id,
+        name: aggregate.name,
+        revision: aggregate.revision,
+        kind: aggregate.kind,
+      }}
+      draftDirty={draftDirty}
+      onRestored={onRestored}
+    />
   );
 }
 
@@ -430,6 +447,7 @@ export function ProfileEditorDialogs({
   aggregate,
   historyOpen,
   onHistoryOpenChange,
+  draftDirty,
   downloadOpen,
   onDownloadOpenChange,
   conflictOpen,
@@ -443,6 +461,7 @@ export function ProfileEditorDialogs({
   aggregate: AggregateDetail;
   historyOpen: boolean;
   onHistoryOpenChange: (open: boolean) => void;
+  draftDirty?: boolean;
   downloadOpen: boolean;
   onDownloadOpenChange: (open: boolean) => void;
   conflictOpen: boolean;
@@ -459,6 +478,7 @@ export function ProfileEditorDialogs({
         aggregate,
         historyOpen,
         onHistoryOpenChange,
+        draftDirty,
         onRestored,
       })}
       {profileConfirmLayers({

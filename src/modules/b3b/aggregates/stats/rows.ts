@@ -12,6 +12,7 @@ import {
   normalizeTarget,
   resolveAggregateTargets,
 } from '../../../../shared/ai/aggregate-targets.js';
+import { normalizeSubscriptionNames } from '../../subscription-id.js';
 import type { AggregateRow } from '../repository.js';
 
 interface RowsResourceLike {
@@ -136,6 +137,9 @@ function normalizeRowConfig(
           ]
         : [],
     };
+  } else if (kind === 'substore' && Array.isArray(config.subscriptions)) {
+    // 旧 {name} 对象成员按统一规则解析，读取路径不出现 [object Object]。
+    config = { ...config, subscriptions: normalizeSubscriptionNames(config.subscriptions) };
   }
   return config;
 }
@@ -166,7 +170,8 @@ export function mapRowToAggregate(row: AggregateRow | null, deps: RowsDeps) {
         ? optionsRaw
         : {}),
     },
-    accessToken: row.access_token || '',
+    // 旧列仅保留 schema 兼容且迁移后清空；运行时鉴权/派生令牌只读密钥表，不在此回显旧列。
+    accessToken: '',
     accessKeysMigrated: Boolean(row.access_keys_migrated),
     enabled: Boolean(row.enabled),
     hidden: Boolean(row.hidden),

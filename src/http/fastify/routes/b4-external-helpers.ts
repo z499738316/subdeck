@@ -1,11 +1,47 @@
 import { isHttpsRequest, HSTS_VALUE, PERMISSIONS_POLICY } from '../security.js';
 import { REQUEST_ID_HEADER } from '../request-id.js';
+import {
+  internalErrorLogFields,
+  moduleLogger,
+  sanitizeInternalErrorMessage,
+} from '../../../infra/logger.js';
 
 /*
  * 外部冻结面（report/agent/i/status-page）的协议原生响应工具。
  * 只补齐旧入口已有的全局安全头与允许新增的 x-request-id/HSTS；不引入 3.0
  * JSON 错误体、CORS 或重定向。
+ * 内部错误日志（500 出口共用）：只记脱敏 name/message/code/requestId。
  */
+
+const ERROR_LOG_MODULE = 'http-errors';
+
+export { sanitizeInternalErrorMessage };
+
+export interface InternalErrorLike {
+  name?: unknown;
+  message?: unknown;
+  code?: unknown;
+}
+
+export interface InternalRequestLike {
+  id?: unknown;
+}
+
+/** 所有 500 出口统一日志：{ name, message, code, requestId }；sink 抛错不影响响应。 */
+export function logInternalError(
+  sink: unknown,
+  error: InternalErrorLike | null | undefined,
+  request: InternalRequestLike | null | undefined,
+): void {
+  const fields = internalErrorLogFields(error, request?.id);
+  const record = { ...fields, requestId: fields.requestId ?? '' };
+  try {
+    if (typeof sink === 'function') sink(record);
+    else moduleLogger(ERROR_LOG_MODULE).error('未处理的错误', record);
+  } catch {
+    // 日志失败不影响错误响应；不再递归记录。
+  }
+}
 
 /** 外部面请求 seam：只读取 id / raw / raw.url 与 socket（安全头判定）。 */
 interface ExternalRequest {

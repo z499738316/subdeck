@@ -12,9 +12,11 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { installSignalCleanup, removeOwnedTempDir } from './lib/secure-tmp.ts';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { checkDocs } from './check-docs.ts';
 import { scanTree, type ScanManifest } from './lib/public-scan.ts';
+import { checkPathComponents } from './lib/git-safe.ts';
 
 export { scanTree };
 
@@ -108,6 +110,11 @@ export const EXPORT_STRUCTURE_TESTS = [
   // 批次 1 起该用例需要 dist loader/构建（平台 .ts 的运行期入口）；公开导出树不构建后端，
   // 其 schema/docs 结构断言由 test/vm-docs-contract.test.ts 在导出树覆盖，运行期语义在 npm test 全量覆盖。
   'test/vm-docs-contract.test.ts',
+  'test/i18n-policy.test.ts',
+  'test/api-reference-doc.test.ts',
+  'test/api-reference-drift.test.ts',
+  'test/release-policy.test.ts',
+  'test/plugin-decision.test.ts',
 ];
 
 export function loadManifest(): OpenSourceManifest {
@@ -137,9 +144,9 @@ export function globToRegExp(pattern: string): RegExp {
   return new RegExp(`^${source}$`);
 }
 
-export function listTrackedFiles() {
+export function listTrackedFiles(root: string = ROOT) {
   return execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
-    cwd: ROOT,
+    cwd: root,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
   })
@@ -150,6 +157,7 @@ export function listTrackedFiles() {
 export function listPublishFiles(
   manifest: OpenSourceManifest,
   tracked: string[] = listTrackedFiles(),
+  root: string = ROOT,
 ): string[] {
   const includes = (manifest.include?.length ? manifest.include : ['**']).map(globToRegExp);
   const excludes = (manifest.exclude || []).map((entry) => globToRegExp(entry.pattern));
@@ -158,7 +166,7 @@ export function listPublishFiles(
     .filter((file) => !excludes.some((re) => re.test(file)))
     .filter((file) => {
       try {
-        return fs.lstatSync(path.join(ROOT, file)).isFile();
+        return checkPathComponents(root, file).ok;
       } catch {
         return false;
       }
@@ -277,23 +285,55 @@ export function sensitivePathViolations(files: string[]): SensitivePathViolation
   return violations;
 }
 
+function publicPathSafetyViolations(tracked: string[]): string[] {
+  const findings: string[] = [];
+  for (const file of tracked) {
+    const check = checkPathComponents(ROOT, file);
+    if (check.ok || check.issue === 'missing') continue;
+    const label =
+      check.issue === 'parent-symlink'
+        ? '父目录符号链接'
+        : check.issue === 'symlink'
+          ? '符号链接'
+          : check.issue === 'unsafe'
+            ? '路径越界或非法'
+            : '非普通文件';
+    findings.push(`E PUBLIC 路径不安全（${label}）：${file}`);
+  }
+  return findings;
+}
+
+function reportPreflightViolations(tracked: string[], files: string[]): number {
+  let errors = 0;
+  for (const line of publicPathSafetyViolations(tracked)) {
+    console.error(line);
+    errors += 1;
+  }
+  for (const violation of sensitivePathViolations(tracked)) {
+    console.error(`E PUBLIC 敏感文件进入发布集：${violation.file}（${violation.label}）`);
+    errors += 1;
+  }
+  for (const internal of INTERNAL_PIPELINE_FILES) {
+    if (files.includes(internal)) {
+      console.error(`E PUBLIC 内部流水线文件进入发布集：${internal}`);
+      errors += 1;
+    }
+  }
+  return errors;
+}
+
+function cleanupPublicTemp(temp: string | null): void {
+  if (temp) removeOwnedTempDir(temp, { prefix: 'subdeck-public-' });
+}
+
 export function main(): number {
   let temp: string | null = null;
+  const uninstallSignals = installSignalCleanup(() => cleanupPublicTemp(temp));
   try {
     const manifest = loadManifest();
     const tracked = listTrackedFiles();
-    let errors = 0;
-    for (const violation of sensitivePathViolations(tracked)) {
-      console.error(`E PUBLIC 敏感文件进入发布集：${violation.file}（${violation.label}）`);
-      errors += 1;
-    }
     const files = listPublishFiles(manifest, tracked);
-    for (const internal of INTERNAL_PIPELINE_FILES) {
-      if (files.includes(internal)) {
-        console.error(`E PUBLIC 内部流水线文件进入发布集：${internal}`);
-        errors += 1;
-      }
-    }
+    let errors = reportPreflightViolations(tracked, files);
     temp = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-public-'));
     copyTree(files, temp);
     const docs = checkDocs(temp);
@@ -331,7 +371,8 @@ export function main(): number {
     console.log(formatScanSummary({ scanned: 0, hits: 1, exportFailures: 1 }));
     return 1;
   } finally {
-    if (temp) fs.rmSync(temp, { recursive: true, force: true });
+    cleanupPublicTemp(temp);
+    uninstallSignals();
   }
 }
 

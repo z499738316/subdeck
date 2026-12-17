@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-15
+updated: 2026-12-17
 canonical_for: ["en-deployment"]
 supersedes: []
 ---
@@ -14,7 +14,7 @@ This document covers Docker, Compose, reverse proxying, backup, the 2.10.2 to 3.
 
 - One Node.js 26.13+ container serves the admin UI, the `/api/v1` API, public aggregates, the AI gateway, MCP endpoints and monitoring endpoints.
 - The default entry point is Fastify (`server.ts` to `src/entry/fastify-entry.ts`); there is no legacy HTTP fallback. Admin APIs are available under `/api/v1`; the 4.0 `/deck/api/v1` prefix was removed in 4.1.
-- Data is SQLite plus `secret.key` under `DATA_DIR`; the container uses `/data`.
+- Data is SQLite plus an optional `secret.key` under `DATA_DIR`; the container uses `/data`. An empty database does not generate `secret.key` automatically.
 - The image embeds the Sub-Store conversion core and VictoriaMetrics. Both run on loopback only; the only exposed port is `8787`.
 - `GET /health` returns `{"status":"ok","version":"<version>"}` and is used by the container health check.
 
@@ -28,10 +28,10 @@ docker run -d --name subdeck \
   z499738316/subdeck:latest
 ```
 
-- Published image: Docker Hub `z499738316/subdeck` (`4.20.0` / `latest`).
+- Published image: Docker Hub `z499738316/subdeck` (`4.23.0` / `latest`).
 - The admin UI is served from the site root; open `http://<server>:8787/`.
 - There is no default password. On first start the database is initialized and a setup page asks you to create the administrator account and password.
-- `data/secret.key` is created on first initialization. It encrypts saved AI keys, notification channels, MCP configuration, host tokens, service-monitor targets and status-page tokens. `data/` and `substore-data/` must be backed up together; losing `secret.key` makes existing ciphertext unrecoverable.
+- `data/secret.key` is not created automatically on first initialization: an empty database without ciphertext runs without it. When the administrator first saves data that needs encryption (AI assistant key, AI model upstream keys, notification channels, aggregate access keys, subscription access tokens, MCP server/aggregation configuration, host tokens, service-monitor targets/summaries, status-page token, TOTP secrets, or off-site backup WebDAV credentials), a missing key fails closed and no new key is generated. A database that already contains ciphertext must be started with the paired `secret.key` restored from backup; a new instance may provision a 32-byte `0600` `secret.key` in `DATA_DIR` before the first encrypted save. `secret.key` encrypts those secrets and resource version payloads, and is also the HMAC key for 2FA recovery-code hashes and login challenges, aggregate access-key digests and deriving the video task signing key. Aggregate and MCP aggregate version snapshots (`aggregate_versions.config_json` / `mcp_aggregation_versions.config_json`) are redacted plaintext (shared structured redaction with fail-closed handling for detected residual sensitive forms, covering known structured forms only; the database stores the internal placeholder `⟦••••⟧`), contain no access keys, tokens, budget or member credentials, and do not depend on `secret.key`. `data/` and `substore-data/` must be backed up together; losing `secret.key` makes existing ciphertext unrecoverable.
 - Optional environment variables:
 
 ```bash
@@ -47,7 +47,7 @@ docker run -d --name subdeck \
 `ADMIN_PASSWORD` synchronizes the administrator password on every start and is visible through `docker inspect`; remove it after setup or password recovery. `VM_ENABLED=0` disables the embedded VictoriaMetrics integration and returns to single-process behavior.
 
 - The image is built for the Node.js runtime only; it does not need npm dependencies installed on the host.
-- Files under `/data` include `subdeck.db`, `secret.key`, `substore/`, `victoriametrics/`, `mcp-work/` and `mcp-home/`.
+- Files under `/data` include `subdeck.db`, `substore/`, `victoriametrics/`, `mcp-work/` and `mcp-home/`, plus `secret.key` when it has been provisioned or restored.
 
 ## 3. Docker Compose
 
@@ -167,7 +167,7 @@ All persistent state is under `DATA_DIR`:
 | Path | Content |
 | --- | --- |
 | `subdeck.db` | Resources, aggregates, versions, settings, password hash, encrypted keys/configuration, checks, monitoring, MCP, AI usage and notification records. |
-| `secret.key` | AES-256-GCM key for saved ciphertext. Must be backed up with the database. |
+| `secret.key` | 32-byte AES-256-GCM key for saved ciphertext: AI assistant key, AI model upstream keys, notification channel configuration, resource version payloads, aggregate access keys, subscription access tokens, MCP server/aggregation configuration, host tokens, service-monitor targets/summaries, status-page token, TOTP secrets and off-site backup WebDAV credentials; also the HMAC key for recovery codes, 2FA challenges, access-key digests and video signing-key derivation. Not generated automatically for an empty database; must be backed up with the database and must match existing ciphertext. |
 | `substore/` | Embedded subscription engine data (mapped to `substore-data/` on the host in the Compose example). |
 | `victoriametrics/` | Embedded VictoriaMetrics data. Ignored by older images but must be included in a full backup. |
 
@@ -182,10 +182,29 @@ cp -a substore-data "backups/substore-$STAMP"
 docker compose start
 ```
 
-- The backup list must include `subdeck.db`, `secret.key` and `victoriametrics/`.
-- Restore by putting the backed-up contents back into `./data` and `./substore-data` and starting the container.
-- Backups contain the password hash and the encryption key. Store them with restrictive permissions.
-- `npm run db:backup -- --data-dir <DATA_DIR> --out <BACKUP_DIR>` creates a `VACUUM INTO` snapshot with `manifest.json` and `SHA256SUMS`; `npm run db:restore -- --backup <BACKUP_DIR> --data-dir <DATA_DIR> --force` restores it and keeps a pre-restore backup.
+- The backup list must include `subdeck.db`, `secret.key` and `victoriametrics/`, plus `substore/` (inside `substore-data`).
+- Restore by putting the backed-up `data` contents back into `./data` and `substore-data` contents back into `./substore-data`, then start the container and check public links, keys, monitoring and VM history. The online/automated package contains `subdeck.db`, `secret.key`, `manifest.json` and `SHA256SUMS` only; `substore/` and `victoriametrics/` are not included, so a full restore requires the cold backup steps above (stop the service; keep `DATA_DIR` 0700 and `subdeck.db`/`secret.key` 0600; keep the database and `secret.key` paired).
+
+```bash
+docker compose stop
+# Verify the backup before restoring: required files exist; verify hashes when manifest/SHA256SUMS are present
+test -f "backups/subdeck-$STAMP/subdeck.db" && test -f "backups/subdeck-$STAMP/secret.key"
+if [ -f "backups/subdeck-$STAMP/SHA256SUMS" ]; then
+  (cd "backups/subdeck-$STAMP" && sha256sum -c SHA256SUMS)
+fi
+# Rename the old directories instead of deleting them; remove them only after a successful restore
+mv data "data.bak-$STAMP"
+mv substore-data "substore-data.bak-$STAMP"
+cp -a "backups/subdeck-$STAMP" data
+cp -a "backups/substore-$STAMP" substore-data
+docker compose start
+# Check the service, public links, keys and VM history, then remove data.bak-$STAMP and substore-data.bak-$STAMP
+```
+
+- Keep `SUB_DECK_SQLITE_JOURNAL_MODE` consistent between the service and the backup/restore/migrate CLIs (default `wal`; set `delete` on both when rolling back to DELETE). In default `wal` mode, running `db-backup` against a database still in DELETE mode switches the source connection to WAL; set `SUB_DECK_SQLITE_JOURNAL_MODE=delete` on both the service and the CLI if it must stay DELETE.
+- Backups contain the password hash and the encryption key. Store them with restrictive permissions (0600 files, 0700 directory).
+- `npm run db:backup -- --data-dir <DATA_DIR> --out <BACKUP_DIR>` creates a `VACUUM INTO` snapshot with `manifest.json` and `SHA256SUMS`; `npm run db:restore -- --backup <BACKUP_DIR> --data-dir <DATA_DIR> --force` restores it and keeps a pre-restore backup. Both refuse a database with foreign-key conflicts; restore also rejects historical packages carrying a conflict marker.
+- Settings → Service and integrations → Data backup offers a one-time manual online snapshot download: it generates a `tar.gz` containing `subdeck.db`, `secret.key`, `manifest.json` and `SHA256SUMS` (never `substore/` or `victoriametrics/`). The download requires an explicit confirmation checkbox, is limited to 2 requests per 5 minutes per IP, returns `Cache-Control: no-store`, and writes a backup download audit entry containing only table count and archive size. The admin UI does not offer browsing, downloading, deleting, renaming, restoring or decrypting automated backup packages; those packages must be retrieved from local or remote storage and restored offline.
 
 ### Automated local backups and WebDAV replicas (4.8.0)
 
@@ -195,7 +214,7 @@ Encryption is off by default. When enabled, the passphrase is read only from the
 
 The optional off-site replica supports WebDAV over HTTPS with Basic Auth only (no S3 in this release). The URL must point to an existing directory; loopback, private, link-local, CGNAT and cloud metadata addresses and `.local/.internal/.lan` hostnames are rejected, DNS is re-resolved and pinned for every request, and redirects are revalidated per hop without cross-origin following. Credentials are encrypted with `secret.key` and the API only reports whether they are configured. There is no connectivity test button: save the configuration and use "Back up now" to verify. Disabling the replica or changing the URL does not migrate or delete files in the old directory. `backup_succeeded` / `backup_failed` notification events are available but not subscribed by default.
 
-The admin UI does not offer restore, decryption or package download. Restore path: stop the service, retrieve the package, decrypt and verify it offline, then run `db-restore.js`:
+The admin UI does not offer browsing, downloading, deleting, renaming, restoring or decrypting automated backup packages (the manual online snapshot under Settings → Service and integrations → Data backup above is a one-time export). Restore path: stop the service, retrieve the package from local or remote storage, decrypt and verify it offline, then run `db-restore.js`:
 
 ```bash
 # Read the passphrase from the environment or a hidden terminal prompt; do not pass it as an argument
@@ -204,7 +223,14 @@ node dist/scripts/backup-decrypt.js <package.tar.gz.enc> <new-empty-directory>
 node dist/scripts/db-restore.js --backup <new-empty-directory> --data-dir <DATA_DIR>
 ```
 
-The CLI writes the decrypted stream to a `0600` temporary file with a `.partial` suffix inside the new `0700` output directory, and publishes the four final files only after GCM authentication, package structure, `SHA256SUMS`, database integrity and DB/key pairing have all passed. Wrong passphrase, tampering, missing entries or a non-empty output directory fails and removes the temporary plaintext together with the directory created for this run. It never accepts a command-line passphrase. `SIGINT`, `SIGTERM` and `SIGHUP` also remove the temporary file before exiting. If the process is killed with `SIGKILL` or the host loses power after decryption has started, a `.partial` plaintext archive can remain in the output directory (file `0600`, directory `0700`); delete that directory or any `.subdeck-restore-*` entry before retrying. The next run cleans a directory that contains only such temporary entries and reuses it. Unencrypted packages can be verified with `SHA256SUMS` and restored directly. Packages encrypted with an older passphrase still need that old passphrase. Rolling back to 4.7.0 only requires the previous image: this release has no new database migrations, automated backups stop, and existing local/remote files are kept.
+The CLI writes the decrypted stream to a `0600` temporary file with a `.partial` suffix inside the new `0700` output directory, and publishes the four final files only after GCM authentication, package structure, `SHA256SUMS`, database integrity and DB/key pairing have all passed. Wrong passphrase, tampering, missing entries or a non-empty output directory fails and removes the temporary plaintext together with the directory created for this run. It never accepts a command-line passphrase. `SIGINT`, `SIGTERM` and `SIGHUP` also remove the temporary file before exiting. If the process is killed with `SIGKILL` or the host loses power after decryption has started, a `.partial` plaintext archive can remain in the output directory (file `0600`, directory `0700`); delete that directory or any `.subdeck-restore-*` entry before retrying. The next run cleans a directory that contains only such temporary entries and reuses it. Unencrypted packages can be verified with `SHA256SUMS` and restored directly. Packages encrypted with an older passphrase still need that old passphrase. Rolling back to an older image cannot be done by swapping the image alone: starting from 3.0, every database migration is recorded in `schema_migrations`, and an older image refuses to start when it meets a newer unknown migration. Stop the service and restore the matching `subdeck.db` and `secret.key` as a pair from the same backup point (`db-restore.js --force`); automated backup settings and recent runs travel with the database. Keep `substore/` and `victoriametrics/` in a full cold backup: the online/automated package contains only `subdeck.db`, `secret.key`, `manifest.json` and `SHA256SUMS`, never `substore/` or `victoriametrics/`.
+
+### SQLite storage mode (WAL + FULL)
+
+- `subdeck.db` runs with `journal_mode=WAL` and `synchronous=FULL` (never `NORMAL`, which can lose the last committed transaction). During runtime the data directory contains `subdeck.db-wal` and `subdeck.db-shm` with mode 0600; stopping the service checkpoints and removes them.
+- Keep `DATA_DIR` (0700) on a local filesystem or local Docker volume. **WAL does not support NFS, SMB/CIFS or other shared/network filesystems.**
+- Use `db-backup` (`VACUUM INTO`) or automated backups for online snapshots; the package contains only `subdeck.db` without `-wal`/`-shm`. Do not copy a live `subdeck.db` as a backup. Stop the service before cold backup or restore, and never keep stale `-wal`/`-shm`/`-journal` files next to a restored database (`db-restore.js --force` clears them and rolls back on normal failure; if the rollback itself fails, kept `.rollback-*`/pre-restore copies require the manual recovery steps above, where `--recover-rollback` restores the matching sidecars together with the database after validating WAL-inclusive row counts).
+- Rollback to `DELETE`: stop the service, run `PRAGMA wal_checkpoint(TRUNCATE)` then `PRAGMA journal_mode=DELETE` on `DATA_DIR/subdeck.db` via `node:sqlite`, and confirm no `-wal`/`-shm` sidecar remains. To keep running in `DELETE` mode set `SUB_DECK_SQLITE_JOURNAL_MODE=delete` when starting the service (default `wal`, still `synchronous=FULL`). Data, ciphertext, `db-backup`, `db-restore` and `db-migrate` keep working after the switch.
 
 ## 6. Upgrade from 2.10.2 to 3.0
 
@@ -237,7 +263,7 @@ Verification and exit codes:
 - Migration success returns `0`; a repeated run from the same source returns `already_migrated`.
 - Check `PRAGMA integrity_check` is `ok`, `PRAGMA foreign_key_check` is empty, and the source database SHA-256 is unchanged after migration.
 - The report records copied table counts and field hashes but never prints secret values.
-- Sessions are process-memory only and are not migrated; users must log in again after the switch.
+- 2.10.2 sessions were process-memory only and are not migrated; users must log in again after the switch. Sessions created by 3.0+ are stored in SQLite (`auth_sessions`).
 
 ## 7. Rollback
 
@@ -254,7 +280,7 @@ docker exec -u node <container> node /app/scripts/db-restore.js \
   --backup <BACKUP_DIR> --data-dir /data --force --allow-data-root
 ```
 
-`--allow-data-root` only lifts the `/data` and repository `data/` restriction; system directories and the filesystem root remain rejected. `--force` first creates a `backups/pre-restore-*` copy, clears stale `-wal`/`-shm`/`-journal` files, then atomically replaces the database and key. Without `--force`, restoring into a non-empty directory exits with code `2` and changes nothing.
+`--allow-data-root` only lifts the container data-root `/data` restriction; the repository `data/` directory, system directories and the filesystem root remain rejected. Restore validates the path, target state and `--force` before changing any directory permissions; without `--force`, restoring into a non-empty directory exits with code `2`, leaves directory permissions and file bytes unchanged and creates no `backups/` or temporary directories. `--force` first checks the backup and existing target database for foreign-key conflicts, creates a `backups/pre-restore-*` copy, clears stale `-wal`/`-shm`/`-journal` files, then atomically replaces the database and key. A foreign-key conflict in the backup or old database fails closed before any change; there is no ignore switch. Normal failures after replacement starts restore the previous database, key and sidecars byte-for-byte and clean up temporary copies. If that automatic rollback also fails, the command exits non-zero and reports that recovery is incomplete and requires manual handling, keeping restricted `.rollback-<stamp>-*` and `backups/pre-restore-*` copies with a locatable backup identifier (no secrets in logs or errors). Manual recovery: stop the service, verify the kept copies (`SHA256SUMS`/`manifest.json` and DB/key pairing), choose a stamp if several exist, then run `node dist/scripts/db-restore.js --recover-rollback <DATA_DIR> --data-dir <DATA_DIR> --force [--rollback-stamp <stamp>] --allow-data-root`; alternatively restore the same backup point with `--backup`. `--recover-rollback` restores the database together with any kept `-wal`/`-shm`/`-journal` sidecars, validates integrity/foreign keys/key pairing/row counts with WAL included, saves the current target files byte-for-byte under `backups/pre-restore-recover-*` before replacing them, rolls the target back if replacement or verification fails, and keeps the source `.rollback-*` copies. Start the service and verify integrity, foreign keys, login and keys before removing kept copies.
 
 - Image rollback alone is not sufficient after a successful 3.0 migration: restore the matching database and key as a pair.
 - If migration fails, the target is not published and the source remains unchanged; continue using 2.10.2.
@@ -336,7 +362,34 @@ The image sets the following OCI labels:
 | `org.opencontainers.image.version` | `VERSION` build argument |
 | `org.opencontainers.image.revision` | `REVISION` build argument |
 
-## 12. Troubleshooting
+## 12. Image signing, SBOM and provenance (keyless)
+
+Release images are signed with **Sigstore keyless** via GitHub Actions OIDC; no long-lived signing private key or extra repository secret is stored. The repository secrets remain `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` and `AGENT_SIGNING_KEY`; `AGENT_SIGNING_KEY` is used only as the BuildKit secret for collector builds and is never reused for image signing.
+
+- **Digest binding**: every signature and verification refers to the immutable image digest `z499738316/subdeck@sha256:<digest>` (the multi-architecture index digest). Tags such as `latest` or the version number are movable references and are not signed.
+- **Workflow shape**: `docker-publish.yml` keeps top-level `permissions: contents: read`; `workflow_dispatch` is rejected unless `github.ref` is `refs/heads/main`, and push triggers must be SemVer `v*` tags. A read-only `license-check` job runs `npm ci --ignore-scripts` and `npm run licenses:check`, and produces the CycloneDX SBOM artifact. The `publish` job depends on it, pushes the image with `provenance: true` and `sbom: true`, and exports the pushed digest (validated as `sha256:` plus 64 lowercase hex characters). A separate `sign` job depends on `publish`, requests `id-token: write` at job level only, signs the digest with `cosign sign --yes`, attaches a keyless-signed CycloneDX SBOM with `cosign attest --yes --type cyclonedx --predicate sbom.cdx.json`, and verifies both with the fixed repository workflow identity and issuer. Third-party actions (including `sigstore/cosign-installer` and `actions/download-artifact`) are pinned to full 40-character commit SHAs, the `cosign` binary release is pinned explicitly via `cosign-release`, and `actions/*` keeps the repository's major-version tag policy; SHA authenticity cannot be verified offline and must be checked before the first real release. The workflow has no `pull_request` trigger and no self-hosted runner.
+- **Verification commands (read-only)**: install `cosign` and Docker `buildx`; no long-lived key is required, but verification needs read access to the registry and the public Sigstore transparency log.
+
+```bash
+cosign verify \
+  --certificate-identity-regexp '^https://github[.]com/z499738316/subdeck/[.]github/workflows/docker-publish[.]yml@refs/(tags/v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?|heads/main)$' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  z499738316/subdeck@sha256:<digest>
+
+cosign verify-attestation --type cyclonedx \
+  --certificate-identity-regexp '^https://github[.]com/z499738316/subdeck/[.]github/workflows/docker-publish[.]yml@refs/(tags/v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?|heads/main)$' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  z499738316/subdeck@sha256:<digest>
+
+docker buildx imagetools inspect --format '{{json .Provenance}}' z499738316/subdeck@sha256:<digest>
+docker buildx imagetools inspect --format '{{json .SBOM}}' z499738316/subdeck@sha256:<digest>
+```
+
+- **SBOM/provenance binding**: the keyless-signed CycloneDX attestation statement must carry the same `subject[].digest.sha256` as the image digest; the buildx provenance and SBOM attestations are queried by `image@sha256:<digest>` and their subject digest must match the same digest. `node scripts/verify-release-image.ts <image>@sha256:<digest>` wraps these read-only checks (injectable runner, no push/sign/login/write); missing signature, identity/issuer mismatch, digest or subject mismatch, missing tools, timeout or network failure all exit non-zero and never report success.
+- **Failure, retry, rollback and push-before-sign residual risk**: any signature or attestation failure fails the workflow and the release is not announced; steps are fail-closed with no silent skip. Re-signing the same digest is idempotent; if OIDC, tools or network are unavailable, the workflow blocks and requires manual handling. There is no long-lived signing key to rotate or revoke. Residual risk: the `publish` job pushes the `:<version>` and `:latest` tags before the separate `sign` job signs and verifies the digest; if signing or verification fails, the workflow fails and the release must not be announced, but the pushed tags are not withdrawn automatically. Treat a release as valid only after the `sign` job and verification succeed; rollback is reverting the workflow change or, by a later release task with explicit user confirmation, withdrawing or correcting the image tag; transparency-log records remain.
+- **Licenses check and SBOM scope**: the read-only `license-check` job runs `npm run licenses:check` before push/sign and generates the release CycloneDX SBOM with `npm sbom --omit=dev --sbom-format=cyclonedx`. The license inventory (`THIRD_PARTY_NOTICES.md`, enforced by `licenses:check`) covers the production npm dependency closure plus the `web/src` runtime import closure bundled into the image (including frontend packages that are devDependencies); the `npm sbom --omit=dev` SBOM covers only the production npm dependency tree and does not include the frontend bundling closure. The two scopes differ and must not be treated as equivalent: do not present the SBOM as a complete license inventory or the license inventory as the full SBOM component set. `licenses:check` remains the blocking license gate and stays green without new dependencies.
+
+## 13. Troubleshooting
 
 | Symptom | Action |
 | --- | --- |

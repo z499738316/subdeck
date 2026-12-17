@@ -2,9 +2,10 @@ import type { JsonObject } from '@/lib/types';
 import type { ResourceView } from '@/lib/contracts/generated';
 import { primaryMappingOfRows } from '@/lib/ai-models';
 import { hasRowBudgetValues, rowBudgetToPayload } from '@/lib/ai-model-budget';
-import { defaultBillingUnit, defaultUnitSize, deriveProtocol } from './constants';
+import { defaultUnitSize, deriveProtocol } from './constants';
 import { formModelRows } from './form-models';
-import type { AiModelFormValues, AiRowPricingValues, BudgetFormValues } from './schema';
+import type { AiModelFormValues, AiRowPricingValues } from './schema';
+import { hasTtsRows, ttsConfigToPayload } from './tts-config';
 
 export function parseOptionalNumber(text: string, fallback = 0): number {
   const raw = String(text ?? '').trim();
@@ -16,30 +17,6 @@ export function parseOptionalNumber(text: string, fallback = 0): number {
 export function parseOptionalInteger(text: string, fallback = 0): number {
   const value = parseOptionalNumber(text, fallback);
   return Number.isSafeInteger(value) ? value : fallback;
-}
-
-export function budgetToPayload(budget: BudgetFormValues): JsonObject {
-  return {
-    enabled: budget.enabled,
-    dailyTokens: nullableInteger(budget.dailyTokens),
-    monthlyTokens: nullableInteger(budget.monthlyTokens),
-    dailyCost: nullableNumber(budget.dailyCost),
-    monthlyCost: nullableNumber(budget.monthlyCost),
-    softPercent: parseOptionalInteger(budget.softPercent, 80),
-    hardAction: budget.hardAction,
-  };
-}
-
-function nullableInteger(text: string): number | null {
-  const raw = String(text ?? '').trim();
-  if (!raw) return null;
-  return parseOptionalInteger(raw, 0);
-}
-
-function nullableNumber(text: string): number | null {
-  const raw = String(text ?? '').trim();
-  if (!raw) return null;
-  return parseOptionalNumber(raw, 0);
 }
 
 /** 行价格 → 12 键 payload（仅 configured||stored 时输出；否则未计费）。 */
@@ -101,15 +78,18 @@ export function modelRowsPayload(values: AiModelFormValues): JsonObject[] {
   });
 }
 
-/** 保存 payload：模型行（含行预算）、连接与密钥；不写资源级预算/key 策略。 */
+/** 保存 payload：模型行（含行预算）、连接与密钥；仅含 TTS 行时写资源级 TTS typeConfig。 */
 export function buildAiPayload(values: AiModelFormValues): JsonObject {
   const models = modelRowsPayload(values);
-  return {
+  const ai: JsonObject = {
     baseUrl: normalizeBaseUrlValue(values.baseUrl),
     models,
     model: primaryMappingOfRows(values.models),
     auth: values.auth,
+    thinkingPolicy: values.thinkingPolicy,
   };
+  if (hasTtsRows(values)) ai.typeConfig = ttsConfigToPayload(values.tts);
+  return ai;
 }
 
 /** 保存 payload：只含资源字段与 AI 配置；修订号由调用方通过 If-Match 发送。 */
@@ -126,7 +106,7 @@ export function buildUpdatePayload(values: AiModelFormValues): JsonObject {
  * 测试连接：后端仍是单模型契约，前端按选中行合成单模型请求。
  * - ai.model = 选中行 model（上游模型名）；
  * - ai.modelType = 行有效类型；ai.endpoints = 行有效端点（带 name）；
- * - 不发 mappings/pricing/budget/capabilities/typeConfig。
+ * - 不发 mappings/pricing/budget/capabilities/typeConfig（测试连接保存后使用已存配置）。
  */
 export function buildTestPayload(
   resource: ResourceView,
@@ -171,31 +151,4 @@ export function normalizeBaseUrlValue(value: string): string {
   } catch {
     return raw;
   }
-}
-
-export function budgetZeroTransitions(
-  budget: BudgetFormValues,
-  baseline: BudgetFormValues,
-): string[] {
-  const items: [keyof BudgetFormValues, string][] = [
-    ['dailyTokens', '每日 Token'],
-    ['monthlyTokens', '每月 Token'],
-    ['dailyCost', '每日费用'],
-    ['monthlyCost', '每月费用'],
-  ];
-  const fields: string[] = [];
-  for (const [key, label] of items) {
-    const before = parseOptionalNumber(baseline[key] as string, 0);
-    const raw = String(budget[key] ?? '').trim();
-    const after = parseOptionalNumber(raw, 0);
-    if (before > 0 && raw !== '' && after === 0) fields.push(label);
-  }
-  return fields;
-}
-
-/** 供价格字段组判断单位是否与类型兼容（chat 只允许 tokens）。 */
-export function isBillingUnitCompatible(modelType: string, unit: string): boolean {
-  if (modelType === 'chat') return unit === 'tokens';
-  const allowed = [defaultBillingUnit(modelType), 'requests'];
-  return allowed.includes(unit);
 }

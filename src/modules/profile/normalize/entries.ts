@@ -3,6 +3,7 @@
  * reporter.addError / addWarning 由 normalizeProfileConfig 按 strict 创建；
  * 每个条目最多报一个错误（forEach 内 return 只跳过当前条目）。
  */
+import { isAggregateExpired } from '../../../shared/aggregate-expiry.js';
 import { normalizeRuleType, RULE_TYPE_PROXY } from '../../legado/rules/index.js';
 import { MAX_SUBSCRIPTION_NAME, PROFILE_LIMITS } from '../constants.js';
 import type {
@@ -23,6 +24,7 @@ import type { ParsedRuleEntry } from './parse.js';
 interface RuleTarget {
   name: string | undefined;
   enabled: boolean;
+  expired?: boolean;
   valid: boolean;
 }
 
@@ -96,6 +98,7 @@ function resolveRuleTarget(
     } else {
       name = aggregate.name;
       enabled = Boolean(aggregate.enabled);
+      return { name, enabled, expired: isAggregateExpired(aggregate.expiresAt), valid };
     }
   } else {
     const resource = deps.findResourceById(entry.id);
@@ -143,9 +146,11 @@ export function normalizeRules(
         }
         ruleKeys.add(key);
 
-        const { name, enabled, valid } = resolveRuleTarget(entry, index, addError, deps);
+        const { name, enabled, expired, valid } = resolveRuleTarget(entry, index, addError, deps);
         if (!valid) return;
-        if (!enabled) {
+        if (expired) {
+          addWarning(`规则集「${name}」已到期，生成时会跳过`);
+        } else if (!enabled) {
           addWarning(`规则集「${name}」停用，生成时会跳过`);
         }
         rules.push({

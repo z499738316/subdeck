@@ -122,8 +122,8 @@ function assertToolsTypecheckProgram(
   assert.equal(scriptTsCount, scriptDiskTsCount, 'scripts/**/*.ts program 必须覆盖磁盘文件');
   if (!PUBLIC_TREE) {
     assert.equal(toolTs.length, 41);
-    assert.equal(scriptTsCount, 44);
-    assert.equal(scriptTsCount + toolTs.length, 85);
+    assert.equal(scriptTsCount, 71);
+    assert.equal(scriptTsCount + toolTs.length, 112);
   }
   assert.equal(
     toolDisk.filter((name) => name.endsWith('.mjs')).length,
@@ -185,6 +185,15 @@ const SHARED_TOP_LEVEL_FILES = [
   'src/shared/string.ts',
   'src/shared/token-format.ts',
   'src/shared/tool-registry.ts',
+  'src/shared/version-redaction-current.ts',
+  'src/shared/version-redaction-free.ts',
+  'src/shared/version-redaction-merge-text.ts',
+  'src/shared/version-redaction-merge.ts',
+  'src/shared/version-redaction-scan.ts',
+  'src/shared/version-redaction-text.ts',
+  'src/shared/version-redaction-url-scan.ts',
+  'src/shared/version-redaction-url.ts',
+  'src/shared/version-redaction.ts',
   'src/shared/webhook-body.ts',
 ];
 // 批次 3a：src/shared/ai/protocol 18 个文件已迁 .ts 并全部纳入检查。
@@ -230,9 +239,12 @@ const SHARED_PRICING_FILES = [
 // 批次 3c：src/shared/ai 顶层 6 个文件已迁 .ts 并全部纳入检查。
 const SHARED_AI_TOP_LEVEL_FILES = [
   'src/shared/ai/aggregate-targets.ts',
+  'src/shared/ai/attribution-codec.ts',
+  'src/shared/ai/attribution.ts',
   'src/shared/ai/billable-request.ts',
   'src/shared/ai/budget-config.ts',
   'src/shared/ai/budget-forecast.ts',
+  'src/shared/ai/key-budget-state.ts',
   'src/shared/ai/model-pricing.ts',
   'src/shared/ai/models.ts',
 ];
@@ -291,6 +303,7 @@ const MODULES_FILES = [
 ];
 // 批次 4b：src/modules/logs 13 + profile 14 已迁 .ts 并全部纳入检查。
 const LOGS_FILES = [
+  'src/modules/logs/attribution.ts',
   'src/modules/logs/audit-export.ts',
   'src/modules/logs/audit/insert.ts',
   'src/modules/logs/audit/service.ts',
@@ -338,7 +351,7 @@ const HOLIDAY_FILES = [
   'src/modules/holidays/window/snapshot.ts',
   'src/modules/holidays/window/refresh.ts',
 ];
-// 批次 5a：src/modules/b4 20 已迁 .ts 并全部纳入检查。
+// 批次 5a：src/modules/b4 21 已迁 .ts 并全部纳入检查。
 const B4_FILES = [
   'src/modules/b4/agent/assets.ts',
   'src/modules/b4/common/crypto.ts',
@@ -354,6 +367,7 @@ const B4_FILES = [
   'src/modules/b4/metrics/service.ts',
   'src/modules/b4/monitors/service.ts',
   'src/modules/b4/monitors/store.ts',
+  'src/modules/b4/monitors/targets.ts',
   'src/modules/b4/report/service.ts',
   'src/modules/b4/report/upgrade.ts',
   'src/modules/b4/status-events/service.ts',
@@ -384,6 +398,7 @@ const B3B_FILES = [
   'src/modules/b3b/subscriptions/repository.ts',
   'src/modules/b3b/subscriptions/service.ts',
   'src/modules/b3b/subscriptions/views.ts',
+  'src/modules/b3b/subscriptions/content-change.ts',
   'src/modules/b3b/crypto.ts',
   'src/modules/b3b/etag.ts',
   'src/modules/b3b/pagination.ts',
@@ -393,6 +408,7 @@ const B3B_FILES = [
   'src/modules/b3b/substore-client.ts',
   'src/modules/b3b/text.ts',
   'src/modules/b3b/aggregates/access-keys/auth.ts',
+  'src/modules/b3b/aggregates/access-keys/budget.ts',
   'src/modules/b3b/aggregates/access-keys/migrate.ts',
   'src/modules/b3b/aggregates/access-keys/model.ts',
   'src/modules/b3b/aggregates/access-keys/repository.ts',
@@ -416,6 +432,10 @@ const B3B_FILES = [
   'src/modules/b3b/aggregates/service-profile.ts',
   'src/modules/b3b/aggregates/service.ts',
   'src/modules/b3b/aggregates/versions.ts',
+  'src/modules/b3b/aggregates/version-content.ts',
+  'src/modules/b3b/aggregates/version-merge.ts',
+  'src/modules/b3b/aggregates/version-repository.ts',
+  'src/modules/b3b/aggregates/version-restore.ts',
   'src/modules/b3b/aggregates/views.ts',
   // 批次 5d：aggregates node-stats 12 + normalize 11 + stats 3 + tvbox-index 3 已迁 .ts。
   'src/modules/b3b/aggregates/node-stats/decision.ts',
@@ -464,6 +484,8 @@ const B3B_FILES = [
   'src/modules/b3b/resources/repository.ts',
   'src/modules/b3b/resources/service.ts',
   'src/modules/b3b/resources/tvbox.ts',
+  'src/modules/b3b/resources/validation-message-rules.ts',
+  'src/modules/b3b/resources/validation-message.ts',
   'src/modules/b3b/resources/validation.ts',
   'src/modules/b3b/resources/version-diff.ts',
   'src/modules/b3b/resources/versions-service.ts',
@@ -481,6 +503,7 @@ const B3B_FILES = [
   'src/modules/b3b/resources/ai-config/models.ts',
   'src/modules/b3b/resources/ai-config/pricing-number.ts',
   'src/modules/b3b/resources/ai-config/pricing.ts',
+  'src/modules/b3b/resources/ai-config/tts-config.ts',
   'src/modules/b3b/resources/ai-config/type-config-specs.ts',
   'src/modules/b3b/resources/normalize/ai-model.ts',
   'src/modules/b3b/resources/normalize/checks.ts',
@@ -495,17 +518,19 @@ const B3B_FILES = [
   'src/modules/b3b/resources/versions/shared.ts',
   'src/modules/b3b/resources/versions/summary.ts',
 ];
-// 批次 5h：b3c 51 个文件全部 .ts（book-source 14 + subscription 9 + tvbox 17 + ai 4 + check-runs 1 + 顶层 6），b3c 收口。
+// 批次 5h：b3c 52 个文件全部 .ts（book-source 14 + subscription 9 + tvbox 17 + ai 4 + check-runs 1 + 顶层 6），b3c 收口。
 const B3C_FILES = [
   'src/modules/b3c/ai/models.ts',
   'src/modules/b3c/ai/service.ts',
   'src/modules/b3c/ai/usage-export.ts',
   'src/modules/b3c/ai/usage.ts',
+  'src/modules/b3c/ai/usage-keys.ts',
   'src/modules/b3c/book-source/challenge.ts',
   'src/modules/b3c/book-source/constants.ts',
   'src/modules/b3c/book-source/execute.ts',
   'src/modules/b3c/book-source/export.ts',
   'src/modules/b3c/book-source/fetch.ts',
+  'src/modules/b3c/book-source/health-filter.ts',
   'src/modules/b3c/book-source/notify.ts',
   'src/modules/b3c/book-source/outcome.ts',
   'src/modules/b3c/book-source/probe.ts',
@@ -565,6 +590,9 @@ const B5A_FILES = [
 // 批次 6c：b5b/mcp 递归 47 个文件全部 .ts（顶层 23 由 6b 迁移 + gateway 13 + upstream 11 由 6c 迁移）。
 const B5B_FILES = [
   'src/modules/b5b/mcp/admin-service.ts',
+  'src/modules/b5b/mcp/aggregation-version-snapshot.ts',
+  'src/modules/b5b/mcp/aggregation-version-store.ts',
+  'src/modules/b5b/mcp/aggregation-versions.ts',
   'src/modules/b5b/mcp/aggregation-service.ts',
   'src/modules/b5b/mcp/builtin-config.ts',
   'src/modules/b5b/mcp/builtin-view.ts',
@@ -588,6 +616,8 @@ const B5B_FILES = [
   'src/modules/b5b/mcp/token-service.ts',
   'src/modules/b5b/mcp/tools-service.ts',
   'src/modules/b5b/mcp/gateway/audit.ts',
+  'src/modules/b5b/mcp/gateway/builtin-runner.ts',
+  'src/modules/b5b/mcp/gateway/sse-control.ts',
   'src/modules/b5b/mcp/gateway/handler.ts',
   'src/modules/b5b/mcp/gateway/headers.ts',
   'src/modules/b5b/mcp/gateway/index.ts',
@@ -623,8 +653,10 @@ const B6A_TOP_LEVEL_FILES = [
   'src/modules/b6a/host-offline-alerts.ts',
   'src/modules/b6a/lifecycle.ts',
   'src/modules/b6a/maintenance-notify.ts',
+  'src/modules/b6a/mcp-patrol.ts',
   'src/modules/b6a/monitor-notify.ts',
   'src/modules/b6a/notifications.ts',
+  'src/modules/b6a/notify-delivery-queue.ts',
   'src/modules/b6a/resource-changed.ts',
   'src/modules/b6a/tasks-monitor.ts',
   'src/modules/b6a/tasks-support.ts',
@@ -644,6 +676,9 @@ const B6A_FILES = [...B6A_TOP_LEVEL_FILES, ...B6A_PUBLIC_FILES];
 // 批次 10b + 10c：ai-gateway 62 个 .js 全部同路径迁 .ts（收口；62/62 受检）。
 const AI_GATEWAY_FILES = [
   'src/modules/ai-gateway/abort-tracker.ts',
+  'src/modules/ai-gateway/attribution-model.ts',
+  'src/modules/ai-gateway/attribution-trace.ts',
+  'src/modules/ai-gateway/attribution-tracker.ts',
   'src/modules/ai-gateway/constants.ts',
   'src/modules/ai-gateway/errors.ts',
   'src/modules/ai-gateway/internal/error-payload.ts',
@@ -887,7 +922,7 @@ MODULES_FILES.push(
   ...MONITOR_BATCH_FILES,
 );
 // 批次 7a/7b：src/http/fastify/contracts 49/49 全部迁 .ts（7a 前 25 + 7b 其余 24），目录 0 .js。
-// contracts 属 src/http，不并入 MODULES_FILES（modules 现为 523）。
+// contracts 属 src/http，不并入 MODULES_FILES（modules 现为 531）。
 const CONTRACTS_FILES = [
   'src/http/fastify/contracts/access-token-contracts.ts',
   'src/http/fastify/contracts/aggregates-contracts.ts',
@@ -1132,7 +1167,7 @@ const listModuleSourceFiles = (dir: string) =>
 function assertB3bAggregateMigratedDirs() {
   // 批次 5d：aggregates 递归 54/54 全部 .ts（顶层 13 + access-keys 6 + config-build 6 +
   // node-stats 12 + normalize 11 + stats 3 + tvbox-index 3），递归 0 个 .js。
-  assertTsOnly(listModuleSourceFiles('b3b/aggregates'), 54, 'src/modules/b3b/aggregates');
+  assertTsOnly(listModuleSourceFiles('b3b/aggregates'), 59, 'src/modules/b3b/aggregates');
   const entries = fs.readdirSync(path.join(ROOT, 'src/modules/b3b/aggregates'), {
     withFileTypes: true,
   });
@@ -1143,7 +1178,7 @@ function assertB3bAggregateMigratedDirs() {
     if (entry.name.endsWith('.ts')) ts += 1;
     if (entry.name.endsWith('.js')) js += 1;
   }
-  assert.equal(ts, 13, 'b3b aggregates 顶层必须恰为 13 个 .ts');
+  assert.equal(ts, 17, 'b3b aggregates 顶层必须恰为 17 个 .ts');
   assert.equal(js, 0, 'b3b aggregates 顶层不得残留 .js');
 }
 
@@ -1314,9 +1349,9 @@ function assertB3bResourcesMigratedDirs() {
   assert.deepEqual(
     listB3bResourcesTs(),
     [...B3B_FILES].filter((rel) => rel.startsWith('src/modules/b3b/resources/')).sort(),
-    'b3b resources 递归 45 个 .ts 必须与受检集合一致',
+    'b3b resources 递归 48 个 .ts 必须与受检集合一致',
   );
-  assertTsOnly(listB3bResourcesTs(), 45, 'src/modules/b3b/resources');
+  assertTsOnly(listB3bResourcesTs(), 48, 'src/modules/b3b/resources');
   const resourceEntries = fs.readdirSync(path.join(ROOT, 'src/modules/b3b/resources'), {
     recursive: true,
   });
@@ -1330,8 +1365,8 @@ function assertB3bResourcesMigratedDirs() {
   });
   assert.equal(
     topLevel.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length,
-    23,
-    'b3b resources 顶层必须恰为 23 个 .ts',
+    25,
+    'b3b resources 顶层必须恰为 25 个 .ts',
   );
   assert.equal(
     topLevel.filter((entry) => entry.isFile() && entry.name.endsWith('.js')).length,
@@ -1454,17 +1489,17 @@ function assertInfraCompositionEntryCoverage() {
   assert.equal(
     INFRA_COMPOSITION_ENTRY_FILES.length,
     20,
-    'infra/composition/entry 必须恰为 20（11 + 8 + 1），不得并入 modules 523 或 http 112',
+    'infra/composition/entry 必须恰为 20（11 + 8 + 1），不得并入 modules 533 或 http 112',
   );
 }
 
 // 批次 10c：ai-gateway 62/62 收口（62 受检 .ts + 0 .js；62 个旧 .js 全部不存在）。
 function assertAiGatewayMigrationClosed() {
-  assert.equal(AI_GATEWAY_FILES.length, 62, 'ai-gateway 必须收口为 62 个受检 .ts（批次 10c）');
+  assert.equal(AI_GATEWAY_FILES.length, 65, 'ai-gateway 必须收口为 65 个受检 .ts');
   assert.deepEqual(
     listAiGatewayTsFiles(),
     [...AI_GATEWAY_FILES].sort(),
-    'ai-gateway 62 个受检 .ts 必须与磁盘一致（批次 10c）',
+    'ai-gateway 65 个受检 .ts 必须与磁盘一致',
   );
   assert.deepEqual(listAiGatewayJsFiles(), [], 'ai-gateway 目录不得残留 .js（批次 10c 收口）');
   for (const rel of AI_GATEWAY_FILES) {
@@ -1594,7 +1629,7 @@ function assertMonitorBatchMigrationState() {
 
 // 受检计数冻结：各域文件数单列，测试体保持 ≤60 行（check-size）。
 function assertModuleFileCounts() {
-  assert.equal(AI_GATEWAY_FILES.length, 62, 'ai-gateway 受检 TS 必须恰为 62（批次 10c：收口）');
+  assert.equal(AI_GATEWAY_FILES.length, 65, 'ai-gateway 受检 TS 必须恰为 65');
   assert.equal(AI_ASSISTANT_FILES.length, 8, 'ai-assistant 受检 TS 必须恰为 8（批次 10d：收口）');
   assert.equal(AI_TOOLS_FILES.length, 42, 'ai-tools 受检 TS 必须恰为 42（批次 10e：收口）');
   assert.equal(BACKUP_FILES.length, 18, 'backup 受检 TS 必须恰为 18（批次 10f：收口）');
@@ -1611,30 +1646,30 @@ function assertModuleFileCounts() {
   assert.equal(RULE_FORMATS_FILES.length, 1, 'rule-formats 受检 TS 必须恰为 1（批次 10h：收口）');
   assert.equal(PROXY_FILES.length, 1, 'proxy 受检 TS 必须恰为 1（批次 10h：收口）');
   assert.equal(MCP_SERVER_FILES.length, 1, 'mcp-server 受检 TS 必须恰为 1（批次 10h：收口）');
-  assert.equal(LOGS_FILES.length, 13, 'logs 受检 TS 必须恰为 13');
+  assert.equal(LOGS_FILES.length, 14, 'logs 受检 TS 必须恰为 14');
   assert.equal(PROFILE_FILES.length, 14, 'profile 受检 TS 必须恰为 14');
   assert.equal(HOLIDAY_FILES.length, 14, 'holidays 受检 TS 必须恰为 14');
-  assert.equal(B4_FILES.length, 20, 'b4 受检 TS 必须恰为 20');
+  assert.equal(B4_FILES.length, 21, 'b4 受检 TS 必须恰为 21');
   assert.equal(
     B3B_FILES.length,
-    123,
-    'b3b 受检 TS 必须恰为 123（notifications 10 + subscriptions 6 + 顶层 8 + aggregates 54 + resources 45）',
+    132,
+    'b3b 受检 TS 必须恰为 132（notifications 10 + subscriptions 6 + 顶层 8 + aggregates 59 + resources 48）',
   );
   assert.equal(
     B3C_FILES.length,
-    51,
-    'b3c 受检 TS 必须恰为 51（book-source 14 + subscription 9 + tvbox 17 + ai 4 + check-runs 1 + 顶层 6）',
+    53,
+    'b3c 受检 TS 必须恰为 53（book-source 15 + subscription 9 + tvbox 17 + ai 5 + check-runs 1 + 顶层 6）',
   );
   assert.equal(B5A_FILES.length, 10, 'b5a 受检 TS 必须恰为 10（ai-chat 2 + gateway 8）');
   assert.equal(
     B5B_FILES.length,
-    47,
-    'b5b/mcp 递归受检 TS 必须恰为 47（顶层 23 + gateway 13 + upstream 11；批次 6c 收口）',
+    52,
+    'b5b/mcp 递归受检 TS 必须恰为 52（顶层 26 + gateway 15 + upstream 11）',
   );
   assert.equal(
     B6A_FILES.length,
-    22,
-    'b6a 受检 TS 必须恰为 22（批次 6e：顶层 15 + public 7，b6a 收口）',
+    24,
+    'b6a 受检 TS 必须恰为 23（B 批 2/3 新增 notify-delivery-queue.ts）',
   );
 }
 
@@ -1644,9 +1679,9 @@ function assertB3cMigratedDirs() {
   assert.deepEqual(
     listB3cMigratedSourceFiles(),
     [...B3C_FILES].sort(),
-    'b3c 51 个 .ts 必须与受检集合一致',
+    'b3c 53 个 .ts 必须与受检集合一致',
   );
-  assertTsOnly(listModuleSourceFiles('b3c'), 51, 'src/modules/b3c');
+  assertTsOnly(listModuleSourceFiles('b3c'), 53, 'src/modules/b3c');
   const b3cEntries = fs.readdirSync(path.join(ROOT, 'src/modules/b3c'), { recursive: true });
   assert.equal(
     b3cEntries.filter((entry) => String(entry).endsWith('.js')).length,
@@ -1676,14 +1711,14 @@ function assertB5bMigratedDirs() {
   assert.deepEqual(
     listB5bMigratedFiles(),
     [...B5B_FILES].sort(),
-    'b5b/mcp 递归 47 个 .ts 必须与受检集合一致',
+    'b5b/mcp 递归 52 个 .ts 必须与受检集合一致',
   );
-  assertTsOnly(listB5bMigratedFiles(), 47, 'src/modules/b5b/mcp');
+  assertTsOnly(listB5bMigratedFiles(), 52, 'src/modules/b5b/mcp');
   const topLevel = fs.readdirSync(path.join(ROOT, 'src/modules/b5b/mcp'), { withFileTypes: true });
   assert.equal(
     topLevel.filter((entry) => entry.isFile() && entry.name.endsWith('.ts')).length,
-    23,
-    'b5b/mcp 顶层必须恰为 23 个 .ts',
+    26,
+    'b5b/mcp 顶层必须恰为 26 个 .ts',
   );
   assert.equal(
     topLevel.filter((entry) => entry.isFile() && entry.name.endsWith('.js')).length,
@@ -1691,7 +1726,7 @@ function assertB5bMigratedDirs() {
     'b5b/mcp 顶层不得残留 .js（批次 6b 后全 .ts）',
   );
   for (const [dir, expectedTs] of [
-    ['gateway', 13],
+    ['gateway', 15],
     ['upstream', 11],
   ] as const) {
     const files = fs.readdirSync(path.join(ROOT, 'src/modules/b5b/mcp', dir), {
@@ -1712,7 +1747,7 @@ function assertB5bMigratedDirs() {
   assert.equal(
     recursive.filter((entry) => String(entry).endsWith('.js')).length,
     0,
-    'b5b/mcp 递归不得残留 .js（批次 6c 后 47/47 全 .ts）',
+    'b5b/mcp 递归不得残留 .js（批次 6c 后 49/49 全 .ts）',
   );
 }
 
@@ -1721,9 +1756,9 @@ function assertB6aMigratedDirs() {
   assert.deepEqual(
     listB6aTopLevelFiles(),
     [...B6A_TOP_LEVEL_FILES].sort(),
-    'b6a 顶层 15 个 .ts 必须与受检集合一致',
+    'b6a 顶层 17 个 .ts 必须与受检集合一致',
   );
-  assertTsOnly(listB6aTopLevelFiles(), 15, 'src/modules/b6a 顶层');
+  assertTsOnly(listB6aTopLevelFiles(), 17, 'src/modules/b6a 顶层');
   assert.deepEqual(
     listB6aPublicFiles(),
     [...B6A_PUBLIC_FILES].sort(),
@@ -1733,14 +1768,14 @@ function assertB6aMigratedDirs() {
   assert.deepEqual(
     listB6aMigratedFiles(),
     [...B6A_FILES].sort(),
-    'b6a 递归 22 个 .ts 必须与受检集合一致（顶层 15 + public 7）',
+    'b6a 递归 24 个 .ts 必须与受检集合一致（顶层 17 + public 7）',
   );
-  assertTsOnly(listB6aMigratedFiles(), 22, 'src/modules/b6a 递归');
+  assertTsOnly(listB6aMigratedFiles(), 24, 'src/modules/b6a 递归');
   const recursive = fs.readdirSync(path.join(ROOT, 'src/modules/b6a'), { recursive: true });
   assert.equal(
     recursive.filter((entry) => String(entry).endsWith('.js')).length,
     0,
-    'b6a 递归不得残留 .js（批次 6e 后 22/22 全 .ts）',
+    'b6a 递归不得残留 .js（批次 6e 后 24/24 全 .ts）',
   );
   const topLevel = fs.readdirSync(path.join(ROOT, 'src/modules/b6a'), { withFileTypes: true });
   assert.equal(
@@ -1823,7 +1858,7 @@ test('package.json：typecheck:backend 指向独立入口，typecheck 仍只查 
   assertScriptsTypecheckProgram(scriptsList.stdout, scriptsConfig);
 });
 
-test('tsconfig.backend.json：extends base，选项冻结、include = 根入口 server.ts + 62 shared TS（3 试点 + 22 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）+ 15 platform TS + 523 modules TS + 112 http TS（49 contracts + 41 routes + 22 fastify 顶层）+ 20 infra/composition/entry TS（11 + 8 + 1）+ 本地声明 + src/types 骨架 = 738', () => {
+test('tsconfig.backend.json：extends base，选项冻结、include = 根入口 server.ts + 74 shared TS + 15 platform TS + 546 modules TS + 112 http TS + 20 infra/composition/entry TS + 本地声明 + src/types 骨架 = 773', () => {
   const raw = readJson('tsconfig.backend.json');
   assert.equal(raw.extends, './tsconfig.base.json', '后端配置必须继承 tsconfig.base.json');
   const shown = runTsc(['-p', 'tsconfig.backend.json', '--showConfig']);
@@ -1849,22 +1884,22 @@ test('tsconfig.backend.json：extends base，选项冻结、include = 根入口 
   );
   assert.equal(
     raw.include.length,
-    738,
-    'include 必须恰为 738 = 733 受检 TS（根入口 server.ts + 62 shared + 15 platform + 523 modules + 112 http = 49 contracts + 41 routes + 22 fastify 顶层 + 20 infra/composition/entry = 11 + 8 + 1）+ 4 src/types + 1 本地声明',
+    773,
+    'include 必须恰为 773 = 768 受检 TS（根入口 server.ts + 74 shared + 15 platform + 546 modules + 112 http = 49 contracts + 41 routes + 22 fastify 顶层 + 20 infra/composition/entry = 11 + 8 + 1）+ 4 src/types + 1 本地声明',
   );
 });
 
-test('受检计数冻结：733 受检 TS = 根入口 server.ts + 62 shared + 15 platform + 523 modules + 112 http（49 contracts + 41 routes + 22 fastify 顶层）+ 20 infra/composition/entry（11 + 8 + 1）；logs/profile/holidays/b4/b3b/b3c/b5a/b5b/b6a/ai-gateway/ai-assistant/ai-tools/backup/tvbox/vm-metrics/monitor-services/legado/notifications/monitor-hosts/rule-formats/proxy/mcp-server 全在集合；0 个传递 JS', () => {
+test('受检计数冻结：768 受检 TS = 根入口 server.ts + 74 shared + 15 platform + 546 modules + 112 http（49 contracts + 41 routes + 22 fastify 顶层）+ 20 infra/composition/entry（11 + 8 + 1）；logs/profile/holidays/b4/b3b/b3c/b5a/b5b/b6a/ai-gateway/ai-assistant/ai-tools/backup/tvbox/vm-metrics/monitor-services/legado/notifications/monitor-hosts/rule-formats/proxy/mcp-server 全在集合；0 个传递 JS', () => {
   const raw = readJson('tsconfig.backend.json');
   assert.equal(
     CHECKED_FILES.length,
-    733,
-    '受检 TS 必须恰为 733（根入口 server.ts + 62 + 15 + 523 + 112 + 20 = 49 contracts + 41 routes + 22 fastify 顶层 + 11 infra + 8 composition + 1 entry）',
+    768,
+    '受检 TS 必须恰为 768（根入口 server.ts + 74 + 15 + 546 + 112 + 20 = 49 contracts + 41 routes + 22 fastify 顶层 + 11 infra + 8 composition + 1 entry）',
   );
   assert.equal(
     MODULES_FILES.length,
-    523,
-    'modules 受检 TS 必须恰为 523（auth 10 + settings 9 + audit 6 + logs 13 + profile 14 + holidays 14 + b4 20 + b3b 123 + b3c 51 + b5a 10 + b5b 47 + b6a 22 + ai-gateway 62 + ai-assistant 8 + ai-tools 42 + backup 18 + tvbox 17 + vm-metrics 9 + monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats 1 + proxy 1 + mcp-server 1）',
+    546,
+    'modules 受检 TS 必须恰为 546（auth 10 + settings 9 + audit 6 + logs 14 + profile 14 + holidays 14 + b4 21 + b3b 132 + b3c 53 + b5a 10 + b5b 52 + b6a 24 + ai-gateway 65 + ai-assistant 8 + ai-tools 42 + backup 18 + tvbox 17 + vm-metrics 9 + monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats 1 + proxy 1 + mcp-server 1）',
   );
   assertModuleFileCounts();
   assertContractsCoverage();
@@ -1905,12 +1940,12 @@ test('受检计数冻结：733 受检 TS = 根入口 server.ts + 62 shared + 15 
   );
 });
 
-test('src/shared 范围冻结：62 个 .ts 全部纳入（25 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层），排除 0 个 ai .js', () => {
+test('src/shared 范围冻结：74 个 .ts 全部纳入（34 顶层 + 18 protocol + 4 holidays + 9 pricing + 9 ai 顶层），排除 0 个 ai .js', () => {
   const config = readJson('tsconfig.backend.json');
   assert.equal(
     SHARED_FILES.length,
-    62,
-    'src/shared 已纳入 62 个 .ts（25 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）',
+    74,
+    'src/shared 已纳入 74 个 .ts（34 顶层 + 18 protocol + 4 holidays + 9 pricing + 9 ai 顶层）',
   );
   assert.equal(
     EXCLUDED_SHARED_AI_FILE_COUNT,
@@ -1927,7 +1962,7 @@ test('src/shared 范围冻结：62 个 .ts 全部纳入（25 顶层 + 18 protoco
       ...listSharedPricingFiles(),
       ...listSharedAiTopLevelFiles(),
     ].sort(),
-    'src/shared 已纳入的 62 个 TS 必须与磁盘一致（25 顶层 + 18 protocol + 4 holidays + 9 pricing + 6 ai 顶层）',
+    'src/shared 已纳入的 74 个 TS 必须与磁盘一致（34 顶层 + 18 protocol + 4 holidays + 9 pricing + 9 ai 顶层）',
   );
   for (const rel of SHARED_FILES) {
     assert.ok(config.include.includes(rel), `${rel} 必须在 include 内`);
@@ -1950,7 +1985,7 @@ test('src/shared 范围冻结：62 个 .ts 全部纳入（25 顶层 + 18 protoco
 });
 
 test('src/shared/ai 目录冻结：protocol 18 + holidays 4 + pricing 9 + 顶层 6 全部 .ts，递归 0 个 .js', () => {
-  assertTsOnly(listSharedTopLevelFiles(), 25, 'src/shared 顶层');
+  assertTsOnly(listSharedTopLevelFiles(), 34, 'src/shared 顶层');
   assert.deepEqual(
     listSharedProtocolFiles(),
     [...SHARED_PROTOCOL_FILES].sort(),
@@ -1972,9 +2007,9 @@ test('src/shared/ai 目录冻结：protocol 18 + holidays 4 + pricing 9 + 顶层
   assert.deepEqual(
     listSharedAiTopLevelFiles(),
     [...SHARED_AI_TOP_LEVEL_FILES].sort(),
-    'src/shared/ai 顶层必须恰好 6 个 .ts（aggregate-targets/billable-request/budget-config/budget-forecast/model-pricing/models）',
+    'src/shared/ai 顶层必须恰好 9 个 .ts（含 attribution/attribution-codec/key-budget-state）',
   );
-  assertTsOnly(listSharedAiTopLevelFiles(), 6, 'src/shared/ai 顶层');
+  assertTsOnly(listSharedAiTopLevelFiles(), 9, 'src/shared/ai 顶层');
   assert.deepEqual(
     listSharedSourceFiles().filter((rel) => rel.startsWith('src/shared/ai/')),
     [
@@ -2000,7 +2035,7 @@ test('src/shared/ai 目录冻结：protocol 18 + holidays 4 + pricing 9 + 顶层
         !rel.startsWith('src/shared/ai/pricing/'),
     ),
     [...SHARED_AI_TOP_LEVEL_FILES].sort(),
-    'src/shared/ai 顶层剩余文件必须与受检清单一致（6 个 .ts）',
+    'src/shared/ai 顶层剩余文件必须与受检清单一致（8 个 .ts）',
   );
 });
 
@@ -2032,19 +2067,19 @@ test(`node:sqlite 本地声明：等价上游 ${DATABASE_SYNC}，并写明复核
   assert.match(text, /移除条件/);
 });
 
-test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 20 全部 .ts，b3b 123、b3c 51、b5a 10、b5b/mcp 递归 47、b6a 递归 22、ai-assistant 8（收口）、ai-tools 42（收口）、tvbox 17（收口）、vm-metrics 9（收口）、monitor-services 9/legado 6/notifications 5/monitor-hosts 5/rule-formats/proxy/mcp-server 各 1（10h 收口）个 .ts', () => {
+test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 21 全部 .ts，b3b 127、b3c 52、b5a 10、b5b/mcp 递归 49、b6a 24、ai-assistant 8（收口）、ai-tools 42（收口）、tvbox 17（收口）、vm-metrics 9（收口）、monitor-services 9/legado 6/notifications 5/monitor-hosts 5/rule-formats/proxy/mcp-server 各 1（10h 收口）个 .ts', () => {
   assertTsOnly(listModuleSourceFiles('auth'), 10, 'src/modules/auth');
   assertTsOnly(listModuleSourceFiles('settings'), 9, 'src/modules/settings');
   assertTsOnly(listModuleSourceFiles('audit-detail'), 6, 'src/modules/audit-detail');
-  assertTsOnly(listModuleSourceFiles('logs'), 13, 'src/modules/logs');
+  assertTsOnly(listModuleSourceFiles('logs'), 14, 'src/modules/logs');
   assertTsOnly(listModuleSourceFiles('profile'), 14, 'src/modules/profile');
   assertTsOnly(listModuleSourceFiles('holidays'), 14, 'src/modules/holidays');
-  assertTsOnly(listModuleSourceFiles('b4'), 20, 'src/modules/b4');
+  assertTsOnly(listModuleSourceFiles('b4'), 21, 'src/modules/b4');
   // 批次 5b/5c/5d/5e/5f：b3b 已迁移文件与 notifications/subscriptions/aggregates/resources 递归 0 .js。
   assert.deepEqual(
     listB3bMigratedSourceFiles(),
     [...B3B_FILES].sort(),
-    'b3b 123 个迁移文件必须与磁盘一致',
+    'b3b 127 个迁移文件必须与磁盘一致',
   );
   // 批次 5f：resources 递归 45/45 .ts、0 .js。
   assertB3bResourcesMigratedDirs();
@@ -2058,7 +2093,7 @@ test('src/modules 迁移目录冻结：auth 10 + settings 9 + audit-detail 6 + l
   assertTvboxVmMigrationState();
   assertMonitorBatchMigrationState();
   assertTsOnly(listModuleSourceFiles('b3b/notifications'), 10, 'src/modules/b3b/notifications');
-  assertTsOnly(listModuleSourceFiles('b3b/subscriptions'), 6, 'src/modules/b3b/subscriptions');
+  assertTsOnly(listModuleSourceFiles('b3b/subscriptions'), 7, 'src/modules/b3b/subscriptions');
   assertB3bAggregateMigratedDirs();
   assert.equal(
     fs.readdirSync(path.join(ROOT, 'src/modules/b3b')).filter((name) => name.endsWith('.ts'))
@@ -2097,7 +2132,7 @@ function assertInfraCompositionEntryInProgram(repoFiles: string[]) {
   }
 }
 
-test('受检范围冻结：--listFiles = 733 受检 TS（根入口 server.ts + 62 shared + 15 platform + 523 modules + 112 http + 20 infra/composition/entry）+ 4 个 src/types 骨架 + 本地声明 + 0 个传递加载 JS = 738 项', () => {
+test('受检范围冻结：--listFiles = 768 受检 TS（根入口 server.ts + 74 shared + 15 platform + 546 modules + 112 http + 20 infra/composition/entry）+ 4 个 src/types 骨架 + 本地声明 + 0 个传递加载 JS = 773 项', () => {
   const result = runTsc(['-p', 'tsconfig.backend.json', '--noEmit', '--listFiles']);
   assert.equal(result.status, 0, `${result.stderr}${result.stdout}`);
   const repoFiles = result.stdout
@@ -2113,8 +2148,8 @@ test('受检范围冻结：--listFiles = 733 受检 TS（根入口 server.ts + 6
   );
   assert.equal(
     repoFiles.length,
-    738,
-    '受检范围必须恰 738 项（733 受检 TS + 4 types + 1 声明 + 0 个传递加载 JS）',
+    773,
+    '受检范围必须恰 773 项（768 受检 TS + 4 types + 1 声明 + 0 个传递加载 JS）',
   );
   // 批次 10k：allowJs:false 后 program 不得再载入任何传递 JS；0 传递清单必须为空。
   assert.equal(TRANSITIVE_JS.length, 0, '批次 10k 起传递加载 JS 必须为 0');
@@ -2126,7 +2161,7 @@ test('受检范围冻结：--listFiles = 733 受检 TS（根入口 server.ts + 6
   assert.deepEqual(EXCLUDED_SHARED_AI_FILES, [], 'ai 排除清单必须为空（0 个 ai .js）');
   assert.deepEqual(EXCLUDED_MODULE_FILES, [], 'modules 排除清单必须为空（0 个 modules .js）');
   for (const rel of MODULES_FILES) {
-    assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（modules 523/523 受检）`);
+    assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（modules 533/533 受检）`);
   }
   for (const rel of CONTRACTS_FILES) {
     assert.ok(repoFiles.includes(rel), `${rel} 必须在受检范围内（contracts 49/49 受检）`);
@@ -2198,7 +2233,7 @@ test('typecheck:backend 可运行且声明所用配置', () => {
     .sort();
   const diskTs = diskEntries.filter((name) => name.endsWith('.ts'));
   assert.ok(diskTs.length > 0);
-  if (!PUBLIC_TREE) assert.equal(diskTs.length, 370);
+  if (!PUBLIC_TREE) assert.equal(diskTs.length, 461);
   const listedTestTs = [...listed].filter(
     (file) => file.startsWith(path.join(ROOT, 'test') + path.sep) && file.endsWith('.ts'),
   );

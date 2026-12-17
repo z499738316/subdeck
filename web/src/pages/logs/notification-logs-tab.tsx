@@ -2,7 +2,7 @@ import * as React from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Link } from 'react-router-dom';
-import { Badge, type BadgeProps } from '@/components/ui/badge';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DataTable } from '@/components/common/data-table';
 import type { dataTableFeatures } from '@/components/common/data-table-features';
@@ -12,19 +12,22 @@ import { ErrorState } from '@/components/common/error-state';
 import { formatDateTime } from '@/lib/format';
 import { queryKeys } from '@/lib/query-keys';
 import { useNotificationDeliveries } from './logs-queries';
+import { useLogsSearch, useTabRangeCleanup } from './logs-url';
 import type { NotifyLog } from './log-model';
+import { formatNotifyOutcomeMeta, notifyResultMeta } from './notify-log-display';
 
 type NotifyColumn = ColumnDef<typeof dataTableFeatures, NotifyLog>;
 
-const RESULT_META: Record<string, { label: string; tone: BadgeProps['tone'] }> = {
-  success: { label: '成功', tone: 'success' },
-  failed: { label: '失败', tone: 'danger' },
-  skipped: { label: '跳过', tone: 'warn' },
-};
-
-function resultBadge(result: string) {
-  const meta = RESULT_META[result] || { label: result || '未知', tone: 'neutral' as const };
-  return <Badge tone={meta.tone}>{meta.label}</Badge>;
+function resultBadge(result: string, attempts: number, durationMs: number) {
+  const meta = notifyResultMeta(result);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Badge tone={meta.tone}>{meta.label}</Badge>
+      <span className="text-meta text-muted num">
+        {formatNotifyOutcomeMeta(durationMs, attempts)}
+      </span>
+    </div>
+  );
 }
 
 const notifyColumns: NotifyColumn[] = [
@@ -52,18 +55,24 @@ const notifyColumns: NotifyColumn[] = [
   {
     header: '渠道',
     meta: { mobileLabel: '渠道' },
-    cell: ({ row }) => <span className="text-meta text-text-soft">{row.original.channelName}</span>,
+    cell: ({ row }) => (
+      <span className="text-meta text-text-soft">{row.original.channelName || '—'}</span>
+    ),
   },
   {
     header: '结果',
     meta: { mobileLabel: '结果' },
-    cell: ({ row }) => resultBadge(row.original.result),
+    cell: ({ row }) =>
+      resultBadge(row.original.result, row.original.attempts, row.original.durationMs),
   },
   {
     header: '原因',
     meta: { mobileLabel: '原因' },
     cell: ({ row }) => (
-      <span className="block max-w-[280px] truncate text-meta text-muted">
+      <span
+        className="block max-w-[280px] truncate text-meta text-muted"
+        title={row.original.reason || undefined}
+      >
         {row.original.reason || '—'}
       </span>
     ),
@@ -101,14 +110,14 @@ function notifyListFooter({
   return (
     <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
       <span className="text-meta text-muted">
-        已显示 {visible} / {total} 条（最多 100 条）
+        显示 {visible} / {total} 条（最多 100 条）
       </span>
       {canShowMore ? (
         <Button variant="secondary" size="sm" onClick={onShowMore} data-testid="notify-show-more">
           显示更多
         </Button>
       ) : maxReached ? (
-        <span className="text-meta text-dim">已达到 100 条上限</span>
+        <span className="text-meta text-dim">达到 100 条上限</span>
       ) : null}
     </div>
   );
@@ -126,7 +135,7 @@ function NotifyToolbar({
   return (
     <PageToolbar ariaLabel="通知记录筛选">
       <p className="min-w-0 flex-1 text-meta text-muted">
-        最近 30 天的通知发送结果，首屏显示 20 条；删除渠道不会删除历史记录。
+        最近 30 天的发送记录，只读；删除渠道不删除历史，不提供重试或测试。
       </p>
       <span className="text-meta text-muted">共 {count} 条</span>
       <Button
@@ -144,7 +153,9 @@ function NotifyToolbar({
 
 export function NotificationLogsTab({ refreshToken = 0 }: { refreshToken?: number }) {
   const queryClient = useQueryClient();
-  const query = useNotificationDeliveries();
+  const { params, patch } = useLogsSearch();
+  const cleanup = useTabRangeCleanup('notify', params, patch);
+  const query = useNotificationDeliveries(cleanup.owned);
 
   React.useEffect(() => {
     if (refreshToken === 0) return;
@@ -178,7 +189,7 @@ export function NotificationLogsTab({ refreshToken = 0 }: { refreshToken?: numbe
             getRowId={(row) => String(row.id)}
             empty={<NotifyEmpty />}
             ariaLabel="通知记录"
-            caption="通知记录，包含事件、对象、渠道、结果与原因"
+            caption="通知记录，包含事件、对象、渠道、结果、尝试次数、耗时与原因"
             testId="notification-logs-table"
           />
           {notifyListFooter({

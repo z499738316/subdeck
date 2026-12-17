@@ -37,7 +37,6 @@ const FIELD_LABELS: Record<string, string> = {
   protocol: '协议',
   endpoints: '端点',
   modelType: '模型类型',
-  capabilities: '能力',
   typeConfig: '类型专属配置',
   limits: '通用限制',
   baseUrl: '接口地址',

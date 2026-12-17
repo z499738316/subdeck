@@ -16,6 +16,7 @@ import {
   sanitizeAccessPath as sanitizeAccessPathShared,
   sanitizeAccessVariant,
 } from '../../../shared/access-path.js';
+import { applyAttributionDetail } from '../../ai-gateway/attribution-model.js';
 import type { PlatformDatabase } from '../../../types/db.js';
 
 const LOG_MODULE = 'ai-gateway';
@@ -45,6 +46,7 @@ export interface NodeResponseLike {
   writableFinished: boolean;
   writableEnded: boolean;
   headersSent: boolean;
+  getHeader?: (name: string) => unknown;
   socket?: { bytesWritten?: number } | null;
   once(event: string, listener: () => void): unknown;
   on(event: string, listener: () => void): unknown;
@@ -98,6 +100,7 @@ interface LogState {
   bytesStart: number;
   finalized: boolean;
   lifecycle: unknown;
+  attribution: unknown;
   context: LogContext;
 }
 
@@ -134,6 +137,7 @@ export interface AccessLogWriter {
 export interface RequestLog {
   setContext(patchOrResponse: LogContextPatch, maybePatch?: LogContextPatch): void;
   setLifecycle(tracker: unknown): void;
+  setAttribution(tracker: unknown): void;
   setRequestId(id: string): void;
   finalize(): void;
 }
@@ -169,21 +173,26 @@ function wrapFirstByte(res: NodeResponseLike, state: LogState) {
   }
 }
 
+const AI_ACCESS_LOG_INSERT_SQL = `INSERT INTO access_logs
+  (created_at, kind, target_type, target_id, target_name, slug, variant, method, path,
+   status, bytes, duration_ms, ip, user_agent, detail, model, upstream_model,
+   input_tokens, output_tokens, is_stream, first_byte_ms, request_id)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
 export function createCcAccessLogWriter({
   db,
   now = Date.now,
 }: { db?: PlatformDatabase; now?: () => number } = {}) {
   if (!db || typeof db.prepare !== 'function') throw new Error('访问日志 writer 需要数据库连接');
+  let insert: ReturnType<PlatformDatabase['prepare']> | null = null;
+  const statement = () => {
+    if (!insert) insert = db.prepare(AI_ACCESS_LOG_INSERT_SQL);
+    return insert;
+  };
   return {
     write(entry: AccessLogEntry) {
       try {
-        db.prepare(
-          `INSERT INTO access_logs
-             (created_at, kind, target_type, target_id, target_name, slug, variant, method, path,
-              status, bytes, duration_ms, ip, user_agent, detail, model, upstream_model,
-              input_tokens, output_tokens, is_stream, first_byte_ms, request_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(
+        statement().run(
           entry.createdAt,
           entry.kind,
           entry.targetType,
@@ -208,6 +217,8 @@ export function createCcAccessLogWriter({
           entry.requestId,
         );
       } catch (err) {
+        // 写入/准备失败丢弃缓存，下次写入重新 prepare；告警只记安全 name/code。
+        insert = null;
         const error = errorLike(err);
         logger.warn('AI 网关访问日志写入失败', { name: error?.name, code: error?.code });
       }
@@ -223,6 +234,7 @@ function createLogState(request: NodeRequestLike, res: NodeResponseLike): LogSta
     bytesStart: res.socket?.bytesWritten || 0,
     finalized: false,
     lifecycle: null,
+    attribution: null,
     context: {
       kind: 'ai',
       targetType: 'aggregate',
@@ -275,6 +287,12 @@ function buildLogEntry(state: LogState, res: NodeResponseLike, now: () => number
     }),
     { status, method: state.context.method, path: state.context.path },
   );
+  const detail = applyAttributionDetail(context.detail || {}, state.attribution, {
+    status,
+    detail: context.detail || {},
+    res,
+    isStream: Boolean(context.isStream),
+  });
   const current = typeof now === 'function' ? now() : Date.now();
   const written = res.socket?.bytesWritten ?? state.bytesStart;
   return {
@@ -293,7 +311,7 @@ function buildLogEntry(state: LogState, res: NodeResponseLike, now: () => number
     durationMs: Math.round(Number(process.hrtime.bigint() - state.startedAt) / 1e6),
     ip: truncate(context.ip, 80),
     userAgent: truncate(context.userAgent, MAX_USER_AGENT_LENGTH),
-    detail: safeDetail(context.detail || {}),
+    detail: safeDetail(detail),
     model: truncate(context.model, 120),
     upstreamModel: truncate(context.upstreamModel, 120),
     inputTokens: nonNegInt(context.inputTokens),
@@ -329,6 +347,9 @@ export function createRequestLog({
       setLogContext(state, patchOrResponse, maybePatch),
     setLifecycle(tracker: unknown) {
       state.lifecycle = tracker;
+    },
+    setAttribution(tracker: unknown) {
+      state.attribution = tracker;
     },
     setRequestId(id: string) {
       state.context.requestId = id;

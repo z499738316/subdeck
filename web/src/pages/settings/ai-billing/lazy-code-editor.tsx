@@ -1,39 +1,5 @@
-import { lazy, Suspense } from 'react';
-import { ErrorState } from '@/components/common/error-state';
-import { LoadingState } from '@/components/common/loading-state';
-
-function CodeEditorFallback() {
-  return (
-    <ErrorState
-      compact
-      noRetry
-      title="JSON 编辑器加载失败"
-      message="编辑器组件暂时无法加载，设置页其他内容不受影响；刷新页面后重试。"
-    />
-  );
-}
-
-const CodeEditor = lazy(async () => {
-  try {
-    const module = await import('@/components/common/code-editor');
-    return { default: module.CodeEditor };
-  } catch {
-    return { default: CodeEditorFallback };
-  }
-});
-
-export interface LazyCodeEditorProps {
-  value: string;
-  onChange: (value: string) => void;
-  readOnly?: boolean;
-  height?: number | string;
-  ariaLabel?: string;
-}
-
-export function LazyCodeEditor(props: LazyCodeEditorProps) {
-  return (
-    <Suspense fallback={<LoadingState variant="line" label="正在加载 JSON 编辑器" />}>
-      <CodeEditor language="json" {...props} />
-    </Suspense>
-  );
-}
+/*
+ * 设置页旧路径兼容：共享懒加载编辑器已提升到 components/common/lazy-code-editor.tsx。
+ * 保留本文件让既有 import 与测试 mock 路径不变；调用方显式传 language。
+ */
+export { LazyCodeEditor, type LazyCodeEditorProps } from '@/components/common/lazy-code-editor';

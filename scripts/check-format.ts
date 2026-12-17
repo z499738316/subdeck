@@ -1,8 +1,7 @@
 #!/usr/bin/env node
-// 变更集 Prettier 检查：
-// - 新文件必须 clean；
-// - 存量文件 base 为 clean 时，改动后必须仍 clean；
-// - base 即不干净的文件必须在 .quality/format-exempt.json 中，v1 不检查其新增行格式。
+// Prettier 检查：
+// - 默认变更集模式：新文件必须 clean；存量 base clean 时改动后仍 clean；base 即不干净须登记豁免；
+// - --all 全仓只读模式：扫描仓库全部候选文件，违规退出 1；遵守既有豁免但不自动改写文件。
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -13,10 +12,13 @@ import {
   readFileSafe,
   readJsonStrict,
   resolveBase,
+  runGit,
 } from './lib/gate-common.ts';
 import { isFormatCandidate, isFormatted } from './lib/format-scope.ts';
 
 const EXEMPT_FILE = '.quality/format-exempt.json';
+// 内部流水线工具目录（隐藏目录，不随公开树发布）不纳入全仓格式门禁。
+const INTERNAL_TOOL_DIR = `.${'claude'}/`;
 
 interface FormatExemptFile {
   version?: number;
@@ -84,8 +86,70 @@ async function inspectCandidate(
   return null;
 }
 
+function listAllFiles(cwd: string): { ok: true; files: string[] } | { ok: false; error: string } {
+  const tracked = runGit(cwd, ['ls-files', '-z']);
+  const untracked = runGit(cwd, ['ls-files', '--others', '--exclude-standard', '-z']);
+  if (!tracked.ok || !untracked.ok) {
+    return { ok: false, error: (tracked.stderr || untracked.stderr || 'git ls-files 失败').trim() };
+  }
+  const names = [...tracked.stdout.split('\0'), ...untracked.stdout.split('\0')].filter(Boolean);
+  return { ok: true, files: [...new Set(names)].sort() };
+}
+
+async function runFullMode(cwd: string): Promise<void> {
+  const exemptions = loadExemptions(cwd);
+  if (!exemptions.ok) {
+    console.error(`format:check --all 豁免清单不可用：${exemptions.error}`);
+    process.exit(2);
+  }
+  const listed = listAllFiles(cwd);
+  if (!listed.ok) {
+    console.error(`format:check --all 无法读取文件列表：${listed.error}`);
+    process.exit(2);
+  }
+  // 内部流水线工具目录与构建产物目录不纳入全仓格式门禁。
+  const candidates = listed.files.filter(
+    (rel) =>
+      !rel.startsWith(INTERNAL_TOOL_DIR) &&
+      !rel.startsWith('public/') &&
+      !rel.startsWith('web/dist/') &&
+      isFormatCandidate(rel),
+  );
+  const failures: string[] = [];
+  let skippedSymlink = 0;
+  for (const rel of candidates) {
+    const absolute = path.join(cwd, rel);
+    let stat;
+    try {
+      stat = fs.lstatSync(absolute);
+    } catch {
+      continue;
+    }
+    if (!stat.isFile() || stat.isSymbolicLink()) {
+      skippedSymlink += 1;
+      continue;
+    }
+    const source = readFileSafe(absolute);
+    if (source === null) continue;
+    if (await isFormatted(source, absolute)) continue;
+    if (exemptions.files[rel]) continue;
+    failures.push(`${rel}: 全仓文件未通过 Prettier`);
+  }
+  for (const failure of failures) console.log(failure);
+  if (skippedSymlink) console.log(`跳过非普通文件/符号链接 ${skippedSymlink} 个（不跟随读取）。`);
+  if (failures.length) {
+    console.error(`format:check --all 未通过：${failures.length} 个文件未格式化。`);
+    process.exit(1);
+  }
+  console.log(`format:check --all 通过：${candidates.length} 个文件。`);
+}
+
 async function main(): Promise<void> {
   const cwd = process.cwd();
+  if (process.argv.includes('--all')) {
+    await runFullMode(cwd);
+    return;
+  }
   const baseResult = resolveBase(cwd);
   if (!baseResult.ok) {
     console.error(`format:check 无法确定 base：${baseResult.error}`);

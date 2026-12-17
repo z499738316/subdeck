@@ -167,6 +167,7 @@ const MIGRATED_B4_TS = [
   'src/modules/b4/metrics/service.ts',
   'src/modules/b4/monitors/service.ts',
   'src/modules/b4/monitors/store.ts',
+  'src/modules/b4/monitors/targets.ts',
   'src/modules/b4/report/service.ts',
   'src/modules/b4/report/upgrade.ts',
   'src/modules/b4/status-events/service.ts',
@@ -175,7 +176,7 @@ const MIGRATED_B4_TS = [
   'src/modules/b4/status-page/store.ts',
 ];
 // 批次 5b/5c/5d/5e/5f：b3b notifications 10 + subscriptions 6 + 顶层 8 + aggregates 54
-// + resources 45（123 个 .ts）必须仍在本测试的扫描集合内。
+// + resources 46（124 个 .ts）必须仍在本测试的扫描集合内。
 const MIGRATED_B3B_TS = [
   'src/modules/b3b/notifications/channels.ts',
   'src/modules/b3b/notifications/delivery.ts',
@@ -193,6 +194,7 @@ const MIGRATED_B3B_TS = [
   'src/modules/b3b/subscriptions/repository.ts',
   'src/modules/b3b/subscriptions/service.ts',
   'src/modules/b3b/subscriptions/views.ts',
+  'src/modules/b3b/subscriptions/content-change.ts',
   'src/modules/b3b/crypto.ts',
   'src/modules/b3b/etag.ts',
   'src/modules/b3b/pagination.ts',
@@ -273,6 +275,8 @@ const MIGRATED_B3B_TS = [
   'src/modules/b3b/resources/repository.ts',
   'src/modules/b3b/resources/service.ts',
   'src/modules/b3b/resources/tvbox.ts',
+  'src/modules/b3b/resources/validation-message-rules.ts',
+  'src/modules/b3b/resources/validation-message.ts',
   'src/modules/b3b/resources/validation.ts',
   'src/modules/b3b/resources/version-diff.ts',
   'src/modules/b3b/resources/versions-service.ts',
@@ -280,7 +284,7 @@ const MIGRATED_B3B_TS = [
   'src/modules/b3b/resources/view.ts',
   'src/modules/b3b/resources/window.ts',
   'src/modules/b3b/resources/write.ts',
-  // 批次 5f：resources 子目录 22 个 .ts（b3b 123/123）。
+  // 批次 5f：resources 子目录 23 个 .ts（b3b 124/124）。
   'src/modules/b3b/resources/ai-config/common.ts',
   'src/modules/b3b/resources/ai-config/endpoint-fields.ts',
   'src/modules/b3b/resources/ai-config/endpoints.ts',
@@ -290,6 +294,7 @@ const MIGRATED_B3B_TS = [
   'src/modules/b3b/resources/ai-config/models.ts',
   'src/modules/b3b/resources/ai-config/pricing-number.ts',
   'src/modules/b3b/resources/ai-config/pricing.ts',
+  'src/modules/b3b/resources/ai-config/tts-config.ts',
   'src/modules/b3b/resources/ai-config/type-config-specs.ts',
   'src/modules/b3b/resources/normalize/ai-model.ts',
   'src/modules/b3b/resources/normalize/checks.ts',
@@ -311,6 +316,7 @@ const MIGRATED_B3C_TS = [
   'src/modules/b3c/book-source/execute.ts',
   'src/modules/b3c/book-source/export.ts',
   'src/modules/b3c/book-source/fetch.ts',
+  'src/modules/b3c/book-source/health-filter.ts',
   'src/modules/b3c/book-source/notify.ts',
   'src/modules/b3c/book-source/outcome.ts',
   'src/modules/b3c/book-source/probe.ts',
@@ -409,6 +415,8 @@ const MIGRATED_B5B_TS = [
   'src/modules/b5b/mcp/gateway/state.ts',
   'src/modules/b5b/mcp/gateway/tools-call.ts',
   'src/modules/b5b/mcp/gateway/tools-list.ts',
+  'src/modules/b5b/mcp/gateway/builtin-runner.ts',
+  'src/modules/b5b/mcp/gateway/sse-control.ts',
   'src/modules/b5b/mcp/upstream/api.ts',
   'src/modules/b5b/mcp/upstream/constants.ts',
   'src/modules/b5b/mcp/upstream/index.ts',
@@ -434,6 +442,7 @@ const MIGRATED_B6A_TS = [
   'src/modules/b6a/maintenance-notify.ts',
   'src/modules/b6a/monitor-notify.ts',
   'src/modules/b6a/notifications.ts',
+  'src/modules/b6a/notify-delivery-queue.ts',
   'src/modules/b6a/resource-changed.ts',
   'src/modules/b6a/tasks-monitor.ts',
   'src/modules/b6a/tasks-support.ts',
@@ -444,6 +453,7 @@ const MIGRATED_B6A_TS = [
   'src/modules/b6a/public/plugin.ts',
   'src/modules/b6a/public/source.ts',
   'src/modules/b6a/public/tvbox-builder.ts',
+  'src/modules/b6a/mcp-patrol.ts',
   'src/modules/b6a/public/util.ts',
 ];
 // 批次 10b + 10c：ai-gateway 62 个 .js 全部 → .ts（收口）。
@@ -689,8 +699,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_MODULE_TS.includes(rel)).length,
-    523,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h 的 523 个 modules .ts 必须全部被扫描',
+    533,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h 与 B 批 2/3、C2 新增的 533 个 modules .ts 必须全部被扫描',
   );
   assertHttpFamiliesScanned(scanned);
   for (const rel of MIGRATED_INFRA_COMPOSITION_ENTRY_TS) {

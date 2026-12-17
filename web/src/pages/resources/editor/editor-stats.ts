@@ -64,12 +64,46 @@ function validateJson(content: string): ContentValidation {
   }
 }
 
+const XML_MAX_BYTES = 4 * 1024 * 1024;
+const XML_MAX_DEPTH = 64;
+const XML_MAX_NODES = 20000;
+// 原文前置检查，避免 DOMParser 展开 DTD/实体
+const XML_DTD_PATTERN = /<\s*!\s*(?:DOCTYPE|ENTITY)\b/i;
+
+function xmlTreeWithinLimits(root: Element): boolean {
+  const stack: Array<{ node: Element; depth: number }> = [{ node: root, depth: 1 }];
+  let nodes = 0;
+  while (stack.length) {
+    const current = stack.pop();
+    if (!current) break;
+    nodes += 1;
+    if (nodes > XML_MAX_NODES || current.depth > XML_MAX_DEPTH) return false;
+    for (let index = 0; index < current.node.children.length; index += 1) {
+      const child = current.node.children[index];
+      if (child) stack.push({ node: child, depth: current.depth + 1 });
+    }
+  }
+  return true;
+}
+
 function validateXml(content: string): ContentValidation {
   if (!content.trim()) return { ok: false, message: '内容为空' };
+  if (byteLength(content) > XML_MAX_BYTES) return { ok: false, message: '内容不能超过 4 MB' };
+  if (XML_DTD_PATTERN.test(content)) {
+    return { ok: false, message: '文件包含 DTD 或 ENTITY，无法校验' };
+  }
   if (typeof DOMParser === 'undefined') return { ok: true };
   const doc = new DOMParser().parseFromString(content, 'application/xml');
-  const error = doc.querySelector('parsererror');
-  return error ? { ok: false, message: error.textContent?.trim() || 'XML 解析失败' } : { ok: true };
+  const root = doc.documentElement;
+  if (
+    !root ||
+    root.localName?.toLowerCase() === 'parsererror' ||
+    doc.getElementsByTagName('parsererror').length > 0
+  ) {
+    return { ok: false, message: 'XML 解析失败' };
+  }
+  if (!xmlTreeWithinLimits(root)) return { ok: false, message: 'XML 嵌套或节点过多' };
+  return { ok: true };
 }
 
 export function validateContent(resource: ResourceView, content: string): ContentValidation {

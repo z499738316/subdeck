@@ -659,6 +659,81 @@ test('系统设置记录订阅体检四项旧值→新值，未变化不写条�
   await assertCheckSettingsSearchAndPartial(next);
 });
 
+async function assertCooldownAuditChange(before: number, target: number) {
+  const updated = await api('/api/v1/settings', {
+    method: 'PUT',
+    body: { resourceChangeCooldownHours: target },
+  });
+  assert.equal(updated.response.status, 200, updated.text);
+  assert.equal(updated.data.data.settings.resourceChangeCooldownHours, target);
+  const current = await api('/api/v1/settings');
+  assert.equal(current.data.data.settings.resourceChangeCooldownHours, target, 'DB 键同步更新');
+  const detail = latest(await auditRows(), 'settings.update').detail;
+  const change = changeOf(detail.changes, 'resourceChangeCooldownHours');
+  assert.equal(change.label, '资源变更通知冷却小时数');
+  assert.equal(change.type, 'number');
+  assert.equal(change.from, before);
+  assert.equal(change.to, target);
+  assert.ok(detail.fields.includes('resourceChangeCooldownHours'));
+  assert.ok(detail.summary.includes('资源变更通知冷却小时数'));
+  assert.ok(
+    (await auditRows('resourceChangeCooldownHours')).some(
+      (row) => row.action === 'settings.update',
+    ),
+  );
+  assert.ok(
+    (await auditRows('资源变更通知冷却小时数')).some((row) => row.action === 'settings.update'),
+  );
+  const unchanged = await api('/api/v1/settings', {
+    method: 'PUT',
+    body: { resourceChangeCooldownHours: target },
+  });
+  assert.equal(unchanged.response.status, 200, unchanged.text);
+  const unchangedDetail = latest(await auditRows(), 'settings.update').detail;
+  assert.deepEqual(unchangedDetail.changes, []);
+  assert.equal(unchangedDetail.summary, '无字段变化');
+}
+
+async function assertCooldownValidation(target: number) {
+  const beforeRows = (await auditRows()).filter((row) => row.action === 'settings.update').length;
+  const beforeView = await api('/api/v1/settings');
+  const keeperModel = beforeView.data.data.settings.aiModel;
+  for (const value of [0, 169, 1.5, '7']) {
+    const res = await api('/api/v1/settings', {
+      method: 'PUT',
+      body: { resourceChangeCooldownHours: value, aiModel: 'should-not-save-cooldown' },
+    });
+    assert.equal(res.response.status, 422, `${String(value)} -> ${res.text}`);
+    assert.equal(res.data.error.code, 'validation_failed');
+    assert.ok(
+      res.data.error.fieldErrors.some(
+        (entry: { path: string }) => entry.path === 'body.resourceChangeCooldownHours',
+      ),
+      res.text,
+    );
+  }
+  const alias = await api('/api/v1/settings', {
+    method: 'PUT',
+    body: { resource_change_cooldown_hours: 9 },
+  });
+  assert.equal(alias.response.status, 422, alias.text);
+  const afterView = await api('/api/v1/settings');
+  assert.equal(afterView.data.data.settings.resourceChangeCooldownHours, target);
+  assert.equal(afterView.data.data.settings.aiModel, keeperModel);
+  const afterRows = (await auditRows()).filter((row) => row.action === 'settings.update').length;
+  assert.equal(afterRows, beforeRows, '非法值不写审计');
+}
+
+test('系统设置记录 resourceChangeCooldownHours 审计，未变更/非法值不写', async () => {
+  const initial = await api('/api/v1/settings');
+  assert.equal(initial.response.status, 200, initial.text);
+  const before = initial.data.data.settings.resourceChangeCooldownHours;
+  assert.equal(typeof before, 'number');
+  const target = before === 8 ? 9 : 8;
+  await assertCooldownAuditChange(before, target);
+  await assertCooldownValidation(target);
+});
+
 async function createAggregateRuleResources() {
   const resourceA = await api('/api/v1/resources', {
     method: 'POST',
@@ -728,7 +803,11 @@ async function createAuditAggregate(resourceA: IdResource) {
   return created.data.data.aggregate;
 }
 
-async function updateAuditAggregate(aggregate: IdResource) {
+async function updateAuditAggregate(
+  aggregate: IdResource,
+  resourceA: IdResource,
+  resourceB: IdResource,
+) {
   const updated = await api(`/api/v1/aggregates/${aggregate.id}`, {
     method: 'PUT',
     headers: { 'if-match': await aggregateEtag(aggregate.id) },
@@ -737,14 +816,16 @@ async function updateAuditAggregate(aggregate: IdResource) {
       kind: 'rules',
       slug: 'audit-rules-agg',
       config: { ruleType: 'proxy', behavior: 'classical', format: 'text' },
+      ruleIds: [resourceB.id, resourceA.id],
       enabled: true,
     },
   });
   assert.equal(updated.response.status, 200, updated.text);
+  assert.deepEqual(updated.data.data.aggregate.ruleIds, [resourceB.id, resourceA.id]);
   const rows = await auditRows();
   const updateDetail = latest(rows, 'aggregate.update', '审计规则聚合').detail;
-  // 3.0 PUT 不改变成员（ruleIds 由既有值保持）；detail 只记录数量与密钥状态。
-  assert.equal(updateDetail.ruleCount, 1);
+  // PUT 更新成员生效：审计记录更新后的成员数量，不残留旧值（1 → 2）。
+  assert.equal(updateDetail.ruleCount, 2);
   assert.equal(updateDetail.hasAccessToken, true);
   assertNoSecrets(updateDetail, ['AGG_ACCESS_SECRET_MARKER']);
   return updated.data.data.aggregate;
@@ -769,14 +850,14 @@ async function toggleAndDeleteAuditAggregate(aggregate: IdResource) {
   rows = await auditRows();
   const deleteDetail = latest(rows, 'aggregate.delete', '审计规则聚合').detail;
   assert.equal(deleteDetail.kind, 'rules');
-  assert.equal(deleteDetail.ruleCount, 1);
+  assert.equal(deleteDetail.ruleCount, 2);
   assertNoSecrets(deleteDetail, ['AGG_ACCESS_SECRET_MARKER']);
 }
 
 test('聚合创建/更新/启停/删除记录成员数量与安全配置状态', async () => {
-  const { resourceA } = await createAggregateRuleResources();
+  const { resourceA, resourceB } = await createAggregateRuleResources();
   const created = await createAuditAggregate(resourceA);
-  const updated = await updateAuditAggregate(created);
+  const updated = await updateAuditAggregate(created, resourceA, resourceB);
   await toggleAndDeleteAuditAggregate(updated);
 });
 

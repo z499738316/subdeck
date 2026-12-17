@@ -1,7 +1,10 @@
 // 代理订阅内容快照测试夹具：管理 API 建聚合 + 临时库读写快照行 + 日志查询。
 // 只使用 `scf-` 前缀合成数据、临时 DATA_DIR 与本机桩引擎；不外呼、不碰仓库 data/。
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { Database } from 'node:sqlite';
+import { createB3bCrypto } from '../../src/modules/b3b/crypto.js';
+import { syncHiddenAggregateAccessKey } from '../../src/modules/b3b/aggregates/access-keys/migrate.js';
 import { subscriptionIdForName } from '../../src/modules/b3b/subscription-id.js';
 
 export const SCF_PREFIX = 'scf-';
@@ -228,8 +231,8 @@ export function insertLegacyAggregateRow(
       .prepare(
         `INSERT INTO aggregates
            (slug, name, kind, collection, rule_ids, rule_policies, options, config,
-            access_token, enabled, hidden, revision, created_at, updated_at)
-         VALUES (?, ?, ?, ?, '[]', '{}', '{}', ?, NULL, 1, 0, 1, ?, ?)`,
+            access_token, access_keys_migrated, enabled, hidden, revision, created_at, updated_at)
+         VALUES (?, ?, ?, ?, '[]', '{}', '{}', ?, NULL, 1, 1, 0, 1, ?, ?)`,
       )
       .run(
         String(slug),
@@ -265,10 +268,8 @@ export function setAggregateToken(
 ) {
   const db = openDb(instance.dbPath);
   try {
-    db.prepare('UPDATE aggregates SET access_token = ? WHERE id = ?').run(
-      token || null,
-      Number(aggregateId),
-    );
+    const crypto = createB3bCrypto(path.join(path.dirname(instance.dbPath), 'secret.key'));
+    syncHiddenAggregateAccessKey(db, crypto, aggregateId, token || '', new Date().toISOString());
   } finally {
     db.close();
   }

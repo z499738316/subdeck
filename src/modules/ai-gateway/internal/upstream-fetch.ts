@@ -2,6 +2,10 @@ import { AiUpstreamError } from '../errors.js';
 import { outboundFetch } from '../../../infra/outbound-http.js';
 import { activeAbortTracker } from '../abort-tracker.js';
 import {
+  notifyAttributionAttemptStart,
+  notifyAttributionHeadersReceived,
+} from '../attribution-tracker.js';
+import {
   ERROR_BODY_LIMIT,
   ERROR_BODY_TIMEOUT_MS,
   MAX_UPSTREAM_BYTES,
@@ -15,6 +19,7 @@ import {
   nonChatUpstreamStatus,
   rawRequestHeaders,
   readLimitedText,
+  registerUpstreamDeadline,
   requestHeaders,
   safeRetryAfter,
   sanitizeUpstreamError,
@@ -39,6 +44,8 @@ type FetchImpl = (input: unknown, init: FetchInit) => Promise<Response>;
 interface UpstreamKeyInfo {
   id?: unknown;
   name?: unknown;
+  ordinal?: unknown;
+  prefix?: unknown;
 }
 
 interface AbortState {
@@ -46,11 +53,12 @@ interface AbortState {
 }
 
 interface FetchWithAbortOptions {
-  timer: ReturnType<typeof setTimeout>;
+  timer?: ReturnType<typeof setTimeout> | null;
   state: AbortState;
   signal?: AbortSignal | null;
   keyInfo?: UpstreamKeyInfo | null;
   fetchImpl?: FetchImpl | null;
+  release?: () => void;
 }
 
 interface FailureOptions {
@@ -109,14 +117,18 @@ interface FetchAiUpstreamRawOptions {
 function createUpstreamAbort(timeoutMs: unknown, signal: AbortSignal | null | undefined) {
   const controller = new AbortController();
   const state: AbortState = { timedOut: false };
-  const timer = setTimeout(
-    () => {
-      state.timedOut = true;
-      controller.abort();
-    },
-    Math.max(1000, Number(timeoutMs) || UPSTREAM_TIMEOUT_MS),
-  );
+  const limit = Math.max(1, Number(timeoutMs) || UPSTREAM_TIMEOUT_MS);
+  const deadlineAt = Date.now() + limit;
+  let timer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+    state.timedOut = true;
+    controller.abort();
+  }, limit);
   if (typeof timer.unref === 'function') timer.unref();
+  const release = () => {
+    if (!timer) return;
+    clearTimeout(timer);
+    timer = null;
+  };
 
   const signals = [controller.signal];
   if (signal) signals.push(signal);
@@ -124,7 +136,20 @@ function createUpstreamAbort(timeoutMs: unknown, signal: AbortSignal | null | un
     signals.length > 1 && typeof AbortSignal.any === 'function'
       ? AbortSignal.any(signals)
       : controller.signal;
-  return { timer, state, combined };
+  return {
+    timer,
+    state,
+    combined,
+    controller,
+    deadlineAt,
+    release,
+    deadline: {
+      deadlineAt,
+      controller,
+      state,
+      release,
+    },
+  };
 }
 
 /** 生命周期观测失败不能影响上游请求本身。 */
@@ -142,7 +167,7 @@ function notifyAbortTracker(
 async function fetchWithAbort(
   url: URL,
   options: FetchInit,
-  { timer, state, signal, keyInfo = null, fetchImpl = null }: FetchWithAbortOptions,
+  { state, signal, keyInfo = null, fetchImpl = null, release }: FetchWithAbortOptions,
 ) {
   let response: Response;
   try {
@@ -153,6 +178,7 @@ async function fetchWithAbort(
     });
     response = await (fetchImpl || outboundFetch)(url, options);
   } catch (err) {
+    release?.();
     if (signal?.aborted) throw err;
     if (state.timedOut) {
       throw new AiUpstreamError('上游接口响应超时', {
@@ -164,10 +190,9 @@ async function fetchWithAbort(
       status: 502,
       retryable: true,
     });
-  } finally {
-    clearTimeout(timer);
   }
   notifyAbortTracker((tracker) => tracker.upstreamHeadersReceived(response.status));
+  notifyAttributionHeadersReceived(response.status);
   return response;
 }
 
@@ -218,6 +243,43 @@ async function throwJsonUpstreamFailure(
  * 调用一个上游。只等待响应头（流式响应不设整体超时），返回原始 Response。
  * 禁止自动跟随重定向，避免把 API Key 带到未知地址。
  */
+interface CheckedUpstreamOptions {
+  target: URL;
+  init: FetchInit;
+  abort: ReturnType<typeof createUpstreamAbort>;
+  signal?: AbortSignal | null;
+  keyInfo?: UpstreamKeyInfo | null;
+  fetchImpl?: FetchImpl | null;
+  validate: (response: Response) => Promise<void>;
+}
+
+async function fetchCheckedUpstream({
+  target,
+  init,
+  abort,
+  signal,
+  keyInfo = null,
+  fetchImpl = null,
+  validate,
+}: CheckedUpstreamOptions) {
+  let response: Response | null = null;
+  try {
+    response = await fetchWithAbort(target, init, {
+      ...abort,
+      signal,
+      keyInfo,
+      fetchImpl,
+    });
+    registerUpstreamDeadline(response, abort.deadline);
+    await validate(response);
+    return response;
+  } catch (err) {
+    abort.release();
+    await response?.body?.cancel().catch(() => {});
+    throw err;
+  }
+}
+
 export async function fetchAiUpstream({
   ai,
   apiKey,
@@ -233,6 +295,7 @@ export async function fetchAiUpstream({
   keyInfo = null,
   fetchImpl = null,
 }: FetchAiUpstreamOptions) {
+  notifyAttributionAttemptStart(keyInfo);
   const url = buildUpstreamUrl(ai, endpoint, endpointPath);
   const redactValues = upstreamRedactValues(ai, url);
   const target = await guardUpstreamUrl(ai, url);
@@ -242,23 +305,25 @@ export async function fetchAiUpstream({
   const hasBody = httpMethod !== 'GET' && httpMethod !== 'HEAD';
   const headers = requestHeaders(ai, apiKey, { stream, clientHeaders, wire });
   if (hasBody) headers['content-type'] = 'application/json';
-
-  const response = await fetchWithAbort(
+  return fetchCheckedUpstream({
     target,
-    {
+    init: {
       method: httpMethod,
       headers,
       body: hasBody ? JSON.stringify(body) : undefined,
       redirect: 'manual',
       signal: abort.combined,
     },
-    { ...abort, signal, keyInfo, fetchImpl },
-  );
-
-  await assertNoRedirect(response);
-  await throwJsonUpstreamFailure(response, { apiKey, redactValues });
-  await assertDeclaredSize(response, MAX_UPSTREAM_BYTES, '上游响应超过 32 MB 限制');
-  return response;
+    abort,
+    signal,
+    keyInfo,
+    fetchImpl,
+    validate: async (response) => {
+      await assertNoRedirect(response);
+      await throwJsonUpstreamFailure(response, { apiKey, redactValues });
+      await assertDeclaredSize(response, MAX_UPSTREAM_BYTES, '上游响应超过 32 MB 限制');
+    },
+  });
 }
 
 /** 非对话状态映射：适配器 statusMap > badGatewayStatuses > 通用 4xx 保留。 */
@@ -327,6 +392,7 @@ export async function fetchAiUpstreamRaw({
   fetchImpl = null,
 }: FetchAiUpstreamRawOptions) {
   void clientHeaders;
+  notifyAttributionAttemptStart(keyInfo);
   const url = buildUpstreamUrl(ai, 'messages', endpointPath);
   const redactValues = upstreamRedactValues(ai, url);
   const target = await guardUpstreamUrl(ai, url);
@@ -341,28 +407,38 @@ export async function fetchAiUpstreamRaw({
     authorization,
     extraHeaders,
   });
-
-  const response = await fetchWithAbort(
+  return fetchCheckedUpstream({
     target,
-    {
+    init: {
       method: httpMethod,
       headers,
       body: hasBody ? body : undefined,
       redirect: 'manual',
       signal: abort.combined,
     },
-    { ...abort, signal, keyInfo, fetchImpl },
-  );
-
-  await assertNoRedirect(response);
-  await throwRawUpstreamFailure(response, {
-    apiKey,
-    redactValues,
-    authFailureHint,
-    badGatewayStatuses,
-    statusMap,
+    abort,
+    signal,
+    keyInfo,
+    fetchImpl,
+    validate: (response) =>
+      validateRawResponse(response, {
+        apiKey,
+        redactValues,
+        authFailureHint,
+        badGatewayStatuses,
+        statusMap,
+        maxResponseBytes,
+      }),
   });
+}
+
+async function validateRawResponse(
+  response: Response,
+  options: RawFailureOptions & { maxResponseBytes: number },
+) {
+  await assertNoRedirect(response);
+  await throwRawUpstreamFailure(response, options);
+  const { maxResponseBytes } = options;
   const limitMb = Math.round(maxResponseBytes / (1024 * 1024));
   await assertDeclaredSize(response, maxResponseBytes, `上游响应超过 ${limitMb} MB 限制`);
-  return response;
 }

@@ -291,7 +291,16 @@ async function createProbeAggregates(config: {
 function seedBudgetCounter(budgetId: number) {
   const database = openDb();
   try {
-    database.prepare("UPDATE aggregates SET access_token = '' WHERE slug = 'probe-nokey'").run();
+    database
+      .prepare(
+        "UPDATE aggregates SET access_token = '', access_keys_migrated = 1 WHERE slug = 'probe-nokey'",
+      )
+      .run();
+    database
+      .prepare(
+        "DELETE FROM aggregate_access_keys WHERE aggregate_id = (SELECT id FROM aggregates WHERE slug = 'probe-nokey')",
+      )
+      .run();
     const beijingDay = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
     database
       .prepare(
@@ -522,15 +531,10 @@ test('AC-03：豁免面只有规范化后恰为 /api/hello 的 HEAD/GET', async 
   assert.equal(preflight.response.status, 204);
 });
 
-test('AC-05：管理端流量统计与 AI 消耗接口不含探测行', async () => {
+function readStatsExcludedExpectation(startIso: string) {
   const database = openDb();
-  let expected;
   try {
-    // 与 windowStart('7d', now, 0) 同口径：UTC 当天 0 点往前 6 天。
-    const start = new Date();
-    start.setUTCHours(0, 0, 0, 0);
-    start.setUTCDate(start.getUTCDate() - 6);
-    expected = database
+    const expected = database
       .prepare(
         `SELECT COUNT(*) AS requests,
                 COALESCE(SUM(CASE WHEN status >= 400 THEN 1 ELSE 0 END), 0) AS errors,
@@ -538,10 +542,51 @@ test('AC-05：管理端流量统计与 AI 消耗接口不含探测行', async ()
            FROM access_logs
           WHERE created_at >= ? AND NOT (kind = 'ai' AND variant = '/api/hello')`,
       )
-      .get(start.toISOString());
+      .get(startIso);
+    const countRows = (sql: string) => Number(database.prepare(sql).get()?.n);
+    const kept = {
+      modelPost: countRows(
+        "SELECT COUNT(*) AS n FROM access_logs WHERE slug = 'probe-on' AND variant = '/v1/models' AND method = 'POST'",
+      ),
+      infoGet: countRows(
+        "SELECT COUNT(*) AS n FROM access_logs WHERE slug = 'probe-on' AND kind = 'ai' AND variant = 'info' AND method = 'GET'",
+      ),
+      infoHead: countRows(
+        "SELECT COUNT(*) AS n FROM access_logs WHERE slug = 'probe-on' AND kind = 'ai' AND variant = 'info' AND method = 'HEAD'",
+      ),
+      modelGet: countRows(
+        "SELECT COUNT(*) AS n FROM access_logs WHERE slug = 'probe-on' AND kind = 'ai' AND variant = '/v1/models' AND method = 'GET'",
+      ),
+      modelHead: countRows(
+        "SELECT COUNT(*) AS n FROM access_logs WHERE slug = 'probe-on' AND variant LIKE '/v1/models/%' AND method = 'HEAD'",
+      ),
+    };
+    return { expected, kept };
   } finally {
     database.close();
   }
+}
+
+test('AC-05：流量与 AI 统计仅排除探活行，网关信息与 /v1/models 计入', async () => {
+  // 产生 GET/HEAD 网关信息、/v1/models 列表与单模型行，以及 POST /v1/models 405 行；
+  // 统计口径只排除 /api/hello，这些信息行均计入请求数（06-decision-01）。
+  await gateway('probe-on', '', { method: 'GET' });
+  await gateway('probe-on', '', { method: 'HEAD' });
+  await gateway('probe-on', '/v1/models', { method: 'GET' });
+  await gateway('probe-on', '/v1/models/probe-model', { method: 'HEAD' });
+  await gateway('probe-on', '/v1/models', { method: 'POST' });
+  await flushViaAdminApi();
+
+  // 与 windowStart('7d', now, 0) 同口径：UTC 当天 0 点往前 6 天。
+  const start = new Date();
+  start.setUTCHours(0, 0, 0, 0);
+  start.setUTCDate(start.getUTCDate() - 6);
+  const { expected, kept } = readStatsExcludedExpectation(start.toISOString());
+  assert.ok(kept.modelPost >= 1, 'POST /v1/models 405 行保留并计入统计');
+  assert.ok(kept.infoGet >= 1, 'GET 网关信息行保留并计入统计');
+  assert.ok(kept.infoHead >= 1, 'HEAD 网关信息行保留并计入统计');
+  assert.ok(kept.modelGet >= 1, 'GET /v1/models 列表行保留并计入统计');
+  assert.ok(kept.modelHead >= 1, 'HEAD /v1/models 单模型行保留并计入统计');
 
   assert.ok(expected);
   const result = await api('/api/v1/stats/traffic?range=7d');

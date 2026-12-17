@@ -10,16 +10,8 @@ export interface CommonKindProps {
   patch: (next: Partial<AggregateFormState>) => void;
 }
 
-export function SubstoreFields({
-  form,
-  patch,
-  subscriptions,
-  overview,
-}: CommonKindProps & {
-  subscriptions: SubscriptionSummary[];
-  overview?: SubscriptionEngineEnvelope;
-}) {
-  const options: SelectorOption[] = subscriptions.map((raw) => {
+function subscriptionOptions(subscriptions: SubscriptionSummary[]): SelectorOption[] {
+  return subscriptions.map((raw) => {
     const item = asRecord(raw);
     const name = toText(item.name);
     const displayName = toText(item.displayName) || name;
@@ -38,15 +30,37 @@ export function SubstoreFields({
         ) : undefined,
     };
   });
+}
+
+export function SubstoreFields({
+  form,
+  patch,
+  subscriptions,
+  overview,
+}: CommonKindProps & {
+  subscriptions: SubscriptionSummary[];
+  overview?: SubscriptionEngineEnvelope;
+}) {
+  const options = subscriptionOptions(subscriptions);
   const known = new Set(options.map((option) => String(option.id)));
   const missing = form.subscriptions.filter((name) => !known.has(name));
   const ready = overview ? overview.data.configured && overview.data.reachable : true;
+  const selectedItems = form.subscriptions.map((name) =>
+    subscriptions.find((item) => toText(asRecord(item).name) === name),
+  );
+  const allDisabled =
+    form.subscriptions.length > 0 &&
+    selectedItems.every((item) => item !== undefined && asRecord(item).enabled === false);
   return (
     <div className="flex flex-col gap-3">
       {overview && !ready ? (
         <Alert tone="warn" title="订阅引擎不可用">
-          {overview?.data.error ||
-            '无法连接 Sub-Store，订阅类型暂时无法保存。请到设置检查引擎配置。'}
+          {overview?.data.error || '可保存本地配置；集合同步失败时再次保存可重试。'}
+        </Alert>
+      ) : null}
+      {allDisabled ? (
+        <Alert tone="warn" title="成员全部停用">
+          公开链接返回 503；启用任一订阅后恢复。
         </Alert>
       ) : null}
       {missing.length ? (

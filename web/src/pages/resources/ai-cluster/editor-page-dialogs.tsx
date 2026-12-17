@@ -21,13 +21,18 @@ function DeleteModelConfirm({
   onClose: () => void;
   onConfirm: () => void;
 }) {
+  const rows = editor.form.getValues('models') ?? [];
   const row = index === null ? null : editor.rows[index];
+  const description =
+    rows.length <= 1
+      ? '移除最后一个模型后集群为 0 模型，网关不会转发；保存集群后生效。'
+      : '将从集群草稿中移除该模型、对外名与端点；点击「保存集群」后生效。';
   return (
     <ConfirmDialog
       open={index !== null}
       onOpenChange={(open) => (!open ? onClose() : undefined)}
       title={`删除模型「${row?.model || '未命名'}」？`}
-      description="将从集群草稿中移除该模型、对外名与端点；点击「保存集群」后生效。"
+      description={description}
       confirmLabel="删除模型"
       tone="danger"
       onConfirm={onConfirm}
@@ -103,14 +108,14 @@ export function ClusterModelDialogs({
 }) {
   const rows = editor.form.getValues('models') ?? [];
   const confirmDelete = () => {
-    if (deleteIndex === null || rows.length <= 1) {
+    if (deleteIndex === null) {
       setDeleteIndex(null);
       return;
     }
     const next = rows.filter((_, position) => position !== deleteIndex);
     editor.form.setValue('models', next as never, { shouldDirty: true, shouldValidate: true });
     editor.drawer.closeNow();
-    toast.success(`已删除模型，共 ${next.length} 个`);
+    toast.success(`模型删除成功，共 ${next.length} 个`);
     setDeleteIndex(null);
   };
   return (

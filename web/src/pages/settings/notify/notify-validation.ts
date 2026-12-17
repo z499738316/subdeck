@@ -7,11 +7,13 @@ import {
 } from './notify-model';
 
 const ALLOWED_HEADERS = new Set(['x-subdeck-signature', 'x-subdeck-timestamp']);
+const HEADER_NAME_RE = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
 const EMAIL_RE =
   /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/;
 
 export interface ChannelSchemaOptions {
   savedSameType: boolean;
+  hasSavedUrl: boolean;
   existingNames: string[];
   clear: ClearFlags;
 }
@@ -46,24 +48,36 @@ function validateNameAndEvents(
   if (!values.events.length) issue('events', '至少选择一个事件');
 }
 
-function validateWebhook(
+function validateWebhookHeader(
   values: ChannelFormValues,
   saved: boolean,
   clear: ClearFlags,
   issue: Issue,
+): void {
+  const rawHeader = values.headerName.trim();
+  if (rawHeader && !HEADER_NAME_RE.test(rawHeader)) {
+    issue('headerName', '鉴权头名称包含非法字符');
+  } else if (rawHeader && ALLOWED_HEADERS.has(rawHeader.toLowerCase())) {
+    issue('headerName', '鉴权头名称不能使用保留头 X-SubDeck-Signature 或 X-SubDeck-Timestamp');
+  }
+  if (rawHeader && !values.headerValue.trim() && !saved && !clear.headerName) {
+    issue('headerValue', '请填写鉴权头值，或清空鉴权头名称');
+  }
+}
+
+function validateWebhook(
+  values: ChannelFormValues,
+  saved: boolean,
+  hasSavedUrl: boolean,
+  clear: ClearFlags,
+  issue: Issue,
 ) {
   const url = values.url.trim();
-  if (!url && !saved && !clear.url) issue('url', 'Webhook URL 不能为空');
+  if (!url && !hasSavedUrl && !clear.url) issue('url', 'Webhook URL 不能为空');
   else if (url && !parseHttpUrl(url)) {
     issue('url', 'Webhook URL 必须是 http/https 地址，且不能包含账号密码');
   }
-  const header = values.headerName.trim().toLowerCase();
-  if (header && ALLOWED_HEADERS.has(header)) {
-    issue('headerName', '鉴权头名称不能使用保留头 X-SubDeck-Signature 或 X-SubDeck-Timestamp');
-  }
-  if (values.headerName.trim() && !values.headerValue.trim() && !saved) {
-    issue('headerValue', '请填写鉴权头值，或清空鉴权头名称');
-  }
+  validateWebhookHeader(values, saved, clear, issue);
   if (values.bodyFormat === 'custom') {
     const template = values.bodyTemplate.trim();
     if (!template && !saved && !clear.bodyTemplate) issue('bodyTemplate', '自定义模板不能为空');
@@ -120,10 +134,11 @@ function validateEmail(values: ChannelFormValues, saved: boolean, clear: ClearFl
 function validateSecrets(
   values: ChannelFormValues,
   saved: boolean,
+  hasSavedUrl: boolean,
   clear: ClearFlags,
   issue: Issue,
 ): void {
-  if (values.type === 'webhook') validateWebhook(values, saved, clear, issue);
+  if (values.type === 'webhook') validateWebhook(values, saved, hasSavedUrl, clear, issue);
   else validateEmail(values, saved, clear, issue);
 }
 
@@ -134,7 +149,7 @@ export function buildChannelSchema(
     const issue: Issue = (field, message) =>
       ctx.addIssue({ code: 'custom', path: [field], message });
     validateNameAndEvents(values, options.existingNames, issue);
-    validateSecrets(values, options.savedSameType, options.clear, issue);
+    validateSecrets(values, options.savedSameType, options.hasSavedUrl, options.clear, issue);
   });
 }
 

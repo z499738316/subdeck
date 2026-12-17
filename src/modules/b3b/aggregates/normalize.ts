@@ -22,6 +22,7 @@ const FORMATS = ['text', 'yaml'];
 const CONFIG_KEYS: Readonly<Record<string, string[]>> = Object.freeze({
   substore: ['subscriptions', 'nodeDrop'],
   rules: ['ruleType', 'behavior', 'format'],
+  tvbox: ['sources', 'customResourceIds', 'custom', 'options', 'version'],
   ai: ['mode', 'targets', 'budget', 'modelIds', 'strategy', 'failover', 'modelWeights'],
   book_source: ['mode', 'resourceIds', 'healthFilter'],
   file: ['format', 'resourceIds'],
@@ -123,10 +124,10 @@ export function buildAggregateNormalizeDeps({ repository, views }: NormalizeDeps
       kind: aggregate.kind,
       config: aggregate.config,
       enabled: aggregate.enabled,
+      expiresAt: aggregate.expiresAt ?? null,
       accessToken: aggregate.accessToken,
     };
   }
-
   const profileDeps = Object.freeze({
     findResourceById: views.findResourceById,
     isSubscriptionEnabled: repository.isSubscriptionEnabled,
@@ -139,7 +140,6 @@ export function buildAggregateNormalizeDeps({ repository, views }: NormalizeDeps
   ) {
     return normalizeProfileConfigCore(raw, options, profileDeps);
   }
-
   return Object.freeze({
     resolveAggregateSlugInput,
     findResourceById: views.findResourceById,
@@ -175,16 +175,28 @@ export function validationError(result: NormalizeResultLike): HttpError {
   });
 }
 
+function safeFieldText(value: unknown): string {
+  return String(value ?? '')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ') // eslint-disable-line no-control-regex -- 剥离控制字符
+    .slice(0, 80);
+}
+
 export function assertConfigKeys(kind: string, input: AggregateNormalizeInput): void {
-  const config = input?.config;
-  if (!config || typeof config !== 'object' || Array.isArray(config)) return;
+  if (!input || !Object.hasOwn(input, 'config') || input.config === undefined) return;
+  const config = input.config;
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    throw new HttpError(422, '请求参数校验未通过', {
+      code: 'validation_failed',
+      fieldErrors: [{ path: 'body.config', message: '聚合配置必须是 JSON 对象' }],
+    });
+  }
   const allowed = CONFIG_KEYS[kind];
   if (!allowed) return;
   for (const key of Object.keys(config)) {
     if (!allowed.includes(key)) {
       throw new HttpError(422, '请求参数校验未通过', {
         code: 'validation_failed',
-        fieldErrors: [{ path: `body.config.${key}`, message: '不支持的配置字段' }],
+        fieldErrors: [{ path: `body.config.${safeFieldText(key)}`, message: '不支持的配置字段' }],
       });
     }
   }

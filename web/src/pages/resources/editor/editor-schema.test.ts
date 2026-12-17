@@ -47,9 +47,10 @@ describe('formFromResource', () => {
     expect(form.enabled).toBe(true);
   });
 
-  it('来源间隔小于 5 分钟时抬到下限，缺失时回退 60 分钟', () => {
-    expect(formFromResource(detail({ sourceInterval: 60 })).sourceIntervalMinutes).toBe(5);
-    expect(formFromResource(detail({ sourceInterval: 0 })).sourceIntervalMinutes).toBe(60);
+  it('来源间隔缺失或非法时回退 6 小时（360 分钟）', () => {
+    expect(formFromResource(detail({ sourceInterval: 60 })).sourceIntervalMinutes).toBe(360);
+    expect(formFromResource(detail({ sourceInterval: 0 })).sourceIntervalMinutes).toBe(360);
+    expect(formFromResource(detail({ sourceInterval: 0 })).sourceIntervalMinutes).toBe(360);
   });
 
   it('停用资源保持 enabled=false', () => {
@@ -106,6 +107,7 @@ describe('buildUpdatePayload', () => {
     expect(payload).not.toHaveProperty('accessToken');
     expect(payload).not.toHaveProperty('tokenAction');
     expect(payload).not.toHaveProperty('force');
+    expect(payload).not.toHaveProperty('override');
     expect(payload.content).toBe('abc');
   });
 
@@ -113,6 +115,7 @@ describe('buildUpdatePayload', () => {
     const base = { resource: detail(), form: formFromResource(detail()), content: '' };
     expect(buildUpdatePayload({ ...base, force: true })).not.toHaveProperty('force');
     expect(buildUpdatePayload({ ...base, force: false })).not.toHaveProperty('force');
+    expect(buildUpdatePayload({ ...base, force: true })).not.toHaveProperty('override');
   });
 });
 

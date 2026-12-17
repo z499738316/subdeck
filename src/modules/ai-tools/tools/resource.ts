@@ -12,7 +12,7 @@ import { resolveToolData } from '../data.js';
 import { resolveToolIo } from '../io.js';
 import { normalizeResourceInput } from '../resource-normalize.js';
 import { detectCmsResponse, withAcList } from './cms.js';
-import { clampInt, redactSecrets, toolError } from './fetch.js';
+import { clampInt, redactSecrets, remoteFetchFailure, toolError } from './fetch.js';
 import {
   isHttpUrl,
   resolveTargetResource,
@@ -65,9 +65,10 @@ type ResourceListItem = {
 
 async function fetchCmsProbe(rawUrl: string, ctx: ToolContextView) {
   const probeUrl = withAcList(rawUrl);
-  const response = await resolveToolIo(ctx).fetchRemoteText(probeUrl, {
+  const io = resolveToolIo(ctx);
+  const response = await io.fetchRemoteText(probeUrl, {
     maxBytes: FETCH_MAX_BYTES,
-    timeoutMs: FETCH_TIMEOUT_MS,
+    timeoutMs: io.timeoutMs ?? FETCH_TIMEOUT_MS,
     userAgent: 'Sub-Deck AI Assistant',
     headers: {
       accept: 'application/json,application/xml,text/xml,text/plain,*/*',
@@ -95,10 +96,13 @@ export async function toolProbeTvboxApi(args: unknown, ctx: unknown) {
   const rawUrl = String(view.url ?? '').trim();
   if (!rawUrl) return { ok: false, error: '缺少 url' };
   if (!isHttpUrl(rawUrl)) return { ok: false, error: 'url 必须是 http/https 地址' };
-  const { probeUrl, response, text, detected } = await fetchCmsProbe(
-    rawUrl,
-    ctx as ToolContextView,
-  );
+  let probe;
+  try {
+    probe = await fetchCmsProbe(rawUrl, ctx as ToolContextView);
+  } catch (err) {
+    return remoteFetchFailure(err);
+  }
+  const { probeUrl, response, text, detected } = probe;
 
   if (!detected) {
     return {
@@ -150,16 +154,25 @@ export async function toolProbeTvboxApi(args: unknown, ctx: unknown) {
 export function toolListTvboxResources(args: unknown, ctx: unknown) {
   const data = resolveToolData(ctx as ToolContextView) as ToolDataView;
   const context = ctx as ToolContextView;
-  const rows = data.listTvboxResources(MAX_LISTED_RESOURCES);
+  const { total, resources: rows } = data.listResources({
+    kind: 'tvbox_json',
+    limit: MAX_LISTED_RESOURCES,
+  });
+  const truncated = total > rows.length;
+  const baseNotice = '如果用户没有明确说要添加到哪一个源，先询问；不要凭名称猜测目标。';
   return {
     ok: true,
     currentResourceId: context?.currentResource?.id ?? null,
+    total,
     resources: rows.map((row) => ({
       ...resourceInfo(row),
       contentBytes: Buffer.byteLength(String(row.content || ''), 'utf8'),
       tvbox: tvboxStats(row.content),
     })),
-    notice: '如果用户没有明确说要添加到哪一个源，先询问；不要凭名称猜测目标。',
+    truncated,
+    notice: truncated
+      ? `共 ${total} 个 TVBox 源，仅返回前 ${MAX_LISTED_RESOURCES} 条；${baseNotice}`
+      : baseNotice,
   };
 }
 

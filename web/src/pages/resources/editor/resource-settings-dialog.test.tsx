@@ -107,6 +107,32 @@ describe('ResourceSettingsDialog 不再提供资源发布控件', () => {
   });
 });
 
+describe('ResourceSettingsDialog 只读标识与字段错误（R19）', () => {
+  it('展示只读内部标识、固定提示与字段错误，同步间隔默认 6 小时并说明重试', () => {
+    const form = formFromResource({ ...resource, sourceInterval: 0 });
+    expect(form.sourceIntervalMinutes).toBe(360);
+    render(
+      <ResourceSettingsDialog
+        {...dialogProps({
+          form,
+          fieldErrors: { slug: '公开链接创建后不可修改' },
+        })}
+      />,
+    );
+    const slug = screen.getByTestId('field-slug') as HTMLInputElement;
+    expect(slug.readOnly).toBe(true);
+    expect(slug.value).toBe('raw-7k2m9q1x');
+    expect(slug.title).toBe('raw-7k2m9q1x');
+    expect(screen.getByText('创建后固定，不可修改。')).toBeInTheDocument();
+    expect(screen.getByText('公开链接创建后不可修改')).toBeInTheDocument();
+    expect(screen.getByText('5–43200 分钟；失败按同间隔重试。')).toBeInTheDocument();
+    expect(
+      screen.getByText('按间隔抓取来源并生成新版本；失败后按此间隔重试。'),
+    ).toBeInTheDocument();
+    expect((screen.getByTestId('field-source-interval') as HTMLInputElement).value).toBe('360');
+  });
+});
+
 describe('ResourceSettingsDialog 立即同步', () => {
   it('无来源地址时仍禁用并提示「先保存来源地址」', () => {
     render(<ResourceSettingsDialog {...dialogProps()} />);

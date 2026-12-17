@@ -226,3 +226,49 @@ export function createNotificationRepository(
     deliveryEventCount: (events) => parseEvents(JSON.stringify(events || [])).length,
   };
 }
+
+/**
+ * 一次性启动整理（幂等）：
+ * - 删除所有非 webhook/email 的旧渠道行；
+ * - 删除关联/孤儿/旧格式去重状态（仅保留 ch<现存受支持渠道 id>|... 键）；
+ * - notification_deliveries 历史发送记录保持只读不动。
+ * 整个整理在单事务内完成，失败回滚（不留半清理状态）。
+ */
+export function cleanupLegacyNotificationData(db: PlatformDatabase): {
+  deletedChannels: number;
+  deletedStates: number;
+} {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const deletedChannels = Number(
+      db.prepare("DELETE FROM notification_channels WHERE type NOT IN ('webhook','email')").run()
+        .changes || 0,
+    );
+    const validIds = new Set(
+      (db.prepare('SELECT id FROM notification_channels').all() as Array<{ id: number }>).map(
+        (row) => Number(row.id),
+      ),
+    );
+    const states = db
+      .prepare('SELECT rowid AS rid, event_key FROM notification_event_state')
+      .all() as Array<{ rid: number; event_key: string | null }>;
+    const removeState = db.prepare('DELETE FROM notification_event_state WHERE rowid = ?');
+    let deletedStates = 0;
+    for (const row of states) {
+      const key = String(row.event_key || '');
+      const match = /^ch(\d+)\|/.exec(key);
+      const keep = Boolean(match && validIds.has(Number(match[1])));
+      if (keep) continue;
+      deletedStates += Number(removeState.run(Number(row.rid)).changes || 0);
+    }
+    db.exec('COMMIT');
+    return { deletedChannels, deletedStates };
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch {
+      /* 已回滚 */
+    }
+    throw err;
+  }
+}

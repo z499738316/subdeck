@@ -68,6 +68,8 @@ function assertAllowedHost(host: string, source: string) {
   const lower = host.toLowerCase();
   if (ALLOWED_DOMAINS.some((domain) => lower === domain || lower.endsWith(`.${domain}`))) return;
   if (lower === 'github.com' || lower === 'ghcr.io' || lower === 'localhost') return;
+  // keyless 签名验证命令中的 GitHub Actions OIDC issuer（固定公开主机，见 docs/en/deployment.md）
+  if (lower === 'token.actions.githubusercontent.com') return;
   if (lower === 'unix' || lower === '127.0.0.1' || lower === '[::1]' || lower === '::1') return;
   assert.fail(`${source}: unexpected host ${host}`);
 }
@@ -75,7 +77,19 @@ function assertAllowedHost(host: string, source: string) {
 function scanText(text: string, source: string) {
   const withoutUrls = text.replace(/\bhttps?:\/\/[^\s)`"'<>]+/g, (raw) => {
     const trimmed = raw.replace(/[.,;:]+$/, '');
-    const url = new URL(trimmed);
+    let url: URL;
+    try {
+      url = new URL(trimmed);
+    } catch {
+      if (
+        /^https:\/\/github\[\.\]com\/z499738316\/subdeck\/\[\.\]github\/workflows\/docker-publish\[\.\]yml@/.test(
+          trimmed,
+        )
+      ) {
+        return '';
+      }
+      assert.fail(`${source}: invalid URL shape`);
+    }
     assertAllowedHost(url.hostname, source);
     if (url.hostname === 'github.com') {
       assert.ok(
@@ -181,6 +195,45 @@ test('English docs state the frozen runtime facts', () => {
   assert.match(readme, /Simplified Chinese/);
 });
 
+test('English security and deployment docs match current auth and image facts', () => {
+  const pkg = JSON.parse(read('package.json')) as { version: string };
+  const [major, minor] = pkg.version.split('.');
+  const security = read('docs/en/security.md');
+  const deployment = read('docs/en/deployment.md');
+
+  assert.match(security, /TOTP/);
+  assert.match(security, /2FA/);
+  assert.match(security, /persisted in SQLite \(`auth_sessions`\)/);
+  assert.match(security, /Restarting the process does not invalidate sessions/);
+  assert.match(security, /auth_sessions/);
+  assert.match(security, /SQLite/);
+  assert.match(security, /fail closed/i);
+  assert.match(security, /recovery codes/i);
+  assert.match(security, /two_factor_unavailable/);
+  assert.doesNotMatch(security, /No MFA/i, 'security.md 不得再声明 No MFA');
+  assert.doesNotMatch(
+    security,
+    /Session state is in process memory/i,
+    'security.md 不得再声明会话在进程内存',
+  );
+  assert.match(
+    security,
+    new RegExp(`current ${major}\\.${minor}\\.x line`),
+    'security.md 支持版本应跟随 package.json 的 major.minor',
+  );
+  assert.doesNotMatch(security, /4\.20\.x/, 'security.md 仍残留 4.20.x');
+
+  const versionPattern = pkg.version.replaceAll('.', '\\.');
+  assert.match(
+    deployment,
+    new RegExp(`Docker Hub \`z499738316/subdeck\` \\(\`${versionPattern}\` / \`latest\`\\)`),
+    'deployment.md 镜像版本应与 package.json 一致',
+  );
+  assert.doesNotMatch(deployment, /4\.20\.0/, 'deployment.md 仍残留 4.20.0');
+  assert.match(read('README.md'), new RegExp(`（\`${versionPattern}\` / \`latest\`）`));
+  assert.doesNotMatch(read('README.md'), /（`4\.20\.0`/);
+});
+
 test('screenshots exist and are valid PNG files', () => {
   const names = ['resources', 'aggregates', 'editor', 'settings', 'ai', 'mobile'];
   for (const name of names) {
@@ -194,6 +247,34 @@ test('screenshots exist and are valid PNG files', () => {
     assert.ok(width > 0 && height > 0, `${file}: invalid dimensions`);
     if (name === 'mobile') assert.equal(width, 390, `${file}: mobile width must be 390`);
   }
+});
+
+test('English docs cover secret.key scope, manual snapshot export and AI model/endpoint counts', () => {
+  const readme = read('README.en.md');
+  const deployment = read('docs/en/deployment.md');
+  const security = read('docs/en/security.md');
+  assert.match(readme, /does not generate `secret\.key` automatically/);
+  assert.match(readme, /subscription access tokens/);
+  assert.match(
+    readme,
+    /8 model types \(chat, embedding, rerank, TTS, ASR, image, video and moderation\)/,
+  );
+  assert.match(readme, /11 built-in endpoint\/protocol presets/);
+  assert.match(
+    deployment,
+    /`data\/secret\.key` is not created automatically on first initialization/,
+  );
+  assert.doesNotMatch(deployment, /is created on first initialization/);
+  assert.match(deployment, /AI model upstream keys/);
+  assert.match(deployment, /off-site backup WebDAV credentials/);
+  assert.match(deployment, /manual online snapshot download/);
+  assert.match(
+    deployment,
+    /does not offer browsing, downloading, deleting, renaming, restoring or decrypting automated backup packages/,
+  );
+  assert.match(security, /32-byte AES-256-GCM key/);
+  assert.match(security, /Aggregate and MCP aggregate version snapshots are redacted plaintext/);
+  assert.match(security, /does not create `secret\.key` automatically/);
 });
 
 test('English docs do not contain real domains, emails or IPs', () => {

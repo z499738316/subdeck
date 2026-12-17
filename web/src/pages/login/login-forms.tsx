@@ -69,7 +69,6 @@ function authSubmitButton({
 
 export interface LoginPanelProps {
   isSetup: boolean;
-  initialized: boolean;
   formError: string | null;
   notice: string | null;
   busy: boolean;
@@ -78,7 +77,6 @@ export interface LoginPanelProps {
   devLogin?: LoginValues | null;
   mfaChallenge?: string | null;
   mfaBusy?: boolean;
-  onSwitch: (setup: boolean) => void;
   onLogin: (values: LoginValues) => void;
   onSetup: (values: SetupValues) => void;
   onVerifyMfa?: (code: string) => void;
@@ -88,7 +86,6 @@ export interface LoginPanelProps {
 export function LoginPanel(props: LoginPanelProps) {
   const {
     isSetup,
-    initialized,
     formError,
     notice,
     busy,
@@ -97,7 +94,6 @@ export function LoginPanel(props: LoginPanelProps) {
     devLogin,
     mfaChallenge,
     mfaBusy,
-    onSwitch,
     onLogin,
     onSetup,
     onVerifyMfa,
@@ -118,21 +114,17 @@ export function LoginPanel(props: LoginPanelProps) {
         <SetupForm
           form={setupForm}
           busy={busy}
-          initialized={initialized}
           notice={notice}
           formError={formError}
-          onSwitch={() => onSwitch(false)}
           onSubmit={onSetup}
         />
       ) : (
         <LoginForm
           form={loginForm}
           busy={busy}
-          initialized={initialized}
           notice={notice}
           formError={formError}
           devLogin={devLogin}
-          onSwitch={() => onSwitch(true)}
           onSubmit={onLogin}
         />
       )}
@@ -157,6 +149,8 @@ function AuthHeading({ isSetup, mfa = false }: { isSetup: boolean; mfa?: boolean
   );
 }
 
+const MFA_ERROR_ID = 'login-mfa-code-error';
+
 function MfaForm({
   busy,
   formError,
@@ -180,19 +174,21 @@ function MfaForm({
         if (value && !busy) onSubmit(value);
       }}
     >
-      <FormErrorBanner message={formError} />
-      <Field label="验证码" hint="验证器 6 位数字，或首次启用时保存的恢复码。">
+      <FormErrorBanner id={MFA_ERROR_ID} message={formError} />
+      <Field id="login-mfa-code" label="验证码" hint="6 位数字或恢复码">
         {(id, describedBy) => (
           <Input
             id={id}
+            type="text"
             className="h-11 font-mono tracking-[0.2em]"
             data-testid="field-login-mfa-code"
             autoComplete="one-time-code"
-            inputMode="numeric"
+            inputMode="text"
             spellCheck={false}
             // eslint-disable-next-line jsx-a11y/no-autofocus -- 有意行为：桌面精细指针进入两步验证页即聚焦验证码；移动/粗指针不聚焦（useDesktopAutoFocus）。
             autoFocus={autoFocus}
-            aria-describedby={describedBy}
+            aria-describedby={formError ? MFA_ERROR_ID : describedBy}
+            aria-invalid={Boolean(formError) || undefined}
             value={code}
             onChange={(event) => setCode(event.target.value)}
             maxLength={20}
@@ -219,10 +215,11 @@ function InfoNotice({ message }: { message: string | null }) {
   );
 }
 
-function FormErrorBanner({ message }: { message: string | null }) {
+function FormErrorBanner({ id, message }: { id?: string; message: string | null }) {
   if (!message) return null;
   return (
     <div
+      id={id}
       role="alert"
       className="mt-3 rounded-sm border border-danger/40 bg-danger-soft px-3 py-2 text-[14px] leading-5 text-danger"
     >
@@ -247,18 +244,6 @@ function SecurityLine() {
       </svg>
       subdeck · 安全登录
     </p>
-  );
-}
-
-function SwitchLink({ isSetup, onClick }: { isSetup: boolean; onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      className="mx-auto mt-2 flex min-h-9 items-center text-label text-muted underline-offset-4 hover:text-text hover:underline max-lg:min-h-10"
-      onClick={onClick}
-    >
-      {isSetup ? '已有管理员？返回登录' : '首次部署？初始化管理员'}
-    </button>
   );
 }
 
@@ -291,20 +276,16 @@ function DevLoginButton({
 export function LoginForm({
   form,
   busy,
-  initialized,
   notice,
   formError,
   devLogin,
-  onSwitch,
   onSubmit,
 }: {
   form: UseFormReturn<LoginValues>;
   busy: boolean;
-  initialized: boolean;
   notice: string | null;
   formError: string | null;
   devLogin?: LoginValues | null;
-  onSwitch: () => void;
   onSubmit: (values: LoginValues) => void;
 }) {
   const autoFocus = useDesktopAutoFocus();
@@ -342,7 +323,6 @@ export function LoginForm({
       {devLoginAction}
       <FormErrorBanner message={formError} />
       <SecurityLine />
-      {!initialized ? <SwitchLink isSetup={false} onClick={onSwitch} /> : null}
     </form>
   );
 }
@@ -350,18 +330,14 @@ export function LoginForm({
 export function SetupForm({
   form,
   busy,
-  initialized,
   notice,
   formError,
-  onSwitch,
   onSubmit,
 }: {
   form: UseFormReturn<SetupValues>;
   busy: boolean;
-  initialized: boolean;
   notice: string | null;
   formError: string | null;
-  onSwitch: () => void;
   onSubmit: (values: SetupValues) => void;
 }) {
   const autoFocus = useDesktopAutoFocus();
@@ -393,7 +369,6 @@ export function SetupForm({
       })}
       <FormErrorBanner message={formError} />
       <SecurityLine />
-      {!initialized ? <SwitchLink isSetup onClick={onSwitch} /> : null}
     </form>
   );
 }

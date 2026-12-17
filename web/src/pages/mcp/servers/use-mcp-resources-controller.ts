@@ -1,19 +1,18 @@
-import * as React from 'react';
-import type { McpEndpointRef } from '@/components/mcp/types';
+import { usePageParam } from '@/hooks/use-page-param';
 import type { McpServer } from '@/components/mcp/types';
 import type { useResourcePageData } from '@/pages/resources/list/use-resource-page-data';
 import type { ResourcePageParams } from '@/pages/resources/list/use-resources-page';
-import type { CheckOutcome } from '@/components/mcp/check-model';
 import { filterServers } from './server-model';
-import type { EndpointDialogKind } from './server-dialogs';
-import type { ServerCallbacks } from './server-cards';
-import { useServerActions } from './use-server-actions';
+import {
+  useMcpPageEffects,
+  useMcpPageQuery,
+  useMcpResourcesActionsState,
+  useMcpSearchSetter,
+} from './use-mcp-resources-state';
+
+export { toEndpoint } from './use-mcp-resources-state';
 
 type ResourcePageData = ReturnType<typeof useResourcePageData>;
-
-export function toEndpoint(server: McpServer): McpEndpointRef {
-  return { type: 'server', id: server.id, name: server.name };
-}
 
 /** 某条 mutation 是否正作用在这台服务器上（用于卡片按钮 pending）。 */
 export function pendingFor(
@@ -23,77 +22,58 @@ export function pendingFor(
   return mutation.isPending && mutation.variables?.id === server.id;
 }
 
-function useCheckFeedback() {
-  const [feedback, setFeedback] = React.useState<Record<number, CheckOutcome>>({});
-  const dismissFeedback = (serverId: number) =>
-    setFeedback((prev) => {
-      if (!(serverId in prev)) return prev;
-      const next = { ...prev };
-      delete next[serverId];
-      return next;
-    });
-  return { feedback, setFeedback, dismissFeedback };
-}
-
 /**
- * MCP 服务器列表共享控制器（MCP 子视图与「全部」列表共用）：
- * 数据来自资源页同一份 mcpServers Query；搜索只过滤外部服务器，内置不受影响。
+ * MCP 服务器列表控制器：MCP 子视图自持服务端查询（外部服务服务端分页/搜索，
+ * 内置固定首位）；资源页「全部」仍传 data 复用既有 mcp 查询，保持接口兼容。
  */
-export function useMcpResourcesController(params: ResourcePageParams, data: ResourcePageData) {
-  const { builtin, external, total } = data.mcpParts;
-  const serversQuery = data.mcp;
-  const visible = filterServers(external, params.query);
-  const [editorOpen, setEditorOpen] = React.useState(false);
-  const [editing, setEditing] = React.useState<McpServer | null>(null);
-  const [dialogKind, setDialogKind] = React.useState<EndpointDialogKind | null>(null);
-  const [endpoint, setEndpoint] = React.useState<McpEndpointRef | null>(null);
-  const [deleteTarget, setDeleteTarget] = React.useState<McpServer | null>(null);
-  const { feedback, setFeedback, dismissFeedback } = useCheckFeedback();
-  const { checkMutation, updateMutation, deleteMutation } = useServerActions({
-    onCheckSuccess: (server, outcome) => setFeedback((prev) => ({ ...prev, [server.id]: outcome })),
+export function useMcpResourcesController(params: ResourcePageParams, data?: ResourcePageData) {
+  const legacy = data;
+  const { page, setPage, replacePage } = usePageParam();
+  const query = useMcpPageQuery(params, legacy, page);
+  useMcpPageEffects({
+    legacy: Boolean(legacy),
+    query: params.query,
+    page,
+    replacePage,
+    isSuccess: query.serversQuery.isSuccess,
+    total: query.pagination?.total,
+    totalPages: query.pagination?.totalPages,
   });
-  const openEditor = (server: McpServer | null) => {
-    setEditing(server);
-    setEditorOpen(true);
-  };
-  const openEndpoint = (kind: EndpointDialogKind, server: McpServer) => {
-    setEndpoint(toEndpoint(server));
-    setDialogKind(kind);
-  };
-  const actions: ServerCallbacks = {
-    onEdit: openEditor,
-    onDelete: setDeleteTarget,
-    onCheck: (server) => checkMutation.mutate(server),
-    onToggleEnabled: (server, enabled) =>
-      updateMutation.mutate({ id: server.id, input: { enabled } }),
-    onToggleDirect: (server, enabled) =>
-      updateMutation.mutate({ id: server.id, input: { directEnabled: enabled } }),
-    onTools: (server) => openEndpoint('tools', server),
-    onTokens: (server) => openEndpoint('tokens', server),
-    onExport: (server) => openEndpoint('export', server),
-  };
+  const setQuery = useMcpSearchSetter();
+  const visible = legacy ? filterServers(query.external, params.query) : query.external;
+  const state = useMcpResourcesActionsState();
   return {
-    builtin,
-    external,
-    total,
-    serversQuery,
+    legacy: Boolean(legacy),
+    builtin: query.builtin,
+    external: query.external,
+    total: query.total,
+    serverCount: query.serverCount,
+    builtinCount: query.builtinCount,
+    matchedTotal: query.matchedTotal,
+    stats: query.stats,
+    pagination: query.pagination,
+    outOfRange: query.outOfRange,
+    page,
+    setPage,
+    setQuery,
+    serversQuery: query.serversQuery,
     visible,
-    editorOpen,
-    setEditorOpen,
-    editing,
-    setEditing,
-    dialogKind,
-    setDialogKind,
-    endpoint,
-    deleteTarget,
-    setDeleteTarget,
-    checkMutation,
-    updateMutation,
-    deleteMutation,
-    openEditor,
-    feedback,
-    dismissFeedback,
-    actions,
+    editorOpen: state.editorOpen,
+    setEditorOpen: state.setEditorOpen,
+    editing: state.editing,
+    setEditing: state.setEditing,
+    dialogKind: state.dialogKind,
+    setDialogKind: state.setDialogKind,
+    endpoint: state.endpoint,
+    deleteTarget: state.deleteTarget,
+    setDeleteTarget: state.setDeleteTarget,
+    checkMutation: state.checkMutation,
+    updateMutation: state.updateMutation,
+    deleteMutation: state.deleteMutation,
+    openEditor: state.openEditor,
+    feedback: state.feedback,
+    dismissFeedback: state.dismissFeedback,
+    actions: state.actions,
   };
 }
 

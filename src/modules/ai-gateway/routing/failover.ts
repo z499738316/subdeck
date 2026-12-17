@@ -6,8 +6,20 @@ import {
 import { matchedMappingOf } from '../../../shared/ai/models.js';
 import { HttpError } from '../../../infra/errors.js';
 import { activeAbortTracker, markCandidateSelected } from '../abort-tracker.js';
+import {
+  markAttributionAttemptFailed,
+  planAttributionCandidates,
+  recordAttributionSkipped,
+  skipAttributionCandidate,
+} from '../attribution-tracker.js';
 import { AiUpstreamError } from '../errors.js';
-import { fetchAiUpstream, sanitizeUpstreamError, upstreamRedactValues } from '../http.js';
+import { UPSTREAM_TIMEOUT_MS } from '../constants.js';
+import {
+  fetchAiUpstream,
+  runtimeTimeout,
+  sanitizeUpstreamError,
+  upstreamRedactValues,
+} from '../http.js';
 import { withDefaultThinkingDisabled } from '../protocol/thinking.js';
 import { tokenBudgetAppliesToAggregate } from '../usage/budget-core.js';
 import type { AiEndpointConfig, AiModelResource, AiModelRow } from '../../../types/ai.js';
@@ -28,7 +40,13 @@ type B = Record<string, unknown>;
 type CandRes = { id?: unknown; name?: unknown; enabled?: unknown; kind?: unknown; ai?: C | null };
 type Cand = { resource: CandRes; row: AiModelRow; target: Tgt; mode: string };
 /** 上游密钥条目：明文 key 只在请求作用域内转发。 */
-type Key = { id?: unknown; name?: unknown; key?: string };
+type Key = {
+  id?: unknown;
+  name?: unknown;
+  key?: string;
+  mask?: unknown;
+  key_prefix?: unknown;
+};
 /** 冷却/抽样状态 seam（网关 runtime.state 与旧默认实例同形）。 */
 type St = { getCooldownUntil(id: unknown): number; nextRandom(): number };
 type St2 = St & { clearCooldown(id: unknown): unknown };
@@ -269,20 +287,26 @@ function handleKeyFailure(
  * 依次尝试该目标的全部 key；成功时返回 { response, apiKey }。
  * 失败返回 { modelFailed, stopAll }，由调用方决定是否切换目标。
  */
+function keyInfoOf(keyEntry: Key | null, keyIndex: number) {
+  if (!keyEntry) return null;
+  if (keyEntry.id === 'none') return { id: 0, name: '', ordinal: 0, prefix: '' };
+  return {
+    id: Number(keyEntry.id),
+    name: String(keyEntry.name || ''),
+    ordinal: keyIndex + 1,
+    prefix: String(keyEntry.mask || keyEntry.key_prefix || ''),
+  };
+}
+
 async function attemptTargetKeys(context: KeysCtx6) {
   const { candidate, ai, keyEntries, useMultiKey, upstreamBody, injectedThinking } = context;
   const { endpoint, wire, stream, clientHeaders, signal, onUpstream, state, runtime } = context;
   const { model, upstreamModel } = context;
   const resource = candidate.resource;
   let modelFailed = false;
-  for (const keyEntry of keyEntries) {
+  for (const [keyIndex, keyEntry] of keyEntries.entries()) {
     const apiKey = keyEntry.key;
-    const keyInfo =
-      keyEntry && keyEntry.id === 'none'
-        ? { id: 0, name: '' }
-        : keyEntry
-          ? { id: Number(keyEntry.id), name: String(keyEntry.name || '') }
-          : null;
+    const keyInfo = keyInfoOf(keyEntry, keyIndex);
     state.attemptedUpstream = true;
     const fetchUpstream = (requestBody: B) =>
       fetchAiUpstream({
@@ -292,6 +316,7 @@ async function attemptTargetKeys(context: KeysCtx6) {
         stream,
         clientHeaders,
         signal,
+        timeoutMs: runtimeTimeout(runtime, 'chat', UPSTREAM_TIMEOUT_MS),
         endpointPath: endpoint.path as string,
         method: endpoint.method,
         wire,
@@ -309,6 +334,7 @@ async function attemptTargetKeys(context: KeysCtx6) {
       notifyUpstream(onUpstream, { candidate, model, upstreamModel, wire, endpoint });
       return { response, apiKey };
     } catch (err) {
+      markAttributionAttemptFailed(err, { aborted: Boolean(signal?.aborted) });
       const outcome = handleKeyFailure(err, {
         signal,
         ai,
@@ -424,13 +450,22 @@ function prepareTargetAttempt(
 async function attemptTarget(candidate: Cand, context: AttemptCtx4): Promise<Attempt3 | null> {
   const { stream, clientHeaders, signal, inbound, onUpstream, state, candidateIndex, runtime } =
     context;
-  if (signal?.aborted) throw new HttpError(499, '客户端已断开');
+  if (signal?.aborted) {
+    skipAttributionCandidate(candidateIndex, 'client_abort');
+    throw new HttpError(499, '客户端已断开');
+  }
   const { resource, row } = candidate;
   const selection = selectUpstreamEndpoint(resource.ai, inbound, row);
-  if (!selection) return null;
+  if (!selection) {
+    skipAttributionCandidate(candidateIndex, 'no_endpoint');
+    return null;
+  }
   state.sawSupported = true;
   const prepared = prepareTargetAttempt(candidate, context, selection);
-  if (!prepared) return null;
+  if (!prepared) {
+    skipAttributionCandidate(candidateIndex, 'no_key');
+    return null;
+  }
   const { endpoint, wire, model, upstreamModel, keys, upstreamBody, injectedThinking } = prepared;
   // 候选即将发请求：先补 model/资源/目标归属，让失败/断开的 499 行也能定位上游。
   markCandidateSelected(activeAbortTracker(), {
@@ -468,6 +503,24 @@ async function attemptTarget(candidate: Cand, context: AttemptCtx4): Promise<Att
   return { ...outcome, endpoint, wire, model, upstreamModel };
 }
 
+function chatCandidateOptions(
+  aggregate: unknown,
+  bodyView: BView | null | undefined,
+  inbound: string,
+  gw: Runtime,
+) {
+  const clientModel = bodyView?.model;
+  return {
+    clientModel,
+    inbound,
+    now: gw.now(),
+    lookupResource: gw.lookupResource,
+    state: gw.state,
+    onSkipped: (entry: unknown, reason: string) =>
+      recordAttributionSkipped(entry, reason, { clientModel }),
+  };
+}
+
 /**
  * 按目标顺序尝试上游；成功时返回 { response, resource, row, target, ... }。
  * 所有模式都按 mode 排序，冷却目标在候选阶段严格排除（不会降级尝试）。
@@ -489,13 +542,11 @@ export async function requestWithFailover(
   const gw = runtime as Runtime;
   const bodyView = body as BView | null | undefined;
   checkAggregateBudget(aggregate, gw);
-  const list = buildChatCandidates(aggregate, {
-    clientModel: bodyView?.model,
-    inbound,
-    now: gw.now(),
-    lookupResource: gw.lookupResource,
-    state: gw.state,
-  });
+  const list = buildChatCandidates(
+    aggregate,
+    chatCandidateOptions(aggregate, bodyView, inbound, gw),
+  );
+  planAttributionCandidates(list, { clientModel: bodyView?.model });
   const state: Fs2 = {
     lastError: null,
     budgetBlock: null,

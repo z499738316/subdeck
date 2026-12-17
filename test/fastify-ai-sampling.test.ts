@@ -28,22 +28,25 @@ function insertSample(db: Database, overrides: SampleOverride = {}) {
     errorCategory: 'none',
     ...overrides,
   };
-  db.prepare(
-    `INSERT INTO ai_request_samples
+  const result = db
+    .prepare(
+      `INSERT INTO ai_request_samples
        (created_at, request_id, aggregate_name, client_model, endpoint_type, protocol,
         client_status, upstream_status, error_category, input_tokens, output_tokens, stop_reason)
      VALUES (?, ?, ?, ?, 'chat', 'openai', ?, 200, ?, ?, ?, ?)`,
-  ).run(
-    row.createdAt,
-    row.requestId,
-    row.aggregateName,
-    row.model,
-    row.clientStatus,
-    row.errorCategory,
-    overrides.inputTokens ?? 10,
-    overrides.outputTokens ?? 5,
-    overrides.stopReason ?? 'stop',
-  );
+    )
+    .run(
+      row.createdAt,
+      row.requestId,
+      row.aggregateName,
+      row.model,
+      row.clientStatus,
+      row.errorCategory,
+      overrides.inputTokens ?? 10,
+      overrides.outputTokens ?? 5,
+      overrides.stopReason ?? 'stop',
+    );
+  return Number(result.lastInsertRowid);
 }
 
 function seedMany(db: Database, count = 120) {
@@ -181,6 +184,62 @@ test('详情：白名单字段；不存在 404；非法 id 422', async (t) => {
   assert.equal(missing.statusCode, 404);
   const invalid = await ctx.request('GET', '/api/v1/ai/sampling/samples/abc');
   assert.equal(invalid.statusCode, 422);
+});
+
+test('B5 保留期过滤：过期样本列表/汇总/facets/详情不可见，调大/调小即时生效', async (t) => {
+  const ctx = await createPatContext(t);
+  const now = Date.now();
+  const oldCreatedAt = new Date(now - 25 * 3_600_000).toISOString();
+  const recentCreatedAt = new Date(now - 60_000).toISOString();
+  const oldId = insertSample(ctx.db, {
+    createdAt: oldCreatedAt,
+    requestId: 'expired-detail',
+    aggregateName: '旧聚合X',
+    model: '旧模型X',
+  });
+  const recentId = insertSample(ctx.db, {
+    createdAt: recentCreatedAt,
+    requestId: 'recent-detail',
+    aggregateName: '新聚合Y',
+    model: '新模型Y',
+  });
+  const list = async () => {
+    const res = await ctx.request('GET', '/api/v1/ai/sampling/samples');
+    assert.equal(res.statusCode, 200, res.body);
+    return JSON.parse(res.body);
+  };
+  const first = await list();
+  assert.equal(first.pagination.total, 1);
+  assert.equal(first.data[0].id, recentId);
+  assert.equal(first.meta.total, 1);
+  assert.equal(first.meta.earliest, recentCreatedAt);
+  assert.deepEqual(first.meta.facets, { aggregates: ['新聚合Y'], models: ['新模型Y'] });
+  assert.equal((await ctx.request('GET', `/api/v1/ai/sampling/samples/${oldId}`)).statusCode, 404);
+  assert.equal(
+    (await ctx.request('GET', `/api/v1/ai/sampling/samples/${recentId}`)).statusCode,
+    200,
+  );
+
+  const widened = await ctx.request('PUT', '/api/v1/ai/sampling/config', {
+    body: { enabled: false, ratioPercent: 10, maxPerHour: 100, retentionHours: 72 },
+  });
+  assert.equal(widened.statusCode, 200, widened.body);
+  const second = await list();
+  assert.equal(second.pagination.total, 2);
+  assert.equal(second.meta.total, 2);
+  assert.equal(second.meta.earliest, oldCreatedAt);
+  assert.deepEqual([...second.meta.facets.aggregates].sort(), ['新聚合Y', '旧聚合X']);
+  assert.equal((await ctx.request('GET', `/api/v1/ai/sampling/samples/${oldId}`)).statusCode, 200);
+
+  const narrowed = await ctx.request('PUT', '/api/v1/ai/sampling/config', {
+    body: { enabled: false, ratioPercent: 10, maxPerHour: 100, retentionHours: 1 },
+  });
+  assert.equal(narrowed.statusCode, 200, narrowed.body);
+  const third = await list();
+  assert.equal(third.pagination.total, 1);
+  assert.equal(third.data[0].id, recentId);
+  assert.deepEqual(third.meta.facets, { aggregates: ['新聚合Y'], models: ['新模型Y'] });
+  assert.equal((await ctx.request('GET', `/api/v1/ai/sampling/samples/${oldId}`)).statusCode, 404);
 });
 
 test('清空：只删采样表、写审计行数、可继续采样', async (t) => {

@@ -49,15 +49,21 @@ export function useChannelForm(
   existingNames: string[],
   clear: ClearFlags,
 ) {
-  const optionsRef = useRef<ChannelSchemaOptions>({ savedSameType: false, existingNames, clear });
+  const optionsRef = useRef<ChannelSchemaOptions>({
+    savedSameType: false,
+    hasSavedUrl: false,
+    existingNames,
+    clear,
+  });
   const form = useForm<ChannelFormValues>({
     resolver: zodResolver(buildChannelSchema(optionsRef.current)),
     defaultValues: channelFormDefaults(channel),
   });
   optionsRef.current.existingNames = existingNames;
   optionsRef.current.clear = clear;
-  optionsRef.current.savedSameType =
-    Boolean(channel) && !channel?.legacy && String(channel?.type ?? '') === form.watch('type');
+  const savedSameType = Boolean(channel) && String(channel?.type ?? '') === form.watch('type');
+  optionsRef.current.savedSameType = savedSameType;
+  optionsRef.current.hasSavedUrl = savedSameType && Boolean(channel?.maskedTarget);
 
   const resetTypeFields = () => {
     form.reset({
@@ -112,7 +118,7 @@ export function useSaveChannel({ form, channel, clear, onSaved, setSaving, setNo
       if (channel) await api.updateNotificationChannel(channel.id, payload);
       else await api.createNotificationChannel(payload);
       await queryClient.invalidateQueries({ queryKey: queryKeys.notificationChannels });
-      toast.success(channel ? '通知渠道已保存' : '通知渠道已创建');
+      toast.success(channel ? '通知渠道保存成功' : '通知渠道已创建');
       onSaved();
     } catch (error) {
       const text = applyServerErrors(error, form);

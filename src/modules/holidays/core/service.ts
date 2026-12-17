@@ -86,7 +86,7 @@ export interface HolidayFetchService {
   readHolidayCacheSnapshot: (options?: { now?: number }) => HolidayCacheSnapshot;
   clearHolidayRemoteCache: () => { clearedYears: number };
   notifyCacheCleared: () => void;
-  autoRefreshTick: (now?: number, logger?: HolidayLogger) => Promise<void>;
+  autoRefreshTick: (now?: number, logger?: HolidayLogger, signal?: AbortSignal) => Promise<void>;
   resetRefreshState: () => void;
   __test: {
     parseDateText: typeof parseDateText;
@@ -292,7 +292,7 @@ export function createHolidayFetchService(deps: HolidayFetchServiceDeps): Holida
       state.refreshState.lastManualAt = 0;
       state.bumpCacheVersion();
     },
-    autoRefreshTick: (now, logger) => windowDomain.autoRefreshTick(now, logger),
+    autoRefreshTick: (now, logger, signal) => windowDomain.autoRefreshTick(now, logger, signal),
     resetRefreshState() {
       state.refreshState.running = false;
       state.refreshState.lastManualAt = 0;

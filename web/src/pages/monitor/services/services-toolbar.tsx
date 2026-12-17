@@ -33,6 +33,8 @@ export interface ServicesToolbarProps {
   filtersDisabled: boolean;
   refreshing: boolean;
   createDisabled: boolean;
+  monitorsLoading?: boolean;
+  monitorsLoadFailed?: boolean;
   onQuery: (value: string) => void;
   onGroup: (value: string) => void;
   onStatus: (value: string) => void;
@@ -105,26 +107,46 @@ function ToolbarSearchInput({
   );
 }
 
-function SearchActions({
-  filters,
-  filtersDisabled,
-  createDisabled,
-  onQuery,
-  onStatusPage,
-  onStatusEvents,
-  onCreate,
-  createButtonRef,
-}: Pick<
+type SearchActionsProps = Pick<
   ServicesToolbarProps,
   | 'filters'
   | 'filtersDisabled'
   | 'createDisabled'
+  | 'monitorsLoading'
+  | 'monitorsLoadFailed'
   | 'onQuery'
   | 'onStatusPage'
   | 'onStatusEvents'
   | 'onCreate'
   | 'createButtonRef'
->) {
+>;
+
+function eventButtonState(monitorsLoading: boolean, monitorsLoadFailed: boolean) {
+  const disabled = monitorsLoading || monitorsLoadFailed;
+  const title = monitorsLoadFailed
+    ? '监控列表读取失败'
+    : monitorsLoading
+      ? '监控列表加载中'
+      : undefined;
+  return { disabled, title };
+}
+
+function SearchActions({
+  filters,
+  filtersDisabled,
+  createDisabled,
+  monitorsLoading = false,
+  monitorsLoadFailed = false,
+  onQuery,
+  onStatusPage,
+  onStatusEvents,
+  onCreate,
+  createButtonRef,
+}: SearchActionsProps) {
+  const { disabled: eventsDisabled, title: eventsTitle } = eventButtonState(
+    monitorsLoading,
+    monitorsLoadFailed,
+  );
   return (
     <div className="flex w-full min-w-0 items-center gap-2 min-[720px]:contents">
       <ToolbarSearchInput value={filters.q} disabled={filtersDisabled} onChange={onQuery} />
@@ -133,6 +155,8 @@ function SearchActions({
         testId="action-status-events"
         orderClass="min-[720px]:order-5"
         onClick={onStatusEvents}
+        disabled={eventsDisabled}
+        title={eventsTitle}
       >
         <CalendarClock aria-hidden className="size-4" />
       </ToolbarIconButton>
@@ -310,62 +334,71 @@ function FilterControls({
   );
 }
 
-/** 服务 tab 工具条（02-ui §6.4）：搜索/分组/状态/排序/结果数/状态页设置/刷新/新增。 */
-export function ServicesToolbar({
-  filters,
-  groups,
-  total,
-  visibleCount,
-  filtersDisabled,
-  refreshing,
-  createDisabled,
-  onQuery,
-  onGroup,
-  onStatus,
-  onSort,
-  onRefresh,
-  onStatusPage,
-  onStatusEvents,
-  onCreate,
-  createButtonRef,
-}: ServicesToolbarProps) {
-  const filtering = Boolean(filters.q || filters.group || filters.status);
+function ResultCount({ total, visibleCount }: { total: number; visibleCount: number }) {
+  return (
+    <span
+      data-testid="services-result-count"
+      aria-live="polite"
+      className="ml-auto w-full text-right text-meta text-dim min-[720px]:order-5 min-[720px]:w-auto"
+    >
+      可见 {visibleCount} / 总数 {total} 个
+    </span>
+  );
+}
 
+/** 服务 tab 工具条（02-ui §6.4）：搜索/分组/状态/排序/结果数/状态页设置/刷新/新增。 */
+export function ServicesToolbar(props: ServicesToolbarProps) {
+  const {
+    filters,
+    groups,
+    total,
+    visibleCount,
+    filtersDisabled,
+    refreshing,
+    createDisabled,
+    monitorsLoading = false,
+    monitorsLoadFailed = false,
+    onQuery,
+    onGroup,
+    onStatus,
+    onSort,
+    onRefresh,
+    onStatusPage,
+    onStatusEvents,
+    onCreate,
+    createButtonRef,
+  } = props;
+  const filtering = Boolean(filters.q || filters.group || filters.status);
+  const searchProps = {
+    filters,
+    filtersDisabled,
+    createDisabled,
+    monitorsLoading,
+    monitorsLoadFailed,
+    onQuery,
+    onStatusPage,
+    onStatusEvents,
+    onCreate,
+    createButtonRef,
+  };
+  const filterProps = {
+    filters,
+    groups,
+    filtersDisabled,
+    refreshing,
+    onGroup,
+    onStatus,
+    onSort,
+    onRefresh,
+  };
   return (
     <PageToolbar
       ariaLabel="服务监控筛选与排序"
       className="min-[720px]:flex-row min-[720px]:flex-wrap"
     >
-      <SearchActions
-        filters={filters}
-        filtersDisabled={filtersDisabled}
-        createDisabled={createDisabled}
-        onQuery={onQuery}
-        onStatusPage={onStatusPage}
-        onStatusEvents={onStatusEvents}
-        onCreate={onCreate}
-        createButtonRef={createButtonRef}
-      />
-      <FilterControls
-        filters={filters}
-        groups={groups}
-        filtersDisabled={filtersDisabled}
-        refreshing={refreshing}
-        onGroup={onGroup}
-        onStatus={onStatus}
-        onSort={onSort}
-        onRefresh={onRefresh}
-      />
-
-      {filtering ? (
-        <span
-          data-testid="services-result-count"
-          aria-live="polite"
-          className="ml-auto w-full text-right text-meta text-dim min-[720px]:order-5 min-[720px]:w-auto"
-        >
-          可见 {visibleCount} / 总数 {total} 个
-        </span>
-      ) : null}
+      <SearchActions {...searchProps} />
+      <FilterControls {...filterProps} />
+      {filtering ? <ResultCount total={total} visibleCount={visibleCount} /> : null}
     </PageToolbar>
   );
 }

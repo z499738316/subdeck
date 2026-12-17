@@ -33,25 +33,48 @@ function publishPanel({ resource }: { resource: ResourceView }) {
   );
 }
 
+const MIN_SOURCE_INTERVAL_SECONDS = 300;
+const MAX_SOURCE_INTERVAL_SECONDS = 2592000;
+const DEFAULT_SOURCE_INTERVAL_SECONDS = 21600;
+
+function validSourceInterval(value: unknown): number | null {
+  const seconds = Number(value);
+  if (!Number.isFinite(seconds) || seconds <= 0) return null;
+  if (seconds < MIN_SOURCE_INTERVAL_SECONDS || seconds > MAX_SOURCE_INTERVAL_SECONDS) return null;
+  return seconds;
+}
+
 function sourcePanel({ resource }: { resource: ResourceView }) {
+  const sourceInterval = validSourceInterval(resource.sourceInterval);
+  const effectiveInterval = sourceInterval ?? DEFAULT_SOURCE_INTERVAL_SECONDS;
+  const autoUpdateText = resource.sourceAutoUpdate
+    ? sourceInterval
+      ? `每 ${formatDuration(sourceInterval)}`
+      : '每 6 小时（默认）'
+    : '关闭';
   return (
     <SectionPanel title="来源与更新" dense>
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-meta">
         <dt className="text-muted">来源</dt>
         <dd className="min-w-0 break-all text-text-soft">{resource.sourceUrl || '未配置'}</dd>
         <dt className="text-muted">自动更新</dt>
-        <dd className="text-text-soft">
-          {resource.sourceAutoUpdate ? `每 ${formatDuration(resource.sourceInterval)}` : '关闭'}
-        </dd>
+        <dd className="text-text-soft">{autoUpdateText}</dd>
         <dt className="text-muted">最近同步</dt>
         <dd className="text-text-soft">{formatRelative(resource.sourceSyncedAt)}</dd>
         <dt className="text-muted">最近校验</dt>
         <dd className="text-text-soft">{formatRelative(resource.sourceCheckedAt)}</dd>
       </dl>
       {resource.sourceError ? (
-        <p className="mt-2 rounded-sm border border-danger/40 bg-danger-soft px-2 py-1.5 text-meta text-danger">
-          {resource.sourceError}
-        </p>
+        <>
+          <p className="mt-2 break-words rounded-sm border border-danger/40 bg-danger-soft px-2 py-1.5 text-meta text-danger">
+            {resource.sourceError}
+          </p>
+          {resource.sourceAutoUpdate ? (
+            <p className="mt-1 text-meta text-muted">
+              失败后按每 {formatDuration(effectiveInterval)} 重试
+            </p>
+          ) : null}
+        </>
       ) : null}
     </SectionPanel>
   );

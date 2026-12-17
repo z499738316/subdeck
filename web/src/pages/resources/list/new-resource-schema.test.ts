@@ -136,10 +136,17 @@ describe('buildCreateInput · 0 模型集群', () => {
     expect(payload.endpoints).toEqual([]);
     expect(payload.auth).toBe('auto');
     expect(payload).not.toHaveProperty('allowPrivate');
-    expect(payload.capabilities).toEqual([]);
+    expect(payload).not.toHaveProperty('capabilities');
     expect(payload).not.toHaveProperty('pricing');
     expect(payload).not.toHaveProperty('typeConfig');
-    expect(payload).not.toHaveProperty('thinkingPolicy');
+    expect(payload.thinkingPolicy).toBe('auto');
+  });
+
+  it('Thinking 策略非法值被拒；指定值随创建 payload 提交', () => {
+    const invalid = newResourceSchema.safeParse({ ...ai(), thinkingPolicy: 'sometimes' });
+    expect(invalid.success).toBe(false);
+    const payload = buildCreateInput(ai({ thinkingPolicy: 'never' })).ai as Record<string, unknown>;
+    expect(payload.thinkingPolicy).toBe('never');
   });
 
   it('noAuth 不提交 apiKey；自动鉴权把密钥作为 apiKey 提交', () => {

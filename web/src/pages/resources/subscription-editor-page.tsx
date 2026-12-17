@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import { RadioTower } from 'lucide-react';
+import { isSubscriptionEngineUnavailableError } from '@/lib/aggregate-error-copy';
 import { ApiError } from '@/lib/errors';
 import { Button } from '@/components/ui/button';
 import { DirtyGuardDialog } from '@/components/common/dirty-guard-dialog';
@@ -36,6 +37,7 @@ import {
   subscriptionMessages,
   subscriptionSaveState,
   subscriptionSections,
+  useSubscriptionErrorFocus,
 } from '@/components/subscription-editor/subscription-editor-model';
 
 const SUBSCRIPTION_SECTIONS = ['basic', 'source', 'advanced'] as const;
@@ -47,9 +49,13 @@ function invalidId(id: string): boolean {
 
 function DetailErrorState({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   const notFound = error instanceof ApiError && error.status === 404;
+  const engineUnavailable = isSubscriptionEngineUnavailableError(error);
   return (
     <ResourceEditorErrorState
-      title={notFound ? '代理订阅不存在' : '代理订阅加载失败'}
+      title={
+        notFound ? '代理订阅不存在' : engineUnavailable ? '订阅引擎不可用' : '代理订阅加载失败'
+      }
+      message={engineUnavailable ? '暂时无法读取订阅详情；启停与删除仍可在列表操作。' : undefined}
       error={error}
       onRetry={onRetry}
       retryLabel={notFound ? '返回代理订阅' : '重试'}
@@ -83,7 +89,7 @@ function SubscriptionPageHeader({
       title={isNew ? '新建代理订阅' : '编辑代理订阅'}
       titleTestId="subscription-editor-title"
       titleIcon={<IconPod kind="substore" size={40} icon={RadioTower} />}
-      badges={<SubscriptionEditorBadges source={form.source} />}
+      badges={<SubscriptionEditorBadges kind={form.sourceKind} mergeSources={form.mergeSources} />}
       status={<SubscriptionEditorStatus enabled={enabled} />}
       saveState={saveState}
       summary={subscriptionEditorSummary(editor)}
@@ -167,13 +173,13 @@ function useSubscriptionScreenGuard(editor: SubscriptionEditorState) {
   return useDirtyGuard(editor.state.dirty);
 }
 
+// 保存成功离开：仍用 REPLACE，编辑页不留在历史里。
 function SubscriptionEditorScreen({ summary }: { summary: SubscriptionSummary | null }) {
   const [leaveSignal, setLeaveSignal] = useState(false);
   const { pendingEditId, onSaved, clearPendingEdit } = useCreatedSubscriptionNavigation(summary);
   const back = useEditorBack('/subscriptions');
   // 返回/错误态返回：有来路 POP 回来时列表；无来路回订阅列表（返回按钮由 Link 的静态 href 承担）。
   const backToList = back.go;
-  // 保存成功离开：仍用 REPLACE，编辑页不留在历史里。
   const navigate = useNavigate();
   const leaveAfterSave = () => navigate('/subscriptions', { replace: true });
   const isNew = summary === null;
@@ -191,6 +197,7 @@ function SubscriptionEditorScreen({ summary }: { summary: SubscriptionSummary | 
     'basic',
     editor.state.dirty,
   );
+  useSubscriptionErrorFocus(editor, activeSection, changeSection);
   const guard = useSubscriptionScreenGuard(editor);
   useLeaveToListOnSave(leaveSignal, editor.state.dirty, leaveAfterSave);
   useCreatedSubscriptionEditPath(pendingEditId, clearPendingEdit);

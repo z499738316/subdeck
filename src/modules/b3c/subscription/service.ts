@@ -25,6 +25,20 @@ export interface SubscriptionServices {
   cancelRun(id: unknown): { state: SubscriptionRunState; firstTime: boolean };
   listRuns(): SubscriptionRunState[];
   activeRun(): SubscriptionRunState | null;
+  dispose(options?: { budgetMs?: number } | number): Promise<void>;
+  stopActiveRuns(options?: { budgetMs?: number } | number): Promise<void>;
+}
+
+function subscriptionRowDeps(db: PlatformDatabase) {
+  return {
+    rowToCheck: (row: SubscriptionCheckRow | null) =>
+      rowToCheck(
+        row,
+        (status) => STATUS_LABELS[status] || '未知',
+        (kind) => ERROR_KIND_LABELS[kind] || '',
+      ),
+    recentOkRows: (name: string, limit?: number) => recentOkRows(db, name, limit),
+  };
 }
 
 export function createSubscriptionServices({
@@ -37,6 +51,7 @@ export function createSubscriptionServices({
   probeTimeoutMs = 10_000,
   runBudgetMs,
   runTtlMs,
+  reconcilePending = null,
 }: {
   db?: PlatformDatabase;
   substore?: SubstoreClientLike | null;
@@ -47,9 +62,10 @@ export function createSubscriptionServices({
   probeTimeoutMs?: number;
   runBudgetMs?: number;
   runTtlMs?: number;
+  reconcilePending?: (() => Promise<unknown> | unknown) | null;
 } = {}): SubscriptionServices {
   if (!db) throw new Error('订阅体检服务需要 db');
-  const directory = createSubscriptionDirectory({ db, substore });
+  const directory = createSubscriptionDirectory({ db, substore, reconcilePending, clock });
   const probe = createSubscriptionProbe({ fetchImpl, assertSafeUrl, timeoutMs: probeTimeoutMs });
   const runs = createSubscriptionRuns({
     db,
@@ -60,21 +76,12 @@ export function createSubscriptionServices({
     runBudgetMs,
     runTtlMs,
   });
-  const rowDeps = {
-    rowToCheck: (row: SubscriptionCheckRow | null) =>
-      rowToCheck(
-        row,
-        (status) => STATUS_LABELS[status] || '未知',
-        (kind) => ERROR_KIND_LABELS[kind] || '',
-      ),
-    recentOkRows: (name: string, limit?: number) => recentOkRows(db, name, limit),
-  };
   const views = createSubscriptionViews({
     db,
     directory,
     runs,
     readSettings: () => readCheckSettings(db),
-    rowDeps,
+    rowDeps: subscriptionRowDeps(db),
     clock,
   });
   return {
@@ -85,5 +92,7 @@ export function createSubscriptionServices({
     cancelRun: (id) => runs.cancel(id),
     listRuns: () => runs.list(),
     activeRun: () => runs.active(),
+    dispose: (options) => runs.dispose(options),
+    stopActiveRuns: (options) => runs.dispose(options),
   };
 }

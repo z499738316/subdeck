@@ -52,11 +52,23 @@ function shellCounts(
 ) {
   return {
     resources:
-      resources.isPending || resources.isError ? '—' : String(resources.data?.data.length ?? '—'),
+      resources.isPending || resources.isError
+        ? '—'
+        : String(
+            resources.data?.meta?.stats?.total ??
+              resources.data?.pagination?.total ??
+              resources.data?.data.length ??
+              '—',
+          ),
     aggregates:
       aggregates.isPending || aggregates.isError
         ? '—'
-        : String(aggregates.data?.data.length ?? '—'),
+        : String(
+            aggregates.data?.meta?.stats?.total ??
+              aggregates.data?.pagination?.total ??
+              aggregates.data?.data.length ??
+              '—',
+          ),
     resourcesFailed: resources.isError,
     aggregatesFailed: aggregates.isError,
   };

@@ -44,6 +44,14 @@ export function applyAiModel(
   deps: AiModelDeps,
 ) {
   const { normalizeAiModelConfig, SOURCE_SYNC_DEFAULT_INTERVAL } = deps;
+  if (Object.hasOwn(input, 'ai') && input.ai !== undefined) {
+    const candidate = input.ai;
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) {
+      ctx.errors.push('AI 配置格式不正确');
+      ctx.errorDetails.push({ field: 'ai', message: 'AI 配置格式不正确' });
+      return;
+    }
+  }
   // AI 模型资源是一份上游连接配置，不保存文本内容、来源链接或访问密钥。
   state.content = '';
   state.sourceUrl = '';
@@ -53,7 +61,10 @@ export function applyAiModel(
   state.behavior = 'classical';
   state.format = 'text';
   state.interval = 86400;
-  const aiResult = normalizeAiModelConfig(input.ai, existing?.ai, {
+  // 未提交 ai（仅改名称/描述/启停等）时沿用既有配置：把既有视图作为提交值归一，
+  // 保证 TTS 整对象保存语义不会因省略 ai 而误清已显示配置。
+  const aiInput = input.ai === undefined ? existing?.ai : input.ai;
+  const aiResult = normalizeAiModelConfig(aiInput, existing?.ai, {
     requireKey: !existing?.ai?.hasKey,
   });
   ctx.errors.push(...aiResult.errors);

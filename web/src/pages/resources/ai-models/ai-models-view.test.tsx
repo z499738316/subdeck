@@ -11,6 +11,8 @@ import { RESOURCE_CARD_GRID_CLASS } from '@/components/common/resource-card-grid
 import type { AiEnabledFilter, AiTypeFilter } from '../list/resource-filters';
 import type { ResourceCardHandlers } from '../list/resource-card';
 import type { ResourceView } from '../list/constants';
+import type { ResourceListPagination } from '../list/resource-list-types';
+import type { ResourceListStats } from '../list/resource-counts';
 import { AiModelsView } from './ai-models-view';
 
 const apiMocks = vi.hoisted(() => ({
@@ -146,9 +148,88 @@ const clusterB = resource({
   }),
 });
 
+const ttsRow = {
+  model: 'tts-1',
+  mappings: ['tts-1'],
+  enabled: true,
+  type: 'tts',
+  endpoints: [],
+};
+
+const clusterTtsReconfig = resource({
+  id: 31,
+  slug: 'tts-reconfig',
+  name: 'TTS 待重配',
+  enabled: false,
+  ai: ai({ modelType: 'tts', models: [ttsRow], typeConfig: {} }),
+});
+
+const clusterTtsEnabled = resource({
+  id: 32,
+  slug: 'tts-legacy-enabled',
+  name: 'TTS 残留启用',
+  enabled: true,
+  ai: ai({
+    modelType: 'tts',
+    models: [ttsRow],
+    typeConfig: { provider: 'unknown-provider' },
+  }),
+});
+
+function statsOf(partial: Partial<ResourceListStats> = {}): ResourceListStats {
+  return {
+    total: 2,
+    enabled: 1,
+    disabled: 1,
+    thirdParty: 0,
+    kinds: {
+      rules: 0,
+      tvbox_json: 0,
+      legado_book_source: 0,
+      opml: 0,
+      raw: 0,
+      ai_model: 2,
+    },
+    ruleTypes: { proxy: 0, replace: 0, toc: 0 },
+    byKind: {
+      rules: { total: 0, enabled: 0, disabled: 0, thirdParty: 0 },
+      tvbox_json: { total: 0, enabled: 0, disabled: 0, thirdParty: 0 },
+      legado_book_source: { total: 0, enabled: 0, disabled: 0, thirdParty: 0 },
+      opml: { total: 0, enabled: 0, disabled: 0, thirdParty: 0 },
+      raw: { total: 0, enabled: 0, disabled: 0, thirdParty: 0 },
+      ai_model: { total: 2, enabled: 1, disabled: 1, thirdParty: 0 },
+    },
+    byRuleType: {
+      proxy: { total: 0, enabled: 0, disabled: 0, thirdParty: 0 },
+      replace: { total: 0, enabled: 0, disabled: 0, thirdParty: 0 },
+      toc: { total: 0, enabled: 0, disabled: 0, thirdParty: 0 },
+    },
+    aiTypes: {
+      chat: 2,
+      embedding: 1,
+      rerank: 0,
+      tts: 0,
+      asr: 0,
+      image: 0,
+      video: 0,
+      moderation: 0,
+    },
+    aiEnabled: { all: 2, on: 1, off: 1 },
+    aiModels: 2,
+    aiEndpoints: 2,
+    ...partial,
+  };
+}
+
+function paginationOf(total: number, page = 1, pageSize = 50): ResourceListPagination {
+  return { page, pageSize, total, totalPages: Math.max(1, Math.ceil(total / pageSize)) };
+}
+
 interface HarnessProps {
   resources: ResourceSummary[];
   counts?: FilterCounts;
+  stats?: ResourceListStats | null;
+  pagination?: ResourceListPagination | null;
   loading?: boolean;
   error?: unknown;
   initialType?: AiTypeFilter;
@@ -157,6 +238,70 @@ interface HarnessProps {
   initialView?: ResourceView;
   onRetry?: () => void;
   onClearFilters?: () => void;
+  onPageChange?: (page: number) => void;
+  onTypeFilterChange?: (value: AiTypeFilter) => void;
+  onEnabledFilterChange?: (value: AiEnabledFilter) => void;
+  onQueryChange?: (value: string) => void;
+}
+
+const noop = (): void => {};
+
+const DEFAULT_HARNESS_COUNTS: FilterCounts = {
+  all: 2,
+  rules: '—',
+  ai_model: 2,
+  subscriptions: 0,
+  mcp: 3,
+  raw: 0,
+};
+
+function makeHarnessHandlers(): ResourceCardHandlers {
+  return {
+    onToggle: vi.fn(),
+    onDuplicate: vi.fn(),
+    onSync: vi.fn(),
+    onDelete: vi.fn(),
+    onAvailability: vi.fn(),
+  };
+}
+
+function useHarnessFilters(props: HarnessProps) {
+  const [typeFilter, setTypeFilter] = useState<AiTypeFilter>(props.initialType ?? 'all');
+  const [enabledFilter, setEnabledFilter] = useState<AiEnabledFilter>(
+    props.initialEnabled ?? 'all',
+  );
+  const [query, setQuery] = useState(props.initialQuery ?? '');
+  const [view, setView] = useState<ResourceView>(props.initialView ?? 'grid');
+  const handlers = useMemo(makeHarnessHandlers, []);
+  const pageInfo =
+    props.pagination === undefined ? paginationOf(props.resources.length) : props.pagination;
+  return {
+    typeFilter,
+    enabledFilter,
+    query,
+    view,
+    handlers,
+    pageInfo,
+    onTypeFilterChange: (value: AiTypeFilter) => {
+      setTypeFilter(value);
+      props.onTypeFilterChange?.(value);
+    },
+    onEnabledFilterChange: (value: AiEnabledFilter) => {
+      setEnabledFilter(value);
+      props.onEnabledFilterChange?.(value);
+    },
+    onQueryChange: (value: string) => {
+      setQuery(value);
+      props.onQueryChange?.(value);
+    },
+    onClearFilters: () => {
+      props.onClearFilters?.();
+      setTypeFilter('all');
+      setEnabledFilter('all');
+      setQuery('');
+    },
+    onViewChange: setView,
+  };
 }
 
 let lastPath = '';
@@ -169,56 +314,30 @@ function LocationProbe() {
   return null;
 }
 
-function Harness({
-  resources,
-  counts = { all: 2, rules: '—', ai_model: 2, subscriptions: 0, mcp: 3, raw: 0 },
-  loading = false,
-  error = null,
-  initialType = 'all',
-  initialEnabled = 'all',
-  initialQuery = '',
-  initialView = 'grid',
-  onRetry = () => {},
-  onClearFilters = () => {},
-}: HarnessProps) {
-  const [typeFilter, setTypeFilter] = useState<AiTypeFilter>(initialType);
-  const [enabledFilter, setEnabledFilter] = useState<AiEnabledFilter>(initialEnabled);
-  const [query, setQuery] = useState(initialQuery);
-  const [view, setView] = useState<ResourceView>(initialView);
-  const handlers = useMemo<ResourceCardHandlers>(
-    () => ({
-      onToggle: vi.fn(),
-      onDuplicate: vi.fn(),
-      onSync: vi.fn(),
-      onDelete: vi.fn(),
-      onAvailability: vi.fn(),
-    }),
-    [],
-  );
+function Harness(props: HarnessProps) {
+  const filters = useHarnessFilters(props);
   return (
     <>
       <LocationProbe />
       <AiModelsView
-        resources={resources}
-        counts={counts}
-        loading={loading}
-        error={error}
-        onRetry={onRetry}
-        handlers={handlers}
-        typeFilter={typeFilter}
-        enabledFilter={enabledFilter}
-        query={query}
-        onTypeFilterChange={setTypeFilter}
-        onEnabledFilterChange={setEnabledFilter}
-        onQueryChange={setQuery}
-        onClearFilters={() => {
-          onClearFilters();
-          setTypeFilter('all');
-          setEnabledFilter('all');
-          setQuery('');
-        }}
-        view={view}
-        onViewChange={setView}
+        resources={props.resources}
+        counts={props.counts ?? DEFAULT_HARNESS_COUNTS}
+        stats={props.stats === undefined ? statsOf() : props.stats}
+        pagination={filters.pageInfo}
+        loading={props.loading ?? false}
+        error={props.error ?? null}
+        onRetry={props.onRetry ?? noop}
+        handlers={filters.handlers}
+        typeFilter={filters.typeFilter}
+        enabledFilter={filters.enabledFilter}
+        query={filters.query}
+        onTypeFilterChange={filters.onTypeFilterChange}
+        onEnabledFilterChange={filters.onEnabledFilterChange}
+        onQueryChange={filters.onQueryChange}
+        onClearFilters={filters.onClearFilters}
+        view={filters.view}
+        onViewChange={filters.onViewChange}
+        onPageChange={props.onPageChange ?? noop}
       />
     </>
   );
@@ -427,6 +546,25 @@ describe('AiModelsView · AI 模型卡片', () => {
   });
 });
 
+describe('AiModelsView · TTS 需重新配置', () => {
+  it('TTS 需重配：卡片显示 warn chip，停用时禁用 Switch，残留启用仍可关闭', async () => {
+    await renderView({ resources: [clusterTtsReconfig, clusterTtsEnabled] });
+    const disabledCard = element('ai-cluster-card-31');
+    expect(disabledCard.textContent).toContain('停用');
+    expect(disabledCard.textContent).toContain('需重新配置 provider');
+    const disabledToggle = element<HTMLButtonElement>('action-toggle-31');
+    expect(disabledToggle.disabled).toBe(true);
+    expect(disabledToggle.getAttribute('aria-label')).toBe(
+      '启用模型 TTS 待重配（需先配置 TTS 上游供应商）',
+    );
+    expect(disabledToggle.getAttribute('title')).toBe('需先配置 TTS 上游供应商，保存后再启用');
+    const enabledCard = element('ai-cluster-card-32');
+    expect(enabledCard.textContent).toContain('启用');
+    expect(enabledCard.textContent).toContain('需重新配置 provider');
+    expect(element<HTMLButtonElement>('action-toggle-32').disabled).toBe(false);
+  });
+});
+
 describe('AiModelsView · Key 与搜索命中', () => {
   it('未配置密钥与无需鉴权的 Key 文案', async () => {
     const noKey = resource({ id: 21, name: '无 Key 模型', ai: ai({ hasKey: false }) });
@@ -440,8 +578,8 @@ describe('AiModelsView · Key 与搜索命中', () => {
     expect(element('ai-cluster-card-22').textContent).toContain('无需鉴权');
   });
 
-  it('搜索上游模型名时显示「匹配上游模型：…」', async () => {
-    await renderView({ resources: [clusterA, clusterB], initialQuery: 'embedding-3' });
+  it('服务端按搜索词返回结果时显示「匹配上游模型：…」', async () => {
+    await renderView({ resources: [clusterA], initialQuery: 'embedding-3' });
     expect(cardIds()).toEqual(['ai-cluster-card-11']);
     expect(element('ai-cluster-card-11').textContent).toContain(
       '匹配上游模型：text-embedding-3-large',
@@ -449,58 +587,66 @@ describe('AiModelsView · Key 与搜索命中', () => {
     expect(container.textContent).toContain('1 个模型');
   });
 
-  it('搜索对外名时显示「匹配对外名：…」', async () => {
-    await renderView({ resources: [clusterA, clusterB], initialQuery: 'gpt-4o-alias' });
+  it('服务端按搜索词返回结果时显示「匹配对外名：…」', async () => {
+    await renderView({ resources: [clusterA], initialQuery: 'gpt-4o-alias' });
     expect(cardIds()).toEqual(['ai-cluster-card-11']);
     expect(element('ai-cluster-card-11').textContent).toContain('匹配对外名：gpt-4o-alias');
   });
 });
 
-describe('AiModelsView · 筛选与搜索', () => {
-  it('类型筛选按集群内模型类型（含停用行）保留集群', async () => {
-    await renderView({ resources: [clusterA, clusterB] });
+describe('AiModelsView · 筛选与搜索（服务端）', () => {
+  it('类型筛选 chip 触发回调，不本地二次过滤服务端返回项', async () => {
+    const onTypeFilterChange = vi.fn();
+    await renderView({ resources: [clusterA, clusterB], onTypeFilterChange });
     expect(cardIds()).toHaveLength(2);
     await click(element('filter-ai-type-embedding'));
-    expect(cardIds()).toEqual(['ai-cluster-card-11']);
-    expect(container.textContent).toContain('1 个模型');
-    await click(element('filter-ai-type-all'));
+    expect(onTypeFilterChange).toHaveBeenCalledWith('embedding');
     expect(cardIds()).toHaveLength(2);
+    expect(element('filter-ai-type-embedding').closest('button')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    await click(element('filter-ai-type-all'));
+    expect(onTypeFilterChange).toHaveBeenLastCalledWith('all');
   });
 
-  it('启用状态筛选只保留停用集群', async () => {
-    await renderView({ resources: [clusterA, clusterB] });
-    await click(element('filter-ai-enabled-off'));
+  it('服务端返回与筛选条件不匹配的项时仍直接渲染（不按当页重算）', async () => {
+    await renderView({ resources: [clusterB], initialType: 'embedding' });
     expect(cardIds()).toEqual(['ai-cluster-card-12']);
-    await click(element('filter-ai-enabled-on'));
-    expect(cardIds()).toEqual(['ai-cluster-card-11']);
   });
 
-  it('搜索上游模型名/对外名并更新结果计数', async () => {
-    await renderView({ resources: [clusterA, clusterB] });
+  it('启用状态筛选 chip 触发回调', async () => {
+    const onEnabledFilterChange = vi.fn();
+    await renderView({ resources: [clusterA, clusterB], onEnabledFilterChange });
+    await click(element('filter-ai-enabled-off'));
+    expect(onEnabledFilterChange).toHaveBeenCalledWith('off');
+    await click(element('filter-ai-enabled-on'));
+    expect(onEnabledFilterChange).toHaveBeenLastCalledWith('on');
+  });
+
+  it('搜索输入触发 onQueryChange，并更新结果匹配文案', async () => {
+    const onQueryChange = vi.fn();
+    await renderView({ resources: [clusterA], onQueryChange });
     const search = container.querySelector<HTMLInputElement>('#ai-cluster-search');
     expect(search).not.toBeNull();
     await setInput(search as HTMLInputElement, 'gpt-4o-2024');
     await flush(260);
-    await waitFor(() => cardIds().length === 1, '搜索结果');
-    expect(cardIds()).toEqual(['ai-cluster-card-11']);
+    await waitFor(() => onQueryChange.mock.calls.length > 0, '搜索回调');
+    expect(onQueryChange).toHaveBeenLastCalledWith('gpt-4o-2024');
     expect(container.textContent).toContain('匹配上游模型：gpt-4o-2024');
-    expect(container.textContent).toContain('1 个模型');
-    await setInput(search as HTMLInputElement, 'glm-4.6');
-    await flush(260);
-    await waitFor(
-      () => cardIds().length === 1 && cardIds()[0] === 'ai-cluster-card-12',
-      '对外名搜索',
-    );
-    expect(container.textContent).toContain('匹配对外名：glm-4.6');
   });
 
-  it('清除筛选留在 AI 模型页并恢复全部模型', async () => {
+  it('清除筛选留在 AI 模型页并触发清除回调', async () => {
     const onClearFilters = vi.fn();
-    await renderView({ resources: [clusterA, clusterB], initialType: 'image', onClearFilters });
+    await renderView({
+      resources: [],
+      initialType: 'image',
+      onClearFilters,
+    });
     expect(container.textContent).toContain('没有匹配的结果。');
     await click(element('action-clear-ai-filters'));
     expect(onClearFilters).toHaveBeenCalledTimes(1);
-    expect(cardIds()).toHaveLength(2);
+    expect(container.textContent).toContain('还没有 AI 模型。');
     expect(lastPath).toBe('/ai-models');
   });
 });
@@ -523,7 +669,7 @@ describe('AiModelsView · 空/错/加载态', () => {
   });
 
   it('筛选无结果显示「没有匹配的结果。」与清除筛选', async () => {
-    await renderView({ resources: [clusterA], initialQuery: 'not-found-keyword' });
+    await renderView({ resources: [], initialQuery: 'not-found-keyword' });
     expect(element('state-empty').textContent).toContain('没有匹配的结果。');
     expect(element('state-empty').textContent).not.toContain('还没有 AI 模型。');
     expect(element('action-clear-ai-filters').textContent).toContain('清除筛选');
@@ -552,9 +698,101 @@ describe('AiModelsView · 空/错/加载态', () => {
     expect(loading.getAttribute('aria-label')).toBe('正在加载 AI 模型');
     expect(loading.children).toHaveLength(6);
     expectSharedGridClass(loading);
-    expect(container.textContent).toContain('正在加载 AI 模型');
+    expect(container.textContent).toContain('加载中…');
   });
 });
+
+describe('AiModelsView · 服务端统计与分页', () => {
+  it('统计卡与类型/状态 chips 取服务端 meta.stats，缺失维度显示 —', async () => {
+    await renderView({
+      resources: [clusterA],
+      stats: statsOf({
+        aiTypes: {
+          chat: 4,
+          embedding: 2,
+          rerank: 0,
+          tts: 1,
+          asr: 0,
+          image: 0,
+          video: 0,
+          moderation: 0,
+        },
+        aiEnabled: { all: 5, on: 3, off: 2 },
+      }),
+      pagination: paginationOf(1),
+    });
+    expect(element('stat-ai-clusters').textContent).toContain('5');
+    expect(element('stat-ai-enabled').textContent).toContain('3');
+    expect(element('stat-ai-models').textContent).toContain('2');
+    expect(element('stat-ai-models').textContent).not.toContain('统计不可用');
+    expect(element('stat-ai-endpoints').textContent).toContain('2');
+    expect(element('stat-ai-endpoints').textContent).not.toContain('统计不可用');
+    expect(chipText('filter-ai-type-all')).toBe('全部类型5');
+    expect(chipText('filter-ai-type-chat')).toBe('对话4');
+    expect(chipText('filter-ai-type-embedding')).toBe('向量2');
+    expect(chipText('filter-ai-type-tts')).toBe('语音合成1');
+    expect(chipText('filter-ai-enabled-all')).toBe('全部状态5');
+    expect(chipText('filter-ai-enabled-on')).toBe('启用3');
+    expect(chipText('filter-ai-enabled-off')).toBe('停用2');
+    // 工具栏结果数来自服务端 pagination.total，不是 stats 总数。
+    expect(screenText('ai-models-result-count')).toBe('共 1 个模型');
+  });
+
+  it('模型行/端点统计缺失时显示 — 与统计不可用', async () => {
+    await renderView({
+      resources: [clusterA],
+      stats: statsOf({
+        aiModels: undefined as unknown as number,
+        aiEndpoints: undefined as unknown as number,
+      }),
+    });
+    expect(element('stat-ai-models').textContent).toContain('—');
+    expect(element('stat-ai-models').textContent).toContain('统计不可用');
+    expect(element('stat-ai-endpoints').textContent).toContain('—');
+    expect(element('stat-ai-endpoints').textContent).toContain('统计不可用');
+  });
+});
+
+describe('AiModelsView · 统计缺失与分页', () => {
+  it('stats 缺失时统计卡与 chips 全部显示 —', async () => {
+    await renderView({ resources: [clusterA], stats: null });
+    for (const testId of [
+      'stat-ai-clusters',
+      'stat-ai-models',
+      'stat-ai-endpoints',
+      'stat-ai-enabled',
+    ]) {
+      expect(element(testId).textContent).toContain('—');
+    }
+    expect(chipText('filter-ai-type-all')).toBe('全部类型—');
+    expect(chipText('filter-ai-enabled-all')).toBe('全部状态—');
+  });
+
+  it('分页控件按服务端 total/page/totalPages 渲染并回调翻页', async () => {
+    const onPageChange = vi.fn();
+    await renderView({
+      resources: [clusterA],
+      pagination: paginationOf(120, 1),
+      onPageChange,
+    });
+    const pagination = element('list-pagination');
+    expect(pagination.textContent).toContain('共 120 个 · 第 1/3 页 · 每页 50 个');
+    expect(element('list-pagination-prev')).toBeDisabled();
+    await click(element('list-pagination-next'));
+    expect(onPageChange).toHaveBeenCalledWith(2);
+  });
+
+  it('单页只显示计数行，不显示翻页按钮；空结果不渲染分页', async () => {
+    await renderView({ resources: [clusterA], pagination: paginationOf(1, 1) });
+    expect(element('list-pagination').textContent).toContain('共 1 个 · 每页 50 个');
+    expect(query('list-pagination-next')).toBeNull();
+    expect(query('list-pagination-prev')).toBeNull();
+  });
+});
+
+function screenText(testId: string): string {
+  return element(testId).textContent ?? '';
+}
 
 describe('AiModelsView · 视图切换与新建入口', () => {
   it('默认渲染卡片；≥900 且 view=table 时渲染表格', async () => {
@@ -604,6 +842,21 @@ describe('AiModelsView · 视图切换与新建入口', () => {
     expect(bodyElement('field-cluster-mapping')).toBeNull();
     expect(bodyElement('field-cluster-modelType-chat')).toBeNull();
     expect(apiMocks.createResource).not.toHaveBeenCalled();
+  });
+});
+
+describe('AiModelsView · TTS 表格状态', () => {
+  it('TTS 需重配表格状态列显示完整 warn chip 与说明 title', async () => {
+    await renderView({
+      resources: [clusterTtsReconfig, clusterTtsEnabled],
+      initialView: 'table',
+    });
+    const table = element('ai-clusters-table');
+    expect(table.textContent).toContain('停用 · 需重新配置 provider');
+    expect(table.textContent).toContain('启用 · 需重新配置 provider');
+    const chips = Array.from(table.querySelectorAll('[title="打开模型编辑器配置 TTS 上游供应商"]'));
+    expect(chips.length).toBeGreaterThanOrEqual(2);
+    expect(table.querySelector('table')?.className).toContain('min-w-[760px]');
   });
 });
 

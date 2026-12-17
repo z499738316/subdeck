@@ -36,7 +36,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: '26.13.0'
+          node-version-file: '.node-version'
           cache: npm
 
       - name: Detect Dependabot change set
@@ -85,7 +85,7 @@ jobs:
         run: |
           set -euo pipefail
           node --no-warnings scripts/check-licenses.ts --write-docker
-          git diff -- docker-vm-start.sh docs/architecture.md docs/usage.md THIRD_PARTY_NOTICES.md
+          git diff -- .node-version docker-vm-start.sh docs/architecture.md docs/usage.md THIRD_PARTY_NOTICES.md
 
       - name: Commit sync changes and retrigger checks
         if: steps.detect.outputs.mode == 'npm' || steps.detect.outputs.mode == 'docker'

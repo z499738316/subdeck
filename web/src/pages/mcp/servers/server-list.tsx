@@ -2,6 +2,7 @@ import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
 import { RefreshFailedBanner } from '@/components/common/refresh-failed-banner';
+import { ListPagination } from '@/components/common/list-pagination';
 import { ResourceCardGrid, ResourceCardSkeletons } from '@/components/common/resource-card-grid';
 import { cardEntryStyle } from '@/components/common/card-entry';
 import type { McpServer, McpServerListResponse } from '@/components/mcp/types';
@@ -111,9 +112,23 @@ export interface ServerListSectionProps {
   feedback: Record<number, CheckOutcome>;
   onDismissFeedback: (serverId: number) => void;
   onRetry: () => void;
+  pagination?: {
+    total: number;
+    page: number;
+    pageSize: number;
+    pageCount: number;
+  } | null;
+  onPageChange?: (page: number) => void;
 }
 
 export function ServerListSection(props: ServerListSectionProps) {
+  const showPagination = Boolean(
+    props.pagination &&
+    props.pagination.total > 0 &&
+    props.onPageChange &&
+    !props.pending &&
+    !props.error,
+  );
   return (
     <>
       <ServerListWarning data={props.data} />
@@ -129,17 +144,31 @@ export function ServerListSection(props: ServerListSectionProps) {
       ) : props.error ? (
         <ErrorState error={props.error} onRetry={props.onRetry} />
       ) : (
-        <ServerGrid
-          builtin={props.builtin}
-          visible={props.visible}
-          query={props.query}
-          actions={props.actions}
-          checking={props.checking}
-          updating={props.updating}
-          feedback={props.feedback}
-          onDismissFeedback={props.onDismissFeedback}
-          onClearSearch={() => props.onQueryChange('')}
-        />
+        <>
+          <ServerGrid
+            builtin={props.builtin}
+            visible={props.visible}
+            query={props.query}
+            actions={props.actions}
+            checking={props.checking}
+            updating={props.updating}
+            feedback={props.feedback}
+            onDismissFeedback={props.onDismissFeedback}
+            onClearSearch={() => props.onQueryChange('')}
+          />
+          {showPagination && props.pagination && props.onPageChange ? (
+            <ListPagination
+              className="mt-6"
+              total={props.pagination.total}
+              page={props.pagination.page}
+              pageSize={props.pagination.pageSize}
+              pageCount={props.pagination.pageCount}
+              unit="个"
+              testId="mcp-servers-pagination"
+              onPageChange={props.onPageChange}
+            />
+          ) : null}
+        </>
       )}
     </>
   );

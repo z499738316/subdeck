@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "note": "入口与六页首屏 JS/CSS 体积基线及 Recharts/CodeMirror 归属；显式更新：node --no-warnings scripts/check-bundle-baseline.ts --update（更新须在变更说明中记录原因与前后对比）。",
+  "tolerance": {
+    "rawPercent": 5,
+    "rawFloorBytes": 4096,
+    "gzipPercent": 5,
+    "gzipFloorBytes": 2048
+  },
+  "entry": {
+    "js": {
+      "raw": 617050,
+      "gzip": 191284
+    },
+    "css": {
+      "raw": 110327,
+      "gzip": 21650
+    }
+  },
+  "pages": {
+    "login": {
+      "js": {
+        "raw": 760408,
+        "gzip": 235295
+      },
+      "css": {
+        "raw": 110327,
+        "gzip": 21650
+      }
+    },
+    "resources": {
+      "js": {
+        "raw": 868403,
+        "gzip": 283604
+      },
+      "css": {
+        "raw": 110327,
+        "gzip": 21650
+      }
+    },
+    "aggregates": {
+      "js": {
+        "raw": 1173282,
+        "gzip": 374561
+      },
+      "css": {
+        "raw": 110327,
+        "gzip": 21650
+      }
+    },
+    "logs": {
+      "js": {
+        "raw": 849097,
+        "gzip": 269047
+      },
+      "css": {
+        "raw": 110327,
+        "gzip": 21650
+      }
+    },
+    "mcp": {
+      "js": {
+        "raw": 1044089,
+        "gzip": 344824
+      },
+      "css": {
+        "raw": 110327,
+        "gzip": 21650
+      }
+    },
+    "settings": {
+      "js": {
+        "raw": 965602,
+        "gzip": 300987
+      },
+      "css": {
+        "raw": 110327,
+        "gzip": 21650
+      }
+    }
+  },
+  "libraries": {
+    "recharts": {
+      "presentIn": {
+        "entry": false,
+        "login": false,
+        "resources": false,
+        "aggregates": false,
+        "logs": false,
+        "mcp": false,
+        "settings": false
+      },
+      "total": {
+        "raw": 454004,
+        "gzip": 126278
+      }
+    },
+    "codemirror": {
+      "presentIn": {
+        "entry": false,
+        "login": false,
+        "resources": false,
+        "aggregates": false,
+        "logs": false,
+        "mcp": false,
+        "settings": false
+      },
+      "total": {
+        "raw": 343526,
+        "gzip": 109875
+      }
+    }
+  }
+}

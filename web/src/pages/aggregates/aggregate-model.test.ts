@@ -593,7 +593,7 @@ function aiResource(
       limits: {},
       auth: 'auto',
       allowPrivate: false,
-      thinkingPolicy: '',
+      thinkingPolicy: 'auto',
       hasKey: true,
       budget: {},
       pricing: {},

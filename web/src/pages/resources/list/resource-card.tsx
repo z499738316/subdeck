@@ -40,6 +40,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import type { ResourceSummary } from '@/lib/contracts/generated';
 import { clusterBaseHost } from '@/lib/ai-cluster';
+import { ttsNeedsProviderReconfig } from '../ai-model/tts-reconfig';
 import {
   aiModelTypeLabel,
   formatResourceStats,
@@ -224,19 +225,39 @@ function ResourceIdentity({ resource }: { resource: ResourceSummary }) {
   );
 }
 
-/** 资源卡：IconPod 40 + 事实区 + 状态 chip + 更新于；操作条左内容、右删除/编辑。 */
-function ResourceCardInner({
+function ResourceCardToggle({
   resource,
-  handlers,
-  style,
+  toggling,
+  enableLocked,
+  onToggle,
 }: {
   resource: ResourceSummary;
-  handlers: ResourceCardHandlers;
-  style?: CSSProperties;
+  toggling: boolean;
+  enableLocked: boolean;
+  onToggle: (resource: ResourceSummary) => void;
 }) {
-  const toggling = handlers.togglingId === resource.id;
-  const listBack = useListBackState();
-  const facts = resourceFacts(resource);
+  return (
+    <Switch
+      hitArea="card"
+      checked={resource.enabled}
+      disabled={toggling || enableLocked}
+      title={enableLocked ? '需先配置 TTS 上游供应商，保存后再启用' : undefined}
+      aria-busy={toggling || undefined}
+      aria-label={
+        enableLocked
+          ? `启用模型 ${resource.name}（需先配置 TTS 上游供应商）`
+          : `${resource.enabled ? '停用资源' : '启用资源'} ${resource.name}`
+      }
+      onCheckedChange={() => {
+        if (enableLocked) return;
+        onToggle(resource);
+      }}
+      data-testid={`action-toggle-${resource.id}`}
+    />
+  );
+}
+
+function ResourceCardDescription({ resource }: { resource: ResourceSummary }) {
   const description = resource.sourceError ? (
     <span className="text-warn">{resource.sourceError}</span>
   ) : (
@@ -249,6 +270,25 @@ function ResourceCardInner({
       .filter(Boolean)
       .join(' · ') || '暂无描述'
   );
+  return <CardDesc title={resource.sourceError || String(description)}>{description}</CardDesc>;
+}
+
+/** 资源卡：IconPod 40 + 事实区 + 状态 chip + 更新于；操作条左内容、右删除/编辑。 */
+function ResourceCardInner({
+  resource,
+  handlers,
+  style,
+}: {
+  resource: ResourceSummary;
+  handlers: ResourceCardHandlers;
+  style?: CSSProperties;
+}) {
+  const toggling = handlers.togglingId === resource.id;
+  const needsReconfig =
+    resource.kind === 'ai_model' && ttsNeedsProviderReconfig(resource.ai).needsReconfig;
+  const enableLocked = needsReconfig && !resource.enabled;
+  const listBack = useListBackState();
+  const facts = resourceFacts(resource);
   return (
     <CardShell
       label={`${resource.name} 资源`}
@@ -260,24 +300,26 @@ function ResourceCardInner({
       <CardHead
         left={<ResourceCardBadges resource={resource} />}
         right={
-          <Switch
-            hitArea="card"
-            checked={resource.enabled}
-            disabled={toggling}
-            aria-busy={toggling || undefined}
-            aria-label={`${resource.enabled ? '停用资源' : '启用资源'} ${resource.name}`}
-            onCheckedChange={() => handlers.onToggle(resource)}
-            data-testid={`action-toggle-${resource.id}`}
+          <ResourceCardToggle
+            resource={resource}
+            toggling={toggling}
+            enableLocked={enableLocked}
+            onToggle={handlers.onToggle}
           />
         }
       />
       <ResourceIdentity resource={resource} />
-      <CardDesc title={resource.sourceError || String(description)}>{description}</CardDesc>
+      <ResourceCardDescription resource={resource} />
       <CardFacts items={facts} testId={`card-facts-${resource.id}`} />
       <CardMeta title={`${resource.enabled ? '启用' : '停用'} · 更新于 ${updatedText(resource)}`}>
         <StatusChip tone={resource.enabled ? 'success' : 'neutral'}>
           {resource.enabled ? '启用' : '停用'}
         </StatusChip>
+        {needsReconfig ? (
+          <StatusChip tone="warn" className="shrink-0" title="打开模型编辑器配置 TTS 上游供应商">
+            需重新配置 provider
+          </StatusChip>
+        ) : null}
         <span className="truncate">更新于 {updatedText(resource)}</span>
       </CardMeta>
       {resourceCardActions({ resource, handlers, listBack })}

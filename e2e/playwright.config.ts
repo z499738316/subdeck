@@ -17,11 +17,35 @@ const createdDataDir = !process.env.E2E_DATA_DIR;
 const dataDir = process.env.E2E_DATA_DIR
   ? assertTempDataDir(process.env.E2E_DATA_DIR)
   : fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-r1-e2e-'));
-// --list 等不执行 globalTeardown 的模式也要清理：创建目录的进程退出时兜底删除
-// （正常运行时 global-teardown 已删，这里 force 删除为空操作；外部传入的目录不删）。
+/** 仅清理本配置创建且带所有权标记的 E2E DATA_DIR；不跟随符号链接、失败只告警。 */
+function removeOwnedDataDir(): void {
+  if (!createdDataDir) return;
+  try {
+    const resolved = path.resolve(dataDir);
+    if (!path.basename(resolved).startsWith('subdeck-r1-e2e-')) return;
+    const stat = fs.lstatSync(resolved);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) return;
+    fs.rmSync(resolved, { recursive: true, force: true });
+  } catch (err) {
+    const code = err && typeof err === 'object' && 'code' in err ? String(err.code) : 'Error';
+    if (code !== 'ENOENT') console.warn(`[e2e] 清理临时 DATA_DIR 失败（${code}）`);
+  }
+}
 if (createdDataDir) {
-  fs.writeFileSync(path.join(dataDir, '.subdeck-e2e-owned'), '1');
-  process.once('exit', () => fs.rmSync(dataDir, { recursive: true, force: true }));
+  fs.writeFileSync(
+    path.join(dataDir, '.subdeck-e2e-owned'),
+    `${JSON.stringify({ version: 1, kind: 'e2e-data', pid: process.pid, createdAt: new Date().toISOString() })}\n`,
+  );
+  process.once('exit', removeOwnedDataDir);
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    const handler = () => {
+      process.off(signal, handler);
+      // 先让 Playwright 自己的信号处理器完成子进程回收；无其他处理器时清理后按默认信号退出。
+      if (process.listenerCount(signal) === 0) removeOwnedDataDir();
+      process.kill(process.pid, signal);
+    };
+    process.once(signal, handler);
+  }
 }
 // 3.0 空库不自动生成 secret.key；主机/MCP/通知夹具需要加密写入，启动前补一把临时 key。
 // 只写本次临时 DATA_DIR，不触碰仓库 data/ 与生产目录。

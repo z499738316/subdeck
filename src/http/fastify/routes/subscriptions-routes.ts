@@ -33,6 +33,7 @@ interface SubscriptionAuditLike {
   accessTokenChange?: unknown;
   accessTokenRequested?: unknown;
   displayNameChanged?: unknown;
+  localOnly?: unknown;
 }
 
 /** 订阅服务 seam（本文件只调用这些方法）。 */
@@ -53,11 +54,17 @@ interface SubscriptionServiceLike {
     displayName?: unknown;
     clearedAggregates?: unknown;
     hiddenIds: unknown[];
+    profilesUpdated?: unknown;
+    engineSyncPending?: unknown;
   }>;
   setEnabled(
     id: unknown,
     enabled: unknown,
-  ): Promise<{ subscription: SubscriptionViewLike; audit: SubscriptionAuditLike }>;
+  ): Promise<{
+    subscription: SubscriptionViewLike;
+    audit: SubscriptionAuditLike;
+    warnings?: string[];
+  }>;
   createLink(
     id: unknown,
     body: Record<string, unknown>,
@@ -206,6 +213,7 @@ async function handleUpdate(context: RouteContext, request: RouteRequest, reply:
 
 async function handleDelete(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const result = await context.b3b.subscriptions.remove(request.params.id);
+  if (result.engineSyncPending) reply.header('X-SubDeck-Engine-Sync', 'pending');
   writeAudit(
     context,
     request,
@@ -213,7 +221,12 @@ async function handleDelete(context: RouteContext, request: RouteRequest, reply:
     {
       targetType: 'subscription',
       targetName: auditName({ displayName: result.displayName, id: request.params.id }),
-      detail: { clearedAggregates: result.clearedAggregates, hiddenLinks: result.hiddenIds.length },
+      detail: {
+        clearedAggregates: result.clearedAggregates,
+        hiddenLinks: result.hiddenIds.length,
+        profilesUpdated: result.profilesUpdated ?? 0,
+        engineSync: result.engineSyncPending ? 'pending' : 'synced',
+      },
     },
     await adminUsername(context),
   );
@@ -232,11 +245,19 @@ async function handleSetEnabled(context: RouteContext, request: RouteRequest, re
     {
       targetType: 'subscription',
       targetName: auditName(result.subscription),
-      detail: { enabled: result.audit.enabled },
+      detail: {
+        enabled: result.audit.enabled,
+        ...(result.audit.localOnly ? { localOnly: true } : {}),
+      },
     },
     await adminUsername(context),
   );
-  return sendData(reply, { subscription: result.subscription });
+  return sendData(reply, {
+    subscription: result.subscription,
+    ...(Array.isArray(result.warnings) && result.warnings.length
+      ? { warnings: result.warnings }
+      : {}),
+  });
 }
 
 async function handleCreateLink(context: RouteContext, request: RouteRequest, reply: RouteReply) {

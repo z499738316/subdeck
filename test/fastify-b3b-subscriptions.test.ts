@@ -271,6 +271,105 @@ test('S3b create：订阅地址指向回环/内网/本地域名 422', async (t) 
   }
 });
 
+test('安全返工 create：多行 URL 统一换行并逐行阻断（单独 \\r、CRLF、TAB、内网/元数据）', async (t) => {
+  const { stub, ctx } = await makeContext(t);
+  const normalized = 'https://sub.example.test/one\nhttps://sub.example.test/two';
+
+  for (const [name, url] of [
+    ['url-crlf', 'https://sub.example.test/one\r\nhttps://sub.example.test/two'],
+    ['url-cr', 'https://sub.example.test/one\rhttps://sub.example.test/two'],
+  ] as const) {
+    const res = await ctx.request('POST', '/api/v1/subscriptions', {
+      body: { name, source: 'remote', url },
+    });
+    assert.equal(res.statusCode, 201, res.payload);
+    assert.equal(rawOf(stub, name).url, normalized, `${name} 入库应统一为 LF`);
+    assert.equal((await readSubscription(ctx, idOf(name))).url, normalized);
+  }
+
+  const rejects: Array<[string, string, string]> = [
+    [
+      'url-cr-metadata',
+      'https://sub.example.test/ok\rhttp://169.254.169.254/latest/meta-data',
+      '第 2 行指向内网地址',
+    ],
+    [
+      'url-crlf-private',
+      'https://sub.example.test/ok\r\nhttp://127.0.0.1/sub',
+      '第 2 行指向内网地址',
+    ],
+    ['url-cr-local', 'https://sub.example.test/ok\rhttp://localhost/sub', '第 2 行指向本地网络'],
+    ['url-tab', 'https://sub.example.test/a\tb', '不能包含控制字符'],
+    [
+      'url-crlf-tab',
+      'https://sub.example.test/a\nhttps://sub.example.test/\tb',
+      '不能包含控制字符',
+    ],
+  ];
+  for (const [name, url, message] of rejects) {
+    await expectCreateRejected(ctx, stub, { name, source: 'remote', url }, 'url', message);
+  }
+});
+
+test('安全返工 update：提交/存量多行 URL 按归一化逐行校验且失败不写回', async (t) => {
+  const { stub, ctx } = await makeContext(t);
+  const id = idOf('overview');
+  const normalized = 'https://sub.example.test/one\nhttps://sub.example.test/two';
+
+  const crlf = await ctx.request('PUT', `/api/v1/subscriptions/${id}`, {
+    body: { url: 'https://sub.example.test/one\r\nhttps://sub.example.test/two' },
+  });
+  assert.equal(crlf.statusCode, 200, crlf.payload);
+  assert.equal(rawOf(stub, 'overview').url, normalized);
+
+  await expectUpdateRejected(
+    ctx,
+    stub,
+    id,
+    'overview',
+    { url: 'https://sub.example.test/ok\rhttp://169.254.169.254/latest/meta-data' },
+    'url',
+    '第 2 行指向内网地址',
+  );
+  await expectUpdateRejected(
+    ctx,
+    stub,
+    id,
+    'overview',
+    { url: 'https://sub.example.test/a\tb' },
+    'url',
+    '不能包含控制字符',
+  );
+
+  const raw = rawOf(stub, 'overview');
+  raw.url = 'https://sub.example.test/ok\rhttp://127.0.0.1/sub';
+  await expectUpdateRejected(
+    ctx,
+    stub,
+    id,
+    'overview',
+    { displayName: 'CR Legacy' },
+    'url',
+    '第 2 行指向内网地址',
+  );
+  raw.url = 'https://sub.example.test/\tbad';
+  await expectUpdateRejected(
+    ctx,
+    stub,
+    id,
+    'overview',
+    { displayName: 'TAB Legacy' },
+    'url',
+    '不能包含控制字符',
+  );
+  raw.url = 'https://sub.example.test/one\rhttps://sub.example.test/two';
+  const legacyOk = await ctx.request('PUT', `/api/v1/subscriptions/${id}`, {
+    body: { displayName: 'CR Legacy OK' },
+  });
+  assert.equal(legacyOk.statusCode, 200, legacyOk.payload);
+  assert.equal(rawOf(stub, 'overview').url, normalized, '存量 CR 多行 URL 随更新统一为 LF');
+});
+
 test('S3 token 写语义：设置后 hasAccessToken=true 且响应无明文/掩码', async (t) => {
   const { ctx } = await makeContext(t);
   const res = await ctx.request('POST', '/api/v1/subscriptions', {
@@ -335,9 +434,22 @@ test('S6 token 更新：set/clear 落库且隐藏链接同步', async (t) => {
     body: {},
   });
   assert.equal(link.statusCode, 200, link.payload);
+  const keysForHidden = () =>
+    Number(
+      (
+        ctx.db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM aggregate_access_keys k
+               JOIN aggregates a ON a.id = k.aggregate_id
+              WHERE a.hidden = 1 AND k.enabled = 1`,
+          )
+          .get() as { n: number }
+      ).n,
+    );
   const hiddenBefore = ctx.db.prepare('SELECT access_token FROM aggregates WHERE hidden = 1').get();
   assert.ok(hiddenBefore);
-  assert.equal(hiddenBefore.access_token, TOKEN);
+  assert.equal(hiddenBefore.access_token, null, '隐藏链接不写旧列明文');
+  assert.equal(keysForHidden(), 1, '令牌只写密钥表');
 
   const cleared = await ctx.request('PUT', `/api/v1/subscriptions/${id}`, {
     body: { clearAccessToken: true },
@@ -348,6 +460,7 @@ test('S6 token 更新：set/clear 落库且隐藏链接同步', async (t) => {
   const hiddenAfter = ctx.db.prepare('SELECT access_token FROM aggregates WHERE hidden = 1').get();
   assert.ok(hiddenAfter);
   assert.equal(hiddenAfter.access_token, null);
+  assert.equal(keysForHidden(), 0, '清空令牌删除密钥表行');
 
   const set = await ctx.request('PUT', `/api/v1/subscriptions/${id}`, {
     body: { accessToken: 'fixture-new-token' },
@@ -355,6 +468,11 @@ test('S6 token 更新：set/clear 落库且隐藏链接同步', async (t) => {
   assert.equal(set.statusCode, 200, set.payload);
   assert.equal(json(set).data.subscription.hasAccessToken, true);
   assert.ok(!set.payload.includes('fixture-new-token'));
+  const hiddenSet = ctx.db
+    .prepare('SELECT access_token FROM aggregates WHERE hidden = 1')
+    .get() as { access_token: string | null };
+  assert.equal(hiddenSet.access_token, null);
+  assert.equal(keysForHidden(), 1, '新令牌只写密钥表');
   const toggle = await ctx.request('PUT', `/api/v1/subscriptions/${id}/enabled`, {
     body: { enabled: false },
   });
@@ -514,6 +632,33 @@ test('S4 静态路由边界：POST /subscriptions/preview 不被 :id 遮蔽', as
   assert.equal(json(getPreview).error.code, 'method_not_allowed');
 });
 
+function hiddenLinkEnabledKeyCount(ctx: Context): number {
+  return Number(
+    (
+      ctx.db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM aggregate_access_keys k
+             JOIN aggregates a ON a.id = k.aggregate_id
+            WHERE a.hidden = 1 AND k.enabled = 1`,
+        )
+        .get() as { n: number }
+    ).n,
+  );
+}
+
+function assertHiddenLinkStorage(ctx: Context): void {
+  const hidden = ctx.db.prepare('SELECT * FROM aggregates WHERE hidden = 1').all() as Array<{
+    kind: string;
+    access_token: string | null;
+    config: string;
+  }>;
+  assert.equal(hidden.length, 1);
+  assert.equal(hidden[0].kind, 'substore');
+  assert.equal(hidden[0].access_token, null, '创建隐藏链接不写旧列明文');
+  assert.deepEqual(JSON.parse(hidden[0].config), { subscriptions: ['overview'] });
+  assert.equal(hiddenLinkEnabledKeyCount(ctx), 1, '隐藏链接令牌写入密钥表');
+}
+
 test('S9 create-link：完整 URL、目标/选项、复用、停用 409、非法 422、审计脱敏', async (t) => {
   const { ctx } = await makeContext(t);
   const id = idOf('overview');
@@ -535,15 +680,7 @@ test('S9 create-link：完整 URL、目标/选项、复用、停用 409、非法
   assert.equal(json(second).data.link.id, link.link.id, '重复调用必须复用隐藏链接');
   assert.match(json(second).data.url, /\/sub\/sub-[a-z0-9]{8}\?token=/);
 
-  const hidden = ctx.db.prepare('SELECT * FROM aggregates WHERE hidden = 1').all() as Array<{
-    kind: string;
-    access_token: string;
-    config: string;
-  }>;
-  assert.equal(hidden.length, 1);
-  assert.equal(hidden[0].kind, 'substore');
-  assert.equal(hidden[0].access_token, TOKEN);
-  assert.deepEqual(JSON.parse(hidden[0].config), { subscriptions: ['overview'] });
+  assertHiddenLinkStorage(ctx);
 
   const invalidTarget = await ctx.request(
     'POST',
@@ -651,4 +788,467 @@ test('S3/S5 响应无 token/mask/oneTimeLink（递归扫描）', async (t) => {
     assert.ok(!res.payload.includes('token='));
   }
   void findSubscription;
+});
+
+/* F3：服务端最终有效状态校验（远程 / 本地 / 合并来源）与往返保留。 */
+type FieldErrorLike = { path: string; message: string };
+type StubLike = Awaited<ReturnType<typeof startSubstoreStub>>;
+type RejectCase = {
+  name: string;
+  body: Record<string, unknown>;
+  field: string;
+  message?: string;
+};
+
+function fieldErrorsOf(res: HttpResult): FieldErrorLike[] {
+  return (json(res).error?.fieldErrors || []) as FieldErrorLike[];
+}
+
+function assertFieldError(res: HttpResult, field: string, messagePart?: string): void {
+  assert.equal(res.statusCode, 422, res.payload);
+  const errors = fieldErrorsOf(res);
+  assert.ok(
+    errors.some(
+      (item) =>
+        (item.path === `body.${field}` || item.path.endsWith(`.${field}`)) &&
+        (!messagePart || item.message.includes(messagePart)),
+    ),
+    res.payload,
+  );
+}
+
+function substoreWriteCount(stub: StubLike): number {
+  return stub.requests.filter((item) => item.method !== 'GET' && item.method !== 'HEAD').length;
+}
+
+function rawOf(stub: StubLike, name: string): Record<string, unknown> {
+  const found = stub.state.subscriptions.find((item) => item.name === name);
+  return (found || {}) as Record<string, unknown>;
+}
+
+async function expectCreateRejected(
+  ctx: Context,
+  stub: StubLike,
+  body: Record<string, unknown>,
+  field: string,
+  messagePart?: string,
+) {
+  const writes = substoreWriteCount(stub);
+  const res = await ctx.request('POST', '/api/v1/subscriptions', { body });
+  assertFieldError(res, field, messagePart);
+  assert.equal(substoreWriteCount(stub), writes, '失败创建不得调用 SubStore');
+}
+
+async function expectUpdateRejected(
+  ctx: Context,
+  stub: StubLike,
+  id: string,
+  name: string,
+  body: Record<string, unknown>,
+  field: string,
+  messagePart?: string,
+) {
+  const writes = substoreWriteCount(stub);
+  const before = JSON.stringify(rawOf(stub, name));
+  const res = await ctx.request('PUT', `/api/v1/subscriptions/${id}`, { body });
+  assertFieldError(res, field, messagePart);
+  assert.equal(substoreWriteCount(stub), writes, '失败更新不得写入 SubStore');
+  assert.equal(JSON.stringify(rawOf(stub, name)), before, '失败更新不得改本地状态');
+}
+
+async function readSubscription(ctx: Context, id: string) {
+  const res = await ctx.request('GET', `/api/v1/subscriptions/${id}`);
+  assert.equal(res.statusCode, 200, res.payload);
+  return json(res).data;
+}
+
+async function createMergedSubscription(ctx: Context, content: string) {
+  const created = await ctx.request('POST', '/api/v1/subscriptions', {
+    body: {
+      name: 'merge-create',
+      displayName: 'Merge Create',
+      source: 'remote',
+      url: 'https://sub.example.test/merge',
+      content,
+      mergeSources: 'localFirst',
+    },
+  });
+  assert.equal(created.statusCode, 201, created.payload);
+  return json(created).data.subscription.id as string;
+}
+
+async function switchMergeModes(ctx: Context, stub: StubLike, id: string, content: string) {
+  const renamed = await ctx.request('PUT', `/api/v1/subscriptions/${id}`, {
+    body: { displayName: 'Merge Renamed' },
+  });
+  assert.equal(renamed.statusCode, 200, renamed.payload);
+  let detail = await readSubscription(ctx, id);
+  assert.equal(detail.url, 'https://sub.example.test/merge');
+  assert.equal(detail.content, content);
+  assert.equal(detail.mergeSources, 'localFirst');
+
+  const local = await ctx.request('PUT', `/api/v1/subscriptions/${id}`, {
+    body: {
+      source: 'local',
+      url: 'https://sub.example.test/merge',
+      content: 'local-body',
+      mergeSources: '',
+    },
+  });
+  assert.equal(local.statusCode, 200, local.payload);
+  detail = await readSubscription(ctx, id);
+  assert.equal(detail.source, 'local');
+  assert.equal(detail.url, 'https://sub.example.test/merge');
+  assert.equal(detail.content, 'local-body');
+  assert.equal(detail.mergeSources, '');
+
+  const remote = await ctx.request('PUT', `/api/v1/subscriptions/${id}`, {
+    body: {
+      source: 'remote',
+      url: 'https://sub.example.test/merge',
+      content: 'local-body',
+      mergeSources: 'remoteFirst',
+    },
+  });
+  assert.equal(remote.statusCode, 200, remote.payload);
+  detail = await readSubscription(ctx, id);
+  assert.equal(detail.source, 'remote');
+  assert.equal(detail.mergeSources, 'remoteFirst');
+  assert.equal(detail.content, 'local-body');
+  assert.equal(rawOf(stub, 'merge-create').mergeSources, 'remoteFirst');
+}
+
+async function assertLocalRetainAndPlain(ctx: Context) {
+  const localRetain = await ctx.request('POST', '/api/v1/subscriptions', {
+    body: {
+      name: 'local-retain-url',
+      source: 'local',
+      url: 'https://sub.example.test/keep',
+      content: 'keep-local',
+      mergeSources: '',
+    },
+  });
+  assert.equal(localRetain.statusCode, 201, localRetain.payload);
+  const localId = json(localRetain).data.subscription.id as string;
+  const localDetail = await readSubscription(ctx, localId);
+  assert.equal(localDetail.source, 'local');
+  assert.equal(localDetail.url, 'https://sub.example.test/keep');
+  assert.equal(localDetail.content, 'keep-local');
+  const plainLocal = await ctx.request('POST', '/api/v1/subscriptions', {
+    body: { name: 'local-plain', source: 'local' },
+  });
+  assert.equal(plainLocal.statusCode, 201, plainLocal.payload);
+}
+
+test('F3 合并来源：创建/更新 url+content+mergeSources 往返且不丢另一侧', async (t) => {
+  const { stub, ctx } = await makeContext(t);
+  const content = 'proxies:\n  - name: local-node';
+  const id = await createMergedSubscription(ctx, content);
+  const detail = await readSubscription(ctx, id);
+  assert.equal(detail.source, 'remote');
+  assert.equal(detail.mergeSources, 'localFirst');
+  assert.equal(detail.url, 'https://sub.example.test/merge');
+  assert.equal(detail.content, content);
+  await switchMergeModes(ctx, stub, id, content);
+  await assertLocalRetainAndPlain(ctx);
+});
+
+const CREATE_REJECT_CASES: Array<[Record<string, unknown>, string, string | undefined]> = [
+  [
+    { name: 'merge-no-url', source: 'remote', content: 'x', mergeSources: 'localFirst' },
+    'url',
+    '合并来源必须填写订阅地址',
+  ],
+  [
+    {
+      name: 'merge-no-content',
+      source: 'remote',
+      url: 'https://sub.example.test/m',
+      mergeSources: 'localFirst',
+    },
+    'content',
+    '合并来源必须填写本地内容',
+  ],
+  [
+    {
+      name: 'merge-blank-content',
+      source: 'remote',
+      url: 'https://sub.example.test/m',
+      content: '  \n  ',
+      mergeSources: 'localFirst',
+    },
+    'content',
+    '合并来源必须填写本地内容',
+  ],
+  [
+    {
+      name: 'local-with-merge',
+      source: 'local',
+      url: 'https://sub.example.test/m',
+      content: 'x',
+      mergeSources: 'localFirst',
+    },
+    'mergeSources',
+    '本地内容模式不能配置合并来源',
+  ],
+  [{ name: 'remote-no-url', source: 'remote' }, 'url', '远程订阅必须填写订阅地址'],
+  [
+    {
+      name: 'merge-private-url',
+      source: 'remote',
+      url: 'http://127.0.0.1/sub',
+      content: 'x',
+      mergeSources: 'localFirst',
+    },
+    'url',
+    undefined,
+  ],
+  [
+    {
+      name: 'merge-bad-url',
+      source: 'remote',
+      url: 'ftp://example.test/a',
+      content: 'x',
+      mergeSources: 'localFirst',
+    },
+    'url',
+    '只支持 http/https',
+  ],
+  [
+    { name: 'local-bad-url', source: 'local', url: 'ftp://example.test/a', content: 'x' },
+    'url',
+    '只支持 http/https',
+  ],
+];
+
+test('F3 创建拒绝：合并缺 url/content、非法优先级、source=local+merge、非法/内网 URL', async (t) => {
+  const { stub, ctx } = await makeContext(t);
+  for (const [body, field, message] of CREATE_REJECT_CASES) {
+    await expectCreateRejected(ctx, stub, body, field, message);
+  }
+  const badEnum = await ctx.request('POST', '/api/v1/subscriptions', {
+    body: {
+      name: 'merge-bad-enum',
+      source: 'remote',
+      url: 'https://sub.example.test/m',
+      content: 'x',
+      mergeSources: 'bad',
+    },
+  });
+  assert.equal(badEnum.statusCode, 422, badEnum.payload);
+  assert.ok(fieldErrorsOf(badEnum).length > 0);
+});
+
+const UPDATE_REJECT_CASES: RejectCase[] = [
+  {
+    name: 'overview',
+    body: { source: 'local', mergeSources: 'localFirst' },
+    field: 'mergeSources',
+    message: '本地内容模式不能配置合并来源',
+  },
+  {
+    name: 'overview',
+    body: { mergeSources: 'localFirst', content: '' },
+    field: 'content',
+    message: '合并来源必须填写本地内容',
+  },
+  {
+    name: 'overview',
+    body: { url: '', mergeSources: '' },
+    field: 'url',
+    message: '远程订阅必须填写订阅地址',
+  },
+  {
+    name: 'overview',
+    body: { url: '', mergeSources: 'localFirst' },
+    field: 'url',
+    message: '合并来源必须填写订阅地址',
+  },
+  { name: 'overview', body: { url: 'http://127.0.0.1/sub' }, field: 'url' },
+];
+
+async function runUpdateRejects(ctx: Context, stub: StubLike) {
+  for (const item of UPDATE_REJECT_CASES) {
+    await expectUpdateRejected(
+      ctx,
+      stub,
+      idOf(item.name),
+      item.name,
+      item.body,
+      item.field,
+      item.message,
+    );
+  }
+}
+
+async function assertMergedUpdateKeepsSides(ctx: Context) {
+  const id = idOf('overview');
+  const merged = await ctx.request('PUT', `/api/v1/subscriptions/${id}`, {
+    body: { mergeSources: 'localFirst' },
+  });
+  assert.equal(merged.statusCode, 200, merged.payload);
+  const detail = await readSubscription(ctx, id);
+  assert.equal(detail.mergeSources, 'localFirst');
+  assert.equal(detail.url, 'https://sub.example.test/alpha');
+  assert.equal(detail.content, 'fixture-content');
+}
+
+async function assertLocalRetainedUrlValidated(ctx: Context, stub: StubLike) {
+  const previewRaw = rawOf(stub, 'preview');
+  previewRaw.url = 'http://127.0.0.1/evil';
+  await expectUpdateRejected(
+    ctx,
+    stub,
+    idOf('preview'),
+    'preview',
+    { displayName: 'Local Retained Bad URL' },
+    'url',
+  );
+  previewRaw.url = '';
+  const localOk = await ctx.request('PUT', `/api/v1/subscriptions/${idOf('preview')}`, {
+    body: { displayName: 'Local Still' },
+  });
+  assert.equal(localOk.statusCode, 200, localOk.payload);
+  const localDetail = await readSubscription(ctx, idOf('preview'));
+  assert.equal(localDetail.source, 'local');
+  assert.equal(localDetail.content, 'const a = 1;');
+}
+
+test('F3 更新拒绝：按最终有效状态校验且不调用 SubStore、不写本地状态', async (t) => {
+  const { stub, ctx } = await makeContext(t);
+  await runUpdateRejects(ctx, stub);
+  await assertMergedUpdateKeepsSides(ctx);
+  await assertLocalRetainedUrlValidated(ctx, stub);
+});
+
+async function setupPreviewCapture(t: TestContext) {
+  const bodies: Array<Record<string, unknown>> = [];
+  const engine = await startFakeServer((_req, { url, body }) => {
+    const ok = (data: unknown) => ({ body: JSON.stringify({ status: 'success', data }) });
+    if (url.pathname === '/api/subs') return ok([]);
+    if (url.pathname === '/api/preview/sub') {
+      bodies.push(JSON.parse(body) as Record<string, unknown>);
+      return ok({ original: [{}], processed: [{}] });
+    }
+    return { status: 404, body: 'not found', contentType: 'text/plain' };
+  });
+  const ctx = (await createB3bApp({ substoreBaseUrl: engine.url })) as Context;
+  t.after(async () => {
+    await closeB3b(ctx);
+    await engine.close();
+  });
+  return { ctx, bodies };
+}
+
+async function assertPreviewMerge(ctx: Context, bodies: Array<Record<string, unknown>>) {
+  const ok = await ctx.request('POST', '/api/v1/subscriptions/preview', {
+    body: {
+      name: 'preview-merge',
+      source: 'remote',
+      url: 'https://sub.example.test/m',
+      content: 'proxies: []',
+      mergeSources: 'localFirst',
+    },
+  });
+  assert.equal(ok.statusCode, 200, ok.payload);
+  assert.equal(bodies.length, 1);
+  assert.equal(bodies[0].mergeSources, 'localFirst');
+  assert.equal(bodies[0].url, 'https://sub.example.test/m');
+  assert.equal(bodies[0].content, 'proxies: []');
+  const bad = await ctx.request('POST', '/api/v1/subscriptions/preview', {
+    body: {
+      name: 'preview-bad',
+      source: 'remote',
+      url: 'https://sub.example.test/m',
+      mergeSources: 'localFirst',
+    },
+  });
+  assert.equal(bad.statusCode, 422, bad.payload);
+  assert.equal(bodies.length, 1, '非法预览不得调用引擎');
+}
+
+test('F3 预览：合并字段随 payload 发送，非法合并请求 422 且不调用引擎', async (t) => {
+  const { ctx, bodies } = await setupPreviewCapture(t);
+  await assertPreviewMerge(ctx, bodies);
+});
+
+test('安全返工 preview：多行 URL 统一换行并逐行阻断', async (t) => {
+  const { ctx, bodies } = await setupPreviewCapture(t);
+  const rejects: Array<[string, string]> = [
+    ['https://sub.example.test/ok\rhttp://169.254.169.254/latest/meta-data', '第 2 行指向内网地址'],
+    ['https://sub.example.test/ok\r\nhttp://127.0.0.1/sub', '第 2 行指向内网地址'],
+    ['https://sub.example.test/a\tb', '不能包含控制字符'],
+  ];
+  for (const [url, message] of rejects) {
+    const res = await ctx.request('POST', '/api/v1/subscriptions/preview', {
+      body: { name: 'preview-url', source: 'remote', url },
+    });
+    assertFieldError(res, 'url', message);
+  }
+  assert.equal(bodies.length, 0, '非法预览不得调用引擎');
+  const ok = await ctx.request('POST', '/api/v1/subscriptions/preview', {
+    body: {
+      name: 'preview-url-ok',
+      source: 'remote',
+      url: 'https://sub.example.test/one\r\nhttps://sub.example.test/two',
+    },
+  });
+  assert.equal(ok.statusCode, 200, ok.payload);
+  assert.equal(bodies.length, 1);
+  assert.equal(bodies[0].url, 'https://sub.example.test/one\nhttps://sub.example.test/two');
+});
+
+test('F13 访问密钥边界：创建/更新 15/129 拒绝、16/128 通过且错误文案一致', async (t) => {
+  const { ctx } = await makeContext(t);
+  const id = idOf('overview');
+  const updateCases: Array<[number, number]> = [
+    [15, 422],
+    [16, 200],
+    [128, 200],
+    [129, 422],
+  ];
+  for (const [length, expected] of updateCases) {
+    const token = 'u'.repeat(length);
+    const res = await ctx.request('PUT', `/api/v1/subscriptions/${id}`, {
+      body: { accessToken: token },
+    });
+    assert.equal(res.statusCode, expected, `PUT token length ${length}`);
+    if (expected === 422) {
+      const body = json(res);
+      assert.equal(body.error.code, 'validation_failed');
+      assert.ok(
+        body.error.fieldErrors.some(
+          (item: { path?: string; message?: string }) =>
+            item.path === 'body.accessToken' && item.message === '访问密钥需为 16–128 个字符',
+        ),
+        JSON.stringify(body.error.fieldErrors),
+      );
+      assert.equal(res.payload.includes(token), false);
+    }
+  }
+  const createCases: Array<[string, number, number]> = [
+    ['token-bound-15', 15, 422],
+    ['token-bound-16', 16, 201],
+    ['token-bound-128', 128, 201],
+    ['token-bound-129', 129, 422],
+  ];
+  for (const [name, length, expected] of createCases) {
+    const token = 'c'.repeat(length);
+    const res = await ctx.request('POST', '/api/v1/subscriptions', {
+      body: { name, source: 'local', content: 'x', accessToken: token },
+    });
+    assert.equal(res.statusCode, expected, `POST token length ${length}`);
+    if (expected === 422) {
+      const body = json(res);
+      assert.equal(body.error.code, 'validation_failed');
+      assert.ok(
+        body.error.fieldErrors.some(
+          (item: { path?: string; message?: string }) =>
+            item.path === 'body.accessToken' && item.message === '访问密钥需为 16–128 个字符',
+        ),
+        JSON.stringify(body.error.fieldErrors),
+      );
+      assert.equal(res.payload.includes(token), false);
+    }
+  }
 });

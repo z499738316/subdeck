@@ -25,9 +25,14 @@ import {
   handleToolsUpdate,
   handleUpdate,
   handleUpdateMember,
+  handleVersionDiff,
+  handleVersionGet,
+  handleVersionRestore,
+  handleVersionsList,
 } from './b5b-mcp-aggregations-handlers.js';
 
 const S = SCHEMAS;
+const VERSION_ROUTE_IDS = `${POSITIVE_ROUTE_ID}/versions/:versionId(^[1-9][0-9]{0,11}$)`;
 
 /** handler 上下文与请求/reply 类型从实现函数推导，保证注册面与实现同源。 */
 type HandlerContext = Parameters<typeof handleList>[0];
@@ -206,6 +211,51 @@ const ROUTES: AggregationRoute[] = [
       params: API_SCHEMAS.MCP_POSITIVE_ID_PARAMS,
     },
     handler: handleDelete,
+  },
+  {
+    method: 'get',
+    path: `/api/v1/mcp/aggregations/${POSITIVE_ROUTE_ID}/versions`,
+    config: { rateLimit: RATE_READ },
+    schema: {
+      querystring: API_SCHEMAS.AggregatePageQuery,
+      params: API_SCHEMAS.MCP_POSITIVE_ID_PARAMS,
+      response: { 200: API_SCHEMAS.AggregateVersionListResponse },
+    },
+    handler: handleVersionsList,
+  },
+  {
+    method: 'get',
+    path: `/api/v1/mcp/aggregations/${POSITIVE_ROUTE_ID}/versions/diff`,
+    config: { rateLimit: RATE_READ },
+    schema: {
+      querystring: API_SCHEMAS.AggregateDiffQuery,
+      params: API_SCHEMAS.MCP_POSITIVE_ID_PARAMS,
+      response: { 200: API_SCHEMAS.AggregateDiffResponse },
+    },
+    handler: handleVersionDiff,
+  },
+  {
+    method: 'get',
+    path: `/api/v1/mcp/aggregations/${VERSION_ROUTE_IDS}`,
+    config: { rateLimit: RATE_READ },
+    schema: {
+      querystring: EMPTY_QUERY,
+      params: API_SCHEMAS.MCP_VERSION_PARAMS,
+      response: { 200: API_SCHEMAS.AggregateVersionDetailResponse },
+    },
+    handler: handleVersionGet,
+  },
+  {
+    method: 'post',
+    path: `/api/v1/mcp/aggregations/${VERSION_ROUTE_IDS}/actions/restore`,
+    config: { rateLimit: RATE_WRITE },
+    schema: {
+      querystring: EMPTY_QUERY,
+      params: API_SCHEMAS.MCP_VERSION_PARAMS,
+      body: EMPTY_BODY,
+      response: { 200: S.MCP_AGGREGATION_RESTORE_RESPONSE },
+    },
+    handler: handleVersionRestore,
   },
 ];
 

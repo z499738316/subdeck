@@ -362,6 +362,7 @@ test('gate:test 复用：同指纹第二次直接复用，不执行步骤、不�
     'check:no-new-js',
     'licenses:check',
     'public:check',
+    'check:skip-baseline',
     'test',
     'test:web',
     'e2e:sharded',
@@ -386,12 +387,13 @@ test('gate:test 复用：同指纹第二次直接复用，不执行步骤、不�
   const logFile = path.join(repo.cwd, raw.logPath);
   assert.ok(fs.existsSync(logFile), '记录 logPath 指向的日志应存在');
   const logText = fs.readFileSync(logFile, 'utf8');
-  assert.match(logText, /\[gate:test\] 1\/6 check:no-new-js: npm run check:no-new-js/);
-  assert.match(logText, /\[gate:test\] 2\/6 licenses:check: npm run licenses:check/);
-  assert.match(logText, /\[gate:test\] 3\/6 public:check: npm run public:check/);
-  assert.match(logText, /\[gate:test\] 4\/6 test: npm test/);
-  assert.match(logText, /\[gate:test\] 5\/6 test:web: npm run test:web/);
-  assert.match(logText, /\[gate:test\] 6\/6 e2e: npm run e2e:sharded/);
+  assert.match(logText, /\[gate:test\] 1\/7 check:no-new-js: npm run check:no-new-js/);
+  assert.match(logText, /\[gate:test\] 2\/7 licenses:check: npm run licenses:check/);
+  assert.match(logText, /\[gate:test\] 3\/7 public:check: npm run public:check/);
+  assert.match(logText, /\[gate:test\] 4\/7 check:skip-baseline: npm run check:skip-baseline/);
+  assert.match(logText, /\[gate:test\] 5\/7 test: npm test/);
+  assert.match(logText, /\[gate:test\] 6\/7 test:web: npm run test:web/);
+  assert.match(logText, /\[gate:test\] 7\/7 e2e: npm run e2e:sharded/);
   assert.equal(git(repo.cwd, 'status', '--porcelain'), '', '记录与日志被 gitignore 覆盖');
   const snap = {
     log: logText,
@@ -478,6 +480,7 @@ test('gate:test 失败：退出码透传、后续不跑、不写记录，修复�
     'check:no-new-js',
     'licenses:check',
     'public:check',
+    'check:skip-baseline',
     'test',
     'test:web',
   ]);

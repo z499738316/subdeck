@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { initDb } from '../../src/platform/db.js';
+import { createHmac } from 'node:crypto';
 import { encryptCiphertext, generateSecretKey } from '../../src/platform/crypto.js';
 import { buildApp } from '../../src/composition/fastify-app.js';
 import type { BuiltApp } from '../../src/composition/fastify-app.js';
@@ -160,6 +161,37 @@ type LoopbackFetch = {
   calls: string[];
 };
 
+const SEED_KEYS = new WeakMap<object, Buffer>();
+
+export function registerSeedSecretKey(db: object, key: Buffer | null | undefined): void {
+  if (db && key) SEED_KEYS.set(db, key);
+}
+
+function seedMigratedAccessKey(
+  db: PlatformDatabase,
+  key: Buffer,
+  aggregateId: number,
+  token: string,
+) {
+  if (!token) return;
+  const digest = createHmac('sha256', key).update(token).digest('hex');
+  const hint = token.length <= 8 ? '****' : `****${token.slice(-4)}`;
+  db.prepare(
+    `INSERT INTO aggregate_access_keys
+      (aggregate_id, name, remark, key_cipher, key_hint, key_digest, enabled, is_legacy,
+       last_used_at, request_count, quota_enabled, quota_rpm, quota_tpm, quota_concurrency,
+       created_at, updated_at)
+     VALUES (?, '默认密钥', '', ?, ?, ?, 1, 1, NULL, 0, 0, NULL, NULL, NULL, ?, ?)`,
+  ).run(
+    aggregateId,
+    encryptCiphertext(key, token),
+    hint,
+    digest,
+    new Date().toISOString(),
+    new Date().toISOString(),
+  );
+}
+
 export function makeTempDir(prefix = 'subdeck-b5a-'): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   fs.chmodSync(dir, 0o700);
@@ -305,11 +337,14 @@ export function seedAiAggregate(
   const now = new Date().toISOString();
   const config = { mode, targets, ...(budget ? { budget } : {}) };
   if (slug === undefined) throw new Error('seedAiAggregate 需要 slug');
+  const key = SEED_KEYS.get(db as object);
+  const migrated = token ? (key ? 1 : 0) : 1;
+  const legacyToken = token && !key ? token : null;
   const result = db
     .prepare(
       `INSERT INTO aggregates
-        (slug,name,kind,collection,config,access_token,enabled,hidden,revision,expires_at,created_at,updated_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+        (slug,name,kind,collection,config,access_token,access_keys_migrated,enabled,hidden,revision,expires_at,created_at,updated_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     )
     .run(
       slug,
@@ -317,7 +352,8 @@ export function seedAiAggregate(
       'ai',
       '',
       JSON.stringify(config),
-      token,
+      legacyToken,
+      migrated,
       enabled ? 1 : 0,
       0,
       1,
@@ -325,7 +361,9 @@ export function seedAiAggregate(
       now,
       now,
     );
-  return Number(result.lastInsertRowid);
+  const aggregateId = Number(result.lastInsertRowid);
+  if (token && key) seedMigratedAccessKey(db, key, aggregateId, token);
+  return aggregateId;
 }
 
 export async function createB5aApp(options: CreateB5aOptions = {}): Promise<B5aContext> {
@@ -337,28 +375,37 @@ export async function createB5aApp(options: CreateB5aOptions = {}): Promise<B5aC
     ...appOptions
   } = options;
   const dir = makeTempDir();
-  let key = null;
-  if (withSecretKey) key = generateSecretKey(path.join(dir, 'secret.key'));
-  const { db } = initDb({ dataDir: dir });
-  // 边界：buildApp 的公开类型只声明结构 seam，运行期返回真实 Fastify 实例。
-  const app = (await buildApp({
-    db,
-    dataDir: dir,
-    fetchImpl,
-    ...appOptions,
-  })) as TestApp;
-  const env = { app, db, dir, key };
-  if (seed) await seed(env);
-  let cookie = '';
-  if (withAdmin) ({ cookie } = await setupAdmin(app));
-  return {
-    ...env,
-    cookie,
-    async listen(): Promise<string> {
-      const address = await app.listen({ port: 0, host: '127.0.0.1' });
-      return address.replace(/\/+$/, '');
-    },
-  };
+  const context: CloseableB5a = { dir };
+  try {
+    let key = null;
+    if (withSecretKey) key = generateSecretKey(path.join(dir, 'secret.key'));
+    const { db } = initDb({ dataDir: dir });
+    context.db = db;
+    // 边界：buildApp 的公开类型只声明结构 seam，运行期返回真实 Fastify 实例。
+    const app = (await buildApp({
+      db,
+      dataDir: dir,
+      fetchImpl,
+      ...appOptions,
+    })) as TestApp;
+    context.app = app;
+    registerSeedSecretKey(db, key);
+    const env = { app, db, dir, key };
+    if (seed) await seed(env);
+    let cookie = '';
+    if (withAdmin) ({ cookie } = await setupAdmin(app));
+    return {
+      ...env,
+      cookie,
+      async listen(): Promise<string> {
+        const address = await app.listen({ port: 0, host: '127.0.0.1' });
+        return address.replace(/\/+$/, '');
+      },
+    };
+  } catch (err) {
+    await closeB5a(context);
+    throw err;
+  }
 }
 
 export async function closeB5a(context: CloseableB5a): Promise<void> {

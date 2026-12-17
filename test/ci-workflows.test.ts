@@ -15,9 +15,15 @@ const CI_WORKFLOWS = [
   'dependency-review.yml',
   'docker-build.yml',
 ];
+const CONTROLLED_WORKFLOWS = ['nightly.yml'];
 const RELEASE_WORKFLOWS = ['docker-publish.yml'];
 const AUTOMATION_WORKFLOWS = ['dependabot-notices.yml'];
-const WORKFLOWS = [...CI_WORKFLOWS, ...RELEASE_WORKFLOWS, ...AUTOMATION_WORKFLOWS];
+const WORKFLOWS = [
+  ...CI_WORKFLOWS,
+  ...CONTROLLED_WORKFLOWS,
+  ...RELEASE_WORKFLOWS,
+  ...AUTOMATION_WORKFLOWS,
+];
 const read = (relative: string) => fs.readFileSync(path.join(root, relative), 'utf8');
 const workflows = Object.fromEntries(
   WORKFLOWS.map((name) => [name, read(`.github/workflows/${name}`)]),
@@ -25,13 +31,9 @@ const workflows = Object.fromEntries(
 const ciWorkflows = Object.fromEntries(
   CI_WORKFLOWS.map((name) => [name, read(`.github/workflows/${name}`)]),
 );
-const pkg = JSON.parse(read('package.json'));
 
-function nodeMinimum() {
-  const engines = String(pkg.engines?.node || '');
-  const match = /(\d+\.\d+\.\d+)/.exec(engines);
-  assert.ok(match, `package.json engines.node 缺少最低版本：${engines}`);
-  return match[1];
+function setupNodeCount(text: string) {
+  return [...text.matchAll(/uses:\s*actions\/setup-node@/g)].length;
 }
 
 function checkoutBlocks(text: string) {
@@ -43,6 +45,38 @@ function checkoutBlocks(text: string) {
 
 function artifactPaths(text: string) {
   return [...text.matchAll(/^\s*path:\s*(\S+)\s*$/gm)].map((match) => match[1]);
+}
+
+function runBlocks(text: string): string[] {
+  const lines = text.split('\n');
+  const blocks: string[] = [];
+  const runRe = /^(\s*)(?:-\s+)?run:\s*(.*)$/;
+  for (let index = 0; index < lines.length; index += 1) {
+    const match = runRe.exec(lines[index]);
+    if (!match) continue;
+    const indent = match[1].length;
+    const rest = match[2].trim();
+    if (rest && rest !== '|' && rest !== '>' && rest !== '>-') {
+      blocks.push(rest);
+      continue;
+    }
+    const collected: string[] = [];
+    let cursor = index + 1;
+    while (cursor < lines.length) {
+      const line = lines[cursor];
+      if (!line.trim()) {
+        collected.push('');
+        cursor += 1;
+        continue;
+      }
+      const lineIndent = (line.match(/^(\s*)/)?.[1] ?? '').length;
+      if (lineIndent <= indent) break;
+      collected.push(line);
+      cursor += 1;
+    }
+    blocks.push(collected.join('\n'));
+  }
+  return blocks;
 }
 
 test('workflow 与 dependabot 文件齐全', () => {
@@ -84,13 +118,17 @@ test('所有 checkout 关闭凭据持久化', () => {
   }
 });
 
-test('Node 版本与 package.json engines 一致', () => {
-  const minimum = nodeMinimum();
-  const versions = Object.values(workflows).flatMap((text) =>
-    [...text.matchAll(/node-version:\s*['"]?([0-9][^'"\s]*)['"]?/g)].map((match) => match[1]),
-  );
-  assert.ok(versions.length > 0, 'workflow 未设置 node-version');
-  for (const version of versions) assert.equal(version, minimum);
+test('Node 版本统一引用 .node-version，不再硬编码版本号', () => {
+  assert.match(read('.node-version'), /^\d+\.\d+\.\d+\n$/);
+  let total = 0;
+  for (const [name, text] of Object.entries(workflows)) {
+    const setupCount = setupNodeCount(text);
+    const fileRefs = [...text.matchAll(/node-version-file:\s*['"]?\.node-version['"]?/g)];
+    assert.equal(fileRefs.length, setupCount, `${name} 的 setup-node 必须全部引用 .node-version`);
+    assert.doesNotMatch(text, /^\s*node-version\s*:/m, `${name} 不得硬编码 node-version`);
+    total += setupCount;
+  }
+  assert.ok(total > 0, 'workflow 未设置 setup-node');
 });
 
 test('CI 覆盖静态检查/测试/门禁/审计命令', () => {
@@ -101,6 +139,9 @@ test('CI 覆盖静态检查/测试/门禁/审计命令', () => {
     'npm run public:check',
     'npm run contract:check',
     'npm run check:size',
+    'npm run check:size:all',
+    'npm run format:check:all',
+    'npm run check:skip-baseline',
     'npm run check:no-new-js',
     'npm test',
     'npm run test:web',
@@ -116,6 +157,104 @@ test('CI 覆盖静态检查/测试/门禁/审计命令', () => {
   // 批次 10k：禁 JS 规则在静态检查 job 内显式执行（不依赖 gate:dev 复用）。
   const docsStatic = ci.slice(ci.indexOf('  docs-static:'), ci.indexOf('\n  backend-test:'));
   assert.match(docsStatic, /^ {6}- run: npm run check:no-new-js$/m);
+  assert.match(docsStatic, /^ {6}- run: npm run check:size:all$/m);
+  assert.match(docsStatic, /^ {6}- run: npm run format:check:all$/m);
+  assert.match(docsStatic, /^ {6}- run: npm run check:skip-baseline$/m);
+});
+
+test('nightly 受控工作流：触发器/只读权限/输入校验/无 secrets 与生产默认值', () => {
+  const nightly = workflows['nightly.yml'];
+  assert.match(nightly, /^on:\s*\n\s*schedule:/m);
+  assert.match(nightly, /workflow_dispatch:/);
+  assert.doesNotMatch(nightly, /^\s*pull_request:/m);
+  assert.doesNotMatch(nightly, /^\s*push:/m);
+  assert.match(nightly, /^permissions:\s*\n\s+contents: read\s*$/m);
+  assert.match(nightly, /timeout-minutes:\s*\d+/);
+  assert.match(nightly, /scripts\/run-controlled-tests\.ts/);
+  for (const forbidden of [
+    'secrets.',
+    'pull_request_target',
+    'write-all',
+    'contents: write',
+    'packages: write',
+    'id-token: write',
+    'runs-on: self-hosted',
+    'docker push',
+    'https://',
+    'http://',
+  ]) {
+    assert.ok(!nightly.includes(forbidden), `nightly 含禁用/外链写法：${forbidden}`);
+  }
+  for (const needle of [
+    'mode:',
+    'realdata_dir:',
+    'perf_suites:',
+    'choice',
+    'case "$mode" in',
+    'all|realdata|perf',
+    'case "$perf" in',
+    'none|fixture|bench|all',
+    '${#dir}',
+    '512',
+    'grep -Eq',
+    'must be a single line',
+    'SUBDECK_REALTEST_DIR',
+    'FIXTURE_PERF=1',
+    'W1_BENCH=1',
+  ]) {
+    assert.ok(nightly.includes(needle), `nightly 缺少输入校验/受控配置：${needle}`);
+  }
+  const blocks = runBlocks(nightly);
+  assert.ok(blocks.length > 0, 'nightly 应有 run 步骤');
+  for (const block of blocks) {
+    assert.doesNotMatch(block, /github\.event\.inputs/, '禁止把 event inputs 直接插入 run');
+    assert.doesNotMatch(block, /\$\{\{\s*github\.event\./, 'run 中禁止直接插值 event 数据');
+  }
+  const validation = blocks.find((block) => block.includes('DISPATCH_MODE')) || '';
+  assert.match(validation, /case "\$mode" in/);
+  assert.ok(validation.includes("grep -Eq '^[A-Za-z0-9._/-]+$'"), validation);
+  assert.match(validation, /printf 'SUBDECK_REALTEST_DIR=%s\\n'/);
+  const refs = [...nightly.matchAll(/uses:\s*([^\s#]+)/g)].map((match) => match[1]);
+  assert.ok(refs.length >= 2, 'nightly 应包含 checkout 与 setup-node');
+  for (const ref of refs) {
+    assert.match(ref, /@[0-9a-f]{40}$/, `nightly action 未固定完整 commit SHA：${ref}`);
+  }
+});
+
+test('2FA e2e 断言失败消息不含响应体原文', () => {
+  const spec = read('e2e/security/two-factor.spec.ts');
+  assert.equal(spec.includes('.text()'), false, '2FA e2e 不得把响应体原文拼入断言消息');
+  assert.ok(spec.includes('读取 2FA 状态应返回 200'));
+  assert.ok(spec.includes('2FA 验证应返回 200'));
+});
+
+test('默认 PR/push 工作流不运行受控 realdata/perf，不含受控环境默认值', () => {
+  for (const name of ['ci.yml', 'e2e.yml']) {
+    const text = workflows[name];
+    for (const needle of [
+      'scripts/run-controlled-tests.ts',
+      'SUBDECK_REALTEST_DIR',
+      'FIXTURE_PERF',
+      'W1_BENCH',
+      'E2E_VM_URL',
+      'secrets.',
+    ]) {
+      assert.ok(!text.includes(needle), `${name} 不应包含受控配置：${needle}`);
+    }
+  }
+});
+
+test('受控外部真实服务 e2e 仅显式环境门控，默认不指向生产', () => {
+  const spec = read('e2e/monitor/monitor-history-real-vm.spec.ts');
+  assert.match(spec, /Boolean\(process\.env\.E2E_VM_URL\)/);
+  assert.match(spec, /process\.env\.E2E_VM_ENABLED === '1'/);
+  assert.match(spec, /test\.skip\(!REAL_VM/);
+  assert.doesNotMatch(spec, /https?:\/\//);
+  const config = read('e2e/playwright.config.ts');
+  assert.match(config, /VM_ENABLED: process\.env\.E2E_VM_ENABLED \|\| '0'/);
+  assert.match(config, /VM_URL: process\.env\.E2E_VM_URL \|\| ''/);
+  const nightly = workflows['nightly.yml'];
+  assert.doesNotMatch(nightly, /E2E_VM_URL\s*[:=]\s*\S/);
 });
 
 test('发布 workflow 只允许受控 secret、tag/手动触发与多架构推送', () => {
@@ -126,7 +265,16 @@ test('发布 workflow 只允许受控 secret、tag/手动触发与多架构推�
   assert.match(release, /push: true/);
   assert.match(release, /platforms: linux\/amd64,linux\/arm64/);
   assert.doesNotMatch(release, /pull_request/);
-  assert.doesNotMatch(release, /contents: write|packages: write|id-token: write/);
+  assert.doesNotMatch(release, /contents: write|packages: write|write-all/);
+  const signStart = release.indexOf('\n  sign:');
+  assert.ok(signStart > release.indexOf('\njobs:'), '缺少独立 sign job');
+  const idTokenAt = release.indexOf('id-token: write');
+  assert.ok(idTokenAt > signStart, 'id-token: write 只能出现在签名 job 级');
+  assert.equal(
+    release.indexOf('id-token: write', idTokenAt + 1),
+    -1,
+    'id-token: write 只能出现一次',
+  );
   const secretRefs = [...new Set([...release.matchAll(/secrets\.([A-Z0-9_]+)/g)].map((m) => m[1]))];
   assert.deepEqual(secretRefs.sort(), [
     'AGENT_SIGNING_KEY',

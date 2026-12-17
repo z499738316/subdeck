@@ -4,8 +4,10 @@ import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { BaseResult } from './gate-common.ts';
-import { runGit, writeJsonFile } from './gate-common.ts';
+import { resolveBase, runGit, writeJsonFile } from './gate-common.ts';
+
+// 兼容导出：base 解析唯一实现在 gate-common.resolveBase（支持 env 注入）。
+export { resolveBase as resolveGateBase } from './gate-common.ts';
 
 export interface GateFingerprint {
   ok: boolean;
@@ -94,28 +96,6 @@ export function worktreeStatus(cwd: string): { ok: boolean; dirty: boolean; erro
   return { ok: true, dirty: result.stdout.trim() !== '' };
 }
 
-// 与 gate-common.resolveBase 同序（GATE_BASE_REF -> merge-base HEAD origin/main -> HEAD），
-// 区别是 env 可注入，便于单测；gate 运行时传入 process.env，结论与 resolveBase 一致。
-export function resolveGateBase(cwd: string, env: NodeJS.ProcessEnv = process.env): BaseResult {
-  const envRef = String(env.GATE_BASE_REF || '').trim();
-  if (envRef) {
-    const verify = runGit(cwd, ['rev-parse', '--verify', `${envRef}^{commit}`]);
-    if (!verify.ok) return { ok: false, error: `GATE_BASE_REF 无效：${envRef}` };
-    return { ok: true, base: verify.stdout.trim(), source: 'GATE_BASE_REF' };
-  }
-  const origin = runGit(cwd, ['rev-parse', '--verify', 'origin/main^{commit}']);
-  if (origin.ok) {
-    const mergeBase = runGit(cwd, ['merge-base', 'HEAD', 'origin/main']);
-    if (!mergeBase.ok || !mergeBase.stdout.trim()) {
-      return { ok: false, error: '无法计算 merge-base HEAD origin/main' };
-    }
-    return { ok: true, base: mergeBase.stdout.trim(), source: 'merge-base' };
-  }
-  const head = runGit(cwd, ['rev-parse', '--verify', 'HEAD^{commit}']);
-  if (!head.ok) return { ok: false, error: '无法解析 HEAD；仓库需要至少一次提交' };
-  return { ok: true, base: head.stdout.trim(), source: 'HEAD' };
-}
-
 // diff 可能远超 runGit 默认 1MB 缓冲，这里按 Buffer 读取并放宽上限。
 function gitBuffer(cwd: string, args: string[]): BufferResult {
   const result = spawnSync('git', args, { cwd, maxBuffer: MAX_GIT_OUTPUT });
@@ -189,7 +169,7 @@ export function computeGateFingerprint({
 }): GateFingerprint {
   const head = runGit(cwd, ['rev-parse', '--verify', 'HEAD^{commit}']);
   if (!head.ok) return { ok: false, error: '无法解析 HEAD' };
-  const base = resolveGateBase(cwd, env);
+  const base = resolveBase(cwd, env);
   if (!base.ok) return { ok: false, error: base.error };
   const baseRef = String(env.GATE_BASE_REF || '').trim();
   const worktree = gitBuffer(cwd, ['diff', ...DIFF_FLAGS, 'HEAD', '--']);

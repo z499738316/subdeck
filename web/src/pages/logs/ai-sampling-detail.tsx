@@ -15,9 +15,10 @@ import {
   ABORT_STAGE_LABELS,
   ENDPOINT_LABELS,
   PROTOCOL_LABELS,
-  SAMPLING_ERROR_LABELS,
   USAGE_SOURCE_LABELS,
   formatMs,
+  responseTypeLabel,
+  samplingErrorDisplayLabel,
   stopReasonLabel,
 } from './ai-sampling-model';
 import { statusText } from './ai-sampling-status';
@@ -79,7 +80,7 @@ function UpstreamSection({ sample }: { sample: AiSamplingSampleView }) {
       </Row>
       <Row label="上游状态码">{sample.upstreamStatus > 0 ? sample.upstreamStatus : '—'}</Row>
       <Row label="客户端状态码">{statusText(sample.clientStatus)}</Row>
-      <Row label="响应类型">{value(sample.responseType)}</Row>
+      <Row label="响应类型">{responseTypeLabel(sample.responseType)}</Row>
       <Row label="用量来源">{USAGE_SOURCE_LABELS[sample.usageSource] || '—'}</Row>
     </Group>
   );
@@ -118,9 +119,9 @@ function ErrorSection({ sample }: { sample: AiSamplingSampleView }) {
   return (
     <Group title="错误">
       <Row label="错误类别">
-        {sample.errorCategory === 'none'
+        {sample.errorCategory === 'none' || !sample.errorCategory
           ? '—'
-          : SAMPLING_ERROR_LABELS[sample.errorCategory] || sample.errorCategory}
+          : samplingErrorDisplayLabel(sample.errorCategory)}
       </Row>
       <Row label="上游错误状态">
         {sample.upstreamErrorStatus > 0 ? sample.upstreamErrorStatus : '—'}

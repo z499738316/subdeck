@@ -38,9 +38,10 @@ describe('日志设置保存', () => {
       expect(apiMocks.saveSettings).toHaveBeenCalledWith({ logRetentionDays: '30' }),
     );
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
-    expect(toastMocks.success).toHaveBeenCalled();
+    expect(toastMocks.success).toHaveBeenCalledWith('日志保留期保存成功');
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(apiMocks.settings.mock.calls.length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText('有效范围 7–365；留空 = 默认 90 天。')).toBeInTheDocument();
   });
 
   it('留空按默认 90 天提交', async () => {

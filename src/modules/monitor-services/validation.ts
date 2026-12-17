@@ -48,6 +48,7 @@ export interface ResolvedAddress {
 export interface ResolutionResult {
   ok: boolean;
   addresses: ResolvedAddress[];
+  aborted?: boolean;
 }
 
 interface ReadIntegerOptions {
@@ -369,7 +370,11 @@ export function classifyError(err: unknown): string {
   return 'unknown';
 }
 
-async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+async function withTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  signal?: AbortSignal | null,
+): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     const handle = setTimeout(
@@ -383,17 +388,38 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T
     timer = handle;
     if (typeof handle.unref === 'function') handle.unref();
   });
+  let onAbort: (() => void) | null = null;
+  const aborted = new Promise<never>((_, reject) => {
+    if (!signal) return;
+    if (signal.aborted) {
+      const error = new Error('aborted') as Error & { code?: string };
+      error.code = 'ABORTED';
+      reject(error);
+      return;
+    }
+    onAbort = () => {
+      const error = new Error('aborted') as Error & { code?: string };
+      error.code = 'ABORTED';
+      reject(error);
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
   try {
-    return await Promise.race([promise, timeout]);
+    return await Promise.race([promise, timeout, aborted]);
   } finally {
     clearTimeout(timer);
+    if (signal && onAbort) signal.removeEventListener('abort', onAbort);
   }
 }
 
 /** 解析域名（all），resolver 可注入：默认 dns.promises.lookup。 */
 export async function resolveHostAll(
   host: string,
-  { resolver, timeoutMs = RESOLVE_TIMEOUT_MS }: { resolver?: unknown; timeoutMs?: number } = {},
+  {
+    resolver,
+    timeoutMs = RESOLVE_TIMEOUT_MS,
+    signal = null,
+  }: { resolver?: unknown; timeoutMs?: number; signal?: AbortSignal | null } = {},
 ): Promise<ResolutionResult> {
   // 边界：注入 resolver 可为函数；base 直接调用真值 resolver（非函数同样在 catch 内失败）。
   const lookup = (resolver ||
@@ -402,6 +428,7 @@ export async function resolveHostAll(
     const result = await withTimeout(
       Promise.resolve().then(() => lookup(host)),
       timeoutMs,
+      signal,
     );
     // 边界：DNS 结果为地址项数组；非数组在 base 同样按空列表处理。
     const rawList = Array.isArray(result) ? (result as unknown[]) : [];
@@ -416,8 +443,9 @@ export async function resolveHostAll(
       if (item && typeof item.address === 'string' && item.address) list.push(item);
     }
     return { ok: true, addresses: list };
-  } catch {
-    return { ok: false, addresses: [] };
+  } catch (err) {
+    const code = (err as { code?: unknown } | null)?.code;
+    return { ok: false, addresses: [], aborted: Boolean(signal?.aborted || code === 'ABORTED') };
   }
 }
 
@@ -462,8 +490,13 @@ export async function validateTargetForSave(
 export async function revalidateTarget(
   type: unknown,
   canonicalTarget: unknown,
-  { resolver, timeoutMs }: { resolver?: unknown; timeoutMs?: number } = {},
+  {
+    resolver,
+    timeoutMs,
+    signal = null,
+  }: { resolver?: unknown; timeoutMs?: number; signal?: AbortSignal | null } = {},
 ): Promise<RevalidateResult> {
+  if (signal?.aborted) return { ok: false, errorType: 'aborted' };
   const parsed = parseTarget(type, canonicalTarget);
   if (!parsed.ok) return { ok: false, errorType: 'invalid_target' };
   const verdict = classifyHost(parsed.host);
@@ -480,7 +513,9 @@ export async function revalidateTarget(
   const resolved = await resolveHostAll(parsed.host, {
     resolver,
     timeoutMs: timeoutMs === undefined ? RESOLVE_TIMEOUT_MS : timeoutMs,
+    signal,
   });
+  if (resolved.aborted || signal?.aborted) return { ok: false, errorType: 'aborted' };
   if (!resolved.ok || resolved.addresses.length === 0) {
     return { ok: false, errorType: 'dns' };
   }

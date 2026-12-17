@@ -54,9 +54,21 @@ interface HostServicesState {
 }
 
 interface HostListQuery {
+  page?: number;
   pageSize: number;
   offset: number;
+  q?: unknown;
+  group?: unknown;
+  status?: unknown;
+  tag?: unknown;
+  expiry?: unknown;
+  sort?: unknown;
 }
+
+const HOST_STATUS_VALUES = new Set(['online', 'offline', 'pending']);
+const HOST_EXPIRY_VALUES = new Set(['all', 'expired', 'within7d', 'unset']);
+const HOST_SORT_VALUES = new Set(['name', 'cpu', 'memory', 'lastReport']);
+const HOST_STATUS_ORDER: Record<string, number> = { online: 0, pending: 1, offline: 2 };
 
 interface HostServicesDeps {
   db: PlatformDatabase;
@@ -149,7 +161,124 @@ function viewOne(state: HostServicesState, row: HostRow): HostItem {
   return state.store.toHostItem(row, nowMs(state), entry);
 }
 
-function listHosts(state: HostServicesState, { pageSize, offset }: HostListQuery) {
+function expiryDaysOf(value: string | null, nowMs: number): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value ?? ''));
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const expiry = Date.UTC(year, month - 1, day);
+  const check = new Date(expiry);
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  const now = new Date(nowMs);
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((expiry - today) / 86_400_000);
+}
+
+function hostListFilters(query: HostListQuery) {
+  const status = query.status === undefined || query.status === '' ? '' : String(query.status);
+  if (status && !HOST_STATUS_VALUES.has(status)) {
+    throw validationFailed('状态不合法', 'query.status', '只能是 online/offline/pending');
+  }
+  const expiry = query.expiry === undefined || query.expiry === '' ? 'all' : String(query.expiry);
+  if (!HOST_EXPIRY_VALUES.has(expiry)) {
+    throw validationFailed('到期筛选不合法', 'query.expiry', '只能是 all/expired/within7d/unset');
+  }
+  const sort = query.sort === undefined || query.sort === '' ? '' : String(query.sort);
+  if (sort && !HOST_SORT_VALUES.has(sort)) {
+    throw validationFailed('排序不合法', 'query.sort', '只能是 name/cpu/memory/lastReport');
+  }
+  const group = query.group === undefined ? '' : String(query.group);
+  if (group.length > 20) throw validationFailed('分组过长', 'query.group', '分组最多 20 个字符');
+  const tag = query.tag === undefined ? '' : String(query.tag);
+  if (tag.length > 16) throw validationFailed('标签过长', 'query.tag', '标签最多 16 个字符');
+  const q = String(query.q ?? '')
+    .trim()
+    .slice(0, 100)
+    .toLowerCase();
+  return { status, expiry, sort, group, tag, q };
+}
+
+function matchesHostFilters(
+  host: HostItem,
+  filters: ReturnType<typeof hostListFilters>,
+  nowMs: number,
+): boolean {
+  if (filters.q) {
+    const haystack = [host.name, host.group, host.last?.ip ?? '', ...host.tags]
+      .join('\n')
+      .toLowerCase();
+    if (!haystack.includes(filters.q)) return false;
+  }
+  if (filters.group === '__none__') {
+    if (host.group.trim() !== '') return false;
+  } else if (filters.group && host.group !== filters.group) return false;
+  if (filters.status && host.status !== filters.status) return false;
+  if (filters.tag && !host.tags.includes(filters.tag)) return false;
+  if (filters.expiry !== 'all') {
+    const days = expiryDaysOf(host.expiresAt, nowMs);
+    if (filters.expiry === 'unset' && days !== null) return false;
+    if (filters.expiry === 'expired' && (days === null || days >= 0)) return false;
+    if (filters.expiry === 'within7d' && (days === null || days < 0 || days > 7)) return false;
+  }
+  return true;
+}
+
+function compareName(a: HostItem, b: HostItem): number {
+  return a.name.localeCompare(b.name, 'zh-CN', { sensitivity: 'base' });
+}
+
+function compareDesc(a: number | null | undefined, b: number | null | undefined): number {
+  const aMissing = typeof a !== 'number' || !Number.isFinite(a);
+  const bMissing = typeof b !== 'number' || !Number.isFinite(b);
+  if (aMissing && bMissing) return 0;
+  if (aMissing) return 1;
+  if (bMissing) return -1;
+  return b - a;
+}
+
+function hostMemoryPercent(host: HostItem): number | null {
+  if (!host.last || host.last.memTotalBytes <= 0) return null;
+  return (host.last.memUsedBytes / host.last.memTotalBytes) * 100;
+}
+
+function sortHostItems(items: HostItem[], sort: string): HostItem[] {
+  return [...items].sort((a, b) => {
+    let result = 0;
+    if (!sort) result = (HOST_STATUS_ORDER[a.status] ?? 9) - (HOST_STATUS_ORDER[b.status] ?? 9);
+    else if (sort === 'cpu') result = compareDesc(a.last?.cpuPct, b.last?.cpuPct);
+    else if (sort === 'memory') result = compareDesc(hostMemoryPercent(a), hostMemoryPercent(b));
+    else if (sort === 'lastReport') {
+      const aTime = a.lastSeenAt ? Date.parse(a.lastSeenAt) : null;
+      const bTime = b.lastSeenAt ? Date.parse(b.lastSeenAt) : null;
+      result = compareDesc(aTime, bTime);
+    }
+    return result || compareName(a, b);
+  });
+}
+
+function collectHostTags(views: HostItem[]): string[] {
+  const tags = new Set<string>();
+  for (const host of views) for (const tag of host.tags) tags.add(tag);
+  return [...tags].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+}
+
+function collectHostGroups(views: HostItem[]): string[] {
+  const groups = new Set<string>();
+  for (const host of views) {
+    const group = host.group.trim();
+    if (group) groups.add(group);
+  }
+  return [...groups].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+}
+
+function listHosts(state: HostServicesState, query: HostListQuery) {
   const rows = state.store.listHostRows();
   const now = nowMs(state);
   const series = state.store.loadHostSeries(
@@ -157,11 +286,18 @@ function listHosts(state: HostServicesState, { pageSize, offset }: HostListQuery
     now,
   );
   const allViews = rows.map((row) => state.store.toHostItem(row, now, series.get(row.id)));
+  const filters = hostListFilters(query);
+  const filtered = sortHostItems(
+    allViews.filter((host) => matchesHostFilters(host, filters, now)),
+    filters.sort,
+  );
   return {
-    items: allViews.slice(offset, offset + pageSize),
-    total: rows.length,
+    items: filtered.slice(query.offset, query.offset + query.pageSize),
+    total: filtered.length,
     summary: summarizeHosts(allViews),
     agentLatestVersion: state.agentVersion,
+    tags: collectHostTags(allViews),
+    groups: collectHostGroups(allViews),
   };
 }
 

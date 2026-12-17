@@ -13,6 +13,7 @@ import {
   RESOURCE_VERSION_PARAMS,
   RESOURCE_VIEW,
   RESOURCES_LIST_QUERY,
+  RESOURCE_VALIDATION_QUERY,
   RULE_FORMAT_PREVIEW_QUERY,
   TVBOX_TEMPLATES,
   UPSTREAM_KEY_CREATE,
@@ -24,7 +25,6 @@ import {
 
 import {
   REVEAL_RESPONSE,
-  BUDGET_RESPONSE,
   UPSTREAM_KEY,
   UPSTREAM_KEY_LIST_RESPONSE,
   UPSTREAM_KEY_RESPONSE,
@@ -63,10 +63,90 @@ const RESOURCE_MUTATION = dataOf(
   obj({ resource: RESOURCE_VIEW, warnings: WARNINGS }, ['resource', 'warnings']),
 );
 const RESOURCE_DETAIL = dataOf(RESOURCE_VIEW);
-const RESOURCE_LIST = obj({ data: arr(RESOURCE_SUMMARY), pagination: PAGINATION }, [
-  'data',
-  'pagination',
-]);
+const RESOURCE_GROUP_STATS = obj(
+  {
+    total: int({ minimum: 0 }),
+    enabled: int({ minimum: 0 }),
+    disabled: int({ minimum: 0 }),
+    thirdParty: int({ minimum: 0 }),
+  },
+  ['total', 'enabled', 'disabled', 'thirdParty'],
+);
+
+const RESOURCE_LIST_META = obj(
+  {
+    stats: obj(
+      {
+        total: int({ minimum: 0 }),
+        enabled: int({ minimum: 0 }),
+        disabled: int({ minimum: 0 }),
+        thirdParty: int({ minimum: 0 }),
+        kinds: obj({
+          rules: int({ minimum: 0 }),
+          tvbox_json: int({ minimum: 0 }),
+          legado_book_source: int({ minimum: 0 }),
+          opml: int({ minimum: 0 }),
+          raw: int({ minimum: 0 }),
+          ai_model: int({ minimum: 0 }),
+        }),
+        ruleTypes: obj({
+          proxy: int({ minimum: 0 }),
+          replace: int({ minimum: 0 }),
+          toc: int({ minimum: 0 }),
+        }),
+        byKind: obj({
+          rules: RESOURCE_GROUP_STATS,
+          tvbox_json: RESOURCE_GROUP_STATS,
+          legado_book_source: RESOURCE_GROUP_STATS,
+          opml: RESOURCE_GROUP_STATS,
+          raw: RESOURCE_GROUP_STATS,
+          ai_model: RESOURCE_GROUP_STATS,
+        }),
+        byRuleType: obj({
+          proxy: RESOURCE_GROUP_STATS,
+          replace: RESOURCE_GROUP_STATS,
+          toc: RESOURCE_GROUP_STATS,
+        }),
+        aiTypes: obj({
+          chat: int({ minimum: 0 }),
+          embedding: int({ minimum: 0 }),
+          rerank: int({ minimum: 0 }),
+          tts: int({ minimum: 0 }),
+          asr: int({ minimum: 0 }),
+          image: int({ minimum: 0 }),
+          video: int({ minimum: 0 }),
+          moderation: int({ minimum: 0 }),
+        }),
+        aiEnabled: obj({
+          all: int({ minimum: 0 }),
+          on: int({ minimum: 0 }),
+          off: int({ minimum: 0 }),
+        }),
+        aiModels: int({ minimum: 0 }),
+        aiEndpoints: int({ minimum: 0 }),
+      },
+      [
+        'total',
+        'enabled',
+        'disabled',
+        'thirdParty',
+        'kinds',
+        'ruleTypes',
+        'byKind',
+        'byRuleType',
+        'aiTypes',
+        'aiEnabled',
+        'aiModels',
+        'aiEndpoints',
+      ],
+    ),
+  },
+  ['stats'],
+);
+const RESOURCE_LIST = obj(
+  { data: arr(RESOURCE_SUMMARY), pagination: PAGINATION, meta: RESOURCE_LIST_META },
+  ['data', 'pagination'],
+);
 
 const VALIDATION_ISSUE = obj({ level: str({ enum: ['error', 'warning'] }), message: str() }, [
   'level',
@@ -127,8 +207,10 @@ const RULE_FORMAT = {
     converted: int({ minimum: 0 }),
     skipped: int({ minimum: 0 }),
     total: int({ minimum: 0 }),
+    strategy: str(),
   }),
-  skipped: arr(SKIPPED_ITEM),
+  // 与 rule-formats/service.ts 的 MAX_SKIPPED_ITEMS 同值：跳过明细统一封顶 500。
+  skipped: arr(SKIPPED_ITEM, { maxItems: 500 }),
   lastModified: str(),
 };
 const RULE_FORMAT_RESPONSE = dataOf(
@@ -309,7 +391,7 @@ export const SCHEMAS = Object.freeze({
   ResourceDetailResponse: RESOURCE_DETAIL,
   ResourceListResponse: RESOURCE_LIST,
   ResourcesListQuery: RESOURCES_LIST_QUERY,
-  ResourceValidationQuery: PAGINATION_QUERY,
+  ResourceValidationQuery: RESOURCE_VALIDATION_QUERY,
   ResourceVersionsQuery: PAGINATION_QUERY,
   ResourceVersionDiffQuery: VERSION_DIFF_QUERY,
   ResourceAvailabilityQuery: AVAILABILITY_QUERY,
@@ -325,7 +407,6 @@ export const SCHEMAS = Object.freeze({
   ResourceSyncResponse: SYNC_RESPONSE,
   ResourceAvailabilityResponse: AVAILABILITY_RESPONSE,
   ResourceAiKeyRevealResponse: REVEAL_RESPONSE,
-  ResourceAiBudgetResponse: BUDGET_RESPONSE,
   ResourceUpstreamKey: UPSTREAM_KEY,
   ResourceUpstreamKeyCreate: UPSTREAM_KEY_CREATE,
   ResourceUpstreamKeyUpdate: UPSTREAM_KEY_UPDATE,

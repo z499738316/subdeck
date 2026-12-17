@@ -4,7 +4,6 @@ import type {
   AiModelTestRequest,
   AiModelTestResponse,
   AiUsageResponse,
-  ResourceAiBudgetResponse,
   ResourceAvailabilityResponse,
   ResourceDetailResponse,
   ResourceImportResponse,
@@ -40,14 +39,36 @@ function ifMatch(revision?: number | null): string | null {
 
 /** 资源域：列表/CRUD/导入/校验/版本/可用性/AI 密钥与上游密钥/TVBox 模板。 */
 export const resourcesApi = {
-  resources: (signal?: AbortSignal) =>
+  resources: (params: Record<string, unknown> = {}, signal?: AbortSignal) =>
     request<ResourceListResponse>('resourcesList', {
-      query: { pageSize: 200 },
+      query: {
+        page: params.page as number | undefined,
+        pageSize: (params.pageSize as number | undefined) ?? 50,
+        kind: params.kind as
+          'rules' | 'tvbox_json' | 'legado_book_source' | 'opml' | 'raw' | 'ai_model' | undefined,
+        ruleType: params.ruleType as 'proxy' | 'replace' | 'toc' | undefined,
+        enabled: params.enabled as 'all' | 'on' | 'off' | undefined,
+        model: params.model as
+          | 'chat'
+          | 'embedding'
+          | 'rerank'
+          | 'tts'
+          | 'asr'
+          | 'image'
+          | 'video'
+          | 'moderation'
+          | undefined,
+        q: params.q as string | undefined,
+      },
       signal,
     }),
-  validateResources: (signal?: AbortSignal) =>
+  validateResources: (params: Record<string, unknown> = {}, signal?: AbortSignal) =>
     request<ResourceValidationResponse>('resourcesValidation', {
-      query: { pageSize: 200 },
+      query: {
+        page: params.page as number | undefined,
+        pageSize: (params.pageSize as number | undefined) ?? 50,
+        q: params.q as string | undefined,
+      },
       signal,
     }),
   resource: (id: Id, signal?: AbortSignal) =>
@@ -112,8 +133,6 @@ export const resourcesApi = {
       body: {},
       ifMatch: ifMatch(revision) ?? undefined,
     }),
-  resourceAiBudget: (id: Id) =>
-    request<ResourceAiBudgetResponse>('resourcesAiBudget', { params: { id } }),
   resourceUpstreamKeys: (id: Id) =>
     request<ResourceUpstreamKeyListResponse>('resourcesUpstreamKeys', { params: { id } }),
   addResourceUpstreamKey: (id: Id, input: ResourceUpstreamKeyCreate) =>

@@ -1,4 +1,5 @@
 import AxeBuilder from '@axe-core/playwright';
+import type { Browser } from '@playwright/test';
 import {
   e2eApiContext,
   expect,
@@ -12,20 +13,29 @@ import {
   gotoHash,
   loginApi,
   seedFixtures,
+  themeInitScript,
   uniqueSuffix,
   type Fixtures,
 } from '../helpers/e2e-helpers';
 
 /*
- * S5-3 axe 六页冒烟（口径见 docs/coding-standards.md §24 / §24.1）。
- * 冻结口径：1440×900、页面默认主题、每页只扫默认态一次、page 级扫描（不收窄 DOM）。
- * 判定：critical/serious 与 BASELINE 精确比对（只减不增，新增/超出/未收敛/过期/
- * impact 不一致均失败）；moderate/minor 只输出“页面 × rule id × impact × 数量”，不阻断。
- * 基线是入库静态清单（docs/tech-debt.md §8 双向可检索），禁止运行时生成或环境变量开关。
+ * W3-3 axe 扩样（02-ui §6.1）：
+ * - 六页默认态：1440×900 / 390×844 × 浅色 / 深色（24 次扫描）；
+ * - 关键弹窗：聚合编辑、新建资源、资源设置、设置通知渠道编辑 × 1440 浅/深 + 390 浅；
+ * - 表单错误态：新建资源校验错误、聚合表单校验错误 × 同上 3 组合；
+ * 判定：critical/serious 与 BASELINE 精确比对（基线保持为空；新增键、节点数超出、未收敛、
+ * 过期、impact 不一致均失败）；moderate/minor 只输出统计不阻断；
+ * 不新增 axe exclude/include/disable、不隐藏 DOM；失败输出仅输出脱敏后的页面/视口/主题/状态/规则/target。
  */
 
-const VIEWPORT = { width: 1440, height: 900 };
 const PREFIX = `R1-T-AX-${uniqueSuffix()}-`;
+const VIEWPORTS = [
+  { key: '1440x900', width: 1440, height: 900 },
+  { key: '390x844', width: 390, height: 844 },
+] as const;
+const THEMES = ['light', 'dark'] as const;
+type Theme = (typeof THEMES)[number];
+type Viewport = (typeof VIEWPORTS)[number];
 
 interface BaselineEntry {
   page: string;
@@ -37,7 +47,7 @@ interface BaselineEntry {
   note: string;
 }
 
-/** S6-7 起 critical/serious 基线必须为 0；新增违规直接失败，不再登记存量。 */
+/** critical/serious 基线必须为 0；新增违规直接失败，不再登记存量。 */
 const BASELINE: readonly BaselineEntry[] = [];
 
 interface AxeViolationLike {
@@ -60,15 +70,20 @@ function truncate(text: string): string {
   return text.length > TARGET_LIMIT ? `${text.slice(0, TARGET_LIMIT)}…` : text;
 }
 
-/** 输出与基线都用同一份 target 串；本页夹具 slug/前缀替换为占位符，避免把测试数据写进产物。 */
+/** 输出与基线都用同一份 target 串；夹具前缀与密钥替换为占位符，避免把测试数据写进产物。 */
 function sanitizeTarget(target: string[], fixtures: Fixtures | null): string {
   let joined = target.join(' ');
   if (fixtures) {
     for (const value of [fixtures.prefix, fixtures.prefix.toLowerCase()]) {
-      joined = joined.split(value).join('<fixture>');
+      if (value) joined = joined.split(value).join('<fixture>');
+    }
+    for (const secret of fixtures.secrets || []) {
+      if (secret && secret.length >= 8) joined = joined.split(secret).join('<secret>');
     }
   }
-  return joined;
+  return joined
+    .replace(/R1-T-AX-[a-z0-9-]+/gi, '<fixture>')
+    .replace(/sk-[A-Za-z0-9_-]{12,}/g, '<secret>');
 }
 
 function collectMeasured(
@@ -145,7 +160,6 @@ function baselineFailures(pageName: string, measured: MeasuredEntry[]): string[]
   return failures;
 }
 
-/** 打印本页结果：先 critical/serious 明细（baseline 素材），再 moderate/minor 汇总。 */
 function reportPage(pageName: string, measured: MeasuredEntry[], elapsedMs: number): void {
   const countOf = (impact: string) =>
     measured
@@ -173,10 +187,17 @@ function reportPage(pageName: string, measured: MeasuredEntry[], elapsedMs: numb
   }
 }
 
-async function scanPage(page: Page, pageName: string, fixtures: Fixtures | null): Promise<void> {
+async function waitStable(page: Page): Promise<void> {
   await page.evaluate(async () => {
     await document.fonts.ready;
   });
+  await expect(page.locator('.sd-skeleton')).toHaveCount(0);
+  await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+  await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => undefined);
+}
+
+async function scanPage(page: Page, pageName: string, fixtures: Fixtures | null): Promise<void> {
+  await waitStable(page);
   const startedAt = Date.now();
   const results = (await new AxeBuilder({ page }).analyze()) as unknown as {
     violations: AxeViolationLike[];
@@ -190,8 +211,10 @@ async function scanPage(page: Page, pageName: string, fixtures: Fixtures | null)
 
 let api: APIRequestContext;
 let fixtures: Fixtures;
+let baseURLRef: string | undefined;
 
 test.beforeAll(async ({ playwright, baseURL }) => {
+  baseURLRef = baseURL;
   api = await e2eApiContext(playwright, baseURL);
   await loginApi(api);
   fixtures = await seedFixtures(api, PREFIX);
@@ -206,61 +229,229 @@ test.afterAll(async () => {
   await api?.dispose();
 });
 
-async function openAuthenticated(page: Page, hash: string): Promise<void> {
-  await page.setViewportSize(VIEWPORT);
-  await loginApi(page.request);
-  await gotoHash(page, hash);
-}
-
-test('登录页 #/login 未认证上下文', async ({ browser, baseURL }) => {
-  const context = await browser.newContext({ viewport: VIEWPORT, baseURL, locale: 'zh-CN' });
+async function withPage(
+  browser: Browser,
+  viewport: Viewport,
+  theme: Theme,
+  hash: string,
+  run: (page: Page) => Promise<void>,
+  authenticated = true,
+): Promise<void> {
+  const context = await browser.newContext({
+    viewport: { width: viewport.width, height: viewport.height },
+    baseURL: baseURLRef,
+    locale: 'zh-CN',
+  });
   const page = await context.newPage();
   try {
-    await gotoHash(page, '#/login');
-    await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible();
-    await scanPage(page, '#/login', null);
+    if (authenticated) await loginApi(page.request);
+    await page.addInitScript(themeInitScript(theme));
+    await gotoHash(page, hash);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    await run(page);
   } finally {
     await context.close();
   }
+}
+
+const PAGE_DEFS = [
+  {
+    name: '登录页 #/login',
+    hash: '#/login',
+    auth: false,
+    ready: async (page: Page) => {
+      await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible();
+    },
+  },
+  {
+    name: '资源列表 #/',
+    hash: '#/',
+    auth: true,
+    ready: async (page: Page) => {
+      await expect(page.getByTestId('page-resources')).toBeVisible();
+      await expect(
+        page.getByTestId(`card-${fixtures.ruleProxy.kind}-${fixtures.ruleProxy.id}`),
+      ).toBeVisible();
+    },
+  },
+  {
+    name: '聚合列表 #/aggregates',
+    hash: '#/aggregates',
+    auth: true,
+    ready: async (page: Page) => {
+      await expect(page.getByTestId('page-aggregates')).toBeVisible();
+      await expect(
+        page.getByTestId(`card-${fixtures.aggRules.kind}-${fixtures.aggRules.id}`),
+      ).toBeVisible();
+    },
+  },
+  {
+    name: '设置 #/settings',
+    hash: '#/settings',
+    auth: true,
+    ready: async (page: Page) => {
+      await expect(page.getByTestId('page-settings')).toBeVisible();
+      await expect(page.getByTestId('settings-pane')).toBeVisible();
+      await expect(page.getByTestId('section-service')).toBeVisible();
+    },
+  },
+  {
+    name: '日志 #/logs',
+    hash: '#/logs',
+    auth: true,
+    ready: async (page: Page) => {
+      await expect(page.getByTestId('page-logs')).toBeVisible();
+      await expect(page.getByTestId('tab-traffic')).toBeVisible();
+      await expect(page.getByTestId('traffic-targets')).toBeVisible();
+    },
+  },
+  {
+    name: 'MCP #/mcp',
+    hash: '#/mcp',
+    auth: true,
+    ready: async (page: Page) => {
+      await expect(page.getByTestId('page-mcp')).toBeVisible();
+      await expect(page.getByTestId(`mcp-server-card-${fixtures.mcp.serverId}`)).toBeVisible();
+    },
+  },
+];
+
+for (const def of PAGE_DEFS) {
+  test(`${def.name}：1440/390 × 浅/深默认态`, async ({ browser }) => {
+    test.setTimeout(150_000);
+    for (const viewport of VIEWPORTS) {
+      for (const theme of THEMES) {
+        await withPage(
+          browser,
+          viewport,
+          theme,
+          def.hash,
+          async (page) => {
+            await def.ready(page);
+            await scanPage(page, `${def.hash} ${viewport.key} ${theme}`, fixtures);
+          },
+          def.auth,
+        );
+      }
+    }
+  });
+}
+
+const DIALOG_COMBOS: Array<{ viewport: Viewport; theme: Theme }> = [
+  { viewport: VIEWPORTS[0], theme: 'light' },
+  { viewport: VIEWPORTS[0], theme: 'dark' },
+  { viewport: VIEWPORTS[1], theme: 'light' },
+];
+
+test('弹窗：聚合编辑', async ({ browser }) => {
+  test.setTimeout(150_000);
+  for (const combo of DIALOG_COMBOS) {
+    await withPage(browser, combo.viewport, combo.theme, '#/aggregates', async (page) => {
+      await expect(page.getByTestId('page-aggregates')).toBeVisible();
+      const card = page.getByTestId(`card-${fixtures.aggRules.kind}-${fixtures.aggRules.id}`);
+      await expect(card).toBeVisible();
+      await card.getByTestId(`action-edit-${fixtures.aggRules.id}`).click();
+      const dialog = page.getByTestId('dialog-aggregate');
+      await expect(dialog).toBeVisible();
+      await expect(dialog.locator('#aggregate-name')).toBeVisible();
+      await scanPage(page, `dialog-aggregate ${combo.viewport.key} ${combo.theme}`, fixtures);
+    });
+  }
 });
 
-test('资源列表 #/', async ({ page }) => {
-  await openAuthenticated(page, '#/');
-  await expect(page.getByTestId('page-resources')).toBeVisible();
-  await expect(
-    page.getByTestId(`card-${fixtures.ruleProxy.kind}-${fixtures.ruleProxy.id}`),
-  ).toBeVisible();
-  await scanPage(page, '#/', fixtures);
+test('弹窗：新建资源', async ({ browser }) => {
+  test.setTimeout(150_000);
+  for (const combo of DIALOG_COMBOS) {
+    await withPage(browser, combo.viewport, combo.theme, '#/rules', async (page) => {
+      await expect(page.getByTestId('page-resources')).toBeVisible();
+      await page.getByTestId('action-new-resource').click();
+      const dialog = page.getByTestId('dialog-new-resource');
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByTestId('field-name')).toBeVisible();
+      await scanPage(page, `dialog-new-resource ${combo.viewport.key} ${combo.theme}`, fixtures);
+    });
+  }
 });
 
-test('聚合列表 #/aggregates', async ({ page }) => {
-  await openAuthenticated(page, '#/aggregates');
-  await expect(page.getByTestId('page-aggregates')).toBeVisible();
-  await expect(
-    page.getByTestId(`card-${fixtures.aggRules.kind}-${fixtures.aggRules.id}`),
-  ).toBeVisible();
-  await scanPage(page, '#/aggregates', fixtures);
+test('弹窗：资源设置', async ({ browser }) => {
+  test.setTimeout(150_000);
+  for (const combo of DIALOG_COMBOS) {
+    await withPage(
+      browser,
+      combo.viewport,
+      combo.theme,
+      `#/r/${fixtures.ruleProxy.id}`,
+      async (page) => {
+        await expect(page.getByTestId('resource-editor-header')).toBeVisible();
+        await page.getByTestId('action-more').click();
+        await page.getByRole('menuitem', { name: '资源设置' }).click();
+        const dialog = page.getByTestId('dialog-resource-settings');
+        await expect(dialog).toBeVisible();
+        await expect(dialog.getByTestId('field-name')).toBeVisible();
+        await scanPage(
+          page,
+          `dialog-resource-settings ${combo.viewport.key} ${combo.theme}`,
+          fixtures,
+        );
+      },
+    );
+  }
 });
 
-test('设置 #/settings', async ({ page }) => {
-  await openAuthenticated(page, '#/settings');
-  await expect(page.getByTestId('page-settings')).toBeVisible();
-  await expect(page.getByTestId('settings-pane')).toBeVisible();
-  await expect(page.getByTestId('section-service')).toBeVisible();
-  await scanPage(page, '#/settings', fixtures);
+test('弹窗：设置通知渠道编辑', async ({ browser }) => {
+  test.setTimeout(150_000);
+  for (const combo of DIALOG_COMBOS) {
+    await withPage(
+      browser,
+      combo.viewport,
+      combo.theme,
+      '#/settings?section=notify',
+      async (page) => {
+        await expect(page.getByTestId('section-notify')).toBeVisible();
+        const edit = page.getByTestId(`action-edit-channel-${fixtures.channel.channelId}`);
+        await expect(edit).toBeVisible();
+        await edit.click();
+        const dialog = page.getByTestId('dialog-channel');
+        await expect(dialog).toBeVisible();
+        await expect(dialog.getByTestId('field-channel-name')).toBeVisible();
+        await scanPage(page, `dialog-channel ${combo.viewport.key} ${combo.theme}`, fixtures);
+      },
+    );
+  }
 });
 
-test('日志 #/logs', async ({ page }) => {
-  await openAuthenticated(page, '#/logs');
-  await expect(page.getByTestId('page-logs')).toBeVisible();
-  await expect(page.getByTestId('tab-traffic')).toBeVisible();
-  await expect(page.getByTestId('traffic-targets')).toBeVisible();
-  await scanPage(page, '#/logs', fixtures);
+test('错误态：新建资源校验错误', async ({ browser }) => {
+  test.setTimeout(150_000);
+  for (const combo of DIALOG_COMBOS) {
+    await withPage(browser, combo.viewport, combo.theme, '#/rules', async (page) => {
+      await expect(page.getByTestId('page-resources')).toBeVisible();
+      await page.getByTestId('action-new-resource').click();
+      const dialog = page.getByTestId('dialog-new-resource');
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole('button', { name: '创建并编辑' }).click();
+      await expect(dialog.getByTestId('field-name')).toHaveAttribute('aria-invalid', 'true');
+      await expect(dialog.getByRole('alert').first()).toBeVisible();
+      await scanPage(page, `error-new-resource ${combo.viewport.key} ${combo.theme}`, fixtures);
+    });
+  }
 });
 
-test('MCP #/mcp', async ({ page }) => {
-  await openAuthenticated(page, '#/mcp');
-  await expect(page.getByTestId('page-mcp')).toBeVisible();
-  await expect(page.getByTestId(`mcp-server-card-${fixtures.mcp.serverId}`)).toBeVisible();
-  await scanPage(page, '#/mcp', fixtures);
+test('错误态：聚合表单校验错误', async ({ browser }) => {
+  test.setTimeout(150_000);
+  for (const combo of DIALOG_COMBOS) {
+    await withPage(browser, combo.viewport, combo.theme, '#/aggregates', async (page) => {
+      await expect(page.getByTestId('page-aggregates')).toBeVisible();
+      const card = page.getByTestId(`card-${fixtures.aggRules.kind}-${fixtures.aggRules.id}`);
+      await expect(card).toBeVisible();
+      await card.getByTestId(`action-edit-${fixtures.aggRules.id}`).click();
+      const dialog = page.getByTestId('dialog-aggregate');
+      await expect(dialog).toBeVisible();
+      const name = dialog.locator('#aggregate-name');
+      await expect(name).toBeVisible();
+      await name.fill('');
+      await dialog.getByRole('button', { name: /^保存/ }).click();
+      await expect(dialog.getByRole('alert').filter({ hasText: '请修正以下问题' })).toBeVisible();
+      await scanPage(page, `error-aggregate ${combo.viewport.key} ${combo.theme}`, fixtures);
+    });
+  }
 });

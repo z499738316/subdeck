@@ -239,6 +239,7 @@ async function executeRun(ctx: TvboxRunsContext, state: TvboxRunState): Promise<
     );
     if (
       state.sampleChannels &&
+      !state.finished &&
       !state.cancelled &&
       !state.timedOut &&
       !state.capReached &&

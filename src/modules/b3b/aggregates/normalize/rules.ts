@@ -23,27 +23,56 @@ interface RulesConfig {
   format: string;
 }
 
+function ruleFieldValue(args: {
+  submittedConfig: Record<string, unknown>;
+  existingConfig: Record<string, unknown>;
+  key: 'behavior' | 'format';
+  allowed: readonly unknown[];
+  fallback: string;
+  warnings: string[];
+  warningText: string;
+}): string {
+  const submitted = Object.hasOwn(args.submittedConfig, args.key);
+  const raw = submitted ? args.submittedConfig[args.key] : args.existingConfig[args.key];
+  if (args.allowed.includes(String(raw))) return String(raw);
+  if (submitted) {
+    args.warnings.push(args.warningText);
+    return args.fallback;
+  }
+  const existingValue = String(args.existingConfig[args.key]);
+  return args.allowed.includes(existingValue) ? existingValue : args.fallback;
+}
+
 function readRulesConfig(
   input: AggregateNormalizeInputLike,
   existing: ExistingAggregateLike | null,
   ctx: NormalizeContext,
 ): RulesConfig {
-  const { errors, warnings } = ctx;
-  const rawConfig = input.config ?? {};
-  if (rawConfig && (typeof rawConfig !== 'object' || Array.isArray(rawConfig))) {
+  const { errors, warnings, fieldErrors } = ctx;
+  const rawConfig = input.config;
+  if (
+    rawConfig !== undefined &&
+    rawConfig !== null &&
+    (typeof rawConfig !== 'object' || Array.isArray(rawConfig))
+  ) {
     errors.push('规则聚合配置格式不正确');
+    fieldErrors.push({ field: 'config', message: '规则聚合配置格式不正确' });
   }
-  const sourceConfig: Record<string, unknown> =
-    rawConfig && typeof rawConfig === 'object' ? rawConfig : {};
+  const submittedConfig: Record<string, unknown> =
+    rawConfig && typeof rawConfig === 'object' && !Array.isArray(rawConfig) ? rawConfig : {};
+  const existingConfig: Record<string, unknown> =
+    existing?.config && typeof existing.config === 'object' && !Array.isArray(existing.config)
+      ? existing.config
+      : {};
   // 规则子类型创建后不可变更；旧聚合没有 ruleType，按代理规则处理。
   const ruleType: string = normalizeRuleType(
-    existing ? existing.config?.ruleType : sourceConfig.ruleType,
+    existing ? existingConfig.ruleType : submittedConfig.ruleType,
   );
   if (
     !existing &&
-    sourceConfig.ruleType !== undefined &&
-    sourceConfig.ruleType !== null &&
-    !RULE_TYPES.includes(String(sourceConfig.ruleType))
+    submittedConfig.ruleType !== undefined &&
+    submittedConfig.ruleType !== null &&
+    !RULE_TYPES.includes(String(submittedConfig.ruleType))
   ) {
     warnings.push('未知的规则子类型，已使用代理规则');
   }
@@ -51,18 +80,24 @@ function readRulesConfig(
   let behavior = DEFAULT_RULES_AGGREGATE_CONFIG.behavior;
   let format = DEFAULT_RULES_AGGREGATE_CONFIG.format;
   if (ruleType === RULE_TYPE_PROXY) {
-    behavior = ctx.deps.BEHAVIORS.includes(String(sourceConfig.behavior))
-      ? String(sourceConfig.behavior)
-      : DEFAULT_RULES_AGGREGATE_CONFIG.behavior;
-    format = ctx.deps.FORMATS.includes(String(sourceConfig.format))
-      ? String(sourceConfig.format)
-      : DEFAULT_RULES_AGGREGATE_CONFIG.format;
-    if (sourceConfig.behavior !== undefined && behavior !== sourceConfig.behavior) {
-      warnings.push('规则 behavior 不合法，已使用 classical');
-    }
-    if (sourceConfig.format !== undefined && format !== sourceConfig.format) {
-      warnings.push('规则输出格式不合法，已使用 text');
-    }
+    behavior = ruleFieldValue({
+      submittedConfig,
+      existingConfig,
+      key: 'behavior',
+      allowed: ctx.deps.BEHAVIORS,
+      fallback: DEFAULT_RULES_AGGREGATE_CONFIG.behavior,
+      warnings,
+      warningText: '规则 behavior 不合法，已使用 classical',
+    });
+    format = ruleFieldValue({
+      submittedConfig,
+      existingConfig,
+      key: 'format',
+      allowed: ctx.deps.FORMATS,
+      fallback: DEFAULT_RULES_AGGREGATE_CONFIG.format,
+      warnings,
+      warningText: '规则输出格式不合法，已使用 text',
+    });
   }
   return { ruleType, typeLabel, behavior, format };
 }

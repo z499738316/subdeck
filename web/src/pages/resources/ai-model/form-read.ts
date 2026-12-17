@@ -1,4 +1,3 @@
-import type { AiBudget } from '@/lib/ai-model-budget';
 import type { AiEndpoint } from '@/lib/ai-endpoints';
 import type { ResourceAi } from '@/lib/contracts/generated';
 import type { ResourceView } from '@/lib/contracts/generated';
@@ -19,52 +18,9 @@ import {
 import { mappingsOf } from '@/lib/ai-model-mappings';
 import { readRowBudget } from '@/lib/ai-model-budget';
 import { defaultBillingUnit, defaultUnitSize, normalizeModelType } from './constants';
-import type {
-  AiModelFormValues,
-  AiModelRowValues,
-  AiRowPricingValues,
-  BudgetFormValues,
-} from './schema';
-
-export interface BudgetUsageView {
-  day?: Record<string, number | string>;
-  month?: Record<string, number | string>;
-}
-
-export interface KeyStrategy {
-  value: 'rotate' | 'first';
-}
-
-export function emptyBudgetForm(): BudgetFormValues {
-  return {
-    enabled: false,
-    dailyTokens: '',
-    monthlyTokens: '',
-    dailyCost: '',
-    monthlyCost: '',
-    softPercent: '80',
-    hardAction: 'reject',
-  };
-}
-
-export function budgetFromAi(ai: ResourceAi | null | undefined): BudgetFormValues {
-  const raw = ai?.budget as (Partial<AiBudget> & Record<string, unknown>) | null | undefined;
-  if (!raw) return emptyBudgetForm();
-  return {
-    enabled: Boolean(raw.enabled),
-    dailyTokens: numberText(raw.dailyTokens),
-    monthlyTokens: numberText(raw.monthlyTokens),
-    dailyCost: numberText(raw.dailyCost),
-    monthlyCost: numberText(raw.monthlyCost),
-    softPercent: numberText(raw.softPercent) || '80',
-    hardAction: raw.hardAction === 'warn' ? 'warn' : 'reject',
-  };
-}
-
-export function budgetFromApiPayload(raw: unknown): BudgetFormValues {
-  if (!raw || typeof raw !== 'object') return emptyBudgetForm();
-  return budgetFromAi({ budget: raw as AiBudget } as ResourceAi);
-}
+import { normalizeThinkingPolicy } from './thinking-policy';
+import type { AiModelFormValues, AiModelRowValues, AiRowPricingValues } from './schema';
+import { emptyTtsConfig, hasTtsRows, readTtsConfigFromTypeConfig } from './tts-config';
 
 function endpointValues(endpoints: AiEndpoint[]): AiModelRowValues['endpoints'] {
   return endpoints.map((endpoint) => ({
@@ -243,7 +199,7 @@ function readModelRows(ai: ResourceAi | null | undefined): AiModelRowValues[] {
 
 export function resourceToForm(resource: ResourceView): AiModelFormValues {
   const ai = resource.ai;
-  return {
+  const values: AiModelFormValues = {
     name: String(resource.name ?? ''),
     description: String(resource.description ?? ''),
     enabled: Boolean(resource.enabled),
@@ -252,7 +208,11 @@ export function resourceToForm(resource: ResourceView): AiModelFormValues {
     baseUrl: String(ai?.baseUrl ?? ''),
     models: readModelRows(ai),
     auth: ai?.auth === 'none' ? 'none' : 'auto',
+    thinkingPolicy: normalizeThinkingPolicy(ai?.thinkingPolicy),
   };
+  // 仅含 TTS 行时回读资源级 typeConfig 白名单；非 TTS 保持只读旧值、不进表单。
+  values.tts = hasTtsRows(values) ? readTtsConfigFromTypeConfig(ai?.typeConfig) : emptyTtsConfig();
+  return values;
 }
 
 export function numberText(value: unknown): string {

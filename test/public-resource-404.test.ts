@@ -2,10 +2,13 @@
 // 带/不带旧 token、启用/停用全部 404（no-store、无 ETag/重定向/401/403），
 // 未知 slug 与旧 slug 响应一致；聚合的同类路径仍正常发布（内容级合并）。
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { Database } from 'node:sqlite';
 import test from 'node:test';
 import type { PlatformDatabase } from '../src/types/db.js';
 import { startSyntheticInstance } from './helpers/p2cd-instance.ts';
+import { seedMigratedAccessKey } from './helpers/b3b-seed.ts';
 
 const LEGACY_TOKEN = 'r3-legacy-resource-token';
 let instance: Awaited<ReturnType<typeof startSyntheticInstance>> | null = null;
@@ -86,12 +89,12 @@ function insertAggregateRow({
   enabled = 1,
 }: LegacyAggregateInput) {
   const stamp = now();
-  getDb()
+  const result = getDb()
     .prepare(
       `INSERT INTO aggregates
       (slug, name, kind, collection, config, rule_ids, rule_policies, options,
-       access_token, enabled, hidden, revision, created_at, updated_at)
-     VALUES (?, ?, ?, '', ?, ?, '{}', '{}', ?, ?, 0, 1, ?, ?)`,
+       access_token, access_keys_migrated, enabled, hidden, revision, created_at, updated_at)
+     VALUES (?, ?, ?, '', ?, ?, '{}', '{}', ?, 1, ?, 0, 1, ?, ?)`,
     )
     .run(
       slug,
@@ -99,11 +102,18 @@ function insertAggregateRow({
       kind,
       JSON.stringify(config),
       JSON.stringify(ruleIds),
-      accessToken,
+      null,
       enabled,
       stamp,
       stamp,
     );
+  const id = Number(result.lastInsertRowid);
+  if (accessToken) {
+    const dataDir = path.dirname(getInstance().dbPath);
+    const key = fs.readFileSync(path.join(dataDir, 'secret.key'));
+    seedMigratedAccessKey(getDb(), key, id, accessToken);
+  }
+  return id;
 }
 
 async function publicRequest(

@@ -99,6 +99,8 @@ export function ServicesToolbarSection({
       filtersDisabled={monitorsQuery.isLoading || monitorsQuery.firstLoadFailed || total === 0}
       refreshing={monitorsQuery.refreshing}
       createDisabled={total >= MONITOR_LIMIT}
+      monitorsLoading={monitorsQuery.isLoading}
+      monitorsLoadFailed={monitorsQuery.firstLoadFailed}
       onQuery={(value) => patch(queryPatch(value), { replace: true })}
       onGroup={(value) => patch({ group: value || null })}
       onStatus={(value) => patch({ status: value || null })}

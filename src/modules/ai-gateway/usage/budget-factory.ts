@@ -22,6 +22,7 @@ import {
   usageFromRow,
 } from './budget-core.js';
 import type { PlatformDatabase } from '../../../types/db.js';
+import { moduleLogger } from '../../../infra/logger.js';
 
 export {
   AI_BUDGET_SCOPE_LABELS,
@@ -273,6 +274,9 @@ function alertText(args: DispatchAlertArgs) {
   const usedText = metric === 'cost' ? `¥${formatBudgetNumber(used)}` : formatBudgetNumber(used);
   const limitText = metric === 'cost' ? `¥${formatBudgetNumber(limit)}` : formatBudgetNumber(limit);
   const percentText = formatBudgetPercent(percent);
+  const isKeyScope = scopeType === 'key';
+  const titleLimit = isKeyScope ? 120 : 40;
+  const messageLimit = isKeyScope ? 200 : 80;
   const isHard = level === 'hard';
   // 边界：budget 来自聚合 config JSON/资源行（共享类型为 unknown）；预算已由
   // budgetAlertLevel 判定为 active，这里只读取 hardAction 与 'reject' 比较。
@@ -284,8 +288,8 @@ function alertText(args: DispatchAlertArgs) {
         : '已达到软阈值，请求继续。';
   return {
     label,
-    title: `AI 预算告警：${safeName(name, 40)}`,
-    message: `${label} ${safeName(name)} ${budgetPeriodLabel(periodType)}${metricLabel}已使用 ${usedText}/${limitText}${
+    title: `AI 预算告警：${safeName(name, titleLimit)}`,
+    message: `${label} ${safeName(name, messageLimit)} ${budgetPeriodLabel(periodType)}${metricLabel}已使用 ${usedText}/${limitText}${
       percentText ? `（${percentText}）` : ''
     }。${actionText}时间：${formatBeijingTime(args.current)}（北京时间）。`,
   };
@@ -301,7 +305,7 @@ function dispatchBudgetAlert(ctx: BudgetContext, args: DispatchAlertArgs): void 
       eventKey: `ai-budget:${scopeType}:${scopeId}:${periodType}:${
         budgetPeriodRange(periodType, current).key
       }:${level}`,
-      objectName: `${safeName(name)}（${text.label}）`,
+      objectName: `${safeName(name, scopeType === 'key' ? 120 : 80)}（${text.label}）`,
       title: text.title,
       message: text.message,
       minIntervalMinutes: 0,
@@ -479,6 +483,49 @@ function assertNonChatAggregateBudget(
   });
   if (block) throw budgetHttpError(block);
 }
+
+export interface BudgetGuardLogger {
+  warn(message: string, meta?: Record<string, unknown>): void;
+}
+
+export interface BudgetGuardMeta {
+  aggregateId?: unknown;
+  keyId?: unknown;
+  name?: unknown;
+}
+
+function guardErrorCode(err: unknown) {
+  const view = err && typeof err === 'object' ? (err as { code?: unknown; name?: unknown }) : {};
+  return String(view.code ?? view.name ?? '').slice(0, 64);
+}
+
+/**
+ * 预算读取/判定异常显式 fail-open：仅记录 aggregateId/keyId/name/code 后放行请求，
+ * 不把异常或其他内容写日志，也不全局误阻断。
+ */
+export function createBudgetGuard({
+  logger = moduleLogger('ai-gateway'),
+}: { logger?: BudgetGuardLogger } = {}) {
+  return function runBudgetGuard<T>(meta: BudgetGuardMeta, run: () => T | null): T | null {
+    try {
+      return run();
+    } catch (err) {
+      try {
+        logger.warn('AI 预算检查失败，已跳过本次拦截', {
+          aggregateId: meta?.aggregateId ?? null,
+          keyId: meta?.keyId ?? null,
+          name: safeName(meta?.name, 80),
+          code: guardErrorCode(err),
+        });
+      } catch {
+        /* 日志失败不阻断请求 */
+      }
+      return null;
+    }
+  };
+}
+
+export { syncKeyBudgetState } from '../../../shared/ai/key-budget-state.js';
 
 export function createBudgetModule(deps: BudgetDeps = {}) {
   const ctx = budgetContext(deps);

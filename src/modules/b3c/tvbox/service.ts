@@ -48,19 +48,18 @@ export function createTvboxServices({
   if (typeof fetchImpl !== 'function') throw new Error('TVBox 体检服务需要 fetchImpl');
   if (typeof assertSafeUrl !== 'function') throw new Error('TVBox 体检服务需要 assertSafeUrl');
   const timing = { ...DEFAULT_TIMING, ...(timingOverride || {}) };
-  const getTiming = () => timing;
   const { fetchWithRedirects, parseTvboxLiveList } = createTvboxFetchDomain({
     fetchImpl,
     assertSafeUrl,
     safeHost,
     detectBookSourceChallenge,
-    getTiming,
+    getTiming: () => timing,
     clampText,
     DEFAULT_TVBOX_UA,
   });
   const probeDeps: TvboxProbeDeps = {
     DEFAULT_TVBOX_UA,
-    getTiming,
+    getTiming: () => timing,
     fetchImpl,
     assertSafeUrl,
     safeHost,
@@ -89,8 +88,9 @@ export function createTvboxServices({
     cancelRun: (id: unknown) => runs.cancel(id),
     listRuns: () => runs.list(),
     activeRun: () => runs.active(),
-    getRunRow: (id: unknown) =>
-      db.prepare('SELECT * FROM tvbox_check_runs WHERE run_id = ?').get(String(id)) || null,
+    getRunRow: (id: unknown) => db.prepare('SELECT * FROM tvbox_check_runs WHERE run_id = ?').get(String(id)) || null,
     timing,
+    dispose: (options?: { budgetMs?: number } | number) => runs.dispose(options),
+    stopActiveRuns: (options?: { budgetMs?: number } | number) => runs.dispose(options),
   };
 }

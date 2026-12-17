@@ -149,8 +149,8 @@ describe('useResourceActions 同步单飞', () => {
     expect(latest?.syncingId).toBeNull();
   });
 
-  it('同步确认成功沿用「来源内容已更新」；停用确认去「已」', async () => {
-    mutations.syncAsync.mockResolvedValue({});
+  it('同步确认成功提示来源同步完成与变化说明；停用确认去「已」', async () => {
+    mutations.syncAsync.mockResolvedValue({ data: { changed: true } });
     mutations.update.mockResolvedValue({});
     renderHarness();
 
@@ -160,7 +160,7 @@ describe('useResourceActions 同步单飞', () => {
     await act(async () => {
       await latest?.confirm();
     });
-    expect(toast.success).toHaveBeenCalledWith('来源内容已更新');
+    expect(toast.success).toHaveBeenCalledWith('来源同步完成', '内容有变化');
 
     act(() => {
       latest?.request('disable', { ...resource, enabled: true });

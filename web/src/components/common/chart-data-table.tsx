@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { ChevronDown } from 'lucide-react';
-import type { ChartSeries } from './chart-panel';
+import type { ChartSeries } from './chart-types';
 import { cn } from '@/lib/utils';
 
 function renderDataTable({

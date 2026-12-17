@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { api } from '@/lib/api';
 import { errorMessage } from '@/lib/errors';
 import { toast } from '@/lib/toast';
+import { BackupScopeNote } from '../backup/backup-scope-note';
 
 function saveBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -38,10 +39,9 @@ export function BackupPanel() {
   return (
     <SectionPanel title="数据备份" meta="数据库 + 密钥 + 校验清单">
       <div className="flex flex-col gap-3">
+        <BackupScopeNote />
         <p className="text-meta text-muted">
-          下载 tar.gz 离线保存，包含 subdeck.db、secret.key、manifest.json 与 SHA256SUMS。恢复时
-          需先停止服务，再按「数据、备份与恢复」文档操作；丢失 secret.key
-          将无法解密已保存的密钥与配置。
+          下载 tar.gz 离线保存；丢失 secret.key 将无法解密密钥与配置。
         </p>
         <div>
           <Button
@@ -65,7 +65,7 @@ export function BackupPanel() {
         cancelLabel="取消"
         loading={busy}
         error={error}
-        requireCheckbox="我已了解备份包含密钥，会妥善保管"
+        requireCheckbox="我了解备份包含密钥，会妥善保管"
         onConfirm={() => void download()}
       />
     </SectionPanel>

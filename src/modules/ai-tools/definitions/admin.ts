@@ -7,13 +7,32 @@ import { RULE_TYPES } from '../../legado/rules/index.js';
 import { BEHAVIORS, FORMATS } from '../../b3b/resources/constants.js';
 import { LIVE_PROPERTIES, SITE_PROPERTIES } from './shared.js';
 
+/** 新建资源白名单（工具与 Legacy 回退统一）；ai_model 由 AI 助手固定拒绝。 */
+export const NEW_RESOURCE_KINDS: readonly string[] = [
+  'rules',
+  'tvbox_json',
+  'legado_book_source',
+  'opml',
+  'raw',
+];
+export const AI_MODEL_CREATE_DENIED = 'AI 助手不能创建 AI 模型资源';
+export const NEW_RESOURCE_KIND_ERROR =
+  'kind 必须是 rules、tvbox_json、legado_book_source、opml 或 raw';
+
+/** 返回统一的新建资源 kind 错误文案；合法 5 类返回 null。 */
+export function newResourceKindError(kind: unknown): string | null {
+  if (kind === 'ai_model') return AI_MODEL_CREATE_DENIED;
+  if (typeof kind === 'string' && NEW_RESOURCE_KINDS.includes(kind)) return null;
+  return NEW_RESOURCE_KIND_ERROR;
+}
+
 export const ADMIN_DEFINITIONS = [
   {
     type: 'function',
     function: {
       name: 'propose_create_resource',
       description:
-        '生成“新建资源”提案，但不会写库。用户要求新建 TVBox 源、规则、书源合集或通用文件时使用。rules 通过 rule_type 区分子类型：proxy 是 Mihomo/clash 逐行规则，replace 是 Legado 替换净化规则（每条必须有 pattern），toc 是 Legado TXT 目录规则（每条必须有 rule 或新版字段 chapterRule）。TVBox 源必须是用户自己的配置内容，不能把第三方订阅链接填进 sourceUrl；书源内容必须是 Legado 书源 JSON（对象或数组），每条书源必须有 bookSourceUrl。',
+        '生成“新建资源”提案，但不会写库。只支持白名单 5 类：rules、tvbox_json、legado_book_source、opml、raw，不能创建 AI 模型资源。用户要求新建 TVBox 源、规则、书源合集、OPML 订阅清单或通用文件时使用。rules 通过 rule_type 区分子类型：proxy 是 Mihomo/clash 逐行规则，replace 是 Legado 替换净化规则（每条必须有 pattern），toc 是 Legado TXT 目录规则（每条必须有 rule 或新版字段 chapterRule）。TVBox 源必须是用户自己的配置内容，不能把第三方订阅链接填进 sourceUrl；书源内容必须是 Legado 书源 JSON（对象或数组），每条书源必须有 bookSourceUrl；opml 是规范化 OPML 订阅清单 JSON（对象含 version/title/feeds）。',
       parameters: {
         type: 'object',
         properties: {
@@ -21,8 +40,9 @@ export const ADMIN_DEFINITIONS = [
           slug: { type: 'string', description: '公开链接标识；省略时自动生成' },
           kind: {
             type: 'string',
-            enum: ['rules', 'tvbox_json', 'legado_book_source', 'raw'],
-            description: '资源类型；rules 表示规则',
+            enum: NEW_RESOURCE_KINDS,
+            description:
+              '资源类型白名单（5 类）：rules 规则、tvbox_json TVBox 源、legado_book_source 书源合集、opml OPML 订阅清单、raw 通用文件',
           },
           rule_type: {
             type: 'string',

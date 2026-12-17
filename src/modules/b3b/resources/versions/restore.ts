@@ -257,7 +257,7 @@ function restoreAiResource(
     normalizeAiAuthMode(ai.auth),
     // 1.32.2 及更早快照没有这 4 个字段：按 chat / 空能力 / 空配置恢复。
     modelType,
-    JSON.stringify(Array.isArray(ai.capabilities) ? ai.capabilities : []),
+    '[]',
     JSON.stringify(clonePlainObject(ai.typeConfig)),
     JSON.stringify(clonePlainObject(ai.limits)),
     String(ai.thinkingPolicy || 'auto'),

@@ -817,8 +817,11 @@ async function cleanup() {
       await current.dispose();
     } catch {
       /* ignore */
+    } finally {
+      removeInstanceDataDir(current.dataDir);
     }
   }
+  for (const dir of [...instanceDataDirs]) removeInstanceDataDir(dir);
   for (const proc of mockProcs) {
     try {
       proc.kill('SIGKILL');
@@ -869,20 +872,45 @@ test.before(async () => {
   await startFreshInstance();
 });
 
+const instanceDataDirs = new Set<string>();
+
+function removeInstanceDataDir(dir: string) {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    /* 测试自有临时目录清理失败不掩盖用例结果 */
+  }
+  instanceDataDirs.delete(dir);
+}
+
 /** 3.0 空库不生成 secret.key；MCP 端点配置加密需要配对 key（见 schema-3.0 §9）。 */
 async function startFreshInstance() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-mcp-transports-'));
-  generateSecretKey(path.join(dir, 'secret.key'));
-  instance = (await startSyntheticInstance({
-    preload: false,
-    dataDir: dir,
-  })) as InstanceWithRequest;
+  instanceDataDirs.add(dir);
+  try {
+    generateSecretKey(path.join(dir, 'secret.key'));
+    instance = (await startSyntheticInstance({
+      preload: false,
+      dataDir: dir,
+    })) as InstanceWithRequest;
+  } catch (err) {
+    removeInstanceDataDir(dir);
+    throw err;
+  }
   await instance.login();
 }
 
 /** 管理写/动作路由按 IP 限流；每个用例换新进程，避免跨用例累计 429。 */
 async function renewInstance() {
-  if (instance) await instance.dispose();
+  if (instance) {
+    const previous = instance;
+    instance = null;
+    try {
+      await previous.dispose();
+    } finally {
+      removeInstanceDataDir(previous.dataDir);
+    }
+  }
   await startFreshInstance();
 }
 

@@ -17,11 +17,13 @@ import type { AggregateKeysPanelController } from './use-aggregate-keys-panel';
 export function KeysHints({
   data,
   keys,
+  isAi,
   usable,
   limitReached,
 }: {
   data: AggregateKeysData | null;
   keys: AggregateKeyView[];
+  isAi: boolean;
   usable: boolean;
   limitReached: boolean;
 }) {
@@ -36,7 +38,11 @@ export function KeysHints({
       ) : null}
       {noEnabled && usable ? (
         <div data-testid="keys-none-enabled">
-          <Alert tone="warn">没有启用的密钥，公开链接不可用。</Alert>
+          <Alert tone="warn">
+            {isAi
+              ? '全部密钥停用，公开请求将按鉴权失败返回 401。'
+              : '没有启用的密钥，公开链接不可用。'}
+          </Alert>
         </div>
       ) : null}
       {limitReached ? (
@@ -49,7 +55,17 @@ export function KeysHints({
 }
 
 function KeysEmpty({ kind }: { kind: AggregateKind }) {
-  const forced = kind === 'ai' || kind === 'profile';
+  if (kind === 'ai') {
+    return (
+      <EmptyState
+        compact
+        testId="keys-empty"
+        title="尚未设置密钥，公开链接不可用"
+        description="公开请求返回 404；新建并启用密钥后恢复访问。"
+      />
+    );
+  }
+  const forced = kind === 'profile';
   return (
     <EmptyState
       compact
@@ -126,7 +142,7 @@ export function KeysListBody({
   const keys = data?.keys ?? [];
   return (
     <>
-      <KeysHints data={data} keys={keys} usable={usable} limitReached={limitReached} />
+      <KeysHints data={data} keys={keys} isAi={isAi} usable={usable} limitReached={limitReached} />
       <KeysList panel={panel} isAi={isAi} usable={usable} expired={expired} />
     </>
   );

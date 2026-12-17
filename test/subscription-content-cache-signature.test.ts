@@ -124,6 +124,7 @@ test('AC-05a/b/c：slug、revision、accessToken 单独变化后失配不回退�
     expectFailedGeneration(await publicGet(`/sub/${slug}`), 'revision 变化');
     assert.equal(requireCacheRow(aggregate.id, 'mihomo').last_failed_at, null);
 
+    setAggregateRevision(getInstance(), aggregate.id, 1);
     setAggregateToken(getInstance(), aggregate.id, 'scf-access-token');
     expectFailedGeneration(
       await publicGet(`/sub/${slug}?token=scf-access-token`),

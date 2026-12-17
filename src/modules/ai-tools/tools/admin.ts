@@ -1,11 +1,11 @@
 import { HttpError } from '../../../infra/errors.js';
 import { RULE_TYPES, isLegadoRuleType, normalizeRuleType } from '../../legado/rules/index.js';
 import { allocateSlug, resourceSlugPrefix } from '../../../shared/slug.js';
-import { KINDS } from '../../b3b/resources/constants.js';
 import { computeStats } from '../../b3b/resources/content.js';
 import { isResourceSlugTaken, resolveToolData } from '../data.js';
 import { KIND_LABELS, RULE_TYPE_LABELS } from '../labels.js';
 import { normalizeResourceInput } from '../resource-normalize.js';
+import { newResourceKindError } from '../definitions/admin.js';
 import { resolveTargetResource, sourceSyncWarnings, tvboxStats, yamlSafeName } from './shared.js';
 import type { ToolContextView } from './shared.js';
 
@@ -40,7 +40,6 @@ type NormalizedValue = ReturnType<typeof normalizeResourceInput>['value'];
 /** 标签表按字符串索引读取（表本身只有具名键，值来自 2.x 常量）。 */
 const RULE_TYPE_LABEL_INDEX: Record<string, string> = RULE_TYPE_LABELS;
 const KIND_LABEL_INDEX: Record<string, string> = KIND_LABELS;
-const KIND_INDEX: readonly string[] = KINDS;
 
 export function resourceTypeLabel(kind: string, ruleType: unknown): string {
   if (kind === 'rules') {
@@ -163,11 +162,9 @@ export function toolProposeCreateResource(args: unknown, ctx: unknown) {
   const view = args as ProposalArgsView;
   const context = ctx as ToolContextView;
   const data = resolveToolData(context) as AdminDataView;
-  const kind = KIND_INDEX.includes(view.kind ?? '') ? (view.kind ?? '') : '';
-  if (!kind) {
-    return { ok: false, error: 'kind 必须是 rules、tvbox_json、legado_book_source 或 raw' };
-  }
-  if (kind === 'ai_model') return { ok: false, error: 'AI 助手不能创建 AI 模型资源' };
+  const kindError = newResourceKindError(view.kind);
+  if (kindError) return { ok: false, error: kindError };
+  const kind = view.kind as string;
   const rawRuleType = view.rule_type ?? view.ruleType;
   const badRuleType =
     kind === 'rules' &&

@@ -52,6 +52,9 @@ function PreviewResultView({ result }: { result: PreviewResult }) {
               </div>
             ))}
           </dl>
+          <p className="mt-1 text-hint text-dim break-words">
+            实际请求中，units 为命中行计费单位换算前用量；对话模型的新变量为 0。
+          </p>
         </details>
       ) : null}
     </div>

@@ -1,6 +1,6 @@
-import type { ReactNode } from 'react';
 import { EmptyState } from '@/components/common/empty-state';
 import { ErrorState } from '@/components/common/error-state';
+import { ListPagination } from '@/components/common/list-pagination';
 import { RefreshFailedBanner } from '@/components/common/refresh-failed-banner';
 import { ResourceCardGrid, ResourceCardSkeletons } from '@/components/common/resource-card-grid';
 import { cardEntryStyle } from '@/components/common/card-entry';
@@ -8,12 +8,11 @@ import { Button } from '@/components/ui/button';
 import { useMediaQuery } from '@/hooks/use-ui';
 import type { ResourceSummary } from '@/lib/contracts/generated';
 import type { ResourceView } from './constants';
-import type { ResourceListMcpSection } from './resource-list-types';
+import type { ResourceListPagination } from './resource-list-types';
 import { ResourceCard, type ResourceCardHandlers } from './resource-card';
 import { ResourceTable } from './resource-table';
 import { AiClusterCard } from '../ai-models/ai-cluster-card';
 import { hasActiveFilter, type AiTypeFilter, type FilterKey } from './resource-filters';
-import type { ResourceListSubscriptionSection } from './subscription-cards';
 
 function filteredEmptyState({ onClear }: { onClear: () => void }) {
   return (
@@ -64,12 +63,10 @@ function resourcesGrid({
   items,
   handlers,
   query,
-  extraCards,
 }: {
   items: ResourceSummary[];
   handlers: ResourceCardHandlers;
   query: string;
-  extraCards?: ReactNode;
 }) {
   return (
     <ResourceCardGrid testId="resources-grid">
@@ -91,32 +88,7 @@ function resourcesGrid({
           />
         ),
       )}
-      {extraCards}
     </ResourceCardGrid>
-  );
-}
-
-/** 表格视图下订阅/MCP 仍以同一卡片栅格显示在表格下方，保证结果数与可见内容一致。 */
-function tableWithExtras({
-  items,
-  handlers,
-  extraCards,
-  hasExtras,
-}: {
-  items: ResourceSummary[];
-  handlers: ResourceCardHandlers;
-  extraCards?: ReactNode;
-  hasExtras: boolean;
-}) {
-  return (
-    <>
-      <ResourceTable resources={items} handlers={handlers} />
-      {hasExtras ? (
-        <ResourceCardGrid testId="resources-extra-grid" className="mt-3">
-          {extraCards}
-        </ResourceCardGrid>
-      ) : null}
-    </>
   );
 }
 
@@ -127,6 +99,23 @@ function buildRefreshBanner(visible: boolean, onRetry: () => void) {
       message="资源刷新失败，数据可能不是最新"
       onRetry={onRetry}
       testId="resources-refresh-error"
+    />
+  );
+}
+
+function buildListPagination(
+  pagination: ResourceListPagination | null | undefined,
+  onPageChange: (page: number) => void,
+) {
+  if (!pagination || pagination.total <= 0) return null;
+  return (
+    <ListPagination
+      total={pagination.total}
+      page={pagination.page}
+      pageSize={pagination.pageSize}
+      pageCount={pagination.totalPages}
+      unit="个"
+      onPageChange={onPageChange}
     />
   );
 }
@@ -143,8 +132,8 @@ export interface ResourcesPageListProps {
   handlers: ResourceCardHandlers;
   onRetry: () => void;
   onClear: () => void;
-  mcp?: ResourceListMcpSection;
-  subscriptions?: ResourceListSubscriptionSection;
+  pagination?: ResourceListPagination | null;
+  onPageChange: (page: number) => void;
 }
 
 export function ResourcesPageList({
@@ -159,18 +148,11 @@ export function ResourcesPageList({
   handlers,
   onRetry,
   onClear,
-  mcp,
-  subscriptions,
+  pagination,
+  onPageChange,
 }: ResourcesPageListProps) {
   // ≥900 才提供表格视图；<900 即使深链 view=table 也强制卡片栅格（02-ui §3.4.1）。
   const desktop = useMediaQuery('(min-width: 900px)');
-  const hasExtras = Boolean(mcp?.count || subscriptions?.count);
-  const extraCards = (
-    <>
-      {subscriptions?.cards}
-      {mcp?.cards}
-    </>
-  );
   const refreshBanner = buildRefreshBanner(refreshFailed, onRetry);
   if (loading) {
     return view === 'table' && desktop ? (
@@ -186,7 +168,7 @@ export function ResourcesPageList({
       </div>
     );
   }
-  if (!items.length && !mcp?.hasExternal && !subscriptions?.hasItems) {
+  if (!items.length) {
     return (
       <>
         {refreshBanner}
@@ -195,13 +177,17 @@ export function ResourcesPageList({
     );
   }
   const content =
-    view === 'table' && desktop
-      ? tableWithExtras({ items, handlers, extraCards, hasExtras })
-      : resourcesGrid({ items, handlers, query, extraCards });
+    view === 'table' && desktop ? (
+      <ResourceTable resources={items} handlers={handlers} />
+    ) : (
+      resourcesGrid({ items, handlers, query })
+    );
+  const paginationNode = buildListPagination(pagination, onPageChange);
   return (
     <>
       {refreshBanner}
       {content}
+      {paginationNode}
     </>
   );
 }

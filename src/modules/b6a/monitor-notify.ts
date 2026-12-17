@@ -44,6 +44,9 @@ export interface NotifyOutcome {
   delivered?: boolean;
   matched?: number;
   queued?: number;
+  deliveredCount?: number;
+  failedCount?: number;
+  deliveredChannelIds?: number[];
 }
 
 export interface NotifyPayload {
@@ -53,6 +56,7 @@ export interface NotifyPayload {
   title?: unknown;
   message?: unknown;
   minIntervalMinutes?: number;
+  skipChannelIds?: number[];
   onSettled?: ((outcome: NotifyOutcome) => void) | null;
 }
 
@@ -244,6 +248,33 @@ export function createDispatchSeam(delivery: DispatchSeamInput): DispatchSeam | 
 
 const NO_CHANNEL_DETAIL = '没有启用且订阅服务通知的渠道';
 
+/** 服务状态通知 payload（含维护结束补发；eventKey 保持稳定，skipChannelIds 供部分成功重试）。 */
+export function serviceNotificationPayload({
+  monitor,
+  targetStatus,
+  result,
+  nowMs,
+  maintenanceEnded = false,
+  skipChannelIds = [],
+}: {
+  monitor: MonitorLike;
+  targetStatus: string;
+  result?: NotifyResult | null;
+  nowMs: number;
+  maintenanceEnded?: boolean;
+  skipChannelIds?: number[];
+}): NotifyPayload {
+  return {
+    eventType: NOTIFY_EVENTS[targetStatus],
+    eventKey: `service-${monitor.id}-${targetStatus}`,
+    objectName: monitor.name,
+    title: targetStatus === 'down' ? `服务离线：${monitor.name}` : `服务恢复：${monitor.name}`,
+    message: buildNotificationMessage({ monitor, targetStatus, result, nowMs, maintenanceEnded }),
+    minIntervalMinutes: 0,
+    ...(skipChannelIds.length ? { skipChannelIds } : {}),
+  };
+}
+
 function skipNotify(db: PlatformDatabase, monitorId: unknown, detail: string) {
   writeNotifyState(db, monitorId, { lastNotifyResult: 'skipped', lastNotifyDetail: detail });
   return { result: 'skipped', detail };
@@ -268,13 +299,8 @@ function dispatchStatusChange({
 }) {
   const dispatch = dispatchOf(notify);
   if (!dispatch) return skipNotify(db, monitor.id, NO_CHANNEL_DETAIL);
-  const payload = {
-    eventType: NOTIFY_EVENTS[targetStatus],
-    eventKey: `service-${monitor.id}-${targetStatus}`,
-    objectName: monitor.name,
-    title: targetStatus === 'down' ? `服务离线：${monitor.name}` : `服务恢复：${monitor.name}`,
-    message: buildNotificationMessage({ monitor, targetStatus, result, nowMs, maintenanceEnded }),
-    minIntervalMinutes: 0,
+  const payload: NotifyPayload = {
+    ...serviceNotificationPayload({ monitor, targetStatus, result, nowMs, maintenanceEnded }),
     onSettled: (outcome: NotifyOutcome) => {
       if (outcome?.delivered) {
         writeNotifyState(db, monitor.id, {
@@ -293,8 +319,12 @@ function dispatchStatusChange({
       });
     },
   };
-  if (Number(dispatch(payload)?.queued) > 0) {
+  const outcome = dispatch(payload);
+  if (Number(outcome?.queued) > 0) {
     return { result: 'success', detail: '已提交通知渠道' };
+  }
+  if (Number(outcome?.matched) > 0) {
+    return { result: 'failed', detail: '通知渠道投递失败，将重试' };
   }
   return skipNotify(db, monitor.id, NO_CHANNEL_DETAIL);
 }
@@ -457,6 +487,7 @@ export function buildSourceSyncFailurePayload(
     objectName: name,
     title: `来源同步失败：${name}`,
     message: `资源「${name}」（${safeNotifyName(row?.kind, '未知')}）自动同步失败：${SYNC_ERROR_LABELS[kind] || '网络连接失败'}。host：${sourceHost(row?.source_url) || '未知'}。`,
+    minIntervalMinutes: 24 * 60,
   };
 }
 

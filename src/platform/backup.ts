@@ -10,11 +10,18 @@
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { Database } from 'node:sqlite';
 import type { PlatformDatabase, SqlValue } from '../types/db.js';
 import { PlatformError } from './errors.js';
-import { assertAbsolutePath, validateBusyTimeout } from './database-file.js';
+import {
+  assertAbsolutePath,
+  configureWriteConnection,
+  openImmutableSnapshot,
+  openPlatformDatabase,
+  validateBusyTimeout,
+} from './database-file.js';
 import {
   assertKeyBufferMatchesDatabase,
   collectCiphertextSamples,
@@ -24,6 +31,8 @@ import {
 
 export const BACKUP_MANIFEST_SCHEMA = 'subdeck.backup';
 export const BACKUP_MANIFEST_VERSION = 1;
+export const BACKUP_FOREIGN_KEY_CONFLICT_MESSAGE =
+  '备份快照 foreign_key_check 发现外键冲突，拒绝创建备份';
 
 export type BackupWarning = { code: string; message: string };
 
@@ -77,10 +86,6 @@ export type BackupSummary = {
 };
 
 type KeyState = { present: boolean; key?: Buffer; warning?: BackupWarning };
-
-function quoteSqlString(value: unknown): string {
-  return `'${String(value).replace(/'/g, "''")}'`;
-}
 
 /**
  * 备份父目录只校验、不无条件收紧权限：仅对本次新建的目录 chmod 0700。
@@ -179,7 +184,7 @@ function inspectSnapshot(snapshotPath: string): {
   integrity: IntegrityReport;
   rowCounts: Record<string, number>;
 } {
-  const db = new Database(snapshotPath, { readOnly: true });
+  const db = openImmutableSnapshot(snapshotPath);
   try {
     db.exec('PRAGMA query_only = ON');
     return { integrity: integrityReport(db), rowCounts: tableCounts(db) };
@@ -188,15 +193,11 @@ function inspectSnapshot(snapshotPath: string): {
   }
 }
 
-function vacuumInto(dbPath: string, snapshotPath: string, busyTimeoutMs: number): string {
-  const db = new Database(dbPath);
+function vacuumInto(sourceDb: PlatformDatabase, snapshotPath: string): string {
   try {
-    db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`);
-    db.exec(`VACUUM INTO ${quoteSqlString(snapshotPath)}`);
+    sourceDb.prepare('VACUUM INTO ?').run(snapshotPath);
   } catch (err) {
     throw new PlatformError('BACKUP_SNAPSHOT_FAILED', 'VACUUM INTO 生成快照失败', { cause: err });
-  } finally {
-    db.close();
   }
   fs.chmodSync(snapshotPath, 0o600);
   return sha256File(snapshotPath);
@@ -298,25 +299,24 @@ function resolveKeyState({
 function createManifestAndBundle({
   bundleDir,
   sourceDb,
-  sourceDbPath,
   sourceKeyPath,
   appVersion,
-  timeout,
   keyState,
 }: {
   bundleDir: string;
   sourceDb: PlatformDatabase;
-  sourceDbPath: string;
   sourceKeyPath: string;
   appVersion: string;
-  timeout: number;
   keyState: KeyState;
 }): BackupManifest {
   const snapshotPath = path.join(bundleDir, 'subdeck.db');
-  const dbSha256 = vacuumInto(sourceDbPath, snapshotPath, timeout);
+  const dbSha256 = vacuumInto(sourceDb, snapshotPath);
   const snapshot = inspectSnapshot(snapshotPath);
   if (snapshot.integrity.integrity !== 'ok') {
     throw new PlatformError('BACKUP_INTEGRITY_FAILED', '备份快照 integrity_check 未通过');
+  }
+  if (snapshot.integrity.foreign_keys !== 'ok') {
+    throw new PlatformError('BACKUP_FOREIGN_KEY_CONFLICT', BACKUP_FOREIGN_KEY_CONFLICT_MESSAGE);
   }
   const stat = fs.statSync(snapshotPath);
   // 无 key 分支的 KeyState 与 manifest.secret_key 同形（present + 可选 warning）；
@@ -381,7 +381,7 @@ export function createBackup({
   let sourceDb: PlatformDatabase | undefined;
   try {
     sourceDb = new Database(sourceDbPath);
-    sourceDb.exec(`PRAGMA busy_timeout = ${timeout}`);
+    configureWriteConnection(sourceDb, sourceDbPath, timeout);
     const samples = collectCiphertextSamples(sourceDb);
     const keyState = resolveKeyState({
       sourceDb,
@@ -392,10 +392,8 @@ export function createBackup({
     const manifest = createManifestAndBundle({
       bundleDir,
       sourceDb,
-      sourceDbPath,
       sourceKeyPath,
       appVersion,
-      timeout,
       keyState,
     });
     publishBundle(bundleDir, backupDir);
@@ -413,6 +411,185 @@ export function createBackup({
   } finally {
     sourceDb?.close();
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* B8 人工恢复：回滚副本 DB+sidecar 校验与临时快照（供 platform/db 使用） */
+/* ------------------------------------------------------------------ */
+
+export const ROLLBACK_FILE_PATTERN =
+  /^\.rollback-(.+)-(subdeck\.db(?:-wal|-shm|-journal)?|secret\.key)$/;
+export const ROLLBACK_SIDECAR_SUFFIXES = ['-wal', '-shm', '-journal'] as const;
+
+export interface RollbackGroup {
+  db: string;
+  key: string | null;
+  sidecars: Partial<Record<(typeof ROLLBACK_SIDECAR_SUFFIXES)[number], string>>;
+}
+
+export interface RecoveryValidation {
+  keyPresent: boolean;
+  rowCounts: Record<string, number>;
+}
+
+function rollbackRegularFile(filePath: string): boolean {
+  try {
+    const stat = fs.lstatSync(filePath);
+    return !stat.isSymbolicLink() && stat.isFile();
+  } catch {
+    return false;
+  }
+}
+
+export function collectRollbackGroups(root: string): Map<string, RollbackGroup> {
+  const groups = new Map<string, RollbackGroup>();
+  for (const name of fs.readdirSync(root)) {
+    const match = ROLLBACK_FILE_PATTERN.exec(name);
+    if (!match) continue;
+    const full = path.join(root, name);
+    if (!rollbackRegularFile(full)) {
+      throw new PlatformError('RESTORE_BACKUP_INVALID', '回滚副本包含符号链接或非普通文件');
+    }
+    const group = groups.get(match[1]) || { db: '', key: null, sidecars: {} };
+    if (match[2] === 'subdeck.db') group.db = full;
+    else if (match[2] === 'secret.key') group.key = full;
+    else if (match[2].startsWith('subdeck.db-')) {
+      const suffix = match[2].slice(
+        'subdeck.db'.length,
+      ) as (typeof ROLLBACK_SIDECAR_SUFFIXES)[number];
+      if ((ROLLBACK_SIDECAR_SUFFIXES as readonly string[]).includes(suffix)) {
+        group.sidecars[suffix] = full;
+      }
+    }
+    groups.set(match[1], group);
+  }
+  return groups;
+}
+
+export function selectRollbackGroup(
+  groups: Map<string, RollbackGroup>,
+  stamp: string,
+): [string, RollbackGroup] {
+  const requested = String(stamp || '');
+  const stamps = [...groups.entries()].filter(([key, value]) =>
+    Boolean(value.db && (!requested || key === requested)),
+  );
+  if (!stamps.length) {
+    throw new PlatformError('RESTORE_BACKUP_MISSING', '未找到可用的回滚副本');
+  }
+  if (stamps.length > 1) {
+    throw new PlatformError(
+      'RESTORE_ROLLBACK_AMBIGUOUS',
+      '存在多个回滚副本，请使用 --rollback-stamp 指定',
+    );
+  }
+  return stamps[0];
+}
+
+export function sameRowCounts(
+  left: Record<string, number>,
+  right: Record<string, number>,
+): boolean {
+  const leftKeys = Object.keys(left).sort();
+  const rightKeys = Object.keys(right).sort();
+  if (leftKeys.length !== rightKeys.length) return false;
+  if (leftKeys.some((key, index) => key !== rightKeys[index])) return false;
+  return leftKeys.every((key) => left[key] === right[key]);
+}
+
+function inspectDatabaseBundle(db: PlatformDatabase, keyPath: string | null): RecoveryValidation {
+  const integrity = integrityReport(db);
+  if (integrity.integrity !== 'ok') {
+    throw new PlatformError('RESTORE_INTEGRITY_FAILED', '回滚副本 integrity_check 未通过');
+  }
+  if (integrity.foreign_keys !== 'ok') {
+    throw new PlatformError('RESTORE_FOREIGN_KEY_CONFLICT', '回滚副本存在外键约束冲突，拒绝恢复');
+  }
+  if (keyPath) {
+    const state = inspectSecretKeyFile(keyPath);
+    if (!state.present || !state.valid) {
+      throw new PlatformError('SECRET_KEY_INVALID', '回滚副本 secret.key 长度异常，拒绝恢复');
+    }
+    assertKeyBufferMatchesDatabase(db, state.key);
+  } else if (collectCiphertextSamples(db).length) {
+    throw new PlatformError(
+      'SECRET_KEY_MISSING',
+      '回滚副本不含 secret.key 但数据库存在密文，拒绝恢复',
+    );
+  }
+  return { keyPresent: Boolean(keyPath), rowCounts: tableCounts(db) };
+}
+
+/** 把 DB 与 -wal/-shm/-journal 一起复制到 0700 临时目录后再打开校验（含 WAL 已提交行）。 */
+export function validateRollbackBundle(
+  selected: RollbackGroup,
+  busyTimeoutMs: number,
+): RecoveryValidation {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-rollback-check-'));
+  let db: PlatformDatabase | null = null;
+  try {
+    fs.chmodSync(tempDir, 0o700);
+    const tempDb = path.join(tempDir, 'subdeck.db');
+    fs.copyFileSync(selected.db, tempDb, fs.constants.COPYFILE_EXCL);
+    fs.chmodSync(tempDb, 0o600);
+    for (const suffix of ROLLBACK_SIDECAR_SUFFIXES) {
+      const source = selected.sidecars[suffix];
+      if (!source) continue;
+      const target = `${tempDb}${suffix}`;
+      fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
+      fs.chmodSync(target, 0o600);
+    }
+    db = openPlatformDatabase(tempDb, { busyTimeoutMs, applyMode: false }).db;
+    db.exec('PRAGMA query_only = ON');
+    return inspectDatabaseBundle(db, selected.key);
+  } catch (err) {
+    if (err instanceof PlatformError) throw err;
+    throw new PlatformError('RESTORE_INTEGRITY_FAILED', '回滚副本无法读取或已损坏');
+  } finally {
+    try {
+      db?.close();
+    } catch {
+      /* ignore */
+    }
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+function copyRegularSnapshotFile(source: string, target: string): boolean {
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(source);
+  } catch {
+    return false;
+  }
+  if (stat.isSymbolicLink() || !stat.isFile()) return false;
+  fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL);
+  fs.chmodSync(target, 0o600);
+  return true;
+}
+
+export function copyTargetValidationSnapshot(targetDir: string, tempDir: string): string {
+  const sourceDb = path.join(targetDir, 'subdeck.db');
+  let sourceStat: fs.Stats;
+  try {
+    sourceStat = fs.lstatSync(sourceDb);
+  } catch {
+    throw new PlatformError('RESTORE_INTEGRITY_FAILED', '恢复后数据库缺失');
+  }
+  if (sourceStat.isSymbolicLink() || !sourceStat.isFile()) {
+    throw new PlatformError('RESTORE_TARGET_INVALID', '恢复后数据库不是普通文件');
+  }
+  const tempDb = path.join(tempDir, 'subdeck.db');
+  fs.copyFileSync(sourceDb, tempDb, fs.constants.COPYFILE_EXCL);
+  fs.chmodSync(tempDb, 0o600);
+  for (const suffix of ROLLBACK_SIDECAR_SUFFIXES) {
+    copyRegularSnapshotFile(`${sourceDb}${suffix}`, `${tempDb}${suffix}`);
+  }
+  return tempDb;
 }
 
 export { listTables, tableCounts, integrityReport, writePrivate, assertRegularFile };

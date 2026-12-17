@@ -151,33 +151,32 @@ export interface HostExpiryInfo {
   title: string;
 }
 
-function utcDay(date: Date): number {
-  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
-}
-
-/** 到期状态：按站点本地日期计算自然日差。 */
-export function hostExpiryInfo(value: string | null | undefined, now = new Date()): HostExpiryInfo {
+/** 到期天数：按站点本地日期自然日差（与后端同口径）；非法/空返回 null。 */
+export function hostExpiryDays(
+  value: string | null | undefined,
+  now: Date = new Date(),
+): number | null {
   const match = value?.match(EXPIRY_PATTERN);
-  if (!match) {
-    return {
-      hasValue: false,
-      raw: value ?? null,
-      dateText: '—',
-      statusText: '',
-      tone: 'soft',
-      days: null,
-      title: '到期 —',
-    };
-  }
+  if (!match) return null;
   const year = Number(match[1]);
   const month = Number(match[2]);
   const day = Number(match[3]);
   const expiry = new Date(Date.UTC(year, month - 1, day));
-  const valid =
-    expiry.getUTCFullYear() === year &&
-    expiry.getUTCMonth() === month - 1 &&
-    expiry.getUTCDate() === day;
-  if (!valid) {
+  if (
+    expiry.getUTCFullYear() !== year ||
+    expiry.getUTCMonth() !== month - 1 ||
+    expiry.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((expiry.getTime() - today) / 86_400_000);
+}
+
+/** 到期状态：按站点本地日期计算自然日差。 */
+export function hostExpiryInfo(value: string | null | undefined, now = new Date()): HostExpiryInfo {
+  const days = hostExpiryDays(value, now);
+  if (days === null) {
     return {
       hasValue: false,
       raw: value ?? null,
@@ -188,8 +187,7 @@ export function hostExpiryInfo(value: string | null | undefined, now = new Date(
       title: '到期 —',
     };
   }
-  const days = Math.round((Date.UTC(year, month - 1, day) - utcDay(now)) / 86_400_000);
-  const statusText = days > 0 ? `剩 ${days} 天` : days === 0 ? '今天到期' : '已过期';
+  const statusText = days > 0 ? `剩 ${days} 天` : days === 0 ? '今天到期' : '过期';
   const tone = days > 0 ? 'soft' : days === 0 ? 'warn' : 'danger';
   return {
     hasValue: true,

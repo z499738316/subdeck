@@ -68,11 +68,16 @@ export function isGitRepo(cwd: string): boolean {
   return result.ok && result.stdout.trim() === 'true';
 }
 
-// base 解析顺序：GATE_BASE_REF -> merge-base HEAD origin/main -> HEAD。
-export function resolveBase(cwd: string): BaseResult {
+// base 解析唯一实现，顺序：GATE_BASE_REF -> merge-base HEAD origin/main -> HEAD。
+// - env 可注入，便于单测；gate 运行时传 process.env，与 legacy resolveGateBase 结论一致。
+// - 非 git / 无效 ref / HEAD 不可解析均 fail closed（返回 { ok: false }）。
+// - 拒绝以 '-' 开头的 ref，防止 git 选项注入；git 参数一律数组传入。
+// - 错误只回显 ref 本身，不包含其他环境变量值。
+export function resolveBase(cwd: string, env: NodeJS.ProcessEnv = process.env): BaseResult {
   if (!isGitRepo(cwd)) return { ok: false, error: `${cwd} 不是 git 仓库` };
-  const envRef = String(process.env.GATE_BASE_REF || '').trim();
+  const envRef = String(env.GATE_BASE_REF || '').trim();
   if (envRef) {
+    if (envRef.startsWith('-')) return { ok: false, error: `GATE_BASE_REF 无效：${envRef}` };
     const verify = runGit(cwd, ['rev-parse', '--verify', `${envRef}^{commit}`]);
     if (!verify.ok) return { ok: false, error: `GATE_BASE_REF 无效：${envRef}` };
     return { ok: true, base: verify.stdout.trim(), source: 'GATE_BASE_REF' };

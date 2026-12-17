@@ -66,7 +66,13 @@ interface ValidationResult {
 
 export type WindowValidator = (
   input: unknown,
-  context: { monitorIds: Set<number>; groups: Set<string>; nowMs: number; partial: boolean },
+  context: {
+    monitorIds: Set<number>;
+    groups: Set<string>;
+    nowMs: number;
+    partial: boolean;
+    allowEmptyMonitors?: boolean;
+  },
 ) => ValidationResult;
 
 export interface MaintenanceWindowInput {
@@ -159,7 +165,7 @@ function currentIds(state: MaintenanceServiceState): Set<number> {
 function validateInput(
   state: MaintenanceServiceState,
   input: unknown,
-  { partial }: { partial: boolean },
+  { partial, allowEmptyMonitors = false }: { partial: boolean; allowEmptyMonitors?: boolean },
 ): ValidationResult {
   const context = scopeContext(state);
   // 编辑时未提交 scopeType 但提交了范围明细时，用既有范围类型校验。
@@ -167,6 +173,7 @@ function validateInput(
     ...context,
     nowMs: nowMsOf(state),
     partial,
+    allowEmptyMonitors,
   });
 }
 
@@ -217,6 +224,36 @@ function mergedInput(
   };
 }
 
+function editScopeInput(
+  current: MaintenanceWindow,
+  input: MaintenanceWindowInput,
+  monitorIds: Set<number>,
+): { input: MaintenanceWindowInput; allowEmptyMonitors: boolean } {
+  const merged = mergedInput(current, input);
+  if (merged.scopeType !== 'monitors') return { input: merged, allowEmptyMonitors: false };
+  const storedIds = current.scopeType === 'monitors' ? current.scopeMonitorIds.map(Number) : [];
+  const deletedStored = new Set(storedIds.filter((id) => !monitorIds.has(id)));
+  const hasStoredExisting = storedIds.some((id) => monitorIds.has(id));
+  const submitted = input.scopeMonitorIds === undefined ? storedIds : input.scopeMonitorIds;
+  if (!Array.isArray(submitted)) return { input: merged, allowEmptyMonitors: false };
+  const cleaned: unknown[] = [];
+  for (const item of submitted) {
+    if (Number.isInteger(item) && Number(item) >= 1) {
+      const id = Number(item);
+      if (monitorIds.has(id)) cleaned.push(id);
+      else if (!deletedStored.has(id)) cleaned.push(id);
+      continue;
+    }
+    cleaned.push(item);
+  }
+  const allowEmptyMonitors =
+    current.scopeType === 'monitors' && !hasStoredExisting && cleaned.length === 0;
+  return {
+    input: { ...merged, scopeMonitorIds: cleaned },
+    allowEmptyMonitors,
+  };
+}
+
 function updateWindowById(
   state: MaintenanceServiceState,
   id: unknown,
@@ -230,8 +267,12 @@ function updateWindowById(
   ) {
     throw conflict('维护窗口已结束，不能编辑');
   }
-  const merged = mergedInput(current, input);
-  const { value, errors } = validateInput(state, merged, { partial: false });
+  const context = scopeContext(state);
+  const prepared = editScopeInput(current, input, context.monitorIds);
+  const { value, errors } = validateInput(state, prepared.input, {
+    partial: false,
+    allowEmptyMonitors: prepared.allowEmptyMonitors,
+  });
   if (errors.length) throw validationError(errors);
   updateWindow(state.db, id, {
     title: value.title,

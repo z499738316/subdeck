@@ -83,33 +83,8 @@ function seedOldSchema(t: TestContext) {
   return { dataDir, oldTables, resourcesColumns, aggregatesColumns };
 }
 
-test('004 只新增表/索引：旧表/旧数据不变，重复执行幂等', (t) => {
-  const { dataDir, oldTables, resourcesColumns, aggregatesColumns } = seedOldSchema(t);
-  const upgraded = initDb({ dataDir });
-  assert.deepEqual(
-    upgraded.applied.map((item) => item.version),
-    ['004', '005', '006', '007', '008'],
-  );
-  assert.deepEqual(
-    tableNames(upgraded.db).filter(
-      (name: string) =>
-        ![
-          'pat_tokens',
-          'subscription_node_stats',
-          'subscription_node_stats_state',
-          ...NEW_006_TABLES,
-          'ai_request_samples',
-        ].includes(name),
-    ),
-    oldTables,
-  );
-  assert.deepEqual(tableColumns(upgraded.db, 'resources'), resourcesColumns);
-  assert.deepEqual(tableColumns(upgraded.db, 'aggregates'), aggregatesColumns);
-  const probeSql = "SELECT value FROM settings WHERE key = 'pat_migration_probe'";
-  const probe = upgraded.db.prepare(probeSql).get();
-  assert.ok(probe, '缺少 pat_migration_probe 设置行');
-  assert.equal(probe.value, 'keep-me');
-  assert.deepEqual(tableColumns(upgraded.db, 'pat_tokens'), [
+function assertPatTokensSchema(db: PlatformDatabase) {
+  assert.deepEqual(tableColumns(db, 'pat_tokens'), [
     'id',
     'name',
     'permission',
@@ -119,7 +94,7 @@ test('004 只新增表/索引：旧表/旧数据不变，重复执行幂等', (t
     'last_used_at',
     'revoked_at',
   ]);
-  const indexes = upgraded.db
+  const indexes = db
     .prepare('PRAGMA index_list("pat_tokens")')
     .all()
     .map((row) => String(row.name))
@@ -131,15 +106,45 @@ test('004 只新增表/索引：旧表/旧数据不变，重复执行幂等', (t
     'uq_pat_tokens_token_hash',
   ]);
   for (const forbidden of ['token', 'token_prefix', 'token_hint', 'last4', 'key_cipher']) {
-    assert.equal(tableColumns(upgraded.db, 'pat_tokens').includes(forbidden), false);
+    assert.equal(tableColumns(db, 'pat_tokens').includes(forbidden), false);
   }
+}
+
+test('004 只新增表/索引：旧表/旧数据不变，重复执行幂等', (t) => {
+  const { dataDir, oldTables, resourcesColumns, aggregatesColumns } = seedOldSchema(t);
+  const upgraded = initDb({ dataDir });
+  assert.deepEqual(
+    upgraded.applied.map((item) => item.version),
+    ['004', '005', '006', '007', '008', '009'],
+  );
+  assert.deepEqual(
+    tableNames(upgraded.db).filter(
+      (name: string) =>
+        ![
+          'pat_tokens',
+          'subscription_node_stats',
+          'subscription_node_stats_state',
+          ...NEW_006_TABLES,
+          'ai_request_samples',
+          'mcp_aggregation_versions',
+        ].includes(name),
+    ),
+    oldTables,
+  );
+  assert.deepEqual(tableColumns(upgraded.db, 'resources'), resourcesColumns);
+  assert.deepEqual(tableColumns(upgraded.db, 'aggregates'), aggregatesColumns);
+  const probeSql = "SELECT value FROM settings WHERE key = 'pat_migration_probe'";
+  const probe = upgraded.db.prepare(probeSql).get();
+  assert.ok(probe, '缺少 pat_migration_probe 设置行');
+  assert.equal(probe.value, 'keep-me');
+  assertPatTokensSchema(upgraded.db);
   upgraded.db.close();
 
   const again = initDb({ dataDir });
   assert.deepEqual(again.applied, []);
   assert.deepEqual(
     again.skipped.map((item) => item.version),
-    ['001', '002', '003', '004', '005', '006', '007', '008'],
+    ['001', '002', '003', '004', '005', '006', '007', '008', '009'],
   );
   again.db.close();
 });
@@ -154,7 +159,7 @@ test('旧迁移集面对已迁移库：MIGRATION_FILE_MISSING fail-fast，不改
   );
   const check = initDb({ dataDir });
   assert.equal(check.applied.length, 0);
-  assert.equal(check.skipped.length, 8);
+  assert.equal(check.skipped.length, 9);
   const countRow = check.db
     .prepare("SELECT COUNT(*) AS c FROM schema_migrations WHERE version = '004'")
     .get();

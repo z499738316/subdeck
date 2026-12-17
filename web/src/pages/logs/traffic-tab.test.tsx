@@ -1,22 +1,51 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useLocation, useNavigationType } from 'react-router-dom';
 import { renderWithProviders } from '@/test/utils';
 import { makeTraffic } from './logs-fixtures';
 import { TrafficTab } from './traffic-tab';
 
 const apiMocks = vi.hoisted(() => ({ trafficStats: vi.fn() }));
+const toastMocks = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+  warn: vi.fn(),
+  info: vi.fn(),
+}));
 
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
+vi.mock('@/lib/toast', () => ({ toast: toastMocks }));
+
+function LocationProbe() {
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  return (
+    <div>
+      <output data-testid="location">{location.search}</output>
+      <output data-testid="nav-type">{navigationType}</output>
+    </div>
+  );
+}
+
+function renderTab(route: string) {
+  return renderWithProviders(
+    <>
+      <LocationProbe />
+      <TrafficTab />
+    </>,
+    { route },
+  );
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  apiMocks.trafficStats.mockImplementation((params: { range?: string } = {}) =>
+    Promise.resolve(makeTraffic({ range: params.range ?? '24h' })),
+  );
+});
 
 describe('流量统计 tab', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    apiMocks.trafficStats.mockImplementation((params: { range?: string } = {}) =>
-      Promise.resolve(makeTraffic({ range: params.range ?? '24h' })),
-    );
-  });
-
   it('展示文字摘要、图表数据表与热门目标', async () => {
     const user = userEvent.setup();
     renderWithProviders(<TrafficTab />, { route: '/logs?range=7d' });
@@ -67,5 +96,44 @@ describe('流量统计 tab', () => {
     await user.click(screen.getByRole('button', { name: /重试/ }));
     await waitFor(() => expect(apiMocks.trafficStats).toHaveBeenCalledTimes(2));
     expect(await screen.findByText('请求总数')).toBeInTheDocument();
+  });
+});
+
+describe('F12 流量范围规范化', () => {
+  it('直接带不支持的 range：以 24h 请求、replace 清理并保留其他参数', async () => {
+    renderTab('/logs?tab=traffic&range=90d&page=3&q=x&sampleRange=6h');
+
+    await waitFor(() =>
+      expect(toastMocks.info).toHaveBeenCalledWith(
+        '该页签不支持原时间范围',
+        '使用默认范围：24 小时',
+      ),
+    );
+    await waitFor(() =>
+      expect(apiMocks.trafficStats).toHaveBeenCalledWith(expect.objectContaining({ range: '24h' })),
+    );
+    expect(apiMocks.trafficStats).not.toHaveBeenCalledWith(
+      expect.objectContaining({ range: '90d' }),
+    );
+    expect(screen.getByRole('button', { name: '24 小时' })).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => {
+      const search = screen.getByTestId('location').textContent || '';
+      expect(search).not.toContain('range=');
+      expect(search).not.toContain('page=');
+      expect(search).toContain('q=x');
+      expect(search).toContain('sampleRange=6h');
+    });
+    expect(screen.getByTestId('nav-type').textContent).toBe('REPLACE');
+    expect(toastMocks.info).toHaveBeenCalledTimes(1);
+  });
+
+  it('合法显式 range 保留原值且不提示', async () => {
+    renderTab('/logs?tab=traffic&range=7d&page=3&q=x');
+
+    await waitFor(() => expect(apiMocks.trafficStats).toHaveBeenCalledWith({ range: '7d' }));
+    expect(screen.getByTestId('location').textContent).toContain('range=7d');
+    expect(screen.getByTestId('location').textContent).toContain('page=3');
+    expect(screen.getByRole('button', { name: '7 天' })).toHaveAttribute('aria-pressed', 'true');
+    expect(toastMocks.info).not.toHaveBeenCalled();
   });
 });

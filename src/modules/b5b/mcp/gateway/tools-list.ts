@@ -8,7 +8,7 @@ import {
   MCP_PROTOCOL_VERSION,
   MCP_SERVER_VERSION,
 } from '../constants.js';
-import { pageTools, parseToolScope, toolScopeAllows } from './rpc.js';
+import { pageTools, parseToolScope, rpcError, toolScopeAllows } from './rpc.js';
 import type { AdminService } from '../admin-service.js';
 import type { McpToolEntry } from '../cache.js';
 import type { GatewayRequestContext } from './handler.js';
@@ -92,10 +92,17 @@ async function listBuiltinTools(admin: AdminService, ctx: GatewayRequestContext)
   return paginate(tools, ctx.params?.cursor);
 }
 
-async function listResourceTools(admin: AdminService, ctx: GatewayRequestContext) {
+async function listResourceTools(
+  admin: AdminService,
+  ctx: GatewayRequestContext,
+): Promise<PaginateResult> {
   const cache = await admin.cache.ensureResourceTools(ctx.endpoint.id, {
     force: Boolean(ctx.forceRefresh),
+    signal: ctx.signal || null,
   });
+  if (ctx.signal?.aborted) {
+    return { error: rpcError(-32000, 'Request cancelled', 'cancelled') };
+  }
   const prefs = resourceToolPrefs(admin, ctx.endpoint.id);
   const scope = parseToolScope(ctx.token);
   const tools: McpToolDescriptor[] = [];
@@ -129,7 +136,10 @@ export async function mapWithConcurrency<T, R>(
   return results;
 }
 
-async function listAggregationTools(admin: AdminService, ctx: GatewayRequestContext) {
+async function listAggregationTools(
+  admin: AdminService,
+  ctx: GatewayRequestContext,
+): Promise<PaginateResult> {
   const aggregationId = ctx.endpoint.id;
   const members = admin.repo
     .listMemberRows(aggregationId)
@@ -147,7 +157,9 @@ async function listAggregationTools(admin: AdminService, ctx: GatewayRequestCont
     async (member) => {
       const cache = await admin.cache.ensureMemberTools(aggregationId, member.id, {
         force: Boolean(ctx.forceRefresh),
+        signal: ctx.signal || null,
       });
+      if (ctx.signal?.aborted) throw new Error('aborted');
       const descriptors: McpToolDescriptor[] = [];
       for (const tool of cache?.tools || []) {
         const key = `${member.id}:${tool.name}`;
@@ -162,6 +174,9 @@ async function listAggregationTools(admin: AdminService, ctx: GatewayRequestCont
       return descriptors;
     },
   );
+  if (ctx.signal?.aborted) {
+    return { error: rpcError(-32000, 'Request cancelled', 'cancelled') };
+  }
   const tools = groups.flat();
   tools.sort((left, right) => left.name.localeCompare(right.name));
   return paginate(tools, ctx.params?.cursor);

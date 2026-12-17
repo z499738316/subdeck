@@ -15,9 +15,10 @@ import {
   type AiTypeCount,
   type ClusterKeyStatus,
 } from '@/lib/ai-cluster';
-import { aiModelRows, endpointUnionOfAi } from '@/lib/ai-models';
+import { aiModelRows } from '@/lib/ai-models';
 import { CheckCircle2, Cpu, Layers, Network } from 'lucide-react';
 import type { StatItem } from '@/components/common/page-toolbar';
+import type { ResourceListStats } from '../list/resource-counts';
 import { updatedText } from '../list/resource-stats';
 
 /** Key 状态 Badge 的语义 tone：已配置 success / 未配置 warn / 无需鉴权 neutral。 */
@@ -182,35 +183,51 @@ export function clusterTotals(resources: readonly ResourceSummary[]): ClusterTot
   return { clusters, models, mappings };
 }
 
-/** AI 模型页统计卡（02-ui §5.3）：模型资源/模型行/端点/已启用；未就绪显示 —。 */
+/** AI 模型页统计卡（02-ui §5.3）：取服务端 meta.stats；缺失/加载/失败显示 —。 */
 export function aiClusterStatItems(
-  resources: readonly ResourceSummary[],
+  stats: ResourceListStats | null,
   state: 'ready' | 'loading' | 'error',
 ): StatItem[] {
-  let clusters = 0;
-  let models = 0;
-  let endpoints = 0;
-  let enabled = 0;
-  for (const resource of resources) {
-    if (resource.kind !== 'ai_model') continue;
-    clusters += 1;
-    models += clusterModelStats(resource.ai).modelCount;
-    endpoints += endpointUnionOfAi(resource.ai).length;
-    if (resource.enabled) enabled += 1;
-  }
-  const value = (count: number) => (state === 'ready' ? count : '—');
-  const hint = state === 'ready' ? undefined : state === 'loading' ? '加载中' : '资源不可用';
+  const unavailable = state === 'loading' || state === 'error';
+  const fallbackHint =
+    state === 'loading' ? '加载中' : state === 'error' ? '资源不可用' : '统计不可用';
+  const numberValue = (value: number | undefined): number | string =>
+    !unavailable && typeof value === 'number' && Number.isFinite(value) ? value : '—';
+  const hintFor = (value: number | undefined): string | undefined =>
+    !unavailable && typeof value === 'number' && Number.isFinite(value) ? undefined : fallbackHint;
+  const aiEnabled = stats?.aiEnabled as Record<string, number | undefined> | undefined;
+  const kinds = stats?.kinds as Record<string, number | undefined> | undefined;
+  const clusters = aiEnabled?.all ?? kinds?.ai_model;
+  const enabled = aiEnabled?.on;
   return [
-    { key: 'ai-clusters', label: '模型资源', icon: Cpu, value: value(clusters), hint },
-    { key: 'ai-models', label: '模型行', icon: Layers, value: value(models), hint },
-    { key: 'ai-endpoints', label: '端点', icon: Network, value: value(endpoints), hint },
+    {
+      key: 'ai-clusters',
+      label: '模型资源',
+      icon: Cpu,
+      value: numberValue(clusters),
+      hint: hintFor(clusters),
+    },
+    {
+      key: 'ai-models',
+      label: '模型行',
+      icon: Layers,
+      value: numberValue(stats?.aiModels),
+      hint: hintFor(stats?.aiModels),
+    },
+    {
+      key: 'ai-endpoints',
+      label: '端点',
+      icon: Network,
+      value: numberValue(stats?.aiEndpoints),
+      hint: hintFor(stats?.aiEndpoints),
+    },
     {
       key: 'ai-enabled',
       label: '启用',
       icon: CheckCircle2,
       tone: 'success',
-      value: value(enabled),
-      hint,
+      value: numberValue(enabled),
+      hint: hintFor(enabled),
     },
   ];
 }

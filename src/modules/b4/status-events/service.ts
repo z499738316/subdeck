@@ -114,6 +114,7 @@ function scopeContext(state: StatusEventState): {
   monitorIds: Set<number>;
   groups: Set<string>;
   partial?: boolean;
+  allowEmptyMonitors?: boolean;
 } {
   const ids = state.db
     .prepare('SELECT id FROM service_monitors')
@@ -125,6 +126,10 @@ function scopeContext(state: StatusEventState): {
       .all() as { group_name: string }[]
   ).map((row) => row.group_name);
   return { monitorIds: new Set(ids), groups: new Set(groups) };
+}
+
+function visibleMonitorRows(state: StatusEventState) {
+  return state.db.prepare('SELECT id, group_name FROM service_monitors').all();
 }
 
 function updatesOf(state: StatusEventState, eventId: unknown) {
@@ -147,13 +152,7 @@ function viewOf(state: StatusEventState, event: StatusEvent, visibleRows: unknow
     scopeType: event.scopeType,
     scopeMonitorIds: event.scopeMonitorIds,
     scopeGroup: event.scopeGroup,
-    scopeLabel: visibleRows
-      ? eventScopeLabel(event, visibleRows)
-      : event.scopeType === 'all'
-        ? '全部服务'
-        : event.scopeType === 'group'
-          ? `分组「${event.scopeGroup}」`
-          : `${event.scopeMonitorIds.length} 个服务`,
+    scopeLabel: eventScopeLabel(event, visibleRows || visibleMonitorRows(state)),
     createdAt: event.createdAt,
     updatedAt: event.updatedAt,
     resolvedAt: event.resolvedAt,
@@ -201,17 +200,48 @@ function requireOpenEvent(state: StatusEventState, id: unknown): StatusEvent {
   return event;
 }
 
+function editScopeInput(
+  current: StatusEvent,
+  input: EventInput,
+  monitorIds: Set<number>,
+): { merged: EventInput; allowEmptyMonitors: boolean } {
+  const merged: EventInput = {
+    title: input.title === undefined ? current.title : input.title,
+    scopeType: input.scopeType === undefined ? current.scopeType : input.scopeType,
+    scopeMonitorIds:
+      input.scopeMonitorIds === undefined ? current.scopeMonitorIds : input.scopeMonitorIds,
+    scopeGroup: input.scopeGroup === undefined ? current.scopeGroup : input.scopeGroup,
+  };
+  if (merged.scopeType !== 'monitors') return { merged, allowEmptyMonitors: false };
+  const storedIds = current.scopeType === 'monitors' ? current.scopeMonitorIds.map(Number) : [];
+  const deletedStored = new Set(storedIds.filter((id) => !monitorIds.has(id)));
+  const hasStoredExisting = storedIds.some((id) => monitorIds.has(id));
+  const submitted = input.scopeMonitorIds === undefined ? storedIds : input.scopeMonitorIds;
+  if (!Array.isArray(submitted)) return { merged, allowEmptyMonitors: false };
+  const cleaned: unknown[] = [];
+  for (const item of submitted) {
+    if (Number.isInteger(item) && Number(item) >= 1) {
+      const id = Number(item);
+      if (monitorIds.has(id)) cleaned.push(id);
+      else if (!deletedStored.has(id)) cleaned.push(id);
+      continue;
+    }
+    cleaned.push(item);
+  }
+  const allowEmptyMonitors =
+    current.scopeType === 'monitors' && !hasStoredExisting && cleaned.length === 0;
+  return { merged: { ...merged, scopeMonitorIds: cleaned }, allowEmptyMonitors };
+}
+
 function updateEvent(state: StatusEventState, id: unknown, input: EventInput) {
   const event = requireOpenEvent(state, id);
   if (event.status === 'resolved') throw conflict('已恢复事件不可编辑');
-  const merged: EventInput = {
-    title: input.title === undefined ? event.title : input.title,
-    scopeType: input.scopeType === undefined ? event.scopeType : input.scopeType,
-    scopeMonitorIds:
-      input.scopeMonitorIds === undefined ? event.scopeMonitorIds : input.scopeMonitorIds,
-    scopeGroup: input.scopeGroup === undefined ? event.scopeGroup : input.scopeGroup,
-  };
-  const { value, errors }: EventValidationResult = validateEventInput(merged, scopeContext(state));
+  const context = scopeContext(state);
+  const prepared = editScopeInput(event, input, context.monitorIds);
+  const { value, errors }: EventValidationResult = validateEventInput(prepared.merged, {
+    ...context,
+    allowEmptyMonitors: prepared.allowEmptyMonitors,
+  });
   if (errors.length) throw validationError(errors);
   const fields = requireEventValue(value);
   updateEventFields(state.db, id, {

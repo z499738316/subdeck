@@ -3,6 +3,7 @@ import { HttpError } from '../../../infra/errors.js';
 import { paginationOf, readPagination } from '../../../modules/b3b/pagination.js';
 import { API_SCHEMAS } from '../contracts/index.js';
 import { SCHEMAS } from '../contracts/b5b-mcp-contracts.js';
+import { denyPatRequest } from './pat-cookie-only.js';
 import {
   EMPTY_BODY,
   EMPTY_QUERY,
@@ -12,10 +13,12 @@ import {
   audit,
   paramsId,
   publicInfoFor,
+  queryText,
   sendCreated,
   sendData,
   sendList,
   sendNoContent,
+  textIncludes,
 } from './b5b-mcp-route-utils.js';
 
 const S = SCHEMAS;
@@ -141,7 +144,12 @@ function slice(items: unknown[], query: unknown) {
   };
 }
 
-async function handleGetTools(context: RouteContext, request: RouteRequest, reply: RouteReply) {
+export async function handleGetTools(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
+  await denyPatRequest(context, request);
   const info = publicInfoFor(context, request);
   const admin = context.b5b.admin;
   const config = admin.builtinConfig.getMcpToolConfigForClient();
@@ -156,7 +164,12 @@ async function handleGetTools(context: RouteContext, request: RouteRequest, repl
   });
 }
 
-async function handleUpdateTools(context: RouteContext, request: RouteRequest, reply: RouteReply) {
+export async function handleUpdateTools(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
+  await denyPatRequest(context, request);
   const admin = context.b5b.admin;
   const result = admin.builtinConfig.updateMcpToolPrefs(request.body || {});
   result.listChangedSent = context.b5b.gateway.broadcastToolsChanged('resource', 0) > 0;
@@ -176,7 +189,12 @@ async function handleUpdateTools(context: RouteContext, request: RouteRequest, r
   return sendData(reply, result);
 }
 
-async function handleResetTools(context: RouteContext, request: RouteRequest, reply: RouteReply) {
+export async function handleResetTools(
+  context: RouteContext,
+  request: RouteRequest,
+  reply: RouteReply,
+) {
+  await denyPatRequest(context, request);
   const admin = context.b5b.admin;
   const result = admin.builtinConfig.resetMcpToolPrefs();
   result.listChangedSent = context.b5b.gateway.broadcastToolsChanged('resource', 0) > 0;
@@ -198,7 +216,10 @@ async function handleListProfiles(context: RouteContext, request: RouteRequest, 
 
 async function handleListTokens(context: RouteContext, request: RouteRequest, reply: RouteReply) {
   const admin = context.b5b.admin;
-  const items = admin.tokens.list({ endpointType: 'resource', endpointId: 0 });
+  const needle = queryText(request.query);
+  const items = admin.tokens
+    .list({ endpointType: 'resource', endpointId: 0 })
+    .filter((item) => !needle || textIncludes((item as { name?: unknown }).name, needle));
   const page = slice(items, request.query);
   return sendList(reply, page.page, page.pagination, {
     summary: admin.tokens.summaryFor({ endpointType: 'resource', endpointId: 0 }),

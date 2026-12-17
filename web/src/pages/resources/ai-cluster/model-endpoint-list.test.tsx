@@ -61,6 +61,7 @@ function formValues(models: AiModelRowValues[] = [row()], modelType = 'chat'): A
     baseUrl: 'https://api.example.com',
     models,
     auth: 'auto',
+    thinkingPolicy: 'auto',
   };
 }
 

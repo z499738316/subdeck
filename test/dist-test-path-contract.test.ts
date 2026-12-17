@@ -39,27 +39,27 @@ function assertMigratedGroups(names: string[], migrated: string[]): void {
     names.filter((name) => name.startsWith(prefix) && name.endsWith('.test.ts'));
   if (!PUBLIC_TREE) {
     const migratedGroups: Array<[string, number]> = [
-      ['c', 7],
-      ['d', 8],
-      ['e', 2],
-      ['f', 124],
+      ['c', 8],
+      ['d', 9],
+      ['e', 3],
+      ['f', 133],
       ['g', 2],
       ['h', 2],
-      ['l', 8],
-      ['m', 20],
-      ['n', 5],
-      ['o', 6],
-      ['p', 18],
-      ['r', 6],
-      ['s', 22],
-      ['t', 7],
-      ['u', 1],
+      ['l', 10],
+      ['m', 29],
+      ['n', 14],
+      ['o', 7],
+      ['p', 24],
+      ['r', 12],
+      ['s', 29],
+      ['t', 8],
+      ['u', 2],
       ['v', 12],
-      ['w', 2],
+      ['w', 11],
     ];
     for (const [prefix, count] of migratedGroups)
       assert.equal(migratedByPrefix(prefix).length, count, `批次 8h ${prefix}* ${count}`);
-    assert.equal(migrated.length, 323, '批次 8a–8h 迁移后 .test.ts 总数');
+    assert.equal(migrated.length, 412, '新增后 .test.ts 总数');
   }
   const dual = names.filter(
     (name) => name.endsWith('.test.ts') && names.includes(name.replace(/\.ts$/, '.js')),
@@ -176,7 +176,7 @@ test('npm test 构建前置：runner 先 build:backend，构建失败不启动�
   assert.ok(fs.existsSync(path.join(testDir, 'ai-assistant-mcp-doc.test.ts')));
   // 批次 8b：33 个 `test/b*.test.ts`（含 b3c/b4/b6a/b7/backend/background/backup）全部存在。
   const migratedB = names.filter((name) => /^b/.test(name) && name.endsWith('.test.ts'));
-  assert.equal(migratedB.length, 33, '批次 8b 应有 33 个 b* .test.ts');
+  assert.equal(migratedB.length, 43, '批次 8b、B 批 2/3、C2 与 W2 新增应有 42 个 b* .test.ts');
   // 批次 8c–8h：c/d/e/f/g/h/l/m/n/o/p/r/s/t/u/v/w 全部存在（8i 另迁 helpers/fixtures）。
   assertMigratedGroups(names, migrated);
 });
@@ -205,13 +205,13 @@ test('子进程与运行期读取：测试不 spawn 源码 server/DB CLI，迁�
     });
   }
   assert.deepEqual(offenders, [], offenders.join('\n'));
-  if (!PUBLIC_TREE) assert.equal(files.filter((f) => f.endsWith('.ts')).length, 370);
+  if (!PUBLIC_TREE) assert.equal(files.filter((f) => f.endsWith('.ts')).length, 461);
   assert.deepEqual(
     files.filter((file) => /\.(js|mjs)$/.test(file)),
     [],
     'test/** 不得残留 .js/.mjs',
   );
-  assert.equal(files.filter((file) => /[/\\]helpers[/\\][^/\\]+\.ts$/.test(file)).length, 43);
+  assert.equal(files.filter((file) => /[/\\]helpers[/\\][^/\\]+\.ts$/.test(file)).length, 44);
   assert.equal(files.filter((file) => /[/\\]fixtures[/\\].*\.ts$/.test(file)).length, 4);
 
   const runtimeReads = [];

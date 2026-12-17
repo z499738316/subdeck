@@ -222,6 +222,7 @@ export function serializeAggregation(
     expiredTokenCount: tokens.expired,
     revokedTokenCount: tokens.revoked,
     members,
+    revision: Number(row.revision) || 1,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

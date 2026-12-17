@@ -12,6 +12,8 @@ import {
   extensionForRuleFormat,
   filenameForResource,
   languageForResource,
+  opmlFilenameForResource,
+  sanitizeFilenameBase,
 } from './editor-utils';
 import { runDurationMs, runProgress, runScopeLabel, runStatusLabel } from './tvbox/types';
 import { rateLimitLabel, statusTone, summaryStats } from './book-source/types';
@@ -95,7 +97,13 @@ describe('编辑器工具', () => {
   });
 
   it('下载文件名用 slug/名称 + 格式后缀，不读公开路径', () => {
-    expect(filenameForResource(detail({ kind: 'opml' }))).toBe('demo.xml');
+    expect(filenameForResource(detail({ kind: 'opml' }))).toBe('demo.opml');
+    expect(filenameForResource(detail({ kind: 'opml', slug: '', name: '我的清单' }))).toBe(
+      '我的清单.opml',
+    );
+    expect(filenameForResource(detail({ kind: 'opml', slug: '', name: '' }))).toBe(
+      'subscriptions.opml',
+    );
     expect(filenameForResource(detail({ kind: 'tvbox_json' }))).toBe('demo.json');
     expect(filenameForResource(detail({ kind: 'legado_book_source' }))).toBe('demo.json');
     expect(filenameForResource(detail({ kind: 'ai_model' }))).toBe('demo.json');
@@ -105,6 +113,15 @@ describe('编辑器工具', () => {
     expect(filenameForResource(detail({ slug: '', name: '未命名资源', kind: 'raw' }))).toBe(
       '未命名资源.txt',
     );
+  });
+
+  it('OPML 文件名清洗路径分隔符、控制字符、首尾点号并限长', () => {
+    expect(opmlFilenameForResource({ slug: '../a/b\\c', name: 'x' })).toBe('abc.opml');
+    expect(opmlFilenameForResource({ slug: ' ..hidden.. ', name: '' })).toBe('hidden.opml');
+    expect(opmlFilenameForResource({ slug: 'bad\x01name', name: '' })).toBe('badname.opml');
+    expect(opmlFilenameForResource({ slug: '', name: '清单' })).toBe('清单.opml');
+    expect(opmlFilenameForResource(null)).toBe('subscriptions.opml');
+    expect(sanitizeFilenameBase('a'.repeat(120))).toHaveLength(80);
   });
 
   it('errorMessageOf 兜底', () => {

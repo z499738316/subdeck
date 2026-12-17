@@ -217,6 +217,46 @@ async function loadCsrf(app: TestApp, cookie: string): Promise<CsrfState> {
   return { csrfToken, csrfCookie: match ? `_csrf=${match[1]}` : '' };
 }
 
+function makeB5bRequest(
+  app: TestApp,
+  auth: { cookie: string; csrfToken?: string; csrfCookie?: string },
+) {
+  return async (
+    method: string,
+    url: string,
+    { body, headers = {}, origin = null }: B5bRequestOptions = {},
+  ) => {
+    const payload = body === undefined ? undefined : JSON.stringify(body);
+    const requestHeaders: Record<string, string | string[]> = {};
+    const cookieHeader = [auth.cookie, auth.csrfCookie].filter(Boolean).join('; ');
+    if (cookieHeader) requestHeaders.cookie = cookieHeader;
+    if (payload !== undefined) {
+      requestHeaders['content-type'] = 'application/json';
+      requestHeaders.origin = origin || 'http://localhost';
+      if (auth.csrfToken) requestHeaders['x-csrf-token'] = auth.csrfToken;
+    }
+    Object.assign(requestHeaders, headers);
+    const response = await app.inject({
+      method,
+      url,
+      headers: requestHeaders,
+      ...(payload === undefined ? {} : { payload }),
+    });
+    let json;
+    try {
+      json = response.payload ? JSON.parse(response.payload) : null;
+    } catch {
+      json = null;
+    }
+    return {
+      status: response.statusCode,
+      headers: response.headers,
+      text: response.payload,
+      json,
+    };
+  };
+}
+
 export async function createB5bApp(options: CreateB5bOptions = {}): Promise<B5bContext> {
   const {
     withSecretKey = true,
@@ -226,56 +266,35 @@ export async function createB5bApp(options: CreateB5bOptions = {}): Promise<B5bC
     ...appOptions
   } = options;
   const dir = makeTempDir();
-  const key = withSecretKey ? generateSecretKey(path.join(dir, 'secret.key')) : null;
-  const { db } = initDb({ dataDir: dir });
-  const app = (await buildApp({ db, dataDir: dir, fetchImpl, ...appOptions })) as TestApp;
-  const env = { app, db, dir, key };
-  if (seed) await seed(env);
-  let cookie = '';
-  let csrfToken: string;
-  let csrfCookie: string;
-  if (withAdmin) {
-    ({ cookie } = await setupAdmin(app));
-    ({ csrfToken, csrfCookie } = await loadCsrf(app, cookie));
+  const context: CloseableB5b = { dir };
+  try {
+    const key = withSecretKey ? generateSecretKey(path.join(dir, 'secret.key')) : null;
+    const { db } = initDb({ dataDir: dir });
+    context.db = db;
+    const app = (await buildApp({ db, dataDir: dir, fetchImpl, ...appOptions })) as TestApp;
+    context.app = app;
+    const env = { app, db, dir, key };
+    if (seed) await seed(env);
+    const auth: { cookie: string; csrfToken?: string; csrfCookie?: string } = { cookie: '' };
+    if (withAdmin) {
+      ({ cookie: auth.cookie } = await setupAdmin(app));
+      const csrf = await loadCsrf(app, auth.cookie);
+      auth.csrfToken = csrf.csrfToken;
+      auth.csrfCookie = csrf.csrfCookie;
+    }
+    return {
+      ...env,
+      cookie: auth.cookie,
+      async listen(): Promise<string> {
+        const address = await app.listen({ port: 0, host: '127.0.0.1' });
+        return address.replace(/\/+$/, '');
+      },
+      request: makeB5bRequest(app, auth),
+    };
+  } catch (err) {
+    await closeB5b(context);
+    throw err;
   }
-  return {
-    ...env,
-    cookie,
-    async listen(): Promise<string> {
-      const address = await app.listen({ port: 0, host: '127.0.0.1' });
-      return address.replace(/\/+$/, '');
-    },
-    async request(method, url, { body, headers = {}, origin = null }: B5bRequestOptions = {}) {
-      const payload = body === undefined ? undefined : JSON.stringify(body);
-      const requestHeaders: Record<string, string | string[]> = {};
-      const cookieHeader = [cookie, csrfCookie].filter(Boolean).join('; ');
-      if (cookieHeader) requestHeaders.cookie = cookieHeader;
-      if (payload !== undefined) {
-        requestHeaders['content-type'] = 'application/json';
-        requestHeaders.origin = origin || 'http://localhost';
-        if (csrfToken) requestHeaders['x-csrf-token'] = csrfToken;
-      }
-      Object.assign(requestHeaders, headers);
-      const response = await app.inject({
-        method,
-        url,
-        headers: requestHeaders,
-        ...(payload === undefined ? {} : { payload }),
-      });
-      let json;
-      try {
-        json = response.payload ? JSON.parse(response.payload) : null;
-      } catch {
-        json = null;
-      }
-      return {
-        status: response.statusCode,
-        headers: response.headers,
-        text: response.payload,
-        json,
-      };
-    },
-  };
 }
 
 export async function closeB5b(context: CloseableB5b): Promise<void> {

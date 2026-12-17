@@ -67,8 +67,74 @@ export interface ResourceRow extends SqlRow {
 export interface ResourceListQuery {
   kind?: string;
   q?: string;
+  ruleType?: string;
+  enabled?: string;
   limit?: number;
   offset?: number;
+}
+
+export interface ResourceListFiltersInput {
+  kind?: unknown;
+  ruleType?: unknown;
+  enabled?: unknown;
+  model?: unknown;
+  q?: unknown;
+  [key: string]: unknown;
+}
+
+const KINDS_SET = new Set<unknown>([
+  'rules',
+  'tvbox_json',
+  'legado_book_source',
+  'opml',
+  'raw',
+  'ai_model',
+]);
+
+export function assertKind(value: unknown) {
+  if (!KINDS_SET.has(value)) {
+    throw new HttpError(422, '请求参数校验未通过', {
+      code: 'validation_failed',
+      fieldErrors: [{ path: 'body.kind', message: '未知的资源类型' }],
+    });
+  }
+}
+
+function invalidListParam(field: string, message: string): never {
+  throw new HttpError(422, '请求参数校验未通过', {
+    code: 'validation_failed',
+    fieldErrors: [{ path: `query.${field}`, message }],
+  });
+}
+
+const AI_MODEL_FILTER_SET = new Set([
+  'chat',
+  'embedding',
+  'rerank',
+  'tts',
+  'asr',
+  'image',
+  'video',
+  'moderation',
+]);
+
+export function listFiltersOf(query: ResourceListFiltersInput) {
+  const kind = String(query.kind || '').trim();
+  if (kind) assertKind(kind);
+  const ruleType = String(query.ruleType || '').trim();
+  if (ruleType && !['proxy', 'replace', 'toc'].includes(ruleType)) {
+    invalidListParam('ruleType', '未知的规则子类型');
+  }
+  const enabled = String(query.enabled || '').trim();
+  if (enabled && !['all', 'on', 'off'].includes(enabled)) {
+    invalidListParam('enabled', '只能是 all/on/off');
+  }
+  const model = String(query.model || '').trim();
+  if (model && !AI_MODEL_FILTER_SET.has(model)) invalidListParam('model', '未知的模型类型');
+  const q = String(query.q || '')
+    .trim()
+    .slice(0, 100);
+  return { kind, ruleType, enabled: enabled === 'all' ? '' : enabled, model, q };
 }
 
 export interface SlugScope {
@@ -190,6 +256,36 @@ function escapeLike(value: unknown) {
   return String(value).replace(/[\\%_]/g, (char) => `\\${char}`);
 }
 
+/** 资源列表 SQL 过滤（全部参数绑定；q 走 LIKE 转义，大小写不敏感）。 */
+function resourceListWhere(query: ResourceListQuery = {}): {
+  where: string;
+  params: Array<string | number>;
+} {
+  const clauses = ['merged_into IS NULL'];
+  const params: Array<string | number> = [];
+  const kind = String(query.kind || '');
+  if (kind) {
+    clauses.push('kind = ?');
+    params.push(kind);
+  }
+  const ruleType = String(query.ruleType || '');
+  if (ruleType) {
+    clauses.push("COALESCE(NULLIF(rule_type, ''), 'proxy') = ?");
+    params.push(ruleType);
+  }
+  if (query.enabled === 'on') clauses.push('COALESCE(enabled, 0) = 1');
+  else if (query.enabled === 'off') clauses.push('COALESCE(enabled, 0) = 0');
+  const q = String(query.q || '').trim();
+  if (q) {
+    const like = `%${escapeLike(q.toLowerCase())}%`;
+    clauses.push(
+      "(LOWER(name) LIKE ? ESCAPE '\\' OR LOWER(slug) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(description, '')) LIKE ? ESCAPE '\\' OR (kind = 'ai_model' AND (LOWER(COALESCE(ai_base_url, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(ai_model, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(ai_models, '')) LIKE ? ESCAPE '\\')))",
+    );
+    params.push(like, like, like, like, like, like);
+  }
+  return { where: clauses.join(' AND '), params };
+}
+
 export function findResourceRow(db: PlatformDatabase, id: unknown): ResourceRow | null {
   return (
     (db.prepare(`SELECT ${SELECT_LIST} FROM resources WHERE id = ?`).get(Number(id)) as
@@ -199,46 +295,33 @@ export function findResourceRow(db: PlatformDatabase, id: unknown): ResourceRow 
 
 export function listResourceRows(
   db: PlatformDatabase,
-  { kind = '', q = '', limit = 50, offset = 0 }: ResourceListQuery = {},
+  query: ResourceListQuery = {},
 ): ResourceRow[] {
-  const where = ['merged_into IS NULL'];
-  const params = [];
-  if (kind) {
-    where.push('kind = ?');
-    params.push(String(kind));
-  }
-  if (q) {
-    const like = `%${escapeLike(q)}%`;
-    where.push("(name LIKE ? ESCAPE '\\' OR slug LIKE ? ESCAPE '\\')");
-    params.push(like, like);
-  }
+  const { limit = 50, offset = 0 } = query;
+  const { where, params } = resourceListWhere(query);
   return db
     .prepare(
-      `SELECT ${SELECT_LIST} FROM resources WHERE ${where.join(' AND ')}
+      `SELECT ${SELECT_LIST} FROM resources WHERE ${where}
        ORDER BY updated_at DESC, id DESC LIMIT ? OFFSET ?`,
     )
     .all(...params, Number(limit), Number(offset)) as ResourceRow[];
 }
 
-export function countResourceRows(
+export function listAllResourceRowsForFilter(
   db: PlatformDatabase,
-  { kind = '', q = '' }: { kind?: string; q?: string } = {},
-): number {
-  const where = ['merged_into IS NULL'];
-  const params = [];
-  if (kind) {
-    where.push('kind = ?');
-    params.push(String(kind));
-  }
-  if (q) {
-    const like = `%${escapeLike(q)}%`;
-    where.push("(name LIKE ? ESCAPE '\\' OR slug LIKE ? ESCAPE '\\')");
-    params.push(like, like);
-  }
-  return Number(
-    db.prepare(`SELECT COUNT(*) AS n FROM resources WHERE ${where.join(' AND ')}`).get(...params)
-      ?.n,
-  );
+  query: ResourceListQuery = {},
+): ResourceRow[] {
+  const { where, params } = resourceListWhere(query);
+  return db
+    .prepare(
+      `SELECT ${SELECT_LIST} FROM resources WHERE ${where} ORDER BY updated_at DESC, id DESC`,
+    )
+    .all(...params) as ResourceRow[];
+}
+
+export function countResourceRows(db: PlatformDatabase, query: ResourceListQuery = {}): number {
+  const { where, params } = resourceListWhere(query);
+  return Number(db.prepare(`SELECT COUNT(*) AS n FROM resources WHERE ${where}`).get(...params)?.n);
 }
 
 /** 资源/聚合共享公开命名空间。 */

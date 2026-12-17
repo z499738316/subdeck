@@ -20,7 +20,9 @@ function FixedRules() {
       <p className="text-label font-semibold text-text">固定限制</p>
       <ul className="mt-1 flex list-disc flex-col gap-1 pl-4 text-meta text-muted">
         {FIXED_NOTIFICATION_RULES.map((rule) => (
-          <li key={rule}>{rule}</li>
+          <li key={rule} className="break-words">
+            {rule}
+          </li>
         ))}
       </ul>
     </div>
@@ -41,6 +43,7 @@ function NotifyPolicyActions({ saving }: { saving: boolean }) {
         variant="primary"
         size="lg"
         loading={saving}
+        loadingLabel="保存中…"
         data-testid="action-save-notify-policy"
       >
         保存通知设置
@@ -93,7 +96,7 @@ const POLICY_FIELDS = [
     field: 'dedupe',
     id: 'notify-dedupe',
     label: '去重窗口',
-    hint: '范围 1–60 分钟。订阅阈值另受每订阅 24 小时限制，来源同步失败另受每资源 24 小时限制，AI 聚合批量报错另受每聚合/模型 30 分钟限制。',
+    hint: '范围 1–60 分钟，默认 10 分钟。',
     min: 1,
     max: 60,
     unit: '分钟',

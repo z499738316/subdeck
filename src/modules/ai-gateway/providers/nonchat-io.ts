@@ -1,6 +1,6 @@
 import { aiBillingScopeForRow, aiEffectivePricingForRow } from '../../../shared/ai/models.js';
 import { NONCHAT_TIMEOUTS } from '../constants.js';
-import { readResponseText } from '../http.js';
+import { readResponseText, releaseUpstreamDeadline } from '../http.js';
 import { NONCHAT_ENTRIES } from '../routing/candidates.js';
 import { requestNonChatWithFailover } from '../routing/nonchat.js';
 import { writeWithBackpressure } from '../stream/backpressure.js';
@@ -18,9 +18,16 @@ interface UpstreamJsonResponse {
   headers: { get(name: string): string | null };
 }
 
-/** 上游响应体（流式）；测试注入 seam 的 cancel 允许缺失。 */
+/** 上游响应体（流式）；测试注入 seam 的 cancel/reader 允许缺失。 */
+interface BinaryChunkReader {
+  read(): Promise<{ done: boolean; value?: Uint8Array }>;
+  cancel(): Promise<unknown>;
+  releaseLock?(): void;
+}
+
 interface BinaryBodyStream extends AsyncIterable<Uint8Array> {
   cancel?(): Promise<unknown>;
+  getReader?(): BinaryChunkReader;
 }
 
 interface BinaryUpstreamResponse {
@@ -43,6 +50,20 @@ interface StreamBinaryOptions {
   /** 沿用 32MB（TTS）或 512MB（视频内容）上限；缺省与 base 相同（不限）。 */
   maxBytes?: number;
   fallbackContentType?: string;
+  idleMs?: unknown;
+  onError?: () => void;
+}
+
+interface BinaryBodySource {
+  next(): Promise<{ done: boolean; value?: Uint8Array }>;
+  cancel(): void;
+  release(): void;
+}
+
+interface BinaryStreamOutcome {
+  completed: boolean;
+  timedOut: boolean;
+  clientClosed: boolean;
 }
 
 /** 上游 JSON 载荷视图：字段来自不可信上游响应，读取方自行 typeof/Array.isArray 守卫。 */
@@ -127,7 +148,7 @@ export function nonChatCostUnknown(
   const pricing = aiEffectivePricingForRow(resource?.ai, row);
   if (pricing.configured) {
     if (pricing.mode === 'per_request') return false;
-    if (pricing.mode === 'per_unit') {
+    if (pricing.mode === 'per_unit' || pricing.mode === 'expression') {
       const billingUnit = aiBillingScopeForRow(resource?.ai, row).unit;
       // 按次兜底时永远可算，不产生未知费用。
       if (billingUnit === 'requests') return false;
@@ -194,12 +215,129 @@ export function upstreamJsonContentType(response: UpstreamJsonResponse) {
   return type;
 }
 
+function openBinaryBody(body: BinaryBodyStream): BinaryBodySource {
+  if (typeof body.getReader === 'function') {
+    const reader = body.getReader();
+    return {
+      next: () => reader.read(),
+      cancel: () => {
+        try {
+          void reader.cancel()?.catch?.(() => {});
+        } catch {
+          /* 已结束 */
+        }
+      },
+      release: () => {
+        try {
+          reader.releaseLock?.();
+        } catch {
+          /* 已释放 */
+        }
+      },
+    };
+  }
+  const iterator = body[Symbol.asyncIterator]();
+  return {
+    next: async () => {
+      const result = await iterator.next();
+      return { done: result.done === true, value: result.value };
+    },
+    cancel: () => {
+      try {
+        void body.cancel?.()?.catch?.(() => {});
+      } catch {
+        /* 已结束 */
+      }
+    },
+    release: () => {},
+  };
+}
+
+function streamIdleLimit(value: unknown) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? Math.floor(number) : 120_000;
+}
+
+function readBinaryWithIdle(
+  source: BinaryBodySource,
+  idleMs: number,
+  state: { timer: ReturnType<typeof setTimeout> | null },
+) {
+  if (!idleMs) return source.next();
+  return new Promise<{ done: boolean; value?: Uint8Array }>((resolve, reject) => {
+    state.timer = setTimeout(() => {
+      const error = new Error('上游流式响应空闲超时');
+      error.name = 'StreamIdleError';
+      reject(error);
+    }, idleMs);
+    if (typeof state.timer.unref === 'function') state.timer.unref();
+    source.next().then(resolve, reject);
+  }).finally(() => {
+    if (state.timer) clearTimeout(state.timer);
+    state.timer = null;
+  });
+}
+
+async function pumpBinaryBody(
+  source: BinaryBodySource,
+  res: BinaryResponseSink,
+  { maxBytes, idleMs }: { maxBytes?: number; idleMs: number },
+): Promise<BinaryStreamOutcome> {
+  const timerState: { timer: ReturnType<typeof setTimeout> | null } = { timer: null };
+  let total = 0;
+  let clientClosed = false;
+  res.once('close', () => {
+    clientClosed = true;
+    source.cancel();
+  });
+  try {
+    while (true) {
+      if (res.destroyed || res.writableEnded || clientClosed) {
+        source.cancel();
+        return { completed: false, timedOut: false, clientClosed: true };
+      }
+      const step = await readBinaryWithIdle(source, idleMs, timerState);
+      if (step.done) break;
+      const buffer = Buffer.from(step.value ?? new Uint8Array());
+      total += buffer.length;
+      if (maxBytes !== undefined && total > maxBytes) {
+        source.cancel();
+        res.destroy();
+        return { completed: false, timedOut: false, clientClosed: false };
+      }
+      // 背压等待 drain 或 close：客户端断开时 close 立即收尾，不能只等 drain。
+      if (!(await writeWithBackpressure(res, buffer))) {
+        source.cancel();
+        if (!res.destroyed) res.destroy();
+        return { completed: false, timedOut: false, clientClosed: true };
+      }
+    }
+    res.end();
+    return { completed: true, timedOut: false, clientClosed: false };
+  } catch (err) {
+    source.cancel();
+    const timedOut = (err as { name?: unknown } | null | undefined)?.name === 'StreamIdleError';
+    const clientGone = clientClosed || res.destroyed === true;
+    if (!res.writableEnded && !res.destroyed) res.destroy();
+    return { completed: false, timedOut, clientClosed: clientGone };
+  } finally {
+    if (timerState.timer) clearTimeout(timerState.timer);
+    source.release();
+  }
+}
+
 /** 把上游二进制响应流式转发；沿用 32MB（TTS）或 512MB（视频内容）上限。 */
 export async function streamUpstreamBinary(
   response: BinaryUpstreamResponse,
   res: BinaryResponseSink,
-  { maxBytes, fallbackContentType = 'application/octet-stream' }: StreamBinaryOptions = {},
-) {
+  {
+    maxBytes,
+    fallbackContentType = 'application/octet-stream',
+    idleMs,
+    onError,
+  }: StreamBinaryOptions = {},
+): Promise<BinaryStreamOutcome> {
+  releaseUpstreamDeadline(response);
   const headers: Record<string, string> = { 'cache-control': 'no-store' };
   const contentType = response.headers.get('content-type');
   headers['content-type'] = contentType || fallbackContentType;
@@ -207,40 +345,13 @@ export async function streamUpstreamBinary(
   if (contentLength) headers['content-length'] = contentLength;
   res.writeHead(response.status || 200, headers);
 
-  let total = 0;
-  const cancel = () => {
-    try {
-      response.body?.cancel?.()?.catch(() => {});
-    } catch {
-      /* 已结束 */
-    }
-  };
-  res.once('close', cancel);
-  try {
-    for await (const chunk of response.body) {
-      if (res.destroyed || res.writableEnded) {
-        cancel();
-        return;
-      }
-      const buffer = Buffer.from(chunk);
-      total += buffer.length;
-      if (maxBytes !== undefined && total > maxBytes) {
-        cancel();
-        res.destroy();
-        return;
-      }
-      // 背压等待 drain 或 close：客户端断开时 close 立即收尾，不能只等 drain。
-      if (!(await writeWithBackpressure(res, buffer))) {
-        cancel();
-        if (!res.destroyed) res.destroy();
-        return;
-      }
-    }
-    res.end();
-  } catch {
-    cancel();
-    if (!res.writableEnded) res.destroy();
-  }
+  const source = openBinaryBody(response.body);
+  const outcome = await pumpBinaryBody(source, res, {
+    maxBytes,
+    idleMs: streamIdleLimit(idleMs),
+  });
+  if (!outcome.completed && !outcome.clientClosed) onError?.();
+  return outcome;
 }
 
 export async function readJsonUpstream(response: UpstreamJsonResponse) {

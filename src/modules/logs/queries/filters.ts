@@ -7,9 +7,11 @@
  * 白名单/截断/钳制都会同时改变过滤口径与资源耗尽上限）。
  */
 import type { PlatformDatabase } from '../../../types/db.js';
+import { HttpError } from '../../../infra/errors.js';
+import { ATTRIBUTION_ERROR_CATEGORIES } from '../../../shared/ai/attribution.js';
 import { normalizeRange } from '../traffic-stats/window.js';
 
-export const ACCESS_LOG_RANGES = ['24h', '7d', '30d', '90d'];
+export const ACCESS_LOG_RANGES = ['24h', '7d', '30d', '90d', '180d', '365d'];
 export const ACCESS_KINDS = [
   'subscription',
   'rules',
@@ -22,11 +24,25 @@ export const ACCESS_KINDS = [
   'family',
 ];
 
+/** 时间范围对应的天数（24h 记为 1 天，仅用于与保留期天数比较）。 */
+export const ACCESS_RANGE_DAYS: Readonly<Record<string, number>> = {
+  '24h': 1,
+  '7d': 7,
+  '30d': 30,
+  '90d': 90,
+  '180d': 180,
+  '365d': 365,
+};
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 const RANGE_MS: Record<string, number> = {
   '24h': 24 * 60 * 60 * 1000,
-  '7d': 7 * 24 * 60 * 60 * 1000,
-  '30d': 30 * 24 * 60 * 60 * 1000,
-  '90d': 90 * 24 * 60 * 60 * 1000,
+  '7d': 7 * DAY_MS,
+  '30d': 30 * DAY_MS,
+  '90d': 90 * DAY_MS,
+  '180d': 180 * DAY_MS,
+  '365d': 365 * DAY_MS,
 };
 
 type SqlParam = string | number;
@@ -55,6 +71,9 @@ interface AccessFilterInput {
   resourceSlug?: unknown;
   channel?: unknown;
   accessKeyId?: unknown;
+  retried?: unknown;
+  failover?: unknown;
+  errorCategory?: unknown;
   db: PlatformDatabase;
   now: number;
 }
@@ -68,6 +87,12 @@ interface AccessFilters {
 export function sinceFor(range: string, now: number): string | null {
   const ms = RANGE_MS[range];
   return ms ? new Date(now - ms).toISOString() : null;
+}
+
+/** 已知范围的保留期天数；未知范围返回 null（schema 已拦截，运行期仍做守卫）。 */
+export function rangeDays(range: unknown): number | null {
+  const value = String(range || '');
+  return Object.hasOwn(ACCESS_RANGE_DAYS, value) ? ACCESS_RANGE_DAYS[value] : null;
 }
 
 export function likePattern(q: unknown): string {
@@ -190,6 +215,57 @@ function applyStatusAndKeyword(
   params.push(pattern, pattern, pattern, pattern, pattern);
 }
 
+function invalidQueryField(path: string, message: string): HttpError {
+  return new HttpError(422, '请求参数校验未通过', {
+    code: 'validation_failed',
+    fieldErrors: [{ path, message }],
+  });
+}
+
+/** 仅接受 true/false（HTTP 已由 query semantics 转换；直接调用方同样严格校验）。 */
+function readBooleanFlag(value: unknown, field: string): boolean | null {
+  if (value === undefined || value === null || value === '') return null;
+  if (value === true || value === 'true') return true;
+  if (value === false || value === 'false') return false;
+  throw invalidQueryField(`query.${field}`, '只接受 true 或 false');
+}
+
+function attributionFlagClause(key: 'rt' | 'fo', wanted: boolean): string {
+  if (wanted) {
+    return `(CASE WHEN json_valid(detail)
+              THEN CAST(json_extract(detail, '$.attribution.${key}') AS INTEGER) END) > 0`;
+  }
+  return `((CASE WHEN json_valid(detail)
+               THEN json_extract(detail, '$.attribution.v') END) = 1
+           AND COALESCE(CAST(CASE WHEN json_valid(detail)
+               THEN json_extract(detail, '$.attribution.${key}') END AS INTEGER), 0) = 0)`;
+}
+
+function applyAttributionFilters(
+  clauses: string[],
+  params: SqlParam[],
+  {
+    retried,
+    failover,
+    errorCategory,
+  }: Pick<AccessFilterInput, 'retried' | 'failover' | 'errorCategory'>,
+): void {
+  if (errorCategory !== undefined && errorCategory !== null) {
+    const value = String(errorCategory);
+    if (!(ATTRIBUTION_ERROR_CATEGORIES as readonly string[]).includes(value)) {
+      throw invalidQueryField('query.errorCategory', 'errorCategory 不是支持的枚举值');
+    }
+    clauses.push(
+      `(CASE WHEN json_valid(detail) THEN json_extract(detail, '$.attribution.ec') END) = ?`,
+    );
+    params.push(value);
+  }
+  const retriedFlag = readBooleanFlag(retried, 'retried');
+  if (retriedFlag !== null) clauses.push(attributionFlagClause('rt', retriedFlag));
+  const failoverFlag = readBooleanFlag(failover, 'failover');
+  if (failoverFlag !== null) clauses.push(attributionFlagClause('fo', failoverFlag));
+}
+
 export function accessFilters({
   range,
   kind,
@@ -201,6 +277,9 @@ export function accessFilters({
   resourceSlug,
   channel,
   accessKeyId,
+  retried,
+  failover,
+  errorCategory,
   db,
   now,
 }: AccessFilterInput): AccessFilters {
@@ -237,6 +316,7 @@ export function accessFilters({
     params.push(wantedKey);
   }
   applyStatusAndKeyword(clauses, params, { status, q });
+  applyAttributionFilters(clauses, params, { retried, failover, errorCategory });
   return {
     where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '',
     params,

@@ -264,7 +264,7 @@ describe('内容质量区：0 节点与刷新失败', () => {
     expect(await screen.findByText('订阅没有解析到代理节点')).toBeInTheDocument();
     expect(screen.queryByText('协议分布')).toBeNull();
     expect(screen.queryByText('地区分布')).toBeNull();
-    expect(screen.getByRole('img', { name: /当前序列 2 个统计点/ })).toBeInTheDocument();
+    expect(await screen.findByRole('img', { name: /当前序列 2 个统计点/ })).toBeInTheDocument();
   });
 
   it('刷新失败但有旧数据：保留统计并显示刷新失败提示', async () => {
@@ -395,7 +395,7 @@ describe('内容质量区：趋势', () => {
       await screen.findByText('当前序列 3 个统计点 · 最高 132 · 最低 90 · 最新 128'),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('img', {
+      await screen.findByRole('img', {
         name: '节点数趋势：当前序列 3 个统计点，从 132 到 128，最高 132，最低 90。',
       }),
     ).toBeInTheDocument();

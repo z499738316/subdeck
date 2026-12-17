@@ -1,18 +1,48 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useLocation, useNavigationType } from 'react-router-dom';
 import { renderWithProviders } from '@/test/utils';
-import { makeAiAggregateRow, makeAiUsage, makeTraffic, makeTrafficAi } from './logs-fixtures';
+import {
+  makeAiAggregateRow,
+  makeAiKeyUsage,
+  makeAiUsage,
+  makeTraffic,
+  makeTrafficAi,
+} from './logs-fixtures';
 import { AiUsageTab } from './ai-tab';
 
-const apiMocks = vi.hoisted(() => ({ trafficStats: vi.fn(), aiUsage: vi.fn() }));
+const apiMocks = vi.hoisted(() => ({
+  trafficStats: vi.fn(),
+  aiUsage: vi.fn(),
+  aiUsageKeys: vi.fn(),
+}));
+const toastMocks = vi.hoisted(() => ({
+  success: vi.fn(),
+  error: vi.fn(),
+  warn: vi.fn(),
+  info: vi.fn(),
+}));
 
 vi.mock('@/lib/api', () => ({ api: apiMocks }));
+vi.mock('@/lib/toast', () => ({ toast: toastMocks }));
+
+function LocationProbe() {
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  return (
+    <div>
+      <output data-testid="location">{location.search}</output>
+      <output data-testid="nav-type">{navigationType}</output>
+    </div>
+  );
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
   apiMocks.trafficStats.mockResolvedValue(makeTraffic());
   apiMocks.aiUsage.mockResolvedValue(makeAiUsage());
+  apiMocks.aiUsageKeys.mockResolvedValue(makeAiKeyUsage());
 });
 
 describe('AI 消耗读数与筛选', () => {
@@ -35,7 +65,13 @@ describe('AI 消耗读数与筛选', () => {
 
   it('切换预算 scope 与周期写入 URL', async () => {
     const user = userEvent.setup();
-    renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
+    renderWithProviders(
+      <>
+        <LocationProbe />
+        <AiUsageTab />
+      </>,
+      { route: '/logs?tab=ai' },
+    );
     await waitFor(() =>
       expect(apiMocks.aiUsage).toHaveBeenCalledWith({ scope: 'aggregate', period: 'day' }),
     );
@@ -48,6 +84,93 @@ describe('AI 消耗读数与筛选', () => {
     await waitFor(() =>
       expect(apiMocks.aiUsage).toHaveBeenCalledWith({ scope: 'model', period: 'month' }),
     );
+    await user.click(screen.getByRole('button', { name: '密钥' }));
+    await waitFor(() =>
+      expect(apiMocks.aiUsage).toHaveBeenCalledWith({ scope: 'key', period: 'month' }),
+    );
+    expect(screen.getByTestId('location').textContent).toContain('budgetScope=key');
+  });
+
+  it('URL budgetScope=key 恢复密钥预算范围', async () => {
+    renderWithProviders(<AiUsageTab />, {
+      route: '/logs?tab=ai&budgetScope=key&budgetPeriod=month',
+    });
+    await waitFor(() =>
+      expect(apiMocks.aiUsage).toHaveBeenCalledWith({ scope: 'key', period: 'month' }),
+    );
+    expect(await screen.findByRole('button', { name: '密钥' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+  });
+});
+
+describe('按访问密钥表格接入', () => {
+  it('位于聚合明细之后、渠道与模型明细之前，并加载当前范围密钥用量', async () => {
+    renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai&range=7d' });
+    const table = await screen.findByTestId('ai-keys-table');
+    await waitFor(() =>
+      expect(apiMocks.aiUsageKeys).toHaveBeenCalledWith({
+        range: '7d',
+        page: 1,
+        pageSize: 20,
+      }),
+    );
+    const aggregates = screen.getByText('聚合明细').closest('section')!;
+    const keyPanel = screen.getByText('按访问密钥').closest('section')!;
+    const channels = screen.getByText('渠道与模型明细').closest('section')!;
+    expect(
+      aggregates.compareDocumentPosition(keyPanel) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      keyPanel.compareDocumentPosition(channels) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(table).toBeInTheDocument();
+  });
+});
+
+describe('按访问密钥表格接入 · 空态与范围切换', () => {
+  it('无 AI 调用时沿用全局空态且不请求密钥用量', async () => {
+    apiMocks.trafficStats.mockResolvedValue(
+      makeTraffic({ ai: makeTrafficAi({ requests: 0, channels: [], series: [] }) }),
+    );
+    renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
+    expect(await screen.findByText('还没有 AI 聚合调用')).toBeInTheDocument();
+    expect(screen.queryByText('按访问密钥')).not.toBeInTheDocument();
+    expect(apiMocks.aiUsageKeys).not.toHaveBeenCalled();
+  });
+
+  it('切换范围回第 1 页并清除 keyPage，保留 keyAggregate', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <>
+        <LocationProbe />
+        <AiUsageTab />
+      </>,
+      { route: '/logs?tab=ai&range=7d&keyAggregate=2&keyPage=2' },
+    );
+    await waitFor(() => expect(apiMocks.trafficStats).toHaveBeenCalledWith({ range: '7d' }));
+    await waitFor(() =>
+      expect(apiMocks.aiUsageKeys).toHaveBeenCalledWith({
+        range: '7d',
+        aggregateId: 2,
+        page: 2,
+        pageSize: 20,
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: '30 天' }));
+    await waitFor(() =>
+      expect(apiMocks.aiUsageKeys).toHaveBeenLastCalledWith({
+        range: '30d',
+        aggregateId: 2,
+        page: 1,
+        pageSize: 20,
+      }),
+    );
+    const search = screen.getByTestId('location').textContent || '';
+    expect(search).not.toContain('keyPage=');
+    expect(search).toContain('keyAggregate=2');
+    expect(search).toContain('range=30d');
   });
 });
 
@@ -391,5 +514,80 @@ describe('聚合明细页脚（AC-05/AC-06）', () => {
     renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
     expect(await screen.findByText('未归属请求不进入聚合明细。')).toBeInTheDocument();
     expect(screen.queryByText(/另有 \d+ 次请求/)).toBeNull();
+  });
+});
+
+describe('F10 计费模式中文标签（AI 用量页）', () => {
+  it('总费用卡片按中文标签去重并隐藏英文原值', async () => {
+    const base = makeTrafficAi();
+    const channel = (base.channels as Record<string, unknown>[])[0];
+    apiMocks.trafficStats.mockResolvedValue(
+      makeTraffic({
+        ai: makeTrafficAi({
+          channels: [
+            { ...channel, billingMode: 'usage' },
+            { ...channel, billingMode: 'per_token' },
+            { ...channel, billingMode: 'per_request' },
+          ],
+        }),
+      }),
+    );
+    renderWithProviders(<AiUsageTab />, { route: '/logs?tab=ai' });
+    expect(await screen.findByText('计费方式：按量 + 按次')).toBeInTheDocument();
+    const card = totalCard();
+    expect(within(card).getByText('$0.02')).toBeInTheDocument();
+    expect(within(card).queryByText(/usage|per_token|per_request/)).toBeNull();
+  });
+});
+
+describe('F12 AI 用量范围规范化', () => {
+  it('直接带非法 range 回退 24h、replace 清理并保留预算与其他参数', async () => {
+    renderWithProviders(
+      <>
+        <LocationProbe />
+        <AiUsageTab />
+      </>,
+      {
+        route:
+          '/logs?tab=ai&range=365d&page=2&budgetScope=model&budgetPeriod=month&sampleRange=6h&q=x',
+      },
+    );
+    await waitFor(() => expect(apiMocks.trafficStats).toHaveBeenCalledWith({ range: '24h' }));
+    expect(apiMocks.trafficStats).not.toHaveBeenCalledWith({ range: '365d' });
+    await waitFor(() =>
+      expect(apiMocks.aiUsage).toHaveBeenCalledWith({ scope: 'model', period: 'month' }),
+    );
+    expect(screen.getByRole('button', { name: '24 小时' })).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => {
+      const search = screen.getByTestId('location').textContent || '';
+      expect(search).not.toContain('range=');
+      expect(search).not.toContain('page=');
+      expect(search).toContain('budgetScope=model');
+      expect(search).toContain('budgetPeriod=month');
+      expect(search).toContain('sampleRange=6h');
+      expect(search).toContain('q=x');
+    });
+    expect(toastMocks.info).toHaveBeenCalledTimes(1);
+    expect(toastMocks.info).toHaveBeenCalledWith('该页签不支持原时间范围', '使用默认范围：24 小时');
+    expect(screen.getByTestId('nav-type').textContent).toBe('REPLACE');
+  });
+
+  it('页内切换范围重置 page 且保留预算参数', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(
+      <>
+        <LocationProbe />
+        <AiUsageTab />
+      </>,
+      { route: '/logs?tab=ai&range=7d&page=3&budgetScope=model' },
+    );
+    await waitFor(() => expect(apiMocks.trafficStats).toHaveBeenCalledWith({ range: '7d' }));
+    await user.click(screen.getByRole('button', { name: '30 天' }));
+    await waitFor(() => expect(apiMocks.trafficStats).toHaveBeenCalledWith({ range: '30d' }));
+    const search = screen.getByTestId('location').textContent || '';
+    expect(search).not.toContain('page=');
+    expect(search).toContain('range=30d');
+    expect(search).toContain('budgetScope=model');
+    expect(toastMocks.info).not.toHaveBeenCalled();
   });
 });

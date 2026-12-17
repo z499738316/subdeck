@@ -210,8 +210,12 @@ test.before(async () => {
 });
 
 test.after(async () => {
-  if (instance) await instance.dispose();
-  if (stub) await stub.close();
+  try {
+    if (instance) await instance.dispose();
+  } finally {
+    if (instance?.dataDir) fs.rmSync(instance.dataDir, { recursive: true, force: true });
+    if (stub) await stub.close();
+  }
 });
 
 test.afterEach(() => {
@@ -467,6 +471,8 @@ test('AC-04：清空全部失败计 0；审计降级（删除前快照取不到�
   // 审计降级：删除前订阅快照取不到（/api/subs 失败），before 为 null，字段照写。
   const s6 = 'scf-del-e1-s6';
   await createSubscriptionViaApi(s6);
+  // 本地可定位需要显式本地记录（state/token/体检/隐藏链接）；引擎读失败时不依赖聚合文本反查。
+  await setSubscriptionEnabled(getInstance(), s6, true);
   const f = await createAggregate(nextSlug('ef'), [s6]);
   try {
     getStub().state.downloadBody = C0;

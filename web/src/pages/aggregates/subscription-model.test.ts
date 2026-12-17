@@ -8,11 +8,16 @@ import {
   generateSubscriptionAccessToken,
   generateSubscriptionInternalName,
   newSubscriptionForm,
+  sourceKindLabel,
+  sourceKindTitle,
   subscriptionEngineError,
   subscriptionForm,
   subscriptionLinkName,
+  subscriptionSourceKind,
   summaryTitle,
+  switchSubscriptionSource,
   validateSubscriptionForm,
+  validateSubscriptionFormFields,
   type SubscriptionDetail,
   type SubscriptionFormState,
 } from './subscription-model';
@@ -20,7 +25,7 @@ import {
 function remoteForm() {
   const form = newSubscriptionForm();
   form.displayName = '团队 A';
-  form.source = 'remote';
+  form.sourceKind = 'remote';
   form.url = 'https://example.com/sub';
   return form;
 }
@@ -111,6 +116,15 @@ describe('subscription form validation', () => {
   });
 });
 
+function mergedForm(overrides: Partial<SubscriptionFormState> = {}): SubscriptionFormState {
+  const form = validForm();
+  form.sourceKind = 'merge';
+  form.url = 'https://example.com/sub';
+  form.content = 'proxies: []';
+  form.mergeSources = 'localFirst';
+  return { ...form, ...overrides };
+}
+
 type ValidationCase = {
   name: string;
   mutate?: (form: SubscriptionFormState) => void;
@@ -170,7 +184,7 @@ const validationCases: ValidationCase[] = [
     expected: ['备注不能超过 2000 个字符'],
   },
   {
-    name: '远程订阅无地址且无合并来源',
+    name: '远程订阅无地址',
     mutate: (form) => {
       form.url = '';
     },
@@ -223,6 +237,14 @@ const validationCases: ValidationCase[] = [
     hasStored: true,
     mutate: (form) => {
       form.tokenValue = 'a'.repeat(5);
+    },
+    expected: ['访问密钥需为 16–128 个字符'],
+  },
+  {
+    name: '密钥 15 个字符',
+    hasStored: true,
+    mutate: (form) => {
+      form.tokenValue = 'a'.repeat(15);
     },
     expected: ['访问密钥需为 16–128 个字符'],
   },
@@ -338,9 +360,12 @@ describe('buildSubscriptionPayload', () => {
     expect(String(payload.name)).toMatch(/^sub-[A-Za-z0-9_-]{16}$/);
     expect(payload.displayName).toBe('团队 A');
     expect(payload.url).toBe('https://example.com/sub');
+    expect(payload.content).toBe('');
+    expect(payload.source).toBe('remote');
+    expect(payload.mergeSources).toBe('');
     expect(payload.tag).toEqual(['团队', '香港', '备用', '第二个']);
     expect(typeof payload.accessToken).toBe('string');
-    expect(String(payload.accessToken).length).toBeGreaterThanOrEqual(6);
+    expect(String(payload.accessToken).length).toBeGreaterThanOrEqual(16);
     expect(payload).not.toHaveProperty('clearAccessToken');
   });
 
@@ -361,17 +386,47 @@ describe('buildSubscriptionPayload', () => {
     form.tokenKind = 'clear';
     expect(buildSubscriptionPayload(form).clearAccessToken).toBe(true);
   });
+});
 
-  it('sends local content and parses process JSON', () => {
+describe('buildSubscriptionPayload 三态映射', () => {
+  it('保留两侧字段：本地上报保留的 URL 与本地内容，mergeSources 置空', () => {
+    // 旧口径 local 会把 url 清空为 ''；三态模型改为保留两侧字段一起提交。
     const form = remoteForm();
-    form.source = 'local';
+    form.sourceKind = 'local';
     form.url = 'https://ignored.example.com';
     form.content = 'proxies: []';
+    form.mergeSources = 'localFirst';
     form.process = '[{"type":"rename","value":"x"}]';
     const payload = buildSubscriptionPayload(form);
-    expect(payload.url).toBe('');
+    expect(payload.source).toBe('local');
+    expect(payload.url).toBe('https://ignored.example.com');
     expect(payload.content).toBe('proxies: []');
+    expect(payload.mergeSources).toBe('');
     expect(payload.process).toEqual([{ type: 'rename', value: 'x' }]);
+  });
+
+  it('远程保留本地内容但提交空 mergeSources；合并映射 remote + 优先级', () => {
+    const remote = remoteForm();
+    remote.url = '  https://example.com/sub  ';
+    remote.content = 'proxies: []';
+    remote.mergeSources = 'localFirst';
+    expect(buildSubscriptionPayload(remote)).toMatchObject({
+      source: 'remote',
+      url: 'https://example.com/sub',
+      content: 'proxies: []',
+      mergeSources: '',
+    });
+    const merged = remoteForm();
+    merged.sourceKind = 'merge';
+    merged.url = '  https://example.com/sub  ';
+    merged.content = 'proxies:\n  - x';
+    merged.mergeSources = 'remoteFirst';
+    expect(buildSubscriptionPayload(merged)).toMatchObject({
+      source: 'remote',
+      url: 'https://example.com/sub',
+      content: 'proxies:\n  - x',
+      mergeSources: 'remoteFirst',
+    });
   });
 });
 
@@ -409,6 +464,157 @@ describe('subscription form hydration', () => {
     form.displayName = '新名称';
     expect(buildSubscriptionPayload(form).name).toBe('existing');
     expect(buildSubscriptionPayload(form).displayName).toBe('新名称');
+  });
+});
+
+describe('来源三态模型与切换', () => {
+  it('按 source 与 mergeSources 判定三态并生成标签/标题', () => {
+    expect(subscriptionSourceKind({ source: 'remote', mergeSources: '' })).toBe('remote');
+    expect(subscriptionSourceKind({ source: 'remote', mergeSources: 'bad' })).toBe('remote');
+    expect(subscriptionSourceKind({ source: 'local', mergeSources: 'localFirst' })).toBe('local');
+    expect(subscriptionSourceKind({ source: 'remote', mergeSources: 'localFirst' })).toBe('merge');
+    expect(subscriptionSourceKind({ source: 'remote', mergeSources: 'remoteFirst' })).toBe('merge');
+    expect(sourceKindLabel('remote')).toBe('远程');
+    expect(sourceKindLabel('local')).toBe('本地');
+    expect(sourceKindLabel('merge')).toBe('合并');
+    expect(sourceKindTitle('remote')).toBe('远程订阅');
+    expect(sourceKindTitle('local')).toBe('本地内容');
+    expect(sourceKindTitle('merge', 'localFirst')).toBe('合并来源（本地优先）');
+    expect(sourceKindTitle('merge', 'remoteFirst')).toBe('合并来源（远程优先）');
+  });
+
+  it('切换来源往返不清空 url/content/mergeSources，合并默认本地优先', () => {
+    let form = remoteForm();
+    form.content = 'proxies: []';
+    form = switchSubscriptionSource(form, 'merge');
+    expect(form).toMatchObject({
+      sourceKind: 'merge',
+      mergeSources: 'localFirst',
+      url: 'https://example.com/sub',
+      content: 'proxies: []',
+    });
+    form = switchSubscriptionSource(form, 'local');
+    expect(form).toMatchObject({
+      sourceKind: 'local',
+      mergeSources: 'localFirst',
+      url: 'https://example.com/sub',
+      content: 'proxies: []',
+    });
+    form = switchSubscriptionSource(form, 'remote');
+    expect(form).toMatchObject({
+      sourceKind: 'remote',
+      mergeSources: 'localFirst',
+      url: 'https://example.com/sub',
+      content: 'proxies: []',
+    });
+  });
+});
+
+describe('来源三态回读', () => {
+  it('切到合并保留已有合法优先级，回读非法优先级归空', () => {
+    const remote = remoteForm();
+    remote.mergeSources = 'remoteFirst';
+    expect(switchSubscriptionSource(remote, 'merge').mergeSources).toBe('remoteFirst');
+    const broken = subscriptionForm({
+      name: 'r',
+      source: 'remote',
+      mergeSources: 'invalid',
+      url: '',
+      content: '',
+      tag: [],
+      process: [],
+    } as unknown as SubscriptionDetail);
+    expect(broken.sourceKind).toBe('remote');
+    expect(broken.mergeSources).toBe('');
+  });
+
+  it('新建默认远程且 mergeSources 为空；回读合并/本地保留两侧字段', () => {
+    const fresh = newSubscriptionForm();
+    expect(fresh.sourceKind).toBe('remote');
+    expect(fresh.mergeSources).toBe('');
+    const merged = subscriptionForm({
+      name: 'm',
+      source: 'remote',
+      mergeSources: 'localFirst',
+      url: 'https://example.com/a',
+      content: 'proxies: []',
+      tag: [],
+      process: [],
+    } as unknown as SubscriptionDetail);
+    expect(merged).toMatchObject({
+      sourceKind: 'merge',
+      mergeSources: 'localFirst',
+      url: 'https://example.com/a',
+      content: 'proxies: []',
+    });
+    const local = subscriptionForm({
+      name: 'l',
+      source: 'local',
+      mergeSources: '',
+      url: 'https://preserved.example.com/a',
+      content: 'proxies: []',
+      tag: [],
+      process: [],
+    } as unknown as SubscriptionDetail);
+    expect(local).toMatchObject({
+      sourceKind: 'local',
+      url: 'https://preserved.example.com/a',
+      content: 'proxies: []',
+    });
+  });
+});
+
+describe('结构化字段校验', () => {
+  it('远程缺地址与非法行定位 url 字段', () => {
+    const form = validForm();
+    form.url = '';
+    const missing = validateSubscriptionFormFields(form, false);
+    expect(missing.fieldErrors.url).toBe('远程订阅必须填写订阅地址');
+    form.url = 'not a url';
+    const invalid = validateSubscriptionFormFields(form, false);
+    expect(invalid.errors).toContain('订阅地址第 1 行不是合法的 URL');
+    expect(invalid.fieldErrors.url).toBe('订阅地址第 1 行不是合法的 URL');
+  });
+
+  it('合并缺地址/缺本地内容/缺优先级分别定位字段，非法行保持提示', () => {
+    const result = validateSubscriptionFormFields(
+      mergedForm({ url: '   ', content: '  ', mergeSources: '' }),
+      false,
+    );
+    expect(result.errors).toEqual([
+      '合并来源必须填写订阅地址',
+      '合并来源必须填写本地内容',
+      '合并来源需选择本地优先或远程优先',
+    ]);
+    expect(result.fieldErrors).toEqual({
+      url: '合并来源必须填写订阅地址',
+      content: '合并来源必须填写本地内容',
+      mergeSources: '合并来源需选择本地优先或远程优先',
+    });
+    const badUrl = validateSubscriptionFormFields(
+      mergedForm({ url: 'ftp://example.com/sub' }),
+      false,
+    );
+    expect(badUrl.fieldErrors.url).toBe('订阅地址第 1 行只支持 http/https');
+    expect(badUrl.fieldErrors.content).toBeUndefined();
+  });
+});
+
+it('合并填写完整时通过；本地不要求 URL/内容但保留原值提交', () => {
+  expect(validateSubscriptionFormFields(mergedForm(), false).errors).toEqual([]);
+  const local = validForm();
+  local.sourceKind = 'local';
+  local.url = '';
+  local.content = '';
+  expect(validateSubscriptionFormFields(local, false).errors).toEqual([]);
+  local.url = 'https://preserved.example.com/sub';
+  local.content = 'proxies: []';
+  expect(validateSubscriptionFormFields(local, false).errors).toEqual([]);
+  expect(buildSubscriptionPayload(local)).toMatchObject({
+    source: 'local',
+    url: 'https://preserved.example.com/sub',
+    content: 'proxies: []',
+    mergeSources: '',
   });
 });
 

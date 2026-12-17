@@ -1,13 +1,14 @@
 import {
   assertSafeTarget,
+  createStageBudget,
   discardBody,
   endpointTimeout,
   isTimeout,
+  raceBudget,
   toUpstreamError,
   UpstreamError,
-  withTimeout,
 } from './upstream-http.js';
-import type { UpstreamStreamReader } from './upstream-http.js';
+import type { DeadlineBudget, UpstreamResponse, UpstreamStreamReader } from './upstream-http.js';
 import { parseJsonMessage, parseSseBlock, requestHeaders } from './messages.js';
 import type { SseEvent } from './messages.js';
 import type { SseSession } from './session-sse.js';
@@ -79,6 +80,66 @@ function enforceSseBufferLimit(session: SseSession, ctx: EndpointLatchContext, b
   );
 }
 
+interface SseLineState {
+  buffer: string;
+  pendingCr: boolean;
+}
+
+/** 跨块换行归一：LF/CRLF/CR 统一为 LF，处理分块边界上的 CRLF 与末尾 CR。 */
+function appendSseText(state: SseLineState, text: string) {
+  if (!text) return;
+  let index = 0;
+  if (state.pendingCr) {
+    if (text[0] === '\n') index = 1;
+    state.pendingCr = false;
+  }
+  let out = '';
+  for (; index < text.length; index += 1) {
+    const ch = text[index];
+    if (ch === '\r') {
+      out += '\n';
+      if (index === text.length - 1) state.pendingCr = true;
+      else if (text[index + 1] === '\n') index += 1;
+    } else {
+      out += ch;
+    }
+  }
+  if (out) state.buffer += out;
+}
+
+/** 事件 id 不可信：拒绝控制字符与超长值，避免重连请求头注入。 */
+function sanitizeSseId(value: unknown) {
+  const id = String(value ?? '');
+  if (!id || id.length > 1024) return '';
+  if (/\p{Cc}/u.test(id)) return '';
+  return id;
+}
+
+async function drainSseBlocks(session: SseSession, ctx: EndpointLatchContext, state: SseLineState) {
+  let index = state.buffer.indexOf('\n\n');
+  while (index !== -1) {
+    const block = state.buffer.slice(0, index);
+    state.buffer = state.buffer.slice(index + 2);
+    index = state.buffer.indexOf('\n\n');
+    const result = await handleSseBlock(session, block, ctx);
+    if (result?.stop) return result;
+  }
+  return enforceSseBufferLimit(session, ctx, state.buffer);
+}
+
+async function flushSseTail(
+  session: SseSession,
+  ctx: EndpointLatchContext,
+  state: SseLineState,
+  decoder: TextDecoder,
+) {
+  appendSseText(state, decoder.decode());
+  const leftover = state.buffer;
+  state.buffer = '';
+  if (!leftover.trim()) return null;
+  return handleSseBlock(session, leftover, ctx);
+}
+
 async function handleEndpointEvent(
   session: SseSession,
   parsed: SseEvent,
@@ -124,16 +185,20 @@ function handleOversizeEvent(session: SseSession, parsed: SseEvent, ctx: Endpoin
 
 async function handleSseBlock(session: SseSession, block: string, ctx: EndpointLatchContext) {
   const parsed = parseSseBlock(block);
-  if (parsed.id) session.lastEventId = parsed.id;
-  if (!parsed.data) return;
+  const id = sanitizeSseId(parsed.id);
+  if (id) session.lastEventId = id;
+  if (!parsed.data) return null;
+  const oversized = handleOversizeEvent(session, parsed, ctx);
+  if (oversized?.stop) return oversized;
   if (parsed.event === 'endpoint') {
     const result = await handleEndpointEvent(session, parsed, ctx);
     if (result?.stop) return result;
     return null;
   }
-  const oversized = handleOversizeEvent(session, parsed, ctx);
-  if (oversized?.stop) return oversized;
+  // 仅默认/标准 message 事件承载 JSON-RPC 响应；未知事件类型忽略。
+  if (parsed.event && parsed.event !== 'message') return null;
   dispatchResponseMessage(session, parsed);
+  return null;
 }
 
 function pumpSseStream(
@@ -143,29 +208,39 @@ function pumpSseStream(
 ): Promise<void> {
   return (async () => {
     const decoder = new TextDecoder();
-    let buffer = '';
+    const state: SseLineState = { buffer: '', pendingCr: false };
+    const signal = ctx.controller.signal;
+    let onAbort: (() => void) | null = null;
+    const aborted = new Promise<never>((_, reject) => {
+      if (signal.aborted) {
+        reject(new UpstreamError('upstream_timeout', '上游连接超时'));
+        return;
+      }
+      onAbort = () => reject(new UpstreamError('upstream_timeout', '上游连接超时'));
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    aborted.catch((): null => null);
     try {
       while (true) {
-        const { done, value } = await reader.read();
+        const { done, value } = await Promise.race([reader.read(), aborted]);
         if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let index = buffer.indexOf('\n\n');
-        while (index !== -1) {
-          const block = buffer.slice(0, index);
-          buffer = buffer.slice(index + 2);
-          index = buffer.indexOf('\n\n');
-          const result = await handleSseBlock(session, block, ctx);
-          if (result?.stop) return;
-        }
-        const overflow = enforceSseBufferLimit(session, ctx, buffer);
-        if (overflow?.stop) return;
+        appendSseText(state, decoder.decode(value, { stream: true }));
+        const drained = await drainSseBlocks(session, ctx, state);
+        if (drained?.stop) return;
       }
+      const tail = await flushSseTail(session, ctx, state, decoder);
+      if (tail?.stop) return;
     } catch {
       // 读流异常交由 finish 统一收敛；close() 已拒绝 pending。
-      if (session.closed) {
-        /* close() 已拒绝 pending */
+      if (session.closed || signal.aborted) {
+        try {
+          await reader.cancel();
+        } catch {
+          /* ignore */
+        }
       }
     } finally {
+      if (onAbort) signal.removeEventListener('abort', onAbort);
       if (ctx.generation === session.streamGeneration) session.streamActive = false;
       ctx.settleEndpoint(
         new UpstreamError('upstream_unavailable', '上游事件流在 endpoint 事件前断开'),
@@ -179,7 +254,32 @@ function pumpSseStream(
   })();
 }
 
-export async function openSseStream(session: SseSession, timeoutMs: number, reconnecting: unknown) {
+async function openResponseReader(
+  session: SseSession,
+  response: UpstreamResponse,
+): Promise<UpstreamStreamReader> {
+  if (response.status < 200 || response.status >= 300) {
+    await discardBody(response);
+    throw new UpstreamError('upstream_unavailable', `上游事件流返回 HTTP ${response.status}`);
+  }
+  if (!String(response.headers.get('content-type') || '').includes('text/event-stream')) {
+    await discardBody(response);
+    throw new UpstreamError('upstream_protocol_error', '上游没有返回事件流');
+  }
+  const reader = response.body?.getReader();
+  if (!reader) {
+    await discardBody(response);
+    throw new UpstreamError('upstream_protocol_error', '上游事件流为空');
+  }
+  return reader;
+}
+
+export async function openSseStream(
+  session: SseSession,
+  timeoutMs: number,
+  reconnecting: unknown,
+  budget?: DeadlineBudget,
+) {
   if (session.closed) throw new UpstreamError('upstream_unavailable', '上游连接已关闭');
   const fetchImpl = session.deps.fetchImpl;
   if (typeof fetchImpl !== 'function') {
@@ -188,46 +288,49 @@ export async function openSseStream(session: SseSession, timeoutMs: number, reco
   const generation = ++session.streamGeneration;
   session.streamActive = false;
   session.streamFatal = null;
-  const timer = withTimeout(timeoutMs);
-  const controller = timer.controller;
+  const stage = createStageBudget(session.deps, timeoutMs, budget);
+  const controller = stage.controller;
   session.streamController = controller;
   const { ctx, endpointReady, endpointAborted } = createEndpointLatch(generation, controller);
+  const timeoutError = () => new UpstreamError('upstream_timeout', '上游连接超时');
   try {
+    if (controller.signal.aborted) throw timeoutError();
     const headers = requestHeaders(session.deps, session.config, { accept: 'text/event-stream' });
     if (reconnecting && session.lastEventId) headers['last-event-id'] = session.lastEventId;
     // 事件流（含重连）每次建流前都重新校验并固定该次地址。
-    const target = await assertSafeTarget(session.target, {
-      allowPrivate: session.config.allowPrivate,
-      protocols: ['http:', 'https:'],
-      lookup: session.deps.dnsLookup,
-    });
-    const response = await fetchImpl(target, {
-      headers,
-      redirect: 'manual',
-      signal: controller.signal,
-    });
-    if (response.status < 200 || response.status >= 300) {
-      await discardBody(response);
-      throw new UpstreamError('upstream_unavailable', `上游事件流返回 HTTP ${response.status}`);
-    }
-    if (!String(response.headers.get('content-type') || '').includes('text/event-stream')) {
-      await discardBody(response);
-      throw new UpstreamError('upstream_protocol_error', '上游没有返回事件流');
-    }
-    const reader = response.body?.getReader();
-    if (!reader) {
-      await discardBody(response);
-      throw new UpstreamError('upstream_protocol_error', '上游事件流为空');
-    }
+    const target = await raceBudget(
+      controller.signal,
+      assertSafeTarget(session.target, {
+        allowPrivate: session.config.allowPrivate,
+        protocols: ['http:', 'https:'],
+        lookup: session.deps.dnsLookup,
+      }),
+      timeoutError,
+    );
+    const response = await raceBudget(
+      controller.signal,
+      fetchImpl(target, { headers, redirect: 'manual', signal: controller.signal }),
+      timeoutError,
+    );
+    if (controller.signal.aborted) throw timeoutError();
+    const reader = await openResponseReader(session, response);
+    controller.signal.addEventListener(
+      'abort',
+      () => {
+        reader.cancel().catch((): null => null);
+      },
+      { once: true },
+    );
     session.pump = pumpSseStream(session, reader, ctx);
     await Promise.race([endpointReady, endpointAborted]);
     const fatal = streamFatalOf(session);
     if (fatal && fatal.generation === generation) throw fatal.error;
     return session;
   } catch (err) {
-    if (isTimeout(err)) throw new UpstreamError('upstream_timeout', '上游连接超时');
+    if (isTimeout(err)) throw timeoutError();
+    if (controller.signal.aborted && !(err instanceof UpstreamError)) throw timeoutError();
     throw toUpstreamError(err);
   } finally {
-    timer.done();
+    stage.done();
   }
 }

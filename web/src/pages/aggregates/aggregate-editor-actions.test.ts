@@ -15,7 +15,9 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@/lib/api', () => ({ api: mocks }));
-vi.mock('@/lib/toast', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/lib/toast', () => ({
+  toast: { success: vi.fn(), error: vi.fn(), warn: vi.fn(), info: vi.fn() },
+}));
 
 const queryClient = new QueryClient();
 
@@ -64,6 +66,17 @@ function saveOptions(
   };
 }
 
+function seedListRevision(existing: Aggregate, revision: number) {
+  queryClient.setQueryData<AggregateListResponse>(queryKeys.aggregates, {
+    data: [{ ...existing, revision }],
+    pagination: { page: 1, pageSize: 50, total: 1, totalPages: 1, hasMore: false },
+    meta: {
+      formats: [],
+      stats: { total: 1, enabled: 1, protected: 0, expired: 0, kinds: { rules: 1 } },
+    },
+  } as AggregateListResponse);
+}
+
 beforeEach(() => {
   mocks.updateAggregate.mockReset();
   mocks.createAggregate.mockReset();
@@ -97,11 +110,7 @@ describe('saveAggregateEditor 契约与 If-Match', () => {
   it('冲突重试使用列表缓存的最新 revision，body 仍不含 force', async () => {
     const existing = aggregate();
     const form = createAggregateForm(existing);
-    queryClient.setQueryData<AggregateListResponse>(queryKeys.aggregates, {
-      data: [{ ...existing, revision: 9 }],
-      pagination: { page: 1, pageSize: 200, total: 1, totalPages: 1, hasMore: false },
-      meta: { formats: [] },
-    } as AggregateListResponse);
+    seedListRevision(existing, 9);
     mocks.updateAggregate.mockResolvedValue({
       data: { aggregate: { ...existing, revision: 10 }, warnings: [] },
     });
@@ -175,5 +184,24 @@ describe('saveAggregateEditor 字段与删除', () => {
     };
     await deleteAggregateEditor(options);
     expect(mocks.deleteAggregate).toHaveBeenCalledWith(existing.id, 3);
+  });
+});
+describe('规则聚合成员顺序保存', () => {
+  it('调整成员顺序后保存：payload.ruleIds 为新数组且 If-Match 走第三参', async () => {
+    const existing = aggregate({ ruleIds: [1, 2] });
+    const form = createAggregateForm(existing);
+    form.ruleIds = [3, 2, 1];
+    mocks.updateAggregate.mockResolvedValue({
+      data: { aggregate: { ...existing, ruleIds: [3, 2, 1], revision: 4 }, warnings: [] },
+    });
+    const options = saveOptions(form, existing);
+
+    await saveAggregateEditor(options);
+
+    const payload = mocks.updateAggregate.mock.calls[0][1] as JsonObject;
+    expect(payload.ruleIds).toEqual([3, 2, 1]);
+    expect(payload).not.toHaveProperty('force');
+    expect(payload).not.toHaveProperty('rulePolicies');
+    expect(mocks.updateAggregate.mock.calls[0][2]).toBe(3);
   });
 });

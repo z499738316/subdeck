@@ -330,6 +330,162 @@ export function errText(
     .slice(0, max);
 }
 
+// 500 出口与启动/关闭链统一脱敏（M2/L4）：去 URL/query/凭证/token/绝对路径/SQL/敏感词，
+// 控制字符换空格，单行化并截断 200；绝不保留 URL、路径、query、body、header、cookie 或堆栈。
+const ERROR_NAME_MAX = 64;
+const ERROR_CODE_MAX = 64;
+const ERROR_REQUEST_ID_MAX = 128;
+const ERROR_MESSAGE_MAX = 200;
+const MESSAGE_SCAN_MAX = 100_000;
+const ERROR_QUERY_PATTERN = /\?[^\s"'`<>]+/g;
+const ERROR_COOKIE_HEADER_PATTERN =
+  /\b(?:set[-_]?cookie|cookie)\s*[:=]\s*[^\s;]+(?:\s*;\s*[^\s;]+)*/gi;
+const ERROR_SK_TOKEN_PATTERN = /\bsk-[A-Za-z0-9._-]{4,}/gi;
+const ERROR_AUTH_SCHEME_PATTERN = /\b(?:bearer|basic|digest|token)\s+[^\s,;&"'`<>]+/gi;
+const ERROR_CREDENTIAL_ASSIGNMENT_PATTERN =
+  /\b(?:proxy[-_]?authorization|authorization|cookie|set[-_]?cookie|access[-_]?token|refresh[-_]?token|id[-_]?token|api[-_]?key|apikey|token|secret(?:\.key)?|password|passwd|pwd|passphrase|credentials?|jwt|session(?:[-_]?id)?|bearer)\b["']?\s*[:=]\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|(?!\[REDACTED\])[^\s,;&"'}\])]+)/gi;
+const ERROR_SENSITIVE_WORD_PATTERN =
+  /\b(?:secret(?:\.key)?|password|passwd|passphrase|token|authorization|proxy[-_]?authorization|cookie|credentials?|jwt|bearer)\b/gi;
+const ERROR_WINDOWS_PATH_PATTERN = /\b[A-Za-z]:[\\/][^\s"'`<>]*/g;
+const ERROR_UNC_PATH_PATTERN = /\\\\[^\s"'`<>]+/g;
+const ERROR_POSIX_PATH_PATTERN =
+  /(^|[^\p{L}\p{N}_.:%])(?:\/(?:[\p{L}\p{N}._~%+-]+\/)*[\p{L}\p{N}._~%+-]+)/gu;
+const ERROR_PROTOCOL_RELATIVE_USERINFO_PATTERN = /(^|[^\w:])\/\/[^\s/@"'`<>]+@[^\s"'`<>]+/g;
+const ERROR_PROTOCOL_RELATIVE_URL_PATTERN =
+  /(^|[^\w:])\/\/(?:[A-Za-z0-9-]+\.)+[A-Za-z0-9-]+(?::\d+)?(?:\/[^\s"'`<>]*)?/g;
+const ERROR_SQL_PATTERN =
+  /\b(?:select\s+[\s\S]+?\bfrom\b|insert\s+into\b|update\s+\S+\s+set\b|delete\s+from\b|pragma\s+\w+|create\s+(?:table|index|unique)\b|alter\s+table\b|drop\s+(?:table|index)\b)[\s\S]*/gi;
+
+function singleLine(raw: string): string {
+  const lines = raw.replace(/\r\n?/g, '\n').split('\n');
+  const kept: string[] = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || /^\s*at\s+/.test(line)) continue;
+    kept.push(trimmed);
+  }
+  return kept.join(' ');
+}
+
+function isJsonishOpen(raw: string, start: number): boolean {
+  if (raw[start] === '{') return true;
+  if (raw[start] !== '[') return false;
+  for (let index = start + 1; index < raw.length && index <= start + 64; index += 1) {
+    const ch = raw[index];
+    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') continue;
+    return (
+      ch === '"' ||
+      ch === '{' ||
+      ch === '[' ||
+      ch === '-' ||
+      (ch >= '0' && ch <= '9') ||
+      'tfn'.includes(ch)
+    );
+  }
+  return false;
+}
+
+function findJsonEnd(raw: string, start: number): number {
+  const stack: string[] = [];
+  let inString = false;
+  let escaped = false;
+  for (let index = start; index < raw.length; index += 1) {
+    const ch = raw[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === '{' || ch === '[') {
+      stack.push(ch === '{' ? '}' : ']');
+      if (stack.length > 64) return -1;
+      continue;
+    }
+    if (ch === '}' || ch === ']') {
+      if (stack.pop() !== ch) return -1;
+      if (!stack.length) return index;
+    }
+  }
+  return -1;
+}
+
+function redactJsonBodies(raw: string): string {
+  let output = '';
+  let index = 0;
+  while (index < raw.length) {
+    const ch = raw[index];
+    if ((ch === '{' || ch === '[') && isJsonishOpen(raw, index)) {
+      const end = findJsonEnd(raw, index);
+      if (end > index) {
+        output += '[body]';
+        index = end + 1;
+        continue;
+      }
+    }
+    output += ch;
+    index += 1;
+  }
+  return output;
+}
+
+function sanitizeFieldText(value: unknown, max: number): string {
+  return String(value ?? '')
+    .replace(PAT_TOKEN_PATTERN, PAT_TOKEN_REPLACEMENT)
+    .replace(CONTROL_CHAR_PATTERN, ' ')
+    .trim()
+    .slice(0, max);
+}
+
+export function sanitizeInternalErrorMessage(value: unknown): string {
+  const raw = typeof value === 'string' ? value : value == null ? '' : String(value);
+  if (!raw) return '';
+  const base = redactUrls(singleLine(raw), MESSAGE_SCAN_MAX)
+    .replace(ERROR_PROTOCOL_RELATIVE_USERINFO_PATTERN, '$1[url]')
+    .replace(ERROR_PROTOCOL_RELATIVE_URL_PATTERN, '$1[url]')
+    .replace(ERROR_COOKIE_HEADER_PATTERN, '[REDACTED]');
+  const cleaned = redactJsonBodies(base)
+    .replace(ERROR_QUERY_PATTERN, '[query]')
+    .replace(ERROR_AUTH_SCHEME_PATTERN, '[REDACTED]')
+    .replace(ERROR_CREDENTIAL_ASSIGNMENT_PATTERN, '[REDACTED]')
+    .replace(ERROR_SK_TOKEN_PATTERN, '[REDACTED]')
+    .replace(ERROR_WINDOWS_PATH_PATTERN, '[path]')
+    .replace(ERROR_UNC_PATH_PATTERN, '[path]')
+    .replace(ERROR_POSIX_PATH_PATTERN, (_match, lead: string) => `${lead}[path]`)
+    .replace(ERROR_SQL_PATTERN, '[sql]')
+    .replace(ERROR_SENSITIVE_WORD_PATTERN, '[REDACTED]')
+    .replace(/\s+/g, ' ');
+  return sanitizeFieldText(cleaned, ERROR_MESSAGE_MAX);
+}
+
+export interface InternalErrorLogFields {
+  name: string;
+  message: string;
+  code: string;
+  requestId?: string;
+}
+
+/** 启动/关闭链与 500 出口共用结构化错误字段：只含脱敏 name/message/code/requestId?。 */
+export function internalErrorLogFields(
+  error: unknown,
+  requestId?: unknown,
+): InternalErrorLogFields {
+  const view = error as { name?: unknown; message?: unknown; code?: unknown } | null | undefined;
+  const messageInput = view && typeof view === 'object' && 'message' in view ? view.message : error;
+  const fields: InternalErrorLogFields = {
+    name: sanitizeFieldText(view?.name || 'Error', ERROR_NAME_MAX) || 'Error',
+    message: sanitizeInternalErrorMessage(messageInput),
+    code: sanitizeFieldText(view?.code || '', ERROR_CODE_MAX),
+  };
+  const id = sanitizeFieldText(requestId ?? '', ERROR_REQUEST_ID_MAX);
+  if (id) fields.requestId = id;
+  return fields;
+}
+
 /** 模块 logger：未注入时新建默认 logger；module 始终以调用方源码给的 name 为准。 */
 export function moduleLogger(name: string, logger?: unknown): LoggerApi {
   // 边界：注入 logger 以 unknown 进入；既有实现只要求 .child/.info 等最小接口。

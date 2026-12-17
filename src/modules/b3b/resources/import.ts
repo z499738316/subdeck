@@ -44,6 +44,7 @@ export interface ImportResourceOptions {
   ruleType?: unknown;
   fetchImpl?: FetchLike | null;
   maxBytes?: number;
+  signal?: AbortSignal;
 }
 
 export interface FetchedText {
@@ -103,7 +104,7 @@ function suggestedNameFromUrl(finalUrl: string): string {
   }
 }
 
-function looksLikeHtml(text: unknown): boolean {
+export function looksLikeHtml(text: unknown): boolean {
   const head = String(text || '')
     .trimStart()
     .slice(0, 200)
@@ -140,34 +141,12 @@ export function convertRuleImportContent(text: unknown): string {
   return source.endsWith('\n') ? source : `${source}\n`;
 }
 
-export async function importResourceFromUrl({
-  url,
-  kind,
-  ruleType,
-  fetchImpl,
-  maxBytes,
-}: ImportResourceOptions = {}): Promise<ImportedResource> {
-  const sourceUrl = normalizeImportUrl(url);
-  if (!sourceUrl) throw new HttpError(400, '请填写第三方链接');
-  // 3.0 不保留 1.19 前的 mihomo_rules 别名；迁移后的库只有 rules。
-  const resourceKind = String(kind || '');
-  if (!KINDS.includes(resourceKind)) throw new HttpError(400, '未知的资源类型');
-  const resourceRuleType =
-    resourceKind === 'rules' ? normalizeRuleType(String(ruleType || RULE_TYPE_PROXY)) : '';
-
-  const fetched = await fetchRemoteText(sourceUrl, {
-    userAgent: 'Sub-Deck ResourceImport',
-    ...(fetchImpl ? { fetchImpl } : {}),
-    ...(maxBytes ? { maxBytes } : {}),
-  });
-  const result = {
-    kind: resourceKind,
-    ...(resourceKind === 'rules' ? { ruleType: resourceRuleType } : {}),
-    bytes: fetched.bytes,
-    finalUrl: fetched.finalUrl,
-    suggestedName: suggestedNameFromUrl(fetched.finalUrl),
-  };
-
+function convertImportedContent(
+  result: ImportBaseResult,
+  fetched: FetchedText,
+  resourceKind: string,
+  resourceRuleType: string,
+): ImportedResource {
   if (resourceKind === 'tvbox_json') {
     return importTvboxContent(result, fetched);
   }
@@ -184,6 +163,79 @@ export async function importResourceFromUrl({
     throw new HttpError(502, '链接返回的是网页，不是可导入的文本');
   }
   return { ...result, content: fetched.text };
+}
+
+export interface RawImportSource {
+  kind: string;
+  ruleType?: string;
+  bytes: number | undefined;
+  finalUrl: string;
+  suggestedName: string;
+  text: string;
+}
+
+/** 来源同步：只走上游拉取链路（SSRF/重定向/体积/超时），内容交给手动保存同套归一化校验。 */
+export async function fetchRawImportSource({
+  url,
+  kind,
+  ruleType,
+  fetchImpl,
+  maxBytes,
+  signal,
+}: ImportResourceOptions = {}): Promise<RawImportSource> {
+  const sourceUrl = normalizeImportUrl(url);
+  if (!sourceUrl) throw new HttpError(400, '请填写第三方链接');
+  const resourceKind = String(kind || '');
+  if (!KINDS.includes(resourceKind)) throw new HttpError(400, '未知的资源类型');
+  const resourceRuleType =
+    resourceKind === 'rules' ? normalizeRuleType(String(ruleType || RULE_TYPE_PROXY)) : '';
+  const fetched = await fetchRemoteText(sourceUrl, {
+    userAgent: 'Sub-Deck ResourceImport',
+    ...(fetchImpl ? { fetchImpl } : {}),
+    ...(maxBytes ? { maxBytes } : {}),
+    ...(signal ? { signal } : {}),
+  });
+  return {
+    kind: resourceKind,
+    ...(resourceKind === 'rules' ? { ruleType: resourceRuleType } : {}),
+    bytes: fetched.bytes,
+    finalUrl: fetched.finalUrl,
+    suggestedName: suggestedNameFromUrl(fetched.finalUrl),
+    text: String(fetched.text ?? ''),
+  };
+}
+
+export async function importResourceFromUrl({
+  url,
+  kind,
+  ruleType,
+  fetchImpl,
+  maxBytes,
+  signal,
+}: ImportResourceOptions = {}): Promise<ImportedResource> {
+  const sourceUrl = normalizeImportUrl(url);
+  if (!sourceUrl) throw new HttpError(400, '请填写第三方链接');
+  // 3.0 不保留 1.19 前的 mihomo_rules 别名；迁移后的库只有 rules。
+  const resourceKind = String(kind || '');
+  if (!KINDS.includes(resourceKind)) throw new HttpError(400, '未知的资源类型');
+  const resourceRuleType =
+    resourceKind === 'rules' ? normalizeRuleType(String(ruleType || RULE_TYPE_PROXY)) : '';
+
+  const fetched = await fetchRemoteText(sourceUrl, {
+    userAgent: 'Sub-Deck ResourceImport',
+    ...(fetchImpl ? { fetchImpl } : {}),
+    ...(maxBytes ? { maxBytes } : {}),
+    ...(signal ? { signal } : {}),
+  });
+  const result = {
+    kind: resourceKind,
+    ...(resourceKind === 'rules' ? { ruleType: resourceRuleType } : {}),
+    bytes: fetched.bytes,
+    finalUrl: fetched.finalUrl,
+    suggestedName: suggestedNameFromUrl(fetched.finalUrl),
+  };
+
+  return convertImportedContent(result, fetched, resourceKind, resourceRuleType);
 }
 
 function importTvboxContent(result: ImportBaseResult, fetched: FetchedText): ImportedResource {

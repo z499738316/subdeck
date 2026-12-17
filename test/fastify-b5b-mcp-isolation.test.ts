@@ -13,7 +13,7 @@ import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { closeB5b, createB5bApp, rpc } from './helpers/b5b-app.ts';
+import { closeB5b, createB5bApp, rpc, startMcpStub } from './helpers/b5b-app.ts';
 import type { RuntimeServices } from '../src/composition/runtime-services.js';
 
 type RpcSeam = (
@@ -547,4 +547,96 @@ test('B5b-AC-08：notification seam 在 B6a 起适配派发，无变更事件不
   assert.equal(delivered[0].eventType, 'mcp_check_failed');
   assert.match(delivered[0].title, /MCP 巡检失败/);
   assert.equal(delivered[0].eventKey, `resource:${created.json.data.server.id}`);
+});
+
+async function checkResourceRecovery(
+  ctx: Context,
+  stub: Awaited<ReturnType<typeof startMcpStub>>,
+  delivered: NotificationPayload[],
+  cleared: Array<{ eventType: string; eventKey: string }>,
+) {
+  const created = await ctx.request('POST', '/api/v1/mcp/servers', {
+    body: {
+      name: 'notify-recovery',
+      slug: 'notify-recovery',
+      transport: 'http',
+      url: stub.url,
+      allowPrivate: true,
+    },
+  });
+  assert.equal(created.status, 201, created.text);
+  const resourceId = Number(created.json.data.server.id);
+  const checked = await ctx.request('POST', `/api/v1/mcp/servers/${resourceId}/actions/check`, {
+    body: {},
+  });
+  assert.equal(checked.status, 200, checked.text);
+  assert.equal(checked.json.data.result.status, 'on');
+  assert.deepEqual(cleared, [
+    { eventType: 'mcp_check_failed', eventKey: `resource:${resourceId}` },
+  ]);
+  assert.equal(
+    delivered.some((payload) => payload.eventType === 'mcp_check_failed'),
+    false,
+    '恢复成功不发失败/恢复通知',
+  );
+}
+
+async function checkMemberRecovery(
+  ctx: Context,
+  stub: Awaited<ReturnType<typeof startMcpStub>>,
+  delivered: NotificationPayload[],
+  cleared: Array<{ eventType: string; eventKey: string }>,
+) {
+  const aggregation = await ctx.request('POST', '/api/v1/mcp/aggregations', {
+    body: { name: 'notify-agg', slug: 'notify-agg' },
+  });
+  assert.equal(aggregation.status, 201, aggregation.text);
+  const aggregationId = Number(aggregation.json.data.aggregation.id);
+  const member = await ctx.request('POST', `/api/v1/mcp/aggregations/${aggregationId}/servers`, {
+    body: {
+      name: 'notify-member',
+      slug: 'notify-member',
+      transport: 'http',
+      url: stub.url,
+      allowPrivate: true,
+    },
+  });
+  assert.equal(member.status, 201, member.text);
+  const memberId = Number(member.json.data.server.id);
+  const memberCheck = await ctx.request(
+    'POST',
+    `/api/v1/mcp/aggregations/${aggregationId}/servers/${memberId}/actions/check`,
+    { body: {} },
+  );
+  assert.equal(memberCheck.status, 200, memberCheck.text);
+  assert.equal(memberCheck.json.data.result.status, 'on');
+  assert.deepEqual(cleared[cleared.length - 1], {
+    eventType: 'mcp_check_failed',
+    eventKey: `aggregation:${aggregationId}:${memberId}`,
+  });
+  assert.equal(
+    delivered.some((payload) => payload.eventType === 'mcp_check_failed'),
+    false,
+  );
+}
+
+test('B5b-A7：巡检恢复成功经通知 seam 清理 mcp_check_failed 去重状态且不发恢复通知', async (t: TestContext) => {
+  const delivered: NotificationPayload[] = [];
+  const cleared: Array<{ eventType: string; eventKey: string }> = [];
+  const notificationDelivery = {
+    dispatch: (payload: NotificationPayload) => {
+      delivered.push(payload);
+    },
+    clearEventState: (eventType: string, eventKey: string) => {
+      cleared.push({ eventType, eventKey });
+    },
+  };
+  const stub = await startMcpStub({ toolCount: 2 });
+  const ctx = (await createB5bApp({ withAdmin: true, notificationDelivery })) as Context;
+  t.after(async () => {
+    await closeB5b(ctx);
+    await stub.close();
+  });
+  await checkResourceRecovery(ctx, stub, delivered, cleared);
+  await checkMemberRecovery(ctx, stub, delivered, cleared);
 });

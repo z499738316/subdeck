@@ -11,3 +11,10 @@ export function sha1Hex(value: unknown): string {
 export function secureToken(bytes = 8): string {
   return randomBytes(bytes).toString('hex');
 }
+
+/** 不做 trim 的 SHA-1 十六进制（用于规范化文本的稳定指纹）。 */
+export function sha1Text(value: unknown): string {
+  return createHash('sha1')
+    .update(String(value ?? ''))
+    .digest('hex');
+}

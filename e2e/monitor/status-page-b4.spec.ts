@@ -11,8 +11,15 @@ import { seedHeartbeat, seedMonitor, seedStatusPage } from '../../test/helpers/b
  * 不新增视觉基线（B4 不改变视觉锚点）。
  */
 
+type HarnessApp = {
+  close: () => Promise<void>;
+  inject: (options: unknown) => Promise<{ statusCode: number }>;
+  listen: (options: unknown) => Promise<string>;
+  server: { address: () => unknown };
+};
+
 type Harness = {
-  app: { close: () => Promise<void> };
+  app: HarnessApp;
   db: { close: () => void };
   dir: string;
   port: number;
@@ -67,35 +74,54 @@ function seedStatusFixtures(db: unknown, key: Buffer): { slug: string; token: st
 async function startHarness(): Promise<Harness> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'subdeck-b4-e2e-'));
   fs.chmodSync(dir, 0o700);
-  const { initDb } = await import('../../dist/src/platform/db.js');
-  const { generateSecretKey } = await import('../../dist/src/platform/crypto.js');
-  const { buildApp } = await import('../../dist/src/composition/fastify-app.js');
-  const key = generateSecretKey(path.join(dir, 'secret.key'));
-  const { db } = initDb({ dataDir: dir });
-  const app = await buildApp({
-    db,
-    dataDir: dir,
-    b4VmConfig: { enabled: false, reason: 'disabled', latencyOffsetSeconds: 10 },
-  });
-  const setup = await app.inject({
-    method: 'POST',
-    url: '/api/v1/auth/setup',
-    headers: { 'content-type': 'application/json' },
-    payload: JSON.stringify({
-      username: 'admin',
-      password: crypto.randomBytes(24).toString('base64url'),
-    }),
-  });
-  if (setup.statusCode !== 201) throw new Error(`setup 失败：${setup.statusCode}`);
-  const status = seedStatusFixtures(db, key);
-  await app.listen({ port: 0, host: '127.0.0.1' });
-  return {
-    app,
-    db,
-    dir,
-    port: app.server.address().port,
-    slug: `${status.slug}?token=${status.token}`,
+  const cleanupDir = () => {
+    try {
+      const stat = fs.lstatSync(dir);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) return;
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      /* 尽力清理 */
+    }
   };
+  let app: Harness['app'] | null = null;
+  let db: Harness['db'] | null = null;
+  try {
+    const { initDb } = await import('../../dist/src/platform/db.js');
+    const { generateSecretKey } = await import('../../dist/src/platform/crypto.js');
+    const { buildApp } = await import('../../dist/src/composition/fastify-app.js');
+    const key = generateSecretKey(path.join(dir, 'secret.key'));
+    const created = initDb({ dataDir: dir });
+    db = created.db;
+    app = await buildApp({
+      db: created.db,
+      dataDir: dir,
+      b4VmConfig: { enabled: false, reason: 'disabled', latencyOffsetSeconds: 10 },
+    });
+    const setup = await app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/setup',
+      headers: { 'content-type': 'application/json' },
+      payload: JSON.stringify({
+        username: 'admin',
+        password: crypto.randomBytes(24).toString('base64url'),
+      }),
+    });
+    if (setup.statusCode !== 201) throw new Error(`setup 失败：${setup.statusCode}`);
+    const status = seedStatusFixtures(db, key);
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const address = app.server.address() as { port?: number } | null;
+    if (!address || typeof address.port !== 'number') throw new Error('服务监听地址不可用');
+    return { app, db, dir, port: address.port, slug: `${status.slug}?token=${status.token}` };
+  } catch (err) {
+    await app?.close?.().catch(() => {});
+    try {
+      db?.close();
+    } catch {
+      /* 已关闭 */
+    }
+    cleanupDir();
+    throw err;
+  }
 }
 
 test.beforeAll(async () => {
@@ -104,13 +130,25 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => {
   if (!harness) return;
-  await harness.app.close();
+  const current = harness;
+  harness = null;
   try {
-    harness.db.close();
-  } catch {
-    /* 已关闭 */
+    await current.app.close();
+  } finally {
+    try {
+      current.db.close();
+    } catch {
+      /* 已关闭 */
+    }
+    try {
+      const stat = fs.lstatSync(current.dir);
+      if (!stat.isSymbolicLink() && stat.isDirectory()) {
+        fs.rmSync(current.dir, { recursive: true, force: true });
+      }
+    } catch {
+      /* 尽力清理 */
+    }
   }
-  fs.rmSync(harness.dir, { recursive: true, force: true });
 });
 
 async function assertNoOverflow(page: import('@playwright/test').Page) {

@@ -1,5 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
-import type { CheckRunView, TvboxSummaryResponse } from '@/lib/contracts/generated';
+import type {
+  CheckRunListResponse,
+  CheckRunView,
+  TvboxSummaryResponse,
+} from '@/lib/contracts/generated';
 import { api } from '@/lib/api';
 import { queryKeys } from '@/lib/query-keys';
 import type { TvboxDetail, TvboxRun, TvboxSummary } from './types';
@@ -63,12 +67,19 @@ export function useTvboxSummary() {
   });
 }
 
-export function useTvboxRuns(enabled: boolean) {
+export const TVBOX_RUN_HISTORY_PAGE_SIZE = 50;
+
+export interface TvboxRunPage {
+  items: TvboxRun[];
+  pagination: CheckRunListResponse['pagination'];
+}
+
+export function useTvboxRuns(enabled: boolean, page = 1) {
   return useQuery({
-    queryKey: queryKeys.tvboxCheckRuns,
-    queryFn: async () => {
-      const response = await api.tvboxCheckRuns(50);
-      return response.data.map(toTvboxRun);
+    queryKey: queryKeys.tvboxCheckRunsList({ page, pageSize: TVBOX_RUN_HISTORY_PAGE_SIZE }),
+    queryFn: async (): Promise<TvboxRunPage> => {
+      const response = await api.tvboxCheckRuns({ page, pageSize: TVBOX_RUN_HISTORY_PAGE_SIZE });
+      return { items: response.data.map(toTvboxRun), pagination: response.pagination };
     },
     enabled,
   });

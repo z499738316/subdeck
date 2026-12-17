@@ -19,6 +19,8 @@ const { initDb } = await import('../src/platform/db.js');
 const { generateSecretKey } = await import('../src/platform/crypto.js');
 const { createB3bCrypto } = await import('../src/modules/b3b/crypto.js');
 const { createNotificationDispatcher } = await import('../src/modules/b6a/notifications.js');
+const { setNotificationTimingForTest, resetNotificationTimingForTest } =
+  await import('../src/modules/notifications/delivery/timing.js');
 const { HOST_OFFLINE_WINDOW_MS, createHostAlertState, runHostAlertCycle } =
   await import('../src/modules/b6a/host-alerts.js');
 const { seedHost, seedHostSample } = await import('./helpers/b4-fixtures.ts');
@@ -60,7 +62,7 @@ type SampleOverrides = {
   diskPct?: number;
   load1?: number;
 };
-type DeliveryRow = { result: string; reason: string };
+type DeliveryRow = { result: string; reason: string; attempts: number };
 
 const MINUTE = 60_000;
 const BASE = Date.UTC(2026, 11, 7, 0, 0, 0);
@@ -643,6 +645,8 @@ test('AC-08 长期离线（90 天）仍只保留一次离线通知，恢复仍�
 });
 
 test('AC-07 全部渠道失败：写失败投递、原因脱敏、30 分钟内不重试', async (t) => {
+  setNotificationTimingForTest({ retryDelaysMs: [5, 10] });
+  t.after(() => resetNotificationTimingForTest());
   const world = createWorld();
   t.after(() => world.cleanup());
   const host = makeHost(world, { lastSeenMs: BASE - 6 * MINUTE, name: uniqueName('fail') });
@@ -674,6 +678,7 @@ test('AC-07 全部渠道失败：写失败投递、原因脱敏、30 分钟内�
     .all() as DeliveryRow[];
   assert.equal(rows.length, 1);
   assert.equal(rows[0].result, 'failed');
+  assert.equal(rows[0].attempts, 3, '可重试 HTTP 500 共尝试 3 次');
   assert.match(rows[0].reason, /HTTP 500/);
   for (const forbidden of ['127.0.0.1', String(port), '/secret-path', 'http://']) {
     assert.equal(rows[0].reason.includes(forbidden), false, `失败原因不得含 ${forbidden}`);

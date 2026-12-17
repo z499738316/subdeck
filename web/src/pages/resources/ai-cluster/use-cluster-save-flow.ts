@@ -5,6 +5,7 @@
 import { useCallback, useMemo } from 'react';
 import { toast } from '@/lib/toast';
 import type { ResourceView } from '@/lib/contracts/generated';
+import { ttsNeedsProviderReconfig } from '../ai-model/tts-reconfig';
 import type { SaveResponse } from '../ai-model/use-editor-save';
 import type { EditorFormState } from '../ai-model/use-editor-form';
 import type { ModelTestState } from '../ai-model/use-model-test';
@@ -22,26 +23,47 @@ interface SaveSuccessInput {
   drawer: ModelDrawer;
   filters: ReturnType<typeof useClusterFilters>;
   reload: () => Promise<unknown>;
+  resource: ResourceView;
+  onSavedResource: (server: ResourceView) => void;
 }
 
-function useClusterSaveSuccess(input: SaveSuccessInput): (response: SaveResponse) => Promise<void> {
-  const { formState, test, keys, drawer, filters, reload } = input;
+function useClusterApplyResource(input: SaveSuccessInput) {
+  const { formState, test, keys, drawer, filters, reload, onSavedResource } = input;
   return useCallback(
-    async (response: SaveResponse) => {
-      formState.resetForm(response.data.resource);
+    async (server: ResourceView) => {
+      formState.resetForm(server);
+      onSavedResource(server);
       test.close();
       drawer.closeNow();
       filters.clearModelFilter();
       filters.clearMappingQuery();
       keys.refetch();
-      toast.success('集群已保存');
+      await reload();
+    },
+    [drawer, filters, formState, keys, onSavedResource, reload, test],
+  );
+}
+
+function useClusterSaveSuccess(input: SaveSuccessInput): (response: SaveResponse) => Promise<void> {
+  const applyResource = useClusterApplyResource(input);
+  const { resource } = input;
+  return useCallback(
+    async (response: SaveResponse) => {
+      const wasNeedsReconfig = ttsNeedsProviderReconfig(resource.ai).needsReconfig;
+      const nextResource = response.data.resource;
+      const stillNeedsReconfig = ttsNeedsProviderReconfig(nextResource.ai).needsReconfig;
+      await applyResource(nextResource);
+      if (wasNeedsReconfig && !stillNeedsReconfig && !nextResource.enabled) {
+        toast.success('配置保存完成', '资源保持停用，请在页头启用并保存。');
+      } else {
+        toast.success('集群保存完成');
+      }
       const warnings = response.data.warnings;
       if (warnings.length) {
         toast.warn('保存完成，但有提醒', warnings.join('；'));
       }
-      await reload();
     },
-    [drawer, filters, formState, keys, reload, test],
+    [applyResource, resource.ai],
   );
 }
 
@@ -87,22 +109,31 @@ function useClusterReset(input: ResetInput): () => void {
 type SaveFlowInput = Omit<ResetInput, 'saveState'> & {
   resource: ResourceView;
   reload: () => Promise<unknown>;
+  onSavedResource: (server: ResourceView) => void;
   goToField: (path: string) => void;
   setTab: (tab: ClusterTab) => void;
   keys: UpstreamKeysEditor;
 };
 
 export function useClusterSaveFlow(input: SaveFlowInput) {
-  const { resource, reload, goToField, setTab, formState, test, keys } = input;
-  const onSaved = useClusterSaveSuccess({
+  const { resource, reload, goToField, formState, test, keys } = input;
+  const successInput = {
     formState,
     test,
     keys,
     drawer: input.drawer,
     filters: input.filters,
     reload,
-  });
-  const options = useMemo(() => ({ onSaved, goToField, setTab }), [goToField, onSaved, setTab]);
+    resource,
+    onSavedResource: input.onSavedResource,
+  };
+  const onSaved = useClusterSaveSuccess(successInput);
+  const onReloaded = useClusterApplyResource(successInput);
+  const onValidationFailure = useCallback(() => formState.setSubmitAttempted(true), [formState]);
+  const options = useMemo(
+    () => ({ onSaved, onReloaded, goToField, onValidationFailure }),
+    [goToField, onReloaded, onSaved, onValidationFailure],
+  );
   const saveState = useClusterSave(resource, formState.form, options);
   const submit = useClusterSubmit(formState, goToField, saveState);
   const resetAll = useClusterReset({ ...input, saveState });

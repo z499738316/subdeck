@@ -4,6 +4,8 @@
  */
 import { HttpError } from '../../../../infra/errors.js';
 import type { SqlRow } from '../../../../types/db.js';
+import type { AiBudgetValue } from '../../../../types/ai.js';
+import { parseKeyBudget } from './budget.js';
 
 export const ACCESS_KEY_MAX = 20;
 export const ACCESS_KEY_NAME_MAX = 40;
@@ -44,6 +46,7 @@ export interface AccessKeyRow extends SqlRow {
   quota_rpm: number | null;
   quota_tpm: number | null;
   quota_concurrency: number | null;
+  budget_json: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -59,6 +62,7 @@ export interface AccessKeyView {
   requestCount: number;
   createdAt: unknown;
   quota: QuotaValue | null;
+  budget: AiBudgetValue | null;
 }
 
 interface QuotaLimit {
@@ -185,17 +189,17 @@ function quotaFieldOrNull(value: unknown, key: QuotaKey): number | null {
   }
 }
 
-/** 密钥视图：永不包含明文/密文；配额只对 AI 聚合返回。 */
+/** 密钥视图：永不包含明文/密文；配额与预算只对 AI 聚合返回。 */
 export function keyView(row: AccessKeyRow, aggregateKind: unknown): AccessKeyView {
-  const quota: QuotaValue | null =
-    aggregateKind === 'ai'
-      ? {
-          enabled: Boolean(row.quota_enabled),
-          rpm: row.quota_rpm === null ? null : Number(row.quota_rpm),
-          tpm: row.quota_tpm === null ? null : Number(row.quota_tpm),
-          concurrency: row.quota_concurrency === null ? null : Number(row.quota_concurrency),
-        }
-      : null;
+  const isAi = aggregateKind === 'ai';
+  const quota: QuotaValue | null = isAi
+    ? {
+        enabled: Boolean(row.quota_enabled),
+        rpm: row.quota_rpm === null ? null : Number(row.quota_rpm),
+        tpm: row.quota_tpm === null ? null : Number(row.quota_tpm),
+        concurrency: row.quota_concurrency === null ? null : Number(row.quota_concurrency),
+      }
+    : null;
   return {
     id: Number(row.id),
     name: String(row.name || ''),
@@ -207,5 +211,6 @@ export function keyView(row: AccessKeyRow, aggregateKind: unknown): AccessKeyVie
     requestCount: Number(row.request_count) || 0,
     createdAt: row.created_at,
     quota,
+    budget: isAi ? parseKeyBudget(row.budget_json) : null,
   };
 }
