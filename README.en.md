@@ -7,7 +7,7 @@ Current version: **4.22.0** (source of truth: `package.json`).
 - One Node.js process, one Docker image, SQLite storage. Runtime dependencies are limited to `fastify`, `@fastify/cookie`, `@fastify/cors`, `@fastify/csrf-protection`, `@fastify/env`, `@fastify/error`, `@fastify/etag`, `@fastify/helmet`, `@fastify/multipart`, `@fastify/rate-limit`, `@fastify/request-context`, `@fastify/static`, `nodemailer`, `pino`, and `undici`; the default entry point is Fastify.
 - React 19 + Vite + Tailwind CSS v4 frontend with dark/light themes and a usable 390px mobile layout.
 - Built-in MCP server, AI gateway (Anthropic Messages and OpenAI Chat Completions/Responses protocols) and a web AI assistant.
-- The web UI is currently Simplified Chinese only. These English documents describe the same product and the same behavior as the Chinese documentation.
+- The web UI is currently Simplified Chinese only. English documentation is intentionally limited to this README and the deployment/security pages (the minimal set defined by the Chinese i18n policy); all other documentation, operational messages and the API reference are Chinese. See [`docs/i18n-policy.md`](docs/i18n-policy.md).
 
 ## Overview
 
@@ -107,6 +107,7 @@ Monitoring endpoints, collector artifacts, one-time install links and status pag
 | --- | --- |
 | [`docs/en/deployment.md`](docs/en/deployment.md) | Docker, Compose, reverse proxy, backup, 2.10.2 to 3.0 upgrade, rollback, multi-architecture builds, signing and OCI metadata |
 | [`docs/en/security.md`](docs/en/security.md) | Threat model, transport, cookies, CSRF, security headers, rate limits, public endpoint exposure, SSRF boundaries, disclosure |
+| [`docs/i18n-policy.md`](docs/i18n-policy.md) | Chinese-first language policy, English minimal set boundary and non-goals (Chinese) |
 | [`docs/usage.md`](docs/usage.md) | Full usage guide (Chinese; source of truth): deployment, resources, aggregates, MCP, AI gateway, monitoring, reverse proxy, backup and security advice |
 | [`docs/architecture.md`](docs/architecture.md) | Runtime architecture, ports, data flow, repository map and public endpoint summary (Chinese; source of truth) |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Contribution process |

@@ -265,7 +265,16 @@ test('发布 workflow 只允许受控 secret、tag/手动触发与多架构推�
   assert.match(release, /push: true/);
   assert.match(release, /platforms: linux\/amd64,linux\/arm64/);
   assert.doesNotMatch(release, /pull_request/);
-  assert.doesNotMatch(release, /contents: write|packages: write|id-token: write/);
+  assert.doesNotMatch(release, /contents: write|packages: write|write-all/);
+  const signStart = release.indexOf('\n  sign:');
+  assert.ok(signStart > release.indexOf('\njobs:'), '缺少独立 sign job');
+  const idTokenAt = release.indexOf('id-token: write');
+  assert.ok(idTokenAt > signStart, 'id-token: write 只能出现在签名 job 级');
+  assert.equal(
+    release.indexOf('id-token: write', idTokenAt + 1),
+    -1,
+    'id-token: write 只能出现一次',
+  );
   const secretRefs = [...new Set([...release.matchAll(/secrets\.([A-Z0-9_]+)/g)].map((m) => m[1]))];
   assert.deepEqual(secretRefs.sort(), [
     'AGENT_SIGNING_KEY',

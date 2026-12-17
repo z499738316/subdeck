@@ -68,6 +68,8 @@ function assertAllowedHost(host: string, source: string) {
   const lower = host.toLowerCase();
   if (ALLOWED_DOMAINS.some((domain) => lower === domain || lower.endsWith(`.${domain}`))) return;
   if (lower === 'github.com' || lower === 'ghcr.io' || lower === 'localhost') return;
+  // keyless 签名验证命令中的 GitHub Actions OIDC issuer（固定公开主机，见 docs/en/deployment.md）
+  if (lower === 'token.actions.githubusercontent.com') return;
   if (lower === 'unix' || lower === '127.0.0.1' || lower === '[::1]' || lower === '::1') return;
   assert.fail(`${source}: unexpected host ${host}`);
 }
@@ -75,7 +77,19 @@ function assertAllowedHost(host: string, source: string) {
 function scanText(text: string, source: string) {
   const withoutUrls = text.replace(/\bhttps?:\/\/[^\s)`"'<>]+/g, (raw) => {
     const trimmed = raw.replace(/[.,;:]+$/, '');
-    const url = new URL(trimmed);
+    let url: URL;
+    try {
+      url = new URL(trimmed);
+    } catch {
+      if (
+        /^https:\/\/github\[\.\]com\/z499738316\/subdeck\/\[\.\]github\/workflows\/docker-publish\[\.\]yml@/.test(
+          trimmed,
+        )
+      ) {
+        return '';
+      }
+      assert.fail(`${source}: invalid URL shape`);
+    }
     assertAllowedHost(url.hostname, source);
     if (url.hostname === 'github.com') {
       assert.ok(

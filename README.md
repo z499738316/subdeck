@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-16
+updated: 2026-12-17
 canonical_for: ["readme"]
 supersedes: []
 ---
@@ -168,6 +168,8 @@ npm run public:check    # 公开树构建、docs:check 与脱敏扫描（末行 
 - 不代理视频流，不自动删除失效源；体检只代表网络层可达，不代表内容可用。
 - 服务监控允许私网目标，但始终阻断云元数据、回环、link-local、未指定、组播与广播地址；通知渠道的内网放行规则见 [`docs/usage.md`](docs/usage.md)。
 - 默认不做旧版兼容；公开链接/接口/字段变更会明确列为不兼容变更。
+- 中文优先：界面、操作/错误消息与文档以简体中文为主，英文仅保留 `README.en.md`、`docs/en/deployment.md`、`docs/en/security.md` 最小集；不做英文 UI 与翻译框架，详见 [`docs/i18n-policy.md`](docs/i18n-policy.md)。
+- 近期不做通用插件系统：扩展以 MCP、端点/上游预设、Webhook 模板、第三方链接导入与通用文件等 L0 配置化方式为主，决策与重开条件见 [`docs/plugin-system-decision.md`](docs/plugin-system-decision.md)。
 
 ## 文档
 
@@ -181,6 +183,10 @@ npm run public:check    # 公开树构建、docs:check 与脱敏扫描（末行 
 | [`docs/en/deployment.md`](docs/en/deployment.md) | 英文部署、备份、升级、回滚、签名与多架构说明 |
 | [`docs/en/security.md`](docs/en/security.md) | 英文威胁模型、安全边界与披露流程 |
 | [`docs/open-source.md`](docs/open-source.md) | 公开树、脱敏允许占位与公开前确认项 |
+| [`docs/api-reference.md`](docs/api-reference.md) | 由 OpenAPI 契约生成的静态 API 参考（认证、错误模型、操作摘要与示例） |
+| [`docs/i18n-policy.md`](docs/i18n-policy.md) | 中文优先方向与英文最小集边界 |
+| [`docs/release-policy.md`](docs/release-policy.md) | 支持窗口、发布顺序、版本校验、镜像签名验证与公开快照同步 |
+| [`docs/plugin-system-decision.md`](docs/plugin-system-decision.md) | 插件系统决策（近期不做通用插件系统） |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | 贡献指南、CLA 与门禁命令 |
 | [`SECURITY.md`](SECURITY.md) | 漏洞私密报告与支持范围 |
 | [`docs/coding-standards.md`](docs/coding-standards.md) | 代码规范 v3.4 |

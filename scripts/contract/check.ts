@@ -11,7 +11,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { API_REFERENCE_REL } from '../lib/api-reference.ts';
 import { installSignalCleanup, removeOwnedTempDir } from '../lib/secure-tmp.ts';
 
 const CONTRACT_TEMP_PREFIX = 'subdeck-contract-';
@@ -27,10 +28,11 @@ const SECRET_PATTERNS = [
   /BEGIN [A-Z ]*PRIVATE KEY/,
 ];
 
-type GeneratedContractFiles = {
+export type GeneratedContractFiles = {
   dir: string;
   openapi: Buffer;
   types: Buffer;
+  apiReference: Buffer;
 };
 
 type OpenApiOperation = { operationId?: string };
@@ -61,6 +63,7 @@ function generateToTemp(): GeneratedContractFiles {
       dir,
       openapi: fs.readFileSync(path.join(dir, 'openapi.json')),
       types: fs.readFileSync(path.join(dir, 'generated.ts')),
+      apiReference: fs.readFileSync(path.join(dir, 'api-reference.md')),
     };
   } catch (err) {
     removeOwnedTempDir(dir, { prefix: CONTRACT_TEMP_PREFIX });
@@ -68,12 +71,18 @@ function generateToTemp(): GeneratedContractFiles {
   }
 }
 
-function compareCommitted(temp: GeneratedContractFiles): string[] {
+export function compareCommitted(temp: GeneratedContractFiles, root: string = REPO_ROOT): string[] {
   const violations = [];
-  const openapiCommitted = fs.readFileSync(path.join(REPO_ROOT, OPENAPI_REL));
-  const typesCommitted = fs.readFileSync(path.join(REPO_ROOT, TYPES_REL));
+  const openapiCommitted = fs.readFileSync(path.join(root, OPENAPI_REL));
+  const typesCommitted = fs.readFileSync(path.join(root, TYPES_REL));
   if (!openapiCommitted.equals(temp.openapi)) violations.push(`${OPENAPI_REL} 与重新生成不一致`);
   if (!typesCommitted.equals(temp.types)) violations.push(`${TYPES_REL} 与重新生成不一致`);
+  const refPath = path.join(root, API_REFERENCE_REL);
+  if (!fs.existsSync(refPath)) {
+    violations.push(`${API_REFERENCE_REL} 缺失（应由生成器产出并提交）`);
+  } else if (!fs.readFileSync(refPath).equals(temp.apiReference)) {
+    violations.push(`${API_REFERENCE_REL} 与重新生成不一致（API 参考漂移）`);
+  }
   return violations;
 }
 
@@ -111,15 +120,15 @@ function walkFiles(dir: string, files: string[] = []): string[] {
   return files;
 }
 
-function scanCalls(openApi: OpenApiDocument): string[] {
+function scanCalls(openApi: OpenApiDocument, root: string = REPO_ROOT): string[] {
   const paths = collectPaths(openApi);
   const operations = collectOperations(openApi);
   const violations = [];
   const literalPattern = /['"`](\/api\/v1[^'"`]*)['"`]/g;
   const operationPattern = /(?:apiPath|operationPath)\(\s*['"]([A-Za-z0-9_]+)['"]/g;
   for (const dir of SCAN_DIRS) {
-    for (const file of walkFiles(path.join(REPO_ROOT, dir))) {
-      const relative = path.relative(REPO_ROOT, file);
+    for (const file of walkFiles(path.join(root, dir))) {
+      const relative = path.relative(root, file);
       const source = fs.readFileSync(file, 'utf8');
       for (const match of source.matchAll(literalPattern)) {
         const literal = normalizeLiteralPath(match[1]);
@@ -134,7 +143,11 @@ function scanCalls(openApi: OpenApiDocument): string[] {
   return violations;
 }
 
-function scanGenerated(openApi: OpenApiDocument, typesSource: string): string[] {
+function scanGenerated(
+  openApi: OpenApiDocument,
+  typesSource: string,
+  apiReferenceSource: Buffer = Buffer.alloc(0),
+): string[] {
   const violations = [];
   if (!typesSource.includes('export const API_OPERATIONS'))
     violations.push('generated.ts 缺少 API_OPERATIONS');
@@ -146,11 +159,28 @@ function scanGenerated(openApi: OpenApiDocument, typesSource: string): string[] 
     violations.push('openapi.json 含疑似密钥模式');
   if (SECRET_PATTERNS.some((pattern) => pattern.test(typesSource)))
     violations.push('generated.ts 含疑似密钥模式');
+  if (SECRET_PATTERNS.some((pattern) => pattern.test(apiReferenceSource.toString('utf8'))))
+    violations.push(`${API_REFERENCE_REL} 含疑似密钥模式`);
+  if (
+    apiReferenceSource.toString('utf8').includes('http://') ||
+    apiReferenceSource.toString('utf8').includes('https://')
+  )
+    violations.push(`${API_REFERENCE_REL} 不得包含绝对 URL/域名`);
   if (!Object.keys(openApi.paths ?? {}).length) violations.push('openapi.json 路径为空');
   return violations;
 }
 
-function main() {
+export function main(argv: string[] = process.argv.slice(2)): number {
+  let root = REPO_ROOT;
+  const rootIndex = argv.indexOf('--root');
+  if (rootIndex >= 0) {
+    const value = argv[rootIndex + 1];
+    if (!value || value.startsWith('--')) {
+      fail('用法：node scripts/contract/check.ts [--root <目录>]');
+      return 1;
+    }
+    root = path.resolve(value);
+  }
   let activeTempDir: string | null = null;
   const uninstallSignals = installSignalCleanup(() => {
     if (activeTempDir) removeOwnedTempDir(activeTempDir, { prefix: CONTRACT_TEMP_PREFIX });
@@ -158,19 +188,20 @@ function main() {
   const temp = generateToTemp();
   activeTempDir = temp.dir;
   try {
-    const violations = compareCommitted(temp);
-    const openApi = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, OPENAPI_REL), 'utf8'));
-    const typesSource = fs.readFileSync(path.join(REPO_ROOT, TYPES_REL), 'utf8');
-    violations.push(...scanGenerated(openApi, typesSource));
-    violations.push(...scanCalls(openApi));
+    const violations = compareCommitted(temp, root);
+    const openApi = JSON.parse(fs.readFileSync(path.join(root, OPENAPI_REL), 'utf8'));
+    const typesSource = fs.readFileSync(path.join(root, TYPES_REL), 'utf8');
+    violations.push(...scanGenerated(openApi, typesSource, temp.apiReference));
+    violations.push(...scanCalls(openApi, root));
     if (violations.length) {
       fail(`发现 ${violations.length} 个契约问题`, violations.slice(0, 50));
-      return;
+      return 1;
     }
     const operations = collectOperations(openApi);
     console.log(
-      `[contract:check] 通过：${Object.keys(openApi.paths ?? {}).length} 路径 / ${operations.size} 操作；生成物与前端调用一致`,
+      `[contract:check] 通过：${Object.keys(openApi.paths ?? {}).length} 路径 / ${operations.size} 操作；生成物（含 API 参考）与前端调用一致`,
     );
+    return 0;
   } finally {
     removeOwnedTempDir(temp.dir, { prefix: CONTRACT_TEMP_PREFIX });
     activeTempDir = null;
@@ -178,8 +209,10 @@ function main() {
   }
 }
 
-try {
-  main();
-} catch (error) {
-  fail(`执行失败：${error instanceof Error ? error.message : String(error)}`);
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  try {
+    process.exitCode = main();
+  } catch (error) {
+    fail(`执行失败：${error instanceof Error ? error.message : String(error)}`);
+  }
 }

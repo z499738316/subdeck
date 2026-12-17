@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-16
+updated: 2026-12-17
 canonical_for: ["en-security"]
 supersedes: []
 ---
@@ -137,7 +137,7 @@ Please do not open a public issue for a security vulnerability.
 
 ## 11. Supported versions
 
-- Security fixes are provided for the current 4.22.x line.
+- Security fixes are provided for the current 4.22.x line. The support window, version semantics and deprecation process are defined in the Chinese release policy [`docs/release-policy.md`](../release-policy.md); only the current `major.minor` line is supported and no parallel LTS branch is maintained.
 - Pre-release builds are suitable for evaluation and controlled self-hosting, not for high-assurance production without an operator risk decision.
 - Older versions are not supported after the supported upgrade path is published.
 

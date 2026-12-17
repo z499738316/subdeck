@@ -38,6 +38,10 @@ const CURRENT_DOCS = [
   'docs/test-data-fixture.md',
   'docs/tech-debt.md',
   'docs/pipeline-artifacts.md',
+  'docs/i18n-policy.md',
+  'docs/api-reference.md',
+  'docs/release-policy.md',
+  'docs/plugin-system-decision.md',
 ];
 const ACTIVE_DECK_PREFIX =
   /\/deck\/(?:assets|js|css|theme-init\.js|index\.html)|https?:\/\/[^\s/]+\/deck(?:[/?#\s`])|(?:served|available|accessible|deployed|hosted|mounted|exposed|open|visit|access)[^.\n]{0,30}\/deck(?![\w/])/i;

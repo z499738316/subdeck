@@ -122,8 +122,8 @@ function assertToolsTypecheckProgram(
   assert.equal(scriptTsCount, scriptDiskTsCount, 'scripts/**/*.ts program 必须覆盖磁盘文件');
   if (!PUBLIC_TREE) {
     assert.equal(toolTs.length, 41);
-    assert.equal(scriptTsCount, 57);
-    assert.equal(scriptTsCount + toolTs.length, 98);
+    assert.equal(scriptTsCount, 71);
+    assert.equal(scriptTsCount + toolTs.length, 112);
   }
   assert.equal(
     toolDisk.filter((name) => name.endsWith('.mjs')).length,
@@ -2233,7 +2233,7 @@ test('typecheck:backend 可运行且声明所用配置', () => {
     .sort();
   const diskTs = diskEntries.filter((name) => name.endsWith('.ts'));
   assert.ok(diskTs.length > 0);
-  if (!PUBLIC_TREE) assert.equal(diskTs.length, 451);
+  if (!PUBLIC_TREE) assert.equal(diskTs.length, 461);
   const listedTestTs = [...listed].filter(
     (file) => file.startsWith(path.join(ROOT, 'test') + path.sep) && file.endsWith('.ts'),
   );

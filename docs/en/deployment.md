@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-16
+updated: 2026-12-17
 canonical_for: ["en-deployment"]
 supersedes: []
 ---
@@ -362,7 +362,34 @@ The image sets the following OCI labels:
 | `org.opencontainers.image.version` | `VERSION` build argument |
 | `org.opencontainers.image.revision` | `REVISION` build argument |
 
-## 12. Troubleshooting
+## 12. Image signing, SBOM and provenance (keyless)
+
+Release images are signed with **Sigstore keyless** via GitHub Actions OIDC; no long-lived signing private key or extra repository secret is stored. The repository secrets remain `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` and `AGENT_SIGNING_KEY`; `AGENT_SIGNING_KEY` is used only as the BuildKit secret for collector builds and is never reused for image signing.
+
+- **Digest binding**: every signature and verification refers to the immutable image digest `z499738316/subdeck@sha256:<digest>` (the multi-architecture index digest). Tags such as `latest` or the version number are movable references and are not signed.
+- **Workflow shape**: `docker-publish.yml` keeps top-level `permissions: contents: read`; `workflow_dispatch` is rejected unless `github.ref` is `refs/heads/main`, and push triggers must be SemVer `v*` tags. A read-only `license-check` job runs `npm ci --ignore-scripts` and `npm run licenses:check`, and produces the CycloneDX SBOM artifact. The `publish` job depends on it, pushes the image with `provenance: true` and `sbom: true`, and exports the pushed digest (validated as `sha256:` plus 64 lowercase hex characters). A separate `sign` job depends on `publish`, requests `id-token: write` at job level only, signs the digest with `cosign sign --yes`, attaches a keyless-signed CycloneDX SBOM with `cosign attest --yes --type cyclonedx --predicate sbom.cdx.json`, and verifies both with the fixed repository workflow identity and issuer. Third-party actions (including `sigstore/cosign-installer` and `actions/download-artifact`) are pinned to full 40-character commit SHAs, the `cosign` binary release is pinned explicitly via `cosign-release`, and `actions/*` keeps the repository's major-version tag policy; SHA authenticity cannot be verified offline and must be checked before the first real release. The workflow has no `pull_request` trigger and no self-hosted runner.
+- **Verification commands (read-only)**: install `cosign` and Docker `buildx`; no long-lived key is required, but verification needs read access to the registry and the public Sigstore transparency log.
+
+```bash
+cosign verify \
+  --certificate-identity-regexp '^https://github[.]com/z499738316/subdeck/[.]github/workflows/docker-publish[.]yml@refs/(tags/v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?|heads/main)$' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  z499738316/subdeck@sha256:<digest>
+
+cosign verify-attestation --type cyclonedx \
+  --certificate-identity-regexp '^https://github[.]com/z499738316/subdeck/[.]github/workflows/docker-publish[.]yml@refs/(tags/v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?|heads/main)$' \
+  --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+  z499738316/subdeck@sha256:<digest>
+
+docker buildx imagetools inspect --format '{{json .Provenance}}' z499738316/subdeck@sha256:<digest>
+docker buildx imagetools inspect --format '{{json .SBOM}}' z499738316/subdeck@sha256:<digest>
+```
+
+- **SBOM/provenance binding**: the keyless-signed CycloneDX attestation statement must carry the same `subject[].digest.sha256` as the image digest; the buildx provenance and SBOM attestations are queried by `image@sha256:<digest>` and their subject digest must match the same digest. `node scripts/verify-release-image.ts <image>@sha256:<digest>` wraps these read-only checks (injectable runner, no push/sign/login/write); missing signature, identity/issuer mismatch, digest or subject mismatch, missing tools, timeout or network failure all exit non-zero and never report success.
+- **Failure, retry, rollback and push-before-sign residual risk**: any signature or attestation failure fails the workflow and the release is not announced; steps are fail-closed with no silent skip. Re-signing the same digest is idempotent; if OIDC, tools or network are unavailable, the workflow blocks and requires manual handling. There is no long-lived signing key to rotate or revoke. Residual risk: the `publish` job pushes the `:<version>` and `:latest` tags before the separate `sign` job signs and verifies the digest; if signing or verification fails, the workflow fails and the release must not be announced, but the pushed tags are not withdrawn automatically. Treat a release as valid only after the `sign` job and verification succeed; rollback is reverting the workflow change or, by a later release task with explicit user confirmation, withdrawing or correcting the image tag; transparency-log records remain.
+- **Licenses check and SBOM scope**: the read-only `license-check` job runs `npm run licenses:check` before push/sign and generates the release CycloneDX SBOM with `npm sbom --omit=dev --sbom-format=cyclonedx`. The license inventory (`THIRD_PARTY_NOTICES.md`, enforced by `licenses:check`) covers the production npm dependency closure plus the `web/src` runtime import closure bundled into the image (including frontend packages that are devDependencies); the `npm sbom --omit=dev` SBOM covers only the production npm dependency tree and does not include the frontend bundling closure. The two scopes differ and must not be treated as equivalent: do not present the SBOM as a complete license inventory or the license inventory as the full SBOM component set. `licenses:check` remains the blocking license gate and stays green without new dependencies.
+
+## 13. Troubleshooting
 
 | Symptom | Action |
 | --- | --- |

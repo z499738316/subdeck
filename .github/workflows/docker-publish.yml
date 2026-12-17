@@ -1,14 +1,21 @@
-# 正式多架构发布：构建 linux/amd64 + linux/arm64 并推送 Docker Hub。
+# 正式多架构发布：构建 linux/amd64 + linux/arm64 并推送 Docker Hub，随后用 Sigstore keyless 按 digest 签名。
 #
 # 触发方式：
 # - push tag `v*`（tag 必须与 package.json.version 一致）
-# - workflow_dispatch（手动输入版本号，必须与 package.json.version 一致）
+# - workflow_dispatch（仅允许从 `refs/heads/main` 触发，手动输入版本号，必须与 package.json.version 一致）
+#   publish job 在构建/推送前显式校验触发 ref；非 main 的手动触发或非 SemVer tag 直接失败。
+#
+# 残余风险：publish 先推送版本/`latest` 镜像 tag，随后独立 sign job 按 digest 签名并验证；
+# 任一步失败即工作流失败，但不自动撤回已推送 tag。发布公告前必须确认 sign job 与验证成功；
+# 回滚由后续发布任务按用户确认撤回/纠正 tag，透明日志记录保留。
 #
 # 必需 Repository secrets（Settings -> Secrets and variables -> Actions）：
 # - DOCKERHUB_USERNAME
 # - DOCKERHUB_TOKEN
 # - AGENT_SIGNING_KEY：仓库外 600 权限的 Ed25519 生产私钥内容；只以 BuildKit
-#   secret 传入，不写入仓库、构建参数、环境变量或日志。
+#   secret 传入，仅用于采集器构建，不写入仓库、构建参数、环境变量或日志，也不用于镜像签名。
+# 镜像签名使用 Sigstore keyless（GitHub Actions OIDC，仅 sign job 级按需申请 OIDC 写权限），
+# 不保存长期签名私钥或新增 Repository secret。
 #
 # 未配置 AGENT_SIGNING_KEY 时工作流会主动失败，避免产出测试签名镜像。
 name: Docker publish (multi-arch)
@@ -31,13 +38,68 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  license-check:
+    name: License and SBOM
+    if: github.repository == 'z499738316/subdeck'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: '.node-version'
+
+      - name: Install dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts
+
+      - name: Check license coverage
+        run: npm run licenses:check
+
+      - name: Generate CycloneDX SBOM
+        # SBOM 仅覆盖 npm 生产依赖树；licenses:check 另覆盖 web/src 前端打包闭包（范围不同，见 docs/release-policy.md）。
+        run: npm sbom --omit=dev --sbom-format=cyclonedx > sbom.cdx.json
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-sbom-cyclonedx
+          path: sbom.cdx.json
+          if-no-files-found: error
+
   publish:
     name: Publish multi-arch image
     if: github.repository == 'z499738316/subdeck'
+    needs: license-check
     environment: dockerhub
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+      version: ${{ steps.version.outputs.version }}
     steps:
+      - name: Validate trigger ref (workflow_dispatch only from main)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          TRIGGER_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ "$TRIGGER_REF" != "refs/heads/main" ]; then
+              echo "::error::workflow_dispatch is only allowed from refs/heads/main"
+              exit 1
+            fi
+          elif [ "$EVENT_NAME" = "push" ]; then
+            if ! printf '%s' "$TRIGGER_REF" | grep -Eq '^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+              echo "::error::push trigger must be a SemVer v* tag"
+              exit 1
+            fi
+          else
+            echo "::error::unsupported trigger event"
+            exit 1
+          fi
+
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -147,7 +209,9 @@ jobs:
           docker rm -f subdeck-release-smoke >/dev/null 2>&1 || true
           exit "$rc"
 
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - name: Build and push multi-arch image
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -163,6 +227,64 @@ jobs:
           provenance: true
           sbom: true
 
+      - name: Verify pushed digest
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$IMAGE_DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+            echo "::error::missing or invalid pushed image digest"
+            exit 1
+          fi
+
       - name: Remove signing key
         if: always()
         run: rm -f "$RUNNER_TEMP/agent-signing-key"
+
+  sign:
+    name: Sign image digest (keyless)
+    if: github.repository == 'z499738316/subdeck'
+    needs: publish
+    environment: dockerhub
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Verify pushed digest input
+        env:
+          IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$IMAGE_DIGEST" | grep -Eq '^sha256:[0-9a-f]{64}$'; then
+            echo "::error::missing or invalid image digest from publish job"
+            exit 1
+          fi
+
+      - uses: sigstore/cosign-installer@fb28c2b6339dcd94da6e4cbcbc5e888961f6f8c3 # v3.9.0
+        with:
+          cosign-release: 'v2.5.0'
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: release-sbom-cyclonedx
+
+      - name: Sign image and SBOM attestation, then verify (fail-closed)
+        env:
+          IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
+        run: |
+          set -euo pipefail
+          IMAGE="z499738316/subdeck@${IMAGE_DIGEST}"
+          IDENTITY='^https://github[.]com/z499738316/subdeck/[.]github/workflows/docker-publish[.]yml@refs/(tags/v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?|heads/main)$'
+          ISSUER='https://token.actions.githubusercontent.com'
+          test -s sbom.cdx.json
+          cosign sign --yes "$IMAGE"
+          cosign attest --yes --type cyclonedx --predicate sbom.cdx.json "$IMAGE"
+          cosign verify --certificate-identity-regexp "$IDENTITY" --certificate-oidc-issuer "$ISSUER" "$IMAGE"
+          cosign verify-attestation --type cyclonedx --certificate-identity-regexp "$IDENTITY" --certificate-oidc-issuer "$ISSUER" "$IMAGE"

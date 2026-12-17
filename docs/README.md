@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-16
+updated: 2026-12-17
 canonical_for: ["docs-index"]
 supersedes: []
 ---
@@ -48,6 +48,10 @@ supersedes: []
 | `docs/tech-debt.md` | tech-debt（技术债） | 当前规模快照、门禁已知限制、a11y 与全项目审计待处理；历史台账已归档 |
 | `docs/dependency-decisions.md` | dependency-decisions（依赖与工具链裁决） | W2-2/W2-3/W2-4 逐项替换/保留结论、证据、重评触发条件 |
 | `docs/pipeline-artifacts.md` | pipeline-artifacts（任务产物治理） | 内部任务产物规则；内部流水线不随公开仓库发布 |
+| `docs/api-reference.md` | api-reference（静态 API 参考） | 由 `contracts/openapi.json` 生成；认证、错误模型、操作摘要与示例 |
+| `docs/i18n-policy.md` | i18n-policy（语言方向） | W4-1 采用 B 中文优先与英文最小集边界/非目标 |
+| `docs/release-policy.md` | release-policy（发布策略） | 支持线/窗口、版本语义、发布顺序、签名验证、版本一致性与公开快照同步 |
+| `docs/plugin-system-decision.md` | plugin-system-decision（插件决策） | 近期不做通用插件系统，仅保留 L0 配置化扩展、理由与重开条件 |
 
 ## 历史归档（不随公开仓库发布）
 

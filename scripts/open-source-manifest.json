@@ -233,6 +233,18 @@
       {
         "pattern": "blueoakcouncil.org",
         "reason": "Blue Oak 许可证官方 URL（许可证文本必须保留）"
+      },
+      {
+        "pattern": "token.actions.githubusercontent.com",
+        "reason": "GitHub Actions OIDC issuer（keyless 镜像签名身份/issuer 校验文档与验证脚本）"
+      },
+      {
+        "pattern": "gitee.com",
+        "reason": "Gitee 公开仓库只读版本一致性校验 API（可配置地址默认值）"
+      },
+      {
+        "pattern": "hub.docker.com",
+        "reason": "Docker Hub 公开只读镜像 tag 版本校验 API（可配置地址默认值）"
       }
     ],
     "ips": [
