@@ -188,13 +188,13 @@ test('src/shared/ai 顶层 6 个 .ts 在运行时扫描集合，且只允许相�
 });
 
 function assertContractsRuntimeDeps(runtime: Set<string>) {
-  // 批次 7a/7b：contracts 49 个 .ts 进入运行时扫描集合；只允许相对 import，
+  // 批次 7a/7b：contracts 50 个 .ts 进入运行时扫描集合；只允许相对 import，
   // 无 process.env/console/裸 fetch(/undici/zod/typebox/node 内置；不计入 modules 339。
   const contractsTs = fs
     .readdirSync(path.join(root, 'src/http/fastify/contracts'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(contractsTs.length, 49, 'contracts 必须恰为 49 个 .ts（批次 7b 收口）');
+  assert.equal(contractsTs.length, 50, 'contracts 必须恰为 50 个 .ts（批次 7b 收口）');
   for (const name of contractsTs) {
     const rel = `src/http/fastify/contracts/${name}`;
     assert.ok(runtime.has(rel), `${rel} 必须进入运行时依赖扫描集合`);
@@ -217,7 +217,7 @@ function assertContractsRuntimeDeps(runtime: Set<string>) {
 }
 
 function assertRoutesRuntimeDeps(runtime: Set<string>) {
-  // 批次 7c/7d：routes 41 个 .ts 进入运行时扫描集合；只允许相对 import 与既有 node 内置
+  // 批次 7c/7d：routes 42 个 .ts 进入运行时扫描集合；只允许相对 import 与既有 node 内置
   // （b3c-ai node:stream、b4-external node:fs），其余文件不得出现 node:*。
   const nodeImportsByFile = new Map([
     ['src/http/fastify/routes/b3c-ai-routes.ts', ['node:stream']],
@@ -227,7 +227,7 @@ function assertRoutesRuntimeDeps(runtime: Set<string>) {
     .readdirSync(path.join(root, 'src/http/fastify/routes'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(routesTs.length, 41, 'routes 必须恰为 41 个 .ts（批次 7d 收口）');
+  assert.equal(routesTs.length, 42, 'routes 必须恰为 42 个 .ts（批次 7d 收口）');
   for (const name of routesTs) {
     const rel = `src/http/fastify/routes/${name}`;
     assert.ok(runtime.has(rel), `${rel} 必须进入运行时依赖扫描集合`);
@@ -423,6 +423,14 @@ const B5A_GATEWAY_NODE_IMPORTS: Array<[string, string[]]> = [
   ['src/modules/b5a/gateway/body.ts', ['node:stream']],
 ];
 
+const PLUGIN_NODE_IMPORTS: Array<[string, string[]]> = [
+  ['src/modules/plugins/runner-entry.ts', ['node:fs', 'node:url']],
+  [
+    'src/modules/plugins/runner.ts',
+    ['node:child_process', 'node:crypto', 'node:fs', 'node:os', 'node:path', 'node:url'],
+  ],
+];
+
 // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h：modules 迁移目录与总数（531）。
 const MIGRATED_MODULE_DIRS = Object.freeze([
   ['auth', 10],
@@ -450,6 +458,7 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['rule-formats', 1],
   ['proxy', 1],
   ['mcp-server', 1],
+  ['plugins', 17],
 ] as Array<[string, number]>);
 
 function assertModules4aRuntimeDeps(runtime: SSet, processEnvAllowed: SSet, nodeImportsByFile: IM) {
@@ -502,9 +511,9 @@ function assertModules4aRuntimeDeps(runtime: SSet, processEnvAllowed: SSet, node
       }
     }
   }
-  // 批次 7a/7b：contracts 49 个 .ts 与 modules 同属运行时扫描集合，随本 helper 一并断言。
+  // 批次 7a/7b：contracts 50 个 .ts 与 modules 同属运行时扫描集合，随本 helper 一并断言。
   assertContractsRuntimeDeps(runtime);
-  // 批次 7c/7d：routes 41 个 .ts 同样进入扫描集合。
+  // 批次 7c/7d：routes 42 个 .ts 同样进入扫描集合。
   assertRoutesRuntimeDeps(runtime);
   // 批次 7e：fastify 顶层 22 个 .ts 同样进入扫描集合。
   assertFastifyTopRuntimeDeps(runtime);
@@ -615,10 +624,11 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     ...AI_GATEWAY_NODE_IMPORTS,
     ['src/modules/b6a/public/util.ts', ['node:crypto']],
     ['src/modules/b6a/public/plugin.ts', ['node:crypto', '@fastify/cors', '@fastify/etag']],
+    ...PLUGIN_NODE_IMPORTS,
     ...[...BACKUP_NODE_IMPORTS, ...TVBOX_NODE_IMPORTS, ...MONITOR_BATCH_NODE_IMPORTS],
   ]);
   const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
-  assert.equal(scanned.length, 546, '546 个 modules .ts 必须全部纳入运行时依赖扫描');
+  assert.equal(scanned.length, 563, '563 个 modules .ts 必须全部纳入运行时依赖扫描');
 });
 
 test('白名单 helper 反例：第三个运行时依赖必须失败', () => {

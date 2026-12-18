@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { RefreshCw } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import { ErrorState } from '@/components/common/error-state';
 import { LoadingState } from '@/components/common/loading-state';
 import { SectionNav } from '@/components/common/section-nav';
@@ -107,7 +108,8 @@ function SettingsWorkspace({
 }
 
 export default function SettingsPage() {
-  const [section, setSection] = useEnumParam('section', SETTINGS_SECTIONS, 'service');
+  const [section] = useEnumParam('section', SETTINGS_SECTIONS, 'service');
+  const [searchParams, setSearchParams] = useSearchParams();
   const settings = useSettings();
   const me = useMe();
   const version =
@@ -117,8 +119,20 @@ export default function SettingsPage() {
   const changeSection = (key: SettingsSection) => {
     // 切区同步回顶右栏；异步内容加载不再用 scroll anchoring 改回旧位置。
     if (paneRef.current) paneRef.current.scrollTop = 0;
-    setSection(key);
+    const next = new URLSearchParams(searchParams);
+    if (key === 'service') next.delete('section');
+    else next.set('section', key);
+    next.delete('plugin');
+    setSearchParams(next);
   };
+
+  // 非插件分区忽略并 replace 清理 plugin，避免直接访问时残留。
+  useEffect(() => {
+    if (section === 'plugins' || !searchParams.has('plugin')) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete('plugin');
+    setSearchParams(next, { replace: true });
+  }, [section, searchParams, setSearchParams]);
 
   // 桌面双栏：切换分区只回顶右栏，窗口位置与左侧菜单保持不动（02-ui §3.4）。
   useEffect(() => {

@@ -1,5 +1,6 @@
 /**
- * 插件系统复盘决策文档契约：仅文档、无插件代码/注册表/钩子/依赖，自包含无内部计划路径。
+ * 插件系统决策文档契约：L0 保留 + L1 受限转换插件 MVP 交付 + L2 不做与重开条件；
+ * 自包含无内部路径/工具名；不引入插件运行时依赖。
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -41,68 +42,67 @@ test('插件决策文档 frontmatter、索引与 README 可达', () => {
   assert.match(read('README.md'), /docs\/plugin-system-decision\.md/);
 });
 
-test('结论明确：近期不做通用插件系统，仅保留 L0 配置化扩展', () => {
+test('结论：L0 保留、L1 受限转换插件 MVP 交付、L2 通用插件系统仍不做', () => {
   const doc = read('docs/plugin-system-decision.md');
   for (const needle of [
-    '不做通用插件系统',
-    '插件运行时',
-    '插件注册表',
-    '插件市场',
-    'L1 转换钩子',
-    '事件钩子',
-    '公开插件契约',
     'L0 配置化扩展',
-    'MCP',
-    '端点',
-    '预设',
-    'Webhook',
-    '模板',
-    '第三方链接导入',
-    '通用文件',
+    'L1 受限转换插件',
+    '已启动并交付',
+    'rules.output.transform',
+    'L2 通用插件系统仍然不做',
+    '插件市场',
+    '远程安装',
+    '自动升级',
+    '运行时 `npm install`',
+    'node:vm',
+    'fail-open',
+    '自动停用',
+    'dogfooding',
   ]) {
     assert.ok(doc.includes(needle), `plugin-system-decision 缺少：${needle}`);
   }
 });
 
-test('理由覆盖隔离、兼容性、运维/供应链与维护成本', () => {
+test('背景、安全理由与已知限制完整且不夸大绝对隔离', () => {
   const doc = read('docs/plugin-system-decision.md');
   for (const needle of [
     '同进程',
     'secret.key',
     '数据库',
     '出站',
-    'node:vm',
     '锁死兼容',
     '兼容矩阵',
     '供应链',
     '备份',
     '审计',
     '单维护者',
-    '测试',
+    '无签名',
+    '非内核级隔离',
+    '不是内核级隔离',
+    '同一 OS 用户',
+    '明文',
   ]) {
-    assert.ok(doc.includes(needle), `plugin-system-decision 缺少理由：${needle}`);
+    assert.ok(doc.includes(needle), `plugin-system-decision 缺少：${needle}`);
   }
+  assert.doesNotMatch(doc, /绝对无法逃逸|完全隔离|已支持 L2|支持通用插件系统/);
 });
 
-test('重开条件与触发门槛完整', () => {
+test('L2 重开条件完整', () => {
   const doc = read('docs/plugin-system-decision.md');
   for (const needle of [
-    'W1–W4',
     '2–3 个真实第三方扩展需求',
     '维护者或用户愿意长期使用',
     '隔离、权限、打包',
     'spike',
-    '单个受限转换钩子',
-    '官方示例',
-    'dogfooding',
-    '不冻结任何插件契约',
+    '签名/供应链',
+    '不冻结 L2 插件契约',
     '近期版本火车',
   ]) {
     assert.ok(doc.includes(needle), `plugin-system-decision 缺少重开条件：${needle}`);
   }
 });
 
-test('文档自包含无内部计划路径/工具名，且无插件代码或依赖', () => {
+test('文档自包含无内部路径/工具名；无通用插件/沙箱依赖', () => {
   const doc = read('docs/plugin-system-decision.md');
   const internalDir = `.${'claude'}`;
   const internalPath = ['', 'data', 'myProject', ''].join('/');
@@ -121,8 +121,8 @@ test('文档自包含无内部计划路径/工具名，且无插件代码或依�
   const deps = { ...pkg.dependencies, ...pkg.devDependencies };
   for (const name of Object.keys(deps)) {
     if (/^(?:@vitejs\/plugin-|eslint-plugin-)/.test(name)) continue;
-    assert.doesNotMatch(name, /plugin|extension/i);
+    assert.doesNotMatch(name, /plugin|extension|quickjs|isolated-vm|vm2/i);
   }
-  assert.equal(fs.existsSync(path.join(ROOT, 'src/modules/plugins')), false);
+  assert.equal(fs.existsSync(path.join(ROOT, 'src/modules/plugins')), true);
   assert.equal(fs.existsSync(path.join(ROOT, 'scripts/plugin')), false);
 });

@@ -6,6 +6,7 @@ import { logsApi } from './api/logs';
 import { mcpApi } from './api/mcp';
 import { resourcesApi } from './api/resources';
 import { monitorApi } from './api/monitor';
+import { pluginsApi } from './api/plugins';
 import { settingsApi } from './api/settings';
 
 export { setUnauthorizedHandler } from './api/client';
@@ -20,6 +21,7 @@ export const api = {
   ...mcpApi,
   ...monitorApi,
   ...logsApi,
+  ...pluginsApi,
 };
 
 export type ApiClient = typeof api;

@@ -36,6 +36,7 @@ function oldMigrationsDir(t: TestContext, versions: string[]) {
   return dir;
 }
 
+const PLUGIN_TABLES = ['plugins', 'plugin_aggregate_bindings'];
 const NEW_006_TABLES = [
   'monitor_maintenance_windows',
   'monitor_maintenance_notify_state',
@@ -72,7 +73,7 @@ test('M-01/M-04 空库应用 005：新表为空、幂等、SQL 无事务控制',
   const first = initDb({ dataDir });
   assert.deepEqual(
     first.applied.map((item) => item.version),
-    ['001', '002', '003', '004', '005', '006', '007', '008', '009'],
+    ['001', '002', '003', '004', '005', '006', '007', '008', '009', '010'],
   );
   assert.deepEqual(tableColumns(first.db, 'subscription_node_stats'), [
     'id',
@@ -109,7 +110,7 @@ test('M-01/M-04 空库应用 005：新表为空、幂等、SQL 无事务控制',
   assert.deepEqual(again.applied, []);
   assert.deepEqual(
     again.skipped.map((item) => item.version),
-    ['001', '002', '003', '004', '005', '006', '007', '008', '009'],
+    ['001', '002', '003', '004', '005', '006', '007', '008', '009', '010'],
   );
   again.db.close();
 });
@@ -144,7 +145,7 @@ test('M-02/M-03 4.8.0 状态库升级：只追加、既有数据不变、不回�
   const upgraded = initDb({ dataDir });
   assert.deepEqual(
     upgraded.applied.map((item) => item.version),
-    ['005', '006', '007', '008', '009'],
+    ['005', '006', '007', '008', '009', '010'],
   );
   assert.deepEqual(
     tableNames(upgraded.db),
@@ -155,6 +156,7 @@ test('M-02/M-03 4.8.0 状态库升级：只追加、既有数据不变、不回�
       ...NEW_006_TABLES,
       'ai_request_samples',
       'mcp_aggregation_versions',
+      ...PLUGIN_TABLES,
     ].sort(),
   );
   assert.equal(
@@ -184,7 +186,7 @@ test('M-05 旧迁移集面对已迁移库：MIGRATION_FILE_MISSING fail-fast', (
   );
   const check = initDb({ dataDir });
   assert.equal(check.applied.length, 0);
-  assert.equal(check.skipped.length, 9);
+  assert.equal(check.skipped.length, 10);
   assert.equal(
     requireRow(check.db, "SELECT COUNT(*) AS c FROM schema_migrations WHERE version = '005'").c,
     1,
@@ -269,10 +271,11 @@ test('M-07/M-08 版本与文档/契约位点一致', (t) => {
     '007_ai_request_samples.sql',
     '008_remove_unused_columns.sql',
     '009_key_budgets_mcp_versions.sql',
+    '010_plugins.sql',
   ]);
   const applied = applyMigrations({
     databasePath: path.join(makeTempDir(t, 'cli'), 'subdeck.db'),
     migrationsDir: SQL_DIR,
   });
-  assert.equal(applied.applied.length, 9);
+  assert.equal(applied.applied.length, 10);
 });

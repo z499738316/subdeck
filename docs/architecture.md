@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-17
+updated: 2026-12-18
 canonical_for: ["runtime-architecture"]
 supersedes: []
 ---
@@ -21,6 +21,7 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 - Fastify 入口已装配 3.0 横切：requestId（`x-request-id` 与 `error.requestId`）、统一错误体 `{error:{code,message,fieldErrors,requestId,details?}}`、认证/Cookie/登录限流、PAT Bearer 认证与路由级权限、CSRF Origin 校验、访问日志/499/hijack、安全头、404/405+`Allow`、body/query 语义与限流骨架。`server.ts` 默认加载该入口，不再经过旧 HTTP 层；迁移期骨架与测试已在 3.0 中替换。
 - 3.0 数据入口是 `src/platform/db.ts` 的 `initDb()`：默认入口启动时显式调用；只在显式调用/CLI 时建库、校验 `secret.key` 并应用 baseline；`docs/schema-3.0.md` 是 3.0 schema 唯一契约；2.10.2→3.0 用 `dist/scripts/migrate-2.10.2-to-3.0.js`，备份/恢复用 `dist/scripts/db-backup.js`/`dist/scripts/db-restore.js`（需先 `npm run build:backend`）。旧 HTTP/旧 DB 已删除，不再承担默认读写；2.10.2 数据必须先迁移，未迁移库由默认入口 fail-fast。
 - requestId 在 `access_logs.request_id`/`audit_logs.request_id` 使用同名列；`auth_sessions` 保存会话 token 的 SHA-256，进程重启/升级后登录态仍有效（从 2.10.2 首次切换仍需重新登录一次）。
+- 插件（L1 受限转换插件，迁移 `010`）：插件 manifest/源码/启停/自动停用/最近错误与规则聚合绑定全部存 SQLite（`plugins` / `plugin_aggregate_bindings`，绑定 `aggregate_id` 唯一、聚合/插件级联删除）；不新增数据目录插件文件，备份归档条目不变并自动包含插件。公开规则 5 条路径的 GET/HEAD 在鉴权/到期/正文生成后、ETag/304/Content-Length 计算前经显式输入映射调用 `rules.output.transform`；无绑定/停用/失败/繁忙一律 fail-open 原文，不缓存结果。每次执行使用独立 Node 子进程 + 权限模型（无网络/写文件/子进程/worker/addons/ffi/inspector；`--allow-fs-read` 仅精确 runner 与本次物化插件文件；空临时 cwd；最小固定环境；nonce 防伪造受控管道；2 秒超时、64 MiB 堆与 256 MiB RSS 监控、4 MiB 输入输出上限、全局 4/单插件 2 并发），关闭链终止全部在途子进程并清理临时目录；连续失败滑动窗口（10 分钟/3 次）与失败日志 60 秒限频为内存状态（可注入时钟），重启清零；`enabled`/`autoDisabled`/`lastError` 持久化。
 
 ## 2. 进程与端口
 
@@ -37,7 +38,7 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 | 路径 | 内容 |
 | --- | --- |
 | `DATA_DIR` | 运行数据根目录；未显式设置时默认入口（构建产物）算到仓库 `dist/data`（历史源码直跑为仓库 `data/`），两者都会被 3.0 `initDb` 拒绝；本地/容器运行必须显式指定仓库外目录，容器内标准路径为 `/data` |
-| `DATA_DIR/subdeck.db` | 资源、聚合、版本历史、设置、体检、主机与服务监控、MCP、AI 用量、通知等 SQLite 数据（WAL + FULL，运行期同目录伴随 `-wal`/`-shm`，仅本地文件系统；3.0 baseline + 增量迁移 001–009 共 56 张表（含 `app_meta` / `auth_sessions`，4.6.0 新增 `aggregate_access_keys`，4.7.0 新增 `pat_tokens`，4.9.0 新增 `subscription_node_stats` / `subscription_node_stats_state`，4.10.0 新增 `monitor_maintenance_windows` / `monitor_maintenance_notify_state` / `status_page_events` / `status_page_event_updates` / `resource_change_notify_state`，4.11.0 新增 `ai_request_samples`，D 批 3/3 迁移 009 新增 `mcp_aggregation_versions` 与 `aggregate_access_keys.budget_json`、`mcp_aggregations.revision`；`family_services` / `family_service_checks` 只在 2.10.2 备份中，迁移跳过）；监控表为 `hosts` / `host_samples` / `host_install_links` / `service_monitors` / `service_heartbeats`，状态页设置键为 `monitor_status_page_*`；服务监控还保存 `assertions_json`/`last_failure_reason` 追加列；维护窗口与状态页事件只存范围类型/监控 id/分组名，不存目标；`host_install_links` 只存短链接 id 的 SHA-256、token 哈希、基地址、TTL 与已用时间 |
+| `DATA_DIR/subdeck.db` | 资源、聚合、版本历史、设置、体检、主机与服务监控、MCP、AI 用量、通知等 SQLite 数据（WAL + FULL，运行期同目录伴随 `-wal`/`-shm`，仅本地文件系统；3.0 baseline + 增量迁移 001–010 共 58 张表（含 `app_meta` / `auth_sessions`，迁移 010 新增 `plugins` / `plugin_aggregate_bindings`，4.6.0 新增 `aggregate_access_keys`，4.7.0 新增 `pat_tokens`，4.9.0 新增 `subscription_node_stats` / `subscription_node_stats_state`，4.10.0 新增 `monitor_maintenance_windows` / `monitor_maintenance_notify_state` / `status_page_events` / `status_page_event_updates` / `resource_change_notify_state`，4.11.0 新增 `ai_request_samples`，D 批 3/3 迁移 009 新增 `mcp_aggregation_versions` 与 `aggregate_access_keys.budget_json`、`mcp_aggregations.revision`；插件迁移 010 新增 `plugins` / `plugin_aggregate_bindings`；`family_services` / `family_service_checks` 只在 2.10.2 备份中，迁移跳过）；监控表为 `hosts` / `host_samples` / `host_install_links` / `service_monitors` / `service_heartbeats`，状态页设置键为 `monitor_status_page_*`；服务监控还保存 `assertions_json`/`last_failure_reason` 追加列；维护窗口与状态页事件只存范围类型/监控 id/分组名，不存目标；`host_install_links` 只存短链接 id 的 SHA-256、token 哈希、基地址、TTL 与已用时间 |
 | `DATA_DIR/secret.key` | 32 字节 AES-256-GCM 密钥，加密 AI 助手/AI 模型上游 Key、通知渠道配置、资源版本 payload、聚合访问密钥、订阅访问令牌、MCP 配置、主机 token、服务监控目标/摘要、服务状态页 token、TOTP 密钥与自动备份 WebDAV 凭据，并用于恢复码/挑战/访问密钥摘要 HMAC 与视频签名密钥派生（完整清单见 `docs/schema-3.0.md` §9；普通聚合版本 `aggregate_versions.config_json` 与 MCP 版本 `mcp_aggregation_versions.config_json` 为脱敏明文（共享结构化递归脱敏 + 有限轮 percent-decode 的嵌套/编码 URL 与多行/截断/嵌套 JSON/JS 键值；对已检出的残余敏感形态失败关闭整段替换占位并告警（仅覆盖已知结构化形态）；DB 持久化内部占位 `⟦••••⟧`（非敏感值，展示/哈希映射 `••••`）；旧 profile 行不改写、读取/恢复时投影脱敏；单版本入库上限 1 MiB 超限只存 hash/字节数说明），不保存访问密钥/Token/预算/成员凭据）；空库不自动生成，已有密文缺 key/不匹配时 fail-fast；2.10.2 备份中的旧家庭服务 URL 不迁移到 3.0；必须与 DB 一起备份 |
 | `DATA_DIR/substore/` | 内置订阅转换引擎数据；Compose 可额外映射到 `./substore-data` |
 | `DATA_DIR/victoriametrics/` | 内置 VictoriaMetrics 数据（Docker 默认 `/data/victoriametrics`，跟随 `DATA_DIR`）；只在容器入口启动，`VM_ENABLED=0` 时不创建/不读写；2.10.0 起在 SQLite 成功后异步写入主机/服务长期指标；旧镜像忽略但保留，备份含该目录 |
@@ -54,6 +55,7 @@ Subdeck 是单实例自托管服务：一个 Node.js 进程提供管理 API、Vi
 1. 管理端（React）通过 `/api/v1/*` 读写资源、聚合、设置、MCP、AI 管理接口；认证默认用 Cookie 会话，4.7.0 起脚本/CLI/CI 也可用 `Authorization: Bearer pat_...`（PAT：只读/读写两档、可吊销与过期、只存 SHA-256、明文只在创建时显示一次；受保护路由出现 Authorization 头即进入 PAT 通道，无效不回落 Cookie，PAT 请求不解析/创建/刷新会话；只读仅 GET/HEAD，所有 PAT 禁止访问备份导出、secrets reveal、token/访问密钥创建/轮换/删除、整包明文下载、含密钥的受保护链接、MCP 明文导出、订阅访问令牌写入、测试/体检出站接口、主机安装资产、改密与 2FA、令牌管理；PAT 跳过 CSRF token 但保留 Origin/Sec-Fetch-Site 校验，Cookie 的 CSRF 行为不变）；管理员可启用 TOTP 两步验证（密钥 AES-256-GCM 加密存 settings，恢复码用 secret.key 做 HMAC-SHA256，登录挑战 HMAC 签名 5 分钟、一次有效、失败 5 次作废；已启用但密钥不可解密时登录 503 fail closed）。
 1.1 聚合版本历史（D 批 3/3）：7 类普通聚合统一 `/api/v1/aggregates/:id/versions*`（列表/详情/diff/恢复，旧 `/profile/versions*` 404），MCP 聚合使用 `/api/v1/mcp/aggregations/:id/versions*` 独立表与 revision CAS；快照按共享白名单脱敏（普通、MCP、旧 profile 行投影共用同一实现：结构化递归 + 有限轮编码解码的嵌套/编码 URL、多行/截断/嵌套键值；对已检出的残余敏感形态失败关闭整段置占位并告警（仅覆盖已知结构化形态）；DB 持久化内部占位 `⟦••••⟧`，展示/哈希映射 `••••`；字面 •••• 原样保留；单版本入库上限 1 MiB，超限只保留 hash/字节数与说明且不可恢复），恢复按稳定身份/同 host 回填当前凭据并保留当前非配置字段，保留清理覆盖两类版本表，无版本存量不补造历史；MCP 版本列表/详情/diff/恢复全部 Cookie-only。
 2. 资源/聚合写入 SQLite；公开端点按 slug 读取并实时转换（规则、TVBox、书源、文件、订阅、整包、聚合内 provider、AI 聚合、MCP）。4.6.0 起可见聚合的公开鉴权读取 `aggregate_access_keys`：按固定凭据顺序匹配启用密钥，停用/删除/轮换下一次请求立即失效；命中密钥用于本次请求的 TVBox 子源/整包 rule-provider 派生链接与缓存签名，并写访问日志 `detail.access_key_id`/`access_key_name` 与密钥最后使用/请求数。旧单 `access_token` 只作为默认密钥的回退镜像，不作为 4.6.0 鉴权来源；隐藏订阅仍走旧单密钥。订阅聚合成功生成的内容另存 `subscription_content_cache` 快照：同一格式 30 秒内直接复用快照，超过后重新生成；上游失败且签名匹配时回退上次成功内容。4.9.0 起，真正调用引擎并成功生成新鲜内容后异步解析 mihomo `proxies` / sing-box `outbounds`，只把节点数、协议/地区计数、重复数、成员序列指纹与状态写入 `subscription_node_stats` / `subscription_node_stats_state`；失败只记固定类别，公开正文/头/缓存不变，不额外请求引擎。资源本身不再对外发布，公开链接只属于聚合。
+2.1 插件（L1）：规则聚合公开输出（`/rules/proxy|replacerule|tocrule` 及两个格式端点）在成功生成正文后按冻结映射（`content/contentType/ruleType/format` 恰 4 键）调用绑定且启用的插件；转换成功且正文变化时移除实际存在的 `X-SubDeck-Rules`/`Skipped`/`Converted` 并按最终正文计算 ETag/Content-Length；输出相同或任何失败/繁忙/停用均保留原正文与原头，结果不缓存、每次 GET/HEAD（含 304）均按规则执行。插件管理 API `/api/v1/plugins*` 仅 Cookie 会话 + CSRF（PAT 全 403），写/试运行限流，8 个审计动作白名单脱敏；AI 助手与内置 MCP 不暴露插件工具。
 3. 订阅聚合读取 `DATA_DIR/substore/` 的内置引擎；引擎未配置/不可达/超时/5xx 且无匹配快照返回 502 `Format Unavailable`，有匹配快照返回 stale 200；全部成员停用固定 503 `All Subscriptions Disabled`（优先于冷却/快照）。订阅引擎不可达时订阅启停/删除本地降级并标记待清理，编辑返回 503 不半写。
 4. AI 聚合按目标（模型行）的 priority/权重排序，叠加冷却、故障转移与 Key 轮换；4.6.0 起可对每枚密钥配置 RPM/TPM/并发（默认关闭），准入在读取 body 与触达上游前完成，超限 429 + `Retry-After`；D 批 3/3 起准入顺序为聚合预算 → 密钥级费用/用量限额（`aggregate_access_keys.budget_json`，日/月 Token/费用、软阈值、reject/warn，复用 `ai_budget_alert` 与 `ai_usage_counters(scope_type='key')`）→ 密钥 RPM/TPM/并发配额（模型预算只保存/回读/版本、不执行），密钥预算启用后从后续请求累计、不回算启用前同周期用量（停用/清空/重新启用与删除在管理端更新路径维护标记与当前周期计数）；配额状态只在进程内、重启清零，密钥限额配置与计数持久化；访问日志与归因记录访问密钥 id/名称/掩码（不含明文；归因上游密钥仅末 4 位掩码 `****末4`），AI 业务请求无论采样开关都在 `detail.attribution` 记录有界候选/尝试/最终轨迹（候选 ≤50、尝试 ≤20、预裁剪至 8000 字符内，随日志保留期清理），查询接口为 `GET /api/v1/logs/access/:id/attribution` 与访问日志 `retried/failover/errorCategory` 筛选；按密钥维度报表/导出见 `GET /api/v1/ai/usage/keys` 与 `section=keys`；一个 `/ai/<slug>` 可混合 chat/embedding/rerank/tts/asr/image/video/moderation，入站路径决定类型，客户端 `model` 选对外名；出站可到 Anthropic 或 OpenAI 兼容上游。
 5. MCP 端点 `/mcp`、`/mcp/s/<slug>`、`/mcp/g/<slug>` 使用端点绑定的 Bearer Token 与工具白名单，独立于管理 API；GET SSE 并发流上限每 Token 5 / 每端点 50 / 每实例 200、连接限流每 IP 60/分钟 与每 Token 30/分钟，心跳复核持久化 Token/端点状态并关流；后台巡检在工具实际增删后广播 `notifications/tools/list_changed`。MCP 聚合到期扫描按端点关流，不关闭其他流。MCP `ws`/`wss` 上游连接固定已校验 IP（保留原域名 SNI/Host 与证书校验）。
@@ -67,9 +69,9 @@ server.ts                 进程入口（只动态加载 src/entry/fastify-entry
 src/entry/                Fastify 入口编排：initDb/buildApp/TRUST_PROXY/内嵌引擎/PROXY_SOCKET/listen/关闭
 src/composition/         fastify-app.ts 装配根 + runtime-services + b3a/b3b/b3c/b4/b5a/b5b services
 src/http/fastify/        Fastify 横切与路由：auth/csrf/request-guards/rate-limit/errors/static/health
-  contracts/             /api/v1 路由契约模块（194 操作；API_ROUTES/API_SCHEMAS 是契约单一事实来源）
-  routes/                按领域拆分的路由注册函数（b3c/b4/b5a/b5b/资源/聚合/订阅/通知/日志/设置）
-contracts/openapi.json   生成的 OpenAPI 契约（147 路径 / 194 操作）
+  contracts/             /api/v1 路由契约模块（211 操作；API_ROUTES/API_SCHEMAS 是契约单一事实来源）
+  routes/                按领域拆分的路由注册函数（b3c/b4/b5a/b5b/资源/聚合/订阅/通知/日志/设置/插件）
+contracts/openapi.json   生成的 OpenAPI 契约（161 路径 / 211 操作）
 src/platform/            3.0 数据基线：db.ts(initDb)、migrations、migrator、backup/restore、crypto
 src/infra/               配置、客户端 IP/TRUST_PROXY、日志、代理 socket、内嵌 Sub-Store、banners、
                          统一出站传输 outbound-http.ts（undici + 已校验地址固定连接，4.12.0）
@@ -79,6 +81,7 @@ src/modules/             领域模块
   ai-gateway/ ai-tools/ ai-assistant/   保留的 AI 核心（3.0 组合根注入依赖）
   mcp/ mcp-server/       保留的 MCP 核心（上游传输/内置协议；Token 存储归 b5b）
   monitor-hosts/ monitor-services/ vm-metrics/  监控宿主/服务探测与 VictoriaMetrics
+  plugins/               插件（L1 受限转换）：manifest/包校验、生命周期/绑定、沙箱执行器、失败熔断、公开 hook
 src/shared/               跨模块共享纯函数（net-guard/redirect-headers 等）
 src/types/                共享类型层骨架（contracts/db/ai/mcp；只含类型，批次 0 起）
 web/src/                  React 19 + Vite + TypeScript + Tailwind v4

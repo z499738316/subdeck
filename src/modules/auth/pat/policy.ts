@@ -128,6 +128,14 @@ const COOKIE_ONLY = new Map<string, Set<string> | null>(
       ['/api/v1/mcp/tokens/:id/actions/rotate', ALL_METHODS],
       ['/api/v1/mcp/servers/:id/tokens', new Set(['POST'])],
       ['/api/v1/mcp/aggregations/:id/tokens', new Set(['POST'])],
+      // 插件管理（源码读取/触发不可信代码执行/改写公开输出）：全部操作仅 Cookie 会话
+      ['/api/v1/plugins', ALL_METHODS],
+      ['/api/v1/plugins/examples/official', ALL_METHODS],
+      ['/api/v1/plugins/:id', ALL_METHODS],
+      ['/api/v1/plugins/:id/bindings', ALL_METHODS],
+      ['/api/v1/plugins/:id/actions/enable', ALL_METHODS],
+      ['/api/v1/plugins/:id/actions/disable', ALL_METHODS],
+      ['/api/v1/plugins/:id/actions/test', ALL_METHODS],
     ] as Array<[string, Set<string> | null]>
   ).map(([url, methods]) => [routeShape(url), methods]),
 );

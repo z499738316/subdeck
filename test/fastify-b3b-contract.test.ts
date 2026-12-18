@@ -108,24 +108,24 @@ const B4_RATE_ROUTES = [
   'POST /api/v1/status-pages/current/actions/reset-slug',
 ];
 
-test('路由清单：根 203（201 操作 + 2 HEAD 别名）、B3b 恰 65、全部受保护、无 csrf:false/accessLog（HEAD 仅 B4 下载）', async (t) => {
+test('路由清单：根 213（211 操作 + 2 HEAD 别名）、B3b 恰 65、全部受保护、无 csrf:false/accessLog（HEAD 仅 B4 下载）', async (t) => {
   const ctx = (await createB3bApp()) as Context;
   t.after(() => closeB3b(ctx));
   const apiRoutes = (ctx.app.routeManifest as ManifestRoute[]).filter(
     (route) => route.url.startsWith('/api/v1/') && route.config?.external !== true,
   );
-  assert.equal(apiRoutes.length, 201);
+  assert.equal(apiRoutes.length, 211);
   assert.equal(
     apiRoutes.flatMap((route) => route.methods.map((method) => String(method).toUpperCase()))
       .length,
-    203,
+    213,
   );
   assert.equal(
     ctx.app.routeManifest.some((route) => route.url.startsWith('/deck')),
     false,
     '4.1 起不得注册 /deck 副本',
   );
-  assert.equal(API_ROUTES.length, 201);
+  assert.equal(API_ROUTES.length, 211);
   const b3bOps = API_ROUTES.filter((route) => isB3b(route.path));
   assert.equal(b3bOps.length, 65);
   const headRoutes = apiRoutes.filter((route) => route.methods.includes('HEAD'));
@@ -278,6 +278,14 @@ const EXPECTED_RATE_ROUTES = new Set([
   'POST /api/v1/ai/models/actions/fetch',
   // B5a 新增受限路由
   'POST /api/v1/ai/chat',
+  // 插件管理写路由（10 次档：安装/更新/试运行；30 次档：绑定/启停/卸载）
+  'POST /api/v1/plugins',
+  'PUT /api/v1/plugins/:id',
+  'POST /api/v1/plugins/:id/actions/test',
+  'PUT /api/v1/plugins/:id/bindings',
+  'POST /api/v1/plugins/:id/actions/enable',
+  'POST /api/v1/plugins/:id/actions/disable',
+  'DELETE /api/v1/plugins/:id',
   ...B4_RATE_ROUTES,
 ]);
 
@@ -330,15 +338,15 @@ test('限流集合恰为 01 登记路由；429 带整数 Retry-After 且只在�
   await assertRateLimitExhaustion(ctx, pathname);
 });
 
-test('OpenAPI committed 产物：154 路径/201 操作、无 /deck、类型含新 schema', () => {
+test('OpenAPI committed 产物：161 路径/211 操作、无 /deck、类型含新 schema', () => {
   const doc = JSON.parse(fs.readFileSync(path.join(ROOT, 'contracts/openapi.json'), 'utf8'));
   assert.match(doc.openapi, /^3\.1/);
   const operations = Object.values(doc.paths as Record<string, Record<string, unknown>>).reduce(
     (sum: number, item: Record<string, unknown>) => sum + Object.keys(item).length,
     0,
   );
-  assert.equal(Object.keys(doc.paths).length, 154);
-  assert.equal(operations, 201);
+  assert.equal(Object.keys(doc.paths).length, 161);
+  assert.equal(operations, 211);
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
   assert.equal(doc.info.version, pkg.version);
   assert.equal(

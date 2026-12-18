@@ -283,6 +283,21 @@ export type PatTokenListResponse = { data: Array<PatTokenView>; meta: { max: num
 export type PatTokenCreateRequest = { name: string; permission?: 'readonly' | 'readwrite'; expiresInDays?: number | null };
 export type PatTokenCreateResponse = { data: { token: string; item: PatTokenView } };
 export type PatTokenIdParams = { id: string };
+export type PluginLastError = { category: 'timeout' | 'crash' | 'invalid_output' | 'output_too_large' | 'input_too_large' | 'busy' | 'runner_error'; at: string };
+export type PluginBindingView = { aggregateId: number; name: string; ruleType: 'proxy' | 'replace' | 'toc'; enabled: boolean };
+export type PluginSummary = { id: string; name: string; version: string; apiVersion: number; description: string; hook: string; enabled: boolean; autoDisabled: boolean; boundCount: number; sourceBytes: number; lastError: { category: 'timeout' | 'crash' | 'invalid_output' | 'output_too_large' | 'input_too_large' | 'busy' | 'runner_error'; at: string } | null; createdAt: string; updatedAt: string };
+export type PluginDetail = { id: string; name: string; version: string; apiVersion: number; description: string; hook: string; enabled: boolean; autoDisabled: boolean; boundCount: number; sourceBytes: number; lastError: { category: 'timeout' | 'crash' | 'invalid_output' | 'output_too_large' | 'input_too_large' | 'busy' | 'runner_error'; at: string } | null; createdAt: string; updatedAt: string; source: string; bindings: Array<{ aggregateId: number; name: string; ruleType: 'proxy' | 'replace' | 'toc'; enabled: boolean }> };
+export type PluginListResponse = { data: Array<{ id: string; name: string; version: string; apiVersion: number; description: string; hook: string; enabled: boolean; autoDisabled: boolean; boundCount: number; sourceBytes: number; lastError: { category: 'timeout' | 'crash' | 'invalid_output' | 'output_too_large' | 'input_too_large' | 'busy' | 'runner_error'; at: string } | null; createdAt: string; updatedAt: string }> };
+export type PluginDetailResponse = { data: { id: string; name: string; version: string; apiVersion: number; description: string; hook: string; enabled: boolean; autoDisabled: boolean; boundCount: number; sourceBytes: number; lastError: { category: 'timeout' | 'crash' | 'invalid_output' | 'output_too_large' | 'input_too_large' | 'busy' | 'runner_error'; at: string } | null; createdAt: string; updatedAt: string; source: string; bindings: Array<{ aggregateId: number; name: string; ruleType: 'proxy' | 'replace' | 'toc'; enabled: boolean }> } };
+export type PluginOfficialExample = { manifest: { id: string; name: string; version: string; apiVersion: 1; entry: 'index.mjs'; description: string; hook: 'rules.output.transform' }; source: string };
+export type PluginOfficialExampleResponse = { data: { manifest: { id: string; name: string; version: string; apiVersion: 1; entry: 'index.mjs'; description: string; hook: 'rules.output.transform' }; source: string } };
+export type PluginPackageRequest = { manifest: { id: string; name: string; version: string; apiVersion: 1; entry: 'index.mjs'; description: string; hook: 'rules.output.transform' }; source: string; acknowledgeRisk: boolean };
+export type PluginBindingsRequest = { aggregateIds: Array<number> };
+export type PluginEnableRequest = { acknowledgeRisk: boolean };
+export type PluginTestRequest = { content: string; contentType?: 'text/plain' | 'text/yaml' | 'application/json'; format?: 'proxy-list' | 'proxy-sing-box' | 'proxy-adguard' | 'replacerule-legado' | 'tocrule-legado' };
+export type PluginTestResult = { ok: boolean; output?: string; errorCategory?: 'timeout' | 'crash' | 'invalid_output' | 'output_too_large' | 'input_too_large' | 'busy' | 'runner_error'; inputBytes: number; outputBytes?: number; durationMs: number };
+export type PluginTestResponse = { data: { ok: boolean; output?: string; errorCategory?: 'timeout' | 'crash' | 'invalid_output' | 'output_too_large' | 'input_too_large' | 'busy' | 'runner_error'; inputBytes: number; outputBytes?: number; durationMs: number } };
+export type PluginIdParams = { id: string };
 export type BackupAutoConfigView = { autoEnabled: boolean; scheduleTime: string; localDir: string; localRetention: number; encryptionEnabled: boolean; remoteEnabled: boolean; remoteUrl: string; remoteRetention: number; hasRemoteUsername: boolean; hasRemotePassword: boolean };
 export type BackupAutoConfigResponse = { data: { config: { autoEnabled: boolean; scheduleTime: string; localDir: string; localRetention: number; encryptionEnabled: boolean; remoteEnabled: boolean; remoteUrl: string; remoteRetention: number; hasRemoteUsername: boolean; hasRemotePassword: boolean }; passphrase: 'configured' | 'missing' | 'invalid'; serverTimezone: { name: string; offset: string } } };
 export type BackupAutoUpdate = { autoEnabled?: boolean; scheduleTime?: string; localDir?: string; localRetention?: number; encryptionEnabled?: boolean; remoteEnabled?: boolean; remoteUrl?: string; remoteRetention?: number; remoteUsername?: string; remotePassword?: string; clearRemoteCredentials?: boolean };
@@ -479,6 +494,16 @@ export const API_PATHS = {
   notificationChannelTest: '/api/v1/notification-channels/{id}/actions/test',
   notificationChannelUpdate: '/api/v1/notification-channels/{id}',
   notificationDeliveriesList: '/api/v1/notification-deliveries',
+  pluginsBindingsUpdate: '/api/v1/plugins/{id}/bindings',
+  pluginsDisable: '/api/v1/plugins/{id}/actions/disable',
+  pluginsEnable: '/api/v1/plugins/{id}/actions/enable',
+  pluginsGet: '/api/v1/plugins/{id}',
+  pluginsInstall: '/api/v1/plugins',
+  pluginsList: '/api/v1/plugins',
+  pluginsOfficialExample: '/api/v1/plugins/examples/official',
+  pluginsTest: '/api/v1/plugins/{id}/actions/test',
+  pluginsUninstall: '/api/v1/plugins/{id}',
+  pluginsUpdate: '/api/v1/plugins/{id}',
   resourcesAvailability: '/api/v1/resources/{id}/availability',
   resourcesCreate: '/api/v1/resources',
   resourcesDelete: '/api/v1/resources/{id}',
@@ -682,6 +707,16 @@ export const API_OPERATIONS = {
   notificationChannelTest: { method: 'POST', path: '/api/v1/notification-channels/{id}/actions/test' },
   notificationChannelUpdate: { method: 'PUT', path: '/api/v1/notification-channels/{id}' },
   notificationDeliveriesList: { method: 'GET', path: '/api/v1/notification-deliveries' },
+  pluginsBindingsUpdate: { method: 'PUT', path: '/api/v1/plugins/{id}/bindings' },
+  pluginsDisable: { method: 'POST', path: '/api/v1/plugins/{id}/actions/disable' },
+  pluginsEnable: { method: 'POST', path: '/api/v1/plugins/{id}/actions/enable' },
+  pluginsGet: { method: 'GET', path: '/api/v1/plugins/{id}' },
+  pluginsInstall: { method: 'POST', path: '/api/v1/plugins' },
+  pluginsList: { method: 'GET', path: '/api/v1/plugins' },
+  pluginsOfficialExample: { method: 'GET', path: '/api/v1/plugins/examples/official' },
+  pluginsTest: { method: 'POST', path: '/api/v1/plugins/{id}/actions/test' },
+  pluginsUninstall: { method: 'DELETE', path: '/api/v1/plugins/{id}' },
+  pluginsUpdate: { method: 'PUT', path: '/api/v1/plugins/{id}' },
   resourcesAvailability: { method: 'GET', path: '/api/v1/resources/{id}/availability' },
   resourcesCreate: { method: 'POST', path: '/api/v1/resources' },
   resourcesDelete: { method: 'DELETE', path: '/api/v1/resources/{id}' },

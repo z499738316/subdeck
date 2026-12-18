@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-17
+updated: 2026-12-18
 canonical_for: ["en-security"]
 supersedes: []
 ---
@@ -18,7 +18,7 @@ Subdeck is designed for a single administrator on a single self-hosted instance:
 - There is no multi-tenancy, no role-based access control and no per-user isolation. Do not give accounts to untrusted users or expose the admin UI to the public internet without additional controls.
 - Public aggregate, AI gateway, MCP, collector and status-page endpoints are separate from the admin session. Protect public endpoints with access tokens where the content is sensitive.
 - Personal access tokens (PAT, 4.7.0) are optional automation credentials for the admin API. They cannot replace public aggregate, MCP, host `hk_` or status-page credentials, and they cannot manage their own lifecycle, change the admin password or disable 2FA.
-- The administrator is trusted to configure notification targets, AI upstreams, MCP servers and monitoring targets. Those configuration surfaces intentionally allow some private-network access (see section 8).
+- The administrator is trusted to configure notification targets, AI upstreams, MCP servers, monitoring targets and L1 restricted-transform plugins. Those configuration surfaces intentionally allow some private-network access (see section 8). Plugins are installed only by the administrator with an explicit risk acknowledgement; there is no signature or supply-chain verification, and any single-file ESM source may be installed.
 
 Deployment assumptions:
 
@@ -100,6 +100,16 @@ Startup performs a one-time, idempotent cleanup of legacy data; old formats are 
 - **TTS configuration**: for a valid `provider`, `protocol=sse` is rewritten to `http-chunked` and deprecated/unknown keys (including old single-vendor keys such as `speaker`) are stripped while the resource stays enabled. Resources with a missing/invalid `provider`, unparseable config or legacy `volc-tts` endpoints keep their data but are set to `enabled=0` and marked as needing provider reconfiguration; the administrator must choose a valid provider, save, and re-enable manually. Saves replace the whole TTS config object; omitted/empty optional fields reset to defaults.
 - **Notification channels**: as described in section 8, legacy channel types and dedupe state are removed; delivery history stays read-only and no delete/convert entry exists for legacy types.
 
+## 7.2 L1 restricted-transform plugins
+
+- L1 plugins expose only one pure data-transform hook for public rule aggregate output (`rules.output.transform`). Plugin management (`/api/v1/plugins*`, 10 operations) is available only to the administrator cookie session with CSRF; every PAT (readonly and readwrite) receives 403 and writes `pat.write_denied` (`reason=cookie_only`). Write and dry-run routes are rate limited; install, update and enable require an explicit `acknowledgeRisk: true`, while dry-run accepts only `{content, contentType?, format?}` (extra keys return 422).
+- Plugin source is a single-file ESM module stored in SQLite (`plugins` table, migration `010`) together with bindings (`plugin_aggregate_bindings`) and persisted state (`enabled`, `autoDisabled`, `lastError`). Source text is plaintext in the database and therefore in backups; never put secrets in plugin source, names or descriptions. No plugin files are stored under `DATA_DIR`.
+- Each execution runs in a separate Node.js child process with the Node 26 permission model (`--permission`): no network, fs write, child process, worker, addons, FFI or inspector permissions; `--allow-fs-read` is limited to the exact reviewed runner file and the single materialized plugin file for that execution (never a directory). Before loading plugin source the runner disables `process.kill`, `process._kill`, `process._debugProcess` and `process._debugEnd` as non-writable and non-configurable (fixed error messages without internal details), so plugins cannot signal the host or other processes or use debugger/inspector control entry points; opening `node:inspector` and `process.binding`/`_linkedBinding` are denied by the permission model. The child gets an empty temporary working directory, a minimal fixed environment (no host secrets, `DATA_DIR`, tokens, proxies or `NODE_OPTIONS`) and a random per-execution nonce over a bounded request/response protocol; stdout/stderr are discarded with bounded reads. `node:vm`, in-process evaluation or worker threads are not used as isolation, and runtime capability detection fails closed when the permission model is unavailable.
+- Limits: 2 s wall-clock timeout including spawn and IPC, 64 MiB heap (`--max-old-space-size=64`) plus parent RSS monitoring that kills above 256 MiB, 4 MiB UTF-8 input/output bounds (dry-run input 256 KiB), and concurrency pools of 4 globally / 2 per plugin with immediate fail-open on busy. Timeouts, crashes, oversized output and shutdown kill the process group and clean temporary files; no orphan processes remain.
+- Public rule output remains fail-open: any timeout, crash, invalid/oversized output, oversized input, runner error, busy state or disabled plugin returns the original body, status, headers and ETag; plugin errors, source, messages and internal paths never reach public responses, logs or audit details. Ten-minute consecutive failure windows and failure log throttling are in-memory (injectable clock, cleared on restart); three consecutive public failures within the window atomically auto-disable the plugin with one redacted `plugin.auto_disable` audit. Dry-run, busy and shutdown-cancelled requests do not count.
+- Audit actions for install, update, bindings update, enable, disable, auto-disable, uninstall and dry-run test use a strict detail whitelist without source, input/output content, credentials or internal paths. Public rule responses and access-log fields remain unchanged; no plugin result is cached.
+- Known limitations: Node permission model isolation is defense-in-depth inside a child process running as the same OS user; it is **not kernel-level isolation or a strong sandbox** and must not be described as an absolute escape-proof boundary. Under the same OS user, non-signal process interactions such as `os.setPriority` changing scheduling priority are not blocked. There is no plugin signing, provenance or dependency bundling, and L2 general plugins (marketplace, remote install, auto-upgrade, arbitrary hooks/capabilities) are not supported. Plugin management is intentionally not exposed as AI assistant or built-in MCP tools.
+
 ## 8. SSRF and outbound request boundaries
 
 Subdeck has several outbound request surfaces with different trust rules. The administrator is trusted to configure targets; the goal is to prevent a compromised or misconfigured target from reaching unexpected infrastructure, not to restrict the administrator's own choices.
@@ -137,7 +147,7 @@ Please do not open a public issue for a security vulnerability.
 
 ## 11. Supported versions
 
-- Security fixes are provided for the current 4.23.x line. The support window, version semantics and deprecation process are defined in the Chinese release policy [`docs/release-policy.md`](../release-policy.md); only the current `major.minor` line is supported and no parallel LTS branch is maintained.
+- Security fixes are provided for the current 4.24.x line. The support window, version semantics and deprecation process are defined in the Chinese release policy [`docs/release-policy.md`](../release-policy.md); only the current `major.minor` line is supported and no parallel LTS branch is maintained.
 - Pre-release builds are suitable for evaluation and controlled self-hosting, not for high-assurance production without an operator risk decision.
 - Older versions are not supported after the supported upgrade path is published.
 
@@ -158,4 +168,5 @@ Subdeck is licensed under AGPL-3.0-only. The corresponding source is available a
 - Per-key AI quota counters are in-process only; multiple replicas or restarts count independently, so quota is not a hard cross-instance guarantee.
 - Sessions are stored in SQLite and survive process restarts, but only a single instance is supported. Login/2FA rate-limit counters, PAT rate-limit counters, AI quota counters and 2FA challenge state are process-local and reset on restart; horizontal scaling or multiple replicas are not supported.
 - The web UI and built-in operational messages are currently Simplified Chinese only.
+- L1 plugin isolation relies on the Node.js permission model in a child process under the same OS user, not on kernel-level sandboxing; non-signal same-user interactions such as `os.setPriority` are not blocked; plugin packages are not signed, administrators may install arbitrary single-file source, and plugin source is stored in plaintext in SQLite and backups.
 - The application stores encrypted secrets that are decryptable by anyone with the data directory and `secret.key`; filesystem permissions and backup handling are part of the security boundary.

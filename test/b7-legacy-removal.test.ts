@@ -103,6 +103,7 @@ const CURRENT_DOCS = [
   'docs/coding-standards.md',
   'docs/usage.md',
   'docs/ai-assistant-mcp.md',
+  'docs/plugins.md',
 ];
 const CURRENT_ROLE_FILES = INTERNAL_ROOT
   ? [
@@ -779,15 +780,15 @@ function assertInfraCompositionEntryMigratedDirs() {
     fs
       .readdirSync(path.join(root, 'src/http/fastify/routes'), { withFileTypes: true })
       .filter((item) => item.isFile() && item.name.endsWith('.ts')).length,
-    41,
-    'routes 必须仍为 41 个 .ts',
+    42,
+    'routes 必须仍为 42 个 .ts',
   );
   assert.equal(
     fs
       .readdirSync(path.join(root, 'src/http/fastify/contracts'), { withFileTypes: true })
       .filter((item) => item.isFile() && item.name.endsWith('.ts')).length,
-    49,
-    'contracts 必须仍为 49 个 .ts',
+    50,
+    'contracts 必须仍为 50 个 .ts',
   );
 }
 
@@ -803,9 +804,9 @@ function assertContractsMigratedDirs() {
     .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
     .map((entry) => entry.name)
     .sort();
-  assert.equal(ts.length, 49, 'contracts 必须恰为 49 个 .ts（批次 7b 收口）');
+  assert.equal(ts.length, 50, 'contracts 必须恰为 50 个 .ts');
   assert.deepEqual(js, [], 'contracts 目录不得残留 .js（无兼容文件/双轨）');
-  assert.equal(ts.length, 49, 'contracts 目录必须恰为 49 个文件');
+  assert.equal(ts.length, 50, 'contracts 目录必须恰为 50 个文件');
 }
 
 // 批次 7d：routes 顶层 41/41 .ts、0 .js（routes 收口）；41 个旧 .js 均不存在。
@@ -820,10 +821,10 @@ function assertRoutesMigratedDirs() {
     .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
     .map((entry) => entry.name)
     .sort();
-  assert.equal(ts.length, 41, 'routes 必须恰为 41 个 .ts（批次 7d 收口）');
+  assert.equal(ts.length, 42, 'routes 必须恰为 42 个 .ts');
   assert.deepEqual(js, [...ROUTES_REMAINING_JS].sort(), 'routes 目录不得残留 .js');
   assert.equal(js.length, 0, 'routes 目录必须 0 个 .js');
-  assert.equal(ts.length, 41, 'routes 目录必须恰为 41 个源文件（41 .ts + 0 .js）');
+  assert.equal(ts.length, 42, 'routes 目录必须恰为 42 个源文件（42 .ts + 0 .js）');
 }
 
 // 批次 7e：fastify 顶层 22/22 .ts、0 .js（fastify 顶层收口）；22 个旧 .js 均不存在。

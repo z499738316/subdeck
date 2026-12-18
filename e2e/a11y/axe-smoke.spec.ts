@@ -221,6 +221,7 @@ test.beforeAll(async ({ playwright, baseURL }) => {
 });
 
 test.afterAll(async () => {
+  if (api) await api.delete(`/api/v1/plugins/rules-append-example`);
   if (fixtures) {
     const leftovers = await cleanupFixtures(api, fixtures);
     expect(leftovers, '清理失败项').toEqual([]);
@@ -454,4 +455,249 @@ test('错误态：聚合表单校验错误', async ({ browser }) => {
       await scanPage(page, `error-aggregate ${combo.viewport.key} ${combo.theme}`, fixtures);
     });
   }
+});
+
+/* ---- 插件分区（L1）：空态/有插件/错误/安装/详情/绑定/试运行/卸载确认 axe 扫描 ---- */
+
+const AX_PLUGIN_ID = 'rules-append-example';
+
+type PluginCombo = { viewport: Viewport; theme: Theme };
+
+async function scanPluginCombos(
+  browser: Browser,
+  combos: PluginCombo[],
+  hash: string,
+  label: string,
+  setup: (page: Page) => Promise<void>,
+): Promise<void> {
+  for (const combo of combos) {
+    await withPage(browser, combo.viewport, combo.theme, hash, async (page) => {
+      await setup(page);
+      await scanPage(page, `${label} ${combo.viewport.key} ${combo.theme}`, fixtures);
+    });
+  }
+}
+
+async function deleteAxPlugin(): Promise<void> {
+  await api.delete(`/api/v1/plugins/${AX_PLUGIN_ID}`);
+}
+
+async function installAxPlugin(): Promise<void> {
+  const example = await api.get('/api/v1/plugins/examples/official');
+  expect(example.status()).toBe(200);
+  const pkg = ((await example.json()) as { data: { manifest: unknown; source: string } }).data;
+  const response = await api.post('/api/v1/plugins', {
+    data: { ...pkg, acknowledgeRisk: true },
+  });
+  expect([201, 409]).toContain(response.status());
+}
+
+async function waitPluginList(page: Page): Promise<void> {
+  await expect(page.getByTestId('section-plugins')).toBeVisible();
+  await expect(page.locator('.sd-skeleton')).toHaveCount(0);
+}
+
+function axePluginRows(): Array<Record<string, unknown>> {
+  const now = new Date().toISOString();
+  const row = (index: number, extra: Record<string, unknown> = {}) => ({
+    id: `ax-demo-${index}`,
+    name: `演示插件 ${index}`,
+    version: '1.0.0',
+    apiVersion: 1,
+    description: '仅用于 axe 扫描的演示插件',
+    hook: 'rules.output.transform',
+    enabled: false,
+    autoDisabled: false,
+    boundCount: 0,
+    sourceBytes: 128,
+    lastError: null,
+    createdAt: now,
+    updatedAt: now,
+    ...extra,
+  });
+  const items = Array.from({ length: 20 }, (_, index) => row(index + 1));
+  items[0] = row(1, { enabled: true, boundCount: 0 });
+  items[1] = row(2, { autoDisabled: true, lastError: { category: 'timeout', at: now } });
+  items[2] = row(3, { lastError: { category: 'crash', at: now } });
+  return items;
+}
+
+const OPEN_DESKTOP: PluginCombo = { viewport: VIEWPORTS[0], theme: 'light' };
+const OPEN_DESKTOP_DARK: PluginCombo = { viewport: VIEWPORTS[0], theme: 'dark' };
+const OPEN_MOBILE: PluginCombo = { viewport: VIEWPORTS[1], theme: 'light' };
+const OPEN_MOBILE_DARK: PluginCombo = { viewport: VIEWPORTS[1], theme: 'dark' };
+
+test('插件列表：空态、有数据态（含自动停用/最近错误/20 上限）与错误态', async ({ browser }) => {
+  test.setTimeout(180_000);
+  await deleteAxPlugin();
+  await scanPluginCombos(
+    browser,
+    [OPEN_DESKTOP, OPEN_MOBILE_DARK],
+    '#/settings?section=plugins',
+    'plugin-empty',
+    async (page) => {
+      await expect(page.getByTestId('plugin-empty-state')).toBeVisible();
+    },
+  );
+  const items = axePluginRows();
+  await scanPluginCombos(
+    browser,
+    [OPEN_DESKTOP_DARK, OPEN_MOBILE],
+    '#/settings?section=plugins',
+    'plugin-list-rich',
+    async (page) => {
+      await page.route('**/api/v1/plugins', (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ data: items }),
+        }),
+      );
+      await page.reload();
+      await expect(page.getByTestId('plugin-list')).toBeVisible();
+      await expect(page.getByTestId('section-plugins')).toContainText('达到 20 个插件上限');
+    },
+  );
+  await scanPluginCombos(
+    browser,
+    [OPEN_DESKTOP_DARK],
+    '#/settings?section=plugins',
+    'plugin-error',
+    async (page) => {
+      await page.route('**/api/v1/plugins', (route) =>
+        route.fulfill({
+          status: 500,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            error: {
+              code: 'internal_error',
+              message: '服务器内部错误',
+              fieldErrors: [],
+              requestId: 'axe',
+            },
+          }),
+        }),
+      );
+      await page.reload();
+      await expect(page.getByText('插件读取失败')).toBeVisible();
+    },
+  );
+});
+
+async function openPluginInstallDialog(page: Page): Promise<void> {
+  await waitPluginList(page);
+  await page.getByTestId('action-install-plugin').click();
+  await expect(page.getByTestId('dialog-plugin-install')).toBeVisible();
+}
+
+async function openPluginOfficialDialog(page: Page): Promise<void> {
+  await waitPluginList(page);
+  await page.getByTestId('action-install-official-example').click();
+  const dialog = page.getByTestId('dialog-plugin-install');
+  await expect(dialog.getByTestId('plugin-install-official-note')).toBeVisible();
+  await expect(dialog.getByTestId('field-plugin-package')).toBeVisible();
+}
+
+async function openPluginDetail(page: Page): Promise<void> {
+  await waitPluginList(page);
+  await page.getByTestId(`plugin-detail-link-${AX_PLUGIN_ID}`).click();
+  await expect(page.getByTestId('section-plugins-detail')).toBeVisible();
+  await expect(page.getByTestId('panel-plugin-detail')).toBeVisible();
+}
+
+test('插件详情与安装/卸载确认对话框', async ({ browser }) => {
+  test.setTimeout(180_000);
+  await installAxPlugin();
+  await scanPluginCombos(
+    browser,
+    [OPEN_DESKTOP, OPEN_MOBILE_DARK],
+    '#/settings?section=plugins',
+    'plugin-list',
+    async (page) => {
+      await expect(page.getByTestId(`plugin-row-${AX_PLUGIN_ID}`)).toBeVisible();
+    },
+  );
+  await scanPluginCombos(
+    browser,
+    [OPEN_DESKTOP_DARK, OPEN_MOBILE],
+    '#/settings?section=plugins',
+    'plugin-detail',
+    openPluginDetail,
+  );
+  await scanPluginCombos(
+    browser,
+    [OPEN_DESKTOP, OPEN_MOBILE_DARK],
+    '#/settings?section=plugins',
+    'plugin-install-dialog',
+    openPluginInstallDialog,
+  );
+  await scanPluginCombos(
+    browser,
+    [OPEN_DESKTOP],
+    '#/settings?section=plugins',
+    'plugin-official-dialog',
+    openPluginOfficialDialog,
+  );
+  await scanPluginCombos(
+    browser,
+    [OPEN_DESKTOP, OPEN_MOBILE],
+    '#/settings?section=plugins',
+    'plugin-uninstall-dialog',
+    async (page) => {
+      await openPluginDetail(page);
+      await page.getByTestId('action-uninstall-plugin').click();
+      await expect(page.getByRole('alertdialog')).toBeVisible();
+    },
+  );
+});
+
+async function openPluginBindingsDialog(page: Page): Promise<void> {
+  await openPluginDetail(page);
+  await page.getByTestId('action-edit-bindings').click();
+  const dialog = page.getByTestId('dialog-plugin-bindings');
+  await expect(dialog).toBeVisible();
+  await expect(page.getByTestId('plugin-binding-options')).toBeVisible();
+}
+
+async function runPluginDryRun(page: Page): Promise<void> {
+  await openPluginDetail(page);
+  await page.getByTestId('field-dryrun-content').fill('DOMAIN,e2e.example,PROXY\n');
+  await page.getByTestId('action-run-dryrun').click();
+  await expect(page.getByTestId('plugin-dryrun-result')).not.toContainText('正在运行试运行');
+  await expect(page.getByTestId('plugin-dryrun-change')).toBeVisible();
+}
+
+async function openPluginUpdateDialog(page: Page): Promise<void> {
+  await openPluginDetail(page);
+  await page.getByTestId('action-update-plugin').click();
+  const dialog = page.getByTestId('dialog-plugin-install');
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('更新后插件自动停用');
+}
+
+test('插件绑定/试运行/更新对话框 axe 扫描', async ({ browser }) => {
+  test.setTimeout(180_000);
+  await installAxPlugin();
+  await scanPluginCombos(
+    browser,
+    [OPEN_DESKTOP, OPEN_MOBILE_DARK],
+    '#/settings?section=plugins',
+    'plugin-bindings-dialog',
+    openPluginBindingsDialog,
+  );
+  await scanPluginCombos(
+    browser,
+    [OPEN_DESKTOP_DARK, OPEN_MOBILE],
+    '#/settings?section=plugins',
+    'plugin-dryrun',
+    runPluginDryRun,
+  );
+  await scanPluginCombos(
+    browser,
+    [OPEN_DESKTOP],
+    '#/settings?section=plugins',
+    'plugin-update-dialog',
+    openPluginUpdateDialog,
+  );
+  await deleteAxPlugin();
 });

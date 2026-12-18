@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-16
+updated: 2026-12-18
 canonical_for: ["ai-assistant-mcp"]
 supersedes: []
 ---
@@ -164,6 +164,14 @@ Subdeck 生成的 `sk-` 令牌用于访问 Subdeck 自身（MCP 端点 / 公开�
 - **工具试调用**：`POST /api/v1/mcp/servers/:id/actions/test-call`（管理员 session），body `{ tool, arguments, timeoutMs, confirm }`；仅资源服务器 `id>0` 且工具已保存启用；非 `readOnlyHint === true` 必须 `confirm: true`。请求体 ≤256KB；`timeoutMs` 仅接受 JSON number 整数（字符串、布尔、对象、数组、小数等返回 400 `invalid_params`），夹到 1000–300000，缺省/`null` 默认 60000；结果默认截断到 20,000 字符，`fetch_url` / `fetch_raw`（`name` 或 `originalName`）截断到 64,000 字符，响应返回 `truncated` / `resultChars` / `durationMs`。错误码：`tool_not_found`、`tool_disabled`、`confirmation_required`、`invalid_params`，上游失败以 HTTP 200 `{ ok:false, errorCode }` 返回（`network` / `timeout` / `response_too_large` / `upstream_error` / `unknown`）。结果不持久化、不写通知、不更新 Token 使用时间或限流。
 - **权限与脱敏**：巡检/通知正文只含对象名、稳定错误类别、工具数量与截断后的工具名；试调用审计 `mcp.test_call` 每次尝试记录服务器 id/名称、工具名（解析到时）、耗时、状态（`ok` / `error` / `timeout` / `denied`）、错误码、截断标记与参数键名（最多 12 个、每个 ≤64 字符）。已通过管理员会话鉴权且已定位到有效资源服务器的请求，即使被参数/确认/工具校验拒绝也写 `denied`：`errorCode` 依次取业务错误码（`invalid_params` / `tool_not_found` / `tool_disabled` / `confirmation_required` 等）、413 `payload_too_large`、400 `invalid_json`、兜底 `denied`；401、内置 `id=0` 与未知服务器 404 不写审计。审计只记录键名，不记录参数值、body、URL、Token、header。所有新请求继续走既有 SSRF 校验与上游凭据边界（`assertSafeTarget`、`assertSafeUrl`），不输出上游 URL / host / Authorization / Token / 参数值。
 - **通知事件**：`NOTIFICATION_EVENTS` 由 6 类增为 8 类（`mcp_check_failed`、`mcp_tools_changed`，排在 TVBox 之后、AI 预算之前）；已有渠道保持原勾选，不自动补新事件，新渠道默认全选。
+
+## 6.2 插件管理不暴露给 AI 助手 / MCP（豁免登记）
+
+L1 受限转换插件的管理接口（`/api/v1/plugins*` 的列表、详情、官方示例、安装、更新、绑定、启停、卸载、试运行）**不注册**为 AI 助手工具，也不暴露到内置 MCP 工具面；`AI_TOOL_REGISTRY` 工具数量保持 25（AI 助手）/ 21（MCP 暴露且默认可用）不变。
+
+- **理由**：插件管理会读取不可信插件源码、安装并执行第三方代码、改变公开规则输出，属于高风险管理员操作；AI 助手与 MCP 只读工具面不应触达触发代码执行或改写公开输出的能力，避免模型建议或间接调用绕过管理员显式风险确认。
+- **影响**：AI 助手与 MCP 调用方不能查看、安装、试运行、绑定或启停插件；既有工具清单、schema、鉴权与限流不变，`GET/POST/PUT/DELETE /api/v1/plugins*` 仅管理员 Cookie 会话 + CSRF 可用（PAT 一律 403）。
+- **替代**：管理员在「设置 → 插件」界面操作；插件文档见 `docs/plugins.md`，API 摘要见 `docs/api-reference.md`。
 
 ## 7. 后续建议（本轮不实现）
 

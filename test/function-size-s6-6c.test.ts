@@ -145,6 +145,7 @@ const SCANNED_MODULE_DIRS: Array<[string, number]> = [
   ['rule-formats', 1],
   ['proxy', 1],
   ['mcp-server', 1],
+  ['plugins', 17],
 ];
 
 function assertScannedCollections(scanned: Set<string>) {
@@ -175,18 +176,18 @@ function assertScannedCollections(scanned: Set<string>) {
       true,
     );
   }
-  // 批次 7a/7b：contracts 49 个 .ts 必须进入 src 长函数扫描集合（不计入 modules 339）。
+  // 批次 7a/7b：contracts 50 个 .ts 必须进入 src 长函数扫描集合（不计入 modules 339）。
   assertScannedRange(
     scanned,
     path.join(ROOT, 'src/http/fastify/contracts'),
-    49,
+    50,
     'src/http/fastify/contracts',
   );
-  // 批次 7c/7d：routes 41 个 .ts 必须进入 src 长函数扫描集合（函数 ≤60）。
+  // 批次 7c/7d：routes 42 个 .ts 必须进入 src 长函数扫描集合（函数 ≤60）。
   assertScannedRange(
     scanned,
     path.join(ROOT, 'src/http/fastify/routes'),
-    41,
+    42,
     'src/http/fastify/routes',
   );
   // 批次 7e：fastify 顶层 22 个 .ts 必须进入 src 长函数扫描集合（函数 ≤60）。

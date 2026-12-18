@@ -92,7 +92,7 @@ function requireRow(db: Database, sql: string, ...params: Array<string | number>
 
 function assertBaseline(db: Database) {
   const tables = tableNames(db);
-  assert.equal(tables.length, 56, tables.join(','));
+  assert.equal(tables.length, 58, tables.join(','));
   assert.ok(tables.includes('schema_migrations'));
   assert.equal(
     tables.some((name) => name.startsWith('b4_') || name.startsWith('family_')),

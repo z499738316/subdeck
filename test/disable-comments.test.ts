@@ -256,7 +256,7 @@ test('扫描范围可显式收窄：只传 src 时不扫 web/src', (t) => {
 });
 
 function assertContractsScanned(scanned: Set<string>) {
-  // 批次 7a/7b：contracts 49 个 .ts 必须进入禁用注释扫描集合（不计入 modules 339）。
+  // 批次 7a/7b：contracts 50 个 .ts 必须进入禁用注释扫描集合（不计入 modules 339）。
   const contractFiles = [];
   for (const name of fs
     .readdirSync(path.join(repoRoot, 'src/http/fastify/contracts'))
@@ -266,7 +266,7 @@ function assertContractsScanned(scanned: Set<string>) {
     contractFiles.push(rel);
     assert.ok(scanned.has(rel), `${rel} 必须进入禁用注释扫描集合`);
   }
-  assert.equal(contractFiles.length, 49, 'contracts 必须恰为 49 个 .ts（批次 7b 收口）');
+  assert.equal(contractFiles.length, 50, 'contracts 必须恰为 50 个 .ts（批次 7b 收口）');
 }
 
 function assertFastifyTopScanned(scanned: Set<string>) {
@@ -321,7 +321,7 @@ function assertInfraCompositionEntryScanned(scanned: Set<string>) {
 }
 
 function assertRoutesScanned(scanned: Set<string>) {
-  // 批次 7c/7d：routes 41 个 .ts 必须进入禁用注释扫描集合（不计入 modules 339）。
+  // 批次 7c/7d：routes 42 个 .ts 必须进入禁用注释扫描集合（不计入 modules 339）。
   const routeFiles = [];
   for (const name of fs
     .readdirSync(path.join(repoRoot, 'src/http/fastify/routes'))
@@ -331,7 +331,7 @@ function assertRoutesScanned(scanned: Set<string>) {
     routeFiles.push(rel);
     assert.ok(scanned.has(rel), `${rel} 必须进入禁用注释扫描集合`);
   }
-  assert.equal(routeFiles.length, 41, 'routes 必须恰为 41 个 .ts（批次 7d 收口）');
+  assert.equal(routeFiles.length, 42, 'routes 必须恰为 42 个 .ts（批次 7d 收口）');
 }
 
 test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h：545 个 modules .ts 进入禁用注释扫描集合；既有 no-control-regex 带理由保留', () => {
@@ -435,6 +435,7 @@ function assertModulesScanned(scanned: Set<string>) {
     'rule-formats',
     'proxy',
     'mcp-server',
+    'plugins',
   ]) {
     for (const entry of fs.readdirSync(path.join(repoRoot, 'src/modules', dir), {
       recursive: true,
@@ -447,7 +448,7 @@ function assertModulesScanned(scanned: Set<string>) {
   }
   assert.equal(
     moduleFiles.length,
-    546,
+    563,
     '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h 与 B/C/D 批新增的 546 个 modules .ts 必须全部被禁用注释扫描',
   );
 }

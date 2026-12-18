@@ -1,14 +1,14 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-17
+updated: 2026-12-18
 canonical_for: ["schema-3.0"]
 supersedes: []
 ---
 
 # Subdeck 3.0 数据库 schema
 
-> 本文件是 3.0 baseline 的唯一 schema 事实源。基线 SQL 在 `src/platform/migrations/sql/001_baseline_3_0.sql`，后续迁移 `002`–`009` 在该目录登记（清单见 §10）；runner 另建 `schema_migrations(version,name,checksum,applied_at)`。2.10.2 → 3.0 的逐表/逐列映射见内部审计报告（不随公开仓库发布），升级步骤见 `docs/migrations/3.0-upgrade.md`。
+> 本文件是 3.0 baseline 的唯一 schema 事实源。基线 SQL 在 `src/platform/migrations/sql/001_baseline_3_0.sql`，后续迁移 `002`–`010` 在该目录登记（清单见 §10）；runner 另建 `schema_migrations(version,name,checksum,applied_at)`。2.10.2 → 3.0 的逐表/逐列映射见内部审计报告（不随公开仓库发布），升级步骤见 `docs/migrations/3.0-upgrade.md`。
 
 ## 1. 约定
 
@@ -57,6 +57,8 @@ supersedes: []
 | `notification_deliveries` | derived | reset | 通知投递历史（重置） |
 | `notification_event_state` | config | copy | 通知事件限频状态 |
 | `pat_tokens` | metadata | — | 管理 API 访问令牌（只存 SHA-256 与元数据，4.7.0 新增） |
+| `plugin_aggregate_bindings` | asset | — | 插件与规则聚合绑定（010 新增；每聚合唯一、级联删除） |
+| `plugins` | asset | — | 受限转换插件（manifest/源码/启停/自动停用/最近错误，010 新增） |
 | `resource_change_notify_state` | config | copy | 资源变更摘要冷却状态（4.10.0 新增） |
 | `resource_versions` | asset | copy | 资源版本历史（密文 payload） |
 | `resources` | asset | copy | 资源资产 |
@@ -83,7 +85,7 @@ supersedes: []
 - **derived**：可重建或有过期语义的数据，保留结构但迁移默认重置（见 §7）。
 - **metadata**：`app_meta`/`auth_sessions`/`settings`。`auth_sessions` 保存管理员会话的 token 哈希，进程重启后登录态仍有效。
 
-主要关系：`resources 1—N resource_versions / ai_upstream_keys`；`aggregates 1—N aggregate_versions / aggregate_tvbox_cache / subscription_content_cache`；`hosts 1—N host_samples / host_install_links`；`service_monitors 1—N service_heartbeats`、`service_monitors 1—N monitor_maintenance_notify_state`、`status_page_events 1—N status_page_event_updates`；`mcp_aggregations 1—N mcp_aggregation_servers / mcp_aggregation_versions`。非外键弱引用列（`resources.merged_into`、`tvbox_checks.resource_id`、`notification_deliveries.channel_id`、`mcp_tokens.endpoint_id`、`mcp_tool_prefs.server_id`、`mcp_profile_tools.profile_key`、日志 `target_id`）在 §5 登记例外。
+主要关系：`resources 1—N resource_versions / ai_upstream_keys`；`aggregates 1—N aggregate_versions / aggregate_tvbox_cache / subscription_content_cache`；`aggregates 1—0..1 plugin_aggregate_bindings`、`plugins 1—N plugin_aggregate_bindings`（聚合/插件删除级联清理绑定）；`hosts 1—N host_samples / host_install_links`；`service_monitors 1—N service_heartbeats`、`service_monitors 1—N monitor_maintenance_notify_state`、`status_page_events 1—N status_page_event_updates`；`mcp_aggregations 1—N mcp_aggregation_servers / mcp_aggregation_versions`。非外键弱引用列（`resources.merged_into`、`tvbox_checks.resource_id`、`notification_deliveries.channel_id`、`mcp_tokens.endpoint_id`、`mcp_tool_prefs.server_id`、`mcp_profile_tools.profile_key`、日志 `target_id`）在 §5 登记例外。
 
 ## 4. 表结构
 
@@ -746,6 +748,45 @@ supersedes: []
 索引：无
 外键：无
 
+### plugin_aggregate_bindings
+
+> 领域：asset；010 新增。插件与规则聚合绑定（整体替换、每聚合最多 1 个插件、≤100 绑定/插件）；不留插件持久目录，绑定随 DB 备份恢复。
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| aggregate_id | INTEGER | 是 | — | PK；FK → aggregates(id) ON DELETE CASCADE |
+| plugin_id | TEXT | 是 | — | FK → plugins(id) ON DELETE CASCADE |
+| created_at | TEXT | 是 | — | ISO 8601 UTC |
+
+索引：`idx_plugin_aggregate_bindings_plugin` (plugin_id ASC)
+外键：`aggregate_id` → `aggregates`(id) ON DELETE CASCADE；`plugin_id` → `plugins`(id) ON DELETE CASCADE
+
+### plugins
+
+> 领域：asset；010 新增。L1 受限转换插件定义与持久状态（`enabled`/`auto_disabled`/`last_error_*`）；连续失败窗口与日志限频为内存状态不落库；插件源码明文存库并随 DB 备份，勿在源码写入密钥。
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | TEXT | 是 | — | PK；`^[a-z][a-z0-9-]{0,38}[a-z0-9]$` |
+| name | TEXT | 是 | — | 1–60 字符纯文本 |
+| version | TEXT | 是 | — | `x.y.z`，≤20 字符 |
+| api_version | INTEGER | 是 | 1 | 仅整数 1 |
+| entry | TEXT | 是 | 'index.mjs' | 固定入口 |
+| description | TEXT | 是 | — | 1–200 字符纯文本 |
+| hook | TEXT | 是 | — | 仅 `rules.output.transform` |
+| source | TEXT | 是 | — | 单文件 ESM 源码，≤256 KiB |
+| source_bytes | INTEGER | 是 | — | 源码 UTF-8 字节数 |
+| enabled | INTEGER | 是 | 0 | 0/1；启用状态 |
+| auto_disabled | INTEGER | 是 | 0 | 0/1；连续失败自动停用标记 |
+| last_error_category | TEXT | 否 | — | 7 类安全枚举或 NULL |
+| last_error_at | TEXT | 否 | — | ISO 8601 UTC；与 category 同时为空/非空 |
+| revision | INTEGER | 是 | 1 | 状态代次（更新/绑定/启停/自动停用递增，在途请求 CAS 保护） |
+| created_at | TEXT | 是 | — | ISO 8601 UTC |
+| updated_at | TEXT | 是 | — | ISO 8601 UTC |
+
+索引：无
+外键：无
+
 ### pat_tokens
 
 > 领域：metadata；4.7.0 新增（004）。管理 API 个人访问令牌；`token_hash` 为 SHA-256 小写 hex，不存明文/前缀/末四位，不依赖 `secret.key`。未吊销名称不区分大小写唯一（含已过期）；已吊销名称可复用。
@@ -1389,7 +1430,7 @@ supersedes: []
 - 写连接统一 `journal_mode=WAL` + `synchronous=FULL`（`DELETE` 回退见 `docs/usage.md`）；`busy_timeout=5000`、业务连接 `foreign_keys=ON`。
 - 初始化只在显式 `initDb()`/CLI 发生；import 平台模块无副作用。
 
-### 启动幂等清理清单（不新增 SQL 迁移，计数保持 001–009）
+### 启动幂等清理清单（不新增 SQL 迁移，计数保持 001–010）
 
 以下整理在服务启动时由 `createB3bServices` 的启动清理协调器执行，每步独立事务/吞错记录非敏感结构化日志，重复执行结果不再变化（幂等），且不修改 `schema_migrations`；缺 `secret.key`/写库失败等失败时不半写并保留可重试状态，不影响服务启动：
 
@@ -1399,7 +1440,7 @@ supersedes: []
 4. **公开 profile 幽灵订阅**：启动、订阅变更时及后台定期（初始 5 秒后，固定周期 10 分钟）在引擎可达时按引擎订阅列表对账，清理本地不存在的 state/token/隐藏链接/体检记录/profile 引用/内容缓存；引擎不可达不删除并退避；待清理元数据旧格式/损坏时清空并按本地残留重算；公开 GET 仍为本地只读、不查询引擎、不写库。
 5. **旧资源级 AI 字段与版本快照**：`resources.ai_budget`/`ai_capabilities` 清理为 `''`/`'[]'` 并停止读回；旧版本快照读取时剥离资源级 `capabilities`/`budget` 与废弃 TTS 键，启动清理旧版本加密 payload；`GET/PUT /api/v1/resources/:id/ai-budget` 接口移除（404）；模型行预算与聚合预算不变。
 
-### 迁移清单（001–009）
+### 迁移清单（001–010）
 
 | 版本 | 名称 | 内容摘要 |
 | --- | --- | --- |
@@ -1412,3 +1453,4 @@ supersedes: []
 | 007 | `ai_request_samples` | AI 请求采样脱敏摘要与索引 |
 | 008 | `remove_unused_columns` | 删除不再读写的死表 `tvbox_cache` 与死列（`notification_channels.allow_private`、`host_samples.sampled_at`、`service_monitors.last_attempts`/`last_redirects`、`host_install_links.created_ms`、`resources.ai_key_strategy`/`ai_allow_private`）；当前 schema 与文档均不再包含这些对象 |
 | 009 | `key_budgets_mcp_versions` | 新增密钥级限额列 `aggregate_access_keys.budget_json`、MCP 聚合修订列 `mcp_aggregations.revision` 与独立版本表 `mcp_aggregation_versions`（只增不删、不回填历史） |
+| 010 | `plugins`（`010_plugins.sql`） | 新增插件表 `plugins` 与规则聚合绑定表 `plugin_aggregate_bindings`（`aggregate_id` 唯一、FK `aggregates`/`plugins` 级联删除；只增不删；插件随 DB 备份/恢复，旧备份恢复后自动应用 010 为空插件） |
