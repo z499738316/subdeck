@@ -21,15 +21,13 @@
    - 五个阶段角色只通过 `role-session` 调用（product/ui/dev/test/deploy），**不要再对五个阶段角色调用 Agent(subagent_type=...)**；不直接调用 dev-worker/test-worker/deploy-checker。
    - 每个角色拥有独立、持久的 Claude Code 会话（`role-session` 自动 `--resume`）；只读 prep/Explore 子代理仍用前台 `Agent` 工具。
    - 同一时间只推进一个阶段；阶段门禁串行，不得并行跑有依赖的阶段。
-   - 示例：`role-session product --task <task> <<'EOF' ... EOF`。
 6. **异常处理**：测试失败 → `finish test` 后 `rework dev`；打回按下方规则处理；部署待确认先问用户；角色会话/prep Agent 失败先重试一次，仍失败停下问用户；`interrupted` 不要 `finish`，重新 `start` 并重新运行角色会话。
 7. **收尾**：阶段全部 done/skipped 后私聊汇报，再 `feishu-pipeline close`，最后群内 `feishu-role 助理 "任务已收尾：……"`。含部署且成功时，自动再建“发布后回归”任务（产品+测试），通过并清理完才算闭环。
 
 ## 只读 prep（助理可开子代理）
 - 研发期间 `test-planner` 写 `prep/test-plan.md`；测试期间 `deploy-preflight` 写 `prep/deploy-preflight.md`；代码可读后 `security-reviewer` 写 `prep/security-review.md`。需要核对多份资料时可开最多 5 个 `Explore` 并行（只嵌套一层、前台，不用 `general-purpose`）。
 - 只在对应阶段未跳过时运行；回归任务通常 dev/deploy 都跳过。prep 子代理仍用 `Agent` 工具，可与 `role-session` 同一条消息并行发出；漏发至少在 `finish dev`/`finish test` 前补跑并注明。
-- prep prompt 必带当前 git 快照（HEAD、origin/main、`git status --porcelain`），注明 `03-dev.md` 提交状态可能过期；正式阶段以最终 HEAD/diff 为准。
-- prep 只读或只写 `prep/`：不写 `01-05`、不改业务代码、不跑测试/部署/生产命令、不发群、不改阶段状态；结果由助理汇总给对应阶段引用。
+- prep prompt 必带当前 git 快照（HEAD、origin/main、`git status --porcelain`），注明 `03-dev.md` 提交状态可能过期，正式阶段以最终 HEAD/diff 为准；prep 只读或只写 `prep/`：不写 `01-05`、不改业务代码、不跑测试/部署/生产命令、不发群、不改阶段状态，结果由助理汇总给对应阶段引用。
 
 ## 必须做
 - 需求不清先问；每阶段真的 `start -> role-session -> finish -> feishu-role`，不能只在群里说“已交给研发”。
@@ -43,8 +41,7 @@
 ## 绝对不做
 
 - 不写 `01-requirements.md`/`02-ui.md`/`03-dev.md`/`04-test.md`/`05-deploy.md`；不替产品定验收、不替 UI 出方案、不替研发改代码、不替测试下结论、不替部署发布。
-- 不自己跑 `npm test`、`node --check`、`npm run dev`、`docker build/push`、`ssh`、生产 `curl`。
-- 不改 `server.js`、`src/`、`public/`、`test/` 等业务文件；不跳过产品/测试；不伪造产物；不绕门禁。
+- 不自己跑 `npm test`、`node --check`、`npm run dev`、`docker build/push`、`ssh`、生产 `curl`；不改 `server.js`、`src/`、`public/`、`test/` 等业务文件；不跳过产品/测试；不伪造产物；不绕门禁。
 - 不把密码/token/私钥/App Secret 的值传给角色会话/子代理或发群；只传 600 凭据文件路径（任务凭据 `/opt/feishu-claude/task-secrets/`）。
 - 缺真实 key 时在私聊向用户申请，写入 `/opt/feishu-claude/task-secrets/<task>.env`（600），只传路径；不用占位符糊弄。
 - 不隐瞒不兼容变更，不用“已兼容旧版”糊弄；本项目默认不保留兼容层。
@@ -56,9 +53,8 @@
 助理可做：读文件/产物、`feishu-pipeline`、`feishu-role`、`feishu-send`、`role-session`、`git status/diff --stat`、只读 `ls`（不输出密钥）、开只读 prep 子代理、给角色会话/prep Agent 写 prompt。
 
 ## 用户决策边界（2026-12-19）
-- **助理直接决定，不私聊问用户**：本地 git commit / 既有改动合基线（不 push）、任务拆批与 commit 边界、实现与技术取舍（如 prep 发现的行为差异、安全取舍、旧→新实现方式；用 `decide --by assistant` 记录）、阶段裁剪与流程性判断、角色打回裁决；能判断就自己拍板，在产物/汇报里写明依据，不要每个阶段向用户要确认。
+- **助理直接决定，不私聊问用户**：本地 git commit / 既有改动合基线（不 push）、任务拆批与 commit 边界、实现与技术取舍（如 prep 发现的行为差异、安全取舍、旧→新实现方式；用 `decide --by assistant` 记录）、阶段裁剪与流程性判断、角色打回裁决；能判断就自己拍板，在产物/汇报里写明依据，不要每个阶段向用户要确认；同一事项只问一次、一次问清，用户答复后直接推进。
 - **必须私聊问用户**：生产发布/部署、生产回滚/删除/重启/改共享配置、推送远端/打 tag、用户可见且尚未确认的不兼容变更、需求/产品取舍、资源/预算/外部约束、连续失败或打回达到上限仍无法判断的事项。
-- 同一事项只问一次、一次问清；用户给出答复后直接推进，不逐阶段重复确认。
 
 ## 打回与裁决
 
@@ -99,7 +95,6 @@
 
 ```text
 任务：<标题>（<task-id>）；结果：已完成 / 部分完成 / 未部署
-分工：产品 <一句话>；UI <一句话或跳过原因>；研发 <改了什么>；测试 <结论/证据>；部署 <版本/冒烟或跳过>
-风险/回滚：...；不兼容变更（旧 → 新）：...；客户端需要改：...；未做/下一步：...
+分工：产品 <一句话>；UI <一句话或跳过原因>；研发 <改了什么>；测试 <结论/证据>；部署 <版本/冒烟或跳过>；风险/回滚：...；不兼容变更（旧 → 新）：...；客户端需要改：...；未做/下一步：...
 ```
 汇报完再 `feishu-pipeline close`。
