@@ -87,9 +87,9 @@ AI 聚合 `config = { mode, targets[], budget? }`：
 
 ### 3.1 视频三段式与签名 ID
 
-- 创建：`POST /v1/videos` 成功后返回 `id` 为 jose compact JWS（HS256）：`<base64url(header)>.<base64url(payload)>.<base64url(signature)>`，header 固定 `{"alg":"HS256"}`。`payload` 固定字段顺序（v2）：版本 `v=2`、签发聚合 ID `a` 与 slug `s`、资源 ID `r`、上游任务 ID `u`、签发时间 `t`、命中模型行索引 `m`、该行上游模型名 `w`、创建时的对外名 `n`；签名密钥由 `secret.key` 经 HMAC-SHA256 派生（32 字节，域分隔）。验签算法固定 HS256，必须同时匹配当前聚合 ID/slug、资源、启用且可服务的同一视频行与对外名；查询/下载从签名取对外名写日志，上游名不变。访问日志中签名 ID 一律替换为 `[signed]`。签名 payload 携带 `exp`（签发时间 + 24 小时，常量 `VIDEO_ID_TTL_SECONDS` 可调），过期 ID 验签拒绝并按「视频任务不存在」返回 `404`；客户端需在 24 小时内完成取回，过期后重新发起视频生成。
+- 创建：`POST /v1/videos` 成功后返回 `id` 为 jose compact JWS（HS256）：`<base64url(header)>.<base64url(payload)>.<base64url(signature)>`，header 固定 `{"alg":"HS256"}`。`payload` 固定字段顺序（v2）：版本 `v=2`、签发聚合 ID `a` 与 slug `s`、资源 ID `r`、上游任务 ID `u`、签发时间 `t`、命中模型行索引 `m`、该行上游模型名 `w`、创建时的对外名 `n`；签名密钥由 `secret.key` 经 HMAC-SHA256 派生（32 字节，域分隔）。验签算法固定 HS256，必须同时匹配当前聚合 ID/slug、资源、启用且可服务的同一视频行与对外名；查询/下载从签名取对外名写日志，上游名不变。访问日志中的视频签名 ID 按 `/v1/videos/<签名ID>/content` 路径形状替换为 `[signed]`（旧 `sdv1.` 形状的脱敏补齐见 REL-V4 另立任务）。签名 payload 携带 `exp`（签发时间 + 24 小时，常量 `VIDEO_ID_TTL_SECONDS` 可调），过期 ID 验签拒绝并按「视频任务不存在」返回 `404`；客户端需在 24 小时内完成取回，过期后重新发起视频生成。
 - 查询：`GET /v1/videos/{id}`；下载：`GET /v1/videos/{id}/content`。
-- 只接受 `GET`；`HEAD` 返回 405 + `Allow: GET, OPTIONS`；不支持 `Range`。
+- 只接受 `GET`；`HEAD` 返回 405 + `Allow: GET, OPTIONS`；不支持 `Range`。聚合密钥鉴权先于方法检查：无有效聚合凭据时 HEAD/GET 均先经 401/404，405 适用于已通过聚合鉴权的请求。
 - 下载流式转发，不缓存、不落盘，单次上限 512MB；保留上游 `content-type`。
 - 跨聚合、被篡改、格式错误、缺字段、旧版未绑定聚合的签名、旧 `sdv1.` 三段自写格式、资源移除 / 停用、行停用/变更/删除、聚合不再包含该资源或行、行不匹配签发行一律 404，不回落其他行、不触达上游；升级前已签发的视频任务 ID 升级后统一失效（不迁移）。
 - 不建任务表；创建成功计费一次，查询与下载不计费；后续失败不退款。
@@ -265,4 +265,4 @@ cost = (用量 ÷ unitSize) × unitPrice × multiplier
 - 数据层仍读取并迁移旧行/旧列（如资源级端点、旧价格、旧密钥）；这些只用于升级与回退读取，不构成外部契约。
 - 视频旧前缀 ID 未上线使用，直接 404，不提供迁移。
 - 所有 schema 变更均为增量列、幂等；升级前按 `docs/migrations/3.0-upgrade.md` 备份，回滚通过整库备份恢复，不提供跨版本原地降级。
-- 无新增运行时依赖；默认自动化测试不访问真实外网或真实付费上游。
+- 4.25.0 运行时依赖 15 → 34（含 jose/zod/yaml/fast-xml-parser 等 19 项新增），全部经依赖治理门禁（licenses:check 271/0、audit 0、SBOM、生产闭包 155 目录纯 JS）验收；默认自动化测试不访问真实外网或真实付费上游。
