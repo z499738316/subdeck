@@ -87,7 +87,7 @@ AI 聚合 `config = { mode, targets[], budget? }`：
 
 ### 3.1 视频三段式与签名 ID
 
-- 创建：`POST /v1/videos` 成功后返回 `id` 为 jose compact JWS（HS256）：`<base64url(header)>.<base64url(payload)>.<base64url(signature)>`，header 固定 `{"alg":"HS256"}`。`payload` 固定字段顺序（v2）：版本 `v=2`、签发聚合 ID `a` 与 slug `s`、资源 ID `r`、上游任务 ID `u`、签发时间 `t`、命中模型行索引 `m`、该行上游模型名 `w`、创建时的对外名 `n`；签名密钥由 `secret.key` 经 HMAC-SHA256 派生（32 字节，域分隔）。验签算法固定 HS256，必须同时匹配当前聚合 ID/slug、资源、启用且可服务的同一视频行与对外名；查询/下载从签名取对外名写日志，上游名不变。访问日志中签名 ID 一律替换为 `[signed]`。
+- 创建：`POST /v1/videos` 成功后返回 `id` 为 jose compact JWS（HS256）：`<base64url(header)>.<base64url(payload)>.<base64url(signature)>`，header 固定 `{"alg":"HS256"}`。`payload` 固定字段顺序（v2）：版本 `v=2`、签发聚合 ID `a` 与 slug `s`、资源 ID `r`、上游任务 ID `u`、签发时间 `t`、命中模型行索引 `m`、该行上游模型名 `w`、创建时的对外名 `n`；签名密钥由 `secret.key` 经 HMAC-SHA256 派生（32 字节，域分隔）。验签算法固定 HS256，必须同时匹配当前聚合 ID/slug、资源、启用且可服务的同一视频行与对外名；查询/下载从签名取对外名写日志，上游名不变。访问日志中签名 ID 一律替换为 `[signed]`。签名 payload 携带 `exp`（签发时间 + 24 小时，常量 `VIDEO_ID_TTL_SECONDS` 可调），过期 ID 验签拒绝并按「视频任务不存在」返回 `404`；客户端需在 24 小时内完成取回，过期后重新发起视频生成。
 - 查询：`GET /v1/videos/{id}`；下载：`GET /v1/videos/{id}/content`。
 - 只接受 `GET`；`HEAD` 返回 405 + `Allow: GET, OPTIONS`；不支持 `Range`。
 - 下载流式转发，不缓存、不落盘，单次上限 512MB；保留上游 `content-type`。
