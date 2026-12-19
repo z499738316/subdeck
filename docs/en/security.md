@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-18
+updated: 2026-12-19
 canonical_for: ["en-security"]
 supersedes: []
 ---
@@ -96,7 +96,7 @@ HTML responses additionally receive a Content Security Policy with `default-src 
 
 Startup performs a one-time, idempotent cleanup of legacy data; old formats are intentionally not migrated:
 
-- **Video task IDs**: only v2 signed IDs (`sdv1.<payload>.<sig>` bound to the aggregate, resource, model row and public name) are accepted. Legacy v1 signatures, old video tasks/links, cross-aggregate or tampered IDs, and IDs whose resource/row/aggregate changed return `404` (video task not found) without contacting upstream; old IDs are not migrated. Missing `secret.key` returns a fixed `503`.
+- **Video task IDs**: only v2 signed IDs are accepted: a compact JWS (`<header>.<payload>.<signature>`, HS256 only, bound to the aggregate, resource, model row and public name) signed with a 32-byte HMAC-SHA256 key derived from `secret.key`. Legacy `sdv1.<payload>.<sig>` IDs, old video tasks/links, cross-aggregate or tampered IDs, IDs with any other `alg`, and IDs whose resource/row/aggregate changed return `404` (video task not found) without contacting upstream; old IDs are not migrated. Missing `secret.key` returns a fixed `503`.
 - **TTS configuration**: for a valid `provider`, `protocol=sse` is rewritten to `http-chunked` and deprecated/unknown keys (including old single-vendor keys such as `speaker`) are stripped while the resource stays enabled. Resources with a missing/invalid `provider`, unparseable config or legacy `volc-tts` endpoints keep their data but are set to `enabled=0` and marked as needing provider reconfiguration; the administrator must choose a valid provider, save, and re-enable manually. Saves replace the whole TTS config object; omitted/empty optional fields reset to defaults.
 - **Notification channels**: as described in section 8, legacy channel types and dedupe state are removed; delivery history stays read-only and no delete/convert entry exists for legacy types.
 

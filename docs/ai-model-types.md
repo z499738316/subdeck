@@ -1,14 +1,14 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-17
+updated: 2026-12-19
 canonical_for: ["ai-model-types"]
 supersedes: []
 ---
 
 # AI 模型类型与全类型网关
 
-本文档描述 Sub-Deck 的模型类型、端点兼容矩阵、公开网关入口、视频 HMAC ID、多 provider TTS / ASR 透传、按单位计量计费、预算与报表口径，以及旧版本兼容与回滚边界。版本以 `package.json` 为准。
+本文档描述 Sub-Deck 的模型类型、端点兼容矩阵、公开网关入口、视频签名 ID、多 provider TTS / ASR 透传、按单位计量计费、预算与报表口径，以及旧版本兼容与回滚边界。版本以 `package.json` 为准。
 
 适用范围：AI 模型资源配置、AI 聚合网关、AI 计费表达式、统计与日志页。对话网关（Anthropic Messages / OpenAI Chat Completions / OpenAI Responses / Responses Compact）、计费、预算与网关入口路径以当前版本为准；slug 生成与链接稳定性见 `docs/usage.md`。
 
@@ -85,13 +85,13 @@ AI 聚合 `config = { mode, targets[], budget? }`：
 
 鉴权、停用、聚合预算与上游 URL 检查在触达上游前完成：至少一枚启用访问密钥时，缺失/错误/已停用凭据统一 401「无效的网关访问密钥」+ `WWW-Authenticate: Bearer`；存在密钥但全部停用时非探活路径返回与错误密钥逐字节一致的 401（不视为匿名可访问、不触达上游、不记密钥 ID），零密钥（从未设置或删除最后一枚）时全部 `/ai/<slug>/*` 含探活统一 404；聚合停用/到期/不存在 404；模型未启用 / 无可用上游 404；预算硬限额 429 + `ai_budget_exceeded` + `Retry-After`。例外：非零密钥且至少到达鉴权阶段时，不带任何凭据的 `HEAD` / `GET /ai/<slug>/api/hello` 是客户端连接预热探测，跳过鉴权与预算检查直接回 200，只代表地址可达，不代表密钥有效，也不触达上游；带了任意凭据照常校验（错误或全部停用 401，正确 200）；零密钥时探活同样 404。上游 3xx 不跟随，映射 502；AI 上游目标地址恒允许本机/局域网（`allowPrivate` 恒 true，UI 不提供开关，2026-11-26 用户口径），仍只接受 http/https 且禁止 userinfo。
 
-### 3.1 视频三段式与 HMAC ID
+### 3.1 视频三段式与签名 ID
 
-- 创建：`POST /v1/videos` 成功后返回 `id = sdv1.<base64url(payload)>.<base64url(sig)>`。`payload` 固定字段顺序（v2）：版本 `v=2`、签发聚合 ID `a` 与 slug `s`、资源 ID `r`、上游任务 ID `u`、签发时间 `t`、命中模型行索引 `m`、该行上游模型名 `w`、创建时的对外名 `n`；签名密钥由 `secret.key` 派生并截断，使用 HMAC-SHA256。验签必须同时匹配当前聚合 ID/slug、资源、启用且可服务的同一视频行与对外名；查询/下载从签名取对外名写日志，上游名不变。
+- 创建：`POST /v1/videos` 成功后返回 `id` 为 jose compact JWS（HS256）：`<base64url(header)>.<base64url(payload)>.<base64url(signature)>`，header 固定 `{"alg":"HS256"}`。`payload` 固定字段顺序（v2）：版本 `v=2`、签发聚合 ID `a` 与 slug `s`、资源 ID `r`、上游任务 ID `u`、签发时间 `t`、命中模型行索引 `m`、该行上游模型名 `w`、创建时的对外名 `n`；签名密钥由 `secret.key` 经 HMAC-SHA256 派生（32 字节，域分隔）。验签算法固定 HS256，必须同时匹配当前聚合 ID/slug、资源、启用且可服务的同一视频行与对外名；查询/下载从签名取对外名写日志，上游名不变。访问日志中签名 ID 一律替换为 `[signed]`。
 - 查询：`GET /v1/videos/{id}`；下载：`GET /v1/videos/{id}/content`。
 - 只接受 `GET`；`HEAD` 返回 405 + `Allow: GET, OPTIONS`；不支持 `Range`。
 - 下载流式转发，不缓存、不落盘，单次上限 512MB；保留上游 `content-type`。
-- 跨聚合、被篡改、格式错误、缺字段或旧版未绑定聚合的签名、资源移除 / 停用、行停用/变更/删除、聚合不再包含该资源或行、行不匹配签发行一律 404，不回落其他行、不触达上游；旧版已签发的视频任务 ID 升级后统一失效（不迁移）。
+- 跨聚合、被篡改、格式错误、缺字段、旧版未绑定聚合的签名、旧 `sdv1.` 三段自写格式、资源移除 / 停用、行停用/变更/删除、聚合不再包含该资源或行、行不匹配签发行一律 404，不回落其他行、不触达上游；升级前已签发的视频任务 ID 升级后统一失效（不迁移）。
 - 不建任务表；创建成功计费一次，查询与下载不计费；后续失败不退款。
 
 ### 3.2 ASR 与 TTS
