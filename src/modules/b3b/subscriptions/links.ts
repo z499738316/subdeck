@@ -200,6 +200,7 @@ export function removeLocalSubscriptionData(
     repo.deleteState(name);
     repo.setToken(name, '');
     repo.deleteCheckData(name);
+    repo.deleteMeta(name);
     result.hiddenIds = repo.deleteHiddenLinks(name);
     const pending = repo.pendingCleanup();
     repo.savePendingCleanup({
@@ -207,7 +208,7 @@ export function removeLocalSubscriptionData(
       hiddenIds: [...pending.hiddenIds, ...result.hiddenIds],
     });
     result.referencedAggregateIds = repo.listReferencedAggregateIds(name);
-    result.clearedAggregates = repo.clearReferencedContentCaches(name);
+    result.clearedAggregates = repo.clearReferencedContentCaches(name, { includeHidden: true });
     result.profilesUpdated = repo.cleanProfileReferences(name);
   });
   return result;

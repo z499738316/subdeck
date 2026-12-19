@@ -1,10 +1,15 @@
 /*
- * 受限 YAML 解析（4.9.0）：只读取顶层 proxies 数组，覆盖 Sub-Store 常见输出。
+ * 受限 YAML 解析（4.9.0，DEP-P1）：通用词法/语法/组合由 yaml 库承担，
+ * 本层只做顶层 proxies 投影与安全策略限制。
  * 支持：块式/流式、单双引号、行内/整行注释、CRLF/BOM、中文/emoji 名称。
  * 不支持（一律 parse_failed，不返回部分计数）：锚点/别名/合并键、多文档、
- * 标签、块标量、制表符缩进、非数组 proxies、数组项非映射或缺 type。
- * 解析按步让出事件循环，配合 deadline 实现超时；不修改输入正文。
+ * 标签、块标量、制表符缩进、危险键/重复键、非字符串键、嵌套 >32、非数组 proxies 等。
+ * 解析按词法 lexeme 定期让出事件循环并检查 deadline；解析中限制 lexeme/流式集合条目/
+ * 嵌套深度，组合前限制 CST 节点/条目，投影时限制 walk 节点与 proxies 条目，超限一律
+ * parse_failed 固定中文文案（不回显正文）。不修改输入正文。
  */
+import { Composer, Lexer, Parser, isMap, isScalar, isSeq } from 'yaml';
+import type { CST, Scalar, YAMLMap, YAMLSeq } from 'yaml';
 
 export class NodeStatsParseError extends Error {
   declare name: string;
@@ -19,426 +24,362 @@ export class NodeStatsParseError extends Error {
 const MAX_DEPTH = 32;
 const YIELD_EVERY = 256;
 export const MAX_YAML_INPUT_BYTES = 5 * 1024 * 1024;
+// 资源上限（B1）：词法/语法 token、CST 节点与数组条目、集合条目、proxies 条目和 walk 节点。
+export const MAX_YAML_LEXEMES = 2_000_000;
+export const MAX_YAML_FLOW_ENTRIES = 50_000;
+export const MAX_YAML_CST_NODES = 3_000_000;
+export const MAX_YAML_CST_ENTRIES = 1_500_000;
+export const MAX_YAML_COLLECTION_ENTRIES = 50_000;
+export const MAX_YAML_WALK_NODES = 1_000_000;
+export const MAX_PROXIES_ENTRIES = 20_000;
+const MAX_YAML_TOP_TOKENS = 100_000;
+const CHECKPOINT_CHARS = 64 * 1024;
 
 type Checkpoint = () => unknown | Promise<unknown>;
 
-interface ValueState {
+interface ParseState {
   steps: number;
   checkpoint?: Checkpoint;
+  lexemes: number;
+  walkNodes: number;
+  chars: number;
 }
 
-interface FlowState {
-  text: string;
-  pos: number;
-  steps: number;
-  checkpoint?: Checkpoint;
+interface CstFrame {
+  value: unknown;
+  depth: number;
 }
 
-interface YamlLine {
-  indent: number;
-  content: string;
+interface InspectCounters {
+  nodes: number;
+  entries: number;
 }
 
-interface KeyValuePair {
-  key: string;
-  value: string;
-}
+const COMPOSER_OPTIONS = {
+  schema: 'failsafe',
+  uniqueKeys: false,
+  merge: false,
+  logLevel: 'silent',
+  prettyErrors: false,
+} as const;
+
+const FORBIDDEN_TOKENS: Readonly<Record<string, string>> = Object.freeze({
+  anchor: '不支持的流式标量：锚点/别名',
+  alias: '不支持的流式标量：锚点/别名',
+  tag: '标签',
+  'block-scalar': '块标量',
+  'block-scalar-header': '块标量',
+  'doc-start': '多文档',
+  'doc-end': '多文档',
+  error: 'YAML 语法错误',
+});
 
 function fail(message: string): never {
   throw new NodeStatsParseError(message);
 }
 
-function assertSafeKey(key: string): void {
-  if (key === '__proto__' || key === 'constructor' || key === 'prototype') fail('非法键名');
+function tick(state: ParseState): unknown {
+  state.steps += 1;
+  if (state.steps % YIELD_EVERY !== 0) return undefined;
+  if (typeof state.checkpoint !== 'function') return undefined;
+  return state.checkpoint();
 }
 
-function stripBom(text: string): string {
-  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+async function runCheckpoint(state: ParseState): Promise<void> {
+  if (typeof state.checkpoint === 'function') await state.checkpoint();
 }
 
-function isQuote(char: string): boolean {
-  return char === "'" || char === '"';
+async function checkpointNow(state: ParseState): Promise<void> {
+  if (state.steps < YIELD_EVERY) return;
+  await runCheckpoint(state);
 }
 
-/** 去掉引号外的行内注释：`#` 必须是行首或前一个字符是空白。 */
-function stripComment(line: string): string {
-  let quote = '';
-  for (let index = 0; index < line.length; index += 1) {
-    const char = line[index];
-    if (quote) {
-      if (quote === '"' && char === '\\') index += 1;
-      else if (char === quote) {
-        if (quote === "'" && line[index + 1] === "'") index += 1;
-        else quote = '';
-      }
-      continue;
+function isSpaceToken(lexeme: string): boolean {
+  if (!lexeme) return false;
+  for (let index = 0; index < lexeme.length; index += 1) {
+    const char = lexeme[index];
+    if (char !== ' ' && char !== '\t') return false;
+  }
+  return true;
+}
+
+/** 追踪行首缩进：行首空白 token 含制表符时按旧口径拒绝。 */
+function trackLineStart(lexeme: string, atLineStart: boolean): boolean {
+  if (lexeme === '\n' || lexeme === '\r\n' || lexeme === '\r') return true;
+  if (!atLineStart) return false;
+  if (isSpaceToken(lexeme)) {
+    if (lexeme.includes('\t')) fail('制表符缩进');
+    return true;
+  }
+  if (lexeme === '\u0002' || lexeme === '\u001f' || lexeme === String.fromCharCode(0xfeff)) {
+    return true;
+  }
+  return false;
+}
+
+/** 逐词法 lexeme 驱动 yaml 解析器：限制 lexeme/流式集合条目，并按 256 步让出事件循环。 */
+async function parseStream(source: string, state: ParseState): Promise<CST.Token[]> {
+  const lexer = new Lexer();
+  const parser = new Parser();
+  const tokens: CST.Token[] = [];
+  const flowStack: number[] = [];
+  let atLineStart = true;
+  for (const lexeme of lexer.lex(source)) {
+    const wait = tick(state);
+    if (wait) await wait;
+    state.chars += lexeme.length;
+    if (state.chars >= CHECKPOINT_CHARS) {
+      state.chars = 0;
+      await runCheckpoint(state);
     }
-    if (isQuote(char)) quote = char;
-    else if (char === '#' && (index === 0 || /\s/.test(line[index - 1]))) {
-      return line.slice(0, index);
+    state.lexemes += 1;
+    if (state.lexemes > MAX_YAML_LEXEMES) fail('YAML 结构过于复杂');
+    if (lexeme === '[' || lexeme === '{') {
+      flowStack.push(0);
+      if (flowStack.length > MAX_DEPTH) fail('嵌套过深');
+    } else if (lexeme === ']' || lexeme === '}') flowStack.pop();
+    else if (lexeme === ',' && flowStack.length > 0) {
+      const top = flowStack.length - 1;
+      flowStack[top] += 1;
+      if (flowStack[top] > MAX_YAML_FLOW_ENTRIES) fail('流式集合过大');
+    }
+    atLineStart = trackLineStart(lexeme, atLineStart);
+    for (const token of parser.next(lexeme)) {
+      if (token.type === 'error') fail('YAML 语法错误');
+      tokens.push(token);
+      if (tokens.length > MAX_YAML_TOP_TOKENS) fail('YAML 结构过于复杂');
     }
   }
-  return line;
-}
-
-function toLines(text: unknown): YamlLine[] {
-  const normalized = stripBom(String(text ?? '')).replace(/\r\n?/g, '\n');
-  const lines: YamlLine[] = [];
-  for (const raw of normalized.split('\n')) {
-    const leading = raw.match(/^[ \t]*/)?.[0] ?? '';
-    if (leading.includes('\t')) fail('制表符缩进');
-    const content = stripComment(raw.slice(leading.length)).trim();
-    if (!content) continue;
-    if (content === '---' || content.startsWith('--- ') || content === '...') {
-      fail('多文档');
-    }
-    lines.push({ indent: leading.length, content });
+  const waitEnd = tick(state);
+  if (waitEnd) await waitEnd;
+  for (const token of parser.end()) {
+    if (token.type === 'error') fail('YAML 语法错误');
+    tokens.push(token);
+    if (tokens.length > MAX_YAML_TOP_TOKENS) fail('YAML 结构过于复杂');
   }
-  return lines;
+  return tokens;
 }
 
-function unquote(text: string): string | null {
-  const trimmed = text.trim();
-  const quote = trimmed[0];
-  if (!isQuote(quote)) return null;
-  if (trimmed.length < 2 || trimmed[trimmed.length - 1] !== quote) return null;
-  const inner = trimmed.slice(1, -1);
-  if (quote === "'") return inner.replace(/''/g, "'");
+function forbiddenTokenMessage(node: Record<string, unknown>): string | null {
+  const type = node.type;
+  if (typeof type !== 'string') return null;
+  if (type === 'directive' || type === 'directive-line') {
+    const source = String(node.source ?? '');
+    return /^%TAG\b/i.test(source) ? '标签' : '不支持的 YAML 指令';
+  }
+  if (!Object.hasOwn(FORBIDDEN_TOKENS, type)) return null;
+  return FORBIDDEN_TOKENS[type];
+}
+
+function pushObjectValues(record: Record<string, unknown>, depth: number, stack: CstFrame[]): void {
+  for (const [key, value] of Object.entries(record)) {
+    if (key === 'type' || !value || typeof value !== 'object') continue;
+    stack.push({ value, depth });
+  }
+}
+
+function inspectToken(
+  node: unknown,
+  depth: number,
+  stack: CstFrame[],
+  counters: InspectCounters,
+): void {
+  if (node == null) return;
+  if (Array.isArray(node)) {
+    counters.entries += node.length;
+    if (counters.entries > MAX_YAML_CST_ENTRIES) fail('YAML 结构过于复杂');
+    for (let index = node.length - 1; index >= 0; index -= 1) {
+      stack.push({ value: node[index], depth });
+    }
+    return;
+  }
+  if (typeof node !== 'object') return;
+  const record = node as Record<string, unknown>;
+  const forbidden = forbiddenTokenMessage(record);
+  if (forbidden) fail(forbidden);
+  const type = record.type;
+  if (type === 'block-map' || type === 'block-seq' || type === 'flow-collection') {
+    const items = record.items;
+    if (Array.isArray(items) && items.length > MAX_YAML_COLLECTION_ENTRIES) {
+      fail('集合条目过多');
+    }
+    const next = depth + 1;
+    if (next > MAX_DEPTH) fail('嵌套过深');
+    pushObjectValues(record, next, stack);
+    return;
+  }
+  if (type === 'document') {
+    // 根映射是第 0 层，深度上限按文档内容中的集合嵌套计。
+    pushObjectValues(record, -1, stack);
+    return;
+  }
+  pushObjectValues(record, depth, stack);
+}
+
+/** CST 预检（异步）：禁用锚点/标签/块标量/多文档/指令，限制节点/条目并在每步让出。 */
+async function inspectCst(tokens: CST.Token[], state: ParseState): Promise<void> {
+  let documents = 0;
+  const counters: InspectCounters = { nodes: 0, entries: 0 };
+  const stack: CstFrame[] = [];
+  for (let index = tokens.length - 1; index >= 0; index -= 1) {
+    const token = tokens[index];
+    if (token.type === 'document') documents += 1;
+    stack.push({ value: token, depth: 0 });
+  }
+  for (let frame = stack.pop(); frame; frame = stack.pop()) {
+    counters.nodes += 1;
+    if (counters.nodes > MAX_YAML_CST_NODES) fail('YAML 结构过于复杂');
+    if (counters.nodes % 1024 === 0 && typeof state.checkpoint === 'function') {
+      await state.checkpoint();
+    }
+    inspectToken(frame.value, frame.depth, stack, counters);
+  }
+  if (documents > 1) fail('多文档');
+  if (documents === 0) fail('缺少 proxies');
+  const doc = tokens.find((token): token is CST.Document => token.type === 'document');
+  const kind = doc?.value?.type;
+  if (kind === undefined) fail('缺少 proxies');
+  if (kind !== 'block-map') fail('顶层不是映射');
+}
+
+async function composeDocument(tokens: CST.Token[], state: ParseState): Promise<unknown> {
+  await checkpointNow(state);
+  let docs;
   try {
-    return JSON.parse(trimmed);
+    const composer = new Composer(COMPOSER_OPTIONS);
+    docs = [...composer.compose(tokens)];
   } catch {
-    return fail('双引号字符串无法解析');
+    fail('YAML 语法错误');
   }
+  await checkpointNow(state);
+  if (docs.length === 0) fail('缺少 proxies');
+  if (docs.length > 1) fail('多文档');
+  const doc = docs[0];
+  if (!doc) fail('缺少 proxies');
+  if (doc.errors.length > 0) fail('YAML 语法错误');
+  return doc.contents;
 }
 
-function parsePlain(text: string): string | boolean | null {
+function plainValue(text: string): string | boolean | null {
   const value = text.trim();
-  if (!value) return null;
-  if (value === '~' || /^null$/i.test(value)) return null;
+  if (!value || value === '~' || /^null$/i.test(value)) return null;
   if (/^true$/i.test(value)) return true;
   if (/^false$/i.test(value)) return false;
   return value;
 }
 
-function assertSupportedScalar(text: unknown): void {
-  const first = String(text).trim()[0] || '';
-  if (first === '&' || first === '*') fail('锚点/别名');
-  if (first === '!') fail('标签');
-  if (first === '|' || first === '>') fail('块标量');
+/** 保持旧口径：普通标量保持字符串，~ / null → null，true/false → 布尔，引号字符串已由库解码。 */
+function scalarValue(node: Scalar): string | boolean | null {
+  const raw = node.value;
+  const text = typeof raw === 'string' ? raw : String(raw ?? '');
+  if (node.type !== 'PLAIN' && node.type !== undefined) return text;
+  return plainValue(text);
 }
 
-function parseScalar(text: string): string | boolean | null {
-  assertSupportedScalar(text);
-  const quoted = unquote(text);
-  return quoted === null ? parsePlain(text) : quoted;
-}
-
-async function tick(state: ValueState): Promise<void> {
-  state.steps += 1;
-  if (state.steps % YIELD_EVERY !== 0) return;
-  if (typeof state.checkpoint === 'function') await state.checkpoint();
-}
-
-function skipSpaces(state: FlowState): void {
-  while (state.pos < state.text.length && /\s/.test(state.text[state.pos])) state.pos += 1;
-}
-
-function parseFlowQuoted(state: FlowState): string {
-  const quote = state.text[state.pos];
-  const start = state.pos;
-  let end = state.pos + 1;
-  let result = '';
-  while (end < state.text.length) {
-    const char = state.text[end];
-    if (quote === "'" && char === "'" && state.text[end + 1] === "'") {
-      result += "'";
-      end += 2;
-      continue;
-    }
-    if (quote === '"' && char === '\\') {
-      end += 2;
-      continue;
-    }
-    if (char === quote) {
-      state.pos = end + 1;
-      if (quote === "'") return result;
-      try {
-        return JSON.parse(state.text.slice(start, end + 1));
-      } catch {
-        return fail('双引号字符串无法解析');
-      }
-    }
-    result += char;
-    end += 1;
-  }
-  fail('引号未闭合');
-  return '';
-}
-
-async function parseFlowValue(state: FlowState, depth = 0): Promise<unknown> {
-  if (depth > MAX_DEPTH) fail('嵌套过深');
-  skipSpaces(state);
-  await tick(state);
-  const char = state.text[state.pos];
-  if (char === '[') return parseFlowSequence(state, depth + 1);
-  if (char === '{') return parseFlowMapping(state, depth + 1);
-  if (isQuote(char)) return parseFlowQuoted(state);
-  if (char === undefined) fail('流式值缺失');
-  if (char === '&' || char === '*' || char === '!' || char === '|' || char === '>') {
-    fail('不支持的流式标量');
-  }
-  let end = state.pos;
-  while (end < state.text.length && !',]}'.includes(state.text[end])) end += 1;
-  const raw = state.text.slice(state.pos, end);
-  state.pos = end;
-  return parseScalar(raw);
-}
-
-async function parseFlowSequence(state: FlowState, depth: number): Promise<unknown[]> {
-  state.pos += 1;
-  const items: unknown[] = [];
-  for (;;) {
-    skipSpaces(state);
-    await tick(state);
-    if (state.text[state.pos] === ']') {
-      state.pos += 1;
-      return items;
-    }
-    items.push(await parseFlowValue(state, depth));
-    skipSpaces(state);
-    if (state.text[state.pos] === ',') {
-      state.pos += 1;
-      continue;
-    }
-    if (state.text[state.pos] === ']') {
-      state.pos += 1;
-      return items;
-    }
-    fail('流式数组分隔符异常');
-  }
-}
-
-async function parseFlowKey(state: FlowState): Promise<string> {
-  skipSpaces(state);
-  const char = state.text[state.pos];
-  if (isQuote(char)) return String(parseFlowQuoted(state));
-  let end = state.pos;
-  while (end < state.text.length && !':,}'.includes(state.text[end])) end += 1;
-  const key = state.text.slice(state.pos, end).trim();
-  state.pos = end;
-  if (!key) fail('流式映射键为空');
+function readKey(node: unknown): string {
+  if (!isScalar(node) || typeof node.value !== 'string') fail('非法键名');
+  const key = node.value;
+  if (!key) fail('非法键名');
+  if (key === '__proto__' || key === 'constructor' || key === 'prototype') fail('非法键名');
+  if (key === '<<') fail('合并键');
   return key;
 }
 
-async function parseFlowMapping(state: FlowState, depth: number): Promise<Record<string, unknown>> {
-  state.pos += 1;
-  const result: Record<string, unknown> = {};
+async function walkNode(
+  node: unknown,
+  depth: number,
+  state: ParseState,
+  build: boolean,
+): Promise<unknown> {
+  state.walkNodes += 1;
+  if (state.walkNodes > MAX_YAML_WALK_NODES) fail('YAML 结构过于复杂');
+  const wait = tick(state);
+  if (wait) await wait;
+  if (node == null) return build ? null : undefined;
+  if (isScalar(node)) return build ? scalarValue(node) : undefined;
+  if (isMap(node)) return walkMap(node, depth, state, build);
+  if (isSeq(node)) return walkSeq(node, depth, state, build);
+  fail('YAML 语法错误');
+}
+
+async function walkMap(
+  map: YAMLMap,
+  depth: number,
+  state: ParseState,
+  build: boolean,
+): Promise<Record<string, unknown> | undefined> {
+  if (depth > MAX_DEPTH) fail('嵌套过深');
+  const result: Record<string, unknown> | undefined = build ? {} : undefined;
   const seen = new Set<string>();
-  for (;;) {
-    skipSpaces(state);
-    await tick(state);
-    if (state.text[state.pos] === '}') {
-      state.pos += 1;
-      return result;
-    }
-    const key = await parseFlowKey(state);
-    assertSafeKey(key);
+  for (const pair of map.items) {
+    const wait = tick(state);
+    if (wait) await wait;
+    const key = readKey(pair.key);
     if (seen.has(key)) fail('映射键重复');
     seen.add(key);
-    skipSpaces(state);
-    if (state.text[state.pos] !== ':') fail('流式映射缺少冒号');
-    state.pos += 1;
-    if (key === '<<') fail('合并键');
-    result[key] = await parseFlowValue(state, depth);
-    skipSpaces(state);
-    if (state.text[state.pos] === ',') {
-      state.pos += 1;
-      continue;
-    }
-    if (state.text[state.pos] === '}') {
-      state.pos += 1;
-      return result;
-    }
-    fail('流式映射分隔符异常');
+    const value = await walkNode(pair.value, depth + 1, state, build);
+    if (result) result[key] = value;
   }
+  return result;
 }
 
-async function parseFlow(text: unknown, checkpoint?: Checkpoint): Promise<unknown> {
-  const state: FlowState = { text: String(text).trim(), pos: 0, steps: 0, checkpoint };
-  const value = await parseFlowValue(state);
-  skipSpaces(state);
-  if (state.pos < state.text.length) fail('流式值后存在多余内容');
-  return value;
-}
-
-/** 找到引号外的第一个 `: `（键值分隔）。 */
-function splitKeyValue(content: string): KeyValuePair | null {
-  let quote = '';
-  for (let index = 0; index < content.length; index += 1) {
-    const char = content[index];
-    if (quote) {
-      if (quote === '"' && char === '\\') index += 1;
-      else if (char === quote) {
-        if (quote === "'" && content[index + 1] === "'") index += 1;
-        else quote = '';
-      }
-      continue;
-    }
-    if (isQuote(char)) quote = char;
-    else if (char === ':' && (index + 1 === content.length || /\s/.test(content[index + 1]))) {
-      const key = content
-        .slice(0, index)
-        .trim()
-        .replace(/^(['"])(.*)\1$/, '$2');
-      if (!key) fail('空键');
-      return { key, value: content.slice(index + 1).trim() };
-    }
-  }
-  return null;
-}
-
-function isItem(content: string): boolean {
-  return content === '-' || content.startsWith('- ');
-}
-
-function skipBlanks(lines: YamlLine[], index: number): number {
-  let next = index;
-  while (next < lines.length && !lines[next].content) next += 1;
-  return next;
-}
-
-async function assignPair(
-  result: Record<string, unknown>,
-  pair: KeyValuePair,
-  lines: YamlLine[],
-  index: number,
-  indent: number,
-  state: ValueState,
+async function walkSeq(
+  seq: YAMLSeq,
   depth: number,
-): Promise<number> {
-  if (pair.key === '<<') fail('合并键');
-  if (pair.value !== '') {
-    result[pair.key] = await parseValue(pair.value, state);
-    return index;
-  }
-  const next = skipBlanks(lines, index);
-  if (next < lines.length && lines[next].indent > indent) {
-    const parsed = await parseNode(lines, next, lines[next].indent, state, depth + 1);
-    result[pair.key] = parsed.value;
-    return parsed.next;
-  }
-  result[pair.key] = null;
-  return index;
-}
-
-async function parseMappingItem(
-  lines: YamlLine[],
-  index: number,
-  indent: number,
-  firstPair: KeyValuePair,
-  state: ValueState,
-  depth: number,
-): Promise<{ value: Record<string, unknown>; next: number }> {
-  const result: Record<string, unknown> = {};
-  assertSafeKey(firstPair.key);
-  const seen = new Set<string>([firstPair.key]);
-  const current = await assignPair(result, firstPair, lines, index, indent, state, depth);
-  return parseMappingInto(result, lines, current, indent, state, seen, depth);
-}
-
-async function parseMappingInto(
-  result: Record<string, unknown>,
-  lines: YamlLine[],
-  index: number,
-  indent: number,
-  state: ValueState,
-  seen: Set<string> = new Set<string>(),
-  depth = 0,
-): Promise<{ value: Record<string, unknown>; next: number }> {
-  let current = index;
-  while (current < lines.length) {
-    const line = lines[current];
-    if (line.indent < indent) break;
-    if (line.indent > indent) fail('缩进异常');
-    if (isItem(line.content)) fail('映射中出现数组项');
-    const pair = splitKeyValue(line.content);
-    if (!pair) fail('映射行缺少键值');
-    assertSafeKey(pair.key);
-    if (seen.has(pair.key)) fail('映射键重复');
-    seen.add(pair.key);
-    current = await assignPair(result, pair, lines, current + 1, indent, state, depth);
-  }
-  return { value: result, next: current };
-}
-
-async function parseSequence(
-  lines: YamlLine[],
-  index: number,
-  indent: number,
-  state: ValueState,
-  depth: number,
-): Promise<{ value: unknown[]; next: number }> {
+  state: ParseState,
+  build: boolean,
+): Promise<unknown[] | undefined> {
   if (depth > MAX_DEPTH) fail('嵌套过深');
+  if (!build) {
+    for (const item of seq.items) await walkNode(item, depth + 1, state, false);
+    return undefined;
+  }
   const items: unknown[] = [];
-  let current = index;
-  while (current < lines.length) {
-    const line = lines[current];
-    if (line.indent !== indent || !isItem(line.content)) break;
-    const rest = line.content.slice(1).trimStart();
-    if (!rest) {
-      current += 1;
-      const next = skipBlanks(lines, current);
-      if (next < lines.length && lines[next].indent > indent) {
-        const parsed = await parseNode(lines, next, lines[next].indent, state, depth + 1);
-        items.push(parsed.value);
-        current = parsed.next;
-      } else items.push(null);
-      continue;
-    }
-    if (rest.startsWith('{') || rest.startsWith('[')) {
-      items.push(await parseFlow(rest, state.checkpoint));
-      current += 1;
-      if (current < lines.length && lines[current].indent > indent) fail('流式项后存在嵌套内容');
-      continue;
-    }
-    const pair = splitKeyValue(rest);
-    if (!pair) fail('数组项不是映射');
-    const virtualIndent = indent + (line.content.length - rest.length);
-    const parsed = await parseMappingItem(
-      lines,
-      current + 1,
-      virtualIndent,
-      pair,
-      state,
-      depth + 1,
-    );
-    items.push(parsed.value);
-    current = parsed.next;
-  }
-  return { value: items, next: current };
+  for (const item of seq.items) items.push(await walkNode(item, depth + 1, state, true));
+  return items;
 }
 
-async function parseNode(
-  lines: YamlLine[],
-  index: number,
-  indent: number,
-  state: ValueState,
-  depth: number,
-): Promise<{ value: unknown; next: number }> {
-  if (depth > MAX_DEPTH) fail('嵌套过深');
-  await tick(state);
-  return isItem(lines[index].content)
-    ? parseSequence(lines, index, indent, state, depth)
-    : parseMappingInto({}, lines, index, indent, state, new Set<string>(), depth);
+function validateNodes(items: unknown[]): Array<Record<string, unknown>> {
+  for (const item of items) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) fail('节点不是映射');
+    const record = item as Record<string, unknown>;
+    const type = Object.hasOwn(record, 'type') ? record.type : undefined;
+    if (typeof type !== 'string' || !type.trim()) fail('节点缺少 type');
+  }
+  return items as Array<Record<string, unknown>>;
 }
 
-async function parseValue(text: unknown, state: ValueState): Promise<unknown> {
-  const trimmed = String(text).trim();
-  if (!trimmed) return null;
-  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    return parseFlow(trimmed, state.checkpoint);
+async function selectProxies(contents: unknown, state: ParseState): Promise<unknown[]> {
+  if (contents == null) fail('缺少 proxies');
+  if (!isMap(contents)) fail('顶层不是映射');
+  const root = contents;
+  let proxiesValue: unknown;
+  let found = false;
+  const seen = new Set<string>();
+  for (const pair of root.items) {
+    const wait = tick(state);
+    if (wait) await wait;
+    const key = readKey(pair.key);
+    if (seen.has(key)) fail(key === 'proxies' ? 'proxies 重复' : '映射键重复');
+    seen.add(key);
+    if (key === 'proxies') {
+      proxiesValue = pair.value;
+      found = true;
+    }
   }
-  return parseScalar(trimmed);
+  for (const pair of root.items) {
+    if (readKey(pair.key) === 'proxies') continue;
+    const wait = tick(state);
+    if (wait) await wait;
+    await walkNode(pair.value, 1, state, false);
+  }
+  if (!found) fail('缺少 proxies');
+  if (isSeq(proxiesValue) && proxiesValue.items.length > MAX_PROXIES_ENTRIES) {
+    fail('proxies 条目过多');
+  }
+  const proxies = await walkNode(proxiesValue, 1, state, true);
+  if (!Array.isArray(proxies)) fail('proxies 不是数组');
+  return validateNodes(proxies);
 }
 
 /** 读取顶层 proxies 数组；无法安全解析时抛出 NodeStatsParseError。 */
@@ -448,40 +389,11 @@ export async function parseYamlProxies(
 ): Promise<unknown[]> {
   const source = String(text ?? '');
   if (Buffer.byteLength(source, 'utf8') > MAX_YAML_INPUT_BYTES) fail('输入过大');
-  const lines = toLines(source);
-  const state: ValueState = { steps: 0, checkpoint };
-  let keyIndex = -1;
-  for (let index = 0; index < lines.length; index += 1) {
-    if (lines[index].indent !== 0) continue;
-    if (isItem(lines[index].content)) fail('顶层不是映射');
-    const pair = splitKeyValue(lines[index].content);
-    if (!pair) fail('顶层行缺少键值');
-    if (pair.key !== 'proxies') continue;
-    if (keyIndex >= 0) fail('proxies 重复');
-    keyIndex = index;
-  }
-  if (keyIndex < 0) fail('缺少 proxies');
-  const pair = splitKeyValue(lines[keyIndex].content);
-  if (!pair) fail('顶层行缺少键值');
-  let value: unknown;
-  if (pair.value !== '') {
-    value = await parseValue(pair.value, state);
-    if (!Array.isArray(value)) fail('proxies 不是数组');
-  } else {
-    const next = skipBlanks(lines, keyIndex + 1);
-    if (next >= lines.length || lines[next].indent === 0) fail('proxies 不是数组');
-    const parsed = await parseNode(lines, next, lines[next].indent, state, 0);
-    value = parsed.value;
-    if (!Array.isArray(value)) fail('proxies 不是数组');
-  }
-  return validateNodes(value);
-}
-
-function validateNodes(items: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
-  for (const item of items) {
-    if (!item || typeof item !== 'object' || Array.isArray(item)) fail('节点不是映射');
-    const type = item.type;
-    if (typeof type !== 'string' || !type.trim()) fail('节点缺少 type');
-  }
-  return items;
+  const state: ParseState = { steps: 0, checkpoint, lexemes: 0, walkNodes: 0, chars: 0 };
+  const tokens = await parseStream(source, state);
+  await checkpointNow(state);
+  await inspectCst(tokens, state);
+  const contents = await composeDocument(tokens, state);
+  await checkpointNow(state);
+  return selectProxies(contents, state);
 }

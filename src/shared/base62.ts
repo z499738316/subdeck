@@ -1,29 +1,23 @@
 import crypto from 'node:crypto';
+import { customRandom } from 'nanoid';
 
 /*
  * base62 随机串与常量时间比较（B4 共用纯工具）。
  * 主机 token（hk_）与一次性短链 id 都用 32 位 base62；两者都不落明文。
+ * 随机采样由 nanoid customRandom 承担：以 node:crypto randomBytes 为随机源，
+ * 按拒绝采样丢弃会造成取模偏置的字节，不使用非密码学随机。
  */
 
 const BASE62_ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
-const BASE62_MIN = Math.floor(256 / BASE62_ALPHABET.length) * BASE62_ALPHABET.length;
+const generateBase62 = customRandom(BASE62_ALPHABET, 1, (bytes) => crypto.randomBytes(bytes));
 
 /**
- * 拒绝采样生成 base62；结果只含字母数字。
+ * 生成 base62 随机串；结果只含字母数字，要求正整数长度。
  */
 export function randomBase62(length: number): string {
   const size = Number(length);
   if (!Number.isSafeInteger(size) || size <= 0) throw new RangeError('length 必须是正整数');
-  let out = '';
-  while (out.length < size) {
-    const bytes = crypto.randomBytes(Math.max(8, size - out.length + 8));
-    for (const byte of bytes) {
-      if (byte >= BASE62_MIN) continue;
-      out += BASE62_ALPHABET[byte % BASE62_ALPHABET.length];
-      if (out.length === size) break;
-    }
-  }
-  return out;
+  return generateBase62(size);
 }
 
 /**

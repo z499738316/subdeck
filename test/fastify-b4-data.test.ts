@@ -16,6 +16,11 @@ import { buildApp } from '../src/composition/fastify-app.js';
 import { defaultAgentAssetRoots } from '../src/composition/b4-services.js';
 import { createFixture, sha256File } from './fixtures/2.10.2/seed.ts';
 import {
+  assertLockfileDependencies,
+  assertRuntimeDependencyGovernance,
+  runtimeDependencyKeys,
+} from './helpers/runtime-deps.ts';
+import {
   closeB4,
   createB4App,
   json,
@@ -92,7 +97,7 @@ function requireRow(db: Database, sql: string, ...params: Array<string | number>
 
 function assertBaseline(db: Database) {
   const tables = tableNames(db);
-  assert.equal(tables.length, 58, tables.join(','));
+  assert.equal(tables.length, 61, tables.join(','));
   assert.ok(tables.includes('schema_migrations'));
   assert.equal(
     tables.some((name) => name.startsWith('b4_') || name.startsWith('family_')),
@@ -573,7 +578,7 @@ test('HOST_AGENT_ASSET_DIR：拒绝相对路径，绝对路径归一化后作为
   assert.deepEqual(defaultAgentAssetRoots({ env: { HOST_AGENT_ASSET_DIR: '  ' } }), []);
 });
 
-test('AC-10 边界：旧 HTTP/入口路径不存在；依赖白名单', () => {
+test('AC-10 边界：旧 HTTP/入口路径不存在；依赖治理', () => {
   // B7 只删除旧 HTTP/旧 DB；src/infra/{crypto,paths}、shared/agent-version 与
   // src/platform/migrations 按 01 §5.1 保留，不在“必须不存在”清单内。
   const removed = OLD_HTTP_PATHS.filter(
@@ -583,41 +588,15 @@ test('AC-10 边界：旧 HTTP/入口路径不存在；依赖白名单', () => {
     assert.equal(fs.existsSync(path.join(ROOT, rel)), false, `${rel} 必须不存在`);
   }
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.deepEqual(Object.keys(pkg.dependencies).sort(), [
-    '@fastify/cookie',
-    '@fastify/cors',
-    '@fastify/csrf-protection',
-    '@fastify/env',
-    '@fastify/error',
-    '@fastify/etag',
-    '@fastify/helmet',
-    '@fastify/multipart',
-    '@fastify/rate-limit',
-    '@fastify/request-context',
-    '@fastify/static',
-    'fastify',
-    'nodemailer',
-    'pino',
-    'undici',
-  ]);
+  const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'));
+  assertRuntimeDependencyGovernance(pkg, 'package.json');
+  assertLockfileDependencies(pkg, lock, 'package-lock.json');
   const listed = run('npm', ['ls', '--omit=dev', '--depth=0', '--json']);
   assert.equal(listed.status, 0, listed.stderr);
   const parsed = JSON.parse(listed.stdout);
-  assert.deepEqual(Object.keys(parsed.dependencies || {}).sort(), [
-    '@fastify/cookie',
-    '@fastify/cors',
-    '@fastify/csrf-protection',
-    '@fastify/env',
-    '@fastify/error',
-    '@fastify/etag',
-    '@fastify/helmet',
-    '@fastify/multipart',
-    '@fastify/rate-limit',
-    '@fastify/request-context',
-    '@fastify/static',
-    'fastify',
-    'nodemailer',
-    'pino',
-    'undici',
-  ]);
+  assert.deepEqual(
+    Object.keys(parsed.dependencies || {}).sort(),
+    runtimeDependencyKeys(pkg),
+    'Docker 生产依赖安装闭包必须与 package.json dependencies 一致',
+  );
 });

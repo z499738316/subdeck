@@ -55,6 +55,22 @@ function seedAggregateKeyLocation(db: Db, value: string) {
   ).run('Fixture Key', value, 'fixture-digest', NOW, NOW);
 }
 
+function seedHostPluginConfig(db: Db, value: string) {
+  db.prepare(
+    "INSERT INTO host_plugins (id, name, version, type, description, enabled, auto_update, auto_restart, config_reload, data_version, manifest_json, source_kind, installed_at, updated_at, last_status, revision) VALUES ('fixture-plugin', 'Fixture Plugin', '1.0.0', 'utility', '', 0, 0, 0, 'restart', 1, '{}', 'upload', ?, ?, 'stopped', 1)",
+  ).run(NOW, NOW);
+  db.prepare(
+    'INSERT INTO host_plugin_configs (plugin_id, config_cipher, updated_at) VALUES (?, ?, ?)',
+  ).run('fixture-plugin', value, NOW);
+}
+
+function seedServiceMonitorLocation(db: Db, column: string, value: string) {
+  db.prepare(
+    'INSERT OR IGNORE INTO service_monitors (id, name, name_key, type, target_cipher, target_summary_cipher, created_at, updated_at) VALUES (1, ?, ?, ?, ?, ?, ?, ?)',
+  ).run('Fixture Monitor', 'fixture-monitor', 'http', '', '', NOW, NOW);
+  db.prepare(`UPDATE service_monitors SET "${column}" = ? WHERE id = 1`).run(value);
+}
+
 function seedLocation(db: Db, table: string, column: string, value: string) {
   switch (`${table}.${column}`) {
     case 'resource_versions.payload_encrypted':
@@ -100,12 +116,12 @@ function seedLocation(db: Db, table: string, column: string, value: string) {
         'INSERT INTO hosts (id, name, name_key, token_cipher, token_hash, created_at, updated_at) VALUES (1, ?, ?, ?, ?, ?, ?)',
       ).run('Fixture Host', 'fixture-host', value, 'fixture-token-hash', NOW, NOW);
       break;
+    case 'host_plugin_configs.config_cipher':
+      seedHostPluginConfig(db, value);
+      break;
     case 'service_monitors.target_cipher':
     case 'service_monitors.target_summary_cipher':
-      db.prepare(
-        'INSERT OR IGNORE INTO service_monitors (id, name, name_key, type, target_cipher, target_summary_cipher, created_at, updated_at) VALUES (1, ?, ?, ?, ?, ?, ?, ?)',
-      ).run('Fixture Monitor', 'fixture-monitor', 'http', '', '', NOW, NOW);
-      db.prepare(`UPDATE service_monitors SET "${column}" = ? WHERE id = 1`).run(value);
+      seedServiceMonitorLocation(db, column, value);
       break;
     default:
       if (table === 'settings' && SETTINGS_CIPHERTEXT_KEYS.includes(column)) {
@@ -172,7 +188,7 @@ test('空库无密文：无 key 初始化成功且不生成 key', () => {
   try {
     const result = initDb({ dataDir });
     try {
-      assert.equal(result.applied.length, 10);
+      assert.equal(result.applied.length, 11);
       assert.equal(result.skipped.length, 0);
     } finally {
       result.db.close();
@@ -212,7 +228,7 @@ test('全部密文位置 + 正确 key：初始化成功（baseline 幂等跳过�
     const result = initDb({ dataDir });
     try {
       assert.equal(result.applied.length, 0);
-      assert.equal(result.skipped.length, 10);
+      assert.equal(result.skipped.length, 11);
     } finally {
       result.db.close();
     }

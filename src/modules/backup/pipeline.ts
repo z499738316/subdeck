@@ -5,10 +5,13 @@
  */
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { createBackup } from '../../platform/backup.js';
+import { Readable, Writable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { createGzip } from 'node:zlib';
+import { createBackup, resolvePluginBackupLimits } from '../../platform/backup.js';
 import type { BackupWarning } from '../../platform/backup.js';
-import { createTarGz } from './tar.js';
-import type { TarEntryInput } from './tar.js';
+import { TarArchiveError, tarHeaderFor } from './tar.js';
+import type { PluginBackupLimits } from './plugin-entries.js';
 import { encryptFile, BackupCryptoError } from './encryption.js';
 import { defaultFsOps } from './fs-ops.js';
 import type { FsOps } from './fs-ops.js';
@@ -32,6 +35,7 @@ export type RunLocalBackupInput = {
   appVersion?: string;
   nowMs?: number;
   fsOps?: FsOps;
+  pluginBackupLimits?: Partial<PluginBackupLimits>;
   signal?: AbortSignal;
 };
 type WorkState = { workDir: string; bundleDir: string; tarPath: string; outputPath: string };
@@ -53,21 +57,6 @@ function writeFully(fsOps: FsOps, fd: number, buffer: Buffer): void {
   let offset = 0;
   while (offset < buffer.length) {
     offset += fsOps.writeSync(fd, buffer, offset, buffer.length - offset, null);
-  }
-}
-
-function writeFileExclusive(fsOps: FsOps, target: string, data: Buffer): void {
-  const fd = fsOps.openSync(target, 'wx', 0o600);
-  try {
-    writeFully(fsOps, fd, data);
-    fsOps.fsyncSync(fd);
-  } finally {
-    fsOps.closeSync(fd);
-  }
-  try {
-    fsOps.chmodSync(target, 0o600);
-  } catch {
-    /* ignore */
   }
 }
 
@@ -101,6 +90,9 @@ export function categorizeBackupError(err: unknown): ErrorCategory {
   if (code === 'BACKUP_PATH_INVALID' || code === 'BACKUP_TARGET_EXISTS') {
     return { stage: 'local', category: 'permission' };
   }
+  if (code === 'BACKUP_SOURCE_LIMIT_EXCEEDED') {
+    return { stage: 'local', category: 'limit' };
+  }
   if (code === 'BACKUP_SOURCE_INVALID' || code === 'BACKUP_SNAPSHOT_FAILED') {
     return { stage: 'local', category: code === 'BACKUP_SNAPSHOT_FAILED' ? 'snapshot' : 'busy' };
   }
@@ -128,23 +120,132 @@ export function buildFinalName({
   return `subdeck-backup-${utcStamp(nowMs)}-${suffix}.tar.gz${encrypted ? '.enc' : ''}`;
 }
 
-function readBundleEntries(fsOps: FsOps, bundleDir: string): TarEntryInput[] {
+interface ArchiveFileEntry {
+  name: string;
+  path: string;
+  size: number;
+}
+
+function appendPluginEntries(fsOps: FsOps, bundleDir: string, entries: ArchiveFileEntry[]): void {
+  for (const rootName of ['plugins', 'plugins-data']) {
+    const root = path.join(bundleDir, rootName);
+    let stat: ReturnType<FsOps['lstatSync']>;
+    try {
+      stat = fsOps.lstatSync(root);
+    } catch {
+      continue;
+    }
+    if (stat.isSymbolicLink() || !stat.isDirectory()) {
+      throw new BackupRunError('local', 'snapshot', '备份插件目录不安全');
+    }
+    const stack = [root];
+    while (stack.length) {
+      const current = stack.pop() as string;
+      for (const item of fsOps.readdirSync(current, { withFileTypes: true })) {
+        const name = typeof item === 'string' ? item : item.name;
+        const full = path.join(current, name);
+        const rel = path.relative(bundleDir, full).split(path.sep).join('/');
+        const itemStat = fsOps.lstatSync(full);
+        if (itemStat.isSymbolicLink()) continue;
+        if (itemStat.isDirectory()) stack.push(full);
+        else if (itemStat.isFile()) entries.push({ name: rel, path: full, size: itemStat.size });
+      }
+    }
+  }
+}
+
+function readBundleEntries(fsOps: FsOps, bundleDir: string): ArchiveFileEntry[] {
   const names = ['subdeck.db', 'secret.key', 'manifest.json', 'SHA256SUMS'];
-  const entries: TarEntryInput[] = [];
+  const entries: ArchiveFileEntry[] = [];
   for (const name of names) {
     const target = path.join(bundleDir, name);
     try {
       const stat = fsOps.lstatSync(target);
       if (stat.isSymbolicLink() || !stat.isFile()) continue;
-      entries.push({ name, data: fsOps.readFileSync(target) });
+      entries.push({ name, path: target, size: stat.size });
     } catch {
       continue;
     }
   }
+  appendPluginEntries(fsOps, bundleDir, entries);
   if (!entries.some((entry) => entry.name === 'subdeck.db')) {
     throw new BackupRunError('local', 'snapshot', '备份快照缺少数据库');
   }
   return entries;
+}
+
+function validateArchiveEntries(entries: ArchiveFileEntry[], maxEntries: number): void {
+  if (entries.length > maxEntries) throw new BackupRunError('local', 'snapshot', '备份条目过多');
+  const seen = new Set<string>();
+  for (const entry of entries) {
+    if (seen.has(entry.name)) throw new BackupRunError('local', 'snapshot', '备份条目重复');
+    seen.add(entry.name);
+  }
+}
+
+async function* tarChunks(fsOps: FsOps, entries: ArchiveFileEntry[]): AsyncGenerator<Buffer> {
+  const mtime = Math.floor(Date.now() / 1000);
+  for (const entry of entries) {
+    yield tarHeaderFor(entry.name, entry.size, 0o600, mtime, true);
+    const fd = fsOps.openSync(entry.path, 'r');
+    try {
+      const buffer = Buffer.alloc(64 * 1024);
+      let offset = 0;
+      while (offset < entry.size) {
+        const read = fsOps.readSync(
+          fd,
+          buffer,
+          0,
+          Math.min(buffer.length, entry.size - offset),
+          offset,
+        );
+        if (read <= 0) break;
+        offset += read;
+        yield Buffer.from(buffer.subarray(0, read));
+      }
+    } finally {
+      fsOps.closeSync(fd);
+    }
+    const padding = (512 - (entry.size % 512)) % 512;
+    if (padding) yield Buffer.alloc(padding);
+  }
+  yield Buffer.alloc(1024);
+}
+
+async function writeTarGzStreaming(
+  fsOps: FsOps,
+  tarPath: string,
+  entries: ArchiveFileEntry[],
+  maxEntries: number,
+): Promise<void> {
+  validateArchiveEntries(entries, maxEntries);
+  const fd = fsOps.openSync(tarPath, 'wx', 0o600);
+  const sink = new Writable({
+    write(chunk: Buffer | string, _encoding, callback) {
+      try {
+        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        writeFully(fsOps, fd, buffer);
+        callback();
+      } catch (err) {
+        callback(err as Error);
+      }
+    },
+  });
+  try {
+    await pipeline(Readable.from(tarChunks(fsOps, entries)), createGzip({ level: 6 }), sink);
+    fsOps.fsyncSync(fd);
+  } finally {
+    try {
+      fsOps.closeSync(fd);
+    } catch {
+      /* ignore close error */
+    }
+  }
+  try {
+    fsOps.chmodSync(tarPath, 0o600);
+  } catch {
+    /* 权限加固失败不改变可用性 */
+  }
 }
 
 function syncDirectory(fsOps: FsOps, dir: string): void {
@@ -194,23 +295,31 @@ function createWorkDir(localDir: string, fsOps: FsOps): string {
   return workDir;
 }
 
-function createArchive({
+async function createArchive({
   dataDir,
   dbPath,
   appVersion,
   workDir,
   fsOps,
+  pluginBackupLimits,
 }: {
   dataDir: string;
   dbPath?: string;
   appVersion: string;
   workDir: string;
   fsOps: FsOps;
-}): { tarPath: string; info: { warnings?: BackupWarning[] }; bundleDir: string } {
+  pluginBackupLimits?: Partial<PluginBackupLimits>;
+}): Promise<{ tarPath: string; info: { warnings?: BackupWarning[] }; bundleDir: string }> {
   const bundleDir = path.join(workDir, 'bundle');
   let info: ReturnType<typeof createBackup>;
   try {
-    info = createBackup({ dataDir, backupDir: bundleDir, dbPath, appVersion });
+    info = createBackup({
+      dataDir,
+      backupDir: bundleDir,
+      dbPath,
+      appVersion,
+      ...(pluginBackupLimits ? { pluginBackupLimits } : {}),
+    });
   } catch (err) {
     const mapped = categorizeBackupError(err);
     throw new BackupRunError(mapped.stage, mapped.category, '本地备份失败');
@@ -220,12 +329,28 @@ function createArchive({
     workDir,
     `${TEMP_PREFIX}archive-${crypto.randomBytes(4).toString('hex')}.tar.gz`,
   );
+  const limits = resolvePluginBackupLimits(pluginBackupLimits);
   try {
-    writeFileExclusive(fsOps, tarPath, createTarGz(entries));
+    await writeTarGzStreaming(fsOps, tarPath, entries, 4 + limits.maxFiles);
   } catch (err) {
+    if (err instanceof BackupRunError) throw err;
+    if (err instanceof TarArchiveError) {
+      throw new BackupRunError('local', 'snapshot', '备份条目路径或格式不受支持');
+    }
     throw new BackupRunError('local', fsCategory(err) || 'unknown', '写入临时备份包失败');
   }
   return { tarPath, info, bundleDir };
+}
+
+function runArchive(
+  dataDir: string,
+  dbPath: string | undefined,
+  appVersion: string,
+  workDir: string,
+  fsOps: FsOps,
+  pluginBackupLimits?: Partial<PluginBackupLimits>,
+) {
+  return createArchive({ dataDir, dbPath, appVersion, workDir, fsOps, pluginBackupLimits });
 }
 
 async function encryptArchive({
@@ -302,6 +427,20 @@ function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw new BackupRunError('local', 'interrupted', '备份已中断');
 }
 
+async function encryptLocalArchive(
+  ws: WorkState,
+  tarPath: string,
+  passphrase: string | null,
+  fsOps: FsOps,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (!passphrase) throw new BackupRunError('encrypt', 'passphrase_missing', '加密口令未配置');
+  ws.outputPath = await encryptArchive({ tarPath, workDir: ws.workDir, passphrase, fsOps });
+  ws.tarPath = '';
+  throwIfAborted(signal);
+  return ws.outputPath;
+}
+
 /**
  * 生成一份本地备份包。
  */
@@ -314,6 +453,7 @@ export async function runLocalBackup({
   appVersion = '',
   nowMs = Date.now(),
   fsOps = defaultFsOps,
+  pluginBackupLimits,
   signal,
 }: RunLocalBackupInput): Promise<LocalBackupResult> {
   const ws: WorkState = { workDir: '', bundleDir: '', tarPath: '', outputPath: '' };
@@ -321,22 +461,20 @@ export async function runLocalBackup({
     throwIfAborted(signal);
     ws.workDir = createWorkDir(localDir, fsOps);
     throwIfAborted(signal);
-    const archive = createArchive({ dataDir, dbPath, appVersion, workDir: ws.workDir, fsOps });
+    const archive = await runArchive(
+      dataDir,
+      dbPath,
+      appVersion,
+      ws.workDir,
+      fsOps,
+      pluginBackupLimits,
+    );
     ws.bundleDir = archive.bundleDir;
     ws.tarPath = archive.tarPath;
     let finalTemp = archive.tarPath;
     throwIfAborted(signal);
     if (encryptionEnabled) {
-      if (!passphrase) throw new BackupRunError('encrypt', 'passphrase_missing', '加密口令未配置');
-      ws.outputPath = await encryptArchive({
-        tarPath: archive.tarPath,
-        workDir: ws.workDir,
-        passphrase,
-        fsOps,
-      });
-      ws.tarPath = '';
-      finalTemp = ws.outputPath;
-      throwIfAborted(signal);
+      finalTemp = await encryptLocalArchive(ws, archive.tarPath, passphrase, fsOps, signal);
     }
     const { finalPath, filename } = publishArchive({
       finalTemp,

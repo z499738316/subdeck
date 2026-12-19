@@ -6,9 +6,11 @@
 import { redactPatTokens } from './pat-redact.js';
 
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g; // eslint-disable-line no-control-regex -- 有意剥离 C0/DEL，防日志伪造
-const SIGNED_VIDEO_PATTERN =
-  /\/v1\/videos\/sdv1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{22}(?=\/content(?:\/|$)|$)/g;
-const SIGNED_VIDEO_ID_PATTERN = /sdv1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{22}/g;
+// DEP-P2 #6/F3：视频 token 为 jose compact JWS（HS256），三段 base64url，
+// header 段固定以 `eyJ`（base64url of `{"`）开头；与签发格式同步，旧 `sdv1.` 形状不再出现。
+const JWS_TOKEN_SHAPE = `eyJ[A-Za-z0-9_-]*\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+`;
+const SIGNED_VIDEO_PATTERN = new RegExp(`/v1/videos/${JWS_TOKEN_SHAPE}(?=/content(?:/|$)|$)`, 'g');
+const SIGNED_VIDEO_ID_PATTERN = new RegExp(JWS_TOKEN_SHAPE, 'g');
 
 interface SanitizePathOptions {
   maxLength?: number;

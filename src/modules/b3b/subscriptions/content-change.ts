@@ -3,11 +3,26 @@
  * 清空引用该订阅的 substore 聚合（含隐藏链接聚合）内容快照；失败逐聚合吞错告警。
  */
 import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
-import { moduleLogger, errText } from '../../../infra/logger.js';
+import { moduleLogger } from '../../../infra/logger.js';
 import { normalizeSubscriptionNames } from '../subscription-id.js';
 
 export interface ClearContentCachesOptions {
   includeHidden?: boolean;
+}
+
+/** 清理失败日志只记录固定错误码/名称，不输出底层消息（可能含正文/URL/触发器文本）。 */
+export function clearFailureSummary(err: unknown): string {
+  const record = err as { code?: unknown; name?: unknown } | null | undefined;
+  const code =
+    typeof record?.code === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(record.code)
+      ? record.code
+      : '';
+  if (code) return code;
+  const name =
+    typeof record?.name === 'string' && /^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(record.name)
+      ? record.name
+      : '';
+  return name || 'error';
 }
 
 interface AggregateConfigRow extends SqlRow {
@@ -112,10 +127,10 @@ export function clearReferencedContentCacheRows(
       );
       cleared += 1;
     } catch (err) {
-      // 单聚合失败不回滚调用方；只记录聚合 id 与错误摘要，不写快照/签名。
+      // 单聚合失败不回滚调用方；只记录聚合 id 与固定错误摘要，不写快照/签名/原始消息。
       moduleLogger('subscriptions').warn('清空引用聚合内容快照失败', {
         aggregateId: Number(aggregateId),
-        error: errText(err as { message?: unknown } | null | undefined),
+        error: clearFailureSummary(err),
       });
     }
   }
@@ -229,7 +244,7 @@ export function cleanProfileReferences(
     } catch (err) {
       moduleLogger('subscriptions').warn('清理整包配置订阅引用失败', {
         aggregateId: Number(row.id),
-        error: errText(err as { message?: unknown } | null | undefined),
+        error: clearFailureSummary(err),
       });
     }
   }

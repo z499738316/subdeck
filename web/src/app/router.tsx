@@ -14,6 +14,8 @@ import {
   ResourcesPage,
   MonitorPage,
   SettingsPage,
+  PluginsPage,
+  PluginPage,
   SubscriptionEditorPage,
 } from './router-pages';
 
@@ -55,6 +57,8 @@ export const router = createHashRouter([
       { path: 'logs', element: page(<LogsPage />) },
       { path: 'stats', element: page(<LogsPage />) },
       { path: 'settings', element: page(<SettingsPage />) },
+      { path: 'plugins', element: page(<PluginsPage />) },
+      { path: 'plugins/:pluginId', element: page(<PluginPage />) },
     ],
   },
   {

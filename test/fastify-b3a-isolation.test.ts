@@ -545,7 +545,7 @@ function assertScannedHttpFamilies(scanned: string[]): void {
     .readdirSync(path.join(ROOT, 'src/http/fastify/contracts'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(contractsTs.length, 50, 'contracts 必须恰为 50 个 .ts（批次 7b 收口）');
+  assert.equal(contractsTs.length, 55, 'contracts 必须恰为 55 个 .ts（含 L2 5 个）');
   for (const name of contractsTs) {
     const rel = `src/http/fastify/contracts/${name}`;
     assert.ok(scanned.includes(rel), `${rel} 必须进入 3.0 隔离扫描集合（.ts walker 不得漏扫）`);
@@ -554,7 +554,7 @@ function assertScannedHttpFamilies(scanned: string[]): void {
     .readdirSync(path.join(ROOT, 'src/http/fastify/routes'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(routesTs.length, 42, 'routes 必须恰为 42 个 .ts（批次 7d 收口）');
+  assert.equal(routesTs.length, 46, 'routes 必须恰为 46 个 .ts（含 L2 4 个）');
   for (const name of routesTs) {
     const rel = `src/http/fastify/routes/${name}`;
     assert.ok(scanned.includes(rel), `${rel} 必须进入 3.0 隔离扫描集合（.ts walker 不得漏扫）`);

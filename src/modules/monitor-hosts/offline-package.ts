@@ -5,6 +5,11 @@ import { Readable } from 'node:stream';
 import zlib from 'node:zlib';
 import type { Gzip } from 'node:zlib';
 import { HttpError } from '../../infra/errors.js';
+import {
+  TAR_BLOCK,
+  buildTarHeader as buildUstarHeader,
+  tarPadding,
+} from '../../shared/tar-ustar.js';
 
 /*
  * 离线安装包生成（2.8.1）：`subdeck-agent-<主机名>-<版本>.tar.gz`。
@@ -16,7 +21,6 @@ import { HttpError } from '../../infra/errors.js';
  * - 不落任何含 token 的临时文件；产物缺失返回 503。
  */
 
-const BLOCK = 512;
 const ENTRY_MODE: Readonly<Record<string, number>> = {
   'install.sh': 0o755,
   'linux-amd64': 0o755,
@@ -53,16 +57,7 @@ interface BinaryEntry {
   sha256: string;
 }
 
-function writeOctal(buffer: Buffer, offset: number, length: number, value: number): void {
-  const text = Math.floor(value)
-    .toString(8)
-    .padStart(length - 1, '0')
-    .slice(-(length - 1));
-  buffer.write(text, offset, length - 1, 'ascii');
-  buffer[offset + length - 1] = 0;
-}
-
-/** ustar 头：name ≤100 字节；mtime/uid/gid 固定 0，保证同输入同包。 */
+/** ustar 头（统一封装）：name ≤100 字节；mtime/uid/gid 固定 0，保证同输入同包。 */
 export function buildTarHeader({
   name,
   size,
@@ -72,21 +67,7 @@ export function buildTarHeader({
   size: number;
   mode: number;
 }): Buffer {
-  const header = Buffer.alloc(BLOCK, 0);
-  header.write(name, 0, 100, 'utf8');
-  writeOctal(header, 100, 8, mode);
-  writeOctal(header, 108, 8, 0);
-  writeOctal(header, 116, 8, 0);
-  writeOctal(header, 124, 12, size);
-  writeOctal(header, 136, 12, 0);
-  header.fill(0x20, 148, 156);
-  header[156] = 0x30;
-  header.write('ustar\0', 257, 6, 'ascii');
-  header.write('00', 263, 2, 'ascii');
-  let checksum = 0;
-  for (const byte of header) checksum += byte;
-  header.write(`${checksum.toString(8).padStart(6, '0')}\0 `, 148, 8, 'ascii');
-  return header;
+  return buildUstarHeader({ name, size, mode, mtime: 0 });
 }
 
 export function sha256File(filePath: string): Promise<string> {
@@ -156,10 +137,10 @@ async function* tarBlocks(entries: Iterable<OfflinePackageEntry>): AsyncGenerato
       const fileEntry = entry as FileEntry;
       for await (const chunk of fs.createReadStream(fileEntry.path)) yield chunk;
     }
-    const remainder = entry.size % BLOCK;
-    if (remainder) yield Buffer.alloc(BLOCK - remainder);
+    const padding = tarPadding(entry.size);
+    if (padding) yield Buffer.alloc(padding);
   }
-  yield Buffer.alloc(BLOCK * 2);
+  yield Buffer.alloc(TAR_BLOCK * 2);
 }
 
 /** gzip 输出流；调用方负责 pipe 到响应并处理错误/断开。 */

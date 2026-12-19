@@ -403,7 +403,8 @@ test('AC-03：清空失败容错与部分成功——吞错告警、不阻断删
     assert.ok(await waitForLog('清空引用聚合内容快照失败'), 'warn 日志存在');
     const logText = getInstance().getLog();
     assert.ok(new RegExp(`"aggregateId":${a1.id}\\b`).test(logText), 'warn 日志含失败聚合 id');
-    assert.ok(logText.includes(INJECTED_ERROR), 'warn 日志含错误摘要');
+    assert.ok(logText.includes('"error":"ERR_SQLITE_ERROR"'), 'warn 日志只含固定错误摘要');
+    assert.ok(!logText.includes(INJECTED_ERROR), 'warn 日志不含触发器原始错误文本');
     assert.ok(!logText.includes('scf-del-c0'), '日志不含快照内容');
     assert.ok(!logText.includes('signature'), '日志不含签名');
 

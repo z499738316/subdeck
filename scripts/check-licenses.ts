@@ -34,23 +34,6 @@ const PKG = path.join(CHECK_ROOT, 'package.json');
 const LICENSES_DIR = path.join(CHECK_ROOT, 'licenses');
 const WEB_SRC = path.join(CHECK_ROOT, 'web', 'src');
 
-const REQUIRED_PROD_DEPS = [
-  'fastify',
-  '@fastify/cookie',
-  '@fastify/cors',
-  '@fastify/csrf-protection',
-  '@fastify/env',
-  '@fastify/error',
-  '@fastify/etag',
-  '@fastify/helmet',
-  '@fastify/multipart',
-  '@fastify/rate-limit',
-  '@fastify/request-context',
-  '@fastify/static',
-  'nodemailer',
-  'pino',
-  'undici',
-];
 const LICENSE_FILE_BY_ID = new Map([
   ['MIT', 'MIT.txt'],
   ['MIT-0', 'MIT-0.txt'],
@@ -290,9 +273,8 @@ function check(): number {
     errors.push('构建期依赖小节缺少“不随 bundle 分发”说明');
 
   const pkg: PackageJsonFile = readJson(PKG);
-  const prodDeps = Object.keys(pkg.dependencies || {}).sort();
-  if (JSON.stringify(prodDeps) !== JSON.stringify([...REQUIRED_PROD_DEPS].sort()))
-    errors.push(`运行时依赖必须仅 ${REQUIRED_PROD_DEPS.join(' + ')}，实际 ${prodDeps.join(', ')}`);
+  const prodDeps = Object.keys(pkg.dependencies || {});
+  if (prodDeps.length === 0) errors.push('运行时依赖缺失：package.json dependencies 为空');
 
   if (errors.length) {
     for (const message of errors) console.error(`E LICENSE ${message}`);

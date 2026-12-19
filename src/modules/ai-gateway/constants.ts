@@ -104,11 +104,13 @@ const VOLC_V1_SUCCESS_CODE = 3000;
 const TTS_CONTROL_RE = new RegExp(
   `[${String.fromCharCode(0)}-${String.fromCharCode(31)}${String.fromCharCode(127)}]`,
 );
-const VIDEO_ID_PREFIX = 'sdv1';
 const VIDEO_ID_SIGNING_LABEL = 'subdeck:video-id:v1';
-const VIDEO_ID_SIGNATURE_BYTES = 16;
 const VIDEO_ID_MAX_PAYLOAD_BYTES = 4096;
 const VIDEO_ID_MAX_UPSTREAM_LENGTH = 512;
+/** jose compact JWS 总长上限：header(20) + payload(≤4096) + signature(43) + 2 分隔符，再留余量。 */
+const VIDEO_ID_MAX_TOKEN_LENGTH = VIDEO_ID_MAX_PAYLOAD_BYTES + 256;
+/** 视频内容链接有效期（秒）：签发后 24 小时过期（DEP-P2 F2 用户新行为）。 */
+const VIDEO_ID_TTL_SECONDS = 86_400;
 
 /** 公开网关响应统一 CORS 头（与 server.js 旧常量值逐字一致）。 */
 const AI_CORS_HEADERS = {
@@ -141,10 +143,10 @@ export {
   TTS_V3_RESOURCE_2,
   UPSTREAM_TIMEOUT_MS,
   VIDEO_ID_MAX_PAYLOAD_BYTES,
+  VIDEO_ID_MAX_TOKEN_LENGTH,
   VIDEO_ID_MAX_UPSTREAM_LENGTH,
-  VIDEO_ID_PREFIX,
-  VIDEO_ID_SIGNATURE_BYTES,
   VIDEO_ID_SIGNING_LABEL,
+  VIDEO_ID_TTL_SECONDS,
   VIDEO_QUERY_TIMEOUT_MS,
   VOLC_TTS_SUCCESS_CODE,
   VOLC_V1_SUCCESS_CODE,

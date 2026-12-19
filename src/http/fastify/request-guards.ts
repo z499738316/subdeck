@@ -110,6 +110,10 @@ export function registerRequestGuards(
     if (!hasRequestBody(request.raw)) return;
     const base = contentTypeBase(request.raw.headers?.['content-type']);
     if (base && allowed.has(base)) return;
+    const config = request.routeOptions?.config as
+      { multipart?: unknown; pluginApi?: unknown } | undefined;
+    if (config?.multipart === true && base === 'multipart/form-data') return;
+    if (config?.pluginApi === true && base === 'text/plain') return;
     sendApiError(reply, request, { status: 415, code: 'unsupported_media_type' });
     return reply;
   });

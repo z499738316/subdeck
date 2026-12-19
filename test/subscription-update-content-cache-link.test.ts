@@ -450,7 +450,8 @@ test('AC-13：单聚合清空失败不阻断更新，其他聚合照常清空且
     await waitForLog('清空引用聚合内容快照失败');
     const logText = getInstance().getLog();
     assert.ok(new RegExp(`"aggregateId":${world.a1.id}\\b`).test(logText), '日志含失败聚合 id');
-    assert.ok(logText.includes(INJECTED_ERROR), '日志含错误摘要');
+    assert.ok(logText.includes('"error":"ERR_SQLITE_ERROR"'), '日志只含固定错误摘要');
+    assert.ok(!logText.includes(INJECTED_ERROR), '日志不含触发器原始错误文本');
     assert.ok(!logText.includes('upstream.example'), '日志不含上游地址');
     assertSanitized(logText, '告警日志');
     assertUpdateAudit(world.s, 'clearfail');

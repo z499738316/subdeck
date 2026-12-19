@@ -3,11 +3,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import {
+  assertLockfileDependencies,
+  assertRuntimeDependencyGovernance,
+} from './helpers/runtime-deps.ts';
 
 /*
  * B2-AC-08 / B3a-AC-09 / B7：边界不变量。
  * B7 起旧 HTTP/旧 DB 已删除：断言文件不存在、server.ts 只有 Fastify 默认入口、
- * 业务代码不 import 平台层、auth_sessions 仅允许会话存储模块读写、依赖白名单不变。
+ * 业务代码不 import 平台层、auth_sessions 仅允许会话存储模块读写、依赖治理不变。
  */
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // B7：旧 HTTP/旧 DB 路径必须全部不存在（删除项，不得回流）。
@@ -73,6 +77,7 @@ const MIGRATED_INFRA_COMPOSITION_ENTRY_TS = [
   'src/composition/b5b-services.ts',
   'src/composition/fastify-app.ts',
   'src/composition/runtime-services.ts',
+  'src/composition/plugin-host-notify.ts',
   'src/entry/fastify-entry.ts',
 ];
 
@@ -708,8 +713,8 @@ test('业务代码不 import/引用平台层、schema_migrations；auth_sessions
   }
   assert.equal(
     scanned.filter((rel) => MIGRATED_INFRA_COMPOSITION_ENTRY_TS.includes(rel)).length,
-    20,
-    '批次 7f 的 20 个 infra/composition/entry .ts 必须全部被扫描',
+    21,
+    '批次 7f 的 21 个 infra/composition/entry .ts 必须全部被扫描',
   );
   for (const rel of scanned) {
     const file = path.join(REPO_ROOT, rel);
@@ -734,23 +739,9 @@ test('web 前端不引用服务端平台层；B2 不新增源码依赖', () => {
     assert.equal(text.includes('schema_migrations'), false, `${file} 引用了 schema_migrations`);
   }
   const pkg = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8'));
-  assert.deepEqual(Object.keys(pkg.dependencies || {}).sort(), [
-    '@fastify/cookie',
-    '@fastify/cors',
-    '@fastify/csrf-protection',
-    '@fastify/env',
-    '@fastify/error',
-    '@fastify/etag',
-    '@fastify/helmet',
-    '@fastify/multipart',
-    '@fastify/rate-limit',
-    '@fastify/request-context',
-    '@fastify/static',
-    'fastify',
-    'nodemailer',
-    'pino',
-    'undici',
-  ]);
+  const lock = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package-lock.json'), 'utf8'));
+  assertRuntimeDependencyGovernance(pkg, 'package.json');
+  assertLockfileDependencies(pkg, lock, 'package-lock.json');
   assert.match(pkg.version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
 });
 
@@ -782,7 +773,7 @@ function assertHttpFamiliesScanned(scanned: string[]) {
     .readdirSync(path.join(REPO_ROOT, 'src/http/fastify/contracts'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(contractsTs.length, 50, 'contracts 必须恰为 50 个 .ts（批次 7b 收口）');
+  assert.equal(contractsTs.length, 55, 'contracts 必须恰为 55 个 .ts（含 L2 5 个）');
   for (const name of contractsTs) {
     const rel = `src/http/fastify/contracts/${name}`;
     assert.ok(scanned.includes(rel), `${rel} 必须进入 B2 边界扫描集合（.ts walker 不得漏扫）`);
@@ -791,7 +782,7 @@ function assertHttpFamiliesScanned(scanned: string[]) {
     .readdirSync(path.join(REPO_ROOT, 'src/http/fastify/routes'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(routesTs.length, 42, 'routes 必须恰为 42 个 .ts（批次 7d 收口）');
+  assert.equal(routesTs.length, 46, 'routes 必须恰为 46 个 .ts（含 L2 4 个）');
   for (const name of routesTs) {
     const rel = `src/http/fastify/routes/${name}`;
     assert.ok(scanned.includes(rel), `${rel} 必须进入 B2 边界扫描集合（.ts walker 不得漏扫）`);

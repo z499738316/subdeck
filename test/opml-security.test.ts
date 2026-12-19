@@ -109,12 +109,15 @@ test('OPML 原型污染防护：__proto__/constructor 字段不污染原型，�
   assert.ok(xml.includes('text="feed"'));
 });
 
-test('OPML 静态边界：服务端模块不做 XML 解析、不访问网络/文件系统', () => {
+test('OPML 静态边界：仅用 XMLBuilder 输出，禁止任何 XML 解析入口与网络/文件访问', () => {
   const source = fs.readFileSync(path.join(ROOT, 'src/shared/opml.ts'), 'utf8');
   for (const needle of [
     'DOMParser',
-    'fast-xml-parser',
     'XMLParser',
+    'XMLValidator',
+    'parseFromString',
+    'parseXml',
+    'decodeXml',
     "from 'node:fs'",
     "from 'node:http'",
     "from 'node:https'",
@@ -125,5 +128,13 @@ test('OPML 静态边界：服务端模块不做 XML 解析、不访问网络/文
   ]) {
     assert.equal(source.includes(needle), false, `opml.ts 不得包含 ${needle}`);
   }
+  assert.match(
+    source,
+    /import\s*\{\s*XMLBuilder\s*\}\s*from\s*'fast-xml-parser'/,
+    'opml.ts 只能从 fast-xml-parser 引入 XMLBuilder',
+  );
+  assert.equal((source.match(/from\s*'fast-xml-parser'/g) || []).length, 1);
+  assert.match(source, /new\s+XMLBuilder\(/);
+  assert.match(source, /\.build\(/);
   assert.match(source, /JSON\.parse\(/);
 });

@@ -39,27 +39,27 @@ function assertMigratedGroups(names: string[], migrated: string[]): void {
     names.filter((name) => name.startsWith(prefix) && name.endsWith('.test.ts'));
   if (!PUBLIC_TREE) {
     const migratedGroups: Array<[string, number]> = [
-      ['c', 8],
+      ['c', 9],
       ['d', 9],
       ['e', 3],
       ['f', 133],
-      ['g', 2],
+      ['g', 3],
       ['h', 2],
       ['l', 10],
-      ['m', 30],
-      ['n', 14],
-      ['o', 7],
-      ['p', 34],
+      ['m', 33],
+      ['n', 15],
+      ['o', 9],
+      ['p', 73],
       ['r', 12],
-      ['s', 29],
-      ['t', 8],
+      ['s', 31],
+      ['t', 9],
       ['u', 2],
-      ['v', 12],
+      ['v', 13],
       ['w', 11],
     ];
     for (const [prefix, count] of migratedGroups)
       assert.equal(migratedByPrefix(prefix).length, count, `批次 8h ${prefix}* ${count}`);
-    assert.equal(migrated.length, 423, '新增后 .test.ts 总数');
+    assert.equal(migrated.length, 481, '新增后 .test.ts 总数');
   }
   const dual = names.filter(
     (name) => name.endsWith('.test.ts') && names.includes(name.replace(/\.ts$/, '.js')),
@@ -176,10 +176,44 @@ test('npm test 构建前置：runner 先 build:backend，构建失败不启动�
   assert.ok(fs.existsSync(path.join(testDir, 'ai-assistant-mcp-doc.test.ts')));
   // 批次 8b：33 个 `test/b*.test.ts`（含 b3c/b4/b6a/b7/backend/background/backup）全部存在。
   const migratedB = names.filter((name) => /^b/.test(name) && name.endsWith('.test.ts'));
-  assert.equal(migratedB.length, 43, '批次 8b、B 批 2/3、C2 与 W2 新增应有 42 个 b* .test.ts');
+  assert.equal(
+    migratedB.length,
+    45,
+    '批次 8b、B 批 2/3、C2、W2 与 DEP-P1 新增应有 45 个 b* .test.ts',
+  );
   // 批次 8c–8h：c/d/e/f/g/h/l/m/n/o/p/r/s/t/u/v/w 全部存在（8i 另迁 helpers/fixtures）。
   assertMigratedGroups(names, migrated);
 });
+
+function assertStaticGovernanceSqlReads(files: string[]): void {
+  const runtimeReads = [];
+  for (const file of files) {
+    const rel = path.relative(ROOT, file).split(path.sep).join('/');
+    if (
+      rel === 'test/helpers/dist-loader.ts' ||
+      rel === 'test/helpers/dist-register.ts' ||
+      rel === 'test/dist-test-path-contract.test.ts'
+    ) {
+      continue;
+    }
+    const source = fs.readFileSync(file, 'utf8');
+    if (/(?<!dist\/)src\/platform\/migrations\/sql(?![-_a-zA-Z])/.test(source)) {
+      runtimeReads.push(rel);
+    }
+  }
+  const staticGovernance = new Set([
+    'test/backend-dist-entry.test.ts',
+    'test/backup-automation-security.test.ts',
+    'test/fastify-b2-boundary.test.ts',
+    'test/vm-docs-contract.test.ts',
+    'test/plugin-host-subscriptions-contract.test.ts',
+  ]);
+  assert.deepEqual(
+    runtimeReads.filter((rel) => !staticGovernance.has(rel)),
+    [],
+    '运行期 SQL 读取必须走 dist；静态治理读取需登记',
+  );
+}
 
 test('子进程与运行期读取：测试不 spawn 源码 server/DB CLI，迁移 SQL 读 dist', () => {
   const files = walk(path.join(ROOT, 'test'));
@@ -205,41 +239,16 @@ test('子进程与运行期读取：测试不 spawn 源码 server/DB CLI，迁�
     });
   }
   assert.deepEqual(offenders, [], offenders.join('\n'));
-  if (!PUBLIC_TREE) assert.equal(files.filter((f) => f.endsWith('.ts')).length, 473);
+  if (!PUBLIC_TREE) assert.equal(files.filter((f) => f.endsWith('.ts')).length, 538);
   assert.deepEqual(
     files.filter((file) => /\.(js|mjs)$/.test(file)),
     [],
     'test/** 不得残留 .js/.mjs',
   );
-  assert.equal(files.filter((file) => /[/\\]helpers[/\\][^/\\]+\.ts$/.test(file)).length, 45);
+  assert.equal(files.filter((file) => /[/\\]helpers[/\\][^/\\]+\.ts$/.test(file)).length, 51);
   assert.equal(files.filter((file) => /[/\\]fixtures[/\\].*\.ts$/.test(file)).length, 4);
 
-  const runtimeReads = [];
-  for (const file of files) {
-    const rel = path.relative(ROOT, file).split(path.sep).join('/');
-    if (
-      rel === 'test/helpers/dist-loader.ts' ||
-      rel === 'test/helpers/dist-register.ts' ||
-      rel === 'test/dist-test-path-contract.test.ts'
-    ) {
-      continue;
-    }
-    const source = fs.readFileSync(file, 'utf8');
-    if (/(?<!dist\/)src\/platform\/migrations\/sql(?![-_a-zA-Z])/.test(source)) {
-      runtimeReads.push(rel);
-    }
-  }
-  const staticGovernance = new Set([
-    'test/backend-dist-entry.test.ts',
-    'test/backup-automation-security.test.ts',
-    'test/fastify-b2-boundary.test.ts',
-    'test/vm-docs-contract.test.ts',
-  ]);
-  assert.deepEqual(
-    runtimeReads.filter((rel) => !staticGovernance.has(rel)),
-    [],
-    '运行期 SQL 读取必须走 dist；静态治理读取需登记',
-  );
+  assertStaticGovernanceSqlReads(files);
 });
 
 test('preload 与 e2e/ui:check：outbound-http 与 webServer 走 dist', () => {

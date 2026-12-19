@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { customRandom } from 'nanoid';
 
 /*
  * 统一随机访问令牌格式（唯一实现）。
@@ -7,8 +8,8 @@ import { randomBytes } from 'node:crypto';
  * 总长 51；`sk-` 后只允许 A-Za-z0-9，不含 `-`/`_`。旧生成值（MCP 的
  * `sdk_` 前缀、聚合的 base64url）继续有效，本模块只约束新生成值。
  *
- * - 随机源只用 node:crypto；base62 采用拒绝采样：字节 < 248（62*4）才接受
- *   并 `% 62`，避免取模偏差；不使用 Math.random，不新增依赖。
+ * - 随机源只用 node:crypto；采样由 nanoid customRandom 承担，以 randomBytes
+ *   为随机源并按拒绝采样丢弃偏置字节，不使用弱随机。
  * - 本模块必须保持无副作用，供 scripts 直接 import（不得依赖 src/infra/*）。
  */
 
@@ -18,28 +19,19 @@ export const ACCESS_TOKEN_LENGTH = ACCESS_TOKEN_PREFIX.length + ACCESS_TOKEN_BOD
 export const ACCESS_TOKEN_PATTERN = /^sk-[A-Za-z0-9]{48}$/;
 
 const BASE62_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-const BASE62 = BASE62_ALPHABET.length;
-// 248 = 62 * 4：>= 248 的字节会让 256 不能均分 62 个字符，直接拒绝。
-const REJECTION_LIMIT = Math.floor(256 / BASE62) * BASE62;
+const generateBase62 = customRandom(BASE62_ALPHABET, ACCESS_TOKEN_BODY_LENGTH, (bytes) =>
+  randomBytes(bytes),
+);
 
 /**
- * 生成 length 位 base62 随机串（拒绝采样，无取模偏差）。
+ * 生成 length 位 base62 随机串；长度须为非负整数（0 返回空串）。
  */
 export function randomBase62(length: number): string {
   const size = Number(length);
   if (!Number.isInteger(size) || size < 0) {
     throw new RangeError('base62 长度必须是非负整数');
   }
-  let output = '';
-  while (output.length < size) {
-    const bytes = randomBytes(size - output.length);
-    for (const byte of bytes) {
-      if (byte >= REJECTION_LIMIT) continue;
-      output += BASE62_ALPHABET[byte % BASE62];
-      if (output.length === size) break;
-    }
-  }
-  return output;
+  return generateBase62(size);
 }
 
 /** 生成统一格式访问令牌：`sk-` + 48 位 base62（总长 51）。 */

@@ -262,6 +262,12 @@ test('S3b create：订阅地址指向回环/内网/本地域名 422', async (t) 
     'http://localhost/sub',
     'http://nas.local/sub',
     'http://[64:ff9b::a9fe:a9fe]/sub',
+    'http://localhost./sub',
+    'http://LOCALHOST./sub',
+    'http://localhost' + '../sub',
+    'http://nas.local./sub',
+    'http://metadata.google.internal./sub',
+    'http://' + [127, 0, 0, 1].join('.') + '../sub',
   ];
   for (const [index, url] of blockedUrls.entries()) {
     const res = await ctx.request('POST', '/api/v1/subscriptions', {
@@ -368,6 +374,20 @@ test('安全返工 update：提交/存量多行 URL 按归一化逐行校验且�
   });
   assert.equal(legacyOk.statusCode, 200, legacyOk.payload);
   assert.equal(rawOf(stub, 'overview').url, normalized, '存量 CR 多行 URL 随更新统一为 LF');
+});
+
+test('S3b update：尾点主机名 URL 422 且不写回', async (t) => {
+  const { stub, ctx } = await makeContext(t);
+  const id = idOf('overview');
+  for (const url of [
+    'http://localhost./sub',
+    'http://LOCALHOST./sub',
+    'http://x.local./sub',
+    'http://metadata.google.internal./sub',
+    'http://' + [127, 0, 0, 1].join('.') + '../sub',
+  ]) {
+    await expectUpdateRejected(ctx, stub, id, 'overview', { url }, 'url', '已阻止');
+  }
 });
 
 test('S3 token 写语义：设置后 hasAccessToken=true 且响应无明文/掩码', async (t) => {

@@ -1147,7 +1147,7 @@ test('视频：创建/查询/下载全链路，URL 改写为签名 ID 且 GET on
   });
   assert.equal(created.response.status, 200, created.text);
   videoToken = created.json.id;
-  assert.match(videoToken, /^sdv1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{22}$/);
+  assert.match(videoToken, /^eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$/);
   for (const key of ['url', 'content_url', 'video_url']) {
     assert.equal(
       created.json[key],

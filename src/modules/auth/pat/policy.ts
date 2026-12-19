@@ -136,6 +136,23 @@ const COOKIE_ONLY = new Map<string, Set<string> | null>(
       ['/api/v1/plugins/:id/actions/enable', ALL_METHODS],
       ['/api/v1/plugins/:id/actions/disable', ALL_METHODS],
       ['/api/v1/plugins/:id/actions/test', ALL_METHODS],
+      // 插件系统 L2（受控插件宿主与插件管理）：全部操作仅 Cookie 会话
+      ['/api/v1/extensions/plugins', ALL_METHODS],
+      ['/api/v1/extensions/plugins/preview', ALL_METHODS],
+      ['/api/v1/extensions/plugins/check-updates', ALL_METHODS],
+      ['/api/v1/extensions/plugins/:id', ALL_METHODS],
+      ['/api/v1/extensions/plugins/:id/actions/start', ALL_METHODS],
+      ['/api/v1/extensions/plugins/:id/actions/stop', ALL_METHODS],
+      ['/api/v1/extensions/plugins/:id/actions/restart', ALL_METHODS],
+      ['/api/v1/extensions/plugins/:id/actions/enable', ALL_METHODS],
+      ['/api/v1/extensions/plugins/:id/actions/disable', ALL_METHODS],
+      ['/api/v1/extensions/plugins/:id/config', ALL_METHODS],
+      ['/api/v1/extensions/plugins/:id/upgrade', ALL_METHODS],
+      ['/api/v1/extensions/plugins/:id/rollback', ALL_METHODS],
+      ['/api/v1/extensions/plugins/:id/settings', ALL_METHODS],
+      ['/api/v1/extensions/plugins/:id/logs', ALL_METHODS],
+      ['/api/v1/extensions/plugins/:id/logs/download', ALL_METHODS],
+      ['/api/v1/extensions/plugins/:id/ui-token', ALL_METHODS],
     ] as Array<[string, Set<string> | null]>
   ).map(([url, methods]) => [routeShape(url), methods]),
 );

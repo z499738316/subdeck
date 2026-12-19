@@ -54,6 +54,7 @@ export const CATEGORY_LABELS = Object.freeze({
   key_missing: '密钥缺失或不匹配',
   integrity: '完整性校验失败',
   snapshot: '快照失败',
+  limit: '备份大小或数量超限',
   passphrase_missing: '加密口令未配置',
   passphrase_weak: '加密口令不满足要求',
   encrypt_failed: '加密失败',

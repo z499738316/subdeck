@@ -66,8 +66,8 @@ type VideoRuntime = {
     issuedAt?: number,
     rowIndex?: number | null,
     mapping?: string,
-  ) => string;
-  verifyVideoId: (token: string, aggregate: unknown) => unknown;
+  ) => Promise<string>;
+  verifyVideoId: (token: string, aggregate: unknown) => Promise<unknown>;
 };
 
 // 批次 10j：模块级夹具在 createB5aApp 装配；访问器给出非空视图（未启动即失败）。
@@ -300,12 +300,12 @@ test('B5a-AC-09：无可用密钥/解密失败固定 503，不 500 泄漏；视�
   assert.doesNotMatch(chat.payload, /key_cipher|http:\/\/|sk-/);
 
   const runtime = requireServices(context).b5a.runtime as VideoRuntime;
-  assert.throws(
-    () => runtime.signVideoId(1, 'up-1'),
+  await assert.rejects(
+    runtime.signVideoId(1, 'up-1'),
     (err: { status?: number; message: string }) =>
       err?.status === 503 && /视频签名不可用/.test(err.message),
   );
-  assert.equal(runtime.verifyVideoId('sdv1.x.y', { config: { targets: [] } }), null);
+  assert.equal(await runtime.verifyVideoId('sdv1.x.y', { config: { targets: [] } }), null);
 });
 
 test('B5a-AC-09：有密钥但上游无可用密钥固定 503，不 500 泄漏', async (t) => {

@@ -10,6 +10,10 @@ import { initDb } from '../src/platform/db.js';
 import { closeB3c, createB3cApp, json, makeTempDir, waitFor } from './helpers/b3c-app.ts';
 import { createFetchStub, createSubstoreStub, responseText } from './helpers/b3c-stubs.ts';
 import { bookSource, seedBookSourceResource, seedUsageCounter } from './helpers/b3c-seed.ts';
+import {
+  assertLockfileDependencies,
+  assertRuntimeDependencyGovernance,
+} from './helpers/runtime-deps.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const AI_TOP_LEVEL_FILES = [
@@ -147,7 +151,7 @@ test('baseline 49 表 + 体检表初始 0 行 + 不新增表', async (t) => {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  assert.equal(tableNames(db).length, 58);
+  assert.equal(tableNames(db).length, 61);
   assert.equal(tableNames(db).includes('check_runs'), false);
   for (const table of CHECK_TABLES) {
     const countRow = db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get();
@@ -212,8 +216,8 @@ test('双 DATA_DIR：A 的作业/导出在 B 不可见，A ID 在 B 404，表集
   const aDeliveryRow = a.db.prepare('SELECT COUNT(*) AS n FROM notification_deliveries').get();
   assert.ok(aDeliveryRow);
   assert.equal(Number(aDeliveryRow.n), 0);
-  assert.equal(tableNames(a.db).length, 58);
-  assert.equal(tableNames(b.db).length, 58);
+  assert.equal(tableNames(a.db).length, 61);
+  assert.equal(tableNames(b.db).length, 61);
 });
 
 test('GET /ai/usage 只读：不删不改计数、不写 aggregates/resources/settings', async (t) => {
@@ -313,7 +317,7 @@ test('import 图：新组合根/路由/服务不命中旧 db/crypto/paths/门面
   assertTargetsReachable(reached, B3C_MIGRATED_FILES);
 });
 
-test('B7：旧 HTTP/旧 DB 路径不存在；package 依赖白名单不变', () => {
+test('B7：旧 HTTP/旧 DB 路径不存在；package 依赖治理不变', () => {
   // B7 删除旧 HTTP/旧 DB；src/infra/{crypto,paths} 按 01 §5.1 保留并受 import 图守卫约束。
   const removed = [
     'src/http/routes',
@@ -330,23 +334,9 @@ test('B7：旧 HTTP/旧 DB 路径不存在；package 依赖白名单不变', () 
     assert.equal(fs.existsSync(path.join(ROOT, rel)), false, `${rel} 必须不存在`);
   }
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.deepEqual(Object.keys(pkg.dependencies || {}).sort(), [
-    '@fastify/cookie',
-    '@fastify/cors',
-    '@fastify/csrf-protection',
-    '@fastify/env',
-    '@fastify/error',
-    '@fastify/etag',
-    '@fastify/helmet',
-    '@fastify/multipart',
-    '@fastify/rate-limit',
-    '@fastify/request-context',
-    '@fastify/static',
-    'fastify',
-    'nodemailer',
-    'pino',
-    'undici',
-  ]);
+  const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'));
+  assertRuntimeDependencyGovernance(pkg, 'package.json');
+  assertLockfileDependencies(pkg, lock, 'package-lock.json');
 });
 
 test('app.close 后临时目录可删除且无 secret.key 外泄', async () => {

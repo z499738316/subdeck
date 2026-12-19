@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import dns from 'node:dns';
-import net from 'node:net';
+import ipaddr from 'ipaddr.js';
+import proxyaddr from 'proxy-addr';
 
 /*
  * 既有运行期事实：server.js/proxy-socket 会在连接对象上写一个 symbol 标记。
@@ -12,8 +13,23 @@ declare module 'node:net' {
   }
 }
 
+const STRICT_IPV4 =
+  /^(?:0|[1-9]\d{0,2})\.(?:0|[1-9]\d{0,2})\.(?:0|[1-9]\d{0,2})\.(?:0|[1-9]\d{0,2})$/;
+
+function parseStrictIpv4(value: string): ipaddr.IPv4 | null {
+  if (!STRICT_IPV4.test(value)) return null;
+  const octets = value.split('.').map(Number);
+  if (octets.some((part) => part > 255)) return null;
+  try {
+    return ipaddr.IPv4.parse(value);
+  } catch {
+    return null;
+  }
+}
+
 /**
- * 去掉 IPv4-mapped IPv6 前缀、方括号、端口和 zone id，保留合法 IP。
+ * 去掉 IPv4-mapped IPv6 前缀、方括号、端口和 zone id，保留合法规范 IP。
+ * 地址解析与规范化由 ipaddr.js 完成；非规范 IPv4/带 zone 输入 fail-closed。
  */
 function normalizeIp(value: unknown): string {
   let text = String(value || '').trim();
@@ -27,8 +43,16 @@ function normalizeIp(value: unknown): string {
   if (text.startsWith('[') && text.endsWith(']')) text = text.slice(1, -1);
   const zone = text.indexOf('%');
   if (zone !== -1) text = text.slice(0, zone);
-  if (/^::ffff:\d{1,3}(?:\.\d{1,3}){3}$/i.test(text)) text = text.slice(7);
-  return net.isIP(text) ? text : '';
+  const v4 = parseStrictIpv4(text);
+  if (v4) return v4.toString();
+  if (!text.includes(':')) return '';
+  try {
+    const v6 = ipaddr.IPv6.parse(text);
+    if (v6.zoneId) return '';
+    return v6.isIPv4MappedAddress() ? v6.toIPv4Address().toString() : v6.toString();
+  } catch {
+    return '';
+  }
 }
 
 /** 可信代理主机名的刷新间隔。 */
@@ -75,22 +99,16 @@ function matchesProxySecret(req: ProxySecretRequest | null | undefined, secret: 
   return actual.length === wanted.length && timingSafeEqual(actual, wanted);
 }
 
-/**
- * 可信代理地址集（net.BlockList 的只读结构类型）；用结构类型表达，避免 JSDoc 里出现
- * `import(...)` 被静态导入图扫描误判为动态 import。
- */
-interface TrustBlockList {
-  check: (address: string, version: 'ipv4' | 'ipv6') => boolean;
-}
+type TrustMatcher = (address: string) => boolean;
 
 /**
  * TRUST_PROXY 中主机名的解析结果：hostname -> 地址列表。
- * 由 refreshTrustProxyHosts() 维护，buildTrustList() 只读取缓存。
+ * 由 refreshTrustProxyHosts() 维护，buildTrustMatcher() 只读取缓存。
  */
 const hostAddresses = new Map<string, string[]>();
 let hostAddressesVersion = 0;
 let cachedTrustValue: string | undefined;
-let cachedTrustList: TrustBlockList | null | undefined;
+let cachedTrustMatcher: TrustMatcher | null | undefined;
 
 function splitTrustEntries(value: unknown): string[] {
   return String(value || '')
@@ -105,6 +123,12 @@ type TrustEntry =
   | { kind: 'address'; address: string; family: 'ipv4' | 'ipv6' }
   | { kind: 'subnet'; address: string; prefix: number; family: 'ipv4' | 'ipv6' };
 
+function ipFamilyOf(address: string): 'ipv4' | 'ipv6' | null {
+  if (parseStrictIpv4(address)) return 'ipv4';
+  if (address.includes(':') && normalizeIp(address) === address) return 'ipv6';
+  return null;
+}
+
 /**
  * 解析单个信任条目，返回 address / subnet / host / invalid。
  */
@@ -112,18 +136,16 @@ function parseTrustEntry(item: string): TrustEntry {
   const slash = item.indexOf('/');
   const rawAddress = slash === -1 ? item : item.slice(0, slash);
   const address = normalizeIp(rawAddress);
-  const version = net.isIP(address);
-  if (!version) {
+  const family = ipFamilyOf(address);
+  if (!family) {
     // 不带斜杠的非法 IP 可能是主机名（例如 Docker 容器名 nginx）。
     return slash === -1 ? { kind: 'host', host: item } : { kind: 'invalid' };
   }
-  if (slash === -1) {
-    return { kind: 'address', address, family: version === 6 ? 'ipv6' : 'ipv4' };
-  }
+  if (slash === -1) return { kind: 'address', address, family };
   const prefix = Number(item.slice(slash + 1));
-  const max = version === 6 ? 128 : 32;
+  const max = family === 'ipv6' ? 128 : 32;
   if (!Number.isInteger(prefix) || prefix < 0 || prefix > max) return { kind: 'invalid' };
-  return { kind: 'subnet', address, prefix, family: version === 6 ? 'ipv6' : 'ipv4' };
+  return { kind: 'subnet', address, prefix, family };
 }
 
 interface TrustedHostLookup {
@@ -186,44 +208,66 @@ export async function refreshTrustProxyHosts(
   if (changed) {
     hostAddressesVersion += 1;
     cachedTrustValue = undefined;
-    cachedTrustList = undefined;
+    cachedTrustMatcher = undefined;
   }
   return { hosts: [...hosts], unresolved };
 }
 
 /**
- * 把 `TRUST_PROXY` 解析成 BlockList；空值或非法值表示不信任任何代理。
+ * 把 `TRUST_PROXY` 解析成基于 proxy-addr 的信任匹配函数；空值或非法值表示不信任任何代理。
+ * 主机名缓存来自 refreshTrustProxyHosts()；IPv4/IPv6/CIDR 由 proxy-addr.compile 匹配。
  */
-function buildTrustList(value: unknown): TrustBlockList | null {
+function buildTrustMatcher(value: unknown): TrustMatcher | null {
   const key = `${String(value || '')}|${hostAddressesVersion}`;
-  if (key === cachedTrustValue && cachedTrustList !== undefined) return cachedTrustList;
-  const list = new net.BlockList();
-  let count = 0;
+  if (key === cachedTrustValue && cachedTrustMatcher !== undefined) return cachedTrustMatcher;
+  const rules: string[] = [];
+  let trustAnyV4 = false;
+  let trustAnyV6 = false;
   for (const item of splitTrustEntries(value)) {
     const entry = parseTrustEntry(item);
     if (entry.kind === 'address') {
-      list.addAddress(entry.address, entry.family);
-      count += 1;
+      rules.push(entry.address);
     } else if (entry.kind === 'subnet') {
-      list.addSubnet(entry.address, entry.prefix, entry.family);
-      count += 1;
-    } else if (entry.kind === 'host') {
-      for (const address of hostAddresses.get(entry.host) || []) {
-        list.addAddress(address, net.isIP(address) === 6 ? 'ipv6' : 'ipv4');
-        count += 1;
+      if (entry.prefix === 0) {
+        if (entry.family === 'ipv4') trustAnyV4 = true;
+        else trustAnyV6 = true;
+      } else {
+        rules.push(`${entry.address}/${entry.prefix}`);
       }
+    } else if (entry.kind === 'host') {
+      for (const address of hostAddresses.get(entry.host) || []) rules.push(address);
     }
   }
+  let matcher: TrustMatcher | null = null;
+  if (rules.length) {
+    try {
+      const compiled = proxyaddr.compile(rules);
+      matcher = (address: string) => Boolean(compiled(address, 0));
+    } catch {
+      matcher = null;
+    }
+  }
+  if (trustAnyV4 || trustAnyV6) {
+    const base = matcher;
+    matcher = (address: string) => {
+      const family = ipFamilyOf(address);
+      if (family === 'ipv4' && trustAnyV4) return true;
+      if (family === 'ipv6' && trustAnyV6) return true;
+      return base ? base(address) : false;
+    };
+  }
   cachedTrustValue = key;
-  cachedTrustList = count ? list : null;
-  return cachedTrustList;
+  cachedTrustMatcher = matcher;
+  return cachedTrustMatcher;
 }
 
-function isTrusted(list: TrustBlockList | null | undefined, address: string): boolean {
-  if (!list || !address) return false;
-  const version = net.isIP(address);
-  if (!version) return false;
-  return list.check(address, version === 6 ? 'ipv6' : 'ipv4');
+function isTrusted(matcher: TrustMatcher | null | undefined, address: string): boolean {
+  if (!matcher || !address) return false;
+  try {
+    return matcher(address);
+  } catch {
+    return false;
+  }
 }
 
 interface TrustOptions {
@@ -246,8 +290,8 @@ export function isTrustedProxyRequest(
   const socketIp = normalizeIp(req?.socket?.remoteAddress || req?.connection?.remoteAddress || '');
   if (req?.socket?.[TRUSTED_PROXY_SOCKET]) return true;
   if (matchesProxySecret(req, proxySecret)) return true;
-  const list = buildTrustList(trustProxy);
-  return Boolean(list && socketIp && isTrusted(list, socketIp));
+  const matcher = buildTrustMatcher(trustProxy);
+  return Boolean(matcher && socketIp && isTrusted(matcher, socketIp));
 }
 
 /**
@@ -258,7 +302,7 @@ export function isTrustedProxyRequest(
 function forwardedClientIp(
   req: NodeRequestLike | null | undefined,
   socketIp: string,
-  list: TrustBlockList | null | undefined,
+  matcher: TrustMatcher | null | undefined,
 ): string {
   const forwarded = String(req?.headers?.['x-forwarded-for'] || '')
     .split(',')
@@ -271,7 +315,7 @@ function forwardedClientIp(
       // 宁可记录代理地址，也不把左侧可伪造的值当成客户端。
       return socketIp || 'unknown';
     }
-    if (!isTrusted(list, address)) return address;
+    if (!isTrusted(matcher, address)) return address;
   }
   if (forwarded.length) return normalizeIp(forwarded[0]) || socketIp || 'unknown';
 
@@ -307,9 +351,13 @@ export function resolveClientIp(
   const socketIp = normalizeIp(req?.socket?.remoteAddress || req?.connection?.remoteAddress || '');
   const trustedSocket = Boolean(req?.socket?.[TRUSTED_PROXY_SOCKET]);
   const trustedSecret = matchesProxySecret(req, proxySecret);
-  const list = buildTrustList(trustProxy);
-  if (!trustedSocket && !trustedSecret && (!list || !socketIp || !isTrusted(list, socketIp))) {
+  const matcher = buildTrustMatcher(trustProxy);
+  if (
+    !trustedSocket &&
+    !trustedSecret &&
+    (!matcher || !socketIp || !isTrusted(matcher, socketIp))
+  ) {
     return socketIp || 'unknown';
   }
-  return forwardedClientIp(req, socketIp, list);
+  return forwardedClientIp(req, socketIp, matcher);
 }

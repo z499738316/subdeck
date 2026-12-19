@@ -7,6 +7,7 @@
  */
 import crypto from 'node:crypto';
 import https from 'node:https';
+import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { parseFinalName, selectDeletions, compareOldestFirst } from '../retention.js';
 import type { FinalName, RetentionWarning } from '../retention.js';
 import { defaultFsOps } from '../fs-ops.js';
@@ -92,7 +93,24 @@ function sleepDefault(ms: number): Promise<void> {
   });
 }
 
+const MAX_XML_NESTING = 8192;
 const XML_ENTITY = /&(?:(#x[0-9a-f]+)|(#\d+)|(amp|lt|gt|quot|apos));/gi;
+const PROPFIND_XML_PARSER = new XMLParser({
+  preserveOrder: true,
+  ignoreAttributes: false,
+  attributeNamePrefix: '@_',
+  parseTagValue: false,
+  parseAttributeValue: false,
+  trimValues: false,
+  processEntities: false,
+  htmlEntities: false,
+  commentPropName: false,
+  cdataPropName: false,
+  allowBooleanAttributes: true,
+  maxNestedTags: MAX_XML_NESTING,
+});
+
+type OrderedXmlNode = Record<string, unknown>;
 
 function decodeCodePoint(raw: number): string | null {
   if (!Number.isSafeInteger(raw) || raw <= 0 || raw > 0x10ffff) return null;
@@ -127,6 +145,100 @@ function decodeXml(value: unknown): string {
   );
 }
 
+function failClosedHrefs(): { hrefs: string[]; truncated: boolean } {
+  return { hrefs: [], truncated: true };
+}
+
+function elementTagName(record: OrderedXmlNode): string | null {
+  if (Object.hasOwn(record, '#text')) return null;
+  for (const key of Object.keys(record)) {
+    if (key !== ':@' && key !== '#text') return key;
+  }
+  return null;
+}
+
+function isHrefTag(tagName: string): boolean {
+  const colon = tagName.lastIndexOf(':');
+  const local = colon >= 0 ? tagName.slice(colon + 1) : tagName;
+  return local.toLowerCase() === 'href';
+}
+
+function pushChildren(children: unknown, stack: unknown[]): void {
+  if (!Array.isArray(children)) return;
+  for (let index = children.length - 1; index >= 0; index -= 1) stack.push(children[index]);
+}
+
+/** 标准 XML 文本语义：拼接所有后代文本节点（CDATA 已由库转为文本），不注入嵌套标签原文。 */
+function collectText(children: unknown): string {
+  const stack: unknown[] = [];
+  pushChildren(children, stack);
+  let text = '';
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node || typeof node !== 'object') continue;
+    const record = node as OrderedXmlNode;
+    if (typeof record['#text'] === 'string') {
+      text += record['#text'];
+      continue;
+    }
+    for (const key of Object.keys(record)) {
+      if (key === ':@' || key.startsWith('?')) continue;
+      pushChildren(record[key], stack);
+    }
+  }
+  return text;
+}
+
+function hasSingleRoot(parsed: unknown[]): boolean {
+  let roots = 0;
+  for (const node of parsed) {
+    if (!node || typeof node !== 'object' || Array.isArray(node)) return false;
+    const record = node as OrderedXmlNode;
+    const tag = elementTagName(record);
+    if (tag === null) {
+      if (String(record['#text'] ?? '').trim()) return false;
+      continue;
+    }
+    if (tag.startsWith('?')) continue;
+    roots += 1;
+  }
+  return roots === 1;
+}
+
+/** 根元素后只允许空白/注释；返回去掉尾随注释/空白后的残留片段供 fail-closed 判断。 */
+function trailingTextAfterRoot(text: string): string {
+  let end = text.trimEnd();
+  while (end.endsWith('-->')) {
+    const start = end.lastIndexOf('<!--');
+    if (start < 0) break;
+    end = end.slice(0, start).trimEnd();
+  }
+  return end.slice(end.lastIndexOf('>') + 1);
+}
+
+/** 迭代遍历 preserveOrder 结果，按文档顺序提取 href；达到 limit 后再遇非空 href 即截断。 */
+function collectHrefs(parsed: unknown, limit: number): { hrefs: string[]; truncated: boolean } {
+  const hrefs: string[] = [];
+  const stack: unknown[] = [];
+  pushChildren(parsed, stack);
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (!node || typeof node !== 'object' || Array.isArray(node)) continue;
+    const record = node as OrderedXmlNode;
+    const tag = elementTagName(record);
+    if (tag === null) continue;
+    if (isHrefTag(tag)) {
+      const href = decodeXml(collectText(record[tag])).trim();
+      if (!href) continue;
+      if (hrefs.length >= limit) return { hrefs, truncated: true };
+      hrefs.push(href);
+      continue;
+    }
+    pushChildren(record[tag], stack);
+  }
+  return { hrefs, truncated: false };
+}
+
 /** 从 PROPFIND 响应提取 href（大小写不敏感，忽略命名空间前缀）；超条目上限时标记 truncated。 */
 export function parsePropfindHrefs(
   body: unknown,
@@ -134,20 +246,18 @@ export function parsePropfindHrefs(
 ): { hrefs: string[]; truncated: boolean } {
   const text = String(body || '');
   // 多状态响应不应携带 DTD/实体声明：fail-closed 交给上层按 list_failed 处理，不展开实体。
-  if (/<!\s*(?:DOCTYPE|ENTITY)\b/i.test(text)) return { hrefs: [], truncated: true };
-  const hrefs: string[] = [];
-  let truncated = false;
-  const pattern = /<(?:\w+:)?href\b[^>]*>([\s\S]*?)<\/(?:\w+:)?href>/gi;
-  for (const match of text.matchAll(pattern)) {
-    const href = decodeXml(match[1]).trim();
-    if (!href) continue;
-    if (hrefs.length >= limit) {
-      truncated = true;
-      break;
-    }
-    hrefs.push(href);
+  if (/<!\s*(?:DOCTYPE|ENTITY)\b/i.test(text)) return failClosedHrefs();
+  let parsed: unknown;
+  try {
+    if (XMLValidator.validate(text) !== true) return failClosedHrefs();
+    parsed = PROPFIND_XML_PARSER.parse(text);
+  } catch {
+    return failClosedHrefs();
   }
-  return { hrefs, truncated };
+  if (!Array.isArray(parsed)) return failClosedHrefs();
+  if (!hasSingleRoot(parsed)) return failClosedHrefs();
+  if (trailingTextAfterRoot(text).trim()) return failClosedHrefs();
+  return collectHrefs(parsed, limit);
 }
 
 /** 把服务器 href 映射为配置目录下的单层最终包名；跨源/目录外/临时名一律忽略。 */

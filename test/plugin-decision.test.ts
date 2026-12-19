@@ -1,6 +1,6 @@
 /**
- * 插件系统决策文档契约：L0 保留 + L1 受限转换插件 MVP 交付 + L2 不做与重开条件；
- * 自包含无内部路径/工具名；不引入插件运行时依赖。
+ * 插件系统决策文档契约：L0 保留 + L1 受限转换插件 MVP 交付 + L2 受控插件宿主启动与边界；
+ * 自包含无内部路径/工具名；无插件/沙箱专用运行时依赖。
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -42,18 +42,26 @@ test('插件决策文档 frontmatter、索引与 README 可达', () => {
   assert.match(read('README.md'), /docs\/plugin-system-decision\.md/);
 });
 
-test('结论：L0 保留、L1 受限转换插件 MVP 交付、L2 通用插件系统仍不做', () => {
+test('结论：L0 保留、L1 受限转换插件 MVP 交付、L2 受控插件宿主与插件管理启动', () => {
   const doc = read('docs/plugin-system-decision.md');
   for (const needle of [
     'L0 配置化扩展',
     'L1 受限转换插件',
     '已启动并交付',
     'rules.output.transform',
-    'L2 通用插件系统仍然不做',
+    'L2 受控插件宿主 + 插件管理',
+    'host.v1.*',
+    '无多租户',
+    '无强沙箱',
+    '无原生 addon',
+    '无市场',
     '插件市场',
-    '远程安装',
+    '插件管理',
+    '插件市场',
+    '远程市场一键安装',
     '自动升级',
     '运行时 `npm install`',
+    '受控 `npm ci --omit=dev --ignore-scripts`',
     'node:vm',
     'fail-open',
     '自动停用',
@@ -85,9 +93,10 @@ test('背景、安全理由与已知限制完整且不夸大绝对隔离', () =>
     assert.ok(doc.includes(needle), `plugin-system-decision 缺少：${needle}`);
   }
   assert.doesNotMatch(doc, /绝对无法逃逸|完全隔离|已支持 L2|支持通用插件系统/);
+  assert.ok(read('docs/plugin-host.md').includes('不是内核级隔离或强沙箱'));
 });
 
-test('L2 重开条件完整', () => {
+test('L2 已启动与后续重开条件完整', () => {
   const doc = read('docs/plugin-system-decision.md');
   for (const needle of [
     '2–3 个真实第三方扩展需求',

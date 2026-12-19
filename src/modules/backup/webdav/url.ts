@@ -6,9 +6,13 @@
  * 不复用 tvbox/b3c 带 fake-IP 例外（198.18/15、fdfe:dcba:9876::/48）的 assertSafeUrl。
  */
 import dns from 'node:dns';
-import net from 'node:net';
 import { promisify } from 'node:util';
-import { isBlockedHostname, isPrivateIp } from '../../../shared/net-guard.js';
+import {
+  ipFamily,
+  isBlockedHostname,
+  isPrivateIp,
+  normalizeHostname,
+} from '../../../shared/net-guard.js';
 
 export type LookupOptions = { all: true; verbatim: true };
 export type LookupAddress = { address: string; family: number };
@@ -38,7 +42,7 @@ export class BackupUrlError extends Error {
 }
 
 function hostnameOf(url: URL): string {
-  return url.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  return normalizeHostname(url.hostname);
 }
 
 /** 校验并归一 WebDAV 目录地址；返回 URL（path 以 / 结尾）。 */
@@ -64,7 +68,7 @@ export function validateRemoteUrl(raw: unknown): URL {
   if (isBlockedHostname(host)) {
     throw new BackupUrlError('private', '地址需为公网 HTTPS 目标');
   }
-  if (net.isIP(host) && isPrivateIp(host)) {
+  if (ipFamily(host) > 0 && isPrivateIp(host)) {
     throw new BackupUrlError('private', '地址需为公网 HTTPS 目标');
   }
   if (!url.pathname.endsWith('/')) url.pathname = `${url.pathname}/`;
@@ -98,7 +102,7 @@ export async function pinAddress(
   { lookup = lookupAsync }: { lookup?: LookupFn } = {},
 ): Promise<PinnedAddress> {
   const host = hostnameOf(url);
-  const literal = net.isIP(host);
+  const literal = ipFamily(host);
   if (literal) {
     if (isPrivateIp(host)) throw new BackupUrlError('private', '地址需为公网 HTTPS 目标');
     return { address: host, family: literal };
@@ -116,7 +120,7 @@ export async function pinAddress(
   ) as string;
   const family =
     typeof first === 'string'
-      ? net.isIP(first)
+      ? ipFamily(first)
       : Number((first as { family?: unknown })?.family) || 0;
   return { address, family };
 }

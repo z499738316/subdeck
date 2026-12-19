@@ -91,7 +91,7 @@ function columns(db: Db, table: string) {
 
 function assertBaseline(db: Db) {
   const tables = tableNames(db);
-  assert.equal(tables.length, 58, tables.join(','));
+  assert.equal(tables.length, 61, tables.join(','));
   assert.ok(tables.includes('schema_migrations'));
   assert.equal(
     tables.some((name) => name.startsWith('family_')),

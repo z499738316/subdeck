@@ -245,6 +245,30 @@
       {
         "pattern": "hub.docker.com",
         "reason": "Docker Hub 公开只读镜像 tag 版本校验 API（可配置地址默认值）"
+      },
+      {
+        "pattern": "objects.githubusercontent.com",
+        "reason": "GitHub 公开对象存储主机（插件 Git 来源白名单）"
+      },
+      {
+        "pattern": "paulmillr.com",
+        "reason": "npm 依赖 funding 元数据"
+      },
+      {
+        "pattern": "www.patreon.com",
+        "reason": "npm 依赖 funding 元数据"
+      },
+      {
+        "pattern": "patreon.com",
+        "reason": "npm 依赖 funding 元数据"
+      },
+      {
+        "pattern": "feross.org",
+        "reason": "npm 依赖 funding 元数据"
+      },
+      {
+        "pattern": "buymeacoffee.com",
+        "reason": "npm 依赖 funding 元数据"
       }
     ],
     "ips": [

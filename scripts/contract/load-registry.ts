@@ -21,7 +21,7 @@ export type ContractSchema = {
   items?: ContractSchema;
   properties?: Record<string, ContractSchema>;
   required?: string[];
-  additionalProperties?: boolean;
+  additionalProperties?: boolean | ContractSchema;
 };
 
 export type ContractRouteSuccess = {

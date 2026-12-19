@@ -1,5 +1,5 @@
 import net from 'node:net';
-import { isBlockedHostname, isPrivateIp } from '../../shared/net-guard.js';
+import { isBlockedHostname, isPrivateIp, normalizeHostname } from '../../shared/net-guard.js';
 
 /*
  * W2-D4 · TVBox EPG / 台标模板（1.30.0）
@@ -125,7 +125,7 @@ export function validateTvboxTemplate(
   if (parsed.username || parsed.password) {
     return { ok: false, error: `${label}不能包含账号密码` };
   }
-  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const host = normalizeHostname(parsed.hostname);
   if (!host) return { ok: false, error: `${label}缺少域名` };
   if (isBlockedHostname(host) || (net.isIP(host) > 0 && isPrivateIp(host))) {
     return { ok: false, error: `${label}不能指向本地或内网地址` };

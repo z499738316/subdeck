@@ -25,6 +25,8 @@ import {
   createSubscriptionEngine,
   engineSnapshot,
   reconcileGhostSubscriptions,
+  resolveRemovalTarget,
+  triggerSubscriptionSync,
   reconcilePendingCleanup,
 } from './engine.js';
 import { createSubscriptionRepository } from './repository.js';
@@ -46,6 +48,7 @@ import {
   resolveLinkFormat,
   subscriptionLinkUrl,
 } from './links.js';
+import { createHostSubscriptionsPort } from './host-port.js';
 
 interface ServiceContext {
   db: PlatformDatabase;
@@ -148,6 +151,8 @@ export interface SubscriptionsServices {
   ): Promise<SubscriptionLinkResult>;
   reconcilePending(): Promise<void>;
   reconcileAll(): Promise<{ reachable: boolean; removed: number; pending: boolean }>;
+  triggerSync(id: string): Promise<{ ok: true; id: string; synced: true }>;
+  host: ReturnType<typeof createHostSubscriptionsPort>;
   dispose(): void;
 }
 
@@ -322,6 +327,7 @@ async function create(
     const data = await engine.create(body);
     const name = String(data?.name || body.name);
     applyTokenChange(repo, name, change);
+    repo.recordCreation(name);
     await reconcileGhostLocked(ctx, { skipNames: [name] });
     const raw: UpstreamRecord = { ...data, name };
     return {
@@ -402,6 +408,7 @@ async function update(
     if (hasSubscriptionContentChanged(raw, merged)) {
       repo.clearReferencedContentCaches(name, { includeHidden: true });
     }
+    repo.recordUpdate(name);
     await reconcileGhostLocked(ctx, { skipNames: [name] });
     return {
       subscription: summaryOf(repo, merged),
@@ -412,22 +419,6 @@ async function update(
       },
     };
   });
-}
-
-function resolveRemovalTarget(
-  snapshot: { reachable: boolean; raws: UpstreamRecord[] },
-  repo: SubscriptionRepository,
-  id: string,
-  localName: string | null,
-): { name: string; raw: UpstreamRecord | null; nameInEngine: boolean } {
-  if (snapshot.reachable) {
-    const engineHit = activeRawName(repo, snapshot.raws)(id);
-    if (engineHit) return { name: engineHit.name, raw: engineHit.raw, nameInEngine: true };
-    if (localName) return { name: localName, raw: null, nameInEngine: false };
-    throw notFound();
-  }
-  if (!localName) throw unavailableUnknown();
-  return { name: localName, raw: null, nameInEngine: false };
 }
 
 async function removeLocked(ctx: ServiceContext, id: string): Promise<SubscriptionRemoveResult> {
@@ -472,6 +463,7 @@ function localSetEnabled(
   const name = ctx.repo.findNameById(id);
   if (!name) throw unavailableUnknown();
   ctx.repo.setState(name, enabled);
+  ctx.repo.recordUpdate(name);
   const raw: UpstreamRecord = { name };
   return {
     subscription: summaryOf(ctx.repo, raw),
@@ -493,6 +485,7 @@ async function setEnabled(
     const hit = activeRawName(ctx.repo, snapshot.raws)(id);
     if (!hit) throw notFound();
     ctx.repo.setState(hit.name, enabled);
+    ctx.repo.recordUpdate(hit.name);
     await reconcileGhostLocked(ctx, { skipNames: [hit.name] });
     return {
       subscription: summaryOf(ctx.repo, hit.raw),
@@ -564,6 +557,13 @@ export function createSubscriptionsServices({
     onMembersRemoved,
     lock: { tail: Promise.resolve() },
   };
+  const host = createHostSubscriptionsPort({
+    db: ctx.db,
+    repo: ctx.repo,
+    engine: ctx.engine,
+    clock: ctx.clock,
+    lock: ctx.lock,
+  });
   return {
     configured: ctx.engine.configured,
     overview: () => overview(ctx),
@@ -587,6 +587,8 @@ export function createSubscriptionsServices({
             ctx.repo.pendingCleanup().names.length + ctx.repo.pendingCleanup().hiddenIds.length > 0,
         };
       }),
+    triggerSync: (id) => withLock(ctx, () => triggerSubscriptionSync(ctx, id)),
+    host,
     dispose() {},
   };
 }

@@ -1,5 +1,22 @@
-/* 最小 ustar + gzip 打包（仅普通文件）：备份下载与离线恢复用，无外部依赖。 */
+/* 备份 tar + gzip：头写入、校验与流式扫描统一在 src/shared/tar-ustar.ts，IO 留在本模块。 */
 import { gzipSync } from 'node:zlib';
+import {
+  TAR_BLOCK,
+  TAR_DEFAULT_TRAILING_ZERO_BYTES,
+  TAR_MAX_ID,
+  TAR_MAX_MODE,
+  TAR_MAX_OCTAL_11,
+  TAR_NAME_MAX_BYTES,
+  TAR_PREFIX_MAX_BYTES,
+  TarBlockScanner,
+  buildTarHeader,
+  decodeTarHeader,
+  parseTarStrictOctalField,
+  tarPadding,
+  validateTarEntryName,
+  type TarHeaderDecision,
+  type TarScanEvent,
+} from '../../shared/tar-ustar.js';
 
 export type TarEntryInput = {
   name: string;
@@ -14,6 +31,8 @@ export type TarEntry = {
 };
 export type TarStreamOptions = {
   allowedNames?: readonly string[] | null;
+  allowedEntry?: ((name: string) => boolean) | null;
+  allowNested?: boolean;
   maxTotalBytes?: number;
   maxEntries?: number;
   maxTrailingZeroBytes?: number;
@@ -21,6 +40,8 @@ export type TarStreamOptions = {
 };
 export type TarEntriesOptions = {
   allowedNames?: readonly string[] | null;
+  allowedEntry?: ((name: string) => boolean) | null;
+  allowNested?: boolean;
   maxEntryBytes?: number;
   maxEntries?: number;
 };
@@ -32,75 +53,22 @@ export class TarArchiveError extends Error {
   }
 }
 
-const BLOCK = 512;
-const ENTRY_NAME_MAX_BYTES = 100;
-const MAX_OCTAL_11 = 0o77777777777;
-const MAX_ID = 0o7777777;
-const MAX_MODE = 0o7777;
-const MAX_CHECKSUM = 0o777777;
 const DEFAULT_MAX_TOTAL_BYTES = 4 * 1024 * 1024 * 1024;
 const DEFAULT_MAX_ENTRIES = 64;
-const DEFAULT_MAX_TRAILING_ZERO_BYTES = 10240;
+const DEFAULT_MAX_TRAILING_ZERO_BYTES = TAR_DEFAULT_TRAILING_ZERO_BYTES;
 
-function assertEntryName(name: unknown): string {
-  if (typeof name !== 'string' || !name) throw new TarArchiveError('归档条目名为空');
-  if (name.includes('\0') || name.includes('\\')) throw new TarArchiveError('归档条目名非法');
-  // eslint-disable-next-line no-control-regex -- 有意拒绝控制字符
-  if (/[\u0000-\u001f\u007f]/.test(name)) throw new TarArchiveError('归档条目名非法');
-  if (Buffer.byteLength(name, 'utf8') > ENTRY_NAME_MAX_BYTES) {
-    throw new TarArchiveError('归档文件名过长');
-  }
-  if (name.startsWith('/') || name.split('/').some((part) => part === '..' || part === '.')) {
-    throw new TarArchiveError('归档条目路径非法');
-  }
-  if (name.includes('/')) throw new TarArchiveError('归档只允许单层文件');
-  return name;
+function tarFail(message: string): never {
+  throw new TarArchiveError(message);
 }
 
-function encodeOctal(value: number, length: number, label: string): string {
-  if (!Number.isSafeInteger(value) || value < 0) throw new TarArchiveError(`${label}非法`);
-  const max = 8 ** (length - 1) - 1;
-  if (value > max) throw new TarArchiveError(`${label}超出范围`);
-  return `${value.toString(8).padStart(length - 1, '0')}\0`;
-}
-
-function writeOctal(
-  buffer: Buffer,
-  value: number,
-  offset: number,
-  length: number,
-  label: string,
-): void {
-  buffer.write(encodeOctal(value, length, label), offset, length, 'ascii');
-}
-
-function header(name: unknown, size: number, mode: number, mtime: number): Buffer {
-  const safeName = assertEntryName(name);
-  if (!Number.isSafeInteger(size) || size < 0 || size > MAX_OCTAL_11) {
-    throw new TarArchiveError('归档条目大小非法');
-  }
-  if (!Number.isSafeInteger(mode) || mode < 0 || mode > MAX_MODE) {
-    throw new TarArchiveError('归档条目权限非法');
-  }
-  if (!Number.isSafeInteger(mtime) || mtime < 0 || mtime > MAX_OCTAL_11) {
-    throw new TarArchiveError('归档条目时间非法');
-  }
-  const buffer = Buffer.alloc(BLOCK);
-  Buffer.from(safeName, 'utf8').copy(buffer, 0);
-  writeOctal(buffer, mode, 100, 8, '归档条目权限');
-  writeOctal(buffer, 0, 108, 8, '归档头字段');
-  writeOctal(buffer, 0, 116, 8, '归档头字段');
-  writeOctal(buffer, size, 124, 12, '归档条目大小');
-  writeOctal(buffer, mtime, 136, 12, '归档条目时间');
-  buffer.fill(0x20, 148, 156);
-  buffer.write('0', 156, 1, 'ascii');
-  buffer.write('ustar\0', 257, 6, 'ascii');
-  buffer.write('00', 263, 2, 'ascii');
-  let sum = 0;
-  for (const byte of buffer) sum += byte;
-  if (sum > MAX_CHECKSUM) throw new TarArchiveError('归档头校验和溢出');
-  buffer.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148, 8, 'ascii');
-  return buffer;
+export function tarHeaderFor(
+  name: string,
+  size: number,
+  mode: number,
+  mtime: number,
+  allowNested = true,
+): Buffer {
+  return buildTarHeader({ name, size, mode, mtime, allowNested }, tarFail);
 }
 
 /**
@@ -112,55 +80,51 @@ export function createTarGz(
   {
     mtime = Math.floor(Date.now() / 1000),
     maxEntries = DEFAULT_MAX_ENTRIES,
-  }: { mtime?: number; maxEntries?: number } = {},
+    allowNested = false,
+  }: { mtime?: number; maxEntries?: number; allowNested?: boolean } = {},
 ): Buffer {
   if (!Array.isArray(entries)) throw new TarArchiveError('归档条目必须是数组');
   if (!Number.isInteger(maxEntries) || maxEntries < 1) {
     throw new TarArchiveError('归档条目数量上限非法');
   }
   if (entries.length > maxEntries) throw new TarArchiveError('归档条目数量超限');
-  if (!Number.isSafeInteger(mtime) || mtime < 0 || mtime > MAX_OCTAL_11) {
+  if (!Number.isSafeInteger(mtime) || mtime < 0 || mtime > TAR_MAX_OCTAL_11) {
     throw new TarArchiveError('归档条目时间非法');
   }
   const seen = new Set<string>();
   const parts: Buffer[] = [];
   for (const raw of entries as TarEntryInput[]) {
     if (!raw || typeof raw !== 'object') throw new TarArchiveError('归档条目非法');
-    const name = assertEntryName(raw.name);
+    const name = validateTarEntryName(raw.name, allowNested, tarFail);
     if (seen.has(name)) throw new TarArchiveError('归档包含重复条目');
     seen.add(name);
     const data = Buffer.isBuffer(raw.data) ? raw.data : Buffer.from(String(raw.data ?? ''));
     const mode = raw.mode === undefined ? 0o600 : raw.mode;
     const stamp = raw.mtime === undefined ? mtime : raw.mtime;
-    parts.push(header(name, data.length, mode, stamp));
+    parts.push(
+      buildTarHeader({ name, size: data.length, mode, mtime: stamp, allowNested }, tarFail),
+    );
     parts.push(data);
-    const padding = (BLOCK - (data.length % BLOCK)) % BLOCK;
+    const padding = tarPadding(data.length);
     if (padding) parts.push(Buffer.alloc(padding));
   }
-  parts.push(Buffer.alloc(BLOCK * 2));
+  parts.push(Buffer.alloc(TAR_BLOCK * 2));
   return gzipSync(Buffer.concat(parts), { level: 6 });
 }
 
 /* ------------------------------------------------------------------------- *
- * 流式读取（解密 CLI 用）：只接受普通文件、固定白名单条目、拒绝绝对路径/
- * `..`/反斜杠/符号链接/目录/PAX/GNU 扩展/重复条目/额外条目，并限制条目数、
- * 声明与真实解压体积、尾部填充，防压缩炸弹。
+ * 流式读取（解密 CLI 用）：只接受普通文件、固定白名单/回调白名单条目、拒绝
+ * 绝对路径/`..`/反斜杠/符号链接/目录/PAX/GNU 扩展/重复条目/额外条目，并限制
+ * 条目数、声明与真实解压体积、尾部填充，防压缩炸弹。
  * ------------------------------------------------------------------------- */
 
-class ChunkReader {
-  declare iterator: AsyncIterator<Buffer>;
-  declare buffer: Buffer;
-  declare done: boolean;
-  declare bytesRead: number;
-  declare maxBytes: number;
-
-  constructor(iterator: AsyncIterator<Buffer>, maxBytes: number) {
-    this.iterator = iterator;
-    this.buffer = Buffer.alloc(0);
-    this.done = false;
-    this.bytesRead = 0;
-    this.maxBytes = maxBytes;
-  }
+class SourceReader {
+  private done = false;
+  private bytesRead = 0;
+  constructor(
+    private readonly iterator: AsyncIterator<Buffer>,
+    private readonly maxBytes: number,
+  ) {}
 
   async nextChunk(): Promise<Buffer | null> {
     if (this.done) return null;
@@ -175,93 +139,17 @@ class ChunkReader {
     return chunk;
   }
 
-  async fill(min: number): Promise<number> {
-    while (this.buffer.length < min && !this.done) {
-      const chunk = await this.nextChunk();
-      if (!chunk) break;
-      this.buffer = this.buffer.length ? Buffer.concat([this.buffer, chunk]) : chunk;
-    }
-    return this.buffer.length;
-  }
-
-  async readExact(size: number): Promise<Buffer | null> {
-    const available = await this.fill(size);
-    if (available === 0 && this.done) return null;
-    if (available < size) throw new TarArchiveError('归档被截断');
-    const value = this.buffer.subarray(0, size);
-    this.buffer = this.buffer.subarray(size);
-    return value;
-  }
-
-  async readSome(max: number): Promise<Buffer | null> {
-    if (this.buffer.length === 0) {
-      const chunk = await this.nextChunk();
-      if (!chunk) return null;
-      this.buffer = chunk;
-    }
-    const size = Math.min(max, this.buffer.length);
-    const value = this.buffer.subarray(0, size);
-    this.buffer = this.buffer.subarray(size);
-    return value;
-  }
-
   async close(): Promise<void> {
     if (this.done) return;
     this.done = true;
     const ret = this.iterator.return;
-    if (typeof ret === 'function') {
-      try {
-        await ret.call(this.iterator);
-      } catch {
-        /* 资源关闭失败不覆盖原始解析错误 */
-      }
+    if (typeof ret !== 'function') return;
+    try {
+      await ret.call(this.iterator);
+    } catch {
+      /* 资源关闭失败不覆盖原始解析错误 */
     }
   }
-}
-
-function parseOctal(buffer: Buffer): number {
-  const text = buffer.toString('ascii').replace(/\0.*$/, '').trim();
-  if (text === '') return 0;
-  if (!/^[0-7]+$/.test(text)) throw new TarArchiveError('归档头字段非法');
-  const value = Number.parseInt(text, 8);
-  if (!Number.isSafeInteger(value)) throw new TarArchiveError('归档头字段非法');
-  return value;
-}
-
-/**
- * 读取路径数值头字段校验：固定长度内必须有 NUL 终止符且其后全为 NUL，
- * 数字部分只允许 ASCII 空格与八进制数字（沿用 parseOctal 语义），
- * 并按字段语义上限校验溢出（mode ≤0o7777、uid/gid ≤0o7777777、
- * size/mtime ≤0o77777777777）。任何非法均抛固定 TarArchiveError。
- */
-function parseOctalField(block: Buffer, offset: number, length: number, max: number): number {
-  const field = block.subarray(offset, offset + length);
-  if (field.length !== length) throw new TarArchiveError('归档头字段非法');
-  const terminator = field.indexOf(0);
-  if (terminator < 0) throw new TarArchiveError('归档头字段非法');
-  for (let index = terminator + 1; index < length; index += 1) {
-    if (field[index] !== 0) throw new TarArchiveError('归档头字段非法');
-  }
-  for (let index = 0; index < terminator; index += 1) {
-    const byte = field[index];
-    if (byte !== 0x20 && (byte < 0x30 || byte > 0x37)) {
-      throw new TarArchiveError('归档头字段非法');
-    }
-  }
-  const value = parseOctal(field);
-  if (!Number.isSafeInteger(value) || value > max) {
-    throw new TarArchiveError('归档头字段非法');
-  }
-  return value;
-}
-
-function verifyChecksum(block: Buffer): void {
-  const expected = parseOctal(block.subarray(148, 156));
-  let sum = 0;
-  for (let index = 0; index < block.length; index += 1) {
-    sum += index >= 148 && index < 156 ? 0x20 : block[index];
-  }
-  if (sum !== expected) throw new TarArchiveError('归档校验和失败');
 }
 
 function readCStringField(block: Buffer, start: number, length: number): string {
@@ -273,113 +161,136 @@ function readCStringField(block: Buffer, start: number, length: number): string 
   return field.subarray(0, end).toString('utf8');
 }
 
-function readName(block: Buffer): string {
-  const name = readCStringField(block, 0, 100);
-  const prefix = block.subarray(345, 500);
-  if (prefix.some((byte) => byte !== 0)) throw new TarArchiveError('不接受 ustar 前缀扩展');
-  return assertEntryName(name);
+function readName(block: Buffer, allowNested: boolean): string {
+  const name = readCStringField(block, 0, TAR_NAME_MAX_BYTES);
+  const prefixBytes = block.subarray(345, 500);
+  if (!prefixBytes.some((byte) => byte !== 0)) {
+    return validateTarEntryName(name, allowNested, tarFail);
+  }
+  if (!allowNested) throw new TarArchiveError('不接受 ustar 前缀扩展');
+  const prefix = readCStringField(block, 345, TAR_PREFIX_MAX_BYTES);
+  return validateTarEntryName(`${prefix}/${name}`, allowNested, tarFail);
 }
 
-function isZeroBlock(block: Buffer): boolean {
-  return block.every((byte) => byte === 0);
-}
-
-interface EntryParseContext {
+interface StreamContext {
   allowed: Set<string> | null;
+  allowedEntry: ((name: string) => boolean) | null;
+  allowNested: boolean;
   maxTotalBytes: number;
   maxEntries: number;
+  maxTrailingZeroBytes: number;
   onEntry: (entry: TarEntry) => void | Promise<void>;
 }
 
-function assertEntryMeta(
-  block: Buffer,
-  name: string,
-  seen: Set<string>,
-  ctx: EntryParseContext,
-): number {
+interface EntryMeta {
+  name: string;
+  size: number;
+}
+
+interface HeaderState {
+  seen: Set<string>;
+  total: number;
+  count: number;
+  current: EntryMeta | null;
+}
+
+function assertTypeAndFields(block: Buffer): void {
   const typeflag = block.subarray(156, 157).toString('ascii');
   if (typeflag !== '0' && typeflag !== '\0' && typeflag !== '') {
     throw new TarArchiveError('归档只允许普通文件');
   }
-  parseOctalField(block, 100, 8, MAX_MODE);
-  parseOctalField(block, 108, 8, MAX_ID);
-  parseOctalField(block, 116, 8, MAX_ID);
-  parseOctalField(block, 136, 12, MAX_OCTAL_11);
-  if (ctx.allowed && !ctx.allowed.has(name)) throw new TarArchiveError('归档包含不允许的条目');
-  if (seen.has(name)) throw new TarArchiveError('归档包含重复条目');
-  seen.add(name);
-  const size = parseOctalField(block, 124, 12, MAX_OCTAL_11);
-  return size;
+  parseTarStrictOctalField(block, 100, 8, TAR_MAX_MODE, tarFail);
+  parseTarStrictOctalField(block, 108, 8, TAR_MAX_ID, tarFail);
+  parseTarStrictOctalField(block, 116, 8, TAR_MAX_ID, tarFail);
+  parseTarStrictOctalField(block, 136, 12, TAR_MAX_OCTAL_11, tarFail);
 }
 
-async function consumeEntry(
-  reader: ChunkReader,
-  name: string,
-  size: number,
-  onEntry: EntryParseContext['onEntry'],
+function assertAllowedAndUnique(name: string, ctx: StreamContext, state: HeaderState): void {
+  if (ctx.allowed && !ctx.allowed.has(name)) throw new TarArchiveError('归档包含不允许的条目');
+  if (ctx.allowedEntry && !ctx.allowedEntry(name)) {
+    throw new TarArchiveError('归档包含不允许的条目');
+  }
+  if (state.seen.has(name)) throw new TarArchiveError('归档包含重复条目');
+  state.seen.add(name);
+}
+
+function onBackupHeader(block: Buffer, ctx: StreamContext, state: HeaderState): TarHeaderDecision {
+  if (state.count >= ctx.maxEntries) throw new TarArchiveError('归档条目数量超限');
+  decodeTarHeader(block, tarFail, 'backup');
+  const name = readName(block, ctx.allowNested);
+  assertTypeAndFields(block);
+  assertAllowedAndUnique(name, ctx, state);
+  const size = parseTarStrictOctalField(block, 124, 12, TAR_MAX_OCTAL_11, tarFail);
+  state.total += size;
+  if (state.total > ctx.maxTotalBytes) throw new TarArchiveError('归档解压体积超限');
+  state.count += 1;
+  state.current = { name, size };
+  return { type: 'file', size, deliver: true };
+}
+
+async function scanNext(
+  scanner: TarBlockScanner,
+  reader: SourceReader,
+): Promise<TarScanEvent | null> {
+  for (;;) {
+    const event = scanner.nextEvent();
+    if (event) return event;
+    const chunk = await reader.nextChunk();
+    if (!chunk) {
+      scanner.finish();
+      return null;
+    }
+    scanner.push(chunk);
+  }
+}
+
+async function handleEntry(
+  meta: EntryMeta,
+  scanner: TarBlockScanner,
+  reader: SourceReader,
+  ctx: StreamContext,
 ): Promise<void> {
-  let remaining = size;
+  let remaining = meta.size;
   const chunks: AsyncIterable<Buffer> = {
     [Symbol.asyncIterator](): AsyncIterator<Buffer> {
       return {
         async next(): Promise<IteratorResult<Buffer>> {
           if (remaining <= 0) return { done: true, value: undefined };
-          const chunk = await reader.readSome(Math.min(64 * 1024, remaining));
-          if (!chunk) throw new TarArchiveError('归档条目被截断');
-          remaining -= chunk.length;
-          return { done: false, value: chunk };
+          const event = await scanNext(scanner, reader);
+          if (!event || event.type !== 'body') throw new TarArchiveError('归档条目被截断');
+          remaining -= event.data.length;
+          return { done: false, value: event.data };
         },
       };
     },
   };
-  await onEntry({ name, size, chunks });
+  await ctx.onEntry({ name: meta.name, size: meta.size, chunks });
   while (remaining > 0) {
-    const chunk = await reader.readSome(Math.min(64 * 1024, remaining));
-    if (!chunk) throw new TarArchiveError('归档条目被截断');
-    remaining -= chunk.length;
+    const event = await scanNext(scanner, reader);
+    if (!event || event.type !== 'body') throw new TarArchiveError('归档条目被截断');
+    remaining -= event.data.length;
   }
-  const padding = (BLOCK - (size % BLOCK)) % BLOCK;
-  if (padding) {
-    const pad = await reader.readExact(padding);
-    if (!pad) throw new TarArchiveError('归档条目被截断');
+  for (;;) {
+    const event = await scanNext(scanner, reader);
+    if (!event) throw new TarArchiveError('归档条目被截断');
+    if (event.type === 'entryEnd') return;
   }
 }
 
-async function assertZeroTrailer(reader: ChunkReader, maxTrailingZeroBytes: number): Promise<void> {
-  let trailing = BLOCK;
-  for (;;) {
-    const block = await reader.readExact(BLOCK);
-    if (!block) break;
-    if (!isZeroBlock(block)) throw new TarArchiveError('归档结束后仍有数据');
-    trailing += BLOCK;
-    if (trailing > maxTrailingZeroBytes) throw new TarArchiveError('归档尾部填充超限');
+function validateLimits(
+  maxTotalBytes: number,
+  maxEntries: number,
+  maxTrailingZeroBytes: number,
+): void {
+  if (!Number.isFinite(maxTotalBytes) || maxTotalBytes < 0) {
+    throw new TarArchiveError('归档解压体积上限非法');
   }
-}
-
-async function parseStream(
-  reader: ChunkReader,
-  ctx: EntryParseContext & { maxTrailingZeroBytes: number },
-): Promise<void> {
-  const seen = new Set<string>();
-  let total = 0;
-  let count = 0;
-  for (;;) {
-    const block = await reader.readExact(BLOCK);
-    if (!block) throw new TarArchiveError(count === 0 ? '归档为空' : '归档缺少结束标记');
-    if (isZeroBlock(block)) {
-      if (count === 0) throw new TarArchiveError('归档为空');
-      break;
-    }
-    if (count >= ctx.maxEntries) throw new TarArchiveError('归档条目数量超限');
-    verifyChecksum(block);
-    const name = readName(block);
-    const size = assertEntryMeta(block, name, seen, ctx);
-    total += size;
-    if (total > ctx.maxTotalBytes) throw new TarArchiveError('归档解压体积超限');
-    count += 1;
-    await consumeEntry(reader, name, size, ctx.onEntry);
+  if (!Number.isInteger(maxEntries) || maxEntries < 1) {
+    throw new TarArchiveError('归档条目数量上限非法');
   }
-  await assertZeroTrailer(reader, ctx.maxTrailingZeroBytes);
+  if (!Number.isInteger(maxTrailingZeroBytes) || maxTrailingZeroBytes < TAR_BLOCK) {
+    throw new TarArchiveError('归档尾部填充上限非法');
+  }
 }
 
 /**
@@ -390,6 +301,8 @@ export async function readTarGzStream(
   stream: AsyncIterable<Buffer>,
   {
     allowedNames = null,
+    allowedEntry = null,
+    allowNested = false,
     maxTotalBytes = DEFAULT_MAX_TOTAL_BYTES,
     maxEntries = DEFAULT_MAX_ENTRIES,
     maxTrailingZeroBytes = DEFAULT_MAX_TRAILING_ZERO_BYTES,
@@ -397,26 +310,36 @@ export async function readTarGzStream(
   }: TarStreamOptions = {},
 ): Promise<void> {
   if (typeof onEntry !== 'function') throw new TarArchiveError('缺少条目处理函数');
-  if (!Number.isFinite(maxTotalBytes) || maxTotalBytes < 0) {
-    throw new TarArchiveError('归档解压体积上限非法');
-  }
-  if (!Number.isInteger(maxEntries) || maxEntries < 1) {
-    throw new TarArchiveError('归档条目数量上限非法');
-  }
-  if (!Number.isInteger(maxTrailingZeroBytes) || maxTrailingZeroBytes < BLOCK) {
-    throw new TarArchiveError('归档尾部填充上限非法');
-  }
-  const allowed = allowedNames ? new Set(allowedNames) : null;
+  validateLimits(maxTotalBytes, maxEntries, maxTrailingZeroBytes);
+  const ctx: StreamContext = {
+    allowed: allowedNames ? new Set(allowedNames) : null,
+    allowedEntry,
+    allowNested,
+    maxTotalBytes,
+    maxEntries,
+    maxTrailingZeroBytes,
+    onEntry,
+  };
   const maxStreamBytes = maxTotalBytes + maxEntries * 1024 + maxTrailingZeroBytes;
-  const reader = new ChunkReader(stream[Symbol.asyncIterator](), maxStreamBytes);
+  const reader = new SourceReader(stream[Symbol.asyncIterator](), maxStreamBytes);
+  const state: HeaderState = { seen: new Set(), total: 0, count: 0, current: null };
+  const scanner = new TarBlockScanner({
+    fail: tarFail,
+    maxTrailingZeroBytes,
+    bodyTruncatedMessage: '归档条目被截断',
+    onHeader: (block) => onBackupHeader(block, ctx, state),
+  });
   try {
-    await parseStream(reader, {
-      allowed,
-      maxTotalBytes,
-      maxEntries,
-      maxTrailingZeroBytes,
-      onEntry,
-    });
+    for (;;) {
+      const event = await scanNext(scanner, reader);
+      if (!event) break;
+      if (event.type !== 'entry' || !state.current) {
+        throw new TarArchiveError('归档条目状态异常');
+      }
+      const meta = state.current;
+      state.current = null;
+      await handleEntry(meta, scanner, reader, ctx);
+    }
   } catch (err) {
     await reader.close();
     throw err;
@@ -428,6 +351,8 @@ export async function readTarGzEntries(
   stream: AsyncIterable<Buffer>,
   {
     allowedNames = null,
+    allowedEntry = null,
+    allowNested = false,
     maxEntryBytes = 64 * 1024 * 1024,
     maxEntries = DEFAULT_MAX_ENTRIES,
   }: TarEntriesOptions = {},
@@ -439,6 +364,8 @@ export async function readTarGzEntries(
   let total = 0;
   await readTarGzStream(stream, {
     allowedNames,
+    allowedEntry,
+    allowNested,
     maxEntries,
     maxTotalBytes: maxEntryBytes * 8,
     async onEntry({ name, size, chunks }) {

@@ -14,6 +14,13 @@ import path from 'node:path';
 import type { PlatformDatabase } from '../types/db.js';
 import { PlatformError } from './errors.js';
 import {
+  verifyRestorePluginFiles,
+  placePluginDirsSafe,
+  rollbackPluginDirs,
+  commitPluginDirs,
+} from './restore-plugins.js';
+import type { PluginRestoreRecord } from './restore-plugins.js';
+import {
   assertAbsolutePath,
   assertAllowedDataDirPath,
   openDatabaseCopyForReadCheck,
@@ -47,7 +54,6 @@ const RESTORE_TARGET_FILES = Object.freeze([
   'subdeck.db-journal',
 ]);
 const RESTORE_SIDECAR_SUFFIXES = Object.freeze(['-wal', '-shm', '-journal']);
-
 export type VerifiedKey = { present: true; filePath: string } | { present: false };
 
 export type VerifiedBundle = {
@@ -249,6 +255,7 @@ function verifyBundle(
     throw new PlatformError('RESTORE_FOREIGN_KEY_CONFLICT', RESTORE_FOREIGN_KEY_CONFLICT_MESSAGE);
   }
   const dbPath = verifyDatabaseFile(backupDir, manifest.database, ops);
+  verifyRestorePluginFiles(backupDir, manifest);
   const snapshot = withSnapshot(dbPath, (db) => {
     const integrity = integrityReport(db);
     if (integrity.integrity !== 'ok') {
@@ -517,6 +524,25 @@ function rollbackFailureError(
   );
 }
 
+function prepareRestoreTarget(
+  dataDir: string,
+  ops: RestoreFsOps,
+  force: boolean,
+  allowDataRoot: boolean,
+  timeout: number,
+): { targetDir: string; live: boolean } {
+  const target = inspectTargetPath(dataDir, { allowDataRoot });
+  const live = target.existed && hasLiveData(target.literal, ops);
+  if (live && !force) {
+    throw new PlatformError(
+      'RESTORE_TARGET_NOT_EMPTY',
+      '目标目录已有数据；如确认覆盖请使用 --force',
+    );
+  }
+  assertTargetKeyUsable(target.literal, target.existed, ops, timeout);
+  return { targetDir: prepareTargetDir(target.literal, target.existed), live };
+}
+
 export function restoreBackup({
   backupDir,
   dataDir,
@@ -535,34 +561,30 @@ export function restoreBackup({
   const backupRoot = resolveBackupDir(backupDir);
   const manifest = readManifest(backupRoot, ops);
   const verified = verifyBundle(backupRoot, manifest, ops);
+
   if (typeof dataDir !== 'string') {
     throw new PlatformError('INVALID_ARGUMENTS', 'dataDir 必须是绝对路径');
   }
   // 先做所有只读校验（路径/非空/旧库外键冲突），通过后才允许创建目录或 chmod。
-  const target = inspectTargetPath(dataDir, { allowDataRoot });
-  const live = target.existed && hasLiveData(target.literal, ops);
-  if (live && !force) {
-    throw new PlatformError(
-      'RESTORE_TARGET_NOT_EMPTY',
-      '目标目录已有数据；如确认覆盖请使用 --force',
-    );
-  }
-  assertTargetKeyUsable(target.literal, target.existed, ops, timeout);
-  const targetDir = prepareTargetDir(target.literal, target.existed);
+  const { targetDir, live } = prepareRestoreTarget(dataDir, ops, force, allowDataRoot, timeout);
   const stamp = makeRestoreStamp();
   const captured: CapturedFile[] = [];
   const tempPaths: string[] = [];
   let preRestore: string | null = null;
   let stateCaptured = false;
+  let pluginRecord: PluginRestoreRecord | null = null;
   try {
     captureTargetState(targetDir, stamp, captured);
     stateCaptured = true;
     if (live) preRestore = createPreRestoreBackup(targetDir, appVersion, timeout);
     placeBundle(targetDir, verified, ops, stamp, tempPaths);
+    pluginRecord = placePluginDirsSafe(backupRoot, targetDir, stamp);
     const counts = verifyRestored(targetDir, manifest);
     cleanupRestoreTemps(captured, tempPaths);
+    if (pluginRecord) commitPluginDirs(pluginRecord);
     return { restored: true, pre_restore: preRestore, integrity: 'ok', row_counts: counts };
   } catch (err) {
+    if (pluginRecord) rollbackPluginDirs(pluginRecord);
     const rollbackOk = stateCaptured
       ? rollbackRestore(targetDir, captured, tempPaths, rollbackOps)
       : true;

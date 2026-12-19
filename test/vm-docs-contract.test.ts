@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   assertLockfileDependencies,
-  assertRuntimeDependencyWhitelist,
+  assertRuntimeDependencyGovernance,
 } from './helpers/runtime-deps.ts';
 
 /*
@@ -61,9 +61,9 @@ test('architecture 文档记录异步写入、查询端点与关闭依赖', () =
   }
 });
 
-test('版本、README 与 CHANGELOG 一致；运行时依赖精确白名单', () => {
-  assertRuntimeDependencyWhitelist(pkg, 'package.json');
-  assertLockfileDependencies(lock, 'package-lock.json');
+test('版本、README 与 CHANGELOG 一致；运行时依赖符合治理约束', () => {
+  assertRuntimeDependencyGovernance(pkg, 'package.json');
+  assertLockfileDependencies(pkg, lock, 'package-lock.json');
   assert.match(read('README.md'), new RegExp(`当前版本：\\*\\*${pkg.version}\\*\\*`));
   assert.match(read('CHANGELOG.md'), new RegExp(`### ${pkg.version.replace(/\./g, '\\.')}（`));
   assert.match(read('README.md'), /VM_URL/);

@@ -227,6 +227,43 @@ export async function request<T>(op: ApiOperationId, options: RequestOptions = {
   return (await requestWithHeaders<T>(op, options)).data;
 }
 
+/** multipart 上传（插件包预览/安装/升级）：复用 CSRF/错误/超时/401 管线。 */
+export async function requestMultipart<T>(
+  op: ApiOperationId,
+  form: FormData,
+  options: RequestOptions = {},
+): Promise<T> {
+  if (options.signal?.aborted) throw requestAbortedError();
+  await ensureCsrfToken();
+  const headers: Record<string, string> = { ...(options.headers ?? {}) };
+  if (csrfToken) headers['x-csrf-token'] = csrfToken;
+  const url = appendQuery(apiUrl(op, options.params), options.query);
+  const method = options.method || 'POST';
+  return send(
+    url,
+    { method, credentials: 'same-origin', cache: 'no-store', headers, body: form },
+    { signal: options.signal, timeoutMs: options.timeoutMs ?? FILE_TIMEOUT_MS },
+    async (response, guard) => {
+      if (!response.ok) {
+        const data = await readBody(response, guard);
+        handleUnauthorized(response.status, options);
+        const error = readErrorBody(data, response.status);
+        throw new ApiError({
+          message: error.message,
+          status: error.status,
+          code: error.code,
+          data: error.data,
+          fieldErrors: error.fieldErrors,
+          requestId: error.requestId,
+          details: error.details,
+          retryAfterSeconds: response.status === 429 ? retryAfterSeconds(response) : 0,
+        });
+      }
+      const payload = await readBody(response, guard);
+      return payload as T;
+    },
+  );
+}
 /** 文件名安全化：去掉路径分隔符、控制字符与 `..`，避免 `Content-Disposition` 注入穿越。 */
 export function safeFilename(value: string, fallback: string): string {
   const name = value

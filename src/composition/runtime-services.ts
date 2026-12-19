@@ -15,6 +15,9 @@ import type { B5aAppOptions } from './b5a-services.js';
 import { buildB5bRuntime } from './b5b-services.js';
 import { createPublicContent } from '../modules/b6a/public/content.js';
 import { createPluginsService, type PluginsService } from '../modules/plugins/service.js';
+import { createPluginHostService, type PluginHostService } from '../modules/plugin-host/service.js';
+import { buildPluginHostNotify } from './plugin-host-notify.js';
+import { VERSION } from '../infra/config.js';
 import { createTvboxBuilder } from '../modules/b6a/public/tvbox-builder.js';
 import { createGatewayQuota } from '../modules/b5a/gateway/quota.js';
 import type { createCcDispatcher } from '../modules/b5a/gateway/dispatch.js';
@@ -86,6 +89,16 @@ const SERVICE_OPTION_KEYS = [
   'pluginClock',
   'pluginSpawnImpl',
   'pluginLogger',
+  'pluginHostClock',
+  'pluginHostSpawnImpl',
+  'pluginHostLogger',
+  'pluginHostGitFetchImpl',
+  'pluginHostLookup',
+  'pluginHostFetchPinned',
+  'pluginHostRegistry',
+  'pluginHostTimings',
+  'pluginHostAutoUpdateIntervalMs',
+  'pluginHostNotify',
 ];
 
 /** 组合根服务选项：39 个 SERVICE_OPTION_KEYS + authService，字段类型来自各域工厂 seam。 */
@@ -137,6 +150,16 @@ export interface RuntimeServiceOptions {
   pluginClock?: (() => number) | null;
   pluginSpawnImpl?: unknown;
   pluginLogger?: unknown;
+  pluginHostClock?: (() => number) | null;
+  pluginHostSpawnImpl?: unknown;
+  pluginHostLogger?: unknown;
+  pluginHostGitFetchImpl?: unknown;
+  pluginHostLookup?: unknown;
+  pluginHostFetchPinned?: unknown;
+  pluginHostRegistry?: string | null;
+  pluginHostTimings?: unknown;
+  pluginHostAutoUpdateIntervalMs?: number | null;
+  pluginHostNotify?: unknown;
   [key: string]: unknown;
 }
 
@@ -258,6 +281,16 @@ interface CoreRuntimeOptions {
   pluginClock: () => number;
   pluginSpawnImpl: unknown;
   pluginLogger: unknown;
+  pluginHostClock: () => number;
+  pluginHostSpawnImpl: unknown;
+  pluginHostLogger: unknown;
+  pluginHostGitFetchImpl: unknown;
+  pluginHostLookup: unknown;
+  pluginHostFetchPinned: unknown;
+  pluginHostRegistry: string;
+  pluginHostTimings: unknown;
+  pluginHostAutoUpdateIntervalMs: number | null;
+  pluginHostNotify: unknown;
 }
 
 function coreRuntimeOptions(options: RuntimeServiceOptions): CoreRuntimeOptions {
@@ -284,6 +317,16 @@ function coreRuntimeOptions(options: RuntimeServiceOptions): CoreRuntimeOptions 
     pluginClock: options.pluginClock ?? Date.now,
     pluginSpawnImpl: options.pluginSpawnImpl,
     pluginLogger: options.pluginLogger,
+    pluginHostClock: options.pluginHostClock ?? Date.now,
+    pluginHostSpawnImpl: options.pluginHostSpawnImpl,
+    pluginHostLogger: options.pluginHostLogger,
+    pluginHostGitFetchImpl: options.pluginHostGitFetchImpl,
+    pluginHostLookup: options.pluginHostLookup,
+    pluginHostFetchPinned: options.pluginHostFetchPinned,
+    pluginHostRegistry: options.pluginHostRegistry || process.env.PLUGIN_NPM_REGISTRY || '',
+    pluginHostTimings: options.pluginHostTimings,
+    pluginHostAutoUpdateIntervalMs: options.pluginHostAutoUpdateIntervalMs ?? null,
+    pluginHostNotify: options.pluginHostNotify,
   };
 }
 
@@ -420,6 +463,7 @@ function buildB5bRuntimeFromOptions(
 /** 组合根对外服务集合：B3a 字段展开 + 各域 runtime。 */
 export interface RuntimeServices extends B3aPort {
   plugins: PluginsService;
+  pluginHost: PluginHostService;
   b3c: B3cPort;
   b3b: B3bPort;
   b4: B4Port;
@@ -427,6 +471,36 @@ export interface RuntimeServices extends B3aPort {
   b5b: B5bPort;
   b6a: { publicContent: ReturnType<typeof createPublicContent> };
   notificationDelivery: unknown;
+}
+
+function buildPluginHostRuntime(
+  db: PlatformDatabase,
+  runtime: FullRuntimeOptions,
+  b3a: B3aPort,
+  b3b: B3bPort,
+): PluginHostService {
+  return createPluginHostService({
+    db,
+    dataDir: runtime.dataDir,
+    keyPath: runtime.keyPath,
+    appVersion: VERSION,
+    clock: runtime.pluginHostClock,
+    logger: runtime.pluginHostLogger,
+    auditWriter: b3a.auditWriter,
+    spawnImpl: runtime.pluginHostSpawnImpl,
+    gitFetchImpl: runtime.pluginHostGitFetchImpl as never,
+    lookup: runtime.pluginHostLookup as never,
+    fetchPinned: runtime.pluginHostFetchPinned as never,
+    npmRegistry: runtime.pluginHostRegistry,
+    timings: runtime.pluginHostTimings as never,
+    notify:
+      (runtime.pluginHostNotify as never) ??
+      buildPluginHostNotify(db, b3b, runtime.pluginHostClock),
+    subscriptions: b3b.subscriptions.host,
+    ...(runtime.pluginHostAutoUpdateIntervalMs !== null
+      ? { autoUpdateIntervalMs: runtime.pluginHostAutoUpdateIntervalMs }
+      : {}),
+  });
 }
 
 export function createRuntimeServices(options: RuntimeServiceOptions): RuntimeServices | null {
@@ -469,9 +543,11 @@ export function createRuntimeServices(options: RuntimeServiceOptions): RuntimeSe
     spawnImpl: runtime.pluginSpawnImpl,
     auditWriter: b3a.auditWriter,
   });
+  const pluginHost = buildPluginHostRuntime(runtime.db, runtime, b3a, b3b);
   return {
     ...b3a,
     plugins,
+    pluginHost,
     b3c,
     b3b,
     b4,

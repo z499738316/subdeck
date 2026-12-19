@@ -27,7 +27,10 @@ import { registerB4ExternalRoutes } from './routes/b4-external-routes.js';
 import { registerB5aAiChatRoutes } from './routes/b5a-ai-chat-routes.js';
 import { registerB5bMcpRoutes } from './routes/b5b-mcp-routes.js';
 import { registerPluginsRoutes } from './routes/plugins-routes.js';
+import { registerPluginHostRoutes } from './routes/plugin-host-routes.js';
+import { registerPluginHostSurfaceRoutes } from './routes/plugin-host-surface-routes.js';
 import type { PluginsService } from '../../modules/plugins/service.js';
+import type { PluginHostService } from '../../modules/plugin-host/service.js';
 
 // 注册面类型从各注册入口推导，保证门面与实现同源（只用于编译期）。
 type HealthApp = Parameters<typeof registerHealth>[0];
@@ -102,6 +105,7 @@ type SurfaceServices = Omit<
   b5b: B5bCtx['b5b'];
   auditWriter: SettingsCtx['auditWriter'];
   plugins?: PluginsService;
+  pluginHost?: PluginHostService;
 };
 
 /** registerSurface 选项 seam（由组合根传入）。 */
@@ -150,7 +154,9 @@ type SurfaceApp = HealthApp &
   Parameters<typeof registerB4ExternalRoutes>[0] &
   Parameters<typeof registerB5aAiChatRoutes>[0] &
   Parameters<typeof registerB5bMcpRoutes>[0] &
-  Parameters<typeof registerPluginsRoutes>[0];
+  Parameters<typeof registerPluginsRoutes>[0] &
+  Parameters<typeof registerPluginHostRoutes>[0] &
+  Parameters<typeof registerPluginHostSurfaceRoutes>[0];
 
 export async function registerSurface(app: SurfaceApp, options: SurfaceOptions = {}) {
   registerHealth(app);
@@ -169,6 +175,8 @@ export async function registerSurface(app: SurfaceApp, options: SurfaceOptions =
     };
     registerSettingsRoutes(app, routeContext);
     registerPluginsRoutes(app, routeContext);
+    registerPluginHostRoutes(app, routeContext as never);
+    registerPluginHostSurfaceRoutes(app, routeContext as never);
     registerBackupAutoRoutes(app, routeContext);
     registerAccessTokenRoutes(app, routeContext);
     registerHolidayRoutes(app, routeContext);

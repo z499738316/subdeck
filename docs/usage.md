@@ -12,7 +12,7 @@ supersedes: []
 
 ## 界面预览
 
-P8-R1 起管理端为 React 界面：左侧导航分为资源、聚合、AI 助手、监控、统计与日志、设置；资源与聚合以卡片展示公开路径、启停、类型、密钥与缓存状态，编辑器和弹窗支持深浅色与 390px 移动端。所有资源列表共用同一卡片栅格（390 单列 / 720–1199 两列 / ≥1200 三列，卡片尺寸、间距与槽位一致）；所有资源编辑器共用同一标签式外壳（页头、分区、消息、保存与未保存守卫位置一致），类型差异只在内容区。
+P8-R1 起管理端为 React 界面：左侧导航分为资源、聚合、AI 助手、监控、统计与日志、扩展（插件管理）、设置；资源与聚合以卡片展示公开路径、启停、类型、密钥与缓存状态，编辑器和弹窗支持深浅色与 390px 移动端。所有资源列表共用同一卡片栅格（390 单列 / 720–1199 两列 / ≥1200 三列，卡片尺寸、间距与槽位一致）；所有资源编辑器共用同一标签式外壳（页头、分区、消息、保存与未保存守卫位置一致），类型差异只在内容区。
 
 ![资源列表](screenshots/resources.png)
 
@@ -129,7 +129,7 @@ docker compose up -d
 
 ### 方式二：本地运行
 
-需要 Node.js **26.13.0 或更高版本**（使用了内置 `node:sqlite`）。生产入口是构建产物，先构建再启动；运行时必须把 `DATA_DIR` 指向仓库外目录：
+需要 Node.js **26.13.0 或更高版本**（使用了内置 `node:sqlite`）。运行时依赖以 `package.json` 的 `dependencies` 为准（锁文件一致、运行时 import 仅可解析到已声明依赖或 `node:` 内置，许可证/通知/SBOM/`npm audit`/公开树与生产镜像检查；治理规则与逐项裁决见 [`docs/dependency-decisions.md`](dependency-decisions.md)）。生产入口是构建产物，先构建再启动；运行时必须把 `DATA_DIR` 指向仓库外目录：
 
 ```bash
 npm run build:web
@@ -1126,7 +1126,7 @@ GET /api/v1/resources/validation
 
 ### 10. 插件（L1 受限转换）
 
-「设置 → 插件」管理 L1 受限转换插件：只改写绑定规则聚合的公开输出（`rules.output.transform`），不访问网络/文件/密钥/数据库，不提供插件自定义参数或 L2 通用插件系统。完整契约、映射表与官方示例源码见 [`docs/plugins.md`](plugins.md)。
+「设置 → 插件」管理 L1 受限转换插件：只改写绑定规则聚合的公开输出（`rules.output.transform`），不访问网络/文件/密钥/数据库，不提供插件自定义参数。L2 受控插件宿主与插件管理独立位于「扩展 → 插件管理」，见 [`docs/plugin-host.md`](plugin-host.md)。完整契约、映射表与官方示例源码见 [`docs/plugins.md`](plugins.md)。
 
 1. **安装**：点击「安装插件」选择 `.json` 文件或粘贴包内容（`{manifest, source}`），查看 manifest 摘要并勾选风险确认后提交；安装后默认停用、无绑定。也可以「安装官方示例」（仍必须勾选风险确认、走同一校验与审计）。包规则：manifest 仅 7 个字段（`id`/`name`/`version`/`apiVersion`/`entry`/`description`/`hook`），源码为单文件 ESM `index.mjs`；manifest ≤16 KiB、源码 ≤256 KiB、请求体 ≤1 MiB、运行时输入/输出 ≤4 MiB；最多 20 个插件；校验失败无任何副作用。
 2. **绑定**：在详情「绑定规则聚合」多选规则聚合（只列规则聚合，≤100 个，每个聚合最多绑定一个插件；冲突 409）；已启用时保存绑定立即影响后续公开请求。
@@ -1196,6 +1196,34 @@ COOKIE_DOMAIN=.example.com
 - 如果希望连 nginx 的地址也不写死，可以让 nginx 通过 Unix socket 访问 Sub-Deck（见下节）。此时只有 socket 上的请求会解析 `X-Forwarded-For`；nginx 或其他容器直接走 TCP 调用 Sub-Deck 时仍记录其 socket 地址，不会因为来源是内网就采信其 XFF。
 - 如果 Sub-Deck 运行在 Docker 中、nginx 在宿主机反向代理到映射端口，容器看到的直连地址通常是 Docker 网桥网关地址（以 `docker network inspect bridge` 的 Gateway 为准），不是 `127.0.0.1`。请把 `TRUST_PROXY` 设为实际代理地址或主机名，或让 nginx 与容器共享主机网络；否则日志会记录网关地址而不是真实客户端 IP。
 - 部署后到「设置 → 公开地址」填写 `https://subdeck.example.com`，生成的配置片段和复制链接都会使用该域名。
+- **插件公共路由 `/plugin-http/` 的反向代理要求**（用于 AI 适配器长流/流式请求体）：该前缀有 30 分钟长连接、32 MiB 请求体与 SSE 流式响应，不能沿用通用示例的 `proxy_read_timeout 300s`。在 nginx 中为 `/plugin-http/` 单独配置：`proxy_buffering off;`、`proxy_request_buffering off;`（避免请求体被反代整段缓冲/落盘导致 32 MiB/idle 语义失真）、`client_max_body_size 34m;`（覆盖 32 MiB 请求体与协议开销，应用仍会按 32 MiB 返回固定 413）、`proxy_read_timeout 1800s;`（或更高，首包 60 秒/响应 idle 120 秒由应用执行，反代更短会提前截断并改变错误形状）、`proxy_send_timeout 1800s;`、`proxy_http_version 1.1;`、`proxy_set_header Connection "";`，并关闭该路径的压缩（`gzip off;`，避免 SSE 被压缩缓冲）与缓存（应用返回 `Cache-Control: no-store`）。反向代理/WAF/CDN 不得记录 `Authorization`/`X-API-Key`/请求响应正文；建议对 `/plugin-http/` 关闭访问日志或严格脱敏。HTTP/2/HTTP/3 反代与 CDN 需确认不缓冲流式响应、不施加更短的连接/时长上限；30 分钟 × 全局 64/每插件 8 并发的资源边界见 `docs/plugin-host.md`。不要把 `8787` 直接暴露公网；`TRUST_PROXY`/`PROXY_SOCKET`/`PROXY_SECRET` 配置错误会使限流桶按代理 IP 合并或可伪造 XFF 影响限流/审计。
+
+  独立 `location` 示例（放在通用 `location /` 之前，按最长前缀匹配）：
+
+  ```nginx
+  location ^~ /plugin-http/ {
+      proxy_pass http://127.0.0.1:8787;
+      proxy_http_version 1.1;
+      proxy_set_header Host $host;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_set_header X-Forwarded-Proto $scheme;
+      proxy_set_header Connection "";
+
+      # 长流与流式请求体：关闭请求/响应缓冲与压缩缓存
+      proxy_buffering off;
+      proxy_request_buffering off;
+      gzip off;
+      proxy_cache off;
+      # 覆盖 32 MiB 请求体与 30 分钟长流（应用仍执行固定 413/首包/idle 限制）
+      client_max_body_size 34m;
+      proxy_read_timeout 1800s;
+      proxy_send_timeout 1800s;
+
+      # 不记录凭据/正文/访问日志；应用响应自带 Cache-Control: no-store
+      access_log off;
+  }
+  ```
 - 支持子路径反向代理，但需要构建时指定前端基路径，并让反向代理剥离前缀。示例（应用仍监听 `127.0.0.1:8787` 根路径）：
 
   ```nginx
@@ -1470,3 +1498,15 @@ docker compose up -d
 - 访问令牌（4.7.0）是自动化凭据：明文只在创建时显示一次，数据库只存 SHA-256；不要写进 URL、命令行历史、CI 日志或截图，优先放在 `Authorization` 请求头。令牌被怀疑泄漏时在设置页立即吊销，并轮换该令牌可访问的外部凭据。反向代理/WAF/CDN 不应记录 `Authorization` 请求头；PAT 请求会跳过 CSRF token，但仍依赖 Origin/Sec-Fetch-Site 与 TLS，不要把 PAT 放进浏览器存储或前端代码。
 - 登录接口在密码校验前同步占位，同一 IP 最多 6 个进行中的校验；连续失败 6 次后锁定该 IP 1 分钟，并发请求无法在首次失败写入前绕过锁定。
 - 备份文件包含密码哈希与加密密钥，请妥善保管。
+
+## 插件管理与插件宿主（L2）
+
+- 入口：桌面侧栏第 5 组「扩展 → 插件管理」（`/plugins`）；移动端 `<900` 顶栏 Puzzle 图标进入，底栏 6 项不变。设置 → 插件是 L1 受限转换插件，二者独立。
+- 添加插件：支持 GitHub / Gitee 公开 HTTPS 仓库（仓库内路径、分支/Tag/Commit）或上传 zip / tar / tar.gz / tgz（≤20 MiB）；先预览并逐项确认插件 ID、版本、兼容性、权限、风险与配置项，再显式勾选确认安装。安装后启用并尝试启动；缺必填配置显示「需配置」，保存配置后启用/启动。
+- 配置：密码/密钥字段加密保存且不回显（只显示已设置/未设置，可更改或清除）；`configReload=live` 保存后立即生效，`restart` 可「保存并重启」。
+- 页面：启用且有 `ui`/`menu` 的插件显示在「扩展」分组；`/plugins/<id>` 在内容框内以沙箱 iframe 加载（无 `allow-same-origin`），主题实时同步；停止/禁用/异常显示状态与去管理入口。插件接口只走短期 Bearer token（300 秒）经 `/plugin-api/<id>/*`，不携带管理员 Cookie。
+- 升级与回滚：Git 来源可在卡片「更多 → 检查更新」或页面「检查更新」；仅更高兼容版本提示可升级，权限新增须重新确认，失败自动回滚旧版本；`dataVersion` 提升强制数据快照并执行 `migrate`。上传来源需再次上传新包升级。自动更新/自动重启开关在详情弹窗（默认关；自动更新仅 Git 来源且权限无新增时执行）。
+- 数据与备份：插件代码/依赖在 `DATA_DIR/plugins/<id>/versions/<ver>/`，私有数据与日志在 `plugins-data/<id>/`，升级快照在 `plugin-snapshots/<id>/`；卸载需输入插件名称确认，默认保留数据目录，可勾选同时删除数据。自动备份在存在插件目录时额外包含 `plugins/` 与 `plugins-data/`（排除临时目录与日志），旧 4 条目备份仍可恢复（恢复后自动应用迁移 011，L2 列表为空）；含新条目的备份不能被 4.24.0 旧程序恢复。
+- 安全边界与限制：插件在 Subdeck 容器内的独立 Node 权限模型子进程中运行，不是内核级强沙箱；仅管理员 Cookie 会话可管理（PAT 一律 403）；无插件市场、无运行时 npm install、无原生 addon/多租户，详见 `docs/plugin-host.md` 与 `SECURITY.md`。
+- 插件公共路由与流式能力：manifest `permissions.publicHttp` 默认关闭，需管理员在预览/升级确认（`publicHttp:false→true` 触发 `confirmation_required`，自动更新阻断）；旧 manifest 兼容加载且不重确认。启用且运行中、导出 `handleHttp` 的插件可通过固定地址 `https://<subdeck-origin>/plugin-http/<id>/*` 对外提供接口（不经过管理员 Cookie/CSRF/PAT，Cookie 剥离，PAT 凭据 401 拒绝；插件自管 `Authorization: Bearer`/`X-API-Key`；请求头白名单、路径/query 校验、三层限流、并发 8/64、请求体 ≤32 MiB、首包 60 秒、idle 120 秒、总时长 1800 秒、响应 ≤64 MiB、CORS 无凭据与固定错误体；禁用/未安装/无权限/无 `handleHttp` 固定 404，非运行中固定 503）。插件入口可选导出 `handleHttp(request, response)` 流式写入（SSE/分块/二进制/JSON，背压与取消传播，不整段缓冲，不受 `/plugin-api` 1 MiB/30 秒限制）；`host.http.stream(req)` 提供流式出站（沿用 `http.request` 权限与 network/allowPrivateNetwork 及全部 SSRF/固定 IP/逐跳重定向/TLS 边界，独立限额：首包 60 秒/idle 120 秒/总 1800 秒/请求体 32 MiB/响应 128 MiB/120 次每分钟/并发 8 与全局 32）。反代需按上文关闭缓冲与放宽超时。AI 适配器（`ai-adapter`）第一阶段采用方案 B：客户端 Base URL 指向固定 `https://<subdeck-origin>/plugin-http/<id>/v1`（`/v1/models`、`/v1/chat/completions`），插件自管 Key/账号/额度/计费，Subdeck 仅负责公共路由传输/限流/审计，不写 AI 用量/预算/`kind=ai` 日志（无双重计费，宿主不重试已开始输出的流）；不改 `/ai/<slug>` 网关，未来方案 A 另立任务；不要把 AI 模型资源手工指向本机 `/plugin-http` 或 `127.0.0.1`。OAuth/页面登录保持现状（复制授权链接 + 插件页轮询 + 登录态导入），未新增宿主回调/设备码/外链路由，iframe sandbox/CSP 不变。审计动作 `plugin_host.*` 共 19 个（新增 `plugin_host.http_request`、`plugin_host.http_stream`，均 60 秒节流），不含正文/Key/Cookie/URL/query/路径段。
+- 代理订阅内容 API：`host.v1` 的 `subscriptions.*` 操作真实 Sub-Store 代理订阅（不再映射订阅聚合），读取只返回安全投影；元数据/启停/删除/刷新需 `subscriptions.write`，内容/来源字段写入另需 `subscriptions.content.write`（确认页独立展示并提示「可修改公开订阅输出，请确认插件可信」）；revision 为不透明字符串 CAS，内容/来源变化会清理引用聚合（含隐藏链接）内容快照并刷新公开 ETag，`triggerSync` 只校验存在并清理快照、不主动抓取远程 URL。订阅定义/内容仍存 `DATA_DIR/substore/`，在线备份不含 `substore/`（完整恢复需冷备整个 DATA_DIR）；`subdeck.db` 的订阅内容快照可能随在线备份携带派生节点内容，备份文件仍需按敏感数据保护。

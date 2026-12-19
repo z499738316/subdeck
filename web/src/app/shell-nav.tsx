@@ -1,4 +1,8 @@
+import { useQuery } from '@tanstack/react-query';
 import { Link, useLocation } from 'react-router-dom';
+import { api } from '@/lib/api';
+import { queryKeys } from '@/lib/query-keys';
+import { pluginIcon } from '@/lib/plugin-icons';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { NAV_GROUPS, currentNavKey, type NavItem } from './navigation';
 import { cn } from '@/lib/utils';
@@ -93,7 +97,7 @@ function NavEntry({
           aria-label={expanded ? undefined : item.label}
           data-active={active || undefined}
           className={cn('sd-nav-item', !expanded && 'justify-center px-0')}
-          data-testid={`sidebar-${item.key}`}
+          data-testid={item.testId ?? `sidebar-${item.key}`}
         >
           <NavEntryBody
             item={item}
@@ -157,9 +161,48 @@ function NavGroup({
   );
 }
 
+function usePluginMenuItems(): NavItem[] {
+  const query = useQuery({
+    queryKey: queryKeys.extensionsPlugins,
+    queryFn: ({ signal }) => api.extensionsPlugins(signal),
+    staleTime: 15_000,
+    retry: false,
+  });
+  const items = query.data?.data?.items ?? [];
+  return items
+    .filter((item) => item.enabled && item.menu?.label && item.hasUi)
+    .slice()
+    .sort(
+      (left, right) =>
+        left.name.localeCompare(right.name, 'zh-CN') || left.id.localeCompare(right.id),
+    )
+    .map((item) => {
+      const label = String(item.menu?.label || item.name);
+      const to = `/plugins/${encodeURIComponent(item.id)}`;
+      return {
+        key: `plugin:${item.id}`,
+        label,
+        shortLabel: label,
+        to,
+        icon: pluginIcon(item.menu?.icon),
+        match: (pathname: string) => pathname === `/plugins/${item.id}` || pathname === to,
+        testId: `sidebar-plugin-${item.id}`,
+      };
+    });
+}
+
+function activeKeyOf(pathname: string, pluginItems: NavItem[]): string | null {
+  const all = [...NAV_GROUPS.flatMap((group) => group.items), ...pluginItems];
+  const found = all.find((item) => item.match(pathname));
+  if (found) return found.key;
+  if (pathname.startsWith('/plugins/')) return 'plugins';
+  return currentNavKey(pathname);
+}
+
 export function ShellNav({ counts, expanded }: { counts: ShellCounts; expanded: boolean }) {
   const { pathname } = useLocation();
-  const currentKey = currentNavKey(pathname);
+  const pluginItems = usePluginMenuItems();
+  const currentKey = activeKeyOf(pathname, pluginItems);
   return (
     <nav
       aria-label="主导航"
@@ -170,7 +213,7 @@ export function ShellNav({ counts, expanded }: { counts: ShellCounts; expanded: 
         <NavGroup
           key={group.key}
           label={group.label}
-          items={group.items}
+          items={group.key === 'extensions' ? [...group.items, ...pluginItems] : group.items}
           expanded={expanded}
           currentKey={currentKey}
           counts={counts}

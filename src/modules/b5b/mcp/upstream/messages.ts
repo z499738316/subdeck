@@ -1,6 +1,7 @@
 import { systemHeaders, UpstreamError } from './upstream-http.js';
 import type { UpstreamDeps, UpstreamResponse } from './upstream-http.js';
 import type { McpConfig } from '../config.js';
+import { createSseBlockParser } from '../../../../shared/ai/protocol/sse.js';
 
 /** 上游 JSON-RPC 结果载荷（被动输入；字段由既有守卫读取）。 */
 export interface RpcPayload {
@@ -60,17 +61,47 @@ function normalizeSseNewlines(text: string) {
   return text.replace(/\r\n?/g, '\n');
 }
 
+/** 仅判断块内是否出现 event: 行，用于保留“显式空 event: 得到 ''”的旧语义。 */
+function hasExplicitEventLine(normalizedBlock: string): boolean {
+  for (const line of normalizedBlock.split('\n')) {
+    if (line.startsWith('event:')) return true;
+  }
+  return false;
+}
+
+function normalizeSseEvent(
+  rawEvent: string | undefined,
+  hasEventLine: boolean,
+  fallback: string,
+): string {
+  if (rawEvent === undefined) return hasEventLine ? '' : fallback;
+  return rawEvent.trim().slice(0, 64);
+}
+
+function normalizeSseDataLines(data: string): string {
+  return data
+    .split('\n')
+    .map((line) => line.trimStart())
+    .join('\n');
+}
+
+function normalizeSseId(rawId: string | undefined): string {
+  const id = String(rawId ?? '')
+    .trim()
+    .slice(0, 1024);
+  if (/\p{Cc}/u.test(id)) return '';
+  return id;
+}
+
 export function sseEvents(text: unknown) {
   const events: Array<{ event: string; data: string }> = [];
+  const parseBlock = createSseBlockParser();
   for (const block of normalizeSseNewlines(String(text || '')).split('\n\n')) {
     if (!block.trim()) continue;
-    let event = 'message';
-    const data: string[] = [];
-    for (const line of block.split('\n')) {
-      if (line.startsWith('event:')) event = line.slice(6).trim().slice(0, 64);
-      else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
-    }
-    if (data.length) events.push({ event, data: data.join('\n') });
+    const parsed = parseBlock(block);
+    if (!parsed) continue;
+    const event = normalizeSseEvent(parsed.event, hasExplicitEventLine(block), 'message');
+    events.push({ event, data: normalizeSseDataLines(parsed.data) });
   }
   return events;
 }
@@ -85,15 +116,14 @@ export function parseJsonMessage(text: string): RpcMessage | null {
 
 /** 解析单个 SSE 事件块（不含结尾空行）。 */
 export function parseSseBlock(block: unknown): SseEvent {
-  let event = 'message';
-  let id = '';
-  const data: string[] = [];
-  for (const line of normalizeSseNewlines(String(block || '')).split('\n')) {
-    if (line.startsWith('event:')) event = line.slice(6).trim().slice(0, 64);
-    else if (line.startsWith('id:')) id = line.slice(3).trim().slice(0, 1024);
-    else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
-  }
-  return { event, id, data: data.join('\n') };
+  const normalized = normalizeSseNewlines(String(block || ''));
+  const parsed = createSseBlockParser({ injectEmptyData: true })(normalized);
+  const event = normalizeSseEvent(parsed?.event, hasExplicitEventLine(normalized), 'message');
+  return {
+    event,
+    id: normalizeSseId(parsed?.id),
+    data: normalizeSseDataLines(parsed?.data ?? ''),
+  };
 }
 
 export function jsonRpcRequest(id: unknown, method: string, params?: unknown) {

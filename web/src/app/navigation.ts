@@ -1,6 +1,7 @@
 import {
   Boxes,
   Layers,
+  Puzzle,
   RadioTower,
   ScrollText,
   Settings2,
@@ -9,12 +10,13 @@ import {
 } from 'lucide-react';
 
 export interface NavItem {
-  key: 'resources' | 'aggregates' | 'ai' | 'monitor' | 'logs' | 'settings';
+  key: string;
   label: string;
   shortLabel: string;
   to: string;
   icon: LucideIcon;
   match: (pathname: string) => boolean;
+  testId?: string;
 }
 
 export interface NavGroup {
@@ -80,6 +82,16 @@ const logs: NavItem = {
   match: (pathname) => pathname === '/logs' || pathname === '/stats',
 };
 
+const plugins: NavItem = {
+  key: 'plugins',
+  label: '插件管理',
+  shortLabel: '插件',
+  to: '/plugins',
+  icon: Puzzle,
+  match: (pathname) => pathname === '/plugins',
+  testId: 'sidebar-plugins',
+};
+
 const settings: NavItem = {
   key: 'settings',
   label: '设置',
@@ -89,11 +101,12 @@ const settings: NavItem = {
   match: (pathname) => pathname === '/settings',
 };
 
-/** 6 个一级导航，按芋道式侧栏分为 4 组（不做可折叠组）。 */
+/** 7 个一级导航，按芋道式侧栏分为 5 组（不做可折叠组）。 */
 export const NAV_GROUPS: NavGroup[] = [
   { key: 'content', label: '资源与聚合', items: [resources, aggregates] },
   { key: 'ai', label: 'AI', items: [ai] },
   { key: 'ops', label: '运行', items: [monitor, logs] },
+  { key: 'extensions', label: '扩展', items: [plugins] },
   { key: 'system', label: '系统', items: [settings] },
 ];
 
@@ -101,6 +114,8 @@ export const NAV_GROUPS: NavGroup[] = [
 export const NAV_ITEMS: NavItem[] = [resources, aggregates, ai, monitor, logs, settings];
 
 const PAGE_SHORT_NAMES: { match: (pathname: string) => boolean; label: string }[] = [
+  { match: (p) => p.startsWith('/plugins/'), label: '插件' },
+  { match: (p) => p === '/plugins', label: '插件管理' },
   { match: (p) => p.startsWith('/r/'), label: '资源编辑器' },
   { match: (p) => p.startsWith('/profile/'), label: '整包编辑器' },
   { match: (p) => p.startsWith('/aggregates/mcp/'), label: 'MCP 聚合详情' },
@@ -165,7 +180,8 @@ export function breadcrumbFor(pathname: string, search: string): Crumb[] {
   return (
     resourceCrumbs(home, pathname) ??
     aggregateCrumbs(home, pathname, search) ??
-    runtimeCrumbs(home, pathname) ?? [home, { label: currentPageLabel(pathname) }]
+    runtimeCrumbs(home, pathname) ??
+    pluginsCrumbs(home, pathname) ?? [home, { label: currentPageLabel(pathname) }]
   );
 }
 
@@ -224,6 +240,14 @@ function aggregateCrumbs(home: Crumb, pathname: string, search: string): Crumb[]
       { label: '聚合', to: '/aggregates' },
       ...(kind ? [{ label: AGGREGATE_KIND_CRUMBS[kind] ?? '聚合' }] : []),
     ];
+  }
+  return null;
+}
+
+function pluginsCrumbs(home: Crumb, pathname: string): Crumb[] | null {
+  if (pathname === '/plugins') return [home, { label: '扩展' }, { label: '插件管理' }];
+  if (pathname.startsWith('/plugins/')) {
+    return [home, { label: '扩展' }, { label: '插件管理', to: '/plugins' }, { label: '插件' }];
   }
   return null;
 }

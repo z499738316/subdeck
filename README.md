@@ -10,9 +10,9 @@ supersedes: []
 
 Sub-Deck 是自托管的订阅聚合与 AI 聚合管理台：集中管理规则、TVBox 源、Legado 书源、代理订阅和 AI 模型，在聚合中创建固定公开地址；客户端按最新聚合地址接入 Nikki/mihomo、TVBox、Legado/阅读、Claude Code/CC Switch。
 
-当前版本：**4.24.0**（以 `package.json` 为准）
+当前版本：**4.25.0**（以 `package.json` 为准）
 
-- 单实例、单镜像、SQLite；运行时依赖白名单 `fastify`、`@fastify/cookie`、`@fastify/cors`、`@fastify/csrf-protection`、`@fastify/env`、`@fastify/error`、`@fastify/etag`、`@fastify/helmet`、`@fastify/multipart`、`@fastify/rate-limit`、`@fastify/request-context`、`@fastify/static`、`nodemailer`（4.13.0 起）、`pino`（3.0.1 起）、`undici`（4.12.0 起）。
+- 单实例、单镜像、SQLite；运行时依赖以 `package.json` 的 `dependencies` 为准并受依赖治理门禁约束（锁文件一致、运行时 import 仅可解析到已声明依赖或 `node:` 内置、许可证/通知/SBOM/`npm audit`/公开树与生产镜像检查），逐项选型与重评条件见 `docs/dependency-decisions.md`。
 - 前端 React 19 + Vite + Tailwind CSS v4，深色/浅色主题，390px 移动端可用。
 - 内置 MCP server 与 AI 聚合（Anthropic Messages / OpenAI Chat Completions / OpenAI Responses）。
 
@@ -49,7 +49,7 @@ docker build --build-arg VERSION="$(node -p "require('./package.json').version")
 rm -rf "$KEY_DIR"
 ```
 
-- **官方签名构建（仅维护者）**：使用仓库外 600 权限的生产 Ed25519 key，不传 `AGENT_TEST_BUILD`，key 必须与 `agent/upgrade_trust.go` 内置公钥一致；私钥不进仓库/构建上下文/镜像/日志。公开镜像为 Docker Hub `z499738316/subdeck`（`4.24.0` / `latest`）。详见 `Dockerfile` 头部注释与 [`docs/en/deployment.md`](docs/en/deployment.md)。
+- **官方签名构建（仅维护者）**：使用仓库外 600 权限的生产 Ed25519 key，不传 `AGENT_TEST_BUILD`，key 必须与 `agent/upgrade_trust.go` 内置公钥一致；私钥不进仓库/构建上下文/镜像/日志。公开镜像为 Docker Hub `z499738316/subdeck`（`4.25.0` / `latest`）。详见 `Dockerfile` 头部注释与 [`docs/en/deployment.md`](docs/en/deployment.md)。
 
 `docker-compose.yml` 默认使用本地镜像 `sub-deck:latest`（`SUB_DECK_IMAGE` 可覆盖），不包含 `build:`/生产 key；把上面的 `-t sub-deck:dev-test` 改为 `-t sub-deck:latest` 后再 `docker compose up -d`，或设置 `SUB_DECK_IMAGE=sub-deck:dev-test` 使用测试 tag。
 
@@ -97,12 +97,12 @@ npm run dev:web
 - **AI 助手**：网页内置，兼容 OpenAI Chat Completions；工具可抓取、探测、诊断资源/聚合/TVBox/规则/AI 端点/日志，写入先生成提案。它不走 MCP transport，只与 MCP 共用工具注册表/执行器，详见 [`docs/ai-assistant-mcp.md`](docs/ai-assistant-mcp.md)。
 - **可观测**：流量统计、AI 消耗、访问日志、操作日志、通知记录；通知支持通用 Webhook（标准 JSON / 飞书文本 / 自定义模板）与邮件（SMTP），覆盖 20 类事件。
 - **监控**：主机管理与服务可用性监控两个 tab。主机用 Go 采集器一键接入（`hk_` token、公开上报、到期/标签、产物下载与 SHA-256），卡片显示采集器版本，落后于当前发布版本时提示可升级（手动升级为重新执行当前安装命令；另提供逐主机可选的自动升级，默认关闭）；卡片复制图标默认生成并复制 30 分钟一次性兼容短命令（`curl -fsSL <链接> | sh -c '<root/sudo 判断>'`：root 直接执行、非 root 有 sudo 用 sudo；接入信息另提供 root `| sh` / sudo `| sudo sh` 两版；仅能成功打开一次，勿在聊天/浏览器预览，生成后直接到终端执行，重新生成立即作废旧链接），完整命令在接入信息「高级」或「更多 → 复制完整命令」进入；接入信息已精简，token 只读并在行内提供「轮换」，另提供含 token 的 `.sh` 安装脚本与双架构离线包（`install.sh` + `linux-amd64/arm64` + `SHA256SUMS`），三种快捷方式随 token 轮换/删除失效；短链接兑换写 `host.install_link.redeem` 审计（仅结果/主机/server time，不含链接 id/token/IP/UA）。安装脚本兼容 OpenWrt 无 sudo 的 root 与群晖等 noexec 临时目录；试报 429 只提示跳过并等下一周期，采集器上报失败按 `HTTP <状态码>`/`network error` 输出分类，服务端错误信息经白名单、脱敏与截断。服务支持 HTTP/TCP/Ping 探测、心跳、24h/30d 可用率、证书、通知与可选 token 的公开状态页（默认关闭）。
-- **插件（L1 受限转换）**：只开放规则聚合公开输出变换（`rules.output.transform`）一个纯数据转换扩展点；管理员在「设置 → 插件」安装/绑定/启停/试运行/卸载单文件 JSON 包（manifest + `index.mjs`），独立 Node 权限模型子进程隔离，失败 fail-open 与连续失败自动停用，官方示例插件 dogfooding；不做 L2 通用插件系统。见 [`docs/plugins.md`](docs/plugins.md)。
+- **插件（L1 受限转换 / L2 插件宿主与管理）**：L1 只开放规则聚合公开输出变换（`rules.output.transform`）一个纯数据转换扩展点；管理员在「设置 → 插件」安装/绑定/启停/试运行/卸载单文件 JSON 包（manifest + `index.mjs`），独立 Node 权限模型子进程隔离，失败 fail-open 与连续失败自动停用，官方示例插件 dogfooding，见 [`docs/plugins.md`](docs/plugins.md)。L2 提供「扩展 → 插件管理」（`/plugins`）与受控插件宿主：从 GitHub/Gitee 公开仓库或上传 zip/tar 包预览安装，以独立 Node 权限模型子进程运行，`host.v1.*` 能力按 manifest 权限开放，配置密钥加密保存，插件页面通过沙箱 iframe + 短期 token 嵌入，支持启停/配置/更新/回滚/卸载与日志；不做插件市场、不做运行时 `npm install`（依赖仅安装/升级时一次性受控 `npm ci`）、不做多租户或强沙箱，见 [`docs/plugin-host.md`](docs/plugin-host.md) 与 [`docs/plugin-system-decision.md`](docs/plugin-system-decision.md)。
 - **体检**：书源、代理订阅、TVBox/直播源体检；只做网络层探测，不保存完整 URL 或敏感 header。
 
 ## 界面与设计
 
-管理端为 React 界面：左侧导航分为资源、聚合、AI 助手、监控、统计与日志、设置。聚合卡片展示公开路径、启停、类型、密钥与缓存状态；资源卡片只展示启用状态与内容来源，发布入口统一为「去聚合发布」；监控页分主机与服务两个 tab。深浅色与 390px 移动端可用。
+管理端为 React 界面：左侧导航分为资源、聚合、AI 助手、监控、统计与日志、扩展（插件管理）、设置。聚合卡片展示公开路径、启停、类型、密钥与缓存状态；资源卡片只展示启用状态与内容来源，发布入口统一为「去聚合发布」；监控页分主机与服务两个 tab。深浅色与 390px 移动端可用。
 
 ![资源列表](docs/screenshots/resources.png)
 
@@ -170,7 +170,7 @@ npm run public:check    # 公开树构建、docs:check 与脱敏扫描（末行 
 - 服务监控允许私网目标，但始终阻断云元数据、回环、link-local、未指定、组播与广播地址；通知渠道的内网放行规则见 [`docs/usage.md`](docs/usage.md)。
 - 默认不做旧版兼容；公开链接/接口/字段变更会明确列为不兼容变更。
 - 中文优先：界面、操作/错误消息与文档以简体中文为主，英文仅保留 `README.en.md`、`docs/en/deployment.md`、`docs/en/security.md` 最小集；不做英文 UI 与翻译框架，详见 [`docs/i18n-policy.md`](docs/i18n-policy.md)。
-- 插件：L0 配置化扩展继续保留；L1 受限转换插件（仅规则聚合公开输出变换）已交付；L2 通用插件系统（市场、远程安装、自动升级、任意能力/钩子）不做，决策、已知限制与 L2 重开条件见 [`docs/plugin-system-decision.md`](docs/plugin-system-decision.md) 与 [`docs/plugins.md`](docs/plugins.md)。
+- 插件：L0 配置化扩展继续保留；L1 受限转换插件（仅规则聚合公开输出变换）与 L2 受控插件宿主 + 插件管理已交付；L2 无插件市场、无运行时 `npm install`（依赖仅安装/升级时一次性受控安装）、无多租户、无强沙箱，已支持插件包预览安装、启停/配置/升级/回滚/卸载、插件页面 iframe + 短期 token、数据/日志/快照备份与审计；更大范围的依赖替换与插件平台扩展（公共插件路由/流式能力、订阅内容写入 API 等）作为后续任务推进。决策、已知限制与后续边界见 [`docs/plugin-system-decision.md`](docs/plugin-system-decision.md)、[`docs/plugins.md`](docs/plugins.md) 与 [`docs/plugin-host.md`](docs/plugin-host.md)。
 
 ## 文档
 
@@ -188,7 +188,8 @@ npm run public:check    # 公开树构建、docs:check 与脱敏扫描（末行 
 | [`docs/i18n-policy.md`](docs/i18n-policy.md) | 中文优先方向与英文最小集边界 |
 | [`docs/release-policy.md`](docs/release-policy.md) | 支持窗口、发布顺序、版本校验、镜像签名验证与公开快照同步 |
 | [`docs/plugins.md`](docs/plugins.md) | L1 受限转换插件：扩展点、包/manifest、隔离与失败语义、官方示例、API 摘要与安全边界 |
-| [`docs/plugin-system-decision.md`](docs/plugin-system-decision.md) | 插件系统决策（L0 保留、L1 交付、L2 不做与重开条件） |
+| [`docs/plugin-host.md`](docs/plugin-host.md) | L2 插件宿主与插件管理：manifest/包、host.v1 API、隔离/限额、受控出站、iframe/token、数据/日志/快照/备份、升级回滚、审计与边界 |
+| [`docs/plugin-system-decision.md`](docs/plugin-system-decision.md) | 插件系统决策（L0 保留、L1 受限转换插件、L2 受控插件宿主 + 插件管理、边界与重开条件） |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | 贡献指南、CLA 与门禁命令 |
 | [`SECURITY.md`](SECURITY.md) | 漏洞私密报告与支持范围 |
 | [`docs/coding-standards.md`](docs/coding-standards.md) | 代码规范 v3.4 |

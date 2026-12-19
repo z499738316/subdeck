@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Subdeck API (v1)",
-    "version": "4.24.0",
+    "version": "4.25.0",
     "description": "管理 API 默认使用管理员 Cookie 会话；受保护 /api/v1 路由也接受 Authorization 请求头携带 pat_ 前缀的访问令牌。出现 Authorization 头即进入 PAT 通道，无效/过期/吊销统一 401 且不回落 Cookie；PAT 不用于公开端点。"
   },
   "paths": {
@@ -24391,6 +24391,2518 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/extensions/plugins": {
+      "get": {
+        "operationId": "pluginHostList",
+        "summary": "插件列表与统计（仅管理员 Cookie 会话）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginHostListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "pluginHostInstall",
+        "summary": "安装插件（Git JSON 或 multipart 上传，需风险确认）",
+        "responses": {
+          "201": {
+            "description": "已创建",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginHostDetailResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游服务错误（固定安全文案）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "上游服务超时（固定安全文案）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginHostInstallRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/plugins/preview": {
+      "post": {
+        "operationId": "pluginHostPreview",
+        "summary": "预览插件（Git JSON 或 multipart 上传，无副作用）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginHostPreviewResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游服务错误（固定安全文案）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "上游服务超时（固定安全文案）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginHostPreviewRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/plugins/check-updates": {
+      "post": {
+        "operationId": "pluginHostCheckUpdates",
+        "summary": "检查 Git 来源插件更新（可选 autoApply）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginHostCheckUpdatesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游服务错误（固定安全文案）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "上游服务超时（固定安全文案）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginHostCheckUpdatesRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/plugins/{id}": {
+      "get": {
+        "operationId": "pluginHostGet",
+        "summary": "插件详情（不含密钥值）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginHostDetailResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$",
+              "minLength": 2,
+              "maxLength": 40
+            }
+          }
+        ]
+      },
+      "delete": {
+        "operationId": "pluginHostUninstall",
+        "summary": "卸载插件（需输入插件名称确认；默认保留数据）",
+        "responses": {
+          "204": {
+            "description": "成功"
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$",
+              "minLength": 2,
+              "maxLength": 40
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginHostUninstallRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/plugins/{id}/actions/start": {
+      "post": {
+        "operationId": "pluginHostStart",
+        "summary": "启动插件",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginHostDetailResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$",
+              "minLength": 2,
+              "maxLength": 40
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyBody"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/plugins/{id}/actions/stop": {
+      "post": {
+        "operationId": "pluginHostStop",
+        "summary": "停止插件（保留配置与数据）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginHostDetailResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$",
+              "minLength": 2,
+              "maxLength": 40
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyBody"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/plugins/{id}/actions/restart": {
+      "post": {
+        "operationId": "pluginHostRestart",
+        "summary": "重启插件",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginHostDetailResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$",
+              "minLength": 2,
+              "maxLength": 40
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyBody"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/plugins/{id}/actions/enable": {
+      "post": {
+        "operationId": "pluginHostEnable",
+        "summary": "启用插件（不自动启动）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginHostDetailResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$",
+              "minLength": 2,
+              "maxLength": 40
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyBody"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/plugins/{id}/actions/disable": {
+      "post": {
+        "operationId": "pluginHostDisable",
+        "summary": "禁用插件（先优雅停止；保留配置与数据）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginHostDetailResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$",
+              "minLength": 2,
+              "maxLength": 40
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmptyBody"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/plugins/{id}/config": {
+      "get": {
+        "operationId": "pluginHostConfigGet",
+        "summary": "读取配置（密码只返回是否已设置）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginHostConfigResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$",
+              "minLength": 2,
+              "maxLength": 40
+            }
+          }
+        ]
+      },
+      "put": {
+        "operationId": "pluginHostConfigUpdate",
+        "summary": "保存配置（密码省略保留、null 清除；可选重启）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginHostConfigResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$",
+              "minLength": 2,
+              "maxLength": 40
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginHostConfigRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/plugins/{id}/upgrade": {
+      "post": {
+        "operationId": "pluginHostUpgrade",
+        "summary": "升级插件（Git JSON 或 multipart 上传；失败自动回滚）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginHostDetailResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "上游服务错误（固定安全文案）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "上游服务超时（固定安全文案）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$",
+              "minLength": 2,
+              "maxLength": 40
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginHostUpgradeRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/plugins/{id}/rollback": {
+      "post": {
+        "operationId": "pluginHostRollback",
+        "summary": "回滚到上一版本（数据版本降低需确认）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginHostDetailResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$",
+              "minLength": 2,
+              "maxLength": 40
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginHostRollbackRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/plugins/{id}/settings": {
+      "put": {
+        "operationId": "pluginHostSettingsUpdate",
+        "summary": "更新自动更新/自动重启开关",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginHostDetailResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "状态冲突",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体过大",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "不支持的内容类型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "请求过于频繁（Retry-After 只在响应头）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$",
+              "minLength": 2,
+              "maxLength": 40
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PluginHostSettingsRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/extensions/plugins/{id}/logs": {
+      "get": {
+        "operationId": "pluginHostLogs",
+        "summary": "查询插件日志（脱敏；默认 200 上限 1000）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginHostLogsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$",
+              "minLength": 2,
+              "maxLength": 40
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": ["debug", "info", "warn", "error"]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/extensions/plugins/{id}/logs/download": {
+      "get": {
+        "operationId": "pluginHostLogsDownload",
+        "summary": "下载当前日志（附件，已脱敏，≤5 MiB）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "text/plain; charset=utf-8": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$",
+              "minLength": 2,
+              "maxLength": 40
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/extensions/plugins/{id}/ui-token": {
+      "get": {
+        "operationId": "pluginHostUiToken",
+        "summary": "签发插件页面短期 token（TTL 300 秒）",
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PluginHostTokenResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "来源校验或权限失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "错误响应",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "405": {
+            "description": "方法不被允许（带 Allow）",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "参数校验失败",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "服务器内部错误",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$",
+              "minLength": 2,
+              "maxLength": 40
+            }
+          }
+        ]
       }
     }
   },
@@ -53471,6 +55983,3176 @@
           }
         }
       },
+      "PluginHostPermissions": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["network", "allowPrivateNetwork", "hostApi", "publicHttp"],
+        "properties": {
+          "network": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50
+          },
+          "allowPrivateNetwork": {
+            "type": "boolean"
+          },
+          "hostApi": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "config.read",
+                "storage.kv",
+                "http.request",
+                "subscriptions.read",
+                "subscriptions.write",
+                "subscriptions.content.write",
+                "aggregates.read",
+                "aggregates.write",
+                "resources.read",
+                "notifications.emit",
+                "log.write"
+              ]
+            },
+            "maxItems": 11
+          },
+          "publicHttp": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PluginHostConfigField": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "label", "type"],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["string", "password", "url", "number", "boolean", "select", "list"]
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "default": {
+            "type": ["string", "number", "boolean", "array"],
+            "items": {
+              "type": "string"
+            }
+          },
+          "placeholder": {
+            "type": "string"
+          },
+          "help": {
+            "type": "string"
+          },
+          "pattern": {
+            "type": "string"
+          },
+          "min": {
+            "type": "number"
+          },
+          "max": {
+            "type": "number"
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["value", "label"],
+              "properties": {
+                "value": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              }
+            },
+            "maxItems": 100
+          }
+        }
+      },
+      "PluginHostManifest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "apiVersion",
+          "id",
+          "name",
+          "version",
+          "type",
+          "entry",
+          "description",
+          "compatibility",
+          "permissions",
+          "dataVersion",
+          "configSchema",
+          "configReload"
+        ],
+        "properties": {
+          "apiVersion": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["connector", "ai-adapter", "utility"]
+          },
+          "entry": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "compatibility": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["subdeck"],
+            "properties": {
+              "subdeck": {
+                "type": "string"
+              }
+            }
+          },
+          "permissions": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["network", "allowPrivateNetwork", "hostApi", "publicHttp"],
+            "properties": {
+              "network": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 50
+              },
+              "allowPrivateNetwork": {
+                "type": "boolean"
+              },
+              "hostApi": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "config.read",
+                    "storage.kv",
+                    "http.request",
+                    "subscriptions.read",
+                    "subscriptions.write",
+                    "subscriptions.content.write",
+                    "aggregates.read",
+                    "aggregates.write",
+                    "resources.read",
+                    "notifications.emit",
+                    "log.write"
+                  ]
+                },
+                "maxItems": 11
+              },
+              "publicHttp": {
+                "type": "boolean"
+              }
+            }
+          },
+          "ui": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["entry"],
+            "properties": {
+              "entry": {
+                "type": "string"
+              }
+            }
+          },
+          "menu": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label"],
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "icon": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            }
+          },
+          "dataVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "configSchema": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["key", "label", "type"],
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": ["string", "password", "url", "number", "boolean", "select", "list"]
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "default": {
+                  "type": ["string", "number", "boolean", "array"],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "placeholder": {
+                  "type": "string"
+                },
+                "help": {
+                  "type": "string"
+                },
+                "pattern": {
+                  "type": "string"
+                },
+                "min": {
+                  "type": "number"
+                },
+                "max": {
+                  "type": "number"
+                },
+                "options": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["value", "label"],
+                    "properties": {
+                      "value": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "maxItems": 100
+                }
+              }
+            },
+            "maxItems": 50
+          },
+          "configReload": {
+            "type": "string",
+            "enum": ["restart", "live"]
+          }
+        }
+      },
+      "PluginHostError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "message"],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "PluginHostLastError": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["category", "at", "message"],
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "invalid_package",
+              "manifest_invalid",
+              "incompatible",
+              "already_installed",
+              "version_not_higher",
+              "dependency_install_failed",
+              "download_failed",
+              "start_timeout",
+              "health_failed",
+              "crash",
+              "memory_limit",
+              "config_required",
+              "config_invalid",
+              "data_migration_failed",
+              "snapshot_failed",
+              "plugin_busy",
+              "invalid_state",
+              "not_ready",
+              "permission_denied",
+              "network_denied",
+              "rate_limited",
+              "revision_conflict",
+              "already_exists",
+              "engine_unavailable",
+              "not_found",
+              "version_missing",
+              "unsupported",
+              "internal"
+            ]
+          },
+          "at": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "PluginHostSource": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sourceKind"],
+        "properties": {
+          "sourceKind": {
+            "type": "string",
+            "enum": ["git", "upload"]
+          },
+          "repoUrl": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "refKind": {
+            "type": "string",
+            "enum": ["branch", "tag", "commit", "default"]
+          },
+          "resolvedCommit": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "archiveSha256": {
+            "type": "string"
+          },
+          "lockfileSha256": {
+            "type": "string"
+          }
+        }
+      },
+      "PluginHostSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "version",
+          "type",
+          "description",
+          "menu",
+          "permissions",
+          "enabled",
+          "status",
+          "healthAt",
+          "lastError",
+          "updateAvailable",
+          "needsConfig",
+          "sourceKind",
+          "autoUpdate",
+          "autoRestart",
+          "operation",
+          "previousVersion",
+          "hasUi",
+          "dataVersion",
+          "configReload",
+          "installedAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["connector", "ai-adapter", "utility"]
+          },
+          "description": {
+            "type": "string"
+          },
+          "menu": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["label"],
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "icon": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            }
+          },
+          "permissions": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["network", "allowPrivateNetwork", "hostApi", "publicHttp"],
+            "properties": {
+              "network": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 50
+              },
+              "allowPrivateNetwork": {
+                "type": "boolean"
+              },
+              "hostApi": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "config.read",
+                    "storage.kv",
+                    "http.request",
+                    "subscriptions.read",
+                    "subscriptions.write",
+                    "subscriptions.content.write",
+                    "aggregates.read",
+                    "aggregates.write",
+                    "resources.read",
+                    "notifications.emit",
+                    "log.write"
+                  ]
+                },
+                "maxItems": 11
+              },
+              "publicHttp": {
+                "type": "boolean"
+              }
+            }
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["stopped", "starting", "running", "stopping", "error", "updating"]
+          },
+          "healthAt": {
+            "type": ["string", "null"]
+          },
+          "lastError": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["category", "at", "message"],
+            "properties": {
+              "category": {
+                "type": "string",
+                "enum": [
+                  "invalid_package",
+                  "manifest_invalid",
+                  "incompatible",
+                  "already_installed",
+                  "version_not_higher",
+                  "dependency_install_failed",
+                  "download_failed",
+                  "start_timeout",
+                  "health_failed",
+                  "crash",
+                  "memory_limit",
+                  "config_required",
+                  "config_invalid",
+                  "data_migration_failed",
+                  "snapshot_failed",
+                  "plugin_busy",
+                  "invalid_state",
+                  "not_ready",
+                  "permission_denied",
+                  "network_denied",
+                  "rate_limited",
+                  "revision_conflict",
+                  "already_exists",
+                  "engine_unavailable",
+                  "not_found",
+                  "version_missing",
+                  "unsupported",
+                  "internal"
+                ]
+              },
+              "at": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            }
+          },
+          "updateAvailable": {
+            "type": "boolean"
+          },
+          "updateTargetVersion": {
+            "type": "string"
+          },
+          "needsConfig": {
+            "type": "boolean"
+          },
+          "sourceKind": {
+            "type": "string",
+            "enum": ["git", "upload"]
+          },
+          "autoUpdate": {
+            "type": "boolean"
+          },
+          "autoRestart": {
+            "type": "boolean"
+          },
+          "operation": {
+            "type": ["string", "null"],
+            "enum": [
+              "download",
+              "verify",
+              "dependencies",
+              "start",
+              "stop_old",
+              "switch",
+              "health",
+              "migrate",
+              "rollback",
+              "cleanup"
+            ]
+          },
+          "previousVersion": {
+            "type": ["string", "null"]
+          },
+          "hasUi": {
+            "type": "boolean"
+          },
+          "dataVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "configReload": {
+            "type": "string",
+            "enum": ["restart", "live"]
+          },
+          "installedAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        }
+      },
+      "PluginHostStats": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["installed", "running", "stopped", "updatable", "error", "needsConfig"],
+        "properties": {
+          "installed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "running": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "stopped": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updatable": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "error": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "needsConfig": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "PluginHostListResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["items", "stats"],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "id",
+                    "name",
+                    "version",
+                    "type",
+                    "description",
+                    "menu",
+                    "permissions",
+                    "enabled",
+                    "status",
+                    "healthAt",
+                    "lastError",
+                    "updateAvailable",
+                    "needsConfig",
+                    "sourceKind",
+                    "autoUpdate",
+                    "autoRestart",
+                    "operation",
+                    "previousVersion",
+                    "hasUi",
+                    "dataVersion",
+                    "configReload",
+                    "installedAt",
+                    "updatedAt"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": ["connector", "ai-adapter", "utility"]
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "menu": {
+                      "type": ["object", "null"],
+                      "additionalProperties": false,
+                      "required": ["label"],
+                      "properties": {
+                        "label": {
+                          "type": "string"
+                        },
+                        "icon": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "permissions": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["network", "allowPrivateNetwork", "hostApi", "publicHttp"],
+                      "properties": {
+                        "network": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "maxItems": 50
+                        },
+                        "allowPrivateNetwork": {
+                          "type": "boolean"
+                        },
+                        "hostApi": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "enum": [
+                              "config.read",
+                              "storage.kv",
+                              "http.request",
+                              "subscriptions.read",
+                              "subscriptions.write",
+                              "subscriptions.content.write",
+                              "aggregates.read",
+                              "aggregates.write",
+                              "resources.read",
+                              "notifications.emit",
+                              "log.write"
+                            ]
+                          },
+                          "maxItems": 11
+                        },
+                        "publicHttp": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": ["stopped", "starting", "running", "stopping", "error", "updating"]
+                    },
+                    "healthAt": {
+                      "type": ["string", "null"]
+                    },
+                    "lastError": {
+                      "type": ["object", "null"],
+                      "additionalProperties": false,
+                      "required": ["category", "at", "message"],
+                      "properties": {
+                        "category": {
+                          "type": "string",
+                          "enum": [
+                            "invalid_package",
+                            "manifest_invalid",
+                            "incompatible",
+                            "already_installed",
+                            "version_not_higher",
+                            "dependency_install_failed",
+                            "download_failed",
+                            "start_timeout",
+                            "health_failed",
+                            "crash",
+                            "memory_limit",
+                            "config_required",
+                            "config_invalid",
+                            "data_migration_failed",
+                            "snapshot_failed",
+                            "plugin_busy",
+                            "invalid_state",
+                            "not_ready",
+                            "permission_denied",
+                            "network_denied",
+                            "rate_limited",
+                            "revision_conflict",
+                            "already_exists",
+                            "engine_unavailable",
+                            "not_found",
+                            "version_missing",
+                            "unsupported",
+                            "internal"
+                          ]
+                        },
+                        "at": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "updateAvailable": {
+                      "type": "boolean"
+                    },
+                    "updateTargetVersion": {
+                      "type": "string"
+                    },
+                    "needsConfig": {
+                      "type": "boolean"
+                    },
+                    "sourceKind": {
+                      "type": "string",
+                      "enum": ["git", "upload"]
+                    },
+                    "autoUpdate": {
+                      "type": "boolean"
+                    },
+                    "autoRestart": {
+                      "type": "boolean"
+                    },
+                    "operation": {
+                      "type": ["string", "null"],
+                      "enum": [
+                        "download",
+                        "verify",
+                        "dependencies",
+                        "start",
+                        "stop_old",
+                        "switch",
+                        "health",
+                        "migrate",
+                        "rollback",
+                        "cleanup"
+                      ]
+                    },
+                    "previousVersion": {
+                      "type": ["string", "null"]
+                    },
+                    "hasUi": {
+                      "type": "boolean"
+                    },
+                    "dataVersion": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "configReload": {
+                      "type": "string",
+                      "enum": ["restart", "live"]
+                    },
+                    "installedAt": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "stats": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "installed",
+                  "running",
+                  "stopped",
+                  "updatable",
+                  "error",
+                  "needsConfig"
+                ],
+                "properties": {
+                  "installed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "running": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "stopped": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "updatable": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "error": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "needsConfig": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "PluginHostDetail": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "version",
+          "type",
+          "description",
+          "menu",
+          "permissions",
+          "enabled",
+          "status",
+          "healthAt",
+          "lastError",
+          "updateAvailable",
+          "needsConfig",
+          "sourceKind",
+          "autoUpdate",
+          "autoRestart",
+          "operation",
+          "previousVersion",
+          "hasUi",
+          "dataVersion",
+          "configReload",
+          "installedAt",
+          "updatedAt",
+          "source",
+          "currentVersion",
+          "uiEntry",
+          "permissionsFull",
+          "configFields",
+          "configComplete",
+          "missingConfig",
+          "dataBytes",
+          "logBytes",
+          "startedAt",
+          "uptimeSeconds",
+          "lockedVersion"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["connector", "ai-adapter", "utility"]
+          },
+          "description": {
+            "type": "string"
+          },
+          "menu": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["label"],
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "icon": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            }
+          },
+          "permissions": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["network", "allowPrivateNetwork", "hostApi", "publicHttp"],
+            "properties": {
+              "network": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 50
+              },
+              "allowPrivateNetwork": {
+                "type": "boolean"
+              },
+              "hostApi": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "config.read",
+                    "storage.kv",
+                    "http.request",
+                    "subscriptions.read",
+                    "subscriptions.write",
+                    "subscriptions.content.write",
+                    "aggregates.read",
+                    "aggregates.write",
+                    "resources.read",
+                    "notifications.emit",
+                    "log.write"
+                  ]
+                },
+                "maxItems": 11
+              },
+              "publicHttp": {
+                "type": "boolean"
+              }
+            }
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["stopped", "starting", "running", "stopping", "error", "updating"]
+          },
+          "healthAt": {
+            "type": ["string", "null"]
+          },
+          "lastError": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["category", "at", "message"],
+            "properties": {
+              "category": {
+                "type": "string",
+                "enum": [
+                  "invalid_package",
+                  "manifest_invalid",
+                  "incompatible",
+                  "already_installed",
+                  "version_not_higher",
+                  "dependency_install_failed",
+                  "download_failed",
+                  "start_timeout",
+                  "health_failed",
+                  "crash",
+                  "memory_limit",
+                  "config_required",
+                  "config_invalid",
+                  "data_migration_failed",
+                  "snapshot_failed",
+                  "plugin_busy",
+                  "invalid_state",
+                  "not_ready",
+                  "permission_denied",
+                  "network_denied",
+                  "rate_limited",
+                  "revision_conflict",
+                  "already_exists",
+                  "engine_unavailable",
+                  "not_found",
+                  "version_missing",
+                  "unsupported",
+                  "internal"
+                ]
+              },
+              "at": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            }
+          },
+          "updateAvailable": {
+            "type": "boolean"
+          },
+          "updateTargetVersion": {
+            "type": "string"
+          },
+          "needsConfig": {
+            "type": "boolean"
+          },
+          "sourceKind": {
+            "type": "string",
+            "enum": ["git", "upload"]
+          },
+          "autoUpdate": {
+            "type": "boolean"
+          },
+          "autoRestart": {
+            "type": "boolean"
+          },
+          "operation": {
+            "type": ["string", "null"],
+            "enum": [
+              "download",
+              "verify",
+              "dependencies",
+              "start",
+              "stop_old",
+              "switch",
+              "health",
+              "migrate",
+              "rollback",
+              "cleanup"
+            ]
+          },
+          "previousVersion": {
+            "type": ["string", "null"]
+          },
+          "hasUi": {
+            "type": "boolean"
+          },
+          "dataVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "configReload": {
+            "type": "string",
+            "enum": ["restart", "live"]
+          },
+          "installedAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "source": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sourceKind"],
+            "properties": {
+              "sourceKind": {
+                "type": "string",
+                "enum": ["git", "upload"]
+              },
+              "repoUrl": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "ref": {
+                "type": "string"
+              },
+              "refKind": {
+                "type": "string",
+                "enum": ["branch", "tag", "commit", "default"]
+              },
+              "commit": {
+                "type": "string"
+              },
+              "archiveSha256": {
+                "type": "string"
+              },
+              "lockfileSha256": {
+                "type": "string"
+              }
+            }
+          },
+          "currentVersion": {
+            "type": "string"
+          },
+          "uiEntry": {
+            "type": ["string", "null"]
+          },
+          "permissionsFull": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["network", "allowPrivateNetwork", "hostApi", "publicHttp"],
+            "properties": {
+              "network": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 50
+              },
+              "allowPrivateNetwork": {
+                "type": "boolean"
+              },
+              "hostApi": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "config.read",
+                    "storage.kv",
+                    "http.request",
+                    "subscriptions.read",
+                    "subscriptions.write",
+                    "subscriptions.content.write",
+                    "aggregates.read",
+                    "aggregates.write",
+                    "resources.read",
+                    "notifications.emit",
+                    "log.write"
+                  ]
+                },
+                "maxItems": 11
+              },
+              "publicHttp": {
+                "type": "boolean"
+              }
+            }
+          },
+          "configFields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["key", "label", "type", "required"],
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": ["string", "password", "url", "number", "boolean", "select", "list"]
+                },
+                "required": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "configComplete": {
+            "type": "boolean"
+          },
+          "missingConfig": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "dataBytes": {
+            "type": ["integer", "null"],
+            "minimum": 0
+          },
+          "logBytes": {
+            "type": ["integer", "null"],
+            "minimum": 0
+          },
+          "startedAt": {
+            "type": ["string", "null"]
+          },
+          "uptimeSeconds": {
+            "type": ["integer", "null"],
+            "minimum": 0
+          },
+          "lockedVersion": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PluginHostDetailResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name",
+              "version",
+              "type",
+              "description",
+              "menu",
+              "permissions",
+              "enabled",
+              "status",
+              "healthAt",
+              "lastError",
+              "updateAvailable",
+              "needsConfig",
+              "sourceKind",
+              "autoUpdate",
+              "autoRestart",
+              "operation",
+              "previousVersion",
+              "hasUi",
+              "dataVersion",
+              "configReload",
+              "installedAt",
+              "updatedAt",
+              "source",
+              "currentVersion",
+              "uiEntry",
+              "permissionsFull",
+              "configFields",
+              "configComplete",
+              "missingConfig",
+              "dataBytes",
+              "logBytes",
+              "startedAt",
+              "uptimeSeconds",
+              "lockedVersion"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": ["connector", "ai-adapter", "utility"]
+              },
+              "description": {
+                "type": "string"
+              },
+              "menu": {
+                "type": ["object", "null"],
+                "additionalProperties": false,
+                "required": ["label"],
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "icon": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                }
+              },
+              "permissions": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["network", "allowPrivateNetwork", "hostApi", "publicHttp"],
+                "properties": {
+                  "network": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 50
+                  },
+                  "allowPrivateNetwork": {
+                    "type": "boolean"
+                  },
+                  "hostApi": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "config.read",
+                        "storage.kv",
+                        "http.request",
+                        "subscriptions.read",
+                        "subscriptions.write",
+                        "subscriptions.content.write",
+                        "aggregates.read",
+                        "aggregates.write",
+                        "resources.read",
+                        "notifications.emit",
+                        "log.write"
+                      ]
+                    },
+                    "maxItems": 11
+                  },
+                  "publicHttp": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "status": {
+                "type": "string",
+                "enum": ["stopped", "starting", "running", "stopping", "error", "updating"]
+              },
+              "healthAt": {
+                "type": ["string", "null"]
+              },
+              "lastError": {
+                "type": ["object", "null"],
+                "additionalProperties": false,
+                "required": ["category", "at", "message"],
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "enum": [
+                      "invalid_package",
+                      "manifest_invalid",
+                      "incompatible",
+                      "already_installed",
+                      "version_not_higher",
+                      "dependency_install_failed",
+                      "download_failed",
+                      "start_timeout",
+                      "health_failed",
+                      "crash",
+                      "memory_limit",
+                      "config_required",
+                      "config_invalid",
+                      "data_migration_failed",
+                      "snapshot_failed",
+                      "plugin_busy",
+                      "invalid_state",
+                      "not_ready",
+                      "permission_denied",
+                      "network_denied",
+                      "rate_limited",
+                      "revision_conflict",
+                      "already_exists",
+                      "engine_unavailable",
+                      "not_found",
+                      "version_missing",
+                      "unsupported",
+                      "internal"
+                    ]
+                  },
+                  "at": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                }
+              },
+              "updateAvailable": {
+                "type": "boolean"
+              },
+              "updateTargetVersion": {
+                "type": "string"
+              },
+              "needsConfig": {
+                "type": "boolean"
+              },
+              "sourceKind": {
+                "type": "string",
+                "enum": ["git", "upload"]
+              },
+              "autoUpdate": {
+                "type": "boolean"
+              },
+              "autoRestart": {
+                "type": "boolean"
+              },
+              "operation": {
+                "type": ["string", "null"],
+                "enum": [
+                  "download",
+                  "verify",
+                  "dependencies",
+                  "start",
+                  "stop_old",
+                  "switch",
+                  "health",
+                  "migrate",
+                  "rollback",
+                  "cleanup"
+                ]
+              },
+              "previousVersion": {
+                "type": ["string", "null"]
+              },
+              "hasUi": {
+                "type": "boolean"
+              },
+              "dataVersion": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "configReload": {
+                "type": "string",
+                "enum": ["restart", "live"]
+              },
+              "installedAt": {
+                "type": "string"
+              },
+              "updatedAt": {
+                "type": "string"
+              },
+              "source": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["sourceKind"],
+                "properties": {
+                  "sourceKind": {
+                    "type": "string",
+                    "enum": ["git", "upload"]
+                  },
+                  "repoUrl": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "ref": {
+                    "type": "string"
+                  },
+                  "refKind": {
+                    "type": "string",
+                    "enum": ["branch", "tag", "commit", "default"]
+                  },
+                  "commit": {
+                    "type": "string"
+                  },
+                  "archiveSha256": {
+                    "type": "string"
+                  },
+                  "lockfileSha256": {
+                    "type": "string"
+                  }
+                }
+              },
+              "currentVersion": {
+                "type": "string"
+              },
+              "uiEntry": {
+                "type": ["string", "null"]
+              },
+              "permissionsFull": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["network", "allowPrivateNetwork", "hostApi", "publicHttp"],
+                "properties": {
+                  "network": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 50
+                  },
+                  "allowPrivateNetwork": {
+                    "type": "boolean"
+                  },
+                  "hostApi": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "config.read",
+                        "storage.kv",
+                        "http.request",
+                        "subscriptions.read",
+                        "subscriptions.write",
+                        "subscriptions.content.write",
+                        "aggregates.read",
+                        "aggregates.write",
+                        "resources.read",
+                        "notifications.emit",
+                        "log.write"
+                      ]
+                    },
+                    "maxItems": 11
+                  },
+                  "publicHttp": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "configFields": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["key", "label", "type", "required"],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": ["string", "password", "url", "number", "boolean", "select", "list"]
+                    },
+                    "required": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              },
+              "configComplete": {
+                "type": "boolean"
+              },
+              "missingConfig": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "dataBytes": {
+                "type": ["integer", "null"],
+                "minimum": 0
+              },
+              "logBytes": {
+                "type": ["integer", "null"],
+                "minimum": 0
+              },
+              "startedAt": {
+                "type": ["string", "null"]
+              },
+              "uptimeSeconds": {
+                "type": ["integer", "null"],
+                "minimum": 0
+              },
+              "lockedVersion": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "PluginHostPreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "sourceKind",
+          "action",
+          "manifest",
+          "compatibility",
+          "source",
+          "resolvedCommit",
+          "archiveSha256",
+          "lockfileSha256",
+          "permissions",
+          "permissionSummary",
+          "permissionCategories",
+          "permissionCount",
+          "risk",
+          "configFields",
+          "configReload",
+          "dataVersion",
+          "existing",
+          "permissionAdded",
+          "dataVersionChange",
+          "needsMigrate",
+          "needsConfig",
+          "description",
+          "name",
+          "type"
+        ],
+        "properties": {
+          "sourceKind": {
+            "type": "string",
+            "enum": ["git", "upload"]
+          },
+          "action": {
+            "type": "string",
+            "enum": ["install", "upgrade", "error"]
+          },
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "message"],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            }
+          },
+          "manifest": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "apiVersion",
+              "id",
+              "name",
+              "version",
+              "type",
+              "entry",
+              "description",
+              "compatibility",
+              "permissions",
+              "dataVersion",
+              "configSchema",
+              "configReload"
+            ],
+            "properties": {
+              "apiVersion": {
+                "type": "string"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": ["connector", "ai-adapter", "utility"]
+              },
+              "entry": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "compatibility": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["subdeck"],
+                "properties": {
+                  "subdeck": {
+                    "type": "string"
+                  }
+                }
+              },
+              "permissions": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["network", "allowPrivateNetwork", "hostApi", "publicHttp"],
+                "properties": {
+                  "network": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 50
+                  },
+                  "allowPrivateNetwork": {
+                    "type": "boolean"
+                  },
+                  "hostApi": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "config.read",
+                        "storage.kv",
+                        "http.request",
+                        "subscriptions.read",
+                        "subscriptions.write",
+                        "subscriptions.content.write",
+                        "aggregates.read",
+                        "aggregates.write",
+                        "resources.read",
+                        "notifications.emit",
+                        "log.write"
+                      ]
+                    },
+                    "maxItems": 11
+                  },
+                  "publicHttp": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "ui": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["entry"],
+                "properties": {
+                  "entry": {
+                    "type": "string"
+                  }
+                }
+              },
+              "menu": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["label"],
+                "properties": {
+                  "label": {
+                    "type": "string"
+                  },
+                  "icon": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  }
+                }
+              },
+              "dataVersion": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "configSchema": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["key", "label", "type"],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": ["string", "password", "url", "number", "boolean", "select", "list"]
+                    },
+                    "required": {
+                      "type": "boolean"
+                    },
+                    "default": {
+                      "type": ["string", "number", "boolean", "array"],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "placeholder": {
+                      "type": "string"
+                    },
+                    "help": {
+                      "type": "string"
+                    },
+                    "pattern": {
+                      "type": "string"
+                    },
+                    "min": {
+                      "type": "number"
+                    },
+                    "max": {
+                      "type": "number"
+                    },
+                    "options": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["value", "label"],
+                        "properties": {
+                          "value": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "maxItems": 100
+                    }
+                  }
+                },
+                "maxItems": 50
+              },
+              "configReload": {
+                "type": "string",
+                "enum": ["restart", "live"]
+              }
+            }
+          },
+          "compatibility": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["constraint", "currentVersion", "ok"],
+            "properties": {
+              "constraint": {
+                "type": "string"
+              },
+              "currentVersion": {
+                "type": "string"
+              },
+              "ok": {
+                "type": "boolean"
+              }
+            }
+          },
+          "source": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sourceKind"],
+            "properties": {
+              "sourceKind": {
+                "type": "string",
+                "enum": ["git", "upload"]
+              },
+              "repoUrl": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "ref": {
+                "type": "string"
+              },
+              "refKind": {
+                "type": "string",
+                "enum": ["branch", "tag", "commit", "default"]
+              },
+              "resolvedCommit": {
+                "type": "string"
+              },
+              "commit": {
+                "type": "string"
+              },
+              "archiveSha256": {
+                "type": "string"
+              },
+              "lockfileSha256": {
+                "type": "string"
+              }
+            }
+          },
+          "resolvedCommit": {
+            "type": ["string", "null"]
+          },
+          "archiveSha256": {
+            "type": ["string", "null"]
+          },
+          "lockfileSha256": {
+            "type": ["string", "null"]
+          },
+          "permissions": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["network", "allowPrivateNetwork", "hostApi", "publicHttp"],
+            "properties": {
+              "network": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 50
+              },
+              "allowPrivateNetwork": {
+                "type": "boolean"
+              },
+              "hostApi": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "config.read",
+                    "storage.kv",
+                    "http.request",
+                    "subscriptions.read",
+                    "subscriptions.write",
+                    "subscriptions.content.write",
+                    "aggregates.read",
+                    "aggregates.write",
+                    "resources.read",
+                    "notifications.emit",
+                    "log.write"
+                  ]
+                },
+                "maxItems": 11
+              },
+              "publicHttp": {
+                "type": "boolean"
+              }
+            }
+          },
+          "permissionSummary": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["key", "label"],
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "warn": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "permissionCategories": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "permissionCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "risk": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["allowPrivateNetwork", "wildcardNetwork", "broadNetwork", "risks"],
+            "properties": {
+              "allowPrivateNetwork": {
+                "type": "boolean"
+              },
+              "wildcardNetwork": {
+                "type": "boolean"
+              },
+              "broadNetwork": {
+                "type": "boolean"
+              },
+              "risks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "configFields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["key", "label", "type", "required"],
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": ["string", "password", "url", "number", "boolean", "select", "list"]
+                },
+                "required": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "configReload": {
+            "type": "string",
+            "enum": ["restart", "live"]
+          },
+          "dataVersion": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "existing": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["id", "name", "version", "dataVersion"],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "dataVersion": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          },
+          "permissionAdded": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "networkAdded",
+              "hostApiAdded",
+              "allowPrivateNetworkAdded",
+              "publicHttpAdded",
+              "hasAdded"
+            ],
+            "properties": {
+              "networkAdded": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "hostApiAdded": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "allowPrivateNetworkAdded": {
+                "type": "boolean"
+              },
+              "publicHttpAdded": {
+                "type": "boolean"
+              },
+              "hasAdded": {
+                "type": "boolean"
+              }
+            }
+          },
+          "dataVersionChange": {
+            "type": ["object", "null"],
+            "additionalProperties": false,
+            "required": ["from", "to", "needsMigrate"],
+            "properties": {
+              "from": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "to": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "needsMigrate": {
+                "type": "boolean"
+              }
+            }
+          },
+          "needsMigrate": {
+            "type": "boolean"
+          },
+          "needsConfig": {
+            "type": "boolean"
+          },
+          "description": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": ["connector", "ai-adapter", "utility"]
+          }
+        }
+      },
+      "PluginHostPreviewResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "sourceKind",
+              "action",
+              "manifest",
+              "compatibility",
+              "source",
+              "resolvedCommit",
+              "archiveSha256",
+              "lockfileSha256",
+              "permissions",
+              "permissionSummary",
+              "permissionCategories",
+              "permissionCount",
+              "risk",
+              "configFields",
+              "configReload",
+              "dataVersion",
+              "existing",
+              "permissionAdded",
+              "dataVersionChange",
+              "needsMigrate",
+              "needsConfig",
+              "description",
+              "name",
+              "type"
+            ],
+            "properties": {
+              "sourceKind": {
+                "type": "string",
+                "enum": ["git", "upload"]
+              },
+              "action": {
+                "type": "string",
+                "enum": ["install", "upgrade", "error"]
+              },
+              "error": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["code", "message"],
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                }
+              },
+              "manifest": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "apiVersion",
+                  "id",
+                  "name",
+                  "version",
+                  "type",
+                  "entry",
+                  "description",
+                  "compatibility",
+                  "permissions",
+                  "dataVersion",
+                  "configSchema",
+                  "configReload"
+                ],
+                "properties": {
+                  "apiVersion": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": ["connector", "ai-adapter", "utility"]
+                  },
+                  "entry": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "compatibility": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["subdeck"],
+                    "properties": {
+                      "subdeck": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "permissions": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["network", "allowPrivateNetwork", "hostApi", "publicHttp"],
+                    "properties": {
+                      "network": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "maxItems": 50
+                      },
+                      "allowPrivateNetwork": {
+                        "type": "boolean"
+                      },
+                      "hostApi": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "config.read",
+                            "storage.kv",
+                            "http.request",
+                            "subscriptions.read",
+                            "subscriptions.write",
+                            "subscriptions.content.write",
+                            "aggregates.read",
+                            "aggregates.write",
+                            "resources.read",
+                            "notifications.emit",
+                            "log.write"
+                          ]
+                        },
+                        "maxItems": 11
+                      },
+                      "publicHttp": {
+                        "type": "boolean"
+                      }
+                    }
+                  },
+                  "ui": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["entry"],
+                    "properties": {
+                      "entry": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "menu": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["label"],
+                    "properties": {
+                      "label": {
+                        "type": "string"
+                      },
+                      "icon": {
+                        "type": "string"
+                      },
+                      "path": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "dataVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "configSchema": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["key", "label", "type"],
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "string",
+                            "password",
+                            "url",
+                            "number",
+                            "boolean",
+                            "select",
+                            "list"
+                          ]
+                        },
+                        "required": {
+                          "type": "boolean"
+                        },
+                        "default": {
+                          "type": ["string", "number", "boolean", "array"],
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "placeholder": {
+                          "type": "string"
+                        },
+                        "help": {
+                          "type": "string"
+                        },
+                        "pattern": {
+                          "type": "string"
+                        },
+                        "min": {
+                          "type": "number"
+                        },
+                        "max": {
+                          "type": "number"
+                        },
+                        "options": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["value", "label"],
+                            "properties": {
+                              "value": {
+                                "type": "string"
+                              },
+                              "label": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "maxItems": 100
+                        }
+                      }
+                    },
+                    "maxItems": 50
+                  },
+                  "configReload": {
+                    "type": "string",
+                    "enum": ["restart", "live"]
+                  }
+                }
+              },
+              "compatibility": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["constraint", "currentVersion", "ok"],
+                "properties": {
+                  "constraint": {
+                    "type": "string"
+                  },
+                  "currentVersion": {
+                    "type": "string"
+                  },
+                  "ok": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "source": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["sourceKind"],
+                "properties": {
+                  "sourceKind": {
+                    "type": "string",
+                    "enum": ["git", "upload"]
+                  },
+                  "repoUrl": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "ref": {
+                    "type": "string"
+                  },
+                  "refKind": {
+                    "type": "string",
+                    "enum": ["branch", "tag", "commit", "default"]
+                  },
+                  "resolvedCommit": {
+                    "type": "string"
+                  },
+                  "commit": {
+                    "type": "string"
+                  },
+                  "archiveSha256": {
+                    "type": "string"
+                  },
+                  "lockfileSha256": {
+                    "type": "string"
+                  }
+                }
+              },
+              "resolvedCommit": {
+                "type": ["string", "null"]
+              },
+              "archiveSha256": {
+                "type": ["string", "null"]
+              },
+              "lockfileSha256": {
+                "type": ["string", "null"]
+              },
+              "permissions": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["network", "allowPrivateNetwork", "hostApi", "publicHttp"],
+                "properties": {
+                  "network": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 50
+                  },
+                  "allowPrivateNetwork": {
+                    "type": "boolean"
+                  },
+                  "hostApi": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "config.read",
+                        "storage.kv",
+                        "http.request",
+                        "subscriptions.read",
+                        "subscriptions.write",
+                        "subscriptions.content.write",
+                        "aggregates.read",
+                        "aggregates.write",
+                        "resources.read",
+                        "notifications.emit",
+                        "log.write"
+                      ]
+                    },
+                    "maxItems": 11
+                  },
+                  "publicHttp": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "permissionSummary": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["key", "label"],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "warn": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              },
+              "permissionCategories": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "permissionCount": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "risk": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["allowPrivateNetwork", "wildcardNetwork", "broadNetwork", "risks"],
+                "properties": {
+                  "allowPrivateNetwork": {
+                    "type": "boolean"
+                  },
+                  "wildcardNetwork": {
+                    "type": "boolean"
+                  },
+                  "broadNetwork": {
+                    "type": "boolean"
+                  },
+                  "risks": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "configFields": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["key", "label", "type", "required"],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": ["string", "password", "url", "number", "boolean", "select", "list"]
+                    },
+                    "required": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              },
+              "configReload": {
+                "type": "string",
+                "enum": ["restart", "live"]
+              },
+              "dataVersion": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "existing": {
+                "type": ["object", "null"],
+                "additionalProperties": false,
+                "required": ["id", "name", "version", "dataVersion"],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "string"
+                  },
+                  "dataVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              },
+              "permissionAdded": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "networkAdded",
+                  "hostApiAdded",
+                  "allowPrivateNetworkAdded",
+                  "publicHttpAdded",
+                  "hasAdded"
+                ],
+                "properties": {
+                  "networkAdded": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "hostApiAdded": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "allowPrivateNetworkAdded": {
+                    "type": "boolean"
+                  },
+                  "publicHttpAdded": {
+                    "type": "boolean"
+                  },
+                  "hasAdded": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "dataVersionChange": {
+                "type": ["object", "null"],
+                "additionalProperties": false,
+                "required": ["from", "to", "needsMigrate"],
+                "properties": {
+                  "from": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "to": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "needsMigrate": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "needsMigrate": {
+                "type": "boolean"
+              },
+              "needsConfig": {
+                "type": "boolean"
+              },
+              "description": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": ["connector", "ai-adapter", "utility"]
+              }
+            }
+          }
+        }
+      },
+      "PluginHostCheckUpdatesResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["results", "checkedAt"],
+            "properties": {
+              "results": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "pluginId",
+                    "sourceKind",
+                    "updateAvailable",
+                    "currentVersion",
+                    "checkedAt"
+                  ],
+                  "properties": {
+                    "pluginId": {
+                      "type": "string"
+                    },
+                    "sourceKind": {
+                      "type": "string",
+                      "enum": ["git", "upload"]
+                    },
+                    "updateAvailable": {
+                      "type": "boolean"
+                    },
+                    "currentVersion": {
+                      "type": "string"
+                    },
+                    "targetVersion": {
+                      "type": "string"
+                    },
+                    "targetCommit": {
+                      "type": "string"
+                    },
+                    "targetRef": {
+                      "type": "string"
+                    },
+                    "permissionAdded": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "networkAdded",
+                        "hostApiAdded",
+                        "allowPrivateNetworkAdded",
+                        "publicHttpAdded",
+                        "hasAdded"
+                      ],
+                      "properties": {
+                        "networkAdded": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "hostApiAdded": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "allowPrivateNetworkAdded": {
+                          "type": "boolean"
+                        },
+                        "publicHttpAdded": {
+                          "type": "boolean"
+                        },
+                        "hasAdded": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "dataVersionChange": {
+                      "type": ["object", "null"],
+                      "additionalProperties": false,
+                      "required": ["from", "to", "needsMigrate"],
+                      "properties": {
+                        "from": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "to": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "needsMigrate": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "needsMigrate": {
+                      "type": "boolean"
+                    },
+                    "checkedAt": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["code", "message"],
+                      "properties": {
+                        "code": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "rolledBack": {
+                      "type": "boolean"
+                    },
+                    "autoApplied": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              },
+              "checkedAt": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "PluginHostConfigResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["schema", "values", "secrets", "configReload"],
+            "properties": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["key", "label", "type"],
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "type": "string",
+                      "enum": ["string", "password", "url", "number", "boolean", "select", "list"]
+                    },
+                    "required": {
+                      "type": "boolean"
+                    },
+                    "default": {
+                      "type": ["string", "number", "boolean", "array"],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "placeholder": {
+                      "type": "string"
+                    },
+                    "help": {
+                      "type": "string"
+                    },
+                    "pattern": {
+                      "type": "string"
+                    },
+                    "min": {
+                      "type": "number"
+                    },
+                    "max": {
+                      "type": "number"
+                    },
+                    "options": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["value", "label"],
+                        "properties": {
+                          "value": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "maxItems": 100
+                    }
+                  }
+                },
+                "maxItems": 50
+              },
+              "values": {
+                "type": "object",
+                "additionalProperties": true
+              },
+              "secrets": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["isSet"],
+                  "properties": {
+                    "isSet": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              },
+              "configReload": {
+                "type": "string",
+                "enum": ["restart", "live"]
+              },
+              "restartError": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["code", "message"],
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "PluginHostTokenResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["token", "expiresAt"],
+            "properties": {
+              "token": {
+                "type": "string"
+              },
+              "expiresAt": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "PluginHostLogEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["time", "level", "source", "message"],
+        "properties": {
+          "time": {
+            "type": "string"
+          },
+          "level": {
+            "type": "string",
+            "enum": ["debug", "info", "warn", "error"]
+          },
+          "source": {
+            "type": "string",
+            "enum": ["stdout", "stderr", "log.write"]
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "PluginHostLogsResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["items"],
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["time", "level", "source", "message"],
+                  "properties": {
+                    "time": {
+                      "type": "string"
+                    },
+                    "level": {
+                      "type": "string",
+                      "enum": ["debug", "info", "warn", "error"]
+                    },
+                    "source": {
+                      "type": "string",
+                      "enum": ["stdout", "stderr", "log.write"]
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "PluginHostIdParams": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$",
+            "minLength": 2,
+            "maxLength": 40
+          }
+        }
+      },
+      "PluginHostPreviewRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sourceKind", "repoUrl"],
+        "properties": {
+          "sourceKind": {
+            "type": "string",
+            "enum": ["git"]
+          },
+          "repoUrl": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "ref": {
+            "type": "string",
+            "maxLength": 100
+          }
+        }
+      },
+      "PluginHostInstallRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sourceKind", "acknowledgeRisk"],
+        "properties": {
+          "sourceKind": {
+            "type": "string",
+            "enum": ["git"]
+          },
+          "repoUrl": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "ref": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "expectedCommit": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "expectedSha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "acknowledgeRisk": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PluginHostUpgradeRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["acknowledgeRisk"],
+        "properties": {
+          "sourceKind": {
+            "type": "string",
+            "enum": ["git"]
+          },
+          "repoUrl": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "path": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "ref": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "expectedCommit": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "expectedSha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "acknowledgeRisk": {
+            "type": "boolean"
+          },
+          "acknowledgePermissions": {
+            "type": "boolean"
+          },
+          "preUpgradeBackup": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PluginHostRollbackRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "acknowledgeRisk": {
+            "type": "boolean"
+          },
+          "acknowledgeDataLoss": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PluginHostSettingsRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "autoUpdate": {
+            "type": "boolean"
+          },
+          "autoRestart": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PluginHostConfigRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["values"],
+        "properties": {
+          "values": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "restart": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PluginHostCheckUpdatesRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "autoApply": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PluginHostLogsQuery": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "level": {
+            "type": "string",
+            "enum": ["debug", "info", "warn", "error"]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          },
+          "before": {
+            "type": "string",
+            "maxLength": 64
+          }
+        }
+      },
+      "PluginHostUninstallRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["confirmName"],
+        "properties": {
+          "confirmName": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "deleteData": {
+            "type": "boolean"
+          }
+        }
+      },
       "BackupAutoConfigView": {
         "type": "object",
         "required": [
@@ -54158,6 +59840,34 @@
                   },
                   "tool": {
                     "type": "string"
+                  },
+                  "rolledBack": {
+                    "type": "boolean"
+                  },
+                  "requiresDataLossConfirm": {
+                    "type": "boolean"
+                  },
+                  "requiresPermissionConfirm": {
+                    "type": "boolean"
+                  },
+                  "requiresConfirmation": {
+                    "type": "boolean"
+                  },
+                  "previousVersion": {
+                    "type": "string"
+                  },
+                  "currentVersion": {
+                    "type": "string"
+                  },
+                  "fromVersion": {
+                    "type": "string"
+                  },
+                  "toVersion": {
+                    "type": "string"
+                  },
+                  "action": {
+                    "type": "string",
+                    "enum": ["install", "upgrade"]
                   }
                 }
               }

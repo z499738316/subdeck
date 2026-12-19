@@ -43,6 +43,7 @@ const CURRENT_DOCS = [
   'docs/release-policy.md',
   'docs/plugin-system-decision.md',
   'docs/plugins.md',
+  'docs/plugin-host.md',
 ];
 const ACTIVE_DECK_PREFIX =
   /\/deck\/(?:assets|js|css|theme-init\.js|index\.html)|https?:\/\/[^\s/]+\/deck(?:[/?#\s`])|(?:served|available|accessible|deployed|hosted|mounted|exposed|open|visit|access)[^.\n]{0,30}\/deck(?![\w/])/i;

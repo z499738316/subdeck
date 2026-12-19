@@ -183,7 +183,7 @@ COPY --from=backend /app/dist/src ./dist/src
 COPY --from=backend /app/dist/scripts ./dist/scripts
 RUN ln -s /app/dist/scripts /app/scripts
 COPY --from=backend /app/dist/package.json ./dist/package.json
-# 生产依赖：白名单 fastify + @fastify/cookie 及其传递依赖；不含前端 devDependencies。
+# 生产依赖：deps 阶段按 package.json + package-lock.json 执行 npm ci --omit=dev 安装；不含前端 devDependencies。
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=web /app/public ./dist/public
 COPY --from=agent /app/public/agent ./dist/public/agent

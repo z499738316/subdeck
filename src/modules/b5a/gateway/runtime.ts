@@ -42,8 +42,8 @@ const UPSTREAM_KEY_COOLDOWNS = Object.freeze({
 });
 
 /**
- * signVideoId 的本地 seam：JS 实现在 checkJs:false 下把默认值形参推断为 null，
- * 运行期接受 number|null 的 rowIndex 与非空 signingKey（video-signing.js 内既有判定）。
+ * signVideoId 的本地 seam：DEP-P2 #6 起 jose 签名为异步，
+ * 运行期接受 number|null 的 rowIndex 与非空 signingKey（video-signing.ts 内既有判定）。
  */
 type SignVideoId = (
   resourceId: number,
@@ -53,7 +53,7 @@ type SignVideoId = (
   mapping: string,
   signingKey: Buffer | null | undefined,
   binding: unknown,
-) => string;
+) => Promise<string>;
 
 const signVideoIdSeam = signVideoIdCore as SignVideoId;
 
@@ -359,7 +359,7 @@ function createVideoTools({
 }) {
   const signingKey = secretKey ? deriveVideoSigningKey(secretKey) : null;
   return {
-    signVideoId: (
+    signVideoId: async (
       resourceId: number,
       upstreamId: string,
       issuedAt: number = Date.now(),
@@ -375,7 +375,7 @@ function createVideoTools({
         rowModel,
       });
     },
-    verifyVideoId: (token: unknown, aggregate: unknown) => {
+    verifyVideoId: async (token: unknown, aggregate: unknown) => {
       if (!signingKey) return null;
       return verifyVideoIdCore(token, aggregate, { signingKey, lookupResource });
     },

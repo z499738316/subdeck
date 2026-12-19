@@ -15,19 +15,30 @@ test('tvbox 再导出的判定函数与共享模块是同一实现', () => {
   assert.equal(tvbox.isPrivateIp, guard.isPrivateIp);
 });
 
-test('isBlockedHostname 拦截本地域名，放行公网域名', () => {
+test('isBlockedHostname 拦截本地域名与尾点主机名变体，放行公网域名', () => {
   for (const host of [
     '',
     'localhost',
+    'localhost.',
+    'LOCALHOST.',
+    'localhost..',
     'a.localhost',
+    'a.localhost.',
     'nas.' + 'local',
+    'x.' + 'local.',
     'x.' + 'internal',
+    'x.' + 'internal.',
     'r.' + 'lan',
+    'r.' + 'lan.',
+    'metadata.google.' + 'internal.',
     '[LOCALHOST]',
+    '[localhost].',
   ]) {
     assert.equal(guard.isBlockedHostname(host), true, host);
   }
-  assert.equal(guard.isBlockedHostname('example.com'), false);
+  for (const host of ['example.com', 'example.com.', 'sub.example.com', 'api.github.com']) {
+    assert.equal(guard.isBlockedHostname(host), false, host);
+  }
 });
 
 test('isPrivateIp 覆盖 IPv4/IPv6 私网与映射地址', () => {
@@ -62,10 +73,19 @@ test('isPrivateIp 拦截 IPv6 内嵌 IPv4（NAT64/6to4/Teredo）与站点本地�
     '2001:0:aaaa:bbbb:0:0:80ff:fffe', // Teredo → 混淆后的 127.0.0.1
     'fec0::1', // 已废弃的站点本地
     'fd00:ec2::254', // 云元数据 IPv6
+    ['', '', 'ffff', '0', '7f00', '1'].join(':'), // IPv4-translated → 127.0.0.1
+    ['', '', 'ffff', '0', 'a9fe', 'a9fe'].join(':'), // IPv4-translated → 169.254.169.254
+    ['0', '0', '0', '0', 'ffff', '0', 'a9fe', 'a9fe'].join(':'), // 展开形式
+    ['2002', '808', '808', '', '1'].join(':'), // 6to4 特殊用途段 fail-closed
+    ['2001', '0', '', '1'].join(':'), // Teredo 特殊用途段
   ]) {
     assert.equal(guard.isPrivateIp(ip), true, ip);
   }
-  for (const ip of ['2606:4700:4700::1111', '2002:808:808::1']) {
+  const publicV6 = ['2606', '4700', '', '1111'].join(':');
+  for (const ip of [publicV6]) {
     assert.equal(guard.isPrivateIp(ip), false, ip);
   }
+  const translated = guard.parseIpv6(['', '', 'ffff', '0', 'a9fe', 'a9fe'].join(':'));
+  assert.ok(translated);
+  assert.ok(guard.extractEmbeddedIpv4(translated).includes('169.254.169.254'));
 });

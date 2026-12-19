@@ -181,7 +181,7 @@ describe('AppShell 订阅编辑页', () => {
 });
 
 describe('AppShell 侧栏与顶栏', () => {
-  it('浮动玻璃菜单卡分 4 组、保留 6 个一级项，底部只放版本', () => {
+  it('浮动玻璃菜单卡分 5 组、保留 6 个一级项与插件管理入口，底部只放版本', () => {
     renderShell('/');
     const sidebar = screen.getByTestId('shell-sidebar');
     expect(sidebar.tagName).toBe('ASIDE');
@@ -197,9 +197,10 @@ describe('AppShell 侧栏与顶栏', () => {
       '资源与聚合',
       'AI',
       '运行',
+      '扩展',
       '系统',
     ]);
-    for (const key of ['resources', 'aggregates', 'ai', 'monitor', 'logs', 'settings']) {
+    for (const key of ['resources', 'aggregates', 'ai', 'monitor', 'logs', 'plugins', 'settings']) {
       expect(within(sidebar).getByTestId(`sidebar-${key}`), key).toBeInTheDocument();
     }
     expect(within(sidebar).getByText(`v${MOCK_VERSION}`)).toBeInTheDocument();
@@ -247,7 +248,7 @@ describe('AppShell 菜单内容', () => {
     const sidebar = screen.getByTestId('shell-sidebar');
     expect(screen.getByTestId('sidebar-resources')).toHaveTextContent('资源');
     expect(screen.getByTestId('sidebar-aggregates')).toHaveTextContent('聚合');
-    for (const label of ['资源与聚合', 'AI', '助手', '运行', '系统', '设置']) {
+    for (const label of ['资源与聚合', 'AI', '助手', '运行', '扩展', '系统', '设置']) {
       expect(sidebar).toHaveTextContent(label);
     }
     // 2026-11-30 界面批：每项只留名称，说明小字全部去掉。
