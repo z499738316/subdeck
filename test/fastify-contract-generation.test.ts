@@ -70,7 +70,7 @@ type GeneratorRun = {
   apiReferenceText: string;
 };
 // B3a+B3b+B3c+B4+B5a 96 路径 / 120 操作；B5b MCP 管理面新增 24 路径 / 37 操作；
-// 4.8.0 备份自动化新增 3 路径 / 4 操作；4.11.0 AI 导出与采样新增 5 路径 / 6 操作；D 批 3/3 新增版本/归因/密钥报表路由；插件系统 L1 新增 7 路径 / 10 操作；L2 插件宿主新增 16 路径 / 19 操作；共 177 路径 / 230 操作。
+// 4.8.0 备份自动化新增 3 路径 / 4 操作；4.11.0 AI 导出与采样新增 5 路径 / 6 操作；D 批 3/3 新增版本/归因/密钥报表路由；L2 插件宿主新增 16 路径 / 19 操作；4.26.0 移除 L1 7 路径 / 10 操作；共 170 路径 / 220 操作。
 const B3_PATHS = [
   '/api/v1/ai/chat',
   '/api/v1/ai/usage/keys',
@@ -228,13 +228,6 @@ const B3_PATHS = [
   '/api/v1/mcp/tools',
   '/api/v1/mcp/tools/actions/reset',
   // 插件系统 L1（7 路径 / 10 操作）
-  '/api/v1/plugins',
-  '/api/v1/plugins/examples/official',
-  '/api/v1/plugins/{id}',
-  '/api/v1/plugins/{id}/bindings',
-  '/api/v1/plugins/{id}/actions/enable',
-  '/api/v1/plugins/{id}/actions/disable',
-  '/api/v1/plugins/{id}/actions/test',
   // 插件系统 L2（16 路径 / 19 操作）
   '/api/v1/extensions/plugins',
   '/api/v1/extensions/plugins/preview',
@@ -319,11 +312,7 @@ function assertOpenApiPaths(doc: OpenApiDocument) {
     (sum, pathItem) => sum + Object.keys(pathItem).length,
     0,
   );
-  assert.equal(
-    operationCount,
-    230,
-    'B3a+B3b+B3c+B4+B5a+B5b+plugins+L2 必须恰有 230 条操作（177 条路径）',
-  );
+  assert.equal(operationCount, 220, 'B3a+B3b+B3c+B4+B5a+B5b+L2 必须恰有 220 条操作（170 条路径）');
   assert.equal(
     Object.keys(doc.paths).some((path) => path.startsWith('/deck')),
     false,
@@ -428,7 +417,7 @@ function assertOpenApiComponents(doc: OpenApiDocument) {
   assertQuotaSchema(doc);
 }
 
-test('OpenAPI 3.1 只包含 B3a+B3b+B3c+B4+B5a+B5b+plugins+L2 230 条路由与错误契约', () => {
+test('OpenAPI 3.1 只包含 B3a+B3b+B3c+B4+B5a+B5b+L2 220 条路由与错误契约', () => {
   const doc = JSON.parse(runs[0].openApiText);
   assertOpenApiPaths(doc);
   assertOpenApiComponents(doc);

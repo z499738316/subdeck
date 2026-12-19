@@ -773,7 +773,7 @@ function assertHttpFamiliesScanned(scanned: string[]) {
     .readdirSync(path.join(REPO_ROOT, 'src/http/fastify/contracts'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(contractsTs.length, 55, 'contracts 必须恰为 55 个 .ts（含 L2 5 个）');
+  assert.equal(contractsTs.length, 54, 'contracts 必须恰为 54 个 .ts（含 L2 5 个）');
   for (const name of contractsTs) {
     const rel = `src/http/fastify/contracts/${name}`;
     assert.ok(scanned.includes(rel), `${rel} 必须进入 B2 边界扫描集合（.ts walker 不得漏扫）`);
@@ -782,7 +782,7 @@ function assertHttpFamiliesScanned(scanned: string[]) {
     .readdirSync(path.join(REPO_ROOT, 'src/http/fastify/routes'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(routesTs.length, 46, 'routes 必须恰为 46 个 .ts（含 L2 4 个）');
+  assert.equal(routesTs.length, 45, 'routes 必须恰为 45 个 .ts（含 L2 4 个）');
   for (const name of routesTs) {
     const rel = `src/http/fastify/routes/${name}`;
     assert.ok(scanned.includes(rel), `${rel} 必须进入 B2 边界扫描集合（.ts walker 不得漏扫）`);

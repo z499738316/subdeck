@@ -426,13 +426,45 @@ const SYNC_ERROR_LABELS: Readonly<Record<string, string>> = Object.freeze({
   http_5xx: '上游返回 HTTP 5xx',
   tls: 'TLS 证书错误',
   connect: '网络连接失败',
+  // 4.26.0：内容校验类细分（R27：优先按状态码/extra.reason 判定，不靠文案子串）。
+  validation_failed: '内容校验未通过',
+  content_too_large: '来源内容超过大小限制',
+  no_rules: '来源内容没有可用的规则行',
+  unknown_content: '来源内容全部是未知格式的行',
 });
 // eslint-disable-next-line no-control-regex -- 通知展示剥离 C0 控制字符与 DEL
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g;
 
-/** 把资源导入的中文错误归一到稳定的通知错误类别（不携带原始异常）。 */
-function syncErrorKind(message: unknown): string {
-  const text = String(message || '');
+interface SyncErrorView {
+  message?: unknown;
+  status?: unknown;
+  extra?: { code?: unknown; reason?: unknown };
+}
+
+/** 422 校验失败的细分 reason → 通知类别（extra.reason 由 syncContentInvalid 写入）。 */
+function validationErrorKind(reason: unknown): string {
+  if (reason === 'content_too_large') return 'content_too_large';
+  if (reason === 'no_rules') return 'no_rules';
+  if (reason === 'unknown_content') return 'unknown_content';
+  return 'validation_failed';
+}
+
+/**
+ * 把同步失败归一到稳定的通知错误类别（不携带原始异常）：
+ * 优先按错误的结构化字段（HTTP 状态码 / extra.reason / extra.code）判定，
+ * 旧文案子串匹配只作为非 HttpError 的兜底——不再把 422 校验失败误报为「网络连接失败」。
+ */
+function syncErrorKind(err: SyncErrorView | null | undefined): string {
+  const status = Number(err?.status);
+  const extra = err?.extra;
+  if (status === 422 || extra?.code === 'validation_failed') {
+    return validationErrorKind(extra?.reason);
+  }
+  if (status === 504) return 'timeout';
+  if (Number.isFinite(status) && status >= 400) {
+    return status >= 500 ? 'http_5xx' : 'http_4xx';
+  }
+  const text = String(err?.message || '');
   if (text.includes('超时')) return 'timeout';
   if (text.includes('无法解析')) return 'dns';
   if (text.includes('内网') || text.includes('本地网络')) return 'blocked_private';
@@ -480,7 +512,7 @@ export function buildSourceSyncFailurePayload(
   err: { message?: unknown } | null | undefined,
 ) {
   const name = safeNotifyName(row?.name, `资源 ${row?.id}`);
-  const kind = syncErrorKind(err?.message || err);
+  const kind = syncErrorKind(err as SyncErrorView | null | undefined);
   return {
     eventType: 'source_sync_failed',
     eventKey: String(row?.id),

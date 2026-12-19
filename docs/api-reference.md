@@ -14,7 +14,7 @@ supersedes: []
 
 - OpenAPI 版本：`3.1.0`
 - 标题：`Subdeck API (v1)`
-- 契约版本：`4.25.0`（跟随 `package.json`）
+- 契约版本：`4.26.0`（跟随 `package.json`）
 - 作用域：管理 API `/api/v1`；公开聚合、AI 网关与 MCP 端点不在此契约内。
 
 ## 1. 认证
@@ -99,7 +99,7 @@ supersedes: []
 
 ## 3. 操作摘要
 
-本文覆盖 `contracts/openapi.json` 中全部 177 条路径、230 条操作，按模块分组（同组按路径与方法排序）。
+本文覆盖 `contracts/openapi.json` 中全部 170 条路径、220 条操作，按模块分组（同组按路径与方法排序）。
 
 ### aggregates（聚合）
 
@@ -2524,174 +2524,6 @@ supersedes: []
   - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
   - `500`：`ApiError`（服务器内部错误）
 
-### plugins
-
-#### `GET /api/v1/plugins` — `pluginsList`
-
-- 摘要：插件列表（按 id 升序，不含源码/绑定明细）
-- 参数：无
-- 请求体：无
-- 响应：
-  - `200`：`PluginListResponse`（成功）
-  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
-  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
-  - `405`：`ApiError`（方法不被允许（响应带 Allow））
-  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
-  - `500`：`ApiError`（服务器内部错误）
-
-#### `POST /api/v1/plugins` — `pluginsInstall`
-
-- 摘要：安装插件包（需风险确认；初始停用）
-- 参数：无
-- 请求体：`PluginPackageRequest`（`application/json`，必填）
-- 响应：
-  - `201`：`PluginDetailResponse`（已创建）
-  - `400`：`ApiError`（请求格式错误）
-  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
-  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
-  - `405`：`ApiError`（方法不被允许（响应带 Allow））
-  - `409`：`ApiError`（状态冲突）
-  - `413`：`ApiError`（请求体过大）
-  - `415`：`ApiError`（不支持的内容类型）
-  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
-  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
-  - `500`：`ApiError`（服务器内部错误）
-
-#### `GET /api/v1/plugins/examples/official` — `pluginsOfficialExample`
-
-- 摘要：官方示例插件包（内置固定 manifest + source）
-- 参数：无
-- 请求体：无
-- 响应：
-  - `200`：`PluginOfficialExampleResponse`（成功）
-  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
-  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
-  - `405`：`ApiError`（方法不被允许（响应带 Allow））
-  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
-  - `500`：`ApiError`（服务器内部错误）
-
-#### `GET /api/v1/plugins/{id}` — `pluginsGet`
-
-- 摘要：插件详情（含只读源码与绑定规则聚合）
-- 参数：`path` 参数 `id`（string，必填）
-- 请求体：无
-- 响应：
-  - `200`：`PluginDetailResponse`（成功）
-  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
-  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
-  - `404`：`ApiError`（错误响应）
-  - `405`：`ApiError`（方法不被允许（响应带 Allow））
-  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
-  - `500`：`ApiError`（服务器内部错误）
-
-#### `PUT /api/v1/plugins/{id}` — `pluginsUpdate`
-
-- 摘要：更新插件包（自动停用、保留绑定）
-- 参数：`path` 参数 `id`（string，必填）
-- 请求体：`PluginPackageRequest`（`application/json`，必填）
-- 响应：
-  - `200`：`PluginDetailResponse`（成功）
-  - `400`：`ApiError`（请求格式错误）
-  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
-  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
-  - `404`：`ApiError`（错误响应）
-  - `405`：`ApiError`（方法不被允许（响应带 Allow））
-  - `413`：`ApiError`（请求体过大）
-  - `415`：`ApiError`（不支持的内容类型）
-  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
-  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
-  - `500`：`ApiError`（服务器内部错误）
-
-#### `DELETE /api/v1/plugins/{id}` — `pluginsUninstall`
-
-- 摘要：卸载插件及其全部绑定（204）
-- 参数：`path` 参数 `id`（string，必填）
-- 请求体：无
-- 响应：
-  - `204`：无响应体（成功）
-  - `400`：`ApiError`（请求格式错误）
-  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
-  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
-  - `405`：`ApiError`（方法不被允许（响应带 Allow））
-  - `409`：`ApiError`（状态冲突）
-  - `413`：`ApiError`（请求体过大）
-  - `415`：`ApiError`（不支持的内容类型）
-  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
-  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
-  - `500`：`ApiError`（服务器内部错误）
-
-#### `POST /api/v1/plugins/{id}/actions/disable` — `pluginsDisable`
-
-- 摘要：停用插件（保留绑定与最近错误）
-- 参数：`path` 参数 `id`（string，必填）
-- 请求体：`EmptyBody`（`application/json`，必填）
-- 响应：
-  - `200`：`PluginDetailResponse`（成功）
-  - `400`：`ApiError`（请求格式错误）
-  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
-  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
-  - `405`：`ApiError`（方法不被允许（响应带 Allow））
-  - `409`：`ApiError`（状态冲突）
-  - `413`：`ApiError`（请求体过大）
-  - `415`：`ApiError`（不支持的内容类型）
-  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
-  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
-  - `500`：`ApiError`（服务器内部错误）
-
-#### `POST /api/v1/plugins/{id}/actions/enable` — `pluginsEnable`
-
-- 摘要：启用插件（风险确认 + 至少一个绑定）
-- 参数：`path` 参数 `id`（string，必填）
-- 请求体：`PluginEnableRequest`（`application/json`，必填）
-- 响应：
-  - `200`：`PluginDetailResponse`（成功）
-  - `400`：`ApiError`（请求格式错误）
-  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
-  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
-  - `405`：`ApiError`（方法不被允许（响应带 Allow））
-  - `409`：`ApiError`（状态冲突）
-  - `413`：`ApiError`（请求体过大）
-  - `415`：`ApiError`（不支持的内容类型）
-  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
-  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
-  - `500`：`ApiError`（服务器内部错误）
-
-#### `POST /api/v1/plugins/{id}/actions/test` — `pluginsTest`
-
-- 摘要：试运行插件（不改变状态/绑定/失败计数）
-- 参数：`path` 参数 `id`（string，必填）
-- 请求体：`PluginTestRequest`（`application/json`，必填）
-- 响应：
-  - `200`：`PluginTestResponse`（成功）
-  - `400`：`ApiError`（请求格式错误）
-  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
-  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
-  - `404`：`ApiError`（错误响应）
-  - `405`：`ApiError`（方法不被允许（响应带 Allow））
-  - `413`：`ApiError`（请求体过大）
-  - `415`：`ApiError`（不支持的内容类型）
-  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
-  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
-  - `500`：`ApiError`（服务器内部错误）
-
-#### `PUT /api/v1/plugins/{id}/bindings` — `pluginsBindingsUpdate`
-
-- 摘要：整体替换插件绑定的规则聚合（≤100，单聚合唯一）
-- 参数：`path` 参数 `id`（string，必填）
-- 请求体：`PluginBindingsRequest`（`application/json`，必填）
-- 响应：
-  - `200`：`PluginDetailResponse`（成功）
-  - `400`：`ApiError`（请求格式错误）
-  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
-  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
-  - `405`：`ApiError`（方法不被允许（响应带 Allow））
-  - `409`：`ApiError`（状态冲突）
-  - `413`：`ApiError`（请求体过大）
-  - `415`：`ApiError`（不支持的内容类型）
-  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
-  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
-  - `500`：`ApiError`（服务器内部错误）
-
 ### resources（资源）
 
 #### `GET /api/v1/resources` — `resourcesList`
@@ -3851,7 +3683,7 @@ supersedes: []
 
 ## 4. Schema 摘要
 
-共 375 个组件 schema（`*` 表示必填字段）：
+共 360 个组件 schema（`*` 表示必填字段）：
 
 - `AccessLogAttributionResponse`（object{data}）：`data*`: object{attempts, attemptsTotal, available, candidates, candidatesTotal, final, reason, request, …}
 - `AccessLogIdParams`（object{id}）：`id*`: string
@@ -4107,11 +3939,6 @@ supersedes: []
 - `PatTokenIdParams`（object{id}）：`id*`: string
 - `PatTokenListResponse`（object{data, meta}）：`data*`: array<`PatTokenView`>；`meta*`: object{activeCount, max}
 - `PatTokenView`（object{createdAt, expiresAt, id, lastUsedAt, mask, name, permission, revokedAt, …}）：`createdAt*`: string；`expiresAt*`: string；`id*`: integer；`lastUsedAt*`: string；`mask*`: const("pat_****")；`name*`: string；`permission*`: enum("readonly" | "readwrite")；`revokedAt*`: string；`status*`: enum("active" | "expired" | "revoked")
-- `PluginBindingView`（object{aggregateId, enabled, name, ruleType}）：`aggregateId*`: integer；`enabled*`: boolean；`name*`: string；`ruleType*`: enum("proxy" | "replace" | "toc")
-- `PluginBindingsRequest`（object{aggregateIds}）：`aggregateIds*`: array<integer>
-- `PluginDetail`（object{apiVersion, autoDisabled, bindings, boundCount, createdAt, description, enabled, hook, …}）：`apiVersion*`: integer；`autoDisabled*`: boolean；`bindings*`: array<object{aggregateId, enabled, name, ruleType}>；`boundCount*`: integer；`createdAt*`: string；`description*`: string；`enabled*`: boolean；`hook*`: string；`id*`: string；`lastError*`: object{at, category}；`name*`: string；`source*`: string；…共 15 个字段
-- `PluginDetailResponse`（object{data}）：`data*`: object{apiVersion, autoDisabled, bindings, boundCount, createdAt, description, enabled, hook, …}
-- `PluginEnableRequest`（object{acknowledgeRisk}）：`acknowledgeRisk*`: boolean
 - `PluginHostCheckUpdatesRequest`（object{autoApply}）：`autoApply`: boolean
 - `PluginHostCheckUpdatesResponse`（object{data}）：`data*`: object{checkedAt, results}
 - `PluginHostConfigField`（object{default, help, key, label, max, min, options, pattern, …}）：`default`: string；`help`: string；`key*`: string；`label*`: string；`max`: number；`min`: number；`options`: array<object{label, value}>；`pattern`: string；`placeholder`: string；`required`: boolean；`type*`: enum("string" | "password" | "url" | "number" | "boolean" | "select" | "list")
@@ -4140,16 +3967,6 @@ supersedes: []
 - `PluginHostTokenResponse`（object{data}）：`data*`: object{expiresAt, token}
 - `PluginHostUninstallRequest`（object{confirmName, deleteData}）：`confirmName*`: string；`deleteData`: boolean
 - `PluginHostUpgradeRequest`（object{acknowledgePermissions, acknowledgeRisk, expectedCommit, expectedSha256, path, preUpgradeBackup, ref, repoUrl, …}）：`acknowledgePermissions`: boolean；`acknowledgeRisk*`: boolean；`expectedCommit`: string；`expectedSha256`: string；`path`: string；`preUpgradeBackup`: boolean；`ref`: string；`repoUrl`: string；`sourceKind`: enum("git")
-- `PluginIdParams`（object{id}）：`id*`: string
-- `PluginLastError`（object{at, category}）：`at*`: string；`category*`: enum("timeout" | "crash" | "invalid_output" | "output_too_large" | "input_too_large" | "busy" | "runner_error")
-- `PluginListResponse`（object{data}）：`data*`: array<object{apiVersion, autoDisabled, boundCount, createdAt, description, enabled, hook, id, …}>
-- `PluginOfficialExample`（object{manifest, source}）：`manifest*`: object{apiVersion, description, entry, hook, id, name, version}；`source*`: string
-- `PluginOfficialExampleResponse`（object{data}）：`data*`: object{manifest, source}
-- `PluginPackageRequest`（object{acknowledgeRisk, manifest, source}）：`acknowledgeRisk*`: boolean；`manifest*`: object{apiVersion, description, entry, hook, id, name, version}；`source*`: string
-- `PluginSummary`（object{apiVersion, autoDisabled, boundCount, createdAt, description, enabled, hook, id, …}）：`apiVersion*`: integer；`autoDisabled*`: boolean；`boundCount*`: integer；`createdAt*`: string；`description*`: string；`enabled*`: boolean；`hook*`: string；`id*`: string；`lastError*`: object{at, category}；`name*`: string；`sourceBytes*`: integer；`updatedAt*`: string；…共 13 个字段
-- `PluginTestRequest`（object{content, contentType, format}）：`content*`: string；`contentType`: enum("text/plain" | "text/yaml" | "application/json")；`format`: enum("proxy-list" | "proxy-sing-box" | "proxy-adguard" | "replacerule-legado" | "tocrule-legado")
-- `PluginTestResponse`（object{data}）：`data*`: object{durationMs, errorCategory, inputBytes, ok, output, outputBytes}
-- `PluginTestResult`（object{durationMs, errorCategory, inputBytes, ok, output, outputBytes}）：`durationMs*`: integer；`errorCategory`: enum("timeout" | "crash" | "invalid_output" | "output_too_large" | "input_too_large" | "busy" | "runner_error")；`inputBytes*`: integer；`ok*`: boolean；`output`: string；`outputBytes`: integer
 - `PricingPreviewRequest`（object{expression, time, usage}）：`expression*`: string；`time`: string；`usage`: object{audioSeconds, cacheRead, cacheWrite, characters, images, input, output, protocol, …}
 - `PricingPreviewResponse`（object{data}）：`data*`: object{cost, holiday, tier, time, usage, variables, warnings, weekday, …}
 - `PublicBaseView`（object{baseUrl, configuredInvalid, publicUrlAvailable, urlSource, warning}）：`baseUrl*`: string；`configuredInvalid*`: boolean；`publicUrlAvailable*`: boolean；`urlSource*`: enum("configured" | "request" | "relative")；`warning*`: object{code, message}

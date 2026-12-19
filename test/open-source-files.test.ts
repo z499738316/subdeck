@@ -42,7 +42,6 @@ const CURRENT_DOCS = [
   'docs/api-reference.md',
   'docs/release-policy.md',
   'docs/plugin-system-decision.md',
-  'docs/plugins.md',
   'docs/plugin-host.md',
 ];
 const ACTIVE_DECK_PREFIX =

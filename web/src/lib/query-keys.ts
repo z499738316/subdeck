@@ -31,10 +31,6 @@ export const queryKeys = {
   extensionsPluginLogs: (id: string, params?: KeyParams) =>
     withParams(['extensions', 'plugin', String(id), 'logs'], params),
 
-  pluginsList: ['plugins', 'list'] as const,
-  plugin: (id: string) => ['plugins', 'detail', String(id)] as const,
-  pluginExample: ['plugins', 'example-official'] as const,
-
   resources: ['resources'] as const,
   resourceList: (params?: KeyParams) => withParams(['resources', 'list'], params),
   resource: (id: number | string) => ['resources', 'detail', String(id)] as const,

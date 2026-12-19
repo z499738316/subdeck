@@ -114,7 +114,7 @@ test('B10/W1-1/M21 文档同步：WAL、冷备范围、008 登记与 allow-data-
     '008',
     'remove_unused_columns',
     'tvbox_cache',
-    '001–011',
+    '001–012',
     'schema_migrations',
   ]) {
     assert.ok(schemaDoc.includes(term), `schema-3.0.md 缺少 008 登记「${term}」`);

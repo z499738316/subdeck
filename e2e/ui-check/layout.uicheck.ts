@@ -23,34 +23,6 @@ import {
  * 布局违规不让用例失败，而是逐组合写 JSON 到 UICHECK_REPORT_DIR，由 scripts/ui-check.mjs 汇总并决定 exit code。
  */
 
-/** 设置 · 插件：列表与安装弹窗（空库默认态；只读/只看，不提交）。 */
-const SETTINGS_PLUGINS: ExtraState = {
-  name: '插件列表',
-  async enter(page) {
-    await gotoHash(page, '#/settings?section=plugins');
-    await expect(page.getByTestId('section-plugins')).toBeVisible();
-    await page.waitForTimeout(250);
-  },
-  async leave() {},
-};
-
-const PLUGIN_INSTALL_DIALOG: ExtraState = {
-  name: '安装插件弹窗',
-  async enter(page) {
-    await gotoHash(page, '#/settings?section=plugins');
-    await expect(page.getByTestId('section-plugins')).toBeVisible();
-    await page.getByTestId('action-install-plugin').click();
-    const dialog = page.getByTestId('dialog-plugin-install');
-    await expect(dialog).toBeVisible();
-    await expect(dialog.getByTestId('field-plugin-package')).toBeVisible();
-    await page.waitForTimeout(250);
-  },
-  async leave(page) {
-    await page.keyboard.press('Escape');
-    await expect(page.getByTestId('dialog-plugin-install')).toBeHidden();
-  },
-};
-
 /**
  * 显式豁免清单：只登记“设计意图如此”的元素，真实缺陷不得豁免。
  * 每条 { selector（CSS，element.matches 判定）, type, reason }，会出现在输出摘要里。
@@ -152,7 +124,7 @@ const PAGES = [
     name: 'settings',
     hash: '#/settings',
     ready: '[data-testid="page-settings"]',
-    states: [SETTINGS_CHANNEL_DIALOG, SETTINGS_PLUGINS, PLUGIN_INSTALL_DIALOG],
+    states: [SETTINGS_CHANNEL_DIALOG],
   },
 ] as const satisfies ReadonlyArray<{
   name: string;

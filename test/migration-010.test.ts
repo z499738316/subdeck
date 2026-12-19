@@ -1,6 +1,8 @@
 /*
- * D-AC-12：迁移 010 幂等/约束/级联、schema 文档同步、备份恢复（新/旧备份）、
- * 回滚说明与旧迁移集 fail-fast。
+ * 迁移 010/011/012 链（D-AC-12 + 4.26.0）：
+ * - 010 建表 schema（临时旧链库上断言，010 字节不变）；
+ * - 全链 001–012：012 drop L1 两表，净结果 59 表、L2 三表保留、幂等；
+ * - schema 文档同步；旧迁移集 fail-fast 与 checksum 漂移阻断。
  */
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
@@ -15,12 +17,6 @@ import { generateSecretKey } from '../src/platform/crypto.js';
 import { readMigrations, applyMigrations } from '../src/platform/migrations/runner.js';
 import { PlatformError } from '../src/platform/errors.js';
 import { buildApp } from '../src/composition/fastify-app.js';
-import {
-  createPluginContext,
-  installOfficial,
-  nextIp,
-  validPackage,
-} from './helpers/plugin-fixtures.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const SQL_DIR = path.join(ROOT, 'dist', 'src', 'platform', 'migrations', 'sql');
@@ -61,6 +57,7 @@ async function buildRestoredApp(
   return (await buildApp({ db, dataDir })) as unknown as RestoredApp;
 }
 
+/** 只应用到 010 的旧链库（001–010），断言 010 建表 schema 与迁移文档一致。 */
 function assertPluginSchema(db: NonNullable<ReturnType<typeof initDb>['db']>) {
   const pluginColumns = db
     .prepare('PRAGMA table_info(plugins)')
@@ -90,7 +87,6 @@ function assertPluginSchema(db: NonNullable<ReturnType<typeof initDb>['db']>) {
     .map((row) => String(row.name));
   assert.deepEqual(bindingColumns, ['aggregate_id', 'plugin_id', 'created_at']);
   assert.equal(db.prepare('PRAGMA integrity_check').get()?.integrity_check, 'ok');
-  assert.equal(db.prepare('PRAGMA foreign_key_check').all().length, 0);
   const indexes = db
     .prepare('PRAGMA index_list(plugin_aggregate_bindings)')
     .all()
@@ -115,11 +111,26 @@ function tablesOf(db: { prepare(sql: string): { all(): Array<Record<string, unkn
     .map((row) => String(row.name));
 }
 
-test('迁移 010 应用与幂等：旧库只应用 010、新表为空、约束/索引/外键与 schema 文档一致', (t) => {
+const LEGACY_VERSIONS = ['001', '002', '003', '004', '005', '006', '007', '008', '009'];
+
+/** 在 001–009 旧链库中种入一个聚合与 settings 探针。 */
+function seedLegacyData(
+  db: NonNullable<ReturnType<typeof initDb>['db']>,
+  slug: string,
+  settingsKey: string,
+) {
+  db.prepare(
+    `INSERT INTO aggregates (slug, name, kind, collection, rule_ids, rule_policies, options, config, enabled, hidden, revision, created_at, updated_at)
+     VALUES (?, '旧聚合', 'rules', '', '[]', '{}', '{}', '{}', 1, 0, 1, '2026-12-20T00:00:00.000Z', '2026-12-20T00:00:00.000Z')`,
+  ).run(slug);
+  db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(settingsKey, 'keep-me');
+}
+
+test('010 schema（旧链库只应用 010）：新表为空、约束/索引/外键与迁移文件一致', (t) => {
   const dataDir = tempDir('m010');
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
   generateSecretKey(path.join(dataDir, 'secret.key'));
-  const oldDir = oldMigrationsDir(['001', '002', '003', '004', '005', '006', '007', '008', '009']);
+  const oldDir = oldMigrationsDir(LEGACY_VERSIONS);
   t.after(() => fs.rmSync(oldDir, { recursive: true, force: true }));
   const before = initDb({ dataDir, migrationsDir: oldDir });
   try {
@@ -130,22 +141,19 @@ test('迁移 010 应用与幂等：旧库只应用 010、新表为空、约束/�
          VALUES ('m010-agg', '旧聚合', 'rules', '', '[]', '{}', '{}', '{}', 1, 0, 1, '2026-12-18T00:00:00.000Z', '2026-12-18T00:00:00.000Z')`,
       )
       .run();
-    before.db.prepare("INSERT INTO settings (key, value) VALUES ('m010_probe', 'keep-me')").run();
   } finally {
     before.db.close();
   }
-  const upgraded = initDb({ dataDir });
+  const with010 = oldMigrationsDir([...LEGACY_VERSIONS, '010']);
+  t.after(() => fs.rmSync(with010, { recursive: true, force: true }));
+  const upgraded = initDb({ dataDir, migrationsDir: with010 });
   try {
     assert.deepEqual(
       upgraded.applied.map((item) => item.version),
-      ['010', '011'],
-    );
-    assert.deepEqual(
-      upgraded.skipped.map((item) => item.version),
-      ['001', '002', '003', '004', '005', '006', '007', '008', '009'],
+      ['010'],
     );
     const tables = tablesOf(upgraded.db);
-    assert.equal(tables.length, 61);
+    assert.equal(tables.length, 58);
     assert.equal(tables.includes('plugins'), true);
     assert.equal(tables.includes('plugin_aggregate_bindings'), true);
     for (const table of ['plugins', 'plugin_aggregate_bindings']) {
@@ -156,59 +164,126 @@ test('迁移 010 应用与幂等：旧库只应用 010、新表为空、约束/�
     }
     const probe = upgraded.db
       .prepare("SELECT value FROM settings WHERE key = 'm010_probe'")
-      .get() as { value: string };
-    assert.equal(probe.value, 'keep-me');
+      .get() as { value: string } | undefined;
+    assert.equal(probe, undefined);
     assertPluginSchema(upgraded.db);
+  } finally {
+    upgraded.db.close();
+  }
+});
+
+test('全链 001–012：011/012 顺次应用、012 drop L1 两表、净 59 表且 L2 三表保留、幂等', (t) => {
+  const dataDir = tempDir('m012');
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  generateSecretKey(path.join(dataDir, 'secret.key'));
+  const oldDir = oldMigrationsDir(LEGACY_VERSIONS);
+  t.after(() => fs.rmSync(oldDir, { recursive: true, force: true }));
+  const before = initDb({ dataDir, migrationsDir: oldDir });
+  try {
+    assert.equal(tablesOf(before.db).length, 56);
+    seedLegacyData(before.db, 'm012-014', 'm012_probe');
+  } finally {
+    before.db.close();
+  }
+  const upgraded = initDb({ dataDir });
+  try {
+    assert.deepEqual(
+      upgraded.applied.map((item) => item.version),
+      ['010', '011', '012'],
+    );
+    assert.deepEqual(
+      upgraded.skipped.map((item) => item.version),
+      LEGACY_VERSIONS,
+    );
+    assertUpgradedTables(upgraded.db);
+    const probe = upgraded.db
+      .prepare("SELECT value FROM settings WHERE key = 'm012_probe'")
+      .get() as { value: string };
+    assert.equal(probe.value, 'keep-me', '012 只 drop 两表，其余数据不动');
+    const agg = upgraded.db.prepare("SELECT id FROM aggregates WHERE slug = 'm012-014'").get() as
+      { id: number } | undefined;
+    assert.ok(agg, '其余表行数与输入基线一致');
   } finally {
     upgraded.db.close();
   }
   const again = initDb({ dataDir });
   try {
     assert.deepEqual(again.applied, []);
-    assert.equal(again.skipped.length, 11);
+    assert.equal(again.skipped.length, 12);
   } finally {
     again.db.close();
   }
 });
 
-test('schema 文档登记 010 与插件表', () => {
+/** 断言 012 后的表集合：59 表、两表不存在、L2 三表保留、迁移末位 012。 */
+
+/** R9/R12：012 只含两条 DROP TABLE IF EXISTS，先子表后父表，无其他语句。 */
+function assertSql012Shape(sql: string) {
+  const statements = sql
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line && !line.startsWith('--'))
+    .join('\n')
+    .split(';')
+    .map((part) => part.trim())
+    .filter(Boolean);
+  assert.deepEqual(statements, [
+    'DROP TABLE IF EXISTS plugin_aggregate_bindings',
+    'DROP TABLE IF EXISTS plugins',
+  ]);
+}
+
+/** 种入一个 rules 资源并返回其 id（历史旧库公开输出用）。 */
+function seedLegacyRule(db: NonNullable<ReturnType<typeof initDb>['db']>): number {
+  return Number(
+    db
+      .prepare(
+        `INSERT INTO resources (slug, name, kind, content, description, enabled, revision, rule_type, behavior, format, interval, source_url, source_auto_update, source_interval, ai_models, ai_endpoints, ai_capabilities, ai_type_config, ai_limits, created_at, updated_at)
+         VALUES ('m012r-rule', '规则', 'rules', 'DOMAIN-SUFFIX,old.example.test,PROXY', '', 1, 1, 'proxy', 'classical', 'text', 86400, '', 0, 21600, '[]', '[]', '[]', '{}', '{}', '2026-12-20T00:00:00.000Z', '2026-12-20T00:00:00.000Z')`,
+      )
+      .run().lastInsertRowid,
+  );
+}
+
+function assertUpgradedTables(db: NonNullable<ReturnType<typeof initDb>['db']>) {
+  const tables = tablesOf(db);
+  assert.equal(tables.length, 59, `期望 59 表，实际 ${tables.length}：${tables.join(',')}`);
+  assert.equal(tables.includes('plugins'), false, '012 后 plugins 不存在');
+  assert.equal(tables.includes('plugin_aggregate_bindings'), false, '012 后绑定表不存在');
+  for (const table of ['host_plugins', 'host_plugin_versions', 'host_plugin_configs']) {
+    assert.equal(tables.includes(table), true, `${table} 保留`);
+  }
+  assert.equal(db.prepare('PRAGMA integrity_check').get()?.integrity_check, 'ok');
+  assert.equal(db.prepare('PRAGMA foreign_key_check').all().length, 0);
+  const rows = db.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{
+    version: string;
+  }>;
+  assert.equal(rows.length, 12);
+  assert.equal(rows[rows.length - 1].version, '012');
+}
+
+test('schema 文档登记迁移链 001–012 与 L2 表（012 drop）', () => {
   const doc = fs.readFileSync(path.join(ROOT, 'docs', 'schema-3.0.md'), 'utf8');
-  for (const term of [
-    '### plugins',
-    '### plugin_aggregate_bindings',
-    '010_plugins.sql',
-    '001–011',
-  ]) {
+  for (const term of ['012_drop_l1_plugins.sql', '001–012', '### host_plugins']) {
     assert.ok(doc.includes(term), term);
   }
 });
 
-test('旧迁移集（001–009）面对 010 库 fail-fast 不改库；010 checksum 漂移阻断', (t) => {
+test('旧迁移集（001–009）面对现行库 fail-fast 不改库；010 checksum 漂移阻断；迁移集 12 个', (t) => {
   const dataDir = tempDir('m010-fail');
   t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
   const created = initDb({ dataDir });
   created.db.close();
   const dbPath = path.join(dataDir, 'subdeck.db');
   const before = sha256File(dbPath);
-  const oldDir = oldMigrationsDir(['001', '002', '003', '004', '005', '006', '007', '008', '009']);
+  const oldDir = oldMigrationsDir(LEGACY_VERSIONS);
   t.after(() => fs.rmSync(oldDir, { recursive: true, force: true }));
   assert.throws(
     () => initDb({ dataDir, migrationsDir: oldDir }),
     (error: unknown) => error instanceof PlatformError && error.code === 'MIGRATION_FILE_MISSING',
   );
   assert.equal(sha256File(dbPath), before);
-  const driftDir = oldMigrationsDir([
-    '001',
-    '002',
-    '003',
-    '004',
-    '005',
-    '006',
-    '007',
-    '008',
-    '009',
-    '010',
-  ]);
+  const driftDir = oldMigrationsDir([...LEGACY_VERSIONS, '010']);
   t.after(() => fs.rmSync(driftDir, { recursive: true, force: true }));
   fs.appendFileSync(path.join(driftDir, '010_plugins.sql'), '\n-- checksum drift\n');
   assert.throws(
@@ -217,176 +292,44 @@ test('旧迁移集（001–009）面对 010 库 fail-fast 不改库；010 checks
   );
   assert.equal(sha256File(dbPath), before);
   const migrations = readMigrations(SQL_DIR);
-  assert.equal(migrations.length, 11);
+  assert.equal(migrations.length, 12);
   assert.equal(migrations[9].version, '010');
   assert.equal(migrations[9].name, 'plugins');
+  assert.equal(migrations[11].version, '012');
+  assert.equal(migrations[11].name, 'drop_l1_plugins');
+  assert.equal(migrations[11].file, '012_drop_l1_plugins.sql');
+  assertSql012Shape(migrations[11].sql);
   const cliDir = tempDir('m010-cli');
   t.after(() => fs.rmSync(cliDir, { recursive: true, force: true }));
   const applied = applyMigrations({
     databasePath: path.join(cliDir, 'subdeck.db'),
     migrationsDir: SQL_DIR,
   });
-  assert.equal(applied.applied.length, 11);
+  assert.equal(applied.applied.length, 12);
 });
 
-test('约束/级联：聚合唯一绑定、插件与聚合删除级联、删除聚合插件保持状态；存储不新增 DATA_DIR 文件', async (t) => {
-  const ctx = await createPluginContext(t);
-  const a = await ctx.createAggregate({ ruleType: 'proxy' });
-  const b = await ctx.createAggregate({ ruleType: 'proxy' });
-  const c = await ctx.createAggregate({ ruleType: 'proxy' });
-  const dataEntriesBefore = fs.readdirSync(ctx.dataDir).sort();
-  const install = await ctx.install(
-    {
-      ...validPackage('export default () => { throw new Error("x"); };', { id: 'zz-m010-bad' }),
-      acknowledgeRisk: true,
-    },
-    { remoteAddress: nextIp() },
-  );
-  assert.equal(install.statusCode, 201);
-  await installOfficial(ctx, [a.aggregateId, b.aggregateId]);
-  await ctx.request('POST', '/api/v1/plugins/rules-append-example/actions/test', {
-    body: { content: 'DOMAIN,x.example,PROXY\n' },
-    remoteAddress: nextIp(),
-  });
-  assert.throws(() =>
-    ctx.db
-      .prepare(
-        "INSERT INTO plugin_aggregate_bindings (aggregate_id, plugin_id, created_at) VALUES (?, 'zz-m010-bad', '2026-12-18T00:00:00.000Z')",
-      )
-      .run(a.aggregateId),
-  );
-  const boundBad = await ctx.bind('zz-m010-bad', [c.aggregateId]);
-  assert.equal(boundBad.statusCode, 200, boundBad.payload);
-  await ctx.enable('zz-m010-bad', true);
-  for (let index = 0; index < 3; index += 1) await ctx.publicGet(`/rules/proxy/${c.slug}`);
-  ctx.db.prepare('DELETE FROM aggregates WHERE id = ?').run(c.aggregateId);
-  assertCascadeAfterDelete(ctx, dataEntriesBefore);
-});
-
-function assertCascadeAfterDelete(
-  ctx: Awaited<ReturnType<typeof createPluginContext>>,
-  before: string[],
-) {
-  const bindings = ctx.db
-    .prepare('SELECT aggregate_id FROM plugin_aggregate_bindings WHERE plugin_id = ?')
-    .all('zz-m010-bad');
-  assert.equal(bindings.length, 0);
-  const plugin = ctx.db
-    .prepare('SELECT enabled, auto_disabled FROM plugins WHERE id = ?')
-    .get('zz-m010-bad') as { enabled: number; auto_disabled: number };
-  assert.equal(Number(plugin.enabled), 0);
-  assert.equal(Number(plugin.auto_disabled), 1);
-  ctx.db.prepare("DELETE FROM plugins WHERE id = 'rules-append-example'").run();
-  const remaining = ctx.db
-    .prepare(
-      "SELECT COUNT(*) AS n FROM plugin_aggregate_bindings WHERE plugin_id = 'rules-append-example'",
-    )
-    .get() as { n: number };
-  assert.equal(remaining.n, 0);
-  const after = fs.readdirSync(ctx.dataDir).sort();
-  const allowed = new Set(['secret.key', 'subdeck.db', 'subdeck.db-wal', 'subdeck.db-shm']);
-  for (const entry of after) assert.equal(allowed.has(entry), true, `DATA_DIR 额外文件：${entry}`);
-  assert.ok(before.every((entry) => after.includes(entry)));
-  assert.equal(ctx.db.prepare('PRAGMA foreign_key_check').all().length, 0);
-  assert.equal(ctx.activePids.size, 0);
-}
-
-function assertRestoredState(db: {
-  prepare(sql: string): { all(): Array<Record<string, unknown>>; get(): unknown };
-}) {
-  const rows = db
-    .prepare(
-      'SELECT id, version, enabled, auto_disabled, last_error_category, source FROM plugins ORDER BY id',
-    )
-    .all() as Array<Record<string, unknown>>;
-  assert.deepEqual(
-    rows.map((row) => row.id),
-    ['rules-append-example', 'zz-bak-bad'],
-  );
-  const badRow = rows.find((row) => row.id === 'zz-bak-bad') as Record<string, unknown>;
-  assert.equal(Number(badRow.enabled), 0);
-  assert.equal(Number(badRow.auto_disabled), 1);
-  assert.equal(badRow.last_error_category, 'crash');
-  const bindings = db.prepare('SELECT COUNT(*) AS n FROM plugin_aggregate_bindings').get() as {
-    n: number;
-  };
-  assert.equal(Number(bindings.n), 2);
-  assert.equal(
-    (db.prepare('PRAGMA integrity_check').get() as { integrity_check: string }).integrity_check,
-    'ok',
-  );
-}
-
-test('备份/恢复新库往返：插件/绑定/状态保留、归档 4 项、恢复后公开输出生效', async (t) => {
-  const ctx = await createPluginContext(t);
-  const good = await ctx.createAggregate({ ruleType: 'proxy' });
-  const bad = await ctx.createAggregate({ ruleType: 'proxy' });
-  await installOfficial(ctx, [good.aggregateId]);
-  const fail = await ctx.install(
-    {
-      ...validPackage('export default () => { throw new Error("x"); };', { id: 'zz-bak-bad' }),
-      acknowledgeRisk: true,
-    },
-    { remoteAddress: nextIp() },
-  );
-  assert.equal(fail.statusCode, 201);
-  await ctx.bind('zz-bak-bad', [bad.aggregateId]);
-  await ctx.enable('zz-bak-bad', true);
-  for (let index = 0; index < 3; index += 1) await ctx.publicGet(`/rules/proxy/${bad.slug}`);
-  const transformedGood = await ctx.publicGet(`/rules/proxy/${good.slug}`);
-  const backupRoot = tempDir('newbackup');
-  t.after(() => fs.rmSync(backupRoot, { recursive: true, force: true }));
-  const backupDir = path.join(backupRoot, 'bundle');
-  createBackup({ dataDir: ctx.dataDir, backupDir, appVersion: '4.23.0' });
-  const entries = fs.readdirSync(backupDir).sort();
-  assert.deepEqual(entries, ['SHA256SUMS', 'manifest.json', 'secret.key', 'subdeck.db']);
-  const manifest = JSON.parse(fs.readFileSync(path.join(backupDir, 'manifest.json'), 'utf8')) as {
-    table_count: number;
-    row_counts: Record<string, number>;
-    integrity: { integrity: string };
-  };
-  assert.equal(manifest.table_count, 61);
-  assert.equal(manifest.row_counts.plugins, 2);
-  assert.equal(manifest.row_counts.plugin_aggregate_bindings, 2);
-  assert.equal(manifest.integrity.integrity, 'ok');
-  const target = path.join(tempDir('restored'), 'data');
-  fs.mkdirSync(target, { recursive: true });
-  restoreBackup({ backupDir, dataDir: target, force: true });
-  const restored = initDb({ dataDir: target });
+test('恢复旧备份（001–009，无插件表/L2 表）：initDb 自动补 010–012 得到 59 表，公开输出回原文', async (t) => {
+  const dataDir = tempDir('m012-restore');
+  t.after(() => fs.rmSync(dataDir, { recursive: true, force: true }));
+  generateSecretKey(path.join(dataDir, 'secret.key'));
+  const oldDir = oldMigrationsDir(LEGACY_VERSIONS);
+  t.after(() => fs.rmSync(oldDir, { recursive: true, force: true }));
+  const before = initDb({ dataDir, migrationsDir: oldDir });
   try {
-    assert.deepEqual(restored.applied, []);
-    assert.equal(restored.skipped.length, 11);
-    assertRestoredState(restored.db as never);
-    const app = await buildRestoredApp(restored.db as never, target);
-    try {
-      const res = await app.inject({ method: 'GET', url: `/rules/proxy/${good.slug}` });
-      assert.equal(res.statusCode, 200);
-      assert.equal(res.payload, transformedGood.body);
-      assert.equal(res.headers.etag, transformedGood.headers.etag);
-    } finally {
-      await app.close();
-    }
+    const ruleId = seedLegacyRule(before.db);
+    before.db
+      .prepare(
+        `INSERT INTO aggregates (slug, name, kind, collection, rule_ids, rule_policies, options, config, enabled, hidden, revision, created_at, updated_at)
+         VALUES ('m012r-agg', '旧聚合', 'rules', '', ?, '{}', '{}', '{}', 1, 0, 1, '2026-12-20T00:00:00.000Z', '2026-12-20T00:00:00.000Z')`,
+      )
+      .run(JSON.stringify([Number(ruleId)]));
   } finally {
-    restored.db.close();
-    fs.rmSync(path.dirname(target), { recursive: true, force: true });
+    before.db.close();
   }
-});
-
-test('恢复旧备份（001–009，无插件表）：initDb 自动补 010 得到空插件，公开输出回原文', async (t) => {
-  const ctx = await createPluginContext(t);
-  const agg = await ctx.createAggregate({ ruleType: 'proxy' });
-  const base = await ctx.publicGet(`/rules/proxy/${agg.slug}`);
-  await ctx.app.close?.();
-  ctx.db.prepare('DROP TABLE host_plugin_configs').run();
-  ctx.db.prepare('DROP TABLE host_plugin_versions').run();
-  ctx.db.prepare('DROP TABLE host_plugins').run();
-  ctx.db.prepare('DROP TABLE plugin_aggregate_bindings').run();
-  ctx.db.prepare('DROP TABLE plugins').run();
-  ctx.db.prepare("DELETE FROM schema_migrations WHERE version IN ('010', '011')").run();
   const backupRoot = tempDir('oldbackup');
   t.after(() => fs.rmSync(backupRoot, { recursive: true, force: true }));
   const backupDir = path.join(backupRoot, 'bundle');
-  createBackup({ dataDir: ctx.dataDir, backupDir, appVersion: '4.23.0' });
+  createBackup({ dataDir, backupDir, appVersion: '4.23.0' });
   const manifest = JSON.parse(fs.readFileSync(path.join(backupDir, 'manifest.json'), 'utf8')) as {
     table_count: number;
   };
@@ -398,22 +341,15 @@ test('恢复旧备份（001–009，无插件表）：initDb 自动补 010 得�
   try {
     assert.deepEqual(
       restored.applied.map((item) => item.version),
-      ['010', '011'],
+      ['010', '011', '012'],
     );
     assert.equal(restored.skipped.length, 9);
-    for (const table of ['plugins', 'plugin_aggregate_bindings']) {
-      const count = restored.db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as {
-        n: number;
-      };
-      assert.equal(Number(count.n), 0);
-    }
-    assert.equal(restored.db.prepare('PRAGMA foreign_key_check').all().length, 0);
+    assertUpgradedTables(restored.db as never);
     const app = await buildRestoredApp(restored.db as never, target);
     try {
-      const res = await app.inject({ method: 'GET', url: `/rules/proxy/${agg.slug}` });
-      assert.equal(res.statusCode, 200);
-      assert.equal(res.payload, base.body);
-      assert.equal(res.headers.etag, base.headers.etag);
+      const res = await app.inject({ method: 'GET', url: '/rules/proxy/m012r-agg' });
+      assert.equal(res.statusCode, 200, res.payload);
+      assert.match(res.payload, /old\.example\.test/, '旧备份内容经 010–012 链后公开输出仍为原文');
     } finally {
       await app.close();
     }

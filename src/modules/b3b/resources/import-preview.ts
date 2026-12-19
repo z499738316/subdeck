@@ -1,6 +1,7 @@
 /* B3b resources 导入/同步/规则格式预览（复用纯解析；外呼可注入 fetch）。 */
 import { HttpError } from '../../../infra/errors.js';
 import { outboundFetch } from '../../../infra/outbound-http.js';
+import { syncFailureReasonText, type SyncFailureReason } from './sync-reason.js';
 import {
   RULE_FORMAT_ADGUARD,
   RULE_FORMAT_INFO,
@@ -87,6 +88,7 @@ function importError(message: string, status = 422) {
 function contentTooLarge() {
   return new HttpError(422, '请求参数校验未通过', {
     code: 'validation_failed',
+    reason: 'content_too_large',
     fieldErrors: [{ path: 'body.url', message: '内容不能超过 4 MB' }],
   });
 }
@@ -153,13 +155,8 @@ export async function importPreview(
   return assertConvertedContentLimit(result);
 }
 
-function syncFailureText(err: { message?: unknown; status?: unknown } | null | undefined) {
-  if (err instanceof HttpError) {
-    if (err.status === 422) return '来源内容格式不合法或超过限制';
-    if (err.status === 504) return '源请求失败：超时';
-    return '源请求失败：网络或上游异常';
-  }
-  return '源请求失败';
+function syncFailureText(err: unknown) {
+  return syncFailureReasonText(err);
 }
 
 const UNSUPPORTED_SYNC_KINDS = new Set(['ai_model']);
@@ -198,9 +195,14 @@ function defaultNormalizeDeps(db: PlatformDatabase): NormalizeDeps {
   });
 }
 
-function syncContentInvalid() {
+/**
+ * 同步内容校验失败（422）：reason 为固定枚举（进 HttpError.extra，供日志/通知/source_error
+ * 分类；details 白名单不透出，422 响应形状不变）。
+ */
+function syncContentInvalid(reason: SyncFailureReason = 'content_invalid') {
   return new HttpError(422, '请求参数校验未通过', {
     code: 'validation_failed',
+    reason,
     fieldErrors: [{ path: 'body.content', message: '来源内容格式不合法或超过限制' }],
   });
 }
@@ -208,6 +210,7 @@ function syncContentInvalid() {
 function unsupportedSyncKind() {
   return new HttpError(422, '请求参数校验未通过', {
     code: 'validation_failed',
+    reason: 'unsupported_kind',
     fieldErrors: [{ path: 'body.sourceUrl', message: '该资源类型不支持来源同步' }],
   });
 }
@@ -218,9 +221,10 @@ function assertSyncKindValid(row: ResourceRow, content: string): void {
     try {
       parsed = parseBookSourceDocument(content, '来源书源');
     } catch {
-      throw syncContentInvalid();
+      throw syncContentInvalid('content_invalid');
     }
-    if (parsed.errors.length || !parsed.items.length) throw syncContentInvalid();
+    if (parsed.errors.length) throw syncContentInvalid('content_invalid');
+    if (!parsed.items.length) throw syncContentInvalid('no_rules');
     return;
   }
   if (row.kind === 'rules') {
@@ -230,17 +234,20 @@ function assertSyncKindValid(row: ResourceRow, content: string): void {
       try {
         parsed = parseLegadoRuleDocument(content, ruleType);
       } catch {
-        throw syncContentInvalid();
+        throw syncContentInvalid('content_invalid');
       }
-      if (parsed.errors.length || !parsed.items.length) throw syncContentInvalid();
+      if (parsed.errors.length) throw syncContentInvalid('content_invalid');
+      if (!parsed.items.length) throw syncContentInvalid('no_rules');
       return;
     }
     const analysis = analyzeProxyRules(content, {
       behavior: row.behavior || 'classical',
       format: row.format || 'text',
     });
-    if (analysis.errors.length || analysis.stats.rules <= analysis.stats.unknownTypes) {
-      throw syncContentInvalid();
+    if (analysis.errors.length) throw syncContentInvalid('content_invalid');
+    // 4.23.0 起的判定保持不变：可用规则行必须多于未知类型行（不放宽）。
+    if (analysis.stats.rules <= analysis.stats.unknownTypes) {
+      throw syncContentInvalid(analysis.stats.rules > 0 ? 'unknown_content' : 'no_rules');
     }
     return;
   }
@@ -249,7 +256,7 @@ function assertSyncKindValid(row: ResourceRow, content: string): void {
       const parsed = JSON.parse(content) as unknown;
       validateTvboxConfig(parsed, '来源 TVBox 配置', { allowMultiRepo: true });
     } catch {
-      throw syncContentInvalid();
+      throw syncContentInvalid('content_invalid');
     }
   }
 }
@@ -281,13 +288,15 @@ function normalizeSyncedContent(
   result: { text?: unknown; bytes?: unknown },
   normalizeDeps: SyncDeps['normalizeDeps'],
 ): { content: string; warnings: string[] } {
-  if (Number(result.bytes) > CONTENT_MAX_BYTES) throw syncContentInvalid();
+  if (Number(result.bytes) > CONTENT_MAX_BYTES) throw syncContentInvalid('content_too_large');
   const rawText = String(result.text ?? '');
-  if (!rawText.trim() || looksLikeHtml(rawText)) throw syncContentInvalid();
-  if (Buffer.byteLength(rawText, 'utf8') > CONTENT_MAX_BYTES) throw syncContentInvalid();
+  if (!rawText.trim() || looksLikeHtml(rawText)) throw syncContentInvalid('content_invalid');
+  if (Buffer.byteLength(rawText, 'utf8') > CONTENT_MAX_BYTES) {
+    throw syncContentInvalid('content_too_large');
+  }
   const deps = normalizeDeps || defaultNormalizeDeps(db);
   const normalized = normalizeInput({ content: rawText }, syncExistingOf(row), deps);
-  if (normalized.errors.length) throw syncContentInvalid();
+  if (normalized.errors.length) throw syncContentInvalid('content_invalid');
   const content = normalized.value.content ?? '';
   assertSyncKindValid(row, content);
   return { content, warnings: normalized.warnings };

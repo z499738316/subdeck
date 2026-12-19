@@ -206,17 +206,7 @@ const COOKIE_ONLY_CASES = [
   ['GET', '/api/v1/mcp/aggregations/1/versions/diff'],
   ['GET', '/api/v1/mcp/aggregations/1/versions/1'],
   ['POST', '/api/v1/mcp/aggregations/1/versions/1/actions/restore'],
-  // 插件系统 L1：全部 /api/v1/plugins* 操作仅 Cookie 会话
-  ['GET', '/api/v1/plugins'],
-  ['GET', '/api/v1/plugins/examples/official'],
-  ['POST', '/api/v1/plugins'],
-  ['GET', '/api/v1/plugins/demo'],
-  ['PUT', '/api/v1/plugins/demo'],
-  ['PUT', '/api/v1/plugins/demo/bindings'],
-  ['POST', '/api/v1/plugins/demo/actions/enable'],
-  ['POST', '/api/v1/plugins/demo/actions/disable'],
-  ['DELETE', '/api/v1/plugins/demo'],
-  ['POST', '/api/v1/plugins/demo/actions/test'],
+  // 4.26.0 起 L1 /api/v1/plugins* 路由已随插件系统删除（见 l1-removal-guard 守卫）。
 ];
 
 test('只读 PAT：GET 放行、写方法 403 且无副作用，写拒绝审计 reason=readonly', async (t) => {
@@ -298,6 +288,39 @@ test('读写 PAT：常规写放行；Cookie-only 高敏面全部 403 且 reason=
     body: { notificationDedupeMinutes: 12 },
   });
   assert.equal(updateSettings.statusCode, 200);
+});
+
+test('4.26.0：L1 /api/v1/plugins* 路由已移除——PAT 请求 404、不写拒绝审计、不消耗限流桶', async (t) => {
+  const ctx = await createPatContext(t);
+  const token = await ctx.createToken({ name: 'L1Gone', permission: 'readwrite' });
+  const l1Paths: Array<[string, string]> = [
+    ['GET', '/api/v1/plugins'],
+    ['GET', '/api/v1/plugins/examples/official'],
+    ['POST', '/api/v1/plugins'],
+    ['GET', '/api/v1/plugins/demo'],
+    ['PUT', '/api/v1/plugins/demo'],
+    ['PUT', '/api/v1/plugins/demo/bindings'],
+    ['POST', '/api/v1/plugins/demo/actions/enable'],
+    ['POST', '/api/v1/plugins/demo/actions/disable'],
+    ['DELETE', '/api/v1/plugins/demo'],
+    ['POST', '/api/v1/plugins/demo/actions/test'],
+  ];
+  const before = auditRows(ctx.db, 'pat.write_denied').length;
+  for (const [method, url] of l1Paths) {
+    const response = await ctx.inject(method, url, {
+      headers: patAuth(token.token),
+      body: {},
+    });
+    assert.equal(response.statusCode, 404, `${method} ${url} 应为 404（路由不存在）`);
+    const body = response.body ? json(response) : null;
+    if (body?.error) assert.equal(body.error.code, 'not_found');
+  }
+  const denied: AuditRow[] = auditRows(ctx.db, 'pat.write_denied');
+  assert.equal(
+    denied.filter((row) => row.detail.reason === 'cookie_only').length,
+    before,
+    'PAT 对 L1 路径不写 cookie_only 拒绝审计',
+  );
 });
 
 test('读写 PAT 允许非敏感台账：聚合密钥列表 PATCH、MCP 列表、状态页 GET', async (t) => {

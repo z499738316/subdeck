@@ -65,7 +65,6 @@ describe('设置页分区导航', () => {
       ['AI 计费', 'ai-billing'],
       ['AI 预算', 'ai-budget'],
       ['访问令牌', 'access-tokens'],
-      ['插件', 'plugins'],
       ['外观与安全', 'appearance'],
       ['关于', 'about'],
       ['服务与集成', 'service'],
@@ -80,7 +79,7 @@ describe('设置页分区导航', () => {
     for (const button of within(nav).getAllByRole('button')) {
       expect(button.textContent).not.toMatch(/^0[1-6]\s/);
     }
-    // 2026-11-30 界面批：每项只有名称，不再拼入说明小字；插件位于访问令牌之后、关于最后。
+    // 2026-11-30 界面批：每项只有名称，不再拼入说明小字；4.26.0 起「插件」分区移除（L2 在扩展页）。
     const labels = within(nav)
       .getAllByRole('button')
       .map((button) => button.textContent);
@@ -90,7 +89,6 @@ describe('设置页分区导航', () => {
       'AI 计费',
       'AI 预算',
       '访问令牌',
-      '插件',
       '外观与安全',
       '关于',
     ]);
@@ -98,8 +96,7 @@ describe('设置页分区导航', () => {
 });
 
 describe('设置页分区导航（2）', () => {
-  it('插件深链保留 plugin 参数；切换其他分区时清除 plugin', async () => {
-    const user = userEvent.setup();
+  it('旧插件分区深链回退默认分区（4.26.0 起 L1 分区移除）', async () => {
     renderWithProviders(
       <>
         <SettingsPage />
@@ -107,28 +104,11 @@ describe('设置页分区导航（2）', () => {
       </>,
       { route: '/settings?section=plugins&plugin=demo' },
     );
-    expect(await screen.findByTestId('section-mock')).toHaveTextContent('plugins');
-    expect(screen.getByTestId('location')).toHaveTextContent('?section=plugins&plugin=demo');
-
-    await user.click(screen.getByRole('button', { name: /^通知/ }));
-    await waitFor(() => expect(screen.getByTestId('section-mock')).toHaveTextContent('notify'));
-    expect(screen.getByTestId('location')).toHaveTextContent('?section=notify');
-    expect(screen.getByTestId('location')).not.toHaveTextContent('plugin=');
-  });
-
-  it('直接访问非 plugins 分区时忽略并清理 plugin 参数', async () => {
-    renderWithProviders(
-      <>
-        <SettingsPage />
-        <LocationProbe />
-      </>,
-      { route: '/settings?section=notify&plugin=x' },
-    );
-    expect(await screen.findByTestId('section-mock')).toHaveTextContent('notify');
-    await waitFor(() =>
-      expect(screen.getByTestId('location')).toHaveTextContent('/settings?section=notify'),
-    );
-    expect(screen.getByTestId('location')).not.toHaveTextContent('plugin=');
+    // useEnumParam 对非法 section 值 canonical 回默认分区并 replace 掉该参数。
+    expect(await screen.findByTestId('section-mock')).toHaveTextContent('service');
+    await waitFor(() => {
+      expect(screen.getByTestId('location').textContent).not.toContain('section=plugins');
+    });
   });
 
   it('深链 ?section=notify 直接打开通知分区', async () => {

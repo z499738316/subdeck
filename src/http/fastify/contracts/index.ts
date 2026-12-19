@@ -97,7 +97,6 @@ import {
 } from './b5a-ai-chat-contracts.js';
 import { SCHEMAS as B5B_MCP_SCHEMAS, ROUTES as B5B_MCP_ROUTES } from './b5b-mcp-contracts.js';
 import { SCHEMAS as PAT_SCHEMAS, ROUTES as PAT_ROUTES } from './access-token-contracts.js';
-import { SCHEMAS as PLUGIN_SCHEMAS, ROUTES as PLUGIN_ROUTES } from './plugins-contracts.js';
 import {
   SCHEMAS as PLUGIN_HOST_SCHEMAS,
   ROUTES as PLUGIN_HOST_ROUTES,
@@ -122,7 +121,6 @@ export const API_SCHEMAS = Object.freeze({
   ...B5A_AI_CHAT_SCHEMAS,
   ...B5B_MCP_SCHEMAS,
   ...PAT_SCHEMAS,
-  ...PLUGIN_SCHEMAS,
   ...PLUGIN_HOST_SCHEMAS,
   ...BACKUP_AUTO_SCHEMAS,
   SetupRequest: SETUP_REQUEST,
@@ -409,6 +407,5 @@ export const API_ROUTES = Object.freeze([
   ...B4_STATUS_EVENTS_ROUTES,
   ...B5A_AI_CHAT_ROUTES,
   ...B5B_MCP_ROUTES,
-  ...PLUGIN_ROUTES,
   ...PLUGIN_HOST_ROUTES,
 ]);

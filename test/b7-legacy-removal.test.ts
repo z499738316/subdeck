@@ -784,15 +784,15 @@ function assertInfraCompositionEntryMigratedDirs() {
     fs
       .readdirSync(path.join(root, 'src/http/fastify/routes'), { withFileTypes: true })
       .filter((item) => item.isFile() && item.name.endsWith('.ts')).length,
-    46,
+    45,
     'routes 必须仍为 46 个 .ts',
   );
   assert.equal(
     fs
       .readdirSync(path.join(root, 'src/http/fastify/contracts'), { withFileTypes: true })
       .filter((item) => item.isFile() && item.name.endsWith('.ts')).length,
-    55,
-    'contracts 必须仍为 55 个 .ts',
+    54,
+    'contracts 必须仍为 54 个 .ts',
   );
 }
 
@@ -808,9 +808,9 @@ function assertContractsMigratedDirs() {
     .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
     .map((entry) => entry.name)
     .sort();
-  assert.equal(ts.length, 55, 'contracts 必须恰为 55 个 .ts');
+  assert.equal(ts.length, 54, 'contracts 必须恰为 54 个 .ts');
   assert.deepEqual(js, [], 'contracts 目录不得残留 .js（无兼容文件/双轨）');
-  assert.equal(ts.length, 55, 'contracts 目录必须恰为 55 个文件');
+  assert.equal(ts.length, 54, 'contracts 目录必须恰为 54 个文件');
 }
 
 // 批次 7d：routes 顶层 41/41 .ts、0 .js（routes 收口）；41 个旧 .js 均不存在。
@@ -825,10 +825,10 @@ function assertRoutesMigratedDirs() {
     .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
     .map((entry) => entry.name)
     .sort();
-  assert.equal(ts.length, 46, 'routes 必须恰为 46 个 .ts');
+  assert.equal(ts.length, 45, 'routes 必须恰为 45 个 .ts');
   assert.deepEqual(js, [...ROUTES_REMAINING_JS].sort(), 'routes 目录不得残留 .js');
   assert.equal(js.length, 0, 'routes 目录必须 0 个 .js');
-  assert.equal(ts.length, 46, 'routes 目录必须恰为 46 个源文件（46 .ts + 0 .js）');
+  assert.equal(ts.length, 45, 'routes 目录必须恰为 46 个源文件（46 .ts + 0 .js）');
 }
 
 // 批次 7e：fastify 顶层 22/22 .ts、0 .js（fastify 顶层收口）；22 个旧 .js 均不存在。
@@ -1020,7 +1020,7 @@ function assertMigratedAiDir(dir: string, expectedTs: number) {
 
 // 批次 5f：resources 递归 47/47 .ts、0 .js（顶层 23 + 子目录 22）。
 function assertB3bResourcesMigratedDirs() {
-  assertB3bResourcesTopLevelTsOnly(48);
+  assertB3bResourcesTopLevelTsOnly(49);
 }
 
 // 批次 7c：contracts/routes 迁移目录与旧 .js 路径统一断言（测试体保持 ≤60 行）。

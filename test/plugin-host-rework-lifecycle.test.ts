@@ -185,8 +185,13 @@ test('G3 旧 4 条目备份：无插件目录时归档恰为 4 条目，新代�
     );
     const count = db.prepare('SELECT COUNT(*) AS n FROM host_plugins').get() as { n: number };
     assert.equal(Number(count.n), 0);
-    const l1 = db.prepare('SELECT COUNT(*) AS n FROM plugins').get() as { n: number };
-    assert.equal(Number(l1.n), 0);
+    // 4.26.0 起 L1 表随迁移 012 drop，不再可查询。
+    const l1Left = db
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('plugins', 'plugin_aggregate_bindings')",
+      )
+      .all();
+    assert.equal(l1Left.length, 0);
   } finally {
     db.close();
   }

@@ -42,13 +42,12 @@ test('插件决策文档 frontmatter、索引与 README 可达', () => {
   assert.match(read('README.md'), /docs\/plugin-system-decision\.md/);
 });
 
-test('结论：L0 保留、L1 受限转换插件 MVP 交付、L2 受控插件宿主与插件管理启动', () => {
+test('结论（4.26.0 新口径）：L0 保留、L1 已于 4.26.0 移除、L2 为唯一插件系统', () => {
   const doc = read('docs/plugin-system-decision.md');
   for (const needle of [
     'L0 配置化扩展',
-    'L1 受限转换插件',
-    '已启动并交付',
-    'rules.output.transform',
+    'L1 受限转换插件已于 4.26.0 移除',
+    '012_drop_l1_plugins.sql',
     'L2 受控插件宿主 + 插件管理',
     'host.v1.*',
     '无多租户',
@@ -65,7 +64,6 @@ test('结论：L0 保留、L1 受限转换插件 MVP 交付、L2 受控插件宿
     'node:vm',
     'fail-open',
     '自动停用',
-    'dogfooding',
   ]) {
     assert.ok(doc.includes(needle), `plugin-system-decision 缺少：${needle}`);
   }
@@ -74,24 +72,24 @@ test('结论：L0 保留、L1 受限转换插件 MVP 交付、L2 受控插件宿
 test('背景、安全理由与已知限制完整且不夸大绝对隔离', () => {
   const doc = read('docs/plugin-system-decision.md');
   for (const needle of [
-    '同进程',
     'secret.key',
     '数据库',
     '出站',
-    '锁死兼容',
-    '兼容矩阵',
     '供应链',
     '备份',
     '审计',
     '单维护者',
     '无签名',
-    '非内核级隔离',
-    '不是内核级隔离',
-    '同一 OS 用户',
-    '明文',
+    '同 OS 用户',
+    'fail-open',
+    '自动停用',
+    '4.26.0',
+    '59 表',
   ]) {
     assert.ok(doc.includes(needle), `plugin-system-decision 缺少：${needle}`);
   }
+  assert.equal(doc.includes('不是内核级隔离/强沙箱'), false, 'L1 隔离表述已随移除删除');
+  assert.equal(doc.includes('已启动并交付'), false, '旧「已启动并交付」口径已更新');
   assert.doesNotMatch(doc, /绝对无法逃逸|完全隔离|已支持 L2|支持通用插件系统/);
   assert.ok(read('docs/plugin-host.md').includes('不是内核级隔离或强沙箱'));
 });
@@ -132,6 +130,8 @@ test('文档自包含无内部路径/工具名；无通用插件/沙箱依赖', 
     if (/^(?:@vitejs\/plugin-|eslint-plugin-)/.test(name)) continue;
     assert.doesNotMatch(name, /plugin|extension|quickjs|isolated-vm|vm2/i);
   }
-  assert.equal(fs.existsSync(path.join(ROOT, 'src/modules/plugins')), true);
+  // 4.26.0 起 L1 模块已删除；L2 宿主与平台恢复链路保留。
+  assert.equal(fs.existsSync(path.join(ROOT, 'src/modules/plugins')), false);
+  assert.equal(fs.existsSync(path.join(ROOT, 'src/modules/plugin-host')), true);
   assert.equal(fs.existsSync(path.join(ROOT, 'scripts/plugin')), false);
 });

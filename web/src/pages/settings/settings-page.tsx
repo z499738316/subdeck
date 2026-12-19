@@ -122,17 +122,8 @@ export default function SettingsPage() {
     const next = new URLSearchParams(searchParams);
     if (key === 'service') next.delete('section');
     else next.set('section', key);
-    next.delete('plugin');
     setSearchParams(next);
   };
-
-  // 非插件分区忽略并 replace 清理 plugin，避免直接访问时残留。
-  useEffect(() => {
-    if (section === 'plugins' || !searchParams.has('plugin')) return;
-    const next = new URLSearchParams(searchParams);
-    next.delete('plugin');
-    setSearchParams(next, { replace: true });
-  }, [section, searchParams, setSearchParams]);
 
   // 桌面双栏：切换分区只回顶右栏，窗口位置与左侧菜单保持不动（02-ui §3.4）。
   useEffect(() => {

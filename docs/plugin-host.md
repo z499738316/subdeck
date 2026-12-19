@@ -8,7 +8,7 @@ supersedes: []
 
 # 插件宿主与插件管理（L2 受控业务插件平台）
 
-L2 为管理员提供受控业务插件宿主与插件管理：从公开 Git 仓库（GitHub / Gitee）或上传的 zip / tar 包安装插件，逐项确认清单、权限与风险；插件以独立 Node 子进程运行在 Subdeck 现有容器内，由 Node 权限模型与宿主白名单 IPC 约束；配置密钥加密保存在主库；数据、日志、升级快照隔离存储；插件页面嵌入 Subdeck 内容框。L1 受限转换插件（`docs/plugins.md`）保持独立，两者不共用表、配置、数据或入口。
+L2 为管理员提供受控业务插件宿主与插件管理：从公开 Git 仓库（GitHub / Gitee）或上传的 zip / tar 包安装插件，逐项确认清单、权限与风险；插件以独立 Node 子进程运行在 Subdeck 现有容器内，由 Node 权限模型与宿主白名单 IPC 约束；配置密钥加密保存在主库；数据、日志、升级快照隔离存储；插件页面嵌入 Subdeck 内容框。4.26.0 起 L1 受限转换插件已移除，本宿主为唯一插件系统。
 
 ## 1. 范围与边界
 
@@ -111,7 +111,7 @@ L2 为管理员提供受控业务插件宿主与插件管理：从公开 Git 仓
 - 日志：stdout/stderr 与 `log.write` 统一写入 `plugins-data/<id>/logs/plugin.log`（含时间、级别、来源、脱敏正文）；保存前替换已配置密码值（含停止/崩溃刷新的半行 buffer，flush 合并旧/最新 secrets）与常见 `Authorization`/`Cookie`/Bearer/token/密码形态，清洗控制字符/ANSI；单条截断 8 KiB、速率 2 MiB/分钟；单文件 ≤5 MiB、最多 4 个轮转文件、保留 7 天、目录总量 ≤20 MiB；超限/超量 chunk 在解码清洗前丢弃，单 chunk 行数受限，避免输出洪泛占用宿主 CPU；解密后的配置密码按插件缓存，仅在配置保存/刷新密钥/生命周期事件刷新，被限流丢弃的 chunk 不触发数据库或解密；日志目录经逐级 `O_DIRECTORY|O_NOFOLLOW` 目录句柄打开并在句柄内读写/轮转/清理（文件 `O_NOFOLLOW` + `fstat` 限长）；插件密码解密仅在成功时写入按插件缓存，解密失败不缓存空数组、保留上次有效值并记安全告警，卸载/删除配置时清理缓存避免明文驻留内存；管理页可筛选（默认 200、上限 1000）、复制、下载（附件、已脱敏、≤5 MiB）；日志不进入备份。
 - 备份：自动备份归档保留旧 4 条目（`subdeck.db`、`secret.key`、`manifest.json`、`SHA256SUMS`），存在插件目录时追加 `plugins/`（排除 `.tmp-*` 临时目录）与 `plugins-data/`（排除 `tmp/`、`logs/`）；在线备份/自动备份/设置页在线快照**不含 `DATA_DIR/substore/`**（代理订阅定义与内容存于引擎数据目录），完整恢复订阅内容需冷备份/冷恢复整个数据目录（含 `substore/` 或 `SUBSTORE_DATA_DIR`）；冷恢复后插件读取的真实订阅定义/内容、投影 ID/name/revision/updatedAt/启停、隐藏链接与公开链接行为一致；仅恢复在线备份（无 `substore/`）时宿主不崩溃、不返回聚合回退，`subscriptions.list` 按空引擎返回空。注意 `subdeck.db` 的 `subscription_content_cache` 可能保存公开请求生成的节点内容快照，因此在线备份并非「零订阅内容」，备份文件仍按敏感数据保护（目录 0700/文件 0600，不随日志/通知泄露）；是否排除/脱敏该派生表另行任务裁决。`plugin-snapshots/` 与日志不备份；新增条目纳入 manifest/SHA256SUMS 完整性校验；备份遍历以逐级 `O_DIRECTORY|O_NOFOLLOW` 目录句柄遍历并流式分块复制/哈希（`O_NOFOLLOW` + `fstat`，不整文件入内存），跳过符号链接（含 npm `node_modules/.bin` 内部相对链接，不进入备份）；遍历遇到任何符号链接（真实 Dirent 文件/目录链接，含 `.bin` 内部链接）跳过时无条件写宿主安全告警并按链接目标区分目录/文件文案（进入备份 summary warnings），不静默产生空列表；总字节/文件数默认上限 8 GiB / 250,000，可用环境变量 `SUBDECK_PLUGIN_BACKUP_MAX_BYTES`/`SUBDECK_PLUGIN_BACKUP_MAX_FILES` 调整，超限明确失败而不静默截断（平台错误码 `BACKUP_SOURCE_LIMIT_EXCEEDED`，与符号链接/不可备份错误 `BACKUP_SOURCE_INVALID` 区分，备份运行类别 `limit`）；tar 条目路径受 ustar 前缀+名称 255 字节限制，超长路径明确失败。旧 4 条目备份仍可恢复（自动应用迁移 011，L2 为空）；含新条目的备份无法被 4.24.0 旧程序恢复。恢复校验路径穿越/符号链接/校验和（归档内符号链接仍一律拒绝）；恢复快照使用打开目录句柄遍历并在目标根安全移除符号链接条目；缺失版本目录的插件置 `version_missing` 异常且不自动运行；畸形元数据行逐行隔离为异常不阻塞宿主启动；`secret.key` 必须与 DB 成对。
 - 升级/回滚：仅更高 semver 且兼容当前 Subdeck；权限集合新增时必须重新确认（未确认 409 `confirmation_required`，`details.requiresPermissionConfirm`；确认写 `plugin_host.permission_confirm`）；新版本先在临时目录完成下载/解压/校验/`npm ci` 后才停旧→切换→启新→健康；失败自动回滚旧版本并恢复原运行状态，错误 details 含 `rolledBack`/`previousVersion`/`fromVersion`/`toVersion`，失败新版本清理。`dataVersion` 提升强制创建数据快照不可取消，新版本必须在 `activate` 前调用 `migrate(host,{from,to})`（幂等），迁移失败恢复快照并回滚旧版本。手动回滚仅允许上一已安装版本；涉及 `dataVersion` 降低需 `acknowledgeDataLoss: true`（否则 409 `data_loss_confirmation`），确认后恢复升级前快照；回滚失败自动切回原版本并置异常。上传来源不支持检查更新与自动更新，升级需再次上传新包；Git 来源按记录的 `repo+path` 读取分支最新 commit，Tag/Commit 固定不提示更新；自动更新默认关、仅 Git 来源、仅权限无新增时执行，失败自动回滚。
-- 卸载：必须输入 manifest `name` 确认（不一致 422 无副作用）；删除 `plugins/<id>`、`plugin-snapshots/<id>`、元数据与配置（含密文）；默认保留 `plugins-data/<id>`，勾选删除数据时删除并写 `plugin_host.data_delete`；不删除 L1 数据或其他插件。
+- 卸载：必须输入 manifest `name` 确认（不一致 422 无副作用）；删除 `plugins/<id>`、`plugin-snapshots/<id>`、元数据与配置（含密文）；默认保留 `plugins-data/<id>`，勾选删除数据时删除并写 `plugin_host.data_delete`；不删除其他插件。
 
 ## 9. 管理 API 与审计
 
@@ -122,7 +122,7 @@ L2 为管理员提供受控业务插件宿主与插件管理：从公开 Git 仓
 
 ## 10. 数据迁移与回滚
 
-- 迁移 `011_plugin_host.sql` 只新增 `host_plugins`、`host_plugin_versions`、`host_plugin_configs` 三张表；不改 L1 `plugins`/`plugin_aggregate_bindings`。`docs/schema-3.0.md` 3.0 baseline 契约与迁移 001–010 不变。本任务不新增 schema 迁移（仍为 011）；插件宿主订阅本地元数据复用 `app_meta` 内部键（按名称 SHA-256 哈希，不含名称明文/内容/URL），不复制订阅内容到插件数据目录。
+- 迁移 `011_plugin_host.sql` 只新增 `host_plugins`、`host_plugin_versions`、`host_plugin_configs` 三张表。`docs/schema-3.0.md` 3.0 baseline 契约与迁移 001–010 不变；4.26.0 的迁移 `012_drop_l1_plugins.sql` 删除 L1 两表，不影响宿主三表。插件宿主订阅本地元数据复用 `app_meta` 内部键（按名称 SHA-256 哈希，不含名称明文/内容/URL），不复制订阅内容到插件数据目录。
 - 旧 4.24.0 代码遇到已应用迁移 011 会启动失败，回滚必须「代码回退 + 恢复发布前成对 `subdeck.db` 与 `secret.key` 备份」。
 
 ## 11. 最小示例插件（文档内联）

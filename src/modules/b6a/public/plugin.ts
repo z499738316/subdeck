@@ -30,7 +30,6 @@ import {
   rulesAggregateFor,
 } from './access.js';
 import { handleSource } from './source.js';
-import * as rulesHook from '../../plugins/public-hook.js';
 import { RULE_FORMAT_ADGUARD, RULE_FORMAT_SING_BOX } from '../../rule-formats/service.js';
 import {
   buildExpiredSubscription,
@@ -91,7 +90,6 @@ interface PublicApp {
 export interface PublicServices {
   b3b?: { aggregates?: PublicAggregates } | null;
   b6a?: { publicContent?: PublicContent } | null;
-  plugins?: rulesHook.PublicRulesTransformPort | null;
 }
 
 export interface PublicSubscriptionOptions {
@@ -104,7 +102,6 @@ export interface PublicPluginContext {
   aggregates: PublicAggregates;
   content: PublicContent;
   publicBase?: ((raw: unknown) => string) | null;
-  plugins?: rulesHook.PublicRulesTransformPort | null;
 }
 
 interface ProfileRuleEntry {
@@ -146,7 +143,6 @@ export async function registerPublicSubscriptions(
   const content = services.b6a?.publicContent;
   if (!content) return;
   const ctx: PublicPluginContext = { aggregates, content, publicBase };
-  ctx.plugins = services?.plugins ?? null;
   await app.register(async (instance: PublicApp) => {
     await instance.register(etag, {
       hashFn: (payload: string | Uint8Array) =>
@@ -534,9 +530,7 @@ async function handleRulesAggregate(
       'X-SubDeck-Skipped': String(result.stats.skipped),
     };
     if (result.lastModified) headers['Last-Modified'] = new Date(result.lastModified).toUTCString();
-    const body = await rulesHook.transformAggregate(ctx.plugins, allowed.id, ruleType, result);
-    rulesHook.applyCountHeaders(headers, result.body, body);
-    sendPublicContent(request, reply, body, result.contentType, headers);
+    sendPublicContent(request, reply, result.body, result.contentType, headers);
   } catch {
     sendPublicText(reply, 502, 'Rules Aggregate Unavailable');
   }
@@ -577,9 +571,7 @@ async function handleRulesProxyFormat(
       'X-SubDeck-Skipped': String(result.stats.skipped),
     };
     if (result.lastModified) headers['Last-Modified'] = new Date(result.lastModified).toUTCString();
-    const body = await rulesHook.transformFormat(ctx.plugins, allowed.id, format, result);
-    rulesHook.applyCountHeaders(headers, result.body, body);
-    sendPublicContent(request, reply, body, result.contentType, headers);
+    sendPublicContent(request, reply, result.body, result.contentType, headers);
   } catch {
     sendPublicText(reply, 502, 'Rules Aggregate Unavailable');
   }

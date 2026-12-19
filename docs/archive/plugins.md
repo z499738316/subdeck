@@ -1,10 +1,13 @@
 ---
-status: current
+status: archived
 owner: dev
-updated: 2026-12-18
-canonical_for: ["plugins"]
+updated: 2026-12-20
+canonical_for: []
 supersedes: []
 ---
+
+> 已归档（2026-12-20）：L1 受限转换插件系统已于 4.26.0 移除（迁移 012 drop 两表、设置页分区与 `/api/v1/plugins*` 一并移除），插件统一由 L2 插件宿主提供（`docs/plugin-host.md`）。本文保留为历史参考，不作为现行规范。
+
 
 # 插件（L1 受限转换插件）
 

@@ -221,7 +221,7 @@ test('baseline：空库一次应用、schema_migrations 记录与完整性', (t)
   const result = initDb({ dataDir });
   const dbPath = path.join(dataDir, 'subdeck.db');
   try {
-    assert.equal(result.applied.length, 11);
+    assert.equal(result.applied.length, 12);
     assert.equal(result.applied[0].version, '001');
     assert.equal(result.applied[1].version, '002');
     assert.equal(result.applied[2].version, '003');
@@ -234,7 +234,7 @@ test('baseline：空库一次应用、schema_migrations 记录与完整性', (t)
     const record = result.db
       .prepare('SELECT version, name, checksum, applied_at FROM schema_migrations')
       .all();
-    assert.equal(record.length, 11);
+    assert.equal(record.length, 12);
     assert.equal(record[0].version, '001');
     assert.equal(record[0].name, 'baseline_3_0');
     assert.equal(record[1].version, '002');
@@ -262,8 +262,8 @@ test('baseline：表集合/关键列/legacy 列/family_* 与三张新表', (t) =
   const result = initDb({ dataDir });
   try {
     const tables = listTables(result.db);
-    assert.equal(tables.length, 61);
-    assert.equal(tables.filter((name) => name !== 'schema_migrations').length, 60);
+    assert.equal(tables.length, 59);
+    assert.equal(tables.filter((name) => name !== 'schema_migrations').length, 58);
     for (const table of NEW_TABLES) assert.equal(tables.includes(table), true);
     assert.equal(tables.includes('family_services'), false);
     assert.equal(tables.includes('family_service_checks'), false);

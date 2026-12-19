@@ -14,7 +14,6 @@ import { createB5aServicesFromApp } from './b5a-services.js';
 import type { B5aAppOptions } from './b5a-services.js';
 import { buildB5bRuntime } from './b5b-services.js';
 import { createPublicContent } from '../modules/b6a/public/content.js';
-import { createPluginsService, type PluginsService } from '../modules/plugins/service.js';
 import { createPluginHostService, type PluginHostService } from '../modules/plugin-host/service.js';
 import { buildPluginHostNotify } from './plugin-host-notify.js';
 import { VERSION } from '../infra/config.js';
@@ -86,9 +85,6 @@ const SERVICE_OPTION_KEYS = [
   'b5bHeartbeatMs',
   'b5bStreamLimits',
   'backupAutoDeps',
-  'pluginClock',
-  'pluginSpawnImpl',
-  'pluginLogger',
   'pluginHostClock',
   'pluginHostSpawnImpl',
   'pluginHostLogger',
@@ -147,9 +143,6 @@ export interface RuntimeServiceOptions {
   b5bHeartbeatMs?: number | null;
   b5bStreamLimits?: unknown;
   backupAutoDeps?: unknown;
-  pluginClock?: (() => number) | null;
-  pluginSpawnImpl?: unknown;
-  pluginLogger?: unknown;
   pluginHostClock?: (() => number) | null;
   pluginHostSpawnImpl?: unknown;
   pluginHostLogger?: unknown;
@@ -278,9 +271,6 @@ interface CoreRuntimeOptions {
   dnsLookup: B3cDnsLookupPort;
   b3cTiming: B3cTimingPort;
   backupAutoDeps: unknown;
-  pluginClock: () => number;
-  pluginSpawnImpl: unknown;
-  pluginLogger: unknown;
   pluginHostClock: () => number;
   pluginHostSpawnImpl: unknown;
   pluginHostLogger: unknown;
@@ -314,9 +304,6 @@ function coreRuntimeOptions(options: RuntimeServiceOptions): CoreRuntimeOptions 
     dnsLookup: options.dnsLookup,
     b3cTiming: options.b3cTiming ?? null,
     backupAutoDeps: options.backupAutoDeps ?? null,
-    pluginClock: options.pluginClock ?? Date.now,
-    pluginSpawnImpl: options.pluginSpawnImpl,
-    pluginLogger: options.pluginLogger,
     pluginHostClock: options.pluginHostClock ?? Date.now,
     pluginHostSpawnImpl: options.pluginHostSpawnImpl,
     pluginHostLogger: options.pluginHostLogger,
@@ -462,7 +449,6 @@ function buildB5bRuntimeFromOptions(
 
 /** 组合根对外服务集合：B3a 字段展开 + 各域 runtime。 */
 export interface RuntimeServices extends B3aPort {
-  plugins: PluginsService;
   pluginHost: PluginHostService;
   b3c: B3cPort;
   b3b: B3bPort;
@@ -536,17 +522,9 @@ export function createRuntimeServices(options: RuntimeServiceOptions): RuntimeSe
     }),
   };
   const b3c = buildB3cRuntime(runtime.db, runtime, () => b3b.subscriptions.reconcilePending());
-  const plugins = createPluginsService({
-    db: runtime.db,
-    clock: runtime.pluginClock,
-    logger: runtime.pluginLogger,
-    spawnImpl: runtime.pluginSpawnImpl,
-    auditWriter: b3a.auditWriter,
-  });
   const pluginHost = buildPluginHostRuntime(runtime.db, runtime, b3a, b3b);
   return {
     ...b3a,
-    plugins,
     pluginHost,
     b3c,
     b3b,
