@@ -248,16 +248,16 @@ test('B5a-AC-06：图像生成 data.length 优先、11 张 400 且 0 上游', as
 
 type VideoEnv = Awaited<ReturnType<typeof setup>>;
 
-function assertSignedVideo(
+async function assertSignedVideo(
   env: VideoEnv,
   payload: { id: string; url: string; content_url: string },
 ) {
-  assert.match(payload.id, /^sdv1\./);
+  assert.match(payload.id, /^eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
   const expectedUrl = `/ai/media-agg/v1/videos/${payload.id}/content`;
   assert.equal(payload.url, expectedUrl);
   assert.equal(payload.content_url, expectedUrl);
   assert.ok(env.context.key, 'secret.key 未生成');
-  const decoded = decodeVideoId(payload.id, deriveVideoSigningKey(env.context.key));
+  const decoded = await decodeVideoId(payload.id, deriveVideoSigningKey(env.context.key));
   assert.ok(decoded, '视频 id 解码失败');
   assert.equal(decoded.u, 'up-video-1');
   const videoResource = requireRow(
@@ -327,7 +327,7 @@ test('B5a-AC-06：视频创建签名/URL 改写、查询/下载 GET-only、篡�
   });
   assert.equal(created.statusCode, 200, created.payload);
   const payload = JSON.parse(created.payload);
-  assertSignedVideo(env, payload);
+  await assertSignedVideo(env, payload);
   await assertVideoEndpoints(env, payload, env.contentBytes);
 });
 
@@ -534,7 +534,7 @@ function seedVideoMissingKeyFixture(db: B5aContext['db'], baseUrl: string): void
   ).run(aggregateId);
 }
 
-test('B5a-AC-06：缺 secret.key 创建视频返回固定 503，不签发 sdv1', async (t) => {
+test('B5a-AC-06：缺 secret.key 创建视频返回固定 503，不签发签名 ID', async (t) => {
   const upstream = await startUpstream((req, res) => {
     req.resume();
     sendJson(res, 200, { id: 'up-video-1', status: 'succeeded' });
@@ -564,6 +564,6 @@ test('B5a-AC-06：缺 secret.key 创建视频返回固定 503，不签发 sdv1',
   const body = JSON.parse(response.payload);
   assert.equal(body.error.type, 'server_error');
   assert.match(body.error.message, /视频签名不可用/);
-  assert.doesNotMatch(response.payload, /secret\.key|sdv1\./);
+  assert.doesNotMatch(response.payload, /secret\.key|eyJ[A-Za-z0-9_-]*\./);
   assert.equal(Number(requireRow(context.db, 'SELECT COUNT(*) AS n FROM ai_usage_counters').n), 0);
 });

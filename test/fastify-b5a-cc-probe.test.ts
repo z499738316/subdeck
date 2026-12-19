@@ -287,9 +287,9 @@ test('B5a-AC-09/R-01：variant 按旧 writer 截断到 80 并脱敏 token/签名
   });
   assert.equal(doubleEncoded.statusCode, 404);
 
-  const signedId = `sdv1.${Buffer.from(JSON.stringify({ r: 1, u: 'upstream-1', t: 1 })).toString(
-    'base64url',
-  )}.${'S'.repeat(22)}`;
+  const signedId = `eyJhbGciOiJIUzI1NiJ9.${Buffer.from(
+    JSON.stringify({ r: 1, u: 'upstream-1', t: 1 }),
+  ).toString('base64url')}.${'S'.repeat(43)}`;
   const signed = await ctx.app.inject({
     method: 'GET',
     url: `/ai/probe-agg/v1/videos/${signedId}`,
@@ -319,7 +319,7 @@ test('B5a-AC-09/R-01：variant 按旧 writer 截断到 80 并脱敏 token/签名
     variants.every((value) => value.length <= 80),
     'variant 截断到 80',
   );
-  assert.doesNotMatch(variants.join('\n'), /CANARY|sdv1\.|[?#]|%3F|%23/);
+  assert.doesNotMatch(variants.join('\n'), /CANARY|eyJ[A-Za-z0-9_-]*\.|[?#]|%3F|%23/);
   const longRow = rows.find((row) => row.slug === 'unknown-long');
   assert.ok(longRow, '未认证 404 必须写访问日志');
   assert.equal(String(longRow.variant).length, 80);

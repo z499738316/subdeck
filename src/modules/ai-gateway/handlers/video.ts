@@ -86,7 +86,7 @@ interface VideoVerification {
   mapping: string;
 }
 
-/** 网关 runtime 注入的视频工具子集。 */
+/** 网关 runtime 注入的视频工具子集（DEP-P2 #6：jose 签发/验签为异步）。 */
 interface VideoRuntime {
   signVideoId(
     resourceId: number,
@@ -96,8 +96,8 @@ interface VideoRuntime {
     mapping: string,
     aggregate: { id?: unknown; slug?: unknown },
     rowModel: string,
-  ): string;
-  verifyVideoId(token: unknown, aggregate: unknown): VideoVerification | null;
+  ): Promise<string>;
+  verifyVideoId(token: unknown, aggregate: unknown): Promise<VideoVerification | null>;
 }
 
 /** 非对话失败转移成功结果视图：字段来自 routing/nonchat.js 的成功返回。 */
@@ -130,7 +130,7 @@ type VideoMaxSecondsSeam = (resource: unknown, row?: AiModelRow | null) => numbe
 
 const videoMaxSecondsSeam = videoMaxSeconds as VideoMaxSecondsSeam;
 
-function signedVideoOutput({
+async function signedVideoOutput({
   runtime,
   payload,
   text,
@@ -138,11 +138,11 @@ function signedVideoOutput({
   resource,
   row,
   model,
-}: SignedVideoOutputOptions) {
+}: SignedVideoOutputOptions): Promise<string> {
   if (!payload || payload.id == null) return text;
   const upstreamId = String(payload.id);
   // 签名携带创建命中的模型行与对外名，查询/下载据此固定行端点并保留日志映射名。
-  const signedId = runtime.signVideoId(
+  const signedId = await runtime.signVideoId(
     resource.id,
     upstreamId,
     Date.now(),
@@ -188,7 +188,7 @@ export async function handleVideoCreateRequest({
   if (!outcome) throw new TypeError('非对话上游未返回结果');
   const { response, resource, model, upstreamModel, row } = outcome;
   const { text, payload } = await readJsonUpstream(response);
-  const output = signedVideoOutput({
+  const output = await signedVideoOutput({
     runtime,
     payload,
     text,
@@ -221,7 +221,7 @@ export async function handleVideoQueryRequest({
   onUpstream,
   runtime,
 }: VideoQueryHandlerOptions) {
-  const verified = runtime.verifyVideoId(token, aggregate);
+  const verified = await runtime.verifyVideoId(token, aggregate);
   if (!verified) throw new HttpError(404, '视频任务不存在');
   const { resource, upstreamId, row, endpoint, mapping } = verified;
   const outcome: NonChatOutcome | void = await requestNonChatWithFailover(aggregate, {
@@ -260,7 +260,7 @@ export async function handleVideoContentRequest({
   runtime,
   onStreamError,
 }: VideoContentHandlerOptions) {
-  const verified = runtime.verifyVideoId(token, aggregate);
+  const verified = await runtime.verifyVideoId(token, aggregate);
   if (!verified) throw new HttpError(404, '视频任务不存在');
   const { resource, upstreamId, row, endpoint, mapping } = verified;
   const outcome: { response: Response } | void = await requestNonChatWithFailover(aggregate, {

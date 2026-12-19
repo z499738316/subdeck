@@ -247,7 +247,9 @@ test('hijack 写到一半断开记 499 且只一行', async () => {
 
 test('路径去 query、签名占位、管理 API/未匹配 404 默认不记', async () => {
   const pending = waitForRecord((record) => record.path.includes('/v1/videos/'));
-  await rawGet('/v1/videos/sdv1.AAAA.BBBBBBBBBBBBBBBBBBBBBB/content?token=supersecret');
+  await rawGet(
+    '/v1/videos/eyJhbGciOiJIUzI1NiJ9.AAAA.BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB/content?token=supersecret',
+  );
   const record = await pending;
   assert.equal(record.path, '/v1/videos/[signed]/content');
   assert.doesNotMatch(JSON.stringify(record), /supersecret/);

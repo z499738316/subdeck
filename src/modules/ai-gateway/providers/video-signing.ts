@@ -1,13 +1,14 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac } from 'node:crypto';
+import { SignJWT, jwtVerify } from 'jose';
 import { HttpError } from '../../../infra/errors.js';
 import { aiEndpointSemantic } from '../../../shared/ai/protocol/index.js';
 import {
   MAX_VIDEO_SECONDS,
   VIDEO_ID_MAX_PAYLOAD_BYTES,
+  VIDEO_ID_MAX_TOKEN_LENGTH,
   VIDEO_ID_MAX_UPSTREAM_LENGTH,
-  VIDEO_ID_PREFIX,
-  VIDEO_ID_SIGNATURE_BYTES,
   VIDEO_ID_SIGNING_LABEL,
+  VIDEO_ID_TTL_SECONDS,
 } from '../constants.js';
 import { aiModelRows, aiWithRowOverrides } from '../../../shared/ai/models.js';
 import { resolveAggregateTargets } from '../../../shared/ai/aggregate-targets.js';
@@ -21,9 +22,14 @@ import type {
 /*
  * 视频签名与纯规则（B5a 可注入版本）：signingKey 由调用方从 secret.key
  * 派生并注入（deriveVideoSigningKey），本文件不读 secret.key、不 import db。
+ *
+ * DEP-P2 #6：签名/验签改为 jose compact JWS（HS256）。算法固定 HS256、
+ * 签发即带 exp（VIDEO_ID_TTL_SECONDS），旧三段自写 token（sdv1.*）一律
+ * 结构性拒绝，不做新旧双格式兼容；访问日志脱敏正则随 token 形状同步
+ * （src/shared/access-path.ts）。
  */
 
-/** 签名载荷：字段顺序固定为 v、a、s、r、u、t、m、w、n，避免等价 JSON 多义性。 */
+/** 签名载荷：字段顺序固定为 v、a、s、r、u、t、m、w、n、exp，避免等价 JSON 多义性。 */
 interface VideoIdPayload {
   v: number;
   a: number;
@@ -34,6 +40,7 @@ interface VideoIdPayload {
   m: number;
   w: string;
   n: string;
+  exp: number;
 }
 
 /** 解码后的视频 ID；绑定签发聚合、命中行与对外名。 */
@@ -49,7 +56,7 @@ interface DecodedVideoId {
   mapping: string;
 }
 
-/** 解码载荷读取视图：字段来自不可信 base64 JSON，逐项 Number/typeof 校验。 */
+/** 解码载荷读取视图：字段来自 jose 验签后的 JWT claims，逐项 Number/typeof 校验。 */
 interface VideoIdPayloadView {
   v?: unknown;
   a?: unknown;
@@ -60,9 +67,10 @@ interface VideoIdPayloadView {
   m?: unknown;
   w?: unknown;
   n?: unknown;
+  exp?: unknown;
 }
 
-const VIDEO_PAYLOAD_KEYS = ['v', 'a', 's', 'r', 'u', 't', 'm', 'w', 'n'];
+const VIDEO_PAYLOAD_KEYS = ['v', 'a', 's', 'r', 'u', 't', 'm', 'w', 'n', 'exp'];
 const VIDEO_PAYLOAD_KEY_SET = new Set<string>(VIDEO_PAYLOAD_KEYS);
 const VIDEO_ID_VERSION = 2;
 const MAX_SLUG_LENGTH = 120;
@@ -112,23 +120,12 @@ interface VideoPayloadView {
 
 type LookupResourceFn = Parameters<typeof resolveAggregateTargets>[1];
 
-/** 从 secret.key 原始 32 字节派生视频签名密钥（与旧实现逐字节一致）。 */
+/** 从 secret.key 原始 32 字节派生视频签名密钥：HMAC-SHA256 全 32 字节（HS256 最小强度，DEP-P2 F4）。 */
 export function deriveVideoSigningKey(secretKey: string | Buffer | null | undefined) {
   if (!secretKey || secretKey.length !== 32) {
     return null;
   }
-  return createHmac('sha256', secretKey)
-    .update(VIDEO_ID_SIGNING_LABEL)
-    .digest()
-    .subarray(0, VIDEO_ID_SIGNATURE_BYTES);
-}
-
-function videoSignature(payloadSegment: string, signingKey: Buffer) {
-  return createHmac('sha256', signingKey)
-    .update(`${VIDEO_ID_PREFIX}:${payloadSegment}`)
-    .digest()
-    .subarray(0, VIDEO_ID_SIGNATURE_BYTES)
-    .toString('base64url');
+  return createHmac('sha256', secretKey).update(VIDEO_ID_SIGNING_LABEL).digest();
 }
 
 function normalizePayloadText(value: unknown, maxLength: number, allowEmpty = false) {
@@ -149,7 +146,7 @@ function readBinding(binding: unknown) {
   return { aggregateId, aggregateSlug, rowModel };
 }
 
-export function signVideoId(
+export async function signVideoId(
   resourceId: unknown,
   upstreamId: unknown,
   issuedAt: unknown = Date.now(),
@@ -157,7 +154,7 @@ export function signVideoId(
   mapping: unknown = '',
   signingKey: Buffer | null = null,
   binding: unknown = null,
-) {
+): Promise<string> {
   if (!signingKey) throw new Error('signVideoId 需要注入 signingKey');
   const r = Number(resourceId);
   const u = normalizePayloadText(String(upstreamId ?? ''), VIDEO_ID_MAX_UPSTREAM_LENGTH);
@@ -167,20 +164,23 @@ export function signVideoId(
   if (!Number.isInteger(r) || r <= 0 || !u || !Number.isInteger(m) || m < 0 || !n || !bound) {
     throw new Error('视频 ID 参数不合法');
   }
-  const t = Number(issuedAt);
+  const issuedMs =
+    Number.isFinite(Number(issuedAt)) && Number(issuedAt) > 0 ? Number(issuedAt) : Date.now();
   const payload: VideoIdPayload = {
     v: VIDEO_ID_VERSION,
     a: bound.aggregateId,
     r,
     s: bound.aggregateSlug,
     u,
-    t: Number.isFinite(t) && t > 0 ? t : Date.now(),
+    t: issuedMs,
     m,
     w: bound.rowModel,
     n,
+    // exp 与签发时间绑定：注入时钟的测试可复现，取消/停用语义仍在验签后按状态判断。
+    exp: Math.floor(issuedMs / 1000) + VIDEO_ID_TTL_SECONDS,
   };
-  const payloadSegment = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  return `${VIDEO_ID_PREFIX}.${payloadSegment}.${videoSignature(payloadSegment, signingKey)}`;
+  // jose compact JWS：header 固定 {"alg":"HS256"}，密钥为派生 32 字节 HMAC 密钥。
+  return new SignJWT({ ...payload }).setProtectedHeader({ alg: 'HS256' }).sign(signingKey);
 }
 
 function decodePayloadView(payload: unknown): DecodedVideoId | null {
@@ -202,6 +202,7 @@ function decodePayloadView(payload: unknown): DecodedVideoId | null {
   const m = view.m;
   const w = view.w;
   const n = view.n;
+  const exp = view.exp;
   if (v !== VIDEO_ID_VERSION) return null;
   if (typeof a !== 'number' || !Number.isSafeInteger(a) || a <= 0) return null;
   if (typeof s !== 'string' || !s || s.length > MAX_SLUG_LENGTH) return null;
@@ -212,44 +213,50 @@ function decodePayloadView(payload: unknown): DecodedVideoId | null {
   if (typeof m !== 'number' || !Number.isInteger(m) || m < 0) return null;
   if (typeof w !== 'string' || !w || w.length > MAX_MODEL_LENGTH) return null;
   if (typeof n !== 'string' || !n || n.length > 200) return null;
+  if (typeof exp !== 'number' || !Number.isFinite(exp) || exp <= 0) return null;
   return { v, a, s, r, u, t, m, w, mapping: n };
 }
 
-export function decodeVideoId(
+const BASE64URL_SEGMENT = /^[A-Za-z0-9_-]+$/;
+const JWS_SEGMENT_MAX_LENGTH = 512;
+
+/**
+ * 验签并解码视频 ID（jose compact JWS HS256）。
+ *
+ * 验签前只做形状预检（段数/base64url 字符集/长度上限，fail-closed）；
+ * 算法固定 HS256（拒绝 alg:none 与其他算法）、exp 过期由 jose 校验；
+ * 验签通过后仍按精确键集/类型/长度/控制字符逐项校验载荷。
+ * 任何失败一律返回 null（与绑定失败同一 404 文案，不区分原因）。
+ */
+export async function decodeVideoId(
   token: unknown,
   signingKey: Buffer | null | undefined = null,
-): DecodedVideoId | null {
+): Promise<DecodedVideoId | null> {
   if (!signingKey) return null;
   const text = String(token || '');
-  if (!text.startsWith(`${VIDEO_ID_PREFIX}.`)) return null;
+  if (!text || text.length > VIDEO_ID_MAX_TOKEN_LENGTH) return null;
   const parts = text.split('.');
   if (parts.length !== 3) return null;
-  const payloadSegment = parts[1];
-  const sigSegment = parts[2];
+  const [headerSegment, payloadSegment, signatureSegment] = parts;
+  for (const segment of [headerSegment, signatureSegment]) {
+    if (!segment || segment.length > JWS_SEGMENT_MAX_LENGTH || !BASE64URL_SEGMENT.test(segment)) {
+      return null;
+    }
+  }
   if (
     !payloadSegment ||
     payloadSegment.length > VIDEO_ID_MAX_PAYLOAD_BYTES ||
-    !/^[A-Za-z0-9_-]+$/.test(payloadSegment)
-  ) {
-    return null;
-  }
-  if (!/^[A-Za-z0-9_-]{22}$/.test(sigSegment)) return null;
-  const expected = videoSignature(payloadSegment, signingKey);
-  const actualBuffer = Buffer.from(sigSegment);
-  const expectedBuffer = Buffer.from(expected);
-  if (
-    actualBuffer.length !== expectedBuffer.length ||
-    !timingSafeEqual(actualBuffer, expectedBuffer)
+    !BASE64URL_SEGMENT.test(payloadSegment)
   ) {
     return null;
   }
   let payload: unknown;
   try {
-    payload = JSON.parse(Buffer.from(payloadSegment, 'base64url').toString('utf8'));
+    ({ payload } = await jwtVerify(text, signingKey, { algorithms: ['HS256'] }));
   } catch {
     return null;
   }
-  // 签名已验证的 base64 JSON 载荷；仍严格校验 v2 绑定字段与精简键集。
+  // 签名已验证的 JWS 载荷；仍严格校验 v2 绑定字段与精简键集（含 exp）。
   return decodePayloadView(payload);
 }
 
@@ -272,7 +279,7 @@ function isServableVideoRow(row: AiModelRow | null | undefined) {
 }
 
 /** 验签后校验归属：资源存在、启用、属于当前聚合、存在启用的视频条目。 */
-export function verifyVideoId(
+export async function verifyVideoId(
   token: unknown,
   aggregate: unknown,
   {
@@ -288,7 +295,7 @@ export function verifyVideoId(
   }
   // 边界：注入的资源查找函数；run-time 已校验可调用，返回形状由调用方保证。
   const lookup = lookupResource as LookupResourceFn;
-  const parsed = decodeVideoId(token, signingKey);
+  const parsed = await decodeVideoId(token, signingKey);
   if (!parsed) return null;
   const aggregateView =
     aggregate && typeof aggregate === 'object'
