@@ -6,6 +6,7 @@
 import type { PlatformDatabase, SqlRow } from '../../../types/db.js';
 import { syncHiddenAggregateAccessKey } from '../aggregates/access-keys/migrate.js';
 import { HttpError } from '../../../infra/errors.js';
+import { moduleLogger } from '../../../infra/logger.js';
 import { allocateSlug } from '../../../shared/slug.js';
 import {
   normalizeSubscriptionNames,
@@ -14,9 +15,12 @@ import {
 } from '../subscription-id.js';
 import {
   cleanProfileReferences,
+  clearFailureSummary,
   clearReferencedContentCacheRows,
   type ClearContentCachesOptions,
 } from './content-change.js';
+import { createSubscriptionMetaOperations } from './host-model.js';
+import type { SubscriptionMetaOperations } from './host-model.js';
 
 export interface SubscriptionCrypto {
   encryptSecret(plain: string): string;
@@ -39,7 +43,7 @@ export interface SubscriptionRepositoryContext {
   clock: () => number;
 }
 
-export interface SubscriptionRepository {
+export interface SubscriptionRepository extends SubscriptionMetaOperations {
   transaction<T>(fn: () => T): T;
   listStates(): Map<string, boolean>;
   isEnabled(name: string): boolean;
@@ -58,6 +62,7 @@ export interface SubscriptionRepository {
   clearReferencedContentCaches(name: string, options?: ClearContentCachesOptions): number;
   deleteCheckData(name: string): void;
   findNameById(id: string): string | null;
+  findSubscriptionNameById(id: number): string | null;
   localSubscriptionNames(): Set<string>;
   pendingCleanup(): PendingCleanupState;
   savePendingCleanup(state: PendingCleanupState): void;
@@ -479,8 +484,18 @@ function deleteHiddenLinks(ctx: SubscriptionRepositoryContext, name: string): nu
     const update = db.prepare(
       'UPDATE aggregates SET config = ?, revision = revision + 1, updated_at = ? WHERE id = ?',
     );
+    const clearCache = db.prepare('DELETE FROM subscription_content_cache WHERE aggregate_id = ?');
     const now = nowIso(clock);
     for (const item of multiUpdates) {
+      // 成员移除前先清空该多成员隐藏聚合的引用快照，避免旧成员内容继续回流（best-effort）。
+      try {
+        clearCache.run(Number(item.id));
+      } catch (err) {
+        moduleLogger('subscriptions').warn('清空引用聚合内容快照失败', {
+          aggregateId: Number(item.id),
+          error: clearFailureSummary(err),
+        });
+      }
       update.run(JSON.stringify(item.config), now, item.id);
     }
   });
@@ -509,6 +524,17 @@ function clearReferencedContentCaches(
 
 function deleteCheckData({ db }: SubscriptionRepositoryContext, name: string): void {
   db.prepare('DELETE FROM subscription_checks WHERE subscription_name = ?').run(String(name));
+}
+
+function findSubscriptionNameById(
+  { db }: SubscriptionRepositoryContext,
+  id: number,
+): string | null {
+  const row = db
+    .prepare("SELECT name FROM aggregates WHERE id = ? AND kind = 'substore'")
+    .get(id) as { name?: unknown } | undefined;
+  const name = String(row?.name || '').trim();
+  return name || null;
 }
 
 /** 引擎不可达时按本地显式订阅记录反查名称（不读 profile/聚合 config 文本）。 */
@@ -545,6 +571,7 @@ export function createSubscriptionRepository({
       clearReferencedContentCaches(ctx, name, options),
     deleteCheckData: (name) => deleteCheckData(ctx, name),
     findNameById: (id) => findNameById(ctx, id),
+    findSubscriptionNameById: (id) => findSubscriptionNameById(ctx, id),
     localSubscriptionNames: () => localSubscriptionNames(ctx.db),
     pendingCleanup: () => readPendingCleanup(ctx.db),
     savePendingCleanup: (state) => writePendingCleanup(ctx.db, state, nowIso(ctx.clock)),
@@ -553,5 +580,6 @@ export function createSubscriptionRepository({
       const row = ctx.db.prepare('SELECT 1 AS found FROM aggregates WHERE id = ?').get(Number(id));
       return Boolean(row);
     },
+    ...createSubscriptionMetaOperations(ctx.db, ctx.clock, (fn) => inTransaction(ctx.db, fn)),
   };
 }

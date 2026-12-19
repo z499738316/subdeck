@@ -1,13 +1,4 @@
-/*
- * 平台备份（B2-AC-05 / R13）。
- *
- * - 用 VACUUM INTO 生成一致快照；对快照做 integrity_check 并记录表计数。
- * - 记录 DB/key SHA256、字节数、表计数、创建时间、应用版本；manifest 不写绝对源路径。
- * - key 复制 0600、备份目录 700、manifest/SHA256SUMS 600。
- * - 有密文必须有 key 且样例可解密，否则拒绝（不产出无法恢复的备份）；
- *   空库/无密文可不带 key，manifest 记 warning。
- * - 先在同父目录的临时目录完成，最后 rename 原子发布；失败无半成品。
- */
+/* 平台备份：VACUUM INTO 一致快照、integrity/表计数、DB/key SHA256 与 manifest/SHA256SUMS；临时目录完成后原子发布。 */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -15,6 +6,14 @@ import path from 'node:path';
 import { Database } from 'node:sqlite';
 import type { PlatformDatabase, SqlValue } from '../types/db.js';
 import { PlatformError } from './errors.js';
+import {
+  copyPluginDirsForBackup,
+  pluginBackupLimitsFromEnv,
+  PluginBackupLimitError,
+} from '../modules/backup/plugin-entries.js';
+import type { PluginBackupLimits } from '../modules/backup/plugin-entries.js';
+import { buildBackupManifest, writeBackupBundle } from './backup-manifest.js';
+import type { PluginBackupCopy } from '../modules/backup/plugin-entries.js';
 import {
   assertAbsolutePath,
   configureWriteConnection,
@@ -42,9 +41,6 @@ export type ManifestFile = { file: string; size: number; mode: string; sha256: s
 
 export type MigrationRow = { version: SqlValue; name: SqlValue; checksum: SqlValue };
 
-/**
- * manifest.secret_key：present=true 时带文件校验信息，present=false 时带 warning。
- */
 export type ManifestSecretKey = {
   present: boolean;
   file?: string;
@@ -65,6 +61,7 @@ export type BackupManifest = {
   table_count: number;
   row_counts: Record<string, number>;
   schema_migrations: MigrationRow[];
+  plugins?: { present: boolean; files: number; bytes: number };
 };
 
 export type BackupOptions = {
@@ -74,7 +71,16 @@ export type BackupOptions = {
   keyPath?: string;
   appVersion?: string;
   busyTimeoutMs?: number;
+  pluginBackupLimits?: Partial<PluginBackupLimits>;
 };
+
+/** 平台层读取部署环境并合并调用方覆盖，插件备份/恢复上限统一事实来源。 */
+export function resolvePluginBackupLimits(
+  overrides: Partial<PluginBackupLimits> = {},
+  env: NodeJS.ProcessEnv = process.env,
+): PluginBackupLimits {
+  return pluginBackupLimitsFromEnv(env, overrides);
+}
 
 export type BackupSummary = {
   dir: string;
@@ -86,11 +92,6 @@ export type BackupSummary = {
 };
 
 type KeyState = { present: boolean; key?: Buffer; warning?: BackupWarning };
-
-/**
- * 备份父目录只校验、不无条件收紧权限：仅对本次新建的目录 chmod 0700。
- * 已存在目录（可能是 / 或共享挂载）保持操作者既定权限。
- */
 function assertPrivateDirPath(dirPath: string, label: string): string {
   assertAbsolutePath(dirPath, label);
   const existed = pathEntryExists(dirPath);
@@ -122,7 +123,6 @@ function pathEntryExists(filePath: string): boolean {
     return false;
   }
 }
-
 function assertRegularFile(filePath: string, code: string, message: string): fs.Stats {
   let stat: fs.Stats;
   try {
@@ -134,7 +134,6 @@ function assertRegularFile(filePath: string, code: string, message: string): fs.
   if (!stat.isFile()) throw new PlatformError(code, `${message}（不是普通文件）`);
   return stat;
 }
-
 function listTables(db: PlatformDatabase): string[] {
   // sqlite_master.name 是 TEXT 列；SQLOutputValue[] 在此收窄为 string[]。
   return db
@@ -144,7 +143,6 @@ function listTables(db: PlatformDatabase): string[] {
     .all()
     .map((row) => row.name) as string[];
 }
-
 function tableCounts(db: PlatformDatabase): Record<string, number> {
   const counts: Record<string, number> = {};
   for (const table of listTables(db)) {
@@ -155,7 +153,6 @@ function tableCounts(db: PlatformDatabase): Record<string, number> {
   }
   return counts;
 }
-
 function integrityReport(db: PlatformDatabase): IntegrityReport {
   const integrity = db
     .prepare('PRAGMA integrity_check')
@@ -168,7 +165,6 @@ function integrityReport(db: PlatformDatabase): IntegrityReport {
     foreign_keys: foreignKeys.length === 0 ? 'ok' : `${foreignKeys.length} 条冲突`,
   };
 }
-
 function appliedMigrations(db: PlatformDatabase): MigrationRow[] {
   try {
     return db
@@ -179,7 +175,6 @@ function appliedMigrations(db: PlatformDatabase): MigrationRow[] {
     return [];
   }
 }
-
 function inspectSnapshot(snapshotPath: string): {
   integrity: IntegrityReport;
   rowCounts: Record<string, number>;
@@ -192,7 +187,6 @@ function inspectSnapshot(snapshotPath: string): {
     db.close();
   }
 }
-
 function vacuumInto(sourceDb: PlatformDatabase, snapshotPath: string): string {
   try {
     sourceDb.prepare('VACUUM INTO ?').run(snapshotPath);
@@ -202,7 +196,6 @@ function vacuumInto(sourceDb: PlatformDatabase, snapshotPath: string): string {
   fs.chmodSync(snapshotPath, 0o600);
   return sha256File(snapshotPath);
 }
-
 function copySecretKey(sourceKeyPath: string, targetKeyPath: string): ManifestFile {
   fs.copyFileSync(sourceKeyPath, targetKeyPath);
   fs.chmodSync(targetKeyPath, 0o600);
@@ -214,54 +207,10 @@ function copySecretKey(sourceKeyPath: string, targetKeyPath: string): ManifestFi
     sha256: sha256File(targetKeyPath),
   };
 }
-
 function writePrivate(filePath: string, content: string | Buffer): void {
   fs.writeFileSync(filePath, content, { mode: 0o600 });
   fs.chmodSync(filePath, 0o600);
 }
-
-function buildManifest({
-  appVersion,
-  database,
-  secretKey,
-  integrity,
-  rowCounts,
-  migrations,
-}: {
-  appVersion: string;
-  database: ManifestFile;
-  secretKey: ManifestSecretKey;
-  integrity: IntegrityReport;
-  rowCounts: Record<string, number>;
-  migrations: MigrationRow[];
-}): BackupManifest {
-  return {
-    schema: BACKUP_MANIFEST_SCHEMA,
-    version: BACKUP_MANIFEST_VERSION,
-    created_at: new Date().toISOString(),
-    app: { version: String(appVersion || '') },
-    database,
-    secret_key: secretKey,
-    integrity,
-    table_count: Object.keys(rowCounts).length,
-    row_counts: rowCounts,
-    schema_migrations: migrations,
-  };
-}
-
-function writeBundle(bundleDir: string, { manifest }: { manifest: BackupManifest }): void {
-  const manifestPath = path.join(bundleDir, 'manifest.json');
-  writePrivate(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
-  const checksums = [
-    `${manifest.database.sha256}  ${manifest.database.file}`,
-    ...(manifest.secret_key.present
-      ? [`${manifest.secret_key.sha256}  ${manifest.secret_key.file}`]
-      : []),
-    `${sha256File(manifestPath)}  manifest.json`,
-  ];
-  writePrivate(path.join(bundleDir, 'SHA256SUMS'), `${checksums.join('\n')}\n`);
-}
-
 function resolveKeyState({
   sourceDb,
   keyPath,
@@ -295,6 +244,29 @@ function resolveKeyState({
   if (hasCiphertext) assertKeyBufferMatchesDatabase(sourceDb, state.key, bindSamples);
   return { present: true, key: state.key };
 }
+function copyPluginBundleDirs(
+  dataDir: string,
+  bundleDir: string,
+  limits: Partial<PluginBackupLimits> | undefined,
+  warnings: BackupWarning[],
+): PluginBackupCopy {
+  try {
+    return copyPluginDirsForBackup(
+      dataDir,
+      bundleDir,
+      resolvePluginBackupLimits(limits),
+      (message) => warnings.push({ code: 'PLUGIN_SOURCE_SKIPPED', message }),
+    );
+  } catch (err) {
+    if (err instanceof PluginBackupLimitError) {
+      throw new PlatformError(
+        'BACKUP_SOURCE_LIMIT_EXCEEDED',
+        err.message || '插件目录超过备份上限',
+      );
+    }
+    throw new PlatformError('BACKUP_SOURCE_INVALID', '插件目录包含符号链接或不可备份条目');
+  }
+}
 
 function createManifestAndBundle({
   bundleDir,
@@ -302,12 +274,18 @@ function createManifestAndBundle({
   sourceKeyPath,
   appVersion,
   keyState,
+  dataDir,
+  pluginBackupLimits,
+  pluginWarnings,
 }: {
   bundleDir: string;
   sourceDb: PlatformDatabase;
   sourceKeyPath: string;
   appVersion: string;
   keyState: KeyState;
+  dataDir: string;
+  pluginBackupLimits?: Partial<PluginBackupLimits>;
+  pluginWarnings: BackupWarning[];
 }): BackupManifest {
   const snapshotPath = path.join(bundleDir, 'subdeck.db');
   const dbSha256 = vacuumInto(sourceDb, snapshotPath);
@@ -324,15 +302,19 @@ function createManifestAndBundle({
   const secretKey: ManifestSecretKey = keyState.present
     ? { present: true, ...copySecretKey(sourceKeyPath, path.join(bundleDir, 'secret.key')) }
     : (keyState as ManifestSecretKey);
-  const manifest = buildManifest({
+  const pluginCopy = copyPluginBundleDirs(dataDir, bundleDir, pluginBackupLimits, pluginWarnings);
+  const manifest = buildBackupManifest({
     appVersion,
     database: { file: 'subdeck.db', size: stat.size, mode: '600', sha256: dbSha256 },
     secretKey,
     integrity: snapshot.integrity,
     rowCounts: snapshot.rowCounts,
     migrations: appliedMigrations(sourceDb),
+    plugins: pluginCopy,
+    schema: BACKUP_MANIFEST_SCHEMA,
+    version: BACKUP_MANIFEST_VERSION,
   });
-  writeBundle(bundleDir, { manifest });
+  writeBackupBundle(bundleDir, manifest, pluginCopy.entries, writePrivate);
   return manifest;
 }
 
@@ -352,10 +334,24 @@ function requirePath(value: string | undefined, label: string): string {
   return value;
 }
 
-/**
- * 创建备份。sourceDb 默认 <dataDir>/subdeck.db，key 默认 <dataDir>/secret.key；
- * backupDir 必须是尚不存在的绝对路径（由 CLI 生成时间戳目录）。
- */
+function buildBackupSummary(
+  backupDir: string,
+  manifest: BackupManifest,
+  pluginWarnings: BackupWarning[],
+): BackupSummary {
+  return {
+    dir: backupDir,
+    database: manifest.database,
+    secret_key: manifest.secret_key,
+    integrity: manifest.integrity,
+    row_counts: manifest.row_counts,
+    warnings: [
+      ...(manifest.secret_key.warning ? [manifest.secret_key.warning] : []),
+      ...pluginWarnings,
+    ],
+  };
+}
+
 export function createBackup({
   dataDir,
   backupDir,
@@ -363,6 +359,7 @@ export function createBackup({
   keyPath,
   appVersion = '',
   busyTimeoutMs,
+  pluginBackupLimits,
 }: BackupOptions = {}): BackupSummary {
   const timeout = validateBusyTimeout(busyTimeoutMs);
   assertAbsolutePath(dataDir, 'dataDir');
@@ -389,22 +386,19 @@ export function createBackup({
       hasCiphertext: samples.length > 0,
       bindSamples: samples,
     });
+    const pluginWarnings: BackupWarning[] = [];
     const manifest = createManifestAndBundle({
       bundleDir,
       sourceDb,
       sourceKeyPath,
       appVersion,
       keyState,
+      dataDir,
+      pluginBackupLimits,
+      pluginWarnings,
     });
     publishBundle(bundleDir, backupDir);
-    return {
-      dir: backupDir,
-      database: manifest.database,
-      secret_key: manifest.secret_key,
-      integrity: manifest.integrity,
-      row_counts: manifest.row_counts,
-      warnings: manifest.secret_key.warning ? [manifest.secret_key.warning] : [],
-    };
+    return buildBackupSummary(backupDir, manifest, pluginWarnings);
   } catch (err) {
     fs.rmSync(bundleDir, { recursive: true, force: true });
     throw err;

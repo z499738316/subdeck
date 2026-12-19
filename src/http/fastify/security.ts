@@ -77,12 +77,48 @@ export function isHttpsRequest(rawRequest: RawRequestLike | null | undefined) {
 export function applySecurityHeaders(
   reply: HeaderReply,
   rawRequest: RawRequestLike | null | undefined,
+  options: { pluginUi?: boolean } = {},
 ) {
   reply.header('X-Content-Type-Options', 'nosniff');
   reply.header('Referrer-Policy', 'no-referrer');
-  reply.header('X-Frame-Options', 'DENY');
+  if (options.pluginUi !== true) reply.header('X-Frame-Options', 'DENY');
   reply.header('Permissions-Policy', PERMISSIONS_POLICY);
   if (isHttpsRequest(rawRequest)) reply.header('Strict-Transport-Security', HSTS_VALUE);
+}
+
+function firstRawHeader(rawRequest: RawRequestLike | null | undefined, name: string): string {
+  const value = rawRequest?.headers?.[name];
+  if (Array.isArray(value)) return String(value[0] ?? '');
+  return typeof value === 'string' ? value : '';
+}
+
+function isPluginApiRequest(rawRequest: RawRequestLike | null | undefined) {
+  const raw = rawRequest as
+    (RawRequestLike & { raw?: { url?: unknown }; url?: unknown }) | null | undefined;
+  const url = raw?.raw?.url ?? raw?.url;
+  if (typeof url !== 'string') return false;
+  return url.split('?')[0].startsWith('/plugin-api/');
+}
+
+/** /plugin-api 错误与成功路径一致的 CORS 头（仅 Origin:null/无 Origin，无凭据）。 */
+export function applyPluginApiCors(
+  reply: HeaderReply,
+  rawRequest: RawRequestLike | null | undefined,
+) {
+  const origin = firstRawHeader(rawRequest, 'origin');
+  reply.header('Vary', 'Origin');
+  if (origin === 'null') reply.header('Access-Control-Allow-Origin', 'null');
+  reply.header('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE');
+  reply.header('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+  reply.header('Access-Control-Max-Age', '600');
+}
+
+function isPluginUiRequest(rawRequest: RawRequestLike | null | undefined) {
+  const raw = rawRequest as
+    (RawRequestLike & { raw?: { url?: unknown }; url?: unknown }) | null | undefined;
+  const url = raw?.raw?.url ?? raw?.url;
+  if (typeof url !== 'string') return false;
+  return url.split('?')[0].startsWith('/plugin-ui/');
 }
 
 function applyHtmlCsp(reply: SecurityReply) {
@@ -110,11 +146,13 @@ export async function registerSecurityHeaders(app: SecurityApp) {
     hidePoweredBy: true,
   });
   app.addHook('onRequest', async (request, reply) => {
-    applySecurityHeaders(reply, request.raw);
+    applySecurityHeaders(reply, request.raw, { pluginUi: isPluginUiRequest(request.raw) });
   });
   app.addHook('onSend', async (request, reply, payload) => {
-    applySecurityHeaders(reply, request.raw);
-    applyHtmlCsp(reply);
+    const pluginUi = isPluginUiRequest(request.raw);
+    applySecurityHeaders(reply, request.raw, { pluginUi });
+    if (isPluginApiRequest(request.raw)) applyPluginApiCors(reply, request.raw);
+    if (!pluginUi) applyHtmlCsp(reply);
     return payload;
   });
 }

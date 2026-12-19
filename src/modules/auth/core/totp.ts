@@ -1,62 +1,57 @@
 /*
  * TOTP（RFC 6238）与 Base32：管理员两步验证的唯一实现。
- * 只使用 node:crypto；验证码比较用 timingSafeEqual，不写日志、不返回中间值。
+ * 通用 Base32 编解码、HMAC/时间步校验与随机密钥由 otplib 承担；
+ * 这里只保留输入归一化（大小写/空白/等号填充）、错误映射与兼容参数。
+ * 不写日志、不返回中间值；验证码比较由库的常量时间实现完成。
  */
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import {
+  createGuardrails,
+  generateSecret,
+  generateSync,
+  NobleCryptoPlugin,
+  ScureBase32Plugin,
+  verifySync,
+} from 'otplib';
 
-const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 export const TOTP_STEP_MS = 30_000;
 export const TOTP_DIGITS = 6;
 export const TOTP_ISSUER = 'Sub-Deck';
 
+const base32Plugin = new ScureBase32Plugin();
+const cryptoPlugin = new NobleCryptoPlugin();
+/*
+ * otplib 默认要求密钥至少 16 字节，会拒绝旧数据里短于 16 字节的非空密钥；
+ * 这里保留空密钥/非法 Base32 拒绝，同时兼容既有非空短密钥。
+ */
+const GUARDRAILS = createGuardrails({ MIN_SECRET_BYTES: 1, MAX_SECRET_BYTES: 1024 });
+
+/** Base32 编码（大写字表、无填充），与旧实现逐字符兼容。 */
 export function base32Encode(buffer: Uint8Array): string {
-  let bits = 0;
-  let value = 0;
-  let output = '';
-  for (const byte of buffer) {
-    value = (value << 8) | byte;
-    bits += 8;
-    while (bits >= 5) {
-      output += ALPHABET[(value >>> (bits - 5)) & 31];
-      bits -= 5;
-    }
-  }
-  if (bits > 0) output += ALPHABET[(value << (5 - bits)) & 31];
-  return output;
+  return base32Plugin.encode(buffer, { padding: false });
 }
 
+/** Base32 解码：兼容旧式大小写/空白/等号填充，非法输入映射为固定错误。 */
 export function base32Decode(text: unknown): Buffer {
   const clean = String(text ?? '')
     .toUpperCase()
     .replace(/[\s=]+/g, '');
-  let bits = 0;
-  let value = 0;
-  const bytes: number[] = [];
-  for (const char of clean) {
-    const index = ALPHABET.indexOf(char);
-    if (index < 0) throw new Error('invalid base32');
-    value = (value << 5) | index;
-    bits += 5;
-    if (bits >= 8) {
-      bytes.push((value >>> (bits - 8)) & 0xff);
-      bits -= 8;
-    }
+  try {
+    return Buffer.from(base32Plugin.decode(clean));
+  } catch {
+    // 库错误可能带输入字符片段，统一映射为固定错误，不回显密钥内容。
+    throw new Error('invalid base32');
   }
-  return Buffer.from(bytes);
 }
 
 /** 生成 160 位随机密钥，Base32 编码后可直接录入验证器。 */
 export function generateTotpSecret(): string {
-  return base32Encode(randomBytes(20));
+  return generateSecret({ length: 20, crypto: cryptoPlugin, base32: base32Plugin });
 }
 
-function hotp(key: Buffer, counter: number, digits: number): string {
-  const message = Buffer.alloc(8);
-  message.writeBigUInt64BE(BigInt(Math.max(0, Math.trunc(counter))));
-  const digest = createHmac('sha1', key).update(message).digest();
-  const offset = digest[digest.length - 1] & 0x0f;
-  const code = (digest.readUInt32BE(offset) & 0x7fffffff) % 10 ** digits;
-  return String(code).padStart(digits, '0');
+function decodeNonEmptySecret(secret: unknown): Buffer {
+  const key = base32Decode(secret);
+  if (key.length === 0) throw new Error('invalid base32');
+  return key;
 }
 
 interface TotpOptions {
@@ -73,10 +68,20 @@ export function totpCode(
   secret: unknown,
   { timestamp = Date.now(), stepMs = TOTP_STEP_MS, digits = TOTP_DIGITS }: TotpOptions = {},
 ): string {
-  return hotp(base32Decode(secret), Math.floor(Number(timestamp) / stepMs), digits);
+  const key = decodeNonEmptySecret(secret);
+  return generateSync({
+    secret: key,
+    crypto: cryptoPlugin,
+    base32: base32Plugin,
+    guardrails: GUARDRAILS,
+    algorithm: 'sha1',
+    digits: Number(digits),
+    period: Number(stepMs) / 1000,
+    epoch: Number(timestamp) / 1000,
+  });
 }
 
-/** 返回命中的时间步（counter）；格式不符/未命中返回 null。 */
+/** 返回命中的时间步（counter）；格式不符/未命中/异常返回 null。 */
 export function findTotpStep(
   secret: unknown,
   code: unknown,
@@ -87,23 +92,37 @@ export function findTotpStep(
     window = 1,
   }: FindTotpOptions = {},
 ): number | null {
-  const text = String(code ?? '').replace(/[\s-]/g, '');
-  if (!new RegExp(`^\\d{${digits}}$`).test(text)) return null;
-  let key: Buffer;
   try {
-    key = base32Decode(secret);
+    const text = String(code ?? '').replace(/[\s-]/g, '');
+    const digitCount = Number(digits);
+    const windowSteps = Number(window);
+    if (!Number.isSafeInteger(digitCount) || digitCount < 1) return null;
+    if (!Number.isSafeInteger(windowSteps) || windowSteps < 0) return null;
+    if (!new RegExp(`^\\d{${digitCount}}$`).test(text)) return null;
+    const key = base32Decode(secret);
+    if (key.length === 0) return null;
+    const period = Number(stepMs) / 1000;
+    const epoch = Number(timestamp) / 1000;
+    const result = verifySync({
+      secret: key,
+      token: text,
+      crypto: cryptoPlugin,
+      base32: base32Plugin,
+      guardrails: GUARDRAILS,
+      algorithm: 'sha1',
+      digits: digitCount,
+      period,
+      epoch,
+      epochTolerance: windowSteps * period,
+      t0: 0,
+    });
+    if (!result.valid) return null;
+    // verifySync 的联合类型包含 HOTP 分支；TOTP 运行期结果总带 timeStep。
+    return 'timeStep' in result ? result.timeStep : Math.floor(epoch / period) + result.delta;
   } catch {
+    // 任意解码/参数/校验异常均按未命中处理，不泄露密钥或验证码。
     return null;
   }
-  if (key.length === 0) return null;
-  const counter = Math.floor(Number(timestamp) / stepMs);
-  for (let offset = -window; offset <= window; offset += 1) {
-    const expected = hotp(key, counter + offset, digits);
-    const left = Buffer.from(expected);
-    const right = Buffer.from(text);
-    if (left.length === right.length && timingSafeEqual(left, right)) return counter + offset;
-  }
-  return null;
 }
 
 /** 允许 ±1 个时间步，吸收客户端时钟轻微偏移；格式不符直接 false。 */

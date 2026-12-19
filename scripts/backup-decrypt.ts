@@ -7,7 +7,8 @@
  * - 输出目录必须不存在或只含上次中断留下的本工具临时文件；创建/复用时 0700；
  * - 解密明文先写入同目录 0600 的 `.partial` 临时文件，GCM 认证通过后才原子 rename；
  * - 失败/普通信号退出清理临时明文；SIGKILL/断电残留的临时文件在下次启动时清理；
- * - 只接受固定四个条目，拒绝目录/符号链接/绝对路径/`..`/额外条目，并限制解压体积。
+ * - 只接受固定四个条目与插件备份白名单条目（支持嵌套路径），maxEntries 200000，
+ *   拒绝目录/符号链接/绝对路径/`..`/额外条目，并限制解压体积。
  *
  * 用法：
  *   node scripts/backup-decrypt.js <备份包.tar.gz.enc> <新建输出目录>
@@ -29,6 +30,7 @@ import {
   RESTORE_TEMP_PREFIX,
 } from '../src/modules/backup/constants.js';
 import { inspectPassphrase } from '../src/modules/backup/passphrase.js';
+import { isPluginBackupEntry } from '../src/modules/backup/plugin-entries.js';
 
 const MAX_TOTAL_BYTES = 4 * 1024 * 1024 * 1024;
 const TEXT_ENTRY_LIMIT = 1024 * 1024;
@@ -57,7 +59,8 @@ type TarEntry = {
 };
 
 type TarStreamOptions = {
-  allowedNames: string[];
+  allowedEntry: (name: string) => boolean;
+  allowNested: boolean;
   maxTotalBytes: number;
   maxEntries: number;
   onEntry: (entry: TarEntry) => Promise<void>;
@@ -67,6 +70,7 @@ type BundleManifest = {
   schema?: string;
   integrity?: { integrity?: string };
   secret_key?: { present?: boolean };
+  plugins?: { present?: boolean; files?: number; bytes?: number };
 };
 
 function fail(message: string): void {
@@ -265,17 +269,26 @@ async function extractEntries(
   const tempNames = new Map<string, string>();
   const hashes = new Map<string, string>();
   const allowed = new Set(BUNDLE_ENTRIES);
+  const treeDir = path.join(outputDir, `${RESTORE_TEMP_PREFIX}tree`);
   const gunzip = createGunzip();
   const source = fs.createReadStream(tarGzPath);
   const parseTask = readTarGzStream(gunzip, {
-    allowedNames: [...allowed],
+    allowedEntry: (name) => allowed.has(name) || isPluginBackupEntry(name),
+    allowNested: true,
     maxTotalBytes: MAX_TOTAL_BYTES,
-    maxEntries: allowed.size,
+    maxEntries: 200_000,
     async onEntry({ name, size, chunks }) {
       if ((name === 'manifest.json' || name === 'SHA256SUMS') && size > TEXT_ENTRY_LIMIT) {
         throw new TarArchiveError('清单条目过大');
       }
-      const target = path.join(outputDir, `${RESTORE_TEMP_PREFIX}${name}`);
+      const pluginEntry = !allowed.has(name);
+      const target = pluginEntry
+        ? path.join(treeDir, ...name.split('/'))
+        : path.join(outputDir, `${RESTORE_TEMP_PREFIX}${name}`);
+      if (pluginEntry) {
+        fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+        fs.chmodSync(path.dirname(target), 0o700);
+      }
       const handle = fs.openSync(target, 'wx', 0o600);
       registry.track(target);
       const hash = crypto.createHash('sha256');
@@ -322,10 +335,28 @@ function verifyBundle({ tempNames, hashes }: RestoreEntries): BundleManifest {
   const checksums = parseChecksums(
     fs.readFileSync(requireTempFile(tempNames, 'SHA256SUMS'), 'utf8'),
   );
+  let pluginFiles = 0;
+  let pluginBytes = 0;
   for (const [name, expected] of checksums) {
-    if (!BUNDLE_ENTRIES.includes(name)) throw new Error('校验清单包含未知条目');
+    if (!BUNDLE_ENTRIES.includes(name) && !isPluginBackupEntry(name)) {
+      throw new Error('校验清单包含未知条目');
+    }
     if (!tempNames.has(name)) throw new Error('校验清单引用了缺失文件');
     if (hashes.get(name) !== expected) throw new Error(`SHA256 校验失败：${name}`);
+    if (!BUNDLE_ENTRIES.includes(name)) {
+      pluginFiles += 1;
+      pluginBytes += fs.statSync(tempNames.get(name) as string).size;
+    }
+  }
+  for (const name of tempNames.keys()) {
+    if (!BUNDLE_ENTRIES.includes(name) && !checksums.has(name)) {
+      throw new Error('备份包包含未登记校验和的插件条目');
+    }
+  }
+  if (manifest.plugins?.present) {
+    if (manifest.plugins.files !== pluginFiles || manifest.plugins.bytes !== pluginBytes) {
+      throw new Error('备份插件条目与清单不一致');
+    }
   }
   if (manifest.secret_key?.present === true && !tempNames.has('secret.key')) {
     throw new Error('备份包缺少密钥文件');
@@ -360,11 +391,17 @@ function publish({
   registry: TempRegistry;
 }): void {
   for (const [name, temp] of tempNames) {
-    const target = path.join(outputDir, name);
+    const target = path.join(outputDir, ...name.split('/'));
+    if (name.includes('/')) {
+      fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+      fs.chmodSync(path.dirname(target), 0o700);
+    }
     fs.renameSync(temp, target);
     registry.release(temp);
     fs.chmodSync(target, 0o600);
   }
+  const treeDir = path.join(outputDir, `${RESTORE_TEMP_PREFIX}tree`);
+  if (fs.existsSync(treeDir)) fs.rmSync(treeDir, { recursive: true, force: true });
 }
 
 /**

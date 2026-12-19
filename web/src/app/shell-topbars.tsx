@@ -1,4 +1,4 @@
-import { ArrowLeft, PanelLeft, PanelLeftClose } from 'lucide-react';
+import { ArrowLeft, PanelLeft, PanelLeftClose, Puzzle } from 'lucide-react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { BrandLogo, BrandWordmark } from '@/components/common/brand';
@@ -79,7 +79,8 @@ function isDetailRoute(pathname: string): boolean {
     pathname.startsWith('/r/') ||
     pathname.startsWith('/subscriptions/') ||
     pathname.startsWith('/profile/') ||
-    pathname.startsWith('/aggregates/mcp/')
+    pathname.startsWith('/aggregates/mcp/') ||
+    pathname.startsWith('/plugins/')
   );
 }
 
@@ -88,6 +89,7 @@ function mobileBackTarget(pathname: string): string {
   if (pathname.startsWith('/profile/')) return '/aggregates?kind=profile';
   if (pathname.startsWith('/aggregates/mcp/')) return '/aggregates?kind=mcp';
   if (pathname.startsWith('/subscriptions/')) return '/subscriptions';
+  if (pathname.startsWith('/plugins/')) return '/plugins';
   return '/';
 }
 
@@ -128,6 +130,17 @@ export function MobileTopBar({ username }: { username: string }) {
         )}
         <span className="min-w-0 truncate text-body font-medium text-text">{label}</span>
         <div className="ml-auto flex items-center gap-0.5">
+          {!pathname.startsWith('/plugins') ? (
+            <Link
+              to="/plugins"
+              aria-label="插件管理"
+              title="插件管理"
+              data-testid="mobile-plugin-entry"
+              className="grid size-10 shrink-0 place-items-center rounded-sm text-muted hover:bg-surface-hover hover:text-text"
+            >
+              <Puzzle aria-hidden className="size-[18px]" />
+            </Link>
+          ) : null}
           <ThemeMenu compact />
           <AccountMenu username={username} />
         </div>

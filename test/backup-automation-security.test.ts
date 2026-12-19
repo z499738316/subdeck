@@ -136,6 +136,7 @@ test('路由：四个新接口全部 Cookie-only、无 auth/csrf 豁免、迁移
     '008_remove_unused_columns.sql',
     '009_key_budgets_mcp_versions.sql',
     '010_plugins.sql',
+    '011_plugin_host.sql',
   ]);
 });
 

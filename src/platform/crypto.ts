@@ -34,6 +34,7 @@ export const CIPHERTEXT_COLUMNS = Object.freeze([
   Object.freeze({ table: 'hosts', column: 'token_cipher' }),
   Object.freeze({ table: 'service_monitors', column: 'target_cipher' }),
   Object.freeze({ table: 'service_monitors', column: 'target_summary_cipher' }),
+  Object.freeze({ table: 'host_plugin_configs', column: 'config_cipher' }),
 ]);
 
 export const SETTINGS_CIPHERTEXT_KEYS = Object.freeze([

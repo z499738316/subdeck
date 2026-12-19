@@ -1,6 +1,7 @@
 ---
 name: test-worker
 description: 测试并行子任务执行者。只执行父测试分配的一个独立测试套件，共用父测试启动的单一测试服务实例，使用唯一数据前缀。
+model: haiku
 tools: Read, Grep, Glob, Bash
 ---
 

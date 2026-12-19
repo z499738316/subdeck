@@ -5,7 +5,7 @@
  */
 import net from 'node:net';
 import { HttpError } from '../../../infra/errors.js';
-import { isBlockedHostname, isPrivateIp } from '../../../shared/net-guard.js';
+import { isBlockedHostname, isPrivateIp, normalizeHostname } from '../../../shared/net-guard.js';
 
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/; // eslint-disable-line no-control-regex -- 拒绝 C0/DEL
 // 多行文本（remark/content）允许 \t \n \r，仍拒绝其余 C0/DEL 控制字符。
@@ -129,7 +129,9 @@ function assertSubscriptionUrls(value: string): string[] {
       throw fail('url', `订阅地址第 ${index + 1} 行不能包含账号密码`);
     }
     if (!parsed.hostname) throw fail('url', `订阅地址第 ${index + 1} 行缺少域名`);
-    const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    // 主机名统一去尾点/小写后再做本地域名与 IP 私网判定，防止 localhost. / x.local. 等绕过。
+    const host = normalizeHostname(parsed.hostname);
+    if (!host) throw fail('url', `订阅地址第 ${index + 1} 行缺少域名`);
     if (isBlockedHostname(host)) {
       throw fail('url', `订阅地址第 ${index + 1} 行指向本地网络，已阻止`);
     }

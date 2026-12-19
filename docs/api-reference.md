@@ -99,7 +99,7 @@ supersedes: []
 
 ## 3. 操作摘要
 
-本文覆盖 `contracts/openapi.json` 中全部 161 条路径、211 条操作，按模块分组（同组按路径与方法排序）。
+本文覆盖 `contracts/openapi.json` 中全部 177 条路径、230 条操作，按模块分组（同组按路径与方法排序）。
 
 ### aggregates（聚合）
 
@@ -924,6 +924,343 @@ supersedes: []
   - `409`：`ApiError`（状态冲突）
   - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
   - `500`：`ApiError`（服务器内部错误）
+
+### extensions
+
+#### `GET /api/v1/extensions/plugins` — `pluginHostList`
+
+- 摘要：插件列表与统计（仅管理员 Cookie 会话）
+- 参数：无
+- 请求体：无
+- 响应：
+  - `200`：`PluginHostListResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `POST /api/v1/extensions/plugins` — `pluginHostInstall`
+
+- 摘要：安装插件（Git JSON 或 multipart 上传，需风险确认）
+- 参数：无
+- 请求体：`PluginHostInstallRequest`（`application/json`，必填）
+- 响应：
+  - `201`：`PluginHostDetailResponse`（已创建）
+  - `400`：`ApiError`（请求格式错误）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+  - `502`：`ApiError`（上游服务错误（固定安全文案））
+  - `504`：`ApiError`（上游服务超时（固定安全文案））
+
+#### `POST /api/v1/extensions/plugins/check-updates` — `pluginHostCheckUpdates`
+
+- 摘要：检查 Git 来源插件更新（可选 autoApply）
+- 参数：无
+- 请求体：`PluginHostCheckUpdatesRequest`（`application/json`，必填）
+- 响应：
+  - `200`：`PluginHostCheckUpdatesResponse`（成功）
+  - `400`：`ApiError`（请求格式错误）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+  - `502`：`ApiError`（上游服务错误（固定安全文案））
+  - `503`：`ApiError`（错误响应）
+  - `504`：`ApiError`（上游服务超时（固定安全文案））
+
+#### `POST /api/v1/extensions/plugins/preview` — `pluginHostPreview`
+
+- 摘要：预览插件（Git JSON 或 multipart 上传，无副作用）
+- 参数：无
+- 请求体：`PluginHostPreviewRequest`（`application/json`，必填）
+- 响应：
+  - `200`：`PluginHostPreviewResponse`（成功）
+  - `400`：`ApiError`（请求格式错误）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+  - `502`：`ApiError`（上游服务错误（固定安全文案））
+  - `504`：`ApiError`（上游服务超时（固定安全文案））
+
+#### `GET /api/v1/extensions/plugins/{id}` — `pluginHostGet`
+
+- 摘要：插件详情（不含密钥值）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：无
+- 响应：
+  - `200`：`PluginHostDetailResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `DELETE /api/v1/extensions/plugins/{id}` — `pluginHostUninstall`
+
+- 摘要：卸载插件（需输入插件名称确认；默认保留数据）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：`PluginHostUninstallRequest`（`application/json`，必填）
+- 响应：
+  - `204`：无响应体（成功）
+  - `400`：`ApiError`（请求格式错误）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `POST /api/v1/extensions/plugins/{id}/actions/disable` — `pluginHostDisable`
+
+- 摘要：禁用插件（先优雅停止；保留配置与数据）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：`EmptyBody`（`application/json`，必填）
+- 响应：
+  - `200`：`PluginHostDetailResponse`（成功）
+  - `400`：`ApiError`（请求格式错误）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `POST /api/v1/extensions/plugins/{id}/actions/enable` — `pluginHostEnable`
+
+- 摘要：启用插件（不自动启动）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：`EmptyBody`（`application/json`，必填）
+- 响应：
+  - `200`：`PluginHostDetailResponse`（成功）
+  - `400`：`ApiError`（请求格式错误）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `POST /api/v1/extensions/plugins/{id}/actions/restart` — `pluginHostRestart`
+
+- 摘要：重启插件
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：`EmptyBody`（`application/json`，必填）
+- 响应：
+  - `200`：`PluginHostDetailResponse`（成功）
+  - `400`：`ApiError`（请求格式错误）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `POST /api/v1/extensions/plugins/{id}/actions/start` — `pluginHostStart`
+
+- 摘要：启动插件
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：`EmptyBody`（`application/json`，必填）
+- 响应：
+  - `200`：`PluginHostDetailResponse`（成功）
+  - `400`：`ApiError`（请求格式错误）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `POST /api/v1/extensions/plugins/{id}/actions/stop` — `pluginHostStop`
+
+- 摘要：停止插件（保留配置与数据）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：`EmptyBody`（`application/json`，必填）
+- 响应：
+  - `200`：`PluginHostDetailResponse`（成功）
+  - `400`：`ApiError`（请求格式错误）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/extensions/plugins/{id}/config` — `pluginHostConfigGet`
+
+- 摘要：读取配置（密码只返回是否已设置）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：无
+- 响应：
+  - `200`：`PluginHostConfigResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `PUT /api/v1/extensions/plugins/{id}/config` — `pluginHostConfigUpdate`
+
+- 摘要：保存配置（密码省略保留、null 清除；可选重启）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：`PluginHostConfigRequest`（`application/json`，必填）
+- 响应：
+  - `200`：`PluginHostConfigResponse`（成功）
+  - `400`：`ApiError`（请求格式错误）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/extensions/plugins/{id}/logs` — `pluginHostLogs`
+
+- 摘要：查询插件日志（脱敏；默认 200 上限 1000）
+- 参数：`path` 参数 `id`（string，必填）；`query` 参数 `level`（string，可选）；`query` 参数 `limit`（integer，可选）；`query` 参数 `before`（string，可选）
+- 请求体：无
+- 响应：
+  - `200`：`PluginHostLogsResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/extensions/plugins/{id}/logs/download` — `pluginHostLogsDownload`
+
+- 摘要：下载当前日志（附件，已脱敏，≤5 MiB）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：无
+- 响应：
+  - `200`：string（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `POST /api/v1/extensions/plugins/{id}/rollback` — `pluginHostRollback`
+
+- 摘要：回滚到上一版本（数据版本降低需确认）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：`PluginHostRollbackRequest`（`application/json`，必填）
+- 响应：
+  - `200`：`PluginHostDetailResponse`（成功）
+  - `400`：`ApiError`（请求格式错误）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `PUT /api/v1/extensions/plugins/{id}/settings` — `pluginHostSettingsUpdate`
+
+- 摘要：更新自动更新/自动重启开关
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：`PluginHostSettingsRequest`（`application/json`，必填）
+- 响应：
+  - `200`：`PluginHostDetailResponse`（成功）
+  - `400`：`ApiError`（请求格式错误）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `GET /api/v1/extensions/plugins/{id}/ui-token` — `pluginHostUiToken`
+
+- 摘要：签发插件页面短期 token（TTL 300 秒）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：无
+- 响应：
+  - `200`：`PluginHostTokenResponse`（成功）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `404`：`ApiError`（错误响应）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `500`：`ApiError`（服务器内部错误）
+
+#### `POST /api/v1/extensions/plugins/{id}/upgrade` — `pluginHostUpgrade`
+
+- 摘要：升级插件（Git JSON 或 multipart 上传；失败自动回滚）
+- 参数：`path` 参数 `id`（string，必填）
+- 请求体：`PluginHostUpgradeRequest`（`application/json`，必填）
+- 响应：
+  - `200`：`PluginHostDetailResponse`（成功）
+  - `400`：`ApiError`（请求格式错误）
+  - `401`：`ApiError`（未认证或凭据无效（会话/PAT 无效、过期、吊销或格式错误））
+  - `403`：`ApiError`（来源校验失败、权限不足或 PAT 访问高敏感路由）
+  - `405`：`ApiError`（方法不被允许（响应带 Allow））
+  - `409`：`ApiError`（状态冲突）
+  - `413`：`ApiError`（请求体过大）
+  - `415`：`ApiError`（不支持的内容类型）
+  - `422`：`ApiError`（参数校验失败（fieldErrors 给出字段路径））
+  - `429`：`ApiError`（请求过于频繁；Retry-After 仅在响应头，不进入响应体）
+  - `500`：`ApiError`（服务器内部错误）
+  - `502`：`ApiError`（上游服务错误（固定安全文案））
+  - `504`：`ApiError`（上游服务超时（固定安全文案））
 
 ### hosts（主机监控）
 
@@ -3514,7 +3851,7 @@ supersedes: []
 
 ## 4. Schema 摘要
 
-共 347 个组件 schema（`*` 表示必填字段）：
+共 375 个组件 schema（`*` 表示必填字段）：
 
 - `AccessLogAttributionResponse`（object{data}）：`data*`: object{attempts, attemptsTotal, available, candidates, candidatesTotal, final, reason, request, …}
 - `AccessLogIdParams`（object{id}）：`id*`: string
@@ -3775,6 +4112,34 @@ supersedes: []
 - `PluginDetail`（object{apiVersion, autoDisabled, bindings, boundCount, createdAt, description, enabled, hook, …}）：`apiVersion*`: integer；`autoDisabled*`: boolean；`bindings*`: array<object{aggregateId, enabled, name, ruleType}>；`boundCount*`: integer；`createdAt*`: string；`description*`: string；`enabled*`: boolean；`hook*`: string；`id*`: string；`lastError*`: object{at, category}；`name*`: string；`source*`: string；…共 15 个字段
 - `PluginDetailResponse`（object{data}）：`data*`: object{apiVersion, autoDisabled, bindings, boundCount, createdAt, description, enabled, hook, …}
 - `PluginEnableRequest`（object{acknowledgeRisk}）：`acknowledgeRisk*`: boolean
+- `PluginHostCheckUpdatesRequest`（object{autoApply}）：`autoApply`: boolean
+- `PluginHostCheckUpdatesResponse`（object{data}）：`data*`: object{checkedAt, results}
+- `PluginHostConfigField`（object{default, help, key, label, max, min, options, pattern, …}）：`default`: string；`help`: string；`key*`: string；`label*`: string；`max`: number；`min`: number；`options`: array<object{label, value}>；`pattern`: string；`placeholder`: string；`required`: boolean；`type*`: enum("string" | "password" | "url" | "number" | "boolean" | "select" | "list")
+- `PluginHostConfigRequest`（object{restart, values}）：`restart`: boolean；`values*`: object
+- `PluginHostConfigResponse`（object{data}）：`data*`: object{configReload, restartError, schema, secrets, values}
+- `PluginHostDetail`（object{autoRestart, autoUpdate, configComplete, configFields, configReload, currentVersion, dataBytes, dataVersion, …}）：`autoRestart*`: boolean；`autoUpdate*`: boolean；`configComplete*`: boolean；`configFields*`: array<object{key, label, required, type}>；`configReload*`: enum("restart" | "live")；`currentVersion*`: string；`dataBytes*`: integer；`dataVersion*`: integer；`description*`: string；`enabled*`: boolean；`hasUi*`: boolean；`healthAt*`: string；…共 36 个字段
+- `PluginHostDetailResponse`（object{data}）：`data*`: object{autoRestart, autoUpdate, configComplete, configFields, configReload, currentVersion, dataBytes, dataVersion, …}
+- `PluginHostError`（object{code, message}）：`code*`: string；`message*`: string
+- `PluginHostIdParams`（object{id}）：`id*`: string
+- `PluginHostInstallRequest`（object{acknowledgeRisk, expectedCommit, expectedSha256, path, ref, repoUrl, sourceKind}）：`acknowledgeRisk*`: boolean；`expectedCommit`: string；`expectedSha256`: string；`path`: string；`ref`: string；`repoUrl`: string；`sourceKind*`: enum("git")
+- `PluginHostLastError`（object{at, category, message}）：`at*`: string；`category*`: enum("invalid_package" | "manifest_invalid" | "incompatible" | "already_installed" | "version_not_higher" | "dependency_install_failed" | "download_failed" | "start_timeout" | "health_failed" | "crash" | "memory_limit" | "config_required" | "config_invalid" | "data_migration_failed" | "snapshot_failed" | "plugin_busy" | "invalid_state" | "not_ready" | "permission_denied" | "network_denied" | "rate_limited" | "revision_conflict" | "already_exists" | "engine_unavailable" | "not_found" | "version_missing" | "unsupported" | "internal")；`message*`: string
+- `PluginHostListResponse`（object{data}）：`data*`: object{items, stats}
+- `PluginHostLogEntry`（object{level, message, source, time}）：`level*`: enum("debug" | "info" | "warn" | "error")；`message*`: string；`source*`: enum("stdout" | "stderr" | "log.write")；`time*`: string
+- `PluginHostLogsQuery`（object{before, level, limit}）：`before`: string；`level`: enum("debug" | "info" | "warn" | "error")；`limit`: integer
+- `PluginHostLogsResponse`（object{data}）：`data*`: object{items}
+- `PluginHostManifest`（object{apiVersion, compatibility, configReload, configSchema, dataVersion, description, entry, id, …}）：`apiVersion*`: string；`compatibility*`: object{subdeck}；`configReload*`: enum("restart" | "live")；`configSchema*`: array<object{default, help, key, label, max, min, options, pattern, …}>；`dataVersion*`: integer；`description*`: string；`entry*`: string；`id*`: string；`menu`: object{icon, label, path}；`name*`: string；`permissions*`: object{allowPrivateNetwork, hostApi, network, publicHttp}；`type*`: enum("connector" | "ai-adapter" | "utility")；…共 14 个字段
+- `PluginHostPermissions`（object{allowPrivateNetwork, hostApi, network, publicHttp}）：`allowPrivateNetwork*`: boolean；`hostApi*`: array<enum("config.read" | "storage.kv" | "http.request" | "subscriptions.read" | "subscriptions.write" | "subscriptions.content.write" | "aggregates.read" | "aggregates.write" | "resources.read" | "notifications.emit" | "log.write")>；`network*`: array<string>；`publicHttp*`: boolean
+- `PluginHostPreview`（object{action, archiveSha256, compatibility, configFields, configReload, dataVersion, dataVersionChange, description, …}）：`action*`: enum("install" | "upgrade" | "error")；`archiveSha256*`: string；`compatibility*`: object{constraint, currentVersion, ok}；`configFields*`: array<object{key, label, required, type}>；`configReload*`: enum("restart" | "live")；`dataVersion*`: integer；`dataVersionChange*`: object{from, needsMigrate, to}；`description*`: string；`error`: object{code, message}；`existing*`: object{dataVersion, id, name, version}；`lockfileSha256*`: string；`manifest*`: object{apiVersion, compatibility, configReload, configSchema, dataVersion, description, entry, id, …}；…共 25 个字段
+- `PluginHostPreviewRequest`（object{path, ref, repoUrl, sourceKind}）：`path`: string；`ref`: string；`repoUrl*`: string；`sourceKind*`: enum("git")
+- `PluginHostPreviewResponse`（object{data}）：`data*`: object{action, archiveSha256, compatibility, configFields, configReload, dataVersion, dataVersionChange, description, …}
+- `PluginHostRollbackRequest`（object{acknowledgeDataLoss, acknowledgeRisk}）：`acknowledgeDataLoss`: boolean；`acknowledgeRisk`: boolean
+- `PluginHostSettingsRequest`（object{autoRestart, autoUpdate}）：`autoRestart`: boolean；`autoUpdate`: boolean
+- `PluginHostSource`（object{archiveSha256, commit, lockfileSha256, path, ref, refKind, repoUrl, resolvedCommit, …}）：`archiveSha256`: string；`commit`: string；`lockfileSha256`: string；`path`: string；`ref`: string；`refKind`: enum("branch" | "tag" | "commit" | "default")；`repoUrl`: string；`resolvedCommit`: string；`sourceKind*`: enum("git" | "upload")
+- `PluginHostStats`（object{error, installed, needsConfig, running, stopped, updatable}）：`error*`: integer；`installed*`: integer；`needsConfig*`: integer；`running*`: integer；`stopped*`: integer；`updatable*`: integer
+- `PluginHostSummary`（object{autoRestart, autoUpdate, configReload, dataVersion, description, enabled, hasUi, healthAt, …}）：`autoRestart*`: boolean；`autoUpdate*`: boolean；`configReload*`: enum("restart" | "live")；`dataVersion*`: integer；`description*`: string；`enabled*`: boolean；`hasUi*`: boolean；`healthAt*`: string；`id*`: string；`installedAt*`: string；`lastError*`: object{at, category, message}；`menu*`: object{icon, label, path}；…共 24 个字段
+- `PluginHostTokenResponse`（object{data}）：`data*`: object{expiresAt, token}
+- `PluginHostUninstallRequest`（object{confirmName, deleteData}）：`confirmName*`: string；`deleteData`: boolean
+- `PluginHostUpgradeRequest`（object{acknowledgePermissions, acknowledgeRisk, expectedCommit, expectedSha256, path, preUpgradeBackup, ref, repoUrl, …}）：`acknowledgePermissions`: boolean；`acknowledgeRisk*`: boolean；`expectedCommit`: string；`expectedSha256`: string；`path`: string；`preUpgradeBackup`: boolean；`ref`: string；`repoUrl`: string；`sourceKind`: enum("git")
 - `PluginIdParams`（object{id}）：`id*`: string
 - `PluginLastError`（object{at, category}）：`at*`: string；`category*`: enum("timeout" | "crash" | "invalid_output" | "output_too_large" | "input_too_large" | "busy" | "runner_error")
 - `PluginListResponse`（object{data}）：`data*`: array<object{apiVersion, autoDisabled, boundCount, createdAt, description, enabled, hook, id, …}>

@@ -1,3 +1,4 @@
+import { createParser } from 'eventsource-parser';
 import type { AiDynamicValue, AiSseEvent } from '../../../types/ai.js';
 
 interface ReadSseEventsOptions {
@@ -12,6 +13,118 @@ interface ReadSseRawBlocksOptions {
   idleMs?: unknown;
 }
 
+/** 单个 SSE 块的库解析结果（event/id 未出现时为 undefined；data 已为原始行拼接）。 */
+export interface SseBlockParseResult {
+  event?: string | undefined;
+  id?: string | undefined;
+  data: string;
+}
+
+/**
+ * 用 eventsource-parser 解析单个 SSE 块，不保留手写字段解析。
+ * - injectEmptyData=true：追加空 data 行强制派发，覆盖 event-only 帧；返回前去掉注入行带来的尾随换行。
+ * - 同一解析器可复用；每次调用重置状态并忽略未知字段/retry 错误（不记录、不回显）。
+ */
+export function createSseBlockParser(options: { injectEmptyData?: boolean } = {}) {
+  const inject = options.injectEmptyData === true;
+  let event: string | undefined;
+  let id: string | undefined;
+  let data = '';
+  let pendingId: string | undefined;
+  let captured = false;
+  const parser = createParser({
+    onEvent(message) {
+      if (captured) return;
+      captured = true;
+      event = message.event;
+      id = message.id ?? pendingId;
+      const value = message.data;
+      data = inject && value.endsWith('\n') ? value.slice(0, -1) : value;
+    },
+    onId(value) {
+      pendingId = value;
+    },
+    onError() {
+      /* 未知字段/invalid retry 按旧行为忽略；不得记录或回显上游内容 */
+    },
+  });
+  return (block: string): SseBlockParseResult | null => {
+    event = undefined;
+    id = undefined;
+    data = '';
+    pendingId = undefined;
+    captured = false;
+    parser.reset();
+    const normalized = block.replace(/\r\n?/g, '\n').replace(/\n+$/, '');
+    parser.feed(inject ? `${normalized}\ndata: \n\n` : `${normalized}\n\n`);
+    if (!captured) return null;
+    return { event, id, data };
+  };
+}
+
+function releaseReaderLock(reader: ReadableStreamDefaultReader<Uint8Array>): void {
+  try {
+    reader.releaseLock?.();
+  } catch {
+    /* ignore */
+  }
+}
+
+function cancelReaderAndRelease(
+  reader: ReadableStreamDefaultReader<Uint8Array> | null,
+): Promise<void> {
+  if (!reader) return Promise.resolve();
+  let cancelled: unknown;
+  try {
+    cancelled = reader.cancel();
+  } catch {
+    cancelled = undefined;
+  }
+  return Promise.resolve(cancelled)
+    .catch(() => undefined)
+    .then(() => releaseReaderLock(reader));
+}
+
+function finishSseReader(reader: ReadableStreamDefaultReader<Uint8Array>, finished: boolean): void {
+  if (!finished && typeof reader.cancel === 'function') {
+    try {
+      void Promise.resolve(reader.cancel()).catch(() => {});
+    } catch {
+      /* ignore */
+    }
+  }
+  try {
+    reader.releaseLock?.();
+  } catch {
+    /* ignore */
+  }
+}
+
+type IdleState = {
+  reader: ReadableStreamDefaultReader<Uint8Array> | null;
+  timer: ReturnType<typeof setTimeout> | null;
+  settled: boolean;
+};
+
+function clearIdleTimer(state: IdleState): void {
+  if (state.timer) clearTimeout(state.timer);
+  state.timer = null;
+}
+
+function failIdleStream(
+  state: IdleState,
+  controller: ReadableStreamDefaultController<Uint8Array>,
+  error: Error,
+): void {
+  if (state.settled) return;
+  state.settled = true;
+  clearIdleTimer(state);
+  const current = state.reader;
+  state.reader = null;
+  void cancelReaderAndRelease(current);
+  controller.error(error);
+}
+
 /**
  * 给 SSE 响应流套任意连续无新数据的 idle 超时：每收到一块数据重置计时，
  * 到期取消底层 reader 并以 StreamIdleError 结束消费端。
@@ -19,53 +132,46 @@ interface ReadSseRawBlocksOptions {
 function withStreamIdle(stream: ReadableStream<Uint8Array>, idleMs: unknown) {
   const limit = Number(idleMs);
   if (!Number.isFinite(limit) || limit <= 0) return stream;
-  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  let settled = false;
-  const clear = () => {
-    if (timer) clearTimeout(timer);
-    timer = null;
-  };
-  const fail = (controller: ReadableStreamDefaultController<Uint8Array>, error: Error) => {
-    if (settled) return;
-    settled = true;
-    clear();
-    void reader?.cancel().catch(() => {});
-    controller.error(error);
-  };
+  const state: IdleState = { reader: null, timer: null, settled: false };
   return new ReadableStream<Uint8Array>({
     start(controller) {
-      reader = stream.getReader();
+      state.reader = stream.getReader();
       const pump = () => {
-        if (settled || !reader) return;
-        clear();
-        timer = setTimeout(() => {
+        const current = state.reader;
+        if (state.settled || !current) return;
+        clearIdleTimer(state);
+        state.timer = setTimeout(() => {
           const error = new Error('上游流式响应空闲超时');
           error.name = 'StreamIdleError';
-          fail(controller, error);
+          failIdleStream(state, controller, error);
         }, Math.floor(limit));
-        if (typeof timer.unref === 'function') timer.unref();
-        reader.read().then(
+        if (typeof state.timer.unref === 'function') state.timer.unref();
+        current.read().then(
           ({ done, value }) => {
-            if (settled) return;
-            clear();
+            if (state.settled) return;
+            clearIdleTimer(state);
             if (done) {
-              settled = true;
+              state.settled = true;
+              state.reader = null;
+              releaseReaderLock(current);
               controller.close();
               return;
             }
             controller.enqueue(value);
             pump();
           },
-          (err) => fail(controller, err instanceof Error ? err : new Error('流读取失败')),
+          (err) =>
+            failIdleStream(state, controller, err instanceof Error ? err : new Error('流读取失败')),
         );
       };
       pump();
     },
     cancel() {
-      settled = true;
-      clear();
-      return reader?.cancel() ?? Promise.resolve();
+      state.settled = true;
+      clearIdleTimer(state);
+      const current = state.reader;
+      state.reader = null;
+      return cancelReaderAndRelease(current);
     },
   });
 }
@@ -114,27 +220,41 @@ export function sseEvent(event: string, data: unknown): string {
   return `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
-function parseSseFrame(block: string): { event: string; data: string } {
-  let event = '';
-  const data: string[] = [];
-  for (const line of block.split('\n')) {
-    if (line.startsWith('event:')) event = line.slice(6).trim();
-    else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
-  }
-  return { event, data: data.join('\n') };
+/** 单事件帧解析薄层：仅适配旧语义（event 默认空/trim、event-only 帧保留）。 */
+function createSseFrameParser() {
+  const parseBlock = createSseBlockParser({ injectEmptyData: true });
+  return (block: string): { event: string; data: string } => {
+    const parsed = parseBlock(block);
+    return { event: (parsed?.event ?? '').trim(), data: parsed?.data ?? '' };
+  };
 }
 
 /**
- * SSE 规范允许 CR、LF、CRLF 三种行终止符。末尾单独的 CR 可能是跨 chunk
- * 的 CRLF 前半段，先保留到下一个 chunk，避免把一次换行误拆成两次空行；
- * 若它前面已经是 CR/LF，则无论后面是否接 LF 都构成空行边界，可以直接归一化。
+ * SSE 规范允许 CR、LF、CRLF 三种行终止符。逐块归一为 LF：CR 立即作为行终止符输出，
+ * 若下一块以 LF 开头则吞掉该 LF（跨块的 CRLF 只算一次换行）；CR-only 帧无需等待下一块。
  */
-function normalizeSseNewlines(buffer: string): string {
-  const prev = buffer[buffer.length - 2];
-  const holdCr = buffer.endsWith('\r') && prev !== '\r' && prev !== '\n';
-  const body = holdCr ? buffer.slice(0, -1) : buffer;
-  const normalized = body.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  return holdCr ? `${normalized}\r` : normalized;
+function createSseNewlineNormalizer() {
+  let skipLeadingLf = false;
+  return (chunk: string): string => {
+    if (!chunk) return '';
+    let out = '';
+    let index = 0;
+    if (skipLeadingLf) {
+      skipLeadingLf = false;
+      if (chunk.charCodeAt(0) === 10) index = 1;
+    }
+    for (; index < chunk.length; index += 1) {
+      const code = chunk.charCodeAt(index);
+      if (code === 13) {
+        out += '\n';
+        if (index === chunk.length - 1) skipLeadingLf = true;
+        else if (chunk.charCodeAt(index + 1) === 10) index += 1;
+        continue;
+      }
+      out += chunk[index];
+    }
+    return out;
+  };
 }
 
 function doneFrame(event: string, data: string, withEvent: boolean): boolean {
@@ -142,11 +262,35 @@ function doneFrame(event: string, data: string, withEvent: boolean): boolean {
   return data.trim() === '[DONE]' && !errorEvent;
 }
 
+type SseBufferState = { text: string; bytes: number };
+
+function createSseBuffer(): SseBufferState {
+  return { text: '', bytes: 0 };
+}
+
+function checkSseChunk(state: SseBufferState, raw: string, limit: number): void {
+  if (state.bytes + Buffer.byteLength(raw, 'utf8') > limit) throw new Error('SSE 事件过大');
+}
+
+function appendSseChunk(state: SseBufferState, chunk: string): void {
+  state.text += chunk;
+  state.bytes += Buffer.byteLength(chunk, 'utf8');
+}
+
+function takeSseBlock(state: SseBufferState, index: number): string {
+  const block = state.text.slice(0, index);
+  state.text = state.text.slice(index + 2);
+  state.bytes -= Buffer.byteLength(block, 'utf8') + 2;
+  return block;
+}
+
 /**
  * 解析 OpenAI 风格的 SSE 流。
  * 默认逐条返回 data 字符串；withEvent=true 时返回 { event, data }，
  * 供调用方识别 `event: error` 这类只靠 data 无法判断的错误帧。
  * 同时兼容 Anthropic 上游（网关直接透传时会走另一条路径）。
+ * 语义要点：空 data 的 event:error 帧保留；event:error + [DONE] 不是正常结束；
+ * [DONE] 触发 onDone 并结束；EOF 缺结尾空行时同样 flush 最后一帧。
  */
 export async function* readSseEvents(
   stream: ReadableStream<Uint8Array> | null | undefined,
@@ -160,40 +304,38 @@ export async function* readSseEvents(
   if (!stream) return;
   const reader = withStreamIdle(stream, idleMs).getReader();
   const decoder = new TextDecoder();
-  let buffer = '';
+  const parseFrame = createSseFrameParser();
+  const normalizeChunk = createSseNewlineNormalizer();
+  const sseBuffer = createSseBuffer();
+  let finished = false;
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      if (buffer.length > maxEventBytes) throw new Error('SSE 事件过大');
-      buffer = normalizeSseNewlines(buffer);
-      let index = buffer.indexOf('\n\n');
+      if (done) {
+        finished = true;
+        break;
+      }
+      const decoded = decoder.decode(value, { stream: true });
+      checkSseChunk(sseBuffer, decoded, maxEventBytes);
+      appendSseChunk(sseBuffer, normalizeChunk(decoded));
+      let index = sseBuffer.text.indexOf('\n\n');
       while (index >= 0) {
-        const block = buffer.slice(0, index);
-        buffer = buffer.slice(index + 2);
-        const { event, data } = parseSseFrame(block);
-        // 空 data 的 `event: error` 也要让调用方看到，否则会被当成正常结束。
+        const block = takeSseBlock(sseBuffer, index);
+        const { event, data } = parseFrame(block);
         if (data || (withEvent && event)) {
-          // `event: error` + `data: [DONE]` 是矛盾形状：错误帧不能因为
-          // data 恰好是结束标记就被当成正常结束。
-          // `[DONE]` 是合法的流结束标记；调用方据此区分“正常空流”和
-          // “整条流没有任何事件行”的异常响应（如误标为 SSE 的 JSON 错误体）。
           if (doneFrame(event, data, withEvent)) {
             if (typeof onDone === 'function') onDone();
             return;
           }
           yield withEvent ? { event, data } : data;
         }
-        index = buffer.indexOf('\n\n');
+        index = sseBuffer.text.indexOf('\n\n');
       }
     }
-    buffer += decoder.decode();
-    buffer = buffer.replace(/\r\n?/g, '\n').trim();
+    appendSseChunk(sseBuffer, normalizeChunk(decoder.decode()));
+    const buffer = sseBuffer.text.trim();
     if (buffer) {
-      const { event, data } = parseSseFrame(buffer);
-      // 与流内分支保持一致：最后一个事件块缺少结尾空行时，非 error 事件下的
-      // `data: [DONE]` 仍然是结束标记，不能当成普通帧交给调用方误判为错误。
+      const { event, data } = parseFrame(buffer);
       if (doneFrame(event, data, withEvent)) {
         if (typeof onDone === 'function') onDone();
         return;
@@ -203,7 +345,7 @@ export async function* readSseEvents(
       }
     }
   } finally {
-    if (typeof reader.releaseLock === 'function') reader.releaseLock();
+    finishSseReader(reader, finished);
   }
 }
 
@@ -221,26 +363,30 @@ export async function* readSseRawBlocks(
   if (!stream) return;
   const reader = withStreamIdle(stream, idleMs).getReader();
   const decoder = new TextDecoder();
-  let buffer = '';
+  const normalizeChunk = createSseNewlineNormalizer();
+  const sseBuffer = createSseBuffer();
+  let finished = false;
   try {
     while (true) {
       const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      if (buffer.length > maxEventBytes) throw new Error('SSE 事件过大');
-      buffer = normalizeSseNewlines(buffer);
-      let index = buffer.indexOf('\n\n');
+      if (done) {
+        finished = true;
+        break;
+      }
+      const decoded = decoder.decode(value, { stream: true });
+      checkSseChunk(sseBuffer, decoded, maxEventBytes);
+      appendSseChunk(sseBuffer, normalizeChunk(decoded));
+      let index = sseBuffer.text.indexOf('\n\n');
       while (index >= 0) {
-        const block = buffer.slice(0, index);
-        buffer = buffer.slice(index + 2);
+        const block = takeSseBlock(sseBuffer, index);
         if (block.trim()) yield block;
-        index = buffer.indexOf('\n\n');
+        index = sseBuffer.text.indexOf('\n\n');
       }
     }
-    buffer += decoder.decode();
-    buffer = buffer.replace(/\r\n?/g, '\n');
+    appendSseChunk(sseBuffer, normalizeChunk(decoder.decode()));
+    const buffer = sseBuffer.text;
     if (buffer.trim()) yield buffer;
   } finally {
-    if (typeof reader.releaseLock === 'function') reader.releaseLock();
+    finishSseReader(reader, finished);
   }
 }

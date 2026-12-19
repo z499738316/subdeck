@@ -1,6 +1,7 @@
 ---
 name: test-planner
 description: 测试计划 prep 子代理。01 冻结后（与 UI 阶段并行、研发开工前）只读分析需求，写测试计划，不执行测试。
+model: haiku
 tools: Read, Grep, Glob, Write
 ---
 

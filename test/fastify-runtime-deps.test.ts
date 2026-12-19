@@ -4,84 +4,46 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
-  RUNTIME_DEPENDENCY_WHITELIST,
   assertLockfileDependencies,
-  assertRuntimeDependencyWhitelist,
+  assertRuntimeDependencyGovernance,
   findRuntimeImportViolations,
+  isDeclaredRuntimeDependency,
   listRuntimeSourceFiles,
   runtimeDependencyKeys,
 } from './helpers/runtime-deps.ts';
 import { assertDockerRuntimeContract } from './helpers/docker-runtime-contract.ts';
 
 /*
- * AC-02 / AC-10：运行时依赖白名单、锁文件一致、无旧静态插件、
- * 运行时代码不 import devDependency；Docker 运行镜像只含生产依赖。
+ * A0 依赖治理：package.json 与 lockfile 根依赖一致、运行时 import 只能解析到
+ * dependencies 或 node: 内置、无旧静态插件；Docker 运行镜像只含生产依赖。
  */
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
 const pkg = JSON.parse(read('package.json'));
 const lock = JSON.parse(read('package-lock.json'));
+const declaredDeps = runtimeDependencyKeys(pkg);
 
 type SSet = Set<string>;
 type IM = Map<string, string[]>;
 
-test('package.json 直接运行时依赖精确等于白名单', () => {
-  assert.deepEqual(runtimeDependencyKeys(pkg), [
-    '@fastify/cookie',
-    '@fastify/cors',
-    '@fastify/csrf-protection',
-    '@fastify/env',
-    '@fastify/error',
-    '@fastify/etag',
-    '@fastify/helmet',
-    '@fastify/multipart',
-    '@fastify/rate-limit',
-    '@fastify/request-context',
-    '@fastify/static',
-    'fastify',
-    'nodemailer',
-    'pino',
-    'undici',
-  ]);
-  assert.deepEqual(
-    [...RUNTIME_DEPENDENCY_WHITELIST],
-    [
-      '@fastify/cookie',
-      '@fastify/cors',
-      '@fastify/csrf-protection',
-      '@fastify/env',
-      '@fastify/error',
-      '@fastify/etag',
-      '@fastify/helmet',
-      '@fastify/multipart',
-      '@fastify/rate-limit',
-      '@fastify/request-context',
-      '@fastify/static',
-      'fastify',
-      'nodemailer',
-      'pino',
-      'undici',
-    ],
-  );
-  assertRuntimeDependencyWhitelist(pkg);
+test('运行时依赖治理：package.json 声明合法且锁文件根依赖一致（不限制具体库数量）', () => {
+  assertRuntimeDependencyGovernance(pkg);
+  assertLockfileDependencies(pkg, lock);
+  assert.ok(declaredDeps.includes('fastify'), '核心运行时依赖 fastify 必须在 dependencies');
 });
 
-test('锁文件根依赖一致', () => {
-  assertLockfileDependencies(lock);
-});
-
-test('运行时代码裸模块 import 只能是白名单或 node: 内置', () => {
+test('运行时代码裸模块 import 只能解析到 dependencies 或 node: 内置', () => {
   const violations = [];
   for (const file of listRuntimeSourceFiles(root)) {
     const source = fs.readFileSync(file, 'utf8');
-    for (const specifier of findRuntimeImportViolations(source)) {
+    for (const specifier of findRuntimeImportViolations(source, declaredDeps)) {
       violations.push(`${path.relative(root, file)}: ${specifier}`);
     }
   }
-  assert.deepEqual(violations, [], '运行时 import 白名单外模块');
+  assert.deepEqual(violations, [], '运行时 import 未声明模块');
 });
 
-test('src/shared/ai/protocol 18 个 .ts 在运行时扫描集合，且只允许相对 import 与 node:crypto（批次 3a）', () => {
+test('src/shared/ai/protocol 18 个 .ts 在运行时扫描集合，且只允许相对 import、node:crypto 与已声明的 eventsource-parser（批次 3a）', () => {
   const protocolDir = path.join(root, 'src/shared/ai/protocol');
   const files = fs
     .readdirSync(protocolDir)
@@ -104,14 +66,16 @@ test('src/shared/ai/protocol 18 个 .ts 在运行时扫描集合，且只允许�
     );
     for (const specifier of specifiers) {
       assert.ok(
-        specifier.startsWith('.') || specifier === 'node:crypto',
-        `${rel} 不得 import ${specifier}（只允许相对模块与 node:crypto）`,
+        specifier.startsWith('.') ||
+          specifier === 'node:crypto' ||
+          specifier === 'eventsource-parser',
+        `${rel} 不得 import ${specifier}（只允许相对模块、node:crypto 与已声明的 eventsource-parser）`,
       );
     }
     assert.doesNotMatch(
       source,
-      /console\.|process\.env|\bfetch\s*\(|undici|zod|typebox|node:(fs|net|http|https|child_process|sqlite)/,
-      `${rel} 不得出现 console/process.env/fetch/undici/白名单外内置模块`,
+      /console\.|process\.env|\bfetch\s*\(|node:(fs|net|http|https|child_process|sqlite)/,
+      `${rel} 不得出现 console/process.env/fetch/白名单外内置模块`,
     );
   }
 });
@@ -150,8 +114,8 @@ test('src/shared/ai/holidays 4 + pricing 9 个 .ts 在运行时扫描集合，�
       }
       assert.doesNotMatch(
         source,
-        /console\.|process\.env|\bfetch\s*\(|undici|zod|typebox|node:(fs|net|http|https|child_process|sqlite|buffer)/,
-        `${rel} 不得出现 console/process.env/fetch/undici/白名单外内置模块`,
+        /console\.|process\.env|\bfetch\s*\(|node:(fs|net|http|https|child_process|sqlite|buffer)/,
+        `${rel} 不得出现 console/process.env/fetch/内置模块`,
       );
     }
   }
@@ -181,20 +145,20 @@ test('src/shared/ai 顶层 6 个 .ts 在运行时扫描集合，且只允许相�
     }
     assert.doesNotMatch(
       source,
-      /console\.|process\.env|\bfetch\s*\(|undici|zod|typebox|node:(fs|net|http|https|child_process|sqlite|buffer)/,
-      `${rel} 不得出现 console/process.env/fetch/undici/白名单外内置模块`,
+      /console\.|process\.env|\bfetch\s*\(|node:(fs|net|http|https|child_process|sqlite|buffer)/,
+      `${rel} 不得出现 console/process.env/fetch/内置模块`,
     );
   }
 });
 
 function assertContractsRuntimeDeps(runtime: Set<string>) {
-  // 批次 7a/7b：contracts 50 个 .ts 进入运行时扫描集合；只允许相对 import，
-  // 无 process.env/console/裸 fetch(/undici/zod/typebox/node 内置；不计入 modules 339。
+  // 批次 7a/7b：contracts 55 个 .ts 进入运行时扫描集合；只允许相对 import，
+  // 无 process.env/console/裸 fetch(/node 内置；不计入 modules。
   const contractsTs = fs
     .readdirSync(path.join(root, 'src/http/fastify/contracts'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(contractsTs.length, 50, 'contracts 必须恰为 50 个 .ts（批次 7b 收口）');
+  assert.equal(contractsTs.length, 55, 'contracts 必须恰为 55 个 .ts（含 L2 5 个）');
   for (const name of contractsTs) {
     const rel = `src/http/fastify/contracts/${name}`;
     assert.ok(runtime.has(rel), `${rel} 必须进入运行时依赖扫描集合`);
@@ -204,14 +168,14 @@ function assertContractsRuntimeDeps(runtime: Set<string>) {
     );
     for (const specifier of specifiers) {
       assert.ok(
-        specifier.startsWith('.'),
-        `${rel} 不得 import ${specifier}（contracts 只允许相对模块）`,
+        specifier.startsWith('.') || isDeclaredRuntimeDependency(specifier, declaredDeps),
+        `${rel} 不得 import ${specifier}（contracts 只允许相对模块或已声明运行时依赖）`,
       );
     }
     assert.doesNotMatch(
       source,
-      /process\.env|\bconsole\.|\bfetch\s*\(|globalThis\.fetch|undici|zod|typebox|node:/,
-      `${rel} 不得出现 process.env/console/fetch/undici/zod/typebox/node 内置`,
+      /process\.env|\bconsole\.|\bfetch\s*\(|globalThis\.fetch|node:/,
+      `${rel} 不得出现 process.env/console/fetch/node 内置`,
     );
   }
 }
@@ -227,7 +191,7 @@ function assertRoutesRuntimeDeps(runtime: Set<string>) {
     .readdirSync(path.join(root, 'src/http/fastify/routes'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(routesTs.length, 42, 'routes 必须恰为 42 个 .ts（批次 7d 收口）');
+  assert.equal(routesTs.length, 46, 'routes 必须恰为 46 个 .ts（含 L2 4 个）');
   for (const name of routesTs) {
     const rel = `src/http/fastify/routes/${name}`;
     assert.ok(runtime.has(rel), `${rel} 必须进入运行时依赖扫描集合`);
@@ -238,8 +202,10 @@ function assertRoutesRuntimeDeps(runtime: Set<string>) {
     );
     for (const specifier of specifiers) {
       assert.ok(
-        specifier.startsWith('.') || allowed.includes(specifier),
-        `${rel} 不得 import ${specifier}（routes 只允许相对模块与既有 node 内置）`,
+        specifier.startsWith('.') ||
+          allowed.includes(specifier) ||
+          isDeclaredRuntimeDependency(specifier, declaredDeps),
+        `${rel} 不得 import ${specifier}（routes 只允许相对模块、既有 node 内置或已声明运行时依赖）`,
       );
     }
     const nodeSpecifiers = [...source.matchAll(/\bnode:[a-z_]+/g)].map((match) => match[0]);
@@ -251,8 +217,29 @@ function assertRoutesRuntimeDeps(runtime: Set<string>) {
     }
     assert.doesNotMatch(
       source,
-      /process\.env|\bconsole\.|\bfetch\s*\(|globalThis\.fetch|undici|zod|typebox/,
-      `${rel} 不得出现 process.env/console/fetch/undici/zod/typebox`,
+      /process\.env|\bconsole\.|\bfetch\s*\(|globalThis\.fetch/,
+      `${rel} 不得出现 process.env/console/fetch`,
+    );
+  }
+}
+
+function assertDeclaredSpecifiers(rel: string, source: string, allowed: string[]): void {
+  const specifiers = [...source.matchAll(/(?:from\s+|import\s*)['"]([^'"]+)['"]/g)].map(
+    (match) => match[1],
+  );
+  for (const specifier of specifiers) {
+    assert.ok(
+      specifier.startsWith('.') ||
+        allowed.includes(specifier) ||
+        isDeclaredRuntimeDependency(specifier, declaredDeps),
+      `${rel} 不得 import ${specifier}（只允许相对模块、逐文件登记的 node 内置或已声明运行时依赖）`,
+    );
+  }
+  const nodeSpecifiers = [...source.matchAll(/\bnode:[a-z_]+/g)].map((match) => match[0]);
+  for (const specifier of nodeSpecifiers) {
+    assert.ok(
+      allowed.includes(specifier),
+      `${rel} 不得 import ${specifier}（逐文件登记之外的 node 内置）`,
     );
   }
 }
@@ -295,26 +282,11 @@ function assertFastifyTopRuntimeDeps(runtime: Set<string>) {
     assert.ok(runtime.has(rel), `${rel} 必须进入运行时依赖扫描集合`);
     const allowed = allowedByFile.get(rel) || [];
     const source = fs.readFileSync(path.join(root, rel), 'utf8');
-    const specifiers = [...source.matchAll(/(?:from\s+|import\s*)['"]([^'"]+)['"]/g)].map(
-      (match) => match[1],
-    );
-    for (const specifier of specifiers) {
-      assert.ok(
-        specifier.startsWith('.') || allowed.includes(specifier),
-        `${rel} 不得 import ${specifier}（fastify 顶层只允许相对模块与逐文件登记的依赖）`,
-      );
-    }
-    const nodeSpecifiers = [...source.matchAll(/\bnode:[a-z_]+/g)].map((match) => match[0]);
-    for (const specifier of nodeSpecifiers) {
-      assert.ok(
-        allowed.includes(specifier),
-        `${rel} 不得 import ${specifier}（白名单外 node 内置）`,
-      );
-    }
+    assertDeclaredSpecifiers(rel, source, allowed);
     assert.doesNotMatch(
       source,
-      /process\.env|\bconsole\.|\bfetch\s*\(|globalThis\.fetch|undici|zod|typebox/,
-      `${rel} 不得出现 process.env/console/fetch/undici/zod/typebox`,
+      /process\.env|\bconsole\.|\bfetch\s*\(|globalThis\.fetch/,
+      `${rel} 不得出现 process.env/console/fetch`,
     );
   }
 }
@@ -328,7 +300,7 @@ function assertInfraCompositionEntryRuntimeDeps(runtime: Set<string>) {
     ['src/infra/config.ts', ['node:fs', 'node:path', 'node:url']],
     ['src/infra/errors.ts', ['@fastify/error']],
     ['src/infra/logger.ts', ['node:url', '@fastify/request-context', 'pino']],
-    ['src/infra/outbound-http.ts', ['node:dns/promises', 'node:dns', 'node:net', 'undici']],
+    ['src/infra/outbound-http.ts', ['node:dns/promises', 'node:dns', 'undici']],
     ['src/infra/passwords.ts', ['node:crypto']],
     ['src/infra/proxy-socket.ts', ['node:fs', 'node:http', 'node:path']],
     ['src/infra/public-url.ts', ['node:net']],
@@ -344,6 +316,7 @@ function assertInfraCompositionEntryRuntimeDeps(runtime: Set<string>) {
       ['node:path', 'node:url', 'fastify', '@fastify/cookie', '@fastify/env', '@fastify/multipart'],
     ],
     ['src/composition/runtime-services.ts', []],
+    ['src/composition/plugin-host-notify.ts', []],
     ['src/entry/fastify-entry.ts', ['node:fs', 'node:path', 'node:url']],
   ]);
   const processEnvAllowed = new Set([
@@ -361,7 +334,7 @@ function assertInfraCompositionEntryRuntimeDeps(runtime: Set<string>) {
   for (const [rel, allowed] of allowedByFile) {
     assertRuntimeDepsFile(rel, allowed, runtime, processEnvAllowed, bareFetchAllowed);
   }
-  assert.equal(allowedByFile.size, 20, 'infra/composition/entry 必须恰为 20 个 .ts');
+  assert.equal(allowedByFile.size, 21, 'infra/composition/entry 必须恰为 21 个 .ts');
 }
 
 function assertRuntimeDepsFile(
@@ -378,19 +351,20 @@ function assertRuntimeDepsFile(
   );
   for (const specifier of specifiers) {
     assert.ok(
-      specifier.startsWith('.') || allowed.includes(specifier),
-      `${rel} 不得 import ${specifier}（infra/composition/entry 只允许相对模块与逐文件登记的依赖）`,
+      specifier.startsWith('.') ||
+        allowed.includes(specifier) ||
+        isDeclaredRuntimeDependency(specifier, declaredDeps),
+      `${rel} 不得 import ${specifier}（infra/composition/entry 只允许相对模块、逐文件登记的 node 内置与已声明运行时依赖）`,
     );
   }
   const nodeSpecifiers = [...source.matchAll(/\bnode:[a-z_]+/g)].map((match) => match[0]);
   for (const specifier of nodeSpecifiers) {
-    assert.ok(allowed.includes(specifier), `${rel} 不得 import ${specifier}（白名单外 node 内置）`);
+    assert.ok(
+      allowed.includes(specifier),
+      `${rel} 不得 import ${specifier}（逐文件登记之外的 node 内置）`,
+    );
   }
-  assert.doesNotMatch(
-    source,
-    /zod|typebox|globalThis\.fetch/,
-    `${rel} 不得出现 zod/typebox/globalThis.fetch`,
-  );
+  assert.doesNotMatch(source, /globalThis\.fetch/, `${rel} 不得出现 globalThis.fetch`);
   assertRuntimeDepsConsoleAndEnv(rel, source, processEnvAllowed, bareFetchAllowed);
 }
 
@@ -423,6 +397,33 @@ const B5A_GATEWAY_NODE_IMPORTS: Array<[string, string[]]> = [
   ['src/modules/b5a/gateway/body.ts', ['node:stream']],
 ];
 
+const PLUGIN_HOST_NODE_IMPORTS: Array<[string, string[]]> = [
+  ['src/modules/plugin-host/archive-tar.ts', ['node:fs', 'node:stream', 'node:zlib']],
+  ['src/modules/plugin-host/archive-zip.ts', ['node:fs', 'node:path', 'node:zlib']],
+  ['src/modules/plugin-host/archive.ts', ['node:fs', 'node:path']],
+  ['src/modules/plugin-host/ipc-child-lifecycle.ts', ['node:child_process']],
+  ['src/modules/plugin-host/ipc-child-utils.ts', ['node:fs', 'node:url']],
+  ['src/modules/plugin-host/ipc-child.ts', ['node:child_process']],
+  ['src/modules/plugin-host/kv.ts', ['node:fs', 'node:path']],
+  ['src/modules/plugin-host/log-store.ts', ['node:fs', 'node:path']],
+  [
+    'src/modules/plugin-host/npm-install.ts',
+    ['node:child_process', 'node:crypto', 'node:fs', 'node:path'],
+  ],
+  ['src/modules/plugin-host/outbound-client.ts', ['node:dns/promises', 'node:dns']],
+  ['src/modules/plugin-host/package-flow.ts', ['node:crypto', 'node:fs', 'node:os', 'node:path']],
+  ['src/modules/plugin-host/page-service.ts', ['node:fs', 'node:path']],
+  ['src/modules/plugin-host/paths.ts', ['node:crypto', 'node:fs', 'node:path']],
+  ['src/modules/plugin-host/public-http-errors.ts', ['node:crypto']],
+  ['src/modules/plugin-host/runner-entry.ts', ['node:url']],
+  ['src/modules/plugin-host/service-context.ts', ['node:path']],
+  ['src/modules/plugin-host/service-install.ts', ['node:path']],
+  ['src/modules/plugin-host/service-lifecycle.ts', ['node:path']],
+  ['src/modules/plugin-host/service-upgrade.ts', ['node:path']],
+  ['src/modules/plugin-host/snapshots.ts', ['node:fs', 'node:path']],
+  ['src/modules/plugin-host/stream-frames.ts', ['node:crypto']],
+  ['src/modules/plugin-host/token-store.ts', ['node:crypto']],
+];
 const PLUGIN_NODE_IMPORTS: Array<[string, string[]]> = [
   ['src/modules/plugins/runner-entry.ts', ['node:fs', 'node:url']],
   [
@@ -440,7 +441,7 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['profile', 14],
   ['holidays', 14],
   ['b4', 21],
-  ['b3b', 132],
+  ['b3b', 135],
   ['b3c', 53],
   ['b5a', 10],
   ['b5b', 52],
@@ -448,7 +449,7 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['ai-gateway', 65],
   ['ai-assistant', 8],
   ['ai-tools', 42],
-  ['backup', 18],
+  ['backup', 19],
   ['tvbox', 17],
   ['vm-metrics', 9],
   ['monitor-services', 9],
@@ -459,6 +460,7 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['proxy', 1],
   ['mcp-server', 1],
   ['plugins', 17],
+  ['plugin-host', 83],
 ] as Array<[string, number]>);
 
 function assertModules4aRuntimeDeps(runtime: SSet, processEnvAllowed: SSet, nodeImportsByFile: IM) {
@@ -481,30 +483,13 @@ function assertModules4aRuntimeDeps(runtime: SSet, processEnvAllowed: SSet, node
       if (!path.basename(rel).startsWith('__probe')) scanned.push(fullRel);
       assert.ok(runtime.has(fullRel), `${fullRel} 必须进入运行时依赖扫描集合`);
       const source = fs.readFileSync(path.join(root, fullRel), 'utf8');
-      const specifiers = [...source.matchAll(/(?:from\s+|import\s+)['"]([^'"]+)['"]/g)].map(
-        (match) => match[1],
-      );
       const allowed = nodeImportsByFile.get(fullRel) || [];
-      for (const specifier of specifiers) {
-        assert.ok(
-          specifier.startsWith('.') || allowed.includes(specifier),
-          `${fullRel} 不得 import ${specifier}（只允许既有相对模块与既有 node 内置）`,
-        );
-      }
-      // 批次 5b：node 内置按文件白名单放行（如 subscriptions/input.ts 的 node:net），
-      // 未登记文件出现任一 node:* 仍报错；不全局放行 node:net、不删负向探针。
-      const nodeSpecifiers = [...source.matchAll(/\bnode:[a-z_]+/g)].map((match) => match[0]);
-      for (const specifier of nodeSpecifiers) {
-        assert.ok(
-          allowed.includes(specifier),
-          `${fullRel} 不得 import ${specifier}（只允许既有相对模块与逐文件登记的 node 内置）`,
-        );
-      }
+      assertDeclaredSpecifiers(fullRel, source, allowed);
       // 批次 10d：裸 fetch 口径与 outbound-http-unified 对齐（io.fetch( 是成员调用；globalThis.fetch 另有独立断言）。
       assert.doesNotMatch(
         source,
-        /(?<![\w.])fetch\s*\(|undici|zod|typebox|\bconsole\./,
-        `${fullRel} 不得出现裸 fetch/undici/zod/typebox/console`,
+        /(?<![\w.])fetch\s*\(|\bconsole\./,
+        `${fullRel} 不得出现裸 fetch/console`,
       );
       if (!processEnvAllowed.has(fullRel)) {
         assert.doesNotMatch(source, /process\.env/, `${fullRel} 不得读取 process.env`);
@@ -534,13 +519,17 @@ const AI_GATEWAY_NODE_IMPORTS: Array<[string, string[]]> = [
 ];
 // 批次 10f：backup 既有 node 内置与既有 process.env 默认读取逐文件登记（不全局放行）。
 const BACKUP_NODE_IMPORTS: Array<[string, string[]]> = [
-  ['src/modules/backup/pipeline.ts', ['node:crypto', 'node:path']],
+  [
+    'src/modules/backup/pipeline.ts',
+    ['node:crypto', 'node:path', 'node:stream', 'node:stream/promises', 'node:zlib'],
+  ],
   ['src/modules/backup/retention.ts', ['node:path']],
   ['src/modules/backup/local-dir.ts', ['node:path']],
-  ['src/modules/backup/fs-ops.ts', ['node:fs']],
+  ['src/modules/backup/fs-ops.ts', ['node:crypto', 'node:fs', 'node:path']],
+  ['src/modules/backup/plugin-entries.ts', ['node:crypto', 'node:fs', 'node:path']],
   ['src/modules/backup/encryption.ts', ['node:crypto', 'node:util']],
   ['src/modules/backup/tar.ts', ['node:zlib']],
-  ['src/modules/backup/webdav/url.ts', ['node:dns', 'node:net', 'node:util']],
+  ['src/modules/backup/webdav/url.ts', ['node:dns', 'node:util']],
   ['src/modules/backup/webdav/client.ts', ['node:crypto', 'node:https']],
 ];
 const BACKUP_PROCESS_ENV = ['src/modules/backup/passphrase.ts', 'src/modules/backup/service.ts'];
@@ -567,6 +556,13 @@ const MONITOR_BATCH_NODE_IMPORTS: Array<[string, string[]]> = [
   ['src/modules/mcp-server/core/constants.ts', ['node:fs']],
 ];
 const VM_METRICS_PROCESS_ENV = ['src/modules/vm-metrics/config.ts'];
+const EXTRA_NODE_IMPORTS = [
+  ...PLUGIN_NODE_IMPORTS,
+  ...PLUGIN_HOST_NODE_IMPORTS,
+  ...BACKUP_NODE_IMPORTS,
+  ...TVBOX_NODE_IMPORTS,
+  ...MONITOR_BATCH_NODE_IMPORTS,
+];
 
 // 既有 node:* 导入逐文件冻结：164 文件之外（含负向探针）一律只允许相对 import。
 // 批次 5a：b4 三处既有 node 内置（agent/assets、hosts/service、status-page/service）逐文件登记。
@@ -602,6 +598,7 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     ['src/modules/b3b/subscription-id.ts', ['node:crypto']],
     ['src/modules/b3b/notifications/delivery/request.ts', ['node:crypto']],
     ['src/modules/b3b/subscriptions/input.ts', ['node:net']],
+    ['src/modules/b3b/subscriptions/host-model.ts', ['node:crypto']],
     // 批次 5c：aggregates 3 处既有 node:crypto 逐文件登记。
     ['src/modules/b3b/aggregates/access-keys/auth.ts', ['node:crypto']],
     ['src/modules/b3b/aggregates/content.ts', ['node:crypto']],
@@ -624,27 +621,67 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     ...AI_GATEWAY_NODE_IMPORTS,
     ['src/modules/b6a/public/util.ts', ['node:crypto']],
     ['src/modules/b6a/public/plugin.ts', ['node:crypto', '@fastify/cors', '@fastify/etag']],
-    ...PLUGIN_NODE_IMPORTS,
-    ...[...BACKUP_NODE_IMPORTS, ...TVBOX_NODE_IMPORTS, ...MONITOR_BATCH_NODE_IMPORTS],
+    ...EXTRA_NODE_IMPORTS,
   ]);
   const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
-  assert.equal(scanned.length, 563, '563 个 modules .ts 必须全部纳入运行时依赖扫描');
+  assert.equal(scanned.length, 650, '650 个 modules .ts 必须全部纳入运行时依赖扫描');
 });
 
-test('白名单 helper 反例：第三个运行时依赖必须失败', () => {
+test('依赖治理负向自测：未声明/devDependency 运行时 import 与 lockfile 不一致必须拒绝', () => {
+  const fakePkg = { dependencies: { fastify: '5.0.0' }, devDependencies: { zod: '4.0.0' } };
+  assertRuntimeDependencyGovernance(fakePkg);
+  const allowed = runtimeDependencyKeys(fakePkg);
+  // 未声明运行时依赖被拒绝。
+  assert.deepEqual(findRuntimeImportViolations("import x from 'undeclared';", allowed), [
+    'undeclared',
+  ]);
+  // devDependency 被运行时 import 同样拒绝（只认 dependencies）。
+  assert.deepEqual(findRuntimeImportViolations("import { z } from 'zod';", allowed), ['zod']);
+  // 已声明运行时依赖与 node: 内置放行。
+  assert.deepEqual(findRuntimeImportViolations("import fastify from 'fastify';", allowed), []);
+  assert.deepEqual(findRuntimeImportViolations("import { z } from 'zod';", ['zod']), []);
+  assert.deepEqual(findRuntimeImportViolations("import fs from 'node:fs';", []), []);
+  // package.json 与 lockfile 根依赖不一致被拒绝。
   assert.throws(
     () =>
-      assertRuntimeDependencyWhitelist({
-        dependencies: { fastify: '1.0.0', '@fastify/cookie': '1.0.0', zod: '1.0.0' },
-      }),
-    /dependencies 必须精确等于白名单/,
+      assertLockfileDependencies(
+        fakePkg,
+        { packages: { '': { dependencies: { fastify: '5.0.0', zod: '4.0.0' } } } },
+        'test-lock',
+      ),
+    /根 dependencies 必须与 package\.json dependencies 一致/,
   );
   assert.throws(
-    () => assertRuntimeDependencyWhitelist({ dependencies: { fastify: '1.0.0' } }),
-    /dependencies 必须精确等于白名单/,
+    () =>
+      assertLockfileDependencies(
+        fakePkg,
+        { packages: { '': { dependencies: { fastify: '4.0.0' } } } },
+        'test-lock',
+      ),
+    /spec 与 package\.json 不一致/,
   );
-  assert.deepEqual(findRuntimeImportViolations("import { z } from 'zod';"), ['zod']);
-  assert.deepEqual(findRuntimeImportViolations("import fs from 'node:fs';"), []);
+  assert.throws(
+    () => assertLockfileDependencies(fakePkg, { packages: {} }, 'test-lock'),
+    /缺少 packages\[""\]/,
+  );
+  // 依赖声明本身必须合法且不得与 devDependencies 重复。
+  assert.throws(() => assertRuntimeDependencyGovernance({ dependencies: {} }), /不能为空/);
+  assert.throws(
+    () => assertRuntimeDependencyGovernance({ dependencies: { 'Bad Name': '1.0.0' } }),
+    /依赖名非法/,
+  );
+  assert.throws(
+    () => assertRuntimeDependencyGovernance({ dependencies: { fastify: '' } }),
+    /版本 spec 无效/,
+  );
+  assert.throws(
+    () =>
+      assertRuntimeDependencyGovernance({
+        dependencies: { fastify: '5.0.0' },
+        devDependencies: { fastify: '5.0.0' },
+      }),
+    /不得同时出现在 dependencies 与 devDependencies/,
+  );
 });
 
 test('Docker 运行镜像：deps 阶段生产依赖、运行阶段复制 node_modules', () => {

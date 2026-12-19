@@ -1,6 +1,7 @@
 ---
 name: deploy-checker
 description: 部署并行预检子代理。只读文件级检查，不执行任何生产命令。
+model: haiku
 tools: Read, Grep, Glob
 ---
 

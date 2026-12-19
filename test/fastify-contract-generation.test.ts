@@ -8,6 +8,10 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { API_SCHEMAS } from '../src/http/fastify/contracts/index.js';
 import { QUOTA_ERROR_CODE_LIST } from '../src/modules/b5a/gateway/quota.js';
+import {
+  assertLockfileDependencies,
+  assertRuntimeDependencyGovernance,
+} from './helpers/runtime-deps.ts';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SECRET_PATTERNS = ['hk_', 'spt_', 'sk-', 'Bearer '];
@@ -66,7 +70,7 @@ type GeneratorRun = {
   apiReferenceText: string;
 };
 // B3a+B3b+B3c+B4+B5a 96 路径 / 120 操作；B5b MCP 管理面新增 24 路径 / 37 操作；
-// 4.8.0 备份自动化新增 3 路径 / 4 操作；4.11.0 AI 导出与采样新增 5 路径 / 6 操作；D 批 3/3 新增版本/归因/密钥报表路由；插件系统 L1 新增 7 路径 / 10 操作；共 161 路径 / 211 操作。
+// 4.8.0 备份自动化新增 3 路径 / 4 操作；4.11.0 AI 导出与采样新增 5 路径 / 6 操作；D 批 3/3 新增版本/归因/密钥报表路由；插件系统 L1 新增 7 路径 / 10 操作；L2 插件宿主新增 16 路径 / 19 操作；共 177 路径 / 230 操作。
 const B3_PATHS = [
   '/api/v1/ai/chat',
   '/api/v1/ai/usage/keys',
@@ -231,6 +235,23 @@ const B3_PATHS = [
   '/api/v1/plugins/{id}/actions/enable',
   '/api/v1/plugins/{id}/actions/disable',
   '/api/v1/plugins/{id}/actions/test',
+  // 插件系统 L2（16 路径 / 19 操作）
+  '/api/v1/extensions/plugins',
+  '/api/v1/extensions/plugins/preview',
+  '/api/v1/extensions/plugins/check-updates',
+  '/api/v1/extensions/plugins/{id}',
+  '/api/v1/extensions/plugins/{id}/actions/start',
+  '/api/v1/extensions/plugins/{id}/actions/stop',
+  '/api/v1/extensions/plugins/{id}/actions/restart',
+  '/api/v1/extensions/plugins/{id}/actions/enable',
+  '/api/v1/extensions/plugins/{id}/actions/disable',
+  '/api/v1/extensions/plugins/{id}/config',
+  '/api/v1/extensions/plugins/{id}/upgrade',
+  '/api/v1/extensions/plugins/{id}/rollback',
+  '/api/v1/extensions/plugins/{id}/settings',
+  '/api/v1/extensions/plugins/{id}/logs',
+  '/api/v1/extensions/plugins/{id}/logs/download',
+  '/api/v1/extensions/plugins/{id}/ui-token',
 ];
 
 let tempDirs: string[] = [];
@@ -300,8 +321,8 @@ function assertOpenApiPaths(doc: OpenApiDocument) {
   );
   assert.equal(
     operationCount,
-    211,
-    'B3a+B3b+B3c+B4+B5a+B5b+plugins 必须恰有 211 条操作（161 条路径）',
+    230,
+    'B3a+B3b+B3c+B4+B5a+B5b+plugins+L2 必须恰有 230 条操作（177 条路径）',
   );
   assert.equal(
     Object.keys(doc.paths).some((path) => path.startsWith('/deck')),
@@ -329,10 +350,7 @@ function assertOpenApiPaths(doc: OpenApiDocument) {
   });
 }
 
-function assertOpenApiComponents(doc: OpenApiDocument) {
-  for (const name of SCHEMA_NAMES) {
-    assert.ok(doc.components.schemas[name], `缺少 components.schemas.${name}`);
-  }
+function assertApiErrorSchema(doc: OpenApiDocument) {
   const apiError = doc.components.schemas.ApiError.properties.error;
   assert.deepEqual(apiError.required, ['code', 'message', 'fieldErrors', 'requestId']);
   assert.equal(apiError.properties.fieldErrors.type, 'array');
@@ -340,18 +358,44 @@ function assertOpenApiComponents(doc: OpenApiDocument) {
     $ref: '#/components/schemas/FieldError',
   });
   assert.deepEqual(Object.keys(apiError.properties.details.properties).sort(), [
+    'action',
     'activeRunId',
+    'currentVersion',
+    'fromVersion',
     'index',
     'length',
     'missing',
     'nextAllowedAt',
     'parameter',
+    'previousVersion',
     'reason',
     'reasons',
+    'requiresConfirmation',
+    'requiresDataLossConfirm',
+    'requiresPermissionConfirm',
+    'rolledBack',
     'status',
+    'toVersion',
     'tool',
     'type',
   ]);
+}
+
+function assertQuotaSchema(doc: OpenApiDocument) {
+  const quotaError = doc.components.schemas.AiGatewayQuotaError;
+  assert.ok(quotaError, '缺少 AiGatewayQuotaError schema');
+  assert.deepEqual(quotaError.properties.code.enum, [...QUOTA_ERROR_CODE_LIST]);
+  assert.deepEqual(quotaError.required, ['code', 'retryAfter']);
+  assert.equal(quotaError.properties.retryAfter.type, 'integer');
+  assert.equal(quotaError.properties.retryAfter.minimum, 1);
+  assert.equal(quotaError.properties.retryAfter.maximum, 60);
+}
+
+function assertOpenApiComponents(doc: OpenApiDocument) {
+  for (const name of SCHEMA_NAMES) {
+    assert.ok(doc.components.schemas[name], `缺少 components.schemas.${name}`);
+  }
+  assertApiErrorSchema(doc);
   const meData = doc.components.schemas.MeResponse.properties.data;
   assert.ok(meData.required.includes('icpNumber'));
   assert.ok(meData.required.includes('policeNumber'));
@@ -381,16 +425,10 @@ function assertOpenApiComponents(doc: OpenApiDocument) {
   const cache = doc.paths['/api/v1/settings/ai-holidays/cache'];
   assert.equal(cache.delete.responses['204'].content, undefined, 'DELETE cache 204 不得有响应体');
   // AC-12：公开 AI 网关配额错误码与 retryAfter 进入契约（公开 /ai 路径不在管理面 OpenAPI）。
-  const quotaError = doc.components.schemas.AiGatewayQuotaError;
-  assert.ok(quotaError, '缺少 AiGatewayQuotaError schema');
-  assert.deepEqual(quotaError.properties.code.enum, [...QUOTA_ERROR_CODE_LIST]);
-  assert.deepEqual(quotaError.required, ['code', 'retryAfter']);
-  assert.equal(quotaError.properties.retryAfter.type, 'integer');
-  assert.equal(quotaError.properties.retryAfter.minimum, 1);
-  assert.equal(quotaError.properties.retryAfter.maximum, 60);
+  assertQuotaSchema(doc);
 }
 
-test('OpenAPI 3.1 只包含 B3a+B3b+B3c+B4+B5a+B5b+plugins 211 条路由与错误契约', () => {
+test('OpenAPI 3.1 只包含 B3a+B3b+B3c+B4+B5a+B5b+plugins+L2 230 条路由与错误契约', () => {
   const doc = JSON.parse(runs[0].openApiText);
   assertOpenApiPaths(doc);
   assertOpenApiComponents(doc);
@@ -445,25 +483,11 @@ test('web tsconfig 的 include 覆盖生成类型目录', () => {
   assert.ok(tsconfig.include.includes('src'));
 });
 
-test('生产依赖符合运行时白名单', () => {
+test('生产依赖符合依赖治理约束', () => {
   const pkg = JSON.parse(readText('package.json'));
-  assert.deepEqual(Object.keys(pkg.dependencies).sort(), [
-    '@fastify/cookie',
-    '@fastify/cors',
-    '@fastify/csrf-protection',
-    '@fastify/env',
-    '@fastify/error',
-    '@fastify/etag',
-    '@fastify/helmet',
-    '@fastify/multipart',
-    '@fastify/rate-limit',
-    '@fastify/request-context',
-    '@fastify/static',
-    'fastify',
-    'nodemailer',
-    'pino',
-    'undici',
-  ]);
+  const lock = JSON.parse(readText('package-lock.json'));
+  assertRuntimeDependencyGovernance(pkg, 'package.json');
+  assertLockfileDependencies(pkg, lock, 'package-lock.json');
 });
 
 test('契约生成 --out 拒绝符号链接输出目录与父目录', () => {

@@ -1,6 +1,7 @@
 ---
 name: deploy
 description: 部署角色。负责构建、发布、回滚与发布后验证；生产事实和操作手册只读 context/deploy.md。
+model: sonnet
 tools: Agent, Read, Write, Grep, Glob, Bash
 ---
 

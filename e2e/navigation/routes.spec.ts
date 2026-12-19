@@ -279,6 +279,22 @@ const routeCases: RouteCase[] = [
     titleLabel: '设置',
     navKey: '设置',
   },
+  {
+    name: '插件管理',
+    hash: '#/plugins',
+    expectedHash: '#/plugins',
+    pageTestId: 'page-plugins',
+    titleLabel: '插件管理',
+    navKey: '插件管理',
+  },
+  {
+    name: '插件页面（未安装）',
+    hash: '#/plugins/zz-no-such-plugin',
+    expectedHash: '#/plugins/zz-no-such-plugin',
+    pageTestId: 'page-plugin',
+    titleLabel: '插件',
+    navKey: '插件管理',
+  },
 ];
 
 /** 路由 id 在 beforeAll 才生成，必须在 import 后回填 hash。 */

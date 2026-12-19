@@ -2,11 +2,15 @@
 // - 旧 HTTP/旧装配/旧入口/旧门面/旧 DB 路径不存在；src 根 0 个 .js；
 // - 所有相对 import 解析目标真实存在且不指向已删除路径（失败给文件+行号）；
 // - 当前源码/脚本/文档/角色/skill 无旧入口/旧开关/旧符号；
-// - 运行时依赖白名单与 Docker healthcheck 不变；node:http 只允许合法文件。
+// - 运行时依赖治理与 Docker healthcheck 不变；node:http 只允许合法文件。
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import {
+  assertLockfileDependencies,
+  assertRuntimeDependencyGovernance,
+} from './helpers/runtime-deps.ts';
 
 const root = path.resolve(import.meta.dirname, '..');
 const rel = (file: string) => path.relative(root, file).split(path.sep).join('/');
@@ -760,8 +764,8 @@ function assertInfraCompositionEntryMigratedDirs() {
   );
   assert.equal(
     composition.filter((name) => name.endsWith('.ts')).length,
-    8,
-    'src/composition 必须 8 个 .ts',
+    9,
+    'src/composition 必须 9 个 .ts',
   );
   assert.equal(
     composition.filter((name) => name.endsWith('.js')).length,
@@ -780,15 +784,15 @@ function assertInfraCompositionEntryMigratedDirs() {
     fs
       .readdirSync(path.join(root, 'src/http/fastify/routes'), { withFileTypes: true })
       .filter((item) => item.isFile() && item.name.endsWith('.ts')).length,
-    42,
-    'routes 必须仍为 42 个 .ts',
+    46,
+    'routes 必须仍为 46 个 .ts',
   );
   assert.equal(
     fs
       .readdirSync(path.join(root, 'src/http/fastify/contracts'), { withFileTypes: true })
       .filter((item) => item.isFile() && item.name.endsWith('.ts')).length,
-    50,
-    'contracts 必须仍为 50 个 .ts',
+    55,
+    'contracts 必须仍为 55 个 .ts',
   );
 }
 
@@ -804,9 +808,9 @@ function assertContractsMigratedDirs() {
     .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
     .map((entry) => entry.name)
     .sort();
-  assert.equal(ts.length, 50, 'contracts 必须恰为 50 个 .ts');
+  assert.equal(ts.length, 55, 'contracts 必须恰为 55 个 .ts');
   assert.deepEqual(js, [], 'contracts 目录不得残留 .js（无兼容文件/双轨）');
-  assert.equal(ts.length, 50, 'contracts 目录必须恰为 50 个文件');
+  assert.equal(ts.length, 55, 'contracts 目录必须恰为 55 个文件');
 }
 
 // 批次 7d：routes 顶层 41/41 .ts、0 .js（routes 收口）；41 个旧 .js 均不存在。
@@ -821,10 +825,10 @@ function assertRoutesMigratedDirs() {
     .filter((entry) => entry.isFile() && entry.name.endsWith('.js'))
     .map((entry) => entry.name)
     .sort();
-  assert.equal(ts.length, 42, 'routes 必须恰为 42 个 .ts');
+  assert.equal(ts.length, 46, 'routes 必须恰为 46 个 .ts');
   assert.deepEqual(js, [...ROUTES_REMAINING_JS].sort(), 'routes 目录不得残留 .js');
   assert.equal(js.length, 0, 'routes 目录必须 0 个 .js');
-  assert.equal(ts.length, 42, 'routes 目录必须恰为 42 个源文件（42 .ts + 0 .js）');
+  assert.equal(ts.length, 46, 'routes 目录必须恰为 46 个源文件（46 .ts + 0 .js）');
 }
 
 // 批次 7e：fastify 顶层 22/22 .ts、0 .js（fastify 顶层收口）；22 个旧 .js 均不存在。
@@ -1072,7 +1076,7 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
     .map((entry) => entry.name);
   assert.deepEqual(rootJs, [], 'src 根不得有 .js');
   // 批次 2：shared 顶层 25 个文件全部迁 .ts，不得保留 .js 兼容文件/转出口（F-15）。
-  assertSharedTopLevelTsOnly(34);
+  assertSharedTopLevelTsOnly(35);
   // 批次 3a：src/shared/ai/protocol 18 个文件全部迁 .ts，不得保留 .js 兼容文件/转出口（F-03）。
   assertMigratedAiDir('protocol', 18);
   const aiJs = fs
@@ -1085,7 +1089,7 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
   assertMigratedAiDir('pricing', 9);
   // 批次 3c：ai 顶层 6 文件全部迁 .ts，src/shared 递归 62/62 全 .ts。
   assertAiTopLevelTsOnly(9);
-  assertSharedTreeTsOnly(74);
+  assertSharedTreeTsOnly(75);
   // 批次 4a：auth 10 + settings 9 + audit-detail 6 全部迁 .ts，递归 0 个 .js。
   assertModuleDirTsOnly('auth', 10);
   assertModuleDirTsOnly('settings', 9);
@@ -1099,7 +1103,7 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
   assertModuleDirTsOnly('b4', 21);
   // 批次 5b/5c/5d/5e/5f：b3b 只断言已迁移文件/子目录；resources 递归 47/47 .ts。
   assertModuleSubdirTsOnly('src/modules/b3b/notifications', 10);
-  assertModuleSubdirTsOnly('src/modules/b3b/subscriptions', 7);
+  assertModuleSubdirTsOnly('src/modules/b3b/subscriptions', 10);
   assertB3bTopLevelTsOnly(8);
   assertB3bAggregatesMigratedTsOnly();
   // 批次 5f：resources 递归 47/47 .ts、0 .js。
@@ -1119,7 +1123,10 @@ test('旧文件/旧门面/旧 DB 全部不存在；src 根 0 个 .js', () => {
 test('相对 import 目标真实存在，且不指向已删除路径（文件+行号）', () => {
   const removedAbs = new Set(REMOVED_FILES.map((file) => path.join(root, file)));
   const failures = [];
-  const IMPORT_FIXTURES = new Set(['test/layer-check.test.ts']);
+  const IMPORT_FIXTURES = new Set([
+    'test/layer-check.test.ts',
+    'test/import-cycles-library.test.ts',
+  ]);
   for (const file of sourceFiles()) {
     if (IMPORT_FIXTURES.has(rel(file))) continue;
     const source = fs.readFileSync(file, 'utf8');
@@ -1162,25 +1169,11 @@ test('源码/脚本/文档/角色/skill 无旧入口/旧开关/旧符号（历�
   assert.deepEqual(hits, [], hits.join('\n'));
 });
 
-test('运行时依赖白名单与 Docker healthcheck 不变', () => {
+test('运行时依赖治理与 Docker healthcheck 不变', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.deepEqual(Object.keys(pkg.dependencies || {}).sort(), [
-    '@fastify/cookie',
-    '@fastify/cors',
-    '@fastify/csrf-protection',
-    '@fastify/env',
-    '@fastify/error',
-    '@fastify/etag',
-    '@fastify/helmet',
-    '@fastify/multipart',
-    '@fastify/rate-limit',
-    '@fastify/request-context',
-    '@fastify/static',
-    'fastify',
-    'nodemailer',
-    'pino',
-    'undici',
-  ]);
+  const lock = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+  assertRuntimeDependencyGovernance(pkg, 'package.json');
+  assertLockfileDependencies(pkg, lock, 'package-lock.json');
   const dockerfile = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8');
   assert.match(dockerfile, /HEALTHCHECK[\s\S]*?\/health/);
   for (const file of ['e2e/playwright.config.ts', 'e2e/ui-check.config.ts']) {

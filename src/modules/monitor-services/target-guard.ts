@@ -6,6 +6,7 @@
  * 保存、DNS 解析结果、每跳重定向、连接与 Ping 参数都复用这一份判定。
  * 本文件不读环境、不访问数据库、不发网络请求。
  */
+import ipaddr from 'ipaddr.js';
 import {
   extractEmbeddedIpv4,
   normalizeHostname,
@@ -40,41 +41,37 @@ function groupsEqual(groups: readonly number[], expected: readonly number[]): bo
 }
 
 function classifyIpv4Int(int: number): IpVerdict {
-  const a = (int >>> 24) & 255;
-  const b = (int >>> 16) & 255;
-  const c = (int >>> 8) & 255;
-  const d = int & 255;
+  const octets = [(int >>> 24) & 255, (int >>> 16) & 255, (int >>> 8) & 255, int & 255];
+  const [a, b, c, d] = octets;
+  const range = new ipaddr.IPv4(octets).range();
   if (int === 0) return { allowed: false, reason: 'unspecified' };
   if (int === 0xffffffff) return { allowed: false, reason: 'broadcast' };
-  if (a === 0 || a === 127) return { allowed: false, reason: 'loopback' };
-  if (a === 169 && b === 254) return { allowed: false, reason: 'linklocal' };
+  if (range === 'loopback' || a === 0 || a === 127) {
+    return { allowed: false, reason: 'loopback' };
+  }
+  if (range === 'linkLocal') return { allowed: false, reason: 'linklocal' };
   if (a === 100 && b === 100 && c === 100 && d === 200) {
     return { allowed: false, reason: 'metadata' };
   }
-  if (a >= 224) return { allowed: false, reason: 'multicast' };
-  const isPrivate =
-    a === 10 ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    (a === 100 && b >= 64 && b <= 127);
+  if (range === 'multicast' || a >= 224) return { allowed: false, reason: 'multicast' };
+  const isPrivate = range === 'private' || range === 'carrierGradeNat';
   return { allowed: true, reason: isPrivate ? 'private' : 'public' };
 }
 
 function classifyIpv6Groups(groups: readonly number[]): IpVerdict {
   if (groups.every((item) => item === 0)) return { allowed: false, reason: 'unspecified' };
-  if (groups.slice(0, 7).every((item) => item === 0) && groups[7] === 1) {
-    return { allowed: false, reason: 'loopback' };
-  }
+  const range = new ipaddr.IPv6([...groups]).range();
+  if (range === 'loopback') return { allowed: false, reason: 'loopback' };
   if (groupsEqual(groups, METADATA_IPV6_GROUPS)) return { allowed: false, reason: 'metadata' };
-  if ((groups[0] & 0xffc0) === 0xfe80) return { allowed: false, reason: 'linklocal' };
-  if ((groups[0] & 0xff00) === 0xff00) return { allowed: false, reason: 'multicast' };
+  if (range === 'linkLocal') return { allowed: false, reason: 'linklocal' };
+  if (range === 'multicast') return { allowed: false, reason: 'multicast' };
   const embedded = extractEmbeddedIpv4(groups);
   for (const ip of embedded) {
     // 等价：内嵌 IPv4 由点分十进制分组生成，parseIpv4 必成功；Number() 与位运算对 null 的收窄一致。
     const verdict = classifyIpv4Int(Number(parseIpv4(ip)));
     if (!verdict.allowed) return { allowed: false, reason: verdict.reason };
   }
-  if ((groups[0] & 0xfe00) === 0xfc00) return { allowed: true, reason: 'private' };
+  if (range === 'uniqueLocal') return { allowed: true, reason: 'private' };
   return { allowed: true, reason: 'public' };
 }
 

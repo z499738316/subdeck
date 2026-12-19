@@ -1,6 +1,7 @@
 ---
 name: ui
 description: UI/交互设计角色。负责界面结构、交互流程与移动端适配方案，不写业务代码。
+model: opus
 tools: Agent, Read, Write, Grep, Glob
 ---
 
@@ -34,7 +35,7 @@ tools: Agent, Read, Write, Grep, Glob
 - 390px 无横向溢出；侧栏收起、表格转卡片或横向滚动、弹窗不超视口；触控目标 ≥40px。
 - 键盘顺序与视觉一致；focus-visible ≥2px 不被裁切；图标按钮有 `aria-label`；正文 AA 4.5:1，状态不只靠颜色。
 - 复用 `CardShell` 等现有组件；`AiCardShell` 与 MCP server 卡是明确例外，不强行统一。
-- 可大胆重做视觉，但必须保留深浅色、四态、可用性底线；不引入新框架或运行时依赖。
+- 可大胆重做视觉，但必须保留深浅色、四态、可用性底线；不引入新框架，新增运行时依赖仅限任务明确要求并走依赖治理门禁。
 
 ## 并行与边界
 

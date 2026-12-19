@@ -1,6 +1,7 @@
 ---
 name: dev-worker
 description: 研发并行子任务执行者。只负责父研发指定的一个页面/功能/目录，不与其他子代理共享文件。
+model: haiku
 tools: Read, Write, Edit, Bash, Grep, Glob
 ---
 

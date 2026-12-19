@@ -3,7 +3,7 @@ import { expectNoPageOverflow, gotoHash, loginApi, themeInitScript } from '../he
 
 /*
  * AC-03 菜单说明去除（2026-11-30 界面批）：
- * - 左侧主菜单桌面展开：每项只有名称 + 计数，无第二行说明；4 个分组标题保留；
+ * - 左侧主菜单桌面展开：每项只有名称 + 计数，无第二行说明；5 个分组标题保留；
  * - 收起 rail：tooltip 只含「名称 · 计数」，无说明；
  * - 移动端底栏：短名，无说明；
  * - 设置页二级菜单：每项只有名称。
@@ -16,10 +16,11 @@ const NAV_LABELS: [string, string][] = [
   ['ai', 'AI 助手'],
   ['monitor', '监控'],
   ['logs', '统计与日志'],
+  ['plugins', '插件管理'],
   ['settings', '设置'],
 ];
 
-const GROUP_LABELS = ['资源与聚合', 'AI', '运行', '系统'];
+const GROUP_LABELS = ['资源与聚合', 'AI', '运行', '扩展', '系统'];
 
 const SETTINGS_LABELS = [
   '服务与集成',
@@ -32,7 +33,7 @@ const SETTINGS_LABELS = [
   '关于',
 ];
 
-test('1440 展开：6 项每项只有名称，4 个分组标题保留，无 .sd-nav-desc', async ({ page }) => {
+test('1440 展开：7 项每项只有名称，5 个分组标题保留，无 .sd-nav-desc', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.addInitScript(themeInitScript('dark'));
   await loginApi(page.request);
@@ -57,6 +58,7 @@ test('1440 展开：6 项每项只有名称，4 个分组标题保留，无 .sd-
     '家庭服务与客户端',
     '流量、用量与审计',
     '服务、通知与外观',
+    '管理扩展插件',
   ]) {
     await expect(sidebar).not.toContainText(description);
   }

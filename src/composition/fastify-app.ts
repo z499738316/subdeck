@@ -35,6 +35,7 @@ import { registerJsonParser } from '../http/fastify/json-parser.js';
 import { parseQuery } from '../http/fastify/query-parser.js';
 import { registerQuerySemantics } from '../http/fastify/query-semantics.js';
 import { registerSurface } from '../http/fastify/surface.js';
+import { registerPublicHttpConnectHandler } from '../http/fastify/routes/plugin-host-surface-routes.js';
 import { registerPublicSubscriptions } from '../modules/b6a/public/plugin.js';
 import { createRuntimeServices, splitAppOptions } from './runtime-services.js';
 import type { RuntimeServiceOptions, RuntimeServices } from './runtime-services.js';
@@ -152,7 +153,10 @@ interface AppBridge {
   setNotFoundHandler?: (...args: unknown[]) => unknown;
   services: RuntimeServices | null;
   routeManifest: RouteManifestEntry[];
-  server?: { emit: (event: string, request: unknown, response: unknown) => unknown };
+  server?: {
+    emit: (event: string, request: unknown, response: unknown) => unknown;
+    on?: (event: string, listener: (...args: unknown[]) => void) => unknown;
+  };
   listen: (options: unknown) => Promise<unknown>;
   close?: () => Promise<unknown>;
 }
@@ -197,6 +201,7 @@ function createFastifyInstance(
   fastifyOptions: Record<string, unknown>,
   internalErrorSink: unknown,
   getStatusPageLimit?: StatusPageLimitProvider,
+  getPluginHost?: () => NonNullable<RuntimeServices['pluginHost']> | null | undefined,
 ): FastifyInstance {
   // 边界：实例选项 seam 与 FastifyServerOptions 同形，运行期同一对象传给 Fastify。
   return Fastify({
@@ -212,6 +217,7 @@ function createFastifyInstance(
     frameworkErrors: createFrameworkErrors({
       internalErrorSink,
       ...(getStatusPageLimit ? { getStatusPageLimit } : {}),
+      ...(getPluginHost ? { getPluginHost } : {}),
     }) as AnyFunction as FastifyServerOptions['frameworkErrors'],
     routerOptions: {
       maxParamLength: MAX_PARAM_LENGTH,
@@ -230,7 +236,12 @@ function createBuiltAppInstance(
     const consume = services?.b4?.consumeStatusPageLimit;
     return typeof consume === 'function' ? { consume: (ip: unknown) => consume(ip) } : null;
   };
-  const app = createFastifyInstance(fastifyOptions, internalErrorSink, getStatusPageLimit);
+  const app = createFastifyInstance(
+    fastifyOptions,
+    internalErrorSink,
+    getStatusPageLimit,
+    () => services?.pluginHost,
+  );
   return {
     app: app as AppBridge as BuiltApp,
     bindStatusPageLimit: (next: RuntimeServices | null) => {
@@ -273,6 +284,7 @@ interface CrossCuttingOptions {
   pat?: NonNullable<Parameters<typeof registerAuthGuard>[1]>['pat'];
   contentTypeParsers: Record<string, (request: unknown, payload: string) => unknown>;
   mcpFallback?: NonNullable<Parameters<typeof registerErrorHandling>[1]>['mcpFallback'];
+  pluginHost?: RuntimeServices['pluginHost'] | null;
 }
 
 async function registerCrossCutting(app: BuiltApp, options: CrossCuttingOptions) {
@@ -299,6 +311,7 @@ async function registerCrossCutting(app: BuiltApp, options: CrossCuttingOptions)
     internalErrorSink: options.internalErrorSink,
     routeManifest: app.routeManifest,
     mcpFallback: options.mcpFallback,
+    pluginHost: options.pluginHost ?? null,
   });
   registerJsonParser(app);
   for (const [contentType, parser] of Object.entries(options.contentTypeParsers)) {
@@ -355,6 +368,7 @@ function registerServiceLifecycle(app: BuiltApp, services: RuntimeServices | nul
   app.addHook('onClose', async () => {
     const steps: Array<(() => unknown) | undefined> = [
       () => services?.plugins?.dispose?.(),
+      () => services?.pluginHost?.dispose?.(),
       () => services?.b5b?.dispose?.(),
       () => services?.b4?.dispose?.(),
       () => services?.b5a?.dispose?.(),
@@ -474,6 +488,14 @@ async function registerPublicAndSurfaces(app: BuiltApp, context: PublicAndSurfac
     getFilingNumbers: services?.getFilingNumbers,
     internalErrorSink: options.internalErrorSink,
   } as object as RootSurfaceOptions);
+  const disposeConnectSockets = registerPublicHttpConnectHandler(
+    app.server,
+    () => services?.pluginHost ?? null,
+    { getCloseTimeoutMs: () => services?.pluginHost?.publicHttpConnectCloseMs?.() },
+  );
+  app.addHook('preClose', async () => {
+    disposeConnectSockets();
+  });
 }
 
 export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp> {
@@ -525,6 +547,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<BuiltApp>
     pat: createPatGuardOptions({ services, authService, patClock }),
     contentTypeParsers,
     mcpFallback: mcpProtocolHandler as AnyFunction as ErrorFallback,
+    pluginHost: services?.pluginHost ?? null,
   });
   registerApiGateways(app, services, mcpProtocolHandler, internalErrorSink);
   await registerPublicAndSurfaces(app, {

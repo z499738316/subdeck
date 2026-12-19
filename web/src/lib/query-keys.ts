@@ -25,6 +25,12 @@ export const queryKeys = {
   backupAuto: ['settings', 'backup-auto'] as const,
   backupAutoStatus: ['settings', 'backup-auto', 'status'] as const,
 
+  extensionsPlugins: ['extensions', 'plugins'] as const,
+  extensionsPlugin: (id: string) => ['extensions', 'plugin', String(id)] as const,
+  extensionsPluginConfig: (id: string) => ['extensions', 'plugin', String(id), 'config'] as const,
+  extensionsPluginLogs: (id: string, params?: KeyParams) =>
+    withParams(['extensions', 'plugin', String(id), 'logs'], params),
+
   pluginsList: ['plugins', 'list'] as const,
   plugin: (id: string) => ['plugins', 'detail', String(id)] as const,
   pluginExample: ['plugins', 'example-official'] as const,
@@ -149,7 +155,8 @@ export type ResourceFamily =
   | 'monitor'
   | 'logs'
   | 'settings'
-  | 'ai';
+  | 'ai'
+  | 'extensions';
 
 const FAMILY_PREFIX: Record<ResourceFamily, readonly unknown[]> = {
   resources: ['resources'],
@@ -162,6 +169,7 @@ const FAMILY_PREFIX: Record<ResourceFamily, readonly unknown[]> = {
   logs: ['logs'],
   settings: ['settings'],
   ai: ['ai'],
+  extensions: ['extensions'],
 };
 
 /** mutation 后统一失效一个资源族；不再逐处猜前缀。 */

@@ -8,7 +8,7 @@ supersedes: []
 
 # 插件（L1 受限转换插件）
 
-Subdeck 的 L1 插件系统只提供一个纯数据转换扩展点：**规则聚合公开输出变换**（`rules.output.transform`，接口版本 `1`）。插件是管理员安装的单文件 JSON 包（manifest + `index.mjs` 源码），在受限隔离子进程中执行，只把绑定规则聚合的公开输出做字符串变换；不提供网络、文件、数据库、密钥、环境变量或通用生命周期能力。L2 通用插件系统（市场、远程安装、自动升级、依赖打包、任意钩子等）明确不做，决策与重开条件见 [`plugin-system-decision.md`](plugin-system-decision.md)。
+Subdeck 的 L1 插件系统只提供一个纯数据转换扩展点：**规则聚合公开输出变换**（`rules.output.transform`，接口版本 `1`）。插件是管理员安装的单文件 JSON 包（manifest + `index.mjs` 源码），在受限隔离子进程中执行，只把绑定规则聚合的公开输出做字符串变换；不提供网络、文件、数据库、密钥、环境变量或通用生命周期能力。L2 受控插件宿主与插件管理已另行启动并保持与 L1 完全独立（不同表/配置/数据/入口/API/审计）：见 [`plugin-host.md`](plugin-host.md)；决策见 [`plugin-system-decision.md`](plugin-system-decision.md)。
 
 ## 1. 插件包与 manifest
 
@@ -157,4 +157,4 @@ export default function transform(input) {
 - 插件不能访问网络、写入文件、读取数据库/密钥/环境变量/仓库/其他插件、启动子进程/worker、加载 addon/ffi、启用 inspector 或向宿主/其他进程发送信号（由权限模型、环境隔离与 runner 预先禁用 `process.kill`/`process._kill`/`process._debugProcess`/`process._debugEnd` 保证，并经攻击性测试验证）；主进程事件循环与 `/health` 不受插件阻塞。
 - 失败固定 fail-open 原文，不提供 fail-closed 开关；自动停用需管理员重新确认风险后启用。
 - AI 助手与内置 MCP 不注册任何插件管理/试运行工具（见 [`ai-assistant-mcp.md`](ai-assistant-mcp.md) 的豁免说明）；插件管理只在「设置 → 插件」通过管理员 Cookie 会话操作。
-- 不支持插件自定义配置/参数、多插件串联作用于同一聚合、插件结果缓存、全局总开关、事件钩子或 L2 通用插件系统。
+- 不支持插件自定义配置/参数、多插件串联作用于同一聚合、插件结果缓存、全局总开关或事件钩子；L1 不调用 L2、L2 不调用 L1，L2 受控插件宿主与插件管理见 [`plugin-host.md`](plugin-host.md)。

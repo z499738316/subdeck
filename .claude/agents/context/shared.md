@@ -4,7 +4,7 @@
 
 ## 产品与约束
 
-Subdeck 是自托管订阅聚合与 AI 网关管理台：规则、TVBox、Legado 书源、代理订阅、AI 模型集中维护并发布公开链接；内置 Sub-Store 转换、MCP 与 Anthropic/OpenAI 多协议网关。版本以 `package.json` 为准；单实例、单镜像、SQLite、后端依赖白名单 `fastify`、`@fastify/cookie`、`@fastify/cors`、`@fastify/csrf-protection`、`@fastify/env`、`@fastify/error`、`@fastify/etag`、`@fastify/helmet`、`@fastify/multipart`、`@fastify/rate-limit`、`@fastify/request-context`、`@fastify/static`、`pino`。
+Subdeck 是自托管订阅聚合与 AI 网关管理台：规则、TVBox、Legado 书源、代理订阅、AI 模型集中维护并发布公开链接；内置 Sub-Store 转换、MCP 与 Anthropic/OpenAI 多协议网关。版本以 `package.json` 为准；单实例、单镜像、SQLite、后端运行时依赖以 `package.json` 的 `dependencies` 为准并受依赖治理门禁（锁文件一致、运行时 import 仅能解析到已声明依赖或 `node:` 内置、许可证/通知/SBOM/`npm audit`/公开树与生产镜像检查）约束，不设固定数量白名单。
 
 - **不做旧版兼容**：新方式直接替换旧路由/字段/配置/行为；产物和汇报必须列「不兼容变更（旧 → 新）」，尤其是公开链接。
 - **数据安全**：schema 变更幂等、可备份/回滚；`secret.key` 与 `subdeck.db` 必须一起备份；破坏性迁移发布前先确认。

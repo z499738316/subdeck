@@ -14,11 +14,13 @@ interface SubstoreRequestEntry {
 
 interface SubstoreBehavior {
   kind?: string;
+  method?: string;
   pathPrefix?: string;
   collection?: string;
   target?: string;
   skipWhenIgnoreFailedRemoteSub?: boolean;
   delayMs?: number;
+  afterDelayStatus?: number;
   status?: number;
   message?: string;
   details?: unknown;
@@ -65,8 +67,12 @@ function matchBehavior(
   behavior: SubstoreBehavior | null,
   pathname: string,
   url: URL,
+  method?: string,
 ): SubstoreBehavior | null {
   if (!behavior) return null;
+  if (behavior.method && String(method || '').toUpperCase() !== behavior.method.toUpperCase()) {
+    return null;
+  }
   if (behavior.pathPrefix && !pathname.startsWith(behavior.pathPrefix)) return null;
   // 按聚合内部集合名隔离：只让某个聚合的下载失败（AC-07 跨聚合隔离）。
   if (behavior.collection && !pathname.includes(`/download/collection/${behavior.collection}`)) {
@@ -84,14 +90,44 @@ function matchBehavior(
   return behavior;
 }
 
-function delay(ms: number): Promise<void> {
-  return new Promise<void>((resolve) => setTimeout(resolve, ms));
+function delayOrAbort(ms: number, res: http.ServerResponse): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (res.destroyed) {
+      resolve(true);
+      return;
+    }
+    let settled = false;
+    const finish = (aborted: boolean): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      res.removeListener('close', onClose);
+      resolve(aborted);
+    };
+    const timer = setTimeout(() => finish(false), ms);
+    const onClose = (): void => {
+      if (!res.writableEnded) finish(true);
+    };
+    res.on('close', onClose);
+  });
 }
 
 async function applyBehavior(behavior: SubstoreBehavior | null, res: http.ServerResponse) {
   if (!behavior) return false;
   if (behavior.kind === 'delay') {
-    await delay(behavior.delayMs ?? 0);
+    const aborted = await delayOrAbort(behavior.delayMs ?? 0, res);
+    if (aborted) return true;
+    if (behavior.afterDelayStatus) {
+      try {
+        sendJson(res, behavior.afterDelayStatus, {
+          status: 'failed',
+          error: { message: 'stub delayed error' },
+        });
+      } catch {
+        /* 客户端可能已超时断开 */
+      }
+      return true;
+    }
     return false;
   }
   if (behavior.kind === 'http-error') {
@@ -139,7 +175,7 @@ async function handleSubscriptions(
       sendJson(res, 400, { status: 'failed', error: { message: 'missing body' } });
       return true;
     }
-    state.subscriptions.push(body);
+    state.subscriptions.push({ ...body });
     sendJson(res, 200, { status: 'success', data: body });
     return true;
   }
@@ -243,7 +279,7 @@ function createStubRequestHandler(state: SubstoreStubState) {
         body = await readBody(req);
       }
       state.requests.push({ method: req.method, pathname, search: url.search, body });
-      const behavior = matchBehavior(state.behavior, pathname, url);
+      const behavior = matchBehavior(state.behavior, pathname, url, req.method);
       if (await applyBehavior(behavior, res)) return;
       if (await handleSubscriptions(req, res, pathname, body, state)) return;
       if (handleCollections(req, res, pathname, body, state)) return;

@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-18
+updated: 2026-12-19
 canonical_for: ["docs-index"]
 supersedes: []
 ---
@@ -21,7 +21,7 @@ supersedes: []
 | 测试 | `docs/test-data-fixture.md` → `docs/coding-standards.md` 测试章节 |
 | 部署 | `docs/architecture.md` → `docs/migrations/3.0-upgrade.md` → `docs/usage.md` 部署/反代/备份章节 |
 | AI 网关 | `docs/architecture.md` → `docs/usage.md` AI 网关章节 → `docs/ai-assistant-mcp.md` |
-| 插件 | `docs/plugins.md` → `docs/plugin-system-decision.md` → `docs/schema-3.0.md` |
+| 插件 | `docs/plugins.md` → `docs/plugin-host.md` → `docs/plugin-system-decision.md` → `docs/schema-3.0.md` |
 
 ## 当前文档（current）
 
@@ -47,13 +47,14 @@ supersedes: []
 | `docs/ai-model-types.md` | AI 模型类型 | 8 类模型、端点矩阵、计费与预算口径 |
 | `docs/test-data-fixture.md` | 测试夹具 | `.testdata/` 脱敏夹具的生成与校验 |
 | `docs/tech-debt.md` | tech-debt（技术债） | 当前规模快照、门禁已知限制、a11y 与全项目审计待处理；历史台账已归档 |
-| `docs/dependency-decisions.md` | dependency-decisions（依赖与工具链裁决） | W2-2/W2-3/W2-4 逐项替换/保留结论、证据、重评触发条件 |
+| `docs/dependency-decisions.md` | dependency-decisions（依赖与工具链裁决） | A0 依赖治理政策、A1 P0 替换、A2 P1 全量替换与保留自研、A3 供应链验收逐项裁决（版本/许可证/传递依赖/理由/重评条件）与历史 W2 结论 |
 | `docs/pipeline-artifacts.md` | pipeline-artifacts（任务产物治理） | 内部任务产物规则；内部流水线不随公开仓库发布 |
 | `docs/api-reference.md` | api-reference（静态 API 参考） | 由 `contracts/openapi.json` 生成；认证、错误模型、操作摘要与示例 |
 | `docs/i18n-policy.md` | i18n-policy（语言方向） | W4-1 采用 B 中文优先与英文最小集边界/非目标 |
 | `docs/release-policy.md` | release-policy（发布策略） | 支持线/窗口、版本语义、发布顺序、签名验证、版本一致性与公开快照同步 |
-| `docs/plugins.md` | plugins（L1 受限转换插件） | L1 扩展点、包/manifest、隔离/失败语义、官方示例、API 摘要、安全边界与 L2 不做 |
-| `docs/plugin-system-decision.md` | plugin-system-decision（插件决策） | L0 保留、L1 受限转换插件 MVP 交付、L2 不做与重开条件 |
+| `docs/plugins.md` | plugins（L1 受限转换插件） | L1 扩展点、包/manifest、隔离/失败语义、官方示例、API 摘要与安全边界 |
+| `docs/plugin-host.md` | plugin-host（L2 插件宿主与插件管理） | L2 manifest/包、host.v1 API、隔离/限额、受控出站、iframe/token、数据/日志/快照/备份、升级回滚、审计与边界 |
+| `docs/plugin-system-decision.md` | plugin-system-decision（插件决策） | L0 保留、L1 受限转换插件 MVP 交付、L2 受控插件宿主 + 插件管理启动与边界 |
 
 ## 历史归档（不随公开仓库发布）
 

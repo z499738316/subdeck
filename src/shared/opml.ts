@@ -6,6 +6,7 @@
  * 公开地址渲染 OPML 2.0 XML；不抓取 feed、不代理音频。
  */
 
+import { XMLBuilder } from 'fast-xml-parser';
 import { isPlainObject } from './object.js';
 
 export const OPML_KIND = 'opml';
@@ -372,13 +373,15 @@ export function escapeXml(value: unknown): string {
 }
 
 /**
- * 拼接 outline 属性；跳过 undefined/null/空串。
+ * 拼接 outline 属性；跳过 undefined/null/空串，转义交由 XMLBuilder。
  */
-function outlineAttrs(attrs: Record<string, unknown>): string {
-  return Object.entries(attrs)
-    .filter(([, value]) => value !== undefined && value !== null && value !== '')
-    .map(([key, value]) => `${key}="${escapeXml(value)}"`)
-    .join(' ');
+function outlineAttrs(attrs: Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value === undefined || value === null || value === '') continue;
+    out[`@_${key}`] = stripXmlControlCharacters(value);
+  }
+  return out;
 }
 
 /**
@@ -426,33 +429,43 @@ function groupFeedsByCategory(feeds: OpmlFeed[]): {
   return { uncategorized, categoryOrder, byCategory };
 }
 
+const XML_BUILDER = new XMLBuilder({
+  format: true,
+  indentBy: '  ',
+  suppressEmptyNode: true,
+  processEntities: true,
+  ignoreAttributes: false,
+  attributeNamePrefix: '@_',
+  textNodeName: '#text',
+});
+
 /**
- * 渲染单个 feed 的 outline 行。
+ * 渲染单个 feed 的 outline 节点。
  */
-function feedOutline(feed: OpmlFeed, indent: string): string {
-  const attrs = outlineAttrs({
+function feedOutline(feed: OpmlFeed): Record<string, unknown> {
+  return outlineAttrs({
     type: 'rss',
     text: feed.title,
     title: feed.title,
     xmlUrl: feed.xmlUrl,
     htmlUrl: feed.htmlUrl,
   });
-  return `${indent}<outline ${attrs}/>`;
 }
 
 /**
- * 渲染分类分组行（分类 outline 包裹 feed）。
+ * 渲染分类分组节点（分类 outline 包裹 feed）。
  */
-function categoryOutlineLines(category: string, feeds: OpmlFeed[]): string[] {
-  const lines = [`    <outline ${outlineAttrs({ text: category, title: category })}>`];
-  for (const feed of feeds) lines.push(feedOutline(feed, '      '));
-  lines.push('    </outline>');
-  return lines;
+function categoryOutline(category: string, feeds: OpmlFeed[]): Record<string, unknown> {
+  return {
+    ...outlineAttrs({ text: category, title: category }),
+    outline: feeds.map(feedOutline),
+  };
 }
 
 /**
  * 渲染 OPML 2.0。category 相同的 feed 归入同一个嵌套 outline；
  * 首个分类出现的顺序决定分类顺序，分类内部保持源顺序，无分类 feed 排在最前。
+ * XML 序列化/转义由 fast-xml-parser XMLBuilder 负责；本模块不引入 XML 解析。
  */
 export function renderOpmlXml(
   raw: unknown,
@@ -463,25 +476,22 @@ export function renderOpmlXml(
   const { uncategorized, categoryOrder, byCategory } = groupFeedsByCategory(
     collectRenderFeeds(parsed),
   );
-
-  const lines = [
-    '<?xml version="1.0" encoding="UTF-8"?>',
-    '<opml version="2.0">',
-    '  <head>',
-    `    <title>${escapeXml(title)}</title>`,
-    '  </head>',
-    '  <body>',
-  ];
-
-  for (const feed of uncategorized) {
-    lines.push(feedOutline(feed, '    '));
-  }
+  const outlines: Record<string, unknown>[] = uncategorized.map(feedOutline);
   for (const category of categoryOrder) {
     const categoryFeeds = byCategory.get(category);
     if (!categoryFeeds) continue;
-    lines.push(...categoryOutlineLines(category, categoryFeeds));
+    outlines.push(categoryOutline(category, categoryFeeds));
   }
-
-  lines.push('  </body>', '</opml>');
-  return `${lines.join('\n')}\n`;
+  const body: Record<string, unknown> = outlines.length
+    ? { outline: outlines }
+    : { '#text': '\n  ' };
+  const document = {
+    '?xml': { '@_version': '1.0', '@_encoding': 'UTF-8' },
+    opml: {
+      '@_version': '2.0',
+      head: { title: stripXmlControlCharacters(title) },
+      body,
+    },
+  };
+  return XML_BUILDER.build(document);
 }

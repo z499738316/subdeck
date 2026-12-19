@@ -4,7 +4,7 @@ Subdeck（订阅控制台）是自托管的订阅聚合与 AI 网关管理台：
 
 ## 技术栈
 
-- 运行时：Node.js 26（以 `package.json` 的 `engines` 为准），ESM；运行时依赖白名单 `fastify`、`@fastify/cookie`、`@fastify/cors`、`@fastify/csrf-protection`、`@fastify/env`、`@fastify/error`、`@fastify/etag`、`@fastify/helmet`、`@fastify/multipart`、`@fastify/rate-limit`、`@fastify/request-context`、`@fastify/static`、`nodemailer`（4.13.0 起）、`pino`（3.0.1 起）、`undici`（4.12.0 起）。默认入口是 Fastify（`server.ts` → `src/entry/fastify-entry.ts` → `src/composition/fastify-app.ts`），无旧 HTTP 回退。
+- 运行时：Node.js 26（以 `package.json` 的 `engines` 为准），ESM；运行时依赖以 `package.json` 的 `dependencies` 为准，受依赖治理门禁约束（`package-lock.json` 根依赖一致、`server.ts` + `src/**` 裸模块 import 仅可解析到 `dependencies` 或 `node:` 内置、禁止 devDependency/未声明模块、按目录保留 Node 内置导入登记；新增依赖需通过许可证/第三方通知/SBOM 与 `licenses:check`、`npm audit --omit=dev --audit-level=high`、`public:check` 及 Docker 生产依赖镜像检查，规则与逐项裁决见 `docs/dependency-decisions.md`）。**依赖选型遵循官方优先顺序**：官方插件/官方 SDK/官方维护包 → 官方标准/平台内置 API → 活跃社区库 → 自研薄策略层；在库自身配置/扩展点/可注入 fetch 等范围内适配，不改依赖源码，能换尽换（详见 `docs/coding-standards.md` §1 与 `docs/dependency-decisions.md`）。默认入口是 Fastify（`server.ts` → `src/entry/fastify-entry.ts` → `src/composition/fastify-app.ts`），无旧 HTTP 回退。
 - 后端：`server.ts`、`src/entry/`、`src/composition/`、`src/http/fastify/`（路由/插件）、`src/platform/`（DB/迁移/密钥）、`src/shared/`、`src/infra/`、`src/modules/`（领域模块）、`node:sqlite`。全量 TS 迁移完成（批次 0–10l，4.18.0 起）：生产用 `npm run build:backend` 的 `dist/` 产物启动，新业务源文件必须 `.ts`；冻结观察期已于 2026-12-15 由用户解冻，新功能/新页面/新 API/新业务能力恢复；细则见 `docs/coding-standards.md` §27。
 - 前端：`web/`（Vite + React 19 + TypeScript + Tailwind CSS v4 + shadcn/ui/Radix），构建产物写入 `public/`。
 - 测试：`node:test`、Vitest + React Testing Library、Playwright。

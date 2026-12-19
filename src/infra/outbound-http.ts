@@ -12,10 +12,15 @@
  *   TLS 校验、不读取任何代理环境变量。
  */
 import dns from 'node:dns/promises';
-import net from 'node:net';
 import type { RequestInit as UndiciRequestInit } from 'undici';
 import { Agent, FormData as UndiciFormData, fetch as undiciFetch } from 'undici';
-import { isBlockedHostname, isFakeIp, isPrivateIp } from '../shared/net-guard.js';
+import {
+  ipFamily,
+  isBlockedHostname,
+  isFakeIp,
+  isPrivateIp,
+  normalizeHostname,
+} from '../shared/net-guard.js';
 import { attachSafeTarget, checkTargetUrl, readSafeTarget } from '../shared/safe-target.js';
 import { HttpError } from './errors.js';
 
@@ -46,7 +51,7 @@ function parseTarget(value: unknown): ParsedTarget {
   if (invalid === 'userinfo') {
     throw new HttpError(400, ERROR_USERINFO);
   }
-  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const host = normalizeHostname(parsed.hostname);
   if (!host) throw new HttpError(400, ERROR_NO_HOST);
   return { parsed, host };
 }
@@ -61,7 +66,7 @@ function normalizeAddresses(list: unknown): ResolvedAddress[] {
     .map((item) => {
       const address = String(item?.address ?? item ?? '').trim();
       if (!address) return null;
-      return { address, family: Number(item?.family) || net.isIP(address) || 0 };
+      return { address, family: Number(item?.family) || ipFamily(address) || 0 };
     })
     .filter((item): item is ResolvedAddress => Boolean(item));
 }
@@ -107,7 +112,7 @@ export async function resolveSafeTarget(
   if (isBlockedHostname(host)) {
     throw new HttpError(400, `源地址 ${host} 指向本地网络，已阻止`);
   }
-  const literalFamily = net.isIP(host);
+  const literalFamily = ipFamily(host);
   if (literalFamily && isPrivateIp(host)) {
     throw new HttpError(400, `源地址 ${host} 指向内网，已阻止`);
   }
@@ -177,7 +182,7 @@ interface LookupOptions {
 export function createPinnedLookup(addresses: ReadonlyArray<ResolvedAddress>) {
   const list = addresses.map((item) => ({
     address: item.address,
-    family: item.family || net.isIP(item.address) || 0,
+    family: item.family || ipFamily(item.address) || 0,
   }));
   const failClosed = (done: LookupCallback, family: number) => {
     // 请求 family 在已校验集合里没有地址：按网络错误失败，绝不回退另一 family。
@@ -363,4 +368,32 @@ export function outboundFetch(input: unknown, init?: OutboundRequestInit): Promi
 /** 仅供测试 preload 在进程启动早期替换；传 null 恢复生产默认。 */
 export function setOutboundFetchImpl(next?: OutboundFetch | null): void {
   impl = typeof next === 'function' ? next : defaultOutboundFetch;
+}
+
+/** 插件受控出站专用：调用方已完成 DNS 校验并传入固定地址，本函数只用该地址连接。 */
+export async function outboundFetchPinned(
+  input: string | URL,
+  init: OutboundRequestInit & { redirect?: 'manual' | 'follow' | 'error' } = {},
+  addresses: ReadonlyArray<{ address: string; family?: number }> = [],
+): Promise<Response> {
+  const url = input instanceof URL ? input : new URL(String(input));
+  const normalized = addresses.map((item) => ({
+    address: item.address,
+    family: Number(item.family) || (item.address.includes(':') ? 6 : 4),
+  }));
+  const dispatcher = new Agent(
+    (normalized.length
+      ? { connect: { lookup: createPinnedLookup(normalized) } }
+      : {}) as ConstructorParameters<typeof Agent>[0],
+  );
+  try {
+    const response = await undiciFetch(url, {
+      ...(init as UndiciRequestInit),
+      dispatcher,
+    } as UndiciRequestInit);
+    return bindDispatcher(response as unknown as Response, dispatcher);
+  } catch (err) {
+    dispatcher.destroy();
+    throw err;
+  }
 }

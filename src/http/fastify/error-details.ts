@@ -93,6 +93,60 @@ function normalizeLinksNotPrepared(details: DetailBag): NormalizedDetails {
   return missing.length ? { missing } : null;
 }
 
+const PLUGIN_HOST_ERROR_CODES = new Set([
+  'invalid_package',
+  'manifest_invalid',
+  'incompatible',
+  'already_installed',
+  'version_not_higher',
+  'dependency_install_failed',
+  'download_failed',
+  'start_timeout',
+  'health_failed',
+  'crash',
+  'memory_limit',
+  'config_required',
+  'config_invalid',
+  'data_migration_failed',
+  'snapshot_failed',
+  'plugin_busy',
+  'invalid_state',
+  'not_ready',
+  'permission_denied',
+  'network_denied',
+  'rate_limited',
+  'revision_conflict',
+  'not_found',
+  'version_missing',
+  'unsupported',
+  'internal',
+  'confirmation_required',
+  'data_loss_confirmation',
+  'invalid_params',
+  'invalid_token',
+]);
+
+function normalizePluginHostDetails(details: DetailBag): NormalizedDetails {
+  const out: Record<string, unknown> = {};
+  const booleans = [
+    'rolledBack',
+    'requiresDataLossConfirm',
+    'requiresPermissionConfirm',
+    'requiresConfirmation',
+  ];
+  for (const key of booleans) {
+    if (typeof details?.[key] === 'boolean') out[key] = details[key];
+  }
+  const versions = ['previousVersion', 'currentVersion', 'fromVersion', 'toVersion'];
+  for (const key of versions) {
+    const value = sanitizeText(details?.[key], 40);
+    if (value) out[key] = value;
+  }
+  const action = sanitizeText(details?.action, 32);
+  if (action === 'install' || action === 'upgrade') out.action = action;
+  return Object.keys(out).length ? out : null;
+}
+
 const DETAIL_NORMALIZERS: Record<string, (details: DetailBag) => NormalizedDetails> = Object.freeze(
   {
     unknown_query_parameter: normalizeQueryParameter,
@@ -109,7 +163,16 @@ const DETAIL_NORMALIZERS: Record<string, (details: DetailBag) => NormalizedDetai
   },
 );
 
+function mergePluginDetails(base: NormalizedDetails, plugin: NormalizedDetails): NormalizedDetails {
+  if (!base) return plugin;
+  if (!plugin) return base;
+  return { ...base, ...plugin };
+}
+
 export function normalizeDetails(code: string, details: DetailBag): NormalizedDetails {
-  if (!Object.hasOwn(DETAIL_NORMALIZERS, code)) return normalizeToolDetails(code, details);
-  return DETAIL_NORMALIZERS[code](details);
+  const base = Object.hasOwn(DETAIL_NORMALIZERS, code)
+    ? DETAIL_NORMALIZERS[code](details)
+    : normalizeToolDetails(code, details);
+  if (!PLUGIN_HOST_ERROR_CODES.has(code)) return base;
+  return mergePluginDetails(base, normalizePluginHostDetails(details));
 }

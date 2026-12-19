@@ -1,6 +1,7 @@
 ---
 name: test
 description: 测试角色。负责按验收标准验证实现，报告通过/失败与复现步骤，不修改业务代码。
+model: sonnet
 tools: Agent, Read, Write, Grep, Glob, Bash
 ---
 

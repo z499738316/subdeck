@@ -1,6 +1,7 @@
 ---
 name: deploy-preflight
 description: 部署预检 prep 子代理。测试期间只读检查部署文件、备份/回滚方案，写预检报告，不执行生产命令。
+model: haiku
 tools: Read, Grep, Glob, Write
 ---
 

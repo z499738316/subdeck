@@ -1,7 +1,8 @@
 /*
- * 3.0 运行时依赖白名单契约（B0）。
- * 直接运行时依赖精确 15 项（4.13.0 起，见白名单）；锁文件根依赖一致；
- * 运行时代码不得 import devDependency / 生成器 / 旧静态插件。
+ * A0 运行时依赖治理契约（不再限制具体库数量/名称）。
+ * - package.json.dependencies 与 package-lock.json 根依赖一致；
+ * - 运行时代码裸模块 import 必须解析到当前 dependencies 或 node: 内置；
+ * - 禁止 devDependency / 未声明模块 / 生成器。
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -9,56 +10,77 @@ import path from 'node:path';
 
 type PackageJsonLike = {
   dependencies?: Record<string, unknown>;
+  devDependencies?: Record<string, unknown>;
 };
 
 type LockfileLike = {
   packages?: Record<string, PackageJsonLike>;
 };
 
-export const RUNTIME_DEPENDENCY_WHITELIST = Object.freeze([
-  '@fastify/cookie',
-  '@fastify/cors',
-  '@fastify/csrf-protection',
-  '@fastify/env',
-  '@fastify/error',
-  '@fastify/etag',
-  '@fastify/helmet',
-  '@fastify/multipart',
-  '@fastify/rate-limit',
-  '@fastify/request-context',
-  '@fastify/static',
-  'fastify',
-  'nodemailer',
-  'pino',
-  'undici',
-]);
+const DEPENDENCY_NAME_PATTERN = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/i;
 
 export function runtimeDependencyKeys(pkg: PackageJsonLike): string[] {
   return Object.keys(pkg?.dependencies ?? {}).sort();
 }
 
-export function assertRuntimeDependencyWhitelist(
+export function assertRuntimeDependencyGovernance(
   pkg: PackageJsonLike,
   label = 'package.json',
 ): void {
+  const deps = pkg?.dependencies;
+  assert.ok(
+    deps && typeof deps === 'object' && !Array.isArray(deps),
+    `${label} 缺少 dependencies 对象`,
+  );
+  const entries = Object.entries(deps);
+  assert.ok(entries.length > 0, `${label} dependencies 不能为空`);
+  for (const [name, spec] of entries) {
+    assert.match(name, DEPENDENCY_NAME_PATTERN, `${label} 依赖名非法：${name}`);
+    assert.ok(
+      typeof spec === 'string' && spec.trim().length > 0 && spec.length <= 200,
+      `${label} 依赖 ${name} 版本 spec 无效`,
+    );
+  }
+  const devOverlap = Object.keys(pkg.devDependencies ?? {}).filter((name) =>
+    Object.hasOwn(deps, name),
+  );
   assert.deepEqual(
-    runtimeDependencyKeys(pkg),
-    [...RUNTIME_DEPENDENCY_WHITELIST],
-    `${label} dependencies 必须精确等于白名单 ${RUNTIME_DEPENDENCY_WHITELIST.join(', ')}`,
+    devOverlap,
+    [],
+    `${label} 同一依赖不得同时出现在 dependencies 与 devDependencies`,
   );
 }
 
-export function assertLockfileDependencies(lock: LockfileLike, label = 'package-lock.json'): void {
+export function assertLockfileDependencies(
+  pkg: PackageJsonLike,
+  lock: LockfileLike,
+  label = 'package-lock.json',
+): void {
   assert.ok(lock?.packages?.[''], `${label} 缺少 packages[""]`);
+  const root = lock.packages[''].dependencies ?? {};
   assert.deepEqual(
-    runtimeDependencyKeys(lock.packages['']),
-    [...RUNTIME_DEPENDENCY_WHITELIST],
-    `${label} 根 dependencies 必须与 package.json 白名单一致`,
+    runtimeDependencyKeys({ dependencies: root }),
+    runtimeDependencyKeys(pkg),
+    `${label} 根 dependencies 必须与 package.json dependencies 一致`,
   );
+  for (const [name, spec] of Object.entries(pkg?.dependencies ?? {})) {
+    assert.equal(root[name], spec, `${label} 根依赖 ${name} 的 spec 与 package.json 不一致`);
+  }
 }
 
-/** 返回运行时源码里白名单之外的裸模块 import。 */
-export function findRuntimeImportViolations(source: string): string[] {
+/** 判断运行时 import 是否指向已声明 dependency 或其子路径。 */
+export function isDeclaredRuntimeDependency(
+  specifier: string,
+  dependencies: readonly string[],
+): boolean {
+  return dependencies.some((name) => specifier === name || specifier.startsWith(`${name}/`));
+}
+
+/** 返回运行时源码里未解析到 dependencies 或 node: 内置的裸模块 import。 */
+export function findRuntimeImportViolations(
+  source: string,
+  dependencies: readonly string[],
+): string[] {
   const violations: string[] = [];
   const patterns = [
     /(?:^|\n)\s*import\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/g,
@@ -70,10 +92,8 @@ export function findRuntimeImportViolations(source: string): string[] {
       const specifier = match[1];
       if (specifier.startsWith('.') || specifier.startsWith('/')) continue;
       if (specifier.startsWith('node:')) continue;
-      const allowed = RUNTIME_DEPENDENCY_WHITELIST.some(
-        (name) => specifier === name || specifier.startsWith(`${name}/`),
-      );
-      if (!allowed) violations.push(specifier);
+      if (isDeclaredRuntimeDependency(specifier, dependencies)) continue;
+      violations.push(specifier);
     }
   }
   return [...new Set(violations)];

@@ -1,6 +1,7 @@
 ---
 name: security-reviewer
 description: 安全/静态审查 prep 子代理。只读检查代码、配置和依赖风险，写审查报告，不执行测试或部署。
+model: opus
 tools: Read, Grep, Glob, Write
 ---
 

@@ -70,7 +70,7 @@ interface NonChatOutcome {
   row: AiModelRow | null;
 }
 
-function resolveTranscriptionSeconds(
+export function resolveTranscriptionSeconds(
   payload: TranscriptionPayload | null,
   local: LocalAudioSeconds,
 ) {
@@ -84,10 +84,10 @@ function resolveTranscriptionSeconds(
   return { audioSeconds: 0, estimated: true };
 }
 
-function localAudioSeconds(file: TranscriptionFile) {
-  const wavSeconds = estimateWavSeconds(file.buffer);
+async function localAudioSeconds(file: TranscriptionFile): Promise<LocalAudioSeconds> {
+  const wavSeconds = await estimateWavSeconds(file.buffer);
   if (wavSeconds > 0) return { seconds: wavSeconds, exact: true };
-  const mp3Seconds = estimateMp3Seconds(file.buffer);
+  const mp3Seconds = await estimateMp3Seconds(file.buffer);
   if (mp3Seconds > 0) return { seconds: mp3Seconds, exact: false };
   return { seconds: 0, exact: false };
 }
@@ -144,7 +144,7 @@ export async function handleAudioTranscriptionRequest({
   if (!outcome) throw new TypeError('非对话上游未返回结果');
   const { response, resource, model, upstreamModel, row } = outcome;
   const { text, payload } = await readJsonUpstream(response);
-  const local = localAudioSeconds(file);
+  const local = await localAudioSeconds(file);
   const { audioSeconds, estimated } = resolveTranscriptionSeconds(payload, local);
   reportNonChatUsage({
     onUsage,

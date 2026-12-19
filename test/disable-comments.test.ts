@@ -266,7 +266,7 @@ function assertContractsScanned(scanned: Set<string>) {
     contractFiles.push(rel);
     assert.ok(scanned.has(rel), `${rel} 必须进入禁用注释扫描集合`);
   }
-  assert.equal(contractFiles.length, 50, 'contracts 必须恰为 50 个 .ts（批次 7b 收口）');
+  assert.equal(contractFiles.length, 55, 'contracts 必须恰为 55 个 .ts（含 L2 5 个）');
 }
 
 function assertFastifyTopScanned(scanned: Set<string>) {
@@ -298,7 +298,7 @@ function assertInfraCompositionEntryScanned(scanned: Set<string>) {
   const files = [];
   for (const [dir, expected] of [
     ['src/infra', 11],
-    ['src/composition', 8],
+    ['src/composition', 9],
     ['src/entry', 1],
   ] as Array<[string, number]>) {
     const tsNames = fs
@@ -317,7 +317,7 @@ function assertInfraCompositionEntryScanned(scanned: Set<string>) {
       `${dir} 不得残留 .js（批次 7f 后全 .ts）`,
     );
   }
-  assert.equal(files.length, 20, 'infra/composition/entry 必须恰为 20 个 .ts（11 + 8 + 1）');
+  assert.equal(files.length, 21, 'infra/composition/entry 必须恰为 21 个 .ts（11 + 9 + 1）');
 }
 
 function assertRoutesScanned(scanned: Set<string>) {
@@ -331,10 +331,10 @@ function assertRoutesScanned(scanned: Set<string>) {
     routeFiles.push(rel);
     assert.ok(scanned.has(rel), `${rel} 必须进入禁用注释扫描集合`);
   }
-  assert.equal(routeFiles.length, 42, 'routes 必须恰为 42 个 .ts（批次 7d 收口）');
+  assert.equal(routeFiles.length, 46, 'routes 必须恰为 46 个 .ts（含 L2 4 个）');
 }
 
-test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h：545 个 modules .ts 进入禁用注释扫描集合；既有 no-control-regex 带理由保留', () => {
+test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h：650 个 modules .ts 进入禁用注释扫描集合；既有 no-control-regex 带理由保留', () => {
   const scanned = new Set(
     listSourceFiles(repoRoot, ['src']).map((file) =>
       path.relative(repoRoot, file).split(path.sep).join('/'),
@@ -435,6 +435,7 @@ function assertModulesScanned(scanned: Set<string>) {
     'rule-formats',
     'proxy',
     'mcp-server',
+    'plugin-host',
     'plugins',
   ]) {
     for (const entry of fs.readdirSync(path.join(repoRoot, 'src/modules', dir), {
@@ -448,7 +449,7 @@ function assertModulesScanned(scanned: Set<string>) {
   }
   assert.equal(
     moduleFiles.length,
-    563,
-    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h 与 B/C/D 批新增的 546 个 modules .ts 必须全部被禁用注释扫描',
+    650,
+    '批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h 与 B/C/D/PLAT-HTTP 批新增的 modules .ts 必须全部被禁用注释扫描',
   );
 }

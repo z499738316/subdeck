@@ -4,7 +4,7 @@
 
 ## 技术栈与代码地图
 
-- Node.js 26（`package.json engines`），ESM，运行时依赖白名单 `fastify`、`@fastify/cookie`、`@fastify/cors`、`@fastify/csrf-protection`、`@fastify/env`、`@fastify/error`、`@fastify/etag`、`@fastify/helmet`、`@fastify/multipart`、`@fastify/rate-limit`、`@fastify/request-context`、`@fastify/static`、`pino`；`node:sqlite`。
+- Node.js 26（`package.json engines`），ESM，运行时依赖以 `package.json` 的 `dependencies` 为准并受依赖治理门禁约束（锁文件一致、运行时 import 仅能解析到已声明依赖或 `node:` 内置、许可证/通知/SBOM/`npm audit`/公开树与生产镜像检查）；`node:sqlite`。
 - `server.js` 只做进程入口；`src/entry/fastify-entry.js` 编排；`src/composition/fastify-app.js` 装配；`src/http/fastify/` 路由/中间件/静态/公开响应；`src/platform/` DB/迁移；`src/infra/` 配置/日志/socket；`src/modules/` 领域模块。
 - AI 网关在 `src/modules/ai-gateway/` 与 `src/modules/b5a/`，AI 工具在 `src/modules/ai-tools/` 与 `src/modules/b5b/`，MCP 在 `src/modules/mcp/` 与 `src/modules/b5b/mcp/`；无 `src/*.js` 根门面。
 - 前端 `web/src/`：`app/` 壳与路由、`pages/` 页面、`components/` 组件、`lib/api.ts` 请求、`styles/tokens.css` 与 `scene.css`。
@@ -16,7 +16,7 @@
 - schema 变更幂等：`CREATE TABLE IF NOT EXISTS`、先查 `PRAGMA table_info`；破坏性迁移备份/可回滚并说明。
 - 公开链接不承诺稳定，但必须在 `03-dev.md` 列「旧 → 新」；不写旧版兼容分支/双读双写。
 - 后端 2 空格、单引号、分号；前端 TypeScript strict、函数组件 + hooks；请求走 `web/src/lib/api.ts`，表单 RHF + Zod，错误用 `HttpError`。
-- 最小改动；不引入依赖、不改共享网络/生产配置；新增行为补主路径/边界/错误测试；完成跑 `npm test`（全量）与 `npm run gate:dev`。
+- 最小改动；不擅自新增运行时依赖（按依赖治理门禁处理）、不改共享网络/生产配置；新增行为补主路径/边界/错误测试；完成跑 `npm test`（全量）与 `npm run gate:dev`。
 - 不自行 `git commit/push`、不部署。真实 key 从 600 凭据文件读，不打印/入库；优先只读、幂等、最小次数。
 
 ## 并行

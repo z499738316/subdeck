@@ -9,13 +9,17 @@
  */
 import { HttpError } from '../../infra/errors.js';
 import { applyRequestIdHeader } from './request-id.js';
-import { applySecurityHeaders } from './security.js';
+import { applyPluginApiCors, applySecurityHeaders } from './security.js';
 import { normalizeDetails } from './error-details.js';
 import { sanitizeText } from './text.js';
 import { decodePathname, isApiPath, isExternalPath, matchApiRoute } from './route-path.js';
 import { externalFrameworkKind, sendExternalFrameworkError } from './external-framework.js';
 import type { StatusPageLimitPort } from './external-framework.js';
 import { logInternalError } from './routes/b4-external-helpers.js';
+import {
+  handlePluginHttpFallback,
+  type PluginHttpFallbackService,
+} from './routes/plugin-host-surface-routes.js';
 export { logInternalError };
 
 export { sanitizeText };
@@ -69,6 +73,15 @@ export const ERROR_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
   timeout: '上游服务超时',
   vm_unavailable: '长期历史暂不可用',
   two_factor_unavailable: '两步验证暂不可用，请恢复 secret.key',
+  not_ready: '插件尚未就绪',
+  download_failed: '下载失败',
+  start_timeout: '启动超时',
+  health_failed: '健康检查失败',
+  crash: '进程异常退出',
+  memory_limit: '内存超限',
+  data_migration_failed: '数据迁移失败',
+  snapshot_failed: '数据快照失败',
+  internal: '服务暂时不可用',
 });
 export const DEFAULT_CODE_BY_STATUS: Readonly<Record<number, string>> = Object.freeze({
   400: 'invalid_query',
@@ -97,6 +110,15 @@ const SAFE_5XX_CODES = new Set([
   'timeout',
   'vm_unavailable',
   'two_factor_unavailable',
+  'not_ready',
+  'download_failed',
+  'start_timeout',
+  'health_failed',
+  'crash',
+  'memory_limit',
+  'data_migration_failed',
+  'snapshot_failed',
+  'internal',
 ]);
 // 允许 503 unavailable 使用少量预定义固定文案（非用户输入、无敏感信息），
 // 其余 5xx 仍强制按 code 固定文案。
@@ -213,6 +235,7 @@ interface ErrorHandlingOptions {
   internalErrorSink?: unknown;
   routeManifest?: RouteManifestEntry[] | null;
   mcpFallback?: ((request: ErrorRequest, reply: ErrorReply) => Promise<unknown>) | null;
+  pluginHost?: PluginHttpFallbackService | null;
 }
 
 /** Fastify 实例 seam：只使用错误处理器与 404 处理器注册。 */
@@ -249,7 +272,9 @@ function normalizeCode(code: unknown, status: number) {
 
 function sanitizePath(value: unknown) {
   const text = sanitizeText(value, 128);
-  return /^(?:body|query|params)(?:\.|$)/.test(text) ? text : 'body';
+  if (/^(?:body|query|params)(?:\.|$)/.test(text)) return text;
+  if (/^manifest(?:\.[A-Za-z0-9_-]+)*$/.test(text)) return text;
+  return 'body';
 }
 
 function sanitizeFieldErrors(list: unknown): FieldError[] {
@@ -428,6 +453,8 @@ export function sendApiError(
   if (details) body.error.details = details;
   applyRequestIdHeader(reply, request);
   applySecurityHeaders(reply, request?.raw);
+  const rawUrl = String(request?.raw?.url || '').split('?')[0];
+  if (rawUrl.startsWith('/plugin-api/')) applyPluginApiCors(reply, request?.raw);
   reply.code(status).header('Cache-Control', 'no-store').type('application/json; charset=utf-8');
   if (options.allow) reply.header('Allow', options.allow);
   if (status === 429) reply.header('Retry-After', String(normalizeRetryAfter(options.retryAfter)));
@@ -438,19 +465,22 @@ function sendTextNotFound(reply: ErrorReply) {
   return reply
     .code(404)
     .header('Cache-Control', 'no-store')
+    .header('X-Frame-Options', 'DENY')
+    .header('X-Content-Type-Options', 'nosniff')
     .type('text/plain; charset=utf-8')
     .send('Not Found');
 }
 
 /** Fastify frameworkErrors 回调：不执行 onRequest/onSend，必须手动补齐安全出口。 */
-export function createFrameworkErrors({
-  internalErrorSink,
-  getStatusPageLimit,
-}: {
+interface FrameworkErrorOptions {
   internalErrorSink?: unknown;
   getStatusPageLimit?: () => StatusPageLimitPort | null;
-} = {}) {
+  getPluginHost?: () => PluginHttpFallbackService | null | undefined;
+}
+export function createFrameworkErrors(options: FrameworkErrorOptions = {}) {
+  const { internalErrorSink, getStatusPageLimit, getPluginHost } = options;
   return function frameworkErrors(error: ErrorLike, request: ErrorRequest, reply: ErrorReply) {
+    if (handlePluginHttpFallback(request, reply, true, getPluginHost?.())) return;
     const externalKind = externalFrameworkKind(request?.raw?.url);
     if (externalKind) {
       try {
@@ -491,11 +521,13 @@ export function createFrameworkErrors({
   };
 }
 
-function handleApiNotFound(
-  request: ErrorRequest,
-  reply: ErrorReply,
-  { routeManifest }: { routeManifest: RouteManifestEntry[] | null | undefined },
-) {
+interface NotFoundOptions {
+  routeManifest: RouteManifestEntry[] | null | undefined;
+  pluginHost?: PluginHttpFallbackService | null;
+}
+function handleApiNotFound(request: ErrorRequest, reply: ErrorReply, options: NotFoundOptions) {
+  const { routeManifest, pluginHost } = options;
+  if (handlePluginHttpFallback(request, reply, false, pluginHost)) return;
   const pathname = decodePathname(request.raw?.url);
   // B6a：/health 所有非 GET/HEAD（含 TRACE/PROPFIND 等未注册方法）兜底 405 + Allow。
   if (pathname === '/health') {
@@ -524,10 +556,8 @@ function handleApiNotFound(
   return sendApiError(reply, request, { status: 404, code: 'not_found' });
 }
 
-export function registerErrorHandling(
-  app: ErrorApp,
-  { internalErrorSink, routeManifest, mcpFallback = null }: ErrorHandlingOptions = {},
-) {
+export function registerErrorHandling(app: ErrorApp, options: ErrorHandlingOptions = {}) {
+  const { internalErrorSink, routeManifest, mcpFallback = null, pluginHost = null } = options;
   app.setErrorHandler((error, request, reply) => {
     if (reply.sent) return;
     // 外部冻结面不被 3.0 错误体改写；路由应自行输出协议原生错误，这里只做兜底。
@@ -565,6 +595,6 @@ export function registerErrorHandling(
       await mcpFallback(request, reply);
       return;
     }
-    return handleApiNotFound(request, reply, { routeManifest });
+    return handleApiNotFound(request, reply, { routeManifest, pluginHost });
   });
 }

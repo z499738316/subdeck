@@ -1,0 +1,233 @@
+/*
+ * L2 插件宿主管理 API 契约路由（/api/v1/extensions/plugins*，16 路径 / 19 操作）。
+ * 纯常量：不 import Fastify/db/service/环境。
+ */
+import { PLUGIN_HOST_SCHEMAS } from './plugin-host-schemas.js';
+
+const BASE = '/api/v1/extensions/plugins';
+const HEAVY_ERRORS = [400, 401, 403, 405, 409, 413, 415, 422, 429, 500, 502, 504];
+const WRITE_ERRORS = [400, 401, 403, 404, 405, 409, 413, 415, 422, 429, 500];
+const READ_ERRORS = [401, 403, 404, 405, 422, 500];
+
+const ID_PARAMS = 'PluginHostIdParams';
+const EMPTY_QUERY = 'EmptyQuery';
+const EMPTY_BODY = 'EmptyBody';
+
+const PARAMS_QUERY = { params: 'PluginHostIdParams', query: EMPTY_QUERY };
+
+export const ROUTES = Object.freeze([
+  {
+    method: 'GET',
+    path: BASE,
+    operationId: 'pluginHostList',
+    summary: '插件列表与统计（仅管理员 Cookie 会话）',
+    query: 'EmptyQuery',
+    success: { status: 200, schema: 'PluginHostListResponse' },
+    errors: [401, 403, 405, 422, 500],
+  },
+  {
+    method: 'POST',
+    path: BASE,
+    operationId: 'pluginHostInstall',
+    summary: '安装插件（Git JSON 或 multipart 上传，需风险确认）',
+    query: 'EmptyQuery',
+    body: 'PluginHostInstallRequest',
+    success: { status: 201, schema: 'PluginHostDetailResponse' },
+    errors: HEAVY_ERRORS,
+  },
+  {
+    method: 'POST',
+    path: `${BASE}/preview`,
+    operationId: 'pluginHostPreview',
+    summary: '预览插件（Git JSON 或 multipart 上传，无副作用）',
+    query: 'EmptyQuery',
+    body: 'PluginHostPreviewRequest',
+    success: { status: 200, schema: 'PluginHostPreviewResponse' },
+    errors: HEAVY_ERRORS,
+  },
+  {
+    method: 'POST',
+    path: `${BASE}/check-updates`,
+    operationId: 'pluginHostCheckUpdates',
+    summary: '检查 Git 来源插件更新（可选 autoApply）',
+    query: 'EmptyQuery',
+    body: 'PluginHostCheckUpdatesRequest',
+    success: { status: 200, schema: 'PluginHostCheckUpdatesResponse' },
+    errors: [...HEAVY_ERRORS, 503],
+  },
+  {
+    method: 'GET',
+    path: `${BASE}/:id`,
+    operationId: 'pluginHostGet',
+    summary: '插件详情（不含密钥值）',
+    params: 'PluginHostIdParams',
+    query: 'EmptyQuery',
+    success: { status: 200, schema: 'PluginHostDetailResponse' },
+    errors: READ_ERRORS,
+  },
+  {
+    method: 'DELETE',
+    path: `${BASE}/:id`,
+    operationId: 'pluginHostUninstall',
+    summary: '卸载插件（需输入插件名称确认；默认保留数据）',
+    params: 'PluginHostIdParams',
+    query: 'EmptyQuery',
+    body: 'PluginHostUninstallRequest',
+    success: { status: 204, schema: null },
+    errors: WRITE_ERRORS,
+  },
+  {
+    method: 'POST',
+    path: `${BASE}/:id/actions/start`,
+    operationId: 'pluginHostStart',
+    summary: '启动插件',
+    params: 'PluginHostIdParams',
+    query: 'EmptyQuery',
+    body: EMPTY_BODY,
+    success: { status: 200, schema: 'PluginHostDetailResponse' },
+    errors: WRITE_ERRORS,
+  },
+  {
+    method: 'POST',
+    path: `${BASE}/:id/actions/stop`,
+    operationId: 'pluginHostStop',
+    summary: '停止插件（保留配置与数据）',
+    params: 'PluginHostIdParams',
+    query: 'EmptyQuery',
+    body: EMPTY_BODY,
+    success: { status: 200, schema: 'PluginHostDetailResponse' },
+    errors: WRITE_ERRORS,
+  },
+  {
+    method: 'POST',
+    path: `${BASE}/:id/actions/restart`,
+    operationId: 'pluginHostRestart',
+    summary: '重启插件',
+    params: 'PluginHostIdParams',
+    query: 'EmptyQuery',
+    body: EMPTY_BODY,
+    success: { status: 200, schema: 'PluginHostDetailResponse' },
+    errors: WRITE_ERRORS,
+  },
+  {
+    method: 'POST',
+    path: `${BASE}/:id/actions/enable`,
+    operationId: 'pluginHostEnable',
+    summary: '启用插件（不自动启动）',
+    params: 'PluginHostIdParams',
+    query: 'EmptyQuery',
+    body: EMPTY_BODY,
+    success: { status: 200, schema: 'PluginHostDetailResponse' },
+    errors: WRITE_ERRORS,
+  },
+  {
+    method: 'POST',
+    path: `${BASE}/:id/actions/disable`,
+    operationId: 'pluginHostDisable',
+    summary: '禁用插件（先优雅停止；保留配置与数据）',
+    params: 'PluginHostIdParams',
+    query: 'EmptyQuery',
+    body: EMPTY_BODY,
+    success: { status: 200, schema: 'PluginHostDetailResponse' },
+    errors: WRITE_ERRORS,
+  },
+  {
+    method: 'GET',
+    path: `${BASE}/:id/config`,
+    operationId: 'pluginHostConfigGet',
+    summary: '读取配置（密码只返回是否已设置）',
+    params: 'PluginHostIdParams',
+    query: 'EmptyQuery',
+    success: { status: 200, schema: 'PluginHostConfigResponse' },
+    errors: READ_ERRORS,
+  },
+  {
+    method: 'PUT',
+    path: `${BASE}/:id/config`,
+    operationId: 'pluginHostConfigUpdate',
+    summary: '保存配置（密码省略保留、null 清除；可选重启）',
+    params: 'PluginHostIdParams',
+    query: 'EmptyQuery',
+    body: 'PluginHostConfigRequest',
+    success: { status: 200, schema: 'PluginHostConfigResponse' },
+    errors: WRITE_ERRORS,
+  },
+  {
+    method: 'POST',
+    path: `${BASE}/:id/upgrade`,
+    operationId: 'pluginHostUpgrade',
+    summary: '升级插件（Git JSON 或 multipart 上传；失败自动回滚）',
+    params: 'PluginHostIdParams',
+    query: 'EmptyQuery',
+    body: 'PluginHostUpgradeRequest',
+    success: { status: 200, schema: 'PluginHostDetailResponse' },
+    errors: HEAVY_ERRORS,
+  },
+  {
+    method: 'POST',
+    path: `${BASE}/:id/rollback`,
+    operationId: 'pluginHostRollback',
+    summary: '回滚到上一版本（数据版本降低需确认）',
+    params: 'PluginHostIdParams',
+    query: 'EmptyQuery',
+    body: 'PluginHostRollbackRequest',
+    success: { status: 200, schema: 'PluginHostDetailResponse' },
+    errors: WRITE_ERRORS,
+  },
+  {
+    method: 'PUT',
+    path: `${BASE}/:id/settings`,
+    operationId: 'pluginHostSettingsUpdate',
+    summary: '更新自动更新/自动重启开关',
+    params: 'PluginHostIdParams',
+    query: 'EmptyQuery',
+    body: 'PluginHostSettingsRequest',
+    success: { status: 200, schema: 'PluginHostDetailResponse' },
+    errors: WRITE_ERRORS,
+  },
+  {
+    method: 'GET',
+    path: `${BASE}/:id/logs`,
+    operationId: 'pluginHostLogs',
+    summary: '查询插件日志（脱敏；默认 200 上限 1000）',
+    params: 'PluginHostIdParams',
+    query: 'PluginHostLogsQuery',
+    success: { status: 200, schema: 'PluginHostLogsResponse' },
+    errors: READ_ERRORS,
+  },
+  {
+    method: 'GET',
+    path: `${BASE}/:id/logs/download`,
+    operationId: 'pluginHostLogsDownload',
+    summary: '下载当前日志（附件，已脱敏，≤5 MiB）',
+    params: 'PluginHostIdParams',
+    query: 'EmptyQuery',
+    success: { status: 200, contentType: 'text/plain; charset=utf-8' },
+    errors: READ_ERRORS,
+  },
+  {
+    method: 'GET',
+    path: `${BASE}/:id/ui-token`,
+    operationId: 'pluginHostUiToken',
+    summary: '签发插件页面短期 token（TTL 300 秒）',
+    params: 'PluginHostIdParams',
+    query: 'EmptyQuery',
+    success: { status: 200, schema: 'PluginHostTokenResponse' },
+    errors: READ_ERRORS,
+  },
+]);
+
+export const SCHEMAS = Object.freeze({
+  ...PLUGIN_HOST_SCHEMAS,
+  PluginHostUninstallRequest: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['confirmName'],
+    properties: {
+      confirmName: { type: 'string', maxLength: 60 },
+      deleteData: { type: 'boolean' },
+    },
+  },
+});
+
+export { ID_PARAMS, PARAMS_QUERY };

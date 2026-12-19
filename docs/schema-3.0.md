@@ -8,7 +8,7 @@ supersedes: []
 
 # Subdeck 3.0 数据库 schema
 
-> 本文件是 3.0 baseline 的唯一 schema 事实源。基线 SQL 在 `src/platform/migrations/sql/001_baseline_3_0.sql`，后续迁移 `002`–`010` 在该目录登记（清单见 §10）；runner 另建 `schema_migrations(version,name,checksum,applied_at)`。2.10.2 → 3.0 的逐表/逐列映射见内部审计报告（不随公开仓库发布），升级步骤见 `docs/migrations/3.0-upgrade.md`。
+> 本文件是 3.0 baseline 的唯一 schema 事实源。基线 SQL 在 `src/platform/migrations/sql/001_baseline_3_0.sql`，后续迁移 `002`–`011` 在该目录登记（清单见 §10）；runner 另建 `schema_migrations(version,name,checksum,applied_at)`。2.10.2 → 3.0 的逐表/逐列映射见内部审计报告（不随公开仓库发布），升级步骤见 `docs/migrations/3.0-upgrade.md`。
 
 ## 1. 约定
 
@@ -31,7 +31,7 @@ supersedes: []
 | `ai_upstream_keys` | asset | copy | AI 上游密钥池（密文） |
 | `ai_request_samples` | derived | — | AI 请求采样脱敏摘要（4.11.0 新增，重置） |
 | `ai_usage_counters` | config | copy | AI 用量计数 |
-| `app_meta` | metadata | metadata | schema 来源/源 SHA256 等元数据 |
+| `app_meta` | metadata | metadata | schema 来源/源 SHA256 等元数据；含订阅待清理键与插件宿主订阅本地元数据键（哈希键，不含名称明文/内容） |
 | `audit_logs` | history | copy | 审计历史（默认复制） |
 | `auth_sessions` | metadata | metadata | 管理员会话（token 哈希，持久化） |
 | `book_source_check_runs` | derived | reset | 书源体检批次（重置） |
@@ -39,6 +39,9 @@ supersedes: []
 | `holiday_cache` | derived | reset | 节假日缓存（重置） |
 | `holiday_fetch_state` | derived | reset | 节假日抓取状态（重置） |
 | `host_install_links` | derived | reset | 一次性安装短链（重置） |
+| `host_plugin_configs` | asset | — | L2 插件加密配置（整份配置 AES-256-GCM 密文，011 新增） |
+| `host_plugin_versions` | asset | — | L2 插件版本记录（011 新增） |
+| `host_plugins` | asset | — | L2 受控插件元数据与运行意图（011 新增） |
 | `host_samples` | derived | reset | 主机采样（重置） |
 | `hosts` | asset | copy | 主机资产（token 密文） |
 | `mcp_aggregation_servers` | asset | copy | MCP 聚合成员（密文配置） |
@@ -1417,9 +1420,83 @@ supersedes: []
 - `aggregates.cached_content`、`aggregates.cached_at`：旧展示缓存，改用派生缓存表/快照。
 - 旧 settings marker：`publish_conversion_v1`、`subscription_content_cache_clear_v1`、`ai_base_url_merge_v1`、`mcp_schema_version` 不迁移。
 
+### host_plugins
+
+> 领域：asset；011 新增。L2 受控插件元数据（当前版本 manifest JSON、来源摘要、启用/自动更新/自动重启、运行意图与最近错误）；当前版本由元数据唯一记录，无 `current` 符号链接；不存密码明文（配置在 `host_plugin_configs` 加密）。
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| id | TEXT | 是 | — | PK |
+| name | TEXT | 是 | — | — |
+| version | TEXT | 是 | — | — |
+| type | TEXT | 是 | — | — |
+| description | TEXT | 是 | '' | — |
+| enabled | INTEGER | 是 | 0 | — |
+| auto_update | INTEGER | 是 | 0 | — |
+| auto_restart | INTEGER | 是 | 0 | — |
+| config_reload | TEXT | 是 | 'restart' | — |
+| data_version | INTEGER | 是 | 1 | — |
+| manifest_json | TEXT | 是 | — | — |
+| source_kind | TEXT | 是 | — | — |
+| source_repo_url | TEXT | 否 | — | — |
+| source_path | TEXT | 否 | — | — |
+| source_ref | TEXT | 否 | — | — |
+| source_ref_kind | TEXT | 否 | — | — |
+| source_commit | TEXT | 否 | — | — |
+| archive_sha256 | TEXT | 否 | — | — |
+| lockfile_sha256 | TEXT | 否 | — | — |
+| previous_version | TEXT | 否 | — | — |
+| last_snapshot | TEXT | 否 | — | — |
+| installed_at | TEXT | 是 | — | — |
+| updated_at | TEXT | 是 | — | — |
+| health_at | TEXT | 否 | — | — |
+| last_error_category | TEXT | 否 | — | — |
+| last_error_at | TEXT | 否 | — | — |
+| last_error_message | TEXT | 否 | — | — |
+| last_status | TEXT | 是 | 'stopped' | — |
+| revision | INTEGER | 是 | 1 | — |
+
+索引：`idx_host_plugins_status` (last_status ASC)；PK 自动索引。
+外键：无
+
+### host_plugin_versions
+
+> 领域：asset；011 新增。每个成功安装版本一条记录，保留当前与上一成功版本用于回滚。
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| plugin_id | TEXT | 是 | — | PK；FK → host_plugins(id) ON DELETE CASCADE |
+| version | TEXT | 是 | — | PK |
+| manifest_json | TEXT | 是 | — | 版本 manifest JSON |
+| source_kind | TEXT | 是 | — | — |
+| source_repo_url | TEXT | 否 | — | — |
+| source_path | TEXT | 否 | — | — |
+| source_ref | TEXT | 否 | — | — |
+| source_ref_kind | TEXT | 否 | — | — |
+| source_commit | TEXT | 否 | — | — |
+| archive_sha256 | TEXT | 否 | — | — |
+| lockfile_sha256 | TEXT | 否 | — | — |
+| installed_at | TEXT | 是 | — | — |
+
+索引：`idx_host_plugin_versions_plugin` (plugin_id ASC, installed_at DESC)；复合 PK 自动索引。
+外键：`plugin_id` → `host_plugins`(id) ON DELETE CASCADE
+
+### host_plugin_configs
+
+> 领域：asset；011 新增。`config_cipher` 为整份配置（含密码字段）的 AES-256-GCM 密文（`secret.key` 配对校验覆盖），`updated_at` 记录保存时间；API 只回显非密码值与 `secrets[key].isSet`。
+
+| 列 | 类型 | 非空 | 默认 | 键/备注 |
+| --- | --- | --- | --- | --- |
+| plugin_id | TEXT | 是 | — | PK；FK → host_plugins(id) ON DELETE CASCADE |
+| config_cipher | TEXT | 是 | — | AES-256-GCM 整份配置密文 |
+| updated_at | TEXT | 是 | — | ISO 8601 UTC |
+
+索引：PK 自动索引。
+外键：`plugin_id` → `host_plugins`(id) ON DELETE CASCADE
+
 ## 9. 密文列与 secret.key
 
-密文列：`resource_versions.payload_encrypted`、`ai_upstream_keys.key_cipher`、`aggregate_access_keys.key_cipher`、`subscription_access_tokens.secret_encrypted`、`notification_channels.config_encrypted`、`mcp_servers.config_cipher`、`mcp_aggregation_servers.config_cipher`、`hosts.token_cipher`、`service_monitors.target_cipher`、`service_monitors.target_summary_cipher`。settings 密文键：`ai_api_key`、`monitor_status_page_token_cipher`、`auth_2fa_secret_cipher`、`auth_2fa_pending_cipher`、`backup_remote_username_cipher`、`backup_remote_password_cipher`。4.8.0 新增的两个备份凭据键只存密文，不嵌入 JSON 配置。
+密文列：`resource_versions.payload_encrypted`、`ai_upstream_keys.key_cipher`、`aggregate_access_keys.key_cipher`、`subscription_access_tokens.secret_encrypted`、`notification_channels.config_encrypted`、`mcp_servers.config_cipher`、`mcp_aggregation_servers.config_cipher`、`hosts.token_cipher`、`service_monitors.target_cipher`、`service_monitors.target_summary_cipher`、`host_plugin_configs.config_cipher`。settings 密文键：`ai_api_key`、`monitor_status_page_token_cipher`、`auth_2fa_secret_cipher`、`auth_2fa_pending_cipher`、`backup_remote_username_cipher`、`backup_remote_password_cipher`。4.8.0 新增的两个备份凭据键只存密文，不嵌入 JSON 配置。
 3.0 初始化与恢复前必须校验 `secret.key`：库中存在任一密文且有值而 key 缺失/长度非 32/样例解密失败时拒绝启动（`SECRET_KEY_MISSING`/`SECRET_KEY_INVALID`/`SECRET_KEY_MISMATCH`），只给表/列与固定恢复指引；空库/空密文不要求 key、也不生成 key。
 
 ## 10. 迁移与 runner 语义
@@ -1430,7 +1507,7 @@ supersedes: []
 - 写连接统一 `journal_mode=WAL` + `synchronous=FULL`（`DELETE` 回退见 `docs/usage.md`）；`busy_timeout=5000`、业务连接 `foreign_keys=ON`。
 - 初始化只在显式 `initDb()`/CLI 发生；import 平台模块无副作用。
 
-### 启动幂等清理清单（不新增 SQL 迁移，计数保持 001–010）
+### 启动幂等清理清单（不新增 SQL 迁移，计数保持 001–011）
 
 以下整理在服务启动时由 `createB3bServices` 的启动清理协调器执行，每步独立事务/吞错记录非敏感结构化日志，重复执行结果不再变化（幂等），且不修改 `schema_migrations`；缺 `secret.key`/写库失败等失败时不半写并保留可重试状态，不影响服务启动：
 
@@ -1440,7 +1517,7 @@ supersedes: []
 4. **公开 profile 幽灵订阅**：启动、订阅变更时及后台定期（初始 5 秒后，固定周期 10 分钟）在引擎可达时按引擎订阅列表对账，清理本地不存在的 state/token/隐藏链接/体检记录/profile 引用/内容缓存；引擎不可达不删除并退避；待清理元数据旧格式/损坏时清空并按本地残留重算；公开 GET 仍为本地只读、不查询引擎、不写库。
 5. **旧资源级 AI 字段与版本快照**：`resources.ai_budget`/`ai_capabilities` 清理为 `''`/`'[]'` 并停止读回；旧版本快照读取时剥离资源级 `capabilities`/`budget` 与废弃 TTS 键，启动清理旧版本加密 payload；`GET/PUT /api/v1/resources/:id/ai-budget` 接口移除（404）；模型行预算与聚合预算不变。
 
-### 迁移清单（001–010）
+### 迁移清单（001–011）
 
 | 版本 | 名称 | 内容摘要 |
 | --- | --- | --- |
@@ -1454,3 +1531,4 @@ supersedes: []
 | 008 | `remove_unused_columns` | 删除不再读写的死表 `tvbox_cache` 与死列（`notification_channels.allow_private`、`host_samples.sampled_at`、`service_monitors.last_attempts`/`last_redirects`、`host_install_links.created_ms`、`resources.ai_key_strategy`/`ai_allow_private`）；当前 schema 与文档均不再包含这些对象 |
 | 009 | `key_budgets_mcp_versions` | 新增密钥级限额列 `aggregate_access_keys.budget_json`、MCP 聚合修订列 `mcp_aggregations.revision` 与独立版本表 `mcp_aggregation_versions`（只增不删、不回填历史） |
 | 010 | `plugins`（`010_plugins.sql`） | 新增插件表 `plugins` 与规则聚合绑定表 `plugin_aggregate_bindings`（`aggregate_id` 唯一、FK `aggregates`/`plugins` 级联删除；只增不删；插件随 DB 备份/恢复，旧备份恢复后自动应用 010 为空插件） |
+| 011 | `plugin_host`（`011_plugin_host.sql`） | 新增 L2 插件宿主三张表 `host_plugins`、`host_plugin_versions`、`host_plugin_configs`（含 `config_cipher` 密文列；只增不删、不改 L1 表；旧备份恢复后自动应用 011 为空列表） |

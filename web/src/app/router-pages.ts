@@ -15,3 +15,6 @@ export const LogsPage = lazy(() => import('@/pages/logs/logs-page'));
 export const MonitorPage = lazy(() => import('@/pages/monitor/monitor-page'));
 export const AiAssistantPage = lazy(() => import('@/pages/ai/ai-assistant-page'));
 export const SettingsPage = lazy(() => import('@/pages/settings/settings-page'));
+
+export const PluginsPage = lazy(() => import('@/pages/plugins/plugins-page'));
+export const PluginPage = lazy(() => import('@/pages/plugins/plugin-page'));

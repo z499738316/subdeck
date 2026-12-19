@@ -239,7 +239,12 @@ function renderType(schema: ContractSchema | undefined): string {
     return parts[parts.length - 1];
   }
   if (Object.hasOwn(schema, 'const')) return renderLiteral(schema.const);
-  if (Array.isArray(schema.enum)) return schema.enum.map(renderLiteral).join(' | ');
+  if (Array.isArray(schema.enum)) {
+    const literal = schema.enum.map(renderLiteral).join(' | ');
+    return Array.isArray(schema.type) && schema.type.includes('null')
+      ? `${literal} | null`
+      : literal;
+  }
   if (Array.isArray(schema.type)) {
     return schema.type.map((type) => renderSingleType(schema, type)).join(' | ');
   }
@@ -254,6 +259,13 @@ function renderObjectType(schema: ContractSchema): string {
   });
   if (properties.length) return `{ ${properties.join(' ')} }`;
   if (schema.additionalProperties === true) return 'Record<string, unknown>';
+  if (
+    schema.additionalProperties &&
+    typeof schema.additionalProperties === 'object' &&
+    !Array.isArray(schema.additionalProperties)
+  ) {
+    return `Record<string, ${renderType(schema.additionalProperties)}>`;
+  }
   return 'Record<string, never>';
 }
 

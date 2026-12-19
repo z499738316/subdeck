@@ -315,6 +315,15 @@ const PAGE_DEFS = [
       await expect(page.getByTestId(`mcp-server-card-${fixtures.mcp.serverId}`)).toBeVisible();
     },
   },
+  {
+    name: '插件管理 #/plugins',
+    hash: '#/plugins',
+    auth: true,
+    ready: async (page: Page) => {
+      await expect(page.getByTestId('page-plugins')).toBeVisible();
+      await expect(page.getByTestId('plugins-add')).toBeVisible();
+    },
+  },
 ];
 
 for (const def of PAGE_DEFS) {
@@ -418,6 +427,20 @@ test('弹窗：设置通知渠道编辑', async ({ browser }) => {
         await scanPage(page, `dialog-channel ${combo.viewport.key} ${combo.theme}`, fixtures);
       },
     );
+  }
+});
+
+test('弹窗：添加插件', async ({ browser }) => {
+  test.setTimeout(150_000);
+  for (const combo of DIALOG_COMBOS) {
+    await withPage(browser, combo.viewport, combo.theme, '#/plugins', async (page) => {
+      await expect(page.getByTestId('page-plugins')).toBeVisible();
+      await page.getByTestId('plugins-add').click();
+      const dialog = page.getByTestId('dialog-plugin-add');
+      await expect(dialog).toBeVisible();
+      await expect(dialog.getByTestId('plugin-preview')).toBeVisible();
+      await scanPage(page, `dialog-plugin-add ${combo.viewport.key} ${combo.theme}`, fixtures);
+    });
   }
 });
 

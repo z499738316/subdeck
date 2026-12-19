@@ -6,14 +6,19 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { webClosure } from '../scripts/check-licenses.ts';
+import {
+  assertLockfileDependencies,
+  assertRuntimeDependencyGovernance,
+} from './helpers/runtime-deps.ts';
 
 /*
- * B8-AC-01/07：许可证/第三方通知覆盖与依赖白名单。
+ * B8-AC-01/07：许可证/第三方通知覆盖与依赖治理。
  * 只读静态断言 + 运行 licenses:check；不联网、不改仓库。
  */
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = (file: string) => fs.readFileSync(path.join(root, file), 'utf8');
 const pkg = JSON.parse(read('package.json'));
+const lock = JSON.parse(read('package-lock.json'));
 const notices = read('THIRD_PARTY_NOTICES.md');
 
 function makeLicenseRoot() {
@@ -34,24 +39,9 @@ function runLicenseCheck(licenseRoot: string) {
   });
 }
 
-test('运行时依赖符合白名单', () => {
-  assert.deepEqual(Object.keys(pkg.dependencies).sort(), [
-    '@fastify/cookie',
-    '@fastify/cors',
-    '@fastify/csrf-protection',
-    '@fastify/env',
-    '@fastify/error',
-    '@fastify/etag',
-    '@fastify/helmet',
-    '@fastify/multipart',
-    '@fastify/rate-limit',
-    '@fastify/request-context',
-    '@fastify/static',
-    'fastify',
-    'nodemailer',
-    'pino',
-    'undici',
-  ]);
+test('运行时依赖符合依赖治理约束', () => {
+  assertRuntimeDependencyGovernance(pkg, 'package.json');
+  assertLockfileDependencies(pkg, lock, 'package-lock.json');
   assert.equal(pkg.license, 'AGPL-3.0-only');
   assert.equal(pkg.private, true);
 });

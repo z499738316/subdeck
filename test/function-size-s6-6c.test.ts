@@ -127,7 +127,7 @@ const SCANNED_MODULE_DIRS: Array<[string, number]> = [
   ['profile', 14],
   ['holidays', 14],
   ['b4', 21],
-  ['b3b', 132],
+  ['b3b', 135],
   ['b3c', 53],
   ['b5a', 10],
   ['b5b/mcp', 52],
@@ -135,7 +135,7 @@ const SCANNED_MODULE_DIRS: Array<[string, number]> = [
   ['ai-gateway', 65],
   ['ai-assistant', 8],
   ['ai-tools', 42],
-  ['backup', 18],
+  ['backup', 19],
   ['tvbox', 17],
   ['vm-metrics', 9],
   ['monitor-services', 9],
@@ -146,12 +146,13 @@ const SCANNED_MODULE_DIRS: Array<[string, number]> = [
   ['proxy', 1],
   ['mcp-server', 1],
   ['plugins', 17],
+  ['plugin-host', 83],
 ];
 
 function assertScannedCollections(scanned: Set<string>) {
-  // src/shared 顶层 34 + protocol 18 + holidays 4 + pricing 9 + ai 顶层 9（批次 2/3a/3b/3c + D 批共享脱敏拆分）。
+  // src/shared 顶层 35 + protocol 18 + holidays 4 + pricing 9 + ai 顶层 9（批次 2/3a/3b/3c + D 批共享脱敏拆分）。
   // 负向探针（__probe_*）也进入 scanned 并参与 fn>60 判定，但不计入存量覆盖断言。
-  assertScannedRange(scanned, path.join(ROOT, 'src/shared'), 34, 'src/shared 顶层');
+  assertScannedRange(scanned, path.join(ROOT, 'src/shared'), 35, 'src/shared 顶层');
   assertScannedRange(
     scanned,
     path.join(ROOT, 'src/shared/ai/protocol'),
@@ -180,14 +181,14 @@ function assertScannedCollections(scanned: Set<string>) {
   assertScannedRange(
     scanned,
     path.join(ROOT, 'src/http/fastify/contracts'),
-    50,
+    55,
     'src/http/fastify/contracts',
   );
   // 批次 7c/7d：routes 42 个 .ts 必须进入 src 长函数扫描集合（函数 ≤60）。
   assertScannedRange(
     scanned,
     path.join(ROOT, 'src/http/fastify/routes'),
-    42,
+    46,
     'src/http/fastify/routes',
   );
   // 批次 7e：fastify 顶层 22 个 .ts 必须进入 src 长函数扫描集合（函数 ≤60）。
@@ -197,7 +198,7 @@ function assertScannedCollections(scanned: Set<string>) {
 
 function assertInfraCompositionEntryScanned(scanned: Set<string>) {
   assertScannedRange(scanned, path.join(ROOT, 'src/infra'), 11, 'src/infra');
-  assertScannedRange(scanned, path.join(ROOT, 'src/composition'), 8, 'src/composition');
+  assertScannedRange(scanned, path.join(ROOT, 'src/composition'), 9, 'src/composition');
   assertScannedRange(scanned, path.join(ROOT, 'src/entry'), 1, 'src/entry');
 }
 

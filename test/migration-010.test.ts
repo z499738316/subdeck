@@ -138,14 +138,14 @@ test('迁移 010 应用与幂等：旧库只应用 010、新表为空、约束/�
   try {
     assert.deepEqual(
       upgraded.applied.map((item) => item.version),
-      ['010'],
+      ['010', '011'],
     );
     assert.deepEqual(
       upgraded.skipped.map((item) => item.version),
       ['001', '002', '003', '004', '005', '006', '007', '008', '009'],
     );
     const tables = tablesOf(upgraded.db);
-    assert.equal(tables.length, 58);
+    assert.equal(tables.length, 61);
     assert.equal(tables.includes('plugins'), true);
     assert.equal(tables.includes('plugin_aggregate_bindings'), true);
     for (const table of ['plugins', 'plugin_aggregate_bindings']) {
@@ -165,7 +165,7 @@ test('迁移 010 应用与幂等：旧库只应用 010、新表为空、约束/�
   const again = initDb({ dataDir });
   try {
     assert.deepEqual(again.applied, []);
-    assert.equal(again.skipped.length, 10);
+    assert.equal(again.skipped.length, 11);
   } finally {
     again.db.close();
   }
@@ -177,7 +177,7 @@ test('schema 文档登记 010 与插件表', () => {
     '### plugins',
     '### plugin_aggregate_bindings',
     '010_plugins.sql',
-    '001–010',
+    '001–011',
   ]) {
     assert.ok(doc.includes(term), term);
   }
@@ -217,7 +217,7 @@ test('旧迁移集（001–009）面对 010 库 fail-fast 不改库；010 checks
   );
   assert.equal(sha256File(dbPath), before);
   const migrations = readMigrations(SQL_DIR);
-  assert.equal(migrations.length, 10);
+  assert.equal(migrations.length, 11);
   assert.equal(migrations[9].version, '010');
   assert.equal(migrations[9].name, 'plugins');
   const cliDir = tempDir('m010-cli');
@@ -226,7 +226,7 @@ test('旧迁移集（001–009）面对 010 库 fail-fast 不改库；010 checks
     databasePath: path.join(cliDir, 'subdeck.db'),
     migrationsDir: SQL_DIR,
   });
-  assert.equal(applied.applied.length, 10);
+  assert.equal(applied.applied.length, 11);
 });
 
 test('约束/级联：聚合唯一绑定、插件与聚合删除级联、删除聚合插件保持状态；存储不新增 DATA_DIR 文件', async (t) => {
@@ -345,7 +345,7 @@ test('备份/恢复新库往返：插件/绑定/状态保留、归档 4 项、�
     row_counts: Record<string, number>;
     integrity: { integrity: string };
   };
-  assert.equal(manifest.table_count, 58);
+  assert.equal(manifest.table_count, 61);
   assert.equal(manifest.row_counts.plugins, 2);
   assert.equal(manifest.row_counts.plugin_aggregate_bindings, 2);
   assert.equal(manifest.integrity.integrity, 'ok');
@@ -355,7 +355,7 @@ test('备份/恢复新库往返：插件/绑定/状态保留、归档 4 项、�
   const restored = initDb({ dataDir: target });
   try {
     assert.deepEqual(restored.applied, []);
-    assert.equal(restored.skipped.length, 10);
+    assert.equal(restored.skipped.length, 11);
     assertRestoredState(restored.db as never);
     const app = await buildRestoredApp(restored.db as never, target);
     try {
@@ -377,9 +377,12 @@ test('恢复旧备份（001–009，无插件表）：initDb 自动补 010 得�
   const agg = await ctx.createAggregate({ ruleType: 'proxy' });
   const base = await ctx.publicGet(`/rules/proxy/${agg.slug}`);
   await ctx.app.close?.();
+  ctx.db.prepare('DROP TABLE host_plugin_configs').run();
+  ctx.db.prepare('DROP TABLE host_plugin_versions').run();
+  ctx.db.prepare('DROP TABLE host_plugins').run();
   ctx.db.prepare('DROP TABLE plugin_aggregate_bindings').run();
   ctx.db.prepare('DROP TABLE plugins').run();
-  ctx.db.prepare("DELETE FROM schema_migrations WHERE version = '010'").run();
+  ctx.db.prepare("DELETE FROM schema_migrations WHERE version IN ('010', '011')").run();
   const backupRoot = tempDir('oldbackup');
   t.after(() => fs.rmSync(backupRoot, { recursive: true, force: true }));
   const backupDir = path.join(backupRoot, 'bundle');
@@ -395,7 +398,7 @@ test('恢复旧备份（001–009，无插件表）：initDb 自动补 010 得�
   try {
     assert.deepEqual(
       restored.applied.map((item) => item.version),
-      ['010'],
+      ['010', '011'],
     );
     assert.equal(restored.skipped.length, 9);
     for (const table of ['plugins', 'plugin_aggregate_bindings']) {

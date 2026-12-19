@@ -1,6 +1,6 @@
 /**
  * 插件文档契约：docs/plugins.md frontmatter/索引、L1 契约摘要、官方示例条件、
- * 安全边界与 L2 不做；与官方示例常量同源；无内部路径/敏感信息。
+ * 安全边界与 L1/L2 独立指向；与官方示例常量同源；无内部路径/敏感信息。
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -102,10 +102,11 @@ test('文档事实口径：试运行仅 {content, contentType?, format?}，安�
   assert.equal(en.includes('install/update/dry-run require'), false);
 });
 
-test('L1 安全边界与 L2 不做、无内部路径/真实敏感信息', () => {
+test('L1 安全边界与 L2 独立指向、无内部路径/真实敏感信息', () => {
   const doc = read('docs/plugins.md');
   for (const needle of [
-    'L2 通用插件系统',
+    'plugin-host.md',
+    'L2 受控插件宿主',
     '不是内核级隔离或强沙箱',
     '没有签名',
     '管理员可安装任意',

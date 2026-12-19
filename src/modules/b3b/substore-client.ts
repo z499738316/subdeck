@@ -24,10 +24,10 @@ export interface SubstoreClient {
   baseUrl: string;
   request(path: string, opts?: SubstoreRequestOptions): Promise<string>;
   requestJson(path: string, opts?: SubstoreRequestOptions, label?: string): Promise<UpstreamRecord>;
-  parseList(path: string, label: string): Promise<UpstreamRecord[]>;
-  listSubscriptions(): Promise<UpstreamRecord[]>;
+  parseList(path: string, label: string, timeout?: number): Promise<UpstreamRecord[]>;
+  listSubscriptions(timeout?: number): Promise<UpstreamRecord[]>;
   listCollections(): Promise<UpstreamRecord[]>;
-  subscriptionNames(): Promise<Set<string>>;
+  subscriptionNames(timeout?: number): Promise<Set<string>>;
   collectionNames(): Promise<Set<string>>;
 }
 
@@ -141,8 +141,14 @@ async function requestWith(
   }
 }
 
-async function listNamed(ctx: ClientContext, path: string, label: string): Promise<Set<string>> {
-  const data = parseEnvelope(await requestWith(ctx, path), label);
+async function listNamed(
+  ctx: ClientContext,
+  path: string,
+  label: string,
+  timeout?: number,
+): Promise<Set<string>> {
+  const opts = timeout === undefined ? {} : { timeout };
+  const data = parseEnvelope(await requestWith(ctx, path, opts), label);
   if (!Array.isArray(data)) {
     throw new HttpError(502, `${label}返回格式异常`, { code: 'upstream_error' });
   }
@@ -163,8 +169,13 @@ export function createSubstoreClient(options: SubstoreClientOptions = {}): Subst
     opts?: SubstoreRequestOptions,
     label = '订阅引擎',
   ): Promise<UpstreamRecord> => parseEnvelope(await requestWith(ctx, path, opts), label);
-  const parseList = async (path: string, label: string): Promise<UpstreamRecord[]> => {
-    const data = parseEnvelope(await requestWith(ctx, path), label);
+  const parseList = async (
+    path: string,
+    label: string,
+    timeout?: number,
+  ): Promise<UpstreamRecord[]> => {
+    const opts = timeout === undefined ? {} : { timeout };
+    const data = parseEnvelope(await requestWith(ctx, path, opts), label);
     if (!Array.isArray(data)) {
       throw new HttpError(502, `${label}返回格式异常`, { code: 'upstream_error' });
     }
@@ -176,9 +187,9 @@ export function createSubstoreClient(options: SubstoreClientOptions = {}): Subst
     request,
     requestJson,
     parseList,
-    listSubscriptions: () => parseList('/api/subs', '订阅'),
+    listSubscriptions: (timeout?: number) => parseList('/api/subs', '订阅', timeout),
     listCollections: () => parseList('/api/collections', '组合订阅'),
-    subscriptionNames: () => listNamed(ctx, '/api/subs', '订阅'),
+    subscriptionNames: (timeout?: number) => listNamed(ctx, '/api/subs', '订阅', timeout),
     collectionNames: () => listNamed(ctx, '/api/collections', '组合订阅'),
   };
 }

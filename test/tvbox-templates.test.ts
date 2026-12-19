@@ -57,6 +57,11 @@ test('模板校验：http/https、占位符与长度', () => {
   const localhost = validateTvboxTemplate('http://localhost/{name}.xml');
   assert.equal(localhost.ok, false);
 
+  for (const host of ['localhost.', 'LOCALHOST.', 'x.local.', 'x.internal.', '127.0.0.1..']) {
+    const dotted = validateTvboxTemplate(`http://${host}/{name}.xml`);
+    assert.equal(dotted.ok, false, host);
+  }
+
   const unknown = validateTvboxTemplate('https://epg.example/{channel}.xml');
   assert.equal(unknown.ok, false);
   assert.match(unknown.error, /\{channel\}/);

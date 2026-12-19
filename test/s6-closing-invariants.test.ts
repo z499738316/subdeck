@@ -58,7 +58,7 @@ function assertModules4aScanned(scannedRels: Set<string>) {
     ['profile', 14],
     ['holidays', 14],
     ['b4', 21],
-    ['b3b', 132],
+    ['b3b', 135],
     ['b3c', 53],
     ['b5a', 10],
     ['b5b/mcp', 52],
@@ -66,7 +66,7 @@ function assertModules4aScanned(scannedRels: Set<string>) {
     ['ai-gateway', 65],
     ['ai-assistant', 8],
     ['ai-tools', 42],
-    ['backup', 18],
+    ['backup', 19],
     ['tvbox', 17],
     ['vm-metrics', 9],
     ['monitor-services', 9],
@@ -77,6 +77,7 @@ function assertModules4aScanned(scannedRels: Set<string>) {
     ['proxy', 1],
     ['mcp-server', 1],
     ['plugins', 17],
+    ['plugin-host', 83],
   ] as Array<[string, number]>) {
     const moduleTs = [...scannedRels]
       .filter(
@@ -98,7 +99,7 @@ function assertModules4aScanned(scannedRels: Set<string>) {
 function assertInfraCompositionEntryScanned(scannedRels: Set<string>) {
   for (const [dir, expected] of [
     ['src/infra', 11],
-    ['src/composition', 8],
+    ['src/composition', 9],
     ['src/entry', 1],
   ] as Array<[string, number]>) {
     const ts = fs
@@ -118,7 +119,7 @@ function assertContractsScanned(scannedRels: Set<string>) {
     .readdirSync(path.join(ROOT, 'src/http/fastify/contracts'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(contractsTs.length, 50, 'contracts 必须恰为 50 个 .ts（批次 7b 收口）');
+  assert.equal(contractsTs.length, 55, 'contracts 必须恰为 55 个 .ts（含 L2 5 个）');
   for (const name of contractsTs) {
     const rel = `src/http/fastify/contracts/${name}`;
     assert.ok(scannedRels.has(rel), `${rel} 必须进入 800 行扫描集合`);
@@ -128,7 +129,7 @@ function assertContractsScanned(scannedRels: Set<string>) {
     .readdirSync(path.join(ROOT, 'src/http/fastify/routes'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(routesTs.length, 42, 'routes 必须恰为 42 个 .ts（批次 7d 收口）');
+  assert.equal(routesTs.length, 46, 'routes 必须恰为 46 个 .ts（含 L2 4 个）');
   for (const name of routesTs) {
     const rel = `src/http/fastify/routes/${name}`;
     assert.ok(scannedRels.has(rel), `${rel} 必须进入 800 行扫描集合`);
