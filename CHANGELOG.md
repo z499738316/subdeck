@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-18
+updated: 2026-12-19
 canonical_for: ["changelog"]
 supersedes: []
 ---
@@ -12,6 +12,20 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
+
+### 4.25.0（2026-12-19）
+
+插件宿主 L2 与依赖治理五批合流：插件宿主 L2 收尾（`host.v1` 受控出站、公共插件路由、依赖治理化）、运行时依赖全量替换（15 → 34，自研薄策略层换官方维护库）、B1 真实代理订阅写入 API、B2 公共插件路由 `/plugin-http` 与流式 IPC、DEP-P2 二次适配（视频签名迁移 jose JWS、OPML zod 化）。AI 视频任务链接升级为签名令牌并 24 小时有效，升级前签发的视频任务链接全部失效；其余订阅、规则、TVBox、书源、MCP 与 AI 对话链接不受影响。
+
+- **插件宿主 L2（侧栏「扩展」）**：新增 `/plugins` 插件管理页（侧栏「扩展」分组）、`/api/v1/extensions/plugins*` 宿主管理 API（16 路径 / 19 操作，仅管理员 Cookie，PAT 403）、`/plugin-ui/<id>/*` 插件页面与 `/plugin-api/<id>/*` 插件后端代理；迁移 `011_plugin_host.sql` 新增 `host_plugins`、`host_plugin_versions`、`host_plugin_configs` 三表（迁移数 10 → 11、表数 58 → 61，纯增量、幂等、无回填）；插件依赖治理化（取消依赖白名单、按版本治理与限额），A1 P0 依赖替换（`re2js`、`tar`、`yauzl`、`ipaddr.js`、`semver`、`zod`、`ssri`、`npm-package-arg` 等）与插件配置弹窗竞态修复。含插件目录的新备份条目不能被 4.24.0 恢复（旧 4 条目备份仍可恢复）。
+- **B1 真实代理订阅写入 API**：`host.v1` 的 `subscriptions.*` 从占位改为真实代理订阅：15 字段投影（id、name、displayName、remark、tag、enabled、source、mergeSources、host、urlCount、processCount、noCache、noFlow、revision、updatedAt）、`subscriptions.content.write` 字段级权限、`rev_` 形状 revision CAS 乐观锁、30 秒超时预算与无迟到审计；新增错误 `already_exists`、`engine_unavailable`、`revision_conflict`。旧 10-token manifest 兼容，升级新增 token 需管理员确认。
+- **B2 公共插件路由与流式 IPC**：新增公共路由 `/plugin-http/<id>/*`（需 manifest 声明 `permissions.publicHttp`，默认关闭；未安装/无权/停用返回 404，未运行 503，CONNECT 405 带 `Allow`），`host.http.stream` 流式出站 IPC；审计动作 17 → 19；反代需为 `/plugin-http/` 前缀单独配置 nginx location（关闭缓冲、34m 请求体、1800s 超时）才支持长流与大请求体。
+- **依赖与解析器替换**：运行时依赖 15 → 34（DEP-P1 + A1 + jose）；YAML、XML、HTML、SSE、音频元数据、TOTP、tar、CSV 解析替换为官方维护库并保持既有契约，超阈值 YAML 与深嵌套 HTML 改为快速失败或安全截断；契约 161 路径/211 操作 → 177 路径/230 操作。
+- **不兼容变更（旧 → 新）**：
+  - **视频任务 ID 格式**：`sdv1.<载荷>.<签名>`（自写三段）→ jose compact JWS（HS256，43 字符签名）。升级前签发、尚未取回的视频任务 ID 一律 404「视频任务不存在」，不迁移、不触达上游；客户端缓存的旧 ID 失效，需重新发起视频生成（重新计费）。
+  - **视频 ID 有效期**：无过期 → 签发起 24 小时（`exp`，常量 `VIDEO_ID_TTL_SECONDS=86400`）。过期后查询与下载返回 404「视频任务不存在」，需重新发起。
+  - **内部常量导出变化**：无外部调用方，无用户可见影响。
+- **版本**：`package.json`、`package-lock.json`、`src/modules/mcp-server/core/constants.ts` 兜底、`README.md`、`README.en.md` 统一为 4.25.0；`/health` 返回 `{"status":"ok","version":"4.25.0"}`，MCP `serverInfo.version` 同步。
 
 ### 4.24.0（2026-12-18）
 
