@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { Download, Info, Play, RefreshCw, Settings, Trash2 } from 'lucide-react';
 import type { PluginHostSummary } from '@/lib/contracts/generated';
 import { Button } from '@/components/ui/button';
@@ -12,6 +13,19 @@ function actionLoadingLabel(pendingAction?: string): string {
   if (pendingAction === 'enable') return '启用中';
   if (pendingAction === 'disable') return '禁用中';
   return '处理中';
+}
+
+/**
+ * 「打开」进插件界面（/plugins/:id）。侧栏插件菜单只在 ≥lg 显示，
+ * 平板/手机宽度没有侧栏，卡片按钮是窄屏唯一入口，运行中且有 ui 时必须保留。
+ */
+function CardOpenButton({ item }: { item: PluginHostSummary }) {
+  if (!(item.status === 'running' && item.hasUi)) return null;
+  return (
+    <Button asChild size="sm" variant="primary" data-testid={`plugin-open-${item.id}`}>
+      <Link to={`/plugins/${encodeURIComponent(item.id)}`}>打开</Link>
+    </Button>
+  );
 }
 
 function CardStartButton({
@@ -68,7 +82,7 @@ function CardConfigButton({
 
 /**
  * 卡片底部操作（启停只保留右上角开关与停止态的「启动」，不设「停止」入口）：
- * 左侧为启动/配置文字按钮；右侧固定图标位为重启/详情/更新/卸载。
+ * 左侧为打开（运行且有 ui）/启动/配置文字按钮；右侧固定图标位为重启/详情/更新/卸载。
  * 日志、检查更新、上传新包升级与回滚收进「详情」弹窗页脚。
  */
 function CardActionButtons({
@@ -93,6 +107,7 @@ function CardActionButtons({
   }
   return (
     <>
+      <CardOpenButton item={item} />
       <CardStartButton
         item={item}
         pendingAction={pendingAction}
