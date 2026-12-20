@@ -347,7 +347,8 @@ test('openAiResponseToAnthropic 映射文本、工具、停止原因与用量', 
   assert.match(message.id, /^msg_/);
   assert.equal(message.type, 'message');
   assert.equal(message.role, 'assistant');
-  assert.equal(message.model, 'upstream-model');
+  // 2026-12-20 D-01：调用方传入的对外名优先，上游回显名只作兜底（旧断言为 'upstream-model'）。
+  assert.equal(message.model, 'fallback-model');
   assert.equal(message.stop_reason, 'tool_use');
   assert.deepEqual(message.content[0], { type: 'text', text: '稍等' });
   assert.equal(message.content[1].type, 'tool_use');
@@ -359,6 +360,31 @@ test('openAiResponseToAnthropic 映射文本、工具、停止原因与用量', 
     cache_creation_input_tokens: 0,
     cache_read_input_tokens: 20,
   });
+});
+
+test('D-01 openAiResponseToAnthropic：对外名优先于上游回显名，未传/空串时回显兜底', () => {
+  const upstream = {
+    id: 'chatcmpl-d01',
+    model: 'upstream-real-model',
+    choices: [{ message: { role: 'assistant', content: 'hi' }, finish_reason: 'stop' }],
+    usage: { prompt_tokens: 3, completion_tokens: 1 },
+  };
+  const primary = openAiResponseToAnthropic(upstream, { model: 'public-alias' });
+  assert.equal(primary.model, 'public-alias', '调用方对外名优先');
+
+  // 未配置映射时调用方传空串/undefined：回落上游回显名（与修复前一致的兜底语义）。
+  assert.equal(openAiResponseToAnthropic(upstream).model, 'upstream-real-model');
+  assert.equal(openAiResponseToAnthropic(upstream, { model: '' }).model, 'upstream-real-model');
+  assert.equal(
+    openAiResponseToAnthropic(upstream, { model: undefined }).model,
+    'upstream-real-model',
+  );
+  // 上游也未携带 model：保持空串，不凭空造名。
+  assert.equal(openAiResponseToAnthropic({ choices: [] }, { model: '' }).model, '');
+  assert.equal(
+    openAiResponseToAnthropic({ choices: [] }, { model: 'public-alias' }).model,
+    'public-alias',
+  );
 });
 
 test('OpenAiToAnthropicStream 输出文本与工具调用事件', () => {
@@ -968,6 +994,24 @@ test('anthropicResponseToOpenAi 映射文本、思考、工具调用与用量', 
     total_tokens: 20,
     prompt_tokens_details: { cached_tokens: 2 },
   });
+});
+
+test('D-01 anthropicResponseToOpenAi：对外名优先于上游回显名，未传时回显兜底', () => {
+  const upstream = {
+    id: 'msg_d01',
+    model: 'claude-upstream-real',
+    content: [{ type: 'text', text: 'hi' }],
+    stop_reason: 'end_turn',
+    usage: { input_tokens: 3, output_tokens: 1 },
+  };
+  const primary = anthropicResponseToOpenAi(upstream, { model: 'public-alias', created: 7 });
+  assert.equal(primary.model, 'public-alias', '调用方对外名优先');
+  assert.equal(primary.created, 7, '其余转换字段不受影响');
+  // 未配置映射：调用方不传 model → 回落上游回显名（上方既有用例同为该兜底语义）。
+  assert.equal(anthropicResponseToOpenAi(upstream).model, 'claude-upstream-real');
+  assert.equal(anthropicResponseToOpenAi(upstream, { model: '' }).model, 'claude-upstream-real');
+  // 上游未携带 model：保持空串。
+  assert.equal(anthropicResponseToOpenAi({ content: [] }, { model: '' }).model, '');
 });
 
 test('mapAnthropicStopReasonToOpenAi 覆盖常见结束原因', () => {

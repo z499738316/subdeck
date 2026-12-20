@@ -216,6 +216,10 @@ function handleMockEnd(req: http.IncomingMessage, res: http.ServerResponse, raw:
     handleMockNormal(req, res);
     return;
   }
+  if (upstreamMode.startsWith('model-echo-')) {
+    handleMockModelEcho(res);
+    return;
+  }
   if (req.url === '/v1/messages/count_tokens') {
     handleMockCountTokens(res, body);
     return;
@@ -1103,6 +1107,128 @@ function handleMockChatPart6(res: http.ServerResponse, origin: string) {
     })}\n\ndata: [DONE]\n\n`,
   );
   return;
+}
+
+/* ---- 直通响应 model 回写（2026-12-20）：上游回显名与配置名不同，以便断言覆写 ---- */
+const MODEL_ECHO = 'upstream-real-model';
+const MODEL_ECHO_MESSAGES_BLOCKS = [
+  `event: message_start\ndata: {"type":"message_start","message":{"id":"msg_me","type":"message","role":"assistant","model":"${MODEL_ECHO}","content":[],"usage":{"input_tokens":5,"output_tokens":0}}}`,
+  'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi"}}',
+  'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}',
+  'event: message_stop\ndata: {"type":"message_stop"}',
+];
+const MODEL_ECHO_RESPONSES_BLOCKS = [
+  `event: response.created\ndata: {"type":"response.created","response":{"id":"resp_me","status":"in_progress","model":"${MODEL_ECHO}"}}`,
+  'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"hi"}',
+  `event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_me","status":"completed","model":"${MODEL_ECHO}","usage":{"input_tokens":5,"output_tokens":1,"total_tokens":6},"output":[]}}`,
+];
+const MODEL_ECHO_CHAT_USAGE = { prompt_tokens: 3, completion_tokens: 2 };
+
+function sseBlocksText(blocks: string[]): string {
+  return `${blocks.join('\n\n')}\n\n`;
+}
+
+function replaceModelInBlocks(blocks: string[], model: string): string[] {
+  return blocks.map((block) => block.replace(`"model":"${MODEL_ECHO}"`, `"model":"${model}"`));
+}
+
+function handleMockModelEcho(res: http.ServerResponse) {
+  if (upstreamMode === 'model-echo-chat-sse') return mockModelEchoChatSse(res);
+  if (upstreamMode.startsWith('model-echo-messages-sse')) return mockModelEchoMessagesSse(res);
+  if (upstreamMode.startsWith('model-echo-responses-sse')) return mockModelEchoResponsesSse(res);
+  if (upstreamMode.startsWith('model-echo-chat-')) return mockModelEchoChatJson(res);
+  if (upstreamMode.startsWith('model-echo-messages-')) return mockModelEchoMessagesJson(res);
+  if (upstreamMode.startsWith('model-echo-responses-')) return mockModelEchoResponsesJson(res);
+  sendJson(res, 500, { error: { message: `unknown model-echo mode ${upstreamMode}` } });
+}
+
+function mockModelEchoChatSse(res: http.ServerResponse) {
+  res.writeHead(200, { 'content-type': 'text/event-stream' });
+  res.end(
+    `data: ${JSON.stringify({ id: 'chatcmpl-me', object: 'chat.completion.chunk', model: MODEL_ECHO, choices: [{ index: 0, delta: { content: 'hi' }, finish_reason: null }] })}\n\n` +
+      `data: ${JSON.stringify({ id: 'chatcmpl-me', object: 'chat.completion.chunk', model: MODEL_ECHO, choices: [], usage: MODEL_ECHO_CHAT_USAGE })}\n\n` +
+      `data: ${JSON.stringify({ id: 'chatcmpl-me', object: 'chat.completion.chunk', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`,
+  );
+}
+
+function mockModelEchoMessagesSse(res: http.ServerResponse) {
+  res.writeHead(200, { 'content-type': 'text/event-stream' });
+  const blocks = [...MODEL_ECHO_MESSAGES_BLOCKS];
+  if (upstreamMode === 'model-echo-messages-sse-nomessage') {
+    blocks[0] = 'event: message_start\ndata: {"type":"message_start"}';
+  }
+  res.end(sseBlocksText(blocks));
+}
+
+const MODEL_ECHO_RESPONSES_FAILED_BLOCK = `event: response.failed\ndata: {"type":"response.failed","response":{"id":"resp_me","status":"failed","model":"${MODEL_ECHO}","error":{"code":"server_error"}}}`;
+const MODEL_ECHO_RESPONSES_INCOMPLETE_BLOCK = `event: response.incomplete\ndata: {"type":"response.incomplete","response":{"id":"resp_me","status":"incomplete","model":"${MODEL_ECHO}","incomplete_details":{"reason":"max_output_tokens"}}}`;
+
+function mockModelEchoResponsesSse(res: http.ServerResponse) {
+  res.writeHead(200, { 'content-type': 'text/event-stream' });
+  if (upstreamMode === 'model-echo-responses-sse-failed') {
+    res.end(
+      sseBlocksText([
+        ...MODEL_ECHO_RESPONSES_BLOCKS.slice(0, 2),
+        MODEL_ECHO_RESPONSES_FAILED_BLOCK,
+      ]),
+    );
+    return;
+  }
+  if (upstreamMode === 'model-echo-responses-sse-incomplete') {
+    res.end(sseBlocksText([MODEL_ECHO_RESPONSES_BLOCKS[0], MODEL_ECHO_RESPONSES_INCOMPLETE_BLOCK]));
+    return;
+  }
+  res.end(sseBlocksText(MODEL_ECHO_RESPONSES_BLOCKS));
+}
+
+/** model-echo JSON 夹具的 model 字段：按模式后缀取 缺失/null/空串/回显名。 */
+function modelEchoField(kind: string): Record<string, unknown> {
+  const suffix = upstreamMode.slice(`model-echo-${kind}-`.length);
+  if (suffix === 'no-model') return {};
+  if (suffix === 'null-model') return { model: null };
+  if (suffix === 'empty-model') return { model: '' };
+  return { model: MODEL_ECHO };
+}
+
+function mockModelEchoChatJson(res: http.ServerResponse) {
+  const modelPart = modelEchoField('chat');
+  sendJson(res, 200, {
+    id: 'chatcmpl-me',
+    object: 'chat.completion',
+    ...modelPart,
+    choices: [{ index: 0, message: { role: 'assistant', content: 'pong' }, finish_reason: 'stop' }],
+    ...(upstreamMode === 'model-echo-chat-json' ? { usage: MODEL_ECHO_CHAT_USAGE } : {}),
+  });
+}
+
+function mockModelEchoMessagesJson(res: http.ServerResponse) {
+  sendJson(res, 200, {
+    id: 'msg_me',
+    type: 'message',
+    role: 'assistant',
+    ...modelEchoField('messages'),
+    content: [{ type: 'text', text: 'pong' }],
+    stop_reason: 'end_turn',
+    stop_sequence: null,
+    usage: { input_tokens: 5, output_tokens: 1 },
+  });
+}
+
+function mockModelEchoResponsesJson(res: http.ServerResponse) {
+  sendJson(res, 200, {
+    id: 'resp_me',
+    object: 'response',
+    status: 'completed',
+    ...modelEchoField('responses'),
+    output: [
+      {
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'output_text', text: 'pong' }],
+      },
+    ],
+    usage: { input_tokens: 5, output_tokens: 1, total_tokens: 6 },
+  });
 }
 
 async function startHttpGateway() {
@@ -3948,7 +4074,7 @@ test('HTTP 管理端：备案信息可设置、归一化、公开回显与清空
   }
 });
 
-test('HTTP 网关：/v1/responses 非流式直通并改写上游模型', async () => {
+test('HTTP 网关：/v1/responses 非流式直通并将响应 model 覆写为对外名', async () => {
   const result = await gateway('/v1/responses', {
     method: 'POST',
     slug: 'http-ai-responses',
@@ -3957,7 +4083,7 @@ test('HTTP 网关：/v1/responses 非流式直通并改写上游模型', async (
   });
   assert.equal(result.response.status, 200, result.text);
   assert.equal(result.json.id, 'resp_mock');
-  assert.equal(result.json.model, 'resp-upstream-model');
+  assert.equal(result.json.model, 'client-model');
   const upstream = lastRequest();
   assert.equal(upstream.url, '/v1/responses');
   assert.equal(upstream.headers.authorization, `Bearer ${UPSTREAM_KEY}`);
@@ -3965,7 +4091,7 @@ test('HTTP 网关：/v1/responses 非流式直通并改写上游模型', async (
   assert.equal(upstream.body.input, 'hello');
 });
 
-test('HTTP 网关：/v1/responses 流式原样转发 SSE', async () => {
+test('HTTP 网关：/v1/responses 流式转发 SSE 并将 response.model 覆写为对外名', async () => {
   upstreamMode = 'responses-sse';
   const result = await gateway('/v1/responses', {
     method: 'POST',
@@ -3978,6 +4104,8 @@ test('HTTP 网关：/v1/responses 流式原样转发 SSE', async () => {
   assert.match(result.text, /event: response\.created/);
   assert.match(result.text, /event: response\.completed/);
   assert.match(result.text, /"input_tokens":12/);
+  assert.match(result.text, /"model":"client-model"/);
+  assert.doesNotMatch(result.text, /resp-upstream-model/);
 });
 
 test('HTTP 网关：/v1/responses/compact 只在配置该端点时可用', async () => {
@@ -4687,4 +4815,622 @@ test('HTTP 常规策略：访问日志记录 client_model，404 不写 upstream_
   assert.equal(successRow.model, 'normal-model');
   assert.equal(successRow.upstreamModel, 'normal-model');
   assertNoSecrets(successRow);
+});
+
+/* ---- 直通响应 model 回写（2026-12-20）：客户端可见名恒为命中条目的对外名 ---- */
+
+/** 从 SSE 文本里解析所有 JSON data 帧（跳过 [DONE] 与事件名行）。 */
+function modelEchoFrames(text: string): Array<Record<string, unknown>> {
+  const frames: Array<Record<string, unknown>> = [];
+  for (const block of text.split('\n\n')) {
+    const line = block.split('\n').find((item) => item.startsWith('data:'));
+    if (!line) continue;
+    const raw = line.slice(5).trim();
+    if (!raw || raw === '[DONE]') continue;
+    frames.push(JSON.parse(raw) as Record<string, unknown>);
+  }
+  return frames;
+}
+
+/** 从 SSE 文本里取第一个匹配事件块的 data JSON。 */
+function modelEchoEventData<T>(text: string, eventName: string): T {
+  const block = text.split('\n\n').find((item) => item.startsWith(`event: ${eventName}\n`));
+  assert.ok(block, `缺少事件 ${eventName}`);
+  const line = block.split('\n').find((item) => item.startsWith('data:'));
+  assert.ok(line, `事件 ${eventName} 缺少 data 行`);
+  return JSON.parse(line.slice(5).trim()) as T;
+}
+
+async function modelEchoRow(result: GatewayResult, pathname: string): Promise<AccessLogRow> {
+  const requestId = result.response.headers.get('request-id');
+  assert.ok(requestId, '缺少响应 request-id');
+  const row = await findAccessRow(pathname, (entry) => entry.detail?.request_id === requestId);
+  assert.ok(row, '应写入访问日志');
+  return row;
+}
+
+test('网关响应模型名回写：/v1/chat/completions 非流式 OpenAI→OpenAI 覆写为对外名', async () => {
+  upstreamMode = 'model-echo-chat-json';
+  const result = await gateway('/v1/chat/completions', {
+    method: 'POST',
+    slug: 'http-ai-openai',
+    headers: { 'x-api-key': TOKEN },
+    body: { model: 'client-model', messages: [{ role: 'user', content: 'hello' }] },
+  });
+  assert.equal(result.response.status, 200, result.text);
+  assert.equal(result.json.model, 'client-model');
+  assert.deepEqual(result.json, {
+    id: 'chatcmpl-me',
+    object: 'chat.completion',
+    model: 'client-model',
+    choices: [{ index: 0, message: { role: 'assistant', content: 'pong' }, finish_reason: 'stop' }],
+    usage: MODEL_ECHO_CHAT_USAGE,
+  });
+  assert.deepEqual(Object.keys(result.json), ['id', 'object', 'model', 'choices', 'usage']);
+  assert.equal(lastRequest().body.model, 'mock-model', '请求侧仍发上游模型名');
+  const row = await modelEchoRow(result, '/ai/http-ai-openai/v1/chat/completions');
+  assert.equal(row.model, 'client-model');
+  assert.equal(row.upstreamModel, 'mock-model');
+  assert.equal(row.detail.upstream_response_model, MODEL_ECHO);
+});
+
+test('网关响应模型名回写：/v1/chat/completions 流式逐帧覆写 model，无 model 帧不新增', async () => {
+  upstreamMode = 'model-echo-chat-sse';
+  const result = await gateway('/v1/chat/completions', {
+    method: 'POST',
+    slug: 'http-ai-openai',
+    headers: { 'x-api-key': TOKEN },
+    body: { model: 'client-model', stream: true, messages: [{ role: 'user', content: 'hi' }] },
+  });
+  assert.equal(result.response.status, 200, result.text);
+  assert.ok(result.text.endsWith('data: [DONE]\n\n'), '保留 [DONE] 边界');
+  const frames = modelEchoFrames(result.text);
+  assert.equal(frames.length, 3);
+  assert.equal(frames[0].model, 'client-model');
+  assert.equal(frames[1].model, 'client-model');
+  assert.deepEqual(frames[1].usage, MODEL_ECHO_CHAT_USAGE);
+  assert.equal(Object.hasOwn(frames[2], 'model'), false, '上游无 model 的帧不新增字段');
+  assert.equal(lastRequest().body.model, 'mock-model');
+  const row = await modelEchoRow(result, '/ai/http-ai-openai/v1/chat/completions');
+  assert.equal(row.model, 'client-model');
+  assert.equal(row.upstreamModel, 'mock-model');
+  assert.equal(row.detail.upstream_response_model, MODEL_ECHO);
+});
+
+test('网关响应模型名回写：/v1/messages 非流式 Anthropic→Anthropic 覆写为对外名', async () => {
+  upstreamMode = 'model-echo-messages-json';
+  const result = await gateway('/v1/messages', {
+    method: 'POST',
+    slug: 'http-ai',
+    headers: { 'x-api-key': TOKEN },
+    body: { model: 'client-model', max_tokens: 16, messages: [{ role: 'user', content: 'hello' }] },
+  });
+  assert.equal(result.response.status, 200, result.text);
+  assert.equal(result.json.model, 'client-model');
+  assert.equal(result.json.id, 'msg_me');
+  assert.equal(result.json.type, 'message');
+  assert.equal(result.json.stop_reason, 'end_turn');
+  assert.deepEqual(result.json.content, [{ type: 'text', text: 'pong' }]);
+  assert.deepEqual(result.json.usage, { input_tokens: 5, output_tokens: 1 });
+  assert.equal(lastRequest().body.model, 'mock-model', '请求侧仍发上游模型名');
+  const row = await modelEchoRow(result, '/ai/http-ai/v1/messages');
+  assert.equal(row.model, 'client-model');
+  assert.equal(row.upstreamModel, 'mock-model');
+  assert.equal(row.detail.upstream_response_model, MODEL_ECHO);
+});
+
+test('网关响应模型名回写：/v1/messages 流式仅改 message_start 的 message.model，其余字节不变', async () => {
+  upstreamMode = 'model-echo-messages-sse';
+  const result = await gateway('/v1/messages', {
+    method: 'POST',
+    slug: 'http-ai',
+    headers: { 'x-api-key': TOKEN },
+    body: {
+      model: 'client-model',
+      max_tokens: 16,
+      stream: true,
+      messages: [{ role: 'user', content: 'hi' }],
+    },
+  });
+  assert.equal(result.response.status, 200, result.text);
+  assert.equal(
+    result.text,
+    sseBlocksText(replaceModelInBlocks(MODEL_ECHO_MESSAGES_BLOCKS, 'client-model')),
+  );
+  const row = await modelEchoRow(result, '/ai/http-ai/v1/messages');
+  assert.equal(row.model, 'client-model');
+  assert.equal(row.upstreamModel, 'mock-model');
+  assert.equal(row.detail.upstream_response_model, MODEL_ECHO);
+  assert.notEqual(row.detail.stream_error, true, 'model 改写不得打 stream_error');
+});
+
+test('网关响应模型名回写：message_start 无 message 字段时原样透传且不记错误', async () => {
+  upstreamMode = 'model-echo-messages-sse-nomessage';
+  const result = await gateway('/v1/messages', {
+    method: 'POST',
+    slug: 'http-ai',
+    headers: { 'x-api-key': TOKEN },
+    body: {
+      model: 'client-model',
+      max_tokens: 16,
+      stream: true,
+      messages: [{ role: 'user', content: 'hi' }],
+    },
+  });
+  assert.equal(result.response.status, 200, result.text);
+  const expected = sseBlocksText([
+    'event: message_start\ndata: {"type":"message_start"}',
+    ...MODEL_ECHO_MESSAGES_BLOCKS.slice(1),
+  ]);
+  assert.equal(result.text, expected, '无 message/model 时整段原样透传');
+  const row = await modelEchoRow(result, '/ai/http-ai/v1/messages');
+  assert.notEqual(row.detail.stream_error, true, '解析不到 message 不得当作错误');
+});
+
+test('网关响应模型名回写：/v1/responses 非流式覆写 model 且键序不变', async () => {
+  upstreamMode = 'model-echo-responses-json';
+  const result = await gateway('/v1/responses', {
+    method: 'POST',
+    slug: 'http-ai-responses',
+    headers: { 'x-api-key': TOKEN },
+    body: { model: 'client-model', input: 'hello', stream: false },
+  });
+  assert.equal(result.response.status, 200, result.text);
+  assert.equal(result.json.model, 'client-model');
+  assert.deepEqual(Object.keys(result.json), [
+    'id',
+    'object',
+    'status',
+    'model',
+    'output',
+    'usage',
+  ]);
+  assert.equal(result.json.id, 'resp_me');
+  assert.equal(result.json.output[0].content[0].text, 'pong');
+  assert.deepEqual(result.json.usage, { input_tokens: 5, output_tokens: 1, total_tokens: 6 });
+  assert.equal(lastRequest().body.model, 'resp-model', '请求侧仍发上游模型名');
+  const row = await modelEchoRow(result, '/ai/http-ai-responses/v1/responses');
+  assert.equal(row.model, 'client-model');
+  assert.equal(row.upstreamModel, 'resp-model');
+  assert.equal(row.detail.upstream_response_model, MODEL_ECHO);
+});
+
+test('网关响应模型名回写：上游无 model 字段时不新增字段（三条链路非流式）', async () => {
+  upstreamMode = 'model-echo-chat-no-model';
+  const chat = await gateway('/v1/chat/completions', {
+    method: 'POST',
+    slug: 'http-ai-openai',
+    headers: { 'x-api-key': TOKEN },
+    body: { model: 'client-model', messages: [{ role: 'user', content: 'hello' }] },
+  });
+  assert.equal(chat.response.status, 200, chat.text);
+  assert.equal(Object.hasOwn(chat.json, 'model'), false, 'chat 不得新增 model');
+
+  upstreamMode = 'model-echo-messages-no-model';
+  const messages = await gateway('/v1/messages', {
+    method: 'POST',
+    slug: 'http-ai',
+    headers: { 'x-api-key': TOKEN },
+    body: { model: 'client-model', max_tokens: 16, messages: [{ role: 'user', content: 'hello' }] },
+  });
+  assert.equal(messages.response.status, 200, messages.text);
+  assert.equal(Object.hasOwn(messages.json, 'model'), false, 'messages 不得新增 model');
+
+  upstreamMode = 'model-echo-responses-no-model';
+  const responses = await gateway('/v1/responses', {
+    method: 'POST',
+    slug: 'http-ai-responses',
+    headers: { 'x-api-key': TOKEN },
+    body: { model: 'client-model', input: 'hello', stream: false },
+  });
+  assert.equal(responses.response.status, 200, responses.text);
+  assert.equal(Object.hasOwn(responses.json, 'model'), false, 'responses 不得新增 model');
+});
+
+test('网关响应模型名回写：上游 model 为 null / 空串时同样覆写为对外名', async () => {
+  for (const mode of ['model-echo-chat-null-model', 'model-echo-chat-empty-model']) {
+    upstreamMode = mode;
+    const result = await gateway('/v1/chat/completions', {
+      method: 'POST',
+      slug: 'http-ai-openai',
+      headers: { 'x-api-key': TOKEN },
+      body: { model: 'client-model', messages: [{ role: 'user', content: 'hello' }] },
+    });
+    assert.equal(result.response.status, 200, `${mode}: ${result.text}`);
+    assert.equal(result.json.model, 'client-model', mode);
+  }
+});
+
+test('网关响应模型名回写：/v1/responses 流式改写 response.model 事件，其余事件不变', async () => {
+  upstreamMode = 'model-echo-responses-sse';
+  const result = await gateway('/v1/responses', {
+    method: 'POST',
+    slug: 'http-ai-responses',
+    headers: { 'x-api-key': TOKEN },
+    body: { model: 'client-model', input: 'hi', stream: true },
+  });
+  assert.equal(result.response.status, 200, result.text);
+  assert.equal(
+    result.text,
+    sseBlocksText(replaceModelInBlocks(MODEL_ECHO_RESPONSES_BLOCKS, 'client-model')),
+  );
+  const blocks = result.text.split('\n\n').filter(Boolean);
+  assert.equal(blocks[1], MODEL_ECHO_RESPONSES_BLOCKS[1], '无 response.model 的事件逐字节不变');
+  const created = modelEchoEventData<{ response: { model: string } }>(
+    result.text,
+    'response.created',
+  );
+  assert.equal(created.response.model, 'client-model');
+  const completed = modelEchoEventData<{ response: { model: string } }>(
+    result.text,
+    'response.completed',
+  );
+  assert.equal(completed.response.model, 'client-model');
+  const row = await modelEchoRow(result, '/ai/http-ai-responses/v1/responses');
+  assert.equal(row.model, 'client-model');
+  assert.equal(row.upstreamModel, 'resp-model');
+  assert.equal(row.detail.upstream_response_model, MODEL_ECHO);
+  assert.notEqual(row.detail.stream_error, true);
+});
+
+test('网关响应模型名回写：上游忽略 stream=true 返回 JSON 时合成 SSE 同样覆写 model', async () => {
+  upstreamMode = 'model-echo-chat-json';
+  const chat = await gateway('/v1/chat/completions', {
+    method: 'POST',
+    slug: 'http-ai-openai',
+    headers: { 'x-api-key': TOKEN },
+    body: { model: 'client-model', stream: true, messages: [{ role: 'user', content: 'hi' }] },
+  });
+  assert.equal(chat.response.status, 200, chat.text);
+  assert.match(chat.response.headers.get('content-type') || '', /text\/event-stream/);
+  const chatFrames = modelEchoFrames(chat.text);
+  assert.ok(chatFrames.length >= 2, 'chat 合成 SSE 应有 chunk');
+  for (const frame of chatFrames) assert.equal(frame.model, 'client-model');
+
+  upstreamMode = 'model-echo-messages-json';
+  const messages = await gateway('/v1/messages', {
+    method: 'POST',
+    slug: 'http-ai',
+    headers: { 'x-api-key': TOKEN },
+    body: {
+      model: 'client-model',
+      max_tokens: 16,
+      stream: true,
+      messages: [{ role: 'user', content: 'hi' }],
+    },
+  });
+  assert.equal(messages.response.status, 200, messages.text);
+  const start = modelEchoEventData<{ message: { model: string } }>(messages.text, 'message_start');
+  assert.equal(start.message.model, 'client-model');
+
+  upstreamMode = 'model-echo-responses-json';
+  const responses = await gateway('/v1/responses', {
+    method: 'POST',
+    slug: 'http-ai-responses',
+    headers: { 'x-api-key': TOKEN },
+    body: { model: 'client-model', input: 'hi', stream: true },
+  });
+  assert.equal(responses.response.status, 200, responses.text);
+  const completed = modelEchoEventData<{ response: { model: string } }>(
+    responses.text,
+    'response.completed',
+  );
+  assert.equal(completed.response.model, 'client-model');
+});
+
+test('网关响应模型名回写：合成 SSE 的上游 JSON 无 model 时合成帧仍为对外名', async () => {
+  upstreamMode = 'model-echo-chat-no-model';
+  const chat = await gateway('/v1/chat/completions', {
+    method: 'POST',
+    slug: 'http-ai-openai',
+    headers: { 'x-api-key': TOKEN },
+    body: { model: 'client-model', stream: true, messages: [{ role: 'user', content: 'hi' }] },
+  });
+  assert.equal(chat.response.status, 200, chat.text);
+  const chatFrames = modelEchoFrames(chat.text);
+  assert.ok(chatFrames.length >= 2, 'chat 合成 SSE 应有 chunk');
+  for (const frame of chatFrames) assert.equal(frame.model, 'client-model');
+
+  upstreamMode = 'model-echo-messages-no-model';
+  const messages = await gateway('/v1/messages', {
+    method: 'POST',
+    slug: 'http-ai',
+    headers: { 'x-api-key': TOKEN },
+    body: {
+      model: 'client-model',
+      max_tokens: 16,
+      stream: true,
+      messages: [{ role: 'user', content: 'hi' }],
+    },
+  });
+  assert.equal(messages.response.status, 200, messages.text);
+  const start = modelEchoEventData<{ message: { model: string } }>(messages.text, 'message_start');
+  assert.equal(start.message.model, 'client-model');
+});
+
+test('网关响应模型名回写：主备未知名称与故障转移到备目标时覆写值=日志 model', async () => {
+  upstreamMode = 'model-echo-messages-json';
+  const unknown = await gateway('/v1/messages', {
+    method: 'POST',
+    slug: 'http-ai',
+    headers: { 'x-api-key': TOKEN },
+    body: {
+      model: 'not-in-any-mapping',
+      max_tokens: 16,
+      messages: [{ role: 'user', content: 'hi' }],
+    },
+  });
+  assert.equal(unknown.response.status, 200, unknown.text);
+  const unknownRow = await modelEchoRow(unknown, '/ai/http-ai/v1/messages');
+  assert.equal(unknownRow.model, 'mock-model', '主备未知名称取命中行首个对外名');
+  assert.equal(unknown.json.model, unknownRow.model, '响应 model 与日志 model 一致');
+
+  await createModelEchoResources();
+  const failover = await gateway('/v1/messages', {
+    method: 'POST',
+    slug: 'http-ai-model-echo-failover',
+    headers: { 'x-api-key': TOKEN },
+    body: {
+      model: 'unknown-alias',
+      max_tokens: 16,
+      messages: [{ role: 'user', content: 'hi' }],
+    },
+  });
+  assert.equal(failover.response.status, 200, failover.text);
+  const row = await modelEchoRow(failover, '/ai/http-ai-model-echo-failover/v1/messages');
+  assert.equal(row.model, 'alias-ok', '故障转移后取备目标对外名');
+  assert.equal(failover.json.model, 'alias-ok', '响应 model 与日志 model 一致');
+  assert.equal(row.upstreamModel, 'failover-up');
+  assert.equal(row.detail.upstream_response_model, 'normal-model');
+  assert.deepEqual(
+    requests.slice(-2).map((item) => item.url),
+    ['/normal/f/v1/messages', '/normal/ok/v1/messages'],
+  );
+});
+
+async function createModelEchoResources() {
+  const make = async (slug: string, basePath: string, mappings: string[]) => {
+    const created = await api('/api/v1/resources', {
+      method: 'POST',
+      body: {
+        name: `Model Echo ${slug}`,
+        slug,
+        kind: 'ai_model',
+        enabled: true,
+        ai: {
+          protocol: 'anthropic',
+          baseUrl: `http://127.0.0.1:${mockPort}${basePath}`,
+          model: 'failover-up',
+          models: [{ model: 'failover-up', mappings, type: 'chat' }],
+          auth: 'x-api-key',
+          apiKey: UPSTREAM_KEY,
+        },
+      },
+    });
+    assert.equal(created.response.status, 201, created.text);
+    return created.json.data.resource.id as number;
+  };
+  const failing = await make('model-echo-fail', '/normal/f', ['alias-fail']);
+  const ok = await make('model-echo-ok', '/normal/ok', ['alias-ok']);
+  const aggregate = await api('/api/v1/aggregates', {
+    method: 'POST',
+    body: {
+      name: 'Model Echo Failover',
+      slug: 'http-ai-model-echo-failover',
+      kind: 'ai',
+      enabled: true,
+      accessToken: TOKEN,
+      config: { modelIds: [failing, ok], strategy: 'first', failover: true },
+    },
+  });
+  assert.equal(aggregate.response.status, 201, aggregate.text);
+}
+
+test('网关响应模型名回写：未配置映射（上游回显与配置名相同）时响应与修复前一致', async () => {
+  upstreamMode = 'ok';
+  const result = await gateway('/v1/chat/completions', {
+    method: 'POST',
+    slug: 'http-ai-normal-oa',
+    headers: normalOpenAiHeaders,
+    body: { model: 'normal-model', messages: [{ role: 'user', content: 'hi' }] },
+  });
+  assert.equal(result.response.status, 200, result.text);
+  assert.equal(result.json.model, 'normal-model', '未配置映射沿用既有回退取值');
+});
+
+/* ---- 返工（2026-12-20）：D-01 跨协议非流式转换 + 断言缺口 ---- */
+
+async function createD01ConversionResources(): Promise<string> {
+  const resource = await api('/api/v1/resources', {
+    method: 'POST',
+    body: {
+      name: 'D01 Conversion Mock',
+      slug: 'd01-conv-openai',
+      kind: 'ai_model',
+      enabled: true,
+      ai: {
+        protocol: 'openai',
+        baseUrl: `http://127.0.0.1:${mockPort}`,
+        model: 'mock-model',
+        models: [{ model: 'mock-model', mappings: ['mock-model', 'client-model'], type: 'chat' }],
+        auth: 'bearer',
+        apiKey: UPSTREAM_KEY,
+      },
+    },
+  });
+  assert.equal(resource.response.status, 201, resource.text);
+  const aggregate = await api('/api/v1/aggregates', {
+    method: 'POST',
+    body: {
+      name: 'D01 Conversion Aggregate',
+      slug: 'http-ai-d01-xusage',
+      kind: 'ai',
+      enabled: true,
+      accessToken: TOKEN,
+      config: { modelIds: [resource.json.data.resource.id], strategy: 'first', failover: false },
+    },
+  });
+  assert.equal(aggregate.response.status, 201, aggregate.text);
+  return '/ai/http-ai-d01-xusage/v1/messages';
+}
+
+test('D-01 转换：Anthropic 入站 + OpenAI 上游，非流式与合成 SSE 的 model 均为对外名', async () => {
+  const messagesPath = await createD01ConversionResources();
+  // ① 非流式：/v1/messages → 上游 /v1/chat/completions 返回 JSON（回显 gpt-mock-real ≠ 对外名）。
+  upstreamMode = 'chat-usage-ok';
+  const plain = await gateway('/v1/messages', {
+    method: 'POST',
+    slug: 'http-ai-d01-xusage',
+    headers: { 'x-api-key': TOKEN },
+    body: {
+      model: 'client-model',
+      max_tokens: 100,
+      messages: [{ role: 'user', content: 'hello' }],
+    },
+  });
+  assert.equal(plain.response.status, 200, plain.text);
+  assert.equal(plain.json.type, 'message');
+  assert.equal(plain.json.model, 'client-model', '非流式转换：对外名优先');
+  assert.equal(lastRequest().body.model, 'mock-model', '请求侧仍发上游模型名');
+  const plainRow = await modelEchoRow(plain, messagesPath);
+  assert.equal(plainRow.model, 'client-model');
+  assert.equal(plainRow.upstreamModel, 'mock-model');
+  assert.equal(plainRow.detail.upstream_response_model, 'gpt-mock-real', '采集仍为上游回显名');
+  assertNoSecrets(plainRow);
+
+  // ② 上游忽略 stream=true 直接返回 JSON：合成 message_start 的 message.model 同样为对外名。
+  const streamed = await gateway('/v1/messages', {
+    method: 'POST',
+    slug: 'http-ai-d01-xusage',
+    headers: { 'x-api-key': TOKEN },
+    body: {
+      model: 'client-model',
+      max_tokens: 100,
+      stream: true,
+      messages: [{ role: 'user', content: 'hello' }],
+    },
+  });
+  assert.equal(streamed.response.status, 200, streamed.text);
+  const start = modelEchoEventData<{ message: { model: string } }>(streamed.text, 'message_start');
+  assert.equal(start.message.model, 'client-model', '合成 SSE 转换：对外名优先');
+  assert.doesNotMatch(streamed.text, /gpt-mock-real/, '客户端不得看到上游回显名');
+  const streamRow = await modelEchoRow(streamed, messagesPath);
+  assert.equal(streamRow.detail.upstream_response_model, 'gpt-mock-real');
+  assertNoSecrets(streamRow);
+});
+
+test('D-01 转换：OpenAI 入站 + Anthropic 上游，非流式与合成 SSE 的 model 均为对外名', async () => {
+  const path = '/ai/http-ai/v1/chat/completions';
+  // 上游（Anthropic）非流式 JSON 回显 upstream-real-model；配置映射 client-model（A≠B）。
+  upstreamMode = 'model-echo-messages-json';
+  const plain = await gateway('/v1/chat/completions', {
+    method: 'POST',
+    slug: 'http-ai',
+    headers: { 'x-api-key': TOKEN },
+    body: { model: 'client-model', messages: [{ role: 'user', content: 'hello' }] },
+  });
+  assert.equal(plain.response.status, 200, plain.text);
+  assert.equal(plain.json.object, 'chat.completion');
+  assert.equal(plain.json.model, 'client-model', '非流式转换：对外名优先');
+  assert.equal(lastRequest().body.model, 'mock-model', '请求侧仍发上游模型名');
+  const plainRow = await modelEchoRow(plain, path);
+  assert.equal(plainRow.model, 'client-model');
+  assert.equal(plainRow.upstreamModel, 'mock-model');
+  assert.equal(
+    plainRow.detail.upstream_response_model,
+    'upstream-real-model',
+    '采集仍为上游回显名',
+  );
+
+  // 上游忽略 stream=true：合成 chat chunk 的 model 为对外名。
+  const streamed = await gateway('/v1/chat/completions', {
+    method: 'POST',
+    slug: 'http-ai',
+    headers: { 'x-api-key': TOKEN },
+    body: { model: 'client-model', stream: true, messages: [{ role: 'user', content: 'hello' }] },
+  });
+  assert.equal(streamed.response.status, 200, streamed.text);
+  const frames = modelEchoFrames(streamed.text);
+  assert.ok(frames.length >= 2);
+  for (const frame of frames) assert.equal(frame.model, 'client-model');
+});
+
+test('AC-07 补测：messages / responses 直通路径 null 与空串 model 同样覆写为对外名', async () => {
+  for (const mode of ['model-echo-messages-null-model', 'model-echo-messages-empty-model']) {
+    upstreamMode = mode;
+    const result = await gateway('/v1/messages', {
+      method: 'POST',
+      slug: 'http-ai',
+      headers: { 'x-api-key': TOKEN },
+      body: { model: 'client-model', max_tokens: 16, messages: [{ role: 'user', content: 'hi' }] },
+    });
+    assert.equal(result.response.status, 200, `${mode}: ${result.text}`);
+    assert.equal(result.json.model, 'client-model', mode);
+  }
+  for (const mode of ['model-echo-responses-null-model', 'model-echo-responses-empty-model']) {
+    upstreamMode = mode;
+    const result = await gateway('/v1/responses', {
+      method: 'POST',
+      slug: 'http-ai-responses',
+      headers: { 'x-api-key': TOKEN },
+      body: { model: 'client-model', input: 'hi', stream: false },
+    });
+    assert.equal(result.response.status, 200, `${mode}: ${result.text}`);
+    assert.equal(result.json.model, 'client-model', mode);
+  }
+});
+
+test('AC-06 补测：responses 合成 response.completed 帧在上游无 model 时不新增字段', async () => {
+  upstreamMode = 'model-echo-responses-no-model';
+  const result = await gateway('/v1/responses', {
+    method: 'POST',
+    slug: 'http-ai-responses',
+    headers: { 'x-api-key': TOKEN },
+    body: { model: 'client-model', input: 'hi', stream: true },
+  });
+  assert.equal(result.response.status, 200, result.text);
+  assert.match(result.response.headers.get('content-type') || '', /text\/event-stream/);
+  const completed = modelEchoEventData<{ response: Record<string, unknown> }>(
+    result.text,
+    'response.completed',
+  );
+  assert.equal(
+    Object.hasOwn(completed.response, 'model'),
+    false,
+    '合成帧结构与直通一致：不新增 model',
+  );
+  assert.equal(completed.response.id, 'resp_me');
+  assert.doesNotMatch(result.text, /client-model/, '无 model 时不凭空写入对外名');
+});
+
+test('AC-05 补测：response.failed / response.incomplete 帧转为固定脱敏错误帧，不透传上游回显名', async () => {
+  for (const mode of ['model-echo-responses-sse-failed', 'model-echo-responses-sse-incomplete']) {
+    upstreamMode = mode;
+    const result = await gateway('/v1/responses', {
+      method: 'POST',
+      slug: 'http-ai-responses',
+      headers: { 'x-api-key': TOKEN },
+      body: { model: 'client-model', input: 'hi', stream: true },
+    });
+    assert.equal(result.response.status, 200, `${mode}: ${result.text}`);
+    // 既有安全行为：failed/incomplete 不透传，统一替换为通用错误帧（保持不变）。
+    assert.match(result.text, /event: error/, mode);
+    assert.match(result.text, /上游流式响应中断/, mode);
+    assert.doesNotMatch(result.text, new RegExp(MODEL_ECHO), `${mode}：不得透传上游回显名`);
+    assert.doesNotMatch(
+      result.text,
+      /server_error|max_output_tokens/,
+      `${mode}：不透传上游错误细节`,
+    );
+    // failed/incomplete 帧之前的 created/delta 事件仍正常转发并完成 model 覆写。
+    if (mode === 'model-echo-responses-sse-failed') {
+      const created = modelEchoEventData<{ response: { model: string } }>(
+        result.text,
+        'response.created',
+      );
+      assert.equal(created.response.model, 'client-model');
+    }
+    const row = await modelEchoRow(result, '/ai/http-ai-responses/v1/responses');
+    assert.equal(row.detail.stream_error, true, `${mode}：failed/incomplete 打 stream_error`);
+  }
 });

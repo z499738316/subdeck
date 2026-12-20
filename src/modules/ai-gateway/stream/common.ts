@@ -1,4 +1,5 @@
 import { hasMeaningfulUpstreamError } from '../../../shared/ai/protocol/index.js';
+import { isPlainObject } from '../../../shared/object.js';
 import { STREAM_IDLE_TIMEOUT_MS } from '../constants.js';
 import type { AiJsonObject, AiOpenAiUsage, AiTokenUsage } from '../../../types/ai.js';
 import { AiUpstreamError } from '../errors.js';
@@ -145,10 +146,32 @@ function resolveStreamIdle(value: unknown) {
   return Number.isFinite(number) && number > 0 ? Math.floor(number) : STREAM_IDLE_TIMEOUT_MS;
 }
 
+/**
+ * 直通响应 model 回写：对象上已存在 model 字段（含 null/空串）时覆写为命中条目的
+ * 对外名；上游未携带 model 时不新增字段（保持直通保真）。必须在指标采集之后调用。
+ */
+function overrideExistingModel(target: unknown, model: unknown): boolean {
+  if (typeof model !== 'string' || !model || !isPlainObject(target)) return false;
+  if (!Object.hasOwn(target, 'model')) return false;
+  target.model = model;
+  return true;
+}
+
+/**
+ * 合成 SSE 分支：合成帧本身恒带 model 字段（chat chunk / anthropic message_start），
+ * 因此把上游 JSON 对象的 model 直接写为对外名；非对象保持原样。
+ */
+function applySyntheticModel(target: unknown, model: unknown): void {
+  if (typeof model !== 'string' || !model || !isPlainObject(target)) return;
+  target.model = model;
+}
+
 export {
+  applySyntheticModel,
   beginSseResponse,
   isEventStreamResponse,
   markOpenAiChunkMetrics,
+  overrideExistingModel,
   parseUpstreamJsonText,
   readUpstreamJson,
   resolveStreamIdle,

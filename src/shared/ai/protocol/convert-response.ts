@@ -34,6 +34,16 @@ export function mapStopReason(reason: unknown): string | null {
   }
 }
 
+/**
+ * 非流式响应转换的客户端可见模型名：调用方传入的对外名（命中条目映射）优先，
+ * 未传入时才回落到上游回显名。网关日志口径的上游真名由调用方在转换前采集。
+ */
+function visibleModel(model: unknown, upstreamModel: unknown): string {
+  const own = typeof model === 'string' ? model.trim() : '';
+  if (own) return own;
+  return String(upstreamModel || '');
+}
+
 export function openAiResponseToAnthropic(
   data: AiOpenAiCompletion = {},
   { model }: { model?: unknown } = {},
@@ -72,7 +82,7 @@ export function openAiResponseToAnthropic(
     id: newMessageId(),
     type: 'message',
     role: 'assistant',
-    model: String(data.model || model || ''),
+    model: visibleModel(model, data.model),
     content,
     stop_reason:
       mapStopReason(choice?.finish_reason) || (toolCalls.length ? 'tool_use' : 'end_turn'),
@@ -150,7 +160,7 @@ export function anthropicResponseToOpenAi(
     id: newCompletionId(),
     object: 'chat.completion',
     created: Number.isFinite(Number(created)) ? Number(created) : Math.floor(Date.now() / 1000),
-    model: String(data.model || model || ''),
+    model: visibleModel(model, data.model),
     choices: [
       {
         index: 0,

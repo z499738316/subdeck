@@ -4,7 +4,7 @@ import {
 } from '../../../shared/ai/protocol/index.js';
 import { readResponseText } from '../http.js';
 import type { createUsageMetrics } from '../protocol/metrics.js';
-import { parseUpstreamJsonText } from './common.js';
+import { overrideExistingModel, parseUpstreamJsonText } from './common.js';
 
 /** 响应写出视窗：Node http ServerResponse 与 handler 的结构性 seam 均可传入。 */
 interface ResponseWriter {
@@ -61,6 +61,8 @@ export async function sendOpenAiNonStreaming(
     metrics?.captureStopReason(
       (data?.choices as Array<{ finish_reason?: unknown }> | null | undefined)?.[0]?.finish_reason,
     );
+    // 直通默认编码沿用 OpenAI 形状：仅把响应 model 回写为命中条目的对外名（采集之后）。
+    overrideExistingModel(data, model);
   }
   res.writeHead(200, {
     'content-type': 'application/json; charset=utf-8',
@@ -97,6 +99,8 @@ export async function sendNonStreaming(
     metrics?.captureAnthropicUsage(data?.usage);
     metrics?.captureUpstreamModel(data?.model);
     metrics?.captureStopReason(data?.stop_reason);
+    // 直通默认编码沿用 Anthropic 形状：仅把响应 model 回写为命中条目的对外名（采集之后）。
+    overrideExistingModel(data, model);
   }
   res.writeHead(200, {
     'content-type': 'application/json; charset=utf-8',

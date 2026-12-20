@@ -69,6 +69,7 @@ interface FailoverOptions {
 }
 
 interface StreamResponsesOptions {
+  model?: string;
   signal?: AbortSignal;
   redactValues?: string[];
   secrets?: string[];
@@ -77,6 +78,7 @@ interface StreamResponsesOptions {
 }
 
 interface SendResponsesNonStreamingOptions {
+  model?: string;
   redactValues?: string[];
   secrets?: string[];
   metrics?: UsageMetrics | null;
@@ -195,6 +197,7 @@ export async function handleResponsesRequest({
   try {
     if (stream) {
       await streamResponsesPassthroughSeam(response, res, {
+        model,
         signal,
         redactValues,
         secrets,
@@ -202,7 +205,7 @@ export async function handleResponsesRequest({
         idleMs: runtimeTimeout(runtime, 'streamIdle', STREAM_IDLE_TIMEOUT_MS),
       });
     } else {
-      await sendResponsesNonStreamingSeam(response, res, { redactValues, secrets, metrics });
+      await sendResponsesNonStreamingSeam(response, res, { model, redactValues, secrets, metrics });
     }
   } catch (err) {
     failed = true;

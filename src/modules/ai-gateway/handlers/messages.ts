@@ -86,6 +86,7 @@ interface FailoverOptions {
 }
 
 interface StreamAnthropicOptions {
+  model?: string;
   signal?: AbortSignal;
   redactValues?: string[];
   secrets?: string[];
@@ -153,6 +154,7 @@ async function streamMessagesResponse(context: MessagesStreamContext) {
     return;
   }
   await streamAnthropicUpstreamSeam(response, res, {
+    model,
     signal,
     redactValues,
     secrets,

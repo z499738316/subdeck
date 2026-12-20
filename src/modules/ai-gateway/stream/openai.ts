@@ -15,9 +15,11 @@ import type { createUsageMetrics } from '../protocol/metrics.js';
 import { isSseKeepAliveFrame, sanitizeErrorText, sanitizeOpenAiErrorChunk } from '../sanitize.js';
 import { STREAM_ERROR_MESSAGE, writeWithBackpressure } from './backpressure.js';
 import {
+  applySyntheticModel,
   beginSseResponse,
   isEventStreamResponse,
   markOpenAiChunkMetrics,
+  overrideExistingModel,
   readUpstreamJson,
   resolveStreamIdle,
   writeSyntheticSse,
@@ -38,6 +40,7 @@ interface ResponseWriter {
 type UsageMetrics = ReturnType<typeof createUsageMetrics>;
 
 interface OpenAiPassthroughOptions {
+  model?: unknown;
   signal?: AbortSignal;
   redactValues?: ReadonlyArray<unknown>;
   secrets?: ReadonlyArray<unknown>;
@@ -52,6 +55,7 @@ interface StreamAnthropicToOpenAiOptions extends OpenAiPassthroughOptions {
 }
 
 interface OpenAiPumpContext {
+  model?: unknown;
   signal?: AbortSignal;
   redactValues: ReadonlyArray<unknown>;
   secrets: ReadonlyArray<unknown>;
@@ -93,6 +97,8 @@ async function handlePassthroughFrame(
   // 透传路径也不能信任未识别的错误形状，统一先剥离未知字段。
   const sanitized = sanitizeOpenAiErrorChunk(chunk, ctx.redactValues, ctx.secrets, frame.event);
   markOpenAiChunkMetrics(sanitized, frame.event, ctx.metrics);
+  // 指标采集之后再把 model 回写为命中条目的对外名（上游无 model 的帧不新增字段）。
+  overrideExistingModel(sanitized, ctx.model);
   return writeWithBackpressure(res, `data: ${JSON.stringify(sanitized)}\n\n`);
 }
 
@@ -130,6 +136,7 @@ export async function streamOpenAiPassthrough(
   response: Response,
   res: ResponseWriter,
   {
+    model,
     signal,
     redactValues = [],
     secrets = [],
@@ -145,6 +152,8 @@ export async function streamOpenAiPassthrough(
     metrics?.captureStopReason(
       (data?.choices as Array<{ finish_reason?: unknown }> | null | undefined)?.[0]?.finish_reason,
     );
+    // 合成 SSE 前把 model 回写为对外名（采集上游回显之后）。
+    applySyntheticModel(data, model);
     await writeSyntheticSse(res, openAiCompletionToSse(data, { includeUsage }));
     return;
   }
@@ -157,6 +166,7 @@ export async function streamOpenAiPassthrough(
 
   try {
     await pumpOpenAiPassthrough(response.body, res, {
+      model,
       signal,
       redactValues,
       secrets,
