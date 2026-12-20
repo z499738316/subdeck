@@ -178,7 +178,7 @@ test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f
     ['profile', 14],
     ['holidays', 14],
     ['b4', 21],
-    ['b3b', 135],
+    ['b3b', 136],
     ['b3c', 53],
     ['b5a', 10],
     ['b5b/mcp', 52],
@@ -196,7 +196,6 @@ test('批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f
     ['rule-formats', 1],
     ['proxy', 1],
     ['mcp-server', 1],
-    ['plugins', 17],
     ['plugin-host', 83],
   ] as Array<[string, number]>) {
     const files = fs
@@ -463,7 +462,7 @@ function assertSqliteHttpFamiliesScanned(scanned: Set<string>) {
     .readdirSync(path.join(root, 'src/http/fastify/contracts'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(contractsTs.length, 55, 'contracts 必须恰为 55 个 .ts（含 L2 5 个）');
+  assert.equal(contractsTs.length, 54, 'contracts 必须恰为 54 个 .ts（含 L2 5 个）');
   for (const name of contractsTs) {
     const rel = `src/http/fastify/contracts/${name}`;
     assert.ok(scanned.has(rel), `${rel} 必须进入 sqlite 语义扫描集合`);
@@ -472,7 +471,7 @@ function assertSqliteHttpFamiliesScanned(scanned: Set<string>) {
     .readdirSync(path.join(root, 'src/http/fastify/routes'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(routesTs.length, 46, 'routes 必须恰为 46 个 .ts（含 L2 4 个）');
+  assert.equal(routesTs.length, 45, 'routes 必须恰为 45 个 .ts（含 L2 4 个）');
   for (const name of routesTs) {
     const rel = `src/http/fastify/routes/${name}`;
     assert.ok(scanned.has(rel), `${rel} 必须进入 sqlite 语义扫描集合`);

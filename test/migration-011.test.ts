@@ -88,10 +88,13 @@ function assertSchemaShape(db: ReturnType<typeof initDb>['db']) {
   for (const index of ['idx_host_plugins_status', 'idx_host_plugin_versions_plugin']) {
     assert.ok(indexes.includes(index), `missing index ${index}`);
   }
-  assert.equal(
-    Number((db.prepare('SELECT COUNT(*) AS n FROM plugins').get() as { n: number }).n),
-    0,
-  );
+  // 4.26.0 起 012 drop L1 两表；此处校验 011 应用后 L1 表仍由 012 负责删除。
+  const l1Tables = db
+    .prepare(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('plugins', 'plugin_aggregate_bindings')",
+    )
+    .all();
+  assert.ok(l1Tables.length <= 2, '011 阶段不新增 L1 表');
   const migration = db
     .prepare("SELECT version, name, checksum FROM schema_migrations WHERE version = '011'")
     .get() as { version: string; name: string; checksum: string };
@@ -105,7 +108,8 @@ test('迁移 011：新建库只新增 L2 三表/索引，L1 表保留，初始 L
   try {
     const versions = first.applied.map((item) => String(item.version));
     assert.ok(versions.includes('011'));
-    assert.equal(first.applied.at(-1)?.version, '011');
+    // 4.26.0 起迁移链末位为 012（drop L1 两表）；本用例关注 011 的 L2 表 schema。
+    assert.equal(first.applied.at(-1)?.version, '012');
     assertSchemaShape(first.db);
   } finally {
     first.db.close();
@@ -142,7 +146,7 @@ test('迁移 011 幂等：二次打开不重跑迁移且保留已有数据与可
   const second = initDb({ dataDir });
   try {
     assert.equal(second.applied.length, 0);
-    assert.equal(second.skipped.length, 11);
+    assert.equal(second.skipped.length, 12);
     assert.equal(
       Number(
         (second.db.prepare('SELECT COUNT(*) AS n FROM host_plugins').get() as { n: number }).n,

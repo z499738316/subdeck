@@ -4,7 +4,6 @@ export const SETTINGS_SECTIONS = [
   'ai-billing',
   'ai-budget',
   'access-tokens',
-  'plugins',
   'appearance',
   'about',
 ] as const;
@@ -36,10 +35,6 @@ export const SETTINGS_SECTION_NAV: SettingsSectionNavItem[] = [
   {
     key: 'access-tokens',
     label: '访问令牌',
-  },
-  {
-    key: 'plugins',
-    label: '插件',
   },
   {
     key: 'appearance',

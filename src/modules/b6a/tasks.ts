@@ -4,6 +4,7 @@
  * 定时器 unref；stop 幂等；异常只记录非敏感日志，不影响进程。
  */
 import { moduleLogger, errText } from '../../infra/logger.js';
+import { classifySyncFailure as syncFailInfo } from '../b3b/resources/sync-reason.js';
 import {
   buildSourceSyncFailurePayload,
   clearSourceSyncEventState,
@@ -158,6 +159,8 @@ interface CreateTasksOptions {
   clock?: () => number;
 }
 export function notifySourceSyncFailure(ctx: TaskContext, row: SourceSyncRow, err: Err): void {
+  const info = syncFailInfo(err);
+  ctx.log.warn('资源自动同步失败', { id: Number(row.id), ...info, error: errText(err as Err) });
   try {
     if (typeof ctx.dispatch !== 'function') return;
     ctx.dispatch(buildSourceSyncFailurePayload(row, err));
@@ -193,7 +196,6 @@ export async function runResourceSyncCycle(ctx: TaskContext): Promise<number> {
       }
     } catch (err) {
       if (taskStopped(ctx, 'resource-sync')) break;
-      ctx.log.warn('资源自动同步失败', { id: Number(row.id), error: errText(err as Err) });
       notifySourceSyncFailure(ctx, row, err as Err);
     }
   }

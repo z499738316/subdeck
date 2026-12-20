@@ -11,6 +11,21 @@ const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/g; // eslint-disable-line no-cont
 const JWS_TOKEN_SHAPE = `eyJ[A-Za-z0-9_-]*\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+`;
 const SIGNED_VIDEO_PATTERN = new RegExp(`/v1/videos/${JWS_TOKEN_SHAPE}(?=/content(?:/|$)|$)`, 'g');
 const SIGNED_VIDEO_ID_PATTERN = new RegExp(JWS_TOKEN_SHAPE, 'g');
+// REL-V4：4.25.0 之前签发的旧自写 token（`sdv1.<base64url 载荷>.<22 字符签名>`）仍存在于
+// 历史分享链接/日志中，追加同形替换（→ `[signed]`）；JWS 规则不动。签名段按旧实现定长
+// 22 收紧、载荷设下限，前缀不分大小写（排障字段，过度脱敏无害）；左边界排除字母数字与
+// `.-`，`xsdv1.`/`asd-sdv1.`/无点/截断形状不误伤；字符类不含 `.`，量词不嵌套（线性）。
+const LEGACY_VIDEO_TOKEN_SHAPE = '[Ss][Dd][Vv]1\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{22}';
+// path 侧 `/v1/videos/` 前缀本身就是 token 左边界（slug 不含 `.`，紧邻 token 的是 `/`），
+// 不再加 lookbehind；variant 侧无位置锚定，用 lookbehind 排除 `xsdv1.`/`asd-sdv1.` 形状。
+const LEGACY_SIGNED_VIDEO_PATTERN = new RegExp(
+  `/v1/videos/${LEGACY_VIDEO_TOKEN_SHAPE}(?=/content(?:/|$)|$)`,
+  'g',
+);
+const LEGACY_SIGNED_VIDEO_ID_PATTERN = new RegExp(
+  `(?<![A-Za-z0-9_.-])${LEGACY_VIDEO_TOKEN_SHAPE}`,
+  'g',
+);
 
 interface SanitizePathOptions {
   maxLength?: number;
@@ -77,6 +92,7 @@ export function sanitizeAccessPath(
     pathname = pathname.replace(CONTROL_PATTERN, '');
   }
   pathname = pathname.replace(SIGNED_VIDEO_PATTERN, '/v1/videos/[signed]');
+  pathname = pathname.replace(LEGACY_SIGNED_VIDEO_PATTERN, '/v1/videos/[signed]');
   pathname = redactPatTokens(pathname);
   return maxLength === Infinity ? pathname : pathname.slice(0, maxLength);
 }
@@ -94,6 +110,7 @@ export function sanitizeAccessVariant(
   let text = decodeAndStripQuery(value);
   text = text.replace(CONTROL_PATTERN, '');
   text = text.replace(SIGNED_VIDEO_ID_PATTERN, '[signed]');
+  text = text.replace(LEGACY_SIGNED_VIDEO_ID_PATTERN, '[signed]');
   text = redactPatTokens(text);
   return maxLength === Infinity ? text : text.slice(0, maxLength);
 }

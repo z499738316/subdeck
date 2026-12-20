@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-19
+updated: 2026-12-20
 canonical_for: ["changelog"]
 supersedes: []
 ---
@@ -12,6 +12,18 @@ supersedes: []
 
 > 以下为历史变更记录；其中的前端文件名指当时版本的静态入口脚本，P8-R1 后已由 `web/` React 源码替代，仅作历史参考。
 > 历史条目中的生产域名已脱敏为 `example.com`，版本、日期与变更语义不变。
+
+### 4.26.0（2026-12-20）
+
+移除 L1 受限转换插件系统、统一到扩展页插件管理（L2）；修复访问日志对旧版视频签名 ID 的脱敏缺口，补齐来源自动同步失败的原因分类。公开链接、规则输出与订阅链接不变。
+
+- **移除 L1 插件系统（统一到 L2）**：设置里的「插件」分区与旧插件接口 `/api/v1/plugins*`（7 路径 / 10 操作）、官方示例插件、公开输出转换钩子一并移除；插件统一从侧栏「扩展 → 插件管理」（`/plugins`，`/api/v1/extensions/plugins*`）使用。迁移 `012_drop_l1_plugins.sql` 删除迁移 010 的 `plugins` 与 `plugin_aggregate_bindings` 两表（迁移数 11 → 12、表数 61 → 59；当前无插件数据，零数据损失）。设置页分区 8 → 7，旧深链回退默认分区；管理 API 契约 177 路径 / 230 操作 → 170 路径 / 220 操作。规则聚合 5 条公开路径的输出与响应头不变。
+- **修复**：①访问日志对 4.24.0 之前旧版视频签名 ID（`sdv1.` 三段格式）补齐脱敏（路径与变体字段均替换为 `[signed]`，现行签名格式的脱敏行为不变）；②来源自动同步失败的失败原因分类——后台日志带错误码与原因类别，资源页失败原因区分格式不合法 / 体积超限 / 零规则行 / 全部未知类型 / 网络 / 超时，通知对内容校验失败归类为「内容校验未通过」，不再一律显示「网络连接失败」。
+- **不兼容变更（旧 → 新）**：
+  - 设置 → 插件分区与 `/api/v1/plugins*` 接口 → 移除（404），替代为「扩展 → 插件管理」（`/plugins`、`/api/v1/extensions/plugins*`）。
+  - 迁移 010 的 `plugins`、`plugin_aggregate_bindings` 两表 → 迁移 012 删除（回滚到 4.25.0 需整库恢复发布前备份，不可仅退镜像）。
+  - 官方示例插件与 `rules.output.transform` 公开输出钩子 → 移除（生产无绑定，规则输出不变）。
+- **版本**：`package.json`、`package-lock.json`、`src/modules/mcp-server/core/constants.ts` 兜底、`README.md`、`README.en.md` 统一为 4.26.0；`/health` 返回 `{"status":"ok","version":"4.26.0"}`，MCP `serverInfo.version` 同步。
 
 ### 4.25.0（2026-12-19）
 

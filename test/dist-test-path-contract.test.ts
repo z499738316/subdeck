@@ -45,12 +45,12 @@ function assertMigratedGroups(names: string[], migrated: string[]): void {
       ['f', 133],
       ['g', 3],
       ['h', 2],
-      ['l', 10],
+      ['l', 11],
       ['m', 33],
       ['n', 15],
       ['o', 9],
-      ['p', 73],
-      ['r', 12],
+      ['p', 63],
+      ['r', 13],
       ['s', 31],
       ['t', 9],
       ['u', 2],
@@ -59,7 +59,7 @@ function assertMigratedGroups(names: string[], migrated: string[]): void {
     ];
     for (const [prefix, count] of migratedGroups)
       assert.equal(migratedByPrefix(prefix).length, count, `批次 8h ${prefix}* ${count}`);
-    assert.equal(migrated.length, 481, '新增后 .test.ts 总数');
+    assert.equal(migrated.length, 474, '新增后 .test.ts 总数');
   }
   const dual = names.filter(
     (name) => name.endsWith('.test.ts') && names.includes(name.replace(/\.ts$/, '.js')),
@@ -239,13 +239,13 @@ test('子进程与运行期读取：测试不 spawn 源码 server/DB CLI，迁�
     });
   }
   assert.deepEqual(offenders, [], offenders.join('\n'));
-  if (!PUBLIC_TREE) assert.equal(files.filter((f) => f.endsWith('.ts')).length, 538);
+  if (!PUBLIC_TREE) assert.equal(files.filter((f) => f.endsWith('.ts')).length, 530);
   assert.deepEqual(
     files.filter((file) => /\.(js|mjs)$/.test(file)),
     [],
     'test/** 不得残留 .js/.mjs',
   );
-  assert.equal(files.filter((file) => /[/\\]helpers[/\\][^/\\]+\.ts$/.test(file)).length, 51);
+  assert.equal(files.filter((file) => /[/\\]helpers[/\\][^/\\]+\.ts$/.test(file)).length, 50);
   assert.equal(files.filter((file) => /[/\\]fixtures[/\\].*\.ts$/.test(file)).length, 4);
 
   assertStaticGovernanceSqlReads(files);

@@ -1,7 +1,7 @@
 ---
 status: current
 owner: dev
-updated: 2026-12-19
+updated: 2026-12-20
 canonical_for: ["docs-index"]
 supersedes: []
 ---
@@ -21,7 +21,7 @@ supersedes: []
 | 测试 | `docs/test-data-fixture.md` → `docs/coding-standards.md` 测试章节 |
 | 部署 | `docs/architecture.md` → `docs/migrations/3.0-upgrade.md` → `docs/usage.md` 部署/反代/备份章节 |
 | AI 网关 | `docs/architecture.md` → `docs/usage.md` AI 网关章节 → `docs/ai-assistant-mcp.md` |
-| 插件 | `docs/plugins.md` → `docs/plugin-host.md` → `docs/plugin-system-decision.md` → `docs/schema-3.0.md` |
+| 插件 | `docs/plugin-host.md` → `docs/plugin-system-decision.md` → `docs/schema-3.0.md` |
 
 ## 当前文档（current）
 
@@ -52,9 +52,8 @@ supersedes: []
 | `docs/api-reference.md` | api-reference（静态 API 参考） | 由 `contracts/openapi.json` 生成；认证、错误模型、操作摘要与示例 |
 | `docs/i18n-policy.md` | i18n-policy（语言方向） | W4-1 采用 B 中文优先与英文最小集边界/非目标 |
 | `docs/release-policy.md` | release-policy（发布策略） | 支持线/窗口、版本语义、发布顺序、签名验证、版本一致性与公开快照同步 |
-| `docs/plugins.md` | plugins（L1 受限转换插件） | L1 扩展点、包/manifest、隔离/失败语义、官方示例、API 摘要与安全边界 |
 | `docs/plugin-host.md` | plugin-host（L2 插件宿主与插件管理） | L2 manifest/包、host.v1 API、隔离/限额、受控出站、iframe/token、数据/日志/快照/备份、升级回滚、审计与边界 |
-| `docs/plugin-system-decision.md` | plugin-system-decision（插件决策） | L0 保留、L1 受限转换插件 MVP 交付、L2 受控插件宿主 + 插件管理启动与边界 |
+| `docs/plugin-system-decision.md` | plugin-system-decision（插件决策） | L0 保留、L1 已于 4.26.0 移除、L2 为唯一插件系统 |
 
 ## 历史归档（不随公开仓库发布）
 

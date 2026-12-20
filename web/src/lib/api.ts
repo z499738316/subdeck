@@ -6,7 +6,6 @@ import { logsApi } from './api/logs';
 import { mcpApi } from './api/mcp';
 import { resourcesApi } from './api/resources';
 import { monitorApi } from './api/monitor';
-import { pluginsApi } from './api/plugins';
 import { extensionsPluginsApi } from './api/extensions-plugins';
 import { settingsApi } from './api/settings';
 
@@ -22,7 +21,6 @@ export const api = {
   ...mcpApi,
   ...monitorApi,
   ...logsApi,
-  ...pluginsApi,
   ...extensionsPluginsApi,
 };
 

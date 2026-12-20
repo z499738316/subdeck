@@ -283,21 +283,6 @@ export type PatTokenListResponse = { data: Array<PatTokenView>; meta: { max: num
 export type PatTokenCreateRequest = { name: string; permission?: 'readonly' | 'readwrite'; expiresInDays?: number | null };
 export type PatTokenCreateResponse = { data: { token: string; item: PatTokenView } };
 export type PatTokenIdParams = { id: string };
-export type PluginLastError = { category: 'timeout' | 'crash' | 'invalid_output' | 'output_too_large' | 'input_too_large' | 'busy' | 'runner_error'; at: string };
-export type PluginBindingView = { aggregateId: number; name: string; ruleType: 'proxy' | 'replace' | 'toc'; enabled: boolean };
-export type PluginSummary = { id: string; name: string; version: string; apiVersion: number; description: string; hook: string; enabled: boolean; autoDisabled: boolean; boundCount: number; sourceBytes: number; lastError: { category: 'timeout' | 'crash' | 'invalid_output' | 'output_too_large' | 'input_too_large' | 'busy' | 'runner_error'; at: string } | null; createdAt: string; updatedAt: string };
-export type PluginDetail = { id: string; name: string; version: string; apiVersion: number; description: string; hook: string; enabled: boolean; autoDisabled: boolean; boundCount: number; sourceBytes: number; lastError: { category: 'timeout' | 'crash' | 'invalid_output' | 'output_too_large' | 'input_too_large' | 'busy' | 'runner_error'; at: string } | null; createdAt: string; updatedAt: string; source: string; bindings: Array<{ aggregateId: number; name: string; ruleType: 'proxy' | 'replace' | 'toc'; enabled: boolean }> };
-export type PluginListResponse = { data: Array<{ id: string; name: string; version: string; apiVersion: number; description: string; hook: string; enabled: boolean; autoDisabled: boolean; boundCount: number; sourceBytes: number; lastError: { category: 'timeout' | 'crash' | 'invalid_output' | 'output_too_large' | 'input_too_large' | 'busy' | 'runner_error'; at: string } | null; createdAt: string; updatedAt: string }> };
-export type PluginDetailResponse = { data: { id: string; name: string; version: string; apiVersion: number; description: string; hook: string; enabled: boolean; autoDisabled: boolean; boundCount: number; sourceBytes: number; lastError: { category: 'timeout' | 'crash' | 'invalid_output' | 'output_too_large' | 'input_too_large' | 'busy' | 'runner_error'; at: string } | null; createdAt: string; updatedAt: string; source: string; bindings: Array<{ aggregateId: number; name: string; ruleType: 'proxy' | 'replace' | 'toc'; enabled: boolean }> } };
-export type PluginOfficialExample = { manifest: { id: string; name: string; version: string; apiVersion: 1; entry: 'index.mjs'; description: string; hook: 'rules.output.transform' }; source: string };
-export type PluginOfficialExampleResponse = { data: { manifest: { id: string; name: string; version: string; apiVersion: 1; entry: 'index.mjs'; description: string; hook: 'rules.output.transform' }; source: string } };
-export type PluginPackageRequest = { manifest: { id: string; name: string; version: string; apiVersion: 1; entry: 'index.mjs'; description: string; hook: 'rules.output.transform' }; source: string; acknowledgeRisk: boolean };
-export type PluginBindingsRequest = { aggregateIds: Array<number> };
-export type PluginEnableRequest = { acknowledgeRisk: boolean };
-export type PluginTestRequest = { content: string; contentType?: 'text/plain' | 'text/yaml' | 'application/json'; format?: 'proxy-list' | 'proxy-sing-box' | 'proxy-adguard' | 'replacerule-legado' | 'tocrule-legado' };
-export type PluginTestResult = { ok: boolean; output?: string; errorCategory?: 'timeout' | 'crash' | 'invalid_output' | 'output_too_large' | 'input_too_large' | 'busy' | 'runner_error'; inputBytes: number; outputBytes?: number; durationMs: number };
-export type PluginTestResponse = { data: { ok: boolean; output?: string; errorCategory?: 'timeout' | 'crash' | 'invalid_output' | 'output_too_large' | 'input_too_large' | 'busy' | 'runner_error'; inputBytes: number; outputBytes?: number; durationMs: number } };
-export type PluginIdParams = { id: string };
 export type PluginHostPermissions = { network: Array<string>; allowPrivateNetwork: boolean; hostApi: Array<'config.read' | 'storage.kv' | 'http.request' | 'subscriptions.read' | 'subscriptions.write' | 'subscriptions.content.write' | 'aggregates.read' | 'aggregates.write' | 'resources.read' | 'notifications.emit' | 'log.write'>; publicHttp: boolean };
 export type PluginHostConfigField = { key: string; label: string; type: 'string' | 'password' | 'url' | 'number' | 'boolean' | 'select' | 'list'; required?: boolean; default?: string | number | boolean | Array<string>; placeholder?: string; help?: string; pattern?: string; min?: number; max?: number; options?: Array<{ value: string; label: string }> };
 export type PluginHostManifest = { apiVersion: string; id: string; name: string; version: string; type: 'connector' | 'ai-adapter' | 'utility'; entry: string; description: string; compatibility: { subdeck: string }; permissions: { network: Array<string>; allowPrivateNetwork: boolean; hostApi: Array<'config.read' | 'storage.kv' | 'http.request' | 'subscriptions.read' | 'subscriptions.write' | 'subscriptions.content.write' | 'aggregates.read' | 'aggregates.write' | 'resources.read' | 'notifications.emit' | 'log.write'>; publicHttp: boolean }; ui?: { entry: string }; menu?: { label: string; icon?: string; path?: string }; dataVersion: number; configSchema: Array<{ key: string; label: string; type: 'string' | 'password' | 'url' | 'number' | 'boolean' | 'select' | 'list'; required?: boolean; default?: string | number | boolean | Array<string>; placeholder?: string; help?: string; pattern?: string; min?: number; max?: number; options?: Array<{ value: string; label: string }> }>; configReload: 'restart' | 'live' };
@@ -541,16 +526,6 @@ export const API_PATHS = {
   pluginHostUiToken: '/api/v1/extensions/plugins/{id}/ui-token',
   pluginHostUninstall: '/api/v1/extensions/plugins/{id}',
   pluginHostUpgrade: '/api/v1/extensions/plugins/{id}/upgrade',
-  pluginsBindingsUpdate: '/api/v1/plugins/{id}/bindings',
-  pluginsDisable: '/api/v1/plugins/{id}/actions/disable',
-  pluginsEnable: '/api/v1/plugins/{id}/actions/enable',
-  pluginsGet: '/api/v1/plugins/{id}',
-  pluginsInstall: '/api/v1/plugins',
-  pluginsList: '/api/v1/plugins',
-  pluginsOfficialExample: '/api/v1/plugins/examples/official',
-  pluginsTest: '/api/v1/plugins/{id}/actions/test',
-  pluginsUninstall: '/api/v1/plugins/{id}',
-  pluginsUpdate: '/api/v1/plugins/{id}',
   resourcesAvailability: '/api/v1/resources/{id}/availability',
   resourcesCreate: '/api/v1/resources',
   resourcesDelete: '/api/v1/resources/{id}',
@@ -773,16 +748,6 @@ export const API_OPERATIONS = {
   pluginHostUiToken: { method: 'GET', path: '/api/v1/extensions/plugins/{id}/ui-token' },
   pluginHostUninstall: { method: 'DELETE', path: '/api/v1/extensions/plugins/{id}' },
   pluginHostUpgrade: { method: 'POST', path: '/api/v1/extensions/plugins/{id}/upgrade' },
-  pluginsBindingsUpdate: { method: 'PUT', path: '/api/v1/plugins/{id}/bindings' },
-  pluginsDisable: { method: 'POST', path: '/api/v1/plugins/{id}/actions/disable' },
-  pluginsEnable: { method: 'POST', path: '/api/v1/plugins/{id}/actions/enable' },
-  pluginsGet: { method: 'GET', path: '/api/v1/plugins/{id}' },
-  pluginsInstall: { method: 'POST', path: '/api/v1/plugins' },
-  pluginsList: { method: 'GET', path: '/api/v1/plugins' },
-  pluginsOfficialExample: { method: 'GET', path: '/api/v1/plugins/examples/official' },
-  pluginsTest: { method: 'POST', path: '/api/v1/plugins/{id}/actions/test' },
-  pluginsUninstall: { method: 'DELETE', path: '/api/v1/plugins/{id}' },
-  pluginsUpdate: { method: 'PUT', path: '/api/v1/plugins/{id}' },
   resourcesAvailability: { method: 'GET', path: '/api/v1/resources/{id}/availability' },
   resourcesCreate: { method: 'POST', path: '/api/v1/resources' },
   resourcesDelete: { method: 'DELETE', path: '/api/v1/resources/{id}' },

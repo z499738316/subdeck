@@ -66,8 +66,8 @@ async function makeApp(t: TestContext): Promise<B3cContext> {
   return ctx as B3cContext;
 }
 
-test('registry：230 操作/177 路径，B3c 恰 18，全部受保护、无 csrf:false/HEAD/accessLog', async (t) => {
-  assert.equal(API_ROUTES.length, 230);
+test('registry：220 操作/170 路径，B3c 恰 18，全部受保护、无 csrf:false/HEAD/accessLog', async (t) => {
+  assert.equal(API_ROUTES.length, 220);
   const b3c = API_ROUTES.filter((route) => isB3c(route.path));
   assert.equal(b3c.length, 19);
   assert.equal(new Set(b3c.map((route) => route.path)).size, 18);
@@ -75,11 +75,11 @@ test('registry：230 操作/177 路径，B3c 恰 18，全部受保护、无 csrf
   const apiRoutes = ctx.app.routeManifest.filter(
     (route) => route.url.startsWith('/api/v1/') && (route.config as RouteConfig)?.external !== true,
   );
-  assert.equal(apiRoutes.length, 230);
+  assert.equal(apiRoutes.length, 220);
   assert.equal(
     apiRoutes.flatMap((route) => route.methods.map((method) => String(method).toUpperCase()))
       .length,
-    232,
+    222,
   );
   assert.equal(
     ctx.app.routeManifest.some((route) => route.url.startsWith('/deck')),
@@ -188,15 +188,15 @@ test('Location 指向 /api/v1 当前前缀', async (t) => {
   await ctx.request('POST', `/api/v1/check-runs/${json(root).data.id}/actions/cancel`);
 });
 
-test('OpenAPI：177 路径/230 操作（B3c 18 路径/19 操作）、无 /deck、CSV content、pricing 恰一条', () => {
+test('OpenAPI：170 路径/220 操作（B3c 18 路径/19 操作）、无 /deck、CSV content、pricing 恰一条', () => {
   const doc = JSON.parse(fs.readFileSync(path.join(ROOT, 'contracts/openapi.json'), 'utf8'));
   assert.match(doc.openapi, /^3\.1/);
   const operations = Object.keys(doc.paths).reduce(
     (sum: number, pathname: string) => sum + Object.keys(doc.paths[pathname]).length,
     0,
   );
-  assert.equal(Object.keys(doc.paths).length, 177);
-  assert.equal(operations, 230);
+  assert.equal(Object.keys(doc.paths).length, 170);
+  assert.equal(operations, 220);
   assert.equal(
     Object.keys(doc.paths).some((item) => item.startsWith('/deck')),
     false,

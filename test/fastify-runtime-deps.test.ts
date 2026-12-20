@@ -158,7 +158,7 @@ function assertContractsRuntimeDeps(runtime: Set<string>) {
     .readdirSync(path.join(root, 'src/http/fastify/contracts'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(contractsTs.length, 55, 'contracts 必须恰为 55 个 .ts（含 L2 5 个）');
+  assert.equal(contractsTs.length, 54, 'contracts 必须恰为 54 个 .ts（含 L2 5 个）');
   for (const name of contractsTs) {
     const rel = `src/http/fastify/contracts/${name}`;
     assert.ok(runtime.has(rel), `${rel} 必须进入运行时依赖扫描集合`);
@@ -191,7 +191,7 @@ function assertRoutesRuntimeDeps(runtime: Set<string>) {
     .readdirSync(path.join(root, 'src/http/fastify/routes'))
     .filter((name) => name.endsWith('.ts') && !name.startsWith('__probe'))
     .sort();
-  assert.equal(routesTs.length, 46, 'routes 必须恰为 46 个 .ts（含 L2 4 个）');
+  assert.equal(routesTs.length, 45, 'routes 必须恰为 45 个 .ts（含 L2 4 个）');
   for (const name of routesTs) {
     const rel = `src/http/fastify/routes/${name}`;
     assert.ok(runtime.has(rel), `${rel} 必须进入运行时依赖扫描集合`);
@@ -424,13 +424,6 @@ const PLUGIN_HOST_NODE_IMPORTS: Array<[string, string[]]> = [
   ['src/modules/plugin-host/stream-frames.ts', ['node:crypto']],
   ['src/modules/plugin-host/token-store.ts', ['node:crypto']],
 ];
-const PLUGIN_NODE_IMPORTS: Array<[string, string[]]> = [
-  ['src/modules/plugins/runner-entry.ts', ['node:fs', 'node:url']],
-  [
-    'src/modules/plugins/runner.ts',
-    ['node:child_process', 'node:crypto', 'node:fs', 'node:os', 'node:path', 'node:url'],
-  ],
-];
 
 // 批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h：modules 迁移目录与总数（531）。
 const MIGRATED_MODULE_DIRS = Object.freeze([
@@ -441,7 +434,7 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['profile', 14],
   ['holidays', 14],
   ['b4', 21],
-  ['b3b', 135],
+  ['b3b', 136],
   ['b3c', 53],
   ['b5a', 10],
   ['b5b', 52],
@@ -459,7 +452,6 @@ const MIGRATED_MODULE_DIRS = Object.freeze([
   ['rule-formats', 1],
   ['proxy', 1],
   ['mcp-server', 1],
-  ['plugins', 17],
   ['plugin-host', 83],
 ] as Array<[string, number]>);
 
@@ -557,7 +549,6 @@ const MONITOR_BATCH_NODE_IMPORTS: Array<[string, string[]]> = [
 ];
 const VM_METRICS_PROCESS_ENV = ['src/modules/vm-metrics/config.ts'];
 const EXTRA_NODE_IMPORTS = [
-  ...PLUGIN_NODE_IMPORTS,
   ...PLUGIN_HOST_NODE_IMPORTS,
   ...BACKUP_NODE_IMPORTS,
   ...TVBOX_NODE_IMPORTS,
@@ -566,7 +557,7 @@ const EXTRA_NODE_IMPORTS = [
 
 // 既有 node:* 导入逐文件冻结：164 文件之外（含负向探针）一律只允许相对 import。
 // 批次 5a：b4 三处既有 node 内置（agent/assets、hosts/service、status-page/service）逐文件登记。
-test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 21 + b3b 125 + b3c 52 + b5a 10 + b5b/mcp 递归 49 + b6a 24 + ai-gateway 62 + ai-assistant 8 + ai-tools 42 + backup 18 + tvbox 17 + vm-metrics 9 + monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats 1 + proxy 1 + mcp-server 1 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h）', () => {
+test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 + holidays 14 + b4 21 + b3b 128 + b3c 52 + b5a 10 + b5b/mcp 递归 49 + b6a 24 + ai-gateway 62 + ai-assistant 8 + ai-tools 42 + backup 18 + tvbox 17 + vm-metrics 9 + monitor-services 9 + legado 6 + notifications 5 + monitor-hosts 5 + rule-formats 1 + proxy 1 + mcp-server 1 个 .ts 在运行时扫描集合，且只允许既有相对 import 与逐文件登记的 node 内置（批次 4a/4b/4c/5a/5b/5c/5d/5e/5f/5g/5h/6a/6b/6c/6d/6e/10b/10c/10d/10e/10f/10g/10h）', () => {
   const runtime = new Set(
     listRuntimeSourceFiles(root).map((file) => path.relative(root, file).split(path.sep).join('/')),
   );
@@ -624,7 +615,7 @@ test('src/modules auth 10 + settings 9 + audit-detail 6 + logs 13 + profile 14 +
     ...EXTRA_NODE_IMPORTS,
   ]);
   const scanned = assertModules4aRuntimeDeps(runtime, processEnvAllowed, nodeImportsByFile);
-  assert.equal(scanned.length, 650, '650 个 modules .ts 必须全部纳入运行时依赖扫描');
+  assert.equal(scanned.length, 634, '634 个 modules .ts 必须全部纳入运行时依赖扫描');
 });
 
 test('依赖治理负向自测：未声明/devDependency 运行时 import 与 lockfile 不一致必须拒绝', () => {
