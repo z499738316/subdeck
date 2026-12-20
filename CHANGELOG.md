@@ -15,15 +15,14 @@ supersedes: []
 
 ### 4.26.1（2026-12-20）
 
-修复 AI 聚合响应中的模型名回显：客户端可见的响应 `model` 恒为在 Subdeck 配置的名字，不再透传上游实际返回的名字；请求、计费与日志口径不变。
+修复 AI 聚合响应中的模型名回显：配置了对外映射名的条目，客户端可见的响应 `model` 为配置的映射名，不再透传上游实际返回的名字；未配置映射的条目沿用既有回退取值（主备无映射条目仍回显上游真名）；请求、计费与日志口径不变。
 
 - **修复**：AI 网关三条同协议直通链路（`/v1/chat/completions`、`/v1/messages`、`/v1/responses` 的流式、非流式与上游忽略 `stream=true` 的合成 SSE）与跨协议非流式转换路径，把响应里的 `model` 覆写为命中条目的对外名；指标采集（`upstream_response_model` 上游回显名）先于覆写，日志口径不变。
 - **不兼容变更（旧 → 新）**：
   - 响应 `model`：上游回显名（如带日期后缀的真名）→ 命中条目的对外名。规则：响应已带 `model` 字段才覆写（值为 `null`/空串同样覆写），上游未携带则不新增字段；覆写值与访问日志 `model` 一致，未配置映射时沿用既有回退取值。
-  - `/v1/responses` 非流式响应体：原样返回上游文本 → 解析后仅覆写 `model` 再序列化（键序与字段值保留，JSON 空白与缩进归一）；错误响应与无法解析的响应仍走既有错误路径。
+  - `/v1/responses` 非流式响应体：原样返回上游文本 → 解析后仅覆写 `model` 再序列化（键序与字段值保留，JSON 空白与缩进归一），并与流式共享同一脱敏口径——上游 HTTP 200 但响应体为错误对象时，由原样透传改为脱敏后的 502 错误；无法解析的响应仍走既有错误路径。Anthropic 流式 `message_start` 帧与 Responses 流式中携带 `model` 的事件帧同样按需再序列化（仅改写 `model`，其余内容与格式不变）。
   - 兼容性：依赖「上游真名回显」的客户端会感知变化；官方客户端以请求时的模型名展示，响应 `model` 仅作回显，覆写为配置名与两家官方代理行为一致。
   - 测试口径：`test/ai-gateway-http.test.ts` 的 responses 非流式与流式两条断言、`test/ai-protocol.test.ts` 的转换回显断言（原锁上游回显名）随新口径更新。
-- **版本**：`package.json`、`package-lock.json`、`src/modules/mcp-server/core/constants.ts` 兜底、`README.md`、`README.en.md` 统一为 4.26.1；`/health` 返回 `{"status":"ok","version":"4.26.1"}`，MCP `serverInfo.version` 同步。
 - **版本**：`package.json`、`package-lock.json`、`src/modules/mcp-server/core/constants.ts` 兜底、`README.md`、`README.en.md` 统一为 4.26.1；`/health` 返回 `{"status":"ok","version":"4.26.1"}`，MCP `serverInfo.version` 同步。
 
 ### 4.26.0（2026-12-20）
